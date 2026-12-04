@@ -76,11 +76,8 @@ bash ./scripts/build-release.sh
 
 脚本默认行为：
 
-- 默认不使用 UPX
-- 如需压缩，再显式加 `--upx`
-- 输出文件名带版本号，例如 `geotool-v1.0-linux-armv7a`
-
-默认会启用 UPX 压缩。
+- 默认启用 UPX 压缩
+- 输出文件名带版本号，例如 `geotool-v1.3-linux-armv7a`
 
 关闭 UPX：
 
@@ -96,7 +93,7 @@ bash ./scripts/build-release.sh --upx
 
 脚本默认使用：
 
-- `/tmp/zig` 或系统中可找到的最新 Zig
+- 本版分发文件使用 Zig 0.15.2。发布脚本会扫描 `/tmp/zig` 和 `~/.local/zig`，扫描结果可覆盖 `ZIG`。多版本主机请使用仅暴露 0.15.2 的构建环境，并核对启动日志中的编译器版本。
 - `--upx` 模式下优先读取环境变量中的 UPX 路径
 - 如果没设置环境变量，则会从 `PATH` 中查找 `upx-4.2.4` 和 `upx-5.0.2`
 

@@ -6,7 +6,7 @@ Source project:
 
 Current bundled version:
 
-- `v0.1.0`
+- `v0.1.2`
 
 Purpose:
 
@@ -20,6 +20,7 @@ Purpose:
 Bundled architectures:
 
 - `aarch64`
+- `armv5te`
 - `armv7a`
 - `armv7hf`
 - `x86_64`
@@ -28,4 +29,5 @@ Packaging note:
 
 - release artifacts should be built by `tool/ws-tool/scripts/build-release.sh`
 - `x86_64` currently skips UPX
-- other bundled targets use `UPX 5.0.2`
+- The `armv5te` filename identifies the legacy fancyss arm package. This binary targets `arm1176jzf_s` and uses UPX 4.2.4.
+- `armv7a`, `armv7hf` and `aarch64` use `UPX 5.0.2`

@@ -27,22 +27,22 @@ update_tuic_client:
 	tuic-client/get_latest.sh
 
 update_geotool:
-	cd ../tool/geotool && rm -f dist/geotool-v$$(cat VERSION)-linux-armv5te dist/geotool-v$$(cat VERSION)-linux-armv7a dist/geotool-v$$(cat VERSION)-linux-armv7hf dist/geotool-v$$(cat VERSION)-linux-aarch64 dist/SHA256SUMS-v$$(cat VERSION) && bash scripts/build-release.sh armv5te armv7a armv7hf aarch64
+	cd ../tool/geotool && bash scripts/build-release.sh x86_64 armv5te armv7a armv7hf aarch64
 	mkdir -p geotool
-	rm -f geotool/geotool-v$$(cat ../tool/geotool/VERSION)-linux-armv5te geotool/geotool-v$$(cat ../tool/geotool/VERSION)-linux-armv7a geotool/geotool-v$$(cat ../tool/geotool/VERSION)-linux-armv7hf geotool/geotool-v$$(cat ../tool/geotool/VERSION)-linux-aarch64 geotool/SHA256SUMS-v$$(cat ../tool/geotool/VERSION)
 	cp -f ../tool/geotool/dist/geotool-v$$(cat ../tool/geotool/VERSION)-linux-armv5te geotool/
 	cp -f ../tool/geotool/dist/geotool-v$$(cat ../tool/geotool/VERSION)-linux-armv7a geotool/
 	cp -f ../tool/geotool/dist/geotool-v$$(cat ../tool/geotool/VERSION)-linux-armv7hf geotool/
 	cp -f ../tool/geotool/dist/geotool-v$$(cat ../tool/geotool/VERSION)-linux-aarch64 geotool/
+	cp -f ../tool/geotool/dist/geotool-v$$(cat ../tool/geotool/VERSION)-linux-x86_64 geotool/
 	cp -f ../tool/geotool/dist/SHA256SUMS-v$$(cat ../tool/geotool/VERSION) geotool/
 
 update_xapi_tool:
-	cd ../tool/xapi-tool && rm -f dist/xapi-tool-v$$(cat VERSION)-linux-armv7a dist/xapi-tool-v$$(cat VERSION)-linux-armv7hf dist/xapi-tool-v$$(cat VERSION)-linux-aarch64 dist/SHA256SUMS-v$$(cat VERSION) && bash scripts/build-release.sh armv7a armv7hf aarch64
+	cd ../tool/xapi-tool && bash scripts/build-release.sh x86_64 armv7a armv7hf aarch64
 	mkdir -p xapi-tool
-	rm -f xapi-tool/xapi-tool-v$$(cat ../tool/xapi-tool/VERSION)-linux-armv7a xapi-tool/xapi-tool-v$$(cat ../tool/xapi-tool/VERSION)-linux-armv7hf xapi-tool/xapi-tool-v$$(cat ../tool/xapi-tool/VERSION)-linux-aarch64 xapi-tool/SHA256SUMS-v$$(cat ../tool/xapi-tool/VERSION)
 	cp -f ../tool/xapi-tool/dist/xapi-tool-v$$(cat ../tool/xapi-tool/VERSION)-linux-armv7a xapi-tool/
 	cp -f ../tool/xapi-tool/dist/xapi-tool-v$$(cat ../tool/xapi-tool/VERSION)-linux-armv7hf xapi-tool/
 	cp -f ../tool/xapi-tool/dist/xapi-tool-v$$(cat ../tool/xapi-tool/VERSION)-linux-aarch64 xapi-tool/
+	cp -f ../tool/xapi-tool/dist/xapi-tool-v$$(cat ../tool/xapi-tool/VERSION)-linux-x86_64 xapi-tool/
 	cp -f ../tool/xapi-tool/dist/SHA256SUMS-v$$(cat ../tool/xapi-tool/VERSION) xapi-tool/
 
 update_sub_tool:
