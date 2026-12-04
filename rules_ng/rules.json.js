@@ -61,9 +61,9 @@
   },
   "block_list": {
     "name": "block_list.txt",
-    "date": "2026-01-19 00:48",
-    "md5": "3f74ab73534fe82a7c7c226ac3c5dfd5",
-    "count": "898"
+    "date": "2026-05-09 23:57",
+    "md5": "b3de4b4c47cdd8cb5dcb11cc2d8126c9",
+    "count": "903"
   },
   "apple_china": {
     "name": "apple_china.txt",
