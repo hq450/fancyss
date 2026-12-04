@@ -246,8 +246,12 @@ start_update(){
 	#======================================================================
 	# reboot fancyss
 	if [ "${reboot}" == "1" ];then
-		echo_date "自动重启fancyss，以应用新的规则文件！请稍后！"
-		run sh /koolshare/ss/ssconfig.sh restart
+		if [ "$(dbus get ss_basic_enable)" = "1" ];then
+			echo_date "自动重启fancyss，以应用新的规则文件！请稍后！"
+			run sh /koolshare/ss/ssconfig.sh restart
+		else
+			echo_date "规则已保存，fancyss 未启用，下次启动时生效。"
+		fi
 	fi
 	echo ==================================================================================================
 }
