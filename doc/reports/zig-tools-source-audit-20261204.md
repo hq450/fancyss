@@ -1,18 +1,18 @@
 # sub-tool、node-tool 源码与二进制核验
 
-2026 年 12 月 4 日，以公开 fancyss `3.0`、仓库里已有的 3.5.30 安装包、维护工作区及本轮候选包为四个核对点。sub-tool 的解析结果释放问题已随 0.1.23 修复；node-tool 保持 0.1.19。两个候选版本的源码均可从本地 Git bundle 独立检出，公开 GitHub 还缺少候选提交。
+2026 年 12 月 4 日，核对了 fancyss `3.0`、已有的 3.5.30 安装包、维护工作区及本轮候选包。sub-tool 0.1.23 修复了解析结果的内存泄漏，node-tool 为 0.1.19。两个版本的源码现均可从 GitHub 匿名克隆。
 
 ## 上游与源码指针
 
 | 核对点 | sub-tool | node-tool |
 | --- | --- | --- |
-| 公开子仓库 `main` | `eb0d48b`，0.1.17 | `e5dba0a`，0.1.16 |
-| 公开 fancyss `3.0`（`b19e82c`）的 gitlink | `b7dbfc0`，0.1.18，GitHub 无法取回 | `ee7bdf8`，0.1.15，可取回 |
+| 推送前的公开子仓库 `main` | `eb0d48b`，0.1.17 | `e5dba0a`，0.1.16 |
+| 原公开 fancyss `3.0`（`b19e82c`）的 gitlink | `b7dbfc0`，0.1.18，推送前无法取回 | `ee7bdf8`，0.1.15，可取回 |
 | 本地原 fancyss HEAD（`04d6e50`）的 gitlink | `b7dbfc0`，0.1.18 | `e5dba0a`，0.1.16 |
 | 本轮开始时的子模块检出及打包输入 | `24fcd24`，0.1.22 | `a625039`，0.1.19 |
-| 本地对齐后的 gitlink、VERSION 和打包输入 | `85de1d841f11dc7804aafdc5a64804b28dfaa032`，0.1.23 | `a625039ee40973f04320c592ef69c249a5961379`，0.1.19 |
+| fancyss `8925c73` 的 gitlink 和打包输入，对应推送后的子仓库 `main` | `85de1d841f11dc7804aafdc5a64804b28dfaa032`，0.1.23 | `a625039ee40973f04320c592ef69c249a5961379`，0.1.19 |
 
-通过匿名 HTTPS 镜像克隆枚举两个子仓库的全部公开 refs，再从 GitHub 按完整 SHA 单独 fetch。公开 fancyss 指向的 `b7dbfc0`、本地 sub-tool 从该提交到 `85de1d8` 的后续提交，以及 node-tool 从 `db35f61` 到 `a625039` 的本地提交，均收到 `upload-pack: not our ref`。两个候选 HEAD 都继承自对应的公开 main。本轮将这两个子模块的克隆地址改成标准 HTTPS，避免干净机器依赖维护者的 `github1.com` SSH 别名。远端发布顺序应先子模块、后主仓库，推送后再从 GitHub 复验完整 SHA。 [sub-tool 上游](https://github.com/hq450/sub-tool) · [node-tool 上游](https://github.com/hq450/node-tool) · [公开 fancyss 快照](https://github.com/hq450/fancyss/tree/b19e82cb6a05e08990a96905353921819d44d134)
+推送前，通过匿名 HTTPS 枚举公开引用并按完整 SHA 拉取时，sub-tool 从 `b7dbfc0` 到 `85de1d8` 的六个提交、node-tool 从 `db35f61` 到 `a625039` 的三个提交均返回 `upload-pack: not our ref`。两个子仓库的 `main` 快进推送后，从 GitHub 匿名 HTTPS 重新克隆，已取回这九个提交，并核对两个 HEAD 的完整 SHA 和 `VERSION`。fancyss 的这两个子模块也已改用标准 HTTPS 克隆地址。 [sub-tool 0.1.23 源码](https://github.com/hq450/sub-tool/commit/85de1d841f11dc7804aafdc5a64804b28dfaa032) · [node-tool 0.1.19 源码](https://github.com/hq450/node-tool/commit/a625039ee40973f04320c592ef69c249a5961379) · [推送前的 fancyss 快照](https://github.com/hq450/fancyss/tree/b19e82cb6a05e08990a96905353921819d44d134)
 
 ## 现存包与候选包
 
