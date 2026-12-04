@@ -1,37 +1,37 @@
 {
   "gfwlist": {
     "name": "gfwlist.gz",
-    "date": "2026-04-29 10:52",
-    "md5": "783507d5ed19d233574a0d8d47fed788",
-    "count": "6451"
+    "date": "2026-12-04 23:51",
+    "md5": "dc48946d1902c0971ae4c6f1f5ced2ac",
+    "count": "6709"
   },
   "chnlist": {
     "name": "chnlist.gz",
-    "date": "2026-04-29 10:52",
-    "md5": "5f61abb2fb23d8600ad24cd691882596",
-    "count": "116421",
+    "date": "2026-12-04 23:51",
+    "md5": "1bd8636080d2134104e2a5ae7904270a",
+    "count": "109685",
     "note": "merged from dnsmasq-china-list"
   },
   "chnroute": {
     "name": "chnroute.txt",
-    "date": "2026-04-29 10:52",
-    "md5": "ead568c98220d39173bb4f84c585e99b",
-    "count": "8291",
-    "count_ip": "358747708",
+    "date": "2026-12-04 23:51",
+    "md5": "dc51d65eabefdfcfedfb60420690f437",
+    "count": "6907",
+    "count_ip": "357085624",
     "source": "merged"
   },
   "chnroute6": {
     "name": "chnroute6.txt",
-    "date": "2026-04-29 10:52",
-    "md5": "3e03483582f72d0f7d66d84e1d29914f",
-    "count": "2041",
+    "date": "2026-12-04 23:51",
+    "md5": "702c69c5af1b8d37faef565bef75276f",
+    "count": "2047",
     "source": "apnic"
   },
   "adslist": {
     "name": "adslist.gz",
-    "date": "2026-04-29 10:52",
-    "md5": "0afb8b3d5807d5c08530fba0a0bb8b40",
-    "count": "114270",
+    "date": "2026-12-04 23:51",
+    "md5": "c64707d3b314b4be80d83ceb1d21a4e1",
+    "count": "108148",
     "source": "anti-ad",
     "url": "https://anti-ad.net/domains.txt"
   },
@@ -67,20 +67,20 @@
   },
   "apple_china": {
     "name": "apple_china.txt",
-    "date": "2026-01-05 22:45",
-    "md5": "616b568666535fe67c8ca9b830fcaa24",
-    "count": "167"
+    "date": "2026-12-04 23:51",
+    "md5": "4e4295f1172fca522bb78901aff78264",
+    "count": "165"
   },
   "google_china": {
     "name": "google_china.txt",
-    "date": "2026-01-05 22:45",
-    "md5": "2003b325844ddc1c5b4702c07c6864c0",
-    "count": "143"
+    "date": "2026-12-04 23:51",
+    "md5": "9910b5e06dfcdb5a9be57e131dcc35d9",
+    "count": "112"
   },
   "cdn_test": {
     "name": "cdn_test.txt",
-    "date": "2026-01-05 22:45",
-    "md5": "866e71a7b3c9f6062bf4c5b4d6818fea",
-    "count": "89"
+    "date": "2026-12-04 23:51",
+    "md5": "19fa82eb6a5aaeecc40e0c3227a34ee7",
+    "count": "93"
   }
 }
