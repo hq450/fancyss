@@ -39,6 +39,8 @@ Current normalized formats:
 Current direction:
 
 - repo keeps source assets as clear text
-- package/runtime stores geodata files and metadata
+- the package mirrors the text files, both DAT files and the metadata
 - current runtime can use text backend or hidden geodata backend; text backend may export from geodata through `geotool`
 - preset counts in `fancyss/res/shunt_manifest.json.js` are now generated from `geotool stat / geoip-stat` via `meta/rule_counts.json`
+
+Manual categories retain their source files during refresh. The DAT compiler preserves individual domain match types and CIDR boundaries, so the text and DAT backends expose the same rule counts.

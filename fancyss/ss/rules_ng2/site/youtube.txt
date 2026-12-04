@@ -1,9 +1,6 @@
 domain:ggpht.cn
 domain:ggpht.com
 domain:googlevideo.com
-domain:gvt1.com
-domain:gvt2.com
-domain:video.google.com
 domain:wide-youtube.l.google.com
 domain:withyoutube.com
 domain:youtu.be
@@ -178,4 +175,3 @@ domain:youtubemobilesupport.com
 domain:yt.be
 domain:ytimg.com
 full:yt3.googleusercontent.com
-keyword:youtube
