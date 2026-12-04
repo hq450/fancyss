@@ -1,10 +1,11 @@
 # sub-tool binaries
 
 Source project:
-- `tool/sub-tool`
+- [Upstream repository](https://github.com/hq450/sub-tool)
+- [Pinned source tree](../../tool/sub-tool)
 
 Current bundled version:
-- `v0.1.10`
+- The packaging script reads [VERSION](../../tool/sub-tool/VERSION). The matching `SHA256SUMS-v<version>` covers all five artifacts.
 
 Purpose:
 - lightweight subscription parsing / filtering / diff tool for fancyss

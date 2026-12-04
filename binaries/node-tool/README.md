@@ -2,7 +2,8 @@
 
 `node-tool` 的发布二进制来源于：
 
-- `tool/node-tool`
+- [上游仓库](https://github.com/hq450/node-tool)
+- [固定源码](../../tool/node-tool)和 [VERSION](../../tool/node-tool/VERSION)。同版本的 `SHA256SUMS-v<版本>` 覆盖五份分发文件。
 
 当前用途：
 
@@ -15,7 +16,8 @@
 - 由 `tool/node-tool/scripts/build-release.sh` 统一生成
 - 默认启用 `UPX`
 - `armv5te` 使用 `UPX 4.2.4`
-- 其它目标使用 `UPX 5.0.2`
+- ARMv7 和 AArch64 使用 `UPX 5.0.2`
+- x86_64 产物按发布脚本保留为未压缩的静态二进制
 
 打包链路：
 
