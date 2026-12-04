@@ -1,10 +1,13 @@
 #!/bin/sh
 
 set -eu
+export LC_ALL=C
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)"
-RULES_ROOT="${REPO_ROOT}/rules_ng2"
+SOURCE_ROOT="${REPO_ROOT}/rules_ng2"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fss_geodata_assets.XXXXXX")"
+RULES_ROOT="${TMP_DIR}/rules_ng2"
 SITE_DIR="${RULES_ROOT}/site"
 IP_DIR="${RULES_ROOT}/ip"
 META_DIR="${RULES_ROOT}/meta"
@@ -13,7 +16,6 @@ PRESETS_JSON="${META_DIR}/presets.json"
 COUNTS_JSON="${META_DIR}/rule_counts.json"
 PKG_RULES_ROOT="${REPO_ROOT}/fancyss/ss/rules_ng2"
 MANIFEST_FILE="${REPO_ROOT}/fancyss/res/shunt_manifest.json.js"
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fss_geodata_assets.XXXXXX")"
 DO_FETCH=1
 
 cleanup() {
@@ -61,19 +63,20 @@ need_cmd awk
 need_cmd sort
 need_cmd curl
 
-mkdir -p "${SITE_DIR}" "${IP_DIR}" "${META_DIR}" "${PKG_RULES_ROOT}"
+cp -a "${SOURCE_ROOT}" "${RULES_ROOT}"
 
 fetch_url() {
-	curl -fsSL --connect-timeout 20 --retry 3 --retry-delay 1 "$1"
+	curl -fsSL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 1 -o "$2" "$1"
 }
 
 pick_host_geotool() {
-	if [ -x "${REPO_ROOT}/tool/geotool/zig-out/bin/geotool" ]; then
-		printf '%s\n' "${REPO_ROOT}/tool/geotool/zig-out/bin/geotool"
+	local host_bin="${REPO_ROOT}/binaries/geotool/geotool-v$(cat "${REPO_ROOT}/tool/geotool/VERSION")-linux-x86_64"
+	if [ "$(uname -m)" = x86_64 ] && [ -x "${host_bin}" ]; then
+		printf '%s\n' "${host_bin}"
 		return 0
 	fi
-	if [ -x "${REPO_ROOT}/binaries/geotool/geotool-v1.2-linux-x86_64" ]; then
-		printf '%s\n' "${REPO_ROOT}/binaries/geotool/geotool-v1.2-linux-x86_64"
+	if [ -x "${REPO_ROOT}/tool/geotool/zig-out/bin/geotool" ]; then
+		printf '%s\n' "${REPO_ROOT}/tool/geotool/zig-out/bin/geotool"
 		return 0
 	fi
 	if command -v geotool >/dev/null 2>&1; then
@@ -134,7 +137,7 @@ build_count_summary() {
 		find "${SITE_DIR}" -maxdepth 1 -type f -name '*.txt' | sort | while IFS= read -r file
 		do
 			asset_id="$(basename "${file}" .txt)"
-			count="$(wc -l < "${file}" | tr -d ' ')"
+			count="$(awk '{ sub(/#.*/, ""); if (NF) n++ } END { print n+0 }' "${file}")"
 			printf '%s\t%s\n' "${asset_id}" "${count:-0}"
 		done > "${TMP_DIR}/site_stats.tsv"
 		find "${IP_DIR}" -maxdepth 1 -type f -name '*.txt' | sort | while IFS= read -r file
@@ -198,14 +201,11 @@ build_count_summary() {
 			)
 		}
 	' > "${summary_tmp}"
-	mv -f "${summary_tmp}" "${COUNTS_JSON}"
-}
-
-build_geodata_if_possible() {
-	if command -v git >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 && [ -x "${REPO_ROOT}/scripts/ensure_local_go.sh" ]; then
-		"${REPO_ROOT}/scripts/build_geodata_fancyss.sh" >/dev/null 2>&1 || return 1
+	if [ -s "${COUNTS_JSON}" ] && jq -e --slurpfile old "${COUNTS_JSON}" \
+		'del(.generated_at) == ($old[0] | del(.generated_at))' "${summary_tmp}" >/dev/null; then
+		return 0
 	fi
-	return 0
+	mv -f "${summary_tmp}" "${COUNTS_JSON}"
 }
 
 normalize_site_tokens() {
@@ -335,7 +335,9 @@ normalize_ip_plain() {
 		line = tolower(line)
 		if (line == "") next
 		if (line ~ /^ip-cidr:/) line = substr(line, 9)
-		if (valid_cidr(line) && !seen[line]++) print line
+		if (!valid_cidr(line)) next
+		if (index(line, "/") == 0) line = line "/32"
+		if (!seen[line]++) print line
 	}'
 }
 
@@ -346,27 +348,31 @@ emit_source() {
 	case "$family:$type" in
 	site:remote_domain_list_custom)
 		url=$(printf '%s' "$source_json" | jq -r '.url')
-		fetch_url "$url" | normalize_site_domain_list_custom
+		fetch_url "$url" "${TMP_DIR}/source.raw" || return 1
+		normalize_site_domain_list_custom < "${TMP_DIR}/source.raw"
 		;;
 	site:remote_666os_site)
 		url=$(printf '%s' "$source_json" | jq -r '.url')
-		fetch_url "$url" | normalize_site_666os
+		fetch_url "$url" "${TMP_DIR}/source.raw" || return 1
+		normalize_site_666os < "${TMP_DIR}/source.raw"
 		;;
 	site:local_gzip_domain_suffix)
 		path=$(printf '%s' "$source_json" | jq -r '.path')
-		gzip -dc "${REPO_ROOT}/${path}" | normalize_site_plain_suffix
+		gzip -dc "${REPO_ROOT}/${path}" > "${TMP_DIR}/source.raw" || return 1
+		normalize_site_plain_suffix < "${TMP_DIR}/source.raw"
 		;;
 	site:local_plain_domain_suffix)
 		path=$(printf '%s' "$source_json" | jq -r '.path')
-		cat "${REPO_ROOT}/${path}" | normalize_site_plain_suffix
+		normalize_site_plain_suffix < "${REPO_ROOT}/${path}"
 		;;
 	ip:remote_666os_ip)
 		url=$(printf '%s' "$source_json" | jq -r '.url')
-		fetch_url "$url" | normalize_ip_plain
+		fetch_url "$url" "${TMP_DIR}/source.raw" || return 1
+		normalize_ip_plain < "${TMP_DIR}/source.raw"
 		;;
 	ip:local_plain_cidr)
 		path=$(printf '%s' "$source_json" | jq -r '.path')
-		cat "${REPO_ROOT}/${path}" | normalize_ip_plain
+		normalize_ip_plain < "${REPO_ROOT}/${path}"
 		;;
 	*)
 		echo "unsupported source type: ${family}:${type}" >&2
@@ -391,11 +397,13 @@ build_asset_family() {
 				echo "manual asset missing: ${out_file}" >&2
 				exit 1
 			}
-			cat "$out_file" > "$tmp_file"
+			continue
 		elif [ "$DO_FETCH" = "1" ]; then
 			printf '%s' "$asset" | jq -c '.sources[]' | while IFS= read -r source
 			do
-				emit_source "$family" "$source"
+				emit_source "$family" "$source" > "${TMP_DIR}/source.normalized" || exit 1
+				[ -s "${TMP_DIR}/source.normalized" ] || { echo "empty source for $family/$id: $source" >&2; exit 1; }
+				cat "${TMP_DIR}/source.normalized"
 			done > "$tmp_file"
 		else
 			[ -f "$out_file" ] || {
@@ -409,6 +417,7 @@ build_asset_family() {
 		else
 			normalize_ip_plain < "$tmp_file" | sort -u > "${tmp_file}.norm"
 		fi
+		[ -s "${tmp_file}.norm" ] || { echo "empty category: $family/$id" >&2; exit 1; }
 		mv -f "${tmp_file}.norm" "$out_file"
 	done
 }
@@ -458,7 +467,6 @@ build_manifest() {
 	done
 	printf '];
 ' >> "$manifest_tmp"
-	mv -f "$manifest_tmp" "$MANIFEST_FILE"
 }
 
 sync_package_tree() {
@@ -469,9 +477,12 @@ sync_package_tree() {
 
 build_asset_family site
 build_asset_family ip
-build_geodata_if_possible || true
+FSS_GEODATA_ROOT="${RULES_ROOT}" "${SCRIPT_DIR}/build_geodata_fancyss.sh"
 build_count_summary
 build_manifest
+cp -a "${RULES_ROOT}/." "${SOURCE_ROOT}/"
+mkdir -p "$(dirname "${MANIFEST_FILE}")"
+mv -f "${TMP_DIR}/shunt_manifest.json.js" "${MANIFEST_FILE}"
 sync_package_tree
 
 echo "updated geodata assets under rules_ng2/{site,ip,meta}"

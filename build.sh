@@ -38,8 +38,6 @@ cp_rules_ng2(){
 prepare_geodata_assets(){
 	echo ">>> refresh rules_ng2 manifest and package mirror"
 	${CURR_PATH}/scripts/update_geodata_assets.sh --no-fetch
-	echo ">>> build geosite/geoip dat assets"
-	${CURR_PATH}/scripts/build_geodata_fancyss.sh
 }
 
 zig_tool_version(){
@@ -570,12 +568,12 @@ do_backup(){
 }
 
 papare(){
-	rm -f ${CURR_PATH}/packages/*
 	cp_rules
-	prepare_geodata_assets
+	prepare_geodata_assets || exit 1
 	cp_rules_ng2
 	sync_binary
 	verify_zig_tool_binaries || exit 1
+	rm -f ${CURR_PATH}/packages/*
 	cat >${CURR_PATH}/packages/version_tmp.json.js <<-EOF
 	{
 	"name":"fancyss"
