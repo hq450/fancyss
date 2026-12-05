@@ -408,6 +408,9 @@ get_model(){
 	else
 		MODEL="${PRODUCTID}"
 	fi
+	case "${MODEL}" in
+		TUF-BE6500|TUF_BE6500) MODEL="TUF_6500" ;;
+	esac
 }
 
 get_fw_type() {
