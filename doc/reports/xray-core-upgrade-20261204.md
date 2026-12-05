@@ -24,9 +24,9 @@
 
 ## 在 fancyss 添加 XDRIVE 节点
 
-新建或修改 Xray 节点时，在原有表单的「传输协议」选择 **XDRIVE**。服务器地址、端口、UUID、VLESS `encryption` 和 TLS 继续在原位置填写。传输协议下面会展开 Mux、XUDP 并发和存储后端。选择 S3、Google Drive、template 或 local 后填写对应参数，使用原来的添加、修改或保存按钮提交。
+新建或修改 Xray 节点时，在原有表单的「传输协议」选择 **XDRIVE**。服务器地址、端口、UUID、VLESS `encryption` 和 TLS 继续在原位置填写。首次选择 XDRIVE 时，底层传输安全默认使用 TLS。手动选择关闭后，切换编辑方式或重新打开节点都会保留该选择。已有 JSON 节点仍按原配置回填。传输协议下面会展开 Mux、XUDP 并发和存储后端。选择 S3、Google Drive、template 或 local 后填写对应参数，使用原来的添加、修改或保存按钮提交。
 
-勾选原有的「使用json配置」即可在 Xray JSON 文本框查看或粘贴完整配置，取消勾选后回填同一组字段。已有 XDRIVE 节点、订阅和原始 JSON 导入的节点都能在这个表单编辑。底层仍保存完整 `xray_json`，只改动编辑过的配置路径，保留其它出站、路由、未知字段和大整数。启动、测速、分流和订阅导出沿用同一份配置。[表单实现](../../fancyss/res/ss-xdrive.js)
+勾选原有的「使用json配置」即可在 Xray JSON 文本框查看或粘贴完整配置，取消勾选后回填同一组字段。已有 XDRIVE 节点、订阅和原始 JSON 导入的节点都能在这个表单编辑。所有 XDRIVE 专用控件都在浏览器中编辑同一份草稿。节点用已有的 `xray_json` 一次保存完整配置，包含 `mux` 和 `streamSettings.xdriveSettings`。表单只改动编辑过的配置路径，保留其它出站、路由、未知字段和大整数。启动、测速、分流和订阅导出沿用同一份配置。[表单实现](../../fancyss/res/ss-xdrive.js)
 
 在线订阅和离线链接导入遇到 `type=xdrive` 时，会显示行号和缺失项（UUID、地址/端口、`encryption`、`xdriveSettings`、`mux`），并提示用表单或完整客户端 JSON 添加节点。即使链接带齐这些键，当前也会明确提示无法无损导入该 URI 扩展。混合订阅继续处理其余可识别节点；全部被跳过的来源按订阅失败处理，保留现有节点。该提示不会回显链接或凭据。 [订阅入口](../../fancyss/scripts/ss_node_subscribe.sh)
 
@@ -46,11 +46,17 @@
 
 2026-12-05 在 RT-AX89X 的独立测试页面复验了统一后的编辑流程。通过原添加和修改按钮写入测试节点并重新加载，核对了节点 ID、1,610 字符的 VLESS encryption、第二个出站、顶层路由、存储扩展和 64 位整数。主面板保存请求也使用相同的完整 JSON。full 和 lite 页面分别验证了四种存储后端切换、导出草稿、普通 Xray 表单及普通 Xray JSON。测试结束后恢复了测试机节点数据。
 
+随后在 RT-AX89X 的共享 Chrome 中，分别验证 full 和 lite 页面在 ASUSWRT、ROG、TS、TUF 四种皮肤下的表现。JSON 示例按钮保持单行，与页面常用按钮等高（26 CSS 像素）。XHTTP extra 与 FinalMask fm 弹窗可以确认、取消和清空，非法对象留在弹窗内供修正。编辑面板已移除草稿导出，节点分享页保留原始 JSON 下载。
+
+实机新增并修改一个含多项 template 存储参数的节点，重新打开后保留了手选的关闭状态。读取 DBus 节点记录，使用随包 node-tool 分别生成测速和分流出站，两者的 `xdriveSettings` 和 `mux` 均与单一 `xray_json` 字段中的内容一致。
+
+![四种皮肤下的 JSON 编辑弹窗](xray-json-editor-skins.png)
+
 ### 完整 JSON 订阅与原始配置导出
 
 在「订阅管理」新增订阅 URL。订阅可以返回一份完整 Xray 客户端配置，也可以返回由多份配置组成的 JSON 数组，支持明文和 Base64。每份配置的第一个出站须为 VLESS/XDRIVE，其余出站、路由和扩展字段保存在同一个节点中。节点名称依次取顶层 `remarks`、第一个出站的 `tag`、地址和端口。有多个节点时，为每份配置填写可区分且稳定的 `remarks`，便于在主备和分流列表中辨认。
 
-在节点的分享窗口点击 **导出原始 JSON** 可下载已保存的配置，Xray 节点表单中的同名按钮可导出当前草稿。文件带有该节点的存储凭据。重新导入时，在「订阅管理 → 链接 / JSON 导入」选择文件或粘贴内容，点击 **解析并保存为节点**。也可以直接把下载的文件用作订阅响应。导入会去掉字符串之外的排版空白，保留字符串内容和数值精度。 [页面实现](../../fancyss/webs/Module_shadowsocks.asp) · [订阅实现](../../fancyss/scripts/ss_node_subscribe.sh)
+在节点的分享窗口点击 **导出原始 JSON** 可下载已保存的配置。文件带有该节点的存储凭据。重新导入时，在「订阅管理 → 链接 / JSON 导入」选择文件或粘贴内容，点击 **解析并保存为节点**。也可以直接把下载的文件用作订阅响应。导入会去掉字符串之外的排版空白，保留字符串内容和数值精度。 [页面实现](../../fancyss/webs/Module_shadowsocks.asp) · [订阅实现](../../fancyss/scripts/ss_node_subscribe.sh)
 
 | RT-AX89X 验证项 | 结果 |
 | --- | --- |
@@ -87,7 +93,7 @@ RT-AX89X 从在线订阅导入三个节点，用真实 Web 分享窗口生成链
 
 新建节点只显示可选的传输；已保存的旧值显示「已移除，需迁移」，保留原值直到用户修改。旧节点需先和服务商确认新的传输、路径、TLS 和流控，再编辑或替换。旧 QUIC 常见迁移目标为 XHTTP stream-one 配 HTTP/3；使用 HTTP/3 时可在完整 JSON 中指定 ALPN h3。普通 HTTP/2 的 TLS ALPN h2 仍然有效。待迁移节点会单独标记测速失败，有效节点仍可使用同一套测速缓存。
 
-在 Xray 普通表单，XHTTP 的 **extra** 接受 JSON 对象，**FinalMask fm** 可用于其他传输。VLESS 和标准 VMess AEAD URI 按查询参数导入和导出；两者在 Xray 配置中分别写入 `streamSettings.xhttpSettings.extra` 和 `streamSettings.finalmask`。插件保留嵌套及扩展字段，具体生效项由 Xray 核心决定。 [上游分享字段测试](https://github.com/XTLS/libXray/blob/main/share/share_fields_test.go)
+在 Xray 普通表单，XHTTP 的 **extra** 和各传输的 **FinalMask fm** 均可点击「编辑 JSON」填写对象。「确定」应用本次编辑，「取消」保留打开前的值，清空后确定可移除该项。VLESS 和标准 VMess AEAD URI 按查询参数导入和导出；两者在 Xray 配置中分别写入 `streamSettings.xhttpSettings.extra` 和 `streamSettings.finalmask`。插件保留嵌套及扩展字段，具体生效项由 Xray 核心决定。 [上游分享字段测试](https://github.com/XTLS/libXray/blob/main/share/share_fields_test.go)
 
 **RT-AX89X 实机回归。** 在线订阅同时包含 XHTTP、TCP 和一个旧 QUIC 节点。在真实 Web 页面核对新建选项和账号页、编辑页的迁移提示，修改 XHTTP header 与 fm 的嵌套值，再分享并离线导入。逐字段核对 DBus、普通启动配置、原生测速生成器和 Shell 回退生成器的出站配置。覆盖独立下载连接 `downloadSettings`、`xmux`、TCP mask、QUIC 参数、空数组、`null`、`false`、特殊字符及大整数 `9007199254740993`。
 

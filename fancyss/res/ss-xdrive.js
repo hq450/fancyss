@@ -6,21 +6,20 @@ function readXdriveImportFile(input) {
 	reader.readAsText(input.files[0]);
 }
 
-// XDRIVE uses Xray's normal controls and raw textarea. Keep the complete document
-// behind those controls so editing one field cannot discard another outbound.
-var XdriveForm = (function() {
-	var editors = Object.create(null);
-	var parked = Object.create(null);
+// Keep numeric literals lossless in both complete documents and the optional JSON editors.
+var XrayJson = (function() {
 	var jsonTokens = /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 	function NumericLiteral(text) { this.text = text; }
 	NumericLiteral.prototype.toString = function() { return this.text; };
 	function parse(text) {
+		var parsed = JSON.parse(text);
 		var numbers = [];
 		var indexed = text.replace(jsonTokens, function(token) {
 			if (token[0] === '"') return token;
 			numbers.push(token);
 			return String(numbers.length - 1);
 		});
+		if (numbers.every(function(literal) { return String(Number(literal)) === literal; })) return parsed;
 		return JSON.parse(indexed, function(key, value) {
 			if (typeof value !== 'number') return value;
 			var literal = numbers[value];
@@ -36,6 +35,80 @@ var XdriveForm = (function() {
 		}, 2);
 		return encoded.replace(jsonTokens, function(token) { return token[0] === '"' ? token : numbers[i++]; });
 	}
+	function parseObject(text) {
+		var object = parse(text);
+		if (!object || typeof object !== 'object' || Array.isArray(object) || object instanceof NumericLiteral) {
+			throw new Error('请输入 JSON 对象。');
+		}
+		return object;
+	}
+	function field(prefix, key) {
+		var extra = key === 'xhttp_extra';
+		var title = extra ? 'XHTTP extra' : 'FinalMask fm';
+		var id = prefix + '_xray_' + key;
+		return {
+			title: title + '（选填）',
+			data: {show: 'xray_on x_json_off' + (extra ? ' x_xhttp_on' : '')},
+			custom: '<input type="hidden" id="' + id + '">' +
+				'<button type="button" class="ss_btn xray-form-action" aria-haspopup="dialog" aria-label="编辑 ' + title +
+				'" data-input="' + id + '" data-title="' + title + '" onclick="XrayJson.edit(this)">编辑 JSON</button>'
+		};
+	}
+	function edit(button) {
+		var input = E(button.getAttribute('data-input'));
+		var title = button.getAttribute('data-title');
+		var errorId = input.id + '_error';
+		var original = input.value;
+		var display = original;
+		var invalid = false;
+		var errorText = '请输入有效的 JSON 对象，或留空以清除配置。';
+		if (original.trim()) {
+			try {
+				var pretty = format(parseObject(original));
+				if (compact_node_json(pretty) === compact_node_json(original)) display = pretty;
+			} catch (err) { invalid = true; }
+		}
+		layer.open({
+			type: 1, title: title, skin: 'shunt-editor-layer xray-json-layer',
+			area: [Math.min(600, document.documentElement.clientWidth - 24) + 'px', 'auto'],
+			shadeClose: false, btn: ['确定', '取消'],
+			content: '<div class="shunt-editor-control xray-json-content">' +
+				'<textarea spellcheck="false" autocomplete="off" placeholder="{}"></textarea>' +
+				'<div class="xray-json-error" role="alert"></div></div>',
+			success: function(box, index) {
+				box.attr({role:'dialog', 'aria-modal':'true', 'aria-label':title});
+				var error = box.find('.xray-json-error').attr('id', errorId);
+				var editor = box.find('textarea').val(display).attr({'aria-label': title, 'aria-describedby': errorId});
+				if (invalid) { error.text(errorText); editor.attr('aria-invalid', 'true'); }
+				editor.on('input', function() { error.text(''); editor.removeAttr('aria-invalid'); });
+				editor.on('keydown', function(e) {
+					if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); layer.close(index); }
+				});
+				editor[0].focus();
+			},
+			yes: function(index, box) {
+				var editor = box.find('textarea');
+				var text = editor.val().trim();
+				try { if (text) parseObject(text); }
+				catch (err) {
+					box.find('.xray-json-error').text(errorText);
+					editor.attr('aria-invalid', 'true')[0].focus();
+					return;
+				}
+				if (editor.val() !== display) input.value = text ? compact_node_json(text) : '';
+				layer.close(index);
+			},
+			end: function() { button.focus(); }
+		});
+	}
+	return {parse:parse, format:format, parseObject:parseObject, field:field, edit:edit};
+})();
+
+// XDRIVE uses Xray's normal controls and raw textarea. Keep the complete document
+// behind those controls so editing one field cannot discard another outbound.
+var XdriveForm = (function() {
+	var editors = Object.create(null);
+	var parked = Object.create(null);
 	function isDrive(doc) {
 		var ob = get_xray_json_outbound(doc);
 		return ob && ob.streamSettings && ob.streamSettings.network === 'xdrive';
@@ -46,9 +119,9 @@ var XdriveForm = (function() {
 		delete parked[prefix];
 	}
 	function create(prefix, raw, keepCommon) {
-		var doc = raw ? parse(raw) : {outbounds:[{
+		var doc = raw ? XrayJson.parse(raw) : {outbounds:[{
 			protocol:'vless', settings:{vnext:[{users:[{}]}]},
-			streamSettings:{network:'xdrive', xdriveSettings:{service:'s3'}},
+			streamSettings:{network:'xdrive', security:'tls', xdriveSettings:{service:'s3'}},
 			mux:{enabled:true, concurrency:8, xudpConcurrency:8}
 		}]};
 		var ob = get_xray_json_outbound(doc);
@@ -83,7 +156,7 @@ var XdriveForm = (function() {
 				if (kind === 'flag') return v === true;
 				if (kind === 'alpn') return Array.isArray(v) && v.indexOf(protocol) >= 0;
 				if (v == null) return '';
-				if (kind === 'object') return format(v);
+				if (kind === 'object') return XrayJson.format(v);
 				return Array.isArray(v) ? v.join(',') : String(v);
 			}
 			var checkbox = kind === 'flag' || kind === 'alpn';
@@ -107,8 +180,7 @@ var XdriveForm = (function() {
 					v = Number(text);
 				} else if (kind === 'bool' && v !== undefined) v = text === 'true';
 				else if (kind === 'object' && v !== undefined) {
-					v = parse(text);
-					if (!v || typeof v !== 'object' || Array.isArray(v) || v instanceof NumericLiteral) throw new Error('FinalMask fm 需要 JSON 对象。');
+					v = XrayJson.parseObject(text);
 				} else if (kind === 'alpn') {
 					var protocols = Array.isArray(get(path)) ? get(path).slice() : [];
 					protocols = protocols.filter(function(p){return p !== protocol;});
@@ -129,7 +201,9 @@ var XdriveForm = (function() {
 		shared('xray_encryption','settings.vnext.0.users.0.encryption');
 		if (!raw) E(prefix+'_xray_flow').value = '';
 		shared('xray_flow','settings.vnext.0.users.0.flow');
-		shared('xray_network_security','streamSettings.security');
+		// New XDRIVE nodes start with TLS. Restored drafts and imported documents
+		// own their security choice, including an explicit or implicit "none".
+		bind(common, E(prefix+'_xray_network_security'), 'streamSettings.security', 'text', false);
 		shared('xray_fm','streamSettings.finalmask','object');
 		var securitySelect = E(prefix+'_xray_network_security');
 		var otherSecurity = $(securitySelect.options).filter(function() {
@@ -152,7 +226,8 @@ var XdriveForm = (function() {
 		securityFields(!raw || keepCommon);
 		function collect() { common.concat(secure,extra).forEach(function(save){save();}); }
 		function row(label, key, type, options) {
-			var id = prefix+'_xdrive_'+key.replace(/\./g,'_');
+			// UI-only controls. All values below travel together in the node's xray_json.
+			var id = 'xdrive_ui_'+prefix+'_'+key.replace(/\./g,'_');
 			var spec = {title:label, id:id, type:options?'select':(type==='password'?'password':'text'),
 				options:options, style:'width:100%;max-width:412px;box-sizing:border-box', data:{show:'xray_on x_json_off x_drive_on'}};
 			var tr = $(createFormFields([spec]));
@@ -216,7 +291,7 @@ var XdriveForm = (function() {
 		E(prefix+'_xray_network').value = 'xdrive';
 		renderStorage();
 		return {
-			text:function(){collect();return dirty?format(doc):raw;},
+			text:function(){collect();return dirty?XrayJson.format(doc):raw;},
 			remove:function(){rows.remove();otherSecurity.prop('disabled',false);addedOptions.remove();},
 			securityChanged:function(){secure.forEach(function(save){save();});securityFields(false);},
 			serviceDrafts:serviceDrafts
@@ -285,12 +360,5 @@ var XdriveForm = (function() {
 			alert(err.message);
 		}
 	}
-	function download(prefix) {
-		var text=read(prefix);
-		if (text===false) return;
-		try { JSON.parse(text || ''); } catch(err) { alert('请输入有效的 Xray JSON。'); return; }
-		var name=E(prefix+'_name');
-		downloadNodeJson(text,(name && name.value) || 'Xray');
-	}
-	return {load:load, reset:reset, change:change, read:read, download:download};
+	return {load:load, reset:reset, change:change, read:read};
 })();
