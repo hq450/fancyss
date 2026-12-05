@@ -1,0 +1,2 @@
+d2c728520a8dabf8b81530847214cf9a  tuic-client_arm64
+644882ef645af8eec615f3b9a2ec9923  tuic-client_armv7
