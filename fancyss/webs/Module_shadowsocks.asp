@@ -333,6 +333,9 @@ body.node-card-drag-active .node-card:not(.is-card-dragging):hover{transform:non
 .log-switch-btn{display:inline-flex;align-items:center;justify-content:center;min-width:88px;height:30px;padding:0 14px;border-radius:5px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#dce7f3;font-size:12px;line-height:1;cursor:pointer;transition:all .16s ease;}
 .log-switch-btn:hover{background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.22);}
 .log-switch-btn.active{background:linear-gradient(135deg,#2563eb,#37b4ff);border-color:rgba(70,160,255,0.48);color:#fff;box-shadow:0 8px 18px rgba(37,99,235,0.22);}
+.submgr-file-drop{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:120px;border:1px dashed currentColor;border-radius:6px;text-align:center;overflow-wrap:anywhere;padding:12px;cursor:pointer;}
+.submgr-file-drop:focus-within,.submgr-file-drop.is-over{outline:2px solid currentColor;outline-offset:-2px;}
+.submgr-file-drop input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;}
 .submgr-uri-box textarea{width:100%;min-height:260px;box-sizing:border-box;border-radius:5px;background:rgba(0,0,0,0.35);border:1px solid rgba(255,255,255,0.1);color:#fff;padding:12px 14px;line-height:1.7;resize:vertical;font-family:Menlo, Monaco, Consolas, "Courier New", monospace;}
 .submgr-uri-box textarea:focus{outline:none;border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,0.18);}
 body .submgr-layer .layui-layer-btn{text-align:center !important;padding:0 16px 14px !important;}
@@ -887,6 +890,9 @@ var subscribeManagerLayerIndex = null;
 var subscribeProfileEditorLayerIndex = null;
 var ssLinksLayerIndex = null;
 var subscribeManagerActiveTab = "profiles";
+var subscribeImportFile = null;
+var subscribeImportUploading = false;
+var subscribeLogFileUrl = "/_temp/ss_subscribe_log.txt";
 var subscribeProfilesLoading = false;
 var subscribeLogLayerIndex = null;
 var subscribeLogWs = null;
@@ -5943,10 +5949,16 @@ function render_subscription_manager_body() {
 	html += '<div class="submgr-tabs">';
 	html += '<a href="javascript:void(0);" class="submgr-tab' + (subscribeManagerActiveTab == "profiles" ? ' active' : '') + '" onclick="handle_subscription_manager_tab(\'profiles\')">订阅配置管理</a>';
 	html += '<a href="javascript:void(0);" class="submgr-tab' + (subscribeManagerActiveTab == "uri" ? ' active' : '') + '" onclick="handle_subscription_manager_tab(\'uri\')">链接 / JSON 导入</a>';
+	html += '<a href="javascript:void(0);" class="submgr-tab' + (subscribeManagerActiveTab == "file" ? ' active' : '') + '" onclick="handle_subscription_manager_tab(\'file\')">本地文件导入</a>';
 	html += '</div>';
 	if (subscribeManagerActiveTab == "uri") {
 		html += '<div class="submgr-toolbar"><div class="submgr-toolbar-note">粘贴分享链接、完整 XDRIVE 客户端 JSON，或选择 JSON 文件。此处保存为本地节点。</div></div>';
 		html += '<div class="submgr-uri-box"><textarea id="submgr_uri_input" placeholder="粘贴 XDRIVE JSON 或填入 ss://、ssr://、vmess://、vless://、trojan://、hy2://、hysteria2://、tuic://、naive+https://、naive+quic://、anytls:// 等链接，支持多行。"></textarea><label>选择 JSON 文件 <input type="file" accept=".json,application/json" onchange="readXdriveImportFile(this)"></label></div>';
+	} else if (subscribeManagerActiveTab == "file") {
+		html += '<div class="submgr-toolbar-note">从 Clash / Mihomo 的 proxies 导入本地节点，重复项跳过。YAML 支持 SS、Trojan' + (PKG_TYPE == "full" ? "、AnyTLS" : "") + '，文本文件支持分享链接。</div>';
+		html += '<label class="submgr-file-drop" ondragover="event.preventDefault();this.classList.add(\'is-over\')" ondragleave="this.classList.remove(\'is-over\')" ondrop="event.preventDefault();this.classList.remove(\'is-over\');select_subscription_file(event.dataTransfer.files)">';
+		html += '<strong id="submgr_filename">选择文件或拖到此处</strong><span>.yaml / .yml / .txt，最多 4 MiB</span>';
+		html += '<input type="file" accept=".yaml,.yml,.txt" aria-label="选择本地节点文件" onchange="select_subscription_file(this.files);this.value=\'\'"></label>';
 	} else {
 		html += render_subscription_profiles_cards();
 	}
@@ -5968,8 +5980,8 @@ function update_subscription_manager_buttons() {
 	var btn0 = btnBox.find(".layui-layer-btn0");
 	var btn1 = btnBox.find(".layui-layer-btn1");
 	var btn2 = btnBox.find(".layui-layer-btn2");
-	if (subscribeManagerActiveTab == "uri") {
-		btn0.text("解析并保存为节点").show();
+	if (subscribeManagerActiveTab == "uri" || subscribeManagerActiveTab == "file") {
+		btn0.text(subscribeManagerActiveTab == "uri" ? "解析并保存为节点" : (subscribeImportUploading ? "正在上传…" : "导入本地节点")).show();
 		btn1.hide();
 		btn2.text("关闭窗口").show();
 	} else {
@@ -5982,6 +5994,9 @@ function render_subscription_manager() {
 	var root = $("#subscription_manager_root");
 	if (root.length) {
 		root.html(render_subscription_manager_body());
+		if (subscribeManagerActiveTab == "file" && subscribeImportFile) {
+			$("#submgr_filename").text(subscribeImportFile.name);
+		}
 		update_subscription_manager_buttons();
 		adjust_subscription_manager_layer_height();
 	}
@@ -6003,7 +6018,8 @@ function wait_subscription_profiles_until(checkFn, cb, attempt) {
 	});
 }
 function handle_subscription_manager_tab(tabKey) {
-	subscribeManagerActiveTab = tabKey == "uri" ? "uri" : "profiles";
+	subscribeImportFile = null;
+	subscribeManagerActiveTab = tabKey == "uri" || tabKey == "file" ? tabKey : "profiles";
 	render_subscription_manager();
 }
 function open_subscription_manager() {
@@ -6033,13 +6049,15 @@ function open_subscription_manager() {
 		yes: function(index) {
 			if (subscribeManagerActiveTab == "uri") {
 				submit_subscription_uri_from_manager();
+			} else if (subscribeManagerActiveTab == "file") {
+				submit_subscription_file();
 			} else {
 				open_subscription_profile_editor('');
 			}
 			return false;
 		},
 		btn2: function(index) {
-			if (subscribeManagerActiveTab == "uri") {
+			if (subscribeManagerActiveTab != "profiles") {
 				return false;
 			}
 			sync_subscription_profiles('');
@@ -6050,6 +6068,7 @@ function open_subscription_manager() {
 		},
 		end: function() {
 			subscribeManagerLayerIndex = null;
+			subscribeImportFile = null;
 		}
 	});
 }
@@ -6413,6 +6432,43 @@ function submit_subscription_uri_from_manager() {
 	};
 	push_subscription_data("4", dbus_post, "分享链接导入日志", "", true);
 	return false;
+}
+function select_subscription_file(files) {
+	if (subscribeImportUploading) return;
+	subscribeImportFile = null;
+	$("#submgr_filename").text("选择文件或拖到此处");
+	if (!files || !files.length) return;
+	var file = files[0];
+	if (files.length != 1 || !/\.(yaml|yml|txt)$/i.test(file.name) || !file.size || file.size > 4194304) {
+		alert("请选择一个非空的 .yaml、.yml 或 .txt 文件，最多 4 MiB。");
+		return;
+	}
+	subscribeImportFile = file;
+	$("#submgr_filename").text(file.name);
+}
+function submit_subscription_file() {
+	if (subscribeImportUploading) return;
+	if (!subscribeImportFile) { alert("请先选择本地节点文件。"); return; }
+	var bytes = new Uint8Array(16);
+	window.crypto.getRandomValues(bytes);
+	var token = Array.prototype.map.call(bytes, function(b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+	var name = "fss_import_" + token + ".yaml";
+	var data = new FormData();
+	data.append(name, subscribeImportFile, name);
+	subscribeImportUploading = true;
+	update_subscription_manager_buttons();
+	$.ajax({
+		url: "/_upload", type: "POST", data: data, processData: false, contentType: false,
+		success: function() {
+			subscribeImportFile = null;
+			push_subscription_data("5", {}, "本地文件导入日志", token, true);
+		},
+		error: function() { alert("上传失败，请重新选择文件后重试。"); },
+		complete: function() {
+			subscribeImportUploading = false;
+			update_subscription_manager_buttons();
+		}
+	});
 }
 function get_legacy_node_ids() {
 	var ids = [];
@@ -8236,7 +8292,7 @@ function poll_subscription_log(reset) {
 	poll_text_file({
 		key: "subscribe_log",
 		reset: reset === true,
-		url: '/_temp/ss_subscribe_log.txt',
+		url: subscribeLogFileUrl,
 		dataType: 'text',
 		onSuccess: function(response, state) {
 			var retArea = E("submgr_log_textarea");
@@ -8371,6 +8427,12 @@ function push_subscription_data(action, obj, title, profileId, affectsNodeList) 
 	var id = parseInt(Math.random() * 100000000);
 	var useWsLog = is_ws_available();
 	var postData = {"id": id, "method": "ss_node_subscribe.sh", "params": [action], "fields": obj || {}};
+	subscribeLogFileUrl = "/_temp/ss_subscribe_log.txt";
+	if (action == "5") {
+		if (!/^[a-f0-9]{32}$/.test(profileId)) return;
+		postData.params.push(profileId);
+		subscribeLogFileUrl = "/_temp/ss_import_" + profileId + ".log";
+	}
 	var fields = obj || {};
 	clear_text_file_poll_state("subscribe_log");
 	subscribeLogRefreshNodesAfterDone = !!affectsNodeList;

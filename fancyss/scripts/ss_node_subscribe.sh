@@ -175,7 +175,6 @@ sub_refresh_runtime_caches_async(){
 	) &
 }
 
-sub_init_storage_schema
 
 # 20230701: unset inherited hotplug/environment variables that may interfere with execution.
 unset usb2jffs_time_hour
@@ -4340,6 +4339,9 @@ sub_append_nodes_schema2(){
 		rm -f "${normalized_tmp}" "${plan_tmp}" >/dev/null 2>&1
 	fi
 
+	# A preflighted native append has assigned IDs. Its caller rolls back a failed write.
+	[ "${3:-}" != native ] || return 1
+
 	old_order_csv=$(dbus get fss_node_order)
 	next_id=$(dbus get fss_node_next_id)
 	[ -n "${next_id}" ] || next_id=1
@@ -4616,20 +4618,14 @@ set_lock(){
 		return 0
 	fi
 	flock -n 233 || {
-		local PID1=$$
-		local PID2=$(ps|grep -w "ss_node_subscribe.sh"|grep -vw "grep"|grep -vw ${PID1})
-		if [ -n "${PID2}" ];then
-			echo_date "订阅脚本已经在运行，请稍候再试！"
-			exit 1			
-		else
-			rm -rf ${LOCK_FILE}
-		fi
+		echo_date "订阅任务正在运行，请稍后再试。"
+		exit 1
 	}
 }
 
 unset_lock(){
+	# Waiting jobs hold this inode too. Keep the lock file for the next opener.
 	flock -u 233
-	rm -rf "${LOCK_FILE}"
 }
 
 count_start(){
@@ -4839,7 +4835,7 @@ json2skipd(){
 	local file_name=$1
 	if [ "${SUB_STORAGE_SCHEMA}" = "2" ];then
 		if [ "${SUB_FAST_APPEND}" = "1" ];then
-			sub_append_nodes_schema2 "${DIR}/${file_name}.txt" "${SUB_FAST_APPEND_REUSE}" || {
+			sub_append_nodes_schema2 "${DIR}/${file_name}.txt" "${SUB_FAST_APPEND_REUSE}" "${2:-}" || {
 				SUB_FAST_APPEND=0
 				SUB_FAST_APPEND_REUSE=1
 				return 1
@@ -8207,7 +8203,11 @@ start_offline_update() {
 }
 
 SUB_SELECTED_PROFILE_ID=""
-if [ "$1" = "3" ] && [ -n "$2" ]; then
+if [ "$1" = "5" ] && [ "$#" -le 2 ]; then
+	SH_ARG=5
+	WEB_ACTION=0
+	SUB_IMPORT_TOKEN="$2"
+elif [ "$1" = "3" ] && [ -n "$2" ]; then
 	SUB_SELECTED_PROFILE_ID="$2"
 	SH_ARG="$1"
 	WEB_ACTION=0
@@ -8217,9 +8217,11 @@ elif [ -z "$2" -a -n "$1" ];then
 elif [ -n "$2" -a -n "$1" ];then
 	SH_ARG=$2
 	[ "$2" = "3" ] && [ -n "$3" ] && SUB_SELECTED_PROFILE_ID="$3"
+	[ "$2" = "5" ] && SUB_IMPORT_TOKEN="$3"
 	WEB_ACTION=1
 fi
 
+[ "$SH_ARG" = "5" ] || sub_init_storage_schema
 case $SH_ARG in
 0)
 	# 删除所有节点
@@ -8283,5 +8285,26 @@ case $SH_ARG in
 	start_offline_update | tee -a $LOG_FILE
 	echo XU6J03M6 | tee -a $LOG_FILE
 	unset_lock
+	;;
+5)
+	[ "${WEB_ACTION}" = "1" ] && http_response "$1"
+	case "${SUB_IMPORT_TOKEN}" in ""|*[!0-9a-f]*) exit 1 ;; esac
+	[ "${#SUB_IMPORT_TOKEN}" -eq 32 ] || exit 1
+	umask 077
+	LOG_FILE="/tmp/upload/ss_import_${SUB_IMPORT_TOKEN}.log"
+	find /tmp/upload -maxdepth 1 -type f -mtime +0 2>/dev/null |
+		grep -E '^/tmp/upload/(ss_import_[0-9a-f]{32}\.log|fss_import_[0-9a-f]{32}\.yaml)$' |
+		while IFS= read -r expired; do rm -f "$expired"; done
+	# An HTTP retry or a WS fallback can present the same upload twice.
+	if ! (set -C; : > "$LOG_FILE") 2>/dev/null; then
+		[ ! -f "$LOG_FILE" ] || cat "$LOG_FILE"
+		exit 1
+	fi
+	. /koolshare/scripts/ss_local_import.sh
+	sub_import_local_file "${SUB_IMPORT_TOKEN}" > "$LOG_FILE" 2>&1
+	rc=$?
+	cat "$LOG_FILE"
+	echo XU6J03M6 | tee -a "$LOG_FILE"
+	exit "$rc"
 	;;
 esac
