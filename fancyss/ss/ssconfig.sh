@@ -5342,6 +5342,12 @@ start_anytls(){
 		close_in_five flag
 	}
 
+	local extra_args
+	extra_args=$(fss_anytls_flags "$ss_basic_anytls_no_reuse" "$ss_basic_anytls_dial_timeout" "$ss_basic_anytls_idle_check" "$ss_basic_anytls_idle_timeout" "$ss_basic_anytls_min_idle") || {
+		echo_date "AnyTLS 会话或超时参数无效，请检查节点设置。"
+		close_in_five flag
+		return 1
+	}
 	server_addr="$(anytls_hostport "${ss_basic_anytls_server}" "${ss_basic_anytls_port}")"
 	printf '%s' "${ss_basic_anytls_pass}" > "${pass_file}"
 	if [ "${ss_basic_anytls_ai}" = "1" ]; then
@@ -5356,9 +5362,9 @@ start_anytls(){
 
 	echo_date "开启AnyTLS客户端进程..."
 	if [ -n "${ss_basic_anytls_sni}" ]; then
-		run_bg /koolshare/bin/anytls-zig -server "${server_addr}" --password-file "${pass_file}" -l 127.0.0.1:23456 -sni "${ss_basic_anytls_sni}" "${verify_arg}"
+		run_bg /koolshare/bin/anytls-zig -server "${server_addr}" --password-file "${pass_file}" -l 127.0.0.1:23456 -sni "${ss_basic_anytls_sni}" "${verify_arg}" ${extra_args}
 	else
-		run_bg /koolshare/bin/anytls-zig -server "${server_addr}" --password-file "${pass_file}" -l 127.0.0.1:23456 "${verify_arg}"
+		run_bg /koolshare/bin/anytls-zig -server "${server_addr}" --password-file "${pass_file}" -l 127.0.0.1:23456 "${verify_arg}" ${extra_args}
 	fi
 	detect_running_status3 anytls-zig 23456 1 force
 }

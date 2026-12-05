@@ -66,7 +66,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] PR #33913 本地 Clash YAML 文件导入已适配为本地节点，重复项跳过。RT-AX89X full/lite 已验证正常导入、无效文件、写入失败回滚和主备、分流引用保留。[实测记录](../reports/local-clash-import-33913.md)
 - [x] #33901 / PR #33944 已在 RT-AX89X 连同一洛杉矶节点做 Zig/Go 短时加压、测速、回收和断线恢复对照，保留 Zig。[实测与协议差异](../reports/anytls-zig-go-33944.md)
 - [x] AnyTLS Zig 0.1.7 已修复旧内核 CA、实现空闲会话复用与回收，完成 RT-AX89X 严格 TLS 正反对照、冷热连接、上下行、短时加压和断线恢复。[实机结果](../reports/anytls-zig-session-20261205.md)
-- [ ] AnyTLS 后续单独核对动态 padding、DNS/TCP 建连总期限、其它平台互操作及长时资源走势。
+- [x] AnyTLS 0.1.8 对齐动态 padding 和 DNS/TCP/TLS 总超时，贯通五项会话设置，在 RT-AX89X 验证主启动、测速、断线恢复与订阅往返。[字段与实测数据](../reports/anytls-parity-20261205.md)
+- [ ] AnyTLS 在其它架构补做互操作和长时资源曲线，继续跟踪跨洋短文件下载差异。
 
 ## 5. 发版与回退验证
 

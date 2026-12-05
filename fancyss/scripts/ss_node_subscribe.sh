@@ -25,7 +25,7 @@ SUB_RAW_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/raw"
 SUB_PARSED_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/parsed"
 # 订阅缓存的 raw / parsed / meta 都放在持久化目录。
 # 每次调整 meta 结构或缓存判定语义时，递增 schema 即可触发重建。
-SUB_PARSED_CACHE_META_SCHEMA="9"
+SUB_PARSED_CACHE_META_SCHEMA="10"
 # Match node-tool defaults before deriving the subscription node identity.
 SUB_XRAY_DEFAULTS='{"xray_alterid":"0","xray_encryption":"none","xray_network":"tcp","xray_headtype_tcp":"none","xray_headtype_kcp":"none","xray_headtype_quic":"none","xray_grpc_mode":"gun","xray_xhttp_mode":"auto","xray_network_security":"none"}'
 # Keep numeric literals intact when comparing or writing complete advanced node documents.
@@ -6807,90 +6807,59 @@ add_naive_node(){
 }
 
 add_anytls_node(){
-	local decode_link="$1"
-	local action="$2"
-	local decode_link=$(printf '%s' "${decode_link}" | urldecode)
-	unset anytls_main anytls_authority anytls_query anytls_auth anytls_hostport anytls_pass anytls_server anytls_port anytls_remarks anytls_group anytls_group_hash anytls_sni anytls_ai
-
-	anytls_main="${decode_link%%#*}"
-	if [ "${anytls_main#*\?}" != "${anytls_main}" ];then
-		anytls_authority="${anytls_main%%\?*}"
-		anytls_query="${anytls_main#*\?}"
-	else
-		anytls_authority="${anytls_main}"
-		anytls_query=""
-	fi
-	anytls_authority="${anytls_authority%/}"
-
-	if [ "${decode_link#*#}" != "${decode_link}" ];then
-		anytls_remarks=$(printf '%s' "${decode_link#*#}" | urldecode)
-	fi
-
-	if [ "${anytls_authority##*@}" != "${anytls_authority}" ];then
-		anytls_auth="${anytls_authority%@*}"
-		anytls_hostport="${anytls_authority##*@}"
-	else
-		anytls_auth=""
-		anytls_hostport="${anytls_authority}"
-	fi
-
-	anytls_pass=$(printf '%s' "${anytls_auth}" | urldecode)
-	[ -z "${anytls_pass}" ] && anytls_pass=$(sub_uri_query_value "${decode_link}" "password" | urldecode)
-	[ -z "${anytls_pass}" ] && anytls_pass=$(sub_uri_query_value "${decode_link}" "passwd" | urldecode)
-	[ -z "${anytls_pass}" ] && anytls_pass=$(sub_uri_query_value "${decode_link}" "token" | urldecode)
-
-	local hostinfo
-	hostinfo=$(sub_uri_split_host_port "${anytls_hostport}")
-	anytls_server=$(printf '%s' "${hostinfo}" | awk -F'\t' '{print $1}')
-	anytls_port=$(printf '%s' "${hostinfo}" | awk -F'\t' '{print $2}')
-	[ -z "${anytls_port}" ] && anytls_port="443"
-	[ -z "${anytls_remarks}" ] && anytls_remarks="${anytls_server}"
-
-	anytls_sni=$(sub_uri_query_value "${decode_link}" "sni" | urldecode)
-	anytls_ai=$(sub_uri_query_bool "${decode_link}" "insecure")
-	[ -z "${anytls_ai}" ] && anytls_ai=$(sub_uri_query_bool "${decode_link}" "allowInsecure")
-	[ -z "${anytls_ai}" ] && anytls_ai=$(sub_uri_query_bool "${decode_link}" "allow_insecure")
-	[ -z "${anytls_ai}" ] && anytls_ai=$(sub_uri_query_bool "${decode_link}" "skip_cert_verify")
-	[ "${SUB_AI}" == "1" ] && anytls_ai="1"
-
-	if [ "${action}" == "1" ];then
-		anytls_group=${DOMAIN_NAME}
-		anytls_group_hash="${anytls_group}_${SUB_SOURCE_TAG}"
-	elif [ "${action}" == "2" ]; then
-		anytls_group=""
-		anytls_group_hash=""
-	fi
-
-	if [ -z "${anytls_server}" -o -z "${anytls_port}" -o -z "${anytls_pass}" ];then
-		echo_date "🔴AnyTLS节点：检测到一个错误节点，跳过！"
+	local link="$1" action="$2" main authority query="" auth="" hostport hostinfo server port password name="" sni ai group="" output node_json
+	local reuse dial check idle keep
+	main="${link%%#*}"
+	authority="${main%%\?*}"; authority="${authority%/}"
+	[ "$main" = "${main#*\?}" ] || query="${main#*\?}"
+	hostport="${authority##*@}"
+	[ "$hostport" = "$authority" ] || auth="${authority%@*}"
+	password=$(sub_uri_percent_decode "$auth") || return 1
+	[ -n "$password" ] || password=$(sub_uri_decoded_param "$query" password passwd token) || return 1
+	hostinfo=$(sub_uri_split_host_port "$hostport")
+	server=$(printf '%s' "$hostinfo" | cut -f1)
+	port=$(printf '%s' "$hostinfo" | cut -f2)
+	port=${port:-443}
+	if [ -z "$server" ] || [ -z "$password" ]; then
+		echo_date "⚠️AnyTLS 节点缺少服务器或密码，已跳过。"
 		return 1
 	fi
-
-	if [ "${action}" == "1" ]; then
-		filter_nodes "anytls" "${anytls_remarks}" "${anytls_server}"
-		if [ "$?" != "0" ];then
-			return 1
-		fi
+	port=$(fss_anytls_uint "$port" 1 65535 count) || return 1
+	[ "$link" = "${link#*#}" ] || name=$(sub_uri_percent_decode "${link#*#}") || return 1
+	name=${name:-$server}
+	output="${DIR}/offline_node_new.txt"
+	if [ "$action" = 1 ]; then
+		filter_nodes anytls "$name" "$server" || return 1
+		group="${DOMAIN_NAME}_${SUB_SOURCE_TAG}"
+		output="${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt"
 	fi
+	sni=$(sub_uri_decoded_param "$query" sni) || return 1
+	ai=$(sub_tuic_bool "$query" insecure allowInsecure allow_insecure skip_cert_verify) || return 1
+	if [ "$ai" = true ] || [ "$SUB_AI" = 1 ]; then ai=1; else ai=""; fi
+	reuse=$(sub_tuic_bool "$query" disable-reuse) &&
+		dial=$(sub_anytls_number "$query" dial-timeout 1 3600 seconds) &&
+		check=$(sub_anytls_number "$query" idle-session-check-interval 6 86400 seconds) &&
+		idle=$(sub_anytls_number "$query" idle-session-timeout 6 86400 seconds) &&
+		keep=$(sub_anytls_number "$query" min-idle-session 0 32 count) || {
+		echo_date "⚠️AnyTLS 会话或超时参数无效，已跳过节点。"
+		return 1
+	}
+	[ "$reuse" = true ] && reuse=1 || reuse=""
+	node_json=$(printf '%s' "$password" | run jq -Rsc --arg name "$name" --arg group "$group" --arg mode "$SUB_MODE" \
+		--arg server "$server" --arg port "$port" --arg sni "$sni" --arg ai "$ai" --arg reuse "$reuse" \
+		--arg dial "$dial" --arg check "$check" --arg idle "$idle" --arg keep "$keep" '
+		{type:"9",name:$name,group:$group,mode:$mode,anytls_server:$server,anytls_port:$port,anytls_pass:.,
+		 anytls_sni:$sni,anytls_ai:$ai,anytls_no_reuse:$reuse,anytls_dial_timeout:$dial,
+		 anytls_idle_check:$check,anytls_idle_timeout:$idle,anytls_min_idle:$keep} | with_entries(select(.value!=""))'
+	) || return 1
+	sub_log_node_success "🟨AnyTLS节点：${name}"
+	json_write_object "$output" "$node_json"
+}
 
-	sub_log_node_success "🟨AnyTLS节点：${anytls_remarks}"
-
-	json_init
-	json_add_string group "${anytls_group_hash}"
-	json_add_string mode "${SUB_MODE}"
-	json_add_string name "${anytls_remarks}"
-	json_add_string anytls_server "${anytls_server}"
-	json_add_string anytls_port "${anytls_port}"
-	json_add_string anytls_pass "${anytls_pass}"
-	json_add_string anytls_sni "${anytls_sni}"
-	json_add_string anytls_ai "${anytls_ai}"
-	json_add_string type "9"
-
-	if [ "${action}" == "1" ];then
-		json_write_object ${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt
-	elif [ "${action}" == "2" ]; then
-		json_write_object ${DIR}/offline_node_new.txt
-	fi
+sub_anytls_number(){
+	local value
+	value=$(sub_uri_decoded_param "$1" "$2") || return 1
+	fss_anytls_uint "$value" "$3" "$4" "$5"
 }
 
 # Decode URI components once. A literal plus is data in a TUIC password.

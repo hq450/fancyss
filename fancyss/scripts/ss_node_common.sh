@@ -1454,7 +1454,7 @@ fss_prune_node_json() {
 				$k == "anytls_server"
 				or $k == "anytls_port"
 				or $k == "anytls_pass"
-				or $k == "anytls_sni"
+				or $k == "anytls_sni" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle"
 				or $k == "anytls_ai"
 			else
 				false
@@ -2200,7 +2200,7 @@ fss_legacy_node_dump_to_v2_tsv() {
 			elif $type == "8" then
 				$k == "hy2_server" or $k == "hy2_port" or $k == "hy2_hop_interval" or $k == "hy2_pass" or $k == "hy2_up" or $k == "hy2_dl" or $k == "hy2_obfs" or $k == "hy2_obfs_pass" or $k == "hy2_sni" or $k == "hy2_pcs" or $k == "hy2_vcn" or $k == "hy2_ai" or $k == "hy2_tfo" or $k == "hy2_cg"
 			elif $type == "9" then
-				$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_ai"
+				$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle" or $k == "anytls_ai"
 			else
 				false
 			end;
@@ -4501,7 +4501,7 @@ fss_restore_native_backup_v2() {
 				elif $type == "8" then
 					$k == "hy2_server" or $k == "hy2_port" or $k == "hy2_hop_interval" or $k == "hy2_pass" or $k == "hy2_up" or $k == "hy2_dl" or $k == "hy2_obfs" or $k == "hy2_obfs_pass" or $k == "hy2_sni" or $k == "hy2_pcs" or $k == "hy2_vcn" or $k == "hy2_ai" or $k == "hy2_tfo" or $k == "hy2_cg"
 				elif $type == "9" then
-					$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_ai"
+					$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle" or $k == "anytls_ai"
 				else
 					false
 				end;
@@ -4609,4 +4609,33 @@ fss_restore_native_backup_v2() {
 
 	rm -rf "${tmp_dir}"
 	return 0
+}
+
+# Normalize optional AnyTLS integer settings before they enter a command line.
+fss_anytls_uint(){
+	local value="$1" min="$2" max="$3"
+	[ -n "$value" ] || return 0
+	[ "$4" != "seconds" ] || value="${value%s}"
+	case "$value" in ''|*[!0-9]*) return 1 ;; esac
+	while [ "${value#0}" != "$value" ] && [ "$value" != 0 ]; do value="${value#0}"; done
+	[ "${#value}" -le 5 ] && [ "$value" -ge "$min" ] && [ "$value" -le "$max" ] || return 1
+	printf '%s' "$value"
+}
+
+fss_anytls_flags(){
+	local result="" flag min max kind value
+	case "$1" in 1) result=" --no-reuse" ;; 0|'') ;; *) return 1 ;; esac
+	shift
+	for flag in dial-timeout idle-session-check-interval idle-session-timeout min-idle-session; do
+		kind=seconds
+		case "$flag" in
+		dial-timeout) min=1; max=3600 ;;
+		min-idle-session) min=0; max=32; kind=count ;;
+		*) min=6; max=86400 ;;
+		esac
+		value=$(fss_anytls_uint "$1" "$min" "$max" "$kind") || return 1
+		[ -z "$value" ] || result="$result --$flag $value"
+		shift
+	done
+	printf '%s' "$result"
 }

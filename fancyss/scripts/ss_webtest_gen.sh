@@ -130,6 +130,14 @@ wt_shell_quote() {
 	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+wt_anytls_extra_args(){
+	fss_anytls_flags "$(wt_node_get_plain anytls_no_reuse "$1")" \
+		"$(wt_node_get_plain anytls_dial_timeout "$1")" \
+		"$(wt_node_get_plain anytls_idle_check "$1")" \
+		"$(wt_node_get_plain anytls_idle_timeout "$1")" \
+		"$(wt_node_get_plain anytls_min_idle "$1")"
+}
+
 wt_anytls_hostport() {
 	local host="$1"
 	local port="$2"
@@ -1116,7 +1124,7 @@ wt_gen_anytls_outbound() {
 	local anytls_port=""
 	local anytls_pass=""
 	local anytls_sni=""
-	local anytls_ai=""
+	local anytls_ai="" extra_args=""
 	local socks5_port=""
 	local server_addr=""
 	local sni_arg=""
@@ -1127,6 +1135,7 @@ wt_gen_anytls_outbound() {
 	anytls_port=$(wt_node_get_plain anytls_port "${nu}")
 	anytls_pass=$(wt_node_get_plain anytls_pass "${nu}")
 	anytls_sni=$(wt_node_get_plain anytls_sni "${nu}")
+	extra_args=$(wt_anytls_extra_args "${nu}") || return 1
 	anytls_ai=$(wt_node_get_plain anytls_ai "${nu}")
 	[ -n "${anytls_server}" ] || return 1
 	[ -n "${anytls_port}" ] || anytls_port="443"
@@ -1177,7 +1186,7 @@ wt_gen_anytls_outbound() {
 			[ -n "\${_pid}" ] && kill "\${_pid}" >/dev/null 2>&1 || true
 			rm -f "${pid_file}"
 		fi
-		"/koolshare/bin/anytls-zig" -server $(wt_shell_quote "${server_addr}") --password-file $(wt_shell_quote "${pass_file}") -l $(wt_shell_quote "127.0.0.1:${socks5_port}")${sni_arg}${verify_arg} >/dev/null 2>&1 &
+		"/koolshare/bin/anytls-zig" -server $(wt_shell_quote "${server_addr}") --password-file $(wt_shell_quote "${pass_file}") -l $(wt_shell_quote "127.0.0.1:${socks5_port}")${sni_arg}${verify_arg}${extra_args} >/dev/null 2>&1 &
 		echo \$! > "${pid_file}"
 	EOF
 	cat >"${stop_file}" <<-EOF
