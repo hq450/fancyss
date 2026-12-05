@@ -5983,9 +5983,11 @@ dns_hijack_control() {
 	local type=${1:-4}
 	if [ "${type}" == "4" ];then
 		local iptab=iptables
+		local udp_chain=SHADOWSOCKS
 		local chain_prefix=SHADOWSOCKS_DNS
 	elif [ "${type}" == "6" ];then
 		local iptab=ip6tables
+		local udp_chain=SHADOWSOCKS6
 		local chain_prefix=SHADOWSOCKS6_DNS
 	fi
 	
@@ -5993,7 +5995,8 @@ dns_hijack_control() {
 		for VLAN_INDEX in ${VLAN_INDEXS}
 		do
 			if [ "${type}" == "4" ];then
-				local dest_ipaddr=$(ifconfig br${VLAN_INDEX} | grep "inet addr" | awk '{print $2}'|awk -F ":" '{print $2}')
+				local dest_ipaddr=$(ifconfig br${VLAN_INDEX} | awk -F "inet addr:" 'NF > 1 {split($2, addr, " "); print addr[1]; exit}')
+				[ -n "${dest_ipaddr}" ] || continue
 			else
 				local dest_ipaddr=$(ip -6 addr show dev br${VLAN_INDEX} scope global 2>/dev/null | awk '/inet6/ {print $2}' | head -n1 | awk -F "/" '{print $1}')
 				if [ -z "${dest_ipaddr}" ];then
@@ -6009,11 +6012,11 @@ dns_hijack_control() {
 					if [ "${proxy_mode}" == "0" ]; then
 						if [ "${type}" == "4" ];then
 							local source_rule=$(get_acl_source_rule4 ${acl})
-							${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule} -p udp -j RETURN
+							${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule} -p udp -j RETURN || return 1
 						else
 							local source_rule6=$(get_acl_source_rule6 ${acl})
 							if [ -n "${source_rule6}" ]; then
-								${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule6} -p udp -j RETURN
+								${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule6} -p udp -j RETURN || return 1
 							elif acl_is_cidr_rule "${ipaddr}"; then
 								echo_date "IPv6 DNS劫持：ACL【${ipaddr}】为CIDR规则，无法按设备豁免DNS劫持，继续按IPv6默认DNS规则处理。"
 							else
@@ -6024,9 +6027,13 @@ dns_hijack_control() {
 				done
 			fi
 			if [ "${type}" == "4" ];then
-				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to ${dest_ipaddr}:53
+				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to ${dest_ipaddr}:53 || return 1
 			else
-				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to-destination [${dest_ipaddr}]:53
+				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to-destination [${dest_ipaddr}]:53 || return 1
+			fi
+			# Leave LAN UDP DNS to the NAT chain, including its direct ACL exemptions.
+			if [ "${mangle}" != "0" ] && ! ${iptab} -t mangle -C ${udp_chain} -i br${VLAN_INDEX} -p udp --dport 53 -j RETURN >/dev/null 2>&1; then
+				${iptab} -t mangle -I ${udp_chain} -i br${VLAN_INDEX} -p udp --dport 53 -j RETURN || return 1
 			fi
 		done
 	fi
@@ -6447,12 +6454,6 @@ _start_iptables() {
 
 	# IP/cidr/白域名 白名单控制（不go proxy）
 	append_if_not_exists mangle -A SHADOWSOCKS -p udp -m set --match-set ignlist dst -j RETURN
-	if [ "$ss_basic_dns_hijack" == "1" ]; then
-		for VLAN_INDEX in ${VLAN_INDEXS}
-		do
-			append_if_not_exists mangle -A SHADOWSOCKS -i br${VLAN_INDEX} -p udp --dport 53 -j RETURN
-		done
-	fi
 
 	# 创建gfw模式udp rule
 	ensure_chain mangle SHADOWSOCKS_GFW
@@ -6573,7 +6574,7 @@ _start_iptables() {
 	apply_quic_block
 	
 	# DNS 劫持
-	dns_hijack_control 4
+	dns_hijack_control 4 || return 1
 	#-----------------------FOR ROUTER---------------------
 	# router itself
 	if [ "${ss_basic_mode}" != "6" ];then
@@ -6616,7 +6617,7 @@ _start_iptables() {
 		#append_if_not_exists nat -I PREROUTING "$INSET_NU_DNS" -p udp ! -s ${lan_ipaddr} --dport 53 -j SHADOWSOCKS_DNS
 		for VLAN_INDEX in ${VLAN_INDEXS}
 		do
-			iptables -t nat -I PREROUTING "${INSET_NU_DNS}" -i br${VLAN_INDEX} -p udp -m udp --dport 53 -j SHADOWSOCKS_DNS_${VLAN_INDEX}
+			iptables -t nat -I PREROUTING "${INSET_NU_DNS}" -i br${VLAN_INDEX} -p udp -m udp --dport 53 -j SHADOWSOCKS_DNS_${VLAN_INDEX} || return 1
 			let INSET_NU_DNS+=1
 		done
 	else
@@ -6709,14 +6710,6 @@ _start_ipv6_iptables() {
 
 	ensure_chain6 mangle SHADOWSOCKS6 || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6 -p udp -m set --match-set ignlist6 dst -j RETURN || return 1
-	if [ "$ss_basic_dns_hijack" == "1" ]; then
-		for VLAN_INDEX in ${VLAN_INDEXS}
-		do
-			local br_ipv6=$(ip -6 addr show dev br${VLAN_INDEX} scope global 2>/dev/null | awk '/inet6/ {print $2}' | head -n1)
-			[ -z "${br_ipv6}" ] && continue
-			append_if_not_exists6 mangle -A SHADOWSOCKS6 -i br${VLAN_INDEX} -p udp --dport 53 -j RETURN || return 1
-		done
-	fi
 
 	ensure_chain6 mangle SHADOWSOCKS6_GFW || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_GFW -p udp -m set --match-set white_list6 dst -j RETURN || return 1
