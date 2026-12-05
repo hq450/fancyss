@@ -6,241 +6,291 @@ function readXdriveImportFile(input) {
 	reader.readAsText(input.files[0]);
 }
 
-// The complete node document is the editable model. Only changed controls write to it.
-function openXdriveEditor(prefix) {
-	var output = E(prefix + '_xray_json');
-	var custom = E(prefix + '_xray_use_json');
-	var raw = custom.checked ? output.value.trim() : '';
-	var draft;
-	var serviceDrafts = Object.create(null);
+// XDRIVE uses Xray's normal controls and raw textarea. Keep the complete document
+// behind those controls so editing one field cannot discard another outbound.
+var XdriveForm = (function() {
+	var editors = Object.create(null);
+	var parked = Object.create(null);
 	var jsonTokens = /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
-
-	// Keep the original spelling of numeric literals outside the edited controls.
-	// JSON.parse alone rounds large integers in otherwise unrelated extensions.
 	function NumericLiteral(text) { this.text = text; }
 	NumericLiteral.prototype.toString = function() { return this.text; };
-
-	function formatDraft() {
-		var numbers = [];
-		var encoded = JSON.stringify(draft, function(key, value) {
-			if (value instanceof NumericLiteral) {
-				numbers.push(value.text);
-				return 0;
-			}
-			if (typeof value === 'number') numbers.push(String(value));
-			return value;
-		}, 2);
-		var i = 0;
-		return encoded.replace(jsonTokens, function(token) { return token[0] === '"' ? token : numbers[i++]; });
-	}
-
-	function emptyConfig() {
-		return {outbounds: [{
-			protocol: 'vless',
-			settings: {vnext: [{address: '', port: 443, users: [{id: '', encryption: ''}]}]},
-			streamSettings: {network: 'xdrive', security: 'tls', xdriveSettings: {service: 's3'}},
-			mux: {enabled: true, concurrency: 8, xudpConcurrency: 8}
-		}]};
-	}
 	function parse(text) {
-		var doc = JSON.parse(text);
 		var numbers = [];
 		var indexed = text.replace(jsonTokens, function(token) {
 			if (token[0] === '"') return token;
 			numbers.push(token);
 			return String(numbers.length - 1);
 		});
-		if (numbers.some(function(s) { return String(Number(s)) !== s; })) {
-			doc = JSON.parse(indexed, function(key, value) {
-				if (typeof value !== 'number') return value;
-				var s = numbers[value];
-				return String(Number(s)) === s ? Number(s) : new NumericLiteral(s);
-			});
-		}
+		return JSON.parse(indexed, function(key, value) {
+			if (typeof value !== 'number') return value;
+			var literal = numbers[value];
+			return String(Number(literal)) === literal ? Number(literal) : new NumericLiteral(literal);
+		});
+	}
+	function format(value) {
+		var numbers = [], i = 0;
+		var encoded = JSON.stringify(value, function(key, item) {
+			if (item instanceof NumericLiteral) { numbers.push(item.text); return 0; }
+			if (typeof item === 'number') numbers.push(String(item));
+			return item;
+		}, 2);
+		return encoded.replace(jsonTokens, function(token) { return token[0] === '"' ? token : numbers[i++]; });
+	}
+	function isDrive(doc) {
 		var ob = get_xray_json_outbound(doc);
-		if (!ob || ob.protocol !== 'vless' || !ob.streamSettings || ob.streamSettings.network !== 'xdrive' ||
-			!ob.settings || !Array.isArray(ob.settings.vnext) || !ob.settings.vnext[0] ||
-			!Array.isArray(ob.settings.vnext[0].users) || !ob.settings.vnext[0].users[0]) {
-			throw new Error('请选择包含 VLESS vnext 和 XDRIVE 传输的客户端出站。');
+		return ob && ob.streamSettings && ob.streamSettings.network === 'xdrive';
+	}
+	function reset(prefix) {
+		if (editors[prefix]) editors[prefix].remove();
+		delete editors[prefix];
+		delete parked[prefix];
+	}
+	function create(prefix, raw, keepCommon) {
+		var doc = raw ? parse(raw) : {outbounds:[{
+			protocol:'vless', settings:{vnext:[{users:[{}]}]},
+			streamSettings:{network:'xdrive', xdriveSettings:{service:'s3'}},
+			mux:{enabled:true, concurrency:8, xudpConcurrency:8}
+		}]};
+		var ob = get_xray_json_outbound(doc);
+		if (!isDrive(doc) || ob.protocol !== 'vless' || !ob.settings || !Array.isArray(ob.settings.vnext) ||
+			!ob.settings.vnext[0] || !Array.isArray(ob.settings.vnext[0].users) || !ob.settings.vnext[0].users[0]) {
+			throw new Error('此配置没有可用表单编辑的 VLESS vnext 用户，请使用 Xray JSON 编辑。');
 		}
-		return doc;
-	}
-	try {
-		draft = raw ? parse(raw) : emptyConfig();
-	} catch (err) {
-		alert(err.message);
-		return;
-	}
-
-	var box = $('<div class="xdrive-editor"></div>');
-	var modes = $('<div></div>').appendTo(box);
-	var formButton = $('<button type="button" class="ss_btn">表单</button>').appendTo(modes);
-	var jsonButton = $('<button type="button" class="ss_btn">完整 JSON</button>').appendTo(modes);
-	var form = $('<div class="xdrive-fields"></div>').appendTo(box);
-	var json = $('<textarea class="xdrive-raw" aria-label="完整 JSON" spellcheck="false"></textarea>').hide().appendTo(box);
-	var error = $('<div role="alert" class="xdrive-error"></div>').appendTo(box);
-	var inJson = false;
-	var changed = false;
-	var controls = [];
-
-	function property(parent, key) {
-		return Object.prototype.hasOwnProperty.call(parent, key) ? parent[key] : undefined;
-	}
-	function field(label, path, type, choices) {
-		var ob = get_xray_json_outbound(draft);
-		var steps = path.split('.');
-		var value = ob;
-		steps.forEach(function(key) { value = value == null ? undefined : property(value, key); });
-		var row = $('<label></label>').appendTo(form);
-		$('<span></span>').text(label).appendTo(row);
-		var control = choices ? $('<select></select>') : $('<input>').attr('type', type || 'text');
-		if (choices) {
-			choices = choices.slice();
-			if (value != null && choices.indexOf(String(value)) < 0) choices.push(String(value));
-			choices.forEach(function(item) { $('<option></option>').val(item).text(item || '默认').appendTo(control); });
+		var anchor = $(E(prefix+'_xray_network')).closest('tr');
+		var rows = $(), addedOptions = $(), common = [], secure = [], extra = [], dirty = !raw;
+		var serviceDrafts = (parked[prefix] && parked[prefix].services) || Object.create(null);
+		function get(path) {
+			return path.split('.').reduce(function(parent, key) {
+				return parent != null && Object.prototype.hasOwnProperty.call(parent,key) ? parent[key] : undefined;
+			}, ob);
 		}
-		control.attr({'data-path':path, autocomplete:'off', spellcheck:'false'}).appendTo(row);
-		control.val(value == null ? '' : String(value));
-		var original = control.val();
-		controls.push(function() {
-			var text = control.val();
-			if (text === original) return;
-			var replacement = text;
-			if (type === 'number' && text !== '') {
-				replacement = Number(text);
-				if (!isFinite(replacement) || replacement < 0 || Math.floor(replacement) !== replacement) throw new Error(label + '需要非负整数。');
-			}
-			if (type === 'boolean' && text !== '') replacement = text === 'true';
-			var parent = ob;
-			steps.slice(0, -1).forEach(function(key, i) {
-				if (parent[key] == null) parent[key] = /^\d+$/.test(steps[i+1]) ? [] : {};
-				if (typeof parent[key] !== 'object') throw new Error(label + '的上级字段类型有误，请检查完整 JSON。');
+		function set(path, value) {
+			var keys = path.split('.'), parent = ob;
+			keys.slice(0,-1).forEach(function(key,i) {
+				if (parent[key] == null) parent[key] = /^\d+$/.test(keys[i+1]) ? [] : {};
+				if (typeof parent[key] !== 'object') throw new Error('请在 Xray JSON 中检查 '+path+' 的字段类型。');
 				parent = parent[key];
 			});
-			var key = steps[steps.length - 1];
-			if (text === '' && !Array.isArray(parent)) delete parent[key];
-			else parent[key] = replacement;
-			original = text;
-			changed = true;
-		});
-		return control;
-	}
-	function collect() {
-		controls.forEach(function(saveField) { saveField(); });
-	}
-	function render() {
-		form.empty();
-		controls = [];
-		var ob = get_xray_json_outbound(draft);
-		var stream = ob.streamSettings;
-		var storage = stream.xdriveSettings || {};
-		var base = 'streamSettings.xdriveSettings.';
-		field('地址', 'settings.vnext.0.address');
-		field('端口', 'settings.vnext.0.port', 'number');
-		field('UUID', 'settings.vnext.0.users.0.id');
-		field('VLESS encryption', 'settings.vnext.0.users.0.encryption');
-		field('传输安全', 'streamSettings.security', 'text', ['', 'tls', 'none']);
-		field('TLS 服务器名称', 'streamSettings.tlsSettings.serverName');
-		field('Mux 并发', 'mux.concurrency', 'number');
-		field('XUDP 并发', 'mux.xudpConcurrency', 'number');
-		var row = $('<label><span>存储后端</span></label>').appendTo(form);
-		var select = $('<select data-path="service"></select>').appendTo(row);
-		var backends = ['s3','google-drive','template','local'];
-		if (backends.indexOf(storage.service) < 0 && storage.service) backends.push(storage.service);
-		backends.forEach(function(v) { $('<option></option>').text(v).val(v).appendTo(select); });
-		select.val(storage.service || '');
-		select.on('change', function() {
-			try {
-				collect();
-				storage = stream.xdriveSettings || (stream.xdriveSettings = {});
-				var previous = storage.service;
-				var next = this.value;
-				serviceDrafts[previous] = {};
-				['remoteFolder','secrets','s3','template'].forEach(function(k) {
-					if (property(storage,k) !== undefined) serviceDrafts[previous][k] = storage[k];
-					delete storage[k];
-				});
-				$.extend(storage, serviceDrafts[next] || {});
-				storage.service = next;
-				changed = true;
-				error.text('');
-				render();
-			} catch (err) { this.value = storage.service; error.text(err.message); }
-		});
-		field(storage.service === 'google-drive' || storage.service === 'Google Drive' ? 'Drive 目录 ID' : '存储目录 / 前缀', base + 'remoteFolder');
-		if (storage.service === 's3') {
-			field('Endpoint',base+'s3.endpoint');
-			field('Region',base+'s3.region');
-			field('Bucket',base+'s3.bucket');
-			field('Path style',base+'s3.pathStyle','boolean',['','true','false']);
-			['Access Key ID','Secret Access Key','Session Token（选填）'].forEach(function(label,i) { field(label,base+'secrets.'+i,'password'); });
-		} else if (storage.service === 'google-drive' || storage.service === 'Google Drive') {
-			['Client ID','Client Secret','Refresh Token'].forEach(function(label,i) { field(label,base+'secrets.'+i,'password'); });
-		} else if (storage.service === 'template') {
-			['put','get','delete','list'].forEach(function(op) {
-				field(op.toUpperCase()+' URL',base+'template.'+op+'.url');
-				field(op.toUpperCase()+' 方法',base+'template.'+op+'.method');
+			var key = keys[keys.length-1];
+			if (value === undefined && !Array.isArray(parent)) delete parent[key];
+			else parent[key] = value === undefined ? '' : value;
+			dirty = true;
+		}
+		// Bind both existing Xray inputs and transport-only rows to individual paths.
+		function bind(list, el, path, kind, seed, protocol) {
+			var value = get(path);
+			function display(v) {
+				if (kind === 'flag') return v === true;
+				if (kind === 'alpn') return Array.isArray(v) && v.indexOf(protocol) >= 0;
+				if (v == null) return '';
+				if (kind === 'object') return format(v);
+				return Array.isArray(v) ? v.join(',') : String(v);
+			}
+			var checkbox = kind === 'flag' || kind === 'alpn';
+			var prop = checkbox ? 'checked' : 'value';
+			var original = display(value);
+			if (!original && el.id === prefix+'_xray_network_security') original = 'none';
+			if (!seed) {
+				if (el.tagName === 'SELECT' && original && !Array.prototype.some.call(el.options,function(o){return o.value === original;})) {
+					var option = new Option(original, original);
+					el.add(option); addedOptions = addedOptions.add(option);
+				}
+				el[prop] = original;
+				original = el[prop];
+			}
+			list.push(function() {
+				var text = el[prop];
+				if (text === original) return;
+				var v = text === '' ? undefined : text;
+				if (kind === 'number' && v !== undefined) {
+					if (!/^\d+$/.test(text) || Number(text) > 9007199254740991) throw new Error($(el).closest('tr').find('th').text()+'需要非负整数。');
+					v = Number(text);
+				} else if (kind === 'bool' && v !== undefined) v = text === 'true';
+				else if (kind === 'object' && v !== undefined) {
+					v = parse(text);
+					if (!v || typeof v !== 'object' || Array.isArray(v) || v instanceof NumericLiteral) throw new Error('FinalMask fm 需要 JSON 对象。');
+				} else if (kind === 'alpn') {
+					var protocols = Array.isArray(get(path)) ? get(path).slice() : [];
+					protocols = protocols.filter(function(p){return p !== protocol;});
+					if (text) protocols.push(protocol);
+					v = protocols.length ? protocols : undefined;
+				} else if (kind === 'list' && Array.isArray(value) && v !== undefined) v = text.split(',').map(function(p){return p.trim();});
+				set(path,v);
+				original = text;
 			});
-			field('列表名称正则',base+'template.list.namesRegex');
-			field('扁平化对象名',base+'template.flatten','boolean',['','true','false']);
-			field('认证方式',base+'template.auth.type','text',['','none','static','basic','oauth2']);
-			field('Authorization 头',base+'template.auth.header.Authorization','password');
-			field('Basic 用户名',base+'template.auth.username');
-			field('Basic 密码',base+'template.auth.password','password');
-			field('OAuth Token URL',base+'template.auth.tokenUrl');
-			var count = Math.max(1,(storage.secrets || []).length);
-			for (var i=0; i<count; i++) field('secret'+i,base+'secrets.'+i,'password');
+		}
+		function shared(field, path, kind) {
+			bind(common, E(prefix+'_'+field), path, kind, !raw || keepCommon);
+		}
+		shared('server','settings.vnext.0.address');
+		if (!raw && !E(prefix+'_port').value) E(prefix+'_port').value = '443';
+		shared('port','settings.vnext.0.port','number');
+		shared('xray_uuid','settings.vnext.0.users.0.id');
+		shared('xray_encryption','settings.vnext.0.users.0.encryption');
+		if (!raw) E(prefix+'_xray_flow').value = '';
+		shared('xray_flow','settings.vnext.0.users.0.flow');
+		shared('xray_network_security','streamSettings.security');
+		shared('xray_fm','streamSettings.finalmask','object');
+		var securitySelect = E(prefix+'_xray_network_security');
+		var otherSecurity = $(securitySelect.options).filter(function() {
+			return !this.disabled && this.value && this.value !== 'tls' && this.value !== 'none';
+		}).prop('disabled',true);
+		function securityFields(seed) {
+			secure = [];
+			if (securitySelect.value !== 'tls') return;
+			var base = 'streamSettings.tlsSettings.';
+			function attach(field, key, kind) { bind(secure, E(prefix+'_xray_'+field), base+key, kind, seed); }
+			attach('network_security_sni','serverName');
+			attach('fingerprint','fingerprint');
+			attach('pcs','pinnedPeerCertSha256','list');
+			attach('vcn','verifyPeerCertByName','list');
+			['h2','http'].forEach(function(k) {
+				var el = E(prefix+'_xray_network_security_alpn_'+k);
+				bind(secure, el, base+'alpn','alpn',seed,k === 'h2' ? 'h2' : 'http/1.1');
+			});
+		}
+		securityFields(!raw || keepCommon);
+		function collect() { common.concat(secure,extra).forEach(function(save){save();}); }
+		function row(label, key, type, options) {
+			var id = prefix+'_xdrive_'+key.replace(/\./g,'_');
+			var spec = {title:label, id:id, type:options?'select':(type==='password'?'password':'text'),
+				options:options, style:'width:100%;max-width:412px;box-sizing:border-box', data:{show:'xray_on x_json_off x_drive_on'}};
+			var tr = $(createFormFields([spec]));
+			tr.insertAfter(rows.length ? rows.last() : anchor);
+			rows = rows.add(tr);
+			var el = E(id);
+			if (type === 'password') el.type = 'password';
+			if (type === 'number') el.setAttribute('inputmode','numeric');
+			return el;
+		}
+		function renderStorage() {
+			rows.remove(); rows = $(); extra = [];
+			function field(label,path,kind,options) {
+				bind(extra,row(label,path,kind,options),path,kind,false);
+			}
+			field('启用 Mux','mux.enabled','bool',['true','false']);
+			field('Mux 并发','mux.concurrency','number');
+			field('XUDP 并发','mux.xudpConcurrency','number');
+			var base='streamSettings.xdriveSettings.';
+			var service=get(base+'service') || '';
+			var choices=['s3','google-drive','template','local'];
+			var select=row('XDRIVE 存储后端','service','text',choices);
+			if (choices.indexOf(service)<0) select.add(new Option(service,service));
+			select.value=service;
+			$(select).on('change',function() {
+				var next=this.value;
+				try { collect(); } catch(err) { this.value=service; alert(err.message); return; }
+				var storage=get('streamSettings.xdriveSettings') || {};
+				serviceDrafts[service]={};
+				['remoteFolder','secrets','s3','template'].forEach(function(key) {
+					if (Object.prototype.hasOwnProperty.call(storage,key)) serviceDrafts[service][key]=storage[key];
+					delete storage[key];
+				});
+				set(base+'service',next);
+				Object.keys(serviceDrafts[next] || {}).forEach(function(k){set(base+k,serviceDrafts[next][k]);});
+				renderStorage();
+			});
+			var drive = service==='google-drive' || service==='Google Drive';
+			field(drive?'Drive 目录 ID':'存储目录 / 前缀',base+'remoteFolder');
+			if (service==='s3') {
+				field('Endpoint',base+'s3.endpoint'); field('Region',base+'s3.region'); field('Bucket',base+'s3.bucket');
+				field('Path style',base+'s3.pathStyle','bool',['','true','false']);
+				['Access Key ID','Secret Access Key','Session Token（选填）'].forEach(function(label,i){field(label,base+'secrets.'+i,'password');});
+			} else if (drive) {
+				['Client ID','Client Secret','Refresh Token'].forEach(function(label,i){field(label,base+'secrets.'+i,'password');});
+			} else if (service==='template') {
+				['put','get','delete','list'].forEach(function(op){
+					field(op.toUpperCase()+' URL',base+'template.'+op+'.url');
+					field(op.toUpperCase()+' 方法',base+'template.'+op+'.method');
+				});
+				field('列表名称正则',base+'template.list.namesRegex');
+				field('扁平化对象名',base+'template.flatten','bool',['','true','false']);
+				field('认证方式',base+'template.auth.type','text',['','none','static','basic','oauth2']);
+				field('Authorization 头',base+'template.auth.header.Authorization','password');
+				field('Basic 用户名',base+'template.auth.username');
+				field('Basic 密码',base+'template.auth.password','password');
+				field('OAuth Token URL',base+'template.auth.tokenUrl');
+				for (var i=0; i<Math.max(1,(get(base+'secrets')||[]).length); i++) field('secret'+i,base+'secrets.'+i,'password');
+			}
+		}
+		E(prefix+'_xray_network').value = 'xdrive';
+		renderStorage();
+		return {
+			text:function(){collect();return dirty?format(doc):raw;},
+			remove:function(){rows.remove();otherSecurity.prop('disabled',false);addedOptions.remove();},
+			securityChanged:function(){secure.forEach(function(save){save();});securityFields(false);},
+			serviceDrafts:serviceDrafts
+		};
+	}
+	function load(prefix) {
+		reset(prefix);
+		var toggle=E(prefix+'_xray_use_json'), input=E(prefix+'_xray_json');
+		if (!toggle) return;
+		if (!toggle.checked) {
+			if (E(prefix+'_xray_network').value === 'xdrive') editors[prefix]=create(prefix,'');
+			return;
+		}
+		if (!input.value) return;
+		try {
+			if (!isDrive(JSON.parse(input.value))) return;
+			editors[prefix]=create(prefix,input.value);
+			toggle.checked=false;
+		} catch (e) { /* Incomplete imported configurations stay in the JSON textarea. */ }
+	}
+	function read(prefix) {
+		if (E(prefix+'_xray_use_json').checked) return E(prefix+'_xray_json').value;
+		if (E(prefix+'_xray_network').value!=='xdrive') return null;
+		try {
+			if (!editors[prefix]) editors[prefix]=create(prefix,'');
+			return editors[prefix].text();
+		} catch (err) { alert(err.message); return false; }
+	}
+	function change(el) {
+		var match=el && /^(ss_node_table|ss_basic)_xray_(use_json|network|network_security)$/.exec(el.id);
+		if (!match) return;
+		var prefix=match[1], input=E(prefix+'_xray_json'), editor=editors[prefix];
+		try {
+			if (match[2]==='network_security') {
+				if (editor) editor.securityChanged();
+			} else if (match[2]==='network') {
+				if (el.value==='xdrive') {
+					if (!editor) editors[prefix]=create(prefix, parked[prefix] ? parked[prefix].text : '', true);
+					delete parked[prefix];
+				} else if (editor) {
+					var stash={text:editor.text(), services:editor.serviceDrafts};
+					reset(prefix);
+					parked[prefix]=stash;
+					input.value='';
+				}
+			} else if (el.checked) {
+				if (editor) { input.value=editor.text(); editor.lastText=input.value; }
+			} else if (input.value.trim()) {
+				var parsed;
+				try { parsed=JSON.parse(input.value); }
+				catch (err) { if (editor) throw err; return; }
+				if (!isDrive(parsed)) {
+					if (editor) throw new Error('传输已在 JSON 中更改，请在 JSON 模式保存此配置。');
+					return;
+				}
+				var cached=editor && editor.lastText===input.value ? editor.serviceDrafts : null;
+				reset(prefix);
+				editor=editors[prefix]=create(prefix,input.value);
+				if (cached) Object.keys(cached).forEach(function(k){editor.serviceDrafts[k]=cached[k];});
+			} else if (editor) {
+				reset(prefix); E(prefix+'_xray_network').value='tcp';
+			}
+		} catch(err) {
+			if (match[2]==='use_json') el.checked=!el.checked;
+			if (match[2]==='network' && editor) el.value='xdrive';
+			alert(err.message);
 		}
 	}
-	function switchMode(toJson) {
-		if (inJson === toJson) return;
-		try {
-			if (toJson) {
-				collect();
-				json.val(!changed && raw ? raw : formatDraft());
-			} else {
-				var next = json.val();
-				draft = parse(next);
-				if (next !== raw) serviceDrafts = Object.create(null);
-				raw = next;
-				changed = false;
-				render();
-			}
-			inJson = toJson;
-			form.toggle(!toJson); json.toggle(toJson);
-			formButton.prop('disabled',!toJson); jsonButton.prop('disabled',toJson);
-			error.text('');
-		} catch (err) { error.text(err.message); }
+	function download(prefix) {
+		var text=read(prefix);
+		if (text===false) return;
+		try { JSON.parse(text || ''); } catch(err) { alert('请输入有效的 Xray JSON。'); return; }
+		var name=E(prefix+'_name');
+		downloadNodeJson(text,(name && name.value) || 'Xray');
 	}
-	formButton.prop('disabled',true).on('click',function() { switchMode(false); });
-	jsonButton.on('click',function() { switchMode(true); });
-	$('<button type="button" class="ss_btn">导出原始 JSON</button>').appendTo(modes).on('click', function() {
-		try {
-			var text;
-			if (inJson) { text = json.val(); parse(text); }
-			else { collect(); text = changed || !raw ? formatDraft() : raw; }
-			var name = E(prefix + '_name');
-			downloadNodeJson(text, (name && name.value) || "XDRIVE");
-			error.text('');
-		} catch (err) { error.text(err.message); }
-	});
-	render();
-	box.hide().appendTo(document.body);
-	layer.open({
-		type:1, title:'XDRIVE 节点配置', shadeClose:false, area:[$(window).width()<700 ? '94%' : '660px','80%'],
-		content:box, btn:['应用到节点','取消'],
-		yes:function(index) {
-			try {
-				if (inJson) { raw=json.val(); draft=parse(raw); }
-				else { collect(); if (changed || !raw) raw=formatDraft(); }
-				var message=validate_xray_node_json(raw);
-				if (message) throw new Error(message);
-				output.value=raw;
-				custom.checked=true;
-				verifyFields(custom);
-				layer.close(index);
-			} catch (err) { error.text(err.message); }
-		},
-		end:function() { box.remove(); }
-	});
-}
+	return {load:load, reset:reset, change:change, read:read, download:download};
+})();

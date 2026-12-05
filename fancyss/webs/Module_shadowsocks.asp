@@ -677,12 +677,6 @@ body[skin="TS"] select option {
 	background: #0f1a1e;
 	color: #cffafe;
 }
-.xdrive-editor {padding:14px;color:#222;background:#fff;}
-.xdrive-fields label {display:flex;align-items:center;gap:12px;margin:7px 0;}
-.xdrive-fields label span {width:145px;flex-shrink:0;}
-.xdrive-fields input,.xdrive-fields select {min-width:0;flex:1;}
-.xdrive-raw {width:100%;min-height:48vh;margin-top:10px;box-sizing:border-box;font-family:monospace;}
-.xdrive-error {color:#ac2424;margin-top:6px;}
 </style>
 <script language="JavaScript" type="text/javascript" src="/js/jquery.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/layer/layer.js"></script>
@@ -695,7 +689,7 @@ body[skin="TS"] select option {
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js"></script>
-<script src="/res/ss-xdrive.js"></script>
+<script src="/res/ss-xdrive.js?v=2"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
@@ -1538,6 +1532,7 @@ function xraySettingsMigration(net, header, seed, security, flow) {
 }
 function xrayFormWarning(prefix, kind) {
 	var p = prefix + "_" + kind + "_";
+	if (kind === "xray" && getFieldValue(p+"network") === "xdrive") return xdriveSecurityWarning(getFieldValue(p+"network_security"));
 	return xraySettingsMigration(getFieldValue(p+"network"), getFieldValue(p+"headtype_kcp"), getFieldValue(p+"kcp_seed"),
 		getFieldValue(p+"network_security"), getFieldValue(p+"flow"));
 }
@@ -1547,7 +1542,7 @@ function savedXrayMigration(c) {
 	return xraySettingsMigration(c[p+"network"], c[p+"headtype_kcp"], c[p+"kcp_seed"], c[p+"network_security"], c[p+"flow"]);
 }
 function validateXrayOrdinaryForm(prefix, kind) {
-	if (getFieldChecked(prefix + "_" + kind + "_use_json")) return true;
+	if (getFieldChecked(prefix + "_" + kind + "_use_json") || (kind === "xray" && getFieldValue(prefix + "_xray_network") === "xdrive")) return true;
 	var message = xrayFormWarning(prefix, kind);
 	if (message) { alert(message); return false; }
 	if (kind !== "xray") return true;
@@ -1863,6 +1858,9 @@ function compact_node_json(value) {
 		return token.charAt(0) === '"' ? token : "";
 	});
 }
+function xdriveSecurityWarning(security) {
+	return !security || security === "tls" || security === "none" ? "" : "XDRIVE 的传输安全请选择 TLS 或关闭。";
+}
 function validate_xray_node_json(value) {
 	var outbound = null;
 	try {
@@ -1881,6 +1879,8 @@ function validate_xray_node_json(value) {
 	var account = (server.users || [])[0] || {};
 	var storage = stream.xdriveSettings || {};
 	var mux = outbound.mux || {};
+	var securityWarning = xdriveSecurityWarning(stream.security);
+	if (securityWarning) return securityWarning;
 	if (outbound.protocol != "vless" || !server.address || !server.port || !account.id || !account.encryption || account.encryption == "none" || account.flow) {
 		return "XDRIVE 需要 VLESS 服务端地址、UUID 及服务端配套的 encryption，flow 请留空。";
 	}
@@ -7033,6 +7033,7 @@ function conf2obj(obj, action) {
 			}
 		}
 	}
+	if (Object.prototype.hasOwnProperty.call(obj, "ss_basic_xray_json") || Object.prototype.hasOwnProperty.call(obj, "ss_basic_xray_use_json")) XdriveForm.load("ss_basic");
 	if (E("ss_basic_status_mode") && typeof obj["ss_basic_status_mode"] == "undefined") {
 		E("ss_basic_status_mode").value = "serve";
 	}
@@ -7559,13 +7560,14 @@ function save() {
 	if (node_type == "4" ){
 		if (E("ss_basic_enable").checked && !validateXrayOrdinaryForm("ss_basic", "xray")) return false;
 		// for xray json, we need to encode json format
-		if (E("ss_basic_xray_use_json").checked == true){
+		var xrayJson = XdriveForm.read("ss_basic");
+		if (xrayJson === false) return false;
+		if (xrayJson !== null){
 			var params_xr_more = ["server", "port", "xray_uuid", "xray_encryption", "xray_flow", "xray_network", "xray_headtype_tcp", "xray_headtype_kcp", "xray_kcp_seed", "xray_headtype_quic", "xray_grpc_mode", "xray_grpc_authority", "xray_xhttp_mode", "xray_xhttp_extra", "xray_fm", "xray_network_path", "xray_network_host", "xray_network_security", "xray_network_security_sni", "xray_pcs", "xray_vcn", "xray_fingerprint", "xray_network_security_ai", "xray_network_security_alpn_h2", "xray_network_security_alpn_http"];
 			for (var i = 0; i < params_xr_more.length; i++) {
 				dbus["ssconf_basic_" + params_xr_more[i] + "_" + node_sel] = "";
 			}
 			dbus["ssconf_basic_xray_use_json_" + node_sel] = "1";
-			var xrayJson = E('ss_basic_xray_json').value;
 			var xrayJsonError = validate_xray_node_json(xrayJson);
 			if (xrayJsonError) {
 				alert(xrayJsonError);
@@ -8596,6 +8598,7 @@ function getNodeCtx() {
 	ctx.x_json_off = ctx.xray_on && !getFieldChecked("ss_node_table_xray_use_json");
 	var x_net = getFieldValue("ss_node_table_xray_network");
 	var x_head_tcp = getFieldValue("ss_node_table_xray_headtype_tcp");
+	ctx.x_drive_on = x_net == "xdrive";
 	ctx.x_net_tcp = x_net == "tcp";
 	ctx.x_net_kcp = x_net == "kcp" && (getFieldValue("ss_node_table_xray_kcp_seed") || (getFieldValue("ss_node_table_xray_headtype_kcp") || "none") !== "none");
 	ctx.x_net_quic = x_net == "quic";
@@ -8605,10 +8608,10 @@ function getNodeCtx() {
 	ctx.x_host_on = x_net == "ws" || x_net == "h2" || x_net == "quic" || x_net == "httpupgrade" || x_net == "xhttp" || (x_net == "tcp" && x_head_tcp == "http");
 	ctx.x_path_on = x_net == "ws" || x_net == "h2" || x_net == "quic" || x_net == "grpc" || x_net == "httpupgrade" || x_net == "xhttp" || (x_net == "tcp" && x_head_tcp == "http");
 	ctx.x_tls_on = getFieldValue("ss_node_table_xray_network_security") == "tls";
-	ctx.x_real_on = getFieldValue("ss_node_table_xray_network_security") == "reality";
-	ctx.x_ai_off = !getFieldChecked("ss_node_table_xray_network_security_ai");
+	ctx.x_real_on = !ctx.x_drive_on && getFieldValue("ss_node_table_xray_network_security") == "reality";
+	ctx.x_ai_off = ctx.x_drive_on || !getFieldChecked("ss_node_table_xray_network_security_ai");
 	ctx.x_ai_on = getFieldChecked("ss_node_table_xray_network_security_ai");
-	ctx.x_flow_on = removedXrayFlow(getFieldValue("ss_node_table_xray_flow")) || should_show_xray_flow(x_net, getFieldValue("ss_node_table_xray_network_security"), get_node_table_xray_protocol(), getFieldValue("ss_node_table_xray_encryption"));
+	ctx.x_flow_on = ctx.x_drive_on ? !!getFieldValue("ss_node_table_xray_flow") : (removedXrayFlow(getFieldValue("ss_node_table_xray_flow")) || should_show_xray_flow(x_net, getFieldValue("ss_node_table_xray_network_security"), get_node_table_xray_protocol(), getFieldValue("ss_node_table_xray_encryption")));
 
 	ctx.trojan_ai_off = !getFieldChecked("ss_node_table_trojan_ai");
 	ctx.trojan_ai_on = getFieldChecked("ss_node_table_trojan_ai");
@@ -8651,22 +8654,8 @@ function applyNodeVisibility() {
 	}
 }
 function verifyFields(r) {
+	XdriveForm.change(r);
 	updateXrayFormWarnings("ss_basic");
-	if (r && /^(ss_node_table|ss_basic)_xray_use_json$/.test(r.id) && !r.checked) {
-		var prefix = r.id.replace(/_xray_use_json$/, "");
-		var outbound;
-		try { outbound = get_xray_json_outbound(JSON.parse(E(prefix + "_xray_json").value)); } catch (e) {}
-		if (outbound && outbound.streamSettings && outbound.streamSettings.network == "xdrive") {
-			r.checked = true;
-			openXdriveEditor(prefix);
-			return;
-		}
-	}
-	if (r && /^(ss_node_table|ss_basic)_xray_network$/.test(r.id) && r.value == "xdrive") {
-		r.value = r.getAttribute("data-previous-network") || "tcp";
-		openXdriveEditor(r.id.replace(/_xray_network$/, ""));
-		return;
-	}
 	var node_sel = E("ssconf_basic_node").value;
 	var ss_on = false;
 	var ssr_on = false;
@@ -8839,6 +8828,7 @@ function verifyFields(r) {
 		v_mux_on: E("ss_basic_v2ray_mux_enable").checked,
 		x_json_on: x_json_on,
 		x_json_off: x_json_off,
+		x_drive_on: x_net == "xdrive",
 		x_net_tcp: x_net == "tcp",
 		x_net_kcp: x_net == "kcp" && (getFieldValue("ss_basic_xray_kcp_seed") || (getFieldValue("ss_basic_xray_headtype_kcp") || "none") !== "none"),
 		x_net_quic: x_net == "quic",
@@ -8846,10 +8836,10 @@ function verifyFields(r) {
 		x_host_on: x_host_on,
 		x_path_on: x_path_on,
 		x_tls_on: x_tls_on,
-		x_real_on: x_real_on,
-		x_ai_off: x_ai_off,
+		x_real_on: x_net != "xdrive" && x_real_on,
+		x_ai_off: x_net == "xdrive" || x_ai_off,
 		x_ai_on: x_ai_on,
-		x_flow_on: should_show_xray_flow(x_net, E("ss_basic_xray_network_security").value, dbus["ssconf_basic_xray_prot_" + node_sel] || "vless", E("ss_basic_xray_encryption").value),
+		x_flow_on: x_net == "xdrive" ? !!getFieldValue("ss_basic_xray_flow") : should_show_xray_flow(x_net, E("ss_basic_xray_network_security").value, dbus["ssconf_basic_xray_prot_" + node_sel] || "vless", E("ss_basic_xray_encryption").value),
 		x_xhttp_on: x_xhttp_on,
 		trojan_ai_off: trojan_ai_off,
 		trojan_ai_on: trojan_ai_on,
@@ -9218,11 +9208,12 @@ function add_ss_node_conf(flag) {
 		if (!validateXrayOrdinaryForm("ss_node_table", "xray")) return false;
 		var params5_1 = ["mode", "name", "server", "port", "xray_uuid", "xray_encryption", "xray_flow", "xray_network", "xray_headtype_tcp", "xray_headtype_kcp", "xray_kcp_seed", "xray_headtype_quic", "xray_grpc_mode", "xray_grpc_authority", "xray_xhttp_mode", "xray_xhttp_extra", "xray_fm", "xray_network_path", "xray_network_host", "xray_network_security", "xray_network_security_sni", "xray_pcs", "xray_vcn", "xray_fingerprint", "xray_publickey", "xray_shortid", "xray_spiderx"]; //for xray
 		var params5_2 = ["xray_use_json", "xray_network_security_ai", "xray_network_security_alpn_h2", "xray_network_security_alpn_http", "xray_show"];
-		if (E("ss_node_table_xray_use_json").checked == true){
+		var xrayJson = XdriveForm.read("ss_node_table");
+		if (xrayJson === false) return false;
+		if (xrayJson !== null){
 			ns[p + "_mode_" + node_id] = $.trim($("#ss_node_table_mode").val());
 			ns[p + "_name_" + node_id] = $.trim($("#ss_node_table_name").val());
 			ns[p + "_xray_use_json_" + node_id] = "1";
-			var xrayJson = E('ss_node_table_xray_json').value;
 			var xrayJsonError = validate_xray_node_json(xrayJson);
 			if (xrayJsonError) {
 				alert(xrayJsonError);
@@ -9782,9 +9773,7 @@ function edit_conf_table(o) {
 	if(c["v2ray_json"]){
 		E("ss_node_table_v2ray_json").value = do_js_beautify(Base64.decode(c["v2ray_json"]));
 	}
-	if(c["xray_json"]){
-		E("ss_node_table_xray_json").value = Base64.decode(c["xray_json"]);
-	}
+	E("ss_node_table_xray_json").value = c["xray_json"] ? Base64.decode(c["xray_json"]) : "";
 	if(c["tuic_json"]){																				//fancyss-full
 		E("ss_node_table_tuic_json").value = Base64.decode(c["tuic_json"]);			//fancyss-full
 	}																								//fancyss-full
@@ -9804,6 +9793,7 @@ function edit_conf_table(o) {
 	for (var i = 0; i < params1_input.length; i++) {
 		set_node_table_field_value(c, params1_input[i]);
 	}
+	XdriveForm.load("ss_node_table");
 	E("cancel_Btn").style.display = "";
 	E("add_node").style.display = "none";
 	E("edit_node").style.display = "";
@@ -9984,11 +9974,12 @@ function edit_ss_node_conf(flag) {
 		if (!validateXrayOrdinaryForm("ss_node_table", "xray")) return false;
 		var params5_1 = ["mode", "name", "server", "port", "xray_uuid", "xray_encryption", "xray_flow", "xray_network", "xray_headtype_tcp", "xray_headtype_kcp", "xray_kcp_seed", "xray_headtype_quic", "xray_grpc_mode", "xray_grpc_authority", "xray_xhttp_mode", "xray_xhttp_extra", "xray_fm", "xray_network_path", "xray_network_host", "xray_network_security", "xray_network_security_sni", "xray_pcs", "xray_vcn", "xray_fingerprint", "xray_publickey", "xray_shortid", "xray_spiderx"]; //for xray
 		var params5_2 = ["xray_use_json", "xray_network_security_ai", "xray_network_security_alpn_h2", "xray_network_security_alpn_http", "xray_show"];
-		if (E("ss_node_table_xray_use_json").checked == true){
+		var xrayJson = XdriveForm.read("ss_node_table");
+		if (xrayJson === false) return false;
+		if (xrayJson !== null){
 			ns[p + "_mode_" + edit_id] = $.trim($("#ss_node_table_mode").val());
 			ns[p + "_name_" + edit_id] = $.trim($("#ss_node_table_name").val());
 			ns[p + "_xray_use_json_" + edit_id] = "1";
-			var xrayJson = E('ss_node_table_xray_json').value;
 			var xrayJsonError = validate_xray_node_json(xrayJson);
 			if (xrayJsonError) {
 				alert(xrayJsonError);
@@ -15726,6 +15717,7 @@ function capture_node_form_defaults() {
 }
 
 function reset_node_form() {
+	XdriveForm.reset("ss_node_table");
 	["v2ray_network","xray_network","xray_flow","xray_network_security"].forEach(function(field) { prepareXrayNetworkSelect(E("ss_node_table_" + field), ""); });
 	if (!node_form_defaults) {
 		capture_node_form_defaults();
@@ -16918,9 +16910,9 @@ function toggleKeyMask(o, show){
 																		// common
 																		{ title: '使用模式', id:'ss_node_table_mode', type:'select', func:'v', options:option_modes, style:'width:412px;', value: "2"},
 																		{ title: '使用json配置', data:{show:'v2ray_on'}, id:'ss_node_table_v2ray_use_json', type:'checkbox', func:'v', help:'27', value:false},
-																		{ title: '使用json配置', data:{show:'xray_on'}, id:'ss_node_table_xray_use_json', type:'checkbox', func:'v', help:'25', value:false, suffix:' <button type="button" class="ss_btn" onclick="openXdriveEditor(\'ss_node_table\')">XDRIVE 表单</button>'},
+																		{ title: '使用json配置', data:{show:'xray_on'}, id:'ss_node_table_xray_use_json', type:'checkbox', func:'v', help:'25', value:false},
 																		{ title: '节点别名', id:'ss_node_table_name', type:'text', maxlen:'64', style:'width:400px'},
-																		{ title: '服务器地址', data:{show:'basic_server_on'}, id:'ss_node_table_server', type:'text', maxlen:'64', style:'width:400px'},
+																		{ title: '服务器地址', data:{show:'basic_server_on'}, id:'ss_node_table_server', type:'text', maxlen:'253', style:'width:400px'},
 																		{ title: '服务器端口', data:{show:'basic_server_on'}, id:'ss_node_table_port', type:'text', maxlen:'64', style:'width:400px'},
 																		{ title: '密码', data:{show:'basic_pass_on'}, id:'ss_node_table_password', type:'text', maxlen:'64', style:'width:400px'},
 																		{ title: '加密方式', data:{show:'basic_pass_on'}, id:'ss_node_table_method', type:'select', options:option_method, style:'width:412px', value: "aes-256-cfb"},
@@ -16960,10 +16952,10 @@ function toggleKeyMask(o, show){
 																		// xray
 																		{ title: '<em>服务器配置</em>（以下配置使用vless作为传出协议，其它传出协议请使用json配置）', class:'xray_elem', data:{show:'xray_on x_json_off'}, th:'2'},
 																		{ title: '用户id (id)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_uuid', type:'text', maxlen:'300', style:'width:400px'},
-																		{ title: '加密 (encryption)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_encryption', type:'text', hint:'55', maxlen:'300', style:'width:400px', value: "none"},
+																		{ title: '加密 (encryption)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_encryption', type:'text', hint:'55', style:'width:400px', value: "none"},
 																		{ title: 'flow (流控模式，没有请留空)', data:{show:'xray_on x_json_off x_flow_on'}, id:'ss_node_table_xray_flow', type:'select', options:option_xflow, style:'width:412px', value: ""},
 																		{ title: '<em>底层传输方式</em>', class:'xray_elem', data:{show:'xray_on x_json_off'}, th:'2'},
-																		{ title: '传输协议 (network)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network', attrib:'onfocus="this.setAttribute(\'data-previous-network\',this.value)"', type:'select', func:'v', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], style:'width:412px', value: "tcp", suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_node_table_xray_migration"></span>'},
+																		{ title: '传输协议 (network)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network', type:'select', func:'v', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], style:'width:412px', value: "tcp", suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_node_table_xray_migration"></span><span data-show="xray_on x_json_off x_drive_on"><button type="button" class="ss_btn" onclick="XdriveForm.download(\'ss_node_table\')">导出原始 JSON</button></span>'},
 																		{ title: '* tcp伪装类型 (type)', data:{show:'xray_on x_json_off x_net_tcp'}, id:'ss_node_table_xray_headtype_tcp', type:'select', hint:'36', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
 																		{ title: '* 伪装类型 (type)', data:{show:'xray_on x_json_off x_net_kcp'}, id:'ss_node_table_xray_headtype_kcp', type:'select', func:'v', options:option_headkcp, style:'width:412px', value: "none"},
 																		{ title: '* quic伪装类型 (type)', data:{show:'xray_on x_json_off x_net_quic'}, id:'ss_node_table_xray_headtype_quic', type:'select', options:option_headquic, value: "none"},
@@ -16976,7 +16968,7 @@ function toggleKeyMask(o, show){
 																		{ title: '* 路径 (path)', data:{show:'xray_on x_json_off x_path_on'}, id:'ss_node_table_xray_network_path', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* kcp seed', data:{show:'xray_on x_json_off x_net_kcp'}, id:'ss_node_table_xray_kcp_seed', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
 																		{ title: '底层传输安全', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network_security', type:'select', func:'v', options:[["none", "关闭"], ["tls", "tls"], ["reality", "reality"]], style:'width:412px', value: "none"},
-																		{ title: '* 跳过证书验证 (AllowInsecure)', data:{show:'xray_on x_json_off x_tls_on'}, id:'ss_node_table_xray_network_security_ai', type:'checkbox', func:'v', hint:'56', value: "false", suffix: render_allow_insecure_notice('xray_on x_json_off x_tls_on x_ai_on')},
+																		{ title: '* 跳过证书验证 (AllowInsecure)', data:{show:'xray_on x_json_off x_tls_on', showNot:'x_drive_on'}, id:'ss_node_table_xray_network_security_ai', type:'checkbox', func:'v', hint:'56', value: "false", suffix: render_allow_insecure_notice('xray_on x_json_off x_tls_on x_ai_on')},
 																		{ title: '* pinnedPeerCertSha256', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, id:'ss_node_table_xray_pcs', type:'text', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* verifyPeerCertByName', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, id:'ss_node_table_xray_vcn', type:'text', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* alpn', data:{show:'xray_on x_json_off x_tls_on'}, multi: [
@@ -16989,7 +16981,7 @@ function toggleKeyMask(o, show){
 																		{ title: '* publicKey', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_publickey', maxlen:'300', style:'width:400px', type:'text'},
 																		{ title: '* shortId', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_shortid', type:'text', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* spiderX', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_spiderx', type:'text', ph:'没有请留空'},
-																		{ title: 'xray json', data:{show:'xray_on x_json_on'}, id:'ss_node_table_xray_json', type:'textarea', rows:'32', ph:ph_xray, style:'width:400px', suffix:'<button type="button" class="ss_btn" onclick="fill_xdrive_json(\'ss_node_table_xray_json\')">插入 XDRIVE 示例</button>'},
+																		{ title: 'xray json', data:{show:'xray_on x_json_on'}, id:'ss_node_table_xray_json', type:'textarea', rows:'32', ph:ph_xray, style:'width:400px', suffix:'<button type="button" class="ss_btn" onclick="fill_xdrive_json(\'ss_node_table_xray_json\')">插入 XDRIVE 示例</button> <button type="button" class="ss_btn" onclick="XdriveForm.download(\'ss_node_table\')">导出原始 JSON</button>'},
 																		// trojan
 																		{ title: 'trojan 密码', data:{show:'trojan_on'}, id:'ss_node_table_trojan_uuid', type:'text', maxlen:'300', style:'width:400px'},
 																		{ title: '跳过证书验证 (AllowInsecure)', data:{show:'trojan_on'}, id:'ss_node_table_trojan_ai', type:'checkbox', func:'v', value: "false", suffix: render_allow_insecure_notice('trojan_on trojan_ai_on')},
@@ -17048,8 +17040,8 @@ function toggleKeyMask(o, show){
 															{ title: '节点选择', id:'ssconf_basic_node', type:'select', func:'onchange="ss_node_sel();"', style:'width:auto;min-width:164px;max-width:450px;', options:[], value: "1"},
 															{ title: '模式', id:'ss_basic_mode', type:'select', func:'v', hint:'1', options:option_main_modes, value: "1"},
 															{ title: '使用json配置', id:'ss_basic_v2ray_use_json', data:{show:'v2ray_on'}, type:'checkbox', func:'v', hint:'27'},
-															{ title: '使用json配置', id:'ss_basic_xray_use_json', data:{show:'xray_on'}, type:'checkbox', func:'v', hint:'27', suffix:' <button type="button" class="ss_btn" onclick="openXdriveEditor(\'ss_basic\')">XDRIVE 表单</button>'},
-															{ title: '服务器地址', id:'ss_basic_server', data:{show:'basic_server_on'}, type:'text', maxlen:'100'},
+															{ title: '使用json配置', id:'ss_basic_xray_use_json', data:{show:'xray_on'}, type:'checkbox', func:'v', hint:'27'},
+															{ title: '服务器地址', id:'ss_basic_server', data:{show:'basic_server_on'}, type:'text', maxlen:'253'},
 															{ title: '服务器端口', id:'ss_basic_port', data:{show:'basic_server_on'}, type:'text', maxlen:'100'},
 															{ title: '密码', id:'ss_basic_password', data:{show:'basic_pass_on'}, type:'password', maxlen:'100', peekaboo:'1'},
 															{ title: '加密方式', id:'ss_basic_method', data:{show:'basic_pass_on'}, type:'select', func:'v', style:'width:auto;min-width:135px;', options:option_method},
@@ -17086,9 +17078,9 @@ function toggleKeyMask(o, show){
 															{ title: 'v2ray json', id:'ss_basic_v2ray_json', data:{show:'v2ray_on v_json_on'}, type:'textarea', rows:'36', ph:ph_v2ray},
 															// xray
 															{ title: '用户id (id)', id:'ss_basic_xray_uuid', data:{show:'xray_on x_json_off'}, type:'password', hint:'49', maxlen:'300', style:'width:300px;', peekaboo:'1'},
-															{ title: '加密 (encryption)', id:'ss_basic_xray_encryption', data:{show:'xray_on x_json_off'}, type:'text', hint:'55', maxlen:'300'},
+															{ title: '加密 (encryption)', id:'ss_basic_xray_encryption', data:{show:'xray_on x_json_off'}, type:'text', hint:'55'},
 															{ title: 'flow (流控模式，没有请留空)', id:'ss_basic_xray_flow', data:{show:'xray_on x_json_off x_flow_on'}, type:'select', options:option_xflow},
-															{ title: '传输协议 (network)', id:'ss_basic_xray_network', attrib:'onfocus="this.setAttribute(\'data-previous-network\',this.value)"', data:{show:'xray_on x_json_off'}, type:'select', func:'v', hint:'35', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_basic_xray_migration"></span>'},
+															{ title: '传输协议 (network)', id:'ss_basic_xray_network', data:{show:'xray_on x_json_off'}, type:'select', func:'v', hint:'35', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_basic_xray_migration"></span><span data-show="xray_on x_json_off x_drive_on"><button type="button" class="ss_btn" onclick="XdriveForm.download(\'ss_basic\')">导出原始 JSON</button></span>'},
 															{ title: '* tcp伪装类型 (type)', id:'ss_basic_xray_headtype_tcp', data:{show:'xray_on x_json_off x_net_tcp'}, type:'select', func:'v', hint:'36', options:option_headtcp},
 															{ title: '* kcp伪装类型 (type)', id:'ss_basic_xray_headtype_kcp', data:{show:'xray_on x_json_off x_net_kcp'}, type:'select', func:'v', hint:'37', options:option_headkcp},
 															{ title: '* quic伪装类型 (type)', id:'ss_basic_xray_headtype_quic', data:{show:'xray_on x_json_off x_net_quic'}, type:'select', options:option_headquic},
@@ -17101,7 +17093,7 @@ function toggleKeyMask(o, show){
 															{ title: '* 路径 (path)', rid:'ss_basic_xray_network_path_tr', id:'ss_basic_xray_network_path', data:{show:'xray_on x_json_off x_path_on'}, type:'text', maxlen:'300', ph:'没有请留空'},
 															{ title: '* kcp seed', id:'ss_basic_xray_kcp_seed', data:{show:'xray_on x_json_off x_net_kcp'}, type:'text', maxlen:'300', ph:'没有请留空'},
 															{ title: '底层传输安全', id:'ss_basic_xray_network_security', data:{show:'xray_on x_json_off'}, type:'select', func:'v', options:[["none", "关闭"], ["tls", "tls"], ["reality", "reality"]]},
-															{ title: '* 跳过证书验证 (AllowInsecure)', id:'ss_basic_xray_network_security_ai', data:{show:'xray_on x_json_off x_tls_on'}, type:'checkbox', func:'v', hint:'56', suffix: render_allow_insecure_notice('xray_on x_json_off x_tls_on x_ai_on')},
+															{ title: '* 跳过证书验证 (AllowInsecure)', id:'ss_basic_xray_network_security_ai', data:{show:'xray_on x_json_off x_tls_on', showNot:'x_drive_on'}, type:'checkbox', func:'v', hint:'56', suffix: render_allow_insecure_notice('xray_on x_json_off x_tls_on x_ai_on')},
 															{ title: '* pinnedPeerCertSha256', id:'ss_basic_xray_pcs', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, type:'text', style:'width:440px', ph:'没有请留空'},
 															{ title: '* verifyPeerCertByName', id:'ss_basic_xray_vcn', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, type:'text', ph:'没有请留空'},
 															{ title: '* alpn', id:'ss_basic_xray_network_security_alpn', data:{show:'xray_on x_json_off x_tls_on'}, multi: [
@@ -17114,7 +17106,7 @@ function toggleKeyMask(o, show){
 															{ title: '* publickey', id:'ss_basic_xray_publickey', data:{show:'xray_on x_json_off x_real_on'}, type:'password', maxlen:'300', style:'width:320px;', ph:'填写公钥', peekaboo:'1'},
 															{ title: '* shortId', id:'ss_basic_xray_shortid', data:{show:'xray_on x_json_off x_real_on'}, type:'text', ph:'没有请留空'},
 															{ title: '* spiderX', id:'ss_basic_xray_spiderx', data:{show:'xray_on x_json_off x_real_on'}, type:'text', ph:'没有请留空'},
-															{ title: 'xray json', id:'ss_basic_xray_json', data:{show:'xray_on x_json_on'}, type:'textarea', rows:'36', ph:ph_xray, suffix:'<button type="button" class="ss_btn" onclick="fill_xdrive_json(\'ss_basic_xray_json\')">插入 XDRIVE 示例</button>'},
+															{ title: 'xray json', id:'ss_basic_xray_json', data:{show:'xray_on x_json_on'}, type:'textarea', rows:'36', ph:ph_xray, suffix:'<button type="button" class="ss_btn" onclick="fill_xdrive_json(\'ss_basic_xray_json\')">插入 XDRIVE 示例</button> <button type="button" class="ss_btn" onclick="XdriveForm.download(\'ss_basic\')">导出原始 JSON</button>'},
 															{ title: '其它', rid:'xray_binary_update_tr', data:{show:'xray_on'}, prefix: '<a type="button" class="ss_btn" style="cursor:pointer" onclick="xray_binary_update(2)">更新xray程序</a>'},
 															//trojan
 															{ title: 'trojan 密码', id:'ss_basic_trojan_uuid', data:{show:'trojan_on'}, type:'password', maxlen:'300', style:'width:280px;', peekaboo:'1'},
