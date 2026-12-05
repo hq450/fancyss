@@ -29,7 +29,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 
 - [x] XDRIVE 新建和编辑支持表单与完整 JSON 互切，残缺订阅 URI 按行提示缺项。RT-AX89X 已验证保存、启动、测速、透明代理和分流规则热更新。 [表单实机回归](../reports/xray-core-upgrade-20261204.md#xdrive-表单实机回归)
 - [x] XDRIVE 完整 JSON 订阅和原始配置导出。RT-AX89X 已验证下载文件重新导入，以及订阅重排、改参、重复更新后的节点 ID、主备节点和分流引用。 [订阅与导出回归](../reports/xray-core-upgrade-20261204.md#完整-json-订阅与原始配置导出)
-- [ ] 暂缓：用真实 S3 和 Google Drive 账号分别验证 XDRIVE 存储传输。
+- [x] RT-AX89X 通过非 JSON 表单验证洛杉矶自建 S3 兼容后端的保存、重新编辑、启动、单节点测速和透明分流命中。[S3 实测](../reports/xray-core-upgrade-20261204.md#rt-ax89x-的-s3-存储实测)
+- [ ] 暂缓：用真实 Google Drive 账号验证 XDRIVE 存储传输。
 - [x] 对齐 Hysteria2 单端口、端口范围、`mport` 和固定跳转间隔。RT-AX89X 已验证分享再导入、启动、测速和服务端实际跳端口。 [跳端口实测](../reports/xray-core-upgrade-20261204.md#hysteria2-订阅分享与跳端口实测)
 - [x] 对齐 TUIC URI 的 UDP 模式、拥塞控制、SNI、ALPN、IP、布尔参数及凭据编码。RT-AX89X 通过分享再导入、TCP、UDP 和单节点测速。 [实机验证](../reports/tuic-upgrade-20261204.md#tuic-uri-分享往返与实机验证)
 - [x] 评估并适配 TUIC 2.x 原生 JSON；保留旧 relay 和 Quinn 默认。RT-AX89X 已验证可选 Quiche 与配套 ECH，以及证书、密钥不匹配时的失败行为。 [实测结果](../reports/tuic-upgrade-20261204.md#tuic-2x-原生配置quiche-与-ech)
