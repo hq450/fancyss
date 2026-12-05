@@ -60,7 +60,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] [PR #33902](https://github.com/hq450/fancyss/pull/33902) 已修复订阅专属 DNS 引导文件被重复清理，并补齐 SmartDNS 冷启动首查。RT-AX89X 对照单订阅、多订阅、关闭、已有错误缓存和引导失败后的运行状态。[实测记录](../reports/airport-dns-refresh-33902.md)
 - [x] [#33946](https://github.com/hq450/fancyss/issues/33946) / [#33904](https://github.com/hq450/fancyss/issues/33904) 完成 RT-AX89X 的空闲、原样更新和单节点变更归因。QCA full/lite 均复现 310 个节点值重写，AC86U 的固件及包型差异待验证。[实测报告](../reports/skipd-subscription-writes-20261205.md)
 - [x] 修复节点比较、订阅缓存 URL 哈希和 Xray 默认字段。RT-AX89X full/lite 的 310 节点原样更新均为 0 次节点 SET，仅改一个 SNI 均为 1 次，主备和分流引用保留。[修复复测](../reports/skipd-subscription-fix-20261205.md)
-- [ ] 按分诊报告继续核对特定机型重启、订阅 UA 和同域多账号，逐项记录修复、兼容性与回归。功能候选先评估本地 YAML 导入，再单独评估 AnyTLS Go 运行时。
+- [x] 修复订阅下载 UA 与同域多账号混用。RT-AX89X 已验证 curl / wget、单刷和正反序全刷、旧 ID 迁移、缓存与主备和分流引用。[实测记录](../reports/subscription-ua-accounts-20261205.md)
+- [ ] 按分诊报告继续核对特定机型重启，记录机型、固件和系统日志。功能候选先评估本地 YAML 导入，再单独评估 AnyTLS Go 运行时。
 
 ## 5. 发版与回退验证
 

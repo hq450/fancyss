@@ -25,7 +25,7 @@ SUB_RAW_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/raw"
 SUB_PARSED_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/parsed"
 # 订阅缓存的 raw / parsed / meta 都放在持久化目录。
 # 每次调整 meta 结构或缓存判定语义时，递增 schema 即可触发重建。
-SUB_PARSED_CACHE_META_SCHEMA="8"
+SUB_PARSED_CACHE_META_SCHEMA="9"
 # Match node-tool defaults before deriving the subscription node identity.
 SUB_XRAY_DEFAULTS='{"xray_alterid":"0","xray_encryption":"none","xray_network":"tcp","xray_headtype_tcp":"none","xray_headtype_kcp":"none","xray_headtype_quic":"none","xray_grpc_mode":"gun","xray_xhttp_mode":"auto","xray_network_security":"none"}'
 # Keep numeric literals intact when comparing or writing complete advanced node documents.
@@ -352,12 +352,31 @@ sub_prepare_enabled_profiles_file() {
 	else
 		subprof_collect_enabled_profiles_tsv "${output_file}" >/dev/null 2>&1 || return 1
 	fi
+	awk -F '\t' 'NF {print $1 "\t" $3}' "${output_file}" | sub_prepare_account_index || return 1
 	if [ -n "${selected_id}" ]; then
 		tmp_file="${output_file}.tmp.$$"
 		awk -F '\t' -v selected_id="${selected_id}" '$1 == selected_id {print}' "${output_file}" > "${tmp_file}" 2>/dev/null || true
 		mv -f "${tmp_file}" "${output_file}"
 	fi
 	[ -s "${output_file}" ]
+}
+
+# The short group suffix is shared by accounts at one airport. The full URL
+# digest is a transaction-local file key; profile IDs own the stored nodes.
+sub_prepare_account_index(){
+	local profile url hash tag legacy
+	local table="${DIR}/account_hashes.tsv"
+	: > "${table}"
+	while IFS='	' read -r profile url; do
+		[ -n "${url}" ] || continue
+		hash=$(sub_url_cache_hash "${url}") || return 1
+		tag=$(sub_get_source_tag_from_url "${url}") || tag=""
+		legacy=$(sub_get_legacy_tag_from_url "${url}") || legacy=""
+		printf '%s\t%s\t%s\t%s\n' "${profile}" "${hash}" "${tag}" "${legacy}" >> "${table}"
+	done
+	awk -F '\t' '!seen[$2]++ {n[substr($2,1,4)]++} END {for (h in n) if (n[h]>1) print h}' 		"${table}" > "${DIR}/shared_url_prefixes" || return 1
+	jq -Rn '[inputs | split("\t") | {id: .[0], hash: .[1], domain: .[2], legacy: .[3]}] | unique_by([.id,.hash])' \
+		"${table}" > "${DIR}/accounts.json"
 }
 
 sub_pick_jq() {
@@ -569,34 +588,6 @@ sub_get_single_changed_source_tag(){
 	rm -f "${uniq_file}"
 }
 
-sub_find_group_hash_by_label(){
-	local group_label="$1"
-	local local_match=""
-	local dbus_match=""
-	local match_count
-
-	[ -n "${group_label}" ] || return 1
-	if [ -s "${LOCAL_SPLIT_META}" ];then
-		local_match=$(awk -F '\t' -v label="${group_label}" '$4 == label && $3 != "" && $3 != "null" && $3 != "user" {print $3}' "${LOCAL_SPLIT_META}" | sort -u)
-		match_count=$(printf '%s\n' "${local_match}" | sed '/^$/d' | wc -l)
-		if [ "${match_count}" = "1" ];then
-			printf '%s\n' "${local_match}" | sed -n '1p'
-			return 0
-		fi
-	fi
-	dbus_match=$(dbus list ss_online_group_ 2>/dev/null | while IFS='=' read -r key value
-	do
-		[ -n "${key}" ] || continue
-		[ "${value}" = "${group_label}" ] && echo "${key#ss_online_group_}"
-	done | sort -u)
-	match_count=$(printf '%s\n' "${dbus_match}" | sed '/^$/d' | wc -l)
-	if [ "${match_count}" = "1" ];then
-		printf '%s\n' "${dbus_match}" | sed -n '1p'
-		return 0
-	fi
-	return 1
-}
-
 sub_register_source_identity(){
 	local raw_tag="$1"
 	local canonical_tag="$2"
@@ -695,50 +686,6 @@ sub_clear_subscribe_cache(){
 	if [ "${raw_removed}" -gt "0" ] || [ "${parsed_removed}" -gt "0" ];then
 		echo_date "🧹已清空订阅缓存：raw ${raw_removed} 份，parsed ${parsed_removed} 个文件。"
 	fi
-}
-
-sub_retag_online_file(){
-	local file_path="$1"
-	local old_tag="$2"
-	local new_tag="$3"
-	local tmp_file
-
-	[ -f "${file_path}" ] || return 1
-	[ -n "${old_tag}" ] || return 1
-	[ -n "${new_tag}" ] || return 1
-	[ "${old_tag}" = "${new_tag}" ] && return 0
-	tmp_file="${file_path}.tmp"
-	jq -c --arg old "_${old_tag}" --arg new "_${new_tag}" '
-		if ((.group // "") | endswith($old)) then
-			.group |= sub(($old + "$"); $new)
-		else
-			.
-		end
-	' "${file_path}" > "${tmp_file}" || {
-		rm -f "${tmp_file}"
-		return 1
-	}
-	mv -f "${tmp_file}" "${file_path}"
-}
-
-sub_canonicalize_online_source(){
-	local sub_count="$1"
-	local raw_tag="$2"
-	local online_group="$3"
-	local old_file new_file canonical_tag
-
-	[ -n "${sub_count}" ] || return 1
-	[ -n "${raw_tag}" ] || return 1
-	canonical_tag=$(sub_find_group_hash_by_label "${online_group}" 2>/dev/null)
-	[ -n "${canonical_tag}" ] || canonical_tag="${raw_tag}"
-	old_file="${DIR}/online_${sub_count}_${raw_tag}.txt"
-	if [ "${canonical_tag}" != "${raw_tag}" ] && [ -f "${old_file}" ];then
-		sub_retag_online_file "${old_file}" "${raw_tag}" "${canonical_tag}" || return 1
-		new_file="${DIR}/online_${sub_count}_${canonical_tag}.txt"
-		rm -f "${new_file}"
-		mv -f "${old_file}" "${new_file}"
-	fi
-	echo "${canonical_tag}"
 }
 
 sub_get_raw_cache_file(){
@@ -1647,7 +1594,7 @@ sub_try_parse_uri_lines_with_tool(){
 	[ -f "${input_file}" ] || return 1
 	[ -n "${output_file}" ] || return 1
 	sub_tool="$(pick_sub_tool 2>/dev/null)" || return 1
-	reuse_ids_from="$(sub_find_local_source_file "${source_tag}" 2>/dev/null)" || reuse_ids_from=""
+	reuse_ids_from="$(sub_find_local_source_file "${6:-${source_tag}}" 2>/dev/null)" || reuse_ids_from=""
 	SUB_TOOL_DIFF_FILE_CURRENT=""
 	SUB_TOOL_DIFF_SUMMARY_FILE_CURRENT=""
 	SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT=""
@@ -1769,6 +1716,8 @@ sub_update_parsed_cache_meta(){
 	fi
 	cat > "${meta_file}" <<-EOF
 	schema_version=${SUB_PARSED_CACHE_META_SCHEMA}
+	profile_id=${SUB_ACTIVE_PROFILE_ID}
+	source_url_hash=${SUB_SOURCE_URL_HASH}
 	filter_signature=${filter_sig}
 	exclude_keywords=${KEY_WORDS_1_RAW}
 	include_keywords=${KEY_WORDS_2_RAW}
@@ -1817,7 +1766,9 @@ sub_parsed_cache_meta_matches(){
 	EOF
 	current_mapping_sig=$(sub_get_airport_mapping_signature)
 	[ "${cached_schema}" = "${SUB_PARSED_CACHE_META_SCHEMA}" ] || return 1
+	[ "$(sed -n 's/^profile_id=//p' "${meta_file}")" = "${SUB_ACTIVE_PROFILE_ID}" ] || return 1
 	[ -n "${cached_sub_mode}" ] || return 1
+	[ "$(sed -n 's/^source_url_hash=//p' "${meta_file}")" = "${SUB_SOURCE_URL_HASH}" ] || return 1
 	[ "${cached_exclude}" = "${KEY_WORDS_1_RAW}" ] || return 1
 	[ "${cached_include}" = "${KEY_WORDS_2_RAW}" ] || return 1
 	[ "${cached_sub_mode}" = "${SUB_MODE}" ] || return 1
@@ -2404,7 +2355,7 @@ sub_restore_from_parsed_cache(){
 		return 1
 	fi
 	if [ -n "${payload_kind}" ] && [ -n "${payload_file}" ];then
-		sub_refresh_airport_special_conf_from_cached_source "${short_hash}" "${parsed_cache}" "${payload_kind}" "${payload_file}" >/dev/null 2>&1 || true
+		sub_refresh_airport_special_conf_from_cached_source "${SUB_SOURCE_TAG:-$short_hash}" "${parsed_cache}" "${payload_kind}" "${payload_file}" >/dev/null 2>&1 || true
 	fi
 	local_file=$(find "${DIR}" -name "local_*_${short_hash}.txt" | head -n1)
 	parsed_md5=$(sub_nodes_file_md5 "${parsed_cache}")
@@ -2426,8 +2377,9 @@ sub_restore_from_parsed_cache(){
 			rm -f "${compare_file}" "${compare_summary_file}" >/dev/null 2>&1
 		fi
 	fi
-	[ -n "${local_file}" ] && rm -f "${local_file}"
-	cp -f "${parsed_cache}" "${DIR}/local_${sub_count}_${short_hash}.txt"
+	[ -n "${local_file}" ] || local_file="${DIR}/local_${sub_count}_${short_hash}.txt"
+	jq -c 'del(._id, ._rev, ._updated_at, ._created_at)' "${parsed_cache}" > "${local_file}.cache" &&
+		mv -f "${local_file}.cache" "${local_file}" || return 1
 	sub_mark_active_source_tag "${short_hash}"
 	sub_mark_changed_source_tag "${short_hash}"
 	SUB_LOCAL_CHANGED=1
@@ -4034,7 +3986,7 @@ sub_count_unique_groups(){
 sub_apply_existing_ids_by_identity(){
 	local input_file="$1"
 	local output_file="$2"
-	local source_map_file="${SCHEMA2_BEFORE_EXPORT_JSONL}"
+	local source_map_file="${3:-${SCHEMA2_BEFORE_EXPORT_JSONL}}"
 
 	[ -f "${input_file}" ] || return 1
 	[ -n "${output_file}" ] || return 1
@@ -4565,17 +4517,21 @@ sub_sync_single_source_schema2(){
 }
 
 sub_try_sync_single_source_fast_path(){
-	local source_tag=""
+	local account="" source_tag=""
 	local input_file=""
 	local source_label=""
 
 	[ "${SUB_STORAGE_SCHEMA}" = "2" ] || return 1
 	[ ! -s "${SUB_REMOVED_SOURCE_TAGS_FILE}" ] || return 1
-	source_tag="$(sub_get_single_changed_source_tag 2>/dev/null)" || return 1
-	[ -n "${source_tag}" ] || return 1
-	[ "${source_tag}" != "user" ] || return 1
-	input_file="$(sub_find_local_source_file "${source_tag}" 2>/dev/null)" || return 1
+	account="$(sub_get_single_changed_source_tag 2>/dev/null)" || return 1
+	[ -n "${account}" ] || return 1
+	[ "${account}" != "user" ] || return 1
+	input_file="$(sub_find_local_source_file "${account}" 2>/dev/null)" || return 1
 	[ -f "${input_file}" ] || return 1
+	# sync-source replaces all records with the specified physical group suffix.
+	source_tag=$(awk -F '\t' -v key="${account}" '$1 == key {print $2}' "${DIR}/account_tags.tsv")
+	[ "$(printf '%s\n' "${source_tag}" | wc -l)" -eq 1 ] && [ -n "${source_tag}" ] || return 1
+	awk -F '\t' -v key="${account}" -v tag="${source_tag}" '$2 == tag && $1 != key {exit 1}' "${DIR}/account_tags.tsv" || return 1
 	source_label="$(get_group_label_from_file "${input_file}" "$(get_sub_group_fallback_by_hash "${source_tag}")")"
 
 	SUB_FAST_APPEND_USED=0
@@ -5115,7 +5071,6 @@ sub_find_local_source_file(){
 }
 
 skipdb2json(){
-	local node_tool=""
 	if [ "${SEQ_NU}" == "0" ];then
 		return
 	fi
@@ -5123,25 +5078,6 @@ skipdb2json(){
 	LOCAL_SPLIT_META_VALID=0
 	sanitize_invalid_local_groups
 	if [ "${SUB_STORAGE_SCHEMA}" = "2" ];then
-		node_tool="$(pick_node_tool_command "export-sources" 2>/dev/null)" || node_tool=""
-		if [ -n "${node_tool}" ];then
-			echo_date "➡️使用node-tool整理本地节点到文件，请稍等..."
-		else
-			echo_date "➡️开始整理本地节点到文件，请稍等..."
-		fi
-		if [ -n "${node_tool}" ];then
-			rm -rf "$DIR"/local_*.txt "${LOCAL_SPLIT_META}"
-			if "${node_tool}" export-sources --output-dir "${DIR}" --meta "${LOCAL_SPLIT_META}" --all-jsonl "${LOCAL_NODES_SPL}" >/dev/null 2>&1;then
-				if [ -f "${LOCAL_NODES_SPL}" ] && [ -s "${LOCAL_SPLIT_META}" ];then
-					LOCAL_SPLIT_META_VALID=1
-					echo_date "📁所有本地节点成功整理到文件：${LOCAL_NODES_SPL}"
-					cp -rf ${LOCAL_NODES_SPL} ${LOCAL_NODES_BAK}
-					return 0
-				fi
-				rm -rf "$DIR"/local_*.txt "${LOCAL_SPLIT_META}" "${LOCAL_NODES_SPL}" >/dev/null 2>&1
-			fi
-			echo_date "⚠️node-tool整理本地节点失败，回退脚本路径。"
-		fi
 		sub_prepare_schema2_export_jsonl || {
 			echo_date "⚠️节点文件处理失败！请重启路由器后重试！"
 			exit 1
@@ -5179,14 +5115,12 @@ nodes2files(){
 	if [ "${SEQ_NU}" == "0" ];then
 		return
 	fi
-	if [ "${SUB_STORAGE_SCHEMA}" = "2" ] && [ "${LOCAL_SPLIT_META_VALID}" = "1" ] && [ -s "${LOCAL_SPLIT_META}" ];then
-		return 0
-	fi
 	rm -rf "$DIR"/local_*.txt "${LOCAL_SPLIT_META}"
 	[ -f "${LOCAL_NODES_SPL}" ] || return 0
 	local split_total
 	: > "${LOCAL_SPLIT_META}"
-	jq -r '
+	: > "${DIR}/account_tags.tsv"
+	jq -Rnr --slurpfile accounts "${DIR}/accounts.json" '
 		def raw_group: (.group // "null");
 		def trimmed_group:
 			(raw_group | sub("^\\s+"; "") | sub("\\s+$"; ""));
@@ -5205,15 +5139,45 @@ nodes2files(){
 			else
 				$raw
 			end;
-		"\(group_hash)\u001f\(group_label)\u001f\(.)"
-	' "${LOCAL_NODES_SPL}" 2>/dev/null | awk -F '\037' -v dir="${DIR}" -v meta="${LOCAL_SPLIT_META}" '
+		def bucket($profiles; $hashes; $domains):
+			(._profile_id // "") as $p | (._source_url_hash // "") as $url
+			| if (((._source // "") != "" and ._source != "subscribe") or (group_hash == "user" and $p == "" and $url == "")) then "user"
+			  elif $p != "" then ($profiles[$p] // [])
+			  elif ((._source_scope // "") | startswith("profile_")) then ($profiles[._source_scope[8:]] // [])
+			  elif $url != "" then
+				group_hash as $tag | ($hashes[$url] // (if $url == $tag then $domains[$tag] else null end) // []) |
+				if length > 1 then
+					map(select(.domain == $tag or .legacy == $tag)) |
+					if length == 1 then . else error("ambiguous legacy URL hash") end
+				else . end
+			  else ($domains[group_hash] // []) end
+			| if type == "string" then .
+			  elif length == 1 then "acct-" + .[0].hash
+			  elif length == 0 then "inactive"
+			  else error("ambiguous legacy subscription") end;
+		def index_by(f): reduce .[] as $a ({}; ($a | f) as $k | .[$k] += [$a]);
+		$accounts[0] as $all
+		| ($all | index_by(.id)) as $profiles
+		| ($all | index_by(.hash[:4]) + index_by(.hash)) as $hashes
+		| ([$all[] | . as $a | ([.domain,.hash[:4],.legacy] | unique[]) as $k | $a + {key:$k}] | index_by(.key)) as $domains
+		| inputs as $raw | ($raw | fromjson) | bucket($profiles;$hashes;$domains) as $key
+		| "\($key)\u001f\(group_label | gsub("[[:cntrl:]]"; " "))\u001f\(group_hash)\u001f\(._profile_id // "")\u001f\(._source_url_hash // "")\u001f\($raw)"
+	' "${LOCAL_NODES_SPL}" > "${DIR}/account_rows" || {
+		echo_date "⚠️无法唯一识别旧订阅节点的归属，已保留节点和引用，请核对订阅来源。"
+		return 1
+	}
+	awk -F '\037' -v dir="${DIR}" -v meta="${LOCAL_SPLIT_META}" '
 		BEGIN {
 			next_idx = 0
 		}
 		{
 			hash = $1
 			label = $2
-			json = $3
+			physical = $3
+			if ($4 == "" && !unbound[hash]++) print hash >> (dir "/unbound_accounts")
+			if (length($5) == 32 && !long_hash[hash]++) print hash >> (dir "/long_hash_accounts")
+			json = $6
+			if (!seen[hash SUBSEP physical]++) print hash "\t" physical >> (dir "/account_tags.tsv")
 			if (hash == "" || hash == "null") {
 				hash = "user"
 			}
@@ -5240,7 +5204,7 @@ nodes2files(){
 				printf "%s\t%s\t%s\t%s\n", file_path[hash], count[hash] + 0, group_value[hash], group_label[hash] >> meta
 			}
 		}
-	' || {
+	' "${DIR}/account_rows" || {
 		echo_date "⚠节点文件处理失败！请重启路由器后重试！"
 		exit 1
 	}
@@ -7391,7 +7355,7 @@ get_ua(){
 }
 
 download_by_curl(){
-	local url_encode=$(echo "$1")
+	local url_encode="$1"
 	local header_file="$(sub_header_file_path "${SUB_LINK_HASH:0:4}")"
 	
 	echo_date "⬇️使用curl下载订阅..."
@@ -7401,10 +7365,10 @@ download_by_curl(){
 	SUB_LAST_DOWNLOAD_UA="${UA}"
 	if [ -n "${UA}" ];then
 		echo_date "🪧使用UA：$UA"
-		local UA_ARG="--user-agent ${UA}"
+		set -- --user-agent "${UA}"
 	else
 		echo_date "🪧使用UA：curl"
-		local UA_ARG=""
+		set --
 	fi
 
 	if [ ! -L "/tmp/curl-update" ];then
@@ -7416,7 +7380,7 @@ download_by_curl(){
 		SUB_LAST_DOWNLOAD_MODE="direct"
 		echo_date "➡️通过本地网络直连下载订阅..."
 		rm -f "${header_file}" >/dev/null 2>&1
-		run /tmp/curl-subscribe -sSk -L ${UA_ARG} -D "${header_file}" --connect-timeout 5 -m 5 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
+		run /tmp/curl-subscribe -sSk -L "$@" -D "${header_file}" --connect-timeout 5 -m 5 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
 		if [ "$?" == "0" ]; then
 			return 0
 		fi
@@ -7428,7 +7392,7 @@ download_by_curl(){
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
 			rm -f "${header_file}" >/dev/null 2>&1
-			run /tmp/curl-subscribe -sSk -L ${UA_ARG} -D "${header_file}" --connect-timeout 5 -m 5 -x socks5h://127.0.0.1:23456 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
+			run /tmp/curl-subscribe -sSk -L "$@" -D "${header_file}" --connect-timeout 5 -m 5 -x socks5h://127.0.0.1:23456 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
 			return $?
 		else
 			echo_date "⚠️当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点工作异常，结束curl订阅下载！"
@@ -7442,7 +7406,7 @@ download_by_curl(){
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
 			rm -f "${header_file}" >/dev/null 2>&1
-			run /tmp/curl-subscribe -sSk -L ${UA_ARG} -D "${header_file}" --connect-timeout 5 -m 5 -x socks5h://127.0.0.1:23456 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
+			run /tmp/curl-subscribe -sSk -L "$@" -D "${header_file}" --connect-timeout 5 -m 5 -x socks5h://127.0.0.1:23456 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
 			return $?
 		else
 			local EXT_ARG=""
@@ -7454,13 +7418,13 @@ download_by_curl(){
 		SUB_LAST_DOWNLOAD_MODE="direct"
 		echo_date "⬇️使用常规网络下载..."
 		rm -f "${header_file}" >/dev/null 2>&1
-		run /tmp/curl-subscribe -sSk -L ${UA_ARG} -D "${header_file}" --connect-timeout 5 -m 5 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
+		run /tmp/curl-subscribe -sSk -L "$@" -D "${header_file}" --connect-timeout 5 -m 5 --retry 3 --retry-delay 1 "${url_encode}" 2>/dev/null >${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt
 		return $?
 	fi
 }
 
 download_by_wget(){
-	local url_encode=$(echo "$1")
+	local url_encode="$1"
 	local header_file="$(sub_header_file_path "${SUB_LINK_HASH:0:4}")"
 	#local url_encode="${url_encode}&flag=shadowrocket"
 	echo_date "⬇️使用wget下载订阅..."
@@ -7470,17 +7434,13 @@ download_by_wget(){
 	SUB_LAST_DOWNLOAD_UA="${UA}"
 	if [ -n "${UA}" ];then
 		echo_date "🪧使用UA：$UA"
-		local UA_ARG="--user-agent ${UA}"
+		set -- --user-agent "${UA}"
 	else
 		echo_date "🪧使用UA：wget"
-		local UA_ARG=""
+		set --
 	fi
 
-	if [ -n $(echo $1 | grep -E "^https") ]; then
-		local EXT_OPT="--no-check-certificate"
-	else
-		local EXT_OPT=""
-	fi
+	case "${url_encode}" in https://*) set -- "$@" --no-check-certificate ;; esac
 	
 	if [ ! -f "/root/.wget-hsts" ]; then 
 		touch /root/.wget-hsts
@@ -7492,7 +7452,7 @@ download_by_wget(){
 		SUB_LAST_DOWNLOAD_MODE="direct"
 		echo_date "➡️通过本地网络直连下载订阅..."
 		rm -f "${header_file}" >/dev/null 2>&1
-		run5 wget -S -t 3 ${UA_ARG} -q ${EXT_OPT} "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
+		run5 wget -S -t 3 "$@" -q "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
 		if [ "$?" == "0" ]; then
 			return 0
 		fi
@@ -7504,7 +7464,7 @@ download_by_wget(){
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
 			rm -f "${header_file}" >/dev/null 2>&1
-			run5 wget -S -t 3 ${UA_ARG} -q ${EXT_OPT} "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
+			run5 wget -S -t 3 "$@" -q "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
 		else
 			echo_date "⚠️当前订阅链接域名：${DOMAIN_NAME}解析失败，结束wget订阅下载！"
 			return 1
@@ -7517,7 +7477,7 @@ download_by_wget(){
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
 			rm -f "${header_file}" >/dev/null 2>&1
-			run5 wget -S -t 3 ${UA_ARG} -q ${EXT_OPT} "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
+			run5 wget -S -t 3 "$@" -q "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
 		else
 			echo_date "⚠️当前订阅链接域名：${DOMAIN_NAME}解析失败，结束wget订阅下载！"
 			return 1
@@ -7528,7 +7488,7 @@ download_by_wget(){
 		SUB_LAST_DOWNLOAD_MODE="direct"
 		echo_date "⬇️使用常规网络下载..."
 		rm -f "${header_file}" >/dev/null 2>&1
-		run5 wget -S -t 3 ${UA_ARG} -q ${EXT_OPT} "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
+		run5 wget -S -t 3 "$@" -q "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
 		return $?
 	fi
 }
@@ -7600,7 +7560,6 @@ get_online_rule_now(){
 	# 0. variable define
 	local SUB_LINK="$1"
 	local RAW_SOURCE_TAG=""
-	local CANONICAL_SOURCE_TAG=""
 	local SUB_SOURCE_TAG=""
 	local DOMAIN_MAPPED_GROUP=""
 	local FILE_MAPPED_GROUP=""
@@ -7610,7 +7569,7 @@ get_online_rule_now(){
 	SUB_DOWNLOAD_FILENAME=""
 
 	# 1. get domain name of node subscribe link
-	local DOMAIN_NAME="$(get_domain_name ${SUB_LINK})"
+	local DOMAIN_NAME="$(get_domain_name "${SUB_LINK}")"
 	if [ -z "${DOMAIN_NAME}" ];then
 		echo_date "⚠️该订阅链接不包含任何节点信息！请检查你的服务商是否更换了订阅链接！"
 		subscribe_failed
@@ -7619,34 +7578,39 @@ get_online_rule_now(){
 
 	# 2. detect duplitcate sub
 	local SUB_LINK_HASH=$(sub_url_cache_hash "${SUB_LINK}")
+	local bucket="acct-${SUB_LINK_HASH}"
 	SUB_LAST_URL_HASH="${SUB_LINK_HASH:0:4}"
 	RAW_SOURCE_TAG=$(sub_get_source_tag_from_domain "${DOMAIN_NAME}")
 	SUB_SOURCE_TAG=$(sub_get_source_alias_tag "${RAW_SOURCE_TAG}")
+	local old_tag
+	old_tag=$(awk -F '\t' -v key="${bucket}" '$1 == key {print $2;exit}' "${DIR}/account_tags.tsv" 2>/dev/null)
+	[ -z "${old_tag}" ] || SUB_SOURCE_TAG="${old_tag}"
+	if [ "${SUB_STORAGE_SCHEMA}" = "1" ] && [ -z "${old_tag}" ]; then
+		SUB_SOURCE_TAG="${SUB_LINK_HASH:0:4}"
+		if grep -Fxq "${SUB_SOURCE_TAG}" "${DIR}/shared_url_prefixes"; then
+			echo_date "⚠️旧节点格式无法区分这两个订阅的短标记，请迁移至新版节点存储。"
+			return 1
+		fi
+	fi
 	if [ -z "${SUB_SOURCE_TAG}" ];then
 		echo_date "⚠️无法识别当前订阅来源域名，跳过此订阅！"
 		return 1
 	fi
 	SUB_SOURCE_URL_HASH="${SUB_LINK_HASH:0:4}"
+	if [ -z "${SUB_ACTIVE_PROFILE_ID}" ] && { grep -Fxq "${SUB_SOURCE_URL_HASH}" "${DIR}/shared_url_prefixes" ||
+		grep -Fxq "${bucket}" "${DIR}/long_hash_accounts" 2>/dev/null; }; then
+		SUB_SOURCE_URL_HASH="${SUB_LINK_HASH}"
+	fi
 	DOMAIN_MAPPED_GROUP="$(sub_conf_lookup_domain_airport_label "${DOMAIN_NAME}" 2>/dev/null)"
 	[ -n "${DOMAIN_MAPPED_GROUP}" ] || DOMAIN_MAPPED_GROUP="${DOMAIN_NAME}"
 	SUB_AIRPORT_IDENTITY=$(sub_build_airport_identity "${DOMAIN_MAPPED_GROUP}" "${SUB_SOURCE_TAG}")
 	SUB_SOURCE_SCOPE=$(sub_build_source_scope "${SUB_AIRPORT_IDENTITY}" "${SUB_SOURCE_URL_HASH}" "${SUB_ACTIVE_PROFILE_ID}")
-	if [ -f "/$DIR/sublink_md5.txt" ];then
-		local IS_ADD=$(cat /$DIR/sublink_md5.txt | grep -Eo ${SUB_LINK_HASH})
-		if [ -n "${IS_ADD}" ];then
-			echo_date "⚠️检测到重复的订阅链接！不订阅该链接！请检查你的订阅地址栏填写情况！"
-			return 1
-		fi
+	printf '%s\n' "${SUB_SOURCE_TAG}" >> "${DIR}/active_group_tags.txt"
+	if grep -Fxq "${SUB_LINK_HASH}" "${DIR}/sublink_md5.txt" 2>/dev/null; then
+		echo_date "⚠️检测到重复的订阅链接！不订阅该链接！请检查你的订阅地址栏填写情况！"
+		return 1
 	fi
-	if [ -f "/$DIR/subsource_md5.txt" ];then
-		local IS_SAME_SOURCE=$(grep -Fx "${SUB_SOURCE_TAG}" "/$DIR/subsource_md5.txt")
-		if [ -n "${IS_SAME_SOURCE}" ];then
-			echo_date "⚠️检测到相同域名的多个订阅链接，本次仅保留一个来源：${DOMAIN_NAME}"
-			return 1
-		fi
-	fi
-	echo ${SUB_LINK_HASH} >>/$DIR/sublink_md5.txt
-	echo ${SUB_SOURCE_TAG} >>/$DIR/subsource_md5.txt
+	echo "${SUB_LINK_HASH}" >> "${DIR}/sublink_md5.txt"
 	UNSUPPORTED_PROTO_LOG_FILE="${DIR}/unsupported_proto_${SUB_SOURCE_TAG}.txt"
 	rm -f "${UNSUPPORTED_PROTO_LOG_FILE}" >/dev/null 2>&1
 
@@ -7668,7 +7632,6 @@ get_online_rule_now(){
 		FILE_MAPPED_GROUP="$(sub_conf_lookup_clash_prefix_airport_label "${SUB_DOWNLOAD_FILENAME}" 2>/dev/null)"
 	fi
 	local decoded_hash="${SUB_LINK_HASH:0:4}"
-	local source_hash="${SUB_SOURCE_TAG}"
 	local decoded_file="${DIR}/sub_file_decode_${decoded_hash}.txt"
 	sub_prepare_decoded_file "${decoded_hash}" || return 1
 	local parser_input="${DIR}/sub_file_encode_${decoded_hash}.txt"
@@ -7680,8 +7643,10 @@ get_online_rule_now(){
 			parser_input="${filtered}"
 		fi
 	fi
-	if [ "${parser_input}" != "${filtered}" ] && sub_raw_cache_same_as_current "${SUB_LINK_HASH}" "${source_hash}" "${decoded_file}";then
-		sub_restore_from_parsed_cache "${SUB_LINK_HASH}" "${source_hash}" "${sub_count}" "${SUB_PAYLOAD_KIND}" "${decoded_file}" && return 0
+	local bind_legacy=0
+	if [ -n "${SUB_ACTIVE_PROFILE_ID}" ] && grep -Fxq "${bucket}" "${DIR}/unbound_accounts" 2>/dev/null; then bind_legacy=1; fi
+	if [ "${bind_legacy}" = "0" ] && [ "${parser_input}" != "${filtered}" ] && sub_raw_cache_same_as_current "${SUB_LINK_HASH}" "${bucket}" "${decoded_file}";then
+		sub_restore_from_parsed_cache "${SUB_LINK_HASH}" "${bucket}" "${sub_count}" "${SUB_PAYLOAD_KIND}" "${decoded_file}" && return 0
 	fi
 	echo_date "🔍开始解析节点信息..."
 	local NODE_NU_RAW="0"
@@ -7713,7 +7678,7 @@ get_online_rule_now(){
 		PARSED_NODES_READY="1"
 	elif pick_sub_tool >/dev/null 2>&1;then
 		echo_date "🧩检测到sub-tool，尝试使用新解析器..."
-		if sub_try_parse_uri_lines_with_tool "${parser_input}" "${ONLINE_PARSED_FILE}" "${DOMAIN_MAPPED_GROUP}" "${SUB_SOURCE_TAG}" "${pkg_type}";then
+		if sub_try_parse_uri_lines_with_tool "${parser_input}" "${ONLINE_PARSED_FILE}" "${DOMAIN_MAPPED_GROUP}" "${SUB_SOURCE_TAG}" "${pkg_type}" "${bucket}";then
 			PARSED_NODES_READY="1"
 			read NODE_NU_RAW NODE_NU_SS NODE_NU_SR NODE_NU_VM NODE_NU_VL NODE_NU_TJ NODE_NU_H2 NODE_NU_TC NODE_NU_NV NODE_NU_AT NODE_NU_TT <<-EOF
 			$(sub_collect_protocol_counts_from_summary "${SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT}" "${pkg_type}")
@@ -7815,22 +7780,18 @@ get_online_rule_now(){
 	if [ -n "${ONLINE_GROUP}" ] && [ "${ONLINE_GROUP}" != "${RAW_ONLINE_GROUP}" ];then
 		sub_rewrite_group_label_for_file "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "${ONLINE_GROUP}" "${SUB_SOURCE_TAG}" >/dev/null 2>&1 || true
 	fi
-	CANONICAL_SOURCE_TAG=$(sub_canonicalize_online_source "${sub_count}" "${SUB_SOURCE_TAG}" "${ONLINE_GROUP}" 2>/dev/null)
-	[ -n "${CANONICAL_SOURCE_TAG}" ] || CANONICAL_SOURCE_TAG="${SUB_SOURCE_TAG}"
-	if [ "${CANONICAL_SOURCE_TAG}" != "${SUB_SOURCE_TAG}" ];then
-		echo_date "♻️检测到订阅域名已变更，但机场分组保持为【${ONLINE_GROUP}】，沿用原机场身份处理。"
-		SUB_SOURCE_TAG="${CANONICAL_SOURCE_TAG}"
-	fi
 	SUB_AIRPORT_IDENTITY=$(sub_build_airport_identity "${ONLINE_GROUP}" "${SUB_SOURCE_TAG}")
 	SUB_SOURCE_SCOPE=$(sub_build_source_scope "${SUB_AIRPORT_IDENTITY}" "${SUB_SOURCE_URL_HASH}" "${SUB_ACTIVE_PROFILE_ID}")
-	sub_rewrite_identity_fields_for_file "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "${ONLINE_GROUP}" "${SUB_SOURCE_TAG}" "${SUB_SOURCE_URL_HASH}" "subscribe" >/dev/null 2>&1 || true
-	sub_register_source_identity "${RAW_SOURCE_TAG}" "${SUB_SOURCE_TAG}" "${ONLINE_GROUP}" >/dev/null 2>&1
-	if [ -s "${ACTIVE_SOURCE_TAGS}" ] && grep -Fxq "${SUB_SOURCE_TAG}" "${ACTIVE_SOURCE_TAGS}";then
-		echo_date "⚠️检测到多个订阅链接属于同一机场【${ONLINE_GROUP}】，本次仅保留第一个来源。"
-		rm -f "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt"
-		return 0
+	sub_rewrite_identity_fields_for_file "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "${ONLINE_GROUP}" "${SUB_SOURCE_TAG}" "${SUB_SOURCE_URL_HASH}" "subscribe" >/dev/null 2>&1 || return 1
+	if [ "${bind_legacy}" = "1" ]; then
+		local previous outgoing="${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt"
+		previous=$(sub_find_local_source_file "${bucket}") || return 1
+		jq -c --arg id "${SUB_ACTIVE_PROFILE_ID}" '._profile_id = $id' "${previous}" > "${DIR}/binding.jsonl" &&
+			sub_apply_existing_ids_by_identity "${outgoing}" "${outgoing}.bound" "${DIR}/binding.jsonl" &&
+			mv -f "${outgoing}.bound" "${outgoing}" || return 1
 	fi
-	sub_mark_active_source_tag "${SUB_SOURCE_TAG}"
+	sub_register_source_identity "${RAW_SOURCE_TAG}" "${SUB_SOURCE_TAG}" "${ONLINE_GROUP}" >/dev/null 2>&1
+	sub_mark_active_source_tag "${bucket}"
 	sub_refresh_airport_special_conf "${SUB_AIRPORT_IDENTITY}" "${ONLINE_GROUP}" "${SUB_PAYLOAD_KIND}" "${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt"
 	if [ -f "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" ];then
 		echo_date "ℹ️在线节点解析完毕，开始将订阅节点和和本地节点进行对比！"
@@ -7847,7 +7808,7 @@ get_online_rule_now(){
 	fi
 	echo_date "🔷订阅节点校验：${md5_new}"
 	echo_date "💾本地节点信息："
-	local ISLOCALFILE=$(sub_find_local_source_file "${SUB_SOURCE_TAG}" 2>/dev/null)
+	local ISLOCALFILE=$(sub_find_local_source_file "${bucket}" 2>/dev/null)
 	if [ -n "${ISLOCALFILE}" ];then
 		local md5_loc=$(sub_nodes_file_md5 "${ISLOCALFILE}")
 		local LOCAL_GROUP=$(get_group_label_from_file "${ISLOCALFILE}" "${DOMAIN_NAME}")
@@ -7876,7 +7837,7 @@ get_online_rule_now(){
 			}
 			sub_update_raw_cache "${SUB_LINK_HASH}" "${decoded_file}"
 			sub_update_parsed_cache "${SUB_LINK_HASH}" "${ISLOCALFILE}"
-			sub_mark_changed_source_tag "${SUB_SOURCE_TAG}"
+			sub_mark_changed_source_tag "${bucket}"
 			SUB_LOCAL_CHANGED=1
 		fi
 		return 0
@@ -7884,13 +7845,13 @@ get_online_rule_now(){
 		echo_date "🔶当前订阅链来源【${ONLINE_GROUP}】在本地尚无节点！"
 		echo_date "🆚对比结果：检测到新的订阅节点，生成节点添加文件！"
 		# 将订阅后的文件落地为本地 source tag 文件，直接移动减少复制开销。
-		mv -f "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "${DIR}/local_${sub_count}_${SUB_SOURCE_TAG}.txt" || {
-			echo_date "⚠️写入本地订阅节点文件失败：${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt -> ${DIR}/local_${sub_count}_${SUB_SOURCE_TAG}.txt"
+		mv -f "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "${DIR}/local_${sub_count}_${bucket}.txt" || {
+			echo_date "⚠️写入本地订阅节点文件失败：${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt -> ${DIR}/local_${sub_count}_${bucket}.txt"
 			return 1
 		}
 		sub_update_raw_cache "${SUB_LINK_HASH}" "${decoded_file}"
-		sub_update_parsed_cache "${SUB_LINK_HASH}" "${DIR}/local_${sub_count}_${SUB_SOURCE_TAG}.txt"
-		sub_mark_changed_source_tag "${SUB_SOURCE_TAG}"
+		sub_update_parsed_cache "${SUB_LINK_HASH}" "${DIR}/local_${sub_count}_${bucket}.txt"
+		sub_mark_changed_source_tag "${bucket}"
 		SUB_LOCAL_CHANGED=1
 		return 0
 	fi
@@ -7989,6 +7950,11 @@ start_node_subscribe(){
 	else
 		sub_collect_active_link_hashes "${active_hash_file}" "${online_urls}"
 	fi
+	if [ "${use_profiles}" != "1" ]; then
+		printf '%s\n' "${online_urls}" | awk 'NF {print "-\t" $0}' | sub_prepare_account_index || return 1
+	fi
+	: > "${DIR}/active_group_tags.txt"
+	: > "${DIR}/account_tags.tsv"
 	if [ "${SUB_SINGLE_PROFILE_SYNC}" != "1" ]; then
 		sub_prune_subscribe_cache "${active_hash_file}"
 	fi
@@ -8000,7 +7966,7 @@ start_node_subscribe(){
 	skipdb2json
 
 	# 4. 储存的节点文件，按照不通机场拆分
-	nodes2files
+	nodes2files || return 1
 
 	# 5. 用拆分文件统计节点
 	nodes_stats
@@ -8084,7 +8050,7 @@ start_node_subscribe(){
 		else
 			echo_date "ℹ️订阅来源处理完毕，开始整理本次变更并清理失效来源..."
 			remove_null
-			sub_prune_source_identity "${ACTIVE_SOURCE_TAGS}"
+			sub_prune_source_identity "${DIR}/active_group_tags.txt"
 		fi
 	fi
 
