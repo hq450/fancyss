@@ -235,7 +235,7 @@ var XdriveForm = (function() {
 		function row(label, key, type, options) {
 			// UI-only controls. All values below travel together in the node's xray_json.
 			var id = 'xdrive_ui_'+prefix+'_'+key.replace(/\./g,'_');
-			var spec = {title:label, id:id, type:options?'select':(type==='password'?'password':'text'),
+			var spec = {title:'* ' + label, id:id, type:options?'select':(type==='password'?'password':'text'),
 				options:options, class:'xdrive-field', data:{show:'xray_on x_json_off x_drive_on'}};
 			var tr = $(createFormFields([spec]));
 			tr.insertAfter(rows.length ? rows.last() : anchor);
