@@ -7746,8 +7746,7 @@ function save() {
 		}
 		// fancyss_anytls_1
 		if (node_type == "9" ){
-			if (!validate_anytls_options("ss_basic")) return false;
-			var params_anytls_1 = ["mode", "anytls_server", "anytls_port", "anytls_sni", "anytls_no_reuse", "anytls_dial_timeout", "anytls_idle_check", "anytls_idle_timeout", "anytls_min_idle"];
+			var params_anytls_1 = ["mode", "anytls_server", "anytls_port", "anytls_sni"];
 			for (var i = 0; i < params_anytls_1.length; i++) {
 				dbus["ssconf_basic_" + params_anytls_1[i] + "_" + node_sel] = E("ss_basic_" + params_anytls_1[i]).value;
 			}
@@ -9342,8 +9341,7 @@ function add_ss_node_conf(flag) {
 		}
 		//fancyss_anytls_1
 		else if (flag == 'anytls') {
-			if (!validate_anytls_options("ss_node_table")) return false;
-			var params9 = ["mode", "name", "anytls_server", "anytls_port", "anytls_sni", "anytls_no_reuse", "anytls_dial_timeout", "anytls_idle_check", "anytls_idle_timeout", "anytls_min_idle"];
+			var params9 = ["mode", "name", "anytls_server", "anytls_port", "anytls_sni"];
 			for (var i = 0; i < params9.length; i++) {
 				ns[p + "_" + params9[i] + "_" + node_id] = $.trim($('#ss_node_table' + "_" + params9[i]).val());
 			}
@@ -9837,7 +9835,7 @@ function edit_conf_table(o) {
 	var c = confs[id];
 	var params1_base64 = ["password", "naive_pass"];
 	var params1_check = ["v2ray_use_json", "v2ray_mux_enable", "v2ray_network_security_ai", "v2ray_network_security_alpn_h2", "v2ray_network_security_alpn_http", "xray_use_json", "xray_network_security_ai", "xray_network_security_alpn_h2", "xray_network_security_alpn_http", "trojan_ai", "xray_show", "hy2_ai", "hy2_tfo", "anytls_ai"];
-	var params1_input = ["name", "server", "mode", "port", "method", "ss_obfs", "ss_obfs_host", "rss_protocol", "rss_protocol_param", "rss_obfs", "rss_obfs_param", "v2ray_uuid", "v2ray_alterid", "v2ray_security", "v2ray_network", "v2ray_headtype_tcp", "v2ray_headtype_kcp", "v2ray_kcp_seed", "v2ray_headtype_quic", "v2ray_grpc_mode", "v2ray_grpc_authority", "v2ray_network_path", "v2ray_network_host", "v2ray_network_security", "v2ray_network_security_sni", "v2ray_mux_concurrency", "xray_uuid", "xray_encryption", "xray_flow", "xray_network", "xray_headtype_tcp", "xray_headtype_kcp", "xray_kcp_seed", "xray_headtype_quic", "xray_grpc_mode", "xray_grpc_authority", "xray_xhttp_mode", "xray_xhttp_extra", "xray_fm", "xray_network_path", "xray_network_host", "xray_network_security", "xray_network_security_sni", "xray_pcs", "xray_vcn", "xray_fingerprint", "xray_publickey", "xray_shortid", "xray_spiderx", "trojan_uuid", "trojan_sni", "trojan_pcs", "trojan_vcn", "trojan_tfo", "naive_prot", "naive_server", "naive_port", "naive_user", "hy2_server", "hy2_port", "hy2_hop_interval", "hy2_pass", "hy2_up", "hy2_dl", "hy2_obfs", "hy2_obfs_pass", "hy2_sni", "hy2_pcs", "hy2_vcn", "hy2_cg", "anytls_server", "anytls_port", "anytls_pass", "anytls_sni", "anytls_no_reuse", "anytls_dial_timeout", "anytls_idle_check", "anytls_idle_timeout", "anytls_min_idle"];
+	var params1_input = ["name", "server", "mode", "port", "method", "ss_obfs", "ss_obfs_host", "rss_protocol", "rss_protocol_param", "rss_obfs", "rss_obfs_param", "v2ray_uuid", "v2ray_alterid", "v2ray_security", "v2ray_network", "v2ray_headtype_tcp", "v2ray_headtype_kcp", "v2ray_kcp_seed", "v2ray_headtype_quic", "v2ray_grpc_mode", "v2ray_grpc_authority", "v2ray_network_path", "v2ray_network_host", "v2ray_network_security", "v2ray_network_security_sni", "v2ray_mux_concurrency", "xray_uuid", "xray_encryption", "xray_flow", "xray_network", "xray_headtype_tcp", "xray_headtype_kcp", "xray_kcp_seed", "xray_headtype_quic", "xray_grpc_mode", "xray_grpc_authority", "xray_xhttp_mode", "xray_xhttp_extra", "xray_fm", "xray_network_path", "xray_network_host", "xray_network_security", "xray_network_security_sni", "xray_pcs", "xray_vcn", "xray_fingerprint", "xray_publickey", "xray_shortid", "xray_spiderx", "trojan_uuid", "trojan_sni", "trojan_pcs", "trojan_vcn", "trojan_tfo", "naive_prot", "naive_server", "naive_port", "naive_user", "hy2_server", "hy2_port", "hy2_hop_interval", "hy2_pass", "hy2_up", "hy2_dl", "hy2_obfs", "hy2_obfs_pass", "hy2_sni", "hy2_pcs", "hy2_vcn", "hy2_cg", "anytls_server", "anytls_port", "anytls_pass", "anytls_sni"];
 	if(c["v2ray_json"]){
 		E("ss_node_table_v2ray_json").value = do_js_beautify(Base64.decode(c["v2ray_json"]));
 	}
@@ -10111,8 +10109,7 @@ function edit_ss_node_conf(flag) {
 		}
 		//fancyss_anytls_1
 		else if (flag == 'anytls') {
-			if (!validate_anytls_options("ss_node_table")) return false;
-			var params9 = ["mode", "name", "anytls_server", "anytls_port", "anytls_sni", "anytls_no_reuse", "anytls_dial_timeout", "anytls_idle_check", "anytls_idle_timeout", "anytls_min_idle"];
+			var params9 = ["mode", "name", "anytls_server", "anytls_port", "anytls_sni"];
 			for (var i = 0; i < params9.length; i++) {
 				ns[p + "_" + params9[i] + "_" + edit_id] = $.trim($('#ss_node_table' + "_" + params9[i]).val());
 			}
@@ -10176,11 +10173,6 @@ function edit_ss_node_conf(flag) {
 				E("ss_node_table_anytls_port").value = "443";	//fancyss-full
 				E("ss_node_table_anytls_pass").value = "";		//fancyss-full
 				E("ss_node_table_anytls_sni").value = "";	//fancyss-full
-				E("ss_node_table_anytls_no_reuse").value = "";	//fancyss-full
-				E("ss_node_table_anytls_dial_timeout").value = "";	//fancyss-full
-				E("ss_node_table_anytls_idle_check").value = "";	//fancyss-full
-				E("ss_node_table_anytls_idle_timeout").value = "";	//fancyss-full
-				E("ss_node_table_anytls_min_idle").value = "";	//fancyss-full
 				E("ss_node_table_anytls_ai").checked = false;	//fancyss-full
 				E("ss_node_table_hy2_server").value = "";
 			E("ss_node_table_hy2_port").value = "";
@@ -12340,17 +12332,6 @@ function validate_hy2_ports(prefix) {
 	field.value = ports.join(",");
 	interval.value = seconds ? String(+seconds) : "";
 	return true;
-}
-function validate_anytls_options(prefix) {
-    var limits = {anytls_dial_timeout:[1,3600], anytls_idle_check:[6,86400], anytls_idle_timeout:[6,86400], anytls_min_idle:[0,32]};
-    for (var key in limits) {
-        var el = E(prefix + "_" + key), value = $.trim(el.value), range = limits[key];
-        if (value && (!/^\d+$/.test(value) || +value < range[0] || +value > range[1])) {
-            alert("请填写 " + range[0] + " 到 " + range[1] + " 的整数，或留空使用默认值。"); el.focus(); return false;
-        }
-        el.value = value ? String(+value) : "";
-    }
-    return true;
 }
 function build_hy2_standard_link(c) {
 	if (!c || !c["hy2_server"] || !c["hy2_pass"]) {
@@ -17097,11 +17078,6 @@ function toggleKeyMask(o, show){
 																		{ title: '认证密码', data:{show:'anytls_on'}, id:'ss_node_table_anytls_pass', type:'text', maxlen:'300', style:'width:400px'},															//fancyss-full
 																		{ title: 'SNI（域名）', data:{show:'anytls_on'}, id:'ss_node_table_anytls_sni', type:'text', maxlen:'300', style:'width:400px'},															//fancyss-full
 																		{ title: '允许不安全', data:{show:'anytls_on'}, id:'ss_node_table_anytls_ai', type:'checkbox', func:'v', value: "false"},																//fancyss-full
-																		{ title:'会话复用', id:'ss_node_table_anytls_no_reuse', data:{show:'anytls_on'}, type:'select', options:[["","启用（默认）"],["1","关闭"]] }, //fancyss-full
-																		{ title:'建连总超时（秒）', id:'ss_node_table_anytls_dial_timeout', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 10，1–3600' }, //fancyss-full
-																		{ title:'空闲检查间隔（秒）', id:'ss_node_table_anytls_idle_check', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 6，6–86400' }, //fancyss-full
-																		{ title:'空闲回收时间（秒）', id:'ss_node_table_anytls_idle_timeout', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 30，6–86400' }, //fancyss-full
-																		{ title:'至少保留空闲会话', id:'ss_node_table_anytls_min_idle', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 0，0–32' }, //fancyss-full
 																		// hy2
 																		{ title: '服务器', data:{show:'hy2_on'}, id:'ss_node_table_hy2_server', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px'},
 																		{ title: '端口', data:{show:'hy2_on'}, id:'ss_node_table_hy2_port', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px', value: "443"},
@@ -17227,11 +17203,6 @@ function toggleKeyMask(o, show){
 																{ title: '认证密码', id:'ss_basic_anytls_pass', data:{show:'anytls_on'}, type:'text', maxlen:'300'},																		//fancyss-full
 																{ title: 'SNI（域名）', id:'ss_basic_anytls_sni', data:{show:'anytls_on'}, type:'text'},																					//fancyss-full
 																{ title: '允许不安全', id:'ss_basic_anytls_ai', data:{show:'anytls_on'}, type:'checkbox', func:'v'},																		//fancyss-full
-																{ title:'会话复用', id:'ss_basic_anytls_no_reuse', data:{show:'anytls_on'}, type:'select', options:[["","启用（默认）"],["1","关闭"]] }, //fancyss-full
-																{ title:'建连总超时（秒）', id:'ss_basic_anytls_dial_timeout', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 10，1–3600' }, //fancyss-full
-																{ title:'空闲检查间隔（秒）', id:'ss_basic_anytls_idle_check', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 6，6–86400' }, //fancyss-full
-																{ title:'空闲回收时间（秒）', id:'ss_basic_anytls_idle_timeout', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 30，6–86400' }, //fancyss-full
-																{ title:'至少保留空闲会话', id:'ss_basic_anytls_min_idle', data:{show:'anytls_on'}, type:'text', maxlen:'5', ph:'默认 0，0–32' }, //fancyss-full
 																//hysteria2
 															{ title: '服务器', id:'ss_basic_hy2_server', data:{show:'hy2_on'}, type:'text', maxlen:'300'},
 															{ title: '端口', id:'ss_basic_hy2_port', data:{show:'hy2_on'}, type:'text', maxlen:'300'},
