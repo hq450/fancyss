@@ -1147,18 +1147,19 @@ refresh_node_direct_domain_file() {
 }
 
 refresh_node_direct_dns() {
-	refresh_node_direct_domain_file || return 1
-	[ "${ss_basic_enable}" = "1" ] || return 0
-	case "${ss_basic_dns_plan}" in
-	1|2)
+	local airport_servers=""
+	# Resolve the replacement policy before touching the files or the running resolver.
+	case "${ss_basic_enable}:${ss_basic_dns_plan}" in
+	1:1|1:2)
+		fss_require_base_dns || return 1
+		airport_servers=$(smartdns_prepare_airport_servers) || return 1
 		;;
-	*)
-		return 0
-		;;
+	*) refresh_node_direct_domain_file; return $? ;;
 	esac
+	refresh_node_direct_domain_file || return 1
 	stop_dns_process
 	restart_dnsmasq
-	start_dns_x
+	start_dns_x "${airport_servers}"
 }
 
 refresh_current_node_server_ip_runtime() {
@@ -1623,14 +1624,14 @@ start_dns_x(){
 		fi
 	
 		echo_date "start smartdns"
-		start_smartdns ${ss_basic_smrt}
+		start_smartdns "${ss_basic_smrt}" "$1"
 	fi
 }
 
 smartdns_format_addr() {
 	local addr="$1"
 	local port="$2"
-	if [ -z "${port}" ] || [ "${port}" = "53" ];then
+	if [ -z "${port}" ] || [ "${port}" = "${3:-53}" ];then
 		echo "${addr}"
 		return
 	fi
@@ -1697,7 +1698,7 @@ smartdns_append_server_line() {
 		line="server-tcp $(smartdns_format_addr "${addr}" "${port}")"
 		;;
 	dot)
-		line="server-tls ${host}"
+		line="server-tls $(smartdns_format_addr "${host}" "${port}" 853)"
 		;;
 	*)
 		return 0
@@ -1706,9 +1707,6 @@ smartdns_append_server_line() {
 	[ -n "${extras}" ] && line="${line} ${extras}"
 	if [ "${proto}" = "dot" ];then
 		line="${line} -host-ip ${host_ip}"
-		if [ -n "${port}" ] && [ "${port}" != "853" ];then
-			line="${line} -port ${port}"
-		fi
 	fi
 	echo "${line}" >> "${outfile}"
 }
@@ -1779,43 +1777,132 @@ smartdns_airport_dns_group_name() {
 	printf 'airport_dns_%s\n' "${airport_identity}"
 }
 
-smartdns_append_airport_node_servers_by_identity() {
-	local outfile="$1"
-	local airport_identity="$2"
+# Emit the servers for one subscription only if it has a usable numeric endpoint.
+# SmartDNS falls back to its default group when an explicitly selected group is empty.
+smartdns_airport_servers_by_identity() {
+	local airport_identity="$1"
+	local map_file="$2"
+	local group_name="$(smartdns_airport_group_name "${airport_identity}")"
 	local sep="$(printf '\037')"
-	local proto raw addr port host host_ip
-	local group_name=""
-	[ -n "${airport_identity}" ] || return 0
-	group_name="$(smartdns_airport_group_name "${airport_identity}" 2>/dev/null)" || return 0
-	fss_airport_runtime_iter_dns_items_tsv_by_identity "${airport_identity}" 2>/dev/null | while IFS="${sep}" read -r proto raw addr port host host_ip
+	local proto raw addr port host host_ip line ip ready=0
+	while IFS="${sep}" read -r proto raw addr port host host_ip
 	do
-		[ -n "${proto}" ] || continue
 		case "${proto}" in
-		udp)
+		udp|tcp)
 			[ -n "${addr}" ] || continue
-			[ -n "${port}" ] || port="53"
-			echo "server $(smartdns_format_addr "${addr}" "${port}") -group ${group_name} -exclude-default-group" >> "${outfile}"
-			;;
-		tcp)
-			[ -n "${addr}" ] || continue
-			[ -n "${port}" ] || port="53"
-			echo "server-tcp $(smartdns_format_addr "${addr}" "${port}") -group ${group_name} -exclude-default-group" >> "${outfile}"
+			if [ "${proto}" = tcp ];then line=server-tcp; else line=server; fi
+			line="${line} $(smartdns_format_addr "${addr}" "${port}")"
 			;;
 		tls)
-			[ -n "${raw}" ] || continue
-			echo "server-tls ${raw#tls://} -group ${group_name} -exclude-default-group" >> "${outfile}"
+			line="server-tls ${raw#tls://}"
 			;;
 		https)
-			[ -n "${raw}" ] || continue
-			echo "server-https ${raw} -group ${group_name} -exclude-default-group" >> "${outfile}"
+			line="server-https ${raw}"
 			;;
 		quic)
-			[ -n "${raw}" ] || continue
-			echo "server-quic ${raw} -group ${group_name} -exclude-default-group" >> "${outfile}"
+			line="server-quic ${raw}"
 			;;
+		*) continue ;;
 		esac
-	done
+		line="${line} -group ${group_name} -exclude-default-group"
+		ip=""
+		if [ -n "${host_ip}" ] && [ "${proto}" = tls ];then
+			# tls://name@IP is an explicit bootstrap address.
+			line="server-tls ${host}:${port} -group ${group_name} -exclude-default-group"
+			ip="${host_ip}"
+		elif [ -n "${host}" ];then
+			ip="$(awk -v host="${host}" '$1 == host {print $2; exit}' "${map_file}")"
+		fi
+		if [ -n "${ip}" ];then
+			printf '%s -host-ip %s\n' "${line}" "${ip}"
+			ready=1
+		else
+			printf '%s\n' "${line}"
+			# An unresolved sibling can register later, alongside a ready server.
+			[ -n "${host}" ] || ready=1
+		fi
+	done <<-EOF
+	$(fss_airport_runtime_iter_dns_items_tsv_by_identity "${airport_identity}" 2>/dev/null)
+	EOF
+	[ "${ready}" = "1" ]
 }
+
+# Resolve upstream names with the same domestic servers (including TCP/DoT)
+# before publishing the main listener. Never use the router's default resolver.
+smartdns_prepare_airport_servers() (
+	local active
+	active="$(fss_airport_special_iter_active_tsv)" || return 1
+	[ -n "${active}" ] || return 0
+	bootstrap_dir="/tmp/fss_airport_bootstrap.$$.${RANDOM:-0}"
+	bootstrap_pid=""
+	local bind_port="" name="" ip="" tries=0
+	local airport_identity airport_label airport_plan
+	umask 077
+	mkdir "${bootstrap_dir}" || return 1
+	trap '[ -z "${bootstrap_pid}" ] || { kill "${bootstrap_pid}" 2>/dev/null; wait "${bootstrap_pid}" 2>/dev/null; }; rm -rf "${bootstrap_dir}"' EXIT
+	trap 'exit 1' HUP INT TERM
+	: > "${bootstrap_dir}/map"
+	fss_airport_runtime_iter_current_dns_items_tsv | awk -F "$(printf '\037')" '$5 != "" && $6 == "" {print $5}' | sort -u > "${bootstrap_dir}/names"
+	if [ -s "${bootstrap_dir}/names" ];then
+		bind_port="$(get_rand_port)"
+		[ -n "${bind_port}" ] || return 1
+		cat > "${bootstrap_dir}/smartdns.conf" <<-EOF
+			bind 127.0.0.1:${bind_port}
+			speed-check-mode none
+			dualstack-ip-selection no
+			cache-size 0
+			cache-persist no
+			blacklist-ip 10.0.0.0/8
+			ca-file /etc/ssl/certs/ca-certificates.crt
+			log-file ${bootstrap_dir}/smartdns.log
+			log-level error
+		EOF
+		smartdns_append_group_servers "${bootstrap_dir}/smartdns.conf" 1 chn chn_group >&2
+		# A hostname-only domestic group would itself need the system resolver.
+		local anchor=0 server arg
+		while read -r server arg extras; do
+			case "${server}" in
+			server|server-tcp)
+				case "${arg}" in
+				\[*\]:*) arg="${arg%]:*}"; arg="${arg#\[}" ;;
+				*:*:*) : ;;
+				*) arg="${arg%:*}" ;;
+				esac ;;
+			server-tls) arg="${extras##* -host-ip }"; arg="${arg%% *}" ;;
+			*) continue ;;
+			esac
+			if fss_dns_is_ip_literal "${arg}";then anchor=1; break; fi
+		done < "${bootstrap_dir}/smartdns.conf"
+		if [ "${anchor}" != "1" ];then
+			echo_date "专属 DNS 引导需要国内 DNS 组至少有一个 IP 上游或指定 IP 的 DoT 上游。" >&2
+			return 1
+		fi
+		smartdns -f -p - -c "${bootstrap_dir}/smartdns.conf" > /dev/null 2>&1 &
+		bootstrap_pid=$!
+		until netstat -lnu 2>/dev/null | grep -Fq "127.0.0.1:${bind_port} "; do
+			kill -0 "${bootstrap_pid}" 2>/dev/null && [ "${tries}" -lt 30 ] || return 1
+			usleep 100000
+			tries=$((tries + 1))
+		done
+		while IFS= read -r name; do
+			[ -n "${name}" ] || continue
+			# One configured upstream stays one SmartDNS server, including on dual stack.
+			ip="$(dnsclient -46 -q -p "${bind_port}" -t 1 -i 2 @127.0.0.1 "${name}" 2>/dev/null | head -n1)"
+			fss_dns_is_ip_literal "${ip}" || continue
+			printf '%s %s\n' "${name}" "${ip}" >> "${bootstrap_dir}/map"
+		done < "${bootstrap_dir}/names"
+		kill -0 "${bootstrap_pid}" 2>/dev/null || return 1
+	fi
+	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan; do
+		[ -n "${airport_identity}" ] || continue
+		smartdns_airport_servers_by_identity "${airport_identity}" "${bootstrap_dir}/map" || {
+			echo_date "机场【${airport_label:-${airport_identity}}】的专属 DNS 暂无可用引导地址。" >&2
+			return 1
+		}
+	done <<-EOF
+	${active}
+	EOF
+)
 
 smartdns_append_ipv6_policy() {
 	local outfile="$1"
@@ -1896,6 +1983,20 @@ smartdns_generate_runtime_conf() {
 	local outfile="$1"
 	local mode="$2"
 	local listen_port="7913"
+	local airport_servers="$3"
+	local cache_file="/tmp/smartdns_${mode}.cache" cache_key=""
+	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ] && [ -z "${airport_servers}" ];then
+		airport_servers="$(smartdns_prepare_airport_servers)" || return 1
+	fi
+	if [ -n "${airport_servers}" ];then
+		# An answer cached while an old dedicated group was empty belongs to a
+		# different policy. Keep these entries apart from the ordinary node cache.
+		cache_key=$({
+			printf '%s\n' "${curr_node_hash}" "${airport_servers}"
+			md5sum /tmp/ss_node_domains_airport_*.txt 2>/dev/null
+		} | md5sum | awk '{print $1}')
+		cache_file="/tmp/smartdns_${mode}_airport_${cache_key}.cache"
+	fi
 	local airport_identity=""
 	local airport_label=""
 	local airport_plan=""
@@ -1994,7 +2095,7 @@ EOF
 	esac
 	cat >> "${outfile}" <<-EOF
 cache-persist yes
-cache-file /tmp/smartdns_${mode}.cache
+cache-file ${cache_file}
 prefetch-domain yes
 EOF
 	if [ "${mode}" = "3" ];then
@@ -2022,17 +2123,9 @@ ca-file /etc/ssl/certs/ca-certificates.crt
 blacklist-ip 10.0.0.0/8
 proxy-server socks5://127.0.0.1:23456 -name fancy_proxy
 EOF
-	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
-	do
-		[ -n "${airport_identity}" ] || continue
-		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
-		[ -s "${airport_domain_file}" ] || continue
-		echo "" >> "${outfile}"
-		echo "# airport special upstreams: ${airport_label:-${airport_identity}}" >> "${outfile}"
-		smartdns_append_airport_node_servers_by_identity "${outfile}" "${airport_identity}"
-	done <<-EOF
-$(fss_airport_special_iter_active_tsv 2>/dev/null)
-	EOF
+	if [ -n "${airport_servers}" ];then
+		printf '\n%s\n' "${airport_servers}" >> "${outfile}"
+	fi
 	echo "" >> "${outfile}"
 	echo "# chn group upstreams" >> "${outfile}"
 	smartdns_append_group_servers "${outfile}" "${mode}" "chn" "chn_group"
@@ -2050,11 +2143,19 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 start_smartdns(){
 	local idx=$1
 	local smartdns_conf=/tmp/smartdns_fancyss.conf
+	local airport_servers="$2"
+	local cache_file="" old_cache=""
+	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ] && [ -z "${airport_servers}" ];then
+		airport_servers="$(smartdns_prepare_airport_servers)" || {
+			echo_date "专属 DNS 引导失败，停止本次启动。"
+			return 1
+		}
+	fi
 
 	rm -rf /tmp/smartdns_log.txt
 	rm -rf /tmp/smartdns_audit.txt
 
-	if [ "${_node_change_status}" == "1" ];then
+	if [ -z "${airport_servers}" ] && [ "${_node_change_status}" == "1" ];then
 		if [ -f "/tmp/smartdns_${last_node_indx}.cache" ];then
 			echo_date "smartdns缓存：检测到上次节点【${last_node_name}】上次使用的缓存，备份以备下次切换回使用。"
 			mv /tmp/smartdns_${last_node_indx}.cache /tmp/smartdns_${last_node_indx}_${last_node_hash}.cache
@@ -2065,13 +2166,13 @@ start_smartdns(){
 		else
 			echo_date "smartdns缓存：没有检测到节点【${ss_basic_name}】上次使用的缓存"
 		fi
-	elif [ "${_node_change_status}" == "0" ];then
+	elif [ -z "${airport_servers}" ] && [ "${_node_change_status}" == "0" ];then
 		if [ -f "/tmp/smartdns_${last_node_indx}.cache" ];then
 			echo_date "smartdns缓存：检测到节点未切换，保留smartdns缓存文件..."
 		else
 			echo_date "smartdns缓存：检测到节点未切换，新建smartdns缓存文件..."
 		fi
-	elif [ "${_node_change_status}" == "2" ];then
+	elif [ -z "${airport_servers}" ] && [ "${_node_change_status}" == "2" ];then
 		if [ -f "/tmp/smartdns_${idx}_${curr_node_hash}.cache" ];then
 			echo_date "smartdns缓存：检测到节点【${ss_basic_name}】上次使用的缓存，加载到/tmp/smartdns_${idx}.cache...."
 			mv /tmp/smartdns_${idx}_${curr_node_hash}.cache /tmp/smartdns_${idx}.cache
@@ -2081,7 +2182,14 @@ start_smartdns(){
 	fi
 
 	echo_date "生成smartdns运行时配置：${smartdns_conf}"
-	smartdns_generate_runtime_conf "${smartdns_conf}" "${idx}"
+	if ! smartdns_generate_runtime_conf "${smartdns_conf}.$$" "${idx}" "${airport_servers}" || ! mv -f "${smartdns_conf}.$$" "${smartdns_conf}";then
+		rm -f "${smartdns_conf}.$$"
+		return 1
+	fi
+	cache_file=$(awk '$1 == "cache-file" {print $2; exit}' "${smartdns_conf}")
+	for old_cache in /tmp/smartdns_${idx}_airport_*.cache; do
+		[ ! -f "${old_cache}" ] || [ "${old_cache}" = "${cache_file}" ] || rm -f "${old_cache}"
+	done
 
 	echo_date "启动smartdns，使用smartdns配置文件：${smartdns_conf}"
 	run_bg smartdns -c ${smartdns_conf}
@@ -6190,7 +6298,7 @@ fallback_ipv6_proxy_to_ipv4() {
 	disable_ipv6_proxy_runtime
 	echo_date "↪ 已同步关闭前端的IPv6代理开关，并强制开启代理域名IPv6过滤。"
 	stop_dns_process
-	start_dns_x
+	start_dns_x || return 1
 	echo_date "✅ 已回退为IPv4代理模式，IPv4透明代理规则继续生效。"
 }
 
@@ -7292,7 +7400,7 @@ apply_ss() {
 	if should_bootstrap_dns_before_proxy; then
 		bootstrap_dns_first="1"
 		restart_dnsmasq
-		start_dns_x
+		start_dns_x || { close_in_five flag; return 1; }
 		if ! refresh_current_node_server_ip_runtime; then
 			echo_date "节点服务器域名运行时解析失败，将继续启动代理主程序，并等待客户端后续自行解析。"
 		fi
@@ -7324,7 +7432,7 @@ apply_ss() {
 
 	if [ "${bootstrap_dns_first}" != "1" ]; then
 		restart_dnsmasq
-		start_dns_x
+		start_dns_x || { close_in_five flag; return 1; }
 	fi
 
 	get_proxy_server_ip
@@ -7539,6 +7647,8 @@ restart_chinadns_ng)
 refresh_node_direct_dns)
 	set_lock
 	refresh_node_direct_dns
+	refresh_status=$?
 	unset_lock
+	exit "${refresh_status}"
 	;;
 esac

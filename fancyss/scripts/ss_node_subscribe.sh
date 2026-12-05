@@ -3772,7 +3772,7 @@ sub_refresh_runtime_dns_after_airport_special_change(){
 	[ "${SUB_AIRPORT_SPECIAL_CHANGED}" = "1" ] || return 0
 	echo_date "⚙️机场专属节点DNS配置已更新，刷新节点域名解析运行态..."
 	if [ "$(dbus get ss_basic_enable)" = "1" ];then
-		sh /koolshare/ss/ssconfig.sh refresh_node_direct_dns >/dev/null 2>&1 || true
+		sh /koolshare/ss/ssconfig.sh refresh_node_direct_dns >/dev/null 2>&1 || echo_date "⚠️订阅配置已保存，但运行中的 DNS 刷新失败，请检查专属上游后重试。"
 	else
 		fss_refresh_node_direct_cache >/dev/null 2>&1 || true
 	fi
