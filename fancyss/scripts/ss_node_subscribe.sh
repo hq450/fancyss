@@ -25,7 +25,7 @@ SUB_RAW_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/raw"
 SUB_PARSED_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/parsed"
 # 订阅缓存的 raw / parsed / meta 都放在持久化目录。
 # 每次调整 meta 结构或缓存判定语义时，递增 schema 即可触发重建。
-SUB_PARSED_CACHE_META_SCHEMA="6"
+SUB_PARSED_CACHE_META_SCHEMA="7"
 # Keep numeric literals intact when comparing or writing complete advanced node documents.
 SUB_NORMALIZE_JSON_JQ='
 	def compact_config:
@@ -2228,6 +2228,7 @@ sub_parse_xdrive_json() (
 		| $ob.settings.vnext[0] as $server | $server.users[0] as $user
 		| $ob.streamSettings.xdriveSettings as $store
 		| require($ob.protocol == "vless" and $ob.streamSettings.network == "xdrive"; "VLESS / XDRIVE")
+		| require(($ob.streamSettings.security | . == null or . == "" or . == "none" or . == "tls"); "传输安全仅支持 TLS 或关闭")
 		| require(($server.address | filled) and ($server.port | type == "number" and . >= 1 and . <= 65535 and floor == .); "地址或端口")
 		| require(($user.id | filled) and ($user.encryption | filled) and $user.encryption != "none" and ($user.flow // "") == ""; "UUID、encryption 或 flow")
 		| require($ob.mux.enabled == true and (($ob.mux.concurrency // 0) | nonnegative) and (($ob.mux.xudpConcurrency // 0) | nonnegative) and $ob.mux.xudpProxyUDP443 != "skip"; "Mux")
@@ -2251,7 +2252,7 @@ sub_parse_xdrive_json() (
 		local item reason
 		item=$(sed -n 's/.*(at .*:\([0-9][0-9]*\)):.*/\1/p' "${rows}.err" | head -n1)
 		reason=$(sed -n 's/^.*): //p' "${rows}.err" | head -n1)
-		case "$reason" in "VLESS / XDRIVE"|"地址或端口"|"UUID、encryption 或 flow"|"Mux"|"存储后端参数") ;; *) reason="字段类型或配置结构" ;; esac
+		case "$reason" in "VLESS / XDRIVE"|"传输安全仅支持 TLS 或关闭"|"地址或端口"|"UUID、encryption 或 flow"|"Mux"|"存储后端参数") ;; *) reason="字段类型或配置结构" ;; esac
 		echo_date "⚠️第 ${item:-1} 个 XDRIVE 配置无效（${reason}），本次导入已取消。"
 		return 1
 	fi
@@ -2276,8 +2277,9 @@ sub_filter_xdrive_links()(
 			return result
 		}
 		{
-			if (tolower($0) !~ /^[[:space:]]*vless:\/\// || !index($0,"?")) { print; next }
-			query=substr($0,index($0,"?")+1); sub(/#.*/,"",query)
+			uri=$0; sub(/^[[:space:]]*/, "", uri); sub(/^\357\273\277/, "", uri); sub(/[[:space:]]+$/, "", uri); sub(/#.*/, "", uri)
+			if (tolower(uri) !~ /^[[:space:]]*vless:\/\// || !index(uri,"?")) { print; next }
+			query=substr(uri,index(uri,"?")+1)
 			drive=enc=storage=mux=0
 			n=split(query,args,"&")
 			for (i=1;i<=n;i++) {
@@ -2289,8 +2291,11 @@ sub_filter_xdrive_links()(
 				if (k=="mux" && v!="") mux=1
 			}
 			if (!drive) { print; next }
-			authority=$0; sub(/^[^:]*:\/\//,"",authority); sub(/[?#].*/,"",authority)
-			missing=(authority !~ /^[^@]+@/ ? " UUID" : "") (authority !~ /@[^@]+:[0-9]+$/ ? " 地址/端口" : "")
+			authority=uri; sub(/^[^:]*:\/\//,"",authority); sub(/\?.*/,"",authority)
+			at=index(authority,"@"); hp=substr(authority,at+1)
+			host=hp; sub(/:[0-9]+$/,"",host); port=substr(hp,length(host)+2)
+			endpoint=(host!=hp && host!="" && (host ~ /^\[[^][@]+\]$/ || host !~ /[][@:]/) && port+0>=1 && port+0<=65535)
+			missing=(at<=1 ? " UUID" : "") (!endpoint ? " 地址/端口" : "")
 			missing=missing (!enc ? " encryption" : "") (!storage ? " xdriveSettings" : "") (!mux ? " mux" : "")
 			print "XDRIVE 第 " NR " 行已跳过。" (missing!="" ? "链接缺少" missing "。" : "当前无法无损导入此 URI 扩展。") "请使用完整客户端出站 JSON 或 XDRIVE 表单。" > notices
 		}

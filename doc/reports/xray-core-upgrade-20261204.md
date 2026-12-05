@@ -32,6 +32,12 @@
 
 端到端测试采用洛杉矶服务器上的 HTTPS `template` 存储后端，使用受控测试凭据。S3 示例用于展示结构，Google Drive 和真实 S3 的存储传输需要各自的账户和服务验证。所用旧版核心不支持本次的 XDRIVE 配置。 [XDRIVE 上游说明](https://github.com/XTLS/Xray-core/pull/7352)
 
+### 独立解析器与订阅安全校验
+
+`sub-tool 0.1.24` 在默认及 fancyss 输出格式下都会跳过 VLESS/XDRIVE URI。缺少字段时只提示行号和字段名；带齐字段的 URI 也会提示使用完整客户端 JSON。混合订阅的普通节点继续输出。只有 XDRIVE 链接时，解析命令返回失败并保留原输出文件。完整 JSON 仍走 Shell 导入入口。[解析器源码](../../tool/sub-tool/src/main.zig) · [回归测试](../../scripts/tests/xdrive-subscription.sh)
+
+完整 JSON 的前端和订阅校验均接受 `tls`、`none`、空字符串、`null` 和省略的 security，原值原样保留。其它值（包括 `reality`）会阻止整批导入。RT-AX89X 上用两节点订阅复验了旧缓存重新校验、数组中第二个节点不合法、Base64 订阅倒序和整批 URI 被跳过。原节点 ID、主备节点和分流引用均保留，测试结束后已恢复配置。[订阅入口](../../fancyss/scripts/ss_node_subscribe.sh)
+
 ## RT-AX89X 整机验证
 
 在该路由器的 fancyss `3.5.29` 上临时载入新版二进制和本次脚本。Shadowsocks 2022、Hysteria2 跳端口、XDRIVE 分别通过真实启动、SOCKS5 TCP/UDP 和单节点测速。Hysteria2 使用空带宽的 BBR 配置，跨过运行配置中的 30 秒跳转间隔后仍能转发，服务端确认了不同目标端口的命中。XDRIVE 也通过了分流模式启动和 TCP/UDP 转发。在实机提供的 Web 页面上确认了示例按钮和 JSON 校验逻辑。

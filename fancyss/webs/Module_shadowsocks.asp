@@ -1880,7 +1880,7 @@ function compact_node_json(value) {
 var XDRIVE_SECURITY_HINT = "XDRIVE 的传输安全请选择 TLS 或关闭。";
 var xdriveSecuritySuffix = '<span class="xray-security-hint" data-show="xray_on x_json_off x_drive_on">' + XDRIVE_SECURITY_HINT + '</span></div>';
 function xdriveSecurityWarning(security) {
-	return !security || security === "tls" || security === "none" ? "" : XDRIVE_SECURITY_HINT;
+	return security == null || security === "" || security === "tls" || security === "none" ? "" : XDRIVE_SECURITY_HINT;
 }
 function validate_xray_node_json(value) {
 	var outbound = null;
