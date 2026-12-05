@@ -55,7 +55,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 
 - [x] 完成 2026-12-05 开放工单盘点，以本地 `3.0@e61e0f9` 核对 236 个 issue、14 个 PR，记录复现范围、关联反馈及逐项处理建议。[分诊报告](../reports/github-triage-20261205.md) · [全部 issue 索引](../reports/fancyss-open-issues-20261205.csv)
 - [x] [#33947](https://github.com/hq450/fancyss/issues/33947) / [PR #33948](https://github.com/hq450/fancyss/pull/33948) 已完成主 LAN、访客桥、直连 ACL 与普通 UDP 对照。RT-AX89X 验证 IPv4，GS7 补齐完整 IPv6 透明代理。[实机验收](../reports/lan-dns-udp-33947.md)
-- [ ] 下一项处理 [PR #33914](https://github.com/hq450/fancyss/pull/33914) 的 DHCP hosts 行末句点，随后分别处理 #33937、#33902。
+- [x] [PR #33914](https://github.com/hq450/fancyss/pull/33914) 已在 RT-AX89X 验证 DHCP hosts 行末句点、同行多别名及普通名称。修复版 4 组全部启动，18 次 A/AAAA 查询命中，原配置已恢复。[实测记录](../reports/chinadns-hosts-33914.md)
+- [ ] 下一项处理 [PR #33937](https://github.com/hq450/fancyss/pull/33937) 的嵌套挂载可用空间判断，随后处理 #33902。
 - [ ] 按分诊报告继续核对 skipd 存储增长、特定机型重启、订阅 UA 和同域多账号，逐项记录修复、兼容性与回归。功能候选先评估本地 YAML 导入，再单独评估 AnyTLS Go 运行时。
 
 ## 5. 发版与回退验证
