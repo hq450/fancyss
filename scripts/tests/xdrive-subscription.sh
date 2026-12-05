@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 # Avoid sourcing the updater's router bootstrap or opening its DBus socket.
-sed -n '/^sub_parse_xdrive_json() (/ ,/^)/p; /^sub_filter_xdrive_links()(/ ,/^)/p' \
+sed -n '/^SUB_XRAY_DEFAULTS=/p; /^sub_parse_xdrive_json() (/ ,/^)/p; /^sub_filter_xdrive_links()(/ ,/^)/p' \
     "$repo/fancyss/scripts/ss_node_subscribe.sh" > parsers.sh
 source ./parsers.sh
 echo_date() { echo "$@"; }
@@ -49,6 +49,9 @@ for SUB_STORAGE_SCHEMA in 1 2; do
         fi
         sub_parse_xdrive_json accepted nodes group
         jq -e '.type == "4" and .xray_use_json == "1"' nodes >/dev/null
+        if [[ $SUB_STORAGE_SCHEMA == 2 ]]; then
+            jq -e --argjson defaults "$SUB_XRAY_DEFAULTS" 'contains($defaults)' nodes >/dev/null
+        fi
         stored=$(jq -r '.xray_json' nodes)
         if [[ $SUB_STORAGE_SCHEMA == 1 ]]; then stored=$(printf '%s' "$stored" | base64 -d); fi
         test "$stored" = "$(cat accepted)"

@@ -25,7 +25,9 @@ SUB_RAW_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/raw"
 SUB_PARSED_CACHE_DIR="/koolshare/configs/fancyss/subscribe_cache/parsed"
 # 订阅缓存的 raw / parsed / meta 都放在持久化目录。
 # 每次调整 meta 结构或缓存判定语义时，递增 schema 即可触发重建。
-SUB_PARSED_CACHE_META_SCHEMA="7"
+SUB_PARSED_CACHE_META_SCHEMA="8"
+# Match node-tool defaults before deriving the subscription node identity.
+SUB_XRAY_DEFAULTS='{"xray_alterid":"0","xray_encryption":"none","xray_network":"tcp","xray_headtype_tcp":"none","xray_headtype_kcp":"none","xray_headtype_quic":"none","xray_grpc_mode":"gun","xray_xhttp_mode":"auto","xray_network_security":"none"}'
 # Keep numeric literals intact when comparing or writing complete advanced node documents.
 SUB_NORMALIZE_JSON_JQ='
 	def compact_config:
@@ -319,6 +321,11 @@ sub_get_online_url_count(){
 	sub_get_online_urls | wc -l
 }
 
+# Keep the historical on-disk filename and source suffix, including the trailing LF.
+sub_url_cache_hash(){
+	printf '%s\n' "$1" | md5sum | awk '{print $1}'
+}
+
 sub_collect_active_link_hashes_from_profiles_file() {
 	local output_file="$1"
 	local profiles_file="$2"
@@ -330,8 +337,7 @@ sub_collect_active_link_hashes_from_profiles_file() {
 	while IFS='	' read -r _profile_id _profile_name profile_url _
 	do
 		[ -n "${profile_url}" ] || continue
-		printf '%s' "${profile_url}" | md5sum | awk '{print $1}' >> "${output_file}"
-		printf '\n' >> "${output_file}"
+		sub_url_cache_hash "${profile_url}" >> "${output_file}"
 	done < "${profiles_file}"
 }
 
@@ -639,7 +645,7 @@ sub_collect_active_link_hashes(){
 	printf '%s\n' "${online_urls}" | sed '/^$/d' | while IFS= read -r url
 	do
 		[ -n "${url}" ] || continue
-		echo "${url}" | md5sum | awk '{print $1}'
+		sub_url_cache_hash "${url}"
 	done | sort -u > "${output_file}"
 }
 
@@ -2219,7 +2225,7 @@ sub_parse_xdrive_json() (
 			}
 		}' "$input" > "$rows" || return 1
 
-	if ! jq -Rnec --arg group "$group" --arg mode "$SUB_MODE" --arg schema "$SUB_STORAGE_SCHEMA" '
+	if ! jq -Rnec --argjson defaults "$SUB_XRAY_DEFAULTS" --arg group "$group" --arg mode "$SUB_MODE" --arg schema "$SUB_STORAGE_SCHEMA" '
 		def filled: type == "string" and length > 0;
 		def nonnegative: type == "number" and . >= 0 and floor == .;
 		def require($test; $message): if $test then . else error($message) end;
@@ -2245,7 +2251,7 @@ sub_parse_xdrive_json() (
 		   name:([$doc.remarks,$ob.tag,("XDRIVE " + $server.address + ":" + ($server.port|tostring))] | map(select(filled)) | first | gsub("[[:cntrl:]]";" ")),
 		   server:$server.address, mode:$mode}
 		+ (if $group == "" then {} else {group:$group} end)
-		| if $schema == "1" then .xray_json |= @base64 | del(._b64_mode) else . end
+		| if $schema == "1" then .xray_json |= @base64 | del(._b64_mode) else $defaults + . end
 	' "$rows" > "$pending" 2>"${rows}.err"; then
 		# jq errors from malformed types may contain source values. Only show
 		# the input document number and our own validation messages.
@@ -6579,7 +6585,7 @@ add_vless_node(){
 	fi
 	
 	local node_json
-	node_json=$(run jq -cn \
+	node_json=$(run jq -cn --argjson defaults "$SUB_XRAY_DEFAULTS" \
 		--arg group "${x_group_hash}" \
 		--arg mode "${SUB_MODE}" \
 		--arg name "${x_remarks}" \
@@ -6628,7 +6634,7 @@ add_vless_node(){
 			xray_vcn:$xray_vcn, xray_publickey:$xray_publickey, xray_shortid:$xray_shortid,
 			xray_show:$xray_show, xray_spiderx:$xray_spiderx, xray_uuid:$xray_uuid,
 			xray_xhttp_extra:$xray_xhttp_extra, xray_fm:$xray_fm
-		} | with_entries(select(.value != ""))') || return 1
+		} | with_entries(select(.value != "")) | $defaults + .') || return 1
 	if [ "${action}" = "1" ]; then
 		json_write_object "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "$node_json"
 	else
@@ -7612,7 +7618,7 @@ get_online_rule_now(){
 	fi
 
 	# 2. detect duplitcate sub
-	local SUB_LINK_HASH=$(echo "${SUB_LINK}" | md5sum | awk '{print $1}')
+	local SUB_LINK_HASH=$(sub_url_cache_hash "${SUB_LINK}")
 	SUB_LAST_URL_HASH="${SUB_LINK_HASH:0:4}"
 	RAW_SOURCE_TAG=$(sub_get_source_tag_from_domain "${DOMAIN_NAME}")
 	SUB_SOURCE_TAG=$(sub_get_source_alias_tag "${RAW_SOURCE_TAG}")

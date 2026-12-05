@@ -2,6 +2,8 @@
 
 2026-12-05，在本地 `3.0@00d09ef` 构建的 QCA full/lite 上，**同一份 310 节点订阅原样更新一次，310 条节点记录全部被重写**。只改其中 1 个节点的 SNI，仍然重写 310 条。两种包型均复现，主因是 `node-tool` 写入完整节点值。这个结果验证了 #33946 中的全来源重写现象。#33904 所报告的 AC86U 固件组合与 full/lite 差别仍待同机对照。[#33946](https://github.com/hq450/fancyss/issues/33946) · [#33904](https://github.com/hq450/fancyss/issues/33904)
 
+后续修复已在同一台 RT-AX89X 上通过 full/lite 验收。[修复前后对照与引用验证](skipd-subscription-fix-20261205.md)
+
 ## 设备和计量口径
 
 RT-AX89X，Linux 4.4.60，软件中心 1.9.66。用固件本机的 `skipd 3.0.0` 和 `dbus`，包内 `node-tool 0.1.19` 和 `sub-tool 0.1.24`。在隔离根目录里运行打包后的订阅脚本，私有 `/jffs/ksdb/log` 和持久订阅缓存均落在该路由器的真实 UBIFS 分区。两种包各用独立库，顺序测试。在线实例保持原装 fancyss 3.5.29 和关闭状态。
