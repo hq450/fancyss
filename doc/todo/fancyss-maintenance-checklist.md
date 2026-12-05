@@ -53,8 +53,9 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 
 ## 4. 整理 GitHub Issues 与 Pull Requests
 
-- [ ] 为打开的 Issue 记录编号、现象、影响版本和机型、复现状态及处理建议。先排启动失败、断流和升级回归，合并记录重复项。
-- [ ] 为打开的 PR 记录功能、受影响的平台、冲突、依赖、验证结果和合并建议。基于当前 `3.0` 验证可复现的修复和候选功能，按独立改动合入，并记录对应 Issue。 [Issues](https://github.com/hq450/fancyss/issues) · [Pull Requests](https://github.com/hq450/fancyss/pulls)
+- [x] 完成 2026-12-05 开放工单盘点，以本地 `3.0@e61e0f9` 核对 236 个 issue、14 个 PR，记录复现范围、关联反馈及逐项处理建议。[分诊报告](../reports/github-triage-20261205.md) · [全部 issue 索引](../reports/fancyss-open-issues-20261205.csv)
+- [ ] 首先验证 [#33947](https://github.com/hq450/fancyss/issues/33947) 与 [PR #33948](https://github.com/hq450/fancyss/pull/33948) 的 DNS 劫持、UDP 和 ACL 边界。已完成补丁前后对照的小修按 #33914、#33937、#33902 分别处理。
+- [ ] 按分诊报告继续核对 skipd 存储增长、特定机型重启、订阅 UA 和同域多账号，逐项记录修复、兼容性与回归。功能候选先评估本地 YAML 导入，再单独评估 AnyTLS Go 运行时。
 
 ## 5. 发版与回退验证
 
