@@ -65,7 +65,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] #33932 / #33862 已在安装器统一 TUF-BE6500 的三种型号拼写。实机通过 IPQ64 full/lite 离线安装、从 3.5.29 在线更新及 IPQ32/MTK 错包提示，原配置已恢复。[完整安装验收](../reports/be86u-reboot-tuf-model-20261205.md#tuf-be6500-完整安装与更新验收)
 - [x] PR #33913 本地 Clash YAML 文件导入已适配为本地节点，重复项跳过。RT-AX89X full/lite 已验证正常导入、无效文件、写入失败回滚和主备、分流引用保留。[实测记录](../reports/local-clash-import-33913.md)
 - [x] #33901 / PR #33944 已在 RT-AX89X 连同一洛杉矶节点做 Zig/Go 短时加压、测速、回收和断线恢复对照，保留 Zig。[实测与协议差异](../reports/anytls-zig-go-33944.md)
-- [ ] AnyTLS Zig 优先修复旧内核严格 CA 加载，再对齐空闲会话复用、超时与控制帧处理，补跨平台互操作和长时回归。
+- [x] AnyTLS Zig 0.1.7 已修复旧内核 CA、实现空闲会话复用与回收，完成 RT-AX89X 严格 TLS 正反对照、冷热连接、上下行、短时加压和断线恢复。[实机结果](../reports/anytls-zig-session-20261205.md)
+- [ ] AnyTLS 后续单独核对动态 padding、DNS/TCP 建连总期限、其它平台互操作及长时资源走势。
 
 ## 5. 发版与回退验证
 
