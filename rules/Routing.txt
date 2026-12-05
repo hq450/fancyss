@@ -1,7 +1,7 @@
 -e [Local Routing]
 ## China mainland routing blocks
 ## Sources: https://ftp.apnic.net/apnic/stats/apnic/delegated-apnic-latest
-## Last update: 2026-12-02
+## Last update: 2026-12-05
 -e 
 
 ## IPv4
@@ -9611,6 +9611,7 @@
 2402:8380::/32
 2402:8420::/32
 2402:85c0::/32
+2402:8660::/32
 2402:8800::/32
 2402:8840::/32
 2402:8900::/32
