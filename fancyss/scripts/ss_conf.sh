@@ -179,6 +179,7 @@ backup_tar(){
 	cp /koolshare/res/accountedit.png ${TARGET_FOLDER}/res/
 	cp /koolshare/res/icon-shadowsocks.png ${TARGET_FOLDER}/res/
 	cp /koolshare/res/ss-menu.js ${TARGET_FOLDER}/res/
+	cp /koolshare/res/ss-xdrive.js ${TARGET_FOLDER}/res/
 	cp /koolshare/res/tablednd.js ${TARGET_FOLDER}/res/
 	cp /koolshare/res/qrcode.js ${TARGET_FOLDER}/res/
 	cp /koolshare/res/fancyss.css ${TARGET_FOLDER}/res/

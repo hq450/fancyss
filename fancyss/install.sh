@@ -41,6 +41,7 @@ version_ge() {
 }
 
 invalidate_runtime_caches_after_install() {
+	rm -f /koolshare/configs/fancyss/node_direct_domains.meta >/dev/null 2>&1
 	rm -rf /koolshare/configs/fancyss/node_json_cache >/dev/null 2>&1
 	rm -f /koolshare/configs/fancyss/node_json_cache.meta >/dev/null 2>&1
 	fss_clear_node_env_cache_artifacts >/dev/null 2>&1 || true
@@ -1631,6 +1632,7 @@ install_now(){
 	rm -rf /koolshare/res/arrow-down.gif
 	rm -rf /koolshare/res/arrow-up.gif
 	rm -rf /koolshare/res/ss-menu.js
+	rm -f /koolshare/res/ss-xdrive.js
 	rm -rf /koolshare/res/qrcode.js
 	rm -rf /koolshare/res/tablednd.js
 	rm -rf /koolshare/res/shadowsocks.css

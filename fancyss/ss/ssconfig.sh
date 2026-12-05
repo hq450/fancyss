@@ -946,6 +946,10 @@ get_tproxy_port6() {
 
 proxy_core_supports_udp() {
 	case "${ss_basic_type}" in
+	0)
+		[ "${ss_basic_ss_obfs}" != "tls" ]
+		return $?
+		;;
 	6|9)
 		return 1
 		;;
@@ -955,6 +959,9 @@ proxy_core_supports_udp() {
 
 proxy_core_udp_unsupported_name() {
 	case "${ss_basic_type}" in
+	0)
+		echo "Shadowsocks TLS obfs"
+		;;
 	6)
 		echo "NaïveProxy"
 		;;
@@ -1087,13 +1094,15 @@ resolve_current_node_server_meta() {
 		;;
 	7)
 		json_text="$(printf '%s' "${ss_basic_tuic_json}" | base64_decode 2>/dev/null)"
-		relay_server="$(printf '%s' "${json_text}" | run jq -r '.relay.server // empty' 2>/dev/null)"
+		relay_server="$(printf '%s' "${json_text}" | run jq -r '(.server // .relay.server) // empty' 2>/dev/null)"
 		{
 			read -r host
 			read -r port
 		} <<-EOF
 		$(extract_tuic_server_host_port "${relay_server}")
 		EOF
+		local pinned_ip="$(printf '%s' "${json_text}" | run jq -r '(.ip // .relay.ip) | select(type=="string" and length>0)' 2>/dev/null)"
+		[ -z "${pinned_ip}" ] || host="${pinned_ip}"
 		;;
 	8)
 		host="${ss_basic_hy2_server}"
@@ -3632,9 +3641,11 @@ get_hy2_quic_params(){
 		_need_comma=","
 	fi
 	if [ "${_hop_ports}" != "\"\"" ]; then
+		local interval
+		interval=$(fss_hy2_hop_seconds "${ss_basic_hy2_hop_interval:-30}") || return 1
 		echo "						${_need_comma}\"udpHop\": {"
 		echo "							\"ports\": ${_hop_ports},"
-		echo "							\"interval\": 30"
+		echo "							\"interval\": ${interval}"
 		echo "						}"
 	fi
 	echo "					}"
@@ -3642,7 +3653,8 @@ get_hy2_quic_params(){
 
 append_hy2_finalmask(){
 	local _target_file="$1"
-	local _quic_params="$(get_hy2_quic_params "${ss_basic_hy2_port}")"
+	local _quic_params
+	_quic_params=$(get_hy2_quic_params "${ss_basic_hy2_port}") || return 1
 
 	if [ "${_quic_params}" = "null" -a ! \( "${ss_basic_hy2_obfs}" = "1" -a -n "${ss_basic_hy2_obfs_pass}" \) ]; then
 		return 0
@@ -3678,6 +3690,12 @@ append_hy2_finalmask(){
 }
 
 creat_vmess_json() {
+	local migration
+	if [ "${ss_basic_v2ray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_v2ray_network}" "${ss_basic_v2ray_headtype_kcp}" "${ss_basic_v2ray_kcp_seed}"); then
+		echo_date "$migration"
+		close_in_five flag
+		return 1
+	fi
 	if [ -z "{WEB_ACTION}" ]; then
 		if [ -n "${WAN_ACTION}" ]; then
 			echo_date "检测到网络拨号/开机触发启动，不创建vmess配置文件，使用上次的配置文件！"
@@ -3802,13 +3820,6 @@ creat_vmess_json() {
 				,\"tti\": 50
 				,\"uplinkCapacity\": 12
 				,\"downlinkCapacity\": 100
-				,\"congestion\": false
-				,\"readBufferSize\": 2
-				,\"writeBufferSize\": 2
-				,\"header\": {
-				\"type\": \"$ss_basic_v2ray_headtype_kcp\"
-				}
-				,\"seed\": $(get_value_null $ss_basic_v2ray_kcp_seed)
 				}"
 			;;
 		ws)
@@ -4201,6 +4212,10 @@ creat_xray_ss_json() {
 		close_in_five flag
 	fi
 	run jq --tab . ${SS_CONFIG_TEMP} >${SS_CONFIG_FILE}
+	if ! fss_xray_update_runtime_config "${SS_CONFIG_FILE}"; then
+		echo_date "错误：无法生成新版Xray的Shadowsocks运行配置。"
+		close_in_five flag
+	fi
 	echo_date "Xray配置文件写入成功到${SS_CONFIG_FILE}"
 	if ! append_xray_ipv6_tproxy_inbound "${SS_CONFIG_FILE}"; then
 		echo_date "错误：追加IPv6透明代理入口到Xray配置文件失败！"
@@ -4209,6 +4224,12 @@ creat_xray_ss_json() {
 }
 
 creat_vless_json() {
+	local migration
+	if [ "${ss_basic_xray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_xray_network}" "${ss_basic_xray_headtype_kcp}" "${ss_basic_xray_kcp_seed}" "${ss_basic_xray_flow}" "${ss_basic_xray_network_security}"); then
+		echo_date "$migration"
+		close_in_five flag
+		return 1
+	fi
 	if [ -z "{WEB_ACTION}" ]; then
 		if [ -n "${WAN_ACTION}" ]; then
 			echo_date "检测到网络拨号/开机触发启动，不创建$(__get_type_abbr_name)配置文件，使用上次的配置文件！"
@@ -4357,13 +4378,6 @@ creat_vless_json() {
 				,\"tti\": 50
 				,\"uplinkCapacity\": 12
 				,\"downlinkCapacity\": 100
-				,\"congestion\": false
-				,\"readBufferSize\": 2
-				,\"writeBufferSize\": 2
-				,\"header\": {
-				\"type\": \"$ss_basic_xray_headtype_kcp\"
-				}
-				,\"seed\": $(get_value_null $ss_basic_xray_kcp_seed)
 				}"
 			;;
 		ws)
@@ -4510,6 +4524,11 @@ ${xray_user_json}
 		if [ "${LINUX_VER}" == "26" ]; then
 			sed -i '/tcpFastOpen/d' ${VLESS_CONFIG_TEMP} 2>/dev/null
 		fi
+		if ! fss_xray_apply_form_objects "${VLESS_CONFIG_TEMP}" "${ss_basic_xray_xhttp_extra}" "${ss_basic_xray_fm}"; then
+			echo_date "Xray 节点的 extra 或 fm 不是有效的 JSON 对象。"
+			close_in_five flag
+			return 1
+		fi
 		run jq --tab . $VLESS_CONFIG_TEMP >/tmp/jq_para_tmp.txt 2>&1
 		if [ "$?" != "0" ];then
 			echo_date "json配置解析错误，错误信息如下："
@@ -4595,6 +4614,10 @@ ${xray_user_json}
 		fi
 	fi
 	
+	if ! fss_xray_update_runtime_config "${VLESS_CONFIG_FILE}"; then
+		echo_date "错误：无法转换Xray节点配置。"
+		close_in_five flag
+	fi
 	# test xray Configuration run by xray
 	test_xray_conf $VLESS_CONFIG_FILE
 	case $? in
@@ -4903,11 +4926,11 @@ creat_hy2_json(){
 	fi
 
 	# 避免用户输入单位，检测下是否是纯数值
-	if [ $(number_test ${ss_basic_hy2_up}) != "0" ];then
+	if [ -n "${ss_basic_hy2_up}" ] && [ "$(number_test "${ss_basic_hy2_up}")" != "0" ];then
 		echo_date "错误！当前hysteria2节点上行速度设置不正确，请输入纯数字！"
 		close_in_five
 	fi
-	if [ $(number_test ${ss_basic_hy2_dl}) != "0" ];then
+	if [ -n "${ss_basic_hy2_dl}" ] && [ "$(number_test "${ss_basic_hy2_dl}")" != "0" ];then
 		echo_date "错误！当前hysteria2节点下行速度设置不正确，请输入纯数字！"
 		close_in_five
 	fi
@@ -4917,7 +4940,7 @@ creat_hy2_json(){
 		echo_date "错误！当前hysteria2节点设置了上行速度未设置下行！请更正！"
 		close_in_five
 	elif [ -z "${ss_basic_hy2_up}" -a -n "${ss_basic_hy2_dl}" ]; then
-		echo_date "错误！当前hysteria2节点设置了下行速度未设置下行！请更正！"
+		echo_date "错误！当前hysteria2节点设置了下行速度未设置上行！请更正！"
 		close_in_five
 	elif [ -z "${ss_basic_hy2_up}" -a -z "${ss_basic_hy2_dl}" ]; then
 		# 未设置上下行可以允许，但是congestion必须设置为bbr，设置逻辑在：get_value_congestion
@@ -4968,7 +4991,11 @@ creat_hy2_json(){
 					,"sockopt": {"tcpFastOpen": $(get_function_switch ${ss_basic_hy2_tfo})}
 	EOF
 
-	append_hy2_finalmask "${HY2_CONFIG_TEMP}"
+	append_hy2_finalmask "${HY2_CONFIG_TEMP}" || {
+		echo_date "Hysteria2 跳转间隔无效，请填写至少 5 秒的整数。"
+		close_in_five
+		return 1
+	}
 					
 	cat >>"${HY2_CONFIG_TEMP}" <<-EOF
 				}
@@ -4989,6 +5016,10 @@ creat_hy2_json(){
 		close_in_five flag
 	fi
 	run jq --tab . ${HY2_CONFIG_TEMP} >${HY2_CONFIG_FILE}
+	if ! fss_xray_update_runtime_config "${HY2_CONFIG_FILE}"; then
+		echo_date "错误：无法生成新版Xray的Hysteria2运行配置，请检查跳端口设置。"
+		close_in_five flag
+	fi
 	echo_date "解析成功！xray的hysteria2配置文件成功写入到${HY2_CONFIG_FILE}"
 	if ! append_xray_ipv6_tproxy_inbound "${HY2_CONFIG_FILE}"; then
 		echo_date "错误：追加IPv6透明代理入口到Xray配置文件失败！"
@@ -5015,6 +5046,11 @@ start_hy2(){
 
 
 start_naive(){
+	local naive_password="${ss_basic_naive_pass}"
+	if [ "$(fss_detect_storage_schema)" != "2" ];then
+		naive_password=$(printf '%s' "${naive_password}" | base64_decode)
+	fi
+
 	if [ -f "/koolshare/bin/naive" ];then
 		chmod +x /koolshare/bin/naive
 		local ret=$(run /koolshare/bin/naive --version 2>&1)
@@ -5039,13 +5075,19 @@ start_naive(){
 		close_in_five flag
 	fi
 	
+	local naive_config
+	if ! naive_config=$(fss_naive_client_config "$ss_basic_naive_prot" "$ss_basic_server" "$ss_basic_naive_port" "$ss_basic_naive_user" "$naive_password" "socks://127.0.0.1:23456"); then
+		echo_date "NaïveProxy 配置无效，请检查地址、端口和凭据。HTTP Basic 用户名不能包含冒号。"
+		close_in_five flag
+		return 1
+	fi
 	echo_date "开启ipt2socks进程..."
 	run_bg ipt2socks -p 23456 -l 3333 -b 0.0.0.0 -B :: -n 10000 -R
 	detect_running_status2 ipt2socks 23456
 	
 	echo_date "开启NaïveProxy主进程..."
-	run_bg naive --listen=socks://127.0.0.1:23456 --proxy=${ss_basic_naive_prot}://${ss_basic_naive_user}:${ss_basic_password}@${ss_basic_server}:${ss_basic_naive_port}
-	detect_running_status2 naive 23456
+	printf '%s\n' "$naive_config" | env -i PATH="$PATH" naive /proc/self/fd/0 >/dev/null 2>&1 &
+	detect_running_status3 naive 23456 1
 }
 
 start_tuic(){
@@ -5073,15 +5115,19 @@ start_tuic(){
 		close_in_five flag
 	fi
 	
-	rm -rf /koolshare/ss/tuic.json 2>/dev/null
-	echo "${ss_basic_tuic_json}" | base64_decode >/tmp/tuic_tmp_1.json
-	local RELAY=$(cat /tmp/tuic_tmp_1.json | run jq '.relay')
-
 	echo_date "解析tuic配置文件..."
-	echo "{\"local\": {\"server\": \"127.0.0.1:23456\"},\"log_level\": \"warn\"}" | run jq --argjson args "$RELAY" '. + {relay: ($args + {startup_mode: "eager"})}' >/koolshare/ss/tuic.json
+	local config_file="/koolshare/ss/tuic.json"
+	local temp_file="${config_file}.tmp.$$"
+	local config_mode="modern"
+	fss_tuic_client_uses_legacy_config && config_mode="legacy"
+	if ! (umask 077; printf '%s' "${ss_basic_tuic_json}" | base64_decode | fss_build_tuic_runtime_json "127.0.0.1:23456" "" "${config_mode}" "warn" >"${temp_file}") || ! mv -f "${temp_file}" "${config_file}"; then
+		rm -f "${temp_file}"
+		echo_date "无法生成 TUIC 配置，请检查 server 或 relay.server；原生 JSON 需要 tuic-client 2.x。"
+		close_in_five
+	fi
 
 	# 检测用户是否配置了ip地址
-	local tuic_server_raw=$(cat /koolshare/ss/tuic.json | run jq -r '.relay.server')
+	local tuic_server_raw=$(run jq -r '(.server // .relay.server)' "${config_file}")
 	local tuic_server=""
 	case "${tuic_server_raw}" in
 	\[*\]:*)
@@ -5106,9 +5152,10 @@ start_tuic(){
 
 	local tuic_server_is_domain=""
 	[ -n "$(is_domain "${tuic_server}")" ] && tuic_server_is_domain="1"
-	cat /koolshare/ss/tuic.json | run jq 'del(.relay.ip)' | run sponge /koolshare/ss/tuic.json
-	if [ -n "${tuic_server_is_domain}" ];then
-		echo_date "检测到tuic节点使用【动态解析】模式，移除 relay.ip，保留 relay.server 域名直连解析。"
+	if [ -n "$(run jq -r '(.ip // .relay.ip) // empty' "${config_file}")" ]; then
+		echo_date "TUIC 使用节点指定的 relay.ip 连接服务器。"
+	elif [ -n "${tuic_server_is_domain}" ];then
+		echo_date "TUIC 使用 relay.server 域名动态解析。"
 	else
 		echo_date "检测到tuic配置server已直接使用ip地址：${tuic_server}，跳过域名解析。"
 	fi
@@ -5118,7 +5165,12 @@ start_tuic(){
 	detect_running_status2 ipt2socks 23456
 	
 	echo_date "开启tuic-client主进程..."
-	run_bg tuic-client -c /koolshare/ss/tuic.json
+	local ca_file
+	set -- tuic-client -c "${config_file}"
+	if ca_file=$(fss_tuic_quiche_ca_file "${config_file}"); then
+		set -- env "SSL_CERT_FILE=${ca_file}" "$@"
+	fi
+	run_bg "$@"
 	detect_running_status tuic-client
 }
 

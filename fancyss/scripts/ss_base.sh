@@ -148,8 +148,8 @@ fss_base_load_current_node_env() {
 	else
 		cur_node=$(fss_get_current_node_id)
 	fi
-	base_1="name type mode server port method password ss_obfs ss_obfs_host rss_protocol rss_protocol_param rss_obfs rss_obfs_param v2ray_uuid v2ray_alterid v2ray_security v2ray_network v2ray_headtype_tcp v2ray_headtype_kcp v2ray_headtype_quic v2ray_grpc_mode v2ray_grpc_authority v2ray_network_path v2ray_network_host v2ray_kcp_seed v2ray_network_security v2ray_network_security_ai v2ray_network_security_sni v2ray_mux_concurrency v2ray_json xray_uuid xray_encryption xray_flow xray_network xray_headtype_tcp xray_headtype_kcp xray_headtype_quic xray_grpc_mode xray_grpc_authority xray_xhttp_mode xray_network_path xray_network_host xray_kcp_seed xray_network_security xray_network_security_ai xray_network_security_sni xray_pcs xray_vcn xray_svn xray_fingerprint xray_show xray_publickey xray_shortid xray_spiderx xray_prot xray_alterid xray_json tuic_json"
-	base_2="v2ray_use_json v2ray_mux_enable v2ray_network_security_alpn_h2 v2ray_network_security_alpn_http xray_use_json xray_network_security_alpn_h2 xray_network_security_alpn_http trojan_ai trojan_uuid trojan_sni trojan_pcs trojan_vcn trojan_tfo trojan_plugin trojan_obfs trojan_obfshost trojan_obfsuri naive_prot naive_server naive_port naive_user naive_pass hy2_server hy2_port hy2_pass hy2_up hy2_dl hy2_obfs hy2_obfs_pass hy2_sni hy2_pcs hy2_vcn hy2_svn hy2_ai hy2_tfo hy2_cg anytls_server anytls_port anytls_pass anytls_sni anytls_ai"
+	base_1="name type mode server port method password ss_obfs ss_obfs_host rss_protocol rss_protocol_param rss_obfs rss_obfs_param v2ray_uuid v2ray_alterid v2ray_security v2ray_network v2ray_headtype_tcp v2ray_headtype_kcp v2ray_headtype_quic v2ray_grpc_mode v2ray_grpc_authority v2ray_network_path v2ray_network_host v2ray_kcp_seed v2ray_network_security v2ray_network_security_ai v2ray_network_security_sni v2ray_mux_concurrency v2ray_json xray_uuid xray_encryption xray_flow xray_network xray_headtype_tcp xray_headtype_kcp xray_headtype_quic xray_grpc_mode xray_grpc_authority xray_xhttp_mode xray_xhttp_extra xray_fm xray_network_path xray_network_host xray_kcp_seed xray_network_security xray_network_security_ai xray_network_security_sni xray_pcs xray_vcn xray_svn xray_fingerprint xray_show xray_publickey xray_shortid xray_spiderx xray_prot xray_alterid xray_json tuic_json"
+	base_2="v2ray_use_json v2ray_mux_enable v2ray_network_security_alpn_h2 v2ray_network_security_alpn_http xray_use_json xray_network_security_alpn_h2 xray_network_security_alpn_http trojan_ai trojan_uuid trojan_sni trojan_pcs trojan_vcn trojan_tfo trojan_plugin trojan_obfs trojan_obfshost trojan_obfsuri naive_prot naive_server naive_port naive_user naive_pass hy2_server hy2_port hy2_hop_interval hy2_pass hy2_up hy2_dl hy2_obfs hy2_obfs_pass hy2_sni hy2_pcs hy2_vcn hy2_svn hy2_ai hy2_tfo hy2_cg anytls_server anytls_port anytls_pass anytls_sni anytls_ai"
 	fss_export_current_node_env "${cur_node}" ${base_1} ${base_2}
 	ssconf_basic_node=${cur_node}
 	export ss_basic_mode="${FSS_GLOBAL_BASIC_MODE}"
@@ -479,7 +479,7 @@ if [ "${ss_basic_type}" == "6" ];then
 	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ]; then
 		ss_basic_password="${ss_basic_naive_pass}"
 	else
-		ss_basic_password=$(echo ${ss_basic_naive_pass} | base64_decode)
+		ss_basic_password=$(printf '%s' "${ss_basic_naive_pass}" | base64_decode)
 	fi
 	ss_basic_server=${ss_basic_naive_server}
 elif [ "${ss_basic_type}" == "8" ];then
@@ -519,6 +519,127 @@ cmd() {
 
 run(){
 	env -i PATH=${PATH} "$@"
+}
+
+fss_xray_form_transport_issue(){
+	if [ "${5:-}" = xtls ]; then echo "旧 XTLS 已移除，请确认服务端的 TLS/REALITY 配置。"; return 0; fi
+	case "${4:-}" in ""|xtls-rprx-vision|xtls-rprx-vision-udp443) ;; *) echo "旧 VLESS 流控已移除，请确认服务端的 Vision 配置。"; return 0 ;; esac
+	case "$1" in
+	h2|h3|http) echo "Xray 已移除旧 HTTP 传输 $1，请向服务商确认 XHTTP stream-one 的路径和 TLS 设置。";;
+	quic) echo "Xray 已移除旧 QUIC 传输，请向服务商确认 XHTTP stream-one 和 HTTP/3 配置。";;
+	kcp) [ -n "$3" ] || [ "${2:-none}" != none ] || return 1
+		echo "新版 mKCP 忽略旧 seed/header，请与服务端对齐 FinalMask。";;
+	*) return 1 ;;
+	esac
+}
+
+# Add opaque provider objects after the generated defaults have been stripped of nulls.
+fss_xray_apply_form_objects(){
+	local file="$1" extra="$2" fm="$3" tmp="${1}.form.$$"
+	[ -n "$extra$fm" ] || return 0
+	if (umask 077; run jq -e --arg extra "$extra" --arg fm "$fm" '
+		def obj: fromjson | if type == "object" then . else error("expected JSON object") end;
+		def apply_options:
+			if .streamSettings.network == "xhttp" and $extra != "" then .streamSettings.xhttpSettings.extra = ($extra | obj) else . end
+			| if $fm != "" then .streamSettings.finalmask = ($fm | obj) else . end;
+		if has("outbounds") then .outbounds[0] |= apply_options else apply_options end
+	' "$file" > "$tmp") && mv -f "$tmp" "$file"; then return 0; fi
+	rm -f "$tmp"; return 1
+}
+
+fss_xray_update_runtime_config(){
+	local config_file="$1"
+	local temp_file="${config_file}.xray-compat.$$"
+	if (umask 077; run jq '
+		def update_hysteria:
+			.streamSettings.finalmask.quicParams.udpHop? as $hop
+			| if $hop == null then . else del(.streamSettings.finalmask.quicParams.udpHop) end
+			| ($hop.ports // "" | tostring) as $ports
+			| if $ports == "" then . else
+				if (.settings.port // 0) == 0 then
+					.settings.port = ($ports | split(",")[0] | split("-")[0] | tonumber)
+				else . end
+				| if (.streamSettings.finalmask.udp // [] | any(.type == "udphop")) then . else
+					.streamSettings.finalmask.udp = ([{
+						type: "udphop",
+						settings: {mode: "intervalLocal,intervalRemote", remotePorts: $ports, interval: ($hop.interval // 30)}
+					}] + (.streamSettings.finalmask.udp // []))
+				  end
+			  end;
+		.outbounds |= map(
+			if .protocol == "shadowsocks" then
+				del(.settings.uot, .settings.uotVersion, .settings.servers[]?.uot, .settings.servers[]?.uotVersion)
+			elif .protocol == "hysteria" then update_hysteria
+			else . end
+		)
+	' "${config_file}" >"${temp_file}") && mv -f "${temp_file}" "${config_file}"; then
+		return 0
+	fi
+	rm -f "${temp_file}"
+	return 1
+}
+
+# Build Naïve's client JSON from decoded credentials. Keep secrets out of command-line arguments.
+fss_naive_client_config(){
+	local scheme="$1" host="$2" port="${3:-443}" user="$4" password="$5" listen="$6"
+	case "$scheme" in https|quic) ;; *) return 1 ;; esac
+	case "$port" in ""|*[!0-9]*) return 1 ;; esac
+	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+	case "$host" in ""|*[@/?#]*|*[[:space:]]*) return 1 ;; \[*\]) ;; *:*) host="[$host]" ;; esac
+	# RFC 7617 reserves the first colon for the user/password boundary.
+	case "$user" in *:*|*[[:cntrl:]]*) return 1 ;; esac
+	case "$password" in *[[:cntrl:]]*) return 1 ;; esac
+	printf '%s\000%s' "$user" "$password" | run jq -Rsc \
+		--arg scheme "$scheme" --arg server "$host:$port" --arg listen "$listen" '
+		split("\u0000") as $auth
+		| {listen:$listen, proxy:($scheme + "://" + ($auth[0]|@uri) + ":" + ($auth[1]|@uri) + "@" + $server)}
+	'
+}
+
+fss_tuic_client_uses_legacy_config(){
+	case "$(run /koolshare/bin/tuic-client --version 2>/dev/null)" in
+	"tuic-client 1."*) return 0 ;;
+	esac
+	return 1
+}
+
+# BoringSSL on the router needs the firmware CA bundle when using Quiche.
+fss_tuic_quiche_ca_file(){
+	local bundle=/etc/ssl/certs/ca-certificates.crt
+	[ -s "$bundle" ] && [ -r "$bundle" ] || return 1
+	run jq -e '.backend.mode == "quiche"' "$1" >/dev/null 2>&1 || return 1
+	printf '%s' "$bundle"
+}
+
+fss_build_tuic_runtime_json(){
+	run jq -ce --arg listen "$1" --arg ip "$2" --arg config_mode "$3" --arg log_level "$4" '
+		select(type == "object" and ((.server // .relay.server) | type == "string" and length > 0))
+		| if $config_mode == "legacy" then
+			if .relay == null or has("server") or has("backend") or has("tls") then
+				error("TUIC native JSON, backend and tls sections require tuic-client 2.x")
+			else {relay,log_level} | with_entries(select(.value != null)) end
+		  elif has("relay") then
+			# Legacy nodes may include unrelated top-level metadata. Keep the 2.x
+			# connection overrides when both formats are present.
+			with_entries(select(.key as $key |
+				["relay","server","uuid","password","ip","ipstack_prefer","udp_relay_mode","zero_rtt_handshake",
+				 "timeout","heartbeat","gc_interval","gc_lifetime","proxy","reconnect","reconnect_initial_backoff",
+				 "reconnect_max_backoff","tls","backend","log_level"] | index($key) != null))
+		  else . end
+		| if has("relay") then
+			.relay |= del(.startup_mode,.lazy)
+			| if .relay.skip_cert_verify == "true" then .relay.skip_cert_verify = true
+			  elif .relay.skip_cert_verify == "false" then .relay.skip_cert_verify = false else . end
+		  else . end
+		| if .relay.ip? == "" then del(.relay.ip) else . end
+		| if .ip? == "" then del(.ip) else . end
+		| if (.ip // .relay.ip // "") == "" and $ip != "" then
+			if has("server") then .ip = $ip else .relay.ip = $ip end
+		  else . end
+		| .local = {server:$listen}
+		| if $log_level != "" then .log_level = $log_level else . end
+		| if $config_mode == "legacy" then .relay.startup_mode = "eager" else .lazy = false end
+	'
 }
 
 run_loud(){

@@ -48,6 +48,14 @@ FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="/tmp/ss_node_domains_airport_dns.txt"
 FSS_NODE_DIRECT_CACHE_META_FILE="/koolshare/configs/fancyss/node_direct_domains.meta"
 FSS_NODE_JSON_CACHE_DIR="/koolshare/configs/fancyss/node_json_cache"
 FSS_NODE_JSON_CACHE_META_FILE="/koolshare/configs/fancyss/node_json_cache.meta"
+# Optional fifth column in the node index keeps obsolete transports out of shared Xray workers.
+FSS_XRAY_RETIRED_JQ='def retired_transport:
+	(.type | tostring) as $t | (if $t=="4" then "xray_" else "v2ray_" end) as $p
+	| (.[$p+"network"] // "") as $net
+	| ($t=="3" or $t=="4") and ((.[$p+"use_json"] // "0" | tostring) != "1")
+	and ((["h2","h3","http","quic"] | index($net)) != null
+		or ($net=="kcp" and ((.[$p+"kcp_seed"] // "")!="" or ((.[$p+"headtype_kcp"] // "") as $h | $h!="" and $h!="none")))
+		or ($t=="4" and (.xray_network_security=="xtls" or ((.xray_flow // "") as $f | (["","xtls-rprx-vision","xtls-rprx-vision-udp443"] | index($f))==null))));'
 FSS_NODE_JSON_INDEX_FILE="${FSS_NODE_JSON_CACHE_DIR}/nodes_index.txt"
 FSS_NODE_ENV_CACHE_DIR="/koolshare/configs/fancyss/node_env_cache"
 FSS_NODE_ENV_CACHE_META_FILE="/koolshare/configs/fancyss/node_env_cache.meta"
@@ -216,6 +224,13 @@ fss_clear_airport_special_confs() {
 		done < "${index_file}"
 	fi
 	rm -f "${index_file}" >/dev/null 2>&1
+}
+
+# Hysteria and Xray both use whole seconds, with a five-second minimum.
+fss_hy2_hop_seconds() {
+	local seconds="${1%s}"
+	case "$seconds" in ""|*[!0-9]*) return 1 ;; esac
+	printf '%s\n' "$seconds" | awk '$0+0 >= 5 && $0+0 <= 2147483647 { printf "%.0f", $0+0; ok=1 } END { exit !ok }'
 }
 
 fss_clear_webtest_cache_node() {
@@ -1383,7 +1398,7 @@ fss_prune_node_json() {
 				or $k == "xray_headtype_quic"
 				or $k == "xray_grpc_mode"
 				or $k == "xray_grpc_authority"
-				or $k == "xray_xhttp_mode"
+				or $k == "xray_xhttp_mode" or $k == "xray_xhttp_extra" or $k == "xray_fm"
 				or $k == "xray_network_path"
 				or $k == "xray_network_host"
 				or $k == "xray_network_security"
@@ -1423,7 +1438,7 @@ fss_prune_node_json() {
 				$k == "tuic_json"
 			elif $type == "8" then
 				$k == "hy2_server"
-				or $k == "hy2_port"
+				or $k == "hy2_port" or $k == "hy2_hop_interval"
 				or $k == "hy2_pass"
 				or $k == "hy2_up"
 				or $k == "hy2_dl"
@@ -2175,7 +2190,7 @@ fss_legacy_node_dump_to_v2_tsv() {
 			elif $type == "3" then
 				$k == "server" or $k == "port" or $k == "v2ray_uuid" or $k == "v2ray_alterid" or $k == "v2ray_security" or $k == "v2ray_network" or $k == "v2ray_headtype_tcp" or $k == "v2ray_headtype_kcp" or $k == "v2ray_kcp_seed" or $k == "v2ray_headtype_quic" or $k == "v2ray_grpc_mode" or $k == "v2ray_grpc_authority" or $k == "v2ray_network_path" or $k == "v2ray_network_host" or $k == "v2ray_network_security" or $k == "v2ray_network_security_ai" or $k == "v2ray_network_security_alpn_h2" or $k == "v2ray_network_security_alpn_http" or $k == "v2ray_network_security_sni" or $k == "v2ray_mux_concurrency" or $k == "v2ray_json" or $k == "v2ray_use_json" or $k == "v2ray_mux_enable"
 			elif $type == "4" then
-				$k == "server" or $k == "port" or $k == "xray_uuid" or $k == "xray_alterid" or $k == "xray_prot" or $k == "xray_encryption" or $k == "xray_flow" or $k == "xray_network" or $k == "xray_headtype_tcp" or $k == "xray_headtype_kcp" or $k == "xray_kcp_seed" or $k == "xray_headtype_quic" or $k == "xray_grpc_mode" or $k == "xray_grpc_authority" or $k == "xray_xhttp_mode" or $k == "xray_network_path" or $k == "xray_network_host" or $k == "xray_network_security" or $k == "xray_network_security_ai" or $k == "xray_network_security_alpn_h2" or $k == "xray_network_security_alpn_http" or $k == "xray_network_security_sni" or $k == "xray_pcs" or $k == "xray_vcn" or $k == "xray_fingerprint" or $k == "xray_publickey" or $k == "xray_shortid" or $k == "xray_spiderx" or $k == "xray_show" or $k == "xray_json" or $k == "xray_use_json"
+				$k == "server" or $k == "port" or $k == "xray_uuid" or $k == "xray_alterid" or $k == "xray_prot" or $k == "xray_encryption" or $k == "xray_flow" or $k == "xray_network" or $k == "xray_headtype_tcp" or $k == "xray_headtype_kcp" or $k == "xray_kcp_seed" or $k == "xray_headtype_quic" or $k == "xray_grpc_mode" or $k == "xray_grpc_authority" or $k == "xray_xhttp_mode" or $k == "xray_xhttp_extra" or $k == "xray_fm" or $k == "xray_network_path" or $k == "xray_network_host" or $k == "xray_network_security" or $k == "xray_network_security_ai" or $k == "xray_network_security_alpn_h2" or $k == "xray_network_security_alpn_http" or $k == "xray_network_security_sni" or $k == "xray_pcs" or $k == "xray_vcn" or $k == "xray_fingerprint" or $k == "xray_publickey" or $k == "xray_shortid" or $k == "xray_spiderx" or $k == "xray_show" or $k == "xray_json" or $k == "xray_use_json"
 			elif $type == "5" then
 				$k == "server" or $k == "port" or $k == "trojan_ai" or $k == "trojan_uuid" or $k == "trojan_sni" or $k == "trojan_pcs" or $k == "trojan_vcn" or $k == "trojan_tfo" or $k == "trojan_plugin" or $k == "trojan_obfs" or $k == "trojan_obfshost" or $k == "trojan_obfsuri"
 			elif $type == "6" then
@@ -2183,7 +2198,7 @@ fss_legacy_node_dump_to_v2_tsv() {
 			elif $type == "7" then
 				$k == "tuic_json"
 			elif $type == "8" then
-				$k == "hy2_server" or $k == "hy2_port" or $k == "hy2_pass" or $k == "hy2_up" or $k == "hy2_dl" or $k == "hy2_obfs" or $k == "hy2_obfs_pass" or $k == "hy2_sni" or $k == "hy2_pcs" or $k == "hy2_vcn" or $k == "hy2_ai" or $k == "hy2_tfo" or $k == "hy2_cg"
+				$k == "hy2_server" or $k == "hy2_port" or $k == "hy2_hop_interval" or $k == "hy2_pass" or $k == "hy2_up" or $k == "hy2_dl" or $k == "hy2_obfs" or $k == "hy2_obfs_pass" or $k == "hy2_sni" or $k == "hy2_pcs" or $k == "hy2_vcn" or $k == "hy2_ai" or $k == "hy2_tfo" or $k == "hy2_cg"
 			elif $type == "9" then
 				$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_ai"
 			else
@@ -3230,7 +3245,10 @@ fss_node_json_server_host_port() {
 				text(.naive_port)
 			]
 		elif $type == "7" then
-			split_tuic_server(text((parse_embedded_json(.tuic_json).relay.server)))
+			parse_embedded_json(.tuic_json) as $cfg
+			| split_tuic_server(text($cfg.server // $cfg.relay.server))
+			| ($cfg.ip // $cfg.relay.ip // "") as $ip
+			| if $ip != "" then .[0] = $ip else . end
 		elif $type == "8" then
 			[
 				text(.hy2_server),
@@ -3290,13 +3308,15 @@ fss_get_node_server_host_port() {
 		;;
 	7)
 		json_text="$(fss_get_node_field_plain "${node_id}" "tuic_json")"
-		relay_server="$(printf '%s' "${json_text}" | jq -r '.relay.server // empty' 2>/dev/null)"
+		relay_server="$(printf '%s' "${json_text}" | jq -r '.server // .relay.server // empty' 2>/dev/null)"
 		{
 			read -r host
 			read -r port
 		} <<-EOF
 		$(fss_extract_tuic_server_host_port "${relay_server}")
 		EOF
+		local pinned_ip="$(printf '%s' "${json_text}" | jq -r '.ip // .relay.ip // empty' 2>/dev/null)"
+		[ -z "${pinned_ip}" ] || host="${pinned_ip}"
 		;;
 	8)
 		host="$(fss_get_node_field_plain "${node_id}" "hy2_server")"
@@ -3405,7 +3425,9 @@ fss_list_node_server_domains_v2_fast() {
 				(.server // "")
 			end
 		elif $type == "7" then
-			(.tuic_json | parse_embedded_json | .relay.server // "" | tuic_host)
+			(.tuic_json | parse_embedded_json
+			 | (.ip // .relay.ip // "") as $ip
+			 | if $ip != "" then $ip else (.server // .relay.server // "" | tuic_host) end)
 		else
 			(.server // "")
 		end
@@ -3564,7 +3586,7 @@ fss_refresh_node_json_cache() {
 	if [ -n "${jq_bin}" ] && [ -n "${json_files}" ]; then
 		# 节点索引只在缓存重建时生成，批量测速热路径直接复用，避免每次再扫整批 JSON。
 		# shellcheck disable=SC2086
-		"${jq_bin}" -r '
+		"${jq_bin}" -r "${FSS_XRAY_RETIRED_JQ}"'
 			[
 				(input_filename | split("/")[-1] | rtrimstr(".json")),
 				(
@@ -3573,7 +3595,7 @@ fss_refresh_node_json_cache() {
 				),
 				((.ss_obfs // "") | tostring),
 				((.method // "") | tostring)
-			] | join("|")
+			] + (if retired_transport then ["retired"] else [] end) | join("|")
 		' ${json_files} 2>/dev/null > "${tmp_dir}/nodes_index.txt" || rm -f "${tmp_dir}/nodes_index.txt"
 		[ -s "${tmp_dir}/nodes_index.txt" ] && sort -t "|" -nk1 "${tmp_dir}/nodes_index.txt" -o "${tmp_dir}/nodes_index.txt" 2>/dev/null
 	fi
@@ -4469,7 +4491,7 @@ fss_restore_native_backup_v2() {
 				elif $type == "3" then
 					$k == "server" or $k == "port" or $k == "v2ray_uuid" or $k == "v2ray_alterid" or $k == "v2ray_security" or $k == "v2ray_network" or $k == "v2ray_headtype_tcp" or $k == "v2ray_headtype_kcp" or $k == "v2ray_kcp_seed" or $k == "v2ray_headtype_quic" or $k == "v2ray_grpc_mode" or $k == "v2ray_grpc_authority" or $k == "v2ray_network_path" or $k == "v2ray_network_host" or $k == "v2ray_network_security" or $k == "v2ray_network_security_ai" or $k == "v2ray_network_security_alpn_h2" or $k == "v2ray_network_security_alpn_http" or $k == "v2ray_network_security_sni" or $k == "v2ray_mux_concurrency" or $k == "v2ray_json" or $k == "v2ray_use_json" or $k == "v2ray_mux_enable"
 				elif $type == "4" then
-					$k == "server" or $k == "port" or $k == "xray_uuid" or $k == "xray_alterid" or $k == "xray_prot" or $k == "xray_encryption" or $k == "xray_flow" or $k == "xray_network" or $k == "xray_headtype_tcp" or $k == "xray_headtype_kcp" or $k == "xray_kcp_seed" or $k == "xray_headtype_quic" or $k == "xray_grpc_mode" or $k == "xray_grpc_authority" or $k == "xray_xhttp_mode" or $k == "xray_network_path" or $k == "xray_network_host" or $k == "xray_network_security" or $k == "xray_network_security_ai" or $k == "xray_network_security_alpn_h2" or $k == "xray_network_security_alpn_http" or $k == "xray_network_security_sni" or $k == "xray_pcs" or $k == "xray_vcn" or $k == "xray_fingerprint" or $k == "xray_publickey" or $k == "xray_shortid" or $k == "xray_spiderx" or $k == "xray_show" or $k == "xray_json" or $k == "xray_use_json"
+					$k == "server" or $k == "port" or $k == "xray_uuid" or $k == "xray_alterid" or $k == "xray_prot" or $k == "xray_encryption" or $k == "xray_flow" or $k == "xray_network" or $k == "xray_headtype_tcp" or $k == "xray_headtype_kcp" or $k == "xray_kcp_seed" or $k == "xray_headtype_quic" or $k == "xray_grpc_mode" or $k == "xray_grpc_authority" or $k == "xray_xhttp_mode" or $k == "xray_xhttp_extra" or $k == "xray_fm" or $k == "xray_network_path" or $k == "xray_network_host" or $k == "xray_network_security" or $k == "xray_network_security_ai" or $k == "xray_network_security_alpn_h2" or $k == "xray_network_security_alpn_http" or $k == "xray_network_security_sni" or $k == "xray_pcs" or $k == "xray_vcn" or $k == "xray_fingerprint" or $k == "xray_publickey" or $k == "xray_shortid" or $k == "xray_spiderx" or $k == "xray_show" or $k == "xray_json" or $k == "xray_use_json"
 				elif $type == "5" then
 					$k == "server" or $k == "port" or $k == "trojan_ai" or $k == "trojan_uuid" or $k == "trojan_sni" or $k == "trojan_pcs" or $k == "trojan_vcn" or $k == "trojan_tfo" or $k == "trojan_plugin" or $k == "trojan_obfs" or $k == "trojan_obfshost" or $k == "trojan_obfsuri"
 				elif $type == "6" then
@@ -4477,7 +4499,7 @@ fss_restore_native_backup_v2() {
 				elif $type == "7" then
 					$k == "tuic_json"
 				elif $type == "8" then
-					$k == "hy2_server" or $k == "hy2_port" or $k == "hy2_pass" or $k == "hy2_up" or $k == "hy2_dl" or $k == "hy2_obfs" or $k == "hy2_obfs_pass" or $k == "hy2_sni" or $k == "hy2_pcs" or $k == "hy2_vcn" or $k == "hy2_ai" or $k == "hy2_tfo" or $k == "hy2_cg"
+					$k == "hy2_server" or $k == "hy2_port" or $k == "hy2_hop_interval" or $k == "hy2_pass" or $k == "hy2_up" or $k == "hy2_dl" or $k == "hy2_obfs" or $k == "hy2_obfs_pass" or $k == "hy2_sni" or $k == "hy2_pcs" or $k == "hy2_vcn" or $k == "hy2_ai" or $k == "hy2_tfo" or $k == "hy2_cg"
 				elif $type == "9" then
 					$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_ai"
 				else

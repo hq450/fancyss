@@ -85,6 +85,41 @@ hot_remove_rule() {
 	run "${XAPI_TOOL_BIN}" routing-remove-rule --server "${XRAY_API_SERVER}" --rule-tag "${tag}" >/dev/null 2>&1 || return 1
 }
 
+hot_add_rule_using_xray() {
+	local tag="$1" target_tag="$2" domain_file="$3" ip_files="$4" domain_rules="$5" extra_ip_file="$6"
+	local temp_dir="${HOT_STATE_DIR}/.xray-rule.$$" file ret
+	local asset_dir="$(fss_shunt_xray_asset_dir 2>/dev/null)"
+	(umask 077; mkdir "${temp_dir}") || return 1
+	(
+		[ -z "${domain_file}" ] || cat "${domain_file}" || exit 1
+		printf '\n%s\n' "${domain_rules}" | tr ',' '\n'
+	) > "${temp_dir}/domains"
+	ret=$?
+	if [ "${ret}" = "0" ]; then
+		printf '%s\n%s\n' "${ip_files}" "${extra_ip_file}" | tr ',' '\n' | while IFS= read -r file
+		do
+			[ ! -f "${file}" ] || cat "${file}" || exit 1
+		done > "${temp_dir}/ips"
+		ret=$?
+	fi
+	if [ "${ret}" = "0" ]; then
+		run jq -n --arg tag "${tag}" --arg target "${target_tag}" \
+			--rawfile domains "${temp_dir}/domains" --rawfile ips "${temp_dir}/ips" '
+			def entries: split("\n") | map(sub("^[[:space:]]+"; "") | sub("[[:space:]]+$"; "") | select(length > 0 and (startswith("#") | not)));
+			($domains | entries) as $domain | ($ips | entries) as $ip
+			| {routing: {rules: [{type: "field", ruleTag: $tag, outboundTag: $target}
+				+ (if ($domain | length) > 0 then {domain: $domain} else {} end)
+				+ (if ($ip | length) > 0 then {ip: $ip} else {} end)
+				+ (if $domain == [] and $ip == [] then {network: "tcp,udp"} else {} end)]}}
+		' > "${temp_dir}/config.json" &&
+			run env "xray.location.asset=${asset_dir}" /koolshare/bin/xray api adrules \
+				--server="${XRAY_API_SERVER}" --append "${temp_dir}/config.json" >/dev/null 2>&1
+		ret=$?
+	fi
+	rm -rf "${temp_dir}"
+	return "${ret}"
+}
+
 hot_add_rule() {
 	local tag="$1"
 	local target_id="$2"
@@ -129,6 +164,10 @@ hot_add_rule() {
 	fi
 	run "${XAPI_TOOL_BIN}" "$@" >/dev/null 2>&1
 	local ret=$?
+	if [ "${ret}" != "0" ]; then
+		hot_add_rule_using_xray "${tag}" "${target_tag}" "${domain_files}" "${ip_files}" "${domain_rules}" "${ip_rule_file}"
+		ret=$?
+	fi
 	rm -f "${ip_rule_file}" >/dev/null 2>&1 || true
 	[ "${ret}" = "0" ] || return 1
 }

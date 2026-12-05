@@ -124,6 +124,7 @@ rm -rf /koolshare/res/icon-shadowsocks.png
 rm -rf /koolshare/res/arrow-down.gif
 rm -rf /koolshare/res/arrow-up.gif
 rm -rf /koolshare/res/ss-menu.js
+rm -f /koolshare/res/ss-xdrive.js
 rm -rf /koolshare/res/qrcode.js
 rm -rf /koolshare/res/tablednd.js
 

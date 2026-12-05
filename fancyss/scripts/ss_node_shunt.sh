@@ -2115,6 +2115,10 @@ EOF2
 	}
 EOF2
 	rm -f "${route_rules_file}" >/dev/null 2>&1
+	if ! fss_xray_update_runtime_config "${tmp_file}"; then
+		rm -f "${tmp_file}"
+		return 1
+	fi
 	mv -f "${tmp_file}" "${config_file}"
 	build_elapsed=$(( $(date +%s) - build_started ))
 	fss_shunt_log "xray分流配置已生成，用时${build_elapsed}s。"

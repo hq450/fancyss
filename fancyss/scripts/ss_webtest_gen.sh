@@ -218,9 +218,11 @@ wt_get_hy2_quic_params() {
 		need_comma=","
 	fi
 	if [ "${hop_ports}" != "\"\"" ]; then
+		local interval
+		interval=$(fss_hy2_hop_seconds "${5:-30}") || return 1
 		echo "						${need_comma}\"udpHop\": {"
 		echo "							\"ports\": ${hop_ports},"
-		echo "							\"interval\": 30"
+		echo "							\"interval\": ${interval}"
 		echo "						}"
 	fi
 	echo "					}"
@@ -234,7 +236,8 @@ wt_append_hy2_finalmask() {
 	local port="$5"
 	local obfs_enable="$6"
 	local obfs_pass="$7"
-	local quic_params="$(wt_get_hy2_quic_params "${up}" "${down}" "${cg}" "${port}")"
+	local quic_params
+	quic_params=$(wt_get_hy2_quic_params "${up}" "${down}" "${cg}" "${port}" "$8") || return 1
 
 	if [ "${quic_params}" = "null" -a ! \( "${obfs_enable}" = "1" -a -n "${obfs_pass}" \) ]; then
 		return 0
@@ -532,6 +535,14 @@ wt_gen_vmess_outbound() {
 		local tls="null"
 
 		local v2ray_network=$(wt_node_get_plain v2ray_network ${nu})
+		case "${v2ray_network}" in
+		kcp|http|h2|h3|quic)
+			local migration
+			if migration=$(fss_xray_form_transport_issue "${v2ray_network}" "$(wt_node_get_plain v2ray_headtype_kcp "${nu}")" "$(wt_node_get_plain v2ray_kcp_seed "${nu}")"); then
+				echo_date "$migration" >&2
+				return 1
+			fi ;;
+		esac
 		[ -z "${v2ray_network}" ] && v2ray_network="tcp"
 		local v2ray_network_host_raw=$(wt_node_get_plain v2ray_network_host ${nu})
 		local v2ray_network_host_list=$(echo ${v2ray_network_host_raw} | sed 's/,/", "/g')
@@ -622,13 +633,6 @@ wt_gen_vmess_outbound() {
 				,\"tti\": 50
 				,\"uplinkCapacity\": 12
 				,\"downlinkCapacity\": 100
-				,\"congestion\": false
-				,\"readBufferSize\": 2
-				,\"writeBufferSize\": 2
-				,\"header\": {
-				\"type\": \"$(wt_node_get_plain v2ray_headtype_kcp ${nu})\"
-				}
-				,\"seed\": $(wt_get_value_null $(wt_node_get_plain v2ray_kcp_seed ${nu}))
 				}"
 			;;
 		ws)
@@ -813,6 +817,14 @@ wt_gen_vless_outbound() {
 		fi
 
 		local xray_network=$(wt_node_get_plain xray_network ${nu})
+		case "${xray_network}" in
+		kcp|http|h2|h3|quic)
+			local migration
+			if migration=$(fss_xray_form_transport_issue "${xray_network}" "$(wt_node_get_plain xray_headtype_kcp "${nu}")" "$(wt_node_get_plain xray_kcp_seed "${nu}")"); then
+				echo_date "$migration" >&2
+				return 1
+			fi ;;
+		esac
 		[ -z "${xray_network}" ] && xray_network="tcp"
 		case "${xray_network}" in
 		tcp)
@@ -845,13 +857,6 @@ wt_gen_vless_outbound() {
 				,\"tti\": 50
 				,\"uplinkCapacity\": 12
 				,\"downlinkCapacity\": 100
-				,\"congestion\": false
-				,\"readBufferSize\": 2
-				,\"writeBufferSize\": 2
-				,\"header\": {
-				\"type\": \"$(wt_node_get_plain xray_headtype_kcp ${nu})\"
-				}
-				,\"seed\": $(wt_get_value_null $(wt_node_get_plain xray_kcp_seed ${nu}))
 				}"
 			;;
 		ws)
@@ -954,6 +959,7 @@ ${xray_user_json}
 		if [ "${LINUX_VER}" == "26" ]; then
 			sed -i '/tcpFastOpen/d' "${out_file}" 2>/dev/null
 		fi
+		fss_xray_apply_form_objects "${out_file}" "$(wt_node_get_plain xray_xhttp_extra "${nu}")" "$(wt_node_get_plain xray_fm "${nu}")" || return 1
 	else
 		wt_node_get_plain xray_json ${nu} >${TMP2}/xray_user_${nu}.json
 		local user_host=""
@@ -1087,7 +1093,7 @@ wt_gen_hy2_outbound() {
 					}
 					,"sockopt": {"tcpFastOpen": $(get_function_switch ${hy2_tfo})}
 	EOF
-	wt_append_hy2_finalmask "${out_file}" "${hy2_up}" "${hy2_dl}" "${hy2_cg}" "${hy2_port}" "${hy2_obfs}" "${hy2_obfs_pass}"
+	wt_append_hy2_finalmask "${out_file}" "${hy2_up}" "${hy2_dl}" "${hy2_cg}" "${hy2_port}" "${hy2_obfs}" "${hy2_obfs_pass}" "$(wt_node_get_plain hy2_hop_interval "${nu}")" || return 1
 	cat >>"${out_file}" <<-EOF
 				}
 		}
