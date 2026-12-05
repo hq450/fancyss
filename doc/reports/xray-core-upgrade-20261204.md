@@ -24,7 +24,7 @@
 
 ## 在 fancyss 添加 XDRIVE 节点
 
-新建或修改 Xray 节点时，在原有表单的「传输协议」选择 **XDRIVE**。服务器地址、端口、UUID、VLESS `encryption` 和 TLS 继续在原位置填写。首次选择 XDRIVE 时，底层传输安全默认使用 TLS。手动选择关闭后，切换编辑方式或重新打开节点都会保留该选择。已有 JSON 节点仍按原配置回填。传输协议下面会展开 Mux、XUDP 并发和存储后端。选择 S3、Google Drive、template 或 local 后填写对应参数，使用原来的添加、修改或保存按钮提交。
+新建或修改 Xray 节点时，在原有表单的「传输协议」选择 **XDRIVE**。服务器地址、端口、UUID、VLESS `encryption` 和 TLS 继续在原位置填写。首次选择 XDRIVE 时，底层传输安全默认使用 TLS。手动选择关闭后，切换编辑方式或重新打开节点都会保留该选择。已有 JSON 节点仍按原配置回填。传输协议下面会展开 Mux、XUDP 并发和存储后端。并发数、Region、HTTP 方法使用常规短输入框，存储服务和开关使用常规下拉框。URL、目录、Bucket、凭据等按内容伸缩，输入内容区宽度为 152 至 438 像素，超长值仍完整保存。选择 S3、Google Drive、template 或 local 后填写对应参数，使用原来的添加、修改或保存按钮提交。
 
 勾选原有的「使用json配置」即可在 Xray JSON 文本框查看或粘贴完整配置，取消勾选后回填同一组字段。已有 XDRIVE 节点、订阅和原始 JSON 导入的节点都能在这个表单编辑。所有 XDRIVE 专用控件都在浏览器中编辑同一份草稿。节点用已有的 `xray_json` 一次保存完整配置，包含 `mux` 和 `streamSettings.xdriveSettings`。表单只改动编辑过的配置路径，保留其它出站、路由、未知字段和大整数。启动、测速、分流和订阅导出沿用同一份配置。[表单实现](../../fancyss/res/ss-xdrive.js)
 
@@ -99,7 +99,7 @@ RT-AX89X 从在线订阅导入三个节点，用真实 Web 分享窗口生成链
 
 新建节点只显示可选的传输；已保存的旧值显示「已移除，需迁移」，保留原值直到用户修改。旧节点需先和服务商确认新的传输、路径、TLS 和流控，再编辑或替换。旧 QUIC 常见迁移目标为 XHTTP stream-one 配 HTTP/3；使用 HTTP/3 时可在完整 JSON 中指定 ALPN h3。普通 HTTP/2 的 TLS ALPN h2 仍然有效。待迁移节点会单独标记测速失败，有效节点仍可使用同一套测速缓存。
 
-在 Xray 普通表单，XHTTP 的 **extra** 和各传输的 **FinalMask fm** 均可点击「编辑 JSON」填写对象。「确定」应用本次编辑，「取消」保留打开前的值，清空后确定可移除该项。VLESS 和标准 VMess AEAD URI 按查询参数导入和导出；两者在 Xray 配置中分别写入 `streamSettings.xhttpSettings.extra` 和 `streamSettings.finalmask`。插件保留嵌套及扩展字段，具体生效项由 Xray 核心决定。 [上游分享字段测试](https://github.com/XTLS/libXray/blob/main/share/share_fields_test.go)
+在 Xray 普通表单，选择 `xhttp` 后点击传输协议旁的 **XHTTP extra** 填写可选 JSON 对象。**FinalMask fm** 仍使用自己的「编辑 JSON」按钮。「确定」应用本次编辑，「取消」保留打开前的值，清空后确定可移除该项。VLESS 和标准 VMess AEAD URI 按查询参数导入和导出；两者在 Xray 配置中分别写入 `streamSettings.xhttpSettings.extra` 和 `streamSettings.finalmask`。插件保留嵌套及扩展字段，具体生效项由 Xray 核心决定。 [上游分享字段测试](https://github.com/XTLS/libXray/blob/main/share/share_fields_test.go)
 
 **RT-AX89X 实机回归。** 在线订阅同时包含 XHTTP、TCP 和一个旧 QUIC 节点。在真实 Web 页面核对新建选项和账号页、编辑页的迁移提示，修改 XHTTP header 与 fm 的嵌套值，再分享并离线导入。逐字段核对 DBus、普通启动配置、原生测速生成器和 Shell 回退生成器的出站配置。覆盖独立下载连接 `downloadSettings`、`xmux`、TCP mask、QUIC 参数、空数组、`null`、`false`、特殊字符及大整数 `9007199254740993`。
 

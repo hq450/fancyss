@@ -42,22 +42,28 @@ var XrayJson = (function() {
 		}
 		return object;
 	}
-	function field(prefix, key) {
-		var extra = key === 'xhttp_extra';
-		var title = extra ? 'XHTTP extra' : 'FinalMask fm';
-		var id = prefix + '_xray_' + key;
+	function objectButton(id, title, label) {
+		return '<input type="hidden" id="' + id + '">' +
+			'<button type="button" class="ss_btn xray-form-action" aria-haspopup="dialog" aria-label="编辑 ' + title +
+			'" data-input="' + id + '" data-title="' + title + '" onclick="XrayJson.edit(this)">' + label + '</button>';
+	}
+	function extraButton(prefix) {
+		return '<span data-show="xray_on x_json_off x_xhttp_on">' +
+			objectButton(prefix + '_xray_xhttp_extra', 'XHTTP extra', 'XHTTP extra') + '</span>';
+	}
+	function finalMaskField(prefix) {
 		return {
-			title: title + '（选填）',
-			data: {show: 'xray_on x_json_off' + (extra ? ' x_xhttp_on' : '')},
-			custom: '<input type="hidden" id="' + id + '">' +
-				'<button type="button" class="ss_btn xray-form-action" aria-haspopup="dialog" aria-label="编辑 ' + title +
-				'" data-input="' + id + '" data-title="' + title + '" onclick="XrayJson.edit(this)">编辑 JSON</button>'
+			title: 'FinalMask fm（选填）',
+			data: {show: 'xray_on x_json_off'},
+			custom: objectButton(prefix + '_xray_fm', 'FinalMask fm', '编辑 JSON')
 		};
 	}
 	function edit(button) {
 		var input = E(button.getAttribute('data-input'));
 		var title = button.getAttribute('data-title');
 		var errorId = input.id + '_error';
+		var helpId = input.id + '_help';
+		var showHelp = title === 'XHTTP extra';
 		var original = input.value;
 		var display = original;
 		var invalid = false;
@@ -73,12 +79,13 @@ var XrayJson = (function() {
 			area: [Math.min(600, document.documentElement.clientWidth - 24) + 'px', 'auto'],
 			shadeClose: false, btn: ['确定', '取消'],
 			content: '<div class="shunt-editor-control xray-json-content">' +
+				(showHelp ? '<p class="xray-json-help" id="' + helpId + '">在此填写 XHTTP extra 的 JSON 对象，选填，留空使用默认配置。</p>' : '') +
 				'<textarea spellcheck="false" autocomplete="off" placeholder="{}"></textarea>' +
 				'<div class="xray-json-error" role="alert"></div></div>',
 			success: function(box, index) {
 				box.attr({role:'dialog', 'aria-modal':'true', 'aria-label':title});
 				var error = box.find('.xray-json-error').attr('id', errorId);
-				var editor = box.find('textarea').val(display).attr({'aria-label': title, 'aria-describedby': errorId});
+				var editor = box.find('textarea').val(display).attr({'aria-label': title, 'aria-describedby': showHelp ? helpId + ' ' + errorId : errorId});
 				if (invalid) { error.text(errorText); editor.attr('aria-invalid', 'true'); }
 				editor.on('input', function() { error.text(''); editor.removeAttr('aria-invalid'); });
 				editor.on('keydown', function(e) {
@@ -101,7 +108,7 @@ var XrayJson = (function() {
 			end: function() { button.focus(); }
 		});
 	}
-	return {parse:parse, format:format, parseObject:parseObject, field:field, edit:edit};
+	return {parse:parse, format:format, parseObject:parseObject, extraButton:extraButton, finalMaskField:finalMaskField, edit:edit};
 })();
 
 // XDRIVE uses Xray's normal controls and raw textarea. Keep the complete document
@@ -229,7 +236,7 @@ var XdriveForm = (function() {
 			// UI-only controls. All values below travel together in the node's xray_json.
 			var id = 'xdrive_ui_'+prefix+'_'+key.replace(/\./g,'_');
 			var spec = {title:label, id:id, type:options?'select':(type==='password'?'password':'text'),
-				options:options, style:'width:100%;max-width:412px;box-sizing:border-box', data:{show:'xray_on x_json_off x_drive_on'}};
+				options:options, class:'xdrive-field', data:{show:'xray_on x_json_off x_drive_on'}};
 			var tr = $(createFormFields([spec]));
 			tr.insertAfter(rows.length ? rows.last() : anchor);
 			rows = rows.add(tr);
@@ -241,7 +248,9 @@ var XdriveForm = (function() {
 		function renderStorage() {
 			rows.remove(); rows = $(); extra = [];
 			function field(label,path,kind,options) {
-				bind(extra,row(label,path,kind,options),path,kind,false);
+				var el = row(label,path,kind,options);
+				bind(extra,el,path,kind,false);
+				if (!options && kind !== 'number' && kind !== 'short') fit_node_text_input(el);
 			}
 			field('启用 Mux','mux.enabled','bool',['true','false']);
 			field('Mux 并发','mux.concurrency','number');
@@ -268,7 +277,7 @@ var XdriveForm = (function() {
 			var drive = service==='google-drive' || service==='Google Drive';
 			field(drive?'Drive 目录 ID':'存储目录 / 前缀',base+'remoteFolder');
 			if (service==='s3') {
-				field('Endpoint',base+'s3.endpoint'); field('Region',base+'s3.region'); field('Bucket',base+'s3.bucket');
+				field('Endpoint',base+'s3.endpoint'); field('Region',base+'s3.region','short'); field('Bucket',base+'s3.bucket');
 				field('Path style',base+'s3.pathStyle','bool',['','true','false']);
 				['Access Key ID','Secret Access Key','Session Token（选填）'].forEach(function(label,i){field(label,base+'secrets.'+i,'password');});
 			} else if (drive) {
@@ -276,7 +285,7 @@ var XdriveForm = (function() {
 			} else if (service==='template') {
 				['put','get','delete','list'].forEach(function(op){
 					field(op.toUpperCase()+' URL',base+'template.'+op+'.url');
-					field(op.toUpperCase()+' 方法',base+'template.'+op+'.method');
+					field(op.toUpperCase()+' 方法',base+'template.'+op+'.method','short');
 				});
 				field('列表名称正则',base+'template.list.namesRegex');
 				field('扁平化对象名',base+'template.flatten','bool',['','true','false']);

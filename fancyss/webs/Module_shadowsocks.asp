@@ -683,7 +683,11 @@ body[skin="TS"] select option {
 #app[skin] .ss_btn.xray-form-action:hover {display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;width:auto;height:26px;line-height:1;white-space:nowrap;padding:0 10px;}
 .xray-json-inline,.xray-security-line {display:flex;gap:8px;align-items:flex-end;min-width:0;}
 .xray-json-inline textarea {flex:1 1 400px;min-width:0;max-width:400px;box-sizing:border-box;}
-.xray-security-line {align-items:center;}
+.xray-network-line {display:flex;gap:8px;min-width:0;}
+.xray-network-line,.xray-security-line {align-items:center;}
+.xray-network-line select {min-width:6em;}
+.xdrive-field input {max-width:calc(100% - 14px);}
+.xdrive-field select {max-width:100%;}
 .xray-security-line select {flex:0 1 auto;min-width:6em;}
 .xray-security-hint {color:inherit;opacity:.85;font-size:12px;line-height:1.5;}
 body .xray-json-layer {--editor-action:#286482;--editor-surface:#192630;background:var(--editor-surface) !important;border-radius:8px;overflow:hidden;}
@@ -695,6 +699,7 @@ body .xray-json-layer .layui-layer-close1 {filter:brightness(0) invert(1);opacit
 body .xray-json-layer .layui-layer-close1:hover {opacity:1;}
 body .xray-json-layer .layui-layer-content {height:auto !important;max-height:calc(100vh - 112px);overflow:auto;}
 .xray-json-content {padding:14px 16px 4px;}
+.xray-json-help {margin:0 0 10px;color:#c4d0da;font-size:12px;line-height:1.6;}
 .xray-json-content textarea {display:block;height:clamp(110px,38vh,320px);min-height:0;max-height:55vh;font-weight:400;line-height:1.55;tab-size:2;}
 .xray-json-error {color:#ffb4ad;font-size:12px;line-height:1.5;margin-top:6px;}
 .xray-json-error:empty {display:none;}
@@ -710,7 +715,7 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js"></script>
-<script src="/res/ss-xdrive.js?v=3"></script>
+<script src="/res/ss-xdrive.js?v=4"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
@@ -14352,8 +14357,12 @@ function refresh_basic_input_width() {
 		'#ss_basic_hy2_vcn'
 	];
 	for (var i = 0; i < inputs.length; i++) {
-		change_select_width(inputs[i], null, {min: 152, max: 438});
+		fit_node_text_input(inputs[i]);
 	}
+}
+
+function fit_node_text_input(input) {
+	change_select_width(input, null, {min: 152, max: 438});
 }
 
 function change_select_width(o, p, cfg) {
@@ -14369,6 +14378,7 @@ function change_select_width(o, p, cfg) {
 			}
 
 			var text = $this.val();
+			if (text && this.type === "password") text = text.replace(/[\s\S]/g, "•");
 			if (!text) text = $this.attr("placeholder") || "";
 
 			var $aux = $("<span></span>").text(text);
@@ -16976,15 +16986,14 @@ function toggleKeyMask(o, show){
 																		{ title: '加密 (encryption)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_encryption', type:'text', hint:'55', style:'width:400px', value: "none"},
 																		{ title: 'flow (流控模式，没有请留空)', data:{show:'xray_on x_json_off x_flow_on'}, id:'ss_node_table_xray_flow', type:'select', options:option_xflow, style:'width:412px', value: ""},
 																		{ title: '<em>底层传输方式</em>', class:'xray_elem', data:{show:'xray_on x_json_off'}, th:'2'},
-																		{ title: '传输协议 (network)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network', type:'select', func:'v', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], style:'width:412px', value: "tcp", suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_node_table_xray_migration"></span>'},
+																		{ title: '传输协议 (network)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network', type:'select', func:'v', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], style:'width:412px', value: "tcp", prefix:'<div class="xray-network-line">', suffix:XrayJson.extraButton('ss_node_table') + '</div><span role="status" style="display:block;color:#ffb660" id="ss_node_table_xray_migration"></span>'},
 																		{ title: '* tcp伪装类型 (type)', data:{show:'xray_on x_json_off x_net_tcp'}, id:'ss_node_table_xray_headtype_tcp', type:'select', hint:'36', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
 																		{ title: '* 伪装类型 (type)', data:{show:'xray_on x_json_off x_net_kcp'}, id:'ss_node_table_xray_headtype_kcp', type:'select', func:'v', options:option_headkcp, style:'width:412px', value: "none"},
 																		{ title: '* quic伪装类型 (type)', data:{show:'xray_on x_json_off x_net_quic'}, id:'ss_node_table_xray_headtype_quic', type:'select', options:option_headquic, value: "none"},
 																		{ title: '* grpc模式', data:{show:'xray_on x_json_off x_net_grpc'}, id:'ss_node_table_xray_grpc_mode', type:'select', options:option_grpcmode, value: "multi"},
 																		{ title: '* authority', data:{show:'xray_on x_json_off x_net_grpc'}, id:'ss_node_table_xray_grpc_authority', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* xhttp模式', data:{show:'xray_on x_json_off x_xhttp_on'}, id:'ss_node_table_xray_xhttp_mode', type:'select', options:option_xhttpmode, value: "auto"},
-																		XrayJson.field('ss_node_table', 'xhttp_extra'),
-																		XrayJson.field('ss_node_table', 'fm'),
+																		XrayJson.finalMaskField('ss_node_table'),
 																		{ title: '* 伪装域名 (host)', data:{show:'xray_on x_json_off x_host_on'}, id:'ss_node_table_xray_network_host', type:'text', maxlen:'300', style:'width:400px'},
 																		{ title: '* 路径 (path)', data:{show:'xray_on x_json_off x_path_on'}, id:'ss_node_table_xray_network_path', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* kcp seed', data:{show:'xray_on x_json_off x_net_kcp'}, id:'ss_node_table_xray_kcp_seed', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
@@ -17101,15 +17110,14 @@ function toggleKeyMask(o, show){
 															{ title: '用户id (id)', id:'ss_basic_xray_uuid', data:{show:'xray_on x_json_off'}, type:'password', hint:'49', maxlen:'300', style:'width:300px;', peekaboo:'1'},
 															{ title: '加密 (encryption)', id:'ss_basic_xray_encryption', data:{show:'xray_on x_json_off'}, type:'text', hint:'55'},
 															{ title: 'flow (流控模式，没有请留空)', id:'ss_basic_xray_flow', data:{show:'xray_on x_json_off x_flow_on'}, type:'select', options:option_xflow},
-															{ title: '传输协议 (network)', id:'ss_basic_xray_network', data:{show:'xray_on x_json_off'}, type:'select', func:'v', hint:'35', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_basic_xray_migration"></span>'},
+															{ title: '传输协议 (network)', id:'ss_basic_xray_network', data:{show:'xray_on x_json_off'}, type:'select', func:'v', hint:'35', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", ["xdrive","XDRIVE"]], prefix:'<div class="xray-network-line">', suffix:XrayJson.extraButton('ss_basic') + '</div><span role="status" style="display:block;color:#ffb660" id="ss_basic_xray_migration"></span>'},
 															{ title: '* tcp伪装类型 (type)', id:'ss_basic_xray_headtype_tcp', data:{show:'xray_on x_json_off x_net_tcp'}, type:'select', func:'v', hint:'36', options:option_headtcp},
 															{ title: '* kcp伪装类型 (type)', id:'ss_basic_xray_headtype_kcp', data:{show:'xray_on x_json_off x_net_kcp'}, type:'select', func:'v', hint:'37', options:option_headkcp},
 															{ title: '* quic伪装类型 (type)', id:'ss_basic_xray_headtype_quic', data:{show:'xray_on x_json_off x_net_quic'}, type:'select', options:option_headquic},
 															{ title: '* grpc模式', id:'ss_basic_xray_grpc_mode', data:{show:'xray_on x_json_off x_net_grpc'}, type:'select', options:option_grpcmode},
 															{ title: '* authority', id:'ss_basic_xray_grpc_authority', data:{show:'xray_on x_json_off x_net_grpc'}, type:'text', maxlen:'300', ph:'没有请留空'},
 															{ title: '* xhttp模式', id:'ss_basic_xray_xhttp_mode', data:{show:'xray_on x_json_off x_xhttp_on'}, type:'select', options:option_xhttpmode, value: "auto"},
-															XrayJson.field('ss_basic', 'xhttp_extra'),
-															XrayJson.field('ss_basic', 'fm'),
+															XrayJson.finalMaskField('ss_basic'),
 															{ title: '* 伪装域名 (host)', id:'ss_basic_xray_network_host', data:{show:'xray_on x_json_off x_host_on'}, type:'text', maxlen:'300', ph:'没有请留空'},
 															{ title: '* 路径 (path)', rid:'ss_basic_xray_network_path_tr', id:'ss_basic_xray_network_path', data:{show:'xray_on x_json_off x_path_on'}, type:'text', maxlen:'300', ph:'没有请留空'},
 															{ title: '* kcp seed', id:'ss_basic_xray_kcp_seed', data:{show:'xray_on x_json_off x_net_kcp'}, type:'text', maxlen:'300', ph:'没有请留空'},
