@@ -715,7 +715,7 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js"></script>
-<script src="/res/ss-xdrive.js?v=5"></script>
+<script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
@@ -1910,29 +1910,7 @@ function validate_xray_node_json(value) {
 	if (outbound.protocol != "vless" || !server.address || !server.port || !account.id || !account.encryption || account.encryption == "none" || account.flow) {
 		return "XDRIVE 需要 VLESS 服务端地址、UUID 及服务端配套的 encryption，flow 请留空。";
 	}
-	if (mux.enabled !== true || mux.concurrency < 0 || mux.xudpConcurrency < 0 || mux.xudpProxyUDP443 == "skip") {
-		return "XDRIVE 需要启用 mux，且并发数不能为负。";
-	}
-	if (["local", "template", "s3", "google-drive", "Google Drive"].indexOf(storage.service) < 0 ||
-		(storage.service == "template" && !storage.template) || (storage.service == "s3" && !storage.s3) ||
-		((storage.service == "google-drive" || storage.service == "Google Drive") && (!Array.isArray(storage.secrets) || storage.secrets.length != 3))) {
-		return "请填写 XDRIVE 存储服务及其配置。";
-	}
-	if (storage.service != "template" && !storage.remoteFolder) return "请填写 XDRIVE 存储目录。";
-	if (storage.service == "s3" && (!/^https?:\/\//i.test(storage.s3.endpoint || "") || !storage.s3.bucket ||
-		!Array.isArray(storage.secrets) || !storage.secrets[0] || !storage.secrets[1] || storage.secrets.length > 3)) {
-		return "S3 需要 endpoint、bucket、Access Key ID 和 Secret Access Key。";
-	}
-	if ((storage.service == "google-drive" || storage.service == "Google Drive") &&
-		(!storage.secrets[0] || !storage.secrets[1] || !storage.secrets[2])) return "请填全 Google Drive 的三项凭据。";
-	if (storage.service == "template") {
-		var ops = ["put", "get", "delete", "list"];
-		for (var i=0; i<ops.length; i++) {
-			if (!(storage.template[ops[i]] || {}).url) return "模板缺少 " + ops[i].toUpperCase() + " URL。";
-		}
-		if (!storage.template.list.namesRegex) return "请填写模板的列表名称正则。";
-	}
-	return "";
+	return XdriveForm.validateStorage(storage, mux);
 }
 function fill_xdrive_json(id) {
 	var field = E(id);
@@ -14379,7 +14357,7 @@ function change_select_width(o, p, cfg) {
 
 			var text = $this.val();
 			if (text && this.type === "password") text = text.replace(/[\s\S]/g, "•");
-			if (!text) text = $this.attr("placeholder") || "";
+			if (!text && !(cfg && cfg.valueOnly)) text = $this.attr("placeholder") || "";
 
 			var $aux = $("<span></span>").text(text);
 			$aux.css({

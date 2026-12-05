@@ -120,6 +120,113 @@ var XdriveForm = (function() {
 		var ob = get_xray_json_outbound(doc);
 		return ob && ob.streamSettings && ob.streamSettings.network === 'xdrive';
 	}
+	// Follow the bundled core's XDriveConfig.Build, ValidateS3Config and storage constructors.
+	function filled(value) { return typeof value === 'string' && value.length > 0; }
+	function validHttpUrl(value) {
+		if (!filled(value) || !/^https?:\/\/[^/?#\s]+/i.test(value) || /[\x00-\x1f\x7f]/.test(value)) return false;
+		try {
+			// The Go URL parser accepts a zone on an IPv6 literal.
+			new URL(value.replace(/(\[[0-9a-f:.]+)%25[^\]]+\]/i,'$1]'));
+			return true;
+		} catch (e) { return false; }
+	}
+	function validConcurrency(value) {
+		return value == null || (typeof value === 'number' && Math.floor(value) === value && value >= 0 && value <= 32767);
+	}
+	function validateS3(storage) {
+		var s3 = storage.s3 || {}, secrets = storage.secrets || [];
+		var endpoint = s3.endpoint;
+		if (!validHttpUrl(endpoint) || /^https?:\/\/[^/?#]*@/i.test(endpoint) || /[?#\\]|%(?![\da-f]{2})/i.test(endpoint)) {
+			return 'S3 Endpoint 请填写 HTTP(S) 地址，去掉凭据、查询参数和片段。';
+		}
+		if (s3.region != null && (typeof s3.region !== 'string' || /[\x00-\x20\x7f/,]/.test(s3.region))) {
+			return 'S3 Region 不能含空格、逗号、斜杠或控制字符，可留空。';
+		}
+		if (!filled(s3.bucket) || /^[.]{1,2}$|[\\/\x00-\x1f\x7f]/.test(s3.bucket)) return 'S3 Bucket 请填写桶名，不能包含路径分隔符。';
+		if (s3.pathStyle != null && typeof s3.pathStyle !== 'boolean') return 'S3 Path style 请选择 true、false 或默认值。';
+		if (s3.pathStyle === false) {
+			var host = endpoint.slice(endpoint.indexOf('//')+2).split(/[/:]/)[0];
+			if (host.charAt(0) === '[' || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split('.').every(function(n){return String(Number(n)) === n && Number(n) <= 255;})) {
+				return 'S3 Endpoint 使用 IP 地址时，请将 Path style 设为 true 或默认值。';
+			}
+			if (/[^a-z0-9.-]|\.\.|^\.|\.$/.test(s3.bucket)) return 'Path style 为 false 时，Bucket 只能用小写字母、数字、短横线和点，点不能连续或位于首尾。';
+		}
+		var prefix = storage.remoteFolder;
+		if (!filled(prefix) || /[\\\x00-\x1f\x7f]/.test(prefix) ||
+			prefix.replace(/\/$/,'').split('/').some(function(part){return !part || part === '.' || part === '..';})) {
+			return 'S3 存储前缀请填写相对路径，如 fancyss/data，不能含空路径段、反斜杠、. 或 .. 段。';
+		}
+		if (!Array.isArray(secrets) || !filled(secrets[0]) || /[ /,\t]/.test(secrets[0])) return '请填写 S3 Access Key ID，不能含空格、斜杠、逗号或制表符。';
+		if (!filled(secrets[1])) return '请填写 S3 Secret Access Key。';
+		if (secrets.length > 3) return 'S3 凭据仅支持 Access Key ID、Secret Access Key 和选填的 Session Token。';
+		var labels = ['Access Key ID','Secret Access Key','Session Token'];
+		for (var i=0; i<secrets.length; i++) {
+			if (typeof secrets[i] !== 'string' || /[\x00-\x08\x0a-\x1f\x7f]/.test(secrets[i])) return 'S3 '+labels[i]+' 必须是单行字符串，不能含非法控制字符。';
+		}
+		return '';
+	}
+	// Check group structure only. Go also accepts syntax that JavaScript RegExp rejects.
+	function hasCaptureGroup(pattern) {
+		if (!filled(pattern)) return false;
+		var depth = 0, capture = false;
+		// Skip literal text, escapes and character classes (including POSIX classes).
+		var groups = pattern.replace(/\\Q[\s\S]*?(?:\\E|$)|\\[\s\S]|\[\^?\]?(?:\\[\s\S]|\[:\w+:\]|[^\]\\])*\]/g,'');
+		for (var i=0; i<groups.length; i++) {
+			if (groups[i] === '(') {
+				depth++;
+				if (/^\(\?(?:[=!]|<[=!])/.test(groups.slice(i))) return false;
+				if (groups[i+1] !== '?' || /^\(\?P?<\w+>/.test(groups.slice(i))) capture = true;
+			} else if (groups[i] === ')' && --depth < 0) return false;
+		}
+		return depth === 0 && capture;
+	}
+	function validateTemplate(storage) {
+		var tmpl = storage.template || {}, auth = tmpl.auth || {}, ops = ['put','get','delete','list'];
+		var secrets = storage.secrets == null ? [] : storage.secrets;
+		if (!Array.isArray(secrets) || secrets.some(function(v){return typeof v !== 'string';})) return '模板 secrets 请使用字符串数组。';
+		for (var i=0; i<ops.length; i++) {
+			var op = tmpl[ops[i]] || {}, label = ops[i].toUpperCase();
+			// A variable can supply the host or even the complete operation URL.
+			var url = filled(op.url) && op.url.replace(/\{(folder|secret(\d+)|name|prefix|data)\}/g,function(match,key,index) {
+				if (index !== undefined) return secrets[index] || '';
+				return key === 'folder' ? storage.remoteFolder || '' : 'example';
+			});
+			if (!validHttpUrl(url)) return '模板 '+label+' URL 在替换变量后必须是完整的 HTTP(S) 地址。';
+			if (op.method != null && (typeof op.method !== 'string' || /[^!#$%&'*+.^_`|~0-9A-Za-z-]/.test(op.method))) {
+				return '模板 '+label+' 方法请填写 HTTP 方法名（如 PROPFIND），或留空使用 GET。';
+			}
+		}
+		if (!hasCaptureGroup(tmpl.list.namesRegex)) return '列表名称正则需要成对的括号和至少一个捕获组，第一个捕获组用于提取对象名。';
+		if (tmpl.flatten != null && typeof tmpl.flatten !== 'boolean') return '扁平化对象名请选择 true、false 或默认值。';
+		var header = (auth.header || {}).Authorization;
+		if ((auth.type === 'static' || auth.type === 'oauth2') && header != null &&
+			(typeof header !== 'string' || /[\x00-\x08\x0a-\x1f\x7f]/.test(header))) return 'Authorization 头请填写单行字符串。';
+		if (auth.type && ['none','basic','static','oauth2'].indexOf(auth.type) < 0) return '模板认证方式请选择 none、static、basic 或 oauth2。';
+		if (auth.type === 'oauth2' && !validHttpUrl(auth.tokenUrl)) return '使用 OAuth2 时请填写完整的 HTTP(S) Token URL。';
+		return '';
+	}
+	function validateStorage(storage, mux) {
+		if (mux.enabled !== true) return 'XDRIVE 的「启用 Mux」必须选择 true。';
+		if (!validConcurrency(mux.concurrency)) return 'Mux 并发请填写 0–32767 的整数，或留空。';
+		if (!validConcurrency(mux.xudpConcurrency)) return 'XUDP 并发请填写 0–32767 的整数，或留空。';
+		if (mux.xudpProxyUDP443 === 'skip') return 'XDRIVE 的 xudpProxyUDP443 不支持 skip。';
+		if (storage.remoteFolder != null && typeof storage.remoteFolder !== 'string') return '存储目录 / 前缀必须是字符串。';
+		switch (storage.service) {
+		case 's3': return validateS3(storage);
+		case 'template': return validateTemplate(storage);
+		case 'Google Drive':
+		case 'google-drive':
+			if (!filled(storage.remoteFolder) || /[\s/]/.test(storage.remoteFolder)) return 'Drive 目录 ID 请填写文件夹 ID，例如分享地址中 folders/ 后面的 ID。';
+			var names = ['Client ID','Client Secret','Refresh Token'];
+			for (var i=0; i<names.length; i++) {
+				if (!Array.isArray(storage.secrets) || !filled(storage.secrets[i])) return '请填写 Google Drive 的 '+names[i]+'。';
+			}
+			return storage.secrets.length === 3 ? '' : 'Google Drive 只使用三项凭据。';
+		case 'local':
+			return filled(storage.remoteFolder) && storage.remoteFolder.indexOf('\0') < 0 ? '' : '请填写可读写的本地存储目录。';
+		default: return '请选择 XDRIVE 存储后端。';
+		}
+	}
 	function reset(prefix) {
 		if (editors[prefix]) editors[prefix].remove();
 		delete editors[prefix];
@@ -247,14 +354,17 @@ var XdriveForm = (function() {
 		}
 		function renderStorage() {
 			rows.remove(); rows = $(); extra = [];
-			function field(label,path,kind,options) {
+			function field(label,path,hint,kind,options) {
 				var el = row(label,path,kind,options);
+				el.title = hint;
+				if (!options) el.placeholder = hint;
 				bind(extra,el,path,kind,false);
-				if (!options && kind !== 'number' && kind !== 'short') fit_node_text_input(el);
+				if (!options && kind !== 'number' && kind !== 'short') change_select_width(el,null,{min:152,max:438,valueOnly:true});
+				return el;
 			}
-			field('启用 Mux','mux.enabled','bool',['true','false']);
-			field('Mux 并发','mux.concurrency','number');
-			field('XUDP 并发','mux.xudpConcurrency','number');
+			field('启用 Mux','mux.enabled','XDRIVE 必须开启 Mux。','bool',['true','false']);
+			field('Mux 并发','mux.concurrency','可留空，默认 128','number').title = '填写 0–32767 的整数。留空或填写 0–128 均按 128 运行。';
+			field('XUDP 并发','mux.xudpConcurrency','可留空，沿用 Mux','number').title = '填写 0–32767 的整数。留空或填 0 时，UDP 沿用 Mux。';
 			var base='streamSettings.xdriveSettings.';
 			var service=get(base+'service') || '';
 			var choices=['s3','google-drive','template','local'];
@@ -275,26 +385,44 @@ var XdriveForm = (function() {
 				renderStorage();
 			});
 			var drive = service==='google-drive' || service==='Google Drive';
-			field(drive?'Drive 目录 ID':'存储目录 / 前缀',base+'remoteFolder');
 			if (service==='s3') {
-				field('Endpoint',base+'s3.endpoint'); field('Region',base+'s3.region','short'); field('Bucket',base+'s3.bucket');
-				field('Path style',base+'s3.pathStyle','bool',['','true','false']);
-				['Access Key ID','Secret Access Key','Session Token（选填）'].forEach(function(label,i){field(label,base+'secrets.'+i,'password');});
+				field('存储目录 / 前缀',base+'remoteFolder','必填，如 fancyss/data').title = '相对前缀，允许一个末尾斜杠，不能含空段、. 或 .. 段。';
+				field('Endpoint',base+'s3.endpoint','必填，HTTP(S) 地址').title = '可带路径，不能带凭据、查询参数或片段。';
+				field('Region',base+'s3.region','可留空，默认 us-east-1','short');
+				field('Bucket',base+'s3.bucket','必填，存储桶名');
+				field('Path style',base+'s3.pathStyle','默认开启路径式寻址；关闭时 Endpoint 必须使用域名。','bool',[['','默认（true）'],'true','false']);
+				field('Access Key ID',base+'secrets.0','必填，访问密钥 ID','password');
+				field('Secret Access Key',base+'secrets.1','必填，访问密钥','password');
+				field('Session Token（选填）',base+'secrets.2','可留空，临时凭据用','password');
 			} else if (drive) {
-				['Client ID','Client Secret','Refresh Token'].forEach(function(label,i){field(label,base+'secrets.'+i,'password');});
+				field('Drive 目录 ID',base+'remoteFolder','必填，仅填文件夹 ID').title = '复制 Google Drive 文件夹链接中 folders/ 后的 ID。';
+				field('Client ID',base+'secrets.0','必填，OAuth 客户端 ID','password');
+				field('Client Secret',base+'secrets.1','必填，OAuth 客户端密钥','password');
+				field('Refresh Token',base+'secrets.2','必填，OAuth 刷新令牌','password');
+			} else if (service==='local') {
+				field('本地存储目录',base+'remoteFolder','必填，可读写目录');
 			} else if (service==='template') {
+				field('存储目录 / 前缀',base+'remoteFolder','可留空，供 {folder} 使用');
 				['put','get','delete','list'].forEach(function(op){
-					field(op.toUpperCase()+' URL',base+'template.'+op+'.url');
-					field(op.toUpperCase()+' 方法',base+'template.'+op+'.method','short');
+					field(op.toUpperCase()+' URL',base+'template.'+op+'.url','必填，支持模板变量').title =
+						'完整的 HTTP(S) 地址。可用 {folder}、{secret0} 和 '+(op==='list' ? '{prefix}' : '{name}')+'。';
+					field(op.toUpperCase()+' 方法',base+'template.'+op+'.method','可留空，默认 GET','short');
 				});
-				field('列表名称正则',base+'template.list.namesRegex');
-				field('扁平化对象名',base+'template.flatten','bool',['','true','false']);
-				field('认证方式',base+'template.auth.type','text',['','none','static','basic','oauth2']);
-				field('Authorization 头',base+'template.auth.header.Authorization','password');
-				field('Basic 用户名',base+'template.auth.username');
-				field('Basic 密码',base+'template.auth.password','password');
-				field('OAuth Token URL',base+'template.auth.tokenUrl');
-				for (var i=0; i<Math.max(1,(get(base+'secrets')||[]).length); i++) field('secret'+i,base+'secrets.'+i,'password');
+				field('列表名称正则',base+'template.list.namesRegex','必填，至少一个捕获组').title = 'Go 正则表达式，第一个捕获组提取对象名。';
+				field('扁平化对象名',base+'template.flatten','默认保留对象路径。','bool',[['','默认（false）'],'true','false']);
+				var authType=field('认证方式',base+'template.auth.type','可留空，默认无认证。','text',[['','默认（无认证）'],'none','static','basic','oauth2']);
+				field('Authorization 头',base+'template.auth.header.Authorization','可留空，按模板填写','password').title = 'static 或 oauth2 可用。可引用 {secret0}，oauth2 也可引用 {token}。';
+				field('Basic 用户名',base+'template.auth.username','可留空，按 Basic 要求填');
+				field('Basic 密码',base+'template.auth.password','可留空，按 Basic 要求填','password');
+				var tokenUrl=field('OAuth Token URL',base+'template.auth.tokenUrl','');
+				function updateTokenHint() {
+					tokenUrl.title = tokenUrl.placeholder = authType.value === 'oauth2' ? '必填，HTTP(S) 令牌地址' : '可留空，仅 OAuth2 使用';
+				}
+				$(authType).on('change',updateTokenHint);
+				updateTokenHint();
+				for (var i=0; i<Math.max(1,(get(base+'secrets')||[]).length); i++) {
+					field('secret'+i,base+'secrets.'+i,'可留空，供 {secret'+i+'} 使用','password');
+				}
 			}
 		}
 		E(prefix+'_xray_network').value = 'xdrive';
@@ -369,5 +497,5 @@ var XdriveForm = (function() {
 			alert(err.message);
 		}
 	}
-	return {load:load, reset:reset, change:change, read:read};
+	return {load:load, reset:reset, change:change, read:read, validateStorage:validateStorage};
 })();

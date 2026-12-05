@@ -58,6 +58,12 @@
 
 ![四种皮肤下的 JSON 编辑弹窗](xray-json-editor-skins.png)
 
+### XDRIVE 表单填写提示
+
+随包核心的 Mux 和 XUDP 并发在 XDRIVE 下均接受 0–32767 的整数。Mux 留空或填 0–128 时按 128 运行，XUDP 留空或填 0 时沿用 Mux。S3 的 Region 留空使用 `us-east-1`，Path style 留空等同开启。Google Drive 使用文件夹 ID 和三项 OAuth 凭据。模板四个操作的 HTTP 方法留空均使用 GET，列表正则的第一个捕获组提取对象名，OAuth2 需要完整的 Token URL。[Mux 实现](https://github.com/XTLS/Xray-core/blob/v26.11.9/app/proxyman/outbound/handler.go) · [配置默认值](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/transport_method.go) · [S3](https://github.com/XTLS/Xray-core/blob/v26.11.9/transport/internet/xdrive/s3.go) · [Google Drive](https://github.com/XTLS/Xray-core/blob/v26.11.9/transport/internet/xdrive/drive.go) · [模板](https://github.com/XTLS/Xray-core/blob/v26.11.9/transport/internet/xdrive/template.go)
+
+RT-BE88U 的实际页面已验证四种后端的必填与留空提示、OAuth2 提示切换、错误输入阻止保存，以及合法配置通过保存前校验。测试在浏览器中拦截了保存请求，路由器的运行节点和服务进程保持原状。[表单回归](../../scripts/tests/xdrive-form.js)
+
 ### 完整 JSON 订阅与原始配置导出
 
 在「订阅管理」新增订阅 URL。订阅可以返回一份完整 Xray 客户端配置，也可以返回由多份配置组成的 JSON 数组，支持明文和 Base64。每份配置的第一个出站须为 VLESS/XDRIVE，其余出站、路由和扩展字段保存在同一个节点中。节点名称依次取顶层 `remarks`、第一个出站的 `tag`、地址和端口。有多个节点时，为每份配置填写可区分且稳定的 `remarks`，便于在主备和分流列表中辨认。
