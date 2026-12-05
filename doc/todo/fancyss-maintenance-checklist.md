@@ -1,0 +1,60 @@
+# fancyss 维护待办清单
+
+以官方 `3.0` 的 `3.5.30`（`b19e82c`）和本地 `04d6e50` 为起点。按下列顺序逐项推进，三个网络组件分别更新、验证和提交。每项完成后记录源码提交、产物校验和、实际通过的测试、待补的机型以及回退版本。 [会话交接](../guides/codex-session-handoff.md)
+
+## 1. 逐个升级网络组件
+
+- [x] 准备洛杉矶测试服务器。在 `/var/lib/fancyss-test` 建好三个协议的新旧版本目录，验证测试端口。Ubuntu 的 `~/.local/share/fancyss-test/` 已留存官方 3.5.30 安装包、RT-AX89X 的 3.5.29 回退包，以及 RT-AX89X 和 GS7 的原生 JSON 与 DBus 备份。
+
+首轮在 RT-AX89X（QCA、ARMv7）进行，GS7（MTK、AArch64）用于交叉验证。RT-BE88U 承载当前开发连接。每个协议部署时启用独立端口和测试账号，保留一份已知可用配置用于比对。凭据单独保管，验证日志只留脱敏结果。
+
+### 1.1 NaïveProxy
+
+- [x] 更新到 `v154.0.8037.49-5`，复核上游资产、三个分发产物及校验和。旧 `arm` 按 Cortex-A9 静态 ELF、仿真启动和 ARMv7 实机解包器启动做推断。
+- [x] 在洛杉矶搭建新旧服务端。六个平台的四组新旧组合均通过 H2/H3 建联，RT-AX89X 通过 fancyss 实际启动、代理转发和回退验证。测试结果和配置注意事项见 [NaïveProxy 升级验证](../reports/naiveproxy-upgrade-20261204.md)。
+
+### 1.2 TUIC
+
+- [x] 更新到 `v2.1.0`，启动与测速共用运行配置生成逻辑，保留现有 `relay` 节点和订阅导入格式，并核对 ARM64、ARMv7 musl 与旧 `arm` 的打包输入。
+- [x] 六个平台的新旧四组 TUIC v5 组合通过 TCP 和 SOCKS5 UDP。RT-AX89X 通过 fancyss 启动、外网出口、单节点测速和回退。证书校验、错误凭据、断线重连和旧服务器构建记录见 [TUIC 升级验证](../reports/tuic-upgrade-20261204.md)。
+
+### 1.3 Xray-core
+
+- [x] 更新至 `v26.11.9-676eaf6`。核对 Go 工具链和三类 ARM 产物，已兼容 Hysteria2 跳端口和 Shadowsocks 原生 UDP。运行、分流和测速继续读取现有节点与缓存生成的配置。
+- [x] 六个平台通过 VLESS/XHTTP、Hysteria2 单端口和跳端口、两种 Shadowsocks 的新旧四组组合。XDRIVE 通过六个平台的 TCP/UDP 和 RT-AX89X 的启动、透明代理、分流热更新与测速。 [Xray-core 升级验证](../reports/xray-core-upgrade-20261204.md)
+
+Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startup_refactor.md)。
+
+### 1.4 升级后的节点适配
+
+- [x] XDRIVE 新建和编辑支持表单与完整 JSON 互切，残缺订阅 URI 按行提示缺项。RT-AX89X 已验证保存、启动、测速、透明代理和分流规则热更新。 [表单实机回归](../reports/xray-core-upgrade-20261204.md#xdrive-表单实机回归)
+- [x] XDRIVE 完整 JSON 订阅和原始配置导出。RT-AX89X 已验证下载文件重新导入，以及订阅重排、改参、重复更新后的节点 ID、主备节点和分流引用。 [订阅与导出回归](../reports/xray-core-upgrade-20261204.md#完整-json-订阅与原始配置导出)
+- [ ] 暂缓：用真实 S3 和 Google Drive 账号分别验证 XDRIVE 存储传输。
+- [x] 对齐 Hysteria2 单端口、端口范围、`mport` 和固定跳转间隔。RT-AX89X 已验证分享再导入、启动、测速和服务端实际跳端口。 [跳端口实测](../reports/xray-core-upgrade-20261204.md#hysteria2-订阅分享与跳端口实测)
+- [x] 对齐 TUIC URI 的 UDP 模式、拥塞控制、SNI、ALPN、IP、布尔参数及凭据编码。RT-AX89X 通过分享再导入、TCP、UDP 和单节点测速。 [实机验证](../reports/tuic-upgrade-20261204.md#tuic-uri-分享往返与实机验证)
+- [x] 评估并适配 TUIC 2.x 原生 JSON；保留旧 relay 和 Quinn 默认。RT-AX89X 已验证可选 Quiche 与配套 ECH，以及证书、密钥不匹配时的失败行为。 [实测结果](../reports/tuic-upgrade-20261204.md#tuic-2x-原生配置quiche-与-ech)
+- [x] 清理 Xray 普通表单的已移除传输并显示旧节点迁移提示。XHTTP `extra` 和 FinalMask `fm` 已通过订阅、编辑、分享再导入，以及 RT-AX89X 启动和测速验证。 [实测报告](../reports/xray-core-upgrade-20261204.md#xray-普通表单xhttp-extra-与-finalmask)
+- [x] NaïveProxy 特殊字符凭据已通过 RT-AX89X 订阅、分享再导入、编辑、启动和 HTTPS/QUIC 测速；覆盖冒号用户名的协议限制。 [实机回归](../reports/naiveproxy-upgrade-20261204.md#特殊字符凭据实机回归)
+
+## 2. 对齐 Zig 工具源码与随包产物
+
+- [x] 核对 sub-tool 和 node-tool 上游、公开 refs、逐 SHA 的 GitHub 拉取结果、历史与当前产物；独立重编并逐个核对七个平台的 full/lite/full_debug 安装包。 [源码、SHA256 与实包核验](../reports/zig-tools-source-audit-20261204.md)
+- [x] 修复 sub-tool 0.1.22 的 5 项泄漏报告（30 笔分配）。0.1.23 的 25 项测试通过，测试分配器报告为零。
+- [x] 已推送 sub-tool 0.1.23（`85de1d8`）、node-tool 0.1.19（`a625039`）及 fancyss `3.0` 的源码指针和打包用二进制（`8925c73`）。从 GitHub 匿名克隆 fancyss 并初始化两个子模块后，复核了 159 条 SHA256 和七个平台各自使用的两个文件。新版插件安装包随第 5 项统一发布。
+- [x] 核对其余七个子模块的公开提交。六个可构建项目用 Zig 0.15.2 重编的 39 份文件全部匹配，三个批次的安装包各 158 项通过。sub-get 是占位仓库。已修复 geotool、xapi-tool 的 Make 入口遗漏 x86_64，并记录旧 arm 文件的实际 CPU 要求。[其余 Zig 工具核验](../reports/zig-tools-remaining-20261204.md)
+
+## 3. 刷新普通规则与分流规则
+
+- [x] 修复 `block_list` 在线和打包清单（903 条，MD5 `b3de4b4c47cdd8cb5dcb11cc2d8126c9`）。RT-AX89X 通过正式地址完成 898 → 903 的普通更新，重复更新跳过。已修正更新后误启动已关闭插件的问题。[实机与包内核验](../reports/block-list-update-20261204.md)
+- [x] 刷新 `rules_ng` 的 8 份生成规则并保留 5 份手工列表。已核对各上游、计数、MD5、增删和 IP 覆盖，新包随附广告表。RT-AX89X 已验证正文下载失败时保留旧文件、普通更新成功及重复更新跳过。[普通规则核验](../reports/rules-ng-refresh-20261204.md)
+- [x] 已刷新 `rules_ng2` 的 33 个域名分类和 7 个 IP 分类，保留两份 Discord 手工文本。RT-AX89X 已逐类反向核对 DAT、32 个前端预设及两种后端的域名、IP 和默认出口。21 个候选包均含相同资产，设备旧资产已备份。[分类增删、计数与实流量证据](../reports/rules-ng2-refresh-20261205.md)
+- [x] RT-AX89X 已逐地址验证直连 A/AAAA、代理 A 的运行态 ipset 命中及相反集合未命中。该固件的正式 DNS 入口按回退策略过滤代理 AAAA；回环对照验证真实 AAAA 能写入 `gfwlist6`。测后已恢复原配置。[DNS 与 ipset 实测](../reports/dns-ipset-20261205.md)
+
+## 4. 整理 GitHub Issues 与 Pull Requests
+
+- [ ] 为打开的 Issue 记录编号、现象、影响版本和机型、复现状态及处理建议。先排启动失败、断流和升级回归，合并记录重复项。
+- [ ] 为打开的 PR 记录功能、受影响的平台、冲突、依赖、验证结果和合并建议。基于当前 `3.0` 验证可复现的修复和候选功能，按独立改动合入，并记录对应 Issue。 [Issues](https://github.com/hq450/fancyss/issues) · [Pull Requests](https://github.com/hq450/fancyss/pulls)
+
+## 5. 发版与回退验证
+
+- [ ] 汇总各项实测和已知限制，更新 `Changelog.txt` 与版本号，核对各平台 full/lite 安装包、包内版本、更新索引及校验和。覆盖从 3.5.30 升级、旧节点与订阅配置保留、回退到旧包，以及推送后公开下载内容的一致性。

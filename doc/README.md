@@ -23,6 +23,7 @@
 
 常用入口：
 
+- [fancyss Codex 会话交接](./guides/codex-session-handoff.md)
 - [TUIC 配置指南](./tuic_usage_on_fancyss.md)
 - [NaiveProxy 配置实践](./naive_usage_on_fancyss.md)
 - [IP/GEOIP 快速说明](./guides/README-IP-SUPPORT.md)

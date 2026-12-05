@@ -21,19 +21,16 @@
 1. 服务端和客户端的 `alpn` 必须一致，推荐都使用 `["h3"]`
 2. 如果服务端使用真实证书，服务端必须设置 `self_sign: false`
 3. 如果服务端使用自签证书，客户端必须额外加 `skip_cert_verify: true`，否则会报证书不受信任
-4. 客户端建议始终使用：
-   - `relay.server` 填域名和端口
-   - `relay.ip` 单独填服务器 IP
+4. 客户端用 `relay.server` 填写服务器和端口。单独指定证书域名时填写 `relay.sni`
 
 推荐写法：
 
 - `relay.server = "example.com:443"`
-- `relay.ip = "1.2.3.4"`
 
 这样做的原因是：
 
-- `relay.server` 用于 SNI 和证书主机名匹配
-- `relay.ip` 用于实际连接，避免路由器每次都重新解析服务器域名
+- 使用域名作为 `relay.server` 时，客户端默认用该名称进行 TLS 证书校验
+- 在本次 URI 适配版本中，`relay.ip` 留空即按服务器域名动态解析；显式填写时，启动和测速都使用该拨号地址
 
 ## 二、fancyss 对 TUIC 节点的处理方式
 
@@ -41,13 +38,50 @@
 
 需要注意：
 
-1. fancyss 实际只使用你自定义 JSON 里的 `relay` 字段
-2. `local` 和 `log_level` 会由 fancyss 重写
-3. 如果 `relay.ip` 没填，fancyss 会检查 `relay.server`
-   - 如果 `relay.server` 本身就是 IP，则直接使用这个 IP
-   - 如果 `relay.server` 是域名，则会尝试解析后写入 `relay.ip`
+1. 现有 `{"relay":{...}}` 节点和订阅可继续使用。随包的 2.1.0 也接受在 TUIC 节点 JSON 编辑框粘贴的原生配置，连接参数放在顶层，TLS 和 QUIC 后端参数分别放进 `tls` 和 `backend`。
+2. fancyss 在运行和测速时各自生成本地 SOCKS 监听地址，替换整段 `local`，并为启动检查使用立即建联。2.x 使用顶层 `lazy: false`，旧节点配 1.x 客户端仍生成 `relay.startup_mode: "eager"`。这些改写只作用于运行文件。
+3. 服务器、TLS 名称和显式拨号 IP 都会保留。填写 `ip` 可以固定拨号地址，省略时跟随 DNS。普通启动使用插件指定的日志级别，测速沿用节点日志级别或客户端默认值。
 
-所以在 fancyss 节点里，真正需要你关心的是 `relay`。
+### 2.x 原生 JSON、Quiche 与 ECH
+
+常规节点继续使用默认 **Quinn**。需要和服务商的 2.x 示例直接互用，或需要分别调整后端参数时，可使用原生布局。下面是 Quiche 客户端示例，替换域名和凭据即可填写。UDP 转发模式与后端是独立选项。
+
+```json
+{
+  "server": "relay.example.com:443",
+  "uuid": "42345678-abcd-4123-8123-123456789abc",
+  "password": "replace-with-your-password",
+  "udp_relay_mode": "native",
+  "tls": {"sni": "relay.example.com", "alpn": ["h3"]},
+  "backend": {
+    "mode": "quiche",
+    "quiche": {"congestion_control": {"controller": "cubic"}}
+  }
+}
+```
+
+- **证书校验。** RT-AX89X 上，fancyss 会把固件可读的 `/etc/ssl/certs/ca-certificates.crt` 提供给 Quiche，正常启动与测速都用它验证证书。Quiche 遇到自定义 CA、`disable_native_certs` 或 `disable_sni` 会报错；需要这些设置时选 Quinn。
+- **启用 ECH。** 服务端需启用 Quiche 并部署配套的 ECH 配置和私钥。在路由器持久化位置放置服务商给的二进制 **ECHConfigList**，例如 `/koolshare/configs/fancyss/provider.ech`，把该绝对路径填入 `tls.ech_config_list`。证书应对内部域名 `tls.sni` 有效。RT-AX89X 随包 ARMv7 客户端用 Quiche 可以完成 ECH 握手，其 Quinn 构建缺少 HPKE。更换服务端 ECH 密钥时需同步更新客户端文件。
+- **分享和回退。** 普通 relay 节点沿用 TUIC URI。原生节点及带额外后端或 TLS 参数的 relay 节点从分享窗口导出原始 JSON，以保留配置。迁移到另一台路由器时需另行放置引用的公开 ECHConfigList。1.x 客户端可继续使用旧 relay 节点，原生布局需配 2.x 客户端。
+
+[上游 ECH 配置说明](https://github.com/Itsusinn/tuic/blob/v2.1.0/docs/ech.md) · [RT-AX89X 对照实测](reports/tuic-upgrade-20261204.md#tuic-2x-原生配置quiche-与-ech)
+
+### TUIC v5 分享链接（sub-tool 0.1.20 起）
+
+从「订阅管理」导入 TUIC 链接，或在已保存节点的分享窗口复制链接。示例使用保留的测试域名和虚构凭据。
+
+```text
+tuic://42345678-abcd-4123-8123-123456789abc:p%2B%40%25@example.com:443/?udp_relay_mode=quic&congestion_control=cubic&alpn=h3&zero_rtt_handshake=0#Test
+```
+
+| URI 参数 | 导入和分享行为 |
+| --- | --- |
+| `udp_relay_mode` | 接受 `native`（QUIC 数据报）或 `quic`（QUIC 流）。省略时由客户端使用默认值。 |
+| `congestion_control` | 当前 2.1.0 客户端支持 `bbr`、`bbr3`、`cubic` 和 `newreno`。导入时也识别 `new_reno`，分享时写成 `newreno`。 |
+| `sni`、`ip`、`alpn` | 独立保存 TLS 名称、固定拨号 IP 和有序的 ALPN 列表。多个 ALPN 用逗号分隔。 |
+| `disable_sni`、`zero_rtt_handshake`、`allow_insecure` | 显式关闭的参数也会进入分享链接。未填写的开关沿用客户端默认值。订阅配置启用强制跳过证书验证时，按该配置处理。 |
+
+在线订阅和离线导入都接受 `udp-relay-mode`、`congestion-controller`、`reduce-rtt` 等别名。地址栏和查询参数中的凭据均按 URI 百分号编码解码一次，例如示例密码还原为 `p+@%`。链接只承载节点连接参数，fancyss 在本机分配 SOCKS 监听地址。 [实机验证记录](reports/tuic-upgrade-20261204.md#tuic-uri-分享往返与实机验证)
 
 ## 三、服务端配置：使用真实证书
 
@@ -117,7 +151,7 @@
 说明：
 
 - `server` 建议填域名，不建议直接填 IP
-- `ip` 建议同时填写服务器 IP
+- `relay.ip` 用于固定拨号地址。希望跟随 DNS 更新时留空
 - `alpn` 建议显式填 `["h3"]`
 - `skip_cert_verify` 在“真实证书”场景下不要开启
 
@@ -287,7 +321,7 @@
 
 1. VPS 防火墙是否放行对应 UDP 端口
 2. 服务端是否真的在监听 UDP
-3. `relay.ip` 是否正确
+3. `relay.server` 的域名能否在路由器上正确解析
 4. `uuid` 和 `password` 是否与服务端一致
 
 ## 九、fancyss 3.5.5+ 的 TUIC 使用建议
@@ -295,9 +329,7 @@
 1. 使用 TUIC 1.7.1+ 时，不要再沿用 TUIC 1.0.0 的旧示例
 2. 优先使用真实证书，`self_sign: false`
 3. 服务端和客户端都显式写 `alpn: ["h3"]`
-4. 节点里始终建议同时写：
-   - `relay.server`
-   - `relay.ip`
+4. 节点的 `relay.server` 填写证书对应的域名和端口
 5. 只有在自签证书测试时才建议开启：
    - `skip_cert_verify: true`
 

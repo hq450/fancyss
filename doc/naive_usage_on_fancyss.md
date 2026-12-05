@@ -64,7 +64,7 @@
 当前实现的关键点：
 
 1. `NaiveProxy` 节点不支持 UDP
-2. 如果服务器填写的是域名，`fancyss` 会先解析域名，再把解析结果传给 `naive`
+2. 如果服务器填写的是域名，`fancyss` 会为路由规则解析地址，传给 `naive` 的连接配置仍使用域名，供 TLS 校验和 SNI 使用
 3. 如果服务器本身填写的是 IP，`fancyss` 就直接连接这个 IP
 
 所以：
@@ -110,7 +110,7 @@
 
 ```bash
 wget -O caddy-forwardproxy-naive.tar.xz \
-  https://github.com/klzgrad/forwardproxy/releases/download/v2.10.0-naive/caddy-forwardproxy-naive.tar.xz
+  https://github.com/klzgrad/forwardproxy/releases/download/v2.11.7-naive2/caddy-forwardproxy-naive.tar.xz
 tar -xf caddy-forwardproxy-naive.tar.xz
 install -m 0755 caddy-forwardproxy-naive/caddy /usr/local/bin/caddy
 ```
@@ -265,26 +265,17 @@ curl --proxy-insecure -sS -o /dev/null -w "%{http_code}\n" \
 | NaïveProxy 账户 | `forward_proxy` 里的 `basic_auth` 用户名 |
 | NaïveProxy 密码 | `forward_proxy` 里的 `basic_auth` 密码 |
 
-### 实际建议
+### 账户、密码与分享链接
 
-1. 服务器优先填写域名，不要直接填 IP
-2. 端口优先使用 `443`
-3. 账户和密码尽量使用简单、安全、可打印字符
-4. 避免在用户名/密码里使用 URL 保留字符
+表单里填写服务端设置的原文。账户和密码中的 `@`、`+`、`%` 和空格（包括首尾或连续空格）会保留，密码也可以包含冒号。HTTP Basic 用第一个冒号分隔用户名和密码，Caddy 的 `basic_auth` 会拒绝含冒号的用户名。 [HTTP Basic 认证规范](https://www.rfc-editor.org/rfc/rfc7617#section-2)
 
-不推荐的密码例子：
+导出分享链接时，fancyss 分别编码账户和密码，再用 `:` 和 `@` 拼接。导入时先拆分 URI，再解码每个分量一次。以虚构账户 `team@a+b%40 ops`、密码 `pass: @+%25` 为例，对应链接如下。
 
-- `pass@word`
-- `abc:def`
-- `abc/def`
+```text
+naive+https://team%40a%2Bb%2540%20ops:pass%3A%20%40%2B%2525@example.com:443/#Example
+```
 
-推荐的密码例子：
-
-- `password`
-- `pass_word_123`
-- `Naive2026Test`
-
-原因是 `fancyss` 当前会直接拼接 Naive 的代理 URL，如果使用 URL 保留字符，容易引入解析歧义。
+`naive+quic` 使用相同的凭据格式。手写 URI 时，字面值 `%40` 应写作 `%2540`；在表单里直接填 `%40`。Caddyfile 中包含空格的账户和密码应分别加引号。使用新解析器后，重新同步原订阅可修复过去由旧解析器导入的转义文本；手工节点请按服务端原文核对。 [RT-AX89X 特殊字符回归](reports/naiveproxy-upgrade-20261204.md#特殊字符凭据实机回归)
 
 ---
 
@@ -355,7 +346,7 @@ Naïve服务器【example.com】的ip地址解析成功：1.2.3.4
 因为 Naive 本质上跑在 HTTPS/TLS 上：
 
 1. 域名更符合证书校验和 SNI 使用方式
-2. `fancyss` 会自动解析域名并传给 `naive`
+2. `fancyss` 用解析地址设置路由规则，`naive` 用节点中的域名建立 TLS 连接
 3. 证书一般也是签给域名，不是签给裸 IP
 
 只有在下面这种场景下才建议直接填 IP：
@@ -393,7 +384,7 @@ Naïve服务器【example.com】的ip地址解析成功：1.2.3.4
 1. `fancyss` 是否是 `full` 版本
 2. `/koolshare/bin/naive` 是否存在且可执行
 3. 节点里的服务器、端口、账户、密码是否和 Caddy 一致
-4. 用户名/密码里是否含有 URL 保留字符
+4. 表单中的凭据是否为服务端原文，手写分享链接中的保留字符是否已分别编码一次
 5. 域名解析是否正确
 6. VPS 的 `443/TCP` 是否真的对外开放
 

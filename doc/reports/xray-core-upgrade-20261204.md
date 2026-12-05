@@ -1,0 +1,99 @@
+# Xray-core 升级、兼容性与 XDRIVE 验证
+
+2026 年 12 月 4 日，fancyss 的 Xray-core 从 `v26.6.1-94ffd50` 更新至 `v26.11.9-676eaf6`。测试服务端采用两个对应的上游发布版。候选 ARM64、ARMv7 和 ARMv5 文件来自 `v26.11.9` 官方资产，按发布 SHA256 核对后进行 UPX 压缩。仓库的自编译脚本已改用 Go `1.27.3`。 [旧版发布](https://github.com/XTLS/Xray-core/releases/tag/v26.6.1) · [新版发布](https://github.com/XTLS/Xray-core/releases/tag/v26.11.9) · [新版模块要求](https://github.com/XTLS/Xray-core/blob/v26.11.9/go.mod)
+
+## 四组新旧组合
+
+每格包含 VLESS/XHTTP、Shadowsocks AEAD、Shadowsocks 2022、Hysteria2 单端口和 Hysteria2 跳端口五个场景。服务器确认了全部 240 个 TCP 或 UDP 受控请求。跳端口场景还验证了跳转后请求成功，并用服务器的端口重定向计数确认多个目标端口实际收到了流量。新版两组以最终压缩字节重新跑完。
+
+| 平台 | 测试设备 | 旧端→旧服 | 旧端→新服 | 新端→新服 | 新端→旧服 | XDRIVE 新端→新服 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `hnd` | RT-AX68U | 通过 | 通过 | 通过 | 通过 | TCP、UDP 通过 |
+| `hnd_v8` | RT-AX86U（home） | 通过 | 通过 | 通过 | 通过 | TCP、UDP 通过 |
+| `mtk` | GS7 | 通过 | 通过 | 通过 | 通过 | TCP、UDP 通过 |
+| `ipq32` | ZenWiFi BD4 | 通过 | 通过 | 通过 | 通过 | TCP、UDP 通过 |
+| `ipq64` | TUF-BE6500 | 通过 | 通过 | 通过 | 通过 | TCP、UDP 通过 |
+| `qca` | RT-AX89X | 通过 | 通过 | 通过 | 通过 | TCP、UDP 通过 |
+
+旧 `arm` 使用官方静态 `GOARM=5` 文件。未压缩产物通过了 ARM926 用户态仿真的 `version` 检查，压缩文件通过 UPX 完整性检查和 ARMv7 实机启动。Linux 2.6 真机启动仍属推断。 [分发校验和](../../binaries/xray/v26.11.9-676eaf6/md5sum.txt)
+
+## Hysteria2 和 Shadowsocks 迁移
+
+- Hysteria2 旧 JSON 的 `finalmask.quicParams.udpHop` 会在运行时转换为 `finalmask.udp` 内的 `udphop`。多端口节点使用首个端口建连，已有的其他 UDP mask 保留。运行、分流和测速消费的 JSON 共用这项转换，因此已有节点和 `node-tool` 生成的旧产物均可继续使用。上下行速度同时留空时走 BBR，填写时仍检查数字和上下行配对。 [新版 UDPHop 配置](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/transport_finalmask.go) · [fancyss 配置转换](../../fancyss/scripts/ss_base.sh)
+- Shadowsocks 出站生成的旧 `uot` 和 `uotVersion` 会在运行时移除。关闭旧 UoT 后，两种 Shadowsocks 的原生 UDP 在四组都通过。额外让老客户端主动使用 UoT 时，两套测试服务器都通过 TCP、未收到 UDP 回包。使用新版时，对端需要开放原生 UDP。TLS obfs 的本地辅助程序只有 TCP，fancyss 将其按 TCP 节点处理。 [新版 Shadowsocks 配置](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/shadowsocks.go)
+
+## 在 fancyss 添加 XDRIVE 节点
+
+新建 Xray 节点时，在「传输协议」选择 **XDRIVE**。修改已有节点时，点击 **XDRIVE 表单**。两处都可以直接填写地址、端口、UUID、服务端配套的 VLESS `encryption`、TLS、Mux 并发数和存储后端。选择 S3、Google Drive、template 或 local 后，表单显示对应的目录、凭据或操作参数。点击 **应用到节点** 后，再点击外层的添加、修改或保存按钮写入路由器。节点列表显示 `XDRIVE`。
+
+同一编辑窗口的 **完整 JSON** 可以粘贴服务端提供的客户端配置，也可以编辑表单没有列出的参数。表单只修改有变动的字段，保留其他出站、路由、存储扩展和 TLS 设置。运行、测速和分流继续读取同一份已保存的节点出站。 [表单实现](../../fancyss/res/ss-xdrive.js)
+
+在线订阅和离线链接导入遇到 `type=xdrive` 时，会显示行号和缺失项（UUID、地址/端口、`encryption`、`xdriveSettings`、`mux`），并提示用表单或完整客户端 JSON 添加节点。即使链接带齐这些键，当前也会明确提示无法无损导入该 URI 扩展。混合订阅继续处理其余可识别节点；全部被跳过的来源按订阅失败处理，保留现有节点。该提示不会回显链接或凭据。 [订阅入口](../../fancyss/scripts/ss_node_subscribe.sh)
+
+端到端测试采用洛杉矶服务器上的 HTTPS `template` 存储后端，使用受控测试凭据。S3 示例用于展示结构，Google Drive 和真实 S3 的存储传输需要各自的账户和服务验证。所用旧版核心不支持本次的 XDRIVE 配置。 [XDRIVE 上游说明](https://github.com/XTLS/Xray-core/pull/7352)
+
+## RT-AX89X 整机验证
+
+在该路由器的 fancyss `3.5.29` 上临时载入新版二进制和本次脚本。Shadowsocks 2022、Hysteria2 跳端口、XDRIVE 分别通过真实启动、SOCKS5 TCP/UDP 和单节点测速。Hysteria2 使用空带宽的 BBR 配置，跨过运行配置中的 30 秒跳转间隔后仍能转发，服务端确认了不同目标端口的命中。XDRIVE 也通过了分流模式启动和 TCP/UDP 转发。在实机提供的 Web 页面上确认了示例按钮和 JSON 校验逻辑。
+
+通过透明入口成功请求受控目标，验证了分流规则新增、回退和保持 Xray 进程 PID 不变。实机的 `xapi-tool` 添加规则返回 `Unexpected` 时，热更新改走 Xray 内置 `adrules`，保留既有规则直到新规则写入。测试后恢复了原二进制、脚本和配置，洛杉矶测试监听和跳端口规则已清除。 [热更新实现](../../fancyss/scripts/ss_shunt_hot_reload.sh)
+
+### XDRIVE 表单实机回归
+
+在 RT-AX89X 的 Web 页面用表单新建 HTTPS template 节点，切换到完整 JSON 加入第二个出站、顶层 routing、TLS ALPN 和模板重试参数，再切回表单保存。刷新页面后，从「使用 JSON 配置」切回表单，只改动 Mux 并发数，再次保存。逐字段比对路由器 DBus 中的实际配置，包含额外加入的 64 位整数，值保持完整。
+
+同一个保存的节点在普通模式下实际启动，SOCKS5 TCP、UDP 请求均收到受控服务端的预期响应。两轮插件单节点测速分别为 **1119 毫秒、1065 毫秒**。切换分流模式后，TCP、UDP 和透明代理通过。添加并回退分流规则期间 Xray PID 保持不变。另以仓库打包脚本在临时目录生成 QCA full 和 lite 包，均包含 XDRIVE 页面入口、表单资源、订阅脚本和对应的 Xray 二进制。
+
+### 完整 JSON 订阅与原始配置导出
+
+在「订阅管理」新增订阅 URL。订阅可以返回一份完整 Xray 客户端配置，也可以返回由多份配置组成的 JSON 数组，支持明文和 Base64。每份配置的第一个出站须为 VLESS/XDRIVE，其余出站、路由和扩展字段保存在同一个节点中。节点名称依次取顶层 `remarks`、第一个出站的 `tag`、地址和端口。有多个节点时，为每份配置填写可区分且稳定的 `remarks`，便于在主备和分流列表中辨认。
+
+在节点的分享窗口点击 **导出原始 JSON** 可下载已保存的配置，XDRIVE 编辑窗口的同名按钮可导出当前草稿。文件带有该节点的存储凭据。重新导入时，在「订阅管理 → 链接 / JSON 导入」选择文件或粘贴内容，点击 **解析并保存为节点**。也可以直接把下载的文件用作订阅响应。导入会去掉字符串之外的排版空白，保留字符串内容和数值精度。 [页面实现](../../fancyss/webs/Module_shadowsocks.asp) · [订阅实现](../../fancyss/scripts/ss_node_subscribe.sh)
+
+| RT-AX89X 验证项 | 结果 |
+| --- | --- |
+| 浏览器文件往返 | 在实机 Web 页面下载节点 JSON，用文件选择框重新导入为本地节点，再以该文件作为在线订阅内容。下载文件与两次导入后 DBus 中的配置逐字节一致，覆盖第二个出站、顶层路由、TLS、存储字段、中文、转义字符和 64 位整数。 |
+| 订阅身份 | 同一订阅的两个节点分别设为主节点、备用节点，两条分流规则分别引用这两个节点，分流默认目标引用主节点。原样更新、倒序并修改两个节点参数、再次原样更新后，ID 始终为 235 和 236。核对主备、分流默认目标、两条规则的 ID 和身份值，均对应更新后的节点。 |
+| 分流停用时更新 | 在普通模式下更新被分流规则引用的节点参数，已保存规则及默认目标也会同步身份值，供下次切回分流模式使用。 |
+| 错误订阅 | 在两个有效配置之间插入残缺配置，插件明确提示第 2 项有误，保留两节点及已有引用。 |
+
+此次实机测试使用独立订阅和合成凭据，结束后恢复了 RT-AX89X 原配置。真实 S3、Google Drive 服务的传输验证仍在维护待办中。
+
+### Hysteria2 订阅、分享与跳端口实测
+
+`sub-tool` 0.1.18 可以解析单端口，但会跳过地址中含端口范围的节点；遇到 `mport` 时只取地址里的端口。原 Shell 解析器识别范围和 `mport`，但会把 `%2C` 当作端口文本保存。两条路径原先都忽略自定义跳转间隔。
+
+更新后，两条路径都接受单端口、逗号分隔的列表和闭区间。非空 `mport` 优先于地址中的端口，经过 URL 解码后再校验。分享采用 Hysteria2 官方的地址多端口写法。固定间隔通过查询扩展 `hopInterval=7s` 分享，导入也接受整数秒和键名 `hop-interval`、`hop_interval`。未填写时沿用 30 秒，最小值 5 秒。单端口会保留显式间隔，运行时只在多端口节点生成跳转配置。 [官方 URI 格式](https://v2.hysteria.network/docs/developers/URI-Scheme/) · [上游端口跳转说明](https://v2.hysteria.network/docs/advanced/Port-Hopping/)
+
+用同一组链接、相同的节点模式运行 `sub-tool` 0.1.19 和路由器 Shell，核对节点类型、名称、模式及所有输出的 `hy2_*` 字段，三组一致。附加样例覆盖 IPv6、缺省 443、端口边界、倒序区间、空列表项及过短间隔。旧解析缓存会在下次同步时重建。
+
+RT-AX89X 从在线订阅导入三个节点，用真实 Web 分享窗口生成链接，再从订阅管理页重新导入为本地节点。读取 DBus 核对端口、间隔与密码后，分别启动三个重新导入的节点。核对了普通模式和插件单节点测速实际使用的 Xray 配置，并通过 SOCKS5 发起 TCP、UDP 请求。对两个跳端口节点，在同一个 Xray 进程内跨过指定间隔后继续请求；测速单独进行，洛杉矶端口计数在测速开始前读取。
+
+| 输入形式 | 重新导入后的端口 | 保存的固定间隔 | 最终构建的单节点测速 | 洛杉矶服务端取证 |
+| --- | --- | --- | --- | --- |
+| 单端口 | `26449` | 9 秒 | 175 ms | 服务端收到 TCP、UDP 和测速请求，跳转规则计数无增长 |
+| 地址中的范围 | `26460-26464` | 7 秒 | 166 ms | UDP 重定向计数增量为 26460 × 1、26461 × 2 |
+| `mport=26460%2C26462-26464` | `26460,26462-26464` | 8 秒 | 174 ms | UDP 重定向计数增量为 26460 × 2、26463 × 2、26464 × 1 |
+
+测试结束后，逐项核对 RT-AX89X 的原始程序、DBus、相关 NVRAM 项和停用状态。洛杉矶临时监听和测试专用 NAT 链已清理，原有服务保持运行。
+
+用 Zig 0.15.2 构建 `sub-tool` 0.1.19（`cf5e55a`）和 `node-tool` 0.1.17（`db35f61`）。两个工具都已核对五份架构产物的 SHA256，并逐包检查七个路由器平台的 full、lite 测试包。工具源码提交保存在本地子模块。Hysteria2 专项 Zig 测试通过，`node-tool` 的 10 个测试通过。`sub-tool` 的 19 个测试断言通过，全套命令仍因 5 个测试报告泄漏而返回失败；用修改前的源码复测，同样有 5 个测试报告泄漏。 [sub-tool 校验和](../../binaries/sub-tool/SHA256SUMS-v0.1.19) · [node-tool 校验和](../../binaries/node-tool/SHA256SUMS-v0.1.17)
+
+### Xray 普通表单、XHTTP extra 与 FinalMask
+
+用同一组最小配置分别执行 `v26.6.1`、`v26.11.9` 的 `xray run -test`。两个版本均拒绝旧 HTTP 传输名 `h2`、`h3`、`http` 及旧 `quic`，也均拒绝旧 `xtls` 安全层和 VLESS 的 origin、direct、splice 系列 flow（含各自的 `-udp443` 形式）。这些限制在本次二进制升级之前已经存在。TCP/RAW、mKCP、XHTTP 均保留；WebSocket、gRPC、HTTPUpgrade 有弃用告警，配置校验仍通过。新版 mKCP 的配置构建器忽略旧 header 和 seed。 [传输枚举](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/transport_internet.go) · [mKCP 构建器](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/transport_method.go) · [VLESS flow 校验](https://github.com/XTLS/Xray-core/blob/v26.11.9/infra/conf/vless.go)
+
+新建节点只显示可选的传输；已保存的旧值显示「已移除，需迁移」，保留原值直到用户修改。旧节点需先和服务商确认新的传输、路径、TLS 和流控，再编辑或替换。旧 QUIC 常见迁移目标为 XHTTP stream-one 配 HTTP/3；使用 HTTP/3 时可在完整 JSON 中指定 ALPN h3。普通 HTTP/2 的 TLS ALPN h2 仍然有效。待迁移节点会单独标记测速失败，有效节点仍可使用同一套测速缓存。
+
+在 Xray 普通表单，XHTTP 的 **extra** 接受 JSON 对象，**FinalMask fm** 可用于其他传输。VLESS 和标准 VMess AEAD URI 按查询参数导入和导出；两者在 Xray 配置中分别写入 `streamSettings.xhttpSettings.extra` 和 `streamSettings.finalmask`。插件保留嵌套及扩展字段，具体生效项由 Xray 核心决定。 [上游分享字段测试](https://github.com/XTLS/libXray/blob/main/share/share_fields_test.go)
+
+**RT-AX89X 实机回归。** 在线订阅同时包含 XHTTP、TCP 和一个旧 QUIC 节点。在真实 Web 页面核对新建选项和账号页、编辑页的迁移提示，修改 XHTTP header 与 fm 的嵌套值，再分享并离线导入。逐字段核对 DBus、普通启动配置、原生测速生成器和 Shell 回退生成器的出站配置。覆盖独立下载连接 `downloadSettings`、`xmux`、TCP mask、QUIC 参数、空数组、`null`、`false`、特殊字符及大整数 `9007199254740993`。
+
+| 从分享链接重新导入的节点 | 插件启动 | 插件单节点测速 | 洛杉矶受控目标 |
+| --- | --- | --- | --- |
+| VLESS / XHTTP，含 extra 和 fm | 通过 | 610 ms | 收到 TCP、UDP 和测速请求 |
+| VLESS / TCP，含 fm | 通过 | 608 ms | 收到 TCP、UDP 和测速请求 |
+
+旧 QUIC 节点保持原值，未进入公共出站缓存，单独测速返回失败。测试后恢复 RT-AX89X 的原始程序、DBus、相关 NVRAM 和停用状态，清理了洛杉矶临时服务和监听。
+
+`sub-tool` 0.1.21（`5ab29df`）与 `node-tool` 0.1.19（`a625039`）均为本地子模块提交。核验了五个架构的分发校验和及七个平台的 full/lite 包。`node-tool` 的 13 项测试通过；`sub-tool` 的 Xray 专项通过，完整测试的 21 项断言通过，命令仍因 5 项既有内存泄漏报告返回失败。修改前的 0.1.20 已复现相同报告。 [sub-tool 校验和](../../binaries/sub-tool/SHA256SUMS-v0.1.21) · [node-tool 校验和](../../binaries/node-tool/SHA256SUMS-v0.1.19)
