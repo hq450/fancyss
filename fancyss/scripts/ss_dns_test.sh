@@ -163,39 +163,14 @@ detect_dig(){
 		return
 	fi
 	
-	JFFS_AVAIL1=$(df | awk '$NF == "/jffs" {print $4; exit}')
-	JFFS_AVAIL2=$((${JFFS_AVAIL1} - 2048))
-	JFFS_NEEDED="6108"
-
-	# 情况1：可用空间不足
-	if [ "${JFFS_AVAIL1}" -le "${JFFS_NEEDED}" ];then
-		# 空间不够的情况下，dig安装到tmp
-		if [ ! -x "/tmp/dig_install/dig" -a ! -x "/koolshare/bin/dig" ];then
-			echo_date "没有检测到dig二进制文件，准备下载并安装dig..."
-			echo_date "当前jffs分区剩余：${JFFS_AVAIL1}KB, dig安装至少需要${JFFS_NEEDED}！"
-			echo_date "因/jffs分区空间不足，dig将默认安装在/tmp/dig_install目录下"
-			install_dig_tmp
-		fi
-	fi
-
-	# 情况2：预留2MB后，可用空间不足
-	if [ "${JFFS_AVAIL1}" -gt "${JFFS_NEEDED}" -a "${JFFS_AVAIL2}" -lt "${JFFS_NEEDED}" ];then
-		# 空间不够的情况下，dig安装到tmp
-		if [ ! -x "/tmp/dig_install/dig" -a ! -x "/koolshare/bin/dig..." ];then
-			echo_date "没有检测到dig二进制文件，准备下载并安装dig"
-			echo_date "当前jffs分区剩余：${JFFS_AVAIL1}KB, dig安装至少需要${JFFS_NEEDED}"
-			echo_date "为了避免系统服务因使用JFFS分区出现容量问题，还会给jffs预留2MB的空间！"
-			echo_date "如果安装dig到/jffs，会导致jffs可用空间小于2MB，因此dig将安装在/tmp/dig_install目录下"
-			install_dig_tmp
-		fi
-	fi
-	# 情况3：预留2MB后，可用空间满足
-	if [ "${JFFS_AVAIL2}" -gt "${JFFS_NEEDED}" ];then
-		# 空间足够的情况下，dig安装到jffs
-		if [ ! -x "/tmp/dig_install/dig" -a ! -x "/koolshare/bin/dig"  ];then
-			echo_date "没有检测到dig二进制文件，准备下载dig并安装到/koolshare/bin..."
-			install_dig_jffs
-		fi
+	local jffs_avail dig_size=6108 reserve=2048
+	jffs_avail=$(df -k | awk '$NF == "/jffs" {print $(NF - 2); exit}')
+	if [ -n "${jffs_avail}" ] && [ "${jffs_avail}" -ge "$((dig_size + reserve))" ];then
+		echo_date "JFFS空间充足，准备安装dig到/koolshare/bin"
+		install_dig_jffs
+	else
+		echo_date "JFFS可用空间为${jffs_avail:-未知} KB，安装dig需要${dig_size} KB并预留${reserve} KB，改用/tmp/dig_install"
+		install_dig_tmp
 	fi
 }
 
