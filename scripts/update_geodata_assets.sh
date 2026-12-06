@@ -184,7 +184,7 @@ build_count_summary() {
 		--argjson ip "${ip_json}" \
 		--slurpfile presets "${PRESETS_JSON}" '
 		{
-			generated_at: (now | floor),
+			generated_at: ((($ENV.SOURCE_DATE_EPOCH // "") | select(length > 0) | tonumber) // (now | floor)),
 			source: $source,
 			site: $site,
 			ip: $ip,

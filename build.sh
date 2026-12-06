@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 
+# The source tree can also be built outside a Git checkout.
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
+if ! [[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]]; then
+	echo "SOURCE_DATE_EPOCH must be a non-negative Unix timestamp" >&2
+	exit 1
+fi
+
 MODULE=shadowsocks
 VERSION=$(cat ./fancyss/ss/version|sed -n 1p)
 TITLE="科学上网"
@@ -525,25 +532,35 @@ gen_folder(){
 	fi
 }
 
+write_archive() (
+	local archive="$1"
+	set -o pipefail
+	export LC_ALL=C TZ=UTC
+	unset TAR_OPTIONS GZIP POSIXLY_CORRECT
+	if tar --format=gnu --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
+		--owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+		-cf - shadowsocks | gzip -n -6 >"$archive.tmp"; then
+		mv -f "$archive.tmp" "$archive"
+	else
+		rm -f "$archive.tmp"
+		return 1
+	fi
+)
+
 build_pkg() {
-	local platform=$1
-	local pkgtype=$2
-	local release_type=$3
-	# different platform
-	if [ ${release_type} == "release" ];then
-		echo "打包：fancyss_${platform}_${pkgtype}.tar.gz"
-		local archive="${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz" sha256value
-		tar -zcf "$archive" shadowsocks || return 1
+	local platform=$1 pkgtype=$2 release_type=$3 suffix="" archive sha256value
+	if [ "$release_type" = debug ]; then suffix=_debug; fi
+	archive="${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}${suffix}.tar.gz"
+	echo "打包：${archive##*/}"
+	write_archive "$archive" || return 1
+	if [ "$release_type" = release ]; then
 		md5value=$(md5sum <"$archive") || return 1
 		md5value=${md5value%% *}
 		sha256value=$(sha256sum <"$archive") || return 1
-		cat >>${CURR_PATH}/packages/version_tmp.json.js <<-EOF
+		cat >>"${CURR_PATH}/packages/version_tmp.json.js" <<-EOF
 			,"md5_${platform}_${pkgtype}":"${md5value}"
 			,"sha256_${platform}_${pkgtype}":"${sha256value%% *}"
 		EOF
-	elif [ ${release_type} == "debug" ];then
-		echo "打包：fancyss_${platform}_${pkgtype}_${release_type}.tar.gz"
-		tar -zcf ${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}_${release_type}.tar.gz shadowsocks >/dev/null
 	fi
 }
 
@@ -562,9 +579,8 @@ do_backup(){
 			
 			echo "备份：fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz"
 			cp ${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz ${HISTORY_DIR}/fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz
-			sed -i "/fancyss_${platform}_${pkgtype}_${backup_version}/d" ${HISTORY_DIR}/md5sum.txt
-			if [ ! -f ${HISTORY_DIR}/md5sum.txt ];then
-				touch ${HISTORY_DIR}/md5sum.txt
+			if [ -f "${HISTORY_DIR}/md5sum.txt" ];then
+				sed -i "/fancyss_${platform}_${pkgtype}_${backup_version}/d" "${HISTORY_DIR}/md5sum.txt"
 			fi
 			echo ${backup_tar_md5} fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz >> ${HISTORY_DIR}/md5sum.txt
 		fi
@@ -608,7 +624,6 @@ make(){
 	pack hnd lite release
 	pack hnd_v8 full release
 	pack hnd_v8 lite release
-	pack hnd lite release
 	pack qca full release
 	pack qca lite release
 	pack arm full release
