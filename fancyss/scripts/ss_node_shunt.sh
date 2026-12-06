@@ -349,14 +349,12 @@ fss_shunt_get_runtime_chnroute6_file() {
 fss_shunt_batch_export_assets() {
 	local site_assets_csv="$1"
 	local domain_file="$2"
-	local proxy_file="$3"
-	local ip_assets_csv="$4"
-	local ip_file="$5"
+	local ip_assets_csv="$3"
+	local ip_file="$4"
 	local geotool_bin=""
 	local plan_file="${domain_file}.plan.$$"
 
 	[ -n "${domain_file}" ] || return 1
-	[ -n "${proxy_file}" ] || return 1
 	[ -n "${ip_file}" ] || return 1
 	fss_shunt_dat_store_ready || return 1
 	geotool_bin="$(fss_shunt_pick_geotool)" || return 1
@@ -364,7 +362,6 @@ fss_shunt_batch_export_assets() {
 	: > "${plan_file}" || return 1
 	if [ -n "${site_assets_csv}" ]; then
 		printf 'site|raw|%s|%s\n' "${site_assets_csv}" "${domain_file}" >> "${plan_file}"
-		printf 'site|domain|%s|%s\n' "${site_assets_csv}" "${proxy_file}" >> "${plan_file}"
 	fi
 	if [ -n "${ip_assets_csv}" ]; then
 		printf 'ip|cidr|%s|%s\n' "${ip_assets_csv}" "${ip_file}" >> "${plan_file}"
@@ -441,7 +438,7 @@ fss_shunt_is_custom_preset() {
 }
 
 fss_shunt_custom_domain_to_tokens() {
-	awk -v domain_file="$1" -v proxy_file="$2" '
+	awk '
 		function normalize(line, lower, prefix, value, token) {
 			gsub(/\r/, "", line)
 			sub(/#.*/, "", line)
@@ -482,8 +479,7 @@ fss_shunt_custom_domain_to_tokens() {
 		{
 			token = normalize($0)
 			if (token == "" || seen[token]++) next
-			print token > domain_file
-			if (token ~ /^(full|domain):/) print substr(token, index(token, ":") + 1) >> proxy_file
+			print token
 		}
 	'
 }
@@ -945,7 +941,7 @@ fss_shunt_runtime_key() {
 	node_config_ts="$(fss_get_node_config_ts)"
 	printf '%s' "${node_config_ts}" | grep -Eq '^[0-9]+$' || node_config_ts="0"
 	ingress_mode="$(fss_shunt_runtime_mode)"
-	printf '%s|%s|%s\n' "${ingress_mode}" "${rule_ts}" "${node_config_ts}"
+	printf '2|%s|%s|%s\n' "${ingress_mode}" "${rule_ts}" "${node_config_ts}"
 }
 
 fss_shunt_runtime_meta_get() {
@@ -1025,7 +1021,6 @@ fss_shunt_materialize_rule_domains() {
 	local preset="$2"
 	local custom_b64="$3"
 	local domain_file="$4"
-	local proxy_file="$5"
 	local ip_file="${domain_file%.domains}.ips"
 	local geoip_file="${domain_file%.domains}.geoips"
 	local text=""
@@ -1037,9 +1032,7 @@ fss_shunt_materialize_rule_domains() {
 	local custom_tmp=""
 
 	[ -n "${domain_file}" ] || return 1
-	[ -n "${proxy_file}" ] || return 1
 	: > "${domain_file}"
-	: > "${proxy_file}"
 	: > "${ip_file}"
 	: > "${geoip_file}"
 	if [ "${source_type}" = "builtin" ]; then
@@ -1053,7 +1046,7 @@ fss_shunt_materialize_rule_domains() {
 			custom_domain_text="$(fss_b64_decode "${custom_domain_b64}" 2>/dev/null)"
 			custom_ip_text="$(fss_b64_decode "${custom_ip_b64}" 2>/dev/null)"
 			if [ -n "${custom_domain_text}" ]; then
-				printf '%s\n' "${custom_domain_text}" | fss_shunt_custom_domain_to_tokens "${domain_file}" "${proxy_file}"
+				printf '%s\n' "${custom_domain_text}" | fss_shunt_custom_domain_to_tokens > "${domain_file}" || return 1
 				count_domain="$(wc -l < "${domain_file}" | tr -d ' ')"
 				[ -n "${count_domain}" ] || count_domain=0
 			fi
@@ -1068,17 +1061,9 @@ fss_shunt_materialize_rule_domains() {
 		site_assets_csv="$(fss_shunt_preset_assets_csv "${preset}" site)"
 		ip_assets_csv="$(fss_shunt_preset_assets_csv "${preset}" ip)"
 		[ -n "${site_assets_csv}${ip_assets_csv}" ] || return 1
-		if ! fss_shunt_batch_export_assets "${site_assets_csv}" "${domain_file}" "${proxy_file}" "${ip_assets_csv}" "${ip_file}"; then
+		if ! fss_shunt_batch_export_assets "${site_assets_csv}" "${domain_file}" "${ip_assets_csv}" "${ip_file}"; then
 			fss_shunt_export_site_assets "${site_assets_csv}" "${domain_file}" || return 1
 			fss_shunt_export_ip_assets "${ip_assets_csv}" "${ip_file}" || return 1
-			if [ -s "${domain_file}" ]; then
-				awk '
-					/^(full|domain):/ {
-						value = substr($0, index($0, ":") + 1)
-						if (value != "" && !seen[value]++) print value
-					}
-				' "${domain_file}" > "${proxy_file}"
-			fi
 		fi
 		if [ -s "${domain_file}" ]; then
 			count_domain="$(wc -l < "${domain_file}" | tr -d ' ')"
@@ -1095,53 +1080,8 @@ fss_shunt_materialize_rule_domains() {
 	[ "${source_type}" = "custom" ] || return 1
 	text="$(fss_b64_decode "${custom_b64}" 2>/dev/null)"
 	[ -n "${text}" ] || return 1
-	printf '%s\n' "${text}" | awk -v domain_file="${domain_file}" -v proxy_file="${proxy_file}" '
-		function normalize(line, lower, prefix, value, token) {
-			gsub(/\r/, "", line)
-			sub(/#.*/, "", line)
-			gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
-			if (line == "") return ""
-			lower = tolower(line)
-			prefix = "domain"
-			value = lower
-			if (lower ~ /^domain,/) {
-				prefix = "full"
-				value = substr(lower, 8)
-			} else if (lower ~ /^domain-suffix,/) {
-				prefix = "domain"
-				value = substr(lower, 15)
-			} else if (lower ~ /^domain-keyword,/) {
-				prefix = "keyword"
-				value = substr(lower, 16)
-			} else if (lower ~ /^full:/) {
-				prefix = "full"
-				value = substr(lower, 6)
-			} else if (lower ~ /^domain:/) {
-				prefix = "domain"
-				value = substr(lower, 8)
-			} else if (lower ~ /^keyword:/) {
-				prefix = "keyword"
-				value = substr(lower, 9)
-			}
-			gsub(/^[*.]+/, "", value)
-			gsub(/[[:space:]]+$/, "", value)
-			if (value == "") return ""
-			if (prefix == "keyword") {
-				if (value !~ /^[a-z0-9._-]+$/) return ""
-			} else {
-				if (value !~ /^[a-z0-9._-]+(\.[a-z0-9._-]+)+$/) return ""
-			}
-			return prefix ":" value
-		}
-		{
-			token = normalize($0)
-			if (token == "" || seen[token]++) next
-			print token > domain_file
-			if (token ~ /^(full|domain):/) print substr(token, index(token, ":") + 1) >> proxy_file
-			count++
-		}
-	'
-	custom_tmp="${FSS_SHUNT_RUNTIME_DIR}/custom_${$}_$$.txt"
+	printf '%s\n' "${text}" | fss_shunt_custom_domain_to_tokens > "${domain_file}" || return 1
+	custom_tmp="${domain_file}.custom.$$"
 	printf '%s\n' "${text}" > "${custom_tmp}"
 	sh "${KSROOT}/scripts/ss_parse_ip_geoip.sh" "${custom_tmp}" "${ip_file}" "${geoip_file}" >/dev/null 2>&1 || true
 	rm -f "${custom_tmp}" >/dev/null 2>&1
@@ -1158,23 +1098,22 @@ fss_shunt_rebuild_proxy_domains() {
 	local active_file="$1"
 	local proxy_file="$2"
 
-	[ -n "${active_file}" ] || return 1
-	[ -n "${proxy_file}" ] || return 1
-	if [ ! -s "${active_file}" ]; then
-		rm -f "${proxy_file}" >/dev/null 2>&1
-		return 0
-	fi
+	# Project only DNS-compatible tokens from the final, capped routing table.
 	awk -F'|' '
 	{
+		target = toupper($2)
+		if (target == "" || target == "DIRECT" || target == "REJECT") next
 		file = $3
-		if (file == "") next
-		while ((getline line < file) > 0) {
-			split(line, part, ":")
-			if ((part[1] == "full" || part[1] == "domain") && !seen[part[2]]++) print part[2]
+		while ((ret = (getline line < file)) > 0) {
+			if (line !~ /^(full|domain):/) continue
+			sub(/^[^:]*:/, "", line)
+			sub(/[[:space:]].*$/, "", line)
+			if (line != "") print line
 		}
 		close(file)
-	}
-	' "${active_file}" > "${proxy_file}"
+		if (ret < 0) exit 1
+	}' "${active_file}" > "${proxy_file}" || return 1
+	LC_ALL=C sort -u -o "${proxy_file}" "${proxy_file}" && mv -f "${proxy_file}" "${FSS_SHUNT_RUNTIME_PROXY_FILE}"
 }
 
 fss_shunt_get_proxy_domain_file() {
@@ -1234,7 +1173,6 @@ fss_shunt_prepare_runtime() {
 	local domain_file=""
 	local rule_count=0
 	local target_count=0
-	local rebuild_runtime_lists=0
 	local runtime_key=""
 	local sep="$(printf '\037')"
 
@@ -1260,22 +1198,24 @@ fss_shunt_prepare_runtime() {
 	proxy_tmp="${tmp_dir}/proxy.txt"
 	targets_tmp="${tmp_dir}/targets.txt"
 	: > "${active_tmp}"
-	: > "${proxy_tmp}"
 	: > "${targets_tmp}"
 
 	printf '%s' "${json}" | "${jq_bin}" -r '.[]? | select((.enabled // 1 | tostring) != "0") | "\(.id // "" | tostring)\u001f\(.source // "builtin" | tostring)\u001f\(.preset // "" | tostring)\u001f\(.custom_b64 // "" | tostring)\u001f\(.target_node_id // "" | tostring)\u001f\(.remark // "" | tostring)"' 2>/dev/null > "${tmp_dir}/rules.txt"
 
 	while IFS="${sep}" read -r rule_id source_type preset custom_b64 target_id remark
 	do
-		[ -n "${target_id}" ] || continue
-		if ! fss_shunt_target_is_special "${target_id}"; then
-			fss_shunt_target_is_proxy_node "${target_id}" || continue
+		if fss_shunt_target_is_direct "${target_id}"; then
+			target_id="${FSS_SHUNT_DIRECT_TARGET}"
+		elif fss_shunt_target_is_reject "${target_id}"; then
+			target_id="${FSS_SHUNT_REJECT_TARGET}"
+		else
+			[ -n "${target_id}" ] && fss_shunt_target_is_proxy_node "${target_id}" || continue
 		fi
 		domain_file="${FSS_SHUNT_RUNTIME_RULE_DIR}/${rule_id}.domains"
 		ip_file="${FSS_SHUNT_RUNTIME_RULE_DIR}/${rule_id}.ips"
 		geoip_file="${FSS_SHUNT_RUNTIME_RULE_DIR}/${rule_id}.geoips"
 		rm -f "${domain_file}" "${ip_file}" "${geoip_file}" >/dev/null 2>&1
-		count="$(fss_shunt_materialize_rule_domains "${source_type}" "${preset}" "${custom_b64}" "${domain_file}" "${proxy_tmp}" 2>/dev/null)"
+		count="$(fss_shunt_materialize_rule_domains "${source_type}" "${preset}" "${custom_b64}" "${domain_file}" 2>/dev/null)"
 		[ -n "${count}" ] || count=0
 		if [ "${count}" -le 0 ] 2>/dev/null; then
 			rm -f "${domain_file}" "${ip_file}" "${geoip_file}" >/dev/null 2>&1
@@ -1296,9 +1236,6 @@ fss_shunt_prepare_runtime() {
 		head -n "${FSS_SHUNT_MAX_RULES}" "${active_tmp}" > "${active_tmp}.limit"
 		mv -f "${active_tmp}.limit" "${active_tmp}"
 		rule_count="${FSS_SHUNT_MAX_RULES}"
-		rebuild_runtime_lists=1
-	fi
-	if [ "${rebuild_runtime_lists}" = "1" ]; then
 		awk -F '|' 'NF >= 2 && $2 != "DIRECT" && $2 != "REJECT" && !seen[$2]++ {print $2}' "${active_tmp}" > "${targets_tmp}"
 		target_count=$(wc -l < "${targets_tmp}" 2>/dev/null | tr -d ' ')
 		[ -n "${target_count}" ] || target_count=0
@@ -1307,18 +1244,10 @@ fss_shunt_prepare_runtime() {
 		head -n "${FSS_SHUNT_MAX_TARGETS}" "${targets_tmp}" > "${targets_tmp}.limit"
 		mv -f "${targets_tmp}.limit" "${targets_tmp}"
 		target_count="${FSS_SHUNT_MAX_TARGETS}"
-		awk -F '|' 'NR==FNR {keep[$1]=1; next} keep[$2] || $2 == "DIRECT" || $2 == "REJECT"' "${targets_tmp}" "${active_tmp}" > "${active_tmp}.keep"
+		awk -F '|' 'FILENAME == ARGV[1] {keep[$1]=1; next} keep[$2] || $2 == "DIRECT" || $2 == "REJECT"' "${targets_tmp}" "${active_tmp}" > "${active_tmp}.keep"
 		mv -f "${active_tmp}.keep" "${active_tmp}"
-		rebuild_runtime_lists=1
 	fi
-	if [ "${rebuild_runtime_lists}" = "1" ]; then
-		fss_shunt_rebuild_proxy_domains "${active_tmp}" "${proxy_tmp}"
-	fi
-	if [ -s "${proxy_tmp}" ]; then
-		sort -u "${proxy_tmp}" > "${FSS_SHUNT_RUNTIME_PROXY_FILE}" 2>/dev/null
-	else
-		rm -f "${FSS_SHUNT_RUNTIME_PROXY_FILE}" >/dev/null 2>&1
-	fi
+	fss_shunt_rebuild_proxy_domains "${active_tmp}" "${proxy_tmp}" || { rm -rf "${tmp_dir}"; return 1; }
 	if [ -s "${active_tmp}" ]; then
 		mv -f "${active_tmp}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}"
 	else
@@ -1934,30 +1863,31 @@ fss_shunt_try_prepare_webtest_outbounds() {
 }
 
 fss_shunt_prune_runtime_targets_by_cache() {
-	local current_id="$1"
 	local tmp_targets="${FSS_SHUNT_RUNTIME_TARGET_FILE}.tmp.$$"
 	local tmp_active="${FSS_SHUNT_RUNTIME_ACTIVE_FILE}.tmp.$$"
 	local node_id=""
 	local runtime_out=""
-	local keep_any=0
+	local missing=0
 
 	[ -f "${FSS_SHUNT_RUNTIME_TARGET_FILE}" ] || return 0
-	: > "${tmp_targets}"
+	: > "${tmp_targets}" || return 1
 	while IFS= read -r node_id
 	do
 		[ -n "${node_id}" ] || continue
 		runtime_out="${FSS_SHUNT_RUNTIME_OUTBOUND_DIR}/${node_id}_outbounds.json"
-		[ -s "${runtime_out}" ] || continue
+		[ -s "${runtime_out}" ] || { missing=1; continue; }
 		echo "${node_id}" >> "${tmp_targets}"
-		keep_any=1
 	done < "${FSS_SHUNT_RUNTIME_TARGET_FILE}"
-	if [ "${keep_any}" = "1" ]; then
-		mv -f "${tmp_targets}" "${FSS_SHUNT_RUNTIME_TARGET_FILE}"
-		awk -F '|' 'NR==FNR {keep[$1]=1; next} keep[$2]' "${FSS_SHUNT_RUNTIME_TARGET_FILE}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}" > "${tmp_active}"
-		mv -f "${tmp_active}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}"
-	else
-		rm -f "${tmp_targets}" "${FSS_SHUNT_RUNTIME_TARGET_FILE}" "${tmp_active}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}" >/dev/null 2>&1
+	if [ "${missing}" = 0 ]; then
+		rm -f "${tmp_targets}"
+		return 0
 	fi
+	# DIRECT and REJECT are built-in outbounds and have no node cache entry.
+	awk -F '|' 'FILENAME == ARGV[1] {keep[$1]=1; next} keep[$2] || $2=="DIRECT" || $2=="REJECT"' \
+		"${tmp_targets}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}" > "${tmp_active}" || return 1
+	fss_shunt_rebuild_proxy_domains "${tmp_active}" "${tmp_active}.proxy" || return 1
+	mv -f "${tmp_targets}" "${FSS_SHUNT_RUNTIME_TARGET_FILE}" &&
+		mv -f "${tmp_active}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}"
 }
 
 fss_shunt_prepare_outbound_cache() {
@@ -1983,8 +1913,8 @@ fss_shunt_prepare_outbound_cache() {
 	sort -u "${ids_file}" -o "${ids_file}" 2>/dev/null || true
 	if fss_shunt_try_prepare_webtest_outbounds "${ids_file}"; then
 		[ -s "${runtime_out}" ] || return 1
-		fss_shunt_prune_runtime_targets_by_cache "${current_id}"
-		return 0
+		fss_shunt_prune_runtime_targets_by_cache
+		return $?
 	fi
 	fss_shunt_log "⚠️复用webtest节点配置缓存失败，无法继续构建shunt运行时出站。"
 	return 1

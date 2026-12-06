@@ -207,7 +207,7 @@ hot_remove_rules_from_file() {
 }
 
 hot_runtime_managed_rule_tags() {
-	run "${XAPI_TOOL_BIN}" routing-list-rule --server "${XRAY_API_SERVER}" 2>/dev/null | run jq -r '.rules[]? | (.rule_tag // empty)' 2>/dev/null | awk '/^fss_/'
+	run "${XAPI_TOOL_BIN}" routing-list-rule --server "${XRAY_API_SERVER}" 2>/dev/null | run jq -r '.rules[]? | (.rule_tag // empty)' 2>/dev/null | awk '/^fss_default(__.*)?$/ || /^fss_.*_(domain|ip)(__.*)?$/'
 }
 
 hot_remove_runtime_rules_except() {
@@ -310,7 +310,7 @@ hot_clear_state() {
 
 hot_mark_applied_state() {
 	local src_file="${1:-${HOT_NEXT_FILE}}"
-	cp -f "${src_file}" "${HOT_LAST_FILE}" >/dev/null 2>&1
+	cp -f "${src_file}" "${HOT_LAST_FILE}" >/dev/null 2>&1 || return 1
 	printf '%s\n' "$(hot_current_rule_ts)" > "${HOT_APPLIED_RULE_TS_FILE}"
 }
 
@@ -357,15 +357,93 @@ hot_stage_generation() {
 	printf '%s\n' "${generation}"
 }
 
+# Both backends read domain sets at startup. Reload only when DNS membership
+# changes; a pure priority change is completely handled by the Xray API.
+hot_resolver_pids() {
+	local bin="$1" conf="$2" pid
+	for pid in $(pidof "$bin"); do
+		if tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fxq "$conf"; then
+			echo "$pid"
+		fi
+	done
+}
+
+hot_sync_dns() (
+	local next="${HOT_STATE_DIR}/black_list.next" pending="${HOT_STATE_DIR}/dns.pending"
+	local bin=chinadns-ng conf=/tmp/chinadns_ng.conf flag=-C pids port cache ip set i
+	local static_set="fss_hot_bl_$$"
+	fss_write_black_domains "${FSS_SHUNT_RUNTIME_PROXY_FILE}" > "$next" || return 1
+	if [ ! -f "$pending" ] && cmp -s "$next" /tmp/black_list.txt; then
+		rm -f "$next"
+		return 0
+	fi
+	pids=$(hot_resolver_pids "$bin" "$conf")
+	if [ -z "$pids" ]; then
+		bin=smartdns; conf=/tmp/smartdns_fancyss.conf; flag=-c
+		pids=$(hot_resolver_pids "$bin" "$conf")
+	fi
+	[ -n "$pids" ] && [ -r "$conf" ] || return 1
+	if [ "$bin" = smartdns ]; then
+		grep -Fqx "domain-set -name shunt_proxy -file ${FSS_SHUNT_RUNTIME_PROXY_FILE}" "$conf" || return 1
+		[ -f "${FSS_SHUNT_RUNTIME_PROXY_FILE}" ] || : > "${FSS_SHUNT_RUNTIME_PROXY_FILE}" || return 1
+		cache=$(awk '$1=="cache-file"{print $2;exit}' "$conf")
+		case "$cache" in /tmp/smartdns_*.cache) [ "${cache%/*}" = /tmp ] || return 1 ;; *) return 1 ;; esac
+		port=$(awk '$1=="bind"{p=$2;sub(/^.*:/,"",p);print p;exit}' "$conf")
+	else
+		port=$(awk '$1=="bind-port"{p=$2;sub(/@.*/,"",p);print p;exit}' "$conf")
+	fi
+	case "$port" in 53|7913) ;; *) return 1 ;; esac
+
+	# black_list also holds user CIDRs and the static service ranges. Prepare
+	# their replacement before invalidating any answers learned by the old DNS.
+	ipset create "$static_set" nethash || return 1
+	trap 'ipset destroy "fss_hot_bl_$$" >/dev/null 2>&1 || :' EXIT
+	for ip in $(fss_blacklist_ipv4_entries); do
+		ipset -! add "$static_set" "$ip" || return 1
+	done
+	touch "$pending" && mv -f "$next" /tmp/black_list.txt && kill $pids || return 1
+	i=0
+	while [ -n "$(hot_resolver_pids "$bin" "$conf")" ]; do
+		i=$((i+1)); [ "$i" -lt 100 ] || return 1
+		usleep 50000
+	done
+	ipset swap "$static_set" black_list || return 1
+	for set in black_list6 chnlist chnlist6 gfwlist gfwlist6; do
+		ipset flush "$set" || return 1
+	done
+	if [ "$bin" = smartdns ]; then
+		rm -f "$cache" || return 1
+	else
+		rm -f /tmp/chinadns_cache.db /tmp/chinadns_verdict_cache.db || return 1
+	fi
+	run_bg "/koolshare/bin/$bin" "$flag" "$conf"
+	i=0
+	until [ -n "$(hot_resolver_pids "$bin" "$conf")" ] && netstat -nlu | awk -v p="$port" '$4 ~ (":" p "$"){ok=1} END{exit !ok}'; do
+		i=$((i+1)); [ "$i" -lt 100 ] || return 1
+		usleep 50000
+	done
+	# Clients can also reach this resolver through the firmware DNS forwarder.
+	if [ "$port" != 53 ]; then
+		pids=$(pidof dnsmasq)
+		[ -z "$pids" ] || kill -HUP $pids || return 1
+	fi
+	rm -f "$pending" || return 1
+	hot_log "代理域名清单已由 $bin 重新加载。"
+)
+
+hot_take_lock() {
+	(set -C; : > "${HOT_LOCK_FILE}") 2>/dev/null || {
+		hot_log "无法取得热重载锁。"
+		return 1
+	}
+	trap 'rm -f "${HOT_LOCK_FILE}" "${HOT_NEXT_FILE}" "${HOT_STAGE_FILE}" >/dev/null 2>&1' EXIT
+	trap 'exit 1' INT TERM
+}
+
 hot_reload_apply() {
 	local generation=""
 
-	[ -f "${HOT_LOCK_FILE}" ] && {
-		hot_log "已有热重载任务在执行。"
-		return 1
-	}
-	touch "${HOT_LOCK_FILE}" || return 1
-	trap 'rm -f "${HOT_LOCK_FILE}" "${HOT_NEXT_FILE}" "${HOT_STAGE_FILE}" >/dev/null 2>&1' EXIT INT TERM
+	hot_take_lock || return 1
 
 	hot_require_ready || return 1
 	hot_log "开始生成目标规则状态。"
@@ -381,7 +459,7 @@ hot_reload_apply() {
 	fi
 	if hot_seed_matches_current; then
 		hot_log "当前规则与已记录基线一致，无需重复热重载。"
-		hot_mark_applied_state
+		hot_sync_dns || return 1
 		return 0
 	fi
 
@@ -399,25 +477,23 @@ hot_reload_apply() {
 		hot_log "删除旧规则失败。"
 		return 1
 	}
-	hot_mark_applied_state "${HOT_STAGE_FILE}"
+	hot_sync_dns || { hot_log "DNS 策略刷新失败。"; return 1; }
+	hot_mark_applied_state "${HOT_STAGE_FILE}" || return 1
 	hot_log "热重载完成。"
 	return 0
 }
 
 hot_reload_seed() {
 	hot_require_ready || return 1
-	hot_build_next_state || return 1
+	hot_ensure_state_dir || return 1
+	fss_shunt_prepare_runtime || return 1
+	fss_shunt_write_hot_reload_state "${HOT_NEXT_FILE}" || return 1
 	hot_seed_state
 	hot_log "已写入当前热重载基线。"
 }
 
 hot_reload_revert() {
-	[ -f "${HOT_LOCK_FILE}" ] && {
-		hot_log "已有热重载任务在执行。"
-		return 1
-	}
-	touch "${HOT_LOCK_FILE}" || return 1
-	trap 'rm -f "${HOT_LOCK_FILE}" "${HOT_NEXT_FILE}" >/dev/null 2>&1' EXIT INT TERM
+	hot_take_lock || return 1
 
 	hot_require_ready || return 1
 	[ -s "${HOT_BASE_FILE}" ] || {
@@ -450,6 +526,7 @@ hot_reload_revert() {
 		hot_log "回滚时写入基线规则失败。"
 		return 1
 	}
+	hot_sync_dns || return 1
 	cp -f "${HOT_NEXT_FILE}" "${HOT_LAST_FILE}" >/dev/null 2>&1 || return 1
 	cp -f "${HOT_BASE_RULE_TS_FILE}" "${HOT_APPLIED_RULE_TS_FILE}" >/dev/null 2>&1 || true
 	hot_log "已回滚到热重载基线。"

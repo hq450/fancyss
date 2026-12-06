@@ -2033,13 +2033,11 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 	[ "${ss_basic_block_resov}" = "1" ] && echo "domain-set -name block_list -file /tmp/block_list.txt" >> "${outfile}"
 
 	local shunt_proxy_file=""
-	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_resolve_proxy_domain_file >/dev/null 2>&1; then
-		fss_shunt_resolve_proxy_domain_file >/dev/null 2>&1 || true
-		shunt_proxy_file="${FSS_SHUNT_PROXY_DOMAIN_FILE_RESULT}"
-	elif [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_get_proxy_domain_file >/dev/null 2>&1; then
-		shunt_proxy_file="$(fss_shunt_get_proxy_domain_file 2>/dev/null)"
+	if [ "$(get_runtime_proxy_mode)" = "7" ]; then
+		shunt_proxy_file="${FSS_SHUNT_RUNTIME_PROXY_FILE}"
+		[ -f "${shunt_proxy_file}" ] || : > "${shunt_proxy_file}" || return 1
+		echo "domain-set -name shunt_proxy -file ${shunt_proxy_file}" >> "${outfile}"
 	fi
-	[ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ] && echo "domain-set -name shunt_proxy -file ${shunt_proxy_file}" >> "${outfile}"
 
 	[ "${mode}" = "3" ] && echo "conf-file /tmp/whitelist_ip.txt" >> "${outfile}"
 	echo "" >> "${outfile}"
@@ -2062,7 +2060,7 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 domain-rules /domain-set:chnlist/ -p #4:chnlist,#6:chnlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
 domain-rules /domain-set:white_list/ -p #4:white_list,#6:white_list6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
 EOF
-	if [ "$(get_runtime_proxy_mode)" = "7" ] && [ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ]; then
+	if [ -n "${shunt_proxy_file}" ]; then
 		echo "domain-rules /domain-set:shunt_proxy/ -p #4:gfwlist,#6:gfwlist6 -c none -n gfw" >> "${outfile}"
 	fi
 	cat >> "${outfile}" <<-'EOF'
@@ -3344,26 +3342,13 @@ add_white_black() {
 	ipset -! add ignlist6 ::1/128 >/dev/null 2>&1
 	ipset -! add ignlist6 fe80::/10 >/dev/null 2>&1
 	
-	# {black_list}, telegram ip
-	if [ "${ss_basic_mode}" != "6" ]; then
-		ip_tg="149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24"
-		for ip in ${ip_tg}; do
-			ipset -! add black_list $ip >/dev/null 2>&1
-		done
-	fi
-
-	# {black_list}, black ip
-	if [ -n "${ss_wan_black_ip}" ]; then
-		ss_wan_black_ip=$(echo ${ss_wan_black_ip} | base64_decode | sed '/\#/d')
-		echo_date "应用IP/CIDR黑名单"
-		for ip in ${ss_wan_black_ip}; do
-			ipset -! add black_list ${ip} >/dev/null 2>&1
-		done
-	fi
-
+	# Static blacklist IPs and resolver domain policy.
+	local ip
+	for ip in $(fss_blacklist_ipv4_entries); do
+		ipset -! add black_list "$ip" >/dev/null 2>&1
+	done
 	# {black_list}, black domain
 	local shunt_proxy_file=""
-	local shunt_proxy_count="0"
 	echo_date "生成域名黑名单！"
 	if [ "${ss_basic_mode}" = "7" ] && type fss_shunt_resolve_proxy_domain_file >/dev/null 2>&1; then
 		fss_shunt_resolve_proxy_domain_file >/dev/null 2>&1 || true
@@ -3371,33 +3356,7 @@ add_white_black() {
 	elif [ "${ss_basic_mode}" = "7" ]; then
 		shunt_proxy_file="$(fss_shunt_get_proxy_domain_file 2>/dev/null)"
 	fi
-	{
-		printf '%s\n' ip.sb api.skk.moe ip.skk.moe ipinfo.io ip-api.com us.ip111.cn
-		[ "${ss_basic_proxy_newb}" = "1" ] && printf '%s\n' "bing.com"
-	} > /tmp/black_list.txt
-	if [ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ]; then
-		shunt_proxy_count="$(wc -l < "${shunt_proxy_file}" | tr -d ' ')"
-		[ -n "${shunt_proxy_count}" ] || shunt_proxy_count="0"
-		echo_date "ℹ️分流运行时代理域名 ${shunt_proxy_count} 条，并入域名黑名单。"
-		cat "${shunt_proxy_file}" >> /tmp/black_list.txt
-	elif [ "${ss_basic_mode}" = "7" ]; then
-		echo_date "ℹ️当前没有额外分流代理域名并入域名黑名单。"
-	fi
-	if [ -n "${ss_wan_black_domain}" ]; then
-		fss_b64_decode "${ss_wan_black_domain}" | awk '
-			{
-				gsub(/\r/, "")
-				sub(/#.*/, "")
-				for (i = 1; i <= NF; i++) {
-					domain = tolower($i)
-					gsub(/^[*.]+/, "", domain)
-					if (domain ~ /^[a-z0-9._-]+(\.[a-z0-9._-]+)+$/ && !seen[domain]++) {
-						print domain
-					}
-				}
-			}
-		' >> /tmp/black_list.txt
-	fi
+	fss_write_black_domains "${shunt_proxy_file}" > /tmp/black_list.txt || return 1
 
 	# {white_list}, white ip
 	[ -n "${ISP_DNS1}" ] && ISP_DNS_a="${ISP_DNS1}" || ISP_DNS_a=""
@@ -7389,11 +7348,12 @@ apply_ss() {
 	load_module
 	creat_ipset
 	create_dnsmasq_conf
-	add_white_black
 	# 生成代理主程序配置
 	if [ "${ss_basic_mode}" = "7" ]; then
 		creat_shunt_json
+		add_white_black
 	else
+		add_white_black
 		[ "${ss_basic_type}" == "0" ] && creat_xray_ss_json
 		[ "${ss_basic_type}" == "1" ] && creat_ssr_json
 		[ "${ss_basic_type}" == "3" ] && creat_vmess_json

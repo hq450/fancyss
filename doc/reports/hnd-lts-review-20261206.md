@@ -35,7 +35,7 @@
 
 第一种情况丢了两条代理域名。第二种情况多收了一条直连域名。实机验收应进一步核对 ChinaDNS-NG、SmartDNS 和活动分流规则的实际命中。[LTS 重建实现][rebuild] · [LTS 回归用例][mergetest]
 
-下一步可在 RT-AX89X 上分别切换 ChinaDNS-NG 和 SmartDNS，依次新增、删除、重排上述四类规则，核对普通启动与热重载的 DNS 清单和实际分流。
+后续已修复排名第 1 项，并在 RT-AX89X 验证两种 DNS 后端和透明分流。[修复与实测](shunt-domain-merge-20261206.md)
 
 ## 已有成果与发布边界
 

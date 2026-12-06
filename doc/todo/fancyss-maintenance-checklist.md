@@ -74,7 +74,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 
 ### 4.1 评估并择优吸收 HND LTS 的改进
 
-- [ ] 对照 astralmagic/fancyss_hnd_LTS 逐项移植并验收。差异评估和推荐排序已完成。先修已离线复现的多规则代理域名汇总，再评审管理入口、更新回滚和七平台打包检查。局部重载、链式代理与逐规则 IPv6 出口分别立项。[推荐表、对照结果与源码](../reports/hnd-lts-review-20261206.md)
+- [x] 修复多规则代理域名汇总，覆盖正常生成、规则数和节点数裁剪。RT-AX89X 两种 DNS 后端已验证启动、新增、删除、重排及回滚的实际分流命中。[实测报告](../reports/shunt-domain-merge-20261206.md)
+- [ ] 继续按排序评审 HND LTS 的管理入口、在线更新与七平台打包检查。局部重载、链式代理与逐规则 IPv6 出口分别立项。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
 
 ## 5. 发版与回退验证
 

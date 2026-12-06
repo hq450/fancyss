@@ -1075,3 +1075,39 @@ set_default() {
 		dbus set "$var_name=$default_value"
 	fi
 }
+
+# Static entries share black_list with the resolver's learned addresses.
+fss_blacklist_ipv4_entries() {
+	if [ "${ss_basic_mode}" != "6" ]; then
+		printf '%s\n' 149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24
+	fi
+	if [ -n "${ss_wan_black_ip}" ]; then
+		fss_b64_decode "${ss_wan_black_ip}" | sed '/#/d'
+	fi
+}
+
+fss_write_black_domains() {
+	local shunt_proxy_file="$1"
+	printf '%s\n' ip.sb api.skk.moe ip.skk.moe ipinfo.io ip-api.com us.ip111.cn || return 1
+	if [ "${ss_basic_proxy_newb}" = "1" ]; then
+		printf '%s\n' bing.com || return 1
+	fi
+	if [ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ]; then
+		cat "${shunt_proxy_file}" || return 1
+	fi
+	if [ -n "${ss_wan_black_domain}" ]; then
+		fss_b64_decode "${ss_wan_black_domain}" | awk '
+			{
+				gsub(/\r/, "")
+				sub(/#.*/, "")
+				for (i = 1; i <= NF; i++) {
+					domain = tolower($i)
+					gsub(/^[*.]+/, "", domain)
+					if (domain ~ /^[a-z0-9._-]+(\.[a-z0-9._-]+)+$/ && !seen[domain]++) {
+						print domain
+					}
+				}
+			}
+		'
+	fi
+}
