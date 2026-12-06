@@ -33,6 +33,8 @@ fss_admin_show_view() {
 	local data=/tmp/upload
 	case "$1" in
 	ping) echo ws_ok ;;
+	rule-summary) /koolshare/bin/jq -ce '{gfwlist:(.gfwlist|{date,count}),chnlist:(.chnlist|{date,count}),
+		chnroute:(.chnroute|{date,count,count_ip})}' /koolshare/ss/rules/rules.json.js ;;
 	status) sh /koolshare/scripts/ss_status.sh ws ;;
 	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;
 	status-cache) [ ! -f "$data/ss_status.txt" ] || cat "$data/ss_status.txt" ;;

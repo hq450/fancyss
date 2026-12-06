@@ -77,7 +77,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] 修复多规则代理域名汇总，覆盖正常生成、规则数和节点数裁剪。RT-AX89X 两种 DNS 后端已验证启动、新增、删除、重排及回滚的实际分流命中。[实测报告](../reports/shunt-domain-merge-20261206.md)
 - [x] 收紧 fancyss 管理入口。RT-AX89X 已验证管理会话、WebSocket 逐次授权、HTTP 回退和操作前的参数检查。[实测与固件边界](../reports/admin-entry-20261206.md)
 - [x] fancyss 和 Xray 在线更新按数值版本防降级，校验 HTTPS 证书与 SHA-256；同版 Xray 的提交差异单独提示。RT-AX89X 已验证正常升级、失败保留原安装与配置。[实测记录](../reports/online-update-rt-ax89x-20261206.md)
-- [ ] 按排序继续处理规则整批回滚与七平台打包检查。局部重载、链式代理与逐规则 IPv6 出口分别立项。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
+- [x] 规则整批更新与失败回滚已在 RT-AX89X 验证，覆盖广告表、空间不足、下载异常、并发和停用状态，并实测启用后重载的 ipset 命中。[实测记录](../reports/rules-batch-rt-ax89x-20261206.md)
+- [ ] 按排序继续处理七平台可复现打包和旧内核检查。局部重载、链式代理与逐规则 IPv6 出口分别立项。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
 
 ## 5. 发版与回退验证
 

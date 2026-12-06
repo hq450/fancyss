@@ -2,6 +2,14 @@
 
 # fancyss script for asuswrt/merlin based router with software center
 
+# Recover an interrupted rules-directory switch before any startup consumer.
+case "$1" in
+start|restart|start_nat)
+	if [ "${FSS_RULE_APPLY:-0}" != 1 ] && { [ ! -d /koolshare/ss/rules ] || [ -d /koolshare/ss/rules.batch-old ] || [ -L /koolshare/ss/rules ]; }; then
+		sh /koolshare/scripts/ss_rule_update.sh recover || exit 1
+	fi ;;
+esac
+unset FSS_RULE_APPLY
 export FSS_BASE_EAGER_NODE_ENV=0
 export FSS_BASE_SKIP_SHUNT_SOURCE=1
 source /koolshare/scripts/ss_base.sh

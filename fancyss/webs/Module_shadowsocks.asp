@@ -7922,6 +7922,10 @@ function push_data(script, arg, obj, flag){
 		}
 	}
 	function success(response) {
+		if (script === "ss_rule_update.sh" && response.result === "busy") {
+			layer.msg("已有更新任务正在执行，请稍后重试。");
+			return;
+		}
 		if(response.result != id) return;
 		if(flag == "1") refreshpage();
 		else if(flag != "2" && actionProfile.logMode != "realtime") get_realtime_log();
@@ -13510,15 +13514,30 @@ function restart_dnsmaq() {
 		push_data("ss_conf.sh", "8", "");
 	}
 }
+function refresh_rule_counts() {
+	if (!E("rule_count_gfwlist")) return;
+	fssAdminRead("rule-summary", {success: function(text) {
+		var rules;
+		try { rules = JSON.parse(text); } catch (e) { return; }
+		["gfwlist", "chnlist", "chnroute"].forEach(function(key) {
+			if (!rules[key]) return;
+			$("#rule_count_" + key).text(addCommas(rules[key].count));
+			$("#rule_date_" + key).text(rules[key].date);
+		});
+		if (rules.chnroute) $("#rule_chnroute_ips").text(addCommas(rules.chnroute.count_ip));
+	}});
+}
 function updatelist(arg) {
 	var dbus_post = {};
 	db_ss["ss_basic_action"] = "8";
-	dbus_post["ss_basic_rule_update"] = E("ss_basic_rule_update").value;
-	dbus_post["ss_basic_rule_update_time"] = E("ss_basic_rule_update_time").value;
-	dbus_post["ss_basic_gfwlist_update"] = E("ss_basic_gfwlist_update").checked ? '1' : '0';
-	dbus_post["ss_basic_chnroute_update"] = E("ss_basic_chnroute_update").checked ? '1' : '0';
-	dbus_post["ss_basic_chnlist_update"] = E("ss_basic_chnlist_update").checked ? '1' : '0';
-	push_data("ss_rule_update.sh", arg,  dbus_post);
+	if (arg == 1) {
+		dbus_post["ss_basic_rule_update"] = E("ss_basic_rule_update").value;
+		dbus_post["ss_basic_rule_update_time"] = E("ss_basic_rule_update_time").value;
+		dbus_post["ss_basic_gfwlist_update"] = E("ss_basic_gfwlist_update").checked ? '1' : '0';
+		dbus_post["ss_basic_chnroute_update"] = E("ss_basic_chnroute_update").checked ? '1' : '0';
+		dbus_post["ss_basic_chnlist_update"] = E("ss_basic_chnlist_update").checked ? '1' : '0';
+	}
+	push_data("ss_rule_update.sh", arg, dbus_post);
 }
 function version_show() {
 	if(!db_ss["ss_basic_version_local"]) db_ss["ss_basic_version_local"] = "0.0.0"
@@ -13718,6 +13737,7 @@ var tab_actions = {
 		});
 	},
 	7: function() {
+		refresh_rule_counts();
 		$('#apply_button').hide();
 		$('#ss_failover_save').hide();
 		verifyFields();
@@ -17120,19 +17140,19 @@ function toggleKeyMask(o, show){
 														var cdnn = addCommas('<% nvram_get("chnlist_numbers"); %>');
 														$('#table_rules').forms([
 															{ title: 'gfwlist 域名数量（被墙域名）', multi: [
-																{ suffix: '<em>'+ gfwl +'</em>&nbsp;条，版本：' },
+																{ suffix: '<em id="rule_count_gfwlist">'+ gfwl +'</em>&nbsp;条，版本：' },
 																{ suffix: '<a href="https://github.com/hq450/fancyss/blob/3.0/rules_ng/gfwlist.gz" target="_blank">' },
-																{ suffix: '<i><% nvram_get("update_gfwlist"); %></i></a>' },
+																{ suffix: '<i id="rule_date_gfwlist"><% nvram_get("update_gfwlist"); %></i></a>' },
 															]},
 															{ title: 'chnlist 域名数量（大陆域名）', multi: [
-																{ suffix: '<em>'+ cdnn +'</em>&nbsp;条，版本：' },
+																{ suffix: '<em id="rule_count_chnlist">'+ cdnn +'</em>&nbsp;条，版本：' },
 																{ suffix: '<a href="https://github.com/hq450/fancyss/blob/3.0/rules_ng/chnlist.gz" target="_blank">' },
-																{ suffix: '<i><% nvram_get("update_chnlist"); %></i></a>' },
+																{ suffix: '<i id="rule_date_chnlist"><% nvram_get("update_chnlist"); %></i></a>' },
 															]},
 															{ title: 'chnroute 大陆白名单IP段数量', multi: [
-																{ suffix: '<em>'+ chnl +'</em>&nbsp;行，包含 <em>' + chnn + '</em>&nbsp;个ip地址，版本：' },
+																{ suffix: '<em id="rule_count_chnroute">'+ chnl +'</em>&nbsp;行，包含 <em id="rule_chnroute_ips">' + chnn + '</em>&nbsp;个ip地址，版本：' },
 																{ suffix: '<a href="https://github.com/hq450/fancyss/blob/3.0/rules_ng/chnroute.txt" target="_blank">' },
-																{ suffix: '<i><% nvram_get("update_chnroute"); %></i></a>' },
+																{ suffix: '<i id="rule_date_chnroute"><% nvram_get("update_chnroute"); %></i></a>' },
 															]},
 															{ title: '规则定时更新任务', hint:'44', multi: [
 																{ id:'ss_basic_rule_update', type:'select', func:'u', style:'width:auto', options:[["0", "禁用"], ["1", "开启"]], value:'0'},
