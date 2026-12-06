@@ -47,22 +47,6 @@ hot_resolver_pids() {
 	done
 }
 
-# A listening ChinaDNS socket can initially return SERVFAIL before its SOCKS
-# TCP upstream is ready. Warm one domain already in the configured proxy set.
-hot_warm_chinadns() {
-	local port="$1" name reply
-	[ -x /koolshare/bin/dnsclient ] && [ -s "$FSS_SHUNT_RUNTIME_PROXY_FILE" ] || return 0
-	name=$(awk 'length($0)<=253 && /^[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.[a-zA-Z][a-zA-Z0-9-]*$/{print;exit}' "$FSS_SHUNT_RUNTIME_PROXY_FILE")
-	[ -n "$name" ] || return 0
-	reply=$(/koolshare/bin/dnsclient -4 -p "$port" -t 2 -i 1 @127.0.0.1 "$name" 2>&1) && return 0
-	case "$reply" in
-	*"unable to process due to server error"*)
-		/koolshare/bin/dnsclient -4 -p "$port" -t 2 -i 1 @127.0.0.1 "$name" >/dev/null 2>&1 || : ;;
-	esac
-	# A policy can legitimately contain names with no A record.
-	return 0
-}
-
 hot_sync_dns() (
 	local next="${HOT_STATE_DIR}/black_list.next" pending="${HOT_STATE_DIR}/dns.pending"
 	local bin=chinadns-ng conf=/tmp/chinadns_ng.conf flag=-C pids port cache ip set i
@@ -118,7 +102,6 @@ hot_sync_dns() (
 		i=$((i+1)); [ "$i" -lt 100 ] || return 1
 		usleep 50000
 	done
-	[ "$bin" != chinadns-ng ] || hot_warm_chinadns "$port"
 	# Clients can also reach this resolver through the firmware DNS forwarder.
 	if [ "$port" != 53 ]; then
 		pids=$(pidof dnsmasq)

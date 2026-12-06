@@ -1,0 +1,89 @@
+From fc47730e3a8305f7149477399c746bb66c2d2077 Mon Sep 17 00:00:00 2001
+From: sadog <sadoneli@gmail.com>
+Date: Mon, 7 Dec 2026 00:02:04 +0800
+Subject: [PATCH] Queue the first TCP DNS query while negotiating SOCKS
+
+---
+ CHANGELOG.md                    |  3 +++
+ build.zig                       |  2 +-
+ src/Upstream.zig                | 13 +++----------
+ tool/build_wolfssl_cross_upx.sh |  2 ++
+ 4 files changed, 9 insertions(+), 11 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5f2f290653f760dd870dfb14ce75d22ee8db736d..4d51fc8805a21e17ccfda1938e88f86a0166cb23 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,8 @@
+ # Changelog
+
++## 2026.12.07
++- Queue DNS queries during SOCKS TCP setup so the first lookup succeeds on a new or renewed session.
++
+ ## 2026.01.29
+ - Harden session lifecycle handling and add orphan cleanup to prevent long-term growth.
+ - Fix memory leaks and add conditional shrinking for over-allocated hashmaps.
+diff --git a/build.zig b/build.zig
+index 6e0dec3ef5b3515810b3a548854cd71b1bd3d233..7a4695f4fec0f0fcfa2711c31425c260c698ba8d 100644
+--- a/build.zig
++++ b/build.zig
+@@ -7,7 +7,7 @@ const Step = std.build.Step;
+ const LibExeObjStep = std.build.LibExeObjStep;
+ const OptionsStep = std.build.OptionsStep;
+
+-const chinadns_version = "2026.01.29";
++const chinadns_version = "2026.12.07";
+
+ var _b: *Builder = undefined;
+
+diff --git a/src/Upstream.zig b/src/Upstream.zig
+index c4fee05b7d0d9a9201181482456af27154f4edc1..f93ba446dd7b12338c2c8f1c302279af5760dc42 100644
+--- a/src/Upstream.zig
++++ b/src/Upstream.zig
+@@ -1464,14 +1464,6 @@ const TCP = struct {
+         if (proxied and !g.proxy_can_try())
+             return false;
+
+-        // If proxy is enabled but the TCP session isn't connected yet, start connecting in background.
+-        // We don't queue qmsg here; let server reply SERVFAIL and rely on client retry.
+-        if (proxied and self.fdobj == null) {
+-            if (!self.flags.starting)
+-                self.start();
+-            return false;
+-        }
+-
+         const limit: u16 = pending_limit();
+         if (self.pending_n >= limit) {
+             log.warn(@src(), "too many pending tcp queries to %s: %u (limit:%u)", .{
+@@ -1490,8 +1482,9 @@ const TCP = struct {
+         self.query_time = g.evloop.time;
+         self.query_count +|= 1;
+
+-        // must be at the end
+-        if (self.fdobj == null)
++        // Keep the first query in the bounded queue while connect() negotiates SOCKS.
++        // start() can retire the session, so it must remain the last operation.
++        if (self.fdobj == null and !self.flags.starting)
+             self.start();
+
+         return true;
+diff --git a/tool/build_wolfssl_cross_upx.sh b/tool/build_wolfssl_cross_upx.sh
+index ebcf1f39590098eab89338fdf8bbb57722135611..0698de218ca194926db7d26c4e32a7cca42b4fd3 100755
+--- a/tool/build_wolfssl_cross_upx.sh
++++ b/tool/build_wolfssl_cross_upx.sh
+@@ -32,6 +32,7 @@ build_one() {
+   local out="$3"
+   "$ZIG_BIN" build \
+     -Dwolfssl=true \
++    -Dmem-report=false \
+     -Dtarget="$target" \
+     -Dcpu="$cpu" \
+     -Dmode=fast \
+@@ -47,6 +48,7 @@ build_debug_one() {
+   local out="$3"
+   "$ZIG_BIN" build \
+     -Dwolfssl=true \
++    -Dmem-report=false \
+     -Dtarget="$target" \
+     -Dcpu="$cpu" \
+     -Dmode=debug \

@@ -55,25 +55,3 @@ for fault in rejected lost_reply collision none; do
 	fi
 done
 echo 'Verified batch addition, rejected calls, lost replies and tag ownership'
-
-sed -n '/^hot_warm_chinadns() {/,/^}/p' "$repo/fancyss/scripts/ss_shunt_hot_reload.sh" |
-	sed "s#/koolshare/bin/dnsclient#$tmp/dnsclient#g" >warm.sh
-source warm.sh
-cat >dnsclient <<'DNS'
-#!/bin/sh
-echo query >>probes
-case "$(cat response)" in
-servfail) echo 'ERROR unable to process due to server error' >&2; echo ready >response; exit 1 ;;
-noanswer) exit 1 ;;
-*) echo 192.0.2.1 ;;
-esac
-DNS
-chmod +x dnsclient
-FSS_SHUNT_RUNTIME_PROXY_FILE=$tmp/domains
-printf '%s\n' 'test.example' >domains
-for kind in servfail noanswer ready; do
-	: >probes; echo "$kind" >response
-	hot_warm_chinadns 7913
-	expected=1; [[ $kind != servfail ]] || expected=2
-	[[ $(wc -l <probes) == "$expected" ]]
-done

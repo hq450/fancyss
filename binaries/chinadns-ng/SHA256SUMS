@@ -1,0 +1,7 @@
+1af9226b71a89988e0e5ea68b309389e76f1c22a54cd1d14422823d16f3cfa45  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@debug
+ac5ed69dc479141c9306c58a47e16d7699fea696cf23abec556f057f6705231d  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto
+dc3da8bed68a85b2f373c82bb637aec9bdad839ccbc6ae1fbe5b76e7c469c5ff  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto.upx
+6e310d5d8b44db068e0c6267a280c45dba2174eb5b9b33687178f08728cb918f  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v5te+soft_float@fast+lto
+b188e36685a696b508e83bf91131cef2e338876d997ede0e77799a45d6a14bf7  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v5te+soft_float@fast+lto.upx
+e6e5f8d95cf9587775faa7ae5c818efb583e3e8046f27ba0562b26fe9a1d3584  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto
+775ee059194c4db5432d790bb7e5de02611ef96caaf502c71a355ec2b9e32191  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto.upx
