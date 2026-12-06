@@ -1225,6 +1225,27 @@ function smartdns_build_catalog_from_data(groupKey, dnsdata) {
 		}
 	}
 }
+var isp_dns_1 = "", isp_dns_2 = "";
+function refresh_wan_dns_options() {
+	if (!E("ss_basic_chng_china_udp_1_opt")) return;
+	fssAdminRead("wan-dns", {success: function(text) {
+		var dns;
+		try { dns = JSON.parse(text); } catch (e) { return; }
+		if (!Array.isArray(dns)) return;
+		isp_dns_1 = dns[0] || ""; isp_dns_2 = dns[1] || "";
+		[isp_dns_1, isp_dns_2].forEach(function(addr, i) {
+			var label = "活动 WAN " + (i ? "备用 DNS" : "主用 DNS");
+			$("#tablet_3 option[value=isp_udp_" + (i+1) + "]").text(addr ? label + " (" + addr + ")" : label);
+		});
+		if (smartdnsDnsOptionsReady) {
+			var selector = E("smartdns_chn_selector");
+			var selected = selector && selector.value;
+			render_smartdns_dns_selector("chn");
+			if (selector && selected) selector.value = selected;
+			render_smartdns_dns_chips("chn");
+		}
+	}});
+}
 function smartdns_register_isp_catalog() {
 	var ispList = [
 		{slot: "1", value: (typeof isp_dns_1 != "undefined" ? isp_dns_1 : ""), description: "主用DNS"},
@@ -1232,9 +1253,6 @@ function smartdns_register_isp_catalog() {
 	];
 	for (var i = 0; i < ispList.length; i++) {
 		var item = ispList[i];
-		if (!item.value) {
-			continue;
-		}
 		smartdns_register_catalog_item("chn", {
 			id: "isp_udp_" + item.slot,
 			proto: "udp",
@@ -6951,6 +6969,7 @@ function get_dbus_data(cb) {
 					// basic conf to fill element
 					conf2obj(db_ss);
 					init_smartdns_dns_ui();
+					refresh_wan_dns_options();
 					// generate node info (obj confs) for node table
 					generate_node_info();
 					// generate options for node select
@@ -7007,6 +7026,12 @@ function conf2obj(obj, action) {
 	var _base64 = ["ss_basic_password", "ss_dnsmasq", "ss_wan_white_ip", "ss_wan_white_domain", "ss_wan_black_ip", "ss_wan_black_domain", "ss_online_links", "ss_basic_custom"];
 	for (var field in obj) {
 		var el = E(field);
+		// Older ISP choices were saved as literal addresses. Keep the exact
+		// value selectable even when a new WAN advertises different servers.
+		if (el && /^ss_basic_chng_china_udp_[123]_opt$/.test(field) &&
+		    obj[field] && !Array.from(el.options).some(function(o){ return o.value === obj[field]; })) {
+			el.add(new Option(obj[field] + "（已保存）", obj[field]));
+		}
 		prepareXrayNetworkSelect(el, obj[field]);
 		// do not fill
 		if (field == "ss_base64_links") {
@@ -13686,6 +13711,7 @@ var tab_actions = {
 		verifyFields();
 	},
 	3: function() {
+		refresh_wan_dns_options();
 		var selects = [
 			'#ss_basic_chng_china_udp_1_opt',
 			'#ss_basic_chng_china_tcp_1_opt',
@@ -16861,42 +16887,6 @@ function toggleKeyMask(o, show){
 															]);
 															// chinadns-ng preset DNS servers moved to /res/dns_servers.json.js
 
-														var isp_dns_raw='<% nvram_get("wan0_dns"); %>';
-														if(!isp_dns_raw){
-															var isp_dns_raw='<% nvram_get("wan0_dns_r"); %>';
-														}
-														if(!isp_dns_raw){
-															var isp_dns_raw='<% nvram_get("wan_dns"); %>';
-														}
-														if(!isp_dns_raw){
-															var isp_dns_raw='<% nvram_get("wan0_xdns"); %>';
-														}
-														if(!isp_dns_raw){
-															var isp_dns_raw="223.5.5.5 223.6.6.6";
-														}
-														var isp_dns_1=isp_dns_raw.split(" ")[0];
-														var isp_dns_2=isp_dns_raw.split(" ")[1];
-														validator.ipv4_addr(isp_dns_1);
-														if(isp_dns_1 && isp_dns_2){
-															var ispDNS = {
-																ipv4: [
-																	{ addr: isp_dns_1, description: "主用DNS" },
-																	{ addr: isp_dns_2, description: "备用DNS" }
-																]
-															};
-														}else if(isp_dns_1 && !isp_dns_2){
-															var ispDNS = {
-																ipv4: [
-																	{ addr: isp_dns_1, description: "主用DNS" }
-																]
-															};
-														}else{
-															var ispDNS = {
-																ipv4: [
-																	{ addr: "223.5.5.5", description: "备用DNS" }
-																]
-															};
-														}
 														const ispDnsSelectors = new Set([
 														  'ss_basic_chng_china_udp_1_opt',
 														  'ss_basic_chng_china_udp_2_opt',
@@ -16904,20 +16894,10 @@ function toggleKeyMask(o, show){
 														]);
 														function addISPdns(select, netType) {
 															// 获取对应的IP版本
-															const version = netType === 'all' ? 'ipv4' : netType; // 根据实际情况调整
-															
-															// 创建optgroup容器
 															const group = document.createElement('optgroup');
 															group.label = '运营商DNS';
-															
-															// 填充选项
-															(ispDNS[version] || []).forEach(server => {
-																const option = document.createElement('option');
-																option.value = server.addr;
-																option.textContent = `${server.addr}${server.description ? ` (${server.description})` : ''}`;
-																group.appendChild(option);
-															});
-														
+															group.appendChild(new Option("活动 WAN 主用 DNS", "isp_udp_1"));
+															group.appendChild(new Option("活动 WAN 备用 DNS", "isp_udp_2"));
 															// 插入到现有内容最前部
 															if (group.children.length > 0) {
 																select.insertBefore(group, select.firstChild);
@@ -17057,15 +17037,9 @@ function toggleKeyMask(o, show){
 														}
 
 														// set default - china
-														if(isp_dns_1){
-															setSelectDefault('ss_basic_chng_china_udp_1_opt', isp_dns_1);
-															setSelectDefault('ss_basic_chng_china_udp_2_opt', isp_dns_1);
-															setSelectDefault('ss_basic_chng_china_udp_3_opt', isp_dns_1);
-														}else{
-															setSelectDefault('ss_basic_chng_china_udp_1_opt', '223.5.5.5');
-															setSelectDefault('ss_basic_chng_china_udp_2_opt', '223.5.5.5');
-															setSelectDefault('ss_basic_chng_china_udp_3_opt', '223.5.5.5');
-														}
+														setSelectDefault('ss_basic_chng_china_udp_1_opt', 'isp_udp_1');
+														setSelectDefault('ss_basic_chng_china_udp_2_opt', '223.5.5.5');
+														setSelectDefault('ss_basic_chng_china_udp_3_opt', '223.5.5.5');
 														setSelectDefault('ss_basic_chng_china_tcp_1_opt', '119.28.28.28');
 														setSelectDefault('ss_basic_chng_china_tcp_2_opt', '119.28.28.28');
 														setSelectDefault('ss_basic_chng_china_tcp_3_opt', '119.28.28.28');

@@ -10,6 +10,7 @@
 export KSROOT=/koolshare
 source $KSROOT/scripts/base.sh
 . "$KSROOT/scripts/ss_listeners.sh"
+. "$KSROOT/scripts/ss_wan.sh"
 source $KSROOT/scripts/ss_node_common.sh
 FSS_SHUNT_LIB_LOADED=0
 fss_require_shunt_lib() {
@@ -818,7 +819,7 @@ close_in_five() {
 	fi
 	echo_date "======================= 梅林固件 - 【科学上网】 ========================"
 	unset_lock
-	exit
+	exit "${2:-0}"
 }
 
 detect_running_status(){

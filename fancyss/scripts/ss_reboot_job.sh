@@ -4,11 +4,6 @@
 
 source /koolshare/scripts/ss_base.sh
 source /koolshare/ss/ssconfig.sh
-ISP_DNS1=$(nvram get wan0_dns|sed 's/ /\n/g'|grep -v 0.0.0.0|grep -v 127.0.0.1|sed -n 1p)
-ISP_DNS2=$(nvram get wan0_dns|sed 's/ /\n/g'|grep -v 0.0.0.0|grep -v 127.0.0.1|sed -n 2p)
-IFIP_DNS1=`echo $ISP_DNS1|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-IFIP_DNS2=`echo $ISP_DNS2|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-
 remove_ss_reboot_job(){
 	if [ -n "`cru l|grep ss_reboot`" ]; then
 		echo_date "【科学上网】：删除插件自动重启定时任务..."

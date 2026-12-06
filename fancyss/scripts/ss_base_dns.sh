@@ -15,17 +15,12 @@ SMARTDNS_RELAY_PORT_BASE=1055
 SMARTDNS_RELAY_PORT_MAX=1070
 
 smartdns_get_wan_dns_raw() {
-	local dns_raw="$(nvram get wan0_dns)"
-	[ -n "${dns_raw}" ] || dns_raw="$(nvram get wan0_dns_r)"
-	[ -n "${dns_raw}" ] || dns_raw="$(nvram get wan_dns)"
-	[ -n "${dns_raw}" ] || dns_raw="$(nvram get wan0_xdns)"
-	[ -n "${dns_raw}" ] || dns_raw="223.5.5.5 223.6.6.6"
-	echo "${dns_raw}"
+	[ -n "${FSS_WAN_UNIT:-}" ] || fss_wan_refresh
+	if [ -n "$FSS_WAN_DNS" ]; then printf '%s\n' "$FSS_WAN_DNS"; else printf '%s\n' 223.5.5.5 223.6.6.6; fi
 }
 
 smartdns_get_isp_dns_slot() {
-	local slot="$1"
-	smartdns_get_wan_dns_raw | tr ' ' '\n' | grep -v '^0\.0\.0\.0$' | grep -v '^127\.0\.0\.1$' | grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:" | sed -n "${slot}p"
+	smartdns_get_wan_dns_raw | sed -n "${1}p"
 }
 
 smartdns_json_encode_one_line() {
