@@ -87,6 +87,11 @@ apply|commit|run)
 		upload="/tmp/upload/fss_import_$3.yaml"
 		[ -f "/tmp/upload/ss_import_$3.log" ] || { [ -f "$upload" ] && [ ! -L "$upload" ]; } || deny
 	fi
+	case "$1" in start|start_shunt_hot)
+		exec 8>/var/lock/fancyss.lock
+		flock -x 8 || deny
+		export FSS_CONFIG_FORM_LOCK=1 ;;
+	esac
 	if [ "$mode" != run ]; then
 		case "$1" in start|start_shunt_hot|stop|subscribe|test-settings) ;; *) deny ;; esac
 		if [ "$mode" = apply ]; then

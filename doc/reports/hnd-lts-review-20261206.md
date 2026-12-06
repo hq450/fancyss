@@ -49,6 +49,8 @@
 
 排名第 8 项的主备延迟写入与失败退避已在 RT-AX89X 验收。重启期间阻断流量（Fail-Closed）仍作为独立策略评估。[故障切换实测](failover-switch-rt-ax89x-20261206.md)
 
+排名第 9 项已完成定时任务、访问控制两类局部应用及混合提交回滚，动态增加 Xray 出站留在下一阶段。[局部应用实测](partial-apply-rt-ax89x-20261206.md)
+
 ## 已有成果与发布边界
 
 - 本地已有 TUIC 2.1.0、NaïveProxy 154、同提交 Xray 核心、XDRIVE 表单和 Zig AnyTLS 0.1.8 多平台及小时级验证。LTS 的 TUIC 1.8.11、可选 Go AnyTLS、子模块来源和 HND 专用发布矩阵均不适合整体替换本地方案。[本地 TUIC](tuic-upgrade-20261204.md) · [AnyTLS 长测](anytls-hour-rt-ax68u-20261206.md) · [LTS 版本记录][changes]

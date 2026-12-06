@@ -4,13 +4,35 @@
 
 # Recover an interrupted rules-directory switch before any startup consumer.
 case "$1" in
-start|restart|start_nat|failover)
+start|restart|apply|start_nat|failover)
 	if [ "${FSS_RULE_APPLY:-0}" != 1 ] && { [ ! -d /koolshare/ss/rules ] || [ -d /koolshare/ss/rules.batch-old ] || [ -L /koolshare/ss/rules ]; }; then
 		sh /koolshare/scripts/ss_rule_update.sh recover || exit 1
 	fi ;;
 esac
 unset FSS_RULE_APPLY
-export FSS_BASE_EAGER_NODE_ENV=0
+if [ "$1" = apply ]; then . /koolshare/scripts/base.sh; fi
+. /koolshare/scripts/ss_partial_apply.sh
+. /koolshare/scripts/ss_cron.sh
+WAN_STATE=/var/run/fancyss-wan.context
+if [ "$1" = apply ]; then
+	# Wait before loading DBus into the shell environment.
+	exec 1000>/var/lock/koolss.lock
+	flock -x 1000 || exit 1
+	. /koolshare/scripts/ss_listeners.sh
+	. /koolshare/scripts/ss_wan.sh
+	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+	scope=full
+	[ -n "$(dbus get ss_failover_pending)" ] || plan_saved_settings
+	case "$scope" in
+	unchanged) echo_date "配置与运行状态一致。"; exit 0 ;;
+	cron)
+		apply_planned_scopes
+		exit $? ;;
+	esac
+	export FSS_BASE_EAGER_NODE_ENV=1
+else
+	export FSS_BASE_EAGER_NODE_ENV=0
+fi
 export FSS_BASE_SKIP_SHUNT_SOURCE=1
 source /koolshare/scripts/ss_base.sh
 unset FSS_BASE_EAGER_NODE_ENV
@@ -27,7 +49,6 @@ CONFIG_FILE=/koolshare/ss/ssr.json
 LOCK_FILE=/var/lock/koolss.lock
 WS_PIDFILE=/var/run/fancyss-websocketd.pid
 DNSC_PORT=53
-WAN_STATE=/var/run/fancyss-wan.context
 lan_ipaddr=""
 ip_prefix_hex=""
 WAN_ACTION=""
@@ -5202,55 +5223,6 @@ start_anytls(){
 	detect_running_status3 anytls-zig 23456 1 force tcp
 }
 
-write_cron_job() {
-	# 定时规则更新
-	sed -i '/ssupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	if [ "1" == "${ss_basic_rule_update}" ]; then
-		echo_date "⏰️fancyss规则定时更新任务启用，每天${ss_basic_rule_update_time}点自动检测更新规则."
-		cru a ssupdate "0 ${ss_basic_rule_update_time} * * * /bin/sh /koolshare/scripts/ss_rule_update.sh"
-	else
-		echo_date "❎️fancyss规则定时更新任务未启用！"
-	fi
-	
-	# 定时订阅
-	sed -i '/ssnodeupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	if [ "${ss_basic_node_update}" == "1" ]; then
-		if [ "${ss_basic_node_update_day}" == "0" ]; then
-			cru a ssnodeupdate "0 ${ss_basic_node_update_hr} * * * /koolshare/scripts/ss_node_subscribe.sh fancyss 3"
-			echo_date "⏰️fancyss规则定时更新任务启用，每天${ss_basic_node_update_hr}点自动更新订阅。"
-		else
-			cru a ssnodeupdate "0 ${ss_basic_node_update_hr} * * ${ss_basic_node_update_day} /koolshare/scripts/ss_node_subscribe.sh fancyss 3"
-			echo_date "⏰️fancyss规则定时更新任务启用，每周${ss_basic_node_update_day}的${ss_basic_node_update_hr}点自动更新订阅。"
-		fi
-	else
-		echo_date "❎️fancyss定时更新订阅节点任务未启用！"
-	fi
-	
-	# 定时webtest
-	sed -i '/sslatencyjob/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	if [ "${ss_basic_lt_cru_opts}" == "1" ]; then
-		echo_date "⏰️fancyss 节点web落地延迟检测任务启用，设置每隔${ss_basic_lt_cru_time}分钟检测一次..."
-		sed -i '/sslatencyjob/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-		cru a sslatencyjob "*/${ss_basic_lt_cru_time} * * * * /koolshare/scripts/ss_webtest.sh 2"
-	else
-		echo_date "❎️fancyss节点web落地延迟检测任务未启用！"
-	fi
-}
-
-kill_cron_job() {
-	if [ -n "$(cru l | grep ssupdate)" ]; then
-		echo_date "删除fancyss规则定时更新任务..."
-		sed -i '/ssupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	fi
-	if [ -n "$(cru l | grep ssnodeupdate)" ]; then
-		echo_date "删除定时订阅任务..."
-		sed -i '/ssnodeupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	fi
-	if [ -n "$(cru l | grep sslatencyjob)" ]; then
-		echo_date 删除SSR定时订阅任务...
-		sed -i '/sslatencyjob/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	fi
-}
 #--------------------------------------nat part begin------------------------------------------------
 load_tproxy() {
 	MODULES="xt_TPROXY xt_socket xt_comment"
@@ -6310,6 +6282,56 @@ init_shunt_chain_v6() {
 	fi
 }
 
+append_default_acl4() {
+	# 把最后剩余流量重定向到相应模式的nat表中对应的主模式的链
+	local acl_default_mode_runtime="$(resolve_acl_default_mode "$(if [ -n "${acl_nu}" ];then echo 1; else echo 0; fi)")"
+	local acl_default_ports_runtime="$(resolve_acl_ports "$(resolve_acl_default_ports_raw)" "${acl_default_mode_runtime}")"
+	local acl_default_ports_match="${acl_default_ports_runtime}"
+	[ "${acl_default_ports_match}" = "all" ] && acl_default_ports_match=""
+	append_if_not_exists nat -A SHADOWSOCKS -p tcp $(factor ${acl_default_ports_match} "-m multiport --dport") -j $(get_action_chain ${acl_default_mode_runtime})
+
+	append_if_not_exists nat -A SHADOWSOCKS_EXT -p tcp $(factor ${acl_default_ports_match} "-m multiport --dport") -j $(get_action_chain ${acl_default_mode_runtime})
+
+	local default_udp_flag=$(get_acl_udp_flag "" "${acl_default_mode_runtime}")
+	local default_quic_flag=$(get_acl_quic_flag "" "${acl_default_mode_runtime}" "${default_udp_flag}")
+	apply_acl_udp_rule "${acl_default_label}" "" "${acl_default_ports_match}" "${acl_default_mode_runtime}" "${default_udp_flag}" "${default_quic_flag}"
+}
+
+append_client_acl6() {
+	local acl_nu="${IPV6_ACL_RULES}"
+	if [ -n "${acl_nu}" ];then
+		for acl in ${acl_nu}
+		do
+			ipaddr=$(eval echo \$ss_acl_ip_${acl})
+			source_rule6=$(get_acl_source_rule6 ${acl})
+			if [ -z "${source_rule6}" ];then
+				continue
+			fi
+
+			proxy_mode=$(eval echo \$ss_acl_mode_${acl})
+			ports=$(resolve_acl_ports "$(eval echo \$ss_acl_port_${acl})" "${proxy_mode}")
+			udp_flag=$(get_acl_udp_flag ${acl} ${proxy_mode})
+			quic_flag=$(get_acl_quic_flag ${acl} ${proxy_mode} "${udp_flag}")
+			if [ "${ports}" == "all" ]; then
+				ports=""
+				echo_date "加载IPv6 ACL规则：【${ipaddr}】【全部端口】模式为：$(get_mode_name ${proxy_mode})"
+			else
+				echo_date "加载IPv6 ACL规则：【${ipaddr}】【${ports}】模式为：$(get_mode_name ${proxy_mode})"
+			fi
+
+			append_if_not_exists6 nat -A SHADOWSOCKS6 ${source_rule6} -p tcp $(factor ${ports} "-m multiport --dport") -$(get_jump_mode ${proxy_mode}) $(get_action_chain6 ${proxy_mode}) || return 1
+			apply_acl_udp_rule6 "${ipaddr}" "${source_rule6}" "${ports}" "${proxy_mode}" "${udp_flag}" "${quic_flag}" || return 1
+			apply_acl_quic_filter_rule6 "${ipaddr}" "${source_rule6}" "${proxy_mode}" "${quic_flag}" || return 1
+		done
+	fi
+
+	local default_udp_flag=$(get_acl_udp_flag "" "${IPV6_ACL_DEFAULT_MODE}")
+	local default_quic_flag=$(get_acl_quic_flag "" "${IPV6_ACL_DEFAULT_MODE}" "${default_udp_flag}")
+	append_if_not_exists6 nat -A SHADOWSOCKS6 -p tcp $(factor ${ipv6_ports} "-m multiport --dport") -j $(get_action_chain6 ${IPV6_ACL_DEFAULT_MODE}) || return 1
+	apply_acl_udp_rule6 "${IPV6_ACL_DEFAULT_LABEL}" "" "${ipv6_ports}" "${IPV6_ACL_DEFAULT_MODE}" "${default_udp_flag}" "${default_quic_flag}" || return 1
+	apply_acl_quic_filter_rule6 "${IPV6_ACL_DEFAULT_LABEL}" "" "${IPV6_ACL_DEFAULT_MODE}" "${default_quic_flag}" || return 1
+}
+
 _start_iptables() {
 	#----------------------BASIC RULES---------------------
 	echo_date "写入iptables规则到nat表中..."
@@ -6538,19 +6560,8 @@ _start_iptables() {
 	fi
 	append_if_not_exists nat -A OUTPUT -p tcp -m mark --mark "$ip_prefix_hex" -j SHADOWSOCKS_EXT
 
-	# 把最后剩余流量重定向到相应模式的nat表中对应的主模式的链
-	local acl_default_mode_runtime="$(resolve_acl_default_mode "$(if [ -n "${acl_nu}" ];then echo 1; else echo 0; fi)")"
-	local acl_default_ports_runtime="$(resolve_acl_ports "$(resolve_acl_default_ports_raw)" "${acl_default_mode_runtime}")"
-	local acl_default_ports_match="${acl_default_ports_runtime}"
-	[ "${acl_default_ports_match}" = "all" ] && acl_default_ports_match=""
-	append_if_not_exists nat -A SHADOWSOCKS -p tcp $(factor ${acl_default_ports_match} "-m multiport --dport") -j $(get_action_chain ${acl_default_mode_runtime})
-	
-	append_if_not_exists nat -A SHADOWSOCKS_EXT -p tcp $(factor ${acl_default_ports_match} "-m multiport --dport") -j $(get_action_chain ${acl_default_mode_runtime})
+	append_default_acl4
 
-	local default_udp_flag=$(get_acl_udp_flag "" "${acl_default_mode_runtime}")
-	local default_quic_flag=$(get_acl_quic_flag "" "${acl_default_mode_runtime}" "${default_udp_flag}")
-	apply_acl_udp_rule "${acl_default_label}" "" "${acl_default_ports_match}" "${acl_default_mode_runtime}" "${default_udp_flag}" "${default_quic_flag}"
-	
 	# 重定所有流量到 SHADOWSOCKS
 	KP_NU=$(iptables -nvL PREROUTING -t nat | sed 1,2d | sed -n '/KOOLPROXY/=' | head -n1)
 	[ -z "${KP_NU}" ] && KP_NU=0
@@ -6725,38 +6736,7 @@ _start_ipv6_iptables() {
 	append_if_not_exists6 filter -A SHADOWSOCKS6_HOM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_HOM -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
 
-	local acl_nu="${IPV6_ACL_RULES}"
-	if [ -n "${acl_nu}" ];then
-		for acl in ${acl_nu}
-		do
-			ipaddr=$(eval echo \$ss_acl_ip_${acl})
-			source_rule6=$(get_acl_source_rule6 ${acl})
-			if [ -z "${source_rule6}" ];then
-				continue
-			fi
-
-			proxy_mode=$(eval echo \$ss_acl_mode_${acl})
-			ports=$(resolve_acl_ports "$(eval echo \$ss_acl_port_${acl})" "${proxy_mode}")
-			udp_flag=$(get_acl_udp_flag ${acl} ${proxy_mode})
-			quic_flag=$(get_acl_quic_flag ${acl} ${proxy_mode} "${udp_flag}")
-			if [ "${ports}" == "all" ]; then
-				ports=""
-				echo_date "加载IPv6 ACL规则：【${ipaddr}】【全部端口】模式为：$(get_mode_name ${proxy_mode})"
-			else
-				echo_date "加载IPv6 ACL规则：【${ipaddr}】【${ports}】模式为：$(get_mode_name ${proxy_mode})"
-			fi
-
-			append_if_not_exists6 nat -A SHADOWSOCKS6 ${source_rule6} -p tcp $(factor ${ports} "-m multiport --dport") -$(get_jump_mode ${proxy_mode}) $(get_action_chain6 ${proxy_mode}) || return 1
-			apply_acl_udp_rule6 "${ipaddr}" "${source_rule6}" "${ports}" "${proxy_mode}" "${udp_flag}" "${quic_flag}" || return 1
-			apply_acl_quic_filter_rule6 "${ipaddr}" "${source_rule6}" "${proxy_mode}" "${quic_flag}" || return 1
-		done
-	fi
-
-	local default_udp_flag=$(get_acl_udp_flag "" "${IPV6_ACL_DEFAULT_MODE}")
-	local default_quic_flag=$(get_acl_quic_flag "" "${IPV6_ACL_DEFAULT_MODE}" "${default_udp_flag}")
-	append_if_not_exists6 nat -A SHADOWSOCKS6 -p tcp $(factor ${ipv6_ports} "-m multiport --dport") -j $(get_action_chain6 ${IPV6_ACL_DEFAULT_MODE}) || return 1
-	apply_acl_udp_rule6 "${IPV6_ACL_DEFAULT_LABEL}" "" "${ipv6_ports}" "${IPV6_ACL_DEFAULT_MODE}" "${default_udp_flag}" "${default_quic_flag}" || return 1
-	apply_acl_quic_filter_rule6 "${IPV6_ACL_DEFAULT_LABEL}" "" "${IPV6_ACL_DEFAULT_MODE}" "${default_quic_flag}" || return 1
+	append_client_acl6 || return 1
 
 	if ! ip6tables -t nat -C PREROUTING -p tcp -j SHADOWSOCKS6 >/dev/null 2>&1; then
 		ip6tables -t nat -I PREROUTING 1 -p tcp -j SHADOWSOCKS6 >/dev/null 2>&1 || return 1
@@ -6860,43 +6840,6 @@ write_numbers() {
 	nvram set chnroute_numbers="${rule_chnroute_count}"
 	nvram set chnroute_ips="${rule_chnroute_ip_count}"
 	nvram set chnlist_numbers="${rule_chnlist_count}"
-}
-
-remove_ss_reboot_job() {
-	if [ -n "$(cru l | grep ss_reboot)" ]; then
-		echo_date "【科学上网】：删除插件自动重启定时任务..."
-		sed -i '/ss_reboot/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	fi
-}
-
-set_ss_reboot_job() {
-	if [[ "${ss_reboot_check}" == "0" ]]; then
-		remove_ss_reboot_job
-	elif [[ "${ss_reboot_check}" == "1" ]]; then
-		echo_date "【科学上网】：设置每天${ss_basic_time_hour}时${ss_basic_time_min}分重启插件..."
-		cru a ss_reboot ${ss_basic_time_min} ${ss_basic_time_hour}" * * * /bin/sh /koolshare/ss/ssconfig.sh restart"
-	elif [[ "${ss_reboot_check}" == "2" ]]; then
-		echo_date "【科学上网】：设置每周${ss_basic_week}的${ss_basic_time_hour}时${ss_basic_time_min}分重启插件..."
-		cru a ss_reboot ${ss_basic_time_min} ${ss_basic_time_hour}" * * "${ss_basic_week}" /bin/sh /koolshare/ss/ssconfig.sh restart"
-	elif [[ "${ss_reboot_check}" == "3" ]]; then
-		echo_date "【科学上网】：设置每月${ss_basic_day}日${ss_basic_time_hour}时${ss_basic_time_min}分重启插件..."
-		cru a ss_reboot ${ss_basic_time_min} ${ss_basic_time_hour} ${ss_basic_day}" * * /bin/sh /koolshare/ss/ssconfig.sh restart"
-	elif [[ "${ss_reboot_check}" == "4" ]]; then
-		if [[ "${ss_basic_inter_pre}" == "1" ]]; then
-			echo_date "【科学上网】：设置每隔${ss_basic_inter_min}分钟重启插件..."
-			cru a ss_reboot "*/"${ss_basic_inter_min}" * * * * /bin/sh /koolshare/ss/ssconfig.sh restart"
-		elif [[ "${ss_basic_inter_pre}" == "2" ]]; then
-			echo_date "【科学上网】：设置每隔${ss_basic_inter_hour}小时重启插件..."
-			cru a ss_reboot "0 */"${ss_basic_inter_hour}" * * * /bin/sh /koolshare/ss/ssconfig.sh restart"
-		elif [[ "${ss_basic_inter_pre}" == "3" ]]; then
-			echo_date "【科学上网】：设置每隔${ss_basic_inter_day}天${ss_basic_inter_hour}小时${ss_basic_time_min}分钟重启插件..."
-			cru a ss_reboot ${ss_basic_time_min} ${ss_basic_time_hour}" */"${ss_basic_inter_day} " * * /bin/sh /koolshare/ss/ssconfig.sh restart"
-		fi
-	elif [[ "${ss_reboot_check}" == "5" ]]; then
-		check_custom_time=$(echo ss_basic_custom | base64_decode)
-		echo_date "【科学上网】：设置每天${check_custom_time}时的${ss_basic_time_min}分重启插件..."
-		cru a ss_reboot ${ss_basic_time_min} ${check_custom_time}" * * * /bin/sh /koolshare/ss/ssconfig.sh restart"
-	fi
 }
 
 remove_ss_trigger_job() {
@@ -7164,7 +7107,7 @@ check_status() {
 }
 
 disable_ss() {
-	rm -f "$WAN_STATE"
+	rm -f "$WAN_STATE" "$FSS_APPLY_STATE"
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date ------------------------- 关闭【科学上网】 -----------------------------
@@ -7191,6 +7134,9 @@ disable_ss() {
 }
 
 apply_ss() {
+	local startup_signature
+	startup_signature=$(apply_settings_signature) || startup_signature=""
+	rm -f "$FSS_APPLY_STATE"
 	local shunt_hot_restart="0"
 	local shunt_prev_xray_json=""
 
@@ -7301,6 +7247,7 @@ apply_ss() {
 	(umask 077; fss_wan_signature >"$WAN_STATE.$$" && mv -f "$WAN_STATE.$$" "$WAN_STATE")
 	# store current status
 	dbus set ss_basic_status="1"
+	save_apply_signature "$startup_signature" || echo_date "配置基线保存失败，下次将完整应用。"
 	echo_date ------------------------ 【科学上网】 启动完毕 ------------------------
 	FSS_SKIP_XRAY_PORT_CLEANUP=""
 	rm -f "${shunt_prev_xray_json}" >/dev/null 2>&1
@@ -7436,13 +7383,6 @@ stop_ws(){
 
 # =========================================================================
 
-wan_services_ready() {
-	local dns=chinadns-ng port=7913
-	[ "$ss_basic_dns_plan" != 2 ] || dns=smartdns
-	[ "$ss_basic_dns_serverx" != 1 ] || port=53
-	[ "$ss_basic_status" = 1 ] && [ "$(dbus get ss_basic_wait)" != 1 ] && fss_socks_listener >/dev/null &&
-		fss_named_listener udp "$port" "$dns" >/dev/null && pidof dnsmasq >/dev/null
-}
 
 handle_wan_event() {
 	ss_basic_status=$(dbus get ss_basic_status)
@@ -7458,7 +7398,29 @@ handle_wan_event() {
 	fi
 }
 
+apply_saved_settings() {
+	case "$scope" in acl|acl-cron)
+		# SSR opens its UDP relay at process startup only when it is needed.
+		if [ "$ss_basic_type" = 1 ] && [ "$mangle" = 1 ] && ! fss_named_listener udp 3333 rss-redir >/dev/null; then scope=full; fi ;;
+	esac
+	case "$scope" in
+	full)
+		rm -f "$FSS_FAILOVER_RETRY"
+		start_ws
+		apply_ss
+		return $? ;;
+	esac
+	lan_ipaddr=$(nvram get lan_ipaddr)
+	apply_planned_scopes
+}
+
 case $ACTION in
+apply)
+	failover_commit_pending recovery && apply_saved_settings
+	rc=$?
+	unset_lock
+	exit "$rc"
+	;;
 failover)
 	exec 1000>"$LOCK_FILE"
 	flock -n 1000 || exit 0

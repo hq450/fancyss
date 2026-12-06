@@ -4427,6 +4427,14 @@ function build_schema2_node_payload(fieldBag, nodeId, source, preserveExisting, 
 		}
 		payload[field] = sanitize_node_payload_value(field, rawValue);
 	}
+	// Full-JSON forms clear their hidden server input. The backend derives
+	// this field from the JSON; keep it when saving an unrelated setting.
+	var core = payload.type == "4" ? "xray" : payload.type == "3" ? "v2ray" : "";
+	if (preserveExisting && raw && core && !payload.server && raw.server &&
+		raw[core + "_use_json"] == "1" && payload[core + "_use_json"] == "1" &&
+		raw[core + "_json"] === payload[core + "_json"]) {
+		payload.server = raw.server;
+	}
 	if (payload["type"] == "4" && !payload["xray_prot"]) {
 		payload["xray_prot"] = "vless";
 	}
@@ -7776,7 +7784,7 @@ function save() {
 }
 function should_touch_shunt_rule_ts(nextFields){
 	if (!nextFields) return false;
-	if (!db_ss["ss_basic_shunt_rule_ts"]) return true;
+	if (!db_ss["ss_basic_shunt_rule_ts"] && nextFields.ss_basic_mode == "7") return true;
 	var watched = [
 		"ss_basic_shunt_rules",
 		"ss_basic_shunt_custom_presets",
@@ -7786,7 +7794,7 @@ function should_touch_shunt_rule_ts(nextFields){
 	];
 	for (var i = 0; i < watched.length; i++) {
 		var key = watched[i];
-		if (String(nextFields[key] || "") != String(db_ss[key] || "")) {
+		if (Object.prototype.hasOwnProperty.call(nextFields, key) && String(nextFields[key] || "") != String(db_ss[key] || "")) {
 			return true;
 		}
 	}

@@ -1,0 +1,206 @@
+#!/bin/sh
+# The browser may already have saved ACL rows. Compare against the last live
+# configuration, not just the fields in the final HTTP request.
+FSS_APPLY_STATE=/var/run/fancyss-apply.state
+
+wan_services_ready() {
+	local dns=chinadns-ng port=7913
+	[ "$ss_basic_dns_plan" != 2 ] || dns=smartdns
+	[ "$ss_basic_dns_serverx" != 1 ] || port=53
+	[ "$ss_basic_status" = 1 ] && [ "$(dbus get ss_basic_wait)" != 1 ] && fss_socks_listener >/dev/null &&
+		fss_named_listener udp "$port" "$dns" >/dev/null && pidof dnsmasq >/dev/null
+}
+
+apply_settings_signature() (
+	umask 077
+	local dir=/var/run/fancyss-inputs.$$ group digest
+	mkdir "$dir" || return 1
+	trap "rm -rf '$dir'" EXIT
+	trap 'exit 1' HUP INT TERM
+	export TMPDIR="$dir" LC_ALL=C
+	for group in core cron acl shunt; do : >"$dir/$group" || return 1; done
+	dbus list ss >"$dir/settings" && dbus list fss_ >>"$dir/settings" || return 1
+	grep -q '^ss_basic_enable=' "$dir/settings" || return 1
+	awk -F= -v d="$dir" '
+		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
+		$1 ~ /^(ss_reboot_check|ss_basic_(rule_update(_time)?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/ {print > (d "/cron"); next}
+		$1 ~ /^ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts)$/ {print > (d "/shunt"); next}
+		$1 ~ /^ss_acl_((ip|mac|name|mode|port|udp|quic)_[0-9]+|default_(mode|mode_format|ports|udp|quic))$/ {print > (d "/acl"); next}
+		$1 ~ /^(ss_heart_beat|ss_basic_(status|wait|webtest_ts|latency_val|latency_batch|action|tablet))$/ {next}
+		{print > (d "/core")}' "$dir/settings" || return 1
+	for group in core cron acl shunt; do
+		sort "$dir/$group" -o "$dir/$group" || return 1
+		digest=$(md5sum "$dir/$group") || return 1
+		printf '%s\n' "${digest%% *}"
+	done
+)
+
+save_apply_signature() {
+	[ -n "$1" ] || { rm -f "$FSS_APPLY_STATE"; return 1; }
+	(umask 077; printf '%s\n' "$1" >"$FSS_APPLY_STATE.$$" && mv -f "$FSS_APPLY_STATE.$$" "$FSS_APPLY_STATE")
+}
+
+saved_apply_scope() {
+	local old_core old_cron old_acl old_shunt core cron acl shunt
+	[ -s "$FSS_APPLY_STATE" ] || { echo full; return; }
+	{ read -r old_core && read -r old_cron && read -r old_acl && read -r old_shunt; } <"$FSS_APPLY_STATE" || { echo full; return; }
+	{ read -r core && read -r cron && read -r acl && read -r shunt; } <<-EOF || { echo full; return; }
+	$1
+	EOF
+	if [ -z "$core" ] || [ -z "$acl" ] || [ -z "$cron" ] || [ "$core" != "$old_core" ] || [ "$shunt" != "$old_shunt" ]; then echo full
+	elif [ "$acl" != "$old_acl" ] && [ "$cron" != "$old_cron" ]; then echo acl-cron
+	elif [ "$acl" != "$old_acl" ]; then echo acl
+	elif [ "$cron" != "$old_cron" ]; then echo cron
+	else echo unchanged; fi
+}
+
+# An existing shunt API update acknowledges its own rules only. ACL rows may
+# already be saved by another page but still be awaiting application.
+acknowledge_shunt_settings() {
+	local head shunt
+	head=$(sed -n '1,3p' "$FSS_APPLY_STATE" 2>/dev/null) || return 0
+	shunt=$(printf '%s\n' "$1" | sed -n '4p')
+	[ -n "$shunt" ] && [ -n "$head" ] || return 0
+	save_apply_signature "$head
+$shunt"
+}
+
+# Render the same ACL rules as startup into an iptables-restore transaction.
+# Only the plugin's client chains and the UDP ingress jump belong to this edit.
+acl_collect_rule() {
+	local table="$2" op="$3" arg
+	shift 3
+	case "$table" in nat|mangle|filter) ;; *) touch "$dir/error"; return 1 ;; esac
+	case "$op" in -A|-I|-C) ;; *) touch "$dir/error"; return 1 ;; esac
+	for arg in "$@"; do
+		case "$arg" in ''|*[!a-zA-Z0-9_./:,+!-]*) touch "$dir/error"; return 1 ;; esac
+	done
+	if [ "$op" = -C ]; then
+		grep -Fqx -- "-A $*" "$dir/$family.$table.new" || grep -Fqx -- "-I $*" "$dir/$family.$table.new"
+	else
+		printf '%s %s\n' "$op" "$*" >>"$dir/$family.$table.new" || { touch "$dir/error"; return 1; }
+	fi
+}
+
+acl_stage_family() {
+	local family="$1" bin prefix suffix table chain chains previous hook pos bridge version
+	bin=iptables; prefix=SHADOWSOCKS; suffix=""
+	if [ "$family" = 6 ]; then bin=ip6tables; prefix=SHADOWSOCKS6; suffix=6; fi
+	for table in nat mangle filter; do
+		chains="$prefix"
+		if [ "$table" = nat ]; then
+			[ "$family" != 4 ] || chains="$chains SHADOWSOCKS_EXT"
+			if [ "$ss_basic_dns_hijack" = 1 ]; then
+				for bridge in $VLAN_INDEXS; do chains="$chains ${prefix}_DNS_$bridge"; done
+			fi
+		fi
+		for version in old new; do printf '*%s\n' "$table" >"$dir/$family.$table.$version" || return 1; done
+		for chain in $chains; do
+			previous=$("$bin" -t "$table" -S "$chain") || return 1
+			printf '%s\n' "-F $chain" >>"$dir/$family.$table.old"
+			printf '%s\n' "$previous" | awk -v c="$chain" '$1=="-A" && $2==c' >>"$dir/$family.$table.old"
+			printf '%s\n' "-F $chain" >>"$dir/$family.$table.new"
+			case "$chain" in "$prefix"|SHADOWSOCKS_EXT)
+				local proto=udp; [ "$table" != nat ] || proto=tcp
+				echo "-A $chain -p $proto -m set --match-set ignlist$suffix dst -j RETURN" >>"$dir/$family.$table.new" ;;
+			esac
+		done
+	done
+	hook="-p udp -j $prefix"
+	previous=$("$bin" -t mangle -S PREROUTING) || return 1
+	pos=$(printf '%s\n' "$previous" | awk -v line="-A PREROUTING $hook" '$1=="-A"{n++} $0==line{print n;exit}')
+	if [ -z "$pos" ] && [ "$mangle" = 1 ]; then
+		echo "-A PREROUTING $hook" >>"$dir/$family.mangle.new"
+		echo "-D PREROUTING $hook" >>"$dir/$family.mangle.old"
+	elif [ -n "$pos" ] && [ "$mangle" != 1 ]; then
+		echo "-D PREROUTING $hook" >>"$dir/$family.mangle.new"
+		echo "-I PREROUTING $pos $hook" >>"$dir/$family.mangle.old"
+	fi
+	(
+		iptables() { acl_collect_rule "$@"; }
+		ip6tables() { acl_collect_rule "$@"; }
+		if [ "$family" = 4 ]; then
+			lan_access_control
+			apply_quic_block
+			append_default_acl4
+		else
+			resolve_ipv6_default_acl
+			local ipv6_ports="$IPV6_ACL_DEFAULT_PORTS"
+			[ "$ipv6_ports" != all ] || ipv6_ports=""
+			append_client_acl6 || exit 1
+		fi
+		dns_hijack_control "$family"
+	) || return 1
+	[ ! -e "$dir/error" ] || return 1
+	for table in nat mangle filter; do
+		for version in old new; do echo COMMIT >>"$dir/$family.$table.$version" || return 1; done
+	done
+}
+
+reload_client_firewall() (
+	umask 077
+	local dir=/var/run/fancyss-acl.$$ VLAN_INDEXS families=4 family table bin done_tables="" item rc
+	mkdir "$dir" || return 1
+	trap "rm -rf '$dir'" EXIT
+	trap 'exit 1' HUP INT TERM
+	VLAN_INDEXS=$(ifconfig | awk '/^br[0-9]+[[:space:]]/{print substr($1,3)}')
+	ipv6_proxy_enabled && families="4 6"
+	for family in $families; do acl_stage_family "$family" || return 1; done
+	for family in $families; do
+		bin=iptables-restore; [ "$family" != 6 ] || bin=ip6tables-restore
+		for table in nat mangle filter; do
+			if ! "$bin" -n <"$dir/$family.$table.new"; then
+				rc=1
+				for item in $done_tables; do
+					bin=iptables-restore; [ "${item%%.*}" != 6 ] || bin=ip6tables-restore
+					"$bin" -n <"$dir/$item.old" || { echo_date "恢复 $item 访问控制规则失败！"; rc=2; }
+				done
+				return "$rc"
+			fi
+			done_tables="$family.$table $done_tables"
+		done
+	done
+)
+
+
+plan_saved_settings() {
+	signature=$(apply_settings_signature) && scope=$(saved_apply_scope "$signature") || scope=full
+	[ "$scope" != full ] || return 0
+	ss_basic_status=$(dbus get ss_basic_status)
+	ss_basic_dns_plan=$(dbus get ss_basic_dns_plan)
+	ss_basic_dns_serverx=$(dbus get ss_basic_dns_serverx)
+	fss_wan_refresh
+	if ! wan_services_ready || [ ! -s "$WAN_STATE" ] || [ "$(cat "$WAN_STATE")" != "$(fss_wan_signature)" ]; then
+		scope=full
+	fi
+}
+
+
+apply_planned_scopes() {
+	local previous jobs rc=0
+	previous=$(cat "$FSS_APPLY_STATE") || return 1
+	case "$scope" in cron|acl-cron)
+		jobs=$(cru l) || return 1
+		jobs=$(printf '%s\n' "$jobs" | awk '$NF ~ /^#(ssupdate|ssnodeupdate|sslatencyjob|ss_reboot)#$/')
+		read_cron_settings || return 1 ;;
+	esac
+	# An interrupted commit must never leave a cache claiming the old rules are live.
+	rm -f "$FSS_APPLY_STATE" || return 1
+	case "$scope" in cron|acl-cron)
+		echo_date "局部应用：更新定时任务。"
+		write_cron_job && set_ss_reboot_job || rc=1 ;;
+	esac
+	if [ "$rc" = 0 ] && [ "$scope" != cron ]; then
+		echo_date "局部应用：更新访问控制防火墙规则。"
+		reload_client_firewall || rc=$?
+	fi
+	if [ "$rc" = 0 ]; then save_apply_signature "$signature"; return $?; fi
+	case "$scope" in cron|acl-cron) restore_cron_settings "$jobs" || rc=2 ;; esac
+	if [ "$rc" = 1 ]; then
+		save_apply_signature "$previous" || return 1
+		echo_date "局部应用失败，已保留原运行配置，可重新提交。"
+	else
+		echo_date "局部应用回滚失败，下次保存将完整应用配置。"
+	fi
+	return 1
+}
