@@ -2,6 +2,11 @@
 
 # fancyss script for asuswrt/merlin based router with software center
 
+. /koolshare/scripts/ss_admin_policy.sh
+case "$#:$1" in 1:ws|0:) ;; *)
+	fss_admin_uint "$1" && [ "$#" = 1 ] || { fss_admin_uint "$1" && fss_admin_reject_rpc "$1"; exit 1; } ;;
+esac
+
 source /koolshare/scripts/ss_base.sh
 [ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
 

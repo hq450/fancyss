@@ -2,6 +2,17 @@
 
 # fancyss script for asuswrt/merlin based router with software center
 
+. /koolshare/scripts/ss_admin_policy.sh
+if fss_admin_uint "$1"; then
+	case "$#:$2" in
+	1:) case "${FSS_ADMIN_RPC:-0}:$1" in 0:0|0:1|0:2|0:3) ;; *) fss_admin_reject_rpc "$1"; exit 1 ;; esac ;;
+	2:0|2:1|2:2|2:3|2:web_webtest|2:manual_webtest|2:close_latency_test|2:stop_webtest|2:clear_webtest|2:schedule_warm|2:schedule_node_direct_refresh) ;;
+	3:single_test) fss_admin_known_node "$3" || { fss_admin_reject_rpc "$1"; exit 1; } ;;
+	*) fss_admin_reject_rpc "$1"; exit 1 ;;
+	esac
+fi
+unset FSS_ADMIN_RPC
+
 source /koolshare/scripts/ss_base.sh
 source /koolshare/scripts/ss_webtest_gen.sh
 LOGTIME1=⌚$(TZ=UTC-8 date -R "+%H:%M:%S")
@@ -4318,16 +4329,16 @@ else
 	WEBTEST_ACTION_ARG="$2"
 fi
 
-case $1 in
-2)
+case "$#:$1" in
+1:2)
 	# start webtest by cron
 	clean_webtest
 	start_webtest
 	;;
-3)
+1:3)
 	set_latency_job
 	;;
-schedule_warm)
+1:schedule_warm)
 	mkdir -p /tmp/upload >/dev/null 2>&1
 	if wt_has_active_test_runner "$$"; then
 		wt_http_response "ok"
@@ -4339,7 +4350,7 @@ schedule_warm)
 	wt_http_response "ok"
 	exit 0
 	;;
-schedule_node_direct_refresh)
+1:schedule_node_direct_refresh)
 	mkdir -p /tmp/upload >/dev/null 2>&1
 	if wt_has_active_test_runner "$$"; then
 		wt_http_response "ok"
@@ -4350,23 +4361,6 @@ schedule_node_direct_refresh)
 	fi
 	wt_http_response "ok"
 	exit 0
-	;;
-warm_cache)
-	warm_webtest_cache
-	;;
-ensure_cache_ids_file)
-	shift
-	ensure_webtest_cache_nodes_file="$1"
-	[ -n "${ensure_webtest_cache_nodes_file}" ] || exit 1
-	WT_CACHE_LOGGING=0
-	LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
-	TMP2=/tmp/fancyss_webtest_cachework
-	mkdir -p "${TMP2}"
-	rm -rf "${TMP2}/node_cache" "${TMP2}/node_env" "${TMP2}/nodes_index.txt"
-	wt_ensure_webtest_cache_nodes_file "${ensure_webtest_cache_nodes_file}"
-	;;
-node_direct_refresh)
-	refresh_node_direct_after_schema2_change
 	;;
 esac
 

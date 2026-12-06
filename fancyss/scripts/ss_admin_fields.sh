@@ -1,0 +1,57 @@
+#!/bin/sh
+# Authenticated HTTP actions carry prospective fields as data, outside the
+# software centre's eager top-level "fields" writer. Validate before committing.
+fss_admin_fields_root=/var/run/fancyss-admin
+fss_admin_private_root() {
+	umask 077
+	mkdir -p "$1" && [ ! -L "$1" ] &&
+		[ "$(ls -nd "$1" | awk '{print $1 ":" $3}')" = drwx------:0 ]
+}
+fss_admin_new_form() {
+	local token
+	fss_admin_private_root "$fss_admin_fields_root" || return 1
+	token=$(fss_admin_random)
+	fss_admin_token "$token" && mkdir "$fss_admin_fields_root/$token" || return 1
+	echo "$token"
+}
+fss_admin_part_ok() {
+	[ -n "$1" ] && [ "${#1}" -le 512 ] || return 1
+	case "$1" in *[!A-Za-z0-9+/=]*) return 1 ;; esac
+}
+fss_admin_fields_commit() {
+	local dir="$1" op="$2" action="$3" inner
+	inner=$((80000000+$$%10000000))
+	[ "$inner" != "$rpc_id" ] || inner=$((inner+1))
+	# Keep values on the pipe and in private tmpfs. The existing native writer
+	# preserves the storage semantics for legacy fields and schema2 blobs.
+	/koolshare/bin/jq -ces --arg op "$op" --arg action "$action" --argjson id "$inner" '
+		def valid_key:
+			if $op == "test-settings" then
+				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
+			elif $op == "subscribe" and $action == "4" then . == "ss_base64_links"
+			elif $op == "subscribe" and ($action == "2" or $action == "3") then
+				test("^(ss_online_links|ssr_subscribe_mode|ss_basic_(online_links_proxy|sub_ai|sub_node_log|sub_keep_info_node|online_ua|node_update(_day|_hr)?|include|exclude|hy2_(up_speed|dl_speed|tfo_switch|cg_opt)))\\z")
+			elif $op == "subscribe" then false
+			else test("^(ss_|ssconf_|ssr_|fss_)[a-zA-Z0-9_]+\\z") end;
+		select(length==1) | .[0] | select(type=="object")
+		| select(all(to_entries[]; (.key|valid_key) and (.value|type=="string" or type=="number" or type=="boolean")))
+		| select((has("ss_basic_enable")|not) or .ss_basic_enable==(if $op=="stop" then "0" else "1" end))
+		| select($op!="test-settings" or all(to_entries[];
+			if .key=="ss_basic_furl" or .key=="ss_basic_curl" then (.value|test("^https?://[^[:space:]]+\\z") or .=="")
+			else (.value|tostring|test("^[0-9]+\\z")) end))
+		| {id:$id,method:"dummy_script.sh",params:[],fields:.}
+	' "$dir/fields" >"$dir/native.json" || return 1
+	local reply
+	reply=$(curl -fsS --noproxy '*' --max-time 30 -H 'Content-Type: application/json' --data-binary "@$dir/native.json" http://127.0.0.1:3030/_api/) || return 1
+	printf '%s' "$reply" | /koolshare/bin/jq -e --arg id "$inner" '(.result|tostring)==$id' >/dev/null
+}
+
+# Expire abandoned large forms five minutes after their last accepted chunk.
+fss_admin_touch_form() {
+	cut -d. -f1 /proc/uptime >"$1/time.$$" && mv -f "$1/time.$$" "$1/time"
+}
+fss_admin_form_live() {
+	local now last
+	now=$(cut -d. -f1 /proc/uptime) && read -r last <"$1/time" || return 1
+	fss_admin_uint "$last" && [ "$((now-last))" -ge 0 ] && [ "$((now-last))" -lt 300 ]
+}

@@ -1,0 +1,55 @@
+#!/bin/sh
+admin_ws_snapshot() {
+	local file="$1" prefix="$2"
+	awk -v prefix="$prefix" 'BEGIN {print prefix "_BEGIN__"}
+		{sub(/\r$/,""); chunk=chunk $0 "__FSS_NL__"}
+		NR%64==0 {print prefix "_CHUNK__" chunk; chunk=""}
+		END {if(chunk!="") print prefix "_CHUNK__" chunk; print prefix "_END__"}' "$file"
+}
+
+# Keep the cursor inside the socket process. Each bounded read (including the
+# next update on an already-open socket) needs a new firmware HTTP authorization.
+follow_updates() {
+	local file="$1" stream="$2" prefix="$3" inode lines from updates
+	inode=$(ls -i "$stream" 2>/dev/null | awk '{print $1}')
+	lines=0
+	[ ! -f "$stream" ] || lines=$(wc -l <"$stream")
+	if [ "$view" != "$previous_view" ] || [ "$inode" != "$previous_inode" ] || [ "$lines" -lt "$previous_lines" ]; then
+		if [ -f "$file" ]; then admin_ws_snapshot "$file" "$prefix"; fi
+	elif [ "$lines" -gt "$previous_lines" ]; then
+		from=$((previous_lines+1))
+		sed -n "${from},${lines}p" "$stream" | while IFS= read -r updates; do
+			if [ "$updates" = 'refresh>snapshot' ] && [ "$view" = test-live ]; then
+				[ ! -f "$file" ] || admin_ws_snapshot "$file" "$prefix"
+			else
+				printf '%s\n' "$updates"
+			fi
+		done
+	fi
+	previous_inode=$inode; previous_lines=$lines
+}
+
+fss_admin_show_view() {
+	local data=/tmp/upload
+	case "$1" in
+	ping) echo ws_ok ;;
+	status) sh /koolshare/scripts/ss_status.sh ws ;;
+	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;
+	status-cache) [ ! -f "$data/ss_status.txt" ] || cat "$data/ss_status.txt" ;;
+	process) sh /koolshare/scripts/ss_proc_status.sh ws ;;
+	shunt) sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
+	log-plugin) [ ! -f "$data/ss_log.txt" ] || cat "$data/ss_log.txt" ;;
+	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || cat "$data/ss_subscribe_log.txt" ;;
+	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;
+	test-backup) [ ! -f "$data/webtest_bakcup.txt" ] || cat "$data/webtest_bakcup.txt" ;;
+	history-foreign) follow_updates "$data/ssf_status.txt" "$data/ssf_status.stream" __FSS_SNAPSHOT ;;
+	history-china) follow_updates "$data/ssc_status.txt" "$data/ssc_status.stream" __FSS_SNAPSHOT ;;
+	test-live) follow_updates "$data/webtest.txt" "$data/webtest.stream" __FSS_WEBTEST_SNAPSHOT ;;
+	history-foreign-file) [ ! -f "$data/ssf_status.txt" ] || cat "$data/ssf_status.txt" ;;
+	history-china-file) [ ! -f "$data/ssc_status.txt" ] || cat "$data/ssc_status.txt" ;;
+	log-import) [ ! -f "$data/ss_import_$2.log" ] || cat "$data/ss_import_$2.log" ;;
+	test-node)
+		[ ! -f "$data/webtest.txt" ] || awk -F '>' -v n="$2" '$1==n{v=$0} END{if(v!="")print v}' "$data/webtest.txt"
+		;;
+	esac
+}

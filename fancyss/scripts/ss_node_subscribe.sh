@@ -1,6 +1,20 @@
 #!/bin/sh
 
 # fancyss subscribe script for asuswrt/merlin based router with software center
+. /koolshare/scripts/ss_admin_policy.sh
+case "$1" in
+fancyss) [ "$#" = 2 ] && [ "$2" = 3 ] || exit 1 ;;
+0|1|2|3|4|5)
+	if [ "${FSS_ADMIN_RPC:-0}" = 1 ]; then
+		(shift; fss_admin_control_allowed subscribe "$@") || { fss_admin_reject_rpc "$1"; exit 1; }
+	else
+		fss_admin_control_allowed subscribe "$@" || exit 1
+	fi ;;
+*)
+	fss_admin_uint "$1" || exit 1
+	(shift; fss_admin_control_allowed subscribe "$@") || { fss_admin_reject_rpc "$1"; exit 1; } ;;
+esac
+
 source /koolshare/scripts/base.sh
 source /koolshare/scripts/ss_node_common.sh
 [ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
@@ -340,9 +354,17 @@ sub_collect_active_link_hashes_from_profiles_file() {
 	done < "${profiles_file}"
 }
 
+sub_requested_profile() {
+	if [ "${SUB_RPC_PROFILE_EXPLICIT:-0}" = 1 ] || [ -n "${SUB_SELECTED_PROFILE_ID:-}" ]; then
+		printf '%s' "${SUB_SELECTED_PROFILE_ID:-}"
+	else
+		dbus get "${SUB_PROFILE_TMP_SYNC_ID_KEY}"
+	fi
+}
+
 sub_prepare_enabled_profiles_file() {
 	local output_file="$1"
-	local selected_id="${SUB_SELECTED_PROFILE_ID:-$(dbus get ${SUB_PROFILE_TMP_SYNC_ID_KEY})}"
+	local selected_id="$(sub_requested_profile)"
 	local tmp_file=""
 
 	[ -n "${output_file}" ] || return 1
@@ -7843,7 +7865,7 @@ start_node_subscribe(){
 	echo_date "⚙️初始化订阅环境..."
 	sub_refresh_node_state
 	sub_reset_active_profile_context
-	selected_profile_id="${SUB_SELECTED_PROFILE_ID:-$(dbus get ${SUB_PROFILE_TMP_SYNC_ID_KEY})}"
+	selected_profile_id="$(sub_requested_profile)"
 	SUB_SINGLE_PROFILE_SYNC=0
 	profiles_file="${DIR}/active_profiles.tsv"
 	if type subprof_enabled_profile_count_fast >/dev/null 2>&1; then
@@ -8172,7 +8194,12 @@ start_offline_update() {
 }
 
 SUB_SELECTED_PROFILE_ID=""
-if [ "$1" = "5" ] && [ "$#" -le 2 ]; then
+SUB_RPC_PROFILE_EXPLICIT=${FSS_ADMIN_RPC:-0}
+unset FSS_ADMIN_RPC
+if [ "$SUB_RPC_PROFILE_EXPLICIT" = 1 ]; then
+	SH_ARG="$2"; WEB_ACTION=1
+	case "$2" in 3) SUB_SELECTED_PROFILE_ID="$3" ;; 5) SUB_IMPORT_TOKEN="$3" ;; esac
+elif [ "$1" = "5" ] && [ "$#" -le 2 ]; then
 	SH_ARG=5
 	WEB_ACTION=0
 	SUB_IMPORT_TOKEN="$2"

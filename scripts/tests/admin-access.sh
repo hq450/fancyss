@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Check the fixed admission rules and private-field validation without router state.
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd)
+. "$root/fancyss/scripts/ss_admin_policy.sh"
+accept() { "$@" || { echo "unexpected rejection: $1" >&2; exit 1; }; }
+reject() { if "$@"; then echo "unexpected admission: $1" >&2; exit 1; fi; }
+
+for view in history-foreign-file history-china-file ping status status-native status-cache process shunt log-plugin log-subscribe history-foreign history-china test-cache test-backup test-live; do
+    accept fss_admin_view_allowed "$view"
+    reject fss_admin_view_allowed "$view" extra
+done
+for action in start start_shunt_hot stop test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
+    accept fss_admin_control_allowed "$action"
+    reject fss_admin_view_allowed "$action"
+    reject fss_admin_control_allowed "$action" extra
+done
+for id in 1 13 237; do
+    accept fss_admin_view_allowed test-node "$id"
+    accept fss_admin_control_allowed test-single "$id"
+done
+for id in '' 0 001 12345678901 abc '1 2'; do
+    reject fss_admin_view_allowed test-node "$id"
+    reject fss_admin_control_allowed test-single "$id"
+done
+accept fss_admin_control_allowed subscribe 3 airport_1
+accept fss_admin_control_allowed subscribe 5 0123456789abcdef0123456789abcdef
+reject fss_admin_control_allowed subscribe 5 short
+reject fss_admin_control_allowed subscribe 0 extra
+reject fss_admin_control_allowed subscribe 3 'wrong/path'
+reject fss_admin_control_allowed unknown-operation
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# Exercise the actual jq filter. The stand-in native writer records just the
+# request it would receive, and must be untouched on every validation failure.
+sed "s@/koolshare/bin/jq@$(command -v jq)@g" "$root/fancyss/scripts/ss_admin_fields.sh" >"$tmp/lib"
+. "$tmp/lib"
+rpc_id=91372
+curl() {
+    local source
+    for source in "$@"; do
+        if [[ $source == @* ]]; then
+            cp "${source#@}" "$tmp/written"
+            jq -c '{result:(.id|tostring)}' "$tmp/written"
+            return
+        fi
+    done
+    return 1
+}
+printf '%s' '{"ss_basic_enable":"1","ss_basic_mode":"2"}' >"$tmp/fields"
+accept fss_admin_fields_commit "$tmp" start ''
+jq -e '.method=="dummy_script.sh" and .fields.ss_basic_enable=="1"' "$tmp/written" >/dev/null
+for bad in '{"outside":"value"}' '{"ss_basic_enable":"0"}' '{"ss_basic_mode":[]}' '[]' '{} {}'; do
+    rm -f "$tmp/written"
+    printf '%s' "$bad" >"$tmp/fields"
+    reject fss_admin_fields_commit "$tmp" start ''
+    test ! -e "$tmp/written"
+done
+printf '%s' '{"ss_base64_links":"fixture"}' >"$tmp/fields"
+accept fss_admin_fields_commit "$tmp" subscribe 4
+reject fss_admin_fields_commit "$tmp" subscribe 3
+printf '%s' '{"ss_basic_lt_web_time":"30","ss_basic_furl":"https://example.test/204"}' >"$tmp/fields"
+accept fss_admin_control_allowed test-settings 3
+reject fss_admin_control_allowed test-settings 4
+accept fss_admin_fields_commit "$tmp" test-settings 3
+printf '%s' '{"ss_basic_lt_web_time":"tomorrow"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" test-settings 0
+printf '%s' '{"ss_basic_enable":"1"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" test-settings 0
+fss_admin_touch_form "$tmp"
+accept fss_admin_form_live "$tmp"
+echo 0 >"$tmp/time"
+reject fss_admin_form_live "$tmp"
+# The browser expresses a full refresh with an empty selection. A previous
+# legacy selection must only affect callers using the old dispatch contract.
+source <(sed -n '/^sub_requested_profile() {/,/^}/p' "$root/fancyss/scripts/ss_node_subscribe.sh")
+dbus() { test "$1:$2" = "get:ss_subscribe_profile_selected" && printf '%s' previous; }
+SUB_PROFILE_TMP_SYNC_ID_KEY=ss_subscribe_profile_selected
+SUB_SELECTED_PROFILE_ID=""
+SUB_RPC_PROFILE_EXPLICIT=1
+test -z "$(sub_requested_profile)"
+SUB_SELECTED_PROFILE_ID=current
+test "$(sub_requested_profile)" = current
+SUB_SELECTED_PROFILE_ID=""
+SUB_RPC_PROFILE_EXPLICIT=0
+test "$(sub_requested_profile)" = previous
+echo 'management operation and field admission checks passed'

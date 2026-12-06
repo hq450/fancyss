@@ -718,6 +718,7 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js"></script>
+<script src="/res/ss-admin.js"></script>
 <script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
@@ -895,8 +896,6 @@ var subscribeImportUploading = false;
 var subscribeLogFileUrl = "/_temp/ss_subscribe_log.txt";
 var subscribeProfilesLoading = false;
 var subscribeLogLayerIndex = null;
-var subscribeLogWs = null;
-var subscribeLogWsFallbackTimer = null;
 var subscribeLogRefreshNodesAfterDone = false;
 var subscribeLogTaskDone = false;
 var subscribeLogCloseCountdown = -1;
@@ -3590,7 +3589,7 @@ function start_shunt_stats_ws() {
 	}
 	shuntStatsWsClosing = false;
 	shuntStatsWsReceived = false;
-	shuntStatsWs = new WebSocket("ws://" + hostname + ":803/");
+	shuntStatsWs = fssAdminSocket();
 	shuntStatsWsOpenTimer = setTimeout(function() {
 		if (!shuntStatsWsReceived) {
 			fallback_shunt_stats_ws();
@@ -3599,7 +3598,7 @@ function start_shunt_stats_ws() {
 	shuntStatsWs.onopen = function() {
 		clear_shunt_stats_ws_timers();
 		try {
-			shuntStatsWs.send("sh /koolshare/scripts/ss_shunt_stats.sh follow_ws");
+			shuntStatsWs.send("shunt");
 		} catch (e) {
 			fallback_shunt_stats_ws();
 			return;
@@ -3653,44 +3652,12 @@ function schedule_shunt_stats_refresh(immediate) {
 	shuntStatsTimer = setTimeout(fetch_shunt_stats_http, immediate ? 0 : SHUNT_STATS_REFRESH_INTERVAL);
 }
 function fetch_shunt_stats_http() {
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "ss_conf.sh", "params": ["shunt_stats"], "fields": {}};
-	if (!should_run_shunt_stats_live()) {
-		stop_shunt_stats_runtime();
-		return;
-	}
-	if (shuntStatsRequestPending) {
-		schedule_shunt_stats_refresh(false);
-		return;
-	}
+	if (!should_run_shunt_stats_live()) { stop_shunt_stats_runtime(); return; }
+	if (shuntStatsRequestPending) { schedule_shunt_stats_refresh(false); return; }
 	shuntStatsRequestPending = true;
-	$.ajax({
-		type: "POST",
-		cache: false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		success: function(response) {
-			if (!response || response.result != id) {
-				shuntStatsRequestPending = false;
-				schedule_shunt_stats_refresh(false);
-				return;
-			}
-			$.ajax({
-				url: "/_temp/ss_shunt_stats.json?_=" + new Date().getTime(),
-				type: "GET",
-				cache: false,
-				dataType: "text",
-				success: function(res) {
-					apply_shunt_stats_payload(res);
-				},
-				complete: function() {
-					shuntStatsRequestPending = false;
-					schedule_shunt_stats_refresh(false);
-				}
-			});
-		},
-		error: function() {
+	fssAdminRead("shunt", {
+		success: function(data) { apply_shunt_stats_payload(data.trim().split("\n").pop()); },
+		complete: function() {
 			shuntStatsRequestPending = false;
 			schedule_shunt_stats_refresh(false);
 		}
@@ -4612,7 +4579,7 @@ function invalidate_schema2_webtest_results() {
 		type: "POST",
 		cache:false,
 		url: "/_api/",
-		data: JSON.stringify({"id": id, "method": "ss_webtest.sh", "params":["clear_webtest"], "fields": {}}),
+		data: JSON.stringify({"id": id, "method": "ss_admin.sh", "params":["run,test-clear"], "fields": {}}),
 		dataType: "json"
 	});
 }
@@ -4631,7 +4598,7 @@ function schedule_schema2_node_direct_refresh() {
 			type: "POST",
 			cache:false,
 			url: "/_api/",
-			data: JSON.stringify({"id": id, "method": "ss_webtest.sh", "params":["schedule_node_direct_refresh"], "fields": {}}),
+			data: JSON.stringify({"id": id, "method": "ss_admin.sh", "params":["run,node-direct-refresh"], "fields": {}}),
 			dataType: "json"
 		});
 	}, 200);
@@ -4651,7 +4618,7 @@ function schedule_schema2_webtest_warm() {
 			type: "POST",
 			cache:false,
 			url: "/_api/",
-			data: JSON.stringify({"id": id, "method": "ss_webtest.sh", "params":["schedule_warm"], "fields": {}}),
+			data: JSON.stringify({"id": id, "method": "ss_admin.sh", "params":["run,test-warm"], "fields": {}}),
 			dataType: "json"
 		});
 	}, 200);
@@ -5475,7 +5442,7 @@ function bind_sslinks_logged_in_actions() {
 }
 function poll_sslinks_auto_subscribe(profileId, startTs, attempt) {
 	attempt = attempt || 0;
-	$.ajax({
+	fssAdminFile({
 		type: "GET",
 		url: '/_temp/ss_subscribe_log.txt?_=' + new Date().getTime(),
 		dataType: 'text',
@@ -5521,26 +5488,17 @@ function start_sslinks_auto_subscribe(profileId) {
 	}
 	set_sslinks_layer_overlay(true, "登录成功，检测ssLinks账户信息，获得有效订阅1个，开始自动订阅。", false);
 	clear_text_file_poll_state("subscribe_log");
-	var id = parseInt(Math.random() * 100000000);
-	var fields = {"ss_subscribe_profile_selected": profileId};
-	$.ajax({
-		type: "POST",
-		cache: false,
-		url: "/_api/",
-		data: JSON.stringify({"id": id, "method": "ss_node_subscribe.sh", "params": ["3"], "fields": fields}),
-		dataType: "json",
-		success: function(response) {
+	var id = 100 + Math.floor(Math.random() * 99999900);
+	fssAdminControl(id, ["subscribe","3",String(profileId)], {}, function(response) {
 			if (response && String(response.result) == String(id)) {
 				poll_sslinks_auto_subscribe(profileId, Date.now(), 0);
 				return;
 			}
 			set_sslinks_layer_overlay(false);
 			$("#sslinks_login_result").html(render_sslinks_login_result({ok: false, message: "自动订阅任务提交异常，请稍后在订阅管理中手动同步。"}));
-		},
-		error: function() {
+		}, function() {
 			set_sslinks_layer_overlay(false);
 			$("#sslinks_login_result").html(render_sslinks_login_result({ok: false, message: "自动订阅任务提交失败，请检查软件中心接口。"}));
-		}
 	});
 }
 function show_sslinks_login_form() {
@@ -6414,9 +6372,6 @@ function delete_subscription_profile(profileId) {
 function sync_subscription_profiles(profileId) {
 	var dbus_post = {};
 	db_ss["ss_basic_action"] = "13";
-	if (profileId) {
-		dbus_post["ss_subscribe_profile_selected"] = profileId;
-	}
 	push_subscription_data("3", dbus_post, profileId ? "同步订阅配置" : "同步全部订阅配置", profileId || "", true);
 	return false;
 }
@@ -6895,7 +6850,7 @@ function try_ws_connect(probeOnly){
 		return false;
 	}
 	ws_probe_pending = true;
-	wss = new WebSocket("ws://" + hostname + ":803/");
+	wss = fssAdminSocket();
 	var ws_test_done = false;
 	var ws_test_timer = setTimeout(function() {
 		if (ws_test_done){
@@ -6912,12 +6867,12 @@ function try_ws_connect(probeOnly){
 		if (!probeOnly) {
 			get_ss_status(false);
 		}
-	}, 1000);
+	}, 4000);
 	wss.onopen = function() {
 		if (ws_test_done){
 			return;
 		}
-		wss.send("echo ws_ok");
+		wss.send("ping");
 	};
 	wss.onerror = function(event) {
 		if (ws_test_done){
@@ -6944,8 +6899,8 @@ function try_ws_connect(probeOnly){
 		ws_test_done = true;
 		clearTimeout(ws_test_timer);
 		ws_probe_pending = false;
-		ws_flag = 1;
-		wss_open = 1;
+		ws_flag = event.data === "ws_ok" ? 1 : 0;
+		wss_open = ws_flag;
 		//console.log('ws_test message_ok!');
 		try {
 			wss.close();
@@ -7792,153 +7747,8 @@ function save() {
 	}
 	//console.log("post_dbus", post_dbus);
 
-	if(dbus["ss_basic_enable"] == "1"){
-		if(is_ws_available()){
-			//console.log("push_data_ws");
-			push_data_ws("ss_config.sh", submit_arg,  post_dbus);
-		}else{
-			//console.log("push_data_httpd");
-			push_data("ss_config.sh", submit_arg,  post_dbus);
-		}
-	}else{
-		if(is_ws_available()){
-			push_data_ws("ss_config.sh", "stop",  post_dbus);
-		}else{
-			push_data("ss_config.sh", "stop",  post_dbus);
-		}
-	}
+	push_data("ss_config.sh", dbus["ss_basic_enable"] == "1" ? submit_arg : "stop", post_dbus);
 }
-function push_data_ws(script, arg, obj, flag, ws_cmd){
-	// just push data, show log through ws
-	var id = parseInt(Math.random() * 100000000);
-	var postData;
-	var resolvedWsCmd = ws_cmd || "";
-	var wsCommandStarted = false;
-	var wsCommandFinished = false;
-	var wsFallbackStarted = false;
-	var wsFallbackTimer = null;
-	var fallbackToHttp = function() {
-		push_data(script, arg, obj, flag);
-	};
-	var clearWsFallbackTimer = function() {
-		if (wsFallbackTimer) {
-			clearTimeout(wsFallbackTimer);
-			wsFallbackTimer = null;
-		}
-	};
-	var startLogPollFallback = function(reason) {
-		if (wsFallbackStarted || wsCommandFinished) {
-			return;
-		}
-		wsFallbackStarted = true;
-		clearWsFallbackTimer();
-		if (reason) {
-			E('log_content3').value += reason + '\n';
-			E("log_content3").scrollTop = E("log_content3").scrollHeight;
-		}
-		get_realtime_log();
-	};
-	var armWsFallbackTimer = function() {
-		clearWsFallbackTimer();
-		if (!wsCommandStarted || wsCommandFinished) {
-			return;
-		}
-		wsFallbackTimer = setTimeout(function() {
-			if (wsCommandStarted && !wsCommandFinished) {
-				startLogPollFallback("WebSocket日志长时间无更新，切换为日志文件轮询...");
-			}
-		}, 15000);
-	};
-	if (!is_ws_available()) {
-		fallbackToHttp();
-		return;
-	}
-	if (script == "ss_config.sh") {
-		attach_schema2_postsave_marker(obj);
-		postData = {"id": id, "method": "dummy_script.sh", "params":[], "fields": obj};
-	} else {
-		postData = build_schema2_postsave_request(id, obj) || {"id": id, "method": "dummy_script.sh", "params":[], "fields": obj};
-	}
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		success: function(response){
-			if(response.result == id){
-				// run command through ws
-				ws = new WebSocket("ws://" + hostname + ":803/");
-				ws.onopen = function() {
-					//console.log('ws：成功建立websocket链接，开始获取启动日志...');
-					if (resolvedWsCmd) {
-						ws.send(resolvedWsCmd);
-					} else if (script == "ss_config.sh") {
-						ws.send(script + " " + arg);
-					} else {
-						ws.send(". " + script + " " + arg);
-					}
-					wsCommandStarted = true;
-					armWsFallbackTimer();
-					if (flag != "1" && flag != "2"){
-						showSSLoadingBar();
-					}
-				};
-				ws.onclose = function() {
-					if (wsCommandStarted && !wsCommandFinished) {
-						startLogPollFallback("WebSocket日志连接已断开，切换为日志文件轮询...");
-					}
-				};
-				ws.onerror = function(event) {
-					if (wsCommandStarted) {
-						startLogPollFallback("WebSocket日志连接异常，切换为日志文件轮询...");
-					} else {
-						fallbackToHttp();
-					}
-				};
-				ws.onmessage = function(event) {
-					armWsFallbackTimer();
-					var wsMsg = String(event.data || "");
-					if (wsFallbackStarted) {
-						if(wsMsg.indexOf("XU6J03M6") != -1 || wsMsg == "fancyss"){
-							wsCommandFinished = true;
-							clearWsFallbackTimer();
-							try { ws.close(); } catch (e) {}
-						}
-						return;
-					}
-					if(wsMsg.indexOf("XU6J03M6") != -1){
-						wsCommandFinished = true;
-						clearWsFallbackTimer();
-						var cleanMsg = wsMsg.myReplace("XU6J03M6", " ").replace(/^\s+|\s+$/g, "");
-						if(cleanMsg){
-							E('log_content3').value += cleanMsg + '\n';
-						}
-						E("ok_button").style.display = "";
-						count_down_close();
-						ws.close();
-					}else if(wsMsg == "fancyss"){
-						wsCommandFinished = true;
-						clearWsFallbackTimer();
-						ws.close();
-						if (flag == "1"){
-							refreshpage();
-						}
-					}else{
-						E('log_content3').value += wsMsg + '\n';
-					}
-					E("log_content3").scrollTop = E("log_content3").scrollHeight;
-				};
-			}else{
-				fallbackToHttp();
-			}
-		},
-		error: function() {
-			fallbackToHttp();
-		}
-	});
-}
-
 function should_touch_shunt_rule_ts(nextFields){
 	if (!nextFields) return false;
 	if (!db_ss["ss_basic_shunt_rule_ts"]) return true;
@@ -8061,7 +7871,7 @@ function poll_text_file(opts){
 			state.timer = null;
 		}
 	}
-	$.ajax({
+	fssAdminFile({
 		url: opts.url,
 		type: opts.type || "GET",
 		dataType: opts.dataType || "text",
@@ -8104,33 +7914,24 @@ function push_data(script, arg, obj, flag){
 		attach_schema2_postsave_marker(obj);
 	}
 	var postData = {"id": id, "method": script, "params":[arg], "fields": obj};
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		beforeSend: function() {
-			if (actionProfile.logMode == "realtime") {
-				E('log_content3').value = "";
-				schedule_realtime_log_start(actionProfile.logDelay);
-			}
-		},
-		success: function(response){
-			if(response.result == id){
-				if(flag && flag == "1"){
-					refreshpage();
-				}else if(flag && flag == "2"){
-					//continue;
-					//do nothing
-				}else{
-					if (actionProfile.logMode != "realtime") {
-						get_realtime_log();
-					}
-				}
-			}
+	if (script === "dummy_script.sh") postData = build_schema2_postsave_request(id, obj) || postData;
+	function before() {
+		if (actionProfile.logMode == "realtime") {
+			E('log_content3').value = "";
+			schedule_realtime_log_start(actionProfile.logDelay);
 		}
-	});
+	}
+	function success(response) {
+		if(response.result != id) return;
+		if(flag == "1") refreshpage();
+		else if(flag != "2" && actionProfile.logMode != "realtime") get_realtime_log();
+	}
+	before();
+	if (script == "ss_config.sh") {
+		fssAdminControl(id, [arg], obj, success);
+		return;
+	}
+	$.ajax({type:"POST",cache:false,url:"/_api/",data:JSON.stringify(postData),dataType:"json",success:success});
 }
 function get_subscription_log_layero() {
 	if (subscribeLogLayerIndex === null || typeof layer == "undefined") {
@@ -8257,7 +8058,7 @@ function open_subscription_log_layer(title) {
 		end: function() {
 			clear_subscription_log_close_countdown();
 			clear_text_file_poll_state("subscribe_log");
-			close_subscription_log_ws();
+
 			finish_subscription_log_with_refresh();
 			subscribeLogLayerIndex = null;
 			subscribeLogTaskDone = false;
@@ -8265,18 +8066,7 @@ function open_subscription_log_layer(title) {
 		}
 	});
 }
-function close_subscription_log_ws() {
-	if (subscribeLogWsFallbackTimer) {
-		clearTimeout(subscribeLogWsFallbackTimer);
-		subscribeLogWsFallbackTimer = null;
-	}
-	if (subscribeLogWs) {
-		try {
-			subscribeLogWs.close();
-		} catch (e) {}
-		subscribeLogWs = null;
-	}
-}
+
 function finish_subscription_log_with_refresh() {
 	if (subscribeLogRefreshNodesAfterDone) {
 		subscribeLogRefreshNodesAfterDone = false;
@@ -8339,201 +8129,33 @@ function poll_subscription_log(reset) {
 	});
 }
 function start_subscription_log_http() {
-	close_subscription_log_ws();
+
 	poll_subscription_log(true);
 }
-function start_subscription_log_stream(action, profileId, fallbackRunner) {
-	var retArea = E("submgr_log_textarea");
-	var statusEl = E("submgr_log_status");
-	var commandSent = false;
-	var fallbackStarted = false;
-	function fallback_to_http() {
-		if (fallbackStarted) {
-			return;
-		}
-		fallbackStarted = true;
-		if (!commandSent && typeof fallbackRunner == "function") {
-			close_subscription_log_ws();
-			fallbackRunner();
-			return;
-		}
-		start_subscription_log_http();
-	}
-	if (!is_ws_available()) {
-		fallback_to_http();
-		return;
-	}
-	close_subscription_log_ws();
-	if (statusEl) {
-		statusEl.innerHTML = "正在建立 WebSocket 日志通道...";
-	}
-	subscribeLogWs = new WebSocket("ws://" + hostname + ":803/");
-	subscribeLogWsFallbackTimer = setTimeout(function() {
-		if (subscribeLogWs) {
-			fallback_to_http();
-		}
-	}, 2500);
-	subscribeLogWs.onopen = function() {
-		if (subscribeLogWsFallbackTimer) {
-			clearTimeout(subscribeLogWsFallbackTimer);
-			subscribeLogWsFallbackTimer = null;
-		}
-		if (statusEl) {
-			statusEl.innerHTML = "订阅任务运行中...";
-		}
-		try {
-			commandSent = true;
-			subscribeLogWs.send("env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 sh /koolshare/scripts/ss_node_subscribe.sh " + String(action || "3") + (profileId ? (" " + String(profileId)) : ""));
-		} catch (e) {
-			commandSent = false;
-			fallback_to_http();
-		}
-	};
-	subscribeLogWs.onerror = function() {
-		fallback_to_http();
-	};
-	subscribeLogWs.onmessage = function(event) {
-		var msg = String(event.data || "");
-		if (!retArea) {
-			close_subscription_log_ws();
-			return;
-		}
-		if (msg.indexOf("XU6J03M6") != -1) {
-			var cleanMsg = msg.myReplace("XU6J03M6", " ");
-			if (cleanMsg) {
-				retArea.value += cleanMsg + '\n';
-			}
-			retArea.scrollTop = retArea.scrollHeight;
-			if (statusEl) {
-				statusEl.innerHTML = "订阅任务已完成";
-			}
-			finish_subscription_log_with_refresh();
-			finish_subscription_log_task();
-			close_subscription_log_ws();
-			return;
-		}
-		retArea.value += msg + '\n';
-		retArea.scrollTop = retArea.scrollHeight;
-	};
-	subscribeLogWs.onclose = function() {
-		if (subscribeLogWsFallbackTimer) {
-			clearTimeout(subscribeLogWsFallbackTimer);
-			subscribeLogWsFallbackTimer = null;
-		}
-		subscribeLogWs = null;
-	};
-}
 function push_subscription_data(action, obj, title, profileId, affectsNodeList) {
-	var id = parseInt(Math.random() * 100000000);
-	var useWsLog = is_ws_available();
-	var postData = {"id": id, "method": "ss_node_subscribe.sh", "params": [action], "fields": obj || {}};
+	var id = 100 + Math.floor(Math.random()*99999900);
+	action = String(action);
+	var params = ["subscribe", action];
+	if (profileId) params.push(String(profileId));
 	subscribeLogFileUrl = "/_temp/ss_subscribe_log.txt";
-	if (action == "5") {
+	if (action === "5") {
 		if (!/^[a-f0-9]{32}$/.test(profileId)) return;
-		postData.params.push(profileId);
 		subscribeLogFileUrl = "/_temp/ss_import_" + profileId + ".log";
 	}
-	var fields = obj || {};
 	clear_text_file_poll_state("subscribe_log");
 	subscribeLogRefreshNodesAfterDone = !!affectsNodeList;
-	function begin_http_subscription(skipOpen) {
-		$.ajax({
-		type: "POST",
-		cache: false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		beforeSend: function() {
-			if (!skipOpen) {
-				open_subscription_log_layer(title || "订阅更新日志");
-			}
-		},
-		success: function(response) {
-			var statusEl = E("submgr_log_status");
-				if (response && String(response.result) == String(id)) {
-					if (statusEl) {
-						statusEl.innerHTML = "订阅任务已开始，正在获取日志...";
-					}
-					start_subscription_log_http();
-					return;
-				}
-			if (statusEl) {
-				statusEl.innerHTML = "订阅任务提交异常";
-			}
-			unlock_subscription_log_close_button();
-		},
-		error: function() {
-			var retArea = E("submgr_log_textarea");
-			var statusEl = E("submgr_log_status");
-			if (retArea) {
-				retArea.value += (retArea.value ? "\n" : "") + "订阅任务提交失败，请检查软件中心接口。";
-			}
-			if (statusEl) {
-				statusEl.innerHTML = "订阅任务提交失败";
-			}
-			unlock_subscription_log_close_button();
-		}
-		});
+	open_subscription_log_layer(title || "订阅更新日志");
+	function failed() {
+		var el = E("submgr_log_status");
+		if (el) el.textContent = "订阅任务未确认";
+		unlock_subscription_log_close_button();
 	}
-	function has_fields(fields) {
-		for (var key in fields) {
-			if (fields.hasOwnProperty(key)) {
-				return true;
-			}
-		}
-		return false;
-	}
-	function prepare_ws_fields(next) {
-		if (!has_fields(fields)) {
-			next();
-			return;
-		}
-		var writeId = parseInt(Math.random() * 100000000);
-		var statusEl = E("submgr_log_status");
-		var retArea = E("submgr_log_textarea");
-		if (statusEl) {
-			statusEl.innerHTML = "正在提交订阅参数...";
-		}
-		$.ajax({
-			type: "POST",
-			cache: false,
-			url: "/_api/",
-			data: JSON.stringify({"id": writeId, "method": "dummy_script.sh", "params": [], "fields": fields}),
-			dataType: "json",
-			success: function(response) {
-				if (response && String(response.result) == String(writeId)) {
-					next();
-					return;
-				}
-				if (retArea) {
-					retArea.value += (retArea.value ? "\n" : "") + "订阅参数提交异常，已停止任务。";
-				}
-				if (statusEl) {
-					statusEl.innerHTML = "订阅参数提交异常";
-				}
-				unlock_subscription_log_close_button();
-			},
-			error: function() {
-				if (retArea) {
-					retArea.value += (retArea.value ? "\n" : "") + "订阅参数提交失败，请检查软件中心接口。";
-				}
-				if (statusEl) {
-					statusEl.innerHTML = "订阅参数提交失败";
-				}
-				unlock_subscription_log_close_button();
-			}
-		});
-	}
-	if (useWsLog) {
-		open_subscription_log_layer(title || "订阅更新日志");
-		prepare_ws_fields(function() {
-			start_subscription_log_stream(action, profileId || "", function() {
-				begin_http_subscription(true);
-			});
-		});
-		return;
-	}
-	begin_http_subscription(false);
+	fssAdminControl(id, params, obj, function(response) {
+		if (String(response.result) !== String(id)) { failed(); return; }
+		var el = E("submgr_log_status");
+		if (el) el.textContent = "订阅任务已开始，正在获取日志...";
+		start_subscription_log_http();
+	}, failed);
 }
 function persist_shunt_local_fields(fields, successText) {
 	var id = parseInt(Math.random() * 100000000);
@@ -8979,11 +8601,7 @@ function verifyFields(r) {
 	if ( trid == "ss_basic_qrcode" || trid == "ss_basic_dragable" || trid == "ss_basic_tablet" || trid == "ss_basic_noserver" || trid == "ss_basic_node_cards") {
 		var dbus_post = {};
 		dbus_post[trid] = E(trid).checked ? '1' : '0';
-		if(is_ws_available()){
-			push_data_ws("ss_dummy.sh", "", dbus_post, "1");
-		}else{
-			push_data("dummy_script.sh", "", dbus_post, "1");
-		}
+		push_data("dummy_script.sh", "", dbus_post, "1");
 		if ($("#tablet_1").is(":visible")) {
 			refresh_html();
 		}
@@ -8991,11 +8609,7 @@ function verifyFields(r) {
 	if ( $(r).attr("id") == "ss_adv_sub" ) {
 		var dbus_post = {};
 		dbus_post["ss_adv_sub"] = E("ss_adv_sub").checked ? '1' : '0';
-		if(is_ws_available()){
-			push_data_ws("ss_dummy.sh", "", dbus_post, "2");
-		}else{
-			push_data("dummy_script.sh", "", dbus_post, "2");
-		}
+		push_data("dummy_script.sh", "", dbus_post, "2");
 	}
 	sync_chinadns_ipv6_drop_proxy_ui();
 	if (E("ACL_table")) {
@@ -12637,19 +12251,11 @@ function save_latency_sett(){
 		//console.log(post_dbus);
 		//now post
 		var id = parseInt(Math.random() * 100000000);
-		var postData = {"id": id, "method": "ss_webtest.sh", "params":[post_para], "fields": post_dbus};
-		$.ajax({
-			type: "POST",
-			cache:false,
-			url: "/_api/",
-			data: JSON.stringify(postData),
-			dataType: "json",
-			success: function(response) {
+		fssAdminControl(id, ["test-settings",String(post_para)], post_dbus, function(response) {
 				if (response.result == id){
 					leav_test_sett();
 					refresh_dbss();
 				}
-			}
 		});
 	}else{
 		leav_test_sett();
@@ -12717,61 +12323,11 @@ function latency_table_is_fresh() {
 	}
 	return true;
 }
-function send_webtest_ws_command(command, onDone, onBusy, onError) {
-	if (!is_ws_available()) {
+function read_webtest_file_ws(path, onSuccess, onError) {
+	if (path !== "/tmp/upload/webtest.txt" && path !== "/tmp/upload/webtest_bakcup.txt") {
 		if (typeof onError === "function") onError();
 		return false;
 	}
-	var ctl = new WebSocket("ws://" + hostname + ":803/");
-	var finished = false;
-	var timer = setTimeout(function() {
-		if (!finished) {
-			finished = true;
-			try { ctl.close(); } catch (e) {}
-			if (typeof onError === "function") onError();
-		}
-	}, 5000);
-	ctl.onopen = function() {
-		try {
-			ctl.send(command);
-		} catch (e) {
-			clearTimeout(timer);
-			if (!finished) {
-				finished = true;
-				if (typeof onError === "function") onError();
-			}
-		}
-	};
-	ctl.onerror = function() {
-		clearTimeout(timer);
-		if (!finished) {
-			finished = true;
-			if (typeof onError === "function") onError();
-		}
-	};
-	ctl.onmessage = function(event) {
-		var msg = String(event.data || "");
-		if (msg == "busy") {
-			clearTimeout(timer);
-			if (!finished) {
-				finished = true;
-				try { ctl.close(); } catch (e) {}
-				if (typeof onBusy === "function") onBusy();
-			}
-			return;
-		}
-		if (msg.indexOf("XU6J03M6") != -1) {
-			clearTimeout(timer);
-			if (!finished) {
-				finished = true;
-				try { ctl.close(); } catch (e) {}
-				if (typeof onDone === "function") onDone();
-			}
-		}
-	};
-	return true;
-}
-function read_webtest_file_ws(path, onSuccess, onError) {
 	var now = Date.now();
 	var cached = webtestFileWsCache[path];
 	if (cached && (now - cached.ts) < 2000) {
@@ -12798,7 +12354,7 @@ function read_webtest_file_ws(path, onSuccess, onError) {
 			if (typeof cb === "function") cb(data);
 		}
 	};
-	var ctl = new WebSocket("ws://" + hostname + ":803/");
+	var ctl = fssAdminSocket();
 	var finished = false;
 	var buffer = "";
 	var quietTimer = null;
@@ -12825,7 +12381,7 @@ function read_webtest_file_ws(path, onSuccess, onError) {
 	};
 	ctl.onopen = function() {
 		try {
-			ctl.send("cat " + path);
+			ctl.send(path === "/tmp/upload/webtest.txt" ? "test-cache" : "test-backup");
 		} catch (e) {
 			clearTimeout(timer);
 			if (!finished) {
@@ -13050,7 +12606,7 @@ function start_latency_ws(action) {
 	batch_ws_fallback_started = false;
 	batch_ws_completed = false;
 	batch_ws_last_message_at = Date.now();
-	wswt = new WebSocket("ws://" + hostname + ":803/");
+	wswt = fssAdminSocket();
 	batch_ws_watchdog_timer = setInterval(function() {
 		if (!batch_test_running || batch_ws_completed) {
 			return;
@@ -13073,7 +12629,7 @@ function start_latency_ws(action) {
 		batch_ws_last_message_at = Date.now();
 		clearTimeout(ws_open_timer);
 		try {
-			wswt.send("sh /koolshare/scripts/ss_webtest.sh follow_webtest_ws");
+			wswt.send("test-live");
 		} catch (ex) {
 			fallback_latency_ws(action);
 		}
@@ -13101,7 +12657,7 @@ function start_single_latency_ws(node) {
 	}
 	close_single_latency_ws();
 	singleLatencyWsFallbackStarted = false;
-	singleLatencySocket = new WebSocket("ws://" + hostname + ":803/");
+	singleLatencySocket = fssAdminSocket();
 	var socketRef = singleLatencySocket;
 	var wsOpened = false;
 	singleLatencyWsLastMessageAt = Date.now();
@@ -13134,7 +12690,7 @@ function start_single_latency_ws(node) {
 			singleLatencyWsOpenTimer = null;
 		}
 		try {
-			singleLatencySocket.send("sh /koolshare/scripts/ss_webtest.sh follow_webtest_single_ws " + String(node));
+			singleLatencySocket.send("test-node " + String(node));
 		} catch (ex) {
 			fallback_single_latency_ws(node);
 		}
@@ -13232,134 +12788,57 @@ function start_single_latency_ws(node) {
 		});
 	}
 	function post_latency_test_http(test_flag) {
-		var dbus_post = {};
-		var post_para = "";
 		var id = parseInt(Math.random() * 100000000);
-		dbus_post["ss_basic_latency_val"] = String(test_flag);
-		if(test_flag == 0){
-			post_para = "close_latency_test";
-		}else if(test_flag == 2){
-			post_para = "manual_webtest";
-		}
-		var postData = {"id": id, "method": "ss_webtest.sh", "params":[post_para], "fields": dbus_post};
-		$.ajax({
-			type: "POST",
-			cache:false,
-			url: "/_api/",
-			data: JSON.stringify(postData),
-			dataType: "json",
-			success: function(response) {
-				if (response.result == id){
-					$(".show-btn1").trigger("click");
-					if(test_flag == 0){
-						apply_latency_feature_disabled_ui();
-					}else if(test_flag == 2){
-						apply_latency_feature_enabled_ui();
-					}
-				}
-			}
+		fssAdminControl(id, [test_flag == 2 ? "test-start" : "test-close"], {}, function(response) {
+			if (response.result != id) return;
+			$(".show-btn1").trigger("click");
+			if (test_flag == 0) apply_latency_feature_disabled_ui();
+			else if (test_flag == 2) apply_latency_feature_enabled_ui();
 		});
 	}
 	function test_latency_now(test_flag) {
 		if(test_flag == 2){
 			cancel_schema2_postchange_jobs();
 		}
-		if(is_ws_available() && test_flag == 2){
-			send_webtest_ws_command("sh /koolshare/scripts/ss_webtest.sh ws_start_batch", function() {
-				apply_latency_feature_enabled_ui();
-			}, null, function() {
-				layer.msg("测速启动失败，已回退到HTTP方式");
-				post_latency_test_http(test_flag);
-			});
-			return;
-		}
-		if(is_ws_available() && test_flag == 0){
-			send_webtest_ws_command("sh /koolshare/scripts/ss_webtest.sh ws_close_latency", function() {
-				apply_latency_feature_disabled_ui();
-			}, null, function() {
-				layer.msg("关闭延迟测试失败，已回退到HTTP方式");
-				post_latency_test_http(test_flag);
-			});
-			return;
-		}
+
 		post_latency_test_http(test_flag);
 	}
 function stop_latency_batch() {
 	if(!batch_test_running || batch_stop_pending){
 		return;
 	}
-	if(is_ws_available()){
-		batch_stop_pending = true;
-		update_latency_action_links();
-		$("#ss_wts_show").html("<em>【停止中...】</em>");
-		send_webtest_ws_command("sh /koolshare/scripts/ss_webtest.sh ws_stop_batch", function() {}, null, function() {
-			batch_stop_pending = false;
-			update_latency_action_links();
-		});
-		return;
-	}
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "ss_webtest.sh", "params":["stop_webtest"], "fields": {}};
+
 	batch_stop_pending = true;
 	update_latency_action_links();
 	$("#ss_wts_show").html("<em>【停止中...】</em>");
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		success: function(response) {
+	var id = 100 + Math.floor(Math.random() * 99999900);
+	fssAdminControl(id, ["test-stop"], {}, function(response) {
 			if(response.result != id){
 				batch_stop_pending = false;
 				update_latency_action_links();
 			}
-		},
-		error: function() {
+		}, function() {
 			batch_stop_pending = false;
 			update_latency_action_links();
 		}
-	});
+	);
 }
 function clear_latency_cache() {
-	if(is_ws_available()){
-		send_webtest_ws_command("sh /koolshare/scripts/ss_webtest.sh ws_clear_cache", function() {
-			close_latency_ws();
-			close_single_latency_ws();
-			batch_test_running = false;
-			batch_stop_pending = false;
-			$(".latency .latency_val").html("");
-			$("#ss_wts_show").html("");
-			$("#dropdown").width(150);
-			update_latency_action_links();
-		}, function() {
+	var id = 100 + Math.floor(Math.random() * 99999900);
+	fssAdminControl(id, ["test-clear"], {}, function(response) {
+		if (response.result == "busy") {
 			layer.msg("正在测速，请稍后重试");
-		});
-		return;
-	}
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "ss_webtest.sh", "params":["clear_webtest"], "fields": {}};
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		success: function(response) {
-			if(response.result == "busy"){
-				layer.msg("正在测速，请稍后重试");
-				return;
-			}
-			if (response.result == id){
-				close_latency_ws();
-				batch_test_running = false;
-				batch_stop_pending = false;
-				$(".latency .latency_val").html("");
-				$("#ss_wts_show").html("");
-				$("#dropdown").width(150);
-				update_latency_action_links();
-			}
+			return;
 		}
+		if (response.result != id) return;
+		close_latency_ws();
+		close_single_latency_ws();
+		batch_test_running = false;
+		batch_stop_pending = false;
+		$(".latency .latency_val").html("");
+		$("#ss_wts_show").html("");
+		$("#dropdown").width(150);
+		update_latency_action_links();
 	});
 }
 	function enable_latency_feature() {
@@ -13393,35 +12872,9 @@ function test_latency_single(node){
 	singleLatencyPollingNode = null;
 	write_webtest([[String(node), "waiting"]]);
 	disable_latency_buttons(node);
-	if(is_ws_available()){
-		send_webtest_ws_command("sh /koolshare/scripts/ss_webtest.sh ws_single_test " + String(node), function() {
-			start_single_latency_ws(node);
-		}, function() {
-			if(cell.length){
-				cell.html("busy");
-			}
-			layer.msg("后台正在进行批量测速，请稍后再试");
-			single_test_running = false;
-			single_test_node = null;
-			singleLatencyPollingNode = null;
-			enable_latency_buttons();
-		}, function() {
-			single_test_running = false;
-			single_test_node = null;
-			singleLatencyPollingNode = null;
-			enable_latency_buttons();
-		});
-		return;
-	}
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "ss_webtest.sh", "params":["single_test", String(node)], "fields": {}};
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		success: function(response) {
+
+	var id = 100 + Math.floor(Math.random() * 99999900);
+	fssAdminControl(id, ["test-single", String(node)], {}, function(response) {
 			if(response.result == "busy"){
 				if(cell.length){
 					cell.html("busy");
@@ -13434,6 +12887,7 @@ function test_latency_single(node){
 				return;
 			}
 			if (response.result == id){
+				if (is_ws_available() && start_single_latency_ws(node)) return;
 				singleLatencyPollSeq += 1;
 				setTimeout(function() { get_latency_data_single(node, 0, singleLatencyPollSeq); }, 300);
 			}else{
@@ -13442,18 +12896,17 @@ function test_latency_single(node){
 				singleLatencyPollingNode = null;
 				enable_latency_buttons();
 			}
-		},
-		error: function() {
+		}, function() {
 			single_test_running = false;
 			single_test_node = null;
 			singleLatencyPollingNode = null;
 			enable_latency_buttons();
 		}
-	});
+	);
 }
 
 function check_batch_status(cb){
-	$.ajax({
+	fssAdminFile({
 		url: '/_temp/webtest.txt',
 		type: 'GET',
 		cache:false,
@@ -13480,7 +12933,6 @@ function latency_test(action) {
 	
 	if(action == "2"){
 		cancel_schema2_postchange_jobs();
-		var bash_para = "web_webtest";
 		batch_stop_pending = false;
 		batch_ws_fallback_started = false;
 		batch_ws_completed = false;
@@ -13488,7 +12940,7 @@ function latency_test(action) {
 	}
 	//now post
 	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "ss_webtest.sh", "params":[bash_para], "fields": ""};
+	var postData = {"id": id, "method": "ss_admin.sh", "params":["run,test-auto"], "fields": {}};
 	$.ajax({
 		type: "POST",
 		async: true,
@@ -13556,7 +13008,7 @@ function get_latency_data_single(node, retry, pollSeq){
 		return;
 	}
 	var URL = '/_temp/webtest.txt'
-	$.ajax({
+	fssAdminFile({
 		url: URL,
 		type: 'GET',
 		cache:false,
@@ -13641,7 +13093,7 @@ function get_latency_data(action, pollSeq){
 	}
 	if(close_latency_flag == 1) return false;
 	var URL = '/_temp/webtest.txt'
-	$.ajax({
+	fssAdminFile({
 		url: URL,
 		type: 'GET',
 		cache:false,
@@ -13690,7 +13142,7 @@ function load_latency_cache(){
 		load_latency_backup(usable);
 	};
 	var fallback_http = function() {
-		$.ajax({
+		fssAdminFile({
 			url: '/_temp/webtest.txt',
 			type: 'GET',
 			cache:false,
@@ -13714,7 +13166,7 @@ function load_latency_backup(minCount){
 		}
 	};
 	var fallback_http = function() {
-		$.ajax({
+		fssAdminFile({
 			url: '/_temp/webtest_bakcup.txt',
 			type: 'GET',
 			cache:false,
@@ -14044,11 +13496,7 @@ function upload_ss_backup() {
 	});
 }
 function restore_ss_conf() {
-	if(is_ws_available()){
-		push_data_ws("ss_conf.sh", "4", {});
-		return;
-	}
-	push_data("ss_conf.sh", "4", "");
+	push_data("ss_conf.sh", "4", {});
 }
 function remove_SS_node() {
 	db_ss["ss_basic_action"] = "10";
@@ -14057,7 +13505,7 @@ function remove_SS_node() {
 function restart_dnsmaq() {
 	db_ss["ss_basic_action"] = "21";
 	if(is_ws_available()){
-		push_data_ws("ss_conf.sh", "8", {});
+		push_data("ss_conf.sh", "8", {});
 	}else{
 		push_data("ss_conf.sh", "8", "");
 	}
@@ -14672,7 +14120,7 @@ function setup_status_ws(onFail, with_heartbeat, onReady) {
 		onFail();
 		return false;
 	}
-	wss = new WebSocket("ws://" + hostname + ":803/");
+	wss = fssAdminSocket();
 	var ws_open_timeout = false;
 	var ws_test_timer = setTimeout(function() {
 		ws_open_timeout = true;
@@ -14799,25 +14247,9 @@ function get_ss_status_front_httpd() {
 		return false;
 	}
 	statusFrontHttpPending = true;
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "ss_status.sh", "params":[id], "fields": ""};
-	$.ajax({
-		type: "POST",
-		url: "/_api/",
-		async: true,
-		cache: false,
-		dataType: "json",
+	fssAdminRead("status", {
 		timeout: Math.max(12000, get_status_refresh_delay_ms() + 4000),
-		data: JSON.stringify(postData),
-		success: function(apiResponse) {
-			var payload = "";
-			if (apiResponse && typeof apiResponse.result != "undefined") {
-				payload = apiResponse.result;
-			} else if (typeof apiResponse == "string") {
-				payload = apiResponse;
-			}
-			apply_ss_status(payload, false);
-		},
+		success: function(payload) { apply_ss_status(payload, false); },
 		error: function() {
 			if (!statusFrontHasValidPayload) {
 				set_ss_status_waiting("Waiting ...");
@@ -14857,9 +14289,9 @@ function get_ss_status_front_websocket() {
 	setup_status_ws(get_ss_status_front_httpd, false, function() {
 		try {
 			if (status_front_ws_direct) {
-				wss.send("/koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once");
+				wss.send("status-native");
 			} else {
-				wss.send("/koolshare/scripts/ss_status.sh ws");
+				wss.send("status");
 			}
 		} catch (ex) {
 			throw ex;
@@ -14896,7 +14328,7 @@ function get_ss_status_back_websocket() {
 			wss_open = 0;
 			return;
 		}
-		wss.send("cat /tmp/upload/ss_status.txt");
+		wss.send("status-cache");
 	} catch (ex) {
 		console.log('Cannot send: ' + ex);
 	}
@@ -14913,7 +14345,7 @@ function get_ss_status_back_httpd() {
 		set_ss_status_waiting("Waiting.....");
 		return false;
 	}
-	$.ajax({
+	fssAdminFile({
 		url: '/_temp/ss_status.txt?_=' + new Date().getTime(),
 		type: 'GET',
 		dataType: 'html',
@@ -15152,11 +14584,11 @@ function get_status_log_ws(s) {
 	statusHistoryType = s;
 	var retArea = (s == 1) ? E("log_content_f") : E("log_content_c");
 	retArea.value = "";
-	statusHistorySocket = new WebSocket("ws://" + hostname + ":803/");
+	statusHistorySocket = fssAdminSocket();
 	statusHistorySocket.onopen = function() {
 		statusHistorySocket.send(s == 1
-			? "sh /koolshare/scripts/ss_status_ws.sh follow_ssf_status"
-			: "sh /koolshare/scripts/ss_status_ws.sh follow_ssc_status");
+			? "history-foreign"
+			: "history-china");
 	};
 	statusHistorySocket.onmessage = function(event) {
 		if (STATUS_FLAG != 1 || statusHistoryType != s) {
@@ -15252,9 +14684,6 @@ function get_status_log_httpd(s) {
 		}
 	});
 }
-function get_current_log_ws_file() {
-	return current_log_view == "subscribe" ? "/tmp/upload/ss_subscribe_log.txt" : "/tmp/upload/ss_log.txt";
-}
 function get_current_log_http_path() {
 	return current_log_view == "subscribe" ? "/_temp/ss_subscribe_log.txt" : "/_temp/ss_log.txt";
 }
@@ -15287,11 +14716,11 @@ function get_log() {
 		get_log_httpd();
 		return false;
 	}
-	wsl = new WebSocket("ws://" + hostname + ":803/");
+	wsl = fssAdminSocket();
 	wsl.onopen = function() {
 		//console.log('wsl：成功建立websocket链接，开始获取日志...');
 		E('log_content1').value = "";
-		wsl.send("cat " + get_current_log_ws_file());
+		wsl.send(current_log_view == "subscribe" ? "log-subscribe" : "log-plugin");
 	};
 	//wsl.onclose = function() {
 	//	console.log('wsl： DISCONNECT');
@@ -16481,11 +15910,11 @@ function get_proc_status_ws() {
 		window.procStatusWs = null;
 	}
 	var gotData = false;
-	var ws = new WebSocket("ws://" + hostname + ":803/");
+	var ws = fssAdminSocket();
 	window.procStatusWs = ws;
 	ws.onopen = function() {
 		set_proc_status_text("");
-		ws.send("sh /koolshare/scripts/ss_proc_status.sh ws");
+		ws.send("process");
 	};
 	ws.onerror = function() {
 		if (!gotData) {
@@ -16517,50 +15946,12 @@ function get_proc_status_ws() {
 function get_proc_status_httpd() {
 	set_proc_status_text("请稍后，正在获取状态中...");
 	$("#detail_status").fadeIn(500);
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "ss_proc_status.sh", "params":[], "fields": ""};
-	setTimeout(function() {
-		write_proc_status(true);
-	}, 300);
-	$.ajax({
-		type: "POST",
-		cache: false,
-		url: "/_api/",
-		timeout: 3000,
-		data: JSON.stringify(postData),
-		dataType: "json",
-		success: function(response) {
-			if(response.result == id){
-				write_proc_status(false);
-			}
-		},
-		error: function() {
-			write_proc_status(false);
-		}
+	fssAdminRead("process", {
+		success: function(text) { set_proc_status_text(text.replace(/XU6J03M6\s*$/, "")); },
+		error: function() { set_proc_status_text("读取失败，请确认管理会话有效。"); }
 	});
 }
-function write_proc_status(reset) {
-	poll_text_file({
-		key: "proc_status",
-		reset: reset === true,
-		url: '/_temp/ss_proc_status.txt',
-		dataType: 'text',
-		onSuccess: function(res, state) {
-			var text = String(res || "");
-			if (!text.trim() && state.attempt < 40) {
-				return {done: false, delay: 250};
-			}
-			set_proc_status_text(text);
-			return {done: true};
-		},
-		onError: function(xhr, state) {
-			if (state.attempt < 40) {
-				return {done: false, delay: 250};
-			}
-			return {done: true};
-		}
-	});
-}
+
 function get_online_nodes(action) {
 	if (action == 0 || action == 1) {
 		layer.confirm('你确定要删除吗？', {
@@ -16657,11 +16048,7 @@ function save_failover() {
 	for (var i = 0; i < fov_chk.length; i++) {
 		dbus_post[fov_chk[i]] = E(fov_chk[i]).checked ? '1' : '0';
 	}
-	if(is_ws_available()){
-		push_data_ws("ss_status_reset.sh", "", dbus_post);
-	}else{
-		push_data("ss_status_reset.sh", "", dbus_post);
-	}
+	push_data("ss_status_reset.sh", "", dbus_post);
 }
 function toggleKeyMask(o, show){
 	var el = $(o).attr("id");

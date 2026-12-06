@@ -1,0 +1,127 @@
+#!/bin/sh
+# Browser-facing RPC. The firmware authenticates the same-origin /_api/ request.
+. /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_admin_policy.sh
+. /koolshare/scripts/ss_admin_fields.sh
+umask 077
+set -f
+fss_admin_uint "$1" && [ "${#1}" -le 8 ] || exit 1
+rpc_id=$1
+shift
+deny() { ID=$rpc_id; http_response "FSS_DENIED" >/dev/null; exit 1; }
+# Some centre versions truncate native params arrays. Carry one canonical
+# comma-separated argument; none of the supported tokens contains a comma.
+[ "$#" = 1 ] || deny
+case "$1" in ''|,*|*,|*,,*|*[!a-zA-Z0-9,._/+=-]*) deny ;; esac
+wire=$1
+IFS=,; set -- $wire; unset IFS
+case "$1" in
+read)
+	shift
+	fss_admin_view_allowed "$@" || deny
+	[ "$1" != test-node ] || fss_admin_known_node "$2" || deny
+	. /koolshare/scripts/ss_admin_views.sh
+	# The callback carries fixed-view bytes without putting large log text in argv.
+	fss_admin_private_root "$fss_admin_fields_root" || deny
+	token=$(fss_admin_new_form) || deny
+	dir=$fss_admin_fields_root/$token
+	trap 'rm -rf "$dir"' EXIT
+	trap 'exit 1' INT TERM HUP
+	previous_view=; previous_inode=; previous_lines=0; view="$*"
+	fss_admin_show_view "$@" >"$dir/result" || deny
+	{ printf 'FSS-DATA '; base64 <"$dir/result" | tr -d '\n'; } |
+		curl -fsS --noproxy '*' --max-time 30 --data-binary @- "http://127.0.0.1:3030/_resp/$rpc_id" >/dev/null
+	;;
+grant)
+	shift
+	fss_admin_token "$1" || deny
+	nonce=$1
+	shift
+	fss_admin_view_allowed "$@" || deny
+	[ "$1" != test-node ] || fss_admin_known_node "$2" || deny
+	# The socket generates the challenge. The browser must confirm its *own*
+	# expected operation, not echo a server-supplied operation.
+	(
+		umask 077
+		cd "/var/run/fancyss-ws/$nonce" || exit 1
+		read -r issued <time && read -r wanted <view || exit 1
+		fss_admin_uint "$issued" && [ "$wanted" = "$*" ] || exit 1
+		read -r now rest </proc/uptime; now=${now%%.*}
+		[ "$now" -ge "$issued" ] && [ "$((now-issued))" -lt 10 ] || exit 1
+		set -C; : >approved
+	) 2>/dev/null || deny
+	http_response "$rpc_id" >/dev/null
+	;;
+begin)
+	shift
+	parts=$1; shift
+	fss_admin_uint "$parts" && [ "$parts" -ge 2 ] && [ "$parts" -le 32768 ] || deny
+	fss_admin_control_allowed "$@" || deny
+	case "$1" in start|start_shunt_hot|stop|subscribe|test-settings) ;; *) deny ;; esac
+	token=$(fss_admin_new_form) || deny
+	dir=$fss_admin_fields_root/$token
+	printf '%s\n' "$*" >"$dir/action" && echo "$parts" >"$dir/count" && fss_admin_touch_form "$dir" || { rm -rf "$dir"; deny; }
+	(while [ -d "$dir" ] && fss_admin_form_live "$dir"; do sleep 15; done; rm -rf "$dir") </dev/null >/dev/null 2>&1 &
+	http_response "$token" >/dev/null
+	exit 0
+	;;
+part)
+	[ "$#" = 4 ] && fss_admin_token "$2" && fss_admin_uint "$3" && fss_admin_part_ok "$4" || deny
+	dir=$fss_admin_fields_root/$2
+	[ ! -d "$dir/consuming" ] && fss_admin_form_live "$dir" && read -r parts <"$dir/count" && [ "$3" -lt "$parts" ] && [ "$3" -ge 0 ] || deny
+	(umask 077; set -C; printf '%s' "$4" >"$dir/$3.tmp" && ln "$dir/$3.tmp" "$dir/$3" && rm -f "$dir/$3.tmp") 2>/dev/null || deny
+	fss_admin_touch_form "$dir" || deny
+	http_response "$rpc_id" >/dev/null
+	exit 0
+	;;
+apply|commit|run)
+	mode=$1; shift
+	if [ "$mode" != run ]; then body=$1; shift; fi
+	fss_admin_control_allowed "$@" || deny
+	if [ "$1" = test-single ]; then
+		fss_admin_known_node "$2" || deny
+	elif [ "$1" = subscribe ] && [ "$2" = 3 ] && [ "$#" = 3 ]; then
+		. /koolshare/scripts/ss_subscribe_profile_lib.sh
+		subprof_profile_id_exists "$3" || deny
+	elif [ "$1:$2" = subscribe:5 ]; then
+		upload="/tmp/upload/fss_import_$3.yaml"
+		[ -f "/tmp/upload/ss_import_$3.log" ] || { [ -f "$upload" ] && [ ! -L "$upload" ]; } || deny
+	fi
+	if [ "$mode" != run ]; then
+		case "$1" in start|start_shunt_hot|stop|subscribe|test-settings) ;; *) deny ;; esac
+		if [ "$mode" = apply ]; then
+			fss_admin_part_ok "$body" || deny
+			token=$(fss_admin_new_form) || deny
+			dir=$fss_admin_fields_root/$token
+			printf '%s' "$body" >"$dir/b64" || { rm -rf "$dir"; deny; }
+		else
+			fss_admin_token "$body" || deny
+			dir=$fss_admin_fields_root/$body
+			fss_admin_form_live "$dir" && read -r expected <"$dir/action" && [ "$expected" = "$*" ] && mkdir "$dir/consuming" || deny
+			read -r parts <"$dir/count" || { rm -rf "$dir"; deny; }
+			i=0
+			while [ "$i" -lt "$parts" ]; do
+				cat "$dir/$i" >>"$dir/b64" || { rm -rf "$dir"; deny; }
+				i=$((i+1))
+			done
+		fi
+		base64 -d <"$dir/b64" >"$dir/fields" && fss_admin_fields_commit "$dir" "$1" "$2" || { rm -rf "$dir"; deny; }
+		rm -rf "$dir"
+	fi
+	export FSS_ADMIN_RPC=1
+	case "$1" in
+	start|start_shunt_hot|stop) exec sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1" ;;
+	subscribe) shift; exec sh /koolshare/scripts/ss_node_subscribe.sh "$rpc_id" "$@" ;;
+	test-single) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" single_test "$2" ;;
+	test-warm) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_warm ;;
+	node-direct-refresh) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_node_direct_refresh ;;
+	test-auto) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" web_webtest ;;
+	test-settings) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" "$2" ;;
+	test-start) dbus set ss_basic_latency_val=2 || deny; exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" manual_webtest ;;
+	test-stop) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" stop_webtest ;;
+	test-close) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" close_latency_test ;;
+	test-clear) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" clear_webtest ;;
+	esac
+	;;
+*) deny ;;
+esac

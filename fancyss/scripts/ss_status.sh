@@ -1,5 +1,10 @@
 #!/bin/sh
 
+. /koolshare/scripts/ss_admin_policy.sh
+case "$#:$1" in 0:|1:ws) ;; *)
+	fss_admin_uint "$1" && { [ "$#" = 1 ] || { [ "$#" = 2 ] && [ "$2" = "$1" ]; }; } || { fss_admin_uint "$1" && fss_admin_reject_rpc "$1"; exit 1; } ;;
+esac
+
 STATUS_HTTP_ID="$1"
 
 source /koolshare/scripts/ss_base.sh

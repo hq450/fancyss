@@ -2,6 +2,13 @@
 
 # fancyss script for asuswrt/merlin based router with software center
 
+. /koolshare/scripts/ss_admin_policy.sh
+if fss_admin_uint "$1"; then
+	case "$#:$2" in 2:start|2:start_shunt_hot|2:start_by_ws|2:stop) ;; *) fss_admin_reject_rpc "$1"; exit 1 ;; esac
+else
+	case "$#:$1" in 1:start|1:start_shunt_hot|1:start_by_ws|1:stop|1:test) ;; *) exit 1 ;; esac
+fi
+
 source /koolshare/scripts/base.sh
 ss_basic_enable=$(dbus get ss_basic_enable)
 LOCK_FILE=/var/lock/fancyss.lock
