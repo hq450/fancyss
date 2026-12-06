@@ -532,10 +532,14 @@ build_pkg() {
 	# different platform
 	if [ ${release_type} == "release" ];then
 		echo "打包：fancyss_${platform}_${pkgtype}.tar.gz"
-		tar -zcf ${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz shadowsocks >/dev/null
-		md5value=$(md5sum ${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz|tr " " "\n"|sed -n 1p)
+		local archive="${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz" sha256value
+		tar -zcf "$archive" shadowsocks || return 1
+		md5value=$(md5sum <"$archive") || return 1
+		md5value=${md5value%% *}
+		sha256value=$(sha256sum <"$archive") || return 1
 		cat >>${CURR_PATH}/packages/version_tmp.json.js <<-EOF
 			,"md5_${platform}_${pkgtype}":"${md5value}"
+			,"sha256_${platform}_${pkgtype}":"${sha256value%% *}"
 		EOF
 	elif [ ${release_type} == "debug" ];then
 		echo "打包：fancyss_${platform}_${pkgtype}_${release_type}.tar.gz"
@@ -590,7 +594,7 @@ finish(){
 
 pack(){
 	gen_folder $1 $2 $3
-	build_pkg $1 $2 $3
+	build_pkg "$1" "$2" "$3" || exit 1
 	if [ "$3" == "release" ];then
 		do_backup  $1 $2 $3
 	fi

@@ -147,7 +147,8 @@ compress_and_finalize() {
 
 	(
 		cd "${base_dir}/${OUTDIR}"
-		md5sum * > md5sum.txt
+		md5sum xray_arm64 xray_armv5 xray_armv7 > md5sum.txt
+		sha256sum xray_arm64 xray_armv5 xray_armv7 > sha256sum.txt
 	)
 
 	rm -rf "${DIR:?}/${OUTDIR}"

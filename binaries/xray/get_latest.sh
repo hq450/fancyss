@@ -19,7 +19,11 @@ make(){
   update arm32-v5 armv5
   update arm32-v7a armv7
   update arm64-v8a arm64
-  md5_binaries
+  (
+    cd "v$LATEST_VERSION"
+    md5sum xray_arm64 xray_armv5 xray_armv7 > md5sum.txt
+    sha256sum xray_arm64 xray_armv5 xray_armv7 > sha256sum.txt
+  )
   echo -n "v$LATEST_VERSION" > latest_2.txt
 }
 
