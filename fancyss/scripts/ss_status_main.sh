@@ -3,6 +3,7 @@
 # fancyss script for asuswrt/merlin based router with software center
 
 source /koolshare/scripts/ss_base.sh
+. /koolshare/scripts/ss_failover.sh
 
 LOGFILE_F=/tmp/upload/ssf_status.txt
 LOGFILE_C=/tmp/upload/ssc_status.txt
@@ -13,7 +14,6 @@ STATUS_BACK_CACHE=/tmp/upload/ss_status.txt
 STATUS_STATE_FILE=/tmp/upload/ss_status_daemon.json
 #LOGTIME1=📅$(TZ=UTC-8 date -R "+%m-%d/%H:%M:%S")
 LOGTIME1=⌚$(TZ=UTC-8 date -R "+%H:%M:%S")
-CURRENT=$(fss_get_current_node_id)
 CHK_INTER=$(dbus get ss_basic_interval)
 COUNT=1
 LAST_CACHE=""
@@ -176,6 +176,8 @@ write_status_logs_from_cache() {
 	[ -n "${china_code}" ] || china_code="$([ "${china_ok}" = "true" ] && echo 200 || echo 000)"
 
 	LOGTIME1=⌚$(TZ=UTC-8 date -R "+%H:%M:%S")
+	FOREIGN_SAMPLE_OK=0
+	case "$foreign_ok:$foreign_code" in true:200|true:204) FOREIGN_SAMPLE_OK=1 ;; esac
 	if [ "${foreign_ok}" = "true" ]; then
 		append_status_log_line "${LOGFILE_F}" "${LOGSTREAM_F}" "${LOGTIME1} ➡️ ${foreign_host} ⏱ ${foreign_ms} ms 🌎 ${foreign_code} OK ✈️ ${current_name} 🧮${loop_count}"
 	else
@@ -225,7 +227,6 @@ failover_action(){
 	FLAG=$1
 	PING=$2
 	local current_id=$(fss_get_current_node_id)
-	local current_name=$(get_node_name_by_id "${current_id}")
 	if [ "$ss_failover_s4_1" == "0" ];then
 		[ "$FLAG" == "1" ] && LOGM "$LOGTIME1 fancyss：检测到连续$ss_failover_s1个状态故障，关闭插件！"
 		[ "$FLAG" == "2" ] && LOGM "$LOGTIME1 fancyss：检测到最近$ss_failover_s2_1个状态中，故障次数超过$ss_failover_s2_2个，关闭插件！"
@@ -241,63 +242,27 @@ failover_action(){
 		# 重启
 		run start-stop-daemon -S -q -b -x /koolshare/ss/ssconfig.sh -- restart
 	elif [ "$ss_failover_s4_1" == "2" ];then
-		if [ "$ss_failover_s4_2" == "3" ];then
-			if [ ! -f "/tmp/upload/webtest_bakcup.txt" ];then
-				LOGM "$LOGTIME1 fancyss：没有找到web延迟测试结果，采取切换到下个节点的策略..."
-				ss_failover_s4_2="2"
+		local target="" strategy="$ss_failover_s4_2"
+		[ "$switch_requested" != 1 ] || return
+		switch_requested=1
+		case "$strategy" in
+		1) target=$(fss_get_failover_node_id) ;;
+		2|3)
+			if [ "$strategy" = 3 ]; then
+				target=$(pick_fastest_webtest_node "$current_id" /tmp/upload/webtest_bakcup.txt)
 			fi
-			local CURR_NODE=${current_id}
-			local FAST_NODE=$(pick_fastest_webtest_node "${CURR_NODE}" "/tmp/upload/webtest_bakcup.txt")
-			if [ -z "${FAST_NODE}" ];then
-				LOGM "$LOGTIME1 fancyss：没有找到web延迟测试最低的节点，采取切换到下个节点的策略..."
-				ss_failover_s4_2="2"
-			fi
-		fi
-	
-		if [ "$ss_failover_s4_2" == "1" ];then
-			local backup_id=$(fss_get_failover_node_id)
-			local backup_name=$(get_node_name_by_id "${backup_id}")
-			[ "$FLAG" == "1" ] && LOGM "$LOGTIME1 fancyss：检测到连续$ss_failover_s1个状态故障，切换到备用节点：[${backup_name}]！同时把主节点降级为备用节点！"
-			[ "$FLAG" == "2" ] && LOGM "$LOGTIME1 fancyss：检测到最近$ss_failover_s2_1个状态中，故障次数超过$ss_failover_s2_2个，切换到备用节点：[${backup_name}]！同时把主节点降级为备用节点！"
-			[ "$FLAG" == "3" ] && LOGM "$LOGTIME1 fancyss：检测到最近$ss_failover_s3_1个状态平均延迟:$PING超过$ss_failover_s3_2 ms，切换到备用节点：[${backup_name}]！同时把主节点降级为备用节点！"
-			# 切换
-			fss_set_current_node_id "${backup_id}"
-			# 降级
-			fss_set_failover_node_id "${current_id}"
-			# 重启
-			run start-stop-daemon -S -q -b -x /koolshare/ss/ssconfig.sh -- restart
-			dbus set ss_heart_beat="1"
-		elif [ "$ss_failover_s4_2" == "2" ];then
-			NEXT_NODE=$(fss_get_next_node_id_in_order "${current_id}")
-			local NEXT_NAME=$(get_node_name_by_id "${NEXT_NODE}")
-			local NODE_COUNT=$(fss_get_node_count)
-			[ "$FLAG" == "1" ] && LOGM "$LOGTIME1 fancyss：检测到连续$ss_failover_s1个状态故障，切换到节点列表的下个节点：[${NEXT_NAME}]！"
-			[ "$FLAG" == "2" ] && LOGM "$LOGTIME1 fancyss：检测到最近$ss_failover_s2_1个状态中，故障次数超过$ss_failover_s2_2个，切换到节点列表的下个节点：[${NEXT_NAME}]！"
-			[ "$FLAG" == "3" ] && LOGM "$LOGTIME1 fancyss：检测到最近$ss_failover_s3_1个状态平均延迟:$PING超过$ss_failover_s3_2 ms，切换到节点列表的下个节点：[${NEXT_NAME}]！"
-			if [ "${NODE_COUNT}" -le "1" ];then
-				LOGM "$LOGTIME1 fancyss：检测到你只有一个节点！无法切换到下一个节点！只好关闭插件了！"
-				dbus set ss_basic_enable="0"
+			[ -n "$target" ] || target=$(fss_get_next_node_id_in_order "$current_id")
+			if [ "$(fss_get_node_count)" -le 1 ]; then
+				LOGM "$LOGTIME1 fancyss：只有一个节点，无法切换到下一个节点，关闭插件。"
+				dbus set ss_basic_enable=0
 				run start-stop-daemon -S -q -b -x /koolshare/ss/ssconfig.sh -- stop
 				return
-			fi
-			# 切换
-			fss_set_current_node_id "${NEXT_NODE}"
-			# 重启
-			#start-stop-daemon -S -q -b -x /koolshare/ss/ssconfig.sh -- restart
-			echo_date "========================================================================" >/tmp/upload/ss_log.txt
-			echo_date "" >>/tmp/upload/ss_log.txt
-			echo_date "故障转移：重启fancyss！" >>/tmp/upload/ss_log.txt
-			echo_date "" >>/tmp/upload/ss_log.txt
-			echo_date "========================================================================" >>/tmp/upload/ss_log.txt
-			run start-stop-daemon -S -q -x /koolshare/ss/ssconfig.sh -- restart >>/tmp/upload/ss_log.txt
-			
-			dbus set ss_heart_beat="1"
-		elif [ "$ss_failover_s4_2" == "3" ];then
-			LOGM "$LOGTIME1 fancyss：切换到web延迟最低节点：[$(get_node_name_by_id "${FAST_NODE}")]..."
-			fss_set_current_node_id "${FAST_NODE}"
-			run start-stop-daemon -S -q -b -x /koolshare/ss/ssconfig.sh -- restart
-			dbus set ss_heart_beat="1"
-		fi
+			fi ;;
+		*) return ;;
+		esac
+		[ -n "$target" ] && [ "$target" != "$current_id" ] || return
+		failover_retry_due "$current_id:$target:$strategy" || return
+		run start-stop-daemon -S -q -b -x /koolshare/ss/ssconfig.sh -- failover "$current_id" "$target" "$strategy"
 	fi	
 }
 
@@ -358,6 +323,7 @@ heath_check(){
 }
 
 main(){
+	local healthy_samples=0 switch_requested=0
 	while : ; do
 		# sleep 2s first in case of to early detection
 		usleep 2000000
@@ -377,20 +343,25 @@ main(){
 		# exit loop when fancyss not enabled
 		[ "$(dbus get ss_basic_enable)" != "1" ] && exit
 		
+		# A start or switch owns the runtime. Only fresh samples can trigger a new action.
+		if ps | grep -E '[s]sconfig.sh|[NS]99shadowsocks.sh' | grep -v grep >/dev/null; then
+			continue
+		fi
 		if ! ps | grep -E "/koolshare/bin/status-tool daemon" | grep -v grep >/dev/null 2>&1; then
 			sh /koolshare/scripts/ss_status_daemon.sh restart >/dev/null 2>&1
 		fi
-
-		if [ "$(ps|grep ssconfig.sh|grep -v grep)" ];then
-			# wait until ssconfig.sh finished running
-			echo ${LOGTIME1} ssconfig.sh running "[$(get_node_name_by_id "$(fss_get_current_node_id)")]" >> $LOGFILE_F
-			#continue
-		else
-			refresh_status_cache_files >/dev/null 2>&1
+		if refresh_status_cache_files >/dev/null 2>&1; then
+			switch_requested=0
+			heath_check >> "${LOGFILE_F}"
+			if [ -s "$FSS_FAILOVER_RETRY" ] && [ "$FOREIGN_SAMPLE_OK" = 1 ] && [ "$switch_requested" = 0 ]; then
+				healthy_samples=$((healthy_samples+1))
+				if [ "$healthy_samples" -ge 3 ]; then
+					failover_clear_recovered
+				fi
+			else
+				healthy_samples=0
+			fi
 		fi
-
-		# do health check after result obtain
-		heath_check >> ${LOGFILE_F}
 
 		# conter
 		let COUNT++

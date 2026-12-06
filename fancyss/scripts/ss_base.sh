@@ -789,6 +789,7 @@ close_in_five() {
 	# 在某些条件无法达成时使用5s关闭功能，比如系统配置为中继模式，jffs2_scripts未开启
 	# 节点挂掉等其它情况，不建议使用，不然影响故障转移功能
 	local flag=$1
+	[ "$ACTION" != failover ] || flag=flag
 	echo_date "插件将在5秒后自动关闭！！"
 	local i=5
 	while [ $i -ge 0 ]; do

@@ -81,6 +81,7 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] 七平台的 full、lite、full_debug 共 21 个安装包已通过双目录可复现构建和清单核对，并在 Linux 2.6.36 客体、RT-AX68U、RT-AX89X 验证旧内核兼容性。[实测与逐包摘要](../reports/repro-packages-20261206.md)
 - [x] 精简 BusyBox 的监听归属和无 cksum 时的节点身份已在 RT-AX68U、RT-AX89X 验证，覆盖端口冲突、旧身份和主备、分流引用。[实测记录](../reports/busybox-ports-identity-20261206.md)
 - [x] RT-AX89X 已验证活动 WAN 选择、禁 ICMP 的 HTTP 启动检测、真实断网与 PPPoE 重拨恢复。双出口切换使用 Ubuntu 受控出口；双运营商实线切换和 USB 拨号留待有设备时补测。[实测记录](../reports/active-wan-rt-ax89x-20261206.md)
+- [x] 故障切换在备用启动并通过 SOCKS 连通性检查后保存主备。RT-AX89X 验证可用只切一次、不可用保留原主备，连续失败按 60、180、300 秒退避。[切换与退避验收](../reports/failover-switch-rt-ax89x-20261206.md)
 - [ ] 单独评估 USB2JFFS 挂载后的幂等启动、局部重载、链式代理与逐规则 IPv6 出口。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
 
 ## 5. 发版与回退验证

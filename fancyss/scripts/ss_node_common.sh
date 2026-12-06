@@ -2757,6 +2757,10 @@ fss_set_schema2_reference_node_id() {
 fss_resolve_current_node_id() {
 	local schema current_id current_identity resolved_id
 	FSS_CURRENT_NODE_ID_RESULT=""
+	if [ -n "${fss_trial_node:-}" ]; then
+		FSS_CURRENT_NODE_ID_RESULT=$fss_trial_node
+		return 0
+	fi
 	schema=$(fss_detect_storage_schema)
 	if [ "${schema}" = "2" ];then
 		current_id=$(dbus get fss_node_current)

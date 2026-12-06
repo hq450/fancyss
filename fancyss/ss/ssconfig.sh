@@ -4,7 +4,7 @@
 
 # Recover an interrupted rules-directory switch before any startup consumer.
 case "$1" in
-start|restart|start_nat)
+start|restart|start_nat|failover)
 	if [ "${FSS_RULE_APPLY:-0}" != 1 ] && { [ ! -d /koolshare/ss/rules ] || [ -d /koolshare/ss/rules.batch-old ] || [ -L /koolshare/ss/rules ]; }; then
 		sh /koolshare/scripts/ss_rule_update.sh recover || exit 1
 	fi ;;
@@ -15,6 +15,8 @@ export FSS_BASE_SKIP_SHUNT_SOURCE=1
 source /koolshare/scripts/ss_base.sh
 unset FSS_BASE_EAGER_NODE_ENV
 unset FSS_BASE_SKIP_SHUNT_SOURCE
+unset fss_trial_node
+. /koolshare/scripts/ss_failover.sh
 NEW_PATH=$(echo $PATH|tr ':' '\n'|sed '/opt/d;/mmc/d'|awk '!a[$0]++'|tr '\n' ':'|sed '$ s/:$//')
 export PATH=${NEW_PATH}
 #-----------------------------------------------
@@ -1258,6 +1260,7 @@ kill_process() {
 }
 
 shunt_hot_restart_eligible() {
+	[ -z "${fss_trial_node:-}" ] || return 1
 	[ "${ss_basic_status}" = "1" ] || return 1
 	[ "${ss_basic_mode}" = "7" ] || return 1
 	[ "${ss_basic_shunt_hot_reload}" = "1" ] || return 1
@@ -7287,6 +7290,9 @@ apply_ss() {
 	set_ss_reboot_job
 	write_numbers
 	finish_start
+	if [ -n "${fss_trial_node:-}" ]; then
+		failover_accept || return 1
+	fi
 	ss_post_start
 	check_status
 	if [ "${ss_basic_mode}" = "7" ] && [ "${ss_basic_shunt_hot_reload}" = "1" ] && [ -x "/koolshare/scripts/ss_shunt_hot_reload.sh" ]; then
@@ -7453,8 +7459,24 @@ handle_wan_event() {
 }
 
 case $ACTION in
+failover)
+	exec 1000>"$LOCK_FILE"
+	flock -n 1000 || exit 0
+	if [ -n "$(dbus get ss_failover_pending)" ]; then
+		# Finish an interrupted verified swap, then align the live core with disk.
+		failover_commit_pending recovery && {
+			if [ "$(dbus get ss_basic_enable)" = 1 ]; then handle_wan_event; fi
+		}
+	else
+		failover_switch "$2" "$3" "$4"
+	fi >>"$LOG_FILE" 2>&1
+	rc=$?
+	unset_lock
+	exit "$rc"
+	;;
 start|start_nat)
 	set_lock
+	failover_commit_pending recovery || { unset_lock; exit 1; }
 	rc=0
 	if [ "$(dbus get ss_basic_enable)" = 1 ]; then
 		[ "$ACTION" != start ] || start_ws
@@ -7474,6 +7496,7 @@ start|start_nat)
 	;;
 stop)
 	set_lock
+	rm -f "$FSS_FAILOVER_RETRY"
 	disable_ss
 	echo_date
 	echo_date "你已经成功关闭科学上网服务~"
@@ -7485,6 +7508,8 @@ stop)
 restart)
 	# start/restart by web or user
 	set_lock
+	failover_commit_pending recovery || { unset_lock; exit 1; }
+	rm -f "$FSS_FAILOVER_RETRY"
 	start_ws
 	apply_ss
 	echo_date
