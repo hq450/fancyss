@@ -1176,6 +1176,9 @@ restore_conf() {
 }
 
 kill_process() {
+	if [ -d /var/run/fancyss-shunt-hot ]; then
+		sh /koolshare/scripts/ss_shunt_hot_reload.sh clear || echo_date "清理动态出站辅助进程时遇到错误，继续关闭代理。"
+	fi
 	local v2ray_process=$(pidof v2ray)
 	if [ -n "$v2ray_process" ]; then
 		echo_date "关闭V2Ray进程..."

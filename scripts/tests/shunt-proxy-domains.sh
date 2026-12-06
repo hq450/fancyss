@@ -82,16 +82,26 @@ ss_wan_black_domain=$(printf '%s\n' 'Manual.Example # comment' | base64 | tr -d 
 ss_basic_proxy_newb=1
 fss_write_black_domains "$FSS_SHUNT_RUNTIME_PROXY_FILE" >black
 for value in geo.example manual.example ip.sb bing.com; do grep -Fxq "$value" black; done
-sed -n '/^hot_runtime_managed_rule_tags() {/,/^}/p' "$repo/fancyss/scripts/ss_shunt_hot_reload.sh" > tags.sh
-source tags.sh
-XAPI_TOOL_BIN=fixture-xapi
-XRAY_API_SERVER=unused
-run() {
-    if [[ $1 == "$XAPI_TOOL_BIN" ]]; then
-        printf '%s\n' '{"rules":[{"rule_tag":"fss_status_probe"},{"rule_tag":"foreign"},{"rule_tag":"fss_r_domain"},{"rule_tag":"fss_r_ip__100"},{"rule_tag":"fss_default__100"}]}'
-    else
-        "$@"
-    fi
-}
-hot_runtime_managed_rule_tags >managed
-diff -u <(printf '%s\n' fss_r_domain fss_r_ip__100 fss_default__100) managed
+sed -n '/^hot_write_candidate_config() {/,/^}/p' "$repo/fancyss/scripts/ss_shunt_hot_reload.sh" >candidate.sh
+source candidate.sh
+HOT_WORK=$tmp
+XRAY_CONFIG=$tmp/old.json
+fss_xray_update_runtime_config() { jq -e '.routing.rules|length>0' "$1" >/dev/null; }
+cat >"$XRAY_CONFIG" <<'JSON'
+{"api":{"tag":"api"},"outbounds":[{"tag":"proxy24"},{"tag":"direct"}],"routing":{"domainStrategy":"AsIs","rules":[
+{"inboundTag":["socks-in"],"outboundTag":"proxy24"},{"ruleTag":"fss_status_probe","outboundTag":"proxy24"},
+{"ruleTag":"foreign","outboundTag":"direct"},{"ruleTag":"fss_r_ip__100","outboundTag":"direct"},
+{"ruleTag":"fss_default","outboundTag":"proxy24"}]}}
+JSON
+printf '%s\n' '{"tag":"proxy34","protocol":"vless"}' >additions
+printf '%s\n' '[{"ruleTag":"fss_r_domain","outboundTag":"proxy34"},{"ruleTag":"fss_default","outboundTag":"proxy24"}]' >rules.json
+hot_write_candidate_config
+jq -e '.api.tag=="api" and .routing.domainStrategy=="AsIs" and
+  ([.outbounds[].tag]==["proxy24","direct","proxy34"]) and
+  ([.routing.rules[]|(.ruleTag // "")]==["","fss_status_probe","foreign","fss_r_domain","fss_default"]) and
+  .routing.rules[3].outboundTag=="proxy34"' next.json >/dev/null
+cp next.json "$XRAY_CONFIG"
+: >additions
+hot_write_candidate_config
+cmp "$XRAY_CONFIG" next.json
+echo 'Shunt domain aggregation, rule ownership and idempotent outbound configuration passed'

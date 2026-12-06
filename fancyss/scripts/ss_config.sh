@@ -58,7 +58,7 @@ start_fancyss(){
 }
 
 start_fancyss_shunt_hot(){
-	if [ "$(dbus get ss_basic_shunt_hot_reload)" = "1" ] && [ -x "/koolshare/scripts/ss_shunt_hot_reload.sh" ]; then
+	if [ "$(dbus get ss_basic_shunt_hot_reload)" = "1" ]; then
 		echo_date "[hot-reload] 尝试通过 Xray API 热更新节点分流规则..."
 		if (
 			exec 9>/var/lock/koolss.lock
@@ -66,11 +66,15 @@ start_fancyss_shunt_hot(){
 			. /koolshare/scripts/ss_partial_apply.sh
 			signature=$(apply_settings_signature)
 			sh /koolshare/scripts/ss_shunt_hot_reload.sh apply 9>&- || exit 1
-			acknowledge_shunt_settings "$signature"
+			acknowledge_shunt_settings "$signature" || {
+				rm -f "$FSS_APPLY_STATE"
+				echo_date "分流已更新，下次保存将重新核对完整配置。"
+			}
 		); then
 			return 0
 		fi
-		echo_date "[hot-reload] 热更新失败，回退到完整重启。"
+		echo_date "[hot-reload] 热更新未成功，请检查分流日志。"
+		return 1
 	fi
 	start_fancyss
 }
