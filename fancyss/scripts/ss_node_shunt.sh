@@ -525,7 +525,15 @@ fss_shunt_rules_json() {
 	fi
 }
 
+# A successful save confirms the numeric target still denotes the edited node.
+# Refresh its shadow even when it contains the old, truncated-MD5 identity.
+fss_shunt_needs_identity_sync() {
+	[ -z "$2" ] && return 0
+	case " $3 " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
 fss_shunt_sync_identity_shadows() {
+	local saved_ids="${1:-}"
 	local json=""
 	local jq_bin=""
 	local default_target=""
@@ -548,7 +556,7 @@ fss_shunt_sync_identity_shadows() {
 			printf '%s' "${line}" | "${jq_bin}" -c '.target_node_identity = ""'
 			continue
 		fi
-		if [ -n "${target_id}" ] && fss_shunt_target_is_proxy_node "${target_id}" && [ -z "${target_identity}" ]; then
+		if [ -n "${target_id}" ] && fss_shunt_target_is_proxy_node "${target_id}" && fss_shunt_needs_identity_sync "$target_id" "$target_identity" "$saved_ids"; then
 			resolved_identity="$(fss_get_node_identity_by_id "${target_id}" 2>/dev/null)"
 			if [ -n "${resolved_identity}" ]; then
 				printf '%s' "${line}" | "${jq_bin}" -c --arg identity "${resolved_identity}" '.target_node_identity = $identity'
@@ -568,9 +576,9 @@ fss_shunt_sync_identity_shadows() {
 	default_identity="$(dbus get ${FSS_SHUNT_DEFAULT_NODE_IDENTITY_DBUS_KEY})"
 	if fss_shunt_target_is_direct "${default_target}" || fss_shunt_target_is_reject "${default_target}"; then
 		[ -n "${default_identity}" ] && dbus set ${FSS_SHUNT_DEFAULT_NODE_IDENTITY_DBUS_KEY}=""
-	elif [ -n "${default_target}" ] && fss_shunt_target_is_proxy_node "${default_target}" && [ -z "${default_identity}" ]; then
+	elif [ -n "${default_target}" ] && fss_shunt_target_is_proxy_node "${default_target}" && fss_shunt_needs_identity_sync "$default_target" "$default_identity" "$saved_ids"; then
 		new_default_identity="$(fss_get_node_identity_by_id "${default_target}" 2>/dev/null)"
-		[ -n "${new_default_identity}" ] && dbus set ${FSS_SHUNT_DEFAULT_NODE_IDENTITY_DBUS_KEY}="${new_default_identity}"
+		[ -n "${new_default_identity}" ] && [ "$new_default_identity" != "$default_identity" ] && dbus set ${FSS_SHUNT_DEFAULT_NODE_IDENTITY_DBUS_KEY}="${new_default_identity}"
 	fi
 }
 

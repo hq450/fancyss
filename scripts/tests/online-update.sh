@@ -2,7 +2,8 @@
 # Pure comparisons and digest validation, plus cross-checks of the published bytes.
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-source <(sed '/^\. \/koolshare\/scripts\/ss_pkg_meta.sh$/d' "$repo/fancyss/scripts/ss_update_common.sh")
+source "$repo/fancyss/scripts/ss_listeners.sh"
+source <(sed '/^\. \/koolshare\/scripts\/ss_\(pkg_meta\|listeners\)\.sh$/d' "$repo/fancyss/scripts/ss_update_common.sh")
 source <(sed -n '/^xray_arch() {/,/^}/p' "$repo/fancyss/scripts/ss_xray.sh")
 source <(sed -n '/^xray_same_commit() {/,/^}/p' "$repo/fancyss/scripts/ss_xray.sh")
 xray_same_commit 676eaf6 676eaf654321
@@ -32,7 +33,8 @@ touch "$scratch/payload/shadowsocks/install.sh"
 echo 3.5.30 >"$scratch/payload/shadowsocks/ss/version"
 tar -czf "$scratch/package.tgz" -C "$scratch/payload" shadowsocks
 {
-	sed '/^\. \/koolshare\/scripts\/ss_pkg_meta.sh$/d' "$repo/fancyss/scripts/ss_update_common.sh"
+	cat "$repo/fancyss/scripts/ss_listeners.sh"
+	sed '/^\. \/koolshare\/scripts\/ss_\(pkg_meta\|listeners\)\.sh$/d' "$repo/fancyss/scripts/ss_update_common.sh"
 	sed -n '/^install_verified_package() {/,/^}/p' "$repo/fancyss/scripts/ss_update.sh"
 	sed -n '/^install_xray() {/,/^}/p' "$repo/fancyss/scripts/ss_xray.sh"
 } | sed -e "s|/tmp|$scratch/tmp|g" -e "s|/var/lock|$scratch/locks|g" -e "s|/koolshare/bin|$scratch/bin|g" >"$scratch/functions"

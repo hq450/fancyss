@@ -79,7 +79,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] fancyss 和 Xray 在线更新按数值版本防降级，校验 HTTPS 证书与 SHA-256；同版 Xray 的提交差异单独提示。RT-AX89X 已验证正常升级、失败保留原安装与配置。[实测记录](../reports/online-update-rt-ax89x-20261206.md)
 - [x] 规则整批更新与失败回滚已在 RT-AX89X 验证，覆盖广告表、空间不足、下载异常、并发和停用状态，并实测启用后重载的 ipset 命中。[实测记录](../reports/rules-batch-rt-ax89x-20261206.md)
 - [x] 七平台的 full、lite、full_debug 共 21 个安装包已通过双目录可复现构建和清单核对，并在 Linux 2.6.36 客体、RT-AX68U、RT-AX89X 验证旧内核兼容性。[实测与逐包摘要](../reports/repro-packages-20261206.md)
-- [ ] 按推荐表继续核对精简 BusyBox 的端口归属与兼容回退。局部重载、链式代理与逐规则 IPv6 出口分别立项。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
+- [x] 精简 BusyBox 的监听归属和无 cksum 时的节点身份已在 RT-AX68U、RT-AX89X 验证，覆盖端口冲突、旧身份和主备、分流引用。[实测记录](../reports/busybox-ports-identity-20261206.md)
+- [ ] 按推荐表继续核对活动 WAN 的选择、启动连通性判断及重拨恢复。局部重载、链式代理与逐规则 IPv6 出口分别立项。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
 
 ## 5. 发版与回退验证
 

@@ -170,7 +170,7 @@ rule_worker() (
 	trap 'rc=$?; recover_rules || rc=1; rm -rf "$work"; exit "$rc"' EXIT
 	trap 'exit 1' INT TERM HUP
 	update_proxy=0
-	if netstat -nlpt 2>/dev/null | grep -w 23456 | grep -Eq 'xray|v2ray|naive|tuic|anytls-zig'; then update_proxy=1; fi
+	if fss_socks_listener >/dev/null; then update_proxy=1; fi
 	run_rules "$1"
 )
 

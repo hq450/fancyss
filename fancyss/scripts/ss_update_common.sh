@@ -1,6 +1,7 @@
 #!/bin/sh
 # Shared by the package and Xray update actions on all seven platforms.
 . /koolshare/scripts/ss_pkg_meta.sh
+. /koolshare/scripts/ss_listeners.sh
 
 update_log() {
 	printf '【%s】: %s\n' "$(TZ=UTC-8 date '+%Y%m%d %T')" "$*"
@@ -80,7 +81,7 @@ update_rpc() {
 		trap update_cleanup EXIT
 		trap 'exit 1' HUP INT TERM
 		update_proxy=0
-		if netstat -nlpt 2>/dev/null | grep -w 23456 | grep -Eq 'xray|v2ray|naive|tuic|anytls-zig'; then update_proxy=1; fi
+		if fss_socks_listener >/dev/null; then update_proxy=1; fi
 		"$action"
 	) >>/tmp/upload/ss_log.txt 2>&1
 	local rc=$?

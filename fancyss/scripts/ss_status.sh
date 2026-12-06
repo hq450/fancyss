@@ -52,9 +52,7 @@ pick_status_tool(){
 }
 
 status_socks5_ready() {
-	netstat -nlp 2>/dev/null \
-		| grep -w "23456" \
-		| grep -Eq "xray|v2ray|naive|tuic|anytls-zig|rss-local"
+	fss_socks_listener >/dev/null
 }
 
 set_waiting_status(){

@@ -31,7 +31,7 @@ fss_postsave_rebuild_identity_by_id() {
 	new_identity="${FSS_NODE_META_IDENTITY}"
 	[ -n "${new_identity}" ] || return 1
 	if [ "${updated_json}" != "${node_json}" ];then
-		dbus set fss_node_${node_id}="$(fss_b64_encode "${updated_json}")"
+		dbus set fss_node_${node_id}="$(fss_b64_encode "${updated_json}")" || return 1
 	fi
 	[ "${old_identity}" != "${new_identity}" ] && return 10
 	return 0
@@ -40,7 +40,7 @@ fss_postsave_rebuild_identity_by_id() {
 rebuild_nodes_identity() {
 	local ids_csv="$1"
 	local node_id=""
-	local touched=0
+	local saved_ids=""
 	local identity_changed=0
 
 	[ "$(fss_detect_storage_schema)" = "2" ] || return 0
@@ -49,21 +49,16 @@ rebuild_nodes_identity() {
 		[ -n "${node_id}" ] || continue
 		fss_postsave_rebuild_identity_by_id "${node_id}" >/dev/null 2>&1
 		case "$?" in
-		0)
-			touched=1
-			;;
-		10)
-			touched=1
-			identity_changed=1
-			;;
+		0) saved_ids="$saved_ids $node_id" ;;
+		10) saved_ids="$saved_ids $node_id"; identity_changed=1 ;;
 		esac
 	done <<-EOF
 $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 	EOF
 
-	if [ "${touched}" = "1" ];then
-		fss_sync_reference_identity_shadows >/dev/null 2>&1 || true
-		fss_shunt_sync_identity_shadows >/dev/null 2>&1 || true
+	if [ -n "$saved_ids" ];then
+		fss_sync_reference_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
+		fss_shunt_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_touch_node_config_ts >/dev/null 2>&1 || true
 		fss_touch_node_catalog_ts >/dev/null 2>&1 || true
 	fi

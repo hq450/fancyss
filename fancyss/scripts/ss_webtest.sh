@@ -3272,8 +3272,8 @@ test_xray_group(){
 	xray_pid=$!
 
 	# make sure xray is runing, otherwise output error
-	wait_local_port "${first_port}" 30 100000 || wait_program2 wt-xray "${logs_dir}/log.txt" started
-	if ! pidof wt-xray >/dev/null 2>&1;then
+	# Preserve the startup budget for a large group; verify the actual listener throughout.
+	if ! wait_local_port "${first_port}" 70 100000; then
 		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
 		wt_cleanup_xray_group_runtime "${xray_pid}"
 		return 0
@@ -3992,49 +3992,15 @@ wait_program(){
 	usleep 500000
 }
 
-wait_program2(){
-	local BINNAME=$1
-	local LOGFILE=$2
-	local CONTENT=$3
-	local MATCH
-	local PID1
-	# wait for 4s
-	local i=16
-	# until [ -n "${PID1}" ]; do
-	# 	usleep 250000
-	# 	i=$(($i - 1))
-	# 	PID1=$(pidof ${BINNAME})
-	# 	if [ "$i" -lt 1 ]; then
-	# 		return 1
-	# 	fi
-	# done
-	
-	until [ -n "${MATCH}" ]; do
-		usleep 250000
-		i=$(($i - 1))
-		local MATCH=$(cat $LOGFILE 2>/dev/null | grep -w $CONTENT)
-		if [ "$i" -lt 1 ]; then
-			return 1
-		fi
-	done
-	return 0
-}
-
 wait_local_port(){
-	local PORT="$1"
-	local RETRIES="${2:-20}"
-	local INTERVAL_US="${3:-100000}"
-	local MATCH=""
-
-	[ -n "${PORT}" ] || return 1
-	until [ -n "${MATCH}" ]; do
-		MATCH=$(netstat -nl 2>/dev/null | awk '{print $4}' | grep -E "[:\\.]${PORT}\$" | head -n1)
-		[ -n "${MATCH}" ] && return 0
-		RETRIES=$((RETRIES - 1))
-		[ "${RETRIES}" -lt 1 ] && return 1
-		usleep "${INTERVAL_US}"
+	local port="$1" retries="${2:-20}" interval="${3:-100000}"
+	[ -n "$port" ] || return 1
+	while [ "$retries" -gt 0 ]; do
+		fss_named_listener tcp "$port" wt-xray >/dev/null && return 0
+		retries=$((retries-1))
+		usleep "$interval"
 	done
-	return 0
+	return 1
 }
 
 get_path_empty() {

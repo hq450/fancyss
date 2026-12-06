@@ -1887,7 +1887,7 @@ smartdns_prepare_airport_servers() (
 		fi
 		smartdns -f -p - -c "${bootstrap_dir}/smartdns.conf" > /dev/null 2>&1 &
 		bootstrap_pid=$!
-		until netstat -lnu 2>/dev/null | grep -Fq "127.0.0.1:${bind_port} "; do
+		until fss_listener_owners udp4 "$bind_port" "$bootstrap_pid" local4 >/dev/null; do
 			kill -0 "${bootstrap_pid}" 2>/dev/null && [ "${tries}" -lt 30 ] || return 1
 			usleep 100000
 			tries=$((tries + 1))
@@ -3592,13 +3592,14 @@ write_ss_obfs_start_script() {
 	[ -n "${_obfs}" ] || return 1
 	cat > "${_script}" <<-EOF
 		#!/bin/sh
+		. /koolshare/scripts/ss_listeners.sh
 		_server='${_server}'
 		_port='${_port}'
 		_local_port='${_local_port}'
 		_obfs='${_obfs}'
 		_host='${_host}'
 		_obfs_arg='${_obfs_arg}'
-		if ps w | grep "obfs-local" | grep -w "\${_server}" | grep -w "\${_port}" | grep -w "\${_local_port}" | grep -v grep >/dev/null 2>&1; then
+		if fss_named_listener tcp "\${_local_port}" obfs-local >/dev/null && ps w | grep "obfs-local" | grep -w "\${_server}" | grep -w "\${_port}" | grep -w "\${_local_port}" | grep -v grep >/dev/null 2>&1; then
 			exit 0
 		fi
 		if [ -n "\${_host}" ]; then
@@ -3608,7 +3609,7 @@ write_ss_obfs_start_script() {
 		fi
 		_i=20
 		while [ \${_i} -gt 0 ]; do
-			netstat -nl 2>/dev/null | awk '{print \$4}' | grep -E "[:\\\\.]\${_local_port}\$" >/dev/null 2>&1 && exit 0
+			fss_named_listener tcp "\${_local_port}" obfs-local >/dev/null && exit 0
 			usleep 100000
 			_i=\$((\${_i} - 1))
 		done
@@ -4796,7 +4797,7 @@ start_xray() {
 	else
 		run_bg /koolshare/bin/xray run -c /koolshare/ss/xray.json
 	fi
-	detect_running_status3 xray 23456 0 force
+	detect_running_status3 xray 23456 0 force tcp
 }
 
 creat_trojan_json(){
@@ -4927,7 +4928,7 @@ start_trojan(){
 	echo_date "开启Xray主进程，用以运行trojan协议节点..."
 	cd /koolshare/bin
 	run_bg /koolshare/bin/xray run -c $TROJAN_CONFIG_FILE
-	detect_running_status3 xray 23456 0 force
+	detect_running_status3 xray 23456 0 force tcp
 }
 
 creat_hy2_json(){
@@ -5115,7 +5116,7 @@ start_hy2(){
 	echo_date "开启Xray主进程，用以运行hysteria2协议节点..."
 	cd /koolshare/bin
 	run_bg /koolshare/bin/xray run -c $HY2_CONFIG_FILE
-	detect_running_status3 xray 23456 0 force
+	detect_running_status3 xray 23456 0 force tcp
 }
 
 
@@ -5161,7 +5162,7 @@ start_naive(){
 	
 	echo_date "开启NaïveProxy主进程..."
 	printf '%s\n' "$naive_config" | env -i PATH="$PATH" naive /proc/self/fd/0 >/dev/null 2>&1 &
-	detect_running_status3 naive 23456 1
+	detect_running_status3 naive 23456 1 "" tcp
 }
 
 start_tuic(){
@@ -5333,7 +5334,7 @@ start_anytls(){
 	else
 		run_bg /koolshare/bin/anytls-zig -server "${server_addr}" --password-file "${pass_file}" -l 127.0.0.1:23456 "${verify_arg}" ${extra_args}
 	fi
-	detect_running_status3 anytls-zig 23456 1 force
+	detect_running_status3 anytls-zig 23456 1 force tcp
 }
 
 write_cron_job() {
@@ -7161,8 +7162,7 @@ detect_ip(){
 		local IP=$(run curl-fancyss ${CURL_IP_FLAG} -s -m ${TIMEOUT} ${SUBJECT} 2>&1 | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}" | grep -v "Terminated")
 	elif [ "${METHOD}" == "1" ];then
 		# 检测代理ip
-		local SOCKS5_OPEN=$(netstat -nlpt 2>/dev/null|grep -w "23456"|grep -Eo "v2ray|xray|naive|tuic|anytls-zig")
-		if [ -n "${SOCKS5_OPEN}" ];then
+		if fss_socks_listener >/dev/null; then
 			local IP=$(run curl-fancyss ${CURL_IP_FLAG} -s -x socks5h://127.0.0.1:23456 -m ${TIMEOUT} ${SUBJECT} 2>&1 | grep -v "Terminated")
 		else
 			local IP=$(run curl-fancyss ${CURL_IP_FLAG} -s -m  ${TIMEOUT} ${SUBJECT} 2>&1 | grep -v "Terminated")
@@ -7176,8 +7176,7 @@ detect_ip(){
 check_frn_public_ip(){
 	echo_date "开始代理出口ip检测..."
 
-	local SOCKS5_OPEN=$(netstat -nlp 2>/dev/null | grep -w "23456" | grep -Eo "v2ray|xray|naive|tuic|anytls-zig" | head -n1)
-	if [ -n "${SOCKS5_OPEN}" ];then
+	if fss_socks_listener >/dev/null; then
 		echo_date "检测方式1：socks5"
 	else
 		echo_date "检测方式2：透明代理"
@@ -7601,8 +7600,7 @@ flush_nat)
 		;;
 start_nat)
 	# start on nat-start
-	SOCKS5_OPEN=$(netstat -nlpt 2>/dev/null|grep -w "23456"|grep -Eo "v2ray|xray|naive|tuic|anytls-zig")
-	if [ -z "${SOCKS5_OPEN}" ];then
+	if ! fss_socks_listener >/dev/null; then
 		# 代理程序没有运行，可能是刚开机，不继续
 		return 0
 	fi

@@ -457,26 +457,32 @@ wt_gen_ss_outbound() {
 		if [ -n "${ss_obfs_host}" ]; then
 			cat >"${start_file}" <<-EOF
 				#!/bin/sh
+				. /koolshare/scripts/ss_listeners.sh
 				_wt_root=\${WT_RUNTIME_ROOT:-\$(cd "\$(dirname "\$0")/.." && pwd)}
 				"\${_wt_root}/wt-obfs" -s ${_server_ip} -p ${ss_port} -l ${_server_port_tmp} --obfs ${ss_obfs} --obfs-host ${ss_obfs_host} ${OBFS_ARG} >/dev/null 2>&1 &
+				_pid=\$!
 				_i=20
 				while [ \${_i} -gt 0 ]; do
-					netstat -nl 2>/dev/null | awk '{print \$4}' | grep -E "[:\\\\.]${_server_port_tmp}\$" >/dev/null 2>&1 && break
+					fss_listener_owners tcp "${_server_port_tmp}" "\${_pid}" >/dev/null && exit 0
 					usleep 100000
 					_i=\$((\${_i} - 1))
 				done
+				exit 1
 			EOF
 		else
 			cat >"${start_file}" <<-EOF
 				#!/bin/sh
+				. /koolshare/scripts/ss_listeners.sh
 				_wt_root=\${WT_RUNTIME_ROOT:-\$(cd "\$(dirname "\$0")/.." && pwd)}
 				"\${_wt_root}/wt-obfs" -s ${_server_ip} -p ${ss_port} -l ${_server_port_tmp} --obfs ${ss_obfs} ${OBFS_ARG} >/dev/null 2>&1 &
+				_pid=\$!
 				_i=20
 				while [ \${_i} -gt 0 ]; do
-					netstat -nl 2>/dev/null | awk '{print \$4}' | grep -E "[:\\\\.]${_server_port_tmp}\$" >/dev/null 2>&1 && break
+					fss_listener_owners tcp "${_server_port_tmp}" "\${_pid}" >/dev/null && exit 0
 					usleep 100000
 					_i=\$((\${_i} - 1))
 				done
+				exit 1
 			EOF
 		fi
 		cat >"${stop_file}" <<-EOF

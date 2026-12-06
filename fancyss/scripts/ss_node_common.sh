@@ -650,10 +650,12 @@ fss_resolve_node_field_name() {
 }
 
 fss_identity_hash_v1() {
-	if command -v cksum >/dev/null 2>&1; then
-		printf '%s' "$1" | cksum | awk '{printf "%08x", $1}'
+	local sum
+	if type cksum >/dev/null 2>&1; then
+		sum=$(printf '%s' "$1" | cksum) || return 1
+		LC_ALL=C awk -v n="${sum%% *}" 'BEGIN {printf "%04x%04x",int(n/65536),n%65536}'
 	else
-		printf '%s' "$1" | md5sum | awk '{print substr($1, 1, 8)}'
+		printf '%s\n' "$1" | LC_ALL=C awk -f "$KSROOT/scripts/ss_posix_cksum.awk"
 	fi
 }
 
@@ -1172,12 +1174,25 @@ EOF
 }
 
 fss_identity_secondary_payload_json() {
-	if [ "$#" -gt 0 ]; then
+	local canonical
+	canonical=$(if [ "$#" -gt 0 ]; then
 		printf '%s' "$1"
 	else
 		cat
-	fi | jq -S -c '
-		del(
+	fi | jq -L "$KSROOT/scripts" -S -c --arg hint "${2:-}" '
+		include "ss_node_defaults";
+		# Inputs from a legacy subscription may still have encoded credentials
+		# or JSON. Normalize only the hash projection; keep stored fields intact.
+		def decode_field($k):
+			.[$k] as $v | if ($v|type)!="string" or $v=="" then .
+			else .[$k] = (try ($v | gsub("[[:space:]]";"") | gsub("-";"+") | gsub("_";"/")
+				| @base64d | if ($k|endswith("_json")) then . as $text | try (fromjson|tojson) catch $text else . end)
+				catch $v) end;
+		(if $hint!="" then $hint else (._source // "") end) as $src
+		| if ._b64_mode!="raw" and ($src=="" or $src=="subscribe") then
+			reduce ["password","naive_pass","xray_json","v2ray_json","tuic_json"][] as $k (.; decode_field($k))
+		  else . end
+		| default_empty_fields | del(
 			.name,
 			.group,
 			.mode,
@@ -1202,7 +1217,25 @@ fss_identity_secondary_payload_json() {
 			.latency,
 			.ping
 		)
-	'
+	') || return 1
+	case "$canonical" in
+	*'\b'*|*'\f'*|*'\u00'*)
+		# node-tool emits uppercase hex for C0 controls and a literal DEL.
+		# Consume escape pairs so literal backslashes inside JSON stay intact.
+		printf '%s\n' "$canonical" | LC_ALL=C awk '{
+			while ((i=index($0,"\\"))) {
+				printf "%s",substr($0,1,i-1)
+				e=substr($0,i+1,1); $0=substr($0,i+2)
+				if (e=="b") printf "\\u0008"
+				else if (e=="f") printf "\\u000C"
+				else if (e=="u" && substr($0,1,4)=="007f") {printf "%c",127; $0=substr($0,5)}
+				else if (e=="u") {printf "\\u%s",toupper(substr($0,1,4)); $0=substr($0,5)}
+				else printf "\\%s",e
+			}
+			print
+		}' ;;
+	*) printf '%s\n' "$canonical" ;;
+	esac
 }
 
 fss_enrich_node_identity_json() {
@@ -1220,7 +1253,6 @@ fss_enrich_node_identity_json() {
 	local source_scope=""
 	local source_url_hash=""
 	local group_base=""
-	local group_hash_suffix=""
 	local primary=""
 	local secondary_payload=""
 	local secondary=""
@@ -1242,39 +1274,18 @@ fss_enrich_node_identity_json() {
 	[ -n "${explicit_scope}" ] && source_scope="${explicit_scope}"
 
 	if [ "${source}" = "subscribe" ]; then
-		case "${group_value}" in
-		*_[0-9a-f][0-9a-f][0-9a-f][0-9a-f])
-			group_base="${group_value%_*}"
-			group_hash_suffix="${group_value##*_}"
-			[ -n "${explicit_airport}" ] || airport_identity=$(fss_identity_slugify "${group_base}" "sub")
-			if [ -z "${source_url_hash}" ] && [ -z "${explicit_url_hash}" ]; then
-				source_url_hash="${group_hash_suffix}"
-			fi
+		group_base="$group_value"
+		case "$group_value" in
+		?*_[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
+			group_base=${group_value%_*}
+			[ -n "$source_url_hash" ] || source_url_hash=${group_value##*_}
 			;;
 		esac
-		if [ -z "${airport_identity}" ]; then
-			group_base="${group_value}"
-			case "${group_base}" in
-			*_*)
-				group_base="${group_base%_*}"
-				;;
-			esac
-			airport_identity=$(fss_identity_slugify "${group_base}" "sub")
-		fi
-		if [ -z "${explicit_scope}" ]; then
-			if [ -n "${profile_id}" ];then
-				source_scope="profile_${profile_id}"
-			else
-				source_scope="${airport_identity}"
-				[ -n "${source_url_hash}" ] && source_scope="${source_scope}_${source_url_hash}"
-			fi
-		elif [ -z "${source_scope}" ]; then
-			if [ -n "${profile_id}" ];then
-				source_scope="profile_${profile_id}"
-			else
-				source_scope="${airport_identity}"
-				[ -n "${source_url_hash}" ] && source_scope="${source_scope}_${source_url_hash}"
-			fi
+		[ -n "$airport_identity" ] || airport_identity=$(fss_identity_slugify "$group_base" sub)
+		if [ -n "$profile_id" ]; then
+			source_scope="profile_$profile_id"
+		elif [ -z "$source_scope" ]; then
+			source_scope="${airport_identity}${source_url_hash:+_$source_url_hash}"
 		fi
 	else
 		[ -n "${airport_identity}" ] || airport_identity="local"
@@ -1284,9 +1295,9 @@ fss_enrich_node_identity_json() {
 		fi
 	fi
 
-	primary=$(fss_identity_hash_v1 "$(printf '%s\037%s' "${source_scope}" "${raw_name}")")
-	secondary_payload=$(fss_identity_secondary_payload_json "${node_json}") || return 1
-	secondary=$(fss_identity_hash_v1 "${secondary_payload}")
+	primary=$(fss_identity_hash_v1 "${source_scope}$(printf '\037')${raw_name}") || return 1
+	secondary_payload=$(fss_identity_secondary_payload_json "${node_json}" "${explicit_source}") || return 1
+	secondary=$(fss_identity_hash_v1 "${secondary_payload}") || return 1
 
 	printf '%s' "${node_json}" | jq -c \
 		--arg source "${source}" \
@@ -2108,13 +2119,14 @@ fss_legacy_node_dump_to_v2_tsv() {
 		source_meta_file="${source_meta_tmp}"
 	fi
 
-	jq -Rnrc \
+	jq -L "$KSROOT/scripts" -Rnrc \
 		--rawfile dump "${dump_file}" \
 		--rawfile order "${order_file}" \
 		--rawfile source_meta "${source_meta_file}" \
 		--arg source "${source}" \
 		--argjson updated_at "${node_ts}" \
 		'
+		include "ss_node_defaults";
 		def valid_ids:
 			$order | split("\n") | map(select(length > 0));
 		def slugify($raw; $fallback):
@@ -2222,40 +2234,6 @@ fss_legacy_node_dump_to_v2_tsv() {
 			end;
 		def bool_value($value):
 			if $value == "1" then "1" else "0" end;
-		def default_empty_fields:
-			(.type // "" | tostring) as $type
-			| .mode = (if ((.mode // "") == "") then "2" else .mode end)
-			| if $type == "0" then
-				.ss_obfs = (if ((.ss_obfs // "") == "") then "0" else .ss_obfs end)
-			elif $type == "1" then
-				.rss_protocol = (if ((.rss_protocol // "") == "") then "origin" else .rss_protocol end)
-				| .rss_obfs = (if ((.rss_obfs // "") == "") then "plain" else .rss_obfs end)
-			elif $type == "3" then
-				.v2ray_alterid = (if ((.v2ray_alterid // "") == "") then "0" else .v2ray_alterid end)
-				| .v2ray_security = (if ((.v2ray_security // "") == "") then "auto" else .v2ray_security end)
-				| .v2ray_network = (if ((.v2ray_network // "") == "") then "tcp" else .v2ray_network end)
-				| .v2ray_headtype_tcp = (if ((.v2ray_headtype_tcp // "") == "") then "none" else .v2ray_headtype_tcp end)
-				| .v2ray_headtype_kcp = (if ((.v2ray_headtype_kcp // "") == "") then "none" else .v2ray_headtype_kcp end)
-				| .v2ray_headtype_quic = (if ((.v2ray_headtype_quic // "") == "") then "none" else .v2ray_headtype_quic end)
-				| .v2ray_grpc_mode = (if ((.v2ray_grpc_mode // "") == "") then "multi" else .v2ray_grpc_mode end)
-				| .v2ray_network_security = (if ((.v2ray_network_security // "") == "") then "none" else .v2ray_network_security end)
-			elif $type == "4" then
-				.xray_alterid = (if ((.xray_alterid // "") == "") then "0" else .xray_alterid end)
-				| .xray_encryption = (if ((.xray_encryption // "") == "") then "none" else .xray_encryption end)
-				| .xray_network = (if ((.xray_network // "") == "") then "tcp" else .xray_network end)
-				| .xray_headtype_tcp = (if ((.xray_headtype_tcp // "") == "") then "none" else .xray_headtype_tcp end)
-				| .xray_headtype_kcp = (if ((.xray_headtype_kcp // "") == "") then "none" else .xray_headtype_kcp end)
-				| .xray_headtype_quic = (if ((.xray_headtype_quic // "") == "") then "none" else .xray_headtype_quic end)
-				| .xray_grpc_mode = (if ((.xray_grpc_mode // "") == "") then "gun" else .xray_grpc_mode end)
-				| .xray_xhttp_mode = (if ((.xray_xhttp_mode // "") == "") then "auto" else .xray_xhttp_mode end)
-				| .xray_network_security = (if ((.xray_network_security // "") == "") then "none" else .xray_network_security end)
-			elif $type == "6" then
-				.naive_prot = (if ((.naive_prot // "") == "") then "https" else .naive_prot end)
-			elif $type == "8" then
-				.hy2_obfs = (if ((.hy2_obfs // "") == "") then "0" else .hy2_obfs end)
-			else
-				.
-			end;
 		($dump | split("\u0000")) as $items
 		| (valid_ids) as $valid
 		| reduce range(0; ($items | length) - 2; 3) as $i ({};
@@ -2382,47 +2360,14 @@ fss_node_legacy_to_v2_json() {
 	fi
 
 	fss_collect_legacy_subscribe_source_meta "${source_meta_file}" >/dev/null 2>&1 || : > "${source_meta_file}"
-	printf '%s' "${node_json}" | jq -c \
+	printf '%s' "${node_json}" | jq -L "$KSROOT/scripts" -c \
 		--rawfile source_meta "${source_meta_file}" \
 		--arg id "${node_id}" \
 		--arg source "${source}" \
 		--arg migrated_from "${node_index}" \
 		--argjson updated_at "${node_ts}" \
 		'
-		def default_empty_fields:
-			(.type // "" | tostring) as $type
-			| .mode = (if ((.mode // "") == "") then "2" else .mode end)
-			| if $type == "0" then
-				.ss_obfs = (if ((.ss_obfs // "") == "") then "0" else .ss_obfs end)
-			elif $type == "1" then
-				.rss_protocol = (if ((.rss_protocol // "") == "") then "origin" else .rss_protocol end)
-				| .rss_obfs = (if ((.rss_obfs // "") == "") then "plain" else .rss_obfs end)
-			elif $type == "3" then
-				.v2ray_alterid = (if ((.v2ray_alterid // "") == "") then "0" else .v2ray_alterid end)
-				| .v2ray_security = (if ((.v2ray_security // "") == "") then "auto" else .v2ray_security end)
-				| .v2ray_network = (if ((.v2ray_network // "") == "") then "tcp" else .v2ray_network end)
-				| .v2ray_headtype_tcp = (if ((.v2ray_headtype_tcp // "") == "") then "none" else .v2ray_headtype_tcp end)
-				| .v2ray_headtype_kcp = (if ((.v2ray_headtype_kcp // "") == "") then "none" else .v2ray_headtype_kcp end)
-				| .v2ray_headtype_quic = (if ((.v2ray_headtype_quic // "") == "") then "none" else .v2ray_headtype_quic end)
-				| .v2ray_grpc_mode = (if ((.v2ray_grpc_mode // "") == "") then "multi" else .v2ray_grpc_mode end)
-				| .v2ray_network_security = (if ((.v2ray_network_security // "") == "") then "none" else .v2ray_network_security end)
-			elif $type == "4" then
-				.xray_alterid = (if ((.xray_alterid // "") == "") then "0" else .xray_alterid end)
-				| .xray_encryption = (if ((.xray_encryption // "") == "") then "none" else .xray_encryption end)
-				| .xray_network = (if ((.xray_network // "") == "") then "tcp" else .xray_network end)
-				| .xray_headtype_tcp = (if ((.xray_headtype_tcp // "") == "") then "none" else .xray_headtype_tcp end)
-				| .xray_headtype_kcp = (if ((.xray_headtype_kcp // "") == "") then "none" else .xray_headtype_kcp end)
-				| .xray_headtype_quic = (if ((.xray_headtype_quic // "") == "") then "none" else .xray_headtype_quic end)
-				| .xray_grpc_mode = (if ((.xray_grpc_mode // "") == "") then "gun" else .xray_grpc_mode end)
-				| .xray_xhttp_mode = (if ((.xray_xhttp_mode // "") == "") then "auto" else .xray_xhttp_mode end)
-				| .xray_network_security = (if ((.xray_network_security // "") == "") then "none" else .xray_network_security end)
-			elif $type == "6" then
-				.naive_prot = (if ((.naive_prot // "") == "") then "https" else .naive_prot end)
-			elif $type == "8" then
-				.hy2_obfs = (if ((.hy2_obfs // "") == "") then "0" else .hy2_obfs end)
-			else
-				.
-			end;
+		include "ss_node_defaults";
 		def slugify($raw; $fallback):
 			($raw | tostring | ascii_downcase | gsub("[^a-z0-9]+"; "_") | gsub("^_+|_+$"; "")) as $slug
 			| if $slug == "" then $fallback else $slug end;
@@ -2968,9 +2913,21 @@ fss_get_current_node_airport_identity() {
 }
 
 fss_sync_reference_identity_shadows() {
+	local saved_ids="${1:-}" ref id key identity
 	[ "$(fss_detect_storage_schema)" = "2" ] || return 0
-	fss_get_current_node_id >/dev/null 2>&1 || true
-	fss_get_failover_node_id >/dev/null 2>&1 || true
+	for ref in current failover; do
+		case "$ref" in
+		current) id=$(fss_get_current_node_id) || continue; key=$FSS_CURRENT_NODE_IDENTITY_DBUS_KEY ;;
+		failover) id=$(fss_get_failover_node_id) || continue; key=$FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY ;;
+		esac
+		case " $saved_ids " in
+		*" $id "*)
+			identity=$(fss_get_node_identity_by_id "$id") || return 1
+			if [ -n "$identity" ] && [ "$identity" != "$(dbus get "$key")" ]; then
+				dbus set "$key=$identity" || return 1
+			fi ;;
+		esac
+	done
 }
 
 fss_find_node_id_by_identity() {

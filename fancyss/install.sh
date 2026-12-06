@@ -323,6 +323,7 @@ restart_status_runtime_async() {
 	local helper="/tmp/fancyss_restart_status_runtime.sh"
 	cat > "${helper}" <<-'EOF'
 		#!/bin/sh
+		. /koolshare/scripts/ss_listeners.sh
 		LOG_FILE="/tmp/upload/status-runtime-helper.log"
 		log_status_runtime() {
 			mkdir -p /tmp/upload
@@ -374,7 +375,7 @@ restart_status_runtime_async() {
 				waited=$((waited + 1))
 			done
 			waited=0
-			while ! netstat -nlp 2>/dev/null | grep -w "23456" | grep -Eq "xray|v2ray|naive|tuic|anytls-zig|rss-local"
+			while ! fss_socks_listener >/dev/null
 			do
 				[ "${waited}" -ge 15 ] && break
 				sleep 1

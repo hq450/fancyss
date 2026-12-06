@@ -9,6 +9,7 @@
 
 export KSROOT=/koolshare
 source $KSROOT/scripts/base.sh
+. "$KSROOT/scripts/ss_listeners.sh"
 source $KSROOT/scripts/ss_node_common.sh
 FSS_SHUNT_LIB_LOADED=0
 fss_require_shunt_lib() {
@@ -883,33 +884,23 @@ detect_running_status2(){
 }
 
 detect_running_status3(){
-	# detect process by netstat
-	local BINNAME=$1
-	local PORT=$2
-	local VERBOSE=$3
-	local FORCE=$4
-	[ "${ss_basic_noruncheck}" == "1" -a -z "${FORCE}" ] && return
-	local i=50
-	local RET
- 	until [ -n "${RET}" ]; do
- 		# wait for 0.1s
+	local bin="$1" ports="$2" verbose="$3" force="$4" protocol="${5:-any}" pid port name i=50
+	[ "${ss_basic_noruncheck}" != 1 ] || [ -n "$force" ] || return 0
+	while [ "$i" -gt 0 ]; do
+		pid=$(fss_named_listener "$protocol" "$ports" "$bin") && {
+			[ "$verbose" != 1 ] || echo_date "${bin}启动成功，pid：$pid"
+			return 0
+		}
 		usleep 100000
-		i=$(($i - 1))
-		RET=$(netstat -nlp 2>/dev/null|grep -Ew "${PORT}"|grep -Eo "${BINNAME}"|head -n1)
-		if [ "$i" -lt 1 ]; then
-			echo_date "$1进程启动失败，请检查你的配置！"
-			#return 1
-			close_in_five flag
-		fi
+		i=$((i-1))
 	done
-	if [ "${VERBOSE}" == "1" ];then
-		local _pid=$(pidof ${BINNAME})
-		if [ -n "${_pid}" ];then
-			echo_date "$1启动成功，pid：${_pid}"
-		else
-			echo_date "$1启动成功"
-		fi
-	fi
+	echo_date "$bin 未监听预期端口 $ports，请检查配置及端口占用。"
+	fss_listener_owners "$protocol" "$ports" all | while read -r port pid; do
+		IFS= read -r name 2>/dev/null <"/proc/$pid/comm" || continue
+		echo_date "端口 $port 的监听者：$name（pid $pid）。"
+	done
+	close_in_five flag
+	return 1
 }
 
 get_rand_port(){
@@ -1004,26 +995,29 @@ kill_used_port(){
 		ports="${ports} ${relay_port}"
 		relay_port=$((relay_port + 1))
 	done
-	# get all used port in system
-	local LISTENS=$(netstat -nlp 2>/dev/null | grep -E "^tcp|^udp|^raw" | awk '{print $4}'|awk -F ":" '{print $NF}'|sort -un)
-	# get target ports that have been used
-	local used_ports=$(echo ${ports} ${LISTENS} | sed 's/[[:space:]]/\n/g' | sort -n | uniq -d | tr '\n' ' ' | sed 's/[[:space:]]$//g')
-	# kill ports taken program
-	if [ -n "${used_ports}" ];then
-		echo_date "检测到冲突端口：${used_ports}，尝试关闭占用端口的程序..."
-		for used_port in ${used_ports}
-		do
-			local _ret=$(netstat -nlp 2>/dev/null | grep -E "^tcp|^udp|^raw" | grep -w "${used_port}" | awk '{print $NF}')
-			local _conflic_prg=$(echo "${_ret}" | awk -F "/" '{print $2}' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]$//g' )
-			local _conflic_pid=$(echo "${_ret}" | awk -F "/" '{print $1}' | sort -u | tr '\n' ' ' | sed 's/[[:space:]]$//g' )
-			if [ "${FSS_SKIP_XRAY_PORT_CLEANUP}" = "1" ] && echo " ${_conflic_prg} " | grep -q " xray "; then
-				echo_date "[hot-reload] 冲突端口 ${used_port} 当前由 xray 占用，保留现有进程。"
-				continue
-			fi
-			echo_date "关闭冲突端口 ${used_port} 占用程序：${_conflic_prg}，pid：${_conflic_pid}"
-			kill -9 "${_conflic_pid}" >/dev/null 2>&1
-		done
-	fi
+	fss_cleanup_listener_ports "$ports"
+}
+
+fss_cleanup_listener_ports() {
+	local owners port pid name
+	owners=$(fss_listener_owners any "$1" all) || return 0
+	while read -r port pid; do
+		IFS= read -r name <"/proc/$pid/comm" || continue
+		if [ "${FSS_SKIP_XRAY_PORT_CLEANUP}" = 1 ] && [ "$name" = xray ]; then
+			echo_date "[hot-reload] 端口 $port 由 xray 占用，保留进程 $pid。"
+			continue
+		fi
+		# Recheck ownership immediately before acting on the saved PID.
+		fss_listener_owners any "$port" "$pid" >/dev/null || continue
+		if ! fss_plugin_listener_process "$pid" "$name"; then
+			echo_date "端口 $port 由 $name（pid $pid）占用，保留该进程。"
+			continue
+		fi
+		echo_date "关闭残留的 fancyss 进程 $name（pid $pid），释放端口 $port。"
+		kill -9 "$pid" 2>/dev/null || :
+	done <<-OWNERS
+	$owners
+	OWNERS
 }
 
 set_default() {

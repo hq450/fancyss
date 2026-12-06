@@ -418,7 +418,7 @@ hot_sync_dns() (
 	fi
 	run_bg "/koolshare/bin/$bin" "$flag" "$conf"
 	i=0
-	until [ -n "$(hot_resolver_pids "$bin" "$conf")" ] && netstat -nlu | awk -v p="$port" '$4 ~ (":" p "$"){ok=1} END{exit !ok}'; do
+	until fss_listener_owners udp "$port" "$(hot_resolver_pids "$bin" "$conf")" >/dev/null; do
 		i=$((i+1)); [ "$i" -lt 100 ] || return 1
 		usleep 50000
 	done

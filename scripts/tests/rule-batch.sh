@@ -10,6 +10,7 @@ sed -n '/^resolve_rules_dir() {/,/^}/p' "$repo/fancyss/scripts/ss_rule_update.sh
 sed -n '/^recover_rules() {/,/^case "\$#:\$1:\$2" in/{ /^case "\$#:\$1:\$2" in/!p; }' \
 	"$repo/fancyss/scripts/ss_rule_update.sh" >functions
 cat >check <<'SH'
+. "$1/fancyss/scripts/ss_listeners.sh"
 . ./functions
 . ./resolve
 mkdir storage

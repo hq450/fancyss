@@ -16,6 +16,7 @@ fancyss) [ "$#" = 2 ] && [ "$2" = 3 ] || exit 1 ;;
 esac
 
 source /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_listeners.sh
 source /koolshare/scripts/ss_node_common.sh
 [ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
 NEW_PATH=$(echo $PATH|tr ':' '\n'|sed '/opt/d;/mmc/d'|awk '!a[$0]++'|tr '\n' ':'|sed '$ s/:$//')
@@ -3009,7 +3010,7 @@ sub_filter_offline_duplicate_nodes(){
 				if [ -r "/proc/sys/kernel/random/uuid" ];then
 					suffix=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '-' | cut -c1-4)
 				else
-					suffix=$(printf '%s' "${node_name}_${node_secondary}_${salt_idx}_$$_$(date +%s)" | fss_identity_hash_v1 | cut -c1-4)
+					suffix=$(fss_identity_hash_v1 "${node_name}_${node_secondary}_${salt_idx}_$$_$(date +%s)" | cut -c1-4)
 				fi
 				[ -n "${suffix}" ] || suffix=$(printf '%04d' "${salt_idx}")
 				new_name="${node_name}-${suffix}"
@@ -7190,8 +7191,8 @@ add_hy2_node(){
 get_fancyss_running_status(){
 	local STATUS_1=$(dbus get ss_basic_enable 2>/dev/null)
 	local STATUS_2=$(iptables --t nat -S|grep SHADOWSOCKS|grep -w "3333" 2>/dev/null)
-	local STATUS_3=$(netstat -nlp 2>/dev/null|grep -w "3333"|grep -E "ss-redir|sslocal|v2ray|koolgame|xray|ipt2socks")
-	local STATUS_4=$(netstat -nlp 2>/dev/null|grep -w "7913")
+	local STATUS_3=$(fss_named_listener any 3333 'ss-redir rss-redir sslocal v2ray koolgame xray ipt2socks')
+	local STATUS_4=$(fss_named_listener any 7913 'chinadns-ng smartdns')
 	# 当插件状态为开启，iptables状态正常，透明端口进程正常，DNS端口正常，DNS配置文件正常
 	if [ "${STATUS_1}" == "1" -a -n "${STATUS_2}" -a -n "${STATUS_3}" -a -n "${STATUS_4}" -a -f "/jffs/configs/dnsmasq.d/wblist.conf" ];then
 		echo 1
@@ -7374,8 +7375,7 @@ download_by_curl(){
 
 		# 下载失败，使用代理下载
 		echo_date "❌️直连下载订阅失败！尝试使用当前节点代理下载订阅！"
-		SOCKS5_OPEN=$(netstat -nlp 2>/dev/null|grep -w "23456"|grep -Eo "v2ray|xray|naive|tuic|anytls-zig")
-		if [ -n "${SOCKS5_OPEN}" ];then
+		if fss_socks_listener >/dev/null; then
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
 			rm -f "${header_file}" >/dev/null 2>&1
@@ -7387,8 +7387,7 @@ download_by_curl(){
 		fi
 	elif [ "${SUB_BY_PROXY}" == "1" ]; then
 		# 代理下载
-		SOCKS5_OPEN=$(netstat -nlp 2>/dev/null|grep -w "23456"|grep -Eo "v2ray|xray|naive|tuic|anytls-zig")
-		if [ -n "${SOCKS5_OPEN}" ];then
+		if fss_socks_listener >/dev/null; then
 			local EXT_ARG="-x socks5h://127.0.0.1:23456"
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."

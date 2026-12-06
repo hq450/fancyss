@@ -2,6 +2,7 @@
 
 PATH="/bin:/sbin:/usr/bin:/usr/sbin:/koolshare/bin:${PATH}"
 export PATH
+. /koolshare/scripts/ss_listeners.sh
 
 ss_basic_mode="$(dbus get ss_basic_mode 2>/dev/null)"
 
@@ -145,14 +146,7 @@ pick_xapi_tool() {
 }
 
 is_xray_api_ready() {
-	netstat -nlp 2>/dev/null | awk '
-		$4 ~ /(^127\.0\.0\.1:10085$|^:::10085$|^0\.0\.0\.0:10085$)/ && $0 ~ /xray/ {
-			found = 1
-		}
-		END {
-			exit(found ? 0 : 1)
-		}
-	'
+	fss_named_listener tcp 10085 xray local4 >/dev/null
 }
 
 collect_stats_payload() {
