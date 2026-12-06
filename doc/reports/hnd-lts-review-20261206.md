@@ -43,6 +43,8 @@
 
 排名第 4 项已完成。RT-AX89X 实测了规则整批切换、真实空间不足回滚、并发互斥和启用后的运行态命中。[规则整批验收](rules-batch-rt-ax89x-20261206.md)
 
+排名第 5 项已完成。七平台 21 个包和在线更新清单双构建一致；2.6.36 整机模拟及 HND、QCA 实机验证了包内 Zig 工具。[可复现打包与旧内核验收](repro-packages-20261206.md)
+
 ## 已有成果与发布边界
 
 - 本地已有 TUIC 2.1.0、NaïveProxy 154、同提交 Xray 核心、XDRIVE 表单和 Zig AnyTLS 0.1.8 多平台及小时级验证。LTS 的 TUIC 1.8.11、可选 Go AnyTLS、子模块来源和 HND 专用发布矩阵均不适合整体替换本地方案。[本地 TUIC](tuic-upgrade-20261204.md) · [AnyTLS 长测](anytls-hour-rt-ax68u-20261206.md) · [LTS 版本记录][changes]
