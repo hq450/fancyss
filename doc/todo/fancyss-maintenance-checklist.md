@@ -69,7 +69,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] AnyTLS 0.1.8 对齐动态 padding 和 DNS/TCP/TLS 总超时，贯通五项会话设置，在 RT-AX89X 验证主启动、测速、断线恢复与订阅往返。[字段与实测数据](../reports/anytls-parity-20261205.md)
 - [x] AnyTLS 4 MiB 短文件复测完成。RT-AX89X 板上隔离网、RT-BE88U 实体 LAN 和 RT-AX89X 到洛杉矶的配对测试均未稳定复现上轮降速。普通表单收回五项会话设置，既有节点与订阅继续保留显式参数。[复测数据和表单](../reports/anytls-4m-followup-20261205.md)
 - [x] AnyTLS 0.1.8 已在 HND、HND v8、MTK、IPQ32、IPQ64 补测持续负载、驻留内存、FD 回收、活动及空闲断线恢复。三个工具版本均已推送上游 main。[五平台实测与曲线](../reports/anytls-platform-soak-20261205.md)
-- [ ] AnyTLS 小时级或隔夜驻留内存趋势待观察。传统 arm 缺少实机。
+- [x] RT-AX68U 的 AnyTLS 0.1.8 小时级复测完成。32 条已校验并发流预热后，又运行 20 轮负载和空闲回收。线程栈与其它匿名页在后半小时均稳定。各轮 FD 均回到 4。[实测和曲线](../reports/anytls-hour-rt-ax68u-20261206.md)
+- [ ] 传统 arm 的 AnyTLS 实机验证待有合适设备再补。
 
 ## 5. 发版与回退验证
 
