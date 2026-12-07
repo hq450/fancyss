@@ -19,9 +19,13 @@ GS7 上，`wan0_dns` 和 PPP 的 resolv.conf 当时只有 IPv4；`/tmp/resolv.dn
 
 ChinaDNS-NG 的国内 UDP 上游、SmartDNS 的 chn 组都可选“运营商 IPv6 主用 DNS”和“运营商 IPv6 备用 DNS”。保存逻辑槽位，应用和 WAN 重拨时重新取值。已有的活动 WAN 主备、固定地址及默认勾选保持原语义。
 
-优先读对应 WAN 的自动 IPv6 租约；同一 WAN 的自动 DNS 列表若含 IPv6，也参与去重。未指定接口的链路本地地址、回环、多播和 IPv4 映射地址不进入这两个槽位。只有一个地址时，备用复用主用；两个都缺失时，暂用对应的普通 WAN DNS 槽位，仍为空时沿用插件的公共 DNS 兜底。下拉框显示当前使用的地址与回退情况。
+优先读对应 WAN 的自动 IPv6 租约；同一 WAN 的自动 DNS 列表若含 IPv6，也参与去重。未指定接口的链路本地地址、回环、多播和 IPv4 映射地址不进入这两个槽位。只有一个地址时，备用复用主用；两个都缺失时，暂用对应的普通 WAN DNS 槽位，仍为空时沿用插件的公共 DNS 兜底。ChinaDNS-NG 和 SmartDNS 的运营商下拉选项只展示当前取到的地址。已保存的槽位遇到租约暂缺时继续保留，运行时沿用上述兜底。
 
 ![GS7 上保存后回显的运营商 IPv6 主用 DNS](isp-ipv6-dns-gs7-33955.png)
+
+RT-BE88U 和 RT-AX86U office 的三个 ChinaDNS-NG 国内 UDP 选择框及 SmartDNS 国内组都只显示两条已取得的 IPv4 DNS。GS7 同样四处均显示两条 IPv4 和两条 IPv6。用 full、lite 页面另外验证了单条 IPv6、租约丢失和恢复、请求失败及迟到响应，已选槽位保留。
+
+![RT-BE88U 只有两条 IPv4 DNS 时的运营商列表](isp-dns-options-be88u.png)
 
 ## GS7 验证方法
 

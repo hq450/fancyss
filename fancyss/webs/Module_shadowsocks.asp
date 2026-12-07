@@ -1232,35 +1232,60 @@ var wanDnsSlots = [
 	{slot:"v6_1", label:"运营商 IPv6 主用 DNS"},
 	{slot:"v6_2", label:"运营商 IPv6 备用 DNS"}
 ];
+const ispDnsSelectors = new Set([
+	"ss_basic_chng_china_udp_1_opt",
+	"ss_basic_chng_china_udp_2_opt",
+	"ss_basic_chng_china_udp_3_opt"
+]);
 var wanDnsAddresses = {};
+var wanDnsRequest = 0;
 function wan_dns_slot_address(slot) {
-	if (wanDnsAddresses[slot]) return wanDnsAddresses[slot];
-	if (slot.indexOf("v6_") !== 0 || !Object.prototype.hasOwnProperty.call(wanDnsAddresses, slot)) return "";
-	var primary = slot === "v6_1", legacy = primary ? "1" : "2";
-	return "未获取，暂用 " + (wanDnsAddresses.v6_1 || wanDnsAddresses[legacy] || (primary ? "223.5.5.5" : "223.6.6.6"));
+	return wanDnsAddresses[slot] || "";
 }
-function wan_dns_slot_label(item) {
-	var addr = wan_dns_slot_address(item.slot);
-	return item.label + (addr ? " (" + addr + ")" : "");
+function render_china_wan_dns(select, selected) {
+	var group = select.querySelector("optgroup.wan-dns");
+	if (!group) {
+		group = document.createElement("optgroup");
+		group.label = "运营商DNS";
+		group.className = "wan-dns";
+		select.insertBefore(group, select.firstChild);
+	}
+	group.textContent = "";
+	group.hidden = true;
+	wanDnsSlots.forEach(function(item) {
+		var addr = wan_dns_slot_address(item.slot), value = "isp_udp_" + item.slot;
+		if (!addr && value !== selected) return;
+		// Preserve a configured slot through lease renewal and unrelated form saves.
+		var option = new Option(addr ? item.label + " (" + addr + ")" : "自动 DNS（当前设置）", value);
+		option.hidden = !addr;
+		if (addr) group.hidden = false;
+		group.appendChild(option);
+	});
+	select.value = selected;
 }
 function refresh_wan_dns_options() {
 	if (!E("ss_basic_chng_china_udp_1_opt")) return;
-	fssAdminRead("wan-dns-slots", {success: function(text) {
-		var dns;
-		try { dns = JSON.parse(text); } catch (e) { return; }
-		if (!dns || typeof dns !== "object" || Array.isArray(dns)) return;
-		wanDnsAddresses = dns;
-		wanDnsSlots.forEach(function(item) {
-			$("#tablet_3 option[value=isp_udp_" + item.slot + "]").text(wan_dns_slot_label(item));
+	var request = ++wanDnsRequest;
+	function update(dns) {
+		if (request !== wanDnsRequest) return;
+		wanDnsAddresses = dns && typeof dns === "object" && !Array.isArray(dns) ? dns : {};
+		ispDnsSelectors.forEach(function(id) {
+			var select = E(id);
+			render_china_wan_dns(select, select.value);
 		});
 		if (smartdnsDnsOptionsReady) {
 			var selector = E("smartdns_chn_selector");
-			var selected = selector && selector.value;
+			var selected = selector.value;
 			render_smartdns_dns_selector("chn");
-			if (selector && selected) selector.value = selected;
+			if (Array.from(selector.options).some(function(o) { return o.value === selected; })) selector.value = selected;
 			render_smartdns_dns_chips("chn");
 		}
-	}});
+	}
+	fssAdminRead("wan-dns-slots", {success: function(text) {
+		var dns;
+		try { dns = JSON.parse(text); } catch (e) { dns = null; }
+		update(dns);
+	}, error: function() { update(null); }});
 }
 function smartdns_register_isp_catalog() {
 	wanDnsSlots.forEach(function(item) {
@@ -1382,6 +1407,7 @@ function render_smartdns_dns_selector(groupKey) {
 	var catalog = smartdnsDnsCatalog[groupKey] || [];
 	for (var i = 0; i < catalog.length; i++) {
 		var item = catalog[i];
+		if (item.kind === "isp" && !wan_dns_slot_address(item.slot)) continue;
 		var provider = item.kind == "isp" ? "运营商DNS" : item.provider || "其它DNS";
 		if (!providers[provider]) {
 			providers[provider] = [];
@@ -7069,9 +7095,13 @@ function conf2obj(obj, action) {
 		var el = E(field);
 		// Older ISP choices were saved as literal addresses. Keep the exact
 		// value selectable even when a new WAN advertises different servers.
-		if (el && /^ss_basic_chng_china_udp_[123]_opt$/.test(field) &&
+		if (el && ispDnsSelectors.has(field) &&
 		    obj[field] && !Array.from(el.options).some(function(o){ return o.value === obj[field]; })) {
-			el.add(new Option(obj[field] + "（已保存）", obj[field]));
+			if (/^isp_udp_(1|2|v6_1|v6_2)$/.test(obj[field])) {
+				render_china_wan_dns(el, obj[field]);
+			} else {
+				el.add(new Option(obj[field] + "（已保存）", obj[field]));
+			}
 		}
 		prepareXrayNetworkSelect(el, obj[field]);
 		// do not fill
@@ -16941,24 +16971,6 @@ function toggleKeyMask(o, show){
 															]);
 															// chinadns-ng preset DNS servers moved to /res/dns_servers.json.js
 
-														const ispDnsSelectors = new Set([
-														  'ss_basic_chng_china_udp_1_opt',
-														  'ss_basic_chng_china_udp_2_opt',
-														  'ss_basic_chng_china_udp_3_opt'
-														]);
-														function addISPdns(select, netType) {
-															// 获取对应的IP版本
-															const group = document.createElement('optgroup');
-															group.label = '运营商DNS';
-															wanDnsSlots.forEach(function(item) {
-																group.appendChild(new Option(wan_dns_slot_label(item), "isp_udp_" + item.slot));
-															});
-															// 插入到现有内容最前部
-															if (group.children.length > 0) {
-																select.insertBefore(group, select.firstChild);
-															}
-														}
-														
 														// 协议筛选器（类型统一为数字）
 														const protocolFilters = {
 															udp: type => [1, 3].includes(type),
@@ -17017,21 +17029,17 @@ function toggleKeyMask(o, show){
 															const select = document.getElementById(selectorId);
 															select.innerHTML = '';
 															
-															// 1. 插入运营商DNS（最顶部）
-															if (ispDnsSelectors.has(selectorId)) {
-																addISPdns(select, netType);
-															}
-															
-															// 2. 添加动态DNS选项
 															const dynamicGroups = buildOptions(dnsdata, protocol, netType);
 															select.appendChild(dynamicGroups);
 															
-															// 3. 添加自定义DNS（最底部）
+															// 添加自定义DNS（最底部）
 															addCustomDNS(select);
 														}
 														function setSelectDefault(selectorId, defaultValue) {
 															const select = document.getElementById(selectorId);
 															
+															if (ispDnsSelectors.has(selectorId)) render_china_wan_dns(select, defaultValue);
+
 															// 方法1：直接设置value属性
 															select.value = defaultValue;
 															
