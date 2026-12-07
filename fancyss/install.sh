@@ -8,6 +8,7 @@ export PATH=${NEW_PATH}
 MODEL=
 FW_TYPE_NAME=
 DIR=$(cd $(dirname $0); pwd)
+. "$DIR/scripts/ss_jq.sh"
 [ -f "${DIR}/scripts/ss_node_common.sh" ] && source "${DIR}/scripts/ss_node_common.sh"
 [ -f "${DIR}/scripts/ss_subscribe_profile_lib.sh" ] && source "${DIR}/scripts/ss_subscribe_profile_lib.sh"
 unalias echo_date >/dev/null 2>&1
@@ -1555,7 +1556,7 @@ cleanup_jffs_install_tmp(){
 select_install_jq() {
 	local bin
 	for bin in /usr/bin/jq "${DIR}/bin/jq"; do
-		if [ -x "$bin" ] && "$bin" -ne true >/dev/null 2>&1; then
+		if fss_jq_usable "$bin"; then
 			printf '%s\n' "$bin"
 			return 0
 		fi

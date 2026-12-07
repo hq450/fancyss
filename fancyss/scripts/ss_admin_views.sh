@@ -36,9 +36,9 @@ fss_admin_show_view() {
 	wan-dns)
 		. /koolshare/scripts/ss_wan.sh
 		fss_wan_refresh
-		printf '%s\n' "$FSS_WAN_DNS" | /koolshare/bin/jq -Rsc 'split("\n") | map(select(length>0))'
+		printf '%s\n' "$FSS_WAN_DNS" | jq -Rsc 'split("\n") | map(select(length>0))'
 		;;
-	rule-summary) /koolshare/bin/jq -ce '{gfwlist:(.gfwlist|{date,count}),chnlist:(.chnlist|{date,count}),
+	rule-summary) jq -ce '{gfwlist:(.gfwlist|{date,count}),chnlist:(.chnlist|{date,count}),
 		chnroute:(.chnroute|{date,count,count_ip})}' /koolshare/ss/rules/rules.json.js ;;
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws ;;
 	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;

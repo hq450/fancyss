@@ -46,6 +46,8 @@ fi
 
 pre_start(){
 	local postsave_ids
+	. /koolshare/scripts/ss_jq.sh
+	fss_prepare_jq || { echo_date "$FSS_JQ_HINT"; return 1; }
 	postsave_ids=$(dbus get fss_node_postsave_ids)
 	if [ -n "$postsave_ids" ] && [ -x /koolshare/scripts/ss_node_postsave.sh ]; then
 		/bin/sh /koolshare/scripts/ss_node_postsave.sh rebuild "$postsave_ids" || return 1

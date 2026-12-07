@@ -6,6 +6,8 @@ if ! type fss_detect_storage_schema >/dev/null 2>&1 && [ -f "${KSROOT}/scripts/s
 	source ${KSROOT}/scripts/ss_node_common.sh
 fi
 
+type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
+
 SUB_PROFILE_TMP_PAYLOAD_KEY="ss_subscribe_profile_payload"
 SUB_PROFILE_TMP_ID_KEY="ss_subscribe_profile_id"
 SUB_PROFILE_TMP_SYNC_ID_KEY="ss_subscribe_profile_selected"
@@ -15,12 +17,7 @@ SUB_PROFILE_IDS_KEY="ss_subprof_ids"
 NODE_TOOL_CONF_FILE="/koolshare/ss/rules/node-tool.conf"
 
 subprof_jq_bin() {
-	local bin="/koolshare/bin/jq"
-	if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then
-		# Some router shells lack command -v and print "jq: not found" to stdout for type.
-		bin=$(command -v jq 2>/dev/null || which jq 2>/dev/null) || return 1
-	fi
-	[ -f "$bin" ] && [ -x "$bin" ] && printf '%s\n' "$bin"
+	fss_pick_jq_bin
 }
 
 subprof_profile_key() {

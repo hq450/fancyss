@@ -4,6 +4,20 @@
 
 SERVICE_ACTION=$1
 
+# Preparation precedes rule recovery, loading node data and stopping live services.
+. /koolshare/scripts/ss_jq.sh
+case "$1" in
+restart|apply|start|start_nat|failover)
+	if { [ "$SERVICE_ACTION" = restart ] || [ "$(dbus get ss_basic_enable)" = 1 ]; } && ! PATH=/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin fss_prepare_jq; then
+		printf '%s\n' "$FSS_JQ_HINT" >&2
+		# Boot, cron and WAN hooks can run without a web log collector.
+		if [ -z "${FSS_APPLY_RESULT:-}" ]; then
+			printf '%s\nXU6J03M6\n' "$FSS_JQ_HINT" >/tmp/upload/ss_log.txt
+		fi
+		exit 1
+	fi ;;
+esac
+
 # Recover an interrupted rules-directory switch before any startup consumer.
 case "$1" in
 start|restart|apply|start_nat|failover)
@@ -6814,7 +6828,7 @@ load_module() {
 # write number into nvram with no commit
 read_rules_runtime_numbers_tsv() {
 	[ -f "/koolshare/ss/rules/rules.json.js" ] || return 1
-	run /koolshare/bin/jq -r '
+	run jq -r '
 		def text($v):
 			if $v == null then
 				""

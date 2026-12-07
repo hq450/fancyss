@@ -74,9 +74,10 @@ function fssAdminRequest(id, params, success, failure) {
 // Commit settings only after the action and its arguments have been checked.
 // Small settings fit in one RPC. Large ones are staged in private tmpfs.
 function fssAdminControl(id, operation, fields, success, onError) {
-	function failed() {
-		if (typeof onError === "function" && onError() === true) return;
-		if (typeof layer !== "undefined") layer.msg("操作未确认，请检查管理会话、参数和任务状态。");
+	function failed(reason) {
+		var message = reason === "FSS_JQ_UNAVAILABLE" ? "缺少可运行的 jq，请在软件中心覆盖安装当前平台的 fancyss 后重试。" : "";
+		if (typeof onError === "function" && onError(message) === true) return;
+		if (typeof layer !== "undefined") layer.msg(message || "操作未确认，请检查管理会话、参数和任务状态。");
 	}
 	var payload;
 	try {
@@ -84,7 +85,7 @@ function fssAdminControl(id, operation, fields, success, onError) {
 	} catch (e) { failed(); return; }
 	function accepted(reply) {
 		if (String(reply.result) === String(id) || reply.result === "busy") success(reply);
-		else failed();
+		else failed(reply.result);
 	}
 	if (!payload) return fssAdminRequest(id, ["run"].concat(operation), accepted, failed);
 	var size = 512, count = Math.ceil(payload.length / size);
@@ -261,8 +262,8 @@ function fssApplySettings(action, fields, requestedTarget) {
 	} else {
 		progress(action === "start_shunt_hot" && requestedTarget ? "正在应用兜底出站：" + requestedTarget : labels.checking);
 	}
-	fssAdminControl(id, [action], fields, poll, function() {
-		if (logOnly) { finishLog("提交未获确认，请检查管理会话及插件状态。"); return true; }
+	fssAdminControl(id, [action], fields, poll, function(message) {
+		if (logOnly) { finishLog(message || "提交未获确认，请检查管理会话及插件状态。"); return true; }
 		finish();
 	});
 }

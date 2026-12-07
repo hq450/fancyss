@@ -78,7 +78,7 @@ echo 'Saved configuration classification and firewall rollback passed'
 # Exercise the actual top-level dispatch with the original invocation preserved.
 service="$repo/fancyss/ss/ssconfig.sh"
 {
-	sed -n '1,/^# Recover an interrupted/p' "$service"
+	sed -n '1,/^SERVICE_ACTION=/p' "$service"
 	cat <<'SH'
 ACTION=$1
 load_firmware_library() { ACTION=$1; }
@@ -92,8 +92,9 @@ SH
 [[ $(/bin/sh dispatch.sh apply) == applied ]]
 
 # A successful child exit without a reported scope must not acknowledge an apply.
-mkdir -p ks/{ss,scripts} lock run upload
+mkdir -p ks/{ss,scripts,bin} lock run upload
 cp "$repo/fancyss/scripts/ss_admin_policy.sh" ks/scripts/
+sed "s#/koolshare/#$tmp/ks/#g" "$repo/fancyss/scripts/ss_jq.sh" >ks/scripts/ss_jq.sh
 sed "s#/koolshare/#$tmp/ks/#g" "$repo/fancyss/scripts/ss_partial_apply.sh" >ks/scripts/ss_partial_apply.sh
 cat >ks/scripts/base.sh <<'SH'
 dbus() { :; }

@@ -41,8 +41,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # Exercise the actual jq filter. The stand-in native writer records just the
 # request it would receive, and must be untouched on every validation failure.
-sed "s@/koolshare/bin/jq@$(command -v jq)@g" "$root/fancyss/scripts/ss_admin_fields.sh" >"$tmp/lib"
-. "$tmp/lib"
+. "$root/fancyss/scripts/ss_jq.sh"
+. "$root/fancyss/scripts/ss_admin_fields.sh"
 rpc_id=91372
 curl() {
     local source

@@ -61,7 +61,7 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] [#33946](https://github.com/hq450/fancyss/issues/33946) / [#33904](https://github.com/hq450/fancyss/issues/33904) 完成 RT-AX89X 的空闲、原样更新和单节点变更归因。QCA full/lite 均复现 310 个节点值重写，AC86U 的固件及包型差异待验证。[实测报告](../reports/skipd-subscription-writes-20261205.md)
 - [x] 修复节点比较、订阅缓存 URL 哈希和 Xray 默认字段。RT-AX89X full/lite 的 310 节点原样更新均为 0 次节点 SET，仅改一个 SNI 均为 1 次，主备和分流引用保留。[修复复测](../reports/skipd-subscription-fix-20261205.md)
 - [x] 修复订阅下载 UA 与同域多账号混用。RT-AX89X 已验证 curl / wget、单刷和正反序全刷、旧 ID 迁移、缓存与主备和分流引用。[实测记录](../reports/subscription-ua-accounts-20261205.md)
-- [x] #33843 已修复订阅保存时缺少 jq 导致的持续等待。RT-AX89X 验证表单保留、失败回包、超时重试，TUF-BE6500 验证覆盖安装恢复断开的 jq 链接。[实测与回归](../reports/subscription-profile-jq-33843.md)
+- [x] #33843 已修复订阅保存时缺少 jq 导致的持续等待。RT-AX89X 验证表单保留、失败回包、超时重试，TUF-BE6500 验证覆盖安装恢复断开的 jq 链接。[实测与回归](../reports/subscription-profile-jq-33843.md) RT-AX86U home 补验启动准备阶段缺 jq 时保留运行服务并提示覆盖安装。[启动检查](../reports/subscription-profile-jq-33843.md#启动准备阶段的检查)
 - [ ] 暂挂 #33936、#33783。已分别在 issue 回复并索取固件号、包型与重启前日志，待 RT-BE86U 同机证据。[排查记录与回复链接](../reports/be86u-reboot-tuf-model-20261205.md)
 - [x] #33932 / #33862 已在安装器统一 TUF-BE6500 的三种型号拼写。实机通过 IPQ64 full/lite 离线安装、从 3.5.29 在线更新及 IPQ32/MTK 错包提示，原配置已恢复。[完整安装验收](../reports/be86u-reboot-tuf-model-20261205.md#tuf-be6500-完整安装与更新验收)
 - [x] PR #33913 本地 Clash YAML 文件导入已适配为本地节点，重复项跳过。RT-AX89X full/lite 已验证正常导入、无效文件、写入失败回滚和主备、分流引用保留。[实测记录](../reports/local-clash-import-33913.md)

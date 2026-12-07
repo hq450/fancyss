@@ -3,6 +3,7 @@
 . /koolshare/scripts/base.sh
 . /koolshare/scripts/ss_admin_policy.sh
 . /koolshare/scripts/ss_admin_fields.sh
+. /koolshare/scripts/ss_jq.sh
 umask 077
 set -f
 fss_admin_uint "$1" && [ "${#1}" -le 8 ] || exit 1
@@ -110,6 +111,16 @@ apply|commit|run)
 				i=$((i+1))
 			done
 		fi
+	fi
+	case "$1" in start|restart|start_shunt_hot)
+		if ! fss_prepare_jq; then
+			[ "$mode" = run ] || rm -rf "$dir"
+			printf '【配置请求 #%s】\n%s\nXU6J03M6\n' "$rpc_id" "$FSS_JQ_HINT" >/tmp/upload/ss_log.txt
+			ID=$rpc_id; http_response FSS_JQ_UNAVAILABLE >/dev/null
+			exit 1
+		fi ;;
+	esac
+	if [ "$mode" != run ]; then
 		base64 -d <"$dir/b64" >"$dir/fields" && fss_admin_fields_commit "$dir" "$1" "$2" || { rm -rf "$dir"; deny; }
 		rm -rf "$dir"
 	fi

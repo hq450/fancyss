@@ -21,7 +21,7 @@ apply_xray_pid() {
 
 apply_default_tag() {
 	[ -s /koolshare/ss/xray.json ] || return 0
-	/koolshare/bin/jq -r 'first(.routing.rules[]? | select(.ruleTag=="fss_default") | .outboundTag) // empty' /koolshare/ss/xray.json 2>/dev/null
+	jq -r 'first(.routing.rules[]? | select(.ruleTag=="fss_default") | .outboundTag) // empty' /koolshare/ss/xray.json 2>/dev/null
 }
 
 wan_services_ready() {

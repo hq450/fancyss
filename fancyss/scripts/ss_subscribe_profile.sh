@@ -212,7 +212,7 @@ rc=0
 : > "$LOG_FILE"
 case "$ACTION" in
 save|delete|migrate_legacy)
-	if ! jq_bin=$(subprof_jq_bin) || ! "$jq_bin" -ne true >/dev/null 2>&1; then
+	if ! fss_prepare_jq; then
 		profile_log "订阅配置缺少可用的 jq，请覆盖安装当前平台的 fancyss 后重试。" >>"$LOG_FILE"
 		response=FSS_PROFILE_JQ_UNAVAILABLE
 		rc=1

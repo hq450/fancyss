@@ -3,6 +3,7 @@
 # fancyss node helper functions
 
 [ -z "${KSROOT}" ] && export KSROOT=/koolshare
+type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 [ -f "${KSROOT}/scripts/base.sh" ] && source ${KSROOT}/scripts/base.sh
 
 FSS_NODE_BOOL_FIELDS="
@@ -3292,14 +3293,6 @@ fss_get_node_server_host_port() {
 	esac
 
 	printf '%s\n%s\n' "${host}" "${port}"
-}
-
-fss_pick_jq_bin() {
-	if [ -x "/koolshare/bin/jq" ]; then
-		printf '%s\n' "/koolshare/bin/jq"
-		return 0
-	fi
-	command -v jq 2>/dev/null
 }
 
 fss_list_node_server_domains_slow() {

@@ -19,12 +19,13 @@ fss_admin_part_ok() {
 	case "$1" in *[!A-Za-z0-9+/=]*) return 1 ;; esac
 }
 fss_admin_fields_commit() {
-	local dir="$1" op="$2" action="$3" inner
+	local dir="$1" op="$2" action="$3" inner jq_bin
+	jq_bin=$(fss_pick_jq_bin) || return 1
 	inner=$((80000000+$$%10000000))
 	[ "$inner" != "$rpc_id" ] || inner=$((inner+1))
 	# Keep values on the pipe and in private tmpfs. The existing native writer
 	# preserves the storage semantics for legacy fields and schema2 blobs.
-	/koolshare/bin/jq -ces --arg op "$op" --arg action "$action" --argjson id "$inner" '
+	"$jq_bin" -ces --arg op "$op" --arg action "$action" --argjson id "$inner" '
 		def valid_key:
 			if $op == "test-settings" then
 				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
@@ -43,7 +44,7 @@ fss_admin_fields_commit() {
 	' "$dir/fields" >"$dir/native.json" || return 1
 	local reply
 	reply=$(curl -fsS --noproxy '*' --max-time 30 -H 'Content-Type: application/json' --data-binary "@$dir/native.json" http://127.0.0.1:3030/_api/) || return 1
-	printf '%s' "$reply" | /koolshare/bin/jq -e --arg id "$inner" '(.result|tostring)==$id' >/dev/null
+	printf '%s' "$reply" | "$jq_bin" -e --arg id "$inner" '(.result|tostring)==$id' >/dev/null
 }
 
 # Expire abandoned large forms five minutes after their last accepted chunk.
