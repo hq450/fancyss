@@ -91,7 +91,9 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] RT-AX86U home 复现旧版保存兜底与第三条规则后漏执行应用，核对冷热两条路径的活动路由，修复热切换遗漏的 SOCKS 与探测出口。关闭热重载时，「保存&应用」始终完整重启已启用的插件，详细日志显示当前模式标题及说明。[逐步定位与实测](../reports/shunt-save-dispatch-rt-ax86u-20261207.md)
 - [x] 修复 ChinaDNS-NG 冷启动和会话到期后经 SOCKS 转发 TCP 首查返回 SERVFAIL。RT-AX89X 对照了直接 TCP、SOCKS、强制复用和四轮 13 秒空闲。已同步七平台包内二进制并移除热更新预查。[根因、连接编号与实测](../reports/chinadns-socks-idle-rt-ax89x-20261207.md)
 - [x] 第 10 项已在 RT-AX89X 验证。6 次 HTTP 状态轮询由 6 次 SET 降为 0，6 次 Shell ACL 读取由 18 次降为 0。首次并发学习 MAC 只保存一次，邻居过期后仍可读取。[逐场景实测与日志增量](../reports/status-acl-writes-rt-ax89x-20261207.md)
-- [ ] 单独评估 USB2JFFS 挂载后的幂等启动、链式代理与逐规则 IPv6 出口。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
+- [x] TX-AX6000 上用隔离的 ext4 镜像验证 USB2JFFS 延迟挂载、重复及并发回调、插件停用。已核对 DNS、实际代理响应、进程和防火墙规则。[回调顺序与实测](../reports/usb2jffs-start-tx-ax6000.md)
+- [ ] 待有测试 U 盘时，在 TX-AX6000 补验真实 USB 热插拔、带盘冷启动及软件中心接管。
+- [ ] 单独评估链式代理与逐规则 IPv6 出口。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
 
 ## 5. 发版与回退验证
 
