@@ -717,7 +717,7 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/validator.js"></script>
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=2"></script>
+<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=3"></script>
 <script src="/res/ss-admin.js?v=4"></script>
 <script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
@@ -16907,7 +16907,7 @@ function toggleKeyMask(o, show){
 															{ title: '&nbsp;&nbsp;*选择smartdns策略', hint:'154', class:'new_dns smrt', multi: [
 																{ id: 'ss_basic_smrt', type:'select', func:'u', options:option_smrt, style:'width:112px;', value:'1'},
 															]},
-															{ title: '&nbsp;&nbsp;*选择chn组DNS', class:'new_dns smrt', multi: [
+															{ title: '&nbsp;&nbsp;*选择chn组DNS', hint:'157', class:'new_dns smrt', multi: [
 																{ suffix: '<select id="smartdns_chn_selector" class="input_option smartdns-dns-select" style="width:320px;"></select>'},
 																{ suffix: '&nbsp;&nbsp;<a type="button" class="ss_btn smartdns-add-btn" style="cursor:pointer" title="添加chn组DNS" onclick="add_smartdns_dns_item(\'chn\')"><span class="smartdns-add-icon" aria-hidden="true"></span></a>'},
 															]},

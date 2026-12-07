@@ -637,6 +637,9 @@ var ol_textfont="Lucida Console";
 var ol_captionfont="Lucida Console";
 var ol_closefont="Lucida Console";
 
+var ipv6DnsProxyHint = "只要路由器能连通 IPv6 DNS，即使仅代理 IPv4，也可以向它查询 A（IPv4 地址）和 AAAA（IPv6 地址）。<br />"
+	+ "仅代理 IPv4 时，应保留对代理域名的 AAAA 过滤。否则终端可能优先连接 IPv6 地址，绕过代理或访问失败。要让这些 IPv6 连接走代理，请开启【IPv6 代理】并使用支持 IPv6 出站的节点。";
+
 function openssHint(itemNum, flag) {
 	mouse_status = flag;
 	statusmenu = "";
@@ -864,6 +867,7 @@ function openssHint(itemNum, flag) {
 	} else if (itemNum == 133) {
 		width = "640px";
 		statusmenu = "<div style='padding-left:16px;padding-right:16px;line-height:1.5'>";
+		statusmenu += ipv6DnsProxyHint + "<br /><br />";
 		statusmenu += "<a href='https://github.com/zfl9/chinadns-ng' target='_blank'><u><font color='#00F'>chinadns-ng</font></u></a>是一款非常好用的DNS分流查询工具，作者是<a href='https://github.com/zfl9' target='_blank'><u><font color='#00F'>zfl9</font></u></a>。";
 		statusmenu += "chinadns-ng支持自定义多组中国DNS和可信DNS作为上游DNS，中国DNS用于解析中国域名，可信DNS用于解析境外域名，具体情况见<a href='https://github.com/zfl9/chinadns-ng#工作原理' target='_blank'><u><font color='#00F'>chinadns-ng的工作原理</font></u></a>。";
 		statusmenu += "<br />";
@@ -942,20 +946,15 @@ function openssHint(itemNum, flag) {
 		_caption = "跳过程序启动检测";
 	} else if (itemNum == 145) {
 		width = "680px";
-		statusmenu = "<a href='https://github.com/zfl9/chinadns-ng' target='_blank'><u><font color='#00F'>chinadns-ng</font></u></a>是一款非常好用的DNS分流查询工具，作者是<a href='https://github.com/zfl9' target='_blank'><u><font color='#00F'>zfl9</font></u></a>。<br /><br />";
-		statusmenu += "chinadns-ng支持过滤ipv6 DNS（AAAA）查询，具体情况见<a href='https://github.com/zfl9/chinadns-ng?tab=readme-ov-file#no-ipv6' target='_blank'><u><font color='#00F'>chinadns-ng对no-ipv6命令的说明</font></u></a>。<br /><br />";
-		statusmenu += "由于chinadns-ng的no-ipv6命令需要配合group信息和ip判定结果进行设置，所以本插件为了简便，做了ipv6解析结果过滤的预设<br /><br />";
-		statusmenu += "过滤直连：过滤通过中国DNS查询解析得到的 AAAA 记录<br /><br />";
-		statusmenu += "过滤代理：过滤通过可信DNS查询解析得到的 AAAA 记录<br /><br />";
-		statusmenu += "1. 当路由器开启了ipv6功能，但是目前插件尚未支持ipv6代理，如果可信DNS查询到AAAA记录，会导致本地直连访问，导致访问速度慢、流媒体及AI网站检测出地区不符等问题，所以建议勾选【过滤代理】<br /><br />";
-		statusmenu += "2. 当本地没有启用ipv6功能，如果可信DNS查询到AAAA记录，会导致本地直连访问，但是却无法访达。<br />";
-		_caption = "说明";
+		statusmenu = ipv6DnsProxyHint + "<br /><br />";
+		statusmenu += "【过滤代理】仅代理 IPv4 时，插件会在启动时启用此项。IPv6 代理生效后，插件会放行代理域名的 AAAA。<br />";
+		statusmenu += "【过滤直连】单独控制直连域名。有可用 IPv6 网络时，保留直连域名的 AAAA 可让终端通过 IPv6 直连。";
+		_caption = "过滤 AAAA 记录";
 	} else if (itemNum == 146) {
 		width = "600px";
-		statusmenu =  "勾选此处后，fancyss将劫持ipv6流量，并将匹配的流量进行代理<br /><br />";
-		statusmenu += "1. 请确保你的代理节点支持ipv6，可以是纯ipv6，也可以是ipv4 + ipv6双栈。如果节点不支持ipv6，可能会导致海外网站无法访问。<br /><br />";
-		statusmenu += "2. 此处勾选后，DNS设定中，AAAA记录的过滤行为将会自动变更，将不再过滤海外域名的ipv6解析。<br /><br />";
-		_caption = "说明：";
+		statusmenu = ipv6DnsProxyHint + "<br /><br />";
+		statusmenu += "保存并应用后，插件会检查固件、WAN 的 IPv6 连通性以及节点类型。检查通过后，匹配代理规则的 IPv6 连接才由插件接管。";
+		_caption = "IPv6 代理";
 	} else if (itemNum == 147) {
 		width = "500px";
 		statusmenu = "1. 此处设定的网址将用于所有节点的 web 延迟测试，同时用于插件运行状态中的国外状态检测，保存后立即生效。<br /><br />";
@@ -1061,6 +1060,11 @@ function openssHint(itemNum, flag) {
 		statusmenu += "2. 在设定分钟内再次访问节点列表，会直接复用现有测速结果；超过设定分钟后访问，页面会自动触发一次批量测速刷新。<br /><br />";
 		statusmenu += "3. 自动触发时会显示 waiting / loading / booting 等中间状态，不会再静默刷新。";
 		_caption = "说明：";
+	} else if (itemNum == 157) {
+		width = "600px";
+		statusmenu = ipv6DnsProxyHint + "<br /><br />";
+		statusmenu += "chn 组是 SmartDNS 的国内直连上游。选择运营商 IPv6 主用或备用 DNS 后，SmartDNS 仍按当前分流模式处理 AAAA。";
+		_caption = "SmartDNS 国内 DNS 组";
 	}
 	return overlib(statusmenu, OFFSETX, 30, OFFSETY, 10, RIGHT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 
