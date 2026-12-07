@@ -147,6 +147,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 	fssApplyPending = true;
 	submit_flag = "1";
 	var id = 1 + Math.floor(Math.random() * 99999999), toast, previousText, fullLog = false;
+	var startedAt = performance.now(), stepElement, latestStep;
 	var mode = action === "restart" ? db_ss.ss_basic_mode : E("ss_basic_mode").value;
 	var hot = E("ss_basic_shunt_hot_reload");
 	var logOnly = !hot || !hot.checked || action === "restart" || action === "stop";
@@ -156,21 +157,45 @@ function fssApplySettings(action, fields, requestedTarget) {
 		var match = /^proxy([0-9]+)$/.exec(tag);
 		return match ? String((confs[match[1]] || {}).name || ("节点 " + match[1])) : "";
 	}
-	function notice(title, running, from, to, pid) {
+	function notice(title, running, from, to, pid, step) {
+		latestStep = step || "";
 		var html = '<div class="fss-notice" role="status"><span class="fss-notice-icon ' +
 			(running ? 'is-busy' : 'is-done') + '" aria-hidden="true"></span><div class="fss-notice-body">' +
-			'<div class="fss-notice-title">' + htmlEscape(title) + '</div>';
+			'<div class="fss-notice-heading"><div class="fss-notice-title">' + htmlEscape(title) +
+			'</div><span class="fss-notice-elapsed" role="timer" aria-live="off" title="本次操作用时">0 秒</span></div>';
 		if (from && to) {
 			html += '<div class="fss-notice-route"><bdi>' + htmlEscape(from) + '</bdi> ' +
 				'<span class="fss-notice-target"><span class="fss-notice-arrow">→</span> <bdi>' +
 				htmlEscape(to) + '</bdi></span></div>';
 		}
+		if (running) html += '<div class="fss-notice-detail fss-notice-step"></div>';
 		if (pid) html += '<div class="fss-notice-detail">Xray PID <code>' + pid + '</code> 保持不变</div>';
 		html += '</div></div>';
-		if (html === previousText) return;
+		if (html === previousText) {
+			if (stepElement && stepElement.textContent !== latestStep) stepElement.textContent = latestStep;
+			return;
+		}
 		previousText = html;
 		if (toast != null) layer.close(toast);
-		toast = layer.msg(html, {skin:"fss-apply-toast", icon:-1, maxWidth:0, time:running ? 0 : 4200, shade:running ? 0.12 : false});
+		var timer;
+		toast = layer.msg(html, {
+			skin:"fss-apply-toast", icon:-1, maxWidth:0, time:running ? 0 : 4200,
+			shade:[1, running ? "rgba(11,18,25,.22)" : "rgba(11,18,25,.10)"],
+			success:function(layero, index) {
+				var shade = E("layui-layer-shade" + index);
+				if (shade) shade.classList.add(running ? "fss-notice-shade-busy" : "fss-notice-shade-done");
+				var clock = layero[0].querySelector(".fss-notice-elapsed");
+				function updateClock() {
+					var seconds = Math.floor((performance.now() - startedAt) / 1000);
+					clock.textContent = !running && seconds === 0 ? "<1 秒" : seconds + " 秒";
+				}
+				updateClock();
+				stepElement = layero[0].querySelector(".fss-notice-step");
+				if (stepElement) stepElement.textContent = latestStep;
+				if (running) timer = setInterval(updateClock, 1000);
+			},
+			end:function() { if (timer != null) clearInterval(timer); }
+		});
 	}
 	function finish() {
 		fssApplyPending = false;
@@ -236,8 +261,9 @@ function fssApplySettings(action, fields, requestedTarget) {
 			var from = target(s[4] || ""), to = target(s[5] || "");
 			var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
 			if (phase === "running") {
-				if (switching) notice("正在切换兜底出站", true, from, requestedTarget);
-				else if (labels[scope]) notice(labels[scope], true);
+				var step = s.slice(6).join(" ") || "准备应用配置";
+				if (switching) notice("正在切换兜底出站", true, from, requestedTarget, "", step);
+				else if (labels[scope]) notice(labels[scope], true, "", "", "", step);
 				retry(); return;
 			}
 			finish();

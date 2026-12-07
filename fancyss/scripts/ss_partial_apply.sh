@@ -5,7 +5,8 @@ FSS_APPLY_STATE=/var/run/fancyss-apply.state
 
 apply_progress() {
 	[ -n "${FSS_APPLY_RESULT:-}" ] || return 0
-	printf 'running %s %s - %s -\n' "$1" "${FSS_APPLY_OLD_PID:--}" "${FSS_APPLY_OLD_TAG:--}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
+	# An optional trailing message describes the current step in this request only.
+	printf 'running %s %s - %s -%s\n' "$1" "${FSS_APPLY_OLD_PID:--}" "${FSS_APPLY_OLD_TAG:--}" "${2:+ $2}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
 }
 
 apply_xray_pid() {
@@ -225,7 +226,7 @@ plan_saved_settings() {
 
 
 apply_planned_scopes() {
-	apply_progress "$scope"
+	apply_progress "$scope" "核对已应用的配置"
 	local previous jobs rc=0
 	previous=$(cat "$FSS_APPLY_STATE") || return 1
 	case "$scope" in cron|acl-cron)
@@ -236,10 +237,12 @@ apply_planned_scopes() {
 	# An interrupted commit must never leave a cache claiming the old rules are live.
 	rm -f "$FSS_APPLY_STATE" || return 1
 	case "$scope" in cron|acl-cron)
+		apply_progress "$scope" "更新定时任务"
 		echo_date "局部应用：更新定时任务。"
 		write_cron_job && set_ss_reboot_job || rc=1 ;;
 	esac
 	if [ "$rc" = 0 ] && [ "$scope" != cron ]; then
+		apply_progress "$scope" "载入访问控制规则"
 		echo_date "局部应用：更新访问控制防火墙规则。"
 		reload_client_firewall || rc=$?
 	fi

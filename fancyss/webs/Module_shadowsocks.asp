@@ -728,12 +728,17 @@ body .fss-apply-toast .layui-layer-content {
 @keyframes fss-notice-spin {to {transform:rotate(360deg);}}
 @media (prefers-reduced-motion:reduce) {.fss-notice-icon.is-busy::after {animation:none;}}
 .fss-notice-body {min-width:0;}
+.fss-notice-heading {display:flex; align-items:center; justify-content:space-between; gap:14px;}
+.fss-notice-elapsed {flex:none; min-width:3.2em; box-sizing:border-box; padding:1px 7px; border-radius:9px; background:rgba(255,255,255,.07); color:#c9d4de; text-align:center; font-size:12px; font-variant-numeric:tabular-nums;}
 .fss-notice-title {font-size:15px; font-weight:650; line-height:23px;}
 .fss-notice-route {display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 9px; margin-top:6px; color:#c4ced8;}
 .fss-notice-route bdi {min-width:0; max-width:100%; word-break:normal; overflow-wrap:anywhere;}
 .fss-notice-target {display:inline-flex; align-items:baseline; gap:9px; min-width:0; max-width:100%; color:#f2f5f8; font-weight:600;}
 .fss-notice-arrow {flex:none; color:var(--notice-accent);}
 .fss-notice-detail {margin-top:9px; padding-top:7px; border-top:1px solid var(--notice-border); color:#b8c4cd; font-size:12px;}
+.fss-notice-step {width:0; min-width:100%; min-height:1.5em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+body .layui-layer-shade.fss-notice-shade-busy {-webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);}
+body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px); pointer-events:none;}
 .fss-notice-detail code {color:inherit; background:none; padding:0; font:600 12px/1.5 ui-monospace,monospace;}
 </style>
 <script language="JavaScript" type="text/javascript" src="/js/jquery.js"></script>
@@ -747,7 +752,7 @@ body .fss-apply-toast .layui-layer-content {
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=3"></script>
-<script src="/res/ss-admin.js?v=9"></script>
+<script src="/res/ss-admin.js?v=10"></script>
 <script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>

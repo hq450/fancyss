@@ -8,11 +8,30 @@ const source = fs.readFileSync(path.join(__dirname, "../../fancyss/res/ss-admin.
 
 function save({hot, action = "start", states = [], rejected, expiredLog = false, mode = "7", savedMode = mode, names = ["A","B"]}) {
 	const fields = {}, messages = [], confirms = [], displayed = [];
-	let opened = 0, id, scheduled;
+	const layers = [], ticks = new Set();
+	let opened = 0, id, scheduled, now = 0;
 	const page = {
 		db_ss: {ss_basic_mode:savedMode, ss_basic_action:"8"},
 		E: key => fields[key] || (fields[key] = {style:{}, value:key === "ss_basic_mode" ? mode : "", checked:hot}),
-		layer: {msg(html, options) { assert.strictEqual(options.skin, "fss-apply-toast"); messages.push(html); return messages.length; }, confirm: text => confirms.push(text), close() {}},
+		layer: {
+			msg(html, options) {
+				assert.strictEqual(options.skin, "fss-apply-toast");
+				messages.push(html);
+				const index = messages.length, updates = [];
+				const stage = {set textContent(text) { updates.push(text); }, get textContent() { return updates[updates.length - 1]; }};
+				const clock = {};
+				const shade = {classList:{add(name) { shade.skin = name; }}};
+				fields["layui-layer-shade" + index] = shade;
+				layers.push({updates, clock, shade, end:options.end});
+				options.success([{querySelector: selector => selector === ".fss-notice-elapsed" ? clock : (html.includes("fss-notice-step") ? stage : null)}], index);
+				return index;
+			},
+			confirm: text => confirms.push(text),
+			close(index) { layers[index - 1].end(); }
+		},
+		performance: {now: () => now},
+		setInterval(fn, ms) { assert.strictEqual(ms, 1000); ticks.add(fn); return fn; },
+		clearInterval(fn) { ticks.delete(fn); },
 		showSSLoadingBar() {
 			opened++;
 			const effectiveMode = action === "restart" ? savedMode : mode;
@@ -44,10 +63,11 @@ function save({hot, action = "start", states = [], rejected, expiredLog = false,
 		}
 	};
 	page.fssApplySettings(action, {}, action === "start_shunt_hot" ? names[1] : "");
-	while (scheduled) { const next = scheduled; scheduled = null; next(); }
+	while (scheduled) { now += 1000; for (const tick of ticks) tick(); const next = scheduled; scheduled = null; next(); }
 	assert.strictEqual(page.fssApplyPending, false);
 	assert(displayed.every(text => !/配置请求 #|XU6J03M6/.test(text)));
-	return {fields, messages, confirms, opened, log:fields.log_content3 && fields.log_content3.value};
+	assert.strictEqual(ticks.size, 0);
+	return {fields, messages, confirms, opened, layers, log:fields.log_content3 && fields.log_content3.value};
 }
 function logOnly(result) {
 	assert.strictEqual(result.opened, 1);
@@ -72,19 +92,29 @@ for (const hot of [false,true]) {
 }
 logOnly(save({hot:true, action:"restart", mode:"7", savedMode:"2", states:["ok full 123 456 proxy1 proxy1"]}));
 assert(!logOnly(save({hot:true, states:["ok full 123 456 proxy1 proxy2"], expiredLog:true})).log.includes("本次操作记录"));
-const hot = save({hot:true, action:"start_shunt_hot", states:[checking,"running shunt 123 - proxy1 -","ok shunt 123 123 proxy1 proxy2"]});
+const hot = save({hot:true, action:"start_shunt_hot", states:[checking,"running shunt 123 - proxy1 - 生成分流配置","running shunt 123 - proxy1 - 生成分流配置","running shunt 123 - proxy1 - 向 Xray 载入分流规则","ok shunt 123 123 proxy1 proxy2"]});
 assert.strictEqual(hot.opened, 0);
 assert.strictEqual(hot.messages.length, 2);
 const textOnly = html => html.replace(/<[^>]+>/g, "");
 assert(hot.messages.every(m => textOnly(m).includes("A → B")));
-assert(!hot.messages[0].includes("fss-notice-detail"));
+assert.deepStrictEqual(hot.layers[0].updates, ["生成分流配置","向 Xray 载入分流规则"]);
+assert.strictEqual(hot.layers[0].clock.textContent, "4 秒");
+assert.strictEqual(hot.layers[1].clock.textContent, "4 秒");
+assert.strictEqual(hot.layers[0].shade.skin, "fss-notice-shade-busy");
+assert.strictEqual(hot.layers[1].shade.skin, "fss-notice-shade-done");
+assert(!hot.messages[0].includes("Xray PID"));
 assert(textOnly(hot.messages[1]).includes("Xray PID 123 保持不变"));
 const named = save({hot:true, action:"start_shunt_hot", names:["A & B","<b>节点</b>"], states:["running shunt 123 - proxy1 -","ok shunt 123 123 proxy1 proxy2"]});
 assert(named.messages.every(m => m.includes("<bdi>A &amp; B</bdi>") && m.includes("<bdi>&lt;b&gt;节点&lt;/b&gt;</bdi>")));
 logOnly(save({hot:true, action:"start_shunt_hot", states:[checking,"ok full 123 456 proxy1 proxy2"]}));
 logOnly(save({hot:true, action:"start_shunt_hot", states:["ok shunt 123 456 proxy1 proxy2"]}));
 const partial = save({hot:true, states:["ok cron 123 123 proxy1 proxy1"]});
-assert.deepStrictEqual(partial.messages.map(textOnly), ["定时任务已更新"]);
+assert.strictEqual(partial.messages.length, 1);
+assert(partial.messages[0].includes(">定时任务已更新</div>"));
+const rolledBack = save({hot:true, states:["running shunt 123 - proxy1 - 恢复原分流配置","error restored 123 123 proxy1 proxy1"]});
+assert.strictEqual(rolledBack.messages.length, 1);
+assert.strictEqual(rolledBack.opened, 1);
+assert(rolledBack.log.includes("已保留原运行配置"));
 assert.strictEqual(save({hot:true, states:["ok unchanged 123 123 proxy1 proxy1"]}).confirms.length,1);
 
 // The normal log tab uses HTTP snapshots or one WebSocket frame per line.

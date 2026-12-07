@@ -7,6 +7,13 @@ cd "$tmp"
 # Exercise the packaged functions with a private runtime directory and DBus fixture.
 sed "s#/var/run/fancyss-#$tmp/fancyss-#g" "$repo/fancyss/scripts/ss_partial_apply.sh" >apply.sh
 . ./apply.sh
+(
+	export FSS_APPLY_RESULT="$tmp/progress" FSS_APPLY_OLD_PID=123 FSS_APPLY_OLD_TAG=proxy1
+	apply_progress shunt '向 Xray 载入分流规则'
+	[[ $(cat "$FSS_APPLY_RESULT") == 'running shunt 123 - proxy1 - 向 Xray 载入分流规则' ]]
+	apply_progress restored
+	[[ $(cat "$FSS_APPLY_RESULT") == 'running restored 123 - proxy1 -' ]]
+)
 dbus() { if [[ $1 = list ]]; then cat "$2.db"; else sed -n "s/^$2=//p" ss.db; fi; }
 cat >ss.db <<'EOF'
 ss_basic_enable=1

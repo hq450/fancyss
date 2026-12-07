@@ -63,14 +63,16 @@ start_fancyss(){
 
 start_fancyss_shunt_hot(){
 	if [ "$(dbus get ss_basic_shunt_hot_reload)" = "1" ]; then
-		apply_progress shunt
+		apply_progress shunt "等待应用分流配置"
 		echo_date "[hot-reload] 尝试通过 Xray API 热更新节点分流规则..."
 		if (
 			exec 9>/var/lock/koolss.lock
 			flock -x 9 || exit 1
 			. /koolshare/scripts/ss_partial_apply.sh
+			apply_progress shunt "核对已保存的配置"
 			signature=$(apply_settings_signature)
 			/bin/sh /koolshare/scripts/ss_shunt_hot_reload.sh apply 9>&- || exit 1
+			apply_progress shunt "记录已生效的配置"
 			acknowledge_shunt_settings "$signature" || {
 				rm -f "$FSS_APPLY_STATE"
 				echo_date "分流已更新，下次保存将重新核对完整配置。"

@@ -57,6 +57,7 @@ hot_sync_dns() (
 		rm -f "$next"
 		return 0
 	fi
+	apply_progress shunt "同步 DNS 域名规则"
 	pids=$(hot_resolver_pids "$bin" "$conf")
 	if [ -z "$pids" ] && [ "$ss_basic_dns_plan" = 2 ]; then
 		bin=smartdns; conf=/tmp/smartdns_fancyss.conf; flag=-c
@@ -382,6 +383,7 @@ hot_remove_added() {
 
 hot_rollback() {
 	local rc=0 core
+	apply_progress shunt "恢复原分流配置"
 	if [ -s "$HOT_WORK/added" ] || [ -f "$HOT_WORK/routing" ]; then
 		core=$(hot_core_id) || core=""
 		if [ -z "$core" ] || [ "$core" != "$(cat "$HOT_STATE_DIR/core")" ]; then
@@ -408,8 +410,11 @@ hot_rollback() {
 }
 
 hot_apply_transaction() {
+	apply_progress shunt "生成分流配置"
 	hot_render_rules || { hot_log "生成分流规则失败。"; return 1; }
+	apply_progress shunt "校验 Xray 活动路由"
 	hot_check_live_rules "$XRAY_CONFIG" || { hot_log "Xray 活动路由与已保存的规则不一致。"; return 1; }
+	apply_progress shunt "准备目标出站配置"
 	hot_prepare_outbounds || { hot_log "准备目标出站失败。"; return 1; }
 	if cmp -s "$HOT_WORK/fields" "$HOT_STATE_DIR/applied" &&
 		jq -e --slurpfile old "$XRAY_CONFIG" '. == $old[0]' "$HOT_WORK/next.json" >/dev/null &&
@@ -418,8 +423,12 @@ hot_apply_transaction() {
 		hot_log "当前规则与已记录基线一致，无需重复热重载。"
 		return 0
 	fi
-	hot_backup && hot_add_outbounds || return 1
+	hot_backup || return 1
+	if [ -s "$HOT_WORK/missing" ]; then apply_progress shunt "向 Xray 添加出站"; fi
+	hot_add_outbounds || return 1
+	apply_progress shunt "向 Xray 载入分流规则"
 	touch "$HOT_WORK/routing" && hot_replace_rules "$HOT_WORK/next.json" || return 1
+	apply_progress shunt "保存分流规则"
 	touch "$HOT_WORK/publishing" && hot_publish "$HOT_WORK/next" || return 1
 	if ! cmp -s "$HOT_WORK/next.domains" "$HOT_WORK/old.domains"; then touch "$HOT_STATE_DIR/dns.pending" || return 1; fi
 	hot_sync_dns || return 1
@@ -432,6 +441,7 @@ hot_apply_transaction() {
 hot_change() {
 	local request="$1"
 	local core
+	apply_progress shunt "检查 Xray 运行状态"
 	hot_require_ready && [ -s "$HOT_STATE_DIR/applied" ] && core=$(hot_core_id) && [ -n "$core" ] &&
 		[ "$(cat "$HOT_STATE_DIR/core" 2>/dev/null)" = "$core" ] || { hot_log "运行基线不可用，请完整应用配置。"; return 1; }
 	if [ -d "$HOT_WORK" ]; then
