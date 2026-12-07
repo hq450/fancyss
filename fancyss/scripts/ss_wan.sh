@@ -21,7 +21,7 @@ fss_wan_ipv4() {
 
 fss_wan_dns_list() {
 	# Firmware values can contain a mixture of address families and empty slots.
-	awk '
+	awk -v family="${1:-any}" '
 	function v4(s, a,i) {
 		if (split(s,a,".")!=4 || a[1]+0==0 || a[1]+0==127 || a[1]+0>=224) return 0
 		for(i=1;i<=4;i++) if(a[i]!~/^[0-9]+$/ || length(a[i])>3 || a[i]+0>255) return 0
@@ -36,7 +36,41 @@ fss_wan_dns_list() {
 		gsub(/::/," ",s); gsub(/:/," ",s); n=split(s,a," ")
 		return shortened ? n<8 : n==8
 	}
-	{for(i=1;i<=NF;i++) if((v4($i)||v6($i)) && !seen[$i]++) print $i}'
+	# Expand the groups only for comparison; preserve the spelling from the lease.
+	function v6key(s, sides,left,right,n,m,i,k,group) {
+		if(!v6(s)) return ""
+		if(index(s,"::")) {
+			split(s,sides,"::"); n=split(sides[1],left,":"); m=split(sides[2],right,":")
+		} else { n=split(s,left,":"); m=0 }
+		for(i=1;i<=8;i++) {
+			group=(i<=n ? left[i] : (i>8-m ? right[i-8+m] : ""))
+			k=k substr("0000",1,4-length(group)) group
+		}
+		return k
+	}
+	{for(i=1;i<=NF;i++) {
+		if (family=="6") {
+			addr=tolower($i)
+			# The backends need an unambiguous unicast upstream. Link-local
+			# RDNSS needs an interface scope, which these slots cannot encode.
+			key=v6key(addr)
+			if(key!="" && key !~ /^(ff|fe[89ab]|00000000000000000000ffff)/ && !seen[key]++) print addr
+		} else if((v4($i)||v6($i)) && !seen[$i]++) print $i
+	}}'
+}
+
+# ASUS odhcp6c records DHCPv6 RDNSS or RA_DNS under ipv6_get_dns
+# (ipv61_get_dns on WAN1). resolv.conf can instead point back to dnsmasq.
+fss_wan_learned_dns6() {
+	local unit="$1" prefix=ipv6
+	[ "$unit" = 0 ] || prefix="ipv6${unit}"
+	case "$(nvram get "${prefix}_service")" in dhcp6|ipv6pt|flets) ;; *) return 0 ;; esac
+	[ "$(nvram get "${prefix}_dnsenable")" = 1 ] || return 0
+	{
+		nvram get "${prefix}_get_dns"
+		# Some WANs also include IPv6 in their regular automatic DNS list.
+		if [ "$(nvram get "wan${unit}_dnsenable_x")" != 0 ]; then nvram get "wan${unit}_dns"; fi
+	} | fss_wan_dns_list 6
 }
 
 fss_wan_refresh() {
@@ -72,7 +106,17 @@ fss_wan_refresh() {
 	if [ -z "$FSS_WAN_DNS" ] && [ "$FSS_WAN_UNIT" = 0 ] && [ -z "$if1" ]; then
 		FSS_WAN_DNS=$(nvram get wan_dns | fss_wan_dns_list)
 	fi
-	FSS_WAN6_IF=$(ip -6 route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1);exit}}')
+	routes=$(ip -6 route get 2400:3200::1 2>/dev/null || ip -6 route show default 2>/dev/null)
+	FSS_WAN6_IF=$(printf '%s\n' "$routes" | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1);exit}}')
+	local unit6=$FSS_WAN_UNIT
+	if [ -n "$FSS_WAN6_IF" ] && [ -n "$if1" ]; then
+		case "$FSS_WAN6_IF" in
+		"$FSS_WAN_IF"|"$(nvram get "${prefix}ifname")") ;;
+		"$if0"|"$(nvram get wan0_ifname)"|v6tun0) unit6=0 ;;
+		"$if1"|"$(nvram get wan1_ifname)"|v6tun1) unit6=1 ;;
+		esac
+	fi
+	FSS_WAN_DNS6=$(fss_wan_learned_dns6 "$unit6")
 	case "$FSS_WAN6_IF" in
 	"$FSS_WAN_IF"|"$(nvram get "${prefix}ifname")"|v6tun"$FSS_WAN_UNIT") ;;
 	*) FSS_WAN6_IF="" ;;
@@ -81,7 +125,26 @@ fss_wan_refresh() {
 
 fss_wan_dns_slot() {
 	[ -n "${FSS_WAN_UNIT:-}" ] || fss_wan_refresh
-	printf '%s\n' "$FSS_WAN_DNS" | sed -n "${1}p"
+	case "$1" in
+	1|2) printf '%s\n' "$FSS_WAN_DNS" | sed -n "${1}p" ;;
+	v6_1|v6_2) printf '%s\n' "$FSS_WAN_DNS6" | sed -n "${1#v6_}p" ;;
+	esac
+}
+
+fss_wan_dns_upstream() {
+	local addr slot="$1"
+	addr=$(fss_wan_dns_slot "$slot")
+	case "$slot" in
+	v6_1|v6_2)
+		[ -n "$addr" ] || addr=$(fss_wan_dns_slot v6_1)
+		slot=${slot#v6_}
+		[ -n "$addr" ] || addr=$(fss_wan_dns_slot "$slot") ;;
+	esac
+	case "$slot" in
+	1) printf '%s\n' "${addr:-223.5.5.5}" ;;
+	2) printf '%s\n' "${addr:-223.6.6.6}" ;;
+	*) return 1 ;;
+	esac
 }
 
 fss_wan_signature() {
@@ -89,7 +152,7 @@ fss_wan_signature() {
 	local idx="" ip6=""
 	[ ! -r "/sys/class/net/$FSS_WAN_IF/ifindex" ] || read -r idx <"/sys/class/net/$FSS_WAN_IF/ifindex"
 	[ -z "$FSS_WAN6_IF" ] || ip6=$(ip -6 addr show dev "$FSS_WAN6_IF" scope global 2>/dev/null | awk '$1=="inet6"{print $2;exit}')
-	printf '%s\n' "$FSS_WAN_UNIT" "$FSS_WAN_IF" "$idx" "$FSS_WAN_ADDR" "$(nvram get "wan${FSS_WAN_UNIT}_gateway")" "$FSS_WAN_DNS" "$FSS_WAN6_IF" "$ip6" | md5sum | awk '{print $1}'
+	printf '%s\n' "$FSS_WAN_UNIT" "$FSS_WAN_IF" "$idx" "$FSS_WAN_ADDR" "$(nvram get "wan${FSS_WAN_UNIT}_gateway")" "$FSS_WAN_DNS" "$FSS_WAN_DNS6" "$FSS_WAN6_IF" "$ip6" | md5sum | awk '{print $1}'
 }
 
 fss_wan_curl() {

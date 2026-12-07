@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 accept() { "$@" || { echo "unexpected rejection: $1" >&2; exit 1; }; }
 reject() { if "$@"; then echo "unexpected admission: $1" >&2; exit 1; fi; }
 
-for view in wan-dns rule-summary history-foreign-file history-china-file ping status status-native status-cache process shunt log-plugin log-subscribe history-foreign history-china test-cache test-backup test-live; do
+for view in wan-dns wan-dns-slots rule-summary history-foreign-file history-china-file ping status status-native status-cache process shunt log-plugin log-subscribe history-foreign history-china test-cache test-backup test-live; do
     accept fss_admin_view_allowed "$view"
     reject fss_admin_view_allowed "$view" extra
 done

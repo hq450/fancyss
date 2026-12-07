@@ -1113,7 +1113,7 @@ function normalize_smartdns_dns_item(item) {
 	};
 	if (normalized.kind == "isp") {
 		var slot = String(item.slot || "");
-		if ($.inArray(slot, ["1", "2"]) === -1) {
+		if ($.inArray(slot, ["1", "2", "v6_1", "v6_2"]) === -1) {
 			return null;
 		}
 		normalized.slot = slot;
@@ -1226,17 +1226,32 @@ function smartdns_build_catalog_from_data(groupKey, dnsdata) {
 		}
 	}
 }
-var isp_dns_1 = "", isp_dns_2 = "";
+var wanDnsSlots = [
+	{slot:"1", label:"活动 WAN 主用 DNS"},
+	{slot:"2", label:"活动 WAN 备用 DNS"},
+	{slot:"v6_1", label:"运营商 IPv6 主用 DNS"},
+	{slot:"v6_2", label:"运营商 IPv6 备用 DNS"}
+];
+var wanDnsAddresses = {};
+function wan_dns_slot_address(slot) {
+	if (wanDnsAddresses[slot]) return wanDnsAddresses[slot];
+	if (slot.indexOf("v6_") !== 0 || !Object.prototype.hasOwnProperty.call(wanDnsAddresses, slot)) return "";
+	var primary = slot === "v6_1", legacy = primary ? "1" : "2";
+	return "未获取，暂用 " + (wanDnsAddresses.v6_1 || wanDnsAddresses[legacy] || (primary ? "223.5.5.5" : "223.6.6.6"));
+}
+function wan_dns_slot_label(item) {
+	var addr = wan_dns_slot_address(item.slot);
+	return item.label + (addr ? " (" + addr + ")" : "");
+}
 function refresh_wan_dns_options() {
 	if (!E("ss_basic_chng_china_udp_1_opt")) return;
-	fssAdminRead("wan-dns", {success: function(text) {
+	fssAdminRead("wan-dns-slots", {success: function(text) {
 		var dns;
 		try { dns = JSON.parse(text); } catch (e) { return; }
-		if (!Array.isArray(dns)) return;
-		isp_dns_1 = dns[0] || ""; isp_dns_2 = dns[1] || "";
-		[isp_dns_1, isp_dns_2].forEach(function(addr, i) {
-			var label = "活动 WAN " + (i ? "备用 DNS" : "主用 DNS");
-			$("#tablet_3 option[value=isp_udp_" + (i+1) + "]").text(addr ? label + " (" + addr + ")" : label);
+		if (!dns || typeof dns !== "object" || Array.isArray(dns)) return;
+		wanDnsAddresses = dns;
+		wanDnsSlots.forEach(function(item) {
+			$("#tablet_3 option[value=isp_udp_" + item.slot + "]").text(wan_dns_slot_label(item));
 		});
 		if (smartdnsDnsOptionsReady) {
 			var selector = E("smartdns_chn_selector");
@@ -1248,23 +1263,18 @@ function refresh_wan_dns_options() {
 	}});
 }
 function smartdns_register_isp_catalog() {
-	var ispList = [
-		{slot: "1", value: (typeof isp_dns_1 != "undefined" ? isp_dns_1 : ""), description: "主用DNS"},
-		{slot: "2", value: (typeof isp_dns_2 != "undefined" ? isp_dns_2 : ""), description: "备用DNS"}
-	];
-	for (var i = 0; i < ispList.length; i++) {
-		var item = ispList[i];
+	wanDnsSlots.forEach(function(item) {
 		smartdns_register_catalog_item("chn", {
 			id: "isp_udp_" + item.slot,
 			proto: "udp",
-			provider: "ISP DNS " + item.slot,
-			description: item.description,
+			provider: item.label,
+			description: "",
 			kind: "isp",
 			slot: item.slot,
 			isp: 1,
-			net: item.value.indexOf(":") !== -1 ? "ipv6" : "ipv4"
+			net: item.slot.indexOf("v6_") === 0 || (wanDnsAddresses[item.slot] || "").indexOf(":") !== -1 ? "ipv6" : "ipv4"
 		});
-	}
+	});
 }
 function smartdns_get_default_group_data(groupKey) {
 	var useLegacyIsp = db_ss["ss_basic_add_ispdns"] !== "0";
@@ -1326,9 +1336,8 @@ function encode_smartdns_dns_group(groupKey) {
 function smartdns_option_label(item) {
 	var prefix = "[" + item.proto + "] ";
 	if (item.kind == "isp") {
-		var ispAddr = item.slot == "2" ? (typeof isp_dns_2 != "undefined" ? isp_dns_2 : "") : (typeof isp_dns_1 != "undefined" ? isp_dns_1 : "");
-		var ispLabel = ispAddr || item.provider;
-		return prefix + ispLabel + " - " + item.provider + (item.description ? " - " + item.description : "");
+		var ispAddr = wan_dns_slot_address(String(item.slot));
+		return prefix + (ispAddr ? ispAddr + " - " : "") + item.provider + (item.description ? " - " + item.description : "");
 	}
 	if (item.proto == "dot") {
 		var dotText = item.host + "@" + item.host_ip;
@@ -1338,7 +1347,7 @@ function smartdns_option_label(item) {
 }
 function smartdns_chip_label(item) {
 	if (item.kind == "isp") {
-		var ispAddr = item.slot == "2" ? (typeof isp_dns_2 != "undefined" ? isp_dns_2 : "") : (typeof isp_dns_1 != "undefined" ? isp_dns_1 : "");
+		var ispAddr = wan_dns_slot_address(String(item.slot));
 		return "udp: " + (ispAddr || item.provider);
 	}
 	if (item.proto == "dot") {
@@ -1355,7 +1364,7 @@ function smartdns_chip_tip(item) {
 		parts.push(item.description);
 	}
 	if (item.kind == "isp") {
-		var ispAddr = item.slot == "2" ? (typeof isp_dns_2 != "undefined" ? isp_dns_2 : "") : (typeof isp_dns_1 != "undefined" ? isp_dns_1 : "");
+		var ispAddr = wan_dns_slot_address(String(item.slot));
 		if (ispAddr) {
 			parts.push(ispAddr);
 		}
@@ -16941,8 +16950,9 @@ function toggleKeyMask(o, show){
 															// 获取对应的IP版本
 															const group = document.createElement('optgroup');
 															group.label = '运营商DNS';
-															group.appendChild(new Option("活动 WAN 主用 DNS", "isp_udp_1"));
-															group.appendChild(new Option("活动 WAN 备用 DNS", "isp_udp_2"));
+															wanDnsSlots.forEach(function(item) {
+																group.appendChild(new Option(wan_dns_slot_label(item), "isp_udp_" + item.slot));
+															});
 															// 插入到现有内容最前部
 															if (group.children.length > 0) {
 																select.insertBefore(group, select.firstChild);

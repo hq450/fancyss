@@ -20,6 +20,7 @@ smartdns_get_wan_dns_raw() {
 }
 
 smartdns_get_isp_dns_slot() {
+	case "$1" in v6_1|v6_2) fss_wan_dns_upstream "$1"; return ;; 1|2) ;; *) return 1 ;; esac
 	smartdns_get_wan_dns_raw | sed -n "${1}p"
 }
 
@@ -516,14 +517,16 @@ smartdns_validate_group_value() {
 	local value="$2"
 	local json
 	json="$(smartdns_decode_json_value "${value}")" || return 1
-	printf '%s' "${json}" | run jq -e '
+	printf '%s' "${json}" | run jq -e --arg group "${group}" '
 		(.items | type == "array") and
 		(.items | length > 0) and
 		(.items | length <= 16) and
 		all(.items[];
 			(.proto == "udp" or .proto == "tcp" or .proto == "dot") and
 			(
-				((.kind // "preset") == "isp" and ((.slot | tostring) == "1" or (.slot | tostring) == "2")) or
+				((.kind // "preset") == "isp" and
+					((.slot | tostring) == "1" or (.slot | tostring) == "2" or
+					 ($group == "chn" and .proto == "udp" and (.slot == "v6_1" or .slot == "v6_2")))) or
 				((.kind // "preset") == "preset" and (
 					((.proto == "udp" or .proto == "tcp") and ((.addr // "") != "")) or
 					(.proto == "dot" and ((.host // "") != "") and ((.host_ip // "") != ""))
@@ -590,7 +593,8 @@ smartdns_group_items_tsv() {
 	local tmp_file=""
 
 	eval "value=\${${key}}"
-	cache_key="$(printf '%s' "v1|${group}|${value}|$(smartdns_should_seed_isp_defaults)|$(smartdns_get_isp_dns_slot 1)|$(smartdns_get_isp_dns_slot 2)" | md5sum | awk '{print $1}')"
+	[ -n "${FSS_WAN_UNIT:-}" ] || fss_wan_refresh
+	cache_key="$(printf '%s' "v2|${group}|${value}|$(smartdns_should_seed_isp_defaults)|$(smartdns_get_isp_dns_slot 1)|$(smartdns_get_isp_dns_slot 2)|${FSS_WAN_DNS6}" | md5sum | awk '{print $1}')"
 	cache_file="/tmp/fss_smartdns_items_${cache_key}.tsv"
 	if [ -s "${cache_file}" ];then
 		cat "${cache_file}"

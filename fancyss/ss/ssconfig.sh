@@ -1490,6 +1490,8 @@ dbus_eset(){
 }
 
 start_dns_x(){
+	# odhcp6c can publish the lease after the IPv4 WAN startup notification.
+	fss_wan_refresh
 	fss_require_base_dns >/dev/null 2>&1 || true
 	set_default "ss_basic_dns_plan" "1"
 	set_default "ss_basic_dns_serverx" "0"
@@ -2236,7 +2238,7 @@ start_chinadns_ng(){
 		local dns_default=$3
 		local dns_addr dns_port dns_explicit
 
-		case "$dns_para" in 99|isp_udp_1|isp_udp_2) return 0 ;; esac
+		case "$dns_para" in 99|isp_udp_1|isp_udp_2|isp_udp_v6_1|isp_udp_v6_2) return 0 ;; esac
 
 		{
 			read -r dns_addr
@@ -2437,7 +2439,7 @@ start_chinadns_ng(){
 		for i in "$1" "$2"; do
 			eval "net=\$ss_basic_chng_china_net_${i}_typ"
 			eval "option=\$ss_basic_chng_china_udp_${i}_opt"
-			case "$net:$option" in udp:isp_udp_1|udp:isp_udp_2) return 0 ;; esac
+			case "$net:$option" in udp:isp_udp_1|udp:isp_udp_2|udp:isp_udp_v6_1|udp:isp_udp_v6_2) return 0 ;; esac
 		done
 		dbus set "ss_basic_chng_china_dns_${2}_chk=0"
 	}
@@ -3122,8 +3124,7 @@ get_dns(){
 	local dns_usr=$(eval echo \$ss_basic_chng_${type}_${net}_${numb}_usr)
 	if [ "$type:$net" = china:udp ]; then
 		case "$dns_opt" in
-		isp_udp_1) dns_opt=$(fss_wan_dns_slot 1); dns_opt=${dns_opt:-223.5.5.5} ;;
-		isp_udp_2) dns_opt=$(fss_wan_dns_slot 2); dns_opt=${dns_opt:-223.6.6.6} ;;
+		isp_udp_1|isp_udp_2|isp_udp_v6_1|isp_udp_v6_2) dns_opt=$(fss_wan_dns_upstream "${dns_opt#isp_udp_}") ;;
 		esac
 	fi
 

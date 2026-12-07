@@ -38,6 +38,12 @@ fss_admin_show_view() {
 		fss_wan_refresh
 		printf '%s\n' "$FSS_WAN_DNS" | jq -Rsc 'split("\n") | map(select(length>0))'
 		;;
+	wan-dns-slots)
+		. /koolshare/scripts/ss_wan.sh
+		fss_wan_refresh
+		jq -cn --arg wan "$FSS_WAN_DNS" --arg v6 "$FSS_WAN_DNS6" '
+			($wan|split("\n")) as $w | ($v6|split("\n")) as $v |
+			{"1":($w[0]//""),"2":($w[1]//""),v6_1:($v[0]//""),v6_2:($v[1]//"")}' ;;
 	rule-summary) jq -ce '{gfwlist:(.gfwlist|{date,count}),chnlist:(.chnlist|{date,count}),
 		chnroute:(.chnroute|{date,count,count_ip})}' /koolshare/ss/rules/rules.json.js ;;
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws ;;
