@@ -124,3 +124,27 @@ const result = compfilter({fss_node_current_identity:"", clear:"old", zero:"0"},
 assert.deepStrictEqual(result, {clear:"", ss_basic_shunt_rules:"new"});
 JS
 node compare.js
+
+# The obfs dependency only exists for single-node Shadowsocks TLS obfs.
+mkdir -p obfstest/{ss,bin,run,proc/48}
+part=$PWD/obfstest
+sed -n '/^wan_ss_obfs_ready() {/,/^}/p' "$repo/fancyss/scripts/ss_partial_apply.sh" |
+	sed -e "s#/koolshare/#$part/#g" -e "s#/var/run/#$part/run/#g" -e "s#/proc/#$part/proc/#g" >obfs-check.sh
+. ./obfs-check.sh
+fss_named_listener() {
+	[[ "$*" == 'tcp 16442 obfs-local local4' && -n $owner_pid ]] || return 1
+	echo "$owner_pid"
+}
+ss_basic_type=0; ss_basic_mode=2; ss_basic_ss_obfs=0
+wan_ss_obfs_ready
+ss_basic_ss_obfs=http; wan_ss_obfs_ready
+ss_basic_ss_obfs=tls
+if wan_ss_obfs_ready; then exit 1; fi
+touch "$part/ss/start-obfs.sh" "$part/bin/obfs-local"; chmod +x "$part/ss/start-obfs.sh"
+echo '{"outbounds":[{"tag":"proxy","protocol":"shadowsocks","settings":{"servers":[{"address":"127.0.0.1","port":16442}]}}]}' >"$part/ss/xray.json"
+ln -s "$part/bin/obfs-local" "$part/proc/48/exe"
+echo 48 >"$part/run/obfs_local.pid"; owner_pid=48; wan_ss_obfs_ready
+owner_pid=49; if wan_ss_obfs_ready; then exit 1; fi
+owner_pid=''; if wan_ss_obfs_ready; then exit 1; fi
+ss_basic_mode=7; wan_ss_obfs_ready
+echo 'SS TLS helper PID, executable and configured listener checks passed'

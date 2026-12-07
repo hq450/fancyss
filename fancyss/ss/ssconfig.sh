@@ -3498,33 +3498,6 @@ get_host() {
 	fi
 }
 
-get_xray_ss_http_obfs_tcp_settings() {
-	local _host="$1"
-	local _host_json="[]"
-
-	[ -n "${_host}" ] && _host_json="[\"${_host}\"]"
-	cat <<-EOF
-		{
-			"header": {
-				"type": "http",
-				"request": {
-					"version": "1.1",
-					"method": "GET",
-					"path": ["/"],
-					"headers": {
-						"Host": ${_host_json},
-						"User-Agent": [
-							"Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/55.0.2883.75 Safari/537.36"
-						],
-						"Accept-Encoding": ["gzip, deflate"],
-						"Connection": ["keep-alive"],
-						"Pragma": ["no-cache"]
-					}
-				}
-			}
-		}
-	EOF
-}
 
 write_ss_obfs_start_script() {
 	local _script="$1"
@@ -4126,7 +4099,7 @@ creat_xray_ss_json() {
 		echo_date "检测到SS http obfs，使用Xray原生HTTP伪装运行。"
 		_xray_ss_network="tcp"
 		_xray_ss_uot="true"
-		_xray_ss_tcp_settings="$(get_xray_ss_http_obfs_tcp_settings "${ss_basic_ss_obfs_host}")"
+		_xray_ss_tcp_settings="$(fss_ss_http_obfs_tcp_settings "${ss_basic_ss_obfs_host}")"
 		_xray_ss_tcp_settings_line=',"tcpSettings": '"${_xray_ss_tcp_settings}"
 	elif [ "${ss_basic_ss_obfs}" = "tls" ]; then
 		echo_date "检测到SS tls obfs，生成/koolshare/ss/start-obfs.sh辅助启动脚本。"

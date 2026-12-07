@@ -6,6 +6,18 @@
 type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 [ -f "${KSROOT}/scripts/base.sh" ] && source ${KSROOT}/scripts/base.sh
 
+FSS_WEBTEST_CACHE_GEN_REV="20261207_ss_http_upgrade"
+
+# simple-obfs HTTP requires an Upgrade request even though the payload is a
+# Shadowsocks TCP stream. This is Xray's HTTP header, not a WebSocket transport.
+fss_ss_http_obfs_tcp_settings() {
+	jq -cn --arg host "$1" '{header:{type:"http",request:{version:"1.1",method:"GET",path:["/"],headers:{
+		Host:[$host | select(. != "")],
+		"User-Agent":["Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/55.0.2883.75 Safari/537.36"],
+		"Accept-Encoding":["gzip, deflate"],Connection:["Upgrade"],Upgrade:["websocket"],Pragma:["no-cache"]
+	}}}}'
+}
+
 FSS_NODE_BOOL_FIELDS="
 v2ray_use_json
 v2ray_mux_enable

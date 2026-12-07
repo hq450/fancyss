@@ -1683,6 +1683,7 @@ fss_shunt_need_webtest_cache_rebuild() {
 	local node_id=""
 
 	[ -f "${ids_file}" ] || return 0
+	[ "$(fss_shunt_get_webtest_cache_meta gen_rev)" = "$FSS_WEBTEST_CACHE_GEN_REV" ] || return 0
 	while IFS= read -r node_id
 	do
 		[ -n "${node_id}" ] || continue
@@ -1794,6 +1795,7 @@ fss_shunt_runtime_artifacts_ready_for_ids() {
 
 	[ -f "${ids_file}" ] || return 1
 	[ -f "${meta_file}" ] || return 1
+	grep -Fxq "gen_rev=$FSS_WEBTEST_CACHE_GEN_REV" "$meta_file" || return 1
 	while IFS= read -r node_id
 	do
 		[ -n "${node_id}" ] || continue

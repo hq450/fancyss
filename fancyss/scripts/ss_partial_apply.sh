@@ -24,12 +24,33 @@ apply_default_tag() {
 	jq -r 'first(.routing.rules[]? | select(.ruleTag=="fss_default") | .outboundTag) // empty' /koolshare/ss/xray.json 2>/dev/null
 }
 
+# Only single-node SS with TLS obfs launches start-obfs.sh. The Xray SOCKS
+# listener can stay up after this separate local relay has exited.
+wan_ss_obfs_ready() {
+	local port pid owner
+	[ "${ss_basic_mode:-}" != 7 ] || return 0
+	if [ ! -x /koolshare/ss/start-obfs.sh ]; then
+		[ "${ss_basic_type:-}:${ss_basic_ss_obfs:-}" != "0:tls" ]
+		return
+	fi
+	port=$(jq -er 'first(.outbounds[] | select(.tag=="proxy" and .protocol=="shadowsocks") |
+		.settings.servers[0] | select(.address=="127.0.0.1") | .port) | numbers' /koolshare/ss/xray.json) || return 1
+	pid=$(cat /var/run/obfs_local.pid 2>/dev/null) || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	[ "/proc/$pid/exe" -ef /koolshare/bin/obfs-local ] || return 1
+	owner=$(fss_named_listener tcp "$port" obfs-local local4) && [ "$owner" = "$pid" ]
+}
+
 wan_services_ready() {
 	local dns=chinadns-ng port=7913
 	[ "$ss_basic_dns_plan" != 2 ] || dns=smartdns
 	[ "$ss_basic_dns_serverx" != 1 ] || port=53
 	[ "$ss_basic_status" = 1 ] && [ "$(dbus get ss_basic_wait)" != 1 ] && fss_socks_listener >/dev/null &&
-		fss_named_listener udp "$port" "$dns" >/dev/null && pidof dnsmasq >/dev/null
+		fss_named_listener udp "$port" "$dns" >/dev/null && pidof dnsmasq >/dev/null || return 1
+	wan_ss_obfs_ready || {
+		echo "SS TLS 混淆辅助进程未就绪，重新应用配置以恢复 Xray 的本地转发端口。" >&2
+		return 1
+	}
 }
 
 apply_settings_signature() (
