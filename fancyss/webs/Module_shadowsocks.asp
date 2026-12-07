@@ -718,7 +718,7 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=3"></script>
-<script src="/res/ss-admin.js?v=6"></script>
+<script src="/res/ss-admin.js?v=7"></script>
 <script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
@@ -7806,25 +7806,6 @@ function save() {
 		}
 		// fancyss_anytls_2
 		}
-	// show different title when subscribe
-	if(E("ss_basic_enable").checked){
-		var sel_mode = E("ss_basic_mode").value;
-		if (sel_mode == "1") {
-			db_ss["ss_basic_action"] = "1";
-		} else if (sel_mode == "2") {
-			db_ss["ss_basic_action"] = "2";
-		} else if (sel_mode == "3") {
-			db_ss["ss_basic_action"] = "3";
-		} else if (sel_mode == "5") {
-			db_ss["ss_basic_action"] = "5";
-		} else if (sel_mode == "7") {
-			db_ss["ss_basic_action"] = "28";
-		} else if (sel_mode == "6") {
-			db_ss["ss_basic_action"] = "6";
-		}
-	}else{
-		db_ss["ss_basic_action"] = "0";
-	}
 	//---------------------------------------------------------------
 	if (get_node_storage_schema() == 2) {
 		var failoverNodeId = resolve_node_id(E("ss_failover_s4_3").value, true);

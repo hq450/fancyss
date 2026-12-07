@@ -207,6 +207,11 @@ reload_client_firewall() (
 
 
 plan_saved_settings() {
+	# Save & Apply requests a full restart unless the user opted into hot reload.
+	if [ "$(dbus get ss_basic_shunt_hot_reload)" != 1 ]; then
+		scope=full
+		return 0
+	fi
 	signature=$(apply_settings_signature) && scope=$(saved_apply_scope "$signature") || scope=full
 	[ "$scope" != full ] || return 0
 	ss_basic_status=$(dbus get ss_basic_status)

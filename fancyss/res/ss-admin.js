@@ -164,6 +164,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 	fssApplyPending = true;
 	submit_flag = "1";
 	var id = 1 + Math.floor(Math.random() * 99999999), toast, previousText, fullLog = false;
+	var mode = action === "restart" ? db_ss.ss_basic_mode : E("ss_basic_mode").value;
 	var hot = E("ss_basic_shunt_hot_reload");
 	var logOnly = !hot || !hot.checked || action === "restart" || action === "stop";
 	var labels = {shunt:"正在热更新分流规则", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", "acl-cron":"正在更新访问控制和定时任务"};
@@ -187,9 +188,8 @@ function fssApplySettings(action, fields, requestedTarget) {
 		if (fullLog) return;
 		fullLog = true;
 		if (toast != null) { layer.close(toast); toast = null; }
+		db_ss.ss_basic_action = action === "stop" ? "0" : (mode === "7" ? "28" : mode);
 		showSSLoadingBar();
-		E("loading_block3").textContent = "配置应用日志";
-		E("loading_block2").textContent = "";
 		E("ok_button").style.display = "none";
 		E("ss_apply_restart").style.display = "none";
 		E("log_content3").value = "正在读取本次操作日志…";

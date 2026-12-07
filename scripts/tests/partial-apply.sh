@@ -57,6 +57,25 @@ echo 'fss_node_current=24' >fss_.db
 acknowledge_shunt_settings "$(apply_settings_signature)"
 [[ $(scope_now) = full ]]
 
+# Identical saved settings restart the service while hot reload is off (also on older installs).
+(
+	WAN_STATE=$tmp/wan-state
+	echo fixture >"$WAN_STATE"
+	fss_wan_refresh() { :; }
+	fss_wan_signature() { echo fixture; }
+	wan_services_ready() { return 0; }
+	for hot in missing 0 1; do
+		cp initial ss.db
+		[[ $hot == missing ]] || echo "ss_basic_shunt_hot_reload=$hot" >>ss.db
+		save_apply_signature "$(apply_settings_signature)"
+		plan_saved_settings
+		if [[ $hot == 1 ]]; then [[ $scope == unchanged ]]; else [[ $scope == full ]]; fi
+		echo 'ss_acl_mode_3=0' >>ss.db
+		plan_saved_settings
+		if [[ $hot == 1 ]]; then [[ $scope == acl ]]; else [[ $scope == full ]]; fi
+	done
+)
+
 # A failed cross-family commit restores previously committed tables in reverse order.
 sed -n '/^reload_client_firewall() (/,/^)/p' ./apply.sh >firewall.sh
 . ./firewall.sh

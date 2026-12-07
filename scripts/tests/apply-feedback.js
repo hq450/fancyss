@@ -6,13 +6,20 @@ const path = require("path");
 const vm = require("vm");
 const source = fs.readFileSync(path.join(__dirname, "../../fancyss/res/ss-admin.js"), "utf8");
 
-function save({hot, action = "start", states = [], rejected, otherLog = false}) {
+function save({hot, action = "start", states = [], rejected, otherLog = false, mode = "7", savedMode = mode}) {
 	const fields = {}, messages = [], confirms = [], displayed = [];
 	let opened = 0, id, scheduled;
 	const page = {
-		E: key => fields[key] || (fields[key] = {style:{}, value:"", checked:hot}),
+		db_ss: {ss_basic_mode:savedMode, ss_basic_action:"8"},
+		E: key => fields[key] || (fields[key] = {style:{}, value:key === "ss_basic_mode" ? mode : "", checked:hot}),
 		layer: {msg(text) { messages.push(text); return messages.length; }, confirm: text => confirms.push(text), close() {}},
-		showSSLoadingBar() { opened++; }, count_down_close() {}, get_dbus_data() {},
+		showSSLoadingBar() {
+			opened++;
+			const effectiveMode = action === "restart" ? savedMode : mode;
+			assert.strictEqual(page.db_ss.ss_basic_action, action === "stop" ? "0" : (effectiveMode === "7" ? "28" : effectiveMode));
+			page.E("loading_block3").textContent = "mode title";
+			page.E("loading_block2").textContent = "mode instructions";
+		}, count_down_close() {}, get_dbus_data() {},
 		setTimeout(fn) { assert(!scheduled); scheduled = fn; },
 		confs: {1:{name:"A"}, 2:{name:"B"}}, htmlEscape: String
 	};
@@ -23,6 +30,7 @@ function save({hot, action = "start", states = [], rejected, otherLog = false}) 
 		id = request;
 		if (rejected === "no-jq") return send(id, args, form, accepted, failed);
 		if (rejected) { assert.strictEqual(failed(), true); return; }
+		page.E("ss_basic_mode").value = "5"; // the form may be edited while the worker checks the request
 		accepted();
 	};
 	page.fssAdminRead = (view, opts) => {
@@ -43,6 +51,8 @@ function save({hot, action = "start", states = [], rejected, otherLog = false}) 
 }
 function logOnly(result) {
 	assert.strictEqual(result.opened, 1);
+	assert.strictEqual(result.fields.loading_block3.textContent, "mode title");
+	assert.strictEqual(result.fields.loading_block2.textContent, "mode instructions");
 	assert.deepStrictEqual(result.messages, []);
 	assert.deepStrictEqual(result.confirms, []);
 	assert.strictEqual(result.fields.ok_button.style.display, "");
@@ -60,9 +70,7 @@ for (const hot of [false,true]) {
 	assert(logOnly(save({hot,rejected:true})).log.includes("提交未获确认"));
 	assert(logOnly(save({hot,rejected:"no-jq"})).log.includes("覆盖安装"));
 }
-const headers = save({hot:false, states:["ok unchanged 123 123 proxy1 proxy1"]});
-assert.strictEqual(logOnly(headers).fields.ss_apply_restart.style.display, "");
-assert.strictEqual(headers.fields.ok_button1.value, "取消");
+logOnly(save({hot:true, action:"restart", mode:"7", savedMode:"2", states:["ok full 123 456 proxy1 proxy1"]}));
 assert(!logOnly(save({hot:true, states:["ok full 123 456 proxy1 proxy2"], otherLog:true})).log.includes("本次操作记录"));
 const hot = save({hot:true, action:"start_shunt_hot", states:[checking,"running shunt 123 - proxy1 -","ok shunt 123 123 proxy1 proxy2"]});
 assert.strictEqual(hot.opened, 0);
