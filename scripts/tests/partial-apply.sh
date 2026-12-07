@@ -111,6 +111,17 @@ grep -Eq '^【[0-9]{8} [0-9]{2}:[0-9]{2}:[0-9]{2}】: 配置操作未执行' upl
 printf '. "%s/ks/scripts/ss_partial_apply.sh"\napply_progress unchanged\n' "$tmp" >ks/ss/ssconfig.sh
 bash worker.sh 38 start
 grep -q '^ok unchanged ' run/fancyss-apply-results/38
+# A forced restart retains private PID evidence, while the operator log contains service output.
+cat >>ks/scripts/base.sh <<'SH'
+dbus() { case "$1:$2" in get:ss_basic_enable|get:ss_basic_status) echo 1 ;; esac; }
+SH
+printf 'apply_xray_pid() { cat "%s/pid"; }\n' "$tmp" >>ks/scripts/ss_partial_apply.sh
+printf '123\n' >pid
+printf '. "%s/ks/scripts/ss_partial_apply.sh"\napply_progress full\necho service-started\necho 456 >"%s/pid"\n' "$tmp" "$tmp" >ks/ss/ssconfig.sh
+bash worker.sh 39 restart
+grep -q '^ok full 123 456 ' run/fancyss-apply-results/39
+grep -q '^service-started$' upload/ss_log.txt
+if grep -q 'Xray PID' upload/ss_log.txt; then exit 1; fi
 echo 'HND action dispatch and per-request completion checks passed'
 
 # An unchanged empty identity is common on older nodes. Only changed fields

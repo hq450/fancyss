@@ -1,3 +1,9 @@
+function fssPluginLogText(text) {
+	// The first line identifies the writer for concurrent Save & Apply requests.
+	return text.replace(/^【配置请求 #[0-9]+】(?:\r?\n|$)/, "")
+		// Old workers left a PID summary in the last saved log.
+		.replace(/^【(?:\d{8}|\d{4}年\d{2}月\d{2}日) \d{2}:\d{2}:\d{2}】: Xray PID \d+ (?:→ \d+|保持不变)。\r?(?:\n|$)/gm, "");
+}
 // Read views use WS frames. Only the same-origin firmware API can approve a
 // socket challenge. Never authorize an operation supplied by the peer.
 function fssAdminSocket() {
@@ -53,6 +59,13 @@ function fssAdminSocket() {
 		} else if (message === "FSS-DENIED") {
 			failed();
 		} else if (socket.onmessage) {
+			if (active === "log-plugin" && message) {
+				var visible = fssPluginLogText(message);
+				if (visible !== message) {
+					if (visible) socket.onmessage({data:visible});
+					return;
+				}
+			}
 			socket.onmessage(e);
 		}
 	};
@@ -130,6 +143,10 @@ function fssAdminFile(opts) {
 		"/_temp/ss_status.txt":"status-cache"};
 	var view = views[path], match = /^\/_temp\/ss_import_([a-f0-9]{32})\.log$/.exec(path);
 	if (match) view = "log-import " + match[1];
+	if (view === "log-plugin") {
+		var onLog = opts.success;
+		opts = $.extend({}, opts, {success:function(text) { if (onLog) onLog(fssPluginLogText(text)); }});
+	}
 	return view ? fssAdminRead(view, opts) : $.ajax(opts);
 }
 
@@ -148,8 +165,8 @@ function fssApplySettings(action, fields, requestedTarget) {
 	submit_flag = "1";
 	var id = 1 + Math.floor(Math.random() * 99999999), toast, previousText, fullLog = false;
 	var hot = E("ss_basic_shunt_hot_reload");
-	var logOnly = !hot || !hot.checked;
-	var labels = {checking:"正在核对配置和运行状态", shunt:"正在热更新分流规则", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", "acl-cron":"正在更新访问控制和定时任务", full:"正在启动插件", stop:"正在停止插件"};
+	var logOnly = !hot || !hot.checked || action === "restart" || action === "stop";
+	var labels = {shunt:"正在热更新分流规则", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", "acl-cron":"正在更新访问控制和定时任务"};
 	function target(tag) {
 		if (tag === "direct") return "DIRECT（直连）";
 		var match = /^proxy([0-9]+)$/.exec(tag);
@@ -171,8 +188,11 @@ function fssApplySettings(action, fields, requestedTarget) {
 		fullLog = true;
 		if (toast != null) { layer.close(toast); toast = null; }
 		showSSLoadingBar();
+		E("loading_block3").textContent = "配置应用日志";
+		E("loading_block2").textContent = "";
+		E("ok_button").style.display = "none";
+		E("ss_apply_restart").style.display = "none";
 		E("log_content3").value = "正在读取本次操作日志…";
-		get_realtime_log();
 	}
 	function finishLog(note, unchanged) {
 		finish();
@@ -187,11 +207,17 @@ function fssApplySettings(action, fields, requestedTarget) {
 		fssAdminRead("log-plugin", {timeout:6000, silentAuth:true, success:function(text) {
 			var area = E("log_content3");
 			var ownLog = text.indexOf("【配置请求 #" + id + "】\n") === 0;
-			if (ownLog) area.value = text.replace(/^XU6J03M6$/gm, "").trim();
+			if (ownLog) area.value = fssPluginLogText(text).replace(/^XU6J03M6$/gm, "").trim();
 			else if (phase !== "running") area.value = "本次请求的日志已由其他操作更新。";
 			area.scrollTop = area.scrollHeight;
 			if (phase === "running") { retry(); return; }
-			if (phase === "error") { finishLog(ownLog ? "应用失败，请检查上方日志。" : "本次配置应用失败。"); return; }
+			if (phase === "error") {
+				var failure = ownLog ? "应用失败，请检查上方日志。" : "本次配置应用失败。";
+				if (scope === "restored") failure = "应用失败，已保留原运行配置。";
+				if (scope === "restore-failed") failure = "回滚未完成，请检查插件日志和运行状态。";
+				finishLog(failure);
+				return;
+			}
 			if (scope === "unchanged") {
 				finishLog("没有检测到配置更改，已跳过插件重启。如需重新启动服务，请点击“重启插件”。", true);
 			} else {
@@ -201,39 +227,27 @@ function fssApplySettings(action, fields, requestedTarget) {
 		}, error:retry});
 	}
 	function unavailable() {
-		if (logOnly) { finishLog("未能确认本次应用结果，请检查插件日志和管理会话。"); return; }
-		finish();
-		layer.msg("暂时无法确认应用结果，请查看插件日志。", {icon:0, time:5000});
+		showLog();
+		finishLog("未能确认本次应用结果，请检查插件日志和管理会话。");
 	}
 	function poll() {
-		fssAdminRead("apply-result " + id, {timeout:6000, silentAuth:logOnly, success:function(raw) {
+		fssAdminRead("apply-result " + id, {timeout:6000, silentAuth:true, success:function(raw) {
 			var s = raw.trim().split(/\s+/), phase = s[0], scope = s[1];
 			if (phase !== "running" && phase !== "ok" && phase !== "error") { retry(); return; }
-			if (logOnly) { readLog(phase, scope); return; }
+			if (phase === "running" && scope === "checking" && !fullLog) { retry(); return; }
+			var pidChanged = scope === "shunt" && phase === "ok" && s[2] !== s[3];
+			if (fullLog || phase === "error" || pidChanged || (!labels[scope] && scope !== "unchanged")) {
+				showLog();
+				readLog(phase, scope);
+				return;
+			}
 			var from = target(s[4] || ""), to = target(s[5] || "");
 			var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
-			if (scope === "full" || scope === "stop") showLog();
 			if (phase === "running") {
-				if (!fullLog) progress(switching ? "正在切换兜底出站：" + from + " → " + requestedTarget : (labels[scope] || labels.checking));
+				if (labels[scope]) progress(switching ? "正在切换兜底出站：" + from + " → " + requestedTarget : labels[scope]);
 				retry(); return;
 			}
 			finish();
-			if (phase === "error") {
-				var failure = scope === "restored" ? "应用失败，已保留原运行配置。" : scope === "restore-failed" ? "回滚未完成，请检查插件日志和运行状态。" : "应用失败，请查看插件日志确认运行状态。";
-				layer.confirm(failure, {btn:["查看日志","关闭"]}, function(i){ layer.close(i); showLog(); });
-				if (!fullLog) get_dbus_data();
-				return;
-			}
-			if (fullLog) {
-				if (scope === "full" && /^[1-9][0-9]*$/.test(s[2]) && /^[1-9][0-9]*$/.test(s[3])) {
-					layer.msg(s[2] === s[3] ? "配置已应用，Xray PID " + s[3] + " 保持不变" : "插件已重启，Xray PID " + s[2] + " → " + s[3], {icon:1, time:3500});
-				}
-				return;
-			}
-			if (scope === "off") {
-				layer.msg("配置未更改，插件已停用。", {icon:1});
-				return;
-			}
 			if (scope === "unchanged") {
 				layer.confirm("没有检测到配置更改，已跳过插件重启。<br>如需重新启动服务，请点击“重启插件”。", {title:"配置未更改", btn:["重启插件","取消"]}, function(i){
 					layer.close(i); fssApplySettings("restart", {});
@@ -242,7 +256,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 			}
 			var msg = scope === "shunt" ? (from && to && from !== to ? "兜底出站已切换：" + from + " → " + to : "分流规则已热更新") :
 				({cron:"定时任务已更新", acl:"访问控制防火墙已更新", "acl-cron":"访问控制和定时任务已更新"}[scope] || "配置已应用");
-			if (/^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3]) msg += "<br>Xray PID " + s[3] + " 保持不变";
+			if (scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3]) msg += "<br>Xray PID " + s[3] + " 保持不变";
 			layer.msg(msg, {icon:1, time:4200});
 			get_dbus_data();
 		}, error:retry});
@@ -250,20 +264,12 @@ function fssApplySettings(action, fields, requestedTarget) {
 	var deadline = Date.now() + 240000;
 	function retry() {
 		if (Date.now() >= deadline) unavailable();
-		else setTimeout(poll, fullLog || logOnly ? 1000 : 500);
+		else setTimeout(poll, fullLog ? 1000 : 500);
 	}
-	if (logOnly) {
-		showSSLoadingBar();
-		E("loading_block3").textContent = "配置应用日志";
-		E("loading_block2").textContent = "";
-		E("ok_button").style.display = "none";
-		E("ss_apply_restart").style.display = "none";
-		E("log_content3").value = "正在提交配置，等待本次操作日志…";
-	} else {
-		progress(action === "start_shunt_hot" && requestedTarget ? "正在应用兜底出站：" + requestedTarget : labels.checking);
-	}
+	if (logOnly) showLog();
 	fssAdminControl(id, [action], fields, poll, function(message) {
-		if (logOnly) { finishLog(message || "提交未获确认，请检查管理会话及插件状态。"); return true; }
-		finish();
+		showLog();
+		finishLog(message || "提交未获确认，请检查管理会话及插件状态。");
+		return true;
 	});
 }

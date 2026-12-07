@@ -148,11 +148,6 @@ if [ -n "${FSS_APPLY_RESULT:-}" ]; then
 	if [ "$scope" = shunt ] && [ "$rc" = 0 ] && [ -n "$tag" ] && [ "$tag" != "$FSS_APPLY_OLD_TAG" ]; then
 		echo_date "兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。" >>"$log"
 	fi
-	if [ "$rc" = 0 ] && [ -n "$pid" ] && [ "$pid" = "$FSS_APPLY_OLD_PID" ]; then
-		echo_date "Xray PID $pid 保持不变。" >>"$log"
-	elif [ "$rc" = 0 ] && [ -n "$pid" ] && [ -n "$FSS_APPLY_OLD_PID" ]; then
-		echo_date "Xray PID $FSS_APPLY_OLD_PID → $pid。" >>"$log"
-	fi
 fi
 echo XU6J03M6 >>"$log"
 if fss_admin_uint "$1"; then

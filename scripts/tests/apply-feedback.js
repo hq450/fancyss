@@ -1,61 +1,101 @@
 #!/usr/bin/env node
-// Exercise the authenticated worker result, independently of the browser's form diff.
+// Exercise the same sequence of progress/result reads as the management page.
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const source = fs.readFileSync(path.join(__dirname, "../../fancyss/res/ss-admin.js"), "utf8");
 
-function save(hot, outcome, scope, otherLog = false) {
-	const fields = {}, messages = [];
-	let opened = 0, id;
+function save({hot, action = "start", states = [], rejected, otherLog = false}) {
+	const fields = {}, messages = [], confirms = [], displayed = [];
+	let opened = 0, id, scheduled;
 	const page = {
 		E: key => fields[key] || (fields[key] = {style:{}, value:"", checked:hot}),
-		layer: {msg: text => messages.push(text), confirm: text => messages.push(text), close() {}},
-		showSSLoadingBar() { opened++; },
-		count_down_close() {},
-		get_dbus_data() {},
+		layer: {msg(text) { messages.push(text); return messages.length; }, confirm: text => confirms.push(text), close() {}},
+		showSSLoadingBar() { opened++; }, count_down_close() {}, get_dbus_data() {},
+		setTimeout(fn) { assert(!scheduled); scheduled = fn; },
 		confs: {1:{name:"A"}, 2:{name:"B"}}, htmlEscape: String
 	};
 	vm.runInNewContext(source, page);
-	const sendControl = page.fssAdminControl;
-	page.base64_encode_utf8 = value => Buffer.from(value).toString("base64");
+	const send = page.fssAdminControl;
 	page.fssAdminRequest = (request, params, success) => success({result:"FSS_JQ_UNAVAILABLE"});
 	page.fssAdminControl = (request, args, form, accepted, failed) => {
-		if (outcome === "no-jq") return sendControl(request, args, form, accepted, failed);
 		id = request;
-		if (outcome === "denied") { assert.strictEqual(failed(), true); return; }
+		if (rejected === "no-jq") return send(id, args, form, accepted, failed);
+		if (rejected) { assert.strictEqual(failed(), true); return; }
 		accepted();
 	};
 	page.fssAdminRead = (view, opts) => {
-		if (view === "log-plugin") opts.success("【配置请求 #" + (otherLog ? 0 : id) + "】\n本次操作记录\nXU6J03M6\n");
-		else {
+		if (view === "log-plugin") {
+			opts.success("【配置请求 #" + (otherLog ? 0 : id) + "】\n本次操作记录\nXU6J03M6\n");
+			displayed.push(fields.log_content3.value);
+		} else {
 			assert.strictEqual(view, "apply-result " + id);
-			opts.success(outcome + " " + scope + " 123 123 proxy1 proxy2");
+			assert(states.length, "unexpected result poll");
+			opts.success(states.shift());
 		}
 	};
-	page.fssApplySettings(hot ? "start_shunt_hot" : "start", {}, hot ? "B" : "");
+	page.fssApplySettings(action, {}, action === "start_shunt_hot" ? "B" : "");
+	while (scheduled) { const next = scheduled; scheduled = null; next(); }
 	assert.strictEqual(page.fssApplyPending, false);
-	if (hot) {
-		assert.strictEqual(opened, 0);
-		if (outcome === "no-jq") assert(messages.some(text => text.includes("jq") && text.includes("覆盖安装")));
-		else assert(messages.some(text => text.includes("A → B") && text.includes("123")));
-	} else {
-		assert.strictEqual(opened, 1);
-		assert.strictEqual(messages.length, 0);
-		assert.strictEqual(fields.ok_button.style.display, "");
-	}
-	return fields;
+	assert(displayed.every(text => !/配置请求 #|XU6J03M6/.test(text)));
+	return {fields, messages, confirms, opened, log:fields.log_content3 && fields.log_content3.value};
 }
+function logOnly(result) {
+	assert.strictEqual(result.opened, 1);
+	assert.deepStrictEqual(result.messages, []);
+	assert.deepStrictEqual(result.confirms, []);
+	assert.strictEqual(result.fields.ok_button.style.display, "");
+	return result;
+}
+const checking = "running checking 123 - proxy1 -";
+for (const hot of [false,true]) {
+	for (const action of ["start","restart","stop"]) {
+		const scope = action === "stop" ? "stop" : "full";
+		const r = logOnly(save({hot, action, states:[checking,"running "+scope+" 123 - proxy1 -","ok "+scope+" 123 456 proxy1 proxy2"]}));
+		assert.strictEqual(r.log, "本次操作记录");
+	}
+	const error = logOnly(save({hot, states:["error checking 123 - proxy1 -"]}));
+	assert(error.log.includes("应用失败"));
+	assert(logOnly(save({hot,rejected:true})).log.includes("提交未获确认"));
+	assert(logOnly(save({hot,rejected:"no-jq"})).log.includes("覆盖安装"));
+}
+const headers = save({hot:false, states:["ok unchanged 123 123 proxy1 proxy1"]});
+assert.strictEqual(logOnly(headers).fields.ss_apply_restart.style.display, "");
+assert.strictEqual(headers.fields.ok_button1.value, "取消");
+assert(!logOnly(save({hot:true, states:["ok full 123 456 proxy1 proxy2"], otherLog:true})).log.includes("本次操作记录"));
+const hot = save({hot:true, action:"start_shunt_hot", states:[checking,"running shunt 123 - proxy1 -","ok shunt 123 123 proxy1 proxy2"]});
+assert.strictEqual(hot.opened, 0);
+assert.strictEqual(hot.messages.length, 2);
+assert(hot.messages.every(m => m.includes("A → B")));
+assert(hot.messages[1].includes("Xray PID 123 保持不变"));
+logOnly(save({hot:true, action:"start_shunt_hot", states:[checking,"ok full 123 456 proxy1 proxy2"]}));
+logOnly(save({hot:true, action:"start_shunt_hot", states:["ok shunt 123 456 proxy1 proxy2"]}));
+const partial = save({hot:true, states:["ok cron 123 123 proxy1 proxy1"]});
+assert.deepStrictEqual(partial.messages, ["定时任务已更新"]);
+assert.strictEqual(save({hot:true, states:["ok unchanged 123 123 proxy1 proxy1"]}).confirms.length,1);
 
-assert(save(false, "ok", "full").log_content3.value.includes("本次操作记录"));
-const unchanged = save(false, "ok", "unchanged");
-assert.strictEqual(unchanged.ss_apply_restart.style.display, "");
-assert.strictEqual(unchanged.ok_button1.value, "取消");
-assert(save(false, "error", "checking").log_content3.value.includes("应用失败"));
-assert(save(false, "denied").log_content3.value.includes("提交未获确认"));
-assert(!save(false, "ok", "full", true).log_content3.value.includes("本次操作记录"));
-assert(save(false, "no-jq").log_content3.value.includes("覆盖安装"));
-save(true, "no-jq");
-save(true, "ok", "shunt");
-console.log("Log-only saves, unchanged actions, failed requests and hot-switch feedback passed");
+// The normal log tab uses HTTP snapshots or one WebSocket frame per line.
+const http = {$:{extend:Object.assign}};
+vm.runInNewContext(source, http);
+http.fssAdminRead = (view, opts) => opts.success("【配置请求 #23】\n运行日志");
+http.fssAdminFile({url:"/_temp/ss_log.txt", success:text=>assert.strictEqual(text,"运行日志")});
+assert.strictEqual(http.fssPluginLogText("【配置请求 #23】"), "");
+for (const summary of ["【20261207 22:12:07】: Xray PID 26325 → 11361。","【2026年12月07日 22:12:07】: Xray PID 123 保持不变。"]) {
+	assert.strictEqual(http.fssPluginLogText(summary), "");
+	assert.strictEqual(http.fssPluginLogText("启动完毕\n"+summary+"\nXU6J03M6"), "启动完毕\nXU6J03M6");
+}
+assert.strictEqual(http.fssPluginLogText("运行日志\n【配置请求 #23】"), "运行日志\n【配置请求 #23】");
+let wire;
+http.window = {location:{hostname:"router.test"}};
+http.clearTimeout = () => {};
+http.WebSocket = function() { wire = this; this.send = () => {}; };
+http.$.ajax = opts => ({
+	done(fn) { fn({result:JSON.parse(opts.data).id}); return this; }, fail() { return this; }
+});
+const socket = http.fssAdminSocket(), received = [];
+socket.onmessage = event => received.push(event.data);
+wire.onopen({}); socket.send("log-plugin"); wire.onmessage({data:"FSS-AUTH "+"a".repeat(32)});
+for (const data of ["【配置请求 #23】", "运行日志", "【20261207 22:12:07】: Xray PID 26325 → 11361。", "【配置请求 #24】\n启动完毕\nXU6J03M6"]) wire.onmessage({data});
+assert.deepStrictEqual(received, ["运行日志", "启动完毕\nXU6J03M6"]);
+console.log("Hot reload, full/forced restart, request isolation and log-only failures passed");
