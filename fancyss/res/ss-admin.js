@@ -75,7 +75,7 @@ function fssAdminRequest(id, params, success, failure) {
 // Small settings fit in one RPC. Large ones are staged in private tmpfs.
 function fssAdminControl(id, operation, fields, success, onError) {
 	function failed() {
-		if (typeof onError === "function") onError();
+		if (typeof onError === "function" && onError() === true) return;
 		if (typeof layer !== "undefined") layer.msg("操作未确认，请检查管理会话、参数和任务状态。");
 	}
 	var payload;
@@ -114,7 +114,7 @@ function fssAdminRead(view, opts) {
 		data:JSON.stringify({id:id,method:"ss_admin.sh",params:[["read"].concat(view.split(" ")).join(",")],fields:{}}),
 		success:function(reply) {
 			if (!reply || typeof reply.result !== "string" || reply.result.indexOf("FSS-DATA ") !== 0) {
-				fssAdminSessionHint();
+				if (!opts.silentAuth) fssAdminSessionHint();
 				if (opts.error) opts.error(null, "denied");
 				return;
 			}
@@ -146,6 +146,8 @@ function fssApplySettings(action, fields, requestedTarget) {
 	fssApplyPending = true;
 	submit_flag = "1";
 	var id = 1 + Math.floor(Math.random() * 99999999), toast, previousText, fullLog = false;
+	var hot = E("ss_basic_shunt_hot_reload");
+	var logOnly = !hot || !hot.checked;
 	var labels = {checking:"正在核对配置和运行状态", shunt:"正在热更新分流规则", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", "acl-cron":"正在更新访问控制和定时任务", full:"正在启动插件", stop:"正在停止插件"};
 	function target(tag) {
 		if (tag === "direct") return "DIRECT（直连）";
@@ -171,14 +173,42 @@ function fssApplySettings(action, fields, requestedTarget) {
 		E("log_content3").value = "正在读取本次操作日志…";
 		get_realtime_log();
 	}
+	function finishLog(note, unchanged) {
+		finish();
+		var area = E("log_content3");
+		if (note) area.value += "\n" + note;
+		area.scrollTop = area.scrollHeight;
+		E("ss_apply_restart").style.display = unchanged ? "" : "none";
+		E("ok_button1").value = unchanged ? "取消" : "关闭";
+		E("ok_button").style.display = "";
+	}
+	function readLog(phase, scope) {
+		fssAdminRead("log-plugin", {timeout:6000, silentAuth:true, success:function(text) {
+			var area = E("log_content3");
+			var ownLog = text.indexOf("【配置请求 #" + id + "】\n") === 0;
+			if (ownLog) area.value = text.replace(/^XU6J03M6$/gm, "").trim();
+			else if (phase !== "running") area.value = "本次请求的日志已由其他操作更新。";
+			area.scrollTop = area.scrollHeight;
+			if (phase === "running") { retry(); return; }
+			if (phase === "error") { finishLog(ownLog ? "应用失败，请检查上方日志。" : "本次配置应用失败。"); return; }
+			if (scope === "unchanged") {
+				finishLog("没有检测到配置更改，已跳过插件重启。如需重新启动服务，请点击“重启插件”。", true);
+			} else {
+				finishLog();
+				if (scope !== "off" && ownLog) count_down_close();
+			}
+		}, error:retry});
+	}
 	function unavailable() {
+		if (logOnly) { finishLog("未能确认本次应用结果，请检查插件日志和管理会话。"); return; }
 		finish();
 		layer.msg("暂时无法确认应用结果，请查看插件日志。", {icon:0, time:5000});
 	}
 	function poll() {
-		fssAdminRead("apply-result " + id, {timeout:6000, success:function(raw) {
+		fssAdminRead("apply-result " + id, {timeout:6000, silentAuth:logOnly, success:function(raw) {
 			var s = raw.trim().split(/\s+/), phase = s[0], scope = s[1];
 			if (phase !== "running" && phase !== "ok" && phase !== "error") { retry(); return; }
+			if (logOnly) { readLog(phase, scope); return; }
 			var from = target(s[4] || ""), to = target(s[5] || "");
 			var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
 			if (scope === "full" || scope === "stop") showLog();
@@ -219,8 +249,20 @@ function fssApplySettings(action, fields, requestedTarget) {
 	var deadline = Date.now() + 240000;
 	function retry() {
 		if (Date.now() >= deadline) unavailable();
-		else setTimeout(poll, fullLog ? 1500 : 500);
+		else setTimeout(poll, fullLog || logOnly ? 1000 : 500);
 	}
-	progress(action === "start_shunt_hot" && requestedTarget ? "正在应用兜底出站：" + requestedTarget : labels.checking);
-	fssAdminControl(id, [action], fields, poll, finish);
+	if (logOnly) {
+		showSSLoadingBar();
+		E("loading_block3").textContent = "配置应用日志";
+		E("loading_block2").textContent = "";
+		E("ok_button").style.display = "none";
+		E("ss_apply_restart").style.display = "none";
+		E("log_content3").value = "正在提交配置，等待本次操作日志…";
+	} else {
+		progress(action === "start_shunt_hot" && requestedTarget ? "正在应用兜底出站：" + requestedTarget : labels.checking);
+	}
+	fssAdminControl(id, [action], fields, poll, function() {
+		if (logOnly) { finishLog("提交未获确认，请检查管理会话及插件状态。"); return true; }
+		finish();
+	});
 }

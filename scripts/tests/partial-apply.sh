@@ -73,3 +73,53 @@ ip6tables-restore() { local line; read -r line; echo "$line" >>writes; [[ $line 
 if reload_client_firewall; then exit 1; fi
 diff -u <(printf '%s\n' 4.nat.new 4.mangle.new 4.filter.new 6.nat.new 6.mangle.new 6.nat.old 4.filter.old 4.mangle.old 4.nat.old) writes
 echo 'Saved configuration classification and firewall rollback passed'
+
+# A firmware library sourced inside a function can assign ACTION from empty $1.
+# Exercise the actual top-level dispatch with the original invocation preserved.
+service="$repo/fancyss/ss/ssconfig.sh"
+{
+	sed -n '1,/^# Recover an interrupted/p' "$service"
+	cat <<'SH'
+ACTION=$1
+load_firmware_library() { ACTION=$1; }
+load_firmware_library
+failover_commit_pending() { return 0; }
+apply_saved_settings() { echo applied; }
+unset_lock() { :; }
+SH
+	sed -n '/^case [^ ]*ACTION[^ ]* in$/,$p' "$service"
+} >dispatch.sh
+[[ $(/bin/sh dispatch.sh apply) == applied ]]
+
+# A successful child exit without a reported scope must not acknowledge an apply.
+mkdir -p ks/{ss,scripts} lock run upload
+cp "$repo/fancyss/scripts/ss_admin_policy.sh" ks/scripts/
+sed "s#/koolshare/#$tmp/ks/#g" "$repo/fancyss/scripts/ss_partial_apply.sh" >ks/scripts/ss_partial_apply.sh
+cat >ks/scripts/base.sh <<'SH'
+dbus() { :; }
+http_response() { :; }
+echo_date() { echo "$*"; }
+SH
+sed -e "s#/koolshare/#$tmp/ks/#g" -e "s#/var/lock/#$tmp/lock/#g" \
+    -e "s#/var/run/#$tmp/run/#g" -e "s#/tmp/upload/#$tmp/upload/#g" \
+    "$repo/fancyss/scripts/ss_config.sh" >worker.sh
+echo 'exit 0' >ks/ss/ssconfig.sh
+if bash worker.sh 37 start; then exit 1; fi
+grep -q '^error checking ' run/fancyss-apply-results/37
+grep -q '配置操作未执行' upload/ss_log.txt
+printf '. "%s/ks/scripts/ss_partial_apply.sh"\napply_progress unchanged\n' "$tmp" >ks/ss/ssconfig.sh
+bash worker.sh 38 start
+grep -q '^ok unchanged ' run/fancyss-apply-results/38
+echo 'HND action dispatch and per-request completion checks passed'
+
+# An unchanged empty identity is common on older nodes. Only changed fields
+# should reach the browser's hot-vs-full classifier. Clearing a value is an edit.
+sed -n '/^function compfilter(/,/^}/p' "$repo/fancyss/res/ss-menu.js" >compare.js
+cat >>compare.js <<'JS'
+const assert = require('assert');
+const result = compfilter({fss_node_current_identity:"", clear:"old", zero:"0"}, {
+	fss_node_current_identity:"", clear:"", zero:"0", missing:"", ss_basic_shunt_rules:"new"
+});
+assert.deepStrictEqual(result, {clear:"", ss_basic_shunt_rules:"new"});
+JS
+node compare.js

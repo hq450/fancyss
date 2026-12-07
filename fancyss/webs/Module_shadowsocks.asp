@@ -717,8 +717,8 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/validator.js"></script>
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js"></script>
-<script src="/res/ss-admin.js?v=2"></script>
+<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=2"></script>
+<script src="/res/ss-admin.js?v=3"></script>
 <script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
@@ -16153,6 +16153,7 @@ function toggleKeyMask(o, show){
 				<textarea cols="50" rows="30" wrap="on" readonly="readonly" id="log_content3" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" style="border:1px solid #000;width:99%; font-family:'Lucida Console'; font-size:11px;background:transparent;color:#FFFFFF;outline: none;padding-left:3px;padding-right:22px;overflow-x:hidden"></textarea>
 			</div>
 			<div id="ok_button" class="apply_gen" style="background: #000;display: none;">
+				<input id="ss_apply_restart" class="button_gen" type="button" style="display:none" onclick="fssApplySettings('restart', {})" value="重启插件">
 				<input id="ok_button1" class="button_gen" type="button" onclick="hideSSLoadingBar()" value="确定">
 			</div>
 			</td>

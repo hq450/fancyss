@@ -324,7 +324,7 @@ function compare(val1,val2){
 function compfilter(a, b){
 	var c = {};
 	for (var key in b) {
-		if(a[key] && b[key] && a[key] == b[key]){
+		if(a[key] === b[key] || (a[key] && b[key] && a[key] == b[key])){
 			continue;
 		}else if(a[key] == undefined && (b[key] == "")){
 			continue;

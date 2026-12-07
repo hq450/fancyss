@@ -98,8 +98,12 @@ if fss_admin_uint "$1"; then
 	apply_progress checking
 fi
 log=/tmp/upload/ss_log.txt
-: >"$log"
-if fss_admin_uint "$1"; then http_response "$1"; fi
+if fss_admin_uint "$1"; then
+	printf '【配置请求 #%s】\n' "$1" >"$log"
+	http_response "$1"
+else
+	: >"$log"
+fi
 (
 	# Long-lived services must not inherit the form lock.
 	exec 8>&-
@@ -127,15 +131,20 @@ if fss_admin_uint "$1"; then http_response "$1"; fi
 rc=$?
 if [ -n "${FSS_APPLY_RESULT:-}" ]; then
 	read -r phase scope rest <"$FSS_APPLY_RESULT" || scope=checking
-	case "$scope" in full) [ "$(dbus get ss_basic_status)" = 1 ] || rc=1 ;; esac
+	case "$scope" in
+	checking)
+		if [ "$rc" = 0 ]; then
+			echo_date "配置操作未执行，请检查服务入口日志。" >>"$log"
+			rc=1
+		fi ;;
+	full) [ "$(dbus get ss_basic_status)" = 1 ] || rc=1 ;;
+	esac
 	phase=ok; [ "$rc" = 0 ] || phase=error
 	pid=$(apply_xray_pid)
 	tag=$(apply_default_tag)
-	printf '%s %s %s %s %s %s\n' "$phase" "$scope" "${FSS_APPLY_OLD_PID:--}" "${pid:--}" "${FSS_APPLY_OLD_TAG:--}" "${tag:--}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
 	if [ "$scope" = shunt ] && [ "$rc" = 0 ] && [ -n "$tag" ] && [ "$tag" != "$FSS_APPLY_OLD_TAG" ]; then
 		echo_date "兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。" >>"$log"
 	fi
-	if [ "$scope" = checking ] && [ "$rc" = 0 ]; then echo_date "配置检查完成。" >>"$log"; fi
 	if [ "$rc" = 0 ] && [ -n "$pid" ] && [ "$pid" = "$FSS_APPLY_OLD_PID" ]; then
 		echo_date "Xray PID $pid 保持不变。" >>"$log"
 	elif [ "$rc" = 0 ] && [ -n "$pid" ] && [ -n "$FSS_APPLY_OLD_PID" ]; then
@@ -143,6 +152,10 @@ if [ -n "${FSS_APPLY_RESULT:-}" ]; then
 	fi
 fi
 echo XU6J03M6 >>"$log"
-if ! fss_admin_uint "$1"; then cat "$log"; fi
+if fss_admin_uint "$1"; then
+	printf '%s %s %s %s %s %s\n' "$phase" "$scope" "${FSS_APPLY_OLD_PID:--}" "${pid:--}" "${FSS_APPLY_OLD_TAG:--}" "${tag:--}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
+else
+	cat "$log"
+fi
 flock -u 8
 exit "$rc"

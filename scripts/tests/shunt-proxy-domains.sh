@@ -89,19 +89,27 @@ XRAY_CONFIG=$tmp/old.json
 fss_xray_update_runtime_config() { jq -e '.routing.rules|length>0' "$1" >/dev/null; }
 cat >"$XRAY_CONFIG" <<'JSON'
 {"api":{"tag":"api"},"outbounds":[{"tag":"proxy24"},{"tag":"direct"}],"routing":{"domainStrategy":"AsIs","rules":[
-{"inboundTag":["socks-in"],"outboundTag":"proxy24"},{"ruleTag":"fss_status_probe","outboundTag":"proxy24"},
+{"type":"field","inboundTag":["socks-in"],"outboundTag":"proxy24"},{"ruleTag":"fss_status_probe","outboundTag":"proxy24"},
+{"type":"field","inboundTag":["dns_udp_7914","dns_udp_7915"],"outboundTag":"proxy24"},
+{"type":"field","ruleTag":"foreign_match","inboundTag":["socks-in"],"outboundTag":"proxy24"},
+{"type":"field","inboundTag":["socks-in"],"port":"443","outboundTag":"proxy24"},
 {"ruleTag":"foreign","outboundTag":"direct"},{"ruleTag":"fss_r_ip__100","outboundTag":"direct"},
 {"ruleTag":"fss_default","outboundTag":"proxy24"}]}}
 JSON
 printf '%s\n' '{"tag":"proxy34","protocol":"vless"}' >additions
-printf '%s\n' '[{"ruleTag":"fss_r_domain","outboundTag":"proxy34"},{"ruleTag":"fss_default","outboundTag":"proxy24"}]' >rules.json
-hot_write_candidate_config
+printf '%s\n' '[{"ruleTag":"fss_r_domain","outboundTag":"proxy34"},{"ruleTag":"fss_default","outboundTag":"direct"}]' >rules.json
+hot_write_candidate_config proxy34
 jq -e '.api.tag=="api" and .routing.domainStrategy=="AsIs" and
   ([.outbounds[].tag]==["proxy24","direct","proxy34"]) and
-  ([.routing.rules[]|(.ruleTag // "")]==["","fss_status_probe","foreign","fss_r_domain","fss_default"]) and
-  .routing.rules[3].outboundTag=="proxy34"' next.json >/dev/null
+  ([.routing.rules[]|(.ruleTag // "")]==["","fss_status_probe","","foreign_match","","foreign","fss_r_domain","fss_default"]) and
+  ([.routing.rules[].outboundTag]==["proxy34","proxy34","proxy34","proxy24","proxy24","direct","proxy34","direct"])' next.json >/dev/null
 cp next.json "$XRAY_CONFIG"
 : >additions
-hot_write_candidate_config
+hot_write_candidate_config proxy34
 cmp "$XRAY_CONFIG" next.json
+# Newly generated configs name both inbound routes. The same hot switch must
+# retarget them and leave unrelated or narrower rules alone.
+jq '.routing.rules[0].ruleTag="fss_socks_in" | .routing.rules[2].ruleTag="fss_dns_udp_relay"' next.json >"$XRAY_CONFIG"
+hot_write_candidate_config proxy24
+jq -e '[.routing.rules[]|select(.ruleTag=="fss_socks_in" or .ruleTag=="fss_status_probe" or .ruleTag=="fss_dns_udp_relay")|.outboundTag] == ["proxy24","proxy24","proxy24"] and .routing.rules[-1].outboundTag=="direct"' next.json >/dev/null
 echo 'Shunt domain aggregation, rule ownership and idempotent outbound configuration passed'

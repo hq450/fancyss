@@ -219,9 +219,14 @@ hot_render_rules() (
 )
 
 hot_prepare_outbounds() {
-	local tag id tool stamp artifact="$HOT_WORK/artifacts"
+	local tag id tool stamp current_id current_tag artifact="$HOT_WORK/artifacts"
+	# SOCKS, status probes and the DNS relay always use a proxy, including
+	# when the general fallback is DIRECT. Match the full startup selection.
+	current_id=$(fss_shunt_get_default_node_id) || return 1
+	case "$current_id" in ''|*[!0-9]*) return 1 ;; esac
+	current_tag="proxy$current_id"
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
-	jq -er 'map(.outboundTag) | unique[]' "$HOT_WORK/rules.json" >"$HOT_WORK/wanted" || return 1
+	jq -er --arg current "$current_tag" 'map(.outboundTag) + [$current] | unique[]' "$HOT_WORK/rules.json" >"$HOT_WORK/wanted" || return 1
 	: >"$HOT_WORK/missing"
 	: >"$HOT_WORK/changed"
 	while IFS= read -r tag; do
@@ -262,13 +267,21 @@ hot_prepare_outbounds() {
 				"$artifact/nodes/${id}_outbounds.json" >>"$HOT_WORK/additions" || return 1
 		done <"$HOT_WORK/missing"
 	fi
-	hot_write_candidate_config
+	hot_write_candidate_config "$current_tag"
 }
 
 hot_write_candidate_config() {
-	jq --slurpfile add "$HOT_WORK/additions" --slurpfile rules "$HOT_WORK/rules.json" '
+	jq --arg current "$1" --slurpfile add "$HOT_WORK/additions" --slurpfile rules "$HOT_WORK/rules.json" '
+		# Older configs have no ruleTag on the built-in SOCKS and DNS relays.
+		def legacy_proxy_inbound:
+			(keys == ["inboundTag","outboundTag","type"]) and .type == "field" and
+			(.outboundTag | test("^proxy[0-9]+$")) and
+			(.inboundTag | type == "array" and length > 0 and
+				(. == ["socks-in"] or all(.[]; test("^dns_udp_[0-9]+$"))));
+		def follows_current:
+			(.ruleTag | IN("fss_socks_in","fss_status_probe","fss_dns_udp_relay")) or legacy_proxy_inbound;
 		.outbounds = ([.outbounds[] | select(.tag as $t | all($add[]; .tag!=$t))] + $add)
-		| .routing.rules = ([.routing.rules[] | select((.ruleTag // "" | test("^fss_(default(__.*)?|.*_(domain|ip)(__.*)?)$")) | not)] + $rules[0])' \
+		| .routing.rules = ([.routing.rules[] | select((.ruleTag // "" | test("^fss_(default(__.*)?|.*_(domain|ip)(__.*)?)$")) | not) | if follows_current then .outboundTag = $current else . end] + $rules[0])' \
 		"$XRAY_CONFIG" >"$HOT_WORK/next.json" && fss_xray_update_runtime_config "$HOT_WORK/next.json"
 }
 
