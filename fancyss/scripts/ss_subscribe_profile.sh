@@ -207,48 +207,28 @@ elif [ -n "$2" -a -n "$1" ]; then
 	WEB_ACTION=1
 fi
 
-case "${ACTION}" in
-save)
-	true > "${LOG_FILE}"
-	if profile_save >> "${LOG_FILE}" 2>&1; then
-		[ "${WEB_ACTION}" = "1" ] && http_response "$1"
-		echo XU6J03M6 >> "${LOG_FILE}"
-	else
-		echo XU6J03M6 >> "${LOG_FILE}"
-		profile_cleanup_tmp_keys
-		exit 1
-	fi
-	profile_cleanup_tmp_keys
-	;;
-delete)
-	true > "${LOG_FILE}"
-	if profile_delete >> "${LOG_FILE}" 2>&1; then
-		[ "${WEB_ACTION}" = "1" ] && http_response "$1"
-		echo XU6J03M6 >> "${LOG_FILE}"
-	else
-		echo XU6J03M6 >> "${LOG_FILE}"
-		profile_cleanup_tmp_keys
-		exit 1
-	fi
-	profile_cleanup_tmp_keys
-	;;
-migrate_legacy)
-	true > "${LOG_FILE}"
-	if profile_migrate_legacy >> "${LOG_FILE}" 2>&1; then
-		[ "${WEB_ACTION}" = "1" ] && http_response "$1"
-		echo XU6J03M6 >> "${LOG_FILE}"
-	else
-		echo XU6J03M6 >> "${LOG_FILE}"
-		profile_cleanup_tmp_keys
-		exit 1
-	fi
-	profile_cleanup_tmp_keys
-	;;
+response=$1
+rc=0
+: > "$LOG_FILE"
+case "$ACTION" in
+save|delete|migrate_legacy)
+	if ! jq_bin=$(subprof_jq_bin) || ! "$jq_bin" -ne true >/dev/null 2>&1; then
+		profile_log "订阅配置缺少可用的 jq，请覆盖安装当前平台的 fancyss 后重试。" >>"$LOG_FILE"
+		response=FSS_PROFILE_JQ_UNAVAILABLE
+		rc=1
+	elif ! "profile_$ACTION" >>"$LOG_FILE" 2>&1; then
+		response=FSS_PROFILE_FAILED
+		rc=1
+	fi ;;
 *)
-	true > "${LOG_FILE}"
-	profile_log "未知操作：${ACTION}" >> "${LOG_FILE}" 2>&1
-	echo XU6J03M6 >> "${LOG_FILE}"
-	profile_cleanup_tmp_keys
-	exit 1
-	;;
+	profile_log "未知操作：${ACTION}" >>"$LOG_FILE"
+	response=FSS_PROFILE_FAILED
+	rc=1 ;;
 esac
+echo XU6J03M6 >>"$LOG_FILE"
+profile_cleanup_tmp_keys
+if [ "$WEB_ACTION" = 1 ]; then
+	ID=$1
+	http_response "$response"
+fi
+exit "$rc"

@@ -394,8 +394,7 @@ gen_folder(){
 		mv ./shadowsocks/bin-ipq32 ./shadowsocks/bin
 		rm -rf ./shadowsocks/bin/uredir
 		rm -rf ./shadowsocks/bin/README.md
-		# bd4 already include jq and curl with proxy support
-		rm -rf ./shadowsocks/bin/jq
+		# BD4 includes curl with proxy support.
 		rm -rf ./shadowsocks/bin/curl-fancyss
 		# bd4 jffs2 space to small, use xray run ss
 		echo ipq32 > ./shadowsocks/.valid
@@ -410,8 +409,7 @@ gen_folder(){
 		mv ./shadowsocks/bin-mtk ./shadowsocks/bin
 		rm -rf ./shadowsocks/bin/uredir
 		rm -rf ./shadowsocks/bin/README.md
-		# tuf-be6500 already include jq and curl with proxy support
-		rm -rf ./shadowsocks/bin/jq
+		# TUF-BE6500 includes curl with proxy support.
 		rm -rf ./shadowsocks/bin/curl-fancyss
 		echo ipq64 > ./shadowsocks/.valid
 	fi

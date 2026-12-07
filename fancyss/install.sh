@@ -1550,6 +1550,19 @@ cleanup_jffs_install_tmp(){
 	fi
 }
 
+# Prefer a working firmware jq to save JFFS. The archive also carries a
+# fallback in case a firmware update has removed the old symlink target.
+select_install_jq() {
+	local bin
+	for bin in /usr/bin/jq "${DIR}/bin/jq"; do
+		if [ -x "$bin" ] && "$bin" -ne true >/dev/null 2>&1; then
+			printf '%s\n' "$bin"
+			return 0
+		fi
+	done
+	return 1
+}
+
 install_now(){
 	# default value
 	local PLVER=$(cat ${DIR}/ss/version)
@@ -1570,6 +1583,12 @@ install_now(){
 	local DESCR="科学上网 ${PKG_TYPE} for AsusWRT/Merlin platform"
 	echo_date "安装版本：${PKG_NAME}_${PKG_ARCH}_${PKG_TYPE}_${PLVER}"
 	
+	local jq_source
+	jq_source=$(select_install_jq) || {
+		echo_date "固件和安装包中都没有可运行的 jq，请检查安装包的平台与完整性。"
+		exit_install 1
+	}
+
 	# stop first
 	local ENABLE=$(dbus get ss_basic_enable)
 	if [ "${ENABLE}" == "1" -a -f "/koolshare/ss/ssconfig.sh" ];then
@@ -1742,14 +1761,14 @@ install_now(){
 		ln -sf $(which curl) /koolshare/bin/curl-fancyss
 	fi
 
-	# jq is included in official 102 stock firmware higher version(RT-BE86U)
-	if [ -f /usr/bin/jq ];then
-		rm -rf /tmp/shadowsocks/bin/jq
-		if [ ! -L /koolshare/bin/jq ];then
-			ln -sf /usr/bin/jq /koolshare/bin/jq
-		fi
+	if [ "$jq_source" = /usr/bin/jq ]; then
+		ln -sf /usr/bin/jq /koolshare/bin/jq || exit_install 1
+		rm -f "${DIR}/bin/jq" || exit_install 1
+	elif [ -L /koolshare/bin/jq ]; then
+		# Copy the packaged executable to JFFS, not through an old link.
+		rm -f /koolshare/bin/jq || exit_install 1
 	fi
-	
+
 	# some file in package no need to install
 	if [ -n "$(which socat)" ];then
 		rm -rf /tmp/shadowsocks/bin/uredir

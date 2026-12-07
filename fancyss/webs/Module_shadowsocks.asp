@@ -5281,13 +5281,14 @@ function fetch_subscription_profiles_dbus(cb, options) {
 	});
 }
 function call_subscription_profile_api(action, fields, cb) {
-	call_script_api("ss_subscribe_profile.sh", [action], fields || {}, cb);
+	call_script_api("ss_subscribe_profile.sh", [action], fields || {}, cb, action === "save" ? 30000 : undefined);
 }
-function call_script_api(method, params, fields, cb) {
+function call_script_api(method, params, fields, cb, timeout) {
 	var id = parseInt(Math.random() * 100000000);
 	$.ajax({
 		type: "POST",
 		cache: false,
+		timeout: timeout,
 		url: "/_api/",
 		data: JSON.stringify({"id": id, "method": method, "params": params || [], "fields": fields || {}}),
 		dataType: "json",
@@ -5297,12 +5298,12 @@ function call_script_api(method, params, fields, cb) {
 					cb(true, response.payload || null, null);
 				}
 			} else if (typeof cb === "function") {
-				cb(false, null, response && response.error ? response.error : null);
+				cb(false, null, response && (response.error || response.result) || null);
 			}
 		},
-		error: function() {
+		error: function(xhr, status) {
 			if (typeof cb === "function") {
-				cb(false, null, null);
+				cb(false, null, status);
 			}
 		}
 	});
@@ -6312,6 +6313,9 @@ function validate_subscription_custom_hours() {
 	return true;
 }
 function save_subscription_profile_from_editor(syncAfter) {
+	var editorIndex = subscribeProfileEditorLayerIndex;
+	var editor = $("#layui-layer" + editorIndex);
+	if (editor.find(".submgr-editor-saving-mask").length) return false;
 	var payload = get_subscription_profile_editor_payload();
 	var duplicated = null;
 	var originalProfile = payload.id ? (subscribeProfileMap[payload.id] || null) : null;
@@ -6336,7 +6340,7 @@ function save_subscription_profile_from_editor(syncAfter) {
 			refresh_table();
 		}
 		render_subscription_manager();
-		if (subscribeProfileEditorLayerIndex !== null) {
+		if (subscribeProfileEditorLayerIndex === editorIndex && editorIndex !== null) {
 			layer.close(subscribeProfileEditorLayerIndex);
 			subscribeProfileEditorLayerIndex = null;
 		}
@@ -6365,14 +6369,22 @@ function save_subscription_profile_from_editor(syncAfter) {
 	}
 	if (!payload.id) {
 		payload.id = generate_subscription_profile_id();
+		editor.attr("data-profile-id", payload.id);
 		originalProfile = null;
 	}
 	shouldRefreshNodePanel = !!originalProfile && subscription_profile_is_enabled(originalProfile) !== !!payload.enabled;
 	set_subscription_profile_editor_saving(true);
-	call_subscription_profile_api("save", {"ss_subscribe_profile_payload": base64_encode_utf8(JSON.stringify(payload))}, function(ok) {
+	call_subscription_profile_api("save", {"ss_subscribe_profile_payload": base64_encode_utf8(JSON.stringify(payload))}, function(ok, unused, error) {
 		if (!ok) {
+			if (subscribeProfileEditorLayerIndex !== editorIndex) return;
 			set_subscription_profile_editor_saving(false);
-			layer.msg("保存订阅配置失败");
+			var message = "保存订阅配置失败，请检查别名和订阅链接后重试。";
+			if (error === "FSS_PROFILE_JQ_UNAVAILABLE") {
+				message = "缺少可用的 jq，请覆盖安装当前平台的 fancyss 后重试。";
+			} else if (error === "timeout") {
+				message = "等待保存结果超时，请重试。";
+			}
+			layer.msg(message, {time: 5000});
 			return;
 		}
 		finalize_profile_save();

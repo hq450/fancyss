@@ -15,11 +15,12 @@ SUB_PROFILE_IDS_KEY="ss_subprof_ids"
 NODE_TOOL_CONF_FILE="/koolshare/ss/rules/node-tool.conf"
 
 subprof_jq_bin() {
-	if [ -x "/koolshare/bin/jq" ]; then
-		printf '%s\n' "/koolshare/bin/jq"
-		return 0
+	local bin="/koolshare/bin/jq"
+	if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then
+		# Some router shells lack command -v and print "jq: not found" to stdout for type.
+		bin=$(command -v jq 2>/dev/null || which jq 2>/dev/null) || return 1
 	fi
-	type jq 2>/dev/null | awk '{print $NF}' | sed -n '1p'
+	[ -f "$bin" ] && [ -x "$bin" ] && printf '%s\n' "$bin"
 }
 
 subprof_profile_key() {
@@ -384,6 +385,7 @@ subprof_write_profile_json() {
 	local existing_id=""
 	local existing_json=""
 	local existing_url=""
+	local previous_profile=""
 
 	normalized="$(subprof_normalize_payload "${payload_json}")" || return 1
 	profile_url="$(printf '%s' "${normalized}" | "$(subprof_jq_bin)" -r '.url // empty' 2>/dev/null)"
@@ -409,12 +411,20 @@ subprof_write_profile_json() {
 	profile_key="$(subprof_profile_key "${profile_id}")" || return 1
 	state_key="$(subprof_state_key "${profile_id}")" || return 1
 	# Base64 encode JSON without any whitespace to avoid httpdb/skipd JSON corruption
+	previous_profile=$(dbus get "$profile_key" 2>/dev/null) || previous_profile=""
 	subprof_dbus_set_json_by_key "${profile_key}" "${normalized}" || return 1
+	if ! subprof_add_profile_id "$profile_id"; then
+		if [ -n "$previous_profile" ]; then
+			dbus set "$profile_key=$previous_profile"
+		else
+			dbus remove "$profile_key"
+		fi
+		return 1
+	fi
 	if ! dbus get "${state_key}" >/dev/null 2>&1; then
 		local state_json="$("$(subprof_jq_bin)" -cn --arg id "${profile_id}" '{version:1,id:$id,last_ok_ts:0,last_error_ts:0,last_error:"",last_url_hash:"",last_group:""}')"
 		subprof_dbus_set_json_by_key "${state_key}" "${state_json}" >/dev/null 2>&1 || true
 	fi
-	subprof_add_profile_id "${profile_id}"
 	printf '%s\n' "${profile_id}"
 	return 0
 }
