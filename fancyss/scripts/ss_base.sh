@@ -61,7 +61,7 @@ unset MINOR
 unset SHLVL
 unset TERM
 
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y%m%d\ %X)】:'
+. "$KSROOT/scripts/ss_log.sh"
 
 get_runtime_proxy_mode() {
 	local mode="${ss_basic_mode}"

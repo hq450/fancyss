@@ -8,7 +8,7 @@ ks=$tmp/ks
 mkdir -p "$ks/scripts" "$ks/bin" "$tmp/db" "$tmp/tools" "$tmp/log"
 real_jq=$(command -v jq)
 for cmd in awk base64 cat date grep rm sed tr which; do ln -s "$(command -v "$cmd")" "$tmp/tools/$cmd"; done
-for part in ss_jq ss_subscribe_profile ss_subscribe_profile_lib; do
+for part in ss_log ss_jq ss_subscribe_profile ss_subscribe_profile_lib; do
 	sed -e "s@/koolshare@$ks@g" -e "s@/tmp/upload@$tmp/log@g" "$repo/fancyss/scripts/$part.sh" >"$ks/scripts/$part.sh"
 done
 cat >"$ks/scripts/base.sh" <<'SH'

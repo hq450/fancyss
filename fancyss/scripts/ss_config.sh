@@ -10,6 +10,7 @@ else
 fi
 
 source /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_log.sh
 action=${2:-$1}
 if [ "$action" = test ]; then sleep 100; exit; fi
 # Preserve the explicit stop path for an unresponsive startup. Normal saves

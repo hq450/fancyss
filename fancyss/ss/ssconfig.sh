@@ -27,6 +27,7 @@ start|restart|apply|start_nat|failover)
 esac
 unset FSS_RULE_APPLY
 if [ "$1" = apply ]; then . /koolshare/scripts/base.sh; fi
+. /koolshare/scripts/ss_log.sh
 . /koolshare/scripts/ss_partial_apply.sh
 . /koolshare/scripts/ss_cron.sh
 WAN_STATE=/var/run/fancyss-wan.context

@@ -5,6 +5,7 @@
 [ -z "${KSROOT}" ] && export KSROOT=/koolshare
 type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 [ -f "${KSROOT}/scripts/base.sh" ] && source ${KSROOT}/scripts/base.sh
+. "${FSS_INSTALL_SCRIPTS:-$KSROOT/scripts}/ss_log.sh"
 
 FSS_WEBTEST_CACHE_GEN_REV="20261207_ss_http_upgrade"
 

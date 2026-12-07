@@ -5,10 +5,6 @@
 source /koolshare/scripts/ss_base.sh
 source /koolshare/scripts/ss_node_common.sh
 [ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
-unalias echo_date >/dev/null 2>&1
-echo_date(){
-	echo "【$(TZ=UTC-8 date -R "+%Y%m%d %X")】: $*"
-}
 LOG_FILE=/tmp/upload/ss_log.txt
 
 prepare_download_dir(){

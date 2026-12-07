@@ -2,6 +2,7 @@
 
 [ -z "${KSROOT}" ] && export KSROOT=/koolshare
 [ -f "${KSROOT}/scripts/base.sh" ] && source ${KSROOT}/scripts/base.sh
+. "${FSS_INSTALL_SCRIPTS:-$KSROOT/scripts}/ss_log.sh"
 if ! type fss_detect_storage_schema >/dev/null 2>&1 && [ -f "${KSROOT}/scripts/ss_node_common.sh" ]; then
 	source ${KSROOT}/scripts/ss_node_common.sh
 fi

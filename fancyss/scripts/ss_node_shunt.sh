@@ -51,7 +51,7 @@ FSS_SHUNT_WEBTEST_HELPER="${KSROOT}/scripts/ss_webtest.sh"
 FSS_SCRIPT_DIR="${KSROOT}/scripts"
 
 fss_shunt_log() {
-	echo "【$(date +'%Y%m%d %H:%M:%S')】: $*"
+	echo_date "$@"
 }
 
 fss_shunt_state_count_ids() {

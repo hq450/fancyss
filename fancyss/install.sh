@@ -8,13 +8,12 @@ export PATH=${NEW_PATH}
 MODEL=
 FW_TYPE_NAME=
 DIR=$(cd $(dirname $0); pwd)
+FSS_INSTALL_SCRIPTS="$DIR/scripts"
 . "$DIR/scripts/ss_jq.sh"
 [ -f "${DIR}/scripts/ss_node_common.sh" ] && source "${DIR}/scripts/ss_node_common.sh"
 [ -f "${DIR}/scripts/ss_subscribe_profile_lib.sh" ] && source "${DIR}/scripts/ss_subscribe_profile_lib.sh"
-unalias echo_date >/dev/null 2>&1
-echo_date(){
-	echo "【$(TZ=UTC-8 date -R "+%Y%m%d %X")】: $*"
-}
+. "$DIR/scripts/ss_log.sh"
+unset FSS_INSTALL_SCRIPTS
 module=${DIR##*/}
 LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
 
@@ -325,10 +324,11 @@ restart_status_runtime_async() {
 	cat > "${helper}" <<-'EOF'
 		#!/bin/sh
 		. /koolshare/scripts/ss_listeners.sh
+		. /koolshare/scripts/ss_log.sh
 		LOG_FILE="/tmp/upload/status-runtime-helper.log"
 		log_status_runtime() {
 			mkdir -p /tmp/upload
-			printf '【%s】: %s\n' "$(TZ=UTC-8 date -R "+%Y%m%d %X")" "$*" >> "${LOG_FILE}" 2>/dev/null
+			echo_date "$@" >> "${LOG_FILE}" 2>/dev/null
 		}
 		start_status_serve_direct() {
 			[ -x "/koolshare/bin/status-tool" ] || return 1

@@ -93,21 +93,21 @@ SH
 
 # A successful child exit without a reported scope must not acknowledge an apply.
 mkdir -p ks/{ss,scripts,bin} lock run upload
-cp "$repo/fancyss/scripts/ss_admin_policy.sh" ks/scripts/
+cp "$repo/fancyss/scripts/"{ss_admin_policy,ss_log}.sh ks/scripts/
 sed "s#/koolshare/#$tmp/ks/#g" "$repo/fancyss/scripts/ss_jq.sh" >ks/scripts/ss_jq.sh
 sed "s#/koolshare/#$tmp/ks/#g" "$repo/fancyss/scripts/ss_partial_apply.sh" >ks/scripts/ss_partial_apply.sh
 cat >ks/scripts/base.sh <<'SH'
 dbus() { :; }
 http_response() { :; }
-echo_date() { echo "$*"; }
+alias echo_date='echo 【$(date "+%Y年%m月%d日 %T")】:'
 SH
 sed -e "s#/koolshare/#$tmp/ks/#g" -e "s#/var/lock/#$tmp/lock/#g" \
     -e "s#/var/run/#$tmp/run/#g" -e "s#/tmp/upload/#$tmp/upload/#g" \
     "$repo/fancyss/scripts/ss_config.sh" >worker.sh
 echo 'exit 0' >ks/ss/ssconfig.sh
-if bash worker.sh 37 start; then exit 1; fi
+if bash -O expand_aliases worker.sh 37 start; then exit 1; fi
 grep -q '^error checking ' run/fancyss-apply-results/37
-grep -q '配置操作未执行' upload/ss_log.txt
+grep -Eq '^【[0-9]{8} [0-9]{2}:[0-9]{2}:[0-9]{2}】: 配置操作未执行' upload/ss_log.txt
 printf '. "%s/ks/scripts/ss_partial_apply.sh"\napply_progress unchanged\n' "$tmp" >ks/ss/ssconfig.sh
 bash worker.sh 38 start
 grep -q '^ok unchanged ' run/fancyss-apply-results/38

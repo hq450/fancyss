@@ -4,7 +4,7 @@
 
 source /koolshare/scripts/base.sh
 eval $(dbus export ss_failover)
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y%m%d\ %X)】:'
+. /koolshare/scripts/ss_log.sh
 
 LOGFILE_F=/tmp/upload/ssf_status.txt
 LOGFILE_C=/tmp/upload/ssc_status.txt
