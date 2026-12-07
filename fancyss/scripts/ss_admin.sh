@@ -115,6 +115,18 @@ apply|commit|run)
 	fi
 	export FSS_ADMIN_RPC=1
 	case "$1" in
+	ack-heartbeat)
+		consumed=$(
+			exec 9>/var/lock/fancyss-heartbeat.lock
+			flock -x 9 || exit 1
+			if [ "$(dbus get ss_heart_beat)" = 1 ]; then
+				dbus set ss_heart_beat=0 || exit 1
+				echo 1
+			else
+				echo 0
+			fi
+		) || deny
+		http_response "$consumed" >/dev/null ;;
 	start|start_shunt_hot|stop) exec sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1" ;;
 	subscribe) shift; exec sh /koolshare/scripts/ss_node_subscribe.sh "$rpc_id" "$@" ;;
 	test-single) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" single_test "$2" ;;

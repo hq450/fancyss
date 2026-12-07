@@ -23,7 +23,6 @@ fss_require_shunt_lib() {
 NEW_PATH=$(echo $PATH|tr ':' '\n'|sed '/opt/d;/mmc/d'|awk '!a[$0]++'|tr '\n' ':'|sed '$ s/:$//')
 export PATH=${NEW_PATH}
 source helper.sh
-fss_cleanup_acl_default_port_keys >/dev/null 2>&1
 eval $(dbus export ss | sed 's/export //' | sed 's/;export /\n/g;' | sed '/ssconf_.*$/d'|sed 's/^/export /' | tr '\n' ';')
 export FSS_GLOBAL_BASIC_MODE="${ss_basic_mode}"
 AIRPORT_DNS_ACTIVE="0"
@@ -204,7 +203,7 @@ resolve_acl_default_ports_raw() {
 	if is_legacy_acl_default_follow_profile;then
 		echo "22,80,443,8080,8443"
 	else
-		echo "${ss_acl_default_ports}"
+		echo "${ss_acl_default_ports:-${ss_acl_default_port}}"
 	fi
 }
 
@@ -231,14 +230,27 @@ resolve_acl_ports() {
 	fi
 }
 
-cleanup_acl_rule() {
-	local acl="$1"
-	local field=""
-	for field in ip mac name mode port udp quic
-	do
-		dbus remove ss_acl_${field}_${acl}
-		unset ss_acl_${field}_${acl}
+clear_acl_fields() {
+	local suffix="$1" field key present
+	for field in ip mac name port udp quic mode; do
+		key=ss_acl_${field}${suffix}
+		eval "present=\${$key+x}"
+		[ "$present" = x ] || continue
+		dbus remove "$key" || return 1
+		unset "$key"
 	done
+	return 0
+}
+
+cleanup_acl_rule() {
+	local acl="$1" field key value
+	# A row may have been completed since the settings were loaded.
+	for field in ip mode port; do
+		key=ss_acl_${field}_${acl}
+		eval "value=\${$key}"
+		[ "$(dbus get "$key")" = "$value" ] || return 0
+	done
+	clear_acl_fields "_$acl"
 }
 
 get_acl_host_ip() {
@@ -265,7 +277,7 @@ acl_is_cidr_rule() {
 }
 
 is_valid_acl_mac() {
-	echo "$1" | grep -Eiq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
+	[ "$1" != 00:00:00:00:00:00 ] && echo "$1" | grep -Eiq '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
 }
 
 normalize_acl_mac() {
@@ -276,41 +288,43 @@ normalize_acl_mac() {
 }
 
 get_arp_mac_by_ip() {
-	local host_ip="$(get_acl_host_ip "$1")"
-	local acl_mac=""
-	acl_mac=$(arp -n 2>/dev/null | awk -v target="(${host_ip})" '$2 == target {print $4; exit}')
-	if [ -z "${acl_mac}" ]; then
-		acl_mac=$(ip neigh show 2>/dev/null | awk -v target="${host_ip}" '$1 == target {for (i = 1; i <= NF; i++) if ($i == "lladdr") {print $(i + 1); exit}}')
+	local host_ip="$(get_acl_host_ip "$1")" acl_mac
+	acl_mac=$(arp -n 2>/dev/null | awk -v target="($host_ip)" '$2 == target {print $4; exit}')
+	acl_mac=$(normalize_acl_mac "$acl_mac")
+	if [ -z "$acl_mac" ]; then
+		acl_mac=$(ip neigh show 2>/dev/null | awk -v target="$host_ip" '$1==target && $NF!="FAILED" && $NF!="INCOMPLETE" {for (i=1;i<NF;i++) if ($i=="lladdr") {print $(i+1); exit}}')
+		acl_mac=$(normalize_acl_mac "$acl_mac")
 	fi
-	normalize_acl_mac "${acl_mac}"
+	[ -n "$acl_mac" ] && printf '%s\n' "$acl_mac"
 }
 
 resolve_acl_mac() {
-	local acl="$1"
-	local acl_ip=""
-	local acl_mac=""
+	local acl="$1" acl_ip acl_mac saved
+	case "$acl" in ''|*[!0-9]*) return 1 ;; esac
 	eval acl_ip=\$ss_acl_ip_${acl}
+	[ -n "$acl_ip" ] && ! acl_is_cidr_rule "$acl_ip" || return 1
 	eval acl_mac=\$ss_acl_mac_${acl}
+	saved=$(normalize_acl_mac "$acl_mac")
+	if [ -n "$saved" ]; then printf '%s\n' "$saved"; return 0; fi
 
-	acl_mac=$(normalize_acl_mac "${acl_mac}")
-	if acl_is_cidr_rule "${acl_ip}"; then
-		[ -n "${acl_mac}" ] && dbus remove ss_acl_mac_${acl}
-		return 1
-	fi
-
-	if [ -z "${acl_mac}" ]; then
-		acl_mac=$(get_arp_mac_by_ip "${acl_ip}")
-	fi
-
-	if [ -n "${acl_mac}" ]; then
-		dbus set ss_acl_mac_${acl}=${acl_mac}
-		eval ss_acl_mac_${acl}="${acl_mac}"
-		echo "${acl_mac}"
-		return 0
-	fi
-
-	dbus remove ss_acl_mac_${acl}
-	return 1
+	# Subshell callers may still hold a snapshot from before the first learn.
+	[ "$(dbus get "ss_acl_ip_$acl")" = "$acl_ip" ] || return 1
+	saved=$(normalize_acl_mac "$(dbus get "ss_acl_mac_$acl")")
+	if [ -n "$saved" ]; then printf '%s\n' "$saved"; return 0; fi
+	acl_mac=$(get_arp_mac_by_ip "$acl_ip") || return 1
+	[ -n "$acl_mac" ] || return 1
+	(
+		umask 077
+		exec 9>/var/lock/fancyss-acl-mac.lock
+		flock -x 9 || exit 1
+		[ "$(dbus get "ss_acl_ip_$acl")" = "$acl_ip" ] || exit 1
+		saved=$(normalize_acl_mac "$(dbus get "ss_acl_mac_$acl")")
+		if [ -z "$saved" ]; then
+			dbus set "ss_acl_mac_$acl=$acl_mac" || exit 1
+			saved=$acl_mac
+		fi
+		printf '%s\n' "$saved"
+	)
 }
 
 is_valid_acl_source() {
@@ -398,20 +412,36 @@ is_acl_rule_complete() {
 	return 0
 }
 
+list_acl_rule_indexes() {
+	dbus list ss_acl_mode_ | awk -F= '$1 ~ /^ss_acl_mode_[0-9]+$/ {sub(/^ss_acl_mode_/,"",$1); print $1}' | sort -n
+}
+
 get_acl_rule_indexes() {
-	local all_acl_nu=$(dbus list ss_acl_mode_ | cut -d "=" -f 1 | cut -d "_" -f 4 | sort -n)
-	local valid_acl_nu=""
-	local acl=""
-	for acl in ${all_acl_nu}
-	do
-		if is_acl_rule_complete "${acl}";then
-			resolve_acl_mac "${acl}" >/dev/null 2>&1
-			valid_acl_nu="${valid_acl_nu} ${acl}"
-		else
-			cleanup_acl_rule "${acl}"
-		fi
+	local acl valid=""
+	for acl in $(list_acl_rule_indexes); do
+		is_acl_rule_complete "$acl" && valid="${valid} ${acl}"
 	done
-	echo ${valid_acl_nu}
+	echo ${valid}
+}
+
+# Run only when applying the rules. Loading a status or diagnostic script
+# must not delete incomplete rows or migrate stored settings.
+prepare_acl_rules() {
+	local acl acl_ip stored
+	clear_acl_fields "" || return 1
+	fss_cleanup_acl_default_port_keys >/dev/null 2>&1 || :
+	for acl in $(list_acl_rule_indexes); do
+		if ! is_acl_rule_complete "$acl"; then
+			cleanup_acl_rule "$acl" || return 1
+			continue
+		fi
+		resolve_acl_mac "$acl" >/dev/null && continue
+		eval acl_ip=\$ss_acl_ip_${acl}
+		stored=$(dbus get "ss_acl_mac_$acl")
+		[ -n "$stored" ] && [ "$(dbus get "ss_acl_ip_$acl")" = "$acl_ip" ] || continue
+		if acl_is_cidr_rule "$acl_ip" || ! is_valid_acl_mac "$stored"; then dbus remove "ss_acl_mac_$acl"; fi
+	done
+	return 0
 }
 
 acl_nu=$(get_acl_rule_indexes)

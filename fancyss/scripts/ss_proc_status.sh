@@ -7,6 +7,7 @@ case "$#:$1" in 1:ws|0:) ;; *)
 	fss_admin_uint "$1" && [ "$#" = 1 ] || { fss_admin_uint "$1" && fss_admin_reject_rpc "$1"; exit 1; } ;;
 esac
 
+FSS_NODE_READONLY=1
 source /koolshare/scripts/ss_base.sh
 [ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
 

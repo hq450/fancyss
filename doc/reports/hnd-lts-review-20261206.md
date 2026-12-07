@@ -51,6 +51,8 @@
 
 排名第 9 项已完成定时任务与访问控制的局部应用、Xray 出站热添加及失败回滚。RT-AX89X 已验证页面保存、DNS 应答、新连接实际出口与原连接连续性。[局部应用实测](partial-apply-rt-ax89x-20261206.md) · [动态出站实测](shunt-outbound-rt-ax89x-20261206.md)
 
+排名第 10 项已在 RT-AX89X 验证。空闲、状态页轮询、网页及 Shell 读取已保存的 ACL 都是零写入。8 个读取者并发首次学习同一 MAC 只写一次。[DBus 与 JFFS 对照](status-acl-writes-rt-ax89x-20261207.md)
+
 ## 已有成果与发布边界
 
 - 本地已有 TUIC 2.1.0、NaïveProxy 154、同提交 Xray 核心、XDRIVE 表单和 Zig AnyTLS 0.1.8 多平台及小时级验证。LTS 的 TUIC 1.8.11、可选 Go AnyTLS、子模块来源和 HND 专用发布矩阵均不适合整体替换本地方案。[本地 TUIC](tuic-upgrade-20261204.md) · [AnyTLS 长测](anytls-hour-rt-ax68u-20261206.md) · [LTS 版本记录][changes]

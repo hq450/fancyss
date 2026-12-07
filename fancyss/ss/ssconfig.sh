@@ -23,6 +23,13 @@ if [ "$1" = apply ]; then
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 	scope=full
 	[ -n "$(dbus get ss_failover_pending)" ] || plan_saved_settings
+	case "$scope" in acl|acl-cron)
+		# Learning or cleaning an ACL changes its signature. Finish this under
+		# the apply lock before taking the snapshot used to build the rules.
+		( FSS_BASE_EAGER_NODE_ENV=0; FSS_BASE_SKIP_SHUNT_SOURCE=1
+		  . /koolshare/scripts/ss_base.sh; prepare_acl_rules ) || exit 1
+		plan_saved_settings ;;
+	esac
 	case "$scope" in
 	unchanged) echo_date "配置与运行状态一致。"; exit 0 ;;
 	cron)
@@ -5891,13 +5898,6 @@ lan_access_control() {
 			echo_date "加载ACL规则：【${acl_default_label}】【${default_ports}】模式为：$(get_mode_name ${default_mode})"
 		fi
 	fi
-	dbus remove ss_acl_ip
-	dbus remove ss_acl_mac
-	dbus remove ss_acl_name
-	dbus remove ss_acl_mode
-	dbus remove ss_acl_port
-	dbus remove ss_acl_udp
-	dbus remove ss_acl_quic
 }
 
 dns_hijack_control() {
@@ -7137,6 +7137,7 @@ disable_ss() {
 }
 
 apply_ss() {
+	prepare_acl_rules || return 1
 	local startup_signature
 	startup_signature=$(apply_settings_signature) || startup_signature=""
 	rm -f "$FSS_APPLY_STATE"
@@ -7294,6 +7295,7 @@ apply_ss_by_nat() {
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date "restart by nat!"
+	prepare_acl_rules || return 1
 	flush_iptables
 	load_iptables
 	echo_date

@@ -42,7 +42,16 @@ fss_admin_show_view() {
 		chnroute:(.chnroute|{date,count,count_ip})}' /koolshare/ss/rules/rules.json.js ;;
 	status) sh /koolshare/scripts/ss_status.sh ws ;;
 	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;
-	status-cache) [ ! -f "$data/ss_status.txt" ] || cat "$data/ss_status.txt" ;;
+	status-cache)
+		local payload heartbeat
+		[ -s "$data/ss_status.txt" ] || return 0
+		IFS= read -r payload <"$data/ss_status.txt" || [ -n "$payload" ] || return 0
+		# Probe results can be cached longer than a failover notification.
+		case "$payload" in *@@0|*@@1|*@@)
+			heartbeat=$(dbus get ss_heart_beat)
+			payload="${payload%@@*}@@${heartbeat:-0}" ;;
+		esac
+		printf '%s\n' "$payload" ;;
 	process) sh /koolshare/scripts/ss_proc_status.sh ws ;;
 	shunt) sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
 	log-plugin) [ ! -f "$data/ss_log.txt" ] || cat "$data/ss_log.txt" ;;

@@ -14046,22 +14046,27 @@ function set_ss_status_waiting(text) {
 	update_ss_status_tip("", "", ipv6Mode);
 }
 
+var statusHeartbeatAckPending = false;
 function handle_ss_status_heartbeat(showRefreshPrompt) {
-	var dbus_post = {};
-	dbus_post["ss_heart_beat"] = "0";
-	push_data("dummy_script.sh", "", dbus_post, "2");
-	if (showRefreshPrompt) {
-		layer.confirm('<li>科学上网插件页面需要刷新！</li><br /><li>由于故障转移功能已经在后台切换了节点，为了保证页面显示正确配置！需要刷新此页面！</li><br /><li>确定现在刷新吗？</li>', {
-			time: 3e4,
-			shade: 0.8
-		}, function(index) {
-			layer.close(index);
-			refreshpage();
-		}, function(index) {
-			layer.close(index);
-			return false;
-		});
-	}
+	if (statusHeartbeatAckPending) return;
+	statusHeartbeatAckPending = true;
+	var id = 1 + Math.floor(Math.random() * 99999999);
+	fssAdminRequest(id, ["run", "ack-heartbeat"], function(reply) {
+		statusHeartbeatAckPending = false;
+		if (String(reply.result) !== "1") return;
+		if (showRefreshPrompt) {
+			layer.confirm('<li>科学上网插件页面需要刷新！</li><br /><li>由于故障转移功能已经在后台切换了节点，为了保证页面显示正确配置！需要刷新此页面！</li><br /><li>确定现在刷新吗？</li>', {
+				time: 3e4,
+				shade: 0.8
+			}, function(index) {
+				layer.close(index);
+				refreshpage();
+			}, function(index) {
+				layer.close(index);
+				return false;
+			});
+		}
+	}, function() { statusHeartbeatAckPending = false; });
 }
 
 function status_payload_is_waiting(res) {

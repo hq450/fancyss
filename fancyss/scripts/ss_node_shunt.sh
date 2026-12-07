@@ -616,7 +616,7 @@ fss_shunt_rules_json_resolved() {
 	local json=""
 	local jq_bin=""
 
-	fss_shunt_sync_identity_shadows >/dev/null 2>&1 || true
+	[ "${FSS_NODE_READONLY:-0}" = 1 ] || fss_shunt_sync_identity_shadows >/dev/null 2>&1 || true
 	json="$(fss_shunt_rules_json)"
 	jq_bin="$(fss_pick_jq_bin)"
 	[ -n "${jq_bin}" ] || {

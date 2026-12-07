@@ -475,7 +475,7 @@ fss_cleanup_acl_default_port_keys() {
 	modern=$(dbus get ss_acl_default_ports)
 	legacy=$(dbus get ss_acl_default_port)
 	if [ -z "${modern}" ] && [ -n "${legacy}" ]; then
-		dbus set ss_acl_default_ports="${legacy}"
+		dbus set ss_acl_default_ports="${legacy}" || return 1
 		modern="${legacy}"
 	fi
 	if [ -n "${legacy}" ]; then
@@ -2596,7 +2596,7 @@ fss_v2_get_node_json_by_id() {
 		return 0
 	fi
 	enriched_json="$(fss_enrich_node_identity_json "${node_json}" "" "" "" "" 2>/dev/null)" || return 1
-	if [ -n "${enriched_json}" ] && [ "${enriched_json}" != "${node_json}" ]; then
+	if [ "${FSS_NODE_READONLY:-0}" != 1 ] && [ -n "${enriched_json}" ] && [ "${enriched_json}" != "${node_json}" ]; then
 		dbus set fss_node_${node_id}="$(fss_b64_encode "${enriched_json}")" >/dev/null 2>&1 || true
 	fi
 	printf '%s' "${enriched_json:-${node_json}}"
@@ -2772,10 +2772,12 @@ fss_resolve_current_node_id() {
 		[ -n "${current_identity}" ] || current_identity=$(dbus get "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY_LEGACY}")
 		resolved_id=$(fss_resolve_reference_node_id "${current_id}" "${current_identity}" "0" 2>/dev/null)
 		[ -n "${resolved_id}" ] || resolved_id=$(fss_get_first_node_id)
-		if [ -n "${resolved_id}" ] && [ "${resolved_id}" != "${current_id}" ]; then
-			fss_set_schema2_reference_node_id "fss_node_current" "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY}" "${resolved_id}" >/dev/null 2>&1
-		elif [ -z "${resolved_id}" ] && [ -n "${current_id}${current_identity}" ]; then
-			fss_set_schema2_reference_node_id "fss_node_current" "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY}" "" >/dev/null 2>&1
+		if [ "${FSS_NODE_READONLY:-0}" != 1 ]; then
+			if [ -n "${resolved_id}" ] && [ "${resolved_id}" != "${current_id}" ]; then
+				fss_set_schema2_reference_node_id "fss_node_current" "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY}" "${resolved_id}" >/dev/null 2>&1
+			elif [ -z "${resolved_id}" ] && [ -n "${current_id}${current_identity}" ]; then
+				fss_set_schema2_reference_node_id "fss_node_current" "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY}" "" >/dev/null 2>&1
+			fi
 		fi
 		current_id="${resolved_id}"
 	else
@@ -2805,13 +2807,13 @@ fss_resolve_failover_node_id() {
 		[ -n "${failover_identity}" ] || failover_identity=$(dbus get "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY_LEGACY}")
 		resolved_id=$(fss_resolve_reference_node_id "${failover_id}" "${failover_identity}" "1" 2>/dev/null)
 		if [ -n "${resolved_id}" ]; then
-			if [ "${resolved_id}" != "${failover_id}" ]; then
+			if [ "${FSS_NODE_READONLY:-0}" != 1 ] && [ "${resolved_id}" != "${failover_id}" ]; then
 				fss_set_schema2_reference_node_id "fss_node_failover_backup" "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY}" "${resolved_id}" >/dev/null 2>&1
 			fi
 			FSS_FAILOVER_NODE_ID_RESULT="${resolved_id}"
 			return 0
 		else
-			[ -n "${failover_id}${failover_identity}" ] && fss_set_schema2_reference_node_id "fss_node_failover_backup" "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY}" "" >/dev/null 2>&1
+			[ "${FSS_NODE_READONLY:-0}" != 1 ] && [ -n "${failover_id}${failover_identity}" ] && fss_set_schema2_reference_node_id "fss_node_failover_backup" "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY}" "" >/dev/null 2>&1
 			return 1
 		fi
 	else
@@ -2837,7 +2839,7 @@ fss_get_node_identity_by_id() {
 		if [ -z "${node_identity}" ]; then
 			node_json=$(fss_enrich_node_identity_json "${node_json}" "" "" "" "" 2>/dev/null) || return 1
 			node_identity="$(fss_node_json_simple_value "${node_json}" "_identity" 2>/dev/null)"
-			[ -n "${node_identity}" ] && dbus set fss_node_${node_id}="$(fss_b64_encode "${node_json}")"
+			[ "${FSS_NODE_READONLY:-0}" != 1 ] && [ -n "${node_identity}" ] && dbus set fss_node_${node_id}="$(fss_b64_encode "${node_json}")"
 		fi
 	else
 		node_json=$(fss_node_legacy_to_v2_json "${node_id}" "${node_id}" "legacy-runtime" "" 2>/dev/null) || return 1

@@ -1,6 +1,9 @@
 #!/bin/sh
 
+FSS_BASE_EAGER_NODE_ENV=0
+FSS_BASE_SKIP_SHUNT_SOURCE=1
 source /koolshare/scripts/ss_base.sh
+unset FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_SHUNT_SOURCE
 
 STATUS_TOOL_BIN="/koolshare/bin/status-tool"
 STATUS_DAEMON_PIDFILE="/var/run/status-tool.pid"

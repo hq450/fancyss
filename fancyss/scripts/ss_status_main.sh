@@ -2,7 +2,10 @@
 
 # fancyss script for asuswrt/merlin based router with software center
 
+FSS_BASE_EAGER_NODE_ENV=0
+FSS_BASE_SKIP_SHUNT_SOURCE=1
 source /koolshare/scripts/ss_base.sh
+unset FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_SHUNT_SOURCE
 . /koolshare/scripts/ss_failover.sh
 
 LOGFILE_F=/tmp/upload/ssf_status.txt
@@ -139,6 +142,7 @@ status_daemon_state_snapshot() {
 }
 
 write_status_logs_from_cache() {
+	local FSS_NODE_READONLY=1
 	local cache_payload="$1"
 	local current_name="$(get_node_name_by_id "$(fss_get_current_node_id)")"
 	local foreign_line="$(status_cache_foreign_line "${cache_payload}")"

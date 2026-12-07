@@ -28,6 +28,9 @@ accept fss_admin_control_allowed subscribe 5 0123456789abcdef0123456789abcdef
 reject fss_admin_control_allowed subscribe 5 short
 reject fss_admin_control_allowed subscribe 0 extra
 reject fss_admin_control_allowed subscribe 3 'wrong/path'
+accept fss_admin_control_allowed ack-heartbeat
+reject fss_admin_control_allowed ack-heartbeat extra
+reject fss_admin_view_allowed ack-heartbeat
 reject fss_admin_control_allowed unknown-operation
 
 tmp=$(mktemp -d)

@@ -85,6 +85,7 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 - [x] 第 9 项第一阶段已完成。定时任务和访问控制可分别或一起应用；RT-AX89X 实测新连接按新 ACL 命中、已有透明 TCP 连接持续收发，并覆盖失败回滚。[实测记录](../reports/partial-apply-rt-ax89x-20261206.md)
 - [x] 第 9 项动态添加 Xray 出站。RT-AX89X 已验证管理页选择新目标后经 API 加载、DNS 和实际分流同步、原连接持续收发，以及整批添加或 DNS 提交失败时恢复上一次成功的出口。[动态出站实测](../reports/shunt-outbound-rt-ax89x-20261206.md)
 - [x] 修复 ChinaDNS-NG 冷启动和会话到期后经 SOCKS 转发 TCP 首查返回 SERVFAIL。RT-AX89X 对照了直接 TCP、SOCKS、强制复用和四轮 13 秒空闲。已同步七平台包内二进制并移除热更新预查。[根因、连接编号与实测](../reports/chinadns-socks-idle-rt-ax89x-20261207.md)
+- [x] 第 10 项已在 RT-AX89X 验证。6 次 HTTP 状态轮询由 6 次 SET 降为 0，6 次 Shell ACL 读取由 18 次降为 0。首次并发学习 MAC 只保存一次，邻居过期后仍可读取。[逐场景实测与日志增量](../reports/status-acl-writes-rt-ax89x-20261207.md)
 - [ ] 单独评估 USB2JFFS 挂载后的幂等启动、链式代理与逐规则 IPv6 出口。[推荐表与源码](../reports/hnd-lts-review-20261206.md)
 
 ## 5. 发版与回退验证
