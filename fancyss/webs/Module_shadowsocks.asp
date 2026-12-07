@@ -706,6 +706,35 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 .xray-json-content textarea {display:block;height:clamp(110px,38vh,320px);min-height:0;max-height:55vh;font-weight:400;line-height:1.55;tab-size:2;}
 .xray-json-error {color:#ffb4ad;font-size:12px;line-height:1.5;margin-top:6px;}
 .xray-json-error:empty {display:none;}
+/* Hot apply feedback uses the available viewport width, with each node name kept together when it fits. */
+body .layui-layer.fss-apply-toast {
+	--notice-accent:#85c9ee; --notice-border:#425565;
+	width:max-content; min-width:0; max-width:min(640px, calc(100vw - 24px)); box-sizing:border-box;
+	background:#18232d; border:1px solid var(--notice-border); border-radius:12px;
+	box-shadow:0 10px 32px rgba(0,0,0,.32); overflow:hidden;
+}
+body[skin="ROG"] .fss-apply-toast {--notice-accent:#ff99ac; --notice-border:#61414a; background:#241d23;}
+body[skin="TUF"] .fss-apply-toast {--notice-accent:#f0c374; --notice-border:#60523d; background:#26231e;}
+body[skin="TS"] .fss-apply-toast {--notice-accent:#76dad1; --notice-border:#385b5c; background:#172829;}
+body .fss-apply-toast .layui-layer-content {
+	padding:15px 19px; max-height:calc(100vh - 24px); box-sizing:border-box; overflow:auto;
+	color:#f2f5f8; text-align:left; font:14px/1.5 system-ui,sans-serif;
+}
+.fss-notice {display:flex; align-items:flex-start; gap:11px;}
+.fss-notice-icon {display:grid; place-items:center; flex:none; width:23px; height:23px; border-radius:50%;}
+.fss-notice-icon.is-busy::after {content:""; width:15px; height:15px; border:2px solid var(--notice-border); border-top-color:var(--notice-accent); border-radius:50%; animation:fss-notice-spin .8s linear infinite;}
+.fss-notice-icon.is-done {background:#193e37; color:#7ce5c0;}
+.fss-notice-icon.is-done::after {content:""; width:5px; height:9px; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg);}
+@keyframes fss-notice-spin {to {transform:rotate(360deg);}}
+@media (prefers-reduced-motion:reduce) {.fss-notice-icon.is-busy::after {animation:none;}}
+.fss-notice-body {min-width:0;}
+.fss-notice-title {font-size:15px; font-weight:650; line-height:23px;}
+.fss-notice-route {display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 9px; margin-top:6px; color:#c4ced8;}
+.fss-notice-route bdi {min-width:0; max-width:100%; word-break:normal; overflow-wrap:anywhere;}
+.fss-notice-target {display:inline-flex; align-items:baseline; gap:9px; min-width:0; max-width:100%; color:#f2f5f8; font-weight:600;}
+.fss-notice-arrow {flex:none; color:var(--notice-accent);}
+.fss-notice-detail {margin-top:9px; padding-top:7px; border-top:1px solid var(--notice-border); color:#b8c4cd; font-size:12px;}
+.fss-notice-detail code {color:inherit; background:none; padding:0; font:600 12px/1.5 ui-monospace,monospace;}
 </style>
 <script language="JavaScript" type="text/javascript" src="/js/jquery.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/layer/layer.js"></script>
@@ -718,7 +747,7 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=3"></script>
-<script src="/res/ss-admin.js?v=8"></script>
+<script src="/res/ss-admin.js?v=9"></script>
 <script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
@@ -7827,7 +7856,7 @@ function save() {
 	attach_schema2_postsave_marker(post_dbus);
 	var targetLabel = "";
 	if (submit_arg == "start_shunt_hot" && Object.prototype.hasOwnProperty.call(post_dbus, "ss_basic_shunt_default_node")) {
-		targetLabel = is_shunt_direct_target(shuntDefaultNodeId) ? "DIRECT（直连）" : htmlEscape(String((confs[shuntDefaultNodeId] || {}).name || ("节点 " + shuntDefaultNodeId)));
+		targetLabel = is_shunt_direct_target(shuntDefaultNodeId) ? "DIRECT（直连）" : String((confs[shuntDefaultNodeId] || {}).name || ("节点 " + shuntDefaultNodeId));
 	}
 	fssApplySettings(dbus["ss_basic_enable"] == "1" ? submit_arg : "stop", post_dbus, targetLabel);
 }

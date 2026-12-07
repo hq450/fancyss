@@ -154,18 +154,28 @@ function fssApplySettings(action, fields, requestedTarget) {
 	function target(tag) {
 		if (tag === "direct") return "DIRECT（直连）";
 		var match = /^proxy([0-9]+)$/.exec(tag);
-		return match ? htmlEscape(String((confs[match[1]] || {}).name || ("节点 " + match[1]))) : "";
+		return match ? String((confs[match[1]] || {}).name || ("节点 " + match[1])) : "";
 	}
-	function progress(text) {
-		if (previousText === text) return;
-		previousText = text;
+	function notice(title, running, from, to, pid) {
+		var html = '<div class="fss-notice" role="status"><span class="fss-notice-icon ' +
+			(running ? 'is-busy' : 'is-done') + '" aria-hidden="true"></span><div class="fss-notice-body">' +
+			'<div class="fss-notice-title">' + htmlEscape(title) + '</div>';
+		if (from && to) {
+			html += '<div class="fss-notice-route"><bdi>' + htmlEscape(from) + '</bdi> ' +
+				'<span class="fss-notice-target"><span class="fss-notice-arrow">→</span> <bdi>' +
+				htmlEscape(to) + '</bdi></span></div>';
+		}
+		if (pid) html += '<div class="fss-notice-detail">Xray PID <code>' + pid + '</code> 保持不变</div>';
+		html += '</div></div>';
+		if (html === previousText) return;
+		previousText = html;
 		if (toast != null) layer.close(toast);
-		toast = layer.msg(text, {icon:16, time:0, shade:0.12});
+		toast = layer.msg(html, {skin:"fss-apply-toast", icon:-1, maxWidth:0, time:running ? 0 : 4200, shade:running ? 0.12 : false});
 	}
 	function finish() {
 		fssApplyPending = false;
 		submit_flag = "0";
-		if (toast != null) layer.close(toast);
+		if (toast != null) { layer.close(toast); toast = null; }
 	}
 	function showLog() {
 		if (fullLog) return;
@@ -226,7 +236,8 @@ function fssApplySettings(action, fields, requestedTarget) {
 			var from = target(s[4] || ""), to = target(s[5] || "");
 			var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
 			if (phase === "running") {
-				if (labels[scope]) progress(switching ? "正在切换兜底出站：" + from + " → " + requestedTarget : labels[scope]);
+				if (switching) notice("正在切换兜底出站", true, from, requestedTarget);
+				else if (labels[scope]) notice(labels[scope], true);
 				retry(); return;
 			}
 			finish();
@@ -236,10 +247,13 @@ function fssApplySettings(action, fields, requestedTarget) {
 				});
 				return;
 			}
-			var msg = scope === "shunt" ? (from && to && from !== to ? "兜底出站已切换：" + from + " → " + to : "分流规则已热更新") :
-				({cron:"定时任务已更新", acl:"访问控制防火墙已更新", "acl-cron":"访问控制和定时任务已更新"}[scope] || "配置已应用");
-			if (scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3]) msg += "<br>Xray PID " + s[3] + " 保持不变";
-			layer.msg(msg, {icon:1, time:4200});
+			var pid = scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3] ? s[3] : "";
+			if (scope === "shunt" && from && to && from !== to) {
+				notice("兜底出站已切换", false, from, to, pid);
+			} else {
+				var title = {shunt:"分流规则已热更新", cron:"定时任务已更新", acl:"访问控制防火墙已更新", "acl-cron":"访问控制和定时任务已更新"}[scope];
+				notice(title || "配置已应用", false, "", "", pid);
+			}
 			get_dbus_data();
 		}, error:retry});
 	}

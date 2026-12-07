@@ -47,6 +47,10 @@ RT-AX86U home 已恢复原安装、挂载、活动日志、模式 2 和主节点
 
 保存窗口按请求号读取独立的运行日志。请求号只用于后台记录归属，Xray PID 位于请求结果中。共享日志、HTTP 和 WebSocket 直接提供业务日志内容。
 
+在 RT-AX89X 上将两个测试节点的显示名设为「洛杉矶 XDRIVE（S3）」和「LA-xhttp_reality_2」，分别切换并切回。进度和完成提示均单列状态标题，下一行显示原节点 → 目标节点；完成时再单列保留的 Xray PID。在 320 像素视口检查了换行，箭头会与目标节点一起移到下一行，超过整行宽度的长名称也能完整显示。在浏览器中分别核对了 ASUSWRT、ROG、TUF 和 TS 配色。
+
+![RT-AX89X 正在切换兜底节点](apply-hot-progress-rt-ax89x.png)
+
 ![RT-AX89X 实际切换兜底节点后的提示](apply-hot-feedback-rt-ax89x.png)
 
 ### RT-AX89X 无改动保存复测
