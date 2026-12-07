@@ -140,7 +140,41 @@ printf '. "%s/ks/scripts/ss_partial_apply.sh"\napply_progress full\necho service
 bash worker.sh 39 restart
 grep -q '^ok full 123 456 ' run/fancyss-apply-results/39
 grep -q '^service-started$' upload/ss_log.txt
-if grep -q 'Xray PID' upload/ss_log.txt; then exit 1; fi
+if grep -Eq '配置请求 #|Xray PID' upload/ss_log.txt; then exit 1; fi
+cmp upload/ss_log.txt run/fancyss-apply-results/logs/39
+# Reading one request must keep working after a different operation replaces the public log.
+sed -e "s#/tmp/upload#$tmp/upload#g" -e "s#/var/run/#$tmp/run/#g" "$repo/fancyss/scripts/ss_admin_views.sh" >views.sh
+. ./views.sh
+echo 'later operation' >upload/ss_log.txt
+[[ $(fss_admin_show_view log-plugin) == 'later operation' ]]
+[[ $(fss_admin_show_view apply-log 39) == $'service-started\nXU6J03M6' ]]
+[[ $(fss_admin_show_view apply-log 37) != *'service-started'* ]]
+[[ -z $(fss_admin_show_view apply-log 40) ]]
+# A background postscript retaining stdout must not delay the result or the next save.
+cat >>ks/ss/ssconfig.sh <<SH
+( while [ ! -e "$tmp/release-hook" ]; do sleep 1; done ) &
+SH
+timeout 5 bash worker.sh 40 restart || { touch release-hook; exit 1; }
+touch release-hook
+grep -q '^ok full ' run/fancyss-apply-results/40
+cmp run/fancyss-apply-results/logs/40 upload/ss_log.txt
+
+# Trim old private transcripts with their matching results.
+for id in {101..164}; do
+	: >"run/fancyss-apply-results/$id"; : >"run/fancyss-apply-results/logs/$id"
+done
+bash worker.sh 42 restart
+[[ $(find run/fancyss-apply-results -maxdepth 1 -type f | wc -l) -eq 64 ]]
+diff -u <(cd run/fancyss-apply-results && ls | grep '^[0-9]' | sort) <(ls run/fancyss-apply-results/logs | sort)
+[[ $(stat -c %a run/fancyss-apply-results/logs/42) == 600 ]]
+
+# Rejected submissions report only the dependency error, even before a worker starts.
+sed -e "s#/koolshare/#$tmp/ks/#g" -e "s#/var/lock/#$tmp/lock/#g" \
+    -e "s#/tmp/upload/#$tmp/upload/#g" "$repo/fancyss/scripts/ss_admin.sh" >admin.sh
+cp "$repo/fancyss/scripts/ss_admin_fields.sh" ks/scripts/
+printf '%s\n' 'FSS_JQ_HINT="jq unavailable"' 'fss_prepare_jq() { return 1; }' >ks/scripts/ss_jq.sh
+if bash admin.sh 41 run,restart; then exit 1; fi
+[[ $(cat upload/ss_log.txt) == $'jq unavailable\nXU6J03M6' ]]
 echo 'HND action dispatch and per-request completion checks passed'
 
 # An unchanged empty identity is common on older nodes. Only changed fields

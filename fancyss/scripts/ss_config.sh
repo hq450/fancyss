@@ -88,12 +88,14 @@ start_fancyss_shunt_hot(){
 . /koolshare/scripts/ss_partial_apply.sh
 if fss_admin_uint "$1"; then
 	result_dir=/var/run/fancyss-apply-results
-	(umask 077; mkdir -p "$result_dir") || exit 1
+	(umask 077; mkdir -p "$result_dir/logs") || exit 1
 	# ASUS BusyBox find may lack -mmin. Keep the latest 64 completions.
-	( cd "$result_dir" || exit; ls -t | sed -n '64,$p' | while IFS= read -r old; do
+	( cd "$result_dir" || exit; ls -t | grep '^[0-9][0-9]*$' | sed -n '64,$p' | while IFS= read -r old; do
 		case "$old" in ''|*[!0-9]*) continue ;; esac
-		rm -f "./$old"
+		rm -f "./$old" "./$old.tmp" "logs/$old"
 	done )
+	request_log=$result_dir/logs/$1
+	(umask 077; : >"$request_log") || exit 1
 	export FSS_APPLY_RESULT="$result_dir/$1"
 	FSS_APPLY_OLD_PID=$(apply_xray_pid)
 	FSS_APPLY_OLD_TAG=$(apply_default_tag)
@@ -101,13 +103,10 @@ if fss_admin_uint "$1"; then
 	apply_progress checking
 fi
 log=/tmp/upload/ss_log.txt
-if fss_admin_uint "$1"; then
-	printf '【配置请求 #%s】\n' "$1" >"$log"
-	http_response "$1"
-else
-	: >"$log"
-fi
-(
+: >"$log" || exit 1
+if fss_admin_uint "$1"; then http_response "$1"; fi
+
+run_config_action() (
 	# Long-lived services must not inherit the form lock.
 	exec 8>&-
 	case "$action" in
@@ -130,14 +129,34 @@ fi
 			/bin/sh /koolshare/ss/ssconfig.sh stop
 		fi ;;
 	esac
-) >>"$log" 2>&1
-rc=$?
-if [ -n "${FSS_APPLY_RESULT:-}" ]; then
+)
+if fss_admin_uint "$1"; then
+	# Hooks can leave children running with stdout open. Write to a regular file;
+	# only the worker's PID and its exit status travel over the notification pipe.
+	(
+		run_config_action "$@" >>"$request_log" 2>&1 &
+		worker=$!
+		echo "$worker"
+		wait "$worker"; echo "$?"
+	) | (
+		# FD 3 keeps its read offset between copies. Completion wakes read immediately.
+		IFS= read -r worker || exit 1
+		result=""
+		while kill -0 "$worker" 2>/dev/null; do
+			cat <&3 || exit 1
+			IFS= read -r -t 1 result && break
+		done
+		[ -n "$result" ] || IFS= read -r result || exit 1
+		cat <&3 || exit 1
+		exit "$result"
+	) 3<"$request_log" >>"$log"
+	rc=$?
 	read -r phase scope rest <"$FSS_APPLY_RESULT" || scope=checking
+	note=""
 	case "$scope" in
 	checking)
 		if [ "$rc" = 0 ]; then
-			echo_date "配置操作未执行，请检查服务入口日志。" >>"$log"
+			note="配置操作未执行，请检查服务入口日志。"
 			rc=1
 		fi ;;
 	full) [ "$(dbus get ss_basic_status)" = 1 ] || rc=1 ;;
@@ -146,13 +165,17 @@ if [ -n "${FSS_APPLY_RESULT:-}" ]; then
 	pid=$(apply_xray_pid)
 	tag=$(apply_default_tag)
 	if [ "$scope" = shunt ] && [ "$rc" = 0 ] && [ -n "$tag" ] && [ "$tag" != "$FSS_APPLY_OLD_TAG" ]; then
-		echo_date "兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。" >>"$log"
+		note="兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"
 	fi
-fi
-echo XU6J03M6 >>"$log"
-if fss_admin_uint "$1"; then
+	{
+		[ -z "$note" ] || echo_date "$note"
+		echo XU6J03M6
+	} | tee -a "$request_log" >>"$log" || { phase=error; rc=1; }
 	printf '%s %s %s %s %s %s\n' "$phase" "$scope" "${FSS_APPLY_OLD_PID:--}" "${pid:--}" "${FSS_APPLY_OLD_TAG:--}" "${tag:--}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
 else
+	run_config_action "$@" >>"$log" 2>&1
+	rc=$?
+	echo XU6J03M6 >>"$log"
 	cat "$log"
 fi
 flock -u 8

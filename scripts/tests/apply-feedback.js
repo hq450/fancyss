@@ -6,7 +6,7 @@ const path = require("path");
 const vm = require("vm");
 const source = fs.readFileSync(path.join(__dirname, "../../fancyss/res/ss-admin.js"), "utf8");
 
-function save({hot, action = "start", states = [], rejected, otherLog = false, mode = "7", savedMode = mode}) {
+function save({hot, action = "start", states = [], rejected, expiredLog = false, mode = "7", savedMode = mode}) {
 	const fields = {}, messages = [], confirms = [], displayed = [];
 	let opened = 0, id, scheduled;
 	const page = {
@@ -34,8 +34,8 @@ function save({hot, action = "start", states = [], rejected, otherLog = false, m
 		accepted();
 	};
 	page.fssAdminRead = (view, opts) => {
-		if (view === "log-plugin") {
-			opts.success("【配置请求 #" + (otherLog ? 0 : id) + "】\n本次操作记录\nXU6J03M6\n");
+		if (view === "apply-log " + id) {
+			opts.success(expiredLog ? "" : "本次操作记录\nXU6J03M6\n");
 			displayed.push(fields.log_content3.value);
 		} else {
 			assert.strictEqual(view, "apply-result " + id);
@@ -71,7 +71,7 @@ for (const hot of [false,true]) {
 	assert(logOnly(save({hot,rejected:"no-jq"})).log.includes("覆盖安装"));
 }
 logOnly(save({hot:true, action:"restart", mode:"7", savedMode:"2", states:["ok full 123 456 proxy1 proxy1"]}));
-assert(!logOnly(save({hot:true, states:["ok full 123 456 proxy1 proxy2"], otherLog:true})).log.includes("本次操作记录"));
+assert(!logOnly(save({hot:true, states:["ok full 123 456 proxy1 proxy2"], expiredLog:true})).log.includes("本次操作记录"));
 const hot = save({hot:true, action:"start_shunt_hot", states:[checking,"running shunt 123 - proxy1 -","ok shunt 123 123 proxy1 proxy2"]});
 assert.strictEqual(hot.opened, 0);
 assert.strictEqual(hot.messages.length, 2);
@@ -87,13 +87,7 @@ assert.strictEqual(save({hot:true, states:["ok unchanged 123 123 proxy1 proxy1"]
 const http = {$:{extend:Object.assign}};
 vm.runInNewContext(source, http);
 http.fssAdminRead = (view, opts) => opts.success("【配置请求 #23】\n运行日志");
-http.fssAdminFile({url:"/_temp/ss_log.txt", success:text=>assert.strictEqual(text,"运行日志")});
-assert.strictEqual(http.fssPluginLogText("【配置请求 #23】"), "");
-for (const summary of ["【20261207 22:12:07】: Xray PID 26325 → 11361。","【2026年12月07日 22:12:07】: Xray PID 123 保持不变。"]) {
-	assert.strictEqual(http.fssPluginLogText(summary), "");
-	assert.strictEqual(http.fssPluginLogText("启动完毕\n"+summary+"\nXU6J03M6"), "启动完毕\nXU6J03M6");
-}
-assert.strictEqual(http.fssPluginLogText("运行日志\n【配置请求 #23】"), "运行日志\n【配置请求 #23】");
+http.fssAdminFile({url:"/_temp/ss_log.txt", success:text=>assert.strictEqual(text,"【配置请求 #23】\n运行日志")});
 let wire;
 http.window = {location:{hostname:"router.test"}};
 http.clearTimeout = () => {};
@@ -104,6 +98,7 @@ http.$.ajax = opts => ({
 const socket = http.fssAdminSocket(), received = [];
 socket.onmessage = event => received.push(event.data);
 wire.onopen({}); socket.send("log-plugin"); wire.onmessage({data:"FSS-AUTH "+"a".repeat(32)});
-for (const data of ["【配置请求 #23】", "运行日志", "【20261207 22:12:07】: Xray PID 26325 → 11361。", "【配置请求 #24】\n启动完毕\nXU6J03M6"]) wire.onmessage({data});
-assert.deepStrictEqual(received, ["运行日志", "启动完毕\nXU6J03M6"]);
+const frames = ["【配置请求 #23】", "运行日志", "【20261207 22:12:07】: Xray PID 26325 → 11361。", "【配置请求 #24】\n启动完毕\nXU6J03M6"];
+for (const data of frames) wire.onmessage({data});
+assert.deepStrictEqual(received, frames);
 console.log("Hot reload, full/forced restart, request isolation and log-only failures passed");

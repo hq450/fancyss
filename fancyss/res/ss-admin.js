@@ -1,9 +1,3 @@
-function fssPluginLogText(text) {
-	// The first line identifies the writer for concurrent Save & Apply requests.
-	return text.replace(/^【配置请求 #[0-9]+】(?:\r?\n|$)/, "")
-		// Old workers left a PID summary in the last saved log.
-		.replace(/^【(?:\d{8}|\d{4}年\d{2}月\d{2}日) \d{2}:\d{2}:\d{2}】: Xray PID \d+ (?:→ \d+|保持不变)。\r?(?:\n|$)/gm, "");
-}
 // Read views use WS frames. Only the same-origin firmware API can approve a
 // socket challenge. Never authorize an operation supplied by the peer.
 function fssAdminSocket() {
@@ -59,13 +53,6 @@ function fssAdminSocket() {
 		} else if (message === "FSS-DENIED") {
 			failed();
 		} else if (socket.onmessage) {
-			if (active === "log-plugin" && message) {
-				var visible = fssPluginLogText(message);
-				if (visible !== message) {
-					if (visible) socket.onmessage({data:visible});
-					return;
-				}
-			}
 			socket.onmessage(e);
 		}
 	};
@@ -143,10 +130,6 @@ function fssAdminFile(opts) {
 		"/_temp/ss_status.txt":"status-cache"};
 	var view = views[path], match = /^\/_temp\/ss_import_([a-f0-9]{32})\.log$/.exec(path);
 	if (match) view = "log-import " + match[1];
-	if (view === "log-plugin") {
-		var onLog = opts.success;
-		opts = $.extend({}, opts, {success:function(text) { if (onLog) onLog(fssPluginLogText(text)); }});
-	}
 	return view ? fssAdminRead(view, opts) : $.ajax(opts);
 }
 
@@ -204,15 +187,14 @@ function fssApplySettings(action, fields, requestedTarget) {
 		E("ok_button").style.display = "";
 	}
 	function readLog(phase, scope) {
-		fssAdminRead("log-plugin", {timeout:6000, silentAuth:true, success:function(text) {
+		fssAdminRead("apply-log " + id, {timeout:6000, silentAuth:true, success:function(text) {
 			var area = E("log_content3");
-			var ownLog = text.indexOf("【配置请求 #" + id + "】\n") === 0;
-			if (ownLog) area.value = fssPluginLogText(text).replace(/^XU6J03M6$/gm, "").trim();
-			else if (phase !== "running") area.value = "本次请求的日志已由其他操作更新。";
+			if (text) area.value = text.replace(/^XU6J03M6$/gm, "").trim();
+			else if (phase !== "running") area.value = "本次操作的详细日志已不可用。";
 			area.scrollTop = area.scrollHeight;
 			if (phase === "running") { retry(); return; }
 			if (phase === "error") {
-				var failure = ownLog ? "应用失败，请检查上方日志。" : "本次配置应用失败。";
+				var failure = text ? "应用失败，请检查上方日志。" : "本次配置应用失败。";
 				if (scope === "restored") failure = "应用失败，已保留原运行配置。";
 				if (scope === "restore-failed") failure = "回滚未完成，请检查插件日志和运行状态。";
 				finishLog(failure);
@@ -222,7 +204,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 				finishLog("没有检测到配置更改，已跳过插件重启。如需重新启动服务，请点击“重启插件”。", true);
 			} else {
 				finishLog();
-				if (scope !== "off" && ownLog) count_down_close();
+				if (scope !== "off" && text) count_down_close();
 			}
 		}, error:retry});
 	}

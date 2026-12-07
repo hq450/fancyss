@@ -62,6 +62,8 @@ fss_admin_show_view() {
 	shunt) /bin/sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
 	apply-result)
 		[ ! -f "/var/run/fancyss-apply-results/$2" ] || cat "/var/run/fancyss-apply-results/$2" ;;
+	apply-log)
+		[ ! -f "/var/run/fancyss-apply-results/logs/$2" ] || cat "/var/run/fancyss-apply-results/logs/$2" ;;
 	log-plugin) [ ! -f "$data/ss_log.txt" ] || cat "$data/ss_log.txt" ;;
 	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || cat "$data/ss_subscribe_log.txt" ;;
 	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;

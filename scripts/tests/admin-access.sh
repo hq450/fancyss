@@ -10,9 +10,12 @@ for view in wan-dns wan-dns-slots rule-summary history-foreign-file history-chin
     accept fss_admin_view_allowed "$view"
     reject fss_admin_view_allowed "$view" extra
 done
-accept fss_admin_view_allowed apply-result 12345678
-reject fss_admin_view_allowed apply-result ../1
-reject fss_admin_view_allowed apply-result 123456789
+for view in apply-result apply-log; do
+    accept fss_admin_view_allowed "$view" 12345678
+    reject fss_admin_view_allowed "$view" ../1
+    reject fss_admin_view_allowed "$view" 123456789
+    reject fss_admin_view_allowed "$view" 1 extra
+done
 reject fss_admin_control_allowed restart extra
 for action in start start_shunt_hot restart stop test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
     accept fss_admin_control_allowed "$action"

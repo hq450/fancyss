@@ -115,7 +115,7 @@ apply|commit|run)
 	case "$1" in start|restart|start_shunt_hot)
 		if ! fss_prepare_jq; then
 			[ "$mode" = run ] || rm -rf "$dir"
-			printf '【配置请求 #%s】\n%s\nXU6J03M6\n' "$rpc_id" "$FSS_JQ_HINT" >/tmp/upload/ss_log.txt
+			printf '%s\nXU6J03M6\n' "$FSS_JQ_HINT" >/tmp/upload/ss_log.txt
 			ID=$rpc_id; http_response FSS_JQ_UNAVAILABLE >/dev/null
 			exit 1
 		fi ;;

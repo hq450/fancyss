@@ -192,6 +192,7 @@ rm -rf /koolshare/res/game.png
 # rm -rf /koolshare/bin/isutf8 >/dev/null 2>&1
 purge_fancyss_dbus
 
+rm -rf /var/run/fancyss-apply-results
 rm -rf /tmp/fancyss_* >/dev/null 2>&1
 rm -rf /tmp/ss_conf_* >/dev/null 2>&1
 rm -rf /tmp/ss_backup >/dev/null 2>&1
