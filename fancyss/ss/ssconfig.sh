@@ -2,6 +2,8 @@
 
 # fancyss script for asuswrt/merlin based router with software center
 
+SERVICE_ACTION=$1
+
 # Recover an interrupted rules-directory switch before any startup consumer.
 case "$1" in
 start|restart|apply|start_nat|failover)
@@ -20,7 +22,7 @@ if [ "$1" = apply ]; then
 	flock -x 1000 || exit 1
 	. /koolshare/scripts/ss_listeners.sh
 	. /koolshare/scripts/ss_wan.sh
-	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+	[ "$(dbus get ss_basic_enable)" = 1 ] || { apply_progress off; echo_date "插件已停用。"; exit 0; }
 	scope=full
 	[ -n "$(dbus get ss_failover_pending)" ] || plan_saved_settings
 	case "$scope" in acl|acl-cron)
@@ -31,7 +33,7 @@ if [ "$1" = apply ]; then
 		plan_saved_settings ;;
 	esac
 	case "$scope" in
-	unchanged) echo_date "配置与运行状态一致。"; exit 0 ;;
+	unchanged) apply_progress unchanged; echo_date "配置与运行状态一致。"; exit 0 ;;
 	cron)
 		apply_planned_scopes
 		exit $? ;;
@@ -1291,6 +1293,7 @@ kill_process() {
 }
 
 shunt_hot_restart_eligible() {
+	[ "${FSS_FORCE_RESTART:-0}" != 1 ] || return 1
 	[ -z "${fss_trial_node:-}" ] || return 1
 	[ "${ss_basic_status}" = "1" ] || return 1
 	[ "${ss_basic_mode}" = "7" ] || return 1
@@ -6131,7 +6134,7 @@ load_iptables() {
 	done
 	# Firmware can replace a table while a WAN/NAT hook is installing chains.
 	local retries=0
-	case "$ACTION" in start|start_nat) retries=2 ;; esac
+	case "$SERVICE_ACTION" in start|start_nat) retries=2 ;; esac
 	until _start_iptables; do
 		flush_iptables
 		if [ "$retries" -eq 0 ]; then
@@ -7410,6 +7413,7 @@ apply_saved_settings() {
 	esac
 	case "$scope" in
 	full)
+		apply_progress full
 		rm -f "$FSS_FAILOVER_RETRY"
 		start_ws
 		apply_ss
@@ -7419,7 +7423,7 @@ apply_saved_settings() {
 	apply_planned_scopes
 }
 
-case $ACTION in
+case "$SERVICE_ACTION" in
 apply)
 	failover_commit_pending recovery && apply_saved_settings
 	rc=$?
@@ -7446,9 +7450,9 @@ start|start_nat)
 	failover_commit_pending recovery || { unset_lock; exit 1; }
 	rc=0
 	if [ "$(dbus get ss_basic_enable)" = 1 ]; then
-		[ "$ACTION" != start ] || start_ws
+		[ "$SERVICE_ACTION" != start ] || start_ws
 		event_log=/tmp/upload/ss_wan_log.txt
-		[ "$ACTION" != start_nat ] || event_log=/tmp/upload/ss_nat_log.txt
+		[ "$SERVICE_ACTION" != start_nat ] || event_log=/tmp/upload/ss_nat_log.txt
 		# Retain the worker status through tee. The parent owns the hook lock.
 		event_rc=/var/run/fancyss-wan-event.rc
 		rm -f "$event_rc"
@@ -7479,11 +7483,13 @@ restart)
 	rm -f "$FSS_FAILOVER_RETRY"
 	start_ws
 	apply_ss
+	rc=$?
 	echo_date
 	echo_date "Across the Great Wall we can reach every corner in the world!"
 	echo_date
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	unset_lock
+	exit "$rc"
 	;;
 flush_nat)
 		set_lock

@@ -7,7 +7,7 @@ cd "$tmp"
 # Exercise the packaged functions with a private runtime directory and DBus fixture.
 sed "s#/var/run/fancyss-#$tmp/fancyss-#g" "$repo/fancyss/scripts/ss_partial_apply.sh" >apply.sh
 . ./apply.sh
-dbus() { [[ $1 = list ]] && cat "$2.db"; }
+dbus() { if [[ $1 = list ]]; then cat "$2.db"; else sed -n "s/^$2=//p" ss.db; fi; }
 cat >ss.db <<'EOF'
 ss_basic_enable=1
 ss_basic_status=1
@@ -41,6 +41,21 @@ acknowledge_shunt_settings "$(apply_settings_signature)"
 echo 'fss_node_22=changed' >>fss_.db
 [[ $(scope_now) = full ]]
 if compgen -G 'fancyss-inputs.*' >/dev/null; then exit 1; fi
+
+# Only shunt mode may acknowledge the current-node reference with the fallback.
+sed 's/ss_basic_mode=2/ss_basic_mode=7/' initial >ss.db
+echo 'fss_node_current=22' >fss_.db
+save_apply_signature "$(apply_settings_signature)"
+echo 'fss_node_current=23' >fss_.db
+echo 'ss_basic_shunt_default_node=23' >>ss.db
+[[ $(scope_now) = full ]]
+acknowledge_shunt_settings "$(apply_settings_signature)"
+[[ $(scope_now) = unchanged ]]
+cp initial ss.db
+save_apply_signature "$(apply_settings_signature)"
+echo 'fss_node_current=24' >fss_.db
+acknowledge_shunt_settings "$(apply_settings_signature)"
+[[ $(scope_now) = full ]]
 
 # A failed cross-family commit restores previously committed tables in reverse order.
 sed -n '/^reload_client_firewall() (/,/^)/p' ./apply.sh >firewall.sh

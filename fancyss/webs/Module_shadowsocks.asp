@@ -718,7 +718,7 @@ body .xray-json-layer .layui-layer-content {height:auto !important;max-height:ca
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js"></script>
-<script src="/res/ss-admin.js"></script>
+<script src="/res/ss-admin.js?v=2"></script>
 <script src="/res/ss-xdrive.js?v=6"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
@@ -860,6 +860,7 @@ var shuntCustomPresetLayerIndex = null;
 var shuntHintLayerIndex = null;
 var shuntStatsCache = {};
 var shuntStatsSummary = {};
+var shuntStatsHint = "正在读取";
 var nodeCardDragState = null;
 var nodeCardSuppressSelectUntil = 0;
 var NODE_CARD_DRAG_START_DISTANCE = 12;
@@ -2369,21 +2370,29 @@ function normalize_shunt_rule(rule, idx) {
 	obj.remark = String(obj.remark || "");
 	return obj;
 }
-function get_shunt_rules_from_dbus() {
+function get_shunt_rules_from_dbus(strict) {
 	var raw = [];
 	try {
 		raw = JSON.parse(base64_decode_utf8(db_ss["ss_basic_shunt_rules"] || "W10=") || "[]");
 	} catch (e) {
-		raw = [];
+		return strict ? null : [];
 	}
 	if (!isArray(raw)) {
-		raw = [];
+		return strict ? null : [];
 	}
 	var rules = [];
 	for (var i = 0; i < raw.length; i++) {
 		rules.push(normalize_shunt_rule(raw[i], i + 1));
 	}
 	return rules;
+}
+function encode_shunt_rules_for_save() {
+	var rules = shuntRulesState.map(function(rule, i) { return normalize_shunt_rule(rule, i + 1); });
+	var text = JSON.stringify(rules);
+	var stored = db_ss.ss_basic_shunt_rules;
+	// Older rules can omit optional fields. Opening them fills in form defaults.
+	if (stored && JSON.stringify(get_shunt_rules_from_dbus(true)) === text) return stored;
+	return base64_encode_utf8(text);
 }
 function sync_shunt_state_from_dbus() {
 	shuntCustomPresetsState = get_shunt_custom_presets_from_dbus();
@@ -3445,14 +3454,9 @@ function normalize_shunt_stats_payload(res) {
 			payload = {};
 		}
 	}
-	if (!payload || typeof payload != "object") {
-		payload = {};
-	}
+	if (!payload || !payload.summary || typeof payload.summary != "object") return null;
 	if (!payload.stats || typeof payload.stats != "object") {
 		payload.stats = {};
-	}
-	if (!payload.summary || typeof payload.summary != "object") {
-		payload.summary = {};
 	}
 	payload.summary.traffic_ready = Number(payload.summary.traffic_ready || 0);
 	return payload;
@@ -3497,13 +3501,13 @@ function update_shunt_info_cards() {
 	var processReady = has_shunt_process_payload(summary);
 	var trafficReady = has_shunt_traffic_payload(summary);
 	if ($("#shunt_info_memory").length) {
-		$("#shunt_info_memory").text(summary.memory_text || (processReady ? "—" : "loading..."));
+		$("#shunt_info_memory").text(summary.memory_text || (processReady ? "—" : shuntStatsHint));
 	}
 	if ($("#shunt_info_traffic").length) {
-		$("#shunt_info_traffic").text(trafficReady ? ("↑ " + format_shunt_bytes(traffic.uplink) + " / ↓ " + format_shunt_bytes(traffic.downlink)) : "loading...");
+		$("#shunt_info_traffic").text(trafficReady ? ("↑ " + format_shunt_bytes(traffic.uplink) + " / ↓ " + format_shunt_bytes(traffic.downlink)) : shuntStatsHint);
 	}
 	if ($("#shunt_info_connection").length) {
-		$("#shunt_info_connection").text(processReady ? get_shunt_uptime_text() : "loading...");
+		$("#shunt_info_connection").text(processReady ? get_shunt_uptime_text() : shuntStatsHint);
 	}
 	if ($("#shunt_info_custom").length) {
 		$("#shunt_info_custom").text((shuntCustomPresetsState || []).length + " 组");
@@ -3557,6 +3561,9 @@ function stop_shunt_stats_runtime() {
 }
 function apply_shunt_stats_payload(payload) {
 	var normalized = normalize_shunt_stats_payload(payload);
+	if (!normalized) return false;
+	shuntStatsHint = Number(normalized.enabled) === 0 ? "分流未运行" : "暂无统计";
+	if (Number(normalized.enabled) === 0) { shuntStatsSummary = {}; shuntStatsCache = {}; }
 	var incomingStats = normalized.stats || {};
 	var incomingSummary = normalized.summary || {};
 	var nextSummary = $.extend({}, shuntStatsSummary || {}, incomingSummary);
@@ -3576,6 +3583,7 @@ function apply_shunt_stats_payload(payload) {
 	reset_shunt_uptime_clock(shuntStatsSummary);
 	apply_shunt_stats_to_cards();
 	start_shunt_uptime_tick();
+	return true;
 }
 function fallback_shunt_stats_ws() {
 	if (!should_run_shunt_stats_live()) {
@@ -3593,8 +3601,7 @@ function handle_shunt_stats_ws_payload(raw) {
 		if (!line || line.charAt(0) != "{") {
 			continue;
 		}
-		apply_shunt_stats_payload(line);
-		handled = true;
+		if (apply_shunt_stats_payload(line)) handled = true;
 	}
 	return handled;
 }
@@ -3628,8 +3635,8 @@ function start_shunt_stats_ws() {
 		}, 2500);
 	};
 	shuntStatsWs.onmessage = function(event) {
-		clear_shunt_stats_ws_timers();
 		if (handle_shunt_stats_ws_payload(event.data)) {
+			clear_shunt_stats_ws_timers();
 			shuntStatsWsReceived = true;
 		}
 	};
@@ -3674,7 +3681,10 @@ function fetch_shunt_stats_http() {
 	if (shuntStatsRequestPending) { schedule_shunt_stats_refresh(false); return; }
 	shuntStatsRequestPending = true;
 	fssAdminRead("shunt", {
-		success: function(data) { apply_shunt_stats_payload(data.trim().split("\n").pop()); },
+		success: function(data) {
+			if (!apply_shunt_stats_payload(data.trim().split("\n").pop())) { shuntStatsHint = "读取失败，正在重试"; update_shunt_info_cards(); }
+		},
+		error: function() { shuntStatsHint = "读取失败，正在重试"; update_shunt_info_cards(); },
 		complete: function() {
 			shuntStatsRequestPending = false;
 			schedule_shunt_stats_refresh(false);
@@ -3699,9 +3709,9 @@ function render_shunt_info_band() {
 	var processReady = has_shunt_process_payload(summary);
 	var trafficReady = has_shunt_traffic_payload(summary);
 	var cards = "";
-	cards += render_shunt_info_card("shunt_info_memory", "内存占用", summary.memory_text || (processReady ? "—" : "loading..."), "代理 Xray 主进程内存", "memory");
-	cards += render_shunt_info_card("shunt_info_traffic", "流量统计", trafficReady ? ("↑ " + format_shunt_bytes(traffic.uplink) + " / ↓ " + format_shunt_bytes(traffic.downlink)) : "loading...", "经过代理的累计上下行", "traffic");
-	cards += render_shunt_info_card("shunt_info_connection", "运行时长", processReady ? get_shunt_uptime_text() : "loading...", "主 Xray 进程运行时长", "connection");
+	cards += render_shunt_info_card("shunt_info_memory", "内存占用", summary.memory_text || (processReady ? "—" : shuntStatsHint), "代理 Xray 主进程内存", "memory");
+	cards += render_shunt_info_card("shunt_info_traffic", "流量统计", trafficReady ? ("↑ " + format_shunt_bytes(traffic.uplink) + " / ↓ " + format_shunt_bytes(traffic.downlink)) : shuntStatsHint, "经过代理的累计上下行", "traffic");
+	cards += render_shunt_info_card("shunt_info_connection", "运行时长", processReady ? get_shunt_uptime_text() : shuntStatsHint, "主 Xray 进程运行时长", "connection");
 	cards += render_shunt_info_card("shunt_info_custom", "定制规则", (shuntCustomPresetsState || []).length + " 组", "点击管理自定义规则集合", "custom is-action", "return open_shunt_custom_presets_manager();");
 	return '<div class="shunt-info-band">' + cards + '</div>';
 }
@@ -7241,6 +7251,7 @@ function refresh_options() {
 	E("ss_basic_row").value = db_ss["ss_basic_row"]||15;
 }
 function save() {
+	if (fssApplyPending) return;
 	var dbus = {};
 	var node_sel = resolve_node_id(E("ssconf_basic_node").value);
 	var saveMainPanelNode = false;
@@ -7251,7 +7262,6 @@ function save() {
 	}
 	saveMainPanelNode = should_save_main_panel_node(node_sel);
 	var node_type = get_node_type(node_sel);
-	submit_flag="1";
 	if (E("ss_basic_mode") && E("ss_basic_mode").value == "7") {
 		if (node_sel && !is_shunt_supported_node(node_sel)) {
 			show_shunt_node_block_layer(node_sel);
@@ -7471,7 +7481,7 @@ function save() {
 			dbus["ss_basic_shunt_default_node_identity"] = get_node_identity(shuntDefaultNodeId);
 		}
 	}
-	dbus["ss_basic_shunt_rules"] = base64_encode_utf8(JSON.stringify(shuntRulesState));
+	dbus["ss_basic_shunt_rules"] = encode_shunt_rules_for_save();
 	var shuntCustomPresetsPayload = encode_shunt_custom_presets_payload(shuntCustomPresetsState);
 	if (shuntCustomPresetsPayload.length > SHUNT_CUSTOM_PRESETS_FIELD_MAX) {
 		alert("定制规则编码后总长度为 " + shuntCustomPresetsPayload.length + " bytes，超过软件中心单字段上限 " + SHUNT_CUSTOM_PRESETS_FIELD_MAX + " bytes，请减少定制规则内容。");
@@ -7782,7 +7792,12 @@ function save() {
 	}
 	//console.log("post_dbus", post_dbus);
 
-	push_data("ss_config.sh", dbus["ss_basic_enable"] == "1" ? submit_arg : "stop", post_dbus);
+	attach_schema2_postsave_marker(post_dbus);
+	var targetLabel = "";
+	if (submit_arg == "start_shunt_hot" && Object.prototype.hasOwnProperty.call(post_dbus, "ss_basic_shunt_default_node")) {
+		targetLabel = is_shunt_direct_target(shuntDefaultNodeId) ? "DIRECT（直连）" : htmlEscape(String((confs[shuntDefaultNodeId] || {}).name || ("节点 " + shuntDefaultNodeId)));
+	}
+	fssApplySettings(dbus["ss_basic_enable"] == "1" ? submit_arg : "stop", post_dbus, targetLabel);
 }
 function should_touch_shunt_rule_ts(nextFields){
 	if (!nextFields) return false;
@@ -7816,6 +7831,9 @@ function should_use_shunt_hot_reload(post_dbus){
 		"ss_basic_shunt_custom_presets": 1,
 		"ss_basic_shunt_rule_ts": 1
 	};
+	if (post_dbus.ss_basic_shunt_default_node && String(post_dbus.ss_basic_shunt_default_node) === String(get_current_node_id())) {
+		allowed.fss_node_current = allowed.fss_node_current_identity = allowed.ssconf_basic_node = 1;
+	}
 	var has_real_change = false;
 	for (var key in post_dbus) {
 		if (!post_dbus.hasOwnProperty(key)) continue;

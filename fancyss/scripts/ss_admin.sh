@@ -87,7 +87,7 @@ apply|commit|run)
 		upload="/tmp/upload/fss_import_$3.yaml"
 		[ -f "/tmp/upload/ss_import_$3.log" ] || { [ -f "$upload" ] && [ ! -L "$upload" ]; } || deny
 	fi
-	case "$1" in start|start_shunt_hot)
+	case "$1" in start|start_shunt_hot|restart)
 		exec 8>/var/lock/fancyss.lock
 		flock -x 8 || deny
 		export FSS_CONFIG_FORM_LOCK=1 ;;
@@ -114,6 +114,7 @@ apply|commit|run)
 		rm -rf "$dir"
 	fi
 	export FSS_ADMIN_RPC=1
+	if [ "$mode" = run ] && [ "$1" = stop ]; then export FSS_CHECK_STOPPED=1; fi
 	case "$1" in
 	ack-heartbeat)
 		consumed=$(
@@ -127,17 +128,17 @@ apply|commit|run)
 			fi
 		) || deny
 		http_response "$consumed" >/dev/null ;;
-	start|start_shunt_hot|stop) exec sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1" ;;
-	subscribe) shift; exec sh /koolshare/scripts/ss_node_subscribe.sh "$rpc_id" "$@" ;;
-	test-single) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" single_test "$2" ;;
-	test-warm) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_warm ;;
-	node-direct-refresh) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_node_direct_refresh ;;
-	test-auto) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" web_webtest ;;
-	test-settings) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" "$2" ;;
-	test-start) dbus set ss_basic_latency_val=2 || deny; exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" manual_webtest ;;
-	test-stop) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" stop_webtest ;;
-	test-close) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" close_latency_test ;;
-	test-clear) exec sh /koolshare/scripts/ss_webtest.sh "$rpc_id" clear_webtest ;;
+	start|start_shunt_hot|restart|stop) exec /bin/sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1" ;;
+	subscribe) shift; exec /bin/sh /koolshare/scripts/ss_node_subscribe.sh "$rpc_id" "$@" ;;
+	test-single) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" single_test "$2" ;;
+	test-warm) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_warm ;;
+	node-direct-refresh) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_node_direct_refresh ;;
+	test-auto) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" web_webtest ;;
+	test-settings) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" "$2" ;;
+	test-start) dbus set ss_basic_latency_val=2 || deny; exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" manual_webtest ;;
+	test-stop) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" stop_webtest ;;
+	test-close) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" close_latency_test ;;
+	test-clear) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" clear_webtest ;;
 	esac
 	;;
 *) deny ;;

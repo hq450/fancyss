@@ -3,6 +3,27 @@
 # configuration, not just the fields in the final HTTP request.
 FSS_APPLY_STATE=/var/run/fancyss-apply.state
 
+apply_progress() {
+	[ -n "${FSS_APPLY_RESULT:-}" ] || return 0
+	printf 'running %s %s - %s -\n' "$1" "${FSS_APPLY_OLD_PID:--}" "${FSS_APPLY_OLD_TAG:--}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
+}
+
+apply_xray_pid() {
+	local pid
+	for pid in $(pidof xray); do
+		[ -r "/proc/$pid/cmdline" ] || continue
+		if tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq /koolshare/ss/xray.json; then
+			echo "$pid"
+			return 0
+		fi
+	done
+}
+
+apply_default_tag() {
+	[ -s /koolshare/ss/xray.json ] || return 0
+	/koolshare/bin/jq -r 'first(.routing.rules[]? | select(.ruleTag=="fss_default") | .outboundTag) // empty' /koolshare/ss/xray.json 2>/dev/null
+}
+
 wan_services_ready() {
 	local dns=chinadns-ng port=7913
 	[ "$ss_basic_dns_plan" != 2 ] || dns=smartdns
@@ -21,7 +42,8 @@ apply_settings_signature() (
 	for group in core cron acl shunt; do : >"$dir/$group" || return 1; done
 	dbus list ss >"$dir/settings" && dbus list fss_ >>"$dir/settings" || return 1
 	grep -q '^ss_basic_enable=' "$dir/settings" || return 1
-	awk -F= -v d="$dir" '
+	awk -F= -v d="$dir" -v shunt_mode="$(dbus get ss_basic_mode)" '
+		shunt_mode == 7 && $1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/shunt"); next}
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_reboot_check|ss_basic_(rule_update(_time)?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/ {print > (d "/cron"); next}
 		$1 ~ /^ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts)$/ {print > (d "/shunt"); next}
@@ -177,6 +199,7 @@ plan_saved_settings() {
 
 
 apply_planned_scopes() {
+	apply_progress "$scope"
 	local previous jobs rc=0
 	previous=$(cat "$FSS_APPLY_STATE") || return 1
 	case "$scope" in cron|acl-cron)
@@ -198,8 +221,10 @@ apply_planned_scopes() {
 	case "$scope" in cron|acl-cron) restore_cron_settings "$jobs" || rc=2 ;; esac
 	if [ "$rc" = 1 ]; then
 		save_apply_signature "$previous" || return 1
+		apply_progress restored
 		echo_date "局部应用失败，已保留原运行配置，可重新提交。"
 	else
+		apply_progress restore-failed
 		echo_date "局部应用回滚失败，下次保存将完整应用配置。"
 	fi
 	return 1

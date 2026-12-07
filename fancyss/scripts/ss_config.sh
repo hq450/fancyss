@@ -4,7 +4,7 @@
 
 . /koolshare/scripts/ss_admin_policy.sh
 if fss_admin_uint "$1"; then
-	case "$#:$2" in 2:start|2:start_shunt_hot|2:start_by_ws|2:stop) ;; *) fss_admin_reject_rpc "$1"; exit 1 ;; esac
+	case "$#:$2" in 2:start|2:restart|2:start_shunt_hot|2:start_by_ws|2:stop) ;; *) fss_admin_reject_rpc "$1"; exit 1 ;; esac
 else
 	case "$#:$1" in 1:start|1:start_shunt_hot|1:start_by_ws|1:stop|1:test) ;; *) exit 1 ;; esac
 fi
@@ -48,24 +48,26 @@ pre_start(){
 	local postsave_ids
 	postsave_ids=$(dbus get fss_node_postsave_ids)
 	if [ -n "$postsave_ids" ] && [ -x /koolshare/scripts/ss_node_postsave.sh ]; then
-		sh /koolshare/scripts/ss_node_postsave.sh rebuild "$postsave_ids" || return 1
+		/bin/sh /koolshare/scripts/ss_node_postsave.sh rebuild "$postsave_ids" || return 1
 		dbus remove fss_node_postsave_ids
 	fi
 }
 
 start_fancyss(){
-	sh /koolshare/ss/ssconfig.sh restart
+	apply_progress full
+	/bin/sh /koolshare/ss/ssconfig.sh restart
 }
 
 start_fancyss_shunt_hot(){
 	if [ "$(dbus get ss_basic_shunt_hot_reload)" = "1" ]; then
+		apply_progress shunt
 		echo_date "[hot-reload] 尝试通过 Xray API 热更新节点分流规则..."
 		if (
 			exec 9>/var/lock/koolss.lock
 			flock -x 9 || exit 1
 			. /koolshare/scripts/ss_partial_apply.sh
 			signature=$(apply_settings_signature)
-			sh /koolshare/scripts/ss_shunt_hot_reload.sh apply 9>&- || exit 1
+			/bin/sh /koolshare/scripts/ss_shunt_hot_reload.sh apply 9>&- || exit 1
 			acknowledge_shunt_settings "$signature" || {
 				rm -f "$FSS_APPLY_STATE"
 				echo_date "分流已更新，下次保存将重新核对完整配置。"
@@ -79,6 +81,22 @@ start_fancyss_shunt_hot(){
 	start_fancyss
 }
 
+# Keep per-request results in RAM so another tab's save cannot satisfy this one.
+. /koolshare/scripts/ss_partial_apply.sh
+if fss_admin_uint "$1"; then
+	result_dir=/var/run/fancyss-apply-results
+	(umask 077; mkdir -p "$result_dir") || exit 1
+	# ASUS BusyBox find may lack -mmin. Keep the latest 64 completions.
+	( cd "$result_dir" || exit; ls -t | sed -n '64,$p' | while IFS= read -r old; do
+		case "$old" in ''|*[!0-9]*) continue ;; esac
+		rm -f "./$old"
+	done )
+	export FSS_APPLY_RESULT="$result_dir/$1"
+	FSS_APPLY_OLD_PID=$(apply_xray_pid)
+	FSS_APPLY_OLD_TAG=$(apply_default_tag)
+	export FSS_APPLY_OLD_PID FSS_APPLY_OLD_TAG
+	apply_progress checking
+fi
 log=/tmp/upload/ss_log.txt
 : >"$log"
 if fss_admin_uint "$1"; then http_response "$1"; fi
@@ -88,13 +106,42 @@ if fss_admin_uint "$1"; then http_response "$1"; fi
 	case "$action" in
 	start)
 		pre_start || exit 1
-		if fss_admin_uint "$1"; then sh /koolshare/ss/ssconfig.sh apply; else start_fancyss; fi ;;
+		if fss_admin_uint "$1"; then /bin/sh /koolshare/ss/ssconfig.sh apply; else start_fancyss; fi ;;
 	start_shunt_hot) pre_start && start_fancyss_shunt_hot ;;
+	restart)
+		export FSS_FORCE_RESTART=1
+		[ "$(dbus get ss_basic_enable)" = 1 ] && pre_start && start_fancyss ;;
 	start_by_ws) pre_start && start_fancyss ;;
-	stop) sh /koolshare/ss/ssconfig.sh stop ;;
+	stop)
+		if [ "${FSS_CHECK_STOPPED:-0}" = 1 ] && [ "$(dbus get ss_basic_enable)" = 0 ] &&
+			[ "$(dbus get ss_basic_status)" = 0 ] && [ "$(dbus get ss_basic_wait)" != 1 ] &&
+			[ -z "$FSS_APPLY_OLD_PID" ] && ! ( . /koolshare/scripts/ss_listeners.sh; fss_socks_listener >/dev/null ); then
+			apply_progress off
+			echo_date "配置未更改，插件已停用。"
+		else
+			apply_progress stop
+			/bin/sh /koolshare/ss/ssconfig.sh stop
+		fi ;;
 	esac
 ) >>"$log" 2>&1
 rc=$?
+if [ -n "${FSS_APPLY_RESULT:-}" ]; then
+	read -r phase scope rest <"$FSS_APPLY_RESULT" || scope=checking
+	case "$scope" in full) [ "$(dbus get ss_basic_status)" = 1 ] || rc=1 ;; esac
+	phase=ok; [ "$rc" = 0 ] || phase=error
+	pid=$(apply_xray_pid)
+	tag=$(apply_default_tag)
+	printf '%s %s %s %s %s %s\n' "$phase" "$scope" "${FSS_APPLY_OLD_PID:--}" "${pid:--}" "${FSS_APPLY_OLD_TAG:--}" "${tag:--}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
+	if [ "$scope" = shunt ] && [ "$rc" = 0 ] && [ -n "$tag" ] && [ "$tag" != "$FSS_APPLY_OLD_TAG" ]; then
+		echo_date "兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。" >>"$log"
+	fi
+	if [ "$scope" = checking ] && [ "$rc" = 0 ]; then echo_date "配置检查完成。" >>"$log"; fi
+	if [ "$rc" = 0 ] && [ -n "$pid" ] && [ "$pid" = "$FSS_APPLY_OLD_PID" ]; then
+		echo_date "Xray PID $pid 保持不变。" >>"$log"
+	elif [ "$rc" = 0 ] && [ -n "$pid" ] && [ -n "$FSS_APPLY_OLD_PID" ]; then
+		echo_date "Xray PID $FSS_APPLY_OLD_PID → $pid。" >>"$log"
+	fi
+fi
 echo XU6J03M6 >>"$log"
 if ! fss_admin_uint "$1"; then cat "$log"; fi
 flock -u 8

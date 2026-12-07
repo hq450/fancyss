@@ -40,7 +40,7 @@ fss_admin_show_view() {
 		;;
 	rule-summary) /koolshare/bin/jq -ce '{gfwlist:(.gfwlist|{date,count}),chnlist:(.chnlist|{date,count}),
 		chnroute:(.chnroute|{date,count,count_ip})}' /koolshare/ss/rules/rules.json.js ;;
-	status) sh /koolshare/scripts/ss_status.sh ws ;;
+	status) /bin/sh /koolshare/scripts/ss_status.sh ws ;;
 	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;
 	status-cache)
 		local payload heartbeat
@@ -52,8 +52,10 @@ fss_admin_show_view() {
 			payload="${payload%@@*}@@${heartbeat:-0}" ;;
 		esac
 		printf '%s\n' "$payload" ;;
-	process) sh /koolshare/scripts/ss_proc_status.sh ws ;;
-	shunt) sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
+	process) /bin/sh /koolshare/scripts/ss_proc_status.sh ws ;;
+	shunt) /bin/sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
+	apply-result)
+		[ ! -f "/var/run/fancyss-apply-results/$2" ] || cat "/var/run/fancyss-apply-results/$2" ;;
 	log-plugin) [ ! -f "$data/ss_log.txt" ] || cat "$data/ss_log.txt" ;;
 	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || cat "$data/ss_subscribe_log.txt" ;;
 	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;

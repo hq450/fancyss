@@ -29,6 +29,7 @@ fss_admin_profile() {
 fss_admin_view_allowed() {
 	case "$#:$1" in
 	1:wan-dns|1:rule-summary|1:history-foreign-file|1:history-china-file|1:ping|1:status|1:status-native|1:status-cache|1:process|1:shunt|1:log-plugin|1:log-subscribe|1:history-foreign|1:history-china|1:test-cache|1:test-backup|1:test-live) return 0 ;;
+	2:apply-result) fss_admin_uint "$2" && [ "${#2}" -le 8 ] ;;
 	2:test-node) fss_admin_node "$2" ;;
 	2:log-import) fss_admin_token "$2" ;;
 	*) return 1 ;;
@@ -36,7 +37,7 @@ fss_admin_view_allowed() {
 }
 fss_admin_control_allowed() {
 	case "$#:$1" in
-	1:start|1:start_shunt_hot|1:stop|1:ack-heartbeat|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear) return 0 ;;
+	1:start|1:start_shunt_hot|1:restart|1:stop|1:ack-heartbeat|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear) return 0 ;;
 	2:test-settings) case "$2" in 0|1|2|3) return 0 ;; *) return 1 ;; esac ;;
 	2:test-single) fss_admin_node "$2" ;;
 	2:subscribe) case "$2" in 0|1|2|3|4) return 0 ;; *) return 1 ;; esac ;;

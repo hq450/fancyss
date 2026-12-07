@@ -344,6 +344,7 @@ main() {
 	local uptime_text=""
 
 	[ "${ss_basic_mode}" = "7" ] || {
+		write_empty_payload 0 1
 		emit_response "ok"
 		return 0
 	}
@@ -391,7 +392,7 @@ main() {
 		payload="$(append_process_summary "${payload}" "${rss_kb}" "${memory_text}" "${uptime_secs}" "${uptime_text}")"
 		printf '%s\n' "${payload}" > "${OUTPUT_FILE}"
 	else
-		write_empty_payload 1 1
+		write_process_state_payload 1 1 "${rss_kb}" "${memory_text}" "${uptime_secs}" "${uptime_text}"
 	fi
 	emit_response "ok"
 }
@@ -401,4 +402,15 @@ if [ "$1" = "follow_ws" ]; then
 	exit 0
 fi
 
-main "$@"
+# Concurrent browser reads must each emit the process sample and counters from
+# their own request. Publish the finished snapshot for legacy file readers.
+if [ "$OUTPUT_MODE" = ws ]; then
+	cache_file=$OUTPUT_FILE
+	sample_dir=/tmp/fss-shunt-stats.$$.${RANDOM:-0}
+	(umask 077; mkdir "$sample_dir") || exit 1
+	OUTPUT_FILE=$sample_dir/stats
+	trap 'rm -f "$OUTPUT_FILE"; rmdir "$sample_dir"' EXIT
+	main "$@" && [ -s "$OUTPUT_FILE" ] && mv -f "$OUTPUT_FILE" "$cache_file"
+else
+	main "$@"
+fi

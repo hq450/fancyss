@@ -3,7 +3,7 @@
 umask 077
 set -f
 . /koolshare/scripts/ss_admin_policy.sh
-PATH=/koolshare/bin:/koolshare/scripts:/usr/sbin:/usr/bin:/sbin:/bin
+PATH=/koolshare/bin:/koolshare/scripts:/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 deny() { echo FSS-DENIED; exit 1; }
 

@@ -2,6 +2,7 @@
 
 source /koolshare/scripts/ss_base.sh
 source /koolshare/scripts/ss_node_shunt.sh
+. /koolshare/scripts/ss_partial_apply.sh
 
 XRAY_API_SERVER="127.0.0.1:10085"
 XAPI_TOOL_BIN="/koolshare/bin/xapi-tool"
@@ -9,7 +10,7 @@ HOT_STATE_DIR=/var/run/fancyss-shunt-hot
 XRAY_BIN=/koolshare/bin/xray
 XRAY_CONFIG=/koolshare/ss/xray.json
 HOT_LOCK_FILE=/var/lock/fss_shunt_hot_reload.lock
-HOT_FIELDS="ss_basic_shunt_rules ss_basic_shunt_custom_presets ss_basic_shunt_default_node ss_basic_shunt_default_node_identity ss_basic_shunt_ingress_mode ss_basic_shunt_rule_ts"
+HOT_FIELDS="fss_node_current fss_node_current_identity ssconf_basic_node ss_basic_shunt_rules ss_basic_shunt_custom_presets ss_basic_shunt_default_node ss_basic_shunt_default_node_identity ss_basic_shunt_ingress_mode ss_basic_shunt_rule_ts"
 HOT_WORK="$HOT_STATE_DIR/pending"
 
 hot_log() {
@@ -394,7 +395,9 @@ hot_rollback() {
 }
 
 hot_apply_transaction() {
-	hot_render_rules && hot_check_live_rules "$XRAY_CONFIG" && hot_prepare_outbounds || return 1
+	hot_render_rules || { hot_log "生成分流规则失败。"; return 1; }
+	hot_check_live_rules "$XRAY_CONFIG" || { hot_log "Xray 活动路由与已保存的规则不一致。"; return 1; }
+	hot_prepare_outbounds || { hot_log "准备目标出站失败。"; return 1; }
 	if cmp -s "$HOT_WORK/fields" "$HOT_STATE_DIR/applied" &&
 		jq -e --slurpfile old "$XRAY_CONFIG" '. == $old[0]' "$HOT_WORK/next.json" >/dev/null &&
 		[ ! -s "$HOT_WORK/missing" ] && cmp -s "$HOT_WORK/next.domains" "$FSS_SHUNT_RUNTIME_PROXY_FILE"; then
@@ -437,8 +440,10 @@ hot_change() {
 	fi
 	if hot_rollback; then
 		rm -rf "$HOT_WORK"
+		apply_progress restored
 		hot_log "应用失败，已保留原分流规则和出口。"
 	else
+		apply_progress restore-failed
 		hot_log "热重载回滚未完成，请检查运行状态。"
 	fi
 	return 1

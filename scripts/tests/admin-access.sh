@@ -10,7 +10,11 @@ for view in wan-dns rule-summary history-foreign-file history-china-file ping st
     accept fss_admin_view_allowed "$view"
     reject fss_admin_view_allowed "$view" extra
 done
-for action in start start_shunt_hot stop test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
+accept fss_admin_view_allowed apply-result 12345678
+reject fss_admin_view_allowed apply-result ../1
+reject fss_admin_view_allowed apply-result 123456789
+reject fss_admin_control_allowed restart extra
+for action in start start_shunt_hot restart stop test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
     accept fss_admin_control_allowed "$action"
     reject fss_admin_view_allowed "$action"
     reject fss_admin_control_allowed "$action" extra

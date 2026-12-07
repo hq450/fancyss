@@ -138,3 +138,89 @@ function fssAdminSessionHint() {
 	fssAdminLastHint = Date.now();
 	if (typeof layer !== "undefined") layer.msg("管理请求未获授权，请确认已登录。");
 }
+
+// The initial RPC acknowledges admission. Only the matching worker can report completion.
+var fssApplyPending = false;
+function fssApplySettings(action, fields, requestedTarget) {
+	if (fssApplyPending) return;
+	fssApplyPending = true;
+	submit_flag = "1";
+	var id = 1 + Math.floor(Math.random() * 99999999), toast, previousText, fullLog = false;
+	var labels = {checking:"正在核对配置和运行状态", shunt:"正在热更新分流规则", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", "acl-cron":"正在更新访问控制和定时任务", full:"正在启动插件", stop:"正在停止插件"};
+	function target(tag) {
+		if (tag === "direct") return "DIRECT（直连）";
+		var match = /^proxy([0-9]+)$/.exec(tag);
+		return match ? htmlEscape(String((confs[match[1]] || {}).name || ("节点 " + match[1]))) : "";
+	}
+	function progress(text) {
+		if (previousText === text) return;
+		previousText = text;
+		if (toast != null) layer.close(toast);
+		toast = layer.msg(text, {icon:16, time:0, shade:0.12});
+	}
+	function finish() {
+		fssApplyPending = false;
+		submit_flag = "0";
+		if (toast != null) layer.close(toast);
+	}
+	function showLog() {
+		if (fullLog) return;
+		fullLog = true;
+		if (toast != null) { layer.close(toast); toast = null; }
+		showSSLoadingBar();
+		E("log_content3").value = "正在读取本次操作日志…";
+		get_realtime_log();
+	}
+	function unavailable() {
+		finish();
+		layer.msg("暂时无法确认应用结果，请查看插件日志。", {icon:0, time:5000});
+	}
+	function poll() {
+		fssAdminRead("apply-result " + id, {timeout:6000, success:function(raw) {
+			var s = raw.trim().split(/\s+/), phase = s[0], scope = s[1];
+			if (phase !== "running" && phase !== "ok" && phase !== "error") { retry(); return; }
+			var from = target(s[4] || ""), to = target(s[5] || "");
+			var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
+			if (scope === "full" || scope === "stop") showLog();
+			if (phase === "running") {
+				if (!fullLog) progress(switching ? "正在切换兜底出站：" + from + " → " + requestedTarget : (labels[scope] || labels.checking));
+				retry(); return;
+			}
+			finish();
+			if (phase === "error") {
+				var failure = scope === "restored" ? "应用失败，已保留原运行配置。" : scope === "restore-failed" ? "回滚未完成，请检查插件日志和运行状态。" : "应用失败，请查看插件日志确认运行状态。";
+				layer.confirm(failure, {btn:["查看日志","关闭"]}, function(i){ layer.close(i); showLog(); });
+				if (!fullLog) get_dbus_data();
+				return;
+			}
+			if (fullLog) {
+				if (scope === "full" && /^[1-9][0-9]*$/.test(s[2]) && /^[1-9][0-9]*$/.test(s[3])) {
+					layer.msg(s[2] === s[3] ? "配置已应用，Xray PID " + s[3] + " 保持不变" : "插件已重启，Xray PID " + s[2] + " → " + s[3], {icon:1, time:3500});
+				}
+				return;
+			}
+			if (scope === "off") {
+				layer.msg("配置未更改，插件已停用。", {icon:1});
+				return;
+			}
+			if (scope === "unchanged") {
+				layer.confirm("没有检测到配置更改，已跳过插件重启。<br>如需重新启动服务，请点击“重启插件”。", {title:"配置未更改", btn:["重启插件","取消"]}, function(i){
+					layer.close(i); fssApplySettings("restart", {});
+				});
+				return;
+			}
+			var msg = scope === "shunt" ? (from && to && from !== to ? "兜底出站已切换：" + from + " → " + to : "分流规则已热更新") :
+				({cron:"定时任务已更新", acl:"访问控制防火墙已更新", "acl-cron":"访问控制和定时任务已更新"}[scope] || "配置已应用");
+			if (/^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3]) msg += "<br>Xray PID " + s[3] + " 保持不变";
+			layer.msg(msg, {icon:1, time:4200});
+			get_dbus_data();
+		}, error:retry});
+	}
+	var deadline = Date.now() + 240000;
+	function retry() {
+		if (Date.now() >= deadline) unavailable();
+		else setTimeout(poll, fullLog ? 1500 : 500);
+	}
+	progress(action === "start_shunt_hot" && requestedTarget ? "正在应用兜底出站：" + requestedTarget : labels.checking);
+	fssAdminControl(id, [action], fields, poll, finish);
+}
