@@ -1,15 +1,63 @@
 fancyss Changelog
 
 3.5.31（20261208）
-   - update	升级 Xray-core、NaïveProxy、TUIC 和 AnyTLS。改善 AnyTLS 重连，修复部分旧路由器读取证书失败的问题。
-   - add	Xray 新增 XDRIVE 节点，可用表单填写，也可导入完整 JSON。改进 Hysteria2 跳端口、TUIC 链接和 XHTTP 高级参数的导入与分享；旧传输需要迁移时会提示。
-   - add	支持从本地 Clash YAML 文件导入节点，重复节点会跳过。修复同一服务商的多个订阅账号互相覆盖，以及带空格的订阅 UA、带特殊字符的 NaïveProxy 密码处理错误。
-   - update	订阅内容没变时会保留原节点，减少路由器闪存写入。只改一个节点时，其余节点的编号和分流设置继续保留。
-   - update	开启 Xray 热重载后，切换兜底节点、给分流规则选用新节点时可以保留已有连接，页面会显示进度和结果。修复保存后分流规则未生效、分流面板一直加载及详细状态打不开的问题。
-   - update	更新国内外域名、IPv4/IPv6 网段和广告规则，安装包自带广告规则。在线更新失败时保留原有规则；插件停用时更新规则会保持停用。
-   - fix	修复部分访客网络的 DNS 与 UDP 分流、订阅专属 DNS 在启动时解析错误，以及长时间空闲后第一次域名查询失败。支持选择当前线路实际取得的运营商 IPv6 DNS。
-   - fix	改善宽带重拨后的代理和 DNS 恢复；自动故障切换会先确认备用节点可用。修复部分 Shadowsocks 混淆节点无法连接或重拨后断流。
-   - fix	修复部分 TUF-BE6500 安装包识别和存储空间误判。插件或 Xray 在线升级会检查下载文件；缺少必要的 jq 工具时会提示覆盖安装。
+
+  节点与协议
+   - update	Xray-core 升级至 v26.11.9-676eaf6。新建节点时会隐藏已移除的传输方式；编辑仍在使用这些选项的旧节点时，会提示需要迁移。
+   - add	Xray 新增 XDRIVE 节点。可在原有 Xray 表单里填写，也可切换到完整 JSON，保留其他出站、路由和扩展字段。已验证 S3 兼容存储。
+   - add	订阅可导入完整的 XDRIVE 客户端 JSON。遇到缺少参数的 XDRIVE 链接时，会指出缺项并提示使用完整 JSON。
+   - update	Xray 改进 Hysteria2 跳端口。导入订阅、分享后再导入，都能保留单端口、端口范围或 mport 列表及跳转间隔；启动、分流和测速使用同一组设置。
+   - update	Xray 的 XHTTP extra 和 FinalMask 可在表单中点开编辑，订阅导入、修改和分享后能保留自定义内容。
+   - fix	修复 Xray 升级后部分 Shadowsocks 节点 TCP 能用、UDP 不通的问题。使用 UDP 的节点需要服务端开放原生 UDP。（1e5fbbd）
+   - update	TUIC 客户端升级至 v2.1.0，已有节点可继续使用。分享和订阅能保留 UDP 转发模式、拥塞控制、SNI 等设置。
+   - add	TUIC 支持 2.x 原生 JSON。需要时可为单个节点选择 Quiche 或配置 ECH，普通节点继续使用默认的 Quinn。
+   - update	NaïveProxy 升级至 v154.0.8037.49-5。修复导入和分享时含 @、加号、百分号或空格的凭据发生变化，以及部分旧节点启动时认证失败的问题。（da96b28、1e5fbbd）
+   - update	AnyTLS 保留 Zig 客户端，升级至 0.1.8。重复访问可复用已有连接，空闲连接会回收；修复部分旧固件读取受信任证书失败的问题。针对断流反馈，已与 PR 提出的 Go 客户端做过对照。
+		相关反馈 https://github.com/hq450/fancyss/issues/33901  ·  对照方案 https://github.com/hq450/fancyss/pull/33944
+   - fix	修复部分 Shadowsocks HTTP 混淆节点连不上 simple-obfs 服务端的问题，启动、分流和测速均已适配。（d338132）
+   - fix	修复宽带重拨后 Shadowsocks TLS 混淆辅助进程缺失时，插件未能将它重新启动的问题。https://github.com/hq450/fancyss/issues/33832
+
+  订阅与节点管理
+   - add	支持导入本地 Clash YAML 文件。导入的节点归入本地节点，重复项自动跳过；文件无效时保留现有节点和分流设置。https://github.com/hq450/fancyss/pull/33913
+   - fix	同一服务商的多个订阅账号可以分别刷新或一起刷新，更新其中一个账号时会保留另一个账号的节点、主备选择和分流规则。
+		https://github.com/hq450/fancyss/issues/33949  ·  https://github.com/hq450/fancyss/issues/33775
+   - fix	修复自定义订阅 UA 含空格时被截断的问题，curl 和 wget 都会发送完整的客户端标识。https://github.com/hq450/fancyss/pull/33810
+   - fix	刷新订阅时只写入有变化的节点，减慢订阅数据库日志的增长。实测 310 个节点原样刷新时，节点写入从 310 次降至 0 次；只改一个节点就只写一次。
+		https://github.com/hq450/fancyss/issues/33946  ·  https://github.com/hq450/fancyss/issues/33904
+   - fix	固件或软件中心缺少 jq 时，保存订阅和启动插件会提示覆盖安装，避免页面一直停在“数据保存中”。https://github.com/hq450/fancyss/issues/33843
+
+  DNS、规则与设备兼容
+   - update	刷新国内外域名、IPv4/IPv6 网段、广告及各类分流规则。full 和 lite 安装包均自带广告规则，是否启用仍由原开关控制。
+   - fix	修正 block_list 在线清单的规则数与校验值，解决路由器无法正常更新该名单的问题。（030a786）
+   - fix	修复同时开启 DNS 劫持和 UDP 代理时，主网络和访客网络的 DNS 请求可能被 UDP 代理抢先接管的问题；指定直连的设备仍按自己的规则访问。
+		https://github.com/hq450/fancyss/issues/33947  ·  https://github.com/hq450/fancyss/pull/33948
+   - fix	修复 DHCP 主机名末尾带点导致 ChinaDNS-NG 启动失败的问题，同一行有多个别名时也能正确处理。https://github.com/hq450/fancyss/pull/33914
+   - fix	修复订阅专属 DNS 在启动、刷新后丢失引导规则的问题；同时修复 SmartDNS 刚启动时，首次查询可能使用错误上游并缓存结果的问题。https://github.com/hq450/fancyss/pull/33902
+   - fix	修复 ChinaDNS-NG 经代理连接 TCP 上游时，空闲一段时间后首次域名查询失败、立即重试却正常的问题。（4bd6425）
+   - add	国内 DNS 组可选当前线路实际取得的运营商 IPv6 DNS，未取得的选项自动隐藏。使用 IPv6 DNS 本身不会开启 IPv6 代理。https://github.com/hq450/fancyss/issues/33955
+   - fix	修复 TUF-BE6500 因固件上报的型号拼写不同而被拒绝安装的问题，full 和 lite 均可正确识别 IPQ64 包型。
+		https://github.com/hq450/fancyss/issues/33932  ·  https://github.com/hq450/fancyss/issues/33862
+   - fix	修复 /jffs 或 /data 下还有其他挂载时，安装插件或运行 DNS 诊断误报空间不足的问题。https://github.com/hq450/fancyss/pull/33937
+
+  借鉴 fancyss HND LTS 的改进
+   感谢 astralmagic 维护 fancyss_hnd_LTS。以下改进参考了该项目的实现或测试思路，并在 fancyss 3.0 上适配。
+   项目地址 https://github.com/astralmagic/fancyss_hnd_LTS
+   - fix	多条分流规则同时生效时，DNS 会汇总各条规则的代理域名。规则数量超限需要裁剪时，也能保留正确域名，避免混入直连或拒绝的域名。（2d86053）
+   - update	开启 Xray 热重载后，给分流规则选择尚未加载的节点可以直接生效，已有连接可继续使用；应用失败时恢复原规则和出口。（f4affc3）
+   - update	只修改定时任务或访问控制时，可单独更新计划或防火墙规则，减少代理连接中断。（3258c10）
+   - fix	自动故障切换会先确认备用节点能连通，再保存主备选择。备用节点不可用时保留原设置，连续失败时逐步延长重试间隔。（828fe50）
+   - fix	启动时按当前活动线路选择出口和运营商 DNS。线路只禁 ping 时可通过网页请求确认联网，宽带重拨后重新确认代理和 DNS。（ba8eef5）
+   - update	插件和 Xray 在线更新会核对版本与下载文件。下载中断或校验失败时保留原安装，在线清单滞后时也不会自动降级。（f4e3a00）
+   - fix	在线更新规则会先校验本次选中的整批文件。下载中断、校验失败或空间不足时保留旧规则；插件停用时只更新文件。（56673c2、21e1d5a）
+   - fix	持续查看状态页或反复读取访问控制列表时，避免重复写入闪存；首次识别到的设备 MAC 地址仍会保存。（7e856ac）
+   - update	管理页读取插件数据时会核对路由器登录状态，保存设置、启停和测速也通过已登录的管理页面执行。（b7facf2）
+   - fix	改进精简固件兼容性。即使系统不显示监听端口的进程名，也能识别端口占用；缺少校验工具时，仍能保留节点身份及分流引用。（51f20cc）
+   - update	七个平台的安装包可从相同源码重建并核对摘要。改善旧内核机型读取插件状态、节点测速和管理页连接的稳定性。（9817cdc、904d07d、d8438af）
+
+  保存反馈与状态显示
+   - fix	修复点击“保存并应用”后兜底节点和分流规则已经保存、实际流量却仍走旧节点的问题。关闭热重载时，保存并应用会完整重启已启用的插件。（80854ee、3068217）
+   - update	热切换兜底节点时会显示原节点、目标节点、当前步骤、耗时和切换结果；完整重启时显示详细日志。（c4fcd6a、d2115a4）
+   - fix	修复部分机型分流面板的内存、流量和运行时长一直加载，以及“详细状态”打不开的问题。统一插件日志的时间格式。（78a189a、9bd5ebe）
 
 3.5.30（20260601）
    - update	Xray-core 升级到自编译 `v26.6.1-94ffd50`。
