@@ -198,3 +198,44 @@ assert.strictEqual(acceptedUpdate.loadingBar.style.visibility, "visible");
 assert.strictEqual(acceptedUpdate.logStarted, 1);
 assert.deepStrictEqual(acceptedUpdate.toasts, []);
 console.log("Concurrent online update busy handling passed");
+
+// Switching shunt fallback node while enabled must compare against the incoming current node,
+// not the previously saved node returned by get_current_node_id().
+const hotSnippet = [
+	'var SHUNT_DIRECT_TARGET = "DIRECT";',
+	extractAspFn("is_shunt_direct_target"),
+	extractAspFn("should_use_shunt_hot_reload")
+].join("\n");
+const hotCtx = {
+	db_ss: {ss_basic_status: "1"},
+	E: key => ({
+		ss_basic_enable: {checked: true},
+		ss_basic_mode: {value: "7"},
+		ss_basic_shunt_hot_reload: {checked: true},
+		ssconf_basic_node: {value: "481"}
+	}[key] || null),
+	resolve_node_id: v => String(v || ""),
+	get_current_node_id: () => "2"
+};
+vm.runInNewContext(hotSnippet, hotCtx);
+assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
+	fss_node_current: "481",
+	fss_node_current_identity: "id-481",
+	ss_basic_shunt_default_node: "481",
+	ss_basic_shunt_default_node_identity: "id-481",
+	ss_basic_shunt_rule_ts: "1796658331002"
+}), true);
+assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
+	fss_node_current: "999",
+	ss_basic_shunt_default_node: "481"
+}), false);
+assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
+	fss_node_current: "481",
+	ss_basic_shunt_default_node: "DIRECT"
+}), false);
+assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
+	fss_node_current: "481",
+	ss_basic_shunt_default_node: "481",
+	fss_node_481: "edited"
+}), false);
+console.log("Shunt fallback hot-reload eligibility passed");

@@ -61,14 +61,46 @@ failover_probe() {
 	return 1
 }
 
+failover_shunt_default_is_direct() {
+	case "$1" in
+		[Dd][Ii][Rr][Ee][Cc][Tt]) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+failover_sync_shunt_default() {
+	local target="$1" shunt_default="" identity=""
+	[ "$(dbus get ss_basic_mode)" = 7 ] || return 0
+	shunt_default=$(dbus get ss_basic_shunt_default_node)
+	failover_shunt_default_is_direct "$shunt_default" && return 0
+	dbus set "ss_basic_shunt_default_node=$target" || return 1
+	if [ "$(fss_detect_storage_schema)" = 2 ]; then
+		identity=$(fss_get_node_identity_by_id "$target") || return 1
+		[ -n "$identity" ] && dbus set "ss_basic_shunt_default_node_identity=$identity" || return 1
+	else
+		dbus remove ss_basic_shunt_default_node_identity >/dev/null 2>&1 || true
+	fi
+}
+
 failover_refs_match() {
-	local primary="$1" backup="$2" identity
+	local primary="$1" backup="$2" identity="" primary_identity="" shunt_default=""
 	[ "$(dbus get ssconf_basic_node)" = "$primary" ] || return 1
 	[ -z "$backup" ] || [ "$(dbus get ss_failover_s4_3)" = "$backup" ] || return 1
+	if [ "$(fss_detect_storage_schema)" = 2 ]; then
+		primary_identity=$(fss_get_node_identity_by_id "$primary") || return 1
+		[ -n "$primary_identity" ] && [ "$(dbus get fss_node_current)" = "$primary" ] &&
+			[ "$(dbus get "$FSS_CURRENT_NODE_IDENTITY_DBUS_KEY")" = "$primary_identity" ] || return 1
+	fi
+	if [ "$(dbus get ss_basic_mode)" = 7 ]; then
+		shunt_default=$(dbus get ss_basic_shunt_default_node)
+		if ! failover_shunt_default_is_direct "$shunt_default"; then
+			[ "$shunt_default" = "$primary" ] || return 1
+			if [ -n "$primary_identity" ]; then
+				[ "$(dbus get ss_basic_shunt_default_node_identity)" = "$primary_identity" ] || return 1
+			fi
+		fi
+	fi
 	[ "$(fss_detect_storage_schema)" = 2 ] || return 0
-	identity=$(fss_get_node_identity_by_id "$primary") || return 1
-	[ -n "$identity" ] && [ "$(dbus get fss_node_current)" = "$primary" ] &&
-		[ "$(dbus get "$FSS_CURRENT_NODE_IDENTITY_DBUS_KEY")" = "$identity" ] || return 1
 	[ -n "$backup" ] || return 0
 	identity=$(fss_get_node_identity_by_id "$backup") || return 1
 	[ -n "$identity" ] && [ "$(dbus get fss_node_failover_backup)" = "$backup" ] &&
@@ -101,7 +133,8 @@ failover_commit_pending() {
 		expected_backup=$old
 		fss_set_failover_node_id "$old" || return 1
 	fi
-	fss_set_current_node_id "$new" && failover_refs_match "$new" "$expected_backup" || return 1
+	fss_set_current_node_id "$new" && failover_sync_shunt_default "$new" &&
+		failover_refs_match "$new" "$expected_backup" || return 1
 	dbus remove ss_failover_pending
 }
 

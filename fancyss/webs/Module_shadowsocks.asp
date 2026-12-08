@@ -7897,7 +7897,8 @@ function should_use_shunt_hot_reload(post_dbus){
 		"ss_basic_shunt_custom_presets": 1,
 		"ss_basic_shunt_rule_ts": 1
 	};
-	if (post_dbus.ss_basic_shunt_default_node && String(post_dbus.ss_basic_shunt_default_node) === String(get_current_node_id())) {
+	var nextCurrentId = resolve_node_id(post_dbus.fss_node_current || post_dbus.ssconf_basic_node || (E("ssconf_basic_node") ? E("ssconf_basic_node").value : "") || get_current_node_id(), true);
+	if (post_dbus.ss_basic_shunt_default_node && !is_shunt_direct_target(post_dbus.ss_basic_shunt_default_node) && String(post_dbus.ss_basic_shunt_default_node) === String(nextCurrentId)) {
 		allowed.fss_node_current = allowed.fss_node_current_identity = allowed.ssconf_basic_node = 1;
 	}
 	var has_real_change = false;

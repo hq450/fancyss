@@ -841,7 +841,7 @@ fss_shunt_get_configured_default_target() {
 }
 
 fss_shunt_get_effective_default_target() {
-	local target="$1"
+	local target="${1:-}"
 	local rule_count=0
 
 	[ -n "${target}" ] || target="$(fss_shunt_get_configured_default_target 2>/dev/null)"
@@ -853,6 +853,10 @@ fss_shunt_get_effective_default_target() {
 			return 0
 		fi
 		target=""
+	fi
+	if [ -z "${1:-}" ] && [ -n "${fss_trial_node:-}" ] && fss_shunt_target_is_proxy_node "${fss_trial_node}"; then
+		echo "${fss_trial_node}"
+		return 0
 	fi
 	if [ -n "${target}" ] && fss_shunt_target_is_proxy_node "${target}"; then
 		echo "${target}"
