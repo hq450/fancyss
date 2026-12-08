@@ -1,0 +1,70 @@
+name: Update rules and rules_ng (Daily)
+
+on:
+  schedule:
+    # 04:00 CST (UTC+8) every day
+    - cron: "0 20 * * *"
+  workflow_dispatch:
+    inputs:
+      allow_large_drop:
+        description: "Allow >40% rule count drop (emergency override)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fancyss-rules-auto-update
+  cancel-in-progress: false
+
+jobs:
+  update-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout 3.0 branch
+        uses: actions/checkout@v4
+        with:
+          ref: "3.0"
+          fetch-depth: 1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl jq moreutils iprange python3 gzip
+
+      - name: Sync rules_ng from upstream
+        env:
+          NO_PROGRESS: "1"
+          ALLOW_LARGE_DROP: ${{ inputs.allow_large_drop == true && '1' || '0' }}
+        run: bash rules_ng/update_rules.sh update
+
+      - name: Sync legacy rules from upstream
+        env:
+          ALLOW_LARGE_DROP: ${{ inputs.allow_large_drop == true && '1' || '0' }}
+        run: bash rules/update_rules.sh update
+
+      - name: Commit and push updated rules
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -z "$(git status --porcelain -- rules rules_ng)" ]; then
+            echo "No changes in rules/ or rules_ng/, skipping commit."
+            exit 0
+          fi
+
+          STAMP="$(TZ=Asia/Shanghai date +'%Y-%m-%d')"
+          git add -- rules rules_ng
+          git commit -m "chore(rules): auto-update rules and rules_ng (${STAMP})"
+
+          for attempt in 1 2 3; do
+            if git push origin HEAD:3.0; then
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}), rebasing..."
+            git pull --rebase origin 3.0
+          done
+          exit 1

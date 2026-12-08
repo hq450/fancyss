@@ -1,9 +1,64 @@
 #!/bin/bash
+set -eo pipefail
 CurrentDate=$(TZ=CST-8 date +%Y-%m-%d\ %H:%M)
 CURR_PATH="$( cd "$( dirname "$BASH_SOURCE[0]" )" && pwd )"
 RULE_FILE=${CURR_PATH}/rules.json.js
 OBJECT_1='{}'
 FLAG1=""
+
+die() {
+	echo "error: $*" >&2
+	exit 1
+}
+
+reject_bad_download() {
+	local file="$1"
+	local label="${2:-$file}"
+	[ -s "$file" ] || die "downloaded empty file: $label"
+	if LC_ALL=C grep -q $'\x00' "$file"; then
+		die "downloaded binary/corrupt payload: $label"
+	fi
+	if head -n 20 "$file" | grep -Eiq '<!doctype[[:space:]]+html|<html[[:space:]>]|<head[[:space:]>]|<title>|404:[[:space:]]*not[[:space:]]+found|502[[:space:]]+bad[[:space:]]+gateway|503[[:space:]]+service|access[[:space:]]+denied|rate[[:space:]]+limit|cf-error-details'; then
+		die "downloaded HTML/error page instead of rule data: $label"
+	fi
+}
+
+safe_download() {
+	local url="$1"
+	local out="$2"
+	local label="${3:-$url}"
+	curl -4fsSL --connect-timeout 15 --max-time 180 --retry 3 --retry-delay 2 --retry-connrefused -o "$out" "$url" || die "download failed: $label"
+	reject_bad_download "$out" "$label"
+}
+
+check_min_lines() {
+	local file="$1"
+	local min_lines="$2"
+	local label="$3"
+	local got
+	got=$(awk 'END{print NR+0}' "$file")
+	[ "$got" -ge "$min_lines" ] || die "$label line count too low: $got < $min_lines"
+}
+
+verify_legacy_rules() {
+	jq -e . "${RULE_FILE}" >/dev/null 2>&1 || die "invalid json: ${RULE_FILE}"
+	check_min_lines "${CURR_PATH}/gfwlist.txt" 3000 "rules/gfwlist.txt"
+	check_min_lines "${CURR_PATH}/gfwlist.conf" 6000 "rules/gfwlist.conf"
+	check_min_lines "${CURR_PATH}/chnroute.txt" 2000 "rules/chnroute.txt"
+	check_min_lines "${CURR_PATH}/chnlist.txt" 50000 "rules/chnlist.txt"
+	check_min_lines "${CURR_PATH}/cdn.txt" 50000 "rules/cdn.txt"
+	check_min_lines "${CURR_PATH}/apple_china.txt" 50 "rules/apple_china.txt"
+	check_min_lines "${CURR_PATH}/google_china.txt" 30 "rules/google_china.txt"
+	check_min_lines "${CURR_PATH}/cdn_test.txt" 30 "rules/cdn_test.txt"
+	local pair key fname expected actual
+	for pair in "gfwlist:gfwlist.conf" "gfwlist_txt:gfwlist.txt" "chnroute:chnroute.txt" "cdn_china:cdn.txt" "apple_china:apple_china.txt" "google_china:google_china.txt" "cdn_test:cdn_test.txt"; do
+		key="${pair%%:*}"
+		fname="${pair##*:}"
+		expected="$(jq -r ".${key}.md5 // empty" "${RULE_FILE}")"
+		actual="$(md5sum "${CURR_PATH}/${fname}" | awk '{print $1}')"
+		[ -n "$expected" ] && [ "$actual" = "$expected" ] || die "md5 mismatch for rules/${fname}: actual=${actual} json=${expected}"
+	done
+}
 
 prepare(){
 	echo CURR_PATH: ${CURR_PATH}
@@ -29,7 +84,9 @@ get_gfwlist(){
 		exit 1
 	fi
 
-	curl -4sk https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt >${CURR_PATH}/gfwlist_2.txt
+	safe_download "https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt" "${CURR_PATH}/gfwlist_2.txt" "gfwlist(pexcn)"
+	check_min_lines "${CURR_PATH}/gfwlist_1.txt" 1000 "gfwlist(Loukky)"
+	check_min_lines "${CURR_PATH}/gfwlist_2.txt" 1000 "gfwlist(pexcn)"
 
 	# merge list
 	cat ${CURR_PATH}/gfwlist_1.txt ${CURR_PATH}/gfwlist_2.txt ${CURR_PATH}/gfwlist_ext.txt | grep -Ev "([0-9]{1,3}[\.]){3}[0-9]{1,3}" | sort -u >${CURR_PATH}/gfwlist_merge.txt
@@ -97,7 +154,7 @@ get_chnroute_misakaio(){
 	# 项目地址：https://github.com/misakaio/chnroutes2
 	# 详情：This project uses BGP feed from various sources to provide more accurate and up-to-date CN routes.
 
-	curl -4sk https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt >${CURR_PATH}/chnroute_misakaio_tmp.txt
+	safe_download "https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt" "${CURR_PATH}/chnroute_misakaio_tmp.txt" "chnroute(misakaio)"
 
 	if [ ! -f "chnroute_misakaio_tmp.txt" ]; then
 		echo "chnroute_misakaio download faild!"
@@ -147,7 +204,7 @@ get_chnroute_cnisp(){
 	# 项目地址：https://github.com/gaoyifan/china-operator-ip
 	# 详情：依据中国网络运营商分类的IP地址库
 
-	curl -4sk https://raw.githubusercontent.com/17mon/china_ip_list/refs/heads/master/china_ip_list.txt >${CURR_PATH}/chnroute_cnisp_tmp.txt
+	safe_download "https://raw.githubusercontent.com/17mon/china_ip_list/refs/heads/master/china_ip_list.txt" "${CURR_PATH}/chnroute_cnisp_tmp.txt" "chnroute(cnisp)"
 
 	if [ ! -f "chnroute_cnisp_tmp.txt" ]; then
 		echo "chnroute_cnisp download faild!"
@@ -195,7 +252,10 @@ get_chnroute_cnisp(){
 get_chnroute_apnic(){
 	# chnroute_apnic.txt
 
-	curl -4sk http://ftp.apnic.net/apnic/stats/apnic/delegated-apnic-latest | awk -F\| '/CN\|ipv4/ { printf("%s/%d\n", $4, 32-log($5)/log(2)) }' > ${CURR_PATH}/chnroute_apnic_tmp.txt
+	safe_download "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest" "${CURR_PATH}/apnic_delegated_tmp.txt" "chnroute(apnic)"
+	grep -q '^apnic|CN|ipv4|' "${CURR_PATH}/apnic_delegated_tmp.txt" || die "apnic delegated missing CN ipv4 records"
+	awk -F'|' '$2=="CN" && $3=="ipv4" { printf("%s/%d\n", $4, 32-log($5)/log(2)) }' "${CURR_PATH}/apnic_delegated_tmp.txt" > "${CURR_PATH}/chnroute_apnic_tmp.txt"
+	rm -f "${CURR_PATH}/apnic_delegated_tmp.txt"
 	
 	if [ ! -f "chnroute_apnic_tmp.txt" ]; then
 		echo "chnroute_apnic download faild!"
@@ -246,7 +306,7 @@ get_chnroute_17mon(){
 	# 项目地址：https://github.com/17mon/china_ip_list
 	# ip来源：IPList for China by IPIP.NET
 
-	curl -4s https://raw.githubusercontent.com/17mon/china_ip_list/refs/heads/master/china_ip_list.txt >${CURR_PATH}/chnroute_17mon_tmp.txt
+	safe_download "https://raw.githubusercontent.com/17mon/china_ip_list/refs/heads/master/china_ip_list.txt" "${CURR_PATH}/chnroute_17mon_tmp.txt" "chnroute(17mon)"
 
 	if [ ! -f "chnroute_17mon_tmp.txt" ]; then
 		echo "chnroute_17mon download faild!"
@@ -296,7 +356,7 @@ get_chnroute_ipip(){
 	# chnroute_ipip.txt from ipip
 	# source: firehol/blocklist-ipsets
 
-	curl -4sk https://raw.githubusercontent.com/firehol/blocklist-ipsets/master/ipip_country/ipip_country_cn.netset >${CURR_PATH}/chnroute_ipip_tmp.txt
+	safe_download "https://raw.githubusercontent.com/firehol/blocklist-ipsets/refs/heads/master/ipip_country/ipip_country_cn.netset" "${CURR_PATH}/chnroute_ipip_tmp.txt" "chnroute(ipip)"
 
 	if [ ! -f "chnroute_ipip_tmp.txt" ]; then
 		echo "chnroute_ipip download faild!"
@@ -345,7 +405,7 @@ get_chnroute_maxmind(){
 	# chnroute_maxmind.txt from maxmind
 	# source: firehol/blocklist-ipsets
 
-	curl -4sk https://raw.githubusercontent.com/firehol/blocklist-ipsets/refs/heads/master/geolite2_country/country_cn.netset >${CURR_PATH}/chnroute_maxmind_tmp.txt
+	safe_download "https://raw.githubusercontent.com/firehol/blocklist-ipsets/refs/heads/master/geolite2_country/country_cn.netset" "${CURR_PATH}/chnroute_maxmind_tmp.txt" "chnroute(maxmind)"
 
 	if [ ! -f "chnroute_maxmind_tmp.txt" ]; then
 		echo "chnroute_maxmind download faild!"
@@ -433,9 +493,12 @@ get_chnlist(){
 	# chnlist.txt
 
 	# 1.download
-	curl -4sk https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/accelerated-domains.china.conf >${CURR_PATH}/chnlist.conf
-	curl -4sk https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/apple.china.conf >${CURR_PATH}/apple.china.conf
-	curl -4sk https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/google.china.conf >${CURR_PATH}/google.china.conf
+	safe_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/accelerated-domains.china.conf" "${CURR_PATH}/chnlist.conf" "chnlist(accelerated-domains)"
+	safe_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/apple.china.conf" "${CURR_PATH}/apple.china.conf" "apple.china.conf"
+	safe_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/google.china.conf" "${CURR_PATH}/google.china.conf" "google.china.conf"
+	grep -q '^server=/' "${CURR_PATH}/chnlist.conf" || die "chnlist.conf missing server=/ entries"
+	grep -q '^server=/' "${CURR_PATH}/apple.china.conf" || die "apple.china.conf missing server=/ entries"
+	grep -q '^server=/' "${CURR_PATH}/google.china.conf" || die "google.china.conf missing server=/ entries"
 	if [ ! -f "chnlist.conf" -o ! -f "apple.china.conf" -o ! -f "google.china.conf" ]; then
 		echo "chnlist download faild!"
 		exit 1
@@ -527,7 +590,8 @@ get_google(){
 
 get_cdn_test(){
 	# 1. get domain
-	curl -4sk https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/cdn-testlist.txt >${CURR_PATH}/cdn_test_tmp.txt
+	safe_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/cdn-testlist.txt" "${CURR_PATH}/cdn_test_tmp.txt" "cdn_test"
+	check_min_lines "${CURR_PATH}/cdn_test_tmp.txt" 30 "cdn_test"
 
 	# 2. compare
 	local md5sum1=$(md5sum ${CURR_PATH}/cdn_test_tmp.txt 2>/dev/null | sed 's/ /\n/g' | sed -n 1p)
@@ -604,6 +668,7 @@ get_rules(){
 	get_google
 	get_cdn_test
 	finish
+	verify_legacy_rules
 }
 
 case $1 in

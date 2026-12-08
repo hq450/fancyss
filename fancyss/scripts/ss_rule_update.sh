@@ -52,10 +52,10 @@ check_dat_content() {
 			return 1
 		}
 		local cn_got gfw_got blk_got rot_got cn_exp gfw_exp blk_exp rot_exp
-		cn_got=$(awk -F'\t' '$1=="cn"{print $2}' "$work/stat.tsv")
-		gfw_got=$(awk -F'\t' '$1=="gfw"{print $2}' "$work/stat.tsv")
-		blk_got=$(awk -F'\t' '$1=="block-list"{print $2}' "$work/stat.tsv")
-		rot_got=$(awk -F'\t' '$1=="rotlist"{print $2}' "$work/stat.tsv")
+		cn_got=$(awk -F'\t' 'tolower($1)=="cn"{print $2}' "$work/stat.tsv")
+		gfw_got=$(awk -F'\t' 'tolower($1)=="gfw"{print $2}' "$work/stat.tsv")
+		blk_got=$(awk -F'\t' 'tolower($1)=="block-list"{print $2}' "$work/stat.tsv")
+		rot_got=$(awk -F'\t' 'tolower($1)=="rotlist"{print $2}' "$work/stat.tsv")
 		cn_exp=$(jq -r '.site.cn.total // 0' "$work/online")
 		gfw_exp=$(jq -r '.site.gfw.total // 0' "$work/online")
 		blk_exp=$(jq -r '.site["block-list"].total // 0' "$work/online")
@@ -68,8 +68,8 @@ check_dat_content() {
 		;;
 	geoip.dat)
 		local v4_got v6_got v4_exp v6_exp
-		v4_got=$("$geotool_bin" geoip-stat -i "$file" -c cn --ipv4 2>/dev/null | awk -F'\t' '$1=="cn"{print $2}')
-		v6_got=$("$geotool_bin" geoip-stat -i "$file" -c cn --ipv6 2>/dev/null | awk -F'\t' '$1=="cn"{print $2}')
+		v4_got=$("$geotool_bin" geoip-stat -i "$file" -c cn --ipv4 2>/dev/null | awk -F'\t' 'tolower($1)=="cn"{print $2}')
+		v6_got=$("$geotool_bin" geoip-stat -i "$file" -c cn --ipv6 2>/dev/null | awk -F'\t' 'tolower($1)=="cn"{print $2}')
 		v4_exp=$(jq -r '.ip.cn.ipv4 // 0' "$work/online")
 		v6_exp=$(jq -r '.ip.cn.ipv6 // 0' "$work/online")
 		[ "${v4_got:-0}" = "$v4_exp" ] && [ "${v6_got:-0}" = "$v6_exp" ] || {

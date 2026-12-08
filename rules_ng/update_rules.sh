@@ -33,6 +33,48 @@ curl_common_args() {
 	fi
 }
 
+reject_bad_download() {
+	local file="$1"
+	local label="${2:-$file}"
+	[ -s "$file" ] || die "downloaded empty file: $label"
+	if LC_ALL=C grep -q $'\x00' "$file"; then
+		die "downloaded binary/corrupt payload: $label"
+	fi
+	if head -n 20 "$file" | grep -Eiq '<!doctype[[:space:]]+html|<html[[:space:]>]|<head[[:space:]>]|<title>|404:[[:space:]]*not[[:space:]]+found|502[[:space:]]+bad[[:space:]]+gateway|503[[:space:]]+service|access[[:space:]]+denied|rate[[:space:]]+limit|cf-error-details'; then
+		die "downloaded HTML/error page instead of rule data: $label"
+	fi
+}
+
+check_count_guard() {
+	local label="$1"
+	local new_count="$2"
+	local min_floor="$3"
+	local old_count="${4:-0}"
+	[[ "$new_count" =~ ^[0-9]+$ ]] || die "invalid count for $label: $new_count"
+	if [ "$new_count" -lt "$min_floor" ]; then
+		die "$label count too low: $new_count < min $min_floor"
+	fi
+	if [ "${ALLOW_LARGE_DROP:-0}" != "1" ] && [[ "$old_count" =~ ^[0-9]+$ ]] && [ "$old_count" -ge 50 ]; then
+		if [ $((new_count * 100)) -lt $((old_count * 60)) ]; then
+			die "$label count dropped sharply: $old_count -> $new_count (>40% drop; set ALLOW_LARGE_DROP=1 to override)"
+		fi
+	fi
+}
+
+filter_valid_domains() {
+	awk '
+	{
+		line = $0
+		gsub(/\r/, "", line)
+		sub(/#.*/, "", line)
+		gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+		line = tolower(line)
+		if (line == "") next
+		if (line ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) next
+		if (line ~ /^[a-z0-9-]+(\.[a-z0-9._-]+)*$/ && !seen[line]++) print line
+	}'
+}
+
 curl_download() {
 	local url="$1"
 	local out="$2"
@@ -42,6 +84,7 @@ curl_download() {
 		printf '==> %s\n' "$label" >&2
 	fi
 	curl "${CURL_ARGS[@]}" -o "$out" "$url"
+	reject_bad_download "$out" "${label:-$url}"
 }
 
 curl_stdout() {
@@ -174,6 +217,7 @@ update_generated_gz_rule() {
 	local tmp_gz
 	tmp_gz="$(mktemp)"
 	gzip_deterministic "$tmp_txt" "$tmp_gz"
+	gzip -t "$tmp_gz" || die "generated corrupt gzip for $gz_filename"
 
 	local md5_new
 	md5_new="$(md5_file "$tmp_gz")"
@@ -231,9 +275,11 @@ PY
 
 	curl_download "https://raw.githubusercontent.com/pexcn/daily/gh-pages/gfwlist/gfwlist.txt" "$list2" "download gfwlist extra (pexcn)"
 
+	check_count_guard "gfwlist(Loukky)" "$(line_count "$list1")" 1000 0
+	check_count_guard "gfwlist(pexcn)" "$(line_count "$list2")" 1000 0
+
 	cat "$list1" "$list2" \
-		| grep -Ev "([0-9]{1,3}[\\.]){3}[0-9]{1,3}" \
-		| sed '/^$/d' \
+		| filter_valid_domains \
 		| sort -u >"$merged"
 
 	# asus asd detect these domains
@@ -243,6 +289,7 @@ PY
 	sed -i '/m-team/d' "$merged"
 	sed -i '/windowsupdate/d' "$merged"
 
+	check_count_guard "gfwlist" "$(line_count "$merged")" 3000 "$(json_get '.gfwlist.count')"
 	update_generated_gz_rule "gfwlist" "gfwlist.gz" "$merged"
 	rm -f "${CURR_PATH}/gfwlist.txt" || true
 }
@@ -260,13 +307,18 @@ update_chnlist_and_related() {
 	curl_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/apple.china.conf" "$apple_conf" "download apple china domains"
 	curl_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/google.china.conf" "$google_conf" "download google china domains"
 
+	grep -q '^server=/' "$chn_conf" || die "accelerated-domains.china.conf missing server=/ entries"
+	grep -q '^server=/' "$apple_conf" || die "apple.china.conf missing server=/ entries"
+	grep -q '^server=/' "$google_conf" || die "google.china.conf missing server=/ entries"
+
 	cat "$chn_conf" "$apple_conf" "$google_conf" \
 		| sed '/^#/d' \
 		| sed 's/server=\/\.//g' \
 		| sed 's/server=\///g' \
 		| sed -r 's/\/\S{1,30}//g' \
-		| sed '/^$/d' \
+		| filter_valid_domains \
 		| sort -u >"$chn_txt"
+	check_count_guard "chnlist" "$(line_count "$chn_txt")" 50000 "$(json_get '.chnlist.count')"
 	update_generated_gz_rule "chnlist" "chnlist.gz" "$chn_txt"
 	rm -f "${CURR_PATH}/chnlist.txt" || true
 
@@ -275,8 +327,9 @@ update_chnlist_and_related() {
 		| sed 's/server=\/\.//g' \
 		| sed 's/server=\///g' \
 		| sed -r 's/\/\S{1,30}//g' \
-		| sed '/^$/d' \
+		| filter_valid_domains \
 		| sort -u >"$apple_txt"
+	check_count_guard "apple_china" "$(line_count "$apple_txt")" 50 "$(json_get '.apple_china.count')"
 	update_generated_txt_rule "apple_china" "apple_china.txt" "$apple_txt"
 
 	cat "$google_conf" \
@@ -284,20 +337,35 @@ update_chnlist_and_related() {
 		| sed 's/server=\/\.//g' \
 		| sed 's/server=\///g' \
 		| sed -r 's/\/\S{1,30}//g' \
-		| sed '/^$/d' \
+		| filter_valid_domains \
 		| sort -u >"$google_txt"
+	check_count_guard "google_china" "$(line_count "$google_txt")" 30 "$(json_get '.google_china.count')"
 	update_generated_txt_rule "google_china" "google_china.txt" "$google_txt"
 }
 
 update_cdn_test() {
 	local tmpdir="$1"
+	local raw="${tmpdir}/cdn_test_raw.txt"
 	local tmp="${tmpdir}/cdn_test.txt"
-	curl_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/cdn-testlist.txt" "$tmp" "download cdn test list"
+	curl_download "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/cdn-testlist.txt" "$raw" "download cdn test list"
+	filter_valid_domains <"$raw" | sort -u >"$tmp"
+	check_count_guard "cdn_test" "$(line_count "$tmp")" 30 "$(json_get '.cdn_test.count')"
 	update_generated_txt_rule "cdn_test" "cdn_test.txt" "$tmp"
 }
 
 count_ipv4_total() {
 	awk -F "/" '{if ($2 == "") $2 = 32;sum += 2^(32-$2)};END {printf "%.0f\n", sum}'
+}
+
+ensure_apnic_delegated() {
+	local tmpdir="$1"
+	local apnic_raw="${tmpdir}/delegated-apnic-latest"
+	if [ ! -s "$apnic_raw" ]; then
+		curl_download "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest" "$apnic_raw" "download apnic delegated"
+		grep -q '^apnic|CN|ipv4|' "$apnic_raw" || die "apnic delegated missing CN ipv4 records"
+		grep -q '^apnic|CN|ipv6|' "$apnic_raw" || die "apnic delegated missing CN ipv6 records"
+	fi
+	printf '%s\n' "$apnic_raw"
 }
 
 update_chnroute() {
@@ -308,37 +376,54 @@ update_chnroute() {
 	local ipip="${tmpdir}/ipip.txt"
 	local maxmind="${tmpdir}/maxmind.txt"
 	local merged="${tmpdir}/chnroute.txt"
+	local apnic_raw
+	apnic_raw="$(ensure_apnic_delegated "$tmpdir")"
 
 	curl_download "https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt" "$misakaio" "download chnroute source (misakaio)"
-	sed -i '/^#/d' "$misakaio"
+	sed -i '/^#/d;/^$/d' "$misakaio"
+	check_count_guard "chnroute(misakaio)" "$(line_count "$misakaio")" 500 0
 
-	curl_stdout "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest" "download chnroute source (apnic delegated)" \
-		| awk -F'|' '$2=="CN" && $3=="ipv4" { printf("%s/%d\n", $4, 32-log($5)/log(2)) }' >"$apnic"
+	awk -F'|' '$2=="CN" && $3=="ipv4" { printf("%s/%d\n", $4, 32-log($5)/log(2)) }' "$apnic_raw" >"$apnic"
+	check_count_guard "chnroute(apnic)" "$(line_count "$apnic")" 1000 0
 
 	curl_download "https://raw.githubusercontent.com/17mon/china_ip_list/refs/heads/master/china_ip_list.txt" "$mon17" "download chnroute source (17mon)"
-	sed -i '/^#/d' "$mon17"
+	sed -i '/^#/d;/^$/d' "$mon17"
+	check_count_guard "chnroute(17mon)" "$(line_count "$mon17")" 500 0
 
 	curl_download "https://raw.githubusercontent.com/firehol/blocklist-ipsets/refs/heads/master/ipip_country/ipip_country_cn.netset" "$ipip" "download chnroute source (firehol ipip)"
 	curl_download "https://raw.githubusercontent.com/firehol/blocklist-ipsets/refs/heads/master/geolite2_country/country_cn.netset" "$maxmind" "download chnroute source (firehol maxmind)"
 
 	# keep only valid ipv4 routes (CIDR or single IP), avoid accidental matches from non-data content
 	sed -i '/^#/d;/^$/d' "$ipip" "$maxmind"
+	check_count_guard "chnroute(ipip)" "$(line_count "$ipip")" 500 0
+	check_count_guard "chnroute(maxmind)" "$(line_count "$maxmind")" 500 0
+
 	cat "$misakaio" "$apnic" "$mon17" "$ipip" "$maxmind" \
-		| grep -E '^([0-9]{1,3}[\\.]){3}[0-9]{1,3}(/[0-9]{1,2})?$' \
+		| awk -F/ '
+			/^([0-9]{1,3}\.){3}[0-9]{1,3}(\/[0-9]{1,2})?$/ {
+				n = split($1, o, ".")
+				if (n != 4 || o[1]+0>255 || o[2]+0>255 || o[3]+0>255 || o[4]+0>255) next
+				if (NF == 2 && ($2+0 < 0 || $2+0 > 32)) next
+				print $0
+			}' \
 		| iprange >"$merged"
 
+	check_count_guard "chnroute" "$(line_count "$merged")" 2000 "$(json_get '.chnroute.count')"
 	local ip_count
-	ip_count="$(cat "$merged" | count_ipv4_total)"
+	ip_count="$(count_ipv4_total <"$merged")"
+	check_count_guard "chnroute_ips" "$ip_count" 100000000 "$(json_get '.chnroute.count_ip')"
 	update_generated_txt_rule "chnroute" "chnroute.txt" "$merged" "$ip_count"
 }
 
 update_chnroute6() {
 	local tmpdir="$1"
 	local tmp="${tmpdir}/chnroute6.txt"
-	curl_stdout "https://ftp.apnic.net/stats/apnic/delegated-apnic-latest" "download chnroute6 source (apnic delegated)" \
-		| awk -F'|' '$2=="CN" && $3=="ipv6" { printf("%s/%s\n", $4, $5) }' \
-		| sed '/^$/d' \
+	local apnic_raw
+	apnic_raw="$(ensure_apnic_delegated "$tmpdir")"
+	awk -F'|' '$2=="CN" && $3=="ipv6" { printf("%s/%s\n", $4, $5) }' "$apnic_raw" \
+		| grep -E '^[0-9a-fA-F:]+/[0-9]{1,3}$' \
 		| sort -u >"$tmp"
+	check_count_guard "chnroute6" "$(line_count "$tmp")" 500 "$(json_get '.chnroute6.count')"
 	update_generated_txt_rule "chnroute6" "chnroute6.txt" "$tmp"
 }
 
@@ -348,13 +433,24 @@ update_adslist() {
 	local raw="${tmpdir}/ads_domains.txt"
 
 	curl_download "https://anti-ad.net/domains.txt" "$raw" "download adslist (anti-ad)"
-	cat "$raw" \
-		| sed '/^#/d' \
-		| sed '/^$/d' \
-		| tr 'A-Z' 'a-z' \
-		| sort -u >"$tmp_txt"
-
+	filter_valid_domains <"$raw" | sort -u >"$tmp_txt"
+	check_count_guard "adslist" "$(line_count "$tmp_txt")" 20000 "$(json_get '.adslist.count')"
 	update_generated_gz_rule "adslist" "adslist.gz" "$tmp_txt"
+}
+
+verify_rules_ng_integrity() {
+	jq -e . "$RULE_FILE" >/dev/null 2>&1 || die "invalid json after update: $RULE_FILE"
+	local key name md5 actual
+	for key in gfwlist chnlist adslist chnroute chnroute6 apple_china google_china cdn_test udplist rotlist white_list black_list block_list; do
+		name="$(json_get ".$key.name")"
+		md5="$(json_get ".$key.md5")"
+		[ -n "$name" ] && [ -f "${CURR_PATH}/${name}" ] || die "missing rule file for $key: $name"
+		actual="$(md5_file "${CURR_PATH}/${name}")"
+		[ "$actual" = "$md5" ] || die "md5 mismatch for $name: actual=$actual json=$md5"
+		case "$name" in
+		*.gz) gzip -t "${CURR_PATH}/${name}" || die "corrupt gzip file: $name" ;;
+		esac
+	done
 }
 
 update_all() {
@@ -379,6 +475,7 @@ update_all() {
 	update_local_txt_rule "white_list" "white_list.txt"
 	update_local_txt_rule "black_list" "black_list.txt"
 	update_local_txt_rule "block_list" "block_list.txt"
+	verify_rules_ng_integrity
 }
 
 clean_generated() {

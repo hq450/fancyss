@@ -65,8 +65,99 @@ need_cmd curl
 
 cp -a "${SOURCE_ROOT}" "${RULES_ROOT}"
 
+reject_bad_download() {
+	local file="$1"
+	local label="${2:-$file}"
+	if [ ! -s "$file" ]; then
+		echo "downloaded empty file: ${label}" >&2
+		return 1
+	fi
+	if LC_ALL=C grep -q "$(printf '\0')" "$file" 2>/dev/null; then
+		echo "downloaded binary/corrupt payload: ${label}" >&2
+		return 1
+	fi
+	if head -n 20 "$file" | grep -Eiq '<!doctype[[:space:]]+html|<html[[:space:]>]|<head[[:space:]>]|<title>|404:[[:space:]]*not[[:space:]]+found|502[[:space:]]+bad[[:space:]]+gateway|503[[:space:]]+service|access[[:space:]]+denied|rate[[:space:]]+limit|cf-error-details'; then
+		echo "downloaded HTML/error page instead of rule data: ${label}" >&2
+		return 1
+	fi
+}
+
 fetch_url() {
-	curl -fsSL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 1 -o "$2" "$1"
+	curl -fsSL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 2 --retry-connrefused -o "$2" "$1" || return 1
+	reject_bad_download "$2" "$1"
+}
+
+check_category_guard() {
+	local family="$1"
+	local id="$2"
+	local new_file="$3"
+	local old_file="${SOURCE_ROOT}/${family}/${id}.txt"
+	local new_count old_count min_floor=1
+
+	new_count="$(awk 'END{print NR+0}' "$new_file")"
+	case "${family}:${id}" in
+	site:cn) min_floor=50000 ;;
+	site:gfw) min_floor=3000 ;;
+	site:proxy) min_floor=5000 ;;
+	site:block-list) min_floor=100 ;;
+	site:apple-cn) min_floor=50 ;;
+	site:google-cn) min_floor=30 ;;
+	site:cdn-test) min_floor=30 ;;
+	site:rotlist) min_floor=10 ;;
+	ip:cn) min_floor=2500 ;;
+	esac
+
+	if [ "${new_count}" -lt "${min_floor}" ]; then
+		echo "category ${family}/${id} count too low: ${new_count} < min ${min_floor}" >&2
+		return 1
+	fi
+
+	if [ "${ALLOW_LARGE_DROP:-0}" != "1" ] && [ -s "${old_file}" ]; then
+		old_count="$(awk 'END{print NR+0}' "$old_file")"
+		if [ "${old_count}" -ge 20 ] && [ $((new_count * 100)) -lt $((old_count * 60)) ]; then
+			echo "category ${family}/${id} dropped sharply: ${old_count} -> ${new_count} (>40% drop; set ALLOW_LARGE_DROP=1 to override)" >&2
+			return 1
+		fi
+	fi
+}
+
+verify_geodata_artifacts() {
+	local geotool_bin=""
+	geotool_bin="$(pick_host_geotool 2>/dev/null || true)"
+	[ -s "${RULES_ROOT}/dat/geosite.dat" ] || { echo "missing compiled geosite.dat" >&2; return 1; }
+	[ -s "${RULES_ROOT}/dat/geoip.dat" ] || { echo "missing compiled geoip.dat" >&2; return 1; }
+	jq -e . "${COUNTS_JSON}" >/dev/null 2>&1 || { echo "invalid rule_counts.json" >&2; return 1; }
+
+	local gs_actual gs_meta gi_actual gi_meta
+	gs_actual="$(md5sum "${RULES_ROOT}/dat/geosite.dat" | awk '{print $1}')"
+	gi_actual="$(md5sum "${RULES_ROOT}/dat/geoip.dat" | awk '{print $1}')"
+	gs_meta="$(jq -r '.dat["geosite.dat"].md5 // empty' "${COUNTS_JSON}")"
+	gi_meta="$(jq -r '.dat["geoip.dat"].md5 // empty' "${COUNTS_JSON}")"
+	[ -n "${gs_meta}" ] && [ "${gs_actual}" = "${gs_meta}" ] || { echo "geosite.dat md5 mismatch: ${gs_actual} vs ${gs_meta}" >&2; return 1; }
+	[ -n "${gi_meta}" ] && [ "${gi_actual}" = "${gi_meta}" ] || { echo "geoip.dat md5 mismatch: ${gi_actual} vs ${gi_meta}" >&2; return 1; }
+
+	if [ -n "${geotool_bin}" ]; then
+		"${geotool_bin}" stat -i "${RULES_ROOT}/dat/geosite.dat" -c cn,gfw,apple-cn,google-cn,block-list,rotlist,cdn-test > "${TMP_DIR}/verify_site.tsv" || {
+			echo "geotool stat verification failed on geosite.dat" >&2
+			return 1
+		}
+		for cat_name in cn gfw apple-cn google-cn block-list rotlist cdn-test; do
+			got="$(awk -F'\t' -v c="$cat_name" 'tolower($1)==c{print $2}' "${TMP_DIR}/verify_site.tsv")"
+			exp="$(jq -r --arg c "$cat_name" '.site[$c].total // 0' "${COUNTS_JSON}")"
+			if [ "${got:-0}" -le 0 ] || [ "${got:-0}" != "${exp}" ]; then
+				echo "geosite.dat verification failed for ${cat_name}: got=${got:-0} exp=${exp}" >&2
+				return 1
+			fi
+		done
+		v4_got="$("${geotool_bin}" geoip-stat -i "${RULES_ROOT}/dat/geoip.dat" -c cn --ipv4 | awk -F'\t' 'tolower($1)=="cn"{print $2}')"
+		v6_got="$("${geotool_bin}" geoip-stat -i "${RULES_ROOT}/dat/geoip.dat" -c cn --ipv6 | awk -F'\t' 'tolower($1)=="cn"{print $2}')"
+		v4_exp="$(jq -r '.ip.cn.ipv4 // 0' "${COUNTS_JSON}")"
+		v6_exp="$(jq -r '.ip.cn.ipv6 // 0' "${COUNTS_JSON}")"
+		if [ "${v4_got:-0}" -le 0 ] || [ "${v4_got:-0}" != "${v4_exp}" ] || [ "${v6_got:-0}" -le 0 ] || [ "${v6_got:-0}" != "${v6_exp}" ]; then
+			echo "geoip.dat verification failed for cn: v4=${v4_got:-0}/${v4_exp} v6=${v6_got:-0}/${v6_exp}" >&2
+			return 1
+		fi
+	fi
 }
 
 pick_host_geotool() {
@@ -455,6 +546,7 @@ build_asset_family() {
 			normalize_ip_plain < "$tmp_file" | sort -u > "${tmp_file}.norm"
 		fi
 		[ -s "${tmp_file}.norm" ] || { echo "empty category: $family/$id" >&2; exit 1; }
+		check_category_guard "$family" "$id" "${tmp_file}.norm" || exit 1
 		mv -f "${tmp_file}.norm" "$out_file"
 	done
 }
@@ -517,6 +609,7 @@ build_asset_family site
 build_asset_family ip
 FSS_GEODATA_ROOT="${RULES_ROOT}" "${SCRIPT_DIR}/build_geodata_fancyss.sh"
 build_count_summary
+verify_geodata_artifacts
 build_manifest
 cp -a "${RULES_ROOT}/." "${SOURCE_ROOT}/"
 mkdir -p "$(dirname "${MANIFEST_FILE}")"

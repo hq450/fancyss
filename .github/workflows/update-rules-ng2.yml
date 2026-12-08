@@ -1,0 +1,75 @@
+name: Update rules_ng2 (Twice Daily)
+
+on:
+  schedule:
+    # 04:30 CST and 16:30 CST (UTC+8) every day
+    - cron: "30 20,8 * * *"
+  workflow_dispatch:
+    inputs:
+      allow_large_drop:
+        description: "Allow >40% rule count drop (emergency override)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fancyss-rules-auto-update
+  cancel-in-progress: false
+
+jobs:
+  update-rules-ng2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout 3.0 branch
+        uses: actions/checkout@v4
+        with:
+          ref: "3.0"
+          fetch-depth: 1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl jq gzip
+
+      - name: Cache Go toolchain and module cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build_geodata
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-geodata-go-${{ hashFiles('scripts/ensure_local_go.sh', 'scripts/geodata/go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-geodata-go-
+
+      - name: Sync and compile rules_ng2 geodata assets
+        env:
+          ALLOW_LARGE_DROP: ${{ inputs.allow_large_drop == true && '1' || '0' }}
+        run: sh scripts/update_geodata_assets.sh
+
+      - name: Commit and push updated rules_ng2
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -z "$(git status --porcelain -- rules_ng2 fancyss/ss/rules_ng2 fancyss/res/shunt_manifest.json.js)" ]; then
+            echo "No changes in rules_ng2/, skipping commit."
+            exit 0
+          fi
+
+          STAMP="$(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M')"
+          git add -- rules_ng2 fancyss/ss/rules_ng2 fancyss/res/shunt_manifest.json.js
+          git commit -m "chore(rules_ng2): auto-update geodata assets (${STAMP})"
+
+          for attempt in 1 2 3; do
+            if git push origin HEAD:3.0; then
+              exit 0
+            fi
+            echo "Push failed (attempt ${attempt}), rebasing..."
+            git pull --rebase origin 3.0
+          done
+          exit 1
