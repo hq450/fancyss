@@ -7204,6 +7204,7 @@ apply_ss() {
 				echo_date "[hot-reload] 检测到 xray 配置已变化，回退为重启 xray 主进程。"
 				FSS_SKIP_XRAY_PORT_CLEANUP=""
 				kill_process
+				bootstrap_dns_first="0"
 			fi
 			start_xray
 		fi
