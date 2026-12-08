@@ -1,5 +1,14 @@
 fancyss Changelog
 
+3.5.31（20261208）
+   - update	NaïveProxy 升级至 v154.0.8037.49-5、TUIC 升级至 v2.1.0、Xray-core 升级至 v26.11.9-676eaf6。支持 XDRIVE 表单和完整 JSON、Hysteria2 跳端口、TUIC 原生配置，修复特殊字符凭据及传输参数往返。
+   - update	AnyTLS Zig 升级至 0.1.8，修复旧内核证书读取，对齐空闲会话复用、动态 padding 和建连总超时。更新随包 Zig 工具并核对旧内核兼容性。
+   - update	刷新域名、IPv4/IPv6、广告及分流分类规则。规则整批校验与回滚，插件和 Xray 在线升级校验 SHA256。
+   - add	支持本地 Clash YAML 导入。订阅增量更新保留未改变的节点，修复同域多账号的 UA、缓存及节点引用串用。
+   - add	Xray 分流支持热切换兜底、动态添加出站和同步 DNS，界面显示实际阶段与耗时。关闭热重载后保存会完整重启已启用的插件。
+   - fix	修复 DNS 劫持与 UDP 分流、ChinaDNS-NG 空闲首查、SmartDNS 订阅引导、活动 WAN 识别及故障切换回退。国内 DNS 组可选实际取得的运营商 IPv6 DNS。
+   - fix	修复 SS HTTP 混淆握手和 TLS 辅助进程恢复、缺少 jq 的启动提示、TUF-BE6500 型号识别及嵌套挂载空间判断。减少状态页与 ACL 读取产生的 DBus 写入。
+
 3.5.30（20260601）
    - update	Xray-core 升级到自编译 `v26.6.1-94ffd50`。
    - update	node-tool 升级到 0.1.16，全平台产物进入 binaries/node-tool。
