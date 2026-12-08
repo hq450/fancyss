@@ -16,6 +16,7 @@ fancyss Changelog
 		相关反馈 https://github.com/hq450/fancyss/issues/33901  ·  对照方案 https://github.com/hq450/fancyss/pull/33944
    - fix	修复部分 Shadowsocks HTTP 混淆节点连不上 simple-obfs 服务端的问题，启动、分流和测速均已适配。（d338132）
    - fix	修复宽带重拨后 Shadowsocks TLS 混淆辅助进程缺失时，插件未能将它重新启动的问题。https://github.com/hq450/fancyss/issues/33832
+   - fix	统一节点测速与启动链路对 Xray 已移除传输方式的校验提示，并完善 NaïveProxy 监听地址校验与 webtest-tool 构建配置。（b5b597c）
 
   订阅与节点管理
    - add	支持导入本地 Clash YAML 文件。导入的节点归入本地节点，重复项自动跳过；文件无效时保留现有节点和分流设置。https://github.com/hq450/fancyss/pull/33913
@@ -38,6 +39,9 @@ fancyss Changelog
    - fix	修复 TUF-BE6500 因固件上报的型号拼写不同而被拒绝安装的问题，full 和 lite 均可正确识别 IPQ64 包型。
 		https://github.com/hq450/fancyss/issues/33932  ·  https://github.com/hq450/fancyss/issues/33862
    - fix	修复 /jffs 或 /data 下还有其他挂载时，安装插件或运行 DNS 诊断误报空间不足的问题。https://github.com/hq450/fancyss/pull/33937
+   - fix	修复开启 IPv6 代理和 DNS 劫持后修改访问控制（ACL）保存失败的问题，局部应用现可正确校验并生效合法的 IPv6 DNAT 目标。（0d67a12）
+   - fix	安装或升级插件前先在停服和删旧文件之前预检 /jffs 空间，并计入 /jffs 与 /data 中旧版插件可回收空间及分流顺序；空间不足时保留现有文件、配置和自定义 P*.sh 触发脚本后退出。（b89a68f、3b5bbc7）
+   - fix	修复插件打包导出遗漏 ss-admin.js 及部分运行时脚本、规则与工具二进制的问题，导出包重装后管理页与功能可正常使用。（5996dda）
 
   借鉴 fancyss HND LTS 的改进
    感谢 astralmagic 维护 fancyss_hnd_LTS。以下改进参考了该项目的实现或测试思路，并在 fancyss 3.0 上适配。
@@ -58,6 +62,7 @@ fancyss Changelog
    - fix	修复点击“保存并应用”后兜底节点和分流规则已经保存、实际流量却仍走旧节点的问题。关闭热重载时，保存并应用会完整重启已启用的插件。（80854ee、3068217）
    - update	热切换兜底节点时会显示原节点、目标节点、当前步骤、耗时和切换结果；完整重启时显示详细日志。（c4fcd6a、d2115a4）
    - fix	修复部分机型分流面板的内存、流量和运行时长一直加载，以及“详细状态”打不开的问题。统一插件日志的时间格式。（78a189a、9bd5ebe）
+   - fix	修复插件或规则在线更新进行中并发触发更新时缺少反馈的问题，遇到更新锁占用时会明确提示而不干扰正在执行的更新。（2c3291a）
 
 3.5.30（20260601）
    - update	Xray-core 升级到自编译 `v26.6.1-94ffd50`。
