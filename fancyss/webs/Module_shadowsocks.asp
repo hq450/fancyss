@@ -7940,6 +7940,23 @@ function schedule_realtime_log_start(delayMs){
 		get_realtime_log();
 	}, delayMs || 1500);
 }
+function clear_realtime_log_start(){
+	if (realtimeLogStartTimer){
+		clearTimeout(realtimeLogStartTimer);
+		realtimeLogStartTimer = null;
+	}
+}
+function dismiss_loading_bar_without_refresh(){
+	x = -1;
+	checkss = 0;
+	if (typeof E === "function" && E("LoadingBar")){
+		E("LoadingBar").style.visibility = "hidden";
+	}
+	if (typeof document !== "undefined" && document.getElementsByTagName){
+		var htmlEls = document.getElementsByTagName("html");
+		if (htmlEls && htmlEls[0]) htmlEls[0].style.overflow = "";
+	}
+}
 function get_text_file_poll_state(key){
 	if (!textFilePollStates[key]){
 		textFilePollStates[key] = {
@@ -8040,11 +8057,15 @@ function push_data(script, arg, obj, flag){
 		}
 	}
 	function success(response) {
-		if (script === "ss_rule_update.sh" && response.result === "busy") {
-			layer.msg("已有更新任务正在执行，请稍后重试。");
+		if (/^(ss_rule_update\.sh|ss_update\.sh|ss_xray\.sh)$/.test(String(script || "")) && response && response.result === "busy") {
+			clear_realtime_log_start();
+			if (!flag) dismiss_loading_bar_without_refresh();
+			if (typeof layer !== "undefined" && layer.msg) {
+				layer.msg("已有更新任务正在执行，请稍后重试。");
+			}
 			return;
 		}
-		if(response.result != id) return;
+		if(!response || response.result != id) return;
 		if(flag == "1") refreshpage();
 		else if(flag != "2" && actionProfile.logMode != "realtime") get_realtime_log();
 	}

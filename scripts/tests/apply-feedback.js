@@ -136,3 +136,65 @@ const frames = ["【配置请求 #23】", "运行日志", "【20261207 22:12:07�
 for (const data of frames) wire.onmessage({data});
 assert.deepStrictEqual(received, frames);
 console.log("Hot reload, full/forced restart, request isolation and log-only failures passed");
+
+// Concurrent update requests (ss_update.sh, ss_xray.sh, ss_rule_update.sh) must clear log timers,
+// hide LoadingBar without refreshing, and show the busy toast when backend returns "busy".
+const aspSource = fs.readFileSync(path.join(__dirname, "../../fancyss/webs/Module_shadowsocks.asp"), "utf8");
+function extractAspFn(name) {
+	const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n\\}`, "m");
+	const m = aspSource.match(re);
+	assert(m, `missing function ${name} in Module_shadowsocks.asp`);
+	return m[0];
+}
+const pushSnippet = [
+	"var realtimeLogStartTimer = null;",
+	"var x = 0, checkss = 0;",
+	extractAspFn("get_backend_action_profile"),
+	extractAspFn("schedule_realtime_log_start"),
+	extractAspFn("clear_realtime_log_start"),
+	extractAspFn("dismiss_loading_bar_without_refresh"),
+	extractAspFn("push_data")
+].join("\n");
+
+function runUpdatePush(script, busy) {
+	const loadingBar = {style:{visibility:"hidden"}}, logBox = {value:"old"}, htmlEl = {style:{overflow:""}};
+	const toasts = [], timers = new Map();
+	let nextTimerId = 1, refreshed = 0, logStarted = 0, loadingShown = 0;
+	const ctx = {
+		E: key => key === "LoadingBar" ? loadingBar : (key === "log_content3" ? logBox : null),
+		document: {getElementsByTagName: tag => tag === "html" ? [htmlEl] : []},
+		layer: {msg: m => toasts.push(m)},
+		showSSLoadingBar() { loadingShown++; loadingBar.style.visibility = "visible"; htmlEl.style.overflow = "hidden"; },
+		refreshpage() { refreshed++; },
+		get_realtime_log() { logStarted++; },
+		setTimeout(fn) { const id = nextTimerId++; timers.set(id, fn); return id; },
+		clearTimeout(id) { timers.delete(id); },
+		$: {
+			ajax(opts) {
+				const req = JSON.parse(opts.data);
+				opts.success({result: busy ? "busy" : req.id});
+			}
+		}
+	};
+	vm.runInNewContext(pushSnippet, ctx);
+	ctx.push_data(script, "update", {ss_basic_action: "7"});
+	for (const fn of Array.from(timers.values())) fn();
+	return {loadingShown, loadingBar, htmlEl, toasts, refreshed, logStarted, timerCount: timers.size, timerVar: ctx.realtimeLogStartTimer};
+}
+
+for (const script of ["ss_update.sh", "ss_xray.sh", "ss_rule_update.sh"]) {
+	const r = runUpdatePush(script, true);
+	assert.strictEqual(r.loadingShown, 1);
+	assert.strictEqual(r.loadingBar.style.visibility, "hidden");
+	assert.strictEqual(r.htmlEl.style.overflow, "");
+	assert.strictEqual(r.refreshed, 0);
+	assert.strictEqual(r.logStarted, 0);
+	assert.strictEqual(r.timerCount, 0);
+	assert.strictEqual(r.timerVar, null);
+	assert.deepStrictEqual(r.toasts, ["已有更新任务正在执行，请稍后重试。"]);
+}
+const acceptedUpdate = runUpdatePush("ss_update.sh", false);
+assert.strictEqual(acceptedUpdate.loadingBar.style.visibility, "visible");
+assert.strictEqual(acceptedUpdate.logStarted, 1);
+assert.deepStrictEqual(acceptedUpdate.toasts, []);
+console.log("Concurrent online update busy handling passed");
