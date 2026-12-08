@@ -4,7 +4,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-for fn in hot_list_outbounds hot_add_outbounds hot_remove_added; do
+for fn in hot_list_outbounds hot_add_outbounds hot_remove_added hot_replace_rules; do
 	sed -n "/^$fn() {/,/^}/p" "$repo/fancyss/scripts/ss_shunt_hot_reload.sh" >>functions.sh
 done
 source functions.sh
@@ -54,4 +54,41 @@ for fault in rejected lost_reply collision none; do
 		cmp before.tags live
 	fi
 done
-echo 'Verified batch addition, rejected calls, lost replies and tag ownership'
+
+# Verify xapi-tool fast paths and fallback behavior for list-outbound & replace-rules.
+hot_check_live_rules() { echo check >>calls.log; return 0; }
+xapi_list_ok=yes; xapi_replace_rc=0; : >calls.log
+run() {
+	if [[ $1 = env ]]; then shift 2; fi
+	case "$1:$2:${3:-}" in
+	xapi-tool:handler-list-outbound:--server)
+		[[ $xapi_list_ok == yes ]] || return 1
+		printf '%s\n' direct proxy1 ;;
+	xray:api:lso)
+		echo lso >>calls.log
+		printf '{"outbounds":[{"tag":"direct"},{"tag":"proxy1"}]}\n' ;;
+	xapi-tool:routing-replace-rules:--server)
+		return "$xapi_replace_rc" ;;
+	xray:api:adrules)
+		echo adrules >>calls.log
+		return 0 ;;
+	*) return 1 ;;
+	esac
+}
+hot_list_outbounds fast.tags
+diff -u <(printf '%s\n' direct proxy1) fast.tags
+[[ $(grep -c '^lso$' calls.log || true) -eq 0 ]]
+xapi_list_ok=no
+hot_list_outbounds fallback.tags
+[[ $(grep -c '^lso$' calls.log || true) -eq 1 ]]
+
+xapi_replace_rc=0
+hot_replace_rules next.json
+[[ $(grep -c '^adrules$' calls.log || true) -eq 0 && $(grep -c '^check$' calls.log || true) -eq 1 ]]
+xapi_replace_rc=3
+hot_replace_rules next.json
+[[ $(grep -c '^adrules$' calls.log || true) -eq 1 && $(grep -c '^check$' calls.log || true) -eq 2 ]]
+xapi_replace_rc=1
+if hot_replace_rules next.json; then exit 1; fi
+[[ $(grep -c '^adrules$' calls.log || true) -eq 1 && $(grep -c '^check$' calls.log || true) -eq 2 ]]
+echo 'Verified batch addition, rejected calls, lost replies, tag ownership, and xapi-tool fast paths'

@@ -286,7 +286,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 	var deadline = Date.now() + 240000;
 	function retry() {
 		if (Date.now() >= deadline) unavailable();
-		else setTimeout(poll, fullLog ? 1000 : 500);
+		else setTimeout(poll, fullLog ? 1000 : 250);
 	}
 	if (logOnly) showLog();
 	fssAdminControl(id, [action], fields, poll, function(message) {

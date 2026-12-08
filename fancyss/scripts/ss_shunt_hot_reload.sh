@@ -1,7 +1,9 @@
 #!/bin/sh
 
+FSS_BASE_EAGER_NODE_ENV=0
+FSS_BASE_SKIP_ACL_INIT=1
 source /koolshare/scripts/ss_base.sh
-source /koolshare/scripts/ss_node_shunt.sh
+fss_require_shunt_lib >/dev/null 2>&1 || source /koolshare/scripts/ss_node_shunt.sh
 . /koolshare/scripts/ss_partial_apply.sh
 
 XRAY_API_SERVER="127.0.0.1:10085"
@@ -166,6 +168,11 @@ hot_core_id() {
 }
 
 hot_list_outbounds() {
+	if [ -n "${XAPI_TOOL_BIN:-}" ] &&
+		run "$XAPI_TOOL_BIN" handler-list-outbound --server "$XRAY_API_SERVER" >"$1" 2>/dev/null &&
+		[ -s "$1" ]; then
+		return 0
+	fi
 	# lso includes credentials. Only retain tags and reject empty or malformed responses.
 	run "$XRAY_BIN" api lso --server="$XRAY_API_SERVER" 2>/dev/null |
 		jq -ers 'select(length==1) | .[0].outbounds | arrays | select(length>0) | .[].tag' >"$1" &&
@@ -186,7 +193,7 @@ hot_render_rules() (
 	unset FSS_SHUNT_RUNTIME_READY FSS_SHUNT_RUNTIME_READY_KEY
 	# Reading a candidate must not heal references in the saved configuration.
 	fss_shunt_sync_identity_shadows() { :; }
-	local target
+	local target preload_ids=""
 	if [ -n "$ss_basic_shunt_rules" ]; then
 		printf '%s' "$ss_basic_shunt_rules" | base64 -d >"$HOT_WORK/request.json" || return 1
 	else
@@ -196,6 +203,13 @@ hot_render_rules() (
 		((.id // "")|tostring|length>0 and test("^[^/|[:cntrl:]]+$")))' "$HOT_WORK/request.json" >/dev/null || return 1
 	jq -r '.[] | select((.enabled // 1 | tostring)!="0") | .target_node_id // empty' \
 		"$HOT_WORK/request.json" >"$HOT_WORK/requested" || return 1
+	while IFS= read -r target; do
+		case "$target" in ''|*[!0-9]*) continue ;; esac
+		preload_ids="${preload_ids:+${preload_ids} }${target}"
+	done <"$HOT_WORK/requested"
+	target="$(fss_shunt_get_configured_default_target 2>/dev/null || true)"
+	case "$target" in ''|*[!0-9]*) ;; *) preload_ids="${preload_ids:+${preload_ids} }${target}" ;; esac
+	[ -n "$preload_ids" ] && type fss_shunt_preload_supported_nodes >/dev/null 2>&1 && fss_shunt_preload_supported_nodes $preload_ids
 	while IFS= read -r target; do
 		[ -n "$target" ] || continue
 		fss_shunt_target_is_special "$target" || fss_shunt_target_is_proxy_node "$target" || {
@@ -220,7 +234,7 @@ hot_render_rules() (
 )
 
 hot_prepare_outbounds() {
-	local tag id tool stamp current_id current_tag artifact="$HOT_WORK/artifacts"
+	local tag id tool stamp current_id current_tag artifact="$HOT_WORK/artifacts" cur_node_ts="" saved_node_ts=""
 	# SOCKS, status probes and the DNS relay always use a proxy, including
 	# when the general fallback is DIRECT. Match the full startup selection.
 	current_id=$(fss_shunt_get_default_node_id) || return 1
@@ -228,12 +242,19 @@ hot_prepare_outbounds() {
 	current_tag="proxy$current_id"
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
 	jq -er --arg current "$current_tag" 'map(.outboundTag) + [$current] | unique[]' "$HOT_WORK/rules.json" >"$HOT_WORK/wanted" || return 1
+	jq -r '.outbounds[].tag // empty' "$XRAY_CONFIG" >"$HOT_WORK/config.tags" || return 1
+	cur_node_ts=$(fss_get_node_config_ts 2>/dev/null || echo 0)
+	[ -r "$HOT_STATE_DIR/node_ts" ] && saved_node_ts=$(cat "$HOT_STATE_DIR/node_ts" 2>/dev/null || true)
 	: >"$HOT_WORK/missing"
 	: >"$HOT_WORK/changed"
 	while IFS= read -r tag; do
 		if grep -Fxq "$tag" "$HOT_WORK/before.tags"; then
-			jq -e --arg t "$tag" 'any(.outbounds[]; .tag==$t)' "$XRAY_CONFIG" >/dev/null || return 1
+			grep -Fxq "$tag" "$HOT_WORK/config.tags" || return 1
 			case "$tag" in proxy*)
+				if [ -n "$cur_node_ts" ] && [ "$cur_node_ts" != "0" ] && [ "$cur_node_ts" = "$saved_node_ts" ] &&
+					grep -Eq "^$tag " "$HOT_STATE_DIR/stamps" 2>/dev/null; then
+					continue
+				fi
 				stamp=$(hot_node_stamp "${tag#proxy}") || return 1
 				grep -Fxq "$tag $stamp" "$HOT_STATE_DIR/stamps" || echo "${tag#proxy}" >>"$HOT_WORK/changed" ;;
 			esac
@@ -248,7 +269,7 @@ hot_prepare_outbounds() {
 	: >"$HOT_WORK/additions"
 	cat "$HOT_WORK/missing" "$HOT_WORK/changed" >"$HOT_WORK/build.ids" || return 1
 	if [ -s "$HOT_WORK/build.ids" ]; then
-		tool=$(fss_pick_node_tool) && fss_refresh_node_json_cache &&
+		tool=$(fss_pick_node_tool) &&
 			"$tool" runtime-artifact --profile shunt --effective --ids-file "$HOT_WORK/build.ids" \
 				--output-dir "$artifact" >"$HOT_WORK/builder.log" 2>&1 || return 1
 		# Editing another part of the form may normalize a full-JSON node.
@@ -327,6 +348,19 @@ hot_add_outbounds() {
 }
 
 hot_replace_rules() {
+	local rc=0
+	if [ -n "${XAPI_TOOL_BIN:-}" ]; then
+		rc=0
+		run "$XAPI_TOOL_BIN" routing-replace-rules --server "$XRAY_API_SERVER" --config "$1" >"$HOT_WORK/adrules.log" 2>&1 || rc=$?
+		if [ "$rc" = 0 ]; then
+			hot_check_live_rules "$1"
+			return $?
+		fi
+		# Exit 3 means an unsupported rule construct; fall back to xray api adrules.
+		if [ "$rc" != 3 ] && ! grep -Eq "InvalidArguments|Usage:" "$HOT_WORK/adrules.log" 2>/dev/null; then
+			return "$rc"
+		fi
+	fi
 	run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api adrules \
 		--server="$XRAY_API_SERVER" "$1" >/dev/null 2>&1 && hot_check_live_rules "$1"
 }
@@ -358,11 +392,11 @@ hot_backup() {
 	local item
 	mkdir -p "$HOT_WORK/old/rules" || return 1
 	for item in active_rules.tsv target_nodes.txt runtime.meta proxy.meta hot_reload_state.tsv; do
-		hot_copy "$FSS_SHUNT_RUNTIME_DIR/$item" "$HOT_WORK/old/$item" || return 1
+		[ ! -f "$FSS_SHUNT_RUNTIME_DIR/$item" ] || cp "$FSS_SHUNT_RUNTIME_DIR/$item" "$HOT_WORK/old/$item" || return 1
 	done
 	cp -R "$FSS_SHUNT_RUNTIME_RULE_DIR/." "$HOT_WORK/old/rules/" &&
-		hot_copy "$FSS_SHUNT_RUNTIME_PROXY_FILE" "$HOT_WORK/old.domains" &&
-		hot_copy "$FSS_SHUNT_RULES_FILE" "$HOT_WORK/old.mirror" &&
+		{ [ ! -f "$FSS_SHUNT_RUNTIME_PROXY_FILE" ] || cp "$FSS_SHUNT_RUNTIME_PROXY_FILE" "$HOT_WORK/old.domains"; } &&
+		{ [ ! -f "$FSS_SHUNT_RULES_FILE" ] || cp "$FSS_SHUNT_RULES_FILE" "$HOT_WORK/old.mirror"; } &&
 		cp "$XRAY_CONFIG" "$HOT_WORK/old.json"
 }
 
@@ -410,6 +444,12 @@ hot_rollback() {
 }
 
 hot_apply_transaction() {
+	local cur_hint=""
+	if type fss_resolve_current_node_id >/dev/null 2>&1; then
+		fss_resolve_current_node_id >/dev/null 2>&1 || true
+		cur_hint="${FSS_CURRENT_NODE_ID_RESULT:-}"
+	fi
+	[ -n "$cur_hint" ] && type fss_shunt_preload_supported_nodes >/dev/null 2>&1 && fss_shunt_preload_supported_nodes "$cur_hint"
 	apply_progress shunt "生成分流配置"
 	hot_render_rules || { hot_log "生成分流规则失败。"; return 1; }
 	apply_progress shunt "校验 Xray 活动路由"
@@ -435,6 +475,7 @@ hot_apply_transaction() {
 	hot_copy "$HOT_WORK/next.json" "$XRAY_CONFIG" || return 1
 	if [ -s "$HOT_WORK/helpers" ]; then cat "$HOT_WORK/helpers" >>"$HOT_STATE_DIR/helpers" || return 1; fi
 	mv -f "$HOT_WORK/new.stamps" "$HOT_STATE_DIR/stamps" || return 1
+	fss_get_node_config_ts 2>/dev/null >"$HOT_STATE_DIR/node_ts" || :
 	return 0
 }
 
@@ -489,7 +530,9 @@ seed)
 	jq -r '.outbounds[].tag|select(test("^proxy[0-9]+$"))' "$XRAY_CONFIG" >"$HOT_STATE_DIR/seed.tags" || exit 1
 	while read -r tag; do
 		stamp=$(hot_node_stamp "${tag#proxy}") && echo "$tag $stamp" || exit 1
-	done <"$HOT_STATE_DIR/seed.tags" >"$HOT_STATE_DIR/stamps" && hot_core_id >"$HOT_STATE_DIR/core" ;;
+	done <"$HOT_STATE_DIR/seed.tags" >"$HOT_STATE_DIR/stamps" &&
+		fss_get_node_config_ts 2>/dev/null >"$HOT_STATE_DIR/node_ts" &&
+		hot_core_id >"$HOT_STATE_DIR/core" ;;
 clear) hot_stop_helpers "$HOT_STATE_DIR/helpers"; hot_stop_helpers "$HOT_WORK/helpers"; rm -rf "$HOT_STATE_DIR" ;;
 *) exit 1 ;;
 esac

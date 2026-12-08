@@ -47,6 +47,7 @@ FSS_SHUNT_DAT_DIR="${FSS_SHUNT_RULES_ROOT}/dat"
 FSS_SHUNT_GEOSITE_FILE="${FSS_SHUNT_DAT_DIR}/geosite.dat"
 FSS_SHUNT_GEOIP_FILE="${FSS_SHUNT_DAT_DIR}/geoip.dat"
 FSS_SHUNT_GEOTOOL_BIN="${KSROOT}/bin/geotool"
+FSS_SHUNT_PRESET_CACHE_DIR="/tmp/fancyss_shunt_preset_cache"
 FSS_SHUNT_WEBTEST_HELPER="${KSROOT}/scripts/ss_webtest.sh"
 FSS_SCRIPT_DIR="${KSROOT}/scripts"
 
@@ -434,10 +435,36 @@ fss_shunt_custom_preset_get() {
 
 fss_shunt_is_custom_preset() {
 	local preset_id="$1"
-	local val=""
+	local raw_b64="${ss_basic_shunt_custom_presets}"
+	local decoded=""
+	local jq_bin=""
+	local ids=""
 
-	val="$(fss_shunt_custom_preset_get "${preset_id}" "id" 2>/dev/null)"
-	[ -n "${val}" ]
+	[ -n "${preset_id}" ] || return 1
+	[ -n "${raw_b64}" ] || raw_b64="$(dbus get ${FSS_SHUNT_CUSTOM_PRESETS_DBUS_KEY})"
+	case "${raw_b64}" in
+	""|"W10="|"W10")
+		return 1
+		;;
+	esac
+	if [ "${FSS_SHUNT_CUSTOM_PRESET_IDS_B64:-}" != "${raw_b64}" ]; then
+		FSS_SHUNT_CUSTOM_PRESET_IDS_B64="${raw_b64}"
+		FSS_SHUNT_CUSTOM_PRESET_IDS_CACHE=""
+		decoded="$(fss_b64_decode "${raw_b64}" 2>/dev/null)"
+		jq_bin="$(fss_pick_jq_bin)"
+		if [ -n "${decoded}" ] && [ -n "${jq_bin}" ]; then
+			ids="$(printf '%s' "${decoded}" | "${jq_bin}" -r '.[]? | .id // empty' 2>/dev/null | tr '\n' ' ')"
+			FSS_SHUNT_CUSTOM_PRESET_IDS_CACHE=" ${ids} "
+		fi
+	fi
+	case "${FSS_SHUNT_CUSTOM_PRESET_IDS_CACHE:-}" in
+	*" ${preset_id} "*)
+		return 0
+		;;
+	*)
+		return 1
+		;;
+	esac
 }
 
 fss_shunt_custom_domain_to_tokens() {
@@ -697,6 +724,36 @@ EOF
 	printf '%s|%s\n' "${node_type}" "${ss_obfs}"
 }
 
+fss_shunt_preload_supported_nodes() {
+	local ids_csv=""
+	local id=""
+	local node_tool=""
+	local jq_bin=""
+	local ok_ids=""
+
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
+	for id in "$@"; do
+		case "${id}" in ''|*[!0-9]*) continue ;; esac
+		case " ${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} " in *" ${id} "*) continue ;; esac
+		case ",${ids_csv}," in *",${id},"*) continue ;; esac
+		ids_csv="${ids_csv:+${ids_csv},}${id}"
+	done
+	[ -n "${ids_csv}" ] || return 0
+	node_tool="$(fss_pick_node_tool 2>/dev/null)" || return 0
+	jq_bin="$(fss_pick_jq_bin 2>/dev/null)" || return 0
+	ok_ids="$("${node_tool}" node2json --ids "${ids_csv}" --format jsonl 2>/dev/null | "${jq_bin}" -r '
+		(._id // .id // "" | tostring) as $id
+		| (.type // "" | tostring) as $t
+		| (.ss_obfs // "" | tostring) as $o
+		| select($id != "")
+		| select($t == "3" or $t == "4" or $t == "5" or $t == "8" or ($t == "0" and ($o == "" or $o == "0" or $o == "http")))
+		| $id
+	' 2>/dev/null | tr '\n' ' ')"
+	if [ -n "${ok_ids}" ]; then
+		FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${ok_ids}"
+	fi
+}
+
 fss_shunt_node_supported() {
 	local node_id="$1"
 	local node_type=""
@@ -706,6 +763,11 @@ fss_shunt_node_supported() {
 	local cache_fields=""
 
 	[ -n "${node_id}" ] || return 1
+	case " ${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} " in
+	*" ${node_id} "*)
+		return 0
+		;;
+	esac
 	schema="$(fss_detect_storage_schema 2>/dev/null)"
 	if [ "${schema}" = "2" ]; then
 		cache_fields="$(fss_shunt_get_node_index_fields "${node_id}" 2>/dev/null)"
@@ -726,9 +788,14 @@ fss_shunt_node_supported() {
 		if [ "${schema}" != "2" ]; then
 			ss_obfs="$(fss_get_node_field_plain "${node_id}" ss_obfs)"
 		fi
-		[ -z "${ss_obfs}" ] || [ "${ss_obfs}" = "0" ] || [ "${ss_obfs}" = "http" ]
+		if [ -z "${ss_obfs}" ] || [ "${ss_obfs}" = "0" ] || [ "${ss_obfs}" = "http" ]; then
+			FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
+			return 0
+		fi
+		return 1
 		;;
 	3|4|5|8)
+		FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
 		return 0
 		;;
 	*)
@@ -738,17 +805,25 @@ fss_shunt_node_supported() {
 }
 
 fss_shunt_target_is_direct() {
-	local target="$1"
-
-	[ -n "${target}" ] || return 1
-	[ "$(printf '%s' "${target}" | tr 'a-z' 'A-Z')" = "${FSS_SHUNT_DIRECT_TARGET}" ]
+	case "${1:-}" in
+	[Dd][Ii][Rr][Ee][Cc][Tt])
+		return 0
+		;;
+	*)
+		return 1
+		;;
+	esac
 }
 
 fss_shunt_target_is_reject() {
-	local target="$1"
-
-	[ -n "${target}" ] || return 1
-	[ "$(printf '%s' "${target}" | tr 'a-z' 'A-Z')" = "${FSS_SHUNT_REJECT_TARGET}" ]
+	case "${1:-}" in
+	[Rr][Ee][Jj][Ee][Cc][Tt])
+		return 0
+		;;
+	*)
+		return 1
+		;;
+	esac
 }
 
 fss_shunt_target_is_special() {
@@ -1031,6 +1106,94 @@ fss_shunt_write_proxy_meta() {
 	mv -f "${tmp_file}" "${FSS_SHUNT_PROXY_META_FILE}"
 }
 
+fss_shunt_preset_cache_stamp() {
+	ls -l "${FSS_SHUNT_GEOSITE_FILE}" "${FSS_SHUNT_GEOIP_FILE}" "${FSS_SHUNT_META_PRESETS_FILE}" 2>/dev/null |
+		awk '{printf "%s|%s|%s|%s|%s\n", $5, $6, $7, $8, $NF}'
+}
+
+fss_shunt_ensure_preset_cache() {
+	local stamp="" old_stamp=""
+	fss_shunt_dat_store_ready || return 1
+	[ -f "${FSS_SHUNT_META_PRESETS_FILE}" ] || return 1
+	stamp="$(fss_shunt_preset_cache_stamp)"
+	[ -n "${stamp}" ] || return 1
+	if [ -f "${FSS_SHUNT_PRESET_CACHE_DIR}/stamp" ]; then
+		old_stamp="$(cat "${FSS_SHUNT_PRESET_CACHE_DIR}/stamp" 2>/dev/null || true)"
+		if [ "${old_stamp}" = "${stamp}" ]; then
+			return 0
+		fi
+	fi
+	rm -rf "${FSS_SHUNT_PRESET_CACHE_DIR}" >/dev/null 2>&1
+	mkdir -p "${FSS_SHUNT_PRESET_CACHE_DIR}" >/dev/null 2>&1 || return 1
+	printf '%s\n' "${stamp}" > "${FSS_SHUNT_PRESET_CACHE_DIR}/stamp" || return 1
+}
+
+fss_shunt_warm_builtin_preset_cache() {
+	local rules_file="$1"
+	local sep="$(printf '\037')"
+	local rule_id="" source_type="" preset="" custom_b64="" target_id="" remark=""
+	local missing_list="" jq_bin="" geotool_bin="" plan_file="" map_file=""
+	local p_id="" site_csv="" ip_csv=""
+
+	[ -s "${rules_file}" ] || return 0
+	fss_shunt_ensure_preset_cache || return 0
+	while IFS="${sep}" read -r rule_id source_type preset custom_b64 target_id remark
+	do
+		[ "${source_type}" = "builtin" ] || continue
+		[ -n "${preset}" ] || continue
+		case "${preset}" in *[!A-Za-z0-9._-]*) continue ;; esac
+		fss_shunt_is_custom_preset "${preset}" && continue
+		[ -f "${FSS_SHUNT_PRESET_CACHE_DIR}/${preset}.ready" ] && continue
+		case " ${missing_list} " in *" ${preset} "*) continue ;; esac
+		missing_list="${missing_list:+${missing_list} }${preset}"
+	done < "${rules_file}"
+	[ -n "${missing_list}" ] || return 0
+
+	jq_bin="$(fss_pick_jq_bin)" || return 0
+	geotool_bin="$(fss_shunt_pick_geotool)" || return 0
+	plan_file="${FSS_SHUNT_PRESET_CACHE_DIR}/.plan.$$"
+	map_file="${FSS_SHUNT_PRESET_CACHE_DIR}/.map.$$"
+	: > "${plan_file}" || return 0
+	"${jq_bin}" -r --arg wanted " ${missing_list} " '
+		.[]?
+		| (.id // "") as $id
+		| select($id != "" and ($wanted | contains(" " + $id + " ")))
+		| "\($id)|\((.site // []) | join(","))|\((.ip // []) | join(","))"
+	' "${FSS_SHUNT_META_PRESETS_FILE}" 2>/dev/null > "${map_file}" || { rm -f "${plan_file}" "${map_file}"; return 0; }
+	while IFS='|' read -r p_id site_csv ip_csv
+	do
+		[ -n "${p_id}" ] || continue
+		[ -n "${site_csv}${ip_csv}" ] || continue
+		: > "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.domains.tmp.$$"
+		: > "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.ips.tmp.$$"
+		if [ -n "${site_csv}" ]; then
+			printf 'site|raw|%s|%s\n' "${site_csv}" "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.domains.tmp.$$" >> "${plan_file}"
+		fi
+		if [ -n "${ip_csv}" ]; then
+			printf 'ip|cidr|%s|%s\n' "${ip_csv}" "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.ips.tmp.$$" >> "${plan_file}"
+		fi
+	done < "${map_file}"
+	if [ -s "${plan_file}" ] && "${geotool_bin}" batch-export \
+		--geosite "${FSS_SHUNT_GEOSITE_FILE}" \
+		--geoip "${FSS_SHUNT_GEOIP_FILE}" \
+		--plan "${plan_file}" >/dev/null 2>&1; then
+		while IFS='|' read -r p_id site_csv ip_csv
+		do
+			local c_dom=0 c_ip=0
+			[ -n "${p_id}" ] || continue
+			[ -n "${site_csv}${ip_csv}" ] || continue
+			mv -f "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.domains.tmp.$$" "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.domains" 2>/dev/null || continue
+			mv -f "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.ips.tmp.$$" "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.ips" 2>/dev/null || continue
+			[ -s "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.domains" ] && c_dom="$(wc -l < "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.domains" | tr -d ' ')"
+			[ -s "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.ips" ] && c_ip="$(wc -l < "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.ips" | tr -d ' ')"
+			printf '%s\n' $(( ${c_dom:-0} + ${c_ip:-0} )) > "${FSS_SHUNT_PRESET_CACHE_DIR}/${p_id}.ready"
+		done < "${map_file}"
+	else
+		rm -f "${FSS_SHUNT_PRESET_CACHE_DIR}"/*.tmp.$$ >/dev/null 2>&1
+	fi
+	rm -f "${plan_file}" "${map_file}" >/dev/null 2>&1
+}
+
 fss_shunt_materialize_rule_domains() {
 	local source_type="$1"
 	local preset="$2"
@@ -1067,6 +1230,31 @@ fss_shunt_materialize_rule_domains() {
 			fi
 			if [ -n "${custom_ip_text}" ]; then
 				printf '%s\n' "${custom_ip_text}" | fss_shunt_custom_ip_to_tokens "${ip_file}"
+				count_ip="$(wc -l < "${ip_file}" | tr -d ' ')"
+				[ -n "${count_ip}" ] || count_ip=0
+			fi
+			printf '%s\n' $((count_domain + count_ip))
+			return 0
+		fi
+		if [ -f "${FSS_SHUNT_PRESET_CACHE_DIR}/${preset}.ready" ]; then
+			[ -s "${FSS_SHUNT_PRESET_CACHE_DIR}/${preset}.domains" ] && cp -f "${FSS_SHUNT_PRESET_CACHE_DIR}/${preset}.domains" "${domain_file}"
+			[ -s "${FSS_SHUNT_PRESET_CACHE_DIR}/${preset}.ips" ] && cp -f "${FSS_SHUNT_PRESET_CACHE_DIR}/${preset}.ips" "${ip_file}"
+			if read -r count_domain < "${FSS_SHUNT_PRESET_CACHE_DIR}/${preset}.ready" 2>/dev/null; then
+				case "${count_domain}" in
+				''|*[!0-9]*)
+					count_domain=0
+					;;
+				*)
+					printf '%s\n' "${count_domain}"
+					return 0
+					;;
+				esac
+			fi
+			if [ -s "${domain_file}" ]; then
+				count_domain="$(wc -l < "${domain_file}" | tr -d ' ')"
+				[ -n "${count_domain}" ] || count_domain=0
+			fi
+			if [ -s "${ip_file}" ]; then
 				count_ip="$(wc -l < "${ip_file}" | tr -d ' ')"
 				[ -n "${count_ip}" ] || count_ip=0
 			fi
@@ -1216,6 +1404,7 @@ fss_shunt_prepare_runtime() {
 	: > "${targets_tmp}"
 
 	printf '%s' "${json}" | "${jq_bin}" -r '.[]? | select((.enabled // 1 | tostring) != "0") | "\(.id // "" | tostring)\u001f\(.source // "builtin" | tostring)\u001f\(.preset // "" | tostring)\u001f\(.custom_b64 // "" | tostring)\u001f\(.target_node_id // "" | tostring)\u001f\(.remark // "" | tostring)"' 2>/dev/null > "${tmp_dir}/rules.txt"
+	type fss_shunt_warm_builtin_preset_cache >/dev/null 2>&1 && fss_shunt_warm_builtin_preset_cache "${tmp_dir}/rules.txt"
 
 	while IFS="${sep}" read -r rule_id source_type preset custom_b64 target_id remark
 	do
@@ -1503,6 +1692,72 @@ fss_shunt_emit_routing_rules_json() {
 
 	[ -s "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}" ] || return 0
 	backend="$(fss_shunt_rule_backend)"
+	if [ "${backend}" != "geodata" ]; then
+		awk -F'|' '
+			function esc(s) {
+				gsub(/\\/, "\\\\", s)
+				gsub(/"/, "\\\"", s)
+				return s
+			}
+			function outbound_tag(t, u) {
+				u = toupper(t)
+				if (u == "DIRECT") return "direct"
+				if (u == "REJECT") return "reject"
+				return "proxy" t
+			}
+			function emit_array(file, prefix, first_item, line, n) {
+				n = 0
+				while ((getline line < file) > 0) {
+					if (line ~ /^[[:space:]]*$/) continue
+					if (!first_item) printf ","
+					printf "\"%s%s\"", prefix, esc(line)
+					first_item = 0
+					n++
+				}
+				close(file)
+				return n
+			}
+			function file_has_items(file, line, ok) {
+				ok = 0
+				while ((getline line < file) > 0) {
+					if (line !~ /^[[:space:]]*$/) { ok = 1; break }
+				}
+				close(file)
+				return ok
+			}
+			BEGIN { first_rule = 1 }
+			{
+				rule_id = $1
+				target_id = $2
+				domain_file = $3
+				if (target_id == "" || domain_file == "") next
+				tag = outbound_tag(target_id)
+				base = domain_file
+				sub(/\.domains$/, "", base)
+				ip_file = base ".ips"
+				geoip_file = base ".geoips"
+				if (file_has_items(domain_file)) {
+					if (!first_rule) printf ",\n"
+					first_rule = 0
+					printf "        {\"type\":\"field\",\"ruleTag\":\"fss_%s_domain\",\"domain\":[", rule_id
+					emit_array(domain_file, "", 1)
+					printf "],\"outboundTag\":\"%s\"}", tag
+				}
+				has_ip = file_has_items(ip_file)
+				has_geoip = file_has_items(geoip_file)
+				if (has_ip || has_geoip) {
+					if (!first_rule) printf ",\n"
+					first_rule = 0
+					printf "        {\"type\":\"field\",\"ruleTag\":\"fss_%s_ip\",\"ip\":[", rule_id
+					wrote = 0
+					if (has_ip) wrote = emit_array(ip_file, "", 1)
+					if (has_geoip) emit_array(geoip_file, "geoip:", wrote == 0)
+					printf "],\"outboundTag\":\"%s\"}", tag
+				}
+			}
+		' "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}"
+		return $?
+	fi
 	while IFS='|' read -r rule_id target_id domain_file source_type preset remark
 	do
 		[ -n "${target_id}" ] || continue
@@ -1533,36 +1788,24 @@ fss_shunt_emit_routing_rules_json() {
 			continue
 		fi
 		if [ -s "${domain_file}" ]; then
-			values_json="$(fss_shunt_json_array_from_file "${domain_file}" '')"
-			rule_line="$(fss_shunt_emit_routing_rule_line "domain" "${values_json}" "${target_id}" "$(fss_shunt_make_rule_tag "${rule_id}" domain)" 2>/dev/null || true)"
-			if [ -n "${rule_line}" ]; then
-				[ "${first_rule}" = "1" ] || printf ',\n'
-				first_rule=0
-				printf '%s' "${rule_line}"
-			fi
+			[ "${first_rule}" = "1" ] || printf ',\n'
+			first_rule=0
+			printf '        {"type":"field","ruleTag":"%s","domain":' "fss_${rule_id}_domain"
+			fss_shunt_json_array_from_file "${domain_file}" ''
+			printf ',"outboundTag":"%s"}' "$(fss_shunt_target_outbound_tag "${target_id}")"
 		fi
-		values_json=""
-		if [ -s "${ip_file}" ]; then
-			values_json="$(fss_shunt_json_array_from_file "${ip_file}" '')"
-		fi
-		if [ -s "${geoip_file}" ]; then
-			if [ -n "${values_json}" ] && [ "${values_json}" != "[]" ]; then
-				values_json="${values_json%]}"
-				if [ -n "${values_json}" ] && [ "${values_json}" != "[" ]; then
-					values_json="${values_json},"
-				fi
-				values_json="${values_json}$(fss_shunt_json_array_from_file "${geoip_file}" 'geoip:' | sed 's/^\[//; s/\]$//')]"
-			else
-				values_json="$(fss_shunt_json_array_from_file "${geoip_file}" 'geoip:')"
+		if [ -s "${ip_file}" ] || [ -s "${geoip_file}" ]; then
+			[ "${first_rule}" = "1" ] || printf ',\n'
+			first_rule=0
+			printf '        {"type":"field","ruleTag":"%s","ip":[' "fss_${rule_id}_ip"
+			if [ -s "${ip_file}" ]; then
+				fss_shunt_json_array_from_file "${ip_file}" '' | sed 's/^\[//; s/\]$//'
 			fi
-		fi
-		if [ -n "${values_json}" ] && [ "${values_json}" != "[]" ]; then
-			rule_line="$(fss_shunt_emit_routing_rule_line "ip" "${values_json}" "${target_id}" "$(fss_shunt_make_rule_tag "${rule_id}" ip)" 2>/dev/null || true)"
-			if [ -n "${rule_line}" ]; then
-				[ "${first_rule}" = "1" ] || printf ',\n'
-				first_rule=0
-				printf '%s' "${rule_line}"
+			if [ -s "${geoip_file}" ]; then
+				[ -s "${ip_file}" ] && printf ','
+				fss_shunt_json_array_from_file "${geoip_file}" 'geoip:' | sed 's/^\[//; s/\]$//'
 			fi
+			printf '],"outboundTag":"%s"}' "$(fss_shunt_target_outbound_tag "${target_id}")"
 		fi
 	done < "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}"
 }

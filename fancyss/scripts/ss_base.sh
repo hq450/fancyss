@@ -444,6 +444,7 @@ prepare_acl_rules() {
 	return 0
 }
 
+if [ "${FSS_BASE_SKIP_ACL_INIT:-0}" != "1" ]; then
 acl_nu=$(get_acl_rule_indexes)
 if [ -n "${acl_nu}" ];then
 	default_mode=$(resolve_acl_default_mode 1)
@@ -495,6 +496,7 @@ ss_basic_server_orig=${ss_basic_server}
 
 [ -z "$(dbus get ss_basic_furl)" ] && ss_basic_furl="$(get_fancyss_default_furl)"
 [ -z "$(dbus get ss_basic_curl)" ] && ss_basic_curl="$(get_fancyss_default_curl)"
+fi
 
 #----------------------------
 number_test(){
