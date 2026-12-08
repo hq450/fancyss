@@ -109,7 +109,7 @@ RT-AX89X 从在线订阅导入三个节点，用真实 Web 分享窗口生成链
 
 测试结束后，逐项核对 RT-AX89X 的原始程序、DBus、相关 NVRAM 项和停用状态。洛杉矶临时监听和测试专用 NAT 链已清理，原有服务保持运行。
 
-用 Zig 0.15.2 构建 `sub-tool` 0.1.19（`cf5e55a`）和 `node-tool` 0.1.17（`db35f61`）。两个工具都已核对五份架构产物的 SHA256，并逐包检查七个路由器平台的 full、lite 测试包。工具源码提交保存在本地子模块。Hysteria2 专项 Zig 测试通过，`node-tool` 的 10 个测试通过。`sub-tool` 的 19 个测试断言通过，全套命令仍因 5 个测试报告泄漏而返回失败；用修改前的源码复测，同样有 5 个测试报告泄漏。 [sub-tool 校验和](../../binaries/sub-tool/SHA256SUMS-v0.1.19) · [node-tool 校验和](../../binaries/node-tool/SHA256SUMS-v0.1.17)
+用 Zig 0.15.2 构建 `sub-tool` 0.1.19（`cf5e55a`）和 `node-tool` 0.1.17（`db35f61`）。两个工具都已核对五份架构产物的 SHA256，并逐包检查七个路由器平台的 full、lite 测试包。工具源码提交保存在本地子模块。Hysteria2 专项 Zig 测试通过，`node-tool` 的 10 个测试通过。`sub-tool` 的 19 个测试断言通过，全套命令仍因 5 个测试报告泄漏而返回失败；用修改前的源码复测，同样有 5 个测试报告泄漏。 [sub-tool 校验和](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/sub-tool/SHA256SUMS-v0.1.19) · [node-tool 校验和](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/node-tool/SHA256SUMS-v0.1.17)
 
 ### Xray 普通表单、XHTTP extra 与 FinalMask
 
@@ -128,4 +128,4 @@ RT-AX89X 从在线订阅导入三个节点，用真实 Web 分享窗口生成链
 
 旧 QUIC 节点保持原值，未进入公共出站缓存，单独测速返回失败。测试后恢复 RT-AX89X 的原始程序、DBus、相关 NVRAM 和停用状态，清理了洛杉矶临时服务和监听。
 
-`sub-tool` 0.1.21（`5ab29df`）与 `node-tool` 0.1.19（`a625039`）均为本地子模块提交。核验了五个架构的分发校验和及七个平台的 full/lite 包。`node-tool` 的 13 项测试通过；`sub-tool` 的 Xray 专项通过，完整测试的 21 项断言通过，命令仍因 5 项既有内存泄漏报告返回失败。修改前的 0.1.20 已复现相同报告。 [sub-tool 校验和](../../binaries/sub-tool/SHA256SUMS-v0.1.21) · [node-tool 校验和](../../binaries/node-tool/SHA256SUMS-v0.1.19)
+`sub-tool` 0.1.21（`5ab29df`）与 `node-tool` 0.1.19（`a625039`）均为本地子模块提交。核验了五个架构的分发校验和及七个平台的 full/lite 包。`node-tool` 的 13 项测试通过；`sub-tool` 的 Xray 专项通过，完整测试的 21 项断言通过，命令仍因 5 项既有内存泄漏报告返回失败。修改前的 0.1.20 已复现相同报告。 [sub-tool 校验和](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/sub-tool/SHA256SUMS-v0.1.21) · [node-tool 校验和](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/node-tool/SHA256SUMS-v0.1.19)

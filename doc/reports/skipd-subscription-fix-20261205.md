@@ -42,6 +42,6 @@ lite 计数器收尾时记录了一次客户端断开连接。为核实计量是
 - `node-tool 0.1.20`（本地 `332a130`）在分配修订号前比较规范化后的业务及归属字段，比较含未知字段。对象键顺序、派生身份、运行态字段和时间戳不触发重写，名称、分组、模式、profile 或连接参数的变更会进入更新路径。[节点比较和单元测试](../../tool/node-tool/src/main.zig)
 - `sub-tool 0.1.25`（本地 `6655527`）和 Shell 在计算身份前补齐 Xray 默认字段。设备上用普通 VLESS、gRPC multi、XHTTP stream-up 以及带 HTTP 头和显式 alterId 的 VMess URI 对照了九个字段，两个解析器逐项相同。完整 XDRIVE 配置继续保留原始 JSON 数值和字段。[sub-tool](../../tool/sub-tool/src/main.zig) · [Shell 导入](../../fancyss/scripts/ss_node_subscribe.sh)
 - 活跃订阅白名单和缓存文件名统一沿用已有的 `MD5(URL + LF)`。解析缓存格式标记从 7 升到 8，旧缓存首次重新解析，之后重复更新直接命中缓存。测试覆盖 profile、旧式 URL 清单、保留活跃缓存及清除过期缓存。[缓存回归](../../scripts/tests/subscription-cache-keys.sh)
-- Zig 0.15.2 单元测试通过，node-tool 14 项、sub-tool 28 项。五种架构的分发文件与固定提交重编 SHA256 相同，七个平台目录中的包内副本均已核对。[node-tool SHA256](../../binaries/node-tool/SHA256SUMS-v0.1.20) · [sub-tool SHA256](../../binaries/sub-tool/SHA256SUMS-v0.1.25)
+- Zig 0.15.2 单元测试通过，node-tool 14 项、sub-tool 28 项。五种架构的分发文件与固定提交重编 SHA256 相同，七个平台目录中的包内副本均已核对。node-tool SHA256（`git show 2c60207:binaries/node-tool/SHA256SUMS-v0.1.20`） · sub-tool SHA256（`git show 2c60207:binaries/sub-tool/SHA256SUMS-v0.1.25`）
 
 设备上已停止独立实例并删除实验库、缓存及临时文件。在线 fancyss 仍为原配置。收尾复核了原 DBus 配置、主备选择、相关 NVRAM、脚本和二进制校验、进程 PID 及挂载表。#33904 中 RT-AC86U 特定固件的差别仍待单独验证。

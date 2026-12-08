@@ -41,6 +41,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 
 各工具在各自上游的 `main` 分支维护。功能测试可以建临时分支。测试功能纳入 fancyss 前，先合入并推送到工具的 `main`，再在 fancyss 固定对应提交、同步分发二进制。
 
+`binaries/` 的 Zig 工具目录只保留固定提交 `VERSION` 对应的完整架构产物和 SHA256 清单。升级时先核验新版本，再清理旧产物和旧清单；历史版本可从对应的 fancyss 提交取回。
+
 - [x] 核对 sub-tool 和 node-tool 上游、公开 refs、逐 SHA 的 GitHub 拉取结果、历史与当前产物；独立重编并逐个核对七个平台的 full/lite/full_debug 安装包。 [源码、SHA256 与实包核验](../reports/zig-tools-source-audit-20261204.md)
 - [x] 修复 sub-tool 0.1.22 的 5 项泄漏报告（30 笔分配）。0.1.23 的 25 项测试通过，测试分配器报告为零。
 - [x] 已推送 sub-tool 0.1.23（`85de1d8`）、node-tool 0.1.19（`a625039`）及 fancyss `3.0` 的源码指针和打包用二进制（`8925c73`）。从 GitHub 匿名克隆 fancyss 并初始化两个子模块后，复核了 159 条 SHA256 和七个平台各自使用的两个文件。新版插件安装包随第 5 项统一发布。

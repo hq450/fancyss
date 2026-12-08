@@ -47,7 +47,7 @@ ARM64 与 ARMv7 musl 资产已核对上游 SHA256，压缩后再核对分发 MD5
 
 以上测速是插件的延迟结果。0-RTT 检查覆盖配置值及其开启时的建联，未测量会话恢复的早期数据。测试后恢复 RT-AX89X 的原始程序、DBus、相关 NVRAM 项和停用状态，洛杉矶临时服务、监听和本轮测试凭据已清理。
 
-`sub-tool` 0.1.20 源码提交为 `d374c9b`，已在本地子模块提交。用 Zig 0.15.2 构建五个架构产物，核对 SHA256 和七个平台的 full/lite 包，TUIC 客户端仅随 full 包分发。新增 TUIC 专项测试通过；全套 20 个测试断言通过，命令仍因 5 个测试报告内存泄漏而返回失败。相同工具链运行修改前源码也有这 5 项报告。 [分发校验和](../../binaries/sub-tool/SHA256SUMS-v0.1.20)
+`sub-tool` 0.1.20 源码提交为 `d374c9b`，已在本地子模块提交。用 Zig 0.15.2 构建五个架构产物，核对 SHA256 和七个平台的 full/lite 包，TUIC 客户端仅随 full 包分发。新增 TUIC 专项测试通过；全套 20 个测试断言通过，命令仍因 5 个测试报告内存泄漏而返回失败。相同工具链运行修改前源码也有这 5 项报告。 [分发校验和](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/sub-tool/SHA256SUMS-v0.1.20)
 
 ## TUIC 2.x 原生配置、Quiche 与 ECH
 
@@ -75,4 +75,4 @@ ARM64 与 ARMv7 musl 资产已核对上游 SHA256，压缩后再核对分发 MD5
 
 五组均核对普通运行及测速进程的配置和服务端请求标记。自定义 JSON 中的本地监听和转发端口保留在已保存节点内，运行时由 fancyss 替换为插件分配的本地 SOCKS 监听。
 
-`node-tool` 0.1.18（本地子模块提交 `63aac30`）补齐了 TUIC 端点提取。在 RT-AX89X 分别核对两类节点的列表地址、端口及直连域名缓存，固定 IP 的节点也按实际拨号地址识别。11 个 Zig 测试通过，五份分发产物 SHA256 和七个平台的 full/lite 测试包均已核对。测试后已恢复 RT-AX89X 原始程序、DBus、相关 NVRAM 和停用状态；洛杉矶临时服务、监听与 ECH 测试密钥已清理。 [分发校验和](../../binaries/node-tool/SHA256SUMS-v0.1.18)
+`node-tool` 0.1.18（本地子模块提交 `63aac30`）补齐了 TUIC 端点提取。在 RT-AX89X 分别核对两类节点的列表地址、端口及直连域名缓存，固定 IP 的节点也按实际拨号地址识别。11 个 Zig 测试通过，五份分发产物 SHA256 和七个平台的 full/lite 测试包均已核对。测试后已恢复 RT-AX89X 原始程序、DBus、相关 NVRAM 和停用状态；洛杉矶临时服务、监听与 ECH 测试密钥已清理。 [分发校验和](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/node-tool/SHA256SUMS-v0.1.18)

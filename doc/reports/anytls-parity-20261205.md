@@ -42,6 +42,6 @@ RT-AX89X 在独立软件中心环境运行 QCA full 包，使用独立 skipd。C
 
 ## 构建与恢复
 
-固定 Zig 0.15.2 构建 anytls-zig 0.1.8（`b57427c`）、sub-tool 0.1.26（`e9be23e`）和 node-tool 0.1.21（`8ae37b1`）。分别核对五种架构的发布 SHA256、七个平台分发副本及 QCA full/lite 包。AnyTLS 客户端与表单随 full 包提供。两个包的内联脚本均通过语法检查。[AnyTLS 清单](../../binaries/anytls-zig/SHA256SUMS-v0.1.8) · [sub-tool 清单](../../binaries/sub-tool/SHA256SUMS-v0.1.26) · [node-tool 清单](../../binaries/node-tool/SHA256SUMS-v0.1.21)
+固定 Zig 0.15.2 构建 anytls-zig 0.1.8（`b57427c`）、sub-tool 0.1.26（`e9be23e`）和 node-tool 0.1.21（`8ae37b1`）。分别核对五种架构的发布 SHA256、七个平台分发副本及 QCA full/lite 包。AnyTLS 客户端与表单随 full 包提供。两个包的内联脚本均通过语法检查。[AnyTLS 清单](../../binaries/anytls-zig/SHA256SUMS-v0.1.8) · [sub-tool 清单](../../binaries/sub-tool/SHA256SUMS-v0.1.26) · node-tool 清单（`git show 3291c6f:binaries/node-tool/SHA256SUMS-v0.1.21`）
 
 测后清理了路由器临时进程、测试端口、私有数据库和挂载，并停止洛杉矶测试服务、移除临时证书及口令。路由器配置和节点摘要、主备选择、原插件文件、策略路由、服务 PID 与测试前快照一致。

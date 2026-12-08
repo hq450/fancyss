@@ -10,10 +10,10 @@
 | --- | --- | --- | --- | ---: | --- |
 | [geotool · 6313740](https://github.com/hq450/geotool/commit/6313740582c5a92354445e5281dfea964b2906fa) | 04-24 | 1.3 | geotool | 5/5 | [清单](../../binaries/geotool/SHA256SUMS-v1.3) |
 | [xapi-tool · 5e6d726](https://github.com/hq450/xapi-tool/commit/5e6d726aae371b370d07da10e4d004f927026916) | 04-24 | 0.2.1 | xapi-tool | 4/4 | [清单](../../binaries/xapi-tool/SHA256SUMS-v0.2.1) |
-| [ws-tool · fa5e040](https://github.com/hq450/ws-tool/commit/fa5e04077bbc52c7e7b65b634adccd991de6492e) | 04-26 | 0.1.2 | websocketd | 5/5 | [清单](../../binaries/websocketd/SHA256SUMS-v0.1.2) |
-| [status-tool · 04efc90](https://github.com/hq450/status-tool/commit/04efc90e4610b98f0b04431931551b1264f2da87) | 05-07 | 0.1.3 | status-tool、statusctl | 10/10 | [清单](../../binaries/status-tool/SHA256SUMS-v0.1.3) |
-| [anytls-zig · e491daa](https://github.com/hq450/anytls-zig/commit/e491daa9930717f4235e78707b6654ddfdd896e8) | 05-10 | 0.1.6 | anytls-zig | 5/5 | [清单](../../binaries/anytls-zig/SHA256SUMS-v0.1.6) |
-| [webtest-tool · 57c59dd](https://github.com/hq450/webtest-tool/commit/57c59dd87c47e8807a10440ca6ed73ea4a78a650) | 05-04 | 0.1.1 | webtest-tool、webtestctl | 10/10 | [清单](../../binaries/webtest-tool/SHA256SUMS-v0.1.1) |
+| [ws-tool · fa5e040](https://github.com/hq450/ws-tool/commit/fa5e04077bbc52c7e7b65b634adccd991de6492e) | 04-26 | 0.1.2 | websocketd | 5/5 | [清单](https://github.com/hq450/fancyss/blob/976e08d627bb5aaae87e697b0514f11bb64ae861/binaries/websocketd/SHA256SUMS-v0.1.2) |
+| [status-tool · 04efc90](https://github.com/hq450/status-tool/commit/04efc90e4610b98f0b04431931551b1264f2da87) | 05-07 | 0.1.3 | status-tool、statusctl | 10/10 | [清单](https://github.com/hq450/fancyss/blob/d0a0a0b373759e637ba536250cac9c96509d85c6/binaries/status-tool/SHA256SUMS-v0.1.3) |
+| [anytls-zig · e491daa](https://github.com/hq450/anytls-zig/commit/e491daa9930717f4235e78707b6654ddfdd896e8) | 05-10 | 0.1.6 | anytls-zig | 5/5 | [清单](https://github.com/hq450/fancyss/blob/7b32577efb870986a681bd3adeae9f4f50b47d8b/binaries/anytls-zig/SHA256SUMS-v0.1.6) |
+| [webtest-tool · 57c59dd](https://github.com/hq450/webtest-tool/commit/57c59dd87c47e8807a10440ca6ed73ea4a78a650) | 05-04 | 0.1.1 | webtest-tool、webtestctl | 10/10 | [清单](https://github.com/hq450/fancyss/blob/8b58f6a1caf956550f6526996d45049e956a07db/binaries/webtest-tool/SHA256SUMS-v0.1.1) |
 | [sub-get · 3f59b39](https://github.com/hq450/sub-get/commit/3f59b396477e04059e3630da245cc610ddf9d5bb) | 04-14 | — | README 占位，无源码、构建脚本和二进制 | — | — |
 
 在空 Git 仓库中屏蔽系统与用户 Git 配置、禁用凭据助手和交互提示，通过标准 GitHub HTTPS 分别执行 `ls-remote` 和按完整 SHA 的 `fetch --depth=1`。另用本次修改的 `.gitmodules` 和原始 gitlink 建立独立检出，无维护者 SSH 别名或本地 Git 对象，九个子模块均可直接初始化。[子模块地址](../../.gitmodules)

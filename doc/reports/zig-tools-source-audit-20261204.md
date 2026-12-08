@@ -16,9 +16,9 @@
 
 ## 现存包与候选包
 
-- **现存 3.5.30** 的 14 个受版本控制的 full/lite 包与公开主仓库快照一致，归档 MD5 与版本索引逐包相符。另有 7 个本地 full_debug 包。逐一解包核对后，这 21 个归档均含 sub-tool 0.1.18 和 node-tool 0.1.16。分别从 `b7dbfc0` 和 `e5dba0a` 的干净检出重编，五种架构的 SHA256 均与这两个版本的分发清单一致。由此确认，公开主仓库的 node-tool gitlink 虽然可取回，但比实际包内源码早一个版本。 [3.5.30 版本索引](../../packages/version.json.js) · [sub-tool 0.1.18 校验和](../../binaries/sub-tool/SHA256SUMS-v0.1.18) · [node-tool 0.1.16 校验和](../../binaries/node-tool/SHA256SUMS-v0.1.16)
-- **修复前的工作区** 中，sub-tool 0.1.22 和 node-tool 0.1.19 各有五份产物。固定提交独立重编后，十份 SHA256 全部相符；七个 `fancyss/bin-*` 目录的文件也与其目标架构一致。 [sub-tool 0.1.22 校验和](../../binaries/sub-tool/SHA256SUMS-v0.1.22)
-- **本轮候选包** 由维护工作区经 `build.sh` 的 `gen_folder`、`build_pkg` 在独立目录生成。七个平台各生成 full、lite、full_debug 三种包，检查归档平台标记、两个工具的可执行位和 SHA256。42 个包内文件全部匹配下表；`ipq64` 的实际打包分支取 `bin-mtk`，另外也核对了 `bin-ipq64` 的副本。原 3.5.30 归档及其公开版本索引保持原值。 [sub-tool 候选清单](../../binaries/sub-tool/SHA256SUMS-v0.1.23) · [node-tool 候选清单](../../binaries/node-tool/SHA256SUMS-v0.1.19)
+- **现存 3.5.30** 的 14 个受版本控制的 full/lite 包与公开主仓库快照一致，归档 MD5 与版本索引逐包相符。另有 7 个本地 full_debug 包。逐一解包核对后，这 21 个归档均含 sub-tool 0.1.18 和 node-tool 0.1.16。分别从 `b7dbfc0` 和 `e5dba0a` 的干净检出重编，五种架构的 SHA256 均与这两个版本的分发清单一致。由此确认，公开主仓库的 node-tool gitlink 虽然可取回，但比实际包内源码早一个版本。 [3.5.30 版本索引](../../packages/version.json.js) · [sub-tool 0.1.18 校验和](https://github.com/hq450/fancyss/blob/c7beb62cced093726930f230fd48eb2f4dd42000/binaries/sub-tool/SHA256SUMS-v0.1.18) · [node-tool 0.1.16 校验和](https://github.com/hq450/fancyss/blob/b19e82cb6a05e08990a96905353921819d44d134/binaries/node-tool/SHA256SUMS-v0.1.16)
+- **修复前的工作区** 中，sub-tool 0.1.22 和 node-tool 0.1.19 各有五份产物。固定提交独立重编后，十份 SHA256 全部相符；七个 `fancyss/bin-*` 目录的文件也与其目标架构一致。 [sub-tool 0.1.22 校验和](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/sub-tool/SHA256SUMS-v0.1.22)
+- **本轮候选包** 由维护工作区经 `build.sh` 的 `gen_folder`、`build_pkg` 在独立目录生成。七个平台各生成 full、lite、full_debug 三种包，检查归档平台标记、两个工具的可执行位和 SHA256。42 个包内文件全部匹配下表；`ipq64` 的实际打包分支取 `bin-mtk`，另外也核对了 `bin-ipq64` 的副本。原 3.5.30 归档及其公开版本索引保持原值。 [sub-tool 候选清单](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/sub-tool/SHA256SUMS-v0.1.23) · [node-tool 候选清单](https://github.com/hq450/fancyss/blob/8925c73951c07efc4e56e9bc6131a3bd2f9565b8/binaries/node-tool/SHA256SUMS-v0.1.19)
 
 | 架构 | 使用位置 | sub-tool 0.1.23 SHA256 | node-tool 0.1.19 SHA256 |
 | --- | --- | --- | --- |
@@ -34,8 +34,8 @@
 
 完整扫描 sub-tool 的 14 份清单（70 个文件）和 node-tool 的 18 份清单（89 个文件）时，发现并修复了六条与当前候选版本无关的历史偏差。
 
-- **sub-tool 0.1.8，x86_64。** fancyss `751f208` 提交的旧二进制 SHA256 为 `c2d839b8724350d3860ca88d22ba9ce920a521b6f9dde2ba1305a2ea71e93658`。`90c259e` 更新清单和四个 ARM 文件时，x86_64 文件仍是旧内容。用 fancyss `ceaf522:tool/sub-tool` 的源码、不加 UPX，独立重编得到 `b51a6841362cb561ce57bd8eb6ffade29247ab79d942d6d399ca6e00fd127df7`，与历史清单及旧 dist 留存文件完全一致，已据此恢复 x86_64 二进制。该版本四份 ARM 产物另由 `6fb7995`（与当时 gitlink `87a967a` 同树）重编匹配。 [历史 SHA256 清单](../../binaries/sub-tool/SHA256SUMS-v0.1.8)
-- **node-tool 0.1.1，五个架构。** 历史清单对应 fancyss `ab23512` 的五份二进制。`802b86b` 随 gitlink `bf3bac6` 替换了全部二进制，仍保留旧清单。通过 GitHub 按 SHA 取回此历史源码（与 `7fd701a` 同树），五个架构重编均与现存文件逐字节一致，已校正五条 SHA256。 [历史 SHA256 清单](../../binaries/node-tool/SHA256SUMS-v0.1.1)
+- **sub-tool 0.1.8，x86_64。** fancyss `751f208` 提交的旧二进制 SHA256 为 `c2d839b8724350d3860ca88d22ba9ce920a521b6f9dde2ba1305a2ea71e93658`。`90c259e` 更新清单和四个 ARM 文件时，x86_64 文件仍是旧内容。用 fancyss `ceaf522:tool/sub-tool` 的源码、不加 UPX，独立重编得到 `b51a6841362cb561ce57bd8eb6ffade29247ab79d942d6d399ca6e00fd127df7`，与历史清单及旧 dist 留存文件完全一致，已据此恢复 x86_64 二进制。该版本四份 ARM 产物另由 `6fb7995`（与当时 gitlink `87a967a` 同树）重编匹配。 [历史 SHA256 清单](https://github.com/hq450/fancyss/blob/90c259e6ff65911dbdece36bca7decec44902ba3/binaries/sub-tool/SHA256SUMS-v0.1.8)
+- **node-tool 0.1.1，五个架构。** 历史清单对应 fancyss `ab23512` 的五份二进制。`802b86b` 随 gitlink `bf3bac6` 替换了全部二进制，仍保留旧清单。通过 GitHub 按 SHA 取回此历史源码（与 `7fd701a` 同树），五个架构重编均与现存文件逐字节一致，已校正五条 SHA256。 [历史 SHA256 清单](https://github.com/hq450/fancyss/blob/bece1145c511971276c9b13a3b94e7bf270872eb/binaries/node-tool/SHA256SUMS-v0.1.1)
 
 复查后两个目录共 159 个版本化文件全部与清单相符。维护工作区新增的中间版本（sub-tool 0.1.19、0.1.20、0.1.21 和 node-tool 0.1.17、0.1.18）也另从各自提交独立重编，共 25 个字节级匹配。
 

@@ -1,6 +1,6 @@
 # AnyTLS Zig 0.1.7：旧内核 CA、空闲会话与实机对照
 
-2026-12-05，RT-AX89X 的 QCA full 客户端保留 Zig。分发产物来自本地固定提交 `6234cd8`，使用原版 Zig 0.15.2。ARMv7a 安装文件为 222,540 B，原版为 222,944 B，PR 的 Go 适配器为 5,111,932 B。[源码](../../tool/anytls-zig) · [五种架构的 SHA256](../../binaries/anytls-zig/SHA256SUMS-v0.1.7) · [上一轮基线](anytls-zig-go-33944.md)
+2026-12-05，RT-AX89X 的 QCA full 客户端保留 Zig。分发产物来自本地固定提交 `6234cd8`，使用原版 Zig 0.15.2。ARMv7a 安装文件为 222,540 B，原版为 222,944 B，PR 的 Go 适配器为 5,111,932 B。[源码](../../tool/anytls-zig) · 五种架构的 SHA256（`git show 2e413cc:binaries/anytls-zig/SHA256SUMS-v0.1.7`） · [上一轮基线](anytls-zig-go-33944.md)
 
 ## 实现与验证
 

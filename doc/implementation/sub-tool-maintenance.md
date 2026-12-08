@@ -544,21 +544,14 @@ bash scripts/build-release.sh --no-upx aarch64
 4. 全删订阅节点后重新全新订阅
 5. 复杂过滤表达式回退提示
 
-### 12.3 tmp_test_file 批量兼容性
+### 12.3 本地导入回归
 
-常用脚本：
+在仓库根目录执行以下脚本，使用当前分发的 x86_64 sub-tool 验证 Clash YAML 导入和 XDRIVE 订阅解析。
 
-- [test_subtool_airport_compat.py](/home/sadog/koolshare/fancyss/tmp_test_file/test_subtool_airport_compat.py)
-
-它适合做：
-
-- 当前版本对历史样本的批量兼容性扫描
-- 协议覆盖统计
-- 失败类型聚类
-
-输出目录示例：
-
-- `tmp_test_file/subtool_compat_YYYYmmddHHMMSS/`
+```sh
+bash scripts/tests/local-clash-import.sh
+bash scripts/tests/xdrive-subscription.sh
+```
 
 ---
 

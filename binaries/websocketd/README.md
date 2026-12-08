@@ -6,7 +6,7 @@ Source project:
 
 Current bundled version:
 
-- `v0.1.2`
+- See [the pinned ws-tool version](../../tool/ws-tool/VERSION).
 
 Purpose:
 
