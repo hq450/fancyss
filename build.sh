@@ -632,14 +632,16 @@ make(){
 	pack ipq32 lite release
 	pack ipq64 full release
 	pack ipq64 lite release
-	# --- for debug ---
-	pack hnd full debug
-	pack hnd_v8 full debug
-	pack qca full debug
-	pack arm full debug
-	pack mtk full debug
-	pack ipq32 full debug
-	pack ipq64 full debug
+	# --- for debug (disabled by default; set BUILD_DEBUG=1 to enable) ---
+	if [ "${BUILD_DEBUG:-0}" = "1" ]; then
+		pack hnd full debug
+		pack hnd_v8 full debug
+		pack qca full debug
+		pack arm full debug
+		pack mtk full debug
+		pack ipq32 full debug
+		pack ipq64 full debug
+	fi
 	finish
 }
 
