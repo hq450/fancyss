@@ -23,6 +23,8 @@
 
 常用入口：
 
+- [3.5.31 内部变更与测试记录](./reports/release-3.5.31-internal.md)
+- [3.5.31 独立代码审核交接](./guides/release-3.5.31-review.md)
 - [fancyss Codex 会话交接](./guides/codex-session-handoff.md)
 - [TUIC 配置指南](./tuic_usage_on_fancyss.md)
 - [NaiveProxy 配置实践](./naive_usage_on_fancyss.md)
