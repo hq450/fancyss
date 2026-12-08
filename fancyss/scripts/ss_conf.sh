@@ -97,15 +97,19 @@ backup_conf_json(){
 			generate_native_backup_file
 }
 
+backup_tar_copy_file(){
+	local src="$1"
+	local dst="$2"
+	[ -f "${src}" ] || return 0
+	cp -f "${src}" "${dst}"
+}
+
 backup_tar(){
 	prepare_download_dir
 	echo_date "开始打包..."
-	cd /tmp
-	mkdir shadowsocks
-	mkdir shadowsocks/bin
-	mkdir shadowsocks/scripts
-	mkdir shadowsocks/webs
-	mkdir shadowsocks/res
+	cd /tmp || return 1
+	rm -rf /tmp/shadowsocks /tmp/shadowsocks.tar.gz
+	mkdir -p /tmp/shadowsocks/bin /tmp/shadowsocks/scripts /tmp/shadowsocks/webs /tmp/shadowsocks/res || return 1
 	echo_date "请等待一会儿..."
 	local pkg_name=$(get_pkg_name)
 	local pkg_arch=$(get_pkg_arch)
@@ -113,81 +117,52 @@ backup_tar(){
 	local pkg_exta=$(get_pkg_exta)
 	local pkg_vers=$(dbus get ss_basic_version_local)
 	local _pkg_name=${pkg_name}_${pkg_arch}_${pkg_type}${pkg_exta}
+	local _item=""
 	TARGET_FOLDER=/tmp/shadowsocks
-	cp /koolshare/scripts/ss_install.sh ${TARGET_FOLDER}/install.sh
-	cp /koolshare/scripts/uninstall_shadowsocks.sh ${TARGET_FOLDER}/uninstall.sh
-	cp /koolshare/scripts/ss_* ${TARGET_FOLDER}/scripts/
+	backup_tar_copy_file /koolshare/scripts/ss_install.sh ${TARGET_FOLDER}/install.sh
+	backup_tar_copy_file /koolshare/scripts/uninstall_shadowsocks.sh ${TARGET_FOLDER}/uninstall.sh
+	cp -f /koolshare/scripts/ss_* ${TARGET_FOLDER}/scripts/
 	# binary
-	cp /koolshare/bin/isutf8 ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/obfs-local ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/rss-local ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/rss-redir ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/smartdns ${TARGET_FOLDER}/bin/
-	if [ -x "/koolshare/bin/dns_cache_mgr" ];then
-		cp /koolshare/bin/dns_cache_mgr ${TARGET_FOLDER}/bin/
-	fi
-	cp /koolshare/bin/chinadns-ng ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/sponge ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/jq ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/xray ${TARGET_FOLDER}/bin/
-	if [ -x "/koolshare/bin/xapi-tool" ];then
-		cp /koolshare/bin/xapi-tool ${TARGET_FOLDER}/bin/
-	fi
-	if [ -x "/koolshare/bin/sub-tool" ];then
-		cp /koolshare/bin/sub-tool ${TARGET_FOLDER}/bin/
-	fi
-	if [ -x "/koolshare/bin/node-tool" ];then
-		cp /koolshare/bin/node-tool ${TARGET_FOLDER}/bin/
-	fi
-	if [ -x "/koolshare/bin/status-tool" ];then
-		cp /koolshare/bin/status-tool ${TARGET_FOLDER}/bin/
-	fi
-	if [ -x "/koolshare/bin/statusctl" ];then
-		cp /koolshare/bin/statusctl ${TARGET_FOLDER}/bin/
-	fi
-	cp /koolshare/bin/curl-fancyss ${TARGET_FOLDER}/bin/
-	cp /koolshare/bin/dnsclient ${TARGET_FOLDER}/bin/
-	if [ -f "/koolshare/bin/sslocal" ];then
-		cp /koolshare/bin/sslocal ${TARGET_FOLDER}/bin/
-	fi
-	if [ -x "/koolshare/bin/websocketd" ];then
-		cp /koolshare/bin/websocketd ${TARGET_FOLDER}/bin/
-	fi
+	for _item in isutf8 obfs-local rss-local rss-redir smartdns dns_cache_mgr \
+		chinadns-ng sponge jq xray xapi-tool geotool sub-tool node-tool \
+		status-tool statusctl webtest-tool webtestctl curl-fancyss dnsclient \
+		sslocal websocketd
+	do
+		backup_tar_copy_file "/koolshare/bin/${_item}" "${TARGET_FOLDER}/bin/"
+	done
 	if [ "${pkg_type}" != "lite" ];then
-		cp /koolshare/bin/dohclient ${TARGET_FOLDER}/bin/
-		cp /koolshare/bin/dohclient-cache ${TARGET_FOLDER}/bin/
-		#cp /koolshare/bin/smartdns ${TARGET_FOLDER}/bin/
-		cp /koolshare/bin/v2ray ${TARGET_FOLDER}/bin/
-		[ -f "/koolshare/bin/haveged" ] && cp /koolshare/bin/haveged ${TARGET_FOLDER}/bin/
-		cp /koolshare/bin/ipt2socks ${TARGET_FOLDER}/bin/
-		cp /koolshare/bin/naive ${TARGET_FOLDER}/bin/
-		cp /koolshare/bin/tuic-client ${TARGET_FOLDER}/bin/
-		[ -f "/koolshare/bin/tuic-client" ] && cp /koolshare/bin/tuic-client ${TARGET_FOLDER}/bin/
-		[ -f "/koolshare/bin/anytls-zig" ] && cp /koolshare/bin/anytls-zig ${TARGET_FOLDER}/bin/
-		cp /koolshare/bin/hysteria2 ${TARGET_FOLDER}/bin/
+		for _item in dohclient dohclient-cache v2ray haveged ipt2socks naive tuic-client anytls-zig hysteria2
+		do
+			backup_tar_copy_file "/koolshare/bin/${_item}" "${TARGET_FOLDER}/bin/"
+		done
 	fi
-	cp /koolshare/webs/Module_shadowsocks*.asp ${TARGET_FOLDER}/webs/
+	cp -f /koolshare/webs/Module_shadowsocks*.asp ${TARGET_FOLDER}/webs/
 	# others
-	cp /koolshare/res/arrow-down.gif ${TARGET_FOLDER}/res/
-	cp /koolshare/res/arrow-up.gif ${TARGET_FOLDER}/res/
-	cp /koolshare/res/accountadd.png ${TARGET_FOLDER}/res/
-	cp /koolshare/res/accountdelete.png ${TARGET_FOLDER}/res/
-	cp /koolshare/res/accountedit.png ${TARGET_FOLDER}/res/
-	cp /koolshare/res/icon-shadowsocks.png ${TARGET_FOLDER}/res/
-	cp /koolshare/res/ss-menu.js ${TARGET_FOLDER}/res/
-	cp /koolshare/res/ss-xdrive.js ${TARGET_FOLDER}/res/
-	cp /koolshare/res/tablednd.js ${TARGET_FOLDER}/res/
-	cp /koolshare/res/qrcode.js ${TARGET_FOLDER}/res/
-	cp /koolshare/res/fancyss.css ${TARGET_FOLDER}/res/
+	for _item in arrow-down.gif arrow-top.gif arrow-up.gif accountadd.png \
+		accountdelete.png accountedit.png edit.png icon-shadowsocks.png \
+		qrcode.png speed.png speed_blue.png ss-menu.js ss-admin.js ss-xdrive.js \
+		dns_servers.json.js shunt_manifest.json.js tablednd.js qrcode.js fancyss.css
+	do
+		backup_tar_copy_file "/koolshare/res/${_item}" "${TARGET_FOLDER}/res/"
+	done
+	if [ -f "/koolshare/res/layer.js" ];then
+		backup_tar_copy_file "/koolshare/res/layer.js" "${TARGET_FOLDER}/res/"
+	elif [ -f "/koolshare/res/layer/layer.js" ];then
+		backup_tar_copy_file "/koolshare/res/layer/layer.js" "${TARGET_FOLDER}/res/"
+	fi
 	cp -r /koolshare/ss ${TARGET_FOLDER}/
 	rm -rf ${TARGET_FOLDER}/ss/*.json
 	rm -rf ${TARGET_FOLDER}/ss/*.conf
 	rm -rf ${TARGET_FOLDER}/ss/*.yaml
 	# arch
 	echo ${pkg_arch} > ${TARGET_FOLDER}/.valid
-	tar -czv -f /tmp/shadowsocks.tar.gz shadowsocks/
+	if ! tar -czv -f /tmp/shadowsocks.tar.gz shadowsocks/;then
+		echo_date "打包归档失败！"
+		rm -rf ${TARGET_FOLDER} /tmp/shadowsocks.tar.gz
+		return 1
+	fi
 	rm -rf ${TARGET_FOLDER}
-	mv /tmp/shadowsocks.tar.gz /tmp/files
+	mv -f /tmp/shadowsocks.tar.gz /tmp/files/
 
 	if [ -n "${_pkg_name}" -a -n "${pkg_vers}" ];then
 		echo_date "打包文件名：${_pkg_name}_${pkg_vers}.tar.gz"
