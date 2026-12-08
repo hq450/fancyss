@@ -1127,6 +1127,11 @@ exit_install(){
 	cleanup_install_tmp
 	case $state in
 		1)
+			if [ -d /tmp/ss_backup ] && [ -n "$(ls /tmp/ss_backup/P*.sh 2>/dev/null)" ];then
+				mkdir -p /koolshare/ss/postscripts >/dev/null 2>&1 || true
+				find /tmp/ss_backup -name "P*.sh" | xargs -i mv {} -f /koolshare/ss/postscripts/ >/dev/null 2>&1 || true
+				rmdir /tmp/ss_backup >/dev/null 2>&1 || true
+			fi
 			if is_fancyss_self_update_install; then
 				rm -f /tmp/fancyss_self_update_installing /tmp/fancyss_pending_websocketd_restart >/dev/null 2>&1 || true
 				rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
@@ -1505,6 +1510,104 @@ mount_available_kb() {
 	df -k | awk -v target="$1" '$NF == target {print $(NF - 2); exit}'
 }
 
+measure_paths_kb() {
+	local fs_type="$1"
+	shift
+	local kb="" bytes=""
+	[ "$#" -gt 0 ] || { printf '0\n'; return 0; }
+	case "${fs_type}" in
+		ext2|ext3|ext4)
+			kb=$(du -sk "$@" 2>/dev/null | awk '{sum += $1} END {print sum + 0}')
+			;;
+		*)
+			bytes=$(tar -czf - "$@" 2>/dev/null | wc -c | awk '{print $1 + 0}')
+			[ -n "${bytes}" ] || bytes=0
+			kb=$(((bytes + 1023) / 1024))
+			;;
+	esac
+	printf '%s\n' "${kb:-0}"
+}
+
+estimate_reclaimable_jffs_kb() {
+	local fs_type="$1"
+	local path="" name=""
+	set --
+	[ -d /koolshare/ss ] && [ ! -L /koolshare/ss ] && set -- "$@" /koolshare/ss
+	for path in /koolshare/scripts/ss_* /koolshare/webs/Module_shadowsocks*; do
+		[ -e "${path}" ] && [ ! -L "${path}" ] || continue
+		set -- "$@" "${path}"
+	done
+	for name in \
+		rss-redir rss-tunnel rss-local obfs-local dns2socks kcptun \
+		chinadns-ng xray curl-fancyss hysteria2 haveged naive anytls-zig \
+		ipt2socks dnsclient smartdns dig speederv1 speederv2 udp2raw \
+		tuic-client v2ray uredir dns-ecs-forcer dns2tcp sslocal httping \
+		v2ray-plugin trojan haproxy dohclient dohclient-cache v2ctl \
+		dnsmasq Pcap_DNSProxy cdns chinadns chinadns1 https_dns_proxy \
+		pdu koolgame dnscrypt-proxy resolveip ss-redir ss-tunnel ss-local \
+		geotool xapi-tool sub-tool node-tool status-tool statusctl \
+		webtest-tool webtestctl websocketd jq
+	do
+		path="/koolshare/bin/${name}"
+		[ -e "${path}" ] && [ ! -L "${path}" ] && set -- "$@" "${path}"
+	done
+	for name in \
+		icon-shadowsocks.png arrow-down.gif arrow-up.gif arrow-top.gif \
+		ss-menu.js ss-admin.js ss-xdrive.js qrcode.js tablednd.js \
+		shadowsocks.css fancyss.css all.png gfw.png chn.png game.png \
+		accountadd.png accountdelete.png accountedit.png edit.png \
+		qrcode.png speed.png speed_blue.png dns_servers.json.js \
+		shunt_manifest.json.js
+	do
+		path="/koolshare/res/${name}"
+		[ -e "${path}" ] && [ ! -L "${path}" ] && set -- "$@" "${path}"
+	done
+	measure_paths_kb "${fs_type}" "$@"
+}
+
+estimate_candidate_jffs_need_kb() {
+	local fs_type="$1"
+	local pkg_dir="$2"
+	local jq_source="$3"
+	local has_curl_proxy="$4"
+	local data_avail="$5"
+	local entry="" bin_name="" bin_size="" keep=1
+	local need_kb=0 margin_kb=0
+	set --
+	for entry in "${pkg_dir}"/* "${pkg_dir}/.valid"; do
+		[ -e "${entry}" ] || continue
+		case "${entry##*/}" in
+			bin) ;;
+			*) set -- "$@" "${entry}" ;;
+		esac
+	done
+	if [ -d "${pkg_dir}/bin" ]; then
+		for entry in "${pkg_dir}"/bin/*; do
+			[ -e "${entry}" ] || continue
+			bin_name=${entry##*/}
+			keep=1
+			[ "${has_curl_proxy}" = 1 ] && [ "${bin_name}" = "curl-fancyss" ] && keep=0
+			[ "${jq_source}" = "/usr/bin/jq" ] && [ "${bin_name}" = "jq" ] && keep=0
+			if [ "${keep}" = 1 ] && [ -n "${data_avail}" ] && [ -d /data ]; then
+				case " xray v2ray hysteria2 naive anytls-zig sslocal rss-local rss-tunnel rss-redir " in
+					*" ${bin_name} "*)
+						bin_size=$(du -sk "${entry}" 2>/dev/null | awk '{print $1 + 0}')
+						if [ "${bin_size}" -gt 0 ] && [ "${bin_size}" -lt "$((data_avail - 256))" ]; then
+							keep=0
+							data_avail=$((data_avail - bin_size))
+						fi
+						;;
+				esac
+			fi
+			[ "${keep}" = 1 ] && set -- "$@" "${entry}"
+		done
+	fi
+	need_kb=$(measure_paths_kb "${fs_type}" "$@")
+	margin_kb=$((need_kb / 10))
+	[ "${margin_kb}" -lt "2048" ] && margin_kb=2048
+	printf '%s\n' "$((need_kb + margin_kb))"
+}
+
 cleanup_jffs_install_tmp(){
 	local before=""
 	local after=""
@@ -1589,6 +1692,23 @@ install_now(){
 		echo_date "固件和安装包中都没有可运行的 jq，请检查安装包的平台与完整性。"
 		exit_install 1
 	}
+
+	# Non-destructive pre-flight JFFS space check before stopping plugin or deleting old files.
+	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_HAS_CURL_PROXY=0 PRE_DATA_AVAL="" PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
+	PRE_SPACE_AVAL=$(mount_available_kb /jffs)
+	if [ -z "${PRE_SPACE_AVAL}" ];then
+		echo_date "无法读取/jffs挂载点的可用空间，退出安装！"
+		exit_install 1
+	fi
+	PRE_JFFS_FS_TYPE=$(mount | awk '$3 == "/jffs" {print $5; exit}')
+	[ -n "$(curl -V 2>/dev/null | grep -Eo proxy)" ] && PRE_HAS_CURL_PROXY=1
+	PRE_DATA_AVAL=$(mount_available_kb /data)
+	PRE_SPACE_RECLAIM=$(estimate_reclaimable_jffs_kb "${PRE_JFFS_FS_TYPE}")
+	PRE_SPACE_NEED=$(estimate_candidate_jffs_need_kb "${PRE_JFFS_FS_TYPE}" "${DIR}" "${jq_source}" "${PRE_HAS_CURL_PROXY}" "${PRE_DATA_AVAL}")
+	if [ "$((PRE_SPACE_AVAL + PRE_SPACE_RECLAIM))" -le "${PRE_SPACE_NEED}" ];then
+		echo_date "当前/jffs可用${PRE_SPACE_AVAL}KB（可释放旧插件约${PRE_SPACE_RECLAIM}KB），预计需要约${PRE_SPACE_NEED}KB，空间不足，保留现有配置与文件并退出安装！"
+		exit_install 1
+	fi
 
 	# stop first
 	local ENABLE=$(dbus get ss_basic_enable)
