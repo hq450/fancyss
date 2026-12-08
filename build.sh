@@ -14,31 +14,14 @@ DESCRIPTION="科学上网"
 HOME_URL=Module_shadowsocks.asp
 CURR_PATH="$( cd "$( dirname "$BASH_SOURCE[0]" )" && pwd )"
 
-cp_rules(){
-	local target=${CURR_PATH}/fancyss/ss/rules/
-	cp -rf ${CURR_PATH}/rules_ng/gfwlist.gz ${target}
-	cp -rf ${CURR_PATH}/rules_ng/chnlist.gz ${target}
-	cp -rf ${CURR_PATH}/rules_ng/adslist.gz ${target}
-	cp -rf ${CURR_PATH}/rules_ng/udplist.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/rotlist.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/white_list.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/black_list.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/block_list.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/apple_china.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/google_china.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/cdn_test.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/chnroute.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/chnroute6.txt ${target}
-	cp -rf ${CURR_PATH}/rules_ng/rules.json.js ${target}
-}
-
 cp_rules_ng2(){
 	local src=${CURR_PATH}/rules_ng2
 	local target=${CURR_PATH}/fancyss/ss/rules_ng2
 	rm -rf ${target}
 	if [ -d "${src}" ];then
-		mkdir -p ${CURR_PATH}/fancyss/ss
-		cp -rf ${src} ${target}
+		mkdir -p ${target}/dat ${target}/meta
+		cp -f ${src}/dat/geosite.dat ${src}/dat/geoip.dat ${target}/dat/
+		cp -f ${src}/meta/assets.json ${src}/meta/presets.json ${src}/meta/rule_counts.json ${target}/meta/
 	fi
 }
 
@@ -586,7 +569,6 @@ do_backup(){
 }
 
 papare(){
-	cp_rules
 	prepare_geodata_assets || exit 1
 	cp_rules_ng2
 	sync_binary

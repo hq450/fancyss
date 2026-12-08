@@ -44,8 +44,11 @@ fss_admin_show_view() {
 		jq -cn --arg wan "$FSS_WAN_DNS" --arg v6 "$FSS_WAN_DNS6" '
 			($wan|split("\n")) as $w | ($v6|split("\n")) as $v |
 			{"1":($w[0]//""),"2":($w[1]//""),v6_1:($v[0]//""),v6_2:($v[1]//"")}' ;;
-	rule-summary) jq -ce '{gfwlist:(.gfwlist|{date,count}),chnlist:(.chnlist|{date,count}),
-		chnroute:(.chnroute|{date,count,count_ip})}' /koolshare/ss/rules/rules.json.js ;;
+	rule-summary) jq -ce '(.date // "") as $d | {
+		gfwlist:{date:$d,count:(.site.gfw.total // 0)},
+		chnlist:{date:$d,count:(.site.cn.total // 0)},
+		chnroute:{date:$d,count:(.ip.cn.ipv4 // 0),count_ip:(.ip.cn.ipv4_ips // 0)}
+	}' /koolshare/ss/rules_ng2/meta/rule_counts.json ;;
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws ;;
 	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;
 	status-cache)

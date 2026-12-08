@@ -4,10 +4,17 @@
 
 generate_smartdns_whitelist_file() {
 	local outfile="$1"
+	local geoip_dat="/koolshare/ss/rules_ng2/dat/geoip.dat"
 	[ -n "${outfile}" ] || return 1
 	: > "${outfile}"
-	[ -f "/koolshare/ss/rules/chnroute.txt" ] && sed 's/^/whitelist-ip /g' /koolshare/ss/rules/chnroute.txt >> "${outfile}"
-	[ -f "/koolshare/ss/rules/chnroute6.txt" ] && sed 's/^/whitelist-ip /g' /koolshare/ss/rules/chnroute6.txt >> "${outfile}"
+	if [ ! -s "/tmp/chnroute.txt" ] && [ -x "/koolshare/bin/geotool" ] && [ -s "${geoip_dat}" ]; then
+		/koolshare/bin/geotool geoip-export -i "${geoip_dat}" -c cn --ipv4 -o /tmp/chnroute.txt >/dev/null 2>&1 || true
+	fi
+	if [ ! -s "/tmp/chnroute6.txt" ] && [ -x "/koolshare/bin/geotool" ] && [ -s "${geoip_dat}" ]; then
+		/koolshare/bin/geotool geoip-export -i "${geoip_dat}" -c cn --ipv6 -o /tmp/chnroute6.txt >/dev/null 2>&1 || true
+	fi
+	[ -s "/tmp/chnroute.txt" ] && sed 's/^/whitelist-ip /g' /tmp/chnroute.txt >> "${outfile}"
+	[ -s "/tmp/chnroute6.txt" ] && sed 's/^/whitelist-ip /g' /tmp/chnroute6.txt >> "${outfile}"
 }
 
 SMARTDNS_STORAGE_PREFIX="j1:"

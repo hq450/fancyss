@@ -1996,6 +1996,18 @@ install_now(){
 	echo_date "开始复制文件！"
 	cd /tmp	
 
+	# Clean up legacy rules_ng files and rules_ng2 plaintext source mirrors before copying to free JFFS space
+	rm -rf /koolshare/ss/rules/shunt \
+		/koolshare/ss/rules/gfwlist.gz /koolshare/ss/rules/chnlist.gz /koolshare/ss/rules/adslist.gz \
+		/koolshare/ss/rules/chnroute.txt /koolshare/ss/rules/chnroute6.txt \
+		/koolshare/ss/rules/apple_china.txt /koolshare/ss/rules/google_china.txt \
+		/koolshare/ss/rules/cdn_test.txt /koolshare/ss/rules/udplist.txt \
+		/koolshare/ss/rules/rotlist.txt /koolshare/ss/rules/white_list.txt \
+		/koolshare/ss/rules/black_list.txt /koolshare/ss/rules/block_list.txt \
+		/koolshare/ss/rules/rules.json.js \
+		/koolshare/ss/rules_ng2/site /koolshare/ss/rules_ng2/ip /koolshare/ss/rules_ng2/README.md \
+		/koolshare/ss/rules_ng2/dat/README.md >/dev/null 2>&1
+
 	echo_date "复制相关二进制文件！此步时间可能较长！"
 	prepare_websocketd_for_copy
 	cp -rf /tmp/shadowsocks/bin/* /koolshare/bin/

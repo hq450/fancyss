@@ -887,9 +887,10 @@ check_status() {
 	local CURR_NODE=$(fss_list_node_ids | awk 'NF{c++} END{print c+0}')
 	local CURR_NODE_ID=$(fss_get_current_node_id)
 	local CURR_NODE_TYPE_DIST="$(GET_NODES_TYPE)"
-	local GFWVERSIN=$(cat /koolshare/ss/rules/rules.json.js|run jq -r '.gfwlist.date')
-	local CHNVERSIN=$(cat /koolshare/ss/rules/rules.json.js|run jq -r '.chnroute.date')
-	local CDNVERSIN=$(cat /koolshare/ss/rules/rules.json.js|run jq -r '.chnlist.date')
+	local RULE_DATE=$(run jq -r '.date // ""' /koolshare/ss/rules_ng2/meta/rule_counts.json 2>/dev/null)
+	local GFWVERSIN="${RULE_DATE}"
+	local CHNVERSIN="${RULE_DATE}"
+	local CDNVERSIN="${RULE_DATE}"
 
 	echo "🟠 路由型号：$(GET_MODEL)"
 	echo "🟠 固件类型：$(GET_FW_TYPE)"

@@ -324,6 +324,36 @@
           "url": "https://raw.githubusercontent.com/DustinWin/domain-list-custom/domains/proxy.list"
         }
       ]
+    },
+    {
+      "id": "block-list",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "local_plain_domain_suffix",
+          "path": "rules_ng/block_list.txt"
+        }
+      ]
+    },
+    {
+      "id": "rotlist",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "local_plain_domain_suffix",
+          "path": "rules_ng/rotlist.txt"
+        }
+      ]
+    },
+    {
+      "id": "cdn-test",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "local_plain_domain_suffix",
+          "path": "rules_ng/cdn_test.txt"
+        }
+      ]
     }
   ],
   "ip": [

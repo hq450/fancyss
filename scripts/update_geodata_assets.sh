@@ -178,16 +178,53 @@ build_count_summary() {
 		' < "${TMP_DIR}/ip_stats.tsv")"
 	fi
 
+	local chnroute_ipv4_ips="0"
+	if [ -s "${IP_DIR}/cn.txt" ]; then
+		chnroute_ipv4_ips="$(awk -F/ '
+			/:/ || /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+			{
+				prefix = (NF == 1 ? 32 : $2 + 0)
+				if (prefix < 0 || prefix > 32) next
+				size = 1
+				for (i = prefix; i < 32; i++) size *= 2
+				n += size
+			}
+			END { printf "%.0f", n + 0 }
+		' "${IP_DIR}/cn.txt")"
+	fi
+	local geosite_md5="" geosite_size="0" geoip_md5="" geoip_size="0"
+	if [ -s "${RULES_ROOT}/dat/geosite.dat" ]; then
+		geosite_md5="$(md5sum "${RULES_ROOT}/dat/geosite.dat" | awk '{print $1}')"
+		geosite_size="$(wc -c < "${RULES_ROOT}/dat/geosite.dat" | tr -d '[:space:]')"
+	fi
+	if [ -s "${RULES_ROOT}/dat/geoip.dat" ]; then
+		geoip_md5="$(md5sum "${RULES_ROOT}/dat/geoip.dat" | awk '{print $1}')"
+		geoip_size="$(wc -c < "${RULES_ROOT}/dat/geoip.dat" | tr -d '[:space:]')"
+	fi
+	local gen_date=""
+	gen_date="$(TZ=UTC-8 date +%Y-%m-%d)"
+
 	jq -n \
 		--arg source "${source}" \
+		--arg date "${gen_date}" \
+		--argjson chnroute_ipv4_ips "${chnroute_ipv4_ips:-0}" \
+		--arg geosite_md5 "${geosite_md5}" \
+		--argjson geosite_size "${geosite_size:-0}" \
+		--arg geoip_md5 "${geoip_md5}" \
+		--argjson geoip_size "${geoip_size:-0}" \
 		--argjson site "${site_json}" \
 		--argjson ip "${ip_json}" \
 		--slurpfile presets "${PRESETS_JSON}" '
 		{
 			generated_at: ((($ENV.SOURCE_DATE_EPOCH // "") | select(length > 0) | tonumber) // (now | floor)),
+			date: $date,
 			source: $source,
+			dat: {
+				"geosite.dat": { md5: $geosite_md5, size: $geosite_size },
+				"geoip.dat": { md5: $geoip_md5, size: $geoip_size }
+			},
 			site: $site,
-			ip: $ip,
+			ip: ($ip | if .cn then .cn.ipv4_ips = $chnroute_ipv4_ips else . end),
 			preset: (
 				reduce $presets[0][] as $preset ({};
 					.[$preset.id] = {
@@ -202,7 +239,7 @@ build_count_summary() {
 		}
 	' > "${summary_tmp}"
 	if [ -s "${COUNTS_JSON}" ] && jq -e --slurpfile old "${COUNTS_JSON}" \
-		'del(.generated_at) == ($old[0] | del(.generated_at))' "${summary_tmp}" >/dev/null; then
+		'del(.generated_at, .date) == ($old[0] | del(.generated_at, .date))' "${summary_tmp}" >/dev/null; then
 		return 0
 	fi
 	mv -f "${summary_tmp}" "${COUNTS_JSON}"
@@ -315,7 +352,7 @@ normalize_site_plain_suffix() {
 		gsub(/^[*.]+/, "", value)
 		value = tolower(value)
 		if (value == "") return
-		if (value !~ /^[a-z0-9._-]+(\.[a-z0-9._-]+)+$/) return
+		if (value !~ /^[a-z0-9-]+(\.[a-z0-9._-]+)*$/) return
 		key = "domain:" value
 		if (!seen[key]++) print key
 	}
@@ -471,8 +508,9 @@ build_manifest() {
 
 sync_package_tree() {
 	rm -rf "${PKG_RULES_ROOT}"
-	mkdir -p "${PKG_RULES_ROOT}"
-	cp -a "${RULES_ROOT}/." "${PKG_RULES_ROOT}/"
+	mkdir -p "${PKG_RULES_ROOT}/dat" "${PKG_RULES_ROOT}/meta"
+	cp -f "${RULES_ROOT}/dat/geosite.dat" "${RULES_ROOT}/dat/geoip.dat" "${PKG_RULES_ROOT}/dat/"
+	cp -f "${RULES_ROOT}/meta/assets.json" "${RULES_ROOT}/meta/presets.json" "${RULES_ROOT}/meta/rule_counts.json" "${PKG_RULES_ROOT}/meta/"
 }
 
 build_asset_family site

@@ -814,7 +814,7 @@ function openssHint(itemNum, flag) {
 	} else if (itemNum == 104) {
 		width = "600px";
 		statusmenu = "<b>屏蔽BlockList域名解析：</b><br /><br />"
-		statusmenu += "fancyss提供了一份屏蔽域名解析名单：<a href='https://github.com/hq450/fancyss/blob/3.0/rules_ng/block_list.txt' target='_blank'><u><font color='#00F'>block list</font></u></a>，目前该list收录了一些Adobe激活相关的域名，开启后这些域名将不会得到解析，如果你使用正版adobe软件，请保持此处关闭。<br />"
+		statusmenu += "fancyss提供了一份屏蔽域名解析名单：<a href='https://github.com/hq450/fancyss/blob/3.0/rules_ng2/site/block-list.txt' target='_blank'><u><font color='#00F'>block list</font></u></a>，目前该list收录了一些Adobe激活相关的域名，开启后这些域名将不会得到解析，如果你使用正版adobe软件，请保持此处关闭。<br />"
 		_caption = "说明：";
 	} else if (itemNum == 105) {
 		width = "600px";

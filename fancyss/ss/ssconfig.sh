@@ -527,6 +527,40 @@ sync_dns_ipv6_policy() {
 	fi
 }
 
+ensure_runtime_base_rules() {
+	if [ "${FSS_RUNTIME_BASE_RULES_READY:-0}" = "1" ] && \
+		[ -s "/tmp/chnlist.txt" ] && [ -s "/tmp/gfwlist.txt" ] && \
+		[ -s "/tmp/rotlist.txt" ] && [ -s "/tmp/block_list.txt" ] && \
+		[ -s "/tmp/chnroute.txt" ] && [ -s "/tmp/chnroute6.txt" ]; then
+		return 0
+	fi
+	local geotool_bin="/koolshare/bin/geotool"
+	local geosite_dat="/koolshare/ss/rules_ng2/dat/geosite.dat"
+	local geoip_dat="/koolshare/ss/rules_ng2/dat/geoip.dat"
+	local plan_file="/tmp/fss_base_rules.plan.$$"
+	if [ ! -x "${geotool_bin}" ] || [ ! -s "${geosite_dat}" ] || [ ! -s "${geoip_dat}" ]; then
+		echo_date "缺少 geotool 或 rules_ng2 geodata 文件，无法导出基础规则！"
+		return 1
+	fi
+	cat > "${plan_file}" <<-EOF
+		site|domain|cn|/tmp/chnlist.txt
+		site|domain|gfw|/tmp/gfwlist.txt
+		site|domain|rotlist|/tmp/rotlist.txt
+		site|domain|block-list|/tmp/block_list.txt
+		ip|cidr4|cn|/tmp/chnroute.txt
+		ip|cidr6|cn|/tmp/chnroute6.txt
+	EOF
+	"${geotool_bin}" batch-export --geosite "${geosite_dat}" --geoip "${geoip_dat}" --plan "${plan_file}" >/dev/null 2>&1
+	local ret=$?
+	rm -f "${plan_file}"
+	if [ "${ret}" = "0" ]; then
+		FSS_RUNTIME_BASE_RULES_READY="1"
+		return 0
+	fi
+	echo_date "geotool 批量导出基础规则失败！"
+	return 1
+}
+
 check_chn_public_ip(){
 	echo_date "检测[公网出口IPV4地址]和[路由器WAN口IPV4地址]..."
 
@@ -584,7 +618,8 @@ check_chn_public_ip(){
 	fi
 	
 	# 5.3 判断
-	local ISCHN_OUT=$(awk -F'[./]' -v ip=${REMOTE_IP_OUT} '{for (i=1;i<=int($NF/8);i++){a=a$i"."} if (index(ip, a)==1){split( ip, A, ".");b=int($NF/8);if (A[b+1]<($(NF+b-4)+2^(8-$NF%8))&&A[b+1]>=$(NF+b-4)) print ip,"belongs to",$0} a=""}' /koolshare/ss/rules/chnroute.txt)
+	ensure_runtime_base_rules >/dev/null 2>&1 || true
+	local ISCHN_OUT=$(awk -F'[./]' -v ip=${REMOTE_IP_OUT} '{for (i=1;i<=int($NF/8);i++){a=a$i"."} if (index(ip, a)==1){split( ip, A, ".");b=int($NF/8);if (A[b+1]<($(NF+b-4)+2^(8-$NF%8))&&A[b+1]>=$(NF+b-4)) print ip,"belongs to",$0} a=""}' /tmp/chnroute.txt 2>/dev/null)
 	if [ -n "${ISCHN_OUT}" ];then
 		# 大陆地址
 		echo_date "公网出口IPV4地址：${REMOTE_IP_OUT}，属地：大陆，来源：${REMOTE_IP_OUT_SRC}"
@@ -1191,6 +1226,8 @@ restore_conf() {
 	rm -f /tmp/black_list.txt
 	rm -f /tmp/white_list.txt
 	rm -f /tmp/block_list.txt
+	rm -f /tmp/rotlist.txt
+	FSS_RUNTIME_BASE_RULES_READY="0"
 
 	if [ -z "${WEB_ACTION}" ]; then
 		if [ -n "${WAN_ACTION}" ]; then
@@ -1971,7 +2008,7 @@ bind [::]:${listen_port}
 
 domain-set -name chnlist -file /tmp/chnlist.txt
 domain-set -name gfwlist -file /tmp/gfwlist.txt
-domain-set -name rotlist -file /koolshare/ss/rules/rotlist.txt
+domain-set -name rotlist -file /tmp/rotlist.txt
 domain-set -name white_list -file /tmp/white_list.txt
 domain-set -name black_list -file /tmp/black_list.txt
 EOF
@@ -2647,8 +2684,8 @@ start_chinadns_ng(){
 		cat >>"/tmp/chinadns_ng.conf" <<-EOF
 			
 			# 国内优先：gfwlist黑名单模式
-			chnlist-file /koolshare/ss/rules/chnlist.gz
-			gfwlist-file /koolshare/ss/rules/gfwlist.gz
+			chnlist-file /tmp/chnlist.txt
+			gfwlist-file /tmp/gfwlist.txt
 			default-tag chn
 						
 			# 收集 tag:gfw 域名的 IP，用于走代理
@@ -2660,8 +2697,8 @@ start_chinadns_ng(){
 		cat >>"/tmp/chinadns_ng.conf" <<-EOF
 			
 			# 国外优先：chnlist白名单模式
-			chnlist-file /koolshare/ss/rules/chnlist.gz
-			gfwlist-file /koolshare/ss/rules/gfwlist.gz
+			chnlist-file /tmp/chnlist.txt
+			gfwlist-file /tmp/gfwlist.txt
 			default-tag gfw
 						
 			# 收集 tag:chn域名的 IP，用于不走代理
@@ -2677,8 +2714,8 @@ start_chinadns_ng(){
 		cat >>"/tmp/chinadns_ng.conf" <<-EOF
 			
 			# 智能判断：chnroute模式
-			chnlist-file /koolshare/ss/rules/chnlist.gz
-			gfwlist-file /koolshare/ss/rules/gfwlist.gz
+			chnlist-file /tmp/chnlist.txt
+			gfwlist-file /tmp/gfwlist.txt
 			chnlist-first
 			
 			# 收集 tag:chn、tag:gfw 域名的 IP
@@ -2716,7 +2753,7 @@ start_chinadns_ng(){
 
 		# 控制路由器内部哪些域名需要走代理
 		group router
-		group-dnl /koolshare/ss/rules/rotlist.txt
+		group-dnl /tmp/rotlist.txt
 		group-upstream ${FDNS_LINE}
 		group-ipset router,router6
 		
@@ -3265,28 +3302,10 @@ add_white_black() {
 	# remove 
 	rm -rf /tmp/black_list.txt
 	rm -rf /tmp/white_list.txt
-	rm -rf /tmp/block_list.txt
-	rm -rf /tmp/chnlist.txt
-	rm -rf /tmp/gfwlist.txt
-	rm -rf /tmp/chnroute.txt
-	rm -rf /tmp/chnroute6.txt
 
-	# copy gfwlist.txt & chnlist.txt to tmp
-	echo_date "创建/tmp/chnlist.txt 和 /tmp/gfwlist.txt！"
-	if [ "${ss_basic_mode}" = "7" ] && type fss_shunt_export_runtime_base_rules >/dev/null 2>&1; then
-		if fss_shunt_export_runtime_base_rules; then
-			echo_date "通过geotool批量导出基础规则：chnlist / gfwlist / chnroute / chnroute6。"
-		else
-			echo_date "geotool批量导出基础规则失败，回退使用内置txt/gz规则。"
-			gzip -d -c /koolshare/ss/rules/chnlist.gz >/tmp/chnlist.txt
-			gzip -d -c /koolshare/ss/rules/gfwlist.gz >/tmp/gfwlist.txt
-		fi
-	else
-		gzip -d -c /koolshare/ss/rules/chnlist.gz >/tmp/chnlist.txt
-		gzip -d -c /koolshare/ss/rules/gfwlist.gz >/tmp/gfwlist.txt
-	fi
-	#cp -rf /koolshare/ss/rules/chnlist.txt /tmp/chnlist.txt
-	#cp -rf /koolshare/ss/rules/gfwlist.txt /tmp/gfwlist.txt
+	# export base rules from rules_ng2 geodata
+	echo_date "通过geotool批量导出基础规则：chnlist / gfwlist / rotlist / block_list / chnroute / chnroute6。"
+	ensure_runtime_base_rules || { close_in_five flag; return 1; }
 	
 	# {router} foreign dns ip go proxy inside router
 	ipset -! add router 8.8.8.8 >/dev/null 2>&1
@@ -3353,8 +3372,8 @@ add_white_black() {
 		echo "${wan_white_domain2}" >>/tmp/white_list.txt
 	done
 
-	# {block_list}
-	cp -rf /koolshare/ss/rules/block_list.txt /tmp
+	# {block_list} already exported by ensure_runtime_base_rules -> /tmp/block_list.txt
+	[ -f /tmp/block_list.txt ] || : > /tmp/block_list.txt
 }
 
 create_dnsmasq_conf() {
@@ -5461,16 +5480,9 @@ EOF
 # creat ipset rules
 creat_ipset() {
 	echo_date "创建ipset名单"
-	local chnroute4_file="/koolshare/ss/rules/chnroute.txt"
-	local chnroute6_file="/koolshare/ss/rules/chnroute6.txt"
-	if [ "${ss_basic_mode}" = "7" ] && type fss_shunt_get_runtime_chnroute4_file >/dev/null 2>&1; then
-		local runtime_chnroute4=""
-		local runtime_chnroute6=""
-		runtime_chnroute4="$(fss_shunt_get_runtime_chnroute4_file 2>/dev/null || true)"
-		runtime_chnroute6="$(fss_shunt_get_runtime_chnroute6_file 2>/dev/null || true)"
-		[ -n "${runtime_chnroute4}" ] && chnroute4_file="${runtime_chnroute4}"
-		[ -n "${runtime_chnroute6}" ] && chnroute6_file="${runtime_chnroute6}"
-	fi
+	ensure_runtime_base_rules || { close_in_five flag; return 1; }
+	local chnroute4_file="/tmp/chnroute.txt"
+	local chnroute6_file="/tmp/chnroute6.txt"
 
 	# 使用ipset restore批量创建/清空并导入网段，减少大量 ipset 子进程调用，加快启动速度
 	{
@@ -6879,7 +6891,7 @@ load_module() {
 
 # write number into nvram with no commit
 read_rules_runtime_numbers_tsv() {
-	[ -f "/koolshare/ss/rules/rules.json.js" ] || return 1
+	[ -f "/koolshare/ss/rules_ng2/meta/rule_counts.json" ] || return 1
 	run jq -r '
 		def text($v):
 			if $v == null then
@@ -6889,16 +6901,17 @@ read_rules_runtime_numbers_tsv() {
 			else
 				($v | tostring)
 			end;
+		text(.date) as $d |
 		[
-			text(.gfwlist.date),
-			text(.chnlist.date),
-			text(.chnroute.date),
-			text(.gfwlist.count),
-			text(.chnroute.count),
-			text(.chnroute.count_ip),
-			text(.chnlist.count)
+			$d,
+			$d,
+			$d,
+			text(.site.gfw.total),
+			text(.ip.cn.ipv4),
+			text(.ip.cn.ipv4_ips),
+			text(.site.cn.total)
 		] | join("\u001f")
-	' /koolshare/ss/rules/rules.json.js 2>/dev/null
+	' /koolshare/ss/rules_ng2/meta/rule_counts.json 2>/dev/null
 }
 
 write_numbers() {

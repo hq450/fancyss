@@ -320,13 +320,14 @@ fss_shunt_export_runtime_base_rules() {
 	local geotool_bin=""
 	local plan_file="/tmp/fss_shunt_base_rules.plan.$$"
 
-	fss_shunt_mode_selected || return 1
 	fss_shunt_dat_store_ready || return 1
 	geotool_bin="$(fss_shunt_pick_geotool)" || return 1
 
 	cat > "${plan_file}" <<-EOF
 		site|domain|cn|${FSS_SHUNT_RUNTIME_CHNLIST_FILE}
 		site|domain|gfw|${FSS_SHUNT_RUNTIME_GFWLIST_FILE}
+		site|domain|rotlist|/tmp/rotlist.txt
+		site|domain|block-list|/tmp/block_list.txt
 		ip|cidr4|cn|${FSS_SHUNT_RUNTIME_CHNROUTE4_FILE}
 		ip|cidr6|cn|${FSS_SHUNT_RUNTIME_CHNROUTE6_FILE}
 	EOF

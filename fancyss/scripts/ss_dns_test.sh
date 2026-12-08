@@ -63,7 +63,10 @@ ENTRIES=$(ipset -L chnroute 2>/dev/null | awk '/Number of entries/{print $NF; ex
 if [ -z "${ENTRIES}" ] || [ "${ENTRIES}" = "0" ];then
 	echo "创建ipset chnroute"
 	ipset -! create chnroute nethash && ipset flush chnroute
-	sed -e "s/^/add chnroute &/g" /koolshare/ss/rules/chnroute.txt | awk '{print $0} END{print "COMMIT"}' | ipset -R
+	if [ ! -s "/tmp/chnroute.txt" ] && [ -x "/koolshare/bin/geotool" ] && [ -s "/koolshare/ss/rules_ng2/dat/geoip.dat" ]; then
+		/koolshare/bin/geotool geoip-export -i /koolshare/ss/rules_ng2/dat/geoip.dat -c cn --ipv4 -o /tmp/chnroute.txt >/dev/null 2>&1 || true
+	fi
+	[ -s "/tmp/chnroute.txt" ] && sed -e "s/^/add chnroute &/g" /tmp/chnroute.txt | awk '{print $0} END{print "COMMIT"}' | ipset -R
 fi
 
 _valid_ip() {
@@ -121,26 +124,27 @@ summary(){
 
 resolv_test(){
 	local TEST=$1
+	local GEOSITE_DAT="/koolshare/ss/rules_ng2/dat/geosite.dat"
 	case $TEST in
 	1|cdn)
 		RESULT_FILE=/tmp/upload/dns_cdn.txt
-		LISTS_FILE=$(cat /koolshare/ss/rules/cdn_test.txt)
+		LISTS_FILE=$(/koolshare/bin/geotool export -i "${GEOSITE_DAT}" -c cdn-test -f domain 2>/dev/null)
 		;;
 	2|apple)
 		RESULT_FILE=/tmp/upload/dns_cdn_apple.txt
-		LISTS_FILE=$(cat /koolshare/ss/rules/apple_china.txt)
+		LISTS_FILE=$(/koolshare/bin/geotool export -i "${GEOSITE_DAT}" -c apple-cn -f domain 2>/dev/null)
 		;;
 	3|google)
 		RESULT_FILE=/tmp/upload/dns_cdn_google.txt
-		LISTS_FILE=$(cat /koolshare/ss/rules/google_china.txt)
+		LISTS_FILE=$(/koolshare/bin/geotool export -i "${GEOSITE_DAT}" -c google-cn -f domain 2>/dev/null)
 		;;
 	4|gfw)
-		[ ! -f "/tmp/gfwlist.txt" ] && gzip -d -c /koolshare/ss/rules/gfwlist.gz >/tmp/gfwlist.txt
+		[ ! -s "/tmp/gfwlist.txt" ] && /koolshare/bin/geotool export -i "${GEOSITE_DAT}" -c gfw -f domain -o /tmp/gfwlist.txt >/dev/null 2>&1
 		RESULT_FILE=/tmp/upload/dns_gfwlist.txt
 		LISTS_FILE=$(cat /tmp/gfwlist.txt | sed '/^#/d' | sed "s/server=\/\.//g" | sed "s/server=\///g" | sed -r "s/\/\S{1,30}//g" | sed -r "s/\/\S{1,30}//g" | sed '/^ipset=/d' | shuf -n 100)
 		;;
 	5|china)
-		[ ! -f "/tmp/chnlist.txt" ] && gzip -d -c /koolshare/ss/rules/chnlist.gz >/tmp/chnlist.txt
+		[ ! -s "/tmp/chnlist.txt" ] && /koolshare/bin/geotool export -i "${GEOSITE_DAT}" -c cn -f domain -o /tmp/chnlist.txt >/dev/null 2>&1
 		RESULT_FILE=/tmp/upload/dns_cdn_china.txt
 		LISTS_FILE=$(cat /tmp/chnlist.txt | shuf -n 500)
 		;;

@@ -1,6 +1,17 @@
 {
-  "generated_at": 1796400349,
+  "generated_at": 1796745010,
+  "date": "2026-12-08",
   "source": "geotool",
+  "dat": {
+    "geosite.dat": {
+      "md5": "abf67b31ee43c3abf6d05f16b58da78c",
+      "size": 2822709
+    },
+    "geoip.dat": {
+      "md5": "7135c6c6214e6538155621b73cd983f9",
+      "size": 127506
+    }
+  },
   "site": {
     "ai": {
       "total": 215
@@ -17,14 +28,20 @@
     "bilibili": {
       "total": 53
     },
+    "block-list": {
+      "total": 903
+    },
     "bybit": {
       "total": 16
+    },
+    "cdn-test": {
+      "total": 93
     },
     "cloudflare": {
       "total": 76
     },
     "cn": {
-      "total": 109679
+      "total": 109685
     },
     "connectivity-check": {
       "total": 28
@@ -80,6 +97,9 @@
     "proxy": {
       "total": 25875
     },
+    "rotlist": {
+      "total": 28
+    },
     "social-media": {
       "total": 627
     },
@@ -111,7 +131,8 @@
     "cn": {
       "total": 8954,
       "ipv4": 6907,
-      "ipv6": 2047
+      "ipv6": 2047,
+      "ipv4_ips": 357085624
     },
     "discord": {
       "total": 13,
@@ -419,9 +440,9 @@
         "cn",
         "private"
       ],
-      "site_count": 109679,
+      "site_count": 109685,
       "ip_count": 8982,
-      "total": 118661
+      "total": 118667
     },
     "proxy": {
       "site_assets": [
