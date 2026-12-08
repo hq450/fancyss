@@ -4,7 +4,7 @@
 
 ## 取得正确的候选
 
-- 源码基线 `04d6e504924cd8db6a49ae515a89d13968f08ed4`；**固定审核提交 `0b9e5af5d5f28d4cb242a95fdf66b144f9aa95b8`**。功能与二进制冻结于 `860dca0`，后一个提交只调整根目录更新日志。本交接及配套报告另作本地文档提交。
+- 源码基线 `04d6e504924cd8db6a49ae515a89d13968f08ed4`；**固定审核提交 `4e5a6b6bb7f16244d3e72c6adced277b42186342`**。功能与二进制冻结于 `860dca0`，`0b9e5af` 为已完成双构建与回归的快照。之后的提交只调整发布文档及用户日志，最新日志逐项列出关联 issue、PR 和 HND LTS 借鉴内容。
 - 用户升级及回退基线为正式 **`b19e82cb6a05e08990a96905353921819d44d134` 的 packages/**。它与 `04d6e50` 的差异仅为 node-tool 的源码指针。后者已与 3.5.30 正式包所带 0.1.16 对齐。开发期间另有很多标为 3.5.30 的中间包，不能仅凭版本字符串认作正式包。
 - 审核候选在维护者本地。使用含上述对象的 checkout；只有公开 GitHub 仓库的审核者需先取得本地提交。可由维护者在写入交接后的本地 `3.0` 执行 `git bundle create /tmp/fancyss-3531-review.bundle refs/heads/3.0 ^b19e82c`。接收方在已有正式基线历史的克隆中执行 `git bundle verify /path/to/fancyss-3531-review.bundle`，然后 `git fetch /path/to/fancyss-3531-review.bundle refs/heads/3.0:refs/heads/review-3531`。该增量包包含已跟踪的主仓库变更和 gitlink；工具源码按固定提交初始化，本地忽略的 debug 包可复建。未给第三方发送仓库或文件。
 
@@ -12,7 +12,7 @@
 
 ```bash
 base=04d6e504924cd8db6a49ae515a89d13968f08ed4
-candidate=0b9e5af5d5f28d4cb242a95fdf66b144f9aa95b8
+candidate=4e5a6b6bb7f16244d3e72c6adced277b42186342
 git merge-base --is-ancestor "$base" "$candidate"
 git diff --stat b19e82c "$base"
 git log --reverse --topo-order --oneline "$base..$candidate"
@@ -54,7 +54,7 @@ for test in scripts/tests/*.js; do node "$test"; done
 ```bash
 # 构建脚本在指定临时目录建立 a、b 两个独立检出。保留输出供核对。
 set -e
-candidate=0b9e5af5d5f28d4cb242a95fdf66b144f9aa95b8
+candidate=4e5a6b6bb7f16244d3e72c6adced277b42186342
 work=$(mktemp -d)
 bash scripts/tests/repro-build.sh "$work" "$candidate"
 cmp "$work"/repro-*/SHA256SUMS doc/reports/release-3.5.31.sha256
