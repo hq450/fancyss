@@ -109,15 +109,37 @@ acknowledge_shunt_settings() {
 $shunt"
 }
 
+acl_valid_ipv6_dest() {
+	local rest addr port
+	case "$1" in
+	\[*\]:*) ;;
+	*) return 1 ;;
+	esac
+	rest="${1#\[}"
+	addr="${rest%%\]:*}"
+	port="${rest##*\]:}"
+	[ "[$addr]:$port" = "$1" ] || return 1
+	case "$addr" in ''|*[!0-9a-fA-F:.]*) return 1 ;; esac
+	case "$addr" in *:*[0-9a-fA-F]*|*[0-9a-fA-F]*:*) ;; *) return 1 ;; esac
+	case "$port" in ''|0*|*[!0-9]*|??????*) return 1 ;; esac
+	[ "$port" -ge 1 ] && [ "$port" -le 65535 ]
+}
+
 # Render the same ACL rules as startup into an iptables-restore transaction.
 # Only the plugin's client chains and the UDP ingress jump belong to this edit.
 acl_collect_rule() {
-	local table="$2" op="$3" arg
+	local table="$2" op="$3" prev="" arg
+	[ "$1" = -t ] || { touch "$dir/error"; return 1; }
 	shift 3
 	case "$table" in nat|mangle|filter) ;; *) touch "$dir/error"; return 1 ;; esac
 	case "$op" in -A|-I|-C) ;; *) touch "$dir/error"; return 1 ;; esac
 	for arg in "$@"; do
+		if [ "$family" = 6 ] && [ "$table" = nat ] && { [ "$prev" = --to-destination ] || [ "$prev" = --to ]; } && acl_valid_ipv6_dest "$arg"; then
+			prev="$arg"
+			continue
+		fi
 		case "$arg" in ''|*[!a-zA-Z0-9_./:,+!-]*) touch "$dir/error"; return 1 ;; esac
+		prev="$arg"
 	done
 	if [ "$op" = -C ]; then
 		grep -Fqx -- "-A $*" "$dir/$family.$table.new" || grep -Fqx -- "-I $*" "$dir/$family.$table.new"

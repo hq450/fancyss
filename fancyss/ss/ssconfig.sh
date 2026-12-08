@@ -5940,9 +5940,9 @@ dns_hijack_control() {
 				done
 			fi
 			if [ "${type}" == "4" ];then
-				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to ${dest_ipaddr}:53 || return 1
+				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to "${dest_ipaddr}:53" || return 1
 			else
-				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to-destination [${dest_ipaddr}]:53 || return 1
+				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to-destination "[${dest_ipaddr}]:53" || return 1
 			fi
 			# Leave LAN UDP DNS to the NAT chain, including its direct ACL exemptions.
 			if [ "${mangle}" != "0" ] && ! ${iptab} -t mangle -C ${udp_chain} -i br${VLAN_INDEX} -p udp --dport 53 -j RETURN >/dev/null 2>&1; then
