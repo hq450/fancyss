@@ -522,20 +522,17 @@ wt_gen_vmess_outbound() {
 		local tls="null"
 
 		local v2ray_network=$(wt_node_get_plain v2ray_network ${nu})
-		case "${v2ray_network}" in
-		kcp|http|h2|h3|quic)
-			local migration
-			if migration=$(fss_xray_form_transport_issue "${v2ray_network}" "$(wt_node_get_plain v2ray_headtype_kcp "${nu}")" "$(wt_node_get_plain v2ray_kcp_seed "${nu}")"); then
-				echo_date "$migration" >&2
-				return 1
-			fi ;;
-		esac
+		local v2ray_network_security=$(wt_node_get_plain v2ray_network_security ${nu})
+		local migration
+		if migration=$(fss_xray_form_transport_issue "${v2ray_network}" "$(wt_node_get_plain v2ray_headtype_kcp "${nu}")" "$(wt_node_get_plain v2ray_kcp_seed "${nu}")" "$(wt_node_get_plain v2ray_flow "${nu}")" "${v2ray_network_security}"); then
+			echo_date "$migration" >&2
+			return 1
+		fi
 		[ -z "${v2ray_network}" ] && v2ray_network="tcp"
 		local v2ray_network_host_raw=$(wt_node_get_plain v2ray_network_host ${nu})
 		local v2ray_network_host_list=$(echo ${v2ray_network_host_raw} | sed 's/,/", "/g')
 		local v2ray_network_path=$(wt_node_get_plain v2ray_network_path ${nu})
 		local v2ray_grpc_authority=$(wt_node_get_plain v2ray_grpc_authority ${nu})
-		local v2ray_network_security=$(wt_node_get_plain v2ray_network_security ${nu})
 		[ -z "${v2ray_network_security}" ] && v2ray_network_security="none"
 
 		if [ "$(wt_node_get_plain v2ray_mux_enable ${nu})" == "1" -a -z "$(wt_node_get_plain v2ray_mux_concurrency ${nu})" ];then
@@ -804,14 +801,11 @@ wt_gen_vless_outbound() {
 		fi
 
 		local xray_network=$(wt_node_get_plain xray_network ${nu})
-		case "${xray_network}" in
-		kcp|http|h2|h3|quic)
-			local migration
-			if migration=$(fss_xray_form_transport_issue "${xray_network}" "$(wt_node_get_plain xray_headtype_kcp "${nu}")" "$(wt_node_get_plain xray_kcp_seed "${nu}")"); then
-				echo_date "$migration" >&2
-				return 1
-			fi ;;
-		esac
+		local migration
+		if migration=$(fss_xray_form_transport_issue "${xray_network}" "$(wt_node_get_plain xray_headtype_kcp "${nu}")" "$(wt_node_get_plain xray_kcp_seed "${nu}")" "$(wt_node_get_plain xray_flow "${nu}")" "$(wt_node_get_plain xray_network_security "${nu}")"); then
+			echo_date "$migration" >&2
+			return 1
+		fi
 		[ -z "${xray_network}" ] && xray_network="tcp"
 		case "${xray_network}" in
 		tcp)

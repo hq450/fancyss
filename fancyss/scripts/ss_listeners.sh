@@ -104,6 +104,7 @@ fss_plugin_listener_process() {
 	tuic-client) expected=/koolshare/ss/tuic.json ;;
 	anytls-zig) flag=--password-file; expected=/tmp/anytls_pass ;;
 	ipt2socks) expected="" ;;
+	naive) expected=/proc/self/fd/0 ;;
 	*) return 1 ;;
 	esac
 	# Compare the executable itself: symlinks, bind mounts and chroots can
@@ -112,6 +113,8 @@ fss_plugin_listener_process() {
 	args=$(tr '\000' '\n' <"/proc/$pid/cmdline") || return 1
 	if [ "$name" = ipt2socks ]; then
 		[ "$(printf '%s\n' "$args" | sed '1d' | tr '\n' ' ')" = "-p 23456 -l 3333 -b 0.0.0.0 -B :: -n 10000 -R " ]
+	elif [ "$name" = naive ]; then
+		[ "$(printf '%s\n' "$args" | sed '1d' | tr '\n' ' ')" = "/proc/self/fd/0 " ]
 	else
 		printf '%s\n' "$args" | awk -v flag="$flag" -v path="$expected" '
 			prev==flag && $0==path {ok=1} {prev=$0} END {exit !ok}'
