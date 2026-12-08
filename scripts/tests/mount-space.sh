@@ -45,7 +45,7 @@ detect_dig
 echo 'mount space and dig selection passed'
 
 # Exercise BusyBox ash pre-flight JFFS space checks and P*.sh rollback in install.sh.
-sed -n '/^exit_install()/,/^}/p;/^cleanup_install_tmp()/,/^}/p;/^mount_available_kb()/,/^}/p;/^measure_paths_kb()/,/^}/p;/^estimate_reclaimable_jffs_kb()/,/^}/p;/^estimate_candidate_jffs_need_kb()/,/^}/p;/^install_now()/,/^}/p' "$repo/fancyss/install.sh" |
+sed -n '/^exit_install()/,/^}/p;/^cleanup_install_tmp()/,/^}/p;/^mount_available_kb()/,/^}/p;/^measure_paths_kb()/,/^}/p;/^estimate_reclaimable_jffs_kb()/,/^}/p;/^estimate_reclaimable_data_kb()/,/^}/p;/^estimate_candidate_jffs_need_kb()/,/^}/p;/^install_now()/,/^}/p' "$repo/fancyss/install.sh" |
 	sed -e "s#/koolshare/#$tmp/ks/#g" \
 		-e "s#/koolshare\"#$tmp/ks\"#g" \
 		-e "s#/tmp/ss_backup#$tmp/ss_backup#g" \
@@ -53,6 +53,7 @@ sed -n '/^exit_install()/,/^}/p;/^cleanup_install_tmp()/,/^}/p;/^mount_available
 		-e "s#/tmp/test_size#$tmp/test_size#g" \
 		-e "s# /jffs# $tmp/jffs#g" \
 		-e "s#\"/jffs\"#\"$tmp/jffs\"#g" \
+		-e "s#/data/#$tmp/data/#g" \
 		-e "s#\"/data\"#\"$tmp/data\"#g" \
 		-e "s# /data# $tmp/data#g" \
 		-e "s#/usr/bin/jq#$tmp/usr_jq#g" >"$tmp/install_fns.sh"
@@ -151,6 +152,24 @@ mv "$tmp/ks/ss/postscripts/P99user.sh" "$tmp/ss_backup/P99user.sh"
 if (exit_install 1); then echo "expected exit_install 1 failure" >&2; exit 1; fi
 [ "$(cat "$tmp/ks/ss/postscripts/P99user.sh")" = "user-postscript" ]
 [ ! -d "$tmp/ss_backup" ]
+
+# Case 5: pre-flight credits reclaimable old fancyss binaries on /data and allocates /data in Stage-2 priority order.
+rm -rf "$DIR/bin" "$tmp/data"/*
+mkdir -p "$DIR/bin"
+seed_pkg_dir
+dd if=/dev/urandom of="$tmp/data/naive" bs=1024 count=1200 2>/dev/null
+dd if=/dev/urandom of="$DIR/bin/naive" bs=1024 count=1200 2>/dev/null
+dd if=/dev/urandom of="$DIR/bin/xray" bs=1024 count=2200 2>/dev/null
+dd if=/dev/urandom of="$DIR/bin/anytls-zig" bs=1024 count=300 2>/dev/null
+data_reclaim=$(estimate_reclaimable_data_kb ubifs)
+[ "$data_reclaim" -ge 1150 ]
+need_without_reclaim=$(estimate_candidate_jffs_need_kb ubifs "$DIR" "$DIR/bin/jq" 0 464)
+need_with_reclaim=$(estimate_candidate_jffs_need_kb ubifs "$DIR" "$DIR/bin/jq" 0 "$((464 + data_reclaim))")
+[ "$((need_without_reclaim - need_with_reclaim))" -ge 1000 ]
+# When /data fits xray (2200KB) alone (2600KB avail -> 2344KB budget), xray must be offloaded ahead of anytls-zig/naive.
+need_xray_priority=$(estimate_candidate_jffs_need_kb ubifs "$DIR" "$DIR/bin/jq" 0 2600)
+need_no_data=$(estimate_candidate_jffs_need_kb ubifs "$DIR" "$DIR/bin/jq" 0 "")
+[ "$((need_no_data - need_xray_priority))" -ge 2000 ]
 echo "install pre-flight space check and P*.sh rollback passed"
 ASH
 

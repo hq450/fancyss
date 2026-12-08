@@ -1565,13 +1565,28 @@ estimate_reclaimable_jffs_kb() {
 	measure_paths_kb "${fs_type}" "$@"
 }
 
+estimate_reclaimable_data_kb() {
+	local fs_type="$1"
+	local path="" name=""
+	[ -d /data ] || { printf '0\n'; return 0; }
+	set --
+	for name in \
+		xray v2ray hysteria2 naive anytls-zig sslocal \
+		rss-local rss-tunnel rss-redir ss-local ss-redir ss-tunnel
+	do
+		path="/data/${name}"
+		[ -e "${path}" ] && [ ! -L "${path}" ] && set -- "$@" "${path}"
+	done
+	measure_paths_kb "${fs_type}" "$@"
+}
+
 estimate_candidate_jffs_need_kb() {
 	local fs_type="$1"
 	local pkg_dir="$2"
 	local jq_source="$3"
 	local has_curl_proxy="$4"
 	local data_avail="$5"
-	local entry="" bin_name="" bin_size="" keep=1
+	local entry="" bin_name="" bin_size="" keep=1 moved_to_data=" "
 	local need_kb=0 margin_kb=0
 	set --
 	for entry in "${pkg_dir}"/* "${pkg_dir}/.valid"; do
@@ -1582,23 +1597,26 @@ estimate_candidate_jffs_need_kb() {
 		esac
 	done
 	if [ -d "${pkg_dir}/bin" ]; then
+		if [ -n "${data_avail}" ] && [ -d /data ]; then
+			for bin_name in xray v2ray hysteria2 naive anytls-zig sslocal rss-local rss-tunnel rss-redir; do
+				entry="${pkg_dir}/bin/${bin_name}"
+				[ -f "${entry}" ] || continue
+				bin_size=$(du -sk "${entry}" 2>/dev/null | awk '{print $1 + 0}')
+				if [ "${bin_size}" -gt 0 ] && [ "${bin_size}" -lt "$((data_avail - 256))" ]; then
+					moved_to_data="${moved_to_data}${bin_name} "
+					data_avail=$((data_avail - bin_size))
+				fi
+			done
+		fi
 		for entry in "${pkg_dir}"/bin/*; do
 			[ -e "${entry}" ] || continue
 			bin_name=${entry##*/}
 			keep=1
 			[ "${has_curl_proxy}" = 1 ] && [ "${bin_name}" = "curl-fancyss" ] && keep=0
 			[ "${jq_source}" = "/usr/bin/jq" ] && [ "${bin_name}" = "jq" ] && keep=0
-			if [ "${keep}" = 1 ] && [ -n "${data_avail}" ] && [ -d /data ]; then
-				case " xray v2ray hysteria2 naive anytls-zig sslocal rss-local rss-tunnel rss-redir " in
-					*" ${bin_name} "*)
-						bin_size=$(du -sk "${entry}" 2>/dev/null | awk '{print $1 + 0}')
-						if [ "${bin_size}" -gt 0 ] && [ "${bin_size}" -lt "$((data_avail - 256))" ]; then
-							keep=0
-							data_avail=$((data_avail - bin_size))
-						fi
-						;;
-				esac
-			fi
+			case "${moved_to_data}" in
+				*" ${bin_name} "*) keep=0 ;;
+			esac
 			[ "${keep}" = 1 ] && set -- "$@" "${entry}"
 		done
 	fi
@@ -1694,7 +1712,7 @@ install_now(){
 	}
 
 	# Non-destructive pre-flight JFFS space check before stopping plugin or deleting old files.
-	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_HAS_CURL_PROXY=0 PRE_DATA_AVAL="" PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
+	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_HAS_CURL_PROXY=0 PRE_DATA_AVAL="" PRE_DATA_FS_TYPE="" PRE_DATA_RECLAIM=0 PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
 	PRE_SPACE_AVAL=$(mount_available_kb /jffs)
 	if [ -z "${PRE_SPACE_AVAL}" ];then
 		echo_date "无法读取/jffs挂载点的可用空间，退出安装！"
@@ -1703,6 +1721,11 @@ install_now(){
 	PRE_JFFS_FS_TYPE=$(mount | awk '$3 == "/jffs" {print $5; exit}')
 	[ -n "$(curl -V 2>/dev/null | grep -Eo proxy)" ] && PRE_HAS_CURL_PROXY=1
 	PRE_DATA_AVAL=$(mount_available_kb /data)
+	if [ -n "${PRE_DATA_AVAL}" ];then
+		PRE_DATA_FS_TYPE=$(mount | awk '$3 == "/data" {print $5; exit}')
+		PRE_DATA_RECLAIM=$(estimate_reclaimable_data_kb "${PRE_DATA_FS_TYPE}")
+		PRE_DATA_AVAL=$((PRE_DATA_AVAL + PRE_DATA_RECLAIM))
+	fi
 	PRE_SPACE_RECLAIM=$(estimate_reclaimable_jffs_kb "${PRE_JFFS_FS_TYPE}")
 	PRE_SPACE_NEED=$(estimate_candidate_jffs_need_kb "${PRE_JFFS_FS_TYPE}" "${DIR}" "${jq_source}" "${PRE_HAS_CURL_PROXY}" "${PRE_DATA_AVAL}")
 	if [ "$((PRE_SPACE_AVAL + PRE_SPACE_RECLAIM))" -le "${PRE_SPACE_NEED}" ];then
