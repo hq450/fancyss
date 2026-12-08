@@ -13,32 +13,28 @@ fancyss Changelog
    - add	TUIC 支持 2.x 原生 JSON。需要时可为单个节点选择 Quiche 或配置 ECH，普通节点继续使用默认的 Quinn。
    - update	NaïveProxy 升级至 v154.0.8037.49-5。修复导入和分享时含 @、加号、百分号或空格的凭据发生变化，以及部分旧节点启动时认证失败的问题。（da96b28、1e5fbbd）
    - update	AnyTLS 保留 Zig 客户端，升级至 0.1.8。重复访问可复用已有连接，空闲连接会回收；修复部分旧固件读取受信任证书失败的问题。针对断流反馈，已与 PR 提出的 Go 客户端做过对照。
-		相关反馈 https://github.com/hq450/fancyss/issues/33901  ·  对照方案 https://github.com/hq450/fancyss/pull/33944
+		相关反馈 #33901  ·  对照方案 #33944
    - fix	修复部分 Shadowsocks HTTP 混淆节点连不上 simple-obfs 服务端的问题，启动、分流和测速均已适配。（d338132）
-   - fix	修复宽带重拨后 Shadowsocks TLS 混淆辅助进程缺失时，插件未能将它重新启动的问题。https://github.com/hq450/fancyss/issues/33832
+   - fix	修复宽带重拨后 Shadowsocks TLS 混淆辅助进程缺失时，插件未能将它重新启动的问题。（#33832）
    - fix	统一节点测速与启动链路对 Xray 已移除传输方式的校验提示，并完善 NaïveProxy 监听地址校验与 webtest-tool 构建配置。（b5b597c）
 
   订阅与节点管理
-   - add	支持导入本地 Clash YAML 文件。导入的节点归入本地节点，重复项自动跳过；文件无效时保留现有节点和分流设置。https://github.com/hq450/fancyss/pull/33913
-   - fix	同一服务商的多个订阅账号可以分别刷新或一起刷新，更新其中一个账号时会保留另一个账号的节点、主备选择和分流规则。
-		https://github.com/hq450/fancyss/issues/33949  ·  https://github.com/hq450/fancyss/issues/33775
-   - fix	修复自定义订阅 UA 含空格时被截断的问题，curl 和 wget 都会发送完整的客户端标识。https://github.com/hq450/fancyss/pull/33810
-   - fix	刷新订阅时只写入有变化的节点，减慢订阅数据库日志的增长。实测 310 个节点原样刷新时，节点写入从 310 次降至 0 次；只改一个节点就只写一次。
-		https://github.com/hq450/fancyss/issues/33946  ·  https://github.com/hq450/fancyss/issues/33904
-   - fix	固件或软件中心缺少 jq 时，保存订阅和启动插件会提示覆盖安装，避免页面一直停在“数据保存中”。https://github.com/hq450/fancyss/issues/33843
+   - add	支持导入本地 Clash YAML 文件。导入的节点归入本地节点，重复项自动跳过；文件无效时保留现有节点和分流设置。（#33913）
+   - fix	同一服务商的多个订阅账号可以分别刷新或一起刷新，更新其中一个账号时会保留另一个账号的节点、主备选择和分流规则。（#33949、#33775）
+   - fix	修复自定义订阅 UA 含空格时被截断的问题，curl 和 wget 都会发送完整的客户端标识。（#33810）
+   - fix	刷新订阅时只写入有变化的节点，减慢订阅数据库日志的增长。实测 310 个节点原样刷新时，节点写入从 310 次降至 0 次；只改一个节点就只写一次。（#33946、#33904）
+   - fix	固件或软件中心缺少 jq 时，保存订阅和启动插件会提示覆盖安装，避免页面一直停在“数据保存中”。（#33843）
 
   DNS、规则与设备兼容
    - update	刷新国内外域名、IPv4/IPv6 网段、广告及各类分流规则。full 和 lite 安装包均自带广告规则，是否启用仍由原开关控制。
    - fix	修正 block_list 在线清单的规则数与校验值，解决路由器无法正常更新该名单的问题。（030a786）
-   - fix	修复同时开启 DNS 劫持和 UDP 代理时，主网络和访客网络的 DNS 请求可能被 UDP 代理抢先接管的问题；指定直连的设备仍按自己的规则访问。
-		https://github.com/hq450/fancyss/issues/33947  ·  https://github.com/hq450/fancyss/pull/33948
-   - fix	修复 DHCP 主机名末尾带点导致 ChinaDNS-NG 启动失败的问题，同一行有多个别名时也能正确处理。https://github.com/hq450/fancyss/pull/33914
-   - fix	修复订阅专属 DNS 在启动、刷新后丢失引导规则的问题；同时修复 SmartDNS 刚启动时，首次查询可能使用错误上游并缓存结果的问题。https://github.com/hq450/fancyss/pull/33902
+   - fix	修复同时开启 DNS 劫持和 UDP 代理时，主网络和访客网络的 DNS 请求可能被 UDP 代理抢先接管的问题；指定直连的设备仍按自己的规则访问。（#33947、#33948）
+   - fix	修复 DHCP 主机名末尾带点导致 ChinaDNS-NG 启动失败的问题，同一行有多个别名时也能正确处理。（#33914）
+   - fix	修复订阅专属 DNS 在启动、刷新后丢失引导规则的问题；同时修复 SmartDNS 刚启动时，首次查询可能使用错误上游并缓存结果的问题。（#33902）
    - fix	修复 ChinaDNS-NG 经代理连接 TCP 上游时，空闲一段时间后首次域名查询失败、立即重试却正常的问题。（4bd6425）
-   - add	国内 DNS 组可选当前线路实际取得的运营商 IPv6 DNS，未取得的选项自动隐藏。使用 IPv6 DNS 本身不会开启 IPv6 代理。https://github.com/hq450/fancyss/issues/33955
-   - fix	修复 TUF-BE6500 因固件上报的型号拼写不同而被拒绝安装的问题，full 和 lite 均可正确识别 IPQ64 包型。
-		https://github.com/hq450/fancyss/issues/33932  ·  https://github.com/hq450/fancyss/issues/33862
-   - fix	修复 /jffs 或 /data 下还有其他挂载时，安装插件或运行 DNS 诊断误报空间不足的问题。https://github.com/hq450/fancyss/pull/33937
+   - add	国内 DNS 组可选当前线路实际取得的运营商 IPv6 DNS，未取得的选项自动隐藏。使用 IPv6 DNS 本身不会开启 IPv6 代理。（#33955）
+   - fix	修复 TUF-BE6500 因固件上报的型号拼写不同而被拒绝安装的问题，full 和 lite 均可正确识别 IPQ64 包型。（#33932、#33862）
+   - fix	修复 /jffs 或 /data 下还有其他挂载时，安装插件或运行 DNS 诊断误报空间不足的问题。（#33937）
    - fix	修复开启 IPv6 代理和 DNS 劫持后修改访问控制（ACL）保存失败的问题，局部应用现可正确校验并生效合法的 IPv6 DNAT 目标。（0d67a12）
    - fix	安装或升级插件前先在停服和删旧文件之前预检 /jffs 空间，并计入 /jffs 与 /data 中旧版插件可回收空间及分流顺序；空间不足时保留现有文件、配置和自定义 P*.sh 触发脚本后退出。（b89a68f、3b5bbc7）
    - fix	修复插件打包导出遗漏 ss-admin.js 及部分运行时脚本、规则与工具二进制的问题，导出包重装后管理页与功能可正常使用。（5996dda）
