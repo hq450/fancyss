@@ -513,6 +513,36 @@ hot_change() {
 	return 1
 }
 
+hot_seed_stamps() {
+	local tags_file="$1" out_file="$2" ids_csv="" tag="" id="" tool="" count_expected=0 count_got=0
+	if [ "$(fss_detect_storage_schema 2>/dev/null)" = 2 ] && tool=$(fss_pick_node_tool 2>/dev/null) && [ -n "$tool" ]; then
+		while IFS= read -r tag; do
+			id=${tag#proxy}
+			case "$id" in ''|*[!0-9]*) continue ;; esac
+			count_expected=$((count_expected+1))
+			ids_csv="${ids_csv:+${ids_csv},}${id}"
+		done <"$tags_file"
+		if [ -n "$ids_csv" ]; then
+			: >"$out_file" || return 1
+			"$tool" node2json --ids "$ids_csv" --format jsonl 2>/dev/null | jq -crS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" '
+				select(type=="object") | (._id // .id // "" | tostring) as $id | select($id != "") |
+				($id + "\t" + (with_entries(select(.key as $k |
+					($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not))) | tojson))
+			' 2>/dev/null | while IFS="$(printf '\t')" read -r id canon; do
+				[ -n "$id" ] && [ -n "$canon" ] || continue
+				printf 'proxy%s %s\n' "$id" "$(printf '%s' "$canon" | md5sum | cut -d' ' -f1)" >>"$out_file"
+			done
+			count_got=$(wc -l <"$out_file" 2>/dev/null | tr -d ' ')
+			if [ "${count_got:-0}" -eq "$count_expected" ]; then
+				return 0
+			fi
+		fi
+	fi
+	while read -r tag; do
+		stamp=$(hot_node_stamp "${tag#proxy}") && echo "$tag $stamp" || return 1
+	done <"$tags_file" >"$out_file"
+}
+
 umask 077
 exec 8>"$HOT_LOCK_FILE"
 if [ "$1" = clear ]; then flock -x 8; else flock -n 8; fi || { hot_log "另一项热重载正在执行。"; exit 1; }
@@ -528,9 +558,7 @@ seed)
 	rm -rf "$HOT_WORK" "$HOT_STATE_DIR/core" "$HOT_STATE_DIR/base" "$HOT_STATE_DIR/applied"
 	hot_save_fields "$HOT_STATE_DIR/base" && cp "$HOT_STATE_DIR/base" "$HOT_STATE_DIR/applied" || exit 1
 	jq -r '.outbounds[].tag|select(test("^proxy[0-9]+$"))' "$XRAY_CONFIG" >"$HOT_STATE_DIR/seed.tags" || exit 1
-	while read -r tag; do
-		stamp=$(hot_node_stamp "${tag#proxy}") && echo "$tag $stamp" || exit 1
-	done <"$HOT_STATE_DIR/seed.tags" >"$HOT_STATE_DIR/stamps" &&
+	hot_seed_stamps "$HOT_STATE_DIR/seed.tags" "$HOT_STATE_DIR/stamps" &&
 		fss_get_node_config_ts 2>/dev/null >"$HOT_STATE_DIR/node_ts" &&
 		hot_core_id >"$HOT_STATE_DIR/core" ;;
 clear) hot_stop_helpers "$HOT_STATE_DIR/helpers"; hot_stop_helpers "$HOT_WORK/helpers"; rm -rf "$HOT_STATE_DIR" ;;

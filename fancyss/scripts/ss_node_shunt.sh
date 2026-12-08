@@ -2039,10 +2039,15 @@ fss_shunt_runtime_artifacts_ready_for_ids() {
 	local node_id=""
 	local artifact_out=""
 	local meta_file="${FSS_SHUNT_RUNTIME_ARTIFACT_DIR}/cache.meta"
+	local cur_ts=""
 
 	[ -f "${ids_file}" ] || return 1
 	[ -f "${meta_file}" ] || return 1
 	grep -Fxq "gen_rev=$FSS_WEBTEST_CACHE_GEN_REV" "$meta_file" || return 1
+	cur_ts="$(fss_get_node_config_ts 2>/dev/null || true)"
+	if [ -n "${cur_ts}" ] && [ "${cur_ts}" != "0" ]; then
+		grep -Fxq "node_config_ts=${cur_ts}" "$meta_file" || return 1
+	fi
 	while IFS= read -r node_id
 	do
 		[ -n "${node_id}" ] || continue
@@ -2062,7 +2067,6 @@ fss_shunt_try_prepare_node_tool_runtime_artifacts() {
 	[ -f "${ids_file}" ] || return 1
 	node_tool="$(fss_pick_node_tool 2>/dev/null)" || return 1
 	fss_node_tool_supports_command "${node_tool}" "runtime-artifact" || return 1
-	fss_refresh_node_json_cache >/dev/null 2>&1 || return 1
 	fss_shunt_runtime_artifact_lock_acquire || return 1
 	if ! fss_shunt_runtime_artifacts_ready_for_ids "${ids_file}"; then
 		fss_shunt_state_begin "runtime_artifact" "${ids_file}" "检测到分流运行产物缺失或已过期，开始重建。"

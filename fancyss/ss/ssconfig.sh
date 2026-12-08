@@ -1127,9 +1127,15 @@ refresh_current_node_server_ip_runtime() {
 		fi
 	fi
 
-	resolved_ip=$(run dnsclient -46 -p 53 -t 1 -i 1 @127.0.0.1 "${ss_basic_server_orig}" 2>/dev/null | head -n1)
+	resolved_ip=$(run dnsclient -46 -p 53 -t 1 -i 0 @127.0.0.1 "${ss_basic_server_orig}" 2>/dev/null | head -n1)
 	__valid_ip46 "${resolved_ip}" >/dev/null 2>&1
-	[ "$?" = "0" -o "$?" = "1" ] || resolved_ip=""
+	if [ "$?" != "0" -a "$?" != "1" ]; then
+		local direct_dns="${ISP_DNS1:-}"
+		[ -n "${direct_dns}" ] || direct_dns="223.5.5.5"
+		resolved_ip=$(run dnsclient -46 -t 1 -i 0 "@${direct_dns}" "${ss_basic_server_orig}" 2>/dev/null | head -n1)
+		__valid_ip46 "${resolved_ip}" >/dev/null 2>&1
+		[ "$?" = "0" -o "$?" = "1" ] || resolved_ip=""
+	fi
 	[ -n "${resolved_ip}" ] || return 1
 	record_current_node_server_ip "${resolved_ip}" || return 1
 	echo_date "节点服务器域名运行时解析成功：${ss_basic_server_orig} -> ${resolved_ip}"
@@ -4631,6 +4637,68 @@ ${xray_user_json}
 	esac
 }
 
+FSS_ASYNC_XRAY_TEST_PID=""
+FSS_ASYNC_XRAY_TEST_CONF=""
+FSS_ASYNC_XRAY_TEST_OUT=""
+
+start_async_xray_test() {
+	local conf="$1"
+	FSS_ASYNC_XRAY_TEST_CONF="${conf}"
+	FSS_ASYNC_XRAY_TEST_OUT="/tmp/fss_xray_test.$$"
+	rm -f "${FSS_ASYNC_XRAY_TEST_OUT}.rc" "${FSS_ASYNC_XRAY_TEST_OUT}.out" >/dev/null 2>&1
+	(
+		test_xray_conf "${conf}" >/dev/null 2>&1
+		rc=$?
+		printf '%s\n' "${rc}" > "${FSS_ASYNC_XRAY_TEST_OUT}.rc"
+		printf '%s\n' "${_test_ret}" > "${FSS_ASYNC_XRAY_TEST_OUT}.out"
+	) 8>&- 9>&- &
+	FSS_ASYNC_XRAY_TEST_PID=$!
+}
+
+wait_async_xray_test() {
+	[ -n "${FSS_ASYNC_XRAY_TEST_PID}" ] || return 0
+	local conf="${FSS_ASYNC_XRAY_TEST_CONF}"
+	local out_base="${FSS_ASYNC_XRAY_TEST_OUT}"
+	local rc=1
+	wait "${FSS_ASYNC_XRAY_TEST_PID}" >/dev/null 2>&1 || true
+	FSS_ASYNC_XRAY_TEST_PID=""
+	FSS_ASYNC_XRAY_TEST_CONF=""
+	FSS_ASYNC_XRAY_TEST_OUT=""
+	[ -f "${out_base}.rc" ] && read -r rc < "${out_base}.rc"
+	_test_ret="$(cat "${out_base}.out" 2>/dev/null || true)"
+	rm -f "${out_base}.rc" "${out_base}.out" >/dev/null 2>&1
+	case "${rc}" in
+	0)
+		echo_date "测试结果：${_test_ret}"
+		echo_date "xray分流配置文件通过测试。"
+		;;
+	2)
+		echo_date "测试结果：${_test_ret}"
+		echo_date "检测到当前Xray-core版本不支持fingerprint，自动移除后重试。"
+		run jq 'del(.. | .fingerprint?)' "${conf}" | run sponge "${conf}"
+		test_xray_conf "${conf}"
+		case "$?" in
+		0)
+			echo_date "测试结果：${_test_ret}"
+			echo_date "xray分流配置文件通过测试。"
+			;;
+		*)
+			echo_date "测试结果：${_test_ret}"
+			echo_date "xray分流配置文件没有通过测试，请检查当前节点和分流规则。"
+			rm -f "${conf}"
+			close_in_five flag
+			;;
+		esac
+		;;
+	*)
+		echo_date "测试结果：${_test_ret}"
+		echo_date "xray分流配置文件没有通过测试，请检查当前节点和分流规则。"
+		rm -f "${conf}"
+		close_in_five flag
+		;;
+	esac
+}
+
 creat_shunt_json() {
 	local current_id=""
 	local shunt_config="/koolshare/ss/xray.json"
@@ -4644,6 +4712,11 @@ creat_shunt_json() {
 		echo_date "错误：xray分流配置生成失败，请检查兜底节点和分流规则设置。"
 		close_in_five flag
 	}
+	if [ "${FSS_ASYNC_XRAY_TEST:-0}" = "1" ]; then
+		echo_date "测试xray配置文件..."
+		start_async_xray_test "${shunt_config}"
+		return 0
+	fi
 	test_xray_conf "${shunt_config}"
 	case "$?" in
 	0)
@@ -4677,7 +4750,7 @@ creat_shunt_json() {
 	esac
 }
 
-start_xray() {
+start_xray_launch() {
 	# tfo start
 	if [ "${LINUX_VER}" != "26" ]; then
 		if [ "$ss_basic_tfo" == "1" ]; then
@@ -4699,6 +4772,10 @@ start_xray() {
 	else
 		run_bg /koolshare/bin/xray run -c /koolshare/ss/xray.json
 	fi
+}
+
+start_xray() {
+	start_xray_launch
 	detect_running_status3 xray 23456 0 force tcp
 }
 
@@ -6994,18 +7071,35 @@ check_frn_public_ip(){
 	fi
 	
 	if [ -z "${REMOTE_IP_FRN}" ];then
-		REMOTE_IP_FRN_SRC="http://ip.sb"
-		REMOTE_IP_FRN=$(detect_ip "${REMOTE_IP_FRN_SRC}" 5 1)
-	fi
-	
-	if [ -z "${REMOTE_IP_FRN}" ];then
-		REMOTE_IP_FRN_SRC="https://icanhazip.com/"
-		REMOTE_IP_FRN=$(detect_ip "${REMOTE_IP_FRN_SRC}" 3 1)
-	fi
-	
-	if [ -z "${REMOTE_IP_FRN}" ];then
-		REMOTE_IP_FRN_SRC="https://ipecho.net/plain"
-		REMOTE_IP_FRN=$(detect_ip "${REMOTE_IP_FRN_SRC}" 4 1)
+		local race_dir="/tmp/fss_frn_ip.$$"
+		local p1="" p2="" p3="" _w=0 _src="" _ip=""
+		rm -rf "${race_dir}" >/dev/null 2>&1
+		mkdir -p "${race_dir}" >/dev/null 2>&1
+		( _ip=$(detect_ip "http://ip.sb" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "http://ip.sb" "${_ip}" > "${race_dir}/1.ok" ) 8>&- 9>&- & p1=$!
+		( _ip=$(detect_ip "https://icanhazip.com/" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://icanhazip.com/" "${_ip}" > "${race_dir}/2.ok" ) 8>&- 9>&- & p2=$!
+		( _ip=$(detect_ip "https://ipecho.net/plain" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://ipecho.net/plain" "${_ip}" > "${race_dir}/3.ok" ) 8>&- 9>&- & p3=$!
+		while [ "${_w}" -lt 45 ]; do
+			for _f in "${race_dir}/1.ok" "${race_dir}/2.ok" "${race_dir}/3.ok"; do
+				if [ -s "${_f}" ]; then
+					IFS='|' read -r REMOTE_IP_FRN_SRC REMOTE_IP_FRN < "${_f}"
+					break 2
+				fi
+			done
+			if ! kill -0 "${p1}" 2>/dev/null && ! kill -0 "${p2}" 2>/dev/null && ! kill -0 "${p3}" 2>/dev/null; then
+				for _f in "${race_dir}/1.ok" "${race_dir}/2.ok" "${race_dir}/3.ok"; do
+					if [ -s "${_f}" ]; then
+						IFS='|' read -r REMOTE_IP_FRN_SRC REMOTE_IP_FRN < "${_f}"
+						break
+					fi
+				done
+				break
+			fi
+			usleep 100000 2>/dev/null || sleep 1
+			_w=$((_w + 1))
+		done
+		kill "${p1}" "${p2}" "${p3}" >/dev/null 2>&1 || true
+		wait "${p1}" "${p2}" "${p3}" >/dev/null 2>&1 || true
+		rm -rf "${race_dir}" >/dev/null 2>&1
 	fi
 
 	if [ -n "${REMOTE_IP_FRN}" ];then
@@ -7084,12 +7178,14 @@ finish_start(){
 check_status() {
 	dbus remove ss_basic_wait
 	if [ "$ss_failover_enable" == "1" ]; then
-		sh /koolshare/scripts/ss_status_daemon.sh restart >/dev/null 2>&1
-		echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssf_status.txt
-		echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssc_status.txt
-		sh /koolshare/scripts/ss_status_main.sh >/dev/null 2>&1 &
+		(
+			sh /koolshare/scripts/ss_status_daemon.sh restart >/dev/null 2>&1
+			echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssf_status.txt
+			echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssc_status.txt
+			sh /koolshare/scripts/ss_status_main.sh >/dev/null 2>&1 &
+		) 8>&- 9>&- &
 	else
-		sh /koolshare/scripts/ss_status_daemon.sh restart >/dev/null 2>&1
+		sh /koolshare/scripts/ss_status_daemon.sh restart >/dev/null 2>&1 8>&- 9>&- &
 	fi
 
 	(
@@ -7152,11 +7248,12 @@ apply_ss() {
 		stop_status
 		if [ "${shunt_hot_restart}" != "1" ]; then
 			kill_process
+		else
+			stop_dns_process >/dev/null 2>&1 || true
 		fi
 		remove_ss_trigger_job
 		remove_ss_reboot_job
 		restore_conf
-		restart_dnsmasq
 		flush_iptables
 		flush_ipset
 		kill_cron_job
@@ -7168,12 +7265,43 @@ apply_ss() {
 	[ "${shunt_hot_restart}" = "1" ] && FSS_SKIP_XRAY_PORT_CLEANUP="1"
 	prepare_system
 	resolv_server_ip
+	local async_airport_pid=""
+	local async_airport_file="/tmp/fss_airport_dns.$$"
+	local async_airport_rc="/tmp/fss_airport_dns.$$.rc"
+	local async_ip_pid=""
+	local async_ip_file="/tmp/fss_node_ip.$$"
+	rm -f "${async_airport_file}" "${async_airport_rc}" "${async_ip_file}" "${async_ip_file}.log" >/dev/null 2>&1
+	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ] && { [ "${ss_basic_dns_plan}" = "1" ] || [ "${ss_basic_dns_plan}" = "2" ]; }; then
+		(
+			smartdns_prepare_airport_servers >"${async_airport_file}" 2>/dev/null
+			printf '%s\n' "$?" >"${async_airport_rc}"
+		) 8>&- 9>&- &
+		async_airport_pid=$!
+	fi
+	if should_bootstrap_dns_before_proxy; then
+		(
+			local direct_dns="${ISP_DNS1:-}"
+			[ -n "${direct_dns}" ] || direct_dns="223.5.5.5"
+			local resolved_ip=""
+			resolved_ip=$(run dnsclient -46 -t 1 -i 0 "@${direct_dns}" "${ss_basic_server_orig}" 2>/dev/null | head -n1)
+			__valid_ip46 "${resolved_ip}" >/dev/null 2>&1
+			if [ "$?" = "0" -o "$?" = "1" ]; then
+				record_current_node_server_ip "${resolved_ip}" >/dev/null 2>&1 || true
+				printf '%s\n' "${resolved_ip}" >"${async_ip_file}"
+				echo_date "节点服务器域名运行时解析成功：${ss_basic_server_orig} -> ${resolved_ip}" >"${async_ip_file}.log"
+			fi
+		) 8>&- 9>&- &
+		async_ip_pid=$!
+	fi
 	load_module
 	creat_ipset
 	create_dnsmasq_conf
 	# 生成代理主程序配置
+	FSS_ASYNC_XRAY_TEST="0"
 	if [ "${ss_basic_mode}" = "7" ]; then
+		FSS_ASYNC_XRAY_TEST="1"
 		creat_shunt_json
+		FSS_ASYNC_XRAY_TEST="0"
 		add_white_black
 	else
 		add_white_black
@@ -7185,19 +7313,50 @@ apply_ss() {
 		[ "${ss_basic_type}" == "8" ] && creat_hy2_json
 	fi
 
+	local prepped_airport_servers=""
+	if [ -n "${async_airport_pid}" ]; then
+		local airport_rc=1
+		wait "${async_airport_pid}" >/dev/null 2>&1 || true
+		[ -f "${async_airport_rc}" ] && read -r airport_rc <"${async_airport_rc}"
+		[ "${airport_rc}" = "0" ] && prepped_airport_servers="$(cat "${async_airport_file}" 2>/dev/null || true)"
+		rm -f "${async_airport_file}" "${async_airport_rc}" >/dev/null 2>&1
+	fi
+
 	local bootstrap_dns_first="0"
-	if should_bootstrap_dns_before_proxy; then
+	local xray_wait_pending="0"
+	if [ "${ss_basic_mode}" = "7" ] && [ "${shunt_hot_restart}" != "1" ] && ! should_bootstrap_dns_before_proxy; then
+		# Overlap Xray binary unpack/startup with dnsmasq + DNS startup when node is IP-based.
+		wait_async_xray_test
+		start_xray_launch
+		xray_wait_pending="1"
+		restart_dnsmasq
+		start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
+		bootstrap_dns_first="1"
+	elif should_bootstrap_dns_before_proxy; then
 		bootstrap_dns_first="1"
 		restart_dnsmasq
-		start_dns_x || { close_in_five flag; return 1; }
-		if ! refresh_current_node_server_ip_runtime; then
-			echo_date "节点服务器域名运行时解析失败，将继续启动代理主程序，并等待客户端后续自行解析。"
+		start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
+		if [ -n "${async_ip_pid}" ]; then
+			wait "${async_ip_pid}" >/dev/null 2>&1 || true
+			async_ip_pid=""
+		fi
+		if [ ! -s "${async_ip_file}" ]; then
+			(
+				if refresh_current_node_server_ip_runtime >"${async_ip_file}.log" 2>&1; then
+					printf '%s\n' "${CURRENT_NODE_SERVER_RESOLVED_IP}" >"${async_ip_file}"
+				fi
+			) 8>&- 9>&- &
+			async_ip_pid=$!
 		fi
 	fi
 
+	wait_async_xray_test
+
 	# 开启代理主程序
 	if [ "${ss_basic_mode}" = "7" ]; then
-		if [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
+		if [ "${xray_wait_pending}" = "1" ]; then
+			detect_running_status3 xray 23456 0 force tcp
+		elif [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
 			echo_date "[hot-reload] 检测到 xray 配置未变化，保留当前 xray 进程并复用已有运行时统计。"
 		else
 			if [ "${shunt_hot_restart}" = "1" ]; then
@@ -7206,7 +7365,13 @@ apply_ss() {
 				kill_process
 				bootstrap_dns_first="0"
 			fi
-			start_xray
+			start_xray_launch
+			if [ "${bootstrap_dns_first}" != "1" ]; then
+				restart_dnsmasq
+				start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
+				bootstrap_dns_first="1"
+			fi
+			detect_running_status3 xray 23456 0 force tcp
 		fi
 	else
 		[ "${ss_basic_type}" == "0" ] && start_xray
@@ -7222,25 +7387,46 @@ apply_ss() {
 
 	if [ "${bootstrap_dns_first}" != "1" ]; then
 		restart_dnsmasq
-		start_dns_x || { close_in_five flag; return 1; }
+		start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
+	fi
+
+	if [ -n "${async_ip_pid}" ] || [ -f "${async_ip_file}" ] || [ -f "${async_ip_file}.log" ]; then
+		[ -z "${async_ip_pid}" ] || wait "${async_ip_pid}" >/dev/null 2>&1 || true
+		[ -s "${async_ip_file}.log" ] && cat "${async_ip_file}.log"
+		if [ -s "${async_ip_file}" ]; then
+			read -r CURRENT_NODE_SERVER_RESOLVED_IP < "${async_ip_file}"
+			CURRENT_NODE_SERVER_RESOLVED_HOST="${ss_basic_server_orig}"
+		elif should_bootstrap_dns_before_proxy; then
+			echo_date "节点服务器域名运行时解析失败，将继续启动代理主程序，并等待客户端后续自行解析。"
+		fi
+		rm -f "${async_ip_file}" "${async_ip_file}.log" >/dev/null 2>&1
 	fi
 
 	get_proxy_server_ip
 	load_iptables
 	#restart_dnsmasq
-	auto_start
-	write_cron_job
-	set_ss_reboot_job
-	write_numbers
+	local post_bg_pid=""
+	local post_bg_log="/tmp/fss_post_bg.$$.log"
+	rm -f "${post_bg_log}" >/dev/null 2>&1
+	(
+		auto_start
+		write_cron_job
+		set_ss_reboot_job
+		write_numbers
+		if [ "${ss_basic_mode}" = "7" ] && [ "${ss_basic_shunt_hot_reload}" = "1" ] && [ -x "/koolshare/scripts/ss_shunt_hot_reload.sh" ]; then
+			sh /koolshare/scripts/ss_shunt_hot_reload.sh seed >/dev/null 2>&1 || true
+		fi
+	) >"${post_bg_log}" 2>&1 8>&- 9>&- &
+	post_bg_pid=$!
 	finish_start
 	if [ -n "${fss_trial_node:-}" ]; then
-		failover_accept || return 1
+		failover_accept || { wait "${post_bg_pid}" >/dev/null 2>&1 || true; rm -f "${post_bg_log}" >/dev/null 2>&1; return 1; }
 	fi
+	wait "${post_bg_pid}" >/dev/null 2>&1 || true
+	[ -s "${post_bg_log}" ] && cat "${post_bg_log}"
+	rm -f "${post_bg_log}" >/dev/null 2>&1
 	ss_post_start
 	check_status
-	if [ "${ss_basic_mode}" = "7" ] && [ "${ss_basic_shunt_hot_reload}" = "1" ] && [ -x "/koolshare/scripts/ss_shunt_hot_reload.sh" ]; then
-		sh /koolshare/scripts/ss_shunt_hot_reload.sh seed >/dev/null 2>&1 || true
-	fi
 	(umask 077; fss_wan_signature >"$WAN_STATE.$$" && mv -f "$WAN_STATE.$$" "$WAN_STATE")
 	# store current status
 	dbus set ss_basic_status="1"
