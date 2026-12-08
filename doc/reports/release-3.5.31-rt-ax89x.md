@@ -27,6 +27,6 @@ lite 基线用正式 3.5.30 full 切换为正式 3.5.30 lite 建立。旧安装�
 
 ## 公开发布前的待办
 
-9 个工具子模块用空 Git 对象库分别从配置的上游按固定提交拉取，8 个成功。node-tool 固定为 `8104ca94ae8fc293c99b786f1ac302bf119d0b0f`，其 GitHub 上游返回 `not our ref`，上游 main 仍为 `8ae37b1`。本地两次构建使用已经检出的固定提交。公开发布前需先使该提交可从上游拉取，并在发布后复核公开更新索引及下载包的摘要。
+首次核验时，9 个工具中有 8 个能从 GitHub 拉取固定提交。node-tool 上游 main 当时为 `8ae37b1`，本地两次构建均使用 `8104ca9`。同日已将 `8104ca9` 快进推送到上游 main，并从空 Git 对象库通过 HTTPS 重新拉取九个工具的 main，逐个与 fancyss 固定提交核对一致。发布后仍需复核公开更新索引及下载包的摘要。[node-tool 固定提交](https://github.com/hq450/node-tool/commit/8104ca94ae8fc293c99b786f1ac302bf119d0b0f)
 
 当前实测覆盖正式版已有节点的升级和回退。XDRIVE 的真实 Google Drive、传统 arm 的 AnyTLS、USB2JFFS 的真盘热插拔与冷启动继续列在[维护待办](../todo/fancyss-maintenance-checklist.md)。

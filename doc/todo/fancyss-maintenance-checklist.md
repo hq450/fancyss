@@ -39,6 +39,8 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 
 ## 2. 对齐 Zig 工具源码与随包产物
 
+各工具在各自上游的 `main` 分支维护。功能测试可以建临时分支。测试功能纳入 fancyss 前，先合入并推送到工具的 `main`，再在 fancyss 固定对应提交、同步分发二进制。
+
 - [x] 核对 sub-tool 和 node-tool 上游、公开 refs、逐 SHA 的 GitHub 拉取结果、历史与当前产物；独立重编并逐个核对七个平台的 full/lite/full_debug 安装包。 [源码、SHA256 与实包核验](../reports/zig-tools-source-audit-20261204.md)
 - [x] 修复 sub-tool 0.1.22 的 5 项泄漏报告（30 笔分配）。0.1.23 的 25 项测试通过，测试分配器报告为零。
 - [x] 已推送 sub-tool 0.1.23（`85de1d8`）、node-tool 0.1.19（`a625039`）及 fancyss `3.0` 的源码指针和打包用二进制（`8925c73`）。从 GitHub 匿名克隆 fancyss 并初始化两个子模块后，复核了 159 条 SHA256 和七个平台各自使用的两个文件。新版插件安装包随第 5 项统一发布。
@@ -98,4 +100,5 @@ Xray DNS 方案 3 见独立的 [DNS 启动链待办](future_todo_xray_dns_startu
 ## 5. 发版与回退验证
 
 - [x] 本地候选版 3.5.31 已更新版本号和 Changelog。七个平台的 21 个安装包通过两目录重建和清单校验。RT-AX89X 的 full、lite 均从正式 3.5.30 在线升级后离线回退，节点、订阅和分流引用保留。[发版核验记录](../reports/release-3.5.31-rt-ax89x.md)
-- [ ] 发布前同步 node-tool 固定提交 `8104ca9` 到其上游并复核可拉取性。待发布 3.0 后，从公开地址下载更新清单与 14 个 full/lite 包并核对摘要。
+- [x] node-tool 固定提交 [`8104ca9`](https://github.com/hq450/node-tool/commit/8104ca94ae8fc293c99b786f1ac302bf119d0b0f) 已推送到上游 main。九个工具子模块统一跟踪 main，固定提交均从上游复核。
+- [ ] 待发布 fancyss 3.0 后，从公开地址下载更新清单与 14 个 full/lite 包并核对摘要。

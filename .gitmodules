@@ -1,24 +1,31 @@
 [submodule "tool/geotool"]
 	path = tool/geotool
 	url = https://github.com/hq450/geotool.git
+	branch = main
 [submodule "tool/xapi-tool"]
 	path = tool/xapi-tool
 	url = https://github.com/hq450/xapi-tool.git
+	branch = main
 [submodule "tool/node-tool"]
 	path = tool/node-tool
 	url = https://github.com/hq450/node-tool.git
+	branch = main
 [submodule "tool/sub-tool"]
 	path = tool/sub-tool
 	url = https://github.com/hq450/sub-tool.git
+	branch = main
 [submodule "tool/ws-tool"]
 	path = tool/ws-tool
 	url = https://github.com/hq450/ws-tool.git
+	branch = main
 [submodule "tool/status-tool"]
 	path = tool/status-tool
 	url = https://github.com/hq450/status-tool.git
+	branch = main
 [submodule "tool/sub-get"]
 	path = tool/sub-get
 	url = https://github.com/hq450/sub-get.git
+	branch = main
 [submodule "tool/anytls-zig"]
 	path = tool/anytls-zig
 	url = https://github.com/hq450/anytls-zig.git
