@@ -7254,6 +7254,7 @@ apply_ss() {
 		remove_ss_trigger_job
 		remove_ss_reboot_job
 		restore_conf
+		restart_dnsmasq
 		flush_iptables
 		flush_ipset
 		kill_cron_job
