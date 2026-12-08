@@ -48,7 +48,7 @@ grant)
 		read -r issued <time && read -r wanted <view || exit 1
 		fss_admin_uint "$issued" && [ "$wanted" = "$*" ] || exit 1
 		read -r now rest </proc/uptime; now=${now%%.*}
-		[ "$now" -ge "$issued" ] && [ "$((now-issued))" -lt 10 ] || exit 1
+		[ "$now" -ge "$issued" ] && [ "$((now-issued))" -lt 20 ] || exit 1
 		set -C; : >approved
 	) 2>/dev/null || deny
 	http_response "$rpc_id" >/dev/null

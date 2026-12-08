@@ -88,9 +88,13 @@ saved_apply_scope() {
 	local old_core old_cron old_acl old_shunt core cron acl shunt
 	[ -s "$FSS_APPLY_STATE" ] || { echo full; return; }
 	{ read -r old_core && read -r old_cron && read -r old_acl && read -r old_shunt; } <"$FSS_APPLY_STATE" || { echo full; return; }
-	{ read -r core && read -r cron && read -r acl && read -r shunt; } <<-EOF || { echo full; return; }
+	if ! { read -r core && read -r cron && read -r acl && read -r shunt; } <<-EOF
 	$1
 	EOF
+	then
+		echo full
+		return
+	fi
 	if [ -z "$core" ] || [ -z "$acl" ] || [ -z "$cron" ] || [ "$core" != "$old_core" ] || [ "$shunt" != "$old_shunt" ]; then echo full
 	elif [ "$acl" != "$old_acl" ] && [ "$cron" != "$old_cron" ]; then echo acl-cron
 	elif [ "$acl" != "$old_acl" ]; then echo acl

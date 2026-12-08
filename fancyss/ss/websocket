@@ -20,8 +20,15 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
+auth_at=0
+last_nonce=
 authorize() {
 	local nonce ack issued now rest
+	read -r now rest </proc/uptime; now=${now%%.*}
+	if [ "$auth_at" -gt 0 ] && [ "$now" -ge "$auth_at" ] && [ "$((now-auth_at))" -lt 60 ] && [ -n "$last_nonce" ]; then
+		printf 'FSS-OK %s\n' "$last_nonce"
+		return 0
+	fi
 	nonce=$(fss_admin_random)
 	fss_admin_token "$nonce" || return 1
 	mkdir -p "$root" && [ ! -L "$root" ] &&
@@ -32,12 +39,13 @@ authorize() {
 	printf '%s\n' "$issued" >"$challenge_dir/time" &&
 		printf '%s\n' "$*" >"$challenge_dir/view" || return 1
 	printf 'FSS-AUTH %s\n' "$nonce"
-	IFS= read -r -t 10 ack || return 1
+	IFS= read -r -t 20 ack || return 1
 	read -r now rest </proc/uptime; now=${now%%.*}
 	[ "$ack" = "confirm $nonce" ] && [ "$now" -ge "$issued" ] &&
-		[ "$((now-issued))" -lt 10 ] && [ -f "$challenge_dir/approved" ] || return 1
+		[ "$((now-issued))" -lt 20 ] && [ -f "$challenge_dir/approved" ] || return 1
 	cleanup; challenge_dir=
 	last_nonce=$nonce
+	auth_at=$now
 }
 
 . /koolshare/scripts/ss_admin_views.sh

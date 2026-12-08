@@ -816,7 +816,6 @@ var option_hy2_obfs = [["0", "停用"], ["1", "salamander"]];
 var option_hy2_cg = ["reno", "bbr", "brutal", "force-brutal"];
 var stop_scroll = 0;
 var close_latency_flag = 0;
-var stopFlag = 1;
 const pattern=/[`~!@#$^&*()=|{}':;'\\\[\]\.<>\/?~！@#￥……&*（）——|{}%【】'；：""'。，、？\s]/g;
 var time_wait;
 var ws;
@@ -14236,6 +14235,12 @@ function apply_ss_status(res, with_heartbeat, showRefreshPrompt) {
 }
 
 function setup_status_ws(onFail, with_heartbeat, onReady) {
+	var failHandled = false;
+	function triggerFail() {
+		if (failHandled) return;
+		failHandled = true;
+		onFail();
+	}
 	if (wss && wss.readyState === 1){
 		wss_open = 1;
 		wss.onerror = function(event) {
@@ -14244,11 +14249,11 @@ function setup_status_ws(onFail, with_heartbeat, onReady) {
 			if (!with_heartbeat && statusFrontPending) {
 				statusFrontPending = false;
 				clear_front_status_ws_watchdog();
-				onFail();
+				triggerFail();
 				return;
 			}
 			if (with_heartbeat) {
-				onFail();
+				triggerFail();
 			}
 		};
 		wss.onclose = function() {
@@ -14257,11 +14262,11 @@ function setup_status_ws(onFail, with_heartbeat, onReady) {
 			if (!with_heartbeat && statusFrontPending) {
 				statusFrontPending = false;
 				clear_front_status_ws_watchdog();
-				onFail();
+				triggerFail();
 				return;
 			}
 			if (with_heartbeat) {
-				onFail();
+				triggerFail();
 			}
 		};
 		wss.onmessage = function(event) {
@@ -14294,8 +14299,8 @@ function setup_status_ws(onFail, with_heartbeat, onReady) {
 		try {
 			wss.close();
 		} catch (e) {}
-		onFail();
-	}, 1000);
+		triggerFail();
+	}, 2500);
 	wss.onopen = function() {
 		if (ws_open_timeout){
 			try {
@@ -14320,11 +14325,11 @@ function setup_status_ws(onFail, with_heartbeat, onReady) {
 		if (!with_heartbeat && statusFrontPending) {
 			statusFrontPending = false;
 			clear_front_status_ws_watchdog();
-			onFail();
+			triggerFail();
 			return;
 		}
 		if (with_heartbeat) {
-			onFail();
+			triggerFail();
 		}
 	};
 	wss.onclose = function() {
@@ -14337,11 +14342,11 @@ function setup_status_ws(onFail, with_heartbeat, onReady) {
 		if (!with_heartbeat && statusFrontPending) {
 			statusFrontPending = false;
 			clear_front_status_ws_watchdog();
-			onFail();
+			triggerFail();
 			return;
 		}
 		if (with_heartbeat) {
-			onFail();
+			triggerFail();
 		}
 	};
 	wss.onmessage = function(event) {
@@ -14415,6 +14420,7 @@ function get_ss_status_front_httpd() {
 	statusFrontHttpPending = true;
 	fssAdminRead("status", {
 		timeout: Math.max(12000, get_status_refresh_delay_ms() + 4000),
+		silentAuth: true,
 		success: function(payload) { apply_ss_status(payload, false); },
 		error: function() {
 			if (!statusFrontHasValidPayload) {
@@ -14460,7 +14466,11 @@ function get_ss_status_front_websocket() {
 				wss.send("status");
 			}
 		} catch (ex) {
-			throw ex;
+			statusFrontPending = false;
+			status_front_ws_direct = false;
+			clear_front_status_ws_watchdog();
+			close_front_status_socket();
+			schedule_next_front_status_poll(1000);
 		}
 	});
 }
@@ -14517,6 +14527,7 @@ function get_ss_status_back_httpd() {
 		dataType: 'html',
 		async: true,
 		cache: false,
+		silentAuth: true,
 		success: function(response) {
 			var res = response.trim();
 			apply_ss_status(res, true, true);

@@ -64,6 +64,51 @@ fss_admin_show_view() {
 		[ ! -f "/var/run/fancyss-apply-results/$2" ] || cat "/var/run/fancyss-apply-results/$2" ;;
 	apply-log)
 		[ ! -f "/var/run/fancyss-apply-results/logs/$2" ] || cat "/var/run/fancyss-apply-results/logs/$2" ;;
+	apply-stream)
+		local res_file="/var/run/fancyss-apply-results/$2"
+		local log_file="/var/run/fancyss-apply-results/logs/$2"
+		local last_state="" state="" sent=0 lines=0 from=0 tick=0
+		while [ "$tick" -lt 1200 ]; do
+			if [ -f "$log_file" ]; then
+				lines=$(wc -l <"$log_file" 2>/dev/null || echo 0)
+				lines=${lines##* }
+				if [ "${lines:-0}" -gt "$sent" ]; then
+					from=$((sent+1))
+					sed -n "${from},${lines}p" "$log_file" 2>/dev/null | while IFS= read -r line; do
+						printf '__FSS_APPLY_LOG__ %s\n' "$line"
+					done
+					sent=$lines
+				fi
+			fi
+			if [ -f "$res_file" ]; then
+				IFS= read -r state <"$res_file" 2>/dev/null || state=""
+				case "$state" in
+				ok\ *|error\ *)
+					if [ -f "$log_file" ]; then
+						lines=$(wc -l <"$log_file" 2>/dev/null || echo 0)
+						lines=${lines##* }
+						if [ "${lines:-0}" -gt "$sent" ]; then
+							from=$((sent+1))
+							sed -n "${from},${lines}p" "$log_file" 2>/dev/null | while IFS= read -r line; do
+								printf '__FSS_APPLY_LOG__ %s\n' "$line"
+							done
+							sent=$lines
+						fi
+					fi
+					if [ -n "$state" ] && [ "$state" != "$last_state" ]; then
+						printf '__FSS_APPLY_STATE__ %s\n' "$state"
+					fi
+					break
+					;;
+				esac
+				if [ -n "$state" ] && [ "$state" != "$last_state" ]; then
+					printf '__FSS_APPLY_STATE__ %s\n' "$state"
+					last_state=$state
+				fi
+			fi
+			tick=$((tick+1))
+			usleep 200000 2>/dev/null || sleep 1
+		done ;;
 	log-plugin) [ ! -f "$data/ss_log.txt" ] || cat "$data/ss_log.txt" ;;
 	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || cat "$data/ss_subscribe_log.txt" ;;
 	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;

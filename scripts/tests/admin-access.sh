@@ -10,7 +10,7 @@ for view in wan-dns wan-dns-slots rule-summary history-foreign-file history-chin
     accept fss_admin_view_allowed "$view"
     reject fss_admin_view_allowed "$view" extra
 done
-for view in apply-result apply-log; do
+for view in apply-result apply-log apply-stream; do
     accept fss_admin_view_allowed "$view" 12345678
     reject fss_admin_view_allowed "$view" ../1
     reject fss_admin_view_allowed "$view" 123456789

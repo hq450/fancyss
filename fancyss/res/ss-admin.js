@@ -29,18 +29,34 @@ function fssAdminSocket() {
 		if (socket.readyState !== 1 || !active) return;
 		var message = String(e.data);
 		if (!granted) {
+			var okm = /^FSS-OK ([0-9a-f]{32})$/.exec(message);
+			if (okm && !nonce) {
+				nonce = okm[1];
+				granted = true;
+				return;
+			}
 			var m = /^FSS-AUTH ([0-9a-f]{32})$/.exec(message);
 			if (!m || nonce) { failed(); return; }
 			nonce = m[1];
 			var id = 1 + Math.floor(Math.random() * 99999999);
-			auth = $.ajax({type:"POST", contentType:"application/json", url:"/_api/", cache:false, dataType:"json", timeout:7000,
+			auth = $.ajax({type:"POST", contentType:"application/json", url:"/_api/", cache:false, dataType:"json", timeout:15000,
 				data:JSON.stringify({id:id, method:"ss_admin.sh", params:[["grant",nonce].concat(active.split(" ")).join(",")], fields:{}})});
 			auth.done(function(reply) {
 				auth = null;
 				if (socket.readyState !== 1) return;
-				if (!reply || String(reply.result) !== String(id)) { fssAdminSessionHint(); failed(); return; }
+				if (!reply || String(reply.result) !== String(id)) {
+					if (!reply || reply.result === "FSS_DENIED") fssAdminSessionHint();
+					failed();
+					return;
+				}
 				granted = true; wire.send("confirm " + nonce);
-			}).fail(function() { auth = null; if (socket.readyState === 1) fssAdminSessionHint(); failed(); });
+			}).fail(function(xhr, textStatus) {
+				auth = null;
+				if (socket.readyState === 1 && textStatus !== "timeout" && textStatus !== "abort" && (!xhr || xhr.status !== 0)) {
+					fssAdminSessionHint();
+				}
+				failed();
+			});
 			return;
 		}
 		if (message === "FSS-END " + nonce) {
@@ -197,7 +213,18 @@ function fssApplySettings(action, fields, requestedTarget) {
 			end:function() { if (timer != null) clearInterval(timer); }
 		});
 	}
+	var applyWs = null, applyWsOpenTimer = null, wsLogs = [], wsFallbackStarted = false, completed = false;
+	function closeApplyWs() {
+		if (applyWsOpenTimer != null) { clearTimeout(applyWsOpenTimer); applyWsOpenTimer = null; }
+		if (applyWs) {
+			var s = applyWs;
+			applyWs = null;
+			try { s.close(); } catch (e) {}
+		}
+	}
 	function finish() {
+		completed = true;
+		closeApplyWs();
 		fssApplyPending = false;
 		submit_flag = "0";
 		if (toast != null) { layer.close(toast); toast = null; }
@@ -210,7 +237,8 @@ function fssApplySettings(action, fields, requestedTarget) {
 		showSSLoadingBar();
 		E("ok_button").style.display = "none";
 		E("ss_apply_restart").style.display = "none";
-		E("log_content3").value = "正在读取本次操作日志…";
+		var text = wsLogs.join("\n").trim();
+		E("log_content3").value = text || "正在读取本次操作日志…";
 	}
 	function finishLog(note, unchanged) {
 		finish();
@@ -221,75 +249,143 @@ function fssApplySettings(action, fields, requestedTarget) {
 		E("ok_button1").value = unchanged ? "取消" : "关闭";
 		E("ok_button").style.display = "";
 	}
+	function applyLogText(text, phase, scope, fromWs) {
+		var area = E("log_content3");
+		if (text) area.value = text.replace(/^XU6J03M6$/gm, "").trim();
+		else if (phase !== "running") area.value = "本次操作的详细日志已不可用。";
+		area.scrollTop = area.scrollHeight;
+		if (phase === "running") { if (!fromWs) retry(); return; }
+		if (phase === "error") {
+			var failure = text ? "应用失败，请检查上方日志。" : "本次配置应用失败。";
+			if (scope === "restored") failure = "应用失败，已保留原运行配置。";
+			if (scope === "restore-failed") failure = "回滚未完成，请检查插件日志和运行状态。";
+			finishLog(failure);
+			return;
+		}
+		if (scope === "unchanged") {
+			finishLog("没有检测到配置更改，已跳过插件重启。如需重新启动服务，请点击“重启插件”。", true);
+		} else {
+			finishLog();
+			if (scope !== "off" && text) count_down_close();
+		}
+	}
 	function readLog(phase, scope) {
 		fssAdminRead("apply-log " + id, {timeout:6000, silentAuth:true, success:function(text) {
-			var area = E("log_content3");
-			if (text) area.value = text.replace(/^XU6J03M6$/gm, "").trim();
-			else if (phase !== "running") area.value = "本次操作的详细日志已不可用。";
-			area.scrollTop = area.scrollHeight;
-			if (phase === "running") { retry(); return; }
-			if (phase === "error") {
-				var failure = text ? "应用失败，请检查上方日志。" : "本次配置应用失败。";
-				if (scope === "restored") failure = "应用失败，已保留原运行配置。";
-				if (scope === "restore-failed") failure = "回滚未完成，请检查插件日志和运行状态。";
-				finishLog(failure);
-				return;
-			}
-			if (scope === "unchanged") {
-				finishLog("没有检测到配置更改，已跳过插件重启。如需重新启动服务，请点击“重启插件”。", true);
-			} else {
-				finishLog();
-				if (scope !== "off" && text) count_down_close();
-			}
+			applyLogText(text, phase, scope, false);
 		}, error:retry});
 	}
 	function unavailable() {
 		showLog();
 		finishLog("未能确认本次应用结果，请检查插件日志和管理会话。");
 	}
+	function handleState(raw, fromWs) {
+		if (completed) return;
+		var s = raw.trim().split(/\s+/), phase = s[0], scope = s[1];
+		if (phase !== "running" && phase !== "ok" && phase !== "error") { if (!fromWs) retry(); return; }
+		if (phase === "running" && scope === "checking" && !fullLog) { if (!fromWs) retry(); return; }
+		var pidChanged = scope === "shunt" && phase === "ok" && s[2] !== s[3];
+		if (fullLog || phase === "error" || pidChanged || (!labels[scope] && scope !== "unchanged")) {
+			showLog();
+			if (fromWs) {
+				var text = wsLogs.join("\n").trim();
+				if (phase === "running") {
+					if (text) applyLogText(text, phase, scope, true);
+					return;
+				}
+				closeApplyWs();
+				if (text) applyLogText(text, phase, scope, true);
+				else readLog(phase, scope);
+				return;
+			}
+			readLog(phase, scope);
+			return;
+		}
+		var from = target(s[4] || ""), to = target(s[5] || "");
+		var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
+		if (phase === "running") {
+			var step = s.slice(6).join(" ") || "准备应用配置";
+			if (switching) notice("正在切换兜底出站", true, from, requestedTarget, "", step);
+			else if (labels[scope]) notice(labels[scope], true, "", "", "", step);
+			if (!fromWs) retry();
+			return;
+		}
+		finish();
+		if (scope === "unchanged") {
+			layer.confirm("没有检测到配置更改，已跳过插件重启。<br>如需重新启动服务，请点击“重启插件”。", {title:"配置未更改", btn:["重启插件","取消"]}, function(i){
+				layer.close(i); fssApplySettings("restart", {});
+			});
+			return;
+		}
+		var pid = scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3] ? s[3] : "";
+		if (scope === "shunt" && from && to && from !== to) {
+			notice("兜底出站已切换", false, from, to, pid);
+		} else {
+			var title = {shunt:"分流规则已热更新", cron:"定时任务已更新", acl:"访问控制防火墙已更新", "acl-cron":"访问控制和定时任务已更新"}[scope];
+			notice(title || "配置已应用", false, "", "", pid);
+		}
+		get_dbus_data();
+	}
 	function poll() {
+		if (completed) return;
 		fssAdminRead("apply-result " + id, {timeout:6000, silentAuth:true, success:function(raw) {
-			var s = raw.trim().split(/\s+/), phase = s[0], scope = s[1];
-			if (phase !== "running" && phase !== "ok" && phase !== "error") { retry(); return; }
-			if (phase === "running" && scope === "checking" && !fullLog) { retry(); return; }
-			var pidChanged = scope === "shunt" && phase === "ok" && s[2] !== s[3];
-			if (fullLog || phase === "error" || pidChanged || (!labels[scope] && scope !== "unchanged")) {
-				showLog();
-				readLog(phase, scope);
-				return;
-			}
-			var from = target(s[4] || ""), to = target(s[5] || "");
-			var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
-			if (phase === "running") {
-				var step = s.slice(6).join(" ") || "准备应用配置";
-				if (switching) notice("正在切换兜底出站", true, from, requestedTarget, "", step);
-				else if (labels[scope]) notice(labels[scope], true, "", "", "", step);
-				retry(); return;
-			}
-			finish();
-			if (scope === "unchanged") {
-				layer.confirm("没有检测到配置更改，已跳过插件重启。<br>如需重新启动服务，请点击“重启插件”。", {title:"配置未更改", btn:["重启插件","取消"]}, function(i){
-					layer.close(i); fssApplySettings("restart", {});
-				});
-				return;
-			}
-			var pid = scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3] ? s[3] : "";
-			if (scope === "shunt" && from && to && from !== to) {
-				notice("兜底出站已切换", false, from, to, pid);
-			} else {
-				var title = {shunt:"分流规则已热更新", cron:"定时任务已更新", acl:"访问控制防火墙已更新", "acl-cron":"访问控制和定时任务已更新"}[scope];
-				notice(title || "配置已应用", false, "", "", pid);
-			}
-			get_dbus_data();
+			handleState(raw, false);
 		}, error:retry});
 	}
 	var deadline = Date.now() + 240000;
 	function retry() {
+		if (completed) return;
 		if (Date.now() >= deadline) unavailable();
 		else setTimeout(poll, fullLog ? 1000 : 250);
 	}
+	function fallbackToHttpPoll() {
+		if (completed || wsFallbackStarted) return;
+		wsFallbackStarted = true;
+		closeApplyWs();
+		poll();
+	}
+	function startWatch() {
+		if (typeof ws_flag === "undefined" || ws_flag != 1 || typeof WebSocket === "undefined") {
+			poll();
+			return;
+		}
+		try {
+			applyWs = fssAdminSocket();
+		} catch (e) {
+			fallbackToHttpPoll();
+			return;
+		}
+		applyWsOpenTimer = setTimeout(fallbackToHttpPoll, 2500);
+		applyWs.onopen = function() {
+			if (applyWsOpenTimer != null) { clearTimeout(applyWsOpenTimer); applyWsOpenTimer = null; }
+			if (!applyWs || completed) return;
+			try {
+				applyWs.send("apply-stream " + id);
+			} catch (e) {
+				fallbackToHttpPoll();
+			}
+		};
+		applyWs.onmessage = function(e) {
+			if (completed) return;
+			var msg = String(e.data || "");
+			if (msg.indexOf("__FSS_APPLY_LOG__ ") === 0) {
+				var line = msg.slice(18);
+				if (line !== "XU6J03M6") {
+					wsLogs.push(line);
+					if (fullLog) {
+						var area = E("log_content3");
+						area.value = wsLogs.join("\n").trim();
+						area.scrollTop = area.scrollHeight;
+					}
+				}
+			} else if (msg.indexOf("__FSS_APPLY_STATE__ ") === 0) {
+				handleState(msg.slice(20), true);
+			}
+		};
+		applyWs.onerror = fallbackToHttpPoll;
+		applyWs.onclose = fallbackToHttpPoll;
+	}
 	if (logOnly) showLog();
-	fssAdminControl(id, [action], fields, poll, function(message) {
+	fssAdminControl(id, [action], fields, startWatch, function(message) {
 		showLog();
 		finishLog(message || "提交未获确认，请检查管理会话及插件状态。");
 		return true;

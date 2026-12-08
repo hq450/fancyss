@@ -135,6 +135,80 @@ wire.onopen({}); socket.send("log-plugin"); wire.onmessage({data:"FSS-AUTH "+"a"
 const frames = ["【配置请求 #23】", "运行日志", "【20261207 22:12:07】: Xray PID 26325 → 11361。", "【配置请求 #24】\n启动完毕\nXU6J03M6"];
 for (const data of frames) wire.onmessage({data});
 assert.deepStrictEqual(received, frames);
+
+// Session-cached FSS-OK skips re-granting on the same socket, and transient grant timeouts
+// must not pop up the "unauthenticated" session hint.
+{
+	let grantCalls = 0, hints = 0, closed = 0, sent = [];
+	const wsCtx = {
+		window: {location:{hostname:"router.test"}},
+		layer: {msg: () => { hints++; }},
+		setTimeout: () => 1, clearTimeout: () => {},
+		WebSocket: function() { wire = this; this.send = d => sent.push(d); this.close = () => { closed++; }; },
+		$: {ajax: opts => { grantCalls++; return {done(fn) { fn({result:JSON.parse(opts.data).id}); return this; }, fail() { return this; }}; }}
+	};
+	vm.runInNewContext(source, wsCtx);
+	const s = wsCtx.fssAdminSocket(), got = [];
+	s.onmessage = e => got.push(e.data);
+	wire.onopen({});
+	s.send("status-cache");
+	wire.onmessage({data:"FSS-OK " + "b".repeat(32)});
+	wire.onmessage({data:"ok@@0"});
+	wire.onmessage({data:"FSS-END " + "b".repeat(32)});
+	assert.strictEqual(grantCalls, 0);
+	assert.deepStrictEqual(got, ["ok@@0"]);
+	assert.strictEqual(hints, 0);
+
+	// Timeout on grant must not show session hint
+	let failWire;
+	wsCtx.WebSocket = function() { failWire = this; this.send = () => {}; this.close = () => {}; };
+	wsCtx.$.ajax = () => ({done() { return this; }, fail(fn) { fn({status:0}, "timeout"); return this; }});
+	const s2 = wsCtx.fssAdminSocket();
+	failWire.onopen({});
+	s2.send("status-cache");
+	failWire.onmessage({data:"FSS-AUTH " + "c".repeat(32)});
+	assert.strictEqual(hints, 0);
+}
+
+// When ws_flag == 1, fssApplySettings streams restart logs over a dedicated WS and closes it on completion.
+{
+	let applyWire, applyClosed = 0, applySent = [], httpReads = 0, countdowns = 0;
+	const fields = {};
+	const wsApply = {
+		ws_flag: 1,
+		window: {location:{hostname:"router.test"}},
+		db_ss: {ss_basic_mode:"7", ss_basic_action:"28"},
+		E: k => fields[k] || (fields[k] = {style:{}, value:k === "ss_basic_mode" ? "7" : "", checked:true}),
+		layer: {msg: () => 1, close: () => {}, confirm: () => {}},
+		performance: {now: () => 100},
+		setInterval: () => 1, clearInterval: () => {},
+		setTimeout: () => 1, clearTimeout: () => {},
+		showSSLoadingBar: () => {},
+		count_down_close: () => { countdowns++; },
+		get_dbus_data: () => {},
+		confs: {1:{name:"A"}}, htmlEscape: v => String(v),
+		WebSocket: function() { applyWire = this; this.send = d => applySent.push(d); this.close = () => { applyClosed++; }; },
+		$: {ajax: opts => ({done(fn) { fn({result:JSON.parse(opts.data).id}); return this; }, fail() { return this; }})}
+	};
+	vm.runInNewContext(source, wsApply);
+	let reqId;
+	wsApply.fssAdminControl = (id, args, form, accepted) => { reqId = id; accepted(); };
+	wsApply.fssAdminRead = () => { httpReads++; };
+	wsApply.fssApplySettings("restart", {});
+	assert(applyWire, "expected dedicated apply WebSocket");
+	applyWire.onopen({});
+	assert.deepStrictEqual(applySent, ["apply-stream " + reqId]);
+	applyWire.onmessage({data:"FSS-AUTH " + "d".repeat(32)});
+	applyWire.onmessage({data:"__FSS_APPLY_LOG__ 第一行日志"});
+	applyWire.onmessage({data:"__FSS_APPLY_LOG__ 第二行日志"});
+	assert.strictEqual(fields.log_content3.value, "第一行日志\n第二行日志");
+	applyWire.onmessage({data:"__FSS_APPLY_LOG__ XU6J03M6"});
+	applyWire.onmessage({data:"__FSS_APPLY_STATE__ ok full 123 456 proxy1 proxy1"});
+	assert.strictEqual(applyClosed, 1);
+	assert.strictEqual(httpReads, 0);
+	assert.strictEqual(wsApply.fssApplyPending, false);
+	assert.strictEqual(countdowns, 1);
+}
 console.log("Hot reload, full/forced restart, request isolation and log-only failures passed");
 
 // Concurrent update requests (ss_update.sh, ss_xray.sh, ss_rule_update.sh) must clear log timers,
