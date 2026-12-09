@@ -1523,26 +1523,160 @@ fss_shunt_host_from_url() {
 	printf '%s\n' "${host}"
 }
 
-fss_shunt_emit_status_probe_route_rule() {
-	local current_id="$1"
-	local domains_tmp="${TMPDIR:-/tmp}/fss_shunt_status_domains.$$"
-	local host=""
-	local values_json=""
-
-	: > "${domains_tmp}" || return 0
-	for url in "${ss_basic_furl}" "${ss_basic_curl}"
-	do
-		host="$(fss_shunt_host_from_url "${url}" 2>/dev/null)" || host=""
-		[ -n "${host}" ] || continue
-		printf '%s\n' "${host}" >> "${domains_tmp}"
-	done
-	if [ -s "${domains_tmp}" ]; then
-		sort -u "${domains_tmp}" -o "${domains_tmp}" 2>/dev/null || true
-		values_json="$(fss_shunt_json_array_from_file "${domains_tmp}" '')"
+fss_shunt_decode_b64_text() {
+	local raw="$1"
+	[ -n "${raw}" ] || return 0
+	if type fss_b64_decode >/dev/null 2>&1; then
+		fss_b64_decode "${raw}" 2>/dev/null || true
+	elif type base64_decode >/dev/null 2>&1; then
+		printf '%s' "${raw}" | base64_decode 2>/dev/null || true
+	else
+		printf '%s' "${raw}" | base64 -d 2>/dev/null || true
 	fi
-	rm -f "${domains_tmp}" >/dev/null 2>&1
-	[ -n "${values_json}" ] && [ "${values_json}" != "[]" ] || return 0
-	printf '        {"type":"field","ruleTag":"fss_status_probe","domain":%s,"outboundTag":"proxy%s"}' "${values_json}" "${current_id}"
+}
+
+fss_shunt_parse_wblist_domains() {
+	local b64_val="$1"
+	[ -n "${b64_val}" ] || return 0
+	fss_shunt_decode_b64_text "${b64_val}" | awk '
+		{
+			gsub(/\r/, "")
+			sub(/#.*/, "")
+			for (i = 1; i <= NF; i++) {
+				d = tolower($i)
+				gsub(/^[*.]+/, "", d)
+				if (d ~ /^[a-z0-9-]+(\.[a-z0-9-]+)+$/ && !seen[d]++) {
+					print "domain:" d
+				}
+			}
+		}
+	'
+}
+
+fss_shunt_parse_wblist_ips() {
+	local b64_val="$1"
+	[ -n "${b64_val}" ] || return 0
+	fss_shunt_decode_b64_text "${b64_val}" | awk '
+		function valid_v4_octet(o) {
+			return (o ~ /^[0-9]+$/ && (o + 0) >= 0 && (o + 0) <= 255)
+		}
+		function valid_v4(ip,    a, n) {
+			n = split(ip, a, ".")
+			if (n != 4) return 0
+			return valid_v4_octet(a[1]) && valid_v4_octet(a[2]) && valid_v4_octet(a[3]) && valid_v4_octet(a[4])
+		}
+		function valid_entry(tok,    p, addr, mask) {
+			p = index(tok, "/")
+			if (p > 0) {
+				addr = substr(tok, 1, p - 1)
+				mask = substr(tok, p + 1)
+				if (mask !~ /^[0-9]+$/) return 0
+				if (index(addr, ":") > 0) {
+					return (addr ~ /^[0-9a-f:]+$/ && (mask + 0) >= 0 && (mask + 0) <= 128)
+				}
+				return (valid_v4(addr) && (mask + 0) >= 0 && (mask + 0) <= 32)
+			}
+			if (index(tok, ":") > 0) {
+				return (tok ~ /^[0-9a-f:]+$/)
+			}
+			return valid_v4(tok)
+		}
+		{
+			gsub(/\r/, "")
+			sub(/#.*/, "")
+			for (i = 1; i <= NF; i++) {
+				tok = tolower($i)
+				if (valid_entry(tok) && !seen[tok]++) {
+					print tok
+				}
+			}
+		}
+	'
+}
+
+fss_shunt_emit_internal_policy_route_rules() {
+	local current_id="$1"
+	local white_dom_tmp="${TMPDIR:-/tmp}/fss_shunt_int_direct_dom.$$"
+	local white_ip_tmp="${TMPDIR:-/tmp}/fss_shunt_int_direct_ip.$$"
+	local black_dom_tmp="${TMPDIR:-/tmp}/fss_shunt_int_proxy_dom.$$"
+	local black_ip_tmp="${TMPDIR:-/tmp}/fss_shunt_int_proxy_ip.$$"
+	local white_dom_b64="${ss_wan_white_domain}"
+	local white_ip_b64="${ss_wan_white_ip}"
+	local black_dom_b64="${ss_wan_black_domain}"
+	local black_ip_b64="${ss_wan_black_ip}"
+	local proxy_newb="${ss_basic_proxy_newb}"
+	local values_json=""
+	local rules_out=""
+
+	[ -n "${white_dom_b64}" ] || white_dom_b64="$(dbus get ss_wan_white_domain 2>/dev/null)"
+	[ -n "${white_ip_b64}" ] || white_ip_b64="$(dbus get ss_wan_white_ip 2>/dev/null)"
+	[ -n "${black_dom_b64}" ] || black_dom_b64="$(dbus get ss_wan_black_domain 2>/dev/null)"
+	[ -n "${black_ip_b64}" ] || black_ip_b64="$(dbus get ss_wan_black_ip 2>/dev/null)"
+	[ -n "${proxy_newb}" ] || proxy_newb="$(dbus get ss_basic_proxy_newb 2>/dev/null)"
+
+	# 1. Built-in direct domains: pure domestic 204 connectivity-check hosts (exact full:) + user white domains
+	cat > "${white_dom_tmp}" <<-EOF_INT_204
+		full:connectivitycheck.platform.hicloud.com
+		full:connectivitycheck.platform.hihonorcloud.com
+		full:connectivitycheck.cbg-app.huawei.com
+		full:connect.rom.miui.com
+		full:wifi.vivo.com.cn
+		full:conn1.oppomobile.com
+		full:conn2.oppomobile.com
+		full:connectivity.samsung.com.cn
+		full:www.qualcomm.cn
+	EOF_INT_204
+	fss_shunt_parse_wblist_domains "${white_dom_b64}" >> "${white_dom_tmp}"
+	if [ -s "${white_dom_tmp}" ]; then
+		sort -u "${white_dom_tmp}" -o "${white_dom_tmp}" 2>/dev/null || true
+		values_json="$(fss_shunt_json_array_from_file "${white_dom_tmp}" '')"
+		if [ -n "${values_json}" ] && [ "${values_json}" != "[]" ]; then
+			rules_out="${rules_out:+${rules_out},
+}        {\"type\":\"field\",\"ruleTag\":\"fss_internal_direct_site\",\"domain\":${values_json},\"outboundTag\":\"direct\"}"
+		fi
+	fi
+
+	# 2. Built-in direct IP/CIDR: user white IPs
+	: > "${white_ip_tmp}"
+	fss_shunt_parse_wblist_ips "${white_ip_b64}" >> "${white_ip_tmp}"
+	if [ -s "${white_ip_tmp}" ]; then
+		sort -u "${white_ip_tmp}" -o "${white_ip_tmp}" 2>/dev/null || true
+		values_json="$(fss_shunt_json_array_from_file "${white_ip_tmp}" '')"
+		if [ -n "${values_json}" ] && [ "${values_json}" != "[]" ]; then
+			rules_out="${rules_out:+${rules_out},
+}        {\"type\":\"field\",\"ruleTag\":\"fss_internal_direct_cidr\",\"ip\":${values_json},\"outboundTag\":\"direct\"}"
+		fi
+	fi
+
+	# 3. Built-in proxy domains: user black domains (+ bing.com when New Bing mode is enabled) -> main node
+	: > "${black_dom_tmp}"
+	if [ "${proxy_newb}" = "1" ]; then
+		printf '%s\n' "domain:bing.com" >> "${black_dom_tmp}"
+	fi
+	fss_shunt_parse_wblist_domains "${black_dom_b64}" >> "${black_dom_tmp}"
+	if [ -s "${black_dom_tmp}" ]; then
+		sort -u "${black_dom_tmp}" -o "${black_dom_tmp}" 2>/dev/null || true
+		values_json="$(fss_shunt_json_array_from_file "${black_dom_tmp}" '')"
+		if [ -n "${values_json}" ] && [ "${values_json}" != "[]" ]; then
+			rules_out="${rules_out:+${rules_out},
+}        {\"type\":\"field\",\"ruleTag\":\"fss_internal_proxy_site\",\"domain\":${values_json},\"outboundTag\":\"proxy${current_id}\"}"
+		fi
+	fi
+
+	# 4. Built-in proxy IP/CIDR: user black IPs -> main node
+	: > "${black_ip_tmp}"
+	fss_shunt_parse_wblist_ips "${black_ip_b64}" >> "${black_ip_tmp}"
+	if [ -s "${black_ip_tmp}" ]; then
+		sort -u "${black_ip_tmp}" -o "${black_ip_tmp}" 2>/dev/null || true
+		values_json="$(fss_shunt_json_array_from_file "${black_ip_tmp}" '')"
+		if [ -n "${values_json}" ] && [ "${values_json}" != "[]" ]; then
+			rules_out="${rules_out:+${rules_out},
+}        {\"type\":\"field\",\"ruleTag\":\"fss_internal_proxy_cidr\",\"ip\":${values_json},\"outboundTag\":\"proxy${current_id}\"}"
+		fi
+	fi
+
+	rm -f "${white_dom_tmp}" "${white_ip_tmp}" "${black_dom_tmp}" "${black_ip_tmp}" >/dev/null 2>&1
+	[ -n "${rules_out}" ] && printf '%s\n' "${rules_out}"
 }
 
 fss_shunt_emit_outbounds_json() {
@@ -2323,7 +2457,7 @@ fss_shunt_build_xray_config() {
 	local default_outbound_tag=""
 	local tmp_file="${config_file}.tmp.$$"
 	local dns_rule=""
-	local status_rule=""
+	local internal_rules=""
 	local route_rules_file="${tmp_file}.rules"
 	local build_started=0
 	local build_elapsed=0
@@ -2423,9 +2557,9 @@ EOF2
 	if [ -n "${dns_rule}" ]; then
 		printf ',\n%s\n' "${dns_rule}" >> "${tmp_file}"
 	fi
-	status_rule="$(fss_shunt_emit_status_probe_route_rule "${current_id}")"
-	if [ -n "${status_rule}" ]; then
-		printf ',\n%s\n' "${status_rule}" >> "${tmp_file}"
+	internal_rules="$(fss_shunt_emit_internal_policy_route_rules "${current_id}")"
+	if [ -n "${internal_rules}" ]; then
+		printf ',\n%s\n' "${internal_rules}" >> "${tmp_file}"
 	fi
 	fss_shunt_emit_routing_rules_json > "${route_rules_file}" 2>/dev/null
 	if [ -s "${route_rules_file}" ]; then

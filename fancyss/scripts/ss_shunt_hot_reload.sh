@@ -301,7 +301,7 @@ hot_write_candidate_config() {
 			(.inboundTag | type == "array" and length > 0 and
 				(. == ["socks-in"] or all(.[]; test("^dns_udp_[0-9]+$"))));
 		def follows_current:
-			(.ruleTag | IN("fss_socks_in","fss_status_probe","fss_dns_udp_relay")) or legacy_proxy_inbound;
+			(.ruleTag | IN("fss_socks_in","fss_status_probe","fss_dns_udp_relay","fss_internal_proxy_site","fss_internal_proxy_cidr")) or legacy_proxy_inbound;
 		.outbounds = ([.outbounds[] | select(.tag as $t | all($add[]; .tag!=$t))] + $add)
 		| .routing.rules = ([.routing.rules[] | select((.ruleTag // "" | test("^fss_(default(__.*)?|.*_(domain|ip)(__.*)?)$")) | not) | if follows_current then .outboundTag = $current else . end] + $rules[0])' \
 		"$XRAY_CONFIG" >"$HOT_WORK/next.json" && fss_xray_update_runtime_config "$HOT_WORK/next.json"

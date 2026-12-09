@@ -651,7 +651,7 @@ function openssHint(itemNum, flag) {
 		bgcolor = "#CC0066",
 			statusmenu = "<li>插件运行状态会定时请求你在【web延迟测试】中设置的检测网址，只取HTTP响应头，不下载完整网页；显示的延迟是HTTP响应时间，不是传统ping。</li>"
 		statusmenu += "<br /><li><font color='#00F'>未开启IPv6代理：</font>国外检测优先使用 <font color='#669900'>-x socks5://127.0.0.1:23456</font>，主要检查节点可用性和路由器本机DNS解析是否正常，这是当前IPv4场景的默认最佳实践。</li>"
-		statusmenu += "<br /><li><font color='#00F'>开启IPv6代理：</font>国外检测会拆分为【国外IPv4】和【国外IPv6】；两项都会直接走透明代理链路，不再使用 <font color='#669900'>-x socks5</font>，这样才能正确检测IPv6透明代理，同时把DNS、ipset、iptables、透明代理一起覆盖到。</li>"
+		statusmenu += "<br /><li><font color='#00F'>开启IPv6代理：</font>国外检测会拆分为【国外IPv4】和【国外IPv6】；两项均通过本地 <font color='#669900'>socks5://127.0.0.1:23456</font> 分别按 IPv4（A）和 IPv6（AAAA）目标地址探测主节点出站能力，不再受透明代理与 rotlist 限制。</li>"
 		statusmenu += "<br /><li><font color='#00F'>提示：</font>web 延迟测试地址使用插件内置检测网址；开启IPv6代理时，建议优先选择支持 IPv6 的国外检测网址。故障转移中的国外状态历史仍然只记录IPv4结果。</li>"
 		statusmenu += "<br /><li><font color='#00F'>边界说明：</font>这里的检测结果用于判断当前 fancyss 运行链路对测试域名的访问情况，不等同于节点本身可用性检测；节点可用性请结合 web 延迟测试、详细状态和终端实际访问一起判断。</li>"
 		statusmenu += "<br /><br /><b><font color='#CC0066'>常见结果说明：</font></b>"
@@ -752,31 +752,35 @@ function openssHint(itemNum, flag) {
 		_caption = "kcp伪装类型 (type)";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -290, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	} else if (itemNum == 38) {
-		statusmenu = "填入不需要走代理的外网ip/cidr地址，一行一个，格式如下：。"
+		statusmenu = "填入不需要走代理的外网ip/cidr地址，一行一个，格式如下："
 		statusmenu += "<br /><br />2.2.2.2"
 		statusmenu += "<br />3.3.3.3"
 		statusmenu += "<br />4.4.4.4/24"
+		statusmenu += "<br /><br /><font color='#00F'>说明：</font>在 Xray 分流模式下，此处定义的 IP/CIDR 将作为最高优先级内置规则强制直连（优先于所有用户分流规则）。"
 		_caption = "IP/CIDR白名单";
 	} else if (itemNum == 39) {
-		statusmenu = "填入不需要走代理的域名，一行一个，格式如下：。"
+		statusmenu = "填入不需要走代理的域名，一行一个，格式如下："
 		statusmenu += "<br /><br />google.com"
 		statusmenu += "<br />facebook.com"
 		statusmenu += "<br /><br />需要注意的是，这里要填写的一定是网站的一级域名，比如google.com才是正确的，www.google.com，https://www.google.com/这些格式都是错误的！"
+		statusmenu += "<br /><br /><font color='#00F'>说明：</font>在 Xray 分流模式下，此处定义的域名将作为最高优先级内置规则强制直连（优先于所有用户分流规则）。"
 		statusmenu += "<br /><br />需要清空电脑DNS缓存，才能立即看到效果"
 		_caption = "域名白名单";
 	} else if (itemNum == 40) {
-		statusmenu = "填入需要强制走代理的外网ip/cidr地址，，一行一个，格式如下：。"
+		statusmenu = "填入需要强制走代理的外网ip/cidr地址，一行一个，格式如下："
 		statusmenu += "<br /><br />5.5.5.5"
 		statusmenu += "<br />6.6.6.6"
 		statusmenu += "<br />7.7.7.7/8"
+		statusmenu += "<br /><br /><font color='#00F'>说明：</font>在 Xray 分流模式下，此处定义的 IP/CIDR 将作为最高优先级内置规则<b>强制走主节点</b>（不受自定义分流规则或剩余流量直连影响）。"
 		_caption = "IP/CIDR黑名单";
 	} else if (itemNum == 41) {
-		statusmenu = "填入需要强制走代理的域名，，一行一个，格式如下：。"
+		statusmenu = "填入需要强制走代理的域名，一行一个，格式如下："
 		statusmenu += "<br /><br />baidu.com"
 		statusmenu += "<br />taobao.com"
 		statusmenu += "<br /><br />需要注意的是，这里要填写的一定是网站的一级域名，比如google.com才是正确的，www.baidu.com，http://www.baidu.com/这些格式都是错误的！"
+		statusmenu += "<br /><br /><font color='#00F'>说明：</font>在 Xray 分流模式下，此处定义的域名将作为最高优先级内置规则<b>强制走主节点</b>（不受自定义分流规则或剩余流量直连影响）。"
 		statusmenu += "<br /><br />需要清空电脑DNS缓存，才能立即看到效果。"
-		_caption = "IP/CIDR黑名单";
+		_caption = "域名黑名单";
 	} else if (itemNum == 44) {
 		statusmenu = "规则更新会以整批事务方式同步 <a href='https://github.com/hq450/fancyss/tree/3.0/rules_ng2' target='_blank'><font color='#00F'><u>rules_ng2</u></font></a> 中的 <b>geosite.dat</b>（域名规则库）与 <b>geoip.dat</b>（IP 规则库），统一覆盖 gfwlist、chnlist、chnroute 及各分流分类规则，并经 MD5 与 geotool 校验后原子生效。"
 		statusmenu += "<br /><br />支持<b>每天</b>、<b>每周</b>、<b>每月</b>、<b>每隔 N 小时 / N 天</b>以及<b>自定义多时段</b>等多种调度方式。"
