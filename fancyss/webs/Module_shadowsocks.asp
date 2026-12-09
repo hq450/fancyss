@@ -797,6 +797,7 @@ var ph_v2ray = "# 填入v2ray json配置，内容可以是标准的也可以是�
 var ph_xray = "# 填入xray json配置，内容可以是标准的也可以是压缩的&#10;# 此处的配置可以支持xray运行更多协议，比如ss/vmess/trojan/socks等xray支持的协议&#10;# 请保证你json内的outbound/outbounds部分配置正确！！！"
 var ph_tuic = "TUIC 客户端 JSON：兼容 relay 和 2.x 顶层 server、tls、backend。ECHConfigList 建议使用路由器上的绝对路径。" 	//fancyss-full
 var mainPanelNodeId = "";
+var mainPanelNodeSnapshot = "";
 var option_proxy_modes = [["1", "gfw黑名单模式"], ["2", "大陆白名单模式"], ["3", "游戏模式"], ["5", "全局代理模式"]];
 var option_main_modes = [["1", "gfw黑名单模式"], ["2", "大陆白名单模式"], ["3", "游戏模式"], ["5", "全局代理模式"], ["7", "xray分流模式"]];
 var option_modes = option_proxy_modes;
@@ -4344,6 +4345,34 @@ function sync_shunt_fallback_with_current_node(nodeId) {
 	shuntFallbackNodeId = resolved;
 	return true;
 }
+function capture_main_panel_node_snapshot() {
+	var root = E("tablet_0");
+	if (!root) {
+		return "";
+	}
+	var parts = [];
+	var els = root.querySelectorAll("input, select, textarea");
+	for (var i = 0; i < els.length; i++) {
+		var el = els[i];
+		var id = el.id || "";
+		if (!id) {
+			continue;
+		}
+		if (id.indexOf("xdrive_ui_ss_basic_") === 0) {
+			parts.push(id + "=" + (el.type == "checkbox" ? (el.checked ? "1" : "0") : String(el.value || "")));
+			continue;
+		}
+		if (id.indexOf("ss_basic_") !== 0 || id == "ss_basic_enable" || id == "ss_basic_mode" || id == "ss_basic_shunt_hot_reload") {
+			continue;
+		}
+		var field = id.substring("ss_basic_".length);
+		if (field == "mode" || $.inArray(field, NODE_FIELD_REWRITE_LIST) === -1) {
+			continue;
+		}
+		parts.push(id + "=" + (el.type == "checkbox" ? (el.checked ? "1" : "0") : String(el.value || "")));
+	}
+	return parts.join("\x1f");
+}
 function should_save_main_panel_node(nodeId) {
 	nodeId = resolve_node_id(nodeId || "", true);
 	if (!nodeId) {
@@ -7244,6 +7273,7 @@ function ss_node_sel() {
 	conf2obj(obj, 1);
 	mainPanelNodeId = node_sel;
 	verifyFields();
+	mainPanelNodeSnapshot = capture_main_panel_node_snapshot();
 	refresh_basic_method_width();
 	refresh_basic_input_width();
 	if (current_mode_is_shunt() && prevMainPanelNodeId && String(prevMainPanelNodeId) != String(node_sel)) {
@@ -7355,6 +7385,11 @@ function save() {
 		E("ssconf_basic_node").value = node_sel;
 	}
 	saveMainPanelNode = should_save_main_panel_node(node_sel);
+	if (saveMainPanelNode && String(E("ss_basic_mode").value || "") == "7" && String(db_ss["ss_basic_mode"] || "") == "7") {
+		if (mainPanelNodeSnapshot && capture_main_panel_node_snapshot() === mainPanelNodeSnapshot) {
+			saveMainPanelNode = false;
+		}
+	}
 	var node_type = get_node_type(node_sel);
 	if (E("ss_basic_mode") && E("ss_basic_mode").value == "7") {
 		if (node_sel && !is_shunt_supported_node(node_sel)) {
@@ -7905,7 +7940,7 @@ function should_use_shunt_hot_reload(post_dbus){
 		"ss_basic_shunt_rule_ts": 1
 	};
 	var nextCurrentId = resolve_node_id(post_dbus.fss_node_current || post_dbus.ssconf_basic_node || (E("ssconf_basic_node") ? E("ssconf_basic_node").value : "") || get_current_node_id(), true);
-	if (post_dbus.ss_basic_shunt_default_node && !is_shunt_direct_target(post_dbus.ss_basic_shunt_default_node) && String(post_dbus.ss_basic_shunt_default_node) === String(nextCurrentId)) {
+	if (nextCurrentId && is_shunt_supported_node(nextCurrentId)) {
 		allowed.fss_node_current = allowed.fss_node_current_identity = allowed.ssconf_basic_node = 1;
 	}
 	var has_real_change = false;
