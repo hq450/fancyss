@@ -161,10 +161,25 @@ verify_geodata_artifacts() {
 }
 
 pick_host_geotool() {
-	local host_bin="${REPO_ROOT}/binaries/geotool/geotool-v$(cat "${REPO_ROOT}/tool/geotool/VERSION")-linux-x86_64"
-	if [ "$(uname -m)" = x86_64 ] && [ -x "${host_bin}" ]; then
-		printf '%s\n' "${host_bin}"
-		return 0
+	local ver="" host_bin="" cand=""
+	if [ "$(uname -m)" = x86_64 ]; then
+		if [ -r "${REPO_ROOT}/tool/geotool/VERSION" ]; then
+			ver="$(cat "${REPO_ROOT}/tool/geotool/VERSION" 2>/dev/null || true)"
+			host_bin="${REPO_ROOT}/binaries/geotool/geotool-v${ver}-linux-x86_64"
+			if [ -x "${host_bin}" ]; then
+				printf '%s\n' "${host_bin}"
+				return 0
+			fi
+		fi
+		for cand in "${REPO_ROOT}"/binaries/geotool/geotool-v*-linux-x86_64; do
+			if [ -x "${cand}" ]; then
+				host_bin="${cand}"
+			fi
+		done
+		if [ -n "${host_bin}" ] && [ -x "${host_bin}" ]; then
+			printf '%s\n' "${host_bin}"
+			return 0
+		fi
 	fi
 	if [ -x "${REPO_ROOT}/tool/geotool/zig-out/bin/geotool" ]; then
 		printf '%s\n' "${REPO_ROOT}/tool/geotool/zig-out/bin/geotool"
