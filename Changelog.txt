@@ -2,7 +2,7 @@ fancyss Changelog
 
 3.6.1（20261209）
    - add	Xray 分流模式（`mode=7`）新增支持 AnyTLS 节点（可作为兜底节点或任意分流规则目标，并支持热重载）：通过 `node-tool`（`v0.1.23`）统一生成本地 SOCKS5 出站与多节点端点配置，由单个 `anytls-zig -c` 旁路进程统一承载所有分流 AnyTLS 出站，同时保持低内存与极速热切换。
-   - update	`anytls-zig` 升级至 `0.1.9` 并新增 `-c/--config` 单进程多节点模式（单 `poll()` 监听多 SOCKS5 端口、共享 CA 证书池与线程池），节点延迟测速改用单进程批量并发探测，彻底消除逐节点频繁启停进程开销，75 个 AnyTLS 节点全量测速缩短至 ~20 秒。
+   - update	`anytls-zig` 升级至 `0.1.10`：新增 `-c/--config` 单进程多节点模式（单 `poll()` 监听多 SOCKS5 端口、共享 CA 证书池与线程池）以及 **SOCKS5 `UDP ASSOCIATE` + AnyTLS UoT v2（`sp.v2.udp-over-tcp.arpa`）UDP 转发支持**（体积仅增 1.5 KB 至 195 KB）；节点延迟测速改用单进程批量并发探测，75 个 AnyTLS 节点全量测速缩短至 ~20 秒。
    - fix	修复新建订阅配置首次同步成功或失败时，因初始状态为空导致状态无法写入、订阅卡片一直显示“尚未同步 / 未同步”的问题。
    - fix	`sub-tool` 升级至 `0.1.28`：区分 Clash YAML 中的 `client-fingerprint`（uTLS 指纹）与 `fingerprint`（TLS 证书 SHA-256 指纹固定），避免互相覆盖；当节点配置了证书 `fingerprint` 时自动置 `allow_insecure=1`，修复使用自签证书固定（Cert Pinning）的 AnyTLS / Trojan 节点测速与连接全部 timeout 的问题。
    - add	订阅配置开放“UA 自动检测”模式（新增订阅默认启用）并补齐 `Mihomo / clash.meta`、`Clash Verge`、`sing-box` 预设：优先复用上次成功的 UA 或首选 `mihomo/1.19.10 clash.meta`，若机场拒收或返回非有效内容则自动并发探测多组主流客户端 UA 并优先择优采用 Clash YAML，命中后自动缓存复用。
