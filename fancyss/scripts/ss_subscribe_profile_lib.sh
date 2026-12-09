@@ -1001,6 +1001,7 @@ subprof_mark_state_success() {
 	[ -n "${profile_id}" ] || return 1
 	state_key="$(subprof_state_key "${profile_id}")" || return 1
 	state_json="$(subprof_dbus_get_json_by_key "${state_key}" 2>/dev/null)" || state_json=""
+	[ -n "${state_json}" ] || state_json="{}"
 	now_ts="$(date +%s)"
 	new_state="$(printf '%s' "${state_json}" | "$(subprof_jq_bin)" -c \
 		--arg id "${profile_id}" \
@@ -1045,6 +1046,7 @@ subprof_mark_state_failure() {
 	[ -n "${profile_id}" ] || return 1
 	state_key="$(subprof_state_key "${profile_id}")" || return 1
 	state_json="$(subprof_dbus_get_json_by_key "${state_key}" 2>/dev/null)" || state_json=""
+	[ -n "${state_json}" ] || state_json="{}"
 	now_ts="$(date +%s)"
 	new_state="$(printf '%s' "${state_json}" | "$(subprof_jq_bin)" -c \
 		--arg id "${profile_id}" \
