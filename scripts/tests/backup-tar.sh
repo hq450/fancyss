@@ -111,10 +111,13 @@ EOF
 		shadowsocks/res/ss-xdrive.js \
 		shadowsocks/res/dns_servers.json.js \
 		shadowsocks/res/shunt_manifest.json.js \
+		shadowsocks/res/flag-emoji.css \
 		shadowsocks/res/layer.js \
 		shadowsocks/bin/geotool \
 		shadowsocks/bin/webtest-tool \
 		shadowsocks/bin/webtestctl \
+		shadowsocks/bin/anytls-zig \
+		shadowsocks/bin/ipt2socks \
 		shadowsocks/bin/xray
 	do
 		grep -Fxq "$req" "$tmp/members.txt" || { echo "missing $req in $pkg_type archive" >&2; exit 1; }
@@ -128,14 +131,14 @@ EOF
 	[ ! -e "$tmp/unpack-$pkg_type/shadowsocks/ss/xray.json" ]
 
 	if [ "$pkg_type" = "lite" ]; then
-		for excluded in anytls-zig naive tuic-client ipt2socks haveged; do
+		for excluded in naive tuic-client haveged; do
 			if grep -Fqx "shadowsocks/bin/$excluded" "$tmp/members.txt"; then
 				echo "unexpected full-only binary $excluded in lite archive" >&2
 				exit 1
 			fi
 		done
 	else
-		for included in anytls-zig naive tuic-client; do
+		for included in anytls-zig ipt2socks naive tuic-client; do
 			grep -Fqx "shadowsocks/bin/$included" "$tmp/members.txt"
 		done
 	fi

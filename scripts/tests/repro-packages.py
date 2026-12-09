@@ -53,7 +53,7 @@ def tool_hashes(repo, abi):
 def check_archive(path, arch, variant, version, tools, rules):
     edition = "lite" if variant == "lite" else "full"
     suffix = "_debug" if variant == "full_debug" else ""
-    expected = {k: v for k, v in tools.items() if edition == "full" or k != "anytls-zig"}
+    expected = dict(tools)
     seen_tools, seen_rules, names = set(), set(), set()
     with path.open("rb") as f:
         header = f.read(10)

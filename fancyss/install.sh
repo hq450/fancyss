@@ -1292,7 +1292,7 @@ full2lite(){
 				NAME="$(fss_get_node_field_plain "${NU}" name)"
 			fi
 			case "${TY}" in
-			6|7|9)
+			6|7)
 				echo_date "备份并从节点列表里移除第$NU个$(__get_name_by_type ${TY})节点：【${NAME}】"
 				if [ -f "${json_file}" ]; then
 					jq -c '
@@ -1355,7 +1355,7 @@ full2lite(){
 		return
 	fi
 	dbus list ssconf_basic_ | grep -E "_[0-9]+=" | sed '/^ssconf_basic_.\+_[0-9]\+=$/d' | sed 's/^ssconf_basic_//' >"${tmp_kv}"
-	NODES_INFO=$(sed -n 's/type_\([0-9]\+=[679]\)/\1/p' "${tmp_kv}" | sort -n)
+	NODES_INFO=$(sed -n 's/type_\([0-9]\+=[67]\)/\1/p' "${tmp_kv}" | sort -n)
 	if [ -z "${NODES_INFO}" ];then
 		rm -rf "${tmp_kv}" "${backup_file}"
 		return
@@ -1421,8 +1421,54 @@ lite2full(){
 	rm -rf /koolshare/configs/fanyss/fancyss_kv.json
 }
 
+restore_anytls_backup_for_lite(){
+	local backup_file="/koolshare/configs/fanyss/fancyss_kv.json"
+	local restore_tmp="/tmp/fancyss_anytls_restore.$$.json"
+	local remain_tmp="/tmp/fancyss_kv_remain.$$.json"
+	[ -s "${backup_file}" ] || return 0
+	jq -c 'select((.type // "" | tostring) == "9")' "${backup_file}" > "${restore_tmp}" 2>/dev/null || {
+		rm -f "${restore_tmp}"
+		return 0
+	}
+	if [ ! -s "${restore_tmp}" ]; then
+		rm -f "${restore_tmp}"
+		return 0
+	fi
+	jq -c 'select((.type // "" | tostring) != "9")' "${backup_file}" > "${remain_tmp}" 2>/dev/null || : > "${remain_tmp}"
+	echo_date "检测到历史 lite 备份中存在 AnyTLS 节点，当前 lite 版本已支持 AnyTLS，正在自动恢复..."
+	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ]; then
+		append_backup_nodes_schema2 "${restore_tmp}"
+	else
+		local file_name=fancyss_anytls_nodes_restore
+		cat > /tmp/${file_name}.sh <<-EOF
+			#!/bin/sh
+			source /koolshare/scripts/base.sh
+			#------------------------
+		EOF
+		local node_index=$(dbus list ssconf_basic_name_ | sed -n 's/^.*_\([0-9]\+\)=.*/\1/p' | sort -rn | sed -n '1p')
+		[ -z "${node_index}" ] && node_index="0"
+		local count=$((node_index + 1))
+		while IFS= read -r nodes; do
+			[ -n "${nodes}" ] || continue
+			echo "${nodes}" | sed 's/\",\"/\"\n\"/g;s/^{//;s/}$//' | sed 's/^\"/dbus set ssconf_basic_/g' | sed "s/\":/_${count}=/g" >> /tmp/${file_name}.sh
+			count=$((count + 1))
+		done < "${restore_tmp}"
+		chmod +x /tmp/${file_name}.sh
+		sh /tmp/${file_name}.sh
+		rm -f /tmp/${file_name}.sh
+	fi
+	if [ -s "${remain_tmp}" ]; then
+		mv -f "${remain_tmp}" "${backup_file}"
+	else
+		rm -f "${remain_tmp}" "${backup_file}"
+	fi
+	rm -f "${restore_tmp}"
+	echo_date "历史备份的 AnyTLS 节点恢复成功！"
+	sync
+}
+
 check_empty_node(){
-	# 从full版本切换为lite版本后，full-only节点将会被删除，比如naive、tuic、AnyTLS节点
+	# 从full版本切换为lite版本后，full-only节点将会被删除，比如naive、tuic节点
 	# 如果安装lite版本的时候，full版本使用的是以上节点，则这些节点可能是空的，此时应该切换为下一个不为空的节点，或者关闭插件（没有可用节点的情况）
 	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ];then
 		local NODES_SEQ=$(fss_list_node_ids)
@@ -1773,6 +1819,11 @@ install_now(){
 		# only restore backup node when upgrade fancyss from lite to full
 		echo_date "当前版本：lite，即将安装：full"
 		lite2full
+	fi
+
+	# lite 升级/重装时，自动恢复旧版 full→lite 遗留备份中的 AnyTLS 节点
+	if [ "${PKG_TYPE}" == "lite" ];then
+		restore_anytls_backup_for_lite
 	fi
 
 	# check empty node

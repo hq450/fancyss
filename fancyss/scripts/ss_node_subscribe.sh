@@ -2148,9 +2148,9 @@ sub_collect_protocol_counts_from_decoded_file(){
 	tuic=$(grep -Ec "^tuic://" "${file}" 2>/dev/null)
 	naive=$(grep -Ec "^naive\\+https://|^naive\\+quic://" "${file}" 2>/dev/null)
 	anytls=$(grep -Ec "^anytls://" "${file}" 2>/dev/null)
-	total=$((ss + ssr + vmess + vless + trojan + hy2))
+	total=$((ss + ssr + vmess + vless + trojan + hy2 + anytls))
 	if [ "${pkg_type}" = "full" ];then
-		total=$((total + tuic + naive + anytls))
+		total=$((total + tuic + naive))
 	fi
 	echo "${raw} ${ss} ${ssr} ${vmess} ${vless} ${trojan} ${hy2} ${tuic} ${naive} ${anytls} ${total}"
 }
@@ -2184,9 +2184,9 @@ sub_collect_protocol_counts_from_summary(){
 	[ -n "${tuic}" ] || tuic=0
 	[ -n "${naive}" ] || naive=0
 	[ -n "${anytls}" ] || anytls=0
-	total=$((ss + ssr + vmess + vless + trojan + hy2))
+	total=$((ss + ssr + vmess + vless + trojan + hy2 + anytls))
 	if [ "${pkg_type}" = "full" ];then
-		total=$((total + tuic + naive + anytls))
+		total=$((total + tuic + naive))
 	fi
 	echo "${raw} ${ss} ${ssr} ${vmess} ${vless} ${trojan} ${hy2} ${tuic} ${naive} ${anytls} ${total}"
 }
