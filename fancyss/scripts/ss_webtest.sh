@@ -458,6 +458,11 @@ wt_webtest_tool_import_results() {
 		rm -f "${parsed_file}"
 		return 1
 	}
+	if [ "${WT_SINGLE}" != "1" ] && [ -n "${WT_WEBTEST_STATE_FILE}" ] && [ -f "${WT_WEBTEST_STATE_FILE}" ]; then
+		wt_record_batch_result_file "${parsed_file}"
+		rm -f "${parsed_file}"
+		return 0
+	fi
 	while IFS= read -r line
 	do
 		nu="${line%%>*}"
@@ -472,15 +477,21 @@ wt_webtest_tool_import_results() {
 wt_wait_pid_with_timeout() {
 	local pid="$1"
 	local timeout_secs="$2"
-	local elapsed=0
+	local elapsed_ticks=0
+	local max_ticks=0
 
 	[ -n "${pid}" ] || return 1
 	[ -n "${timeout_secs}" ] || timeout_secs=30
+	max_ticks=$((timeout_secs * 5))
 	while kill -0 "${pid}" >/dev/null 2>&1
 	do
-		[ "${elapsed}" -ge "${timeout_secs}" ] && return 1
-		sleep 1
-		elapsed=$((elapsed + 1))
+		[ "${elapsed_ticks}" -ge "${max_ticks}" ] && return 1
+		if usleep 200000 >/dev/null 2>&1; then
+			elapsed_ticks=$((elapsed_ticks + 1))
+		else
+			sleep 1
+			elapsed_ticks=$((elapsed_ticks + 5))
+		fi
 	done
 	return 0
 }
@@ -638,14 +649,8 @@ wt_webtest_tool_build_targets_job() {
 	local jq_bin=""
 	local effective_concurrency="1"
 	local group_label=""
-	local first=1
-	local node_id=""
-	local test_port=""
-	local start_script=""
-	local stop_script=""
-	local wait_port=""
-	local wait_timeout_ms=""
-	local previous_latency=""
+	local hist_files=""
+	local _hf=""
 
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || return 1
 	[ -f "${targets_file}" ] || return 1
@@ -653,29 +658,58 @@ wt_webtest_tool_build_targets_job() {
 	effective_concurrency="${concurrency}"
 	group_label="$(wt_webtest_group_label "${batch_tag}")"
 
-	{
-		printf '[\n'
-		while IFS='|' read -r node_id test_port start_script stop_script wait_port wait_timeout_ms
-		do
-			[ -n "${node_id}" ] || continue
-			[ -n "${test_port}" ] || continue
-			[ "${first}" = "1" ] || printf ',\n'
-			first=0
-			printf '{"id":"%s","identity":"%s","test_port":%s' "${node_id}" "${node_id}" "${test_port}"
-			[ -n "${start_script}" ] && printf ',"start_script":"%s"' "${start_script}"
-			[ -n "${stop_script}" ] && printf ',"stop_script":"%s"' "${stop_script}"
-			if [ -n "${wait_port}" ]; then
-				[ -n "${wait_timeout_ms}" ] || wait_timeout_ms="5000"
-				printf ',"wait_port":%s,"wait_timeout_ms":%s' "${wait_port}" "${wait_timeout_ms}"
-			fi
-			previous_latency="$(wt_get_previous_webtest_latency "${node_id}" 2>/dev/null || true)"
-			if [ -n "${previous_latency}" ]; then
-				printf ',"previous_latency_ms":%s' "${previous_latency}"
-			fi
-			printf '}'
-		done < "${targets_file}"
-		printf '\n]\n'
-	} > "${job_file}.targets.tmp.$$" || return 1
+	for _hf in "${WT_WEBTEST_HISTORY}" "${WT_WEBTEST_FILE}" "${WT_WEBTEST_BACKUP}"
+	do
+		[ -f "${_hf}" ] && hist_files="${hist_files} ${_hf}"
+	done
+
+	# shellcheck disable=SC2086
+	awk -v targets_file="${targets_file}" '
+		BEGIN {
+			first = 1
+		}
+		FILENAME != targets_file {
+			n = split($0, parts, ">")
+			if (n >= 2 && parts[1] != "" && parts[2] ~ /^[0-9]+$/) {
+				prev[parts[1]] = parts[2]
+			}
+			next
+		}
+		{
+			n = split($0, f, "|")
+			node_id = f[1]
+			test_port = f[2]
+			if (node_id == "" || test_port == "") next
+			start_script = (n >= 3) ? f[3] : ""
+			stop_script = (n >= 4) ? f[4] : ""
+			wait_port = (n >= 5) ? f[5] : ""
+			wait_timeout_ms = (n >= 6) ? f[6] : ""
+			if (first == 1) {
+				printf "[\n"
+				first = 0
+			} else {
+				printf ",\n"
+			}
+			printf "{\"id\":\"%s\",\"identity\":\"%s\",\"test_port\":%s", node_id, node_id, test_port
+			if (start_script != "") printf ",\"start_script\":\"%s\"", start_script
+			if (stop_script != "") printf ",\"stop_script\":\"%s\"", stop_script
+			if (wait_port != "") {
+				if (wait_timeout_ms == "") wait_timeout_ms = "5000"
+				printf ",\"wait_port\":%s,\"wait_timeout_ms\":%s", wait_port, wait_timeout_ms
+			}
+			if (node_id in prev) {
+				printf ",\"previous_latency_ms\":%s", prev[node_id]
+			}
+			printf "}"
+		}
+		END {
+			if (first == 1) {
+				printf "[]\n"
+			} else {
+				printf "\n]\n"
+			}
+		}
+	' ${hist_files} "${targets_file}" > "${job_file}.targets.tmp.$$" || return 1
 
 	cat > "${job_file}.tmp.$$" <<-EOF
 		{
@@ -723,6 +757,7 @@ wt_try_webtest_tool_targets_batch() {
 	local nodes_file="${TMP2}/webtest_tool_${batch_tag}.nodes"
 	local target_count=0
 	local timeout_secs=0
+	local _fw=0
 
 	webtest_tool="$(wt_pick_webtest_tool 2>/dev/null)" || return 1
 	[ -f "${targets_file}" ] || return 1
@@ -738,48 +773,68 @@ wt_try_webtest_tool_targets_batch() {
 	cat > "${follower_script}" <<-EOF
 		#!/bin/sh
 		last_lines=0
-		while [ ! -f "${follower_stop}" ]
-		do
-			[ -f "${live_stream_file}" ] || {
-				sleep 1
-				continue
-			}
+		delta_file="${live_stream_file}.delta"
+		diff_file="${live_stream_file}.diff"
+		flush_delta() {
+			[ -f "${live_stream_file}" ] || return 0
 			current_lines=\$(wc -l < "${live_stream_file}" 2>/dev/null)
 			[ -n "\${current_lines}" ] || current_lines=0
-			if [ "\${current_lines}" -gt "\${last_lines}" ]; then
-				sed -n "$((last_lines + 1)),\${current_lines}p" "${live_stream_file}" 2>/dev/null | while IFS= read -r line
-				do
-					[ -n "\${line}" ] || continue
-					[ "\${line}" = "__FSS_WEBTEST_FOLLOWER_STOP__" ] && continue
-					nu="\${line%%>*}"
-					state="\${line#*>}"
-					[ -n "\${nu}" ] || continue
-					[ -f "${WT_WEBTEST_STATE_FILE}" ] || continue
-					current=\$(awk -F '>' -v node="\${nu}" '\$1 == node { print \$2; exit }' "${WT_WEBTEST_STATE_FILE}" 2>/dev/null)
-					if [ "\${current}" != "\${state}" ]; then
-						tmp_state_file="${WT_WEBTEST_STATE_FILE}.tmp.\$\$"
-						awk -F '>' -v node="\${nu}" -v state="\${state}" '
-							BEGIN { updated = 0 }
-							\$1 == node {
-								print node ">" state
-								updated = 1
-								next
-							}
-							{ print }
-							END {
-								if (updated == 0) {
-									print node ">" state
-								}
-							}
-						' "${WT_WEBTEST_STATE_FILE}" > "\${tmp_state_file}" 2>/dev/null && mv -f "\${tmp_state_file}" "${WT_WEBTEST_STATE_FILE}"
-						printf '%s\n' "\${line}" >> "${WT_WEBTEST_FILE}"
-						printf '%s\n' "\${line}" >> "${WT_WEBTEST_STREAM}"
-					fi
-				done
-				last_lines="\${current_lines}"
+			[ "\${current_lines}" -gt "\${last_lines}" ] || return 0
+			sed -n "\$((last_lines + 1)),\${current_lines}p" "${live_stream_file}" 2>/dev/null | grep -v '^__FSS_WEBTEST_FOLLOWER_STOP__\$' > "\${delta_file}"
+			last_lines="\${current_lines}"
+			[ -s "\${delta_file}" ] || return 0
+			[ -f "${WT_WEBTEST_STATE_FILE}" ] || return 0
+			tmp_state_file="${WT_WEBTEST_STATE_FILE}.tmp.\$\$"
+			: > "\${diff_file}"
+			exec 235>"${WT_WEBTEST_STATE_LOCK}"
+			flock -x 235
+			awk -F '>' -v diff_out="\${diff_file}" '
+				NR == FNR {
+					if (\$1 != "" && NF >= 2) {
+						val = substr(\$0, length(\$1) + 2)
+						if (!(\$1 in upd)) {
+							order[++n_upd] = \$1
+						}
+						upd[\$1] = val
+					}
+					next
+				}
+				{
+					id = \$1
+					if (id in upd) {
+						old = substr(\$0, length(id) + 2)
+						if (old != upd[id]) {
+							print id ">" upd[id] >> diff_out
+						}
+						print id ">" upd[id]
+						seen[id] = 1
+					} else {
+						print \$0
+					}
+				}
+				END {
+					for (i = 1; i <= n_upd; i++) {
+						id = order[i]
+						if (!(id in seen)) {
+							print id ">" upd[id]
+							print id ">" upd[id] >> diff_out
+						}
+					}
+				}
+			' "\${delta_file}" "${WT_WEBTEST_STATE_FILE}" > "\${tmp_state_file}" 2>/dev/null && mv -f "\${tmp_state_file}" "${WT_WEBTEST_STATE_FILE}"
+			flock -u 235
+			if [ -s "\${diff_file}" ]; then
+				cat "\${diff_file}" >> "${WT_WEBTEST_FILE}"
+				cat "\${diff_file}" >> "${WT_WEBTEST_STREAM}"
 			fi
-			sleep 1
+			rm -f "\${delta_file}" "\${diff_file}"
+		}
+		while [ ! -f "${follower_stop}" ]
+		do
+			flush_delta
+			usleep 200000 >/dev/null 2>&1 || sleep 1
 		done
+		flush_delta
 	EOF
 	chmod +x "${follower_script}"
 	"${follower_script}" >/dev/null 2>&1 &
@@ -790,14 +845,22 @@ wt_try_webtest_tool_targets_batch() {
 		kill -9 "${daemon_pid}" >/dev/null 2>&1 || true
 		: > "${follower_stop}"
 		printf '%s\n' "__FSS_WEBTEST_FOLLOWER_STOP__" >> "${live_stream_file}"
-		sleep 1
+		_fw=0
+		while [ "${_fw}" -lt 6 ] && [ -n "${follower_pid}" ] && kill -0 "${follower_pid}" >/dev/null 2>&1; do
+			usleep 100000 >/dev/null 2>&1 || sleep 1
+			_fw=$((_fw + 1))
+		done
 		[ -n "${follower_pid}" ] && kill "${follower_pid}" >/dev/null 2>&1 || true
 		return 1
 	fi
 	wait "${daemon_pid}" >/dev/null 2>&1 || true
 	: > "${follower_stop}"
 	printf '%s\n' "__FSS_WEBTEST_FOLLOWER_STOP__" >> "${live_stream_file}"
-	sleep 1
+	_fw=0
+	while [ "${_fw}" -lt 6 ] && [ -n "${follower_pid}" ] && kill -0 "${follower_pid}" >/dev/null 2>&1; do
+		usleep 100000 >/dev/null 2>&1 || sleep 1
+		_fw=$((_fw + 1))
+	done
 	[ -n "${follower_pid}" ] && kill "${follower_pid}" >/dev/null 2>&1 || true
 	[ -f "${output_json}" ] || return 1
 	if [ "${WT_SINGLE}" = "1" ]; then
@@ -932,6 +995,35 @@ wt_get_reserved_port() {
 	printf '%s\n' "${port}" >> "${WT_RESERVED_PORTS_FILE}"
 	sort -un "${WT_RESERVED_PORTS_FILE}" -o "${WT_RESERVED_PORTS_FILE}" 2>/dev/null
 	printf '%s\n' "${port}"
+}
+
+wt_get_reserved_ports() {
+	local need="$1"
+	local out_file="$2"
+
+	[ -n "${need}" ] && [ "${need}" -gt 0 ] 2>/dev/null || return 1
+	[ -n "${WT_RESERVED_PORTS_FILE}" ] || WT_RESERVED_PORTS_FILE="${TMP2}/reserved_ports.txt"
+	[ -f "${WT_RESERVED_PORTS_FILE}" ] || : > "${WT_RESERVED_PORTS_FILE}"
+	if [ -n "${out_file}" ]; then
+		get_avail_ports "${need}" "${WT_RESERVED_PORTS_FILE}" > "${out_file}" || return 1
+		[ -s "${out_file}" ] || return 1
+		cat "${out_file}" >> "${WT_RESERVED_PORTS_FILE}"
+		sort -un "${WT_RESERVED_PORTS_FILE}" -o "${WT_RESERVED_PORTS_FILE}" 2>/dev/null
+		return 0
+	fi
+	local tmp_ports="${TMP2}/reserved_batch.$$.txt"
+	get_avail_ports "${need}" "${WT_RESERVED_PORTS_FILE}" > "${tmp_ports}" || {
+		rm -f "${tmp_ports}"
+		return 1
+	}
+	[ -s "${tmp_ports}" ] || {
+		rm -f "${tmp_ports}"
+		return 1
+	}
+	cat "${tmp_ports}" >> "${WT_RESERVED_PORTS_FILE}"
+	sort -un "${WT_RESERVED_PORTS_FILE}" -o "${WT_RESERVED_PORTS_FILE}" 2>/dev/null
+	cat "${tmp_ports}"
+	rm -f "${tmp_ports}"
 }
 
 wt_append_webtest_line() {
@@ -1309,7 +1401,8 @@ wt_set_batch_state_from_file() {
 	local limit="$3"
 	local count=0
 	local node_id=""
-	local old_state_file=""
+	local tmp_state_file=""
+	local changed_flag="${WT_WEBTEST_STATE_FILE}.chg.$$"
 
 	[ -f "${file_path}" ] || return 0
 	if [ "${WT_SINGLE}" = "1" ]; then
@@ -1321,24 +1414,46 @@ wt_set_batch_state_from_file() {
 		return 0
 	fi
 	if [ -z "${limit}" ] && [ -n "${WT_WEBTEST_STATE_FILE}" ] && [ -f "${WT_WEBTEST_STATE_FILE}" ]; then
-		old_state_file="${WT_WEBTEST_STATE_FILE}.bulk.$$"
-		cp -f "${WT_WEBTEST_STATE_FILE}" "${old_state_file}"
+		tmp_state_file="${WT_WEBTEST_STATE_FILE}.bulk.$$"
+		rm -f "${changed_flag}"
 		wt_batch_state_lock_acquire
-		while read node_id
-		do
-			[ -n "${node_id}" ] || continue
-			if grep -q "^${node_id}>" "${WT_WEBTEST_STATE_FILE}" 2>/dev/null; then
-				sed -i "/^${node_id}>/c\\${node_id}>${state}" "${WT_WEBTEST_STATE_FILE}"
-			else
-				echo "${node_id}>${state}" >> "${WT_WEBTEST_STATE_FILE}"
-			fi
-		done < "${file_path}"
+		awk -F '>' -v state="${state}" -v chg_out="${changed_flag}" '
+			NR == FNR {
+				gsub(/[ \t\r]+/, "", $0)
+				if ($0 != "" && !($0 in targets)) {
+					targets[$0] = 1
+					order[++n_t] = $0
+				}
+				next
+			}
+			{
+				id = $1
+				if (id in targets) {
+					old = substr($0, length(id) + 2)
+					if (old != state) changed = 1
+					print id ">" state
+					seen[id] = 1
+				} else {
+					print $0
+				}
+			}
+			END {
+				for (i = 1; i <= n_t; i++) {
+					id = order[i]
+					if (!(id in seen)) {
+						print id ">" state
+						changed = 1
+					}
+				}
+				if (changed) print "1" > chg_out
+			}
+		' "${file_path}" "${WT_WEBTEST_STATE_FILE}" > "${tmp_state_file}" 2>/dev/null && mv -f "${tmp_state_file}" "${WT_WEBTEST_STATE_FILE}"
 		wt_batch_state_lock_release
-		if ! cmp -s "${old_state_file}" "${WT_WEBTEST_STATE_FILE}" 2>/dev/null; then
+		if [ -s "${changed_flag}" ]; then
 			wt_write_webtest_snapshot "${WT_WEBTEST_STATE_FILE}"
 			wt_emit_webtest_refresh_marker
 		fi
-		rm -f "${old_state_file}"
+		rm -f "${tmp_state_file}" "${changed_flag}"
 		return 0
 	fi
 	while read node_id
@@ -1381,8 +1496,58 @@ wt_record_batch_result_file() {
 	local line=""
 	local node_id=""
 	local state=""
+	local tmp_state_file=""
+	local diff_file=""
 
 	[ -f "${src}" ] || return 0
+	if [ "${WT_SINGLE}" != "1" ] && [ -n "${WT_WEBTEST_STATE_FILE}" ] && [ -f "${WT_WEBTEST_STATE_FILE}" ]; then
+		tmp_state_file="${WT_WEBTEST_STATE_FILE}.rec.$$"
+		diff_file="${WT_WEBTEST_STATE_FILE}.diff.$$"
+		: > "${diff_file}"
+		wt_batch_state_lock_acquire
+		awk -F '>' -v diff_out="${diff_file}" '
+			NR == FNR {
+				if ($1 != "" && NF >= 2) {
+					val = substr($0, length($1) + 2)
+					if (!($1 in upd)) {
+						order[++n_upd] = $1
+					}
+					upd[$1] = val
+				}
+				next
+			}
+			{
+				id = $1
+				if (id in upd) {
+					old = substr($0, length(id) + 2)
+					if (old != upd[id]) {
+						print id ">" upd[id] >> diff_out
+					}
+					print id ">" upd[id]
+					seen[id] = 1
+				} else {
+					print $0
+				}
+			}
+			END {
+				for (i = 1; i <= n_upd; i++) {
+					id = order[i]
+					if (!(id in seen)) {
+						print id ">" upd[id]
+						print id ">" upd[id] >> diff_out
+					}
+				}
+			}
+		' "${src}" "${WT_WEBTEST_STATE_FILE}" > "${tmp_state_file}" 2>/dev/null && mv -f "${tmp_state_file}" "${WT_WEBTEST_STATE_FILE}"
+		wt_batch_state_lock_release
+		if [ -s "${diff_file}" ]; then
+			wt_ensure_webtest_dir
+			cat "${diff_file}" >> "${WT_WEBTEST_FILE}"
+			cat "${diff_file}" >> "${WT_WEBTEST_STREAM}"
+		fi
+		rm -f "${tmp_state_file}" "${diff_file}"
+		return 0
+	fi
 	while IFS= read -r line
 	do
 		[ -n "${line}" ] || continue
@@ -2164,6 +2329,10 @@ wt_show_current_group_preview() {
 	fi
 	preview_lines=$(wt_group_preview_count "${node_type}")
 	[ -n "${preview_lines}" ] || preview_lines=1
+	if [ "${preview_lines}" -ge 9999 ] 2>/dev/null; then
+		wt_set_batch_state_from_file "${preview_file}" "loading..." ""
+		return 0
+	fi
 	sed -n "1,${preview_lines}p" ${preview_file} | while read nu
 	do
 		[ -n "${nu}" ] || continue
@@ -3529,6 +3698,10 @@ test_13_at(){
 	local targets_file="${TMP2}/targets_${mark}.table"
 	local hooks_dir="${TMP2}/hooks_${mark}"
 	local valid_nodes_file="${TMP2}/targets_${mark}.nodes"
+	local invalid_nodes_file="${TMP2}/targets_${mark}.invalid"
+	local ports_file="${TMP2}/conf/anytls_ports_${mark}.txt"
+	local pairs_file="${TMP2}/conf/anytls_pairs_${mark}.txt"
+	local jq_out_file="${TMP2}/conf/anytls_jq_${mark}.out"
 	local batch_tsv="${TMP2}/conf/anytls_batch_${mark}.tsv"
 	local batch_json="${TMP2}/conf/anytls_batch_${mark}.json"
 	local batch_pid_file="${TMP2}/pids/anytls_batch_${mark}_anytls.pid"
@@ -3545,6 +3718,8 @@ test_13_at(){
 	local anytls_sni=""
 	local anytls_ai="" extra_args=""
 	local insecure_flag="0"
+	local node_count=0
+	local fast_ok=0
 	local _w=0
 
 	case "${file}" in
@@ -3561,63 +3736,192 @@ test_13_at(){
 	[ -n "${max_threads}" ] || max_threads=12
 	wt_set_batch_state_from_file "${file_path}" "loading..." ""
 	wt_prepare_protocol_targets_workspace "${targets_file}" "${valid_nodes_file}" "${hooks_dir}" || return 1
-	rm -f "${batch_tsv}" "${batch_json}" "${batch_pid_file}" >/dev/null 2>&1
-	: > "${batch_tsv}"
+	rm -f "${batch_tsv}" "${batch_json}" "${batch_pid_file}" "${ports_file}" "${pairs_file}" "${jq_out_file}" "${invalid_nodes_file}" >/dev/null 2>&1
 
-	while read -r nu
-	do
-		[ -n "${nu}" ] || continue
-		anytls_server=$(wt_node_get_plain anytls_server "${nu}")
-		anytls_port=$(wt_node_get_plain anytls_port "${nu}")
-		anytls_pass=$(wt_node_get_plain anytls_pass "${nu}")
-		anytls_sni=$(wt_node_get_plain anytls_sni "${nu}")
-		extra_args=$(wt_anytls_extra_args "${nu}") || { wt_mark_failed_result "${nu}"; continue; }
-		anytls_ai=$(wt_node_get_plain anytls_ai "${nu}")
-		[ -n "${anytls_server}" -a -n "${anytls_pass}" ] || {
-			wt_mark_failed_result "${nu}"
-			continue
-		}
-		[ -n "${anytls_port}" ] || anytls_port="443"
-		socks5_port=$(wt_get_reserved_port)
-		[ -n "${socks5_port}" ] || {
-			wt_mark_failed_result "${nu}"
-			continue
-		}
-		server_addr="$(wt_anytls_hostport "${anytls_server}" "${anytls_port}")"
-		if [ "${anytls_ai}" = "1" ]; then
-			insecure_flag="1"
-		else
-			insecure_flag="0"
+	node_count=$(awk 'NF > 0 { c++ } END { print c + 0 }' "${file_path}" 2>/dev/null)
+	[ "${node_count}" -gt 0 ] || return 0
+
+	# Fast path: batch-allocate ports + build anytls-zig config from cached node JSONs in one jq pass
+	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] && wt_get_reserved_ports "${node_count}" "${ports_file}"; then
+		awk -v dir="${WT_NODE_CACHE_DIR}" '
+			NR == FNR {
+				gsub(/[ \t\r]+/, "", $0)
+				if ($0 != "") ports[++np] = $0
+				next
+			}
+			{
+				gsub(/[ \t\r]+/, "", $0)
+				if ($0 == "") next
+				idx++
+				if (idx <= np) {
+					print $0 "|" ports[idx]
+				}
+			}
+		' "${ports_file}" "${file_path}" > "${pairs_file}"
+		if [ -s "${pairs_file}" ] && awk -F '|' -v dir="${WT_NODE_CACHE_DIR}" '
+			{
+				f = dir "/" $1 ".json"
+				if ((getline line < f) < 0) exit 1
+				close(f)
+			}
+		' "${pairs_file}"; then
+			{
+				awk -F '|' '
+					BEGIN { printf "{\"_ports\":{" }
+					NR > 1 { printf "," }
+					{ printf "\"%s\":\"%s\"", $1, $2; ord[NR] = $1; n = NR }
+					END {
+						printf "},\"_order\":["
+						for (i = 1; i <= n; i++) {
+							if (i > 1) printf ","
+							printf "\"%s\"", ord[i]
+						}
+						printf "]}\n"
+					}
+				' "${pairs_file}"
+				awk -F '|' -v dir="${WT_NODE_CACHE_DIR}" '{ print dir "/" $1 ".json" }' "${pairs_file}" | xargs cat 2>/dev/null
+			} | "${jq_bin}" -rs '
+				def valid_uint($v; $min; $max):
+					($v // "" | tostring) as $s |
+					if $s == "" then true
+					elif ($s | test("^[0-9]+$")) then
+						(($s | tonumber) >= $min and ($s | tonumber) <= $max)
+					else false end;
+				def hostport($h; $p):
+					if ($h | contains(":")) and (($h | startswith("[")) | not) then
+						"[\($h)]:\($p)"
+					else
+						"\($h):\($p)"
+					end;
+				.[0] as $meta |
+				(.[1:] | map(select(type == "object" and ._id != null) | {key: (._id | tostring), value: .}) | from_entries) as $nodes |
+				reduce ($meta._order[]) as $id (
+					{endpoints: [], lines: []};
+					($nodes[$id] // null) as $n |
+					($meta._ports[$id] // "") as $port |
+					if $n == null or $port == "" then
+						.lines += ["I|\($id)"]
+					else
+						(($n.anytls_server // "") | tostring) as $srv |
+						(($n.anytls_port // "") | tostring | if . == "" then "443" else . end) as $sport |
+						(($n.anytls_pass // "") | tostring) as $pass |
+						(($n.anytls_sni // "") | tostring) as $sni |
+						(($n.anytls_ai // "") | tostring) as $ai |
+						(($n.anytls_no_reuse // "") | tostring) as $nr |
+						if ($srv == "" or $pass == "")
+							or (($nr == "" or $nr == "0" or $nr == "1") | not)
+							or (valid_uint($n.anytls_dial_timeout; 1; 3600) | not)
+							or (valid_uint($n.anytls_idle_check; 6; 86400) | not)
+							or (valid_uint($n.anytls_idle_timeout; 6; 86400) | not)
+							or (valid_uint($n.anytls_min_idle; 0; 32) | not)
+						then
+							.lines += ["I|\($id)"]
+						else
+							.endpoints += [{
+								listen: "127.0.0.1:\($port)",
+								server: hostport($srv; $sport),
+								password: $pass,
+								sni: $sni,
+								insecure: ($ai == "1"),
+								reuse: ($nr != "1"),
+								dial_timeout: 3
+							}]
+							| .lines += ["V|\($id)|\($port)"]
+						end
+					end
+				)
+				| ({endpoints: .endpoints} | tojson), (.lines[])
+			' > "${jq_out_file}" 2>/dev/null && [ -s "${jq_out_file}" ] && {
+				sed -n '1p' "${jq_out_file}" > "${batch_json}"
+				awk -F '|' -v tf="${targets_file}" -v vf="${valid_nodes_file}" -v inf="${invalid_nodes_file}" '
+					NR == 1 { next }
+					$1 == "V" && $2 != "" && $3 != "" {
+						print $2 "|" $3 "||||" >> tf
+						print $2 >> vf
+						last_p = $3
+					}
+					$1 == "I" && $2 != "" {
+						print $2 >> inf
+					}
+					END {
+						if (last_p != "") print last_p
+					}
+				' "${jq_out_file}" > "${jq_out_file}.lastport"
+				last_port=$(cat "${jq_out_file}.lastport" 2>/dev/null)
+				rm -f "${jq_out_file}.lastport"
+				if [ -s "${invalid_nodes_file}" ]; then
+					if [ "${WT_SINGLE}" = "1" ]; then
+						while read -r nu; do
+							[ -n "${nu}" ] && wt_mark_failed_result "${nu}"
+						done < "${invalid_nodes_file}"
+					else
+						wt_mark_failed_from_nodes_file "${invalid_nodes_file}"
+					fi
+				fi
+				fast_ok=1
+			}
 		fi
-		printf '127.0.0.1:%s%s%s%s%s%s%s%s%s\n' \
-			"${socks5_port}" "${sep}" \
-			"${server_addr}" "${sep}" \
-			"${anytls_pass}" "${sep}" \
-			"${anytls_sni}" "${sep}" \
-			"${insecure_flag}" >> "${batch_tsv}"
-		last_port="${socks5_port}"
-		wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "" "" "" "" || continue
-	done < "${file_path}"
-	[ -s "${targets_file}" ] && [ -s "${batch_tsv}" ] || return 0
+		rm -f "${ports_file}" "${pairs_file}" "${jq_out_file}" "${invalid_nodes_file}" >/dev/null 2>&1
+	fi
 
-	"${jq_bin}" -Rs '
-		split("\n")
-		| map(select(length > 0) | split("\u001f"))
-		| map({
-			listen: .[0],
-			server: .[1],
-			password: .[2],
-			sni: .[3],
-			insecure: (.[4] == "1"),
-			reuse: true,
-			dial_timeout: 5
-		})
-		| {endpoints: .}
-	' "${batch_tsv}" > "${batch_json}" 2>/dev/null || {
-		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
-		rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}"
-		return 1
-	}
+	if [ "${fast_ok}" != "1" ]; then
+		: > "${batch_tsv}"
+		while read -r nu
+		do
+			[ -n "${nu}" ] || continue
+			anytls_server=$(wt_node_get_plain anytls_server "${nu}")
+			anytls_port=$(wt_node_get_plain anytls_port "${nu}")
+			anytls_pass=$(wt_node_get_plain anytls_pass "${nu}")
+			anytls_sni=$(wt_node_get_plain anytls_sni "${nu}")
+			extra_args=$(wt_anytls_extra_args "${nu}") || { wt_mark_failed_result "${nu}"; continue; }
+			anytls_ai=$(wt_node_get_plain anytls_ai "${nu}")
+			[ -n "${anytls_server}" -a -n "${anytls_pass}" ] || {
+				wt_mark_failed_result "${nu}"
+				continue
+			}
+			[ -n "${anytls_port}" ] || anytls_port="443"
+			socks5_port=$(wt_get_reserved_port)
+			[ -n "${socks5_port}" ] || {
+				wt_mark_failed_result "${nu}"
+				continue
+			}
+			server_addr="$(wt_anytls_hostport "${anytls_server}" "${anytls_port}")"
+			if [ "${anytls_ai}" = "1" ]; then
+				insecure_flag="1"
+			else
+				insecure_flag="0"
+			fi
+			printf '127.0.0.1:%s%s%s%s%s%s%s%s%s\n' \
+				"${socks5_port}" "${sep}" \
+				"${server_addr}" "${sep}" \
+				"${anytls_pass}" "${sep}" \
+				"${anytls_sni}" "${sep}" \
+				"${insecure_flag}" >> "${batch_tsv}"
+			last_port="${socks5_port}"
+			wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "" "" "" "" || continue
+		done < "${file_path}"
+		[ -s "${targets_file}" ] && [ -s "${batch_tsv}" ] || return 0
+
+		"${jq_bin}" -Rs '
+			split("\n")
+			| map(select(length > 0) | split("\u001f"))
+			| map({
+				listen: .[0],
+				server: .[1],
+				password: .[2],
+				sni: .[3],
+				insecure: (.[4] == "1"),
+				reuse: true,
+				dial_timeout: 3
+			})
+			| {endpoints: .}
+		' "${batch_tsv}" > "${batch_json}" 2>/dev/null || {
+			wt_mark_failed_from_nodes_file "${valid_nodes_file}"
+			rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}"
+			return 1
+		}
+	fi
+	[ -s "${targets_file}" ] && [ -s "${batch_json}" ] || return 0
 
 	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
 	ln -sf /koolshare/bin/anytls-zig "${TMP2}/wt-anytls-zig"
@@ -3627,12 +3931,12 @@ test_13_at(){
 
 	last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)"
 	_w=0
-	while [ "${_w}" -lt 30 ]; do
+	while [ "${_w}" -lt 60 ]; do
 		kill -0 "${batch_pid}" 2>/dev/null || break
 		if [ -n "${last_port_hex}" ] && grep -q ":${last_port_hex} " /proc/net/tcp 2>/dev/null; then
 			break
 		fi
-		usleep 100000 2>/dev/null || sleep 1
+		usleep 50000 2>/dev/null || sleep 1
 		_w=$((_w + 1))
 	done
 
