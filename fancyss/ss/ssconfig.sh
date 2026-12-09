@@ -937,8 +937,12 @@ proxy_core_supports_udp() {
 		[ "${ss_basic_ss_obfs}" != "tls" ]
 		return $?
 		;;
-	6|9)
+	6)
 		return 1
+		;;
+	9)
+		[ "$(get_runtime_proxy_mode)" = "7" ]
+		return $?
 		;;
 	esac
 	return 0

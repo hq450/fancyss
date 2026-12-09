@@ -7609,7 +7609,7 @@ function save() {
 	dbus["ssconf_basic_mode_" + node_sel] = E("ss_basic_mode").value == "7" ? get_node_persistent_mode(node_sel) : E("ss_basic_mode").value;
 	// ss
 	if (node_type == "0" ){
-		var params_ssi_1 = ["mode", "server", "port", "method", "ss_obfs_host"];
+		var params_ssi_1 = ["server", "port", "method", "ss_obfs_host"];
 		var params_ssi_2 = ["ss_obfs"];
 		dbus["ssconf_basic_password_" + node_sel] = Base64.encode(E("ss_basic_password").value);
 		for (var i = 0; i < params_ssi_1.length; i++) {
@@ -7802,7 +7802,7 @@ function save() {
 	}
 	// trojan
 	if (node_type == "5" ){
-		var params_tj_1 = ["mode", "server", "port", "trojan_uuid", "trojan_sni", "trojan_pcs", "trojan_vcn"];
+		var params_tj_1 = ["server", "port", "trojan_uuid", "trojan_sni", "trojan_pcs", "trojan_vcn"];
 		dbus["ssconf_basic_trojan_ai_" + node_sel] = E("ss_basic_trojan_ai").checked ? '1' : '';
 		dbus["ssconf_basic_trojan_tfo_" + node_sel] = E("ss_basic_trojan_tfo").checked ? '1' : '';
 		for (var i = 0; i < params_tj_1.length; i++) {
@@ -7833,7 +7833,7 @@ function save() {
 	// hysteria2
 		if (node_type == "8" ){
 			if (!validate_hy2_ports("ss_basic")) return false;
-			var params_hy2_1 = ["mode", "hy2_server", "hy2_port", "hy2_hop_interval", "hy2_pass", "hy2_up", "hy2_dl", "hy2_obfs", "hy2_obfs_pass", "hy2_sni", "hy2_pcs", "hy2_vcn", "hy2_cg"];
+			var params_hy2_1 = ["hy2_server", "hy2_port", "hy2_hop_interval", "hy2_pass", "hy2_up", "hy2_dl", "hy2_obfs", "hy2_obfs_pass", "hy2_sni", "hy2_pcs", "hy2_vcn", "hy2_cg"];
 			for (var i = 0; i < params_hy2_1.length; i++) {
 				dbus["ssconf_basic_" + params_hy2_1[i] + "_" + node_sel] = E("ss_basic_" + params_hy2_1[i]).value;
 			}
@@ -7842,12 +7842,12 @@ function save() {
 		}
 		// fancyss_anytls_1
 		if (node_type == "9" ){
-			var params_anytls_1 = ["mode", "anytls_server", "anytls_port", "anytls_sni"];
+			var params_anytls_1 = ["anytls_server", "anytls_port", "anytls_sni"];
 			for (var i = 0; i < params_anytls_1.length; i++) {
 				dbus["ssconf_basic_" + params_anytls_1[i] + "_" + node_sel] = E("ss_basic_" + params_anytls_1[i]).value;
 			}
 			dbus["ssconf_basic_anytls_pass_" + node_sel] = E("ss_basic_anytls_pass").value;
-			dbus["ssconf_basic_anytls_ai_" + node_sel] = E("ss_basic_anytls_ai").checked ? '1' : '';
+			dbus["ssconf_basic_anytls_ai_" + node_sel] = E("ss_basic_anytls_ai").checked ? '1' : '0';
 		}
 		// fancyss_anytls_2
 		}
@@ -15137,7 +15137,7 @@ function acl_current_node_supports_udp() {
 	if (nodeType == "0" && node["ss_obfs"] == "tls") {
 		return false;
 	}
-	return nodeType != "6" && nodeType != "9";
+	return nodeType != "6" && (nodeType != "9" || current_mode_is_shunt());
 }
 
 function get_acl_udp_unsupported_node_label() {
