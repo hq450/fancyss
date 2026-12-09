@@ -2028,6 +2028,8 @@ fss_shunt_start_runtime_helpers() {
 		meta_file="${meta_dir}/${node_id}.meta"
 		start_script="${node_dir}/${node_id}_start.sh"
 		[ -f "${meta_file}" ] || continue
+		# AnyTLS shunt nodes are served by the shared multi-node anytls-zig -c sidecar.
+		grep -qx 'node_type=9' "${meta_file}" 2>/dev/null && continue
 		has_start="$(sed -n 's/^has_start=//p' "${meta_file}" | sed -n '1p')"
 		[ "${has_start}" = "1" ] || continue
 		[ -x "${start_script}" ] || continue
@@ -2178,7 +2180,8 @@ fss_shunt_sync_anytls_config() {
 	if [ -f "${ids_file}" ]; then
 		while IFS= read -r node_id; do
 			[ -n "${node_id}" ] || continue
-			ep="${FSS_SHUNT_RUNTIME_OUTBOUND_DIR}/${node_id}_anytls_endpoint.json"
+			ep="${FSS_SHUNT_RUNTIME_ARTIFACT_DIR}/nodes/${node_id}_anytls_endpoint.json"
+			[ -s "${ep}" ] || ep="${FSS_SHUNT_RUNTIME_OUTBOUND_DIR}/${node_id}_anytls_endpoint.json"
 			if [ -s "${ep}" ]; then
 				ep_files="${ep_files} ${ep}"
 				count=$((count + 1))
