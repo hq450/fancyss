@@ -1790,6 +1790,20 @@ function get_subscription_profile_for_node(raw) {
 	}
 	return null;
 }
+function get_node_display_group_label(nodeId, c) {
+	var raw = nodeId ? get_fss_raw_node(String(nodeId)) : null;
+	var profile = null;
+	if (raw && String(raw["_source"] || "") == "subscribe") {
+		profile = get_subscription_profile_for_node(raw);
+		if (profile && $.trim(String(profile.name || ""))) {
+			return $.trim(String(profile.name));
+		}
+	}
+	if (c && c.group) {
+		return String(c.group).split("_")[0];
+	}
+	return "";
+}
 function schema2_node_is_effective_for_ui(raw) {
 	var profile = get_subscription_profile_for_node(raw);
 	if (!raw) {
@@ -2616,7 +2630,8 @@ function get_shunt_target_node_label(nodeId) {
 	default:
 		typeText = "节点";
 	}
-	var groupText = node.group ? ("[" + node.group.split("_")[0] + "] ") : "";
+	var displayGroup = get_node_display_group_label(nodeId, node);
+	var groupText = displayGroup ? ("[" + displayGroup + "] ") : "";
 	return "【" + typeText + "】" + groupText + node.name;
 }
 function get_shunt_supported_target_nodes() {
@@ -7252,12 +7267,8 @@ function refresh_options() {
 		var field = ss_nodes[i];
 		var c = confs[field];
 		option3.append('<option value="' + field + '">' + c["name"] + '</option>');
-		if (c.group) {
-			var real_group = c.group.split("_")[0];
-			var group_tag = real_group + " - ";
-		}else{
-			var group_tag = "";
-		}
+		var real_group = get_node_display_group_label(field, c);
+		var group_tag = real_group ? (real_group + " - ") : "";
 
 		if (c.type == "0"){
 			//ss
@@ -11148,7 +11159,7 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 					html += '<div class="node-card-head">';
 					html += '<div class="node-card-status">';
 					html += '<span class="node-card-dot"></span>';
-					html += '<div class="node-card-name" title="' + htmlEscape(c["group"] || "") + '&#10;' + htmlEscape(c["name"] || "") + '">' + htmlEscape(c["name"] || "") + '</div>';
+					html += '<div class="node-card-name" title="' + htmlEscape(get_node_display_group_label(c["node"], c) || c["group"] || "") + '&#10;' + htmlEscape(c["name"] || "") + '">' + htmlEscape(c["name"] || "") + '</div>';
 					html += '</div>';
 					html += '</div>';
 						html += '<div class="node-card-subrow">';
@@ -11291,7 +11302,7 @@ function refresh_html() {
 		html +='<td style="width:' + width[1] + ';" id="node_order_' + (i + 1) + '" class="dragHandle">' + (i + 1) + '</td>';
 		//节点名称
 		//html += '<td style="width:' + width[2] + ';" class="dragHandle node_name" title="' + c["group"] + '&#10;' + c["name"] + '" id="ss_node_name_' + c["node"] + '" onMouseOver="show_info(this)">'
-		html += '<td style="width:' + width[2] + ';" class="dragHandle node_name" title="' + c["group"] + '&#10;' + c["name"] + '" id="ss_node_name_' + c["node"] + '">'
+		html += '<td style="width:' + width[2] + ';" class="dragHandle node_name" title="' + htmlEscape(get_node_display_group_label(c["node"], c) || c["group"] || "") + '&#10;' + htmlEscape(c["name"] || "") + '" id="ss_node_name_' + c["node"] + '">'
 		html += '<div class="shadow1" style="display: none;"></div>'
 		html += '<div class="nickname">' + c["name"] + '</div>';
 		html += '</td>';
