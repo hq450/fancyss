@@ -4927,6 +4927,9 @@ start_xray_launch() {
 		fi
 	fi
 	# xray start
+	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_start_anytls_sidecar >/dev/null 2>&1; then
+		fss_shunt_start_anytls_sidecar || echo_date "⚠️anytls-zig 分流旁路启动失败，AnyTLS 分流节点可能不可用。"
+	fi
 	echo_date "开启Xray主进程..."
 	cd /koolshare/bin
 	local xray_asset_dir=""

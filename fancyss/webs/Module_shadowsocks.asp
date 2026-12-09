@@ -2338,6 +2338,7 @@ function is_shunt_supported_node(nodeId) {
 	case "4":
 	case "5":
 	case "8":
+	case "9":
 		return true;
 	default:
 		return false;

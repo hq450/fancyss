@@ -747,7 +747,7 @@ fss_shunt_preload_supported_nodes() {
 		| (.type // "" | tostring) as $t
 		| (.ss_obfs // "" | tostring) as $o
 		| select($id != "")
-		| select($t == "3" or $t == "4" or $t == "5" or $t == "8" or ($t == "0" and ($o == "" or $o == "0" or $o == "http")))
+		| select($t == "3" or $t == "4" or $t == "5" or $t == "8" or $t == "9" or ($t == "0" and ($o == "" or $o == "0" or $o == "http")))
 		| $id
 	' 2>/dev/null | tr '\n' ' ')"
 	if [ -n "${ok_ids}" ]; then
@@ -798,6 +798,13 @@ fss_shunt_node_supported() {
 	3|4|5|8)
 		FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
 		return 0
+		;;
+	9)
+		if [ -x "/koolshare/bin/anytls-zig" ]; then
+			FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
+			return 0
+		fi
+		return 1
 		;;
 	*)
 		return 1
@@ -2155,6 +2162,126 @@ fss_shunt_prune_runtime_targets_by_cache() {
 		mv -f "${tmp_active}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}"
 }
 
+fss_shunt_sync_anytls_config() {
+	local current_id="$1"
+	local ids_file="${FSS_SHUNT_RUNTIME_DIR}/cache_ids.txt"
+	local out_conf="/tmp/anytls_shunt.json"
+	local tmp_conf="${out_conf}.tmp.$$"
+	local jq_bin=""
+	local ep_files=""
+	local node_id=""
+	local ep=""
+	local count=0
+
+	jq_bin="$(fss_pick_jq_bin)"
+	[ -n "${jq_bin}" ] || return 0
+	if [ -f "${ids_file}" ]; then
+		while IFS= read -r node_id; do
+			[ -n "${node_id}" ] || continue
+			ep="${FSS_SHUNT_RUNTIME_OUTBOUND_DIR}/${node_id}_anytls_endpoint.json"
+			if [ -s "${ep}" ]; then
+				ep_files="${ep_files} ${ep}"
+				count=$((count + 1))
+			fi
+		done < "${ids_file}"
+	fi
+	if [ "${count}" -eq 0 ]; then
+		rm -f "${out_conf}" >/dev/null 2>&1
+		return 0
+	fi
+	# shellcheck disable=SC2086
+	"${jq_bin}" -s '{endpoints: .}' ${ep_files} > "${tmp_conf}" 2>/dev/null || {
+		rm -f "${tmp_conf}" >/dev/null 2>&1
+		return 1
+	}
+	mv -f "${tmp_conf}" "${out_conf}"
+	return 0
+}
+
+fss_shunt_stop_anytls_sidecar() {
+	local pid_file="/var/run/anytls_shunt.pid"
+	local pid=""
+	if [ -s "${pid_file}" ]; then
+		read -r pid < "${pid_file}" 2>/dev/null || true
+		[ -n "${pid}" ] && kill "${pid}" >/dev/null 2>&1 || true
+		rm -f "${pid_file}" >/dev/null 2>&1
+	fi
+	rm -f /tmp/anytls_shunt.md5 >/dev/null 2>&1
+}
+
+fss_shunt_start_anytls_sidecar() {
+	local out_conf="/tmp/anytls_shunt.json"
+	local pid_file="/var/run/anytls_shunt.pid"
+	local md5_file="/tmp/anytls_shunt.md5"
+	local cur_md5="" old_md5="" old_pid="" new_pid="" ep_count=0 last_port="" last_port_hex="" _w=0
+	local jq_bin=""
+
+	if [ ! -s "${out_conf}" ] || [ ! -x "/koolshare/bin/anytls-zig" ]; then
+		fss_shunt_stop_anytls_sidecar
+		return 0
+	fi
+	cur_md5="$(md5sum "${out_conf}" 2>/dev/null | awk '{print $1}')"
+	[ -s "${md5_file}" ] && read -r old_md5 < "${md5_file}" 2>/dev/null || true
+	[ -s "${pid_file}" ] && read -r old_pid < "${pid_file}" 2>/dev/null || true
+	if [ -n "${old_pid}" ] && kill -0 "${old_pid}" 2>/dev/null && [ -n "${cur_md5}" ] && [ "${cur_md5}" = "${old_md5}" ]; then
+		return 0
+	fi
+	[ -n "${old_pid}" ] && kill "${old_pid}" >/dev/null 2>&1 || true
+	rm -f "${pid_file}" >/dev/null 2>&1
+
+	jq_bin="$(fss_pick_jq_bin)"
+	if [ -n "${jq_bin}" ]; then
+		ep_count="$("${jq_bin}" -r '.endpoints | length' "${out_conf}" 2>/dev/null || echo 0)"
+		last_port="$("${jq_bin}" -r '.endpoints[-1].listen // ""' "${out_conf}" 2>/dev/null | awk -F':' '{print $NF}')"
+	fi
+	fss_shunt_log "开启 anytls-zig 分流旁路进程（承载 ${ep_count} 个 AnyTLS 出站）..."
+	/koolshare/bin/anytls-zig -c "${out_conf}" >/dev/null 2>&1 8>&- 9>&- &
+	new_pid=$!
+	printf '%s\n' "${new_pid}" > "${pid_file}"
+	printf '%s\n' "${cur_md5}" > "${md5_file}"
+
+	case "${last_port}" in
+	''|*[!0-9]*) last_port_hex="" ;;
+	*) last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)" ;;
+	esac
+	_w=0
+	while [ "${_w}" -lt 20 ]; do
+		kill -0 "${new_pid}" 2>/dev/null || return 1
+		if [ -z "${last_port_hex}" ] || grep -q ":${last_port_hex} " /proc/net/tcp 2>/dev/null; then
+			return 0
+		fi
+		usleep 100000 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
+	kill -0 "${new_pid}" 2>/dev/null
+}
+
+fss_shunt_merge_and_reload_anytls_sidecar() {
+	local ep_file="$1"
+	local out_conf="/tmp/anytls_shunt.json"
+	local tmp_conf="${out_conf}.tmp.$$"
+	local jq_bin=""
+
+	[ -s "${ep_file}" ] || return 1
+	jq_bin="$(fss_pick_jq_bin)"
+	[ -n "${jq_bin}" ] || return 1
+	if [ -s "${out_conf}" ]; then
+		"${jq_bin}" --slurpfile ep "${ep_file}" '
+			.endpoints = ([.endpoints[] | select(.listen != $ep[0].listen)] + [$ep[0]])
+		' "${out_conf}" > "${tmp_conf}" 2>/dev/null || {
+			rm -f "${tmp_conf}" >/dev/null 2>&1
+			return 1
+		}
+	else
+		"${jq_bin}" '{endpoints: [.]}' "${ep_file}" > "${tmp_conf}" 2>/dev/null || {
+			rm -f "${tmp_conf}" >/dev/null 2>&1
+			return 1
+		}
+	fi
+	mv -f "${tmp_conf}" "${out_conf}"
+	fss_shunt_start_anytls_sidecar
+}
+
 fss_shunt_prepare_outbound_cache() {
 	local current_id="$1"
 	local runtime_out="${FSS_SHUNT_RUNTIME_OUTBOUND_DIR}/${current_id}_outbounds.json"
@@ -2205,6 +2332,7 @@ fss_shunt_build_xray_config() {
 	fss_shunt_validate_current_node "${current_id}" || return 1
 	fss_shunt_prepare_runtime || return 1
 	fss_shunt_prepare_outbound_cache "${current_id}" || return 1
+	fss_shunt_sync_anytls_config "${current_id}" || return 1
 	fss_shunt_write_hot_reload_state >/dev/null 2>&1 || true
 	default_target="$(fss_shunt_get_effective_default_target)"
 	if fss_shunt_target_is_direct "${default_target}"; then

@@ -320,17 +320,22 @@ hot_add_outbounds() {
 		if grep -qx 'has_start=1' "$artifact/meta/$id.meta"; then
 			port=$(sed -n 's/^start_port=//p' "$artifact/meta/$id.meta")
 			case "$port" in ''|*[!0-9]*) return 1 ;; esac
-			[ -z "$(fss_listener_inodes tcp "$port")" ] || return 1
-			# The shared builder emits a wt-obfs command. Give the live shunt
-			# helper a distinct name so clearing webtest does not stop it.
-			grep -qx 'node_type=0' "$artifact/meta/$id.meta" && [ -x /koolshare/bin/obfs-local ] || return 1
-			ln -sf /koolshare/bin/obfs-local "$HOT_STATE_DIR/shunt-obfs" || return 1
-			printf '%s\n' '#!/bin/sh' 'exec /var/run/fancyss-shunt-hot/shunt-obfs "$@"' >"$artifact/launch-obfs" &&
-				chmod 700 "$artifact/launch-obfs" && mv -f "$artifact/launch-obfs" "$artifact/wt-obfs" || return 1
-			WT_RUNTIME_ROOT="$artifact" sh "$artifact/nodes/${id}_start.sh" 8>&- || return 1
-			pid=$(fss_listener_owners tcp "$port" all | awk 'NR==1{print $2}') || return 1
-			[ -n "$pid" ] && [ "/proc/$pid/exe" -ef "$HOT_STATE_DIR/shunt-obfs" ] || return 1
-			awk '{print $1, $22}' "/proc/$pid/stat" >>"$HOT_WORK/helpers" || { kill "$pid"; return 1; }
+			if grep -qx 'node_type=9' "$artifact/meta/$id.meta"; then
+				[ -x /koolshare/bin/anytls-zig ] && [ -s "$artifact/nodes/${id}_anytls_endpoint.json" ] || return 1
+				fss_shunt_merge_and_reload_anytls_sidecar "$artifact/nodes/${id}_anytls_endpoint.json" || return 1
+			else
+				[ -z "$(fss_listener_inodes tcp "$port")" ] || return 1
+				# The shared builder emits a wt-obfs command. Give the live shunt
+				# helper a distinct name so clearing webtest does not stop it.
+				grep -qx 'node_type=0' "$artifact/meta/$id.meta" && [ -x /koolshare/bin/obfs-local ] || return 1
+				ln -sf /koolshare/bin/obfs-local "$HOT_STATE_DIR/shunt-obfs" || return 1
+				printf '%s\n' '#!/bin/sh' 'exec /var/run/fancyss-shunt-hot/shunt-obfs "$@"' >"$artifact/launch-obfs" &&
+					chmod 700 "$artifact/launch-obfs" && mv -f "$artifact/launch-obfs" "$artifact/wt-obfs" || return 1
+				WT_RUNTIME_ROOT="$artifact" sh "$artifact/nodes/${id}_start.sh" 8>&- || return 1
+				pid=$(fss_listener_owners tcp "$port" all | awk 'NR==1{print $2}') || return 1
+				[ -n "$pid" ] && [ "/proc/$pid/exe" -ef "$HOT_STATE_DIR/shunt-obfs" ] || return 1
+				awk '{print $1, $22}' "/proc/$pid/stat" >>"$HOT_WORK/helpers" || { kill "$pid"; return 1; }
+			fi
 		fi
 		# Record intent before RPC: the server may accept it even if the response is lost.
 		echo "$tag" >>"$HOT_WORK/added" || return 1
