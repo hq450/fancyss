@@ -7235,9 +7235,9 @@ check_frn_public_ip(){
 		local p1="" p2="" p3="" _w=0 _src="" _ip=""
 		rm -rf "${race_dir}" >/dev/null 2>&1
 		mkdir -p "${race_dir}" >/dev/null 2>&1
-		( _ip=$(detect_ip "http://ip.sb" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "http://ip.sb" "${_ip}" > "${race_dir}/1.ok" ) 8>&- 9>&- & p1=$!
-		( _ip=$(detect_ip "https://icanhazip.com/" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://icanhazip.com/" "${_ip}" > "${race_dir}/2.ok" ) 8>&- 9>&- & p2=$!
-		( _ip=$(detect_ip "https://ipecho.net/plain" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://ipecho.net/plain" "${_ip}" > "${race_dir}/3.ok" ) 8>&- 9>&- & p3=$!
+		( exec >/dev/null 2>&1; _ip=$(detect_ip "http://ip.sb" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "http://ip.sb" "${_ip}" > "${race_dir}/1.ok" ) 8>&- 9>&- & p1=$!
+		( exec >/dev/null 2>&1; _ip=$(detect_ip "https://icanhazip.com/" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://icanhazip.com/" "${_ip}" > "${race_dir}/2.ok" ) 8>&- 9>&- & p2=$!
+		( exec >/dev/null 2>&1; _ip=$(detect_ip "https://ipecho.net/plain" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://ipecho.net/plain" "${_ip}" > "${race_dir}/3.ok" ) 8>&- 9>&- & p3=$!
 		while [ "${_w}" -lt 45 ]; do
 			for _f in "${race_dir}/1.ok" "${race_dir}/2.ok" "${race_dir}/3.ok"; do
 				if [ -s "${_f}" ]; then
