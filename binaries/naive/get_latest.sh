@@ -8,10 +8,71 @@ BIN_NAME="naive"
 BIN_NAME_IN_ARCHIVE_PATTERN="$BIN_NAME"
 FILE_NAME_PATTERN="naiveproxy-v{version}-{file_arch}.tar.xz"
 
+find_strip_for_elf() {
+  local bin="$1"
+  local info cand
+  info="$(file -b "${bin}" 2>/dev/null || true)"
+  case "${info}" in
+    *aarch64*|*ARM\ aarch64*)
+      for cand in \
+        "${STRIP_ARM64:-}" \
+        llvm-strip \
+        aarch64-linux-gnu-strip \
+        aarch64-linux-musl-strip \
+        aarch64-openwrt-linux-musl-strip \
+        /opt/openwrt-gcc840_musl.aarch64/bin/aarch64-openwrt-linux-musl-strip \
+        /opt/openwrt-gcc750_musl1124.aarch64/bin/aarch64-openwrt-linux-musl-strip \
+        /home/sadog/merlin/aarch64-linux-musl-cross/bin/aarch64-linux-musl-strip; do
+        [ -n "${cand}" ] || continue
+        if command -v "${cand}" >/dev/null 2>&1; then
+          command -v "${cand}"
+          return 0
+        elif [ -x "${cand}" ]; then
+          echo "${cand}"
+          return 0
+        fi
+      done
+      ;;
+    *ARM*)
+      for cand in \
+        "${STRIP_ARM:-}" \
+        llvm-strip \
+        arm-linux-gnueabi-strip \
+        arm-linux-gnueabihf-strip \
+        arm-linux-musleabi-strip \
+        arm-openwrt-linux-muslgnueabi-strip \
+        /opt/openwrt-gcc750_musl1124.arm/bin/arm-openwrt-linux-muslgnueabi-strip \
+        /opt/openwrt-gcc463.arm/bin/arm-openwrt-linux-uclibcgnueabi-strip; do
+        [ -n "${cand}" ] || continue
+        if command -v "${cand}" >/dev/null 2>&1; then
+          command -v "${cand}"
+          return 0
+        elif [ -x "${cand}" ]; then
+          echo "${cand}"
+          return 0
+        fi
+      done
+      ;;
+  esac
+  echo "error: no compatible strip tool found for ${bin} (${info})" >&2
+  return 1
+}
+
+strip_naive_binary() {
+  local bin="$1"
+  local strip_bin before after
+  strip_bin="$(find_strip_for_elf "${bin}")"
+  before="$(stat -c %s "${bin}")"
+  "${strip_bin}" --strip-all "${bin}"
+  after="$(stat -c %s "${bin}")"
+  echo "stripped ${bin} with ${strip_bin}: ${before} -> ${after} bytes"
+}
+
 extract_archive() {
   tar -xvf "$1" --wildcards "*/$2"
   find . -name "naive" -type f | xargs -I file mv file ./
   find . -name "naiveproxy-v*" -type d|xargs rm -rf
+  strip_naive_binary "./$2"
 }
 
 . ../scripts/update_include.sh

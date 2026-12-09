@@ -5,6 +5,7 @@ fancyss Changelog
   节点与协议
    - add	Xray 分流模式新增支持 TUIC 与 SSR 节点（含分流规则、兜底与热重载），并按处理器架构实施并发旁路数量限制：64 位路由器最多允许 2 个 TUIC、3 个 SSR 节点参与分流（分流规则 + 兜底去重计数）；32 位路由器最多允许 1 个 TUIC、2 个 SSR 节点参与分流（Lite 版本不包含 TUIC）。
    - update	TUIC 客户端升级至 v2.2.0 并采用深度裁剪构建（Minimal），移除未使用的冗余后端与特性，双平台均通过 Quinn 原生支持 ECH 与后量子 TLS，同时体积缩减超 50%（arm64 降至 1.16 MB、armv7 降至 1.07 MB）。
+   - update	NaïveProxy（v154.0.8037.49-5）二进制增加 `strip` 去符号处理后重新打包，在不改动任何官方功能与 Chrome 指纹的前提下，体积缩减约 0.8–0.85 MB（arm64 降至 2.56 MB、armv7/armv5 降至 2.85 MB）。
 
   订阅与节点管理
    - add	Clash YAML 订阅与本地导入补齐全协议解析支持，新增 SSR、VMess、VLESS（含 REALITY / WS / gRPC / H2 / XHTTP）、Hysteria2（含端口范围与跳端口间隔）与 TUIC v5，覆盖全部插件支持协议。
