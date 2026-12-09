@@ -1,6 +1,7 @@
 fancyss Changelog
 
 3.6.1（20261209）
+   - add	新增通用 Clash `proxy-server-nameserver` 机场专属 DNS 自动识别：订阅 Clash YAML 时自动提取其中的私有/自定义节点域名 DNS（自动过滤常见公共 DNS），不再局限于硬编码机场列表，解决采用私有节点 DNS 的机场（如 AnyTLS 等节点）启动和延迟测速全部 timeout 的问题。
    - update	优化账号设置、节点分流及节点列表中的机场名显示优先级：优先显示用户订阅时填写的机场名称，其次再回退使用订阅内容中的 `group` 字段，避免显示冗长的订阅域名。
    - fix	修复 Clash YAML 订阅节点名包含 `\UXXXXXXXX` / `\uXXXX` Unicode 转义（如国旗 emoji）时，反斜杠被错误移除导致节点名显示为 `U0001F1E8U0001F1E6` 乱码的问题（`sub-tool` 升级至 `0.1.27`）。
    - add	前端内置轻量级 Twemoji 国旗子集字体（仅覆盖国旗区码位），解决 Windows 浏览器默认缺少国旗 emoji 导致节点国旗无法正常显示彩色图标的问题。

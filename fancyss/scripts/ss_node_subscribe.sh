@@ -986,10 +986,11 @@ sub_airport_profile_get_node_domain_dns_value(){
 	' "${FSS_AIRPORT_PROFILE_FILE}" 2>/dev/null | sed -n '1p'
 }
 
-sub_extract_clash_nameserver_lines(){
+sub_extract_clash_dns_section_lines(){
 	local file_path="$1"
+	local target_key="${2:-nameserver}"
 	[ -f "${file_path}" ] || return 1
-	awk '
+	awk -v target_key="${target_key}" '
 		function ltrim(s){ sub(/^[ \t]+/, "", s); return s }
 		function rtrim(s){ sub(/[ \t]+$/, "", s); return s }
 		function trim(s){ s = ltrim(s); s = rtrim(s); return s }
@@ -1015,38 +1016,118 @@ sub_extract_clash_nameserver_lines(){
 			if (state == "dns" && indent <= dns_indent && trimmed != "dns:") {
 				state = ""
 			}
+			if (state == "section" && indent <= dns_indent) {
+				state = ""
+			}
 			if (state == "") next
 
-			if (state == "dns") {
-				if (trimmed ~ /^nameserver:[[:space:]]*\[/) {
-					inline = trimmed
-					sub(/^nameserver:[[:space:]]*\[/, "", inline)
-					sub(/\][[:space:]]*$/, "", inline)
-					n = split(inline, arr, /,/)
-					for (i = 1; i <= n; i++) emit(arr[i])
-					next
-				}
-				if (trimmed == "nameserver:") {
-					state = "nameserver"
-					ns_indent = indent
-					next
-				}
-				next
-			}
-
-			if (state == "nameserver") {
-				if (indent <= ns_indent) {
+			if (state == "section") {
+				if (indent < sec_indent || (indent == sec_indent && trimmed !~ /^-[[:space:]]*/)) {
 					state = "dns"
-				}
-				if (state == "nameserver" && trimmed ~ /^-[[:space:]]*/) {
+				} else if (trimmed ~ /^-[[:space:]]*/) {
 					item = trimmed
 					sub(/^-[[:space:]]*/, "", item)
 					emit(item)
 					next
 				}
 			}
+
+			if (state == "dns") {
+				if (index(trimmed, target_key ":") == 1) {
+					rest = trim(substr(trimmed, length(target_key) + 2))
+					if (rest ~ /^\[.*\]$/) {
+						inline = substr(rest, 2, length(rest) - 2)
+						n = split(inline, arr, /,/)
+						for (i = 1; i <= n; i++) emit(arr[i])
+						next
+					}
+					if (rest == "") {
+						state = "section"
+						sec_indent = indent
+						next
+					}
+				}
+				next
+			}
 		}
 	' "${file_path}" 2>/dev/null
+}
+
+sub_extract_clash_nameserver_lines(){
+	sub_extract_clash_dns_section_lines "$1" "nameserver"
+}
+
+sub_filter_private_airport_dns_urls(){
+	awk '
+		BEGIN {
+			pub["223.5.5.5"]=1; pub["223.6.6.6"]=1
+			pub["119.29.29.29"]=1; pub["119.28.28.28"]=1
+			pub["114.114.114.114"]=1; pub["114.114.115.115"]=1
+			pub["180.76.76.76"]=1; pub["180.184.1.1"]=1; pub["180.184.2.2"]=1
+			pub["1.2.4.8"]=1; pub["210.2.4.8"]=1
+			pub["1.1.1.1"]=1; pub["1.0.0.1"]=1
+			pub["8.8.8.8"]=1; pub["8.8.4.4"]=1
+			pub["9.9.9.9"]=1; pub["149.112.112.112"]=1
+			pub["208.67.222.222"]=1; pub["208.67.220.220"]=1
+			pub["dns.alidns.com"]=1; pub["alidns.com"]=1
+			pub["doh.pub"]=1; pub["dns.pub"]=1; pub["dot.pub"]=1; pub["sm2.doh.pub"]=1
+			pub["dns.google"]=1; pub["dns.google.com"]=1
+			pub["cloudflare-dns.com"]=1; pub["one.one.one.one"]=1; pub["dns.cloudflare.com"]=1
+			pub["dns.quad9.net"]=1; pub["doh.360.cn"]=1; pub["dns.opendns.com"]=1
+			pub["dns.adguard.com"]=1; pub["dns.adguard-dns.com"]=1; pub["dns.nextdns.io"]=1
+		}
+		{
+			raw = $0
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", raw)
+			gsub(/^["'\'']+|["'\'']+$/, "", raw)
+			if (raw == "" || raw ~ /[[:space:]]/) next
+			# Strip Clash interface/policy fragments like #DIRECT or #PROXY
+			sub(/#.*$/, "", raw)
+			low = tolower(raw)
+			if (low == "system" || low ~ /^dhcp:\/\// || low ~ /^rcode:\/\//) next
+
+			proto = "udp"
+			def_port = 53
+			rest = raw
+			if (low ~ /^https:\/\//) { proto = "https"; def_port = 443; rest = substr(raw, 9) }
+			else if (low ~ /^quic:\/\//) { proto = "quic"; def_port = 853; rest = substr(raw, 8) }
+			else if (low ~ /^tls:\/\//) { proto = "tls"; def_port = 853; rest = substr(raw, 7) }
+			else if (low ~ /^tcp:\/\//) { proto = "tcp"; def_port = 53; rest = substr(raw, 7) }
+			else if (low ~ /^udp:\/\//) { proto = "udp"; def_port = 53; rest = substr(raw, 7) }
+			else if (low !~ /^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$/) { next }
+
+			authority = rest
+			path = ""
+			slash = index(rest, "/")
+			if (slash > 0) {
+				authority = substr(rest, 1, slash - 1)
+				path = substr(rest, slash)
+			}
+			host = authority
+			port = def_port
+			if (host ~ /^\[.*\]:[0-9]+$/) {
+				sub(/^\[/, "", host)
+				idx = index(host, "]:")
+				port = substr(host, idx + 2) + 0
+				host = substr(host, 1, idx - 1)
+			} else if (host ~ /^[^:]+:[0-9]+$/) {
+				idx = index(host, ":")
+				port = substr(host, idx + 1) + 0
+				host = substr(host, 1, idx - 1)
+			}
+			host_low = tolower(host)
+			sub(/\.$/, "", host_low)
+			if (host_low == "" || host_low == "127.0.0.1" || host_low == "localhost") next
+
+			# Well-known public DNS on standard port & standard path -> skip
+			is_pub = (host_low in pub)
+			has_custom_port = (port != def_port)
+			has_token_path = (path != "" && path != "/" && path != "/dns-query" && path != "/resolve")
+			if (is_pub && !has_custom_port && !has_token_path) next
+
+			if (!seen[raw]++) print raw
+		}
+	'
 }
 
 sub_extract_airport_dns_urls_to_file(){
@@ -1058,6 +1139,9 @@ sub_extract_airport_dns_urls_to_file(){
 	case "${extractor}" in
 	clash.nameserver)
 		sub_extract_clash_nameserver_lines "${payload_file}" | sed '/^$/d' | sort -u > "${output_file}"
+		;;
+	clash.proxy-server-nameserver)
+		sub_extract_clash_dns_section_lines "${payload_file}" "proxy-server-nameserver" | sub_filter_private_airport_dns_urls | sed '/^$/d' | sort -u > "${output_file}"
 		;;
 	*)
 		rm -f "${output_file}"
@@ -1106,14 +1190,14 @@ sub_refresh_airport_special_conf(){
 	local after_sig=""
 	[ -n "${airport_identity}" ] || return 0
 	before_sig="$(fss_airport_special_conf_signature "${airport_identity}" 2>/dev/null)"
-	if ! sub_airport_profile_match_node_domain_dns "${airport_identity}" "${payload_kind}";then
-		fss_remove_airport_special_conf "${airport_identity}" >/dev/null 2>&1 || true
-		after_sig="$(fss_airport_special_conf_signature "${airport_identity}" 2>/dev/null)"
-		[ "${before_sig}" != "${after_sig}" ] && SUB_AIRPORT_SPECIAL_CHANGED=1
-		return 0
+	if sub_airport_profile_match_node_domain_dns "${airport_identity}" "${payload_kind}";then
+		extractor="$(sub_airport_profile_get_node_domain_dns_value "${airport_identity}" "${payload_kind}" "extractor" 2>/dev/null)"
+		preferred_dns_plan="$(sub_airport_profile_get_node_domain_dns_value "${airport_identity}" "${payload_kind}" "preferred_dns_plan" 2>/dev/null)"
+	elif [ "${payload_kind}" = "clash-yaml" ];then
+		# Generic auto-detection: extract private/custom dns.proxy-server-nameserver from any Clash YAML
+		extractor="clash.proxy-server-nameserver"
+		preferred_dns_plan="smartdns"
 	fi
-	extractor="$(sub_airport_profile_get_node_domain_dns_value "${airport_identity}" "${payload_kind}" "extractor" 2>/dev/null)"
-	preferred_dns_plan="$(sub_airport_profile_get_node_domain_dns_value "${airport_identity}" "${payload_kind}" "preferred_dns_plan" 2>/dev/null)"
 	[ -n "${extractor}" ] || {
 		fss_remove_airport_special_conf "${airport_identity}" >/dev/null 2>&1 || true
 		after_sig="$(fss_airport_special_conf_signature "${airport_identity}" 2>/dev/null)"
@@ -7778,7 +7862,7 @@ get_online_rule_now(){
 	fi
 	sub_register_source_identity "${RAW_SOURCE_TAG}" "${SUB_SOURCE_TAG}" "${ONLINE_GROUP}" >/dev/null 2>&1
 	sub_mark_active_source_tag "${bucket}"
-	sub_refresh_airport_special_conf "${SUB_AIRPORT_IDENTITY}" "${ONLINE_GROUP}" "${SUB_PAYLOAD_KIND}" "${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt"
+	sub_refresh_airport_special_conf "${SUB_AIRPORT_IDENTITY}" "${SUB_ACTIVE_PROFILE_NAME:-${ONLINE_GROUP}}" "${SUB_PAYLOAD_KIND}" "${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt"
 	if [ -f "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" ];then
 		echo_date "ℹ️在线节点解析完毕，开始将订阅节点和和本地节点进行对比！"
 	else
