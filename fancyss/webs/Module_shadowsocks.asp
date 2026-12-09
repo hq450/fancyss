@@ -12247,11 +12247,12 @@ function build_tuic_standard_link(c) {
 }
 function validate_hy2_ports(prefix) {
 	var field = E(prefix + "_hy2_port");
-	var ports = $.trim(field.value || "443").split(",");
+	var ports = $.trim(field.value || "443").split(/[,\/]/);
 	for (var i = 0; i < ports.length; i++) {
-		var m = /^(\d+)(?:-(\d+))?$/.exec(ports[i]);
+		var item = $.trim(ports[i]);
+		var m = /^(\d+)(?:[-:](\d+))?$/.exec(item);
 		if (!m || +m[1] < 1 || +m[1] > 65535 || (m[2] && (+m[2] < +m[1] || +m[2] > 65535))) {
-			alert("请填写 1–65535 的端口，可用逗号组合端口和起止范围，例如 443,5000-5010。");
+			alert("请填写 1–65535 的端口，可用逗号组合端口和起止范围，例如 443,5000-5010 或 5000:5010。");
 			return false;
 		}
 		ports[i] = String(+m[1]) + (m[2] ? "-" + String(+m[2]) : "");

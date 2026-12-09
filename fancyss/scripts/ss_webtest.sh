@@ -410,8 +410,9 @@ wt_webtest_tool_build_job() {
 		  "batch_id": "${batch_tag}_$(date +%s)",
 		  "url": "${ss_basic_furl}",
 		  "timeout_ms": 3000,
+		  "retry_timeout_ms": 6000,
 		  "warmup": 1,
-		  "attempts": 2,
+		  "attempts": 3,
 		  "concurrency": ${effective_concurrency},
 		  "output_json": "${output_json}",
 		  "output_stream": "${output_stream}",
@@ -512,13 +513,14 @@ wt_calc_batch_timeout_secs() {
 	printf '%s' "${wait_timeout_ms}" | grep -Eq '^[0-9]+$' || wait_timeout_ms=0
 	printf '%s' "${probe_timeout_ms}" | grep -Eq '^[0-9]+$' || probe_timeout_ms=3000
 	printf '%s' "${warmup}" | grep -Eq '^[0-9]+$' || warmup=1
-	printf '%s' "${attempts}" | grep -Eq '^[0-9]+$' || attempts=2
+	printf '%s' "${attempts}" | grep -Eq '^[0-9]+$' || attempts=3
 	[ "${target_count}" -gt 0 ] || target_count=1
 	[ "${concurrency}" -gt 0 ] || concurrency=1
 
 	wave_count=$(((target_count + concurrency - 1) / concurrency))
 	per_target_secs=$(((wait_timeout_ms + 999) / 1000))
-	per_target_secs=$((per_target_secs + (((warmup + attempts + 1) * probe_timeout_ms + 999) / 1000) + 2))
+	# Account for warmup + extended retry (2x probe_timeout_ms) + measured attempts.
+	per_target_secs=$((per_target_secs + (((warmup + attempts + 2) * probe_timeout_ms + 999) / 1000) + 2))
 	total_secs=$((wave_count * per_target_secs + 15))
 	[ "${total_secs}" -lt 20 ] && total_secs=20
 	printf '%s\n' "${total_secs}"
@@ -548,7 +550,7 @@ wt_try_webtest_tool_batch() {
 	: > "${live_stream_file}"
 	: > "${live_result_file}"
 	wt_webtest_tool_build_job "${pairs_file}" "${job_file}" "${output_json}" "${output_stream}" "${WT_XRAY_THREADS}" "${batch_tag}" "${live_result_file}" "${live_stream_file}" || return 1
-	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${WT_XRAY_THREADS}" 0 3000 1 2)
+	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${WT_XRAY_THREADS}" 0 3000 1 3)
 	cat > "${follower_script}" <<-EOF
 		#!/bin/sh
 		last_lines=0
@@ -716,8 +718,9 @@ wt_webtest_tool_build_targets_job() {
 		  "batch_id": "${batch_tag}_$(date +%s)",
 		  "url": "${ss_basic_furl}",
 		  "timeout_ms": 3000,
+		  "retry_timeout_ms": 6000,
 		  "warmup": 1,
-		  "attempts": 2,
+		  "attempts": 3,
 		  "concurrency": ${effective_concurrency},
 		  "output_json": "${output_json}",
 		  "output_stream": "${output_stream}",
@@ -767,7 +770,7 @@ wt_try_webtest_tool_targets_batch() {
 	: > "${live_stream_file}"
 	: > "${live_result_file}"
 	wt_webtest_tool_build_targets_job "${targets_file}" "${job_file}" "${output_json}" "${output_stream}" "${concurrency}" "${batch_tag}" "${live_result_file}" "${live_stream_file}" || return 1
-	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${concurrency}" 5000 3000 1 2)
+	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${concurrency}" 5000 3000 1 3)
 	awk -F '|' '{print $1}' "${targets_file}" > "${nodes_file}"
 	wt_set_batch_state_from_file "${nodes_file}" "queued..." ""
 	cat > "${follower_script}" <<-EOF

@@ -7102,13 +7102,17 @@ add_tuic_node(){
 }
 
 sub_hy2_ports(){
-	printf '%s\n' "$1" | awk -F, '
+	printf '%s\n' "$1" | awk '
 		NR != 1 { exit 1 }
 		{
-			if (!NF) exit 1
-			for (i=1; i<=NF; i++) {
-				if ($i !~ /^[0-9]+(-[0-9]+)?$/) exit 1
-				n=split($i,p,"-")
+			gsub(/[ \t\r\n]+/, "", $0)
+			if ($0 == "") exit 1
+			gsub(/\//, ",", $0)
+			m=split($0,items,",")
+			for (i=1; i<=m; i++) {
+				if (items[i] !~ /^[0-9]+([-:][0-9]+)?$/) exit 1
+				gsub(/:/, "-", items[i])
+				n=split(items[i],p,"-")
 				if (p[1]+0 < 1 || p[1]+0 > 65535 || (n==2 && (p[2]+0 < p[1]+0 || p[2]+0 > 65535))) exit 1
 				out=out (i==1 ? "" : ",") (p[1]+0) (n==2 ? "-" (p[2]+0) : "")
 			}

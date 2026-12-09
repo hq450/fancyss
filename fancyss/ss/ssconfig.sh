@@ -3766,28 +3766,36 @@ get_value_congestion(){
 	fi
 }
 
+normalize_hy2_port_spec(){
+	printf '%s' "$1" | tr -d ' \t\r\n' | tr '/:' ',-'
+}
+
 get_hy2_port(){
-	local _match1=$(echo $1 | grep -Eo ",")
-	local _match2=$(echo $1 | grep -Eo "-")
-	if [ -z "${_match1}" -a -z "${_match2}" ]; then
-		# single port
-		echo "$1"
-	else
+	local _spec="$(normalize_hy2_port_spec "$1")"
+	case "${_spec}" in
+	*,*|*-*)
 		# multi port or port range
 		echo null
-	fi
+		;;
+	*)
+		# single port
+		echo "${_spec}"
+		;;
+	esac
 }
 
 get_hy2_udphop_port(){
-	local _match1=$(echo $1 | grep -Eo ",")
-	local _match2=$(echo $1 | grep -Eo "-")
-	if [ -z "${_match1}" -a -z "${_match2}" ]; then
+	local _spec="$(normalize_hy2_port_spec "$1")"
+	case "${_spec}" in
+	*,*|*-*)
+		# multi port or port range
+		echo "\"${_spec}\""
+		;;
+	*)
 		# single port
 		echo \"\"
-	else
-		# multi port or port range
-		echo \"$1\"
-	fi
+		;;
+	esac
 }
 
 get_hy2_quic_params(){
@@ -6756,9 +6764,18 @@ _start_iptables() {
 	# {剩余流量} 过滤udp 443
 	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -j REJECT --reject-with icmp-port-unreachable
 
-	# 创建游戏模式udp rule
-	ensure_chain filter SHADOWSOCKS_GAM 
-	# 游戏模式默认不过滤，创建一个空的就行
+	# 创建游戏模式udp filter rule（仅在开启屏蔽QUIC或节点不支持UDP时由filter表跳转）
+	ensure_chain filter SHADOWSOCKS_GAM
+	# {black_list} 过滤udp 443
+	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
+	# {chnlist} 不过滤udp 443
+	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set chnlist dst -j RETURN
+	# {chnroute} 不过滤udp 443
+	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set chnroute dst -j RETURN
+	# {white_list} 不过滤udp 443
+	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set white_list dst -j RETURN
+	# {剩余流量} 过滤udp 443
+	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -j REJECT --reject-with icmp-port-unreachable
 
 	# 创建glo模式udp rule
 	ensure_chain filter SHADOWSOCKS_GLO
@@ -6960,6 +6977,11 @@ _start_ipv6_iptables() {
 	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
 
 	ensure_chain6 filter SHADOWSOCKS6_GAM || return 1
+	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
+	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnlist6 dst -j RETURN || return 1
+	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
+	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
+	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
 
 	ensure_chain6 filter SHADOWSOCKS6_GLO || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_GLO -p udp -m set --match-set white_list6 dst -j RETURN || return 1
