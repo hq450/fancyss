@@ -34,3 +34,6 @@
 	path = tool/webtest-tool
 	url = https://github.com/hq450/webtest-tool.git
 	branch = main
+[submodule "tool/chinadns-ng"]
+	path = tool/chinadns-ng
+	url = https://github.com/hq450/chinadns-ng.git

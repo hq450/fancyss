@@ -1546,19 +1546,11 @@ start_dns_x(){
 	if [ "${AIRPORT_DNS_CURRENT_MATCHED}" = "1" ] && [ "${AIRPORT_DNS_PREFERRED_PLAN}" = "smartdns" ];then
 		if [ "${ss_basic_dns_plan}" = "2" ]; then
 			special_dns_hint="ℹ️检测到机场【${AIRPORT_DNS_AIRPORT_LABEL:-${AIRPORT_DNS_AIRPORT_IDENTITY}}】需要专属节点DNS，当前使用smartdns方案。"
-		else
-			special_dns_hint="ℹ️检测到机场【${AIRPORT_DNS_AIRPORT_LABEL:-${AIRPORT_DNS_AIRPORT_IDENTITY}}】需要专属节点DNS，本次临时切换为smartdns方案。"
 		fi
-		dns_plan_runtime="2"
 	else
 		special_smartdns_label="$(fss_airport_special_active_labels_by_plan "smartdns" 2>/dev/null)"
-		if [ -n "${special_smartdns_label}" ];then
-			if [ "${ss_basic_dns_plan}" = "2" ]; then
-				special_dns_hint="ℹ️检测到机场【${special_smartdns_label}】需要使用smartdns，当前已使用smartdns方案。"
-			else
-				special_dns_hint="ℹ️检测到机场【${special_smartdns_label}】需要使用smartdns，为保证使用节点和测速正常，将强制使用smartdns。"
-			fi
-			dns_plan_runtime="2"
+		if [ -n "${special_smartdns_label}" ] && [ "${ss_basic_dns_plan}" = "2" ];then
+			special_dns_hint="ℹ️检测到机场【${special_smartdns_label}】需要专属节点DNS，当前已使用smartdns方案。"
 		fi
 	fi
 	[ -n "${special_dns_hint}" ] && echo_date "${special_dns_hint}"
@@ -2729,14 +2721,169 @@ start_chinadns_ng(){
 	cat >>"/tmp/chinadns_ng.conf" <<-EOF
 		# 当前节点服务器域名直连解析
 	EOF
-	if [ -s /tmp/ss_node_domains.txt ];then
+chinadns_resolve_airport_host_ip() {
+	local host="$1"
+	local dns_srv=""
+	local resolved=""
+	[ -n "${host}" ] || return 1
+	for dns_srv in "${ISP_DNS1:-}" "223.5.5.5" "119.29.29.29"; do
+		[ -n "${dns_srv}" ] || continue
+		resolved="$(run dnsclient -4 -t 2 -i 0 "@${dns_srv}" "${host}" 2>/dev/null | head -n1)"
+		if fss_dns_is_ip_literal "${resolved}" 2>/dev/null; then
+			printf '%s\n' "${resolved}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+chinadns_append_airport_groups() {
+	local outfile="$1"
+	local cdns_line="$2"
+	local active=""
+	local sep="$(printf '\037')"
+	local idx=0
+	local sidecar_port=7914
+	local airport_identity="" airport_label="" airport_plan=""
+	local airport_domain_file="" airport_dns_file=""
+
+	[ "${AIRPORT_DNS_ACTIVE}" = "1" ] || return 0
+	active="$(fss_airport_special_iter_active_tsv 2>/dev/null)" || return 0
+	[ -n "${active}" ] || return 0
+	rm -f /tmp/smartdns_airport_sidecar_*.conf >/dev/null 2>&1
+
+	while IFS="${sep}" read -r airport_identity airport_label airport_plan
+	do
+		[ -n "${airport_identity}" ] || continue
+		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
+		[ -s "${airport_domain_file}" ] || continue
+		idx=$((idx + 1))
+
+		local native_list=""
+		local sidecar_file="/tmp/smartdns_airport_sidecar_${idx}.conf"
+		local sidecar_has=0
+		local proto="" raw="" addr="" port="" host="" host_ip=""
+		local target_ip="" entry="" req_path="" no_scheme=""
+
+		while IFS="${sep}" read -r proto raw addr port host host_ip
+		do
+			[ -n "${proto}" ] || continue
+			entry=""
+			case "${proto}" in
+			https)
+				no_scheme="${raw#*://}"
+				case "${no_scheme}" in
+				*/*) req_path="/${no_scheme#*/}" ;;
+				*) req_path="/dns-query" ;;
+				esac
+				if [ -n "${host}" ]; then
+					target_ip="$(chinadns_resolve_airport_host_ip "${host}" 2>/dev/null || true)"
+					[ -n "${target_ip}" ] && entry="https://${host}@${target_ip}#${port}${req_path}"
+				elif [ -n "${addr}" ]; then
+					entry="https://${addr}#${port}${req_path}"
+				fi
+				;;
+			tls)
+				if [ -n "${host_ip}" ] && [ -n "${host}" ]; then
+					entry="tls://${host}@${host_ip}#${port}"
+				elif [ -n "${host}" ]; then
+					target_ip="$(chinadns_resolve_airport_host_ip "${host}" 2>/dev/null || true)"
+					[ -n "${target_ip}" ] && entry="tls://${host}@${target_ip}#${port}"
+				elif [ -n "${addr}" ]; then
+					entry="tls://${addr}#${port}"
+				fi
+				;;
+			tcp|udp)
+				if [ -n "${addr}" ]; then
+					entry="${proto}://${addr}#${port}"
+				fi
+				;;
+			quic)
+				if [ "${sidecar_has}" = "0" ]; then
+					cat > "${sidecar_file}" <<-EOF
+						bind 127.0.0.1:${sidecar_port}
+						cache-size 256
+						prefetch-domain no
+						speed-check-mode none
+					EOF
+					sidecar_has=1
+				fi
+				target_ip=""
+				[ -n "${host}" ] && target_ip="$(chinadns_resolve_airport_host_ip "${host}" 2>/dev/null || true)"
+				if [ -n "${target_ip}" ]; then
+					printf 'server-quic %s -host-ip %s\n' "${raw}" "${target_ip}" >> "${sidecar_file}"
+				else
+					printf 'server-quic %s\n' "${raw}" >> "${sidecar_file}"
+				fi
+				;;
+			esac
+			if [ -n "${entry}" ]; then
+				if [ -n "${native_list}" ]; then
+					native_list="${native_list},${entry}"
+				else
+					native_list="${entry}"
+				fi
+			fi
+		done <<-EOF
+		$(fss_airport_runtime_iter_dns_items_tsv_by_identity "${airport_identity}" 2>/dev/null)
+		EOF
+
+		if [ -n "${native_list}" ]; then
+			rm -f "${sidecar_file}" >/dev/null 2>&1
+			echo_date "ℹ️机场【${airport_label:-${airport_identity}}】专属 DNS 由 chinadns-ng 原生接管，无需启动 smartdns。"
+			cat >> "${outfile}" <<-EOF
+				# 机场【${airport_label:-${airport_identity}}】专属节点域名（chinadns-ng 原生）
+				group airport_${idx}
+				group-dnl ${airport_domain_file}
+				group-upstream ${native_list}
+
+			EOF
+		elif [ "${sidecar_has}" = "1" ] && [ -s "${sidecar_file}" ]; then
+			echo_date "ℹ️机场【${airport_label:-${airport_identity}}】专属 DNS 暂无法由 chinadns-ng 原生覆盖，启动极简旁路 smartdns（127.0.0.1:${sidecar_port}）。"
+			run_bg smartdns -f -p - -c "${sidecar_file}"
+			cat >> "${outfile}" <<-EOF
+				# 机场【${airport_label:-${airport_identity}}】专属节点域名（极简旁路 smartdns）
+				group airport_${idx}
+				group-dnl ${airport_domain_file}
+				group-upstream udp://127.0.0.1#${sidecar_port}
+
+			EOF
+			sidecar_port=$((sidecar_port + 1))
+		fi
+	done <<-EOF
+	${active}
+	EOF
+}
+
+	# 机场专属 DNS 域名引导文件并入 group node（均走国内直连上游，避免多占 chinadns-ng 的 6 个自定义组配额）
+	local node_dnl_list=""
+	[ -s /tmp/ss_node_domains.txt ] && node_dnl_list="/tmp/ss_node_domains.txt"
+	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
+		local _aid="" _albl="" _apln="" _adnsf="" _sep="$(printf '\037')"
+		while IFS="${_sep}" read -r _aid _albl _apln
+		do
+			[ -n "${_aid}" ] || continue
+			_adnsf="$(fss_airport_special_runtime_dns_file "${_aid}" 2>/dev/null || true)"
+			if [ -n "${_adnsf}" ] && [ -s "${_adnsf}" ]; then
+				if [ -n "${node_dnl_list}" ]; then
+					node_dnl_list="${node_dnl_list},${_adnsf}"
+				else
+					node_dnl_list="${_adnsf}"
+				fi
+			fi
+		done <<-EOF
+		$(fss_airport_special_iter_active_tsv 2>/dev/null)
+		EOF
+	fi
+	if [ -n "${node_dnl_list}" ]; then
 		cat >>"/tmp/chinadns_ng.conf" <<-EOF
 			group node
-			group-dnl /tmp/ss_node_domains.txt
+			group-dnl ${node_dnl_list}
 			group-upstream ${CDNS_LINE}
 
 		EOF
 	fi
+	chinadns_append_airport_groups "/tmp/chinadns_ng.conf" "${CDNS_LINE}"
 
 	cat >>"/tmp/chinadns_ng.conf" <<-EOF
 		# 域名白名单
@@ -7285,7 +7432,7 @@ apply_ss() {
 	local async_ip_pid=""
 	local async_ip_file="/tmp/fss_node_ip.$$"
 	rm -f "${async_airport_file}" "${async_airport_rc}" "${async_ip_file}" "${async_ip_file}.log" >/dev/null 2>&1
-	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ] && { [ "${ss_basic_dns_plan}" = "1" ] || [ "${ss_basic_dns_plan}" = "2" ]; }; then
+	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ] && [ "${ss_basic_dns_plan}" = "2" ]; then
 		(
 			smartdns_prepare_airport_servers >"${async_airport_file}" 2>/dev/null
 			printf '%s\n' "$?" >"${async_airport_rc}"
