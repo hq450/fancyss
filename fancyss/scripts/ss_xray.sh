@@ -20,6 +20,23 @@ xray_info() {
 	} END {if(!found) exit 1}'
 }
 
+# Parse latest_2.txt ref: v<ver>, v<ver>-<commit>, or v<ver>-<commit>-<variant> (lite|minimal).
+xray_parse_ref() {
+	local ref="$1" ver commit="" variant=""
+	case "$ref" in v*) ver=${ref#v} ;; *) return 1 ;; esac
+	case "$ver" in *-*)
+		commit=${ver#*-}; ver=${ver%%-*}
+		case "$commit" in *-*)
+			variant=${commit#*-}; commit=${commit%%-*}
+			case "$variant" in lite|minimal) ;; *) return 1 ;; esac ;;
+		esac
+		case "$commit" in ''|*[!0-9a-f]*) return 1 ;; esac
+		[ "${#commit}" -ge 7 ] && [ "${#commit}" -le 40 ] || return 1 ;;
+	esac
+	[ -n "$ver" ] || return 1
+	printf '%s%s\n' "$ver" "${commit:+ $commit}"
+}
+
 # Xray banners can abbreviate a longer commit from the release directory.
 xray_same_commit() {
 	local left="$1" right="$2"
@@ -93,12 +110,8 @@ update_xray() {
 	target=$(readlink -f /koolshare/bin/xray) || return 1
 	update_fetch "$url_main/latest_2.txt" "$work/latest" || return 1
 	ref=$(cat "$work/latest")
-	case "$ref" in v*) online=${ref#v} ;; *) update_log "Xray 版本信息无效。"; return 1 ;; esac
-	case "$online" in *-*)
-		commit=${online#*-}; online=${online%%-*}
-		case "$commit" in ''|*[!0-9a-f]*) update_log "Xray 提交标识无效。"; return 1 ;; esac
-		[ "${#commit}" -ge 7 ] && [ "${#commit}" -le 40 ] || return 1 ;;
-	esac
+	info=$(xray_parse_ref "$ref") || { update_log "Xray 版本或提交标识无效。"; return 1; }
+	online=${info%% *}; [ "$info" = "$online" ] || commit=${info#* }
 	installed=0.0.0
 	if [ -e "$target" ]; then
 		info=$(xray_info "$target") || { update_log "无法读取已安装 Xray 版本。"; return 1; }

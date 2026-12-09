@@ -12,7 +12,7 @@ update_v2ray:
 	v2ray/make_latest.sh
 
 update_xray:
-	xray/get_latest.sh
+	APPLY_LATEST=1 xray/make_latest_lite.sh
 
 update_vray-plugin:
 	vray-plugin/make_latest.sh

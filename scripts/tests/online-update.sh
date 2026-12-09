@@ -5,7 +5,15 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 source "$repo/fancyss/scripts/ss_listeners.sh"
 source <(sed '/^\. \/koolshare\/scripts\/ss_\(pkg_meta\|listeners\)\.sh$/d' "$repo/fancyss/scripts/ss_update_common.sh")
 source <(sed -n '/^xray_arch() {/,/^}/p' "$repo/fancyss/scripts/ss_xray.sh")
+source <(sed -n '/^xray_parse_ref() {/,/^}/p' "$repo/fancyss/scripts/ss_xray.sh")
 source <(sed -n '/^xray_same_commit() {/,/^}/p' "$repo/fancyss/scripts/ss_xray.sh")
+[[ $(xray_parse_ref v26.11.9) == "26.11.9" ]]
+[[ $(xray_parse_ref v26.11.9-676eaf6) == "26.11.9 676eaf6" ]]
+[[ $(xray_parse_ref v26.11.9-676eaf6-lite) == "26.11.9 676eaf6" ]]
+[[ $(xray_parse_ref v26.11.9-676eaf6-minimal) == "26.11.9 676eaf6" ]]
+for bad_ref in '' 26.11.9 v26.11.9- v26.11.9-xyz1234 v26.11.9-676eaf6-bad v26.11.9-676ea-lite; do
+	if xray_parse_ref "$bad_ref" >/dev/null; then exit 1; fi
+done
 xray_same_commit 676eaf6 676eaf654321
 xray_same_commit 676eaf654321 676eaf6
 if xray_same_commit 676eaf6 0000000 || xray_same_commit 676ea 676eaf6; then exit 1; fi
