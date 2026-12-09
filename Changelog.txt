@@ -2,6 +2,9 @@ fancyss Changelog
 
 3.6.2（20261209）
 
+  节点与协议
+   - update	TUIC 客户端升级至 v2.2.0 并采用深度裁剪构建（Minimal），移除未使用的冗余后端与特性，双平台均通过 Quinn 原生支持 ECH 与后量子 TLS，同时体积缩减超 50%（arm64 降至 1.16 MB、armv7 降至 1.07 MB）。
+
   订阅与节点管理
    - add	Clash YAML 订阅与本地导入补齐全协议解析支持，新增 SSR、VMess、VLESS（含 REALITY / WS / gRPC / H2 / XHTTP）、Hysteria2（含端口范围与跳端口间隔）与 TUIC v5，覆盖全部插件支持协议。
    - fix	修复订阅“UA 自动检测”模式仅凭响应含 `proxies:` 即误判成功并缓存、导致实际解析出 0 个节点的问题；探测阶段改为通过 `sub-tool` 校验真实可导入节点数，并将默认首选 UA 调整为通用全协议的 `v2rayN/7.12.0`，多 UA 并发探测时自动选取可解析节点最多的 UA。

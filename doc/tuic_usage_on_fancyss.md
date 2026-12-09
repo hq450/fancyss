@@ -38,13 +38,13 @@
 
 需要注意：
 
-1. 现有 `{"relay":{...}}` 节点和订阅可继续使用。随包的 2.1.0 也接受在 TUIC 节点 JSON 编辑框粘贴的原生配置，连接参数放在顶层，TLS 和 QUIC 后端参数分别放进 `tls` 和 `backend`。
+1. 现有 `{"relay":{...}}` 节点和订阅可继续使用。随包的 `2.2.0`（Minimal 精简构建）也接受在 TUIC 节点 JSON 编辑框粘贴的原生配置，连接参数放在顶层，TLS 和 QUIC 后端参数分别放进 `tls` 和 `backend`。
 2. fancyss 在运行和测速时各自生成本地 SOCKS 监听地址，替换整段 `local`，并为启动检查使用立即建联。2.x 使用顶层 `lazy: false`，旧节点配 1.x 客户端仍生成 `relay.startup_mode: "eager"`。这些改写只作用于运行文件。
 3. 服务器、TLS 名称和显式拨号 IP 都会保留。填写 `ip` 可以固定拨号地址，省略时跟随 DNS。普通启动使用插件指定的日志级别，测速沿用节点日志级别或客户端默认值。
 
-### 2.x 原生 JSON、Quiche 与 ECH
+### 2.x 原生 JSON 与 ECH
 
-常规节点继续使用默认 **Quinn**。需要和服务商的 2.x 示例直接互用，或需要分别调整后端参数时，可使用原生布局。下面是 Quiche 客户端示例，替换域名和凭据即可填写。UDP 转发模式与后端是独立选项。
+`fancyss 3.6.2+` 随包内置 `tuic-client 2.2.0` Minimal 裁剪构建：移除了 Quiche / BoringSSL 第二后端（体积由 2.54 MiB 降至 1.16 MiB），统一使用 **Quinn + rustls + aws-lc-rs**（在 `v2.2.0` 中 `arm64` 与 `armv7` 均原生支持 ECH 与后量子 TLS）。需要和服务商的 2.x 示例直接互用，或需要分别调整后端参数时，可使用原生布局：
 
 ```json
 {
@@ -54,17 +54,17 @@
   "udp_relay_mode": "native",
   "tls": {"sni": "relay.example.com", "alpn": ["h3"]},
   "backend": {
-    "mode": "quiche",
-    "quiche": {"congestion_control": {"controller": "cubic"}}
+    "mode": "quinn",
+    "quinn": {"congestion_control": {"controller": "bbr"}}
   }
 }
 ```
 
-- **证书校验。** RT-AX89X 上，fancyss 会把固件可读的 `/etc/ssl/certs/ca-certificates.crt` 提供给 Quiche，正常启动与测速都用它验证证书。Quiche 遇到自定义 CA、`disable_native_certs` 或 `disable_sni` 会报错；需要这些设置时选 Quinn。
-- **启用 ECH。** 服务端需启用 Quiche 并部署配套的 ECH 配置和私钥。在路由器持久化位置放置服务商给的二进制 **ECHConfigList**，例如 `/koolshare/configs/fancyss/provider.ech`，把该绝对路径填入 `tls.ech_config_list`。证书应对内部域名 `tls.sni` 有效。RT-AX89X 随包 ARMv7 客户端用 Quiche 可以完成 ECH 握手，其 Quinn 构建缺少 HPKE。更换服务端 ECH 密钥时需同步更新客户端文件。
+- **后端说明。** 随包精简版仅启用默认 `quinn` 后端，不再支持 `backend.mode = "quiche"`、JSON5/TOML/YAML 配置文件、`tcp_forward`/`udp_forward` 或 `proxy` 上游链；如需完整双后端能力，可参考 `binaries/tuic-client/README.md` 自行使用官方包或 `make_latest_lite.sh` 替换。
+- **启用 ECH。** 在路由器持久化位置放置服务商给的二进制 **ECHConfigList**，例如 `/koolshare/configs/fancyss/provider.ech`，把该绝对路径填入 `tls.ech_config_list`。证书应对内部域名 `tls.sni` 有效；`v2.2.0` 下 `arm64` 与 `armv7` 均可直接通过 Quinn + `aws-lc-rs` 完成 ECH 握手。更换服务端 ECH 密钥时需同步更新客户端文件。
 - **分享和回退。** 普通 relay 节点沿用 TUIC URI。原生节点及带额外后端或 TLS 参数的 relay 节点从分享窗口导出原始 JSON，以保留配置。迁移到另一台路由器时需另行放置引用的公开 ECHConfigList。1.x 客户端可继续使用旧 relay 节点，原生布局需配 2.x 客户端。
 
-[上游 ECH 配置说明](https://github.com/Itsusinn/tuic/blob/v2.1.0/docs/ech.md) · [RT-AX89X 对照实测](reports/tuic-upgrade-20261204.md#tuic-2x-原生配置quiche-与-ech)
+[上游 ECH 配置说明](https://github.com/Itsusinn/tuic/blob/v2.2.0/docs/ech.md) · [RT-AX89X 对照实测](reports/tuic-upgrade-20261204.md#tuic-2x-原生配置quiche-与-ech)
 
 ### TUIC v5 分享链接（sub-tool 0.1.20 起）
 
@@ -77,7 +77,7 @@ tuic://42345678-abcd-4123-8123-123456789abc:p%2B%40%25@example.com:443/?udp_rela
 | URI 参数 | 导入和分享行为 |
 | --- | --- |
 | `udp_relay_mode` | 接受 `native`（QUIC 数据报）或 `quic`（QUIC 流）。省略时由客户端使用默认值。 |
-| `congestion_control` | 当前 2.1.0 客户端支持 `bbr`、`bbr3`、`cubic` 和 `newreno`。导入时也识别 `new_reno`，分享时写成 `newreno`。 |
+| `congestion_control` | 当前 2.2.0 客户端支持 `bbr`、`bbr3`、`cubic` 和 `newreno`。导入时也识别 `new_reno`，分享时写成 `newreno`。 |
 | `sni`、`ip`、`alpn` | 独立保存 TLS 名称、固定拨号 IP 和有序的 ALPN 列表。多个 ALPN 用逗号分隔。 |
 | `disable_sni`、`zero_rtt_handshake`、`allow_insecure` | 显式关闭的参数也会进入分享链接。未填写的开关沿用客户端默认值。订阅配置启用强制跳过证书验证时，按该配置处理。 |
 
