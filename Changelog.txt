@@ -1,6 +1,7 @@
 fancyss Changelog
 
 3.6.1（20261209）
+   - update	`smartdns` 升级至 `Release48.5`（`1.2026.11.20-0147`），新增 HTTP/2、HTTP/3（`server-http3`）与 TCP-SYN ping 支持，降低域名规则内存占用，并修复多项 QUIC/HTTP2/HTTP3 稳定性与崩溃问题。
    - update	`chinadns-ng` 升级至 `2026.12.09` 并新增原生 DoH（`https://`）上游支持（复用 wolfSSL，UPX 体积仅增约 7 KB）；当机场专属 DNS 支持 DoH / DoT / TCP / UDP 时直接由 `chinadns-ng` 原生接管，不再强制切换主 DNS 到 `smartdns`，仅在遇到 DoQ 等暂不支持协议时启动极简旁路 `smartdns` 转发。
    - add	新增通用 Clash `proxy-server-nameserver` 机场专属 DNS 自动识别：订阅 Clash YAML 时自动提取其中的私有/自定义节点域名 DNS（自动过滤常见公共 DNS），不再局限于硬编码机场列表，解决采用私有节点 DNS 的机场（如 AnyTLS 等节点）启动和延迟测速全部 timeout 的问题。
    - update	优化账号设置、节点分流及节点列表中的机场名显示优先级：优先显示用户订阅时填写的机场名称，其次再回退使用订阅内容中的 `group` 字段，避免显示冗长的订阅域名。
