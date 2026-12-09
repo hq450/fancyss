@@ -7519,6 +7519,13 @@ function save() {
 	  "ss_basic_smrt",
 	  "ss_basic_rule_update",
 	  "ss_basic_rule_update_time",
+	  "ss_basic_rule_update_min",
+	  "ss_basic_rule_update_week",
+	  "ss_basic_rule_update_day",
+	  "ss_basic_rule_update_inter_pre",
+	  "ss_basic_rule_update_inter_hour",
+	  "ss_basic_rule_update_inter_day",
+	  "ss_basic_rule_update_custom",
 	  "ssr_subscribe_mode",
 	  "ss_basic_online_links_proxy",
 	  "ss_basic_online_ua",
@@ -8857,12 +8864,100 @@ function sync_chinadns_ipv6_drop_proxy_ui() {
 		$td.find("a").last().attr("title", tip).css("cursor", ipv6Proxy ? "not-allowed" : "");
 	}
 }
+function normalize_rule_custom_hours(raw) {
+	var text = String(raw || "").replace(/，/g, ",").replace(/\s+/g, "");
+	if (!text) return null;
+	var parts = text.split(",");
+	var out = [];
+	var seen = {};
+	for (var i = 0; i < parts.length; i++) {
+		if (!/^\d+$/.test(parts[i])) return null;
+		var n = parseInt(parts[i], 10);
+		if (isNaN(n) || n < 0 || n > 23) return null;
+		var key = String(n);
+		if (!seen[key]) {
+			seen[key] = true;
+			out.push(key);
+		}
+	}
+	return out.length ? out.join(",") : null;
+}
+function update_rule_schedule_visibility() {
+	if (!E("ss_basic_rule_update")) return;
+	var mode = String(E("ss_basic_rule_update").value || "0");
+	var interUnit = E("ss_basic_rule_update_inter_pre") ? String(E("ss_basic_rule_update_inter_pre").value || "3") : "3";
+	var showWeek = (mode === "2");
+	var showDay = (mode === "3");
+	var showInterUnit = (mode === "4");
+	var showInterHour = (mode === "4" && interUnit === "2");
+	var showInterDay = (mode === "4" && interUnit === "3");
+	var showCustom = (mode === "5");
+	var showHour = (mode === "1" || mode === "2" || mode === "3" || (mode === "4" && interUnit === "3"));
+	var showMin = (mode === "1" || mode === "2" || mode === "3" || mode === "4" || mode === "5");
+
+	showhide("ss_basic_rule_update_week", showWeek);
+	showhide("ss_basic_rule_update_day", showDay);
+	showhide("ss_basic_rule_update_inter_hour", showInterHour);
+	showhide("ss_basic_rule_update_inter_day", showInterDay);
+	showhide("ss_basic_rule_update_inter_pre", showInterUnit);
+	showhide("ss_basic_rule_update_custom", showCustom);
+	showhide("rule_update_custom_unit", showCustom);
+	showhide("ss_basic_rule_update_time", showHour);
+	showhide("ss_basic_rule_update_min", showMin);
+
+	var previewEl = E("rule_schedule_preview");
+	if (!previewEl) return;
+	if (mode === "0") {
+		previewEl.innerHTML = "当前未启用规则定时更新，可随时点击下方“立即更新规则”手动同步。";
+		return;
+	}
+	var hour = parseInt(E("ss_basic_rule_update_time").value || "4", 10);
+	var min = parseInt(E("ss_basic_rule_update_min").value || "0", 10);
+	if (isNaN(hour)) hour = 4;
+	if (isNaN(min)) min = 0;
+	var hh = (hour < 10 ? "0" : "") + hour;
+	var mm = (min < 10 ? "0" : "") + min;
+	var desc = "";
+	var cronExpr = "";
+	if (mode === "1") {
+		desc = "每天 " + hh + ":" + mm;
+		cronExpr = min + " " + hour + " * * *";
+	} else if (mode === "2") {
+		var weekMap = {"1": "周一", "2": "周二", "3": "周三", "4": "周四", "5": "周五", "6": "周六", "7": "周日", "0": "周日"};
+		var w = String(E("ss_basic_rule_update_week").value || "1");
+		var cw = (w === "7") ? "0" : w;
+		desc = "每" + (weekMap[w] || "周一") + " " + hh + ":" + mm;
+		cronExpr = min + " " + hour + " * * " + cw;
+	} else if (mode === "3") {
+		var d = String(E("ss_basic_rule_update_day").value || "1");
+		desc = "每月 " + d + " 日 " + hh + ":" + mm;
+		cronExpr = min + " " + hour + " " + d + " * *";
+	} else if (mode === "4") {
+		if (interUnit === "2") {
+			var ih = String(E("ss_basic_rule_update_inter_hour").value || "12");
+			desc = "每隔 " + ih + " 小时（每周期第 " + mm + " 分）";
+			cronExpr = min + " */" + ih + " * * *";
+		} else {
+			var iday = String(E("ss_basic_rule_update_inter_day").value || "3");
+			desc = "每隔 " + iday + " 天 " + hh + ":" + mm;
+			cronExpr = min + " " + hour + " */" + iday + " * *";
+		}
+	} else if (mode === "5") {
+		var normHours = normalize_rule_custom_hours(E("ss_basic_rule_update_custom").value);
+		if (!normHours) {
+			previewEl.innerHTML = '<span style="color:#f59e0b;">请输入 0-23 之间的小时，用英文逗号分隔，例如：5,17</span>';
+			return;
+		}
+		desc = "每天 " + normHours + " 点 " + mm + " 分";
+		cronExpr = min + " " + normHours + " * * *";
+	}
+	previewEl.innerHTML = "计划：<em>" + htmlEscape(desc) + "</em> 自动更新规则（cron: <code>" + htmlEscape(cronExpr) + "</code>）";
+}
 function update_visibility() {
-	var a  = E("ss_basic_rule_update").value == "1";
 	var b  = E("ss_basic_node_update").value == "1";
 	var f = E("ss_basic_dig_opt").value;
 
-	showhide("ss_basic_rule_update_time", a);
+	update_rule_schedule_visibility();
 	showhide("ss_basic_node_update_day", b);
 	showhide("ss_basic_node_update_hr", b);
 	showhide("ss_basic_dig_opt_usr", f == "99");
@@ -14035,8 +14130,28 @@ function updatelist(arg) {
 	var dbus_post = {};
 	db_ss["ss_basic_action"] = "8";
 	if (arg == 1) {
-		dbus_post["ss_basic_rule_update"] = E("ss_basic_rule_update").value;
+		var mode = String(E("ss_basic_rule_update").value || "0");
+		var customHours = "";
+		if (mode === "5") {
+			customHours = normalize_rule_custom_hours(E("ss_basic_rule_update_custom").value);
+			if (!customHours) {
+				alert("自定义小时格式不正确，请填写 0-23 之间的数字并用逗号分隔（例如：5,17）。");
+				if (E("ss_basic_rule_update_custom")) E("ss_basic_rule_update_custom").focus();
+				return false;
+			}
+			E("ss_basic_rule_update_custom").value = customHours;
+		} else if (E("ss_basic_rule_update_custom")) {
+			customHours = normalize_rule_custom_hours(E("ss_basic_rule_update_custom").value) || "";
+		}
+		dbus_post["ss_basic_rule_update"] = mode;
 		dbus_post["ss_basic_rule_update_time"] = E("ss_basic_rule_update_time").value;
+		dbus_post["ss_basic_rule_update_min"] = E("ss_basic_rule_update_min").value;
+		dbus_post["ss_basic_rule_update_week"] = E("ss_basic_rule_update_week").value;
+		dbus_post["ss_basic_rule_update_day"] = E("ss_basic_rule_update_day").value;
+		dbus_post["ss_basic_rule_update_inter_pre"] = E("ss_basic_rule_update_inter_pre").value;
+		dbus_post["ss_basic_rule_update_inter_hour"] = E("ss_basic_rule_update_inter_hour").value;
+		dbus_post["ss_basic_rule_update_inter_day"] = E("ss_basic_rule_update_inter_day").value;
+		dbus_post["ss_basic_rule_update_custom"] = customHours;
 	}
 	push_data("ss_rule_update.sh", arg, dbus_post);
 }
@@ -17569,10 +17684,30 @@ function toggleKeyMask(o, show){
 														for (var i = 0; i < 24; i++){
 															var _tmp = [];
 															_i = i < 10 ? String("0" + i) : String(i)
-															_tmp[0] = i;
-															_tmp[1] = _i + ":00时";
+															_tmp[0] = String(i);
+															_tmp[1] = _i + "时";
 															option_ruleu.push(_tmp);
 														}
+														var option_rule_min = [];
+														for (var i = 0; i < 60; i++){
+															var _tmp = [];
+															_i = i < 10 ? String("0" + i) : String(i);
+															_tmp[0] = String(i);
+															_tmp[1] = _i + "分";
+															option_rule_min.push(_tmp);
+														}
+														var option_rule_week = [["1", "周一"], ["2", "周二"], ["3", "周三"], ["4", "周四"], ["5", "周五"], ["6", "周六"], ["7", "周日"]];
+														var option_rule_day = [];
+														for (var i = 1; i <= 31; i++){
+															option_rule_day.push([String(i), i + "日"]);
+														}
+														var option_rule_inter_pre = [["2", "小时"], ["3", "天"]];
+														var option_rule_inter_hour = [["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["6", "6"], ["8", "8"], ["12", "12"]];
+														var option_rule_inter_day = [];
+														for (var i = 1; i <= 30; i++){
+															option_rule_inter_day.push([String(i), String(i)]);
+														}
+														var rule_custom_tip = "填写 0-23 之间的小时，用英文逗号分隔，例如：5,17";
 														function addCommas(nStr) {
 															nStr += '';
 															var x = nStr.split('.');
@@ -17608,9 +17743,18 @@ function toggleKeyMask(o, show){
 																{ suffix: '<div class="rule-summary-sub">大陆：IPv4 <em id="rule_count_chnroute">'+ chnl +'</em> 段（<em id="rule_chnroute_ips">'+ chnn +'</em> 个 IP）· IPv6 <em id="rule_count_chnroute6">--</em> 段</div>' },
 															]},
 															{ title: '规则定时更新任务', hint:'44', multi: [
-																{ id:'ss_basic_rule_update', type:'select', func:'u', style:'width:auto', options:[["0", "禁用"], ["1", "开启"]], value:'0'},
-																{ id:'ss_basic_rule_update_time', type:'select', style:'width:auto', options:option_ruleu, value:'4'},
+																{ id:'ss_basic_rule_update', type:'select', func:'u', style:'width:auto', options:[["0", "禁用"], ["1", "每天"], ["2", "每周"], ["3", "每月"], ["4", "每隔"], ["5", "自定义小时"]], value:'0'},
+																{ id:'ss_basic_rule_update_week', type:'select', func:'u', style:'width:auto', options:option_rule_week, value:'1'},
+																{ id:'ss_basic_rule_update_day', type:'select', func:'u', style:'width:auto', options:option_rule_day, value:'1'},
+																{ id:'ss_basic_rule_update_inter_hour', type:'select', func:'u', style:'width:auto', options:option_rule_inter_hour, value:'12'},
+																{ id:'ss_basic_rule_update_inter_day', type:'select', func:'u', style:'width:auto', options:option_rule_inter_day, value:'3'},
+																{ id:'ss_basic_rule_update_inter_pre', type:'select', func:'u', style:'width:auto', options:option_rule_inter_pre, value:'3'},
+																{ id:'ss_basic_rule_update_custom', type:'text', func:'oninput="update_rule_schedule_visibility();"', style:'width:110px', ph:'5,17', title:rule_custom_tip, value:''},
+																{ suffix: '<span id="rule_update_custom_unit" style="margin:0 4px 0 2px;">点</span>' },
+																{ id:'ss_basic_rule_update_time', type:'select', func:'u', style:'width:auto', options:option_ruleu, value:'4'},
+																{ id:'ss_basic_rule_update_min', type:'select', func:'u', style:'width:auto', options:option_rule_min, value:'0'},
 																{ suffix: '&nbsp;<a type="button" class="ss_btn" style="cursor:pointer" onclick="updatelist(1)">保存设置</a>' },
+																{ suffix: '<div id="rule_schedule_preview" class="rule-summary-sub"></div>' },
 															]},
 															{ title: '规则手动更新', multi: [
 																{ suffix:'<a type="button" class="ss_btn" style="cursor:pointer" onclick="updatelist(2)">立即更新规则</a>'},

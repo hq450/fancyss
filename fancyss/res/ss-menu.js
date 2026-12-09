@@ -779,7 +779,8 @@ function openssHint(itemNum, flag) {
 		_caption = "IP/CIDR黑名单";
 	} else if (itemNum == 44) {
 		statusmenu = "规则更新会以整批事务方式同步 <a href='https://github.com/hq450/fancyss/tree/3.0/rules_ng2' target='_blank'><font color='#00F'><u>rules_ng2</u></font></a> 中的 <b>geosite.dat</b>（域名规则库）与 <b>geoip.dat</b>（IP 规则库），统一覆盖 gfwlist、chnlist、chnroute 及各分流分类规则，并经 MD5 与 geotool 校验后原子生效。"
-		statusmenu += "<br />建议将定时更新时间设在凌晨闲时，以避免更新后重载服务造成短暂网络中断。"
+		statusmenu += "<br /><br />支持<b>每天</b>、<b>每周</b>、<b>每月</b>、<b>每隔 N 小时 / N 天</b>以及<b>自定义多时段</b>等多种调度方式。"
+		statusmenu += "<br />上游规则通常在每日北京时间 04:30 自动构建，建议将定时任务设在 05:00 后的闲时，避免更新后重载服务影响正常上网。"
 		_caption = "规则定时更新";
 	} else if (itemNum == 47) {
 		width = "750px";

@@ -261,11 +261,20 @@ GET_FAILOVER(){
 }
 
 GET_RULE_UPDATE(){
-	if [ "${ss_basic_rule_update}" == "1" ]; then
-		echo "规则定时更新开启，每天${ss_basic_rule_update_time}:00更新规则"
-	else
+	case "${ss_basic_rule_update}" in
+	1|2|3|4|5)
+		local desc=""
+		if [ -r /koolshare/scripts/ss_cron.sh ]; then
+			. /koolshare/scripts/ss_cron.sh
+			desc=$(rule_update_schedule_desc 2>/dev/null)
+		fi
+		[ -n "$desc" ] || desc="每天 ${ss_basic_rule_update_time:-4}:00"
+		echo "规则定时更新开启，${desc} 更新规则"
+		;;
+	*)
 		echo "规则定时更新关闭"
-	fi
+		;;
+	esac
 }
 
 GET_SUBS_UPDATE(){

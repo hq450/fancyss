@@ -1,6 +1,7 @@
 #!/bin/sh
 . /koolshare/scripts/base.sh
 . /koolshare/scripts/ss_update_common.sh
+. /koolshare/scripts/ss_cron.sh
 URL_MAIN="https://raw.githubusercontent.com/hq450/fancyss/3.0/rules_ng2"
 # Some BusyBox versions require the last path component to exist for
 # readlink -f. That component is absent between the two directory renames.
@@ -85,10 +86,15 @@ check_dat_content() {
 
 prepare_rules() {
 	local mode="$1" name md5 size file local_md5
-	if [ "$mode" = scheduled ] && [ "$(dbus get ss_basic_rule_update)" != 1 ]; then
-		update_log "规则定时更新未开启，跳过本次定时更新。"
-		changed=0
-		return 0
+	if [ "$mode" = scheduled ]; then
+		case "$(dbus get ss_basic_rule_update)" in
+		1|2|3|4|5) ;;
+		*)
+			update_log "规则定时更新未开启，跳过本次定时更新。"
+			changed=0
+			return 0
+			;;
+		esac
 	fi
 	update_fetch "$URL_MAIN/$manifest" "$work/online" || return 1
 	jq -ers '
@@ -185,17 +191,24 @@ rule_worker() (
 )
 
 change_cru() {
-	local hour
-	if [ "$(dbus get ss_basic_rule_update)" = 1 ]; then
-		hour=$(dbus get ss_basic_rule_update_time)
-		case "$hour" in ''|*[!0-9]*) return 1 ;; esac
-		[ "$hour" -lt 24 ] || return 1
-	fi
+	local schedule="" desc=""
+	read_cron_settings || return 1
+	case "$ss_basic_rule_update" in
+	1|2|3|4|5)
+		schedule=$(rule_update_cron_expr) || {
+			update_log "规则定时参数不合法，请检查小时/分钟/间隔设置。"
+			return 1
+		}
+		;;
+	esac
 	sed -i '/ssupdate/d' /var/spool/cron/crontabs/* 2>/dev/null || :
-	if [ -n "$hour" ]; then
-		cru a ssupdate "0 $hour * * * /bin/sh /koolshare/scripts/ss_rule_update.sh" || return 1
+	if [ -n "$schedule" ]; then
+		cru a ssupdate "$schedule /bin/sh /koolshare/scripts/ss_rule_update.sh" || return 1
+		desc=$(rule_update_schedule_desc)
+		update_log "规则定时设置已保存：${desc}（cron: ${schedule}）。"
+	else
+		update_log "规则定时更新已关闭。"
 	fi
-	update_log "规则定时设置已保存。"
 }
 
 case "$#:$1:$2" in
