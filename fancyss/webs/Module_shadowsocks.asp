@@ -724,10 +724,11 @@ body[skin="TS"] select option {
 /* Match the native action height while keeping long labels on a single line. */
 #app[skin] .ss_btn.xray-form-action,
 #app[skin] .ss_btn.xray-form-action:hover {display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;width:auto;height:26px;line-height:1;white-space:nowrap;padding:0 10px;}
-.xray-json-inline,.xray-security-line {display:flex;gap:8px;align-items:flex-end;min-width:0;}
-.xray-json-inline textarea {flex:1 1 400px;min-width:0;max-width:400px;box-sizing:border-box;}
-.xray-network-line {display:flex;gap:8px;min-width:0;}
-.xray-network-line,.xray-security-line {align-items:center;}
+.xray-json-inline {display:flex;flex-direction:column;gap:8px;align-items:flex-start;min-width:0;}
+.xray-json-inline textarea {width:calc(100% - 2px);max-width:calc(100% - 2px);box-sizing:border-box;}
+.xray-json-inline #ss_node_table_xray_json {max-width:400px;}
+.xray-json-inline .xray-form-action {margin-left:2px;}
+.xray-network-line,.xray-security-line {display:flex;gap:8px;align-items:center;min-width:0;}
 .xray-network-line select {min-width:6em;}
 .xdrive-field input {max-width:calc(100% - 14px);}
 .xdrive-field select {max-width:100%;}
