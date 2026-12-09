@@ -373,8 +373,9 @@ body .shunt-editor-layer input,body .shunt-editor-layer select,body .shunt-edito
 .rule-summary-sub em{font-style:normal;color:#e2e8f0;font-weight:600;}
 .rule-detail-btn{display:inline-flex;align-items:center;margin-left:6px;padding:1px 8px;border-radius:4px;border:1px solid rgba(96,165,250,0.42);background:rgba(37,99,235,0.16);color:#93c5fd !important;font-size:11px;line-height:1.6;text-decoration:none !important;cursor:pointer;transition:background .15s ease,border-color .15s ease;}
 .rule-detail-btn:hover{background:rgba(37,99,235,0.3);border-color:rgba(147,197,253,0.7);color:#fff !important;}
-.rules-detail-shell{padding:14px 16px 12px;color:#e2e8f0;background:#090909;font-size:12px;}
-.rules-detail-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.08);}
+.rules-detail-shell{box-sizing:border-box;height:100%;display:flex;flex-direction:column;padding:14px 16px 12px;color:#e2e8f0;background:#090909;font-size:12px;}
+body .rules-detail-layer .layui-layer-content{height:555px !important;overflow:hidden !important;}
+.rules-detail-bar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.08);}
 .rules-detail-tabs{display:inline-flex;gap:6px;}
 .rules-detail-tab{padding:5px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s ease;}
 .rules-detail-tab:hover{background:rgba(255,255,255,0.09);color:#fff;}
@@ -382,10 +383,10 @@ body .shunt-editor-layer input,body .shunt-editor-layer select,body .shunt-edito
 .rules-detail-meta{font-size:11px;color:#94a3b8;display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
 .rules-detail-meta a{color:#60a5fa;text-decoration:none;}
 .rules-detail-meta a:hover{text-decoration:underline;}
-.rules-detail-search-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0 6px;}
+.rules-detail-search-row{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0 6px;}
 .rules-detail-search{width:220px;max-width:100%;height:28px;padding:0 10px;box-sizing:border-box;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#f8fafc;font-size:12px;outline:none;}
 .rules-detail-search:focus{border-color:rgba(96,165,250,0.7);}
-.rules-detail-body{max-height:430px;overflow-y:auto;padding-top:8px;padding-right:4px;}
+.rules-detail-body{flex:1;min-height:0;overflow-y:auto;padding-top:8px;padding-right:4px;}
 .rules-detail-body::-webkit-scrollbar{width:7px;}
 .rules-detail-body::-webkit-scrollbar-thumb{border-radius:999px;background:rgba(148,163,184,0.35);}
 .rules-detail-section-title{margin:8px 0 6px;font-size:11px;font-weight:700;letter-spacing:0.4px;color:#93c5fd;}
@@ -404,7 +405,7 @@ body .shunt-editor-layer input,body .shunt-editor-layer select,body .shunt-edito
 .rules-detail-table td.num,.rules-detail-table th.num{text-align:right;font-variant-numeric:tabular-nums;}
 .rules-detail-subnote{font-size:11px;color:#94a3b8;margin-top:2px;}
 .rules-detail-empty{padding:24px 0;text-align:center;color:#94a3b8;}
-@media (max-width: 640px){.rules-detail-grid{grid-template-columns:1fr;}}
+@media (max-width: 640px){.rules-detail-grid{grid-template-columns:1fr;}body .rules-detail-layer .layui-layer-content{height:min(555px,72vh) !important;}}
 @media (max-width: 900px){
 	.submgr-card-list{grid-template-columns:1fr;}
 	.submgr-shell{min-height:320px;max-height:520px;}
@@ -13959,12 +13960,41 @@ function open_rules_detail_layer(rules, initialTab) {
 			$("#rules_detail_body").html(build_rules_detail_ip_html(rules));
 		}
 	}
+	function computeRulesDetailOffset(layerW) {
+		var winW = $(window).width() || 0;
+		var isNarrow = winW < 760;
+		var w = layerW || (isNarrow ? Math.round(winW * 0.94) : 760);
+		var left = Math.max(8, Math.round((winW - w) / 2));
+		if (!isNarrow) {
+			var $mainArea = $("#FormTitle");
+			if ($mainArea.length) {
+				var mainOffset = $mainArea.offset();
+				var mainW = $mainArea.outerWidth() || 760;
+				if (mainOffset && mainW > 0) {
+					left = Math.round(mainOffset.left + (mainW - w) / 2);
+					if (left < 8) left = 8;
+				}
+			}
+		}
+		var top = isNarrow ? 20 : 370;
+		return [top + "px", left + "px"];
+	}
+	function positionRulesDetailLayer(index) {
+		var $layer = $("#layui-layer" + index);
+		if (!$layer.length) return;
+		var pos = computeRulesDetailOffset($layer.outerWidth());
+		$layer.css({ top: pos[0], left: pos[1] });
+	}
 	if (typeof layer != "undefined" && layer.open) {
+		var isNarrow = ($(window).width() || 0) < 760;
+		var initOffset = computeRulesDetailOffset(isNarrow ? Math.round(($(window).width() || 0) * 0.94) : 760);
 		RULE_DETAIL_LAYER_INDEX = layer.open({
 			type: 1,
 			title: "规则库分类明细（rules_ng2）",
-			skin: "shunt-editor-layer",
-			area: [$(window).width() < 760 ? "94%" : "760px", "auto"],
+			skin: "shunt-editor-layer rules-detail-layer",
+			area: [isNarrow ? "94%" : "760px", "auto"],
+			offset: initOffset,
+			fixed: false,
 			shadeClose: true,
 			closeBtn: 1,
 			content: html,
@@ -13972,6 +14002,10 @@ function open_rules_detail_layer(rules, initialTab) {
 			success: function(layero, index) {
 				RULE_DETAIL_LAYER_INDEX = index;
 				renderModalTab(activeTab);
+				positionRulesDetailLayer(index);
+				$(window).off("resize.rulesDetail").on("resize.rulesDetail", function() {
+					positionRulesDetailLayer(index);
+				});
 				layero.find(".rules-detail-tab").off("click").on("click", function() {
 					renderModalTab($(this).attr("data-tab"));
 				});
@@ -13982,6 +14016,7 @@ function open_rules_detail_layer(rules, initialTab) {
 				});
 			},
 			end: function() {
+				$(window).off("resize.rulesDetail");
 				RULE_DETAIL_LAYER_INDEX = null;
 			}
 		});
