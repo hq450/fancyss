@@ -7888,7 +7888,7 @@ function save() {
 	}
 	// ssr
 	if (node_type == "1" ){
-		var params_sri_1 = ["mode", "server", "port", "method", "rss_obfs", "rss_protocol", "rss_obfs_param", "rss_protocol_param"];
+		var params_sri_1 = ["server", "port", "method", "rss_obfs", "rss_protocol", "rss_obfs_param", "rss_protocol_param"];
 		dbus["ssconf_basic_password_" + node_sel] = Base64.encode(E("ss_basic_password").value);
 		for (var i = 0; i < params_sri_1.length; i++) {
 			dbus["ssconf_basic_" + params_sri_1[i] + "_" + node_sel] = E("ss_basic_" + params_sri_1[i]).value;
@@ -8081,11 +8081,6 @@ function save() {
 	}
 	// tuic
 	if (node_type == "7" ){
-		dbus["ssconf_basic_naive_pass_" + node_sel] = Base64.encode(E("ss_basic_naive_pass").value);
-		var params_tuic_1 = ["mode"];
-		for (var i = 0; i < params_tuic_1.length; i++) {
-			dbus["ssconf_basic_" + params_tuic_1[i] + "_" + node_sel] = E("ss_basic_" + params_tuic_1[i]).value;
-		}
 		var tuicJson = read_tuic_node_json("ss_basic_tuic_json");
 		if (tuicJson === null) return false;
 		dbus["ssconf_basic_tuic_json_" + node_sel] = tuicJson;
