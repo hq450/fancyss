@@ -726,8 +726,11 @@ body[skin="TS"] select option {
 #app[skin] .ss_btn.xray-form-action:hover {display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;width:auto;height:26px;line-height:1;white-space:nowrap;padding:0 10px;}
 .xray-json-inline {display:flex;flex-direction:column;gap:8px;align-items:flex-start;min-width:0;}
 .xray-json-inline textarea {width:calc(100% - 2px);max-width:calc(100% - 2px);box-sizing:border-box;}
-.xray-json-inline #ss_node_table_xray_json {max-width:400px;}
+.xray-json-inline #ss_node_table_xray_json,
+.xray-json-inline #ss_node_table_tuic_json {max-width:400px;}
 .xray-json-inline .xray-form-action {margin-left:2px;}
+.xray-json-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:2px;}
+.xray-json-actions .xray-form-action {margin-left:0;}
 .xray-network-line,.xray-security-line {display:flex;gap:8px;align-items:center;min-width:0;}
 .xray-network-line select {min-width:6em;}
 .xdrive-field input {max-width:calc(100% - 14px);}
@@ -2091,6 +2094,67 @@ function fill_xdrive_json(id) {
 	}]}, null, 2);
 	field.focus();
 }
+//fancyss_tuic_1
+function build_tuic_json_actions(id) {
+	return '<div class="xray-json-actions">' +
+		'<button type="button" class="ss_btn xray-form-action" onclick="fill_tuic_json(\'' + id + '\', \'relay\')">插入 relay 示例</button>' +
+		'<button type="button" class="ss_btn xray-form-action" onclick="fill_tuic_json(\'' + id + '\', \'v2\')">插入 2.x 示例</button>' +
+		'<button type="button" class="ss_btn xray-form-action" onclick="fill_tuic_json(\'' + id + '\', \'v2-ech\')">插入 2.x ECH 示例</button>' +
+		'</div></div>';
+}
+function fill_tuic_json(id, kind) {
+	var field = E(id);
+	if (!field) return;
+	if ($.trim(field.value)) {
+		if (!confirm("当前 TUIC JSON 输入框已有内容，是否使用示例配置覆盖？")) {
+			return;
+		}
+	}
+	var sample;
+	if (kind == "relay") {
+		sample = {
+			relay: {
+				server: "example.com:443",
+				uuid: "00000000-0000-0000-0000-000000000000",
+				password: "your-password",
+				sni: "example.com",
+				congestion_control: "bbr",
+				alpn: ["h3"],
+				udp_relay_mode: "native",
+				zero_rtt_handshake: false
+			},
+			log_level: "warn"
+		};
+	} else {
+		var tls = {
+			sni: "example.com",
+			alpn: ["h3"]
+		};
+		if (kind == "v2-ech") {
+			tls.ech_config_list = "/koolshare/configs/fancyss/provider.ech";
+		}
+		sample = {
+			server: "example.com:443",
+			uuid: "00000000-0000-0000-0000-000000000000",
+			password: "your-password",
+			udp_relay_mode: "native",
+			zero_rtt_handshake: false,
+			tls: tls,
+			backend: {
+				mode: "quinn",
+				quinn: {
+					congestion_control: {
+						controller: "bbr"
+					}
+				}
+			},
+			log_level: "warn"
+		};
+	}
+	field.value = JSON.stringify(sample, null, 2);
+	field.focus();
+}
+//fancyss_tuic_2
 function build_node_derived_info(obj) {
 	if (!obj) {
 		return obj;
@@ -17167,7 +17231,7 @@ function toggleKeyMask(o, show){
 																		{ title: 'NaïveProxy 账户', data:{show:'naive_on'}, id:'ss_node_table_naive_user', type:'text', maxlen:'300', ph:'原文填写，HTTP Basic 用户名不能含冒号', style:'width:400px'},															//fancyss-full
 																		{ title: 'NaïveProxy 密码', data:{show:'naive_on'}, id:'ss_node_table_naive_pass', type:'text', maxlen:'300', style:'width:400px'},															//fancyss-full
 																		// tuic
-																		{ title: 'tuic client json', data:{show:'tuic_on'}, id:'ss_node_table_tuic_json', type:'textarea', rows:'18', ph:ph_tuic, style:'width:400px'},												//fancyss-full
+																		{ title: 'tuic client json', data:{show:'tuic_on'}, id:'ss_node_table_tuic_json', type:'textarea', rows:'18', ph:ph_tuic, prefix:'<div class="xray-json-inline">', suffix:build_tuic_json_actions('ss_node_table_tuic_json')}, //fancyss-full
 																		// anytls
 																		{ title: '服务器', data:{show:'anytls_on'}, id:'ss_node_table_anytls_server', type:'text', maxlen:'300', style:'width:400px'},
 																		{ title: '端口', data:{show:'anytls_on'}, id:'ss_node_table_anytls_port', type:'text', maxlen:'300', style:'width:400px', value: "443"},
@@ -17292,7 +17356,7 @@ function toggleKeyMask(o, show){
 															{ title: 'NaïveProxy 账户', id:'ss_basic_naive_user', data:{show:'naive_on'}, type:'text', maxlen:'300', ph:'原文填写，HTTP Basic 用户名不能含冒号'},																						//fancyss-full
 																{ title: 'NaïveProxy 密码', id:'ss_basic_naive_pass', data:{show:'naive_on'}, type:'text', maxlen:'300'},																						//fancyss-full
 																//tuic
-																{ title: 'tuic json', id:'ss_basic_tuic_json', data:{show:'tuic_on'}, type:'textarea', rows:'18', ph:ph_tuic},																					//fancyss-full
+																{ title: 'tuic json', id:'ss_basic_tuic_json', data:{show:'tuic_on'}, type:'textarea', rows:'18', ph:ph_tuic, prefix:'<div class="xray-json-inline">', suffix:build_tuic_json_actions('ss_basic_tuic_json')}, //fancyss-full
 																//anytls
 																{ title: '服务器', id:'ss_basic_anytls_server', data:{show:'anytls_on'}, type:'text', maxlen:'300'},
 																{ title: '端口', id:'ss_basic_anytls_port', data:{show:'anytls_on'}, type:'text', maxlen:'300', value: "443"},
