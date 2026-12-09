@@ -339,7 +339,7 @@ subprof_normalize_payload() {
 					(.ua.preset // .ua_preset // "default")
 					| tostring
 					| ascii_downcase
-					| if . == "curl" or . == "v2rayn" or . == "v2rayng" or . == "shadowrocket" then . else "default" end
+					| if . == "curl" or . == "v2rayn" or . == "v2rayng" or . == "shadowrocket" or . == "mihomo" or . == "clash_verge" or . == "singbox" then . else "default" end
 				),
 				custom: ((.ua.custom // .ua_custom // "") | tostring)
 			},

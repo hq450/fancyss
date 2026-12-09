@@ -6288,6 +6288,11 @@ sub_log_unsupported_scheme_once(){
 sub_log_unsupported_scheme_summary(){
 	local file="$1"
 	[ -s "${file}" ] || return 0
+	case "${SUB_PAYLOAD_KIND}" in
+	clash-yaml|sing-box-json|xray-json|v2ray-json)
+		return 0
+		;;
+	esac
 	awk -F '://' '
 		BEGIN {
 			supported["ss"] = 1
@@ -6301,10 +6306,17 @@ sub_log_unsupported_scheme_summary(){
 			supported["naive+https"] = 1
 			supported["naive+quic"] = 1
 			supported["anytls"] = 1
+			ignored["http"] = 1
+			ignored["https"] = 1
 		}
 		NF >= 2 {
 			scheme = $1
-			if (!(scheme in supported)) {
+			gsub(/^[ \t]+|[ \t\r]+$/, "", scheme)
+			if (scheme !~ /^[A-Za-z][A-Za-z0-9+.-]*$/) {
+				next
+			}
+			scheme_lc = tolower(scheme)
+			if (!(scheme_lc in supported) && !(scheme_lc in ignored)) {
 				cnt[scheme]++
 			}
 		}
@@ -7406,6 +7418,15 @@ get_ua(){
 	default)
 		echo -n "${FW_TYPE}|${FW_MOD}|${MODEL}|${fw_version}|${pkg_name}|${pkg_arch}|${pkg_type}|${pkg_vers}|curl|v2rayN"
 		;;
+	mihomo)
+		echo -n "mihomo/1.19.10"
+		;;
+	clash_verge)
+		echo -n "clash-verge/v2.4.0"
+		;;
+	singbox)
+		echo -n "sing-box/1.11.0"
+		;;
 	curl)
 		echo -n ""
 		;;
@@ -7426,9 +7447,244 @@ get_ua(){
 	#&flag=v2rayn
 }
 
+sub_auto_ua_cache_path(){
+	local cache_dir="/koolshare/configs/fancyss/subscribe_cache"
+	mkdir -p "${cache_dir}" >/dev/null 2>&1 || true
+	printf '%s/ua_%s.txt' "${cache_dir}" "${SUB_LINK_HASH}"
+}
+
+sub_http_status_is_ok(){
+	local header_file="$1"
+	local code=""
+	[ -s "${header_file}" ] || return 1
+	code="$(tr -d '\r' < "${header_file}" 2>/dev/null | awk '/^HTTP\/[0-9.]*[[:space:]]+[0-9][0-9][0-9]/ {c=$2} END {print c}')"
+	case "${code}" in
+	2??) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+sub_probe_payload_score(){
+	local body_file="$1"
+	local header_file="$2"
+	local size=0
+	local sample=""
+	local decoded=""
+	[ -s "${body_file}" ] || { echo 0; return 1; }
+	sub_http_status_is_ok "${header_file}" || { echo 0; return 1; }
+	size="$(wc -c < "${body_file}" 2>/dev/null | tr -d '[:space:]')"
+	[ -n "${size}" ] && [ "${size}" -ge 16 ] || { echo 0; return 1; }
+	sample="$(head -c 4096 "${body_file}" 2>/dev/null | tr -d '\000')"
+	if printf '%s' "${sample}" | grep -Eiq '<!DOCTYPE|<html|<head|<body'; then
+		echo 0
+		return 1
+	fi
+	if grep -Eq '^[[:space:]]*proxies[[:space:]]*:' "${body_file}" 2>/dev/null; then
+		echo 3
+		return 0
+	fi
+	if printf '%s' "${sample}" | grep -Eq '^[[:space:]]*(ss|ssr|vmess|vless|trojan|hysteria2|hy2|tuic|naive\+https|naive\+quic|anytls)://'; then
+		echo 2
+		return 0
+	fi
+	if printf '%s' "${sample}" | grep -q '"outbounds"'; then
+		echo 2
+		return 0
+	fi
+	decoded="$(head -c 4096 "${body_file}" 2>/dev/null | tr -d '\r\n[:space:]' | sed 's/-/+/g;s/_/\//g' | base64 -d 2>/dev/null | tr -d '\000')"
+	if [ -n "${decoded}" ] && printf '%s' "${decoded}" | grep -Eq '(ss|ssr|vmess|vless|trojan|hysteria2|hy2|tuic|naive\+https|naive\+quic|anytls)://|STATUS='; then
+		echo 2
+		return 0
+	fi
+	echo 0
+	return 1
+}
+
+sub_curl_fetch_with_ua(){
+	local url_encode="$1"
+	local ua="$2"
+	local net_mode="$3"
+	local out_body="$4"
+	local out_hdr="$5"
+	local max_time="${6:-8}"
+	rm -f "${out_body}" "${out_hdr}" >/dev/null 2>&1
+	set -- -sSk -L -D "${out_hdr}" --connect-timeout 5 -m "${max_time}"
+	[ -n "${ua}" ] && set -- "$@" --user-agent "${ua}"
+	[ "${net_mode}" = "proxy" ] && set -- "$@" -x socks5h://127.0.0.1:23456
+	run /tmp/curl-subscribe "$@" "${url_encode}" 2>/dev/null >"${out_body}"
+	return $?
+}
+
+sub_auto_ua_try_pass(){
+	local url_encode="$1"
+	local net_mode="$2"
+	local header_file="$(sub_header_file_path "${SUB_LINK_HASH:0:4}")"
+	local target_body="${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt"
+	local cache_file="$(sub_auto_ua_cache_path)"
+	local cached_ua=""
+	local first_ua="mihomo/1.19.10 clash.meta"
+	local used_cache="0"
+	local probe_dir="/tmp/fss_sub_ua_probe.$$"
+	local rc=1
+	local score=0
+
+	rm -rf "${probe_dir}" >/dev/null 2>&1
+	mkdir -p "${probe_dir}" >/dev/null 2>&1
+
+	if [ -s "${cache_file}" ]; then
+		cached_ua="$(head -n1 "${cache_file}" 2>/dev/null | tr -d '\r\n')"
+	fi
+	if [ -n "${cached_ua}" ]; then
+		first_ua="${cached_ua}"
+		used_cache="1"
+		echo_date "🪧自动检测优先复用上次成功 UA：${first_ua}"
+	else
+		echo_date "🪧自动检测首选 UA：${first_ua}"
+	fi
+
+	sub_curl_fetch_with_ua "${url_encode}" "${first_ua}" "${net_mode}" "${probe_dir}/0.body" "${probe_dir}/0.hdr" 8
+	rc=$?
+	score="$(sub_probe_payload_score "${probe_dir}/0.body" "${probe_dir}/0.hdr")"
+	if [ "${rc}" = "0" ] && [ "${score}" -gt 0 ]; then
+		mv -f "${probe_dir}/0.body" "${target_body}"
+		mv -f "${probe_dir}/0.hdr" "${header_file}"
+		SUB_LAST_DOWNLOAD_UA="${first_ua}"
+		printf '%s\n' "${first_ua}" > "${cache_file}" 2>/dev/null || true
+		rm -rf "${probe_dir}" >/dev/null 2>&1
+		return 0
+	fi
+
+	# If we received no HTTP header at all, the network path itself failed; don't fan out 8 probes on a dead route.
+	if [ "${rc}" != "0" ] && [ ! -s "${probe_dir}/0.hdr" ]; then
+		rm -rf "${probe_dir}" >/dev/null 2>&1
+		return 2
+	fi
+
+	if [ "${used_cache}" = "1" ]; then
+		echo_date "🔍上次缓存 UA 未获取到有效订阅，启动多 UA 并发探测..."
+	else
+		echo_date "🔍首选 UA 未获取到有效订阅，启动多 UA 并发探测..."
+	fi
+
+	local pids="" idx=0 cand=""
+	local cand_list="mihomo/1.19.10
+v2rayN/7.12.0
+Shadowrocket/2400
+clash-verge/v2.4.0
+sing-box/1.11.0
+v2rayNG/1.9.35
+ClashMetaForAndroid/2.11.0
+mihomo/1.19.10 clash.meta v2rayN/7.12.0 Shadowrocket/2400"
+
+	local old_ifs="${IFS}"
+	IFS='
+'
+	for cand in ${cand_list}; do
+		[ -n "${cand}" ] || continue
+		[ "${cand}" = "${first_ua}" ] && continue
+		idx=$((idx + 1))
+		printf '%s\n' "${cand}" > "${probe_dir}/${idx}.ua"
+		(
+			exec >/dev/null 2>&1
+			sub_curl_fetch_with_ua "${url_encode}" "${cand}" "${net_mode}" "${probe_dir}/${idx}.body" "${probe_dir}/${idx}.hdr" 8
+			printf '%s\n' "$?" > "${probe_dir}/${idx}.rc"
+		) 8>&- 9>&- &
+		pids="${pids} $!"
+	done
+	IFS="${old_ifs}"
+
+	local p=""
+	for p in ${pids}; do
+		wait "${p}" >/dev/null 2>&1 || true
+	done
+
+	local best_idx=0 best_score=0 best_size=0 i=1 c_rc=1 c_score=0 c_size=0
+	while [ "${i}" -le "${idx}" ]; do
+		c_rc=1
+		[ -f "${probe_dir}/${i}.rc" ] && read -r c_rc < "${probe_dir}/${i}.rc"
+		if [ "${c_rc}" = "0" ]; then
+			c_score="$(sub_probe_payload_score "${probe_dir}/${i}.body" "${probe_dir}/${i}.hdr")"
+			if [ "${c_score}" -gt 0 ]; then
+				c_size="$(wc -c < "${probe_dir}/${i}.body" 2>/dev/null | tr -d '[:space:]')"
+				[ -n "${c_size}" ] || c_size=0
+				if [ "${c_score}" -gt "${best_score}" ] || { [ "${c_score}" -eq "${best_score}" ] && [ "${c_size}" -gt "${best_size}" ]; }; then
+					best_idx="${i}"
+					best_score="${c_score}"
+					best_size="${c_size}"
+				fi
+			fi
+		fi
+		i=$((i + 1))
+	done
+
+	if [ "${best_idx}" -gt 0 ]; then
+		local win_ua=""
+		win_ua="$(head -n1 "${probe_dir}/${best_idx}.ua" 2>/dev/null | tr -d '\r\n')"
+		mv -f "${probe_dir}/${best_idx}.body" "${target_body}"
+		mv -f "${probe_dir}/${best_idx}.hdr" "${header_file}"
+		SUB_LAST_DOWNLOAD_UA="${win_ua}"
+		printf '%s\n' "${win_ua}" > "${cache_file}" 2>/dev/null || true
+		echo_date "🪧自动检测并发探测命中 UA：${win_ua}"
+		rm -rf "${probe_dir}" >/dev/null 2>&1
+		return 0
+	fi
+
+	rm -rf "${probe_dir}" >/dev/null 2>&1
+	return 1
+}
+
+download_by_curl_auto_ua(){
+	local url_encode="$1"
+	local pass_rc=1
+	echo_date "⬇️使用curl下载订阅（UA自动检测）..."
+	SUB_LAST_DOWNLOAD_TOOL="curl"
+	SUB_LAST_DOWNLOAD_PATH="shell"
+	if [ ! -L "/tmp/curl-update" ];then
+		ln -sf /koolshare/bin/curl-fancyss /tmp/curl-subscribe
+	fi
+	if [ "${SUB_BY_PROXY}" == "0" ]; then
+		SUB_LAST_DOWNLOAD_MODE="direct"
+		echo_date "➡️通过本地网络直连探测订阅..."
+		sub_auto_ua_try_pass "${url_encode}" "direct"
+		pass_rc=$?
+		[ "${pass_rc}" = "0" ] && return 0
+		echo_date "❌️直连探测未获取到有效订阅！尝试使用当前节点代理探测..."
+		if fss_socks_listener >/dev/null; then
+			SUB_LAST_DOWNLOAD_MODE="proxy"
+			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
+			sub_auto_ua_try_pass "${url_encode}" "proxy"
+			return $?
+		else
+			echo_date "⚠️当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点工作异常，结束curl订阅下载！"
+			return 1
+		fi
+	elif [ "${SUB_BY_PROXY}" == "1" ]; then
+		if fss_socks_listener >/dev/null; then
+			SUB_LAST_DOWNLOAD_MODE="proxy"
+			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
+			sub_auto_ua_try_pass "${url_encode}" "proxy"
+			return $?
+		else
+			echo_date "⚠️当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点工作异常，改用常规网络下载..."
+			return 1
+		fi
+	elif [ "${SUB_BY_PROXY}" == "2" ]; then
+		SUB_LAST_DOWNLOAD_MODE="direct"
+		echo_date "⬇️使用常规网络探测订阅..."
+		sub_auto_ua_try_pass "${url_encode}" "direct"
+		return $?
+	fi
+	return 1
+}
+
 download_by_curl(){
 	local url_encode="$1"
 	local header_file="$(sub_header_file_path "${SUB_LINK_HASH:0:4}")"
+
+	if [ "${SUB_ACTIVE_UA_MODE}" = "auto" ]; then
+		download_by_curl_auto_ua "${url_encode}"
+		return $?
+	fi
 	
 	echo_date "⬇️使用curl下载订阅..."
 	local UA=$(get_ua)

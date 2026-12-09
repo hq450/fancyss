@@ -1,6 +1,8 @@
 fancyss Changelog
 
 3.6.1（20261209）
+   - add	订阅配置开放“UA 自动检测”模式（新增订阅默认启用）并补齐 `Mihomo / clash.meta`、`Clash Verge`、`sing-box` 预设：优先复用上次成功的 UA 或首选 `mihomo/1.19.10 clash.meta`，若机场拒收或返回非有效内容则自动并发探测多组主流客户端 UA 并优先择优采用 Clash YAML，命中后自动缓存复用。
+   - fix	修复 Clash YAML 订阅节点名或 `nameserver` 中包含 `https://` 网址时，日志误将 YAML 片段统计为大量“不支持节点”的问题。
    - update	`smartdns` 升级至 `Release48.5`（`1.2026.11.20-0147`），新增 HTTP/2、HTTP/3（`server-http3`）与 TCP-SYN ping 支持，降低域名规则内存占用，并修复多项 QUIC/HTTP2/HTTP3 稳定性与崩溃问题。
    - update	`chinadns-ng` 升级至 `2026.12.09` 并新增原生 DoH（`https://`）上游支持（复用 wolfSSL，UPX 体积仅增约 7 KB）；当机场专属 DNS 支持 DoH / DoT / TCP / UDP 时直接由 `chinadns-ng` 原生接管，不再强制切换主 DNS 到 `smartdns`，仅在遇到 DoQ 等暂不支持协议时启动极简旁路 `smartdns` 转发。
    - add	新增通用 Clash `proxy-server-nameserver` 机场专属 DNS 自动识别：订阅 Clash YAML 时自动提取其中的私有/自定义节点域名 DNS（自动过滤常见公共 DNS），不再局限于硬编码机场列表，解决采用私有节点 DNS 的机场（如 AnyTLS 等节点）启动和延迟测速全部 timeout 的问题。
