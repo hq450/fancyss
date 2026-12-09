@@ -7474,6 +7474,9 @@ sub_probe_payload_score(){
 	local size=0
 	local sample=""
 	local decoded=""
+	local sub_tool_bin=""
+	local summary=""
+	local node_count=""
 	[ -s "${body_file}" ] || { echo 0; return 1; }
 	sub_http_status_is_ok "${header_file}" || { echo 0; return 1; }
 	size="$(wc -c < "${body_file}" 2>/dev/null | tr -d '[:space:]')"
@@ -7483,20 +7486,40 @@ sub_probe_payload_score(){
 		echo 0
 		return 1
 	fi
-	if grep -Eq '^[[:space:]]*proxies[[:space:]]*:' "${body_file}" 2>/dev/null; then
-		echo 3
-		return 0
+	sub_tool_bin="$(pick_sub_tool 2>/dev/null || true)"
+	if [ -n "${sub_tool_bin}" ]; then
+		summary="$("${sub_tool_bin}" summary --input "${body_file}" 2>/dev/null || true)"
+		if [ -n "${summary}" ]; then
+			node_count="$(printf '%s' "${summary}" | sed -n 's/.*"node_count":\([0-9][0-9]*\).*/\1/p')"
+			if [ -n "${node_count}" ] && [ "${node_count}" -gt 0 ]; then
+				echo $((100 + node_count))
+				return 0
+			fi
+			echo 0
+			return 1
+		fi
+		# sub-tool returned UnsupportedInputKind: allow JSON outbounds (e.g. Xray/XDRIVE/sing-box JSON)
+		if printf '%s' "${sample}" | grep -q '"outbounds"'; then
+			echo 2
+			return 0
+		fi
+		echo 0
+		return 1
 	fi
 	if printf '%s' "${sample}" | grep -Eq '^[[:space:]]*(ss|ssr|vmess|vless|trojan|hysteria2|hy2|tuic|naive\+https|naive\+quic|anytls)://'; then
-		echo 2
-		return 0
-	fi
-	if printf '%s' "${sample}" | grep -q '"outbounds"'; then
-		echo 2
+		echo 3
 		return 0
 	fi
 	decoded="$(head -c 4096 "${body_file}" 2>/dev/null | tr -d '\r\n[:space:]' | sed 's/-/+/g;s/_/\//g' | base64 -d 2>/dev/null | tr -d '\000')"
 	if [ -n "${decoded}" ] && printf '%s' "${decoded}" | grep -Eq '(ss|ssr|vmess|vless|trojan|hysteria2|hy2|tuic|naive\+https|naive\+quic|anytls)://|STATUS='; then
+		echo 3
+		return 0
+	fi
+	if grep -Eq '^[[:space:]]*proxies[[:space:]]*:' "${body_file}" 2>/dev/null && grep -Eq 'server[[:space:]]*:' "${body_file}" 2>/dev/null; then
+		echo 2
+		return 0
+	fi
+	if printf '%s' "${sample}" | grep -q '"outbounds"'; then
 		echo 2
 		return 0
 	fi
@@ -7526,7 +7549,7 @@ sub_auto_ua_try_pass(){
 	local target_body="${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt"
 	local cache_file="$(sub_auto_ua_cache_path)"
 	local cached_ua=""
-	local first_ua="mihomo/1.19.10 clash.meta"
+	local first_ua="v2rayN/7.12.0"
 	local used_cache="0"
 	local probe_dir="/tmp/fss_sub_ua_probe.$$"
 	local rc=1
@@ -7578,6 +7601,7 @@ clash-verge/v2.4.0
 sing-box/1.11.0
 v2rayNG/1.9.35
 ClashMetaForAndroid/2.11.0
+mihomo/1.19.10 clash.meta
 mihomo/1.19.10 clash.meta v2rayN/7.12.0 Shadowrocket/2400"
 
 	local old_ifs="${IFS}"
