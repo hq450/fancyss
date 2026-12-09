@@ -16774,15 +16774,24 @@ function toggleKeyMask(o, show){
 											  "http://www.google.com.tw"
 											 ];
 								var curl = [
+											  "http://connectivitycheck.platform.hicloud.com/generate_204",
+											  "http://connectivitycheck.platform.hihonorcloud.com/generate_204",
+											  "http://connectivitycheck.cbg-app.huawei.com/generate_204",
+											  "http://connect.rom.miui.com/generate_204",
+											  "http://wifi.vivo.com.cn/generate_204",
+											  "http://conn1.oppomobile.com/generate_204",
+											  "http://conn2.oppomobile.com/generate_204",
+											  "http://connectivity.samsung.com.cn/generate_204",
+											  "http://www.qualcomm.cn/generate_204",
+											  "http://www.google.cn/generate_204",
+											  "http://developers.google.cn/generate_204",
+											  "http://g.cn/generate_204",
+											  "http://www.265.com/generate_204",
 											  "http://www.baidu.com",
 											  "http://www.sina.com",
 											  "http://www.weibo.com",
 											  "http://www.163.com",
-											  "http://connect.rom.miui.com/generate_204",
-											  "http://connectivitycheck.platform.hicloud.com/generate_204",
-											  "http://wifi.vivo.com.cn/generate_204",
 											  "http://www.apple.com/library/test/success.html",
-											  "http://connect.rom.miui.com/generate_204",
 											  "http://www.msftconnecttest.com/connecttest.txt"
 											 ];
 								var lt_cru = [
