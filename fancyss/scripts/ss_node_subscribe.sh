@@ -2207,8 +2207,8 @@ sub_log_protocol_counts(){
 	[ -n "${raw}" ] || raw=0
 	[ -n "${total}" ] || total=0
 	echo_date "😀初步解析成功！共获得${raw}个节点！"
-	if [ "${total}" -eq "0" ] && [ "${pkg_type}" != "full" ] && [ $((tuic + naive + anytls)) -gt "0" ];then
-		echo_date "⚠️当前插件为lite版本，订阅中的TUIC/NaïveProxy/AnyTLS节点均为full版专属，无法导入！"
+	if [ "${total}" -eq "0" ] && [ "${pkg_type}" != "full" ] && [ $((tuic + naive)) -gt "0" ];then
+		echo_date "⚠️当前插件为lite版本，订阅中的TUIC/NaïveProxy节点均为full版专属，无法导入！"
 		return 1
 	fi
 	if [ "${total}" -lt "${raw}" ];then
@@ -2224,8 +2224,8 @@ sub_log_protocol_counts(){
 	[ "${tuic}" -gt "0" ] && echo_date "🟫tuic节点：${tuic}个"
 	[ "${naive}" -gt "0" ] && echo_date "🟧Naïve节点：${naive}个"
 	[ "${anytls}" -gt "0" ] && echo_date "🟨AnyTLS节点：${anytls}个"
-	if [ "${pkg_type}" != "full" ] && [ $((tuic + naive + anytls)) -gt "0" ];then
-		echo_date "⚠️当前插件为lite版本，TUIC/NaïveProxy/AnyTLS节点会被跳过。"
+	if [ "${pkg_type}" != "full" ] && [ $((tuic + naive)) -gt "0" ];then
+		echo_date "⚠️当前插件为lite版本，TUIC/NaïveProxy节点会被跳过。"
 	fi
 	return 0
 }
@@ -8084,11 +8084,7 @@ get_online_rule_now(){
 				fi
 				;;
 			anytls)
-				if [ "${pkg_type}" == "full" ];then
-					add_anytls_node "${node_info}" 1
-				else
-					echo_date "⛔当前为lite版本，跳过AnyTLS节点！"
-				fi
+				add_anytls_node "${node_info}" 1
 				;;
 			*)
 				if [ -n "${node_type}" ];then
@@ -8502,11 +8498,7 @@ start_offline_update() {
 			fi
 			;;
 		anytls)
-			if [ "${pkg_type}" == "full" ];then
-				add_anytls_node "${node_info}" 2
-			else
-				echo_date "⚠️当前为lite版本，跳过AnyTLS离线节点。"
-			fi
+			add_anytls_node "${node_info}" 2
 			;;
 		*)
 			sub_log_unsupported_scheme_once "${node_type}"

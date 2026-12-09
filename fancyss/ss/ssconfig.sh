@@ -5430,7 +5430,7 @@ start_anytls(){
 		echo_date "重要提醒！！"
 		echo_date ""
 		echo_date "检测到你需要使用AnyTLS！但是当前/koolshare/bin目录下缺少anytls-zig二进制文件！"
-		echo_date "请安装fancyss full版本，或确认对应平台的anytls-zig已经正确安装。"
+		echo_date "请重新安装最新插件，或确认对应平台的anytls-zig已经正确安装。"
 		echo_date "当前平台：${pkg_arch}"
 		echo_date ""
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"

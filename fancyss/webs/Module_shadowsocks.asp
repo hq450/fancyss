@@ -2050,9 +2050,9 @@ function build_node_derived_info(obj) {
 			}
 		} catch (e) {}
 	}
-	if (obj["type"] == "9" && obj["anytls_server"]) {	//fancyss-full
-		obj["server"] = obj["anytls_server"];	//fancyss-full
-	}	//fancyss-full
+	if (obj["type"] == "9" && obj["anytls_server"]) {
+		obj["server"] = obj["anytls_server"];
+	}
 	var jsonField = "";
 	if (obj["v2ray_use_json"] == "1" && obj["v2ray_json"]) {
 		jsonField = obj["v2ray_json"];
@@ -2380,9 +2380,9 @@ function get_shunt_node_block_message(nodeId) {
 	case "hysteria2":
 		typeLabel = "Hysteria2";
 		break;
-	case "anytls":	//fancyss-full
-		typeLabel = "AnyTLS";	//fancyss-full
-		break;	//fancyss-full
+	case "anytls":
+		typeLabel = "AnyTLS";
+		break;
 	}
 	return typeLabel + "协议节点暂不支持xray分流，请选择其它节点或者使用其它分流模式！";
 }
@@ -2625,9 +2625,9 @@ function get_shunt_target_node_label(nodeId) {
 	case "8":
 		typeText = "Hysteria2";
 		break;
-	case "9":	//fancyss-full
-		typeText = "AnyTLS";	//fancyss-full
-		break;	//fancyss-full
+	case "9":
+		typeText = "AnyTLS";
+		break;
 	default:
 		typeText = "节点";
 	}
@@ -4416,8 +4416,8 @@ function get_node_type_title_tag(c) {
 			return "tuic";
 		case "8":
 			return "hy2";
-		case "9":	//fancyss-full
-			return "AnyTLS";	//fancyss-full
+		case "9":
+			return "AnyTLS";
 		default:
 			return "";
 	}
@@ -6037,7 +6037,7 @@ function render_subscription_manager_body() {
 		html += '<div class="submgr-toolbar"><div class="submgr-toolbar-note">粘贴分享链接、完整 XDRIVE 客户端 JSON，或选择 JSON 文件。此处保存为本地节点。</div></div>';
 		html += '<div class="submgr-uri-box"><textarea id="submgr_uri_input" placeholder="粘贴 XDRIVE JSON 或填入 ss://、ssr://、vmess://、vless://、trojan://、hy2://、hysteria2://、tuic://、naive+https://、naive+quic://、anytls:// 等链接，支持多行。"></textarea><label>选择 JSON 文件 <input type="file" accept=".json,application/json" onchange="readXdriveImportFile(this)"></label></div>';
 	} else if (subscribeManagerActiveTab == "file") {
-		html += '<div class="submgr-toolbar-note">从 Clash / Mihomo 的 proxies 导入本地节点，重复项跳过。YAML 支持 SS、Trojan' + (PKG_TYPE == "full" ? "、AnyTLS" : "") + '，文本文件支持分享链接。</div>';
+		html += '<div class="submgr-toolbar-note">从 Clash / Mihomo 的 proxies 导入本地节点，重复项跳过。YAML 支持 SS、Trojan、AnyTLS，文本文件支持分享链接。</div>';
 		html += '<label class="submgr-file-drop" ondragover="event.preventDefault();this.classList.add(\'is-over\')" ondragleave="this.classList.remove(\'is-over\')" ondrop="event.preventDefault();this.classList.remove(\'is-over\');select_subscription_file(event.dataTransfer.files)">';
 		html += '<strong id="submgr_filename">选择文件或拖到此处</strong><span>.yaml / .yml / .txt，最多 4 MiB</span>';
 		html += '<input type="file" accept=".yaml,.yml,.txt" aria-label="选择本地节点文件" onchange="select_subscription_file(this.files);this.value=\'\'"></label>';
@@ -7162,10 +7162,10 @@ function conf2obj(obj, action) {
 			el.value = Base64.decode(obj[field]);	//fancyss-full
 			continue;								//fancyss-full
 		}											//fancyss-full
-		if (field == "ss_basic_anytls_pass") {		//fancyss-full
-			el.value = decode_legacy_anytls_pass_if_needed(obj[field]);	//fancyss-full
-			continue;								//fancyss-full
-		}											//fancyss-full
+		if (field == "ss_basic_anytls_pass") {
+			el.value = decode_legacy_anytls_pass_if_needed(obj[field]);
+			continue;
+		}
 		// base64_decode then format json then fill
 		if (field == "ss_basic_v2ray_json" || field == "ss_basic_xray_json") {
 			el.value = field == "ss_basic_xray_json" ? Base64.decode(obj[field]) : do_js_beautify(Base64.decode(obj[field]));
@@ -7327,15 +7327,13 @@ function refresh_options() {
 				text: "【hysteria2】" + group_tag + c.name
 			}));
 		}
-		//fancyss_anytls_1
-		else if(c.type == "9"){																								//fancyss-full
-			//anytls																										//fancyss-full
-			option0.append($("<option>", {																					//fancyss-full
-				value: field,																								//fancyss-full
-				text: "【AnyTLS】" + group_tag + c.name																		//fancyss-full
-			}));																											//fancyss-full
-		}																													//fancyss-full
-		//fancyss_anytls_2
+		else if(c.type == "9"){
+			//anytls
+			option0.append($("<option>", {
+				value: field,
+				text: "【AnyTLS】" + group_tag + c.name
+			}));
+		}
 	}
 	option0.val(get_saved_current_node_id() || get_first_node_id());
 	option3.val(get_failover_node_id() || get_first_node_id());
@@ -7840,7 +7838,6 @@ function save() {
 			dbus["ssconf_basic_hy2_ai_" + node_sel] = E("ss_basic_hy2_ai").checked ? '1' : '';
 			dbus["ssconf_basic_hy2_tfo_" + node_sel] = E("ss_basic_hy2_tfo").checked ? '1' : '';
 		}
-		// fancyss_anytls_1
 		if (node_type == "9" ){
 			var params_anytls_1 = ["anytls_server", "anytls_port", "anytls_sni"];
 			for (var i = 0; i < params_anytls_1.length; i++) {
@@ -7849,7 +7846,6 @@ function save() {
 			dbus["ssconf_basic_anytls_pass_" + node_sel] = E("ss_basic_anytls_pass").value;
 			dbus["ssconf_basic_anytls_ai_" + node_sel] = E("ss_basic_anytls_ai").checked ? '1' : '0';
 		}
-		// fancyss_anytls_2
 		}
 	//---------------------------------------------------------------
 	if (get_node_storage_schema() == 2) {
@@ -8420,7 +8416,7 @@ function getNodeCtx() {
 	ctx.trojan_on = (save_flag == "trojan");
 	ctx.naive_on = (save_flag == "naive");		//fancyss-full
 	ctx.tuic_on = (save_flag == "tuic");		//fancyss-full
-	ctx.anytls_on = (save_flag == "anytls");		//fancyss-full
+	ctx.anytls_on = (save_flag == "anytls");
 	ctx.hy2_on = (save_flag == "hysteria2");
 
 	ctx.v_json_on = ctx.v2ray_on && getFieldChecked("ss_node_table_v2ray_use_json");
@@ -8507,7 +8503,7 @@ function verifyFields(r) {
 	var trojan_on = false;
 	var naive_on = false;	//fancyss-full
 	var tuic_on = false;	//fancyss-full
-	var anytls_on = false;	//fancyss-full
+	var anytls_on = false;
 	var hy2_on = false;
 	var node_type = get_node_type(node_sel) || "0";
 	if (node_type == "0") {
@@ -8519,7 +8515,7 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = false;	//fancyss-full
 			var tuic_on = false;	//fancyss-full
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = false;
 	}
 	else if (node_type == "1") {
@@ -8531,7 +8527,7 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = false;	//fancyss-full
 			var tuic_on = false;	//fancyss-full
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = false;
 	}
 	else if (node_type == "3") {
@@ -8543,7 +8539,7 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = false;	//fancyss-full
 			var tuic_on = false;	//fancyss-full
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = false;
 	}
 	else if (node_type == "4") {
@@ -8555,7 +8551,7 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = false;	//fancyss-full
 			var tuic_on = false;	//fancyss-full
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = false;
 	}
 	else if (node_type == "5") {
@@ -8567,7 +8563,7 @@ function verifyFields(r) {
 			var trojan_on = true;
 			var naive_on = false;	//fancyss-full
 			var tuic_on = false;	//fancyss-full
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = false;
 	}
 	//fancyss_naive_1
@@ -8580,7 +8576,7 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = true;
 			var tuic_on = false;
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = false;
 	}
 	//fancyss_naive_2
@@ -8593,7 +8589,7 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = false;
 			var tuic_on = true;
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = false;
 	}
 	//fancyss_tuic_2
@@ -8605,10 +8601,9 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = false;	//fancyss-full
 			var tuic_on = false;	//fancyss-full
-			var anytls_on = false;	//fancyss-full
+			var anytls_on = false;
 			var hy2_on = true;
 		}
-		//fancyss_anytls_1
 		else if (node_type == "9") {
 			var ss_on = false;
 			var ssr_on = false;
@@ -8617,10 +8612,9 @@ function verifyFields(r) {
 			var trojan_on = false;
 			var naive_on = false;	//fancyss-full
 			var tuic_on = false;	//fancyss-full
-			var anytls_on = true;	//fancyss-full
+			var anytls_on = true;
 			var hy2_on = false;
 		}
-		//fancyss_anytls_2
 	var v_json_on = E("ss_basic_v2ray_use_json").checked == true;
 	var v_json_off = E("ss_basic_v2ray_use_json").checked == false;
 	var v_http_on = E("ss_basic_v2ray_network").value == "tcp" && E("ss_basic_v2ray_headtype_tcp").value == "http";
@@ -8654,7 +8648,7 @@ function verifyFields(r) {
 			trojan_on: trojan_on,
 			naive_on: naive_on,  //fancyss-full
 			tuic_on: tuic_on,    //fancyss-full
-			anytls_on: anytls_on, //fancyss-full
+			anytls_on: anytls_on,
 			hy2_on: hy2_on,
 		basic_server_on: ss_on || ssr_on || (v2ray_on && v_json_off) || (xray_on && x_json_off) || trojan_on,
 		basic_pass_on: ss_on || ssr_on,
@@ -8946,7 +8940,7 @@ function tabclickhandler(_type) {
 	E('trojanTitle').className = "vpnClientTitle_td_unclick";
 	E('naiveTitle').className = "vpnClientTitle_td_unclick";	//fancyss-full
 	E('tuicTitle').className = "vpnClientTitle_td_unclick";		//fancyss-full
-	E('anytlsTitle').className = "vpnClientTitle_td_unclick";	//fancyss-full
+	E('anytlsTitle').className = "vpnClientTitle_td_unclick";
 	E('hy2Title').className = "vpnClientTitle_td_unclick";
 	if (_type == 0) {
 		save_flag = "shadowsocks";
@@ -8972,9 +8966,9 @@ function tabclickhandler(_type) {
 	} else if (_type == 8) {
 		save_flag = "hysteria2";
 		E('hy2Title').className = "vpnClientTitle_td_click";
-	} else if (_type == 9) {									//fancyss-full
-		save_flag = "anytls";									//fancyss-full
-		E('anytlsTitle').className = "vpnClientTitle_td_click";	//fancyss-full
+	} else if (_type == 9) {
+		save_flag = "anytls";
+		E('anytlsTitle').className = "vpnClientTitle_td_click";
 	} else {
 		save_flag = "shadowsocks";
 		E('ssTitle').className = "vpnClientTitle_td_click";
@@ -9108,7 +9102,6 @@ function add_ss_node_conf(flag) {
 			ns[p + "_hy2_tfo_" + node_id] = E("ss_node_table_hy2_tfo").checked ? '1' : '';
 			ns[p + "_type_" + node_id] = "8";
 		}
-		//fancyss_anytls_1
 		else if (flag == 'anytls') {
 			var params9 = ["mode", "name", "anytls_server", "anytls_port", "anytls_sni"];
 			for (var i = 0; i < params9.length; i++) {
@@ -9118,7 +9111,6 @@ function add_ss_node_conf(flag) {
 			ns[p + "_anytls_ai_" + node_id] = E("ss_node_table_anytls_ai").checked ? '1' : '';
 			ns[p + "_type_" + node_id] = "9";
 		}
-		//fancyss_anytls_2
 	if (get_node_storage_schema() == 2) {
 		var order = get_fss_node_ids();
 		order.push(String(node_id));
@@ -9642,6 +9634,7 @@ function edit_conf_table(o) {
 		E("naiveTitle").style.display = "none";		//fancyss-full
 		E("tuicTitle").style.display = "none";		//fancyss-full
 		E("hy2Title").style.display = "none";
+		E("anytlsTitle").style.display = "none";
 		$("#ssTitle").html("编辑ss节点");
 		tabclickhandler(0);		
 	}
@@ -9654,6 +9647,7 @@ function edit_conf_table(o) {
 		E("naiveTitle").style.display = "none";		//fancyss-full
 		E("tuicTitle").style.display = "none";		//fancyss-full
 		E("hy2Title").style.display = "none";
+		E("anytlsTitle").style.display = "none";
 		$("#ssrTitle").html("编辑SSR节点");
 		tabclickhandler(1);		
 	}
@@ -9666,6 +9660,7 @@ function edit_conf_table(o) {
 		E("naiveTitle").style.display = "none";		//fancyss-full
 		E("tuicTitle").style.display = "none";		//fancyss-full
 		E("hy2Title").style.display = "none";
+		E("anytlsTitle").style.display = "none";
 		$("#vmessTitle").html("编辑V2Ray账号");
 		tabclickhandler(3);
 	}
@@ -9678,6 +9673,7 @@ function edit_conf_table(o) {
 		E("naiveTitle").style.display = "none";		//fancyss-full
 		E("tuicTitle").style.display = "none";		//fancyss-full
 		E("hy2Title").style.display = "none";
+		E("anytlsTitle").style.display = "none";
 		$("#vlessTitle").html("编辑Xray账号");
 		tabclickhandler(4);
 	}
@@ -9690,6 +9686,7 @@ function edit_conf_table(o) {
 		E("naiveTitle").style.display = "none";		//fancyss-full
 		E("tuicTitle").style.display = "none";		//fancyss-full
 		E("hy2Title").style.display = "none";
+		E("anytlsTitle").style.display = "none";
 		$("#trojanTitle").html("编辑trojan账号");
 		tabclickhandler(5);
 	}
@@ -9703,6 +9700,7 @@ function edit_conf_table(o) {
 		E("naiveTitle").style.display = "";
 		E("tuicTitle").style.display = "none";
 		E("hy2Title").style.display = "none";
+		E("anytlsTitle").style.display = "none";
 		$("#naiveTitle").html("编辑NaïveProxy账号");
 		tabclickhandler(6);
 	}
@@ -9717,7 +9715,8 @@ function edit_conf_table(o) {
 		E("naiveTitle").style.display = "none";
 		E("tuicTitle").style.display = "";
 		E("hy2Title").style.display = "none";
-		$("#naiveTitle").html("编辑tuic账号");
+		E("anytlsTitle").style.display = "none";
+		$("#tuicTitle").html("编辑tuic账号");
 		tabclickhandler(7);
 	}
 	//fancyss_tuic_2
@@ -9726,28 +9725,27 @@ function edit_conf_table(o) {
 		E("ssrTitle").style.display = "none";
 		E("vmessTitle").style.display = "none";
 		E("vlessTitle").style.display = "none";
-		E("trojanTitle").style.display = "none";	//fancyss-full
+		E("trojanTitle").style.display = "none";
 		E("naiveTitle").style.display = "none";		//fancyss-full
-		E("tuicTitle").style.display = "none";
+		E("tuicTitle").style.display = "none";		//fancyss-full
 		E("hy2Title").style.display = "";
+		E("anytlsTitle").style.display = "none";
 			$("#hy2Title").html("编辑hysteria2账号");
 			tabclickhandler(8);
 		}
-		//fancyss_anytls_1
 		else if(c["type"] == "9"){
 			E("ssTitle").style.display = "none";
 			E("ssrTitle").style.display = "none";
 			E("vmessTitle").style.display = "none";
 			E("vlessTitle").style.display = "none";
 			E("trojanTitle").style.display = "none";
-			E("naiveTitle").style.display = "none";
-			E("tuicTitle").style.display = "none";
+			E("naiveTitle").style.display = "none";		//fancyss-full
+			E("tuicTitle").style.display = "none";		//fancyss-full
 			E("hy2Title").style.display = "none";
 			E("anytlsTitle").style.display = "";
 			$("#anytlsTitle").html("编辑AnyTLS账号");
 			tabclickhandler(9);
 		}
-		//fancyss_anytls_2
 	show_add_node_panel();
 	$("#cancel_Btn").css("margin-left", "10px");
 	$('#add_fancyss_node_title').html("修改节点");
@@ -9876,7 +9874,6 @@ function edit_ss_node_conf(flag) {
 			ns[p + "_hy2_tfo_" + edit_id] = E("ss_node_table_hy2_tfo").checked ? "1" : "";
 			ns[p + "_type_" + edit_id] = "8";
 		}
-		//fancyss_anytls_1
 		else if (flag == 'anytls') {
 			var params9 = ["mode", "name", "anytls_server", "anytls_port", "anytls_sni"];
 			for (var i = 0; i < params9.length; i++) {
@@ -9886,7 +9883,6 @@ function edit_ss_node_conf(flag) {
 			ns[p + "_anytls_ai_" + edit_id] = E("ss_node_table_anytls_ai").checked ? "1" : "";
 			ns[p + "_type_" + edit_id] = "9";
 		}
-		//fancyss_anytls_2
 	if (get_node_storage_schema() == 2) {
 		ns = $.extend(ns, build_schema2_upsert_fields(ns, edit_id, "manual", true));
 		strip_legacy_node_fields(ns, edit_id);
@@ -9938,11 +9934,11 @@ function edit_ss_node_conf(flag) {
 				E("ss_node_table_naive_user").value = "";		//fancyss-full
 				E("ss_node_table_naive_pass").value = "";		//fancyss-full
 				E("ss_node_table_tuic_json").value = "";		//fancyss-full
-				E("ss_node_table_anytls_server").value = "";	//fancyss-full
-				E("ss_node_table_anytls_port").value = "443";	//fancyss-full
-				E("ss_node_table_anytls_pass").value = "";		//fancyss-full
-				E("ss_node_table_anytls_sni").value = "";	//fancyss-full
-				E("ss_node_table_anytls_ai").checked = false;	//fancyss-full
+				E("ss_node_table_anytls_server").value = "";
+				E("ss_node_table_anytls_port").value = "443";
+				E("ss_node_table_anytls_pass").value = "";
+				E("ss_node_table_anytls_sni").value = "";
+				E("ss_node_table_anytls_ai").checked = false;
 				E("ss_node_table_hy2_server").value = "";
 			E("ss_node_table_hy2_port").value = "";
 			E("ss_node_table_hy2_hop_interval").value = "";
@@ -10467,8 +10463,8 @@ function get_node_display_type_label(c) {
 			return "tuic";
 		case "8":
 			return "hy2";
-		case "9":	//fancyss-full
-			return "AnyTLS";	//fancyss-full
+		case "9":
+			return "AnyTLS";
 		default:
 			return "unknown";
 	}
@@ -11062,7 +11058,7 @@ function get_node_card_protocol_class(c) {
 	if (label == "naïve" || label == "naive") return "proto-naive";
 	if (label == "tuic") return "proto-tuic";
 	if (label == "hy2" || label == "hysteria2") return "proto-hy2";
-	if (label == "anytls") return "proto-anytls";	//fancyss-full
+	if (label == "anytls") return "proto-anytls";
 	return "";
 }
 function select_node_card(nodeId) {
@@ -11336,21 +11332,19 @@ function refresh_html() {
 					html += '</td>';																					//fancyss-full
 				}																										//fancyss-full
 				//fancyss_naive_2
-				//fancyss_anytls_1
-				else if(c["type"] == 9)																					//fancyss-full
-				{																										//fancyss-full
+				else if(c["type"] == 9)
+				{
 					if(qrcodeEnabled){
-						html += '<td style="width:' + width[3] + ';cursor:pointer" class="node_server" id="server_' + c["node"] + '" title="' + c["anytls_server"] + '" onclick="makeQRcode(this)">';	//fancyss-full
+						html += '<td style="width:' + width[3] + ';cursor:pointer" class="node_server" id="server_' + c["node"] + '" title="' + c["anytls_server"] + '" onclick="makeQRcode(this)">';
 					}else if(serverDragable){
-						html += '<td style="width:' + width[3] + ';cursor:move" class="dragHandle node_server" id="server_' + c["node"] + '" title="' + c["anytls_server"] + '&#10;拖拽此处可移动节点">';	//fancyss-full
+						html += '<td style="width:' + width[3] + ';cursor:move" class="dragHandle node_server" id="server_' + c["node"] + '" title="' + c["anytls_server"] + '&#10;拖拽此处可移动节点">';
 					}else{
-						html += '<td style="width:' + width[3] + ';" class="node_server" id="server_' + c["node"] + '">';	//fancyss-full
+						html += '<td style="width:' + width[3] + ';" class="node_server" id="server_' + c["node"] + '">';
 					}
-					html += '<div style="display: none;" class="shadow2"></div>';										//fancyss-full
-					html += '<div class="server">' + c["anytls_server"] + '</div>';										//fancyss-full
-					html += '</td>';																					//fancyss-full
-				}																										//fancyss-full
-				//fancyss_anytls_2
+					html += '<div style="display: none;" class="shadow2"></div>';
+					html += '<div class="server">' + c["anytls_server"] + '</div>';
+					html += '</td>';
+				}
 				else
 			{
 				if(qrcodeEnabled){
@@ -11405,9 +11399,9 @@ function refresh_html() {
 				case '8' :
 					html +='hy2';
 					break;
-				case '9' :														//fancyss-full
-					html +='AnyTLS';											//fancyss-full
-					break;														//fancyss-full
+				case '9' :
+					html +='AnyTLS';
+					break;
 			}
 		
 		html +='</td>';
@@ -12137,37 +12131,37 @@ function build_hy2_standard_link(c) {
 	}
 	return uri;
 }
-function build_anytls_standard_link(c) {																	//fancyss-full
-	if (!c || !c["anytls_server"] || !c["anytls_pass"]) {													//fancyss-full
-		return 8;																						//fancyss-full
-	}																									//fancyss-full
-	var password = decode_legacy_anytls_pass_if_needed(c["anytls_pass"]);								//fancyss-full
-	if (!password) {																					//fancyss-full
-		return 8;																						//fancyss-full
-	}																									//fancyss-full
-	var params = [];																					//fancyss-full
-	append_share_query_param(params, "disable-reuse", c["anytls_no_reuse"]); //fancyss-full
-	append_share_query_param(params, "dial-timeout", c["anytls_dial_timeout"]); //fancyss-full
-	append_share_query_param(params, "idle-session-check-interval", c["anytls_idle_check"]); //fancyss-full
-	append_share_query_param(params, "idle-session-timeout", c["anytls_idle_timeout"]); //fancyss-full
-	append_share_query_param(params, "min-idle-session", c["anytls_min_idle"]); //fancyss-full
-	append_share_query_param(params, "sni", c["anytls_sni"]);											//fancyss-full
-	if (is_truthy_share_value(c["anytls_ai"])) {															//fancyss-full
-		append_share_query_param(params, "insecure", "1");												//fancyss-full
-	}																									//fancyss-full
-	var uri = "anytls://" + encodeURIComponent(password) + "@" + format_share_remote_host(c["anytls_server"]);	//fancyss-full
-	if (c["anytls_port"]) {																				//fancyss-full
-		uri += ":" + c["anytls_port"];																	//fancyss-full
-	}																									//fancyss-full
-	uri += "/";																							//fancyss-full
-	if (params.length) {																				//fancyss-full
-		uri += "?" + params.join("&");																	//fancyss-full
-	}																									//fancyss-full
-	if (c["name"]) {																					//fancyss-full
-		uri += "#" + encodeURIComponent(c["name"]);														//fancyss-full
-	}																									//fancyss-full
-	return uri;																							//fancyss-full
-}																										//fancyss-full
+function build_anytls_standard_link(c) {
+	if (!c || !c["anytls_server"] || !c["anytls_pass"]) {
+		return 8;
+	}
+	var password = decode_legacy_anytls_pass_if_needed(c["anytls_pass"]);
+	if (!password) {
+		return 8;
+	}
+	var params = [];
+	append_share_query_param(params, "disable-reuse", c["anytls_no_reuse"]);
+	append_share_query_param(params, "dial-timeout", c["anytls_dial_timeout"]);
+	append_share_query_param(params, "idle-session-check-interval", c["anytls_idle_check"]);
+	append_share_query_param(params, "idle-session-timeout", c["anytls_idle_timeout"]);
+	append_share_query_param(params, "min-idle-session", c["anytls_min_idle"]);
+	append_share_query_param(params, "sni", c["anytls_sni"]);
+	if (is_truthy_share_value(c["anytls_ai"])) {
+		append_share_query_param(params, "insecure", "1");
+	}
+	var uri = "anytls://" + encodeURIComponent(password) + "@" + format_share_remote_host(c["anytls_server"]);
+	if (c["anytls_port"]) {
+		uri += ":" + c["anytls_port"];
+	}
+	uri += "/";
+	if (params.length) {
+		uri += "?" + params.join("&");
+	}
+	if (c["name"]) {
+		uri += "#" + encodeURIComponent(c["name"]);
+	}
+	return uri;
+}
 function makeQRcode(node){
 	var id = $(node).attr("id");
 	var ids = id.split("_");
@@ -12241,9 +12235,9 @@ function makeQRcode(node){
 	else if(c["type"] == "8"){
 		var code = build_hy2_standard_link(c);
 	}
-	else if(c["type"] == "9"){																			//fancyss-full
-		var code = build_anytls_standard_link(c);														//fancyss-full
-	}																									//fancyss-full
+	else if(c["type"] == "9"){
+		var code = build_anytls_standard_link(c);
+	}
 	else{
 		var code = 4;
 	}
@@ -15440,7 +15434,7 @@ function reset_node_form() {
 	$("#naiveTitle").html("Naïve节点");
 	$("#tuicTitle").html("tuic节点");
 	$("#hy2Title").html("hysteria2节点");
-	$("#anytlsTitle").html("AnyTLS节点");		//fancyss-full
+	$("#anytlsTitle").html("AnyTLS节点");
 	E("ssTitle").style.display = "";
 	E("ssrTitle").style.display = "";
 	E("vmessTitle").style.display = "";
@@ -15449,7 +15443,7 @@ function reset_node_form() {
 	E("naiveTitle").style.display = "";			//fancyss-full
 	E("tuicTitle").style.display = "";			//fancyss-full
 	E("hy2Title").style.display = "";
-	E("anytlsTitle").style.display = "";			//fancyss-full
+	E("anytlsTitle").style.display = "";
 	E("add_node").style.display = "";
 	E("edit_node").style.display = "none";
 	E("continue_add").style.display = "";
@@ -16384,7 +16378,7 @@ function toggleKeyMask(o, show){
 														、<a href="https://github.com/klzgrad/naiveproxy" target="_blank"><em><u>NaïveProxy</u></em></a>	<!--fancyss-full-->
 														、<a href="https://github.com/EAimTY/tuic" target="_blank"><em><u>tuic</u></em></a>    				<!--fancyss-full-->
 														、<a href="https://github.com/apernet/hysteria" target="_blank"><em><u>Hysteria2</u></em></a>
-														、<a href="https://github.com/anytls/anytls-go" target="_blank"><em><u>AnyTLS</u></em></a>				<!--fancyss-full-->
+														、<a href="https://github.com/anytls/anytls-go" target="_blank"><em><u>AnyTLS</u></em></a>
 														的科学上网工具。
 														<a href="https://t.me/joinchat/AAAAAEC7pgV9vPdPcJ4dJw" target="_blank"><em>Telegram交流群</em></a>
 													</li>
@@ -16548,7 +16542,7 @@ function toggleKeyMask(o, show){
 																	<td width="11.111%" align="center" id="naiveTitle" onclick="tabclickhandler(6);">Naïve节点</td>		<!--fancyss-full-->
 																	<td width="11.111%" align="center" id="tuicTitle" onclick="tabclickhandler(7);">tuic节点</td>		<!--fancyss-full-->
 																	<td width="11.111%" align="center" id="hy2Title" onclick="tabclickhandler(8);">hysteria2节点</td>
-																	<td width="11.111%" align="center" id="anytlsTitle" onclick="tabclickhandler(9);">AnyTLS节点</td>		<!--fancyss-full-->
+																	<td width="11.111%" align="center" id="anytlsTitle" onclick="tabclickhandler(9);">AnyTLS节点</td>
 																	</tr>
 																</table>
 															</div>
@@ -16650,11 +16644,11 @@ function toggleKeyMask(o, show){
 																		// tuic
 																		{ title: 'tuic client json', data:{show:'tuic_on'}, id:'ss_node_table_tuic_json', type:'textarea', rows:'18', ph:ph_tuic, style:'width:400px'},												//fancyss-full
 																		// anytls
-																		{ title: '服务器', data:{show:'anytls_on'}, id:'ss_node_table_anytls_server', type:'text', maxlen:'300', style:'width:400px'},															//fancyss-full
-																		{ title: '端口', data:{show:'anytls_on'}, id:'ss_node_table_anytls_port', type:'text', maxlen:'300', style:'width:400px', value: "443"},													//fancyss-full
-																		{ title: '认证密码', data:{show:'anytls_on'}, id:'ss_node_table_anytls_pass', type:'text', maxlen:'300', style:'width:400px'},															//fancyss-full
-																		{ title: 'SNI（域名）', data:{show:'anytls_on'}, id:'ss_node_table_anytls_sni', type:'text', maxlen:'300', style:'width:400px'},															//fancyss-full
-																		{ title: '允许不安全', data:{show:'anytls_on'}, id:'ss_node_table_anytls_ai', type:'checkbox', func:'v', value: "false"},																//fancyss-full
+																		{ title: '服务器', data:{show:'anytls_on'}, id:'ss_node_table_anytls_server', type:'text', maxlen:'300', style:'width:400px'},
+																		{ title: '端口', data:{show:'anytls_on'}, id:'ss_node_table_anytls_port', type:'text', maxlen:'300', style:'width:400px', value: "443"},
+																		{ title: '认证密码', data:{show:'anytls_on'}, id:'ss_node_table_anytls_pass', type:'text', maxlen:'300', style:'width:400px'},
+																		{ title: 'SNI（域名）', data:{show:'anytls_on'}, id:'ss_node_table_anytls_sni', type:'text', maxlen:'300', style:'width:400px'},
+																		{ title: '允许不安全', data:{show:'anytls_on'}, id:'ss_node_table_anytls_ai', type:'checkbox', func:'v', value: "false"},
 																		// hy2
 																		{ title: '服务器', data:{show:'hy2_on'}, id:'ss_node_table_hy2_server', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px'},
 																		{ title: '端口', data:{show:'hy2_on'}, id:'ss_node_table_hy2_port', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px', value: "443"},
@@ -16775,11 +16769,11 @@ function toggleKeyMask(o, show){
 																//tuic
 																{ title: 'tuic json', id:'ss_basic_tuic_json', data:{show:'tuic_on'}, type:'textarea', rows:'18', ph:ph_tuic},																					//fancyss-full
 																//anytls
-																{ title: '服务器', id:'ss_basic_anytls_server', data:{show:'anytls_on'}, type:'text', maxlen:'300'},																		//fancyss-full
-																{ title: '端口', id:'ss_basic_anytls_port', data:{show:'anytls_on'}, type:'text', maxlen:'300', value: "443"},															//fancyss-full
-																{ title: '认证密码', id:'ss_basic_anytls_pass', data:{show:'anytls_on'}, type:'text', maxlen:'300'},																		//fancyss-full
-																{ title: 'SNI（域名）', id:'ss_basic_anytls_sni', data:{show:'anytls_on'}, type:'text'},																					//fancyss-full
-																{ title: '允许不安全', id:'ss_basic_anytls_ai', data:{show:'anytls_on'}, type:'checkbox', func:'v'},																		//fancyss-full
+																{ title: '服务器', id:'ss_basic_anytls_server', data:{show:'anytls_on'}, type:'text', maxlen:'300'},
+																{ title: '端口', id:'ss_basic_anytls_port', data:{show:'anytls_on'}, type:'text', maxlen:'300', value: "443"},
+																{ title: '认证密码', id:'ss_basic_anytls_pass', data:{show:'anytls_on'}, type:'text', maxlen:'300'},
+																{ title: 'SNI（域名）', id:'ss_basic_anytls_sni', data:{show:'anytls_on'}, type:'text'},
+																{ title: '允许不安全', id:'ss_basic_anytls_ai', data:{show:'anytls_on'}, type:'checkbox', func:'v'},
 																//hysteria2
 															{ title: '服务器', id:'ss_basic_hy2_server', data:{show:'hy2_on'}, type:'text', maxlen:'300'},
 															{ title: '端口', id:'ss_basic_hy2_port', data:{show:'hy2_on'}, type:'text', maxlen:'300'},

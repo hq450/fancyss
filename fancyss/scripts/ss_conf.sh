@@ -126,12 +126,12 @@ backup_tar(){
 	for _item in isutf8 obfs-local rss-local rss-redir smartdns dns_cache_mgr \
 		chinadns-ng sponge jq xray xapi-tool geotool sub-tool node-tool \
 		status-tool statusctl webtest-tool webtestctl curl-fancyss dnsclient \
-		sslocal websocketd
+		sslocal websocketd ipt2socks anytls-zig
 	do
 		backup_tar_copy_file "/koolshare/bin/${_item}" "${TARGET_FOLDER}/bin/"
 	done
 	if [ "${pkg_type}" != "lite" ];then
-		for _item in dohclient dohclient-cache v2ray haveged ipt2socks naive tuic-client anytls-zig hysteria2
+		for _item in dohclient dohclient-cache v2ray haveged naive tuic-client hysteria2
 		do
 			backup_tar_copy_file "/koolshare/bin/${_item}" "${TARGET_FOLDER}/bin/"
 		done
@@ -141,7 +141,7 @@ backup_tar(){
 	for _item in arrow-down.gif arrow-top.gif arrow-up.gif accountadd.png \
 		accountdelete.png accountedit.png edit.png icon-shadowsocks.png \
 		qrcode.png speed.png speed_blue.png ss-menu.js ss-admin.js ss-xdrive.js \
-		dns_servers.json.js shunt_manifest.json.js tablednd.js qrcode.js fancyss.css
+		dns_servers.json.js shunt_manifest.json.js tablednd.js qrcode.js fancyss.css flag-emoji.css
 	do
 		backup_tar_copy_file "/koolshare/res/${_item}" "${TARGET_FOLDER}/res/"
 	done
