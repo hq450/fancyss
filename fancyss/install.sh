@@ -1554,7 +1554,7 @@ estimate_reclaimable_jffs_kb() {
 	for name in \
 		icon-shadowsocks.png arrow-down.gif arrow-up.gif arrow-top.gif \
 		ss-menu.js ss-admin.js ss-xdrive.js qrcode.js tablednd.js \
-		shadowsocks.css fancyss.css all.png gfw.png chn.png game.png \
+		shadowsocks.css fancyss.css flag-emoji.css all.png gfw.png chn.png game.png \
 		accountadd.png accountdelete.png accountedit.png edit.png \
 		qrcode.png speed.png speed_blue.png dns_servers.json.js \
 		shunt_manifest.json.js
