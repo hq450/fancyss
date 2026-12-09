@@ -3528,9 +3528,14 @@ test_13_at(){
 	local targets_file="${TMP2}/targets_${mark}.table"
 	local hooks_dir="${TMP2}/hooks_${mark}"
 	local valid_nodes_file="${TMP2}/targets_${mark}.nodes"
-	local pid_file=""
-	local start_script=""
-	local stop_script=""
+	local batch_tsv="${TMP2}/conf/anytls_batch_${mark}.tsv"
+	local batch_json="${TMP2}/conf/anytls_batch_${mark}.json"
+	local batch_pid_file="${TMP2}/pids/anytls_batch_${mark}_anytls.pid"
+	local batch_pid=""
+	local last_port=""
+	local last_port_hex=""
+	local jq_bin=""
+	local sep="$(printf '\037')"
 	local socks5_port=""
 	local server_addr=""
 	local anytls_server=""
@@ -3538,9 +3543,8 @@ test_13_at(){
 	local anytls_pass=""
 	local anytls_sni=""
 	local anytls_ai="" extra_args=""
-	local sni_arg=""
-	local verify_arg=""
-	local pass_file=""
+	local insecure_flag="0"
+	local _w=0
 
 	case "${file}" in
 	/*)
@@ -3551,10 +3555,13 @@ test_13_at(){
 		;;
 	esac
 	[ -f "${file_path}" ] || return 0
-	max_threads="${WT_ANYTLS_THREADS}"
-	[ -n "${max_threads}" ] || max_threads=1
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	max_threads="${WT_XRAY_THREADS:-12}"
+	[ -n "${max_threads}" ] || max_threads=12
 	wt_set_batch_state_from_file "${file_path}" "loading..." ""
 	wt_prepare_protocol_targets_workspace "${targets_file}" "${valid_nodes_file}" "${hooks_dir}" || return 1
+	rm -f "${batch_tsv}" "${batch_json}" "${batch_pid_file}" >/dev/null 2>&1
+	: > "${batch_tsv}"
 
 	while read -r nu
 	do
@@ -3576,30 +3583,68 @@ test_13_at(){
 			continue
 		}
 		server_addr="$(wt_anytls_hostport "${anytls_server}" "${anytls_port}")"
-		pass_file="${TMP2}/conf/${nu}_anytls.pass"
-		printf '%s' "${anytls_pass}" > "${pass_file}"
-		sni_arg=""
-		[ -n "${anytls_sni}" ] && sni_arg=" -sni $(wt_shell_quote "${anytls_sni}")"
 		if [ "${anytls_ai}" = "1" ]; then
-			verify_arg=" --insecure"
+			insecure_flag="1"
 		else
-			verify_arg=" --verify"
+			insecure_flag="0"
 		fi
-		pid_file="${TMP2}/pids/anytls_${nu}.pid"
-		start_script="${hooks_dir}/${nu}.start.sh"
-		stop_script="${hooks_dir}/${nu}.stop.sh"
-		wt_write_pid_hook_scripts "${start_script}" "${stop_script}" "${pid_file}" "\"/koolshare/bin/anytls-zig\" -server $(wt_shell_quote "${server_addr}") --password-file $(wt_shell_quote "${pass_file}") -l $(wt_shell_quote "127.0.0.1:${socks5_port}")${sni_arg}${verify_arg}${extra_args}" || continue
-		wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "${start_script}" "${stop_script}" "${socks5_port}" "5000" || continue
+		printf '127.0.0.1:%s%s%s%s%s%s%s%s%s\n' \
+			"${socks5_port}" "${sep}" \
+			"${server_addr}" "${sep}" \
+			"${anytls_pass}" "${sep}" \
+			"${anytls_sni}" "${sep}" \
+			"${insecure_flag}" >> "${batch_tsv}"
+		last_port="${socks5_port}"
+		wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "" "" "" "" || continue
 	done < "${file_path}"
-	[ -s "${targets_file}" ] || return 0
+	[ -s "${targets_file}" ] && [ -s "${batch_tsv}" ] || return 0
+
+	"${jq_bin}" -Rs '
+		split("\n")
+		| map(select(length > 0) | split("\u001f"))
+		| map({
+			listen: .[0],
+			server: .[1],
+			password: .[2],
+			sni: .[3],
+			insecure: (.[4] == "1"),
+			reuse: true,
+			dial_timeout: 5
+		})
+		| {endpoints: .}
+	' "${batch_tsv}" > "${batch_json}" 2>/dev/null || {
+		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
+		rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}"
+		return 1
+	}
+
 	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
-	if wt_try_webtest_tool_targets_batch "${targets_file}" "${mark}" "${max_threads}"; then
-		rm -rf "${hooks_dir}"
+	/koolshare/bin/anytls-zig -c "${batch_json}" >/dev/null 2>&1 &
+	batch_pid=$!
+	printf '%s\n' "${batch_pid}" > "${batch_pid_file}"
+
+	last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)"
+	_w=0
+	while [ "${_w}" -lt 30 ]; do
+		kill -0 "${batch_pid}" 2>/dev/null || break
+		if [ -n "${last_port_hex}" ] && grep -q ":${last_port_hex} " /proc/net/tcp 2>/dev/null; then
+			break
+		fi
+		usleep 100000 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
+
+	if kill -0 "${batch_pid}" 2>/dev/null && wt_try_webtest_tool_targets_batch "${targets_file}" "${mark}" "${max_threads}"; then
+		kill "${batch_pid}" >/dev/null 2>&1 || true
+		wait "${batch_pid}" >/dev/null 2>&1 || true
+		rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}" "${batch_pid_file}"
 		return 0
 	fi
 
+	kill "${batch_pid}" >/dev/null 2>&1 || true
+	wait "${batch_pid}" >/dev/null 2>&1 || true
 	wt_mark_failed_from_nodes_file "${valid_nodes_file}"
-	rm -rf "${hooks_dir}"
+	rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}" "${batch_pid_file}"
 }
 
 creat_trojan_json(){
