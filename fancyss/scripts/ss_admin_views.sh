@@ -45,6 +45,11 @@ fss_admin_show_view() {
 			($wan|split("\n")) as $w | ($v6|split("\n")) as $v |
 			{"1":($w[0]//""),"2":($w[1]//""),v6_1:($v[0]//""),v6_2:($v[1]//"")}' ;;
 	rule-summary) jq -ce '(.date // "") as $d | {
+		date:$d,
+		generated_at:(.generated_at // 0),
+		dat:(.dat // {}),
+		site:(.site // {}),
+		ip:(.ip // {}),
 		gfwlist:{date:$d,count:(.site.gfw.total // 0)},
 		chnlist:{date:$d,count:(.site.cn.total // 0)},
 		chnroute:{date:$d,count:(.ip.cn.ipv4 // 0),count_ip:(.ip.cn.ipv4_ips // 0)}

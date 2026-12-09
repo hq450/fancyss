@@ -778,9 +778,9 @@ function openssHint(itemNum, flag) {
 		statusmenu += "<br /><br />需要清空电脑DNS缓存，才能立即看到效果。"
 		_caption = "IP/CIDR黑名单";
 	} else if (itemNum == 44) {
-		statusmenu = "shadowsocks规则更新包括了gfwlist模式中用到的<a href='https://github.com/hq450/fancyss/blob/master/rules/gfwlist.conf' target='_blank'><font color='#00F'><u>gfwlist</u></font></a>，在大陆白名单模式和游戏模式中用到的<a href='https://github.com/hq450/fancyss/blob/master/rules/chnroute.txt' target='_blank'><u><font color='#00F'>chnroute</font></u></a>和<a href='https://github.com/hq450/fancyss/blob/master/rules/chnlist.txt' target='_blank'><u><font color='#00F'>国内cdn名单</font></u></a>"
-		statusmenu += "<br />建议更新时间在凌晨闲时进行，以避免更新时重启ss服务器造成网络访问问题。"
-		_caption = "shadowsocks规则自动更新";
+		statusmenu = "规则更新会以整批事务方式同步 <a href='https://github.com/hq450/fancyss/tree/3.0/rules_ng2' target='_blank'><font color='#00F'><u>rules_ng2</u></font></a> 中的 <b>geosite.dat</b>（域名规则库）与 <b>geoip.dat</b>（IP 规则库），统一覆盖 gfwlist、chnlist、chnroute 及各分流分类规则，并经 MD5 与 geotool 校验后原子生效。"
+		statusmenu += "<br />建议将定时更新时间设在凌晨闲时，以避免更新后重载服务造成短暂网络中断。"
+		_caption = "规则定时更新";
 	} else if (itemNum == 47) {
 		width = "750px";
 		statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → settings → vnext → users → security】位置"

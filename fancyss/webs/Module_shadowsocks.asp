@@ -367,6 +367,44 @@ body .submgr-log-layer .layui-layer-btn a.submgr-log-close-disabled{background:#
 body .shunt-editor-layer .sslinks-login-mask{inset:43px 0 0;}
 body .submgr-log-layer .layui-layer-close.submgr-log-close-disabled{cursor:not-allowed !important;pointer-events:none !important;opacity:.28 !important;}
 body .shunt-editor-layer input,body .shunt-editor-layer select,body .shunt-editor-layer textarea{border-radius:5px !important;}
+.rule-summary-main{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;line-height:1.6;}
+.rule-summary-sep{color:#64748b;margin:0 2px;}
+.rule-summary-sub{margin-top:3px;font-size:11px;line-height:1.5;color:#9fb6d1;}
+.rule-summary-sub em{font-style:normal;color:#e2e8f0;font-weight:600;}
+.rule-detail-btn{display:inline-flex;align-items:center;margin-left:6px;padding:1px 8px;border-radius:4px;border:1px solid rgba(96,165,250,0.42);background:rgba(37,99,235,0.16);color:#93c5fd !important;font-size:11px;line-height:1.6;text-decoration:none !important;cursor:pointer;transition:background .15s ease,border-color .15s ease;}
+.rule-detail-btn:hover{background:rgba(37,99,235,0.3);border-color:rgba(147,197,253,0.7);color:#fff !important;}
+.rules-detail-shell{padding:14px 16px 12px;color:#e2e8f0;background:#090909;font-size:12px;}
+.rules-detail-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.08);}
+.rules-detail-tabs{display:inline-flex;gap:6px;}
+.rules-detail-tab{padding:5px 12px;border-radius:6px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.04);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s ease;}
+.rules-detail-tab:hover{background:rgba(255,255,255,0.09);color:#fff;}
+.rules-detail-tab.is-active{background:#2563eb;border-color:#2563eb;color:#fff;}
+.rules-detail-meta{font-size:11px;color:#94a3b8;display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.rules-detail-meta a{color:#60a5fa;text-decoration:none;}
+.rules-detail-meta a:hover{text-decoration:underline;}
+.rules-detail-search-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0 6px;}
+.rules-detail-search{width:220px;max-width:100%;height:28px;padding:0 10px;box-sizing:border-box;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:#f8fafc;font-size:12px;outline:none;}
+.rules-detail-search:focus{border-color:rgba(96,165,250,0.7);}
+.rules-detail-body{max-height:430px;overflow-y:auto;padding-top:8px;padding-right:4px;}
+.rules-detail-body::-webkit-scrollbar{width:7px;}
+.rules-detail-body::-webkit-scrollbar-thumb{border-radius:999px;background:rgba(148,163,184,0.35);}
+.rules-detail-section-title{margin:8px 0 6px;font-size:11px;font-weight:700;letter-spacing:0.4px;color:#93c5fd;}
+.rules-detail-section-title:first-child{margin-top:2px;}
+.rules-detail-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-bottom:10px;}
+.rules-detail-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:7px;border:1px solid rgba(255,255,255,0.07);background:rgba(255,255,255,0.03);}
+.rules-detail-item:hover{border-color:rgba(96,165,250,0.35);background:rgba(37,99,235,0.08);}
+.rules-detail-item-left{min-width:0;display:flex;align-items:baseline;gap:6px;overflow:hidden;}
+.rules-detail-cat{color:#f8fafc;font-family:Menlo,Monaco,Consolas,monospace;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap;}
+.rules-detail-cat:hover{color:#60a5fa;text-decoration:underline;}
+.rules-detail-desc{color:#94a3b8;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.rules-detail-count{color:#cbd5e1;font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap;}
+.rules-detail-table{width:100%;border-collapse:collapse;margin-top:4px;}
+.rules-detail-table th,.rules-detail-table td{padding:8px 10px;border-bottom:1px solid rgba(255,255,255,0.07);text-align:left;font-size:12px;}
+.rules-detail-table th{color:#94a3b8;font-weight:600;background:rgba(255,255,255,0.03);}
+.rules-detail-table td.num,.rules-detail-table th.num{text-align:right;font-variant-numeric:tabular-nums;}
+.rules-detail-subnote{font-size:11px;color:#94a3b8;margin-top:2px;}
+.rules-detail-empty{padding:24px 0;text-align:center;color:#94a3b8;}
+@media (max-width: 640px){.rules-detail-grid{grid-template-columns:1fr;}}
 @media (max-width: 900px){
 	.submgr-card-list{grid-template-columns:1fr;}
 	.submgr-shell{min-height:320px;max-height:520px;}
@@ -7523,14 +7561,11 @@ function save() {
 	  "ss_basic_dragable",
 	  "ss_basic_qrcode",
 	  "ss_basic_enable",
-	  "ss_basic_gfwlist_update",
 	  "ss_basic_tfo",
 	  "ss_basic_nonetcheck",
 	  "ss_basic_nochnipcheck",
 	  "ss_basic_nofrnipcheck",
 	  "ss_basic_noruncheck",
-	  "ss_basic_chnroute_update",
-	  "ss_basic_chnlist_update",
 	  "ss_basic_dns_hijack",
 	  "ss_basic_mcore",
 	  "ss_basic_shunt_hot_reload",
@@ -8827,7 +8862,6 @@ function update_visibility() {
 	var f = E("ss_basic_dig_opt").value;
 
 	showhide("ss_basic_rule_update_time", a);
-	showhide("update_choose", a);
 	showhide("ss_basic_node_update_day", b);
 	showhide("ss_basic_node_update_hr", b);
 	showhide("ss_basic_dig_opt_usr", f == "99");
@@ -13694,18 +13728,273 @@ function restart_dnsmaq() {
 		push_data("ss_conf.sh", "8", "");
 	}
 }
-function refresh_rule_counts() {
-	if (!E("rule_count_gfwlist")) return;
+var RULE_SUMMARY_CACHE = null;
+var RULE_DETAIL_LAYER_INDEX = null;
+var RULE_SITE_CORE_ORDER = ["gfw", "cn", "proxy", "block-list", "rotlist", "private", "cdn-test", "connectivity-check"];
+var RULE_SITE_LABELS = {
+	"gfw": "被墙域名 (gfwlist)",
+	"cn": "大陆直连域名 (chnlist)",
+	"proxy": "常见海外代理域名",
+	"block-list": "内置拦截域名",
+	"rotlist": "内置强制代理列表",
+	"private": "局域网与保留域名",
+	"cdn-test": "CDN 测速域名",
+	"connectivity-check": "网络连通性检测",
+	"ai": "AI 服务",
+	"apple": "Apple 国际服务",
+	"apple-cn": "Apple 中国直连",
+	"appletv": "Apple TV+",
+	"bilibili": "哔哩哔哩",
+	"bybit": "Bybit",
+	"cloudflare": "Cloudflare",
+	"cryptocurrency": "加密货币",
+	"discord": "Discord",
+	"disney": "Disney+",
+	"games": "海外游戏平台",
+	"github": "GitHub",
+	"google": "Google 国际服务",
+	"google-cn": "Google 中国服务",
+	"max": "Max / HBO",
+	"media": "海外流媒体合集",
+	"microsoft": "Microsoft 服务",
+	"netflix": "Netflix",
+	"networktest": "网络测速",
+	"openai": "OpenAI / ChatGPT",
+	"primevideo": "Amazon Prime Video",
+	"social-media": "海外社交平台",
+	"spotify": "Spotify",
+	"telegram": "Telegram",
+	"tiktok": "TikTok",
+	"trackerslist": "BT Tracker",
+	"twitter": "X / Twitter",
+	"youtube": "YouTube"
+};
+var RULE_IP_ORDER = ["cn", "private", "cloudflare", "telegram", "netflix", "twitter", "discord"];
+var RULE_IP_LABELS = {
+	"cn": "中国大陆 IP 段 (chnroute)",
+	"private": "内网 / 保留 IP 段",
+	"cloudflare": "Cloudflare CDN",
+	"telegram": "Telegram 服务",
+	"netflix": "Netflix 服务",
+	"twitter": "X / Twitter 服务",
+	"discord": "Discord 服务"
+};
+function format_rule_num(val) {
+	var n = Number(val);
+	if (!isFinite(n)) return "--";
+	var s = String(Math.round(n));
+	return s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+function format_rule_bytes(bytes) {
+	var n = Number(bytes);
+	if (!isFinite(n) || n <= 0) return "--";
+	if (n >= 1048576) return (n / 1048576).toFixed(2) + " MB";
+	if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+	return Math.round(n) + " B";
+}
+function render_rule_summary_rows(rules) {
+	if (!rules) return;
+	var dateText = rules.date || (rules.gfwlist && rules.gfwlist.date) || "";
+	var siteMap = rules.site || {};
+	var ipMap = rules.ip || {};
+	var datMap = rules.dat || {};
+	var siteKeys = Object.keys(siteMap);
+	var ipKeys = Object.keys(ipMap);
+	if (dateText) {
+		$("#rule_date_geosite").text(dateText);
+		$("#rule_date_geoip").text(dateText);
+	}
+	if (siteKeys.length) {
+		$("#rule_site_cats").text(siteKeys.length);
+	}
+	if (ipKeys.length) {
+		$("#rule_ip_cats").text(ipKeys.length);
+	}
+	if (datMap["geosite.dat"] && datMap["geosite.dat"].size) {
+		$("#rule_site_size").text(format_rule_bytes(datMap["geosite.dat"].size));
+	}
+	if (datMap["geoip.dat"] && datMap["geoip.dat"].size) {
+		$("#rule_ip_size").text(format_rule_bytes(datMap["geoip.dat"].size));
+	}
+	var gfwCount = (siteMap.gfw && siteMap.gfw.total) != null ? siteMap.gfw.total : (rules.gfwlist && rules.gfwlist.count);
+	var cnCount = (siteMap.cn && siteMap.cn.total) != null ? siteMap.cn.total : (rules.chnlist && rules.chnlist.count);
+	var proxyCount = siteMap.proxy && siteMap.proxy.total;
+	if (gfwCount != null) $("#rule_count_gfwlist").text(format_rule_num(gfwCount));
+	if (cnCount != null) $("#rule_count_chnlist").text(format_rule_num(cnCount));
+	if (proxyCount != null) $("#rule_count_proxy").text(format_rule_num(proxyCount));
+	var cnIp = ipMap.cn || {};
+	var cnV4 = cnIp.ipv4 != null ? cnIp.ipv4 : (rules.chnroute && rules.chnroute.count);
+	var cnV4Ips = cnIp.ipv4_ips != null ? cnIp.ipv4_ips : (rules.chnroute && rules.chnroute.count_ip);
+	var cnV6 = cnIp.ipv6;
+	if (cnV4 != null) $("#rule_count_chnroute").text(format_rule_num(cnV4));
+	if (cnV4Ips != null) $("#rule_chnroute_ips").text(format_rule_num(cnV4Ips));
+	if (cnV6 != null) $("#rule_count_chnroute6").text(format_rule_num(cnV6));
+}
+function refresh_rule_counts(doneCallback) {
+	if (!E("rule_date_geosite") && !doneCallback) return;
 	fssAdminRead("rule-summary", {success: function(text) {
 		var rules;
 		try { rules = JSON.parse(text); } catch (e) { return; }
-		["gfwlist", "chnlist", "chnroute"].forEach(function(key) {
-			if (!rules[key]) return;
-			$("#rule_count_" + key).text(addCommas(rules[key].count));
-			$("#rule_date_" + key).text(rules[key].date);
-		});
-		if (rules.chnroute) $("#rule_chnroute_ips").text(addCommas(rules.chnroute.count_ip));
+		RULE_SUMMARY_CACHE = rules;
+		render_rule_summary_rows(rules);
+		if (typeof doneCallback === "function") doneCallback(rules);
 	}});
+}
+function build_rules_detail_site_html(rules, keyword) {
+	var siteMap = (rules && rules.site) || {};
+	var keys = Object.keys(siteMap);
+	var q = String(keyword || "").trim().toLowerCase();
+	function matchKey(k) {
+		if (!q) return true;
+		var label = (RULE_SITE_LABELS[k] || "").toLowerCase();
+		return k.toLowerCase().indexOf(q) !== -1 || label.indexOf(q) !== -1;
+	}
+	var coreKeys = [];
+	var coreSet = {};
+	RULE_SITE_CORE_ORDER.forEach(function(k) {
+		coreSet[k] = true;
+		if (siteMap[k] && matchKey(k)) coreKeys.push(k);
+	});
+	var extraKeys = keys.filter(function(k) {
+		return !coreSet[k] && matchKey(k);
+	}).sort();
+	function renderGrid(list) {
+		var html = '<div class="rules-detail-grid">';
+		for (var i = 0; i < list.length; i++) {
+			var k = list[i];
+			var total = siteMap[k] && siteMap[k].total != null ? siteMap[k].total : 0;
+			var desc = RULE_SITE_LABELS[k] || "";
+			var url = "https://github.com/hq450/fancyss/blob/3.0/rules_ng2/site/" + encodeURIComponent(k) + ".txt";
+			html += '<div class="rules-detail-item">';
+			html += '<div class="rules-detail-item-left"><a class="rules-detail-cat" href="' + url + '" target="_blank">' + htmlEscape(k) + '</a>';
+			if (desc) html += '<span class="rules-detail-desc" title="' + htmlEscape(desc) + '">' + htmlEscape(desc) + '</span>';
+			html += '</div>';
+			html += '<span class="rules-detail-count">' + format_rule_num(total) + ' 条</span>';
+			html += '</div>';
+		}
+		html += '</div>';
+		return html;
+	}
+	var out = "";
+	if (coreKeys.length) {
+		out += '<div class="rules-detail-section-title">基础与系统规则（' + coreKeys.length + '）</div>' + renderGrid(coreKeys);
+	}
+	if (extraKeys.length) {
+		out += '<div class="rules-detail-section-title">分流与服务分类（' + extraKeys.length + '）</div>' + renderGrid(extraKeys);
+	}
+	if (!out) {
+		out = '<div class="rules-detail-empty">未找到匹配的域名规则分类</div>';
+	}
+	return out;
+}
+function build_rules_detail_ip_html(rules) {
+	var ipMap = (rules && rules.ip) || {};
+	var keys = Object.keys(ipMap);
+	if (!keys.length) {
+		return '<div class="rules-detail-empty">暂无 IP 规则分类数据</div>';
+	}
+	var ordered = [];
+	var seen = {};
+	RULE_IP_ORDER.forEach(function(k) {
+		if (ipMap[k]) { ordered.push(k); seen[k] = true; }
+	});
+	keys.filter(function(k) { return !seen[k]; }).sort().forEach(function(k) {
+		ordered.push(k);
+	});
+	var html = '<table class="rules-detail-table"><thead><tr><th>分类</th><th>说明</th><th class="num">IPv4 段</th><th class="num">IPv6 段</th><th class="num">合计</th></tr></thead><tbody>';
+	for (var i = 0; i < ordered.length; i++) {
+		var k = ordered[i];
+		var item = ipMap[k] || {};
+		var url = "https://github.com/hq450/fancyss/blob/3.0/rules_ng2/ip/" + encodeURIComponent(k) + ".txt";
+		var desc = RULE_IP_LABELS[k] || "-";
+		var extraNote = item.ipv4_ips ? '<div class="rules-detail-subnote">约 ' + (item.ipv4_ips / 100000000).toFixed(2) + ' 亿（' + format_rule_num(item.ipv4_ips) + ' 个 IP）</div>' : '';
+		html += '<tr>';
+		html += '<td><a class="rules-detail-cat" href="' + url + '" target="_blank">' + htmlEscape(k) + '</a></td>';
+		html += '<td>' + htmlEscape(desc) + extraNote + '</td>';
+		html += '<td class="num">' + format_rule_num(item.ipv4 || 0) + '</td>';
+		html += '<td class="num">' + format_rule_num(item.ipv6 || 0) + '</td>';
+		html += '<td class="num">' + format_rule_num(item.total || 0) + '</td>';
+		html += '</tr>';
+	}
+	html += '</tbody></table>';
+	return html;
+}
+function open_rules_detail_layer(rules, initialTab) {
+	if (!rules) return;
+	var activeTab = initialTab === "ip" ? "ip" : "site";
+	var siteCount = Object.keys(rules.site || {}).length;
+	var ipCount = Object.keys(rules.ip || {}).length;
+	var html = '<div class="rules-detail-shell">';
+	html += '<div class="rules-detail-bar">';
+	html += '<div class="rules-detail-tabs">';
+	html += '<button type="button" class="rules-detail-tab' + (activeTab === "site" ? ' is-active' : '') + '" data-tab="site">geosite.dat（' + siteCount + ' 分类）</button>';
+	html += '<button type="button" class="rules-detail-tab' + (activeTab === "ip" ? ' is-active' : '') + '" data-tab="ip">geoip.dat（' + ipCount + ' 分类）</button>';
+	html += '</div>';
+	html += '<div class="rules-detail-meta" id="rules_detail_meta"></div>';
+	html += '</div>';
+	html += '<div class="rules-detail-search-row" id="rules_detail_search_row" style="' + (activeTab === "site" ? '' : 'display:none;') + '">';
+	html += '<input type="text" id="rules_detail_search" class="rules-detail-search" placeholder="筛选分类名或说明，如 ai / google / cn">';
+	html += '<span style="font-size:11px;color:#94a3b8;">点击分类名可查看 GitHub 源规则</span>';
+	html += '</div>';
+	html += '<div class="rules-detail-body" id="rules_detail_body"></div>';
+	html += '</div>';
+	if (RULE_DETAIL_LAYER_INDEX !== null && typeof layer != "undefined" && layer.close) {
+		layer.close(RULE_DETAIL_LAYER_INDEX);
+	}
+	function renderModalTab(tab) {
+		activeTab = tab;
+		var datInfo = (rules.dat || {})[tab === "ip" ? "geoip.dat" : "geosite.dat"] || {};
+		var metaParts = [];
+		if (rules.date) metaParts.push('<span>版本：' + htmlEscape(rules.date) + '</span>');
+		if (datInfo.size) metaParts.push('<span>大小：' + format_rule_bytes(datInfo.size) + '</span>');
+		if (datInfo.md5) metaParts.push('<span title="MD5: ' + htmlEscape(datInfo.md5) + '">MD5：' + htmlEscape(String(datInfo.md5).slice(0, 8)) + '</span>');
+		metaParts.push('<a href="https://github.com/hq450/fancyss/tree/3.0/rules_ng2/' + (tab === "ip" ? "ip" : "site") + '" target="_blank">rules_ng2 源码 ↗</a>');
+		$("#rules_detail_meta").html(metaParts.join(""));
+		$(".rules-detail-tab").removeClass("is-active").filter('[data-tab="' + tab + '"]').addClass("is-active");
+		if (tab === "site") {
+			$("#rules_detail_search_row").show();
+			$("#rules_detail_body").html(build_rules_detail_site_html(rules, $("#rules_detail_search").val()));
+		} else {
+			$("#rules_detail_search_row").hide();
+			$("#rules_detail_body").html(build_rules_detail_ip_html(rules));
+		}
+	}
+	if (typeof layer != "undefined" && layer.open) {
+		RULE_DETAIL_LAYER_INDEX = layer.open({
+			type: 1,
+			title: "规则库分类明细（rules_ng2）",
+			skin: "shunt-editor-layer",
+			area: [$(window).width() < 760 ? "94%" : "760px", "auto"],
+			shadeClose: true,
+			closeBtn: 1,
+			content: html,
+			btn: ["关闭"],
+			success: function(layero, index) {
+				RULE_DETAIL_LAYER_INDEX = index;
+				renderModalTab(activeTab);
+				layero.find(".rules-detail-tab").off("click").on("click", function() {
+					renderModalTab($(this).attr("data-tab"));
+				});
+				layero.find("#rules_detail_search").off("input").on("input", function() {
+					if (activeTab === "site") {
+						$("#rules_detail_body").html(build_rules_detail_site_html(rules, $(this).val()));
+					}
+				});
+			},
+			end: function() {
+				RULE_DETAIL_LAYER_INDEX = null;
+			}
+		});
+	}
+}
+function show_rules_detail_modal(kind) {
+	if (RULE_SUMMARY_CACHE && RULE_SUMMARY_CACHE.site && RULE_SUMMARY_CACHE.ip) {
+		open_rules_detail_layer(RULE_SUMMARY_CACHE, kind);
+		return;
+	}
+	refresh_rule_counts(function(rules) {
+		open_rules_detail_layer(rules, kind);
+	});
 }
 function updatelist(arg) {
 	var dbus_post = {};
@@ -13713,9 +14002,6 @@ function updatelist(arg) {
 	if (arg == 1) {
 		dbus_post["ss_basic_rule_update"] = E("ss_basic_rule_update").value;
 		dbus_post["ss_basic_rule_update_time"] = E("ss_basic_rule_update_time").value;
-		dbus_post["ss_basic_gfwlist_update"] = E("ss_basic_gfwlist_update").checked ? '1' : '0';
-		dbus_post["ss_basic_chnroute_update"] = E("ss_basic_chnroute_update").checked ? '1' : '0';
-		dbus_post["ss_basic_chnlist_update"] = E("ss_basic_chnlist_update").checked ? '1' : '0';
 	}
 	push_data("ss_rule_update.sh", arg, dbus_post);
 }
@@ -14999,6 +15285,9 @@ function get_realtime_log() {
 				retArea.value = response.myReplace("XU6J03M6", " ");
 				E("ok_button").style.display = "";
 				retArea.scrollTop = retArea.scrollHeight;
+				if (db_ss["ss_basic_action"] == "8") {
+					refresh_rule_counts();
+				}
 				count_down_close();
 				submit_flag="0";
 				return {done: true};
@@ -17265,28 +17554,27 @@ function toggleKeyMask(o, show){
 														var chnn = addCommas('<% nvram_get("chnroute_ips"); %>');
 														var cdnn = addCommas('<% nvram_get("chnlist_numbers"); %>');
 														$('#table_rules').forms([
-															{ title: 'gfwlist 域名数量（被墙域名）', multi: [
-																{ suffix: '<em id="rule_count_gfwlist">'+ gfwl +'</em>&nbsp;条，版本：' },
-																{ suffix: '<a href="https://github.com/hq450/fancyss/blob/3.0/rules_ng2/site/gfw.txt" target="_blank">' },
-																{ suffix: '<i id="rule_date_gfwlist"><% nvram_get("update_gfwlist"); %></i></a>' },
+															{ title: 'geosite.dat 域名规则', multi: [
+																{ suffix: '<div class="rule-summary-main">' },
+																{ suffix: '<span>版本：<a href="https://github.com/hq450/fancyss/tree/3.0/rules_ng2/site" target="_blank"><i id="rule_date_geosite"><% nvram_get("update_gfwlist"); %></i></a></span>' },
+																{ suffix: '<span class="rule-summary-sep">｜</span><span>共 <em id="rule_site_cats">--</em> 个分类</span>' },
+																{ suffix: '<span class="rule-summary-sep">｜</span><span id="rule_site_size">--</span>' },
+																{ suffix: '<a href="javascript:void(0);" class="rule-detail-btn" onclick="show_rules_detail_modal(\'site\')">查看明细</a>' },
+																{ suffix: '</div>' },
+																{ suffix: '<div class="rule-summary-sub">核心：gfwlist <em id="rule_count_gfwlist">'+ gfwl +'</em> 条 · chnlist <em id="rule_count_chnlist">'+ cdnn +'</em> 条 · proxy <em id="rule_count_proxy">--</em> 条</div>' },
 															]},
-															{ title: 'chnlist 域名数量（大陆域名）', multi: [
-																{ suffix: '<em id="rule_count_chnlist">'+ cdnn +'</em>&nbsp;条，版本：' },
-																{ suffix: '<a href="https://github.com/hq450/fancyss/blob/3.0/rules_ng2/site/cn.txt" target="_blank">' },
-																{ suffix: '<i id="rule_date_chnlist"><% nvram_get("update_chnlist"); %></i></a>' },
-															]},
-															{ title: 'chnroute 大陆白名单IP段数量', multi: [
-																{ suffix: '<em id="rule_count_chnroute">'+ chnl +'</em>&nbsp;行，包含 <em id="rule_chnroute_ips">' + chnn + '</em>&nbsp;个ip地址，版本：' },
-																{ suffix: '<a href="https://github.com/hq450/fancyss/blob/3.0/rules_ng2/ip/cn.txt" target="_blank">' },
-																{ suffix: '<i id="rule_date_chnroute"><% nvram_get("update_chnroute"); %></i></a>' },
+															{ title: 'geoip.dat IP 规则', multi: [
+																{ suffix: '<div class="rule-summary-main">' },
+																{ suffix: '<span>版本：<a href="https://github.com/hq450/fancyss/tree/3.0/rules_ng2/ip" target="_blank"><i id="rule_date_geoip"><% nvram_get("update_chnroute"); %></i></a></span>' },
+																{ suffix: '<span class="rule-summary-sep">｜</span><span>共 <em id="rule_ip_cats">--</em> 个分类</span>' },
+																{ suffix: '<span class="rule-summary-sep">｜</span><span id="rule_ip_size">--</span>' },
+																{ suffix: '<a href="javascript:void(0);" class="rule-detail-btn" onclick="show_rules_detail_modal(\'ip\')">查看明细</a>' },
+																{ suffix: '</div>' },
+																{ suffix: '<div class="rule-summary-sub">大陆：IPv4 <em id="rule_count_chnroute">'+ chnl +'</em> 段（<em id="rule_chnroute_ips">'+ chnn +'</em> 个 IP）· IPv6 <em id="rule_count_chnroute6">--</em> 段</div>' },
 															]},
 															{ title: '规则定时更新任务', hint:'44', multi: [
 																{ id:'ss_basic_rule_update', type:'select', func:'u', style:'width:auto', options:[["0", "禁用"], ["1", "开启"]], value:'0'},
 																{ id:'ss_basic_rule_update_time', type:'select', style:'width:auto', options:option_ruleu, value:'4'},
-																{ suffix: '<a id="update_choose">' },
-																{ suffix: '<input type="checkbox" id="ss_basic_gfwlist_update" title="选择此项应用gfwlist.conf自动更新">gfwlist' },
-																{ suffix: '<input type="checkbox" id="ss_basic_chnroute_update" title="选择此项应用chnroute.txt自动更新">chnroute' },
-																{ suffix: '<input type="checkbox" id="ss_basic_chnlist_update" title="选择此项应用chnlist.txt自动更新">chnlist</a>' },
 																{ suffix: '&nbsp;<a type="button" class="ss_btn" style="cursor:pointer" onclick="updatelist(1)">保存设置</a>' },
 															]},
 															{ title: '规则手动更新', multi: [

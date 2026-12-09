@@ -85,14 +85,10 @@ check_dat_content() {
 
 prepare_rules() {
 	local mode="$1" name md5 size file local_md5
-	if [ "$mode" = scheduled ]; then
-		if [ "$(dbus get ss_basic_gfwlist_update)" != 1 ] && \
-			[ "$(dbus get ss_basic_chnroute_update)" != 1 ] && \
-			[ "$(dbus get ss_basic_chnlist_update)" != 1 ]; then
-			update_log "未勾选需要自动更新的规则项，跳过本次定时更新。"
-			changed=0
-			return 0
-		fi
+	if [ "$mode" = scheduled ] && [ "$(dbus get ss_basic_rule_update)" != 1 ]; then
+		update_log "规则定时更新未开启，跳过本次定时更新。"
+		changed=0
+		return 0
 	fi
 	update_fetch "$URL_MAIN/$manifest" "$work/online" || return 1
 	jq -ers '
