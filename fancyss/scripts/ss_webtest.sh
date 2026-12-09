@@ -1415,6 +1415,7 @@ wt_runtime_cleanup() {
 	rm -f "${TMP2}/hooks_nv/"*.json
 	killall wt-tuic >/dev/null 2>&1
 	killall wt-hy2 >/dev/null 2>&1
+	killall wt-anytls-zig >/dev/null 2>&1
 	killall webtest-tool >/dev/null 2>&1
 	killall curl-fancyss >/dev/null 2>&1
 	ps w 2>/dev/null | grep -F '/tmp/fancyss_webtest/webtest_tool_' | grep -E 'follow\.sh|tail -n \+1 -f' | grep -v grep | awk '{print $1}' | while read -r pid
@@ -3619,7 +3620,8 @@ test_13_at(){
 	}
 
 	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
-	/koolshare/bin/anytls-zig -c "${batch_json}" >/dev/null 2>&1 &
+	ln -sf /koolshare/bin/anytls-zig "${TMP2}/wt-anytls-zig"
+	"${TMP2}/wt-anytls-zig" -c "${batch_json}" >/dev/null 2>&1 &
 	batch_pid=$!
 	printf '%s\n' "${batch_pid}" > "${batch_pid_file}"
 
