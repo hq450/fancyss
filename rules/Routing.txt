@@ -1,7 +1,7 @@
 -e [Local Routing]
 ## China mainland routing blocks
 ## Sources: https://ftp.apnic.net/apnic/stats/apnic/delegated-apnic-latest
-## Last update: 2026-12-07
+## Last update: 2026-12-09
 -e 
 
 ## IPv4
@@ -8892,6 +8892,7 @@
 2001:df7:6600::/48
 2001:df7:d940::/48
 2001:df7:e580::/48
+2001:df7:fd40::/48
 2001:e08::/32
 2001:e18::/32
 2001:e80::/32
