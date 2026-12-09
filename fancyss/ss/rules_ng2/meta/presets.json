@@ -3,7 +3,7 @@
     "id": "ai",
     "order": 10,
     "label": "AI",
-    "description": "AI 常见域名，默认建议走代理节点",
+    "description": "AI 服务合集（含 OpenAI / Claude / Gemini / xAI / Perplexity / Cursor / Copilot / Apple Intelligence）",
     "policy": "proxy",
     "site": [
       "ai"
@@ -18,6 +18,28 @@
     "policy": "proxy",
     "site": [
       "openai"
+    ],
+    "ip": []
+  },
+  {
+    "id": "claude",
+    "order": 22,
+    "label": "Claude",
+    "description": "Anthropic / Claude / Claude Code 域名",
+    "policy": "proxy",
+    "site": [
+      "claude"
+    ],
+    "ip": []
+  },
+  {
+    "id": "gemini",
+    "order": 24,
+    "label": "Gemini",
+    "description": "Google Gemini / DeepMind / AI Studio / NotebookLM 域名",
+    "policy": "proxy",
+    "site": [
+      "gemini"
     ],
     "ip": []
   },
@@ -206,6 +228,17 @@
     "ip": []
   },
   {
+    "id": "bahamut",
+    "order": 185,
+    "label": "巴哈姆特",
+    "description": "巴哈姆特 / 动画疯相关域名（建议走台湾节点）",
+    "policy": "proxy",
+    "site": [
+      "bahamut"
+    ],
+    "ip": []
+  },
+  {
     "id": "games",
     "order": 190,
     "label": "游戏平台",
@@ -274,6 +307,17 @@
     "ip": []
   },
   {
+    "id": "scholar",
+    "order": 245,
+    "label": "学术科研",
+    "description": "海外学术数据库与论文站点域名（IEEE / arXiv / Nature 等）",
+    "policy": "proxy",
+    "site": [
+      "scholar"
+    ],
+    "ip": []
+  },
+  {
     "id": "trackerslist",
     "order": 250,
     "label": "Tracker 列表",
@@ -307,6 +351,17 @@
     "ip": []
   },
   {
+    "id": "paypal",
+    "order": 275,
+    "label": "PayPal",
+    "description": "PayPal 跨境支付域名（建议绑定固定纯净节点或直连防风控）",
+    "policy": "proxy",
+    "site": [
+      "paypal"
+    ],
+    "ip": []
+  },
+  {
     "id": "google-cn",
     "order": 280,
     "label": "Google 中国",
@@ -327,6 +382,30 @@
     "direct": true,
     "site": [
       "apple-cn"
+    ],
+    "ip": []
+  },
+  {
+    "id": "microsoft-cn",
+    "order": 292,
+    "label": "Microsoft 中国",
+    "description": "Microsoft 中国服务 / Windows 更新与国内 CDN，默认建议直连",
+    "policy": "direct",
+    "direct": true,
+    "site": [
+      "microsoft-cn"
+    ],
+    "ip": []
+  },
+  {
+    "id": "games-cn",
+    "order": 295,
+    "label": "游戏下载直连",
+    "description": "Steam / 主机 / 游戏国内下载 CDN 与国服域名，默认建议直连",
+    "policy": "direct",
+    "direct": true,
+    "site": [
+      "games-cn"
     ],
     "ip": []
   },

@@ -91,6 +91,7 @@ domain:apple-store.cn
 domain:apple-store.net
 domain:apple-store.wang
 domain:apple-studies.com
+domain:apple-support.akadns.net
 domain:apple-usa.net
 domain:apple-watch.com.ru
 domain:apple.ae
@@ -114,6 +115,7 @@ domain:apple.co.th
 domain:apple.co.uk
 domain:apple.com
 domain:apple.com.af
+domain:apple.com.akadns.net
 domain:apple.com.au
 domain:apple.com.bo
 domain:apple.com.br
@@ -121,6 +123,7 @@ domain:apple.com.cn
 domain:apple.com.co
 domain:apple.com.de
 domain:apple.com.do
+domain:apple.com.edgekey.net
 domain:apple.com.gr
 domain:apple.com.gy
 domain:apple.com.jm
@@ -722,6 +725,7 @@ domain:casquemonsterbeatsbydre2013.com
 domain:casquesbeatsaudio.com
 domain:catalina.hk
 domain:cdn-apple.com
+domain:cdn-apple.com.akadns.net
 domain:cheap-beats-by-dre.net
 domain:cheap-beatsbydre.com
 domain:cheapbagshoes.com
@@ -937,7 +941,9 @@ domain:icloud-isupport.com
 domain:icloud-sandbox.com
 domain:icloud.ch
 domain:icloud.com
+domain:icloud.com.akadns.net
 domain:icloud.com.cn
+domain:icloud.com.edgekey.net
 domain:icloud.de
 domain:icloud.ee
 domain:icloud.fi
@@ -1164,6 +1170,7 @@ domain:livephotos.tv
 domain:lojaiphone.com.br
 domain:lovebeatsdr.com
 domain:lovemarca.com
+domain:ls-apple.com.akadns.net
 domain:mac-mini.com
 domain:mac.com
 domain:mac.com.au
@@ -1310,6 +1317,7 @@ domain:onlineapplestore.com
 domain:onlinemonsterbeatsonsale.com
 domain:onlyiphone5case.com
 domain:onsalekey.com
+domain:origin-apple.com.akadns.net
 domain:outletbeatsshop.com
 domain:overapple.com
 domain:pascherbeatsmonster.com
@@ -1321,6 +1329,7 @@ domain:powerbook.eu
 domain:promonsterbeatsbydre.com
 domain:prostudiobeatscybersale.com
 domain:pullstring.net
+domain:push-apple.com.akadns.net
 domain:quatrowireless.com
 domain:quicktime.cc
 domain:quicktime.com
@@ -1433,7 +1442,6 @@ full:app-site-association.cdn-apple.com
 full:appldnld.apple.com
 full:appldnld.g.aaplimg.com
 full:apple-tv-plus-press.apple.com
-full:apple.com.akadns.net
 full:appleid.cdn-apple.com
 full:appleworldwidedeveloper.hb-api.omtrdc.net
 full:appleworldwidedeveloper.sc.omtrdc.net
@@ -1478,7 +1486,6 @@ full:clientflow.apple.com.akadns.net
 full:cma.itunes.apple.com
 full:cn-smp-paymentservices.apple.com
 full:communities.apple.com
-full:configuration-lb.ls-apple.com.akadns.net
 full:configuration.apple.com
 full:configuration.apple.com.akadns.net
 full:configuration.ls.apple.com
@@ -1594,7 +1601,6 @@ full:podcasts.itunes.apple.com
 full:probe.siri.apple.com
 full:prod-support.apple-support.akadns.net
 full:publicassets.cdn-apple.com
-full:push-apple.com.akadns.net
 full:radio.itunes.apple.com
 full:s.mzstatic.com
 full:s1.mzstatic.com
@@ -1659,7 +1665,6 @@ full:weather-data.apple.com.akadns.net
 full:weather-map.apple.com
 full:weather-map2.apple.com
 full:weatherkit.apple.com
-full:www-cdn.icloud.com.akadns.net
 full:www.apple.com
 full:www.apple.com.edgekey.net.globalredir.akadns.net
 full:www.support.apple.com

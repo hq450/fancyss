@@ -7,6 +7,38 @@
         {
           "type": "remote_domain_list_custom",
           "url": "https://raw.githubusercontent.com/DustinWin/domain-list-custom/domains/ai.list"
+        },
+        {
+          "type": "remote_666os_site",
+          "url": "https://raw.githubusercontent.com/666OS/rules/geo/site/openai.txt"
+        },
+        {
+          "type": "remote_v2fly_dlc",
+          "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/anthropic"
+        },
+        {
+          "type": "remote_v2fly_dlc",
+          "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/google-deepmind"
+        },
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-intelligence.list"
+        },
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/xai.list"
+        },
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/perplexity.list"
+        },
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cursor.list"
+        },
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github-copilot.list"
         }
       ]
     },
@@ -17,6 +49,26 @@
         {
           "type": "remote_666os_site",
           "url": "https://raw.githubusercontent.com/666OS/rules/geo/site/openai.txt"
+        }
+      ]
+    },
+    {
+      "id": "claude",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "remote_v2fly_dlc",
+          "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/anthropic"
+        }
+      ]
+    },
+    {
+      "id": "gemini",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "remote_v2fly_dlc",
+          "url": "https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/google-deepmind"
         }
       ]
     },
@@ -176,6 +228,16 @@
       ]
     },
     {
+      "id": "bahamut",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/bahamut.list"
+        }
+      ]
+    },
+    {
       "id": "games",
       "mode": "generated",
       "sources": [
@@ -236,6 +298,16 @@
       ]
     },
     {
+      "id": "scholar",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-scholar-%21cn.list"
+        }
+      ]
+    },
+    {
       "id": "trackerslist",
       "mode": "generated",
       "sources": [
@@ -266,6 +338,16 @@
       ]
     },
     {
+      "id": "paypal",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/paypal.list"
+        }
+      ]
+    },
+    {
       "id": "google-cn",
       "mode": "generated",
       "sources": [
@@ -282,6 +364,30 @@
         {
           "type": "local_plain_domain_suffix",
           "path": "rules_ng/apple_china.txt"
+        }
+      ]
+    },
+    {
+      "id": "microsoft-cn",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/microsoft@cn.list"
+        }
+      ]
+    },
+    {
+      "id": "games-cn",
+      "mode": "generated",
+      "sources": [
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-games@cn.list"
+        },
+        {
+          "type": "remote_metacubex_site",
+          "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/steam@cn.list"
         }
       ]
     },

@@ -1,29 +1,32 @@
 {
-  "generated_at": 1796745010,
-  "date": "2026-12-08",
+  "generated_at": 1796806350,
+  "date": "2026-12-09",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "abf67b31ee43c3abf6d05f16b58da78c",
-      "size": 2822709
+      "md5": "a2068333cf0b00b4173eea85ed4dae24",
+      "size": 2842264
     },
     "geoip.dat": {
-      "md5": "7135c6c6214e6538155621b73cd983f9",
-      "size": 127506
+      "md5": "9d0d7f9e6a34996a17aeb62b2de7aa28",
+      "size": 127376
     }
   },
   "site": {
     "ai": {
-      "total": 215
+      "total": 230
     },
     "apple": {
-      "total": 1666
+      "total": 1671
     },
     "apple-cn": {
       "total": 165
     },
     "appletv": {
       "total": 8
+    },
+    "bahamut": {
+      "total": 5
     },
     "bilibili": {
       "total": 53
@@ -36,6 +39,9 @@
     },
     "cdn-test": {
       "total": 93
+    },
+    "claude": {
+      "total": 19
     },
     "cloudflare": {
       "total": 76
@@ -58,6 +64,12 @@
     "games": {
       "total": 891
     },
+    "games-cn": {
+      "total": 37
+    },
+    "gemini": {
+      "total": 50
+    },
     "gfw": {
       "total": 6709
     },
@@ -79,6 +91,9 @@
     "microsoft": {
       "total": 761
     },
+    "microsoft-cn": {
+      "total": 189
+    },
     "netflix": {
       "total": 24
     },
@@ -86,7 +101,10 @@
       "total": 1959
     },
     "openai": {
-      "total": 24
+      "total": 28
+    },
+    "paypal": {
+      "total": 245
     },
     "primevideo": {
       "total": 24
@@ -95,10 +113,13 @@
       "total": 132
     },
     "proxy": {
-      "total": 25875
+      "total": 25884
     },
     "rotlist": {
       "total": 28
+    },
+    "scholar": {
+      "total": 466
     },
     "social-media": {
       "total": 627
@@ -113,7 +134,7 @@
       "total": 39
     },
     "trackerslist": {
-      "total": 438
+      "total": 262
     },
     "twitter": {
       "total": 24
@@ -124,8 +145,8 @@
   },
   "ip": {
     "cloudflare": {
-      "total": 916,
-      "ipv4": 837,
+      "total": 903,
+      "ipv4": 824,
       "ipv6": 79
     },
     "cn": {
@@ -166,18 +187,36 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 215,
+      "site_count": 230,
       "ip_count": 0,
-      "total": 215
+      "total": 230
     },
     "openai": {
       "site_assets": [
         "openai"
       ],
       "ip_assets": [],
-      "site_count": 24,
+      "site_count": 28,
       "ip_count": 0,
-      "total": 24
+      "total": 28
+    },
+    "claude": {
+      "site_assets": [
+        "claude"
+      ],
+      "ip_assets": [],
+      "site_count": 19,
+      "ip_count": 0,
+      "total": 19
+    },
+    "gemini": {
+      "site_assets": [
+        "gemini"
+      ],
+      "ip_assets": [],
+      "site_count": 50,
+      "ip_count": 0,
+      "total": 50
     },
     "telegram": {
       "site_assets": [
@@ -235,9 +274,9 @@
         "apple"
       ],
       "ip_assets": [],
-      "site_count": 1666,
+      "site_count": 1671,
       "ip_count": 0,
-      "total": 1666
+      "total": 1671
     },
     "media": {
       "site_assets": [
@@ -331,6 +370,15 @@
       "ip_count": 0,
       "total": 53
     },
+    "bahamut": {
+      "site_assets": [
+        "bahamut"
+      ],
+      "ip_assets": [],
+      "site_count": 5,
+      "ip_count": 0,
+      "total": 5
+    },
     "games": {
       "site_assets": [
         "games"
@@ -366,8 +414,8 @@
         "cloudflare"
       ],
       "site_count": 76,
-      "ip_count": 916,
-      "total": 992
+      "ip_count": 903,
+      "total": 979
     },
     "social-media": {
       "site_assets": [
@@ -387,14 +435,23 @@
       "ip_count": 0,
       "total": 761
     },
+    "scholar": {
+      "site_assets": [
+        "scholar"
+      ],
+      "ip_assets": [],
+      "site_count": 466,
+      "ip_count": 0,
+      "total": 466
+    },
     "trackerslist": {
       "site_assets": [
         "trackerslist"
       ],
       "ip_assets": [],
-      "site_count": 438,
+      "site_count": 262,
       "ip_count": 0,
-      "total": 438
+      "total": 262
     },
     "bybit": {
       "site_assets": [
@@ -414,6 +471,15 @@
       "ip_count": 0,
       "total": 241
     },
+    "paypal": {
+      "site_assets": [
+        "paypal"
+      ],
+      "ip_assets": [],
+      "site_count": 245,
+      "ip_count": 0,
+      "total": 245
+    },
     "google-cn": {
       "site_assets": [
         "google-cn"
@@ -432,6 +498,24 @@
       "ip_count": 0,
       "total": 165
     },
+    "microsoft-cn": {
+      "site_assets": [
+        "microsoft-cn"
+      ],
+      "ip_assets": [],
+      "site_count": 189,
+      "ip_count": 0,
+      "total": 189
+    },
+    "games-cn": {
+      "site_assets": [
+        "games-cn"
+      ],
+      "ip_assets": [],
+      "site_count": 37,
+      "ip_count": 0,
+      "total": 37
+    },
     "chnlist": {
       "site_assets": [
         "cn"
@@ -449,9 +533,9 @@
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25875,
+      "site_count": 25884,
       "ip_count": 0,
-      "total": 25875
+      "total": 25884
     },
     "gfw": {
       "site_assets": [

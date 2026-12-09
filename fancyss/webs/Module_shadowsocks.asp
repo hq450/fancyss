@@ -2791,7 +2791,7 @@ function get_shunt_preset_group(item) {
 	if (id == "networktest" || id == "connectivity-check" || id == "trackerslist") {
 		return "网络与工具";
 	}
-	if (id == "media" || id == "youtube" || id == "netflix" || id == "disney" || id == "max" || id == "primevideo" || id == "appletv" || id == "spotify" || id == "tiktok" || id == "bilibili" || id == "games") {
+	if (id == "media" || id == "youtube" || id == "netflix" || id == "disney" || id == "max" || id == "primevideo" || id == "appletv" || id == "spotify" || id == "tiktok" || id == "bilibili" || id == "bahamut" || id == "games") {
 		return "流媒体与娱乐";
 	}
 	return "代理与平台";
@@ -2804,6 +2804,8 @@ function get_shunt_preset_icon(item) {
 		return "🟢";
 	}
 	if (id == "ai" || id == "openai") return "🤖";
+	if (id == "claude") return "🧠";
+	if (id == "gemini") return "✨";
 	if (id == "telegram") return "✈️";
 	if (id == "twitter" || id == "social-media") return "💬";
 	if (id == "discord") return "🎧";
@@ -2821,13 +2823,16 @@ function get_shunt_preset_icon(item) {
 	if (id == "spotify") return "🎵";
 	if (id == "tiktok") return "🎶";
 	if (id == "bilibili") return "📼";
+	if (id == "bahamut") return "🐉";
 	if (id == "games") return "🎮";
 	if (id == "networktest") return "📈";
 	if (id == "connectivity-check") return "🧭";
 	if (id == "trackerslist") return "🧲";
 	if (id == "microsoft") return "🪟";
+	if (id == "scholar") return "🎓";
 	if (id == "bybit") return "💸";
 	if (id == "cryptocurrency") return "₿";
+	if (id == "paypal") return "💳";
 	if (id == "proxy") return "🛡️";
 	if (id == "gfw") return "🚧";
 	return policy == "neutral" ? "🟡" : "🔵";
@@ -13836,27 +13841,34 @@ var RULE_SITE_LABELS = {
 	"private": "局域网与保留域名",
 	"cdn-test": "CDN 测速域名",
 	"connectivity-check": "网络连通性检测",
-	"ai": "AI 服务",
+	"ai": "AI 服务合集",
 	"apple": "Apple 国际服务",
 	"apple-cn": "Apple 中国直连",
 	"appletv": "Apple TV+",
+	"bahamut": "巴哈姆特 / 动画疯",
 	"bilibili": "哔哩哔哩",
 	"bybit": "Bybit",
+	"claude": "Anthropic / Claude",
 	"cloudflare": "Cloudflare",
 	"cryptocurrency": "加密货币",
 	"discord": "Discord",
 	"disney": "Disney+",
 	"games": "海外游戏平台",
+	"games-cn": "游戏下载直连 (Steam/主机)",
+	"gemini": "Google Gemini / DeepMind",
 	"github": "GitHub",
 	"google": "Google 国际服务",
 	"google-cn": "Google 中国服务",
 	"max": "Max / HBO",
 	"media": "海外流媒体合集",
 	"microsoft": "Microsoft 服务",
+	"microsoft-cn": "Microsoft 中国直连",
 	"netflix": "Netflix",
 	"networktest": "网络测速",
 	"openai": "OpenAI / ChatGPT",
+	"paypal": "PayPal 跨境支付",
 	"primevideo": "Amazon Prime Video",
+	"scholar": "海外学术科研",
 	"social-media": "海外社交平台",
 	"spotify": "Spotify",
 	"telegram": "Telegram",
