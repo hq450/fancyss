@@ -1,7 +1,7 @@
 {
-  "generated_at": 1796806350,
+  "generated_at": 1796808201,
   "date": "2026-12-09",
-  "source": "geotool",
+  "source": "wc",
   "dat": {
     "geosite.dat": {
       "md5": "a2068333cf0b00b4173eea85ed4dae24",
@@ -16,11 +16,11 @@
     "ai": {
       "total": 230
     },
-    "apple": {
-      "total": 1671
-    },
     "apple-cn": {
       "total": 165
+    },
+    "apple": {
+      "total": 1671
     },
     "appletv": {
       "total": 8
@@ -61,11 +61,11 @@
     "disney": {
       "total": 223
     },
-    "games": {
-      "total": 891
-    },
     "games-cn": {
       "total": 37
+    },
+    "games": {
+      "total": 891
     },
     "gemini": {
       "total": 50
@@ -76,11 +76,11 @@
     "github": {
       "total": 66
     },
-    "google": {
-      "total": 1079
-    },
     "google-cn": {
       "total": 112
+    },
+    "google": {
+      "total": 1079
     },
     "max": {
       "total": 65
@@ -88,11 +88,11 @@
     "media": {
       "total": 1274
     },
-    "microsoft": {
-      "total": 761
-    },
     "microsoft-cn": {
       "total": 189
+    },
+    "microsoft": {
+      "total": 761
     },
     "netflix": {
       "total": 24
