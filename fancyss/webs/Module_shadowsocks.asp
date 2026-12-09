@@ -2029,6 +2029,19 @@ function compact_node_json(value) {
 		return token.charAt(0) === '"' ? token : "";
 	});
 }
+function format_node_json(value) {
+	if (!value) return "";
+	var trimmed = $.trim(value);
+	if (!trimmed) return "";
+	try {
+		if (typeof XrayJson !== "undefined" && XrayJson && typeof XrayJson.parse === "function" && typeof XrayJson.format === "function") {
+			return XrayJson.format(XrayJson.parse(trimmed));
+		}
+		return JSON.stringify(JSON.parse(trimmed), null, 2);
+	} catch (e) {
+		return value;
+	}
+}
 var XDRIVE_SECURITY_HINT = "XDRIVE 的传输安全请选择 TLS 或关闭。";
 var xdriveSecuritySuffix = '<span class="xray-security-hint" data-show="xray_on x_json_off x_drive_on">' + XDRIVE_SECURITY_HINT + '</span></div>';
 function xdriveSecurityWarning(security) {
@@ -7241,11 +7254,11 @@ function conf2obj(obj, action) {
 		}
 		// base64_decode then format json then fill
 		if (field == "ss_basic_v2ray_json" || field == "ss_basic_xray_json") {
-			el.value = field == "ss_basic_xray_json" ? Base64.decode(obj[field]) : do_js_beautify(Base64.decode(obj[field]));
+			el.value = field == "ss_basic_xray_json" ? format_node_json(Base64.decode(obj[field])) : do_js_beautify(Base64.decode(obj[field]));
 			continue;
 		}
 		if (field == "ss_basic_tuic_json") {						//fancyss-full
-			el.value = Base64.decode(obj[field]);	//fancyss-full
+			el.value = format_node_json(Base64.decode(obj[field]));	//fancyss-full
 			continue;												//fancyss-full
 		}															//fancyss-full
 		if (el != null && el.getAttribute("type") == "checkbox") {
@@ -9770,9 +9783,11 @@ function edit_conf_table(o) {
 	if(c["v2ray_json"]){
 		E("ss_node_table_v2ray_json").value = do_js_beautify(Base64.decode(c["v2ray_json"]));
 	}
-	E("ss_node_table_xray_json").value = c["xray_json"] ? Base64.decode(c["xray_json"]) : "";
+	E("ss_node_table_xray_json").value = c["xray_json"] ? format_node_json(Base64.decode(c["xray_json"])) : "";
 	if(c["tuic_json"]){																				//fancyss-full
-		E("ss_node_table_tuic_json").value = Base64.decode(c["tuic_json"]);			//fancyss-full
+		E("ss_node_table_tuic_json").value = format_node_json(Base64.decode(c["tuic_json"]));		//fancyss-full
+	}else{																							//fancyss-full
+		E("ss_node_table_tuic_json").value = "";													//fancyss-full
 	}																								//fancyss-full
 	for (var i = 0; i < params1_base64.length; i++) {
 		if(c[params1_base64[i]]){
@@ -12418,12 +12433,12 @@ function makeQRcode(node){
 	showQRcode(code);
 	if (c.xray_transport == "xdrive" && c.xray_use_json == "1") {
 		$("#qrcode").empty().append($('<button type="button" class="ss_btn">导出原始 JSON</button>').on("click", function() {
-			downloadNodeJson(Base64.decode(c.xray_json), c.name || "XDRIVE");
+			downloadNodeJson(format_node_json(Base64.decode(c.xray_json)), c.name || "XDRIVE");
 		}));
 	}
 	if (code === "tuic-raw-json") {
 		$("#qrcode").append($('<button type="button" class="ss_btn">导出原始 JSON</button>').on("click", function() {
-			downloadNodeJson(Base64.decode(c.tuic_json), c.name || "TUIC");
+			downloadNodeJson(format_node_json(Base64.decode(c.tuic_json)), c.name || "TUIC");
 		}));
 	}
 }
