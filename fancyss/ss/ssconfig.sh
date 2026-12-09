@@ -1280,6 +1280,14 @@ kill_process() {
 		echo_date "关闭ssr-local进程:23456端口..."
 		kill $ssrlocal >/dev/null 2>&1
 	fi
+	if type fss_shunt_stop_protocol_sidecars >/dev/null 2>&1; then
+		fss_shunt_stop_protocol_sidecars
+	fi
+	local ssr_shunt_pids=$(ps w 2>/dev/null | grep -F "fss_shunt_sidecars" | grep -w "rss-local" | grep -v "grep" | awk '{print $1}')
+	if [ -n "$ssr_shunt_pids" ]; then
+		echo_date "关闭rss-local分流旁路进程..."
+		kill $ssr_shunt_pids >/dev/null 2>&1
+	fi
 
 	local sstunnel=$(pidof ss-tunnel)
 	if [ -n "$sstunnel" ]; then
@@ -4942,6 +4950,9 @@ start_xray_launch() {
 	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_start_anytls_sidecar >/dev/null 2>&1; then
 		fss_shunt_start_anytls_sidecar || echo_date "⚠️anytls-zig 分流旁路启动失败，AnyTLS 分流节点可能不可用。"
 	fi
+	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_start_protocol_sidecars >/dev/null 2>&1; then
+		fss_shunt_start_protocol_sidecars || echo_date "⚠️部分 TUIC/SSR 分流旁路启动失败，对应分流节点可能不可用。"
+	fi
 	echo_date "开启Xray主进程..."
 	cd /koolshare/bin
 	local xray_asset_dir=""
@@ -7548,6 +7559,7 @@ apply_ss() {
 			detect_running_status3 xray 23456 0 force tcp
 		elif [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
 			echo_date "[hot-reload] 检测到 xray 配置未变化，保留当前 xray 进程并复用已有运行时统计。"
+			type fss_shunt_start_protocol_sidecars >/dev/null 2>&1 && fss_shunt_start_protocol_sidecars >/dev/null 2>&1 || true
 		else
 			if [ "${shunt_hot_restart}" = "1" ]; then
 				echo_date "[hot-reload] 检测到 xray 配置已变化，回退为重启 xray 主进程。"

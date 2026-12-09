@@ -242,6 +242,8 @@ hot_prepare_outbounds() {
 	current_tag="proxy$current_id"
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
 	jq -er --arg current "$current_tag" 'map(.outboundTag) + [$current] | unique[]' "$HOT_WORK/rules.json" >"$HOT_WORK/wanted" || return 1
+	sed -n 's/^proxy\([0-9][0-9]*\)$/\1/p' "$HOT_WORK/wanted" >"$HOT_WORK/wanted.ids" || return 1
+	fss_shunt_validate_protocol_quotas "$HOT_WORK/wanted.ids" || return 1
 	jq -r '.outbounds[].tag // empty' "$XRAY_CONFIG" >"$HOT_WORK/config.tags" || return 1
 	cur_node_ts=$(fss_get_node_config_ts 2>/dev/null || echo 0)
 	[ -r "$HOT_STATE_DIR/node_ts" ] && saved_node_ts=$(cat "$HOT_STATE_DIR/node_ts" 2>/dev/null || true)
@@ -323,6 +325,16 @@ hot_add_outbounds() {
 			if grep -qx 'node_type=9' "$artifact/meta/$id.meta"; then
 				[ -x /koolshare/bin/anytls-zig ] && [ -s "$artifact/nodes/${id}_anytls_endpoint.json" ] || return 1
 				fss_shunt_merge_and_reload_anytls_sidecar "$artifact/nodes/${id}_anytls_endpoint.json" || return 1
+			elif grep -qx 'node_type=7' "$artifact/meta/$id.meta"; then
+				[ -x /koolshare/bin/tuic-client ] && [ -s "$artifact/nodes/${id}_tuic.json" ] || return 1
+				fss_shunt_start_one_sidecar tuic "$id" "$port" "$artifact/nodes/${id}_tuic.json" || return 1
+				pid=$(cat "${FSS_SHUNT_SIDECAR_DIR}/tuic_${id}.pid" 2>/dev/null || true)
+				[ -n "$pid" ] && [ -r "/proc/$pid/stat" ] && awk '{print $1, $22}' "/proc/$pid/stat" >>"$HOT_WORK/helpers" || true
+			elif grep -qx 'node_type=1' "$artifact/meta/$id.meta"; then
+				[ -x /koolshare/bin/rss-local ] && [ -s "$artifact/nodes/${id}_ssr.json" ] || return 1
+				fss_shunt_start_one_sidecar ssr "$id" "$port" "$artifact/nodes/${id}_ssr.json" || return 1
+				pid=$(cat "${FSS_SHUNT_SIDECAR_DIR}/ssr_${id}.pid" 2>/dev/null || true)
+				[ -n "$pid" ] && [ -r "/proc/$pid/stat" ] && awk '{print $1, $22}' "/proc/$pid/stat" >>"$HOT_WORK/helpers" || true
 			else
 				[ -z "$(fss_listener_inodes tcp "$port")" ] || return 1
 				# The shared builder emits a wt-obfs command. Give the live shunt
@@ -478,6 +490,26 @@ hot_apply_transaction() {
 	if ! cmp -s "$HOT_WORK/next.domains" "$HOT_WORK/old.domains"; then touch "$HOT_STATE_DIR/dns.pending" || return 1; fi
 	hot_sync_dns || return 1
 	hot_copy "$HOT_WORK/next.json" "$XRAY_CONFIG" || return 1
+	if [ -d "${FSS_SHUNT_SIDECAR_DIR}" ] && [ -f "$HOT_WORK/wanted.ids" ]; then
+		local _pf="" _base="" _proto="" _sid="" _stag=""
+		for _pf in "${FSS_SHUNT_SIDECAR_DIR}"/*.pid; do
+			[ -f "$_pf" ] || continue
+			_base="$(basename "$_pf" .pid)"
+			_proto="${_base%%_*}"
+			_sid="${_base#*_}"
+			if ! grep -Fxq "$_sid" "$HOT_WORK/wanted.ids" 2>/dev/null; then
+				_stag="proxy${_sid}"
+				if [ -n "${XAPI_TOOL_BIN:-}" ]; then
+					run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$_stag" >/dev/null 2>&1 || true
+				fi
+				fss_shunt_stop_one_sidecar "$_proto" "$_sid"
+				sed -i "/^${_stag} /d" "$HOT_WORK/new.stamps" 2>/dev/null || true
+				if jq --arg t "$_stag" '.outbounds = [.outbounds[] | select(.tag != $t)]' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
+					hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
+				fi
+			fi
+		done
+	fi
 	if [ -s "$HOT_WORK/helpers" ]; then cat "$HOT_WORK/helpers" >>"$HOT_STATE_DIR/helpers" || return 1; fi
 	mv -f "$HOT_WORK/new.stamps" "$HOT_STATE_DIR/stamps" || return 1
 	fss_get_node_config_ts 2>/dev/null >"$HOT_STATE_DIR/node_ts" || :

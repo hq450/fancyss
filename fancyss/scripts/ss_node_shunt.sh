@@ -742,12 +742,21 @@ fss_shunt_preload_supported_nodes() {
 	[ -n "${ids_csv}" ] || return 0
 	node_tool="$(fss_pick_node_tool 2>/dev/null)" || return 0
 	jq_bin="$(fss_pick_jq_bin 2>/dev/null)" || return 0
-	ok_ids="$("${node_tool}" node2json --ids "${ids_csv}" --format jsonl 2>/dev/null | "${jq_bin}" -r '
+	ok_ids="$("${node_tool}" node2json --ids "${ids_csv}" --format jsonl 2>/dev/null | "${jq_bin}" -r \
+		--arg has_ssr "$([ -x /koolshare/bin/rss-local ] && echo 1 || echo 0)" \
+		--arg has_tuic "$([ -x /koolshare/bin/tuic-client ] && echo 1 || echo 0)" \
+		--arg has_anytls "$([ -x /koolshare/bin/anytls-zig ] && echo 1 || echo 0)" '
 		(._id // .id // "" | tostring) as $id
 		| (.type // "" | tostring) as $t
 		| (.ss_obfs // "" | tostring) as $o
 		| select($id != "")
-		| select($t == "3" or $t == "4" or $t == "5" or $t == "8" or $t == "9" or ($t == "0" and ($o == "" or $o == "0" or $o == "http")))
+		| select(
+			$t == "3" or $t == "4" or $t == "5" or $t == "8"
+			or ($t == "9" and $has_anytls == "1")
+			or ($t == "1" and $has_ssr == "1")
+			or ($t == "7" and $has_tuic == "1")
+			or ($t == "0" and ($o == "" or $o == "0" or $o == "http"))
+		)
 		| $id
 	' 2>/dev/null | tr '\n' ' ')"
 	if [ -n "${ok_ids}" ]; then
@@ -795,9 +804,23 @@ fss_shunt_node_supported() {
 		fi
 		return 1
 		;;
+	1)
+		if [ -x "/koolshare/bin/rss-local" ]; then
+			FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
+			return 0
+		fi
+		return 1
+		;;
 	3|4|5|8)
 		FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
 		return 0
+		;;
+	7)
+		if [ -x "/koolshare/bin/tuic-client" ]; then
+			FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
+			return 0
+		fi
+		return 1
 		;;
 	9)
 		if [ -x "/koolshare/bin/anytls-zig" ]; then
@@ -1024,8 +1047,102 @@ fss_shunt_validate_current_node() {
 			return 1
 		fi
 	fi
-	fss_shunt_log "错误：xray分流模式当前仅支持 SS(无obfs/http obfs)/VMess/VLESS/Trojan/Hysteria2 节点作为运行节点。"
+	fss_shunt_log "错误：xray分流模式当前仅支持 SS(无obfs/http obfs)/SSR/VMess/VLESS/Trojan/TUIC/Hysteria2/AnyTLS 节点作为运行节点。"
 	return 1
+}
+
+fss_shunt_is_64bit_arch() {
+	local arch="${ss_basic_pkg_arch:-}"
+	[ -n "${arch}" ] || arch="$(dbus get ss_basic_pkg_arch 2>/dev/null || true)"
+	if [ -z "${arch}" ] || [ "${arch}" = "unknown" ]; then
+		arch="$(sed -n 's/^var PKG_ARCH="\([^"]*\)".*/\1/p' /koolshare/webs/Module_shadowsocks.asp 2>/dev/null | sed -n '1p')"
+	fi
+	case "${arch}" in
+	hnd_v8|mtk|ipq64) return 0 ;;
+	hnd|qca|ipq32|arm) return 1 ;;
+	esac
+	case "$(uname -m 2>/dev/null)" in
+	aarch64|arm64|x86_64|amd64) return 0 ;;
+	esac
+	return 1
+}
+
+fss_shunt_protocol_limit() {
+	local node_type="$1"
+	case "${node_type}" in
+	7)
+		[ -x "/koolshare/bin/tuic-client" ] || { echo 0; return 0; }
+		if fss_shunt_is_64bit_arch; then echo 2; else echo 1; fi
+		;;
+	1)
+		[ -x "/koolshare/bin/rss-local" ] || { echo 0; return 0; }
+		if fss_shunt_is_64bit_arch; then echo 3; else echo 2; fi
+		;;
+	*)
+		echo 0
+		;;
+	esac
+}
+
+fss_shunt_validate_protocol_quotas() {
+	local ids_file="$1"
+	local node_id="" ids_csv="" node_tool="" jq_bin="" node_type=""
+	local tuic_count=0 ssr_count=0 tuic_limit=0 ssr_limit=0 arch_label="32位"
+
+	[ -f "${ids_file}" ] || return 0
+	if fss_shunt_is_64bit_arch; then
+		arch_label="64位"
+	fi
+	tuic_limit="$(fss_shunt_protocol_limit 7)"
+	ssr_limit="$(fss_shunt_protocol_limit 1)"
+
+	while IFS= read -r node_id; do
+		case "${node_id}" in ''|*[!0-9]*) continue ;; esac
+		case ",${ids_csv}," in *",${node_id},"*) continue ;; esac
+		ids_csv="${ids_csv:+${ids_csv},}${node_id}"
+	done < "${ids_file}"
+	[ -n "${ids_csv}" ] || return 0
+
+	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] && node_tool="$(fss_pick_node_tool 2>/dev/null)" && jq_bin="$(fss_pick_jq_bin 2>/dev/null)"; then
+		local counts=""
+		counts="$("${node_tool}" node2json --ids "${ids_csv}" --format jsonl 2>/dev/null | "${jq_bin}" -rs '
+			[( .[] | select((.type // "" | tostring) == "7") )] as $t
+			| [( .[] | select((.type // "" | tostring) == "1") )] as $s
+			| "\($t | length) \($s | length)"
+		' 2>/dev/null || true)"
+		if [ -n "${counts}" ]; then
+			tuic_count="${counts%% *}"
+			ssr_count="${counts#* }"
+		fi
+	else
+		while IFS= read -r node_id; do
+			case "${node_id}" in ''|*[!0-9]*) continue ;; esac
+			node_type="$(fss_get_node_field_plain "${node_id}" type 2>/dev/null || true)"
+			[ "${node_type}" = "7" ] && tuic_count=$((tuic_count + 1))
+			[ "${node_type}" = "1" ] && ssr_count=$((ssr_count + 1))
+		done < "${ids_file}"
+	fi
+
+	case "${tuic_count}" in ''|*[!0-9]*) tuic_count=0 ;; esac
+	case "${ssr_count}" in ''|*[!0-9]*) ssr_count=0 ;; esac
+
+	if [ "${tuic_count}" -gt "${tuic_limit}" ]; then
+		if [ "${tuic_limit}" -eq 0 ]; then
+			fss_shunt_log "错误：当前插件版本未包含 tuic-client，不支持 TUIC 节点参与 xray 分流。"
+		else
+			fss_shunt_log "错误：当前${arch_label}路由器在 xray 分流模式下最多允许 ${tuic_limit} 个 TUIC 节点参与分流（分流+兜底），当前已选 ${tuic_count} 个！"
+		fi
+		return 1
+	fi
+	if [ "${ssr_count}" -gt "${ssr_limit}" ]; then
+		if [ "${ssr_limit}" -eq 0 ]; then
+			fss_shunt_log "错误：当前插件未找到 rss-local，不支持 SSR 节点参与 xray 分流。"
+		else
+			fss_shunt_log "错误：当前${arch_label}路由器在 xray 分流模式下最多允许 ${ssr_limit} 个 SSR 节点参与分流（分流+兜底），当前已选 ${ssr_count} 个！"
+		fi
+		return 1
+	fi
+	return 0
 }
 
 fss_shunt_runtime_key() {
@@ -2162,8 +2279,8 @@ fss_shunt_start_runtime_helpers() {
 		meta_file="${meta_dir}/${node_id}.meta"
 		start_script="${node_dir}/${node_id}_start.sh"
 		[ -f "${meta_file}" ] || continue
-		# AnyTLS shunt nodes are served by the shared multi-node anytls-zig -c sidecar.
-		grep -qx 'node_type=9' "${meta_file}" 2>/dev/null && continue
+		# AnyTLS/TUIC/SSR shunt nodes are managed by dedicated sidecar launchers in start_xray_launch / hot_reload.
+		grep -Eq '^node_type=(1|7|9)$' "${meta_file}" 2>/dev/null && continue
 		has_start="$(sed -n 's/^has_start=//p' "${meta_file}" | sed -n '1p')"
 		[ "${has_start}" = "1" ] || continue
 		[ -x "${start_script}" ] || continue
@@ -2419,6 +2536,151 @@ fss_shunt_merge_and_reload_anytls_sidecar() {
 	fss_shunt_start_anytls_sidecar
 }
 
+FSS_SHUNT_SIDECAR_DIR="/var/run/fss_shunt_sidecars"
+
+fss_shunt_stop_one_sidecar() {
+	local proto="$1"
+	local node_id="$2"
+	local pid_file="${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.pid"
+	local pid=""
+
+	if [ -s "${pid_file}" ]; then
+		read -r pid < "${pid_file}" 2>/dev/null || true
+		[ -n "${pid}" ] && kill "${pid}" >/dev/null 2>&1 || true
+	fi
+	rm -f "${pid_file}" "${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.md5" "${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.port" "${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.json" >/dev/null 2>&1
+}
+
+fss_shunt_stop_protocol_sidecars() {
+	local pid_file="" pid=""
+	[ -d "${FSS_SHUNT_SIDECAR_DIR}" ] || return 0
+	for pid_file in "${FSS_SHUNT_SIDECAR_DIR}"/*.pid; do
+		[ -f "${pid_file}" ] || continue
+		read -r pid < "${pid_file}" 2>/dev/null || true
+		[ -n "${pid}" ] && kill "${pid}" >/dev/null 2>&1 || true
+	done
+	rm -rf "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1
+}
+
+fss_shunt_start_one_sidecar() {
+	local proto="$1"
+	local node_id="$2"
+	local port="$3"
+	local src_conf="$4"
+	local bin=""
+	local dst_conf="" pid_file="" md5_file="" port_file=""
+	local cur_md5="" old_md5="" old_pid="" new_pid="" port_hex="" _w=0
+
+	case "${proto}" in
+	tuic) bin="/koolshare/bin/tuic-client" ;;
+	ssr) bin="/koolshare/bin/rss-local" ;;
+	*) return 1 ;;
+	esac
+	[ -x "${bin}" ] && [ -s "${src_conf}" ] || return 1
+	case "${port}" in ''|*[!0-9]*) return 1 ;; esac
+
+	mkdir -p "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1 || return 1
+	chmod 700 "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1 || true
+	dst_conf="${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.json"
+	pid_file="${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.pid"
+	md5_file="${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.md5"
+	port_file="${FSS_SHUNT_SIDECAR_DIR}/${proto}_${node_id}.port"
+
+	cur_md5="$(md5sum "${src_conf}" 2>/dev/null | awk '{print $1}')"
+	[ -s "${md5_file}" ] && read -r old_md5 < "${md5_file}" 2>/dev/null || true
+	[ -s "${pid_file}" ] && read -r old_pid < "${pid_file}" 2>/dev/null || true
+	if [ -n "${old_pid}" ] && kill -0 "${old_pid}" 2>/dev/null && [ -n "${cur_md5}" ] && [ "${cur_md5}" = "${old_md5}" ]; then
+		return 0
+	fi
+	[ -n "${old_pid}" ] && kill "${old_pid}" >/dev/null 2>&1 || true
+	rm -f "${pid_file}" >/dev/null 2>&1
+
+	(umask 077; cp -f "${src_conf}" "${dst_conf}") || return 1
+	if [ "${proto}" = "tuic" ]; then
+		"${bin}" -c "${dst_conf}" >/dev/null 2>&1 8>&- 9>&- &
+	else
+		"${bin}" -b 127.0.0.1 -l "${port}" -c "${dst_conf}" -u >/dev/null 2>&1 8>&- 9>&- &
+	fi
+	new_pid=$!
+	printf '%s\n' "${new_pid}" > "${pid_file}"
+	printf '%s\n' "${cur_md5}" > "${md5_file}"
+	printf '%s\n' "${port}" > "${port_file}"
+
+	port_hex="$(printf '%04X' "${port}" 2>/dev/null || true)"
+	_w=0
+	while [ "${_w}" -lt 25 ]; do
+		kill -0 "${new_pid}" 2>/dev/null || return 1
+		if [ -z "${port_hex}" ] || grep -q ":${port_hex} " /proc/net/tcp 2>/dev/null; then
+			return 0
+		fi
+		usleep 100000 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
+	kill -0 "${new_pid}" 2>/dev/null
+}
+
+fss_shunt_sync_protocol_sidecar_configs() {
+	local ids_file="${FSS_SHUNT_RUNTIME_DIR}/cache_ids.txt"
+	local wanted_file="${FSS_SHUNT_SIDECAR_DIR}/wanted.tsv"
+	local tmp_wanted="${wanted_file}.tmp.$$"
+	local node_id="" meta_file="" ntype="" port="" conf=""
+
+	mkdir -p "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1 || return 1
+	chmod 700 "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1 || true
+	: > "${tmp_wanted}" || return 1
+	if [ -f "${ids_file}" ]; then
+		while IFS= read -r node_id; do
+			[ -n "${node_id}" ] || continue
+			meta_file="${FSS_SHUNT_RUNTIME_ARTIFACT_DIR}/meta/${node_id}.meta"
+			[ -f "${meta_file}" ] || continue
+			ntype="$(sed -n 's/^node_type=//p' "${meta_file}" | sed -n '1p')"
+			port="$(sed -n 's/^start_port=//p' "${meta_file}" | sed -n '1p')"
+			if [ "${ntype}" = "7" ]; then
+				conf="${FSS_SHUNT_RUNTIME_ARTIFACT_DIR}/nodes/${node_id}_tuic.json"
+				[ -s "${conf}" ] && printf 'tuic\t%s\t%s\t%s\n' "${node_id}" "${port}" "${conf}" >> "${tmp_wanted}"
+			elif [ "${ntype}" = "1" ]; then
+				conf="${FSS_SHUNT_RUNTIME_ARTIFACT_DIR}/nodes/${node_id}_ssr.json"
+				[ -s "${conf}" ] && printf 'ssr\t%s\t%s\t%s\n' "${node_id}" "${port}" "${conf}" >> "${tmp_wanted}"
+			fi
+		done < "${ids_file}"
+	fi
+	mv -f "${tmp_wanted}" "${wanted_file}"
+	return 0
+}
+
+fss_shunt_start_protocol_sidecars() {
+	local wanted_file="${FSS_SHUNT_SIDECAR_DIR}/wanted.tsv"
+	local pid_file="" base="" proto="" node_id="" port="" conf=""
+	local tuic_started=0 ssr_started=0 rc=0
+
+	if [ ! -s "${wanted_file}" ]; then
+		fss_shunt_stop_protocol_sidecars
+		return 0
+	fi
+	for pid_file in "${FSS_SHUNT_SIDECAR_DIR}"/*.pid; do
+		[ -f "${pid_file}" ] || continue
+		base="$(basename "${pid_file}" .pid)"
+		proto="${base%%_*}"
+		node_id="${base#*_}"
+		if ! grep -Eq "^${proto}	${node_id}	" "${wanted_file}" 2>/dev/null; then
+			fss_shunt_stop_one_sidecar "${proto}" "${node_id}"
+		fi
+	done
+	while IFS="$(printf '\t')" read -r proto node_id port conf; do
+		[ -n "${proto}" ] && [ -n "${node_id}" ] || continue
+		if fss_shunt_start_one_sidecar "${proto}" "${node_id}" "${port}" "${conf}"; then
+			[ "${proto}" = "tuic" ] && tuic_started=$((tuic_started + 1))
+			[ "${proto}" = "ssr" ] && ssr_started=$((ssr_started + 1))
+		else
+			fss_shunt_log "⚠️${proto} 分流旁路节点 ${node_id}（端口 ${port}）启动失败。"
+			rc=1
+		fi
+	done < "${wanted_file}"
+	[ "${tuic_started}" -gt 0 ] && fss_shunt_log "开启 tuic-client 分流旁路进程（共 ${tuic_started} 个 TUIC 出站）..."
+	[ "${ssr_started}" -gt 0 ] && fss_shunt_log "开启 rss-local 分流旁路进程（共 ${ssr_started} 个 SSR 出站）..."
+	return "${rc}"
+}
+
 fss_shunt_prepare_outbound_cache() {
 	local current_id="$1"
 	local runtime_out="${FSS_SHUNT_RUNTIME_OUTBOUND_DIR}/${current_id}_outbounds.json"
@@ -2440,6 +2702,7 @@ fss_shunt_prepare_outbound_cache() {
 		done < "${FSS_SHUNT_RUNTIME_TARGET_FILE}"
 	fi
 	sort -u "${ids_file}" -o "${ids_file}" 2>/dev/null || true
+	fss_shunt_validate_protocol_quotas "${ids_file}" || return 1
 	if fss_shunt_try_prepare_webtest_outbounds "${ids_file}"; then
 		[ -s "${runtime_out}" ] || return 1
 		fss_shunt_prune_runtime_targets_by_cache
@@ -2470,6 +2733,7 @@ fss_shunt_build_xray_config() {
 	fss_shunt_prepare_runtime || return 1
 	fss_shunt_prepare_outbound_cache "${current_id}" || return 1
 	fss_shunt_sync_anytls_config "${current_id}" || return 1
+	fss_shunt_sync_protocol_sidecar_configs || return 1
 	fss_shunt_write_hot_reload_state >/dev/null 2>&1 || true
 	default_target="$(fss_shunt_get_effective_default_target)"
 	if fss_shunt_target_is_direct "${default_target}"; then

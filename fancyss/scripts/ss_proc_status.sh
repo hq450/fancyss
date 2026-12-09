@@ -633,7 +633,32 @@ GET_PROG_STAT(){
 	echo "程序		状态		作用		PID		内存		运行时长"
 
 	# proxy core program
-if [ "${current_type}" == "1" ]; then
+	if [ "${ss_basic_mode}" == "7" ]; then
+		local XRAY_PID=$(pidof xray)
+		local XRAY_RSS=$(GET_VM_RSS_MULTI ${XRAY_PID})
+		local XRAY_UPTIME=$(GET_PROC_UPTIME_MULTI ${XRAY_PID})
+		if [ -n "${XRAY_PID}" ];then
+			echo "Xray		运行中🟢		透明代理		${XRAY_PID}		${XRAY_RSS}		${XRAY_UPTIME}"
+		else
+			echo "Xray		未运行🔴		透明代理"
+		fi
+		local ANYTLS_PID=$(pidof anytls-zig)
+		if [ -n "${ANYTLS_PID}" ]; then
+			echo "anytls-zig	运行中🟢		分流旁路		${ANYTLS_PID}		$(GET_VM_RSS_MULTI ${ANYTLS_PID})		$(GET_PROC_UPTIME_MULTI ${ANYTLS_PID})"
+		fi
+		local TUIC_PID=$(pidof tuic-client)
+		if [ -n "${TUIC_PID}" ]; then
+			echo "tuic-client	运行中🟢		分流旁路		${TUIC_PID}		$(GET_VM_RSS_MULTI ${TUIC_PID})		$(GET_PROC_UPTIME_MULTI ${TUIC_PID})"
+		fi
+		local RSS_LOCAL_PID=$(pidof rss-local)
+		if [ -n "${RSS_LOCAL_PID}" ]; then
+			echo "rss-local	运行中🟢		分流旁路		${RSS_LOCAL_PID}		$(GET_VM_RSS_MULTI ${RSS_LOCAL_PID})		$(GET_PROC_UPTIME_MULTI ${RSS_LOCAL_PID})"
+		fi
+		local SIMPLEOBFS_PID=$(pidof obfs-local)
+		if [ -n "${SIMPLEOBFS_PID}" ]; then
+			echo "obfs-local	运行中🟢		混淆插件		${SIMPLEOBFS_PID}		$(GET_VM_RSS_MULTI ${SIMPLEOBFS_PID})		$(GET_PROC_UPTIME_MULTI ${SIMPLEOBFS_PID})"
+		fi
+	elif [ "${current_type}" == "1" ]; then
 		# ssr
 		local SSR_REDIR_PID=$(pidof rss-redir)
 		local SSR_REDIR_RSS=$(GET_VM_RSS_MULTI ${SSR_REDIR_PID})

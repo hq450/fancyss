@@ -2452,15 +2452,99 @@ function is_shunt_supported_node(nodeId) {
 	case "0":
 		ssObfs = String(c["ss_obfs"] || "0");
 		return ssObfs == "" || ssObfs == "0" || ssObfs == "http";
+	case "1":
+		return true;
 	case "3":
 	case "4":
 	case "5":
 	case "8":
 	case "9":
 		return true;
+	case "7":
+		return String(PKG_TYPE || "full").toLowerCase() != "lite";
 	default:
 		return false;
 	}
+}
+function is_shunt_64bit_router() {
+	var arch = String(PKG_ARCH || "").toLowerCase();
+	if (!arch || arch == "unknown") {
+		arch = String((typeof db_ss != "undefined" && db_ss["ss_basic_pkg_arch"]) || "").toLowerCase();
+	}
+	return arch == "hnd_v8" || arch == "mtk" || arch == "ipq64";
+}
+function get_shunt_protocol_limits() {
+	var is64 = is_shunt_64bit_router();
+	var isLite = String(PKG_TYPE || "full").toLowerCase() == "lite";
+	return {
+		is64: is64,
+		archLabel: is64 ? "64位" : "32位",
+		tuic: isLite ? 0 : (is64 ? 2 : 1),
+		ssr: is64 ? 3 : 2
+	};
+}
+function show_shunt_quota_block_layer(msg) {
+	if (typeof layer != "undefined" && layer.alert) {
+		layer.alert(msg, {
+			title: "节点分流数量限制",
+			shade: 0.8
+		});
+		return;
+	}
+	alert(msg);
+}
+function check_shunt_protocol_quotas(rules, mainNodeId, fallbackNodeId, silent) {
+	var limits = get_shunt_protocol_limits();
+	var seen = {};
+	var tuicIds = [];
+	var ssrIds = [];
+	var addCandidate = function(rawId) {
+		if (!rawId || is_shunt_direct_target(rawId) || is_shunt_reject_target(rawId)) {
+			return;
+		}
+		var id = resolve_node_id(rawId, true);
+		if (!id || seen[id]) {
+			return;
+		}
+		var c = confs[id];
+		if (!c) {
+			return;
+		}
+		seen[id] = 1;
+		var t = String(c["type"] || "");
+		if (t == "7") {
+			tuicIds.push(id);
+		} else if (t == "1") {
+			ssrIds.push(id);
+		}
+	};
+	addCandidate(mainNodeId);
+	addCandidate(fallbackNodeId);
+	rules = rules || [];
+	for (var i = 0; i < rules.length; i++) {
+		var rule = normalize_shunt_rule(rules[i], i + 1);
+		if (rule.enabled != "1") {
+			continue;
+		}
+		addCandidate(rule.target_node_id);
+	}
+	if (tuicIds.length > limits.tuic) {
+		if (!silent) {
+			if (limits.tuic <= 0) {
+				show_shunt_quota_block_layer("当前 Lite 版本未内置 tuic-client，不支持 TUIC 节点参与 xray 分流。");
+			} else {
+				show_shunt_quota_block_layer("当前" + limits.archLabel + "路由器在 xray 分流模式下最多允许 " + limits.tuic + " 个 TUIC 节点参与分流（分流规则 + 兜底/主节点去重计数），当前已选 " + tuicIds.length + " 个。");
+			}
+		}
+		return false;
+	}
+	if (ssrIds.length > limits.ssr) {
+		if (!silent) {
+			show_shunt_quota_block_layer("当前" + limits.archLabel + "路由器在 xray 分流模式下最多允许 " + limits.ssr + " 个 SSR 节点参与分流（分流规则 + 兜底/主节点去重计数），当前已选 " + ssrIds.length + " 个。");
+		}
+		return false;
+	}
+	return true;
 }
 function get_shunt_node_block_message(nodeId) {
 	var c = confs[nodeId] || {};
@@ -2539,13 +2623,17 @@ function guard_shunt_main_node_selection(nodeId, silent) {
 	if (!current_mode_is_shunt() || !nodeId) {
 		return nodeId;
 	}
-	if (is_shunt_supported_node(nodeId)) {
-		return nodeId;
+	if (!is_shunt_supported_node(nodeId)) {
+		if (!silent) {
+			show_shunt_node_block_layer(nodeId);
+		}
+		return "";
 	}
-	if (!silent) {
-		show_shunt_node_block_layer(nodeId);
+	var nextFallback = is_shunt_direct_target(shuntFallbackNodeId) ? SHUNT_DIRECT_TARGET : nodeId;
+	if (!check_shunt_protocol_quotas(shuntRulesState, nodeId, nextFallback, silent)) {
+		return "";
 	}
-	return "";
+	return nodeId;
 }
 function decode_shunt_custom_text(customB64) {
 	try {
@@ -3272,12 +3360,22 @@ function check_shunt_rule_limits(rules) {
 		alert("节点分流一期最多支持 " + SHUNT_MAX_TARGETS + " 个启用中的目标节点。");
 		return false;
 	}
+	var quotaMainId = current_mode_is_shunt() ? get_current_node_id() : "";
+	var quotaFallbackId = get_shunt_default_node_id();
+	if (!check_shunt_protocol_quotas(rules, quotaMainId, quotaFallbackId, false)) {
+		return false;
+	}
 	return true;
 }
 function update_shunt_default_target(nodeId) {
 	if (is_shunt_direct_target(nodeId)) {
 		shuntFallbackNodeId = SHUNT_DIRECT_TARGET;
 	} else {
+		var resolved = resolve_node_id(nodeId || "", true);
+		if (resolved && !check_shunt_protocol_quotas(shuntRulesState, resolved, resolved, false)) {
+			refresh_shunt_ui();
+			return;
+		}
 		shuntFallbackNodeId = sync_shunt_current_node_selection(nodeId || "");
 	}
 	refresh_shunt_ui();
@@ -4064,7 +4162,7 @@ function render_shunt_rule_list() {
 	var supportedNodes = get_shunt_supported_target_nodes();
 	var ingressMode = get_shunt_ingress_mode();
 	if (!supportedNodes.length) {
-		html += '<div style="padding:10px 0;color:#ffb300;">当前没有可用于 xray 分流的节点。仅支持 SS(无obfs/http obfs)/VMess/VLESS/Trojan/Hysteria2 节点。</div>';
+		html += '<div style="padding:10px 0;color:#ffb300;">当前没有可用于 xray 分流的节点。支持 SS(无obfs/http obfs)/SSR/VMess/VLESS/Trojan/TUIC/Hysteria2/AnyTLS 节点。</div>';
 		$("#shunt_panel").html(html);
 		return;
 	}
@@ -4369,7 +4467,11 @@ function open_shunt_rule_editor(ruleId, overrides) {
 	html += '<div class="shunt-editor-label">出站节点</div>';
 	html += '<div class="shunt-editor-control">';
 	html += render_shunt_target_select(editing.target_node_id, true, "shunt_rule_target");
-	html += '<div class="shunt-editor-hint">规则按顺序匹配，命中后立即走对应节点出站。</div>';
+	var shuntLimits = get_shunt_protocol_limits();
+	var quotaHintText = shuntLimits.tuic > 0
+		? ("规则按顺序匹配，命中后立即走对应节点出站。当前" + shuntLimits.archLabel + "设备最多允许 " + shuntLimits.tuic + " 个 TUIC、" + shuntLimits.ssr + " 个 SSR 节点参与分流（含兜底）。")
+		: ("规则按顺序匹配，命中后立即走对应节点出站。当前" + shuntLimits.archLabel + "设备最多允许 " + shuntLimits.ssr + " 个 SSR 节点参与分流（含兜底）。");
+	html += '<div class="shunt-editor-hint">' + quotaHintText + '</div>';
 	html += '</div>';
 	html += '</div>';
 	html += '<div class="shunt-editor-actions-tip">保存后更新规则草稿。点击页面底部“保存&amp;应用”使规则生效。</div>';
