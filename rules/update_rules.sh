@@ -15,7 +15,7 @@ reject_bad_download() {
 	local file="$1"
 	local label="${2:-$file}"
 	[ -s "$file" ] || die "downloaded empty file: $label"
-	if LC_ALL=C grep -q $'\x00' "$file"; then
+	if [ "$(LC_ALL=C tr -cd '\0' < "$file" | wc -c)" -gt 0 ]; then
 		die "downloaded binary/corrupt payload: $label"
 	fi
 	if head -n 20 "$file" | grep -Eiq '<!doctype[[:space:]]+html|<html[[:space:]>]|<head[[:space:]>]|<title>|404:[[:space:]]*not[[:space:]]+found|502[[:space:]]+bad[[:space:]]+gateway|503[[:space:]]+service|access[[:space:]]+denied|rate[[:space:]]+limit|cf-error-details'; then

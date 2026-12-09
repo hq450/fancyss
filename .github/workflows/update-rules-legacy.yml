@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout 3.0 branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: "3.0"
           fetch-depth: 1
