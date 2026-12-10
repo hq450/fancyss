@@ -737,12 +737,21 @@ body[skin="TS"] select option {
 .xdrive-field select {max-width:100%;}
 .xray-security-line select {flex:0 1 auto;min-width:6em;}
 .xray-security-hint {color:inherit;opacity:.85;font-size:12px;line-height:1.5;}
-.qr-raw-json-box {width:100%;height:100%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px 18px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc;text-align:center;}
+.qr-modal-card {width:344px !important;height:auto !important;margin-top:72px !important;margin-left:203px !important;padding:18px 22px 18px !important;box-sizing:border-box;background:linear-gradient(180deg,#ffffff 0%,#f1f5f9 100%) !important;border:1px solid rgba(148,163,184,0.35);border-radius:16px !important;box-shadow:0 22px 50px rgba(0,0,0,0.42) !important;}
+.qr-modal-head {text-align:center;padding-bottom:12px;margin-bottom:16px;border-bottom:1px solid #e2e8f0;line-height:1.4;word-break:break-word;}
+.qr-modal-head #qrtitle {font-size:15px;font-weight:700;color:#0f172a;}
+.qr-modal-stage {width:264px;min-height:256px;margin:0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;}
+.qr-code-frame {width:256px;height:256px;box-sizing:border-box;padding:16px;border:1.5px dashed #94a3b8;border-radius:14px;background:#ffffff;box-shadow:0 8px 24px rgba(15,23,42,0.08);display:flex;align-items:center;justify-content:center;}
+.qr-code-canvas {width:220px;height:220px;display:flex;align-items:center;justify-content:center;}
+.qr-code-canvas img,.qr-code-canvas canvas {width:220px;height:220px;margin:0 auto;border-radius:3px;}
+.qr-code-hint {margin-top:10px;font-size:12px;color:#64748b;line-height:1.4;}
+.qr-raw-json-box {width:256px;height:256px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px 18px;border:1.5px dashed #94a3b8;border-radius:14px;background:#ffffff;box-shadow:0 8px 24px rgba(15,23,42,0.06);text-align:center;}
 .qr-raw-json-title {font-size:14px;font-weight:700;color:#1e293b;line-height:1.4;}
 .qr-raw-json-desc {font-size:12px;color:#64748b;line-height:1.65;max-width:210px;}
 .qr-raw-json-btn {display:inline-flex;align-items:center;justify-content:center;min-width:142px;height:36px;padding:0 20px;border:none;border-radius:8px;background:linear-gradient(135deg,#1e88e5 0%,#26c6da 100%);color:#fff;font-size:13px;font-weight:600;letter-spacing:.3px;white-space:nowrap;cursor:pointer;box-shadow:0 4px 12px rgba(30,136,229,.28);transition:transform .15s ease,box-shadow .15s ease,opacity .15s ease;}
 .qr-raw-json-btn:hover {opacity:.94;box-shadow:0 6px 16px rgba(30,136,229,.36);transform:translateY(-1px);}
 .qr-raw-json-btn:active {transform:translateY(0);}
+.qr-modal-actions {margin-top:16px;width:100%;display:flex;align-items:center;justify-content:center;gap:10px;}
 body .xray-json-layer {--editor-action:#286482;--editor-surface:#192630;background:var(--editor-surface) !important;border-radius:8px;overflow:hidden;}
 body[skin="ROG"] .xray-json-layer {--editor-action:#9b2540;--editor-surface:#23191e;}
 body[skin="TUF"] .xray-json-layer {--editor-action:#855b19;--editor-surface:#28221b;}
@@ -12411,7 +12420,7 @@ function makeQRcode(node){
 	if (migration) {
 		$("#qrtitle").html(build_qrcode_title_html(c));
 		showQRcode(2);
-		$("#qrcode").text(migration);
+		render_qrcode_notice_box("节点需迁移", migration);
 		return;
 	}
 	if(c["type"] == "0"){
@@ -12558,44 +12567,53 @@ function copy_qrcode_share_uri() {
 		layer.msg("复制失败，请手动重试");
 	}
 }
+function render_qrcode_notice_box(title, desc) {
+	var $box = $('<div class="qr-raw-json-box"></div>');
+	$box.append($('<div class="qr-raw-json-title"></div>').text(title));
+	$box.append($('<div class="qr-raw-json-desc"></div>').text(desc));
+	$("#qrcode").empty().append($box);
+}
 function showQRcode(data) {
 	update_qrcode_copy_button(data);
 	$("#qrcode").html("");
 	if(data == 1){
-		$("#qrcode").html('<span style="font-size:16px;color:#000;">暂不支持v2ray json配置的二维码生成！</span>')
+		render_qrcode_notice_box("暂不支持二维码", "暂不支持 V2Ray JSON 配置的标准二维码生成，请改用原始配置分享。");
 	}
 	else if(data == 2){
-		$("#qrcode").html('<span style="font-size:15px;color:#000;line-height:1.7;">暂不支持当前xray节点配置的标准二维码生成！<br />json配置、旧版VMess(alterId)、TCP+HTTP伪装、QUIC等场景请改用原始配置分享。</span>')
+		render_qrcode_notice_box("暂不支持二维码", "JSON 配置、旧版 VMess (alterId)、TCP+HTTP 伪装、QUIC 等场景请改用原始配置分享。");
 	}
 	else if(data == 3){
-		$("#qrcode").html('<span style="font-size:15px;color:#000;line-height:1.7;">当前trojan节点缺少生成标准二维码所需的基础信息。<br />请检查服务器、端口、密码等配置是否完整。</span>')
+		render_qrcode_notice_box("配置信息不完整", "当前 Trojan 节点缺少生成标准二维码所需的基础信息，请检查服务器、端口与密码。");
 	}
 	else if(data == 4){
-		$("#qrcode").html('<span style="font-size:16px;color:#000;">错误！！节点类型位置！！<br />请检查你的节点！</span>')
+		render_qrcode_notice_box("未知节点类型", "无法识别当前节点类型，请检查节点配置是否完整。");
 	}
 	else if(data == 5){
-		$("#qrcode").html('<span style="font-size:15px;color:#000;line-height:1.7;">当前hysteria2节点缺少生成标准二维码所需的基础信息。<br />请检查服务器、认证密码等配置是否完整。</span>')
+		render_qrcode_notice_box("配置信息不完整", "当前 Hysteria2 节点缺少生成标准二维码所需的基础信息，请检查服务器与认证密码。");
 	}
 	else if(data == 6){
-		$("#qrcode").html('<span style="font-size:15px;color:#000;line-height:1.7;">当前tuic节点缺少生成标准二维码所需的基础信息。<br />请检查tuic json中的relay.server / relay.uuid / relay.password。</span>')
+		render_qrcode_notice_box("配置信息不完整", "当前 TUIC 节点缺少基础信息，请检查 JSON 中的 relay.server / uuid / password。");
 	}
 	else if(data == 7){
-		$("#qrcode").html('<span style="font-size:15px;color:#000;line-height:1.7;">当前Naïve节点缺少生成标准二维码所需的基础信息。<br />请检查协议、服务器、账户和密码是否完整。</span>')
+		render_qrcode_notice_box("配置信息不完整", "当前 Naïve 节点缺少生成标准二维码所需的基础信息，请检查协议、服务器、账户与密码。");
 	}
 	else if(data === "tuic-raw-json"){
-		$("#qrcode").text("此 TUIC 节点使用高级配置，请通过完整 JSON 分享。");
+		render_qrcode_notice_box("原始 JSON 分享", "此 TUIC 节点使用高级配置，请通过完整 JSON 分享。");
 	}
-
 	else
 	{
+		var $frame = $('<div class="qr-code-frame"></div>');
+		var $canvas = $('<div class="qr-code-canvas"></div>');
+		$frame.append($canvas);
+		$("#qrcode").append($frame).append('<div class="qr-code-hint">使用客户端扫码导入，或点击下方复制节点</div>');
 		require(['/res/qrcode.js'], function() {
-			var qrcode = new QRCode(E("qrcode"), {
+			var qrcode = new QRCode($canvas[0], {
 				text: data,
-				width: 256,
-				height: 256,
-				colorDark : "#000000",
+				width: 220,
+				height: 220,
+				colorDark : "#0f172a",
 				colorLight : "#ffffff",
-				correctLevel : QRCode.CorrectLevel.H
+				correctLevel : QRCode.CorrectLevel.M
 			});
 		});
 	}
@@ -17024,11 +17042,11 @@ function toggleKeyMask(o, show){
 												</div>
 											</div>
 											<!-- this is the popup area for QRcode -->
-											<div id="qrcode_show" class="content_status" style="box-shadow: 3px 3px 10px #000;margin-top: 90px;margin-left:197px;width:356px;height:356px;background: #fff;">
-												<div style="text-align: center;margin-top:10px"><span id="qrtitle" style="font-size:16px;color:#000;"></span></div>
-												<div id="qrcode" style="margin: 10px 50px 10px 50px;width:256px;height:256px;text-align:center;overflow:hidden">
+											<div id="qrcode_show" class="content_status qr-modal-card">
+												<div class="qr-modal-head"><span id="qrtitle"></span></div>
+												<div id="qrcode" class="qr-modal-stage">
 												</div>
-												<div style="margin-top:15px;padding-bottom:10px;width:100%;text-align:center;">
+												<div class="qr-modal-actions">
 													<input id="qr_copy_btn" class="button_gen" type="button" onclick="copy_qrcode_share_uri();" value="复制节点">
 													<input class="button_gen" type="button" onclick="cleanCode();" value="返回">
 												</div>
