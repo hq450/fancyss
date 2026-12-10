@@ -2687,12 +2687,31 @@ function get_saved_shunt_default_node_id() {
 function get_saved_shunt_default_node_identity() {
 	return $.trim(db_ss["ss_basic_shunt_default_node_identity"] || "");
 }
-function get_shunt_runtime_node_id() {
+function get_saved_shunt_runtime_node_id() {
+	var savedFallback = get_saved_shunt_default_node_id();
+	var explicitId = is_shunt_direct_target(savedFallback) ? "" : resolve_node_id(savedFallback || "", true);
+	if (explicitId && is_shunt_supported_node(explicitId)) {
+		return explicitId;
+	}
+	var savedCurrentId = resolve_node_id(get_saved_current_node_id() || "", true);
+	if (savedCurrentId && is_shunt_supported_node(savedCurrentId)) {
+		return savedCurrentId;
+	}
+	for (var i = 0; i < shuntRulesState.length; i++) {
+		var rule = normalize_shunt_rule(shuntRulesState[i], i + 1);
+		if (rule.target_node_id && is_shunt_supported_node(rule.target_node_id)) {
+			return String(rule.target_node_id);
+		}
+	}
+	var nodes = get_shunt_supported_target_nodes();
+	return nodes.length ? nodes[0].id : "";
+}
+function get_shunt_runtime_node_id(preferredNodeId) {
 	var explicitId = is_shunt_direct_target(shuntFallbackNodeId) ? "" : resolve_node_id(shuntFallbackNodeId || "", true);
 	if (explicitId && is_shunt_supported_node(explicitId)) {
 		return explicitId;
 	}
-	var currentId = get_current_node_id();
+	var currentId = resolve_node_id(preferredNodeId || get_saved_current_node_id() || "", true);
 	if (currentId && is_shunt_supported_node(currentId)) {
 		return currentId;
 	}
@@ -4118,7 +4137,7 @@ function render_shunt_rule_list() {
 	}
 	var fallbackId = get_shunt_default_node_id();
 	var fallbackLabel = fallbackId ? get_shunt_target_node_label(fallbackId) : "暂无可用节点";
-	var currentId = get_shunt_runtime_node_id();
+	var currentId = get_saved_shunt_runtime_node_id();
 	var currentSupported = currentId && is_shunt_supported_node(currentId);
 	var supportedNodes = get_shunt_supported_target_nodes();
 	var ingressMode = get_shunt_ingress_mode();
@@ -7438,9 +7457,6 @@ function ss_node_sel() {
 	mainPanelNodeSnapshot = capture_main_panel_node_snapshot();
 	refresh_basic_method_width();
 	refresh_basic_input_width();
-	if (current_mode_is_shunt() && prevMainPanelNodeId && String(prevMainPanelNodeId) != String(node_sel)) {
-		sync_shunt_fallback_with_current_node(node_sel);
-	}
 	refresh_shunt_ui();
 	if (current_mode_is_shunt() && !is_shunt_supported_node(node_sel)) {
 		show_shunt_node_block_layer(node_sel);
@@ -7511,7 +7527,7 @@ function save() {
 			sync_shunt_fallback_with_current_node(node_sel);
 		}
 		shuntDefaultNodeId = get_shunt_default_node_id();
-		shuntRuntimeNodeId = get_shunt_runtime_node_id();
+		shuntRuntimeNodeId = get_shunt_runtime_node_id(node_sel);
 		if (is_shunt_direct_target(shuntDefaultNodeId) && !shuntRulesState.length) {
 			alert("至少需要一条分流规则后，兜底规则才能选择 DIRECT。");
 			return false;
