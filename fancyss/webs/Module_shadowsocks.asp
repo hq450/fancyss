@@ -5195,24 +5195,6 @@ function cancel_schema2_postchange_jobs() {
 		schema2WebtestWarmTimer = 0;
 	}
 }
-function invalidate_schema2_webtest_results() {
-	var id;
-	if (get_node_storage_schema() != 2) {
-		return;
-	}
-	close_latency_ws(false);
-	close_latency_flag = 0;
-	$(".latency .latency_val").html("");
-	update_shunt_latency_chips();
-	id = parseInt(Math.random() * 100000000);
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify({"id": id, "method": "ss_admin.sh", "params":["run,test-clear"], "fields": {}}),
-		dataType: "json"
-	});
-}
 function schedule_schema2_node_direct_refresh() {
 	var id;
 	if (get_node_storage_schema() != 2) {
@@ -12026,11 +12008,15 @@ function refresh_html() {
 		schedule_node_card_view_height_adjust(8);
 		update_latency_action_links();
 		init_node_card_drag_sort();
-		if(is_latency_feature_enabled() && !batch_test_running && !single_test_running){
+		if(is_latency_feature_enabled() && !batch_test_running){
 			if(suppressLatencyCacheReloadOnce){
 				suppressLatencyCacheReloadOnce = false;
 			}else{
 				load_latency_cache();
+			}
+			if(single_test_running && single_test_node){
+				write_webtest([[String(single_test_node), "testing"]]);
+				disable_latency_buttons(single_test_node);
 			}
 		}
 		select_default_node(2, {scroll: false});
@@ -12224,11 +12210,15 @@ function refresh_html() {
 		//ss_node_sel();
 	}
 	// ask or not ask for webtest
-	if(is_latency_feature_enabled() && !batch_test_running && !single_test_running){
+	if(is_latency_feature_enabled() && !batch_test_running){
 		if(suppressLatencyCacheReloadOnce){
 			suppressLatencyCacheReloadOnce = false;
 		}else{
 			load_latency_cache();
+		}
+		if(single_test_running && single_test_node){
+			write_webtest([[String(single_test_node), "testing"]]);
+			disable_latency_buttons(single_test_node);
 		}
 	}
 	// select default node
@@ -13401,7 +13391,7 @@ function read_webtest_file_ws(path, onSuccess, onError) {
 		if (quietTimer) {
 			clearTimeout(quietTimer);
 		}
-		quietTimer = setTimeout(finish_ok, 120);
+		quietTimer = setTimeout(finish_ok, 350);
 	};
 	ctl.onclose = function() {
 		clearTimeout(timer);
@@ -13769,12 +13759,8 @@ function start_single_latency_ws(node) {
 			}
 			write_webtest([[String(node), item[1]]]);
 			if (!is_latency_transient_state(item[1])) {
-				single_test_wait[node] = false;
-				single_test_running = false;
-				single_test_node = null;
-				singleLatencyWsFallbackStarted = false;
-				enable_latency_buttons();
-				close_single_latency_ws();
+				// test-node 仅返回单行快照，仍需确认后端已完成 stop>stop 落盘再解锁按钮
+				fallback_single_latency_ws(node);
 				break;
 			}
 		}
@@ -14042,12 +14028,14 @@ function get_latency_data_single(node, retry, pollSeq){
 		singleLatencyPollingNode = null;
 		return false;
 	}
-	if(retry > 40){
+	if(retry > 150){
 		singleLatencyPollingNode = null;
 		write_webtest([[String(node), "timeout"]]);
 		single_test_wait[node] = false;
 		single_test_running = false;
 		single_test_node = null;
+		delete webtestFileWsCache["/tmp/upload/webtest.txt"];
+		delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
 		enable_latency_buttons();
 		return;
 	}
@@ -14093,6 +14081,8 @@ function get_latency_data_single(node, retry, pollSeq){
 				single_test_running = false;
 				single_test_node = null;
 				singleLatencyPollingNode = null;
+				delete webtestFileWsCache["/tmp/upload/webtest.txt"];
+				delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
 				enable_latency_buttons();
 			}
 		},
@@ -14166,6 +14156,15 @@ function get_latency_data(action, pollSeq){
 		},
 	});
 }
+function filter_latency_list_for_cache(list){
+	if(!single_test_running || !single_test_node){
+		return list;
+	}
+	var activeId = String(single_test_node);
+	return (list || []).filter(function(item){
+		return item && String(item[0]) !== activeId;
+	});
+}
 function load_latency_cache(){
 	if (!should_run_node_latency_live() || !is_latency_feature_enabled()) {
 		return false;
@@ -14175,7 +14174,7 @@ function load_latency_cache(){
 		const usable = count_usable_webtest(data.list);
 		const threshold = Math.max(1, Math.floor(node_nu * 0.5));
 		if(usable > 0){
-			write_webtest(data.list);
+			write_webtest(filter_latency_list_for_cache(data.list));
 		}
 		if(data.complete && usable >= threshold){
 			batch_test_running = false;
@@ -14205,9 +14204,9 @@ function load_latency_backup(minCount){
 		const data = parse_webtest_complete(res || "");
 		const usable = count_usable_webtest(data.list);
 		if(usable >= Math.max(1, minCount || 0)){
-			write_webtest(data.list);
+			write_webtest(filter_latency_list_for_cache(data.list));
 		}else if(usable > 0){
-			write_webtest(data.list);
+			write_webtest(filter_latency_list_for_cache(data.list));
 		}
 		update_latency_finish_time();
 	};
@@ -14229,31 +14228,30 @@ function load_latency_backup(minCount){
 	}, fallback_http);
 }
 function parse_webtest_complete(res){
-	const lines = res.split('\n');
-	let current = {};
-	let last_complete = null;
+	const lines = (res || "").split(/\r?\n/);
+	const merged = {};
+	let hasStop = false;
 	lines.forEach(line => {
-		const parts = line.split('>').map(part => part.trim());
-		if(parts.length >= 2){
-			const key = parts[0];
-			const val = parts[1];
-			if(!key){
-				return;
-			}
-			if(key === "stop"){
-				if(Object.keys(current).length){
-					last_complete = current;
-				}
-				current = {};
-				return;
-			}
-			current[key] = val;
+		const idx = line.indexOf('>');
+		if(idx === -1){
+			return;
 		}
+		const key = line.substring(0, idx).trim();
+		const val = line.substring(idx + 1).trim();
+		if(!key || key === "refresh"){
+			return;
+		}
+		if(key === "stop"){
+			hasStop = true;
+			return;
+		}
+		if(Object.prototype.hasOwnProperty.call(merged, key) && is_latency_terminal_state(merged[key]) && is_latency_transient_state(val)){
+			return;
+		}
+		merged[key] = val;
 	});
-	if(last_complete){
-		return { list: Object.entries(last_complete), complete: true };
-	}
-	return { list: Object.entries(current), complete: false };
+	const list = Object.entries(merged);
+	return { list: list, complete: hasStop && list.length > 0 };
 }
 function has_usable_webtest(array){
 	return array.some(function(item){

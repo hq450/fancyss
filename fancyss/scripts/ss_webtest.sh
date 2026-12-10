@@ -25,6 +25,10 @@ WT_WEBTEST_STOP_FLAG=/tmp/webtest.stop
 WT_WEBTEST_PID_FILE=/tmp/webtest.pid
 WT_WEBTEST_STATE_LOCK=/tmp/webtest.state.lock
 WT_SINGLE_LOCK=/tmp/webtest.single.lock
+WT_SINGLE_MUTEX=/tmp/webtest.single.mutex
+WT_FILE_LOCK=/tmp/webtest.file.lock
+WT_SINGLE_FINALIZED=0
+WT_SINGLE_TARGET_NODE=""
 WT_LOCK_PREACQUIRED=0
 WT_SERVER_RESOLV_MODE="1"
 WT_NODE_CACHE_DIR=""
@@ -1387,19 +1391,54 @@ wt_allocate_ports_and_lists() {
 	' "${pairs_file}" || return 1
 }
 
+wt_file_lock_acquire() {
+	exec 236>"${WT_FILE_LOCK}"
+	flock -x 236
+}
+
+wt_file_lock_release() {
+	flock -u 236
+}
+
+wt_single_mutex_acquire() {
+	exec 237>"${WT_SINGLE_MUTEX}"
+	flock -x 237
+}
+
+wt_single_mutex_release() {
+	flock -u 237
+}
+
 wt_prune_webtest_entries() {
 	local node_id="$1"
 	local file_path=""
 	local tmp_file=""
+	local file_usable=0
+	local backup_usable=0
 
 	[ -n "${node_id}" ] || return 0
-	for file_path in "${WT_WEBTEST_FILE}" "${WT_WEBTEST_STREAM}" "${WT_WEBTEST_BACKUP}"
+	wt_file_lock_acquire
+	if [ -s "${WT_WEBTEST_BACKUP}" ]; then
+		backup_usable=$(get_webtest_usable_count "${WT_WEBTEST_BACKUP}")
+		file_usable=$(get_webtest_usable_count "${WT_WEBTEST_FILE}")
+		if [ "${backup_usable}" -gt "${file_usable}" ] 2>/dev/null; then
+			cp -f "${WT_WEBTEST_BACKUP}" "${WT_WEBTEST_FILE}" >/dev/null 2>&1 || true
+		fi
+	fi
+	for file_path in "${WT_WEBTEST_FILE}" "${WT_WEBTEST_STREAM}"
 	do
 		[ -f "${file_path}" ] || continue
 		tmp_file="${file_path}.tmp.$$"
-		grep -v -E "^${node_id}>|^stop>" "${file_path}" > "${tmp_file}" 2>/dev/null || true
-		mv -f "${tmp_file}" "${file_path}"
+		if awk -F '>' -v id="${node_id}" '
+			$1 == id || $1 == "stop" { next }
+			{ print }
+		' "${file_path}" > "${tmp_file}" 2>/dev/null; then
+			mv -f "${tmp_file}" "${file_path}"
+		else
+			rm -f "${tmp_file}" >/dev/null 2>&1
+		fi
 	done
+	wt_file_lock_release
 }
 
 wt_latency_state_is_transient() {
@@ -4513,6 +4552,15 @@ creat_hy2_yaml(){
 	EOF
 }
 
+wt_single_exit_guard() {
+	if [ "${WT_SINGLE_FINALIZED}" != "1" ] && [ -n "${WT_SINGLE_TARGET_NODE}" ]; then
+		WT_SINGLE_FINALIZED=1
+		wt_runtime_cleanup >/dev/null 2>&1 || true
+		wt_finalize_single_result "${WT_SINGLE_TARGET_NODE}" "failed" >/dev/null 2>&1 || true
+	fi
+	rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1
+}
+
 single_test_node(){
 	local test_node="$1"
 	local prepared="${2:-0}"
@@ -4522,8 +4570,11 @@ single_test_node(){
 
 	WT_SINGLE=1
 	WT_SKIP_DNS=0
+	WT_SINGLE_FINALIZED=0
+	WT_SINGLE_TARGET_NODE="${test_node}"
 	echo "$$" > "${WT_SINGLE_LOCK}"
-	trap 'rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1' HUP INT TERM EXIT
+	trap '' HUP
+	trap 'wt_single_exit_guard' INT TERM EXIT
 	WT_WEBTEST_STATE_FILE="${TMP2}/webtest.single.state"
 	detect_perf
 	WT_XRAY_THREADS=1
@@ -4576,10 +4627,31 @@ single_test_node(){
 	esac
 
 	# 避免内部测速函数复用局部变量名后把原节点序号冲掉。
-	update_single_backup "${test_node}"
-	wt_append_webtest_line "stop>stop"
+	WT_SINGLE_FINALIZED=1
+	wt_finalize_single_result "${test_node}" "failed"
 	rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1
-	trap - HUP INT TERM EXIT
+	trap - INT TERM EXIT
+}
+
+wt_launch_single_test() {
+	local test_node="$1"
+	local worker_pid=""
+
+	[ -n "${test_node}" ] || return 1
+	wt_single_mutex_acquire
+	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
+		wt_single_mutex_release
+		return 1
+	fi
+	if ! wt_prepare_single_test_state "${test_node}" >/dev/null 2>&1; then
+		wt_single_mutex_release
+		return 1
+	fi
+	sh /koolshare/scripts/ss_webtest.sh run_single_test "${test_node}" </dev/null >/dev/null 2>&1 237>&- &
+	worker_pid="$!"
+	echo "${worker_pid}" > "${WT_SINGLE_LOCK}"
+	wt_single_mutex_release
+	return 0
 }
 
 wt_prepare_single_test_state() {
@@ -4661,22 +4733,143 @@ warm_webtest_cache() {
 	return "${ret}"
 }
 
-update_single_backup(){
+wt_finalize_single_result(){
 	local nu="$1"
+	local fallback_val="${2:-failed}"
+	local final_val=""
+	local tmp_backup=""
+	local tmp_file=""
+	local src_list=""
+
 	[ -z "${nu}" ] && return 0
-	local new_line=$(grep "^${nu}>" "${WT_WEBTEST_FILE}" | tail -n 1)
-	[ -z "${new_line}" ] && return 0
-	mkdir -p /tmp/upload ${TMP2}
-	local tmp_file="${TMP2}/webtest_bakcup.tmp"
-	: > ${tmp_file}
-	if [ -f "${WT_WEBTEST_BACKUP}" ];then
-		grep -v -E "^${nu}>|^stop>" "${WT_WEBTEST_BACKUP}" > ${tmp_file} || true
-	else
-		grep -v -E "^${nu}>|^stop>" "${WT_WEBTEST_FILE}" > ${tmp_file} || true
+	wt_ensure_webtest_dir
+	wt_file_lock_acquire
+	if [ -f "${WT_WEBTEST_FILE}" ]; then
+		final_val=$(awk -F '>' -v id="${nu}" '
+			function is_term(v) {
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+			}
+			$1 == id && NF >= 2 {
+				v = substr($0, length($1) + 2)
+				if (is_term(v)) last_term = v
+			}
+			END {
+				if (last_term != "") print last_term
+			}
+		' "${WT_WEBTEST_FILE}" 2>/dev/null)
 	fi
-	echo "${new_line}" >> ${tmp_file}
-	echo "stop>stop" >> ${tmp_file}
-	mv -f ${tmp_file} "${WT_WEBTEST_BACKUP}"
+	if [ -z "${final_val}" ] && [ -n "${WT_WEBTEST_STATE_FILE}" ] && [ -f "${WT_WEBTEST_STATE_FILE}" ]; then
+		final_val=$(awk -F '>' -v id="${nu}" '
+			function is_term(v) {
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+			}
+			$1 == id && NF >= 2 {
+				v = substr($0, length($1) + 2)
+				if (is_term(v)) last_term = v
+			}
+			END {
+				if (last_term != "") print last_term
+			}
+		' "${WT_WEBTEST_STATE_FILE}" 2>/dev/null)
+	fi
+	[ -n "${final_val}" ] || final_val="${fallback_val}"
+
+	tmp_backup="${WT_WEBTEST_BACKUP}.tmp.$$"
+	tmp_file="${WT_WEBTEST_FILE}.tmp.$$"
+	if [ -s "${WT_WEBTEST_BACKUP}" ] && [ -s "${WT_WEBTEST_FILE}" ]; then
+		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
+			function is_term(v) {
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+			}
+			NF >= 2 {
+				k = $1
+				if (k == "" || k == "stop" || k == "refresh" || k == id) next
+				v = substr($0, length(k) + 2)
+				if (!(k in seen)) {
+					seen[k] = 1
+					order[++n] = k
+					val[k] = v
+				} else if (is_term(v) || !is_term(val[k])) {
+					val[k] = v
+				}
+			}
+			END {
+				for (i = 1; i <= n; i++) {
+					k = order[i]
+					print k ">" val[k]
+				}
+				print id ">" fval
+				print "stop>stop"
+			}
+		' "${WT_WEBTEST_BACKUP}" "${WT_WEBTEST_FILE}" > "${tmp_backup}" 2>/dev/null
+	elif [ -s "${WT_WEBTEST_BACKUP}" ]; then
+		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
+			function is_term(v) {
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+			}
+			NF >= 2 {
+				k = $1
+				if (k == "" || k == "stop" || k == "refresh" || k == id) next
+				v = substr($0, length(k) + 2)
+				if (!(k in seen)) {
+					seen[k] = 1
+					order[++n] = k
+					val[k] = v
+				} else if (is_term(v) || !is_term(val[k])) {
+					val[k] = v
+				}
+			}
+			END {
+				for (i = 1; i <= n; i++) {
+					k = order[i]
+					print k ">" val[k]
+				}
+				print id ">" fval
+				print "stop>stop"
+			}
+		' "${WT_WEBTEST_BACKUP}" > "${tmp_backup}" 2>/dev/null
+	elif [ -s "${WT_WEBTEST_FILE}" ]; then
+		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
+			function is_term(v) {
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+			}
+			NF >= 2 {
+				k = $1
+				if (k == "" || k == "stop" || k == "refresh" || k == id) next
+				v = substr($0, length(k) + 2)
+				if (!(k in seen)) {
+					seen[k] = 1
+					order[++n] = k
+					val[k] = v
+				} else if (is_term(v) || !is_term(val[k])) {
+					val[k] = v
+				}
+			}
+			END {
+				for (i = 1; i <= n; i++) {
+					k = order[i]
+					print k ">" val[k]
+				}
+				print id ">" fval
+				print "stop>stop"
+			}
+		' "${WT_WEBTEST_FILE}" > "${tmp_backup}" 2>/dev/null
+	else
+		printf '%s>%s\nstop>stop\n' "${nu}" "${final_val}" > "${tmp_backup}" 2>/dev/null
+	fi
+
+	if [ -s "${tmp_backup}" ]; then
+		cp -f "${tmp_backup}" "${tmp_file}" 2>/dev/null && mv -f "${tmp_file}" "${WT_WEBTEST_FILE}"
+		mv -f "${tmp_backup}" "${WT_WEBTEST_BACKUP}"
+	else
+		rm -f "${tmp_backup}" "${tmp_file}" >/dev/null 2>&1
+	fi
+	printf '%s>%s\nstop>stop\n' "${nu}" "${final_val}" >> "${WT_WEBTEST_STREAM}"
+	wt_file_lock_release
+}
+
+update_single_backup(){
+	wt_finalize_single_result "$1" "failed"
 }
 
 _get_server_ip() {
@@ -4852,7 +5045,7 @@ clean_webtest(){
 
 	# 3. remove lock file if exist
 	rm -rf /tmp/webtest.lock >/dev/null 2>&1
-	rm -f "${WT_WEBTEST_STOP_FLAG}" "${WT_WEBTEST_PID_FILE}" >/dev/null 2>&1
+	rm -f "${WT_WEBTEST_STOP_FLAG}" "${WT_WEBTEST_PID_FILE}" "${WT_SINGLE_LOCK}" >/dev/null 2>&1
 
 	# 4. remove webtest result file
 	rm -rf "${WT_WEBTEST_FILE}"
@@ -5035,7 +5228,7 @@ set_latency_job() {
 
 wt_is_named_action() {
 	case "$1" in
-	schedule_warm|schedule_node_direct_refresh|warm_cache|ensure_cache_ids_file|node_direct_refresh|web_webtest|run_manual_batch|clear_webtest|cleanup_helpers|single_test|manual_webtest|close_latency_test|stop_webtest|ws_start_batch|ws_stop_batch|ws_clear_cache|ws_close_latency|ws_single_test|follow_webtest_ws|follow_webtest_single_ws)
+	schedule_warm|schedule_node_direct_refresh|warm_cache|ensure_cache_ids_file|node_direct_refresh|web_webtest|run_manual_batch|run_single_test|clear_webtest|cleanup_helpers|single_test|manual_webtest|close_latency_test|stop_webtest|ws_start_batch|ws_stop_batch|ws_clear_cache|ws_close_latency|ws_single_test|follow_webtest_ws|follow_webtest_single_ws)
 		return 0
 		;;
 	esac
@@ -5141,7 +5334,7 @@ run_manual_batch)
 	start_webtest
 	;;
 clear_webtest)
-	if [ -f "/tmp/webtest.lock" ];then
+	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
 		wt_http_response "busy"
 		exit 0
 	fi
@@ -5152,17 +5345,15 @@ cleanup_helpers)
 	wt_runtime_cleanup
 	rm -rf "${TMP2}" >/dev/null 2>&1
 	;;
+run_single_test)
+	single_test_node "${WEBTEST_ACTION_ARG}" "1"
+	;;
 single_test)
-	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
+	if ! wt_launch_single_test "${WEBTEST_ACTION_ARG}"; then
 		wt_http_response "busy"
 		exit 0
 	fi
-	wt_prepare_single_test_state "${WEBTEST_ACTION_ARG}" >/dev/null 2>&1 || {
-		wt_http_response "busy"
-		exit 0
-	}
 	wt_http_response $1
-	single_test_node "${WEBTEST_ACTION_ARG}" "1"
 	;;
 manual_webtest)
 	ensure_latency_batch
@@ -5214,15 +5405,10 @@ ws_single_test)
 		echo busy
 		exit 0
 	fi
-	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
-		echo busy
+	if wt_launch_single_test "${WEBTEST_ACTION_ARG}"; then
+		echo XU6J03M6
 	else
-		if wt_prepare_single_test_state "${WEBTEST_ACTION_ARG}" >/dev/null 2>&1; then
-			sh /koolshare/scripts/ss_webtest.sh single_test "${WEBTEST_ACTION_ARG}" >/dev/null 2>&1 &
-			echo XU6J03M6
-		else
-			echo busy
-		fi
+		echo busy
 	fi
 	;;
 follow_webtest_ws)
