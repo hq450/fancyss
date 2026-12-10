@@ -737,6 +737,12 @@ body[skin="TS"] select option {
 .xdrive-field select {max-width:100%;}
 .xray-security-line select {flex:0 1 auto;min-width:6em;}
 .xray-security-hint {color:inherit;opacity:.85;font-size:12px;line-height:1.5;}
+.qr-raw-json-box {width:100%;height:100%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px 18px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc;text-align:center;}
+.qr-raw-json-title {font-size:14px;font-weight:700;color:#1e293b;line-height:1.4;}
+.qr-raw-json-desc {font-size:12px;color:#64748b;line-height:1.65;max-width:210px;}
+.qr-raw-json-btn {display:inline-flex;align-items:center;justify-content:center;min-width:142px;height:36px;padding:0 20px;border:none;border-radius:8px;background:linear-gradient(135deg,#1e88e5 0%,#26c6da 100%);color:#fff;font-size:13px;font-weight:600;letter-spacing:.3px;white-space:nowrap;cursor:pointer;box-shadow:0 4px 12px rgba(30,136,229,.28);transition:transform .15s ease,box-shadow .15s ease,opacity .15s ease;}
+.qr-raw-json-btn:hover {opacity:.94;box-shadow:0 6px 16px rgba(30,136,229,.36);transform:translateY(-1px);}
+.qr-raw-json-btn:active {transform:translateY(0);}
 body .xray-json-layer {--editor-action:#286482;--editor-surface:#192630;background:var(--editor-surface) !important;border-radius:8px;overflow:hidden;}
 body[skin="ROG"] .xray-json-layer {--editor-action:#9b2540;--editor-surface:#23191e;}
 body[skin="TUF"] .xray-json-layer {--editor-action:#855b19;--editor-surface:#28221b;}
@@ -12479,15 +12485,22 @@ function makeQRcode(node){
 
 	showQRcode(code);
 	if (c.xray_transport == "xdrive" && c.xray_use_json == "1") {
-		$("#qrcode").empty().append($('<button type="button" class="ss_btn">导出原始 JSON</button>').on("click", function() {
+		render_qrcode_raw_json_box("原始 JSON 分享", "XDRIVE 节点暂无标准二维码规范，请导出原始 JSON 分享或导入。", function() {
 			downloadNodeJson(format_node_json(Base64.decode(c.xray_json)), c.name || "XDRIVE");
-		}));
+		});
 	}
 	if (code === "tuic-raw-json") {
-		$("#qrcode").append($('<button type="button" class="ss_btn">导出原始 JSON</button>').on("click", function() {
+		render_qrcode_raw_json_box("原始 JSON 分享", "此 TUIC 节点包含高级配置，暂不支持标准二维码，请导出原始 JSON 分享。", function() {
 			downloadNodeJson(format_node_json(Base64.decode(c.tuic_json)), c.name || "TUIC");
-		}));
+		});
 	}
+}
+function render_qrcode_raw_json_box(title, desc, onExport) {
+	var $box = $('<div class="qr-raw-json-box"></div>');
+	$box.append($('<div class="qr-raw-json-title"></div>').text(title));
+	$box.append($('<div class="qr-raw-json-desc"></div>').text(desc));
+	$box.append($('<button type="button" class="qr-raw-json-btn">导出原始 JSON</button>').on("click", onExport));
+	$("#qrcode").empty().append($box);
 }
 function qrcode_uri_copyable(data) {
 	return typeof data == "string" && data.indexOf("://") > 0;
