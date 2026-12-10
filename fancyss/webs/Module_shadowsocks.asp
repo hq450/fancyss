@@ -2935,6 +2935,7 @@ var ChainHelper = {
 		var landingId = this.resolveTargetId(c["chain_landing_id"], c["chain_landing_identity"]);
 		var relay = relayId ? confs[relayId] : null;
 		var landing = landingId ? confs[landingId] : null;
+		if (!relay && !landing) return {relayId: "", landingId: "", relay: null, landing: null, valid: false, brokenReason: "前置与落地节点均已失效"};
 		if (!relay) return {relayId: "", landingId: landingId, relay: null, landing: landing, valid: false, brokenReason: "前置节点已失效"};
 		if (!landing) return {relayId: relayId, landingId: "", relay: relay, landing: null, valid: false, brokenReason: "落地节点已失效"};
 		if (!this.isRelaySupported(relayId)) return {relayId: relayId, landingId: landingId, relay: relay, landing: landing, valid: false, brokenReason: "前置节点协议不支持"};
@@ -3210,8 +3211,34 @@ function check_shunt_protocol_quotas(rules, mainNodeId, fallbackNodeId, silent) 
 	}
 	return true;
 }
+function get_chain_broken_message(nodeId) {
+	var c = confs[nodeId];
+	if (!c || String(c["type"] || "") != "10" || typeof ChainHelper == "undefined") {
+		return "";
+	}
+	var p = ChainHelper.resolveChainPair(c);
+	if (p.valid) {
+		return "";
+	}
+	if (!p.relay && !p.landing) {
+		return "该链式节点的前置/中转节点和出口/落地节点均已经被删除，请编辑该节点添加正确的前置和出口/落地节点！";
+	}
+	if (!p.relay) {
+		return "该链式节点的前置/中转节点已经被删除，请编辑该节点添加正确的前置/中转节点！";
+	}
+	if (!p.landing) {
+		return "该链式节点的出口/落地节点已经被删除，请编辑该节点添加正确的出口/落地节点！";
+	}
+	return "该链式节点当前不可用（" + (p.brokenReason || "配置无效") + "），请编辑该节点修改前置或出口/落地节点！";
+}
 function get_shunt_node_block_message(nodeId) {
 	var c = confs[nodeId] || {};
+	if (String(c["type"] || "") == "10") {
+		var chainMsg = get_chain_broken_message(nodeId);
+		if (chainMsg) {
+			return chainMsg;
+		}
+	}
 	var typeLabel = get_node_display_type_label(c, {includeMigration: false}) || "该";
 	if (String(c["type"] || "") == "0" && String(c["ss_obfs"] || "0") == "tls") {
 		return "SS[tls obfs]协议节点暂不支持xray分流，请选择SS无obfs/http obfs节点或者使用其它分流模式！";
@@ -8169,6 +8196,10 @@ function save(_chainValidated) {
 		}
 	}
 	var node_type = get_node_type(node_sel);
+	if (node_type == "10" && !saveMainPanelNode && get_chain_broken_message(node_sel)) {
+		show_shunt_node_block_layer(node_sel);
+		return false;
+	}
 	if (E("ss_basic_mode") && E("ss_basic_mode").value == "7") {
 		if (node_sel && !is_shunt_supported_node(node_sel)) {
 			show_shunt_node_block_layer(node_sel);
@@ -12275,6 +12306,10 @@ function select_node_card(nodeId) {
 	if (!nodeId) {
 		return false;
 	}
+	if (get_chain_broken_message(nodeId)) {
+		show_shunt_node_block_layer(nodeId);
+		return false;
+	}
 	E("ssconf_basic_node").value = nodeId;
 	ss_node_sel();
 	select_default_node(2, {scroll: false});
@@ -12967,6 +13002,10 @@ function apply_this_ss_node(rowdata) {
 	var enable_id = enable_id.split("_")[3];
 	var $activateItem = $(rowdata);
 	var flag = $activateItem.hasClass("activate_icon") ? "disconnect" : "connect";
+	if (flag != "disconnect" && get_chain_broken_message(enable_id)) {
+		show_shunt_node_block_layer(enable_id);
+		return false;
+	}
 	$(".activate_icon").addClass("deactivate_icon");
 	$(".activate_icon").removeClass("activate_icon");
 	if(flag == "disconnect") {
