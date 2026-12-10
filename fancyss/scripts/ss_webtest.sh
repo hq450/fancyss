@@ -1371,6 +1371,33 @@ wt_init_batch_state_file() {
 			print $1 ">waiting..."
 		}
 	' ${TMP2}/nodes_index.txt > "${WT_WEBTEST_STATE_FILE}"
+	if [ -s "${TMP2}/wt_display_order.txt" ]; then
+		awk -F '>' '
+			NR == FNR {
+				gsub(/[ \t\r]+/, "", $0)
+				if ($0 != "" && !($0 in pos)) {
+					pos[$0] = ++n
+					ord[n] = $0
+				}
+				next
+			}
+			$1 != "" {
+				if ($1 in pos) {
+					line_by_pos[pos[$1]] = $0
+				} else {
+					extra[++en] = $0
+				}
+			}
+			END {
+				for (i = 1; i <= n; i++) {
+					if (i in line_by_pos) print line_by_pos[i]
+				}
+				for (j = 1; j <= en; j++) {
+					print extra[j]
+				}
+			}
+		' "${TMP2}/wt_display_order.txt" "${WT_WEBTEST_STATE_FILE}" > "${WT_WEBTEST_STATE_FILE}.ord.$$" 2>/dev/null && mv -f "${WT_WEBTEST_STATE_FILE}.ord.$$" "${WT_WEBTEST_STATE_FILE}" || rm -f "${WT_WEBTEST_STATE_FILE}.ord.$$" >/dev/null 2>&1
+	fi
 	cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_FILE}"
 	cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_STREAM}"
 }
@@ -2262,39 +2289,88 @@ wt_rotate_nodes_manifest_by_file() {
 	fi
 }
 
+wt_order_lines_by_display_order() {
+	local src_file="$1"
+	local dst_file="$2"
+	local display_file="${TMP2}/wt_display_order.txt"
+	local tmp_file=""
+
+	[ -f "${src_file}" ] || return 1
+	[ -n "${dst_file}" ] || return 1
+	if [ ! -s "${display_file}" ]; then
+		if [ "${src_file}" != "${dst_file}" ]; then
+			cp -f "${src_file}" "${dst_file}"
+		fi
+		return 0
+	fi
+	tmp_file="${dst_file}.ord.$$"
+	awk -F '|' '
+		NR == FNR {
+			gsub(/[ \t\r]+/, "", $1)
+			if ($1 != "" && !($1 in order_pos)) {
+				order_pos[$1] = ++order_n
+				order_id[order_n] = $1
+			}
+			next
+		}
+		{
+			id = $1
+			gsub(/[ \t\r]+/, "", id)
+			if (id == "") next
+			if (id in order_pos) {
+				idx = order_pos[id]
+				if (idx in bucket) {
+					bucket[idx] = bucket[idx] "\n" $0
+				} else {
+					bucket[idx] = $0
+				}
+			} else {
+				extra[++extra_n] = $0
+			}
+		}
+		END {
+			for (i = 1; i <= order_n; i++) {
+				if (i in bucket) {
+					print bucket[i]
+				}
+			}
+			for (j = 1; j <= extra_n; j++) {
+				print extra[j]
+			}
+		}
+	' "${display_file}" "${src_file}" > "${tmp_file}" 2>/dev/null && mv -f "${tmp_file}" "${dst_file}" || {
+		rm -f "${tmp_file}" >/dev/null 2>&1
+		if [ "${src_file}" != "${dst_file}" ]; then
+			cp -f "${src_file}" "${dst_file}"
+		fi
+	}
+}
+
 wt_prepare_group_order() {
-	local curr_node="$1"
-	local begn_node="$2"
-	local curr_tag=""
-	local curr_file=""
+	local first_file=""
+	local first_name=""
+	local first_tag=""
+	local anytls_file=""
 
 	[ "${WT_GROUP_ORDER_PREPARED}" = "1" ] && return 0
-	curr_tag=$(wt_get_node_group_tag "${curr_node}")
-	[ -n "${curr_tag}" ] || return 1
-	curr_file=$(wt_get_group_file_by_tag "${curr_tag}")
-	[ -f "${curr_file}" ] || return 1
+	[ -s "${TMP2}/nodes_file_name.txt" ] || return 1
+	first_file=$(sed -n '1p' "${TMP2}/nodes_file_name.txt")
+	[ -f "${first_file}" ] || return 1
+	first_name=${first_file##*/}
+	first_tag=${first_name#wt_*_}
+	first_tag=${first_tag%%.*}
+	[ -n "${first_tag}" ] || return 1
 
-	wt_rotate_node_file_from_begin "${curr_file}" "${begn_node}"
-	wt_rotate_nodes_manifest_by_file "${curr_file}"
-
-	WT_GROUP_CURRENT_TAG="${curr_tag}"
-	WT_GROUP_CURRENT_FILE="${curr_file}"
-	WT_GROUP_PREVIEW_FILE="${curr_file}"
-	local anytls_file=""
+	WT_GROUP_CURRENT_TAG="${first_tag}"
+	WT_GROUP_CURRENT_FILE="${first_file}"
+	WT_GROUP_PREVIEW_FILE="${first_file}"
 	anytls_file=$(grep -E '_09\.txt$' ${TMP2}/nodes_file_name.txt 2>/dev/null | head -n 1)
-	if wt_group_type_is_xray_like "${curr_tag}" && [ -s "${TMP2}/wt_xray_group.txt" ]; then
-		if grep -Fxq "${curr_node}" "${TMP2}/wt_xray_group.txt" >/dev/null 2>&1; then
-			wt_rotate_node_file_from_begin "${TMP2}/wt_xray_group.txt" "${begn_node}"
-			if [ -n "${anytls_file}" ] && [ -s "${anytls_file}" ]; then
-				cat "${TMP2}/wt_xray_group.txt" "${anytls_file}" > "${TMP2}/wt_unified_preview.txt" 2>/dev/null
-				WT_GROUP_PREVIEW_FILE="${TMP2}/wt_unified_preview.txt"
-			else
-				WT_GROUP_PREVIEW_FILE="${TMP2}/wt_xray_group.txt"
-			fi
-		fi
-	elif [ "${curr_tag}" = "09" ] && [ -s "${TMP2}/wt_xray_group.txt" ] && [ -n "${anytls_file}" ] && [ -s "${anytls_file}" ]; then
-		cat "${anytls_file}" "${TMP2}/wt_xray_group.txt" > "${TMP2}/wt_unified_preview.txt" 2>/dev/null
+	if { wt_group_type_is_xray_like "${first_tag}" || [ "${first_tag}" = "09" ]; } && [ -s "${TMP2}/wt_xray_group.txt" ] && [ -n "${anytls_file}" ] && [ -s "${anytls_file}" ]; then
+		cat "${TMP2}/wt_xray_group.txt" "${anytls_file}" > "${TMP2}/wt_unified_preview.txt" 2>/dev/null
+		wt_order_lines_by_display_order "${TMP2}/wt_unified_preview.txt" "${TMP2}/wt_unified_preview.txt"
 		WT_GROUP_PREVIEW_FILE="${TMP2}/wt_unified_preview.txt"
+	elif wt_group_type_is_xray_like "${first_tag}" && [ -s "${TMP2}/wt_xray_group.txt" ]; then
+		WT_GROUP_PREVIEW_FILE="${TMP2}/wt_xray_group.txt"
 	fi
 	WT_GROUP_ORDER_PREPARED=1
 }
@@ -3112,25 +3188,11 @@ wt_close_fifo_pool() {
 }
 
 wt_prepare_webtest_preview() {
-	local curr_node=""
-	local max_show=""
-	local begn_node=""
 	local preview_ids_file="${TMP2}/xray_like_nodes.preview"
 
 	WT_PREVIEW_READY=0
 	detect_perf
-	curr_node=$(fss_get_current_node_id)
-	[ -z "${curr_node}" ] && curr_node=$(fss_get_first_node_id)
-	[ -n "${curr_node}" ] || return 1
-
-	max_show=$(dbus get ss_basic_row)
-	if [ "${max_show}" -gt "1" ]; then
-		begn_node=$(awk -v x=${curr_node} -v y=${max_show} 'BEGIN { printf "%.0f\n", (x-y/2)}')
-	else
-		begn_node=$((${curr_node} - 10))
-	fi
-
-	wt_prepare_group_order "${curr_node}" "${begn_node}" || return 1
+	wt_prepare_group_order || return 1
 	if [ -f "${TMP2}/nodes_index.txt" ]; then
 		wt_collect_xray_like_ids_file "${preview_ids_file}" >/dev/null 2>&1 || true
 	fi
@@ -3339,6 +3401,7 @@ sort_nodes(){
 				group_path[tag] = sprintf("%s/wt_%d_%s.txt", tmp2, ++group_count, tag)
 				group_order[group_count] = tag
 			}
+			print $1 >> (tmp2 "/wt_display_order.txt")
 			print $1 >> group_path[tag]
 			if (is_xray_like(tag)) {
 				print $1 >> (tmp2 "/wt_xray_group.txt")
@@ -3357,8 +3420,6 @@ test_nodes(){
 	LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
 	detect_perf
 
-	local CURR_NODE=$(fss_get_current_node_id)
-	[ -z "${CURR_NODE}" ] && CURR_NODE=$(fss_get_first_node_id)
 	local XRAY_GROUP_FILE="${TMP2}/wt_xray_group.txt"
 	local XRAY_GROUP_NAME="wt_xray_group.txt"
 	local ANYTLS_GROUP_FILE=""
@@ -3367,15 +3428,9 @@ test_nodes(){
 	local FIRST_EFFECTIVE_TYPE=""
 	local PREVIEW_FILE=""
 	local PREVIEW_TYPE=""
-	MAX_SHOW=$(dbus get ss_basic_row)
-	if [ "${MAX_SHOW}" -gt "1" ];then 
-		BEGN_NODE=$(awk -v x=${CURR_NODE} -v y=${MAX_SHOW} 'BEGIN { printf "%.0f\n", (x-y/2)}')
-	else
-		BEGN_NODE=$((${CURR_NODE} - 10))
-	fi
 
 	if [ "${WT_GROUP_ORDER_PREPARED}" != "1" ]; then
-		wt_prepare_group_order "${CURR_NODE}" "${BEGN_NODE}" || return 1
+		wt_prepare_group_order || return 1
 	fi
 
 	ANYTLS_GROUP_FILE=$(grep -E '_09\.txt$' ${TMP2}/nodes_file_name.txt 2>/dev/null | head -n 1)
@@ -3389,11 +3444,8 @@ test_nodes(){
 		FIRST_EFFECTIVE_TYPE=${FIRST_EFFECTIVE_TYPE%%.*}
 		if { wt_group_type_is_xray_like "${FIRST_EFFECTIVE_TYPE}" || [ "${FIRST_EFFECTIVE_TYPE}" = "09" ]; } && [ -s "${XRAY_GROUP_FILE}" ] && [ -n "${ANYTLS_GROUP_FILE}" ] && [ -s "${ANYTLS_GROUP_FILE}" ]; then
 			PREVIEW_FILE="${TMP2}/wt_unified_preview.txt"
-			if [ "${FIRST_EFFECTIVE_TYPE}" = "09" ]; then
-				cat "${ANYTLS_GROUP_FILE}" "${XRAY_GROUP_FILE}" > "${PREVIEW_FILE}" 2>/dev/null
-			else
-				cat "${XRAY_GROUP_FILE}" "${ANYTLS_GROUP_FILE}" > "${PREVIEW_FILE}" 2>/dev/null
-			fi
+			cat "${XRAY_GROUP_FILE}" "${ANYTLS_GROUP_FILE}" > "${PREVIEW_FILE}" 2>/dev/null
+			wt_order_lines_by_display_order "${PREVIEW_FILE}" "${PREVIEW_FILE}"
 			PREVIEW_TYPE="${FIRST_EFFECTIVE_TYPE}"
 		elif wt_group_type_is_xray_like "${FIRST_EFFECTIVE_TYPE}" && [ -s "${XRAY_GROUP_FILE}" ];then
 			PREVIEW_FILE="${XRAY_GROUP_FILE}"
@@ -4026,11 +4078,8 @@ test_unified_xray_anytls_group() {
 	fi
 
 	[ -z "${WT_XRAY_THREADS}" ] && WT_XRAY_THREADS=12
-	if [ "${first_type}" = "09" ]; then
-		cat "${anytls_file}" "${xray_file}" > "${unified_loading}" 2>/dev/null
-	else
-		cat "${xray_file}" "${anytls_file}" > "${unified_loading}" 2>/dev/null
-	fi
+	cat "${xray_file}" "${anytls_file}" > "${unified_loading}" 2>/dev/null
+	wt_order_lines_by_display_order "${unified_loading}" "${unified_loading}"
 	wt_set_batch_state_from_file "${unified_loading}" "loading..." ""
 
 	# Prepare both runtimes (sequential port reservation avoids any port collision)
@@ -4059,6 +4108,7 @@ test_unified_xray_anytls_group() {
 	: > "${unified_booting}"
 	[ -n "${xg_nodes}" ] && [ -s "${xg_nodes}" ] && cat "${xg_nodes}" >> "${unified_booting}"
 	[ -n "${at_nodes}" ] && [ -s "${at_nodes}" ] && cat "${at_nodes}" >> "${unified_booting}"
+	wt_order_lines_by_display_order "${unified_booting}" "${unified_booting}"
 	if [ ! -s "${unified_booting}" ]; then
 		wt_cleanup_xray_group_runtime ""
 		wt_cleanup_anytls_batch_runtime "" "09"
@@ -4098,28 +4148,19 @@ test_unified_xray_anytls_group() {
 		fi
 	fi
 
-	# Merge ready pairs preserving the user's starting group priority
+	# Merge ready pairs strictly following the frontend display order
 	: > "${unified_pairs}"
 	: > "${unified_nodes}"
-	if [ "${first_type}" = "09" ]; then
-		if [ "${at_ready}" = "1" ] && [ -s "${at_targets}" ]; then
-			awk -F '|' '$1 != "" && $2 != "" { print $1 "|" $2 "|direct" }' "${at_targets}" >> "${unified_pairs}"
-			cat "${at_nodes}" >> "${unified_nodes}"
-		fi
-		if [ "${xg_ready}" = "1" ] && [ -s "${xg_pairs}" ]; then
-			cat "${xg_pairs}" >> "${unified_pairs}"
-			cat "${xg_nodes}" >> "${unified_nodes}"
-		fi
-	else
-		if [ "${xg_ready}" = "1" ] && [ -s "${xg_pairs}" ]; then
-			cat "${xg_pairs}" >> "${unified_pairs}"
-			cat "${xg_nodes}" >> "${unified_nodes}"
-		fi
-		if [ "${at_ready}" = "1" ] && [ -s "${at_targets}" ]; then
-			awk -F '|' '$1 != "" && $2 != "" { print $1 "|" $2 "|direct" }' "${at_targets}" >> "${unified_pairs}"
-			cat "${at_nodes}" >> "${unified_nodes}"
-		fi
+	if [ "${xg_ready}" = "1" ] && [ -s "${xg_pairs}" ]; then
+		cat "${xg_pairs}" >> "${unified_pairs}"
+		cat "${xg_nodes}" >> "${unified_nodes}"
 	fi
+	if [ "${at_ready}" = "1" ] && [ -s "${at_targets}" ]; then
+		awk -F '|' '$1 != "" && $2 != "" { print $1 "|" $2 "|direct" }' "${at_targets}" >> "${unified_pairs}"
+		cat "${at_nodes}" >> "${unified_nodes}"
+	fi
+	wt_order_lines_by_display_order "${unified_pairs}" "${unified_pairs}"
+	wt_order_lines_by_display_order "${unified_nodes}" "${unified_nodes}"
 
 	if [ -s "${unified_pairs}" ]; then
 		wt_set_batch_state_from_file "${unified_nodes}" "queued..." ""
