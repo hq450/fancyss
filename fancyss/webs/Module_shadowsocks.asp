@@ -5293,13 +5293,16 @@ function get_node_persistent_mode(nodeId) {
 	} else if (typeof db_ss["ssconf_basic_mode_" + nodeId] != "undefined") {
 		mode = String(db_ss["ssconf_basic_mode_" + nodeId] || "");
 	}
-	if (mode && mode != "7") {
+	if (mode) {
+		if (mode == "7" && nodeId && !is_shunt_supported_node(nodeId)) {
+			return "2";
+		}
 		return mode;
 	}
 	if ((E("ss_basic_mode") && String(E("ss_basic_mode").value || "") == "7") || String(db_ss["ss_basic_mode"] || "") == "7") {
-		return "2";
+		return (nodeId && !is_shunt_supported_node(nodeId)) ? "2" : "7";
 	}
-	return mode || "1";
+	return "1";
 }
 function get_node_type_title_tag(c) {
 	if (!c || typeof c["type"] == "undefined") {
@@ -8130,6 +8133,14 @@ function ss_node_sel() {
 		show_shunt_node_block_layer(node_sel);
 		rollback_shunt_node_selection(prevNodeId);
 	}
+	if (E("ss_basic_mode")) {
+		$("#ss_basic_mode").data("prev-mode", String(E("ss_basic_mode").value || ""));
+		if (E("ACL_table")) {
+			sync_acl_default_mode_follow_option();
+			sync_acl_port_state("ss_acl_default_ports", E("ss_acl_default_mode") ? $('#ss_acl_default_mode').val() : "follow");
+			update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
+		}
+	}
 }
 function refresh_options() {
 	if (node_max == 0) return false;
@@ -9337,8 +9348,57 @@ function updateXrayFormWarnings(prefix) {
 		$("#"+prefix+"_"+kind+"_migration").text(xrayFormWarning(prefix, kind));
 	});
 }
-function applyNodeVisibility() {
+function is_node_table_shunt_supported(flag) {
+	var targetFlag = flag || save_flag;
+	if (targetFlag == "naive") {
+		return false;
+	}
+	if (targetFlag == "tuic" && String(PKG_TYPE || "full").toLowerCase() == "lite") {
+		return false;
+	}
+	if (targetFlag == "shadowsocks" && getFieldValue("ss_node_table_ss_obfs") == "tls") {
+		return false;
+	}
+	return true;
+}
+function get_node_table_shunt_block_message(flag) {
+	var targetFlag = flag || save_flag;
+	if (targetFlag == "naive") {
+		return "Naïve协议节点暂不支持xray分流，请选择其它使用模式！";
+	}
+	if (targetFlag == "tuic") {
+		return "TUIC协议节点暂不支持xray分流，请选择其它使用模式！";
+	}
+	if (targetFlag == "shadowsocks" && getFieldValue("ss_node_table_ss_obfs") == "tls") {
+		return "SS[tls obfs]协议节点暂不支持xray分流，请选择SS无obfs/http obfs或者使用其它使用模式！";
+	}
+	return "当前协议节点暂不支持xray分流，请选择其它使用模式！";
+}
+function sync_node_table_mode_options(changedEl) {
+	var modeEl = E("ss_node_table_mode");
+	if (!modeEl) {
+		return;
+	}
+	if (changedEl && changedEl.id == "ss_node_table_mode") {
+		modeEl.removeAttribute("data-auto-fallback-shunt");
+	}
+	var supported = is_node_table_shunt_supported();
+	for (var i = 0; i < modeEl.options.length; i++) {
+		if (String(modeEl.options[i].value) == "7") {
+			modeEl.options[i].disabled = !supported;
+		}
+	}
+	if (!supported && String(modeEl.value || "") == "7") {
+		modeEl.value = "2";
+		modeEl.setAttribute("data-auto-fallback-shunt", "1");
+	} else if (supported && modeEl.getAttribute("data-auto-fallback-shunt") == "1") {
+		modeEl.value = "7";
+		modeEl.removeAttribute("data-auto-fallback-shunt");
+	}
+}
+function applyNodeVisibility(changedEl) {
 	updateXrayFormWarnings("ss_node_table");
+	sync_node_table_mode_options(changedEl);
 	var ctx = getNodeCtx();
 	if (!ctx) return;
 	applyVisibility("#table_add_nodes", ctx);
@@ -9590,7 +9650,7 @@ function verifyFields(r) {
 	}else{
 		$("#ss_basic_xray_network_path_tr > th > a").html("* 路径 (path)");
 	}
-	applyNodeVisibility();
+	applyNodeVisibility(r);
 	// 插件重启功能
 	var Ti = E("ss_reboot_check").value;
 	var In = E("ss_basic_inter_pre").value;
@@ -10001,6 +10061,10 @@ function add_ss_node_conf(flag, _chainValidated) {
 		alert("节点名不能为空！！");
 		return false;
 	}
+	if ($.trim($("#ss_node_table_mode").val()) == "7" && !is_node_table_shunt_supported(flag)) {
+		alert(get_node_table_shunt_block_message(flag));
+		return false;
+	}
 	if (flag == 'shadowsocks') {
 		var params1 = ["mode", "name", "server", "port", "method", "ss_obfs", "ss_obfs_host"]; //ss
 		for (var i = 0; i < params1.length; i++) {
@@ -10188,7 +10252,7 @@ function add_ss_node_conf(flag, _chainValidated) {
 				E("ss_node_table_port").value = "";
 				E("ss_node_table_password").value = "";
 				E("ss_node_table_method").value = "aes-256-cfb";
-				E("ss_node_table_mode").value = "2";
+				E("ss_node_table_mode").value = "7";
 				E("ss_node_table_ss_obfs").value = "0"
 				E("ss_node_table_ss_obfs_host").value = "";
 				E("ss_node_table_rss_protocol").value = "origin";
@@ -10686,6 +10750,9 @@ function edit_conf_table(o) {
 	for (var i = 0; i < params1_input.length; i++) {
 		set_node_table_field_value(c, params1_input[i]);
 	}
+	if (E("ss_node_table_mode")) {
+		E("ss_node_table_mode").removeAttribute("data-auto-fallback-shunt");
+	}
 	XdriveForm.load("ss_node_table");
 	if (typeof XrayJson !== "undefined" && XrayJson && XrayJson.syncHy2FinalMaskButton) XrayJson.syncHy2FinalMaskButton("ss_node_table");
 	E("cancel_Btn").style.display = "";
@@ -10857,6 +10924,10 @@ function edit_ss_node_conf(flag, _chainValidated) {
 			}
 			edit_ss_node_conf(flag, true);
 		});
+		return false;
+	}
+	if ($.trim($("#ss_node_table_mode").val()) == "7" && !is_node_table_shunt_supported(flag)) {
+		alert(get_node_table_shunt_block_message(flag));
 		return false;
 	}
 	if (flag == 'shadowsocks') {
@@ -11052,7 +11123,7 @@ function edit_ss_node_conf(flag, _chainValidated) {
 			E("ss_node_table_server").value = "";
 			E("ss_node_table_password").value = "";
 			E("ss_node_table_method").value = "aes-256-cfb";
-			E("ss_node_table_mode").value = "2";
+			E("ss_node_table_mode").value = "7";
 			E("ss_node_table_ss_obfs").value = "0"
 			E("ss_node_table_ss_obfs_host").value = "";
 			E("ss_node_table_rss_protocol").value = "origin";
@@ -17221,6 +17292,9 @@ function reset_node_form() {
 			}
 		}
 	});
+	if (E("ss_node_table_mode")) {
+		E("ss_node_table_mode").removeAttribute("data-auto-fallback-shunt");
+	}
 	$("#ssTitle").html("SS");
 	if (typeof XrayJson !== "undefined" && XrayJson && XrayJson.syncHy2FinalMaskButton) XrayJson.syncHy2FinalMaskButton("ss_node_table");
 	$("#ssrTitle").html("SSR");
@@ -18379,7 +18453,7 @@ function toggleKeyMask(o, show){
 																<script type="text/javascript">
 																	$('#table_add_nodes').forms([
 																		// common
-																		{ title: '使用模式', id:'ss_node_table_mode', type:'select', func:'v', options:option_modes, style:'width:412px;', value: "2"},
+																		{ title: '使用模式', id:'ss_node_table_mode', type:'select', func:'v', options:option_main_modes, style:'width:412px;', value: "7"},
 																		{ title: '使用json配置', data:{show:'v2ray_on'}, id:'ss_node_table_v2ray_use_json', type:'checkbox', func:'v', help:'27', value:false},
 																		{ title: '使用json配置', data:{show:'xray_on'}, id:'ss_node_table_xray_use_json', type:'checkbox', func:'v', help:'25', value:false},
 																		{ title: '节点别名', id:'ss_node_table_name', type:'text', maxlen:'64', style:'width:400px'},
