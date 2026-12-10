@@ -2156,7 +2156,7 @@ var Socks5Form = (function() {
 		}
 	}
 	function tryDecodeBase64Creds(raw) {
-		var s = String(raw || "").trim();
+		var s = safeDecodeUriPart(String(raw || "").trim());
 		if (!s || s.indexOf(":") >= 0 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(s)) return null;
 		try {
 			var norm = s.replace(/-/g, "+").replace(/_/g, "/");
@@ -2219,7 +2219,14 @@ var Socks5Form = (function() {
 						user = safeDecodeUriPart(authRaw.substring(0, c2));
 						pass = safeDecodeUriPart(authRaw.substring(c2 + 1));
 					} else {
-						user = safeDecodeUriPart(authRaw);
+						var authUnquoted = safeDecodeUriPart(authRaw);
+						var c3 = authUnquoted.indexOf(":");
+						if (c3 >= 0) {
+							user = authUnquoted.substring(0, c3);
+							pass = authUnquoted.substring(c3 + 1);
+						} else {
+							user = authUnquoted;
+						}
 					}
 				}
 			} else {

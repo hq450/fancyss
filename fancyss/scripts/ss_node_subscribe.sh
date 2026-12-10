@@ -6982,7 +6982,7 @@ add_naive_node(){
 }
 
 add_socks5_node(){
-	local link="$1" action="$2" main authority auth="" hostport hostinfo server port username="" password="" name="" group="" output xray_raw xray_b64 node_json decoded=""
+	local link="$1" action="$2" main authority auth="" auth_unquoted="" hostport hostinfo server port username="" password="" name="" group="" output xray_raw xray_b64 node_json decoded=""
 	main="${link%%#*}"
 	authority="${main%%\?*}"; authority="${authority%/}"
 	if [ -z "$authority" ]; then
@@ -6999,21 +6999,31 @@ add_socks5_node(){
 				password=$(sub_uri_percent_decode "${auth#*:}") || return 1
 				;;
 			*)
-				decoded=$(decode_url_link "$auth" 2>/dev/null)
+				auth_unquoted=$(sub_uri_percent_decode "$auth") || return 1
+				decoded=$(decode_url_link "$auth_unquoted" 2>/dev/null)
 				case "$decoded" in
 				*:*)
 					username="${decoded%%:*}"
 					password="${decoded#*:}"
 					;;
 				*)
-					username=$(sub_uri_percent_decode "$auth") || return 1
+					case "$auth_unquoted" in
+					*:*)
+						username="${auth_unquoted%%:*}"
+						password="${auth_unquoted#*:}"
+						;;
+					*)
+						username="$auth_unquoted"
+						;;
+					esac
 					;;
 				esac
 				;;
 			esac
 		fi
 	else
-		decoded=$(decode_url_link "$authority" 2>/dev/null)
+		auth_unquoted=$(sub_uri_percent_decode "$authority" 2>/dev/null || printf '%s' "$authority")
+		decoded=$(decode_url_link "$auth_unquoted" 2>/dev/null)
 		case "$decoded" in
 		*@*)
 			auth="${decoded%@*}"
