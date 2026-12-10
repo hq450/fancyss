@@ -3026,12 +3026,22 @@ fss_sync_reference_identity_shadows() {
 fss_find_node_id_by_identity() {
 	local identity="$1"
 	local schema=""
+	local node_tool=""
 	local node_id=""
 	local current_identity=""
 
 	[ -n "${identity}" ] || return 1
 	schema=$(fss_detect_storage_schema)
 	if [ "${schema}" = "2" ]; then
+		node_tool="$(fss_pick_node_tool 2>/dev/null || true)"
+		if [ -n "${node_tool}" ]; then
+			node_id="$("${node_tool}" list --format jsonl 2>/dev/null | jq -r --arg identity "${identity}" 'select((.identity // "") == $identity) | .id // empty' 2>/dev/null | sed -n '1p')"
+			if [ -n "${node_id}" ]; then
+				printf '%s' "${node_id}"
+				return 0
+			fi
+			return 1
+		fi
 		node_id=$(
 			dbus list fss_node_ 2>/dev/null | while IFS= read -r line
 			do
@@ -3050,6 +3060,7 @@ fss_find_node_id_by_identity() {
 			printf '%s' "${node_id}"
 			return 0
 		fi
+		return 1
 	fi
 	while IFS= read -r node_id
 	do
@@ -4906,28 +4917,84 @@ ${ip}"*|*"${ip}
 fss_chain_sync_identity_shadows() {
 	local saved_ids="${1:-}"
 	local node_tool="" chain_ids="" node_id="" node_json="" node_type=""
-	local key="" val="" line=""
+	local key="" val="" line="" map_file=""
 	local r_id="" r_ident="" l_id="" l_ident="" new_r_id="" new_l_id="" new_r_ident="" new_l_ident="" updated=""
 	[ "$(fss_detect_storage_schema)" = "2" ] || return 0
 	node_tool="$(fss_pick_node_tool 2>/dev/null || true)"
 	if [ -n "${node_tool}" ]; then
-		chain_ids="$("${node_tool}" list --protocol chain --format jsonl 2>/dev/null | jq -r '.id // empty' 2>/dev/null || true)"
-		[ -n "${chain_ids}" ] || return 0
-	else
-		chain_ids="$(dbus list fss_node_ 2>/dev/null | while IFS= read -r line; do
-			key="${line%%=*}"
-			val="${line#*=}"
-			case "${key}" in
-			fss_node_[0-9]*) node_id="${key#fss_node_}" ;;
-			*) continue ;;
-			esac
-			node_json="$(fss_b64_decode "${val}" 2>/dev/null || true)"
+		map_file="/tmp/fss_chain_ident_map.$$"
+		"${node_tool}" list --format jsonl 2>/dev/null | jq -r '[(.id // "" | tostring), (.protocol // ""), (.identity // "")] | @tsv' 2>/dev/null > "${map_file}" || : > "${map_file}"
+		chain_ids="$(awk -F '\t' '$2 == "chain" && $1 != "" { print $1 }' "${map_file}" 2>/dev/null)"
+		if [ -z "${chain_ids}" ]; then
+			rm -f "${map_file}" >/dev/null 2>&1
+			return 0
+		fi
+		printf '%s\n' "${chain_ids}" | while IFS= read -r node_id; do
+			[ -n "${node_id}" ] || continue
+			node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null || true)"
 			[ -n "${node_json}" ] || continue
-			node_type="$(printf '%s' "${node_json}" | jq -r '.type // "" | tostring' 2>/dev/null)"
-			[ "${node_type}" = "10" ] && printf '%s\n' "${node_id}"
-		done)"
-		[ -n "${chain_ids}" ] || return 0
+			eval "$(printf '%s' "${node_json}" | jq -r '
+				"r_id=" + ((.chain_relay_id // "" | tostring) | @sh),
+				"r_ident=" + ((.chain_relay_identity // "" | tostring) | @sh),
+				"l_id=" + ((.chain_landing_id // "" | tostring) | @sh),
+				"l_ident=" + ((.chain_landing_identity // "" | tostring) | @sh)
+			' 2>/dev/null)"
+			new_r_ident="${r_ident}"
+			new_l_ident="${l_ident}"
+			if [ -n "${saved_ids}" ]; then
+				case " ${saved_ids} " in *" ${r_id} "*)
+					val="$(awk -F '\t' -v id="${r_id}" '$1 == id { print $3; exit }' "${map_file}")"
+					[ -n "${val}" ] && new_r_ident="${val}"
+					;;
+				esac
+				case " ${saved_ids} " in *" ${l_id} "*)
+					val="$(awk -F '\t' -v id="${l_id}" '$1 == id { print $3; exit }' "${map_file}")"
+					[ -n "${val}" ] && new_l_ident="${val}"
+					;;
+				esac
+			fi
+			if [ -z "${new_r_ident}" ] && [ -n "${r_id}" ]; then
+				new_r_ident="$(awk -F '\t' -v id="${r_id}" '$1 == id { print $3; exit }' "${map_file}")"
+			fi
+			if [ -z "${new_l_ident}" ] && [ -n "${l_id}" ]; then
+				new_l_ident="$(awk -F '\t' -v id="${l_id}" '$1 == id { print $3; exit }' "${map_file}")"
+			fi
+			new_r_id="$(awk -F '\t' -v tid="${r_id}" -v tident="${new_r_ident}" '
+				$1 == tid && tid != "" && (tident == "" || $3 == "" || $3 == tident) { print $1; found=1; exit }
+				tident != "" && $3 == tident && fallback == "" { fallback=$1 }
+				END { if (!found) print (fallback != "" ? fallback : tid) }
+			' "${map_file}")"
+			new_l_id="$(awk -F '\t' -v tid="${l_id}" -v tident="${new_l_ident}" '
+				$1 == tid && tid != "" && (tident == "" || $3 == "" || $3 == tident) { print $1; found=1; exit }
+				tident != "" && $3 == tident && fallback == "" { fallback=$1 }
+				END { if (!found) print (fallback != "" ? fallback : tid) }
+			' "${map_file}")"
+			if [ "${new_r_id}" != "${r_id}" ] || [ "${new_l_id}" != "${l_id}" ] || [ "${new_r_ident}" != "${r_ident}" ] || [ "${new_l_ident}" != "${l_ident}" ]; then
+				updated="$(printf '%s' "${node_json}" | jq -c \
+					--arg rid "${new_r_id}" --arg rident "${new_r_ident}" \
+					--arg lid "${new_l_id}" --arg lident "${new_l_ident}" \
+					'.chain_relay_id = $rid | .chain_relay_identity = $rident | .chain_landing_id = $lid | .chain_landing_identity = $lident' 2>/dev/null || true)"
+				if [ -n "${updated}" ] && [ "${updated}" != "${node_json}" ]; then
+					dbus set "fss_node_${node_id}=$(fss_b64_encode "${updated}")" >/dev/null 2>&1 || true
+				fi
+			fi
+		done
+		rm -f "${map_file}" >/dev/null 2>&1
+		return 0
 	fi
+	chain_ids="$(dbus list fss_node_ 2>/dev/null | while IFS= read -r line; do
+		key="${line%%=*}"
+		val="${line#*=}"
+		case "${key}" in
+		fss_node_[0-9]*) node_id="${key#fss_node_}" ;;
+		*) continue ;;
+		esac
+		node_json="$(fss_b64_decode "${val}" 2>/dev/null || true)"
+		[ -n "${node_json}" ] || continue
+		node_type="$(printf '%s' "${node_json}" | jq -r '.type // "" | tostring' 2>/dev/null)"
+		[ "${node_type}" = "10" ] && printf '%s\n' "${node_id}"
+	done)"
+	[ -n "${chain_ids}" ] || return 0
 	printf '%s\n' "${chain_ids}" | while IFS= read -r node_id; do
 		[ -n "${node_id}" ] || continue
 		node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null || true)"
