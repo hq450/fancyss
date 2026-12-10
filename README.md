@@ -12,7 +12,7 @@
 ## 插件特色
 
 - 面向华硕 Merlin / 官改固件软件中心环境的透明代理插件，覆盖 `arm`、`hnd`、`hnd_v8`、`qca`、`mtk`、`ipq32`、`ipq64` 七个平台
-- 支持 `SS`、`SSR`、`VMess`、`VLESS`、`Trojan`、`NaïveProxy`、`TUIC`、`Hysteria2`，以及自定义 `Xray/V2Ray JSON` 节点
+- 支持 `SS`、`SSR`、`VMess`、`VLESS`、`Trojan`、`NaïveProxy`、`TUIC`、`Hysteria2`、`AnyTLS`，以及自定义 `Xray/V2Ray JSON` 节点
 - 支持手动添加、URI 导入、在线订阅三种节点输入方式，支持订阅过滤、二维码分享、订阅 UA 适配
 - 提供 `chinadns-ng` 和 `smartdns` 两套 DNS 分流方案，并支持不同分流策略、动态解析 / 预解析切换
 - 支持 `gfwlist`、大陆白名单、游戏、全局、回国、`Xray` 节点分流等多种代理模式
@@ -97,15 +97,15 @@ fancyss 3.0 当前同时区分“平台包”和“包型”两个维度，选�
    - `fancyss_ipq32` / `fancyss_ipq64`：新 `QCA IPQ53xx` 平台
 
 2. 再按 `full` / `lite` 选择包型
-   - `full` 和 `lite` 共享绝大部分主功能：透明代理、DNS 分流、规则维护、订阅、Web 延迟测速、故障转移、节点分流，以及 `SS/SSR/VMess/VLESS/Trojan/Hysteria2/Xray JSON` 等主路径
-   - `full` 额外保留 `NaïveProxy` / `TUIC` 相关前端、脚本和二进制，并带上 `ipt2socks`、`haveged`、`ss_v2ray.sh` 以及部分兼容资源
-   - `lite` 主要是为了节省 `JFFS` 空间，裁掉 `NaïveProxy` / `TUIC` 相关资源和少量附属文件；如果你不使用这两类协议，优先选 `lite`
+   - `full` 和 `lite` 共享全部核心功能：透明代理、DNS 分流（`chinadns-ng` / `smartdns`）、`geosite/geoip` 规则维护、在线订阅、批量 Web 延迟测速、故障转移、Xray 节点分流与热重载，以及 `SS` / `SSR` / `VMess` / `VLESS` / `Trojan` / `Hysteria2` / `AnyTLS` / `Xray JSON` 共 **7 种协议**
+   - `full` 在 `lite` 的基础上额外包含 **`NaïveProxy`** 与 **`TUIC`** 两种协议（共 **9 种协议**，含 Xray 分流模式对 `TUIC` 的支持），并附带面向老旧无熵源固件的 `haveged`
+   - `lite` 仅移除了 `naive`、`tuic-client`、`haveged` 三个二进制及对应前端入口，可节省约 **3.8–4.3 MB** `JFFS` 空间，其余功能、规则与工具链与 `full` 完全一致
 
 3. 选择建议
-   - 需要 `NaïveProxy` 或 `TUIC`，请选择 `full`
-   - `JFFS` 空间紧张，或者只使用 `SS/SSR/VMess/VLESS/Trojan/Hysteria2/Xray`，请选择 `lite`
-   - 在线更新会保持当前平台和包型；要在 `full` 和 `lite` 之间切换，需要重新安装对应离线包
-   - `RT-AX86U`、`GT-AX6000` 这类 armv8 博通机型，应优先选择 `fancyss_hnd_v8`
+   - 需要使用 `NaïveProxy` 或 `TUIC`（或极老旧固件需要 `haveged`），请选择 `full`
+   - `JFFS` 空间紧张，或只使用 `SS` / `SSR` / `VMess` / `VLESS` / `Trojan` / `Hysteria2` / `AnyTLS`，优先选择 `lite`
+   - 在线更新会保持当前平台和包型；要在 `full` 和 `lite` 之间切换，直接离线安装对应包型即可（切换过程自动保留兼容节点）
+   - `RT-AX86U`、`GT-AX6000`、`RT-BE88U` 这类 armv8 博通机型，应优先选择 `fancyss_hnd_v8`
 
 ## 插件下载
 
