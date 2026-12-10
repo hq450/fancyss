@@ -3770,7 +3770,11 @@ get_value_congestion(){
 			echo \"$1\"
 		fi
 	elif [ -z "${ss_basic_hy2_up}" -a -z "${ss_basic_hy2_dl}" ]; then
-		echo \"bbr\"
+		if [ "${ss_basic_hy2_cg}" = "reno" ]; then
+			echo \"reno\"
+		else
+			echo \"bbr\"
+		fi
 	fi
 }
 
@@ -5182,9 +5186,11 @@ creat_hy2_json(){
 		echo_date "错误！当前hysteria2节点设置了下行速度未设置上行！请更正！"
 		close_in_five
 	elif [ -z "${ss_basic_hy2_up}" -a -z "${ss_basic_hy2_dl}" ]; then
-		# 未设置上下行可以允许，但是congestion必须设置为bbr，设置逻辑在：get_value_congestion
-		if [ -z "${ss_basic_hy2_cg}" ];then
+		# 未设置上下行可以允许，reno/bbr可直接使用，brutal/force-brutal自动回退为bbr
+		if [ -z "${ss_basic_hy2_cg}" -o "${ss_basic_hy2_cg}" = "bbr" ];then
 			echo_date "提醒！hysteria2协议未设置上行和下行速度，拥塞算法将采用：bbr！"
+		elif [ "${ss_basic_hy2_cg}" = "reno" ];then
+			echo_date "hysteria2协议拥塞算法将采用你设置的：reno"
 		else
 			echo_date "提醒！hysteria2协议未设置上行和下行速度，拥塞算法将采用：bbr，而不是你设置的：${ss_basic_hy2_cg}"
 		fi

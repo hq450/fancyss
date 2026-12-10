@@ -143,7 +143,11 @@ wt_get_value_congestion() {
 			echo \"${_cg}\"
 		fi
 	elif [ -z "${_up}" -a -z "${_down}" ]; then
-		echo \"bbr\"
+		if [ "${_cg}" = "reno" ]; then
+			echo \"reno\"
+		else
+			echo \"bbr\"
+		fi
 	else
 		echo \"${_cg}\"
 	fi

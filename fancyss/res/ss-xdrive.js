@@ -62,19 +62,37 @@ var XrayJson = (function() {
 		return String(raw || '').replace(/\s+/g, '').replace(/\//g, ',').replace(/:/g, '-');
 	}
 	function readHy2FormValues(prefix) {
+		var container = prefix === 'ss_node_table' ? E('table_add_nodes') : E('table_basic');
 		function val(suffix) {
-			var el = E(prefix + '_' + suffix);
+			var fullId = prefix + '_' + suffix;
+			var el = (container && container.querySelector) ? container.querySelector('#' + fullId) : null;
+			if (!el) el = E(fullId);
 			return el ? String(el.value || '').trim() : '';
 		}
 		return {
 			port: val('hy2_port'),
 			hopInterval: val('hy2_hop_interval'),
-			up: val('hy2_up'),
-			dl: val('hy2_dl'),
+			up: val('hy2_up').replace(/\s*mbps$/i, ''),
+			dl: val('hy2_dl').replace(/\s*mbps$/i, ''),
 			cg: val('hy2_cg'),
 			obfs: val('hy2_obfs'),
 			obfsPass: val('hy2_obfs_pass')
 		};
+	}
+	function resolveHy2BaseCongestion(form) {
+		var hasUp = !!form.up;
+		var hasDl = !!form.dl;
+		var cg = String(form.cg || '').trim().toLowerCase();
+		if (hasUp && hasDl) {
+			return { value: cg || 'brutal', fallbackBbr: false };
+		}
+		if (!hasUp && !hasDl) {
+			if (cg === 'reno' || cg === 'bbr') {
+				return { value: cg, fallbackBbr: false };
+			}
+			return { value: 'bbr', fallbackBbr: cg === 'brutal' || cg === 'force-brutal' };
+		}
+		return { value: cg || 'bbr', fallbackBbr: false };
 	}
 	function buildHy2BaseFinalmask(form) {
 		var out = {};
@@ -104,15 +122,8 @@ var XrayJson = (function() {
 		var qp = {};
 		var hasUp = !!form.up;
 		var hasDl = !!form.dl;
-		var cg = '';
-		if (hasUp && hasDl) {
-			cg = form.cg || 'brutal';
-		} else if (!hasUp && !hasDl) {
-			cg = 'bbr';
-		} else {
-			cg = form.cg || 'bbr';
-		}
-		if (cg) qp.congestion = cg;
+		var cgInfo = resolveHy2BaseCongestion(form);
+		if (cgInfo.value) qp.congestion = cgInfo.value;
 		if (hasUp) qp.brutalUp = form.up + 'mbps';
 		if (hasDl) qp.brutalDown = form.dl + 'mbps';
 		if (Object.keys(qp).length) out.quicParams = qp;
@@ -311,7 +322,8 @@ var XrayJson = (function() {
 				setVal('hy2_hop_interval', String(hs.interval));
 			}
 		}
-		if (typeof update_visibility === 'function') update_visibility();
+		if (prefix === 'ss_node_table' && typeof applyNodeVisibility === 'function') applyNodeVisibility();
+		else if (typeof verifyFields === 'function') verifyFields();
 	}
 	function syncHy2FinalMaskButton(prefix) {
 		var input = E(prefix + '_hy2_fm');
@@ -343,7 +355,9 @@ var XrayJson = (function() {
 		var title = 'Hysteria2 FinalMask';
 		var errorId = input.id + '_error';
 		var helpId = input.id + '_help';
-		var base = buildHy2BaseFinalmask(readHy2FormValues(prefix));
+		var formNow = readHy2FormValues(prefix);
+		var cgNote = resolveHy2BaseCongestion(formNow).fallbackBbr ? '（注：未填写上下行带宽时，brutal / force-brutal 会自动回退为 bbr）' : '';
+		var base = buildHy2BaseFinalmask(formNow);
 		var savedRaw = input.value ? input.value.trim() : '';
 		var display = '';
 		var invalid = false;
@@ -371,7 +385,7 @@ var XrayJson = (function() {
 			area: [Math.min(620, document.documentElement.clientWidth - 24) + 'px', 'auto'],
 			shadeClose: false, btn: ['确定', '恢复默认', '取消'],
 			content: '<div class="shunt-editor-control xray-json-content">' +
-				'<p class="xray-json-help" id="' + helpId + '">当前内容已根据上方表单实时生成，可直接修改或补充 quicParams（如 bbrProfile、keepAlivePeriod、窗口大小等）及 UDP 掩码；常规项将同步回表单，扩展项按差量覆盖保存。</p>' +
+				'<p class="xray-json-help" id="' + helpId + '">当前内容已根据上方表单实时生成，可直接修改或补充 quicParams（如 bbrProfile、keepAlivePeriod、窗口大小等）及 UDP 掩码；常规项将同步回表单，扩展项按差量覆盖保存。' + cgNote + '</p>' +
 				'<textarea spellcheck="false" autocomplete="off" placeholder="{}"></textarea>' +
 				'<div class="xray-json-error" role="alert"></div></div>',
 			success: function(box, index) {
@@ -415,10 +429,15 @@ var XrayJson = (function() {
 				syncHy2FinalMaskButton(prefix);
 				layer.close(index);
 			},
-			btn2: function(index) {
+			btn2: function(index, box) {
+				var freshBase = buildHy2BaseFinalmask(readHy2FormValues(prefix));
+				var freshText = format(freshBase);
 				input.value = '';
+				display = freshText;
+				invalid = false;
+				box.find('.xray-json-error').text('');
+				box.find('textarea').val(freshText).removeAttr('aria-invalid')[0].focus();
 				syncHy2FinalMaskButton(prefix);
-				layer.close(index);
 				return false;
 			},
 			end: function() { button.focus(); }

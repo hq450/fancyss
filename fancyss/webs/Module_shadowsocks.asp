@@ -812,7 +812,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=3"></script>
 <script src="/res/ss-admin.js?v=10"></script>
-<script src="/res/ss-xdrive.js?v=7"></script>
+<script src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
@@ -10176,14 +10176,16 @@ function edit_ss_node_conf(flag) {
 			E("ss_node_table_hy2_port").value = "";
 			E("ss_node_table_hy2_hop_interval").value = "";
 			E("ss_node_table_hy2_pass").value = "";
-			E("ss_node_table_hy2_tfo").value = "";
+			E("ss_node_table_hy2_up").value = "";
+			E("ss_node_table_hy2_dl").value = "";
+			E("ss_node_table_hy2_tfo").checked = false;
 			E("ss_node_table_hy2_obfs").value = "0";
 			E("ss_node_table_hy2_obfs_pass").value = "";
 			E("ss_node_table_hy2_sni").value = "";
 			E("ss_node_table_hy2_pcs").value = "";
 			E("ss_node_table_hy2_vcn").value = "";
 			E("ss_node_table_hy2_ai").checked = false;
-			E("ss_node_table_hy2_cg").value = "brutal";
+			E("ss_node_table_hy2_cg").value = "bbr";
 			if (E("ss_node_table_hy2_fm")) E("ss_node_table_hy2_fm").value = "";
 			if (typeof XrayJson !== "undefined" && XrayJson && XrayJson.syncHy2FinalMaskButton) XrayJson.syncHy2FinalMaskButton("ss_node_table");
 			// refresh panel
@@ -17270,7 +17272,7 @@ function toggleKeyMask(o, show){
 																		{ title: '允许不安全', data:{show:'hy2_on'}, id:'ss_node_table_hy2_ai', type:'checkbox', func:'v', class:'hy2_elem', value: false, suffix: render_allow_insecure_notice('hy2_on hy2_ai_on')},
 																		{ title: 'pinnedPeerCertSha256', data:{show:'hy2_on hy2_ai_off'}, id:'ss_node_table_hy2_pcs', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px', ph:'没有请留空'},
 																		{ title: 'verifyPeerCertByName', data:{show:'hy2_on hy2_ai_off'}, id:'ss_node_table_hy2_vcn', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px', ph:'没有请留空'},
-																		{ title: 'congestion', data:{show:'hy2_on'}, id:'ss_node_table_hy2_cg', type:'select', class:'hy2_elem', func:'v', options:option_hy2_cg, maxlen:'300', style:'width:412px', value: "brutal"},
+																		{ title: 'congestion', data:{show:'hy2_on'}, id:'ss_node_table_hy2_cg', type:'select', class:'hy2_elem', func:'v', options:option_hy2_cg, maxlen:'300', style:'width:412px', value: "bbr"},
 																		XrayJson.hy2FinalMaskField('ss_node_table'),
 																	]);
 																</script>
