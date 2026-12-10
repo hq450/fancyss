@@ -1,11 +1,11 @@
 {
-  "generated_at": 1796808313,
-  "date": "2026-12-09",
+  "generated_at": 1796935079,
+  "date": "2026-12-11",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "a2068333cf0b00b4173eea85ed4dae24",
-      "size": 2842264
+      "md5": "d8e5f89349a22e42e6e88761a28219d7",
+      "size": 2842285
     },
     "geoip.dat": {
       "md5": "9d0d7f9e6a34996a17aeb62b2de7aa28",
@@ -14,7 +14,7 @@
   },
   "site": {
     "ai": {
-      "total": 230
+      "total": 232
     },
     "apple": {
       "total": 1671
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25884
+      "total": 25886
     },
     "rotlist": {
       "total": 28
@@ -187,9 +187,9 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 230,
+      "site_count": 232,
       "ip_count": 0,
-      "total": 230
+      "total": 232
     },
     "openai": {
       "site_assets": [
@@ -533,9 +533,9 @@
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25884,
+      "site_count": 25886,
       "ip_count": 0,
-      "total": 25884
+      "total": 25886
     },
     "gfw": {
       "site_assets": [
