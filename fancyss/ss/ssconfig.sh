@@ -940,12 +940,19 @@ proxy_core_supports_udp() {
 	6)
 		return 1
 		;;
-	9)
-		[ "$(get_runtime_proxy_mode)" = "7" ]
-		return $?
-		;;
 	esac
 	return 0
+}
+
+proxy_core_supports_dns_udp_relay() {
+	proxy_core_supports_udp || return 1
+	[ "$(get_runtime_proxy_mode)" = "7" ] && return 0
+	case "${ss_basic_type}" in
+	0|3|4|5|8|10)
+		return 0
+		;;
+	esac
+	return 1
 }
 
 proxy_core_udp_unsupported_name() {
@@ -955,9 +962,6 @@ proxy_core_udp_unsupported_name() {
 		;;
 	6)
 		echo "NaïveProxy"
-		;;
-	9)
-		echo "AnyTLS"
 		;;
 	*)
 		get_type_name "${ss_basic_type}"
@@ -1576,9 +1580,15 @@ start_dns_x(){
 		fi
 	fi
 	[ -n "${special_dns_hint}" ] && echo_date "${special_dns_hint}"
-	if ! proxy_core_supports_udp;then
+	if ! proxy_core_supports_dns_udp_relay;then
 		local trust_udp_fallback=""
 		local n=""
+		local udp_dns_skip_reason=""
+		if ! proxy_core_supports_udp;then
+			udp_dns_skip_reason="$(proxy_core_udp_unsupported_name) 不支持 UDP 代理"
+		else
+			udp_dns_skip_reason="$(get_type_name "${ss_basic_type}") 单节点模式未启用本地 UDP DNS 中继"
+		fi
 		if [ "${dns_plan_runtime}" = "1" ];then
 			for n in 1 2 3
 			do
@@ -1587,11 +1597,11 @@ start_dns_x(){
 				fi
 			done
 			if [ -n "${trust_udp_fallback}" ];then
-				echo_date "⚠️检测到 $(proxy_core_udp_unsupported_name) 不支持 UDP 代理，chinadns-ng 的可信 UDP DNS 将不会写入运行配置。"
+				echo_date "⚠️检测到 ${udp_dns_skip_reason}，chinadns-ng 的可信 UDP DNS 将不会写入运行配置。"
 			fi
 		elif [ "${dns_plan_runtime}" = "2" ];then
 			if [ -n "$(smartdns_iter_gfw_udp_relays 2>/dev/null | sed -n '1p')" ];then
-				echo_date "⚠️检测到 $(proxy_core_udp_unsupported_name) 不支持 UDP 代理，smartdns gfw 组中的 UDP DNS 将不会写入运行配置。"
+				echo_date "⚠️检测到 ${udp_dns_skip_reason}，smartdns gfw 组中的 UDP DNS 将不会写入运行配置。"
 			fi
 		fi
 	fi
@@ -1734,7 +1744,7 @@ smartdns_append_group_servers() {
 	[ "${group}" = "gfw" ] && use_proxy="1"
 	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net
 	do
-		if [ "${group}" = "gfw" ] && ! proxy_core_supports_udp && [ "${proto}" = "udp" ];then
+		if [ "${group}" = "gfw" ] && ! proxy_core_supports_dns_udp_relay && [ "${proto}" = "udp" ];then
 			skip_udp_count=$((skip_udp_count + 1))
 			continue
 		fi
@@ -1752,7 +1762,7 @@ smartdns_append_group_servers() {
 	done <<-EOF
 $(smartdns_group_items_tsv "${group}")
 EOF
-	if [ "${group}" = "gfw" ] && ! proxy_core_supports_udp;then
+	if [ "${group}" = "gfw" ] && ! proxy_core_supports_dns_udp_relay;then
 		if [ "${skip_udp_count}" -gt 0 ];then
 			echo_date "⚠️smartdns ${scope}：已跳过 ${skip_udp_count} 个 gfw 组 UDP DNS。"
 		fi
@@ -2578,10 +2588,10 @@ start_chinadns_ng(){
 		fi
 	fi
 
-	if ! proxy_core_supports_udp && [ "${FDNS_SKIPPED_UDP_COUNT}" -gt 0 ];then
+	if ! proxy_core_supports_dns_udp_relay && [ "${FDNS_SKIPPED_UDP_COUNT}" -gt 0 ];then
 		echo_date "⚠️chinadns-ng：已跳过 ${FDNS_SKIPPED_UDP_COUNT} 个可信 UDP DNS。"
 	fi
-	if ! proxy_core_supports_udp && [ -z "${FDNS_1}${FDNS_2}${FDNS_3}" ];then
+	if ! proxy_core_supports_dns_udp_relay && [ -z "${FDNS_1}${FDNS_2}${FDNS_3}" ];then
 		FDNS_1="tcp://8.8.8.8"
 		echo_date "⚠️chinadns-ng：可信组没有可用 TCP/DoT DNS，已使用 tcp://8.8.8.8 兜底。"
 	fi
@@ -3189,11 +3199,11 @@ iter_dns_udp_relay_targets(){
 		do
 			local chk="$(eval echo \$ss_basic_chng_trust_dns_${numb}_chk)"
 			local net="$(get_dns_selected_net trust "${numb}")"
-			if [ "${chk}" = "1" ] && [ "${net}" = "udp" ] && proxy_core_supports_udp;then
+			if [ "${chk}" = "1" ] && [ "${net}" = "udp" ] && proxy_core_supports_dns_udp_relay;then
 				printf '%s\037%s\037%s\037%s\037%s\n' "$((SMARTDNS_RELAY_PORT_BASE + numb - 1))" "$(get_dns_para trust "${numb}" addr)" "$(get_dns_para trust "${numb}" port)" "chinadns-ng trust DNS ${numb}" ""
 			fi
 		done
-	elif [ "${ss_basic_dns_plan}" = "2" ] && proxy_core_supports_udp;then
+	elif [ "${ss_basic_dns_plan}" = "2" ] && proxy_core_supports_dns_udp_relay;then
 		smartdns_iter_gfw_udp_relays
 	fi
 }
@@ -3342,7 +3352,7 @@ get_dns(){
 	fi
 
 
-	if [ "${type}" = "trust" ] && ! proxy_core_supports_udp && [ "${net}" = "udp" ];then
+	if [ "${type}" = "trust" ] && ! proxy_core_supports_dns_udp_relay && [ "${net}" = "udp" ];then
 		return 0
 	fi
 
@@ -7882,7 +7892,10 @@ handle_wan_event() {
 
 apply_saved_settings() {
 	case "$scope" in acl|acl-cron)
-		if [ "$ss_basic_type" = 1 ] && [ "$mangle" = 1 ] && ! fss_named_listener udp 3333 ipt2socks >/dev/null; then scope=full; fi ;;
+		case "$ss_basic_type" in
+		1|7|9)
+			if [ "$mangle" = 1 ] && ! fss_named_listener udp 3333 ipt2socks >/dev/null; then scope=full; fi ;;
+		esac ;;
 	esac
 	case "$scope" in
 	full)

@@ -479,8 +479,8 @@ do
 	fi
 done
 
-# naive/AnyTLS 节点不支持udp
-if [ "${ss_basic_type}" == "6" ] || [ "${ss_basic_type}" == "9" ];then
+# naive / ss tls obfs 节点不支持udp
+if [ "${ss_basic_type}" == "6" ] || [ "${ss_basic_type}" == "0" -a "${ss_basic_ss_obfs}" == "tls" ];then
 	mangle=0
 fi
 

@@ -16803,7 +16803,7 @@ function acl_current_node_supports_udp() {
 	if (nodeType == "0" && node["ss_obfs"] == "tls") {
 		return false;
 	}
-	return nodeType != "6" && (nodeType != "9" || current_mode_is_shunt());
+	return nodeType != "6";
 }
 
 function get_acl_udp_unsupported_node_label() {
@@ -16811,7 +16811,7 @@ function get_acl_udp_unsupported_node_label() {
 	if (nodeType == "0") {
 		return "Shadowsocks TLS obfs节点";
 	}
-	return nodeType == "9" ? "AnyTLS节点" : "Naïve节点";
+	return "Naïve节点";
 }
 
 function get_acl_main_mode() {

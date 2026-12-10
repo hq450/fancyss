@@ -12,6 +12,7 @@ fancyss Changelog
    - update	SSR 透明代理改由 rss-local + ipt2socks 统一承接（支持 TCP 与 UDP 代理），移除冗余的 rss-redir 二进制及多核心开关。
    - update	对 Xray-core、SmartDNS、curl、TUIC、NaïveProxy、obfs-local 与 haveged 等二进制进行全面精简瘦身，并在安装时自动将更多大体积二进制转移至 /data 分区（新内核固件跳过安装 haveged），Full 安装包体积直降约 4.0~5.4 MB，Lite 安装包直降约 2.3~3.8 MB，大幅减轻路由器 /jffs 空间压力。
    - update	合并批量测速中 Xray 系与 AnyTLS 节点的测速批次，支持统一并发测速，减少混合节点测速耗时。
+   - fix	修复 AnyTLS 节点支持 UDP 后，单节点模式下仍无法启用游戏模式、访问控制 UDP 代理开关置灰且 mangle 透明代理未开启的问题。
 
   订阅与节点管理
    - add	Clash YAML 订阅与本地导入补齐全协议支持，覆盖插件支持的全部协议与端口跳跃参数。
