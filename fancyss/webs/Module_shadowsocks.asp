@@ -326,6 +326,7 @@ body.node-card-drag-active .node-card:not(.is-card-dragging):hover{transform:non
 .chain-preview-box .chain-warn{margin-top:4px;color:#fbbf24;}
 .chain-preview-box .chain-err{margin-top:4px;color:#f87171;}
 .node-card-latency{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:42px;max-width:58px;margin-left:0px;padding:3.5px 5px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.06);font-size:11px;line-height:1;}
+.node-card-latency.is-chain-broken{max-width:74px;white-space:nowrap;border-color:rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);}
 .node-card-latency.latency_btn{cursor:pointer;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease;}
 .node-card-latency.latency_btn:hover{border-color:rgba(70,160,255,0.32);background:rgba(70,160,255,0.09);box-shadow:0 0 0 1px rgba(70,160,255,0.08);}
 .node-card-latency-icon{width:11px;height:11px;flex:0 0 11px;opacity:.88;pointer-events:none;}
@@ -12392,6 +12393,7 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 					var typeLabel = get_node_display_type_label(c);
 					var typeClass = get_node_card_protocol_class(c);
 					var isPureSocks = is_pure_socks_node_conf(c);
+					var chainBrokenInfo = get_chain_broken_badge_info(c);
 					html += '<div class="node-card' + (isCurrent ? ' is-current' : '') + '" id="node_' + c["node"] + '" onclick="select_node_card(\'' + c["node"] + '\')">';
 					html += '<a href="javascript:void(0);" class="node-card-delete" id="td_node_' + c["node"] + '" onclick="event.stopPropagation();remove_conf_table(this);return false;" title="删除节点">&times;</a>';
 					html += '<div class="node-card-head">';
@@ -12404,7 +12406,10 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 						html += '<div class="node-card-subrow">';
 						html += '<span class="node-card-type ' + typeClass + (isCurrent ? ' current' : '') + '">' + htmlEscape(typeLabel) + '</span>';
 							if (hasLatency) {
-								if (isPureSocks) {
+								if (chainBrokenInfo) {
+									html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn is-chain-broken" data-node="' + c["node"] + '" title="' + htmlEscape(chainBrokenInfo.tip) + '" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
+									html += '<span class="latency_val">' + render_chain_broken_latency_html(chainBrokenInfo) + '</span></div>';
+								} else if (isPureSocks) {
 									html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn" data-node="' + c["node"] + '" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
 									html += '<span class="latency_val"><span style="color:#94a3b8;">不直测</span></span></div>';
 								} else {
@@ -12636,13 +12641,17 @@ function refresh_html() {
 		html += '<td style="width:' + width[4] + ';white-space:nowrap;">' + htmlEscape(get_node_display_type_label(c)) + '</td>';
 		//webtest
 		var isPureSocksRow = is_pure_socks_node_conf(c);
+		var chainBrokenRow = get_chain_broken_badge_info(c);
 		if(hasLatency){
-			html += '<td style="width:' + width[5] + ';overflow:hidden;text-overflow:clip;" id="ss_node_lt_' + c["node"] + '" class="latency"><span class="latency_val">' + (isPureSocksRow ? '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>' : '') + '</span></td>';
+			var initLatencyHtml = chainBrokenRow ? render_chain_broken_latency_html(chainBrokenRow) : (isPureSocksRow ? '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>' : '');
+			html += '<td style="width:' + width[5] + ';overflow:hidden;text-overflow:clip;" id="ss_node_lt_' + c["node"] + '" class="latency"><span class="latency_val">' + initLatencyHtml + '</span></td>';
 		}
 		//节点操作
 		html += '<td style="width:' + width[6] + ';white-space:nowrap;">'
 		if(hasLatency){
-			if (isPureSocksRow) {
+			if (chainBrokenRow) {
+				html += '<img src="/res/speed.png" class="latency_btn" data-node="' + c["node"] + '" style="width:22px;height:22px;cursor:not-allowed;opacity:0.4;vertical-align:middle;margin:-2px 0px 0px 0px;" title="' + htmlEscape(chainBrokenRow.tip) + '" onclick="test_latency_single(' + c["node"] + ');return false;" />'
+			} else if (isPureSocksRow) {
 				html += '<img src="/res/speed.png" class="latency_btn" data-node="' + c["node"] + '" style="width:22px;height:22px;cursor:not-allowed;opacity:0.4;vertical-align:middle;margin:-2px 0px 0px 0px;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速" onclick="test_latency_single(' + c["node"] + ');return false;" />'
 			} else {
 				html += '<img src="/res/speed.png" class="latency_btn" data-node="' + c["node"] + '" style="width:22px;height:22px;cursor:pointer;vertical-align:middle;margin:-2px 0px 0px 0px;" title="点击后将测试此节点的web落地延迟！" onmouseover="this.src=\'/res/speed_blue.png\';" onmouseout="this.src=\'/res/speed.png\';" onclick="test_latency_single(' + c["node"] + ');return false;" />'
@@ -13999,9 +14008,47 @@ function is_pure_socks_node_conf(c){
 	var p = String(c["protoc"] || c["xray_prot"] || "").toLowerCase();
 	return p === "socks" || p === "socks5";
 }
+function get_chain_broken_info_by_state(state, reason) {
+	if (state == "broken_both") {
+		return { state: "broken_both", shortText: "⚠️缺双端", tip: "该链式节点的前置/中转节点和出口/落地节点均已经被删除，已跳过测速；请编辑该节点修复" };
+	}
+	if (state == "broken_relay") {
+		return { state: "broken_relay", shortText: "⚠️缺入口", tip: "该链式节点的前置/中转节点已经被删除，已跳过测速；请编辑该节点修复" };
+	}
+	if (state == "broken_landing") {
+		return { state: "broken_landing", shortText: "⚠️缺出口", tip: "该链式节点的出口/落地节点已经被删除，已跳过测速；请编辑该节点修复" };
+	}
+	if (state == "broken_chain") {
+		return { state: "broken_chain", shortText: "⚠️链失效", tip: "该链式节点当前不可用" + (reason ? ("（" + reason + "）") : "") + "，已跳过测速；请编辑该节点修复" };
+	}
+	return null;
+}
+function get_chain_broken_badge_info(c) {
+	if (!c || String(c["type"] || "") !== "10" || typeof ChainHelper === "undefined") {
+		return null;
+	}
+	var p = ChainHelper.resolveChainPair(c);
+	if (p.valid) {
+		return null;
+	}
+	if (!p.relay && !p.landing) {
+		return get_chain_broken_info_by_state("broken_both");
+	}
+	if (!p.relay) {
+		return get_chain_broken_info_by_state("broken_relay");
+	}
+	if (!p.landing) {
+		return get_chain_broken_info_by_state("broken_landing");
+	}
+	return get_chain_broken_info_by_state("broken_chain", p.brokenReason || "");
+}
+function render_chain_broken_latency_html(info) {
+	if (!info) return "";
+	return '<span style="color:#ff4d4f;font-weight:600;white-space:nowrap;" title="' + htmlEscape(info.tip || "") + '">' + htmlEscape(info.shortText || "⚠️链失效") + '</span>';
+}
 function is_latency_terminal_state(value){
 	value = String(value || "");
-	return $.isNumeric(value) || value == "failed" || value == "timeout" || value == "ns" || value == "skip" || value == "stopped" || value == "canceled";
+	return $.isNumeric(value) || value == "failed" || value == "timeout" || value == "ns" || value == "skip" || value == "broken_relay" || value == "broken_landing" || value == "broken_both" || value == "broken_chain" || value == "stopped" || value == "canceled";
 }
 function update_latency_action_links() {
 	if (!is_latency_feature_enabled()) {
@@ -14390,6 +14437,11 @@ function test_latency_single(node){
 	if(!is_latency_feature_enabled()) return;
 	if(confs && confs[node] && is_pure_socks_node_conf(confs[node])){
 		layer.msg("纯 SOCKS5 节点为明文协议，不建议直连测速；请将其设为链式代理落地节点后再测速", {time: 3000});
+		return;
+	}
+	var chainBrokenSingle = (confs && confs[node]) ? get_chain_broken_badge_info(confs[node]) : null;
+	if(chainBrokenSingle){
+		layer.msg(chainBrokenSingle.tip, {time: 3000});
 		return;
 	}
 	cancel_schema2_postchange_jobs();
@@ -14801,6 +14853,23 @@ function write_webtest(ps){
 		var cellElem = document.getElementById('ss_node_lt_' + nu);
 		var $cell = cellElem ? $(cellElem) : $();
 		var $val = $cell.length ? $cell.find(".latency_val") : null;
+		var liveBrokenChain = (confs && confs[nu]) ? get_chain_broken_badge_info(confs[nu]) : null;
+		if (liveBrokenChain) {
+			if ($cell.length) {
+				$cell.addClass("is-chain-broken").attr("title", liveBrokenChain.tip);
+				$cell.find(".node-card-latency-icon").hide();
+				if ($val && $val.length) {
+					$val.html(render_chain_broken_latency_html(liveBrokenChain));
+				} else {
+					$cell.html(render_chain_broken_latency_html(liveBrokenChain));
+				}
+			}
+			continue;
+		}
+		if ($cell.length && $cell.hasClass("is-chain-broken")) {
+			$cell.removeClass("is-chain-broken");
+			$cell.find(".node-card-latency-icon").show();
+		}
 		if(typeof lag === "string" && is_latency_transient_state(lag)){
 			if($val && $val.length){
 				var curr = $val.text().trim();
@@ -14829,6 +14898,13 @@ function write_webtest(ps){
 				test_result = '<font color="#FF0000">不支持!</font>';
 			}else if(lag == "skip"){
 				test_result = '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>';
+			}else if(lag == "broken_relay" || lag == "broken_landing" || lag == "broken_both" || lag == "broken_chain"){
+				var bInfo = get_chain_broken_info_by_state(lag);
+				test_result = render_chain_broken_latency_html(bInfo);
+				if ($cell.length && bInfo) {
+					$cell.addClass("is-chain-broken").attr("title", bInfo.tip);
+					$cell.find(".node-card-latency-icon").hide();
+				}
 			}else if(lag == "waiting"){
 				test_result = '<font color="#999999">waiting</font>';
 			}else if(lag == "loading"){
