@@ -187,6 +187,87 @@ wt_try_node_tool_webtest_groups() {
 	return 0
 }
 
+wt_is_pure_socks_node() {
+	local node_id="$1"
+	local ntype="" use_json="" xprot="" xjson="" proto=""
+
+	[ -n "${node_id}" ] || return 1
+	ntype="$(wt_node_get type "${node_id}")"
+	[ "${ntype}" = "4" ] || [ "${ntype}" = "3" ] || return 1
+	if [ "${ntype}" = "4" ]; then
+		use_json="$(wt_node_get_plain xray_use_json "${node_id}")"
+		[ "${use_json}" = "1" ] || return 1
+		xprot="$(wt_node_get_plain xray_prot "${node_id}")"
+		if [ "${xprot}" = "socks" ] || [ "${xprot}" = "socks5" ]; then
+			return 0
+		fi
+		xjson="$(wt_node_get_plain xray_json "${node_id}")"
+	else
+		use_json="$(wt_node_get_plain v2ray_use_json "${node_id}")"
+		[ "${use_json}" = "1" ] || return 1
+		xjson="$(wt_node_get_plain v2ray_json "${node_id}")"
+	fi
+	[ -n "${xjson}" ] || return 1
+	case "${xjson}" in
+	'{'*) ;;
+	*) xjson="$(printf '%s' "${xjson}" | base64_decode 2>/dev/null)" ;;
+	esac
+	[ -n "${xjson}" ] || return 1
+	proto="$(printf '%s' "${xjson}" | jq -r '(.outbound // (.outbounds[0] // {})) | (.protocol // "") | ascii_downcase' 2>/dev/null)"
+	[ "${proto}" = "socks" ] || [ "${proto}" = "socks5" ]
+}
+
+wt_exclude_pure_socks_from_groups() {
+	local skip_file="${TMP2}/wt_skip_socks.txt"
+	local jq_bin="" json_files="" gf="" tmp_f=""
+	local cand_id=""
+
+	rm -f "${skip_file}" >/dev/null 2>&1
+	: > "${skip_file}"
+	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ]; then
+		jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+		json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
+		if [ -n "${json_files}" ]; then
+			"${jq_bin}" -r '
+				select((.type == "4" and .xray_use_json == "1") or (.type == "3" and .v2ray_use_json == "1"))
+				| (if .type == "4" then (.xray_prot // "") else "" end | ascii_downcase) as $xp
+				| (if .type == "4" then (.xray_json // "") else (.v2ray_json // "") end) as $raw
+				| (if ($xp == "socks" or $xp == "socks5") then true
+				   elif ($raw | type) == "string" and ($raw | startswith("{")) then
+				     ((try ($raw | fromjson) catch {}) | (.outbound // (.outbounds[0] // {})) | (.protocol // "") | ascii_downcase | (. == "socks" or . == "socks5"))
+				   else false end) as $is_socks
+				| select($is_socks)
+				| (._id // (input_filename | split("/")[-1] | rtrimstr(".json")))
+			' ${json_files} 2>/dev/null | sort -un > "${skip_file}" || : > "${skip_file}"
+		fi
+	elif [ -s "${TMP2}/nodes_index.txt" ]; then
+		awk -F '|' '$2 == "04" || $2 == "03" { print $1 }' "${TMP2}/nodes_index.txt" | while read -r cand_id
+		do
+			[ -n "${cand_id}" ] || continue
+			wt_is_pure_socks_node "${cand_id}" && printf '%s\n' "${cand_id}" >> "${skip_file}"
+		done
+	fi
+	[ -s "${skip_file}" ] || {
+		rm -f "${skip_file}" >/dev/null 2>&1
+		return 0
+	}
+	for gf in "${TMP2}/wt_xray_group.txt" "${TMP2}"/wt_*_04.txt "${TMP2}"/wt_*_03.txt
+	do
+		[ -f "${gf}" ] || continue
+		tmp_f="${gf}.nosocks.$$"
+		awk '
+			NR == FNR { skip[$1] = 1; next }
+			!($1 in skip) { print }
+		' "${skip_file}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
+		if [ ! -s "${gf}" ]; then
+			rm -f "${gf}" >/dev/null 2>&1
+			if [ -f "${TMP2}/nodes_file_name.txt" ]; then
+				awk -v target="${gf}" '$0 != target { print }' "${TMP2}/nodes_file_name.txt" > "${TMP2}/nodes_file_name.txt.tmp.$$" 2>/dev/null && mv -f "${TMP2}/nodes_file_name.txt.tmp.$$" "${TMP2}/nodes_file_name.txt" || rm -f "${TMP2}/nodes_file_name.txt.tmp.$$" >/dev/null 2>&1
+			fi
+		fi
+	done
+}
+
 wt_prune_xray_group_non_xray_like() {
 	local src_file="${TMP2}/wt_xray_group.txt"
 	local tmp_file="${src_file}.tmp.$$"
@@ -1452,7 +1533,7 @@ wt_latency_state_is_transient() {
 
 wt_latency_state_is_terminal() {
 	case "$1" in
-	failed|timeout|ns|stopped|canceled)
+	failed|timeout|ns|skip|stopped|canceled)
 		return 0
 		;;
 	esac
@@ -1785,7 +1866,7 @@ wt_abort_batch_run() {
 		cp -f "${WT_WEBTEST_STATE_FILE}" "${old_state}"
 		awk -F '>' -v reason="${reason}" '
 			function terminal(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "stopped" || v == "canceled")
 			}
 			{
 				val = $2
@@ -1844,7 +1925,7 @@ wt_request_stop_batch() {
 		cp -f "${WT_WEBTEST_STATE_FILE}" "${old_state}"
 		awk -F '>' '
 			function terminal(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "stopped" || v == "canceled")
 			}
 			{
 				val = $2
@@ -3404,7 +3485,7 @@ get_webtest_usable_count(){
 		return 0
 	}
 	awk -F '>' '
-		$1 != "stop" && ($2 == "failed" || $2 == "timeout" || $2 == "ns" || $2 == "stopped" || $2 == "canceled" || $2 ~ /^[0-9]+$/) {count++}
+		$1 != "stop" && ($2 == "failed" || $2 == "timeout" || $2 == "ns" || $2 == "skip" || $2 == "stopped" || $2 == "canceled" || $2 ~ /^[0-9]+$/) {count++}
 		END {print count + 0}
 	' "${webtest_file}" 2>/dev/null
 }
@@ -3554,6 +3635,7 @@ sort_nodes(){
 		if wt_try_node_tool_webtest_groups; then
 			wt_build_nodes_index || return 1
 			wt_prune_xray_group_non_xray_like
+			wt_exclude_pure_socks_from_groups
 			return 0
 		fi
 	fi
@@ -3592,6 +3674,7 @@ sort_nodes(){
 			}
 		}
 	' "${TMP2}/nodes_index.txt"
+	wt_exclude_pure_socks_from_groups
 }
 
 test_nodes(){
@@ -3636,6 +3719,10 @@ test_nodes(){
 		wt_show_current_group_preview "${PREVIEW_FILE}" "${PREVIEW_TYPE}"
 	fi
 	
+	if [ -s "${TMP2}/wt_skip_socks.txt" ]; then
+		wt_set_batch_state_from_file "${TMP2}/wt_skip_socks.txt" "skip" ""
+	fi
+
 	local unified_xg_at_done=0
 	cat ${TMP2}/nodes_file_name.txt | while read test_file
 	do
@@ -4604,6 +4691,14 @@ single_test_node(){
 	local single_file="wt_single_${test_node}.txt"
 	echo "${test_node}" > ${TMP2}/${single_file}
 	local node_type=$(wt_node_get type ${test_node})
+	if wt_is_pure_socks_node "${test_node}"; then
+		wt_append_webtest_line "${test_node}>skip"
+		WT_SINGLE_FINALIZED=1
+		wt_finalize_single_result "${test_node}" "skip"
+		rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1
+		trap - INT TERM EXIT
+		return 0
+	fi
 	case "$node_type" in 3|4) wt_retired_form "$test_node" "$node_type" && node_type=retired ;; esac
 	case ${node_type} in
 	0|3|4|5|8|10)
@@ -4747,7 +4842,7 @@ wt_finalize_single_result(){
 	if [ -f "${WT_WEBTEST_FILE}" ]; then
 		final_val=$(awk -F '>' -v id="${nu}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "stopped" || v == "canceled")
 			}
 			$1 == id && NF >= 2 {
 				v = substr($0, length($1) + 2)
@@ -4761,7 +4856,7 @@ wt_finalize_single_result(){
 	if [ -z "${final_val}" ] && [ -n "${WT_WEBTEST_STATE_FILE}" ] && [ -f "${WT_WEBTEST_STATE_FILE}" ]; then
 		final_val=$(awk -F '>' -v id="${nu}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "stopped" || v == "canceled")
 			}
 			$1 == id && NF >= 2 {
 				v = substr($0, length($1) + 2)
@@ -4779,7 +4874,7 @@ wt_finalize_single_result(){
 	if [ -s "${WT_WEBTEST_BACKUP}" ] && [ -s "${WT_WEBTEST_FILE}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1
@@ -4805,7 +4900,7 @@ wt_finalize_single_result(){
 	elif [ -s "${WT_WEBTEST_BACKUP}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1
@@ -4831,7 +4926,7 @@ wt_finalize_single_result(){
 	elif [ -s "${WT_WEBTEST_FILE}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1

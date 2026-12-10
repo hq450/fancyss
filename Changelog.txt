@@ -7,7 +7,7 @@ fancyss Changelog
    - add	Hysteria2 节点新增可选「FinalMask」JSON 编辑器，打开即按当前表单生成配置，方便自定义高级参数并与表单保持同步。
    - add	补齐 Xray 协议下 HTTP/3（ALPN h3）支持，VLESS / XHTTP、VMess 与 Trojan 节点均支持在表单、订阅导入与二维码分享中配置 ALPN h3（XHTTP 开启 TLS 且仅勾选 h3 时启用 HTTP/3）。
    - add	新增链式代理（2 跳中转→落地）节点支持，覆盖单节点模式、Xray 分流模式（含热重载）及真实双跳延迟测速；前置支持全部 Xray 分流协议（含 AnyTLS / TUIC / SSR 旁路），落地支持 Xray 原生协议；前后端强制禁止同机场、同节点、同服务器地址及同解析 IP 节点互链，并在选择框中灰显禁用标注原因。
-   - add	新增 SOCKS5 节点支持（底层复用 Xray 出站 JSON，兼容单节点、Xray 分流、测速及链式代理前置/落地）：添加节点弹窗新增 SOCKS5 标签页并优化标签自适应宽度，支持表单与 JSON 双向同步及快捷粘贴解析，Xray JSON 编辑器新增「插入 SOCKS5 示例」按钮，同时支持 socks5:// / socks:// 二维码分享、离线链接导入与 Clash YAML 订阅导入。
+   - add	新增 SOCKS5 节点支持（底层复用 Xray 出站 JSON，兼容单节点、Xray 分流及链式代理前置/落地）：添加节点弹窗新增 SOCKS5 标签页并优化标签自适应宽度，支持表单与 JSON 双向同步及快捷粘贴解析，Xray JSON 编辑器新增「插入 SOCKS5 示例」按钮，同时支持 socks5:// / socks:// 二维码分享、离线链接导入与 Clash YAML 订阅导入；为避免明文直连探活风险，纯 SOCKS5 节点不参与批量/单节点直连测速，仅在配置为链式代理后参与测速。
    - update	TUIC 客户端升级至 v2.2.0，默认支持 ECH 与后量子 TLS。
    - update	SSR 透明代理改由 rss-local + ipt2socks 统一承接（支持 TCP 与 UDP 代理），移除冗余的 rss-redir 二进制及多核心开关。
    - update	对 Xray-core、SmartDNS、curl、TUIC、NaïveProxy、obfs-local 与 haveged 等二进制进行全面精简瘦身，并在安装时自动将更多大体积二进制转移至 /data 分区（新内核固件跳过安装 haveged），Full 安装包体积直降约 4.0~5.4 MB，Lite 安装包直降约 2.3~3.8 MB，大幅减轻路由器 /jffs 空间压力。

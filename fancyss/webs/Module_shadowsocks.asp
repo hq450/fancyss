@@ -12349,6 +12349,7 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 					var isCurrent = currentEnabled && String(currentNodeId) == String(c["node"]);
 					var typeLabel = get_node_display_type_label(c);
 					var typeClass = get_node_card_protocol_class(c);
+					var isPureSocks = is_pure_socks_node_conf(c);
 					html += '<div class="node-card' + (isCurrent ? ' is-current' : '') + '" id="node_' + c["node"] + '" onclick="select_node_card(\'' + c["node"] + '\')">';
 					html += '<a href="javascript:void(0);" class="node-card-delete" id="td_node_' + c["node"] + '" onclick="event.stopPropagation();remove_conf_table(this);return false;" title="删除节点">&times;</a>';
 					html += '<div class="node-card-head">';
@@ -12361,9 +12362,14 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 						html += '<div class="node-card-subrow">';
 						html += '<span class="node-card-type ' + typeClass + (isCurrent ? ' current' : '') + '">' + htmlEscape(typeLabel) + '</span>';
 							if (hasLatency) {
-								html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn" data-node="' + c["node"] + '" title="点击测试此节点延迟" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
-								html += '<img class="node-card-latency-icon" src="/res/speed.png" alt="" />';
-								html += '<span class="latency_val"></span></div>';
+								if (isPureSocks) {
+									html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn" data-node="' + c["node"] + '" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
+									html += '<span class="latency_val"><span style="color:#94a3b8;">不直测</span></span></div>';
+								} else {
+									html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn" data-node="' + c["node"] + '" title="点击测试此节点延迟" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
+									html += '<img class="node-card-latency-icon" src="/res/speed.png" alt="" />';
+									html += '<span class="latency_val"></span></div>';
+								}
 							}
 					html += '<div class="node-card-actions">';
 						html += '<a href="javascript:void(0);" class="node-card-tool node-card-qrcode" title="二维码" onclick="event.stopPropagation();open_node_card_qrcode(\'' + c["node"] + '\');return false;"><img src="/res/qrcode.png" alt="" /></a>';
@@ -12587,13 +12593,18 @@ function refresh_html() {
 		//节点类型
 		html += '<td style="width:' + width[4] + ';white-space:nowrap;">' + htmlEscape(get_node_display_type_label(c)) + '</td>';
 		//webtest
+		var isPureSocksRow = is_pure_socks_node_conf(c);
 		if(hasLatency){
-			html += '<td style="width:' + width[5] + ';overflow:hidden;text-overflow:clip;" id="ss_node_lt_' + c["node"] + '" class="latency"><span class="latency_val"></span></td>';
+			html += '<td style="width:' + width[5] + ';overflow:hidden;text-overflow:clip;" id="ss_node_lt_' + c["node"] + '" class="latency"><span class="latency_val">' + (isPureSocksRow ? '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>' : '') + '</span></td>';
 		}
 		//节点操作
 		html += '<td style="width:' + width[6] + ';white-space:nowrap;">'
 		if(hasLatency){
-			html += '<img src="/res/speed.png" class="latency_btn" data-node="' + c["node"] + '" style="width:22px;height:22px;cursor:pointer;vertical-align:middle;margin:-2px 0px 0px 0px;" title="点击后将测试此节点的web落地延迟！" onmouseover="this.src=\'/res/speed_blue.png\';" onmouseout="this.src=\'/res/speed.png\';" onclick="test_latency_single(' + c["node"] + ');return false;" />'
+			if (isPureSocksRow) {
+				html += '<img src="/res/speed.png" class="latency_btn" data-node="' + c["node"] + '" style="width:22px;height:22px;cursor:not-allowed;opacity:0.4;vertical-align:middle;margin:-2px 0px 0px 0px;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速" onclick="test_latency_single(' + c["node"] + ');return false;" />'
+			} else {
+				html += '<img src="/res/speed.png" class="latency_btn" data-node="' + c["node"] + '" style="width:22px;height:22px;cursor:pointer;vertical-align:middle;margin:-2px 0px 0px 0px;" title="点击后将测试此节点的web落地延迟！" onmouseover="this.src=\'/res/speed_blue.png\';" onmouseout="this.src=\'/res/speed.png\';" onclick="test_latency_single(' + c["node"] + ');return false;" />'
+			}
 		}
 		html += '<input style="margin:-2px 0px -4px -2px;" id="dd_node_' + c["node"] + '" class="edit_btn" type="button" onclick="edit_conf_table(this);" value="">'
 		html += '<input style="margin:-2px 0px -4px -2px;" id="td_node_' + c["node"] + '" class="remove_btn" type="button" onclick="remove_conf_table(this);" value="">'
@@ -13933,9 +13944,18 @@ function is_latency_transient_state(value){
 	value = String(value || "");
 	return value.indexOf("waiting") === 0 || value.indexOf("loading") === 0 || value.indexOf("booting") === 0 || value.indexOf("queued") === 0 || value.indexOf("warming") === 0 || value.indexOf("testing") === 0;
 }
+function is_pure_socks_node_conf(c){
+	if (!c) return false;
+	var t = String(c["type"] || "");
+	if (t !== "4" && t !== "3") return false;
+	if (t === "4" && c["xray_use_json"] !== "1") return false;
+	if (t === "3" && c["v2ray_use_json"] !== "1") return false;
+	var p = String(c["protoc"] || c["xray_prot"] || "").toLowerCase();
+	return p === "socks" || p === "socks5";
+}
 function is_latency_terminal_state(value){
 	value = String(value || "");
-	return $.isNumeric(value) || value == "failed" || value == "timeout" || value == "ns" || value == "stopped" || value == "canceled";
+	return $.isNumeric(value) || value == "failed" || value == "timeout" || value == "ns" || value == "skip" || value == "stopped" || value == "canceled";
 }
 function update_latency_action_links() {
 	if (!is_latency_feature_enabled()) {
@@ -14322,6 +14342,10 @@ function normalize_latency_val(){
 function test_latency_single(node){
 	if(!node) return;
 	if(!is_latency_feature_enabled()) return;
+	if(confs && confs[node] && is_pure_socks_node_conf(confs[node])){
+		layer.msg("纯 SOCKS5 节点为明文协议，不建议直连测速；请将其设为链式代理落地节点后再测速", {time: 3000});
+		return;
+	}
 	cancel_schema2_postchange_jobs();
 	if(batch_test_running || batch_stop_pending || schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0){
 		return;
@@ -14757,6 +14781,8 @@ function write_webtest(ps){
 				test_result = '<font color="#FF0000">timeout!</font>';
 			}else if(lag == "ns"){
 				test_result = '<font color="#FF0000">不支持!</font>';
+			}else if(lag == "skip"){
+				test_result = '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>';
 			}else if(lag == "waiting"){
 				test_result = '<font color="#999999">waiting</font>';
 			}else if(lag == "loading"){
