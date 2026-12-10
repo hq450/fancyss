@@ -2187,10 +2187,10 @@ function build_node_derived_info(obj) {
 				if (!target) {
 					return;
 				}
-				if (target.settings && target.settings.servers && isArray(target.settings.servers)) {
+				if (target.settings && target.settings.servers && isArray(target.settings.servers) && target.settings.servers.length && target.settings.servers[0]) {
 					serverAddr = target.settings.servers[0].address || serverAddr;
 				}
-				if (target.settings && target.settings.vnext && isArray(target.settings.vnext)) {
+				if (target.settings && target.settings.vnext && isArray(target.settings.vnext) && target.settings.vnext.length && target.settings.vnext[0]) {
 					serverAddr = target.settings.vnext[0].address || serverAddr;
 				}
 				serverProt = target.protocol || serverProt;
@@ -2548,43 +2548,9 @@ function check_shunt_protocol_quotas(rules, mainNodeId, fallbackNodeId, silent) 
 }
 function get_shunt_node_block_message(nodeId) {
 	var c = confs[nodeId] || {};
-	var typeLabel = get_node_display_type_label(c) || "该";
+	var typeLabel = get_node_display_type_label(c, {includeMigration: false}) || "该";
 	if (String(c["type"] || "") == "0" && String(c["ss_obfs"] || "0") == "tls") {
 		return "SS[tls obfs]协议节点暂不支持xray分流，请选择SS无obfs/http obfs节点或者使用其它分流模式！";
-	}
-	switch (String(typeLabel || "").toLowerCase()) {
-	case "tuic":
-		typeLabel = "Tuic";
-		break;
-	case "naïve":
-	case "naive":
-		typeLabel = "Naïve";
-		break;
-	case "ss[obfs]":
-		typeLabel = "SS[obfs]";
-		break;
-	case "ss":
-		typeLabel = "SS";
-		break;
-	case "ssr":
-		typeLabel = "SSR";
-		break;
-	case "vmess":
-		typeLabel = "Vmess";
-		break;
-	case "vless":
-		typeLabel = "Vless";
-		break;
-	case "trojan":
-		typeLabel = "Trojan";
-		break;
-	case "hy2":
-	case "hysteria2":
-		typeLabel = "Hysteria2";
-		break;
-	case "anytls":
-		typeLabel = "AnyTLS";
-		break;
 	}
 	return typeLabel + "协议节点暂不支持xray分流，请选择其它节点或者使用其它分流模式！";
 }
@@ -2814,29 +2780,7 @@ function get_shunt_target_node_label(nodeId) {
 	if (!node) {
 		return "已删除节点(" + nodeId + ")";
 	}
-	var typeText = "";
-	switch (String(node["type"] || "")) {
-	case "0":
-		typeText = node["ss_obfs"] == "http" || node["ss_obfs"] == "tls" ? "SS[obfs]" : "SS";
-		break;
-	case "3":
-		typeText = node["v2ray_use_json"] == "1" ? "json" : "Vmess";
-		break;
-	case "4":
-		typeText = node["xray_use_json"] == "1" ? "json" : ((node["xray_prot"] || "vless") == "vmess" ? "Vmess" : "Vless");
-		break;
-	case "5":
-		typeText = "Trojan";
-		break;
-	case "8":
-		typeText = "Hysteria2";
-		break;
-	case "9":
-		typeText = "AnyTLS";
-		break;
-	default:
-		typeText = "节点";
-	}
+	var typeText = get_node_display_type_label(node, {includeMigration: false}) || "节点";
 	var displayGroup = get_node_display_group_label(nodeId, node);
 	var groupText = displayGroup ? ("[" + displayGroup + "] ") : "";
 	return "【" + typeText + "】" + groupText + node.name;
@@ -4649,31 +4593,7 @@ function get_node_type_title_tag(c) {
 	if (!c || typeof c["type"] == "undefined") {
 		return "";
 	}
-	switch (String(c["type"])) {
-		case "0":
-			if (c["ss_obfs"] == "http" || c["ss_obfs"] == "tls") {
-				return "ss[obfs]";
-			}
-			return "ss";
-		case "1":
-			return "ssr";
-		case "3":
-			return c["protoc"] ? String(c["protoc"]) : "vmess";
-		case "4":
-			return c["protoc"] ? String(c["protoc"]) : (c["xray_prot"] ? String(c["xray_prot"]) : "xray");
-		case "5":
-			return "trojan";
-		case "6":
-			return "Naïve";
-		case "7":
-			return "tuic";
-		case "8":
-			return "hy2";
-		case "9":
-			return "AnyTLS";
-		default:
-			return "";
-	}
+	return get_node_display_type_label(c, {includeMigration: false});
 }
 function build_qrcode_title_html(c) {
 	var typeTag = get_node_type_title_tag(c);
@@ -7524,68 +7444,14 @@ function refresh_options() {
 		var real_group = get_node_display_group_label(field, c);
 		var group_tag = real_group ? (real_group + " - ") : "";
 
-		if (c.type == "0"){
-			//ss
+		var allowType = (c.type == "0" || c.type == "1" || c.type == "3" || c.type == "4" || c.type == "5" || c.type == "8" || c.type == "9");
+		if (c.type == "6") allowType = true;																				//fancyss-full
+		if (c.type == "7") allowType = true;																				//fancyss-full
+		if (allowType) {
+			var typeLabel = get_node_display_type_label(c, {includeMigration: false}) || "节点";
 			option0.append($("<option>", {
 				value: field,
-				text: "【SS】" + group_tag + c.name
-			}));
-		}
-		else if(c.type == "1"){
-			//ssr
-			option0.append($("<option>", {
-				value: field,
-				text: "【SSR】" + group_tag + c.name
-			}));
-		}
-		else if(c.type == "3"){
-			//vmess
-			option0.append($("<option>", {
-				value: field,
-				text: c["v2ray_use_json"] == "1" ? "【json】" + group_tag + c.name : "【Vmess】" + group_tag + c.name
-			}));
-		}
-		else if(c.type == "4"){
-			// xray-like
-			var xrayLabel = (c["xray_prot"] || "vless") == "vmess" ? "Vmess" : "Vless";
-			option0.append($("<option>", {
-				value: field,
-				text: c["xray_use_json"] == "1" ? "【json】" + group_tag + c.name : "【" + xrayLabel + "】" + group_tag + c.name
-			}));
-		}
-		else if(c.type == "5"){
-			//trojan
-			option0.append($("<option>", {
-				value: field,
-				text: "【Trojan】" + group_tag + c.name
-			}));
-		}
-		else if(c.type == "6"){																								//fancyss-full							
-			//naive
-			option0.append($("<option>", {																					//fancyss-full
-				value: field,																								//fancyss-full
-				text: "【Naïve】" + group_tag + c.name																		//fancyss-full
-			}));																											//fancyss-full
-		}																													//fancyss-full
-		else if(c.type == "7"){																								//fancyss-full
-			//tuic																											//fancyss-full
-			option0.append($("<option>", {																					//fancyss-full
-				value: field,																								//fancyss-full
-				text: "【Tuic】" + group_tag + c.name																		//fancyss-full
-			}));																											//fancyss-full
-		}																													//fancyss-full
-		else if(c.type == "8"){
-			//hysteria2
-			option0.append($("<option>", {
-				value: field,
-				text: "【hysteria2】" + group_tag + c.name
-			}));
-		}
-		else if(c.type == "9"){
-			//anytls
-			option0.append($("<option>", {
-				value: field,
-				text: "【AnyTLS】" + group_tag + c.name
+				text: "【" + typeLabel + "】" + group_tag + c.name
 			}));
 		}
 	}
@@ -10790,29 +10656,89 @@ function get_node_view_prefers_cards() {
 	}
 	return db_ss["ss_basic_node_cards"] != "0";
 }
-function get_node_display_type_label(c) {
+function normalize_protocol_display_label(raw) {
+	var text = String(raw || "").trim();
+	if (!text) {
+		return "";
+	}
+	switch (text.toLowerCase()) {
+		case "ss":
+		case "shadowsocks":
+			return "SS";
+		case "ss[obfs]":
+			return "SS[obfs]";
+		case "ssr":
+		case "shadowsocksr":
+			return "SSR";
+		case "vmess":
+			return "VMess";
+		case "vless":
+			return "VLESS";
+		case "trojan":
+			return "Trojan";
+		case "naive":
+		case "naïve":
+		case "naive+https":
+		case "naive+quic":
+			return "Naïve";
+		case "tuic":
+			return "TUIC";
+		case "hy2":
+		case "hysteria":
+		case "hysteria2":
+			return "Hysteria2";
+		case "anytls":
+			return "AnyTLS";
+		case "wireguard":
+		case "wg":
+			return "WireGuard";
+		case "masque":
+			return "MASQUE";
+		case "socks":
+		case "socks5":
+			return "SOCKS";
+		case "http":
+			return "HTTP";
+		case "freedom":
+			return "Freedom";
+		case "blackhole":
+			return "Blackhole";
+		case "json":
+			return "JSON";
+		default:
+			return text;
+	}
+}
+function get_node_display_type_label(c, options) {
+	var includeMigration = !(options && options.includeMigration === false);
+	if (!c || typeof c["type"] == "undefined") {
+		return "";
+	}
 	switch(String(c["type"] || "")) {
 		case "0":
-			return (c["ss_obfs"] == "http" || c["ss_obfs"] == "tls") ? "ss[obfs]" : "ss";
+			return (c["ss_obfs"] == "http" || c["ss_obfs"] == "tls") ? "SS[obfs]" : "SS";
 		case "1":
-			return "ssr";
+			return "SSR";
 		case "3":
-			if (savedXrayMigration(c)) return (c["v2ray_network"] || "tcp") + "（需迁移）";
-			return c["protoc"] || "vmess";
-		case "4":
-			if (savedXrayMigration(c)) return (c["xray_network"] || "tcp") + "（需迁移）";
-			if (c["xray_transport"] == "xdrive") {
-				return "XDRIVE";
+			if (includeMigration && savedXrayMigration(c)) return (c["v2ray_network"] || "tcp") + "（需迁移）";
+			if (c["v2ray_use_json"] == "1") {
+				return normalize_protocol_display_label(c["protoc"]) || "JSON";
 			}
-			return c["protoc"] || c["xray_prot"] || "vless";
+			return normalize_protocol_display_label(c["protoc"] || "vmess") || "VMess";
+		case "4":
+			if (includeMigration && savedXrayMigration(c)) return (c["xray_network"] || "tcp") + "（需迁移）";
+			if (c["xray_use_json"] == "1") {
+				return normalize_protocol_display_label(c["protoc"]) || "JSON";
+			}
+			return normalize_protocol_display_label(c["protoc"] || c["xray_prot"] || "vless") || "VLESS";
 		case "5":
-			return "trojan";
+			return "Trojan";
 		case "6":
-			return "Naive";
+			return "Naïve";
 		case "7":
-			return "tuic";
+			return "TUIC";
 		case "8":
-			return "hy2";
+			return "Hysteria2";
 		case "9":
 			return "AnyTLS";
 		default:
@@ -11710,51 +11636,7 @@ function refresh_html() {
 			}
 		}
 		//节点类型
-		html +='<td style="width:' + width[4] + ';">';
-
-		switch(c["type"]) {
-			case '0' :
-				if(c["ss_obfs"] == "http" || c["ss_obfs"] == "tls"){
-					html +='ss[obfs]';
-				}else{
-					html +='ss';
-				}
-				break;
-			case '1' :
-				html +='ssr';
-				break;
-			case '3' :
-				if(c["protoc"]){
-					html += c["protoc"];
-				}else{
-					html += 'vmess';
-				}
-				break;
-			case '4' :
-				if(c["protoc"]){
-					html += c["protoc"];
-				}else{
-					html += c["xray_prot"];
-				}
-				break;
-			case '5' :
-				html +='trojan';
-				break;
-			case '6' :														//fancyss-full
-				html +='Naïve';												//fancyss-full
-				break;														//fancyss-full
-			case '7' :														//fancyss-full
-				html +='tuic';												//fancyss-full
-				break;														//fancyss-full
-				case '8' :
-					html +='hy2';
-					break;
-				case '9' :
-					html +='AnyTLS';
-					break;
-			}
-		
-		html +='</td>';
+		html += '<td style="width:' + width[4] + ';white-space:nowrap;">' + htmlEscape(get_node_display_type_label(c)) + '</td>';
 		//webtest
 		if(hasLatency){
 			html += '<td style="width:' + width[5] + ';overflow:hidden;text-overflow:clip;" id="ss_node_lt_' + c["node"] + '" class="latency"><span class="latency_val"></span></td>';
