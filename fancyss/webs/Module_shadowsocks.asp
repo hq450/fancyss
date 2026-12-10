@@ -1877,7 +1877,8 @@ function schema2_node_is_effective_for_ui(raw) {
 	return subscription_profile_is_enabled(profile);
 }
 function get_first_node_id() {
-	return ss_nodes.length ? String(ss_nodes[0]) : "";
+	var ordered = typeof get_ordered_node_ids == "function" ? get_ordered_node_ids() : ss_nodes;
+	return ordered.length ? String(ordered[0]) : "";
 }
 function resolve_node_id(nodeId, allowBlank) {
 	nodeId = nodeId ? String(nodeId) : "";
@@ -2802,8 +2803,9 @@ function get_shunt_target_node_label(nodeId) {
 }
 function get_shunt_supported_target_nodes() {
 	var nodes = [];
-	for (var i = 0; i < ss_nodes.length; i++) {
-		var nodeId = ss_nodes[i];
+	var orderedNodes = get_ordered_node_ids();
+	for (var i = 0; i < orderedNodes.length; i++) {
+		var nodeId = orderedNodes[i];
 		if (!is_shunt_supported_node(nodeId)) {
 			continue;
 		}
@@ -7453,9 +7455,11 @@ function refresh_options() {
 	option0.find('option').remove().end();
 	option3.find('option').remove().end();
 
-	for (var i = 0; i < ss_nodes.length; i++) {
-		var field = ss_nodes[i];
+	var orderedNodes = get_ordered_node_ids();
+	for (var i = 0; i < orderedNodes.length; i++) {
+		var field = orderedNodes[i];
 		var c = confs[field];
+		if (!c) continue;
 		option3.append('<option value="' + field + '">' + c["name"] + '</option>');
 		var real_group = get_node_display_group_label(field, c);
 		var group_tag = real_group ? (real_group + " - ") : "";
@@ -10892,6 +10896,19 @@ function get_node_card_sections() {
 	});
 	return sections;
 }
+function get_ordered_node_ids() {
+	var sections = get_node_card_sections();
+	var ordered = [];
+	for (var i = 0; i < sections.length; i++) {
+		var items = sections[i].nodes || [];
+		for (var j = 0; j < items.length; j++) {
+			if (items[j] && items[j].conf && items[j].conf["node"]) {
+				ordered.push(String(items[j].conf["node"]));
+			}
+		}
+	}
+	return ordered.length ? ordered : ss_nodes.slice();
+}
 function get_node_card_grid_columns($grid) {
 	var template = "";
 	var count = 0;
@@ -10952,6 +10969,14 @@ function save_node_card_order_from_dom() {
 	var id = 0;
 	fields = compfilter(db_ss, fields);
 	db_ss["ss_basic_node_card_order"] = order.join(",");
+	var prevBasicSel = E("ssconf_basic_node") ? E("ssconf_basic_node").value : "";
+	var prevFailoverSel = E("ss_failover_s4_3") ? E("ss_failover_s4_3").value : "";
+	refresh_options();
+	if (prevBasicSel && E("ssconf_basic_node")) E("ssconf_basic_node").value = prevBasicSel;
+	if (prevFailoverSel && E("ss_failover_s4_3")) E("ss_failover_s4_3").value = prevFailoverSel;
+	if (typeof refresh_shunt_ui == "function") {
+		refresh_shunt_ui();
+	}
 	if (!Object.keys(fields).length) {
 		return;
 	}
@@ -11584,8 +11609,10 @@ function refresh_html() {
 	html += '<div class="nodeTable" style="width: 750px; height: ' + nodeH + 'px; overflow: hidden;">'
 	html += '<div id="ss_node_list_table_main" style="width: 750px; height: ' + nodeH + 'px; overflow: hidden scroll; padding-right: 35px;">'
 	html += '<table id="ss_node_list_table" style="margin:-1px 0px 0px 0px;" width="750px" border="0" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="list_table">'
-	for (var i = 0; i < ss_nodes.length; i++) {
-		var c = confs[ss_nodes[i]];
+	var displayNodes = get_ordered_node_ids();
+	for (var i = 0; i < displayNodes.length; i++) {
+		var c = confs[displayNodes[i]];
+		if (!c) continue;
 		var qrcodeEnabled = E("ss_basic_qrcode").checked;
 		var serverDragable = !qrcodeEnabled && E("ss_basic_dragable").checked;
 	//for (var field in confs) {
@@ -11822,7 +11849,8 @@ function save_new_order(){
 		for (var k = 0; k < tr.length; k++) {
 			order.push(tr[k].getAttribute("id").split("_")[1]);
 		}
-		var fields = {"fss_node_order": order.join(",")};
+		var fields = {"fss_node_order": order.join(","), "ss_basic_node_card_order": order.join(",")};
+		db_ss["ss_basic_node_card_order"] = order.join(",");
 		var post_data_v2 = compfilter(get_compare_store(), fields);
 		var id_v2 = parseInt(Math.random() * 100000000);
 		var postData_v2 = {"id": id_v2, "method": "dummy_script.sh", "params":[], "fields": post_data_v2 };
@@ -11969,8 +11997,9 @@ function select_default_node(o, opts){
 				E("ss_basic_enable").checked = true;
 			$("#apply_ss_node_" + get_saved_current_node_id()).addClass("activate_icon");
 			$("#apply_ss_node_" + get_saved_current_node_id()).removeClass("deactivate_icon");
-			if(allowScroll && !scroll_current_node_into_view(get_saved_current_node_id()) && node_idx && node_nu > nodeN){
-				var rows2scroll = parseInt(((node_idx*trsH - nodeH*0.5)/trsH));
+			var savedDispIdx = $.inArray(String(get_saved_current_node_id() || ""), get_ordered_node_ids()) + 1;
+			if(allowScroll && !scroll_current_node_into_view(get_saved_current_node_id()) && savedDispIdx && node_nu > nodeN){
+				var rows2scroll = parseInt(((savedDispIdx*trsH - nodeH*0.5)/trsH));
 				E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
 			}
 		}else{
@@ -11984,8 +12013,9 @@ function select_default_node(o, opts){
 			//用户点击开启了总开关，节点选择为db_ss["ssconf_basic_node"]，没有就默认选1
 			$("#apply_ss_node_" + sel_node).addClass("activate_icon");
 			$("#apply_ss_node_" + sel_node).removeClass("deactivate_icon");
-			if(allowScroll && !scroll_current_node_into_view(sel_node) && node_idx && node_nu > nodeN){
-				var rows2scroll = parseInt(((node_idx*trsH - nodeH*0.5)/trsH));
+			var selDispIdx = $.inArray(String(sel_node || ""), get_ordered_node_ids()) + 1;
+			if(allowScroll && !scroll_current_node_into_view(sel_node) && selDispIdx && node_nu > nodeN){
+				var rows2scroll = parseInt(((selDispIdx*trsH - nodeH*0.5)/trsH));
 				E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
 			}
 		}
@@ -11994,7 +12024,7 @@ function select_default_node(o, opts){
 		if(E("ss_basic_enable").checked){
 			$("#apply_ss_node_" + sel_node).addClass("activate_icon");
 			$("#apply_ss_node_" + sel_node).removeClass("deactivate_icon");
-			node_idx_1 = $.inArray(E("ssconf_basic_node").value, ss_nodes) + 1;
+			node_idx_1 = $.inArray(String(E("ssconf_basic_node").value || ""), get_ordered_node_ids()) + 1;
 			if(allowScroll && !scroll_current_node_into_view(sel_node) && node_idx_1 && node_nu > nodeN){
 				var rows2scroll = parseInt(((node_idx_1*trsH - nodeH*0.5)/trsH));
 				E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
