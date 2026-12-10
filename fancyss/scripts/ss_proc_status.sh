@@ -136,6 +136,9 @@ GET_TYPE_NAME(){
 	9)
 		echo "AnyTLS"
 		;;
+	10)
+		echo "Chain"
+		;;
 	*)
 		echo "未知"
 		;;
@@ -355,6 +358,9 @@ GET_CURRENT_NODE_TYPE(){
 		;;
 	9)
 		echo "AnyTLS节点"
+		;;
+	10)
+		echo "链式代理节点"
 		;;
 	*)
 		echo "$(GET_TYPE_NAME "${current_type}")节点"
@@ -676,7 +682,7 @@ GET_PROG_STAT(){
 		else
 			echo "ipt2socks	未运行🔴		透明代理"
 		fi
-	elif [ "${current_type}" == "0" -o "${current_type}" == "3" -o "${current_type}" == "4" -o "${current_type}" == "5" -o "${current_type}" == "8" ]; then
+	elif [ "${current_type}" == "0" -o "${current_type}" == "3" -o "${current_type}" == "4" -o "${current_type}" == "5" -o "${current_type}" == "8" -o "${current_type}" == "10" ]; then
 		# xray
 		local XRAY_PID=$(pidof xray)
 		local XRAY_RSS=$(GET_VM_RSS_MULTI ${XRAY_PID})

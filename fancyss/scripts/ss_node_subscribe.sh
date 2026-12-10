@@ -4367,6 +4367,7 @@ sub_write_nodes_schema2(){
 	dbus set fss_node_next_id="$((max_id + 1))"
 	fss_mark_native_schema2_storage >/dev/null 2>&1 || true
 	[ "${touched_any}" = "1" ] && fss_clear_webtest_runtime_results
+	fss_chain_sync_identity_shadows >/dev/null 2>&1 || true
 	fss_touch_node_catalog_ts >/dev/null 2>&1
 	fss_touch_node_config_ts >/dev/null 2>&1
 	mv "${mapped_file}" "${input_file}"
@@ -4589,6 +4590,7 @@ sub_append_nodes_schema2(){
 	dbus set fss_node_next_id="$((max_id + 1))"
 	fss_mark_native_schema2_storage >/dev/null 2>&1 || true
 	[ "${touched_any}" = "1" ] && fss_clear_webtest_runtime_results
+	fss_chain_sync_identity_shadows >/dev/null 2>&1 || true
 	fss_touch_node_catalog_ts >/dev/null 2>&1
 	fss_touch_node_config_ts >/dev/null 2>&1
 	mv -f "${assigned_file}" "${input_file}"
@@ -5598,7 +5600,8 @@ remove_sub_node(){
 		dbus set fss_node_next_id="$((max_keep + 1))"
 		fss_mark_native_schema2_storage >/dev/null 2>&1 || true
 		fss_clear_webtest_runtime_results
-		fss_touch_node_catalog_ts >/dev/null 2>&1
+		fss_chain_sync_identity_shadows >/dev/null 2>&1 || true
+	fss_touch_node_catalog_ts >/dev/null 2>&1
 		fss_touch_node_config_ts >/dev/null 2>&1
 		for conf1 in $(dbus list ss_online_group|awk -F"=" '{print $1}')
 		do

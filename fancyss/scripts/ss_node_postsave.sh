@@ -59,6 +59,7 @@ $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 	if [ -n "$saved_ids" ];then
 		fss_sync_reference_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_shunt_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
+		fss_chain_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_touch_node_config_ts >/dev/null 2>&1 || true
 		fss_touch_node_catalog_ts >/dev/null 2>&1 || true
 	fi
@@ -86,15 +87,18 @@ compact_node_ids_if_needed() {
 
 ACTION=""
 IDS=""
-if [ "$1" = "rebuild" ];then
+ARG3=""
+ARG4=""
+WEB_RPC=0
+if [ "$1" = "rebuild" ] || [ "$1" = "validate_chain" ];then
 	ACTION="$1"
 	IDS="$2"
-elif [ -n "$3" ];then
-	ACTION="$2"
-	IDS="$3"
+	ARG3="$3"
 elif [ -n "$2" ];then
+	WEB_RPC=1
 	ACTION="$2"
 	IDS="$3"
+	ARG3="$4"
 elif [ -n "$1" ];then
 	ACTION="$1"
 fi
@@ -103,9 +107,19 @@ case "${ACTION}" in
 rebuild)
 	rebuild_nodes_identity "${IDS}"
 	compact_node_ids_if_needed >/dev/null 2>&1 || true
+	echo "fancyss"
+	;;
+validate_chain)
+	RELAY_ID="${IDS}"
+	LANDING_ID="${ARG3}"
+	if fss_chain_validate_pair "${RELAY_ID}" "${LANDING_ID}" 1; then
+		[ "${WEB_RPC}" = "1" ] && http_response "OK" >/dev/null 2>&1 || echo "OK"
+	else
+		ERR_MSG="$(printf '%s' "${FSS_CHAIN_VALIDATE_ERROR:-链式节点校验失败}" | tr '\r\n"' '   ')"
+		[ "${WEB_RPC}" = "1" ] && http_response "ERR:${ERR_MSG}" >/dev/null 2>&1 || echo "ERR:${ERR_MSG}"
+	fi
 	;;
 *)
+	echo "fancyss"
 	;;
 esac
-
-echo "fancyss"

@@ -751,7 +751,7 @@ fss_shunt_preload_supported_nodes() {
 		| (.ss_obfs // "" | tostring) as $o
 		| select($id != "")
 		| select(
-			$t == "3" or $t == "4" or $t == "5" or $t == "8"
+			$t == "3" or $t == "4" or $t == "5" or $t == "8" or $t == "10"
 			or ($t == "9" and $has_anytls == "1")
 			or ($t == "1" and $has_ssr == "1")
 			or ($t == "7" and $has_tuic == "1")
@@ -824,6 +824,14 @@ fss_shunt_node_supported() {
 		;;
 	9)
 		if [ -x "/koolshare/bin/anytls-zig" ]; then
+			FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
+			return 0
+		fi
+		return 1
+		;;
+	10)
+		if fss_chain_resolve_pair "${node_id}" 2>/dev/null && \
+			fss_chain_validate_pair "${FSS_CHAIN_RESOLVED_RELAY_ID}" "${FSS_CHAIN_RESOLVED_LANDING_ID}" 0 >/dev/null 2>&1; then
 			FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
 			return 0
 		fi
@@ -1082,6 +1090,33 @@ fss_shunt_protocol_limit() {
 		echo 0
 		;;
 	esac
+}
+
+fss_shunt_expand_chain_ids() {
+	local ids_file="$1"
+	local tmp_file="${ids_file}.chain_exp.$$"
+	local node_id="" node_type=""
+	[ -f "${ids_file}" ] || return 0
+	: > "${tmp_file}" || return 1
+	while IFS= read -r node_id; do
+		case "${node_id}" in ''|*[!0-9]*) continue ;; esac
+		node_type="$(fss_get_node_field_plain "${node_id}" type 2>/dev/null || true)"
+		if [ "${node_type}" = "10" ]; then
+			if ! fss_chain_resolve_pair "${node_id}" 2>/dev/null; then
+				rm -f "${tmp_file}"
+				fss_shunt_log "错误：链式节点 ${node_id} 引用的前置或落地节点不存在。"
+				return 1
+			fi
+			if ! fss_chain_validate_pair "${FSS_CHAIN_RESOLVED_RELAY_ID}" "${FSS_CHAIN_RESOLVED_LANDING_ID}" 0; then
+				rm -f "${tmp_file}"
+				fss_shunt_log "错误：链式节点 ${node_id} 校验失败：${FSS_CHAIN_VALIDATE_ERROR}"
+				return 1
+			fi
+			echo "${FSS_CHAIN_RESOLVED_RELAY_ID}" >> "${tmp_file}"
+		fi
+		echo "${node_id}" >> "${tmp_file}"
+	done < "${ids_file}"
+	awk '!seen[$0]++' "${tmp_file}" > "${ids_file}" && rm -f "${tmp_file}"
 }
 
 fss_shunt_validate_protocol_quotas() {
@@ -1824,6 +1859,21 @@ fss_shunt_emit_outbounds_json() {
 			printf ',\n'
 			cat "${runtime_out}"
 		done < "${FSS_SHUNT_RUNTIME_TARGET_FILE}"
+	fi
+	if [ -f "${FSS_SHUNT_RUNTIME_DIR}/cache_ids.txt" ]; then
+		while IFS= read -r node_id
+		do
+			[ -n "${node_id}" ] || continue
+			[ "${node_id}" = "${current_id}" ] && continue
+			[ "${node_id}" = "${default_target}" ] && continue
+			if [ -f "${FSS_SHUNT_RUNTIME_TARGET_FILE}" ] && grep -Fxq "${node_id}" "${FSS_SHUNT_RUNTIME_TARGET_FILE}" 2>/dev/null; then
+				continue
+			fi
+			runtime_out="${FSS_SHUNT_RUNTIME_OUTBOUND_DIR}/${node_id}_outbounds.json"
+			[ -s "${runtime_out}" ] || continue
+			printf ',\n'
+			cat "${runtime_out}"
+		done < "${FSS_SHUNT_RUNTIME_DIR}/cache_ids.txt"
 	fi
 	printf ',\n        {"tag":"direct","protocol":"freedom","settings":{}}'
 	printf ',\n        {"tag":"reject","protocol":"blackhole","settings":{}}'
@@ -2703,6 +2753,7 @@ fss_shunt_prepare_outbound_cache() {
 		done < "${FSS_SHUNT_RUNTIME_TARGET_FILE}"
 	fi
 	sort -u "${ids_file}" -o "${ids_file}" 2>/dev/null || true
+	fss_shunt_expand_chain_ids "${ids_file}" || return 1
 	fss_shunt_validate_protocol_quotas "${ids_file}" || return 1
 	if fss_shunt_try_prepare_webtest_outbounds "${ids_file}"; then
 		[ -s "${runtime_out}" ] || return 1

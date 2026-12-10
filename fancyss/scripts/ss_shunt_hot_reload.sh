@@ -148,17 +148,24 @@ hot_restore_fields() {
 }
 
 hot_node_stamp() {
-	local id="$1" value
+	local id="$1" value="" node_type="" extra=""
 	if [ "$(fss_detect_storage_schema)" = 2 ]; then
 		value=$(dbus get "fss_node_$id") || return 1
 		value=$(printf '%s' "$value" | base64 -d | jq -ceS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" '
 			select(type=="object") | with_entries(select(.key as $k |
 			($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not)))') || return 1
+		node_type=$(printf '%s' "$value" | jq -r '.type // "" | tostring' 2>/dev/null || true)
+		if [ "$node_type" = "10" ] && fss_chain_resolve_pair "$id" 2>/dev/null; then
+			local r_val="" l_val=""
+			r_val=$(dbus get "fss_node_${FSS_CHAIN_RESOLVED_RELAY_ID}" 2>/dev/null | base64 -d 2>/dev/null | jq -ceS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" 'select(type=="object") | with_entries(select(.key as $k | ($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not)))' 2>/dev/null || true)
+			l_val=$(dbus get "fss_node_${FSS_CHAIN_RESOLVED_LANDING_ID}" 2>/dev/null | base64 -d 2>/dev/null | jq -ceS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" 'select(type=="object") | with_entries(select(.key as $k | ($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not)))' 2>/dev/null || true)
+			extra="|$r_val|$l_val"
+		fi
 	else
 		value=$(dbus list ssconf_basic_ | awk -F= -v id="$id" '$1 ~ ("_"id"$")' | LC_ALL=C sort)
 	fi
 	[ -n "$value" ] || return 1
-	printf '%s' "$value" | md5sum | cut -d' ' -f1
+	printf '%s%s' "$value" "$extra" | md5sum | cut -d' ' -f1
 }
 
 hot_core_id() {
@@ -243,6 +250,11 @@ hot_prepare_outbounds() {
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
 	jq -er --arg current "$current_tag" 'map(.outboundTag) + [$current] | unique[]' "$HOT_WORK/rules.json" >"$HOT_WORK/wanted" || return 1
 	sed -n 's/^proxy\([0-9][0-9]*\)$/\1/p' "$HOT_WORK/wanted" >"$HOT_WORK/wanted.ids" || return 1
+	fss_shunt_expand_chain_ids "$HOT_WORK/wanted.ids" || return 1
+	# Rebuild wanted tags so expanded relay dependencies appear BEFORE chain outbounds.
+	awk '{print "proxy"$0}' "$HOT_WORK/wanted.ids" >"$HOT_WORK/wanted.proxy"
+	grep -Ev '^proxy[0-9]+$' "$HOT_WORK/wanted" >"$HOT_WORK/wanted.special" 2>/dev/null || true
+	cat "$HOT_WORK/wanted.proxy" "$HOT_WORK/wanted.special" | awk '!seen[$0]++' >"$HOT_WORK/wanted"
 	fss_shunt_validate_protocol_quotas "$HOT_WORK/wanted.ids" || return 1
 	jq -r '.outbounds[].tag // empty' "$XRAY_CONFIG" >"$HOT_WORK/config.tags" || return 1
 	cur_node_ts=$(fss_get_node_config_ts 2>/dev/null || echo 0)
@@ -358,6 +370,7 @@ hot_add_outbounds() {
 			hot_log "Xray 未能添加出站 $tag。"
 			return 1
 		fi
+		echo "$tag" >>"$HOT_WORK/before.tags"
 	done <"$HOT_WORK/missing"
 	[ -s "$HOT_WORK/missing" ] || return 0
 	hot_list_outbounds "$HOT_WORK/after.tags" || return 1

@@ -1103,6 +1103,16 @@ resolve_current_node_server_meta() {
 		host="${ss_basic_anytls_server}"
 		port="${ss_basic_anytls_port}"
 		;;
+	10)
+		if fss_chain_resolve_pair "${ssconf_basic_node}" 2>/dev/null; then
+			{
+				read -r host
+				read -r port
+			} <<-EOF
+			$(fss_get_node_server_host_port "${FSS_CHAIN_RESOLVED_RELAY_ID}")
+			EOF
+		fi
+		;;
 	*)
 		host="${ss_basic_server}"
 		port="${ss_basic_port}"
@@ -4939,6 +4949,112 @@ start_xray() {
 	detect_running_status3 xray 23456 0 force tcp
 }
 
+creat_chain_json() {
+	local chain_id="${ssconf_basic_node}"
+	local chain_dir="/tmp/fss_chain_single"
+	local chain_config="/koolshare/ss/xray.json"
+	local chain_temp="/tmp/xray_chain.tmp.$$"
+	local node_tool="" relay_id="" landing_id="" relay_type="" relay_port=""
+	local chain_out="" relay_out=""
+
+	echo_date "创建xray链式代理配置文件到${chain_config}"
+	if ! fss_chain_resolve_pair "${chain_id}" 2>/dev/null; then
+		echo_date "❌错误：链式节点(${chain_id})引用的前置或落地节点不存在！"
+		close_in_five flag
+	fi
+	relay_id="${FSS_CHAIN_RESOLVED_RELAY_ID}"
+	landing_id="${FSS_CHAIN_RESOLVED_LANDING_ID}"
+	if ! fss_chain_validate_pair "${relay_id}" "${landing_id}" 1; then
+		echo_date "❌错误：链式节点校验失败：${FSS_CHAIN_VALIDATE_ERROR}"
+		close_in_five flag
+	fi
+	node_tool="$(fss_pick_node_tool 2>/dev/null)" || {
+		echo_date "❌错误：未找到 node-tool，无法生成链式代理配置！"
+		close_in_five flag
+	}
+	rm -rf "${chain_dir}" "${chain_temp}" "${chain_config}"
+	mkdir -p "${chain_dir}"
+	if ! "${node_tool}" runtime-artifact --profile shunt --ids "${chain_id}" --output-dir "${chain_dir}" >/dev/null 2>&1; then
+		echo_date "❌错误：node-tool 生成链式节点(${chain_id})出站失败！"
+		close_in_five flag
+	fi
+	chain_out="${chain_dir}/nodes/${chain_id}_outbounds.json"
+	relay_out="${chain_dir}/nodes/${relay_id}_outbounds.json"
+	if [ ! -s "${chain_out}" ] || [ ! -s "${relay_out}" ]; then
+		echo_date "❌错误：链式代理出站文件缺失！"
+		close_in_five flag
+	fi
+
+	cat > "${chain_temp}" <<-EOF
+	{
+	  "log": {
+	    "access": "none",
+	    "error": "none",
+	    "loglevel": "none"
+	  },
+	  "inbounds": [
+EOF
+	gen_xray_dns_inbound "${chain_temp}"
+	cat >> "${chain_temp}" <<-EOF
+	    {
+	      "port": 23456,
+	      "listen": "127.0.0.1",
+	      "protocol": "socks",
+	      "settings": {
+	        "auth": "noauth",
+	        "udp": true,
+	        "ip": "127.0.0.1"
+	      }
+	    },
+	    {
+	      "listen": "0.0.0.0",
+	      "port": 3333,
+	      "protocol": "dokodemo-door",
+	      "settings": {
+	        "network": "tcp,udp",
+	        "followRedirect": true
+	      }
+	    }
+	  ],
+	  "outbounds": [
+EOF
+	cat "${chain_out}" >> "${chain_temp}"
+	printf ',\n' >> "${chain_temp}"
+	cat "${relay_out}" >> "${chain_temp}"
+	cat >> "${chain_temp}" <<-EOF
+	  ]
+	}
+EOF
+	run jq '.' "${chain_temp}" > "${chain_config}" || {
+		rm -f "${chain_temp}" "${chain_config}"
+		echo_date "❌错误：格式化链式代理配置失败！"
+		close_in_five flag
+	}
+	rm -f "${chain_temp}"
+	test_xray_conf "${chain_config}"
+
+	# Start relay sidecar if the relay node uses AnyTLS / TUIC / SSR / SS-TLS-obfs
+	if [ -f "${chain_dir}/meta/${relay_id}.meta" ] && grep -qx 'has_start=1' "${chain_dir}/meta/${relay_id}.meta"; then
+		relay_type="$(sed -n 's/^node_type=//p' "${chain_dir}/meta/${relay_id}.meta" | sed -n '1p')"
+		relay_port="$(sed -n 's/^start_port=//p' "${chain_dir}/meta/${relay_id}.meta" | sed -n '1p')"
+		if [ "${relay_type}" = "9" ] && [ -s "${chain_dir}/nodes/${relay_id}_anytls_endpoint.json" ]; then
+			run jq -s '{endpoints: .}' "${chain_dir}/nodes/${relay_id}_anytls_endpoint.json" > /tmp/anytls_shunt.json
+			echo_date "开启链式前置 anytls-zig 进程（端口 ${relay_port}）..."
+			start-stop-daemon -S -q -b -m -p /var/run/anytls_shunt.pid -x /koolshare/bin/anytls-zig -- --config /tmp/anytls_shunt.json
+		elif [ "${relay_type}" = "7" ] && [ -s "${chain_dir}/nodes/${relay_id}_tuic.json" ]; then
+			fss_require_shunt_lib >/dev/null 2>&1 || true
+			echo_date "开启链式前置 tuic-client 进程（端口 ${relay_port}）..."
+			fss_shunt_start_one_sidecar tuic "${relay_id}" "${relay_port}" "${chain_dir}/nodes/${relay_id}_tuic.json" || echo_date "⚠️链式前置 TUIC 旁路启动失败。"
+		elif [ "${relay_type}" = "1" ] && [ -s "${chain_dir}/nodes/${relay_id}_ssr.json" ]; then
+			fss_require_shunt_lib >/dev/null 2>&1 || true
+			echo_date "开启链式前置 rss-local 进程（端口 ${relay_port}）..."
+			fss_shunt_start_one_sidecar ssr "${relay_id}" "${relay_port}" "${chain_dir}/nodes/${relay_id}_ssr.json" || echo_date "⚠️链式前置 SSR 旁路启动失败。"
+		elif [ -x "${chain_dir}/nodes/${relay_id}_start.sh" ]; then
+			WT_RUNTIME_ROOT="${chain_dir}" sh "${chain_dir}/nodes/${relay_id}_start.sh" >/dev/null 2>&1 || echo_date "⚠️链式前置辅助进程启动失败。"
+		fi
+	fi
+}
+
 creat_trojan_json(){
 	# do not create json file on start
 	echo_date "创建xray的trojan配置文件到${TROJAN_CONFIG_FILE}"
@@ -7490,6 +7606,7 @@ apply_ss() {
 		[ "${ss_basic_type}" == "4" ] && creat_vless_json
 		[ "${ss_basic_type}" == "5" ] && creat_trojan_json
 		[ "${ss_basic_type}" == "8" ] && creat_hy2_json
+		[ "${ss_basic_type}" == "10" ] && creat_chain_json
 	fi
 
 	local prepped_airport_servers=""
@@ -7563,6 +7680,7 @@ apply_ss() {
 		[ "${ss_basic_type}" == "7" ] && start_tuic
 		[ "${ss_basic_type}" == "8" ] && start_hy2
 		[ "${ss_basic_type}" == "9" ] && start_anytls
+		[ "${ss_basic_type}" == "10" ] && start_xray
 	fi
 
 	if [ "${bootstrap_dns_first}" != "1" ]; then

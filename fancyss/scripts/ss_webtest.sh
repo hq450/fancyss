@@ -189,7 +189,7 @@ wt_prune_xray_group_non_xray_like() {
 	[ -f "${TMP2}/nodes_index.txt" ] || return 0
 	awk -F '|' '
 		NR == FNR {
-			if ($5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08")) {
+			if ($5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10")) {
 				keep[$1] = 1
 			}
 			next
@@ -379,10 +379,20 @@ wt_webtest_tool_build_job() {
 			if [ "${pair_flag}" != "direct" ] && [ -f "${meta_file}" ]; then
 				has_start=$(sed -n 's/^has_start=//p' "${meta_file}" | sed -n '1p')
 				wait_port=$(sed -n 's/^start_port=//p' "${meta_file}" | sed -n '1p')
-			fi
-			if [ "${has_start}" = "1" ] && [ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_start.sh" ]; then
-				start_script="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_start.sh"
-				[ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_stop.sh" ] && stop_script="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_stop.sh"
+				local target_helper_id="${node_id}"
+				if [ "$(sed -n 's/^node_type=//p' "${meta_file}" | sed -n '1p')" = "10" ]; then
+					local chain_relay_id=""
+					chain_relay_id=$(sed -n 's/^chain_relay_id=//p' "${meta_file}" | sed -n '1p')
+					if [ -n "${chain_relay_id}" ] && [ -f "${FSS_WEBTEST_CACHE_META_DIR}/${chain_relay_id}.meta" ]; then
+						has_start=$(sed -n 's/^has_start=//p' "${FSS_WEBTEST_CACHE_META_DIR}/${chain_relay_id}.meta" | sed -n '1p')
+						wait_port=$(sed -n 's/^start_port=//p' "${FSS_WEBTEST_CACHE_META_DIR}/${chain_relay_id}.meta" | sed -n '1p')
+						target_helper_id="${chain_relay_id}"
+					fi
+				fi
+				if [ "${has_start}" = "1" ] && [ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_start.sh" ]; then
+					start_script="${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_start.sh"
+					[ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_stop.sh" ] && stop_script="${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_stop.sh"
+				fi
 			fi
 			[ "${first}" = "1" ] || printf ',\n'
 			first=0
@@ -1109,10 +1119,25 @@ wt_extract_single_outbound_object() {
 wt_build_group_outbounds_json() {
 	local list_file="$1"
 	local out_file="$2"
-	local cache_out=""
+	local expanded_list="${out_file}.list.$$"
+	local cache_out="" base_id="" meta_file="" relay_id="" relay_out=""
 	local first="1"
 
 	[ -s "${list_file}" ] || return 1
+	: > "${expanded_list}" || return 1
+	while IFS= read -r cache_out
+	do
+		[ -s "${cache_out}" ] || continue
+		echo "${cache_out}" >> "${expanded_list}"
+		base_id="$(basename "${cache_out}" _outbounds.json)"
+		meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${base_id}.meta"
+		if [ -f "${meta_file}" ] && grep -qx 'node_type=10' "${meta_file}" 2>/dev/null; then
+			relay_id="$(sed -n 's/^chain_relay_id=//p' "${meta_file}" | sed -n '1p')"
+			relay_out="${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_outbounds.json"
+			[ -n "${relay_id}" ] && [ -s "${relay_out}" ] && echo "${relay_out}" >> "${expanded_list}"
+		fi
+	done < "${list_file}"
+	awk '!seen[$0]++' "${expanded_list}" > "${expanded_list}.u" && mv -f "${expanded_list}.u" "${expanded_list}"
 	{
 		echo '{'
 		echo '  "outbounds": ['
@@ -1125,10 +1150,11 @@ wt_build_group_outbounds_json() {
 				echo ','
 			fi
 			cat "${cache_out}"
-		done < "${list_file}"
+		done < "${expanded_list}"
 		echo '  ]'
 		echo '}'
 	} > "${out_file}"
+	rm -f "${expanded_list}" "${expanded_list}.u"
 	[ "${first}" = "0" ]
 }
 
@@ -2301,7 +2327,7 @@ wt_webtest_cache_write_materialize_index() {
 
 wt_group_type_is_xray_like() {
 	case "$1" in
-	00_01|00_02|00_04|00_05|03|04|05|08)
+	00_01|00_02|00_04|00_05|03|04|05|08|10)
 		return 0
 		;;
 	esac
@@ -2310,7 +2336,7 @@ wt_group_type_is_xray_like() {
 
 wt_group_preview_count() {
 	case "$1" in
-	00_01|00_02|00_04|00_05|03|04|05|08)
+	00_01|00_02|00_04|00_05|03|04|05|08|10)
 		if wt_pick_webtest_tool >/dev/null 2>&1; then
 			printf '%s\n' 9999
 		else
@@ -2418,7 +2444,7 @@ wt_collect_xray_like_ids_file() {
 
 	[ -n "${out_file}" ] || return 1
 	awk -F '|' '
-		$1 != "" && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08") {
+		$1 != "" && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10") {
 			print $1
 		}
 	' "${TMP2}/nodes_index.txt" > "${out_file}"
@@ -2438,7 +2464,7 @@ wt_filter_supported_ids_file() {
 			}
 			next
 		}
-		want[$1] && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08") {
+		want[$1] && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10") {
 			print $1
 		}
 	' "${src_file}" "${TMP2}/nodes_index.txt" | sort -u > "${out_file}"
@@ -3305,7 +3331,7 @@ sort_nodes(){
 			return obfs_enable ? "00_02" : "00_01"
 		}
 		function is_xray_like(tag) {
-			return (tag == "00_01" || tag == "00_02" || tag == "00_04" || tag == "00_05" || tag == "03" || tag == "04" || tag == "05" || tag == "08")
+			return (tag == "00_01" || tag == "00_02" || tag == "00_04" || tag == "00_05" || tag == "03" || tag == "04" || tag == "05" || tag == "08" || tag == "10")
 		}
 		$1 != "" && $2 != "" {
 			tag = ($5 == "retired" ? "retired" : resolve_tag($2, $3, $4))
@@ -3388,7 +3414,7 @@ test_nodes(){
 
 		case $node_type in
 		retired) wt_mark_failed_from_nodes_file "$test_file" ;;
-		00_01|00_02|00_04|00_05|03|04|05|08|09)
+		00_01|00_02|00_04|00_05|03|04|05|08|09|10)
 			if [ "${unified_xg_at_done}" != "1" ]; then
 				test_unified_xray_anytls_group "${XRAY_GROUP_FILE}" "${ANYTLS_GROUP_FILE}" "${node_type}"
 				unified_xg_at_done=1
@@ -4346,7 +4372,7 @@ single_test_node(){
 	local node_type=$(wt_node_get type ${test_node})
 	case "$node_type" in 3|4) wt_retired_form "$test_node" "$node_type" && node_type=retired ;; esac
 	case ${node_type} in
-	0|3|4|5|8)
+	0|3|4|5|8|10)
 		test_xray_group ${single_file} xg
 		;;
 	1)
