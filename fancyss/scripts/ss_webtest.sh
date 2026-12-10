@@ -383,13 +383,10 @@ wt_webtest_tool_build_job() {
 				wait_port=$(sed -n 's/^start_port=//p' "${meta_file}" | sed -n '1p')
 				local target_helper_id="${node_id}"
 				if [ "$(sed -n 's/^node_type=//p' "${meta_file}" | sed -n '1p')" = "10" ]; then
-					local chain_relay_id=""
-					chain_relay_id=$(sed -n 's/^chain_relay_id=//p' "${meta_file}" | sed -n '1p')
-					if [ -n "${chain_relay_id}" ] && [ -f "${FSS_WEBTEST_CACHE_META_DIR}/${chain_relay_id}.meta" ]; then
-						has_start=$(sed -n 's/^has_start=//p' "${FSS_WEBTEST_CACHE_META_DIR}/${chain_relay_id}.meta" | sed -n '1p')
-						wait_port=$(sed -n 's/^start_port=//p' "${FSS_WEBTEST_CACHE_META_DIR}/${chain_relay_id}.meta" | sed -n '1p')
-						target_helper_id="${chain_relay_id}"
-					fi
+					# Chain relay sidecars are pre-started once per batch by wt_start_chain_relay_helpers
+					# to avoid concurrent start/stop races when multiple chains share a relay.
+					has_start="0"
+					wait_port=""
 				fi
 				if [ "${has_start}" = "1" ] && [ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_start.sh" ]; then
 					start_script="${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_start.sh"
@@ -538,6 +535,62 @@ wt_calc_batch_timeout_secs() {
 	printf '%s\n' "${total_secs}"
 }
 
+wt_stop_chain_relay_helpers() {
+	local stops_file="${TMP2}/chain_relay_stops.list"
+	local stop_script=""
+
+	[ -f "${stops_file}" ] || return 0
+	while IFS= read -r stop_script
+	do
+		[ -n "${stop_script}" ] && [ -x "${stop_script}" ] && "${stop_script}" >/dev/null 2>&1 || true
+	done < "${stops_file}"
+	rm -f "${stops_file}" >/dev/null 2>&1
+}
+
+wt_start_chain_relay_helpers() {
+	local pairs_file="$1"
+	local stops_file="${TMP2}/chain_relay_stops.list"
+	local relays_file="${TMP2}/chain_relay_ids.list"
+	local node_id="" rest="" pair_flag="" meta_file="" relay_id="" relay_meta="" has_start="" wait_port=""
+
+	wt_stop_chain_relay_helpers
+	[ -f "${pairs_file}" ] || return 0
+	: > "${relays_file}"
+	while IFS='|' read -r node_id rest pair_flag
+	do
+		[ -n "${node_id}" ] || continue
+		[ "${pair_flag}" = "direct" ] && continue
+		meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${node_id}.meta"
+		[ -f "${meta_file}" ] || continue
+		if [ "$(sed -n 's/^node_type=//p' "${meta_file}" | sed -n '1p')" = "10" ]; then
+			relay_id=$(sed -n 's/^chain_relay_id=//p' "${meta_file}" | sed -n '1p')
+			[ -n "${relay_id}" ] && printf '%s\n' "${relay_id}" >> "${relays_file}"
+		fi
+	done < "${pairs_file}"
+	[ -s "${relays_file}" ] || {
+		rm -f "${relays_file}"
+		return 0
+	}
+	awk '!seen[$0]++' "${relays_file}" > "${relays_file}.u" && mv -f "${relays_file}.u" "${relays_file}"
+	: > "${stops_file}"
+	while IFS= read -r relay_id
+	do
+		[ -n "${relay_id}" ] || continue
+		relay_meta="${FSS_WEBTEST_CACHE_META_DIR}/${relay_id}.meta"
+		[ -f "${relay_meta}" ] || continue
+		has_start=$(sed -n 's/^has_start=//p' "${relay_meta}" | sed -n '1p')
+		wait_port=$(sed -n 's/^start_port=//p' "${relay_meta}" | sed -n '1p')
+		if [ "${has_start}" = "1" ] && [ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_start.sh" ]; then
+			"${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_start.sh" >/dev/null 2>&1 || continue
+			[ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_stop.sh" ] && printf '%s\n' "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_stop.sh" >> "${stops_file}"
+			if [ -n "${wait_port}" ]; then
+				wait_local_port "${wait_port}" 30 100000 >/dev/null 2>&1 || true
+			fi
+		fi
+	done < "${relays_file}"
+	rm -f "${relays_file}" "${relays_file}.u" >/dev/null 2>&1
+}
+
 wt_try_webtest_tool_batch() {
 	local pairs_file="$1"
 	local batch_tag="$2"
@@ -562,6 +615,7 @@ wt_try_webtest_tool_batch() {
 	: > "${live_stream_file}"
 	: > "${live_result_file}"
 	wt_webtest_tool_build_job "${pairs_file}" "${job_file}" "${output_json}" "${output_stream}" "${WT_XRAY_THREADS}" "${batch_tag}" "${live_result_file}" "${live_stream_file}" || return 1
+	wt_start_chain_relay_helpers "${pairs_file}"
 	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${WT_XRAY_THREADS}" 0 3000 1 3)
 	cat > "${follower_script}" <<-EOF
 		#!/bin/sh
@@ -616,6 +670,7 @@ wt_try_webtest_tool_batch() {
 	daemon_pid="$!"
 	if ! wt_wait_pid_with_timeout "${daemon_pid}" "${timeout_secs}"; then
 		kill -9 "${daemon_pid}" >/dev/null 2>&1 || true
+		wt_stop_chain_relay_helpers
 		: > "${follower_stop}"
 		printf '%s\n' "__FSS_WEBTEST_FOLLOWER_STOP__" >> "${live_stream_file}"
 		sleep 1
@@ -623,6 +678,7 @@ wt_try_webtest_tool_batch() {
 		return 1
 	fi
 	wait "${daemon_pid}" >/dev/null 2>&1 || true
+	wt_stop_chain_relay_helpers
 	: > "${follower_stop}"
 	printf '%s\n' "__FSS_WEBTEST_FOLLOWER_STOP__" >> "${live_stream_file}"
 	sleep 1
@@ -1627,6 +1683,7 @@ wt_runtime_cleanup() {
 		[ -n "${_pid}" ] && kill "${_pid}" >/dev/null 2>&1 || true
 		rm -f "${pid_file}" >/dev/null 2>&1
 	done
+	wt_stop_chain_relay_helpers
 	killall wt-ss >/dev/null 2>&1
 	killall wt-ss-local >/dev/null 2>&1
 	killall wt-obfs >/dev/null 2>&1
