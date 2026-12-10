@@ -54,8 +54,11 @@ SUB_NORMALIZE_JSON_JQ='
 	def normalize_json_config:
 		if type != "string" or . == "" then . else
 			. as $raw | try compact_config catch (
-				try ($raw | gsub("\\\\\""; "\"") | compact_config)
-				catch $raw
+				try ($raw | gsub("[[:space:]]+"; "") | @base64d | compact_config)
+				catch (
+					try ($raw | gsub("\\\\\""; "\"") | compact_config)
+					catch $raw
+				)
 			)
 		end;'
 SUB_STORAGE_SCHEMA=""
