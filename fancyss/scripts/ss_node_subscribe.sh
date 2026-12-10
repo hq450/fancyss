@@ -1979,6 +1979,9 @@ sub_fancyss_type_prefix(){
 		vless)
 			echo "🟣vless节点："
 			;;
+		socks)
+			echo "🔹SOCKS5节点："
+			;;
 		*)
 			echo "🟣xray节点："
 			;;
@@ -2109,6 +2112,7 @@ sub_log_fancyss_parse_summary_json(){
 	local tuic=$(sub_get_parse_summary_scheme_count "${file}" "kept_counts" "tuic")
 	local hy2=$(sub_get_parse_summary_scheme_count "${file}" "kept_counts" "hysteria2")
 	local anytls=$(sub_get_parse_summary_scheme_count "${file}" "kept_counts" "anytls")
+	local socks5=$(sub_get_parse_summary_scheme_count "${file}" "kept_counts" "socks5")
 	[ -n "${ss}" ] || ss=0
 	[ -n "${ssr}" ] || ssr=0
 	[ -n "${vmess}" ] || vmess=0
@@ -2118,6 +2122,7 @@ sub_log_fancyss_parse_summary_json(){
 	[ -n "${tuic}" ] || tuic=0
 	[ -n "${hy2}" ] || hy2=0
 	[ -n "${anytls}" ] || anytls=0
+	[ -n "${socks5}" ] || socks5=0
 	[ "${ss}" -gt "0" ] && echo_date "🟢SS节点：${ss}个"
 	[ "${ssr}" -gt "0" ] && echo_date "🔵SSR节点：${ssr}个"
 	[ "${vmess}" -gt "0" ] && echo_date "🟠vmess节点：${vmess}个"
@@ -2127,15 +2132,16 @@ sub_log_fancyss_parse_summary_json(){
 	[ "${tuic}" -gt "0" ] && echo_date "🟫tuic节点：${tuic}个"
 	[ "${hy2}" -gt "0" ] && echo_date "🟤hysteria2节点：${hy2}个"
 	[ "${anytls}" -gt "0" ] && echo_date "🟨AnyTLS节点：${anytls}个"
+	[ "${socks5}" -gt "0" ] && echo_date "🔹SOCKS5节点：${socks5}个"
 	return 0
 }
 
 sub_collect_protocol_counts_from_decoded_file(){
 	local file="$1"
 	local pkg_type="$2"
-	local raw=0 ss=0 ssr=0 vmess=0 vless=0 trojan=0 hy2=0 tuic=0 naive=0 anytls=0 total=0
+	local raw=0 ss=0 ssr=0 vmess=0 vless=0 trojan=0 hy2=0 tuic=0 naive=0 anytls=0 socks5=0 total=0
 	[ -f "${file}" ] || {
-		echo "0 0 0 0 0 0 0 0 0 0 0"
+		echo "0 0 0 0 0 0 0 0 0 0 0 0"
 		return 1
 	}
 	raw=$(grep -c "://" "${file}" 2>/dev/null)
@@ -2148,19 +2154,20 @@ sub_collect_protocol_counts_from_decoded_file(){
 	tuic=$(grep -Ec "^tuic://" "${file}" 2>/dev/null)
 	naive=$(grep -Ec "^naive\\+https://|^naive\\+quic://" "${file}" 2>/dev/null)
 	anytls=$(grep -Ec "^anytls://" "${file}" 2>/dev/null)
-	total=$((ss + ssr + vmess + vless + trojan + hy2 + anytls))
+	socks5=$(grep -Eic "^socks5?://" "${file}" 2>/dev/null)
+	total=$((ss + ssr + vmess + vless + trojan + hy2 + anytls + socks5))
 	if [ "${pkg_type}" = "full" ];then
 		total=$((total + tuic + naive))
 	fi
-	echo "${raw} ${ss} ${ssr} ${vmess} ${vless} ${trojan} ${hy2} ${tuic} ${naive} ${anytls} ${total}"
+	echo "${raw} ${ss} ${ssr} ${vmess} ${vless} ${trojan} ${hy2} ${tuic} ${naive} ${anytls} ${socks5} ${total}"
 }
 
 sub_collect_protocol_counts_from_summary(){
 	local file="$1"
 	local pkg_type="$2"
-	local raw=0 ss=0 ssr=0 vmess=0 vless=0 trojan=0 hy2=0 tuic=0 naive=0 anytls=0 total=0
+	local raw=0 ss=0 ssr=0 vmess=0 vless=0 trojan=0 hy2=0 tuic=0 naive=0 anytls=0 socks5=0 total=0
 	[ -f "${file}" ] || {
-		echo "0 0 0 0 0 0 0 0 0 0 0"
+		echo "0 0 0 0 0 0 0 0 0 0 0 0"
 		return 1
 	}
 	raw=$(sub_get_parse_summary_value "${file}" "uri_lines")
@@ -2174,6 +2181,7 @@ sub_collect_protocol_counts_from_summary(){
 	tuic=$(sub_get_parse_summary_scheme_count "${file}" "raw_counts" "tuic")
 	naive=$(sub_get_parse_summary_scheme_count "${file}" "raw_counts" "naive")
 	anytls=$(sub_get_parse_summary_scheme_count "${file}" "raw_counts" "anytls")
+	socks5=$(sub_get_parse_summary_scheme_count "${file}" "raw_counts" "socks5")
 	[ -n "${raw}" ] || raw=0
 	[ -n "${ss}" ] || ss=0
 	[ -n "${ssr}" ] || ssr=0
@@ -2184,11 +2192,12 @@ sub_collect_protocol_counts_from_summary(){
 	[ -n "${tuic}" ] || tuic=0
 	[ -n "${naive}" ] || naive=0
 	[ -n "${anytls}" ] || anytls=0
-	total=$((ss + ssr + vmess + vless + trojan + hy2 + anytls))
+	[ -n "${socks5}" ] || socks5=0
+	total=$((ss + ssr + vmess + vless + trojan + hy2 + anytls + socks5))
 	if [ "${pkg_type}" = "full" ];then
 		total=$((total + tuic + naive))
 	fi
-	echo "${raw} ${ss} ${ssr} ${vmess} ${vless} ${trojan} ${hy2} ${tuic} ${naive} ${anytls} ${total}"
+	echo "${raw} ${ss} ${ssr} ${vmess} ${vless} ${trojan} ${hy2} ${tuic} ${naive} ${anytls} ${socks5} ${total}"
 }
 
 sub_log_protocol_counts(){
@@ -2202,9 +2211,11 @@ sub_log_protocol_counts(){
 	local tuic="$8"
 	local naive="$9"
 	local anytls="${10}"
-	local total="${11}"
-	local pkg_type="${12}"
+	local socks5="${11}"
+	local total="${12}"
+	local pkg_type="${13}"
 	[ -n "${raw}" ] || raw=0
+	[ -n "${socks5}" ] || socks5=0
 	[ -n "${total}" ] || total=0
 	echo_date "😀初步解析成功！共获得${raw}个节点！"
 	if [ "${total}" -eq "0" ] && [ "${pkg_type}" != "full" ] && [ $((tuic + naive)) -gt "0" ];then
@@ -2224,6 +2235,7 @@ sub_log_protocol_counts(){
 	[ "${tuic}" -gt "0" ] && echo_date "🟫tuic节点：${tuic}个"
 	[ "${naive}" -gt "0" ] && echo_date "🟧Naïve节点：${naive}个"
 	[ "${anytls}" -gt "0" ] && echo_date "🟨AnyTLS节点：${anytls}个"
+	[ "${socks5}" -gt "0" ] && echo_date "🔹SOCKS5节点：${socks5}个"
 	if [ "${pkg_type}" != "full" ] && [ $((tuic + naive)) -gt "0" ];then
 		echo_date "⚠️当前插件为lite版本，TUIC/NaïveProxy节点会被跳过。"
 	fi
@@ -2385,7 +2397,7 @@ sub_prepare_decoded_file(){
 		cp -f "${encoded_file}" "${decoded_file}"
 		return 0
 	fi
-	head_count=$(grep -Ec "^ss://|^ssr://|^vmess://|^vless://|^trojan://|^hysteria2://|^hy2://|^tuic://|^naive\\+https://|^naive\\+quic://|^anytls://" "${encoded_file}")
+	head_count=$(grep -Eic "^ss://|^ssr://|^vmess://|^vless://|^trojan://|^hysteria2://|^hy2://|^tuic://|^naive\\+https://|^naive\\+quic://|^anytls://|^socks5?://" "${encoded_file}")
 	if [ "${head_count}" -gt "0" ];then
 		echo_date "📄检测到明文的订阅格式，无需解码，继续！"
 		cp -f "${encoded_file}" "${decoded_file}"
@@ -6332,6 +6344,8 @@ sub_log_unsupported_scheme_summary(){
 			supported["naive+https"] = 1
 			supported["naive+quic"] = 1
 			supported["anytls"] = 1
+			supported["socks5"] = 1
+			supported["socks"] = 1
 			ignored["http"] = 1
 			ignored["https"] = 1
 		}
@@ -6964,6 +6978,87 @@ add_naive_node(){
 	') || return 1
 	if [ "$action" = "1" ]; then output="${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt"
 	else output="${DIR}/offline_node_new.txt"; fi
+	json_write_object "$output" "$node_json"
+}
+
+add_socks5_node(){
+	local link="$1" action="$2" main authority auth="" hostport hostinfo server port username="" password="" name="" group="" output xray_raw xray_b64 node_json decoded=""
+	main="${link%%#*}"
+	authority="${main%%\?*}"; authority="${authority%/}"
+	if [ -z "$authority" ]; then
+		echo_date "⚠️SOCKS5 节点缺少地址，已跳过。"
+		return 1
+	fi
+	hostport="${authority##*@}"
+	if [ "$hostport" != "$authority" ]; then
+		auth="${authority%@*}"
+		if [ -n "$auth" ]; then
+			case "$auth" in
+			*:*)
+				username=$(sub_uri_percent_decode "${auth%%:*}") || return 1
+				password=$(sub_uri_percent_decode "${auth#*:}") || return 1
+				;;
+			*)
+				decoded=$(decode_url_link "$auth" 2>/dev/null)
+				case "$decoded" in
+				*:*)
+					username="${decoded%%:*}"
+					password="${decoded#*:}"
+					;;
+				*)
+					username=$(sub_uri_percent_decode "$auth") || return 1
+					;;
+				esac
+				;;
+			esac
+		fi
+	else
+		decoded=$(decode_url_link "$authority" 2>/dev/null)
+		case "$decoded" in
+		*@*)
+			auth="${decoded%@*}"
+			hostport="${decoded##*@}"
+			case "$auth" in
+			*:*)
+				username="${auth%%:*}"
+				password="${auth#*:}"
+				;;
+			*)
+				username="$auth"
+				;;
+			esac
+			;;
+		esac
+	fi
+	hostinfo=$(sub_uri_split_host_port "$hostport")
+	server=$(printf '%s' "$hostinfo" | cut -f1)
+	port=$(printf '%s' "$hostinfo" | cut -f2)
+	if [ -z "$server" ] || [ -z "$port" ]; then
+		echo_date "⚠️SOCKS5 节点缺少服务器或端口，已跳过。"
+		return 1
+	fi
+	port=$(fss_anytls_uint "$port" 1 65535 count) || {
+		echo_date "⚠️SOCKS5 节点端口无效，已跳过。"
+		return 1
+	}
+	[ "$link" = "${link#*#}" ] || name=$(sub_uri_percent_decode "${link#*#}") || return 1
+	name=${name:-$server}
+	output="${DIR}/offline_node_new.txt"
+	if [ "$action" = 1 ]; then
+		filter_nodes socks5 "$name" "$server" || return 1
+		group="${DOMAIN_NAME}_${SUB_SOURCE_TAG}"
+		output="${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt"
+	fi
+	xray_raw=$(run jq -cn --arg addr "$server" --argjson port "$port" --arg user "$username" --arg pass "$password" '
+		({address:$addr, port:$port} + (if ($user != "" or $pass != "") then {users:[{user:$user, pass:$pass}]} else {} end)) as $srv
+		| {outbounds:[{protocol:"socks", settings:{servers:[$srv]}}]}
+	') || return 1
+	xray_b64=$(printf '%s' "$xray_raw" | base64_encode)
+	node_json=$(run jq -cn --arg name "$name" --arg group "$group" --arg mode "$SUB_MODE" --arg xj "$xray_b64" '
+		{type:"4", name:$name, group:$group, mode:$mode, xray_prot:"socks", xray_use_json:"1", xray_json:$xj}
+		| with_entries(select(.value!=""))
+	') || return 1
+	sub_log_node_success "🔹SOCKS5节点：${name}"
 	json_write_object "$output" "$node_json"
 }
 
@@ -8082,18 +8177,18 @@ get_online_rule_now(){
 		echo_date "🧩检测到sub-tool，尝试使用新解析器..."
 		if sub_try_parse_uri_lines_with_tool "${parser_input}" "${ONLINE_PARSED_FILE}" "${DOMAIN_MAPPED_GROUP}" "${SUB_SOURCE_TAG}" "${pkg_type}" "${bucket}";then
 			PARSED_NODES_READY="1"
-			read NODE_NU_RAW NODE_NU_SS NODE_NU_SR NODE_NU_VM NODE_NU_VL NODE_NU_TJ NODE_NU_H2 NODE_NU_TC NODE_NU_NV NODE_NU_AT NODE_NU_TT <<-EOF
+			read NODE_NU_RAW NODE_NU_SS NODE_NU_SR NODE_NU_VM NODE_NU_VL NODE_NU_TJ NODE_NU_H2 NODE_NU_TC NODE_NU_NV NODE_NU_AT NODE_NU_SK NODE_NU_TT <<-EOF
 			$(sub_collect_protocol_counts_from_summary "${SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT}" "${pkg_type}")
 			EOF
 			if [ "${NODE_NU_TT}" = "0" ] && [ "${NODE_NU_RAW}" = "0" ];then
 				SUB_LAST_DOWNLOAD_ERROR="no nodes"
-				echo_date "⚠️订阅中不包含任何ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls节点，退出！"
+				echo_date "⚠️订阅中不包含任何ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls/socks5节点，退出！"
 				return 1
 			fi
 			if [ -f "${SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT}" ];then
-				sub_log_fancyss_parse_summary_json "${SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT}" || sub_log_protocol_counts "${NODE_NU_RAW}" "${NODE_NU_SS}" "${NODE_NU_SR}" "${NODE_NU_VM}" "${NODE_NU_VL}" "${NODE_NU_TJ}" "${NODE_NU_H2}" "${NODE_NU_TC}" "${NODE_NU_NV}" "${NODE_NU_AT}" "${NODE_NU_TT}" "${pkg_type}" || return 1
+				sub_log_fancyss_parse_summary_json "${SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT}" || sub_log_protocol_counts "${NODE_NU_RAW}" "${NODE_NU_SS}" "${NODE_NU_SR}" "${NODE_NU_VM}" "${NODE_NU_VL}" "${NODE_NU_TJ}" "${NODE_NU_H2}" "${NODE_NU_TC}" "${NODE_NU_NV}" "${NODE_NU_AT}" "${NODE_NU_SK}" "${NODE_NU_TT}" "${pkg_type}" || return 1
 			else
-				sub_log_protocol_counts "${NODE_NU_RAW}" "${NODE_NU_SS}" "${NODE_NU_SR}" "${NODE_NU_VM}" "${NODE_NU_VL}" "${NODE_NU_TJ}" "${NODE_NU_H2}" "${NODE_NU_TC}" "${NODE_NU_NV}" "${NODE_NU_AT}" "${NODE_NU_TT}" "${pkg_type}" || return 1
+				sub_log_protocol_counts "${NODE_NU_RAW}" "${NODE_NU_SS}" "${NODE_NU_SR}" "${NODE_NU_VM}" "${NODE_NU_VL}" "${NODE_NU_TJ}" "${NODE_NU_H2}" "${NODE_NU_TC}" "${NODE_NU_NV}" "${NODE_NU_AT}" "${NODE_NU_SK}" "${NODE_NU_TT}" "${pkg_type}" || return 1
 			fi
 			sub_log_unsupported_scheme_summary "${DIR}/sub_file_decode_${SUB_LINK_HASH:0:4}.txt"
 			echo_date "-------------------------------------------------------------------"
@@ -8107,15 +8202,15 @@ get_online_rule_now(){
 	if [ "${PARSED_NODES_READY}" != "1" ];then
 		local shell_input="${decoded_file}"
 		[ "${parser_input}" = "${filtered}" ] && shell_input="${filtered}"
-		read NODE_NU_RAW NODE_NU_SS NODE_NU_SR NODE_NU_VM NODE_NU_VL NODE_NU_TJ NODE_NU_H2 NODE_NU_TC NODE_NU_NV NODE_NU_AT NODE_NU_TT <<-EOF
+		read NODE_NU_RAW NODE_NU_SS NODE_NU_SR NODE_NU_VM NODE_NU_VL NODE_NU_TJ NODE_NU_H2 NODE_NU_TC NODE_NU_NV NODE_NU_AT NODE_NU_SK NODE_NU_TT <<-EOF
 		$(sub_collect_protocol_counts_from_decoded_file "${shell_input}" "${pkg_type}")
 		EOF
 		if [ "${NODE_NU_TT}" = "0" ] && [ "${NODE_NU_RAW}" = "0" ];then
 			SUB_LAST_DOWNLOAD_ERROR="no nodes"
-			echo_date "⚠️订阅中不包含任何ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls节点，退出！"
+			echo_date "⚠️订阅中不包含任何ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls/socks5节点，退出！"
 			return 1
 		fi
-		sub_log_protocol_counts "${NODE_NU_RAW}" "${NODE_NU_SS}" "${NODE_NU_SR}" "${NODE_NU_VM}" "${NODE_NU_VL}" "${NODE_NU_TJ}" "${NODE_NU_H2}" "${NODE_NU_TC}" "${NODE_NU_NV}" "${NODE_NU_AT}" "${NODE_NU_TT}" "${pkg_type}" || return 1
+		sub_log_protocol_counts "${NODE_NU_RAW}" "${NODE_NU_SS}" "${NODE_NU_SR}" "${NODE_NU_VM}" "${NODE_NU_VL}" "${NODE_NU_TJ}" "${NODE_NU_H2}" "${NODE_NU_TC}" "${NODE_NU_NV}" "${NODE_NU_AT}" "${NODE_NU_SK}" "${NODE_NU_TT}" "${pkg_type}" || return 1
 		sub_log_unsupported_scheme_summary "${shell_input}"
 		echo_date "-------------------------------------------------------------------"
 		while IFS= read -r node || [ -n "${node}" ]; do
@@ -8163,6 +8258,9 @@ get_online_rule_now(){
 				;;
 			anytls)
 				add_anytls_node "${node_info}" 1
+				;;
+			socks5|socks)
+				add_socks5_node "${node_info}" 1
 				;;
 			*)
 				if [ -n "${node_type}" ];then
@@ -8546,10 +8644,10 @@ subscribe_failed(){
 	#echo ""
 }
 
-# 添加ss:// ssr:// vmess:// vless:// trojan:// hysteria2:// hy2:// tuic:// naive+https:// naive+quic:// anytls://离线节点
+# 添加ss:// ssr:// vmess:// vless:// trojan:// hysteria2:// hy2:// tuic:// naive+https:// naive+quic:// anytls:// socks5:// socks://离线节点
 start_offline_update() {
 	echo_date "==================================================================="
-	echo_date "ℹ️通过ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls链接添加节点..."
+	echo_date "ℹ️通过ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls/socks5链接添加节点..."
 	mkdir -p $DIR
 	rm -rf $DIR/*
 	UNSUPPORTED_PROTO_LOG_FILE="${DIR}/unsupported_proto_offline.txt"
@@ -8611,6 +8709,9 @@ start_offline_update() {
 			;;
 		anytls)
 			add_anytls_node "${node_info}" 2
+			;;
+		socks5|socks)
+			add_socks5_node "${node_info}" 2
 			;;
 		*)
 			sub_log_unsupported_scheme_once "${node_type}"
