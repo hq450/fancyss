@@ -4905,21 +4905,33 @@ ${ip}"*|*"${ip}
 
 fss_chain_sync_identity_shadows() {
 	local saved_ids="${1:-}"
-	local key="" val="" node_json="" node_type="" node_id=""
+	local node_tool="" chain_ids="" node_id="" node_json="" node_type=""
+	local key="" val="" line=""
 	local r_id="" r_ident="" l_id="" l_ident="" new_r_id="" new_l_id="" new_r_ident="" new_l_ident="" updated=""
 	[ "$(fss_detect_storage_schema)" = "2" ] || return 0
-	dbus list fss_node_ 2>/dev/null | while IFS= read -r line; do
-		[ -n "${line}" ] || continue
-		key="${line%%=*}"
-		val="${line#*=}"
-		case "${key}" in
-		fss_node_[0-9]*) node_id="${key#fss_node_}" ;;
-		*) continue ;;
-		esac
-		node_json="$(fss_b64_decode "${val}" 2>/dev/null || true)"
+	node_tool="$(fss_pick_node_tool 2>/dev/null || true)"
+	if [ -n "${node_tool}" ]; then
+		chain_ids="$("${node_tool}" list --protocol chain --format jsonl 2>/dev/null | jq -r '.id // empty' 2>/dev/null || true)"
+		[ -n "${chain_ids}" ] || return 0
+	else
+		chain_ids="$(dbus list fss_node_ 2>/dev/null | while IFS= read -r line; do
+			key="${line%%=*}"
+			val="${line#*=}"
+			case "${key}" in
+			fss_node_[0-9]*) node_id="${key#fss_node_}" ;;
+			*) continue ;;
+			esac
+			node_json="$(fss_b64_decode "${val}" 2>/dev/null || true)"
+			[ -n "${node_json}" ] || continue
+			node_type="$(printf '%s' "${node_json}" | jq -r '.type // "" | tostring' 2>/dev/null)"
+			[ "${node_type}" = "10" ] && printf '%s\n' "${node_id}"
+		done)"
+		[ -n "${chain_ids}" ] || return 0
+	fi
+	printf '%s\n' "${chain_ids}" | while IFS= read -r node_id; do
+		[ -n "${node_id}" ] || continue
+		node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null || true)"
 		[ -n "${node_json}" ] || continue
-		node_type="$(printf '%s' "${node_json}" | jq -r '.type // "" | tostring' 2>/dev/null)"
-		[ "${node_type}" = "10" ] || continue
 		r_id="$(printf '%s' "${node_json}" | jq -r '.chain_relay_id // "" | tostring' 2>/dev/null)"
 		r_ident="$(printf '%s' "${node_json}" | jq -r '.chain_relay_identity // "" | tostring' 2>/dev/null)"
 		l_id="$(printf '%s' "${node_json}" | jq -r '.chain_landing_id // "" | tostring' 2>/dev/null)"

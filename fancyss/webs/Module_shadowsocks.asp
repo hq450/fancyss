@@ -9777,7 +9777,6 @@ function add_ss_node_conf(flag, _chainValidated) {
 		dataType: "json",
 		success: function(response) {
 			schedule_schema2_node_direct_refresh();
-			invalidate_schema2_webtest_results();
 			schedule_schema2_webtest_warm();
 			refresh_table();
 			E("ss_node_table_server").value = "";
@@ -9900,9 +9899,6 @@ function set_schema2_node_delete_pending(nodeId, pending) {
 			"pointer-events": pending ? "none" : "",
 			"opacity": pending ? "0.45" : ""
 		});
-	}
-	if (!running && !batch_stop_pending) {
-		render_latency_finish_time_ui();
 	}
 	update_node_delete_buttons_state();
 }
@@ -10578,10 +10574,18 @@ function edit_ss_node_conf(flag, _chainValidated) {
 		ns = $.extend(ns, build_schema2_upsert_fields(ns, edit_id, "manual", true));
 		strip_legacy_node_fields(ns, edit_id);
 	}
+	var savedEditId = String(edit_id || "");
 	var nodeTableScrollTop = get_node_table_scroll_top();
 	var filtered_ns = compfilter(get_compare_store(), ns);
 	var id = parseInt(Math.random() * 100000000);
 	var postData = build_schema2_postsave_request(id, filtered_ns) || {"id": id, "method": "dummy_script.sh", "params":[], "fields": filtered_ns };
+	if (get_node_storage_schema() == 2 && savedEditId && filtered_ns["fss_node_" + savedEditId]) {
+		db_fss["fss_node_" + savedEditId] = filtered_ns["fss_node_" + savedEditId];
+		delete fss_nodes_raw[savedEditId];
+		generate_node_info();
+		refresh_html();
+		set_node_table_scroll_top(nodeTableScrollTop);
+	}
 	$.ajax({
 		type: "POST",
 		cache:false,
@@ -10590,9 +10594,13 @@ function edit_ss_node_conf(flag, _chainValidated) {
 		dataType: "json",
 		success: function(response) {
 			schedule_schema2_node_direct_refresh();
-			invalidate_schema2_webtest_results();
+			if (savedEditId) {
+				$("#ss_node_lt_" + savedEditId + " .latency_val").html("");
+			}
 			schedule_schema2_webtest_warm();
-			refresh_table();
+			refresh_table(function() {
+				set_node_table_scroll_top(nodeTableScrollTop);
+			});
 			E("ss_node_table_name").value = "";
 			E("ss_node_table_port").value = "";
 			E("ss_node_table_server").value = "";
@@ -10661,6 +10669,7 @@ function refresh_node_panel(cb) {
 	return $.ajax({
 		type: "GET",
 		url: "/_api/ss",
+		cache: false,
 		dataType: "json",
 		success: function(data) {
 			db_ss = data.result[0];
