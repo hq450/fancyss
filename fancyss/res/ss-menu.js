@@ -811,7 +811,7 @@ function openssHint(itemNum, flag) {
 		_caption = "加密（encryption）";
 	} else if (itemNum == 56) {
 		width = "750px";
-		statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → streamSettings → tlsSettings → allowInsecure】位置。<br /><br />勾选后会跳过证书校验，仅建议在自签证书、测试环境，或服务提供方明确要求时使用。<br /><br />Xray-core 计划于 2026 年 6 月 1 日移除 allowInsecure，建议尽快改用 pinnedPeerCertSha256（pcs）/ verifyPeerCertByName（vcn）。";
+		statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → streamSettings → tlsSettings → allowInsecure】位置。<br /><br />勾选后会跳过证书校验，仅建议在自签证书、测试环境，或服务提供方明确要求时使用。<br /><br />Xray-core 已经于 2026 年 6 月 1 日移除 allowInsecure，建议升级服务端配置，并改用 pinnedPeerCertSha256 / verifyPeerCertByName。";
 		_caption = "AllowInsecure";
 	} else if (itemNum == 151) {
 		width = "600px";
