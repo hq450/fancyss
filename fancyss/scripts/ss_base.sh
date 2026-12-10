@@ -114,7 +114,7 @@ fss_base_load_current_node_env() {
 		cur_node=$(fss_get_current_node_id)
 	fi
 	base_1="name type mode server port method password ss_obfs ss_obfs_host rss_protocol rss_protocol_param rss_obfs rss_obfs_param v2ray_uuid v2ray_alterid v2ray_security v2ray_network v2ray_headtype_tcp v2ray_headtype_kcp v2ray_headtype_quic v2ray_grpc_mode v2ray_grpc_authority v2ray_network_path v2ray_network_host v2ray_kcp_seed v2ray_network_security v2ray_network_security_ai v2ray_network_security_sni v2ray_mux_concurrency v2ray_json xray_uuid xray_encryption xray_flow xray_network xray_headtype_tcp xray_headtype_kcp xray_headtype_quic xray_grpc_mode xray_grpc_authority xray_xhttp_mode xray_xhttp_extra xray_fm xray_network_path xray_network_host xray_kcp_seed xray_network_security xray_network_security_ai xray_network_security_sni xray_pcs xray_vcn xray_svn xray_fingerprint xray_show xray_publickey xray_shortid xray_spiderx xray_prot xray_alterid xray_json tuic_json"
-	base_2="v2ray_use_json v2ray_mux_enable v2ray_network_security_alpn_h2 v2ray_network_security_alpn_http xray_use_json xray_network_security_alpn_h2 xray_network_security_alpn_http trojan_ai trojan_uuid trojan_sni trojan_pcs trojan_vcn trojan_tfo trojan_plugin trojan_obfs trojan_obfshost trojan_obfsuri naive_prot naive_server naive_port naive_user naive_pass hy2_server hy2_port hy2_hop_interval hy2_pass hy2_up hy2_dl hy2_obfs hy2_obfs_pass hy2_sni hy2_pcs hy2_vcn hy2_svn hy2_ai hy2_tfo hy2_cg anytls_server anytls_port anytls_pass anytls_sni anytls_ai anytls_no_reuse anytls_dial_timeout anytls_idle_check anytls_idle_timeout anytls_min_idle"
+	base_2="v2ray_use_json v2ray_mux_enable v2ray_network_security_alpn_h2 v2ray_network_security_alpn_http xray_use_json xray_network_security_alpn_h2 xray_network_security_alpn_http trojan_ai trojan_uuid trojan_sni trojan_pcs trojan_vcn trojan_tfo trojan_plugin trojan_obfs trojan_obfshost trojan_obfsuri naive_prot naive_server naive_port naive_user naive_pass hy2_server hy2_port hy2_hop_interval hy2_pass hy2_up hy2_dl hy2_obfs hy2_obfs_pass hy2_sni hy2_pcs hy2_vcn hy2_svn hy2_ai hy2_tfo hy2_cg hy2_fm anytls_server anytls_port anytls_pass anytls_sni anytls_ai anytls_no_reuse anytls_dial_timeout anytls_idle_check anytls_idle_timeout anytls_min_idle"
 	fss_export_current_node_env "${cur_node}" ${base_1} ${base_2}
 	ssconf_basic_node=${cur_node}
 	export ss_basic_mode="${FSS_GLOBAL_BASIC_MODE}"
@@ -532,6 +532,58 @@ fss_xray_form_transport_issue(){
 }
 
 # Add opaque provider objects after the generated defaults have been stripped of nulls.
+fss_hy2_normalize_port_spec(){
+	printf '%s' "$1" | tr -d ' \t\r\n' | tr '/:' ',-'
+}
+
+fss_hy2_first_port(){
+	local spec first
+	spec=$(fss_hy2_normalize_port_spec "$1")
+	first=${spec%%,*}
+	first=${first%%-*}
+	printf '%s\n' "${first}"
+}
+
+fss_xray_apply_hy2_finalmask(){
+	local file="$1" fm="$2" tmp="${1}.hy2fm.$$"
+	[ -n "$fm" ] || return 0
+	if (umask 077; run jq -e --arg fm "$fm" '
+		def obj: fromjson | if type == "object" then . else error("expected JSON object") end;
+		def merge_udp($base; $over):
+			if ($over | type) != "array" then error("finalmask.udp must be array")
+			elif ($over | length) == 0 then []
+			elif ($over | length) == 1 and (($over[0].type // "") != "") and (($base | any(.type == $over[0].type))) then
+				$base | map(if .type == $over[0].type then $over[0] else . end)
+			else
+				([$base[] | select((.type // "") as $t | ($over | any(.type == $t)) | not)] + $over)
+			end;
+		def merge_fm($over):
+			(.streamSettings.finalmask // {}) as $base
+			| ($base | with_entries(select(.key != "quicParams" and .key != "udp"))) as $base_other
+			| ($over | with_entries(select(.key != "quicParams" and .key != "udp"))) as $over_other
+			| (($base_other + $over_other) | with_entries(select(.value != null))) as $merged_other
+			| (if ($over | has("quicParams")) then
+				if $over.quicParams == null then {}
+				elif ($over.quicParams | type) != "object" then error("finalmask.quicParams must be object")
+				else (($base.quicParams // {}) + $over.quicParams) | with_entries(select(.value != null))
+				end
+			  else ($base.quicParams // {}) end) as $merged_qp
+			| (if ($over | has("udp")) then
+				if $over.udp == null then []
+				else merge_udp($base.udp // []; $over.udp)
+				end
+			  else ($base.udp // []) end) as $merged_udp
+			| ($merged_other
+				+ (if ($merged_udp | length) > 0 then {udp: $merged_udp} else {} end)
+				+ (if ($merged_qp | length) > 0 then {quicParams: $merged_qp} else {} end)
+			  ) as $final
+			| if ($final | length) > 0 then .streamSettings.finalmask = $final else del(.streamSettings.finalmask) end;
+		($fm | obj) as $over
+		| if has("outbounds") then .outbounds[0] |= merge_fm($over) else merge_fm($over) end
+	' "$file" > "$tmp") && mv -f "$tmp" "$file"; then return 0; fi
+	rm -f "$tmp"; return 1
+}
+
 fss_xray_apply_form_objects(){
 	local file="$1" extra="$2" fm="$3" tmp="${1}.form.$$"
 	[ -n "$extra$fm" ] || return 0

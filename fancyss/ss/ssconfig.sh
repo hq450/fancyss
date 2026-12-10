@@ -3779,17 +3779,7 @@ normalize_hy2_port_spec(){
 }
 
 get_hy2_port(){
-	local _spec="$(normalize_hy2_port_spec "$1")"
-	case "${_spec}" in
-	*,*|*-*)
-		# multi port or port range
-		echo null
-		;;
-	*)
-		# single port
-		echo "${_spec}"
-		;;
-	esac
+	fss_hy2_first_port "$1"
 }
 
 get_hy2_udphop_port(){
@@ -3807,14 +3797,12 @@ get_hy2_udphop_port(){
 }
 
 get_hy2_quic_params(){
-	local _port="$1"
 	local _congestion="$(get_value_congestion ${ss_basic_hy2_cg})"
 	local _brutal_up="$(get_value_speed ${ss_basic_hy2_up})"
 	local _brutal_down="$(get_value_speed ${ss_basic_hy2_dl})"
-	local _hop_ports="$(get_hy2_udphop_port "${_port}")"
 	local _need_comma=""
 
-	if [ "${_congestion}" = "null" -a "${_brutal_up}" = "null" -a "${_brutal_down}" = "null" -a "${_hop_ports}" = "\"\"" ]; then
+	if [ "${_congestion}" = "null" -a "${_brutal_up}" = "null" -a "${_brutal_down}" = "null" ]; then
 		echo "null"
 		return 0
 	fi
@@ -3830,50 +3818,69 @@ get_hy2_quic_params(){
 	fi
 	if [ "${_brutal_down}" != "null" ]; then
 		echo "						${_need_comma}\"brutalDown\": ${_brutal_down}"
-		_need_comma=","
-	fi
-	if [ "${_hop_ports}" != "\"\"" ]; then
-		local interval
-		interval=$(fss_hy2_hop_seconds "${ss_basic_hy2_hop_interval:-30}") || return 1
-		echo "						${_need_comma}\"udpHop\": {"
-		echo "							\"ports\": ${_hop_ports},"
-		echo "							\"interval\": ${interval}"
-		echo "						}"
 	fi
 	echo "					}"
 }
 
 append_hy2_finalmask(){
 	local _target_file="$1"
-	local _quic_params
-	_quic_params=$(get_hy2_quic_params "${ss_basic_hy2_port}") || return 1
+	local _quic_params _hop_ports _has_hop=0 _has_obfs=0 _need_comma="" _interval=""
+	_quic_params=$(get_hy2_quic_params) || return 1
+	_hop_ports=$(get_hy2_udphop_port "${ss_basic_hy2_port}")
+	if [ "${_hop_ports}" != "\"\"" ]; then
+		_interval=$(fss_hy2_hop_seconds "${ss_basic_hy2_hop_interval:-30}") || return 1
+		_has_hop=1
+	fi
+	if [ "${ss_basic_hy2_obfs}" = "1" -a -n "${ss_basic_hy2_obfs_pass}" ]; then
+		_has_obfs=1
+	fi
 
-	if [ "${_quic_params}" = "null" -a ! \( "${ss_basic_hy2_obfs}" = "1" -a -n "${ss_basic_hy2_obfs_pass}" \) ]; then
+	if [ "${_quic_params}" = "null" -a "${_has_hop}" = "0" -a "${_has_obfs}" = "0" ]; then
 		return 0
 	fi
 
 	cat >>"${_target_file}" <<-EOF
 					,"finalmask": {
 	EOF
-	if [ "${_quic_params}" != "null" ]; then
+	if [ "${_has_hop}" = "1" -o "${_has_obfs}" = "1" ]; then
 		cat >>"${_target_file}" <<-EOF
-						"quicParams": ${_quic_params}
+						"udp": [
 		EOF
-	fi
-	if [ "${ss_basic_hy2_obfs}" = "1" -a -n "${ss_basic_hy2_obfs_pass}" ]; then
+		if [ "${_has_hop}" = "1" ]; then
+			cat >>"${_target_file}" <<-EOF
+						{
+							"type": "udphop",
+							"settings": {
+								"mode": "intervalLocal,intervalRemote",
+								"remotePorts": ${_hop_ports},
+								"interval": ${_interval}
+							}
+						}
+			EOF
+			_need_comma=","
+		fi
+		if [ "${_has_obfs}" = "1" ]; then
+			cat >>"${_target_file}" <<-EOF
+						${_need_comma}{
+							"type": "salamander",
+							"settings": {
+								"password": "${ss_basic_hy2_obfs_pass}"
+							}
+						}
+			EOF
+		fi
+		cat >>"${_target_file}" <<-EOF
+						]
+		EOF
 		if [ "${_quic_params}" != "null" ]; then
 			cat >>"${_target_file}" <<-EOF
 						,
 			EOF
 		fi
+	fi
+	if [ "${_quic_params}" != "null" ]; then
 		cat >>"${_target_file}" <<-EOF
-						"udp": [
-						{
-							"type": "salamander",
-							"settings": {
-								"password": "${ss_basic_hy2_obfs_pass}"
-							}
-						}]
+						"quicParams": ${_quic_params}
 		EOF
 	fi
 	cat >>"${_target_file}" <<-EOF
@@ -5248,6 +5255,10 @@ creat_hy2_json(){
 		close_in_five flag
 	fi
 	run jq --tab . ${HY2_CONFIG_TEMP} >${HY2_CONFIG_FILE}
+	if ! fss_xray_apply_hy2_finalmask "${HY2_CONFIG_FILE}" "${ss_basic_hy2_fm}"; then
+		echo_date "错误：Hysteria2 的 FinalMask JSON 配置无效，请检查后重试！"
+		close_in_five flag
+	fi
 	if ! fss_xray_update_runtime_config "${HY2_CONFIG_FILE}"; then
 		echo_date "错误：无法生成新版Xray的Hysteria2运行配置，请检查跳端口设置。"
 		close_in_five flag

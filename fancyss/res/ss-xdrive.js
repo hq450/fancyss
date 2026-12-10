@@ -58,6 +58,372 @@ var XrayJson = (function() {
 			custom: objectButton(prefix + '_xray_fm', 'FinalMask fm', '编辑 JSON')
 		};
 	}
+	function normalizeHy2PortSpec(raw) {
+		return String(raw || '').replace(/\s+/g, '').replace(/\//g, ',').replace(/:/g, '-');
+	}
+	function readHy2FormValues(prefix) {
+		function val(suffix) {
+			var el = E(prefix + '_' + suffix);
+			return el ? String(el.value || '').trim() : '';
+		}
+		return {
+			port: val('hy2_port'),
+			hopInterval: val('hy2_hop_interval'),
+			up: val('hy2_up'),
+			dl: val('hy2_dl'),
+			cg: val('hy2_cg'),
+			obfs: val('hy2_obfs'),
+			obfsPass: val('hy2_obfs_pass')
+		};
+	}
+	function buildHy2BaseFinalmask(form) {
+		var out = {};
+		var udp = [];
+		var normPort = normalizeHy2PortSpec(form.port);
+		var hasRange = normPort.indexOf(',') >= 0 || normPort.indexOf('-') >= 0;
+		if (hasRange) {
+			var iv = /^\d+$/.test(form.hopInterval) ? Number(form.hopInterval) : 30;
+			if (iv < 5) iv = 30;
+			udp.push({
+				type: 'udphop',
+				settings: {
+					mode: 'intervalLocal,intervalRemote',
+					remotePorts: normPort,
+					interval: iv
+				}
+			});
+		}
+		if (form.obfs === '1' && form.obfsPass) {
+			udp.push({
+				type: 'salamander',
+				settings: { password: form.obfsPass }
+			});
+		}
+		if (udp.length) out.udp = udp;
+
+		var qp = {};
+		var hasUp = !!form.up;
+		var hasDl = !!form.dl;
+		var cg = '';
+		if (hasUp && hasDl) {
+			cg = form.cg || 'brutal';
+		} else if (!hasUp && !hasDl) {
+			cg = 'bbr';
+		} else {
+			cg = form.cg || 'bbr';
+		}
+		if (cg) qp.congestion = cg;
+		if (hasUp) qp.brutalUp = form.up + 'mbps';
+		if (hasDl) qp.brutalDown = form.dl + 'mbps';
+		if (Object.keys(qp).length) out.quicParams = qp;
+		return out;
+	}
+	function cloneJsonVal(v) {
+		return v === undefined ? undefined : parse(format(v));
+	}
+	function jsonEqual(a, b) {
+		if (a === undefined && b === undefined) return true;
+		if (a === undefined || b === undefined) return false;
+		return format(a) === format(b);
+	}
+	function maskTypeOf(item) {
+		return item && typeof item === 'object' && !Array.isArray(item) && typeof item.type === 'string' && item.type ? item.type : '';
+	}
+	function mergeHy2Udp(baseUdp, overUdp) {
+		var baseList = Array.isArray(baseUdp) ? baseUdp : [];
+		if (!Array.isArray(overUdp) || overUdp.length === 0) return [];
+		if (overUdp.length === 1 && maskTypeOf(overUdp[0])) {
+			var targetType = maskTypeOf(overUdp[0]);
+			var replaced = false;
+			var res = [];
+			for (var i = 0; i < baseList.length; i++) {
+				if (!replaced && maskTypeOf(baseList[i]) === targetType) {
+					res.push(cloneJsonVal(overUdp[0]));
+					replaced = true;
+				} else {
+					res.push(cloneJsonVal(baseList[i]));
+				}
+			}
+			if (!replaced) res.push(cloneJsonVal(overUdp[0]));
+			return res;
+		}
+		var overTypes = Object.create(null);
+		for (var j = 0; j < overUdp.length; j++) {
+			var ot = maskTypeOf(overUdp[j]);
+			if (ot) overTypes[ot] = true;
+		}
+		var merged = [];
+		for (var k = 0; k < baseList.length; k++) {
+			var bt = maskTypeOf(baseList[k]);
+			if (!bt || !overTypes[bt]) merged.push(cloneJsonVal(baseList[k]));
+		}
+		for (var m = 0; m < overUdp.length; m++) {
+			merged.push(cloneJsonVal(overUdp[m]));
+		}
+		return merged;
+	}
+	function mergeHy2Finalmask(base, overlay) {
+		var result = {};
+		var baseObj = base && typeof base === 'object' ? base : {};
+		var overObj = overlay && typeof overlay === 'object' ? overlay : {};
+		Object.keys(overObj).forEach(function(k) {
+			if (k === 'udp' || k === 'quicParams') return;
+			if (overObj[k] !== null) result[k] = cloneJsonVal(overObj[k]);
+		});
+
+		var finalUdp = Array.isArray(baseObj.udp) ? cloneJsonVal(baseObj.udp) : [];
+		if (Object.prototype.hasOwnProperty.call(overObj, 'udp')) {
+			finalUdp = overObj.udp === null ? [] : mergeHy2Udp(baseObj.udp, overObj.udp);
+		}
+		if (finalUdp.length) result.udp = finalUdp;
+
+		var qp = baseObj.quicParams && typeof baseObj.quicParams === 'object' ? cloneJsonVal(baseObj.quicParams) : {};
+		if (Object.prototype.hasOwnProperty.call(overObj, 'quicParams')) {
+			if (overObj.quicParams === null) {
+				qp = {};
+			} else if (overObj.quicParams && typeof overObj.quicParams === 'object') {
+				Object.keys(overObj.quicParams).forEach(function(qk) {
+					if (overObj.quicParams[qk] === null) delete qp[qk];
+					else qp[qk] = cloneJsonVal(overObj.quicParams[qk]);
+				});
+			}
+		}
+		if (Object.keys(qp).length) result.quicParams = qp;
+		return result;
+	}
+	function diffHy2Finalmask(base, edited) {
+		var diff = {};
+		var baseObj = base && typeof base === 'object' ? base : {};
+		var editObj = edited && typeof edited === 'object' ? edited : {};
+
+		Object.keys(editObj).forEach(function(k) {
+			if (k === 'udp' || k === 'quicParams') return;
+			if (editObj[k] !== null) diff[k] = cloneJsonVal(editObj[k]);
+		});
+
+		var baseUdp = Array.isArray(baseObj.udp) ? baseObj.udp : [];
+		var editUdp = Array.isArray(editObj.udp) ? editObj.udp : [];
+		if (!jsonEqual(baseUdp, editUdp)) {
+			if (editUdp.length === 0) {
+				if (baseUdp.length > 0) diff.udp = [];
+			} else {
+				var changed = [];
+				for (var i = 0; i < editUdp.length; i++) {
+					var sameInBase = false;
+					for (var j = 0; j < baseUdp.length; j++) {
+						if (jsonEqual(editUdp[i], baseUdp[j])) { sameInBase = true; break; }
+					}
+					if (!sameInBase) changed.push(cloneJsonVal(editUdp[i]));
+				}
+				var candidate = changed.length ? mergeHy2Udp(baseUdp, changed) : null;
+				if (candidate && jsonEqual(candidate, editUdp)) {
+					diff.udp = changed;
+				} else {
+					diff.udp = cloneJsonVal(editUdp);
+				}
+			}
+		}
+
+		var baseQp = baseObj.quicParams && typeof baseObj.quicParams === 'object' ? baseObj.quicParams : {};
+		var editQp = editObj.quicParams && typeof editObj.quicParams === 'object' ? editObj.quicParams : {};
+		var baseQpKeys = Object.keys(baseQp);
+		var editQpKeys = Object.keys(editQp);
+		if (editQpKeys.length === 0) {
+			if (baseQpKeys.length > 0) diff.quicParams = null;
+		} else {
+			var diffQp = {};
+			editQpKeys.forEach(function(qk) {
+				if (!Object.prototype.hasOwnProperty.call(baseQp, qk) || !jsonEqual(baseQp[qk], editQp[qk])) {
+					diffQp[qk] = cloneJsonVal(editQp[qk]);
+				}
+			});
+			baseQpKeys.forEach(function(qk) {
+				if (!Object.prototype.hasOwnProperty.call(editQp, qk)) {
+					diffQp[qk] = null;
+				}
+			});
+			if (Object.keys(diffQp).length) diff.quicParams = diffQp;
+		}
+
+		return Object.keys(diff).length ? diff : null;
+	}
+	function syncHy2JsonToForm(prefix, edited) {
+		var setVal = function(suffix, v) {
+			var el = E(prefix + '_' + suffix);
+			if (el) el.value = v;
+		};
+		var qp = edited && edited.quicParams && typeof edited.quicParams === 'object' && !Array.isArray(edited.quicParams) ? edited.quicParams : null;
+		if (qp) {
+			if (typeof qp.brutalUp === 'string') {
+				var mUp = /^\s*(\d+)\s*mbps\s*$/i.exec(qp.brutalUp);
+				if (mUp) setVal('hy2_up', mUp[1]);
+			} else if (!Object.prototype.hasOwnProperty.call(qp, 'brutalUp')) {
+				setVal('hy2_up', '');
+			}
+			if (typeof qp.brutalDown === 'string') {
+				var mDl = /^\s*(\d+)\s*mbps\s*$/i.exec(qp.brutalDown);
+				if (mDl) setVal('hy2_dl', mDl[1]);
+			} else if (!Object.prototype.hasOwnProperty.call(qp, 'brutalDown')) {
+				setVal('hy2_dl', '');
+			}
+			if (typeof qp.congestion === 'string') {
+				var cg = qp.congestion.trim().toLowerCase();
+				if (cg === 'reno' || cg === 'bbr' || cg === 'brutal' || cg === 'force-brutal') {
+					setVal('hy2_cg', cg);
+				}
+			}
+		} else if (edited && !Object.prototype.hasOwnProperty.call(edited, 'quicParams')) {
+			setVal('hy2_up', '');
+			setVal('hy2_dl', '');
+		}
+
+		var udp = edited && Array.isArray(edited.udp) ? edited.udp : [];
+		var foundSalamander = null;
+		var foundHop = null;
+		for (var i = 0; i < udp.length; i++) {
+			var item = udp[i];
+			if (!item || typeof item !== 'object') continue;
+			if (item.type === 'salamander' && !foundSalamander) foundSalamander = item;
+			if (item.type === 'udphop' && !foundHop) foundHop = item;
+		}
+		if (foundSalamander && foundSalamander.settings && typeof foundSalamander.settings === 'object') {
+			var sKeys = Object.keys(foundSalamander.settings);
+			if (sKeys.length === 1 && sKeys[0] === 'password' && typeof foundSalamander.settings.password === 'string' && foundSalamander.settings.password) {
+				setVal('hy2_obfs', '1');
+				setVal('hy2_obfs_pass', foundSalamander.settings.password);
+			}
+		} else if (!foundSalamander) {
+			var obfsEl = E(prefix + '_hy2_obfs');
+			if (obfsEl && obfsEl.value === '1') {
+				setVal('hy2_obfs', '0');
+				setVal('hy2_obfs_pass', '');
+			}
+		}
+		if (foundHop && foundHop.settings && typeof foundHop.settings === 'object') {
+			var hs = foundHop.settings;
+			var hKeys = Object.keys(hs);
+			var standardHop = hKeys.every(function(k) { return k === 'mode' || k === 'remotePorts' || k === 'interval'; }) &&
+				String(hs.mode || '').toLowerCase() === 'intervallocal,intervalremote' &&
+				typeof hs.remotePorts === 'string' && hs.remotePorts.trim() &&
+				typeof hs.interval === 'number' && Math.floor(hs.interval) === hs.interval && hs.interval >= 5;
+			if (standardHop) {
+				setVal('hy2_port', normalizeHy2PortSpec(hs.remotePorts));
+				setVal('hy2_hop_interval', String(hs.interval));
+			}
+		}
+		if (typeof update_visibility === 'function') update_visibility();
+	}
+	function syncHy2FinalMaskButton(prefix) {
+		var input = E(prefix + '_hy2_fm');
+		var btn = E(prefix + '_hy2_fm_btn');
+		if (!input || !btn) return;
+		btn.textContent = input.value && input.value.trim() ? '编辑 JSON（已自定义）' : '编辑 JSON';
+	}
+	function hy2FinalMaskField(prefix) {
+		var id = prefix + '_hy2_fm';
+		return {
+			title: 'FinalMask（选填）',
+			data: {show: 'hy2_on'},
+			custom: '<input type="hidden" id="' + id + '">' +
+				'<button type="button" id="' + id + '_btn" class="ss_btn xray-form-action" aria-haspopup="dialog" aria-label="编辑 Hysteria2 FinalMask" data-prefix="' + prefix + '" onclick="XrayJson.editHy2FinalMask(this)">编辑 JSON</button>'
+		};
+	}
+	function validateHy2FinalmaskObject(obj) {
+		if (Object.prototype.hasOwnProperty.call(obj, 'udp') && obj.udp !== null && !Array.isArray(obj.udp)) {
+			return 'finalmask.udp 必须是 JSON 数组。';
+		}
+		if (Object.prototype.hasOwnProperty.call(obj, 'quicParams') && obj.quicParams !== null && (typeof obj.quicParams !== 'object' || Array.isArray(obj.quicParams))) {
+			return 'finalmask.quicParams 必须是 JSON 对象。';
+		}
+		return '';
+	}
+	function editHy2FinalMask(button) {
+		var prefix = button.getAttribute('data-prefix') || 'ss_basic';
+		var input = E(prefix + '_hy2_fm');
+		var title = 'Hysteria2 FinalMask';
+		var errorId = input.id + '_error';
+		var helpId = input.id + '_help';
+		var base = buildHy2BaseFinalmask(readHy2FormValues(prefix));
+		var savedRaw = input.value ? input.value.trim() : '';
+		var display = '';
+		var invalid = false;
+		var errorText = '请输入有效的 FinalMask JSON 对象，或留空以恢复表单默认配置。';
+		if (savedRaw) {
+			try {
+				var savedObj = parseObject(savedRaw);
+				var vErr = validateHy2FinalmaskObject(savedObj);
+				if (vErr) {
+					invalid = true;
+					errorText = vErr;
+					display = savedRaw;
+				} else {
+					display = format(mergeHy2Finalmask(base, savedObj));
+				}
+			} catch (err) {
+				invalid = true;
+				display = savedRaw;
+			}
+		} else {
+			display = format(base);
+		}
+		layer.open({
+			type: 1, title: title, skin: 'shunt-editor-layer xray-json-layer',
+			area: [Math.min(620, document.documentElement.clientWidth - 24) + 'px', 'auto'],
+			shadeClose: false, btn: ['确定', '恢复默认', '取消'],
+			content: '<div class="shunt-editor-control xray-json-content">' +
+				'<p class="xray-json-help" id="' + helpId + '">当前内容已根据上方表单实时生成，可直接修改或补充 quicParams（如 bbrProfile、keepAlivePeriod、窗口大小等）及 UDP 掩码；常规项将同步回表单，扩展项按差量覆盖保存。</p>' +
+				'<textarea spellcheck="false" autocomplete="off" placeholder="{}"></textarea>' +
+				'<div class="xray-json-error" role="alert"></div></div>',
+			success: function(box, index) {
+				box.attr({role:'dialog', 'aria-modal':'true', 'aria-label':title});
+				var error = box.find('.xray-json-error').attr('id', errorId);
+				var editor = box.find('textarea').val(display).attr({'aria-label': title, 'aria-describedby': helpId + ' ' + errorId});
+				if (invalid) { error.text(errorText); editor.attr('aria-invalid', 'true'); }
+				editor.on('input', function() { error.text(''); editor.removeAttr('aria-invalid'); });
+				editor.on('keydown', function(e) {
+					if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); layer.close(index); }
+				});
+				editor[0].focus();
+			},
+			yes: function(index, box) {
+				var editor = box.find('textarea');
+				var text = editor.val().trim();
+				if (!text) {
+					input.value = '';
+					syncHy2FinalMaskButton(prefix);
+					layer.close(index);
+					return;
+				}
+				var parsed;
+				try {
+					parsed = parseObject(text);
+					var vErr2 = validateHy2FinalmaskObject(parsed);
+					if (vErr2) throw new Error(vErr2);
+				} catch (err) {
+					box.find('.xray-json-error').text(err && err.message ? err.message : errorText);
+					editor.attr('aria-invalid', 'true')[0].focus();
+					return;
+				}
+				if (editor.val() === display && !invalid) {
+					layer.close(index);
+					return;
+				}
+				syncHy2JsonToForm(prefix, parsed);
+				var newBase = buildHy2BaseFinalmask(readHy2FormValues(prefix));
+				var diff = diffHy2Finalmask(newBase, parsed);
+				input.value = diff ? compact_node_json(format(diff)) : '';
+				syncHy2FinalMaskButton(prefix);
+				layer.close(index);
+			},
+			btn2: function(index) {
+				input.value = '';
+				syncHy2FinalMaskButton(prefix);
+				layer.close(index);
+				return false;
+			},
+			end: function() { button.focus(); }
+		});
+	}
 	function edit(button) {
 		var input = E(button.getAttribute('data-input'));
 		var title = button.getAttribute('data-title');
@@ -108,7 +474,7 @@ var XrayJson = (function() {
 			end: function() { button.focus(); }
 		});
 	}
-	return {parse:parse, format:format, parseObject:parseObject, extraButton:extraButton, finalMaskField:finalMaskField, edit:edit};
+	return {parse:parse, format:format, parseObject:parseObject, extraButton:extraButton, finalMaskField:finalMaskField, hy2FinalMaskField:hy2FinalMaskField, edit:edit, editHy2FinalMask:editHy2FinalMask, syncHy2FinalMaskButton:syncHy2FinalMaskButton, buildHy2BaseFinalmask:buildHy2BaseFinalmask, mergeHy2Finalmask:mergeHy2Finalmask, diffHy2Finalmask:diffHy2Finalmask};
 })();
 
 // XDRIVE uses Xray's normal controls and raw textarea. Keep the complete document
