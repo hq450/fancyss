@@ -2254,23 +2254,46 @@ wt_get_group_file_by_tag() {
 	' "${TMP2}/nodes_file_name.txt"
 }
 
-wt_rotate_node_file_from_begin() {
-	local file_path="$1"
-	local begn_node="$2"
-	local first_bgn=""
-	local match_line=""
+wt_rotate_display_order_for_current_node() {
+	local curr_node="$1"
+	local display_file="${TMP2}/wt_display_order.txt"
+	local max_show=""
+	local back=10
+	local curr_pos=""
+	local start_pos=1
+	local tmp_file=""
 
-	[ -f "${file_path}" ] || return 1
-	[ -n "${begn_node}" ] || return 0
-	first_bgn=$(sed -n '1p' "${file_path}")
-	if [ -n "${first_bgn}" ] && [ "${begn_node}" -gt "${first_bgn}" ] 2>/dev/null; then
-		match_line=$(awk -v target="${begn_node}" '$0 == target {print NR; exit}' "${file_path}")
-		[ -n "${match_line}" ] || return 0
-		sed -n "${match_line},\$p" "${file_path}" > "${TMP2}/re-arrange-1.txt"
-		sed -n "1,${match_line}p" "${file_path}" | sed '$d' > "${TMP2}/re-arrange-2.txt"
-		cat "${TMP2}/re-arrange-1.txt" "${TMP2}/re-arrange-2.txt" > "${file_path}"
-		rm -f "${TMP2}/re-arrange-1.txt" "${TMP2}/re-arrange-2.txt"
+	[ -s "${display_file}" ] || return 1
+	[ -n "${curr_node}" ] || return 0
+	curr_pos=$(awk -v target="${curr_node}" '{ gsub(/[ \t\r]+/, "", $0); if ($0 == target) { print NR; exit } }' "${display_file}" 2>/dev/null)
+	[ -n "${curr_pos}" ] || return 0
+
+	max_show=$(dbus get ss_basic_row 2>/dev/null)
+	case "${max_show}" in
+	''|*[!0-9]*) max_show=0 ;;
+	esac
+	if [ "${max_show}" -gt "1" ] 2>/dev/null; then
+		back=$((max_show / 2))
+	else
+		back=10
 	fi
+	start_pos=$((curr_pos - back))
+	[ "${start_pos}" -lt 1 ] && start_pos=1
+	[ "${start_pos}" -le 1 ] && return 0
+
+	tmp_file="${display_file}.rot.$$"
+	awk -v start="${start_pos}" '
+		NR >= start { tail[++nt] = $0; next }
+		{ head[++nh] = $0 }
+		END {
+			for (i = 1; i <= nt; i++) print tail[i]
+			for (j = 1; j <= nh; j++) print head[j]
+		}
+	' "${display_file}" > "${tmp_file}" 2>/dev/null && mv -f "${tmp_file}" "${display_file}" || {
+		rm -f "${tmp_file}" >/dev/null 2>&1
+		return 1
+	}
+	return 0
 }
 
 wt_rotate_nodes_manifest_by_file() {
@@ -2347,13 +2370,36 @@ wt_order_lines_by_display_order() {
 }
 
 wt_prepare_group_order() {
+	local curr_node=""
+	local curr_tag=""
+	local curr_file=""
 	local first_file=""
 	local first_name=""
 	local first_tag=""
+	local group_file=""
 	local anytls_file=""
 
 	[ "${WT_GROUP_ORDER_PREPARED}" = "1" ] && return 0
 	[ -s "${TMP2}/nodes_file_name.txt" ] || return 1
+
+	curr_node=$(fss_get_current_node_id)
+	[ -z "${curr_node}" ] && curr_node=$(fss_get_first_node_id)
+	if [ -n "${curr_node}" ] && [ -s "${TMP2}/wt_display_order.txt" ]; then
+		wt_rotate_display_order_for_current_node "${curr_node}"
+		[ -s "${TMP2}/wt_xray_group.txt" ] && wt_order_lines_by_display_order "${TMP2}/wt_xray_group.txt" "${TMP2}/wt_xray_group.txt"
+		while IFS= read -r group_file
+		do
+			[ -n "${group_file}" ] && [ -s "${group_file}" ] && wt_order_lines_by_display_order "${group_file}" "${group_file}"
+		done < "${TMP2}/nodes_file_name.txt"
+		curr_tag=$(wt_get_node_group_tag "${curr_node}")
+		if [ -n "${curr_tag}" ]; then
+			curr_file=$(wt_get_group_file_by_tag "${curr_tag}")
+			if [ -n "${curr_file}" ] && [ -f "${curr_file}" ]; then
+				wt_rotate_nodes_manifest_by_file "${curr_file}"
+			fi
+		fi
+	fi
+
 	first_file=$(sed -n '1p' "${TMP2}/nodes_file_name.txt")
 	[ -f "${first_file}" ] || return 1
 	first_name=${first_file##*/}
