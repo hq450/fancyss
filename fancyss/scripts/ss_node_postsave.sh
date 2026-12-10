@@ -63,7 +63,7 @@ $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 		fss_touch_node_config_ts >/dev/null 2>&1 || true
 		fss_touch_node_catalog_ts >/dev/null 2>&1 || true
 	fi
-	[ "${identity_changed}" = "1" ] && fss_clear_webtest_runtime_results >/dev/null 2>&1 || true
+	[ "${identity_changed}" = "1" ] && fss_prune_webtest_runtime_nodes "${saved_ids}" >/dev/null 2>&1 || true
 }
 
 compact_node_ids_if_needed() {

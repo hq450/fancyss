@@ -98,7 +98,7 @@ profile_remove_bound_nodes() {
 	fi
 
 	if [ "${node_tool_removed}" = "1" ]; then
-		fss_clear_webtest_runtime_results
+		fss_prune_webtest_runtime_stale_nodes
 		fss_touch_node_catalog_ts >/dev/null 2>&1
 		fss_touch_node_config_ts >/dev/null 2>&1
 		profile_log "订阅配置${reason_label}，并按 _profile_id 清理对应节点：${profile_id} (${node_tool_removed_count} 个)"
@@ -142,7 +142,7 @@ profile_remove_bound_nodes() {
 		fss_set_failover_node_id "${resolved_failover}"
 	fi
 
-	fss_clear_webtest_runtime_results
+	fss_prune_webtest_runtime_stale_nodes
 	fss_touch_node_catalog_ts >/dev/null 2>&1
 	fss_touch_node_config_ts >/dev/null 2>&1
 	fss_mark_native_schema2_storage >/dev/null 2>&1 || true

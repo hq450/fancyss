@@ -70,7 +70,7 @@ apply_settings_signature() (
 		$1 ~ /^(ss_reboot_check|ss_basic_(rule_update(_(time|min|week|day|inter_(pre|hour|day)|custom))?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/ {print > (d "/cron"); next}
 		$1 ~ /^ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts)$/ {print > (d "/shunt"); next}
 		$1 ~ /^ss_acl_((ip|mac|name|mode|port|udp|quic)_[0-9]+|default_(mode|mode_format|ports|udp|quic))$/ {print > (d "/acl"); next}
-		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_basic_(status|wait|webtest_ts|latency_val|latency_batch|action|tablet))$/ {next}
+		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_basic_(status|wait|webtest_ts|webtest_ts_epoch|latency_val|latency_batch|action|tablet))$/ {next}
 		{print > (d "/core")}' "$dir/settings" || return 1
 	for group in core cron acl shunt; do
 		sort "$dir/$group" -o "$dir/$group" || return 1

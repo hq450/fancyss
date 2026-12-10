@@ -293,6 +293,51 @@ fss_clear_webtest_runtime_results() {
 		"${FSS_WEBTEST_RUNTIME_STREAM_FILE}" \
 		"${FSS_WEBTEST_RUNTIME_BACKUP_FILE}" >/dev/null 2>&1
 	dbus remove ss_basic_webtest_ts >/dev/null 2>&1
+	dbus remove ss_basic_webtest_ts_epoch >/dev/null 2>&1
+}
+
+fss_prune_webtest_runtime_nodes() {
+	local ids_raw="$1"
+	local ids_csv=""
+	local file_path=""
+	local tmp_file=""
+
+	ids_csv="$(printf '%s' "${ids_raw}" | tr ' \t\r\n' ',' | sed 's/,\+/,/g; s/^,//; s/,$//')"
+	[ -n "${ids_csv}" ] || return 0
+	for file_path in "${FSS_WEBTEST_RUNTIME_FILE}" "${FSS_WEBTEST_RUNTIME_STREAM_FILE}" "${FSS_WEBTEST_RUNTIME_BACKUP_FILE}"
+	do
+		[ -f "${file_path}" ] || continue
+		tmp_file="${file_path}.prune.$$"
+		awk -F '>' -v csv=",${ids_csv}," '
+			{
+				if ($1 != "" && index(csv, "," $1 ",") > 0) next
+				print
+			}
+		' "${file_path}" > "${tmp_file}" 2>/dev/null && mv -f "${tmp_file}" "${file_path}" || rm -f "${tmp_file}" >/dev/null 2>&1
+	done
+}
+
+fss_prune_webtest_runtime_stale_nodes() {
+	local keep_csv=""
+	local file_path=""
+	local tmp_file=""
+
+	keep_csv="$(dbus get fss_node_order 2>/dev/null | tr -d ' \t\r\n')"
+	if [ -z "${keep_csv}" ]; then
+		fss_clear_webtest_runtime_results
+		return 0
+	fi
+	for file_path in "${FSS_WEBTEST_RUNTIME_FILE}" "${FSS_WEBTEST_RUNTIME_STREAM_FILE}" "${FSS_WEBTEST_RUNTIME_BACKUP_FILE}"
+	do
+		[ -f "${file_path}" ] || continue
+		tmp_file="${file_path}.stale.$$"
+		awk -F '>' -v csv=",${keep_csv}," '
+			{
+				if ($1 ~ /^[0-9]+$/ && index(csv, "," $1 ",") == 0) next
+				print
+			}
+		' "${file_path}" > "${tmp_file}" 2>/dev/null && mv -f "${tmp_file}" "${file_path}" || rm -f "${tmp_file}" >/dev/null 2>&1
+	done
 }
 
 fss_clear_reference_notice() {
@@ -3877,7 +3922,7 @@ fss_set_node_field_plain() {
 	dbus set fss_node_${node_id}="$(fss_b64_encode "${updated_json}")"
 	if [ "${is_runtime}" != "1" ]; then
 		fss_clear_webtest_cache_node "${node_id}"
-		fss_clear_webtest_runtime_results
+		fss_prune_webtest_runtime_nodes "${node_id}"
 		fss_touch_node_config_ts >/dev/null 2>&1
 	fi
 	if fss_node_field_affects_direct_domains "${field}"; then

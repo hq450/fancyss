@@ -24,6 +24,8 @@ WT_WEBTEST_HISTORY=/tmp/upload/webtest_history.txt
 WT_WEBTEST_STOP_FLAG=/tmp/webtest.stop
 WT_WEBTEST_PID_FILE=/tmp/webtest.pid
 WT_WEBTEST_STATE_LOCK=/tmp/webtest.state.lock
+WT_SINGLE_LOCK=/tmp/webtest.single.lock
+WT_LOCK_PREACQUIRED=0
 WT_SERVER_RESOLV_MODE="1"
 WT_NODE_CACHE_DIR=""
 WT_NODE_ACTIVE_ID=""
@@ -1646,13 +1648,28 @@ wt_runtime_cleanup() {
 	done
 }
 
+wt_single_test_is_running() {
+	local spid=""
+
+	[ -f "${WT_SINGLE_LOCK}" ] || return 1
+	spid="$(cat "${WT_SINGLE_LOCK}" 2>/dev/null)"
+	if [ -n "${spid}" ] && kill -0 "${spid}" 2>/dev/null; then
+		return 0
+	fi
+	rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1
+	return 1
+}
+
 wt_finalize_batch_output() {
 	[ -f "${WT_WEBTEST_STATE_FILE}" ] || return 0
 	cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_FILE}"
 	echo "stop>stop" >> "${WT_WEBTEST_FILE}"
 	echo "stop>stop" >> "${WT_WEBTEST_STREAM}"
 	local TS_LOG=$(date -r "${WT_WEBTEST_FILE}" "+%Y/%m/%d %X")
+	local TS_EPOCH=$(/bin/date -r "${WT_WEBTEST_FILE}" "+%s" 2>/dev/null)
+	[ -n "${TS_EPOCH}" ] || TS_EPOCH=$(/bin/date +%s)
 	dbus set ss_basic_webtest_ts="${TS_LOG}"
+	dbus set ss_basic_webtest_ts_epoch="${TS_EPOCH}"
 	cp -f "${WT_WEBTEST_FILE}" "${WT_WEBTEST_BACKUP}"
 }
 
@@ -3322,7 +3339,7 @@ webtest_web(){
 		return 0
 	fi
 	set_default "ss_basic_lt_web_time" "30"
-	# 1. 如果 lock 存在，说明正在 webtest，那么告诉 web 自己去拿结果吧
+	# 1. 如果批量测速正在运行，告诉 web 直接挂载实时结果
 	if [ -f "/tmp/webtest.lock" ];then
 		if wt_cache_state_is_building; then
 			wt_http_response "ok5, webtest cache rebuilding..."
@@ -3331,45 +3348,65 @@ webtest_web(){
 		fi
 		return 0
 	fi
+	# 1b. 如果单节点测速正在运行，不并发启动全量批量测速
+	if wt_single_test_is_running; then
+		wt_http_response "ok2, single webtest is running!"
+		return 0
+	fi
 
-	# 2. 如果没有结果文件，或者文件为空，需要去获取 webtest
+	# 2. 如果自动刷新关闭或已使用定时测速，绝不在页面刷新时主动发起批量测速
+	if [ "${ss_basic_lt_cru_opts}" = "1" ] || [ "${ss_basic_lt_web_time}" = "0" ];then
+		if [ ! -s "${WT_WEBTEST_FILE}" ]; then
+			local disabled_backup_usable=$(get_webtest_usable_count "${WT_WEBTEST_BACKUP}")
+			if [ "${disabled_backup_usable}" -gt "0" ];then
+				cp -f "${WT_WEBTEST_BACKUP}" "${WT_WEBTEST_FILE}" >/dev/null 2>&1
+			fi
+		fi
+		wt_http_response "ok2, webtest auto refresh disabled!"
+		return 0
+	fi
+
+	# 3. 如果结果文件为空但备份可用，先从备份恢复
 	if [ ! -s "${WT_WEBTEST_FILE}" ];then
 		local backup_usable=$(get_webtest_usable_count "${WT_WEBTEST_BACKUP}")
 		if [ "${backup_usable}" -gt "0" ];then
 			cp -f "${WT_WEBTEST_BACKUP}" "${WT_WEBTEST_FILE}" >/dev/null 2>&1
-		else
-			clean_webtest
-			start_webtest
+		fi
+	fi
+
+	# 4. 优先按持久化批量测速完成时间戳（兜底结果文件 mtime）判断是否超过自动刷新间隔
+	local TS_NOW=$(/bin/date +%s)
+	local TS_LST="$(dbus get ss_basic_webtest_ts_epoch 2>/dev/null)"
+	case "${TS_LST}" in
+	''|*[!0-9]*) TS_LST="" ;;
+	esac
+	if [ -z "${TS_LST}" ] && [ -s "${WT_WEBTEST_FILE}" ]; then
+		TS_LST=$(/bin/date -r "${WT_WEBTEST_FILE}" "+%s" 2>/dev/null)
+	fi
+	if [ -s "${WT_WEBTEST_FILE}" ] && [ -n "${TS_LST}" ]; then
+		local TS_DUR=$((TS_NOW - TS_LST))
+		local web_refresh_secs=$((ss_basic_lt_web_time * 60))
+		if [ "${TS_DUR}" -lt "${web_refresh_secs}" ];then
+			wt_http_response "ok2, webtest result in ${ss_basic_lt_web_time}min, do not refresh!"
 			return 0
 		fi
 	fi
 
-	# 3. 如果有结果文件，且没有lock（webtest完成了的），优先比较上次webtest结果生成时间。
-	# 即使节点数量/结果数量不一致，也不能绕过自动刷新时间立即启动全量测速。
-	if [ "${ss_basic_lt_cru_opts}" = "1" ] || [ "${ss_basic_lt_web_time}" = "0" ];then
-		wt_http_response "ok2, webtest auto refresh disabled!"
-		return 0
-	fi
-	TS_LST=$(/bin/date -r "${WT_WEBTEST_FILE}" "+%s")
-	TS_NOW=$(/bin/date +%s)
-	TS_DUR=$((${TS_NOW} - ${TS_LST}))
-	local web_refresh_secs=$((ss_basic_lt_web_time * 60))
-	if [ "${TS_DUR}" -lt "${web_refresh_secs}" ];then
-		wt_http_response "ok2, webtest result in ${ss_basic_lt_web_time}min, do not refresh!"
-	else
-		# 4. 结果已过期后再重新测速；节点数量/覆盖率不作为提前触发条件。
-		clean_webtest
-		start_webtest
-	fi
+	# 5. 结果缺失或已过期，重新启动全量批量测速
+	clean_webtest
+	start_webtest
 }
 
 start_webtest(){
 	if ! latency_feature_enabled; then
+		rm -f /tmp/webtest.lock "${WT_WEBTEST_PID_FILE}" >/dev/null 2>&1
 		return 0
 	fi
-	wt_kill_stale_batch_runners "$$"
-	if wt_has_active_test_runner "$$"; then
-		return 0
+	if [ "${WT_LOCK_PREACQUIRED}" != "1" ]; then
+		wt_kill_stale_batch_runners "$$"
+		if wt_has_active_test_runner "$$"; then
+			return 0
+		fi
 	fi
 	# create lock
 	touch /tmp/webtest.lock
@@ -4428,6 +4465,8 @@ single_test_node(){
 
 	WT_SINGLE=1
 	WT_SKIP_DNS=0
+	echo "$$" > "${WT_SINGLE_LOCK}"
+	trap 'rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1' HUP INT TERM EXIT
 	WT_WEBTEST_STATE_FILE="${TMP2}/webtest.single.state"
 	detect_perf
 	WT_XRAY_THREADS=1
@@ -4482,6 +4521,8 @@ single_test_node(){
 	# 避免内部测速函数复用局部变量名后把原节点序号冲掉。
 	update_single_backup "${test_node}"
 	wt_append_webtest_line "stop>stop"
+	rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1
+	trap - HUP INT TERM EXIT
 }
 
 wt_prepare_single_test_state() {
@@ -4772,6 +4813,7 @@ latency_feature_enabled(){
 clear_webtest_results(){
 	clean_webtest
 	dbus remove ss_basic_webtest_ts
+	dbus remove ss_basic_webtest_ts_epoch
 	rm -f "${WT_WEBTEST_BACKUP}" "${WT_WEBTEST_HISTORY}" >/dev/null 2>&1
 }
 
@@ -4936,7 +4978,7 @@ set_latency_job() {
 
 wt_is_named_action() {
 	case "$1" in
-	schedule_warm|schedule_node_direct_refresh|warm_cache|ensure_cache_ids_file|node_direct_refresh|web_webtest|clear_webtest|cleanup_helpers|single_test|manual_webtest|close_latency_test|stop_webtest|ws_start_batch|ws_stop_batch|ws_clear_cache|ws_close_latency|ws_single_test|follow_webtest_ws|follow_webtest_single_ws)
+	schedule_warm|schedule_node_direct_refresh|warm_cache|ensure_cache_ids_file|node_direct_refresh|web_webtest|run_manual_batch|clear_webtest|cleanup_helpers|single_test|manual_webtest|close_latency_test|stop_webtest|ws_start_batch|ws_stop_batch|ws_clear_cache|ws_close_latency|ws_single_test|follow_webtest_ws|follow_webtest_single_ws)
 		return 0
 		;;
 	esac
@@ -5037,6 +5079,10 @@ web_webtest)
 	# 当用户进入插件，插件列表渲染好后开始调用本脚本进行webtest
 	webtest_web
 	;;
+run_manual_batch)
+	WT_LOCK_PREACQUIRED=1
+	start_webtest
+	;;
 clear_webtest)
 	if [ -f "/tmp/webtest.lock" ];then
 		wt_http_response "busy"
@@ -5050,7 +5096,7 @@ cleanup_helpers)
 	rm -rf "${TMP2}" >/dev/null 2>&1
 	;;
 single_test)
-	if [ -f "/tmp/webtest.lock" ];then
+	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
 		wt_http_response "busy"
 		exit 0
 	fi
@@ -5066,9 +5112,10 @@ manual_webtest)
 	wt_save_webtest_history
 	clean_webtest
 	rm -f "${WT_WEBTEST_BACKUP}"
-	dbus remove ss_basic_webtest_ts
+	touch /tmp/webtest.lock
+	sh /koolshare/scripts/ss_webtest.sh run_manual_batch >/dev/null 2>&1 &
+	echo "$!" > "${WT_WEBTEST_PID_FILE}"
 	wt_http_response $1
-	sh /koolshare/scripts/ss_webtest.sh web_webtest >/dev/null 2>&1 &
 	;;
 close_latency_test)
 	wt_http_response $1
@@ -5084,7 +5131,9 @@ ws_start_batch)
 	wt_save_webtest_history
 	clean_webtest
 	rm -f "${WT_WEBTEST_BACKUP}"
-	sh /koolshare/scripts/ss_webtest.sh web_webtest >/dev/null 2>&1 &
+	touch /tmp/webtest.lock
+	sh /koolshare/scripts/ss_webtest.sh run_manual_batch >/dev/null 2>&1 &
+	echo "$!" > "${WT_WEBTEST_PID_FILE}"
 	echo XU6J03M6
 	;;
 ws_stop_batch)
@@ -5092,7 +5141,7 @@ ws_stop_batch)
 	echo XU6J03M6
 	;;
 ws_clear_cache)
-	if [ -f "/tmp/webtest.lock" ];then
+	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
 		echo busy
 	else
 		clear_webtest_results
@@ -5108,7 +5157,7 @@ ws_single_test)
 		echo busy
 		exit 0
 	fi
-	if [ -f "/tmp/webtest.lock" ];then
+	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
 		echo busy
 	else
 		if wt_prepare_single_test_state "${WEBTEST_ACTION_ARG}" >/dev/null 2>&1; then

@@ -4218,7 +4218,7 @@ sub_write_nodes_schema2(){
 			fi
 			[ -f "${plan_tmp}" ] && SUB_NODE_TOOL_PLAN_FILE_CURRENT="${plan_tmp}"
 			fss_mark_native_schema2_storage >/dev/null 2>&1 || true
-			fss_clear_webtest_runtime_results
+			fss_prune_webtest_runtime_stale_nodes
 			return 0
 		fi
 		rm -f "${plan_tmp}" "${normalized_tmp}" >/dev/null 2>&1
@@ -4366,7 +4366,7 @@ sub_write_nodes_schema2(){
 	fss_set_storage_schema_cache 2 >/dev/null 2>&1 || true
 	dbus set fss_node_next_id="$((max_id + 1))"
 	fss_mark_native_schema2_storage >/dev/null 2>&1 || true
-	[ "${touched_any}" = "1" ] && fss_clear_webtest_runtime_results
+	[ "${touched_any}" = "1" ] && fss_prune_webtest_runtime_stale_nodes
 	fss_chain_sync_identity_shadows >/dev/null 2>&1 || true
 	fss_touch_node_catalog_ts >/dev/null 2>&1
 	fss_touch_node_config_ts >/dev/null 2>&1
@@ -4428,7 +4428,7 @@ sub_append_nodes_schema2(){
 				fi
 				[ -f "${plan_tmp}" ] && SUB_NODE_TOOL_PLAN_FILE_CURRENT="${plan_tmp}"
 				fss_mark_native_schema2_storage >/dev/null 2>&1 || true
-				fss_clear_webtest_runtime_results
+				fss_prune_webtest_runtime_stale_nodes
 				return 0
 			fi
 		else
@@ -4440,7 +4440,7 @@ sub_append_nodes_schema2(){
 				fi
 				[ -f "${plan_tmp}" ] && SUB_NODE_TOOL_PLAN_FILE_CURRENT="${plan_tmp}"
 				fss_mark_native_schema2_storage >/dev/null 2>&1 || true
-				fss_clear_webtest_runtime_results
+				fss_prune_webtest_runtime_stale_nodes
 				return 0
 			fi
 		fi
@@ -4589,7 +4589,7 @@ sub_append_nodes_schema2(){
 	fss_set_storage_schema_cache 2 >/dev/null 2>&1 || true
 	dbus set fss_node_next_id="$((max_id + 1))"
 	fss_mark_native_schema2_storage >/dev/null 2>&1 || true
-	[ "${touched_any}" = "1" ] && fss_clear_webtest_runtime_results
+	[ "${touched_any}" = "1" ] && fss_prune_webtest_runtime_stale_nodes
 	fss_chain_sync_identity_shadows >/dev/null 2>&1 || true
 	fss_touch_node_catalog_ts >/dev/null 2>&1
 	fss_touch_node_config_ts >/dev/null 2>&1
@@ -4969,7 +4969,7 @@ json2skipd(){
 			local first_id=$(sub_list_node_ids | sed -n '1p')
 			[ -n "${first_id}" ] && fss_set_current_node_id "${first_id}"
 		fi
-		fss_clear_webtest_runtime_results
+		fss_prune_webtest_runtime_stale_nodes
 		echo_date "😀节点信息写入成功！"
 		sub_schedule_background_sync
 		sub_refresh_node_state
@@ -5599,7 +5599,7 @@ remove_sub_node(){
 		fss_set_failover_node_id "${restore_failover}"
 		dbus set fss_node_next_id="$((max_keep + 1))"
 		fss_mark_native_schema2_storage >/dev/null 2>&1 || true
-		fss_clear_webtest_runtime_results
+		fss_prune_webtest_runtime_stale_nodes
 		fss_chain_sync_identity_shadows >/dev/null 2>&1 || true
 	fss_touch_node_catalog_ts >/dev/null 2>&1
 		fss_touch_node_config_ts >/dev/null 2>&1

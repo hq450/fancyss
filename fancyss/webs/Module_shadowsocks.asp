@@ -9901,6 +9901,9 @@ function set_schema2_node_delete_pending(nodeId, pending) {
 			"opacity": pending ? "0.45" : ""
 		});
 	}
+	if (!running && !batch_stop_pending) {
+		render_latency_finish_time_ui();
+	}
 	update_node_delete_buttons_state();
 }
 function update_node_delete_buttons_state() {
@@ -11995,7 +11998,7 @@ function refresh_html() {
 		schedule_node_card_view_height_adjust(8);
 		update_latency_action_links();
 		init_node_card_drag_sort();
-		if(is_latency_feature_enabled() && db_ss["ss_basic_lt_cru_opts"] != "1" && db_ss["ss_basic_lt_web_time"] != "0"){
+		if(is_latency_feature_enabled() && !batch_test_running && !single_test_running){
 			if(suppressLatencyCacheReloadOnce){
 				suppressLatencyCacheReloadOnce = false;
 			}else{
@@ -12007,6 +12010,11 @@ function refresh_html() {
 			const dropdownBtn = E("dropdownbtn");
 			const dropdownMenu = E("dropdown");
 			const toggleDropdown = function () {
+			  var willOpen = !dropdownMenu.classList.contains("show");
+			  if (willOpen) {
+			    render_latency_finish_time_ui();
+			    update_latency_finish_time();
+			  }
 			  var lef = $('#dropdownbtn').offset().left;
 			  var top = $('#dropdownbtn').offset().top;
 			  var eleh = $("#dropdown").height();
@@ -12188,7 +12196,7 @@ function refresh_html() {
 		//ss_node_sel();
 	}
 	// ask or not ask for webtest
-	if(is_latency_feature_enabled() && db_ss["ss_basic_lt_cru_opts"] != "1" && db_ss["ss_basic_lt_web_time"] != "0"){
+	if(is_latency_feature_enabled() && !batch_test_running && !single_test_running){
 		if(suppressLatencyCacheReloadOnce){
 			suppressLatencyCacheReloadOnce = false;
 		}else{
@@ -12207,6 +12215,11 @@ function refresh_html() {
 		const dropdownMenu = E("dropdown");
 		// Toggle dropdown function
 		const toggleDropdown = function () {
+		  var willOpen = !dropdownMenu.classList.contains("show");
+		  if (willOpen) {
+		    render_latency_finish_time_ui();
+		    update_latency_finish_time();
+		  }
 		  var lef = $('#dropdownbtn').offset().left;
 		  var top = $('#dropdownbtn').offset().top;
 		  var eleh = $("#dropdown").height();
@@ -13399,20 +13412,61 @@ function ensure_single_latency_poll(node, delayMs) {
 		get_latency_data_single(node, 0, singleLatencyPollSeq);
 	}, delayMs);
 }
-function update_latency_finish_time() {
-	if (!is_latency_feature_enabled()) {
+function reposition_latency_dropdown_if_open() {
+	var dropdownMenu = E("dropdown");
+	var dropdownBtn = E("dropdownbtn");
+	if (!dropdownMenu || !dropdownBtn || !dropdownMenu.classList.contains("show")) {
 		return;
 	}
+	var lef = $('#dropdownbtn').offset().left;
+	var top = $('#dropdownbtn').offset().top;
+	var eleh = $("#dropdown").height();
+	$('#dropdown').offset({left: lef, top: (top - eleh)});
+}
+function render_latency_finish_time_ui(ts) {
+	if (!is_latency_feature_enabled()) {
+		$("#ss_wts_show").html("");
+		$("#dropdown").width(150);
+		return;
+	}
+	if (batch_stop_pending) {
+		$("#ss_wts_show").html("<em>【停止中...】</em>");
+		$("#dropdown").width(240);
+		return;
+	}
+	if (batch_test_running) {
+		return;
+	}
+	var resolved = (typeof ts !== "undefined" && ts !== null) ? String(ts) : String(db_ss["ss_basic_webtest_ts"] || "");
+	resolved = $.trim(resolved);
+	if (resolved) {
+		db_ss["ss_basic_webtest_ts"] = resolved;
+		$("#ss_wts_show").html("<em>【上次完成时间: " + htmlEscape(resolved) + "】</em>");
+		$("#dropdown").width(370);
+	} else {
+		$("#ss_wts_show").html("");
+		$("#dropdown").width(180);
+	}
+	reposition_latency_dropdown_if_open();
+}
+function update_latency_finish_time() {
+	if (!is_latency_feature_enabled() || batch_test_running || batch_stop_pending) {
+		return;
+	}
+	render_latency_finish_time_ui();
 	$.ajax({
 		type: "GET",
 		url: "/_api/ss_basic_webtest_ts",
+		cache: false,
 		dataType: "json",
 		success: function(data) {
-			db_get = data.result[0];
-			if(db_get["ss_basic_webtest_ts"]){
-				$("#ss_wts_show").html("<em>【上次完成时间: " + db_get["ss_basic_webtest_ts"] + "】</em>");
-				$("#dropdown").width(370);
+			if (batch_test_running || batch_stop_pending) {
+				return;
 			}
+			var db_get = (data && data.result && data.result[0]) ? data.result[0] : {};
+			var ts = String(db_get["ss_basic_webtest_ts"] || "");
+			db_ss["ss_basic_webtest_ts"] = ts;
+			render_latency_finish_time_ui(ts);
 		}
 	});
 }
@@ -13458,6 +13512,9 @@ function update_latency_action_links() {
 			$stop.attr("onclick", "return false;");
 			$stop.css({"color":"#999","cursor":"not-allowed"});
 		}
+	}
+	if (!running && !batch_stop_pending) {
+		render_latency_finish_time_ui();
 	}
 	update_node_delete_buttons_state();
 }
@@ -13729,6 +13786,7 @@ function start_single_latency_ws(node) {
 		single_test_running = false;
 		single_test_node = null;
 		singleLatencyPollingNode = null;
+		db_ss["ss_basic_webtest_ts"] = "";
 		$("#ss_wts_show").html("");
 		$("#dropdown").width(150);
 		refresh_table(function() {
@@ -13739,9 +13797,17 @@ function start_single_latency_ws(node) {
 		var id = parseInt(Math.random() * 100000000);
 		fssAdminControl(id, [test_flag == 2 ? "test-start" : "test-close"], {}, function(response) {
 			if (response.result != id) return;
-			$(".show-btn1").trigger("click");
-			if (test_flag == 0) apply_latency_feature_disabled_ui();
-			else if (test_flag == 2) apply_latency_feature_enabled_ui();
+			if (test_flag == 0) {
+				if (!$(".show-btn1").hasClass("active")) {
+					$(".show-btn1").trigger("click");
+				}
+				apply_latency_feature_disabled_ui();
+			} else if (test_flag == 2) {
+				apply_latency_feature_enabled_ui();
+				if (!$(".show-btn1").hasClass("active")) {
+					$(".show-btn1").trigger("click");
+				}
+			}
 		});
 	}
 	function test_latency_now(test_flag) {
@@ -13783,6 +13849,7 @@ function clear_latency_cache() {
 		close_single_latency_ws();
 		batch_test_running = false;
 		batch_stop_pending = false;
+		db_ss["ss_basic_webtest_ts"] = "";
 		$(".latency .latency_val").html("");
 		$("#ss_wts_show").html("");
 		$("#dropdown").width(150);
@@ -13925,6 +13992,7 @@ function latency_test(action) {
 				close_latency_ws();
 				update_latency_action_links();
 				load_latency_cache();
+				update_latency_finish_time();
 				return;
 			}
 			batchLatencyPollSeq += 1;
@@ -14085,6 +14153,7 @@ function load_latency_cache(){
 			batch_test_running = false;
 			batch_stop_pending = false;
 			update_latency_action_links();
+			update_latency_finish_time();
 			return;
 		}
 		load_latency_backup(usable);
@@ -14112,6 +14181,7 @@ function load_latency_backup(minCount){
 		}else if(usable > 0){
 			write_webtest(data.list);
 		}
+		update_latency_finish_time();
 	};
 	var fallback_http = function() {
 		fssAdminFile({
