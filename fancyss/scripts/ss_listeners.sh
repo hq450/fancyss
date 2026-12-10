@@ -100,7 +100,7 @@ fss_plugin_listener_process() {
 	xray) expected=/koolshare/ss/xray.json ;;
 	smartdns) expected=/tmp/smartdns_fancyss.conf ;;
 	chinadns-ng) flag=-C; expected=/tmp/chinadns_ng.conf ;;
-	rss-redir|rss-local) expected=/koolshare/ss/ssr.json ;;
+	rss-local) expected=/koolshare/ss/ssr.json ;;
 	tuic-client) expected=/koolshare/ss/tuic.json ;;
 	anytls-zig) flag=--password-file; expected=/tmp/anytls_pass ;;
 	ipt2socks) expected="" ;;

@@ -123,7 +123,7 @@ backup_tar(){
 	backup_tar_copy_file /koolshare/scripts/uninstall_shadowsocks.sh ${TARGET_FOLDER}/uninstall.sh
 	cp -f /koolshare/scripts/ss_* ${TARGET_FOLDER}/scripts/
 	# binary
-	for _item in isutf8 obfs-local rss-local rss-redir smartdns dns_cache_mgr \
+	for _item in isutf8 obfs-local rss-local smartdns dns_cache_mgr \
 		chinadns-ng sponge jq xray xapi-tool geotool sub-tool node-tool \
 		status-tool statusctl webtest-tool webtestctl curl-fancyss dnsclient \
 		sslocal websocketd ipt2socks anytls-zig

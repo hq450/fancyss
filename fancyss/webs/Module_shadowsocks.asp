@@ -7662,7 +7662,6 @@ function save() {
 	  "ss_basic_nofrnipcheck",
 	  "ss_basic_noruncheck",
 	  "ss_basic_dns_hijack",
-	  "ss_basic_mcore",
 	  "ss_basic_shunt_hot_reload",
 	  "ss_basic_chng_china_dns_1_chk",
 	  "ss_basic_chng_china_dns_2_chk",
@@ -18098,7 +18097,6 @@ function toggleKeyMask(o, show){
 															{ title: '开启ipv6代理', id:'ss_basic_proxy_ipv6', hint:'146', type:'checkbox', func:'u', value:false},
 															{ title: 'New Bing模式', id:'ss_basic_proxy_newb', hint:'149', type:'checkbox', value:true},
 															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">性能优化</td></tr>'},
-															{ title: 'ssr开启多核心支持', id:'ss_basic_mcore', hint:'108', type:'checkbox', value:true},										//fancyss-hnd
 															{ title: 'ss/v2ray/xray开启tcp fast open', id:'ss_basic_tfo', type:'checkbox', value:false},										//fancyss-hnd
 															{ title: 'xray热重载', id:'ss_basic_shunt_hot_reload', type:'checkbox', value:false},
 															{ title: '运行状态检测模式', id:'ss_basic_status_mode', type:'select', style:'width:auto', options:option_status_mode, value:'serve'},

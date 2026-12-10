@@ -1611,8 +1611,8 @@ estimate_reclaimable_jffs_kb() {
 	measure_paths_kb "${fs_type}" "$@"
 }
 
-FSS_DATA_OFFLOAD_BINS="xray naive smartdns tuic-client curl-fancyss chinadns-ng rss-local rss-redir jq anytls-zig node-tool"
-FSS_DATA_CLEANUP_BINS="${FSS_DATA_OFFLOAD_BINS} v2ray hysteria2 sslocal rss-tunnel ss-local ss-redir ss-tunnel"
+FSS_DATA_OFFLOAD_BINS="xray naive smartdns tuic-client curl-fancyss chinadns-ng rss-local jq anytls-zig node-tool"
+FSS_DATA_CLEANUP_BINS="${FSS_DATA_OFFLOAD_BINS} rss-redir v2ray hysteria2 sslocal rss-tunnel ss-local ss-redir ss-tunnel"
 
 system_has_entropy_daemon() {
 	[ -x /usr/sbin/haveged ] || [ -x /usr/bin/haveged ] || [ -x /sbin/haveged ] && return 0

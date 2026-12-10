@@ -659,14 +659,22 @@ GET_PROG_STAT(){
 			echo "obfs-local	运行中🟢		混淆插件		${SIMPLEOBFS_PID}		$(GET_VM_RSS_MULTI ${SIMPLEOBFS_PID})		$(GET_PROC_UPTIME_MULTI ${SIMPLEOBFS_PID})"
 		fi
 	elif [ "${current_type}" == "1" ]; then
-		# ssr
-		local SSR_REDIR_PID=$(pidof rss-redir)
-		local SSR_REDIR_RSS=$(GET_VM_RSS_MULTI ${SSR_REDIR_PID})
-		local SSR_REDIR_UPTIME=$(GET_PROC_UPTIME_MULTI ${SSR_REDIR_PID})
-		if [ -n "${SSR_REDIR_PID}" ];then
-			echo "ssr-redir	运行中🟢		透明代理		${SSR_REDIR_PID}		${SSR_REDIR_RSS}		${SSR_REDIR_UPTIME}"
+		# ssr (rss-local + ipt2socks)
+		local RSS_LOCAL_PID=$(pidof rss-local)
+		local RSS_LOCAL_RSS=$(GET_VM_RSS_MULTI ${RSS_LOCAL_PID})
+		local RSS_LOCAL_UPTIME=$(GET_PROC_UPTIME_MULTI ${RSS_LOCAL_PID})
+		if [ -n "${RSS_LOCAL_PID}" ];then
+			echo "rss-local	运行中🟢		socks5		${RSS_LOCAL_PID}		${RSS_LOCAL_RSS}		${RSS_LOCAL_UPTIME}"
 		else
-			echo "ssr-redir	未运行🔴		透明代理"
+			echo "rss-local	未运行🔴		socks5"
+		fi
+		local IPT2SOCKS_PID=$(pidof ipt2socks)
+		local IPT2SOCKS_RSS=$(GET_VM_RSS_MULTI ${IPT2SOCKS_PID})
+		local IPT2SOCKS_UPTIME=$(GET_PROC_UPTIME_MULTI ${IPT2SOCKS_PID})
+		if [ -n "${IPT2SOCKS_PID}" ]; then
+			echo "ipt2socks	运行中🟢		透明代理		${IPT2SOCKS_PID}		${IPT2SOCKS_RSS}		${IPT2SOCKS_UPTIME}"
+		else
+			echo "ipt2socks	未运行🔴		透明代理"
 		fi
 	elif [ "${current_type}" == "0" -o "${current_type}" == "3" -o "${current_type}" == "4" -o "${current_type}" == "5" -o "${current_type}" == "8" ]; then
 		# xray
@@ -856,7 +864,6 @@ ECHO_VERSION(){
 		fi
 	fi
 	printf '%-16s %-16s %s\n' "obfs-local" "$(run obfs-local -h|sed '/^$/d'|head -n1|awk '{print $NF}')" "https://github.com/shadowsocks/simple-obfs"
-	printf '%-16s %-16s %s\n' "ssr-redir" "$(run rss-redir -h|sed '/^$/d'|head -n1|awk '{print $2}')" "https://github.com/shadowsocksrr/shadowsocksr-libev"
 	printf '%-16s %-16s %s\n' "ssr-local" "$(run rss-local -h|sed '/^$/d'|head -n1|awk '{print $2}')" "https://github.com/shadowsocksrr/shadowsocksr-libev"
 	if [ -x "/koolshare/bin/chinadns-ng" ];then
 		printf '%-16s %-16s %s\n' "chinadns-ng" "$(run chinadns-ng -V | awk '{print $2}')" "https://github.com/zfl9/chinadns-ng"

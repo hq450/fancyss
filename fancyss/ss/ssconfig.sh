@@ -1463,8 +1463,8 @@ creat_ssr_json() {
 		{
 		    "server":"${ss_basic_server}",
 		    "server_port":${ss_basic_port},
-		    "local_address":"$(if ipv6_proxy_enabled; then echo '::'; else echo '0.0.0.0'; fi)",
-		    "local_port":3333,
+		    "local_address":"127.0.0.1",
+		    "local_port":23456,
 		    "password":"${ss_basic_password}",
 		    "timeout":600,
 		    "protocol":"$ss_basic_rss_protocol",
@@ -3569,38 +3569,12 @@ auto_start() {
 }
 
 start_ssr_redir() {
-	echo_date "开启ssr-redir进程，用于透明代理."
-	BIN=rss-redir
-	ARG_OBFS=""
-	if [ "${mangle}" == "1" ]; then
-		# tcp udp go ss
-		echo_date "${BIN}的 tcp 走${BIN}."
-		echo_date "${BIN}的 udp 走${BIN}."
-		fire_redir "rss-redir -c ${CONFIG_FILE} -u"
-	else
-		# tcp only go ss
-		echo_date "${BIN}的 tcp 走${BIN}."
-		echo_date "${BIN}的 udp 未开启."
-		fire_redir "rss-redir -c ${CONFIG_FILE}"
-	fi
-	echo_date "${BIN} 启动完毕！"
+	echo_date "开启ipt2socks进程..."
+	run_bg ipt2socks -p 23456 -l 3333 -b 0.0.0.0 -B :: -n 10000 -R
+	detect_running_status2 ipt2socks 23456
 
-	# start socks5，socks5端口默认提供，但目前监听在127.0.0.1，所有协议都需要开socks5端口，以前适用于dns tcp远程解析，未来用户开放给用户
+	# rss-local 提供 127.0.0.1:23456 的 TCP + UDP socks5，同时承接 ipt2socks 透明代理与本机探测
 	start_ssr_local
-}
-
-fire_redir() {
-	local ARG_1 ARG_2 ARG_3
-	if [ "$ss_basic_mcore" == "1" -a "${LINUX_VER}" != "26" ]; then
-		echo_date "$BIN开启$THREAD线程支持."
-		local i=1
-		while [ $i -le $THREAD ]; do
-			run_bg $1 $ARG_1 $ARG_2 $ARG_3 -f /var/run/ssr_$i.pid
-			let i++
-		done
-	else
-		run_bg $1 -f /var/run/ssr.pid
-	fi
 }
 
 get_path_empty() {
@@ -7803,8 +7777,7 @@ handle_wan_event() {
 
 apply_saved_settings() {
 	case "$scope" in acl|acl-cron)
-		# SSR opens its UDP relay at process startup only when it is needed.
-		if [ "$ss_basic_type" = 1 ] && [ "$mangle" = 1 ] && ! fss_named_listener udp 3333 rss-redir >/dev/null; then scope=full; fi ;;
+		if [ "$ss_basic_type" = 1 ] && [ "$mangle" = 1 ] && ! fss_named_listener udp 3333 ipt2socks >/dev/null; then scope=full; fi ;;
 	esac
 	case "$scope" in
 	full)

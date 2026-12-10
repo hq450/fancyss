@@ -7291,7 +7291,7 @@ add_hy2_node(){
 get_fancyss_running_status(){
 	local STATUS_1=$(dbus get ss_basic_enable 2>/dev/null)
 	local STATUS_2=$(iptables --t nat -S|grep SHADOWSOCKS|grep -w "3333" 2>/dev/null)
-	local STATUS_3=$(fss_named_listener any 3333 'ss-redir rss-redir sslocal v2ray koolgame xray ipt2socks')
+	local STATUS_3=$(fss_named_listener any 3333 'ss-redir sslocal v2ray koolgame xray ipt2socks')
 	local STATUS_4=$(fss_named_listener any 7913 'chinadns-ng smartdns')
 	# 当插件状态为开启，iptables状态正常，透明端口进程正常，DNS端口正常，DNS配置文件正常
 	if [ "${STATUS_1}" == "1" -a -n "${STATUS_2}" -a -n "${STATUS_3}" -a -n "${STATUS_4}" -a -f "/jffs/configs/dnsmasq.d/wblist.conf" ];then
