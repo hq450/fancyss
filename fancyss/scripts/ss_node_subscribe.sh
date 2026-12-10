@@ -4191,6 +4191,16 @@ sub_apply_existing_ids_by_identity(){
 	return 0
 }
 
+sub_sync_chain_shadows_from_plan() {
+	local plan_file="$1"
+	local updated_ids=""
+
+	if [ -n "${plan_file}" ] && [ -f "${plan_file}" ];then
+		updated_ids="$(awk -F '\t' '$1 == "update" && $2 != "" {print $2}' "${plan_file}" 2>/dev/null | tr '\n' ' ')"
+	fi
+	fss_chain_sync_identity_shadows "${updated_ids}" >/dev/null 2>&1 || true
+}
+
 sub_write_nodes_schema2(){
 	local input_file="$1"
 	local node_tool=""
@@ -4218,6 +4228,7 @@ sub_write_nodes_schema2(){
 			fi
 			[ -f "${plan_tmp}" ] && SUB_NODE_TOOL_PLAN_FILE_CURRENT="${plan_tmp}"
 			fss_mark_native_schema2_storage >/dev/null 2>&1 || true
+			sub_sync_chain_shadows_from_plan "${plan_tmp}"
 			fss_prune_webtest_runtime_stale_nodes
 			return 0
 		fi
@@ -4428,6 +4439,7 @@ sub_append_nodes_schema2(){
 				fi
 				[ -f "${plan_tmp}" ] && SUB_NODE_TOOL_PLAN_FILE_CURRENT="${plan_tmp}"
 				fss_mark_native_schema2_storage >/dev/null 2>&1 || true
+				sub_sync_chain_shadows_from_plan "${plan_tmp}"
 				fss_prune_webtest_runtime_stale_nodes
 				return 0
 			fi
@@ -4440,6 +4452,7 @@ sub_append_nodes_schema2(){
 				fi
 				[ -f "${plan_tmp}" ] && SUB_NODE_TOOL_PLAN_FILE_CURRENT="${plan_tmp}"
 				fss_mark_native_schema2_storage >/dev/null 2>&1 || true
+				sub_sync_chain_shadows_from_plan "${plan_tmp}"
 				fss_prune_webtest_runtime_stale_nodes
 				return 0
 			fi
@@ -4620,6 +4633,8 @@ sub_sync_single_source_schema2(){
 		fi
 		[ -f "${plan_tmp}" ] && SUB_NODE_TOOL_PLAN_FILE_CURRENT="${plan_tmp}"
 		fss_mark_native_schema2_storage >/dev/null 2>&1 || true
+		sub_sync_chain_shadows_from_plan "${plan_tmp}"
+		fss_prune_webtest_runtime_stale_nodes
 		sub_refresh_node_state
 		return 0
 	fi

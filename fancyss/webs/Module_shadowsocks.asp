@@ -9820,6 +9820,19 @@ function add_ss_node_conf(flag, _chainValidated) {
 		}
 	});
 }
+function is_node_referenced_by_running_chain(nodeId) {
+	if (db_ss["ss_basic_enable"] != "1" || typeof ChainHelper == "undefined") {
+		return false;
+	}
+	var curId = String(get_saved_current_node_id() || "");
+	var curConf = curId && confs && confs[curId];
+	if (!curConf || String(curConf["type"] || "") != "10") {
+		return false;
+	}
+	var pair = ChainHelper.resolveChainPair(curConf);
+	var tid = String(nodeId || "");
+	return !!(tid && (String(pair.relayId || "") == tid || String(pair.landingId || "") == tid));
+}
 function remove_conf_table(o) {
 	var id = $(o).attr("id");
 	var ids = id.split("_");
@@ -9827,6 +9840,10 @@ function remove_conf_table(o) {
 	id = ids[ids.length - 1];
 	if((String(get_saved_current_node_id()) == String(id)) && db_ss["ss_basic_enable"] == "1"){
 		alert("警告：这个节点正在运行，无法删除！")
+		return false;
+	}
+	if (is_node_referenced_by_running_chain(id)) {
+		alert("警告：当前正在运行的链式节点正在使用此节点，无法删除！");
 		return false;
 	}
 	if (get_node_storage_schema() == 2) {
@@ -10233,6 +10250,8 @@ function edit_conf_table(o) {
 	edit_id = id;
 	if((String(get_saved_current_node_id()) == String(id)) && db_ss["ss_basic_enable"] == "1"){
 		alert("提醒：这个节点正在运行！\n如果更改了其中的参数，需要重新点击【保存&应用】才能生效！")
+	} else if (is_node_referenced_by_running_chain(id)) {
+		alert("提醒：当前正在运行的链式节点引用了此节点！\n如果更改了其中的参数，需要重新点击【保存&应用】才能生效！")
 	}
 	var c = confs[id];
 	var params1_base64 = ["password", "naive_pass"];
