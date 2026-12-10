@@ -3901,23 +3901,14 @@ creat_vmess_json() {
 
 		if [ "$ss_basic_v2ray_network_security" == "none" ];then
 			ss_basic_v2ray_network_security_ai=""
+			ss_basic_v2ray_network_security_alpn_h3=""
 			ss_basic_v2ray_network_security_alpn_h2=""
 			ss_basic_v2ray_network_security_alpn_http=""
 			ss_basic_v2ray_network_security_sni=""
 		fi
 
-		local alpn_h2=${ss_basic_v2ray_network_security_alpn_h2}
-		local alpn_ht=${ss_basic_v2ray_network_security_alpn_http}
-
-		if [ "${alpn_h2}" == "1" -a "${alpn_ht}" == "1" ];then
-			local apln="[\"h2\",\"http/1.1\"]"
-		elif [ "${alpn_h2}" != "1" -a "${alpn_ht}" == "1" ];then
-			local apln="[\"http/1.1\"]"
-		elif [ "${alpn_h2}" == "1" -a "${alpn_ht}" != "1" ];then
-			local apln="[\"h2\"]"
-		elif [ "${alpn_h2}" != "1" -a "${alpn_ht}" != "1" ];then
-			local apln="null"
-		fi
+		local apln
+		apln=$(fss_build_alpn_json_array "${ss_basic_v2ray_network_security_alpn_h3}" "${ss_basic_v2ray_network_security_alpn_h2}" "${ss_basic_v2ray_network_security_alpn_http}")
 
 		# 如果sni空，host不空，用host代替
 		if [ -z "${ss_basic_v2ray_network_security_sni}" ];then
@@ -4420,6 +4411,7 @@ creat_vless_json() {
 				ss_basic_xray_flow=""
 			fi
 			ss_basic_xray_network_security_ai=""
+			ss_basic_xray_network_security_alpn_h3=""
 			ss_basic_xray_network_security_alpn_h2=""
 			ss_basic_xray_network_security_alpn_http=""
 			ss_basic_xray_network_security_sni=""
@@ -4429,17 +4421,8 @@ creat_vless_json() {
 		#	ss_basic_xray_flow=""
 		#fi
 
-		local alpn_h2=${ss_basic_xray_network_security_alpn_h2}
-		local alpn_ht=${ss_basic_xray_network_security_alpn_http}
-		if [ "${alpn_h2}" == "1" -a "${alpn_ht}" == "1" ];then
-			local apln="[\"h2\",\"http/1.1\"]"
-		elif [ "${alpn_h2}" != "1" -a "${alpn_ht}" == "1" ];then
-			local apln="[\"http/1.1\"]"
-		elif [ "${alpn_h2}" == "1" -a "${alpn_ht}" != "1" ];then
-			local apln="[\"h2\"]"
-		elif [ "${alpn_h2}" != "1" -a "${alpn_ht}" != "1" ];then
-			local apln="null"
-		fi
+		local apln
+		apln=$(fss_build_alpn_json_array "${ss_basic_xray_network_security_alpn_h3}" "${ss_basic_xray_network_security_alpn_h2}" "${ss_basic_xray_network_security_alpn_http}")
 
 		# 如果sni空，host不空，用host代替
 		if [ -z "${ss_basic_xray_network_security_sni}" ];then
@@ -5016,6 +4999,9 @@ creat_trojan_json(){
 		local _trojan_ws=null
 	fi
 	
+	local _trojan_alpn
+	_trojan_alpn=$(fss_build_alpn_json_array "${ss_basic_trojan_alpn_h3}" "${ss_basic_trojan_alpn_h2}" "${ss_basic_trojan_alpn_http}")
+
 	# outbounds area
 	cat >>"${TROJAN_CONFIG_TEMP}" <<-EOF
 		"outbounds": [
@@ -5032,6 +5018,7 @@ creat_trojan_json(){
 					"network": "${_trojan_network}",
 					"security": "tls",
 					"tlsSettings": {
+						"alpn": ${_trojan_alpn},
 						"serverName": $(get_value_null ${ss_basic_trojan_sni}),
 						"pinnedPeerCertSha256": $(get_value_empty ${ss_basic_trojan_pcs}),
 						"verifyPeerCertByName": $(get_value_empty ${ss_basic_trojan_vcn})

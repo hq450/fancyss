@@ -6035,7 +6035,7 @@ add_vmess_node(){
 	local action="$2"
 	unset decrypt_info v_remark_tmp v_ps v_add v_port v_id v_aid v_scy v_net v_type
 	unset v_headerType_tmp v_headtype_tcp v_headtype_kcp v_headtype_quic v_grpc_mode v_grpc_authority v_tls v_kcp_seed
-	unset v_ai_tmp v_ai v_alpn v_alpn_h2_tmp v_alpn_http_tmp v_alpn_h2 v_alpn_http v_sni v_v v_host v_path v_group v_group_hash
+	unset v_ai_tmp v_ai v_alpn v_alpn_h3_tmp v_alpn_h2_tmp v_alpn_http_tmp v_alpn_h3 v_alpn_h2 v_alpn_http v_sni v_v v_host v_path v_group v_group_hash
 	decrypt_info=$(dec64 ${urllink} | run jq -c '.')
 	# node name, could be ps/remark in sub json，必须项
 	
@@ -6125,10 +6125,16 @@ add_vmess_node(){
 			v_ai="1"
 		fi
 
-		# alpn: h2; http/1.1; h2,http/1.1，此处在底层传输安全（network_security）为tls时使用
+		# alpn: h3; h2; http/1.1; h2,http/1.1，此处在底层传输安全（network_security）为tls时使用
 		v_alpn=$(json_query alpn "${decrypt_info}")
+		v_alpn_h3_tmp=$(echo "${v_alpn}" | grep "h3")
 		v_alpn_h2_tmp=$(echo "${v_alpn}" | grep "h2")
 		v_alpn_http_tmp=$(echo "${v_alpn}" | grep "http/1.1")
+		if [ -n "${v_alpn_h3_tmp}" ];then
+			v_alpn_h3="1"
+		else
+			v_alpn_h3=""
+		fi
 		if [ -n "${v_alpn_h2_tmp}" ];then
 			v_alpn_h2="1"
 		else
@@ -6146,6 +6152,7 @@ add_vmess_node(){
 	else
 		v_tls="none"
 		v_ai=""
+		v_alpn_h3=""
 		v_alpn_h2=""
 		v_alpn_http=""
 		v_sni=""
@@ -6235,6 +6242,7 @@ add_vmess_node(){
 	json_add_string v2ray_network_path "${v_path}"
 	json_add_string v2ray_network_security "${v_tls}"
 	json_add_string v2ray_network_security_ai "${v_ai}"
+	json_add_string v2ray_network_security_alpn_h3 "${v_alpn_h3}"
 	json_add_string v2ray_network_security_alpn_h2 "${v_alpn_h2}"
 	json_add_string v2ray_network_security_alpn_http "${v_alpn_http}"
 	json_add_string v2ray_network_security_sni "${v_sni}"
@@ -6434,7 +6442,7 @@ add_vless_node(){
 	local decode_link="$1"
 	local action="$2" strtype="$3" authority query="" rest hostinfo x_aid="" x_xhttp_mode=""
 	local x_server x_server_port x_remarks="" x_uuid x_headtype_tcp="" x_headtype_kcp="" x_headtype_quic=""
-	local x_grpc_mode="" x_alpn_h2="" x_alpn_http="" x_group_hash="" x_kcp_seed="" x_extra="" x_fm=""
+	local x_grpc_mode="" x_alpn_h3="" x_alpn_h2="" x_alpn_http="" x_group_hash="" x_kcp_seed="" x_extra="" x_fm=""
 	rest="${decode_link%%#*}"
 	authority="${rest%%\?*}"; authority="${authority%/}"
 	[ "${rest#*\?}" = "$rest" ] || query=$(printf '%s' "${rest#*\?}" | tr '+' ' ')
@@ -6575,10 +6583,16 @@ add_vless_node(){
 
 	# 底层传输安全：none, tls, xtls, reality
 	if [ "${x_security}" == "tls" -o "${x_security}" == "xtls" ];then
-		# alpn: h2; http/1.1; h2,http/1.1，此处在底层传输安全（network_security）为tls时使用
+		# alpn: h3; h2; http/1.1; h2,http/1.1，此处在底层传输安全（network_security）为tls时使用
 		x_alpn=$(sub_uri_decoded_param "$query" alpn)
+		x_alpn_h3_tmp=$(echo "${x_alpn}" | grep "h3")
 		x_alpn_h2_tmp=$(echo "${x_alpn}" | grep "h2")
 		x_alpn_http_tmp=$(echo "${x_alpn}" | grep "http/1.1")
+		if [ -n "${x_alpn_h3_tmp}" ];then
+			x_alpn_h3="1"
+		else
+			x_alpn_h3=""
+		fi
 		if [ -n "${x_alpn_h2_tmp}" ];then
 			x_alpn_h2="1"
 		else
@@ -6687,6 +6701,7 @@ add_vless_node(){
 		--arg xray_network_path "${x_path}" \
 		--arg xray_network_security "${x_security}" \
 		--arg xray_network_security_ai "${x_ai}" \
+		--arg xray_network_security_alpn_h3 "${x_alpn_h3}" \
 		--arg xray_network_security_alpn_h2 "${x_alpn_h2}" \
 		--arg xray_network_security_alpn_http "${x_alpn_http}" \
 		--arg xray_network_security_sni "${x_sni}" \
@@ -6708,7 +6723,7 @@ add_vless_node(){
 			xray_xhttp_mode:$xray_xhttp_mode, xray_headtype_kcp:$xray_headtype_kcp, xray_headtype_quic:$xray_headtype_quic,
 			xray_headtype_tcp:$xray_headtype_tcp, xray_kcp_seed:$xray_kcp_seed, xray_network:$xray_network,
 			xray_network_host:$xray_network_host, xray_network_path:$xray_network_path, xray_network_security:$xray_network_security,
-			xray_network_security_ai:$xray_network_security_ai, xray_network_security_alpn_h2:$xray_network_security_alpn_h2, xray_network_security_alpn_http:$xray_network_security_alpn_http,
+			xray_network_security_ai:$xray_network_security_ai, xray_network_security_alpn_h3:$xray_network_security_alpn_h3, xray_network_security_alpn_h2:$xray_network_security_alpn_h2, xray_network_security_alpn_http:$xray_network_security_alpn_http,
 			xray_network_security_sni:$xray_network_security_sni, xray_pcs:$xray_pcs, xray_prot:$xray_prot,
 			xray_vcn:$xray_vcn, xray_publickey:$xray_publickey, xray_shortid:$xray_shortid,
 			xray_show:$xray_show, xray_spiderx:$xray_spiderx, xray_uuid:$xray_uuid,
@@ -6763,6 +6778,12 @@ add_trojan_node(){
 		t_obfsuri=$(sub_uri_query_value "${decode_link}" "path" | urldecode)
 	fi
 
+	t_alpn=$(sub_uri_query_value "${decode_link}" "alpn" | urldecode)
+	t_alpn_h3=""; t_alpn_h2=""; t_alpn_http=""
+	echo "${t_alpn}" | grep -q "h3" && t_alpn_h3="1"
+	echo "${t_alpn}" | grep -q "h2" && t_alpn_h2="1"
+	echo "${t_alpn}" | grep -q "http/1.1" && t_alpn_http="1"
+
 	[ "${SUB_AI}" == "1" ] && t_ai="1"
 	
 	if [ "${action}" == "1" ];then
@@ -6812,6 +6833,9 @@ add_trojan_node(){
 	json_add_string port "${t_server_port}"
 	json_add_string server "${t_server}"
 	json_add_string trojan_ai "${t_ai}"
+	json_add_string trojan_alpn_h3 "${t_alpn_h3}"
+	json_add_string trojan_alpn_h2 "${t_alpn_h2}"
+	json_add_string trojan_alpn_http "${t_alpn_http}"
 	json_add_string trojan_pcs "${t_pcs}"
 	json_add_string trojan_sni "${t_sni}"
 	json_add_string trojan_tfo "${t_tfo}"

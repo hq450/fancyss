@@ -5,6 +5,7 @@ fancyss Changelog
   节点与协议
    - add	Xray 分流模式新增支持 TUIC 与 SSR 节点（含分流规则、兜底与热重载）；按机型架构限制参与分流的去重节点数：64 位机型最多 2 个 TUIC、3 个 SSR，32 位机型最多 1 个 TUIC、2 个 SSR（Lite 版本不含 TUIC）。
    - add	Hysteria2 节点新增可选「FinalMask」JSON 编辑器，打开即按当前表单生成配置，方便自定义高级参数并与表单保持同步。
+   - add	补齐 Xray 协议下 HTTP/3（ALPN h3）支持，VLESS / XHTTP、VMess 与 Trojan 节点均支持在表单、订阅导入与二维码分享中配置 ALPN h3（XHTTP 开启 TLS 且仅勾选 h3 时启用 HTTP/3）。
    - update	TUIC 客户端升级至 v2.2.0，默认支持 ECH 与后量子 TLS。
    - update	SSR 透明代理改由 rss-local + ipt2socks 统一承接（支持 TCP 与 UDP 代理），移除冗余的 rss-redir 二进制及多核心开关。
    - update	对 Xray-core、SmartDNS、curl、TUIC、NaïveProxy、obfs-local 与 haveged 等二进制进行全面精简瘦身，并在安装时自动将更多大体积二进制转移至 /data 分区（新内核固件跳过安装 haveged），Full 安装包体积直降约 4.0~5.4 MB，Lite 安装包直降约 2.3~3.8 MB，大幅减轻路由器 /jffs 空间压力。

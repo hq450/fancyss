@@ -567,26 +567,21 @@ wt_gen_vmess_outbound() {
 
 		if [ "${v2ray_network_security}" == "none" ];then
 			local v2ray_network_security_ai=""
+			local v2ray_network_security_alpn_h3=""
 			local v2ray_network_security_alpn_h2=""
 			local v2ray_network_security_alpn_http=""
 			local v2ray_network_security_sni=""
 		else
 			local v2ray_network_security_ai=$(wt_node_get_plain v2ray_network_security_ai ${nu})
+			local v2ray_network_security_alpn_h3=$(wt_node_get_plain v2ray_network_security_alpn_h3 ${nu})
 			local v2ray_network_security_alpn_h2=$(wt_node_get_plain v2ray_network_security_alpn_h2 ${nu})
 			local v2ray_network_security_alpn_http=$(wt_node_get_plain v2ray_network_security_alpn_http ${nu})
 			local v2ray_network_security_sni=$(wt_node_get_plain v2ray_network_security_sni ${nu})
 		fi
 
 		if [ "${v2ray_network_security}" == "tls" ];then
-			if [ "${v2ray_network_security_alpn_h2}" == "1" -a "${v2ray_network_security_alpn_http}" == "1" ];then
-				local apln="[\"h2\",\"http/1.1\"]"
-			elif [ "${v2ray_network_security_alpn_h2}" != "1" -a "${v2ray_network_security_alpn_http}" == "1" ];then
-				local apln="[\"http/1.1\"]"
-			elif [ "${v2ray_network_security_alpn_h2}" == "1" -a "${v2ray_network_security_alpn_http}" != "1" ];then
-				local apln="[\"h2\"]"
-			else
-				local apln="null"
-			fi
+			local apln
+			apln=$(fss_build_alpn_json_array "${v2ray_network_security_alpn_h3}" "${v2ray_network_security_alpn_h2}" "${v2ray_network_security_alpn_http}")
 
 			if [ -z "${v2ray_network_security_sni}" ];then
 				if [ -n "${v2ray_network_host_raw}" ];then
@@ -780,17 +775,11 @@ wt_gen_vless_outbound() {
 
 		if [ "${xray_network_security}" == "tls" -o "${xray_network_security}" == "xtls" ];then
 			local xray_network_security_ai=$(wt_node_get_plain xray_network_security_ai ${nu})
+			local xray_network_security_alpn_h3=$(wt_node_get_plain xray_network_security_alpn_h3 ${nu})
 			local xray_network_security_alpn_h2=$(wt_node_get_plain xray_network_security_alpn_h2 ${nu})
 			local xray_network_security_alpn_ht=$(wt_node_get_plain xray_network_security_alpn_http ${nu})
-			if [ "${xray_network_security_alpn_h2}" == "1" -a "${xray_network_security_alpn_ht}" == "1" ];then
-				local apln="[\"h2\",\"http/1.1\"]"
-			elif [ "${xray_network_security_alpn_h2}" != "1" -a "${xray_network_security_alpn_ht}" == "1" ];then
-				local apln="[\"http/1.1\"]"
-			elif [ "${xray_network_security_alpn_h2}" == "1" -a "${xray_network_security_alpn_ht}" != "1" ];then
-				local apln="[\"h2\"]"
-			else
-				local apln="null"
-			fi
+			local apln
+			apln=$(fss_build_alpn_json_array "${xray_network_security_alpn_h3}" "${xray_network_security_alpn_h2}" "${xray_network_security_alpn_ht}")
 
 			local _tmp="{
 					\"alpn\": ${apln}
@@ -1005,6 +994,9 @@ wt_gen_trojan_outbound() {
 		local _trojan_ws=null
 	fi
 
+	local _trojan_alpn
+	_trojan_alpn=$(fss_build_alpn_json_array "$(wt_node_get_plain trojan_alpn_h3 ${nu})" "$(wt_node_get_plain trojan_alpn_h2 ${nu})" "$(wt_node_get_plain trojan_alpn_http ${nu})")
+
 	cat >"${out_file}" <<-EOF
 		{
 			"tag": "proxy${nu}",
@@ -1021,6 +1013,7 @@ wt_gen_trojan_outbound() {
 				"network": "${_trojan_network}",
 				"security": "tls",
 				"tlsSettings": {
+					"alpn": ${_trojan_alpn},
 					"serverName": $(wt_get_value_null ${trojan_sni}),
 					"pinnedPeerCertSha256": $(wt_get_value_empty ${trojan_pcs}),
 					"verifyPeerCertByName": $(wt_get_value_empty ${trojan_vcn})
