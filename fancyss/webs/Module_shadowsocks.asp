@@ -16093,15 +16093,15 @@ function reset_node_form() {
 			}
 		}
 	});
-	$("#ssTitle").html("SS节点");
-	$("#ssrTitle").html("SSR节点");
-	$("#vmessTitle").html("Vmess节点");
-	$("#vlessTitle").html("Vless节点");
-	$("#trojanTitle").html("Trojan节点");
-	$("#naiveTitle").html("Naïve节点");
-	$("#tuicTitle").html("tuic节点");
-	$("#hy2Title").html("hysteria2节点");
-	$("#anytlsTitle").html("AnyTLS节点");
+	$("#ssTitle").html("SS");
+	$("#ssrTitle").html("SSR");
+	$("#vmessTitle").html("VMess");
+	$("#vlessTitle").html("VLESS");
+	$("#trojanTitle").html("Trojan");
+	$("#naiveTitle").html("Naïve");
+	$("#tuicTitle").html("TUIC");
+	$("#hy2Title").html("Hysteria2");
+	$("#anytlsTitle").html("AnyTLS");
 	E("ssTitle").style.display = "";
 	E("ssrTitle").style.display = "";
 	E("vmessTitle").style.display = "";
@@ -17223,15 +17223,15 @@ function toggleKeyMask(o, show){
 															<div>
 																<table width="100%" border="0" align="left" cellpadding="0" cellspacing="0" class="vpnClientTitle">
 																	<tr>
-																	<td width="11.111%" align="center" id="ssTitle" onclick="tabclickhandler(0);">SS节点</td>
-																	<td width="11.111%" align="center" id="ssrTitle" onclick="tabclickhandler(1);">SSR节点</td>
-																	<td width="11.111%" align="center" id="vmessTitle" onclick="tabclickhandler(3);">Vmess节点</td>
-																	<td width="11.111%" align="center" id="vlessTitle" onclick="tabclickhandler(4);">Vless节点</td>
-																	<td width="11.111%" align="center" id="trojanTitle" onclick="tabclickhandler(5);">Trojan节点</td>
-																	<td width="11.111%" align="center" id="naiveTitle" onclick="tabclickhandler(6);">Naïve节点</td>		<!--fancyss-full-->
-																	<td width="11.111%" align="center" id="tuicTitle" onclick="tabclickhandler(7);">tuic节点</td>		<!--fancyss-full-->
-																	<td width="11.111%" align="center" id="hy2Title" onclick="tabclickhandler(8);">hysteria2节点</td>
-																	<td width="11.111%" align="center" id="anytlsTitle" onclick="tabclickhandler(9);">AnyTLS节点</td>
+																	<td width="11.111%" align="center" id="ssTitle" onclick="tabclickhandler(0);">SS</td>
+																	<td width="11.111%" align="center" id="ssrTitle" onclick="tabclickhandler(1);">SSR</td>
+																	<td width="11.111%" align="center" id="vmessTitle" onclick="tabclickhandler(3);">VMess</td>
+																	<td width="11.111%" align="center" id="vlessTitle" onclick="tabclickhandler(4);">VLESS</td>
+																	<td width="11.111%" align="center" id="trojanTitle" onclick="tabclickhandler(5);">Trojan</td>
+																	<td width="11.111%" align="center" id="naiveTitle" onclick="tabclickhandler(6);">Naïve</td>		<!--fancyss-full-->
+																	<td width="11.111%" align="center" id="tuicTitle" onclick="tabclickhandler(7);">TUIC</td>		<!--fancyss-full-->
+																	<td width="11.111%" align="center" id="hy2Title" onclick="tabclickhandler(8);">Hysteria2</td>
+																	<td width="11.111%" align="center" id="anytlsTitle" onclick="tabclickhandler(9);">AnyTLS</td>
 																	</tr>
 																</table>
 															</div>
