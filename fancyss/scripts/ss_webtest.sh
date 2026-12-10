@@ -367,7 +367,7 @@ wt_webtest_tool_build_job() {
 
 	{
 		printf '[\n'
-		while IFS='|' read -r node_id test_port
+		while IFS='|' read -r node_id test_port pair_flag
 		do
 			[ -n "${node_id}" ] || continue
 			[ -n "${test_port}" ] || continue
@@ -376,7 +376,7 @@ wt_webtest_tool_build_job() {
 			stop_script=""
 			wait_port=""
 			has_start=""
-			if [ -f "${meta_file}" ]; then
+			if [ "${pair_flag}" != "direct" ] && [ -f "${meta_file}" ]; then
 				has_start=$(sed -n 's/^has_start=//p' "${meta_file}" | sed -n '1p')
 				wait_port=$(sed -n 's/^start_port=//p' "${meta_file}" | sed -n '1p')
 			fi
@@ -2254,11 +2254,21 @@ wt_prepare_group_order() {
 	WT_GROUP_CURRENT_TAG="${curr_tag}"
 	WT_GROUP_CURRENT_FILE="${curr_file}"
 	WT_GROUP_PREVIEW_FILE="${curr_file}"
+	local anytls_file=""
+	anytls_file=$(grep -E '_09\.txt$' ${TMP2}/nodes_file_name.txt 2>/dev/null | head -n 1)
 	if wt_group_type_is_xray_like "${curr_tag}" && [ -s "${TMP2}/wt_xray_group.txt" ]; then
 		if grep -Fxq "${curr_node}" "${TMP2}/wt_xray_group.txt" >/dev/null 2>&1; then
 			wt_rotate_node_file_from_begin "${TMP2}/wt_xray_group.txt" "${begn_node}"
-			WT_GROUP_PREVIEW_FILE="${TMP2}/wt_xray_group.txt"
+			if [ -n "${anytls_file}" ] && [ -s "${anytls_file}" ]; then
+				cat "${TMP2}/wt_xray_group.txt" "${anytls_file}" > "${TMP2}/wt_unified_preview.txt" 2>/dev/null
+				WT_GROUP_PREVIEW_FILE="${TMP2}/wt_unified_preview.txt"
+			else
+				WT_GROUP_PREVIEW_FILE="${TMP2}/wt_xray_group.txt"
+			fi
 		fi
+	elif [ "${curr_tag}" = "09" ] && [ -s "${TMP2}/wt_xray_group.txt" ] && [ -n "${anytls_file}" ] && [ -s "${anytls_file}" ]; then
+		cat "${anytls_file}" "${TMP2}/wt_xray_group.txt" > "${TMP2}/wt_unified_preview.txt" 2>/dev/null
+		WT_GROUP_PREVIEW_FILE="${TMP2}/wt_unified_preview.txt"
 	fi
 	WT_GROUP_ORDER_PREPARED=1
 }
@@ -3325,6 +3335,7 @@ test_nodes(){
 	[ -z "${CURR_NODE}" ] && CURR_NODE=$(fss_get_first_node_id)
 	local XRAY_GROUP_FILE="${TMP2}/wt_xray_group.txt"
 	local XRAY_GROUP_NAME="wt_xray_group.txt"
+	local ANYTLS_GROUP_FILE=""
 	local FIRST_EFFECTIVE_FILE=""
 	local FIRST_EFFECTIVE_NAME=""
 	local FIRST_EFFECTIVE_TYPE=""
@@ -3341,6 +3352,8 @@ test_nodes(){
 		wt_prepare_group_order "${CURR_NODE}" "${BEGN_NODE}" || return 1
 	fi
 
+	ANYTLS_GROUP_FILE=$(grep -E '_09\.txt$' ${TMP2}/nodes_file_name.txt 2>/dev/null | head -n 1)
+
 	if [ "${WT_PREVIEW_READY}" != "1" ];then
 		wt_reset_webtest_output
 		wt_http_response "ok4, webtest.txt generating..."
@@ -3348,7 +3361,15 @@ test_nodes(){
 		FIRST_EFFECTIVE_NAME=${FIRST_EFFECTIVE_FILE##*/}
 		FIRST_EFFECTIVE_TYPE=${FIRST_EFFECTIVE_NAME#wt_*_}
 		FIRST_EFFECTIVE_TYPE=${FIRST_EFFECTIVE_TYPE%%.*}
-		if wt_group_type_is_xray_like "${FIRST_EFFECTIVE_TYPE}" && [ -s "${XRAY_GROUP_FILE}" ];then
+		if { wt_group_type_is_xray_like "${FIRST_EFFECTIVE_TYPE}" || [ "${FIRST_EFFECTIVE_TYPE}" = "09" ]; } && [ -s "${XRAY_GROUP_FILE}" ] && [ -n "${ANYTLS_GROUP_FILE}" ] && [ -s "${ANYTLS_GROUP_FILE}" ]; then
+			PREVIEW_FILE="${TMP2}/wt_unified_preview.txt"
+			if [ "${FIRST_EFFECTIVE_TYPE}" = "09" ]; then
+				cat "${ANYTLS_GROUP_FILE}" "${XRAY_GROUP_FILE}" > "${PREVIEW_FILE}" 2>/dev/null
+			else
+				cat "${XRAY_GROUP_FILE}" "${ANYTLS_GROUP_FILE}" > "${PREVIEW_FILE}" 2>/dev/null
+			fi
+			PREVIEW_TYPE="${FIRST_EFFECTIVE_TYPE}"
+		elif wt_group_type_is_xray_like "${FIRST_EFFECTIVE_TYPE}" && [ -s "${XRAY_GROUP_FILE}" ];then
 			PREVIEW_FILE="${XRAY_GROUP_FILE}"
 			PREVIEW_TYPE="${FIRST_EFFECTIVE_TYPE}"
 		else
@@ -3358,7 +3379,7 @@ test_nodes(){
 		wt_show_current_group_preview "${PREVIEW_FILE}" "${PREVIEW_TYPE}"
 	fi
 	
-	local xray_group_done=0
+	local unified_xg_at_done=0
 	cat ${TMP2}/nodes_file_name.txt | while read test_file
 	do
 		local file_name=${test_file##*/}
@@ -3367,10 +3388,10 @@ test_nodes(){
 
 		case $node_type in
 		retired) wt_mark_failed_from_nodes_file "$test_file" ;;
-		00_01|00_02|00_04|00_05|03|04|05|08)
-			if [ "${xray_group_done}" != "1" -a -s "${XRAY_GROUP_FILE}" ];then
-				test_xray_group ${XRAY_GROUP_NAME} xg
-				xray_group_done=1
+		00_01|00_02|00_04|00_05|03|04|05|08|09)
+			if [ "${unified_xg_at_done}" != "1" ]; then
+				test_unified_xray_anytls_group "${XRAY_GROUP_FILE}" "${ANYTLS_GROUP_FILE}" "${node_type}"
+				unified_xg_at_done=1
 			fi
 			;;
 		01)
@@ -3381,9 +3402,6 @@ test_nodes(){
 			;;
 		07)
 			test_12_tc $file_name $node_type
-			;;
-		09)
-			test_13_at $file_name $node_type
 			;;
 		esac
 	done
@@ -3693,11 +3711,25 @@ test_12_tc(){
 	rm -rf ${TMP2}/wt-tuic "${hooks_dir}"
 }
 
-test_13_at(){
-	local file=$1
-	local mark=$2
-	local file_path=""
-	local max_threads=""
+wt_cleanup_anytls_batch_runtime() {
+	local batch_pid="$1"
+	local mark="${2:-09}"
+	local hooks_dir="${TMP2}/hooks_${mark}"
+	local batch_tsv="${TMP2}/conf/anytls_batch_${mark}.tsv"
+	local batch_json="${TMP2}/conf/anytls_batch_${mark}.json"
+	local batch_pid_file="${TMP2}/pids/anytls_batch_${mark}_anytls.pid"
+
+	if [ -n "${batch_pid}" ]; then
+		kill "${batch_pid}" >/dev/null 2>&1 || true
+		wait "${batch_pid}" >/dev/null 2>&1 || true
+	fi
+	killall wt-anytls-zig >/dev/null 2>&1 || true
+	rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}" "${batch_pid_file}" "${TMP2}/wt-anytls-zig" >/dev/null 2>&1
+}
+
+wt_prepare_anytls_batch_runtime() {
+	local file_path="$1"
+	local mark="${2:-09}"
 	local targets_file="${TMP2}/targets_${mark}.table"
 	local hooks_dir="${TMP2}/hooks_${mark}"
 	local valid_nodes_file="${TMP2}/targets_${mark}.nodes"
@@ -3708,41 +3740,20 @@ test_13_at(){
 	local batch_tsv="${TMP2}/conf/anytls_batch_${mark}.tsv"
 	local batch_json="${TMP2}/conf/anytls_batch_${mark}.json"
 	local batch_pid_file="${TMP2}/pids/anytls_batch_${mark}_anytls.pid"
-	local batch_pid=""
 	local last_port=""
-	local last_port_hex=""
 	local jq_bin=""
 	local sep="$(printf '\037')"
-	local socks5_port=""
-	local server_addr=""
-	local anytls_server=""
-	local anytls_port=""
-	local anytls_pass=""
-	local anytls_sni=""
-	local anytls_ai="" extra_args=""
-	local insecure_flag="0"
-	local node_count=0
-	local fast_ok=0
-	local _w=0
+	local socks5_port="" server_addr="" anytls_server="" anytls_port="" anytls_pass="" anytls_sni=""
+	local anytls_ai="" extra_args="" insecure_flag="0"
+	local node_count=0 fast_ok=0 nu=""
 
-	case "${file}" in
-	/*)
-		file_path="${file}"
-		;;
-	*)
-		file_path="${TMP2}/${file}"
-		;;
-	esac
-	[ -f "${file_path}" ] || return 0
+	[ -s "${file_path}" ] || return 1
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
-	max_threads="${WT_XRAY_THREADS:-12}"
-	[ -n "${max_threads}" ] || max_threads=12
-	wt_set_batch_state_from_file "${file_path}" "loading..." ""
 	wt_prepare_protocol_targets_workspace "${targets_file}" "${valid_nodes_file}" "${hooks_dir}" || return 1
 	rm -f "${batch_tsv}" "${batch_json}" "${batch_pid_file}" "${ports_file}" "${pairs_file}" "${jq_out_file}" "${invalid_nodes_file}" >/dev/null 2>&1
 
 	node_count=$(awk 'NF > 0 { c++ } END { print c + 0 }' "${file_path}" 2>/dev/null)
-	[ "${node_count}" -gt 0 ] || return 0
+	[ "${node_count}" -gt 0 ] || return 1
 
 	# Fast path: batch-allocate ports + build anytls-zig config from cached node JSONs in one jq pass
 	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] && wt_get_reserved_ports "${node_count}" "${ports_file}"; then
@@ -3903,7 +3914,7 @@ test_13_at(){
 			last_port="${socks5_port}"
 			wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "" "" "" "" || continue
 		done < "${file_path}"
-		[ -s "${targets_file}" ] && [ -s "${batch_tsv}" ] || return 0
+		[ -s "${targets_file}" ] && [ -s "${batch_tsv}" ] || return 1
 
 		"${jq_bin}" -Rs '
 			split("\n")
@@ -3924,7 +3935,206 @@ test_13_at(){
 			return 1
 		}
 	fi
-	[ -s "${targets_file}" ] && [ -s "${batch_json}" ] || return 0
+	[ -s "${targets_file}" ] && [ -s "${batch_json}" ] || return 1
+	printf '%s|%s|%s|%s\n' "${targets_file}" "${valid_nodes_file}" "${batch_json}" "${last_port}"
+	return 0
+}
+
+wt_wait_anytls_batch_ready() {
+	local batch_pid="$1"
+	local last_port="$2"
+	local last_port_hex="" _w=0
+
+	[ -n "${batch_pid}" ] || return 1
+	case "${last_port}" in
+	''|*[!0-9]*) last_port_hex="" ;;
+	*) last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)" ;;
+	esac
+	while [ "${_w}" -lt 60 ]; do
+		kill -0 "${batch_pid}" 2>/dev/null || return 1
+		if [ -z "${last_port_hex}" ] || grep -q ":${last_port_hex} " /proc/net/tcp 2>/dev/null; then
+			return 0
+		fi
+		usleep 50000 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
+	kill -0 "${batch_pid}" 2>/dev/null
+}
+
+test_unified_xray_anytls_group() {
+	local xray_file="$1"
+	local anytls_file="$2"
+	local first_type="$3"
+	local has_xray=0 has_anytls=0
+	local xg_info="" json_dir="" logs_dir="" xg_nodes="" xg_pairs="" xg_first_port="" xray_pid="" xg_ready=0
+	local at_info="" at_targets="" at_nodes="" at_json="" at_last_port="" at_pid="" at_ready=0
+	local at_pid_file="${TMP2}/pids/anytls_batch_09_anytls.pid"
+	local unified_loading="${TMP2}/wt_unified_loading.txt"
+	local unified_booting="${TMP2}/wt_unified_booting.txt"
+	local unified_nodes="${TMP2}/wt_unified_nodes.txt"
+	local unified_pairs="${TMP2}/wt_unified_pairs.txt"
+
+	[ -n "${xray_file}" ] && [ -s "${xray_file}" ] && has_xray=1
+	[ -n "${anytls_file}" ] && [ -s "${anytls_file}" ] && has_anytls=1
+
+	if [ "${has_xray}" = "1" ] && [ "${has_anytls}" != "1" ]; then
+		test_xray_group "${xray_file}" xg
+		return $?
+	fi
+	if [ "${has_anytls}" = "1" ] && [ "${has_xray}" != "1" ]; then
+		test_13_at "${anytls_file}" 09
+		return $?
+	fi
+	[ "${has_xray}" = "1" ] && [ "${has_anytls}" = "1" ] || return 0
+
+	# If webtest-tool is unavailable, fall back to separate runners.
+	if ! wt_pick_webtest_tool >/dev/null 2>&1; then
+		if [ "${first_type}" = "09" ]; then
+			test_13_at "${anytls_file}" 09
+			test_xray_group "${xray_file}" xg
+		else
+			test_xray_group "${xray_file}" xg
+			test_13_at "${anytls_file}" 09
+		fi
+		return 0
+	fi
+
+	[ -z "${WT_XRAY_THREADS}" ] && WT_XRAY_THREADS=12
+	if [ "${first_type}" = "09" ]; then
+		cat "${anytls_file}" "${xray_file}" > "${unified_loading}" 2>/dev/null
+	else
+		cat "${xray_file}" "${anytls_file}" > "${unified_loading}" 2>/dev/null
+	fi
+	wt_set_batch_state_from_file "${unified_loading}" "loading..." ""
+
+	# Prepare both runtimes (sequential port reservation avoids any port collision)
+	killall wt-xray >/dev/null 2>&1 || true
+	killall wt-obfs >/dev/null 2>&1 || true
+	killall wt-anytls-zig >/dev/null 2>&1 || true
+	ln -sf /koolshare/bin/xray "${TMP2}/wt-xray"
+	ln -sf /koolshare/bin/obfs-local "${TMP2}/wt-obfs"
+	ln -sf /koolshare/bin/anytls-zig "${TMP2}/wt-anytls-zig"
+
+	if xg_info="$(wt_prepare_xray_group_runtime "${xray_file}" "xg")"; then
+		json_dir="${xg_info%%|*}"; xg_info="${xg_info#*|}"
+		logs_dir="${xg_info%%|*}"; xg_info="${xg_info#*|}"
+		xg_nodes="${xg_info%%|*}"
+		xg_pairs="${xg_info##*|}"
+		xg_first_port=$(awk -F '|' 'NR == 1 {print $2; exit}' "${xg_pairs}" 2>/dev/null)
+	fi
+
+	if at_info="$(wt_prepare_anytls_batch_runtime "${anytls_file}" "09")"; then
+		at_targets="${at_info%%|*}"; at_info="${at_info#*|}"
+		at_nodes="${at_info%%|*}"; at_info="${at_info#*|}"
+		at_json="${at_info%%|*}"
+		at_last_port="${at_info##*|}"
+	fi
+
+	: > "${unified_booting}"
+	[ -n "${xg_nodes}" ] && [ -s "${xg_nodes}" ] && cat "${xg_nodes}" >> "${unified_booting}"
+	[ -n "${at_nodes}" ] && [ -s "${at_nodes}" ] && cat "${at_nodes}" >> "${unified_booting}"
+	if [ ! -s "${unified_booting}" ]; then
+		wt_cleanup_xray_group_runtime ""
+		wt_cleanup_anytls_batch_runtime "" "09"
+		rm -f "${unified_loading}" "${unified_booting}" "${unified_nodes}" "${unified_pairs}"
+		return 0
+	fi
+	wt_set_batch_state_from_file "${unified_booting}" "booting..." ""
+
+	# Launch wt-xray and wt-anytls-zig in parallel so startup latency overlaps
+	if [ -n "${xg_first_port}" ] && [ -d "${json_dir}" ]; then
+		run "${TMP2}/wt-xray" run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
+		xray_pid=$!
+	fi
+	if [ -n "${at_json}" ] && [ -s "${at_json}" ]; then
+		"${TMP2}/wt-anytls-zig" -c "${at_json}" >/dev/null 2>&1 &
+		at_pid=$!
+		printf '%s\n' "${at_pid}" > "${at_pid_file}"
+	fi
+
+	# Wait for both listeners with independent fault isolation
+	if [ -n "${at_pid}" ]; then
+		if wt_wait_anytls_batch_ready "${at_pid}" "${at_last_port}"; then
+			at_ready=1
+		else
+			[ -s "${at_nodes}" ] && wt_mark_failed_from_nodes_file "${at_nodes}"
+			wt_cleanup_anytls_batch_runtime "${at_pid}" "09"
+			at_pid=""
+		fi
+	fi
+	if [ -n "${xray_pid}" ]; then
+		if wait_local_port "${xg_first_port}" 70 100000; then
+			xg_ready=1
+		else
+			[ -s "${xg_nodes}" ] && wt_mark_failed_from_nodes_file "${xg_nodes}"
+			wt_cleanup_xray_group_runtime "${xray_pid}"
+			xray_pid=""
+		fi
+	fi
+
+	# Merge ready pairs preserving the user's starting group priority
+	: > "${unified_pairs}"
+	: > "${unified_nodes}"
+	if [ "${first_type}" = "09" ]; then
+		if [ "${at_ready}" = "1" ] && [ -s "${at_targets}" ]; then
+			awk -F '|' '$1 != "" && $2 != "" { print $1 "|" $2 "|direct" }' "${at_targets}" >> "${unified_pairs}"
+			cat "${at_nodes}" >> "${unified_nodes}"
+		fi
+		if [ "${xg_ready}" = "1" ] && [ -s "${xg_pairs}" ]; then
+			cat "${xg_pairs}" >> "${unified_pairs}"
+			cat "${xg_nodes}" >> "${unified_nodes}"
+		fi
+	else
+		if [ "${xg_ready}" = "1" ] && [ -s "${xg_pairs}" ]; then
+			cat "${xg_pairs}" >> "${unified_pairs}"
+			cat "${xg_nodes}" >> "${unified_nodes}"
+		fi
+		if [ "${at_ready}" = "1" ] && [ -s "${at_targets}" ]; then
+			awk -F '|' '$1 != "" && $2 != "" { print $1 "|" $2 "|direct" }' "${at_targets}" >> "${unified_pairs}"
+			cat "${at_nodes}" >> "${unified_nodes}"
+		fi
+	fi
+
+	if [ -s "${unified_pairs}" ]; then
+		wt_set_batch_state_from_file "${unified_nodes}" "queued..." ""
+		if ! wt_try_webtest_tool_batch "${unified_pairs}" "xg"; then
+			wt_mark_failed_from_nodes_file "${unified_nodes}"
+		fi
+	fi
+
+	wt_cleanup_xray_group_runtime "${xray_pid}"
+	wt_cleanup_anytls_batch_runtime "${at_pid}" "09"
+	rm -f "${unified_loading}" "${unified_booting}" "${unified_nodes}" "${unified_pairs}"
+	return 0
+}
+
+test_13_at(){
+	local file=$1
+	local mark=$2
+	local file_path=""
+	local max_threads=""
+	local at_info="" targets_file="" valid_nodes_file="" batch_json="" last_port=""
+	local batch_pid_file="${TMP2}/pids/anytls_batch_${mark}_anytls.pid"
+	local batch_pid=""
+
+	case "${file}" in
+	/*)
+		file_path="${file}"
+		;;
+	*)
+		file_path="${TMP2}/${file}"
+		;;
+	esac
+	[ -f "${file_path}" ] || return 0
+	max_threads="${WT_XRAY_THREADS:-12}"
+	[ -n "${max_threads}" ] || max_threads=12
+	wt_set_batch_state_from_file "${file_path}" "loading..." ""
+
+	at_info="$(wt_prepare_anytls_batch_runtime "${file_path}" "${mark}")" || return 0
+	targets_file="${at_info%%|*}"; at_info="${at_info#*|}"
+	valid_nodes_file="${at_info%%|*}"; at_info="${at_info#*|}"
+	batch_json="${at_info%%|*}"
+	last_port="${at_info##*|}"
 
 	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
 	ln -sf /koolshare/bin/anytls-zig "${TMP2}/wt-anytls-zig"
@@ -3932,28 +4142,13 @@ test_13_at(){
 	batch_pid=$!
 	printf '%s\n' "${batch_pid}" > "${batch_pid_file}"
 
-	last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)"
-	_w=0
-	while [ "${_w}" -lt 60 ]; do
-		kill -0 "${batch_pid}" 2>/dev/null || break
-		if [ -n "${last_port_hex}" ] && grep -q ":${last_port_hex} " /proc/net/tcp 2>/dev/null; then
-			break
-		fi
-		usleep 50000 2>/dev/null || sleep 1
-		_w=$((_w + 1))
-	done
-
-	if kill -0 "${batch_pid}" 2>/dev/null && wt_try_webtest_tool_targets_batch "${targets_file}" "${mark}" "${max_threads}"; then
-		kill "${batch_pid}" >/dev/null 2>&1 || true
-		wait "${batch_pid}" >/dev/null 2>&1 || true
-		rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}" "${batch_pid_file}"
+	if wt_wait_anytls_batch_ready "${batch_pid}" "${last_port}" && wt_try_webtest_tool_targets_batch "${targets_file}" "${mark}" "${max_threads}"; then
+		wt_cleanup_anytls_batch_runtime "${batch_pid}" "${mark}"
 		return 0
 	fi
 
-	kill "${batch_pid}" >/dev/null 2>&1 || true
-	wait "${batch_pid}" >/dev/null 2>&1 || true
 	wt_mark_failed_from_nodes_file "${valid_nodes_file}"
-	rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}" "${batch_pid_file}"
+	wt_cleanup_anytls_batch_runtime "${batch_pid}" "${mark}"
 }
 
 creat_trojan_json(){

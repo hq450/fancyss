@@ -7815,28 +7815,34 @@ download_by_wget(){
 		echo_date "❌️直连下载订阅失败！尝试使用当前节点代理下载订阅！"
 		proxy_rule add "${DOMAIN_NAME}"
 		if [ "$?" == "0" ];then
+			local wget_rc=1
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
 			rm -f "${header_file}" >/dev/null 2>&1
 			run5 wget -S -t 3 "$@" -q "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
+			wget_rc=$?
+			proxy_rule del "${DOMAIN_NAME}"
+			return "${wget_rc}"
 		else
 			echo_date "⚠️当前订阅链接域名：${DOMAIN_NAME}解析失败，结束wget订阅下载！"
 			return 1
 		fi
-		proxy_rule del "${DOMAIN_NAME}"
 	elif [ "${SUB_BY_PROXY}" == "1" ]; then
 		# 代理下载
 		proxy_rule add "${DOMAIN_NAME}"
 		if [ "$?" == "0" ];then
+			local wget_rc=1
 			SUB_LAST_DOWNLOAD_MODE="proxy"
 			echo_date "✈️使用当前$(get_type_name "$(sub_get_node_field_plain "${CURR_NODE}" type)")节点：[$(sub_get_node_field_plain "${CURR_NODE}" name)]提供的网络下载..."
 			rm -f "${header_file}" >/dev/null 2>&1
 			run5 wget -S -t 3 "$@" -q "${url_encode}" -O ${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt 2>"${header_file}"
+			wget_rc=$?
+			proxy_rule del "${DOMAIN_NAME}"
+			return "${wget_rc}"
 		else
 			echo_date "⚠️当前订阅链接域名：${DOMAIN_NAME}解析失败，结束wget订阅下载！"
 			return 1
 		fi
-		proxy_rule del "${DOMAIN_NAME}"
 	elif [ "${SUB_BY_PROXY}" == "2" ]; then
 		# 直连下载
 		SUB_LAST_DOWNLOAD_MODE="direct"
@@ -8038,6 +8044,7 @@ get_online_rule_now(){
 			$(sub_collect_protocol_counts_from_summary "${SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT}" "${pkg_type}")
 			EOF
 			if [ "${NODE_NU_TT}" = "0" ] && [ "${NODE_NU_RAW}" = "0" ];then
+				SUB_LAST_DOWNLOAD_ERROR="no nodes"
 				echo_date "⚠️订阅中不包含任何ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls节点，退出！"
 				return 1
 			fi
@@ -8062,6 +8069,7 @@ get_online_rule_now(){
 		$(sub_collect_protocol_counts_from_decoded_file "${shell_input}" "${pkg_type}")
 		EOF
 		if [ "${NODE_NU_TT}" = "0" ] && [ "${NODE_NU_RAW}" = "0" ];then
+			SUB_LAST_DOWNLOAD_ERROR="no nodes"
 			echo_date "⚠️订阅中不包含任何ss/ssr/vmess/vless/trojan/hysteria2/tuic/naive/anytls节点，退出！"
 			return 1
 		fi
@@ -8146,7 +8154,9 @@ get_online_rule_now(){
 	if [ -f "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" ];then
 		echo_date "ℹ️在线节点解析完毕，开始将订阅节点和和本地节点进行对比！"
 	else
+		SUB_LAST_DOWNLOAD_ERROR="parse failed"
 		echo_date "ℹ️在线节点解析失败！跳过此订阅！"
+		return 1
 	fi
 
 	# 14. print INFO
@@ -8321,6 +8331,30 @@ start_node_subscribe(){
 	# 5. 用拆分文件统计节点
 	nodes_stats
 	
+	local pending_ok_file="${DIR}/pending_profile_success.tsv"
+	rm -f "${pending_ok_file}" >/dev/null 2>&1
+
+	subprof_flush_pending_profile_success() {
+		local _pid="" _uh="" _grp="" _tool="" _path="" _uam="" _uap=""
+		[ -s "${pending_ok_file}" ] || return 0
+		while IFS="$(printf '\037')" read -r _pid _uh _grp _tool _path _uam _uap; do
+			[ -n "${_pid}" ] || continue
+			subprof_mark_state_success "${_pid}" "${_uh}" "${_grp}" "${_tool}" "${_path}" "${_uam}" "${_uap}" >/dev/null 2>&1 || true
+		done < "${pending_ok_file}"
+		rm -f "${pending_ok_file}" >/dev/null 2>&1
+	}
+
+	subprof_flush_pending_profile_failure() {
+		local _err="${1:-节点写入失败}"
+		local _pid="" _uh="" _grp="" _tool="" _path="" _uam="" _uap=""
+		[ -s "${pending_ok_file}" ] || return 0
+		while IFS="$(printf '\037')" read -r _pid _uh _grp _tool _path _uam _uap; do
+			[ -n "${_pid}" ] || continue
+			subprof_mark_state_failure "${_pid}" "${_err}" "${_uh}" "${_grp}" "${_tool}" "${_path}" "${_uam}" "${_uap}" >/dev/null 2>&1 || true
+		done < "${pending_ok_file}"
+		rm -f "${pending_ok_file}" >/dev/null 2>&1
+	}
+
 	# 6. 下载/解析订阅节点
 	sub_count=0
 	if [ "${use_profiles}" = "1" ]; then
@@ -8351,6 +8385,7 @@ start_node_subscribe(){
 			sub_apply_active_profile_context "${profile_id}" "${profile_name}" "${subscribe_mode}" "${download_policy}" "${ua_mode}" "${ua_preset}" "${ua_custom}" "${exclude_raw}" "${include_raw}" "${allow_insecure}" "${node_log}" "${keep_info_node}" "${hy2_up}" "${hy2_dl}" "${hy2_tfo_switch}" "${hy2_cg_opt}"
 			SUB_LAST_ONLINE_GROUP=""
 			SUB_LAST_URL_HASH=""
+			SUB_LAST_DOWNLOAD_ERROR=""
 			echo_date "➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖"
 			[ "${online_url_nu}" -gt "1" ] && echo_date "📢开始第【${sub_count}】个订阅配置：【${profile_name}】"
 			[ "${online_url_nu}" -eq "1" ] && echo_date "📢开始同步订阅配置：【${profile_name}】"
@@ -8359,7 +8394,8 @@ start_node_subscribe(){
 			get_online_rule_now "${url}"
 			case $? in
 			0)
-				subprof_mark_state_success "${profile_id}" "${SUB_LAST_URL_HASH}" "${SUB_LAST_ONLINE_GROUP}" "${SUB_LAST_DOWNLOAD_TOOL}" "${SUB_LAST_DOWNLOAD_PATH}" "${SUB_ACTIVE_UA_MODE}" "${SUB_ACTIVE_UA_PRESET}" >/dev/null 2>&1 || true
+				printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\n' \
+					"${profile_id}" "${SUB_LAST_URL_HASH}" "${SUB_LAST_ONLINE_GROUP}" "${SUB_LAST_DOWNLOAD_TOOL}" "${SUB_LAST_DOWNLOAD_PATH}" "${SUB_ACTIVE_UA_MODE}" "${SUB_ACTIVE_UA_PRESET}" >> "${pending_ok_file}"
 				continue
 				;;
 			*)
@@ -8406,6 +8442,7 @@ start_node_subscribe(){
 
 	# 5. 写入所有节点
 	if [ "${SUB_LOCAL_CHANGED}" != "1" ];then
+		subprof_flush_pending_profile_success
 		echo_date "ℹ️本次订阅没有任何节点发生变化，不进行写入，继续！"
 		sub_refresh_runtime_dns_after_airport_special_change
 		echo_date "🧹一点点清理工作..."
@@ -8417,6 +8454,7 @@ start_node_subscribe(){
 	if [ -n "${ISNEW}" ];then
 		echo_date "ℹ️正在评估本次写入方式..."
 		if [ "${SUB_STORAGE_SCHEMA}" = "2" ] && sub_try_sync_single_source_fast_path;then
+			subprof_flush_pending_profile_success
 			return 0
 		fi
 		echo_date "🧭未命中单来源快路径，回退全量写入流程..."
@@ -8426,6 +8464,7 @@ start_node_subscribe(){
 		if [ "${md5sum_new}" != "${md5sum_old}" ];then
 			if [ "${SUB_STORAGE_SCHEMA}" = "2" ];then
 				if ! sub_validate_jsonl_file "$DIR/ss_nodes_new.txt"; then
+					subprof_flush_pending_profile_failure "节点写入校验失败"
 					echo_date "❌节点写入文件校验失败，已终止本次订阅，原有节点保持不变！"
 					exit_sub
 				fi
@@ -8439,6 +8478,7 @@ start_node_subscribe(){
 			clear_nodes
 			echo_date "ℹ️开始写入节点..."
 			if ! json2skipd "ss_nodes_new"; then
+				subprof_flush_pending_profile_failure "节点信息写入失败"
 				echo_date "❌节点信息写入失败！"
 				exit_sub
 			fi
@@ -8446,10 +8486,12 @@ start_node_subscribe(){
 		else
 			echo_date "ℹ️本次订阅没有任何节点发生变化，不进行写入，继续！"
 		fi
+		subprof_flush_pending_profile_success
 		cp -f "$DIR/ss_nodes_new.txt" "${LOCAL_NODES_BAK}"
 		echo_date "🧹一点点清理工作..."
 		echo_date "🎉所有订阅任务完成，请等待6秒，或者手动关闭本窗口！"
 	else
+		subprof_flush_pending_profile_failure "未找到节点写入文件"
 		echo_date "⚠️出错！未找到节点写入文件！"
 		echo_date "⚠️退出订阅！"
 	fi

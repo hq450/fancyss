@@ -4,11 +4,14 @@ fancyss Changelog
 
   节点与协议
    - add	Xray 分流模式新增支持 TUIC 与 SSR 节点（含分流规则、兜底与热重载），并按处理器架构实施并发旁路数量限制：64 位路由器最多允许 2 个 TUIC、3 个 SSR 节点参与分流（分流规则 + 兜底去重计数）；32 位路由器最多允许 1 个 TUIC、2 个 SSR 节点参与分流（Lite 版本不包含 TUIC）。
+   - fix	修复 Xray 分流模式下使用 TUIC 或 SSR 节点且热重载回退为重启主进程时，清理运行态目录误删旁路启动清单导致 `tuic-client` / `rss-local` 未拉起、国外连接变红叉的问题。
    - update	TUIC 客户端升级至 v2.2.0 并采用深度裁剪构建（Minimal），移除未使用的冗余后端与特性，双平台均通过 Quinn 原生支持 ECH 与后量子 TLS，同时体积缩减超 50%（arm64 降至 1.16 MB、armv7 降至 1.07 MB）。
    - update	NaïveProxy（v154.0.8037.49-5）二进制增加 `strip` 去符号处理后重新打包，在不改动任何官方功能与 Chrome 指纹的前提下，体积缩减约 0.8–0.85 MB（arm64 降至 2.56 MB、armv7/armv5 降至 2.85 MB）。
    - update	Xray-core（v26.11.9-676eaf6）改用 Lite 源码裁剪构建，在完整保留全部客户端协议（含 VLESS/REALITY/XHTTP/XDRIVE/Hysteria2/WireGuard/MASQUE）、内置 DNS 与热重载 API 的前提下，移除路由器端用不到的服务端入站、内核 TUN/netlink、嵌入式 Lua、TOML/YAML、UPnP 及离线 CLI，体积缩减约 22%（节省约 1.7 MB，三架构均降至 6.0 MB 左右），并同步适配在线更新脚本。
+   - update	合并批量测速中 Xray 系节点与 AnyTLS 节点的测速批次：并行拉起 `wt-xray` 与 `wt-anytls-zig` 并统一合并为单次 `webtest-tool` 并发批次，无需额外本地中转跳数即可实现 Lite 版本主流节点统一测速。
 
   订阅与节点管理
+   - fix	修复订阅更新失败（解析无结果、代理 `wget` 失败、写库校验失败或并发刷新表格）时，订阅管理卡片仍错误显示“同步成功”的问题。
    - add	Clash YAML 订阅与本地导入补齐全协议解析支持，新增 SSR、VMess、VLESS（含 REALITY / WS / gRPC / H2 / XHTTP）、Hysteria2（含端口范围与跳端口间隔）与 TUIC v5，覆盖全部插件支持协议。
    - fix	修复订阅“UA 自动检测”模式仅凭响应含 `proxies:` 即误判成功并缓存、导致实际解析出 0 个节点的问题；探测阶段改为通过 `sub-tool` 校验真实可导入节点数，并将默认首选 UA 调整为通用全协议的 `v2rayN/7.12.0`，多 UA 并发探测时自动选取可解析节点最多的 UA。
    - add	账号设置与节点管理的 TUIC JSON 编辑器下方新增「插入 relay 示例」「插入 2.x 示例」「插入 2.x ECH 示例」快捷按钮，并将 Xray JSON 的「插入 XDRIVE 示例」按钮统一下移至输入框下方，界面更规整。

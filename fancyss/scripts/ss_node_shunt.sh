@@ -2537,6 +2537,7 @@ fss_shunt_merge_and_reload_anytls_sidecar() {
 }
 
 FSS_SHUNT_SIDECAR_DIR="/var/run/fss_shunt_sidecars"
+FSS_SHUNT_SIDECAR_WANTED_FILE="${FSS_SHUNT_RUNTIME_DIR}/sidecars_wanted.tsv"
 
 fss_shunt_stop_one_sidecar() {
 	local proto="$1"
@@ -2621,11 +2622,11 @@ fss_shunt_start_one_sidecar() {
 
 fss_shunt_sync_protocol_sidecar_configs() {
 	local ids_file="${FSS_SHUNT_RUNTIME_DIR}/cache_ids.txt"
-	local wanted_file="${FSS_SHUNT_SIDECAR_DIR}/wanted.tsv"
+	local wanted_file="${FSS_SHUNT_SIDECAR_WANTED_FILE}"
 	local tmp_wanted="${wanted_file}.tmp.$$"
 	local node_id="" meta_file="" ntype="" port="" conf=""
 
-	mkdir -p "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1 || return 1
+	mkdir -p "${FSS_SHUNT_RUNTIME_DIR}" "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1 || return 1
 	chmod 700 "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1 || true
 	: > "${tmp_wanted}" || return 1
 	if [ -f "${ids_file}" ]; then
@@ -2649,7 +2650,7 @@ fss_shunt_sync_protocol_sidecar_configs() {
 }
 
 fss_shunt_start_protocol_sidecars() {
-	local wanted_file="${FSS_SHUNT_SIDECAR_DIR}/wanted.tsv"
+	local wanted_file="${FSS_SHUNT_SIDECAR_WANTED_FILE}"
 	local pid_file="" base="" proto="" node_id="" port="" conf=""
 	local tuic_started=0 ssr_started=0 rc=0
 

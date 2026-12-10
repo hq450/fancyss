@@ -8479,6 +8479,9 @@ function open_subscription_log_layer(title) {
 function finish_subscription_log_with_refresh() {
 	if (subscribeLogRefreshNodesAfterDone) {
 		subscribeLogRefreshNodesAfterDone = false;
+		fetch_subscription_profiles_dbus(function() {
+			render_subscription_manager();
+		}, {silent: true});
 		refresh_table(function() {
 			fetch_subscription_profiles_dbus(function() {
 				render_subscription_manager();
