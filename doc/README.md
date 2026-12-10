@@ -35,4 +35,5 @@
 - [sub-tool 维护文档](./implementation/sub-tool-maintenance.md)
 - [智能分流未来规划](./todo/future_todo_smart_shunt.md)
 - [Zig 工具路线图](./todo/future_todo_zig_tools.md)
+- [未来节点 Outbound JSON 重构笔记](./design/node_outbound_json_refactor_note.md)
 - [项目完成报告](./reports/project-completion-report.md)
