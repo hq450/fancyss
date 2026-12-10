@@ -6,7 +6,7 @@ fancyss Changelog
    - add	Xray 分流模式新增支持 TUIC 与 SSR 节点（含分流规则、兜底与热重载）；按机型架构限制参与分流的去重节点数：64 位机型最多 2 个 TUIC、3 个 SSR，32 位机型最多 1 个 TUIC、2 个 SSR（Lite 版本不含 TUIC）。
    - add	Hysteria2 节点新增可选「FinalMask」JSON 编辑器，打开即按当前表单生成配置，方便自定义高级参数并与表单保持同步。
    - update	TUIC 客户端升级至 v2.2.0，默认支持 ECH 与后量子 TLS。
-   - update	对 Xray-core、TUIC 与 NaïveProxy 二进制进行精简瘦身，在不影响现有功能的前提下大幅降低安装包与 /jffs 空间占用。
+   - update	对 Xray-core、SmartDNS、curl、TUIC、NaïveProxy、obfs-local 与 haveged 等二进制进行全面精简瘦身，并在安装时自动将更多大体积二进制转移至 /data 分区（新内核固件跳过安装 haveged），Full 安装包体积直降约 3.8~5.0 MB，Lite 安装包直降约 2.1~3.3 MB，大幅减轻路由器 /jffs 空间压力。
    - update	合并批量测速中 Xray 系与 AnyTLS 节点的测速批次，支持统一并发测速，减少混合节点测速耗时。
 
   订阅与节点管理

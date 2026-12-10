@@ -1,0 +1,4 @@
+eaf930a0dcf0f5ba07518fdb55ae5bcd  obfs-local_arm64
+11192275671bf129b1b0f29c5efeeee2  obfs-local_armv5te
+5e097f435af79912ec3dcc11999a73f1  obfs-local_armv7a
+2eb105b15ec88286eb7cd8bbc52e9ddf  obfs-local_armv7hf

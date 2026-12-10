@@ -1,0 +1,4 @@
+501d1f020661e2f04955b0fc2d90e649  haveged_arm64
+ebe8011cac59351b7ee03a66d2f77367  haveged_armv5te
+e96751374145ebbe549d5171bfc31aba  haveged_armv7a
+0fe12b943d3be0d60ae19c4f0f1de17b  haveged_armv7hf

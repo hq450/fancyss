@@ -1,0 +1,4 @@
+c396201339bc93d01a4255ef2b13f737  smartdns_arm64
+22e388fe04d7461b1740bf0dac615e9a  smartdns_armv5te
+823b32e8d33c356c95725145ffdef4bb  smartdns_armv7a
+5c84baf97cf94f51ea74b917fd06f850  smartdns_armv7hf

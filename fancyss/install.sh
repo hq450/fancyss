@@ -1611,14 +1611,29 @@ estimate_reclaimable_jffs_kb() {
 	measure_paths_kb "${fs_type}" "$@"
 }
 
+FSS_DATA_OFFLOAD_BINS="xray naive smartdns tuic-client curl-fancyss chinadns-ng rss-local rss-redir jq anytls-zig node-tool"
+FSS_DATA_CLEANUP_BINS="${FSS_DATA_OFFLOAD_BINS} v2ray hysteria2 sslocal rss-tunnel ss-local ss-redir ss-tunnel"
+
+system_has_entropy_daemon() {
+	[ -x /usr/sbin/haveged ] || [ -x /usr/bin/haveged ] || [ -x /sbin/haveged ] && return 0
+	[ -x /usr/sbin/jitterentropy-rngd ] || [ -x /usr/bin/jitterentropy-rngd ] || [ -x /sbin/jitterentropy-rngd ] && return 0
+	[ -n "$(pidof jitterentropy-rngd 2>/dev/null)" ] && return 0
+	local kver="" maj=0 min=0
+	kver=$(uname -r 2>/dev/null)
+	maj=$(printf '%s' "${kver}" | awk -F. '{print $1 + 0}')
+	min=$(printf '%s' "${kver}" | awk -F. '{print $2 + 0}')
+	if [ "${maj}" -gt 4 ] || { [ "${maj}" -eq 4 ] && [ "${min}" -ge 19 ]; }; then
+		return 0
+	fi
+	return 1
+}
+
 estimate_reclaimable_data_kb() {
 	local fs_type="$1"
 	local path="" name=""
 	[ -d /data ] || { printf '0\n'; return 0; }
 	set --
-	for name in \
-		xray v2ray hysteria2 naive anytls-zig sslocal \
-		rss-local rss-tunnel rss-redir ss-local ss-redir ss-tunnel
+	for name in ${FSS_DATA_CLEANUP_BINS}
 	do
 		path="/data/${name}"
 		[ -e "${path}" ] && [ ! -L "${path}" ] && set -- "$@" "${path}"
@@ -1632,6 +1647,7 @@ estimate_candidate_jffs_need_kb() {
 	local jq_source="$3"
 	local has_curl_proxy="$4"
 	local data_avail="$5"
+	local has_sys_entropy="${6:-0}"
 	local entry="" bin_name="" bin_size="" keep=1 moved_to_data=" "
 	local need_kb=0 margin_kb=0
 	set --
@@ -1644,7 +1660,10 @@ estimate_candidate_jffs_need_kb() {
 	done
 	if [ -d "${pkg_dir}/bin" ]; then
 		if [ -n "${data_avail}" ] && [ -d /data ]; then
-			for bin_name in xray v2ray hysteria2 naive anytls-zig sslocal rss-local rss-tunnel rss-redir; do
+			for bin_name in ${FSS_DATA_OFFLOAD_BINS}; do
+				[ "${has_curl_proxy}" = 1 ] && [ "${bin_name}" = "curl-fancyss" ] && continue
+				[ "${jq_source}" = "/usr/bin/jq" ] && [ "${bin_name}" = "jq" ] && continue
+				[ "${has_sys_entropy}" = 1 ] && [ "${bin_name}" = "haveged" ] && continue
 				entry="${pkg_dir}/bin/${bin_name}"
 				[ -f "${entry}" ] || continue
 				bin_size=$(du -sk "${entry}" 2>/dev/null | awk '{print $1 + 0}')
@@ -1660,6 +1679,7 @@ estimate_candidate_jffs_need_kb() {
 			keep=1
 			[ "${has_curl_proxy}" = 1 ] && [ "${bin_name}" = "curl-fancyss" ] && keep=0
 			[ "${jq_source}" = "/usr/bin/jq" ] && [ "${bin_name}" = "jq" ] && keep=0
+			[ "${has_sys_entropy}" = 1 ] && [ "${bin_name}" = "haveged" ] && keep=0
 			case "${moved_to_data}" in
 				*" ${bin_name} "*) keep=0 ;;
 			esac
@@ -1758,7 +1778,7 @@ install_now(){
 	}
 
 	# Non-destructive pre-flight JFFS space check before stopping plugin or deleting old files.
-	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_HAS_CURL_PROXY=0 PRE_DATA_AVAL="" PRE_DATA_FS_TYPE="" PRE_DATA_RECLAIM=0 PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
+	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_HAS_CURL_PROXY=0 PRE_HAS_SYS_ENTROPY=0 PRE_DATA_AVAL="" PRE_DATA_FS_TYPE="" PRE_DATA_RECLAIM=0 PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
 	PRE_SPACE_AVAL=$(mount_available_kb /jffs)
 	if [ -z "${PRE_SPACE_AVAL}" ];then
 		echo_date "无法读取/jffs挂载点的可用空间，退出安装！"
@@ -1766,6 +1786,7 @@ install_now(){
 	fi
 	PRE_JFFS_FS_TYPE=$(mount | awk '$3 == "/jffs" {print $5; exit}')
 	[ -n "$(curl -V 2>/dev/null | grep -Eo proxy)" ] && PRE_HAS_CURL_PROXY=1
+	system_has_entropy_daemon && PRE_HAS_SYS_ENTROPY=1
 	PRE_DATA_AVAL=$(mount_available_kb /data)
 	if [ -n "${PRE_DATA_AVAL}" ];then
 		PRE_DATA_FS_TYPE=$(mount | awk '$3 == "/data" {print $5; exit}')
@@ -1773,7 +1794,7 @@ install_now(){
 		PRE_DATA_AVAL=$((PRE_DATA_AVAL + PRE_DATA_RECLAIM))
 	fi
 	PRE_SPACE_RECLAIM=$(estimate_reclaimable_jffs_kb "${PRE_JFFS_FS_TYPE}")
-	PRE_SPACE_NEED=$(estimate_candidate_jffs_need_kb "${PRE_JFFS_FS_TYPE}" "${DIR}" "${jq_source}" "${PRE_HAS_CURL_PROXY}" "${PRE_DATA_AVAL}")
+	PRE_SPACE_NEED=$(estimate_candidate_jffs_need_kb "${PRE_JFFS_FS_TYPE}" "${DIR}" "${jq_source}" "${PRE_HAS_CURL_PROXY}" "${PRE_DATA_AVAL}" "${PRE_HAS_SYS_ENTROPY}")
 	if [ "$((PRE_SPACE_AVAL + PRE_SPACE_RECLAIM))" -le "${PRE_SPACE_NEED}" ];then
 		echo_date "当前/jffs可用${PRE_SPACE_AVAL}KB（可释放旧插件约${PRE_SPACE_RECLAIM}KB），预计需要约${PRE_SPACE_NEED}KB，空间不足，保留现有配置与文件并退出安装！"
 		exit_install 1
@@ -1874,18 +1895,10 @@ install_now(){
 
 	# some file may exist in /data
 	if [ -d "/data" ];then
-		rm -rf /data/xray >/dev/null 2>&1
-		rm -rf /data/v2ray >/dev/null 2>&1
-		rm -rf /data/hysteria2 >/dev/null 2>&1
-		rm -rf /data/naive >/dev/null 2>&1
-		rm -rf /data/anytls-zig >/dev/null 2>&1
-		rm -rf /data/sslocal >/dev/null 2>&1
-		rm -rf /data/rss-local >/dev/null 2>&1
-		rm -rf /data/rss-redir >/dev/null 2>&1
-		# legacy since 3.3.6
-		rm -rf /data/ss-local >/dev/null 2>&1
-		rm -rf /data/ss-redir >/dev/null 2>&1
-		rm -rf /data/ss-tunnel >/dev/null 2>&1
+		local _old_data_bin=""
+		for _old_data_bin in ${FSS_DATA_CLEANUP_BINS}; do
+			rm -rf "/data/${_old_data_bin}" >/dev/null 2>&1
+		done
 	fi
 	
 	# legacy files should be removed
@@ -1969,6 +1982,11 @@ install_now(){
 		rm -rf /tmp/shadowsocks/bin/uredir
 	fi
 
+	# haveged is not needed when firmware already provides entropy daemon or Linux >= 4.19 ChaCha20 CRNG
+	if [ "${PRE_HAS_SYS_ENTROPY}" = "1" ];then
+		rm -rf /tmp/shadowsocks/bin/haveged
+	fi
+
 	prepare_websocketd_package
 
 	# 将一些较大的二进制文件安装到/data分区，以节约jffs分区空间
@@ -1981,7 +1999,7 @@ install_now(){
 		# 检测data分区剩余空间
 		echo_date "检测/data分区剩余空间..."
 		echo_date "/data分区剩余空间为：${SPACE_DATA_AVAL1}KB"
-		local _BINS="xray v2ray hysteria2 naive anytls-zig sslocal rss-local rss-tunnel rss-redir"
+		local _BINS="${FSS_DATA_OFFLOAD_BINS}"
 		for _BIN in ${_BINS}
 		do
 			if [ -f "/tmp/shadowsocks/bin/${_BIN}" ];then

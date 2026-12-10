@@ -130,17 +130,12 @@ rm -rf /koolshare/res/qrcode.js
 rm -rf /koolshare/res/tablednd.js
 
 # some file may exist in /data
-rm -rf /data/xray >/dev/null 2>&1
-rm -rf /data/v2ray >/dev/null 2>&1
-rm -rf /data/hysteria2 >/dev/null 2>&1
-rm -rf /data/naive >/dev/null 2>&1
-rm -rf /data/anytls-zig >/dev/null 2>&1
-rm -rf /data/sslocal >/dev/null 2>&1
-rm -rf /data/rss-local >/dev/null 2>&1
-rm -rf /data/rss-redir >/dev/null 2>&1
-rm -rf /data/ss-local >/dev/null 2>&1
-rm -rf /data/ss-redir >/dev/null 2>&1
-rm -rf /data/ss-tunnel >/dev/null 2>&1
+for _data_bin in xray naive smartdns tuic-client curl-fancyss chinadns-ng \
+	rss-local rss-redir jq anytls-zig node-tool \
+	v2ray hysteria2 sslocal rss-tunnel ss-local ss-redir ss-tunnel
+do
+	rm -rf "/data/${_data_bin}" >/dev/null 2>&1
+done
 
 # folder renmove
 rm -rf /koolshare/ss
