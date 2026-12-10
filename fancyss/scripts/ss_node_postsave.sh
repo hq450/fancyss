@@ -107,7 +107,7 @@ case "${ACTION}" in
 rebuild)
 	rebuild_nodes_identity "${IDS}"
 	compact_node_ids_if_needed >/dev/null 2>&1 || true
-	echo "fancyss"
+	[ "${WEB_RPC}" = "1" ] && http_response "${ID:-fancyss}" >/dev/null 2>&1 || echo "fancyss"
 	;;
 validate_chain)
 	RELAY_ID="${IDS}"
@@ -120,6 +120,6 @@ validate_chain)
 	fi
 	;;
 *)
-	echo "fancyss"
+	[ "${WEB_RPC}" = "1" ] && http_response "${ID:-fancyss}" >/dev/null 2>&1 || echo "fancyss"
 	;;
 esac

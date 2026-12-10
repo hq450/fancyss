@@ -10035,7 +10035,19 @@ function tabclickhandler(_type) {
 	return save_flag;
 }
 
+var add_node_submitting = false;
+function set_add_node_submitting(busy) {
+	add_node_submitting = !!busy;
+	var btn = E("add_node");
+	if (btn) {
+		btn.disabled = add_node_submitting;
+		btn.value = add_node_submitting ? "添加中..." : "添加";
+	}
+}
 function add_ss_node_conf(flag, _chainValidated) {
+	if (add_node_submitting && _chainValidated !== true) {
+		return false;
+	}
 	var ns = {};
 	var p = "ssconf_basic";
 	var node_id = get_next_node_id();
@@ -10047,8 +10059,10 @@ function add_ss_node_conf(flag, _chainValidated) {
 			$('#ss_node_table_name').val(((confs[rId]["name"] || "") + " → " + (confs[lId]["name"] || "")).slice(0, 64));
 		}
 		if (_chainValidated !== true) {
+			set_add_node_submitting(true);
 			ChainHelper.validateRemote(rId, lId, function(ok, msg) {
 				if (!ok) {
+					set_add_node_submitting(false);
 					alert(msg);
 					return;
 				}
@@ -10058,10 +10072,12 @@ function add_ss_node_conf(flag, _chainValidated) {
 		}
 	}
 	if(!$.trim($('#ss_node_table_name').val())){
+		set_add_node_submitting(false);
 		alert("节点名不能为空！！");
 		return false;
 	}
 	if ($.trim($("#ss_node_table_mode").val()) == "7" && !is_node_table_shunt_supported(flag)) {
+		set_add_node_submitting(false);
 		alert(get_node_table_shunt_block_message(flag));
 		return false;
 	}
@@ -10233,9 +10249,13 @@ function add_ss_node_conf(flag, _chainValidated) {
 		node_max = parseInt(node_id, 10);
 	}
 	//push data to add new node
+	var addedNodeName = $.trim($("#ss_node_table_name").val() || "");
+	var addedNodeId = String(node_id);
+	var continueAdd = !!(E("continue_add_box") && E("continue_add_box").checked);
 	var filtered_ns = compfilter(get_compare_store(), ns);
 	var id = parseInt(Math.random() * 100000000);
 	var postData = build_schema2_postsave_request(id, filtered_ns) || {"id": id, "method": "dummy_script.sh", "params":[], "fields": filtered_ns };
+	set_add_node_submitting(true);
 	$.ajax({
 		type: "POST",
 		cache:false,
@@ -10243,11 +10263,12 @@ function add_ss_node_conf(flag, _chainValidated) {
 		data: JSON.stringify(postData),
 		dataType: "json",
 		success: function(response) {
+			set_add_node_submitting(false);
 			schedule_schema2_node_direct_refresh();
 			schedule_schema2_webtest_warm();
-			refresh_table();
 			E("ss_node_table_server").value = "";
-			if ((E("continue_add_box").checked) == false) {
+			var tipName = addedNodeName ? ("节点「" + escape_acl_html(addedNodeName) + "」") : "节点";
+			if (!continueAdd) {
 				E("ss_node_table_name").value = "";
 				E("ss_node_table_port").value = "";
 				E("ss_node_table_password").value = "";
@@ -10284,6 +10305,28 @@ function add_ss_node_conf(flag, _chainValidated) {
 				E("ss_node_table_tuic_json").value = "";		//fancyss-full
 				Socks5Form.reset("ss_node_table");
 				cancel_add_node();
+				if (E("tablet_1") && $("#tablet_1").is(":hidden") && E("show_btn1")) {
+					$("#show_btn1").trigger("click");
+				}
+				refresh_table(function() {
+					scroll_current_node_into_view(addedNodeId);
+				});
+				if (typeof layer != "undefined" && layer.msg) {
+					layer.msg(tipName + "添加成功！", { icon: 1, shade: [0.15, "#000"], time: 1800 });
+				}
+			} else {
+				refresh_table();
+				if (typeof layer != "undefined" && layer.msg) {
+					layer.msg(tipName + "添加成功，可继续添加", { icon: 1, time: 1600 });
+				}
+			}
+		},
+		error: function() {
+			set_add_node_submitting(false);
+			if (typeof layer != "undefined" && layer.msg) {
+				layer.msg("添加节点失败，请重试", { icon: 2, time: 2200 });
+			} else {
+				alert("添加节点失败，请重试");
 			}
 		}
 	});
