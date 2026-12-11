@@ -165,6 +165,8 @@ domain:poecdn.net
 domain:pplx.ai
 domain:proactivebackend-pa.googleapis.com
 domain:qoder.com
+domain:qwen.ai
+domain:qwenlm.ai
 domain:robinfrontend-pa.googleapis.com
 domain:searchgpt.com
 domain:sider.ai
