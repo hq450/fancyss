@@ -600,6 +600,12 @@ build_asset_family() {
 		else
 			normalize_ip_plain < "$tmp_file" | sort -u > "${tmp_file}.norm"
 		fi
+		exclude_file="${TMP_DIR}/${family}.${id}.exclude"
+		printf '%s' "$asset" | jq -r '.exclude[]? // empty' > "$exclude_file"
+		if [ -s "$exclude_file" ]; then
+			awk 'NR==FNR{ex[$0]=1; next} !($0 in ex)' "$exclude_file" "${tmp_file}.norm" > "${tmp_file}.filtered"
+			mv -f "${tmp_file}.filtered" "${tmp_file}.norm"
+		fi
 		[ -s "${tmp_file}.norm" ] || { echo "empty category: $family/$id" >&2; exit 1; }
 		check_category_guard "$family" "$id" "${tmp_file}.norm" || exit 1
 		mv -f "${tmp_file}.norm" "$out_file"

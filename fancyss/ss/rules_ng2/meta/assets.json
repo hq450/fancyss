@@ -248,6 +248,11 @@
       ]
     },
     {
+      "id": "pubg",
+      "mode": "manual",
+      "notes": "Curated PUBG / PUBG Mobile overseas domains (excluding shared CN Tencent SDK domains)."
+    },
+    {
       "id": "networktest",
       "mode": "generated",
       "sources": [
@@ -409,6 +414,14 @@
           "type": "local_gzip_domain_suffix",
           "path": "rules_ng/chnlist.gz"
         }
+      ],
+      "exclude": [
+        "domain:amsoveasea.com",
+        "domain:gpubgm.com",
+        "domain:igamecj.com",
+        "domain:intlgame.com",
+        "domain:levelinfinite.com",
+        "domain:midasbuy.com"
       ]
     },
     {

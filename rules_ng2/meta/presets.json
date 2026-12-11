@@ -250,6 +250,17 @@
     "ip": []
   },
   {
+    "id": "pubg",
+    "order": 192,
+    "label": "绝地求生海外服",
+    "description": "PUBG / PUBG Mobile 绝地求生海外服域名，建议走代理（需配合支持 UDP 的节点）",
+    "policy": "proxy",
+    "site": [
+      "pubg"
+    ],
+    "ip": []
+  },
+  {
     "id": "networktest",
     "order": 200,
     "label": "测速站点",

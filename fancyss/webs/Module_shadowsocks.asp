@@ -3630,7 +3630,7 @@ function get_shunt_preset_group(item) {
 	if (id == "networktest" || id == "connectivity-check" || id == "trackerslist") {
 		return "网络与工具";
 	}
-	if (id == "media" || id == "youtube" || id == "netflix" || id == "disney" || id == "max" || id == "primevideo" || id == "appletv" || id == "spotify" || id == "tiktok" || id == "bilibili" || id == "bahamut" || id == "games") {
+	if (id == "media" || id == "youtube" || id == "netflix" || id == "disney" || id == "max" || id == "primevideo" || id == "appletv" || id == "spotify" || id == "tiktok" || id == "bilibili" || id == "bahamut" || id == "games" || id == "pubg") {
 		return "流媒体与娱乐";
 	}
 	return "代理与平台";
@@ -3664,6 +3664,7 @@ function get_shunt_preset_icon(item) {
 	if (id == "bilibili") return "📼";
 	if (id == "bahamut") return "🐉";
 	if (id == "games") return "🎮";
+	if (id == "pubg") return "🎯";
 	if (id == "networktest") return "📈";
 	if (id == "connectivity-check") return "🧭";
 	if (id == "trackerslist") return "🧲";
@@ -15405,6 +15406,7 @@ var RULE_SITE_LABELS = {
 	"openai": "OpenAI / ChatGPT",
 	"paypal": "PayPal 跨境支付",
 	"primevideo": "Amazon Prime Video",
+	"pubg": "绝地求生海外服 (PUBG / 手游国际服)",
 	"scholar": "海外学术科研",
 	"social-media": "海外社交平台",
 	"spotify": "Spotify",

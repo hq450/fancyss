@@ -11242,7 +11242,6 @@ domain:ampxl.com
 domain:amqyl.com
 domain:ams-aigc.com
 domain:amsky.cc
-domain:amsoveasea.com
 domain:amssro.net
 domain:amswater.com
 domain:amtbbs.org
@@ -37990,7 +37989,6 @@ domain:gpsuu.com
 domain:gpszlsc.com
 domain:gpticket.org
 domain:gptkong.com
-domain:gpubgm.com
 domain:gpuez.com
 domain:gpuztrvt.com
 domain:gpxiazai.com
@@ -49080,7 +49078,6 @@ domain:iga-pages.com
 domain:igaichong.com
 domain:igame007.com
 domain:igame58.com
-domain:igamecj.com
 domain:igandan.com
 domain:igao7.com
 domain:igaokaopai.com
@@ -50028,7 +50025,6 @@ domain:internettrademark.com
 domain:intertid.com
 domain:interval.im
 domain:intimerent.com
-domain:intlgame.com
 domain:intlqydd.info
 domain:intlscdn.com
 domain:intmedic.com
@@ -59133,7 +59129,6 @@ domain:leuok.com
 domain:levcauto.com
 domain:levect.com
 domain:level8cases.com
-domain:levelinfinite.com
 domain:levenx.com
 domain:lewaimai.com
 domain:lewang.ltd
@@ -63992,7 +63987,6 @@ domain:midaapi.com
 domain:midadata.com
 domain:midainc.com
 domain:midanyi.com
-domain:midasbuy.com
 domain:midaspayment.com
 domain:midea-buy.com
 domain:midea-group.com

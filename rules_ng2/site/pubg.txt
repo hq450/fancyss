@@ -1,0 +1,15 @@
+domain:amsoveasea.com
+domain:gpubgm.com
+domain:hkgcloudcs.com
+domain:igamecj.com
+domain:intlgame.com
+domain:krafton.com
+domain:kraftonde.com
+domain:levelinfinite.com
+domain:midasbuy.com
+domain:nagcloudcs.com
+domain:playbattlegrounds.com
+domain:proximabeta.com
+domain:pubg.com
+domain:pubgmobile.com
+full:pubg1.battleye.com
