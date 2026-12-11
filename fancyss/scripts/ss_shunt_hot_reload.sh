@@ -92,7 +92,7 @@ hot_sync_dns() (
 		usleep 50000
 	done
 	ipset swap "$static_set" black_list || return 1
-	for set in black_list6 chnlist chnlist6 gfwlist gfwlist6; do
+	for set in black_list6 gfwlist gfwlist6; do
 		ipset flush "$set" || return 1
 	done
 	if [ "$bin" = smartdns ]; then

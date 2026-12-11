@@ -2141,15 +2141,15 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
 		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
 		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
-		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:chnlist,#6:chnlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn" >> "${outfile}"
+		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn" >> "${outfile}"
 		[ -s "${airport_domain_file}" ] && echo "domain-rules /domain-set:${airport_group}/ -c none -n ${airport_group}" >> "${outfile}"
 	done <<-EOF
 $(fss_airport_special_iter_active_tsv 2>/dev/null)
 	EOF
-	[ -s /tmp/ss_node_domains.txt ] && echo "domain-rules /domain-set:node_direct/ -p #4:chnlist,#6:chnlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn" >> "${outfile}"
+	[ -s /tmp/ss_node_domains.txt ] && echo "domain-rules /domain-set:node_direct/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn" >> "${outfile}"
 	cat >> "${outfile}" <<-'EOF'
 
-domain-rules /domain-set:chnlist/ -p #4:chnlist,#6:chnlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
+domain-rules /domain-set:chnlist/ -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
 domain-rules /domain-set:white_list/ -p #4:white_list,#6:white_list6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
 EOF
 	if [ -n "${shunt_proxy_file}" ]; then
@@ -2780,34 +2780,32 @@ start_chinadns_ng(){
 	if [ "${ss_basic_chng}" == "1" ];then
 		cat >>"/tmp/chinadns_ng.conf" <<-EOF
 			
-			# 国内优先：gfwlist黑名单模式
+			# 国内优先：gfwlist黑名单模式（chnlist仅用于国内DNS选路）
 			chnlist-file /tmp/chnlist.txt
 			gfwlist-file /tmp/gfwlist.txt
 			default-tag chn
 						
 			# 收集 tag:gfw 域名的 IP，用于走代理
-			add-tagchn-ip chnlist,chnlist6
 			add-taggfw-ip gfwlist,gfwlist6
 			
 		EOF
 	elif [ "${ss_basic_chng}" == "2" ];then
 		cat >>"/tmp/chinadns_ng.conf" <<-EOF
 			
-			# 国外优先：chnlist白名单模式
+			# 国外优先：chnlist白名单模式（chnlist仅用于国内DNS选路，直连由chnroute与white_list决定）
 			chnlist-file /tmp/chnlist.txt
 			gfwlist-file /tmp/gfwlist.txt
 			default-tag gfw
 						
-			# 收集 tag:chn域名的 IP，用于不走代理
-			add-tagchn-ip chnlist,chnlist6
+			# 收集 tag:gfw 域名的 IP
 			add-taggfw-ip gfwlist,gfwlist6
 			
 		EOF
 	elif [ "${ss_basic_chng}" == "3" ];then
 		# 智能判断：chnroute模式
-		# 1. 先匹配chnlist.txt内域名，用国内上游解析，并将解析ip结果存于ipset:chnlist,chnlist6中，此部分流量走直连（即使解析到海外ip）
-		# 2. 再匹配gfwlist.txt内域名，用可信上游解析，并将解析ip结果存于ipset:gfwlist,gfwlist6中，此部分流量走代理（即使解析到大陆ip）
-		# 3. 其余域名请求，即chnlist和gfwlist均为匹配上的，同时用国内和可信上游解析，解析结果如果是大陆ip，则走直连，如果是海外ip则走代理
+		# 1. 先匹配chnlist.txt内域名，用国内上游解析（仅用于DNS选路，不写入直连ipset；是否直连由chnroute与white_list决定）
+		# 2. 再匹配gfwlist.txt内域名，用可信上游解析，并将解析ip结果存于ipset:gfwlist,gfwlist6中
+		# 3. 其余域名请求，即chnlist和gfwlist均未匹配上的，同时用国内和可信上游解析，解析结果如果是大陆ip，则走直连，如果是海外ip则走代理
 		cat >>"/tmp/chinadns_ng.conf" <<-EOF
 			
 			# 智能判断：chnroute模式
@@ -2815,8 +2813,7 @@ start_chinadns_ng(){
 			gfwlist-file /tmp/gfwlist.txt
 			chnlist-first
 			
-			# 收集 tag:chn、tag:gfw 域名的 IP
-			add-tagchn-ip chnlist,chnlist6
+			# 收集 tag:gfw 域名的 IP
 			add-taggfw-ip gfwlist,gfwlist6
 			
 		EOF
@@ -2985,6 +2982,7 @@ chinadns_append_airport_groups() {
 			group node
 			group-dnl ${node_dnl_list}
 			group-upstream ${CDNS_LINE}
+			group-ipset ignlist,ignlist6
 
 		EOF
 	fi
@@ -5851,11 +5849,6 @@ creat_ipset() {
 		echo "create black_list6 nethash family inet6 -exist"
 		echo "flush black_list6"
 
-		echo "create chnlist nethash -exist"
-		echo "flush chnlist"
-		echo "create chnlist6 nethash family inet6 -exist"
-		echo "flush chnlist6"
-
 		echo "create gfwlist nethash -exist"
 		echo "flush gfwlist"
 		echo "create gfwlist6 nethash family inet6 -exist"
@@ -6666,17 +6659,14 @@ init_shunt_chain_v4() {
 		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -j REJECT --reject-with icmp-port-unreachable
 	else
 		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set chnlist dst -j RETURN
 		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set chnroute dst -j RETURN
 		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set white_list dst -j RETURN
 		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -j REDIRECT --to-ports 3333
 		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set chnlist dst -j RETURN
 		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set chnroute dst -j RETURN
 		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set white_list dst -j RETURN
 		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x07
 		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set chnlist dst -j RETURN
 		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set chnroute dst -j RETURN
 		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set white_list dst -j RETURN
 		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -j REJECT --reject-with icmp-port-unreachable
@@ -6699,17 +6689,14 @@ init_shunt_chain_v6() {
 		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
 	else
 		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports ${tproxy_port6} || return 1
-		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set chnlist6 dst -j RETURN || return 1
 		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set chnroute6 dst -j RETURN || return 1
 		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
 		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -j REDIRECT --to-ports ${tproxy_port6} || return 1
 		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set black_list6 dst -j TPROXY --on-port ${tproxy_port6} --tproxy-mark 0x07 || return 1
-		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set chnlist6 dst -j RETURN || return 1
 		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
 		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set white_list6 dst -j RETURN || return 1
 		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -j TPROXY --on-port ${tproxy_port6} --tproxy-mark 0x07 || return 1
 		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set chnlist6 dst -j RETURN || return 1
 		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
 		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set white_list6 dst -j RETURN || return 1
 		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
@@ -6814,8 +6801,6 @@ _start_iptables() {
 	ensure_chain nat SHADOWSOCKS_CHN 
 	# {black_list} 代理
 	append_if_not_exists nat -A SHADOWSOCKS_CHN -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-	# {chnlist} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_CHN -p tcp -m set --match-set chnlist dst -j RETURN
 	# {chnroute} 直连
 	append_if_not_exists nat -A SHADOWSOCKS_CHN -p tcp -m set --match-set chnroute dst -j RETURN
 	# {white_list} 直连
@@ -6828,8 +6813,6 @@ _start_iptables() {
 	ensure_chain nat SHADOWSOCKS_GAM 
 	# {black_list} 代理
 	append_if_not_exists nat -A SHADOWSOCKS_GAM -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-	# {chnlist} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_GAM -p tcp -m set --match-set chnlist dst -j RETURN
 	# {chnroute} 直连
 	append_if_not_exists nat -A SHADOWSOCKS_GAM -p tcp -m set --match-set chnroute dst -j RETURN
 	# {white_list} 直连
@@ -6878,8 +6861,6 @@ _start_iptables() {
 	ensure_chain mangle SHADOWSOCKS_CHN
 	# {black_list} 代理
 	append_if_not_exists mangle -A SHADOWSOCKS_CHN -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	# {chnlist} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_CHN -p udp -m set --match-set chnlist dst -j RETURN
 	# {chnroute} 直连
 	append_if_not_exists mangle -A SHADOWSOCKS_CHN -p udp -m set --match-set chnroute dst -j RETURN
 	# {white_list} 直连
@@ -6891,8 +6872,6 @@ _start_iptables() {
 	ensure_chain mangle SHADOWSOCKS_GAM
 	# {black_list} 代理
 	append_if_not_exists mangle -A SHADOWSOCKS_GAM -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	# {chnlist} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_GAM -p udp -m set --match-set chnlist dst -j RETURN
 	# {chnroute} 直连
 	append_if_not_exists mangle -A SHADOWSOCKS_GAM -p udp -m set --match-set chnroute dst -j RETURN
 	# {white_list} 直连
@@ -6943,8 +6922,6 @@ _start_iptables() {
 	ensure_chain filter SHADOWSOCKS_CHN
 	# {black_list} 过滤udp 443
 	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-	# {chnlist} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -m set --match-set chnlist dst -j RETURN
 	# {chnroute} 不过滤udp 443
 	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -m set --match-set chnroute dst -j RETURN
 	# {white_list} 不过滤udp 443
@@ -6956,8 +6933,6 @@ _start_iptables() {
 	ensure_chain filter SHADOWSOCKS_GAM
 	# {black_list} 过滤udp 443
 	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-	# {chnlist} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set chnlist dst -j RETURN
 	# {chnroute} 不过滤udp 443
 	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set chnroute dst -j RETURN
 	# {white_list} 不过滤udp 443
@@ -7088,14 +7063,12 @@ _start_ipv6_iptables() {
 
 	ensure_chain6 nat SHADOWSOCKS6_CHN || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -m set --match-set chnlist6 dst -j RETURN || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -m set --match-set chnroute6 dst -j RETURN || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
 
 	ensure_chain6 nat SHADOWSOCKS6_GAM || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -m set --match-set chnlist6 dst -j RETURN || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -m set --match-set chnroute6 dst -j RETURN || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
 	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
@@ -7125,14 +7098,12 @@ _start_ipv6_iptables() {
 
 	ensure_chain6 mangle SHADOWSOCKS6_CHN || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -m set --match-set black_list6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -m set --match-set chnlist6 dst -j RETURN || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -m set --match-set white_list6 dst -j RETURN || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
 
 	ensure_chain6 mangle SHADOWSOCKS6_GAM || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -m set --match-set black_list6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnlist6 dst -j RETURN || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
 	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
@@ -7159,14 +7130,12 @@ _start_ipv6_iptables() {
 
 	ensure_chain6 filter SHADOWSOCKS6_CHN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -m set --match-set chnlist6 dst -j RETURN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -m set --match-set white_list6 dst -j RETURN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
 
 	ensure_chain6 filter SHADOWSOCKS6_GAM || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnlist6 dst -j RETURN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
 	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
