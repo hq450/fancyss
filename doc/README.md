@@ -4,7 +4,7 @@
 
 - `doc/` 根目录
   - 面向最终用户的协议配置实践文档
-  - 当前包括 `TUIC`、`NaiveProxy` 两篇用户指南
+  - 当前包括 `TUIC`、`NaiveProxy`、`住宅 IP + 链式代理` 三篇用户指南
 
 - `guides/`
   - 面向开发者/维护者的部署、联调、操作指南
@@ -28,6 +28,7 @@
 - [fancyss Codex 会话交接](./guides/codex-session-handoff.md)
 - [TUIC 配置指南](./tuic_usage_on_fancyss.md)
 - [NaiveProxy 配置实践](./naive_usage_on_fancyss.md)
+- [住宅 IP（NodeMach）+ 链式代理配置教程](./residential_ip_chain_on_fancyss.md)
 - [IP/GEOIP 快速说明](./guides/README-IP-SUPPORT.md)
 - [部署指南](./guides/deployment-guide.md)
 - [节点分流设计文档](./design/node-shunt-design.md)

@@ -273,6 +273,20 @@ body .shunt-editor-layer .layui-layer-btn a{border-radius:5px !important;}
 .submgr-empty{padding:34px 22px;border:1px dashed rgba(255,255,255,0.1);border-radius:5px;background:rgba(18,24,34,0.44);color:#9fb6d1;line-height:1.9;text-align:center;}
 .submgr-empty-ad{display:block;margin-top:10px;padding:12px 14px;border-radius:5px;background:linear-gradient(135deg,rgba(255,140,0,0.22),rgba(255,62,62,0.2));border:1px solid rgba(255,140,0,0.35);color:#ffd166 !important;font-weight:700;line-height:1.8;text-decoration:none;box-shadow:0 12px 26px rgba(255,94,0,0.12);}
 .submgr-empty-ad strong{color:#ff7b00;}
+.nodemach-promo-row th{padding:8px 6px !important;background:transparent !important;text-align:left !important;font-weight:normal !important;border-top:none !important;}
+.nodemach-promo-card{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 14px;border-radius:7px;background:linear-gradient(135deg,rgba(255,140,0,0.22),rgba(255,62,62,0.19));border:1px solid rgba(255,152,0,0.45);color:#ffd166 !important;line-height:1.65;box-shadow:0 10px 24px rgba(255,94,0,0.14);text-align:left;}
+.nodemach-promo-card.is-uri{margin-top:12px;}
+.nodemach-promo-main{flex:1 1 320px;min-width:0;}
+.nodemach-promo-title{font-size:13px;font-weight:700;color:#ffd166;line-height:1.55;}
+.nodemach-promo-title strong{color:#ff8a1f;}
+.nodemach-promo-badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:linear-gradient(135deg,#ff7b00,#ff3e3e);color:#fff;font-size:11px;font-weight:700;vertical-align:middle;}
+.nodemach-promo-sub{margin-top:3px;font-size:12px;color:#ffe6b3;opacity:.94;line-height:1.55;}
+.nodemach-promo-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:0 0 auto;}
+.nodemach-promo-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:700;text-decoration:none !important;white-space:nowrap;transition:transform .16s ease,box-shadow .16s ease,background .16s ease;}
+.nodemach-promo-btn:hover{transform:translateY(-1px);}
+.nodemach-promo-btn.primary{background:linear-gradient(135deg,#ff8c00,#ff4d4f);color:#fff !important;box-shadow:0 6px 16px rgba(255,94,0,0.28);}
+.nodemach-promo-btn.secondary{background:rgba(255,255,255,0.1);border:1px solid rgba(255,209,102,0.42);color:#ffd166 !important;}
+.nodemach-promo-btn.secondary:hover{background:rgba(255,209,102,0.18);color:#fff !important;}
 .node-card-shell{width:750px;overflow:hidden;}
 .node-card-sections{display:flex;flex-direction:column;gap:10px;padding:12px 10px 4px 2px;box-sizing:border-box;}
 .node-card-sections::-webkit-scrollbar{width:8px;height:8px;}
@@ -6898,6 +6912,25 @@ function adjust_subscription_manager_layer_height() {
 		+ 4
 	);
 }
+var NODEMACH_PROMO_URL = "https://www.nodemach.com/welcome?vcd=f98ee311";
+var NODEMACH_TUTORIAL_URL = "https://github.com/hq450/fancyss/blob/3.0/doc/residential_ip_chain_on_fancyss.md";
+function render_nodemach_promo_html(scene) {
+	var cls = scene == "uri" ? "nodemach-promo-card is-uri" : "nodemach-promo-card";
+	var titleText = scene == "uri"
+		? '🏠 需要纯净美国真实住宅宽带 IP？试试 <strong>NodeMach</strong> 静态家宽 SOCKS5！<span class="nodemach-promo-badge">fancyss 专属终身 95 折</span>'
+		: '🏠 链式代理 / SOCKS5 纯净住宅出口推荐：<strong>NodeMach</strong>（原 VIRCS）美国真实家宽 IP！<span class="nodemach-promo-badge">终身 95 折</span>';
+	var subText = '✨ fancyss 专属邀请注册即享终身 95 折｜原生 ISP 住宅宽带，一键导入 SOCKS5，解锁 ChatGPT / Claude / TikTok / 流媒体';
+	return '<div class="' + cls + '">' +
+		'<div class="nodemach-promo-main">' +
+			'<div class="nodemach-promo-title">' + titleText + '</div>' +
+			'<div class="nodemach-promo-sub">' + subText + '</div>' +
+		'</div>' +
+		'<div class="nodemach-promo-actions">' +
+			'<a class="nodemach-promo-btn primary" target="_blank" rel="noopener noreferrer" href="' + NODEMACH_PROMO_URL + '">🚀 立即获取（95折）</a>' +
+			'<a class="nodemach-promo-btn secondary" target="_blank" rel="noopener noreferrer" href="' + NODEMACH_TUTORIAL_URL + '">📖 配置教程</a>' +
+		'</div>' +
+	'</div>';
+}
 function render_subscription_manager_body() {
 	var html = '<div class="submgr-shell">';
 	html += '<div class="submgr-tabs">';
@@ -6908,6 +6941,7 @@ function render_subscription_manager_body() {
 	if (subscribeManagerActiveTab == "uri") {
 		html += '<div class="submgr-toolbar"><div class="submgr-toolbar-note">粘贴分享链接、完整 XDRIVE 客户端 JSON，或选择 JSON 文件。此处保存为本地节点。</div></div>';
 		html += '<div class="submgr-uri-box"><textarea id="submgr_uri_input" placeholder="粘贴 XDRIVE JSON 或填入 ss://、ssr://、vmess://、vless://、trojan://、hy2://、hysteria2://、tuic://、naive+https://、naive+quic://、anytls://、socks5://、socks:// 等链接，支持多行。"></textarea><label>选择 JSON 文件 <input type="file" accept=".json,application/json" onchange="readXdriveImportFile(this)"></label></div>';
+		html += render_nodemach_promo_html("uri");
 	} else if (subscribeManagerActiveTab == "file") {
 		html += '<div class="submgr-toolbar-note">从 Clash / Mihomo 的 proxies 导入本地节点，重复项跳过。YAML 支持 SS、Trojan、AnyTLS，文本文件支持分享链接。</div>';
 		html += '<label class="submgr-file-drop" ondragover="event.preventDefault();this.classList.add(\'is-over\')" ondragleave="this.classList.remove(\'is-over\')" ondrop="event.preventDefault();this.classList.remove(\'is-over\');select_subscription_file(event.dataTransfer.files)">';
@@ -18622,6 +18656,7 @@ function toggleKeyMask(o, show){
 																		{ title: '前置节点（中转 / 入口）', data:{show:'chain_on'}, suffix:'<select id="ss_node_table_chain_relay_id" class="input_option" style="width:412px;" onchange="on_chain_select_change(\'ss_node_table\')"></select>' },
 																		{ title: '落地节点（出口 / 目标）', data:{show:'chain_on'}, suffix:'<select id="ss_node_table_chain_landing_id" class="input_option" style="width:412px;" onchange="on_chain_select_change(\'ss_node_table\')"></select>' },
 																		{ title: '链路拓扑预览', data:{show:'chain_on'}, suffix:'<div id="ss_node_table_chain_preview" class="chain-preview-box"></div>' },
+																		{ title: render_nodemach_promo_html('modal'), data:{showAny:'socks5_on chain_on'}, th:'2', class:'nodemach-promo-row' },
 																	]);
 																</script>
 																</table>
