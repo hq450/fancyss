@@ -2180,7 +2180,7 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 
 	local shunt_proxy_file=""
 	if [ "$(get_runtime_proxy_mode)" = "7" ]; then
-		shunt_proxy_file="${FSS_SHUNT_RUNTIME_PROXY_FILE}"
+		shunt_proxy_file="${FSS_SHUNT_RUNTIME_PROXY_FILE:-/tmp/ss_shunt_proxy.txt}"
 		[ -f "${shunt_proxy_file}" ] || : > "${shunt_proxy_file}" || return 1
 		echo "domain-set -name shunt_proxy -file ${shunt_proxy_file}" >> "${outfile}"
 	fi
