@@ -548,7 +548,7 @@ emit_source() {
 		path=$(printf '%s' "$source_json" | jq -r '.path')
 		normalize_site_plain_suffix < "${REPO_ROOT}/${path}"
 		;;
-	ip:remote_666os_ip)
+	ip:remote_666os_ip|ip:remote_plain_cidr)
 		url=$(printf '%s' "$source_json" | jq -r '.url')
 		fetch_url "$url" "${TMP_DIR}/source.raw" || return 1
 		normalize_ip_plain < "${TMP_DIR}/source.raw"

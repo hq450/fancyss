@@ -14,6 +14,7 @@ fancyss Changelog
    - update	移除已失效的国内公网 IP 检测源 ip.ddnsto.com 与国内直连易被重置的 api.myip.com，新增国内高可用纯文本检测源（cdid.c-ctrip.com、ip.3322.net、myip.ipip.net/s），并将国内公网 IP 在线检测改为多源并发竞速、首个有效结果返回后立即终止其余 curl 子进程（同步优化代理出口 IP 并发检测的子进程即时清理）。
    - add	规则集新增「绝地求生海外服（pubg）」geosite 分类与 Xray 分流预设（收录 PUBG / PUBG Mobile 海外服与国际发行域名，默认建议走代理），并将已核实指向海外服务器的 gpubgm.com、igamecj.com、intlgame.com、levelinfinite.com、midasbuy.com、amsoveasea.com 从国内直连列表 cn 中剔除。
    - update	重构 chnlist 分流职责：chnlist 仅用于 SmartDNS 与 ChinaDNS-NG 的国内 DNS 选路，不再写入防火墙直连 ipset（移除 chnlist / chnlist6 ipset 及大陆白名单、游戏模式、Xray 分流模式的 iptables chnlist RETURN 规则，并将代理节点与机场 DNS 防回环域名改写至 ignlist），流量直连统一由 chnroute 与 white_list 决定，避免海外业务域名与共享 CDN IP 被误直连。
+   - update	将 chnroute / chnroute6（geoip.dat:cn）上游由原先的 5 源并集切换为纯中国大陆运营商 BGP 广播路由源 gaoyifan/china-operator-ip（与 Loyalsoldier / MetaCubeX / OpenClash 一致），消除 17mon 等地理库误收腾讯云 EdgeOne（43.168.0.0/14）等海外云 IP 段的问题，并将大陆 CIDR 精简约 40%（IPv4 6,907 条降至 4,139 条，IPv6 2,019 条降至 1,292 条）。
 
 3.6.2（20261210）
 

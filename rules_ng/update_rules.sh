@@ -370,42 +370,22 @@ ensure_apnic_delegated() {
 
 update_chnroute() {
 	local tmpdir="$1"
-	local misakaio="${tmpdir}/misakaio.txt"
-	local apnic="${tmpdir}/apnic.txt"
-	local mon17="${tmpdir}/17mon.txt"
-	local ipip="${tmpdir}/ipip.txt"
-	local maxmind="${tmpdir}/maxmind.txt"
+	local bgp_v4="${tmpdir}/china_operator_v4.txt"
 	local merged="${tmpdir}/chnroute.txt"
-	local apnic_raw
-	apnic_raw="$(ensure_apnic_delegated "$tmpdir")"
 
-	curl_download "https://raw.githubusercontent.com/misakaio/chnroutes2/master/chnroutes.txt" "$misakaio" "download chnroute source (misakaio)"
-	sed -i '/^#/d;/^$/d' "$misakaio"
-	check_count_guard "chnroute(misakaio)" "$(line_count "$misakaio")" 500 0
+	# 使用中国大陆运营商真实 BGP 广播路由（与 Loyalsoldier / MetaCubeX / OpenClash 一致），
+	# 避免 APNIC / 17mon / MaxMind 地理注册库误收腾讯云 EdgeOne 等海外云 IP 段。
+	curl_download "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt" "$bgp_v4" "download chnroute source (gaoyifan/china-operator-ip v4)"
+	sed -i '/^#/d;/^$/d' "$bgp_v4"
+	check_count_guard "chnroute(gaoyifan)" "$(line_count "$bgp_v4")" 2000 0
 
-	awk -F'|' '$2=="CN" && $3=="ipv4" { printf("%s/%d\n", $4, 32-log($5)/log(2)) }' "$apnic_raw" >"$apnic"
-	check_count_guard "chnroute(apnic)" "$(line_count "$apnic")" 1000 0
-
-	curl_download "https://raw.githubusercontent.com/17mon/china_ip_list/refs/heads/master/china_ip_list.txt" "$mon17" "download chnroute source (17mon)"
-	sed -i '/^#/d;/^$/d' "$mon17"
-	check_count_guard "chnroute(17mon)" "$(line_count "$mon17")" 500 0
-
-	curl_download "https://raw.githubusercontent.com/firehol/blocklist-ipsets/refs/heads/master/ipip_country/ipip_country_cn.netset" "$ipip" "download chnroute source (firehol ipip)"
-	curl_download "https://raw.githubusercontent.com/firehol/blocklist-ipsets/refs/heads/master/geolite2_country/country_cn.netset" "$maxmind" "download chnroute source (firehol maxmind)"
-
-	# keep only valid ipv4 routes (CIDR or single IP), avoid accidental matches from non-data content
-	sed -i '/^#/d;/^$/d' "$ipip" "$maxmind"
-	check_count_guard "chnroute(ipip)" "$(line_count "$ipip")" 500 0
-	check_count_guard "chnroute(maxmind)" "$(line_count "$maxmind")" 500 0
-
-	cat "$misakaio" "$apnic" "$mon17" "$ipip" "$maxmind" \
-		| awk -F/ '
-			/^([0-9]{1,3}\.){3}[0-9]{1,3}(\/[0-9]{1,2})?$/ {
-				n = split($1, o, ".")
-				if (n != 4 || o[1]+0>255 || o[2]+0>255 || o[3]+0>255 || o[4]+0>255) next
-				if (NF == 2 && ($2+0 < 0 || $2+0 > 32)) next
-				print $0
-			}' \
+	awk -F/ '
+		/^([0-9]{1,3}\.){3}[0-9]{1,3}(\/[0-9]{1,2})?$/ {
+			n = split($1, o, ".")
+			if (n != 4 || o[1]+0>255 || o[2]+0>255 || o[3]+0>255 || o[4]+0>255) next
+			if (NF == 2 && ($2+0 < 0 || $2+0 > 32)) next
+			print $0
+		}' "$bgp_v4" \
 		| iprange >"$merged"
 
 	check_count_guard "chnroute" "$(line_count "$merged")" 2000 "$(json_get '.chnroute.count')"
@@ -417,11 +397,12 @@ update_chnroute() {
 
 update_chnroute6() {
 	local tmpdir="$1"
+	local bgp_v6="${tmpdir}/china_operator_v6.txt"
 	local tmp="${tmpdir}/chnroute6.txt"
-	local apnic_raw
-	apnic_raw="$(ensure_apnic_delegated "$tmpdir")"
-	awk -F'|' '$2=="CN" && $3=="ipv6" { printf("%s/%s\n", $4, $5) }' "$apnic_raw" \
-		| grep -E '^[0-9a-fA-F:]+/[0-9]{1,3}$' \
+
+	curl_download "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt" "$bgp_v6" "download chnroute6 source (gaoyifan/china-operator-ip v6)"
+	sed -i '/^#/d;/^$/d' "$bgp_v6"
+	grep -E '^[0-9a-fA-F:]+/[0-9]{1,3}$' "$bgp_v6" \
 		| sort -u >"$tmp"
 	check_count_guard "chnroute6" "$(line_count "$tmp")" 500 "$(json_get '.chnroute6.count')"
 	update_generated_txt_rule "chnroute6" "chnroute6.txt" "$tmp"

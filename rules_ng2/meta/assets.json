@@ -481,12 +481,12 @@
       "mode": "generated",
       "sources": [
         {
-          "type": "local_plain_cidr",
-          "path": "rules_ng/chnroute.txt"
+          "type": "remote_plain_cidr",
+          "url": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt"
         },
         {
-          "type": "local_plain_cidr",
-          "path": "rules_ng/chnroute6.txt"
+          "type": "remote_plain_cidr",
+          "url": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt"
         }
       ]
     },
