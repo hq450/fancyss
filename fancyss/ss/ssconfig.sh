@@ -561,6 +561,94 @@ ensure_runtime_base_rules() {
 	return 1
 }
 
+race_detect_chn_ip(){
+	local timeout="${1:-4}"
+	shift
+	local urls="$*"
+	local _wan_dev="${FSS_WAN_IF}" _curl_bin="/koolshare/bin/curl-fancyss"
+	local race_dir="/tmp/fss_chn_ip.$$"
+	local pids="" idx=0 url _w=0 _f _p _cpid _max_ticks _has_usleep=0 _alive
+	REMOTE_IP_OUT=""
+	REMOTE_IP_OUT_SRC=""
+	[ -n "${_wan_dev}" ] && [ -d "/sys/class/net/${_wan_dev}" ] || return 1
+	[ -x "${_curl_bin}" ] || _curl_bin="curl"
+	rm -rf "${race_dir}" >/dev/null 2>&1
+	mkdir -p "${race_dir}" >/dev/null 2>&1 || return 1
+
+	for url in ${urls}; do
+		idx=$((idx + 1))
+		(
+			exec >/dev/null 2>&1
+			_out="${race_dir}/${idx}.out"
+			_pidf="${race_dir}/${idx}.pid"
+			env -i PATH="${PATH}" "${_curl_bin}" -q -4 --noproxy '*' --interface "if!${_wan_dev}" -fsS --connect-timeout 2 -m "${timeout}" "${url}" >"${_out}" 2>/dev/null &
+			_cpid=$!
+			printf '%s\n' "${_cpid}" >"${_pidf}"
+			wait "${_cpid}" 2>/dev/null || exit 1
+			_ip=$(tr -d '\r\n \t' <"${_out}" 2>/dev/null)
+			fss_wan_ipv4 "${_ip}" || exit 1
+			_ip=$(__valid_ip "${_ip}")
+			[ -n "${_ip}" ] || exit 1
+			printf '%s|%s\n' "${url}" "${_ip}" >"${race_dir}/${idx}.tmp"
+			mv -f "${race_dir}/${idx}.tmp" "${race_dir}/${idx}.ok"
+		) 8>&- 9>&- &
+		pids="${pids} $!"
+	done
+
+	usleep 1 >/dev/null 2>&1 && _has_usleep=1
+	if [ "${_has_usleep}" = "1" ]; then
+		_max_ticks=$((timeout * 20 + 10))
+	else
+		_max_ticks=$((timeout + 2))
+	fi
+
+	while [ "${_w}" -lt "${_max_ticks}" ]; do
+		for _f in "${race_dir}"/*.ok; do
+			if [ -s "${_f}" ]; then
+				IFS='|' read -r REMOTE_IP_OUT_SRC REMOTE_IP_OUT < "${_f}"
+				break 2
+			fi
+		done
+		_alive=0
+		for _p in ${pids}; do
+			if kill -0 "${_p}" 2>/dev/null; then
+				_alive=1
+				break
+			fi
+		done
+		if [ "${_alive}" = "0" ]; then
+			for _f in "${race_dir}"/*.ok; do
+				if [ -s "${_f}" ]; then
+					IFS='|' read -r REMOTE_IP_OUT_SRC REMOTE_IP_OUT < "${_f}"
+					break
+				fi
+			done
+			break
+		fi
+		if [ "${_has_usleep}" = "1" ]; then
+			usleep 50000 2>/dev/null || sleep 1
+		else
+			sleep 1
+		fi
+		_w=$((_w + 1))
+	done
+
+	for _f in "${race_dir}"/*.pid; do
+		if [ -s "${_f}" ]; then
+			read -r _cpid < "${_f}"
+			[ -n "${_cpid}" ] && kill "${_cpid}" >/dev/null 2>&1 || true
+		fi
+	done
+	for _p in ${pids}; do
+		kill "${_p}" >/dev/null 2>&1 || true
+	done
+	for _p in ${pids}; do
+		wait "${_p}" >/dev/null 2>&1 || true
+	done
+	rm -rf "${race_dir}" >/dev/null 2>&1
+	[ -n "${REMOTE_IP_OUT}" ]
+}
+
 check_chn_public_ip(){
 	echo_date "检测[公网出口IPV4地址]和[路由器WAN口IPV4地址]..."
 
@@ -574,28 +662,13 @@ check_chn_public_ip(){
 	fi
 
 	if [ -z "${REMOTE_IP_OUT}" ];then
-		echo_date "↪ 本地未获取到公网出口IPV4，尝试在线检测：ip.ddnsto.com"
-		REMOTE_IP_OUT_SRC="http://ip.ddnsto.com"
-		REMOTE_IP_OUT=$(detect_ip ${REMOTE_IP_OUT_SRC} 5 0)
-	fi
-
-	if [ -z "${REMOTE_IP_OUT}" ];then
-		echo_date "↪ 切换在线检测源：ip.clang.cn"
-		REMOTE_IP_OUT_SRC="https://ip.clang.cn"
-		REMOTE_IP_OUT=$(detect_ip ${REMOTE_IP_OUT_SRC} 5 0)
-	fi
-
-	if [ -z "${REMOTE_IP_OUT}" ];then
-		echo_date "↪ 切换在线检测源：whatismyip.akamai.com"
-		REMOTE_IP_OUT_SRC="whatismyip.akamai.com"
-		REMOTE_IP_OUT=$(detect_ip ${REMOTE_IP_OUT_SRC} 5 0)
-	fi
-
-	if [ -z "${REMOTE_IP_OUT}" ];then
-		echo_date "↪ 切换在线检测源：api.myip.com"
-		REMOTE_IP_OUT=$(fss_wan_curl 4 -fsS --connect-timeout 2 --max-time 5 https://api.myip.com 2>/dev/null | jq -r '.ip // empty')
-		fss_wan_ipv4 "$REMOTE_IP_OUT" || REMOTE_IP_OUT=""
-		REMOTE_IP_OUT_SRC="api.myip.com"
+		echo_date "↪ 本地未获取到公网出口IPV4，并发在线检测中..."
+		race_detect_chn_ip 4 \
+			"https://cdid.c-ctrip.com/model-poc2/h" \
+			"https://ip.3322.net" \
+			"https://myip.ipip.net/s" \
+			"https://ip.clang.cn" \
+			"http://whatismyip.akamai.com"
 	fi
 
 	if [ -z "${REMOTE_IP_OUT}" ];then
@@ -7350,7 +7423,7 @@ detect_ip(){
 	if [ "${METHOD}" == "0" ];then
 		# 检测国内ip
 		local IP
-		IP=$(fss_wan_curl 4 -fsS -m "$TIMEOUT" "$SUBJECT" 2>/dev/null) || return 1
+		IP=$(fss_wan_curl 4 -fsS --connect-timeout 2 -m "$TIMEOUT" "$SUBJECT" 2>/dev/null | tr -d '\r\n \t') || return 1
 		fss_wan_ipv4 "$IP" || return 1
 	elif [ "${METHOD}" == "1" ];then
 		# 检测代理ip
@@ -7368,7 +7441,9 @@ detect_ip(){
 check_frn_public_ip(){
 	echo_date "开始代理出口ip检测..."
 
+	local _use_socks=0
 	if fss_socks_listener >/dev/null; then
+		_use_socks=1
 		echo_date "检测方式1：socks5"
 	else
 		echo_date "检测方式2：透明代理"
@@ -7376,21 +7451,56 @@ check_frn_public_ip(){
 	
 	if [ -z "${REMOTE_IP_FRN}" ];then
 		local race_dir="/tmp/fss_frn_ip.$$"
-		local p1="" p2="" p3="" _w=0 _src="" _ip=""
+		local _curl_bin="/koolshare/bin/curl-fancyss" _ip_flag="-4"
+		local pids="" idx=0 url _w=0 _f _p _cpid _max_ticks _has_usleep=0 _alive
+		[ -x "${_curl_bin}" ] || _curl_bin="curl"
+		ipv6_proxy_enabled && _ip_flag=""
 		rm -rf "${race_dir}" >/dev/null 2>&1
 		mkdir -p "${race_dir}" >/dev/null 2>&1
-		( exec >/dev/null 2>&1; _ip=$(detect_ip "http://ip.sb" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "http://ip.sb" "${_ip}" > "${race_dir}/1.ok" ) 8>&- 9>&- & p1=$!
-		( exec >/dev/null 2>&1; _ip=$(detect_ip "https://icanhazip.com/" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://icanhazip.com/" "${_ip}" > "${race_dir}/2.ok" ) 8>&- 9>&- & p2=$!
-		( exec >/dev/null 2>&1; _ip=$(detect_ip "https://ipecho.net/plain" 4 1); [ -n "${_ip}" ] && printf '%s|%s\n' "https://ipecho.net/plain" "${_ip}" > "${race_dir}/3.ok" ) 8>&- 9>&- & p3=$!
-		while [ "${_w}" -lt 45 ]; do
-			for _f in "${race_dir}/1.ok" "${race_dir}/2.ok" "${race_dir}/3.ok"; do
+		for url in "http://ip.sb" "https://icanhazip.com/" "https://ipecho.net/plain"; do
+			idx=$((idx + 1))
+			(
+				exec >/dev/null 2>&1
+				_out="${race_dir}/${idx}.out"
+				_pidf="${race_dir}/${idx}.pid"
+				if [ "${_use_socks}" = "1" ]; then
+					env -i PATH="${PATH}" "${_curl_bin}" ${_ip_flag} -s -x socks5h://127.0.0.1:23456 -m 4 "${url}" >"${_out}" 2>/dev/null &
+				else
+					env -i PATH="${PATH}" "${_curl_bin}" ${_ip_flag} -s -m 4 "${url}" >"${_out}" 2>/dev/null &
+				fi
+				_cpid=$!
+				printf '%s\n' "${_cpid}" >"${_pidf}"
+				wait "${_cpid}" 2>/dev/null || exit 1
+				_raw=$(tr -d '\r\n \t' <"${_out}" 2>/dev/null)
+				_ip=$(__valid_ip "${_raw}")
+				[ -n "${_ip}" ] || exit 1
+				printf '%s|%s\n' "${url}" "${_ip}" >"${race_dir}/${idx}.tmp"
+				mv -f "${race_dir}/${idx}.tmp" "${race_dir}/${idx}.ok"
+			) 8>&- 9>&- &
+			pids="${pids} $!"
+		done
+		usleep 1 >/dev/null 2>&1 && _has_usleep=1
+		if [ "${_has_usleep}" = "1" ]; then
+			_max_ticks=90
+		else
+			_max_ticks=6
+		fi
+		while [ "${_w}" -lt "${_max_ticks}" ]; do
+			for _f in "${race_dir}"/*.ok; do
 				if [ -s "${_f}" ]; then
 					IFS='|' read -r REMOTE_IP_FRN_SRC REMOTE_IP_FRN < "${_f}"
 					break 2
 				fi
 			done
-			if ! kill -0 "${p1}" 2>/dev/null && ! kill -0 "${p2}" 2>/dev/null && ! kill -0 "${p3}" 2>/dev/null; then
-				for _f in "${race_dir}/1.ok" "${race_dir}/2.ok" "${race_dir}/3.ok"; do
+			_alive=0
+			for _p in ${pids}; do
+				if kill -0 "${_p}" 2>/dev/null; then
+					_alive=1
+					break
+				fi
+			done
+			if [ "${_alive}" = "0" ]; then
+				for _f in "${race_dir}"/*.ok; do
 					if [ -s "${_f}" ]; then
 						IFS='|' read -r REMOTE_IP_FRN_SRC REMOTE_IP_FRN < "${_f}"
 						break
@@ -7398,11 +7508,25 @@ check_frn_public_ip(){
 				done
 				break
 			fi
-			usleep 100000 2>/dev/null || sleep 1
+			if [ "${_has_usleep}" = "1" ]; then
+				usleep 50000 2>/dev/null || sleep 1
+			else
+				sleep 1
+			fi
 			_w=$((_w + 1))
 		done
-		kill "${p1}" "${p2}" "${p3}" >/dev/null 2>&1 || true
-		wait "${p1}" "${p2}" "${p3}" >/dev/null 2>&1 || true
+		for _f in "${race_dir}"/*.pid; do
+			if [ -s "${_f}" ]; then
+				read -r _cpid < "${_f}"
+				[ -n "${_cpid}" ] && kill "${_cpid}" >/dev/null 2>&1 || true
+			fi
+		done
+		for _p in ${pids}; do
+			kill "${_p}" >/dev/null 2>&1 || true
+		done
+		for _p in ${pids}; do
+			wait "${_p}" >/dev/null 2>&1 || true
+		done
 		rm -rf "${race_dir}" >/dev/null 2>&1
 	fi
 
