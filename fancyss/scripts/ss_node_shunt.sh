@@ -318,10 +318,24 @@ fss_shunt_export_ip_assets() {
 
 fss_shunt_export_runtime_base_rules() {
 	local geotool_bin=""
+	local stamp_file="/tmp/.fss_base_rules.stamp"
+	local cur_stamp="" saved_stamp=""
 	local plan_file="/tmp/fss_shunt_base_rules.plan.$$"
 
 	fss_shunt_dat_store_ready || return 1
+	cur_stamp="$(md5sum "${FSS_SHUNT_GEOSITE_FILE}" "${FSS_SHUNT_GEOIP_FILE}" 2>/dev/null | awk '{printf "%s%s", (NR>1 ? ":" : ""), $1} END{printf "\n"}')"
+	if [ -n "${cur_stamp}" ] && [ -s "${stamp_file}" ] && \
+		[ -s "${FSS_SHUNT_RUNTIME_CHNLIST_FILE}" ] && [ -s "${FSS_SHUNT_RUNTIME_GFWLIST_FILE}" ] && \
+		[ -s "/tmp/rotlist.txt" ] && [ -s "/tmp/block_list.txt" ] && \
+		[ -s "${FSS_SHUNT_RUNTIME_CHNROUTE4_FILE}" ] && [ -s "${FSS_SHUNT_RUNTIME_CHNROUTE6_FILE}" ]; then
+		IFS= read -r saved_stamp < "${stamp_file}" 2>/dev/null || saved_stamp=""
+		if [ "${saved_stamp}" = "${cur_stamp}" ]; then
+			return 0
+		fi
+	fi
+
 	geotool_bin="$(fss_shunt_pick_geotool)" || return 1
+	rm -f "${stamp_file}"
 
 	cat > "${plan_file}" <<-EOF
 		site|domain|cn|${FSS_SHUNT_RUNTIME_CHNLIST_FILE}
@@ -338,6 +352,9 @@ fss_shunt_export_runtime_base_rules() {
 		--plan "${plan_file}" >/dev/null 2>&1
 	local ret=$?
 	rm -f "${plan_file}"
+	if [ "${ret}" = "0" ] && [ -n "${cur_stamp}" ]; then
+		printf '%s\n' "${cur_stamp}" > "${stamp_file}.tmp.$$" && mv -f "${stamp_file}.tmp.$$" "${stamp_file}"
+	fi
 	return "${ret}"
 }
 

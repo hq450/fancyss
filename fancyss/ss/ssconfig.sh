@@ -527,21 +527,41 @@ sync_dns_ipv6_policy() {
 	fi
 }
 
+runtime_base_rules_stamp() {
+	local geosite_dat="$1"
+	local geoip_dat="$2"
+	md5sum "${geosite_dat}" "${geoip_dat}" 2>/dev/null | awk '{printf "%s%s", (NR>1 ? ":" : ""), $1} END{printf "\n"}'
+}
+
 ensure_runtime_base_rules() {
+	local geotool_bin="/koolshare/bin/geotool"
+	local geosite_dat="/koolshare/ss/rules_ng2/dat/geosite.dat"
+	local geoip_dat="/koolshare/ss/rules_ng2/dat/geoip.dat"
+	local stamp_file="/tmp/.fss_base_rules.stamp"
+	local cur_stamp="" saved_stamp=""
 	if [ "${FSS_RUNTIME_BASE_RULES_READY:-0}" = "1" ] && \
 		[ -s "/tmp/chnlist.txt" ] && [ -s "/tmp/gfwlist.txt" ] && \
 		[ -s "/tmp/rotlist.txt" ] && [ -s "/tmp/block_list.txt" ] && \
 		[ -s "/tmp/chnroute.txt" ] && [ -s "/tmp/chnroute6.txt" ]; then
 		return 0
 	fi
-	local geotool_bin="/koolshare/bin/geotool"
-	local geosite_dat="/koolshare/ss/rules_ng2/dat/geosite.dat"
-	local geoip_dat="/koolshare/ss/rules_ng2/dat/geoip.dat"
-	local plan_file="/tmp/fss_base_rules.plan.$$"
 	if [ ! -x "${geotool_bin}" ] || [ ! -s "${geosite_dat}" ] || [ ! -s "${geoip_dat}" ]; then
 		echo_date "缺少 geotool 或 rules_ng2 geodata 文件，无法导出基础规则！"
 		return 1
 	fi
+	cur_stamp="$(runtime_base_rules_stamp "${geosite_dat}" "${geoip_dat}")"
+	if [ -n "${cur_stamp}" ] && [ -s "${stamp_file}" ] && \
+		[ -s "/tmp/chnlist.txt" ] && [ -s "/tmp/gfwlist.txt" ] && \
+		[ -s "/tmp/rotlist.txt" ] && [ -s "/tmp/block_list.txt" ] && \
+		[ -s "/tmp/chnroute.txt" ] && [ -s "/tmp/chnroute6.txt" ]; then
+		IFS= read -r saved_stamp < "${stamp_file}" 2>/dev/null || saved_stamp=""
+		if [ "${saved_stamp}" = "${cur_stamp}" ]; then
+			FSS_RUNTIME_BASE_RULES_READY="1"
+			return 0
+		fi
+	fi
+	rm -f "${stamp_file}"
+	local plan_file="/tmp/fss_base_rules.plan.$$"
 	cat > "${plan_file}" <<-EOF
 		site|domain|cn|/tmp/chnlist.txt
 		site|domain|gfw|/tmp/gfwlist.txt
@@ -554,6 +574,9 @@ ensure_runtime_base_rules() {
 	local ret=$?
 	rm -f "${plan_file}"
 	if [ "${ret}" = "0" ]; then
+		if [ -n "${cur_stamp}" ]; then
+			printf '%s\n' "${cur_stamp}" > "${stamp_file}.tmp.$$" && mv -f "${stamp_file}.tmp.$$" "${stamp_file}"
+		fi
 		FSS_RUNTIME_BASE_RULES_READY="1"
 		return 0
 	fi
@@ -1302,6 +1325,7 @@ rewrite_xray_like_outbound_server() {
 # ================================= ss stop ===============================
 
 restore_conf() {
+	local clean_base_rules="${1:-0}"
 	echo_date "删除fancyss相关的名单配置文件..."
 	rm -f /jffs/configs/dnsmasq.d/custom.conf
 	rm -f /jffs/configs/dnsmasq.d/ss_host.conf
@@ -1311,13 +1335,18 @@ restore_conf() {
 	rm -f /jffs/scripts/dnsmasq-sdn.postconf
 	rm -f /tmp/custom.conf
 	rm -f /tmp/ss_host.conf
-	rm -f /tmp/gfwlist.txt
-	rm -f /tmp/chnlist.txt
 	rm -f /tmp/ss_node_domains.txt
 	rm -f /tmp/black_list.txt
 	rm -f /tmp/white_list.txt
-	rm -f /tmp/block_list.txt
-	rm -f /tmp/rotlist.txt
+	if [ "${clean_base_rules}" = "1" ]; then
+		rm -f /tmp/gfwlist.txt
+		rm -f /tmp/chnlist.txt
+		rm -f /tmp/block_list.txt
+		rm -f /tmp/rotlist.txt
+		rm -f /tmp/chnroute.txt
+		rm -f /tmp/chnroute6.txt
+		rm -f /tmp/.fss_base_rules.stamp
+	fi
 	FSS_RUNTIME_BASE_RULES_READY="0"
 
 	if [ -z "${WEB_ACTION}" ]; then
@@ -7607,7 +7636,7 @@ disable_ss() {
 	kill_process
 	remove_ss_trigger_job
 	remove_ss_reboot_job
-	restore_conf
+	restore_conf 1
 	restart_dnsmasq
 	flush_iptables
 	flush_ipset
