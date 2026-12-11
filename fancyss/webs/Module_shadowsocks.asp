@@ -15406,7 +15406,7 @@ var RULE_SITE_LABELS = {
 	"openai": "OpenAI / ChatGPT",
 	"paypal": "PayPal 跨境支付",
 	"primevideo": "Amazon Prime Video",
-	"pubg": "绝地求生海外服 (PUBG / 手游国际服)",
+	"pubg": "绝地求生海外服 (PUBG / 手游国际服，建议走代理)",
 	"scholar": "海外学术科研",
 	"social-media": "海外社交平台",
 	"spotify": "Spotify",

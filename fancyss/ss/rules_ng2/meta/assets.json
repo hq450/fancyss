@@ -414,14 +414,6 @@
           "type": "local_gzip_domain_suffix",
           "path": "rules_ng/chnlist.gz"
         }
-      ],
-      "exclude": [
-        "domain:amsoveasea.com",
-        "domain:gpubgm.com",
-        "domain:igamecj.com",
-        "domain:intlgame.com",
-        "domain:levelinfinite.com",
-        "domain:midasbuy.com"
       ]
     },
     {
