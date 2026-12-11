@@ -30,7 +30,6 @@
 | **P1** | **自研 Zig 工具多合一合并瘦身** | 将 `node-tool`、`sub-tool`、`webtest-tool`、`status-tool`、`geotool` 等按 BusyBox multi-call 方式从源码合并为单一多入口二进制（配合软链分发），共用 Zig stdlib 与基础代码进一步压缩安装包与 `/jffs` 占用（3.6.2 瘦身阶段已讨论暂缓，留待后续集中实施） | 3.6.2 瘦身评估（待独立立项） |
 | **P2** | **节点列表按来源分 Tab** | 前端节点管理按「手动节点 / 各订阅机场」拆 Tab 浏览，提升数百节点时的管理效率 | [节点列表分 Tab](./future_todo_node_list_source_tabs.md) |
 | **P2** | **SSEP 订阅会话加密** | 面向订阅拉取链路的会话加密协议草案（当前仅规划，尚未实施） | [SSEP 落地计划](./future_todo_subscription_session_encryption.md) |
-| **P2** | **全面移除节点服务器预解析（收尾核查）** | 核查各协议启动路径中是否仍有残留的启动前硬编码预解析 IP 逻辑，统一收口为动态解析 + `ignlist` 防回环 | [移除预解析计划](./future_todo_remove_preresolve.md) |
 
 ---
 
@@ -60,8 +59,8 @@
 | [future_todo_node_list_source_tabs.md](./future_todo_node_list_source_tabs.md) | 待办（规划中） | 节点列表按来源分 Tab |
 | [future_todo_subscription_session_encryption.md](./future_todo_subscription_session_encryption.md) | 待办（规划中） | SSEP 订阅会话加密 |
 | [future_todo_xray_dns_startup_refactor.md](./future_todo_xray_dns_startup_refactor.md) | 待办（远期） | 结合 Xray DNS 重构启动链 |
-| [future_todo_remove_preresolve.md](./future_todo_remove_preresolve.md) | 部分落地 | 大部分场景已动态解析，待核查历史遗留 |
-| [future_todo_node_tool.md](./future_todo_node_tool.md) | 已基本落地 | `node-tool` 已演进至 v0.1.32，覆盖列表/分流/测速/缓存/链式校验 |
+| [future_todo_remove_preresolve.md](./future_todo_remove_preresolve.md) | 已完成收口 | `3.6.3` 已补齐机场专属 DNS 分组 `ignlist` 写入、XDRIVE/Hysteria/WireGuard JSON 域名提取、分流模式 DNS 预启动并清理残留预解析空壳 |
+| [future_todo_node_tool.md](./future_todo_node_tool.md) | 已基本落地 | `node-tool` 已演进至 v0.1.33，覆盖列表/分流/测速/缓存/链式校验/全协议域名提取 |
 | [future_todo_node_identity.md](./future_todo_node_identity.md) | 已基本落地 | `schema2` + 节点身份与分流/链式引用对齐已上线 |
 | [future_todo_status_tool_evolution.md](./future_todo_status_tool_evolution.md) | 已基本落地 | `status-tool` 已演进至 v0.1.6，覆盖国内外 IPv4/IPv6 探测 |
 | [future_todo_zig_tools.md](./future_todo_zig_tools.md) | 已基本落地 | `geotool`/`xapi-tool`/`node-tool`/`sub-tool`/`webtest-tool`/`status-tool` 均已落地 |

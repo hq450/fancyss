@@ -1073,10 +1073,6 @@ normalize_server_resolv_mode() {
 	dbus remove ss_basic_lastru
 }
 
-server_resolv_mode_is_dynamic() {
-	return 0
-}
-
 clear_current_node_server_ip() {
 	unset CURRENT_NODE_SERVER_RESOLVED_IP
 	unset CURRENT_NODE_SERVER_RESOLVED_HOST
@@ -1131,23 +1127,67 @@ extract_xray_like_server_field_from_json_text() {
 	local field="$2"
 
 	printf '%s' "${json_text}" | run jq -r --arg field "${field}" '
+		def text($v):
+			if $v == null then ""
+			elif ($v | type) == "string" then $v
+			else ($v | tostring)
+			end;
+		def split_host_port($raw):
+			($raw // "") as $s
+			| if $s == "" then ["", ""]
+			  elif ($s | startswith("[")) then
+				[
+					(try ($s | capture("^\\[(?<host>[^\\]]+)\\](?::.*)?$").host) catch ""),
+					(try ($s | capture("^\\[[^\\]]+\\]:(?<port>.*)$").port) catch "")
+				]
+			  elif ($s | contains(":")) then
+				[
+					($s | sub(":.*$"; "")),
+					(try ($s | capture(":(?<port>[^:]*)$").port) catch "")
+				]
+			  else [$s, ""]
+			  end;
+		def url_host_port($raw):
+			($raw // "") as $s
+			| if ($s | test("^https?://"; "i")) then
+				($s | sub("^https?://"; ""; "i") | sub("[/?#].*$"; "") | sub("^.*@"; "")) as $auth
+				| split_host_port($auth)
+			  else ["", ""]
+			  end;
+		def is_loopback($h):
+			($h == "" or $h == "127.0.0.1" or $h == "::1" or $h == "localhost");
+		def xdrive_primary_host_port($ob):
+			($ob.streamSettings.xdriveSettings // {}) as $xd
+			| [
+				$xd.s3.endpoint,
+				$xd.template.put.url,
+				$xd.template.get.url,
+				$xd.template.delete.url,
+				$xd.template.list.url,
+				$xd.template.auth.tokenUrl
+			  ]
+			| map(select(type == "string" and length > 0) | url_host_port(.))
+			| map(select(.[0] != "" and ((.[0] | contains("{")) | not)))
+			| (.[0] // ["", ""]);
 		(.outbound // (.outbounds[0] // {})) as $ob
 		| ($ob.protocol // "") as $protocol
-		| if ($protocol == "vmess" or $protocol == "vless") then
-			if $field == "host" then
-				($ob.settings.vnext[0].address // "")
-			else
-				(($ob.settings.vnext[0].port // "") | tostring)
-			end
-		elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
-			if $field == "host" then
-				($ob.settings.servers[0].address // "")
-			else
-				(($ob.settings.servers[0].port // "") | tostring)
-			end
-		else
-			""
-		end
+		| (if ($protocol == "vmess" or $protocol == "vless") then
+			[text($ob.settings.vnext[0].address), text($ob.settings.vnext[0].port)] as $hp
+			| if is_loopback($hp[0]) and (($ob.streamSettings.network // "") == "xdrive" or (($ob.streamSettings.xdriveSettings | type) == "object")) then
+				xdrive_primary_host_port($ob) as $xdhp
+				| if $xdhp[0] != "" then [$xdhp[0], (if $xdhp[1] != "" then $xdhp[1] else $hp[1] end)] else $hp end
+			  else $hp
+			  end
+		   elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
+			[text($ob.settings.servers[0].address), text($ob.settings.servers[0].port)]
+		   elif ($protocol == "hysteria") then
+			[text($ob.settings.address), text($ob.settings.port)]
+		   elif ($protocol == "wireguard") then
+			split_host_port(text($ob.settings.peers[0].endpoint))
+		   else
+			["", ""]
+		   end) as $res
+		| if $field == "host" then $res[0] else $res[1] end
 	' 2>/dev/null
 }
 
@@ -1292,34 +1332,19 @@ refresh_current_node_server_ip_runtime() {
 }
 
 should_bootstrap_dns_before_proxy() {
-	[ -n "${ss_basic_server_orig}" ] || return 1
-	[ -n "$(is_domain "${ss_basic_server_orig}")" ] || return 1
-	return 0
-}
-
-rewrite_xray_like_outbound_server() {
-	local config_file="$1"
-	local target_addr="$2"
-	local tmp_file="${config_file}.server"
-	local protocol=""
-
-	[ -f "${config_file}" ] || return 1
-	[ -n "${target_addr}" ] || return 0
-
-	protocol=$(cat "${config_file}" | run jq -r '.outbounds[0].protocol // empty' 2>/dev/null)
-	case "${protocol}" in
-	vmess|vless)
-		cat "${config_file}" | run jq --arg addr "${target_addr}" '.outbounds[0].settings.vnext[0].address = $addr' > "${tmp_file}" || return 1
-		;;
-	socks|shadowsocks|trojan)
-		cat "${config_file}" | run jq --arg addr "${target_addr}" '.outbounds[0].settings.servers[0].address = $addr' > "${tmp_file}" || return 1
-		;;
-	*)
+	if [ -n "${ss_basic_server_orig}" ] && [ -n "$(is_domain "${ss_basic_server_orig}")" ]; then
 		return 0
-		;;
-	esac
-
-	mv -f "${tmp_file}" "${config_file}"
+	fi
+	if [ "${ss_basic_mode}" = "7" ]; then
+		if [ -s /tmp/ss_node_domains.txt ]; then
+			return 0
+		fi
+		local _airport_dom_file=""
+		for _airport_dom_file in /tmp/ss_node_domains_airport_*.txt; do
+			[ -s "${_airport_dom_file}" ] && return 0
+		done
+	fi
+	return 1
 }
 
 # ================================= ss stop ===============================
@@ -2171,7 +2196,7 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
 		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
 		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn" >> "${outfile}"
-		[ -s "${airport_domain_file}" ] && echo "domain-rules /domain-set:${airport_group}/ -c none -n ${airport_group}" >> "${outfile}"
+		[ -s "${airport_domain_file}" ] && echo "domain-rules /domain-set:${airport_group}/ -p #4:ignlist,#6:ignlist6 -c none -n ${airport_group}" >> "${outfile}"
 	done <<-EOF
 $(fss_airport_special_iter_active_tsv 2>/dev/null)
 	EOF
@@ -2967,6 +2992,7 @@ chinadns_append_airport_groups() {
 				group airport_${idx}
 				group-dnl ${airport_domain_file}
 				group-upstream ${native_list}
+				group-ipset ignlist,ignlist6
 
 			EOF
 		elif [ "${sidecar_has}" = "1" ] && [ -s "${sidecar_file}" ]; then
@@ -2977,6 +3003,7 @@ chinadns_append_airport_groups() {
 				group airport_${idx}
 				group-dnl ${airport_domain_file}
 				group-upstream udp://127.0.0.1#${sidecar_port}
+				group-ipset ignlist,ignlist6
 
 			EOF
 			sidecar_port=$((sidecar_port + 1))
@@ -4274,9 +4301,6 @@ creat_vmess_json() {
 		echo_date "解析${VCORE_NAME}配置文件..."
 		echo ${TEMPLATE} | run jq --argjson args "$OUTBOUNDS" '. + {outbounds: [$args]}' >"$VMESS_CONFIG_FILE"
 		echo_date "${VCORE_NAME}配置文件写入成功到$VMESS_CONFIG_FILE"
-		if [ -n "${ss_basic_server}" ];then
-			rewrite_xray_like_outbound_server "${VMESS_CONFIG_FILE}" "${ss_basic_server}"
-		fi
 		if ! append_xray_dns_relay_inbounds "${VMESS_CONFIG_FILE}"; then
 			echo_date "错误：追加DNS UDP relay入口到${VCORE_NAME}配置文件失败！"
 			close_in_five flag
@@ -4849,9 +4873,6 @@ ${xray_user_json}
 		echo_date "解析Xray配置文件..."
 		echo ${TEMPLATE} | run jq --argjson args "$OUTBOUNDS" '. + {outbounds: [$args]}' >"${VLESS_CONFIG_FILE}"
 		echo_date "Xray配置文件写入成功到${VLESS_CONFIG_FILE}"
-		if [ -n "${ss_basic_server}" ];then
-			rewrite_xray_like_outbound_server "${VLESS_CONFIG_FILE}" "${ss_basic_server}"
-		fi
 		if ! append_xray_dns_relay_inbounds "${VLESS_CONFIG_FILE}"; then
 			echo_date "错误：追加DNS UDP relay入口到Xray配置文件失败！"
 			close_in_five flag
@@ -7705,7 +7726,7 @@ apply_ss() {
 		) 8>&- 9>&- &
 		async_airport_pid=$!
 	fi
-	if should_bootstrap_dns_before_proxy; then
+	if [ -n "${ss_basic_server_orig}" ] && [ -n "$(is_domain "${ss_basic_server_orig}")" ]; then
 		(
 			local direct_dns="${ISP_DNS1:-}"
 			[ -n "${direct_dns}" ] || direct_dns="223.5.5.5"
@@ -7768,7 +7789,7 @@ apply_ss() {
 			wait "${async_ip_pid}" >/dev/null 2>&1 || true
 			async_ip_pid=""
 		fi
-		if [ ! -s "${async_ip_file}" ]; then
+		if [ ! -s "${async_ip_file}" ] && [ -n "${ss_basic_server_orig}" ] && [ -n "$(is_domain "${ss_basic_server_orig}")" ]; then
 			(
 				if refresh_current_node_server_ip_runtime >"${async_ip_file}.log" 2>&1; then
 					printf '%s\n' "${CURRENT_NODE_SERVER_RESOLVED_IP}" >"${async_ip_file}"

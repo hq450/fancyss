@@ -2856,7 +2856,6 @@ wt_show_current_group_preview() {
 wt_ensure_node_direct_dns_ready() {
 	local dns_plan=""
 
-	wt_server_resolv_mode_is_dynamic || return 0
 	fss_refresh_node_direct_cache >/dev/null 2>&1 || return 1
 	if ! fss_node_direct_cache_differs_from_runtime; then
 		return 0
@@ -2880,7 +2879,6 @@ refresh_node_direct_after_schema2_change() {
 	local dns_plan=""
 
 	fss_refresh_node_direct_cache >/dev/null 2>&1 || return 1
-	wt_server_resolv_mode_is_dynamic || return 0
 	if ! fss_node_direct_cache_differs_from_runtime; then
 		return 0
 	fi
@@ -3753,7 +3751,6 @@ start_webtest(){
 	trap 'wt_batch_signal_handler' HUP INT TERM
 	trap 'wt_batch_exit_guard' EXIT
 	WT_SINGLE=0
-	WT_SKIP_DNS=0
 	WT_PREVIEW_READY=0
 	WT_GROUP_ORDER_PREPARED=0
 	WT_GROUP_CURRENT_TAG=""
@@ -4033,10 +4030,7 @@ test_07_sr(){
 	while read -r nu
 	do
 		[ -n "${nu}" ] || continue
-		_server_ip=$(_get_server_ip "$(wt_node_get server ${nu})")
-		if [ -z "${_server_ip}" ];then
-			_server_ip=$(wt_node_get server ${nu})
-		fi
+		_server_ip=$(wt_node_get server ${nu})
 		socks5_port=$(wt_get_reserved_port)
 		[ -n "${socks5_port}" ] || {
 			echo -en "${nu}>failed\n" >>${TMP2}/results/${nu}.txt
@@ -4665,10 +4659,7 @@ creat_trojan_json(){
 		local trojan_ai="1"
 	fi
 	local trojan_tfo=$(wt_node_get trojan_tfo ${nu})
-	local _server_ip=$(_get_server_ip ${trojan_server})
-	if [ -z "${_server_ip}" ];then
-		_server_ip=${trojan_server}
-	fi
+	local _server_ip="${trojan_server}"
 
 	
 	# outbounds area
@@ -4751,13 +4742,7 @@ creat_hy2_yaml(){
 		local hy2_sni="$(wt_node_get hy2_sni ${nu})"
 	fi
 
-	local _server_ip=$(_get_server_ip $(wt_node_get hy2_server ${nu}))
-	if [ -z "${_server_ip}" ];then
-		# use domain
-		_server_ip=$(wt_node_get hy2_server ${nu})
-		#echo -en "${nu}:\t解析失败！\n"
-		#continue
-	fi
+	local _server_ip=$(wt_node_get hy2_server ${nu})
 
 	cat >> ${TMP2}/conf_${mark}/${nu}.yaml <<-EOF
 		server: ${_server_ip}:$(wt_node_get hy2_port ${nu})
@@ -4823,7 +4808,6 @@ single_test_node(){
 	fi
 
 	WT_SINGLE=1
-	WT_SKIP_DNS=0
 	WT_SINGLE_FINALIZED=0
 	WT_SINGLE_TARGET_NODE="${test_node}"
 	echo "$$" > "${WT_SINGLE_LOCK}"
@@ -5144,45 +5128,12 @@ update_single_backup(){
 	wt_finalize_single_result "$1" "failed"
 }
 
-_get_server_ip() {
-	local SERVER_IP
-	if [ "${WT_SKIP_DNS}" = "1" ];then
-		SERVER_IP=$(__valid_ip $1)
-		if [ -n "${SERVER_IP}" ]; then
-			echo $SERVER_IP
-		else
-			echo ""
-		fi
-		return 0
-	fi
-	local domain1=$(echo "$1" | grep -E "^https://|^http://|/")
-	local domain2=$(echo "$1" | grep -E "\.")
-	if [ -n "${domain1}" -o -z "${domain2}" ]; then
-		echo "$1 不是域名也不是ip" >>${TMP2}/webtest_log.txt
-		echo ""
-		return 2
-	fi
-
-	SERVER_IP=$(__valid_ip $1)
-	if [ -n "${SERVER_IP}" ]; then
-		echo "$1 已经是ip，跳过解析！" >>${TMP2}/webtest_log.txt
-		echo $SERVER_IP
-		return 0
-	fi
-
-	echo ""
-	return 1
-}
-
 wt_build_tuic_runtime_json() {
 	local node_id="$1"
 	local local_addr="$2"
 	local out_file="$3"
 	local config_mode="$4"
 	local raw_json=""
-	local relay_server_raw=""
-	local relay_host=""
-	local relay_ip=""
 
 	[ -n "${node_id}" ] || return 1
 	[ -n "${local_addr}" ] || return 1
@@ -5190,16 +5141,8 @@ wt_build_tuic_runtime_json() {
 
 	raw_json=$(wt_node_get tuic_json "${node_id}" | base64_decode 2>/dev/null)
 	[ -n "${raw_json}" ] || return 1
-	relay_server_raw=$(printf '%s' "${raw_json}" | run jq -er '.server // .relay.server') || return 1
-	{
-		read -r relay_host
-		read -r _
-	} <<-EOF
-	$(fss_extract_tuic_server_host_port "${relay_server_raw}")
-	EOF
-	relay_ip=$(_get_server_ip "${relay_host}")
 
-	(umask 077; printf '%s' "${raw_json}" | fss_build_tuic_runtime_json "${local_addr}" "${relay_ip}" "${config_mode}" "" >"${out_file}")
+	(umask 077; printf '%s' "${raw_json}" | fss_build_tuic_runtime_json "${local_addr}" "" "${config_mode}" "" >"${out_file}")
 }
 
 wait_program(){

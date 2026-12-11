@@ -3200,23 +3200,67 @@ fss_extract_xray_like_server_field_from_json_text() {
 	local field="$2"
 
 	printf '%s' "${json_text}" | jq -r --arg field "${field}" '
+		def text($v):
+			if $v == null then ""
+			elif ($v | type) == "string" then $v
+			else ($v | tostring)
+			end;
+		def split_host_port($raw):
+			($raw // "") as $s
+			| if $s == "" then ["", ""]
+			  elif ($s | startswith("[")) then
+				[
+					(try ($s | capture("^\\[(?<host>[^\\]]+)\\](?::.*)?$").host) catch ""),
+					(try ($s | capture("^\\[[^\\]]+\\]:(?<port>.*)$").port) catch "")
+				]
+			  elif ($s | contains(":")) then
+				[
+					($s | sub(":.*$"; "")),
+					(try ($s | capture(":(?<port>[^:]*)$").port) catch "")
+				]
+			  else [$s, ""]
+			  end;
+		def url_host_port($raw):
+			($raw // "") as $s
+			| if ($s | test("^https?://"; "i")) then
+				($s | sub("^https?://"; ""; "i") | sub("[/?#].*$"; "") | sub("^.*@"; "")) as $auth
+				| split_host_port($auth)
+			  else ["", ""]
+			  end;
+		def is_loopback($h):
+			($h == "" or $h == "127.0.0.1" or $h == "::1" or $h == "localhost");
+		def xdrive_primary_host_port($ob):
+			($ob.streamSettings.xdriveSettings // {}) as $xd
+			| [
+				$xd.s3.endpoint,
+				$xd.template.put.url,
+				$xd.template.get.url,
+				$xd.template.delete.url,
+				$xd.template.list.url,
+				$xd.template.auth.tokenUrl
+			  ]
+			| map(select(type == "string" and length > 0) | url_host_port(.))
+			| map(select(.[0] != "" and ((.[0] | contains("{")) | not)))
+			| (.[0] // ["", ""]);
 		(.outbound // (.outbounds[0] // {})) as $ob
 		| ($ob.protocol // "") as $protocol
-		| if ($protocol == "vmess" or $protocol == "vless") then
-			if $field == "host" then
-				($ob.settings.vnext[0].address // "")
-			else
-				(($ob.settings.vnext[0].port // "") | tostring)
-			end
-		elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
-			if $field == "host" then
-				($ob.settings.servers[0].address // "")
-			else
-				(($ob.settings.servers[0].port // "") | tostring)
-			end
-		else
-			""
-		end
+		| (if ($protocol == "vmess" or $protocol == "vless") then
+			[text($ob.settings.vnext[0].address), text($ob.settings.vnext[0].port)] as $hp
+			| if is_loopback($hp[0]) and (($ob.streamSettings.network // "") == "xdrive" or (($ob.streamSettings.xdriveSettings | type) == "object")) then
+				xdrive_primary_host_port($ob) as $xdhp
+				| if $xdhp[0] != "" then [$xdhp[0], (if $xdhp[1] != "" then $xdhp[1] else $hp[1] end)] else $hp end
+			  else $hp
+			  end
+		   elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
+			[text($ob.settings.servers[0].address), text($ob.settings.servers[0].port)]
+		   elif ($protocol == "hysteria") then
+			[text($ob.settings.address), text($ob.settings.port)]
+		   elif ($protocol == "wireguard") then
+			split_host_port(text($ob.settings.peers[0].endpoint))
+		   else
+			["", ""]
+		   end) as $res
+		| if $field == "host" then $res[0] else $res[1] end
 	' 2>/dev/null
 }
 
@@ -3244,6 +3288,43 @@ fss_node_json_server_host_port() {
 			else
 				(try ($raw | fromjson) catch {})
 			end;
+		def split_host_port($raw):
+			($raw // "") as $s
+			| if $s == "" then ["", ""]
+			  elif ($s | startswith("[")) then
+				[
+					(try ($s | capture("^\\[(?<host>[^\\]]+)\\](?::.*)?$").host) catch ""),
+					(try ($s | capture("^\\[[^\\]]+\\]:(?<port>.*)$").port) catch "")
+				]
+			  elif ($s | contains(":")) then
+				[
+					($s | sub(":.*$"; "")),
+					(try ($s | capture(":(?<port>[^:]*)$").port) catch "")
+				]
+			  else [$s, ""]
+			  end;
+		def url_host_port($raw):
+			($raw // "") as $s
+			| if ($s | test("^https?://"; "i")) then
+				($s | sub("^https?://"; ""; "i") | sub("[/?#].*$"; "") | sub("^.*@"; "")) as $auth
+				| split_host_port($auth)
+			  else ["", ""]
+			  end;
+		def is_loopback($h):
+			($h == "" or $h == "127.0.0.1" or $h == "::1" or $h == "localhost");
+		def xdrive_primary_host_port($ob):
+			($ob.streamSettings.xdriveSettings // {}) as $xd
+			| [
+				$xd.s3.endpoint,
+				$xd.template.put.url,
+				$xd.template.get.url,
+				$xd.template.delete.url,
+				$xd.template.list.url,
+				$xd.template.auth.tokenUrl
+			  ]
+			| map(select(type == "string" and length > 0) | url_host_port(.))
+			| map(select(.[0] != "" and ((.[0] | contains("{")) | not)))
+			| (.[0] // ["", ""]);
 		def xray_like_host_port($cfg):
 			($cfg.outbound // ($cfg.outbounds[0] // {})) as $ob
 			| ($ob.protocol // "") as $protocol
@@ -3251,12 +3332,25 @@ fss_node_json_server_host_port() {
 				[
 					text($ob.settings.vnext[0].address),
 					text($ob.settings.vnext[0].port)
-				]
+				] as $hp
+				| if is_loopback($hp[0]) and (($ob.streamSettings.network // "") == "xdrive" or (($ob.streamSettings.xdriveSettings | type) == "object")) then
+					xdrive_primary_host_port($ob) as $xdhp
+					| if $xdhp[0] != "" then [$xdhp[0], (if $xdhp[1] != "" then $xdhp[1] else $hp[1] end)] else $hp end
+				  else
+					$hp
+				  end
 			elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
 				[
 					text($ob.settings.servers[0].address),
 					text($ob.settings.servers[0].port)
 				]
+			elif ($protocol == "hysteria") then
+				[
+					text($ob.settings.address),
+					text($ob.settings.port)
+				]
+			elif ($protocol == "wireguard") then
+				split_host_port(text($ob.settings.peers[0].endpoint))
 			else
 				["", ""]
 			end;
@@ -3407,6 +3501,10 @@ fss_get_node_server_host_port() {
 		host="$(fss_get_node_field_plain "${node_id}" "hy2_server")"
 		port="$(fss_get_node_field_plain "${node_id}" "hy2_port")"
 		;;
+	9)
+		host="$(fss_get_node_field_plain "${node_id}" "anytls_server")"
+		port="$(fss_get_node_field_plain "${node_id}" "anytls_port")"
+		;;
 	*)
 		host="$(fss_get_node_field_plain "${node_id}" "server")"
 		port="$(fss_get_node_field_plain "${node_id}" "port")"
@@ -3459,16 +3557,46 @@ fss_list_node_server_domains_v2_fast() {
 			else
 				(try fromjson catch {})
 			end;
-		def xray_like_host($root):
+		def split_host($raw):
+			($raw // "") as $s
+			| if $s == "" then ""
+			  elif ($s | startswith("[")) then
+				(try ($s | capture("^\\[(?<host>[^\\]]+)\\](?::.*)?$").host) catch "")
+			  else
+				($s | sub(":.*$"; ""))
+			  end;
+		def url_host($raw):
+			($raw // "") as $s
+			| if ($s | test("^https?://"; "i")) then
+				($s | sub("^https?://"; ""; "i") | sub("[/?#].*$"; "") | sub("^.*@"; "") | split_host(.))
+			  else ""
+			  end;
+		def xray_like_hosts($root):
 			($root.outbound // ($root.outbounds[0] // {})) as $ob
 			| ($ob.protocol // "") as $protocol
-			| if ($protocol == "vmess" or $protocol == "vless") then
-				($ob.settings.vnext[0].address // "")
-			elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
-				($ob.settings.servers[0].address // "")
-			else
-				""
-			end;
+			| [
+				if ($protocol == "vmess" or $protocol == "vless") then
+					($ob.settings.vnext[0].address // "")
+				elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
+					($ob.settings.servers[0].address // "")
+				elif ($protocol == "hysteria") then
+					($ob.settings.address // "")
+				elif ($protocol == "wireguard") then
+					(($ob.settings.peers // [])[] | split_host(.endpoint // ""))
+				else
+					empty
+				end,
+				if (($ob.streamSettings.network // "") == "xdrive" or (($ob.streamSettings.xdriveSettings | type) == "object")) then
+					($ob.streamSettings.xdriveSettings // {}) as $xd
+					| ($xd.s3.endpoint, $xd.template.put.url, $xd.template.get.url, $xd.template.delete.url, $xd.template.list.url, $xd.template.auth.tokenUrl)
+					| select(type == "string" and length > 0)
+					| url_host(.)
+				else
+					empty
+				end
+			  ]
+			| .[]
+			| select(type == "string" and length > 0);
 		def tuic_host:
 			if . == "" then
 				""
@@ -3493,13 +3621,13 @@ fss_list_node_server_domains_v2_fast() {
 			""
 		elif $type == "3" then
 			if (.v2ray_use_json // "0") == "1" then
-				(.v2ray_json | parse_embedded_json | xray_like_host(.))
+				(.v2ray_json | parse_embedded_json | xray_like_hosts(.))
 			else
 				(.server // "")
 			end
 		elif $type == "4" then
 			if (.xray_use_json // "0") == "1" then
-				(.xray_json | parse_embedded_json | xray_like_host(.))
+				(.xray_json | parse_embedded_json | xray_like_hosts(.))
 			else
 				(.server // "")
 			end
