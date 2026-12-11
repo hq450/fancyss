@@ -7,7 +7,7 @@ type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 [ -f "${KSROOT}/scripts/base.sh" ] && source ${KSROOT}/scripts/base.sh
 . "${FSS_INSTALL_SCRIPTS:-$KSROOT/scripts}/ss_log.sh"
 
-FSS_WEBTEST_CACHE_GEN_REV="20261210_hy2_fm_udphop"
+FSS_WEBTEST_CACHE_GEN_REV="20261211_hy2_udphop_last"
 
 # simple-obfs HTTP requires an Upgrade request even though the payload is a
 # Shadowsocks TCP stream. This is Xray's HTTP header, not a WebSocket transport.

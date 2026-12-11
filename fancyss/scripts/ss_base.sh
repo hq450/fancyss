@@ -584,7 +584,8 @@ fss_xray_apply_hy2_finalmask(){
 				if $over.udp == null then []
 				else merge_udp($base.udp // []; $over.udp)
 				end
-			  else ($base.udp // []) end) as $merged_udp
+			  else ($base.udp // []) end) as $raw_udp
+			| ([$raw_udp[] | select((.type // "") != "udphop")] + [$raw_udp[] | select((.type // "") == "udphop")]) as $merged_udp
 			| ($merged_other
 				+ (if ($merged_udp | length) > 0 then {udp: $merged_udp} else {} end)
 				+ (if ($merged_qp | length) > 0 then {quicParams: $merged_qp} else {} end)
@@ -622,12 +623,15 @@ fss_xray_update_runtime_config(){
 					.settings.port = ($ports | split(",")[0] | split("-")[0] | tonumber)
 				else . end
 				| if (.streamSettings.finalmask.udp // [] | any(.type == "udphop")) then . else
-					.streamSettings.finalmask.udp = ([{
+					.streamSettings.finalmask.udp = ((.streamSettings.finalmask.udp // []) + [{
 						type: "udphop",
 						settings: {mode: "intervalLocal,intervalRemote", remotePorts: $ports, interval: ($hop.interval // 30)}
-					}] + (.streamSettings.finalmask.udp // []))
+					}])
 				  end
-			  end;
+			  end
+			| if ((.streamSettings.finalmask.udp // []) | type == "array" and length > 1) then
+				.streamSettings.finalmask.udp |= ([.[] | select((.type // "") != "udphop")] + [.[] | select((.type // "") == "udphop")])
+			  else . end;
 		.outbounds |= map(
 			if .protocol == "shadowsocks" then
 				del(.settings.uot, .settings.uotVersion, .settings.servers[]?.uot, .settings.servers[]?.uotVersion)

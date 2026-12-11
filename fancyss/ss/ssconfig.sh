@@ -3844,25 +3844,25 @@ append_hy2_finalmask(){
 		cat >>"${_target_file}" <<-EOF
 						"udp": [
 		EOF
-		if [ "${_has_hop}" = "1" ]; then
+		if [ "${_has_obfs}" = "1" ]; then
 			cat >>"${_target_file}" <<-EOF
 						{
-							"type": "udphop",
+							"type": "salamander",
 							"settings": {
-								"mode": "intervalLocal,intervalRemote",
-								"remotePorts": ${_hop_ports},
-								"interval": ${_interval}
+								"password": "${ss_basic_hy2_obfs_pass}"
 							}
 						}
 			EOF
 			_need_comma=","
 		fi
-		if [ "${_has_obfs}" = "1" ]; then
+		if [ "${_has_hop}" = "1" ]; then
 			cat >>"${_target_file}" <<-EOF
 						${_need_comma}{
-							"type": "salamander",
+							"type": "udphop",
 							"settings": {
-								"password": "${ss_basic_hy2_obfs_pass}"
+								"mode": "intervalLocal,intervalRemote",
+								"remotePorts": ${_hop_ports},
+								"interval": ${_interval}
 							}
 						}
 			EOF

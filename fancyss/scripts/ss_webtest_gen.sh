@@ -229,25 +229,25 @@ wt_append_hy2_finalmask() {
 		cat >>"${target_file}" <<-EOF
 						"udp": [
 		EOF
-		if [ "${has_hop}" = "1" ]; then
+		if [ "${has_obfs}" = "1" ]; then
 			cat >>"${target_file}" <<-EOF
 						{
-							"type": "udphop",
+							"type": "salamander",
 							"settings": {
-								"mode": "intervalLocal,intervalRemote",
-								"remotePorts": ${hop_ports},
-								"interval": ${interval}
+								"password": "${obfs_pass}"
 							}
 						}
 			EOF
 			need_comma=","
 		fi
-		if [ "${has_obfs}" = "1" ]; then
+		if [ "${has_hop}" = "1" ]; then
 			cat >>"${target_file}" <<-EOF
 						${need_comma}{
-							"type": "salamander",
+							"type": "udphop",
 							"settings": {
-								"password": "${obfs_pass}"
+								"mode": "intervalLocal,intervalRemote",
+								"remotePorts": ${hop_ports},
+								"interval": ${interval}
 							}
 						}
 			EOF

@@ -99,6 +99,12 @@ var XrayJson = (function() {
 		var udp = [];
 		var normPort = normalizeHy2PortSpec(form.port);
 		var hasRange = normPort.indexOf(',') >= 0 || normPort.indexOf('-') >= 0;
+		if (form.obfs === '1' && form.obfsPass) {
+			udp.push({
+				type: 'salamander',
+				settings: { password: form.obfsPass }
+			});
+		}
 		if (hasRange) {
 			var iv = /^\d+$/.test(form.hopInterval) ? Number(form.hopInterval) : 30;
 			if (iv < 5) iv = 30;
@@ -109,12 +115,6 @@ var XrayJson = (function() {
 					remotePorts: normPort,
 					interval: iv
 				}
-			});
-		}
-		if (form.obfs === '1' && form.obfsPass) {
-			udp.push({
-				type: 'salamander',
-				settings: { password: form.obfsPass }
 			});
 		}
 		if (udp.length) out.udp = udp;
@@ -140,6 +140,15 @@ var XrayJson = (function() {
 	function maskTypeOf(item) {
 		return item && typeof item === 'object' && !Array.isArray(item) && typeof item.type === 'string' && item.type ? item.type : '';
 	}
+	function orderHy2UdpMasks(list) {
+		var nonHop = [];
+		var hop = [];
+		for (var i = 0; i < list.length; i++) {
+			if (maskTypeOf(list[i]) === 'udphop') hop.push(list[i]);
+			else nonHop.push(list[i]);
+		}
+		return nonHop.concat(hop);
+	}
 	function mergeHy2Udp(baseUdp, overUdp) {
 		var baseList = Array.isArray(baseUdp) ? baseUdp : [];
 		if (!Array.isArray(overUdp) || overUdp.length === 0) return [];
@@ -156,7 +165,7 @@ var XrayJson = (function() {
 				}
 			}
 			if (!replaced) res.push(cloneJsonVal(overUdp[0]));
-			return res;
+			return orderHy2UdpMasks(res);
 		}
 		var overTypes = Object.create(null);
 		for (var j = 0; j < overUdp.length; j++) {
@@ -171,7 +180,7 @@ var XrayJson = (function() {
 		for (var m = 0; m < overUdp.length; m++) {
 			merged.push(cloneJsonVal(overUdp[m]));
 		}
-		return merged;
+		return orderHy2UdpMasks(merged);
 	}
 	function mergeHy2Finalmask(base, overlay) {
 		var result = {};
