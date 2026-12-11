@@ -581,6 +581,27 @@ wt_save_webtest_history() {
 	return 0
 }
 
+wt_wait_tcp_port_listen() {
+	local port="$1"
+	local retries="${2:-30}"
+	local interval="${3:-50000}"
+	local port_hex=""
+
+	case "${port}" in
+	''|*[!0-9]*) return 1 ;;
+	*) port_hex="$(printf '%04X' "${port}" 2>/dev/null)" ;;
+	esac
+	[ -n "${port_hex}" ] || return 1
+	while [ "${retries}" -gt 0 ]; do
+		if awk -v p=":${port_hex}" '$2 ~ p"$" && $4 == "0A" {f=1; exit} END{exit !f}' /proc/net/tcp 2>/dev/null; then
+			return 0
+		fi
+		retries=$((retries - 1))
+		usleep "${interval}" 2>/dev/null || sleep 1
+	done
+	return 1
+}
+
 wt_webtest_tool_build_job() {
 	local pairs_file="$1"
 	local job_file="$2"
@@ -593,16 +614,9 @@ wt_webtest_tool_build_job() {
 	local jq_bin=""
 	local effective_concurrency="1"
 	local group_label=""
-	local first=1
-	local node_id=""
-	local test_port=""
-	local meta_file=""
-	local start_script=""
-	local stop_script=""
-	local wait_port=""
-	local has_start=""
 	local wait_timeout_ms="5000"
 	local probe_attempts="${WT_PROBE_ATTEMPTS:-3}"
+	local meta_dump="${job_file}.meta.tmp.$$"
 
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || return 1
 	[ -f "${pairs_file}" ] || return 1
@@ -610,48 +624,68 @@ wt_webtest_tool_build_job() {
 	effective_concurrency="${concurrency}"
 	group_label="$(wt_webtest_group_label "${batch_tag}")"
 
-	{
-		printf '[\n'
-		while IFS='|' read -r node_id test_port pair_flag
-		do
-			[ -n "${node_id}" ] || continue
-			[ -n "${test_port}" ] || continue
-			meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${node_id}.meta"
-			start_script=""
-			stop_script=""
-			wait_port=""
-			has_start=""
-			if [ "${pair_flag}" != "direct" ] && [ -f "${meta_file}" ]; then
-				has_start=$(sed -n 's/^has_start=//p' "${meta_file}" | sed -n '1p')
-				wait_port=$(sed -n 's/^start_port=//p' "${meta_file}" | sed -n '1p')
-				local target_helper_id="${node_id}"
-				if [ "$(sed -n 's/^node_type=//p' "${meta_file}" | sed -n '1p')" = "10" ]; then
-					# Chain relay sidecars are pre-started once per batch by wt_start_chain_relay_helpers
-					# to avoid concurrent start/stop races when multiple chains share a relay.
-					has_start="0"
-					wait_port=""
-				fi
-				if [ "${has_start}" = "1" ] && [ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_start.sh" ]; then
-					start_script="${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_start.sh"
-					[ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_stop.sh" ] && stop_script="${FSS_WEBTEST_CACHE_NODE_DIR}/${target_helper_id}_stop.sh"
-				fi
-			fi
-			[ "${first}" = "1" ] || printf ',\n'
-			first=0
-			printf '{"id":"%s","identity":"%s","test_port":%s' "${node_id}" "${node_id}" "${test_port}"
-			if [ -n "${start_script}" ]; then
-				printf ',"start_script":"%s"' "${start_script}"
-			fi
-			if [ -n "${stop_script}" ]; then
-				printf ',"stop_script":"%s"' "${stop_script}"
-			fi
-			if [ -n "${wait_port}" ]; then
-				printf ',"wait_port":%s,"wait_timeout_ms":%s' "${wait_port}" "${wait_timeout_ms}"
-			fi
-			printf '}'
-		done < "${pairs_file}"
-		printf '\n]\n'
-	} > "${job_file}.targets.tmp.$$" || return 1
+	: > "${meta_dump}"
+	if [ -d "${FSS_WEBTEST_CACHE_META_DIR}" ]; then
+		awk -F '=' '
+			/^(has_start|start_port|node_type)=/ {
+				fn = FILENAME
+				sub(/^.*\//, "", fn)
+				sub(/\.meta$/, "", fn)
+				printf "%s|%s|%s\n", fn, $1, $2
+			}
+		' "${FSS_WEBTEST_CACHE_META_DIR}"/*.meta > "${meta_dump}" 2>/dev/null || true
+	fi
+
+	awk -F '|' \
+		-v node_dir="${FSS_WEBTEST_CACHE_NODE_DIR}" \
+		-v wait_ms="${wait_timeout_ms}" '
+		BEGIN {
+			first = 1
+			printf "[\n"
+		}
+		NR == FNR {
+			if ($2 == "has_start") hs[$1] = $3
+			else if ($2 == "start_port") sp[$1] = $3
+			else if ($2 == "node_type") nt[$1] = $3
+			next
+		}
+		{
+			node_id = $1
+			test_port = $2
+			pair_flag = (NF >= 3 ? $3 : "")
+			if (node_id == "" || test_port == "") next
+			start_script = ""
+			stop_script = ""
+			wait_port = ""
+			if (pair_flag != "direct" && nt[node_id] != "10" && hs[node_id] == "1") {
+				cand_start = node_dir "/" node_id "_start.sh"
+				if ((getline _l < cand_start) >= 0) {
+					close(cand_start)
+					start_script = cand_start
+					wait_port = sp[node_id]
+					cand_stop = node_dir "/" node_id "_stop.sh"
+					if ((getline _l2 < cand_stop) >= 0) {
+						close(cand_stop)
+						stop_script = cand_stop
+					}
+				}
+			}
+			if (first == 0) printf ",\n"
+			first = 0
+			printf "{\"id\":\"%s\",\"identity\":\"%s\",\"test_port\":%s", node_id, node_id, test_port
+			if (start_script != "") printf ",\"start_script\":\"%s\"", start_script
+			if (stop_script != "") printf ",\"stop_script\":\"%s\"", stop_script
+			if (wait_port != "") printf ",\"wait_port\":%s,\"wait_timeout_ms\":%s", wait_port, wait_ms
+			printf "}"
+		}
+		END {
+			printf "\n]\n"
+		}
+	' "${meta_dump}" "${pairs_file}" > "${job_file}.targets.tmp.$$" || {
+		rm -f "${meta_dump}" "${job_file}.targets.tmp.$$"
+		return 1
+	}
+	rm -f "${meta_dump}"
 
 	cat > "${job_file}.tmp.$$" <<-EOF
 		{
@@ -792,45 +826,57 @@ wt_stop_chain_relay_helpers() {
 wt_start_chain_relay_helpers() {
 	local pairs_file="$1"
 	local stops_file="${TMP2}/chain_relay_stops.list"
-	local relays_file="${TMP2}/chain_relay_ids.list"
-	local node_id="" rest="" pair_flag="" meta_file="" relay_id="" relay_meta="" has_start="" wait_port=""
+	local helpers_file="${TMP2}/chain_relay_helpers.list"
+	local meta_dump="${TMP2}/chain_relay_meta.tmp.$$"
+	local relay_id="" wait_port=""
 
 	wt_stop_chain_relay_helpers
-	[ -f "${pairs_file}" ] || return 0
-	: > "${relays_file}"
-	while IFS='|' read -r node_id rest pair_flag
-	do
-		[ -n "${node_id}" ] || continue
-		[ "${pair_flag}" = "direct" ] && continue
-		meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${node_id}.meta"
-		[ -f "${meta_file}" ] || continue
-		if [ "$(sed -n 's/^node_type=//p' "${meta_file}" | sed -n '1p')" = "10" ]; then
-			relay_id=$(sed -n 's/^chain_relay_id=//p' "${meta_file}" | sed -n '1p')
-			[ -n "${relay_id}" ] && printf '%s\n' "${relay_id}" >> "${relays_file}"
-		fi
-	done < "${pairs_file}"
-	[ -s "${relays_file}" ] || {
-		rm -f "${relays_file}"
+	[ -f "${pairs_file}" ] && [ -d "${FSS_WEBTEST_CACHE_META_DIR}" ] || return 0
+	awk -F '=' '
+		/^(node_type|chain_relay_id|has_start|start_port)=/ {
+			fn = FILENAME
+			sub(/^.*\//, "", fn)
+			sub(/\.meta$/, "", fn)
+			printf "%s|%s|%s\n", fn, $1, $2
+		}
+	' "${FSS_WEBTEST_CACHE_META_DIR}"/*.meta > "${meta_dump}" 2>/dev/null || true
+
+	awk -F '|' '
+		NR == FNR {
+			if ($2 == "node_type") nt[$1] = $3
+			else if ($2 == "chain_relay_id") cr[$1] = $3
+			else if ($2 == "has_start") hs[$1] = $3
+			else if ($2 == "start_port") sp[$1] = $3
+			next
+		}
+		$1 != "" && $3 != "direct" {
+			id = $1
+			if (nt[id] == "10") {
+				rid = cr[id]
+				if (rid != "" && hs[rid] == "1" && !seen[rid]++) {
+					printf "%s|%s\n", rid, sp[rid]
+				}
+			}
+		}
+	' "${meta_dump}" "${pairs_file}" > "${helpers_file}" 2>/dev/null
+	rm -f "${meta_dump}"
+	[ -s "${helpers_file}" ] || {
+		rm -f "${helpers_file}"
 		return 0
 	}
-	awk '!seen[$0]++' "${relays_file}" > "${relays_file}.u" && mv -f "${relays_file}.u" "${relays_file}"
 	: > "${stops_file}"
-	while IFS= read -r relay_id
+	while IFS='|' read -r relay_id wait_port
 	do
 		[ -n "${relay_id}" ] || continue
-		relay_meta="${FSS_WEBTEST_CACHE_META_DIR}/${relay_id}.meta"
-		[ -f "${relay_meta}" ] || continue
-		has_start=$(sed -n 's/^has_start=//p' "${relay_meta}" | sed -n '1p')
-		wait_port=$(sed -n 's/^start_port=//p' "${relay_meta}" | sed -n '1p')
-		if [ "${has_start}" = "1" ] && [ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_start.sh" ]; then
+		if [ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_start.sh" ]; then
 			"${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_start.sh" >/dev/null 2>&1 || continue
 			[ -x "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_stop.sh" ] && printf '%s\n' "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_stop.sh" >> "${stops_file}"
 			if [ -n "${wait_port}" ]; then
-				wait_local_port "${wait_port}" 30 100000 >/dev/null 2>&1 || true
+				wt_wait_tcp_port_listen "${wait_port}" 40 50000 >/dev/null 2>&1 || true
 			fi
 		fi
-	done < "${relays_file}"
-	rm -f "${relays_file}" "${relays_file}.u" >/dev/null 2>&1
+	done < "${helpers_file}"
+	rm -f "${helpers_file}" >/dev/null 2>&1
 }
 
 wt_try_webtest_tool_batch() {
@@ -1244,42 +1290,75 @@ wt_build_group_outbounds_json() {
 	local list_file="$1"
 	local out_file="$2"
 	local expanded_list="${out_file}.list.$$"
-	local cache_out="" base_id="" meta_file="" relay_id="" relay_out=""
-	local first="1"
+	local meta_dump="${out_file}.meta.$$"
 
 	[ -s "${list_file}" ] || return 1
-	: > "${expanded_list}" || return 1
-	while IFS= read -r cache_out
-	do
-		[ -s "${cache_out}" ] || continue
-		echo "${cache_out}" >> "${expanded_list}"
-		base_id="$(basename "${cache_out}" _outbounds.json)"
-		meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${base_id}.meta"
-		if [ -f "${meta_file}" ] && grep -qx 'node_type=10' "${meta_file}" 2>/dev/null; then
-			relay_id="$(sed -n 's/^chain_relay_id=//p' "${meta_file}" | sed -n '1p')"
-			relay_out="${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_outbounds.json"
-			[ -n "${relay_id}" ] && [ -s "${relay_out}" ] && echo "${relay_out}" >> "${expanded_list}"
-		fi
-	done < "${list_file}"
-	awk '!seen[$0]++' "${expanded_list}" > "${expanded_list}.u" && mv -f "${expanded_list}.u" "${expanded_list}"
+	: > "${meta_dump}"
+	if [ -d "${FSS_WEBTEST_CACHE_META_DIR}" ]; then
+		awk -F '=' '
+			/^(node_type|chain_relay_id)=/ {
+				fn = FILENAME
+				sub(/^.*\//, "", fn)
+				sub(/\.meta$/, "", fn)
+				printf "%s|%s|%s\n", fn, $1, $2
+			}
+		' "${FSS_WEBTEST_CACHE_META_DIR}"/*.meta > "${meta_dump}" 2>/dev/null || true
+	fi
+	awk -F '|' -v node_dir="${FSS_WEBTEST_CACHE_NODE_DIR}" '
+		NR == FNR {
+			if ($2 == "node_type") nt[$1] = $3
+			else if ($2 == "chain_relay_id") cr[$1] = $3
+			next
+		}
+		$0 != "" {
+			path = $0
+			if (!seen[path]++) print path
+			base = path
+			sub(/^.*\//, "", base)
+			sub(/_outbounds\.json$/, "", base)
+			if (nt[base] == "10" && cr[base] != "") {
+				rpath = node_dir "/" cr[base] "_outbounds.json"
+				if (!seen[rpath]++) print rpath
+			}
+		}
+	' "${meta_dump}" "${list_file}" > "${expanded_list}" 2>/dev/null
+	rm -f "${meta_dump}"
+	[ -s "${expanded_list}" ] || {
+		rm -f "${expanded_list}"
+		return 1
+	}
 	{
 		echo '{'
 		echo '  "outbounds": ['
-		while IFS= read -r cache_out
-		do
-			[ -s "${cache_out}" ] || continue
-			if [ "${first}" = "1" ]; then
-				first="0"
-			else
-				echo ','
-			fi
-			cat "${cache_out}"
-		done < "${expanded_list}"
+		awk '
+			NR == FNR {
+				if ($0 != "") files[++nf] = $0
+				next
+			}
+			END {
+				first = 1
+				for (i = 1; i <= nf; i++) {
+					f = files[i]
+					buf = ""
+					has = 0
+					while ((getline line < f) > 0) {
+						buf = (has ? buf "\n" line : line)
+						has = 1
+					}
+					close(f)
+					if (has) {
+						if (!first) print ","
+						first = 0
+						print buf
+					}
+				}
+			}
+		' "${expanded_list}"
 		echo '  ]'
 		echo '}'
 	} > "${out_file}"
-	rm -f "${expanded_list}" "${expanded_list}.u"
-	[ "${first}" = "0" ]
+	rm -f "${expanded_list}"
+	[ -s "${out_file}" ]
 }
 
 wt_webtest_cache_write_all_outbounds() {
@@ -5459,9 +5538,13 @@ manual_webtest)
 	clean_webtest
 	rm -f "${WT_WEBTEST_BACKUP}"
 	touch /tmp/webtest.lock
-	sh /koolshare/scripts/ss_webtest.sh run_manual_batch >/dev/null 2>&1 &
-	echo "$!" > "${WT_WEBTEST_PID_FILE}"
 	wt_http_response $1
+	(
+		WT_LOCK_PREACQUIRED=1
+		WT_CAN_HTTP_RESPONSE=0
+		start_webtest
+	) </dev/null >/dev/null 2>&1 &
+	echo "$!" > "${WT_WEBTEST_PID_FILE}"
 	;;
 close_latency_test)
 	wt_http_response $1
@@ -5478,7 +5561,11 @@ ws_start_batch)
 	clean_webtest
 	rm -f "${WT_WEBTEST_BACKUP}"
 	touch /tmp/webtest.lock
-	sh /koolshare/scripts/ss_webtest.sh run_manual_batch >/dev/null 2>&1 &
+	(
+		WT_LOCK_PREACQUIRED=1
+		WT_CAN_HTTP_RESPONSE=0
+		start_webtest
+	) </dev/null >/dev/null 2>&1 &
 	echo "$!" > "${WT_WEBTEST_PID_FILE}"
 	echo XU6J03M6
 	;;

@@ -11,6 +11,11 @@ admin_ws_snapshot() {
 # next update on an already-open socket) needs a new firmware HTTP authorization.
 follow_updates() {
 	local file="$1" stream="$2" prefix="$3" inode lines from updates
+	if [ -n "$FSS_WS_CURSOR" ] && [ -x /koolshare/bin/webtestctl ]; then
+		/koolshare/bin/webtestctl follow \
+			--file "$file" --stream "$stream" --prefix "$prefix" \
+			--view "$view" --cursor-file "$FSS_WS_CURSOR" && return 0
+	fi
 	inode=$(ls -i "$stream" 2>/dev/null | awk '{print $1}')
 	lines=0
 	[ ! -f "$stream" ] || lines=$(wc -l <"$stream")

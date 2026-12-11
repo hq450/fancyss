@@ -14,8 +14,10 @@ origin="http://${SERVER_NAME}"
 
 root=/var/run/fancyss-ws
 challenge_dir=
+FSS_WS_CURSOR="/tmp/.fss_ws_cur.$$"
 cleanup() {
 	[ -z "$challenge_dir" ] || rm -rf "$challenge_dir"
+	rm -f "$FSS_WS_CURSOR" 2>/dev/null
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP

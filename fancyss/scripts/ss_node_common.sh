@@ -3845,15 +3845,39 @@ fss_sync_node_direct_runtime() {
 fss_node_direct_cache_differs_from_runtime() {
 	local cache_exists="0"
 	local runtime_exists="0"
+	local airport_exists="0"
+	local tmp_cache="" tmp_runtime="" rc=0
 
 	[ -s "${FSS_NODE_DIRECT_CACHE_FILE}" ] && cache_exists="1"
 	[ -s "${FSS_NODE_DIRECT_RUNTIME_FILE}" ] && runtime_exists="1"
+	[ -s "${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}" ] && airport_exists="1"
 
-	if [ "${cache_exists}" = "0" ] && [ "${runtime_exists}" = "0" ]; then
+	if [ "${cache_exists}" = "0" ] && [ "${runtime_exists}" = "0" ] && [ "${airport_exists}" = "0" ]; then
 		return 1
 	fi
 
-	if [ "${cache_exists}" != "${runtime_exists}" ]; then
+	if [ "${cache_exists}" = "0" ]; then
+		return 0
+	fi
+
+	if [ "${airport_exists}" = "1" ]; then
+		# When airport-specific DNS split is active, runtime domains are split across
+		# FSS_NODE_DIRECT_RUNTIME_FILE (non-airport) and FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE.
+		tmp_cache="/tmp/.fss_nd_cache.$$"
+		tmp_runtime="/tmp/.fss_nd_run.$$"
+		sort -u "${FSS_NODE_DIRECT_CACHE_FILE}" > "${tmp_cache}" 2>/dev/null
+		{
+			[ "${runtime_exists}" = "1" ] && cat "${FSS_NODE_DIRECT_RUNTIME_FILE}"
+			cat "${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}"
+		} | sort -u > "${tmp_runtime}" 2>/dev/null
+		cmp -s "${tmp_cache}" "${tmp_runtime}" >/dev/null 2>&1
+		rc=$?
+		rm -f "${tmp_cache}" "${tmp_runtime}" >/dev/null 2>&1
+		[ "${rc}" != "0" ]
+		return $?
+	fi
+
+	if [ "${runtime_exists}" = "0" ]; then
 		return 0
 	fi
 

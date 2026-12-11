@@ -10,7 +10,8 @@ fancyss Changelog
 
   测速与性能
    - update	优化批量测速的硬件分档并发与资源占用：按机型架构、CPU 核心数与内存分档设定 Xray/AnyTLS 测速并发数（高配 2G 四核 12、1G 四核 8~10、512M 四核 6、双核/三核 4、低端机 3）与探测次数，并为 512M 及双核/低端机型为测速 Xray 进程设置 Go 内存软上限（GOMEMLIMIT），降低双 Xray 共存时弱机 CPU 争抢与握手超时风险。
-   - update	大幅削减测速期间的 I/O 与 Shell 进程开销：升级 webtest-tool 至 v0.1.5，关闭默认调试日志、取消每节点重复重写整份快照 JSON、改为持久追加句柄直写 /tmp/upload/webtest.txt 与 /tmp/upload/webtest.stream；移除测速外层 follower 轮询子进程与无效的历史延迟逐节点查表循环，并关闭测速 Xray 的连接访问日志输出；同时修复 AnyTLS 批量就绪检测仅匹配端口未校验 LISTEN 状态可能误判 TIME_WAIT 的问题。
+   - update	大幅削减测速期间的 I/O、启动准备与 WebSocket 轮询开销：升级 webtest-tool / webtestctl 至 v0.1.6，关闭默认调试日志、取消每节点重复重写整份快照 JSON、改为持久追加句柄直写 /tmp/upload/webtest.txt 与 /tmp/upload/webtest.stream 并移除外层 follower 轮询子进程；将测速任务构建、出站聚合与链式旁路扫描全面改为单次 awk 批处理，移除重复加载 ss_base.sh 与无效的历史延迟逐节点查表；新增原生 Zig 行尾读取命令（webtestctl follow，O(1) 字节偏移 seek）加速 WebSocket 实时流推送。
+   - fix	修复开启机场专属 DNS 分流时每次测速均误判直连域名缓存失效并触发重启 DNS 进程（耗时约 4 秒）、链式代理旁路就绪检测误用 wt-xray 进程名匹配导致每个中转死等超时、以及 AnyTLS 批量就绪检测未校验 LISTEN 状态可能误判 TIME_WAIT 的问题，300 节点批量测速从点击到首个节点开始测速由约 36 秒缩短至约 5 秒（queued 等待由约 22 秒降至约 0.3 秒）。
 
 3.6.3（20261211）
 
