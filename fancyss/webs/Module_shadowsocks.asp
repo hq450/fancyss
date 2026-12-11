@@ -3006,11 +3006,14 @@ var ChainHelper = {
 				var item = buckets[b].items[j];
 				var disableReason = this.getDisableReason(item.id, otherId);
 				var proto = typeof get_node_display_type_label == "function" ? get_node_display_type_label(item.conf, {includeMigration: false}) : "";
-				var label = "【" + proto + "】" + (item.conf["name"] || ("节点" + item.id));
-				if (disableReason) {
-					label += "（" + disableReason + "）";
+				var baseLabel = "【" + proto + "】" + (item.conf["name"] || ("节点" + item.id));
+				var tailLabel = disableReason ? ("（" + disableReason + "）") : "";
+				var latSuffix = typeof get_node_option_latency_suffix == "function" ? get_node_option_latency_suffix(item.id) : "";
+				var opt = $("<option>", {value: item.id, text: baseLabel + latSuffix + tailLabel});
+				opt.attr("data-base-label", baseLabel);
+				if (tailLabel) {
+					opt.attr("data-tail-label", tailLabel);
 				}
-				var opt = $("<option>", {value: item.id, text: label});
 				if (disableReason) {
 					opt.prop("disabled", true);
 					opt.css("color", "#777");
@@ -4064,7 +4067,8 @@ function render_shunt_target_select(selectedId, includeEmpty, elementId, extraAt
 		if (String(nodes[i].id) == selectedValue) {
 			hasSelected = true;
 		}
-		html += '<option value="' + nodes[i].id + '"' + (String(nodes[i].id) == selectedValue ? ' selected' : '') + '>' + htmlEscape(nodes[i].label) + '</option>';
+		var optLatSuffix = typeof get_node_option_latency_suffix == "function" ? get_node_option_latency_suffix(nodes[i].id) : "";
+		html += '<option value="' + nodes[i].id + '" data-base-label="' + htmlEscape(nodes[i].label) + '"' + (String(nodes[i].id) == selectedValue ? ' selected' : '') + '>' + htmlEscape(nodes[i].label + optLatSuffix) + '</option>';
 	}
 	if (selectedValue && !hasSelected && !is_shunt_direct_target(selectedValue) && !is_shunt_reject_target(selectedValue)) {
 		html = '<option value="' + htmlEscape(selectedValue) + '" selected>' + htmlEscape(get_shunt_target_node_label(selectedValue)) + '（不可用）</option>' + html;
@@ -4135,6 +4139,70 @@ function render_shunt_ingress_select(selectedValue, elementId, extraAttr) {
 		html = '<select id="' + elementId + '" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="input_option"' + (extraAttr ? (' ' + extraAttr) : '') + '>' + html + '</select>';
 	}
 	return html;
+}
+function get_node_option_latency_suffix(nodeId) {
+	nodeId = String(nodeId || "");
+	if (!nodeId || is_shunt_direct_target(nodeId) || is_shunt_reject_target(nodeId)) {
+		return "";
+	}
+	var c = confs && confs[nodeId];
+	if (c && typeof get_chain_broken_badge_info == "function") {
+		var bInfo = get_chain_broken_badge_info(c);
+		if (bInfo && bInfo.shortLabel) {
+			return " [" + bInfo.shortLabel + "]";
+		}
+	}
+	if (typeof is_latency_feature_enabled == "function" && !is_latency_feature_enabled()) {
+		return "";
+	}
+	var raw = typeof get_shunt_node_latency == "function" ? get_shunt_node_latency(nodeId) : "";
+	if (!raw && c && typeof is_pure_socks5_node == "function" && is_pure_socks5_node(c)) {
+		return " [不直测]";
+	}
+	if (!raw) {
+		return "";
+	}
+	if (typeof is_latency_transient_state == "function" && is_latency_transient_state(raw)) {
+		return "";
+	}
+	if (/^(waiting|loading|booting|queued|testing|warming|stopped|canceled)(\.\.\.)?$/i.test(raw)) {
+		return "";
+	}
+	return " [" + raw + "]";
+}
+function sync_all_node_select_latencies(changedIdMap) {
+	var selectIds = [
+		"ssconf_basic_node",
+		"ss_failover_s4_3",
+		"ss_basic_chain_relay_id",
+		"ss_basic_chain_landing_id",
+		"ss_node_table_chain_relay_id",
+		"ss_node_table_chain_landing_id",
+		"shunt_default_target",
+		"shunt_rule_target"
+	];
+	for (var i = 0; i < selectIds.length; i++) {
+		var sel = E(selectIds[i]);
+		if (!sel || !sel.options) {
+			continue;
+		}
+		for (var j = 0; j < sel.options.length; j++) {
+			var opt = sel.options[j];
+			var baseLabel = opt.getAttribute("data-base-label");
+			if (baseLabel === null) {
+				continue;
+			}
+			var nid = String(opt.value || "");
+			if (!nid || (changedIdMap && !changedIdMap[nid])) {
+				continue;
+			}
+			var tailLabel = opt.getAttribute("data-tail-label") || "";
+			var nextText = baseLabel + get_node_option_latency_suffix(nid) + tailLabel;
+			if (opt.textContent !== nextText) {
+				opt.textContent = nextText;
+			}
+		}
+	}
 }
 function get_shunt_node_latency(nodeId) {
 	if (!nodeId || is_shunt_direct_target(nodeId) || is_shunt_reject_target(nodeId)) {
@@ -8189,7 +8257,12 @@ function refresh_options() {
 		var field = orderedNodes[i];
 		var c = confs[field];
 		if (!c) continue;
-		option3.append('<option value="' + field + '">' + c["name"] + '</option>');
+		var latSuffix = typeof get_node_option_latency_suffix == "function" ? get_node_option_latency_suffix(field) : "";
+		var failoverBase = String(c["name"] || "");
+		option3.append($("<option>", {
+			value: field,
+			text: failoverBase + latSuffix
+		}).attr("data-base-label", failoverBase));
 		var real_group = get_node_display_group_label(field, c);
 		var group_tag = real_group ? (real_group + " - ") : "";
 
@@ -8198,10 +8271,11 @@ function refresh_options() {
 		if (c.type == "7") allowType = true;																				//fancyss-full
 		if (allowType) {
 			var typeLabel = get_node_display_type_label(c, {includeMigration: false}) || "节点";
+			var mainBase = "【" + typeLabel + "】" + group_tag + c.name;
 			option0.append($("<option>", {
 				value: field,
-				text: "【" + typeLabel + "】" + group_tag + c.name
-			}));
+				text: mainBase + latSuffix
+			}).attr("data-base-label", mainBase));
 		}
 	}
 	option0.val(get_saved_current_node_id() || get_first_node_id());
@@ -14501,6 +14575,7 @@ function start_single_latency_ws(node) {
 		$("#dropdown").width(150);
 		refresh_table(function() {
 			update_latency_action_links();
+			sync_all_node_select_latencies();
 		});
 	}
 	function post_latency_test_http(test_flag) {
@@ -14564,6 +14639,7 @@ function clear_latency_cache() {
 		$("#ss_wts_show").html("");
 		$("#dropdown").width(150);
 		update_latency_action_links();
+		sync_all_node_select_latencies();
 	});
 }
 	function enable_latency_feature() {
@@ -14976,11 +15052,15 @@ function write_webtest(ps){
 	if (!is_latency_feature_enabled()) {
 		return;
 	}
+	var changedLatencyIds = {};
 	for(var i = 0; i<ps.length; i++){
 		var nu = ps[i][0];
 		var lag = ps[i][1];
 		if(nu != "stop" && nu != "refresh" && !/^[0-9]+$/.test(String(nu || ""))){
 			continue;
+		}
+		if (/^[0-9]+$/.test(String(nu || ""))) {
+			changedLatencyIds[String(nu)] = 1;
 		}
 		if(typeof lag === "string"){
 			lag = lag.replace(/\.{3,}/, "");
@@ -15083,6 +15163,7 @@ function write_webtest(ps){
 		}
 	}
 	update_shunt_latency_chips();
+	sync_all_node_select_latencies(changedLatencyIds);
 }
 function save_row(action) {
 	var dbus_post = {};
@@ -18849,7 +18930,7 @@ function toggleKeyMask(o, show){
 																{ suffix:'<lable>&nbsp;以上有一个条件满足，则&nbsp;</lable>' },
 																{ id:'ss_failover_s4_1', type:'select', style:'width:auto', func:'v', options:fa4_1, value:'2'},
 																{ id:'ss_failover_s4_2', type:'select', style:'width:auto', func:'v', options:fa4_2, value:'2'},
-																{ id:'ss_failover_s4_3', type:'select', style:'width:170px', func:'v', options:[]},
+																{ id:'ss_failover_s4_3', type:'select', style:'width:auto;min-width:170px;max-width:400px;', func:'v', options:[]},
 																{ suffix:'</div>' },
 															]},
 															{ title: '状态检测时间间隔', rid:'interval_settings', multi: [
