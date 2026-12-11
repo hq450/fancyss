@@ -34,6 +34,8 @@
 - [节点分流设计文档](./design/node-shunt-design.md)
 - [节点分流 MVP 文档](./implementation/node-shunt-mvp.md)
 - [sub-tool 维护文档](./implementation/sub-tool-maintenance.md)
+- [未来规划总览（3.6.x ~ 3.7.0 & 远期重构）](./todo/future_todo_roadmap.md)
+- [分流能力演进规划（3.6.x ~ 3.7.0）](./todo/future_todo_shunt_evolution_3_7.md)
 - [智能分流未来规划](./todo/future_todo_smart_shunt.md)
 - [Zig 工具路线图](./todo/future_todo_zig_tools.md)
 - [未来节点 Outbound JSON 重构笔记](./design/node_outbound_json_refactor_note.md)

@@ -1,0 +1,68 @@
+# fancyss 未来规划总览（3.6.x 后期 ~ 3.7.0 & 远期架构重构）
+
+- **整理日期**：2026-12-11
+- **适用基线**：`fancyss 3.6.3`
+- **文档定位**：将分散在 `doc/todo/`、`doc/design/` 以及近期开发讨论中的未实施计划统一收口，按版本阶段与优先级归档，方便后续迭代随时查阅与拆解。
+
+---
+
+## 一、3.6.x 后期 ~ 3.7.0：分流能力演进
+
+详细拆解见：[future_todo_shunt_evolution_3_7.md](./future_todo_shunt_evolution_3_7.md)
+
+| 优先级 | 规划项 | 核心内容与目标 | 参考详文 |
+| --- | --- | --- | --- |
+| **P0** | **一键路由命中诊断工具** | 输入任意域名/IP 静态模拟 DNS 选路、`chnroute` 归属、命中的分流规则与最终出站；进阶支持按需开启 30 秒 Xray 实时连接命中查看 | [分流演进规划](./future_todo_shunt_evolution_3_7.md) |
+| **P0** | **BT / PT 自动直连与端口/协议维度** | 一键开关利用 Xray `sniffing` 识别 `bittorrent` 自动直连防跑爆流量；自定义分流规则补充可选目标端口（`port`）与协议（`tcp`/`udp`） | [分流演进规划](./future_todo_shunt_evolution_3_7.md) |
+| **P0** | **按局域网设备（源 IP / CIDR / MAC）分流** | 利用 Xray `routing.rules[].source`，支持客厅电视 / 游戏机 / NAS 等终端固定走指定节点，或与域名预设组合分流 | [分流演进规划](./future_todo_shunt_evolution_3_7.md) |
+| **P1** | **多节点分流远端域名解析核查** | 核查 `mode=7` 下 `sniffing`（`destOverride` / `routeOnly`），确保跨区规则出站把嗅探域名交给目标节点远端解析，避免跨区 CDN 绕路 | [分流演进规划](./future_todo_shunt_evolution_3_7.md) |
+| **P1** | **分流策略组（自动选优 / 故障切换）** | 允许分流规则绑定节点组（`fallback` / `leastPing`），底层对接 Xray `balancers` + `observatory` / `burstObservatory`（需先核查精简版 Xray 模块与 32 位内存占用） | [分流演进规划](./future_todo_shunt_evolution_3_7.md) |
+| **P1** | **远程 Rule-Set 外部规则订阅** | 自定义分流预设支持填写外部规则 URL（纯列表 / Clash `.list` / `.yaml`）并随定时任务自动更新，扩展 Emby/小众游戏/自维护规则生态 | [分流演进规划](./future_todo_shunt_evolution_3_7.md) |
+| **P1** | **智能分流（一键生成规则）** | 按节点地区/关键字自动归类节点池并一键生成推荐的分流规则组合，降低新手配置门槛 | [智能分流规划](./future_todo_smart_shunt.md) |
+| **P2** | **分流入口模式细化分层** | 当前已落地「大陆白名单引流 / 全量引流」2 档；后续可按需细化宽松/严格白名单与按需引流边界 | [入口模式分层草案](./future_todo_shunt_ingress_modes.md) |
+
+---
+
+## 二、3.6.x 后期 ~ 3.7.0：工具链瘦身、订阅安全与前端体验
+
+| 优先级 | 规划项 | 核心内容与目标 | 参考详文 |
+| --- | --- | --- | --- |
+| **P1** | **自研 Zig 工具多合一合并瘦身** | 将 `node-tool`、`sub-tool`、`webtest-tool`、`status-tool`、`geotool` 等按 BusyBox multi-call 方式从源码合并为单一多入口二进制（配合软链分发），共用 Zig stdlib 与基础代码进一步压缩安装包与 `/jffs` 占用（3.6.2 瘦身阶段已讨论暂缓，留待后续集中实施） | 3.6.2 瘦身评估（待独立立项） |
+| **P2** | **节点列表按来源分 Tab** | 前端节点管理按「手动节点 / 各订阅机场」拆 Tab 浏览，提升数百节点时的管理效率 | [节点列表分 Tab](./future_todo_node_list_source_tabs.md) |
+| **P2** | **SSEP 订阅会话加密** | 面向订阅拉取链路的会话加密协议草案（当前仅规划，尚未实施） | [SSEP 落地计划](./future_todo_subscription_session_encryption.md) |
+| **P2** | **全面移除节点服务器预解析（收尾核查）** | 核查各协议启动路径中是否仍有残留的启动前硬编码预解析 IP 逻辑，统一收口为动态解析 + `ignlist` 防回环 | [移除预解析计划](./future_todo_remove_preresolve.md) |
+
+---
+
+## 三、远期大版本重构（不背历史兼容包袱，如 4.0）
+
+| 优先级 | 规划项 | 核心内容与目标 | 参考详文 |
+| --- | --- | --- | --- |
+| **长期架构** | **全协议统一「前端 JSON 表单 + 后端 Outbound JSON 直出」** | 推广 `XDRIVE`（`ss-xdrive.js`）已验证的解耦模式：节点底层统一存「轻量顶层索引（`engine`/`protocol`/`name`/`server`/`port`/`mode`）+ 原生 `outbound` JSON（去 Base64 外壳、裁剪默认值）」；协议字段增删改全部收口到前端声明式 JSON-Path 表单引擎，`node-tool` 与 Shell 脚本不再硬编码协议字段拼装模板、无需因协议小改频繁交叉编译 | [Outbound JSON 重构笔记](../design/node_outbound_json_refactor_note.md) |
+| **长期架构** | **结合 Xray DNS 的启动链重构** | 在引入更完整 `xray dns` 能力时统一收敛 DNS 与启动链结构，进一步降低多进程耦合 | [Xray DNS 启动链重构](./future_todo_xray_dns_startup_refactor.md) |
+
+---
+
+## 四、明确暂不引入（Non-Goals）
+
+- **FakeIP 模式**：在梅林路由器上容易出现重启/切模式后客户端残留 `198.18.x.x` 缓存断网、游戏联机 / P2P / STUN 兼容问题，且与现有 SmartDNS / ChinaDNS-NG 双引擎体系冲突。fancyss 继续坚持 **Real-IP + `chnlist` 纯 DNS + 纯 BGP `chnroute` + Xray `sniffing`** 的高稳定路线。
+
+---
+
+## 五、历史 `doc/todo/future_todo_*.md` 状态盘点
+
+| 文档 | 当前状态 | 说明 |
+| --- | --- | --- |
+| [future_todo_shunt_evolution_3_7.md](./future_todo_shunt_evolution_3_7.md) | 待办（规划中） | 3.6.x 后期 ~ 3.7.0 分流演进主规划 |
+| [../design/node_outbound_json_refactor_note.md](../design/node_outbound_json_refactor_note.md) | 待办（远期大重构） | XDRIVE 式统一 Outbound JSON 节点数据模型重构笔记 |
+| [future_todo_smart_shunt.md](./future_todo_smart_shunt.md) | 待办（规划中） | 一键智能生成分流规则 |
+| [future_todo_shunt_ingress_modes.md](./future_todo_shunt_ingress_modes.md) | 部分落地 | 已落地大陆白名单引流与全量引流 2 档，其余分层待评估 |
+| [future_todo_node_list_source_tabs.md](./future_todo_node_list_source_tabs.md) | 待办（规划中） | 节点列表按来源分 Tab |
+| [future_todo_subscription_session_encryption.md](./future_todo_subscription_session_encryption.md) | 待办（规划中） | SSEP 订阅会话加密 |
+| [future_todo_xray_dns_startup_refactor.md](./future_todo_xray_dns_startup_refactor.md) | 待办（远期） | 结合 Xray DNS 重构启动链 |
+| [future_todo_remove_preresolve.md](./future_todo_remove_preresolve.md) | 部分落地 | 大部分场景已动态解析，待核查历史遗留 |
+| [future_todo_node_tool.md](./future_todo_node_tool.md) | 已基本落地 | `node-tool` 已演进至 v0.1.32，覆盖列表/分流/测速/缓存/链式校验 |
+| [future_todo_node_identity.md](./future_todo_node_identity.md) | 已基本落地 | `schema2` + 节点身份与分流/链式引用对齐已上线 |
+| [future_todo_status_tool_evolution.md](./future_todo_status_tool_evolution.md) | 已基本落地 | `status-tool` 已演进至 v0.1.6，覆盖国内外 IPv4/IPv6 探测 |
+| [future_todo_zig_tools.md](./future_todo_zig_tools.md) | 已基本落地 | `geotool`/`xapi-tool`/`node-tool`/`sub-tool`/`webtest-tool`/`status-tool` 均已落地 |
+| [future_todo_subscription_and_qrcode.md](./future_todo_subscription_and_qrcode.md) | 已基本落地 | 全协议订阅（含 Clash YAML / SOCKS5 / XDRIVE）与二维码分享已落地 |
