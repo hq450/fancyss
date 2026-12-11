@@ -8,6 +8,10 @@ fancyss Changelog
   订阅与节点管理
    - add	Clash YAML 订阅与本地导入新增支持顶层 hosts 域名与 IP 映射覆写（遵循 dns.use-hosts 开关，支持单值、数组、列表及多跳映射并自动过滤回环/黑洞地址），在改写服务器地址时自动保留原域名作为 TLS SNI（同步更新 sub-tool 至 v0.1.35），解决部分专线机场通过 Clash hosts 映射区域入口导致节点未命中就近专线的问题。
 
+  测速与性能
+   - update	优化批量测速的硬件分档并发与资源占用：按机型架构、CPU 核心数与内存分档设定 Xray/AnyTLS 测速并发数（高配 2G 四核 12、1G 四核 8~10、512M 四核 6、双核/三核 4、低端机 3）与探测次数，并为 512M 及双核/低端机型为测速 Xray 进程设置 Go 内存软上限（GOMEMLIMIT），降低双 Xray 共存时弱机 CPU 争抢与握手超时风险。
+   - update	大幅削减测速期间的 I/O 与 Shell 进程开销：升级 webtest-tool 至 v0.1.5，关闭默认调试日志、取消每节点重复重写整份快照 JSON、改为持久追加句柄直写 /tmp/upload/webtest.txt 与 /tmp/upload/webtest.stream；移除测速外层 follower 轮询子进程与无效的历史延迟逐节点查表循环，并关闭测速 Xray 的连接访问日志输出；同时修复 AnyTLS 批量就绪检测仅匹配端口未校验 LISTEN 状态可能误判 TIME_WAIT 的问题。
+
 3.6.3（20261211）
 
   规则、分流与动态解析
