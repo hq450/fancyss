@@ -740,12 +740,12 @@ function openssHint(itemNum, flag) {
 			_caption = "路径 (path)";
 		} else if (itemNum == 35) {
 			width = "750px";
-			statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → streamSettings → network】位置"
+			statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → streamSettings → network】位置（Xray-core 上游已将 tcp 更名为 raw，选择 raw (tcp) 时后端自动以 raw 输出）"
 			_caption = "传输协议 (network)";
 		} else if (itemNum == 36) {
 		width = "750px";
-		statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → streamSettings → tcpSettings → header → type】位置，如果没有此参数，则为不伪装"
-		_caption = "tcp伪装类型 (type)";
+		statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → streamSettings → rawSettings（原 tcpSettings）→ header → type】位置，如果没有此参数，则为不伪装"
+		_caption = "raw/tcp伪装类型 (type)";
 	} else if (itemNum == 37) {
 		width = "750px";
 		statusmenu = "<br />此参数在客户端json配置文件的【outbound/outbounds → streamSettings → kcpSettings → header → type】位置，如果参数为none，则为不伪装"

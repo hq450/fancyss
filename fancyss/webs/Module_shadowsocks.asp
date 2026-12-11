@@ -1776,6 +1776,9 @@ function set_node_table_field_value(node, field) {
 		value = String(node[field]);
 	}
 	value = normalize_node_empty_default(node ? node["type"] : "", field, value);
+	if ((field == "v2ray_network" || field == "xray_network") && String(value || "").toLowerCase() === "raw") {
+		value = "tcp";
+	}
 	prepareXrayNetworkSelect(el, value);
 	el.value = value;
 	if (el.tagName && el.tagName.toLowerCase() == "select" && el.value !== value) {
@@ -8126,6 +8129,9 @@ function conf2obj(obj, action) {
 			} else {
 				el.add(new Option(obj[field] + "（已保存）", obj[field]));
 			}
+		}
+		if ((field == "ss_basic_v2ray_network" || field == "ss_basic_xray_network") && String(obj[field] || "").toLowerCase() === "raw") {
+			obj[field] = "tcp";
 		}
 		prepareXrayNetworkSelect(el, obj[field]);
 		// do not fill
@@ -18635,8 +18641,8 @@ function toggleKeyMask(o, show){
 																		{ title: '额外ID (Alterld)', data:{show:'v2ray_on v_json_off'}, id:'ss_node_table_v2ray_alterid', type:'text', maxlen:'300', style:'width:400px', value: "0"},
 																		{ title: '加密方式 (security)', data:{show:'v2ray_on v_json_off'}, id:'ss_node_table_v2ray_security', type:'select', options:option_v2enc, style:'width:412px', value: "auto"},
 																		{ title: '<em>底层传输方式</em>', class:'v2ray_elem', data:{show:'v2ray_on v_json_off'}, th:'2'},
-																		{ title: '传输协议 (network)', data:{show:'v2ray_on v_json_off'}, id:'ss_node_table_v2ray_network', type:'select', func:'v', options:["tcp", "kcp", "ws", "grpc", "httpupgrade"], style:'width:412px', value: "tcp", suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_node_table_v2ray_migration"></span>'},
-																		{ title: '* tcp伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_tcp'}, id:'ss_node_table_v2ray_headtype_tcp', type:'select', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
+																		{ title: '传输协议 (network)', data:{show:'v2ray_on v_json_off'}, id:'ss_node_table_v2ray_network', type:'select', func:'v', options:[["tcp", "raw (tcp)"], "kcp", "ws", "grpc", "httpupgrade"], style:'width:412px', value: "tcp", suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_node_table_v2ray_migration"></span>'},
+																		{ title: '* raw/tcp伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_tcp'}, id:'ss_node_table_v2ray_headtype_tcp', type:'select', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
 																		{ title: '* kcp伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_kcp'}, id:'ss_node_table_v2ray_headtype_kcp', type:'select', func:'v', options:option_headkcp, style:'width:412px', value: "none"},
 																		{ title: '* quic伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_quic'}, id:'ss_node_table_v2ray_headtype_quic', type:'select', options:option_headquic, value: "none"},
 																		{ title: '* grpc模式', data:{show:'v2ray_on v_json_off v_net_grpc'}, id:'ss_node_table_v2ray_grpc_mode', type:'select', options:option_grpcmode, value: ""},
@@ -18661,8 +18667,8 @@ function toggleKeyMask(o, show){
 																		{ title: '加密 (encryption)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_encryption', type:'text', hint:'55', style:'width:400px', value: "none"},
 																		{ title: 'flow (流控模式，没有请留空)', data:{show:'xray_on x_json_off x_flow_on'}, id:'ss_node_table_xray_flow', type:'select', options:option_xflow, style:'width:412px', value: ""},
 																		{ title: '<em>底层传输方式</em>', class:'xray_elem', data:{show:'xray_on x_json_off'}, th:'2'},
-																		{ title: '传输协议 (network)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network', type:'select', func:'v', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", "xdrive"], style:'width:412px', value: "tcp", prefix:'<div class="xray-network-line">', suffix:XrayJson.extraButton('ss_node_table') + '</div><span role="status" style="display:block;color:#ffb660" id="ss_node_table_xray_migration"></span>'},
-																		{ title: '* tcp伪装类型 (type)', data:{show:'xray_on x_json_off x_net_tcp'}, id:'ss_node_table_xray_headtype_tcp', type:'select', hint:'36', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
+																		{ title: '传输协议 (network)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network', type:'select', func:'v', options:[["tcp", "raw (tcp)"], "kcp", "ws", "grpc", "httpupgrade", "xhttp", "xdrive"], style:'width:412px', value: "tcp", prefix:'<div class="xray-network-line">', suffix:XrayJson.extraButton('ss_node_table') + '</div><span role="status" style="display:block;color:#ffb660" id="ss_node_table_xray_migration"></span>'},
+																		{ title: '* raw/tcp伪装类型 (type)', data:{show:'xray_on x_json_off x_net_tcp'}, id:'ss_node_table_xray_headtype_tcp', type:'select', hint:'36', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
 																		{ title: '* 伪装类型 (type)', data:{show:'xray_on x_json_off x_net_kcp'}, id:'ss_node_table_xray_headtype_kcp', type:'select', func:'v', options:option_headkcp, style:'width:412px', value: "none"},
 																		{ title: '* quic伪装类型 (type)', data:{show:'xray_on x_json_off x_net_quic'}, id:'ss_node_table_xray_headtype_quic', type:'select', options:option_headquic, value: "none"},
 																		{ title: '* grpc模式', data:{show:'xray_on x_json_off x_net_grpc'}, id:'ss_node_table_xray_grpc_mode', type:'select', options:option_grpcmode, value: "multi"},
@@ -18779,8 +18785,8 @@ function toggleKeyMask(o, show){
 															{ title: '用户id (id)', id:'ss_basic_v2ray_uuid', data:{show:'v2ray_on v_json_off'}, type:'password', hint:'49', maxlen:'300', style:'width:300px;', peekaboo:'1'},
 															{ title: '额外ID (Alterld)', id:'ss_basic_v2ray_alterid', data:{show:'v2ray_on v_json_off'}, type:'text', hint:'48', maxlen:'50'},
 															{ title: '加密方式 (security)', id:'ss_basic_v2ray_security', data:{show:'v2ray_on v_json_off'}, type:'select', hint:'47', options:option_v2enc},
-															{ title: '传输协议 (network)', id:'ss_basic_v2ray_network', data:{show:'v2ray_on v_json_off'}, type:'select', func:'v', hint:'35', options:["tcp", "kcp", "ws", "grpc", "httpupgrade"], suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_basic_v2ray_migration"></span>'},
-															{ title: '* tcp伪装类型 (type)', id:'ss_basic_v2ray_headtype_tcp', data:{show:'v2ray_on v_json_off v_net_tcp'}, type:'select', func:'v', hint:'36', options:option_headtcp},
+															{ title: '传输协议 (network)', id:'ss_basic_v2ray_network', data:{show:'v2ray_on v_json_off'}, type:'select', func:'v', hint:'35', options:[["tcp", "raw (tcp)"], "kcp", "ws", "grpc", "httpupgrade"], suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_basic_v2ray_migration"></span>'},
+															{ title: '* raw/tcp伪装类型 (type)', id:'ss_basic_v2ray_headtype_tcp', data:{show:'v2ray_on v_json_off v_net_tcp'}, type:'select', func:'v', hint:'36', options:option_headtcp},
 															{ title: '* kcp伪装类型 (type)', id:'ss_basic_v2ray_headtype_kcp', data:{show:'v2ray_on v_json_off v_net_kcp'}, type:'select', func:'v', hint:'37', options:option_headkcp},
 															{ title: '* quic伪装类型 (type)', id:'ss_basic_v2ray_headtype_quic', data:{show:'v2ray_on v_json_off v_net_quic'}, type:'select', options:option_headquic},
 															{ title: '* grpc模式', id:'ss_basic_v2ray_grpc_mode', data:{show:'v2ray_on v_json_off v_net_grpc'}, type:'select', options:option_grpcmode},
@@ -18803,8 +18809,8 @@ function toggleKeyMask(o, show){
 															{ title: '用户id (id)', id:'ss_basic_xray_uuid', data:{show:'xray_on x_json_off'}, type:'password', hint:'49', maxlen:'300', style:'width:300px;', peekaboo:'1'},
 															{ title: '加密 (encryption)', id:'ss_basic_xray_encryption', data:{show:'xray_on x_json_off'}, type:'text', hint:'55'},
 															{ title: 'flow (流控模式，没有请留空)', id:'ss_basic_xray_flow', data:{show:'xray_on x_json_off x_flow_on'}, type:'select', options:option_xflow},
-															{ title: '传输协议 (network)', id:'ss_basic_xray_network', data:{show:'xray_on x_json_off'}, type:'select', func:'v', hint:'35', options:["tcp", "kcp", "ws", "grpc", "httpupgrade", "xhttp", "xdrive"], prefix:'<div class="xray-network-line">', suffix:XrayJson.extraButton('ss_basic') + '</div><span role="status" style="display:block;color:#ffb660" id="ss_basic_xray_migration"></span>'},
-															{ title: '* tcp伪装类型 (type)', id:'ss_basic_xray_headtype_tcp', data:{show:'xray_on x_json_off x_net_tcp'}, type:'select', func:'v', hint:'36', options:option_headtcp},
+															{ title: '传输协议 (network)', id:'ss_basic_xray_network', data:{show:'xray_on x_json_off'}, type:'select', func:'v', hint:'35', options:[["tcp", "raw (tcp)"], "kcp", "ws", "grpc", "httpupgrade", "xhttp", "xdrive"], prefix:'<div class="xray-network-line">', suffix:XrayJson.extraButton('ss_basic') + '</div><span role="status" style="display:block;color:#ffb660" id="ss_basic_xray_migration"></span>'},
+															{ title: '* raw/tcp伪装类型 (type)', id:'ss_basic_xray_headtype_tcp', data:{show:'xray_on x_json_off x_net_tcp'}, type:'select', func:'v', hint:'36', options:option_headtcp},
 															{ title: '* kcp伪装类型 (type)', id:'ss_basic_xray_headtype_kcp', data:{show:'xray_on x_json_off x_net_kcp'}, type:'select', func:'v', hint:'37', options:option_headkcp},
 															{ title: '* quic伪装类型 (type)', id:'ss_basic_xray_headtype_quic', data:{show:'xray_on x_json_off x_net_quic'}, type:'select', options:option_headquic},
 															{ title: '* grpc模式', id:'ss_basic_xray_grpc_mode', data:{show:'xray_on x_json_off x_net_grpc'}, type:'select', options:option_grpcmode},

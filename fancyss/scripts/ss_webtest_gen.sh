@@ -426,9 +426,9 @@ wt_gen_ss_outbound() {
 		_server_ip_tmp="${_server_ip}"
 		_server_port_tmp="${ss_port}"
 		_uot="true"
-		_network="tcp"
+		_network="raw"
 		_tcp_settings="$(fss_ss_http_obfs_tcp_settings "${ss_obfs_host}")"
-		_tcp_settings_line=',"tcpSettings": '"${_tcp_settings}"
+		_tcp_settings_line=',"rawSettings": '"${_tcp_settings}"
 	elif [ "${ss_obfs}" = "tls" ]; then
 		local obfs_port="${WT_PRESET_START_PORT}"
 		[ -n "${obfs_port}" ] || obfs_port=$(wt_get_reserved_port)
@@ -592,8 +592,10 @@ wt_gen_vmess_outbound() {
 				}"
 		fi
 
+		local _v2ray_out_network="${v2ray_network}"
 		case "${v2ray_network}" in
-		tcp)
+		tcp|raw)
+			_v2ray_out_network="raw"
 			if [ "$(wt_node_get_plain v2ray_headtype_tcp ${nu})" == "http" ]; then
 				local tcp="{
 					\"header\": {
@@ -672,10 +674,10 @@ wt_gen_vmess_outbound() {
 					]
 				},
 				"streamSettings": {
-					"network": "${v2ray_network}"
+					"network": "${_v2ray_out_network}"
 					,"security": "${v2ray_network_security}"
 					,"tlsSettings": $tls
-					,"tcpSettings": $tcp
+					,"rawSettings": $tcp
 					,"kcpSettings": $kcp
 					,"wsSettings": $ws
 					,"httpSettings": $h2
@@ -807,8 +809,10 @@ wt_gen_vless_outbound() {
 			return 1
 		fi
 		[ -z "${xray_network}" ] && xray_network="tcp"
+		local _xray_out_network="${xray_network}"
 		case "${xray_network}" in
-		tcp)
+		tcp|raw)
+			_xray_out_network="raw"
 			if [ "$(wt_node_get_plain xray_headtype_tcp ${nu})" == "http" ]; then
 				local tcp="{
 					\"header\": {
@@ -917,12 +921,12 @@ ${xray_user_json}
 					]
 				},
 				"streamSettings": {
-					"network": "${xray_network}"
+					"network": "${_xray_out_network}"
 					,"security": "${xray_network_security}"
 					,"tlsSettings": $tls
 					,"xtlsSettings": $xtls
 					,"realitySettings": $reali
-					,"tcpSettings": $tcp
+					,"rawSettings": $tcp
 					,"kcpSettings": $kcp
 					,"wsSettings": $ws
 					,"httpSettings": $h2
@@ -1158,7 +1162,7 @@ wt_gen_anytls_outbound() {
 				}]
 			},
 			"streamSettings": {
-				"network": "tcp"
+				"network": "raw"
 			}
 		}
 	EOF

@@ -4677,7 +4677,7 @@ creat_trojan_json(){
 					}]
 				},
 				"streamSettings": {
-					"network": "tcp",
+					"network": "raw",
 					"security": "tls",
 					"tlsSettings": {
 						"serverName": $(get_value_null ${trojan_sni}),
