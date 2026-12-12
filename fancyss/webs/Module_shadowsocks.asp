@@ -298,6 +298,11 @@ body .shunt-editor-layer .layui-layer-btn a{border-radius:5px !important;}
 .node-card-section-head:hover{border-color:rgba(70,160,255,0.36);background:linear-gradient(180deg,rgba(28,40,56,0.98),rgba(18,28,40,0.96));transform:translateY(-1px);}
 .node-card-section-title{font-size:12px;line-height:1.3;color:#f3f7fb;font-weight:700;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .node-card-section-meta{display:inline-flex;align-items:center;gap:8px;flex-wrap:nowrap;}
+.node-card-section-test-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:20px;padding:0 8px;border-radius:999px;border:1px solid rgba(70,160,255,0.28);background:rgba(70,160,255,0.12);color:#b7d8ff;font-size:10px;font-weight:700;line-height:1;cursor:pointer;white-space:nowrap;transition:background .16s ease,border-color .16s ease,color .16s ease,opacity .16s ease;}
+.node-card-section-test-btn:hover:not(.is-disabled):not(:disabled){background:rgba(70,160,255,0.24);border-color:rgba(110,185,255,0.52);color:#fff;}
+.node-card-section-test-btn.is-running{background:rgba(34,197,94,0.2);border-color:rgba(74,222,128,0.48);color:#bbf7d0;cursor:default;}
+.node-card-section-test-btn.is-disabled,.node-card-section-test-btn:disabled{opacity:.42;cursor:not-allowed;}
+.node-card-section-test-icon{width:11px;height:11px;display:block;flex:0 0 11px;opacity:.92;}
 .node-card-section-count{display:inline-flex;align-items:center;justify-content:center;padding:3px 8px;border-radius:999px;background:rgba(70,160,255,0.12);color:#9fc7ff;font-size:10px;font-weight:700;}
 .node-card-section-arrow{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:999px;background:rgba(255,255,255,0.06);color:#d7e4f2;font-size:11px;font-weight:700;transition:transform .18s ease,background .18s ease;}
 .node-card-section.is-collapsed .node-card-section-arrow{transform:rotate(-90deg);}
@@ -489,6 +494,16 @@ body[skin="ROG"] .node-card-section-count {
 	background: rgba(255,70,70,0.12);
 	color: #ffb3b3;
 }
+body[skin="ROG"] .node-card-section-test-btn {
+	border-color: rgba(255,70,70,0.3);
+	background: rgba(255,70,70,0.14);
+	color: #ffc2c2;
+}
+body[skin="ROG"] .node-card-section-test-btn:hover:not(.is-disabled):not(:disabled) {
+	background: rgba(255,70,70,0.28);
+	border-color: rgba(255,110,110,0.52);
+	color: #fff;
+}
 body[skin="ROG"] .submgr-tab.active {
 	background: linear-gradient(135deg,#dc2626,#ff5757);
 	border-color: rgba(255,70,70,0.48);
@@ -616,6 +631,16 @@ body[skin="TUF"] .node-card-section-count {
 	background: rgba(251,146,60,0.14);
 	color: #fed7aa;
 }
+body[skin="TUF"] .node-card-section-test-btn {
+	border-color: rgba(251,146,60,0.32);
+	background: rgba(251,146,60,0.14);
+	color: #fed7aa;
+}
+body[skin="TUF"] .node-card-section-test-btn:hover:not(.is-disabled):not(:disabled) {
+	background: rgba(251,146,60,0.28);
+	border-color: rgba(251,176,90,0.52);
+	color: #fff;
+}
 body[skin="TUF"] .submgr-tab.active {
 	background: linear-gradient(135deg,#ea580c,#fb923c);
 	border-color: rgba(251,146,60,0.48);
@@ -681,6 +706,16 @@ body[skin="TS"] .node-card.is-selected {
 body[skin="TS"] .node-card-section-count {
 	background: rgba(34,211,238,0.14);
 	color: #a5f3fc;
+}
+body[skin="TS"] .node-card-section-test-btn {
+	border-color: rgba(34,211,238,0.3);
+	background: rgba(34,211,238,0.14);
+	color: #a5f3fc;
+}
+body[skin="TS"] .node-card-section-test-btn:hover:not(.is-disabled):not(:disabled) {
+	background: rgba(34,211,238,0.26);
+	border-color: rgba(103,232,249,0.52);
+	color: #fff;
 }
 body[skin="TS"] .submgr-tab.active {
 	background: linear-gradient(135deg,#0891b2,#22d3ee);
@@ -937,6 +972,8 @@ var singleLatencyWsLastMessageAt = 0;
 var singleLatencyWsWatchdogTimer = null;
 var batch_test_running = false;
 var batch_stop_pending = false;
+var batch_test_group_key = "";
+var batch_test_group_label = "";
 var batch_ws_fallback_started = false;
 var batch_ws_completed = false;
 var batch_ws_last_message_at = 0;
@@ -12609,6 +12646,17 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 			html += '<div class="node-card-section-head" data-section-key="' + htmlEscape(section.key) + '" onclick="toggle_node_card_section(\'' + section.key + '\')">';
 			html += '<div class="node-card-section-title">' + htmlEscape(section.label) + '</div>';
 			html += '<div class="node-card-section-meta">';
+			if (hasLatency) {
+				var secBusy = batch_test_running || single_test_running || batch_stop_pending || schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0;
+				var secIsActive = batch_test_running && batch_test_group_key && batch_test_group_key == section.key;
+				var secBtnClass = 'node-card-section-test-btn' + (secIsActive ? ' is-running' : (secBusy ? ' is-disabled' : ''));
+				var secBtnText = secIsActive ? (batch_stop_pending ? '停止中...' : '测速中...') : '测速';
+				var secBtnTitle = secIsActive ? '本组正在测速中' : (secBusy ? '请等待当前测速完成' : ('仅测试「' + section.label + '」本组节点延迟'));
+				html += '<button type="button" class="' + secBtnClass + '" data-section-key="' + htmlEscape(section.key) + '" data-section-label="' + htmlEscape(section.label) + '" title="' + htmlEscape(secBtnTitle) + '"' + (secBusy ? ' disabled="disabled"' : '') + ' onclick="event.stopPropagation();test_latency_group(this.getAttribute(\'data-section-key\'));return false;">';
+				html += '<img class="node-card-section-test-icon" src="/res/speed.png" alt="" />';
+				html += '<span class="node-card-section-test-label">' + secBtnText + '</span>';
+				html += '</button>';
+			}
 			html += '<span class="node-card-section-count">' + section.nodes.length + '</span>';
 			html += '<span class="node-card-section-arrow">▾</span>';
 			html += '</div>';
@@ -14221,6 +14269,8 @@ function update_latency_finish_time() {
 function finish_latency_batch() {
 	batch_test_running = false;
 	batch_stop_pending = false;
+	batch_test_group_key = "";
+	batch_test_group_label = "";
 	update_latency_action_links();
 	update_latency_finish_time();
 }
@@ -14279,14 +14329,37 @@ function is_latency_terminal_state(value){
 	value = String(value || "");
 	return $.isNumeric(value) || value == "failed" || value == "timeout" || value == "ns" || value == "skip" || value == "broken_relay" || value == "broken_landing" || value == "broken_both" || value == "broken_chain" || value == "stopped" || value == "canceled";
 }
+function update_group_latency_buttons() {
+	var anyBusy = batch_test_running || single_test_running || batch_stop_pending || schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0;
+	$(".node-card-section-test-btn").each(function() {
+		var $btn = $(this);
+		var key = String($btn.attr("data-section-key") || "");
+		var label = String($btn.attr("data-section-label") || "");
+		var isActive = batch_test_running && batch_test_group_key && batch_test_group_key === key;
+		if (isActive) {
+			$btn.removeClass("is-disabled").addClass("is-running").prop("disabled", true);
+			$btn.attr("title", "本组正在测速中");
+			$btn.find(".node-card-section-test-label").text(batch_stop_pending ? "停止中..." : "测速中...");
+		} else if (anyBusy) {
+			$btn.removeClass("is-running").addClass("is-disabled").prop("disabled", true);
+			$btn.attr("title", "请等待当前测速完成");
+			$btn.find(".node-card-section-test-label").text("测速");
+		} else {
+			$btn.removeClass("is-running is-disabled").prop("disabled", false);
+			$btn.attr("title", label ? ("仅测试「" + label + "」本组节点延迟") : "仅测试本组节点延迟");
+			$btn.find(".node-card-section-test-label").text("测速");
+		}
+	});
+}
 function update_latency_action_links() {
 	if (!is_latency_feature_enabled()) {
 		$("#ss_wts_show").html("");
+		update_group_latency_buttons();
 		update_node_delete_buttons_state();
 		return;
 	}
 	var running = batch_test_running;
-	var startEnabled = !running;
+	var startEnabled = !running && !single_test_running && !batch_stop_pending;
 	var stopEnabled = running && !batch_stop_pending;
 	var $start = $("#start_latency_batch");
 	var $stop = $("#stop_latency_batch");
@@ -14311,6 +14384,7 @@ function update_latency_action_links() {
 	if (!running && !batch_stop_pending) {
 		render_latency_finish_time_ui();
 	}
+	update_group_latency_buttons();
 	update_node_delete_buttons_state();
 }
 function parse_webtest_lines(res){
@@ -14567,6 +14641,8 @@ function start_single_latency_ws(node) {
 		db_ss["ss_basic_latency_val"] = "2";
 		batch_test_running = true;
 		batch_stop_pending = false;
+		batch_test_group_key = "";
+		batch_test_group_label = "";
 		var startFollow = function() {
 			$(".latency .latency_val").html("waiting");
 			$("#ss_wts_show").html("<em>【测速中...】</em>");
@@ -14591,6 +14667,8 @@ function start_single_latency_ws(node) {
 		close_latency_flag = 1;
 		batch_test_running = false;
 		batch_stop_pending = false;
+		batch_test_group_key = "";
+		batch_test_group_label = "";
 		single_test_running = false;
 		single_test_node = null;
 		singleLatencyPollingNode = null;
@@ -14605,6 +14683,10 @@ function start_single_latency_ws(node) {
 	function post_latency_test_http(test_flag) {
 		var id = parseInt(Math.random() * 100000000);
 		fssAdminControl(id, [test_flag == 2 ? "test-start" : "test-close"], {}, function(response) {
+			if (response.result == "busy") {
+				layer.msg("后台正在测速，请稍后再试");
+				return;
+			}
 			if (response.result != id) return;
 			if (test_flag == 0) {
 				if (!$(".show-btn1").hasClass("active")) {
@@ -14619,8 +14701,119 @@ function start_single_latency_ws(node) {
 			}
 		});
 	}
+	function encode_node_id_spec(nodeIds) {
+		var nums = [];
+		var seen = {};
+		for (var i = 0; i < (nodeIds || []).length; i++) {
+			var n = parseInt(nodeIds[i], 10);
+			if (!n || n <= 0 || seen[n]) continue;
+			seen[n] = true;
+			nums.push(n);
+		}
+		if (!nums.length) return "";
+		nums.sort(function(a, b) { return a - b; });
+		var parts = [];
+		var start = nums[0];
+		var prev = nums[0];
+		for (var j = 1; j < nums.length; j++) {
+			if (nums[j] === prev + 1) {
+				prev = nums[j];
+			} else {
+				parts.push(start === prev ? String(start) : (String(start) + "-" + String(prev)));
+				start = nums[j];
+				prev = nums[j];
+			}
+		}
+		parts.push(start === prev ? String(start) : (String(start) + "-" + String(prev)));
+		return parts.join(".");
+	}
+	function test_latency_group(sectionKey) {
+		if (!sectionKey || !is_latency_feature_enabled()) {
+			return false;
+		}
+		if (batch_test_running || single_test_running || batch_stop_pending || schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0) {
+			return false;
+		}
+		var sections = get_node_card_sections();
+		var targetSection = null;
+		for (var i = 0; i < sections.length; i++) {
+			if (sections[i] && sections[i].key === sectionKey) {
+				targetSection = sections[i];
+				break;
+			}
+		}
+		if (!targetSection || !targetSection.nodes || !targetSection.nodes.length) {
+			return false;
+		}
+		var nodeIds = [];
+		var testableIds = [];
+		for (var j = 0; j < targetSection.nodes.length; j++) {
+			var c = targetSection.nodes[j] && targetSection.nodes[j].conf ? targetSection.nodes[j].conf : null;
+			if (!c || !c["node"]) continue;
+			var nid = String(c["node"]);
+			nodeIds.push(nid);
+			if (!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c)) {
+				testableIds.push(nid);
+			}
+		}
+		if (!testableIds.length) {
+			layer.msg("本组无可测速节点（纯 SOCKS5 或失效链式节点已跳过）", {time: 2600});
+			return false;
+		}
+		var spec = encode_node_id_spec(nodeIds);
+		if (!spec) {
+			return false;
+		}
+		cancel_schema2_postchange_jobs();
+		close_latency_ws();
+		close_latency_flag = 0;
+		batch_test_running = true;
+		batch_stop_pending = false;
+		batch_test_group_key = targetSection.key;
+		batch_test_group_label = targetSection.label;
+		$("#ss_wts_show").html("<em>【分组测速中...】</em>");
+		$("#dropdown").width(240);
+		update_latency_action_links();
+		for (var k = 0; k < testableIds.length; k++) {
+			$("#ss_node_lt_" + testableIds[k] + " .latency_val").html("waiting");
+		}
+		var rollback = function(msg) {
+			batch_test_running = false;
+			batch_stop_pending = false;
+			batch_test_group_key = "";
+			batch_test_group_label = "";
+			update_latency_action_links();
+			if (msg) layer.msg(msg);
+			load_latency_cache();
+		};
+		var id = 100 + Math.floor(Math.random() * 99999900);
+		fssAdminControl(id, ["test-group", spec], {}, function(response) {
+			if (response.result == "busy") {
+				rollback("后台正在测速，请稍后再试");
+				return;
+			}
+			if (response.result != id) {
+				rollback("启动分组测速失败，请稍后重试");
+				return;
+			}
+			db_ss["ss_basic_latency_val"] = "2";
+			delete webtestFileWsCache["/tmp/upload/webtest.txt"];
+			delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+			if (start_latency_ws(2)) {
+				return;
+			}
+			batchLatencyPollSeq += 1;
+			get_latency_data(2, batchLatencyPollSeq);
+		}, function() {
+			rollback("启动分组测速失败，请检查网络或登录状态");
+		});
+		return false;
+	}
 	function test_latency_now(test_flag) {
 		if(test_flag == 2){
+			if(batch_test_running || single_test_running || batch_stop_pending){
+				return;
+			}
 			cancel_schema2_postchange_jobs();
 		}
 
@@ -14658,6 +14851,8 @@ function clear_latency_cache() {
 		close_single_latency_ws();
 		batch_test_running = false;
 		batch_stop_pending = false;
+		batch_test_group_key = "";
+		batch_test_group_label = "";
 		db_ss["ss_basic_webtest_ts"] = "";
 		$(".latency .latency_val").html("");
 		$("#ss_wts_show").html("");
@@ -14921,6 +15116,7 @@ function disable_latency_buttons(active_node){
 		$(this).attr("title", "请等待当前测试完成");
 		$(this).css({"opacity":"0.4","cursor":"not-allowed"});
 	});
+	update_latency_action_links();
 }
 
 function enable_latency_buttons(){
@@ -14938,6 +15134,7 @@ function enable_latency_buttons(){
 			"cursor": disabledNode ? "not-allowed" : (origCursor !== undefined ? origCursor : "pointer")
 		});
 	});
+	update_latency_action_links();
 }
 function get_latency_data(action, pollSeq){
 	pollSeq = parseInt(pollSeq || batchLatencyPollSeq, 10) || 0;

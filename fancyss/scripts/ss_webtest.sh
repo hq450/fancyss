@@ -8,6 +8,7 @@ if fss_admin_uint "$1"; then
 	1:) case "${FSS_ADMIN_RPC:-0}:$1" in 0:0|0:1|0:2|0:3) ;; *) fss_admin_reject_rpc "$1"; exit 1 ;; esac ;;
 	2:0|2:1|2:2|2:3|2:web_webtest|2:manual_webtest|2:close_latency_test|2:stop_webtest|2:clear_webtest|2:schedule_warm|2:schedule_node_direct_refresh) ;;
 	3:single_test) fss_admin_known_node "$3" || { fss_admin_reject_rpc "$1"; exit 1; } ;;
+	3:group_webtest) fss_admin_node_spec "$3" || { fss_admin_reject_rpc "$1"; exit 1; } ;;
 	*) fss_admin_reject_rpc "$1"; exit 1 ;;
 	esac
 fi
@@ -45,6 +46,8 @@ WT_WEBTEST_STATE_FILE=""
 WT_BATCH_ACTIVE=0
 WT_BATCH_FINALIZED=0
 WT_BATCH_ABORT_REASON=""
+WT_PARTIAL_BATCH="${WT_PARTIAL_BATCH:-0}"
+WT_GROUP_TARGET_SPEC="${WT_GROUP_TARGET_SPEC:-}"
 WT_WEBTEST_CACHE_REV="1"
 WT_WEBTEST_CACHE_GEN_REV="$FSS_WEBTEST_CACHE_GEN_REV"
 WT_WEBTEST_CACHE_LOCK="/tmp/fss_webtest_cache.lock"
@@ -1771,6 +1774,165 @@ wt_single_mutex_release() {
 	flock -u 237
 }
 
+wt_batch_test_is_running() {
+	local bpid=""
+
+	[ -f "/tmp/webtest.lock" ] || return 1
+	if [ -s "${WT_WEBTEST_PID_FILE}" ]; then
+		bpid=$(sed -n '1p' "${WT_WEBTEST_PID_FILE}" 2>/dev/null | tr -dc '0-9')
+		if [ -n "${bpid}" ] && kill -0 "${bpid}" 2>/dev/null; then
+			return 0
+		fi
+		rm -f /tmp/webtest.lock "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STATE_LOCK}" >/dev/null 2>&1
+		return 1
+	fi
+	return 0
+}
+
+wt_expand_node_spec_to_file() {
+	local spec="$1"
+	local out_file="$2"
+
+	[ -n "${spec}" ] && [ -n "${out_file}" ] || return 1
+	awk -v spec="${spec}" '
+		BEGIN {
+			n = split(spec, segs, ".")
+			for (i = 1; i <= n; i++) {
+				seg = segs[i]
+				if (seg == "") continue
+				if (index(seg, "-") > 0) {
+					m = split(seg, r, "-")
+					if (m == 2 && r[1] ~ /^[0-9]+$/ && r[2] ~ /^[0-9]+$/) {
+						s = r[1] + 0; e = r[2] + 0
+						if (s >= 1 && s <= e && (e - s) <= 2000) {
+							for (k = s; k <= e; k++) {
+								if (!(k in seen)) { seen[k] = 1; print k }
+							}
+						}
+					}
+				} else if (seg ~ /^[0-9]+$/ && (seg + 0) >= 1) {
+					k = seg + 0
+					if (!(k in seen)) { seen[k] = 1; print k }
+				}
+			}
+		}
+	' > "${out_file}" 2>/dev/null
+	[ -s "${out_file}" ]
+}
+
+wt_build_partial_preserve_file() {
+	local target_ids_file="$1"
+	local out_file="$2"
+	local src_file=""
+	local file_usable=0
+	local backup_usable=0
+
+	: > "${out_file}"
+	[ -s "${target_ids_file}" ] || return 0
+	[ -s "${WT_WEBTEST_BACKUP}" ] && backup_usable=$(get_webtest_usable_count "${WT_WEBTEST_BACKUP}")
+	[ -s "${WT_WEBTEST_FILE}" ] && file_usable=$(get_webtest_usable_count "${WT_WEBTEST_FILE}")
+	if [ "${backup_usable}" -gt "${file_usable}" ] 2>/dev/null; then
+		src_file="${WT_WEBTEST_BACKUP}"
+	elif [ -s "${WT_WEBTEST_FILE}" ]; then
+		src_file="${WT_WEBTEST_FILE}"
+	elif [ -s "${WT_WEBTEST_BACKUP}" ]; then
+		src_file="${WT_WEBTEST_BACKUP}"
+	fi
+	[ -n "${src_file}" ] && [ -s "${src_file}" ] || return 0
+	awk -F '>' '
+		NR == FNR {
+			gsub(/[ \t\r]+/, "", $1)
+			if ($1 != "") skip[$1] = 1
+			next
+		}
+		$1 != "" && $1 != "stop" && NF >= 2 {
+			id = $1
+			if (id in skip) next
+			if (!(id in seen)) {
+				order[++n] = id
+				seen[id] = 1
+			}
+			latest[id] = $0
+		}
+		END {
+			for (i = 1; i <= n; i++) {
+				print latest[order[i]]
+			}
+		}
+	' "${target_ids_file}" "${src_file}" > "${out_file}" 2>/dev/null || : > "${out_file}"
+}
+
+wt_prepare_partial_output_before_launch() {
+	local target_ids_file="$1"
+	local preserve_tmp="/tmp/webtest.partial.pre.$$"
+	local wait_tmp="/tmp/webtest.partial.wait.$$"
+
+	[ -s "${target_ids_file}" ] || return 1
+	wt_ensure_webtest_dir
+	wt_file_lock_acquire
+	wt_build_partial_preserve_file "${target_ids_file}" "${preserve_tmp}"
+	awk '$1 != "" { print $1 ">waiting..." }' "${target_ids_file}" > "${wait_tmp}" 2>/dev/null
+	cat "${preserve_tmp}" "${wait_tmp}" > "${WT_WEBTEST_FILE}"
+	cp -f "${wait_tmp}" "${WT_WEBTEST_STREAM}"
+	wt_file_lock_release
+	rm -f "${preserve_tmp}" "${wait_tmp}" >/dev/null 2>&1
+	return 0
+}
+
+wt_filter_file_by_target_ids() {
+	local target_ids_file="$1"
+	local file_path="$2"
+	local sep="${3:-|}"
+	local tmp_file=""
+
+	[ -s "${target_ids_file}" ] && [ -f "${file_path}" ] || return 0
+	tmp_file="${file_path}.flt.$$"
+	if awk -F "${sep}" '
+		NR == FNR {
+			gsub(/[ \t\r]+/, "", $1)
+			if ($1 != "") keep[$1] = 1
+			next
+		}
+		{
+			id = $1
+			gsub(/[ \t\r]+/, "", id)
+			if (id in keep) print $0
+		}
+	' "${target_ids_file}" "${file_path}" > "${tmp_file}" 2>/dev/null; then
+		mv -f "${tmp_file}" "${file_path}"
+	else
+		rm -f "${tmp_file}" >/dev/null 2>&1
+	fi
+}
+
+wt_filter_groups_by_target_ids() {
+	local target_ids_file="$1"
+	local manifest_tmp="${TMP2}/nodes_file_name.flt.$$"
+	local group_file=""
+
+	[ -s "${target_ids_file}" ] || return 1
+	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/nodes_index.txt" "|"
+	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_display_order.txt" "|"
+	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_xray_group.txt" "|"
+	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_socks.txt" "|"
+	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_chains.txt" "$(printf '\t')"
+	if [ -f "${TMP2}/nodes_file_name.txt" ]; then
+		: > "${manifest_tmp}"
+		while IFS= read -r group_file
+		do
+			[ -n "${group_file}" ] && [ -f "${group_file}" ] || continue
+			wt_filter_file_by_target_ids "${target_ids_file}" "${group_file}" "|"
+			if [ -s "${group_file}" ]; then
+				printf '%s\n' "${group_file}" >> "${manifest_tmp}"
+			else
+				rm -f "${group_file}" >/dev/null 2>&1
+			fi
+		done < "${TMP2}/nodes_file_name.txt"
+		mv -f "${manifest_tmp}" "${TMP2}/nodes_file_name.txt"
+	fi
+	return 0
+}
+
 wt_prune_webtest_entries() {
 	local node_id="$1"
 	local file_path=""
@@ -1857,8 +2019,15 @@ wt_init_batch_state_file() {
 			}
 		' "${TMP2}/wt_display_order.txt" "${WT_WEBTEST_STATE_FILE}" > "${WT_WEBTEST_STATE_FILE}.ord.$$" 2>/dev/null && mv -f "${WT_WEBTEST_STATE_FILE}.ord.$$" "${WT_WEBTEST_STATE_FILE}" || rm -f "${WT_WEBTEST_STATE_FILE}.ord.$$" >/dev/null 2>&1
 	fi
-	cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_FILE}"
-	cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_STREAM}"
+	if [ -f "${TMP2}/webtest.partial.preserve" ]; then
+		wt_file_lock_acquire
+		cat "${TMP2}/webtest.partial.preserve" "${WT_WEBTEST_STATE_FILE}" > "${WT_WEBTEST_FILE}"
+		cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_STREAM}"
+		wt_file_lock_release
+	else
+		cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_FILE}"
+		cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_STREAM}"
+	fi
 }
 
 wt_batch_state_lock_acquire() {
@@ -2122,7 +2291,11 @@ wt_single_test_is_running() {
 
 wt_finalize_batch_output() {
 	[ -f "${WT_WEBTEST_STATE_FILE}" ] || return 0
-	cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_FILE}"
+	if [ -f "${TMP2}/webtest.partial.preserve" ]; then
+		cat "${TMP2}/webtest.partial.preserve" "${WT_WEBTEST_STATE_FILE}" > "${WT_WEBTEST_FILE}"
+	else
+		cp -f "${WT_WEBTEST_STATE_FILE}" "${WT_WEBTEST_FILE}"
+	fi
 	echo "stop>stop" >> "${WT_WEBTEST_FILE}"
 	echo "stop>stop" >> "${WT_WEBTEST_STREAM}"
 	local TS_LOG=$(date -r "${WT_WEBTEST_FILE}" "+%Y/%m/%d %X")
@@ -2193,14 +2366,14 @@ wt_abort_batch_run() {
 		rm -f "${old_state}"
 	fi
 	wt_finalize_batch_output
-	rm -f "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
+	rm -f "${TMP2}/webtest.partial.preserve" "${TMP2}/partial_target_ids.txt" "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
 }
 
 wt_finish_batch_run() {
 	[ "${WT_BATCH_FINALIZED}" = "1" ] && return 0
 	WT_BATCH_FINALIZED=1
 	wt_finalize_batch_output
-	rm -f "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
+	rm -f "${TMP2}/webtest.partial.preserve" "${TMP2}/partial_target_ids.txt" "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
 }
 
 wt_batch_exit_guard() {
@@ -2271,7 +2444,7 @@ wt_request_stop_batch() {
 		rm -f "${old_state}"
 		wt_finalize_batch_output
 	fi
-	rm -f "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
+	rm -f "${TMP2}/webtest.partial.preserve" "${TMP2}/partial_target_ids.txt" "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
 }
 
 wt_reset_active_node_env() {
@@ -4065,7 +4238,9 @@ start_webtest(){
 	# create lock
 	touch /tmp/webtest.lock
 	rm -f "${WT_WEBTEST_STOP_FLAG}"
-	echo "$$" > "${WT_WEBTEST_PID_FILE}"
+	if [ "${WT_LOCK_PREACQUIRED}" != "1" ]; then
+		echo "$$" > "${WT_WEBTEST_PID_FILE}"
+	fi
 	WT_BATCH_ACTIVE=1
 	WT_BATCH_FINALIZED=0
 	WT_BATCH_ABORT_REASON=""
@@ -4077,7 +4252,9 @@ start_webtest(){
 	WT_GROUP_CURRENT_TAG=""
 	WT_GROUP_CURRENT_FILE=""
 	WT_GROUP_PREVIEW_FILE=""
-	wt_reset_webtest_output
+	if [ "${WT_PARTIAL_BATCH}" != "1" ]; then
+		wt_reset_webtest_output
+	fi
 	
 	# 1. prepare
 	mkdir -p ${TMP2}
@@ -4085,12 +4262,23 @@ start_webtest(){
 	mkdir -p ${TMP2}/conf
 	mkdir -p ${TMP2}/pids
 	mkdir -p ${TMP2}/results
+	if [ "${WT_PARTIAL_BATCH}" = "1" ]; then
+		if ! wt_expand_node_spec_to_file "${WT_GROUP_TARGET_SPEC}" "${TMP2}/partial_target_ids.txt"; then
+			wt_finish_batch_run
+			trap - HUP INT TERM EXIT
+			return 0
+		fi
+		wt_build_partial_preserve_file "${TMP2}/partial_target_ids.txt" "${TMP2}/webtest.partial.preserve"
+	fi
 	wt_init_reserved_ports
 	wt_prepare_node_cache >/dev/null 2>&1
 	wt_ensure_node_direct_dns_ready >/dev/null 2>&1
 
 	# 2. 分类
 	sort_nodes
+	if [ "${WT_PARTIAL_BATCH}" = "1" ]; then
+		wt_filter_groups_by_target_ids "${TMP2}/partial_target_ids.txt"
+	fi
 	wt_init_batch_state_file
 	wt_prepare_webtest_preview
 
@@ -4169,6 +4357,19 @@ test_nodes(){
 	local PREVIEW_FILE=""
 	local PREVIEW_TYPE=""
 
+	if [ ! -s "${TMP2}/nodes_file_name.txt" ]; then
+		if [ -s "${TMP2}/wt_skip_socks.txt" ]; then
+			wt_set_batch_state_from_file "${TMP2}/wt_skip_socks.txt" "skip" ""
+		fi
+		if [ -s "${TMP2}/wt_skip_chains.txt" ]; then
+			local _cid="" _cst=""
+			while IFS="$(printf '\t')" read -r _cid _cst
+			do
+				[ -n "${_cid}" ] && [ -n "${_cst}" ] && wt_set_batch_state "${_cid}" "${_cst}"
+			done < "${TMP2}/wt_skip_chains.txt"
+		fi
+		return 0
+	fi
 	if [ "${WT_GROUP_ORDER_PREPARED}" != "1" ]; then
 		wt_prepare_group_order || return 1
 	fi
@@ -4176,7 +4377,9 @@ test_nodes(){
 	ANYTLS_GROUP_FILE=$(grep -E '_09\.txt$' ${TMP2}/nodes_file_name.txt 2>/dev/null | head -n 1)
 
 	if [ "${WT_PREVIEW_READY}" != "1" ];then
-		wt_reset_webtest_output
+		if [ ! -f "${TMP2}/webtest.partial.preserve" ]; then
+			wt_reset_webtest_output
+		fi
 		wt_http_response "ok4, webtest.txt generating..."
 		FIRST_EFFECTIVE_FILE=$(sed -n '1p' ${TMP2}/nodes_file_name.txt)
 		FIRST_EFFECTIVE_NAME=${FIRST_EFFECTIVE_FILE##*/}
@@ -5775,7 +5978,7 @@ set_latency_job() {
 
 wt_is_named_action() {
 	case "$1" in
-	schedule_warm|schedule_node_direct_refresh|warm_cache|ensure_cache_ids_file|node_direct_refresh|web_webtest|run_manual_batch|run_single_test|clear_webtest|cleanup_helpers|single_test|manual_webtest|close_latency_test|stop_webtest|ws_start_batch|ws_stop_batch|ws_clear_cache|ws_close_latency|ws_single_test|follow_webtest_ws|follow_webtest_single_ws)
+	schedule_warm|schedule_node_direct_refresh|warm_cache|ensure_cache_ids_file|node_direct_refresh|web_webtest|run_manual_batch|run_single_test|clear_webtest|cleanup_helpers|single_test|manual_webtest|group_webtest|close_latency_test|stop_webtest|ws_start_batch|ws_stop_batch|ws_clear_cache|ws_close_latency|ws_single_test|follow_webtest_ws|follow_webtest_single_ws)
 		return 0
 		;;
 	esac
@@ -5903,18 +6106,55 @@ single_test)
 	wt_http_response $1
 	;;
 manual_webtest)
+	wt_single_mutex_acquire
+	if wt_batch_test_is_running || wt_single_test_is_running; then
+		wt_single_mutex_release
+		wt_http_response "busy"
+		exit 0
+	fi
 	ensure_latency_batch
 	wt_save_webtest_history
 	clean_webtest
 	rm -f "${WT_WEBTEST_BACKUP}"
 	touch /tmp/webtest.lock
-	wt_http_response $1
 	(
 		WT_LOCK_PREACQUIRED=1
 		WT_CAN_HTTP_RESPONSE=0
 		start_webtest
-	) </dev/null >/dev/null 2>&1 &
+	) </dev/null >/dev/null 2>&1 237>&- &
 	echo "$!" > "${WT_WEBTEST_PID_FILE}"
+	wt_single_mutex_release
+	wt_http_response $1
+	;;
+group_webtest)
+	wt_single_mutex_acquire
+	if wt_batch_test_is_running || wt_single_test_is_running; then
+		wt_single_mutex_release
+		wt_http_response "busy"
+		exit 0
+	fi
+	_grp_ids_tmp="/tmp/webtest.group.ids.$$"
+	if ! wt_expand_node_spec_to_file "${WEBTEST_ACTION_ARG}" "${_grp_ids_tmp}"; then
+		rm -f "${_grp_ids_tmp}" >/dev/null 2>&1
+		wt_single_mutex_release
+		wt_http_response "busy"
+		exit 0
+	fi
+	ensure_latency_batch
+	wt_save_webtest_history
+	wt_prepare_partial_output_before_launch "${_grp_ids_tmp}"
+	rm -f "${_grp_ids_tmp}" >/dev/null 2>&1
+	touch /tmp/webtest.lock
+	(
+		WT_LOCK_PREACQUIRED=1
+		WT_CAN_HTTP_RESPONSE=0
+		WT_PARTIAL_BATCH=1
+		WT_GROUP_TARGET_SPEC="${WEBTEST_ACTION_ARG}"
+		start_webtest
+	) </dev/null >/dev/null 2>&1 237>&- &
+	echo "$!" > "${WT_WEBTEST_PID_FILE}"
+	wt_single_mutex_release
+	wt_http_response $1
 	;;
 close_latency_test)
 	wt_http_response $1

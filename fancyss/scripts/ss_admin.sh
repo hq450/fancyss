@@ -147,6 +147,7 @@ apply|commit|run)
 	test-auto) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" web_webtest ;;
 	test-settings) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" "$2" ;;
 	test-start) dbus set ss_basic_latency_val=2 || deny; exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" manual_webtest ;;
+	test-group) dbus set ss_basic_latency_val=2 || deny; exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" group_webtest "$2" ;;
 	test-stop) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" stop_webtest ;;
 	test-close) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" close_latency_test ;;
 	test-clear) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" clear_webtest ;;
