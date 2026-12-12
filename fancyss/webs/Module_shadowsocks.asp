@@ -974,6 +974,7 @@ var batch_test_running = false;
 var batch_stop_pending = false;
 var batch_test_group_key = "";
 var batch_test_group_label = "";
+var nodeLatencyStateMap = {};
 var batch_ws_fallback_started = false;
 var batch_ws_completed = false;
 var batch_ws_last_message_at = 0;
@@ -4254,7 +4255,23 @@ function get_shunt_node_latency(nodeId) {
 	}
 	var $cell = $("#ss_node_lt_" + nodeId);
 	if (!$cell.length) {
-		return "";
+		var cached = (typeof nodeLatencyStateMap !== "undefined" && nodeLatencyStateMap) ? String(nodeLatencyStateMap[String(nodeId)] || "") : "";
+		if (!cached) {
+			return "";
+		}
+		if ($.isNumeric(cached)) {
+			return cached + " ms";
+		}
+		if (cached == "failed" || cached == "timeout") {
+			return cached + "!";
+		}
+		if (cached == "ns") return "不支持!";
+		if (cached == "skip") return "不直测";
+		if (cached == "broken_relay" || cached == "broken_landing" || cached == "broken_both" || cached == "broken_chain") {
+			var bi = get_chain_broken_info_by_state(cached);
+			return bi ? bi.shortText : "⚠️链失效";
+		}
+		return cached;
 	}
 	var text = "";
 	var $val = $cell.find(".latency_val");
@@ -12518,6 +12535,9 @@ function toggle_node_card_section(sectionKey) {
 		}
 	}
 	nodeCardCollapseState[sectionKey] = nodeCardCollapseState[sectionKey] ? 0 : 1;
+	if (is_latency_feature_enabled() && Object.keys(nodeLatencyStateMap).length > 0) {
+		suppressLatencyCacheReloadOnce = true;
+	}
 	refresh_html();
 	container = E("ss_node_list_table_main");
 	if (container && anchor) {
@@ -12745,6 +12765,9 @@ function refresh_html() {
 		schedule_node_card_view_height_adjust(8);
 		update_latency_action_links();
 		init_node_card_drag_sort();
+		if (is_latency_feature_enabled()) {
+			replay_cached_latencies_to_dom();
+		}
 		if(is_latency_feature_enabled() && !batch_test_running){
 			if(suppressLatencyCacheReloadOnce){
 				suppressLatencyCacheReloadOnce = false;
@@ -12752,7 +12775,7 @@ function refresh_html() {
 				load_latency_cache();
 			}
 			if(single_test_running && single_test_node){
-				write_webtest([[String(single_test_node), "testing"]]);
+				write_webtest([[String(single_test_node), "testing"]], {forceTransient: true});
 				disable_latency_buttons(single_test_node);
 			}
 		}
@@ -12956,6 +12979,9 @@ function refresh_html() {
 		//ss_node_sel();
 	}
 	// ask or not ask for webtest
+	if (is_latency_feature_enabled()) {
+		replay_cached_latencies_to_dom();
+	}
 	if(is_latency_feature_enabled() && !batch_test_running){
 		if(suppressLatencyCacheReloadOnce){
 			suppressLatencyCacheReloadOnce = false;
@@ -12963,7 +12989,7 @@ function refresh_html() {
 			load_latency_cache();
 		}
 		if(single_test_running && single_test_node){
-			write_webtest([[String(single_test_node), "testing"]]);
+			write_webtest([[String(single_test_node), "testing"]], {forceTransient: true});
 			disable_latency_buttons(single_test_node);
 		}
 	}
@@ -14271,8 +14297,14 @@ function finish_latency_batch() {
 	batch_stop_pending = false;
 	batch_test_group_key = "";
 	batch_test_group_label = "";
+	delete webtestFileWsCache["/tmp/upload/webtest.txt"];
+	delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
 	update_latency_action_links();
 	update_latency_finish_time();
+	replay_cached_latencies_to_dom();
+	if (is_latency_feature_enabled() && node_nu && Object.keys(nodeLatencyStateMap).length < node_nu) {
+		load_latency_cache();
+	}
 }
 function is_latency_transient_state(value){
 	value = String(value || "");
@@ -14644,6 +14676,15 @@ function start_single_latency_ws(node) {
 		batch_test_group_key = "";
 		batch_test_group_label = "";
 		var startFollow = function() {
+			nodeLatencyStateMap = {};
+			for (var i = 0; i < (ss_nodes || []).length; i++) {
+				var nid = String(ss_nodes[i] || "");
+				var c = confs ? confs[nid] : null;
+				if (!nid || !c) continue;
+				if (!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c)) {
+					nodeLatencyStateMap[nid] = "waiting";
+				}
+			}
 			$(".latency .latency_val").html("waiting");
 			$("#ss_wts_show").html("<em>【测速中...】</em>");
 			$("#dropdown").width(240);
@@ -14669,6 +14710,9 @@ function start_single_latency_ws(node) {
 		batch_stop_pending = false;
 		batch_test_group_key = "";
 		batch_test_group_label = "";
+		nodeLatencyStateMap = {};
+		delete webtestFileWsCache["/tmp/upload/webtest.txt"];
+		delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
 		single_test_running = false;
 		single_test_node = null;
 		singleLatencyPollingNode = null;
@@ -14774,8 +14818,12 @@ function start_single_latency_ws(node) {
 		$("#ss_wts_show").html("<em>【分组测速中...】</em>");
 		$("#dropdown").width(240);
 		update_latency_action_links();
+		var waitPairs = [];
 		for (var k = 0; k < testableIds.length; k++) {
-			$("#ss_node_lt_" + testableIds[k] + " .latency_val").html("waiting");
+			waitPairs.push([String(testableIds[k]), "waiting"]);
+		}
+		if (waitPairs.length) {
+			write_webtest(waitPairs, {forceTransient: true});
 		}
 		var rollback = function(msg) {
 			batch_test_running = false;
@@ -14853,6 +14901,9 @@ function clear_latency_cache() {
 		batch_stop_pending = false;
 		batch_test_group_key = "";
 		batch_test_group_label = "";
+		nodeLatencyStateMap = {};
+		delete webtestFileWsCache["/tmp/upload/webtest.txt"];
+		delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
 		db_ss["ss_basic_webtest_ts"] = "";
 		$(".latency .latency_val").html("");
 		$("#ss_wts_show").html("");
@@ -15283,10 +15334,29 @@ function count_usable_webtest(array){
 	});
 	return cnt;
 }
-function write_webtest(ps){
+function replay_cached_latencies_to_dom() {
+	if (!is_latency_feature_enabled()) {
+		return false;
+	}
+	var pairs = [];
+	for (var id in nodeLatencyStateMap) {
+		if (nodeLatencyStateMap.hasOwnProperty(id) && nodeLatencyStateMap[id] !== "") {
+			pairs.push([id, nodeLatencyStateMap[id]]);
+		}
+	}
+	if (!pairs.length) {
+		return false;
+	}
+	write_webtest(pairs, { forceTransient: true, skipCacheWrite: true });
+	return true;
+}
+function write_webtest(ps, opts){
 	if (!is_latency_feature_enabled()) {
 		return;
 	}
+	opts = opts || {};
+	var forceTransient = !!opts.forceTransient;
+	var skipCacheWrite = !!opts.skipCacheWrite;
 	var changedLatencyIds = {};
 	for(var i = 0; i<ps.length; i++){
 		var nu = ps[i][0];
@@ -15294,8 +15364,10 @@ function write_webtest(ps){
 		if(nu != "stop" && nu != "refresh" && !/^[0-9]+$/.test(String(nu || ""))){
 			continue;
 		}
-		if (/^[0-9]+$/.test(String(nu || ""))) {
-			changedLatencyIds[String(nu)] = 1;
+		var nuKey = String(nu || "");
+		var isNumericNode = /^[0-9]+$/.test(nuKey);
+		if (isNumericNode) {
+			changedLatencyIds[nuKey] = 1;
 		}
 		if(typeof lag === "string"){
 			lag = lag.replace(/\.{3,}/, "");
@@ -15318,6 +15390,9 @@ function write_webtest(ps){
 		var $val = $cell.length ? $cell.find(".latency_val") : null;
 		var liveBrokenChain = (confs && confs[nu]) ? get_chain_broken_badge_info(confs[nu]) : null;
 		if (liveBrokenChain) {
+			if (!skipCacheWrite && isNumericNode) {
+				nodeLatencyStateMap[nuKey] = liveBrokenChain.state;
+			}
 			if ($cell.length) {
 				$cell.addClass("is-chain-broken").attr("title", liveBrokenChain.tip);
 				$cell.find(".node-card-latency-icon").hide();
@@ -15334,13 +15409,17 @@ function write_webtest(ps){
 			$cell.find(".node-card-latency-icon").show();
 		}
 		if(typeof lag === "string" && is_latency_transient_state(lag)){
-			if($val && $val.length){
-				var curr = $val.text().trim();
-				var allowSingleTransient = single_test_running && String(single_test_node) == String(nu);
-				if(!allowSingleTransient && curr && curr !== "-" && !is_latency_transient_state(curr)){
+			var allowSingleTransient = single_test_running && String(single_test_node) == nuKey;
+			if(!forceTransient && !allowSingleTransient){
+				var currDom = ($val && $val.length) ? $val.text().trim() : "";
+				var currCached = isNumericNode ? String(nodeLatencyStateMap[nuKey] || "") : "";
+				if((currDom && currDom !== "-" && !is_latency_transient_state(currDom)) || (currCached && !is_latency_transient_state(currCached))){
 					continue;
 				}
 			}
+		}
+		if (!skipCacheWrite && isNumericNode) {
+			nodeLatencyStateMap[nuKey] = String(lag);
 		}
 		if($.isNumeric(lag)){
 			if (lag <= 100){
