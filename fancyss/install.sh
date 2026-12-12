@@ -2161,9 +2161,12 @@ install_now(){
 	[ -z "$(dbus get ss_basic_furl)" ] && dbus set ss_basic_furl="http://www.google.com/generate_204"
 	[ -z "$(dbus get ss_basic_curl)" ] && dbus set ss_basic_curl="http://connectivitycheck.platform.hicloud.com/generate_204"
 
-	# 延迟测试默认开启，所有平台默认显示 web 落地延迟列
-	dbus set ss_basic_latency_val="2"
-	dbus set ss_basic_latency_batch="1"
+	# 延迟测试默认开启，所有平台默认显示 web 落地延迟列；若用户已手动关闭（ss_basic_latency_val=0），升级时保持关闭
+	local _latency_val="$(dbus get ss_basic_latency_val 2>/dev/null)"
+	if [ "${_latency_val}" != "0" ]; then
+		dbus set ss_basic_latency_val="2"
+	fi
+	[ -z "$(dbus get ss_basic_latency_batch 2>/dev/null)" ] && dbus set ss_basic_latency_batch="1"
 
 	# 因版本变化导致一些值没有了，更改一下
 	if [ "${ss_basic_chng_china_2_tcp}" == "5" ];then

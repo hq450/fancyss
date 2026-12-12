@@ -7,7 +7,7 @@ read_cron_settings() {
 		ss_basic_rule_update_week ss_basic_rule_update_day ss_basic_rule_update_inter_pre \
 		ss_basic_rule_update_inter_hour ss_basic_rule_update_inter_day ss_basic_rule_update_custom \
 		ss_basic_node_update ss_basic_node_update_day ss_basic_node_update_hr \
-		ss_basic_lt_cru_opts ss_basic_lt_cru_time ss_reboot_check ss_basic_time_hour ss_basic_time_min ss_basic_week ss_basic_day \
+		ss_basic_latency_val ss_basic_lt_cru_opts ss_basic_lt_cru_time ss_reboot_check ss_basic_time_hour ss_basic_time_min ss_basic_week ss_basic_day \
 		ss_basic_custom ss_basic_inter_pre ss_basic_inter_min ss_basic_inter_hour ss_basic_inter_day; do
 		value=$(dbus get "$key") || return 1
 		export "$key=$value"
@@ -201,7 +201,7 @@ write_cron_job() {
 	else
 		cru d ssnodeupdate || return 1
 	fi
-	if [ "$ss_basic_lt_cru_opts" = 1 ]; then
+	if [ "$ss_basic_lt_cru_opts" = 1 ] && [ "$ss_basic_latency_val" != 0 ]; then
 		cru a sslatencyjob "*/$ss_basic_lt_cru_time * * * * /koolshare/scripts/ss_webtest.sh 2"
 	else
 		cru d sslatencyjob

@@ -5966,6 +5966,10 @@ wt_follow_webtest_single_ws() {
 
 set_latency_job() {
 	ensure_latency_batch
+	if ! latency_feature_enabled; then
+		sed -i '/sslatencyjob/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
+		return 0
+	fi
 	if [ "${ss_basic_lt_cru_opts}" == "0" ]; then
 		echo_date "定时测试节点延迟未开启!"
 		sed -i '/sslatencyjob/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
@@ -6002,6 +6006,7 @@ fi
 case "$#:$1" in
 1:2)
 	# start webtest by cron
+	latency_feature_enabled || exit 0
 	clean_webtest
 	start_webtest
 	;;
