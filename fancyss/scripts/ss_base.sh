@@ -1056,8 +1056,8 @@ get_avail_ports(){
 			next
 		}
 		END {
-			min = 2000
-			max = 65000
+			min = 12000
+			max = 31999
 			range = max - min + 1
 			if (need < 1) {
 				need = 1

@@ -14881,6 +14881,7 @@ function get_latency_data_single(node, retry, pollSeq){
 				}
 			if (!single_test_running || String(single_test_node || "") != String(node)) {
 				singleLatencyPollingNode = null;
+				return;
 			}
 			setTimeout(function() { get_latency_data_single(node, retry + 1, pollSeq); }, 250);
 		},
@@ -14894,6 +14895,12 @@ function disable_latency_buttons(active_node){
 		if($(this).data("orig-title") === undefined){
 			$(this).data("orig-title", $(this).attr("title") || "");
 		}
+		if($(this).data("orig-opacity") === undefined){
+			$(this).data("orig-opacity", $(this).css("opacity"));
+		}
+		if($(this).data("orig-cursor") === undefined){
+			$(this).data("orig-cursor", $(this).css("cursor"));
+		}
 		$(this).attr("title", "请等待当前测试完成");
 		$(this).css({"opacity":"0.4","cursor":"not-allowed"});
 	});
@@ -14905,7 +14912,14 @@ function enable_latency_buttons(){
 		if(orig !== undefined){
 			$(this).attr("title", orig);
 		}
-		$(this).css({"opacity":"1","cursor":"pointer"});
+		var origOpacity = $(this).data("orig-opacity");
+		var origCursor = $(this).data("orig-cursor");
+		var n = $(this).data("node");
+		var disabledNode = (confs && confs[n]) && (is_pure_socks_node_conf(confs[n]) || !!get_chain_broken_badge_info(confs[n]));
+		$(this).css({
+			"opacity": disabledNode ? "0.4" : (origOpacity !== undefined ? origOpacity : "1"),
+			"cursor": disabledNode ? "not-allowed" : (origCursor !== undefined ? origCursor : "pointer")
+		});
 	});
 }
 function get_latency_data(action, pollSeq){
