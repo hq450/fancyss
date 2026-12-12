@@ -490,8 +490,7 @@ wt_gen_ss_outbound() {
 						"address": "${_server_ip_tmp}",
 						"port": ${_server_port_tmp},
 						"password": "${ss_pass}",
-						"method": "${ss_meth}",
-						"uot": ${_uot}
+						"method": "${ss_meth}"
 					}
 				]
 			},

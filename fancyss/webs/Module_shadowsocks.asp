@@ -14460,6 +14460,7 @@ function start_single_latency_ws(node) {
 	singleLatencySocket = fssAdminSocket();
 	var socketRef = singleLatencySocket;
 	var wsOpened = false;
+	var lastFinalVal = null;
 	singleLatencyWsLastMessageAt = Date.now();
 	singleLatencyWsOpenTimer = setTimeout(function() {
 		if (singleLatencySocket !== socketRef) {
@@ -14529,17 +14530,33 @@ function start_single_latency_ws(node) {
 		if (!array.length) {
 			return;
 		}
+		var nodeVal = null;
+		var hasStop = false;
 		for (var i = 0; i < array.length; i++) {
 			var item = array[i];
-			if (item[0] != String(node)) {
-				continue;
+			if (item[0] == "stop") {
+				hasStop = true;
+			} else if (item[0] == String(node)) {
+				nodeVal = item[1];
 			}
-			write_webtest([[String(node), item[1]]]);
-			if (!is_latency_transient_state(item[1])) {
-				// test-node 仅返回单行快照，仍需确认后端已完成 stop>stop 落盘再解锁按钮
-				fallback_single_latency_ws(node);
-				break;
+		}
+		if (nodeVal !== null) {
+			write_webtest([[String(node), nodeVal]]);
+			if (is_latency_transient_state(nodeVal)) {
+				lastFinalVal = null;
+			} else {
+				lastFinalVal = nodeVal;
 			}
+		}
+		if (hasStop && lastFinalVal !== null) {
+			single_test_wait[node] = false;
+			single_test_running = false;
+			single_test_node = null;
+			singleLatencyPollingNode = null;
+			delete webtestFileWsCache["/tmp/upload/webtest.txt"];
+			delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+			close_single_latency_ws();
+			enable_latency_buttons();
 		}
 	};
 	return true;

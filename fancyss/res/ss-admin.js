@@ -4,7 +4,7 @@ function fssAdminSocket() {
 	var wire = new WebSocket("ws://" + window.location.hostname + ":803/");
 	var socket = {readyState: 0};
 	var active = "", nonce = "", granted = false, timer = null, auth = null;
-	var repeat = {"shunt":6000, "history-foreign":2000, "history-china":2000, "test-live":1000};
+	var repeat = {"shunt":6000, "history-foreign":2000, "history-china":2000, "test-live":500};
 	function cancel() {
 		clearTimeout(timer);
 		if (auth) { var pending = auth; auth = null; pending.abort(); }
@@ -62,7 +62,7 @@ function fssAdminSocket() {
 		if (message === "FSS-END " + nonce) {
 			var view = active;
 			active = ""; nonce = ""; granted = false;
-			var delay = repeat[view] || (view.indexOf("test-node ") === 0 ? 1000 : 0);
+			var delay = repeat[view] || (view.indexOf("test-node ") === 0 ? 400 : 0);
 			if (delay) timer = setTimeout(function() {
 				if (socket.readyState === 1) socket.send(view);
 			}, delay);

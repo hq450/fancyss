@@ -13,6 +13,8 @@ if fss_admin_uint "$1"; then
 fi
 unset FSS_ADMIN_RPC
 
+FSS_BASE_SKIP_SHUNT_SOURCE=1
+FSS_BASE_EAGER_NODE_ENV=0
 source /koolshare/scripts/ss_base.sh
 source /koolshare/scripts/ss_webtest_gen.sh
 LOGTIME1=⌚$(TZ=UTC-8 date -R "+%H:%M:%S")
@@ -624,7 +626,14 @@ wt_webtest_tool_build_job() {
 	local group_label=""
 	local wait_timeout_ms="5000"
 	local probe_attempts="${WT_PROBE_ATTEMPTS:-3}"
+	local probe_timeout_ms="2500"
+	local probe_retry_timeout_ms="3500"
 	local meta_dump="${job_file}.meta.tmp.$$"
+
+	if [ "${WT_SINGLE}" = "1" ]; then
+		probe_timeout_ms="3000"
+		probe_retry_timeout_ms="6000"
+	fi
 
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || return 1
 	[ -f "${pairs_file}" ] || return 1
@@ -712,8 +721,8 @@ wt_webtest_tool_build_job() {
 		{
 		  "batch_id": "${batch_tag}_$(date +%s)",
 		  "url": "${ss_basic_furl}",
-		  "timeout_ms": 3000,
-		  "retry_timeout_ms": 6000,
+		  "timeout_ms": ${probe_timeout_ms},
+		  "retry_timeout_ms": ${probe_retry_timeout_ms},
 		  "warmup": 1,
 		  "attempts": ${probe_attempts},
 		  "concurrency": ${effective_concurrency},
@@ -1079,7 +1088,9 @@ wt_try_webtest_tool_batch() {
 	local target_count=0
 	local timeout_secs=0
 	local probe_attempts="${WT_PROBE_ATTEMPTS:-3}"
+	local probe_timeout_ms="2500"
 
+	[ "${WT_SINGLE}" = "1" ] && probe_timeout_ms="3000"
 	webtest_tool="$(wt_pick_webtest_tool 2>/dev/null)" || return 1
 	[ -f "${pairs_file}" ] || return 1
 	target_count=$(wc -l < "${pairs_file}" | tr -d ' ')
@@ -1090,7 +1101,7 @@ wt_try_webtest_tool_batch() {
 	# (eliminates intermediate follower shell process and per-line awk/mv forks).
 	wt_webtest_tool_build_job "${pairs_file}" "${job_file}" "${output_json}" "" "${WT_XRAY_THREADS}" "${batch_tag}" "${WT_WEBTEST_FILE}" "${WT_WEBTEST_STREAM}" || return 1
 	wt_start_chain_relay_helpers "${pairs_file}"
-	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${WT_XRAY_THREADS}" 0 3000 1 "${probe_attempts}")
+	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${WT_XRAY_THREADS}" 0 "${probe_timeout_ms}" 1 "${probe_attempts}")
 	"${webtest_tool}" run --config "${job_file}" >/dev/null 2>&1 &
 	daemon_pid="$!"
 	if ! wt_wait_pid_with_timeout "${daemon_pid}" "${timeout_secs}"; then
@@ -1129,6 +1140,13 @@ wt_webtest_tool_build_targets_job() {
 	local effective_concurrency="1"
 	local group_label=""
 	local probe_attempts="${WT_PROBE_ATTEMPTS:-3}"
+	local probe_timeout_ms="2500"
+	local probe_retry_timeout_ms="3500"
+
+	if [ "${WT_SINGLE}" = "1" ]; then
+		probe_timeout_ms="3000"
+		probe_retry_timeout_ms="6000"
+	fi
 
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || return 1
 	[ -f "${targets_file}" ] || return 1
@@ -1177,8 +1195,8 @@ wt_webtest_tool_build_targets_job() {
 		{
 		  "batch_id": "${batch_tag}_$(date +%s)",
 		  "url": "${ss_basic_furl}",
-		  "timeout_ms": 3000,
-		  "retry_timeout_ms": 6000,
+		  "timeout_ms": ${probe_timeout_ms},
+		  "retry_timeout_ms": ${probe_retry_timeout_ms},
 		  "warmup": 1,
 		  "attempts": ${probe_attempts},
 		  "concurrency": ${effective_concurrency},
@@ -1215,7 +1233,9 @@ wt_try_webtest_tool_targets_batch() {
 	local target_count=0
 	local timeout_secs=0
 	local probe_attempts="${WT_PROBE_ATTEMPTS:-3}"
+	local probe_timeout_ms="2500"
 
+	[ "${WT_SINGLE}" = "1" ] && probe_timeout_ms="3000"
 	webtest_tool="$(wt_pick_webtest_tool 2>/dev/null)" || return 1
 	[ -f "${targets_file}" ] || return 1
 	target_count=$(wc -l < "${targets_file}" | tr -d ' ')
@@ -1223,7 +1243,7 @@ wt_try_webtest_tool_targets_batch() {
 	rm -f "${output_json}" "${job_file}" "${nodes_file}"
 	wt_ensure_webtest_dir
 	wt_webtest_tool_build_targets_job "${targets_file}" "${job_file}" "${output_json}" "" "${concurrency}" "${batch_tag}" "${WT_WEBTEST_FILE}" "${WT_WEBTEST_STREAM}" || return 1
-	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${concurrency}" 5000 3000 1 "${probe_attempts}")
+	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${concurrency}" 5000 "${probe_timeout_ms}" 1 "${probe_attempts}")
 	awk -F '|' '{print $1}' "${targets_file}" > "${nodes_file}"
 	wt_set_batch_state_from_file "${nodes_file}" "queued..." ""
 	"${webtest_tool}" run --config "${job_file}" >/dev/null 2>&1 &
@@ -2839,6 +2859,7 @@ wt_order_lines_by_display_order() {
 	local src_file="$1"
 	local dst_file="$2"
 	local display_file="${TMP2}/wt_display_order.txt"
+	local hist_file=""
 	local tmp_file=""
 
 	[ -f "${src_file}" ] || return 1
@@ -2849,8 +2870,38 @@ wt_order_lines_by_display_order() {
 		fi
 		return 0
 	fi
+	if [ "${WT_SINGLE}" != "1" ]; then
+		if [ -s "${WT_WEBTEST_HISTORY}" ]; then
+			hist_file="${WT_WEBTEST_HISTORY}"
+		elif [ -s "${WT_WEBTEST_BACKUP}" ]; then
+			hist_file="${WT_WEBTEST_BACKUP}"
+		fi
+	fi
 	tmp_file="${dst_file}.ord.$$"
-	awk -F '|' '
+	awk -F '|' -v hist_file="${hist_file}" -v curr_node="${WT_CURRENT_DISPLAY_NODE}" '
+		BEGIN {
+			if (hist_file != "") {
+				while ((getline hline < hist_file) > 0) {
+					gsub(/\r$/, "", hline)
+					hn = split(hline, hf, ">")
+					if (hn >= 2) {
+						hid = hf[1]
+						hval = hf[2]
+						gsub(/[ \t]+/, "", hid)
+						gsub(/[ \t]+/, "", hval)
+						if (hid != "" && hid != "stop" && hid != "ts") {
+							last_val[hid] = hval
+						}
+					}
+				}
+				close(hist_file)
+				for (hid in last_val) {
+					if ((last_val[hid] == "timeout" || last_val[hid] == "failed") && hid != curr_node) {
+						demote[hid] = 1
+					}
+				}
+			}
+		}
 		NR == FNR {
 			gsub(/[ \t\r]+/, "", $1)
 			if ($1 != "" && !($1 in order_pos)) {
@@ -2872,16 +2923,29 @@ wt_order_lines_by_display_order() {
 				}
 			} else {
 				extra[++extra_n] = $0
+				extra_id[extra_n] = id
 			}
 		}
 		END {
 			for (i = 1; i <= order_n; i++) {
-				if (i in bucket) {
+				if ((i in bucket) && !(order_id[i] in demote)) {
 					print bucket[i]
 				}
 			}
 			for (j = 1; j <= extra_n; j++) {
-				print extra[j]
+				if (!(extra_id[j] in demote)) {
+					print extra[j]
+				}
+			}
+			for (i = 1; i <= order_n; i++) {
+				if ((i in bucket) && (order_id[i] in demote)) {
+					print bucket[i]
+				}
+			}
+			for (j = 1; j <= extra_n; j++) {
+				if (extra_id[j] in demote) {
+					print extra[j]
+				}
 			}
 		}
 	' "${display_file}" "${src_file}" > "${tmp_file}" 2>/dev/null && mv -f "${tmp_file}" "${dst_file}" || {
@@ -2907,6 +2971,7 @@ wt_prepare_group_order() {
 
 	curr_node=$(fss_get_current_node_id)
 	[ -z "${curr_node}" ] && curr_node=$(fss_get_first_node_id)
+	WT_CURRENT_DISPLAY_NODE="${curr_node}"
 	if [ -n "${curr_node}" ] && [ -s "${TMP2}/wt_display_order.txt" ]; then
 		wt_rotate_display_order_for_current_node "${curr_node}"
 		[ -s "${TMP2}/wt_xray_group.txt" ] && wt_order_lines_by_display_order "${TMP2}/wt_xray_group.txt" "${TMP2}/wt_xray_group.txt"
@@ -3673,6 +3738,75 @@ wt_cleanup_xray_group_runtime() {
 	rm -rf ${TMP2}/wt-obfs
 }
 
+wt_single_node_cache_is_fresh() {
+	local node_id="$1"
+	local cache_out=""
+	local meta_file=""
+	local meta_type=""
+	local meta_rev=""
+	local meta_linux_ver=""
+	local meta_tfo=""
+	local meta_has_start=""
+	local relay_id=""
+	local relay_rev=""
+	local landing_id=""
+	local landing_rev=""
+	local cur_type=""
+	local cur_rev=""
+	local k=""
+	local v=""
+
+	[ -n "${node_id}" ] || return 1
+	wt_webtest_cache_settings_match || return 1
+	cache_out="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_outbounds.json"
+	meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${node_id}.meta"
+	[ -s "${cache_out}" ] && [ -f "${meta_file}" ] || return 1
+
+	while IFS='=' read -r k v; do
+		case "${k}" in
+		node_type) meta_type="${v}" ;;
+		node_rev) meta_rev="${v}" ;;
+		linux_ver) meta_linux_ver="${v}" ;;
+		ss_basic_tfo) meta_tfo="${v}" ;;
+		has_start) meta_has_start="${v}" ;;
+		chain_relay_id) relay_id="${v}" ;;
+		chain_relay_rev) relay_rev="${v}" ;;
+		chain_landing_id) landing_id="${v}" ;;
+		chain_landing_rev) landing_rev="${v}" ;;
+		esac
+	done < "${meta_file}"
+
+	[ -n "${meta_type}" ] || return 1
+	[ "${meta_linux_ver}" = "${LINUX_VER}" ] || return 1
+	[ "${meta_tfo}" = "${ss_basic_tfo}" ] || return 1
+	[ -n "${meta_rev}" ] || meta_rev="0"
+
+	cur_type="$(fss_get_node_field_plain "${node_id}" "type" 2>/dev/null)"
+	[ -n "${cur_type}" ] && [ "${cur_type}" = "${meta_type}" ] || return 1
+	cur_rev="$(wt_node_current_rev_get "${node_id}")"
+	[ "${cur_rev}" = "${meta_rev}" ] || return 1
+
+	if [ "${meta_has_start}" = "1" ]; then
+		[ -s "${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_start.sh" ] || return 1
+	fi
+
+	if [ "${meta_type}" = "10" ]; then
+		[ -n "${relay_id}" ] && [ -n "${landing_id}" ] || return 1
+		[ -s "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_outbounds.json" ] || return 1
+		[ -f "${FSS_WEBTEST_CACHE_META_DIR}/${relay_id}.meta" ] || return 1
+		if grep -qx 'has_start=1' "${FSS_WEBTEST_CACHE_META_DIR}/${relay_id}.meta" 2>/dev/null; then
+			[ -s "${FSS_WEBTEST_CACHE_NODE_DIR}/${relay_id}_start.sh" ] || return 1
+		fi
+		[ -n "$(fss_get_node_field_plain "${relay_id}" "type" 2>/dev/null)" ] || return 1
+		[ -n "$(fss_get_node_field_plain "${landing_id}" "type" 2>/dev/null)" ] || return 1
+		[ -n "${relay_rev}" ] || relay_rev="0"
+		[ -n "${landing_rev}" ] || landing_rev="0"
+		[ "$(wt_node_current_rev_get "${relay_id}")" = "${relay_rev}" ] || return 1
+		[ "$(wt_node_current_rev_get "${landing_id}")" = "${landing_rev}" ] || return 1
+	fi
+	return 0
+}
+
 wt_prepare_xray_group_runtime() {
 	local file_path="$1"
 	local mark="$2"
@@ -3684,12 +3818,24 @@ wt_prepare_xray_group_runtime() {
 	local valid_pairs_file="${json_dir}/valid_pairs.txt"
 	local valid_count=0
 	local cache_xray_count=""
+	local single_fast_hit=0
+	local single_lines=""
+	local single_id=""
 
 	mkdir -p "${json_dir}" "${logs_dir}"
 	rm -rf "${json_dir}"/* "${logs_dir}"/*
 	rm -f "${materialized_file}" "${outbound_list}" "${valid_nodes_file}" "${valid_pairs_file}"
 
-	if ! wt_ensure_webtest_cache_ready; then
+	if [ "${WT_SINGLE}" = "1" ] && [ -f "${file_path}" ]; then
+		single_lines="$(wc -l < "${file_path}" | tr -d ' ')"
+		if [ "${single_lines}" = "1" ]; then
+			single_id="$(sed -n '1p' "${file_path}" | awk -F '|' '{print $1}' | tr -d ' \t\r')"
+			if [ -n "${single_id}" ] && wt_single_node_cache_is_fresh "${single_id}"; then
+				single_fast_hit=1
+			fi
+		fi
+	fi
+	if [ "${single_fast_hit}" != "1" ] && ! wt_ensure_webtest_cache_ready; then
 		wt_mark_failed_from_nodes_file "${file_path}"
 		return 1
 	fi
@@ -3726,9 +3872,11 @@ wt_prepare_xray_group_runtime() {
 		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
 		return 1
 	fi
-	if ! fss_xray_update_runtime_config "${json_dir}/01_outbounds.json"; then
-		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
-		return 1
+	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"' "${json_dir}/01_outbounds.json" 2>/dev/null; then
+		if ! fss_xray_update_runtime_config "${json_dir}/01_outbounds.json"; then
+			wt_mark_failed_from_nodes_file "${valid_nodes_file}"
+			return 1
+		fi
 	fi
 
 	printf '%s|%s|%s|%s\n' "${json_dir}" "${logs_dir}" "${valid_nodes_file}" "${valid_pairs_file}"
