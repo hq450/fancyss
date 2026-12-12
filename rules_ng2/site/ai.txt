@@ -11,6 +11,7 @@ domain:anthropic.com
 domain:anthropic.team
 domain:antigravity-unleash.goog
 domain:antigravity.google
+domain:antigravity.google.com
 domain:antspace.dev
 domain:anythingllm.com
 domain:arena.ai
@@ -166,6 +167,7 @@ domain:pplx.ai
 domain:proactivebackend-pa.googleapis.com
 domain:qoder.com
 domain:qwen.ai
+domain:qwen.com
 domain:qwenlm.ai
 domain:robinfrontend-pa.googleapis.com
 domain:searchgpt.com
@@ -189,10 +191,15 @@ domain:youmind.ai
 domain:youmind.com
 domain:youmind.site
 full:ai.google.dev
+full:aicode.clients.google.com
+full:aicode.clients6.google.com
+full:alkalicore-pa.clients.google.com
 full:alkalicore-pa.clients6.google.com
+full:alkalimakersuite-pa.clients.google.com
 full:alkalimakersuite-pa.clients6.google.com
 full:antigravity-pa.googleapis.com
 full:antigravity.googleapis.com
+full:antigravity.static.usercontent.goog
 full:apple-relay.apple.com
 full:apple-relay.cloudflare.com
 full:apple-relay.fastly-edge.com
@@ -229,4 +236,5 @@ full:pplx-res.cloudinary.com
 full:production-copilot-host-westus.webpubsub.azure.com
 full:production-openaicom-storage.azureedge.net
 full:servd-anthropic-website.b-cdn.net
+full:webchannel-alkalimakersuite-pa.clients.google.com
 full:webchannel-alkalimakersuite-pa.clients6.google.com

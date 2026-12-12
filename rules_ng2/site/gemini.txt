@@ -5,6 +5,7 @@ domain:aisandbox-pa.googleapis.com
 domain:aistudio.google.com
 domain:antigravity-unleash.goog
 domain:antigravity.google
+domain:antigravity.google.com
 domain:bard.google.com
 domain:deepmind.com
 domain:deepmind.google
@@ -33,10 +34,15 @@ domain:proactivebackend-pa.googleapis.com
 domain:robinfrontend-pa.googleapis.com
 domain:stitch.withgoogle.com
 full:ai.google.dev
+full:aicode.clients.google.com
+full:aicode.clients6.google.com
+full:alkalicore-pa.clients.google.com
 full:alkalicore-pa.clients6.google.com
+full:alkalimakersuite-pa.clients.google.com
 full:alkalimakersuite-pa.clients6.google.com
 full:antigravity-pa.googleapis.com
 full:antigravity.googleapis.com
+full:antigravity.static.usercontent.goog
 full:appsgenaiserver-pa.clients.google.com
 full:appsgenaiserver-pa.clients6.google.com
 full:appsgenaiserver-pa.googleapis.com
@@ -47,4 +53,5 @@ full:geminiweb-pa.clients.google.com
 full:geminiweb-pa.clients6.google.com
 full:notebooklm-pa.googleapis.com
 full:notebooklm.googleapis.com
+full:webchannel-alkalimakersuite-pa.clients.google.com
 full:webchannel-alkalimakersuite-pa.clients6.google.com

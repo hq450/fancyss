@@ -6,11 +6,17 @@ domain:bybit-global.com
 domain:bybit.biz
 domain:bybit.cloud
 domain:bybit.com
+domain:bybit.eu
+domain:bybit.kz
+domain:bybit.org
 domain:bybitglobal.com
 domain:bycbe.com
 domain:bycsi.com
 domain:byd3c3.com
 domain:bymj.io
 domain:bytick.com
+domain:ffbbbdc6d3c353211fe2ba39c9f744cd.com
+domain:ffe390afd658c19dcbf707e0597b846d.de
+domain:wsot2022.com
 full:bybit-exchange.github.io
 full:bybit.ada.support

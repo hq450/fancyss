@@ -73,6 +73,9 @@ domain:bybit-global.com
 domain:bybit.biz
 domain:bybit.cloud
 domain:bybit.com
+domain:bybit.eu
+domain:bybit.kz
+domain:bybit.org
 domain:bybitglobal.com
 domain:bycbe.com
 domain:bycsi.com
@@ -114,6 +117,8 @@ domain:ethereum.org
 domain:etherscan.io
 domain:fantom.foundation
 domain:fantom.network
+domain:ffbbbdc6d3c353211fe2ba39c9f744cd.com
+domain:ffe390afd658c19dcbf707e0597b846d.de
 domain:fiat24.com
 domain:flare.network
 domain:fundingrates.xyz
@@ -221,6 +226,7 @@ domain:wisecoin.com
 domain:wiseid.com
 domain:wisekey.com
 domain:wisekey.com.hk
+domain:wsot2022.com
 domain:wynd.network
 domain:wyndlabs.ai
 domain:xhpjc6-cdn-settings.appsflyersdk.com
