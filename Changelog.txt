@@ -1,6 +1,6 @@
 fancyss Changelog
 
-3.6.4（20261211）
+3.6.4（20261212）
 
   节点与协议
    - update	对齐 Xray-core 上游 raw 传输协议命名：后端生成 Xray 运行时配置（单节点、Xray 分流与测速）统一将 tcp / tcpSettings 输出为 raw / rawSettings（同步更新 node-tool 至 v0.1.34）；补齐 VMess JSON（net: raw）与 Clash YAML（network: raw）订阅导入兼容（同步更新 sub-tool 至 v0.1.36）；前端传输协议选项展示更新为 raw (tcp)，同时保持存量节点存储结构与二维码分享链接零破坏兼容。
