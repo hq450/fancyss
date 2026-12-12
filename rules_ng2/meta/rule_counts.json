@@ -1,20 +1,20 @@
 {
-  "generated_at": 1796971100,
-  "date": "2026-12-11",
+  "generated_at": 1797021503,
+  "date": "2026-12-12",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "636873382905e45cbfdd328a0ffbbab7",
-      "size": 2812566
+      "md5": "92e7d8bf44f61aec77a6d812d2b876e6",
+      "size": 2812651
     },
     "geoip.dat": {
-      "md5": "679f0967050066a89c3f11dd5bc87593",
-      "size": 83086
+      "md5": "ca00b3a40ce2e8077cd9b114005359c0",
+      "size": 83052
     }
   },
   "site": {
     "ai": {
-      "total": 230
+      "total": 232
     },
     "apple": {
       "total": 1671
@@ -71,7 +71,7 @@
       "total": 50
     },
     "gfw": {
-      "total": 6709
+      "total": 6712
     },
     "github": {
       "total": 66
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25884
+      "total": 25886
     },
     "pubg": {
       "total": 15
@@ -153,10 +153,10 @@
       "ipv6": 79
     },
     "cn": {
-      "total": 5431,
-      "ipv4": 4139,
-      "ipv6": 1292,
-      "ipv4_ips": 285226237
+      "total": 5430,
+      "ipv4": 4140,
+      "ipv6": 1290,
+      "ipv4_ips": 285227773
     },
     "discord": {
       "total": 13,
@@ -190,9 +190,9 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 230,
+      "site_count": 232,
       "ip_count": 0,
-      "total": 230
+      "total": 232
     },
     "openai": {
       "site_assets": [
@@ -537,26 +537,26 @@
         "private"
       ],
       "site_count": 108235,
-      "ip_count": 5459,
-      "total": 113694
+      "ip_count": 5458,
+      "total": 113693
     },
     "proxy": {
       "site_assets": [
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25884,
+      "site_count": 25886,
       "ip_count": 0,
-      "total": 25884
+      "total": 25886
     },
     "gfw": {
       "site_assets": [
         "gfw"
       ],
       "ip_assets": [],
-      "site_count": 6709,
+      "site_count": 6712,
       "ip_count": 0,
-      "total": 6709
+      "total": 6712
     }
   }
 }

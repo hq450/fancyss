@@ -16642,7 +16642,6 @@ domain:ntp.se
 domain:ntp.t.ring.gr.jp
 domain:ntp.tohoku.ac.jp
 domain:ntp.tut.ac.jp
-domain:ntp.ufe.cz
 domain:ntp0.ring.gr.jp
 domain:ntp1.jst.mfeed.ad.jp
 domain:ntp1.plala.or.jp
@@ -18790,6 +18789,8 @@ domain:qwant.com
 domain:qwant.de
 domain:qwant.fr
 domain:qwant.it
+domain:qwen.ai
+domain:qwenlm.ai
 domain:qysg.cc
 domain:qysg7.buzz
 domain:qysg8.buzz
@@ -21832,7 +21833,6 @@ domain:timdir.com
 domain:time-messenger.ru
 domain:time.com
 domain:time.gov
-domain:time.nrc.ca
 domain:timefxapp.com
 domain:timelinestoryteller.com
 domain:timerbank.ru
@@ -25831,8 +25831,8 @@ full:live-patreon-marketing.pantheonsite.io
 full:medone-education.thieme.com
 full:muse.jhu.edu
 full:nbbb1bb7.pmhcjk.com
-full:ntp-c.colorado.edu
 full:ntp.time.nl
+full:ntp.ufe.cz
 full:ntp0.ntp-servers.net
 full:ntp1.ntp-servers.net
 full:ntp1.time.nl
@@ -25870,11 +25870,13 @@ full:rsshub.rssforever.com
 full:rsshub.umzzz.com
 full:rsshub.woodland.cafe
 full:rsshub2.asailor.org
+full:stdtime.gov.hk
 full:straitsx-826709081262441084-b790f87a2ae6fd417434295.freshchat.com
-full:ut1-time.colorado.edu
-full:utcnist.colorado.edu
-full:utcnist2.colorado.edu
-full:utcnist3.colorado.edu
+full:time.chu.nrc.ca
+full:time.hko.hk
+full:time.nrc.ca
+full:time.smg.gov.mo
+full:time.ufe.cz
 full:vsmarketplacebadge.apphb.com
 full:widgets.stripst.com
 full:wrds-www.wharton.upenn.edu
