@@ -408,6 +408,24 @@ body .submgr-editor-layer .layui-layer-btn a{border-radius:5px !important;}
 body .submgr-editor-layer .layui-layer-btn .layui-layer-btn1{background:linear-gradient(135deg,#159957,#38d27a) !important;border-color:#159957 !important;color:#fff !important;box-shadow:0 10px 20px rgba(0,0,0,0.18) !important;font-weight:700 !important;}
 body .submgr-layer .ss_btn{border-radius:5px !important;}
 body .submgr-log-layer .layui-layer-btn a.submgr-log-close-disabled{background:#6b7280 !important;border-color:#6b7280 !important;color:#eef2f7 !important;cursor:not-allowed !important;pointer-events:none !important;opacity:.72 !important;}
+.socks5-warn-body{padding:16px 20px 8px;color:#e2e8f0;font-size:12.5px;line-height:1.6;box-sizing:border-box;}
+.socks5-warn-nodes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;}
+.socks5-warn-node-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:4px 9px;border-radius:6px;background:rgba(14,165,233,0.12);border:1px solid rgba(56,189,248,0.3);color:#e0f2fe;font-size:12px;}
+.socks5-warn-node-role{flex:0 0 auto;padding:1px 5px;border-radius:4px;background:rgba(56,189,248,0.2);color:#bae6fd;font-size:10px;font-weight:700;}
+.socks5-warn-node-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+.socks5-warn-card{padding:11px 13px;border-radius:8px;margin-bottom:10px;}
+.socks5-warn-card.is-danger{background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.36);}
+.socks5-warn-card.is-tip{background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.24);margin-bottom:4px;}
+.socks5-warn-card-title{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700;margin-bottom:6px;}
+.socks5-warn-card.is-danger .socks5-warn-card-title{color:#fcd34d;}
+.socks5-warn-card.is-tip .socks5-warn-card-title{color:#7dd3fc;}
+.socks5-warn-list{margin:0;padding-left:18px;color:#cbd5e1;}
+.socks5-warn-list li{margin:4px 0;}
+.socks5-warn-list strong{color:#f8fafc;}
+body .socks5-warn-layer .layui-layer-btn{text-align:center !important;padding:6px 18px 16px !important;}
+body .socks5-warn-layer .layui-layer-btn a{height:32px !important;line-height:32px !important;padding:0 18px !important;border-radius:6px !important;font-size:12px !important;font-weight:700 !important;}
+body .socks5-warn-layer .layui-layer-btn .layui-layer-btn0{background:rgba(255,255,255,0.1) !important;border-color:rgba(255,255,255,0.22) !important;color:#f1f5f9 !important;}
+body .socks5-warn-layer .layui-layer-btn .layui-layer-btn1{background:linear-gradient(135deg,#d97706,#dc2626) !important;border-color:rgba(248,113,113,0.45) !important;color:#fff !important;box-shadow:0 6px 16px rgba(220,38,38,0.25) !important;}
 .sslinks-login-box{padding:18px 22px 20px;color:#e6eef8;font-size:13px;max-height:calc(82vh - 58px);overflow-y:auto;box-sizing:border-box;}
 .sslinks-login-note{padding:12px 14px;margin-bottom:14px;border-radius:8px;background:rgba(37,99,235,0.13);border:1px solid rgba(96,165,250,0.24);line-height:1.7;color:#dcecff;}
 .sslinks-login-row{display:flex;align-items:center;gap:12px;margin:12px 0;}
@@ -8537,7 +8555,129 @@ function refresh_options() {
 	}
 	E("ss_basic_row").value = db_ss["ss_basic_row"]||15;
 }
-function save(_chainValidated) {
+function is_standalone_socks5_node_id(nodeId, saveMainPanelNode, mainNodeId) {
+	nodeId = String(nodeId || "");
+	if (!nodeId || is_shunt_direct_target(nodeId) || is_shunt_reject_target(nodeId)) {
+		return false;
+	}
+	if (saveMainPanelNode && mainNodeId && nodeId === String(mainNodeId)) {
+		var mainType = get_node_type(nodeId);
+		if (mainType == "4" && E("ss_basic_xray_use_json") && E("ss_basic_xray_use_json").checked && E("ss_basic_xray_json")) {
+			var parsed = typeof Socks5Form != "undefined" && Socks5Form.parseXrayJson ? Socks5Form.parseXrayJson(E("ss_basic_xray_json").value || "") : null;
+			if (parsed) return true;
+		}
+	}
+	var c = confs && confs[nodeId];
+	if (!c || String(c["type"] || "") == "10") {
+		return false;
+	}
+	return is_pure_socks_node_conf(c) || (String(c["type"] || "") == "4" && String(c["xray_prot"] || "").toLowerCase() == "socks");
+}
+function collect_direct_socks5_usage_for_save(nodeSel, saveMainPanelNode) {
+	if (!E("ss_basic_enable") || !E("ss_basic_enable").checked) {
+		return [];
+	}
+	var items = [];
+	var seen = {};
+	function addItem(nid, role) {
+		nid = String(nid || "");
+		if (!nid || !is_standalone_socks5_node_id(nid, saveMainPanelNode, nodeSel)) {
+			return;
+		}
+		var key = nid + "|" + role;
+		if (seen[key]) return;
+		seen[key] = true;
+		var name = (confs && confs[nid] && confs[nid]["name"]) ? String(confs[nid]["name"]) : ("节点 " + nid);
+		items.push({ id: nid, name: name, role: role });
+	}
+	var mode = E("ss_basic_mode") ? String(E("ss_basic_mode").value || "") : "";
+	if (mode == "7") {
+		var savedCur = String(get_saved_current_node_id() || "");
+		var effectiveFallback = shuntFallbackNodeId || "";
+		if (String(nodeSel || "") && String(nodeSel) != savedCur && !is_shunt_direct_target(effectiveFallback)) {
+			effectiveFallback = String(nodeSel);
+		}
+		if (!effectiveFallback) {
+			effectiveFallback = String(nodeSel || get_shunt_default_node_id() || "");
+		}
+		if (effectiveFallback && !is_shunt_direct_target(effectiveFallback) && !is_shunt_reject_target(effectiveFallback)) {
+			addItem(effectiveFallback, "分流兜底出站");
+		} else if (!shuntRulesState.length) {
+			addItem(nodeSel, "分流运行节点");
+		}
+		for (var i = 0; i < shuntRulesState.length; i++) {
+			var rule = normalize_shunt_rule(shuntRulesState[i], i + 1);
+			if (rule.target_node_id && !is_shunt_direct_target(rule.target_node_id) && !is_shunt_reject_target(rule.target_node_id)) {
+				addItem(rule.target_node_id, "分流规则「" + (rule.name || ("规则" + (i + 1))) + "」");
+			}
+		}
+		if (!items.length && is_standalone_socks5_node_id(nodeSel, saveMainPanelNode, nodeSel) && !is_shunt_direct_target(effectiveFallback)) {
+			addItem(nodeSel, "当前主节点");
+		}
+	} else {
+		addItem(nodeSel, "当前主节点");
+	}
+	return items;
+}
+function show_socks5_direct_confirm_layer(items, onContinue) {
+	var svgWarn = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.5L18.2 16.8H1.8L10 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 7.6v4.4M10 14.3h.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+	var svgTip = '<svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.6"/><path d="M10 8.8v4.8M10 6.2h.01" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+	var chipsHtml = "";
+	for (var i = 0; i < items.length; i++) {
+		chipsHtml += '<div class="socks5-warn-node-chip">' +
+			'<span class="socks5-warn-node-role">' + htmlEscape(items[i].role) + '</span>' +
+			'<span class="socks5-warn-node-name" title="' + htmlEscape(items[i].name) + '">[SOCKS5] ' + htmlEscape(items[i].name) + '</span>' +
+		'</div>';
+	}
+	var contentHtml = '<div class="socks5-warn-body">' +
+		'<div class="socks5-warn-nodes">' + chipsHtml + '</div>' +
+		'<div class="socks5-warn-card is-danger">' +
+			'<div class="socks5-warn-card-title">' + svgWarn + '<span>即将直接启用独立 SOCKS5 节点，存在安全与封锁风险</span></div>' +
+			'<ul class="socks5-warn-list">' +
+				'<li><strong>明文无加密传输</strong>：SOCKS5 是无加密明文代理协议，不具备任何流量混淆与抗审查能力。</li>' +
+				'<li><strong>海外直连易被识别封锁</strong>：若该节点为海外落地（如海外住宅 IP / 家宽），从路由器直接连接极易触发协议特征拦截，导致连接中断、限速甚至目标 IP / 端口被封锁，同时认证信息与未加密特征在公网存在暴露风险。</li>' +
+			'</ul>' +
+		'</div>' +
+		'<div class="socks5-warn-card is-tip">' +
+			'<div class="socks5-warn-card-title">' + svgTip + '<span>推荐用法与可安全直连的例外情况</span></div>' +
+			'<ul class="socks5-warn-list">' +
+				'<li><strong>推荐用法</strong>：在「添加节点 → 链式」中将该 SOCKS5 设为<strong>落地节点</strong>，前置搭配机场或加密协议节点（VLESS / Trojan / Hysteria2 / AnyTLS 等）转发。</li>' +
+				'<li><strong>例外情况</strong>：若该 SOCKS5 位于局域网 / 内网，或已由其他加密隧道、专线或抗审查代理软件本地转发而来，可安全继续启用。</li>' +
+			'</ul>' +
+		'</div>' +
+	'</div>';
+	if (typeof layer != "undefined" && layer.open) {
+		layer.open({
+			type: 1,
+			title: "SOCKS5 节点直连安全提示",
+			skin: "shunt-editor-layer socks5-warn-layer",
+			area: [$(window).width() < 600 ? "92%" : "540px", "auto"],
+			shade: 0.8,
+			shadeClose: false,
+			content: contentHtml,
+			btn: ["取消使用", "已知晓风险，继续使用"],
+			btnAlign: "c",
+			yes: function(index) {
+				layer.close(index);
+			},
+			btn2: function(index) {
+				layer.close(index);
+				if (typeof onContinue == "function") {
+					onContinue();
+				}
+				return false;
+			}
+		});
+		return;
+	}
+	var plain = "检测到即将直接启用独立 SOCKS5 节点（" + items.map(function(x) { return x.name; }).join("、") + "）。\n\n" +
+		"SOCKS5 为明文无加密协议，若该节点为海外落地，路由器直连极易被识别阻断、导致 IP/端口被封锁并存在明文暴露风险；推荐在「添加节点 → 链式」中作为落地节点配合前置加密节点使用。\n\n" +
+		"除非该 SOCKS5 位于内网或已经过其他加密隧道/抗审查软件转发，否则不建议直接启用。确定继续使用吗？";
+	if (confirm(plain) && typeof onContinue == "function") {
+		onContinue();
+	}
+}
+function save(_chainValidated, _socksConfirmed) {
 	if (fssApplyPending) return;
 	var dbus = {};
 	var node_sel = resolve_node_id(E("ssconf_basic_node").value);
@@ -8556,7 +8696,7 @@ function save(_chainValidated) {
 				alert(msg);
 				return;
 			}
-			save(true);
+			save(true, _socksConfirmed);
 		});
 		return false;
 	}
@@ -8575,6 +8715,17 @@ function save(_chainValidated) {
 			show_shunt_node_block_layer(node_sel);
 			return false;
 		}
+	}
+	if (_socksConfirmed !== true) {
+		var directSocksItems = collect_direct_socks5_usage_for_save(node_sel, saveMainPanelNode);
+		if (directSocksItems.length) {
+			show_socks5_direct_confirm_layer(directSocksItems, function() {
+				save(_chainValidated, true);
+			});
+			return false;
+		}
+	}
+	if (E("ss_basic_mode") && E("ss_basic_mode").value == "7") {
 		node_sel = sync_shunt_current_node_selection(node_sel) || node_sel;
 		if (String(node_sel) != String(get_saved_current_node_id() || "")) {
 			sync_shunt_fallback_with_current_node(node_sel);
