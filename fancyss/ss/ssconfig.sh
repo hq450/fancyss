@@ -2239,7 +2239,7 @@ EOF
 		;;
 	esac
 	cat >> "${outfile}" <<-EOF
-cache-persist yes
+cache-persist no
 cache-file ${cache_file}
 prefetch-domain yes
 EOF
@@ -2299,53 +2299,20 @@ start_smartdns(){
 
 	rm -rf /tmp/smartdns_log.txt
 	rm -rf /tmp/smartdns_audit.txt
-
-	if [ -z "${airport_servers}" ] && [ "${_node_change_status}" == "1" ];then
-		if [ -f "/tmp/smartdns_${last_node_indx}.cache" ];then
-			echo_date "smartdns缓存：检测到上次节点【${last_node_name}】上次使用的缓存，备份以备下次切换回使用。"
-			mv /tmp/smartdns_${last_node_indx}.cache /tmp/smartdns_${last_node_indx}_${last_node_hash}.cache
-		fi
-		if [ -f "/tmp/smartdns_${idx}_${curr_node_hash}.cache" ];then
-			echo_date "smartdns缓存：检测到节点【${ss_basic_name}】上次使用的缓存，加载到/tmp/smartdns_${idx}.cache..."
-			mv /tmp/smartdns_${idx}_${curr_node_hash}.cache /tmp/smartdns_${idx}.cache
-		else
-			echo_date "smartdns缓存：没有检测到节点【${ss_basic_name}】上次使用的缓存"
-		fi
-	elif [ -z "${airport_servers}" ] && [ "${_node_change_status}" == "0" ];then
-		if [ -f "/tmp/smartdns_${last_node_indx}.cache" ];then
-			echo_date "smartdns缓存：检测到节点未切换，保留smartdns缓存文件..."
-		else
-			echo_date "smartdns缓存：检测到节点未切换，新建smartdns缓存文件..."
-		fi
-	elif [ -z "${airport_servers}" ] && [ "${_node_change_status}" == "2" ];then
-		if [ -f "/tmp/smartdns_${idx}_${curr_node_hash}.cache" ];then
-			echo_date "smartdns缓存：检测到节点【${ss_basic_name}】上次使用的缓存，加载到/tmp/smartdns_${idx}.cache...."
-			mv /tmp/smartdns_${idx}_${curr_node_hash}.cache /tmp/smartdns_${idx}.cache
-		else
-			echo_date "smartdns缓存：没有检测到节点【${ss_basic_name}】上次使用的缓存!"
-		fi
-	fi
+	# Flush persisted SmartDNS cache files so rebuilt ipsets (ignlist/gfwlist/white_list/black_list)
+	# never desync from stale cached records that skip ipset insertion on cache hit.
+	rm -f /tmp/smartdns_*.cache
 
 	echo_date "生成smartdns运行时配置：${smartdns_conf}"
 	if ! smartdns_generate_runtime_conf "${smartdns_conf}.$$" "${idx}" "${airport_servers}" || ! mv -f "${smartdns_conf}.$$" "${smartdns_conf}";then
 		rm -f "${smartdns_conf}.$$"
 		return 1
 	fi
-	cache_file=$(awk '$1 == "cache-file" {print $2; exit}' "${smartdns_conf}")
-	for old_cache in /tmp/smartdns_${idx}_airport_*.cache; do
-		[ ! -f "${old_cache}" ] || [ "${old_cache}" = "${cache_file}" ] || rm -f "${old_cache}"
-	done
 
 	echo_date "启动smartdns，使用smartdns配置文件：${smartdns_conf}"
 	run_bg smartdns -c ${smartdns_conf}
 	detect_running_status3 "smartdns" "53|7913" "0"
-
-	local caches=$(head /tmp/smartdns_log.txt 2>/dev/null | grep "load cache file" | awk '{print $(NF-1)}')
-	if [ -n "${caches}" ];then
-		echo_date "smartdns启动成功，成功加载缓存：${caches}条"
-	else
-		echo_date "smartdns启动成功!"
-	fi
+	echo_date "smartdns启动成功!"
 }
 
 start_chinadns_ng(){

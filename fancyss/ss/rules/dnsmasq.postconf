@@ -25,7 +25,11 @@ fancyss_mod(){
 		sed -i '1i\port=0' ${CONFIG}
 		pc_insert "dhcp-option" "dhcp-option=option:dns-server,0.0.0.0" ${CONFIG}
 	else
-		pc_replace "cache-size=1500" "cache-size=9999" ${CONFIG}
+		if grep -q '^cache-size=' "${CONFIG}"; then
+			sed -i 's/^cache-size=.*/cache-size=0/' "${CONFIG}"
+		else
+			pc_insert "no-poll" "cache-size=0" "${CONFIG}"
+		fi
 		pc_insert "no-poll" "server=127.0.0.1#7913" ${CONFIG}
 		pc_insert "no-poll" "no-resolv" ${CONFIG}
 	fi
