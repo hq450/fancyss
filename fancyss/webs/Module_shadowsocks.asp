@@ -3164,10 +3164,14 @@ var ChainHelper = {
 		}
 		$sel.val(validSelected);
 	},
-	formatPreviewLatencyHtml: function(nodeId, conf) {
+	formatPreviewLatencyHtml: function(nodeId, conf, role) {
 		if (!nodeId || !conf) return "";
+		var isSocks = (typeof is_pure_socks_node_conf == "function" && is_pure_socks_node_conf(conf)) || (String(conf["xray_prot"] || "").toLowerCase() == "socks");
 		var raw = typeof get_shunt_node_latency == "function" ? get_shunt_node_latency(nodeId) : "";
-		if (!raw && typeof is_pure_socks5_node == "function" && is_pure_socks5_node(conf)) {
+		if (role == "landing" && isSocks && (!raw || raw == "不直测")) {
+			return "";
+		}
+		if (!raw && isSocks) {
 			return '<div class="chain-topo-lat" title="纯 SOCKS5 节点不建议直连测速">不直测</div>';
 		}
 		if (!raw || (typeof is_latency_transient_state == "function" && is_latency_transient_state(raw))) {
@@ -3220,7 +3224,7 @@ var ChainHelper = {
 				'<div class="chain-topo-body">' +
 					'<div class="node-card-type chain-topo-proto ' + htmlEscape(rProtoCls) + '">' + htmlEscape(rProto) + '</div>' +
 					'<div class="chain-topo-name" title="' + htmlEscape(rRawName) + '">' + htmlEscape(rRawName) + '</div>' +
-					this.formatPreviewLatencyHtml(relayId, rConf) +
+					this.formatPreviewLatencyHtml(relayId, rConf, "relay") +
 				'</div>' +
 			'</div>' +
 			'<div class="chain-topo-step ' + lStepCls + '">' +
@@ -3229,7 +3233,7 @@ var ChainHelper = {
 				'<div class="chain-topo-body">' +
 					'<div class="node-card-type chain-topo-proto ' + htmlEscape(lProtoCls) + '">' + htmlEscape(lProto) + '</div>' +
 					'<div class="chain-topo-name" title="' + htmlEscape(lRawName) + '">' + htmlEscape(lRawName) + '</div>' +
-					this.formatPreviewLatencyHtml(landingId, lConf) +
+					this.formatPreviewLatencyHtml(landingId, lConf, "landing") +
 				'</div>' +
 			'</div>' +
 			'<div class="chain-topo-step is-target">' +
@@ -4358,7 +4362,7 @@ function get_node_option_latency_suffix(nodeId) {
 		return "";
 	}
 	var raw = typeof get_shunt_node_latency == "function" ? get_shunt_node_latency(nodeId) : "";
-	if (!raw && c && typeof is_pure_socks5_node == "function" && is_pure_socks5_node(c)) {
+	if (!raw && c && typeof is_pure_socks_node_conf == "function" && is_pure_socks_node_conf(c)) {
 		return " [不直测]";
 	}
 	if (!raw) {
