@@ -907,6 +907,7 @@ domain:businessweek.com
 domain:businessweekly.com.tw
 domain:busu.org
 domain:busytrade.com
+domain:buygpt.pro
 domain:buzzfeed.com
 domain:buzzhand.com
 domain:buzzorange.com
@@ -1280,6 +1281,7 @@ domain:codeshare.io
 domain:codeskulptor.org
 domain:cofacts.tw
 domain:coffeemanga.to
+domain:cohere.com
 domain:coinbase.com
 domain:coinbene.com
 domain:coinegg.com
