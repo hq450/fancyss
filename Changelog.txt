@@ -3,7 +3,7 @@ fancyss Changelog
 3.6.5（20261213）
 
   界面与交互
-   - add	DNS 设定（SmartDNS 方案）新增独立「缓存管理」弹窗与摘要徽章，不增加主界面配置项负担：支持一键预设（平衡默认 / DDNS 敏感 / 极速性能 / 禁用缓存）、缓存开关/条数上限/TTL 区间（`rr-ttl-min`、`rr-ttl-max`、`rr-ttl-reply-max`）、域名预取（`prefetch-domain`）、乐观过期缓存（`serve-expired`，默认过期保留收紧至 `3600s` / 1 小时）与跨重启持久化（`cache-persist`，默认关闭并附 ipset 同步提示）；新增「不缓存域名」列表（`domain-rules -no-cache`，内置常用 DDNS 根域名快捷添加，解决 DDNS 变更后长期返回旧 IP 问题）与「缓存查看器」（支持实时解析命中视图、一键加入不缓存、按需短暂重启导出精确剩余 TTL 快照及清空缓存）；保存配置仅热重载 SmartDNS 而不中断代理主进程，并适配 ASUSWRT / ROG / TUF / TS 四套皮肤。
+   - add	DNS 设定（SmartDNS 方案）新增独立「缓存管理」弹窗与摘要徽章，不增加主界面配置项负担：支持一键预设与档位说明（平衡默认 / DDNS 敏感 / 极速性能 / 禁用缓存）、缓存开关/条数上限/TTL 区间（`rr-ttl-min`、`rr-ttl-max`、`rr-ttl-reply-max`）、域名预取（`prefetch-domain`）、乐观过期缓存（`serve-expired`，默认过期保留收紧至 `3600s` / 1 小时）与跨重启持久化（`cache-persist`，默认关闭并附 ipset 同步提示）；新增「不缓存域名」列表（`domain-rules -no-cache`，内置常用 DDNS 根域名快捷添加，解决 DDNS 变更后长期返回旧 IP 问题）与「缓存查看器」（支持基于 `chnroute`/`chnroute6` 的大陆/海外/内网 IP 归属小图标、实时解析命中视图与 `chn`/`gfw`/`default` 分组筛选、一键加入不缓存、按需短暂重启导出精确剩余 TTL 快照及清空缓存）；保存配置仅热重载 SmartDNS 而不中断代理主进程，并适配 ASUSWRT / ROG / TUF / TS 四套皮肤。
    - add	新增独立 SOCKS5 节点启用前阻断安全提示：当用户直接启用纯 SOCKS5 节点（含主节点、分流兜底或分流规则直指，而非封装在链式代理内）时，前端弹出二次确认窗口说明明文直连海外落地的特征识别/封锁与暴露风险、推荐使用链式代理以及内网/加密隧道转发例外，提供「取消使用」与「已知晓风险，继续使用」选项。
    - update	重构链式代理「链路拓扑预览」（添加/编辑节点与帐号设置 3 处）：由纯文本横排改为纵向紧凑步骤卡片，移除在 Windows Chrome 下被渲染为蓝底播放 Emoji 的 `──▶` 与 `ℹ️`/`❌` 图标，改用纯 CSS 轨道节点与内联 SVG 提示图标，支持协议色彩徽章、长节点名省略悬浮提示、实时延迟标签以及 ASUSWRT / ROG / TUF / TS 四套皮肤自适应，并彻底隔离固件全局 `.FormTable td span` 样式污染。
    - fix	修复添加节点弹窗的多处表单交互与对齐细节：切换离开「链式」标签页时清除自动生成的节点别名 placeholder 避免残留；统一 Hysteria2（跳转间隔）及 VLESS/VMess（xhttp 模式、fingerprint、SNI、quic/grpc、spiderX）输入框与下拉框宽度；为 ALPN 复选框增加合理间距与可点击标签；提亮暗色输入框 placeholder 对比度；收紧 JSON 模式文本框高度使示例与提交按钮在常规视口内完整露出；修复住宅 IP 推广卡片在窄弹窗内括号中断换行的问题。

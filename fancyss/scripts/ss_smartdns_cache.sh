@@ -38,8 +38,9 @@ smartdns_active_cache_file() {
 
 emit_view_json() {
 	local running=0 audit_file="/tmp/smartdns_audit.txt" snap_file="/tmp/smartdns_snapshot.cache"
-	local live_cache="" audit_json="[]" snap_json="[]" snap_mtime=0 snap_source=""
+	local live_cache="" audit_json="[]" snap_json="[]" ip_geo_json="{}" snap_mtime=0 snap_source=""
 	local audit_total=0 audit_hits=0 snap_total=0
+	local parsed_audit="" snap_raw=""
 	local jq_bin=""
 
 	jq_bin=$(fss_pick_jq_bin 2>/dev/null) || jq_bin="jq"
@@ -48,7 +49,6 @@ emit_view_json() {
 	# 1. Live audit view (zero interruption): parse latest unique domain+qtype entries (up to 300).
 	if [ -s "${audit_file}" ]; then
 		# Format: [2026-12-13 07:10:53,549] 127.0.0.1 query www.baidu.com, type 1, time 0ms, speed: 40.5ms, group chn, result 183.2.172.177
-		local parsed_audit=""
 		parsed_audit=$(tail -n 2000 "${audit_file}" 2>/dev/null | awk '
 			function trim(s) { gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", s); return s }
 			/ query / {
@@ -139,7 +139,6 @@ emit_view_json() {
 	fi
 	if [ -n "${snap_source}" ] && [ -x /koolshare/bin/smartdns ]; then
 		snap_mtime=$(date -r "${snap_source}" "+%Y-%m-%d %H:%M:%S" 2>/dev/null || echo "")
-		local snap_raw=""
 		snap_raw=$(/koolshare/bin/smartdns --cache-print "${snap_source}" 2>/dev/null | awk '
 			function trim(s) { gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", s); return s }
 			/^load cache file / {
@@ -185,6 +184,117 @@ emit_view_json() {
 		' 2>/dev/null || echo "[]")
 	fi
 
+	# 3. Fast on-demand IP geo tagging (cn / overseas / lan) via kernel ipset chnroute/chnroute6
+	#    with /tmp/chnroute.txt fallback when ipset is not loaded.
+	local uniq_ips="" has_ipset_v4=0 has_ipset_v6=0 ipset_names=""
+	uniq_ips=$(printf '%s\n%s\n' "${parsed_audit}" "${snap_raw}" | awk -F "$(printf '\037')" '
+		$1 == "ROW" && $4 != "" {
+			res = $4
+			sub(/,.*/, "", res)
+			gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", res)
+			if (res ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ || (index(res, ":") > 0 && res ~ /^[0-9a-fA-F:]+$/)) {
+				if (!(res in seen)) {
+					seen[res] = 1
+					print res
+				}
+			}
+		}
+	')
+	if [ -n "${uniq_ips}" ]; then
+		ipset_names=$(ipset list -n 2>/dev/null || true)
+		printf '%s\n' "${ipset_names}" | grep -qx 'chnroute' && has_ipset_v4=1
+		printf '%s\n' "${ipset_names}" | grep -qx 'chnroute6' && has_ipset_v6=1
+		local lan_tsv="" ipset_cmds="" ipset_tsv="" fallback_v4_ips="" fallback_v4_tsv=""
+		lan_tsv=$(printf '%s\n' "${uniq_ips}" | awk '
+			function is_lan_v4(ip, a) {
+				if (split(ip, a, ".") != 4) return 0
+				if (a[1] == 10 || a[1] == 127 || a[1] == 0) return 1
+				if (a[1] == 192 && a[2] == 168) return 1
+				if (a[1] == 169 && a[2] == 254) return 1
+				if (a[1] == 172 && a[2] >= 16 && a[2] <= 31) return 1
+				if (a[1] == 100 && a[2] >= 64 && a[2] <= 127) return 1
+				return 0
+			}
+			function is_lan_v6(ip, l) {
+				l = tolower(ip)
+				if (l == "::1" || l == "::") return 1
+				if (l ~ /^f[cd][0-9a-f]{2}:/ || l ~ /^fe[89ab][0-9a-f]:/) return 1
+				return 0
+			}
+			{
+				if (index($0, ":") > 0) {
+					if (is_lan_v6($0)) printf "%s\037lan\n", $0
+					else printf "PUB6\037%s\n", $0
+				} else {
+					if (is_lan_v4($0)) printf "%s\037lan\n", $0
+					else printf "PUB4\037%s\n", $0
+				}
+			}
+		')
+		if [ "${has_ipset_v4}" = "1" ] || [ "${has_ipset_v6}" = "1" ]; then
+			ipset_cmds=$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" -v v4="${has_ipset_v4}" -v v6="${has_ipset_v6}" '
+				$1 == "PUB4" && v4 == 1 { print "test chnroute " $2 }
+				$1 == "PUB6" && v6 == 1 { print "test chnroute6 " $2 }
+			')
+			if [ -n "${ipset_cmds}" ]; then
+				ipset_tsv=$(printf '%s\n' "${ipset_cmds}" | ipset - -exist 2>&1 | awk '
+					{
+						line = $0
+						gsub(/(ipset> )+/, "", line)
+						sub(/^Warning: /, "", line)
+						if (line ~ / is in set chnroute6?\./) {
+							split(line, a, " ")
+							if (a[1] != "") printf "%s\037cn\n", a[1]
+						} else if (line ~ / is NOT in set chnroute6?\./) {
+							split(line, a, " ")
+							if (a[1] != "") printf "%s\037overseas\n", a[1]
+						}
+					}
+				')
+			fi
+		fi
+		if [ "${has_ipset_v4}" = "0" ] && [ -s /tmp/chnroute.txt ]; then
+			fallback_v4_ips=$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" '$1 == "PUB4" { print $2 }')
+			if [ -n "${fallback_v4_ips}" ]; then
+				fallback_v4_tsv=$(printf '%s\n' "${fallback_v4_ips}" | awk '
+					function ip2n(ip, a) {
+						if (split(ip, a, ".") != 4) return -1
+						return (((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4])
+					}
+					BEGIN {
+						p = 1
+						for (i = 0; i <= 32; i++) { pow2[i] = p; p *= 2 }
+						while ((getline line < "/tmp/chnroute.txt") > 0) {
+							if (split(line, c, "/") != 2) continue
+							pl = c[2] + 0
+							if (pl < 1 || pl > 32) continue
+							n = ip2n(c[1])
+							if (n < 0) continue
+							cidr[pl ":" int(n / pow2[32 - pl])] = 1
+							lens[pl] = 1
+						}
+						close("/tmp/chnroute.txt")
+					}
+					{
+						n = ip2n($0)
+						if (n < 0) next
+						hit = 0
+						for (pl in lens) {
+							if ((pl ":" int(n / pow2[32 - pl])) in cidr) { hit = 1; break }
+						}
+						printf "%s\037%s\n", $0, (hit ? "cn" : "overseas")
+					}
+				')
+			fi
+		fi
+		ip_geo_json=$(printf '%s\n%s\n%s\n' \
+			"$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" '$1 != "PUB4" && $1 != "PUB6" && NF == 2 { print }')" \
+			"${ipset_tsv}" \
+			"${fallback_v4_tsv}" | "${jq_bin}" -Rsc '
+			split("\n") | map(select(length > 0) | split("\u001f")) | map(select(length == 2) | {key: .[0], value: .[1]}) | from_entries
+		' 2>/dev/null || echo "{}")
+	fi
+
 	"${jq_bin}" -cn \
 		--argjson running "${running}" \
 		--arg dns_plan "$(dbus get ss_basic_dns_plan)" \
@@ -195,6 +305,7 @@ emit_view_json() {
 		--arg snap_mtime "${snap_mtime}" \
 		--argjson audit "${audit_json}" \
 		--argjson snapshot "${snap_json}" \
+		--argjson ip_geo "${ip_geo_json}" \
 		'{
 			running: ($running == 1),
 			ss_enable: ($ss_enable == "1"),
@@ -204,7 +315,8 @@ emit_view_json() {
 			audit_entries: $audit,
 			snapshot_total: $snap_total,
 			snapshot_mtime: $snap_mtime,
-			snapshot_entries: $snapshot
+			snapshot_entries: $snapshot,
+			ip_geo: $ip_geo
 		}'
 }
 

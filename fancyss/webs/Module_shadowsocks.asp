@@ -429,7 +429,8 @@ body .socks5-warn-layer .layui-layer-btn .layui-layer-btn1{background:linear-gra
 .smrt-cache-summary-badge{display:inline-flex;align-items:center;gap:5px;margin-left:8px;padding:2px 9px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);color:#bae6fd;font-size:11px;line-height:1.45;vertical-align:middle;white-space:nowrap;}
 .smrt-cache-summary-badge.is-off{background:rgba(148,163,184,0.12);border-color:rgba(148,163,184,0.28);color:#cbd5e1;}
 .smrt-cache-shell{padding:11px 18px 6px;color:#e2e8f0;font-size:12px;box-sizing:border-box;}
-.smrt-cache-presets{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:9px;}
+.smrt-cache-presets{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:5px;}
+.smrt-cache-preset-desc{font-size:11px;color:#94a3b8;line-height:1.45;margin:0 0 8px 2px;padding-left:2px;}
 .smrt-cache-preset-label{font-size:11px;color:#94a3b8;font-weight:700;margin-right:2px;}
 .smrt-cache-preset{display:inline-flex;align-items:center;padding:4px 11px;border-radius:999px;border:1px solid rgba(148,163,184,0.24);background:rgba(255,255,255,0.04);color:#cbd5e1;font-size:11px;font-weight:600;cursor:pointer;transition:all .16s ease;user-select:none;}
 .smrt-cache-preset:hover{border-color:rgba(96,165,250,0.45);color:#fff;background:rgba(59,130,246,0.14);}
@@ -478,10 +479,17 @@ body .socks5-warn-layer .layui-layer-btn .layui-layer-btn1{background:linear-gra
 .smrt-vbtn.is-snap:hover{background:rgba(56,189,248,0.24);color:#fff;}
 .smrt-vbtn.is-danger{border-color:rgba(248,113,113,0.4);background:rgba(239,68,68,0.14);color:#fecaca;}
 .smrt-vbtn.is-danger:hover{background:rgba(239,68,68,0.28);color:#fff;}
-.smrt-viewer-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;}
-.smrt-viewer-search{flex:1 1 200px;min-width:160px;height:27px;padding:0 10px;border-radius:5px;border:1px solid rgba(148,163,184,0.26);background:rgba(0,0,0,0.34);color:#f8fafc;font-size:12px;outline:none;}
+.smrt-viewer-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
+.smrt-viewer-filter-sep{width:1px;height:14px;background:rgba(148,163,184,0.26);margin:0 1px;flex:0 0 1px;}
+.smrt-viewer-search{flex:1 1 150px;min-width:130px;height:27px;padding:0 10px;border-radius:5px;border:1px solid rgba(148,163,184,0.26);background:rgba(0,0,0,0.34);color:#f8fafc;font-size:12px;outline:none;}
 .smrt-viewer-search:focus{border-color:#38bdf8;}
-.smrt-viewer-stats{font-size:11px;color:#94a3b8;white-space:nowrap;}
+.smrt-viewer-stats{font-size:11px;color:#94a3b8;white-space:nowrap;margin-left:auto;}
+.smrt-ip-cell{display:inline-flex;align-items:center;gap:5px;max-width:100%;vertical-align:middle;}
+.smrt-ip-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+.smrt-geo-ico{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:15px;height:13px;}
+.smrt-cache-qchip.is-grp-chn{border-color:rgba(52,211,153,0.65);color:#6ee7b7;background:rgba(16,185,129,0.16);}
+.smrt-cache-qchip.is-grp-gfw{border-color:rgba(96,165,250,0.65);color:#93c5fd;background:rgba(59,130,246,0.18);}
+.smrt-cache-qchip.is-grp-def{border-color:rgba(251,191,36,0.6);color:#fde68a;background:rgba(245,158,11,0.16);}
 .smrt-viewer-table-wrap{max-height:285px;overflow-y:auto;border-radius:7px;border:1px solid rgba(148,163,184,0.2);background:rgba(10,16,26,0.65);scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
 .smrt-viewer-table-wrap::-webkit-scrollbar,body .smrt-cache-layer .layui-layer-content::-webkit-scrollbar{width:6px;height:6px;}
 .smrt-viewer-table-wrap::-webkit-scrollbar-track,body .smrt-cache-layer .layui-layer-content::-webkit-scrollbar-track{background:transparent;}
@@ -2001,16 +2009,34 @@ var SMARTDNS_CACHE_DEFAULTS = {
 	checkpoint: 3600
 };
 var SMARTDNS_CACHE_PRESETS = {
-	"default": { label: "平衡默认", cfg: { enable: 1, size: 4096, ttl_min: 0, ttl_max: 600, ttl_reply_max: 60, prefetch: 1, serve_expired: 1, serve_expired_ttl: 3600, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 } },
-	"ddns": { label: "DDNS 敏感", cfg: { enable: 1, size: 2048, ttl_min: 0, ttl_max: 120, ttl_reply_max: 30, prefetch: 1, serve_expired: 0, serve_expired_ttl: 60, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 } },
-	"perf": { label: "极速性能", cfg: { enable: 1, size: 8192, ttl_min: 60, ttl_max: 3600, ttl_reply_max: 120, prefetch: 1, serve_expired: 1, serve_expired_ttl: 86400, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 } },
-	"off": { label: "禁用缓存", cfg: { enable: 0, size: 0, ttl_min: 0, ttl_max: 600, ttl_reply_max: 60, prefetch: 0, serve_expired: 0, serve_expired_ttl: 3600, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 } }
+	"default": {
+		label: "平衡默认",
+		desc: "平衡默认：4096 条缓存，最大 TTL 10 分钟、过期宽限 1 小时，兼顾解析速度与 IP 更新及时性。",
+		cfg: { enable: 1, size: 4096, ttl_min: 0, ttl_max: 600, ttl_reply_max: 60, prefetch: 1, serve_expired: 1, serve_expired_ttl: 3600, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 }
+	},
+	"ddns": {
+		label: "DDNS 敏感",
+		desc: "DDNS 敏感：关闭乐观过期缓存并将最大 TTL 收紧至 2 分钟，DDNS / 动态 IP 变更后更快感知。",
+		cfg: { enable: 1, size: 2048, ttl_min: 0, ttl_max: 120, ttl_reply_max: 30, prefetch: 1, serve_expired: 0, serve_expired_ttl: 60, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 }
+	},
+	"perf": {
+		label: "极速性能",
+		desc: "极速性能：8192 条大容量缓存，开启预取与 24 小时过期兜底，最大化 0ms 缓存命中率。",
+		cfg: { enable: 1, size: 8192, ttl_min: 60, ttl_max: 3600, ttl_reply_max: 120, prefetch: 1, serve_expired: 1, serve_expired_ttl: 86400, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 }
+	},
+	"off": {
+		label: "禁用缓存",
+		desc: "禁用缓存：关闭 SmartDNS 内存缓存（cache-size 0），每次查询直查上游 DNS，彻底避免旧记录残留。",
+		cfg: { enable: 0, size: 0, ttl_min: 0, ttl_max: 600, ttl_reply_max: 60, prefetch: 0, serve_expired: 0, serve_expired_ttl: 3600, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 }
+	}
 };
+var SMARTDNS_CACHE_CUSTOM_DESC = "自定义策略：当前参数已手动调整，点击底部「保存并热生效」即可仅重载 SmartDNS。";
 var SMARTDNS_NOCACHE_QUICK_DOMAINS = ["asuscomm.com", "ddns.net", "dynv6.net", "duckdns.org", "synology.me", "3322.org"];
 var smartdnsCacheLayerIndex = null;
 var smartdnsCacheActiveTab = "settings";
 var smartdnsCacheViewerMode = "audit";
 var smartdnsCacheViewerFilter = "all";
+var smartdnsCacheViewerGroup = "all";
 var smartdnsCacheViewerQuery = "";
 var smartdnsCacheDraft = null;
 var smartdnsCacheNocacheText = "";
@@ -2170,9 +2196,22 @@ function smartdns_cache_add_domain_from_viewer(domain) {
 		var base = String(smartdnsCacheNocacheText || "").replace(/\s+$/, "");
 		smartdnsCacheNocacheText = base ? (base + "\n" + domain) : domain;
 		if (typeof layer != "undefined" && layer.msg) {
-			layer.msg("已将 " + domain + " 加入不缓存列表，点击底部「保存并热生效」即可应用", { icon: 1, time: 2400 });
+			layer.msg("已将 " + domain + " 加入不缓存列表；点击底部「保存并热生效」后将清空该项旧缓存并永久跳过缓存", { icon: 1, time: 2800 });
 		}
 		render_smartdns_cache_modal();
+	}
+}
+function smartdns_cache_sync_preset_ui() {
+	smartdns_cache_collect_inputs_from_dom();
+	var active = smartdns_detect_preset(smartdnsCacheDraft || SMARTDNS_CACHE_DEFAULTS);
+	$("#smartdns_cache_manager_root .smrt-cache-preset").each(function() {
+		var pk = this.getAttribute("data-preset");
+		if (pk == active) $(this).addClass("active");
+		else $(this).removeClass("active");
+	});
+	var descEl = E("smrt_preset_desc");
+	if (descEl) {
+		descEl.textContent = (active && SMARTDNS_CACHE_PRESETS[active]) ? SMARTDNS_CACHE_PRESETS[active].desc : SMARTDNS_CACHE_CUSTOM_DESC;
 	}
 }
 function smartdns_cache_switch_tab(tabKey) {
@@ -2189,6 +2228,13 @@ function smartdns_cache_switch_viewer_mode(mode) {
 }
 function smartdns_cache_set_viewer_filter(f) {
 	smartdnsCacheViewerFilter = f;
+	if (f == "all") {
+		smartdnsCacheViewerGroup = "all";
+	}
+	render_smartdns_cache_modal();
+}
+function smartdns_cache_toggle_viewer_group(g) {
+	smartdnsCacheViewerGroup = (smartdnsCacheViewerGroup == g) ? "all" : g;
 	render_smartdns_cache_modal();
 }
 function smartdns_cache_on_viewer_search(val) {
@@ -2320,8 +2366,43 @@ function save_smartdns_cache_settings() {
 		}
 	});
 }
+function smartdns_render_geo_icon_html(geo) {
+	if (geo == "cn") {
+		return '<span class="smrt-geo-ico" title="中国大陆 IP（命中 chnroute）">' +
+			'<svg width="15" height="11" viewBox="0 0 15 11" aria-hidden="true">' +
+				'<rect x="0.25" y="0.25" width="14.5" height="10.5" rx="1.6" fill="#dc2626" stroke="rgba(255,255,255,0.22)" stroke-width="0.5"/>' +
+				'<polygon points="4.1,2.0 4.68,3.62 6.4,3.66 5.02,4.7 5.52,6.34 4.1,5.36 2.68,6.34 3.18,4.7 1.8,3.66 3.52,3.62" fill="#fde047"/>' +
+			'</svg></span>';
+	}
+	if (geo == "overseas") {
+		return '<span class="smrt-geo-ico" title="海外 IP（非 chnroute）">' +
+			'<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+				'<circle cx="8" cy="8" r="6.2" stroke="#38bdf8" stroke-width="1.35"/>' +
+				'<ellipse cx="8" cy="8" rx="2.9" ry="6.2" stroke="#38bdf8" stroke-width="1.15"/>' +
+				'<path d="M2.2 6h11.6M2.2 10h11.6" stroke="#38bdf8" stroke-width="1.1"/>' +
+			'</svg></span>';
+	}
+	if (geo == "lan") {
+		return '<span class="smrt-geo-ico" title="内网 / 本机 IP">' +
+			'<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+				'<path d="M2.5 7.4L8 2.8l5.5 4.6v5.4a.8.8 0 0 1-.8.8H3.3a.8.8 0 0 1-.8-.8V7.4z" stroke="#94a3b8" stroke-width="1.35" stroke-linejoin="round"/>' +
+				'<path d="M6.4 13.6V9.6h3.2v4" stroke="#94a3b8" stroke-width="1.2"/>' +
+			'</svg></span>';
+	}
+	return '';
+}
+function smartdns_render_result_cell_html(resText, ipGeoMap) {
+	var raw = String(resText || "").trim();
+	if (!raw || raw == "-") return "-";
+	var firstIp = raw.split(",")[0].trim();
+	var geo = (ipGeoMap && firstIp) ? (ipGeoMap[firstIp] || "") : "";
+	var ico = smartdns_render_geo_icon_html(geo);
+	if (!ico) return htmlEscape(raw);
+	return '<span class="smrt-ip-cell">' + ico + '<span class="smrt-ip-text">' + htmlEscape(raw) + '</span></span>';
+}
 function render_smartdns_viewer_rows_html() {
 	var d = smartdnsCacheViewData || {};
+	var ipGeoMap = d.ip_geo || {};
 	var q = String(smartdnsCacheViewerQuery || "").trim().toLowerCase();
 	var ncMap = {};
 	var ncList = smartdns_parse_nocache_domains(smartdnsCacheNocacheText);
@@ -2342,6 +2423,9 @@ function render_smartdns_viewer_rows_html() {
 		if (smartdnsCacheViewerFilter == "hit" && !isSnap && r.time_ms !== 0) continue;
 		if (smartdnsCacheViewerFilter == "A" && r.qtype !== "A") continue;
 		if (smartdnsCacheViewerFilter == "AAAA" && r.qtype !== "AAAA") continue;
+		if (!isSnap && smartdnsCacheViewerGroup != "all") {
+			if (String(r.group || "").toLowerCase() !== smartdnsCacheViewerGroup) continue;
+		}
 		if (q) {
 			var hay = (String(r.domain || "") + " " + String(r.result || "") + " " + String(r.group || "")).toLowerCase();
 			if (hay.indexOf(q) === -1) continue;
@@ -2363,13 +2447,14 @@ function render_smartdns_viewer_rows_html() {
 		var excl = isExcluded(item.domain);
 		var actBtn = excl
 			? '<span class="smrt-row-nc-btn is-excluded">已不缓存</span>'
-			: '<button type="button" class="smrt-row-nc-btn" onclick="smartdns_cache_add_domain_from_viewer(\'' + htmlEscape(item.domain).replace(/'/g, "\\'") + '\')">+ 不缓存</button>';
+			: '<button type="button" class="smrt-row-nc-btn" title="加入不缓存列表（点底部「保存并热生效」后清空该项旧缓存并永久跳过缓存）" onclick="smartdns_cache_add_domain_from_viewer(\'' + htmlEscape(item.domain).replace(/'/g, "\\'") + '\')">+ 不缓存</button>';
+		var resCell = smartdns_render_result_cell_html(item.result, ipGeoMap);
 		if (isSnap) {
 			var spdDisp = (!item.speed || item.speed == "-0.1ms" || item.speed == "0.0ms") ? "-" : item.speed;
 			html += '<tr>' +
 				'<td title="' + htmlEscape(item.domain) + '">' + htmlEscape(item.domain) + '</td>' +
 				'<td><span class="smrt-badge ' + qtCls + '">' + htmlEscape(item.qtype) + '</span></td>' +
-				'<td title="' + htmlEscape(item.result) + '">' + htmlEscape(item.result || "-") + '</td>' +
+				'<td title="' + htmlEscape(item.result) + '">' + resCell + '</td>' +
 				'<td><span class="smrt-badge is-ttl">' + htmlEscape(smartdns_cache_format_ttl(item.ttl)) + '</span></td>' +
 				'<td>' + htmlEscape(spdDisp) + '</td>' +
 				'<td>' + actBtn + '</td>' +
@@ -2381,7 +2466,7 @@ function render_smartdns_viewer_rows_html() {
 			html += '<tr>' +
 				'<td title="' + htmlEscape(item.domain) + ' (' + htmlEscape(item.ts || '') + ')">' + htmlEscape(item.domain) + '</td>' +
 				'<td><span class="smrt-badge ' + qtCls + '">' + htmlEscape(item.qtype) + '</span></td>' +
-				'<td title="' + htmlEscape(item.result) + '">' + htmlEscape(item.result || "-") + '</td>' +
+				'<td title="' + htmlEscape(item.result) + '">' + resCell + '</td>' +
 				'<td title="' + htmlEscape(item.group) + '">' + htmlEscape(item.group || "-") + '</td>' +
 				'<td>' + stBadge + '</td>' +
 				'<td>' + actBtn + '</td>' +
@@ -2407,12 +2492,13 @@ function build_smartdns_cache_modal_html() {
 
 	if (smartdnsCacheActiveTab == "settings") {
 		var pkeys = ["default", "ddns", "perf", "off"];
+		var presetDesc = (activePreset && SMARTDNS_CACHE_PRESETS[activePreset]) ? SMARTDNS_CACHE_PRESETS[activePreset].desc : SMARTDNS_CACHE_CUSTOM_DESC;
 		html += '<div class="smrt-cache-presets"><span class="smrt-cache-preset-label">快捷预设：</span>';
 		for (var p = 0; p < pkeys.length; p++) {
 			var pk = pkeys[p];
-			html += '<span class="smrt-cache-preset' + (activePreset == pk ? " active" : "") + '" onclick="smartdns_cache_apply_preset(\'' + pk + '\')">' + SMARTDNS_CACHE_PRESETS[pk].label + '</span>';
+			html += '<span class="smrt-cache-preset' + (activePreset == pk ? " active" : "") + '" data-preset="' + pk + '" onclick="smartdns_cache_apply_preset(\'' + pk + '\')">' + SMARTDNS_CACHE_PRESETS[pk].label + '</span>';
 		}
-		html += '</div>';
+		html += '</div><div id="smrt_preset_desc" class="smrt-cache-preset-desc">' + htmlEscape(presetDesc) + '</div>';
 
 		var cacheOn = cfg.enable == 1 && cfg.size > 0;
 		html += '<div class="smrt-cache-card">' +
@@ -2429,7 +2515,7 @@ function build_smartdns_cache_modal_html() {
 				'<div class="smrt-cache-field">' +
 					'<label>缓存条数上限 (cache-size)<span class="smrt-cache-field-hint">0–65536</span></label>' +
 					'<div class="smrt-cache-input-row">' +
-						'<input id="smrt_c_size" type="number" min="0" max="65536" class="smrt-cache-input" value="' + cfg.size + '">' +
+						'<input id="smrt_c_size" type="number" min="0" max="65536" class="smrt-cache-input" value="' + cfg.size + '" oninput="smartdns_cache_sync_preset_ui()">' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'size\',1024)">1024</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'size\',4096)">4096</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'size\',8192)">8192</span>' +
@@ -2438,7 +2524,7 @@ function build_smartdns_cache_modal_html() {
 				'<div class="smrt-cache-field">' +
 					'<label>客户端返回最大 TTL (秒)<span class="smrt-cache-field-hint">rr-ttl-reply-max</span></label>' +
 					'<div class="smrt-cache-input-row">' +
-						'<input id="smrt_c_ttl_reply" type="number" min="0" max="86400" class="smrt-cache-input" value="' + cfg.ttl_reply_max + '">' +
+						'<input id="smrt_c_ttl_reply" type="number" min="0" max="86400" class="smrt-cache-input" value="' + cfg.ttl_reply_max + '" oninput="smartdns_cache_sync_preset_ui()">' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'ttl_reply_max\',30)">30s</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'ttl_reply_max\',60)">60s</span>' +
 					'</div>' +
@@ -2446,7 +2532,7 @@ function build_smartdns_cache_modal_html() {
 				'<div class="smrt-cache-field">' +
 					'<label>最小 TTL (rr-ttl-min, 秒)<span class="smrt-cache-field-hint">0=跟随上游，DDNS 建议 0</span></label>' +
 					'<div class="smrt-cache-input-row">' +
-						'<input id="smrt_c_ttl_min" type="number" min="0" max="86400" class="smrt-cache-input" value="' + cfg.ttl_min + '">' +
+						'<input id="smrt_c_ttl_min" type="number" min="0" max="86400" class="smrt-cache-input" value="' + cfg.ttl_min + '" oninput="smartdns_cache_sync_preset_ui()">' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'ttl_min\',0)">0</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'ttl_min\',60)">60s</span>' +
 					'</div>' +
@@ -2454,7 +2540,7 @@ function build_smartdns_cache_modal_html() {
 				'<div class="smrt-cache-field">' +
 					'<label>最大 TTL (rr-ttl-max, 秒)<span class="smrt-cache-field-hint">0=不限制，默认 600</span></label>' +
 					'<div class="smrt-cache-input-row">' +
-						'<input id="smrt_c_ttl_max" type="number" min="0" max="604800" class="smrt-cache-input" value="' + cfg.ttl_max + '">' +
+						'<input id="smrt_c_ttl_max" type="number" min="0" max="604800" class="smrt-cache-input" value="' + cfg.ttl_max + '" oninput="smartdns_cache_sync_preset_ui()">' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'ttl_max\',120)">2m</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'ttl_max\',600)">10m</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'ttl_max\',3600)">1h</span>' +
@@ -2480,7 +2566,7 @@ function build_smartdns_cache_modal_html() {
 				'<div class="smrt-cache-field">' +
 					'<label>过期缓存保留时间 (秒)<span class="smrt-cache-field-hint">默认 3600 (1小时)</span></label>' +
 					'<div class="smrt-cache-input-row">' +
-						'<input id="smrt_c_exp_ttl" type="number" min="0" max="604800" class="smrt-cache-input" value="' + cfg.serve_expired_ttl + '">' +
+						'<input id="smrt_c_exp_ttl" type="number" min="0" max="604800" class="smrt-cache-input" value="' + cfg.serve_expired_ttl + '" oninput="smartdns_cache_sync_preset_ui()">' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'serve_expired_ttl\',600)">10m</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'serve_expired_ttl\',3600)">1h</span>' +
 						'<span class="smrt-cache-qchip" onclick="smartdns_cache_set_field(\'serve_expired_ttl\',86400)">1天</span>' +
@@ -2546,12 +2632,19 @@ function build_smartdns_cache_modal_html() {
 				'<button type="button" class="smrt-vbtn is-danger" onclick="trigger_smartdns_cache_flush()">清空缓存</button>' +
 			'</div>' +
 		'</div>';
+		var allActive = smartdnsCacheViewerFilter == "all" && (smartdnsCacheViewerMode == "snapshot" || smartdnsCacheViewerGroup == "all");
 		html += '<div class="smrt-viewer-filter">' +
 			'<input type="text" class="smrt-viewer-search" placeholder="搜索域名、IP 或分组..." value="' + htmlEscape(smartdnsCacheViewerQuery) + '" oninput="smartdns_cache_on_viewer_search(this.value)">' +
-			'<span class="smrt-cache-qchip' + (smartdnsCacheViewerFilter == "all" ? " is-active" : "") + '" style="' + (smartdnsCacheViewerFilter == "all" ? "border-color:rgba(56,189,248,0.6);color:#fff;" : "") + '" onclick="smartdns_cache_set_viewer_filter(\'all\')">全部</span>' +
+			'<span class="smrt-cache-qchip' + (allActive ? " is-active" : "") + '" style="' + (allActive ? "border-color:rgba(56,189,248,0.6);color:#fff;" : "") + '" onclick="smartdns_cache_set_viewer_filter(\'all\')">全部</span>' +
 			(smartdnsCacheViewerMode == "audit" ? '<span class="smrt-cache-qchip" style="' + (smartdnsCacheViewerFilter == "hit" ? "border-color:rgba(74,222,128,0.6);color:#86efac;" : "") + '" onclick="smartdns_cache_set_viewer_filter(\'hit\')">仅缓存命中</span>' : '') +
 			'<span class="smrt-cache-qchip" style="' + (smartdnsCacheViewerFilter == "A" ? "border-color:rgba(56,189,248,0.6);color:#7dd3fc;" : "") + '" onclick="smartdns_cache_set_viewer_filter(\'A\')">A</span>' +
 			'<span class="smrt-cache-qchip" style="' + (smartdnsCacheViewerFilter == "AAAA" ? "border-color:rgba(167,139,250,0.6);color:#ddd6fe;" : "") + '" onclick="smartdns_cache_set_viewer_filter(\'AAAA\')">AAAA</span>' +
+			(smartdnsCacheViewerMode == "audit"
+				? '<span class="smrt-viewer-filter-sep"></span>' +
+				  '<span class="smrt-cache-qchip' + (smartdnsCacheViewerGroup == "chn" ? " is-grp-chn" : "") + '" onclick="smartdns_cache_toggle_viewer_group(\'chn\')">chn</span>' +
+				  '<span class="smrt-cache-qchip' + (smartdnsCacheViewerGroup == "gfw" ? " is-grp-gfw" : "") + '" onclick="smartdns_cache_toggle_viewer_group(\'gfw\')">gfw</span>' +
+				  '<span class="smrt-cache-qchip' + (smartdnsCacheViewerGroup == "default" ? " is-grp-def" : "") + '" onclick="smartdns_cache_toggle_viewer_group(\'default\')">default</span>'
+				: '') +
 			'<span class="smrt-viewer-stats">' + htmlEscape(statsText) + '</span>' +
 		'</div>';
 		html += '<div class="smrt-viewer-table-wrap"><table class="smrt-viewer-table"><thead><tr>' +
@@ -2606,6 +2699,7 @@ function open_smartdns_cache_manager() {
 	smartdnsCacheActiveTab = "settings";
 	smartdnsCacheViewerMode = "audit";
 	smartdnsCacheViewerFilter = "all";
+	smartdnsCacheViewerGroup = "all";
 	smartdnsCacheViewerQuery = "";
 	smartdnsCacheViewData = null;
 	smartdnsCacheDraft = smartdns_decode_cache_cfg();
