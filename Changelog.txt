@@ -3,74 +3,61 @@ fancyss Changelog
 3.6.5（20261213）
 
   界面与交互
-   - add	DNS 设定（SmartDNS 方案）新增独立「缓存管理」弹窗与摘要徽章，不增加主界面配置项负担：支持一键预设与档位说明（平衡默认 / DDNS 敏感 / 极速性能 / 禁用缓存）、缓存开关/条数上限/TTL 区间（`rr-ttl-min`、`rr-ttl-max`、`rr-ttl-reply-max`）、域名预取（`prefetch-domain`）、乐观过期缓存（`serve-expired`，默认过期保留收紧至 `3600s` / 1 小时）与跨重启持久化（`cache-persist`，默认关闭并附 ipset 同步提示）；新增「不缓存域名」列表（`domain-rules -no-cache`，内置常用 DDNS 根域名快捷添加，解决 DDNS 变更后长期返回旧 IP 问题）与「缓存查看器」（支持基于 `chnroute`/`chnroute6` 的大陆/海外/内网 IP 归属小图标、实时解析命中视图与 `chn`/`gfw`/`default` 分组筛选、一键加入不缓存、按需短暂重启导出精确剩余 TTL 快照及清空缓存）；保存配置仅热重载 SmartDNS 而不中断代理主进程，并适配 ASUSWRT / ROG / TUF / TS 四套皮肤。
-   - add	新增独立 SOCKS5 节点启用前阻断安全提示：当用户直接启用纯 SOCKS5 节点（含主节点、分流兜底或分流规则直指，而非封装在链式代理内）时，前端弹出二次确认窗口说明明文直连海外落地的特征识别/封锁与暴露风险、推荐使用链式代理以及内网/加密隧道转发例外，提供「取消使用」与「已知晓风险，继续使用」选项。
-   - update	重构链式代理「链路拓扑预览」（添加/编辑节点与帐号设置 3 处）：由纯文本横排改为纵向紧凑步骤卡片，移除在 Windows Chrome 下被渲染为蓝底播放 Emoji 的 `──▶` 与 `ℹ️`/`❌` 图标，改用纯 CSS 轨道节点与内联 SVG 提示图标，支持协议色彩徽章、长节点名省略悬浮提示、实时延迟标签以及 ASUSWRT / ROG / TUF / TS 四套皮肤自适应，并彻底隔离固件全局 `.FormTable td span` 样式污染。
-   - fix	修复添加节点弹窗的多处表单交互与对齐细节：切换离开「链式」标签页时清除自动生成的节点别名 placeholder 避免残留；统一 Hysteria2（跳转间隔）及 VLESS/VMess（xhttp 模式、fingerprint、SNI、quic/grpc、spiderX）输入框与下拉框宽度；为 ALPN 复选框增加合理间距与可点击标签；提亮暗色输入框 placeholder 对比度；收紧 JSON 模式文本框高度使示例与提交按钮在常规视口内完整露出；修复住宅 IP 推广卡片在窄弹窗内括号中断换行的问题。
+   - add	SmartDNS 设定新增「缓存管理」弹窗与「缓存查看器」：支持多档缓存预设、不缓存域名（内置常用 DDNS 快捷添加）、缓存实时解析视图、IP 归属小图标与清空/快照功能，保存时仅热重载 SmartDNS 不中断代理。
+   - add	直接启用独立 SOCKS5 节点（主节点、分流兜底或分流规则）时新增安全提示弹窗，提醒明文直连海外落地的风险并引导搭配链式代理使用。
+   - update	重构链式代理「链路拓扑预览」为纵向步骤卡片，优化协议徽章、延迟展示、图标显示与四套皮肤适配。
+   - fix	优化添加节点弹窗表单对齐、placeholder 对比度与 JSON 编辑区高度，修复离开链式标签页残留默认别名及窄窗推广卡片换行问题。
 
-  节点与启动
-   - fix	全面修复 `arm` 平台旧内核机型（如 RT-AC88U / Linux 2.6.36.4brcmarm）上自研 Zig 工具与二进制兼容性问题：
-		① 升级 `websocketd` 至 `v0.1.4`、`anytls-zig` 至 `v0.1.12`，监听套接字兼容忽略 `SO_REUSEPORT`（Linux 3.9+）报错 `InvalidProtocolOption`；
-		② 修复 `anytls-zig` 在 UPX 4.2.4 壳解包后 `/proc/self/exe` 悬空导致 DNS 子进程报 `FileNotFound` 并残留僵尸进程的问题（回退至 `argv[0]` 及进程内解析），新增 `std_options.cryptoRandomSeed` 回退 `/dev/urandom` 修复 `getrandom()`（Linux 3.17+）触发 TLS 握手崩溃（`SIGABRT`），并替换 `--config` 多端点配置的 `readFileAlloc`（`statx`）为纯 `read` 读取；
-		③ 升级 `status-tool` 至 `v0.1.7`、`webtest-tool` / `webtestctl` 至 `v0.1.8`，将 `std.time.Timer`（依赖 Linux 2.6.39+ `CLOCK_BOOTTIME`）替换为 `CLOCK_MONOTONIC` 避免状态检测报 `TimerUnsupported`，同时移除 `webtestctl` 中的 `readToEndAlloc` / `File.stat`（`statx`）改用流式读取与 `posix.fstat`；
-		④ 升级 `node-tool` 至 `v0.1.37`，修复 `isJsonCacheFresh` 与订阅配置读取残留 `statx` 导致旧内核节点 JSON 缓存无法命中并反复重建的问题；
-		⑤ 为 `bin-arm` 补齐 `xapi-tool` `v0.3.0`（`arm1176jzf_s` + UPX 4.2.4 压缩），使 RT-AC88U 等 ARMv7/ARMv5 旧内核机型完整支持 Xray 分流（`mode=7`）流量统计与零中断热重载。
-   - fix	修复 Xray 分流热重载在包含旁路协议节点（TUIC / SSR / AnyTLS / SS-obfs）、JSON 节点（`tuic_json` / `xray_json`）或链式代理节点时，修改任意分流规则出站（如 Twitter 规则）误报「已加载的 proxyXXX 出站配置已变化，请完整应用」导致热更新失败的问题：统一 `hot_seed_stamps` 与 `hot_node_stamp` 的节点指纹计算口径，并针对旁路协议出站改为忽略动态本地监听端口、直接比对真实旁路配置文件（`tuic_*.json` / `ssr_*.json` / `anytls_shunt.json` / `obfs` 启动参数）。
-   - update	优化 SmartDNS 策略 3（智能判断）的 `chnlist` 解析与防海外 IP 漂移机制：在精简裁剪版 SmartDNS（`Release48.5-fss1`，全 4 架构体积维持 ~903KB–1.02MB）中合入自研补丁，修复 `-whitelist-ip` 过滤后因 CNAME 残留不触发 `-fallback` 及多国内上游并发烧光重试次数/误关国内 socket 的上游问题，并在未开启 IPv6 代理（`force-AAAA-SOA yes`）时自动阻断回落海外 AAAA 防止 IPv6 泄漏；运行时新增无过滤直连组 `chn0` 承载 `node_direct` / `airport_dns_*` / `white_list`，为 `chn` 组（`chnlist`）启用国内 `-whitelist-ip`（`chnroute`）+ 代理上游 `-fallback`，实现纯国内域名 0 代理 DNS 开销、误入 `chnlist` 的海外服务自动回落拿代理侧最优 IP。
-   - fix	修复 SmartDNS + dnsmasq 转发模式（:53 → :7913）下机场/节点直连域名可正常解析但 IP 未写入 `ignlist`，导致局域网独立客户端连接被二次代理的问题：关闭 `dnsmasq` 前端重复缓存（`cache-size=0`，统一交由后端 SmartDNS / ChinaDNS-NG 缓存并写入 ipset），同时关闭 SmartDNS 跨重启磁盘缓存持久化并在启动/刷新直连域名时清理旧缓存文件，彻底消除 DNS 缓存与重建后 ipset（`ignlist` / `gfwlist` / `white_list` / `black_list`）的生命周期脱节（Fixes #33966）。
-   - fix	修复部分旧内核机型（如 Linux 4.1.52）首次启动插件时直接 `insmod xt_set.ko` 因未先加载依赖模块 `ip_set.ko` 导致报错 `unknown symbol in module` 的问题：改为优先使用 `modprobe xt_set` 自动解析模块依赖，并在回退 `insmod` 时先加载 `ip_set.ko`（Fixes #33969）。
-   - fix	修复运行 AnyTLS / TUIC / SSR / NaïveProxy 等单节点模式触发本地 UDP DNS 中继检测时，因 `ssconfig.sh` 未引入 `get_type_name` 导致日志报错 `get_type_name: not found` 的问题：将该辅助函数下沉至公共库 `ss_base.sh` 并补齐链式代理类型名称（Fixes #33969）。
+  节点、DNS 与兼容
+   - update	优化 SmartDNS 策略 3（智能判断）分流解析：误入国内列表的海外域名可自动回落走代理 DNS 获取更优 IP，纯国内域名仍保持直连解析，未开 IPv6 代理时同步防 IPv6 泄漏。
+   - fix	修复 Xray 分流包含旁路协议（TUIC / SSR / AnyTLS / SS-obfs）、自定义 JSON 或链式节点时，修改分流规则出站触发热重载失败的问题。
+   - fix	全面修复 RT-AC88U 等旧内核 `arm` 机型的核心工具兼容性（状态检测、WebSocket 实时推送、AnyTLS 连接与分流旁路、节点缓存），并补齐 Xray 分流流量统计与热重载支持。
+   - fix	修复 SmartDNS 转发模式下机场/节点直连域名未能正确写入防回环名单导致局域网客户端被二次代理的问题（#33966）。
+   - fix	修复部分旧内核机型首次启动加载内核模块报错，以及部分单节点协议启动时日志报缺函数的问题（#33969）。
 
   规则更新
-   - fix	修复规则切换中途断电或重启后，插件可能找不到原有规则的问题。
+   - fix	修复规则切换中途断电或重启后可能找不到原有规则的问题。
 
   测速与性能
-   - perf	基于 RT-AC88U（双核 Cortex-A9 / 512MB）并发梯度实测，上调各硬件档位的批量测速并发数（`WT_XRAY_THREADS`：低端双核 `3 → 8`、中端四核 `6~8 → 8~10`、高端 ARM64 `10~12 → 12~16`），并将 `WT_ANYTLS_THREADS`（`10~16`）真正接入 `anytls-zig` 单进程多端点纯 AnyTLS 批次测速；RT-AC88U 实测 200 节点混合测速耗时由 `185s` 降至 `92s`（2.0× 提速）、75 个纯 AnyTLS 节点由 `113s` 降至 `36s`（3.1× 提速），SS/AnyTLS 平均延迟无抬升且内存仍有 `272 MB` 余量。
-   - fix	已有测速任务时，定时测速会跳过本轮，避免打断单节点或分组测速。
-   - fix	修复大分组或节点编号不连续时无法启动测速的问题。
-   - fix	编辑、删除节点后清除相应的旧延迟，测速结束后补读缺失的结果，避免一直显示等待中。
-   - fix	修复插件覆盖安装或在线升级后强制将延迟测试开关（ss_basic_latency_val）重置为开启的问题：全新安装仍保持默认开启，若用户已手动关闭延迟测试则在升级与重启后继续维持关闭状态，且不再重建定时测速任务。
-   - fix	修复分组局部测速期间折叠/展开卡片分组后，其余分组及本地节点既有延迟显示丢失且测速结束后需刷新页面才能恢复的问题：前端新增内存级延迟状态表并在卡片/列表重绘时即时回填（不依赖重新拉取缓存），同时修复折叠分组节点在下拉框与分流标签中不显示延迟的问题。
+   - perf	进一步优化各机型批量测速并发策略并提升 AnyTLS 单进程多节点并发能力，RT-AC88U 实测 200 节点混合测速提速约 2 倍、纯 AnyTLS 测速提速超 3 倍且内存占用稳定。
+   - fix	修复插件升级后延迟测试开关被重置为开启的问题，手动关闭后升级与重启均保持关闭。
+   - fix	修复分组测速期间折叠/展开卡片分组后其余节点既有延迟显示丢失，以及折叠分组节点在下拉框与分流标签中不显示延迟的问题。
+   - fix	修复已有测速任务时定时测速冲突、大分组或编号不连续无法测速，以及编辑/删除节点后延迟状态残留的问题。
 
 3.6.4（20261212）
 
   节点与协议
-   - update	对齐 Xray-core 上游 raw 传输协议命名：后端生成 Xray 运行时配置（单节点、Xray 分流与测速）统一将 tcp / tcpSettings 输出为 raw / rawSettings（同步更新 node-tool 至 v0.1.34）；补齐 VMess JSON（net: raw）与 Clash YAML（network: raw）订阅导入兼容（同步更新 sub-tool 至 v0.1.36）；前端传输协议选项展示更新为 raw (tcp)，同时保持存量节点存储结构与二维码分享链接零破坏兼容。
+   - update	对齐 Xray-core 上游 `raw` 传输协议命名，全面兼容节点生成、前端展示与 VMess / Clash 订阅导入，已有节点与分享链接无缝兼容。
 
   订阅与节点管理
-   - add	Clash YAML 订阅与本地导入新增支持顶层 hosts 域名与 IP 映射覆写（遵循 dns.use-hosts 开关，支持单值、数组、列表及多跳映射并自动过滤回环/黑洞地址），在改写服务器地址时自动保留原域名作为 TLS SNI（同步更新 sub-tool 至 v0.1.35），解决部分专线机场通过 Clash hosts 映射区域入口导致节点未命中就近专线的问题。
+   - add	Clash YAML 订阅与本地导入新增支持顶层 `hosts` 域名映射覆写，改写服务器地址时自动保留原域名作为 TLS SNI，适配专线机场区域入口。
 
   测速与性能
-   - update	优化批量测速的硬件分档并发与资源占用：按机型架构、CPU 核心数与内存分档设定 Xray/AnyTLS 测速并发数（高配 2G 四核 12、1G 四核 8~10、512M 四核 6、双核/三核 4、低端机 3）与探测次数，并为 512M 及双核/低端机型为测速 Xray 进程设置 Go 内存软上限（GOMEMLIMIT），降低双 Xray 共存时弱机 CPU 争抢与握手超时风险。
-   - update	大幅削减测速期间的 I/O、启动准备与 WebSocket 轮询开销：升级 webtest-tool / webtestctl 至 v0.1.6，关闭默认调试日志、取消每节点重复重写整份快照 JSON、改为持久追加句柄直写 /tmp/upload/webtest.txt 与 /tmp/upload/webtest.stream 并移除外层 follower 轮询子进程；将测速任务构建、出站聚合与链式旁路扫描全面改为单次 awk 批处理，移除重复加载 ss_base.sh 与无效的历史延迟逐节点查表；新增原生 Zig 行尾读取命令（webtestctl follow，O(1) 字节偏移 seek）加速 WebSocket 实时流推送。
-   - fix	修复开启机场专属 DNS 分流时每次测速均误判直连域名缓存失效并触发重启 DNS 进程、Xray 分流模式（mode=7）+ SmartDNS 下独立刷新节点直连 DNS 导致 SmartDNS 重启失败、以及链式代理/AnyTLS 就绪检测异常的问题，大幅缩短批量测速启动等待时间。
-   - fix	修复链式代理中转节点（TUIC / AnyTLS / SSR / SS-obfs）因本地测速端口落入系统临时端口段或与批量测速端口冲突，导致批量测速延迟串线偏低或单节点测速失败的问题（同步更新 node-tool 至 v0.1.35）；优化单节点测速启动速度、断链状态保留、按钮状态恢复及中途停止时的进程清理。
-   - update	进一步优化坏节点尾拖、测速启动耗时与单节点实时反馈：升级 webtest-tool 至 v0.1.7，细分 SOCKS5 拒绝/不可达状态码、修复空响应误报 HeaderTooLarge 并在预热阶段对明确拒绝类错误快速失败（仅对超时/连接重置等瞬时错误重试）；批量测速将探测超时收紧至 2.5s / 3.5s（单测保留 3s / 6s）并将历史失败/超时节点自动延后至队列末尾；测速脚本跳过冗余分流库与节点环境加载、新增单节点缓存快速校验通道并按需跳过 jq 后处理；单节点 WebSocket 视图附带落盘完成信号实现免 HTTP 回落即时解锁，并将批量/单测刷新间隔缩短至 500ms / 400ms。
-   - fix	修复 node-tool（升级至 v0.1.36）构建节点 JSON/ENV/直连域名缓存时误写当前时间戳而非配置/目录时间戳，导致缓存恒判定过期并在每次测速时重复向 JFFS 闪存全量重写节点 JSON 文件的问题，同时移除 Shadowsocks 测速缓存中已弃用的 uot 字段。
-   - add	节点卡片视图新增「按分组 / 单个订阅」局部批量测速：在本地节点与各订阅分组标题栏右侧紧邻节点数量处新增「测速」按钮，仅测试本组节点并完整保留其余分组已有延迟缓存（支持中途停止同样不丢其余分组数据）；测速期间前后端双重互斥锁定全局批量测速、其余分组测速与单节点测速，避免重复点击冲突，且同步修复批量测速子 shell 覆写 PID 文件导致并发锁判定失效的问题。
-   - perf	200 节点双 Xray 共存实测对比（3.6.3 → 3.6.4）：GS7（aarch64 / 2G）批量总耗时 36.2s → 18.1s（-50%）、首个结果返回 11.6s → 2.9s（-75%）、平均 CPU 35.2% → 13.4%（-62%）、单测 5.1s → 3.5s（-31%）；ZenWiFi BD4（armv7l / 441M 弱机）批量总耗时 38.1s → 26.4s（-31%）、首个结果返回 19.7s → 5.1s（-74%）、平均/峰值 CPU 34.9%/64.2% → 16.1%/47.4%（-54%/-26%）、单测 7.3s → 5.0s（-32%）；两机型均实现测速期间 JFFS 节点 JSON 零重写，且新增 30 节点单组局部测速仅需约 7.9~8.2s。
+   - add	节点卡片视图新增「按分组 / 单订阅」局部批量测速，仅测试本组节点并完整保留其余分组延迟，前后端双重防重复点击。
+   - update	全面重构批量测速链路并引入按机型硬件分档并发与弱机内存限制，显著降低测速期间 CPU 占用、闪存写入与启动等待时间，加快坏节点快速失败与单节点实时反馈。
+   - fix	修复机场专属 DNS 分流下测速频繁重启 DNS、节点缓存反复重写闪存、以及链式代理中转节点测速端口冲突导致延迟异常的问题。
+   - perf	200 节点批量测速实测较 3.6.3 显著提速（GS7 总耗时 `36.2s → 18.1s`，BD4 弱机 `38.1s → 26.4s`，首结果提速超 70%）。
 
 3.6.3（20261211）
 
   规则、分流与动态解析
-   - update	重构 chnlist 分流职责：chnlist 仅用于 SmartDNS 与 ChinaDNS-NG 的国内 DNS 选路，不再写入防火墙直连 ipset（移除 chnlist / chnlist6 ipset 及各模式的 iptables chnlist RETURN 规则，并将代理节点与机场 DNS 防回环域名改写至 ignlist），流量直连统一由 chnroute 与 white_list 决定，避免海外业务域名与共享 CDN IP 被误直连。
-   - update	将 chnroute / chnroute6（geoip.dat:cn）上游由 5 源并集切换为纯中国大陆运营商 BGP 广播路由源 gaoyifan/china-operator-ip，消除 17mon 等地理库误收腾讯云 EdgeOne（43.168.0.0/14）等海外云 IP 段的问题，并将大陆 CIDR 精简约 40%（IPv4 6,907 条降至 4,139 条，IPv6 2,019 条降至 1,292 条）。
-   - add	规则集新增「绝地求生海外服（pubg）」geosite 分类与 Xray 分流预设（收录 PUBG / PUBG Mobile 海外服与国际发行域名，默认建议走代理）。
-   - update	优化 geotool 基础规则导出缓存复用：以 geosite.dat 与 geoip.dat 的 MD5 签名校验 /tmp 中已导出的基础规则文件，重启插件时若规则库未变化直接复用缓存跳过重复导出，仅在规则更新或彻底关闭插件时重新导出或清理释放内存。
-   - fix	全面收口节点动态解析与防回环逻辑：为 SmartDNS 与 ChinaDNS-NG 的机场专属 DNS 分组补齐 ignlist / ignlist6 ipset 写入；补齐 XDRIVE（S3 与模板 URL）、Hysteria 与 WireGuard 等 Xray JSON 节点及旧结构 AnyTLS 节点的服务器域名提取（同步更新 node-tool 至 v0.1.33）；修复 Xray 分流模式下主节点为 IP 但分流目标含域名节点时未先启动 DNS 的问题，并清理残留的预解析空壳与未定义测速回调。
+   - update	重构 `chnlist` 职责：仅用于国内 DNS 选路，不再直接加入防火墙直连名单，流量直连统一由大陆 IP 段与白名单控制，避免海外业务被误直连。
+   - update	大陆 IP 段（`chnroute` / `chnroute6`）切换为纯中国大陆运营商路由源，规则量精简约 40%，消除海外云 IP 段误判。
+   - add	规则集与 Xray 分流预设新增「绝地求生海外服（pubg）」分类，建议走代理。
+   - update	优化规则导出缓存复用，规则未变化时重启插件跳过重复导出以加快启动。
+   - fix	完善节点动态解析与防回环覆盖，修复机场专属 DNS、XDRIVE / Hysteria / WireGuard 等节点域名提取及分流启动顺序问题。
 
   节点与协议
-   - fix	修复 Hysteria2 同时启用端口跳跃与 Salamander 混淆（或自定义 FinalMask UDP 掩码）时，因 udphop 掩码排序未置于末尾导致 Xray 运行时拨号失败的回归问题。
-   - fix	兼容含 URL 编码 Base64 填充（如 %3D）与编码冒号（%3A）的 socks:// / socks5:// 节点链接（如 NodeMach 等住宅 IP 节点格式），前端快捷粘贴、离线导入与订阅导入均可正确解析账号密码；修复离线手动导入 JSON 类节点（如 SOCKS5）时 xray_json 保留 Base64 编码导致测速缓存构建异常的问题。
-   - fix	修复删除链式代理的前置或出口/落地节点后，点击该链式节点误报“Chain协议节点暂不支持xray分流”的问题，改为明确提示对应前置或出口/落地节点已被删除并引导编辑修复；同时在批量与单节点测速及缓存预热中自动跳过失效链式节点，并在卡片与列表测速区标红显示「⚠️缺入口」「⚠️缺出口」「⚠️缺双端」。
-   - update	移除已失效的国内公网 IP 检测源 ip.ddnsto.com 与国内直连易被重置的 api.myip.com，新增国内高可用纯文本检测源（cdid.c-ctrip.com、ip.3322.net、myip.ipip.net/s），并将国内公网 IP 在线检测改为多源并发竞速、首个有效结果返回后立即终止其余检测进程。
+   - fix	修复 Hysteria2 同时启用端口跳跃与混淆时无法拨号的问题。
+   - fix	兼容含 URL 编码字符的 SOCKS5 链接解析，修复离线导入 JSON 节点测速异常。
+   - fix	删除链式代理入口或出口节点后不再误报协议不支持，改为明确提示缺失端并在测速时自动跳过标注。
+   - update	更新国内公网 IP 检测源（移除已失效的 `ip.ddnsto.com`），改为多源并发竞速大幅缩短检测耗时。
 
   订阅与交互体验
-   - fix	修复存在失效链式节点时，通过 URI 离线导入或订阅同步写入节点耗时飙升（约 20~30 秒）的性能问题，优化链式节点引用同步与身份查找逻辑，写入耗时降至 1 秒以内。
-   - update	手动添加与编辑节点的使用模式下拉框新增支持 xray分流模式，并将添加节点时的默认使用模式调整为 xray分流模式（对不支持 xray 分流的 Naïve 与 SS[tls obfs] 节点自动禁用该项并回退为大陆白名单模式）。
-   - fix	修复手动添加节点后弹窗不自动关闭且列表未即时刷新的问题，添加成功后自动弹出提示、关闭弹窗并跳转到节点管理界面定位至新节点（勾选连续添加时保持窗口并提示继续添加）。
-   - update	链式代理（账号设置与添加/编辑节点弹窗）的前置与落地节点下拉框，以及账号设置节点选择、故障转移备用节点、节点分流规则与兜底出站等全部节点下拉选项均显示实时延迟测试结果，并在测速完成后自动同步刷新。
-   - add	在添加/编辑节点的 SOCKS5 与链式标签页以及订阅管理的链接/JSON 导入界面新增住宅 IP（NodeMach）专属推荐与配置教程入口，并新增《ssLinks 专线中转 + NodeMach 美国真实住宅宽带 IP 全屋配置教程》文档。
+   - fix	修复存在失效链式节点时离线导入或订阅同步明显卡顿的问题，写入耗时降至 1 秒内。
+   - update	添加节点默认使用模式调整为 Xray 分流模式，修复添加后弹窗不自动关闭与列表未即时刷新的问题。
+   - update	全页面节点下拉框（账号设置、链式代理、故障转移、节点分流）统一显示实时延迟结果。
+   - add	新增住宅 IP（NodeMach）配置引导与全屋中转+落地配置教程。
 
 3.6.2（20261210）
 
