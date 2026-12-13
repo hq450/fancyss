@@ -9,6 +9,12 @@ fancyss Changelog
    - fix	修复添加节点弹窗的多处表单交互与对齐细节：切换离开「链式」标签页时清除自动生成的节点别名 placeholder 避免残留；统一 Hysteria2（跳转间隔）及 VLESS/VMess（xhttp 模式、fingerprint、SNI、quic/grpc、spiderX）输入框与下拉框宽度；为 ALPN 复选框增加合理间距与可点击标签；提亮暗色输入框 placeholder 对比度；收紧 JSON 模式文本框高度使示例与提交按钮在常规视口内完整露出；修复住宅 IP 推广卡片在窄弹窗内括号中断换行的问题。
 
   节点与启动
+   - fix	全面修复 `arm` 平台旧内核机型（如 RT-AC88U / Linux 2.6.36.4brcmarm）上自研 Zig 工具与二进制兼容性问题：
+		① 升级 `websocketd` 至 `v0.1.4`、`anytls-zig` 至 `v0.1.12`，监听套接字兼容忽略 `SO_REUSEPORT`（Linux 3.9+）报错 `InvalidProtocolOption`；
+		② 修复 `anytls-zig` 在 UPX 4.2.4 壳解包后 `/proc/self/exe` 悬空导致 DNS 子进程报 `FileNotFound` 并残留僵尸进程的问题（回退至 `argv[0]` 及进程内解析），新增 `std_options.cryptoRandomSeed` 回退 `/dev/urandom` 修复 `getrandom()`（Linux 3.17+）触发 TLS 握手崩溃（`SIGABRT`），并替换 `--config` 多端点配置的 `readFileAlloc`（`statx`）为纯 `read` 读取；
+		③ 升级 `status-tool` 至 `v0.1.7`、`webtest-tool` / `webtestctl` 至 `v0.1.8`，将 `std.time.Timer`（依赖 Linux 2.6.39+ `CLOCK_BOOTTIME`）替换为 `CLOCK_MONOTONIC` 避免状态检测报 `TimerUnsupported`，同时移除 `webtestctl` 中的 `readToEndAlloc` / `File.stat`（`statx`）改用流式读取与 `posix.fstat`；
+		④ 升级 `node-tool` 至 `v0.1.37`，修复 `isJsonCacheFresh` 与订阅配置读取残留 `statx` 导致旧内核节点 JSON 缓存无法命中并反复重建的问题；
+		⑤ 为 `bin-arm` 补齐 `xapi-tool` `v0.3.0`（`arm1176jzf_s` + UPX 4.2.4 压缩），使 RT-AC88U 等 ARMv7/ARMv5 旧内核机型完整支持 Xray 分流（`mode=7`）流量统计与零中断热重载。
    - fix	修复 Xray 分流热重载在包含旁路协议节点（TUIC / SSR / AnyTLS / SS-obfs）、JSON 节点（`tuic_json` / `xray_json`）或链式代理节点时，修改任意分流规则出站（如 Twitter 规则）误报「已加载的 proxyXXX 出站配置已变化，请完整应用」导致热更新失败的问题：统一 `hot_seed_stamps` 与 `hot_node_stamp` 的节点指纹计算口径，并针对旁路协议出站改为忽略动态本地监听端口、直接比对真实旁路配置文件（`tuic_*.json` / `ssr_*.json` / `anytls_shunt.json` / `obfs` 启动参数）。
    - update	优化 SmartDNS 策略 3（智能判断）的 `chnlist` 解析与防海外 IP 漂移机制：在精简裁剪版 SmartDNS（`Release48.5-fss1`，全 4 架构体积维持 ~903KB–1.02MB）中合入自研补丁，修复 `-whitelist-ip` 过滤后因 CNAME 残留不触发 `-fallback` 及多国内上游并发烧光重试次数/误关国内 socket 的上游问题，并在未开启 IPv6 代理（`force-AAAA-SOA yes`）时自动阻断回落海外 AAAA 防止 IPv6 泄漏；运行时新增无过滤直连组 `chn0` 承载 `node_direct` / `airport_dns_*` / `white_list`，为 `chn` 组（`chnlist`）启用国内 `-whitelist-ip`（`chnroute`）+ 代理上游 `-fallback`，实现纯国内域名 0 代理 DNS 开销、误入 `chnlist` 的海外服务自动回落拿代理侧最优 IP。
    - fix	修复 SmartDNS + dnsmasq 转发模式（:53 → :7913）下机场/节点直连域名可正常解析但 IP 未写入 `ignlist`，导致局域网独立客户端连接被二次代理的问题：关闭 `dnsmasq` 前端重复缓存（`cache-size=0`，统一交由后端 SmartDNS / ChinaDNS-NG 缓存并写入 ipset），同时关闭 SmartDNS 跨重启磁盘缓存持久化并在启动/刷新直连域名时清理旧缓存文件，彻底消除 DNS 缓存与重建后 ipset（`ignlist` / `gfwlist` / `white_list` / `black_list`）的生命周期脱节（Fixes #33966）。
