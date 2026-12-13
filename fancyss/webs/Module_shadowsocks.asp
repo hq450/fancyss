@@ -273,18 +273,18 @@ body .shunt-editor-layer .layui-layer-btn a{border-radius:5px !important;}
 .submgr-empty{padding:34px 22px;border:1px dashed rgba(255,255,255,0.1);border-radius:5px;background:rgba(18,24,34,0.44);color:#9fb6d1;line-height:1.9;text-align:center;}
 .submgr-empty-ad{display:block;margin-top:10px;padding:12px 14px;border-radius:5px;background:linear-gradient(135deg,rgba(255,140,0,0.22),rgba(255,62,62,0.2));border:1px solid rgba(255,140,0,0.35);color:#ffd166 !important;font-weight:700;line-height:1.8;text-decoration:none;box-shadow:0 12px 26px rgba(255,94,0,0.12);}
 .submgr-empty-ad strong{color:#ff7b00;}
-.nodemach-promo-row th{padding:8px 6px !important;background:transparent !important;text-align:left !important;font-weight:normal !important;border-top:none !important;}
-.nodemach-promo-card{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 14px;border-radius:7px;background:linear-gradient(135deg,rgba(255,140,0,0.22),rgba(255,62,62,0.19));border:1px solid rgba(255,152,0,0.45);color:#ffd166 !important;line-height:1.65;box-shadow:0 10px 24px rgba(255,94,0,0.14);text-align:left;}
-.nodemach-promo-card.is-uri{margin-top:12px;}
-.nodemach-promo-main{flex:1 1 320px;min-width:0;}
-.nodemach-promo-title{font-size:13px;font-weight:700;color:#ffd166;line-height:1.55;}
+.nodemach-promo-row th{padding:5px 4px !important;background:transparent !important;text-align:left !important;font-weight:normal !important;border-top:none !important;}
+.nodemach-promo-card{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:nowrap;padding:7px 12px;border-radius:7px;background:linear-gradient(135deg,rgba(255,140,0,0.22),rgba(255,62,62,0.19));border:1px solid rgba(255,152,0,0.45);color:#ffd166 !important;line-height:1.35;box-shadow:0 6px 16px rgba(255,94,0,0.13);text-align:left;}
+.nodemach-promo-card.is-uri{margin-top:8px;}
+.nodemach-promo-main{flex:1 1 auto;min-width:0;}
+.nodemach-promo-title{font-size:12px;font-weight:700;color:#ffd166;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .nodemach-promo-title strong{color:#ff8a1f;}
-.nodemach-promo-badge{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:linear-gradient(135deg,#ff7b00,#ff3e3e);color:#fff;font-size:11px;font-weight:700;vertical-align:middle;}
-.nodemach-promo-sub{margin-top:3px;font-size:12px;color:#ffe6b3;opacity:.94;line-height:1.55;}
-.nodemach-promo-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:0 0 auto;}
-.nodemach-promo-btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:700;text-decoration:none !important;white-space:nowrap;transition:transform .16s ease,box-shadow .16s ease,background .16s ease;}
+.nodemach-promo-badge{display:inline-block;margin-left:5px;padding:0 6px;border-radius:999px;background:linear-gradient(135deg,#ff7b00,#ff3e3e);color:#fff;font-size:10px;font-weight:700;line-height:1.55;vertical-align:middle;}
+.nodemach-promo-sub{margin-top:2px;font-size:11px;color:#ffe6b3;opacity:.92;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.nodemach-promo-actions{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex:0 0 auto;}
+.nodemach-promo-btn{display:inline-flex;align-items:center;justify-content:center;padding:4px 10px;border-radius:5px;font-size:11px;font-weight:700;line-height:1.45;text-decoration:none !important;white-space:nowrap;transition:transform .16s ease,box-shadow .16s ease,background .16s ease;}
 .nodemach-promo-btn:hover{transform:translateY(-1px);}
-.nodemach-promo-btn.primary{background:linear-gradient(135deg,#ff8c00,#ff4d4f);color:#fff !important;box-shadow:0 6px 16px rgba(255,94,0,0.28);}
+.nodemach-promo-btn.primary{background:linear-gradient(135deg,#ff8c00,#ff4d4f);color:#fff !important;box-shadow:0 4px 12px rgba(255,94,0,0.26);}
 .nodemach-promo-btn.secondary{background:rgba(255,255,255,0.1);border:1px solid rgba(255,209,102,0.42);color:#ffd166 !important;}
 .nodemach-promo-btn.secondary:hover{background:rgba(255,209,102,0.18);color:#fff !important;}
 .node-card-shell{width:750px;overflow:hidden;}
@@ -7207,16 +7207,16 @@ var NODEMACH_TUTORIAL_URL = "https://github.com/hq450/fancyss/blob/3.0/doc/resid
 function render_nodemach_promo_html(scene) {
 	var cls = scene == "uri" ? "nodemach-promo-card is-uri" : "nodemach-promo-card";
 	var titleText = scene == "uri"
-		? '🏠 需要纯净美国真实住宅宽带 IP？试试 <strong>NodeMach</strong> 静态家宽 SOCKS5！<span class="nodemach-promo-badge">fancyss 专属终身 95 折</span>'
-		: '🏠 链式代理 / SOCKS5 纯净住宅出口推荐：<strong>NodeMach</strong><span style="white-space:nowrap;">（原 VIRCS）</span>美国真实家宽 IP！<span class="nodemach-promo-badge">终身 95 折</span>';
-	var subText = '✨ fancyss 专属邀请注册即享终身 95 折｜原生 ISP 住宅宽带，一键导入 SOCKS5，解锁 ChatGPT / Claude / TikTok / 流媒体';
+		? '🏠 美国真实住宅宽带 IP：<strong>NodeMach</strong> 静态家宽 SOCKS5<span class="nodemach-promo-badge">专属终身 95 折</span>'
+		: '🏠 住宅出口推荐：<strong>NodeMach</strong>（原 VIRCS）美国真实家宽<span class="nodemach-promo-badge">终身 95 折</span>';
+	var subText = '✨ 原生 ISP 住宅宽带，一键导入 SOCKS5，解锁 ChatGPT / Claude / TikTok';
 	return '<div class="' + cls + '">' +
 		'<div class="nodemach-promo-main">' +
 			'<div class="nodemach-promo-title">' + titleText + '</div>' +
 			'<div class="nodemach-promo-sub">' + subText + '</div>' +
 		'</div>' +
 		'<div class="nodemach-promo-actions">' +
-			'<a class="nodemach-promo-btn primary" target="_blank" rel="noopener noreferrer" href="' + NODEMACH_PROMO_URL + '">🚀 立即获取（95折）</a>' +
+			'<a class="nodemach-promo-btn primary" target="_blank" rel="noopener noreferrer" href="' + NODEMACH_PROMO_URL + '">🚀 立即获取</a>' +
 			'<a class="nodemach-promo-btn secondary" target="_blank" rel="noopener noreferrer" href="' + NODEMACH_TUTORIAL_URL + '">📖 配置教程</a>' +
 		'</div>' +
 	'</div>';
