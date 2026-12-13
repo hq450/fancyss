@@ -4666,6 +4666,7 @@ domain:buycheapbeatsbydreshop.com
 domain:buycheapbeatsdreuk.com
 domain:buydrdrebeatbox.com
 domain:buyfast-paysmart.net
+domain:buygpt.pro
 domain:buyingfacebooklikes.com
 domain:buyitnow.com
 domain:buyitnow.net
@@ -18790,6 +18791,7 @@ domain:qwant.de
 domain:qwant.fr
 domain:qwant.it
 domain:qwen.ai
+domain:qwen.com
 domain:qwenlm.ai
 domain:qysg.cc
 domain:qysg7.buzz

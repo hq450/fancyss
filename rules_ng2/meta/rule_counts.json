@@ -1,20 +1,20 @@
 {
-  "generated_at": 1797021503,
-  "date": "2026-12-12",
+  "generated_at": 1797107861,
+  "date": "2026-12-13",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "92e7d8bf44f61aec77a6d812d2b876e6",
-      "size": 2812651
+      "md5": "ce07ec10b9511e19c03b3ffbb3bdb1c4",
+      "size": 2813521
     },
     "geoip.dat": {
-      "md5": "ca00b3a40ce2e8077cd9b114005359c0",
-      "size": 83052
+      "md5": "25a899f51c42d9e24a6cf14eb57ed2aa",
+      "size": 83024
     }
   },
   "site": {
     "ai": {
-      "total": 232
+      "total": 240
     },
     "apple": {
       "total": 1671
@@ -35,7 +35,7 @@
       "total": 903
     },
     "bybit": {
-      "total": 16
+      "total": 22
     },
     "cdn-test": {
       "total": 93
@@ -53,7 +53,7 @@
       "total": 28
     },
     "cryptocurrency": {
-      "total": 241
+      "total": 247
     },
     "discord": {
       "total": 12
@@ -68,7 +68,7 @@
       "total": 37
     },
     "gemini": {
-      "total": 50
+      "total": 57
     },
     "gfw": {
       "total": 6712
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25886
+      "total": 25888
     },
     "pubg": {
       "total": 15
@@ -148,15 +148,15 @@
   },
   "ip": {
     "cloudflare": {
-      "total": 903,
-      "ipv4": 824,
+      "total": 899,
+      "ipv4": 820,
       "ipv6": 79
     },
     "cn": {
       "total": 5430,
-      "ipv4": 4140,
-      "ipv6": 1290,
-      "ipv4_ips": 285227773
+      "ipv4": 4139,
+      "ipv6": 1291,
+      "ipv4_ips": 285230333
     },
     "discord": {
       "total": 13,
@@ -190,9 +190,9 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 232,
+      "site_count": 240,
       "ip_count": 0,
-      "total": 232
+      "total": 240
     },
     "openai": {
       "site_assets": [
@@ -217,9 +217,9 @@
         "gemini"
       ],
       "ip_assets": [],
-      "site_count": 50,
+      "site_count": 57,
       "ip_count": 0,
-      "total": 50
+      "total": 57
     },
     "telegram": {
       "site_assets": [
@@ -426,8 +426,8 @@
         "cloudflare"
       ],
       "site_count": 76,
-      "ip_count": 903,
-      "total": 979
+      "ip_count": 899,
+      "total": 975
     },
     "social-media": {
       "site_assets": [
@@ -470,18 +470,18 @@
         "bybit"
       ],
       "ip_assets": [],
-      "site_count": 16,
+      "site_count": 22,
       "ip_count": 0,
-      "total": 16
+      "total": 22
     },
     "cryptocurrency": {
       "site_assets": [
         "cryptocurrency"
       ],
       "ip_assets": [],
-      "site_count": 241,
+      "site_count": 247,
       "ip_count": 0,
-      "total": 241
+      "total": 247
     },
     "paypal": {
       "site_assets": [
@@ -545,9 +545,9 @@
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25886,
+      "site_count": 25888,
       "ip_count": 0,
-      "total": 25886
+      "total": 25888
     },
     "gfw": {
       "site_assets": [
