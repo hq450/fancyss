@@ -5,7 +5,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SMARTDNS_TAG="${SMARTDNS_TAG:-Release48.5}"
-SMARTDNS_VER_STR="${SMARTDNS_VER_STR:-1.2026.11.20-0147 (Release48.5)}"
+SMARTDNS_VER_STR="${SMARTDNS_VER_STR:-1.2026.11.20-0147 (Release48.5-fss1)}"
+PATCH_DIR="${SCRIPT_DIR}/patches"
 OPENSSL_VER="${OPENSSL_VER:-3.5.10}"
 ZLIB_VER="${ZLIB_VER:-1.3.1}"
 ZIG_BIN="${ZIG_BIN:-/home/sadog/.local/zig/zig-x86_64-linux-0.15.2/zig}"
@@ -159,6 +160,13 @@ EOF
 
 	# 3. SmartDNS (static musl, gc-sections, stripped, no -rdynamic, no unwind tables)
 	tar -xf "${SMARTDNS_TAR}" -C "${tdir}"
+	if [ -d "${PATCH_DIR}" ]; then
+		for pf in "${PATCH_DIR}"/*.patch; do
+			[ -f "${pf}" ] || continue
+			echo "==> Applying patch $(basename "${pf}") ..."
+			patch -d "${tdir}/smartdns-${SMARTDNS_TAG}" -p1 < "${pf}"
+		done
+	fi
 	(
 		cd "${tdir}/smartdns-${SMARTDNS_TAG}/src"
 		# Remove -rdynamic, --whole-archive -lpthread, and -latomic (musl/clang builtins handle atomics)

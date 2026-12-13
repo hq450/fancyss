@@ -1808,8 +1808,14 @@ smartdns_server_flags() {
 	2_gfw_group)
 		echo "-group gfw"
 		;;
+	3_chn0_group)
+		echo "-group chn0 -blacklist-ip -exclude-default-group"
+		;;
 	3_chn_group)
-		echo "-group chn -blacklist-ip -exclude-default-group"
+		echo "-group chn -whitelist-ip -blacklist-ip -exclude-default-group"
+		;;
+	3_chn_fallback)
+		echo "-group chn -fallback -blacklist-ip -exclude-default-group"
 		;;
 	3_gfw_group)
 		echo "-group gfw -blacklist-ip -exclude-default-group"
@@ -2277,6 +2283,8 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 	[ "${mode}" = "3" ] && echo "conf-file /tmp/whitelist_ip.txt" >> "${outfile}"
 	echo "" >> "${outfile}"
 	[ "${ss_basic_block_resov}" = "1" ] && echo "address /domain-set:block_list/#" >> "${outfile}"
+	local direct_chn_group="chn"
+	[ "${mode}" = "3" ] && direct_chn_group="chn0"
 	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
 	do
 		[ -n "${airport_identity}" ] || continue
@@ -2284,16 +2292,16 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
 		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
 		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
-		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn" >> "${outfile}"
+		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
 		[ -s "${airport_domain_file}" ] && echo "domain-rules /domain-set:${airport_group}/ -p #4:ignlist,#6:ignlist6 -c none -n ${airport_group}" >> "${outfile}"
 	done <<-EOF
 $(fss_airport_special_iter_active_tsv 2>/dev/null)
 	EOF
-	[ -s /tmp/ss_node_domains.txt ] && echo "domain-rules /domain-set:node_direct/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn" >> "${outfile}"
-	cat >> "${outfile}" <<-'EOF'
+	[ -s /tmp/ss_node_domains.txt ] && echo "domain-rules /domain-set:node_direct/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
+	cat >> "${outfile}" <<-EOF
 
 domain-rules /domain-set:chnlist/ -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
-domain-rules /domain-set:white_list/ -p #4:white_list,#6:white_list6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
+domain-rules /domain-set:white_list/ -p #4:white_list,#6:white_list6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}
 EOF
 	if [ -n "${shunt_proxy_file}" ]; then
 		echo "domain-rules /domain-set:shunt_proxy/ -p #4:gfwlist,#6:gfwlist6 -c none -n gfw" >> "${outfile}"
@@ -2376,9 +2384,17 @@ EOF
 	if [ -n "${airport_servers}" ];then
 		printf '\n%s\n' "${airport_servers}" >> "${outfile}"
 	fi
+	if [ "${mode}" = "3" ];then
+		echo "" >> "${outfile}"
+		echo "# chn0 group upstreams (bootstrap / node_direct / white_list, no whitelist-ip / no fallback)" >> "${outfile}"
+		smartdns_append_group_servers "${outfile}" "${mode}" "chn" "chn0_group"
+	fi
 	echo "" >> "${outfile}"
 	echo "# chn group upstreams" >> "${outfile}"
 	smartdns_append_group_servers "${outfile}" "${mode}" "chn" "chn_group"
+	if [ "${mode}" = "3" ];then
+		smartdns_append_group_servers "${outfile}" "${mode}" "gfw" "chn_fallback"
+	fi
 	echo "" >> "${outfile}"
 	echo "# gfw group upstreams" >> "${outfile}"
 	smartdns_append_group_servers "${outfile}" "${mode}" "gfw" "gfw_group"

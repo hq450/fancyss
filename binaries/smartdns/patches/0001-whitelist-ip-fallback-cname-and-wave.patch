@@ -1,0 +1,171 @@
+--- a/src/include/smartdns/dns_client.h	2026-11-18 10:32:46.000000000 +0800
++++ b/src/include/smartdns/dns_client.h	2026-12-13 17:56:34.272302066 +0800
+@@ -85,12 +85,15 @@
+ #define DNS_CLIENT_ACTION_DROP (-2)
+ #define DNS_CLIENT_ACTION_RETRY (-3)
+ #define DNS_CLIENT_ACTION_MAY_RETRY (-4)
++#define DNS_CLIENT_ACTION_FALLBACK (-5)
+ typedef int (*dns_client_callback)(const char *domain, dns_result_type rtype, struct dns_server_info *server_info,
+ 								   struct dns_packet *packet, unsigned char *inpacket, int inpacket_len,
+ 								   void *user_ptr);
+ 
+ unsigned int dns_client_server_result_flag(struct dns_server_info *server_info);
+ 
++int dns_client_server_is_fallback(struct dns_server_info *server_info);
++
+ const char *dns_client_get_server_ip(struct dns_server_info *server_info);
+ 
+ dns_server_security_status dns_client_get_server_security_status(struct dns_server_info *server_info);
+--- a/src/dns_client/dns_client.h	2026-11-18 10:32:46.000000000 +0800
++++ b/src/dns_client/dns_client.h	2026-12-13 17:56:34.320301445 +0800
+@@ -289,6 +289,11 @@
+ 	/* has result */
+ 	int has_result;
+ 
++	/* fallback state for whitelist/blacklist IP skip */
++	int need_fallback;
++	int fallback_sent;
++	int fallback_skip_count;
++
+ 	/* ECS */
+ 	struct dns_client_ecs ecs;
+ 
+--- a/src/dns_client/dns_client.c	2026-11-18 10:32:46.000000000 +0800
++++ b/src/dns_client/dns_client.c	2026-12-13 17:56:34.488299273 +0800
+@@ -66,6 +66,38 @@
+ 	return 0;
+ }
+ 
++static int _dns_client_group_has_fallback(struct dns_server_group *group)
++{
++	struct dns_server_group_member *group_member = NULL;
++	struct dns_server_group_member *tmp = NULL;
++	int has_fb = 0;
++
++	if (group == NULL) {
++		return 0;
++	}
++
++	pthread_mutex_lock(&client.server_list_lock);
++	list_for_each_entry_safe(group_member, tmp, &group->head, list)
++	{
++		if (group_member->server && group_member->server->flags.fallback) {
++			has_fb = 1;
++			break;
++		}
++	}
++	pthread_mutex_unlock(&client.server_list_lock);
++
++	return has_fb;
++}
++
++int dns_client_server_is_fallback(struct dns_server_info *server_info)
++{
++	if (server_info == NULL) {
++		return 0;
++	}
++
++	return server_info->flags.fallback ? 1 : 0;
++}
++
+ int _dns_client_recv(struct dns_server_info *server_info, unsigned char *inpacket, int inpacket_len,
+ 					 struct sockaddr *from, socklen_t from_len)
+ {
+@@ -164,7 +196,22 @@
+ 		ret = query->callback(query->domain, DNS_QUERY_RESULT, server_info, packet, inpacket, inpacket_len,
+ 							  query->user_ptr);
+ 
+-		if (ret == DNS_CLIENT_ACTION_RETRY || ret == DNS_CLIENT_ACTION_DROP) {
++		if (ret == DNS_CLIENT_ACTION_FALLBACK) {
++			int fb_triggered = 0;
++			query->need_fallback = 1;
++			query->fallback_skip_count++;
++			if (query->has_result == 0 && query->fallback_sent == 0 &&
++				(request_num == 0 || query->fallback_skip_count >= 2) &&
++				_dns_client_group_has_fallback(query->server_group)) {
++				query->fallback_sent = 1;
++				if (_dns_client_send_query(query) == 0) {
++					fb_triggered = 1;
++				}
++			}
++			if (request_num == 0 && fb_triggered == 0) {
++				_dns_client_query_remove(query);
++			}
++		} else if (ret == DNS_CLIENT_ACTION_RETRY || ret == DNS_CLIENT_ACTION_DROP) {
+ 			/* remove this result */
+ 			_dns_replied_check_remove(query, server_info);
+ 			atomic_inc(&query->dns_request_sent);
+@@ -405,8 +452,12 @@
+ 		{
+ 			server_info = group_member->server;
+ 
+-			/* skip fallback server for first query */
+-			if (server_info->flags.fallback && atomic_read(&query->retry_count) == DNS_QUERY_RETRY && i == 0) {
++			/* fallback wave: send only to fallback servers; initial wave: skip fallback servers */
++			if (query->fallback_sent) {
++				if (!server_info->flags.fallback) {
++					continue;
++				}
++			} else if (server_info->flags.fallback && atomic_read(&query->retry_count) == DNS_QUERY_RETRY && i == 0) {
+ 				continue;
+ 			}
+ 
+--- a/src/dns_server/answer.c	2026-11-18 10:32:46.000000000 +0800
++++ b/src/dns_server/answer.c	2026-12-13 17:58:34.758748979 +0800
+@@ -490,13 +490,21 @@
+ 		request->rcode = packet->head.rcode;
+ 	}
+ 
+-	/* retry if all ips are skipped */
+-	if (request->rcode == DNS_RC_SERVFAIL && has_result == 1 && is_skip == 1) {
+-		tlog(TLOG_DEBUG, "all result is ignored, %s qtype: %d, rcode: %d, id: %d, retry.", domain, request->qtype,
++	/* retry/fallback if all ips are skipped (including answers with leading CNAME) */
++	if (has_result == 1 && is_skip == 1 && request->has_ip == 0 &&
++		(request->rcode == DNS_RC_SERVFAIL || request->has_cname == 1)) {
++		request->has_cname = 0;
++		request->cname[0] = '\0';
++		if (request->qtype == DNS_T_AAAA && request->conf->force_AAAA_SOA == 1) {
++			tlog(TLOG_DEBUG, "all AAAA results ignored under force-AAAA-SOA, %s id: %d, skip fallback.", domain,
++				 packet->head.id);
++			request->rcode = DNS_RC_NOERROR;
++			return DNS_CLIENT_ACTION_UNDEFINE;
++		}
++		tlog(TLOG_DEBUG, "all result is ignored, %s qtype: %d, rcode: %d, id: %d, fallback.", domain, request->qtype,
+ 			 packet->head.rcode, packet->head.id);
+-		request->rcode = DNS_RC_NOERROR;
+-		request->passthrough = 1;
+-		return DNS_CLIENT_ACTION_RETRY;
++		request->rcode = DNS_RC_SERVFAIL;
++		return DNS_CLIENT_ACTION_FALLBACK;
+ 	}
+ 
+ 	if (has_result == 0 && request->rcode == DNS_RC_NOERROR && packet->head.tc == 1 && request->has_ip == 0 &&
+--- a/src/dns_server/dns_server.c	2026-11-18 10:32:46.000000000 +0800
++++ b/src/dns_server/dns_server.c	2026-12-13 17:56:34.444299842 +0800
+@@ -124,13 +124,14 @@
+ 		return 0;
+ 	}
+ 
+-	ttl = _dns_server_get_conf_ttl(request, ttl);
+ 	_dns_server_post_context_init_from(&context, request, packet, inpacket, inpacket_len);
+ 	context.do_cache = 1;
+ 	context.do_audit = 1;
+ 	context.do_reply = 1;
+ 	context.do_ipset = 1;
+-	context.reply_ttl = ttl;
++	context.cache_ttl = _dns_server_get_conf_ttl(request, ttl);
++	context.reply_ttl = _dns_server_get_reply_ttl(request, ttl);
++	request->ip_ttl = context.cache_ttl;
+ 	return _dns_server_reply_passthrough(&context);
+ }
+ 
+@@ -152,7 +153,8 @@
+ 			 dns_client_get_server_ip(server_info), dns_client_get_server_port(server_info),
+ 			 dns_client_get_server_type(server_info), domain, request->qtype, packet->head.rcode, request->id);
+ 
+-		if (request->passthrough == 1 && atomic_read(&request->notified) == 0) {
++		if ((request->passthrough == 1 || dns_client_server_is_fallback(server_info)) &&
++			atomic_read(&request->notified) == 0) {
+ 			return _dns_server_resolve_callback_reply_passthrough(request, domain, packet, inpacket, inpacket_len,
+ 																  result_flag);
+ 		}
