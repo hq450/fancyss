@@ -257,7 +257,7 @@ subprof_build_legacy_payload_json() {
 			name: $name,
 			url: $url,
 			enabled: true,
-			subscribe_mode: (if ($subscribe_mode // "") == "" then "2" else $subscribe_mode end),
+			subscribe_mode: (if ($subscribe_mode // "") == "" then "7" else $subscribe_mode end),
 			download: {
 				policy: $download_policy
 			},
@@ -319,7 +319,7 @@ subprof_normalize_payload() {
 			name: ((.name // "") | tostring),
 			url: ((.url // "") | tostring),
 			enabled: ((if .enabled == null then true else .enabled end) | to_bool),
-			subscribe_mode: ((.subscribe_mode // "2") | tostring | if . == "" then "2" else . end),
+			subscribe_mode: ((.subscribe_mode // "7") | tostring | if . == "" then "7" else . end),
 			download: {
 				policy: (
 					(.download.policy // .download_policy // "auto")
@@ -645,7 +645,7 @@ subprof_merge_profile_and_state() {
 			name: ($p.name // ""),
 			url: ($p.url // ""),
 			enabled: (if $p.enabled == null then true else $p.enabled end),
-			subscribe_mode: ($p.subscribe_mode // "2"),
+			subscribe_mode: ($p.subscribe_mode // "7"),
 			download_policy: ($p.download.policy // "auto"),
 			ua_mode: ($p.ua.mode // "fixed"),
 			ua_preset: ($p.ua.preset // "default"),
@@ -743,7 +743,7 @@ subprof_profile_exec_tsv() {
 				(.id // ""),
 				(.name // ""),
 				(.url // ""),
-				(.subscribe_mode // "2"),
+				(.subscribe_mode // "7"),
 				(.download.policy // "auto"),
 				(.ua.mode // "fixed"),
 				(.ua.preset // "default"),

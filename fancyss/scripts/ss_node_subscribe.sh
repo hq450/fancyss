@@ -67,7 +67,7 @@ NODES_SEQ=""
 NODE_INDEX=""
 SEQ_NU="0"
 SUB_MODE=$(dbus get ssr_subscribe_mode)
-[ -z "${SUB_MODE}" ] && SUB_MODE=2
+[ -z "${SUB_MODE}" ] && SUB_MODE=7
 HY2_UP_SPEED=$(dbus get ss_basic_hy2_up_speed)
 HY2_DL_SPEED=$(dbus get ss_basic_hy2_dl_speed)
 HY2_TFO_SWITCH=$(dbus get ss_basic_hy2_tfo_switch)
@@ -271,7 +271,7 @@ sub_reset_active_profile_context() {
 	[ -n "${SUB_TOOL_NODE_LOG}" ] || SUB_TOOL_NODE_LOG=0
 	[ -n "${SUB_KEEP_INFO_NODE}" ] || SUB_KEEP_INFO_NODE=0
 	SUB_MODE=$(dbus get ssr_subscribe_mode)
-	[ -z "${SUB_MODE}" ] && SUB_MODE=2
+	[ -z "${SUB_MODE}" ] && SUB_MODE=7
 	HY2_UP_SPEED=$(dbus get ss_basic_hy2_up_speed)
 	HY2_DL_SPEED=$(dbus get ss_basic_hy2_dl_speed)
 	HY2_TFO_SWITCH=$(dbus get ss_basic_hy2_tfo_switch)
@@ -304,7 +304,7 @@ sub_apply_active_profile_context() {
 	SUB_ACTIVE_PROFILE_ID="${profile_id}"
 	SUB_ACTIVE_PROFILE_NAME="${profile_name}"
 	SUB_MODE="${subscribe_mode}"
-	[ -n "${SUB_MODE}" ] || SUB_MODE=2
+	[ -n "${SUB_MODE}" ] || SUB_MODE=7
 	case "${download_policy}" in
 	proxy)
 		SUB_BY_PROXY=1

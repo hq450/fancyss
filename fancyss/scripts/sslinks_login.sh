@@ -97,7 +97,7 @@ sslinks_write_profile() {
 			name: $name,
 			url: $url,
 			enabled: true,
-			subscribe_mode: (if ($subscribe_mode // "") == "" then "2" else $subscribe_mode end),
+			subscribe_mode: (if ($subscribe_mode // "") == "" then "7" else $subscribe_mode end),
 			download: {policy: "auto"},
 			ua: {mode: "custom", preset: "default", custom: $ua},
 			filter: {exclude: "", include: "", keep_info_node: true},

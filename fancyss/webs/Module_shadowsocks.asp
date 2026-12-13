@@ -1239,7 +1239,7 @@ var mainPanelNodeId = "";
 var mainPanelNodeSnapshot = "";
 var option_proxy_modes = [["1", "gfw黑名单模式"], ["2", "大陆白名单模式"], ["3", "游戏模式"], ["5", "全局代理模式"]];
 var option_main_modes = [["1", "gfw黑名单模式"], ["2", "大陆白名单模式"], ["3", "游戏模式"], ["5", "全局代理模式"], ["7", "xray分流模式"]];
-var option_modes = option_proxy_modes;
+var option_modes = option_main_modes;
 var option_method = [ "none",  "rc4",  "rc4-md5",  "rc4-md5-6",  "aes-128-gcm",  "aes-192-gcm",  "aes-256-gcm",  "aes-128-cfb",  "aes-192-cfb",  "aes-256-cfb",  "aes-128-ctr",  "aes-192-ctr",  "aes-256-ctr",  "camellia-128-cfb",  "camellia-192-cfb",  "camellia-256-cfb",  "bf-cfb",  "cast5-cfb",  "idea-cfb",  "rc2-cfb",  "seed-cfb",  "salsa20",  "chacha20",  "chacha20-ietf",  "chacha20-ietf-poly1305",  "xchacha20-ietf-poly1305", "plain", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305" ];
 var option_protocals = [ "origin", "verify_simple", "verify_sha1", "auth_sha1", "auth_sha1_v2", "auth_sha1_v4", "auth_aes128_md5", "auth_aes128_sha1", "auth_chain_a", "auth_chain_b", "auth_chain_c", "auth_chain_d", "auth_chain_e", "auth_chain_f" ];
 var option_obfs = ["plain", "http_simple", "http_post", "tls1.2_ticket_auth"];
@@ -7460,7 +7460,7 @@ function build_subscription_profile_item(profileId, profileJson, stateJson) {
 		name: String(profile.name || ""),
 		url: String(profile.url || ""),
 		enabled: profile.enabled !== false,
-		subscribe_mode: String(profile.subscribe_mode || "2"),
+		subscribe_mode: String(profile.subscribe_mode || "7"),
 		download_policy: String(((profile.download || {}).policy) || profile.download_policy || "auto"),
 		ua_mode: String(((profile.ua || {}).mode) || profile.ua_mode || "fixed"),
 		ua_preset: String(((profile.ua || {}).preset) || profile.ua_preset || "default"),
@@ -8376,7 +8376,7 @@ function build_subscription_profile_editor_defaults(profile) {
 		name: profile.name || "",
 		url: profile.url || "",
 		enabled: profile.enabled !== false,
-		subscribe_mode: String(profile.subscribe_mode || "2"),
+		subscribe_mode: String(profile.subscribe_mode || "7"),
 		download_policy: String(profile.download_policy || "auto"),
 		ua_mode: String(profile.ua_mode || "auto"),
 		ua_preset: String(profile.ua_preset || "default"),
@@ -8451,7 +8451,7 @@ function open_subscription_profile_editor(profileId) {
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">别名</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_name" value="' + htmlEscape(state.name) + '" maxlength="64" placeholder="例如：sslinks 主号"></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">订阅链接</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_url" value="' + htmlEscape(state.url) + '" placeholder="https://example.com/..."></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">启用</div><div class="shunt-editor-control"><label><input type="checkbox" id="submgr_profile_enabled"' + (state.enabled ? ' checked' : '') + '> 启用该订阅配置</label></div></div>';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">节点模式</div><div class="shunt-editor-control"><select id="submgr_profile_subscribe_mode">' + render_subscription_select_options(option_modes || [["2", "大陆白名单模式"]], state.subscribe_mode) + '</select></div></div>';
+	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">节点模式</div><div class="shunt-editor-control"><select id="submgr_profile_subscribe_mode">' + render_subscription_select_options(option_modes || [["7", "xray分流模式"]], state.subscribe_mode) + '</select></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">下载策略</div><div class="shunt-editor-control"><select id="submgr_profile_download_policy">' + render_subscription_select_options([["auto", "自动判断"], ["proxy", "走代理"], ["direct", "不走代理"]], state.download_policy) + '</select></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">UA 模式</div><div class="shunt-editor-control"><select id="submgr_profile_ua_mode" onchange="toggle_subscription_profile_ua_fields()">' + render_subscription_select_options([["auto", "自动检测"], ["fixed", "固定预设"], ["custom", "自定义字符串"]], state.ua_mode) + '</select></div></div>';
 	html += '<div class="shunt-editor-row" id="submgr_profile_ua_preset_row"><div class="shunt-editor-label">UA 预设</div><div class="shunt-editor-control"><select id="submgr_profile_ua_preset">' + render_subscription_select_options([["default", "fancyss 默认"], ["mihomo", "Mihomo / clash.meta"], ["clash_verge", "Clash Verge"], ["singbox", "sing-box"], ["v2rayn", "V2rayN"], ["v2rayng", "V2rayNG"], ["shadowrocket", "Shadowrocket"], ["curl", "curl/wget"]], state.ua_preset) + '</select></div></div>';
@@ -8523,7 +8523,7 @@ function get_subscription_profile_editor_payload() {
 		name: $.trim($("#submgr_profile_name").val() || ""),
 		url: $.trim($("#submgr_profile_url").val() || ""),
 		enabled: !!$("#submgr_profile_enabled").prop("checked"),
-		subscribe_mode: String($("#submgr_profile_subscribe_mode").val() || "2"),
+		subscribe_mode: String($("#submgr_profile_subscribe_mode").val() || "7"),
 		download_policy: String($("#submgr_profile_download_policy").val() || "auto"),
 		ua_mode: String($("#submgr_profile_ua_mode").val() || "fixed"),
 		ua_preset: String($("#submgr_profile_ua_preset").val() || "default"),
@@ -21046,7 +21046,7 @@ function toggleKeyMask(o, show){
 																{ id:'ss_online_links', type:'textarea', hint:'116', rows:'12', ph:ph1},
 																{ suffix: '<span id="ss_sub_ads"></span>' },
 															]},
-															{ title: '订阅节点模式设定', id:'ssr_subscribe_mode', type:'select', style:'width:auto', options:option_modes, value:'2'},
+															{ title: '订阅节点模式设定', id:'ssr_subscribe_mode', type:'select', style:'width:auto', options:option_modes, value:'7'},
 															{ title: 'hysteria2订阅设置', multi: [
 																{ suffix: '上行:' },
 																{ id: 'ss_basic_hy2_up_speed', type: 'text', maxlen:'200', style:'width:30px;', value:''},
