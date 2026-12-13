@@ -21,7 +21,8 @@ esac
 # Recover an interrupted rules-directory switch before any startup consumer.
 case "$1" in
 start|restart|apply|start_nat|failover)
-	if [ "${FSS_RULE_APPLY:-0}" != 1 ] && { [ ! -d /koolshare/ss/rules ] || [ -d /koolshare/ss/rules.batch-old ] || [ -L /koolshare/ss/rules ]; }; then
+	# Let the updater resolve rules_ng2, including symlinks with a missing target.
+	if [ "${FSS_RULE_APPLY:-0}" != 1 ]; then
 		sh /koolshare/scripts/ss_rule_update.sh recover || exit 1
 	fi ;;
 esac

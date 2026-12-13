@@ -213,8 +213,11 @@ change_cru() {
 
 case "$#:$1:$2" in
 1:recover:)
-	[ -d "$old" ] || exit 0
-	exec 9>/var/lock/fancyss-online-update.lock && flock -x 9 && recover_rules
+	if [ -d "$rules" ] && [ ! -d "$old" ] && [ ! -d "$next" ]; then exit 0; fi
+	exec 9>/var/lock/fancyss-online-update.lock && flock -x 9 || exit 1
+	# Recheck after waiting for the publisher. A next slot alone is uncommitted.
+	[ -d "$rules" ] || [ -d "$old" ] || { update_log "缺少规则目录和可恢复的备份。"; exit 1; }
+	recover_rules
 	exit $? ;;
 0::) action=scheduled ;;
 1:force:|1:update:) action=$1 ;;
