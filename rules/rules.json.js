@@ -1,22 +1,22 @@
 {
   "gfwlist": {
     "name": "gfwlist.conf",
-    "date": "2026-01-25 18:42",
-    "md5": "1dd6d64545275568c90fbf4005dab7de",
-    "count": "7184"
+    "date": "2026-12-14 04:07",
+    "md5": "d07b9b043933cb1e40425b64861f6e5d",
+    "count": "6714"
   },
   "gfwlist_txt": {
     "name": "gfwlist.txt",
-    "date": "2026-01-25 18:42",
-    "md5": "cc24f5623a6cef98e90fc31f47aee833",
-    "count": "7184"
+    "date": "2026-12-14 04:07",
+    "md5": "1dd787189df40ec5cff7d8ec3d443231",
+    "count": "6714"
   },
   "chnroute_maxmind": {
     "name": "chnroute_maxmind.txt",
-    "date": "2025-03-17 18:49",
-    "md5": "41302df69ece45fe11d3e9ddcad2c47e",
-    "count": "7212",
-    "count_ip": "345532148",
+    "date": "2026-12-14 04:07",
+    "md5": "a8ad3867a3a8d6059916cc9e54bc9c7e",
+    "count": "6765",
+    "count_ip": "346116065",
     "source": "maxmind/geolite2",
     "url": "https://github.com/firehol/blocklist-ipsets/blob/master/geolite2_country/country_cn.netset"
   },
@@ -40,10 +40,10 @@
   },
   "chnroute_misakaio": {
     "name": "chnroute_misakaio.txt",
-    "date": "2026-01-25 18:42",
-    "md5": "b4011dbdfcc60869b4a0077e268ca432",
-    "count": "3825",
-    "count_ip": "282390016",
+    "date": "2026-12-14 04:07",
+    "md5": "536547ddf9bee3ed3003a70541ca30cd",
+    "count": "3859",
+    "count_ip": "282334976",
     "source": "misakaio",
     "url": "https://github.com/misakaio/chnroutes2/blob/master/chnroutes.txt"
   },
@@ -58,51 +58,51 @@
   },
   "chnroute_apnic": {
     "name": "chnroute_apnic.txt",
-    "date": "2026-01-25 18:42",
-    "md5": "ffdbc9f43eac3de722b778fc9ef19fbe",
-    "count": "8791",
-    "count_ip": "343138816",
+    "date": "2026-12-14 04:07",
+    "md5": "765c74e82466d176b629035d636b816b",
+    "count": "8797",
+    "count_ip": "342940928",
     "source": "apnic",
     "url": "http://ftp.apnic.net/apnic/stats/apnic/delegated-apnic-latest"
   },
   "chnroute": {
     "name": "chnroute.txt",
-    "date": "2026-01-25 18:42",
-    "md5": "839f07f8c0f43071ee03d262fa04ec10",
-    "count": "8232",
-    "count_ip": "358497084",
+    "date": "2026-12-14 04:07",
+    "md5": "415a13d10a6bedbc127fb2af1b719eaa",
+    "count": "6900",
+    "count_ip": "357080504",
     "source": "fancyss",
     "url": "https://github.com/hq450/fancyss/tree/3.0/rules"
   },
   "cdn_china": {
     "name": "cdn.txt",
-    "date": "2026-01-25 18:42",
-    "md5": "1ceb26b1b6697ee0302a47ea058d156d",
-    "count": "113774"
+    "date": "2026-12-14 04:07",
+    "md5": "7ba04fe434d9f4c00dc34a8dc54ffa80",
+    "count": "108113"
   },
   "chnlist_txt": {
     "name": "chnlist.txt",
-    "date": "2026-01-25 18:42",
-    "md5": "1ceb26b1b6697ee0302a47ea058d156d",
-    "count": "113774",
+    "date": "2026-12-14 04:07",
+    "md5": "7ba04fe434d9f4c00dc34a8dc54ffa80",
+    "count": "108113",
     "note": "same as cdn.txt with different name"
   },
   "apple_china": {
     "name": "apple_china.txt",
-    "date": "2025-12-30 09:50",
-    "md5": "616b568666535fe67c8ca9b830fcaa24",
-    "count": "167"
+    "date": "2026-12-14 04:07",
+    "md5": "4e4295f1172fca522bb78901aff78264",
+    "count": "165"
   },
   "google_china": {
     "name": "google_china.txt",
-    "date": "2025-12-30 09:50",
-    "md5": "2003b325844ddc1c5b4702c07c6864c0",
-    "count": "143"
+    "date": "2026-12-14 04:07",
+    "md5": "9910b5e06dfcdb5a9be57e131dcc35d9",
+    "count": "112"
   },
   "cdn_test": {
     "name": "cdn_test.txt",
-    "date": "2025-11-06 23:25",
-    "md5": "866e71a7b3c9f6062bf4c5b4d6818fea",
-    "count": "89"
+    "date": "2026-12-14 04:07",
+    "md5": "19fa82eb6a5aaeecc40e0c3227a34ee7",
+    "count": "93"
   }
 }
