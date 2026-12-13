@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import tarfile
 from pathlib import Path
@@ -50,6 +51,22 @@ def tool_hashes(repo, abi):
     return result
 
 
+def rule_hashes(repo):
+    root = repo / "rules_ng2"
+    manifest = json.loads((root / "meta/rule_counts.json").read_text())["dat"]
+    assets = {}
+    for path in ("dat/geosite.dat", "dat/geoip.dat", "meta/assets.json",
+                 "meta/presets.json", "meta/rule_counts.json"):
+        source = root / path
+        sha, md5 = digests(source)
+        if path.startswith("dat/"):
+            item = manifest[source.name]
+            require(md5 == item["md5"] and source.stat().st_size == item["size"],
+                    f"{path}: source rule manifest")
+        assets["shadowsocks/ss/rules_ng2/" + path] = sha
+    return assets
+
+
 def check_archive(path, arch, variant, version, tools, rules):
     edition = "lite" if variant == "lite" else "full"
     suffix = "_debug" if variant == "full_debug" else ""
@@ -84,9 +101,13 @@ def check_archive(path, arch, variant, version, tools, rules):
                 require(m.isfile() and m.mode == 0o755 and name in expected, m.name)
                 require(hashlib.sha256(archive.extractfile(m).read()).hexdigest() == expected[name], m.name)
                 seen_tools.add(name)
-            elif m.name in rules:
+            elif not m.isdir() and m.name.startswith("shadowsocks/ss/rules_ng2/"):
+                require(m.isfile() and m.name in rules, f"unexpected rule asset {m.name}")
                 require(hashlib.sha256(archive.extractfile(m).read()).hexdigest() == rules[m.name], m.name)
                 seen_rules.add(m.name)
+            elif not m.isdir() and m.name.startswith("shadowsocks/ss/rules/"):
+                require(m.name.split("/", 3)[-1] in ("airport-profile.json", "dnsmasq.postconf", "node-tool.conf"),
+                        f"unexpected legacy rule asset {m.name}")
     require({"shadowsocks/.valid", "shadowsocks/ss/version", "shadowsocks/webs/Module_shadowsocks.asp"} <= names, "missing package metadata")
     require(seen_tools == set(expected), f"missing tools {set(expected) - seen_tools}")
     require(seen_rules == set(rules), f"missing rule assets {set(rules) - seen_rules}")
@@ -97,6 +118,8 @@ def main():
     parser.add_argument("first", type=Path)
     parser.add_argument("second", type=Path)
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--debug", action="store_true", default=os.environ.get("BUILD_DEBUG") == "1",
+                        help="also require full_debug packages (default follows BUILD_DEBUG=1)")
     args = parser.parse_args()
     repo = args.source
     version = (repo / "fancyss/ss/version").read_text().strip()
@@ -107,20 +130,11 @@ def main():
     require(len(pairs) == len(index), "duplicate release index key")
     require(index["name"] == "fancyss" and index["version"] == version, "index version")
     hashes = {abi: tool_hashes(repo, abi) for abi in set(ABIS.values())}
-    rules = {}
-    source = repo / "rules_ng"
-    for item in json.loads((source / "rules.json.js").read_text()).values():
-        sha, md5 = digests(source / item["name"])
-        require(md5 == item["md5"], f'{item["name"]}: source rule manifest')
-        rules["shadowsocks/ss/rules/" + item["name"]] = sha
-    rules["shadowsocks/ss/rules/rules.json.js"] = digests(source / "rules.json.js")[0]
-    for path in sorted((repo / "rules_ng2").rglob("*")):
-        if path.is_file():
-            rules["shadowsocks/ss/" + path.relative_to(repo).as_posix()] = digests(path)[0]
-
+    rules = rule_hashes(repo)
+    variants = ("full", "lite", "full_debug") if args.debug else ("full", "lite")
     archives, keys = set(), {"name", "version"}
     for arch, abi in ABIS.items():
-        for variant in ("full", "lite", "full_debug"):
+        for variant in variants:
             name = f"fancyss_{arch}_{variant}.tar.gz"
             archives.add(name)
             try:
