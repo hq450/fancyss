@@ -339,11 +339,43 @@ body.node-card-drag-active .node-card:not(.is-card-dragging):hover{transform:non
 .node-card-type.proto-socks5{background:rgba(14,165,233,0.18);border-color:rgba(56,189,248,0.28);color:#bae6fd;}
 .node-card-type.proto-chain{background:rgba(168,85,247,0.22);border-color:rgba(168,85,247,0.36);color:#f3e8ff;}
 .vpnClientTitle td{white-space:nowrap;padding:0 6px;}
-.chain-preview-box{padding:8px 10px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.24);color:#e2e8f0;font-size:12px;line-height:1.6;}
-.chain-preview-box .chain-hop{display:inline-block;padding:1px 6px;border-radius:4px;background:rgba(56,189,248,0.15);border:1px solid rgba(56,189,248,0.30);color:#e0f2fe;}
-.chain-preview-box .chain-arrow{margin:0 5px;color:#94a3b8;}
-.chain-preview-box .chain-warn{margin-top:4px;color:#fbbf24;}
-.chain-preview-box .chain-err{margin-top:4px;color:#f87171;}
+.alpn-check-label{display:inline-flex;align-items:center;gap:4px;margin-right:14px;cursor:pointer;user-select:none;vertical-align:middle;}
+.alpn-check-label input[type="checkbox"]{margin:0;cursor:pointer;}
+#table_add_nodes input::placeholder,#table_add_nodes textarea::placeholder,#table_basic input::placeholder,#table_basic textarea::placeholder{color:rgba(226,232,240,0.56);opacity:1;}
+.chain-preview-box{box-sizing:border-box;width:100%;padding:9px 11px;border-radius:7px;background:linear-gradient(180deg,rgba(16,24,38,0.78),rgba(11,17,28,0.84));border:1px solid rgba(100,148,196,0.28);color:#e2e8f0;font-size:12px;line-height:1.45;box-shadow:inset 0 1px 0 rgba(255,255,255,0.03);}
+#table_add_nodes .chain-preview-box{width:412px;}
+#table_basic .chain-preview-box{width:440px;}
+.chain-preview-empty{display:flex;align-items:flex-start;gap:7px;color:#cbd5e1;font-size:12px;line-height:1.55;}
+.chain-preview-empty svg{flex:0 0 14px;margin-top:2px;color:#38bdf8;}
+.chain-topo-list{display:flex;flex-direction:column;gap:2px;}
+.chain-topo-step{position:relative;display:flex;align-items:center;gap:7px;min-height:24px;padding:2px 0 2px 17px;}
+.chain-topo-step:not(:last-child)::before{content:"";position:absolute;left:5px;top:16px;bottom:-10px;width:1.5px;background:linear-gradient(180deg,rgba(148,163,184,0.52),rgba(148,163,184,0.22));}
+.chain-topo-dot{position:absolute;left:2px;top:50%;transform:translateY(-50%);width:7px;height:7px;border-radius:999px;background:#94a3b8;box-sizing:border-box;}
+.chain-topo-step.is-local .chain-topo-dot{background:#94a3b8;box-shadow:0 0 0 2px rgba(148,163,184,0.18);}
+.chain-topo-step.is-relay .chain-topo-dot{background:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,0.22),0 0 8px rgba(56,189,248,0.45);}
+.chain-topo-step.is-landing .chain-topo-dot{background:#a78bfa;box-shadow:0 0 0 2px rgba(167,139,250,0.22),0 0 8px rgba(167,139,250,0.45);}
+.chain-topo-step.is-target .chain-topo-dot{background:#4ade80;box-shadow:0 0 0 2px rgba(74,222,128,0.2);}
+.chain-topo-step.is-empty .chain-topo-dot{background:transparent;border:1.5px solid rgba(148,163,184,0.55);box-shadow:none;}
+.chain-topo-step.is-err .chain-topo-dot{background:#f87171;box-shadow:0 0 0 2px rgba(248,113,113,0.25);}
+.chain-topo-role{flex:0 0 auto;min-width:30px;padding:1px 5px;border-radius:4px;background:rgba(148,163,184,0.14);border:1px solid rgba(148,163,184,0.22);color:#cbd5e1;font-size:10px;font-weight:700;line-height:1.35;text-align:center;}
+.chain-topo-step.is-relay .chain-topo-role{background:rgba(56,189,248,0.14);border-color:rgba(56,189,248,0.3);color:#bae6fd;}
+.chain-topo-step.is-landing .chain-topo-role{background:rgba(167,139,250,0.14);border-color:rgba(167,139,250,0.3);color:#ddd6fe;}
+.chain-topo-step.is-target .chain-topo-role{background:rgba(74,222,128,0.12);border-color:rgba(74,222,128,0.28);color:#bbf7d0;}
+.chain-topo-step.is-empty .chain-topo-role{background:rgba(148,163,184,0.08);border-color:rgba(148,163,184,0.18);color:#94a3b8;}
+.chain-topo-body{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;}
+.chain-topo-proto{min-width:auto !important;padding:1px 6px !important;font-size:10px !important;line-height:1.35 !important;flex:0 0 auto;}
+.chain-topo-proto.is-empty{background:rgba(148,163,184,0.1);border-color:rgba(148,163,184,0.24);color:#94a3b8;}
+.chain-topo-name{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f1f5f9;font-size:12px;font-weight:500;}
+.chain-topo-step.is-local .chain-topo-name,.chain-topo-step.is-target .chain-topo-name{color:#cbd5e1;font-weight:400;}
+.chain-topo-step.is-empty .chain-topo-name{color:#94a3b8;font-style:italic;font-weight:400;}
+.chain-topo-lat{flex:0 0 auto;padding:1px 6px;border-radius:999px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.08);font-size:10px;font-weight:600;line-height:1.35;color:#94a3b8;white-space:nowrap;}
+.chain-topo-lat.lat-fast{color:#4ade80;border-color:rgba(74,222,128,0.25);background:rgba(34,197,94,0.1);}
+.chain-topo-lat.lat-mid{color:#fbbf24;border-color:rgba(251,191,36,0.28);background:rgba(245,158,11,0.1);}
+.chain-topo-lat.lat-slow{color:#f87171;border-color:rgba(248,113,113,0.3);background:rgba(239,68,68,0.12);}
+.chain-preview-box .chain-warn,.chain-preview-box .chain-err{display:flex;align-items:flex-start;gap:6px;margin-top:8px;padding:6px 8px;border-radius:5px;font-size:11px;line-height:1.45;}
+.chain-preview-box .chain-warn svg,.chain-preview-box .chain-err svg{flex:0 0 13px;margin-top:1px;}
+.chain-preview-box .chain-warn{background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.32);color:#fcd34d;}
+.chain-preview-box .chain-err{background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.36);color:#fca5a5;}
 .node-card-latency{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:42px;max-width:58px;margin-left:0px;padding:3.5px 5px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.06);font-size:11px;line-height:1;}
 .node-card-latency.is-chain-broken{max-width:74px;white-space:nowrap;border-color:rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);}
 .node-card-latency.latency_btn{cursor:pointer;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease;}
@@ -504,6 +536,31 @@ body[skin="ROG"] .node-card-section-test-btn:hover:not(.is-disabled):not(:disabl
 	border-color: rgba(255,110,110,0.52);
 	color: #fff;
 }
+body[skin="ROG"] #table_add_nodes input::placeholder,
+body[skin="ROG"] #table_add_nodes textarea::placeholder,
+body[skin="ROG"] #table_basic input::placeholder,
+body[skin="ROG"] #table_basic textarea::placeholder {
+	color: rgba(255,214,214,0.52);
+}
+body[skin="ROG"] .chain-preview-box {
+	background: linear-gradient(180deg, rgba(44,12,16,0.78), rgba(22,8,12,0.88));
+	border-color: rgba(255,70,70,0.32);
+}
+body[skin="ROG"] .chain-topo-step:not(:last-child)::before {
+	background: linear-gradient(180deg, rgba(255,110,110,0.48), rgba(255,110,110,0.18));
+}
+body[skin="ROG"] .chain-topo-step.is-relay .chain-topo-dot {
+	background: #ff6b6b;
+	box-shadow: 0 0 0 2px rgba(255,107,107,0.22), 0 0 8px rgba(255,70,70,0.45);
+}
+body[skin="ROG"] .chain-topo-step.is-relay .chain-topo-role {
+	background: rgba(255,70,70,0.18);
+	border-color: rgba(255,100,100,0.35);
+	color: #ffc9c9;
+}
+body[skin="ROG"] .chain-preview-empty svg {
+	color: #ff6b6b;
+}
 body[skin="ROG"] .submgr-tab.active {
 	background: linear-gradient(135deg,#dc2626,#ff5757);
 	border-color: rgba(255,70,70,0.48);
@@ -641,6 +698,25 @@ body[skin="TUF"] .node-card-section-test-btn:hover:not(.is-disabled):not(:disabl
 	border-color: rgba(251,176,90,0.52);
 	color: #fff;
 }
+body[skin="TUF"] .chain-preview-box {
+	background: linear-gradient(180deg, rgba(40,26,12,0.82), rgba(22,14,8,0.88));
+	border-color: rgba(251,146,60,0.34);
+}
+body[skin="TUF"] .chain-topo-step:not(:last-child)::before {
+	background: linear-gradient(180deg, rgba(251,146,60,0.48), rgba(251,146,60,0.18));
+}
+body[skin="TUF"] .chain-topo-step.is-relay .chain-topo-dot {
+	background: #fb923c;
+	box-shadow: 0 0 0 2px rgba(251,146,60,0.22), 0 0 8px rgba(251,146,60,0.45);
+}
+body[skin="TUF"] .chain-topo-step.is-relay .chain-topo-role {
+	background: rgba(251,146,60,0.16);
+	border-color: rgba(251,146,60,0.34);
+	color: #fed7aa;
+}
+body[skin="TUF"] .chain-preview-empty svg {
+	color: #fb923c;
+}
 body[skin="TUF"] .submgr-tab.active {
 	background: linear-gradient(135deg,#ea580c,#fb923c);
 	border-color: rgba(251,146,60,0.48);
@@ -716,6 +792,25 @@ body[skin="TS"] .node-card-section-test-btn:hover:not(.is-disabled):not(:disable
 	background: rgba(34,211,238,0.26);
 	border-color: rgba(103,232,249,0.52);
 	color: #fff;
+}
+body[skin="TS"] .chain-preview-box {
+	background: linear-gradient(180deg, rgba(12,32,38,0.82), rgba(8,20,24,0.88));
+	border-color: rgba(34,211,238,0.32);
+}
+body[skin="TS"] .chain-topo-step:not(:last-child)::before {
+	background: linear-gradient(180deg, rgba(34,211,238,0.46), rgba(34,211,238,0.18));
+}
+body[skin="TS"] .chain-topo-step.is-relay .chain-topo-dot {
+	background: #22d3ee;
+	box-shadow: 0 0 0 2px rgba(34,211,238,0.22), 0 0 8px rgba(34,211,238,0.45);
+}
+body[skin="TS"] .chain-topo-step.is-relay .chain-topo-role {
+	background: rgba(34,211,238,0.16);
+	border-color: rgba(34,211,238,0.32);
+	color: #a5f3fc;
+}
+body[skin="TS"] .chain-preview-empty svg {
+	color: #22d3ee;
 }
 body[skin="TS"] .submgr-tab.active {
 	background: linear-gradient(135deg,#0891b2,#22d3ee);
@@ -3069,28 +3164,85 @@ var ChainHelper = {
 		}
 		$sel.val(validSelected);
 	},
+	formatPreviewLatencyHtml: function(nodeId, conf) {
+		if (!nodeId || !conf) return "";
+		var raw = typeof get_shunt_node_latency == "function" ? get_shunt_node_latency(nodeId) : "";
+		if (!raw && typeof is_pure_socks5_node == "function" && is_pure_socks5_node(conf)) {
+			return '<div class="chain-topo-lat" title="纯 SOCKS5 节点不建议直连测速">不直测</div>';
+		}
+		if (!raw || (typeof is_latency_transient_state == "function" && is_latency_transient_state(raw))) {
+			return "";
+		}
+		if (/^(waiting|loading|booting|queued|testing|warming|stopped|canceled)(\.\.\.)?$/i.test(raw)) {
+			return "";
+		}
+		var cls = "";
+		var m = String(raw).match(/^([0-9]+)\s*ms$/i);
+		if (m) {
+			var ms = parseInt(m[1], 10);
+			cls = ms <= 200 ? " lat-fast" : (ms <= 500 ? " lat-mid" : " lat-slow");
+		} else if (/failed|timeout|error/i.test(raw)) {
+			cls = " lat-slow";
+		}
+		return '<div class="chain-topo-lat' + cls + '">' + htmlEscape(raw) + '</div>';
+	},
 	updatePreview: function(prefix) {
 		var box = E(prefix + "_chain_preview");
 		if (!box) return;
 		var relayId = E(prefix + "_chain_relay_id") ? String(E(prefix + "_chain_relay_id").value || "") : "";
 		var landingId = E(prefix + "_chain_landing_id") ? String(E(prefix + "_chain_landing_id").value || "") : "";
+		var svgInfo = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v3.6M8 5.2h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+		var svgErr = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 		if (!relayId && !landingId) {
-			box.innerHTML = '请分别选择 <b>前置节点</b> 与 <b>落地节点</b>（同机场 / 同服务器 / 同解析 IP 节点禁止互链）。';
+			box.innerHTML = '<div class="chain-preview-empty">' + svgInfo + '<div>请分别选择 <b>前置节点</b> 与 <b>落地节点</b>（同机场 / 同服务器 / 同解析 IP 节点禁止互链）。</div></div>';
 			return;
 		}
 		var rConf = relayId && confs[relayId];
 		var lConf = landingId && confs[landingId];
 		var rProto = rConf ? get_node_display_type_label(rConf, {includeMigration: false}) : "未选";
 		var lProto = lConf ? get_node_display_type_label(lConf, {includeMigration: false}) : "未选";
-		var rName = rConf ? htmlEscape(rConf["name"] || ("节点" + relayId)) : "待选择前置";
-		var lName = lConf ? htmlEscape(lConf["name"] || ("节点" + landingId)) : "待选择落地";
-		var html = '<div>路由器<span class="chain-arrow">──▶</span><span class="chain-hop">[' + htmlEscape(rProto) + '] ' + rName + '</span><span class="chain-arrow">──▶</span><span class="chain-hop">[' + htmlEscape(lProto) + '] ' + lName + '</span><span class="chain-arrow">──▶</span>目标网站</div>';
+		var rProtoCls = rConf && typeof get_node_card_protocol_class == "function" ? get_node_card_protocol_class(rConf) : "is-empty";
+		var lProtoCls = lConf && typeof get_node_card_protocol_class == "function" ? get_node_card_protocol_class(lConf) : "is-empty";
+		var rRawName = rConf ? (rConf["name"] || ("节点" + relayId)) : "待选择前置节点";
+		var lRawName = lConf ? (lConf["name"] || ("节点" + landingId)) : "待选择落地节点";
+		var reason = (relayId && landingId) ? this.getDisableReason(relayId, landingId) : "";
+		var rStepCls = "is-relay" + (rConf ? (reason ? " is-err" : "") : " is-empty");
+		var lStepCls = "is-landing" + (lConf ? (reason ? " is-err" : "") : " is-empty");
+		var html = '<div class="chain-topo-list">' +
+			'<div class="chain-topo-step is-local">' +
+				'<div class="chain-topo-dot"></div>' +
+				'<div class="chain-topo-role">本地</div>' +
+				'<div class="chain-topo-body"><div class="chain-topo-name">路由器</div></div>' +
+			'</div>' +
+			'<div class="chain-topo-step ' + rStepCls + '">' +
+				'<div class="chain-topo-dot"></div>' +
+				'<div class="chain-topo-role">前置</div>' +
+				'<div class="chain-topo-body">' +
+					'<div class="node-card-type chain-topo-proto ' + htmlEscape(rProtoCls) + '">' + htmlEscape(rProto) + '</div>' +
+					'<div class="chain-topo-name" title="' + htmlEscape(rRawName) + '">' + htmlEscape(rRawName) + '</div>' +
+					this.formatPreviewLatencyHtml(relayId, rConf) +
+				'</div>' +
+			'</div>' +
+			'<div class="chain-topo-step ' + lStepCls + '">' +
+				'<div class="chain-topo-dot"></div>' +
+				'<div class="chain-topo-role">落地</div>' +
+				'<div class="chain-topo-body">' +
+					'<div class="node-card-type chain-topo-proto ' + htmlEscape(lProtoCls) + '">' + htmlEscape(lProto) + '</div>' +
+					'<div class="chain-topo-name" title="' + htmlEscape(lRawName) + '">' + htmlEscape(lRawName) + '</div>' +
+					this.formatPreviewLatencyHtml(landingId, lConf) +
+				'</div>' +
+			'</div>' +
+			'<div class="chain-topo-step is-target">' +
+				'<div class="chain-topo-dot"></div>' +
+				'<div class="chain-topo-role">出口</div>' +
+				'<div class="chain-topo-body"><div class="chain-topo-name">目标网站</div></div>' +
+			'</div>' +
+		'</div>';
 		if (relayId && landingId) {
-			var reason = this.getDisableReason(relayId, landingId);
 			if (reason) {
-				html += '<div class="chain-err">❌ ' + htmlEscape(reason) + '</div>';
+				html += '<div class="chain-err">' + svgErr + '<div>' + htmlEscape(reason) + '</div></div>';
 			} else if (this.isLandingQuicUdp(landingId)) {
-				html += '<div class="chain-warn">ℹ️ 当前落地节点使用 QUIC/UDP 传输，请确保前置节点支持 UDP 转发。</div>';
+				html += '<div class="chain-warn">' + svgInfo + '<div>当前落地节点使用 QUIC/UDP 传输，请确保前置节点支持 UDP 转发。</div></div>';
 			}
 		}
 		box.innerHTML = html;
@@ -3107,11 +3259,17 @@ var ChainHelper = {
 		landingId = String(lEl.value || "");
 		this.populateSelect(rEl, "relay", relayId, landingId);
 		this.updatePreview(prefix);
-		if (prefix == "ss_node_table" && !edit_id && relayId && landingId && E("ss_node_table_name") && !$.trim(E("ss_node_table_name").value)) {
-			var rn = (confs[relayId] && confs[relayId]["name"]) || "";
-			var ln = (confs[landingId] && confs[landingId]["name"]) || "";
-			if (rn && ln) {
-				E("ss_node_table_name").placeholder = (rn + " → " + ln).slice(0, 64);
+		if (prefix == "ss_node_table" && !edit_id && E("ss_node_table_name")) {
+			if (relayId && landingId && !$.trim(E("ss_node_table_name").value)) {
+				var rn = (confs[relayId] && confs[relayId]["name"]) || "";
+				var ln = (confs[landingId] && confs[landingId]["name"]) || "";
+				if (rn && ln) {
+					E("ss_node_table_name").placeholder = (rn + " → " + ln).slice(0, 64);
+				} else {
+					E("ss_node_table_name").placeholder = "";
+				}
+			} else {
+				E("ss_node_table_name").placeholder = "";
 			}
 		}
 	},
@@ -4246,6 +4404,10 @@ function sync_all_node_select_latencies(changedIdMap) {
 				opt.textContent = nextText;
 			}
 		}
+	}
+	if (typeof ChainHelper != "undefined" && ChainHelper && typeof ChainHelper.updatePreview == "function") {
+		if (E("ss_basic_chain_preview")) ChainHelper.updatePreview("ss_basic");
+		if (E("ss_node_table_chain_preview")) ChainHelper.updatePreview("ss_node_table");
 	}
 }
 function get_shunt_node_latency(nodeId) {
@@ -7046,7 +7208,7 @@ function render_nodemach_promo_html(scene) {
 	var cls = scene == "uri" ? "nodemach-promo-card is-uri" : "nodemach-promo-card";
 	var titleText = scene == "uri"
 		? '🏠 需要纯净美国真实住宅宽带 IP？试试 <strong>NodeMach</strong> 静态家宽 SOCKS5！<span class="nodemach-promo-badge">fancyss 专属终身 95 折</span>'
-		: '🏠 链式代理 / SOCKS5 纯净住宅出口推荐：<strong>NodeMach</strong>（原 VIRCS）美国真实家宽 IP！<span class="nodemach-promo-badge">终身 95 折</span>';
+		: '🏠 链式代理 / SOCKS5 纯净住宅出口推荐：<strong>NodeMach</strong><span style="white-space:nowrap;">（原 VIRCS）</span>美国真实家宽 IP！<span class="nodemach-promo-badge">终身 95 折</span>';
 	var subText = '✨ fancyss 专属邀请注册即享终身 95 折｜原生 ISP 住宅宽带，一键导入 SOCKS5，解锁 ChatGPT / Claude / TikTok / 流媒体';
 	return '<div class="' + cls + '">' +
 		'<div class="nodemach-promo-main">' +
@@ -10157,6 +10319,9 @@ function tabclickhandler(_type) {
 	E('hy2Title').className = "vpnClientTitle_td_unclick";
 	if (E('socks5Title')) E('socks5Title').className = "vpnClientTitle_td_unclick";
 	if (E('chainTitle')) E('chainTitle').className = "vpnClientTitle_td_unclick";
+	if (_type != 10 && E('ss_node_table_name')) {
+		E('ss_node_table_name').placeholder = "";
+	}
 	if (_type == 0) {
 		save_flag = "shadowsocks";
 		E('ssTitle').className = "vpnClientTitle_td_click";
@@ -18961,8 +19126,8 @@ function toggleKeyMask(o, show){
 																		{ title: '传输协议 (network)', data:{show:'v2ray_on v_json_off'}, id:'ss_node_table_v2ray_network', type:'select', func:'v', options:[["tcp", "raw (tcp)"], "kcp", "ws", "grpc", "httpupgrade"], style:'width:412px', value: "tcp", suffix:'<span role="status" style="display:block;color:#ffb660" id="ss_node_table_v2ray_migration"></span>'},
 																		{ title: '* raw/tcp伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_tcp'}, id:'ss_node_table_v2ray_headtype_tcp', type:'select', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
 																		{ title: '* kcp伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_kcp'}, id:'ss_node_table_v2ray_headtype_kcp', type:'select', func:'v', options:option_headkcp, style:'width:412px', value: "none"},
-																		{ title: '* quic伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_quic'}, id:'ss_node_table_v2ray_headtype_quic', type:'select', options:option_headquic, value: "none"},
-																		{ title: '* grpc模式', data:{show:'v2ray_on v_json_off v_net_grpc'}, id:'ss_node_table_v2ray_grpc_mode', type:'select', options:option_grpcmode, value: ""},
+																		{ title: '* quic伪装类型 (type)', data:{show:'v2ray_on v_json_off v_net_quic'}, id:'ss_node_table_v2ray_headtype_quic', type:'select', options:option_headquic, style:'width:412px', value: "none"},
+																		{ title: '* grpc模式', data:{show:'v2ray_on v_json_off v_net_grpc'}, id:'ss_node_table_v2ray_grpc_mode', type:'select', options:option_grpcmode, style:'width:412px', value: ""},
 																		{ title: '* authority', data:{show:'v2ray_on v_json_off v_net_grpc'}, id:'ss_node_table_v2ray_grpc_authority', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* 伪装域名 (host)', data:{show:'v2ray_on v_json_off v_host_on'}, id:'ss_node_table_v2ray_network_host', type:'text', maxlen:'300', style:'width:400px'},
 																		{ title: '* 路径 (path)', data:{show:'v2ray_on v_json_off v_path_on'}, id:'ss_node_table_v2ray_network_path', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
@@ -18970,14 +19135,14 @@ function toggleKeyMask(o, show){
 																		{ title: '底层传输安全', data:{show:'v2ray_on v_json_off'}, id:'ss_node_table_v2ray_network_security', type:'select', func:'v', options:[["none", "关闭"], ["tls", "tls"]], style:'width:412px', value: "none"},
 																		{ title: '* 跳过证书验证 (AllowInsecure)', data:{show:'v2ray_on v_json_off v_tls_on'}, id:'ss_node_table_v2ray_network_security_ai', type:'checkbox', hint:'56', value: false},
 																		{ title: '* alpn', data:{show:'v2ray_on v_json_off v_tls_on'}, multi: [
-																			{ suffix: '<input type="checkbox" id="ss_node_table_v2ray_network_security_alpn_h3">h3' },
-																			{ suffix: '<input type="checkbox" id="ss_node_table_v2ray_network_security_alpn_h2">h2' },
-																			{ suffix: '<input type="checkbox" id="ss_node_table_v2ray_network_security_alpn_http">http/1.1' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_v2ray_network_security_alpn_h3">h3</label>' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_v2ray_network_security_alpn_h2">h2</label>' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_v2ray_network_security_alpn_http">http/1.1</label>' },
 																		]},
-																		{ title: 'SNI', data:{show:'v2ray_on v_json_off v_tls_on'}, id:'ss_node_table_v2ray_network_security_sni', type:'text'},
+																		{ title: 'SNI', data:{show:'v2ray_on v_json_off v_tls_on'}, id:'ss_node_table_v2ray_network_security_sni', type:'text', style:'width:400px'},
 																		{ title: '多路复用 (Mux)', data:{show:'v2ray_on v_json_off'}, id:'ss_node_table_v2ray_mux_enable', type:'checkbox', func:'v', value: false},
 																		{ title: '* Mux并发连接数', data:{show:'v2ray_on v_json_off v_mux_on'}, id:'ss_node_table_v2ray_mux_concurrency', type:'text', maxlen:'300', style:'width:400px'},
-																		{ title: 'v2ray json', data:{show:'v2ray_on v_json_on'}, id:'ss_node_table_v2ray_json', type:'textarea', rows:'32', ph:ph_v2ray, style:'width:400px'},
+																		{ title: 'v2ray json', data:{show:'v2ray_on v_json_on'}, id:'ss_node_table_v2ray_json', type:'textarea', rows:'20', ph:ph_v2ray, style:'width:400px'},
 																		// xray
 																		{ title: '<em>服务器配置</em>（以下配置使用vless作为传出协议，其它传出协议请使用json配置）', class:'xray_elem', data:{show:'xray_on x_json_off'}, th:'2'},
 																		{ title: '用户id (id)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_uuid', type:'text', maxlen:'300', style:'width:400px'},
@@ -18987,10 +19152,10 @@ function toggleKeyMask(o, show){
 																		{ title: '传输协议 (network)', data:{show:'xray_on x_json_off'}, id:'ss_node_table_xray_network', type:'select', func:'v', options:[["tcp", "raw (tcp)"], "kcp", "ws", "grpc", "httpupgrade", "xhttp", "xdrive"], style:'width:412px', value: "tcp", prefix:'<div class="xray-network-line">', suffix:XrayJson.extraButton('ss_node_table') + '</div><span role="status" style="display:block;color:#ffb660" id="ss_node_table_xray_migration"></span>'},
 																		{ title: '* raw/tcp伪装类型 (type)', data:{show:'xray_on x_json_off x_net_tcp'}, id:'ss_node_table_xray_headtype_tcp', type:'select', hint:'36', func:'v', options:option_headtcp, style:'width:412px', value: "none"},
 																		{ title: '* 伪装类型 (type)', data:{show:'xray_on x_json_off x_net_kcp'}, id:'ss_node_table_xray_headtype_kcp', type:'select', func:'v', options:option_headkcp, style:'width:412px', value: "none"},
-																		{ title: '* quic伪装类型 (type)', data:{show:'xray_on x_json_off x_net_quic'}, id:'ss_node_table_xray_headtype_quic', type:'select', options:option_headquic, value: "none"},
-																		{ title: '* grpc模式', data:{show:'xray_on x_json_off x_net_grpc'}, id:'ss_node_table_xray_grpc_mode', type:'select', options:option_grpcmode, value: "multi"},
+																		{ title: '* quic伪装类型 (type)', data:{show:'xray_on x_json_off x_net_quic'}, id:'ss_node_table_xray_headtype_quic', type:'select', options:option_headquic, style:'width:412px', value: "none"},
+																		{ title: '* grpc模式', data:{show:'xray_on x_json_off x_net_grpc'}, id:'ss_node_table_xray_grpc_mode', type:'select', options:option_grpcmode, style:'width:412px', value: "multi"},
 																		{ title: '* authority', data:{show:'xray_on x_json_off x_net_grpc'}, id:'ss_node_table_xray_grpc_authority', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
-																		{ title: '* xhttp模式', data:{show:'xray_on x_json_off x_xhttp_on'}, id:'ss_node_table_xray_xhttp_mode', type:'select', options:option_xhttpmode, value: "auto"},
+																		{ title: '* xhttp模式', data:{show:'xray_on x_json_off x_xhttp_on'}, id:'ss_node_table_xray_xhttp_mode', type:'select', options:option_xhttpmode, style:'width:412px', value: "auto"},
 																		XrayJson.finalMaskField('ss_node_table'),
 																		{ title: '* 伪装域名 (host)', data:{show:'xray_on x_json_off x_host_on'}, id:'ss_node_table_xray_network_host', type:'text', maxlen:'300', style:'width:400px'},
 																		{ title: '* 路径 (path)', data:{show:'xray_on x_json_off x_path_on'}, id:'ss_node_table_xray_network_path', type:'text', maxlen:'300', style:'width:400px', ph:'没有请留空'},
@@ -19000,17 +19165,17 @@ function toggleKeyMask(o, show){
 																		{ title: '* pinnedPeerCertSha256', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, id:'ss_node_table_xray_pcs', type:'text', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* verifyPeerCertByName', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, id:'ss_node_table_xray_vcn', type:'text', style:'width:400px', ph:'没有请留空'},
 																		{ title: '* alpn', data:{show:'xray_on x_json_off x_tls_on'}, multi: [
-																			{ suffix: '<input type="checkbox" id="ss_node_table_xray_network_security_alpn_h3" title="xhttp 开启 TLS 且仅勾选 h3 时启用 HTTP/3 (QUIC)">h3' },
-																			{ suffix: '<input type="checkbox" id="ss_node_table_xray_network_security_alpn_h2">h2' },
-																			{ suffix: '<input type="checkbox" id="ss_node_table_xray_network_security_alpn_http">http/1.1' },
+																			{ suffix: '<label class="alpn-check-label" title="xhttp 开启 TLS 且仅勾选 h3 时启用 HTTP/3 (QUIC)"><input type="checkbox" id="ss_node_table_xray_network_security_alpn_h3">h3</label>' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_xray_network_security_alpn_h2">h2</label>' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_xray_network_security_alpn_http">http/1.1</label>' },
 																		]},
 																		{ title: '* show', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_show', type:'checkbox', value:false},
-																		{ title: '* fingerprint', data:{show:'xray_on x_json_off', showAny:'x_tls_on x_real_on'}, id:'ss_node_table_xray_fingerprint', type:'select', options:option_fingerprint, value: ""},
-																		{ title: '* SNI', data:{show:'xray_on x_json_off', showAny:'x_tls_on x_real_on'}, id:'ss_node_table_xray_network_security_sni', type:'text'},
+																		{ title: '* fingerprint', data:{show:'xray_on x_json_off', showAny:'x_tls_on x_real_on'}, id:'ss_node_table_xray_fingerprint', type:'select', options:option_fingerprint, style:'width:412px', value: ""},
+																		{ title: '* SNI', data:{show:'xray_on x_json_off', showAny:'x_tls_on x_real_on'}, id:'ss_node_table_xray_network_security_sni', type:'text', style:'width:400px'},
 																		{ title: '* publicKey', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_publickey', maxlen:'300', style:'width:400px', type:'text'},
 																		{ title: '* shortId', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_shortid', type:'text', style:'width:400px', ph:'没有请留空'},
-																		{ title: '* spiderX', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_spiderx', type:'text', ph:'没有请留空'},
-																		{ title: 'xray json', data:{show:'xray_on x_json_on'}, id:'ss_node_table_xray_json', type:'textarea', rows:'32', ph:ph_xray, prefix:'<div class="xray-json-inline">', suffix:build_xray_json_actions('ss_node_table_xray_json')},
+																		{ title: '* spiderX', data:{show:'xray_on x_json_off x_real_on'}, id:'ss_node_table_xray_spiderx', type:'text', style:'width:400px', ph:'没有请留空'},
+																		{ title: 'xray json', data:{show:'xray_on x_json_on'}, id:'ss_node_table_xray_json', type:'textarea', rows:'20', ph:ph_xray, prefix:'<div class="xray-json-inline">', suffix:build_xray_json_actions('ss_node_table_xray_json')},
 																		// trojan
 																		{ title: 'trojan 密码', data:{show:'trojan_on'}, id:'ss_node_table_trojan_uuid', type:'text', maxlen:'300', style:'width:400px'},
 																		{ title: '跳过证书验证 (AllowInsecure)', data:{show:'trojan_on'}, id:'ss_node_table_trojan_ai', type:'checkbox', func:'v', value: false, suffix: render_allow_insecure_notice('trojan_on trojan_ai_on')},
@@ -19018,9 +19183,9 @@ function toggleKeyMask(o, show){
 																		{ title: 'verifyPeerCertByName', data:{show:'trojan_on trojan_ai_off'}, id:'ss_node_table_trojan_vcn', type:'text', style:'width:400px'},
 																		{ title: 'SNI', data:{show:'trojan_on'}, id:'ss_node_table_trojan_sni', type:'text', style:'width:400px'},
 																		{ title: '* alpn', data:{show:'trojan_on'}, multi: [
-																			{ suffix: '<input type="checkbox" id="ss_node_table_trojan_alpn_h3">h3' },
-																			{ suffix: '<input type="checkbox" id="ss_node_table_trojan_alpn_h2">h2' },
-																			{ suffix: '<input type="checkbox" id="ss_node_table_trojan_alpn_http">http/1.1' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_trojan_alpn_h3">h3</label>' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_trojan_alpn_h2">h2</label>' },
+																			{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_node_table_trojan_alpn_http">http/1.1</label>' },
 																		]},
 																		{ title: 'tcp fast open', data:{show:'trojan_on'}, id:'ss_node_table_trojan_tfo', type:'checkbox', value: false},
 																		// naive
@@ -19040,7 +19205,7 @@ function toggleKeyMask(o, show){
 																		// hy2
 																		{ title: '服务器', data:{show:'hy2_on'}, id:'ss_node_table_hy2_server', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px'},
 																		{ title: '端口', data:{show:'hy2_on'}, id:'ss_node_table_hy2_port', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px', value: "443"},
-																		{ title: '跳转间隔（秒）', data:{show:'hy2_on'}, id:'ss_node_table_hy2_hop_interval', type:'text', ph:'默认 30，最小 5', maxlen:'10'},
+																		{ title: '跳转间隔（秒）', data:{show:'hy2_on'}, id:'ss_node_table_hy2_hop_interval', type:'text', class:'hy2_elem', style:'width:400px', ph:'默认 30，最小 5', maxlen:'10'},
 																		{ title: '认证密码', data:{show:'hy2_on'}, id:'ss_node_table_hy2_pass', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px'},
 																		{ title: '最大上行（mbps）', data:{show:'hy2_on'}, id:'ss_node_table_hy2_up', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px', value: ""},
 																		{ title: '最大下行（mbps）', data:{show:'hy2_on'}, id:'ss_node_table_hy2_dl', type:'text', class:'hy2_elem', maxlen:'300', style:'width:400px', value: ""},
@@ -19114,9 +19279,9 @@ function toggleKeyMask(o, show){
 															{ title: '底层传输安全', id:'ss_basic_v2ray_network_security', data:{show:'v2ray_on v_json_off'}, type:'select', func:'v', options:[["none", "关闭"], ["tls", "tls"]]},
 															{ title: '* 跳过证书验证 (AllowInsecure)', id:'ss_basic_v2ray_network_security_ai', data:{show:'v2ray_on v_json_off v_tls_on'}, type:'checkbox', hint:'56'},
 															{ title: '* alpn', id:'ss_basic_v2ray_network_security_alpn', data:{show:'v2ray_on v_json_off v_tls_on'}, multi: [
-																{ suffix: '<input type="checkbox" id="ss_basic_v2ray_network_security_alpn_h3">h3' },
-																{ suffix: '<input type="checkbox" id="ss_basic_v2ray_network_security_alpn_h2">h2' },
-																{ suffix: '<input type="checkbox" id="ss_basic_v2ray_network_security_alpn_http">http/1.1' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_v2ray_network_security_alpn_h3">h3</label>' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_v2ray_network_security_alpn_h2">h2</label>' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_v2ray_network_security_alpn_http">http/1.1</label>' },
 															]},
 															{ title: '* SNI', id:'ss_basic_v2ray_network_security_sni', data:{show:'v2ray_on v_json_off v_tls_on'}, type:'text'},
 															{ title: '多路复用 (Mux)', id:'ss_basic_v2ray_mux_enable', data:{show:'v2ray_on v_json_off'}, type:'checkbox', func:'v', hint:'31'},
@@ -19142,9 +19307,9 @@ function toggleKeyMask(o, show){
 															{ title: '* pinnedPeerCertSha256', id:'ss_basic_xray_pcs', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, type:'text', style:'width:440px', ph:'没有请留空'},
 															{ title: '* verifyPeerCertByName', id:'ss_basic_xray_vcn', data:{show:'xray_on x_json_off x_tls_on x_ai_off'}, type:'text', ph:'没有请留空'},
 															{ title: '* alpn', id:'ss_basic_xray_network_security_alpn', data:{show:'xray_on x_json_off x_tls_on'}, multi: [
-																{ suffix: '<input type="checkbox" id="ss_basic_xray_network_security_alpn_h3" title="xhttp 开启 TLS 且仅勾选 h3 时启用 HTTP/3 (QUIC)">h3' },
-																{ suffix: '<input type="checkbox" id="ss_basic_xray_network_security_alpn_h2">h2' },
-																{ suffix: '<input type="checkbox" id="ss_basic_xray_network_security_alpn_http">http/1.1' },
+																{ suffix: '<label class="alpn-check-label" title="xhttp 开启 TLS 且仅勾选 h3 时启用 HTTP/3 (QUIC)"><input type="checkbox" id="ss_basic_xray_network_security_alpn_h3">h3</label>' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_xray_network_security_alpn_h2">h2</label>' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_xray_network_security_alpn_http">http/1.1</label>' },
 															]},
 															{ title: '* show', id:'ss_basic_xray_show', data:{show:'xray_on x_json_off x_real_on'}, type:'checkbox'},
 															{ title: '* fingerprint', id:'ss_basic_xray_fingerprint', data:{show:'xray_on x_json_off', showAny:'x_tls_on x_real_on'}, type:'select', options:option_fingerprint},
@@ -19166,9 +19331,9 @@ function toggleKeyMask(o, show){
 															{ title: 'verifyPeerCertByName', id:'ss_basic_trojan_vcn', data:{show:'trojan_on trojan_ai_off'}, type:'text', ph:'没有请留空'},
 															{ title: 'SNI', id:'ss_basic_trojan_sni', data:{show:'trojan_on'}, type:'text'},
 															{ title: '* alpn', id:'ss_basic_trojan_alpn', data:{show:'trojan_on'}, multi: [
-																{ suffix: '<input type="checkbox" id="ss_basic_trojan_alpn_h3">h3' },
-																{ suffix: '<input type="checkbox" id="ss_basic_trojan_alpn_h2">h2' },
-																{ suffix: '<input type="checkbox" id="ss_basic_trojan_alpn_http">http/1.1' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_trojan_alpn_h3">h3</label>' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_trojan_alpn_h2">h2</label>' },
+																{ suffix: '<label class="alpn-check-label"><input type="checkbox" id="ss_basic_trojan_alpn_http">http/1.1</label>' },
 															]},
 															{ title: 'tcp fast open', id:'ss_basic_trojan_tfo', data:{show:'trojan_on'}, type:'checkbox'},
 															// naive
