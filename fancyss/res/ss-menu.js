@@ -936,15 +936,13 @@ function openssHint(itemNum, flag) {
 		_caption = "跳过网络可用性检测";
 	} else if (itemNum == 142) {
 		width = "450px";
-		statusmenu = "在插件开启初期（尚未开启代理程序和应用任何分流规则的时候），插件会对路由器网络的国内出口ip进行检测<br /><br />";
-		statusmenu += "此检测结果将会被用于国内DNS ECS功能的开启，如果你的国内DNS不不使用ECS，那么完全可以关闭此检测！";
-		statusmenu += "如果你的国内DNS使用了ECS功能，勾选此功能后会强制关掉国内DNS的ECS功能！";
+		statusmenu = "在插件开启初期（尚未开启代理程序和应用任何分流规则的时候），插件会对路由器网络的国内出口ip进行检测，用于在启动日志中判断网络环境（公网/私网、大陆/海外）。<br /><br />";
+		statusmenu += "该检测仅用于启动诊断提示，检测结果不影响当前版本的 DNS 解析与代理正常运行；勾选后可跳过此检测以略微加快启动速度。";
 		_caption = "跳过国内出口ip检测";
 	} else if (itemNum == 143) {
 		width = "450px";
-		statusmenu = "在插件开启后期（代理程序和分流规则等都已经应用完毕），插件会对路由器网络的代理出口ip进行检测<br /><br />";
-		statusmenu += "此检测结果将会被用于国外DNS ECS功能的开启，如果你的国外DNS不使用ECS，那么完全可以关闭此检测！";
-		statusmenu += "如果你的可信DNS使用了ECS功能，勾选此功能后会强制关掉可信DNS的ECS功能！";
+		statusmenu = "在插件开启后期（代理程序和分流规则等都已经应用完毕），插件会通过当前代理对出口ip进行一次连通性检测并在启动日志中展示。<br /><br />";
+		statusmenu += "该检测仅用于启动诊断提示，检测结果不影响当前版本的 DNS 解析与代理正常运行；勾选后可跳过此检测以略微加快启动速度。";
 		_caption = "跳过代理出口ip检测";
 	} else if (itemNum == 144) {
 		width = "450px";

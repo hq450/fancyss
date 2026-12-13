@@ -695,15 +695,6 @@ check_chn_public_ip(){
 			"http://whatismyip.akamai.com"
 	fi
 
-	if [ -z "${REMOTE_IP_OUT}" ];then
-		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		echo_date "+            经多种方法尝试，均无法检测到本机国内出口IP!               +"
-		echo_date "+                 这可能是路由器DNS不通造成的!                      +"
-		echo_date "+                请尝试更正此问题后重新启动插件！                    +"
-		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		close_in_five flag
-	fi
-
 	# 5.2 检测路由器WAN口IPV4地址
 	local ROUTER_IP_WAN="$FSS_WAN_ADDR"
 	if [ -z "${ROUTER_IP_WAN}" ];then
@@ -712,6 +703,16 @@ check_chn_public_ip(){
 		echo_date "+                请尝试更正此问题后重新启动插件!                     +"
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
 		close_in_five flag
+	fi
+
+	if [ -z "${REMOTE_IP_OUT}" ];then
+		echo_date "---------------------------------------------------------"
+		echo_date "⚠️ 经多种方法尝试，暂未检测到本机国内公网出口IPV4地址！"
+		echo_date "可能原因：路由器本机 DNS 暂未就绪（例如 AdGuard Home 等上游依赖插件自身 DNS），或探测接口超时。"
+		echo_date "路由WAN IPV4地址：${ROUTER_IP_WAN}，该检测仅用于启动日志诊断，不影响插件正常使用，将继续启动..."
+		echo_date "如需节省启动时间，可在「附加功能」中勾选「插件开启时 - 跳过国内出口ip检测」。"
+		echo_date "---------------------------------------------------------"
+		return 0
 	fi
 	
 	# 5.3 判断
