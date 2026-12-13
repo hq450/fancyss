@@ -1,7 +1,7 @@
 # fancyss 未来规划总览（3.6.x 后期 ~ 3.7.0 & 远期架构重构）
 
-- **整理日期**：2026-12-11
-- **适用基线**：`fancyss 3.6.3`
+- **整理日期**：2026-12-14
+- **适用基线**：`fancyss 3.6.5`（当前开发 `3.6.6`）
 - **文档定位**：将分散在 `doc/todo/`、`doc/design/` 以及近期开发讨论中的未实施计划统一收口，按版本阶段与优先级归档，方便后续迭代随时查阅与拆解。
 
 ---
@@ -28,6 +28,7 @@
 | 优先级 | 规划项 | 核心内容与目标 | 参考详文 |
 | --- | --- | --- | --- |
 | **P1** | **自研 Zig 工具多合一合并瘦身** | 将 `node-tool`、`sub-tool`、`webtest-tool`、`status-tool`、`geotool` 等按 BusyBox multi-call 方式从源码合并为单一多入口二进制（配合软链分发），共用 Zig stdlib 与基础代码进一步压缩安装包与 `/jffs` 占用（3.6.2 瘦身阶段已讨论暂缓，留待后续集中实施） | 3.6.2 瘦身评估（待独立立项） |
+| **P1** | **外部 DNS 插件（AGH 等）协作接口预适配** | 不内置 AdGuard Home，通过「仅提供 `127.0.0.1:7913` 后端、不接管 `dnsmasq`」模式、`dnsmasq.postconf` 非破坏式共存、`/koolshare/ss/postscripts/P*` 生命周期钩子与 `/tmp/fancyss_dns.state` 状态契约，为极客玩家及未来软件中心 AGH/MosDNS/Unbound 插件提供标准低侵入对接能力 | [外部 DNS 协作规划](./future_todo_external_dns_interop.md) |
 | **P2** | **节点列表按来源分 Tab** | 前端节点管理按「手动节点 / 各订阅机场」拆 Tab 浏览，提升数百节点时的管理效率 | [节点列表分 Tab](./future_todo_node_list_source_tabs.md) |
 | **P2** | **SSEP 订阅会话加密** | 面向订阅拉取链路的会话加密协议草案（当前仅规划，尚未实施） | [SSEP 落地计划](./future_todo_subscription_session_encryption.md) |
 
@@ -45,6 +46,7 @@
 ## 四、明确暂不引入（Non-Goals）
 
 - **FakeIP 模式**：在梅林路由器上容易出现重启/切模式后客户端残留 `198.18.x.x` 缓存断网、游戏联机 / P2P / STUN 兼容问题，且与现有 SmartDNS / ChinaDNS-NG 双引擎体系冲突。fancyss 继续坚持 **Real-IP + `chnlist` 纯 DNS + 纯 BGP `chnroute` + Xray `sniffing`** 的高稳定路线。
+- **内置 AdGuard Home**：不将 AGH 等重型第三方 DNS 套件捆绑进 fancyss，改由外部插件/玩家按 [外部 DNS 协作规划](./future_todo_external_dns_interop.md) 通过标准后端端口与生命周期钩子对接。
 
 ---
 
@@ -53,6 +55,7 @@
 | 文档 | 当前状态 | 说明 |
 | --- | --- | --- |
 | [future_todo_shunt_evolution_3_7.md](./future_todo_shunt_evolution_3_7.md) | 待办（规划中） | 3.6.x 后期 ~ 3.7.0 分流演进主规划 |
+| [future_todo_external_dns_interop.md](./future_todo_external_dns_interop.md) | 待办（规划中） | 外部 DNS 插件（AGH / MosDNS / Unbound）通用接口与协作契约 |
 | [../design/node_outbound_json_refactor_note.md](../design/node_outbound_json_refactor_note.md) | 待办（远期大重构） | XDRIVE 式统一 Outbound JSON 节点数据模型重构笔记 |
 | [future_todo_smart_shunt.md](./future_todo_smart_shunt.md) | 待办（规划中） | 一键智能生成分流规则 |
 | [future_todo_shunt_ingress_modes.md](./future_todo_shunt_ingress_modes.md) | 部分落地 | 已落地大陆白名单引流与全量引流 2 档，其余分层待评估 |
