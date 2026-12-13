@@ -439,7 +439,16 @@ body .socks5-warn-layer .layui-layer-btn .layui-layer-btn1{background:linear-gra
 #app[skin=TS] .ss_btn.smrt-cache-mgr-btn:hover{border:1px solid rgba(94,234,212,0.78);background:linear-gradient(180deg,#2ed9c3 0%,#159485 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 2px 8px rgba(46,217,195,0.28);}
 .smrt-cache-summary-badge{display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;height:24px;margin-left:8px;padding:0 10px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);color:#bae6fd;font-size:11px;line-height:1;vertical-align:middle;white-space:nowrap;}
 .smrt-cache-summary-badge.is-off{background:rgba(148,163,184,0.12);border-color:rgba(148,163,184,0.28);color:#cbd5e1;}
+#smartdns_cache_manager_root{box-sizing:border-box;}
+#smartdns_cache_manager_root.is-fill{height:100%;}
 .smrt-cache-shell{padding:11px 18px 6px;color:#e2e8f0;font-size:12px;box-sizing:border-box;}
+.smrt-cache-shell.is-fill{height:100%;display:flex;flex-direction:column;padding-bottom:12px;}
+.smrt-cache-shell.is-fill .submgr-tabs,
+.smrt-cache-shell.is-fill .smrt-viewer-top,
+.smrt-cache-shell.is-fill .smrt-viewer-filter{flex:0 0 auto;}
+.smrt-cache-card.is-nocache-card{flex:1 1 auto;display:flex;flex-direction:column;min-height:0;margin-bottom:0;}
+.smrt-cache-card.is-nocache-card .smrt-nocache-textarea{flex:1 1 auto;min-height:140px;resize:none;}
+.smrt-cache-shell.is-fill .smrt-viewer-table-wrap{flex:1 1 auto;min-height:180px;max-height:none;}
 .smrt-cache-presets{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:5px;}
 .smrt-cache-preset-desc{font-size:11px;color:#94a3b8;line-height:1.45;margin:0 0 8px 2px;padding-left:2px;}
 .smrt-cache-preset-label{font-size:11px;color:#94a3b8;font-weight:700;margin-right:2px;}
@@ -521,7 +530,7 @@ body .socks5-warn-layer .layui-layer-btn .layui-layer-btn1{background:linear-gra
 .smrt-row-nc-btn:hover{border-color:rgba(251,191,36,0.5);color:#fde68a;background:rgba(245,158,11,0.14);}
 .smrt-row-nc-btn.is-excluded{border-color:rgba(74,222,128,0.34);background:rgba(34,197,94,0.14);color:#86efac;cursor:default;}
 .smrt-viewer-empty{padding:36px 16px;text-align:center;color:#94a3b8;line-height:1.75;font-size:12px;}
-body .smrt-cache-layer .layui-layer-content{height:auto !important;max-height:calc(88vh - 108px);overflow-y:auto !important;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
+body .smrt-cache-layer .layui-layer-content{box-sizing:border-box;max-height:calc(88vh - 108px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
 body .smrt-cache-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border-color:rgba(56,189,248,0.5) !important;color:#fff !important;font-weight:700 !important;}
 body .smrt-cache-layer .layui-layer-btn .layui-layer-btn1{background:rgba(255,255,255,0.08) !important;border-color:rgba(255,255,255,0.18) !important;color:#e2e8f0 !important;}
 body .smrt-cache-layer .layui-layer-btn .layui-layer-btn2{background:rgba(255,255,255,0.05) !important;border-color:rgba(255,255,255,0.15) !important;color:#cbd5e1 !important;}
@@ -2044,6 +2053,8 @@ var SMARTDNS_CACHE_PRESETS = {
 var SMARTDNS_CACHE_CUSTOM_DESC = "自定义策略：当前参数已手动调整，点击底部「保存并热生效」即可仅重载 SmartDNS。";
 var SMARTDNS_NOCACHE_QUICK_DOMAINS = ["asuscomm.com", "ddns.net", "dynv6.net", "duckdns.org", "synology.me", "3322.org"];
 var smartdnsCacheLayerIndex = null;
+var smartdnsCacheLockedTotalH = null;
+var smartdnsCacheLockedContentH = null;
 var smartdnsCacheActiveTab = "settings";
 var smartdnsCacheViewerMode = "audit";
 var smartdnsCacheViewerFilter = "all";
@@ -2494,7 +2505,8 @@ function build_smartdns_cache_modal_html() {
 	for (var i = 0; i < ncDomains.length; i++) ncMap[ncDomains[i]] = true;
 	var svgWarn = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v3.6M8 5.2h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
-	var html = '<div class="smrt-cache-shell">';
+	var isFillTab = (smartdnsCacheActiveTab == "nocache" || smartdnsCacheActiveTab == "viewer");
+	var html = '<div class="smrt-cache-shell' + (isFillTab ? " is-fill" : "") + '">';
 	html += '<div class="submgr-tabs" style="margin-bottom:9px;">' +
 		'<a href="javascript:void(0);" class="submgr-tab' + (smartdnsCacheActiveTab == "settings" ? " active" : "") + '" onclick="smartdns_cache_switch_tab(\'settings\')">缓存策略</a>' +
 		'<a href="javascript:void(0);" class="submgr-tab' + (smartdnsCacheActiveTab == "nocache" ? " active" : "") + '" onclick="smartdns_cache_switch_tab(\'nocache\')">不缓存域名 (' + ncDomains.length + ')</a>' +
@@ -2613,7 +2625,7 @@ function build_smartdns_cache_modal_html() {
 		}
 		html += '</div>';
 	} else if (smartdnsCacheActiveTab == "nocache") {
-		html += '<div class="smrt-cache-card">' +
+		html += '<div class="smrt-cache-card is-nocache-card">' +
 			'<div class="smrt-cache-card-title">不缓存域名列表（domain-rules -no-cache）</div>' +
 			'<div class="smrt-cache-card-desc">加入此列表的域名仍遵循原有国内/国外/机场直连分流策略，但每次查询均跳过 SmartDNS 缓存直查上游，最适合个人 DDNS 与动态 IP 域名。填入根域名会自动匹配所有子域名。</div>' +
 			'<div class="smrt-nocache-chips"><span class="smrt-cache-preset-label">常用 DDNS 快捷添加：</span>';
@@ -2670,7 +2682,7 @@ function build_smartdns_cache_modal_html() {
 	html += '</div>';
 	return html;
 }
-function adjust_smartdns_cache_layer_height() {
+function adjust_smartdns_cache_layer_height(forceMeasure) {
 	if (smartdnsCacheLayerIndex === null || typeof layer == "undefined") return;
 	var layero = $("#layui-layer" + smartdnsCacheLayerIndex);
 	if (!layero.length) return;
@@ -2683,30 +2695,44 @@ function adjust_smartdns_cache_layer_height() {
 	var chromeH = (layerTitle.outerHeight() || 43) + (layerBtn.outerHeight() || 54);
 	var maxTotalH = Math.max(360, Math.min(720, viewportH - 40));
 	var maxContentH = Math.max(240, maxTotalH - chromeH);
-	layerContent.css({ height: "auto", maxHeight: maxContentH + "px", overflowY: "auto" });
-	var contentH = Math.min(maxContentH, Math.ceil(root.outerHeight() || 360));
-	var totalH = Math.min(maxTotalH, contentH + chromeH + 4);
-	var layerW = layero.outerWidth() || parseInt(layero.css("width"), 10) || 780;
-	var top = Math.max(20, Math.round((viewportH - totalH) / 2));
-	var left = Math.max(8, Math.round((viewportW - layerW) / 2));
-	layer.style(smartdnsCacheLayerIndex, {
-		height: totalH + "px",
-		top: top + "px",
-		left: left + "px"
+	var isFillTab = (smartdnsCacheActiveTab == "nocache" || smartdnsCacheActiveTab == "viewer");
+	root.toggleClass("is-fill", isFillTab);
+	if (forceMeasure || smartdnsCacheLockedTotalH === null || smartdnsCacheLockedContentH === null) {
+		root.removeClass("is-fill");
+		layerContent.css({ height: "auto", maxHeight: maxContentH + "px", overflowY: "auto" });
+		var contentH = Math.min(maxContentH, Math.ceil(root.outerHeight() || 360));
+		var totalH = Math.min(maxTotalH, contentH + chromeH + 4);
+		smartdnsCacheLockedTotalH = totalH;
+		smartdnsCacheLockedContentH = Math.max(200, totalH - chromeH - 2);
+		var layerW = layero.outerWidth() || parseInt(layero.css("width"), 10) || 780;
+		var top = Math.max(20, Math.round((viewportH - totalH) / 2));
+		var left = Math.max(8, Math.round((viewportW - layerW) / 2));
+		layer.style(smartdnsCacheLayerIndex, {
+			height: totalH + "px",
+			top: top + "px",
+			left: left + "px"
+		});
+		root.toggleClass("is-fill", isFillTab);
+	}
+	layerContent.css({
+		height: smartdnsCacheLockedContentH + "px",
+		maxHeight: maxContentH + "px",
+		overflowY: isFillTab ? "hidden" : "auto"
 	});
-	layerContent.css({ height: Math.max(200, totalH - chromeH - 2) + "px", maxHeight: maxContentH + "px", overflowY: "auto" });
 }
 function render_smartdns_cache_modal() {
 	var root = E("smartdns_cache_manager_root");
 	if (!root) return;
 	root.innerHTML = build_smartdns_cache_modal_html();
-	adjust_smartdns_cache_layer_height();
+	adjust_smartdns_cache_layer_height(false);
 }
 function open_smartdns_cache_manager() {
 	if (smartdnsCacheLayerIndex !== null && typeof layer != "undefined" && layer.close) {
 		layer.close(smartdnsCacheLayerIndex);
 		smartdnsCacheLayerIndex = null;
 	}
+	smartdnsCacheLockedTotalH = null;
+	smartdnsCacheLockedContentH = null;
 	smartdnsCacheActiveTab = "settings";
 	smartdnsCacheViewerMode = "audit";
 	smartdnsCacheViewerFilter = "all";
@@ -2727,7 +2753,7 @@ function open_smartdns_cache_manager() {
 		btnAlign: "c",
 		success: function(layero, index) {
 			smartdnsCacheLayerIndex = index;
-			adjust_smartdns_cache_layer_height();
+			adjust_smartdns_cache_layer_height(true);
 		},
 		yes: function() {
 			save_smartdns_cache_settings();
@@ -2747,6 +2773,8 @@ function open_smartdns_cache_manager() {
 		},
 		end: function() {
 			smartdnsCacheLayerIndex = null;
+			smartdnsCacheLockedTotalH = null;
+			smartdnsCacheLockedContentH = null;
 		}
 	});
 }
