@@ -63,7 +63,7 @@ for action in start restart apply start_nat failover; do
     mv "$live" "$old"
     mkdir "$live"
     echo candidate >"$live/probe"
-    (FSS_RULE_APPLY=1 startup "$action")
+    (export FSS_RULE_APPLY=1; startup "$action")
     [ "$(cat "$live/probe")" = candidate ]
     [ -d "$old" ]
     startup "$action"

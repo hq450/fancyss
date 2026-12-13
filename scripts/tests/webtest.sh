@@ -72,7 +72,7 @@ release_job() {
 }
 # Neither a disabled cron nor a busy cron may clear results or change jobs.
 echo '11>34' >upload/webtest.txt
-(enabled=0 run 2)
+(export enabled=0; run 2)
 [ ! -e events ]
 run 10 single_test 11
 await_file events

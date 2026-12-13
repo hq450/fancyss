@@ -77,6 +77,22 @@ page.test_latency_group("g");
 assert.deepStrictEqual(states(),{1:"12",4:"failed"});
 assert(messages.pop().includes("后台"));
 reads.length = 0;
+// A delayed WebSocket file read cannot consume the next request's callbacks.
+const sockets = [], delivered = [];
+page.is_ws_available = () => true;
+page.fssAdminSocket = () => { const s = {}; sockets.push(s); return s; };
+page.setTimeout = page.clearTimeout = noop;
+const file = "/tmp/upload/webtest.txt";
+page.read_webtest_file_ws(file, value => delivered.push(value));
+page.reset_latency_reads();
+page.read_webtest_file_ws(file, value => delivered.push(value));
+sockets[0].onmessage({data:"3>1"});
+sockets[0].onclose();
+assert.deepStrictEqual(delivered,[]);
+sockets[1].onmessage({data:"3>27"});
+sockets[1].onclose();
+assert.deepStrictEqual(delivered,["3>27\n"]);
+page.is_ws_available = () => false;
 console.log("Latency completion, selective recovery, edits, deleted IDs and late responses passed");
 
 function rpc(id,wire,deny) {
