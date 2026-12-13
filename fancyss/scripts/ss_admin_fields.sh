@@ -29,6 +29,8 @@ fss_admin_fields_commit() {
 		def valid_key:
 			if $op == "test-settings" then
 				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
+			elif $op == "smartdns-cache-save" then
+				IN("ss_basic_smrt_cache_cfg","ss_basic_smrt_nocache")
 			elif $op == "subscribe" and $action == "4" then . == "ss_base64_links"
 			elif $op == "subscribe" and ($action == "2" or $action == "3") then
 				test("^(ss_online_links|ssr_subscribe_mode|ss_basic_(online_links_proxy|sub_ai|sub_node_log|sub_keep_info_node|online_ua|node_update(_day|_hr)?|include|exclude|hy2_(up_speed|dl_speed|tfo_switch|cg_opt)))\\z")
@@ -40,6 +42,8 @@ fss_admin_fields_commit() {
 		| select($op!="test-settings" or all(to_entries[];
 			if .key=="ss_basic_furl" or .key=="ss_basic_curl" then (.value|test("^https?://[^[:space:]]+\\z") or .=="")
 			else (.value|tostring|test("^[0-9]+\\z")) end))
+		| select($op!="smartdns-cache-save" or all(to_entries[];
+			(.value|type=="string") and (.value|test("^[A-Za-z0-9+/=]*\\z"))))
 		| {id:$id,method:"dummy_script.sh",params:[],fields:.}
 	' "$dir/fields" >"$dir/native.json" || return 1
 	local reply
