@@ -3164,8 +3164,27 @@ var ChainHelper = {
 		}
 		$sel.val(validSelected);
 	},
+	getPreviewTargetChainId: function(prefix, relayId, landingId) {
+		var chainId = "";
+		if (prefix == "ss_basic") {
+			chainId = E("ssconf_basic_node") ? String(E("ssconf_basic_node").value || "") : "";
+		} else if (prefix == "ss_node_table") {
+			chainId = (typeof edit_id != "undefined" && edit_id) ? String(edit_id) : "";
+		}
+		if (!chainId || !confs[chainId] || String(confs[chainId]["type"] || "") != "10") {
+			return "";
+		}
+		var pair = this.resolveChainPair(confs[chainId]);
+		if (String(pair.relayId || "") != String(relayId || "") || String(pair.landingId || "") != String(landingId || "")) {
+			return "";
+		}
+		return chainId;
+	},
 	formatPreviewLatencyHtml: function(nodeId, conf, role) {
 		if (!nodeId || !conf) return "";
+		if (typeof is_latency_feature_enabled == "function" && !is_latency_feature_enabled()) {
+			return "";
+		}
 		var isSocks = (typeof is_pure_socks_node_conf == "function" && is_pure_socks_node_conf(conf)) || (String(conf["xray_prot"] || "").toLowerCase() == "socks");
 		var raw = typeof get_shunt_node_latency == "function" ? get_shunt_node_latency(nodeId) : "";
 		if (role == "landing" && isSocks && (!raw || raw == "不直测")) {
@@ -3212,6 +3231,8 @@ var ChainHelper = {
 		var reason = (relayId && landingId) ? this.getDisableReason(relayId, landingId) : "";
 		var rStepCls = "is-relay" + (rConf ? (reason ? " is-err" : "") : " is-empty");
 		var lStepCls = "is-landing" + (lConf ? (reason ? " is-err" : "") : " is-empty");
+		var targetChainId = !reason ? this.getPreviewTargetChainId(prefix, relayId, landingId) : "";
+		var targetLatHtml = targetChainId ? this.formatPreviewLatencyHtml(targetChainId, confs[targetChainId], "target") : "";
 		var html = '<div class="chain-topo-list">' +
 			'<div class="chain-topo-step is-local">' +
 				'<div class="chain-topo-dot"></div>' +
@@ -3239,7 +3260,7 @@ var ChainHelper = {
 			'<div class="chain-topo-step is-target">' +
 				'<div class="chain-topo-dot"></div>' +
 				'<div class="chain-topo-role">出口</div>' +
-				'<div class="chain-topo-body"><div class="chain-topo-name">目标网站</div></div>' +
+				'<div class="chain-topo-body"><div class="chain-topo-name">目标网站</div>' + targetLatHtml + '</div>' +
 			'</div>' +
 		'</div>';
 		if (relayId && landingId) {
