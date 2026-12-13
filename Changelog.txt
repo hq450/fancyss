@@ -7,6 +7,10 @@ fancyss Changelog
    - update	重构链式代理「链路拓扑预览」（添加/编辑节点与帐号设置 3 处）：由纯文本横排改为纵向紧凑步骤卡片，移除在 Windows Chrome 下被渲染为蓝底播放 Emoji 的 `──▶` 与 `ℹ️`/`❌` 图标，改用纯 CSS 轨道节点与内联 SVG 提示图标，支持协议色彩徽章、长节点名省略悬浮提示、实时延迟标签以及 ASUSWRT / ROG / TUF / TS 四套皮肤自适应，并彻底隔离固件全局 `.FormTable td span` 样式污染。
    - fix	修复添加节点弹窗的多处表单交互与对齐细节：切换离开「链式」标签页时清除自动生成的节点别名 placeholder 避免残留；统一 Hysteria2（跳转间隔）及 VLESS/VMess（xhttp 模式、fingerprint、SNI、quic/grpc、spiderX）输入框与下拉框宽度；为 ALPN 复选框增加合理间距与可点击标签；提亮暗色输入框 placeholder 对比度；收紧 JSON 模式文本框高度使示例与提交按钮在常规视口内完整露出；修复住宅 IP 推广卡片在窄弹窗内括号中断换行的问题。
 
+  节点与启动
+   - fix	修复部分旧内核机型（如 Linux 4.1.52）首次启动插件时直接 `insmod xt_set.ko` 因未先加载依赖模块 `ip_set.ko` 导致报错 `unknown symbol in module` 的问题：改为优先使用 `modprobe xt_set` 自动解析模块依赖，并在回退 `insmod` 时先加载 `ip_set.ko`（Fixes #33969）。
+   - fix	修复运行 AnyTLS / TUIC / SSR / NaïveProxy 等单节点模式触发本地 UDP DNS 中继检测时，因 `ssconfig.sh` 未引入 `get_type_name` 导致日志报错 `get_type_name: not found` 的问题：将该辅助函数下沉至公共库 `ss_base.sh` 并补齐链式代理类型名称（Fixes #33969）。
+
   规则更新
    - fix	修复规则切换中途断电或重启后，插件可能找不到原有规则的问题。
 

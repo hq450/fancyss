@@ -76,6 +76,22 @@ get_runtime_proxy_mode() {
 	echo "${mode}"
 }
 
+get_type_name() {
+	case "$1" in
+	0) echo "SS" ;;
+	1) echo "SSR" ;;
+	3) echo "V2Ray" ;;
+	4) echo "Xray" ;;
+	5) echo "Trojan" ;;
+	6) echo "NaïveProxy" ;;
+	7) echo "TUIC" ;;
+	8) echo "Hysteria2" ;;
+	9) echo "AnyTLS" ;;
+	10) echo "Chain" ;;
+	*) echo "未知协议" ;;
+	esac
+}
+
 get_fancyss_default_furl() {
 	echo "http://www.google.com/generate_204"
 }

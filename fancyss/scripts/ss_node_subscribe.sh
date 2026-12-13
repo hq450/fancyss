@@ -5507,6 +5507,9 @@ get_type_name() {
 		9)
 			echo "AnyTLS"
 		;;
+		10)
+			echo "Chain"
+		;;
 	esac
 }
 

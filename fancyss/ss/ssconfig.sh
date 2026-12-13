@@ -7269,11 +7269,19 @@ restart_dnsmasq() {
 }
 
 load_module() {
-	xt=$(lsmod | grep xt_set)
+	local xt="" OS=""
+	xt=$(lsmod 2>/dev/null | grep -E '^xt_set[[:space:]]')
 	OS=$(uname -r)
-	if [ -f /lib/modules/${OS}/kernel/net/netfilter/xt_set.ko -a -z "$xt" ]; then
+	if [ -f "/lib/modules/${OS}/kernel/net/netfilter/xt_set.ko" ] && [ -z "${xt}" ]; then
 		echo_date "加载xt_set.ko内核模块！"
-		insmod /lib/modules/${OS}/kernel/net/netfilter/xt_set.ko
+		if which modprobe >/dev/null 2>&1 && modprobe xt_set 2>/dev/null; then
+			return 0
+		fi
+		# Fallback to insmod if modprobe/modules.dep is unavailable: load ip_set dependency first.
+		if [ -f "/lib/modules/${OS}/kernel/net/netfilter/ipset/ip_set.ko" ] && ! lsmod 2>/dev/null | grep -qE '^ip_set[[:space:]]'; then
+			insmod "/lib/modules/${OS}/kernel/net/netfilter/ipset/ip_set.ko" 2>/dev/null || true
+		fi
+		insmod "/lib/modules/${OS}/kernel/net/netfilter/xt_set.ko"
 	fi
 }
 
