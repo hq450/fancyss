@@ -10,6 +10,14 @@ fss_admin_uint "$1" && [ "${#1}" -le 8 ] || exit 1
 rpc_id=$1
 shift
 deny() { ID=$rpc_id; http_response "FSS_DENIED" >/dev/null; exit 1; }
+# A group form carries only transient IDs. It must never reach the DBus writer.
+form_allowed() {
+	case "$1" in
+	test-group) [ "$#" = 1 ] ;;
+	start|start_shunt_hot|stop|subscribe|test-settings) fss_admin_control_allowed "$@" ;;
+	*) return 1 ;;
+	esac
+}
 # Some centre versions truncate native params arrays. Carry one canonical
 # comma-separated argument; none of the supported tokens contains a comma.
 [ "$#" = 1 ] || deny
@@ -57,8 +65,9 @@ begin)
 	shift
 	parts=$1; shift
 	fss_admin_uint "$parts" && [ "$parts" -ge 2 ] && [ "$parts" -le 32768 ] || deny
-	fss_admin_control_allowed "$@" || deny
-	case "$1" in start|start_shunt_hot|stop|subscribe|test-settings) ;; *) deny ;; esac
+	form_allowed "$@" || deny
+	# 65535 bytes plus the JSON envelope, base64 encoded in 512-byte parts.
+	[ "$1" != test-group ] || [ "$parts" -le 171 ] || deny
 	token=$(fss_admin_new_form) || deny
 	dir=$fss_admin_fields_root/$token
 	printf '%s\n' "$*" >"$dir/action" && echo "$parts" >"$dir/count" && fss_admin_touch_form "$dir" || { rm -rf "$dir"; deny; }
@@ -78,7 +87,11 @@ part)
 apply|commit|run)
 	mode=$1; shift
 	if [ "$mode" != run ]; then body=$1; shift; fi
-	fss_admin_control_allowed "$@" || deny
+	if [ "$mode" = run ]; then
+		fss_admin_control_allowed "$@" || deny
+	else
+		form_allowed "$@" || deny
+	fi
 	if [ "$1" = test-single ]; then
 		fss_admin_known_node "$2" || deny
 	elif [ "$1" = subscribe ] && [ "$2" = 3 ] && [ "$#" = 3 ]; then
@@ -94,7 +107,6 @@ apply|commit|run)
 		export FSS_CONFIG_FORM_LOCK=1 ;;
 	esac
 	if [ "$mode" != run ]; then
-		case "$1" in start|start_shunt_hot|stop|subscribe|test-settings) ;; *) deny ;; esac
 		if [ "$mode" = apply ]; then
 			fss_admin_part_ok "$body" || deny
 			token=$(fss_admin_new_form) || deny
@@ -121,7 +133,17 @@ apply|commit|run)
 		fi ;;
 	esac
 	if [ "$mode" != run ]; then
-		base64 -d <"$dir/b64" >"$dir/fields" && fss_admin_fields_commit "$dir" "$1" "$2" || { rm -rf "$dir"; deny; }
+		base64 -d <"$dir/b64" >"$dir/fields" || { rm -rf "$dir"; deny; }
+		if [ "$1" = test-group ]; then
+			jq_bin=$(fss_pick_jq_bin) || { rm -rf "$dir"; deny; }
+			spec=$("$jq_bin" -ers 'select(length == 1) | .[0] |
+				select(type == "object" and keys == ["ids"]) | .ids |
+				select(type == "string" and test("^[0-9.-]+\\z"))' "$dir/fields") &&
+				fss_admin_node_spec "$spec" || { rm -rf "$dir"; deny; }
+			set -- test-group "$spec"
+		else
+			fss_admin_fields_commit "$dir" "$1" "$2" || { rm -rf "$dir"; deny; }
+		fi
 		rm -rf "$dir"
 	fi
 	export FSS_ADMIN_RPC=1

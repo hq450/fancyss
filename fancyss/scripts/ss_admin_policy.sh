@@ -17,30 +17,32 @@ fss_admin_node() {
 	fss_admin_uint "$1" || return 1
 	case "$1" in 0*) return 1 ;; esac
 }
+# Shared by RPC admission and the worker. Keep expansion bounded even for
+# a short string of repeated ranges. See encode_node_id_spec in the UI.
 fss_admin_node_spec() {
-	local spec="$1" seg="" s="" e="" rest=""
-	case "$spec" in ''|.*|*.|-*|*-|*..*|--*|*.-*|*-.*|*[!0-9.-]*) return 1 ;; esac
-	[ "${#spec}" -le 2048 ] || return 1
-	rest="$spec"
-	while [ -n "$rest" ]; do
-		case "$rest" in
-		*.*) seg=${rest%%.*}; rest=${rest#*.} ;;
-		*) seg=$rest; rest="" ;;
-		esac
-		case "$seg" in
-		*-*)
-			s=${seg%%-*}
-			e=${seg#*-}
-			case "$e" in *-*) return 1 ;; esac
-			fss_admin_node "$s" && fss_admin_node "$e" || return 1
-			[ "$s" -le "$e" ] && [ $((e - s)) -le 2000 ] || return 1
-			;;
-		*)
-			fss_admin_node "$seg" || return 1
-			;;
-		esac
-	done
-	return 0
+	local spec="$1"
+	[ -n "$spec" ] && [ "${#spec}" -le 65535 ] || return 1
+	case "$spec" in *[!0-9.-]*) return 1 ;; esac
+	awk -v spec="$spec" -v mode="${2:-}" '
+		BEGIN {
+			n = split(spec, parts, /[.]/)
+			for (i = 1; i <= n; i++) {
+				if (parts[i] !~ /^[1-9][0-9]*(-[1-9][0-9]*)?$/) exit 1
+				m = split(parts[i], r, "-")
+				if (length(r[1]) > 10 || length(r[m]) > 10) exit 1
+				s = r[1] + 0; e = r[m] + 0
+				if (s > e || e - s > 2000) exit 1
+				total += e - s + 1
+				if (total > 20000) exit 1
+				if (mode == "expand") {
+					for (k = s; k <= e; k++) {
+						id = sprintf("%.0f", k)
+						if (!(id in seen)) { seen[id] = 1; print id }
+					}
+				}
+			}
+		}
+	'
 }
 fss_admin_token() {
 	[ "${#1}" = 32 ] || return 1
@@ -65,7 +67,7 @@ fss_admin_control_allowed() {
 	1:start|1:start_shunt_hot|1:restart|1:stop|1:ack-heartbeat|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear) return 0 ;;
 	2:test-settings) case "$2" in 0|1|2|3) return 0 ;; *) return 1 ;; esac ;;
 	2:test-single) fss_admin_node "$2" ;;
-	2:test-group) fss_admin_node_spec "$2" ;;
+	2:test-group) [ "${#2}" -le 2048 ] && fss_admin_node_spec "$2" ;;
 	2:subscribe) case "$2" in 0|1|2|3|4) return 0 ;; *) return 1 ;; esac ;;
 	3:subscribe)
 		case "$2" in

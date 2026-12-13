@@ -32,7 +32,6 @@ WT_SINGLE_MUTEX=/tmp/webtest.single.mutex
 WT_FILE_LOCK=/tmp/webtest.file.lock
 WT_SINGLE_FINALIZED=0
 WT_SINGLE_TARGET_NODE=""
-WT_LOCK_PREACQUIRED=0
 WT_SERVER_RESOLV_MODE="1"
 WT_NODE_CACHE_DIR=""
 WT_NODE_ACTIVE_ID=""
@@ -1348,24 +1347,6 @@ wt_has_active_test_runner() {
 	'
 }
 
-wt_kill_stale_batch_runners() {
-	local self_pid="${1:-$$}"
-	local pid=""
-
-	ps w 2>/dev/null | awk -v self="${self_pid}" '
-		/ss_webtest\.sh/ && !/grep/ {
-			pid = $1
-			if (pid == self) next
-			if ($0 ~ /schedule_warm/ || $0 ~ /schedule_node_direct_refresh/ || $0 ~ /warm_cache/ || $0 ~ /node_direct_refresh/) next
-			print pid
-		}
-	' | while read -r pid
-	do
-		[ -n "${pid}" ] || continue
-		kill -9 "${pid}" >/dev/null 2>&1 || true
-	done
-}
-
 wt_ensure_webtest_dir() {
 	mkdir -p /tmp/upload
 }
@@ -1789,35 +1770,19 @@ wt_batch_test_is_running() {
 	return 0
 }
 
-wt_expand_node_spec_to_file() {
-	local spec="$1"
-	local out_file="$2"
+# All launchers publish their PID before releasing this short-lived mutex.
+# Never clear results or stop helpers while another test owns either slot.
+wt_lock_idle_test() {
+	wt_single_mutex_acquire || return 1
+	if wt_batch_test_is_running || wt_single_test_is_running; then
+		wt_single_mutex_release
+		return 1
+	fi
+	return 0
+}
 
-	[ -n "${spec}" ] && [ -n "${out_file}" ] || return 1
-	awk -v spec="${spec}" '
-		BEGIN {
-			n = split(spec, segs, ".")
-			for (i = 1; i <= n; i++) {
-				seg = segs[i]
-				if (seg == "") continue
-				if (index(seg, "-") > 0) {
-					m = split(seg, r, "-")
-					if (m == 2 && r[1] ~ /^[0-9]+$/ && r[2] ~ /^[0-9]+$/) {
-						s = r[1] + 0; e = r[2] + 0
-						if (s >= 1 && s <= e && (e - s) <= 2000) {
-							for (k = s; k <= e; k++) {
-								if (!(k in seen)) { seen[k] = 1; print k }
-							}
-						}
-					}
-				} else if (seg ~ /^[0-9]+$/ && (seg + 0) >= 1) {
-					k = seg + 0
-					if (!(k in seen)) { seen[k] = 1; print k }
-				}
-			}
-		}
-	' > "${out_file}" 2>/dev/null
-	[ -s "${out_file}" ]
+wt_expand_node_spec_to_file() {
+	[ -n "$2" ] && fss_admin_node_spec "$1" expand >"$2" && [ -s "$2" ]
 }
 
 wt_build_partial_preserve_file() {
@@ -4219,8 +4184,26 @@ webtest_web(){
 		fi
 	fi
 
-	# 5. 结果缺失或已过期，重新启动全量批量测速
-	clean_webtest
+	# 5. 结果缺失或已过期，在锁内重新检查并发请求。
+	wt_start_foreground_batch
+}
+
+wt_start_foreground_batch() {
+	if ! wt_lock_idle_test; then
+		if [ -f /tmp/webtest.lock ]; then
+			wt_http_response "ok1, lock exist, webtest is running..."
+		else
+			wt_http_response "ok2, single webtest is running!"
+		fi
+		return 0
+	fi
+	if ! echo "$$" > "${WT_WEBTEST_PID_FILE}" || ! touch /tmp/webtest.lock; then
+		rm -f "${WT_WEBTEST_PID_FILE}"
+		wt_single_mutex_release
+		return 1
+	fi
+	wt_single_mutex_release
+	wt_runtime_cleanup
 	start_webtest
 }
 
@@ -4229,18 +4212,7 @@ start_webtest(){
 		rm -f /tmp/webtest.lock "${WT_WEBTEST_PID_FILE}" >/dev/null 2>&1
 		return 0
 	fi
-	if [ "${WT_LOCK_PREACQUIRED}" != "1" ]; then
-		wt_kill_stale_batch_runners "$$"
-		if wt_has_active_test_runner "$$"; then
-			return 0
-		fi
-	fi
-	# create lock
-	touch /tmp/webtest.lock
 	rm -f "${WT_WEBTEST_STOP_FLAG}"
-	if [ "${WT_LOCK_PREACQUIRED}" != "1" ]; then
-		echo "$$" > "${WT_WEBTEST_PID_FILE}"
-	fi
 	WT_BATCH_ACTIVE=1
 	WT_BATCH_FINALIZED=0
 	WT_BATCH_ABORT_REASON=""
@@ -5426,11 +5398,7 @@ wt_launch_single_test() {
 	local worker_pid=""
 
 	[ -n "${test_node}" ] || return 1
-	wt_single_mutex_acquire
-	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
-		wt_single_mutex_release
-		return 1
-	fi
+	wt_lock_idle_test || return 1
 	if ! wt_prepare_single_test_state "${test_node}" >/dev/null 2>&1; then
 		wt_single_mutex_release
 		return 1
@@ -5779,7 +5747,7 @@ get_value_empty(){
 }
 
 clean_webtest(){
-	# 当用户手动点击web test按钮的时候，不论是否有正在进行的任务，不论是否在在时限内，强制开始webtest
+	# Destructive cleanup is reserved for explicitly clearing or disabling tests.
 	# 1. killall program
 	wt_runtime_cleanup
 
@@ -6005,11 +5973,10 @@ fi
 
 case "$#:$1" in
 1:2)
-	# start webtest by cron
+	# The scheduled run yields to any interactive or scheduled test.
 	latency_feature_enabled || exit 0
-	clean_webtest
-	start_webtest
-	;;
+	wt_start_foreground_batch
+	exit $? ;;
 1:3)
 	set_latency_job
 	;;
@@ -6085,8 +6052,7 @@ web_webtest)
 	webtest_web
 	;;
 run_manual_batch)
-	WT_LOCK_PREACQUIRED=1
-	start_webtest
+	wt_start_foreground_batch
 	;;
 clear_webtest)
 	if [ -f "/tmp/webtest.lock" ] || wt_single_test_is_running; then
@@ -6110,56 +6076,43 @@ single_test)
 	fi
 	wt_http_response $1
 	;;
-manual_webtest)
-	wt_single_mutex_acquire
-	if wt_batch_test_is_running || wt_single_test_is_running; then
-		wt_single_mutex_release
+manual_webtest|ws_start_batch|group_webtest)
+	if ! wt_lock_idle_test; then
 		wt_http_response "busy"
+		[ "$WEBTEST_ACTION" != ws_start_batch ] || echo XU6J03M6
 		exit 0
 	fi
-	ensure_latency_batch
-	wt_save_webtest_history
-	clean_webtest
-	rm -f "${WT_WEBTEST_BACKUP}"
-	touch /tmp/webtest.lock
-	(
-		WT_LOCK_PREACQUIRED=1
-		WT_CAN_HTTP_RESPONSE=0
-		start_webtest
-	) </dev/null >/dev/null 2>&1 237>&- &
-	echo "$!" > "${WT_WEBTEST_PID_FILE}"
-	wt_single_mutex_release
-	wt_http_response $1
-	;;
-group_webtest)
-	wt_single_mutex_acquire
-	if wt_batch_test_is_running || wt_single_test_is_running; then
-		wt_single_mutex_release
-		wt_http_response "busy"
-		exit 0
-	fi
-	_grp_ids_tmp="/tmp/webtest.group.ids.$$"
-	if ! wt_expand_node_spec_to_file "${WEBTEST_ACTION_ARG}" "${_grp_ids_tmp}"; then
-		rm -f "${_grp_ids_tmp}" >/dev/null 2>&1
-		wt_single_mutex_release
-		wt_http_response "busy"
-		exit 0
-	fi
-	ensure_latency_batch
-	wt_save_webtest_history
-	wt_prepare_partial_output_before_launch "${_grp_ids_tmp}"
-	rm -f "${_grp_ids_tmp}" >/dev/null 2>&1
-	touch /tmp/webtest.lock
-	(
-		WT_LOCK_PREACQUIRED=1
-		WT_CAN_HTTP_RESPONSE=0
+	if [ "$WEBTEST_ACTION" = group_webtest ]; then
+		_grp_ids_tmp="/tmp/webtest.group.ids.$$"
+		if ! wt_expand_node_spec_to_file "${WEBTEST_ACTION_ARG}" "${_grp_ids_tmp}"; then
+			rm -f "${_grp_ids_tmp}"
+			wt_single_mutex_release
+			wt_http_response "busy"
+			exit 0
+		fi
 		WT_PARTIAL_BATCH=1
 		WT_GROUP_TARGET_SPEC="${WEBTEST_ACTION_ARG}"
+	fi
+	ensure_latency_batch
+	[ "$WEBTEST_ACTION" != ws_start_batch ] || dbus set ss_basic_latency_val=2 >/dev/null 2>&1
+	wt_save_webtest_history
+	if [ "$WEBTEST_ACTION" = group_webtest ]; then
+		wt_prepare_partial_output_before_launch "${_grp_ids_tmp}"
+		rm -f "${_grp_ids_tmp}"
+	else
+		wt_runtime_cleanup
+		wt_reset_webtest_output
+		rm -f "${WT_WEBTEST_BACKUP}"
+	fi
+	touch /tmp/webtest.lock || { wt_single_mutex_release; wt_http_response "busy"; exit 1; }
+	(
+		WT_CAN_HTTP_RESPONSE=0
 		start_webtest
 	) </dev/null >/dev/null 2>&1 237>&- &
 	echo "$!" > "${WT_WEBTEST_PID_FILE}"
 	wt_single_mutex_release
-	wt_http_response $1
+	wt_http_response "$1"
+	[ "$WEBTEST_ACTION" != ws_start_batch ] || echo XU6J03M6
 	;;
 close_latency_test)
 	wt_http_response $1
@@ -6168,21 +6121,6 @@ close_latency_test)
 stop_webtest)
 	wt_http_response $1
 	wt_request_stop_batch
-	;;
-ws_start_batch)
-	ensure_latency_batch
-	dbus set ss_basic_latency_val=2 >/dev/null 2>&1
-	wt_save_webtest_history
-	clean_webtest
-	rm -f "${WT_WEBTEST_BACKUP}"
-	touch /tmp/webtest.lock
-	(
-		WT_LOCK_PREACQUIRED=1
-		WT_CAN_HTTP_RESPONSE=0
-		start_webtest
-	) </dev/null >/dev/null 2>&1 &
-	echo "$!" > "${WT_WEBTEST_PID_FILE}"
-	echo XU6J03M6
 	;;
 ws_stop_batch)
 	wt_request_stop_batch

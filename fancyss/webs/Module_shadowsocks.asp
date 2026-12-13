@@ -975,6 +975,8 @@ var batch_stop_pending = false;
 var batch_test_group_key = "";
 var batch_test_group_label = "";
 var nodeLatencyStateMap = {};
+var invalidLatencyIds = {};
+var latencyReadEpoch = 0;
 var batch_ws_fallback_started = false;
 var batch_ws_completed = false;
 var batch_ws_last_message_at = 0;
@@ -10793,7 +10795,6 @@ function apply_schema2_node_delete_local(nodeId) {
 	}
 	delete db_fss["fss_node_" + nodeId];
 	delete fss_nodes_raw[nodeId];
-	delete confs[nodeId];
 	ss_nodes = ss_nodes.filter(function(item) {
 		return String(item) !== nodeId;
 	});
@@ -10808,7 +10809,6 @@ function apply_schema2_node_delete_local(nodeId) {
 		db_fss["fss_node_failover_identity"] = "";
 	}
 	fss_nodes_raw = {};
-	confs = {};
 	suppressLatencyCacheReloadOnce = true;
 	generate_node_info();
 	refresh_options();
@@ -11323,7 +11323,7 @@ function edit_ss_node_conf(flag, _chainValidated) {
 		dataType: "json",
 		success: function(response) {
 			schedule_schema2_node_direct_refresh();
-			if (savedEditId) {
+			if (savedEditId && invalidLatencyIds[savedEditId]) {
 				$("#ss_node_lt_" + savedEditId + " .latency_val").html("");
 			}
 			schedule_schema2_webtest_warm();
@@ -11447,6 +11447,7 @@ function refresh_node_panel(cb) {
 	});
 }
 function generate_node_info() {
+	var previousConfs = confs;
 	if (get_node_storage_schema() == 2) {
 		var allNodeIds = get_fss_node_ids();
 		ss_nodes = [];
@@ -11470,6 +11471,7 @@ function generate_node_info() {
 		node_nu = ss_nodes.length;
 		node_max = ss_nodes.length > 0 ? Math.max.apply(null, ss_nodes.map(function(item) { return parseInt(item, 10); })) : 0;
 		node_idx = $.inArray(get_saved_current_node_id(), ss_nodes) + 1;
+		reconcile_latency_nodes(previousConfs);
 		return;
 	}
 	// 统计节点信息
@@ -11687,7 +11689,7 @@ function generate_node_info() {
 			confs[idx] = obj;
 		}
 	}
-	//console.log("所有节点信息：", confs);
+	reconcile_latency_nodes(previousConfs);
 }
 function refresh_table(cb) {
 	var requestSeq = ++nodeTableRefreshSeq;
@@ -14125,9 +14127,9 @@ function read_webtest_file_ws(path, onSuccess, onError) {
 		if (typeof onError === "function") onError();
 		return false;
 	}
-	webtestFileWsPending[path] = [{success: onSuccess, error: onError}];
+	var pending = webtestFileWsPending[path] = [{success: onSuccess, error: onError}];
 	var flush_pending = function(ok, data) {
-		var pending = webtestFileWsPending[path] || [];
+		if (webtestFileWsPending[path] !== pending) return;
 		delete webtestFileWsPending[path];
 		if (ok) {
 			webtestFileWsCache[path] = {ts: Date.now(), data: data};
@@ -14292,18 +14294,56 @@ function update_latency_finish_time() {
 		}
 	});
 }
+function reset_latency_reads() {
+	latencyReadEpoch++;
+	webtestFileWsCache = {};
+	webtestFileWsPending = {};
+}
+// File results carry only IDs. Ignore old snapshots for changed IDs until
+// a new test of those nodes is accepted. Compare normalized configs so that
+// runtime-only fields and table reordering do not invalidate other groups.
+function reconcile_latency_nodes(previous) {
+	var changed = {};
+	Object.keys(previous || {}).forEach(function(id) {
+		if (!confs[id] || JSON.stringify(previous[id]) !== JSON.stringify(confs[id])) changed[id] = true;
+	});
+	if (!Object.keys(changed).length) return;
+	reset_latency_reads();
+	Object.keys(confs).forEach(function(id) {
+		var c = confs[id];
+		if (String(c.type) !== "10" || typeof ChainHelper === "undefined") return;
+		var pair = ChainHelper.resolveChainPair(c);
+		if (changed[pair.relayId] || changed[pair.landingId] || changed[c.chain_relay_id] || changed[c.chain_landing_id]) changed[id] = true;
+	});
+	Object.keys(changed).forEach(function(id) {
+		delete nodeLatencyStateMap[id];
+		invalidLatencyIds[id] = true;
+	});
+}
+function latency_results_incomplete() {
+	return ss_nodes.some(function(id) {
+		var c = confs[id];
+		return c && !is_latency_terminal_state(nodeLatencyStateMap[id]) &&
+			!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c);
+	});
+}
 function finish_latency_batch() {
 	batch_test_running = false;
 	batch_stop_pending = false;
 	batch_test_group_key = "";
 	batch_test_group_label = "";
-	delete webtestFileWsCache["/tmp/upload/webtest.txt"];
-	delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+	reset_latency_reads();
+	Object.keys(nodeLatencyStateMap).forEach(function(id) {
+		if (!confs[id] || !is_latency_terminal_state(nodeLatencyStateMap[id])) {
+			delete nodeLatencyStateMap[id];
+			$("#ss_node_lt_" + id + " .latency_val").text("-");
+		}
+	});
 	update_latency_action_links();
 	update_latency_finish_time();
 	replay_cached_latencies_to_dom();
-	if (is_latency_feature_enabled() && node_nu && Object.keys(nodeLatencyStateMap).length < node_nu) {
-		load_latency_cache();
+	if (is_latency_feature_enabled() && latency_results_incomplete()) {
+		load_latency_cache(true);
 	}
 }
 function is_latency_transient_state(value){
@@ -14659,8 +14699,7 @@ function start_single_latency_ws(node) {
 			single_test_running = false;
 			single_test_node = null;
 			singleLatencyPollingNode = null;
-			delete webtestFileWsCache["/tmp/upload/webtest.txt"];
-			delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+			reset_latency_reads();
 			close_single_latency_ws();
 			enable_latency_buttons();
 		}
@@ -14676,6 +14715,8 @@ function start_single_latency_ws(node) {
 		batch_test_group_key = "";
 		batch_test_group_label = "";
 		var startFollow = function() {
+			reset_latency_reads();
+			invalidLatencyIds = {};
 			nodeLatencyStateMap = {};
 			for (var i = 0; i < (ss_nodes || []).length; i++) {
 				var nid = String(ss_nodes[i] || "");
@@ -14711,8 +14752,7 @@ function start_single_latency_ws(node) {
 		batch_test_group_key = "";
 		batch_test_group_label = "";
 		nodeLatencyStateMap = {};
-		delete webtestFileWsCache["/tmp/upload/webtest.txt"];
-		delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+		reset_latency_reads();
 		single_test_running = false;
 		single_test_node = null;
 		singleLatencyPollingNode = null;
@@ -14760,7 +14800,7 @@ function start_single_latency_ws(node) {
 		var start = nums[0];
 		var prev = nums[0];
 		for (var j = 1; j < nums.length; j++) {
-			if (nums[j] === prev + 1) {
+			if (nums[j] === prev + 1 && nums[j] - start <= 2000) {
 				prev = nums[j];
 			} else {
 				parts.push(start === prev ? String(start) : (String(start) + "-" + String(prev)));
@@ -14805,9 +14845,14 @@ function start_single_latency_ws(node) {
 			return false;
 		}
 		var spec = encode_node_id_spec(nodeIds);
-		if (!spec) {
+		if (!spec) return false;
+		if (nodeIds.length > 20000 || spec.length > 65535) {
+			layer.msg("本组超出单次测速上限（2 万个节点或 65535 个 ID 编码字符），请拆分后再试。");
 			return false;
 		}
+		// Stay below the firmware RPC parameter limit. Stage a large group as
+		// one form, so no partial group starts before the final commit.
+		var staged = spec.length > 480;
 		cancel_schema2_postchange_jobs();
 		close_latency_ws();
 		close_latency_flag = 0;
@@ -14822,9 +14867,6 @@ function start_single_latency_ws(node) {
 		for (var k = 0; k < testableIds.length; k++) {
 			waitPairs.push([String(testableIds[k]), "waiting"]);
 		}
-		if (waitPairs.length) {
-			write_webtest(waitPairs, {forceTransient: true});
-		}
 		var rollback = function(msg) {
 			batch_test_running = false;
 			batch_stop_pending = false;
@@ -14835,7 +14877,7 @@ function start_single_latency_ws(node) {
 			load_latency_cache();
 		};
 		var id = 100 + Math.floor(Math.random() * 99999900);
-		fssAdminControl(id, ["test-group", spec], {}, function(response) {
+		fssAdminControl(id, staged ? ["test-group"] : ["test-group", spec], staged ? {ids: spec} : {}, function(response) {
 			if (response.result == "busy") {
 				rollback("后台正在测速，请稍后再试");
 				return;
@@ -14845,8 +14887,9 @@ function start_single_latency_ws(node) {
 				return;
 			}
 			db_ss["ss_basic_latency_val"] = "2";
-			delete webtestFileWsCache["/tmp/upload/webtest.txt"];
-			delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+			reset_latency_reads();
+			testableIds.forEach(function(nid) { delete invalidLatencyIds[nid]; });
+			write_webtest(waitPairs, {forceTransient: true});
 			if (start_latency_ws(2)) {
 				return;
 			}
@@ -14902,8 +14945,7 @@ function clear_latency_cache() {
 		batch_test_group_key = "";
 		batch_test_group_label = "";
 		nodeLatencyStateMap = {};
-		delete webtestFileWsCache["/tmp/upload/webtest.txt"];
-		delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+		reset_latency_reads();
 		db_ss["ss_basic_webtest_ts"] = "";
 		$(".latency .latency_val").html("");
 		$("#ss_wts_show").html("");
@@ -14967,6 +15009,8 @@ function test_latency_single(node){
 				return;
 			}
 			if (response.result == id){
+				reset_latency_reads();
+				delete invalidLatencyIds[String(node)];
 				if (is_ws_available() && start_single_latency_ws(node)) return;
 				singleLatencyPollSeq += 1;
 				setTimeout(function() { get_latency_data_single(node, 0, singleLatencyPollSeq); }, 300);
@@ -15032,6 +15076,9 @@ function latency_test(action) {
 			var result = String(response.result || "");
 			if(action == "2"){
 				if(result.indexOf("ok1") === 0 || result.indexOf("ok4") === 0 || result.indexOf("ok5") === 0){
+					reset_latency_reads();
+					// ok4 confirms that this request started a fresh full test.
+					if (result.indexOf("ok4") === 0) invalidLatencyIds = {};
 					batch_test_running = true;
 					batch_stop_pending = false;
 					$(".latency .latency_val").html("waiting");
@@ -15085,8 +15132,7 @@ function get_latency_data_single(node, retry, pollSeq){
 		single_test_wait[node] = false;
 		single_test_running = false;
 		single_test_node = null;
-		delete webtestFileWsCache["/tmp/upload/webtest.txt"];
-		delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+		reset_latency_reads();
 		enable_latency_buttons();
 		return;
 	}
@@ -15132,8 +15178,7 @@ function get_latency_data_single(node, retry, pollSeq){
 				single_test_running = false;
 				single_test_node = null;
 				singleLatencyPollingNode = null;
-				delete webtestFileWsCache["/tmp/upload/webtest.txt"];
-				delete webtestFileWsCache["/tmp/upload/webtest_bakcup.txt"];
+				reset_latency_reads();
 				enable_latency_buttons();
 			}
 		},
@@ -15232,67 +15277,40 @@ function filter_latency_list_for_cache(list){
 		return item && String(item[0]) !== activeId;
 	});
 }
-function load_latency_cache(){
+function load_latency_cache(missingOnly){
 	if (!should_run_node_latency_live() || !is_latency_feature_enabled()) {
 		return false;
 	}
-	var handle_cache = function(res) {
-		const data = parse_webtest_complete(res || "");
-		const usable = count_usable_webtest(data.list);
-		const threshold = Math.max(1, Math.floor(node_nu * 0.5));
-		if(usable > 0){
-			write_webtest(filter_latency_list_for_cache(data.list));
-		}
-		if(data.complete && usable >= threshold){
-			batch_test_running = false;
-			batch_stop_pending = false;
-			update_latency_action_links();
-			update_latency_finish_time();
-			return;
-		}
-		load_latency_backup(usable);
-	};
-	var fallback_http = function() {
-		fssAdminFile({
-			url: '/_temp/webtest.txt',
-			type: 'GET',
-			cache:false,
-			dataType: 'text',
-			success: handle_cache,
-			error: function() {
-				load_latency_backup(0);
+	var epoch = latencyReadEpoch;
+	function read_cache(backup) {
+		var name = backup ? "webtest_bakcup.txt" : "webtest.txt";
+		function consume(res) {
+			if (epoch !== latencyReadEpoch || !is_latency_feature_enabled()) return;
+			var data = parse_webtest_complete(res || "");
+			var pairs = filter_latency_list_for_cache(data.list).filter(function(item) {
+				return is_latency_terminal_state(item[1]) &&
+					(!(missingOnly || backup) || !is_latency_terminal_state(nodeLatencyStateMap[item[0]]));
+			});
+			if (pairs.length) write_webtest(pairs);
+			if (!backup && latency_results_incomplete()) {
+				read_cache(true);
+				return;
 			}
-		});
-	};
-	read_webtest_file_ws('/tmp/upload/webtest.txt', handle_cache, fallback_http);
-}
-function load_latency_backup(minCount){
-	var handle_backup = function(res) {
-		const data = parse_webtest_complete(res || "");
-		const usable = count_usable_webtest(data.list);
-		if(usable >= Math.max(1, minCount || 0)){
-			write_webtest(filter_latency_list_for_cache(data.list));
-		}else if(usable > 0){
-			write_webtest(filter_latency_list_for_cache(data.list));
+			update_latency_finish_time();
 		}
-		update_latency_finish_time();
-	};
-	var fallback_http = function() {
-		fssAdminFile({
-			url: '/_temp/webtest_bakcup.txt',
-			type: 'GET',
-			cache:false,
-			dataType: 'text',
-			success: handle_backup
-		});
-	};
-	read_webtest_file_ws('/tmp/upload/webtest_bakcup.txt', function(res) {
-		if (String(res || "").indexOf("cat:") === 0) {
-			fallback_http();
-			return;
+		function fallback_http() {
+			if (epoch !== latencyReadEpoch) return;
+			fssAdminFile({
+				url: "/_temp/" + name, type: "GET", cache: false, dataType: "text",
+				success: consume, error: function() { consume(""); }
+			});
 		}
-		handle_backup(res);
-	}, fallback_http);
+		read_webtest_file_ws("/tmp/upload/" + name, function(res) {
+			if (String(res || "").indexOf("cat:") === 0) fallback_http();
+			else consume(res);
+		}, fallback_http);
+	}
+	read_cache(false);
 }
 function parse_webtest_complete(res){
 	const lines = (res || "").split(/\r?\n/);
@@ -15324,15 +15342,6 @@ function has_usable_webtest(array){
 	return array.some(function(item){
 		return is_latency_terminal_state(item[1]);
 	});
-}
-function count_usable_webtest(array){
-	var cnt = 0;
-	array.forEach(function(item){
-		if(is_latency_terminal_state(item[1])){
-			cnt++;
-		}
-	});
-	return cnt;
 }
 function replay_cached_latencies_to_dom() {
 	if (!is_latency_feature_enabled()) {
@@ -15367,6 +15376,7 @@ function write_webtest(ps, opts){
 		var nuKey = String(nu || "");
 		var isNumericNode = /^[0-9]+$/.test(nuKey);
 		if (isNumericNode) {
+			if (!confs[nuKey] || invalidLatencyIds[nuKey]) continue;
 			changedLatencyIds[nuKey] = 1;
 		}
 		if(typeof lag === "string"){

@@ -9,7 +9,6 @@ fss_postsave_rebuild_identity_by_id() {
 	local node_id="$1"
 	local node_json=""
 	local updated_json=""
-	local old_identity=""
 	local new_identity=""
 	local source=""
 	local airport_identity=""
@@ -21,7 +20,6 @@ fss_postsave_rebuild_identity_by_id() {
 	node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null)" || return 1
 	[ -n "${node_json}" ] || return 1
 	fss_unpack_node_meta "${node_json}" || return 1
-	old_identity="${FSS_NODE_META_IDENTITY}"
 	source="${FSS_NODE_META_SOURCE}"
 	airport_identity="${FSS_NODE_META_AIRPORT_IDENTITY}"
 	source_scope="${FSS_NODE_META_SOURCE_SCOPE}"
@@ -33,7 +31,6 @@ fss_postsave_rebuild_identity_by_id() {
 	if [ "${updated_json}" != "${node_json}" ];then
 		dbus set fss_node_${node_id}="$(fss_b64_encode "${updated_json}")" || return 1
 	fi
-	[ "${old_identity}" != "${new_identity}" ] && return 10
 	return 0
 }
 
@@ -41,17 +38,14 @@ rebuild_nodes_identity() {
 	local ids_csv="$1"
 	local node_id=""
 	local saved_ids=""
-	local identity_changed=0
 
 	[ "$(fss_detect_storage_schema)" = "2" ] || return 0
 	while IFS= read -r node_id
 	do
 		[ -n "${node_id}" ] || continue
-		fss_postsave_rebuild_identity_by_id "${node_id}" >/dev/null 2>&1
-		case "$?" in
-		0) saved_ids="$saved_ids $node_id" ;;
-		10) saved_ids="$saved_ids $node_id"; identity_changed=1 ;;
-		esac
+		if fss_postsave_rebuild_identity_by_id "${node_id}" >/dev/null 2>&1; then
+			saved_ids="$saved_ids $node_id"
+		fi
 	done <<-EOF
 $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 	EOF
@@ -62,8 +56,9 @@ $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 		fss_chain_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_touch_node_config_ts >/dev/null 2>&1 || true
 		fss_touch_node_catalog_ts >/dev/null 2>&1 || true
+		# A changed transport or credential can keep the same node identity.
+		fss_prune_webtest_runtime_nodes "${saved_ids}" >/dev/null 2>&1 || true
 	fi
-	[ "${identity_changed}" = "1" ] && fss_prune_webtest_runtime_nodes "${saved_ids}" >/dev/null 2>&1 || true
 }
 
 compact_node_ids_if_needed() {
