@@ -240,6 +240,59 @@ hot_render_rules() (
 	fi
 )
 
+hot_outbound_unchanged() {
+	local id="$1" tag="$2" artifact="$3" meta="$artifact/meta/$1.meta"
+	local run_port="" run_conf="" comp_conf=""
+	if [ -r "$meta" ] && grep -qx 'has_start=1' "$meta"; then
+		run_port=$(jq -r --arg t "$tag" '.outbounds[] | select(.tag==$t) | .settings.servers[0].port // empty' "$XRAY_CONFIG" 2>/dev/null)
+		case "$run_port" in ''|*[!0-9]*) return 1 ;; esac
+		if grep -qx 'node_type=7' "$meta"; then
+			run_conf="${FSS_SHUNT_SIDECAR_DIR}/tuic_${id}.json"
+			comp_conf="$artifact/nodes/${id}_tuic.json"
+			[ -s "$run_conf" ] && [ -s "$comp_conf" ] &&
+				jq -e --slurpfile comp "$comp_conf" --arg listen "127.0.0.1:$run_port" '
+					(.local.server == $listen) and (del(.local.server) == ($comp[0] | del(.local.server)))
+				' "$run_conf" >/dev/null 2>&1
+			return $?
+		elif grep -qx 'node_type=1' "$meta"; then
+			run_conf="${FSS_SHUNT_SIDECAR_DIR}/ssr_${id}.json"
+			comp_conf="$artifact/nodes/${id}_ssr.json"
+			[ -s "$run_conf" ] && [ -s "$comp_conf" ] &&
+				[ "$(cat "${FSS_SHUNT_SIDECAR_DIR}/ssr_${id}.port" 2>/dev/null)" = "$run_port" ] &&
+				jq -e --slurpfile comp "$comp_conf" '
+					(del(.local_port)) == ($comp[0] | del(.local_port))
+				' "$run_conf" >/dev/null 2>&1
+			return $?
+		elif grep -qx 'node_type=9' "$meta"; then
+			run_conf="/tmp/anytls_shunt.json"
+			comp_conf="$artifact/nodes/${id}_anytls_endpoint.json"
+			[ -s "$run_conf" ] && [ -s "$comp_conf" ] &&
+				jq -e --slurpfile comp "$comp_conf" --arg listen "127.0.0.1:$run_port" '
+					([.endpoints[] | select(.listen == $listen)] | length == 1) and
+					(([.endpoints[] | select(.listen == $listen)][0] | del(.listen)) == ($comp[0] | del(.listen)))
+				' "$run_conf" >/dev/null 2>&1
+			return $?
+		elif grep -qx 'node_type=0' "$meta"; then
+			run_conf="/tmp/fancyss_shunt/runtime_artifacts/nodes/${id}_start.sh"
+			comp_conf="$artifact/nodes/${id}_start.sh"
+			if [ -s "$run_conf" ] && [ -s "$comp_conf" ]; then
+				[ "$(sed 's/ -l [0-9][0-9]*/ -l 0/g' "$run_conf")" = "$(sed 's/ -l [0-9][0-9]*/ -l 0/g' "$comp_conf")" ] || return 1
+			fi
+			jq -e --arg t "$tag" --argjson p "$run_port" \
+				'select(.tag==$t) | {outbounds:[(.settings.servers[0].port = $p)]}' \
+				"$artifact/nodes/${id}_outbounds.json" >"$HOT_WORK/compare.json" &&
+				fss_xray_update_runtime_config "$HOT_WORK/compare.json" &&
+				jq -e --slurpfile compiled "$HOT_WORK/compare.json" --arg t "$tag" \
+					'[.outbounds[]|select(.tag==$t)]==$compiled[0].outbounds' "$XRAY_CONFIG" >/dev/null 2>&1
+			return $?
+		fi
+	fi
+	jq -e --arg t "$tag" 'select(.tag==$t) | {outbounds:[.]}' "$artifact/nodes/${id}_outbounds.json" >"$HOT_WORK/compare.json" &&
+		fss_xray_update_runtime_config "$HOT_WORK/compare.json" &&
+		jq -e --slurpfile compiled "$HOT_WORK/compare.json" --arg t "$tag" \
+			'[.outbounds[]|select(.tag==$t)]==$compiled[0].outbounds' "$XRAY_CONFIG" >/dev/null
+}
+
 hot_prepare_outbounds() {
 	local tag id tool stamp current_id current_tag artifact="$HOT_WORK/artifacts" cur_node_ts="" saved_node_ts=""
 	# SOCKS, status probes and the DNS relay always use a proxy, including
@@ -290,10 +343,7 @@ hot_prepare_outbounds() {
 		# Trust the compiled transport rather than replacing a working handler.
 		while IFS= read -r id; do
 			tag="proxy$id"
-			jq -e --arg t "$tag" 'select(.tag==$t) | {outbounds:[.]}' "$artifact/nodes/${id}_outbounds.json" >"$HOT_WORK/compare.json" &&
-				fss_xray_update_runtime_config "$HOT_WORK/compare.json" &&
-				jq -e --slurpfile compiled "$HOT_WORK/compare.json" --arg t "$tag" \
-					'[.outbounds[]|select(.tag==$t)]==$compiled[0].outbounds' "$XRAY_CONFIG" >/dev/null || {
+			hot_outbound_unchanged "$id" "$tag" "$artifact" || {
 				hot_log "已加载的 $tag 出站配置已变化，请完整应用。"; return 1; }
 			stamp=$(hot_node_stamp "$id") && sed -i "/^$tag /d" "$HOT_WORK/new.stamps" &&
 				echo "$tag $stamp" >>"$HOT_WORK/new.stamps" || return 1
@@ -490,6 +540,7 @@ hot_apply_transaction() {
 		jq -e --slurpfile old "$XRAY_CONFIG" '. == $old[0]' "$HOT_WORK/next.json" >/dev/null &&
 		[ ! -s "$HOT_WORK/missing" ] && cmp -s "$HOT_WORK/next.domains" "$FSS_SHUNT_RUNTIME_PROXY_FILE"; then
 		mv -f "$HOT_WORK/new.stamps" "$HOT_STATE_DIR/stamps" || return 1
+		fss_get_node_config_ts 2>/dev/null >"$HOT_STATE_DIR/node_ts" || :
 		hot_log "当前规则与已记录基线一致，无需重复热重载。"
 		return 0
 	fi
@@ -564,31 +615,12 @@ hot_change() {
 }
 
 hot_seed_stamps() {
-	local tags_file="$1" out_file="$2" ids_csv="" tag="" id="" tool="" count_expected=0 count_got=0
-	if [ "$(fss_detect_storage_schema 2>/dev/null)" = 2 ] && tool=$(fss_pick_node_tool 2>/dev/null) && [ -n "$tool" ]; then
-		while IFS= read -r tag; do
-			id=${tag#proxy}
-			case "$id" in ''|*[!0-9]*) continue ;; esac
-			count_expected=$((count_expected+1))
-			ids_csv="${ids_csv:+${ids_csv},}${id}"
-		done <"$tags_file"
-		if [ -n "$ids_csv" ]; then
-			: >"$out_file" || return 1
-			"$tool" node2json --ids "$ids_csv" --format jsonl 2>/dev/null | jq -crS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" '
-				select(type=="object") | (._id // .id // "" | tostring) as $id | select($id != "") |
-				($id + "\t" + (with_entries(select(.key as $k |
-					($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not))) | tojson))
-			' 2>/dev/null | while IFS="$(printf '\t')" read -r id canon; do
-				[ -n "$id" ] && [ -n "$canon" ] || continue
-				printf 'proxy%s %s\n' "$id" "$(printf '%s' "$canon" | md5sum | cut -d' ' -f1)" >>"$out_file"
-			done
-			count_got=$(wc -l <"$out_file" 2>/dev/null | tr -d ' ')
-			if [ "${count_got:-0}" -eq "$count_expected" ]; then
-				return 0
-			fi
-		fi
-	fi
-	while read -r tag; do
+	local tags_file="$1" out_file="$2" tag="" stamp=""
+	# Always derive seeded stamps with hot_node_stamp so schema-2 sub-JSON fields
+	# (tuic_json / xray_json) and chain (type=10) relay+landing composites match
+	# hot_prepare_outbounds() bit-for-bit.
+	while IFS= read -r tag; do
+		[ -n "$tag" ] || continue
 		stamp=$(hot_node_stamp "${tag#proxy}") && echo "$tag $stamp" || return 1
 	done <"$tags_file" >"$out_file"
 }
