@@ -426,7 +426,18 @@ body .socks5-warn-layer .layui-layer-btn{text-align:center !important;padding:6p
 body .socks5-warn-layer .layui-layer-btn a{height:32px !important;line-height:32px !important;padding:0 18px !important;border-radius:6px !important;font-size:12px !important;font-weight:700 !important;}
 body .socks5-warn-layer .layui-layer-btn .layui-layer-btn0{background:rgba(255,255,255,0.1) !important;border-color:rgba(255,255,255,0.22) !important;color:#f1f5f9 !important;}
 body .socks5-warn-layer .layui-layer-btn .layui-layer-btn1{background:linear-gradient(135deg,#d97706,#dc2626) !important;border-color:rgba(248,113,113,0.45) !important;color:#fff !important;box-shadow:0 6px 16px rgba(220,38,38,0.25) !important;}
-.smrt-cache-summary-badge{display:inline-flex;align-items:center;gap:5px;margin-left:8px;padding:2px 9px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);color:#bae6fd;font-size:11px;line-height:1.45;vertical-align:middle;white-space:nowrap;}
+.smrt-cache-mgr-ico{width:13px;height:13px;flex:none;opacity:.92;}
+#app[skin] .ss_btn.smrt-cache-mgr-btn,
+#app[skin] .ss_btn.smrt-cache-mgr-btn:hover{display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;width:auto;min-width:auto;height:26px;padding:0 11px;margin:0;border-radius:5px;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;vertical-align:middle;text-decoration:none;cursor:pointer;color:#fff;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease;}
+#app[skin=ASUSWRT] .ss_btn.smrt-cache-mgr-btn{border:1px solid rgba(56,189,248,0.42);background:linear-gradient(180deg,#1c5163 0%,#0f303c 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.14),0 1px 3px rgba(0,0,0,0.28);}
+#app[skin=ASUSWRT] .ss_btn.smrt-cache-mgr-btn:hover{border:1px solid rgba(56,189,248,0.72);background:linear-gradient(180deg,#25728c 0%,#15495c 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.2),0 2px 8px rgba(56,189,248,0.22);}
+#app[skin=ROG] .ss_btn.smrt-cache-mgr-btn{border:1px solid rgba(255,90,90,0.48);background:linear-gradient(180deg,#a60a24 0%,#700618 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.14),0 1px 3px rgba(0,0,0,0.32);}
+#app[skin=ROG] .ss_btn.smrt-cache-mgr-btn:hover{border:1px solid rgba(255,120,120,0.75);background:linear-gradient(180deg,#cf0a2c 0%,#91071f 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.2),0 2px 8px rgba(220,38,38,0.28);}
+#app[skin=TUF] .ss_btn.smrt-cache-mgr-btn{border:1px solid rgba(251,146,60,0.5);background:linear-gradient(180deg,#a97311 0%,#74500b 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.14),0 1px 3px rgba(0,0,0,0.32);}
+#app[skin=TUF] .ss_btn.smrt-cache-mgr-btn:hover{border:1px solid rgba(251,176,84,0.78);background:linear-gradient(180deg,#c58813 0%,#92650F 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.2),0 2px 8px rgba(234,88,12,0.28);}
+#app[skin=TS] .ss_btn.smrt-cache-mgr-btn{border:1px solid rgba(46,217,195,0.5);background:linear-gradient(180deg,#1aa393 0%,#0a685b 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.16),0 1px 3px rgba(0,0,0,0.3);}
+#app[skin=TS] .ss_btn.smrt-cache-mgr-btn:hover{border:1px solid rgba(94,234,212,0.78);background:linear-gradient(180deg,#2ed9c3 0%,#159485 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,0.22),0 2px 8px rgba(46,217,195,0.28);}
+.smrt-cache-summary-badge{display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;height:24px;margin-left:8px;padding:0 10px;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.28);color:#bae6fd;font-size:11px;line-height:1;vertical-align:middle;white-space:nowrap;}
 .smrt-cache-summary-badge.is-off{background:rgba(148,163,184,0.12);border-color:rgba(148,163,184,0.28);color:#cbd5e1;}
 .smrt-cache-shell{padding:11px 18px 6px;color:#e2e8f0;font-size:12px;box-sizing:border-box;}
 .smrt-cache-presets{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:5px;}
@@ -20684,7 +20695,7 @@ function toggleKeyMask(o, show){
 															//{ title: '发送重复DNS查询包（--repeat-times）', class:'new_dns chng', id:'ss_basic_chng_dns_query_times', type:'text', value: '1'},
 															{ title: '&nbsp;&nbsp;*选择smartdns策略', hint:'154', class:'new_dns smrt', multi: [
 																{ id: 'ss_basic_smrt', type:'select', func:'u', options:option_smrt, style:'width:112px;', value:'1'},
-																{ suffix: '&nbsp;&nbsp;<a type="button" class="ss_btn" style="cursor:pointer;width:auto;min-width:auto;padding:0 12px;" onclick="open_smartdns_cache_manager()">缓存管理</a><div id="smartdns_cache_summary_badge" class="smrt-cache-summary-badge"></div>' },
+																{ suffix: '&nbsp;&nbsp;<a type="button" class="ss_btn smrt-cache-mgr-btn" onclick="open_smartdns_cache_manager()"><svg class="smrt-cache-mgr-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2"/><path d="M2.5 3.5v4.5c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V3.5"/><path d="M2.5 8v4.5c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V8"/></svg>缓存管理</a><div id="smartdns_cache_summary_badge" class="smrt-cache-summary-badge"></div>' },
 															]},
 															{ title: '&nbsp;&nbsp;*选择chn组DNS', hint:'157', class:'new_dns smrt', multi: [
 																{ suffix: '<select id="smartdns_chn_selector" class="input_option smartdns-dns-select" style="width:320px;"></select>'},
