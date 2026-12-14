@@ -404,6 +404,9 @@
           "type": "local_gzip_domain_suffix",
           "path": "rules_ng/gfwlist.gz"
         }
+      ],
+      "include": [
+        "domain:googleapis.cn"
       ]
     },
     {

@@ -595,6 +595,11 @@ build_asset_family() {
 			}
 			cat "$out_file" > "$tmp_file"
 		fi
+		include_file="${TMP_DIR}/${family}.${id}.include"
+		printf '%s' "$asset" | jq -r '.include[]? // empty' > "$include_file"
+		if [ -s "$include_file" ]; then
+			cat "$include_file" >> "$tmp_file"
+		fi
 		if [ "$family" = "site" ]; then
 			normalize_site_tokens < "$tmp_file" | sort -u > "${tmp_file}.norm"
 		else

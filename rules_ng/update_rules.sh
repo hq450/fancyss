@@ -278,7 +278,11 @@ PY
 	check_count_guard "gfwlist(Loukky)" "$(line_count "$list1")" 1000 0
 	check_count_guard "gfwlist(pexcn)" "$(line_count "$list2")" 1000 0
 
-	cat "$list1" "$list2" \
+	{
+		cat "$list1" "$list2"
+		# Ensure Google Play services.googleapis.cn uses foreign DNS & proxy consistently.
+		printf '%s\n' "googleapis.cn"
+	} \
 		| filter_valid_domains \
 		| sort -u >"$merged"
 

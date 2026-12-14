@@ -2605,6 +2605,7 @@ domain:google.vg
 domain:google.vn
 domain:google.vu
 domain:google.ws
+domain:googleapis.cn
 domain:googleapis.com
 domain:googleapps.com
 domain:googlearth.com

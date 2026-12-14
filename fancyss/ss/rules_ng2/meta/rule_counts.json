@@ -1,11 +1,11 @@
 {
-  "generated_at": 1797107861,
-  "date": "2026-12-13",
+  "generated_at": 1797248110,
+  "date": "2026-12-14",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "ce07ec10b9511e19c03b3ffbb3bdb1c4",
-      "size": 2813521
+      "md5": "f5bc639efb40bd6516ec814448f607c2",
+      "size": 2813540
     },
     "geoip.dat": {
       "md5": "25a899f51c42d9e24a6cf14eb57ed2aa",
@@ -71,7 +71,7 @@
       "total": 57
     },
     "gfw": {
-      "total": 6712
+      "total": 6713
     },
     "github": {
       "total": 66
@@ -554,9 +554,9 @@
         "gfw"
       ],
       "ip_assets": [],
-      "site_count": 6712,
+      "site_count": 6713,
       "ip_count": 0,
-      "total": 6712
+      "total": 6713
     }
   }
 }
