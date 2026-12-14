@@ -2429,6 +2429,7 @@ install_now(){
 
 	# check empty node
 	check_empty_node
+	ENABLE=$(dbus get ss_basic_enable)
 	cleanup_legacy_smartdns_user_configs "${OLD_VER}"
 
 	# remove old/obsolete files
