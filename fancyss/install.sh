@@ -1137,12 +1137,14 @@ exit_install(){
 				rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
 			fi
 			rm -f /tmp/fancyss_websocketd_changed >/dev/null 2>&1 || true
+			rm -rf "/tmp/fss_install_plan.$$" >/dev/null 2>&1 || true
 			echo_date "fancyss项目地址：https://github.com/hq450/fancyss"
 			echo_date "退出安装！"
 			exit 1
 			;;
 		0|*)
 			rm -f /tmp/fancyss_websocketd_changed >/dev/null 2>&1 || true
+			rm -rf "/tmp/fss_install_plan.$$" >/dev/null 2>&1 || true
 			exit 0
 			;;
 	esac
@@ -1556,6 +1558,532 @@ mount_available_kb() {
 	df -k | awk -v target="$1" '$NF == target {print $(NF - 2); exit}'
 }
 
+get_ubi_leb_size() {
+	local target="$1"
+	local dev="" ubi_name="" vol_name="" d="" leb=""
+	dev=$(mount 2>/dev/null | awk -v t="${target}" '$3 == t {print $1; exit}')
+	case "${dev}" in
+		/dev/ubi[0-9]*_[0-9]*)
+			ubi_name="${dev#/dev/}"
+			leb=$(cat "/sys/class/ubi/${ubi_name}/usable_eb_size" 2>/dev/null)
+			;;
+		ubi[0-9]*:*)
+			ubi_name="${dev%%:*}"
+			vol_name="${dev#*:}"
+			for d in "/sys/class/ubi/${ubi_name}/${ubi_name}_"*; do
+				[ -d "${d}" ] || continue
+				if [ "$(cat "${d}/name" 2>/dev/null)" = "${vol_name}" ]; then
+					leb=$(cat "${d}/usable_eb_size" 2>/dev/null)
+					break
+				fi
+			done
+			;;
+		ubi:*)
+			vol_name="${dev#ubi:}"
+			for d in /sys/class/ubi/ubi[0-9]*_*; do
+				[ -d "${d}" ] || continue
+				if [ "$(cat "${d}/name" 2>/dev/null)" = "${vol_name}" ]; then
+					leb=$(cat "${d}/usable_eb_size" 2>/dev/null)
+					break
+				fi
+			done
+			;;
+	esac
+	case "${leb}" in
+		''|*[!0-9]*) leb=126976 ;;
+	esac
+	[ "${leb}" -le 4144 ] && leb=126976
+	printf '%s\n' "${leb}"
+}
+
+fs_bytes_to_kb() {
+	local fs_type="$1"
+	local bytes="${2:-0}"
+	local leb="${3:-126976}"
+	awk -v fs="${fs_type}" -v b="${bytes}" -v leb="${leb}" 'BEGIN {
+		if (b <= 0) { print 0; exit }
+		if (fs == "ubifs" && leb > 4144) {
+			nodes = int(leb / 4144)
+			b = b * (nodes * 4096.0 / leb)
+		}
+		printf "%d\n", int((b + 1023.999) / 1024)
+	}'
+}
+
+file_size_bytes() {
+	local f="$1"
+	[ -f "${f}" ] && [ ! -L "${f}" ] || { printf '0\n'; return 1; }
+	ls -ln "${f}" 2>/dev/null | awk '{print $5 + 0; exit}'
+}
+
+measure_single_file_fs_bytes() {
+	local fs_type="$1"
+	local f="$2"
+	local raw_b=0 gz_b=0
+	[ -f "${f}" ] && [ ! -L "${f}" ] || { printf '0\n'; return 0; }
+	raw_b=$(file_size_bytes "${f}")
+	[ "${raw_b}" -gt 0 ] || { printf '0\n'; return 0; }
+	case "${fs_type}" in
+		ext2|ext3|ext4)
+			awk -v r="${raw_b}" 'BEGIN { printf "%d\n", int((r + 4095) / 4096) * 4096 }'
+			;;
+		jffs2)
+			gz_b=$(gzip -c "${f}" 2>/dev/null | wc -c | awk '{print $1 + 0}')
+			[ "${gz_b}" -gt 0 ] || gz_b="${raw_b}"
+			awk -v r="${raw_b}" -v g="${gz_b}" 'BEGIN {
+				pages = int((r + 4095) / 4096)
+				cap = r + pages * 68 + 128
+				est = int(g * 1.06) + pages * 40 + 128
+				printf "%d\n", (est < cap ? est : cap)
+			}'
+			;;
+		ubifs)
+			gz_b=$(gzip -c "${f}" 2>/dev/null | wc -c | awk '{print $1 + 0}')
+			[ "${gz_b}" -gt 0 ] || gz_b="${raw_b}"
+			awk -v r="${raw_b}" -v g="${gz_b}" 'BEGIN {
+				pages = int((r + 4095) / 4096)
+				cap = r + pages * 48 + 240
+				est = int(g * 1.16) + pages * 32 + 240
+				printf "%d\n", (est < cap ? est : cap)
+			}'
+			;;
+		*)
+			awk -v r="${raw_b}" 'BEGIN { printf "%d\n", int((r + 4095) / 4096) * 4096 }'
+			;;
+	esac
+}
+
+manifest_fs_col() {
+	case "$1" in
+		ext2|ext3|ext4) printf '5\n' ;;
+		jffs2) printf '6\n' ;;
+		ubifs) printf '7\n' ;;
+		*) printf '5\n' ;;
+	esac
+}
+
+lookup_receipt_entry() {
+	# Prints "raw_bytes fs_b" if receipt matches mount + full_path and fs_type
+	local receipt="$1"
+	local mnt="$2"
+	local fpath="$3"
+	local cur_fs="$4"
+	[ -f "${receipt}" ] || return 1
+	awk -F '\t' -v m="${mnt}" -v p="${fpath}" -v cfs="${cur_fs}" '
+		/^# fs:/ {
+			if (index($0, m "=" cfs) > 0) fs_ok = 1
+			next
+		}
+		/^#/ || NF < 4 { next }
+		$1 == m && $2 == p {
+			if (fs_ok) { print $3, $4; found = 1; exit }
+		}
+		END { exit(found ? 0 : 1) }
+	' "${receipt}" 2>/dev/null
+}
+
+lookup_old_file_fs_bytes() {
+	local receipt="$1"
+	local mnt="$2"
+	local fpath="$3"
+	local fs_type="$4"
+	local cur_b=0 rec_line="" rec_raw="" rec_fsb=""
+	[ -f "${fpath}" ] && [ ! -L "${fpath}" ] || { printf '0\n'; return 0; }
+	cur_b=$(file_size_bytes "${fpath}")
+	if [ -f "${receipt}" ]; then
+		rec_line=$(lookup_receipt_entry "${receipt}" "${mnt}" "${fpath}" "${fs_type}" 2>/dev/null) || rec_line=""
+		if [ -n "${rec_line}" ]; then
+			rec_raw=${rec_line%% *}
+			rec_fsb=${rec_line#* }
+			if [ "${cur_b}" = "${rec_raw}" ] && [ -n "${rec_fsb}" ]; then
+				printf '%s\n' "${rec_fsb}"
+				return 0
+			fi
+		fi
+	fi
+	# File replaced/modified by user (e.g., custom upstream xray) or no receipt yet: measure this single file.
+	measure_single_file_fs_bytes "${fs_type}" "${fpath}"
+}
+
+manifest_file_mode() {
+	local dst_rel="$1"
+	case "${dst_rel}" in
+		bin/*|scripts/*|ss/ssconfig.sh|ss/websocket|ss/rules/dnsmasq.postconf|ss/postscripts/*)
+			printf '755\n'
+			;;
+		*)
+			printf '644\n'
+			;;
+	esac
+}
+
+plan_manifest_install() {
+	local pkg_dir="$1"
+	local jq_source="$2"
+	local has_curl_proxy="$3"
+	local has_sys_entropy="$4"
+	local has_socat="$5"
+	local jffs_fs="$6"
+	local jffs_leb="$7"
+	local data_fs="$8"
+	local data_leb="$9"
+	shift 9
+	local data_avail_kb="$1"
+	local data_writable="$2"
+	local plan_dir="$3"
+
+	local manifest="${pkg_dir}/.size_manifest"
+	local receipt="/koolshare/ss/.installed_sizes"
+	local jcol="" dcol=""
+	local rel dst raw_b md5 ext4_b jffs2_b ubifs_b j_b d_b
+	local bin_name fpath target_mnt target_path cur_b cur_target
+	local kept_data_bins=" " planned_data_bins=" "
+	local data_free_b=0 data_write_b=0 sim_data_kb=0
+	local jffs_free_b=0 jffs_write_b=0 max_jffs_single_b=0
+	local total_cnt=0 keep_cnt=0 write_cnt=0 obs_cnt=0
+	local line="" cur_md5="" ob="" action="" d_kb=0
+
+	[ -f "${manifest}" ] || return 1
+	rm -rf "${plan_dir}" && mkdir -p "${plan_dir}" || return 1
+	: > "${plan_dir}/candidates.tsv"
+	: > "${plan_dir}/md5_targets.list"
+	: > "${plan_dir}/md5_actual.tsv"
+	: > "${plan_dir}/plan_actions.tsv"
+	: > "${plan_dir}/obsolete_jffs.list"
+	: > "${plan_dir}/obsolete_data.list"
+	: > "${plan_dir}/planned_jffs_paths.set"
+	: > "${plan_dir}/planned_data_paths.set"
+
+	jcol=$(manifest_fs_col "${jffs_fs}")
+	dcol=$(manifest_fs_col "${data_fs}")
+
+	# 1. Filter manifest entries by hardware/system skip rules and pick fs byte columns.
+	awk -F '\t' -v jc="${jcol}" -v dc="${dcol}" \
+		-v skip_jq="$( [ "${jq_source}" = "/usr/bin/jq" ] && echo 1 || echo 0 )" \
+		-v skip_curl="${has_curl_proxy}" \
+		-v skip_haveged="${has_sys_entropy}" \
+		-v skip_uredir="${has_socat}" '
+		/^#/ || NF < 7 { next }
+		{
+			rel = $1; dst = $2
+			if (skip_jq == 1 && rel == "bin/jq") next
+			if (skip_curl == 1 && rel == "bin/curl-fancyss") next
+			if (skip_haveged == 1 && rel == "bin/haveged") next
+			if (skip_uredir == 1 && rel == "bin/uredir") next
+			print rel "\t" dst "\t" $3 "\t" $4 "\t" $(jc) "\t" $(dc)
+		}
+	' "${manifest}" > "${plan_dir}/candidates.tsv"
+
+	# 2. Batch-stat all candidate paths in ONE ls -ln + awk pass, then ONE batched md5sum!
+	awk -F '\t' '{
+		print "/koolshare/" $2
+		if (substr($1, 1, 4) == "bin/") print "/data/" substr($1, 5)
+	}' "${plan_dir}/candidates.tsv" > "${plan_dir}/stat_paths.list"
+	if [ -s "${plan_dir}/stat_paths.list" ]; then
+		xargs ls -ln < "${plan_dir}/stat_paths.list" 2>/dev/null \
+			| awk '/^-/ { sz=$5+0; p=$9; for(i=10;i<=NF;i++) p=p" "$i; print p "\t" sz }' \
+			> "${plan_dir}/actual_sizes.tsv"
+	else
+		: > "${plan_dir}/actual_sizes.tsv"
+	fi
+	awk -F '\t' '
+		NR==FNR { sz[$1] = $2; next }
+		{
+			p = "/koolshare/" $2
+			if ((p in sz) && sz[p] == $3) print p
+			if (substr($1, 1, 4) == "bin/") {
+				dp = "/data/" substr($1, 5)
+				if ((dp in sz) && sz[dp] == $3) print dp
+			}
+		}
+	' "${plan_dir}/actual_sizes.tsv" "${plan_dir}/candidates.tsv" > "${plan_dir}/md5_targets.list"
+
+	if [ -s "${plan_dir}/md5_targets.list" ]; then
+		xargs md5sum < "${plan_dir}/md5_targets.list" 2>/dev/null | awk '{m=$1; $1=""; sub(/^[ \t]+/, ""); print $0 "\t" m}' > "${plan_dir}/md5_actual.tsv"
+	fi
+
+	# 3. Decide /data offload plan (keeping unchanged /data binaries in place!).
+	if [ "${data_writable}" = "1" ] && [ -n "${data_avail_kb}" ] && [ -d /data ]; then
+		# First mark already-offloaded binaries that are UNCHANGED (0 delta!).
+		for bin_name in ${FSS_DATA_OFFLOAD_BINS}; do
+			line=$(awk -F '\t' -v r="bin/${bin_name}" '$1 == r {print; exit}' "${plan_dir}/candidates.tsv")
+			[ -n "${line}" ] || continue
+			md5=$(printf '%s' "${line}" | awk -F '\t' '{print $4}')
+			if [ -f "/data/${bin_name}" ] && [ ! -L "/data/${bin_name}" ]; then
+				cur_md5=$(awk -F '\t' -v p="/data/${bin_name}" '$1 == p {print $2; exit}' "${plan_dir}/md5_actual.tsv")
+				if [ -n "${cur_md5}" ] && [ "${cur_md5}" = "${md5}" ]; then
+					kept_data_bins="${kept_data_bins}${bin_name} "
+					planned_data_bins="${planned_data_bins}${bin_name} "
+				fi
+			fi
+		done
+
+		# Calculate reclaimable space on /data from old binaries that are NOT kept unchanged.
+		for bin_name in ${FSS_DATA_CLEANUP_BINS}; do
+			case "${kept_data_bins}" in
+				*" ${bin_name} "*) continue ;;
+			esac
+			if [ -f "/data/${bin_name}" ] && [ ! -L "/data/${bin_name}" ]; then
+				ob=$(lookup_old_file_fs_bytes "${receipt}" "data" "/data/${bin_name}" "${data_fs}")
+				data_free_b=$(awk -v a="${data_free_b}" -v b="${ob}" 'BEGIN { printf "%.0f\n", a + b }')
+			fi
+		done
+		sim_data_kb=$((data_avail_kb + $(fs_bytes_to_kb "${data_fs}" "${data_free_b}" "${data_leb}")))
+
+		# Now greedily place changed/new offload candidates onto /data using /data's real FS bytes!
+		for bin_name in ${FSS_DATA_OFFLOAD_BINS}; do
+			case "${kept_data_bins}" in
+				*" ${bin_name} "*) continue ;;
+			esac
+			line=$(awk -F '\t' -v r="bin/${bin_name}" '$1 == r {print; exit}' "${plan_dir}/candidates.tsv")
+			[ -n "${line}" ] || continue
+			d_b=$(printf '%s' "${line}" | awk -F '\t' '{print $6}')
+			d_kb=$(fs_bytes_to_kb "${data_fs}" "${d_b}" "${data_leb}")
+			if [ "${d_kb}" -gt 0 ] && [ "${d_kb}" -lt "$((sim_data_kb - 256))" ]; then
+				planned_data_bins="${planned_data_bins}${bin_name} "
+				sim_data_kb=$((sim_data_kb - d_kb))
+				data_write_b=$(awk -v a="${data_write_b}" -v b="${d_b}" 'BEGIN { printf "%.0f\n", a + b }')
+			fi
+		done
+	fi
+
+	# 4. Classify EVERY candidate entry in ONE single awk pass (0 per-file forks!).
+	: > "${plan_dir}/replaced_jffs.list"
+	awk -F '\t' \
+		-v kept_d="${kept_data_bins}" \
+		-v plan_d="${planned_data_bins}" \
+		-v out_act="${plan_dir}/plan_actions.tsv" \
+		-v out_pj="${plan_dir}/planned_jffs_paths.set" \
+		-v out_pd="${plan_dir}/planned_data_paths.set" \
+		-v out_oj="${plan_dir}/obsolete_jffs.list" \
+		-v out_rj="${plan_dir}/replaced_jffs.list" '
+		FILENAME == ARGV[1] { sz[$1] = $2; next }
+		FILENAME == ARGV[2] { md[$1] = $2; next }
+		{
+			rel = $1; dst = $2; raw_b = $3; want_md5 = $4; j_b = $5 + 0; d_b = $6 + 0
+			total_cnt++
+			target_mnt = "jffs"; target_path = "/koolshare/" dst; target_fs_b = j_b
+			if (substr(rel, 1, 4) == "bin/") {
+				bn = substr(rel, 5)
+				if (index(plan_d, " " bn " ") > 0) {
+					target_mnt = "data"; target_path = "/data/" bn; target_fs_b = d_b
+				}
+			}
+			if (target_mnt == "data") {
+				print target_path >> out_pd
+				if (index(kept_d, " " bn " ") > 0) {
+					action = "KEEP"; keep_cnt++
+				} else {
+					action = "WRITE"; write_cnt++
+				}
+				if (("/koolshare/" dst) in sz) {
+					print "/koolshare/" dst >> out_oj
+				}
+			} else {
+				print target_path >> out_pj
+				if ((target_path in sz) && (target_path in md) && md[target_path] == want_md5) {
+					action = "KEEP"; keep_cnt++
+				} else {
+					action = "WRITE"; write_cnt++
+					jffs_write_b += j_b
+					if (j_b > max_jffs_single_b) max_jffs_single_b = j_b
+					if (target_path in sz) {
+						print target_path >> out_rj
+					}
+				}
+			}
+			printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%.0f\n", target_mnt, action, rel, dst, target_path, raw_b, want_md5, target_fs_b >> out_act
+		}
+		END {
+			printf "total_cnt=%d\nkeep_cnt=%d\nwrite_cnt=%d\njffs_write_b=%.0f\nmax_jffs_single_b=%.0f\n", total_cnt+0, keep_cnt+0, write_cnt+0, jffs_write_b+0, max_jffs_single_b+0
+		}
+	' "${plan_dir}/actual_sizes.tsv" "${plan_dir}/md5_actual.tsv" "${plan_dir}/candidates.tsv" > "${plan_dir}/step4.env"
+	. "${plan_dir}/step4.env"
+
+	# Measure reclaimable bytes ONLY for the small subset of replaced files on /jffs
+	if [ -s "${plan_dir}/replaced_jffs.list" ]; then
+		while IFS= read -r fpath; do
+			[ -n "${fpath}" ] || continue
+			ob=$(lookup_old_file_fs_bytes "${receipt}" "jffs" "${fpath}" "${jffs_fs}")
+			jffs_free_b=$(awk -v a="${jffs_free_b}" -v b="${ob}" 'BEGIN { printf "%.0f\n", a + b }')
+		done < "${plan_dir}/replaced_jffs.list"
+	fi
+
+	# 5. Collect obsolete files on /jffs and /data (dropped from previous install or legacy versions).
+	if [ -f "${receipt}" ]; then
+		awk -F '\t' '
+			NR==FNR { keep[$0]=1; next }
+			/^#/ || NF < 4 { next }
+			$1 == "jffs" && !($2 in keep) { print $2 }
+		' "${plan_dir}/planned_jffs_paths.set" "${receipt}" >> "${plan_dir}/obsolete_jffs.list"
+	fi
+
+	# Also catch legacy/dropped binaries & scripts when upgrading from <= 3.6.5 (without .installed_sizes) or full->lite.
+	for fpath in \
+		/koolshare/scripts/ss_* /koolshare/webs/Module_shadowsocks* \
+		/koolshare/ss/rules/shunt /koolshare/ss/rules/gfwlist.gz /koolshare/ss/rules/chnlist.gz \
+		/koolshare/ss/rules/adslist.gz /koolshare/ss/rules/chnroute.txt /koolshare/ss/rules/chnroute6.txt \
+		/koolshare/ss/rules/apple_china.txt /koolshare/ss/rules/google_china.txt \
+		/koolshare/ss/rules/cdn_test.txt /koolshare/ss/rules/udplist.txt \
+		/koolshare/ss/rules/rotlist.txt /koolshare/ss/rules/white_list.txt \
+		/koolshare/ss/rules/black_list.txt /koolshare/ss/rules/block_list.txt \
+		/koolshare/ss/rules/rules.json.js \
+		/koolshare/ss/rules_ng2/site /koolshare/ss/rules_ng2/ip /koolshare/ss/rules_ng2/README.md \
+		/koolshare/ss/rules_ng2/dat/README.md \
+		/koolshare/bin/rss-redir /koolshare/bin/rss-tunnel /koolshare/bin/rss-local \
+		/koolshare/bin/obfs-local /koolshare/bin/dns2socks /koolshare/bin/kcptun \
+		/koolshare/bin/chinadns-ng /koolshare/bin/xray /koolshare/bin/curl-fancyss \
+		/koolshare/bin/hysteria2 /koolshare/bin/haveged /koolshare/bin/naive \
+		/koolshare/bin/anytls-zig /koolshare/bin/ipt2socks /koolshare/bin/dnsclient \
+		/koolshare/bin/smartdns /koolshare/bin/dig /koolshare/bin/speederv1 \
+		/koolshare/bin/speederv2 /koolshare/bin/udp2raw /koolshare/bin/tuic-client \
+		/koolshare/bin/v2ray /koolshare/bin/uredir /koolshare/bin/dns-ecs-forcer \
+		/koolshare/bin/dns2tcp /koolshare/bin/sslocal /koolshare/bin/httping \
+		/koolshare/bin/v2ray-plugin /koolshare/bin/trojan /koolshare/bin/haproxy \
+		/koolshare/bin/dohclient /koolshare/bin/dohclient-cache /koolshare/bin/v2ctl \
+		/koolshare/bin/dnsmasq /koolshare/bin/Pcap_DNSProxy /koolshare/bin/cdns \
+		/koolshare/bin/chinadns /koolshare/bin/chinadns1 /koolshare/bin/https_dns_proxy \
+		/koolshare/bin/pdu /koolshare/bin/koolgame /koolshare/bin/dnscrypt-proxy \
+		/koolshare/bin/resolveip /koolshare/bin/ss-redir /koolshare/bin/ss-tunnel \
+		/koolshare/bin/ss-local /koolshare/bin/client_linux_arm* \
+		/koolshare/res/all.png /koolshare/res/gfw.png /koolshare/res/chn.png \
+		/koolshare/res/game.png /koolshare/res/shadowsocks.css /koolshare/res/arrow-up.gif
+	do
+		[ -e "${fpath}" ] || [ -L "${fpath}" ] || continue
+		case "${fpath}" in
+			/koolshare/bin/sponge|/koolshare/bin/isutf8|/koolshare/bin/jq|/koolshare/bin/rss-tunnel|/koolshare/ss/postscripts/P*)
+				continue
+				;;
+			/koolshare/bin/curl-fancyss)
+				[ "${has_curl_proxy}" = "1" ] && [ -L "${fpath}" ] && continue
+				;;
+		esac
+		printf '%s\n' "${fpath}"
+	done | awk -v out_oj="${plan_dir}/obsolete_jffs.list" '
+		NR==FNR { keep[$0]=1; next }
+		!($0 in keep) { print $0 }
+	' "${plan_dir}/planned_jffs_paths.set" - | while IFS= read -r fpath; do
+		if [ -L "${fpath}" ]; then
+			cur_target=$(readlink "${fpath}" 2>/dev/null || true)
+			if [ -n "${cur_target}" ] && grep -qxF "${cur_target}" "${plan_dir}/planned_data_paths.set" 2>/dev/null; then
+				continue
+			fi
+		fi
+		printf '%s\n' "${fpath}" >> "${plan_dir}/obsolete_jffs.list"
+	done
+	# If system jq or system curl is selected, any old regular file on /koolshare/bin/jq or curl-fancyss is reclaimable!
+	[ "${jq_source}" = "/usr/bin/jq" ] && [ -f "/koolshare/bin/jq" ] && [ ! -L "/koolshare/bin/jq" ] && printf '/koolshare/bin/jq\n' >> "${plan_dir}/obsolete_jffs.list"
+	[ "${has_curl_proxy}" = "1" ] && [ -f "/koolshare/bin/curl-fancyss" ] && [ ! -L "/koolshare/bin/curl-fancyss" ] && printf '/koolshare/bin/curl-fancyss\n' >> "${plan_dir}/obsolete_jffs.list"
+
+	# Deduplicate obsolete_jffs.list and sum reclaimable bytes
+	if [ -s "${plan_dir}/obsolete_jffs.list" ]; then
+		sort -u "${plan_dir}/obsolete_jffs.list" > "${plan_dir}/obsolete_jffs.list.u"
+		mv -f "${plan_dir}/obsolete_jffs.list.u" "${plan_dir}/obsolete_jffs.list"
+		while IFS= read -r fpath; do
+			[ -n "${fpath}" ] || continue
+			obs_cnt=$((obs_cnt + 1))
+			if [ -f "${fpath}" ] && [ ! -L "${fpath}" ]; then
+				ob=$(lookup_old_file_fs_bytes "${receipt}" "jffs" "${fpath}" "${jffs_fs}")
+				jffs_free_b=$(awk -v a="${jffs_free_b}" -v b="${ob}" 'BEGIN { printf "%.0f\n", a + b }')
+			elif [ -d "${fpath}" ] && [ ! -L "${fpath}" ]; then
+				ob=$(measure_paths_kb "${jffs_fs}" "${fpath}")
+				jffs_free_b=$(awk -v a="${jffs_free_b}" -v b="${ob}" 'BEGIN { printf "%.0f\n", a + b * 1024 }')
+			fi
+		done < "${plan_dir}/obsolete_jffs.list"
+	fi
+
+	# Collect obsolete /data files (any file in FSS_DATA_CLEANUP_BINS not in planned_data_paths.set)
+	if [ -d /data ]; then
+		for bin_name in ${FSS_DATA_CLEANUP_BINS}; do
+			fpath="/data/${bin_name}"
+			[ -e "${fpath}" ] || continue
+			if ! grep -qxF "${fpath}" "${plan_dir}/planned_data_paths.set" 2>/dev/null; then
+				printf '%s\n' "${fpath}" >> "${plan_dir}/obsolete_data.list"
+			fi
+		done
+	fi
+
+	local jffs_write_kb jffs_free_kb jffs_net_kb jffs_max_single_kb data_write_kb data_free_kb data_net_kb
+	jffs_write_kb=$(fs_bytes_to_kb "${jffs_fs}" "${jffs_write_b}" "${jffs_leb}")
+	jffs_free_kb=$(fs_bytes_to_kb "${jffs_fs}" "${jffs_free_b}" "${jffs_leb}")
+	jffs_net_kb=$((jffs_write_kb - jffs_free_kb))
+	jffs_max_single_kb=$(fs_bytes_to_kb "${jffs_fs}" "${max_jffs_single_b}" "${jffs_leb}")
+	data_write_kb=$(fs_bytes_to_kb "${data_fs}" "${data_write_b}" "${data_leb}")
+	data_free_kb=$(fs_bytes_to_kb "${data_fs}" "${data_free_b}" "${data_leb}")
+	data_net_kb=$((data_write_kb - data_free_kb))
+
+	cat > "${plan_dir}/plan_summary.env" <<-EOF
+		PLAN_TOTAL_COUNT=${total_cnt}
+		PLAN_KEEP_COUNT=${keep_cnt}
+		PLAN_WRITE_COUNT=${write_cnt}
+		PLAN_OBSOLETE_COUNT=${obs_cnt}
+		PLAN_JFFS_WRITE_KB=${jffs_write_kb}
+		PLAN_JFFS_FREE_KB=${jffs_free_kb}
+		PLAN_JFFS_NET_KB=${jffs_net_kb}
+		PLAN_JFFS_MAX_SINGLE_KB=${jffs_max_single_kb}
+		PLAN_DATA_WRITE_KB=${data_write_kb}
+		PLAN_DATA_FREE_KB=${data_free_kb}
+		PLAN_DATA_NET_KB=${data_net_kb}
+	EOF
+	return 0
+}
+
+atomic_install_file() {
+	local src="$1"
+	local dst="$2"
+	local mode="$3"
+	local file_kb="$4"
+	local mnt_point="$5"
+	local dst_dir="${dst%/*}"
+	local dst_base="${dst##*/}"
+	local tmp_dst="${dst_dir}/.${dst_base}.fssnew.$$"
+	local cur_avail=""
+
+	[ -f "${src}" ] || return 0
+	mkdir -p "${dst_dir}" || return 1
+
+	# If replacing a symlink with a regular file, remove symlink first.
+	if [ -L "${dst}" ]; then
+		rm -f "${dst}" >/dev/null 2>&1 || true
+	elif [ -f "${dst}" ]; then
+		cur_avail=$(mount_available_kb "${mnt_point}")
+		# Adaptive fallback for tight flash (e.g. 26MB /jffs replacing 6MB xray):
+		# free old single file before staging if headroom cannot hold two copies simultaneously.
+		if [ -n "${cur_avail}" ] && [ "${cur_avail}" -le "$((file_kb + 1024))" ]; then
+			rm -f "${dst}" >/dev/null 2>&1 || true
+			sync
+		fi
+	fi
+
+	if cp -f "${src}" "${tmp_dst}"; then
+		chmod "${mode}" "${tmp_dst}" >/dev/null 2>&1 || true
+		if mv -f "${tmp_dst}" "${dst}"; then
+			return 0
+		fi
+	fi
+	rm -f "${tmp_dst}" >/dev/null 2>&1 || true
+	return 1
+}
+
+write_installed_sizes_receipt() {
+	local plan_dir="$1"
+	local jffs_fs="$2"
+	local data_fs="$3"
+	local receipt="/koolshare/ss/.installed_sizes"
+	local tmp_receipt="/koolshare/ss/.installed_sizes.fssnew.$$"
+	local mnt action rel dst tpath raw_b md5 fs_b
+
+	mkdir -p /koolshare/ss || return 1
+	{
+		printf '# format=1\n'
+		printf '# fs: jffs=%s data=%s\n' "${jffs_fs}" "${data_fs}"
+		while IFS="$(printf '\t')" read -r mnt action rel dst tpath raw_b md5 fs_b; do
+			[ -n "${tpath}" ] || continue
+			printf '%s\t%s\t%s\t%s\n' "${mnt}" "${tpath}" "${raw_b}" "${fs_b}"
+		done < "${plan_dir}/plan_actions.tsv"
+	} > "${tmp_receipt}" && mv -f "${tmp_receipt}" "${receipt}"
+}
+
 measure_paths_kb() {
 	local fs_type="$1"
 	shift
@@ -1778,26 +2306,66 @@ install_now(){
 	}
 
 	# Non-destructive pre-flight JFFS space check before stopping plugin or deleting old files.
-	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_HAS_CURL_PROXY=0 PRE_HAS_SYS_ENTROPY=0 PRE_DATA_AVAL="" PRE_DATA_FS_TYPE="" PRE_DATA_RECLAIM=0 PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
+	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_JFFS_LEB=126976 PRE_HAS_CURL_PROXY=0 PRE_HAS_SYS_ENTROPY=0 PRE_HAS_SOCAT=0
+	local PRE_DATA_AVAL="" PRE_DATA_FS_TYPE="" PRE_DATA_LEB=126976 PRE_DATA_WRITABLE=0 PRE_DATA_RECLAIM=0 PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
+	local USE_MANIFEST_INSTALL=0 PLAN_DIR="/tmp/fss_install_plan.$$" PLAN_MARGIN_KB=1024
 	PRE_SPACE_AVAL=$(mount_available_kb /jffs)
 	if [ -z "${PRE_SPACE_AVAL}" ];then
 		echo_date "无法读取/jffs挂载点的可用空间，退出安装！"
 		exit_install 1
 	fi
 	PRE_JFFS_FS_TYPE=$(mount | awk '$3 == "/jffs" {print $5; exit}')
+	[ -n "${PRE_JFFS_FS_TYPE}" ] || PRE_JFFS_FS_TYPE="unknown"
+	[ "${PRE_JFFS_FS_TYPE}" = "ubifs" ] && PRE_JFFS_LEB=$(get_ubi_leb_size /jffs)
 	[ -n "$(curl -V 2>/dev/null | grep -Eo proxy)" ] && PRE_HAS_CURL_PROXY=1
 	system_has_entropy_daemon && PRE_HAS_SYS_ENTROPY=1
+	[ -n "$(which socat 2>/dev/null)" ] && PRE_HAS_SOCAT=1
 	PRE_DATA_AVAL=$(mount_available_kb /data)
 	if [ -n "${PRE_DATA_AVAL}" ];then
 		PRE_DATA_FS_TYPE=$(mount | awk '$3 == "/data" {print $5; exit}')
-		PRE_DATA_RECLAIM=$(estimate_reclaimable_data_kb "${PRE_DATA_FS_TYPE}")
-		PRE_DATA_AVAL=$((PRE_DATA_AVAL + PRE_DATA_RECLAIM))
+		[ -n "${PRE_DATA_FS_TYPE}" ] || PRE_DATA_FS_TYPE="unknown"
+		[ "${PRE_DATA_FS_TYPE}" = "ubifs" ] && PRE_DATA_LEB=$(get_ubi_leb_size /data)
+		check_device "/data" && PRE_DATA_WRITABLE=1
 	fi
-	PRE_SPACE_RECLAIM=$(estimate_reclaimable_jffs_kb "${PRE_JFFS_FS_TYPE}")
-	PRE_SPACE_NEED=$(estimate_candidate_jffs_need_kb "${PRE_JFFS_FS_TYPE}" "${DIR}" "${jq_source}" "${PRE_HAS_CURL_PROXY}" "${PRE_DATA_AVAL}" "${PRE_HAS_SYS_ENTROPY}")
-	if [ "$((PRE_SPACE_AVAL + PRE_SPACE_RECLAIM))" -le "${PRE_SPACE_NEED}" ];then
-		echo_date "当前/jffs可用${PRE_SPACE_AVAL}KB（可释放旧插件约${PRE_SPACE_RECLAIM}KB），预计需要约${PRE_SPACE_NEED}KB，空间不足，保留现有配置与文件并退出安装！"
-		exit_install 1
+
+	if [ -f "${DIR}/.size_manifest" ] && plan_manifest_install \
+		"${DIR}" "${jq_source}" "${PRE_HAS_CURL_PROXY}" "${PRE_HAS_SYS_ENTROPY}" "${PRE_HAS_SOCAT}" \
+		"${PRE_JFFS_FS_TYPE}" "${PRE_JFFS_LEB}" "${PRE_DATA_FS_TYPE:-ext4}" "${PRE_DATA_LEB}" \
+		"${PRE_DATA_AVAL}" "${PRE_DATA_WRITABLE}" "${PLAN_DIR}"; then
+		USE_MANIFEST_INSTALL=1
+		. "${PLAN_DIR}/plan_summary.env"
+		if [ "${PLAN_JFFS_WRITE_KB}" -eq 0 ];then
+			PLAN_MARGIN_KB=0
+		elif [ "${PLAN_JFFS_WRITE_KB}" -lt 1024 ];then
+			PLAN_MARGIN_KB=512
+		else
+			PLAN_MARGIN_KB=1024
+		fi
+		# If space looks tight, clean safe temp logs (/jffs/syslog.log, uu.tar.gz) and re-read free space before aborting.
+		if [ "${PRE_SPACE_AVAL}" -lt "$((PLAN_JFFS_NET_KB + PLAN_MARGIN_KB))" ];then
+			cleanup_jffs_install_tmp
+			PRE_SPACE_AVAL=$(mount_available_kb /jffs)
+		fi
+		local _net_sign=""
+		[ "${PLAN_JFFS_NET_KB}" -ge 0 ] && _net_sign="+"
+		echo_date "增量核验：共${PLAN_TOTAL_COUNT}个文件（跳过未变化${PLAN_KEEP_COUNT}个，需更新${PLAN_WRITE_COUNT}个，清理废弃${PLAN_OBSOLETE_COUNT}个）"
+		echo_date "空间评估(${PRE_JFFS_FS_TYPE})：/jffs可用${PRE_SPACE_AVAL}KB，本次增量净需${_net_sign}${PLAN_JFFS_NET_KB}KB（写入${PLAN_JFFS_WRITE_KB}KB / 释放${PLAN_JFFS_FREE_KB}KB，余量${PLAN_MARGIN_KB}KB）"
+		if [ "${PRE_SPACE_AVAL}" -lt "$((PLAN_JFFS_NET_KB + PLAN_MARGIN_KB))" ];then
+			echo_date "空间不足，保留现有配置与文件并退出安装！"
+			exit_install 1
+		fi
+		echo_date "空间满足，继续增量原子安装！"
+	else
+		if [ -n "${PRE_DATA_AVAL}" ];then
+			PRE_DATA_RECLAIM=$(estimate_reclaimable_data_kb "${PRE_DATA_FS_TYPE}")
+			PRE_DATA_AVAL=$((PRE_DATA_AVAL + PRE_DATA_RECLAIM))
+		fi
+		PRE_SPACE_RECLAIM=$(estimate_reclaimable_jffs_kb "${PRE_JFFS_FS_TYPE}")
+		PRE_SPACE_NEED=$(estimate_candidate_jffs_need_kb "${PRE_JFFS_FS_TYPE}" "${DIR}" "${jq_source}" "${PRE_HAS_CURL_PROXY}" "${PRE_DATA_AVAL}" "${PRE_HAS_SYS_ENTROPY}")
+		if [ "$((PRE_SPACE_AVAL + PRE_SPACE_RECLAIM))" -le "${PRE_SPACE_NEED}" ];then
+			echo_date "当前/jffs可用${PRE_SPACE_AVAL}KB（可释放旧插件约${PRE_SPACE_RECLAIM}KB），预计需要约${PRE_SPACE_NEED}KB，空间不足，保留现有配置与文件并退出安装！"
+			exit_install 1
+		fi
 	fi
 
 	# stop first
@@ -1807,8 +2375,8 @@ install_now(){
 		sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1
 	fi
 
-	# backup some file first
-	if [ -n "$(ls /koolshare/ss/postscripts/P*.sh 2>/dev/null)" ];then
+	# backup some file first (only needed on legacy destructive cleanup)
+	if [ "${USE_MANIFEST_INSTALL}" != "1" ] && [ -n "$(ls /koolshare/ss/postscripts/P*.sh 2>/dev/null)" ];then
 		echo_date "备份触发脚本!"
 		mkdir /tmp/ss_backup
 		find /koolshare/ss/postscripts -name "P*.sh" | xargs -i mv {} -f /tmp/ss_backup
@@ -1851,87 +2419,109 @@ install_now(){
 	check_empty_node
 	cleanup_legacy_smartdns_user_configs "${OLD_VER}"
 
-	# remove some file first
-	echo_date "清理旧文件"
-	rm -rf /koolshare/ss/*
-	rm -rf /koolshare/scripts/ss_*
-	rm -rf /koolshare/webs/Module_shadowsocks*
-	rm -rf /koolshare/bin/rss-redir
-	rm -rf /koolshare/bin/rss-tunnel
-	rm -rf /koolshare/bin/rss-local
-	rm -rf /koolshare/bin/obfs-local
-	rm -rf /koolshare/bin/dns2socks
-	rm -rf /koolshare/bin/kcptun
-	rm -rf /koolshare/bin/chinadns-ng
-	rm -rf /koolshare/bin/xray
-	rm -rf /koolshare/bin/curl-fancyss
-	rm -rf /koolshare/bin/hysteria2
-	rm -rf /koolshare/bin/haveged
-	rm -rf /koolshare/bin/naive
-	rm -rf /koolshare/bin/anytls-zig
-	rm -rf /koolshare/bin/ipt2socks
-	rm -rf /koolshare/bin/dnsclient
-	rm -rf /koolshare/bin/smartdns
-	rm -rf /koolshare/res/icon-shadowsocks.png
-	rm -rf /koolshare/res/arrow-down.gif
-	rm -rf /koolshare/res/arrow-up.gif
-	rm -rf /koolshare/res/ss-menu.js
-	rm -f /koolshare/res/ss-admin.js /koolshare/res/ss-xdrive.js
-	rm -rf /koolshare/res/qrcode.js
-	rm -rf /koolshare/res/tablednd.js
-	rm -rf /koolshare/res/shadowsocks.css
-	rm -rf /koolshare/res/fancyss.css
-	find /koolshare/init.d/ -name "*shadowsocks.sh" | xargs rm -rf
-	find /koolshare/init.d/ -name "*socks5.sh" | xargs rm -rf
-	# optional file maybe exist should be removed, but no need remove on install/upgrade
+	# remove old/obsolete files
+	if [ "${USE_MANIFEST_INSTALL}" = "1" ];then
+		# Incremental mode: remove only obsolete/deprecated files and stale temp files; keep all unchanged files intact!
+		if [ -s "${PLAN_DIR}/obsolete_jffs.list" ] || [ -s "${PLAN_DIR}/obsolete_data.list" ];then
+			echo_date "清理已废弃旧文件..."
+			if [ -s "${PLAN_DIR}/obsolete_jffs.list" ];then
+				while IFS= read -r _obs_p; do
+					[ -n "${_obs_p}" ] || continue
+					rm -rf "${_obs_p}" >/dev/null 2>&1 || true
+				done < "${PLAN_DIR}/obsolete_jffs.list"
+			fi
+			if [ -s "${PLAN_DIR}/obsolete_data.list" ];then
+				while IFS= read -r _obs_d; do
+					[ -n "${_obs_d}" ] || continue
+					rm -rf "${_obs_d}" >/dev/null 2>&1 || true
+				done < "${PLAN_DIR}/obsolete_data.list"
+			fi
+		fi
+		# Clean any leftover atomic staging temp files from an interrupted previous install
+		rm -f /koolshare/bin/.*.fssnew.* /koolshare/scripts/.*.fssnew.* /koolshare/webs/.*.fssnew.* \
+			/koolshare/res/.*.fssnew.* /koolshare/ss/.*.fssnew.* /koolshare/ss/rules/.*.fssnew.* \
+			/koolshare/ss/rules_ng2/dat/.*.fssnew.* /koolshare/ss/rules_ng2/meta/.*.fssnew.* \
+			/data/.*.fssnew.* >/dev/null 2>&1 || true
+		find /koolshare/init.d/ -name "*shadowsocks.sh" -o -name "*socks5.sh" 2>/dev/null | xargs rm -rf >/dev/null 2>&1 || true
+	else
+		echo_date "清理旧文件"
+		rm -rf /koolshare/ss/*
+		rm -rf /koolshare/scripts/ss_*
+		rm -rf /koolshare/webs/Module_shadowsocks*
+		rm -rf /koolshare/bin/rss-redir
+		rm -rf /koolshare/bin/rss-tunnel
+		rm -rf /koolshare/bin/rss-local
+		rm -rf /koolshare/bin/obfs-local
+		rm -rf /koolshare/bin/dns2socks
+		rm -rf /koolshare/bin/kcptun
+		rm -rf /koolshare/bin/chinadns-ng
+		rm -rf /koolshare/bin/xray
+		rm -rf /koolshare/bin/curl-fancyss
+		rm -rf /koolshare/bin/hysteria2
+		rm -rf /koolshare/bin/haveged
+		rm -rf /koolshare/bin/naive
+		rm -rf /koolshare/bin/anytls-zig
+		rm -rf /koolshare/bin/ipt2socks
+		rm -rf /koolshare/bin/dnsclient
+		rm -rf /koolshare/bin/smartdns
+		rm -rf /koolshare/res/icon-shadowsocks.png
+		rm -rf /koolshare/res/arrow-down.gif
+		rm -rf /koolshare/res/arrow-up.gif
+		rm -rf /koolshare/res/ss-menu.js
+		rm -f /koolshare/res/ss-admin.js /koolshare/res/ss-xdrive.js
+		rm -rf /koolshare/res/qrcode.js
+		rm -rf /koolshare/res/tablednd.js
+		rm -rf /koolshare/res/shadowsocks.css
+		rm -rf /koolshare/res/fancyss.css
+		find /koolshare/init.d/ -name "*shadowsocks.sh" | xargs rm -rf
+		find /koolshare/init.d/ -name "*socks5.sh" | xargs rm -rf
+		# optional file maybe exist should be removed, remove on install
+		rm -rf /koolshare/bin/dig
+		rm -rf /koolshare/bin/speederv1
+		rm -rf /koolshare/bin/speederv2
+		rm -rf /koolshare/bin/udp2raw
+		rm -rf /koolshare/bin/tuic-client
 
-
-	# optional file maybe exist should be removed, remove on install
-	rm -rf /koolshare/bin/dig
-	rm -rf /koolshare/bin/speederv1
-	rm -rf /koolshare/bin/speederv2
-	rm -rf /koolshare/bin/udp2raw
-	rm -rf /koolshare/bin/tuic-client
-
-	# some file may exist in /data
-	if [ -d "/data" ];then
-		local _old_data_bin=""
-		for _old_data_bin in ${FSS_DATA_CLEANUP_BINS}; do
-			rm -rf "/data/${_old_data_bin}" >/dev/null 2>&1
-		done
+		# some file may exist in /data
+		if [ -d "/data" ];then
+			local _old_data_bin=""
+			for _old_data_bin in ${FSS_DATA_CLEANUP_BINS}; do
+				rm -rf "/data/${_old_data_bin}" >/dev/null 2>&1
+			done
+		fi
+		
+		# legacy files should be removed
+		rm -rf /koolshare/bin/v2ray
+		rm -rf /koolshare/bin/uredir
+		rm -rf /koolshare/bin/dns-ecs-forcer
+		rm -rf /koolshare/bin/dns2tcp
+		rm -rf /koolshare/bin/sslocal
+		rm -rf /koolshare/bin/httping
+		rm -rf /koolshare/bin/v2ray-plugin
+		rm -rf /koolshare/bin/trojan
+		rm -rf /koolshare/bin/haproxy
+		rm -rf /koolshare/bin/dohclient
+		rm -rf /koolshare/bin/dohclient-cache
+		rm -rf /koolshare/bin/v2ctl
+		rm -rf /koolshare/bin/dnsmasq
+		rm -rf /koolshare/bin/Pcap_DNSProxy
+		rm -rf /koolshare/bin/client_linux_arm*
+		rm -rf /koolshare/bin/cdns
+		rm -rf /koolshare/bin/chinadns
+		rm -rf /koolshare/bin/chinadns1
+		rm -rf /koolshare/bin/https_dns_proxy
+		rm -rf /koolshare/bin/pdu
+		rm -rf /koolshare/bin/koolgame
+		rm -rf /koolshare/bin/dnscrypt-proxy
+		rm -rf /koolshare/bin/resolveip
+		rm -rf /koolshare/bin/ss-redir
+		rm -rf /koolshare/bin/ss-tunnel
+		rm -rf /koolshare/bin/ss-local
+		rm -rf /koolshare/res/all.png
+		rm -rf /koolshare/res/gfw.png
+		rm -rf /koolshare/res/chn.png
+		rm -rf /koolshare/res/game.png
 	fi
-	
-	# legacy files should be removed
-	rm -rf /koolshare/bin/v2ray
-	rm -rf /koolshare/bin/uredir
-	rm -rf /koolshare/bin/dns-ecs-forcer
-	rm -rf /koolshare/bin/dns2tcp
-	rm -rf /koolshare/bin/sslocal
-	rm -rf /koolshare/bin/httping
-	rm -rf /koolshare/bin/v2ray-plugin
-	rm -rf /koolshare/bin/trojan
-	rm -rf /koolshare/bin/haproxy
-	rm -rf /koolshare/bin/dohclient
-	rm -rf /koolshare/bin/dohclient-cache
-	rm -rf /koolshare/bin/v2ctl
-	rm -rf /koolshare/bin/dnsmasq
-	rm -rf /koolshare/bin/Pcap_DNSProxy
-	rm -rf /koolshare/bin/client_linux_arm*
-	rm -rf /koolshare/bin/cdns
-	rm -rf /koolshare/bin/chinadns
-	rm -rf /koolshare/bin/chinadns1
-	rm -rf /koolshare/bin/https_dns_proxy
-	rm -rf /koolshare/bin/pdu
-	rm -rf /koolshare/bin/koolgame
-	rm -rf /koolshare/bin/dnscrypt-proxy
-	rm -rf /koolshare/bin/resolveip
-	rm -rf /koolshare/bin/ss-redir
-	rm -rf /koolshare/bin/ss-tunnel
-	rm -rf /koolshare/bin/ss-local
-	rm -rf /koolshare/res/all.png
-	rm -rf /koolshare/res/gfw.png
-	rm -rf /koolshare/res/chn.png
-	rm -rf /koolshare/res/game.png
 
 	# these file maybe used by others plugin, do not remove
 	# rm -rf /koolshare/bin/sponge >/dev/null 2>&1
@@ -1989,122 +2579,183 @@ install_now(){
 
 	prepare_websocketd_package
 
-	# 将一些较大的二进制文件安装到/data分区，以节约jffs分区空间
-	# 1. 卸载的时候记得删除/data分区内的二进制
-	# 2. 打包的时候应该用/data分区内的二进制
-	# 3. 更新二进制的时候应该检测/koolshare/bin下的是否为软连接，是的话应该更新真实位置的二进制
-	local SPACE_DATA_AVAL1
-	SPACE_DATA_AVAL1=$(mount_available_kb /data)
-	if [ -n "${SPACE_DATA_AVAL1}" ] && check_device "/data";then
-		# 检测data分区剩余空间
-		echo_date "检测/data分区剩余空间..."
-		echo_date "/data分区剩余空间为：${SPACE_DATA_AVAL1}KB"
-		local _BINS="${FSS_DATA_OFFLOAD_BINS}"
-		for _BIN in ${_BINS}
-		do
-			if [ -f "/tmp/shadowsocks/bin/${_BIN}" ];then
-				SPACE_DATA_AVAL1=$(mount_available_kb /data)
-				[ -n "${SPACE_DATA_AVAL1}" ] || break
-				local SPACE_DATA_AVAL2=$((${SPACE_DATA_AVAL1} - 256))
-				local BIN_SIZE=$(du /tmp/shadowsocks/bin/${_BIN} | awk '{print $1}')
-				if [ "${BIN_SIZE}" -lt "${SPACE_DATA_AVAL2}" ];then
-					echo_date "将${_BIN}安装到/data分区..."
-					mv /tmp/shadowsocks/bin/${_BIN} /data/
-					chmod +x /data/${_BIN} 
-					ln -sf /data/${_BIN} /koolshare/bin/${_BIN}
+	if [ "${USE_MANIFEST_INSTALL}" = "1" ];then
+		# Manifest-driven incremental & atomic install (zero tar -cz, skips unchanged files)
+		prepare_websocketd_for_copy
+		echo_date "开始增量原子更新文件（跳过未变化${PLAN_KEEP_COUNT}个，更新${PLAN_WRITE_COUNT}个）..."
+		: > "${PLAN_DIR}/installed_actual.tsv"
+		local _m_mnt _m_act _m_rel _m_dst _m_tpath _m_rawb _m_md5 _m_fsb _m_fkb _m_mode _m_bin _m_written=0 _m_jfb=""
+		while IFS="$(printf '\t')" read -r _m_mnt _m_act _m_rel _m_dst _m_tpath _m_rawb _m_md5 _m_fsb; do
+			[ -n "${_m_rel}" ] || continue
+			if [ "${_m_mnt}" = "data" ];then
+				_m_bin="${_m_rel#bin/}"
+				if [ "${_m_act}" = "KEEP" ];then
+					[ -L "/koolshare/bin/${_m_bin}" ] || ln -sf "/data/${_m_bin}" "/koolshare/bin/${_m_bin}"
+					printf 'data\t/data/%s\t%s\t%s\n' "${_m_bin}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
+				else
+					_m_fkb=$(fs_bytes_to_kb "${PRE_DATA_FS_TYPE:-ubifs}" "${_m_fsb}" "${PRE_DATA_LEB}")
+					echo_date "将${_m_bin}原子更新到/data分区..."
+					if atomic_install_file "${DIR}/${_m_rel}" "/data/${_m_bin}" "755" "${_m_fkb}" "/data"; then
+						ln -sf "/data/${_m_bin}" "/koolshare/bin/${_m_bin}"
+						printf 'data\t/data/%s\t%s\t%s\n' "${_m_bin}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
+						_m_written=$((_m_written + 1))
+					else
+						# Fallback to /jffs if /data write failed unexpectedly
+						echo_date "⚠️ /data分区写入${_m_bin}失败，回退安装到/jffs..."
+						_m_jfb=$(awk -F '\t' -v r="${_m_rel}" '$1 == r {print $5; exit}' "${PLAN_DIR}/candidates.tsv")
+						[ -n "${_m_jfb}" ] || _m_jfb="${_m_fsb}"
+						_m_fkb=$(fs_bytes_to_kb "${PRE_JFFS_FS_TYPE}" "${_m_jfb}" "${PRE_JFFS_LEB}")
+						atomic_install_file "${DIR}/${_m_rel}" "/koolshare/${_m_dst}" "755" "${_m_fkb}" "/jffs" || exit_install 1
+						printf 'jffs\t/koolshare/%s\t%s\t%s\n' "${_m_dst}" "${_m_rawb}" "${_m_jfb}" >> "${PLAN_DIR}/installed_actual.tsv"
+						_m_written=$((_m_written + 1))
+					fi
 				fi
-				sync
+			else
+				if [ "${_m_act}" = "KEEP" ];then
+					printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
+					continue
+				fi
+				# Deferred self-update websocketd was already moved out of ${DIR}/bin/websocketd
+				if [ ! -f "${DIR}/${_m_rel}" ];then
+					printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
+					continue
+				fi
+				_m_fkb=$(fs_bytes_to_kb "${PRE_JFFS_FS_TYPE}" "${_m_fsb}" "${PRE_JFFS_LEB}")
+				_m_mode=$(manifest_file_mode "${_m_dst}")
+				atomic_install_file "${DIR}/${_m_rel}" "${_m_tpath}" "${_m_mode}" "${_m_fkb}" "/jffs" || {
+					echo_date "写入文件失败：${_m_tpath}，退出安装！"
+					exit_install 1
+				}
+				printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
+				_m_written=$((_m_written + 1))
 			fi
-		done
-	fi
+		done < "${PLAN_DIR}/plan_actions.tsv"
+		echo_date "增量原子更新完成（实际写入${_m_written}个文件，保留未变化${PLAN_KEEP_COUNT}个）。"
 
-	# 检测jffs储存空间是否足够
-	echo_date "检测jffs分区剩余空间..."
-
-	SPACE_AVAL=$(mount_available_kb /jffs)
-	if [ -z "${SPACE_AVAL}" ];then
-		echo_date "无法读取/jffs挂载点的可用空间，退出安装！"
-		exit_install 1
-	fi
-	JFFS_FS_TYPE=$(mount | awk '$3 == "/jffs" {print $5; exit}')
-	SPACE_TREE_NEED=$(du -s /tmp/shadowsocks 2>/dev/null | awk '{print $1}')
-	cd /tmp
-	tar -cz -f /tmp/test_size.tar.gz shadowsocks/
-	if [ -f "/tmp/test_size.tar.gz" ];then
-		SPACE_PACK_NEED=$(du -s /tmp/test_size.tar.gz | awk '{print $1}')
-		rm -rf /tmp/test_size.tar.gz
+		sync_pkg_meta_runtime /koolshare/webs/Module_shadowsocks.asp
+		local _LAYJS_MD5=$(md5sum /koolshare/res/layer/layer.js 2>/dev/null | awk '{print $1}')
+		if [ -f "/koolshare/res/layer/layer.js" -a "${_LAYJS_MD5}" == "9d72838d6f33e45f058cc1fa00b7a5c7" -a -f "${DIR}/res/layer.js" ];then
+			atomic_install_file "${DIR}/res/layer.js" "/koolshare/res/layer/layer.js" "644" "32" "/jffs" || true
+		fi
+		# Atomically write receipt from actually installed partition/path records
+		local _tmp_rcp="/koolshare/ss/.installed_sizes.fssnew.$$"
+		{
+			printf '# format=1\n'
+			printf '# fs: jffs=%s data=%s\n' "${PRE_JFFS_FS_TYPE}" "${PRE_DATA_FS_TYPE:-none}"
+			cat "${PLAN_DIR}/installed_actual.tsv"
+		} > "${_tmp_rcp}" && mv -f "${_tmp_rcp}" /koolshare/ss/.installed_sizes
+		rm -rf "${PLAN_DIR}" >/dev/null 2>&1 || true
+		sync
 	else
-		SPACE_PACK_NEED=""
+		# Legacy fallback when .size_manifest is absent
+		local SPACE_DATA_AVAL1
+		SPACE_DATA_AVAL1=$(mount_available_kb /data)
+		if [ -n "${SPACE_DATA_AVAL1}" ] && check_device "/data";then
+			echo_date "检测/data分区剩余空间..."
+			echo_date "/data分区剩余空间为：${SPACE_DATA_AVAL1}KB"
+			local _BINS="${FSS_DATA_OFFLOAD_BINS}"
+			for _BIN in ${_BINS}
+			do
+				if [ -f "/tmp/shadowsocks/bin/${_BIN}" ];then
+					SPACE_DATA_AVAL1=$(mount_available_kb /data)
+					[ -n "${SPACE_DATA_AVAL1}" ] || break
+					local SPACE_DATA_AVAL2=$((${SPACE_DATA_AVAL1} - 256))
+					local BIN_SIZE=$(du /tmp/shadowsocks/bin/${_BIN} | awk '{print $1}')
+					if [ "${BIN_SIZE}" -lt "${SPACE_DATA_AVAL2}" ];then
+						echo_date "将${_BIN}安装到/data分区..."
+						mv /tmp/shadowsocks/bin/${_BIN} /data/
+						chmod +x /data/${_BIN} 
+						ln -sf /data/${_BIN} /koolshare/bin/${_BIN}
+					fi
+					sync
+				fi
+			done
+		fi
+
+		echo_date "检测jffs分区剩余空间..."
+		SPACE_AVAL=$(mount_available_kb /jffs)
+		if [ -z "${SPACE_AVAL}" ];then
+			echo_date "无法读取/jffs挂载点的可用空间，退出安装！"
+			exit_install 1
+		fi
+		JFFS_FS_TYPE=$(mount | awk '$3 == "/jffs" {print $5; exit}')
+		SPACE_TREE_NEED=$(du -s /tmp/shadowsocks 2>/dev/null | awk '{print $1}')
+		cd /tmp
+		tar -cz -f /tmp/test_size.tar.gz shadowsocks/
+		if [ -f "/tmp/test_size.tar.gz" ];then
+			SPACE_PACK_NEED=$(du -s /tmp/test_size.tar.gz | awk '{print $1}')
+			rm -rf /tmp/test_size.tar.gz
+		else
+			SPACE_PACK_NEED=""
+		fi
+		[ -n "${SPACE_TREE_NEED}" ] || SPACE_TREE_NEED=0
+		[ -n "${SPACE_PACK_NEED}" ] || SPACE_PACK_NEED=${SPACE_TREE_NEED}
+		case "${JFFS_FS_TYPE}" in
+			ext2|ext3|ext4)
+				SPACE_NEED=${SPACE_TREE_NEED}
+				SPACE_BASIS="候选文件夹占用"
+				;;
+			*)
+				SPACE_NEED=${SPACE_PACK_NEED}
+				SPACE_BASIS="候选包大小"
+				;;
+		esac
+		SPACE_MARGIN=$((SPACE_NEED / 10))
+		[ "${SPACE_MARGIN}" -lt "2048" ] && SPACE_MARGIN=2048
+		SPACE_NEED=$((SPACE_NEED + SPACE_MARGIN))
+		[ -n "${JFFS_FS_TYPE}" ] || JFFS_FS_TYPE="unknown"
+		echo_date "当前jffs分区(${JFFS_FS_TYPE})剩余${SPACE_AVAL}KB"
+		echo_date "插件安装预计需要约${SPACE_NEED}KB（${SPACE_BASIS}+动态余量${SPACE_MARGIN}KB）"
+		if [ "${SPACE_AVAL}" -gt "${SPACE_NEED}" ];then
+			echo_date "空间满足，继续安装！"
+		else
+			echo_date "空间不足，退出安装！"
+			exit_install 1
+		fi
+
+		echo_date "开始复制文件！"
+		cd /tmp	
+
+		rm -rf /koolshare/ss/rules/shunt \
+			/koolshare/ss/rules/gfwlist.gz /koolshare/ss/rules/chnlist.gz /koolshare/ss/rules/adslist.gz \
+			/koolshare/ss/rules/chnroute.txt /koolshare/ss/rules/chnroute6.txt \
+			/koolshare/ss/rules/apple_china.txt /koolshare/ss/rules/google_china.txt \
+			/koolshare/ss/rules/cdn_test.txt /koolshare/ss/rules/udplist.txt \
+			/koolshare/ss/rules/rotlist.txt /koolshare/ss/rules/white_list.txt \
+			/koolshare/ss/rules/black_list.txt /koolshare/ss/rules/block_list.txt \
+			/koolshare/ss/rules/rules.json.js \
+			/koolshare/ss/rules_ng2/site /koolshare/ss/rules_ng2/ip /koolshare/ss/rules_ng2/README.md \
+			/koolshare/ss/rules_ng2/dat/README.md >/dev/null 2>&1
+
+		echo_date "复制相关二进制文件！此步时间可能较长！"
+		prepare_websocketd_for_copy
+		cp -rf /tmp/shadowsocks/bin/* /koolshare/bin/
+		
+		echo_date "复制相关的脚本文件！"
+		cp -rf /tmp/shadowsocks/ss /koolshare/
+		cp -rf /tmp/shadowsocks/scripts/* /koolshare/scripts/
+		cp -rf /tmp/shadowsocks/install.sh /koolshare/scripts/ss_install.sh
+		cp -rf /tmp/shadowsocks/uninstall.sh /koolshare/scripts/uninstall_shadowsocks.sh
+		
+		echo_date "复制相关的网页文件！"
+		cp -rf /tmp/shadowsocks/webs/* /koolshare/webs/
+		sync_pkg_meta_runtime /tmp/shadowsocks/webs/Module_shadowsocks.asp
+		local _LAYJS_MD5=$(md5sum /koolshare/res/layer/layer.js | awk '{print $1}')
+		if [ -f "/koolshare/res/layer/layer.js" -a "${_LAYJS_MD5}" == "9d72838d6f33e45f058cc1fa00b7a5c7" ];then
+			mv -f /tmp/shadowsocks/res/layer.js /koolshare/res/layer/
+		else
+			rm /tmp/shadowsocks/res/layer.js >/dev/null 2>&1
+		fi
+		cp -rf /tmp/shadowsocks/res/* /koolshare/res/
+		sync
+
+		# Permissions
+		echo_date "为新安装文件赋予执行权限..."
+		chmod 755 /koolshare/ss/rules/* >/dev/null 2>&1
+		chmod 755 /koolshare/ss/* >/dev/null 2>&1
+		chmod 755 /koolshare/scripts/ss* >/dev/null 2>&1
+		chmod 755 /koolshare/bin/* >/dev/null 2>&1
 	fi
-	[ -n "${SPACE_TREE_NEED}" ] || SPACE_TREE_NEED=0
-	[ -n "${SPACE_PACK_NEED}" ] || SPACE_PACK_NEED=${SPACE_TREE_NEED}
-	case "${JFFS_FS_TYPE}" in
-		ext2|ext3|ext4)
-			SPACE_NEED=${SPACE_TREE_NEED}
-			SPACE_BASIS="候选文件夹占用"
-			;;
-		*)
-			SPACE_NEED=${SPACE_PACK_NEED}
-			SPACE_BASIS="候选包大小"
-			;;
-	esac
-	SPACE_MARGIN=$((SPACE_NEED / 10))
-	[ "${SPACE_MARGIN}" -lt "2048" ] && SPACE_MARGIN=2048
-	SPACE_NEED=$((SPACE_NEED + SPACE_MARGIN))
-	[ -n "${JFFS_FS_TYPE}" ] || JFFS_FS_TYPE="unknown"
-	echo_date "当前jffs分区(${JFFS_FS_TYPE})剩余${SPACE_AVAL}KB"
-	echo_date "插件安装预计需要约${SPACE_NEED}KB（${SPACE_BASIS}+动态余量${SPACE_MARGIN}KB）"
-	if [ "${SPACE_AVAL}" -gt "${SPACE_NEED}" ];then
-		echo_date "空间满足，继续安装！"
-	else
-		echo_date "空间不足，退出安装！"
-		exit_install 1
-	fi
-
-	# isntall file
-	echo_date "开始复制文件！"
-	cd /tmp	
-
-	# Clean up legacy rules_ng files and rules_ng2 plaintext source mirrors before copying to free JFFS space
-	rm -rf /koolshare/ss/rules/shunt \
-		/koolshare/ss/rules/gfwlist.gz /koolshare/ss/rules/chnlist.gz /koolshare/ss/rules/adslist.gz \
-		/koolshare/ss/rules/chnroute.txt /koolshare/ss/rules/chnroute6.txt \
-		/koolshare/ss/rules/apple_china.txt /koolshare/ss/rules/google_china.txt \
-		/koolshare/ss/rules/cdn_test.txt /koolshare/ss/rules/udplist.txt \
-		/koolshare/ss/rules/rotlist.txt /koolshare/ss/rules/white_list.txt \
-		/koolshare/ss/rules/black_list.txt /koolshare/ss/rules/block_list.txt \
-		/koolshare/ss/rules/rules.json.js \
-		/koolshare/ss/rules_ng2/site /koolshare/ss/rules_ng2/ip /koolshare/ss/rules_ng2/README.md \
-		/koolshare/ss/rules_ng2/dat/README.md >/dev/null 2>&1
-
-	echo_date "复制相关二进制文件！此步时间可能较长！"
-	prepare_websocketd_for_copy
-	cp -rf /tmp/shadowsocks/bin/* /koolshare/bin/
-	
-	echo_date "复制相关的脚本文件！"
-	cp -rf /tmp/shadowsocks/ss /koolshare/
-	cp -rf /tmp/shadowsocks/scripts/* /koolshare/scripts/
-	cp -rf /tmp/shadowsocks/install.sh /koolshare/scripts/ss_install.sh
-	cp -rf /tmp/shadowsocks/uninstall.sh /koolshare/scripts/uninstall_shadowsocks.sh
-	
-	echo_date "复制相关的网页文件！"
-	cp -rf /tmp/shadowsocks/webs/* /koolshare/webs/
-	sync_pkg_meta_runtime /tmp/shadowsocks/webs/Module_shadowsocks.asp
-	local _LAYJS_MD5=$(md5sum /koolshare/res/layer/layer.js | awk '{print $1}')
-	if [ -f "/koolshare/res/layer/layer.js" -a "${_LAYJS_MD5}" == "9d72838d6f33e45f058cc1fa00b7a5c7" ];then
-		mv -f /tmp/shadowsocks/res/layer.js /koolshare/res/layer/
-	else
-		rm /tmp/shadowsocks/res/layer.js >/dev/null 2>&1
-	fi
-	cp -rf /tmp/shadowsocks/res/* /koolshare/res/
-	sync
-
-	# Permissions
-	echo_date "为新安装文件赋予执行权限..."
-	chmod 755 /koolshare/ss/rules/* >/dev/null 2>&1
-	chmod 755 /koolshare/ss/* >/dev/null 2>&1
-	chmod 755 /koolshare/scripts/ss* >/dev/null 2>&1
-	chmod 755 /koolshare/bin/* >/dev/null 2>&1
 	
 	# intall different UI
 	set_skin

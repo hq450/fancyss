@@ -501,6 +501,9 @@ gen_folder(){
 	else
 		mv -f ./shadowsocks/res/icon-shadowsocks_debug.png ./shadowsocks/res/icon-shadowsocks.png
 	fi
+
+	# Generate precomputed per-file size/md5 manifest for fast incremental & atomic install.sh
+	python3 "${CURR_PATH}/scripts/generate_size_manifest.py" "${CURR_PATH}/shadowsocks" "${CURR_PATH}/shadowsocks/.size_manifest" || exit 1
 }
 
 write_archive() (
