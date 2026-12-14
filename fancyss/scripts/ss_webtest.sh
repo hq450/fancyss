@@ -609,15 +609,15 @@ wt_exclude_static_retired_from_groups() {
 	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || wt_prepare_node_cache >/dev/null 2>&1 || true
 	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || return 0
 	[ -s "${TMP2}/nodes_index.txt" ] || return 0
-	# Only scan type 03 / 04 JSON files (0ms if user has no VMess/VLESS nodes)
-	cand_files=$(awk -F '|' -v nd="${WT_NODE_CACHE_DIR}" '($2 == "03" || $2 == "04") && $1 != "" { print nd "/" $1 ".json" }' "${TMP2}/nodes_index.txt" 2>/dev/null)
+	# Scan type 03 / 04 / 05 / 08 JSON files (VMess / VLESS / Trojan / Hysteria2)
+	cand_files=$(awk -F '|' -v nd="${WT_NODE_CACHE_DIR}" '($2 == "03" || $2 == "04" || $2 == "05" || $2 == "08") && $1 != "" { print nd "/" $1 ".json" }' "${TMP2}/nodes_index.txt" 2>/dev/null)
 	[ -n "${cand_files}" ] || return 0
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
 	rm -f "${skip_ids}" >/dev/null 2>&1
-	"${jq_bin}" -r "${FSS_XRAY_RETIRED_JQ}"'
+	printf '%s\n' "${cand_files}" | xargs "${jq_bin}" -r "${FSS_XRAY_RETIRED_JQ}"'
 		select(retired_transport)
 		| ((._id // "") | tostring)
-	' ${cand_files} 2>/dev/null | awk 'NF && !seen[$0]++ { print }' > "${skip_ids}" || : > "${skip_ids}"
+	' 2>/dev/null | awk 'NF && !seen[$0]++ { print }' > "${skip_ids}" || : > "${skip_ids}"
 	[ -s "${skip_ids}" ] || {
 		rm -f "${skip_ids}" >/dev/null 2>&1
 		return 0
@@ -3144,7 +3144,7 @@ wt_build_nodes_index() {
 	do
 		[ -z "${node_id}" ] && continue
 		local type="$(wt_node_get type "${node_id}")" retired=""
-		case "$type" in 3|4) wt_retired_form "$node_id" "$type" && retired="|retired" ;; esac
+		case "$type" in 3|4|5|8) wt_retired_form "$node_id" "$type" && retired="|retired" ;; esac
 		printf "%s|%02d|%s|%s%s\n" \
 			"${node_id}" \
 			"$type" \
