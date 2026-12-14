@@ -5230,12 +5230,42 @@ test_12_tc(){
 	rm -rf ${TMP2}/wt-tuic "${hooks_dir}"
 }
 
+wt_record_anytls_start_error() {
+	local err_file="$1"
+	local batch_pid="${2:-}"
+	local out_log="/tmp/upload/webtest_anytls_err.log"
+	local ts="" summary=""
+
+	ts="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'unknown')"
+	if [ -f "${err_file}" ] && [ -s "${err_file}" ]; then
+		summary="$(head -n 20 "${err_file}" 2>/dev/null | sed -E \
+			-e 's/=> [^ ]+/=> [REDACTED]/g' \
+			-e 's/sni=[^ ]+/sni=[REDACTED]/g' \
+			-e 's/password=[^ ]+/password=[REDACTED]/g' \
+			-e 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+/[REDACTED]/g' \
+			| grep -E 'error:|panic:|Segmentation|Killed|Illegal|not found' | head -n 5)"
+		[ -n "${summary}" ] || summary="$(head -n 3 "${err_file}" 2>/dev/null | sed -E \
+			-e 's/=> [^ ]+/=> [REDACTED]/g' \
+			-e 's/sni=[^ ]+/sni=[REDACTED]/g' \
+			-e 's/password=[^ ]+/password=[REDACTED]/g')"
+	fi
+	[ -n "${summary}" ] || summary="wt-anytls-zig exited before listener became ready (no stderr output)"
+	{
+		printf '[%s] wt-anytls-zig startup failed (pid=%s)\n' "${ts}" "${batch_pid:-unknown}"
+		printf '%s\n' "${summary}"
+	} >> "${out_log}" 2>/dev/null || true
+	if [ -f "${out_log}" ]; then
+		tail -n 60 "${out_log}" > "${out_log}.tmp.$$" 2>/dev/null && mv -f "${out_log}.tmp.$$" "${out_log}" 2>/dev/null || rm -f "${out_log}.tmp.$$" 2>/dev/null
+	fi
+}
+
 wt_cleanup_anytls_batch_runtime() {
 	local batch_pid="$1"
 	local mark="${2:-09}"
 	local hooks_dir="${TMP2}/hooks_${mark}"
 	local batch_tsv="${TMP2}/conf/anytls_batch_${mark}.tsv"
 	local batch_json="${TMP2}/conf/anytls_batch_${mark}.json"
+	local batch_err="${TMP2}/conf/anytls_batch_${mark}.err"
 	local batch_pid_file="${TMP2}/pids/anytls_batch_${mark}_anytls.pid"
 
 	if [ -n "${batch_pid}" ]; then
@@ -5243,7 +5273,7 @@ wt_cleanup_anytls_batch_runtime() {
 		wait "${batch_pid}" >/dev/null 2>&1 || true
 	fi
 	killall wt-anytls-zig >/dev/null 2>&1 || true
-	rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}" "${batch_pid_file}" "${TMP2}/wt-anytls-zig" >/dev/null 2>&1
+	rm -rf "${hooks_dir}" "${batch_tsv}" "${batch_json}" "${batch_err}" "${batch_pid_file}" "${TMP2}/wt-anytls-zig" >/dev/null 2>&1
 }
 
 wt_prepare_anytls_batch_runtime() {
@@ -5563,8 +5593,10 @@ test_unified_xray_anytls_group() {
 		wt_run_xray "${TMP2}/wt-xray" run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
 		xray_pid=$!
 	fi
+	local at_err_file="${TMP2}/conf/anytls_batch_09.err"
 	if [ -n "${at_json}" ] && [ -s "${at_json}" ]; then
-		"${TMP2}/wt-anytls-zig" -c "${at_json}" >/dev/null 2>&1 &
+		rm -f "${at_err_file}" >/dev/null 2>&1
+		"${TMP2}/wt-anytls-zig" -c "${at_json}" >"${at_err_file}" 2>&1 &
 		at_pid=$!
 		printf '%s\n' "${at_pid}" > "${at_pid_file}"
 	fi
@@ -5574,6 +5606,7 @@ test_unified_xray_anytls_group() {
 		if wt_wait_anytls_batch_ready "${at_pid}" "${at_last_port}"; then
 			at_ready=1
 		else
+			wt_record_anytls_start_error "${at_err_file}" "${at_pid}"
 			[ -s "${at_nodes}" ] && wt_mark_failed_from_nodes_file "${at_nodes}"
 			wt_cleanup_anytls_batch_runtime "${at_pid}" "09"
 			at_pid=""
@@ -5688,14 +5721,20 @@ test_13_at(){
 	last_port="${at_info##*|}"
 
 	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
+	local batch_err="${TMP2}/conf/anytls_batch_${mark}.err"
+	rm -f "${batch_err}" >/dev/null 2>&1
 	ln -sf /koolshare/bin/anytls-zig "${TMP2}/wt-anytls-zig"
-	"${TMP2}/wt-anytls-zig" -c "${batch_json}" >/dev/null 2>&1 &
+	"${TMP2}/wt-anytls-zig" -c "${batch_json}" >"${batch_err}" 2>&1 &
 	batch_pid=$!
 	printf '%s\n' "${batch_pid}" > "${batch_pid_file}"
 
-	if wt_wait_anytls_batch_ready "${batch_pid}" "${last_port}" && wt_try_webtest_tool_targets_batch "${targets_file}" "${mark}" "${max_threads}"; then
-		wt_cleanup_anytls_batch_runtime "${batch_pid}" "${mark}"
-		return 0
+	if wt_wait_anytls_batch_ready "${batch_pid}" "${last_port}"; then
+		if wt_try_webtest_tool_targets_batch "${targets_file}" "${mark}" "${max_threads}"; then
+			wt_cleanup_anytls_batch_runtime "${batch_pid}" "${mark}"
+			return 0
+		fi
+	else
+		wt_record_anytls_start_error "${batch_err}" "${batch_pid}"
 	fi
 
 	wt_mark_failed_from_nodes_file "${valid_nodes_file}"
