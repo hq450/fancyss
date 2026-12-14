@@ -1584,6 +1584,64 @@ sub_validate_downloaded_payload(){
 	return $?
 }
 
+sub_filter_xray_retired_nodes(){
+	local src_file="$1"
+	local mode="${2:-subscribe}"
+	local keep_file="${src_file}.xray_ok.$$"
+	local skip_file="${src_file}.xray_skip.$$"
+	local skip_cnt=0 shown=0 xver="" nname="" nreason="" jq_bin=""
+
+	[ -f "${src_file}" ] && [ -s "${src_file}" ] || return 0
+	[ -n "${FSS_XRAY_RETIRED_JQ:-}" ] || return 0
+	jq_bin="$(fss_pick_jq_bin 2>/dev/null)" || jq_bin="jq"
+	# Fast single jq pass over JSONL: emit tab-separated "skip\tname\treason" or "keep\tjson"
+	"${jq_bin}" -rc "${FSS_XRAY_RETIRED_JQ}"'
+		retired_reason as $r
+		| if $r != "" then
+			"SKIP\t" + ((.name // ._id // "未命名节点") | tostring | gsub("[\r\n\t]+"; " ")) + "\t" + $r
+		  else
+			"KEEP\t" + tojson
+		  end
+	' "${src_file}" 2>/dev/null | awk -F '\t' -v kf="${keep_file}" -v sf="${skip_file}" '
+		$1 == "KEEP" { print substr($0, 6) > kf; next }
+		$1 == "SKIP" { print $2 "\t" $3 > sf; next }
+	' || {
+		rm -f "${keep_file}" "${skip_file}"
+		return 0
+	}
+	[ -s "${skip_file}" ] || {
+		rm -f "${keep_file}" "${skip_file}"
+		return 0
+	}
+	skip_cnt=$(wc -l < "${skip_file}" | tr -d ' ')
+	[ -x "/koolshare/bin/xray" ] && xver=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
+	echo_date "⚠️检测到 ${skip_cnt} 个节点使用了当前 Xray-core${xver:+（${xver}）}不再支持的配置，将自动忽略不写入："
+	while IFS="$(printf '\t')" read -r nname nreason
+	do
+		[ -n "${nname}" ] || continue
+		shown=$((shown + 1))
+		if [ "${shown}" -le 5 ]; then
+			echo_date "  ⛔跳过节点【${nname}】：${nreason}"
+		fi
+	done < "${skip_file}"
+	if [ "${skip_cnt}" -gt 5 ]; then
+		echo_date "  …其余 $((skip_cnt - 5)) 个不兼容节点已折叠显示（共跳过 ${skip_cnt} 个）。"
+	fi
+	echo_date "💡说明：以上跳过系 Xray-core 新版上游移除不安全或已淘汰的协议/参数所致，并非 fancyss 插件问题；请联系机场或升级服务器端配置（避免使用公网明文 VLESS、旧版 h2/quic/xtls 或 allowInsecure 等不安全配置）。"
+	rm -f "${skip_file}"
+	if [ -s "${keep_file}" ]; then
+		mv -f "${keep_file}" "${src_file}"
+		return 0
+	fi
+	rm -f "${keep_file}" "${src_file}"
+	if [ "${mode}" = "offline" ]; then
+		echo_date "⚠️本次导入的所有节点均不被当前 Xray-core 支持，未写入任何节点。"
+	else
+		echo_date "⚠️本次订阅中没有当前 Xray-core 支持的可用节点，已放弃写入以保留现有配置。"
+	fi
+	return 2
+}
+
 sub_filter_fancyss_jsonl_file(){
 	local src_file="$1"
 	local out_file="$2"
@@ -8313,6 +8371,11 @@ get_online_rule_now(){
 		done < "${shell_input}"
 	fi
 	echo_date "-------------------------------------------------------------------"
+	sub_filter_xray_retired_nodes "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "subscribe"
+	if [ "$?" = "2" ]; then
+		SUB_LAST_DOWNLOAD_ERROR="订阅节点均不被新版 Xray-core 支持"
+		return 1
+	fi
 	local ONLINE_GROUP=$(sub_resolve_online_group_label "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "${DOMAIN_NAME}" "${SUB_PAYLOAD_KIND}" "${SUB_DOWNLOAD_FILENAME}")
 	SUB_LAST_ONLINE_GROUP="${ONLINE_GROUP}"
 	local RAW_ONLINE_GROUP=$(get_group_label_from_file "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" "${DOMAIN_NAME}")
@@ -8763,7 +8826,8 @@ start_offline_update() {
 	dbus remove ss_base64_links
 	echo_date "-------------------------------------------------------------------"
 	if [ -f "${DIR}/offline_node_new.txt" ];then
-		sub_filter_offline_duplicate_nodes "${DIR}/offline_node_new.txt"
+		sub_filter_xray_retired_nodes "${DIR}/offline_node_new.txt" "offline" || true
+		[ -f "${DIR}/offline_node_new.txt" ] && sub_filter_offline_duplicate_nodes "${DIR}/offline_node_new.txt"
 		[ -f "${DIR}/offline_node_new.txt" ] && echo_date "ℹ️离线节点解析完毕，开始写入节点..."
 		SUB_FAST_APPEND=1
 		SUB_FAST_APPEND_REUSE=0

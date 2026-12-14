@@ -67,14 +67,44 @@ FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="/tmp/ss_node_domains_airport_dns.txt"
 FSS_NODE_DIRECT_CACHE_META_FILE="/koolshare/configs/fancyss/node_direct_domains.meta"
 FSS_NODE_JSON_CACHE_DIR="/koolshare/configs/fancyss/node_json_cache"
 FSS_NODE_JSON_CACHE_META_FILE="/koolshare/configs/fancyss/node_json_cache.meta"
-# Optional fifth column in the node index keeps obsolete transports out of shared Xray workers.
-FSS_XRAY_RETIRED_JQ='def retired_transport:
-	(.type | tostring) as $t | (if $t=="4" then "xray_" else "v2ray_" end) as $p
-	| (.[$p+"network"] // "") as $net
-	| ($t=="3" or $t=="4") and ((.[$p+"use_json"] // "0" | tostring) != "1")
-	and ((["h2","h3","http","quic"] | index($net)) != null
-		or ($net=="kcp" and ((.[$p+"kcp_seed"] // "")!="" or ((.[$p+"headtype_kcp"] // "") as $h | $h!="" and $h!="none")))
-		or ($t=="4" and (.xray_network_security=="xtls" or ((.xray_flow // "") as $f | (["","xtls-rprx-vision","xtls-rprx-vision-udp443"] | index($f))==null))));'
+# Unified Xray-core retired / prohibited config detection (shared by subscribe, webtest, and startup).
+FSS_XRAY_RETIRED_JQ='def is_private_xray_host($raw):
+	($raw // "" | tostring | ascii_downcase | gsub("^\\[|\\]$"; "") | gsub("\\.+$"; "")) as $h
+	| if $h == "" then false
+	  elif ($h == "localhost" or $h == "::1" or ($h | test("^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)"))) then true
+	  elif (($h | contains(".")) | not) and (($h | contains(":")) | not) then true
+	  elif ($h | test("\\.(local|lan|home\\.arpa|internal|localhost)$")) then true
+	  else false end;
+def retired_reason:
+	(.type // "" | tostring) as $t
+	| (if $t=="4" then "xray_" else "v2ray_" end) as $p
+	| (.[$p+"use_json"] // "0" | tostring) as $uj
+	| (.[$p+"network"] // "" | tostring | ascii_downcase) as $net
+	| (.[$p+"network_security"] // "" | tostring | ascii_downcase) as $sec
+	| (.[$p+"headtype_kcp"] // "" | tostring | ascii_downcase) as $kcp_h
+	| (.[$p+"kcp_seed"] // "" | tostring) as $kcp_s
+	| if ($t != "3" and $t != "4") then ""
+	  elif $uj == "1" then
+		(.[$p+"json"] // "" | tostring) as $jb64
+		| (try ($jb64 | @base64d) catch "") as $jtxt
+		| if ($jtxt != "" and ($jtxt | test("\"allowInsecure\"[[:space:]]*:[[:space:]]*true"))) then
+			"自定义 JSON 中包含 allowInsecure: true（Xray-core 新版已于 2026-06-01 彻底移除 allowInsecure，请升级服务端证书或改用 pinnedPeerCertSha256）"
+		  else "" end
+	  elif (["h2","h3","http","quic"] | index($net)) != null then
+		"使用了已移除的 " + $net + " 传输协议（Xray-core 新版已移除该传输，请升级服务端配置改用 XHTTP / WS / gRPC）"
+	  elif ($net == "kcp" and ($kcp_s != "" or ($kcp_h != "" and $kcp_h != "none"))) then
+		"使用了已弃用的 mKCP seed/header 伪装参数（Xray-core 新版已忽略旧参数，需与服务端对齐 FinalMask）"
+	  elif ($t == "4" and $sec == "xtls") then
+		"使用了已移除的旧版 XTLS 安全层（Xray-core 新版已移除旧 XTLS，请升级服务端改用 TLS/REALITY + Vision）"
+	  elif ($t == "4" and ((.xray_flow // "" | tostring) as $f | (["","xtls-rprx-vision","xtls-rprx-vision-udp443"] | index($f)) == null)) then
+		"使用了已移除的旧版 VLESS 流控 " + (.xray_flow | tostring) + "（Xray-core 新版仅保留 Vision 流控）"
+	  elif ($t == "4" and $net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5" and $xp != "vmess")
+	        and ($sec == "" or $sec == "none")
+	        and ((.xray_encryption // "" | tostring | ascii_downcase) as $enc | $enc == "" or $enc == "none")
+	        and (is_private_xray_host(.server // "") | not)) then
+		"公网明文 VLESS 未开启 TLS/REALITY 且未配置 VLESS 加密（Xray-core 新版已禁止不安全的公网明文 VLESS，请开启 TLS/REALITY 或升级服务端配置）"
+	  else "" end;
+def retired_transport: (retired_reason != "");'
 FSS_NODE_JSON_INDEX_FILE="${FSS_NODE_JSON_CACHE_DIR}/nodes_index.txt"
 FSS_NODE_ENV_CACHE_DIR="/koolshare/configs/fancyss/node_env_cache"
 FSS_NODE_ENV_CACHE_META_FILE="/koolshare/configs/fancyss/node_env_cache.meta"

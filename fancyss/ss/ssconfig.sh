@@ -269,6 +269,39 @@ compare_time(){
 	fi
 }
 
+log_xray_conf_test_failure(){
+	local raw_ret="$1"
+	local hint_node_id="${2:-}"
+	local zh_reason="" tag_id="" bad_id="" bad_name="" short_raw="" xver=""
+	[ -n "${raw_ret}" ] || return 0
+	tag_id=$(printf '%s' "${raw_ret}" | sed -n 's/.*failed to build outbound config with tag proxy\([0-9][0-9]*\).*/\1/p' | head -n 1)
+	if [ -n "${tag_id}" ]; then
+		bad_id="${tag_id}"
+	elif [ -n "${hint_node_id}" ]; then
+		bad_id="${hint_node_id}"
+	else
+		bad_id="$(fss_get_current_node_id 2>/dev/null || true)"
+	fi
+	[ -n "${bad_id}" ] && bad_name="$(fss_get_node_field_plain "${bad_id}" name 2>/dev/null || true)"
+	[ -x "/koolshare/bin/xray" ] && xver=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
+	zh_reason="$(fss_explain_xray_test_error "${raw_ret}" 2>/dev/null || true)"
+	if [ -n "${zh_reason}" ]; then
+		echo_date "================================================================="
+		echo_date "⚠️ 节点配置不被新版 Xray-core${xver:+（${xver}）}支持（非 fancyss 插件故障）！"
+		[ -n "${bad_name}" ] && echo_date "问题节点：【${bad_name}】（ID: ${bad_id}）"
+		echo_date "${zh_reason}"
+		echo_date "================================================================="
+		if [ -n "${bad_id}" ]; then
+			short_raw=$(printf '%s\n' "${raw_ret}" | grep -m1 "Failed to start:" | awk '{
+				s=$0; sub(/^.*Failed to start:[ \t]*/,"",s); n=split(s,p," > "); m=p[n];
+				sub(/^infra\/conf:[ \t]*/,"",m); sub(/^app\/proxyman\/outbound:[ \t]*/,"",m);
+				gsub(/[ \t]+/," ",m); sub(/^ /,"",m); sub(/ $/,"",m); print substr(m,1,160)
+			}')
+			[ -n "${short_raw}" ] && fss_cfg_err_map_record_simple "${bad_id}" "${short_raw}"
+		fi
+	fi
+}
+
 test_xray_conf(){
 	#uset _test_ret
 	local conf=$1
@@ -4187,9 +4220,16 @@ append_hy2_finalmask(){
 }
 
 creat_vmess_json() {
-	local migration
-	if [ "${ss_basic_v2ray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_v2ray_network}" "${ss_basic_v2ray_headtype_kcp}" "${ss_basic_v2ray_kcp_seed}"); then
-		echo_date "$migration"
+	local migration cur_id="" cur_name=""
+	if [ "${ss_basic_v2ray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_v2ray_network}" "${ss_basic_v2ray_headtype_kcp}" "${ss_basic_v2ray_kcp_seed}" "" "${ss_basic_v2ray_network_security}" "3" "${ss_basic_server}"); then
+		cur_id="$(fss_get_current_node_id 2>/dev/null || true)"
+		[ -n "${cur_id}" ] && cur_name="$(fss_get_node_field_plain "${cur_id}" name 2>/dev/null || true)"
+		echo_date "================================================================="
+		echo_date "⚠️ 当前节点配置不被新版 Xray-core 支持（非 fancyss 插件故障）！"
+		[ -n "${cur_name}" ] && echo_date "问题节点：【${cur_name}】（ID: ${cur_id}）"
+		echo_date "${migration}"
+		echo_date "================================================================="
+		[ -n "${cur_id}" ] && fss_cfg_err_map_record_simple "${cur_id}" "${migration}"
 		close_in_five flag
 		return 1
 	fi
@@ -4515,6 +4555,7 @@ creat_vmess_json() {
 			;;
 		*)
 			echo_date "测试结果：${_test_ret}"
+			log_xray_conf_test_failure "${_test_ret}"
 			echo_date "${VCORE_NAME}配置文件没有通过测试，请检查设置!!!"
 			rm -rf "$VMESS_CONFIG_TEMP"
 			rm -rf "$VMESS_CONFIG_FILE"
@@ -4524,6 +4565,7 @@ creat_vmess_json() {
 		;;
 	*)
 		echo_date "测试结果：${_test_ret}"
+		log_xray_conf_test_failure "${_test_ret}"
 		echo_date "${VCORE_NAME}配置文件没有通过测试，请检查设置!!!"
 		rm -rf "$VMESS_CONFIG_TEMP"
 		rm -rf "$VMESS_CONFIG_FILE"
@@ -4695,9 +4737,16 @@ creat_xray_ss_json() {
 }
 
 creat_vless_json() {
-	local migration
-	if [ "${ss_basic_xray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_xray_network}" "${ss_basic_xray_headtype_kcp}" "${ss_basic_xray_kcp_seed}" "${ss_basic_xray_flow}" "${ss_basic_xray_network_security}"); then
-		echo_date "$migration"
+	local migration cur_id="" cur_name=""
+	if [ "${ss_basic_xray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_xray_network}" "${ss_basic_xray_headtype_kcp}" "${ss_basic_xray_kcp_seed}" "${ss_basic_xray_flow}" "${ss_basic_xray_network_security}" "4" "${ss_basic_server}" "${ss_basic_xray_encryption}"); then
+		cur_id="$(fss_get_current_node_id 2>/dev/null || true)"
+		[ -n "${cur_id}" ] && cur_name="$(fss_get_node_field_plain "${cur_id}" name 2>/dev/null || true)"
+		echo_date "================================================================="
+		echo_date "⚠️ 当前节点配置不被新版 Xray-core 支持（非 fancyss 插件故障）！"
+		[ -n "${cur_name}" ] && echo_date "问题节点：【${cur_name}】（ID: ${cur_id}）"
+		echo_date "${migration}"
+		echo_date "================================================================="
+		[ -n "${cur_id}" ] && fss_cfg_err_map_record_simple "${cur_id}" "${migration}"
 		close_in_five flag
 		return 1
 	fi
@@ -5092,6 +5141,7 @@ ${xray_user_json}
 			;;
 		*)
 			echo_date "测试结果：${_test_ret}"
+			log_xray_conf_test_failure "${_test_ret}"
 			echo_date "Xray配置文件没有通过测试，请检查设置!!!"
 			rm -rf "$VLESS_CONFIG_TEMP"
 			rm -rf "$VLESS_CONFIG_FILE"
@@ -5101,6 +5151,7 @@ ${xray_user_json}
 		;;
 	*)
 		echo_date "测试结果：${_test_ret}"
+		log_xray_conf_test_failure "${_test_ret}"
 		echo_date "Xray配置文件没有通过测试，请检查设置!!!"
 		rm -rf "$VLESS_CONFIG_TEMP"
 		rm -rf "$VLESS_CONFIG_FILE"
@@ -5156,6 +5207,7 @@ wait_async_xray_test() {
 			;;
 		*)
 			echo_date "测试结果：${_test_ret}"
+			log_xray_conf_test_failure "${_test_ret}"
 			echo_date "xray分流配置文件没有通过测试，请检查当前节点和分流规则。"
 			rm -f "${conf}"
 			close_in_five flag
@@ -5164,6 +5216,7 @@ wait_async_xray_test() {
 		;;
 	*)
 		echo_date "测试结果：${_test_ret}"
+		log_xray_conf_test_failure "${_test_ret}"
 		echo_date "xray分流配置文件没有通过测试，请检查当前节点和分流规则。"
 		rm -f "${conf}"
 		close_in_five flag
@@ -5207,6 +5260,7 @@ creat_shunt_json() {
 			;;
 		*)
 			echo_date "测试结果：${_test_ret}"
+			log_xray_conf_test_failure "${_test_ret}"
 			echo_date "xray分流配置文件没有通过测试，请检查当前节点和分流规则。"
 			rm -f "${shunt_config}"
 			close_in_five flag
@@ -5215,6 +5269,7 @@ creat_shunt_json() {
 		;;
 	*)
 		echo_date "测试结果：${_test_ret}"
+		log_xray_conf_test_failure "${_test_ret}"
 		echo_date "xray分流配置文件没有通过测试，请检查当前节点和分流规则。"
 		rm -f "${shunt_config}"
 		close_in_five flag

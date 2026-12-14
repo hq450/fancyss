@@ -2862,31 +2862,111 @@ function prepareXrayNetworkSelect(el, value) {
 		el.add(option);
 	}
 }
-function xraySettingsMigration(net, header, seed, security, flow) {
+function is_private_xray_host(rawHost) {
+	var h = $.trim(String(rawHost || "")).toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+	if (!h) return false;
+	if (h === "localhost" || h === "::1") return true;
+	if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)/.test(h)) return true;
+	if (h.indexOf(".") === -1 && h.indexOf(":") === -1) return true;
+	if (/\.(local|lan|home\.arpa|internal|localhost)$/.test(h)) return true;
+	return false;
+}
+function xraySettingsMigration(net, header, seed, security, flow, kind, server, encryption) {
 	var messages = [xrayMigrationMessage(net)];
 	if (security === "xtls" || removedXrayFlow(flow)) {
-		messages.push("旧 XTLS 安全层或流控已移除。请向服务商确认 TLS/REALITY 和 Vision 配置，或取得不启用流控的新节点。");
+		messages.push("Xray-core 新版已移除旧 XTLS 安全层或非 Vision 流控（非 fancyss 插件问题）。请升级服务端配置并改用 TLS/REALITY + Vision，或切换合规节点。");
 	}
 	if (net === "kcp" && (seed || (header || "none") !== "none")) {
-		messages.push("新版 mKCP 已忽略旧 seed 和 header。请获取服务端对应的 FinalMask 配置，清除旧字段并在 Xray 节点填写 fm。");
+		messages.push("Xray-core 新版 mKCP 已弃用旧 seed 和 header 伪装参数（非 fancyss 插件问题）。请与服务端对齐 FinalMask 配置并清除旧字段。");
 	}
-	return messages.join(" ").trim();
+	var secLow = String(security || "").toLowerCase();
+	var encLow = String(encryption || "").toLowerCase();
+	var netLow = String(net || "").toLowerCase();
+	if (kind === "xray" && netLow !== "xdrive" && (secLow === "" || secLow === "none") && (encLow === "" || encLow === "none") && server && !is_private_xray_host(server)) {
+		messages.push("Xray-core 新版本已禁止不安全的公网明文 VLESS 节点（未开启 TLS/REALITY 且未配置 VLESS 加密）。这是 Xray-core 上游安全策略，并非 fancyss 插件故障；请升级服务端开启 TLS/REALITY 或 VLESS 加密，或切换其它节点。");
+	}
+	return messages.filter(Boolean).join(" ").trim();
 }
 function xrayFormWarning(prefix, kind) {
 	var p = prefix + "_" + kind + "_";
-	if (kind === "xray" && getFieldValue(p+"network") === "xdrive") return "";
+	if (kind === "xray" && (getFieldValue(p+"network") === "xdrive" || (typeof Socks5Form !== "undefined" && Socks5Form.isActive(prefix)))) return "";
+	var srv = getFieldValue(prefix + "_server");
+	var enc = kind === "xray" ? getFieldValue(p + "encryption") : "";
 	return xraySettingsMigration(getFieldValue(p+"network"), getFieldValue(p+"headtype_kcp"), getFieldValue(p+"kcp_seed"),
-		getFieldValue(p+"network_security"), getFieldValue(p+"flow"));
+		getFieldValue(p+"network_security"), getFieldValue(p+"flow"), kind, srv, enc);
 }
 function savedXrayMigration(c) {
 	var p = c.type == "4" ? "xray_" : c.type == "3" ? "v2ray_" : "";
-	if (!p || c[p+"use_json"] == "1") return "";
-	return xraySettingsMigration(c[p+"network"], c[p+"headtype_kcp"], c[p+"kcp_seed"], c[p+"network_security"], c[p+"flow"]);
+	if (!p) return "";
+	if (c[p+"use_json"] == "1") {
+		var jb64 = String(c[p+"json"] || "");
+		if (jb64) {
+			try {
+				var jtxt = Base64.decode(jb64);
+				if (/"allowInsecure"\s*:\s*true/i.test(jtxt)) {
+					return "自定义 JSON 中包含 allowInsecure: true。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（非 fancyss 插件问题），请升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。";
+				}
+			} catch (e) {}
+		}
+		return "";
+	}
+	var kind = c.type == "4" ? "xray" : "v2ray";
+	if (kind === "xray") {
+		var xp = String(c["xray_prot"] || "").toLowerCase();
+		if (xp === "socks" || xp === "socks5" || xp === "vmess" || String(c["xray_network"] || "").toLowerCase() === "xdrive") return "";
+	}
+	return xraySettingsMigration(c[p+"network"], c[p+"headtype_kcp"], c[p+"kcp_seed"], c[p+"network_security"], c[p+"flow"], kind, c["server"], c["xray_encryption"]);
+}
+function get_live_form_cfg_err(prefix) {
+	var kind = "";
+	if (prefix === "ss_basic") {
+		var nid = resolve_node_id(E("ssconf_basic_node") ? E("ssconf_basic_node").value : "");
+		var c = nid && confs ? confs[nid] : null;
+		if (!c) return null;
+		if (String(c["type"]) === "4") kind = "xray";
+		else if (String(c["type"]) === "3") kind = "v2ray";
+		else return null;
+	} else {
+		if (save_flag === "xray" || save_flag === "vless") kind = "xray";
+		else if (save_flag === "v2ray" || save_flag === "vmess") kind = "v2ray";
+		else return null;
+	}
+	var p = prefix + "_" + kind + "_";
+	if (getFieldChecked(p + "use_json")) {
+		var rawJson = String(getFieldValue(p + "json") || "");
+		if (/"allowInsecure"\s*:\s*true/i.test(rawJson)) {
+			return {
+				state: "config_err",
+				shortText: "⚠️配置异常",
+				isStatic: true,
+				zhReason: "自定义 JSON 中包含 allowInsecure: true。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（非 fancyss 插件问题），请升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。",
+				rawErr: 'The feature "allowInsecure" has been removed'
+			};
+		}
+		return null;
+	}
+	var msg = xrayFormWarning(prefix, kind);
+	if (!msg) return null;
+	return {
+		state: "config_err",
+		shortText: "⚠️配置异常",
+		isStatic: true,
+		zhReason: msg,
+		rawErr: ""
+	};
 }
 function validateXrayOrdinaryForm(prefix, kind) {
-	if (getFieldChecked(prefix + "_" + kind + "_use_json") || (kind === "xray" && (getFieldValue(prefix + "_xray_network") === "xdrive" || (typeof Socks5Form !== "undefined" && Socks5Form.isActive(prefix))))) return true;
+	if (kind === "xray" && (getFieldValue(prefix + "_xray_network") === "xdrive" || (typeof Socks5Form !== "undefined" && Socks5Form.isActive(prefix)))) return true;
+	if (getFieldChecked(prefix + "_" + kind + "_use_json")) {
+		var rawJson = String(getFieldValue(prefix + "_" + kind + "_json") || "");
+		if (/"allowInsecure"\s*:\s*true/i.test(rawJson)) {
+			alert("无法保存/启用：自定义 JSON 中包含 allowInsecure: true。\n\n说明：Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（并非 fancyss 插件故障）。请升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。");
+			return false;
+		}
+		return true;
+	}
 	var message = xrayFormWarning(prefix, kind);
-	if (message) { alert(message); return false; }
+	if (message) { alert("当前节点配置不被新版 Xray-core 支持：\n\n" + message); return false; }
 	if (kind !== "xray") return true;
 	var fields = ["fm"];
 	if (getFieldValue(prefix + "_xray_network") === "xhttp") fields.push("xhttp_extra");
@@ -10841,7 +10921,23 @@ function getNodeCtx() {
 }
 function updateXrayFormWarnings(prefix) {
 	["xray","v2ray"].forEach(function(kind) {
-		$("#"+prefix+"_"+kind+"_migration").text(xrayFormWarning(prefix, kind));
+		$("#"+prefix+"_"+kind+"_migration").text("");
+	});
+	if (prefix === "ss_basic") {
+		render_basic_node_cfg_err_notice();
+	} else if (prefix === "ss_node_table") {
+		render_node_editor_cfg_err_notice_live();
+	}
+}
+var _cfgErrInputListenersBound = false;
+function bind_cfg_err_live_input_listeners() {
+	if (_cfgErrInputListenersBound) return;
+	_cfgErrInputListenersBound = true;
+	$("#ss_basic_server,#ss_basic_xray_encryption,#ss_basic_xray_json,#ss_basic_v2ray_json").on("input change", function() {
+		render_basic_node_cfg_err_notice();
+	});
+	$("#ss_node_table_server,#ss_node_table_xray_encryption,#ss_node_table_xray_json,#ss_node_table_v2ray_json").on("input change", function() {
+		render_node_editor_cfg_err_notice_live();
 	});
 }
 function is_node_table_shunt_supported(flag) {
@@ -14682,6 +14778,13 @@ function apply_this_ss_node(rowdata) {
 		show_shunt_node_block_layer(enable_id);
 		return false;
 	}
+	if (flag != "disconnect") {
+		var enableCfgErr = (confs && confs[enable_id]) ? get_node_cfg_err_info(enable_id, confs[enable_id]) : null;
+		if (enableCfgErr) {
+			show_cfg_err_block_layer(enable_id, enableCfgErr);
+			return false;
+		}
+	}
 	$(".activate_icon").addClass("deactivate_icon");
 	$(".activate_icon").removeClass("activate_icon");
 	if(flag == "disconnect") {
@@ -15787,10 +15890,13 @@ function translate_xray_cfg_err(rawErr) {
 	var s = $.trim(String(rawErr || ""));
 	var low = s.toLowerCase();
 	if (low.indexOf("vless without tls") !== -1 || low.indexOf("vless without") !== -1) {
-		return "Xray 新版本已禁止公网明文 VLESS 节点（未开启 TLS / Reality 且未配置 VLESS 加密），请开启加密或升级服务端配置";
+		return "Xray-core 新版本已禁止不安全的公网明文 VLESS 节点（未开启 TLS / REALITY 且未配置 VLESS 加密）。这是 Xray-core 上游安全策略而非 fancyss 插件故障，请升级服务端开启 TLS/REALITY 或更换合规节点";
+	}
+	if (low.indexOf("trojan without tls") !== -1) {
+		return "Xray-core 新版本已禁止公网明文 Trojan 节点（未开启 TLS）。这是 Xray-core 上游安全策略而非 fancyss 插件故障，请升级服务端开启 TLS";
 	}
 	if (low.indexOf("unknown cipher") !== -1 || low.indexOf("cipher method") !== -1) {
-		return "Xray 不支持当前节点的加密方式，请修改为受支持的加密方法";
+		return "Xray-core 不支持当前节点的加密方式（非 fancyss 插件故障），请修改为受支持的加密方法或升级服务端";
 	}
 	if (low.indexOf("uuid") !== -1) {
 		return "节点的 UUID 格式无效，请检查并修正 UUID";
@@ -15799,7 +15905,7 @@ function translate_xray_cfg_err(rawErr) {
 		return "Reality 参数（公钥 / ShortId / 指纹等）格式有误，请检查 Reality 配置";
 	}
 	if (low.indexOf("allowinsecure") !== -1) {
-		return "Xray 已移除 allowInsecure 参数，请改用安全证书校验配置";
+		return "Xray-core 新版本已于 2026-06-01 彻底移除不安全的 allowInsecure 参数（非 fancyss 插件故障），请升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName";
 	}
 	if (low.indexOf("port") !== -1) {
 		return "节点端口配置非法，请检查端口号（1-65535）";
@@ -15807,10 +15913,30 @@ function translate_xray_cfg_err(rawErr) {
 	if (low.indexOf("parse json") !== -1 || low.indexOf("invalid character") !== -1 || low.indexOf("unmarshal") !== -1) {
 		return "自定义 JSON 配置存在语法错误或字段类型不匹配，请检查 JSON 内容";
 	}
-	return "当前节点配置不被 Xray 核心支持，请编辑并升级节点参数";
+	return "当前节点配置不被新版 Xray-core 支持（非 fancyss 插件故障），请升级服务端或修改节点参数";
+}
+function get_static_node_cfg_err(c) {
+	if (!c) return null;
+	var msg = savedXrayMigration(c);
+	if (!msg) return null;
+	var tip = "配置异常（新版 Xray-core 不支持，非插件故障）：" + msg + "。批量测速已自动跳过，请编辑节点升级配置。";
+	return {
+		state: "config_err",
+		shortText: "⚠️配置异常",
+		isStatic: true,
+		rawErr: "",
+		zhReason: msg,
+		xver: (typeof db_fss !== "undefined" && db_fss && db_fss["fss_data_xray_ver"]) ? String(db_fss["fss_data_xray_ver"]) : "",
+		tip: tip
+	};
 }
 function get_node_cfg_err_info(nodeId, c) {
 	var nid = String(nodeId || (c && c["node"]) || "");
+	var confObj = c || (nid && typeof confs !== "undefined" && confs ? confs[nid] : null);
+	var staticInfo = get_static_node_cfg_err(confObj);
+	if (staticInfo) {
+		return staticInfo;
+	}
 	if (!nid) return null;
 	var map = get_cfg_err_map();
 	var entry = map ? map[nid] : null;
@@ -15831,10 +15957,11 @@ function get_node_cfg_err_info(nodeId, c) {
 	}
 	var rawErr = String(entry.err || "");
 	var zhReason = translate_xray_cfg_err(rawErr);
-	var tip = "配置异常（Xray 不支持）：" + zhReason + (rawErr ? ("；原始报错：" + rawErr) : "") + "。批量测速已自动跳过，点击单测可复验，编辑保存后自动清除。";
+	var tip = "配置异常（新版 Xray-core 不支持，非插件故障）：" + zhReason + (rawErr ? ("；原始报错：" + rawErr) : "") + "。批量测速已自动跳过，点击单测可复验，编辑保存后自动清除。";
 	return {
 		state: "config_err",
 		shortText: "⚠️配置异常",
+		isStatic: false,
 		rawErr: rawErr,
 		zhReason: zhReason,
 		xver: String(entry.xver || curXver || ""),
@@ -15842,11 +15969,21 @@ function get_node_cfg_err_info(nodeId, c) {
 	};
 }
 function render_cfg_err_latency_html(info) {
-	var tip = (info && info.tip) ? info.tip : "当前节点配置不被 Xray 核心支持，批量测速已跳过；请编辑节点修改配置";
+	var tip = (info && info.tip) ? info.tip : "当前节点配置不被新版 Xray-core 支持（非插件故障），批量测速已跳过；请编辑节点升级配置";
 	var label = (info && info.shortText) ? info.shortText : "⚠️配置异常";
 	return '<span style="color:#fbbf24;font-weight:600;white-space:nowrap;" title="' + htmlEscape(tip) + '">' + htmlEscape(label) + '</span>';
 }
+function build_cfg_err_notice_html(info, saveHint) {
+	if (!info) return "";
+	var html = '<span class="cfg-err-title">⚠️ 节点配置异常（新版 Xray-core' + (info.xver ? (' ' + htmlEscape(info.xver)) : '') + ' 不支持，非 fancyss 插件故障）：</span>'
+		+ htmlEscape(info.zhReason) + (saveHint ? (' ' + htmlEscape(saveHint)) : '');
+	if (info.rawErr) {
+		html += '<span class="cfg-err-raw">Xray 原始报错：' + htmlEscape(info.rawErr) + '</span>';
+	}
+	return html;
+}
 function render_node_editor_cfg_err_notice(nodeId, c) {
+	bind_cfg_err_live_input_listeners();
 	var $box = $("#node_editor_cfg_err_notice");
 	if (!$box.length) return;
 	var info = nodeId ? get_node_cfg_err_info(nodeId, c) : null;
@@ -15854,12 +15991,68 @@ function render_node_editor_cfg_err_notice(nodeId, c) {
 		$box.hide().empty();
 		return;
 	}
-	var html = '<span class="cfg-err-title">⚠️ 节点配置异常（Xray' + (info.xver ? (' ' + htmlEscape(info.xver)) : '') + ' 不支持）：</span>'
-		+ htmlEscape(info.zhReason) + '；修改配置并点击「修改」保存后将自动清除此提醒。';
-	if (info.rawErr) {
-		html += '<span class="cfg-err-raw">原始报错：' + htmlEscape(info.rawErr) + '</span>';
+	$box.html(build_cfg_err_notice_html(info, "修改配置并点击「修改」保存后将自动清除此提醒。")).show();
+}
+function render_node_editor_cfg_err_notice_live() {
+	var $box = $("#node_editor_cfg_err_notice");
+	if (!$box.length || !$("#add_fancyss_node").is(":visible")) return;
+	var liveInfo = get_live_form_cfg_err("ss_node_table");
+	if (liveInfo) {
+		$box.html(build_cfg_err_notice_html(liveInfo, "修改配置并保存后即可消除此提醒。")).show();
+		return;
 	}
-	$box.html(html).show();
+	if (typeof edit_id !== "undefined" && edit_id && E("edit_node") && E("edit_node").style.display !== "none") {
+		var map = get_cfg_err_map();
+		var entry = map ? map[String(edit_id)] : null;
+		if (entry && entry.err && !/vless without tls|http transport|quic transport|legacy xtls|allowinsecure/i.test(String(entry.err))) {
+			var rtInfo = get_node_cfg_err_info(edit_id, confs ? confs[edit_id] : null);
+			if (rtInfo) {
+				$box.html(build_cfg_err_notice_html(rtInfo, "修改配置并点击「修改」保存后将自动清除此提醒。")).show();
+				return;
+			}
+		}
+	}
+	$box.hide().empty();
+}
+function render_basic_node_cfg_err_notice() {
+	bind_cfg_err_live_input_listeners();
+	var $box = $("#basic_node_cfg_err_notice");
+	if (!$box.length) return;
+	var liveInfo = get_live_form_cfg_err("ss_basic");
+	if (liveInfo) {
+		$box.html(build_cfg_err_notice_html(liveInfo, "")).show();
+		return;
+	}
+	var nid = resolve_node_id(E("ssconf_basic_node") ? E("ssconf_basic_node").value : "");
+	var c = nid && typeof confs !== "undefined" && confs ? confs[nid] : null;
+	var info = (nid && c) ? get_node_cfg_err_info(nid, c) : null;
+	if (info && !info.isStatic) {
+		$box.html(build_cfg_err_notice_html(info, "请修改配置后点击「保存&应用」，或切换其它可用节点。")).show();
+		return;
+	}
+	$box.hide().empty();
+}
+function show_cfg_err_block_layer(nodeId, info) {
+	var c = (nodeId && typeof confs !== "undefined" && confs) ? confs[String(nodeId)] : null;
+	var name = (c && c["name"]) ? String(c["name"]) : ("节点 #" + nodeId);
+	var body = '<div style="line-height:1.65;font-size:13px;">'
+		+ '<div style="margin-bottom:6px;"><b>节点【' + htmlEscape(name) + '】无法启用</b></div>'
+		+ '<div style="color:#d97706;font-weight:600;margin-bottom:6px;">问题来源：Xray-core 新版本上游不再支持该配置，并非 fancyss 插件故障</div>'
+		+ '<div>' + htmlEscape(info.zhReason || "当前节点配置不被新版 Xray-core 支持，请升级服务端配置或切换其它节点。") + '</div>'
+		+ (info.rawErr ? ('<div style="margin-top:6px;font-size:11px;opacity:.82;font-family:monospace;">Xray 原始报错：' + htmlEscape(info.rawErr) + '</div>') : '')
+		+ '</div>';
+	if (typeof layer !== "undefined" && layer.confirm) {
+		layer.confirm(body, {
+			title: "节点配置不兼容（Xray-core）",
+			shade: 0.75,
+			btn: ["去编辑节点", "取消"]
+		}, function(idx) {
+			layer.close(idx);
+			open_node_card_editor(nodeId);
+		});
+		return;
+	}
+	alert("节点【" + name + "】无法启用（新版 Xray-core 不支持，非 fancyss 插件故障）：\n" + (info.zhReason || ""));
 }
 function build_cfg_err_map_clear_fields(nodeId) {
 	var nid = String(nodeId || "");
@@ -20767,6 +20960,7 @@ function toggleKeyMask(o, show){
 														]);
 													</script>
 												</table>
+												<div id="basic_node_cfg_err_notice" class="node-editor-cfg-err-notice" style="margin:8px 0 4px;"></div>
 											</div>
 											<div id="tablet_1" style="display: none;">
 												<div id="ss_list_table"></div>

@@ -547,16 +547,118 @@ run(){
 	env -i PATH=${PATH} "$@"
 }
 
-fss_xray_form_transport_issue(){
-	if [ "${5:-}" = xtls ]; then echo "旧 XTLS 已移除，请确认服务端的 TLS/REALITY 配置。"; return 0; fi
-	case "${4:-}" in ""|xtls-rprx-vision|xtls-rprx-vision-udp443) ;; *) echo "旧 VLESS 流控已移除，请确认服务端的 Vision 配置。"; return 0 ;; esac
-	case "$1" in
-	h2|h3|http) echo "Xray 已移除旧 HTTP 传输 $1，请向服务商确认 XHTTP stream-one 的路径和 TLS 设置。";;
-	quic) echo "Xray 已移除旧 QUIC 传输，请向服务商确认 XHTTP stream-one 和 HTTP/3 配置。";;
-	kcp) [ -n "$3" ] || [ "${2:-none}" != none ] || return 1
-		echo "新版 mKCP 忽略旧 seed/header，请与服务端对齐 FinalMask。";;
-	*) return 1 ;;
+fss_is_private_xray_host(){
+	local h="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z' | sed 's/^\[//; s/\]$//; s/\.*$//')"
+	[ -n "${h}" ] || return 1
+	case "${h}" in
+		localhost|::1|127.*|10.*|192.168.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|fc*:|fd*:|fe80:*|*.local|*.lan|*.home.arpa|*.internal|*.localhost)
+			return 0 ;;
 	esac
+	case "${h}" in
+		*.*|*:*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+
+fss_xray_form_transport_issue(){
+	local net="$1" kcp_h="$2" kcp_s="$3" flow="$4" sec="$5" ntype="${6:-}" srv="${7:-}" enc="${8:-}"
+	if [ "${sec}" = "xtls" ]; then
+		echo "Xray-core 新版已移除旧版 XTLS 安全层（非 fancyss 插件问题），请升级服务端配置并改用 TLS/REALITY + Vision。"
+		return 0
+	fi
+	case "${flow}" in
+		""|xtls-rprx-vision|xtls-rprx-vision-udp443) ;;
+		*)
+			echo "Xray-core 新版已移除旧版 VLESS 流控 ${flow}（非 fancyss 插件问题），请升级服务端配置或改用 Vision 流控。"
+			return 0 ;;
+	esac
+	case "${net}" in
+		h2|h3|http)
+			echo "Xray-core 新版已移除旧版 ${net} 传输协议（非 fancyss 插件问题），请升级服务端改用 XHTTP / WS / gRPC。"
+			return 0 ;;
+		quic)
+			echo "Xray-core 新版已移除旧版 QUIC 传输协议（非 fancyss 插件问题），请升级服务端改用 XHTTP stream-one + HTTP/3。"
+			return 0 ;;
+		kcp)
+			if [ -n "${kcp_s}" ] || [ "${kcp_h:-none}" != "none" ]; then
+				echo "Xray-core 新版 mKCP 已弃用旧 seed/header 伪装参数（非 fancyss 插件问题），请与服务端对齐 FinalMask 配置。"
+				return 0
+			fi ;;
+	esac
+	if [ "${ntype}" = "4" ] && [ "${net}" != "xdrive" ]; then
+		case "${sec}" in
+			""|none)
+				case "${enc}" in
+					""|none)
+						if ! fss_is_private_xray_host "${srv}"; then
+							echo "Xray-core 新版已禁止不安全的公网明文 VLESS 节点（未开启 TLS/REALITY 且未配置 VLESS 加密），该限制来自 Xray-core 上游安全策略而非 fancyss 插件问题，请升级服务端开启 TLS/REALITY 或更换合规节点。"
+							return 0
+						fi ;;
+				esac ;;
+		esac
+	fi
+	return 1
+}
+
+fss_explain_xray_test_error(){
+	local raw="$1"
+	local low=""
+	[ -n "${raw}" ] || return 1
+	low="$(printf '%s' "${raw}" | tr 'A-Z' 'a-z')"
+	case "${low}" in
+		*"vless without tls"*)
+			echo "原因：Xray-core 新版本已禁止公网明文 VLESS 节点（未开启 TLS/REALITY 且未配置 VLESS 加密）。这是 Xray-core 上游安全策略，并非 fancyss 插件故障；请升级服务器端开启 TLS/REALITY 或加密，或切换其它节点。"
+			return 0 ;;
+		*"trojan without tls"*)
+			echo "原因：Xray-core 新版本已禁止公网明文 Trojan 节点（未开启 TLS）。这是 Xray-core 上游安全策略，并非 fancyss 插件故障；请升级服务器端开启 TLS，或切换其它节点。"
+			return 0 ;;
+		*"allowinsecure"*)
+			echo "原因：Xray-core 新版本已于 2026-06-01 彻底移除不安全的 allowInsecure 参数。这是 Xray-core 上游变更，并非 fancyss 插件故障；请升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。"
+			return 0 ;;
+		*"http transport"*|*"quic transport"*)
+			echo "原因：Xray-core 新版本已移除旧版 HTTP(h2)/QUIC 传输协议。这是 Xray-core 上游变更，并非 fancyss 插件故障；请升级服务器端改用 XHTTP / WS / gRPC。"
+			return 0 ;;
+		*"legacy xtls"*|*"flow for trojan"*)
+			echo "原因：Xray-core 新版本已移除旧版 XTLS 或 Trojan Flow 参数。这是 Xray-core 上游变更，并非 fancyss 插件故障；请升级服务器端改用 TLS/REALITY + Vision。"
+			return 0 ;;
+		*"unknown cipher method"*)
+			echo "原因：当前节点使用了 Xray-core 不支持的 Shadowsocks 加密方式。请修改节点加密方式或升级服务器端配置。"
+			return 0 ;;
+		*"xdrive transport"*)
+			echo "原因：Xray-core 对 XDRIVE 传输有严格要求（需开启 VLESS Encryption 与 Mux，且不能配置 flow）。请按新版 Xray-core 规范修正 XDRIVE 配置。"
+			return 0 ;;
+		*"proxysettings"*|*"legacy reverse"*|*"global transport"*)
+			echo "原因：自定义 JSON 中使用了 Xray-core 新版本已移除的旧版配置字段。请按新版 Xray-core 语法升级该 JSON 配置。"
+			return 0 ;;
+	esac
+	return 1
+}
+
+fss_cfg_err_map_record_simple(){
+	local node_id="$1"
+	local raw_err="$2"
+	local jq_bin="" xver="" rev="0" raw_b64="" cur_map="{}" new_map="" clean_err=""
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
+	[ -n "${node_id}" ] || return 0
+	jq_bin="$(fss_pick_jq_bin 2>/dev/null)" || jq_bin="jq"
+	[ -x "/koolshare/bin/xray" ] && xver=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
+	rev=$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null | "${jq_bin}" -r '._rev // 0' 2>/dev/null)
+	case "${rev}" in ''|*[!0-9]*) rev="0" ;; esac
+	clean_err="$(printf '%s' "${raw_err}" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-160)"
+	[ -n "${clean_err}" ] || clean_err="xray rejected node config"
+	raw_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
+	if [ -n "${raw_b64}" ]; then
+		cur_map="$(fss_b64_decode "${raw_b64}" 2>/dev/null | "${jq_bin}" -c 'if type=="object" then . else {} end' 2>/dev/null)" || cur_map="{}"
+	fi
+	[ -n "${cur_map}" ] || cur_map="{}"
+	new_map="$(printf '%s' "${cur_map}" | "${jq_bin}" -c \
+		--arg id "${node_id}" \
+		--arg err "${clean_err}" \
+		--arg xver "${xver}" \
+		--argjson rev "${rev}" \
+		'.[$id] = {"err": $err, "xver": $xver, "rev": $rev}' 2>/dev/null)" || return 1
+	dbus set fss_data_cfg_err_map="$(fss_b64_encode "${new_map}")" >/dev/null 2>&1 || true
+	[ -n "${xver}" ] && dbus set fss_data_xray_ver="${xver}" >/dev/null 2>&1 || true
 }
 
 # Add opaque provider objects after the generated defaults have been stripped of nulls.

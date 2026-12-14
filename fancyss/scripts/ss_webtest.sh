@@ -601,6 +601,61 @@ wt_exclude_cfg_err_nodes_from_groups() {
 	rm -f "${skip_ids}" >/dev/null 2>&1
 }
 
+wt_exclude_static_retired_from_groups() {
+	local skip_file="${TMP2}/wt_skip_cfg_err.txt"
+	local skip_ids="${TMP2}/wt_skip_static_retired_ids.txt"
+	local jq_bin="" cand_files="" gf="" tmp_f=""
+	[ -n "${FSS_XRAY_RETIRED_JQ:-}" ] || return 0
+	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || wt_prepare_node_cache >/dev/null 2>&1 || true
+	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || return 0
+	[ -s "${TMP2}/nodes_index.txt" ] || return 0
+	# Only scan type 03 / 04 JSON files (0ms if user has no VMess/VLESS nodes)
+	cand_files=$(awk -F '|' -v nd="${WT_NODE_CACHE_DIR}" '($2 == "03" || $2 == "04") && $1 != "" { print nd "/" $1 ".json" }' "${TMP2}/nodes_index.txt" 2>/dev/null)
+	[ -n "${cand_files}" ] || return 0
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	rm -f "${skip_ids}" >/dev/null 2>&1
+	"${jq_bin}" -r "${FSS_XRAY_RETIRED_JQ}"'
+		select(retired_transport)
+		| ((._id // "") | tostring)
+	' ${cand_files} 2>/dev/null | awk 'NF && !seen[$0]++ { print }' > "${skip_ids}" || : > "${skip_ids}"
+	[ -s "${skip_ids}" ] || {
+		rm -f "${skip_ids}" >/dev/null 2>&1
+		return 0
+	}
+	# Cascade to chain nodes referencing any static-retired node
+	if [ -d "${WT_NODE_CACHE_DIR}" ]; then
+		local chain_files=""
+		chain_files=$(awk -F '|' -v nd="${WT_NODE_CACHE_DIR}" '$2 == "10" && $1 != "" { print nd "/" $1 ".json" }' "${TMP2}/nodes_index.txt" 2>/dev/null)
+		if [ -n "${chain_files}" ]; then
+			local bad_json=""
+			bad_json=$("${jq_bin}" -Rsc 'split("\n") | map(select(length>0)) | reduce .[] as $id ({}; .[$id]=true)' "${skip_ids}" 2>/dev/null) || bad_json="{}"
+			"${jq_bin}" -r --argjson bad "${bad_json}" '
+				select((($bad[(.chain_relay_id // "" | tostring)] // false) == true) or (($bad[(.chain_landing_id // "" | tostring)] // false) == true))
+				| ((._id // "") | tostring)
+			' ${chain_files} 2>/dev/null >> "${skip_ids}" || true
+			sort -u "${skip_ids}" -o "${skip_ids}" 2>/dev/null || true
+		fi
+	fi
+	awk '{ print $1 "\tconfig_err" }' "${skip_ids}" >> "${skip_file}"
+	sort -u "${skip_file}" -o "${skip_file}" 2>/dev/null || true
+	for gf in "${TMP2}/wt_xray_group.txt" "${TMP2}"/wt_*.txt
+	do
+		[ -f "${gf}" ] || continue
+		case "${gf}" in
+			"${TMP2}/wt_display_order.txt"|"${TMP2}/wt_skip_"*) continue ;;
+		esac
+		tmp_f="${gf}.noret.$$"
+		awk 'NR == FNR { skip[$1] = 1; next } !($1 in skip) { print }' "${skip_ids}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
+		if [ ! -s "${gf}" ]; then
+			rm -f "${gf}" >/dev/null 2>&1
+			if [ -f "${TMP2}/nodes_file_name.txt" ]; then
+				awk -v target="${gf}" '$0 != target { print }' "${TMP2}/nodes_file_name.txt" > "${TMP2}/nodes_file_name.txt.tmp.$$" 2>/dev/null && mv -f "${TMP2}/nodes_file_name.txt.tmp.$$" "${TMP2}/nodes_file_name.txt" || rm -f "${TMP2}/nodes_file_name.txt.tmp.$$" >/dev/null 2>&1
+			fi
+		fi
+	done
+	rm -f "${skip_ids}" >/dev/null 2>&1
+}
+
 wt_prune_xray_group_non_xray_like() {
 	local src_file="${TMP2}/wt_xray_group.txt"
 	local tmp_file="${src_file}.tmp.$$"
@@ -3013,8 +3068,20 @@ wt_list_group_files() {
 wt_retired_form(){
 	local n="$1" p=xray
 	[ "$2" != 3 ] || p=v2ray
-	[ "$(wt_node_get_plain "${p}_use_json" "$n")" != 1 ] || return 1
-	fss_xray_form_transport_issue "$(wt_node_get_plain "${p}_network" "$n")" "$(wt_node_get_plain "${p}_headtype_kcp" "$n")" "$(wt_node_get_plain "${p}_kcp_seed" "$n")" "$(wt_node_get_plain "${p}_flow" "$n")" "$(wt_node_get_plain "${p}_network_security" "$n")" >/dev/null
+	if [ "$(wt_node_get_plain "${p}_use_json" "$n")" = "1" ]; then
+		local jb64="$(wt_node_get_plain "${p}_json" "$n")"
+		[ -n "${jb64}" ] && fss_b64_decode "${jb64}" 2>/dev/null | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+		return 1
+	fi
+	fss_xray_form_transport_issue \
+		"$(wt_node_get_plain "${p}_network" "$n")" \
+		"$(wt_node_get_plain "${p}_headtype_kcp" "$n")" \
+		"$(wt_node_get_plain "${p}_kcp_seed" "$n")" \
+		"$(wt_node_get_plain "${p}_flow" "$n")" \
+		"$(wt_node_get_plain "${p}_network_security" "$n")" \
+		"$2" \
+		"$(wt_node_get_plain server "$n")" \
+		"$(wt_node_get_plain xray_encryption "$n")" >/dev/null
 }
 
 wt_build_nodes_index() {
@@ -4446,6 +4513,7 @@ sort_nodes(){
 			wt_exclude_pure_socks_from_groups
 			wt_exclude_broken_chains_from_groups
 			wt_exclude_cfg_err_nodes_from_groups
+			wt_exclude_static_retired_from_groups
 			return 0
 		fi
 	fi
@@ -4487,6 +4555,7 @@ sort_nodes(){
 	wt_exclude_pure_socks_from_groups
 	wt_exclude_broken_chains_from_groups
 	wt_exclude_cfg_err_nodes_from_groups
+	wt_exclude_static_retired_from_groups
 }
 
 test_nodes(){
@@ -4579,7 +4648,7 @@ test_nodes(){
 		local node_type=${node_type%%.*}
 
 		case $node_type in
-		retired) wt_mark_failed_from_nodes_file "$test_file" ;;
+		retired) wt_set_batch_state_from_file "$test_file" "config_err" "" ;;
 		00_01|00_02|00_04|00_05|03|04|05|08|09|10)
 			if [ "${unified_xg_at_done}" != "1" ]; then
 				test_unified_xray_anytls_group "${XRAY_GROUP_FILE}" "${ANYTLS_GROUP_FILE}" "${node_type}"
@@ -5838,6 +5907,9 @@ single_test_node(){
 	fi
 	case "$node_type" in 3|4) wt_retired_form "$test_node" "$node_type" && node_type=retired ;; esac
 	case ${node_type} in
+	retired)
+		wt_mark_cfg_err_result "${test_node}"
+		;;
 	0|3|4|5|8|10)
 		test_xray_group ${single_file} xg
 		;;
