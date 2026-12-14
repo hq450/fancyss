@@ -1708,7 +1708,7 @@ lookup_old_file_fs_bytes() {
 manifest_file_mode() {
 	local dst_rel="$1"
 	case "${dst_rel}" in
-		bin/*|scripts/*|ss/ssconfig.sh|ss/websocket|ss/rules/dnsmasq.postconf|ss/postscripts/*)
+		bin/*|scripts/*|ss/ssconfig.sh|ss/websocket|ss/rules/dnsmasq.postconf|ss/postscripts/*|ss/*.sh|ss/*/*.sh)
 			printf '755\n'
 			;;
 		*)
@@ -1914,8 +1914,16 @@ plan_manifest_install() {
 		awk -F '\t' '
 			NR==FNR { keep[$0]=1; next }
 			/^#/ || NF < 4 { next }
-			$1 == "jffs" && !($2 in keep) { print $2 }
+			$1 == "jffs" && !($2 in keep) {
+				if ($2 == "/koolshare/bin/sponge" || $2 == "/koolshare/bin/isutf8") next
+				print $2
+			}
 		' "${plan_dir}/planned_jffs_paths.set" "${receipt}" >> "${plan_dir}/obsolete_jffs.list"
+		awk -F '\t' '
+			NR==FNR { keep[$0]=1; next }
+			/^#/ || NF < 4 { next }
+			$1 == "data" && !($2 in keep) { print $2 }
+		' "${plan_dir}/planned_data_paths.set" "${receipt}" >> "${plan_dir}/obsolete_data.list"
 	fi
 
 	# Also catch legacy/dropped binaries & scripts when upgrading from <= 3.6.5 (without .installed_sizes) or full->lite.
@@ -2001,6 +2009,10 @@ plan_manifest_install() {
 				printf '%s\n' "${fpath}" >> "${plan_dir}/obsolete_data.list"
 			fi
 		done
+	fi
+	if [ -s "${plan_dir}/obsolete_data.list" ]; then
+		sort -u "${plan_dir}/obsolete_data.list" > "${plan_dir}/obsolete_data.list.u"
+		mv -f "${plan_dir}/obsolete_data.list.u" "${plan_dir}/obsolete_data.list"
 	fi
 
 	local jffs_write_kb jffs_free_kb jffs_net_kb jffs_max_single_kb data_write_kb data_free_kb data_net_kb
