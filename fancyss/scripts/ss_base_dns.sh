@@ -525,18 +525,30 @@ smartdns_validate_group_value() {
 	local json
 	json="$(smartdns_decode_json_value "${value}")" || return 1
 	printf '%s' "${json}" | run jq -e --arg group "${group}" '
+		def is_ip_chars: type == "string" and test("^[0-9A-Fa-f:.]+$");
+		def is_opt_ip: (. == null) or (. == "") or is_ip_chars;
+		def is_host_chars: type == "string" and test("^[A-Za-z0-9._:-]+$");
+		def is_port_ok: (. == null) or (. == "") or ((tostring | test("^[0-9]{1,5}$")) and ((tonumber) >= 1) and ((tonumber) <= 65535));
+		def is_doh_url: type == "string" and test("^https://[A-Za-z0-9._:\\[\\]-]+(/[A-Za-z0-9._~/?=&%+:@-]*)?$");
+		def is_h3_url: type == "string" and test("^h3://[A-Za-z0-9._:\\[\\]-]+(/[A-Za-z0-9._~/?=&%+:@-]*)?$");
+		def is_doq_url: type == "string" and test("^quic://[A-Za-z0-9._:\\[\\]-]+(:[0-9]{1,5})?$");
 		(.items | type == "array") and
 		(.items | length > 0) and
 		(.items | length <= 16) and
 		all(.items[];
-			(.proto == "udp" or .proto == "tcp" or .proto == "dot") and
+			(.proto == "udp" or .proto == "tcp" or .proto == "dot" or .proto == "doh" or .proto == "h3" or .proto == "doq") and
+			(.port | is_port_ok) and
+			(.host_ip | is_opt_ip) and
 			(
 				((.kind // "preset") == "isp" and
 					((.slot | tostring) == "1" or (.slot | tostring) == "2" or
 					 ($group == "chn" and .proto == "udp" and (.slot == "v6_1" or .slot == "v6_2")))) or
-				((.kind // "preset") == "preset" and (
-					((.proto == "udp" or .proto == "tcp") and ((.addr // "") != "")) or
-					(.proto == "dot" and ((.host // "") != "") and ((.host_ip // "") != ""))
+				(((.kind // "preset") == "preset" or (.kind // "preset") == "custom") and (
+					((.proto == "udp" or .proto == "tcp") and ((.addr // "") | is_ip_chars)) or
+					(.proto == "dot" and ((.host // "") | is_host_chars) and (((.kind // "preset") == "custom") or ((.host_ip // "") | is_ip_chars))) or
+					(.proto == "doh" and ((.url // "") | is_doh_url)) or
+					(.proto == "h3" and ((.url // "") | is_h3_url)) or
+					(.proto == "doq" and (((.url // "") | is_doq_url) or ((.host // "") | is_host_chars)))
 				))
 			)
 		)
@@ -566,9 +578,9 @@ smartdns_resolve_item_tsv() {
 	decoded="$(printf '%s' "${item_b64}" | base64_decode 2>/dev/null)" || return 1
 	local fields
 	local sep="$(printf '\037')"
-	fields="$(printf '%s' "${decoded}" | run jq -r --arg sep "${sep}" '[.id, .proto, (.provider // ""), (.description // ""), (.kind // "preset"), ((.slot // "") | tostring), (.addr // ""), ((.port // "") | tostring), (.host // ""), (.host_ip // ""), ((.isp // 0) | tostring), (.net // "")] | join($sep)')" || return 1
-	local id proto provider description kind slot addr port host host_ip isp net
-	IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net <<-EOF
+	fields="$(printf '%s' "${decoded}" | run jq -r --arg sep "${sep}" '[.id, .proto, (.provider // ""), (.description // ""), (.kind // "preset"), ((.slot // "") | tostring), (.addr // ""), ((.port // "") | tostring), (.host // ""), (.host_ip // ""), ((.isp // 0) | tostring), (.net // ""), (.url // "")] | join($sep)')" || return 1
+	local id proto provider description kind slot addr port host host_ip isp net url
+	IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url <<-EOF
 ${fields}
 EOF
 	if [ "${kind}" = "isp" ];then
@@ -577,22 +589,35 @@ EOF
 		port="53"
 		net="$(echo "${addr}" | grep -q ':' && echo ipv6 || echo ipv4)"
 	fi
-	if [ "${proto}" = "dot" ];then
+	case "${proto}" in
+	dot)
 		[ -n "${host}" ] || return 1
-		[ -n "${host_ip}" ] || return 1
+		if [ "${kind}" != "custom" ];then
+			[ -n "${host_ip}" ] || return 1
+		fi
 		[ -n "${port}" ] || port="853"
-	else
+		;;
+	doh|h3)
+		[ -n "${url}" ] || return 1
+		[ -n "${port}" ] || port="443"
+		;;
+	doq)
+		[ -n "${url}" ] || [ -n "${host}" ] || return 1
+		[ -n "${port}" ] || port="853"
+		;;
+	*)
 		[ -n "${addr}" ] || return 1
 		[ -n "${port}" ] || port="53"
-	fi
-	printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "${id}" "${proto}" "${provider}" "${description}" "${kind}" "${slot}" "${addr}" "${port}" "${host}" "${host_ip}" "${isp}" "${net}"
+		;;
+	esac
+	printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "${id}" "${proto}" "${provider}" "${description}" "${kind}" "${slot}" "${addr}" "${port}" "${host}" "${host_ip}" "${isp}" "${net}" "${url}"
 }
 
 smartdns_group_items_tsv() {
 	local group="$1"
 	local sep="$(printf '\037')"
 	local line=""
-	local id proto provider description kind slot addr port host host_ip isp net
+	local id proto provider description kind slot addr port host host_ip isp net url
 	local key="ss_basic_smrt_${group}_dns"
 	local value=""
 	local cache_key=""
@@ -601,7 +626,7 @@ smartdns_group_items_tsv() {
 
 	eval "value=\${${key}}"
 	[ -n "${FSS_WAN_UNIT:-}" ] || fss_wan_refresh
-	cache_key="$(printf '%s' "v2|${group}|${value}|$(smartdns_should_seed_isp_defaults)|$(smartdns_get_isp_dns_slot 1)|$(smartdns_get_isp_dns_slot 2)|${FSS_WAN_DNS6}" | md5sum | awk '{print $1}')"
+	cache_key="$(printf '%s' "v3|${group}|${value}|$(smartdns_should_seed_isp_defaults)|$(smartdns_get_isp_dns_slot 1)|$(smartdns_get_isp_dns_slot 2)|${FSS_WAN_DNS6}" | md5sum | awk '{print $1}')"
 	cache_file="/tmp/fss_smartdns_items_${cache_key}.tsv"
 	if [ -s "${cache_file}" ];then
 		cat "${cache_file}"
@@ -631,12 +656,13 @@ smartdns_group_items_tsv() {
 			text(.host),
 			text(.host_ip),
 			text(.isp // 0),
-			text(.net)
+			text(.net),
+			text(.url)
 		] | join($sep)
 	' 2>/dev/null | while IFS= read -r line || [ -n "${line}" ]
 	do
 		[ -n "${line}" ] || continue
-		IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net <<-EOF
+		IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url <<-EOF
 		${line}
 		EOF
 		if [ "${kind}" = "isp" ];then
@@ -645,15 +671,28 @@ smartdns_group_items_tsv() {
 			port="53"
 			net="$(echo "${addr}" | grep -q ':' && echo ipv6 || echo ipv4)"
 		fi
-		if [ "${proto}" = "dot" ];then
+		case "${proto}" in
+		dot)
 			[ -n "${host}" ] || continue
-			[ -n "${host_ip}" ] || continue
+			if [ "${kind}" != "custom" ];then
+				[ -n "${host_ip}" ] || continue
+			fi
 			[ -n "${port}" ] || port="853"
-		else
+			;;
+		doh|h3)
+			[ -n "${url}" ] || continue
+			[ -n "${port}" ] || port="443"
+			;;
+		doq)
+			[ -n "${url}" ] || [ -n "${host}" ] || continue
+			[ -n "${port}" ] || port="853"
+			;;
+		*)
 			[ -n "${addr}" ] || continue
 			[ -n "${port}" ] || port="53"
-		fi
-		printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "${id}" "${proto}" "${provider}" "${description}" "${kind}" "${slot}" "${addr}" "${port}" "${host}" "${host_ip}" "${isp}" "${net}"
+			;;
+		esac
+		printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "${id}" "${proto}" "${provider}" "${description}" "${kind}" "${slot}" "${addr}" "${port}" "${host}" "${host_ip}" "${isp}" "${net}" "${url}"
 	done > "${tmp_file}"
 	if [ -s "${tmp_file}" ];then
 		mv -f "${tmp_file}" "${cache_file}"
@@ -667,7 +706,7 @@ smartdns_iter_gfw_udp_relays() {
 	local idx=0
 	local item_line
 	local sep="$(printf '\037')"
-	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net
+	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
 	do
 		[ "${proto}" = "udp" ] || continue
 		idx=$((idx + 1))
@@ -676,6 +715,22 @@ smartdns_iter_gfw_udp_relays() {
 	done <<-EOF
 $(smartdns_group_items_tsv gfw)
 EOF
+}
+
+smartdns_gfw_has_udp_based_dns() {
+	local sep="$(printf '\037')"
+	local id proto provider description kind slot addr port host host_ip isp net url
+	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
+	do
+		case "${proto}" in
+		udp|h3|doq)
+			return 0
+			;;
+		esac
+	done <<-EOF
+$(smartdns_group_items_tsv gfw)
+EOF
+	return 1
 }
 
 smartdns_ensure_dns_groups() {

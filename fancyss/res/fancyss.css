@@ -959,65 +959,11 @@ body .layui-layer-lan .layui-layer-btn {text-align:center}
 	padding: 4px 0;
 }
 
-.smartdns-dns-select {
-	margin: 0 0 0 2px;
-	min-width: 320px;
-	max-width: 320px;
-	text-align: left;
-	text-align-last: left;
-}
-
-.smartdns-add-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 24px !important;
-	min-width: 24px;
-	height: 24px;
-	padding: 0 !important;
-	border-radius: 6px !important;
-	border: 1px solid rgba(255, 255, 255, 0.18) !important;
-	background: linear-gradient(135deg, rgba(54, 125, 204, 0.96) 0%, rgba(28, 90, 173, 0.98) 100%) !important;
-	color: #ffffff !important;
-	vertical-align: middle;
-}
-
-.smartdns-add-icon {
-	position: relative;
-	display: inline-block;
-	width: 12px;
-	height: 12px;
-	color: #ffffff !important;
-	background: transparent !important;
-	background-color: transparent !important;
-	background-image: none !important;
-}
-
-.smartdns-add-icon:before,
-.smartdns-add-icon:after {
-	content: "";
-	position: absolute;
-	left: 50%;
-	top: 50%;
-	background: #ffffff !important;
-	border-radius: 2px;
-	transform: translate(-50%, -50%);
-}
-
-.smartdns-add-icon:before {
-	width: 12px;
-	height: 2px;
-}
-
-.smartdns-add-icon:after {
-	width: 2px;
-	height: 12px;
-}
-
 .smartdns-chip {
 	position: relative;
 	display: inline-flex;
 	align-items: center;
+	gap: 5px;
 	max-width: 100%;
 	padding: 4px 7px;
 	border-radius: 5px;
@@ -1033,6 +979,13 @@ body .layui-layer-lan .layui-layer-btn {text-align:center}
 .smartdns-chip-isp {
 	border-color: rgba(255, 196, 70, 0.48);
 	background: linear-gradient(135deg, rgba(96, 74, 20, 0.94) 0%, rgba(58, 43, 9, 0.98) 100%);
+}
+
+.smartdns-chip-star {
+	color: #fcd34d;
+	font-size: 11px;
+	line-height: 1;
+	flex: none;
 }
 
 .smartdns-chip-label {

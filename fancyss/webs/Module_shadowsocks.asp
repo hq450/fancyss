@@ -544,6 +544,142 @@ body .smrt-cache-layer .layui-layer-content{box-sizing:border-box;max-height:cal
 body .smrt-cache-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border-color:rgba(56,189,248,0.5) !important;color:#fff !important;font-weight:700 !important;}
 body .smrt-cache-layer .layui-layer-btn .layui-layer-btn1{background:rgba(255,255,255,0.08) !important;border-color:rgba(255,255,255,0.18) !important;color:#e2e8f0 !important;}
 body .smrt-cache-layer .layui-layer-btn .layui-layer-btn2{background:rgba(255,255,255,0.05) !important;border-color:rgba(255,255,255,0.15) !important;color:#cbd5e1 !important;}
+/* SmartDNS pseudo-select & custom DNS manager */
+.smrt-ptag{display:inline-flex;align-items:center;justify-content:center;padding:1px 5px;border-radius:3px;font-size:10px;font-weight:700;letter-spacing:.2px;line-height:1.35;flex:none;text-transform:uppercase;background-image:none !important;}
+#app[skin] .smrt-ptag.is-udp,.smrt-ptag.is-udp{background:rgba(56,189,248,0.18) !important;color:#7dd3fc !important;border:1px solid rgba(56,189,248,0.38) !important;}
+#app[skin] .smrt-ptag.is-tcp,.smrt-ptag.is-tcp{background:rgba(129,140,248,0.18) !important;color:#a5b4fc !important;border:1px solid rgba(129,140,248,0.38) !important;}
+#app[skin] .smrt-ptag.is-dot,.smrt-ptag.is-dot{background:rgba(52,211,153,0.18) !important;color:#6ee7b7 !important;border:1px solid rgba(52,211,153,0.38) !important;}
+#app[skin] .smrt-ptag.is-doh,.smrt-ptag.is-doh{background:rgba(251,191,36,0.18) !important;color:#fde68a !important;border:1px solid rgba(251,191,36,0.38) !important;}
+#app[skin] .smrt-ptag.is-h3,.smrt-ptag.is-h3{background:rgba(244,114,182,0.18) !important;color:#f9a8d4 !important;border:1px solid rgba(244,114,182,0.38) !important;}
+#app[skin] .smrt-ptag.is-doq,.smrt-ptag.is-doq{background:rgba(167,139,250,0.2) !important;color:#ddd6fe !important;border:1px solid rgba(167,139,250,0.38) !important;}
+#app[skin] .smrt-ptag.is-custom,.smrt-ptag.is-custom{background:rgba(251,191,36,0.16) !important;color:#fcd34d !important;border:1px solid rgba(251,191,36,0.38) !important;}
+#app[skin] .smartdns-chip-star{color:#fcd34d !important;background:transparent !important;background-image:none !important;}
+#app[skin] .smartdns-chip .smrt-ptag,.smartdns-chip .smrt-ptag{padding:0 !important;border:none !important;border-radius:0 !important;background:transparent !important;background-color:transparent !important;background-image:none !important;font-size:11px;line-height:1.35;}
+.smrt-ps-host{display:inline-block;width:360px;max-width:100%;vertical-align:middle;margin-left:2px;}
+.smrt-ps-trigger{display:flex;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;width:100%;height:26px;padding:0 10px;border-radius:4px;border:1px solid rgba(103,146,174,0.52);background:#263339;color:#e2e8f0;font-size:12px;line-height:1;cursor:pointer;user-select:none;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease;}
+.smrt-ps-trigger:hover{border-color:rgba(56,189,248,0.72);background:#2c3d45;color:#fff;}
+.smrt-ps-trigger.is-open{border-color:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,0.18);color:#fff;}
+#app[skin] .smrt-ps-trigger-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;color:inherit !important;background:transparent !important;background-image:none !important;}
+#app[skin] .smrt-ps-trigger-text b{color:#7dd3fc !important;font-weight:700 !important;background:transparent !important;}
+#app[skin] .smrt-ps-caret{flex:none;font-size:11px;opacity:.82;color:inherit !important;background:transparent !important;background-image:none !important;transition:transform .16s ease;}
+.smrt-ps-trigger.is-open .smrt-ps-caret{transform:rotate(180deg);opacity:1;}
+@keyframes smrtPsOpenUp{0%{opacity:0;transform:translateY(12px) scale(0.96,0.92);}100%{opacity:1;transform:translateY(0) scale(1,1);}}
+@keyframes smrtPsCloseDown{0%{opacity:1;transform:translateY(0) scale(1,1);}100%{opacity:0;transform:translateY(10px) scale(0.97,0.93);}}
+@keyframes smrtPsSpin{0%{transform:rotate(0deg);}100%{transform:rotate(360deg);}}
+.smrt-ps-pop{position:fixed;z-index:19891000;box-sizing:border-box;width:420px;max-width:calc(100vw - 16px);border-radius:8px;border:1px solid rgba(56,189,248,0.46);background:#131d25;color:#e2e8f0;box-shadow:0 -12px 34px rgba(0,0,0,0.58),0 6px 20px rgba(0,0,0,0.42);overflow:hidden;display:flex;flex-direction:column;font-size:12px;transform-origin:bottom left;will-change:transform,opacity;}
+.smrt-ps-pop.is-opening{animation:smrtPsOpenUp 220ms cubic-bezier(0.16,1,0.3,1) forwards;}
+.smrt-ps-pop.is-closing{animation:smrtPsCloseDown 135ms cubic-bezier(0.4,0,1,1) forwards;pointer-events:none;}
+.smrt-ps-controls{flex:0 0 auto;padding:7px 10px 8px;border-top:1px solid rgba(148,163,184,0.18);background:rgba(0,0,0,0.2);}
+.smrt-ps-search{width:100%;box-sizing:border-box;height:28px;padding:0 10px;border-radius:5px;border:1px solid rgba(148,163,184,0.28);background:rgba(0,0,0,0.38);color:#f8fafc;font-size:12px;outline:none;margin-top:6px;transition:border-color .15s ease;}
+.smrt-ps-search:focus{border-color:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,0.16);}
+.smrt-ps-filters{display:flex;flex-wrap:wrap;gap:4px;}
+.smrt-ps-fchip{display:inline-flex;align-items:center;padding:2px 6px;border-radius:4px;border:1px solid rgba(148,163,184,0.24);background:rgba(255,255,255,0.04);color:#cbd5e1;font-size:10.5px;line-height:1.45;cursor:pointer;user-select:none;transition:all .14s ease;}
+.smrt-ps-fchip:hover{border-color:rgba(56,189,248,0.55);color:#fff;background:rgba(56,189,248,0.16);}
+.smrt-ps-fchip.is-active{border-color:rgba(56,189,248,0.78);background:linear-gradient(135deg,#1d4ed8,#0284c7);color:#fff;font-weight:600;}
+.smrt-ps-list{flex:1 1 auto;min-height:90px;max-height:265px;overflow-y:auto;padding:4px 0;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
+.smrt-ps-list::-webkit-scrollbar,.smrt-cdns-list::-webkit-scrollbar{width:6px;height:6px;}
+.smrt-ps-list::-webkit-scrollbar-track,.smrt-cdns-list::-webkit-scrollbar-track{background:transparent;}
+.smrt-ps-list::-webkit-scrollbar-thumb,.smrt-cdns-list::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.34);border-radius:999px;}
+.smrt-ps-sec{position:sticky;top:-4px;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:5px 10px;background:#1a2833;color:#94a3b8;font-size:10.5px;font-weight:700;letter-spacing:.3px;border-top:1px solid rgba(148,163,184,0.1);border-bottom:1px solid rgba(148,163,184,0.12);}
+.smrt-ps-sec.is-custom{background:rgba(245,158,11,0.16);color:#fde68a;border-color:rgba(251,191,36,0.24);}
+.smrt-ps-opt{display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;transition:background .12s ease;border-left:2px solid transparent;}
+.smrt-ps-opt:hover{background:rgba(255,255,255,0.06);}
+.smrt-ps-opt.is-selected{background:rgba(56,189,248,0.14);border-left-color:#38bdf8;}
+.smrt-ps-chk{width:15px;height:15px;border-radius:3px;border:1px solid rgba(148,163,184,0.44);background:rgba(0,0,0,0.28);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;color:#fff;flex:none;transition:all .12s ease;}
+.smrt-ps-opt.is-selected .smrt-ps-chk{border-color:#38bdf8;background:#0284c7;color:#fff;}
+.smrt-ps-opt-body{flex:1 1 auto;min-width:0;}
+.smrt-ps-opt-top{display:flex;align-items:center;gap:5px;min-width:0;}
+.smrt-ps-opt-name{color:#f1f5f9;font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.smrt-ps-opt-desc{color:#94a3b8;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.smrt-ps-opt-addr{color:#94a3b8;font-size:10.5px;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;}
+.smrt-ps-del{flex:none;padding:2px 6px;border-radius:4px;border:1px solid rgba(248,113,113,0.34);background:rgba(239,68,68,0.12);color:#fca5a5;font-size:10.5px;cursor:pointer;line-height:1.3;}
+.smrt-ps-del:hover{background:rgba(239,68,68,0.28);border-color:rgba(248,113,113,0.68);color:#fff;}
+.smrt-ps-empty{padding:26px 12px;text-align:center;color:#94a3b8;font-size:12px;}
+.smrt-ps-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-top:1px solid rgba(148,163,184,0.18);background:rgba(0,0,0,0.28);}
+.smrt-ps-foot-left{display:inline-flex;align-items:center;gap:8px;min-width:0;}
+.smrt-ps-mgr-btn{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:5px;border:1px solid rgba(148,163,184,0.34);background:rgba(255,255,255,0.07);color:#e2e8f0;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:all .15s ease;}
+.smrt-ps-mgr-btn:hover{border-color:rgba(56,189,248,0.62);background:rgba(56,189,248,0.16);color:#fff;}
+.smrt-ps-apply-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:26px;padding:0 14px;border-radius:5px;border:1px solid rgba(56,189,248,0.58);background:linear-gradient(135deg,#1d4ed8,#0284c7);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;transition:filter .15s ease,box-shadow .15s ease,transform .12s ease;}
+.smrt-ps-apply-btn:hover{filter:brightness(1.12);box-shadow:0 2px 10px rgba(56,189,248,0.32);}
+.smrt-ps-apply-btn.is-dirty{box-shadow:0 0 0 2px rgba(56,189,248,0.24),0 3px 12px rgba(37,99,235,0.38);}
+.smrt-ps-apply-dot{width:6px;height:6px;border-radius:50%;background:#fde047;box-shadow:0 0 6px rgba(253,224,71,0.85);flex:none;}
+.smrt-ps-count{font-size:11px;color:#94a3b8;white-space:nowrap;}
+.smrt-ps-count b{color:#e2e8f0;}
+.smrt-ps-overlay{position:absolute;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;background:rgba(8,14,20,0.86);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);color:#f8fafc;text-align:center;padding:16px;}
+.smrt-ps-spinner{width:26px;height:26px;border-radius:50%;border:2.5px solid rgba(148,163,184,0.28);border-top-color:#38bdf8;animation:smrtPsSpin .75s linear infinite;}
+.smrt-ps-overlay-text{font-size:13px;font-weight:700;letter-spacing:.3px;color:#f8fafc;}
+.smrt-ps-overlay-sub{font-size:11px;color:#94a3b8;}
+.smartdns-chip.is-draft-new{border-style:dashed !important;box-shadow:0 0 0 1px rgba(253,224,71,0.32),0 3px 8px rgba(0,0,0,0.2);}
+body .smrt-custom-layer .layui-layer-content{box-sizing:border-box;overflow:hidden !important;}
+body[skin] .smrt-custom-layer .layui-layer-btn .layui-layer-btn0,
+body .smrt-custom-layer .layui-layer-btn .layui-layer-btn0{background:rgba(255,255,255,0.08) !important;border:1px solid rgba(255,255,255,0.2) !important;color:#e2e8f0 !important;box-shadow:none !important;font-weight:600 !important;}
+body[skin] .smrt-custom-layer .layui-layer-btn .layui-layer-btn0:hover,
+body .smrt-custom-layer .layui-layer-btn .layui-layer-btn0:hover{background:rgba(255,255,255,0.16) !important;color:#fff !important;}
+.smrt-cdns-root{height:100%;box-sizing:border-box;}
+.smrt-cdns-shell{height:100%;box-sizing:border-box;display:flex;flex-direction:column;gap:9px;padding:12px 18px 10px;color:#e2e8f0;font-size:12px;}
+.smrt-cdns-banner{flex:0 0 auto;padding:8px 11px;border-radius:7px;font-size:11.5px;line-height:1.55;border:1px solid transparent;}
+.smrt-cdns-banner.is-chn{background:rgba(16,185,129,0.13);border-color:rgba(52,211,153,0.42);color:#a7f3d0;}
+.smrt-cdns-banner.is-gfw{background:rgba(244,63,94,0.14);border-color:rgba(251,113,133,0.45);color:#fecdd3;}
+.smrt-cdns-banner b{color:#fff;}
+.smrt-cdns-tabs{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.smrt-cdns-tabbar{display:inline-flex;align-items:center;gap:6px;}
+.smrt-cdns-tab{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 16px;border-radius:6px;border:1px solid rgba(148,163,184,0.22);background:rgba(255,255,255,0.04);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;user-select:none;transition:all .15s ease;}
+.smrt-cdns-tab:hover{background:rgba(255,255,255,0.09);color:#fff;}
+.smrt-cdns-tab.is-active{background:linear-gradient(135deg,#1d4ed8,#2563eb);border-color:rgba(96,165,250,0.58);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,0.28);}
+.smrt-cdns-guide{flex:0 0 auto;border-radius:7px;border:1px solid rgba(148,163,184,0.22);background:rgba(255,255,255,0.03);padding:6px 10px;font-size:11px;}
+.smrt-cdns-guide summary{cursor:pointer;font-weight:600;color:#7dd3fc;user-select:none;outline:none;}
+.smrt-cdns-guide-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 10px;margin-top:7px;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;font-size:10.5px;color:#cbd5e1;}
+.smrt-cdns-guide-row{display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.smrt-cdns-guide-note{margin-top:6px;color:#94a3b8;line-height:1.5;}
+.smrt-cdns-guide-note code{color:#fde68a;background:rgba(255,255,255,0.07);padding:0 4px;border-radius:3px;}
+.smrt-cdns-card{flex:0 0 auto;padding:10px 12px;border-radius:8px;background:rgba(15,23,36,0.68);border:1px solid rgba(100,148,196,0.24);display:flex;flex-direction:column;gap:8px;}
+.smrt-cdns-pbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
+.smrt-cdns-plabel{font-size:11.5px;font-weight:600;color:#94a3b8;margin-right:2px;}
+.smrt-cdns-exlink{margin-left:auto;color:#7dd3fc;font-size:11px;cursor:pointer;text-decoration:underline;background:none;border:none;padding:0;}
+.smrt-cdns-exlink:hover{color:#fff;}
+.smrt-cdns-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px;}
+.smrt-cdns-field{display:flex;flex-direction:column;gap:3px;min-width:0;}
+.smrt-cdns-field.is-full{grid-column:1 / -1;}
+.smrt-cdns-field label{font-size:11px;color:#cbd5e1;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:6px;}
+.smrt-cdns-field-hint{font-size:10.5px;color:#94a3b8;font-weight:400;}
+.smrt-cdns-input{width:100%;box-sizing:border-box;height:29px;padding:0 9px;border-radius:5px;border:1px solid rgba(148,163,184,0.28);background:rgba(0,0,0,0.38);color:#f8fafc;font-size:12px;outline:none;transition:border-color .15s ease;}
+.smrt-cdns-input.is-mono{font-family:Menlo,Monaco,Consolas,"Courier New",monospace;}
+.smrt-cdns-input:focus{border-color:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,0.16);}
+.smrt-cdns-input:disabled{opacity:.48;cursor:not-allowed;}
+.smrt-cdns-msg{padding:6px 9px;border-radius:5px;font-size:11px;line-height:1.45;}
+.smrt-cdns-msg.is-err{background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.4);color:#fecaca;}
+.smrt-cdns-msg.is-warn{background:rgba(245,158,11,0.12);border:1px solid rgba(251,191,36,0.36);color:#fde68a;}
+.smrt-cdns-form-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.smrt-cdns-chkwrap{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#cbd5e1;cursor:pointer;user-select:none;}
+.smrt-cdns-btn-row{display:inline-flex;align-items:center;gap:6px;}
+.smrt-cdns-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 12px;border-radius:5px;border:1px solid rgba(148,163,184,0.28);background:rgba(255,255,255,0.08);color:#e2e8f0;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:all .14s ease;}
+.smrt-cdns-btn:hover{background:rgba(255,255,255,0.15);color:#fff;}
+.smrt-cdns-btn.is-primary{border-color:rgba(56,189,248,0.56);background:linear-gradient(135deg,#2563eb,#0284c7);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,0.25);}
+.smrt-cdns-btn.is-primary:hover{filter:brightness(1.1);}
+.smrt-cdns-list-wrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:6px;}
+.smrt-cdns-list-head{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:600;color:#cbd5e1;}
+.smrt-cdns-list{flex:1 1 auto;min-height:80px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-right:2px;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
+.smrt-cdns-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:6px;border:1px solid rgba(148,163,184,0.2);background:rgba(255,255,255,0.03);}
+.smrt-cdns-row.is-editing{border-color:rgba(56,189,248,0.65);background:rgba(56,189,248,0.1);}
+.smrt-cdns-row-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;}
+.smrt-cdns-row-info{min-width:0;flex:1 1 auto;}
+.smrt-cdns-row-name{font-size:12px;font-weight:600;color:#f1f5f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.smrt-cdns-row-addr{font-size:11px;color:#94a3b8;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;}
+.smrt-cdns-row-acts{display:inline-flex;align-items:center;gap:5px;flex:none;}
+.smrt-cdns-pill{padding:2px 7px;border-radius:4px;font-size:10.5px;font-weight:600;cursor:pointer;border:1px solid rgba(148,163,184,0.28);background:rgba(255,255,255,0.05);color:#cbd5e1;}
+.smrt-cdns-pill.is-on{border-color:rgba(74,222,128,0.42);background:rgba(34,197,94,0.15);color:#86efac;}
+.smrt-cdns-pill:hover{filter:brightness(1.15);}
+.smrt-cdns-act{padding:2px 7px;border-radius:4px;font-size:10.5px;cursor:pointer;border:1px solid rgba(148,163,184,0.28);background:rgba(255,255,255,0.05);color:#cbd5e1;}
+.smrt-cdns-act:hover{background:rgba(255,255,255,0.14);color:#fff;}
+.smrt-cdns-act.is-del{border-color:rgba(248,113,113,0.36);background:rgba(239,68,68,0.12);color:#fca5a5;}
+.smrt-cdns-act.is-del:hover{background:rgba(239,68,68,0.28);color:#fff;}
+.smrt-cdns-empty{padding:24px 12px;text-align:center;color:#94a3b8;border:1px dashed rgba(148,163,184,0.25);border-radius:7px;font-size:11.5px;}
+.smrt-cdns-batch{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:8px;}
+.smrt-cdns-batch-tip{font-size:11px;color:#94a3b8;line-height:1.5;}
+.smrt-cdns-batch-tip code{color:#fde68a;background:rgba(255,255,255,0.07);padding:0 4px;border-radius:3px;}
+.smrt-cdns-textarea{flex:1 1 auto;min-height:160px;width:100%;box-sizing:border-box;padding:10px 12px;border-radius:6px;border:1px solid rgba(148,163,184,0.28);background:rgba(0,0,0,0.38);color:#f1f5f9;font-size:12px;line-height:1.65;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;resize:none;outline:none;}
+.smrt-cdns-textarea:focus{border-color:#38bdf8;box-shadow:0 0 0 2px rgba(56,189,248,0.16);}
+@media (max-width:640px){.smrt-cdns-grid,.smrt-cdns-guide-grid{grid-template-columns:1fr;}}
 .sslinks-login-box{padding:18px 22px 20px;color:#e6eef8;font-size:13px;max-height:calc(82vh - 58px);overflow-y:auto;box-sizing:border-box;}
 .sslinks-login-note{padding:12px 14px;margin-bottom:14px;border-radius:8px;background:rgba(37,99,235,0.13);border:1px solid rgba(96,165,250,0.24);line-height:1.7;color:#dcecff;}
 .sslinks-login-row{display:flex;align-items:center;gap:12px;margin:12px 0;}
@@ -1111,6 +1247,219 @@ body[skin="TS"] select option {
 	background: #0f1a1e;
 	color: #cffafe;
 }
+/* SmartDNS 4 主题配色适配 (ASUSWRT / ROG / TUF / TS) */
+body[skin="ASUSWRT"] .smrt-ps-trigger {
+	background: #263339;
+	border-color: rgba(110,145,165,0.52);
+	color: #e6eef4;
+}
+body[skin="ASUSWRT"] .smrt-ps-trigger:hover,
+body[skin="ASUSWRT"] .smrt-ps-trigger.is-open {
+	border-color: #38bdf8;
+	background: #2c3e48;
+	color: #fff;
+}
+body[skin="ROG"] .smrt-ps-trigger {
+	background: rgba(28,8,12,0.92);
+	border-color: rgba(185,28,50,0.68);
+	color: #f8e8ea;
+}
+body[skin="ROG"] .smrt-ps-trigger:hover,
+body[skin="ROG"] .smrt-ps-trigger.is-open {
+	border-color: #ff4d5a;
+	background: rgba(46,12,18,0.95);
+	box-shadow: 0 0 0 2px rgba(255,77,90,0.2);
+}
+#app[skin="ROG"] .smrt-ps-trigger-text b,
+body[skin="ROG"] .smrt-cdns-guide summary,
+body[skin="ROG"] .smrt-cdns-exlink { color: #ff8088 !important; }
+body[skin="ROG"] .smrt-ps-pop {
+	background: #14070a;
+	border-color: rgba(255,70,70,0.52);
+}
+body[skin="ROG"] .smrt-ps-sec { background: #260d12; color: #e2b4b9; }
+body[skin="ROG"] .smrt-ps-fchip:hover,
+body[skin="ROG"] .smrt-ps-fchip.is-active {
+	border-color: rgba(255,87,87,0.75);
+	background: linear-gradient(135deg,#b91c1c,#dc2626);
+	color: #fff;
+}
+body[skin="ROG"] .smrt-cdns-tab.is-active {
+	background: linear-gradient(135deg,#dc2626,#ef4444);
+	border-color: rgba(255,96,96,0.58);
+	box-shadow: 0 3px 10px rgba(220,38,38,0.28);
+}
+body[skin="ROG"] .smrt-ps-opt.is-selected {
+	background: rgba(220,38,38,0.18);
+	border-left-color: #ff4d5a;
+}
+body[skin="ROG"] .smrt-ps-opt.is-selected .smrt-ps-chk {
+	border-color: #ff5757;
+	background: #dc2626;
+}
+body[skin="ROG"] .smrt-ps-mgr-btn:hover {
+	border-color: rgba(255,96,96,0.62);
+	background: rgba(220,38,38,0.2);
+}
+body[skin="ROG"] .smrt-ps-apply-btn,
+body[skin="ROG"] .smrt-cdns-btn.is-primary {
+	border-color: rgba(255,96,96,0.58);
+	background: linear-gradient(135deg,#b91c1c,#ef4444);
+	box-shadow: 0 3px 10px rgba(220,38,38,0.28);
+}
+body[skin="ROG"] .smrt-ps-apply-btn.is-dirty {
+	box-shadow: 0 0 0 2px rgba(255,87,87,0.26),0 3px 12px rgba(220,38,38,0.42);
+}
+body[skin="ROG"] .smrt-ps-overlay { background: rgba(20,7,10,0.88); }
+body[skin="ROG"] .smrt-ps-spinner { border-top-color: #ff5757; }
+body[skin="ROG"] .smrt-cdns-card {
+	background: rgba(34,10,14,0.74);
+	border-color: rgba(255,70,70,0.28);
+}
+body[skin="ROG"] .smrt-cdns-row.is-editing {
+	border-color: rgba(255,87,87,0.68);
+	background: rgba(220,38,38,0.14);
+}
+body[skin="ROG"] .smrt-ps-search:focus,
+body[skin="ROG"] .smrt-cdns-input:focus,
+body[skin="ROG"] .smrt-cdns-textarea:focus {
+	border-color: #ff5757;
+	box-shadow: 0 0 0 2px rgba(255,87,87,0.18);
+}
+body[skin="TUF"] .smrt-ps-trigger {
+	background: rgba(26,18,10,0.92);
+	border-color: rgba(180,115,24,0.66);
+	color: #fef3c7;
+}
+body[skin="TUF"] .smrt-ps-trigger:hover,
+body[skin="TUF"] .smrt-ps-trigger.is-open {
+	border-color: #fb923c;
+	background: rgba(42,28,14,0.95);
+	box-shadow: 0 0 0 2px rgba(251,146,60,0.2);
+}
+#app[skin="TUF"] .smrt-ps-trigger-text b,
+body[skin="TUF"] .smrt-cdns-guide summary,
+body[skin="TUF"] .smrt-cdns-exlink { color: #fdba74 !important; }
+body[skin="TUF"] .smrt-ps-pop {
+	background: #17110a;
+	border-color: rgba(251,146,60,0.52);
+}
+body[skin="TUF"] .smrt-ps-sec { background: #291c0e; color: #e2c9a6; }
+body[skin="TUF"] .smrt-ps-fchip:hover,
+body[skin="TUF"] .smrt-ps-fchip.is-active {
+	border-color: rgba(251,146,60,0.75);
+	background: linear-gradient(135deg,#c2410c,#d97706);
+	color: #fff;
+}
+body[skin="TUF"] .smrt-cdns-tab.is-active {
+	background: linear-gradient(135deg,#c2410c,#f59e0b);
+	border-color: rgba(251,146,60,0.58);
+	box-shadow: 0 3px 10px rgba(234,88,12,0.28);
+}
+body[skin="TUF"] .smrt-ps-opt.is-selected {
+	background: rgba(234,88,12,0.18);
+	border-left-color: #fb923c;
+}
+body[skin="TUF"] .smrt-ps-opt.is-selected .smrt-ps-chk {
+	border-color: #fb923c;
+	background: #d97706;
+}
+body[skin="TUF"] .smrt-ps-mgr-btn:hover {
+	border-color: rgba(251,146,60,0.62);
+	background: rgba(234,88,12,0.2);
+}
+body[skin="TUF"] .smrt-ps-apply-btn,
+body[skin="TUF"] .smrt-cdns-btn.is-primary {
+	border-color: rgba(251,146,60,0.58);
+	background: linear-gradient(135deg,#c2410c,#f59e0b);
+	box-shadow: 0 3px 10px rgba(234,88,12,0.28);
+}
+body[skin="TUF"] .smrt-ps-apply-btn.is-dirty {
+	box-shadow: 0 0 0 2px rgba(251,146,60,0.26),0 3px 12px rgba(234,88,12,0.42);
+}
+body[skin="TUF"] .smrt-ps-overlay { background: rgba(23,17,10,0.88); }
+body[skin="TUF"] .smrt-ps-spinner { border-top-color: #fb923c; }
+body[skin="TUF"] .smrt-cdns-card {
+	background: rgba(34,22,12,0.74);
+	border-color: rgba(251,146,60,0.28);
+}
+body[skin="TUF"] .smrt-cdns-row.is-editing {
+	border-color: rgba(251,146,60,0.68);
+	background: rgba(234,88,12,0.14);
+}
+body[skin="TUF"] .smrt-ps-search:focus,
+body[skin="TUF"] .smrt-cdns-input:focus,
+body[skin="TUF"] .smrt-cdns-textarea:focus {
+	border-color: #fb923c;
+	box-shadow: 0 0 0 2px rgba(251,146,60,0.18);
+}
+body[skin="TS"] .smrt-ps-trigger {
+	background: rgba(9,26,31,0.92);
+	border-color: rgba(46,217,195,0.52);
+	color: #e0f7f4;
+}
+body[skin="TS"] .smrt-ps-trigger:hover,
+body[skin="TS"] .smrt-ps-trigger.is-open {
+	border-color: #2ed9c3;
+	background: rgba(14,42,48,0.95);
+	box-shadow: 0 0 0 2px rgba(46,217,195,0.2);
+}
+#app[skin="TS"] .smrt-ps-trigger-text b,
+body[skin="TS"] .smrt-cdns-guide summary,
+body[skin="TS"] .smrt-cdns-exlink { color: #5eead4 !important; }
+body[skin="TS"] .smrt-ps-pop {
+	background: #09181d;
+	border-color: rgba(46,217,195,0.52);
+}
+body[skin="TS"] .smrt-ps-sec { background: #0f2931; color: #99d6d0; }
+body[skin="TS"] .smrt-ps-fchip:hover,
+body[skin="TS"] .smrt-ps-fchip.is-active {
+	border-color: rgba(46,217,195,0.75);
+	background: linear-gradient(135deg,#0a7e8c,#0d9488);
+	color: #fff;
+}
+body[skin="TS"] .smrt-cdns-tab.is-active {
+	background: linear-gradient(135deg,#0a7e8c,#14b8a6);
+	border-color: rgba(46,217,195,0.62);
+	box-shadow: 0 3px 10px rgba(8,145,178,0.28);
+}
+body[skin="TS"] .smrt-ps-opt.is-selected {
+	background: rgba(20,184,166,0.18);
+	border-left-color: #2ed9c3;
+}
+body[skin="TS"] .smrt-ps-opt.is-selected .smrt-ps-chk {
+	border-color: #2ed9c3;
+	background: #0d9488;
+}
+body[skin="TS"] .smrt-ps-mgr-btn:hover {
+	border-color: rgba(46,217,195,0.62);
+	background: rgba(20,184,166,0.2);
+}
+body[skin="TS"] .smrt-ps-apply-btn,
+body[skin="TS"] .smrt-cdns-btn.is-primary {
+	border-color: rgba(46,217,195,0.6);
+	background: linear-gradient(135deg,#0a7e8c,#14b8a6);
+	box-shadow: 0 3px 10px rgba(8,145,178,0.28);
+}
+body[skin="TS"] .smrt-ps-apply-btn.is-dirty {
+	box-shadow: 0 0 0 2px rgba(46,217,195,0.26),0 3px 12px rgba(8,145,178,0.42);
+}
+body[skin="TS"] .smrt-ps-overlay { background: rgba(9,24,29,0.88); }
+body[skin="TS"] .smrt-ps-spinner { border-top-color: #2ed9c3; }
+body[skin="TS"] .smrt-cdns-card {
+	background: rgba(10,28,34,0.74);
+	border-color: rgba(34,211,238,0.28);
+}
+body[skin="TS"] .smrt-cdns-row.is-editing {
+	border-color: rgba(46,217,195,0.68);
+	background: rgba(20,184,166,0.14);
+}
+body[skin="TS"] .smrt-ps-search:focus,
+body[skin="TS"] .smrt-cdns-input:focus,
+body[skin="TS"] .smrt-cdns-textarea:focus {
+	border-color: #2ed9c3;
+	box-shadow: 0 0 0 2px rgba(46,217,195,0.18);
+}
 
 /* Match the native action height while keeping long labels on a single line. */
 #app[skin] .ss_btn.xray-form-action,
@@ -1396,14 +1745,38 @@ var SHUNT_STATS_REFRESH_INTERVAL = 6000;
 var ACL_DEFAULT_MODE_FORMAT_KEY = "ss_acl_default_mode_format";
 var SMARTDNS_STORAGE_PREFIX = "j1:";
 var SMARTDNS_GROUP_LIMIT = 16;
+var SMARTDNS_CUSTOM_LIMIT = 32;
 var SMARTDNS_LEGACY_MODE_MAP = {"4": "1", "5": "2", "6": "3"};
+var SMARTDNS_PROTO_LIST = ["udp", "tcp", "dot", "doh", "h3", "doq"];
+var SMARTDNS_PROTO_META = {
+	udp: {label: "UDP", needHostIp: false, phChn: "223.5.5.5 或 192.168.1.2:5353", phGfw: "8.8.8.8 或 1.1.1.1:53", exChn: "223.5.5.5:53", exGfw: "8.8.8.8:53", exHipChn: "", exHipGfw: ""},
+	tcp: {label: "TCP", needHostIp: false, phChn: "tcp://119.29.29.29:53 或 119.29.29.29", phGfw: "tcp://1.1.1.1:53 或 8.8.8.8", exChn: "tcp://119.29.29.29:53", exGfw: "tcp://1.1.1.1:53", exHipChn: "", exHipGfw: ""},
+	dot: {label: "DoT", needHostIp: true, phChn: "tls://dns.alidns.com:853 或 dns.alidns.com@223.5.5.5", phGfw: "tls://dns.google:853 或 one.one.one.one@1.1.1.1", exChn: "tls://dns.alidns.com:853", exGfw: "tls://dns.google:853", exHipChn: "223.5.5.5", exHipGfw: "8.8.8.8"},
+	doh: {label: "DoH", needHostIp: true, phChn: "https://dns.alidns.com/dns-query", phGfw: "https://dns.google/dns-query", exChn: "https://dns.alidns.com/dns-query", exGfw: "https://dns.google/dns-query", exHipChn: "223.5.5.5", exHipGfw: "8.8.8.8"},
+	h3:  {label: "H3",  needHostIp: true, phChn: "h3://dns.alidns.com/dns-query", phGfw: "h3://dns.google/dns-query", exChn: "h3://dns.alidns.com/dns-query", exGfw: "h3://dns.google/dns-query", exHipChn: "223.5.5.5", exHipGfw: "8.8.8.8"},
+	doq: {label: "DoQ", needHostIp: true, phChn: "quic://dns.alidns.com:853", phGfw: "quic://dns.adguard-dns.com:853", exChn: "quic://dns.alidns.com:853", exGfw: "quic://dns.adguard-dns.com:853", exHipChn: "223.5.5.5", exHipGfw: "94.140.14.14"}
+};
 var smartdnsDnsGroups = {
 	chn: {version: 1, items: []},
 	gfw: {version: 1, items: []}
 };
+var smartdnsCustomPools = {chn: [], gfw: []};
 var smartdnsDnsCatalog = {chn: [], gfw: []};
 var smartdnsDnsCatalogMap = {chn: {}, gfw: {}};
 var smartdnsDnsOptionsReady = false;
+var smartdnsPselectState = {
+	openGroup: null,
+	search: {chn: "", gfw: ""},
+	protoFilter: {chn: "all", gfw: "all"},
+	snapshot: null,
+	snapshotKey: "",
+	applying: false,
+	closeTimer: null
+};
+var smartdnsPselectEventsBound = false;
+var smartdnsCustomModalState = null;
+var smartdnsCustomLayerIndex = null;
+var smartdnsCustomModalSeq = 0;
 var smartdnsIpv6ServiceEnabled = ('<% nvram_get("ipv6_service"); %>' != "disabled");
 var NODE_BOOL_FIELDS = ["v2ray_use_json", "v2ray_mux_enable", "v2ray_network_security_ai", "v2ray_network_security_alpn_h3", "v2ray_network_security_alpn_h2", "v2ray_network_security_alpn_http", "xray_use_json", "xray_network_security_ai", "xray_network_security_alpn_h3", "xray_network_security_alpn_h2", "xray_network_security_alpn_http", "xray_show", "trojan_ai", "trojan_alpn_h3", "trojan_alpn_h2", "trojan_alpn_http", "trojan_tfo", "hy2_ai", "hy2_tfo", "anytls_ai"];
 var NODE_B64_FIELDS = ["password", "naive_pass", "v2ray_json", "xray_json", "tuic_json"];
@@ -1587,24 +1960,88 @@ function normalize_smartdns_mode_value(value) {
 function get_smartdns_dns_storage_key(groupKey) {
 	return groupKey == "gfw" ? "ss_basic_smrt_gfw_dns" : "ss_basic_smrt_chn_dns";
 }
+function get_smartdns_custom_storage_key(groupKey) {
+	return groupKey == "gfw" ? "ss_basic_smrt_custom_gfw" : "ss_basic_smrt_custom_chn";
+}
 function clone_smartdns_item(item) {
 	return $.extend({}, item || {});
+}
+function smartdns_short_hash(str) {
+	var h = 2166136261;
+	str = String(str || "");
+	for (var i = 0; i < str.length; i++) {
+		h ^= str.charCodeAt(i);
+		h += (h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24);
+	}
+	return (h >>> 0).toString(16);
+}
+function smartdns_is_ipv4(val) {
+	if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(val)) return false;
+	var parts = val.split(".");
+	for (var i = 0; i < 4; i++) {
+		var n = parseInt(parts[i], 10);
+		if (isNaN(n) || n < 0 || n > 255) return false;
+	}
+	return true;
+}
+function smartdns_is_ipv6(val) {
+	if (!val || val.indexOf(":") === -1) return false;
+	if (!/^[0-9A-Fa-f:.]+$/.test(val)) return false;
+	if ((val.match(/::/g) || []).length > 1) return false;
+	return true;
+}
+function smartdns_is_ip(val) {
+	return smartdns_is_ipv4(val) || smartdns_is_ipv6(val);
+}
+function smartdns_is_hostname(val) {
+	if (!val || val.length > 253) return false;
+	return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/.test(val);
+}
+function smartdns_split_host_port(raw, defaultPort) {
+	var s = String(raw || "").trim();
+	var host = "";
+	var port = defaultPort;
+	if (!s) return null;
+	if (s.charAt(0) === "[") {
+		var closeIdx = s.indexOf("]");
+		if (closeIdx <= 1) return null;
+		host = s.substring(1, closeIdx);
+		var rest = s.substring(closeIdx + 1);
+		if (rest) {
+			if (rest.charAt(0) !== ":" || !/^\d{1,5}$/.test(rest.substring(1))) return null;
+			port = parseInt(rest.substring(1), 10);
+		}
+	} else {
+		var firstColon = s.indexOf(":");
+		var lastColon = s.lastIndexOf(":");
+		if (firstColon !== -1 && firstColon === lastColon) {
+			host = s.substring(0, lastColon);
+			var pStr = s.substring(lastColon + 1);
+			if (!/^\d{1,5}$/.test(pStr)) return null;
+			port = parseInt(pStr, 10);
+		} else {
+			host = s;
+		}
+	}
+	if (!host || isNaN(port) || port < 1 || port > 65535) return null;
+	return {host: host, port: port};
 }
 function normalize_smartdns_dns_item(item) {
 	if (!item || typeof item != "object") {
 		return null;
 	}
 	var proto = String(item.proto || "").toLowerCase();
-	if ($.inArray(proto, ["udp", "tcp", "dot"]) === -1) {
+	if ($.inArray(proto, SMARTDNS_PROTO_LIST) === -1) {
 		return null;
 	}
+	var kind = item.kind == "isp" ? "isp" : (item.kind == "custom" ? "custom" : "preset");
 	var normalized = {
 		id: String(item.id || ""),
 		proto: proto,
 		provider: String(item.provider || ""),
 		description: String(item.description || ""),
-		kind: item.kind == "isp" ? "isp" : "preset",
-		isp: item.isp == 1 ? 1 : 0
+		kind: kind,
+		isp: kind == "isp" ? 1 : 0
 	};
 	if (normalized.kind == "isp") {
 		var slot = String(item.slot || "");
@@ -1617,28 +2054,77 @@ function normalize_smartdns_dns_item(item) {
 		return normalized;
 	}
 	if (proto == "dot") {
-		normalized.host = String(item.host || "");
-		normalized.host_ip = String(item.host_ip || "");
+		normalized.host = String(item.host || "").trim();
+		normalized.host_ip = String(item.host_ip || "").trim();
 		normalized.port = parseInt(item.port || 853, 10) || 853;
-		normalized.net = String(item.net || (normalized.host_ip.indexOf(":") !== -1 ? "ipv6" : "ipv4"));
-		if (!normalized.host || !normalized.host_ip) {
+		normalized.net = String(item.net || ((normalized.host_ip || normalized.host).indexOf(":") !== -1 ? "ipv6" : "ipv4"));
+		if (!normalized.host) {
 			return null;
 		}
-		normalized.id = normalized.id || ("dot_" + normalized.host + "_" + normalized.host_ip + "_" + normalized.port);
+		if (kind !== "custom" && !normalized.host_ip) {
+			return null;
+		}
+		normalized.id = normalized.id || ((kind == "custom" ? "cus_dot_" : "dot_") + (kind == "custom" ? smartdns_short_hash(normalized.host + ":" + normalized.port + "@" + normalized.host_ip) : (normalized.host + "_" + normalized.host_ip + "_" + normalized.port)));
 		return normalized;
 	}
-	normalized.addr = String(item.addr || "");
+	if (proto == "doh" || proto == "h3") {
+		normalized.url = String(item.url || "").trim();
+		normalized.host = String(item.host || "").trim();
+		normalized.host_ip = String(item.host_ip || "").trim();
+		normalized.port = parseInt(item.port || 443, 10) || 443;
+		if (!normalized.url) {
+			return null;
+		}
+		if (proto == "doh" && !/^https:\/\/[A-Za-z0-9._:\[\]-]+(\/[A-Za-z0-9._~\/?=&%+:@-]*)?$/.test(normalized.url)) {
+			return null;
+		}
+		if (proto == "h3" && !/^h3:\/\/[A-Za-z0-9._:\[\]-]+(\/[A-Za-z0-9._~\/?=&%+:@-]*)?$/.test(normalized.url)) {
+			return null;
+		}
+		if (!normalized.host) {
+			var um = normalized.url.match(/^[a-z0-9]+:\/\/(?:\[([^\]]+)\]|([^\/:?#]+))/i);
+			normalized.host = um ? (um[1] || um[2] || "") : "";
+		}
+		normalized.net = String(item.net || ((normalized.host_ip || normalized.host).indexOf(":") !== -1 ? "ipv6" : "ipv4"));
+		normalized.id = normalized.id || ("cus_" + proto + "_" + smartdns_short_hash(normalized.url + "@" + normalized.host_ip));
+		return normalized;
+	}
+	if (proto == "doq") {
+		normalized.url = String(item.url || "").trim();
+		normalized.host = String(item.host || "").trim();
+		normalized.host_ip = String(item.host_ip || "").trim();
+		normalized.port = parseInt(item.port || 853, 10) || 853;
+		if (!normalized.url && normalized.host) {
+			var fmtH = normalized.host.indexOf(":") !== -1 ? ("[" + normalized.host + "]") : normalized.host;
+			normalized.url = "quic://" + fmtH + ":" + normalized.port;
+		}
+		if (!normalized.url || !/^quic:\/\/[A-Za-z0-9._:\[\]-]+(:[0-9]{1,5})?$/.test(normalized.url)) {
+			return null;
+		}
+		if (!normalized.host) {
+			var qm = normalized.url.match(/^quic:\/\/(?:\[([^\]]+)\]|([^\/:?#]+))(?::(\d+))?$/i);
+			if (qm) {
+				normalized.host = qm[1] || qm[2] || "";
+				if (qm[3]) normalized.port = parseInt(qm[3], 10) || 853;
+			}
+		}
+		normalized.net = String(item.net || ((normalized.host_ip || normalized.host).indexOf(":") !== -1 ? "ipv6" : "ipv4"));
+		normalized.id = normalized.id || ("cus_doq_" + smartdns_short_hash(normalized.url + "@" + normalized.host_ip));
+		return normalized;
+	}
+	normalized.addr = String(item.addr || "").trim();
 	normalized.port = parseInt(item.port || 53, 10) || 53;
 	normalized.net = String(item.net || (normalized.addr.indexOf(":") !== -1 ? "ipv6" : "ipv4"));
 	if (!normalized.addr) {
 		return null;
 	}
-	normalized.id = normalized.id || (proto + "_" + normalized.addr + "_" + normalized.port);
+	normalized.id = normalized.id || ((kind == "custom" ? "cus_" : "") + proto + "_" + (kind == "custom" ? smartdns_short_hash(normalized.addr + ":" + normalized.port) : (normalized.addr + "_" + normalized.port)));
 	return normalized;
 }
-function build_smartdns_dns_payload(items) {
+function build_smartdns_dns_payload(items, limit) {
 	var seen = {};
 	var payload = [];
+	var maxLen = limit || SMARTDNS_GROUP_LIMIT;
 	items = $.isArray(items) ? items : [];
 	for (var i = 0; i < items.length; i++) {
 		var normalized = normalize_smartdns_dns_item(items[i]);
@@ -1647,7 +2133,7 @@ function build_smartdns_dns_payload(items) {
 		}
 		seen[normalized.id] = true;
 		payload.push(normalized);
-		if (payload.length >= SMARTDNS_GROUP_LIMIT) {
+		if (payload.length >= maxLen) {
 			break;
 		}
 	}
@@ -1769,10 +2255,10 @@ function refresh_wan_dns_options() {
 			render_china_wan_dns(select, select.value);
 		});
 		if (smartdnsDnsOptionsReady) {
-			var selector = E("smartdns_chn_selector");
-			var selected = selector.value;
-			render_smartdns_dns_selector("chn");
-			if (Array.from(selector.options).some(function(o) { return o.value === selected; })) selector.value = selected;
+			render_smartdns_pselect_trigger("chn");
+			if (smartdnsPselectState.openGroup === "chn") {
+				render_smartdns_pselect_pop("chn", false);
+			}
 			render_smartdns_dns_chips("chn");
 		}
 	}
@@ -1843,86 +2329,766 @@ function decode_smartdns_dns_group(groupKey, storedValue) {
 			payload = null;
 		}
 	}
-	payload = build_smartdns_dns_payload(payload && payload.items ? payload.items : []);
+	payload = build_smartdns_dns_payload(payload && payload.items ? payload.items : [], SMARTDNS_GROUP_LIMIT);
 	if (!payload.items.length) {
 		payload = smartdns_get_default_group_data(groupKey);
 	}
 	return payload;
 }
 function encode_smartdns_dns_group(groupKey) {
-	var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || []);
+	var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || [], SMARTDNS_GROUP_LIMIT);
 	return SMARTDNS_STORAGE_PREFIX + base64_encode_utf8(JSON.stringify(payload));
 }
-function smartdns_option_label(item) {
-	var prefix = "[" + item.proto + "] ";
+function decode_smartdns_custom_pool(groupKey, storedValue) {
+	var payload = null;
+	var encoded = typeof storedValue === "string" ? storedValue : (db_ss[get_smartdns_custom_storage_key(groupKey)] || "");
+	if (encoded.indexOf(SMARTDNS_STORAGE_PREFIX) === 0) {
+		encoded = encoded.substring(SMARTDNS_STORAGE_PREFIX.length);
+	}
+	if (encoded) {
+		try {
+			payload = JSON.parse(base64_decode_utf8(encoded));
+		} catch (e) {
+			payload = null;
+		}
+	}
+	var rawItems = (payload && $.isArray(payload.items)) ? payload.items : [];
+	var forcedCustom = [];
+	for (var i = 0; i < rawItems.length; i++) {
+		if (rawItems[i] && typeof rawItems[i] === "object") {
+			var copy = clone_smartdns_item(rawItems[i]);
+			copy.kind = "custom";
+			copy.isp = 0;
+			forcedCustom.push(copy);
+		}
+	}
+	return build_smartdns_dns_payload(forcedCustom, SMARTDNS_CUSTOM_LIMIT).items;
+}
+function encode_smartdns_custom_pool(groupKey) {
+	var items = build_smartdns_dns_payload(smartdnsCustomPools[groupKey] || [], SMARTDNS_CUSTOM_LIMIT).items;
+	if (!items.length) return "";
+	return SMARTDNS_STORAGE_PREFIX + base64_encode_utf8(JSON.stringify({version: 1, items: items}));
+}
+function smartdns_persist_custom_pools(cb) {
+	var chnVal = encode_smartdns_custom_pool("chn");
+	var gfwVal = encode_smartdns_custom_pool("gfw");
+	db_ss["ss_basic_smrt_custom_chn"] = chnVal;
+	db_ss["ss_basic_smrt_custom_gfw"] = gfwVal;
+	var rpcId = 1 + Math.floor(Math.random() * 99999999);
+	if (typeof fssAdminControl === "function") {
+		fssAdminControl(rpcId, ["smartdns-custom-save"], {
+			ss_basic_smrt_custom_chn: chnVal,
+			ss_basic_smrt_custom_gfw: gfwVal
+		}, function() {
+			if (typeof cb === "function") cb(true);
+		}, function() {
+			if (typeof cb === "function") cb(false);
+			return true;
+		});
+	} else if (typeof cb === "function") {
+		cb(true);
+	}
+}
+function smartdns_item_display_addr(item) {
+	if (!item) return "";
 	if (item.kind == "isp") {
-		var ispAddr = wan_dns_slot_address(String(item.slot));
-		return prefix + (ispAddr ? ispAddr + " - " : "") + item.provider + (item.description ? " - " + item.description : "");
+		return wan_dns_slot_address(String(item.slot)) || item.provider || "运营商 DNS";
 	}
 	if (item.proto == "dot") {
-		var dotText = item.host + "@" + item.host_ip;
-		return prefix + dotText + " - " + item.provider + (item.description ? " - " + item.description : "");
+		var p = (item.port && item.port != 853) ? (":" + item.port) : "";
+		return "tls://" + item.host + p + (item.host_ip ? " -host-ip " + item.host_ip : "");
 	}
-	return prefix + item.addr + " - " + item.provider + (item.description ? " - " + item.description : "");
+	if (item.proto == "doh" || item.proto == "h3" || item.proto == "doq") {
+		return item.url + (item.host_ip ? " -host-ip " + item.host_ip : "");
+	}
+	var defP = 53;
+	var addrText = (item.addr.indexOf(":") !== -1 && item.port && item.port != defP) ? ("[" + item.addr + "]:" + item.port) : (item.addr + (item.port && item.port != defP ? (":" + item.port) : ""));
+	return (item.proto == "tcp" ? "tcp://" : "") + addrText;
+}
+function smartdns_item_batch_line(item) {
+	var base = smartdns_item_display_addr(item);
+	var note = String(item.provider || "").trim();
+	return note ? (base + " # " + note) : base;
 }
 function smartdns_chip_label(item) {
 	if (item.kind == "isp") {
 		var ispAddr = wan_dns_slot_address(String(item.slot));
-		return "udp: " + (ispAddr || item.provider);
+		return ispAddr || item.provider;
+	}
+	if (item.kind == "custom" && item.provider) {
+		return item.provider;
 	}
 	if (item.proto == "dot") {
-		return "dot: " + item.host + "@" + item.host_ip;
+		var p = (item.port && item.port != 853) ? (":" + item.port) : "";
+		return item.host + p + (item.host_ip ? "@" + item.host_ip : "");
 	}
-	return item.proto + ": " + item.addr;
+	if (item.proto == "doh" || item.proto == "h3" || item.proto == "doq") {
+		return item.url.replace(/^(?:https|h3|quic):\/\//i, "");
+	}
+	return item.addr + (item.port && item.port != 53 ? (":" + item.port) : "");
 }
 function smartdns_chip_tip(item) {
 	var parts = [];
-	if (item.provider) {
-		parts.push(item.provider);
-	}
-	if (item.description) {
-		parts.push(item.description);
-	}
+	var pm = SMARTDNS_PROTO_META[item.proto];
+	if (pm) parts.push("[" + pm.label + "]");
+	if (item.kind == "custom") parts.push("自定义");
+	if (item.provider) parts.push(item.provider);
+	if (item.description) parts.push(item.description);
 	if (item.kind == "isp") {
 		var ispAddr = wan_dns_slot_address(String(item.slot));
-		if (ispAddr) {
-			parts.push(ispAddr);
-		}
+		if (ispAddr) parts.push(ispAddr);
 		parts.push("使用当前WAN获取到的运营商DNS");
+	} else {
+		parts.push(smartdns_item_display_addr(item));
 	}
 	return parts.join(" · ");
 }
-function render_smartdns_dns_selector(groupKey) {
-	var selector = E("smartdns_" + groupKey + "_selector");
-	if (!selector) {
+function smartdns_parse_custom_line(rawLine, forcedProto, explicitHostIp, explicitName, groupKey) {
+	var line = String(rawLine || "").trim();
+	var note = String(explicitName || "").trim();
+	var hostIp = String(explicitHostIp || "").trim();
+	if (!line) return {ok: false, err: "请输入 DNS 服务器地址"};
+	// Strip optional trailing # remark (when coming from batch or pasted line)
+	if (!note) {
+		var hashIdx = line.indexOf("#");
+		if (hashIdx > 0) {
+			note = line.substring(hashIdx + 1).trim();
+			line = line.substring(0, hashIdx).trim();
+		}
+	}
+	// Strip SmartDNS directive prefix if user pasted from smartdns.conf
+	var dirProto = "";
+	var dirM = line.match(/^(server-tcp|server-tls|server-https|server-quic|server)\s+(.+)$/i);
+	if (dirM) {
+		var d = dirM[1].toLowerCase();
+		line = dirM[2].trim();
+		if (d === "server-tcp") dirProto = "tcp";
+		else if (d === "server-tls") dirProto = "dot";
+		else if (d === "server-https") dirProto = /^h3:\/\//i.test(line) ? "h3" : "doh";
+		else if (d === "server-quic") dirProto = "doq";
+		else dirProto = "udp";
+	}
+	// Extract inline -host-ip if present
+	var hipM = line.match(/\s+-host-ip\s+(\S+)/i);
+	if (hipM) {
+		if (!hostIp) hostIp = hipM[1].trim();
+		line = line.replace(/\s+-host-ip\s+\S+/ig, "").trim();
+	}
+	// Strip extra smartdns flags if pasted (take first token)
+	if (/\s/.test(line)) {
+		var tokens = line.split(/\s+/);
+		line = tokens[0];
+	}
+	if (!line) return {ok: false, err: "DNS 地址不能为空"};
+	if (/[\s"'`$;\\|&<>#]/.test(line)) {
+		return {ok: false, err: "地址中包含非法字符"};
+	}
+	var proto = String(forcedProto || "").toLowerCase();
+	if (!proto) {
+		if (dirProto) proto = dirProto;
+		else if (/^https:\/\//i.test(line)) proto = "doh";
+		else if (/^h3:\/\//i.test(line)) proto = "h3";
+		else if (/^quic:\/\//i.test(line)) proto = "doq";
+		else if (/^(?:tls|dot):\/\//i.test(line) || line.indexOf("@") !== -1) proto = "dot";
+		else if (/^tcp:\/\//i.test(line)) proto = "tcp";
+		else proto = "udp";
+	}
+	if ($.inArray(proto, SMARTDNS_PROTO_LIST) === -1) {
+		return {ok: false, err: "不支持的协议类型：" + proto};
+	}
+	if (hostIp) {
+		hostIp = hostIp.replace(/^\[|\]$/g, "");
+		if (!smartdns_is_ip(hostIp)) {
+			return {ok: false, err: "-host-ip 必须是合法的 IPv4 或 IPv6 地址（例如 223.5.5.5）"};
+		}
+	}
+	var warnings = [];
+	var item = null;
+	if (proto === "udp" || proto === "tcp") {
+		var stripped = line.replace(/^(?:udp|tcp):\/\//i, "");
+		var hp = smartdns_split_host_port(stripped, 53);
+		if (!hp || !smartdns_is_ip(hp.host)) {
+			return {ok: false, err: proto.toUpperCase() + " 格式应为 IP 或 IP:端口（如 223.5.5.5 或 192.168.1.2:5353）"};
+		}
+		item = normalize_smartdns_dns_item({
+			proto: proto,
+			kind: "custom",
+			provider: note || (hp.host + (hp.port != 53 ? ":" + hp.port : "")),
+			description: "",
+			addr: hp.host,
+			port: hp.port,
+			net: hp.host.indexOf(":") !== -1 ? "ipv6" : "ipv4"
+		});
+	} else if (proto === "dot") {
+		var dotRaw = line.replace(/^(?:tls|dot):\/\//i, "");
+		var atIdx = dotRaw.indexOf("@");
+		if (atIdx !== -1) {
+			if (!hostIp) hostIp = dotRaw.substring(atIdx + 1).trim().replace(/^\[|\]$/g, "");
+			dotRaw = dotRaw.substring(0, atIdx).trim();
+			if (hostIp && !smartdns_is_ip(hostIp)) {
+				return {ok: false, err: "@ 后的 Bootstrap IP 无效：" + hostIp};
+			}
+		}
+		var dhp = smartdns_split_host_port(dotRaw, 853);
+		if (!dhp || (!smartdns_is_ip(dhp.host) && !smartdns_is_hostname(dhp.host))) {
+			return {ok: false, err: "DoT 格式应为 tls://域名[:853] 或 域名@IP（如 tls://dns.alidns.com:853）"};
+		}
+		if (!smartdns_is_ip(dhp.host) && !hostIp) {
+			warnings.push("未填 -host-ip：SmartDNS 启动时需借助其它 IP 上游解析 " + dhp.host + "，建议补充 Bootstrap IP。");
+		}
+		item = normalize_smartdns_dns_item({
+			proto: "dot",
+			kind: "custom",
+			provider: note || dhp.host,
+			description: "",
+			host: dhp.host,
+			port: dhp.port,
+			host_ip: hostIp
+		});
+	} else if (proto === "doh" || proto === "h3") {
+		var expectScheme = proto === "doh" ? "https://" : "h3://";
+		if (line.toLowerCase().indexOf(expectScheme) !== 0) {
+			return {ok: false, err: (proto === "doh" ? "DoH" : "H3 (DoH3)") + " 地址必须以 " + expectScheme + " 开头（如 " + expectScheme + "dns.alidns.com/dns-query）"};
+		}
+		var urlRe = proto === "doh"
+			? /^https:\/\/(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9._-]+))(?::(\d{1,5}))?(\/[A-Za-z0-9._~\/?=&%+:@-]*)?$/
+			: /^h3:\/\/(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9._-]+))(?::(\d{1,5}))?(\/[A-Za-z0-9._~\/?=&%+:@-]*)?$/;
+		var um = line.match(urlRe);
+		if (!um) {
+			return {ok: false, err: (proto === "doh" ? "DoH" : "H3") + " URL 格式不合法，请检查域名、端口与路径"};
+		}
+		var uHost = um[1] || um[2] || "";
+		var uPort = um[3] ? parseInt(um[3], 10) : 443;
+		if (isNaN(uPort) || uPort < 1 || uPort > 65535 || (!smartdns_is_ip(uHost) && !smartdns_is_hostname(uHost))) {
+			return {ok: false, err: "URL 中的主机名或端口无效"};
+		}
+		if (!smartdns_is_ip(uHost) && !hostIp) {
+			warnings.push("未填 -host-ip：SmartDNS 启动时需借助其它 IP 上游解析 " + uHost + "，建议补充 Bootstrap IP。");
+		}
+		item = normalize_smartdns_dns_item({
+			proto: proto,
+			kind: "custom",
+			provider: note || uHost,
+			description: "",
+			url: line,
+			host: uHost,
+			port: uPort,
+			host_ip: hostIp
+		});
+	} else if (proto === "doq") {
+		var qRaw = line.replace(/^quic:\/\//i, "");
+		if (qRaw.indexOf("/") !== -1) {
+			return {ok: false, err: "DoQ 格式应为 quic://域名[:853]（无需路径）"};
+		}
+		var qhp = smartdns_split_host_port(qRaw, 853);
+		if (!qhp || (!smartdns_is_ip(qhp.host) && !smartdns_is_hostname(qhp.host))) {
+			return {ok: false, err: "DoQ 格式应为 quic://域名[:853]（如 quic://dns.alidns.com:853）"};
+		}
+		var fmtQHost = qhp.host.indexOf(":") !== -1 ? ("[" + qhp.host + "]") : qhp.host;
+		var qUrl = "quic://" + fmtQHost + ":" + qhp.port;
+		if (!smartdns_is_ip(qhp.host) && !hostIp) {
+			warnings.push("未填 -host-ip：SmartDNS 启动时需借助其它 IP 上游解析 " + qhp.host + "，建议补充 Bootstrap IP。");
+		}
+		item = normalize_smartdns_dns_item({
+			proto: "doq",
+			kind: "custom",
+			provider: note || qhp.host,
+			description: "",
+			url: qUrl,
+			host: qhp.host,
+			port: qhp.port,
+			host_ip: hostIp
+		});
+	}
+	if (!item) {
+		return {ok: false, err: "DNS 条目校验失败，请检查输入格式"};
+	}
+	if (groupKey === "gfw" && (proto === "udp" || proto === "h3" || proto === "doq")) {
+		warnings.push("海外 gfw 组使用 " + SMARTDNS_PROTO_META[proto].label + " 需代理节点支持 UDP 转发，否则可能超时。");
+	}
+	return {ok: true, item: item, warn: warnings.join(" ")};
+}
+function smartdns_is_item_selected(groupKey, itemId) {
+	var items = (smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || [];
+	for (var i = 0; i < items.length; i++) {
+		if (items[i].id === itemId) return true;
+	}
+	return false;
+}
+function smartdns_find_item_any(groupKey, itemId) {
+	var custom = smartdnsCustomPools[groupKey] || [];
+	for (var i = 0; i < custom.length; i++) {
+		if (custom[i].id === itemId) return custom[i];
+	}
+	var cat = smartdns_get_catalog_item(groupKey, itemId);
+	if (cat) return cat;
+	var sel = (smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || [];
+	for (var j = 0; j < sel.length; j++) {
+		if (sel[j].id === itemId) return sel[j];
+	}
+	return null;
+}
+function smartdns_sync_custom_from_selected(groupKey) {
+	var pool = smartdnsCustomPools[groupKey] || [];
+	var seen = {};
+	for (var i = 0; i < pool.length; i++) seen[pool[i].id] = true;
+	var sel = (smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || [];
+	for (var j = 0; j < sel.length; j++) {
+		if (sel[j].kind === "custom" && !seen[sel[j].id]) {
+			pool.unshift(clone_smartdns_item(sel[j]));
+			seen[sel[j].id] = true;
+		}
+	}
+	smartdnsCustomPools[groupKey] = build_smartdns_dns_payload(pool, SMARTDNS_CUSTOM_LIMIT).items;
+}
+function smartdns_pselect_snapshot_key(items) {
+	items = $.isArray(items) ? items : [];
+	var ids = [];
+	for (var i = 0; i < items.length; i++) ids.push(items[i].id || "");
+	return ids.join("|");
+}
+function smartdns_pselect_is_dirty(groupKey) {
+	if (!smartdnsPselectState.snapshot || smartdnsPselectState.openGroup !== groupKey) return false;
+	var cur = (smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || [];
+	return smartdns_pselect_snapshot_key(cur) !== smartdnsPselectState.snapshotKey;
+}
+function smartdns_pselect_revert_draft(groupKey) {
+	if (!groupKey || !smartdnsPselectState.snapshot) return;
+	var snap = smartdnsPselectState.snapshot;
+	smartdnsPselectState.snapshot = null;
+	smartdnsPselectState.snapshotKey = "";
+	var cur = (smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || [];
+	if (smartdns_pselect_snapshot_key(cur) !== smartdns_pselect_snapshot_key(snap.items)) {
+		smartdnsDnsGroups[groupKey] = build_smartdns_dns_payload(snap.items, SMARTDNS_GROUP_LIMIT);
+		render_smartdns_dns_chips(groupKey);
+		render_smartdns_pselect_trigger(groupKey);
+	}
+}
+function smartdns_pselect_snapshot_has_id(groupKey, itemId) {
+	if (!smartdnsPselectState.snapshot || smartdnsPselectState.openGroup !== groupKey) return true;
+	var items = smartdnsPselectState.snapshot.items || [];
+	for (var i = 0; i < items.length; i++) {
+		if (items[i].id === itemId) return true;
+	}
+	return false;
+}
+function render_smartdns_pselect_trigger(groupKey) {
+	var host = E("smartdns_" + groupKey + "_pselect");
+	if (!host) return;
+	var selCount = ((smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || []).length;
+	var customCount = (smartdnsCustomPools[groupKey] || []).length;
+	var isOpen = smartdnsPselectState.openGroup === groupKey;
+	var text = '已选 <b>' + selCount + '</b> 个上游' + (customCount ? '（含 <b>' + customCount + '</b> 自定义）' : '') + ' · 搜索 / 勾选 / 自定义';
+	host.innerHTML = '<div class="smrt-ps-trigger' + (isOpen ? ' is-open' : '') + '" onclick="toggle_smartdns_pselect(\'' + groupKey + '\', event)">' +
+		'<span class="smrt-ps-trigger-text">' + text + '</span>' +
+		'<span class="smrt-ps-caret">▴</span>' +
+		'</div>';
+}
+function ensure_smartdns_pselect_pop() {
+	var pop = E("smartdns_pselect_pop");
+	if (!pop) {
+		pop = document.createElement("div");
+		pop.id = "smartdns_pselect_pop";
+		pop.className = "smrt-ps-pop";
+		pop.style.display = "none";
+		pop.onclick = function(e) { if (e && e.stopPropagation) e.stopPropagation(); };
+		document.body.appendChild(pop);
+	}
+	return pop;
+}
+function position_smartdns_pselect_pop() {
+	var g = smartdnsPselectState.openGroup;
+	var pop = E("smartdns_pselect_pop");
+	if (!g || !pop || pop.style.display === "none") return;
+	var host = E("smartdns_" + g + "_pselect");
+	if (!host) { close_smartdns_pselect({revert: true, immediate: true}); return; }
+	var rect = host.getBoundingClientRect();
+	var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+	var vh = window.innerHeight || document.documentElement.clientHeight || 768;
+	var popW = Math.min(420, vw - 16);
+	pop.style.width = popW + "px";
+	var left = Math.max(8, Math.min(rect.left, vw - popW - 8));
+	var bottomPx = Math.max(8, vh - rect.top + 6);
+	var availAbove = Math.max(200, rect.top - 14);
+	pop.style.left = Math.round(left) + "px";
+	pop.style.top = "auto";
+	pop.style.bottom = Math.round(bottomPx) + "px";
+	pop.style.maxHeight = Math.min(440, Math.floor(availAbove)) + "px";
+}
+function close_smartdns_pselect(opts) {
+	opts = opts || {};
+	if (smartdnsPselectState.applying && !opts.force) return;
+	var prev = smartdnsPselectState.openGroup;
+	if (!prev) return;
+	if (opts.revert !== false) {
+		smartdns_pselect_revert_draft(prev);
+	} else {
+		smartdnsPselectState.snapshot = null;
+		smartdnsPselectState.snapshotKey = "";
+	}
+	smartdnsPselectState.openGroup = null;
+	smartdnsPselectState.applying = false;
+	render_smartdns_pselect_trigger(prev);
+	render_smartdns_dns_chips(prev);
+	var pop = E("smartdns_pselect_pop");
+	if (!pop) return;
+	if (smartdnsPselectState.closeTimer) {
+		clearTimeout(smartdnsPselectState.closeTimer);
+		smartdnsPselectState.closeTimer = null;
+	}
+	if (opts.immediate) {
+		pop.classList.remove("is-opening", "is-closing");
+		pop.style.display = "none";
 		return;
 	}
-	selector.innerHTML = "";
-	var providers = {};
+	pop.classList.remove("is-opening");
+	void pop.offsetWidth;
+	pop.classList.add("is-closing");
+	smartdnsPselectState.closeTimer = setTimeout(function() {
+		smartdnsPselectState.closeTimer = null;
+		if (!smartdnsPselectState.openGroup) {
+			pop.classList.remove("is-closing");
+			pop.style.display = "none";
+		}
+	}, 140);
+}
+function toggle_smartdns_pselect(groupKey, event) {
+	if (event && event.stopPropagation) event.stopPropagation();
+	if (smartdnsPselectState.applying) return;
+	if (smartdnsPselectState.openGroup === groupKey) {
+		close_smartdns_pselect({revert: true});
+		return;
+	}
+	var prev = smartdnsPselectState.openGroup;
+	if (prev && prev !== groupKey) {
+		smartdns_pselect_revert_draft(prev);
+		smartdnsPselectState.openGroup = null;
+		render_smartdns_pselect_trigger(prev);
+		render_smartdns_dns_chips(prev);
+	}
+	if (smartdnsPselectState.closeTimer) {
+		clearTimeout(smartdnsPselectState.closeTimer);
+		smartdnsPselectState.closeTimer = null;
+	}
+	var baseItems = ((smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || []).map(clone_smartdns_item);
+	smartdnsPselectState.snapshot = build_smartdns_dns_payload(baseItems, SMARTDNS_GROUP_LIMIT);
+	smartdnsPselectState.snapshotKey = smartdns_pselect_snapshot_key(smartdnsPselectState.snapshot.items);
+	smartdnsPselectState.openGroup = groupKey;
+	smartdnsPselectState.applying = false;
+	render_smartdns_pselect_trigger(groupKey);
+	render_smartdns_pselect_pop(groupKey, true, true);
+}
+function smartdns_pselect_on_search(groupKey, val) {
+	smartdnsPselectState.search[groupKey] = String(val || "");
+	render_smartdns_pselect_list_only(groupKey);
+}
+function smartdns_pselect_set_filter(groupKey, filterKey) {
+	smartdnsPselectState.protoFilter[groupKey] = filterKey || "all";
+	render_smartdns_pselect_pop(groupKey, false, false);
+}
+function smartdns_pselect_update_footer(groupKey) {
+	var cntEl = E("smartdns_ps_count");
+	if (cntEl) {
+		var selCount = ((smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || []).length;
+		cntEl.innerHTML = '已选 <b>' + selCount + '</b> / ' + SMARTDNS_GROUP_LIMIT;
+	}
+	var applyBtn = E("smartdns_ps_apply_btn");
+	if (applyBtn) {
+		var dirty = smartdns_pselect_is_dirty(groupKey);
+		if (dirty) {
+			applyBtn.classList.add("is-dirty");
+			applyBtn.innerHTML = '<span class="smrt-ps-apply-dot"></span>应用';
+		} else {
+			applyBtn.classList.remove("is-dirty");
+			applyBtn.innerHTML = '应用';
+		}
+	}
+}
+function smartdns_build_pselect_list_html(groupKey) {
+	var q = String(smartdnsPselectState.search[groupKey] || "").trim().toLowerCase();
+	var pf = smartdnsPselectState.protoFilter[groupKey] || "all";
+	var customList = smartdnsCustomPools[groupKey] || [];
 	var catalog = smartdnsDnsCatalog[groupKey] || [];
-	for (var i = 0; i < catalog.length; i++) {
-		var item = catalog[i];
-		if (item.kind === "isp" && !wan_dns_slot_address(item.slot)) continue;
-		var provider = item.kind == "isp" ? "运营商DNS" : item.provider || "其它DNS";
-		if (!providers[provider]) {
-			providers[provider] = [];
+
+	function matchesItem(it) {
+		if (it.kind === "isp" && !wan_dns_slot_address(it.slot)) return false;
+		if (pf === "custom" && it.kind !== "custom") return false;
+		if (pf !== "all" && pf !== "custom" && it.proto !== pf) return false;
+		if (q) {
+			var hay = [it.provider, it.description, it.proto, smartdns_item_display_addr(it), it.host_ip || "", it.kind === "custom" ? "自定义 custom" : ""].join(" ").toLowerCase();
+			if (hay.indexOf(q) === -1) return false;
 		}
-		providers[provider].push(item);
+		return true;
 	}
-	var groupNames = Object.keys(providers);
-	for (var j = 0; j < groupNames.length; j++) {
-		var groupName = groupNames[j];
-		var optgroup = document.createElement("optgroup");
-		optgroup.label = groupName;
-		var items = providers[groupName];
-		for (var k = 0; k < items.length; k++) {
-			var option = document.createElement("option");
-			option.value = items[k].id;
-			option.textContent = smartdns_option_label(items[k]);
-			optgroup.appendChild(option);
+	function renderOptRow(it) {
+		var isSel = smartdns_is_item_selected(groupKey, it.id);
+		var pm = SMARTDNS_PROTO_META[it.proto] || {label: it.proto.toUpperCase()};
+		var encId = encodeURIComponent(it.id);
+		var addrText = smartdns_item_display_addr(it);
+		var titleText = it.provider || addrText;
+		var descHtml = it.description ? ('<span class="smrt-ps-opt-desc">· ' + escape_acl_html(it.description) + '</span>') : '';
+		var customBadge = it.kind === "custom" ? '<span class="smrt-ptag is-custom">★ 自定义</span>' : '';
+		var delBtn = it.kind === "custom"
+			? '<button type="button" class="smrt-ps-del" title="从自定义库删除" onclick="smartdns_pselect_delete_custom(\'' + groupKey + '\',\'' + encId + '\', event)">删</button>'
+			: '';
+		return '<div class="smrt-ps-opt' + (isSel ? ' is-selected' : '') + '" onclick="smartdns_pselect_toggle_item(\'' + groupKey + '\',\'' + encId + '\', event)">' +
+			'<span class="smrt-ps-chk">' + (isSel ? '✓' : '') + '</span>' +
+			'<span class="smrt-ptag is-' + it.proto + '">' + pm.label + '</span>' +
+			'<div class="smrt-ps-opt-body">' +
+				'<div class="smrt-ps-opt-top"><span class="smrt-ps-opt-name">' + escape_acl_html(titleText) + '</span>' + customBadge + descHtml + '</div>' +
+				'<div class="smrt-ps-opt-addr">' + escape_acl_html(addrText) + '</div>' +
+			'</div>' +
+			delBtn +
+			'</div>';
+	}
+
+	var fCustom = [];
+	for (var i = 0; i < customList.length; i++) {
+		if (matchesItem(customList[i])) fCustom.push(customList[i]);
+	}
+	var ispItems = [];
+	var builtinGroups = {};
+	var builtinOrder = [];
+	for (var j = 0; j < catalog.length; j++) {
+		var it = catalog[j];
+		if (!matchesItem(it)) continue;
+		if (it.kind === "isp") {
+			ispItems.push(it);
+		} else {
+			var pName = it.provider || "其它 DNS";
+			if (!builtinGroups[pName]) {
+				builtinGroups[pName] = [];
+				builtinOrder.push(pName);
+			}
+			builtinGroups[pName].push(it);
 		}
-		selector.appendChild(optgroup);
 	}
+
+	var listHtml = "";
+	if (fCustom.length) {
+		listHtml += '<div class="smrt-ps-sec is-custom"><span>★ 自定义 DNS（已置顶 · ' + fCustom.length + '）</span><span>点击勾选</span></div>';
+		for (var c = 0; c < fCustom.length; c++) listHtml += renderOptRow(fCustom[c]);
+	}
+	if (ispItems.length) {
+		listHtml += '<div class="smrt-ps-sec"><span>运营商 DNS（动态读取 WAN）</span></div>';
+		for (var s = 0; s < ispItems.length; s++) listHtml += renderOptRow(ispItems[s]);
+	}
+	for (var b = 0; b < builtinOrder.length; b++) {
+		var gName = builtinOrder[b];
+		var gItems = builtinGroups[gName];
+		listHtml += '<div class="smrt-ps-sec"><span>' + escape_acl_html(gName) + '</span><span>' + gItems.length + '</span></div>';
+		for (var k = 0; k < gItems.length; k++) listHtml += renderOptRow(gItems[k]);
+	}
+	if (!listHtml) {
+		listHtml = '<div class="smrt-ps-empty">未找到匹配的 DNS，可点击下方「自定义管理」添加</div>';
+	}
+	return listHtml;
+}
+function render_smartdns_pselect_list_only(groupKey) {
+	var listEl = E("smartdns_ps_list");
+	if (!listEl) {
+		render_smartdns_pselect_pop(groupKey, false, false);
+		return;
+	}
+	listEl.innerHTML = smartdns_build_pselect_list_html(groupKey);
+	smartdns_pselect_update_footer(groupKey);
+}
+function render_smartdns_pselect_pop(groupKey, focusSearch, animateOpen) {
+	var pop = ensure_smartdns_pselect_pop();
+	if (smartdnsPselectState.openGroup !== groupKey) {
+		pop.style.display = "none";
+		return;
+	}
+	var prevList = E("smartdns_ps_list");
+	var prevScrollTop = prevList ? prevList.scrollTop : 0;
+	var pf = smartdnsPselectState.protoFilter[groupKey] || "all";
+	var selCount = ((smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || []).length;
+	var dirty = smartdns_pselect_is_dirty(groupKey);
+	var filters = [["all", "全部"], ["custom", "★ 自定义"], ["udp", "UDP"], ["tcp", "TCP"], ["dot", "DoT"], ["doh", "DoH"], ["h3", "H3"], ["doq", "DoQ"]];
+	var filterHtml = "";
+	for (var f = 0; f < filters.length; f++) {
+		var fk = filters[f][0], fl = filters[f][1];
+		filterHtml += '<span class="smrt-ps-fchip' + (pf === fk ? ' is-active' : '') + '" onclick="smartdns_pselect_set_filter(\'' + groupKey + '\',\'' + fk + '\')">' + fl + '</span>';
+	}
+	var listHtml = smartdns_build_pselect_list_html(groupKey);
+	var grpBadge = groupKey === "chn" ? "国内 CHN" : "海外 GFW";
+	pop.innerHTML =
+		'<div id="smartdns_ps_list" class="smrt-ps-list">' + listHtml + '</div>' +
+		'<div class="smrt-ps-controls">' +
+			'<div class="smrt-ps-filters">' + filterHtml + '</div>' +
+			'<input id="smartdns_ps_search" class="smrt-ps-search" type="text" placeholder="搜索名称、地址或协议（alidns / doh / h3 / quic）..." value="' + escape_acl_attr(smartdnsPselectState.search[groupKey] || "") + '" oninput="smartdns_pselect_on_search(\'' + groupKey + '\', this.value)" />' +
+		'</div>' +
+		'<div class="smrt-ps-foot">' +
+			'<div class="smrt-ps-foot-left">' +
+				'<button type="button" class="smrt-ps-mgr-btn" onclick="open_smartdns_custom_modal(\'' + groupKey + '\')" title="管理自定义 ' + grpBadge + ' DNS">＋ 自定义管理</button>' +
+				'<span id="smartdns_ps_count" class="smrt-ps-count">已选 <b>' + selCount + '</b> / ' + SMARTDNS_GROUP_LIMIT + '</span>' +
+			'</div>' +
+			'<button id="smartdns_ps_apply_btn" type="button" class="smrt-ps-apply-btn' + (dirty ? ' is-dirty' : '') + '" onclick="apply_smartdns_pselect(\'' + groupKey + '\', event)">' + (dirty ? '<span class="smrt-ps-apply-dot"></span>' : '') + '应用</button>' +
+		'</div>' +
+		'<div id="smartdns_ps_overlay" class="smrt-ps-overlay" style="display:' + (smartdnsPselectState.applying ? 'flex' : 'none') + ';">' +
+			'<div class="smrt-ps-spinner"></div>' +
+			'<div class="smrt-ps-overlay-text">smartdns重启...</div>' +
+			'<div class="smrt-ps-overlay-sub">正在写入配置并重启 SmartDNS 进程</div>' +
+		'</div>';
+
+	pop.classList.remove("is-closing");
+	pop.style.display = "flex";
+	position_smartdns_pselect_pop();
+	if (animateOpen) {
+		pop.classList.remove("is-opening");
+		void pop.offsetWidth;
+		pop.classList.add("is-opening");
+	}
+	var newList = E("smartdns_ps_list");
+	if (newList && prevScrollTop && !animateOpen) newList.scrollTop = prevScrollTop;
+	if (focusSearch) {
+		var inp = E("smartdns_ps_search");
+		if (inp) {
+			inp.focus();
+			try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+		}
+	}
+}
+function apply_smartdns_pselect(groupKey, event) {
+	if (event && event.stopPropagation) event.stopPropagation();
+	if (smartdnsPselectState.applying) return;
+	var chnPayload = build_smartdns_dns_payload((smartdnsDnsGroups.chn || {}).items || [], SMARTDNS_GROUP_LIMIT);
+	var gfwPayload = build_smartdns_dns_payload((smartdnsDnsGroups.gfw || {}).items || [], SMARTDNS_GROUP_LIMIT);
+	if (!chnPayload.items.length || !gfwPayload.items.length) {
+		layer.msg("SmartDNS 的 chn 组和 gfw 组都至少需要保留一个 DNS 服务器");
+		return;
+	}
+	smartdnsPselectState.applying = true;
+	var overlay = E("smartdns_ps_overlay");
+	if (overlay) overlay.style.display = "flex";
+	var fields = {
+		ss_basic_smrt_chn_dns: SMARTDNS_STORAGE_PREFIX + base64_encode_utf8(JSON.stringify(chnPayload)),
+		ss_basic_smrt_gfw_dns: SMARTDNS_STORAGE_PREFIX + base64_encode_utf8(JSON.stringify(gfwPayload)),
+		ss_basic_smrt_custom_chn: encode_smartdns_custom_pool("chn"),
+		ss_basic_smrt_custom_gfw: encode_smartdns_custom_pool("gfw")
+	};
+	var rpcId = 1 + Math.floor(Math.random() * 99999999);
+	fssAdminControl(rpcId, ["smartdns-dns-apply"], fields, function(resp) {
+		var r = String(resp && resp.result || "");
+		db_ss["ss_basic_smrt_chn_dns"] = fields.ss_basic_smrt_chn_dns;
+		db_ss["ss_basic_smrt_gfw_dns"] = fields.ss_basic_smrt_gfw_dns;
+		db_ss["ss_basic_smrt_custom_chn"] = fields.ss_basic_smrt_custom_chn;
+		db_ss["ss_basic_smrt_custom_gfw"] = fields.ss_basic_smrt_custom_gfw;
+		smartdnsPselectState.applying = false;
+		close_smartdns_pselect({revert: false, force: true});
+		var tip = r === "ok:reloaded"
+			? "DNS 配置已应用，SmartDNS 已重启生效"
+			: "DNS 配置已写入保存（将在启用 SmartDNS 时生效）";
+		if (typeof layer != "undefined" && layer.msg) {
+			layer.msg(tip, { icon: 1, time: 2600 });
+		}
+	}, function(errMsg) {
+		smartdnsPselectState.applying = false;
+		var ov = E("smartdns_ps_overlay");
+		if (ov) ov.style.display = "none";
+		if (typeof layer != "undefined" && layer.msg) {
+			layer.msg(errMsg || "应用失败，请检查会话状态后重试", { icon: 2, time: 3000 });
+		}
+		return true;
+	});
+}
+function smartdns_pselect_toggle_item(groupKey, encId, event) {
+	if (event && event.stopPropagation) event.stopPropagation();
+	if (smartdnsPselectState.applying) return;
+	var itemId = decodeURIComponent(encId || "");
+	if (!itemId) return;
+	if (smartdns_is_item_selected(groupKey, itemId)) {
+		remove_smartdns_dns_item(groupKey, itemId);
+	} else {
+		var item = smartdns_find_item_any(groupKey, itemId);
+		if (!item) return;
+		var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || [], SMARTDNS_GROUP_LIMIT);
+		if (payload.items.length >= SMARTDNS_GROUP_LIMIT) {
+			layer.msg("每组最多只能添加 " + SMARTDNS_GROUP_LIMIT + " 个 DNS 服务器");
+			return;
+		}
+		if (item.kind === "custom") {
+			payload.items.unshift(clone_smartdns_item(item));
+		} else {
+			payload.items.push(clone_smartdns_item(item));
+		}
+		smartdnsDnsGroups[groupKey] = build_smartdns_dns_payload(payload.items, SMARTDNS_GROUP_LIMIT);
+		render_smartdns_dns_chips(groupKey);
+	}
+	render_smartdns_pselect_trigger(groupKey);
+	if (smartdnsPselectState.openGroup === groupKey) {
+		render_smartdns_pselect_list_only(groupKey);
+	}
+}
+function smartdns_delete_custom_by_id(groupKey, itemId) {
+	var sel = (smartdnsDnsGroups[groupKey] && smartdnsDnsGroups[groupKey].items) || [];
+	var isSel = smartdns_is_item_selected(groupKey, itemId);
+	if (isSel && sel.length <= 1) {
+		layer.msg("该自定义 DNS 是当前唯一启用的上游，请先勾选其它 DNS 后再删除");
+		return false;
+	}
+	var nextPool = [];
+	for (var i = 0; i < (smartdnsCustomPools[groupKey] || []).length; i++) {
+		if (smartdnsCustomPools[groupKey][i].id !== itemId) {
+			nextPool.push(smartdnsCustomPools[groupKey][i]);
+		}
+	}
+	smartdnsCustomPools[groupKey] = nextPool;
+	if (smartdnsPselectState.snapshot && smartdnsPselectState.openGroup === groupKey) {
+		var nextSnap = [];
+		for (var k = 0; k < smartdnsPselectState.snapshot.items.length; k++) {
+			if (smartdnsPselectState.snapshot.items[k].id !== itemId) nextSnap.push(smartdnsPselectState.snapshot.items[k]);
+		}
+		if (nextSnap.length) {
+			smartdnsPselectState.snapshot = build_smartdns_dns_payload(nextSnap, SMARTDNS_GROUP_LIMIT);
+			smartdnsPselectState.snapshotKey = smartdns_pselect_snapshot_key(smartdnsPselectState.snapshot.items);
+		}
+	}
+	if (isSel) {
+		var nextSel = [];
+		for (var j = 0; j < sel.length; j++) {
+			if (sel[j].id !== itemId) nextSel.push(sel[j]);
+		}
+		smartdnsDnsGroups[groupKey] = build_smartdns_dns_payload(nextSel, SMARTDNS_GROUP_LIMIT);
+		render_smartdns_dns_chips(groupKey);
+	}
+	render_smartdns_pselect_trigger(groupKey);
+	if (smartdnsPselectState.openGroup === groupKey) {
+		render_smartdns_pselect_list_only(groupKey);
+	}
+	smartdns_persist_custom_pools();
+	return true;
+}
+function smartdns_pselect_delete_custom(groupKey, encId, event) {
+	if (event && event.stopPropagation) event.stopPropagation();
+	if (smartdnsPselectState.applying) return;
+	var itemId = decodeURIComponent(encId || "");
+	if (smartdns_delete_custom_by_id(groupKey, itemId)) {
+		layer.msg("已删除该自定义 DNS");
+	}
+}
+function smartdns_bind_pselect_global_events() {
+	if (smartdnsPselectEventsBound) return;
+	smartdnsPselectEventsBound = true;
+	document.addEventListener("click", function() {
+		if (smartdnsPselectState.openGroup && !smartdnsPselectState.applying) {
+			close_smartdns_pselect({revert: true});
+		}
+	});
+	document.addEventListener("keydown", function(e) {
+		if ((e.key === "Escape" || e.keyCode === 27) && smartdnsPselectState.openGroup && !smartdnsPselectState.applying) {
+			close_smartdns_pselect({revert: true});
+		}
+	});
+	window.addEventListener("resize", function() {
+		if (smartdnsPselectState.openGroup) position_smartdns_pselect_pop();
+	});
+	window.addEventListener("scroll", function(e) {
+		if (!smartdnsPselectState.openGroup) return;
+		var pop = E("smartdns_pselect_pop");
+		if (pop && e && e.target && pop.contains(e.target)) return;
+		position_smartdns_pselect_pop();
+	}, true);
 }
 function show_text_tip(event, obj) {
 	if (!obj) {
@@ -1941,7 +3107,7 @@ function smartdns_handle_remove_click(obj, event) {
 	if (event) {
 		event.stopPropagation();
 	}
-	if (!obj) {
+	if (!obj || smartdnsPselectState.applying) {
 		return;
 	}
 	remove_smartdns_dns_item(obj.getAttribute("data-group"), decodeURIComponent(obj.getAttribute("data-id") || ""));
@@ -1951,7 +3117,7 @@ function render_smartdns_dns_chips(groupKey) {
 	if (!container) {
 		return;
 	}
-	var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || []);
+	var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || [], SMARTDNS_GROUP_LIMIT);
 	smartdnsDnsGroups[groupKey] = payload;
 	if (!payload.items.length) {
 		container.innerHTML = '<span class="smartdns-chip-empty">未选择DNS服务器</span>';
@@ -1961,43 +3127,28 @@ function render_smartdns_dns_chips(groupKey) {
 	for (var i = 0; i < payload.items.length; i++) {
 		var item = payload.items[i];
 		var tip = smartdns_chip_tip(item);
-		html += '<span class="smartdns-chip' + (item.isp == 1 ? ' smartdns-chip-isp' : '') + '"';
+		var pm = SMARTDNS_PROTO_META[item.proto] || {label: item.proto.toUpperCase()};
+		var cls = "smartdns-chip";
+		if (item.isp == 1) cls += " smartdns-chip-isp";
+		else if (item.kind == "custom") cls += " smartdns-chip-custom";
+		if (!smartdns_pselect_snapshot_has_id(groupKey, item.id)) cls += " is-draft-new";
+		html += '<span class="' + cls + '"';
 		html += ' data-text-tip="' + escape_acl_attr(tip) + '"';
 		html += ' onmouseenter="show_text_tip(event, this)" onmousemove="move_acl_source_tip(event)" onmouseleave="hide_acl_source_tip()">';
+		html += '<span class="smrt-ptag is-' + item.proto + '">' + pm.label + '</span>';
+		if (item.kind == "custom") {
+			html += '<span class="smartdns-chip-star" title="自定义 DNS">★</span>';
+		}
 		html += '<span class="smartdns-chip-label">' + escape_acl_html(smartdns_chip_label(item)) + '</span>';
 		html += '<span class="smartdns-chip-remove" data-group="' + groupKey + '" data-id="' + encodeURIComponent(item.id) + '" onclick="smartdns_handle_remove_click(this, event)">×</span>';
 		html += '</span>';
 	}
 	container.innerHTML = html;
 }
-function add_smartdns_dns_item(groupKey) {
-	var selector = E("smartdns_" + groupKey + "_selector");
-	if (!selector || !selector.value) {
-		return;
-	}
-	var item = smartdns_get_catalog_item(groupKey, selector.value);
-	if (!item) {
-		return;
-	}
-	var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || []);
-	if (payload.items.length >= SMARTDNS_GROUP_LIMIT) {
-		layer.msg("每组最多只能添加 " + SMARTDNS_GROUP_LIMIT + " 个DNS服务器");
-		return;
-	}
-	for (var i = 0; i < payload.items.length; i++) {
-		if (payload.items[i].id == item.id) {
-			layer.msg("该DNS服务器已经添加过了");
-			return;
-		}
-	}
-	payload.items.push(clone_smartdns_item(item));
-	smartdnsDnsGroups[groupKey] = build_smartdns_dns_payload(payload.items);
-	render_smartdns_dns_chips(groupKey);
-}
 function remove_smartdns_dns_item(groupKey, itemId) {
-	var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || []);
+	var payload = build_smartdns_dns_payload((smartdnsDnsGroups[groupKey] || {}).items || [], SMARTDNS_GROUP_LIMIT);
 	if (payload.items.length <= 1) {
-		layer.msg("至少保留一个dns服务器");
+		layer.msg("至少保留一个 DNS 服务器");
 		return;
 	}
 	var items = [];
@@ -2006,22 +3157,449 @@ function remove_smartdns_dns_item(groupKey, itemId) {
 			items.push(payload.items[i]);
 		}
 	}
-	smartdnsDnsGroups[groupKey] = build_smartdns_dns_payload(items);
+	smartdnsDnsGroups[groupKey] = build_smartdns_dns_payload(items, SMARTDNS_GROUP_LIMIT);
 	render_smartdns_dns_chips(groupKey);
+	render_smartdns_pselect_trigger(groupKey);
+	if (smartdnsPselectState.openGroup === groupKey) {
+		render_smartdns_pselect_list_only(groupKey);
+	}
 }
-function init_smartdns_dns_ui() {
-	if (!E("smartdns_chn_selector") || !E("smartdns_gfw_selector")) {
+function open_smartdns_custom_modal(groupKey) {
+	close_smartdns_pselect({revert: true, immediate: true});
+	groupKey = groupKey === "gfw" ? "gfw" : "chn";
+	var list = smartdnsCustomPools[groupKey] || [];
+	var batchLines = [];
+	for (var i = 0; i < list.length; i++) {
+		batchLines.push(smartdns_item_batch_line(list[i]));
+	}
+	var rootId = "smartdns_custom_modal_root_" + (++smartdnsCustomModalSeq);
+	smartdnsCustomModalState = {
+		group: groupKey,
+		rootId: rootId,
+		tab: "form",
+		proto: "doh",
+		addr: "",
+		name: "",
+		hostIp: "",
+		autoEnable: true,
+		editingId: "",
+		err: "",
+		warn: "",
+		batchText: batchLines.join("\n"),
+		batchAutoEnable: true
+	};
+	if (smartdnsCustomLayerIndex !== null) {
+		try { layer.close(smartdnsCustomLayerIndex); } catch (e) {}
+		smartdnsCustomLayerIndex = null;
+	}
+	var w = Math.min(680, Math.floor((window.innerWidth || 900) * 0.94));
+	var h = Math.min(620, Math.floor((window.innerHeight || 760) * 0.88));
+	var title = groupKey === "chn" ? "自定义 SmartDNS 国内 chn 组上游 DNS" : "自定义 SmartDNS 海外 gfw 组上游 DNS";
+	var myState = smartdnsCustomModalState;
+	var myIdx = layer.open({
+		type: 1,
+		title: title,
+		area: [w + "px", h + "px"],
+		shadeClose: true,
+		maxmin: false,
+		resize: false,
+		skin: "shunt-editor-layer submgr-layer smrt-custom-layer",
+		content: '<div id="' + rootId + '" class="smrt-cdns-root"></div>',
+		btn: ["完成关闭"],
+		yes: function(index) {
+			layer.close(index);
+		},
+		success: function() {
+			if (smartdnsCustomModalState === myState) {
+				render_smartdns_custom_modal();
+			}
+		},
+		end: function() {
+			if (smartdnsCustomLayerIndex === myIdx) {
+				smartdnsCustomLayerIndex = null;
+			}
+			if (smartdnsCustomModalState === myState) {
+				smartdnsCustomModalState = null;
+			}
+		}
+	});
+	smartdnsCustomLayerIndex = myIdx;
+}
+function smartdns_custom_modal_set_tab(tab) {
+	if (!smartdnsCustomModalState) return;
+	smartdnsCustomModalState.tab = tab;
+	smartdnsCustomModalState.err = "";
+	smartdnsCustomModalState.warn = "";
+	if (tab === "batch") {
+		var list = smartdnsCustomPools[smartdnsCustomModalState.group] || [];
+		var lines = [];
+		for (var i = 0; i < list.length; i++) lines.push(smartdns_item_batch_line(list[i]));
+		smartdnsCustomModalState.batchText = lines.join("\n");
+	}
+	render_smartdns_custom_modal();
+}
+function smartdns_custom_modal_set_proto(proto) {
+	if (!smartdnsCustomModalState) return;
+	smartdnsCustomModalState.proto = proto;
+	smartdnsCustomModalState.err = "";
+	smartdnsCustomModalState.warn = "";
+	if (!SMARTDNS_PROTO_META[proto].needHostIp) {
+		smartdnsCustomModalState.hostIp = "";
+	}
+	render_smartdns_custom_modal();
+}
+function smartdns_custom_modal_fill_example() {
+	if (!smartdnsCustomModalState) return;
+	var m = smartdnsCustomModalState;
+	var pm = SMARTDNS_PROTO_META[m.proto];
+	var isChn = m.group === "chn";
+	m.addr = isChn ? pm.exChn : pm.exGfw;
+	m.hostIp = isChn ? pm.exHipChn : pm.exHipGfw;
+	m.name = (isChn ? "自定义国内 " : "自定义海外 ") + pm.label;
+	m.err = "";
+	m.warn = "";
+	render_smartdns_custom_modal();
+}
+function smartdns_custom_modal_cancel_edit() {
+	if (!smartdnsCustomModalState) return;
+	smartdnsCustomModalState.editingId = "";
+	smartdnsCustomModalState.addr = "";
+	smartdnsCustomModalState.name = "";
+	smartdnsCustomModalState.hostIp = "";
+	smartdnsCustomModalState.err = "";
+	smartdnsCustomModalState.warn = "";
+	render_smartdns_custom_modal();
+}
+function smartdns_custom_modal_edit(encId) {
+	if (!smartdnsCustomModalState) return;
+	var itemId = decodeURIComponent(encId || "");
+	var list = smartdnsCustomPools[smartdnsCustomModalState.group] || [];
+	var found = null;
+	for (var i = 0; i < list.length; i++) {
+		if (list[i].id === itemId) { found = list[i]; break; }
+	}
+	if (!found) return;
+	var m = smartdnsCustomModalState;
+	m.tab = "form";
+	m.editingId = found.id;
+	m.proto = found.proto;
+	if (found.proto === "udp" || found.proto === "tcp") {
+		var hpAddr = (found.addr.indexOf(":") !== -1 && found.port != 53) ? ("[" + found.addr + "]:" + found.port) : (found.addr + (found.port != 53 ? ":" + found.port : ""));
+		m.addr = (found.proto === "tcp" ? "tcp://" : "") + hpAddr;
+	} else if (found.proto === "dot") {
+		m.addr = "tls://" + found.host + (found.port != 853 ? ":" + found.port : "");
+	} else {
+		m.addr = found.url || "";
+	}
+	m.hostIp = found.host_ip || "";
+	m.name = found.provider || "";
+	m.err = "";
+	m.warn = "";
+	render_smartdns_custom_modal();
+}
+function smartdns_custom_modal_add() {
+	if (!smartdnsCustomModalState) return;
+	var m = smartdnsCustomModalState;
+	var g = m.group;
+	var pm = SMARTDNS_PROTO_META[m.proto];
+	var res = smartdns_parse_custom_line(m.addr, m.proto, pm.needHostIp ? m.hostIp : "", m.name, g);
+	if (!res.ok) {
+		m.err = res.err;
+		m.warn = "";
+		render_smartdns_custom_modal();
 		return;
 	}
+	var item = res.item;
+	var pool = (smartdnsCustomPools[g] || []).slice();
+	if (m.editingId) {
+		var replaced = false;
+		for (var i = 0; i < pool.length; i++) {
+			if (pool[i].id === m.editingId) {
+				pool[i] = item;
+				replaced = true;
+				break;
+			}
+		}
+		if (!replaced) pool.unshift(item);
+		// Sync in selected group if old item was enabled
+		var sel = (smartdnsDnsGroups[g] && smartdnsDnsGroups[g].items) ? smartdnsDnsGroups[g].items.slice() : [];
+		var wasSel = false;
+		for (var s = 0; s < sel.length; s++) {
+			if (sel[s].id === m.editingId) {
+				sel[s] = clone_smartdns_item(item);
+				wasSel = true;
+			}
+		}
+		if (wasSel) {
+			smartdnsDnsGroups[g] = build_smartdns_dns_payload(sel, SMARTDNS_GROUP_LIMIT);
+		}
+		smartdnsCustomPools[g] = build_smartdns_dns_payload(pool, SMARTDNS_CUSTOM_LIMIT).items;
+		m.editingId = "";
+		m.addr = "";
+		m.name = "";
+		m.hostIp = "";
+		m.err = "";
+		m.warn = res.warn || "";
+		render_smartdns_dns_chips(g);
+		render_smartdns_pselect_trigger(g);
+		smartdns_persist_custom_pools();
+		render_smartdns_custom_modal();
+		layer.msg("已更新自定义 DNS（别忘了点页面底部「保存&应用」生效）");
+		return;
+	}
+	if (pool.length >= SMARTDNS_CUSTOM_LIMIT) {
+		m.err = "每组最多保存 " + SMARTDNS_CUSTOM_LIMIT + " 条自定义 DNS";
+		render_smartdns_custom_modal();
+		return;
+	}
+	for (var d = 0; d < pool.length; d++) {
+		if (pool[d].id === item.id) {
+			m.err = "该自定义 DNS 已存在于列表中，可直接编辑或勾选启用";
+			render_smartdns_custom_modal();
+			return;
+		}
+	}
+	pool.unshift(item);
+	smartdnsCustomPools[g] = build_smartdns_dns_payload(pool, SMARTDNS_CUSTOM_LIMIT).items;
+	if (m.autoEnable) {
+		var curSel = (smartdnsDnsGroups[g] && smartdnsDnsGroups[g].items) ? smartdnsDnsGroups[g].items.slice() : [];
+		if (curSel.length < SMARTDNS_GROUP_LIMIT) {
+			curSel.unshift(clone_smartdns_item(item));
+			smartdnsDnsGroups[g] = build_smartdns_dns_payload(curSel, SMARTDNS_GROUP_LIMIT);
+		} else {
+			layer.msg("已加入自定义库置顶，但当前已选满 " + SMARTDNS_GROUP_LIMIT + " 个上限，未自动勾选");
+		}
+	}
+	m.addr = "";
+	m.name = "";
+	m.hostIp = "";
+	m.err = "";
+	m.warn = res.warn || "";
+	render_smartdns_dns_chips(g);
+	render_smartdns_pselect_trigger(g);
+	smartdns_persist_custom_pools();
+	render_smartdns_custom_modal();
+	layer.msg("已添加自定义 DNS 并置顶显示");
+}
+function smartdns_custom_modal_toggle_enable(encId) {
+	if (!smartdnsCustomModalState) return;
+	var g = smartdnsCustomModalState.group;
+	var itemId = decodeURIComponent(encId || "");
+	smartdns_pselect_toggle_item(g, encodeURIComponent(itemId));
+	render_smartdns_custom_modal();
+}
+function smartdns_custom_modal_delete(encId) {
+	if (!smartdnsCustomModalState) return;
+	var g = smartdnsCustomModalState.group;
+	var itemId = decodeURIComponent(encId || "");
+	if (smartdns_delete_custom_by_id(g, itemId)) {
+		if (smartdnsCustomModalState.editingId === itemId) {
+			smartdnsCustomModalState.editingId = "";
+		}
+		render_smartdns_custom_modal();
+		layer.msg("已删除该自定义 DNS");
+	}
+}
+function smartdns_custom_modal_apply_batch() {
+	if (!smartdnsCustomModalState) return;
+	var m = smartdnsCustomModalState;
+	var g = m.group;
+	var lines = String(m.batchText || "").split(/\r?\n/);
+	var parsed = [];
+	var warns = [];
+	for (var i = 0; i < lines.length; i++) {
+		var ln = lines[i].trim();
+		if (!ln || ln.charAt(0) === "#") continue;
+		var res = smartdns_parse_custom_line(ln, "", "", "", g);
+		if (!res.ok) {
+			m.err = "第 " + (i + 1) + " 行格式有误：" + res.err;
+			m.warn = "";
+			render_smartdns_custom_modal();
+			return;
+		}
+		parsed.push(res.item);
+		if (res.warn) warns.push("第 " + (i + 1) + " 行：" + res.warn);
+	}
+	if (parsed.length > SMARTDNS_CUSTOM_LIMIT) {
+		m.err = "最多支持保存 " + SMARTDNS_CUSTOM_LIMIT + " 条自定义 DNS（当前 " + parsed.length + " 条）";
+		render_smartdns_custom_modal();
+		return;
+	}
+	var newPool = build_smartdns_dns_payload(parsed, SMARTDNS_CUSTOM_LIMIT).items;
+	var oldIds = {};
+	var oldPool = smartdnsCustomPools[g] || [];
+	for (var o = 0; o < oldPool.length; o++) oldIds[oldPool[o].id] = true;
+	var curSel = (smartdnsDnsGroups[g] && smartdnsDnsGroups[g].items) ? smartdnsDnsGroups[g].items : [];
+	var keptSel = [];
+	for (var s = 0; s < curSel.length; s++) {
+		if (!oldIds[curSel[s].id] && curSel[s].kind !== "custom") {
+			keptSel.push(curSel[s]);
+		}
+	}
+	var nextSel = keptSel.slice();
+	if (m.batchAutoEnable) {
+		for (var p = newPool.length - 1; p >= 0; p--) {
+			if (nextSel.length < SMARTDNS_GROUP_LIMIT) {
+				nextSel.unshift(clone_smartdns_item(newPool[p]));
+			}
+		}
+	}
+	if (!nextSel.length) {
+		m.err = "不能清空全部正在使用的上游 DNS，请先在下拉列表保留至少一个内置 DNS 或保留至少一条自定义 DNS";
+		render_smartdns_custom_modal();
+		return;
+	}
+	smartdnsCustomPools[g] = newPool;
+	smartdnsDnsGroups[g] = build_smartdns_dns_payload(nextSel, SMARTDNS_GROUP_LIMIT);
+	m.err = "";
+	m.warn = warns.slice(0, 2).join(" ");
+	render_smartdns_dns_chips(g);
+	render_smartdns_pselect_trigger(g);
+	smartdns_persist_custom_pools();
+	render_smartdns_custom_modal();
+	layer.msg("已保存 " + newPool.length + " 条自定义 DNS（点击页面底部「保存&应用」后生效）");
+}
+function render_smartdns_custom_modal() {
+	var m = smartdnsCustomModalState;
+	var root = m && m.rootId ? E(m.rootId) : null;
+	if (!root || !m) return;
+	var isChn = m.group === "chn";
+	var pm = SMARTDNS_PROTO_META[m.proto];
+	var list = smartdnsCustomPools[m.group] || [];
+
+	var bannerHtml = isChn
+		? '<div class="smrt-cdns-banner is-chn"><b>🎯 国内 chn 组防误填提醒：请务必仅填写中国大陆直连 DNS</b>（如运营商、阿里、腾讯、114、内网 MosDNS / AdGuardHome）。切勿填写 Google / Cloudflare 等海外 DNS，否则会导致国内网站解析绕远或触发分流异常。</div>'
+		: '<div class="smrt-cdns-banner is-gfw"><b>🚀 海外 gfw 组防误填提醒：请务必仅填写海外可信 DNS</b>（将经由代理转发防污染，切勿填写国内 DNS）。其中 <b>TCP / DoT / DoH</b> 兼容全部节点；<b>UDP / H3 / DoQ</b> 需当前代理节点支持 UDP 转发。</div>';
+
+	var guideHtml =
+		'<details class="smrt-cdns-guide">' +
+			'<summary>📖 查看 6 种协议标准格式示例（UDP / TCP / DoT / DoH / H3 / DoQ）</summary>' +
+			'<div class="smrt-cdns-guide-grid">' +
+				'<div class="smrt-cdns-guide-row"><span class="smrt-ptag is-udp">UDP</span><span>' + (isChn ? '223.5.5.5 或 192.168.1.2:5353' : '8.8.8.8:53') + '</span></div>' +
+				'<div class="smrt-cdns-guide-row"><span class="smrt-ptag is-tcp">TCP</span><span>' + (isChn ? 'tcp://119.29.29.29:53' : 'tcp://1.1.1.1:53') + '</span></div>' +
+				'<div class="smrt-cdns-guide-row"><span class="smrt-ptag is-dot">DoT</span><span>' + (isChn ? 'tls://dns.alidns.com:853' : 'tls://dns.google:853') + '</span></div>' +
+				'<div class="smrt-cdns-guide-row"><span class="smrt-ptag is-doh">DoH</span><span>' + (isChn ? 'https://dns.alidns.com/dns-query' : 'https://dns.google/dns-query') + '</span></div>' +
+				'<div class="smrt-cdns-guide-row"><span class="smrt-ptag is-h3">H3</span><span>' + (isChn ? 'h3://dns.alidns.com/dns-query' : 'h3://dns.google/dns-query') + '</span></div>' +
+				'<div class="smrt-cdns-guide-row"><span class="smrt-ptag is-doq">DoQ</span><span>' + (isChn ? 'quic://dns.alidns.com:853' : 'quic://dns.adguard-dns.com:853') + '</span></div>' +
+			'</div>' +
+			'<div class="smrt-cdns-guide-note">提示：域名形式的 DoT / DoH / H3 / DoQ 建议附带 <code>-host-ip</code>（Bootstrap IP），避免 SmartDNS 启动初期无法解析上游自身域名；IPv6 加端口请写成 <code>[2400:3200::1]:53</code>。</div>' +
+		'</details>';
+
+	var tabsHtml =
+		'<div class="smrt-cdns-tabs">' +
+			'<div class="smrt-cdns-tabbar">' +
+				'<span class="smrt-cdns-tab' + (m.tab === "form" ? " is-active" : "") + '" onclick="smartdns_custom_modal_set_tab(\'form\')">表单向导添加</span>' +
+				'<span class="smrt-cdns-tab' + (m.tab === "batch" ? " is-active" : "") + '" onclick="smartdns_custom_modal_set_tab(\'batch\')">批量文本编辑</span>' +
+			'</div>' +
+			'<span style="font-size:11px;color:#94a3b8;">自定义项将置顶显示在下拉列表顶部（最多 ' + SMARTDNS_CUSTOM_LIMIT + ' 条）</span>' +
+		'</div>';
+
+	var bodyHtml = "";
+	if (m.tab === "form") {
+		var pBar = '<span class="smrt-cdns-plabel">协议：</span>';
+		for (var i = 0; i < SMARTDNS_PROTO_LIST.length; i++) {
+			var pk = SMARTDNS_PROTO_LIST[i];
+			pBar += '<span class="smrt-ps-fchip' + (m.proto === pk ? ' is-active' : '') + '" onclick="smartdns_custom_modal_set_proto(\'' + pk + '\')">' + SMARTDNS_PROTO_META[pk].label + '</span>';
+		}
+		pBar += '<button type="button" class="smrt-cdns-exlink" onclick="smartdns_custom_modal_fill_example()">填入示例</button>';
+
+		var listRows = "";
+		if (list.length) {
+			for (var j = 0; j < list.length; j++) {
+				var it = list[j];
+				var ipm = SMARTDNS_PROTO_META[it.proto] || {label: it.proto.toUpperCase()};
+				var isOn = smartdns_is_item_selected(m.group, it.id);
+				var encId = encodeURIComponent(it.id);
+				listRows +=
+					'<div class="smrt-cdns-row' + (m.editingId === it.id ? ' is-editing' : '') + '">' +
+						'<div class="smrt-cdns-row-left">' +
+							'<span class="smrt-ptag is-' + it.proto + '">' + ipm.label + '</span>' +
+							'<div class="smrt-cdns-row-info">' +
+								'<div class="smrt-cdns-row-name">' + escape_acl_html(it.provider || smartdns_item_display_addr(it)) + '</div>' +
+								'<div class="smrt-cdns-row-addr">' + escape_acl_html(smartdns_item_display_addr(it)) + '</div>' +
+							'</div>' +
+						'</div>' +
+						'<div class="smrt-cdns-row-acts">' +
+							'<button type="button" class="smrt-cdns-pill' + (isOn ? ' is-on' : '') + '" onclick="smartdns_custom_modal_toggle_enable(\'' + encId + '\')" title="点击切换是否启用">' + (isOn ? '✓ 已启用' : '未启用') + '</button>' +
+							'<button type="button" class="smrt-cdns-act" onclick="smartdns_custom_modal_edit(\'' + encId + '\')">编辑</button>' +
+							'<button type="button" class="smrt-cdns-act is-del" onclick="smartdns_custom_modal_delete(\'' + encId + '\')">删除</button>' +
+						'</div>' +
+					'</div>';
+			}
+		} else {
+			listRows = '<div class="smrt-cdns-empty">暂无自定义 ' + (isChn ? "国内 chn" : "海外 gfw") + ' DNS，添加后将自动置顶展示在下拉列表中</div>';
+		}
+
+		bodyHtml =
+			'<div class="smrt-cdns-card">' +
+				'<div class="smrt-cdns-pbar">' + pBar + '</div>' +
+				'<div class="smrt-cdns-grid">' +
+					'<div class="smrt-cdns-field is-full">' +
+						'<label><span>服务器地址（必填）</span><span class="smrt-cdns-field-hint">' + (m.editingId ? '正在编辑现有条目' : '支持直接粘贴标准 URI 或 IP:端口') + '</span></label>' +
+						'<input id="smrt_cdns_addr" type="text" class="smrt-cdns-input is-mono" placeholder="' + escape_acl_attr(isChn ? pm.phChn : pm.phGfw) + '" value="' + escape_acl_attr(m.addr) + '" oninput="if(smartdnsCustomModalState)smartdnsCustomModalState.addr=this.value" />' +
+					'</div>' +
+					'<div class="smrt-cdns-field">' +
+						'<label><span>显示别名 / 备注（可选）</span></label>' +
+						'<input id="smrt_cdns_name" type="text" class="smrt-cdns-input" placeholder="' + escape_acl_attr(isChn ? '如：内网 MosDNS / 阿里 H3' : '如：Google DoH / AdGuard DoQ') + '" value="' + escape_acl_attr(m.name) + '" oninput="if(smartdnsCustomModalState)smartdnsCustomModalState.name=this.value" />' +
+					'</div>' +
+					'<div class="smrt-cdns-field">' +
+						'<label><span>Bootstrap IP / -host-ip</span><span class="smrt-cdns-field-hint">' + (pm.needHostIp ? '推荐填写' : 'UDP/TCP 无需填写') + '</span></label>' +
+						'<input id="smrt_cdns_hip" type="text" class="smrt-cdns-input is-mono"' + (pm.needHostIp ? '' : ' disabled="disabled"') + ' placeholder="' + escape_acl_attr(pm.needHostIp ? (isChn ? '如：223.5.5.5' : '如：8.8.8.8') : '无需填写') + '" value="' + escape_acl_attr(m.hostIp) + '" oninput="if(smartdnsCustomModalState)smartdnsCustomModalState.hostIp=this.value" />' +
+					'</div>' +
+				'</div>' +
+				(m.err ? '<div class="smrt-cdns-msg is-err">⚠️ ' + escape_acl_html(m.err) + '</div>' : '') +
+				(m.warn ? '<div class="smrt-cdns-msg is-warn">ℹ️ ' + escape_acl_html(m.warn) + '</div>' : '') +
+				'<div class="smrt-cdns-form-foot">' +
+					(m.editingId
+						? '<span style="font-size:11px;color:#94a3b8;">修改后会同步更新已勾选的芯片配置</span>'
+						: '<label class="smrt-cdns-chkwrap"><input type="checkbox"' + (m.autoEnable ? ' checked="checked"' : '') + ' onchange="if(smartdnsCustomModalState)smartdnsCustomModalState.autoEnable=this.checked" />添加后立即勾选启用</label>') +
+					'<div class="smrt-cdns-btn-row">' +
+						(m.editingId ? '<button type="button" class="smrt-cdns-btn" onclick="smartdns_custom_modal_cancel_edit()">取消编辑</button>' : '') +
+						'<button type="button" class="smrt-cdns-btn is-primary" onclick="smartdns_custom_modal_add()">' + (m.editingId ? '保存修改' : '＋ 校验并加入自定义列表') + '</button>' +
+					'</div>' +
+				'</div>' +
+			'</div>' +
+			'<div class="smrt-cdns-list-wrap">' +
+				'<div class="smrt-cdns-list-head"><span>已保存的自定义 ' + (isChn ? "国内 chn" : "海外 gfw") + ' DNS（' + list.length + ' 条，下拉列表自动置顶）</span></div>' +
+				'<div class="smrt-cdns-list">' + listRows + '</div>' +
+			'</div>';
+	} else {
+		var batchPh = isChn
+			? 'https://dns.alidns.com/dns-query -host-ip 223.5.5.5 # 阿里 DoH\nh3://dns.alidns.com/dns-query -host-ip 223.5.5.5 # 阿里 H3\n192.168.1.2:5353 # 内网 MosDNS'
+			: 'https://dns.google/dns-query -host-ip 8.8.8.8 # Google DoH\nquic://dns.adguard-dns.com:853 -host-ip 94.140.14.14 # AdGuard DoQ';
+		bodyHtml =
+			'<div class="smrt-cdns-batch">' +
+				'<div class="smrt-cdns-batch-tip">每行一条标准地址，支持 <code>-host-ip IP</code> 与行尾 <code># 备注</code>，也兼容直接粘贴 SmartDNS 的 <code>server</code> / <code>server-tls</code> / <code>server-https</code> / <code>server-quic</code> 配置行：</div>' +
+				'<textarea id="smrt_cdns_batch" class="smrt-cdns-textarea" placeholder="' + escape_acl_attr(batchPh) + '" oninput="if(smartdnsCustomModalState)smartdnsCustomModalState.batchText=this.value">' + escape_acl_html(m.batchText) + '</textarea>' +
+				(m.err ? '<div class="smrt-cdns-msg is-err">⚠️ ' + escape_acl_html(m.err) + '</div>' : '') +
+				(m.warn ? '<div class="smrt-cdns-msg is-warn">ℹ️ ' + escape_acl_html(m.warn) + '</div>' : '') +
+				'<div class="smrt-cdns-form-foot">' +
+					'<label class="smrt-cdns-chkwrap"><input type="checkbox"' + (m.batchAutoEnable ? ' checked="checked"' : '') + ' onchange="if(smartdnsCustomModalState)smartdnsCustomModalState.batchAutoEnable=this.checked" />保存后自动勾选启用自定义项</label>' +
+					'<button type="button" class="smrt-cdns-btn is-primary" onclick="smartdns_custom_modal_apply_batch()">校验并覆盖保存</button>' +
+				'</div>' +
+			'</div>';
+	}
+
+	root.innerHTML = '<div class="smrt-cdns-shell">' + bannerHtml + tabsHtml + guideHtml + bodyHtml + '</div>';
+}
+function init_smartdns_dns_ui() {
+	if (!E("smartdns_chn_pselect") || !E("smartdns_gfw_pselect")) {
+		return;
+	}
+	smartdns_bind_pselect_global_events();
 	smartdnsDnsCatalog = {chn: [], gfw: []};
 	smartdnsDnsCatalogMap = {chn: {}, gfw: {}};
 	smartdns_register_isp_catalog();
 	smartdns_build_catalog_from_data("chn", china_dnsData);
 	smartdns_build_catalog_from_data("gfw", trust_dnsData);
-	render_smartdns_dns_selector("chn");
-	render_smartdns_dns_selector("gfw");
+	smartdnsCustomPools.chn = decode_smartdns_custom_pool("chn");
+	smartdnsCustomPools.gfw = decode_smartdns_custom_pool("gfw");
 	smartdnsDnsGroups.chn = decode_smartdns_dns_group("chn");
 	smartdnsDnsGroups.gfw = decode_smartdns_dns_group("gfw");
+	smartdns_sync_custom_from_selected("chn");
+	smartdns_sync_custom_from_selected("gfw");
+	render_smartdns_pselect_trigger("chn");
+	render_smartdns_pselect_trigger("gfw");
 	render_smartdns_dns_chips("chn");
 	render_smartdns_dns_chips("gfw");
 	smartdnsDnsOptionsReady = true;
@@ -3510,14 +5088,16 @@ function open_chinadns_cache_manager() {
 }
 function collect_smartdns_dns_groups_for_save(target) {
 	target = target || {};
-	var chnPayload = build_smartdns_dns_payload((smartdnsDnsGroups.chn || {}).items || []);
-	var gfwPayload = build_smartdns_dns_payload((smartdnsDnsGroups.gfw || {}).items || []);
+	var chnPayload = build_smartdns_dns_payload((smartdnsDnsGroups.chn || {}).items || [], SMARTDNS_GROUP_LIMIT);
+	var gfwPayload = build_smartdns_dns_payload((smartdnsDnsGroups.gfw || {}).items || [], SMARTDNS_GROUP_LIMIT);
 	if (!chnPayload.items.length || !gfwPayload.items.length) {
 		alert("SmartDNS 的 chn 组和 gfw 组都至少需要保留一个DNS服务器");
 		return false;
 	}
 	target["ss_basic_smrt_chn_dns"] = SMARTDNS_STORAGE_PREFIX + base64_encode_utf8(JSON.stringify(chnPayload));
 	target["ss_basic_smrt_gfw_dns"] = SMARTDNS_STORAGE_PREFIX + base64_encode_utf8(JSON.stringify(gfwPayload));
+	target["ss_basic_smrt_custom_chn"] = encode_smartdns_custom_pool("chn");
+	target["ss_basic_smrt_custom_gfw"] = encode_smartdns_custom_pool("gfw");
 	return true;
 }
 function is_node_bool_field(field) {
@@ -21965,13 +23545,11 @@ function toggleKeyMask(o, show){
 																{ suffix: '&nbsp;&nbsp;<a type="button" class="ss_btn smrt-cache-mgr-btn" onclick="open_smartdns_cache_manager()"><svg class="smrt-cache-mgr-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="3.5" rx="5.5" ry="2"/><path d="M2.5 3.5v4.5c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V3.5"/><path d="M2.5 8v4.5c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2V8"/></svg>缓存管理</a><div id="smartdns_cache_summary_badge" class="smrt-cache-summary-badge"></div>' },
 															]},
 															{ title: '&nbsp;&nbsp;*选择chn组DNS', hint:'157', class:'new_dns smrt', multi: [
-																{ suffix: '<select id="smartdns_chn_selector" class="input_option smartdns-dns-select" style="width:320px;"></select>'},
-																{ suffix: '&nbsp;&nbsp;<a type="button" class="ss_btn smartdns-add-btn" style="cursor:pointer" title="添加chn组DNS" onclick="add_smartdns_dns_item(\'chn\')"><span class="smartdns-add-icon" aria-hidden="true"></span></a>'},
+																{ suffix: '<div id="smartdns_chn_pselect" class="smrt-ps-host"></div>'},
 															]},
 															{ title: '&nbsp;&nbsp;*chn组DNS', class:'new_dns smrt', suffix: '<div id="smartdns_chn_chips" class="smartdns-chip-wrap"></div>'},
-															{ title: '&nbsp;&nbsp;*选择gfw组DNS', class:'new_dns smrt', multi: [
-																{ suffix: '<select id="smartdns_gfw_selector" class="input_option smartdns-dns-select" style="width:320px;"></select>'},
-																{ suffix: '&nbsp;&nbsp;<a type="button" class="ss_btn smartdns-add-btn" style="cursor:pointer" title="添加gfw组DNS" onclick="add_smartdns_dns_item(\'gfw\')"><span class="smartdns-add-icon" aria-hidden="true"></span></a>'},
+															{ title: '&nbsp;&nbsp;*选择gfw组DNS', hint:'158', class:'new_dns smrt', multi: [
+																{ suffix: '<div id="smartdns_gfw_pselect" class="smrt-ps-host"></div>'},
 															]},
 															{ title: '&nbsp;&nbsp;*gfw组DNS', class:'new_dns smrt', suffix: '<div id="smartdns_gfw_chips" class="smartdns-chip-wrap"></div>'},
 															{ title: '&nbsp;&nbsp;*屏蔽BlockList域名解析', id:'ss_basic_block_resov', type:'checkbox', hint:'104', func:'u', value:false},

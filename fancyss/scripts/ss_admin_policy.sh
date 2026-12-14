@@ -68,7 +68,7 @@ fss_admin_view_allowed() {
 }
 fss_admin_control_allowed() {
 	case "$#:$1" in
-	1:start|1:start_shunt_hot|1:restart|1:stop|1:ack-heartbeat|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:chinadns-cache-save|1:chinadns-cache-flush) return 0 ;;
+	1:start|1:start_shunt_hot|1:restart|1:stop|1:ack-heartbeat|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush) return 0 ;;
 	2:chinadns-cache-remove) fss_admin_domain "$2" ;;
 	2:test-settings) case "$2" in 0|1|2|3) return 0 ;; *) return 1 ;; esac ;;
 	2:test-single) fss_admin_node "$2" ;;

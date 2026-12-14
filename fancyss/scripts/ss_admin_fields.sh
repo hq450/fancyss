@@ -31,6 +31,10 @@ fss_admin_fields_commit() {
 				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
 			elif $op == "smartdns-cache-save" then
 				IN("ss_basic_smrt_cache_cfg","ss_basic_smrt_nocache")
+			elif $op == "smartdns-custom-save" then
+				IN("ss_basic_smrt_custom_chn","ss_basic_smrt_custom_gfw")
+			elif $op == "smartdns-dns-apply" then
+				IN("ss_basic_smrt_chn_dns","ss_basic_smrt_gfw_dns","ss_basic_smrt_custom_chn","ss_basic_smrt_custom_gfw")
 			elif $op == "chinadns-cache-save" then
 				IN("ss_basic_chng_cache_cfg","ss_basic_chng_nocache")
 			elif $op == "subscribe" and $action == "4" then . == "ss_base64_links"
@@ -46,6 +50,8 @@ fss_admin_fields_commit() {
 			else (.value|tostring|test("^[0-9]+\\z")) end))
 		| select(($op!="smartdns-cache-save" and $op!="chinadns-cache-save") or all(to_entries[];
 			(.value|type=="string") and (.value|test("^[A-Za-z0-9+/=]*\\z"))))
+		| select(($op!="smartdns-custom-save" and $op!="smartdns-dns-apply") or all(to_entries[];
+			(.value|type=="string") and (.value|test("^(j1:[A-Za-z0-9+/=]+)?\\z"))))
 		| {id:$id,method:"dummy_script.sh",params:[],fields:.}
 	' "$dir/fields" >"$dir/native.json" || return 1
 	local reply

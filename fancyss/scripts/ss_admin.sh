@@ -14,7 +14,7 @@ deny() { ID=$rpc_id; http_response "FSS_DENIED" >/dev/null; exit 1; }
 form_allowed() {
 	case "$1" in
 	test-group) [ "$#" = 1 ] ;;
-	start|start_shunt_hot|stop|subscribe|test-settings|smartdns-cache-save|chinadns-cache-save) fss_admin_control_allowed "$@" ;;
+	start|start_shunt_hot|stop|subscribe|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save) fss_admin_control_allowed "$@" ;;
 	*) return 1 ;;
 	esac
 }
@@ -176,6 +176,8 @@ apply|commit|run)
 	smartdns-cache-save) exec /bin/sh /koolshare/scripts/ss_smartdns_cache.sh "$rpc_id" apply ;;
 	smartdns-cache-flush) exec /bin/sh /koolshare/scripts/ss_smartdns_cache.sh "$rpc_id" flush ;;
 	smartdns-cache-snapshot) exec /bin/sh /koolshare/scripts/ss_smartdns_cache.sh "$rpc_id" snapshot ;;
+	smartdns-custom-save) ID=$rpc_id; http_response "$rpc_id" >/dev/null ;;
+	smartdns-dns-apply) exec /bin/sh /koolshare/scripts/ss_smartdns_cache.sh "$rpc_id" apply ;;
 	chinadns-cache-save) exec /bin/sh /koolshare/scripts/ss_chinadns_cache.sh "$rpc_id" apply ;;
 	chinadns-cache-flush) exec /bin/sh /koolshare/scripts/ss_chinadns_cache.sh "$rpc_id" flush ;;
 	chinadns-cache-remove) exec /bin/sh /koolshare/scripts/ss_chinadns_cache.sh "$rpc_id" remove "$2" ;;

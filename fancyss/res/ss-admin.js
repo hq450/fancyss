@@ -100,7 +100,8 @@ function fssAdminControl(id, operation, fields, success, onError) {
 		payload = fields && Object.keys(fields).length ? base64_encode_utf8(JSON.stringify(fields)) : "";
 	} catch (e) { failed(); return; }
 	function accepted(reply) {
-		if (String(reply.result) === String(id) || reply.result === "busy") success(reply);
+		var r = String(reply.result);
+		if (r === String(id) || r === "busy" || r.indexOf("ok:") === 0) success(reply);
 		else failed(reply.result);
 	}
 	if (!payload) return fssAdminRequest(id, ["run"].concat(operation), accepted, failed);

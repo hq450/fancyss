@@ -1068,8 +1068,13 @@ function openssHint(itemNum, flag) {
 	} else if (itemNum == 157) {
 		width = "600px";
 		statusmenu = ipv6DnsProxyHint + "<br /><br />";
-		statusmenu += "chn 组是 SmartDNS 的国内直连上游。选择运营商 IPv6 主用或备用 DNS 后，SmartDNS 仍按当前分流模式处理 AAAA。";
+		statusmenu += "chn 组是 SmartDNS 的国内直连上游。点击下拉框可搜索、按协议筛选或直接勾选内置与自定义 DNS（支持 UDP / TCP / DoT / DoH / H3 / DoQ），请务必仅填写中国大陆直连 DNS。选择运营商 IPv6 主用或备用 DNS 后，SmartDNS 仍按当前分流模式处理 AAAA。";
 		_caption = "SmartDNS 国内 DNS 组";
+	} else if (itemNum == 158) {
+		width = "600px";
+		statusmenu = "gfw 组是 SmartDNS 的海外上游，查询将经由代理转发防污染，请务必仅填写海外可信 DNS。<br /><br />";
+		statusmenu += "点击下拉框可搜索、按协议筛选、直接勾选或在底部进入自定义管理（支持 UDP / TCP / DoT / DoH / H3 / DoQ）。其中 TCP / DoT / DoH 兼容全部节点；UDP / H3 / DoQ 需当前代理节点支持 UDP 转发。";
+		_caption = "SmartDNS 海外 DNS 组";
 	}
 	return overlib(statusmenu, OFFSETX, 30, OFFSETY, 10, RIGHT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 

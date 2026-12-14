@@ -1762,8 +1762,8 @@ start_dns_x(){
 				echo_date "⚠️检测到 ${udp_dns_skip_reason}，chinadns-ng 的可信 UDP DNS 将不会写入运行配置。"
 			fi
 		elif [ "${dns_plan_runtime}" = "2" ];then
-			if [ -n "$(smartdns_iter_gfw_udp_relays 2>/dev/null | sed -n '1p')" ];then
-				echo_date "⚠️检测到 ${udp_dns_skip_reason}，smartdns gfw 组中的 UDP DNS 将不会写入运行配置。"
+			if smartdns_gfw_has_udp_based_dns 2>/dev/null;then
+				echo_date "⚠️检测到 ${udp_dns_skip_reason}，smartdns gfw 组中的 UDP/H3/DoQ DNS 将不会写入运行配置。"
 			fi
 		fi
 	fi
@@ -1872,6 +1872,7 @@ smartdns_append_server_line() {
 	local host_ip="$6"
 	local flags="$7"
 	local use_proxy="$8"
+	local url="$9"
 	local line=""
 	local extras="${flags}"
 	if [ "${use_proxy}" = "1" ];then
@@ -1879,22 +1880,37 @@ smartdns_append_server_line() {
 	fi
 	case "${proto}" in
 	udp)
-		line="server $(smartdns_format_addr "${addr}" "${port}")"
+		line="server $(smartdns_format_addr "${addr}" "${port}" 53)"
 		;;
 	tcp)
-		line="server-tcp $(smartdns_format_addr "${addr}" "${port}")"
+		line="server-tcp $(smartdns_format_addr "${addr}" "${port}" 53)"
 		;;
 	dot)
 		line="server-tls $(smartdns_format_addr "${host}" "${port}" 853)"
+		;;
+	doh|h3)
+		[ -n "${url}" ] || return 0
+		line="server-https ${url}"
+		;;
+	doq)
+		if [ -n "${url}" ];then
+			line="server-quic ${url}"
+		elif [ -n "${host}" ];then
+			line="server-quic quic://$(smartdns_format_addr "${host}" "${port}" 853)"
+		else
+			return 0
+		fi
 		;;
 	*)
 		return 0
 		;;
 	esac
 	[ -n "${extras}" ] && line="${line} ${extras}"
-	if [ "${proto}" = "dot" ];then
-		line="${line} -host-ip ${host_ip}"
-	fi
+	case "${proto}" in
+	dot|doh|h3|doq)
+		[ -n "${host_ip}" ] && line="${line} -host-ip ${host_ip}"
+		;;
+	esac
 	echo "${line}" >> "${outfile}"
 }
 
@@ -1910,11 +1926,15 @@ smartdns_append_group_servers() {
 	local use_proxy="0"
 	local sep="$(printf '\037')"
 	[ "${group}" = "gfw" ] && use_proxy="1"
-	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net
+	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
 	do
-		if [ "${group}" = "gfw" ] && ! proxy_core_supports_dns_udp_relay && [ "${proto}" = "udp" ];then
-			skip_udp_count=$((skip_udp_count + 1))
-			continue
+		if [ "${group}" = "gfw" ] && ! proxy_core_supports_dns_udp_relay;then
+			case "${proto}" in
+			udp|h3|doq)
+				skip_udp_count=$((skip_udp_count + 1))
+				continue
+				;;
+			esac
 		fi
 		local target_addr="${addr}"
 		local target_port="${port}"
@@ -1925,18 +1945,18 @@ smartdns_append_group_servers() {
 			target_port=$((SMARTDNS_RELAY_PORT_BASE + relay_idx - 1))
 			target_proxy="0"
 		fi
-		smartdns_append_server_line "${outfile}" "${proto}" "${target_addr}" "${target_port}" "${host}" "${host_ip}" "${flags}" "${target_proxy}"
+		smartdns_append_server_line "${outfile}" "${proto}" "${target_addr}" "${target_port}" "${host}" "${host_ip}" "${flags}" "${target_proxy}" "${url}"
 		append_count=$((append_count + 1))
 	done <<-EOF
 $(smartdns_group_items_tsv "${group}")
 EOF
 	if [ "${group}" = "gfw" ] && ! proxy_core_supports_dns_udp_relay;then
 		if [ "${skip_udp_count}" -gt 0 ];then
-			echo_date "⚠️smartdns ${scope}：已跳过 ${skip_udp_count} 个 gfw 组 UDP DNS。"
+			echo_date "⚠️smartdns ${scope}：已跳过 ${skip_udp_count} 个 gfw 组 UDP/H3/DoQ DNS。"
 		fi
 		if [ "${append_count}" -eq 0 ];then
-			smartdns_append_server_line "${outfile}" "tcp" "8.8.8.8" "53" "" "" "${flags}" "${use_proxy}"
-			echo_date "⚠️smartdns ${scope}：gfw 组没有可用 TCP/DoT DNS，已使用 tcp://8.8.8.8 兜底。"
+			smartdns_append_server_line "${outfile}" "tcp" "8.8.8.8" "53" "" "" "${flags}" "${use_proxy}" ""
+			echo_date "⚠️smartdns ${scope}：gfw 组没有可用 TCP/DoT/DoH DNS，已使用 tcp://8.8.8.8 兜底。"
 		fi
 	fi
 }
@@ -1944,9 +1964,9 @@ EOF
 smartdns_append_node_direct_servers() {
 	local outfile="$1"
 	local sep="$(printf '\037')"
-	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net
+	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
 	do
-		smartdns_append_server_line "${outfile}" "${proto}" "${addr}" "${port}" "${host}" "${host_ip}" "-group node_direct -exclude-default-group" "0"
+		smartdns_append_server_line "${outfile}" "${proto}" "${addr}" "${port}" "${host}" "${host_ip}" "-group node_direct -exclude-default-group" "0" "${url}"
 	done <<-EOF
 $(smartdns_group_items_tsv chn)
 EOF
