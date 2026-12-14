@@ -1589,46 +1589,75 @@ sub_filter_xray_retired_nodes(){
 	local mode="${2:-subscribe}"
 	local keep_file="${src_file}.xray_ok.$$"
 	local skip_file="${src_file}.xray_skip.$$"
-	local skip_cnt=0 shown=0 xver="" nname="" nreason="" jq_bin=""
+	local warn_file="${src_file}.xray_warn.$$"
+	local skip_cnt=0 warn_cnt=0 shown=0 xver="" nname="" nreason="" jq_bin=""
 
 	[ -f "${src_file}" ] && [ -s "${src_file}" ] || return 0
 	[ -n "${FSS_XRAY_RETIRED_JQ:-}" ] || return 0
 	jq_bin="$(fss_pick_jq_bin 2>/dev/null)" || jq_bin="jq"
-	# Fast single jq pass over JSONL: emit tab-separated "skip\tname\treason" or "keep\tjson"
+	# Single jq pass over JSONL:
+	# - hard_retired_reason -> SKIP (do not write)
+	# - allow_insecure_flag_reason (Trojan / Hy2 / TLS allowInsecure=1) -> KEEP & WARN (write and mark as config_err)
 	"${jq_bin}" -rc "${FSS_XRAY_RETIRED_JQ}"'
-		retired_reason as $r
-		| if $r != "" then
-			"SKIP\t" + ((.name // ._id // "未命名节点") | tostring | gsub("[\r\n\t]+"; " ")) + "\t" + $r
+		hard_retired_reason as $hr
+		| allow_insecure_flag_reason as $wr
+		| ((.name // ._id // "未命名节点") | tostring | gsub("[\r\n\t]+"; " ")) as $nm
+		| if $hr != "" then
+			"SKIP\t" + $nm + "\t" + $hr
+		  elif $wr != "" then
+			("WARN\t" + $nm + "\t" + $wr),
+			("KEEP\t" + tojson)
 		  else
 			"KEEP\t" + tojson
 		  end
-	' "${src_file}" 2>/dev/null | awk -F '\t' -v kf="${keep_file}" -v sf="${skip_file}" '
+	' "${src_file}" 2>/dev/null | awk -F '\t' -v kf="${keep_file}" -v sf="${skip_file}" -v wf="${warn_file}" '
 		$1 == "KEEP" { print substr($0, 6) > kf; next }
 		$1 == "SKIP" { print $2 "\t" $3 > sf; next }
+		$1 == "WARN" { print $2 "\t" $3 > wf; next }
 	' || {
-		rm -f "${keep_file}" "${skip_file}"
+		rm -f "${keep_file}" "${skip_file}" "${warn_file}"
 		return 0
 	}
-	[ -s "${skip_file}" ] || {
-		rm -f "${keep_file}" "${skip_file}"
+	[ -s "${skip_file}" ] || [ -s "${warn_file}" ] || {
+		rm -f "${keep_file}" "${skip_file}" "${warn_file}"
 		return 0
 	}
-	skip_cnt=$(wc -l < "${skip_file}" | tr -d ' ')
 	[ -x "/koolshare/bin/xray" ] && xver=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
-	echo_date "⚠️检测到 ${skip_cnt} 个节点使用了当前 Xray-core${xver:+（${xver}）}不再支持的配置，将自动忽略不写入："
-	while IFS="$(printf '\t')" read -r nname nreason
-	do
-		[ -n "${nname}" ] || continue
-		shown=$((shown + 1))
-		if [ "${shown}" -le 5 ]; then
-			echo_date "  ⛔跳过节点【${nname}】：${nreason}"
+	if [ -s "${warn_file}" ]; then
+		warn_cnt=$(wc -l < "${warn_file}" | tr -d ' ')
+		shown=0
+		echo_date "⚠️检测到 ${warn_cnt} 个节点默认开启了允许不安全 (allowInsecure)，已写入节点并直接标记为【配置异常】："
+		while IFS="$(printf '\t')" read -r nname nreason
+		do
+			[ -n "${nname}" ] || continue
+			shown=$((shown + 1))
+			if [ "${shown}" -le 5 ]; then
+				echo_date "  ⚠️标记异常【${nname}】：${nreason}"
+			fi
+		done < "${warn_file}"
+		if [ "${warn_cnt}" -gt 5 ]; then
+			echo_date "  …其余 $((warn_cnt - 5)) 个 allowInsecure 异常节点已折叠显示（共标记 ${warn_cnt} 个）。"
 		fi
-	done < "${skip_file}"
-	if [ "${skip_cnt}" -gt 5 ]; then
-		echo_date "  …其余 $((skip_cnt - 5)) 个不兼容节点已折叠显示（共跳过 ${skip_cnt} 个）。"
+		echo_date "💡说明：Xray-core${xver:+（${xver}）}已于 2026-06-01 上游移除不安全的 allowInsecure 参数，并非 fancyss 插件故障；此类节点已自动禁止启用、分流、兜底与测速。若服务端实际使用正规证书，请编辑节点取消勾选“允许不安全”即可恢复使用，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。"
 	fi
-	echo_date "💡说明：以上跳过系 Xray-core 新版上游移除不安全或已淘汰的协议/参数所致，并非 fancyss 插件问题；请联系机场或升级服务器端配置（避免使用公网明文 VLESS、旧版 h2/quic/xtls 或 allowInsecure 等不安全配置）。"
-	rm -f "${skip_file}"
+	if [ -s "${skip_file}" ]; then
+		skip_cnt=$(wc -l < "${skip_file}" | tr -d ' ')
+		shown=0
+		echo_date "⚠️检测到 ${skip_cnt} 个节点使用了当前 Xray-core${xver:+（${xver}）}不再支持的配置，将自动忽略不写入："
+		while IFS="$(printf '\t')" read -r nname nreason
+		do
+			[ -n "${nname}" ] || continue
+			shown=$((shown + 1))
+			if [ "${shown}" -le 5 ]; then
+				echo_date "  ⛔跳过节点【${nname}】：${nreason}"
+			fi
+		done < "${skip_file}"
+		if [ "${skip_cnt}" -gt 5 ]; then
+			echo_date "  …其余 $((skip_cnt - 5)) 个不兼容节点已折叠显示（共跳过 ${skip_cnt} 个）。"
+		fi
+		echo_date "💡说明：以上跳过系 Xray-core 新版上游移除不安全或已淘汰的协议/参数所致，并非 fancyss 插件故障；请联系机场或升级服务器端配置（避免使用公网明文 VLESS、旧版 h2/quic/xtls 或自定义 JSON 中含 allowInsecure 等不安全配置）。"
+	fi
+	rm -f "${skip_file}" "${warn_file}"
 	if [ -s "${keep_file}" ]; then
 		mv -f "${keep_file}" "${src_file}"
 		return 0

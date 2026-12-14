@@ -86,7 +86,7 @@ def is_private_xray_host($raw):
 	  elif ($h == "localhost" or ($h | test("\\.(local|lan|home\\.arpa|internal|localhost)$"))) then true
 	  elif (($h | contains(".")) | not) then true
 	  else false end;
-def retired_reason:
+def hard_retired_reason:
 	(.type // "" | tostring) as $t
 	| (if $t=="4" then "xray_" else "v2ray_" end) as $p
 	| (.[$p+"use_json"] // "0" | tostring) as $uj
@@ -94,15 +94,7 @@ def retired_reason:
 	| (.[$p+"network_security"] // "" | tostring | ascii_downcase) as $sec
 	| (.[$p+"headtype_kcp"] // "" | tostring | ascii_downcase) as $kcp_h
 	| (.[$p+"kcp_seed"] // "" | tostring) as $kcp_s
-	| if $t == "5" then
-		if ((.trojan_ai // "" | tostring) == "1") then
-			"开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
-		else "" end
-	  elif $t == "8" then
-		if ((.hy2_ai // "" | tostring) == "1") then
-			"开启了已移除的允许不安全 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“允许不安全”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
-		else "" end
-	  elif ($t != "3" and $t != "4") then ""
+	| if ($t != "3" and $t != "4") then ""
 	  elif $uj == "1" then
 		(.[$p+"json"] // "" | tostring) as $jb64
 		| (try ($jb64 | @base64d) catch "") as $jtxt
@@ -122,10 +114,27 @@ def retired_reason:
 	        and ((.xray_encryption // "" | tostring | ascii_downcase) as $enc | $enc == "" or $enc == "none")
 	        and (is_private_xray_host(.server // "") | not)) then
 		"公网明文 VLESS 未开启 TLS/REALITY 且未配置 VLESS 加密（Xray-core 新版仅允许内网/本地地址使用明文 VLESS，公网地址禁止无加密传输；此为 Xray-core 上游安全策略，并非 fancyss 插件故障，请开启 TLS/REALITY 或升级服务端配置）"
-	  elif ($sec == "tls" and ((.[$p+"network_security_ai"] // "" | tostring) == "1")
+	  else "" end;
+def allow_insecure_flag_reason:
+	(.type // "" | tostring) as $t
+	| (if $t=="4" then "xray_" else "v2ray_" end) as $p
+	| (.[$p+"use_json"] // "0" | tostring) as $uj
+	| (.[$p+"network"] // "" | tostring | ascii_downcase) as $net
+	| (.[$p+"network_security"] // "" | tostring | ascii_downcase) as $sec
+	| if $t == "5" then
+		if ((.trojan_ai // "" | tostring) == "1") then
+			"开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
+		else "" end
+	  elif $t == "8" then
+		if ((.hy2_ai // "" | tostring) == "1") then
+			"开启了已移除的允许不安全 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“允许不安全”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
+		else "" end
+	  elif (($t == "3" or $t == "4") and $uj != "1" and $sec == "tls" and ((.[$p+"network_security_ai"] // "" | tostring) == "1")
 	        and ($t == "3" or ($net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5")))) then
 		"开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
 	  else "" end;
+def retired_reason:
+	hard_retired_reason as $h | if $h != "" then $h else allow_insecure_flag_reason end;
 def retired_transport: (retired_reason != "");'
 FSS_NODE_JSON_INDEX_FILE="${FSS_NODE_JSON_CACHE_DIR}/nodes_index.txt"
 FSS_NODE_ENV_CACHE_DIR="/koolshare/configs/fancyss/node_env_cache"
