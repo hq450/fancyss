@@ -85,6 +85,7 @@ domain:envato.com
 domain:envatousercontent.com
 domain:flow.google
 domain:flow.google.com
+domain:g.ai
 domain:gateway.ai.cloudflare.com
 domain:geller-pa.googleapis.com
 domain:gemini.google
