@@ -430,6 +430,177 @@ wt_exclude_broken_chains_from_groups() {
 	rm -f "${skip_ids}" >/dev/null 2>&1
 }
 
+wt_get_xray_version() {
+	if [ -z "${WT_XRAY_VERSION:-}" ] && [ -x "/koolshare/bin/xray" ]; then
+		WT_XRAY_VERSION=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
+	fi
+	printf '%s' "${WT_XRAY_VERSION:-}"
+}
+
+wt_get_node_rev() {
+	local node_id="$1"
+	local jq_bin="" rev=""
+	[ -n "${node_id}" ] || { printf '0'; return 0; }
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -f "${WT_NODE_CACHE_DIR}/${node_id}.json" ]; then
+		rev=$("${jq_bin}" -r '._rev // 0' "${WT_NODE_CACHE_DIR}/${node_id}.json" 2>/dev/null)
+	elif [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ]; then
+		rev=$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null | "${jq_bin}" -r '._rev // 0' 2>/dev/null)
+	fi
+	case "${rev}" in
+		''|*[!0-9]*) rev="0" ;;
+	esac
+	printf '%s' "${rev}"
+}
+
+wt_cfg_err_map_read_json() {
+	local raw_b64="" decoded="" jq_bin=""
+	raw_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
+	[ -n "${raw_b64}" ] || { printf '{}'; return 0; }
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	decoded="$(fss_b64_decode "${raw_b64}" 2>/dev/null | "${jq_bin}" -c 'if type=="object" then . else {} end' 2>/dev/null)" || decoded=""
+	[ -n "${decoded}" ] && printf '%s' "${decoded}" || printf '{}'
+}
+
+wt_cfg_err_map_write_json() {
+	local map_json="$1"
+	local xver="${2:-}"
+	local jq_bin="" compact="" count="0"
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	compact="$(printf '%s' "${map_json}" | "${jq_bin}" -c 'if type=="object" then . else {} end' 2>/dev/null)" || compact="{}"
+	count="$(printf '%s' "${compact}" | "${jq_bin}" -r 'keys | length' 2>/dev/null)" || count="0"
+	if [ "${count}" = "0" ] || [ "${compact}" = "{}" ]; then
+		dbus remove fss_data_cfg_err_map >/dev/null 2>&1 || true
+	else
+		dbus set fss_data_cfg_err_map="$(fss_b64_encode "${compact}")" >/dev/null 2>&1 || true
+	fi
+	[ -n "${xver}" ] && dbus set fss_data_xray_ver="${xver}" >/dev/null 2>&1 || true
+}
+
+wt_cfg_err_map_record() {
+	local node_id="$1"
+	local raw_err="$2"
+	local jq_bin="" xver="" rev="" cur_map="" new_map="" clean_err=""
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
+	[ -n "${node_id}" ] || return 0
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	xver="$(wt_get_xray_version)"
+	rev="$(wt_get_node_rev "${node_id}")"
+	clean_err="$(printf '%s' "${raw_err}" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-160)"
+	[ -n "${clean_err}" ] || clean_err="xray rejected node config"
+	cur_map="$(wt_cfg_err_map_read_json)"
+	new_map="$(printf '%s' "${cur_map}" | "${jq_bin}" -c \
+		--arg id "${node_id}" \
+		--arg err "${clean_err}" \
+		--arg xver "${xver}" \
+		--argjson rev "${rev}" \
+		'.[$id] = {"err": $err, "xver": $xver, "rev": $rev}' 2>/dev/null)" || return 1
+	wt_cfg_err_map_write_json "${new_map}" "${xver}"
+}
+
+wt_cfg_err_map_clear_node() {
+	local node_id="$1"
+	local raw_b64="" jq_bin="" cur_map="" new_map=""
+	[ -n "${node_id}" ] || return 0
+	raw_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
+	[ -n "${raw_b64}" ] || return 0
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	cur_map="$(wt_cfg_err_map_read_json)"
+	printf '%s' "${cur_map}" | "${jq_bin}" -e --arg id "${node_id}" 'has($id)' >/dev/null 2>&1 || return 0
+	new_map="$(printf '%s' "${cur_map}" | "${jq_bin}" -c --arg id "${node_id}" 'del(.[$id])' 2>/dev/null)" || return 0
+	wt_cfg_err_map_write_json "${new_map}"
+}
+
+wt_exclude_cfg_err_nodes_from_groups() {
+	local raw_b64="" skip_file="${TMP2}/wt_skip_cfg_err.txt" skip_ids="${TMP2}/wt_skip_cfg_err_ids.txt"
+	local jq_bin="" xver="" cur_map="" pruned_map="" json_files="" gf="" tmp_f=""
+	rm -f "${skip_file}" "${skip_ids}" >/dev/null 2>&1
+	raw_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
+	[ -n "${raw_b64}" ] || return 0
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	xver="$(wt_get_xray_version)"
+	cur_map="$(wt_cfg_err_map_read_json)"
+	[ "${cur_map}" != "{}" ] || return 0
+	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || wt_prepare_node_cache >/dev/null 2>&1 || true
+	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || return 0
+	json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
+	[ -n "${json_files}" ] || return 0
+
+	# Single jq pass: validate active entries (same xray ver + same node _rev), prune stale entries, and cascade to dependent chains.
+	"${jq_bin}" -rsc --arg xver "${xver}" --argjson err_map "${cur_map}" '
+		(reduce .[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
+		| (reduce .[] as $n ({}; (($n._identity // $n.identity // "") | tostring) as $idn | if $idn != "" then .[$idn] = (($n._id // "") | tostring) else . end)) as $by_ident
+		| def resolve($tid; $tident):
+		    ($tid // "" | tostring) as $id
+		    | ($tident // "" | tostring) as $idn
+		    | if ($id != "" and ($by_id[$id] != null) and ($idn == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == $idn)) then $id
+		      elif ($idn != "" and ($by_ident[$idn] != null)) then $by_ident[$idn]
+		      else "" end;
+		(reduce ($err_map | to_entries[]) as $e ({};
+			($by_id[$e.key]) as $n
+			| if ($n != null and (($e.value.xver // "") == $xver) and ((($e.value.rev // -1) | tonumber? // -1) == ((($n._rev // 0) | tonumber? // 0)))) then
+				.[$e.key] = $e.value
+			  else . end
+		)) as $valid_map
+		| (
+			($valid_map | keys[]) ,
+			(
+				.[]
+				| select(((.type // "") | tostring) == "10")
+				| resolve(.chain_relay_id; .chain_relay_identity) as $r
+				| resolve(.chain_landing_id; .chain_landing_identity) as $l
+				| select(($r != "" and ($valid_map[$r] != null)) or ($l != "" and ($valid_map[$l] != null)))
+				| (._id // "" | tostring)
+			)
+		) as $skip_id
+		| {
+			"pruned": $valid_map,
+			"skip_id": $skip_id
+		}
+	' ${json_files} 2>/dev/null > "${TMP2}/wt_cfg_err_eval.$$.jsonl" || {
+		rm -f "${TMP2}/wt_cfg_err_eval.$$.jsonl"
+		return 0
+	}
+
+	if [ -s "${TMP2}/wt_cfg_err_eval.$$.jsonl" ]; then
+		pruned_map="$(head -n 1 "${TMP2}/wt_cfg_err_eval.$$.jsonl" | "${jq_bin}" -c '.pruned // {}' 2>/dev/null)" || pruned_map="{}"
+		"${jq_bin}" -r '.skip_id // empty' "${TMP2}/wt_cfg_err_eval.$$.jsonl" 2>/dev/null | awk 'NF && !seen[$0]++ { print $0 "\tconfig_err" }' > "${skip_file}"
+	else
+		# All entries in cur_map are stale (e.g., xray upgraded or all poison nodes edited/deleted) -> prune map cleanly!
+		pruned_map="{}"
+		: > "${skip_file}"
+	fi
+	rm -f "${TMP2}/wt_cfg_err_eval.$$.jsonl"
+	if [ "${pruned_map}" != "${cur_map}" ]; then
+		wt_cfg_err_map_write_json "${pruned_map}" "${xver}"
+	fi
+	[ -s "${skip_file}" ] || {
+		rm -f "${skip_file}" "${skip_ids}" >/dev/null 2>&1
+		return 0
+	}
+	cut -f1 "${skip_file}" > "${skip_ids}" 2>/dev/null
+	for gf in "${TMP2}/wt_xray_group.txt" "${TMP2}"/wt_*.txt
+	do
+		[ -f "${gf}" ] || continue
+		case "${gf}" in
+			"${TMP2}/wt_display_order.txt"|"${TMP2}/wt_skip_"*) continue ;;
+		esac
+		tmp_f="${gf}.nocfgerr.$$"
+		awk '
+			NR == FNR { skip[$1] = 1; next }
+			!($1 in skip) { print }
+		' "${skip_ids}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
+		if [ ! -s "${gf}" ]; then
+			rm -f "${gf}" >/dev/null 2>&1
+			if [ -f "${TMP2}/nodes_file_name.txt" ]; then
+				awk -v target="${gf}" '$0 != target { print }' "${TMP2}/nodes_file_name.txt" > "${TMP2}/nodes_file_name.txt.tmp.$$" 2>/dev/null && mv -f "${TMP2}/nodes_file_name.txt.tmp.$$" "${TMP2}/nodes_file_name.txt" || rm -f "${TMP2}/nodes_file_name.txt.tmp.$$" >/dev/null 2>&1
+			fi
+		fi
+	done
+	rm -f "${skip_ids}" >/dev/null 2>&1
+}
+
 wt_prune_xray_group_non_xray_like() {
 	local src_file="${TMP2}/wt_xray_group.txt"
 	local tmp_file="${src_file}.tmp.$$"
@@ -1104,7 +1275,7 @@ wt_try_webtest_tool_batch() {
 	wt_webtest_tool_build_job "${pairs_file}" "${job_file}" "${output_json}" "" "${WT_XRAY_THREADS}" "${batch_tag}" "${WT_WEBTEST_FILE}" "${WT_WEBTEST_STREAM}" || return 1
 	wt_start_chain_relay_helpers "${pairs_file}"
 	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${WT_XRAY_THREADS}" 0 "${probe_timeout_ms}" 1 "${probe_attempts}")
-	"${webtest_tool}" run --config "${job_file}" >/dev/null 2>&1 &
+	"${webtest_tool}" run --config "${job_file}" >/dev/null 2>"${TMP2}/webtest_tool_${batch_tag}.err" &
 	daemon_pid="$!"
 	if ! wt_wait_pid_with_timeout "${daemon_pid}" "${timeout_secs}"; then
 		kill -9 "${daemon_pid}" >/dev/null 2>&1 || true
@@ -1248,7 +1419,7 @@ wt_try_webtest_tool_targets_batch() {
 	timeout_secs=$(wt_calc_batch_timeout_secs "${target_count}" "${concurrency}" 5000 "${probe_timeout_ms}" 1 "${probe_attempts}")
 	awk -F '|' '{print $1}' "${targets_file}" > "${nodes_file}"
 	wt_set_batch_state_from_file "${nodes_file}" "queued..." ""
-	"${webtest_tool}" run --config "${job_file}" >/dev/null 2>&1 &
+	"${webtest_tool}" run --config "${job_file}" >/dev/null 2>"${TMP2}/webtest_tool_${batch_tag}.err" &
 	daemon_pid="$!"
 	if ! wt_wait_pid_with_timeout "${daemon_pid}" "${timeout_secs}"; then
 		kill -9 "${daemon_pid}" >/dev/null 2>&1 || true
@@ -1881,6 +2052,7 @@ wt_filter_groups_by_target_ids() {
 	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_xray_group.txt" "|"
 	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_socks.txt" "|"
 	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_chains.txt" "$(printf '\t')"
+	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_cfg_err.txt" "$(printf '\t')"
 	if [ -f "${TMP2}/nodes_file_name.txt" ]; then
 		: > "${manifest_tmp}"
 		while IFS= read -r group_file
@@ -1941,7 +2113,7 @@ wt_latency_state_is_transient() {
 
 wt_latency_state_is_terminal() {
 	case "$1" in
-	failed|timeout|ns|skip|broken_relay|broken_landing|broken_both|broken_chain|stopped|canceled)
+	failed|timeout|ns|skip|config_err|broken_relay|broken_landing|broken_both|broken_chain|stopped|canceled)
 		return 0
 		;;
 	esac
@@ -2279,7 +2451,7 @@ wt_sync_state_from_webtest_file() {
 	tmp_sync="${state_file}.sync.$$"
 	awk -F '>' '
 		function terminal(v) {
-			return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+			return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 		}
 		NR == FNR {
 			if ($1 != "" && $1 != "stop" && NF >= 2) {
@@ -2316,7 +2488,7 @@ wt_abort_batch_run() {
 		cp -f "${WT_WEBTEST_STATE_FILE}" "${old_state}"
 		awk -F '>' -v reason="${reason}" '
 			function terminal(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			{
 				val = $2
@@ -2376,7 +2548,7 @@ wt_request_stop_batch() {
 		cp -f "${WT_WEBTEST_STATE_FILE}" "${old_state}"
 		awk -F '>' '
 			function terminal(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			{
 				val = $2
@@ -4100,7 +4272,7 @@ get_webtest_usable_count(){
 		return 0
 	}
 	awk -F '>' '
-		$1 != "stop" && ($2 == "failed" || $2 == "timeout" || $2 == "ns" || $2 == "skip" || $2 == "broken_relay" || $2 == "broken_landing" || $2 == "broken_both" || $2 == "broken_chain" || $2 == "stopped" || $2 == "canceled" || $2 ~ /^[0-9]+$/) {count++}
+		$1 != "stop" && ($2 == "failed" || $2 == "timeout" || $2 == "ns" || $2 == "skip" || $2 == "config_err" || $2 == "broken_relay" || $2 == "broken_landing" || $2 == "broken_both" || $2 == "broken_chain" || $2 == "stopped" || $2 == "canceled" || $2 ~ /^[0-9]+$/) {count++}
 		END {print count + 0}
 	' "${webtest_file}" 2>/dev/null
 }
@@ -4273,6 +4445,7 @@ sort_nodes(){
 			wt_prune_xray_group_non_xray_like
 			wt_exclude_pure_socks_from_groups
 			wt_exclude_broken_chains_from_groups
+			wt_exclude_cfg_err_nodes_from_groups
 			return 0
 		fi
 	fi
@@ -4313,6 +4486,7 @@ sort_nodes(){
 	' "${TMP2}/nodes_index.txt"
 	wt_exclude_pure_socks_from_groups
 	wt_exclude_broken_chains_from_groups
+	wt_exclude_cfg_err_nodes_from_groups
 }
 
 test_nodes(){
@@ -4339,6 +4513,13 @@ test_nodes(){
 			do
 				[ -n "${_cid}" ] && [ -n "${_cst}" ] && wt_set_batch_state "${_cid}" "${_cst}"
 			done < "${TMP2}/wt_skip_chains.txt"
+		fi
+		if [ -s "${TMP2}/wt_skip_cfg_err.txt" ]; then
+			local _eid="" _est=""
+			while IFS="$(printf '\t')" read -r _eid _est
+			do
+				[ -n "${_eid}" ] && [ -n "${_est}" ] && wt_set_batch_state "${_eid}" "${_est}"
+			done < "${TMP2}/wt_skip_cfg_err.txt"
 		fi
 		return 0
 	fi
@@ -4382,6 +4563,13 @@ test_nodes(){
 			[ -n "${_cid}" ] && [ -n "${_cst}" ] && wt_set_batch_state "${_cid}" "${_cst}"
 		done < "${TMP2}/wt_skip_chains.txt"
 	fi
+	if [ -s "${TMP2}/wt_skip_cfg_err.txt" ]; then
+		local _eid="" _est=""
+		while IFS="$(printf '\t')" read -r _eid _est
+		do
+			[ -n "${_eid}" ] && [ -n "${_est}" ] && wt_set_batch_state "${_eid}" "${_est}"
+		done < "${TMP2}/wt_skip_cfg_err.txt"
+	fi
 
 	local unified_xg_at_done=0
 	cat ${TMP2}/nodes_file_name.txt | while read test_file
@@ -4413,6 +4601,211 @@ test_nodes(){
 	# we shold remove test tmp file
 }
 
+wt_mark_cfg_err_result() {
+	local node_id="$1"
+	[ -n "${node_id}" ] || return 0
+	if [ "${WT_SINGLE}" = "1" ]; then
+		printf '%s>config_err\n' "${node_id}" > "${TMP2}/results/${node_id}.txt"
+		wt_append_webtest_line "${node_id}>config_err"
+	else
+		wt_set_batch_state "${node_id}" "config_err"
+	fi
+}
+
+wt_extract_xray_cfg_err_reason() {
+	local log_file="$1"
+	local raw=""
+	[ -f "${log_file}" ] || return 1
+	raw=$(grep -m1 "Failed to start:" "${log_file}" 2>/dev/null || true)
+	[ -n "${raw}" ] || return 1
+	# Extract the innermost cause after the last " > " separator (most specific Xray message).
+	printf '%s\n' "${raw}" | awk '{
+		s = $0
+		sub(/^.*Failed to start:[ \t]*/, "", s)
+		n = split(s, parts, " > ")
+		msg = parts[n]
+		sub(/^infra\/conf:[ \t]*/, "", msg)
+		sub(/^app\/proxyman\/outbound:[ \t]*/, "", msg)
+		gsub(/\[\/tmp\/[^]]*\]/, "", msg)
+		gsub(/[ \t]+/, " ", msg)
+		sub(/^ /, "", msg); sub(/ $/, "", msg)
+		if (msg == "") msg = s
+		print substr(msg, 1, 160)
+	}'
+}
+
+wt_verify_single_node_xray_config() {
+	local node_id="$1"
+	local out_reason_file="$2"
+	local list_f="${TMP2}/wt_verify_${node_id}_$$.list"
+	local test_json="${TMP2}/wt_verify_${node_id}_$$.json"
+	local test_log="${TMP2}/wt_verify_${node_id}_$$.log"
+	local src_out="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_outbounds.json"
+	local rc=0 reason=""
+
+	[ -n "${node_id}" ] && [ -s "${src_out}" ] || return 1
+	printf '%s\n' "${src_out}" > "${list_f}"
+	if ! wt_build_group_outbounds_json "${list_f}" "${test_json}"; then
+		rm -f "${list_f}" "${test_json}" "${test_log}"
+		return 1
+	fi
+	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"' "${test_json}" 2>/dev/null; then
+		fss_xray_update_runtime_config "${test_json}" >/dev/null 2>&1 || true
+	fi
+	wt_run_xray /koolshare/bin/xray run -test -c "${test_json}" >"${test_log}" 2>&1
+	rc=$?
+	if [ "${rc}" = "23" ] && grep -q "Failed to start:" "${test_log}" 2>/dev/null; then
+		reason="$(wt_extract_xray_cfg_err_reason "${test_log}" 2>/dev/null || true)"
+		[ -n "${reason}" ] || reason="xray config rejected (rc=23)"
+		[ -n "${out_reason_file}" ] && printf '%s\n' "${reason}" > "${out_reason_file}"
+		rm -f "${list_f}" "${test_json}" "${test_log}"
+		return 0
+	fi
+	rm -f "${list_f}" "${test_json}" "${test_log}"
+	return 1
+}
+
+wt_test_subset_xray_config() {
+	local sub_nodes_file="$1"
+	local list_f="${TMP2}/wt_bisect_$$.list"
+	local test_json="${TMP2}/wt_bisect_$$.json"
+	local test_log="${TMP2}/wt_bisect_$$.log"
+	local rc=0
+
+	awk -v nd="${FSS_WEBTEST_CACHE_NODE_DIR}" '$1 != "" { print nd "/" $1 "_outbounds.json" }' "${sub_nodes_file}" > "${list_f}"
+	[ -s "${list_f}" ] || { rm -f "${list_f}"; return 0; }
+	if ! wt_build_group_outbounds_json "${list_f}" "${test_json}"; then
+		rm -f "${list_f}" "${test_json}"
+		return 23
+	fi
+	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"' "${test_json}" 2>/dev/null; then
+		fss_xray_update_runtime_config "${test_json}" >/dev/null 2>&1 || true
+	fi
+	wt_run_xray /koolshare/bin/xray run -test -c "${test_json}" >"${test_log}" 2>&1
+	rc=$?
+	rm -f "${list_f}" "${test_json}" "${test_log}"
+	return "${rc}"
+}
+
+wt_isolate_xray_poison_nodes() {
+	local nodes_file="$1"
+	local logs_dir="$2"
+	local bad_tsv="$3"
+	local log_file="${logs_dir}/log.txt"
+	local tag_id="" reason_f="${TMP2}/wt_reason.$$.txt" reason=""
+	local bisect_dir="${TMP2}/wt_bisect.$$"
+	local sp=0 cur_f="" cnt=0 mid=0 rc=0 probes=0 found=0 nid=""
+
+	: > "${bad_tsv}"
+	[ -s "${nodes_file}" ] && [ -f "${log_file}" ] || return 1
+	grep -q "Failed to start:" "${log_file}" 2>/dev/null || return 1
+
+	# Fast path O(1): Xray 26+ directly names "failed to build outbound config with tag proxy<ID>".
+	tag_id=$(sed -n 's/.*failed to build outbound config with tag proxy\([0-9][0-9]*\).*/\1/p' "${log_file}" 2>/dev/null | head -n 1)
+	if [ -n "${tag_id}" ] && grep -qxF "${tag_id}" "${nodes_file}" 2>/dev/null; then
+		if wt_verify_single_node_xray_config "${tag_id}" "${reason_f}"; then
+			reason="$(cat "${reason_f}" 2>/dev/null)"
+			printf '%s\t%s\n' "${tag_id}" "${reason}" >> "${bad_tsv}"
+			rm -f "${reason_f}"
+			return 0
+		fi
+		rm -f "${reason_f}"
+	fi
+
+	# Fallback: iterative binary-search via `xray run -test` (capped to avoid pathological slowdown).
+	rm -rf "${bisect_dir}" && mkdir -p "${bisect_dir}"
+	cp -f "${nodes_file}" "${bisect_dir}/s_1"
+	sp=1
+	while [ "${sp}" -gt 0 ] && [ "${probes}" -lt 24 ] && [ "${found}" -lt 12 ]; do
+		cur_f="${bisect_dir}/s_${sp}"
+		sp=$((sp - 1))
+		cnt=$(wc -l < "${cur_f}" | tr -d ' ')
+		[ "${cnt}" -gt 0 ] 2>/dev/null || { rm -f "${cur_f}"; continue; }
+		if [ "${cnt}" -eq 1 ]; then
+			nid=$(head -n 1 "${cur_f}" | tr -d ' \t\r')
+			probes=$((probes + 1))
+			if wt_verify_single_node_xray_config "${nid}" "${reason_f}"; then
+				reason="$(cat "${reason_f}" 2>/dev/null)"
+				printf '%s\t%s\n' "${nid}" "${reason}" >> "${bad_tsv}"
+				found=$((found + 1))
+			fi
+			rm -f "${cur_f}" "${reason_f}"
+			continue
+		fi
+		probes=$((probes + 1))
+		wt_test_subset_xray_config "${cur_f}"
+		rc=$?
+		if [ "${rc}" = "0" ]; then
+			rm -f "${cur_f}"
+			continue
+		elif [ "${rc}" != "23" ]; then
+			# Non-config failure (e.g. OOM rc=137): abort isolation without false positives.
+			rm -rf "${bisect_dir}" "${reason_f}"
+			return 1
+		fi
+		mid=$((cnt / 2))
+		[ "${mid}" -lt 1 ] && mid=1
+		sp=$((sp + 1))
+		sed -n "$((mid + 1)),\$p" "${cur_f}" > "${bisect_dir}/s_${sp}"
+		sp=$((sp + 1))
+		sed -n "1,${mid}p" "${cur_f}" > "${bisect_dir}/s_${sp}"
+		rm -f "${cur_f}"
+	done
+	rm -rf "${bisect_dir}" "${reason_f}"
+	[ -s "${bad_tsv}" ]
+}
+
+wt_apply_isolated_poison_nodes() {
+	local work_nodes_file="$1"
+	local bad_tsv="$2"
+	local bad_ids="${TMP2}/wt_bad_ids.$$"
+	local dep_chains="${TMP2}/wt_bad_dep_chains.$$"
+	local all_drop="${TMP2}/wt_all_drop.$$"
+	local next_work="${work_nodes_file}.next.$$"
+	local bid="" breason="" cid=""
+
+	[ -s "${bad_tsv}" ] || return 1
+	: > "${bad_ids}"
+	while IFS="$(printf '\t')" read -r bid breason
+	do
+		[ -n "${bid}" ] || continue
+		wt_cfg_err_map_record "${bid}" "${breason}"
+		wt_mark_cfg_err_result "${bid}"
+		printf '%s\n' "${bid}" >> "${bad_ids}"
+	done < "${bad_tsv}"
+	[ -s "${bad_ids}" ] || { rm -f "${bad_ids}"; return 1; }
+
+	# Also drop & mark any chain nodes in the current batch whose relay/landing was just isolated.
+	: > "${dep_chains}"
+	if [ -d "${FSS_WEBTEST_CACHE_META_DIR}" ]; then
+		awk -F '=' '
+			NR == FNR { bad[$1] = 1; next }
+			/^chain_relay_id=/ {
+				fn = FILENAME; sub(/^.*\//, "", fn); sub(/\.meta$/, "", fn)
+				if ($2 in bad) print fn
+			}
+			/^chain_landing_id=/ {
+				fn = FILENAME; sub(/^.*\//, "", fn); sub(/\.meta$/, "", fn)
+				if ($2 in bad) print fn
+			}
+		' "${bad_ids}" "${FSS_WEBTEST_CACHE_META_DIR}"/*.meta 2>/dev/null | sort -u > "${dep_chains}" || true
+	fi
+	if [ -s "${dep_chains}" ]; then
+		while IFS= read -r cid
+		do
+			[ -n "${cid}" ] || continue
+			if grep -qxF "${cid}" "${work_nodes_file}" 2>/dev/null; then
+				wt_mark_cfg_err_result "${cid}"
+			fi
+		done < "${dep_chains}"
+	fi
+	cat "${bad_ids}" "${dep_chains}" 2>/dev/null | sort -u > "${all_drop}"
+	awk 'NR == FNR { drop[$1] = 1; next } !($1 in drop) { print }' "${all_drop}" "${work_nodes_file}" > "${next_work}" 2>/dev/null
+	mv -f "${next_work}" "${work_nodes_file}"
+	rm -f "${bad_ids}" "${dep_chains}" "${all_drop}"
+	return 0
+}
+
 test_xray_group(){
 	# test nodes by single xray instance
 	local file=$1
@@ -4426,6 +4819,9 @@ test_xray_group(){
 	local valid_pairs_file=""
 	local first_port=""
 	local xray_pid=""
+	local work_file="${TMP2}/wt_xg_work_${mark}.$$"
+	local bad_tsv="${TMP2}/wt_xg_bad_${mark}.$$"
+	local attempt=0 wait_rc=0 single_ok_id=""
 	[ -z "${WT_XRAY_THREADS}" ] && WT_XRAY_THREADS=1
 	if wt_pick_webtest_tool >/dev/null 2>&1; then
 		webtest_tool_ready="1"
@@ -4441,37 +4837,70 @@ test_xray_group(){
 	[ ! -f "${file_path}" ] && return 0
 	local count=$(cat ${file_path} | wc -l)
 	[ "${count}" -lt 1 ] && return 0
+	cp -f "${file_path}" "${work_file}"
 	# show the first batch state to web as soon as possible
-	wt_set_batch_state_from_file "${file_path}" "loading..." ""
+	wt_set_batch_state_from_file "${work_file}" "loading..." ""
 
 	# prepare
 	killall wt-xray >/dev/null 2>&1
 	killall wt-obfs >/dev/null 2>&1
 	ln -sf /koolshare/bin/xray ${TMP2}/wt-xray
 	ln -sf /koolshare/bin/obfs-local ${TMP2}/wt-obfs
-	runtime_info="$(wt_prepare_xray_group_runtime "${file_path}" "${mark}")" || {
-		wt_cleanup_xray_group_runtime ""
-		return 0
-	}
-	json_dir="${runtime_info%%|*}"
-	runtime_info="${runtime_info#*|}"
-	logs_dir="${runtime_info%%|*}"
-	runtime_info="${runtime_info#*|}"
-	valid_nodes_file="${runtime_info%%|*}"
-	valid_pairs_file="${runtime_info##*|}"
 
-	# now we can start xray to host multiple outbounds
-	first_port=$(awk -F '|' 'NR == 1 {print $2; exit}' "${valid_pairs_file}" 2>/dev/null)
-	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
-	wt_run_xray ${TMP2}/wt-xray run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
-	xray_pid=$!
+	while [ "${attempt}" -lt 8 ]; do
+		attempt=$((attempt + 1))
+		runtime_info="$(wt_prepare_xray_group_runtime "${work_file}" "${mark}")" || {
+			wt_cleanup_xray_group_runtime ""
+			rm -f "${work_file}" "${bad_tsv}"
+			return 0
+		}
+		json_dir="${runtime_info%%|*}"
+		runtime_info="${runtime_info#*|}"
+		logs_dir="${runtime_info%%|*}"
+		runtime_info="${runtime_info#*|}"
+		valid_nodes_file="${runtime_info%%|*}"
+		valid_pairs_file="${runtime_info##*|}"
 
-	# make sure xray is runing, otherwise output error
-	# Preserve the startup budget for a large group; verify the actual listener throughout.
-	if ! wait_local_port "${first_port}" 70 100000; then
-		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
+		# now we can start xray to host multiple outbounds
+		first_port=$(awk -F '|' 'NR == 1 {print $2; exit}' "${valid_pairs_file}" 2>/dev/null)
+		wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
+		wt_run_xray ${TMP2}/wt-xray run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
+		xray_pid=$!
+
+		# make sure xray is runing, otherwise isolate config-error nodes or output error
+		# Preserve the startup budget for a large group; detect early crash immediately via watch_pid.
+		wait_local_port "${first_port}" 70 100000 "${xray_pid}"
+		wait_rc=$?
+		if [ "${wait_rc}" = "0" ]; then
+			break
+		fi
 		wt_cleanup_xray_group_runtime "${xray_pid}"
+		xray_pid=""
+		if [ "${wait_rc}" = "2" ] && wt_isolate_xray_poison_nodes "${valid_nodes_file}" "${logs_dir}" "${bad_tsv}"; then
+			cp -f "${valid_nodes_file}" "${work_file}"
+			wt_apply_isolated_poison_nodes "${work_file}" "${bad_tsv}"
+			rm -f "${bad_tsv}"
+			if [ ! -s "${work_file}" ]; then
+				rm -f "${work_file}"
+				return 0
+			fi
+			ln -sf /koolshare/bin/xray ${TMP2}/wt-xray
+			ln -sf /koolshare/bin/obfs-local ${TMP2}/wt-obfs
+			continue
+		fi
+		rm -f "${bad_tsv}" "${work_file}"
+		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
 		return 0
+	done
+	rm -f "${bad_tsv}" "${work_file}"
+
+	if [ -z "${xray_pid}" ]; then
+		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
+		return 0
+	fi
+	if [ "${WT_SINGLE}" = "1" ]; then
+		single_ok_id=$(head -n 1 "${valid_nodes_file}" 2>/dev/null | tr -d ' \t\r')
+		[ -n "${single_ok_id}" ] && wt_cfg_err_map_clear_node "${single_ok_id}"
 	fi
 
 	if [ "${webtest_tool_ready}" = "1" ]; then
@@ -5062,12 +5491,55 @@ test_unified_xray_anytls_group() {
 		fi
 	fi
 	if [ -n "${xray_pid}" ]; then
-		if wait_local_port "${xg_first_port}" 70 100000; then
+		local _u_wrc=0 _u_attempt=0 _u_work="${TMP2}/wt_uxg_work.$$" _u_bad="${TMP2}/wt_uxg_bad.$$"
+		wait_local_port "${xg_first_port}" 70 100000 "${xray_pid}"
+		_u_wrc=$?
+		if [ "${_u_wrc}" = "0" ]; then
 			xg_ready=1
 		else
-			[ -s "${xg_nodes}" ] && wt_mark_failed_from_nodes_file "${xg_nodes}"
 			wt_cleanup_xray_group_runtime "${xray_pid}"
 			xray_pid=""
+			if [ "${_u_wrc}" = "2" ] && [ -s "${xg_nodes}" ] && wt_isolate_xray_poison_nodes "${xg_nodes}" "${logs_dir}" "${_u_bad}"; then
+				cp -f "${xg_nodes}" "${_u_work}"
+				wt_apply_isolated_poison_nodes "${_u_work}" "${_u_bad}"
+				rm -f "${_u_bad}"
+				while [ -s "${_u_work}" ] && [ "${_u_attempt}" -lt 7 ]; do
+					_u_attempt=$((_u_attempt + 1))
+					ln -sf /koolshare/bin/xray "${TMP2}/wt-xray"
+					ln -sf /koolshare/bin/obfs-local "${TMP2}/wt-obfs"
+					if ! xg_info="$(wt_prepare_xray_group_runtime "${_u_work}" "xg")"; then
+						xg_nodes=""; xg_pairs=""
+						break
+					fi
+					json_dir="${xg_info%%|*}"; xg_info="${xg_info#*|}"
+					logs_dir="${xg_info%%|*}"; xg_info="${xg_info#*|}"
+					xg_nodes="${xg_info%%|*}"
+					xg_pairs="${xg_info##*|}"
+					xg_first_port=$(awk -F '|' 'NR == 1 {print $2; exit}' "${xg_pairs}" 2>/dev/null)
+					wt_run_xray "${TMP2}/wt-xray" run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
+					xray_pid=$!
+					wait_local_port "${xg_first_port}" 70 100000 "${xray_pid}"
+					_u_wrc=$?
+					if [ "${_u_wrc}" = "0" ]; then
+						xg_ready=1
+						break
+					fi
+					wt_cleanup_xray_group_runtime "${xray_pid}"
+					xray_pid=""
+					if [ "${_u_wrc}" = "2" ] && wt_isolate_xray_poison_nodes "${xg_nodes}" "${logs_dir}" "${_u_bad}"; then
+						cp -f "${xg_nodes}" "${_u_work}"
+						wt_apply_isolated_poison_nodes "${_u_work}" "${_u_bad}"
+						rm -f "${_u_bad}"
+						continue
+					fi
+					[ -s "${xg_nodes}" ] && wt_mark_failed_from_nodes_file "${xg_nodes}"
+					break
+				done
+				rm -f "${_u_work}" "${_u_bad}"
+			else
+				rm -f "${_u_bad}"
+				[ -s "${xg_nodes}" ] && wt_mark_failed_from_nodes_file "${xg_nodes}"
+			fi
 		fi
 	fi
 
@@ -5506,7 +5978,7 @@ wt_finalize_single_result(){
 	if [ -f "${WT_WEBTEST_FILE}" ]; then
 		final_val=$(awk -F '>' -v id="${nu}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			$1 == id && NF >= 2 {
 				v = substr($0, length($1) + 2)
@@ -5520,7 +5992,7 @@ wt_finalize_single_result(){
 	if [ -z "${final_val}" ] && [ -n "${WT_WEBTEST_STATE_FILE}" ] && [ -f "${WT_WEBTEST_STATE_FILE}" ]; then
 		final_val=$(awk -F '>' -v id="${nu}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			$1 == id && NF >= 2 {
 				v = substr($0, length($1) + 2)
@@ -5538,7 +6010,7 @@ wt_finalize_single_result(){
 	if [ -s "${WT_WEBTEST_BACKUP}" ] && [ -s "${WT_WEBTEST_FILE}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1
@@ -5564,7 +6036,7 @@ wt_finalize_single_result(){
 	elif [ -s "${WT_WEBTEST_BACKUP}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1
@@ -5590,7 +6062,7 @@ wt_finalize_single_result(){
 	elif [ -s "${WT_WEBTEST_FILE}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1
@@ -5664,9 +6136,12 @@ wait_program(){
 }
 
 wait_local_port(){
-	local port="$1" retries="${2:-20}" interval="${3:-100000}"
+	local port="$1" retries="${2:-20}" interval="${3:-100000}" watch_pid="${4:-}"
 	[ -n "$port" ] || return 1
 	while [ "$retries" -gt 0 ]; do
+		if [ -n "${watch_pid}" ] && ! kill -0 "${watch_pid}" 2>/dev/null; then
+			return 2
+		fi
 		fss_named_listener tcp "$port" wt-xray >/dev/null && return 0
 		retries=$((retries-1))
 		usleep "$interval"

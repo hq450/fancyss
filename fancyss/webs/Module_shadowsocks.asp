@@ -378,6 +378,12 @@ body.node-card-drag-active .node-card:not(.is-card-dragging):hover{transform:non
 .chain-preview-box .chain-err{background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.36);color:#fca5a5;}
 .node-card-latency{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:42px;max-width:58px;margin-left:0px;padding:3.5px 5px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.06);font-size:11px;line-height:1;}
 .node-card-latency.is-chain-broken{max-width:74px;white-space:nowrap;border-color:rgba(239,68,68,0.45);background:rgba(239,68,68,0.14);}
+.node-card.is-cfg-err{border-color:rgba(245,158,11,0.52)!important;}
+.node-card-cfg-warn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;font-size:12px;line-height:1;color:#fbbf24;cursor:pointer;filter:drop-shadow(0 0 4px rgba(245,158,11,0.35));}
+.node-card-latency.is-cfg-err{max-width:78px;white-space:nowrap;border-color:rgba(245,158,11,0.48);background:rgba(245,158,11,0.14);}
+.node-editor-cfg-err-notice{display:none;margin:8px 12px 4px;padding:8px 12px;border-radius:6px;border:1px solid rgba(245,158,11,0.46);border-left:3px solid #f59e0b;background:rgba(245,158,11,0.13);color:#fde68a;font-size:12px;line-height:1.55;text-align:left;word-break:break-word;box-sizing:border-box;}
+.node-editor-cfg-err-notice .cfg-err-title{font-weight:700;color:#fbbf24;margin-right:4px;}
+.node-editor-cfg-err-notice .cfg-err-raw{display:block;margin-top:3px;font-size:11px;color:#fcd34d;opacity:.88;font-family:monospace;}
 .node-card-latency.latency_btn{cursor:pointer;transition:border-color .16s ease,background .16s ease,box-shadow .16s ease;}
 .node-card-latency.latency_btn:hover{border-color:rgba(70,160,255,0.32);background:rgba(70,160,255,0.09);box-shadow:0 0 0 1px rgba(70,160,255,0.08);}
 .node-card-latency-icon{width:11px;height:11px;flex:0 0 11px;opacity:.88;pointer-events:none;}
@@ -1483,6 +1489,10 @@ function get_fss_data(cb) {
 		success: function(data) {
 			var result = (data && data.result && data.result[0]) ? data.result[0] : {};
 			db_fss = $.extend({}, db_fss, result);
+			if (!Object.prototype.hasOwnProperty.call(result, "fss_data_cfg_err_map") || !result["fss_data_cfg_err_map"]) {
+				delete db_fss["fss_data_cfg_err_map"];
+			}
+			_cfgErrMapCacheRaw = null;
 			if (typeof cb === "function") {
 				cb(db_fss);
 			}
@@ -5450,6 +5460,7 @@ function get_shunt_node_latency(nodeId) {
 		}
 		if (cached == "ns") return "不支持!";
 		if (cached == "skip") return "不直测";
+		if (cached == "config_err") return "⚠️配置异常";
 		if (cached == "broken_relay" || cached == "broken_landing" || cached == "broken_both" || cached == "broken_chain") {
 			var bi = get_chain_broken_info_by_state(cached);
 			return bi ? bi.shortText : "⚠️链失效";
@@ -12080,6 +12091,9 @@ function normalize_latency_snapshot_value(text) {
 	if (/^不支持!?$/i.test(text)) {
 		return "ns";
 	}
+	if (text.indexOf("配置异常") !== -1) {
+		return "config_err";
+	}
 	if (/^(waiting|loading|booting|queued|testing|warming|stopped|canceled)$/i.test(text)) {
 		return text.toLowerCase();
 	}
@@ -12437,6 +12451,7 @@ function edit_conf_table(o) {
 			tabclickhandler(10);
 		}
 	show_add_node_panel();
+	render_node_editor_cfg_err_notice(id, c);
 	$("#cancel_Btn").css("margin-left", "10px");
 	$('#add_fancyss_node_title').html("修改节点");
 }
@@ -12621,10 +12636,28 @@ function edit_ss_node_conf(flag, _chainValidated) {
 		strip_legacy_node_fields(ns, edit_id);
 	}
 	var savedEditId = String(edit_id || "");
+	var cfgErrClearFields = build_cfg_err_map_clear_fields(savedEditId);
+	if (cfgErrClearFields) {
+		ns = $.extend(ns, cfgErrClearFields);
+	}
 	var nodeTableScrollTop = get_node_table_scroll_top();
 	var filtered_ns = compfilter(get_compare_store(), ns);
+	if (cfgErrClearFields && Object.prototype.hasOwnProperty.call(cfgErrClearFields, "fss_data_cfg_err_map")) {
+		filtered_ns["fss_data_cfg_err_map"] = cfgErrClearFields["fss_data_cfg_err_map"];
+	}
 	var id = parseInt(Math.random() * 100000000);
 	var postData = build_schema2_postsave_request(id, filtered_ns) || {"id": id, "method": "dummy_script.sh", "params":[], "fields": filtered_ns };
+	if (cfgErrClearFields && Object.prototype.hasOwnProperty.call(cfgErrClearFields, "fss_data_cfg_err_map")) {
+		if (cfgErrClearFields["fss_data_cfg_err_map"]) {
+			db_fss["fss_data_cfg_err_map"] = cfgErrClearFields["fss_data_cfg_err_map"];
+		} else {
+			delete db_fss["fss_data_cfg_err_map"];
+		}
+		_cfgErrMapCacheRaw = null;
+		if (savedEditId && nodeLatencyStateMap[savedEditId] == "config_err") {
+			delete nodeLatencyStateMap[savedEditId];
+		}
+	}
 	if (get_node_storage_schema() == 2 && savedEditId && filtered_ns["fss_node_" + savedEditId]) {
 		db_fss["fss_node_" + savedEditId] = filtered_ns["fss_node_" + savedEditId];
 		delete fss_nodes_raw[savedEditId];
@@ -14010,12 +14043,19 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 					var typeClass = get_node_card_protocol_class(c);
 					var isPureSocks = is_pure_socks_node_conf(c);
 					var chainBrokenInfo = get_chain_broken_badge_info(c);
-					html += '<div class="node-card' + (isCurrent ? ' is-current' : '') + '" id="node_' + c["node"] + '" onclick="select_node_card(\'' + c["node"] + '\')">';
+					var cfgErrInfo = get_node_cfg_err_info(c["node"], c);
+					html += '<div class="node-card' + (isCurrent ? ' is-current' : '') + (cfgErrInfo ? ' is-cfg-err' : '') + '" id="node_' + c["node"] + '" onclick="select_node_card(\'' + c["node"] + '\')">';
 					html += '<a href="javascript:void(0);" class="node-card-delete" id="td_node_' + c["node"] + '" onclick="event.stopPropagation();remove_conf_table(this);return false;" title="删除节点">&times;</a>';
 					html += '<div class="node-card-head">';
 					html += '<div class="node-card-status">';
 					html += '<span class="node-card-dot"></span>';
+					if (cfgErrInfo) {
+						html += '<span class="node-card-cfg-warn" title="' + htmlEscape(cfgErrInfo.tip) + '" onclick="event.stopPropagation();open_node_card_editor(\'' + c["node"] + '\');return false;">⚠️</span>';
+					}
 					var cardTitleText = (String(c["type"] || "") == "10") ? ChainHelper.getChainSummaryText(c) : ((get_node_display_group_label(c["node"], c) || c["group"] || "") + "\n" + (c["name"] || ""));
+					if (cfgErrInfo) {
+						cardTitleText += "\n" + cfgErrInfo.tip;
+					}
 					html += '<div class="node-card-name" title="' + htmlEscape(cardTitleText) + '">' + htmlEscape(c["name"] || "") + '</div>';
 					html += '</div>';
 					html += '</div>';
@@ -14025,6 +14065,10 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 								if (chainBrokenInfo) {
 									html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn is-chain-broken" data-node="' + c["node"] + '" title="' + htmlEscape(chainBrokenInfo.tip) + '" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
 									html += '<span class="latency_val">' + render_chain_broken_latency_html(chainBrokenInfo) + '</span></div>';
+								} else if (cfgErrInfo) {
+									html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn is-cfg-err" data-node="' + c["node"] + '" title="' + htmlEscape(cfgErrInfo.tip) + '" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
+									html += '<img class="node-card-latency-icon" src="/res/speed.png" alt="" style="display:none;" />';
+									html += '<span class="latency_val">' + render_cfg_err_latency_html(cfgErrInfo) + '</span></div>';
 								} else if (isPureSocks) {
 									html += '<div id="ss_node_lt_' + c["node"] + '" class="latency node-card-latency latency_btn" data-node="' + c["node"] + '" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速" onclick="event.stopPropagation();test_latency_single(' + c["node"] + ');return false;">';
 									html += '<span class="latency_val"><span style="color:#94a3b8;">不直测</span></span></div>';
@@ -14261,8 +14305,9 @@ function refresh_html() {
 		//webtest
 		var isPureSocksRow = is_pure_socks_node_conf(c);
 		var chainBrokenRow = get_chain_broken_badge_info(c);
+		var cfgErrRow = get_node_cfg_err_info(c["node"], c);
 		if(hasLatency){
-			var initLatencyHtml = chainBrokenRow ? render_chain_broken_latency_html(chainBrokenRow) : (isPureSocksRow ? '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>' : '');
+			var initLatencyHtml = chainBrokenRow ? render_chain_broken_latency_html(chainBrokenRow) : (cfgErrRow ? render_cfg_err_latency_html(cfgErrRow) : (isPureSocksRow ? '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>' : ''));
 			html += '<td style="width:' + width[5] + ';overflow:hidden;text-overflow:clip;" id="ss_node_lt_' + c["node"] + '" class="latency"><span class="latency_val">' + initLatencyHtml + '</span></td>';
 		}
 		//节点操作
@@ -15641,7 +15686,7 @@ function latency_results_incomplete() {
 	return ss_nodes.some(function(id) {
 		var c = confs[id];
 		return c && !is_latency_terminal_state(nodeLatencyStateMap[id]) &&
-			!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c);
+			!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c) && !get_node_cfg_err_info(id, c);
 	});
 }
 function finish_latency_batch() {
@@ -15659,6 +15704,7 @@ function finish_latency_batch() {
 	update_latency_action_links();
 	update_latency_finish_time();
 	replay_cached_latencies_to_dom();
+	refresh_cfg_err_map_from_server();
 	if (is_latency_feature_enabled() && latency_results_incomplete()) {
 		load_latency_cache(true);
 	}
@@ -15714,9 +15760,194 @@ function render_chain_broken_latency_html(info) {
 	if (!info) return "";
 	return '<span style="color:#ff4d4f;font-weight:600;white-space:nowrap;" title="' + htmlEscape(info.tip || "") + '">' + htmlEscape(info.shortText || "⚠️链失效") + '</span>';
 }
+var _cfgErrMapCacheRaw = null;
+var _cfgErrMapCacheObj = {};
+function get_cfg_err_map() {
+	var raw = (typeof db_fss !== "undefined" && db_fss && db_fss["fss_data_cfg_err_map"]) ? String(db_fss["fss_data_cfg_err_map"]) : "";
+	if (raw === _cfgErrMapCacheRaw) {
+		return _cfgErrMapCacheObj;
+	}
+	_cfgErrMapCacheRaw = raw;
+	_cfgErrMapCacheObj = {};
+	if (!raw) {
+		return _cfgErrMapCacheObj;
+	}
+	try {
+		var decoded = Base64.decode(raw);
+		var parsed = JSON.parse(decoded);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			_cfgErrMapCacheObj = parsed;
+		}
+	} catch (e) {
+		_cfgErrMapCacheObj = {};
+	}
+	return _cfgErrMapCacheObj;
+}
+function translate_xray_cfg_err(rawErr) {
+	var s = $.trim(String(rawErr || ""));
+	var low = s.toLowerCase();
+	if (low.indexOf("vless without tls") !== -1 || low.indexOf("vless without") !== -1) {
+		return "Xray 新版本已禁止公网明文 VLESS 节点（未开启 TLS / Reality 且未配置 VLESS 加密），请开启加密或升级服务端配置";
+	}
+	if (low.indexOf("unknown cipher") !== -1 || low.indexOf("cipher method") !== -1) {
+		return "Xray 不支持当前节点的加密方式，请修改为受支持的加密方法";
+	}
+	if (low.indexOf("uuid") !== -1) {
+		return "节点的 UUID 格式无效，请检查并修正 UUID";
+	}
+	if (low.indexOf("publickey") !== -1 || low.indexOf("public key") !== -1 || low.indexOf("shortid") !== -1 || low.indexOf("reality") !== -1) {
+		return "Reality 参数（公钥 / ShortId / 指纹等）格式有误，请检查 Reality 配置";
+	}
+	if (low.indexOf("allowinsecure") !== -1) {
+		return "Xray 已移除 allowInsecure 参数，请改用安全证书校验配置";
+	}
+	if (low.indexOf("port") !== -1) {
+		return "节点端口配置非法，请检查端口号（1-65535）";
+	}
+	if (low.indexOf("parse json") !== -1 || low.indexOf("invalid character") !== -1 || low.indexOf("unmarshal") !== -1) {
+		return "自定义 JSON 配置存在语法错误或字段类型不匹配，请检查 JSON 内容";
+	}
+	return "当前节点配置不被 Xray 核心支持，请编辑并升级节点参数";
+}
+function get_node_cfg_err_info(nodeId, c) {
+	var nid = String(nodeId || (c && c["node"]) || "");
+	if (!nid) return null;
+	var map = get_cfg_err_map();
+	var entry = map ? map[nid] : null;
+	if (!entry || !entry.err) return null;
+	var curXver = (typeof db_fss !== "undefined" && db_fss && db_fss["fss_data_xray_ver"]) ? String(db_fss["fss_data_xray_ver"]) : "";
+	if (curXver && entry.xver && String(entry.xver) !== curXver) {
+		return null;
+	}
+	if (typeof get_fss_raw_node === "function" && get_node_storage_schema() == 2) {
+		var rawNode = get_fss_raw_node(nid);
+		if (rawNode && entry.rev !== undefined && entry.rev !== null) {
+			var curRev = parseInt(rawNode["_rev"] || 0, 10) || 0;
+			var errRev = parseInt(entry.rev, 10);
+			if (!isNaN(errRev) && errRev !== curRev) {
+				return null;
+			}
+		}
+	}
+	var rawErr = String(entry.err || "");
+	var zhReason = translate_xray_cfg_err(rawErr);
+	var tip = "配置异常（Xray 不支持）：" + zhReason + (rawErr ? ("；原始报错：" + rawErr) : "") + "。批量测速已自动跳过，点击单测可复验，编辑保存后自动清除。";
+	return {
+		state: "config_err",
+		shortText: "⚠️配置异常",
+		rawErr: rawErr,
+		zhReason: zhReason,
+		xver: String(entry.xver || curXver || ""),
+		tip: tip
+	};
+}
+function render_cfg_err_latency_html(info) {
+	var tip = (info && info.tip) ? info.tip : "当前节点配置不被 Xray 核心支持，批量测速已跳过；请编辑节点修改配置";
+	var label = (info && info.shortText) ? info.shortText : "⚠️配置异常";
+	return '<span style="color:#fbbf24;font-weight:600;white-space:nowrap;" title="' + htmlEscape(tip) + '">' + htmlEscape(label) + '</span>';
+}
+function render_node_editor_cfg_err_notice(nodeId, c) {
+	var $box = $("#node_editor_cfg_err_notice");
+	if (!$box.length) return;
+	var info = nodeId ? get_node_cfg_err_info(nodeId, c) : null;
+	if (!info) {
+		$box.hide().empty();
+		return;
+	}
+	var html = '<span class="cfg-err-title">⚠️ 节点配置异常（Xray' + (info.xver ? (' ' + htmlEscape(info.xver)) : '') + ' 不支持）：</span>'
+		+ htmlEscape(info.zhReason) + '；修改配置并点击「修改」保存后将自动清除此提醒。';
+	if (info.rawErr) {
+		html += '<span class="cfg-err-raw">原始报错：' + htmlEscape(info.rawErr) + '</span>';
+	}
+	$box.html(html).show();
+}
+function build_cfg_err_map_clear_fields(nodeId) {
+	var nid = String(nodeId || "");
+	if (!nid) return null;
+	var map = get_cfg_err_map();
+	if (!map || !Object.prototype.hasOwnProperty.call(map, nid)) {
+		return null;
+	}
+	var nextMap = {};
+	var count = 0;
+	for (var k in map) {
+		if (Object.prototype.hasOwnProperty.call(map, k) && String(k) !== nid) {
+			nextMap[k] = map[k];
+			count++;
+		}
+	}
+	return {
+		"fss_data_cfg_err_map": count > 0 ? Base64.encode(JSON.stringify(nextMap)) : ""
+	};
+}
+function sync_cfg_err_badges_in_dom() {
+	if (!confs) return;
+	for (var i = 0; i < (ss_nodes || []).length; i++) {
+		var nid = String(ss_nodes[i] || "");
+		var c = confs[nid];
+		if (!nid || !c) continue;
+		var info = get_node_cfg_err_info(nid, c);
+		var $card = $("#node_" + nid);
+		if ($card.length) {
+			var $status = $card.find(".node-card-status").first();
+			var $warn = $status.find(".node-card-cfg-warn");
+			if (info) {
+				$card.addClass("is-cfg-err");
+				if ($warn.length) {
+					$warn.attr("title", info.tip);
+				} else if ($status.length) {
+					var $dot = $status.find(".node-card-dot").first();
+					var warnHtml = '<span class="node-card-cfg-warn" title="' + htmlEscape(info.tip) + '" onclick="event.stopPropagation();open_node_card_editor(\'' + nid + '\');return false;">⚠️</span>';
+					if ($dot.length) {
+						$dot.after(warnHtml);
+					} else {
+						$status.prepend(warnHtml);
+					}
+				}
+			} else {
+				$card.removeClass("is-cfg-err");
+				$warn.remove();
+			}
+		}
+		var $cell = $("#ss_node_lt_" + nid);
+		if ($cell.length && info && (nodeLatencyStateMap[nid] == "config_err" || $cell.hasClass("is-cfg-err"))) {
+			$cell.addClass("is-cfg-err").attr("title", info.tip);
+			$cell.find(".node-card-latency-icon").hide();
+			$cell.find(".latency_val").html(render_cfg_err_latency_html(info));
+		} else if ($cell.length && !info && $cell.hasClass("is-cfg-err")) {
+			$cell.removeClass("is-cfg-err").attr("title", "点击测试此节点延迟");
+			$cell.find(".node-card-latency-icon").show();
+		}
+	}
+}
+function refresh_cfg_err_map_from_server(cb) {
+	return $.ajax({
+		type: "GET",
+		url: "/_api/fss_data",
+		dataType: "json",
+		cache: false,
+		success: function(data) {
+			var result = (data && data.result && data.result[0]) ? data.result[0] : {};
+			if (Object.prototype.hasOwnProperty.call(result, "fss_data_cfg_err_map") && result["fss_data_cfg_err_map"]) {
+				db_fss["fss_data_cfg_err_map"] = result["fss_data_cfg_err_map"];
+			} else {
+				delete db_fss["fss_data_cfg_err_map"];
+			}
+			if (Object.prototype.hasOwnProperty.call(result, "fss_data_xray_ver")) {
+				db_fss["fss_data_xray_ver"] = result["fss_data_xray_ver"];
+			}
+			_cfgErrMapCacheRaw = null;
+			sync_cfg_err_badges_in_dom();
+			if (typeof cb === "function") cb();
+		},
+		error: function() {
+			if (typeof cb === "function") cb();
+		}
+	});
+}
 function is_latency_terminal_state(value){
 	value = String(value || "");
-	return $.isNumeric(value) || value == "failed" || value == "timeout" || value == "ns" || value == "skip" || value == "broken_relay" || value == "broken_landing" || value == "broken_both" || value == "broken_chain" || value == "stopped" || value == "canceled";
+	return $.isNumeric(value) || value == "failed" || value == "timeout" || value == "ns" || value == "skip" || value == "config_err" || value == "broken_relay" || value == "broken_landing" || value == "broken_both" || value == "broken_chain" || value == "stopped" || value == "canceled";
 }
 function update_group_latency_buttons() {
 	var anyBusy = batch_test_running || single_test_running || batch_stop_pending || schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0;
@@ -16019,6 +16250,7 @@ function start_single_latency_ws(node) {
 			reset_latency_reads();
 			close_single_latency_ws();
 			enable_latency_buttons();
+			refresh_cfg_err_map_from_server();
 		}
 	};
 	return true;
@@ -16039,7 +16271,7 @@ function start_single_latency_ws(node) {
 				var nid = String(ss_nodes[i] || "");
 				var c = confs ? confs[nid] : null;
 				if (!nid || !c) continue;
-				if (!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c)) {
+				if (!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c) && !get_node_cfg_err_info(nid, c)) {
 					nodeLatencyStateMap[nid] = "waiting";
 				}
 			}
@@ -16153,12 +16385,12 @@ function start_single_latency_ws(node) {
 			if (!c || !c["node"]) continue;
 			var nid = String(c["node"]);
 			nodeIds.push(nid);
-			if (!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c)) {
+			if (!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c) && !get_node_cfg_err_info(nid, c)) {
 				testableIds.push(nid);
 			}
 		}
 		if (!testableIds.length) {
-			layer.msg("本组无可测速节点（纯 SOCKS5 或失效链式节点已跳过）", {time: 2600});
+			layer.msg("本组无可测速节点（纯 SOCKS5、失效链式或配置异常节点已跳过）", {time: 2600});
 			return false;
 		}
 		var spec = encode_node_id_spec(nodeIds);
@@ -16497,6 +16729,7 @@ function get_latency_data_single(node, retry, pollSeq){
 				singleLatencyPollingNode = null;
 				reset_latency_reads();
 				enable_latency_buttons();
+				refresh_cfg_err_map_from_server();
 			}
 		},
 		error: function(){
@@ -16731,8 +16964,8 @@ function write_webtest(ps, opts){
 			}
 			continue;
 		}
-		if ($cell.length && $cell.hasClass("is-chain-broken")) {
-			$cell.removeClass("is-chain-broken");
+		if ($cell.length && ($cell.hasClass("is-chain-broken") || $cell.hasClass("is-cfg-err"))) {
+			$cell.removeClass("is-chain-broken is-cfg-err");
 			$cell.find(".node-card-latency-icon").show();
 		}
 		if(typeof lag === "string" && is_latency_transient_state(lag)){
@@ -16767,6 +17000,13 @@ function write_webtest(ps, opts){
 				test_result = '<font color="#FF0000">不支持!</font>';
 			}else if(lag == "skip"){
 				test_result = '<span style="color:#94a3b8;" title="纯 SOCKS5 节点不建议直连测速，请配置为链式代理后测速">不直测</span>';
+			}else if(lag == "config_err"){
+				var cfgInfoLive = (confs && confs[nu]) ? get_node_cfg_err_info(nu, confs[nu]) : null;
+				test_result = render_cfg_err_latency_html(cfgInfoLive);
+				if ($cell.length) {
+					$cell.addClass("is-cfg-err").attr("title", cfgInfoLive ? cfgInfoLive.tip : "当前节点配置不被 Xray 核心支持，请编辑节点修改配置");
+					$cell.find(".node-card-latency-icon").hide();
+				}
 			}else if(lag == "broken_relay" || lag == "broken_landing" || lag == "broken_both" || lag == "broken_chain"){
 				var bInfo = get_chain_broken_info_by_state(lag);
 				test_result = render_chain_broken_latency_html(bInfo);
@@ -19070,6 +19310,7 @@ function capture_node_form_defaults() {
 }
 
 function reset_node_form() {
+	$("#node_editor_cfg_err_notice").hide().empty();
 	XdriveForm.reset("ss_node_table");
 	Socks5Form.reset("ss_node_table");
 	["v2ray_network","xray_network","xray_flow","xray_network_security"].forEach(function(field) { prepareXrayNetworkSelect(E("ss_node_table_" + field), ""); });
@@ -20387,6 +20628,7 @@ function toggleKeyMask(o, show){
 														</td>
 													</tr>
 												</table>
+												<div id="node_editor_cfg_err_notice" class="node-editor-cfg-err-notice"></div>
 												<div style="margin-top:5px;padding-bottom:10px;width:100%;text-align:center;">
 													<input class="button_gen" style="margin-left: 160px;" type="button" onclick="cancel_add_node();" id="cancel_Btn" value="返回">
 													<input id="add_node" class="button_gen" type="button" onclick="add_ss_node_conf(save_flag);" value="添加">
