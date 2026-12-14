@@ -2252,6 +2252,83 @@ smartdns_write_nocache_domains() {
 	' > "${outfile}"
 }
 
+smartdns_write_chnlist_noipset_domains() {
+	local outfile="${1:-/tmp/smartdns_chnlist_noipset.txt}"
+	local shunt_proxy_file="$2"
+	local tmpfile="${outfile}.$$"
+	local tld_regex=""
+	: > "${tmpfile}"
+	if [ ! -s /tmp/chnlist.txt ]; then
+		mv -f "${tmpfile}" "${outfile}" 2>/dev/null || rm -f "${tmpfile}"
+		return 0
+	fi
+	# Prevent chnlist subdomains (e.g. redirector.gvt1.com, dl.google.com, safebrowsing.googleapis.com)
+	# from inheriting parent proxy ipset rules (gfwlist/black_list/rotlist/shunt_proxy) in SmartDNS,
+	# without setting DOMAIN_FLAG_IPSET_*_IGN on domains that also have explicit ipset rules.
+	tld_regex=$({
+		[ -s /tmp/gfwlist.txt ] && cat /tmp/gfwlist.txt
+		[ -s /tmp/black_list.txt ] && cat /tmp/black_list.txt
+		[ -s /tmp/rotlist.txt ] && cat /tmp/rotlist.txt
+		[ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ] && cat "${shunt_proxy_file}"
+	} | awk 'NF && index($0, ".") == 0 { d = tolower($0); if (d ~ /^[a-z0-9-]+$/ && !(d in seen)) { seen[d] = 1; printf "%s%s", (n++ ? "|" : ""), d } }')
+	{
+		echo "__SEC_P__"
+		[ -s /tmp/gfwlist.txt ] && cat /tmp/gfwlist.txt
+		[ -s /tmp/black_list.txt ] && cat /tmp/black_list.txt
+		[ -s /tmp/rotlist.txt ] && cat /tmp/rotlist.txt
+		[ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ] && cat "${shunt_proxy_file}"
+		echo "__SEC_W__"
+		[ -s /tmp/white_list.txt ] && cat /tmp/white_list.txt
+		echo "__SEC_C__"
+		grep '\..*\.' /tmp/chnlist.txt 2>/dev/null || true
+		[ -n "${tld_regex}" ] && grep -E "\.(${tld_regex})$" /tmp/chnlist.txt 2>/dev/null || true
+	} | awk '
+		$0 == "__SEC_P__" { sec = 1; next }
+		$0 == "__SEC_W__" { sec = 2; next }
+		$0 == "__SEC_C__" { sec = 3; next }
+		{
+			d = tolower($0)
+			if (d == "") next
+			if (sec == 1) {
+				p[d] = 1
+				o[d] = 1
+				pos = index(d, ".")
+				while (pos > 0) {
+					d = substr(d, pos + 1)
+					anc_o[d] = 1
+					pos = index(d, ".")
+				}
+				next
+			}
+			if (sec == 2) {
+				o[d] = 1
+				pos = index(d, ".")
+				while (pos > 0) {
+					d = substr(d, pos + 1)
+					anc_o[d] = 1
+					pos = index(d, ".")
+				}
+				next
+			}
+			if (sec == 3) {
+				if ((d in seen) || (d in o) || (d in anc_o)) next
+				orig = d
+				pos = index(d, ".")
+				while (pos > 0) {
+					d = substr(d, pos + 1)
+					if (d in p) {
+						seen[orig] = 1
+						print orig
+						break
+					}
+					pos = index(d, ".")
+				}
+			}
+		}
+	' > "${tmpfile}"
+	mv -f "${tmpfile}" "${outfile}" 2>/dev/null || rm -f "${tmpfile}"
+}
+
 smartdns_generate_runtime_conf() {
 	local outfile="$1"
 	local mode="$2"
@@ -2313,6 +2390,8 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 		[ -f "${shunt_proxy_file}" ] || : > "${shunt_proxy_file}" || return 1
 		echo "domain-set -name shunt_proxy -file ${shunt_proxy_file}" >> "${outfile}"
 	fi
+	smartdns_write_chnlist_noipset_domains /tmp/smartdns_chnlist_noipset.txt "${shunt_proxy_file}"
+	[ -s /tmp/smartdns_chnlist_noipset.txt ] && echo "domain-set -name chnlist_noipset -file /tmp/smartdns_chnlist_noipset.txt" >> "${outfile}"
 
 	[ "${mode}" = "3" ] && echo "conf-file /tmp/whitelist_ip.txt" >> "${outfile}"
 	echo "" >> "${outfile}"
@@ -2337,6 +2416,7 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 domain-rules /domain-set:chnlist/ -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
 domain-rules /domain-set:white_list/ -p #4:white_list,#6:white_list6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}
 EOF
+	[ -s /tmp/smartdns_chnlist_noipset.txt ] && echo "domain-rules /domain-set:chnlist_noipset/ -p #4:-,#6:-" >> "${outfile}"
 	if [ -n "${shunt_proxy_file}" ]; then
 		echo "domain-rules /domain-set:shunt_proxy/ -p #4:gfwlist,#6:gfwlist6 -c none -n gfw" >> "${outfile}"
 	fi
