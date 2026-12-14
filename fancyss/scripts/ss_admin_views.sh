@@ -74,6 +74,7 @@ fss_admin_show_view() {
 	process) /bin/sh /koolshare/scripts/ss_proc_status.sh ws ;;
 	shunt) /bin/sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
 	smartdns-cache) /bin/sh /koolshare/scripts/ss_smartdns_cache.sh view ;;
+	chinadns-cache) /bin/sh /koolshare/scripts/ss_chinadns_cache.sh view ;;
 	apply-result)
 		[ ! -f "/var/run/fancyss-apply-results/$2" ] || cat "/var/run/fancyss-apply-results/$2" ;;
 	apply-log)

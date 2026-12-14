@@ -2633,6 +2633,118 @@ reload_smartdns_cache() {
 	return 0
 }
 
+chinadns_load_cache_cfg() {
+	local raw_b64="" decoded="" vals=""
+	CHNG_CACHE_ENABLE=1
+	CHNG_CACHE_SIZE=4096
+	CHNG_CACHE_TTL_MIN=0
+	CHNG_CACHE_TTL_MAX=600
+	CHNG_CACHE_NODATA_TTL=60
+	CHNG_CACHE_STALE=3600
+	CHNG_CACHE_REFRESH=20
+	CHNG_CACHE_PERSIST=0
+	CHNG_VERDICT_ENABLE=1
+	CHNG_VERDICT_SIZE=4096
+	CHNG_VERDICT_PERSIST=0
+
+	raw_b64="$(dbus get ss_basic_chng_cache_cfg 2>/dev/null)"
+	[ -n "${raw_b64}" ] || return 0
+	decoded="$(printf '%s' "${raw_b64}" | base64 -d 2>/dev/null || true)"
+	[ -n "${decoded}" ] || return 0
+	vals="$(printf '%s' "${decoded}" | jq -r '
+		def clamp($v; $lo; $hi; $def):
+			if ($v | type) == "number" then
+				($v | floor) | if . < $lo then $lo elif . > $hi then $hi else . end
+			elif ($v | type) == "string" and ($v | test("^[0-9]+$")) then
+				($v | tonumber | floor) | if . < $lo then $lo elif . > $hi then $hi else . end
+			elif ($v | type) == "boolean" then
+				if $v then 1 else 0 end
+			else $def end;
+		[
+			clamp(.enable; 0; 1; 1),
+			clamp(.size; 0; 65536; 4096),
+			clamp(.ttl_min; 0; 86400; 0),
+			clamp(.ttl_max; 0; 604800; 600),
+			clamp(.nodata_ttl; 0; 3600; 60),
+			clamp(.stale; 0; 604800; 3600),
+			clamp(.refresh; 0; 100; 20),
+			clamp(.persist; 0; 1; 0),
+			clamp(.verdict_enable; 0; 1; 1),
+			clamp(.verdict_size; 0; 65536; 4096),
+			clamp(.verdict_persist; 0; 1; 0)
+		] | map(tostring) | join(" ")
+	' 2>/dev/null || true)"
+	[ -n "${vals}" ] || return 0
+	read -r CHNG_CACHE_ENABLE CHNG_CACHE_SIZE CHNG_CACHE_TTL_MIN CHNG_CACHE_TTL_MAX \
+		CHNG_CACHE_NODATA_TTL CHNG_CACHE_STALE CHNG_CACHE_REFRESH CHNG_CACHE_PERSIST \
+		CHNG_VERDICT_ENABLE CHNG_VERDICT_SIZE CHNG_VERDICT_PERSIST <<-EOF
+		${vals}
+	EOF
+	if [ "${CHNG_CACHE_TTL_MAX}" -gt 0 ] && [ "${CHNG_CACHE_TTL_MIN}" -gt "${CHNG_CACHE_TTL_MAX}" ]; then
+		CHNG_CACHE_TTL_MIN="${CHNG_CACHE_TTL_MAX}"
+	fi
+}
+
+chinadns_emit_nocache_domains() {
+	local raw_b64="" cfg_b64=""
+	raw_b64="$(dbus get ss_basic_chng_nocache 2>/dev/null)"
+	cfg_b64="$(dbus get ss_basic_chng_cache_cfg 2>/dev/null)"
+	if [ -z "${raw_b64}" ] && [ -z "${cfg_b64}" ]; then
+		echo "asuscomm.com"
+		return 0
+	fi
+	[ -n "${raw_b64}" ] || return 0
+	printf '%s' "${raw_b64}" | base64 -d 2>/dev/null | awk '
+		{
+			sub(/\r$/, "")
+			sub(/#.*/, "")
+			gsub(/^[ \t]+|[ \t]+$/, "")
+			if ($0 == "") next
+			gsub(/^\*\./, "")
+			gsub(/^\./, "")
+			gsub(/\.$/, "")
+			d = tolower($0)
+			# chinadns-ng cache-ignore supports up to 8 domain labels
+			if (d ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ && split(d, a, ".") <= 8 && !(d in seen)) {
+				seen[d] = 1
+				print d
+			}
+		}
+	'
+}
+
+chinadns_write_cache_block() {
+	local dom=""
+	echo "# === FANCYSS_CHNG_CACHE_BEGIN ==="
+	echo "# dns 缓存"
+	if [ "${CHNG_CACHE_ENABLE}" = "0" ] || [ "${CHNG_CACHE_SIZE}" = "0" ]; then
+		echo "cache 0"
+	else
+		echo "cache ${CHNG_CACHE_SIZE}"
+		echo "cache-stale ${CHNG_CACHE_STALE}"
+		echo "cache-refresh ${CHNG_CACHE_REFRESH}"
+		[ "${CHNG_CACHE_TTL_MIN}" -gt 0 ] && echo "cache-min-ttl ${CHNG_CACHE_TTL_MIN}"
+		[ "${CHNG_CACHE_TTL_MAX}" -gt 0 ] && echo "cache-max-ttl ${CHNG_CACHE_TTL_MAX}"
+		echo "cache-nodata-ttl ${CHNG_CACHE_NODATA_TTL}"
+		for dom in $(chinadns_emit_nocache_domains); do
+			echo "cache-ignore ${dom}"
+		done
+		# Always bind cache-db to /tmp/chinadns_cache.db when cache is enabled so live SIGUSR1
+		# inspection and single-domain removal via dns_cache_mgr work cleanly.
+		# When persist=0, stale db is cleared before cold startup.
+		echo "cache-db /tmp/chinadns_cache.db"
+	fi
+	echo ""
+	echo "# verdict 缓存 (用于 tag:none 域名)"
+	if [ "${CHNG_VERDICT_ENABLE}" = "0" ] || [ "${CHNG_VERDICT_SIZE}" = "0" ]; then
+		echo "verdict-cache 0"
+	else
+		echo "verdict-cache ${CHNG_VERDICT_SIZE}"
+		echo "verdict-cache-db /tmp/chinadns_verdict_cache.db"
+	fi
+	echo "# === FANCYSS_CHNG_CACHE_END ==="
+}
+
 start_chinadns_ng(){
 	# 0. set default var
 	local CDNS_LINE=""
@@ -3404,6 +3516,7 @@ chinadns_append_airport_groups() {
 	cp -rf /tmp/etc/hosts /tmp/etc/chng_hosts
 	sed -i -e 's/\.[[:space:]]/ /g' -e 's/\.$//' /tmp/etc/chng_hosts
 	
+	chinadns_load_cache_cfg
 	cat >>"/tmp/chinadns_ng.conf" <<-EOF
 	
 		# 过滤dns
@@ -3412,16 +3525,9 @@ chinadns_append_airport_groups() {
 		# hosts
 		hosts /tmp/etc/chng_hosts
 		
-		# dns 缓存
-		cache 8192
-		cache-stale 86400
-		cache-refresh 20
-		cache-ignore asuscomm.com
-		#cache-db /tmp/chinadns_cache.db
-		
-		# verdict 缓存 (用于 tag:none 域名)
-		verdict-cache 8192
-		verdict-cache-db /tmp/chinadns_verdict_cache.db
+	EOF
+	chinadns_write_cache_block >> "/tmp/chinadns_ng.conf"
+	cat >>"/tmp/chinadns_ng.conf" <<-EOF
 		
 		# dns重复发包
 		${DNS_REPEATS}
@@ -3433,6 +3539,12 @@ chinadns_append_airport_groups() {
 	echo_date "⚡️ 开启chinadns-ng，用于所有域名的DNS解析..."
 	rm -rf /tmp/chinadns@cache.db >/dev/null 2>&1
 	rm -rf /tmp/chinadns@verdict-cache.db >/dev/null 2>&1
+	if [ "${CHNG_CACHE_PERSIST}" != "1" ] || [ "${CHNG_CACHE_ENABLE}" = "0" ] || [ "${CHNG_CACHE_SIZE}" = "0" ]; then
+		rm -f /tmp/chinadns_cache.db >/dev/null 2>&1
+	fi
+	if [ "${CHNG_VERDICT_PERSIST}" != "1" ] || [ "${CHNG_VERDICT_ENABLE}" = "0" ] || [ "${CHNG_VERDICT_SIZE}" = "0" ]; then
+		rm -f /tmp/chinadns_verdict_cache.db >/dev/null 2>&1
+	fi
 	rm -rf /tmp/chinadns_log.txt >/dev/null 2>&1
 
 	local pkg_arch=$(cat /koolshare/webs/Module_shadowsocks.asp | tr -d '\r' | grep -Eo "PKG_ARCH=.+"|awk -F "=" '{print $2}'|sed 's/"//g')
@@ -3458,6 +3570,133 @@ chinadns_append_airport_groups() {
 	
 	detect_running_status chinadns-ng
 	echo_date "---------------------------------------------------------"
+}
+
+reload_chinadns_cache() {
+	local op="${1:-apply}"
+	local target_domain="${2:-}"
+	local conf="/tmp/chinadns_ng.conf"
+	local pids="" i=0 dm_pids="" dns_plan=""
+
+	dns_plan="$(dbus get ss_basic_dns_plan 2>/dev/null)"
+	[ -n "${dns_plan}" ] || dns_plan="1"
+	if [ "$(dbus get ss_basic_enable 2>/dev/null)" != "1" ] || [ "${dns_plan}" = "2" ] || ! pidof chinadns-ng >/dev/null 2>&1 || [ ! -r "${conf}" ]; then
+		if [ "${op}" = "flush" ]; then
+			rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db
+		fi
+		echo "CHINADNS_SAVED_IDLE"
+		return 0
+	fi
+
+	chinadns_load_cache_cfg
+
+	if [ "${op}" = "apply" ]; then
+		local block_file="/tmp/chinadns_cache_block.$$"
+		local new_conf="${conf}.$$"
+		chinadns_write_cache_block > "${block_file}"
+		if grep -q '^# === FANCYSS_CHNG_CACHE_BEGIN ===' "${conf}" 2>/dev/null; then
+			awk -v bf="${block_file}" '
+				/^# === FANCYSS_CHNG_CACHE_BEGIN ===/ {
+					while ((getline line < bf) > 0) print line
+					close(bf)
+					skip = 1
+					next
+				}
+				/^# === FANCYSS_CHNG_CACHE_END ===/ { skip = 0; next }
+				!skip { print }
+			' "${conf}" > "${new_conf}"
+		else
+			awk -v bf="${block_file}" '
+				/^[ \t]*(# dns 缓存|# verdict 缓存|cache[ \t]|cache-stale[ \t]|cache-refresh[ \t]|cache-min-ttl[ \t]|cache-max-ttl[ \t]|cache-nodata-ttl[ \t]|cache-ignore[ \t]|#?cache-db[ \t]|verdict-cache[ \t]|verdict-cache-db[ \t])/ { next }
+				{ print }
+				END {
+					print ""
+					while ((getline line < bf) > 0) print line
+					close(bf)
+				}
+			' "${conf}" > "${new_conf}"
+		fi
+		rm -f "${block_file}"
+		if [ -s "${new_conf}" ]; then
+			mv -f "${new_conf}" "${conf}"
+		else
+			rm -f "${new_conf}"
+			return 1
+		fi
+	fi
+
+	if [ "${op}" = "remove" ]; then
+		if [ -z "${target_domain}" ]; then
+			echo "missing domain" >&2
+			return 1
+		fi
+		# Ensure cache-db is present so SIGTERM dumps and restart reloads remaining entries.
+		if ! grep -q '^cache-db ' "${conf}" 2>/dev/null; then
+			pids=$(pidof chinadns-ng 2>/dev/null || true)
+			[ -n "${pids}" ] && kill -USR1 ${pids} >/dev/null 2>&1 || true
+			usleep 120000 2>/dev/null || sleep 1
+			[ -s /tmp/chinadns@cache.db ] && mv -f /tmp/chinadns@cache.db /tmp/chinadns_cache.db 2>/dev/null || true
+			sed -i 's/^[ \t]*#cache-db /cache-db /' "${conf}" 2>/dev/null || true
+			grep -q '^cache-db ' "${conf}" 2>/dev/null || echo "cache-db /tmp/chinadns_cache.db" >> "${conf}"
+		fi
+	fi
+
+	pids=$(pidof chinadns-ng 2>/dev/null || true)
+	if [ -n "${pids}" ]; then
+		kill -TERM ${pids} >/dev/null 2>&1 || true
+		i=0
+		while pidof chinadns-ng >/dev/null 2>&1 && [ "${i}" -lt 60 ]; do
+			usleep 50000 2>/dev/null || sleep 1
+			i=$((i + 1))
+		done
+		if pidof chinadns-ng >/dev/null 2>&1; then
+			kill -KILL ${pids} >/dev/null 2>&1 || true
+			usleep 50000 2>/dev/null || sleep 1
+		fi
+	fi
+
+	if [ "${op}" = "flush" ]; then
+		rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db
+	elif [ "${op}" = "remove" ]; then
+		if [ -s /tmp/chinadns_cache.db ] && [ -x /koolshare/bin/dns_cache_mgr ]; then
+			/koolshare/bin/dns_cache_mgr -f /tmp/chinadns_cache.db -r "${target_domain}" >/dev/null 2>&1 || true
+		fi
+		if [ -s /tmp/chinadns_verdict_cache.db ]; then
+			awk -v tgt="$(printf '%s' "${target_domain}" | tr 'A-Z' 'a-z')" '
+				{
+					d = tolower($2)
+					n = length(d); m = length(tgt)
+					if (d == tgt || (n > m && substr(d, n - m) == "." tgt)) next
+					print
+				}
+			' /tmp/chinadns_verdict_cache.db > /tmp/chinadns_verdict_cache.db.$$ && mv -f /tmp/chinadns_verdict_cache.db.$$ /tmp/chinadns_verdict_cache.db
+		fi
+	else
+		# apply: clear db unless persist=1; if persist=1, purge any newly ignored domains from existing db
+		if [ "${CHNG_CACHE_PERSIST}" != "1" ] || [ "${CHNG_CACHE_ENABLE}" = "0" ] || [ "${CHNG_CACHE_SIZE}" = "0" ]; then
+			rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db
+		elif [ -s /tmp/chinadns_cache.db ] && [ -x /koolshare/bin/dns_cache_mgr ]; then
+			local _ig=""
+			for _ig in $(chinadns_emit_nocache_domains); do
+				/koolshare/bin/dns_cache_mgr -f /tmp/chinadns_cache.db -r "${_ig}" >/dev/null 2>&1 || true
+			done
+		fi
+		if [ "${CHNG_VERDICT_PERSIST}" != "1" ] || [ "${CHNG_VERDICT_ENABLE}" = "0" ] || [ "${CHNG_VERDICT_SIZE}" = "0" ]; then
+			rm -f /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db
+		fi
+	fi
+
+	env -i PATH=${PATH} chinadns-ng -C "${conf}" </dev/null >/dev/null 2>&1 &
+	detect_running_status3 "chinadns-ng" "53|7913" "0" >/dev/null 2>&1
+	usleep 120000 2>/dev/null || sleep 1
+	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+	[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
+	if [ "${op}" = "remove" ]; then
+		echo "CHINADNS_REMOVED"
+	else
+		echo "CHINADNS_RELOADED"
+	fi
+	return 0
 }
 
 parse_dns_addr_port(){
@@ -8484,6 +8723,13 @@ refresh_node_direct_dns)
 reload_smartdns_cache)
 	set_lock
 	reload_smartdns_cache "$2"
+	reload_status=$?
+	unset_lock
+	exit "${reload_status}"
+	;;
+reload_chinadns_cache)
+	set_lock
+	reload_chinadns_cache "$2" "$3"
 	reload_status=$?
 	unset_lock
 	exit "${reload_status}"
