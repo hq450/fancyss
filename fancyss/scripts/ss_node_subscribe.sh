@@ -6242,7 +6242,7 @@ add_vmess_node(){
 
 		# SNI, 如果空则用host替代，如果host空则空，此处在底层传输安全（network_security）为tls时使用
 		v_sni=$(json_query sni "${decrypt_info}")
-		[ "${SUB_AI}" == "1" ] && v_ai="1"
+		# Xray-core 上游已移除 allowInsecure，订阅级 SUB_AI 仅作用于 AnyTLS / TUIC，不再强制写入 VMess
 	else
 		v_tls="none"
 		v_ai=""
@@ -6699,7 +6699,7 @@ add_vless_node(){
 		else
 			x_alpn_http=""
 		fi
-		[ "${SUB_AI}" == "1" ] && x_ai="1"
+		# Xray-core 上游已移除 allowInsecure，订阅级 SUB_AI 仅作用于 AnyTLS / TUIC，不再强制写入 Xray/VLESS
 	elif [ "${x_security}" == "reality" ];then
 		# fingerprint, reality must have fp
 		if [ -z "${x_fp}" ];then
@@ -6880,7 +6880,7 @@ add_trojan_node(){
 	echo "${t_alpn}" | grep -q "h2" && t_alpn_h2="1"
 	echo "${t_alpn}" | grep -q "http/1.1" && t_alpn_http="1"
 
-	[ "${SUB_AI}" == "1" ] && t_ai="1"
+	# Xray-core 上游已移除 allowInsecure，订阅级 SUB_AI 仅作用于 AnyTLS / TUIC，不再强制写入 Trojan
 	
 	if [ "${action}" == "1" ];then
 		t_group=${DOMAIN_NAME}
@@ -7448,7 +7448,7 @@ add_hy2_node(){
 		break
 	done
 
-	[ "${SUB_AI}" == "1" ] && hy2_ai="1"
+	# Xray-core 上游已移除 allowInsecure，订阅级 SUB_AI 仅作用于 AnyTLS / TUIC，不再强制写入 Hysteria2
 
 	if [ "${action}" == "1" ];then
 		hy2_group=${DOMAIN_NAME}

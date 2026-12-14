@@ -3066,22 +3066,42 @@ wt_list_group_files() {
 }
 
 wt_retired_form(){
-	local n="$1" p=xray
-	[ "$2" != 3 ] || p=v2ray
+	local n="$1" t="$2" p=xray ai=""
+	case "${t}" in
+	5)
+		fss_xray_form_transport_issue "" "" "" "" "" "5" "$(wt_node_get_plain server "$n")" "" "$(wt_node_get_plain trojan_ai "$n")" >/dev/null
+		return $?
+		;;
+	8)
+		fss_xray_form_transport_issue "" "" "" "" "" "8" "$(wt_node_get_plain hy2_server "$n")" "" "$(wt_node_get_plain hy2_ai "$n")" >/dev/null
+		return $?
+		;;
+	3)
+		p=v2ray
+		;;
+	4)
+		p=xray
+		;;
+	*)
+		return 1
+		;;
+	esac
 	if [ "$(wt_node_get_plain "${p}_use_json" "$n")" = "1" ]; then
 		local jb64="$(wt_node_get_plain "${p}_json" "$n")"
 		[ -n "${jb64}" ] && fss_b64_decode "${jb64}" 2>/dev/null | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
 		return 1
 	fi
+	ai="$(wt_node_get_plain "${p}_network_security_ai" "$n")"
 	fss_xray_form_transport_issue \
 		"$(wt_node_get_plain "${p}_network" "$n")" \
 		"$(wt_node_get_plain "${p}_headtype_kcp" "$n")" \
 		"$(wt_node_get_plain "${p}_kcp_seed" "$n")" \
 		"$(wt_node_get_plain "${p}_flow" "$n")" \
 		"$(wt_node_get_plain "${p}_network_security" "$n")" \
-		"$2" \
+		"${t}" \
 		"$(wt_node_get_plain server "$n")" \
-		"$(wt_node_get_plain xray_encryption "$n")" >/dev/null
+		"$(wt_node_get_plain xray_encryption "$n")" \
+		"${ai}" >/dev/null
 }
 
 wt_build_nodes_index() {
@@ -5905,7 +5925,25 @@ single_test_node(){
 		trap - INT TERM EXIT
 		return 0
 	fi
-	case "$node_type" in 3|4) wt_retired_form "$test_node" "$node_type" && node_type=retired ;; esac
+	case "$node_type" in 3|4|5|8) wt_retired_form "$test_node" "$node_type" && node_type=retired ;; esac
+	if [ "${node_type}" != "retired" ]; then
+		local _ce_b64="" _ce_xver="" _ce_rev="" _ce_jq=""
+		_ce_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
+		if [ -n "${_ce_b64}" ]; then
+			_ce_jq="$(wt_pick_jq 2>/dev/null)" || _ce_jq=""
+			_ce_xver="$(wt_get_xray_version 2>/dev/null)" || _ce_xver=""
+			_ce_rev="$(wt_node_get_plain _rev "${test_node}" 2>/dev/null)"
+			[ -n "${_ce_rev}" ] || _ce_rev="0"
+			if [ -n "${_ce_jq}" ] && fss_b64_decode "${_ce_b64}" 2>/dev/null | "${_ce_jq}" -e --arg id "${test_node}" --arg xv "${_ce_xver}" --arg rev "${_ce_rev}" '
+				(.[$id] // null) as $e
+				| $e != null
+				and (($e.xver // "") == "" or $xv == "" or ($e.xver | tostring) == $xv)
+				and (($e.rev // "0" | tostring) == $rev)
+			' >/dev/null 2>&1; then
+				node_type="retired"
+			fi
+		fi
+	fi
 	case ${node_type} in
 	retired)
 		wt_mark_cfg_err_result "${test_node}"

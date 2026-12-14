@@ -67,13 +67,24 @@ FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="/tmp/ss_node_domains_airport_dns.txt"
 FSS_NODE_DIRECT_CACHE_META_FILE="/koolshare/configs/fancyss/node_direct_domains.meta"
 FSS_NODE_JSON_CACHE_DIR="/koolshare/configs/fancyss/node_json_cache"
 FSS_NODE_JSON_CACHE_META_FILE="/koolshare/configs/fancyss/node_json_cache.meta"
-# Unified Xray-core retired / prohibited config detection (shared by subscribe, webtest, and startup).
-FSS_XRAY_RETIRED_JQ='def is_private_xray_host($raw):
-	($raw // "" | tostring | ascii_downcase | gsub("^\\[|\\]$"; "") | gsub("\\.+$"; "")) as $h
+# Unified Xray-core retired / prohibited config detection (shared by subscribe, webtest, shunt, and startup).
+FSS_XRAY_RETIRED_JQ='def is_private_ipv4($ip):
+	if ($ip | test("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")) then
+		($ip | split(".") | map(tonumber)) as $p
+		| if ($p | all(. >= 0 and . <= 255)) then
+			($p[0] == 127 or $p[0] == 10 or ($p[0] == 192 and $p[1] == 168) or ($p[0] == 169 and $p[1] == 254) or ($p[0] == 172 and $p[1] >= 16 and $p[1] <= 31))
+		  else false end
+	else false end;
+def is_private_xray_host($raw):
+	($raw // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | ascii_downcase | gsub("^\\[|\\]$"; "") | sub("%.*$"; "") | gsub("\\.+$"; "")) as $h0
+	| (if ($h0 | test("^::ffff:[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")) then ($h0 | sub("^::ffff:"; "")) else $h0 end) as $h
 	| if $h == "" then false
-	  elif ($h == "localhost" or $h == "::1" or ($h | test("^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)"))) then true
-	  elif (($h | contains(".")) | not) and (($h | contains(":")) | not) then true
-	  elif ($h | test("\\.(local|lan|home\\.arpa|internal|localhost)$")) then true
+	  elif is_private_ipv4($h) then true
+	  elif ($h | test("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")) then false
+	  elif ($h | contains(":")) then
+		($h == "::1" or ($h | test("^::0*1$")) or ($h | test("^(0+:){7}0*1$")) or ($h | test("^f[cd][0-9a-f]{2}:")) or ($h | test("^fe[89ab][0-9a-f]:")))
+	  elif ($h == "localhost" or ($h | test("\\.(local|lan|home\\.arpa|internal|localhost)$"))) then true
+	  elif (($h | contains(".")) | not) then true
 	  else false end;
 def retired_reason:
 	(.type // "" | tostring) as $t
@@ -83,26 +94,37 @@ def retired_reason:
 	| (.[$p+"network_security"] // "" | tostring | ascii_downcase) as $sec
 	| (.[$p+"headtype_kcp"] // "" | tostring | ascii_downcase) as $kcp_h
 	| (.[$p+"kcp_seed"] // "" | tostring) as $kcp_s
-	| if ($t != "3" and $t != "4") then ""
+	| if $t == "5" then
+		if ((.trojan_ai // "" | tostring) == "1") then
+			"开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
+		else "" end
+	  elif $t == "8" then
+		if ((.hy2_ai // "" | tostring) == "1") then
+			"开启了已移除的允许不安全 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“允许不安全”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
+		else "" end
+	  elif ($t != "3" and $t != "4") then ""
 	  elif $uj == "1" then
 		(.[$p+"json"] // "" | tostring) as $jb64
 		| (try ($jb64 | @base64d) catch "") as $jtxt
 		| if ($jtxt != "" and ($jtxt | test("\"allowInsecure\"[[:space:]]*:[[:space:]]*true"))) then
-			"自定义 JSON 中包含 allowInsecure: true（Xray-core 新版已于 2026-06-01 彻底移除 allowInsecure，请升级服务端证书或改用 pinnedPeerCertSha256）"
+			"自定义 JSON 中包含 allowInsecure: true。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
 		  else "" end
 	  elif (["h2","h3","http","quic"] | index($net)) != null then
-		"使用了已移除的 " + $net + " 传输协议（Xray-core 新版已移除该传输，请升级服务端配置改用 XHTTP / WS / gRPC）"
+		"使用了已移除的 " + $net + " 传输协议（Xray-core 新版已移除该传输，并非 fancyss 插件故障；请升级服务端配置改用 XHTTP / WS / gRPC）"
 	  elif ($net == "kcp" and ($kcp_s != "" or ($kcp_h != "" and $kcp_h != "none"))) then
-		"使用了已弃用的 mKCP seed/header 伪装参数（Xray-core 新版已忽略旧参数，需与服务端对齐 FinalMask）"
+		"使用了已弃用的 mKCP seed/header 伪装参数（Xray-core 新版已忽略旧参数，并非 fancyss 插件故障；需与服务端对齐 FinalMask）"
 	  elif ($t == "4" and $sec == "xtls") then
-		"使用了已移除的旧版 XTLS 安全层（Xray-core 新版已移除旧 XTLS，请升级服务端改用 TLS/REALITY + Vision）"
+		"使用了已移除的旧版 XTLS 安全层（Xray-core 新版已移除旧 XTLS，并非 fancyss 插件故障；请升级服务端改用 TLS/REALITY + Vision）"
 	  elif ($t == "4" and ((.xray_flow // "" | tostring) as $f | (["","xtls-rprx-vision","xtls-rprx-vision-udp443"] | index($f)) == null)) then
-		"使用了已移除的旧版 VLESS 流控 " + (.xray_flow | tostring) + "（Xray-core 新版仅保留 Vision 流控）"
+		"使用了已移除的旧版 VLESS 流控 " + (.xray_flow | tostring) + "（Xray-core 新版仅保留 Vision 流控，并非 fancyss 插件故障）"
 	  elif ($t == "4" and $net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5" and $xp != "vmess")
 	        and ($sec == "" or $sec == "none")
 	        and ((.xray_encryption // "" | tostring | ascii_downcase) as $enc | $enc == "" or $enc == "none")
 	        and (is_private_xray_host(.server // "") | not)) then
-		"公网明文 VLESS 未开启 TLS/REALITY 且未配置 VLESS 加密（Xray-core 新版已禁止不安全的公网明文 VLESS，请开启 TLS/REALITY 或升级服务端配置）"
+		"公网明文 VLESS 未开启 TLS/REALITY 且未配置 VLESS 加密（Xray-core 新版仅允许内网/本地地址使用明文 VLESS，公网地址禁止无加密传输；此为 Xray-core 上游安全策略，并非 fancyss 插件故障，请开启 TLS/REALITY 或升级服务端配置）"
+	  elif ($sec == "tls" and ((.[$p+"network_security_ai"] // "" | tostring) == "1")
+	        and ($t == "3" or ($net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5")))) then
+		"开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
 	  else "" end;
 def retired_transport: (retired_reason != "");'
 FSS_NODE_JSON_INDEX_FILE="${FSS_NODE_JSON_CACHE_DIR}/nodes_index.txt"

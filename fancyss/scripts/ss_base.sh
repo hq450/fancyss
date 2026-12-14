@@ -548,40 +548,94 @@ run(){
 }
 
 fss_is_private_xray_host(){
-	local h="$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z' | sed 's/^\[//; s/\]$//; s/\.*$//')"
+	local h o1 o2 o3 o4
+	h="$(printf '%s' "${1:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr 'A-Z' 'a-z' | sed 's/^\[//; s/\]$//; s/%.*$//; s/\.*$//')"
 	[ -n "${h}" ] || return 1
 	case "${h}" in
-		localhost|::1|127.*|10.*|192.168.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|fc*:|fd*:|fe80:*|*.local|*.lan|*.home.arpa|*.internal|*.localhost)
-			return 0 ;;
+		::ffff:*.*)
+			h="${h#::ffff:}"
+			;;
 	esac
 	case "${h}" in
-		*.*|*:*) return 1 ;;
-		*) return 0 ;;
+		*[!0-9.]*)
+			;;
+		*.*.*.*)
+			IFS='.' read -r o1 o2 o3 o4 <<EOF
+${h}
+EOF
+			case "${o1}|${o2}|${o3}|${o4}" in
+				*.*|*"|"*|""|*"|"|*"||"*) ;;
+			esac
+			if [ -n "${o1}" ] && [ -n "${o2}" ] && [ -n "${o3}" ] && [ -n "${o4}" ] && \
+			   [ "${o1}.${o2}.${o3}.${o4}" = "${h}" ] && \
+			   [ "${o1}" -le 255 ] 2>/dev/null && [ "${o2}" -le 255 ] 2>/dev/null && \
+			   [ "${o3}" -le 255 ] 2>/dev/null && [ "${o4}" -le 255 ] 2>/dev/null; then
+				if [ "${o1}" -eq 127 ] || [ "${o1}" -eq 10 ] || \
+				   { [ "${o1}" -eq 192 ] && [ "${o2}" -eq 168 ]; } || \
+				   { [ "${o1}" -eq 169 ] && [ "${o2}" -eq 254 ]; } || \
+				   { [ "${o1}" -eq 172 ] && [ "${o2}" -ge 16 ] && [ "${o2}" -le 31 ]; }; then
+					return 0
+				fi
+				return 1
+			fi
+			;;
+	esac
+	case "${h}" in
+		*:*)
+			case "${h}" in
+				::1|fc[0-9a-f][0-9a-f]:*|fd[0-9a-f][0-9a-f]:*|fe[89ab][0-9a-f]:*)
+					return 0 ;;
+			esac
+			if printf '%s\n' "${h}" | grep -Eq '^(::0*1|(0+:){7}0*1)$'; then
+				return 0
+			fi
+			return 1
+			;;
+		localhost|*.local|*.lan|*.home.arpa|*.internal|*.localhost)
+			return 0 ;;
+		*.*)
+			return 1 ;;
+		*)
+			return 0 ;;
 	esac
 }
 
 fss_xray_form_transport_issue(){
-	local net="$1" kcp_h="$2" kcp_s="$3" flow="$4" sec="$5" ntype="${6:-}" srv="${7:-}" enc="${8:-}"
+	local net="$1" kcp_h="$2" kcp_s="$3" flow="$4" sec="$5" ntype="${6:-}" srv="${7:-}" enc="${8:-}" ai="${9:-}"
+	if [ "${ntype}" = "5" ]; then
+		if [ "${ai}" = "1" ]; then
+			echo "开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。"
+			return 0
+		fi
+		return 1
+	fi
+	if [ "${ntype}" = "8" ]; then
+		if [ "${ai}" = "1" ]; then
+			echo "开启了已移除的允许不安全 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“允许不安全”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。"
+			return 0
+		fi
+		return 1
+	fi
 	if [ "${sec}" = "xtls" ]; then
-		echo "Xray-core 新版已移除旧版 XTLS 安全层（非 fancyss 插件问题），请升级服务端配置并改用 TLS/REALITY + Vision。"
+		echo "Xray-core 新版已移除旧版 XTLS 安全层（并非 fancyss 插件故障），请升级服务端配置并改用 TLS/REALITY + Vision。"
 		return 0
 	fi
 	case "${flow}" in
 		""|xtls-rprx-vision|xtls-rprx-vision-udp443) ;;
 		*)
-			echo "Xray-core 新版已移除旧版 VLESS 流控 ${flow}（非 fancyss 插件问题），请升级服务端配置或改用 Vision 流控。"
+			echo "Xray-core 新版已移除旧版 VLESS 流控 ${flow}（并非 fancyss 插件故障），请升级服务端配置或改用 Vision 流控。"
 			return 0 ;;
 	esac
 	case "${net}" in
 		h2|h3|http)
-			echo "Xray-core 新版已移除旧版 ${net} 传输协议（非 fancyss 插件问题），请升级服务端改用 XHTTP / WS / gRPC。"
+			echo "Xray-core 新版已移除旧版 ${net} 传输协议（并非 fancyss 插件故障），请升级服务端改用 XHTTP / WS / gRPC。"
 			return 0 ;;
 		quic)
-			echo "Xray-core 新版已移除旧版 QUIC 传输协议（非 fancyss 插件问题），请升级服务端改用 XHTTP stream-one + HTTP/3。"
+			echo "Xray-core 新版已移除旧版 QUIC 传输协议（并非 fancyss 插件故障），请升级服务端改用 XHTTP stream-one + HTTP/3。"
 			return 0 ;;
 		kcp)
 			if [ -n "${kcp_s}" ] || [ "${kcp_h:-none}" != "none" ]; then
-				echo "Xray-core 新版 mKCP 已弃用旧 seed/header 伪装参数（非 fancyss 插件问题），请与服务端对齐 FinalMask 配置。"
+				echo "Xray-core 新版 mKCP 已弃用旧 seed/header 伪装参数（并非 fancyss 插件故障），请与服务端对齐 FinalMask 配置。"
 				return 0
 			fi ;;
 	esac
@@ -591,11 +645,15 @@ fss_xray_form_transport_issue(){
 				case "${enc}" in
 					""|none)
 						if ! fss_is_private_xray_host "${srv}"; then
-							echo "Xray-core 新版已禁止不安全的公网明文 VLESS 节点（未开启 TLS/REALITY 且未配置 VLESS 加密），该限制来自 Xray-core 上游安全策略而非 fancyss 插件问题，请升级服务端开启 TLS/REALITY 或更换合规节点。"
+							echo "Xray-core 新版仅允许内网/本地地址使用明文 VLESS，已禁止公网地址使用无加密传输（未开启 TLS/REALITY 且未配置 VLESS 加密）。此为 Xray-core 上游安全策略，并非 fancyss 插件故障；请升级服务端开启 TLS/REALITY 或更换合规节点。"
 							return 0
 						fi ;;
 				esac ;;
 		esac
+	fi
+	if [ "${sec}" = "tls" ] && [ "${ai}" = "1" ] && [ "${net}" != "xdrive" ]; then
+		echo "开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。"
+		return 0
 	fi
 	return 1
 }

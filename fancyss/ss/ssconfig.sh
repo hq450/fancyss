@@ -4221,7 +4221,7 @@ append_hy2_finalmask(){
 
 creat_vmess_json() {
 	local migration cur_id="" cur_name=""
-	if [ "${ss_basic_v2ray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_v2ray_network}" "${ss_basic_v2ray_headtype_kcp}" "${ss_basic_v2ray_kcp_seed}" "" "${ss_basic_v2ray_network_security}" "3" "${ss_basic_server}"); then
+	if [ "${ss_basic_v2ray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_v2ray_network}" "${ss_basic_v2ray_headtype_kcp}" "${ss_basic_v2ray_kcp_seed}" "" "${ss_basic_v2ray_network_security}" "3" "${ss_basic_server}" "" "${ss_basic_v2ray_network_security_ai}"); then
 		cur_id="$(fss_get_current_node_id 2>/dev/null || true)"
 		[ -n "${cur_id}" ] && cur_name="$(fss_get_node_field_plain "${cur_id}" name 2>/dev/null || true)"
 		echo_date "================================================================="
@@ -4738,7 +4738,7 @@ creat_xray_ss_json() {
 
 creat_vless_json() {
 	local migration cur_id="" cur_name=""
-	if [ "${ss_basic_xray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_xray_network}" "${ss_basic_xray_headtype_kcp}" "${ss_basic_xray_kcp_seed}" "${ss_basic_xray_flow}" "${ss_basic_xray_network_security}" "4" "${ss_basic_server}" "${ss_basic_xray_encryption}"); then
+	if [ "${ss_basic_xray_use_json}" != "1" ] && migration=$(fss_xray_form_transport_issue "${ss_basic_xray_network}" "${ss_basic_xray_headtype_kcp}" "${ss_basic_xray_kcp_seed}" "${ss_basic_xray_flow}" "${ss_basic_xray_network_security}" "4" "${ss_basic_server}" "${ss_basic_xray_encryption}" "${ss_basic_xray_network_security_ai}"); then
 		cur_id="$(fss_get_current_node_id 2>/dev/null || true)"
 		[ -n "${cur_id}" ] && cur_name="$(fss_get_node_field_plain "${cur_id}" name 2>/dev/null || true)"
 		echo_date "================================================================="
@@ -5419,6 +5419,19 @@ EOF
 }
 
 creat_trojan_json(){
+	local migration cur_id="" cur_name=""
+	if migration=$(fss_xray_form_transport_issue "" "" "" "" "" "5" "${ss_basic_server}" "" "${ss_basic_trojan_ai}"); then
+		cur_id="$(fss_get_current_node_id 2>/dev/null || true)"
+		[ -n "${cur_id}" ] && cur_name="$(fss_get_node_field_plain "${cur_id}" name 2>/dev/null || true)"
+		echo_date "================================================================="
+		echo_date "⚠️ 当前节点配置不被新版 Xray-core 支持（并非 fancyss 插件故障）！"
+		[ -n "${cur_name}" ] && echo_date "问题节点：【${cur_name}】（ID: ${cur_id}）"
+		echo_date "${migration}"
+		echo_date "================================================================="
+		[ -n "${cur_id}" ] && fss_cfg_err_map_record_simple "${cur_id}" "${migration}"
+		close_in_five flag
+		return 1
+	fi
 	# do not create json file on start
 	echo_date "创建xray的trojan配置文件到${TROJAN_CONFIG_FILE}"
 
@@ -5547,6 +5560,19 @@ start_trojan(){
 }
 
 creat_hy2_json(){
+	local migration cur_id="" cur_name=""
+	if migration=$(fss_xray_form_transport_issue "" "" "" "" "" "8" "${ss_basic_hy2_server}" "" "${ss_basic_hy2_ai}"); then
+		cur_id="$(fss_get_current_node_id 2>/dev/null || true)"
+		[ -n "${cur_id}" ] && cur_name="$(fss_get_node_field_plain "${cur_id}" name 2>/dev/null || true)"
+		echo_date "================================================================="
+		echo_date "⚠️ 当前节点配置不被新版 Xray-core 支持（并非 fancyss 插件故障）！"
+		[ -n "${cur_name}" ] && echo_date "问题节点：【${cur_name}】（ID: ${cur_id}）"
+		echo_date "${migration}"
+		echo_date "================================================================="
+		[ -n "${cur_id}" ] && fss_cfg_err_map_record_simple "${cur_id}" "${migration}"
+		close_in_five flag
+		return 1
+	fi
 	# do not create json file on start
 	echo_date "创建xray的hysteria2配置文件到${HY2_CONFIG_FILE}"
 

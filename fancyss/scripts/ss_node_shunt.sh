@@ -695,19 +695,59 @@ fss_shunt_get_node_index_fields() {
 	local line_rest=""
 	local node_type=""
 	local ss_obfs=""
+	local is_retired="0"
 
 	[ -n "${node_id}" ] || return 1
 	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 1
 	[ -s "${FSS_NODE_JSON_INDEX_FILE}" ] || return 1
 	line="$(grep -m1 "^${node_id}|" "${FSS_NODE_JSON_INDEX_FILE}" 2>/dev/null)" || return 1
 	[ -n "${line}" ] || return 1
+	case "${line}" in
+		*"|retired") is_retired="1" ;;
+	esac
 	line_rest="${line#*|}"
 	node_type="${line_rest%%|*}"
 	line_rest="${line_rest#*|}"
 	ss_obfs="${line_rest%%|*}"
 	node_type="${node_type#0}"
 	[ -n "${node_type}" ] || node_type="0"
-	printf '%s|%s\n' "${node_type}" "${ss_obfs}"
+	printf '%s|%s|%s\n' "${node_type}" "${ss_obfs}" "${is_retired}"
+}
+
+fss_shunt_node_has_static_cfg_err() {
+	local node_id="$1"
+	local node_type="$2"
+	local p="xray" ai="" uj="" jb64=""
+	case "${node_type}" in
+	5)
+		fss_xray_form_transport_issue "" "" "" "" "" "5" "$(fss_get_node_field_plain "${node_id}" server 2>/dev/null)" "" "$(fss_get_node_field_plain "${node_id}" trojan_ai 2>/dev/null)" >/dev/null
+		return $?
+		;;
+	8)
+		fss_xray_form_transport_issue "" "" "" "" "" "8" "$(fss_get_node_field_plain "${node_id}" hy2_server 2>/dev/null)" "" "$(fss_get_node_field_plain "${node_id}" hy2_ai 2>/dev/null)" >/dev/null
+		return $?
+		;;
+	3) p="v2ray" ;;
+	4) p="xray" ;;
+	*) return 1 ;;
+	esac
+	uj="$(fss_get_node_field_plain "${node_id}" "${p}_use_json" 2>/dev/null)"
+	if [ "${uj}" = "1" ]; then
+		jb64="$(fss_get_node_field_plain "${node_id}" "${p}_json" 2>/dev/null)"
+		[ -n "${jb64}" ] && fss_b64_decode "${jb64}" 2>/dev/null | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+		return 1
+	fi
+	ai="$(fss_get_node_field_plain "${node_id}" "${p}_network_security_ai" 2>/dev/null)"
+	fss_xray_form_transport_issue \
+		"$(fss_get_node_field_plain "${node_id}" "${p}_network" 2>/dev/null)" \
+		"$(fss_get_node_field_plain "${node_id}" "${p}_headtype_kcp" 2>/dev/null)" \
+		"$(fss_get_node_field_plain "${node_id}" "${p}_kcp_seed" 2>/dev/null)" \
+		"$(fss_get_node_field_plain "${node_id}" "${p}_flow" 2>/dev/null)" \
+		"$(fss_get_node_field_plain "${node_id}" "${p}_network_security" 2>/dev/null)" \
+		"${node_type}" \
+		"$(fss_get_node_field_plain "${node_id}" server 2>/dev/null)" \
+		"$(fss_get_node_field_plain "${node_id}" xray_encryption 2>/dev/null)" \
+		"${ai}" >/dev/null
 }
 
 fss_shunt_get_node_support_fields_native() {
@@ -739,7 +779,7 @@ fss_shunt_get_node_support_fields_native() {
 ${node_meta}
 EOF
 	[ -n "${node_type}" ] || return 1
-	printf '%s|%s\n' "${node_type}" "${ss_obfs}"
+	printf '%s|%s|0\n' "${node_type}" "${ss_obfs}"
 }
 
 fss_shunt_preload_supported_nodes() {
@@ -762,11 +802,12 @@ fss_shunt_preload_supported_nodes() {
 	ok_ids="$("${node_tool}" node2json --ids "${ids_csv}" --format jsonl 2>/dev/null | "${jq_bin}" -r \
 		--arg has_ssr "$([ -x /koolshare/bin/rss-local ] && echo 1 || echo 0)" \
 		--arg has_tuic "$([ -x /koolshare/bin/tuic-client ] && echo 1 || echo 0)" \
-		--arg has_anytls "$([ -x /koolshare/bin/anytls-zig ] && echo 1 || echo 0)" '
+		--arg has_anytls "$([ -x /koolshare/bin/anytls-zig ] && echo 1 || echo 0)" "${FSS_XRAY_RETIRED_JQ}"'
 		(._id // .id // "" | tostring) as $id
 		| (.type // "" | tostring) as $t
 		| (.ss_obfs // "" | tostring) as $o
 		| select($id != "")
+		| select(retired_transport | not)
 		| select(
 			$t == "3" or $t == "4" or $t == "5" or $t == "8" or $t == "10"
 			or ($t == "9" and $has_anytls == "1")
@@ -788,6 +829,8 @@ fss_shunt_node_supported() {
 	local node_json=""
 	local schema=""
 	local cache_fields=""
+	local is_retired="0"
+	local used_index="0"
 
 	[ -n "${node_id}" ] || return 1
 	case " ${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} " in
@@ -798,10 +841,16 @@ fss_shunt_node_supported() {
 	schema="$(fss_detect_storage_schema 2>/dev/null)"
 	if [ "${schema}" = "2" ]; then
 		cache_fields="$(fss_shunt_get_node_index_fields "${node_id}" 2>/dev/null)"
-		[ -n "${cache_fields}" ] || cache_fields="$(fss_shunt_get_node_support_fields_native "${node_id}" 2>/dev/null)"
+		if [ -n "${cache_fields}" ]; then
+			used_index="1"
+		else
+			cache_fields="$(fss_shunt_get_node_support_fields_native "${node_id}" 2>/dev/null)"
+		fi
 		if [ -n "${cache_fields}" ]; then
 			node_type="${cache_fields%%|*}"
-			ss_obfs="${cache_fields#*|}"
+			cache_fields="${cache_fields#*|}"
+			ss_obfs="${cache_fields%%|*}"
+			is_retired="${cache_fields#*|}"
 		else
 			node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null)" || return 1
 			node_type="$(printf '%s' "${node_json}" | sed -n 's/.*"type"[[:space:]]*:[[:space:]]*"\{0,1\}\([0-9][0-9]*\)"\{0,1\}.*/\1/p' | sed -n '1p')"
@@ -809,6 +858,9 @@ fss_shunt_node_supported() {
 		fi
 	else
 		node_type="$(fss_get_node_field_plain "${node_id}" type)"
+	fi
+	if [ "${is_retired}" = "1" ]; then
+		return 1
 	fi
 	case "${node_type}" in
 	0)
@@ -829,6 +881,9 @@ fss_shunt_node_supported() {
 		return 1
 		;;
 	3|4|5|8)
+		if fss_shunt_node_has_static_cfg_err "${node_id}" "${node_type}"; then
+			return 1
+		fi
 		FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
 		return 0
 		;;
