@@ -5925,12 +5925,17 @@ add_ss_node(){
 	fi
 
 	urllink=${urllink%%#*}
-	info_first=$(echo "${urllink}" | sed 's/[@:/?#]/\n/g' | sed -n '1p')
+	local userinfo_raw="" userinfo_dec=""
+	case "${urllink}" in
+		*@*) userinfo_raw="${urllink%%@*}" ;;
+		*) userinfo_raw="${urllink}" ;;
+	esac
+	userinfo_dec="$(printf '%s' "${userinfo_raw}" | urldecode)"
+	info_first="${userinfo_dec}"
 	dec64 "${info_first}" >/dev/null 2>&1
 	if [ "$?" == "0" ];then
 		# first string is base64
-		string_nu=$(echo "${urllink}" | sed 's/[@:/?#]/\n/g' | wc -l)
-		if [ "${string_nu}" -eq "1" ];then
+		if [ "${userinfo_raw}" = "${urllink}" ];then
 			# method:password@server:port are base64
 			decrypt_info=$(dec64 "${info_first}")
 			server_raw=$(echo "${decrypt_info}" | sed -n 's/.\+@\(.\+:[0-9]\+\).*/\1/p')
@@ -5941,8 +5946,8 @@ add_ss_node(){
 			encrypt_method="${decrypt_info%%:*}"
 			password="${decrypt_info%%@*}"
 			password="${password#*:}"
-		elif [ "${string_nu}" -gt "1" ];then
-			# method:passwor are base64
+		else
+			# method:password are base64
 			decrypt_info=$(dec64 "${info_first}")
 			server_raw=$(echo "${urllink}" | sed -n 's/.\+@\(.\+:[0-9]\+\).*/\1/p')
 			if [ -n "${server_raw}" ];then
@@ -5954,15 +5959,14 @@ add_ss_node(){
 			password="${password#*:}"
 		fi
 	else
-		# first string not base64
-		# method:password@server:port/?group=group#remark
-		encrypt_method=${info_first}
+		# first string not base64 (e.g. SIP022 plaintext SS2022 method:password@server:port)
+		encrypt_method="${userinfo_dec%%:*}"
+		password="${userinfo_dec#*:}"
 		server_raw=$(echo "${urllink}" | sed -n 's/.\+@\(.\+:[0-9]\+\).*/\1/p')
 		if [ -n "${server_raw}" ];then
 			server="${server_raw%%:*}"
 			server_port="${server_raw##*:}"
 		fi
-		password=$(echo "${urllink}" | sed 's/[@:/?#]/\n/g' | sed -n '2p')
 	fi
 
 	if [ "${action}" == "2" ];then
