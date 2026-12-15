@@ -2471,7 +2471,10 @@ sub_try_sync_single_source_fast_path(){
 	source_tag=$(awk -F '\t' -v key="${account}" '$1 == key {print $2}' "${DIR}/account_tags.tsv")
 	[ "$(printf '%s\n' "${source_tag}" | wc -l)" -eq 1 ] && [ -n "${source_tag}" ] || return 1
 	awk -F '\t' -v key="${account}" -v tag="${source_tag}" '$2 == tag && $1 != key {exit 1}' "${DIR}/account_tags.tsv" || return 1
-	source_label="$(get_group_label_from_file "${input_file}" "$(get_sub_group_fallback_by_hash "${source_tag}")")"
+	if [ "${LOCAL_SPLIT_META_VALID}" = "1" ] && [ -s "${LOCAL_SPLIT_META}" ];then
+		source_label=$(awk -F '\t' -v key="${account}" '$3 == key {print $4; exit}' "${LOCAL_SPLIT_META}" 2>/dev/null)
+	fi
+	[ -n "${source_label}" ] || source_label="$(get_group_label_from_file "${input_file}" "$(get_sub_group_fallback_by_hash "${source_tag}")")"
 
 	SUB_FAST_APPEND_USED=0
 	echo_date "🧭检测到仅【${source_label:-${source_tag}}】来源发生变化，尝试单来源快速同步..."
@@ -2803,7 +2806,7 @@ nodes_stats(){
 				[ -n "${group_label}" ] || group_label=$(get_group_label_from_file "${file}" "$(get_sub_group_fallback_by_hash "${group_hash}")")
 				GROP_NAME="🚀【${group_label}】机场节点"
 			fi
-			echo_date ${GROP_NAME}: ${NUBS}个
+			echo_date "${GROP_NAME}: ${NUBS}个"
 		done < "${LOCAL_SPLIT_META}"
 	elif [ -n "${NFILES}" ];then
 		TTNODE=$(cat ${LOCAL_NODES_BAK} 2>/dev/null| wc -l)
@@ -2818,7 +2821,7 @@ nodes_stats(){
 			else
 				GROP_NAME="🚀【${GROP}】机场节点"
 			fi
-			echo_date ${GROP_NAME}: ${NUBS}个
+			echo_date "${GROP_NAME}: ${NUBS}个"
 		done
 	else
 		echo_date "📢当前尚无任何节点...继续！"
