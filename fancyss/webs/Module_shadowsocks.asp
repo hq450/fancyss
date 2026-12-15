@@ -7309,10 +7309,10 @@ function get_shunt_preset_policy(sourceValue) {
 	var preset = shuntPresetMap[String(sourceValue)] || null;
 	return normalize_shunt_action(preset && preset.policy ? preset.policy : "proxy");
 }
-var SHUNT_RULE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "基础与直连规则", "定制规则"];
-var RULE_SITE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "基础与直连规则", "系统内部规则"];
+var SHUNT_RULE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "直连推荐", "定制规则"];
+var RULE_SITE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "直连推荐", "系统内部规则"];
 var RULE_SITE_INTERNAL_ORDER = ["block-list", "rotlist", "private", "cdn-test"];
-var RULE_SITE_BASIC_DIRECT_ORDER = ["gfw", "proxy", "chnlist", "cn", "google-cn", "apple-cn", "microsoft-cn", "games-cn"];
+var RULE_SITE_DIRECT_ORDER = ["chnlist", "cn", "google-cn", "apple-cn", "microsoft-cn", "games-cn"];
 var RULE_SITE_MEDIA_SET = {
 	"media": true, "youtube": true, "netflix": true, "disney": true, "max": true,
 	"primevideo": true, "appletv": true, "spotify": true, "tiktok": true,
@@ -7329,8 +7329,8 @@ function get_rule_category_group(id, policy, isCustom) {
 	if (RULE_SITE_INTERNAL_ORDER.indexOf(key) !== -1) {
 		return "系统内部规则";
 	}
-	if (RULE_SITE_BASIC_DIRECT_ORDER.indexOf(key) !== -1 || normalize_shunt_action(policy || "proxy") == "direct") {
-		return "基础与直连规则";
+	if (RULE_SITE_DIRECT_ORDER.indexOf(key) !== -1 || normalize_shunt_action(policy || "proxy") == "direct") {
+		return "直连推荐";
 	}
 	if (RULE_SITE_TOOLS_SET[key]) {
 		return "网络与工具";
@@ -7803,10 +7803,10 @@ function render_shunt_source_select(selectedValue, elementId, includeCustom, ext
 		}
 		buckets[group].push(item);
 	}
-	if (buckets["基础与直连规则"] && buckets["基础与直连规则"].length > 1) {
-		buckets["基础与直连规则"].sort(function(a, b) {
-			var ia = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(String(a.id || ""));
-			var ib = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(String(b.id || ""));
+	if (buckets["直连推荐"] && buckets["直连推荐"].length > 1) {
+		buckets["直连推荐"].sort(function(a, b) {
+			var ia = RULE_SITE_DIRECT_ORDER.indexOf(String(a.id || ""));
+			var ib = RULE_SITE_DIRECT_ORDER.indexOf(String(b.id || ""));
 			if (ia === -1) ia = 999;
 			if (ib === -1) ib = 999;
 			return ia - ib;
@@ -20047,7 +20047,6 @@ function restart_dnsmaq() {
 }
 var RULE_SUMMARY_CACHE = null;
 var RULE_DETAIL_LAYER_INDEX = null;
-var RULE_SITE_CORE_ORDER = ["gfw", "cn", "proxy", "block-list", "rotlist", "private", "cdn-test", "connectivity-check"];
 var RULE_SITE_LABELS = {
 	"gfw": "被墙域名 (gfwlist)",
 	"cn": "大陆直连域名 (chnlist)",
@@ -20199,9 +20198,9 @@ function build_rules_detail_site_html(rules, keyword) {
 				var ib = RULE_SITE_INTERNAL_ORDER.indexOf(b);
 				return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
 			}
-			if (groupName == "基础与直连规则") {
-				var ba = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(a);
-				var bb = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(b);
+			if (groupName == "直连推荐") {
+				var ba = RULE_SITE_DIRECT_ORDER.indexOf(a);
+				var bb = RULE_SITE_DIRECT_ORDER.indexOf(b);
 				return (ba === -1 ? 999 : ba) - (bb === -1 ? 999 : bb);
 			}
 			var ma = typeof manifestOrder[a] == "number" ? manifestOrder[a] : 9999;
