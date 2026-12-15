@@ -61,7 +61,7 @@ apply_settings_signature() (
 	trap "rm -rf '$dir'" EXIT
 	trap 'exit 1' HUP INT TERM
 	export TMPDIR="$dir" LC_ALL=C
-	for group in core cron acl shunt; do : >"$dir/$group" || return 1; done
+	for group in core cron acl shunt dns; do : >"$dir/$group" || return 1; done
 	dbus list ss >"$dir/settings" && dbus list fss_ >>"$dir/settings" || return 1
 	grep -q '^ss_basic_enable=' "$dir/settings" || return 1
 	awk -F= -v d="$dir" -v shunt_mode="$(dbus get ss_basic_mode)" '
@@ -70,9 +70,10 @@ apply_settings_signature() (
 		$1 ~ /^(ss_reboot_check|ss_basic_(rule_update(_(time|min|week|day|inter_(pre|hour|day)|custom))?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/ {print > (d "/cron"); next}
 		$1 ~ /^ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts)$/ {print > (d "/shunt"); next}
 		$1 ~ /^ss_acl_((ip|mac|name|mode|port|udp|quic)_[0-9]+|default_(mode|mode_format|ports|udp|quic))$/ {print > (d "/acl"); next}
+		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$)/ {print > (d "/dns"); next}
 		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_basic_(status|wait|webtest_ts|webtest_ts_epoch|latency_val|latency_batch|action|tablet))$/ {next}
 		{print > (d "/core")}' "$dir/settings" || return 1
-	for group in core cron acl shunt; do
+	for group in core cron acl shunt dns; do
 		sort "$dir/$group" -o "$dir/$group" || return 1
 		digest=$(md5sum "$dir/$group") || return 1
 		printf '%s\n' "${digest%% *}"
@@ -85,32 +86,52 @@ save_apply_signature() {
 }
 
 saved_apply_scope() {
-	local old_core old_cron old_acl old_shunt core cron acl shunt
+	local old_core old_cron old_acl old_shunt old_dns core cron acl shunt dns out=""
 	[ -s "$FSS_APPLY_STATE" ] || { echo full; return; }
-	{ read -r old_core && read -r old_cron && read -r old_acl && read -r old_shunt; } <"$FSS_APPLY_STATE" || { echo full; return; }
-	if ! { read -r core && read -r cron && read -r acl && read -r shunt; } <<-EOF
+	{ read -r old_core && read -r old_cron && read -r old_acl && read -r old_shunt && read -r old_dns; } <"$FSS_APPLY_STATE" || { echo full; return; }
+	if ! { read -r core && read -r cron && read -r acl && read -r shunt && read -r dns; } <<-EOF
 	$1
 	EOF
 	then
 		echo full
 		return
 	fi
-	if [ -z "$core" ] || [ -z "$acl" ] || [ -z "$cron" ] || [ "$core" != "$old_core" ] || [ "$shunt" != "$old_shunt" ]; then echo full
-	elif [ "$acl" != "$old_acl" ] && [ "$cron" != "$old_cron" ]; then echo acl-cron
-	elif [ "$acl" != "$old_acl" ]; then echo acl
-	elif [ "$cron" != "$old_cron" ]; then echo cron
-	else echo unchanged; fi
+	if [ -z "$core" ] || [ -z "$acl" ] || [ -z "$cron" ] || [ -z "$dns" ] || [ "$core" != "$old_core" ] || [ "$shunt" != "$old_shunt" ]; then
+		echo full
+		return
+	fi
+	[ "$acl" = "$old_acl" ] || out="acl"
+	[ "$cron" = "$old_cron" ] || out="${out:+${out}-}cron"
+	[ "$dns" = "$old_dns" ] || out="${out:+${out}-}dns"
+	echo "${out:-unchanged}"
 }
 
-# An existing shunt API update acknowledges its own rules only. ACL rows may
+# An existing shunt API update acknowledges its own rules only. ACL/DNS rows may
 # already be saved by another page but still be awaiting application.
 acknowledge_shunt_settings() {
-	local head shunt
+	local head shunt tail
 	head=$(sed -n '1,3p' "$FSS_APPLY_STATE" 2>/dev/null) || return 0
+	tail=$(sed -n '5p' "$FSS_APPLY_STATE" 2>/dev/null) || return 0
 	shunt=$(printf '%s\n' "$1" | sed -n '4p')
-	[ -n "$shunt" ] && [ -n "$head" ] || return 0
+	[ -n "$shunt" ] && [ -n "$head" ] && [ -n "$tail" ] || return 0
 	save_apply_signature "$head
-$shunt"
+$shunt
+$tail"
+}
+
+# Standalone DNS hot-reload actions (cache manager, SmartDNS quick apply) acknowledge
+# only the dns signature bucket so unrelated pending changes remain detectable.
+acknowledge_dns_settings() {
+	local head sig dns
+	[ -s "$FSS_APPLY_STATE" ] || return 0
+	head=$(sed -n '1,4p' "$FSS_APPLY_STATE" 2>/dev/null) || return 0
+	[ "$(printf '%s\n' "$head" | wc -l)" -eq 4 ] || return 0
+	sig="${1:-}"
+	[ -n "$sig" ] || sig=$(apply_settings_signature) || return 0
+	dns=$(printf '%s\n' "$sig" | sed -n '5p')
+	[ -n "$dns" ] || return 0
+	save_apply_signature "$head
+$dns"
 }
 
 acl_valid_ipv6_dest() {
@@ -234,12 +255,15 @@ reload_client_firewall() (
 
 
 plan_saved_settings() {
-	# Save & Apply requests a full restart unless the user opted into hot reload.
-	if [ "$(dbus get ss_basic_shunt_hot_reload)" != 1 ]; then
+	local hot_opt=""
+	hot_opt=$(dbus get ss_basic_shunt_hot_reload)
+	signature=$(apply_settings_signature) && scope=$(saved_apply_scope "$signature") || scope=full
+	# Pure same-plan DNS changes hot-reload regardless of the xray hot-reload checkbox;
+	# other partial scopes (acl/cron/unchanged) remain gated behind hot-reload opt-in.
+	if [ "$hot_opt" != 1 ] && [ "$scope" != dns ]; then
 		scope=full
 		return 0
 	fi
-	signature=$(apply_settings_signature) && scope=$(saved_apply_scope "$signature") || scope=full
 	[ "$scope" != full ] || return 0
 	ss_basic_status=$(dbus get ss_basic_status)
 	ss_basic_dns_plan=$(dbus get ss_basic_dns_plan)
@@ -253,27 +277,54 @@ plan_saved_settings() {
 
 apply_planned_scopes() {
 	apply_progress "$scope" "核对已应用的配置"
-	local previous jobs rc=0
+	local previous jobs rc=0 did_cron=0 did_acl=0 final_sig=""
 	previous=$(cat "$FSS_APPLY_STATE") || return 1
-	case "$scope" in cron|acl-cron)
+	case "$scope" in *cron*)
 		jobs=$(cru l) || return 1
 		jobs=$(printf '%s\n' "$jobs" | awk '$NF ~ /^#(ssupdate|ssnodeupdate|sslatencyjob|ss_reboot)#$/')
 		read_cron_settings || return 1 ;;
 	esac
 	# An interrupted commit must never leave a cache claiming the old rules are live.
 	rm -f "$FSS_APPLY_STATE" || return 1
-	case "$scope" in cron|acl-cron)
+	case "$scope" in *cron*)
 		apply_progress "$scope" "更新定时任务"
 		echo_date "局部应用：更新定时任务。"
-		write_cron_job && set_ss_reboot_job || rc=1 ;;
+		if write_cron_job && set_ss_reboot_job; then
+			did_cron=1
+		else
+			rc=1
+		fi ;;
 	esac
-	if [ "$rc" = 0 ] && [ "$scope" != cron ]; then
-		apply_progress "$scope" "载入访问控制规则"
-		echo_date "局部应用：更新访问控制防火墙规则。"
-		reload_client_firewall || rc=$?
+	if [ "$rc" = 0 ]; then
+		case "$scope" in *acl*)
+			apply_progress "$scope" "载入访问控制规则"
+			echo_date "局部应用：更新访问控制防火墙规则。"
+			if reload_client_firewall; then
+				did_acl=1
+			else
+				rc=$?
+			fi ;;
+		esac
 	fi
-	if [ "$rc" = 0 ]; then save_apply_signature "$signature"; return $?; fi
-	case "$scope" in cron|acl-cron) restore_cron_settings "$jobs" || rc=2 ;; esac
+	if [ "$rc" = 0 ]; then
+		case "$scope" in *dns*)
+			apply_progress "$scope" "热重载 DNS 服务"
+			echo_date "局部应用：热重载当前 DNS 服务（不重启代理主进程）。"
+			reload_dns_runtime || rc=$? ;;
+		esac
+	fi
+	if [ "$rc" = 0 ]; then
+		final_sig=$(apply_settings_signature) || final_sig="$signature"
+		save_apply_signature "$final_sig"
+		return $?
+	fi
+	if [ "$did_acl" = 1 ]; then
+		# DNS failed and rolled itself back, but ACL already applied; drop baseline so next save reconciles.
+		rc=2
+	fi
+	if [ "$did_cron" = 1 ]; then
+		restore_cron_settings "$jobs" || rc=2
+	fi
 	if [ "$rc" = 1 ]; then
 		save_apply_signature "$previous" || return 1
 		apply_progress restored

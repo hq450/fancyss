@@ -1700,30 +1700,6 @@ fss_shunt_prepare_runtime() {
 	rm -rf "${tmp_dir}" >/dev/null 2>&1
 }
 
-fss_shunt_emit_dns_relay_route_rule() {
-	local first=1
-	local relay_port=""
-	local sep="$(printf '\037')"
-	local tags=""
-
-	type has_dns_udp_relay_targets >/dev/null 2>&1 || return 0
-	has_dns_udp_relay_targets || return 0
-	while IFS="${sep}" read -r relay_port _rest
-	do
-		[ -n "${relay_port}" ] || continue
-		if [ "${first}" = "1" ]; then
-			first=0
-		else
-			tags="${tags},"
-		fi
-		tags="${tags}\"dns_udp_${relay_port}\""
-	done <<-EOF2
-	$(iter_dns_udp_relay_targets)
-EOF2
-	[ -n "${tags}" ] || return 0
-	printf '        {"type":"field","ruleTag":"fss_dns_udp_relay","inboundTag":[%s],"outboundTag":"proxy%s"}' "${tags}" "$1"
-}
-
 fss_shunt_host_from_url() {
 	local url="$1"
 	local host=""
@@ -2886,9 +2862,6 @@ fss_shunt_build_xray_config() {
 	    }
 	  },
 	  "inbounds": [
-EOF2
-	gen_xray_dns_inbound "${tmp_file}"
-	cat >> "${tmp_file}" <<-EOF2
 	    {
 	      "tag": "socks-in",
 	      "port": 23456,
@@ -2941,10 +2914,6 @@ EOF2
 	      {"type":"field","ruleTag":"fss_socks_in","inboundTag":["socks-in"],"outboundTag":"${current_tag}"},
 	      {"type":"field","inboundTag":["api-in"],"outboundTag":"api"}
 EOF2
-	dns_rule="$(fss_shunt_emit_dns_relay_route_rule "${current_id}")"
-	if [ -n "${dns_rule}" ]; then
-		printf ',\n%s\n' "${dns_rule}" >> "${tmp_file}"
-	fi
 	internal_rules="$(fss_shunt_emit_internal_policy_route_rules "${current_id}")"
 	if [ -n "${internal_rules}" ]; then
 		printf ',\n%s\n' "${internal_rules}" >> "${tmp_file}"

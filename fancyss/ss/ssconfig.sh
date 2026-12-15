@@ -41,7 +41,7 @@ if [ "$1" = apply ]; then
 	[ "$(dbus get ss_basic_enable)" = 1 ] || { apply_progress off; echo_date "插件已停用。"; exit 0; }
 	scope=full
 	[ -n "$(dbus get ss_failover_pending)" ] || plan_saved_settings
-	case "$scope" in acl|acl-cron)
+	case "$scope" in *acl*)
 		# Learning or cleaning an ACL changes its signature. Finish this under
 		# the apply lock before taking the snapshot used to build the rules.
 		( FSS_BASE_EAGER_NODE_ENV=0; FSS_BASE_SKIP_SHUNT_SOURCE=1
@@ -54,6 +54,8 @@ if [ "$1" = apply ]; then
 		apply_planned_scopes
 		exit $? ;;
 	esac
+	export FSS_BASE_EAGER_NODE_ENV=1
+elif [ "$1" = reload_dns ]; then
 	export FSS_BASE_EAGER_NODE_ENV=1
 else
 	export FSS_BASE_EAGER_NODE_ENV=0
@@ -841,7 +843,7 @@ prepare_system() {
 	fi
 	
 	# 检查端口占用情况
-	# 3333 3334 23456 7913 1051 1052 1055-1070 2055 2056 1091 1092 1093
+	# 3333 3334 23456 7913 1051 1052 2055 2056 1091 1092 1093
 	echo_date "准备工作：检查冲突端口占用..."
 	kill_used_port
 
@@ -1073,17 +1075,6 @@ proxy_core_supports_udp() {
 		;;
 	esac
 	return 0
-}
-
-proxy_core_supports_dns_udp_relay() {
-	proxy_core_supports_udp || return 1
-	[ "$(get_runtime_proxy_mode)" = "7" ] && return 0
-	case "${ss_basic_type}" in
-	0|3|4|5|8|10)
-		return 0
-		;;
-	esac
-	return 1
 }
 
 proxy_core_udp_unsupported_name() {
@@ -1742,15 +1733,10 @@ start_dns_x(){
 		fi
 	fi
 	[ -n "${special_dns_hint}" ] && echo_date "${special_dns_hint}"
-	if ! proxy_core_supports_dns_udp_relay;then
+	if ! proxy_core_supports_udp;then
 		local trust_udp_fallback=""
 		local n=""
-		local udp_dns_skip_reason=""
-		if ! proxy_core_supports_udp;then
-			udp_dns_skip_reason="$(proxy_core_udp_unsupported_name) 不支持 UDP 代理"
-		else
-			udp_dns_skip_reason="$(get_type_name "${ss_basic_type}") 单节点模式未启用本地 UDP DNS 中继"
-		fi
+		local udp_dns_skip_reason="$(proxy_core_udp_unsupported_name) 不支持 UDP 代理"
 		if [ "${dns_plan_runtime}" = "1" ];then
 			for n in 1 2 3
 			do
@@ -1919,16 +1905,16 @@ smartdns_append_group_servers() {
 	local mode="$2"
 	local group="$3"
 	local scope="$4"
-	local relay_idx=0
 	local append_count=0
 	local skip_udp_count=0
 	local flags="$(smartdns_server_flags "${mode}" "${scope}")"
 	local use_proxy="0"
 	local sep="$(printf '\037')"
+	local id proto provider description kind slot addr port host host_ip isp net url
 	[ "${group}" = "gfw" ] && use_proxy="1"
 	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
 	do
-		if [ "${group}" = "gfw" ] && ! proxy_core_supports_dns_udp_relay;then
+		if [ "${group}" = "gfw" ] && ! proxy_core_supports_udp;then
 			case "${proto}" in
 			udp|h3|doq)
 				skip_udp_count=$((skip_udp_count + 1))
@@ -1936,21 +1922,12 @@ smartdns_append_group_servers() {
 				;;
 			esac
 		fi
-		local target_addr="${addr}"
-		local target_port="${port}"
-		local target_proxy="${use_proxy}"
-		if [ "${group}" = "gfw" ] && [ "${proto}" = "udp" ];then
-			relay_idx=$((relay_idx + 1))
-			target_addr="127.0.0.1"
-			target_port=$((SMARTDNS_RELAY_PORT_BASE + relay_idx - 1))
-			target_proxy="0"
-		fi
-		smartdns_append_server_line "${outfile}" "${proto}" "${target_addr}" "${target_port}" "${host}" "${host_ip}" "${flags}" "${target_proxy}" "${url}"
+		smartdns_append_server_line "${outfile}" "${proto}" "${addr}" "${port}" "${host}" "${host_ip}" "${flags}" "${use_proxy}" "${url}"
 		append_count=$((append_count + 1))
 	done <<-EOF
 $(smartdns_group_items_tsv "${group}")
 EOF
-	if [ "${group}" = "gfw" ] && ! proxy_core_supports_dns_udp_relay;then
+	if [ "${group}" = "gfw" ] && ! proxy_core_supports_udp;then
 		if [ "${skip_udp_count}" -gt 0 ];then
 			echo_date "⚠️smartdns ${scope}：已跳过 ${skip_udp_count} 个 gfw 组 UDP/H3/DoQ DNS。"
 		fi
@@ -1964,6 +1941,7 @@ EOF
 smartdns_append_node_direct_servers() {
 	local outfile="$1"
 	local sep="$(printf '\037')"
+	local id proto provider description kind slot addr port host host_ip isp net url
 	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
 	do
 		smartdns_append_server_line "${outfile}" "${proto}" "${addr}" "${port}" "${host}" "${host_ip}" "-group node_direct -exclude-default-group" "0" "${url}"
@@ -2593,6 +2571,7 @@ reload_smartdns_cache() {
 	fi
 
 	fss_require_base_dns || return 1
+	fss_airport_dns_override_load >/dev/null 2>&1 || true
 	smartdns_load_cache_cfg "${idx}"
 	if [ -r "${smartdns_conf}" ]; then
 		cache_file=$(awk '$1 == "cache-file" {print $2; exit}' "${smartdns_conf}" 2>/dev/null)
@@ -2649,6 +2628,7 @@ reload_smartdns_cache() {
 	local dm_pids=""
 	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 	[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
+	acknowledge_dns_settings >/dev/null 2>&1 || true
 	echo "SMARTDNS_RELOADED"
 	return 0
 }
@@ -2765,7 +2745,8 @@ chinadns_write_cache_block() {
 	echo "# === FANCYSS_CHNG_CACHE_END ==="
 }
 
-start_chinadns_ng(){
+chinadns_generate_runtime_conf(){
+	local chng_conf="${1:-/tmp/chinadns_ng.conf}"
 	# 0. set default var
 	local CDNS_LINE=""
 	local FDNS_LINE=""
@@ -3133,10 +3114,10 @@ start_chinadns_ng(){
 		fi
 	fi
 
-	if ! proxy_core_supports_dns_udp_relay && [ "${FDNS_SKIPPED_UDP_COUNT}" -gt 0 ];then
+	if ! proxy_core_supports_udp && [ "${FDNS_SKIPPED_UDP_COUNT}" -gt 0 ];then
 		echo_date "⚠️chinadns-ng：已跳过 ${FDNS_SKIPPED_UDP_COUNT} 个可信 UDP DNS。"
 	fi
-	if ! proxy_core_supports_dns_udp_relay && [ -z "${FDNS_1}${FDNS_2}${FDNS_3}" ];then
+	if ! proxy_core_supports_udp && [ -z "${FDNS_1}${FDNS_2}${FDNS_3}" ];then
 		FDNS_1="tcp://8.8.8.8"
 		echo_date "⚠️chinadns-ng：可信组没有可用 TCP/DoT DNS，已使用 tcp://8.8.8.8 兜底。"
 	fi
@@ -3227,30 +3208,30 @@ start_chinadns_ng(){
 	fi
 
 	# gen chinadns-ng conf
-	rm -rf /tmp/chinadns_ng.conf
-	cat >>"/tmp/chinadns_ng.conf" <<-EOF
+	rm -rf "${chng_conf}"
+	cat >>"${chng_conf}" <<-EOF
 		# 监听地址和端口
 		bind-addr ::
 		bind-port ${chng_bind_port}@udp
 
 		proxy-server socks5://127.0.0.1:23456
 		proxy-group gfw,black,router
-		proxy-protocol tcp,tls
+		proxy-protocol tcp,tls,udp
 		
 	EOF
 
-	echo "# 国内上游" >>/tmp/chinadns_ng.conf
-	[ -n "$CDNS_1" ] && echo "china-dns $CDNS_1" >>/tmp/chinadns_ng.conf
-	[ -n "$CDNS_2" ] && echo "china-dns $CDNS_2" >>/tmp/chinadns_ng.conf
-	[ -n "$CDNS_3" ] && echo "china-dns $CDNS_3" >>/tmp/chinadns_ng.conf
-	echo "" >>/tmp/chinadns_ng.conf
-	echo "# 可信上游" >>/tmp/chinadns_ng.conf
-	[ -n "$FDNS_1" ] && echo "trust-dns $FDNS_1" >>/tmp/chinadns_ng.conf
-	[ -n "$FDNS_2" ] && echo "trust-dns $FDNS_2" >>/tmp/chinadns_ng.conf
-	[ -n "$FDNS_3" ] && echo "trust-dns $FDNS_3" >>/tmp/chinadns_ng.conf
+	echo "# 国内上游" >>"${chng_conf}"
+	[ -n "$CDNS_1" ] && echo "china-dns $CDNS_1" >>"${chng_conf}"
+	[ -n "$CDNS_2" ] && echo "china-dns $CDNS_2" >>"${chng_conf}"
+	[ -n "$CDNS_3" ] && echo "china-dns $CDNS_3" >>"${chng_conf}"
+	echo "" >>"${chng_conf}"
+	echo "# 可信上游" >>"${chng_conf}"
+	[ -n "$FDNS_1" ] && echo "trust-dns $FDNS_1" >>"${chng_conf}"
+	[ -n "$FDNS_2" ] && echo "trust-dns $FDNS_2" >>"${chng_conf}"
+	[ -n "$FDNS_3" ] && echo "trust-dns $FDNS_3" >>"${chng_conf}"
 		
 	if [ "${ss_basic_chng}" == "1" ];then
-		cat >>"/tmp/chinadns_ng.conf" <<-EOF
+		cat >>"${chng_conf}" <<-EOF
 			
 			# 国内优先：gfwlist黑名单模式（chnlist仅用于国内DNS选路）
 			chnlist-file /tmp/chnlist.txt
@@ -3262,7 +3243,7 @@ start_chinadns_ng(){
 			
 		EOF
 	elif [ "${ss_basic_chng}" == "2" ];then
-		cat >>"/tmp/chinadns_ng.conf" <<-EOF
+		cat >>"${chng_conf}" <<-EOF
 			
 			# 国外优先：chnlist白名单模式（chnlist仅用于国内DNS选路，直连由chnroute与white_list决定）
 			chnlist-file /tmp/chnlist.txt
@@ -3278,7 +3259,7 @@ start_chinadns_ng(){
 		# 1. 先匹配chnlist.txt内域名，用国内上游解析（仅用于DNS选路，不写入直连ipset；是否直连由chnroute与white_list决定）
 		# 2. 再匹配gfwlist.txt内域名，用可信上游解析，并将解析ip结果存于ipset:gfwlist,gfwlist6中
 		# 3. 其余域名请求，即chnlist和gfwlist均未匹配上的，同时用国内和可信上游解析，解析结果如果是大陆ip，则走直连，如果是海外ip则走代理
-		cat >>"/tmp/chinadns_ng.conf" <<-EOF
+		cat >>"${chng_conf}" <<-EOF
 			
 			# 智能判断：chnroute模式
 			chnlist-file /tmp/chnlist.txt
@@ -3292,7 +3273,7 @@ start_chinadns_ng(){
 	fi
 	
 	# defalut
-	cat >>"/tmp/chinadns_ng.conf" <<-EOF
+	cat >>"${chng_conf}" <<-EOF
 		# 当前节点服务器域名直连解析
 	EOF
 chinadns_resolve_airport_host_ip() {
@@ -3452,7 +3433,7 @@ chinadns_append_airport_groups() {
 		EOF
 	fi
 	if [ -n "${node_dnl_list}" ]; then
-		cat >>"/tmp/chinadns_ng.conf" <<-EOF
+		cat >>"${chng_conf}" <<-EOF
 			group node
 			group-dnl ${node_dnl_list}
 			group-upstream ${CDNS_LINE}
@@ -3460,9 +3441,9 @@ chinadns_append_airport_groups() {
 
 		EOF
 	fi
-	chinadns_append_airport_groups "/tmp/chinadns_ng.conf" "${CDNS_LINE}"
+	chinadns_append_airport_groups "${chng_conf}" "${CDNS_LINE}"
 
-	cat >>"/tmp/chinadns_ng.conf" <<-EOF
+	cat >>"${chng_conf}" <<-EOF
 		# 域名白名单
 		group white
 		group-dnl /tmp/white_list.txt
@@ -3484,7 +3465,7 @@ chinadns_append_airport_groups() {
 	EOF
 
 	if [ "${ss_basic_block_resov}" == "1" ]; then
-		cat >>"/tmp/chinadns_ng.conf" <<-EOF
+		cat >>"${chng_conf}" <<-EOF
 			group null
 			group-dnl /tmp/block_list.txt
 			
@@ -3492,7 +3473,7 @@ chinadns_append_airport_groups() {
 	fi
 
 	# 未匹配域名判决
-	cat >>"/tmp/chinadns_ng.conf" <<-EOF
+	cat >>"${chng_conf}" <<-EOF
 		# 测试 tag:none 域名的 IP (针对国内上游)
 		ipset-name4 chnroute
 		ipset-name6 chnroute6
@@ -3502,7 +3483,7 @@ chinadns_append_airport_groups() {
 	if [ "${INTERNET6}" == "0" ];then
 		# 检测到系统未开启ipv6功能，默认关闭所有ipv6解析
 		dbus set ss_basic_internet6_flag=0
-		cat >>"/tmp/chinadns_ng.conf" <<-EOF
+		cat >>"${chng_conf}" <<-EOF
 			# ipv6请求行为：全部过滤
 			no-ipv6
 		EOF
@@ -3515,17 +3496,17 @@ chinadns_append_airport_groups() {
 			echo_date "检测到IPv6透明代理已开启，代理域名的AAAA过滤将自动关闭。"
 		fi
 		if [ "${chng_drop_direc}" == "0" -a "${chng_drop_proxy}" == "1" ];then
-			cat >>"/tmp/chinadns_ng.conf" <<-EOF
+			cat >>"${chng_conf}" <<-EOF
 				# ipv6请求行为，过滤代理域名
 				no-ipv6 tag:gfw,tag:router,tag:black,tag:none@ip:non_china
 			EOF
 		elif [ "${chng_drop_direc}" == "1" -a "${chng_drop_proxy}" == "1" ];then
-			cat >>"/tmp/chinadns_ng.conf" <<-EOF
+			cat >>"${chng_conf}" <<-EOF
 				# ipv6请求行为：过滤全部业务域名，保留节点服务器域名直连解析
 				no-ipv6 tag:chn,tag:white,tag:gfw,tag:router,tag:black,tag:none@ip:china,tag:none@ip:non_china
 			EOF
 		elif [ "${chng_drop_direc}" == "1" -a "${chng_drop_proxy}" == "0" ];then
-			cat >>"/tmp/chinadns_ng.conf" <<-EOF
+			cat >>"${chng_conf}" <<-EOF
 				# ipv6请求行为：全部直连域名
 				no-ipv6 tag:chn,tag:white,tag:none@ip:china
 			EOF
@@ -3537,7 +3518,7 @@ chinadns_append_airport_groups() {
 	sed -i -e 's/\.[[:space:]]/ /g' -e 's/\.$//' /tmp/etc/chng_hosts
 	
 	chinadns_load_cache_cfg
-	cat >>"/tmp/chinadns_ng.conf" <<-EOF
+	cat >>"${chng_conf}" <<-EOF
 	
 		# 过滤dns
 		filter-qtype 64,65
@@ -3546,8 +3527,8 @@ chinadns_append_airport_groups() {
 		hosts /tmp/etc/chng_hosts
 		
 	EOF
-	chinadns_write_cache_block >> "/tmp/chinadns_ng.conf"
-	cat >>"/tmp/chinadns_ng.conf" <<-EOF
+	chinadns_write_cache_block >> "${chng_conf}"
+	cat >>"${chng_conf}" <<-EOF
 		
 		# dns重复发包
 		${DNS_REPEATS}
@@ -3555,6 +3536,11 @@ chinadns_append_airport_groups() {
 		# 详细日志
 		#verbose
 	EOF
+	[ -s "${chng_conf}" ]
+}
+
+start_chinadns_ng(){
+	chinadns_generate_runtime_conf "/tmp/chinadns_ng.conf" || return 1
 	echo_date "🆗 chinadns-ng配置文件生成完毕，位于/tmp/chinadns_ng.conf"
 	echo_date "⚡️ 开启chinadns-ng，用于所有域名的DNS解析..."
 	rm -rf /tmp/chinadns@cache.db >/dev/null 2>&1
@@ -3714,9 +3700,207 @@ reload_chinadns_cache() {
 	if [ "${op}" = "remove" ]; then
 		echo "CHINADNS_REMOVED"
 	else
+		acknowledge_dns_settings >/dev/null 2>&1 || true
 		echo "CHINADNS_RELOADED"
 	fi
 	return 0
+}
+
+dns_stop_daemon_graceful() {
+	local _ds_bin="$1" _ds_port="$2" _ds_pids="" _ds_i=0
+	if [ "${_ds_bin}" = "chinadns-ng" ] && [ -d "/koolshare/perp/chinadns-ng" ]; then
+		perpctl d chinadns-ng >/dev/null 2>&1 || true
+		rm -rf /koolshare/perp/chinadns-ng >/dev/null 2>&1 || true
+	fi
+	_ds_pids=$(pidof "${_ds_bin}" 2>/dev/null || true)
+	if [ -n "${_ds_pids}" ]; then
+		kill -TERM ${_ds_pids} >/dev/null 2>&1 || true
+		_ds_i=0
+		while pidof "${_ds_bin}" >/dev/null 2>&1 && [ "${_ds_i}" -lt 60 ]; do
+			usleep 50000 2>/dev/null || sleep 1
+			_ds_i=$((_ds_i + 1))
+		done
+		_ds_pids=$(pidof "${_ds_bin}" 2>/dev/null || true)
+		if [ -n "${_ds_pids}" ]; then
+			kill -KILL ${_ds_pids} >/dev/null 2>&1 || true
+			_ds_i=0
+			while pidof "${_ds_bin}" >/dev/null 2>&1 && [ "${_ds_i}" -lt 20 ]; do
+				usleep 50000 2>/dev/null || sleep 1
+				_ds_i=$((_ds_i + 1))
+			done
+		fi
+	fi
+	if [ -n "${_ds_port}" ] && type fss_named_listener >/dev/null 2>&1; then
+		_ds_i=0
+		while fss_named_listener udp "${_ds_port}" "${_ds_bin}" >/dev/null 2>&1 && [ "${_ds_i}" -lt 20 ]; do
+			usleep 50000 2>/dev/null || sleep 1
+			_ds_i=$((_ds_i + 1))
+		done
+	fi
+}
+
+dns_launch_daemon() {
+	local _dl_bin="$1" _dl_conf="$2"
+	if [ "${_dl_bin}" = "smartdns" ]; then
+		run_bg smartdns -c "${_dl_conf}"
+	else
+		env -i PATH=${PATH} chinadns-ng -C "${_dl_conf}" </dev/null >/dev/null 2>&1 &
+	fi
+}
+
+dns_wait_daemon_ready() {
+	local _dw_bin="$1" _dw_port="$2" _dw_i=0 _dw_seen=0 _dw_pids=""
+	while [ "${_dw_i}" -lt 150 ]; do
+		_dw_pids=$(pidof "${_dw_bin}" 2>/dev/null || true)
+		if [ -n "${_dw_pids}" ]; then
+			_dw_seen=1
+			if type fss_named_listener >/dev/null 2>&1; then
+				if fss_named_listener udp "${_dw_port}" "${_dw_bin}" >/dev/null 2>&1; then
+					return 0
+				fi
+			elif [ "${_dw_i}" -ge 4 ]; then
+				return 0
+			fi
+		elif [ "${_dw_seen}" = "1" ] && [ "${_dw_i}" -ge 6 ]; then
+			# Process started and exited immediately (e.g. bad config)
+			return 1
+		fi
+		usleep 50000 2>/dev/null || sleep 1
+		_dw_i=$((_dw_i + 1))
+	done
+	return 1
+}
+
+# Same-plan DNS hot-reload for chinadns-ng (plan=1) or smartdns (plan=2).
+# Stages and validates new configuration before stopping the live daemon;
+# on startup failure, automatically restores the previous config and restarts it.
+# Return codes match apply_planned_scopes: 0=ok, 1=failed+restored, 2=rollback-failed.
+reload_dns_runtime() {
+	set_default "ss_basic_dns_plan" "1"
+	set_default "ss_basic_dns_serverx" "0"
+	local _rdns_plan="${ss_basic_dns_plan}"
+	local _rdns_mode="$(get_runtime_proxy_mode)"
+	local _rdns_bin="chinadns-ng" _rdns_conf="/tmp/chinadns_ng.conf" _rdns_port="7913"
+	local _rdns_next="" _rdns_bak="" _rdns_airport="" _rdns_dm_pids=""
+	if [ "${_rdns_plan}" = "2" ]; then
+		_rdns_bin="smartdns"
+		_rdns_conf="/tmp/smartdns_fancyss.conf"
+	fi
+	[ "${ss_basic_dns_serverx}" = "1" ] && _rdns_port="53"
+	_rdns_next="${_rdns_conf}.hotnext.$$"
+	_rdns_bak="${_rdns_conf}.hotbak.$$"
+
+	fss_wan_refresh
+	fss_require_base_dns || return 1
+	fss_airport_dns_override_load >/dev/null 2>&1 || true
+	ensure_runtime_base_rules || return 1
+	if [ -z "${INTERNET6:-}" ]; then
+		INTERNET6="$(dbus get ss_basic_internet6_flag 2>/dev/null)"
+		[ -n "${INTERNET6}" ] || check_internet6_pre >/dev/null 2>&1 || true
+	fi
+	sync_dns_ipv6_policy
+
+	# Keep DNS routing mode aligned with active proxy mode (same rule as start_dns_x).
+	if [ "${_rdns_plan}" = "1" ]; then
+		set_default "ss_basic_chng" "3"
+		if [ "${_rdns_mode}" = "1" ] && [ "${ss_basic_chng}" = "2" ]; then
+			echo_date "⚠️警告：当前代理模式GFW黑名单与当前DNS模式：[国外优先]不匹配！"
+			echo_date "🔁自动将当前DNS模式改为：[国内优先]！"
+			ss_basic_chng="1"
+			dbus set ss_basic_chng="1"
+		elif [ "${_rdns_mode}" = "2" -o "${_rdns_mode}" = "3" ] && [ "${ss_basic_chng}" = "1" ]; then
+			echo_date "⚠️警告：当前代理模式与当前DNS模式：[国内优先]不匹配！"
+			echo_date "🔁自动将当前DNS模式改为：[国外优先]！"
+			ss_basic_chng="2"
+			dbus set ss_basic_chng="2"
+		fi
+	elif [ "${_rdns_plan}" = "2" ]; then
+		set_default "ss_basic_smrt" "3"
+		if [ "${_rdns_mode}" = "1" ] && [ "${ss_basic_smrt}" = "2" ]; then
+			echo_date "⚠️警告：当前代理模式GFW黑名单与当前DNS模式：[国外优先]不匹配！"
+			echo_date "🔁自动将当前DNS模式改为：[国内优先]！"
+			ss_basic_smrt="1"
+			dbus set ss_basic_smrt="1"
+		elif [ "${_rdns_mode}" = "2" -o "${_rdns_mode}" = "3" ] && [ "${ss_basic_smrt}" = "1" ]; then
+			echo_date "⚠️警告：当前代理模式与当前DNS模式：[国内优先]不匹配！"
+			echo_date "🔁自动将当前DNS模式改为：[国外优先]！"
+			ss_basic_smrt="2"
+			dbus set ss_basic_smrt="2"
+		fi
+	else
+		return 1
+	fi
+
+	# Stage new configuration while the existing resolver is still serving.
+	if [ -r "${_rdns_conf}" ]; then
+		cp -f "${_rdns_conf}" "${_rdns_bak}" 2>/dev/null || return 1
+	fi
+	if [ "${_rdns_plan}" = "2" ]; then
+		if [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
+			_rdns_airport="$(smartdns_prepare_airport_servers)" || {
+				rm -f "${_rdns_next}" "${_rdns_bak}"
+				echo_date "⚠️ 专属 DNS 引导失败，已保留原 smartdns 运行。"
+				return 1
+			}
+		fi
+		smartdns_load_cache_cfg "${ss_basic_smrt}"
+		if ! smartdns_generate_runtime_conf "${_rdns_next}" "${ss_basic_smrt}" "${_rdns_airport}" || [ ! -s "${_rdns_next}" ]; then
+			rm -f "${_rdns_next}" "${_rdns_bak}"
+			echo_date "⚠️ 生成 smartdns 配置失败，已保留原 smartdns 运行。"
+			return 1
+		fi
+	else
+		if ! chinadns_generate_runtime_conf "${_rdns_next}" || [ ! -s "${_rdns_next}" ]; then
+			rm -f "${_rdns_next}" "${_rdns_bak}"
+			echo_date "⚠️ 生成 chinadns-ng 配置失败，已保留原 chinadns-ng 运行。"
+			return 1
+		fi
+	fi
+
+	# Stop old resolver gracefully, swap config, clear stale DNS caches & dynamic gfwlist ipsets.
+	dns_stop_daemon_graceful "${_rdns_bin}" "${_rdns_port}"
+	if ! mv -f "${_rdns_next}" "${_rdns_conf}"; then
+		rm -f "${_rdns_next}"
+		if [ -s "${_rdns_bak}" ]; then
+			mv -f "${_rdns_bak}" "${_rdns_conf}" 2>/dev/null || true
+			dns_launch_daemon "${_rdns_bin}" "${_rdns_conf}"
+			dns_wait_daemon_ready "${_rdns_bin}" "${_rdns_port}" && return 1 || return 2
+		fi
+		return 2
+	fi
+
+	if [ "${_rdns_plan}" = "2" ]; then
+		rm -f /tmp/smartdns_[0-9]*.cache /tmp/smartdns_audit.txt /tmp/smartdns_snapshot.cache /tmp/smartdns_log.txt >/dev/null 2>&1 || true
+	else
+		rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db /tmp/chinadns_log.txt >/dev/null 2>&1 || true
+	fi
+	ipset flush gfwlist >/dev/null 2>&1 || true
+	ipset flush gfwlist6 >/dev/null 2>&1 || true
+
+	dns_launch_daemon "${_rdns_bin}" "${_rdns_conf}"
+	if dns_wait_daemon_ready "${_rdns_bin}" "${_rdns_port}"; then
+		rm -f "${_rdns_bak}"
+		if [ "${_rdns_port}" != "53" ]; then
+			_rdns_dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+			[ -z "${_rdns_dm_pids}" ] || kill -HUP ${_rdns_dm_pids} >/dev/null 2>&1 || true
+		fi
+		echo_date "✅ 局部应用：${_rdns_bin} 热重载完成（UDP:${_rdns_port}，代理主进程未重启）。"
+		return 0
+	fi
+
+	# Rollback: restore previous config and restart the original resolver.
+	echo_date "⚠️ 局部应用：新 ${_rdns_bin} 配置启动失败，正在自动回滚至原运行配置..."
+	dns_stop_daemon_graceful "${_rdns_bin}" "${_rdns_port}"
+	if [ -s "${_rdns_bak}" ] && mv -f "${_rdns_bak}" "${_rdns_conf}"; then
+		dns_launch_daemon "${_rdns_bin}" "${_rdns_conf}"
+		if dns_wait_daemon_ready "${_rdns_bin}" "${_rdns_port}"; then
+			echo_date "✅ 已自动回滚并恢复原 ${_rdns_bin} 运行配置。"
+			return 1
+		fi
+	fi
+	rm -f "${_rdns_bak}"
+	echo_date "❌ 自动回滚恢复 ${_rdns_bin} 失败，请重启插件！"
+	return 2
 }
 
 parse_dns_addr_port(){
@@ -3806,10 +3990,7 @@ is_domain(){
 
 get_proxy_type(){
 	case "$1" in
-	udp)
-		echo "udp-relay"
-		;;
-	tcp|dot)
+	udp|tcp|dot)
 		echo "socks5"
 		;;
 	esac
@@ -3863,134 +4044,6 @@ get_dns_para(){
 	
 }
 
-iter_dns_udp_relay_targets(){
-	local sep="$(printf '\037')"
-	if [ "${ss_basic_dns_plan}" = "1" ];then
-		local numb=""
-		for numb in 1 2 3
-		do
-			local chk="$(eval echo \$ss_basic_chng_trust_dns_${numb}_chk)"
-			local net="$(get_dns_selected_net trust "${numb}")"
-			if [ "${chk}" = "1" ] && [ "${net}" = "udp" ] && proxy_core_supports_dns_udp_relay;then
-				printf '%s\037%s\037%s\037%s\037%s\n' "$((SMARTDNS_RELAY_PORT_BASE + numb - 1))" "$(get_dns_para trust "${numb}" addr)" "$(get_dns_para trust "${numb}" port)" "chinadns-ng trust DNS ${numb}" ""
-			fi
-		done
-	elif [ "${ss_basic_dns_plan}" = "2" ] && proxy_core_supports_dns_udp_relay;then
-		smartdns_iter_gfw_udp_relays
-	fi
-}
-
-has_dns_udp_relay_targets(){
-	[ -n "$(iter_dns_udp_relay_targets | sed -n '1p')" ]
-}
-
-gen_xray_dns_inbound(){
-	local config_file="$1"
-	local sep="$(printf '\037')"
-	local relay_port addr port provider description
-
-	[ -n "${config_file}" ] || return 1
-	has_dns_udp_relay_targets || return 0
-
-	while IFS="${sep}" read -r relay_port addr port provider description
-	do
-		[ -n "${relay_port}" ] || continue
-		cat >>"${config_file}" <<-EOF
-			{
-				"tag": "dns_udp_${relay_port}",
-				"listen": "127.0.0.1",
-				"port": ${relay_port},
-				"protocol": "dokodemo-door",
-				"settings": {
-					"address": "${addr}",
-					"port": ${port},
-					"network": "udp",
-					"timeout": 0,
-					"followRedirect": false
-				}
-			},
-		EOF
-	done <<-EOF
-$(iter_dns_udp_relay_targets)
-EOF
-	return 0
-}
-
-append_xray_dns_relay_inbounds(){
-	local config_file="$1"
-	local tmp_file="${config_file}.dnsrelay"
-	local add_file="${config_file}.dnsrelay.add"
-	local sep="$(printf '\037')"
-	local relay_port addr port provider description
-	local entry_count=0
-
-	[ -f "${config_file}" ] || return 1
-	has_dns_udp_relay_targets || return 0
-
-	cat > "${add_file}" <<-'EOF'
-[]
-EOF
-	while IFS="${sep}" read -r relay_port addr port provider description
-	do
-		[ -n "${relay_port}" ] || continue
-		if cat "${config_file}" | run jq -e --argjson port "${relay_port}" '.inbounds[]? | select(.protocol == "dokodemo-door" and .port == $port)' >/dev/null 2>&1; then
-			continue
-		fi
-		if [ "${entry_count}" -eq 0 ];then
-			cat > "${add_file}" <<-EOF
-[
-  {
-    "tag": "dns_udp_${relay_port}",
-    "listen": "127.0.0.1",
-    "port": ${relay_port},
-    "protocol": "dokodemo-door",
-    "settings": {
-      "address": "${addr}",
-      "port": ${port},
-      "network": "udp",
-      "timeout": 0,
-      "followRedirect": false
-    }
-  }
-]
-EOF
-		else
-			if ! cat "${add_file}" | run jq '. += [{
-				"tag": "dns_udp_'"${relay_port}"'",
-				"listen": "127.0.0.1",
-				"port": '"${relay_port}"',
-				"protocol": "dokodemo-door",
-				"settings": {
-					"address": "'"${addr}"'",
-					"port": '"${port}"',
-					"network": "udp",
-					"timeout": 0,
-					"followRedirect": false
-				}
-			}]' > "${add_file}.tmp"; then
-				rm -rf "${add_file}" "${add_file}.tmp" >/dev/null 2>&1
-				return 1
-			fi
-			mv -f "${add_file}.tmp" "${add_file}"
-		fi
-		entry_count=$((entry_count + 1))
-	done <<-EOF
-$(iter_dns_udp_relay_targets)
-EOF
-
-	if [ "${entry_count}" -eq 0 ];then
-		rm -rf "${add_file}" >/dev/null 2>&1
-		return 0
-	fi
-	if ! cat "${config_file}" | run jq --slurpfile relays "${add_file}" '.inbounds += $relays[0]' > "${tmp_file}"; then
-		rm -rf "${tmp_file}" "${add_file}" >/dev/null 2>&1
-		return 1
-	fi
-	mv -f "${tmp_file}" "${config_file}"
-	rm -rf "${add_file}" >/dev/null 2>&1
-	return 0
-}
-
 append_xray_ipv6_tproxy_inbound() {
 	local config_file="$1"
 	local tmp_file="${config_file}.ipv6"
@@ -4024,7 +4077,7 @@ get_dns(){
 	fi
 
 
-	if [ "${type}" = "trust" ] && ! proxy_core_supports_dns_udp_relay && [ "${net}" = "udp" ];then
+	if [ "${type}" = "trust" ] && ! proxy_core_supports_udp && [ "${net}" = "udp" ];then
 		return 0
 	fi
 
@@ -4032,33 +4085,17 @@ get_dns(){
 		eff_net=tls
 	fi
 
-	if [ "${net}_${type}_${numb}" == "udp_trust_1" ];then
-		local _port=1055
-	elif [ "${net}_${type}_${numb}" == "udp_trust_2" ];then
-		local _port=1056
-	elif [ "${net}_${type}_${numb}" == "udp_trust_3" ];then
-		local _port=1057
-	fi
-	
 	if [ "${dns_opt}" == "99" ];then
 		dns_usr=$(format_dns_endpoint "${dns_usr}")
 
 		if [ "${eff_net}" == "udp" ];then
-			if [ "${type}" == "trust" ];then
-				echo "udp://127.0.0.1#${_port}?count=0?life=0"
-			else
-				echo "udp://${dns_usr}?count=0?life=0"
-			fi
+			echo "udp://${dns_usr}?count=0?life=0"
 		else
 			echo "${eff_net}://${dns_usr}"
 		fi
 	else
 		if [ "${eff_net}" == "udp" ];then
-			if [ "${type}" == "trust" ];then
-				echo "udp://127.0.0.1#${_port}?count=0?life=0"
-			else
-				echo "udp://${dns_opt}?count=0?life=0"
-			fi
+			echo "udp://${dns_opt}?count=0?life=0"
 		else
 			echo "${eff_net}://${dns_opt}"
 		fi
@@ -4724,12 +4761,6 @@ creat_vmess_json() {
 		# inbounds area (23456 for socks5)
 		cat >>"$VMESS_CONFIG_TEMP" <<-EOF
 			"inbounds": [
-		EOF
-
-		# when user use udp trust dns in chinadns-ng
-		gen_xray_dns_inbound ${VMESS_CONFIG_TEMP}
-		
-		cat >>"$VMESS_CONFIG_TEMP" <<-EOF
 				{
 					"port": 23456,
 					"listen": "127.0.0.1",
@@ -4855,10 +4886,6 @@ creat_vmess_json() {
 		echo_date "解析${VCORE_NAME}配置文件..."
 		echo ${TEMPLATE} | run jq --argjson args "$OUTBOUNDS" '. + {outbounds: [$args]}' >"$VMESS_CONFIG_FILE"
 		echo_date "${VCORE_NAME}配置文件写入成功到$VMESS_CONFIG_FILE"
-		if ! append_xray_dns_relay_inbounds "${VMESS_CONFIG_FILE}"; then
-			echo_date "错误：追加DNS UDP relay入口到${VCORE_NAME}配置文件失败！"
-			close_in_five flag
-		fi
 		if ! append_xray_ipv6_tproxy_inbound "${VMESS_CONFIG_FILE}"; then
 			echo_date "错误：追加IPv6透明代理入口到${VCORE_NAME}配置文件失败！"
 			close_in_five flag
@@ -4930,12 +4957,6 @@ creat_xray_ss_json() {
 	# inbounds area (23456 for socks5)
 	cat >>"${SS_CONFIG_TEMP}" <<-EOF
 		"inbounds": [
-	EOF
-
-	# when user use udp trust dns in chinadns-ng
-	gen_xray_dns_inbound ${SS_CONFIG_TEMP}
-	
-	cat >>"${SS_CONFIG_TEMP}" <<-EOF
 			{
 				"port": 23456,
 				"listen": "127.0.0.1",
@@ -5278,13 +5299,6 @@ creat_vless_json() {
 		# inbounds area (23456 for socks5)
 		cat >>"${VLESS_CONFIG_TEMP}" <<-EOF
 			"inbounds": [
-		EOF
-
-		# when user use udp trust dns in chinadns-ng
-		gen_xray_dns_inbound ${VLESS_CONFIG_TEMP}
-
-		# continue
-		cat >>"${VLESS_CONFIG_TEMP}" <<-EOF
 				{
 					"port": 23456,
 					"listen": "127.0.0.1",
@@ -5438,10 +5452,6 @@ ${xray_user_json}
 		echo_date "解析Xray配置文件..."
 		echo ${TEMPLATE} | run jq --argjson args "$OUTBOUNDS" '. + {outbounds: [$args]}' >"${VLESS_CONFIG_FILE}"
 		echo_date "Xray配置文件写入成功到${VLESS_CONFIG_FILE}"
-		if ! append_xray_dns_relay_inbounds "${VLESS_CONFIG_FILE}"; then
-			echo_date "错误：追加DNS UDP relay入口到Xray配置文件失败！"
-			close_in_five flag
-		fi
 		if ! append_xray_ipv6_tproxy_inbound "${VLESS_CONFIG_FILE}"; then
 			echo_date "错误：追加IPv6透明代理入口到Xray配置文件失败！"
 			close_in_five flag
@@ -5695,9 +5705,6 @@ creat_chain_json() {
 	    "loglevel": "none"
 	  },
 	  "inbounds": [
-EOF
-	gen_xray_dns_inbound "${chain_temp}"
-	cat >> "${chain_temp}" <<-EOF
 	    {
 	      "port": 23456,
 	      "listen": "127.0.0.1",
@@ -5790,12 +5797,6 @@ creat_trojan_json(){
 	# inbounds area (23456 for socks5)
 	cat >>"$TROJAN_CONFIG_TEMP" <<-EOF
 		"inbounds": [
-	EOF
-
-	# when user use udp trust dns in chinadns-ng
-	gen_xray_dns_inbound ${TROJAN_CONFIG_TEMP}
-	
-	cat >>"$TROJAN_CONFIG_TEMP" <<-EOF
 			{
 				"port": 23456,
 				"listen": "127.0.0.1",
@@ -5932,13 +5933,6 @@ creat_hy2_json(){
 	# inbounds area (23456 for socks5)
 	cat >>"$HY2_CONFIG_TEMP" <<-EOF
 		"inbounds": [
-	EOF
-
-	# when user use udp trust dns in chinadns-ng
-	gen_xray_dns_inbound ${HY2_CONFIG_TEMP}
-	
-	# continue
-	cat >>"$HY2_CONFIG_TEMP" <<-EOF
 			{
 				"port": 23456,
 				"listen": "127.0.0.1",
@@ -8648,7 +8642,7 @@ handle_wan_event() {
 }
 
 apply_saved_settings() {
-	case "$scope" in acl|acl-cron)
+	case "$scope" in *acl*)
 		case "$ss_basic_type" in
 		1|7|9)
 			if [ "$mangle" = 1 ] && ! fss_named_listener udp 3333 ipt2socks >/dev/null; then scope=full; fi ;;
@@ -8748,6 +8742,17 @@ refresh_node_direct_dns)
 	refresh_status=$?
 	unset_lock
 	exit "${refresh_status}"
+	;;
+reload_dns)
+	set_lock
+	if reload_dns_runtime; then
+		acknowledge_dns_settings >/dev/null 2>&1 || true
+		rc=0
+	else
+		rc=$?
+	fi
+	unset_lock
+	exit "$rc"
 	;;
 reload_smartdns_cache)
 	set_lock

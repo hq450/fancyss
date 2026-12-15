@@ -3,6 +3,8 @@ fancyss Changelog
 3.6.7（20261215）
 
   DNS 与界面交互
+   - add	新增 SmartDNS / ChinaDNS-NG 同方案热重载支持：在 DNS 设定中修改同方案上游、分流策略、缓存、屏蔽解析或 IPv6 过滤项并保存应用时，仅热重载当前 DNS 进程而不重启代理主进程、不中断现有连接，并在新配置启动失败时自动回滚恢复原运行配置（跨方案切换或替换 dnsmasq 等改动仍安全走完整重启）。
+   - perf	重构国外/可信 UDP DNS 解析链路：修复 `chinadns-ng`（`2026.12.15`）SOCKS5 UDP ASSOCIATE 握手期队列与控制通道保活问题并补齐空闲缩容，将 SmartDNS 与 ChinaDNS-NG 的国外 UDP DNS 统一改走 `127.0.0.1:23456` SOCKS5 通道，彻底移除 `xray.json` 中的 `dokodemo-door`（`1055-1070`）中继入口，同时让 SSR / TUIC / AnyTLS 单节点模式也能原生使用国外 UDP DNS。
    - add	SmartDNS 新增 `chn` / `gfw` 组自定义上游 DNS 支持，兼容 `UDP / TCP / DoT / DoH / H3 / DoQ` 六种协议；提供独立自定义管理弹窗（表单向导与批量文本双模式、格式示例及国内/国外防误填提醒），已保存的自定义项自动置顶展示。
    - update	重构 SmartDNS 国内/国外上游选择器为上弹式伪下拉控件（不遮挡下方芯片），支持关键词搜索、协议筛选、勾选实时预览与一键「应用」热重启 SmartDNS 生效（未点击应用收起时自动还原），完整适配 ASUSWRT / ROG / TUF / TS 四套皮肤。
    - add	ChinaDNS-NG 设定新增「缓存管理」弹窗与「缓存查看器」：支持缓存预设与参数调节、不缓存域名配置、实时查看 DNS 响应与分流判决缓存、单域名精准移除及清空缓存，并适配全平台打包（`arm` 平台原生不加壳）。

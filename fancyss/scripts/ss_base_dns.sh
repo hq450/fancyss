@@ -18,8 +18,7 @@ generate_smartdns_whitelist_file() {
 }
 
 SMARTDNS_STORAGE_PREFIX="j1:"
-SMARTDNS_RELAY_PORT_BASE=1055
-SMARTDNS_RELAY_PORT_MAX=1070
+# UDP DNS upstreams now traverse the proxy core's SOCKS5 UDP ASSOCIATE on 127.0.0.1:23456.
 
 smartdns_get_wan_dns_raw() {
 	[ -n "${FSS_WAN_UNIT:-}" ] || fss_wan_refresh
@@ -700,21 +699,6 @@ smartdns_group_items_tsv() {
 	else
 		rm -f "${tmp_file}"
 	fi
-}
-
-smartdns_iter_gfw_udp_relays() {
-	local idx=0
-	local item_line
-	local sep="$(printf '\037')"
-	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
-	do
-		[ "${proto}" = "udp" ] || continue
-		idx=$((idx + 1))
-		[ $((SMARTDNS_RELAY_PORT_BASE + idx - 1)) -le "${SMARTDNS_RELAY_PORT_MAX}" ] || break
-		printf '%s\037%s\037%s\037%s\037%s\n' "$((SMARTDNS_RELAY_PORT_BASE + idx - 1))" "${addr}" "${port}" "${provider}" "${description}"
-	done <<-EOF
-$(smartdns_group_items_tsv gfw)
-EOF
 }
 
 smartdns_gfw_has_udp_based_dns() {
