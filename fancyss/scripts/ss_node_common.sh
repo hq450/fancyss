@@ -496,6 +496,7 @@ fss_get_node_direct_cache_meta_value() {
 
 fss_write_node_direct_cache_meta() {
 	local catalog_ts="$1"
+	local is_empty="${2:-0}"
 	local cache_dir="${FSS_NODE_DIRECT_CACHE_META_FILE%/*}"
 	local tmp_file="${FSS_NODE_DIRECT_CACHE_META_FILE}.tmp.$$"
 
@@ -503,6 +504,7 @@ fss_write_node_direct_cache_meta() {
 	cat > "${tmp_file}" <<-EOF
 		catalog_ts=${catalog_ts}
 		built_at=$(date +%s)
+		empty=${is_empty}
 	EOF
 	mv -f "${tmp_file}" "${FSS_NODE_DIRECT_CACHE_META_FILE}"
 }
@@ -510,15 +512,22 @@ fss_write_node_direct_cache_meta() {
 fss_node_direct_cache_is_fresh() {
 	local catalog_ts=""
 	local cached_ts=""
+	local cached_empty=""
 
-	[ -s "${FSS_NODE_DIRECT_CACHE_FILE}" ] || return 1
-	[ -s "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" ] || return 1
 	[ -f "${FSS_NODE_DIRECT_CACHE_META_FILE}" ] || return 1
 	catalog_ts=$(fss_get_node_catalog_ts)
 	[ "${catalog_ts}" != "0" ] || return 1
 	cached_ts=$(fss_get_node_direct_cache_meta_value "catalog_ts")
 	[ -n "${cached_ts}" ] || return 1
-	[ "${cached_ts}" = "${catalog_ts}" ]
+	[ "${cached_ts}" = "${catalog_ts}" ] || return 1
+	cached_empty=$(fss_get_node_direct_cache_meta_value "empty")
+	if [ "${cached_empty}" = "1" ]; then
+		[ ! -s "${FSS_NODE_DIRECT_CACHE_FILE}" ] && [ ! -s "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" ]
+		return $?
+	fi
+	[ -s "${FSS_NODE_DIRECT_CACHE_FILE}" ] || return 1
+	[ -s "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" ] || return 1
+	return 0
 }
 
 fss_get_node_json_cache_meta_value() {
@@ -3765,7 +3774,12 @@ fss_refresh_node_direct_cache() {
 			catalog_ts=$(fss_get_node_catalog_ts)
 			[ "${catalog_ts}" != "0" ] || catalog_ts=$(fss_touch_node_catalog_ts)
 			if [ -s "${FSS_NODE_DIRECT_CACHE_FILE}" ] && [ -s "${airport_cache_file}" ];then
-				fss_write_node_direct_cache_meta "${catalog_ts}"
+				fss_write_node_direct_cache_meta "${catalog_ts}" "0"
+				return 0
+			fi
+			if [ ! -s "${FSS_NODE_DIRECT_CACHE_FILE}" ] && [ ! -s "${airport_cache_file}" ];then
+				rm -f "${cache_file}" "${airport_cache_file}"
+				fss_write_node_direct_cache_meta "${catalog_ts}" "1"
 				return 0
 			fi
 		fi
@@ -3777,9 +3791,10 @@ fss_refresh_node_direct_cache() {
 	if [ -s "${tmp_file}" ] && [ -s "${airport_tmp}" ]; then
 		mv -f "${tmp_file}" "${cache_file}"
 		mv -f "${airport_tmp}" "${airport_cache_file}"
-		fss_write_node_direct_cache_meta "${catalog_ts}"
+		fss_write_node_direct_cache_meta "${catalog_ts}" "0"
 	else
-		rm -f "${tmp_file}" "${airport_tmp}" "${cache_file}" "${airport_cache_file}" "${FSS_NODE_DIRECT_CACHE_META_FILE}"
+		rm -f "${tmp_file}" "${airport_tmp}" "${cache_file}" "${airport_cache_file}"
+		fss_write_node_direct_cache_meta "${catalog_ts}" "1"
 	fi
 }
 
