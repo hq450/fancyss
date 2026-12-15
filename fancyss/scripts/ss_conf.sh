@@ -180,13 +180,13 @@ backup_tar_write_ready_marker(){
 }
 
 backup_tar_do(){
-	local pkg_name pkg_arch pkg_type pkg_exta pkg_vers _pkg_name final_name
+	local pkg_name pkg_arch pkg_type pkg_exta pkg_vers _pkg_name pack_ts final_name
 	local tmp_avail_kb min_req_kb stage_dir target_dir tmp_tgz
 	local _item="" _src="" _base="" _user_post_cnt=0
 
 	prepare_download_dir
 	rm -f /tmp/files/.fancyss_pack_ready /tmp/files/.fancyss_pack_ready.tmp.*
-	rm -f /tmp/files/shadowsocks.tar.gz /tmp/files/fancyss_*.tar.gz
+	rm -f /tmp/files/shadowsocks*.tar.gz /tmp/files/fancyss_*.tar.gz
 
 	echo_date "开始打包插件（不含 DBus 节点、密码及个人配置）..."
 	pkg_name=$(get_pkg_name)
@@ -195,11 +195,12 @@ backup_tar_do(){
 	pkg_exta=$(get_pkg_exta)
 	pkg_vers=$(dbus get ss_basic_version_local)
 	[ -n "${pkg_vers}" ] || pkg_vers=$(cat /koolshare/ss/version 2>/dev/null | tr -d '\r\n')
+	pack_ts=$(date '+%Y%m%d_%H%M%S')
 	_pkg_name=${pkg_name}_${pkg_arch}_${pkg_type}${pkg_exta}
 	if [ -n "${_pkg_name}" ] && [ -n "${pkg_vers}" ]; then
-		final_name="${_pkg_name}_${pkg_vers}.tar.gz"
+		final_name="${_pkg_name}_${pkg_vers}_${pack_ts}.tar.gz"
 	else
-		final_name="shadowsocks.tar.gz"
+		final_name="shadowsocks_${pack_ts}.tar.gz"
 	fi
 
 	# 1. Pre-check /tmp free space (need uncompressed stage + compressed archive)
