@@ -3693,7 +3693,10 @@ function smartdns_decode_cache_cfg(b64) {
 }
 function smartdns_decode_nocache_text(b64) {
 	var raw = typeof b64 == "string" ? b64 : ((db_ss && db_ss["ss_basic_smrt_nocache"]) || "");
-	if (!raw) return "";
+	var cfgRaw = (db_ss && db_ss["ss_basic_smrt_cache_cfg"]) || "";
+	if (!raw) {
+		return cfgRaw ? "" : "asuscomm.com";
+	}
 	try {
 		return Base64.decode(raw) || "";
 	} catch (e) {
@@ -4357,7 +4360,7 @@ function open_smartdns_cache_manager() {
 		},
 		btn2: function() {
 			smartdnsCacheDraft = $.extend({}, SMARTDNS_CACHE_DEFAULTS);
-			smartdnsCacheNocacheText = "";
+			smartdnsCacheNocacheText = "asuscomm.com";
 			render_smartdns_cache_modal();
 			if (typeof layer != "undefined" && layer.msg) {
 				layer.msg("已恢复默认参数，点击「保存并热生效」即可应用", { icon: 0, time: 2200 });

@@ -2228,9 +2228,14 @@ smartdns_load_cache_cfg() {
 
 smartdns_write_nocache_domains() {
 	local outfile="${1:-/tmp/smartdns_nocache.txt}"
-	local raw_b64=""
+	local raw_b64="" cfg_b64=""
 	: > "${outfile}"
 	raw_b64="$(dbus get ss_basic_smrt_nocache 2>/dev/null)"
+	cfg_b64="$(dbus get ss_basic_smrt_cache_cfg 2>/dev/null)"
+	if [ -z "${raw_b64}" ] && [ -z "${cfg_b64}" ]; then
+		echo "asuscomm.com" > "${outfile}"
+		return 0
+	fi
 	[ -n "${raw_b64}" ] || return 0
 	printf '%s' "${raw_b64}" | base64 -d 2>/dev/null | awk '
 		{
