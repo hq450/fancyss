@@ -1727,6 +1727,7 @@ var subscribeProfilesState = [];
 var subscribeProfileMap = {};
 var subscribeProfileScopeMap = {};
 var subscribeManagerLayerIndex = null;
+var subscribeManagerAnchoredTop = null;
 var subscribeProfileEditorLayerIndex = null;
 var ssLinksLayerIndex = null;
 var subscribeManagerActiveTab = "profiles";
@@ -10586,13 +10587,25 @@ function adjust_subscription_manager_layer_height() {
 		var viewportH = $(window).height();
 		var viewportW = $(window).width();
 		var layerW = layero.outerWidth() || parseInt(layero.css("width"), 10) || 920;
-		var top = Math.max(20, Math.round((viewportH - totalHeight) / 2));
-		var left = Math.max(0, Math.round((viewportW - layerW) / 2));
-		layer.style(subscribeManagerLayerIndex, {
-			height: Math.ceil(totalHeight) + "px",
-			top: top + "px",
-			left: left + "px"
-		});
+		var targetH = Math.ceil(totalHeight);
+		var styleObj = {
+			height: targetH + "px"
+		};
+		if (subscribeManagerAnchoredTop === null) {
+			var initTop = Math.max(20, Math.round((viewportH - targetH) / 2));
+			var initLeft = Math.max(0, Math.round((viewportW - layerW) / 2));
+			subscribeManagerAnchoredTop = initTop;
+			styleObj.top = initTop + "px";
+			styleObj.left = initLeft + "px";
+		} else {
+			var curTop = parseFloat(layero.css("top"));
+			var fixedTop = isNaN(curTop) ? subscribeManagerAnchoredTop : Math.round(curTop);
+			if (fixedTop + targetH > viewportH - 12) {
+				fixedTop = Math.max(20, viewportH - targetH - 12);
+			}
+			styleObj.top = fixedTop + "px";
+		}
+		layer.style(subscribeManagerLayerIndex, styleObj);
 	};
 	if (!shell.length) {
 		return;
@@ -10789,6 +10802,7 @@ function handle_subscription_manager_tab(tabKey) {
 }
 function open_subscription_manager() {
 	subscribeManagerActiveTab = subscribeManagerActiveTab || "profiles";
+	subscribeManagerAnchoredTop = null;
 	if (subscribeManagerLayerIndex !== null && typeof layer != "undefined" && layer.close) {
 		layer.close(subscribeManagerLayerIndex);
 		subscribeManagerLayerIndex = null;
@@ -10833,6 +10847,7 @@ function open_subscription_manager() {
 		},
 		end: function() {
 			subscribeManagerLayerIndex = null;
+			subscribeManagerAnchoredTop = null;
 			subscribeImportFile = null;
 		}
 	});
