@@ -11080,6 +11080,96 @@ function validate_subscription_custom_hours() {
 	}
 	return true;
 }
+function validate_subscription_keyword_filter(rawValue, fieldLabel, focusSelector) {
+	var raw = $.trim(String(rawValue || ""));
+	if (!raw) {
+		return true;
+	}
+	var fail = function(msg) {
+		alert(msg);
+		if (focusSelector) {
+			var el = $(focusSelector);
+			if (el && el.length && el.is(":visible")) {
+				el.focus();
+			}
+		}
+		return false;
+	};
+	if (/[，；;\r\n]/.test(raw)) {
+		return fail("【" + fieldLabel + "】包含不支持的分隔符（中文逗号、分号或换行），请使用英文逗号 \",\" 分隔多个关键词，例如：香港,新加坡,JP");
+	}
+	if (raw.charAt(0) === "," || raw.charAt(raw.length - 1) === "," || raw.indexOf(",,") !== -1) {
+		return fail("【" + fieldLabel + "】存在首尾多余或连续的英文逗号 \",\"，请删除空项后再保存。");
+	}
+	// Split on top-level commas (ignore commas inside {m,n} quantifiers)
+	var parts = [];
+	var start = 0;
+	var braceDepth = 0;
+	var bracketIn = false;
+	var esc = false;
+	for (var i = 0; i <= raw.length; i++) {
+		var isEnd = (i === raw.length);
+		var ch = isEnd ? "" : raw.charAt(i);
+		if (!isEnd) {
+			if (esc) {
+				esc = false;
+				continue;
+			}
+			if (ch === "\\") {
+				esc = true;
+				continue;
+			}
+			if (bracketIn) {
+				if (ch === "]") bracketIn = false;
+				continue;
+			}
+			if (ch === "[") {
+				bracketIn = true;
+				continue;
+			}
+			if (ch === "{") {
+				braceDepth++;
+				continue;
+			}
+			if (ch === "}" && braceDepth > 0) {
+				braceDepth--;
+				continue;
+			}
+		}
+		if (isEnd || (ch === "," && braceDepth === 0)) {
+			parts.push(raw.slice(start, i));
+			start = i + 1;
+		}
+	}
+	for (var p = 0; p < parts.length; p++) {
+		var token = $.trim(parts[p]);
+		if (!token) {
+			return fail("【" + fieldLabel + "】第 " + (p + 1) + " 项为空，请检查多余的逗号或空格。");
+		}
+		if (token.charAt(0) === "|" || token.charAt(token.length - 1) === "|" || token.indexOf("||") !== -1 || /\(\||\|\)/.test(token)) {
+			return fail("【" + fieldLabel + "】中的表达式 \"" + token + "\" 存在空的 \"|\" 分支，请检查并修正。");
+		}
+		var hasMeta = /[\[\]\(\)\{\}\*\+\?\^\$\\\|]/.test(token);
+		if (hasMeta) {
+			if (/(^|[^\\])\(\?[=!<:]/.test(token)) {
+				return fail("【" + fieldLabel + "】中的表达式 \"" + token + "\" 使用了路由器 POSIX 正则不支持的扩展分组语法（如 (?=...) / (?!...) / (?:...)），请改用标准括号 (...) 或简单关键词。");
+			}
+			if (/(^|[^\\])\\[dwsDWSbB]/.test(token)) {
+				return fail("【" + fieldLabel + "】中的表达式 \"" + token + "\" 使用了路由器 POSIX 正则不支持的简写转义（\\d / \\w / \\s 等），请改用 [0-9]、[A-Za-z0-9_] 等标准字符集。");
+			}
+			if (/(^|[^\\])\\$/.test(token)) {
+				return fail("【" + fieldLabel + "】中的表达式 \"" + token + "\" 末尾存在未闭合的反斜杠 \"\\\"，请检查并修正。");
+			}
+			try {
+				new RegExp(token, "i");
+			} catch (err) {
+				var reason = (err && err.message) ? String(err.message) : "正则表达式语法无效";
+				return fail("【" + fieldLabel + "】中的正则表达式 \"" + token + "\" 语法错误：" + reason + "\n\n若只需普通关键词匹配，请去掉特殊符号并用英文逗号分隔，例如：香港,新加坡,JP");
+			}
+		}
+	}
+	return true;
+}
 function save_subscription_profile_from_editor(syncAfter) {
 	var editorIndex = subscribeProfileEditorLayerIndex;
 	var editor = $("#layui-layer" + editorIndex);
@@ -11128,6 +11218,12 @@ function save_subscription_profile_from_editor(syncAfter) {
 		return false;
 	}
 	if (!validate_subscription_custom_hours()) {
+		return false;
+	}
+	if (!validate_subscription_keyword_filter(payload.exclude, "排除关键词", "#submgr_profile_exclude")) {
+		return false;
+	}
+	if (!validate_subscription_keyword_filter(payload.include, "包含关键词", "#submgr_profile_include")) {
 		return false;
 	}
 	duplicated = find_subscription_profile_by_url(payload.url, payload.id);
@@ -22647,6 +22743,14 @@ function save_online_nodes(action) {
 		dbus_post["ss_base64_links"] = Base64.encode(encodeURIComponent(E("ss_base64_links").value));
 	}
 		if (action == "2"||action == "3"){
+			var legacyExcludeVal = E("ss_basic_exclude") ? E("ss_basic_exclude").value.replace(pattern,"") : "";
+			var legacyIncludeVal = E("ss_basic_include") ? E("ss_basic_include").value.replace(pattern,"") : "";
+			if (!validate_subscription_keyword_filter(legacyExcludeVal, "排除关键词", "#ss_basic_exclude")) {
+				return false;
+			}
+			if (!validate_subscription_keyword_filter(legacyIncludeVal, "包含关键词", "#ss_basic_include")) {
+				return false;
+			}
 			dbus_post["ss_online_links"] = Base64.encode(E("ss_online_links").value);
 			dbus_post["ssr_subscribe_mode"] = E("ssr_subscribe_mode").value;
 			dbus_post["ss_basic_online_links_proxy"] = E("ss_basic_online_links_proxy").value;

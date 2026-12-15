@@ -3,8 +3,9 @@ fancyss Changelog
 3.6.8（20261215）
 
   订阅核心下沉与节点库稳定性
-   - perf	升级 `sub-tool` 至 `v0.1.40` 并深度接入 `ss_node_subscribe.sh`（保持纯无状态解析过滤职责）：整体下沉 Clash YAML 机场私有 DNS 提取（`extract-dns`）、Xray-core 退役/不安全配置校验（`filter-xray-retired`，覆盖公网明文 VLESS、内网 VLESS 放行、已移除传输及 `allowInsecure` 标记）、`xdrive-json` 关键词过滤（`filter-nodes`）、节点规范化哈希与变更原因判定（`hash-nodes` / `compare-files`）、离线手动节点规范化（`normalize-manual`）、单次解析汇总输出（`--shell-summary-output`，消除每次订阅 25 次 `jq` 调用）及中文变更日志直出（`--diff-format log`，消除逐节点 `awk` 循环）。
-   - perf	升级 `node-tool` 至 `v0.1.39` 并接入 `ss_node_subscribe.sh`（保持唯一 DBus/skipd 写入权威）：新增按订阅账号分桶导出（`export-sources --accounts`）、离线粘贴重复节点自动重命名（`dedup-offline`）、5 级唯一映射 ID 继承（`bind-ids`）、全量 JSONL 校验与快追加判定（`validate-jsonl`），并将运行节点/分流引用同步（`sync-refs`）内联整合进 `sync-source` / `json2node` 原子写入；`ss_node_subscribe.sh` 进一步精简至 4,714 行（较 3.6.7 再减 1,069 行），全架构分流引用同步耗时降至 0s，弱机实测订阅总耗时显著下降。
+   - perf	升级 `sub-tool` 至 `v0.1.41` 并深度接入 `ss_node_subscribe.sh`（保持纯无状态解析过滤职责）：下沉 Clash YAML 机场私有 DNS 提取（`extract-dns`）、Xray-core 退役/不安全配置校验（`filter-xray-retired`，覆盖公网明文 VLESS、内网 VLESS 放行、已移除传输及 `allowInsecure` 标记）、POSIX ERE 正则关键词过滤（兼容 `,`/`|` 分隔与 `{m,n}`/`[...]` 括号保护，支持 `^...$` 锚点并移除原 Shell 正则回退）、XDRIVE JSON 完整校验与解析（`parse-xdrive` 及 `inspect` 的 `has_outbound` 判定）、节点规范化哈希与变更原因判定（`hash-nodes` / `compare-files`）、离线手动节点规范化（`normalize-manual`）、单次解析汇总与节点日志直出（`--shell-summary-output` 含不支持协议汇总、`--node-log-output`、`jsonl-meta` 元数据操作）及中文变更日志直出（`--diff-format log`）。
+   - perf	升级 `node-tool` 至 `v0.1.40` 并接入 `ss_node_subscribe.sh`（保持唯一 DBus/skipd 写入权威）：新增订阅档案直读分桶导出（`export-sources --from-profiles` / `--accounts`）、离线粘贴重复节点自动重命名（`dedup-offline`）、5 级唯一映射 ID 继承（`bind-ids`）、全量 JSONL 校验与快追加判定（`validate-jsonl`），并将运行节点/分流引用同步（`sync-refs`）内联整合进 `sync-source` / `json2node` 原子写入；`ss_node_subscribe.sh` 进一步精简至 4,246 行（较 3.6.7 累计再减 1,537 行），脚本内活跃 `jq` 调用降至仅 2 处（`airport_profile.json` 冷查表），全架构分流引用同步耗时降至 0s。
+   - add	Web 端订阅管理（新版订阅配置编辑器与旧版订阅设置）新增排除/保留关键词保存前语法校验，主动拦截中文逗号/分号/换行、空项、空 `|` 分支、末尾悬空反斜杠、路由器 POSIX 正则不支持的 PCRE 语法（`(?=...)`/`(?!...)`/`(?:...)`/`\d`/`\w`/`\s`）及非法正则并弹窗明确提示修正方式。
    - fix	修复 `ss_subscribe_profile_lib.sh` 读取订阅档案布尔项时 `false // true` 误判导致取消勾选「保留信息节点」或「节点日志」无法生效的问题；修复 `node-tool` 在 Linux < 4.11（如 TUF-AX3000 4.1 / RT-AC88U 2.6.36）下读取外部配置文件触发 `statx` 报错以及存量 `fss_node_next_id` 过低时追加导入可能撞 ID 覆盖旧节点的隐患。
 
 3.6.7（20261215）
