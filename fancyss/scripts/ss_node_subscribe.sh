@@ -1278,11 +1278,14 @@ sub_filter_xray_retired_nodes(){
 			[ -n "${nname}" ] || continue
 			shown=$((shown + 1))
 			if [ "${shown}" -le 5 ]; then
-				echo_date "  ⚠️标记异常【${nname}】：${nreason}"
+				local short_reason="${nreason%%。*}"
+				short_reason="${short_reason%%（*}"
+				[ -n "${short_reason}" ] || short_reason="${nreason}"
+				echo_date "⚠️标记异常【${nname}】，异常原因：${short_reason}。"
 			fi
 		done < "${warn_file}"
 		if [ "${warn_cnt}" -gt 5 ]; then
-			echo_date "  …其余 $((warn_cnt - 5)) 个 allowInsecure 异常节点已折叠显示（共标记 ${warn_cnt} 个）。"
+			echo_date "…其余 $((warn_cnt - 5)) 个 allowInsecure 异常节点已折叠显示（共标记 ${warn_cnt} 个）。"
 		fi
 		echo_date "💡说明：Xray-core${xver:+（${xver}）}已于 2026-06-01 上游移除不安全的 allowInsecure 参数，并非 fancyss 插件故障；此类节点已自动禁止启用、分流、兜底与测速。若服务端实际使用正规证书，请编辑节点取消勾选“允许不安全”即可恢复使用，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。"
 	fi
@@ -1295,11 +1298,14 @@ sub_filter_xray_retired_nodes(){
 			[ -n "${nname}" ] || continue
 			shown=$((shown + 1))
 			if [ "${shown}" -le 5 ]; then
-				echo_date "  ⛔跳过节点【${nname}】：${nreason}"
+				local short_reason="${nreason%%。*}"
+				short_reason="${short_reason%%（*}"
+				[ -n "${short_reason}" ] || short_reason="${nreason}"
+				echo_date "⛔跳过节点【${nname}】，跳过原因：${short_reason}。"
 			fi
 		done < "${skip_file}"
 		if [ "${skip_cnt}" -gt 5 ]; then
-			echo_date "  …其余 $((skip_cnt - 5)) 个不兼容节点已折叠显示（共跳过 ${skip_cnt} 个）。"
+			echo_date "…其余 $((skip_cnt - 5)) 个不兼容节点已折叠显示（共跳过 ${skip_cnt} 个）。"
 		fi
 		echo_date "💡说明：以上跳过系 Xray-core 新版上游移除不安全或已淘汰的协议/参数所致，并非 fancyss 插件故障；请联系机场或升级服务器端配置（避免使用公网明文 VLESS、旧版 h2/quic/xtls 或自定义 JSON 中含 allowInsecure 等不安全配置）。"
 	fi
@@ -3702,7 +3708,7 @@ get_online_rule_now(){
 	sub_mark_active_source_tag "${bucket}"
 	sub_refresh_airport_special_conf "${SUB_AIRPORT_IDENTITY}" "${SUB_ACTIVE_PROFILE_NAME:-${ONLINE_GROUP}}" "${SUB_PAYLOAD_KIND}" "${DIR}/sub_file_encode_${SUB_LINK_HASH:0:4}.txt"
 	if [ -f "${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt" ];then
-		echo_date "ℹ️在线节点解析完毕，开始将订阅节点和和本地节点进行对比！"
+		echo_date "ℹ️在线节点解析完毕，开始将订阅节点和本地节点进行对比！"
 	else
 		SUB_LAST_DOWNLOAD_ERROR="parse failed"
 		echo_date "ℹ️在线节点解析失败！跳过此订阅！"
@@ -3711,8 +3717,10 @@ get_online_rule_now(){
 
 	# 14. print INFO
 	local md5_new=$(sub_nodes_file_md5 ${DIR}/online_${sub_count}_${SUB_SOURCE_TAG}.txt)
+	local ONLINE_DISPLAY="${SUB_ACTIVE_PROFILE_NAME:-${ONLINE_GROUP}}"
+	[ -n "${ONLINE_DISPLAY}" ] || ONLINE_DISPLAY="${DOMAIN_NAME}"
 	echo_date "🌎订阅节点信息："
-	echo_date "🔷当前订阅来源【${ONLINE_GROUP}】，共有节点${NODE_NU_TT}个。"
+	echo_date "🔷当前订阅来源【${ONLINE_DISPLAY}】，共有节点${NODE_NU_TT}个。"
 	if [ "${exclude}" != "0" ];then
 		echo_date "🔷其中：因关键词匹配排除节点${exclude}个，最终获得有效节点$((${NODE_NU_TT} - ${exclude}))个"
 	fi
@@ -3722,8 +3730,10 @@ get_online_rule_now(){
 	if [ -n "${ISLOCALFILE}" ];then
 		local md5_loc=$(sub_nodes_file_md5 "${ISLOCALFILE}")
 		local LOCAL_GROUP=$(get_group_label_from_file "${ISLOCALFILE}" "${DOMAIN_NAME}")
+		local LOCAL_DISPLAY="${SUB_ACTIVE_PROFILE_NAME:-${LOCAL_GROUP}}"
+		[ -n "${LOCAL_DISPLAY}" ] || LOCAL_DISPLAY="${DOMAIN_NAME}"
 		local LOCAL_NODES=$(cat "${ISLOCALFILE}" | wc -l)
-		echo_date "🔶当前订阅来源【${LOCAL_GROUP}】，在本地已有节点${LOCAL_NODES}个。"
+		echo_date "🔶当前订阅来源【${LOCAL_DISPLAY}】，在本地已有节点${LOCAL_NODES}个。"
 		echo_date "🔶本地节点校验：${md5_loc}"
 		if [ "${md5_loc}" == "${md5_new}" ];then
 			echo_date "🆚对比结果：本地节点已经是最新，跳过！"
