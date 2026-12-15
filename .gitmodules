@@ -37,3 +37,7 @@
 [submodule "tool/chinadns-ng"]
 	path = tool/chinadns-ng
 	url = https://github.com/hq450/chinadns-ng.git
+[submodule "tool/shadow-tls-zig"]
+	path = tool/shadow-tls-zig
+	url = https://github.com/hq450/shadow-tls-zig.git
+	branch = main
