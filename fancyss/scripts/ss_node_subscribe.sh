@@ -71,6 +71,7 @@ SUB_LOCAL_CHANGED=0
 SUB_HAS_FAILURE=0
 SUB_BY_PROXY=$(dbus get ss_basic_online_links_proxy)
 SUB_AI=$(dbus get ss_basic_sub_ai)
+SUB_FORCE_SECURE=0
 SUB_TOOL_NODE_LOG=$(dbus get ss_basic_sub_node_log)
 SUB_KEEP_INFO_NODE=$(dbus get ss_basic_sub_keep_info_node)
 [ -z "${SUB_BY_PROXY}" ] && SUB_BY_PROXY=0
@@ -248,6 +249,7 @@ sub_reset_active_profile_context() {
 	SUB_ACTIVE_UA_CUSTOM=""
 	SUB_BY_PROXY=$(dbus get ss_basic_online_links_proxy)
 	SUB_AI=$(dbus get ss_basic_sub_ai)
+	SUB_FORCE_SECURE=0
 	SUB_TOOL_NODE_LOG=$(dbus get ss_basic_sub_node_log)
 	SUB_KEEP_INFO_NODE=$(dbus get ss_basic_sub_keep_info_node)
 	[ -z "${SUB_BY_PROXY}" ] && SUB_BY_PROXY=0
@@ -281,6 +283,7 @@ sub_apply_active_profile_context() {
 	local hy2_dl="$5"
 	local hy2_tfo_switch="$6"
 	local hy2_cg_opt="$7"
+	local force_secure="$8"
 
 	SUB_ACTIVE_PROFILE_ID="${profile_id}"
 	SUB_ACTIVE_PROFILE_NAME="${profile_name}"
@@ -300,7 +303,12 @@ sub_apply_active_profile_context() {
 	SUB_ACTIVE_UA_MODE="${ua_mode}"
 	SUB_ACTIVE_UA_PRESET="${ua_preset}"
 	SUB_ACTIVE_UA_CUSTOM="${ua_custom}"
-	[ "${allow_insecure}" = "true" ] && SUB_AI=1 || SUB_AI=0
+	[ "${force_secure}" = "true" ] && SUB_FORCE_SECURE=1 || SUB_FORCE_SECURE=0
+	if [ "${SUB_FORCE_SECURE}" = "1" ]; then
+		SUB_AI=0
+	else
+		[ "${allow_insecure}" = "true" ] && SUB_AI=1 || SUB_AI=0
+	fi
 	[ "${node_log}" = "true" ] && SUB_TOOL_NODE_LOG=1 || SUB_TOOL_NODE_LOG=0
 	[ "${keep_info_node}" = "true" ] && SUB_KEEP_INFO_NODE=1 || SUB_KEEP_INFO_NODE=0
 	KEY_WORDS_1_RAW="$(printf '%s' "${exclude_raw}" | sed 's/,$//g')"
@@ -628,7 +636,13 @@ sub_get_parsed_cache_meta_file(){
 sub_get_effective_sub_ai(){
 	local raw_sub_ai="$1"
 	[ -n "${raw_sub_ai}" ] || raw_sub_ai="0"
+	[ "${SUB_FORCE_SECURE}" = "1" ] && raw_sub_ai="0"
 	echo "${raw_sub_ai}"
+}
+
+sub_get_effective_force_secure(){
+	local raw_force_secure="$1"
+	[ "${raw_force_secure}" = "1" ] && echo "1" || echo "0"
 }
 
 sub_get_effective_hy2_context(){
@@ -663,8 +677,9 @@ sub_get_filter_signature(){
 	# 这里虽然函数名还叫 filter_signature，但实际表示的是“影响订阅解析结果的上下文签名”。
 	# 这里记录的是“最终会影响订阅节点内容”的有效上下文，而不是原始 dbus 输入值。
 	# 这样可以避免某些等价配置（例如 hy2 只填了单边带宽）导致的误判重解析。
-	local effective_sub_ai effective_hy2_up effective_hy2_dl effective_hy2_tfo effective_hy2_cg
+	local effective_sub_ai effective_force_secure effective_hy2_up effective_hy2_dl effective_hy2_tfo effective_hy2_cg
 	effective_sub_ai=$(sub_get_effective_sub_ai "${SUB_AI}")
+	effective_force_secure=$(sub_get_effective_force_secure "${SUB_FORCE_SECURE}")
 	{
 		read -r effective_hy2_up
 		read -r effective_hy2_dl
@@ -678,6 +693,7 @@ sub_get_filter_signature(){
 		"include=${KEY_WORDS_2_RAW}" \
 		"sub_mode=${SUB_MODE}" \
 		"sub_ai=${effective_sub_ai}" \
+		"force_secure=${effective_force_secure}" \
 		"keep_info_node=${SUB_KEEP_INFO_NODE}" \
 		"hy2_up=${effective_hy2_up}" \
 		"hy2_dl=${effective_hy2_dl}" \
@@ -1333,6 +1349,7 @@ sub_try_parse_uri_lines_with_tool(){
 	local tmp_output="${output_file}.subtool.$$"
 	local subtool_log_file="${output_file}.log.$$"
 	local effective_sub_ai=""
+	local effective_force_secure=""
 	local effective_hy2_up=""
 	local effective_hy2_dl=""
 	local effective_hy2_tfo=""
@@ -1351,6 +1368,7 @@ sub_try_parse_uri_lines_with_tool(){
 	SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT=""
 	SUB_TOOL_NODE_LOG_FILE_CURRENT=""
 	effective_sub_ai=$(sub_get_effective_sub_ai "${SUB_AI}")
+	effective_force_secure=$(sub_get_effective_force_secure "${SUB_FORCE_SECURE}")
 	{
 		read -r effective_hy2_up
 		read -r effective_hy2_dl
@@ -1369,6 +1387,7 @@ sub_try_parse_uri_lines_with_tool(){
 		--mode "${SUB_MODE}" \
 		--pkg-type "${pkg_type}" \
 		--sub-ai "${effective_sub_ai}" \
+		--force-secure "${effective_force_secure}" \
 		--hy2-tfo-switch "${effective_hy2_tfo}" \
 		--hy2-cg-opt "${effective_hy2_cg}" \
 		--log-level "${subtool_log_level}" \
@@ -1428,12 +1447,13 @@ sub_try_parse_uri_lines_with_tool(){
 sub_update_parsed_cache_meta(){
 	local sub_hash="$1"
 	local parsed_file="$2"
-	local meta_file filter_sig effective_sub_ai effective_hy2_up effective_hy2_dl effective_hy2_tfo effective_hy2_cg
+	local meta_file filter_sig effective_sub_ai effective_force_secure effective_hy2_up effective_hy2_dl effective_hy2_tfo effective_hy2_cg
 	local has_ai_sensitive has_hy2_sensitive mapping_sig
 	[ -n "${sub_hash}" ] || return 1
 	meta_file=$(sub_get_parsed_cache_meta_file "${sub_hash}") || return 1
 	filter_sig=$(sub_get_filter_signature)
 	effective_sub_ai=$(sub_get_effective_sub_ai "${SUB_AI}")
+	effective_force_secure=$(sub_get_effective_force_secure "${SUB_FORCE_SECURE}")
 	{
 		read -r effective_hy2_up
 		read -r effective_hy2_dl
@@ -1449,7 +1469,7 @@ sub_update_parsed_cache_meta(){
 		if grep -q '"type":"8"' "${parsed_file}" 2>/dev/null;then
 			has_hy2_sensitive="1"
 		fi
-		if grep -Eq '"type":"(3|4|5|8)"' "${parsed_file}" 2>/dev/null;then
+		if grep -Eq '"type":"(3|4|5|7|8|9)"' "${parsed_file}" 2>/dev/null;then
 			has_ai_sensitive="1"
 		fi
 	fi
@@ -1462,6 +1482,7 @@ sub_update_parsed_cache_meta(){
 	include_keywords=${KEY_WORDS_2_RAW}
 	sub_mode=${SUB_MODE}
 	sub_ai=${effective_sub_ai}
+	force_secure=${effective_force_secure}
 	keep_info_node=${SUB_KEEP_INFO_NODE}
 	hy2_up=${effective_hy2_up}
 	hy2_dl=${effective_hy2_dl}
@@ -1475,9 +1496,9 @@ sub_update_parsed_cache_meta(){
 
 sub_parsed_cache_meta_matches(){
 	local sub_hash="$1"
-	local meta_file cached_schema cached_exclude cached_include cached_sub_mode cached_sub_ai cached_keep_info_node
+	local meta_file cached_schema cached_exclude cached_include cached_sub_mode cached_sub_ai cached_force_secure cached_keep_info_node
 	local cached_hy2_up cached_hy2_dl cached_hy2_tfo cached_hy2_cg cached_mapping_sig has_ai_sensitive has_hy2_sensitive
-	local current_sub_ai current_hy2_up current_hy2_dl current_hy2_tfo current_hy2_cg current_mapping_sig
+	local current_sub_ai current_force_secure current_hy2_up current_hy2_dl current_hy2_tfo current_hy2_cg current_mapping_sig
 	[ -n "${sub_hash}" ] || return 1
 	meta_file=$(sub_get_parsed_cache_meta_file "${sub_hash}") || return 1
 	[ -f "${meta_file}" ] || return 1
@@ -1486,6 +1507,8 @@ sub_parsed_cache_meta_matches(){
 	cached_include=$(sed -n 's/^include_keywords=//p' "${meta_file}" | sed -n '1p')
 	cached_sub_mode=$(sed -n 's/^sub_mode=//p' "${meta_file}" | sed -n '1p')
 	cached_sub_ai=$(sed -n 's/^sub_ai=//p' "${meta_file}" | sed -n '1p')
+	cached_force_secure=$(sed -n 's/^force_secure=//p' "${meta_file}" | sed -n '1p')
+	[ -n "${cached_force_secure}" ] || cached_force_secure="0"
 	cached_keep_info_node=$(sed -n 's/^keep_info_node=//p' "${meta_file}" | sed -n '1p')
 	cached_hy2_up=$(sed -n 's/^hy2_up=//p' "${meta_file}" | sed -n '1p')
 	cached_hy2_dl=$(sed -n 's/^hy2_dl=//p' "${meta_file}" | sed -n '1p')
@@ -1495,6 +1518,7 @@ sub_parsed_cache_meta_matches(){
 	has_ai_sensitive=$(sed -n 's/^has_ai_sensitive=//p' "${meta_file}" | sed -n '1p')
 	has_hy2_sensitive=$(sed -n 's/^has_hy2_sensitive=//p' "${meta_file}" | sed -n '1p')
 	current_sub_ai=$(sub_get_effective_sub_ai "${SUB_AI}")
+	current_force_secure=$(sub_get_effective_force_secure "${SUB_FORCE_SECURE}")
 	{
 		read -r current_hy2_up
 		read -r current_hy2_dl
@@ -1511,6 +1535,7 @@ sub_parsed_cache_meta_matches(){
 	[ "${cached_exclude}" = "${KEY_WORDS_1_RAW}" ] || return 1
 	[ "${cached_include}" = "${KEY_WORDS_2_RAW}" ] || return 1
 	[ "${cached_sub_mode}" = "${SUB_MODE}" ] || return 1
+	[ "${cached_force_secure}" = "${current_force_secure}" ] || return 1
 	[ "${cached_keep_info_node}" = "${SUB_KEEP_INFO_NODE}" ] || return 1
 	[ "${cached_mapping_sig}" = "${current_mapping_sig}" ] || return 1
 	if [ "${has_ai_sensitive}" = "1" ];then
@@ -3933,10 +3958,11 @@ start_node_subscribe(){
 			hy2_dl="$(printf '%s\n' "${profile_line}" | awk -F '\t' '{print $15}')"
 			hy2_tfo_switch="$(printf '%s\n' "${profile_line}" | awk -F '\t' '{print $16}')"
 			hy2_cg_opt="$(printf '%s\n' "${profile_line}" | awk -F '\t' '{print $17}')"
+			force_secure="$(printf '%s\n' "${profile_line}" | awk -F '\t' '{print $18}')"
 			[ -n "${url}" ] || continue
 			let sub_count+=1
 			sub_reset_active_profile_context
-			sub_apply_active_profile_context "${profile_id}" "${profile_name}" "${subscribe_mode}" "${download_policy}" "${ua_mode}" "${ua_preset}" "${ua_custom}" "${exclude_raw}" "${include_raw}" "${allow_insecure}" "${node_log}" "${keep_info_node}" "${hy2_up}" "${hy2_dl}" "${hy2_tfo_switch}" "${hy2_cg_opt}"
+			sub_apply_active_profile_context "${profile_id}" "${profile_name}" "${subscribe_mode}" "${download_policy}" "${ua_mode}" "${ua_preset}" "${ua_custom}" "${exclude_raw}" "${include_raw}" "${allow_insecure}" "${node_log}" "${keep_info_node}" "${hy2_up}" "${hy2_dl}" "${hy2_tfo_switch}" "${hy2_cg_opt}" "${force_secure}"
 			SUB_LAST_ONLINE_GROUP=""
 			SUB_LAST_URL_HASH=""
 			SUB_LAST_DOWNLOAD_ERROR=""
@@ -3944,6 +3970,7 @@ start_node_subscribe(){
 			[ "${online_url_nu}" -gt "1" ] && echo_date "📢开始第【${sub_count}】个订阅配置：【${profile_name}】"
 			[ "${online_url_nu}" -eq "1" ] && echo_date "📢开始同步订阅配置：【${profile_name}】"
 			echo_date "🌎${url}"
+			[ "${SUB_FORCE_SECURE}" = "1" ] && echo_date "🛡️已开启【强制安全】：将强制复写关闭该订阅所有节点的允许不安全选项（注意：强制安全后并不意味着节点一定可用）。"
 			exclude=0
 			get_online_rule_now "${url}"
 			case $? in

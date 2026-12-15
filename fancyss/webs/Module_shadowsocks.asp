@@ -10020,7 +10020,8 @@ function build_subscription_profile_item(profileId, profileJson, stateJson) {
 		exclude: String(((profile.filter || {}).exclude) || profile.exclude || ""),
 		include: String(((profile.filter || {}).include) || profile.include || ""),
 		keep_info_node: true,
-		allow_insecure: (((profile.flags || {}).allow_insecure) === true) || profile.allow_insecure === true,
+		allow_insecure: ((((profile.flags || {}).allow_insecure) === true) || profile.allow_insecure === true) && !((((profile.flags || {}).force_secure) === true) || profile.force_secure === true),
+		force_secure: (((profile.flags || {}).force_secure) === true) || profile.force_secure === true,
 		node_log: true,
 		hy2_up: String(((profile.hy2 || {}).up) || profile.hy2_up || ""),
 		hy2_dl: String(((profile.hy2 || {}).dl) || profile.hy2_dl || ""),
@@ -10644,6 +10645,9 @@ function render_subscription_profiles_cards() {
 		if (item.include) {
 			html += render_subscription_chip("包含", item.include);
 		}
+		if (item.force_secure) {
+			html += render_subscription_chip("安全策略", "强制安全", "ok");
+		}
 		html += '</div>';
 		html += '<div class="submgr-card-actions">';
 		html += '<a class="submgr-card-btn sync' + (enabled ? '' : ' disabled') + '" href="javascript:void(0);" onclick="event.stopPropagation();' + (enabled ? ('sync_subscription_profiles(\'' + htmlEscape(String(item.id || "")) + '\');') : '') + 'return false;">同步</a>';
@@ -10949,7 +10953,8 @@ function build_subscription_profile_editor_defaults(profile) {
 		ua_custom: profile.ua_custom || "",
 		exclude: profile.exclude || "",
 		include: profile.include || "",
-		allow_insecure: profile.allow_insecure === true,
+		allow_insecure: profile.allow_insecure === true && profile.force_secure !== true,
+		force_secure: profile.force_secure === true,
 		hy2_up: profile.hy2_up || "",
 		hy2_dl: profile.hy2_dl || "",
 		hy2_tfo_switch: String(profile.hy2_tfo_switch || "2"),
@@ -10999,6 +11004,13 @@ function toggle_subscription_schedule_fields() {
 	$(".submgr-schedule-minute").toggle(enabled && (type != "4" || intervalUnit != "1"));
 	$(".submgr-schedule-minute-tail").toggle(enabled && !(type == "4" && intervalUnit == "1"));
 }
+function on_submgr_profile_security_flag_change(changed) {
+	if (changed == "force_secure" && $("#submgr_profile_force_secure").prop("checked")) {
+		$("#submgr_profile_allow_insecure").prop("checked", false);
+	} else if (changed == "allow_insecure" && $("#submgr_profile_allow_insecure").prop("checked")) {
+		$("#submgr_profile_force_secure").prop("checked", false);
+	}
+}
 function open_subscription_profile_editor(profileId) {
 	var profile = null;
 	if (profileId && subscribeProfileMap[profileId]) {
@@ -11025,8 +11037,9 @@ function open_subscription_profile_editor(profileId) {
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">排除关键词</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_exclude" value="' + htmlEscape(state.exclude) + '" placeholder="多个关键词用英文逗号分隔"></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">包含关键词</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_include" value="' + htmlEscape(state.include) + '" placeholder="多个关键词用英文逗号分隔"></div></div>';
 	html += '<div class="shunt-editor-row checkbox-row"><div class="shunt-editor-label">附加选项</div><div class="shunt-editor-control">';
-	html += '<label style="margin-right:14px;"><input type="checkbox" id="submgr_profile_allow_insecure"' + (state.allow_insecure ? ' checked' : '') + '> 允许不安全</label>';
-	html += '<div style="margin-top:4px;font-size:11px;line-height:1.5;color:#94a3b8;">仅对 AnyTLS / TUIC 协议生效；因 Xray-core 上游安全策略已移除 allowInsecure，此选项对 VLESS / VMess / Trojan / Hysteria2 不再生效。</div>';
+	html += '<label style="margin-right:16px;"><input type="checkbox" id="submgr_profile_allow_insecure" onchange="on_submgr_profile_security_flag_change(\'allow_insecure\')"' + (state.allow_insecure ? ' checked' : '') + '> 允许不安全</label>';
+	html += '<label style="margin-right:14px;"><input type="checkbox" id="submgr_profile_force_secure" onchange="on_submgr_profile_security_flag_change(\'force_secure\')"' + (state.force_secure ? ' checked' : '') + '> 强制安全</label>';
+	html += '<div style="margin-top:5px;font-size:11px;line-height:1.55;color:#94a3b8;">• <b>允许不安全</b>：仅对 AnyTLS / TUIC 协议生效；因 Xray-core 上游安全策略已移除 allowInsecure，此选项对 VLESS / VMess / Trojan / Hysteria2 不再生效。<br>• <b>强制安全</b>：开启后订阅的节点将强制复写为关闭允许不安全，即使机场节点勾选了允许不安全！注意强制安全后并不意味着该节点就一定可用。</div>';
 	html += '</div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">Hy2 默认</div><div class="shunt-editor-control"><div class="submgr-hy2-inline"><span>上行 <input type="text" id="submgr_profile_hy2_up" value="' + htmlEscape(state.hy2_up) + '"> mbps</span><span>下行 <input type="text" id="submgr_profile_hy2_dl" value="' + htmlEscape(state.hy2_dl) + '"> mbps</span><span>TFO <select id="submgr_profile_hy2_tfo_switch">' + render_subscription_select_options([["0", "强制关闭"], ["1", "强制开启"], ["2", "根据订阅"]], state.hy2_tfo_switch) + '</select></span><span>拥塞 <select id="submgr_profile_hy2_cg_opt">' + render_subscription_select_options(option_hy2_cg && option_hy2_cg.length ? option_hy2_cg : ["bbr", "brutal"], state.hy2_cg_opt) + '</select></span></div></div></div>';
 	html += '<div class="shunt-editor-row checkbox-row"><div class="shunt-editor-label">定时更新</div><div class="shunt-editor-control submgr-schedule-inline"><label><input type="checkbox" id="submgr_profile_schedule_enabled" onchange="toggle_subscription_schedule_fields()"' + (state.schedule_enabled ? ' checked' : '') + '></label><div id="submgr_profile_schedule_fields" class="submgr-schedule-fields"><span>按 <select id="submgr_profile_schedule_type" onchange="toggle_subscription_schedule_fields()">' + render_subscription_select_options([["1", "每天"], ["2", "每周"], ["3", "每月"], ["4", "每隔"], ["5", "自定义"]], state.schedule_type == "0" ? "1" : state.schedule_type) + '</select></span><span class="submgr-schedule-week"><select id="submgr_profile_schedule_week">' + render_subscription_select_options(option_rebw || [["1", "一"], ["2", "二"], ["3", "三"], ["4", "四"], ["5", "五"], ["6", "六"], ["7", "日"]], state.schedule_week) + '</select></span><span class="submgr-schedule-day"><select id="submgr_profile_schedule_day">' + render_subscription_select_options(build_subscription_number_options(1, 31, ""), state.schedule_day) + '</select> 日,</span><span class="submgr-schedule-interval"><select id="submgr_profile_schedule_interval_value">' + render_subscription_select_options(build_subscription_number_options(1, 30, ""), state.schedule_interval_value) + '</select> <select id="submgr_profile_schedule_interval_unit" onchange="toggle_subscription_schedule_fields()">' + render_subscription_select_options(option_rebip || [["1", "分钟"], ["2", "小时"], ["3", "天"]], state.schedule_interval_unit) + '</select></span><span class="submgr-schedule-custom">每天 <input type="text" id="submgr_profile_schedule_custom_hours" value="' + htmlEscape(state.schedule_custom_hours) + '" placeholder="3,8,12" title="填写说明：此处填写0-23之间任意小时；多个小时用英文逗号分隔，如：当天的3点、8点、12点则填入：3,8,12"> 时</span><span class="submgr-schedule-time"><span class="submgr-schedule-time-prefix">在 </span><select id="submgr_profile_schedule_hour">' + render_subscription_select_options(build_subscription_number_options(0, 23, ""), state.schedule_hour) + '</select> 时</span><span class="submgr-schedule-minute"><select id="submgr_profile_schedule_minute">' + render_subscription_select_options(build_subscription_number_options(0, 59, ""), state.schedule_minute) + '</select><span class="submgr-schedule-minute-tail"> 分更新</span></span></div></div></div>';
@@ -11097,7 +11110,8 @@ function get_subscription_profile_editor_payload() {
 		ua_custom: $.trim($("#submgr_profile_ua_custom").val() || ""),
 		exclude: $.trim($("#submgr_profile_exclude").val() || ""),
 		include: $.trim($("#submgr_profile_include").val() || ""),
-		allow_insecure: !!$("#submgr_profile_allow_insecure").prop("checked"),
+		allow_insecure: !!$("#submgr_profile_allow_insecure").prop("checked") && !$("#submgr_profile_force_secure").prop("checked"),
+		force_secure: !!$("#submgr_profile_force_secure").prop("checked"),
 		hy2_up: $.trim($("#submgr_profile_hy2_up").val() || ""),
 		hy2_dl: $.trim($("#submgr_profile_hy2_dl").val() || ""),
 		hy2_tfo_switch: String($("#submgr_profile_hy2_tfo_switch").val() || "2"),
