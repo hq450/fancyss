@@ -7504,7 +7504,7 @@ proxy_rule(){
 	case "${ACTION}" in
 	add)
 		rm -rf /tmp/fancyss_sublink_ips.txt
-		run5 dnsclient -p 53 -t 2 -i 1 @223.5.5.5 ${DOMAIN} 2>/dev/null | grep -E "^IP" | awk '{print $2}' | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}$" >/tmp/fancyss_sublink_ips.txt
+		run5 dnsclient --all -4 -p 53 -t 2 -i 1 @223.5.5.5 "${DOMAIN}" 2>/dev/null | grep -Eo '^([0-9]{1,3}\.){3}[0-9]{1,3}$' >/tmp/fancyss_sublink_ips.txt
 		if [ -f "/tmp/fancyss_sublink_ips.txt" ];then
 			while read SUB_IP
 			do
