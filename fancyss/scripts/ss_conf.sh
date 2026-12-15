@@ -104,71 +104,265 @@ backup_tar_copy_file(){
 	cp -f "${src}" "${dst}"
 }
 
-backup_tar(){
+backup_tar_copy_bin(){
+	local bin_name="$1"
+	local dst_dir="$2"
+	local src="/koolshare/bin/${bin_name}"
+	local link_target=""
+
+	if [ -L "${src}" ]; then
+		link_target=$(readlink "${src}" 2>/dev/null || true)
+		case "${link_target}" in
+		/usr/*|/bin/*|/sbin/*)
+			echo_date "ℹ️检测到 ${bin_name} 复用本机固件内置程序（${link_target}），已跳过打包以免跨固件缺动态库。"
+			return 0
+			;;
+		esac
+	fi
+	if [ ! -f "${src}" ]; then
+		if [ "${bin_name}" = "haveged" ]; then
+			echo_date "ℹ️本机未安装 haveged（系统已有熵源），已跳过。"
+		fi
+		return 0
+	fi
+	cp -f "${src}" "${dst_dir}/${bin_name}"
+}
+
+backup_tar_generate_manifest(){
+	local pkg_dir="$1"
+	local out_file="${pkg_dir}/.size_manifest"
+	local tmp_list="${pkg_dir}/.manifest_files.$$"
+	local tmp_sz="${pkg_dir}/.manifest_sz.$$"
+	local tmp_md5="${pkg_dir}/.manifest_md5.$$"
+	local rc=0
+
+	(
+		cd "${pkg_dir}" || exit 1
+		find install.sh uninstall.sh bin scripts webs res ss -type f 2>/dev/null | sed 's|^\./||' | sort > "${tmp_list}"
+		if [ ! -s "${tmp_list}" ]; then
+			rm -f "${tmp_list}"
+			exit 1
+		fi
+		xargs ls -ln < "${tmp_list}" 2>/dev/null \
+			| awk '/^-/ { sz=$5+0; p=$9; for(i=10;i<=NF;i++) p=p" "$i; print p "\t" sz }' > "${tmp_sz}"
+		xargs md5sum < "${tmp_list}" 2>/dev/null \
+			| awk '{ m=$1; $1=""; sub(/^[ \t]+/, ""); print $0 "\t" m }' > "${tmp_md5}"
+		{
+			printf '# format=1 lzo=0\n'
+			printf '# rel_path\tdst_rel\traw_bytes\tmd5\text4_b\tjffs2_b\tubifs_b\n'
+			awk -F '\t' '
+				NR==FNR { sz[$1] = $2 + 0; next }
+				{
+					rel = $1; md5 = $2
+					if (rel == "res/layer.js") next
+					if (rel == "install.sh") dst = "scripts/ss_install.sh"
+					else if (rel == "uninstall.sh") dst = "scripts/uninstall_shadowsocks.sh"
+					else dst = rel
+					raw = (rel in sz) ? sz[rel] : 0
+					pages = (raw > 0) ? int((raw + 4095) / 4096) : 0
+					ext4_b = pages * 4096
+					jffs2_b = 128 + raw + pages * 68
+					ubifs_b = 240 + raw + pages * 48
+					printf "%s\t%s\t%d\t%s\t%d\t%d\t%d\n", rel, dst, raw, md5, ext4_b, jffs2_b, ubifs_b
+				}
+			' "${tmp_sz}" "${tmp_md5}"
+		} > "${out_file}"
+	) || rc=$?
+	rm -f "${tmp_list}" "${tmp_sz}" "${tmp_md5}"
+	return "${rc}"
+}
+
+backup_tar_write_ready_marker(){
+	local status="$1"
+	local payload="$2"
+	printf '%s|%s\n' "${status}" "${payload}" > /tmp/files/.fancyss_pack_ready.tmp.$$ &&
+		mv -f /tmp/files/.fancyss_pack_ready.tmp.$$ /tmp/files/.fancyss_pack_ready
+}
+
+backup_tar_do(){
+	local pkg_name pkg_arch pkg_type pkg_exta pkg_vers _pkg_name final_name
+	local tmp_avail_kb min_req_kb stage_dir target_dir tmp_tgz
+	local _item="" _src="" _base="" _user_post_cnt=0
+
 	prepare_download_dir
-	echo_date "开始打包..."
-	cd /tmp || return 1
-	rm -rf /tmp/shadowsocks /tmp/shadowsocks.tar.gz
-	mkdir -p /tmp/shadowsocks/bin /tmp/shadowsocks/scripts /tmp/shadowsocks/webs /tmp/shadowsocks/res || return 1
-	echo_date "请等待一会儿..."
-	local pkg_name=$(get_pkg_name)
-	local pkg_arch=$(get_pkg_arch)
-	local pkg_type=$(get_pkg_type)
-	local pkg_exta=$(get_pkg_exta)
-	local pkg_vers=$(dbus get ss_basic_version_local)
-	local _pkg_name=${pkg_name}_${pkg_arch}_${pkg_type}${pkg_exta}
-	local _item=""
-	TARGET_FOLDER=/tmp/shadowsocks
-	backup_tar_copy_file /koolshare/scripts/ss_install.sh ${TARGET_FOLDER}/install.sh
-	backup_tar_copy_file /koolshare/scripts/uninstall_shadowsocks.sh ${TARGET_FOLDER}/uninstall.sh
-	cp -f /koolshare/scripts/ss_* ${TARGET_FOLDER}/scripts/
-	# binary
-	for _item in obfs-local rss-local smartdns dns_cache_mgr \
-		chinadns-ng sponge jq xray xapi-tool geotool sub-tool node-tool \
-		status-tool statusctl webtest-tool webtestctl timeout-zig curl-fancyss dnsclient \
-		sslocal websocketd ipt2socks anytls-zig
-	do
-		backup_tar_copy_file "/koolshare/bin/${_item}" "${TARGET_FOLDER}/bin/"
+	rm -f /tmp/files/.fancyss_pack_ready /tmp/files/.fancyss_pack_ready.tmp.*
+	rm -f /tmp/files/shadowsocks.tar.gz /tmp/files/fancyss_*.tar.gz
+
+	echo_date "开始打包插件（不含 DBus 节点、密码及个人配置）..."
+	pkg_name=$(get_pkg_name)
+	pkg_arch=$(get_pkg_arch)
+	pkg_type=$(get_pkg_type)
+	pkg_exta=$(get_pkg_exta)
+	pkg_vers=$(dbus get ss_basic_version_local)
+	[ -n "${pkg_vers}" ] || pkg_vers=$(cat /koolshare/ss/version 2>/dev/null | tr -d '\r\n')
+	_pkg_name=${pkg_name}_${pkg_arch}_${pkg_type}${pkg_exta}
+	if [ -n "${_pkg_name}" ] && [ -n "${pkg_vers}" ]; then
+		final_name="${_pkg_name}_${pkg_vers}.tar.gz"
+	else
+		final_name="shadowsocks.tar.gz"
+	fi
+
+	# 1. Pre-check /tmp free space (need uncompressed stage + compressed archive)
+	min_req_kb=61440
+	[ "${pkg_type}" = "lite" ] && min_req_kb=46080
+	tmp_avail_kb=$(df -k /tmp 2>/dev/null | awk 'NR==2{print $(NF-2)}' | grep -E '^[0-9]+$' || true)
+	if [ -n "${tmp_avail_kb}" ] && [ "${tmp_avail_kb}" -lt "${min_req_kb}" ]; then
+		echo_date "❌打包取消：/tmp 剩余空间不足（当前约 $((tmp_avail_kb / 1024))MB，至少需要 $((min_req_kb / 1024))MB）。"
+		backup_tar_write_ready_marker "ERR" "tmp_space_low"
+		return 1
+	fi
+
+	stage_dir="/tmp/fancyss_pack_stage.$$"
+	target_dir="${stage_dir}/shadowsocks"
+	tmp_tgz="/tmp/files/.shadowsocks.tar.gz.tmp.$$"
+	rm -rf "${stage_dir}" "${tmp_tgz}"
+	if ! mkdir -p "${target_dir}/bin" "${target_dir}/scripts" "${target_dir}/webs" "${target_dir}/res" \
+		"${target_dir}/ss/rules" "${target_dir}/ss/postscripts"; then
+		echo_date "❌创建打包临时目录失败！"
+		rm -rf "${stage_dir}"
+		backup_tar_write_ready_marker "ERR" "mkdir_failed"
+		return 1
+	fi
+
+	echo_date "正在收集插件文件（版本：${_pkg_name} ${pkg_vers}）..."
+	# 2. Top-level install/uninstall scripts
+	if [ ! -f "/koolshare/scripts/ss_install.sh" ]; then
+		echo_date "❌未找到 /koolshare/scripts/ss_install.sh，无法生成有效安装包！"
+		rm -rf "${stage_dir}"
+		backup_tar_write_ready_marker "ERR" "missing_install_sh"
+		return 1
+	fi
+	backup_tar_copy_file /koolshare/scripts/ss_install.sh "${target_dir}/install.sh"
+	backup_tar_copy_file /koolshare/scripts/uninstall_shadowsocks.sh "${target_dir}/uninstall.sh"
+
+	# 3. Runtime scripts (exclude duplicate ss_install.sh, internal sslinks_login.sh, and temp/bak files)
+	for _src in /koolshare/scripts/ss_*; do
+		[ -f "${_src}" ] || continue
+		_base="${_src##*/}"
+		case "${_base}" in
+		ss_install.sh|sslinks_login.sh|*.bak|*.tmp|*.log|*~)
+			continue
+			;;
+		esac
+		cp -f "${_src}" "${target_dir}/scripts/${_base}" || {
+			echo_date "❌复制脚本失败：${_base}"
+			rm -rf "${stage_dir}"
+			backup_tar_write_ready_marker "ERR" "copy_scripts_failed"
+			return 1
+		}
 	done
-	if [ "${pkg_type}" != "lite" ];then
-		for _item in dohclient dohclient-cache v2ray haveged naive tuic-client hysteria2
-		do
-			backup_tar_copy_file "/koolshare/bin/${_item}" "${TARGET_FOLDER}/bin/"
+
+	# 4. Binaries (exact full/lite manifest, skipping firmware-builtin symlinks)
+	for _item in anytls-zig chinadns-ng curl-fancyss dns_cache_mgr dnsclient geotool \
+		ipt2socks jq node-tool obfs-local rss-local smartdns sponge status-tool \
+		statusctl sub-tool timeout-zig websocketd webtest-tool webtestctl xapi-tool xray
+	do
+		backup_tar_copy_bin "${_item}" "${target_dir}/bin" || {
+			echo_date "❌复制二进制失败：${_item}"
+			rm -rf "${stage_dir}"
+			backup_tar_write_ready_marker "ERR" "copy_bin_failed"
+			return 1
+		}
+	done
+	if [ "${pkg_type}" != "lite" ]; then
+		for _item in haveged naive tuic-client; do
+			backup_tar_copy_bin "${_item}" "${target_dir}/bin" || {
+				echo_date "❌复制 Full 版二进制失败：${_item}"
+				rm -rf "${stage_dir}"
+				backup_tar_write_ready_marker "ERR" "copy_bin_failed"
+				return 1
+			}
 		done
 	fi
-	cp -f /koolshare/webs/Module_shadowsocks*.asp ${TARGET_FOLDER}/webs/
-	# others
+
+	# 5. Web UI & static resources
+	cp -f /koolshare/webs/Module_shadowsocks*.asp "${target_dir}/webs/" || {
+		echo_date "❌复制 Web 页面失败！"
+		rm -rf "${stage_dir}"
+		backup_tar_write_ready_marker "ERR" "copy_webs_failed"
+		return 1
+	}
 	for _item in arrow-down.gif arrow-top.gif arrow-up.gif accountadd.png \
 		accountdelete.png accountedit.png edit.png icon-shadowsocks.png \
 		qrcode.png speed.png speed_blue.png ss-menu.js ss-admin.js ss-xdrive.js \
 		dns_servers.json.js shunt_manifest.json.js tablednd.js qrcode.js fancyss.css flag-emoji.css
 	do
-		backup_tar_copy_file "/koolshare/res/${_item}" "${TARGET_FOLDER}/res/"
+		backup_tar_copy_file "/koolshare/res/${_item}" "${target_dir}/res/"
 	done
-	if [ -f "/koolshare/res/layer.js" ];then
-		backup_tar_copy_file "/koolshare/res/layer.js" "${TARGET_FOLDER}/res/"
-	elif [ -f "/koolshare/res/layer/layer.js" ];then
-		backup_tar_copy_file "/koolshare/res/layer/layer.js" "${TARGET_FOLDER}/res/"
+	if [ -f "/koolshare/res/layer.js" ]; then
+		backup_tar_copy_file "/koolshare/res/layer.js" "${target_dir}/res/"
+	elif [ -f "/koolshare/res/layer/layer.js" ]; then
+		backup_tar_copy_file "/koolshare/res/layer/layer.js" "${target_dir}/res/"
 	fi
-	cp -r /koolshare/ss ${TARGET_FOLDER}/
-	rm -rf ${TARGET_FOLDER}/ss/*.json
-	rm -rf ${TARGET_FOLDER}/ss/*.conf
-	rm -rf ${TARGET_FOLDER}/ss/*.yaml
-	# arch
-	echo ${pkg_arch} > ${TARGET_FOLDER}/.valid
-	if ! tar -czv -f /tmp/shadowsocks.tar.gz shadowsocks/;then
-		echo_date "打包归档失败！"
-		rm -rf ${TARGET_FOLDER} /tmp/shadowsocks.tar.gz
+
+	# 6. Clean /koolshare/ss assets only (explicitly exclude runtime configs, .installed_sizes & custom postscripts)
+	backup_tar_copy_file /koolshare/ss/ssconfig.sh "${target_dir}/ss/"
+	backup_tar_copy_file /koolshare/ss/version "${target_dir}/ss/"
+	backup_tar_copy_file /koolshare/ss/websocket "${target_dir}/ss/"
+	for _item in airport-profile.json dnsmasq.postconf node-tool.conf; do
+		backup_tar_copy_file "/koolshare/ss/rules/${_item}" "${target_dir}/ss/rules/"
+	done
+	if [ -d "/koolshare/ss/rules_ng2" ]; then
+		cp -rf /koolshare/ss/rules_ng2 "${target_dir}/ss/" || {
+			echo_date "❌复制规则文件失败！"
+			rm -rf "${stage_dir}"
+			backup_tar_write_ready_marker "ERR" "copy_rules_failed"
+			return 1
+		}
+	fi
+	backup_tar_copy_file /koolshare/ss/postscripts/change_my_name.sh "${target_dir}/ss/postscripts/"
+	if [ -d "/koolshare/ss/postscripts" ]; then
+		for _src in /koolshare/ss/postscripts/*; do
+			[ -e "${_src}" ] || continue
+			_base="${_src##*/}"
+			[ "${_base}" = "change_my_name.sh" ] && continue
+			_user_post_cnt=$((_user_post_cnt + 1))
+		done
+		if [ "${_user_post_cnt}" -gt 0 ]; then
+			echo_date "🔒已自动跳过 ${_user_post_cnt} 个用户自定义 postscripts 脚本，避免泄露个人配置。"
+		fi
+	fi
+
+	# 7. Arch tag & size/md5 manifest for accurate incremental install.sh
+	echo "${pkg_arch}" > "${target_dir}/.valid"
+	if backup_tar_generate_manifest "${target_dir}"; then
+		echo_date "ℹ️已生成安装包校验清单（.size_manifest）。"
+	else
+		echo_date "⚠️生成 .size_manifest 失败，安装包将回退为常规覆盖安装模式。"
+		rm -f "${target_dir}/.size_manifest"
+	fi
+
+	# 8. Create archive atomically
+	echo_date "正在压缩归档，请稍候..."
+	if ! (cd "${stage_dir}" && tar -czv -f "${tmp_tgz}" shadowsocks/); then
+		echo_date "❌打包归档失败！请检查 /tmp 剩余空间后重试。"
+		rm -rf "${stage_dir}" "${tmp_tgz}"
+		backup_tar_write_ready_marker "ERR" "tar_failed"
 		return 1
 	fi
-	rm -rf ${TARGET_FOLDER}
-	mv -f /tmp/shadowsocks.tar.gz /tmp/files/
-
-	if [ -n "${_pkg_name}" -a -n "${pkg_vers}" ];then
-		echo_date "打包文件名：${_pkg_name}_${pkg_vers}.tar.gz"
-		ln -sf /tmp/files/shadowsocks.tar.gz /tmp/files/${_pkg_name}_${pkg_vers}.tar.gz
+	rm -rf "${stage_dir}"
+	if ! mv -f "${tmp_tgz}" /tmp/files/shadowsocks.tar.gz; then
+		echo_date "❌保存安装包失败！"
+		rm -f "${tmp_tgz}"
+		backup_tar_write_ready_marker "ERR" "mv_failed"
+		return 1
 	fi
-	echo_date "打包完毕！"
+
+	if [ "${final_name}" != "shadowsocks.tar.gz" ]; then
+		ln -sf /tmp/files/shadowsocks.tar.gz "/tmp/files/${final_name}"
+	fi
+	local final_size=""
+	final_size=$(ls -lh /tmp/files/shadowsocks.tar.gz 2>/dev/null | awk '{print $5}')
+	echo_date "打包文件名：${final_name}（体积：${final_size:-未知}）"
+	echo_date "🔒已确认脱敏：打包产物仅含插件程序与基础规则，不含 DBus 节点、密码、订阅链接及运行态配置。"
+	echo_date "打包完毕！正在触发浏览器下载..."
+	backup_tar_write_ready_marker "OK" "${final_name}"
+	return 0
+}
+
+backup_tar(){
+	prepare_download_dir
+	with_download_job_lock "fancyss_pack_plugin" backup_tar_do
 }
 
 list_ss_clearable_keys(){
@@ -488,12 +682,20 @@ case $act in
 	fi
 	;;
 2)
-	true > ${LOG_FILE}
-	backup_tar >> ${LOG_FILE}
-	sleep 1
-	http_response "$1"
-	sleep 2	
-	echo XU6J03M6 >> ${LOG_FILE}
+	if [ "${ws_flag}" == "0" ];then
+		if [ ! -d "/tmp/fancyss_pack_plugin.lock" ]; then
+			rm -f /tmp/files/.fancyss_pack_ready
+			true > "${LOG_FILE}"
+		fi
+		http_response "$1"
+		backup_tar >> ${LOG_FILE} 2>&1
+		ret=$?
+		[ "${ret}" != "2" ] && echo XU6J03M6 >> ${LOG_FILE}
+	else
+		backup_tar 2>&1 | tee -a ${LOG_FILE}
+		ret=$?
+		[ "${ret}" != "2" ] && echo XU6J03M6 | tee -a ${LOG_FILE}
+	fi
 	;;
 3)
 	true > ${LOG_FILE}

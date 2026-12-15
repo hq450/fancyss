@@ -19737,6 +19737,61 @@ function save_row(action) {
 		}
 	});
 }
+function poll_plugin_pack_ready(retry, cb) {
+	var maxRetry = 240;
+	var retryDelay = 800;
+	var xhr = new XMLHttpRequest();
+	xhr.open("GET", "_root/files/.fancyss_pack_ready?_probe=" + new Date().getTime(), true);
+	xhr.onload = function() {
+		if (xhr.status >= 200 && xhr.status < 300) {
+			var text = $.trim(String(xhr.responseText || ""));
+			if (text.indexOf("OK|") === 0) {
+				var fileName = $.trim(text.slice(3)) || (pkg_name + "_" + db_ss["ss_basic_version_local"] + ".tar.gz");
+				prepared_route_files[2] = false;
+				direct_download_file("_root/files/" + fileName, fileName);
+				if (typeof cb === "function") {
+					cb(true);
+				}
+				return;
+			}
+			if (text.indexOf("ERR|") === 0) {
+				prepared_route_files[2] = false;
+				E("ok_button").style.display = "";
+				if (typeof cb === "function") {
+					cb(false);
+				}
+				return;
+			}
+		}
+		if (retry >= maxRetry) {
+			prepared_route_files[2] = false;
+			E("log_content3").value += (E("log_content3").value ? "\n" : "") + "等待插件打包超时，请检查日志后重试。";
+			E("log_content3").scrollTop = E("log_content3").scrollHeight;
+			E("ok_button").style.display = "";
+			if (typeof cb === "function") {
+				cb(false);
+			}
+			return;
+		}
+		setTimeout(function() {
+			poll_plugin_pack_ready(retry + 1, cb);
+		}, retryDelay);
+	};
+	xhr.onerror = function() {
+		if (retry >= maxRetry) {
+			prepared_route_files[2] = false;
+			E("ok_button").style.display = "";
+			if (typeof cb === "function") {
+				cb(false);
+			}
+			return;
+		}
+		setTimeout(function() {
+			poll_plugin_pack_ready(retry + 1, cb);
+		}, retryDelay);
+	};
+	xhr.send();
+}
 function download_route_file(arg, cb) {
 	var routeMeta = get_route_file_meta(arg);
 	if (routeMeta) {
@@ -19785,7 +19840,21 @@ function download_route_file(arg, cb) {
 	}
 	var dbus_tmp={};
 	if(arg == 2){
+		if (prepared_route_files[2] === "pending") {
+			E("log_content3").value += (E("log_content3").value ? "\n" : "") + "已有插件打包任务正在进行，请等待当前打包完成。";
+			E("log_content3").scrollTop = E("log_content3").scrollHeight;
+			if (typeof cb === "function") {
+				cb(false);
+			}
+			return;
+		}
+		prepared_route_files[2] = "pending";
 		db_ss["ss_basic_action"] = "11";
+		_responseLen = 0;
+		noChange = 0;
+		x = 5;
+		E("log_content3").value = "";
+		E("ok_button").style.display = "none";
 		showSSLoadingBar();
 		setTimeout(get_realtime_log, 600);
 	}
@@ -19804,15 +19873,9 @@ function download_route_file(arg, cb) {
 		success: function(response){
 			if(response.result == id){
 				if(arg == 2){
-					var b = document.createElement('A')
-					b.href = "_root/files/" + pkg_name + "_" + db_ss["ss_basic_version_local"] + ".tar.gz"
-					b.download = pkg_name + "_" + db_ss["ss_basic_version_local"] + ".tar.gz"
-					document.body.appendChild(b);
-					b.click();
-					document.body.removeChild(b);
-					if (typeof cb === "function") {
-						cb(true);
-					}
+					setTimeout(function() {
+						poll_plugin_pack_ready(0, cb);
+					}, 800);
 				}
 				else if(arg == 6){
 					var b = document.createElement('A')
@@ -19858,12 +19921,22 @@ function download_route_file(arg, cb) {
 						cb(true);
 					}
 				}
-			}
-			else if (typeof cb === "function") {
-				cb(false);
+			} else {
+				if (arg == 2) {
+					prepared_route_files[2] = false;
+					E("ok_button").style.display = "";
+				}
+				if (typeof cb === "function") {
+					cb(false);
+				}
 			}
 		},
 		error: function() {
+			if (arg == 2) {
+				prepared_route_files[2] = false;
+				E("log_content3").value += (E("log_content3").value ? "\n" : "") + "发起插件打包请求失败，请重试。";
+				E("ok_button").style.display = "";
+			}
 			if (typeof cb === "function") {
 				cb(false);
 			}
