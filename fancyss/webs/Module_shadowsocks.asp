@@ -137,6 +137,15 @@
 .shunt-chip-value{font-weight:600;}
 .shunt-chip.muted{background:rgba(255,255,255,0.04);color:#a5bdd5;border-color:transparent;}
 .shunt-chip.custom{background:rgba(242,153,74,0.14);color:#ffd1b5;border-color:rgba(242,153,74,0.18);}
+a.shunt-chip.shunt-chip-link{text-decoration:none;cursor:pointer;border-color:rgba(96,165,250,0.22);background:rgba(59,130,246,0.08);color:#bfdbfe !important;}
+a.shunt-chip.shunt-chip-link:hover{background:rgba(59,130,246,0.18);border-color:rgba(96,165,250,0.52);color:#e0f2fe !important;transform:translateY(-1px);}
+a.shunt-chip.shunt-chip-link .shunt-chip-value{color:#7dd3fc !important;}
+a.shunt-chip.shunt-chip-link:hover .shunt-chip-value{text-decoration:underline;color:#bae6fd !important;}
+.shunt-chip-link-arrow{font-size:10px;opacity:0.78;margin-left:-2px;}
+.shunt-chip.shunt-chip-multi{border-color:rgba(96,165,250,0.22);background:rgba(59,130,246,0.08);color:#bfdbfe;}
+.shunt-chip-sublinks{display:inline-flex;align-items:center;gap:4px;margin-left:1px;font-size:10px;opacity:0.92;}
+.shunt-chip-sublinks a{color:#7dd3fc !important;text-decoration:none;font-family:Menlo,Monaco,Consolas,monospace;font-weight:600;}
+.shunt-chip-sublinks a:hover{color:#bae6fd !important;text-decoration:underline;}
 .shunt-chip.shunt-latency-chip{background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.06);box-shadow:none;}
 .shunt-chip.shunt-latency-chip .shunt-chip-label{color:#9fb0c1 !important;}
 .shunt-chip.shunt-latency-chip .shunt-chip-value{font-weight:700;letter-spacing:0.15px;}
@@ -7235,6 +7244,8 @@ function get_shunt_rule_meta(rule) {
 		count: 0,
 		siteCount: 0,
 		ipCount: 0,
+		siteAssets: [],
+		ipAssets: [],
 		kind: rule && rule.source == "custom" ? "自定义规则" : "内置规则"
 	};
 	if (rule && rule.source == "custom") {
@@ -7256,6 +7267,9 @@ function get_shunt_rule_meta(rule) {
 	meta.description = preset && preset.description ? preset.description : "预置域名合集";
 	if (preset && preset.customPreset) {
 		meta.kind = "定制规则";
+	} else if (preset) {
+		meta.siteAssets = isArray(preset.site_assets) ? preset.site_assets.slice(0) : [];
+		meta.ipAssets = isArray(preset.ip_assets) ? preset.ip_assets.slice(0) : [];
 	}
 	return meta;
 }
@@ -7495,10 +7509,10 @@ function render_shunt_rule_editor_preview(sourceValue, targetId, remarkValue, cu
 		html += render_shunt_metric_chip("规则数", meta.count + " 条", "muted");
 	}
 	if (Number(meta.siteCount || 0) > 0) {
-		html += render_shunt_metric_chip("域名规则", meta.siteCount + " 条", "muted");
+		html += render_shunt_asset_metric_chip("域名规则", meta.siteCount, "site", meta.siteAssets);
 	}
 	if (Number(meta.ipCount || 0) > 0) {
-		html += render_shunt_metric_chip("IP/CIDR", meta.ipCount + " 条", "muted");
+		html += render_shunt_asset_metric_chip("IP/CIDR", meta.ipCount, "ip", meta.ipAssets);
 	}
 	html += '</div>';
 	html += '</div>';
@@ -8043,6 +8057,36 @@ function render_shunt_metric_chip(label, value, extraClass) {
 		return "";
 	}
 	return '<span class="shunt-chip' + (extraClass ? (' ' + extraClass) : '') + '"><span class="shunt-chip-label">' + htmlEscape(label) + '</span><span class="shunt-chip-value">' + htmlEscape(value) + '</span></span>';
+}
+function get_shunt_rule_github_url(assetType, assetName) {
+	var dir = assetType == "ip" ? "ip" : "site";
+	return "https://github.com/hq450/fancyss/blob/3.0/rules_ng2/" + dir + "/" + encodeURIComponent(String(assetName || "")) + ".txt";
+}
+function render_shunt_asset_metric_chip(label, count, assetType, assets) {
+	var num = Number(count || 0);
+	if (num <= 0) {
+		return "";
+	}
+	var valueText = num + " 条";
+	var list = isArray(assets) ? assets.filter(function(item) { return !!String(item || ""); }) : [];
+	if (!list.length) {
+		return render_shunt_metric_chip(label, valueText, "muted");
+	}
+	var dir = assetType == "ip" ? "ip" : "site";
+	if (list.length == 1) {
+		var asset = String(list[0]);
+		var url = get_shunt_rule_github_url(dir, asset);
+		var title = "点击查看 GitHub 规则原文件：rules_ng2/" + dir + "/" + asset + ".txt";
+		return '<a class="shunt-chip shunt-chip-link muted" href="' + url + '" target="_blank" rel="noopener noreferrer" title="' + htmlEscape(title) + '"><span class="shunt-chip-label">' + htmlEscape(label) + '</span><span class="shunt-chip-value">' + htmlEscape(valueText) + '</span><span class="shunt-chip-link-arrow">↗</span></a>';
+	}
+	var sublinks = [];
+	for (var i = 0; i < list.length; i++) {
+		var aName = String(list[i]);
+		var aUrl = get_shunt_rule_github_url(dir, aName);
+		var aTitle = "点击查看 GitHub 规则原文件：rules_ng2/" + dir + "/" + aName + ".txt";
+		sublinks.push('<a href="' + aUrl + '" target="_blank" rel="noopener noreferrer" title="' + htmlEscape(aTitle) + '">' + htmlEscape(aName) + '↗</a>');
+	}
+	return '<span class="shunt-chip shunt-chip-multi muted"><span class="shunt-chip-label">' + htmlEscape(label) + '</span><span class="shunt-chip-value">' + htmlEscape(valueText) + '</span><span class="shunt-chip-sublinks">(' + sublinks.join(" / ") + ')</span></span>';
 }
 function render_shunt_latency_chip(nodeId, chipId) {
 	if (!nodeId || is_shunt_direct_target(nodeId) || is_shunt_reject_target(nodeId)) {
