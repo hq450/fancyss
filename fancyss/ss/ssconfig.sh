@@ -6226,6 +6226,15 @@ start_tuic(){
 	fi
 	run_bg "$@"
 	detect_running_status tuic-client
+	# tuic-client 2.x eager 模式需先完成 QUIC/TLS 初始化再绑定 23456，
+	# 慢速机型上非致命等待端口就绪（最长 10s），避免紧随其后的出口 IP 自检误报。
+	local tuic_wait=0
+	while [ "${tuic_wait}" -lt 50 ]; do
+		fss_named_listener tcp 23456 tuic-client >/dev/null 2>&1 && break
+		[ -n "$(pidof tuic-client 2>/dev/null)" ] || break
+		usleep 200000
+		tuic_wait=$((tuic_wait + 1))
+	done
 }
 
 anytls_hostport() {
