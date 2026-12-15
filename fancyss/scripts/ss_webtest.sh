@@ -5140,7 +5140,7 @@ test_11_nv(){
 			continue
 		fi
 		wt_write_pid_hook_scripts "${start_script}" "${stop_script}" "${pid_file}" "\"${TMP2}/wt-naive\" \"${config_file}\"" || continue
-		wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "${start_script}" "${stop_script}" "${socks5_port}" "5000" || continue
+		wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "${start_script}" "${stop_script}" "${socks5_port}" "8000" || continue
 	done < "${file_path}"
 	[ -s "${targets_file}" ] || return 0
 	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
@@ -5215,7 +5215,7 @@ test_12_tc(){
 			launch_cmd="env SSL_CERT_FILE=\"${ca_file}\" ${launch_cmd}"
 		fi
 		wt_write_pid_hook_scripts "${start_script}" "${stop_script}" "${pid_file}" "${launch_cmd}" || continue
-		wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "${start_script}" "${stop_script}" "${socks5_port}" "5000" || continue
+		wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "${start_script}" "${stop_script}" "${socks5_port}" "10000" || continue
 	done < "${file_path}"
 	[ -s "${targets_file}" ] || return 0
 	wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
