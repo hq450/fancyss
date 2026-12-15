@@ -1297,6 +1297,7 @@ domain:alexa.com
 domain:alexanderstreet.com
 domain:alfa.me
 domain:alfabank.ru
+domain:alfabank.sale
 domain:alfabank.st
 domain:alfadirect.ru
 domain:alfera.com.hk
@@ -21222,6 +21223,7 @@ domain:t-msedge.net
 domain:t-ofp.ru
 domain:t-pulse.ru
 domain:t-splines.com
+domain:t-static-wv.ru
 domain:t-static.ru
 domain:t-stekovka.ru
 domain:t-tech.dev
@@ -21331,6 +21333,7 @@ domain:taylorandfrancis.com
 domain:taylorfrancis.com
 domain:tb-esim.ru
 domain:tb.pro
+domain:tb.ru
 domain:tbank-online.com
 domain:tbank.ru
 domain:tbcollege.org
@@ -21844,6 +21847,7 @@ domain:timesofindia.indiatimes.com
 domain:timestalks.com
 domain:timeweb.cloud
 domain:timeweb.com
+domain:timeweb.org
 domain:timeweb.tech
 domain:timewebcloud.kz
 domain:timi1.me
@@ -22303,11 +22307,14 @@ domain:tvunetworks.com
 domain:tw-blog.com
 domain:tw.jiepang.com
 domain:tw01.org
+domain:tw1.ru
+domain:tw1.su
 domain:tw985.com
 domain:twapperkeeper.com
 domain:twaud.io
 domain:twavking.com
 domain:twblogger.com
+domain:twc1.net
 domain:twca.com.tw
 domain:twcomix.com
 domain:twcstorage.ru
@@ -22550,6 +22557,7 @@ domain:uncyclopedia.hk
 domain:uncyclopedia.tw
 domain:underhentai.net
 domain:underwoodammo.com
+domain:undetectable.ai
 domain:unext-info.jp
 domain:unext.co.jp
 domain:unext.jp
@@ -23876,6 +23884,7 @@ domain:websdr.org
 domain:webshare.io
 domain:website-files.com
 domain:website.new
+domain:webtm.ru
 domain:webtoons.com
 domain:webtoonscorp.com
 domain:webtype.com
@@ -25360,6 +25369,7 @@ domain:youtrack.cloud
 domain:youtrannytube.com
 domain:youtu.be
 domain:youtube
+domain:youtube-3rd-party.com
 domain:youtube-nocookie.com
 domain:youtube.ae
 domain:youtube.al
