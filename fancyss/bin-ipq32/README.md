@@ -18,7 +18,6 @@ haproxy:         ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), stati
 haveged:         ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, stripped
 httping:         ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, stripped
 ipt2socks:       ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, stripped
-isutf8:          ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-musl-aarch64.so.1, stripped
 jq:              ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, stripped
 kcptun:          ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, corrupted section header size
 naive:           ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, corrupted section header size

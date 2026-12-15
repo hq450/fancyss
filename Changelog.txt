@@ -12,6 +12,7 @@ fancyss Changelog
   核心工具、协议与打包优化
    - add	全平台 `Full` / `Lite` 统一内置自研轻量级 `timeout-zig` 工具（全架构原生未加壳），彻底移除旧版 BusyBox 探活与 shell 模拟超时回退逻辑，提升跨机型命令超时控制稳定性。
    - perf	使用纯 Zig（零 libc、全静态、strip、免 UPX 加壳，体积约 12.9~14.6 KB）重写内置 `dnsclient` 工具并接入全平台统一构建（二进制名保持 `dnsclient`），替换原有跨平台碎片化的 glibc / musl / uClibc / 32 位兼容版并新增 `--all` / `@[::1]` 支持，同时修复代理订阅更新中 `proxy_rule` 解析旧版 `^IP` 输出格式失效的遗留问题。
+   - refactor	深度精简 `ss_node_subscribe.sh`（8,913 → 5,783 行，净减 3,130 行）与 `ss_local_import.sh`：离线链接导入全面切换至 `sub-tool`，彻底移除已被 `sub-tool` / `node-tool` 全覆盖的旧版 shell/jq 回退分支、废弃 Schema 1 兼容分支及未启用的 `sub-get` 钩子，并全平台移除 `isutf8` 二进制与引用（升级时继续保护既有共享 `/koolshare/bin/isutf8`）。
    - fix	修复 TUF-AX3000 等较慢 ARMv7 机型下 TUIC / Naïve 节点测速因冷启动偏慢误报失败，以及 TUIC 启用瞬间出口 IP 自检误报的问题。
    - chore	清理 `qca` 平台残留未使用的旧版 `sslocal` 二进制以缩减包体积；独立轻量客户端 `shadow-tls-zig` 仅归档至分发目录供进阶用户按需使用（插件主体暂不内置）。
 
