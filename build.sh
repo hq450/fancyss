@@ -518,6 +518,10 @@ gen_folder(){
 		sed -i 's/config\.json\.js/config_lite\.json\.js/g' ./shadowsocks/res/ss-menu.js
 	fi
 
+	# Auto-stamp cache-busting query version for static data scripts
+	sed -i "s|shunt_manifest\.json\.js\(?v=[^\"']*\)\?|shunt_manifest.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
+	sed -i "s|dns_servers\.json\.js\(?v=[^\"']*\)\?|dns_servers.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
+
 	if [ "${release_type}" == "release" ];then
 		# 移除注释
 		# remove match words: //fancyss-full //fancyss-full_1 //fancyss-full_2

@@ -1553,8 +1553,8 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=3"></script>
 <script src="/res/ss-admin.js?v=10"></script>
 <script src="/res/ss-xdrive.js?v=8"></script>
-<script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js"></script>
-<script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js"></script>
+<script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.8"></script>
+<script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.6.8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/tablednd.js"></script>
 <script>
@@ -7309,22 +7309,39 @@ function get_shunt_preset_policy(sourceValue) {
 	var preset = shuntPresetMap[String(sourceValue)] || null;
 	return normalize_shunt_action(preset && preset.policy ? preset.policy : "proxy");
 }
-function get_shunt_preset_group(item) {
-	var id = String((item && item.id) || "");
-	var policy = normalize_shunt_action(item && item.policy ? item.policy : "proxy");
-	if (item && item.customPreset) {
+var SHUNT_RULE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "基础与直连规则", "定制规则"];
+var RULE_SITE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "基础与直连规则", "系统内部规则"];
+var RULE_SITE_INTERNAL_ORDER = ["block-list", "rotlist", "private", "cdn-test"];
+var RULE_SITE_BASIC_DIRECT_ORDER = ["gfw", "proxy", "chnlist", "cn", "google-cn", "apple-cn", "microsoft-cn", "games-cn"];
+var RULE_SITE_MEDIA_SET = {
+	"media": true, "youtube": true, "netflix": true, "disney": true, "max": true,
+	"primevideo": true, "appletv": true, "spotify": true, "tiktok": true,
+	"bilibili": true, "bahamut": true, "games": true, "pubg": true
+};
+var RULE_SITE_TOOLS_SET = {
+	"networktest": true, "connectivity-check": true, "trackerslist": true
+};
+function get_rule_category_group(id, policy, isCustom) {
+	var key = String(id || "");
+	if (isCustom) {
 		return "定制规则";
 	}
-	if (policy == "direct") {
-		return "直连推荐";
+	if (RULE_SITE_INTERNAL_ORDER.indexOf(key) !== -1) {
+		return "系统内部规则";
 	}
-	if (id == "networktest" || id == "connectivity-check" || id == "trackerslist") {
+	if (RULE_SITE_BASIC_DIRECT_ORDER.indexOf(key) !== -1 || normalize_shunt_action(policy || "proxy") == "direct") {
+		return "基础与直连规则";
+	}
+	if (RULE_SITE_TOOLS_SET[key]) {
 		return "网络与工具";
 	}
-	if (id == "media" || id == "youtube" || id == "netflix" || id == "disney" || id == "max" || id == "primevideo" || id == "appletv" || id == "spotify" || id == "tiktok" || id == "bilibili" || id == "bahamut" || id == "games" || id == "pubg") {
+	if (RULE_SITE_MEDIA_SET[key]) {
 		return "流媒体与娱乐";
 	}
 	return "代理与平台";
+}
+function get_shunt_preset_group(item) {
+	return get_rule_category_group(item && item.id, item && item.policy, !!(item && item.customPreset));
 }
 function get_shunt_preset_icon(item) {
 	var id = String((item && item.id) || "");
@@ -7772,21 +7789,40 @@ function render_shunt_target_select(selectedId, includeEmpty, elementId, extraAt
 }
 function render_shunt_source_select(selectedValue, elementId, includeCustom, extraAttr, customLabel) {
 	var manifest = shuntPresetManifestState && shuntPresetManifestState.length ? shuntPresetManifestState : ((typeof SHUNT_PRESET_MANIFEST != "undefined" && isArray(SHUNT_PRESET_MANIFEST)) ? SHUNT_PRESET_MANIFEST : []);
-	var html = "";
-	var currentGroup = "";
+	var buckets = {};
+	var extraGroups = [];
 	for (var i = 0; i < manifest.length; i++) {
 		var item = manifest[i];
+		if (!item || !item.id) continue;
 		var group = get_shunt_preset_group(item);
-		if (group != currentGroup) {
-			if (currentGroup) {
-				html += '</optgroup>';
+		if (!buckets[group]) {
+			buckets[group] = [];
+			if (SHUNT_RULE_GROUP_ORDER.indexOf(group) === -1) {
+				extraGroups.push(group);
 			}
-			currentGroup = group;
-			html += '<optgroup label="' + htmlEscape(group) + '">';
 		}
-		html += '<option value="' + item.id + '"' + (String(item.id) == String(selectedValue || "") ? ' selected' : '') + '>' + htmlEscape(get_shunt_preset_icon(item) + " " + item.label) + '</option>';
+		buckets[group].push(item);
 	}
-	if (currentGroup) {
+	if (buckets["基础与直连规则"] && buckets["基础与直连规则"].length > 1) {
+		buckets["基础与直连规则"].sort(function(a, b) {
+			var ia = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(String(a.id || ""));
+			var ib = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(String(b.id || ""));
+			if (ia === -1) ia = 999;
+			if (ib === -1) ib = 999;
+			return ia - ib;
+		});
+	}
+	var orderedGroups = SHUNT_RULE_GROUP_ORDER.concat(extraGroups);
+	var html = "";
+	for (var g = 0; g < orderedGroups.length; g++) {
+		var groupName = orderedGroups[g];
+		var list = buckets[groupName];
+		if (!list || !list.length) continue;
+		html += '<optgroup label="' + htmlEscape(groupName + "（" + list.length + "）") + '">';
+		for (var j = 0; j < list.length; j++) {
+			var entry = list[j];
+			html += '<option value="' + entry.id + '"' + (String(entry.id) == String(selectedValue || "") ? ' selected' : '') + '>' + htmlEscape(get_shunt_preset_icon(entry) + " " + entry.label) + '</option>';
+		}
 		html += '</optgroup>';
 	}
 	if (includeCustom !== false) {
@@ -20138,15 +20174,42 @@ function build_rules_detail_site_html(rules, keyword) {
 		var label = (RULE_SITE_LABELS[k] || "").toLowerCase();
 		return k.toLowerCase().indexOf(q) !== -1 || label.indexOf(q) !== -1;
 	}
-	var coreKeys = [];
-	var coreSet = {};
-	RULE_SITE_CORE_ORDER.forEach(function(k) {
-		coreSet[k] = true;
-		if (siteMap[k] && matchKey(k)) coreKeys.push(k);
-	});
-	var extraKeys = keys.filter(function(k) {
-		return !coreSet[k] && matchKey(k);
-	}).sort();
+	var manifestOrder = {};
+	var manifest = (typeof SHUNT_PRESET_MANIFEST != "undefined" && isArray(SHUNT_PRESET_MANIFEST)) ? SHUNT_PRESET_MANIFEST : [];
+	for (var mi = 0; mi < manifest.length; mi++) {
+		if (manifest[mi] && manifest[mi].id) {
+			manifestOrder[String(manifest[mi].id)] = mi;
+		}
+	}
+	if (typeof manifestOrder["chnlist"] == "number") {
+		manifestOrder["cn"] = manifestOrder["chnlist"];
+	}
+	var buckets = {};
+	for (var ki = 0; ki < keys.length; ki++) {
+		var k = keys[ki];
+		if (!matchKey(k)) continue;
+		var g = get_rule_category_group(k, "", false);
+		if (!buckets[g]) buckets[g] = [];
+		buckets[g].push(k);
+	}
+	function sortGroupKeys(groupName, list) {
+		return list.sort(function(a, b) {
+			if (groupName == "系统内部规则") {
+				var ia = RULE_SITE_INTERNAL_ORDER.indexOf(a);
+				var ib = RULE_SITE_INTERNAL_ORDER.indexOf(b);
+				return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+			}
+			if (groupName == "基础与直连规则") {
+				var ba = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(a);
+				var bb = RULE_SITE_BASIC_DIRECT_ORDER.indexOf(b);
+				return (ba === -1 ? 999 : ba) - (bb === -1 ? 999 : bb);
+			}
+			var ma = typeof manifestOrder[a] == "number" ? manifestOrder[a] : 9999;
+			var mb = typeof manifestOrder[b] == "number" ? manifestOrder[b] : 9999;
+			if (ma !== mb) return ma - mb;
+			return a < b ? -1 : (a > b ? 1 : 0);
+		});
+	}
 	function renderGrid(list) {
 		var html = '<div class="rules-detail-grid">';
 		for (var i = 0; i < list.length; i++) {
@@ -20165,11 +20228,15 @@ function build_rules_detail_site_html(rules, keyword) {
 		return html;
 	}
 	var out = "";
-	if (coreKeys.length) {
-		out += '<div class="rules-detail-section-title">基础与系统规则（' + coreKeys.length + '）</div>' + renderGrid(coreKeys);
-	}
-	if (extraKeys.length) {
-		out += '<div class="rules-detail-section-title">分流与服务分类（' + extraKeys.length + '）</div>' + renderGrid(extraKeys);
+	for (var gi = 0; gi < RULE_SITE_GROUP_ORDER.length; gi++) {
+		var gName = RULE_SITE_GROUP_ORDER[gi];
+		var gList = buckets[gName];
+		if (!gList || !gList.length) continue;
+		sortGroupKeys(gName, gList);
+		var titleSuffix = gName == "系统内部规则"
+			? ('（' + gList.length + '，供插件全局策略内部使用，不纳入节点分流预设）')
+			: ('（' + gList.length + '）');
+		out += '<div class="rules-detail-section-title">' + htmlEscape(gName) + titleSuffix + '</div>' + renderGrid(gList);
 	}
 	if (!out) {
 		out = '<div class="rules-detail-empty">未找到匹配的域名规则分类</div>';
