@@ -112,7 +112,6 @@ SUB_SOURCE_SCOPE=""
 SUB_PAYLOAD_KIND=""
 SUB_DOWNLOAD_FILENAME=""
 NODE_TOOL_CONF_FILE="/koolshare/ss/rules/node-tool.conf"
-SCHEMA2_REFERENCE_NOTICE_FILE="${DIR}/reference_notice.jsonl"
 SUB_TOOL_DIFF_FILE_CURRENT=""
 SUB_TOOL_DIFF_SUMMARY_FILE_CURRENT=""
 SUB_TOOL_PARSE_SUMMARY_FILE_CURRENT=""
@@ -932,162 +931,20 @@ sub_airport_profile_get_node_domain_dns_value(){
 	' "${FSS_AIRPORT_PROFILE_FILE}" 2>/dev/null | sed -n '1p'
 }
 
-sub_extract_clash_dns_section_lines(){
-	local file_path="$1"
-	local target_key="${2:-nameserver}"
-	[ -f "${file_path}" ] || return 1
-	awk -v target_key="${target_key}" '
-		function ltrim(s){ sub(/^[ \t]+/, "", s); return s }
-		function rtrim(s){ sub(/[ \t]+$/, "", s); return s }
-		function trim(s){ s = ltrim(s); s = rtrim(s); return s }
-		function emit(v){
-			v = trim(v)
-			gsub(/^["'\'']+|["'\'']+$/, "", v)
-			if (v != "") print v
-		}
-		{
-			line = $0
-			sub(/\r$/, "", line)
-			if (line ~ /^[[:space:]]*#/) next
-			pos = match(line, /[^ ]/)
-			if (pos == 0) next
-			indent = pos - 1
-			trimmed = trim(line)
-
-			if (state == "" && trimmed == "dns:") {
-				state = "dns"
-				dns_indent = indent
-				next
-			}
-			if (state == "dns" && indent <= dns_indent && trimmed != "dns:") {
-				state = ""
-			}
-			if (state == "section" && indent <= dns_indent) {
-				state = ""
-			}
-			if (state == "") next
-
-			if (state == "section") {
-				if (indent < sec_indent || (indent == sec_indent && trimmed !~ /^-[[:space:]]*/)) {
-					state = "dns"
-				} else if (trimmed ~ /^-[[:space:]]*/) {
-					item = trimmed
-					sub(/^-[[:space:]]*/, "", item)
-					emit(item)
-					next
-				}
-			}
-
-			if (state == "dns") {
-				if (index(trimmed, target_key ":") == 1) {
-					rest = trim(substr(trimmed, length(target_key) + 2))
-					if (rest ~ /^\[.*\]$/) {
-						inline = substr(rest, 2, length(rest) - 2)
-						n = split(inline, arr, /,/)
-						for (i = 1; i <= n; i++) emit(arr[i])
-						next
-					}
-					if (rest == "") {
-						state = "section"
-						sec_indent = indent
-						next
-					}
-				}
-				next
-			}
-		}
-	' "${file_path}" 2>/dev/null
-}
-
-sub_extract_clash_nameserver_lines(){
-	sub_extract_clash_dns_section_lines "$1" "nameserver"
-}
-
-sub_filter_private_airport_dns_urls(){
-	awk '
-		BEGIN {
-			pub["223.5.5.5"]=1; pub["223.6.6.6"]=1
-			pub["119.29.29.29"]=1; pub["119.28.28.28"]=1
-			pub["114.114.114.114"]=1; pub["114.114.115.115"]=1
-			pub["180.76.76.76"]=1; pub["180.184.1.1"]=1; pub["180.184.2.2"]=1
-			pub["1.2.4.8"]=1; pub["210.2.4.8"]=1
-			pub["1.1.1.1"]=1; pub["1.0.0.1"]=1
-			pub["8.8.8.8"]=1; pub["8.8.4.4"]=1
-			pub["9.9.9.9"]=1; pub["149.112.112.112"]=1
-			pub["208.67.222.222"]=1; pub["208.67.220.220"]=1
-			pub["dns.alidns.com"]=1; pub["alidns.com"]=1
-			pub["doh.pub"]=1; pub["dns.pub"]=1; pub["dot.pub"]=1; pub["sm2.doh.pub"]=1
-			pub["dns.google"]=1; pub["dns.google.com"]=1
-			pub["cloudflare-dns.com"]=1; pub["one.one.one.one"]=1; pub["dns.cloudflare.com"]=1
-			pub["dns.quad9.net"]=1; pub["doh.360.cn"]=1; pub["dns.opendns.com"]=1
-			pub["dns.adguard.com"]=1; pub["dns.adguard-dns.com"]=1; pub["dns.nextdns.io"]=1
-		}
-		{
-			raw = $0
-			gsub(/^[[:space:]]+|[[:space:]]+$/, "", raw)
-			gsub(/^["'\'']+|["'\'']+$/, "", raw)
-			if (raw == "" || raw ~ /[[:space:]]/) next
-			# Strip Clash interface/policy fragments like #DIRECT or #PROXY
-			sub(/#.*$/, "", raw)
-			low = tolower(raw)
-			if (low == "system" || low ~ /^dhcp:\/\// || low ~ /^rcode:\/\//) next
-
-			proto = "udp"
-			def_port = 53
-			rest = raw
-			if (low ~ /^https:\/\//) { proto = "https"; def_port = 443; rest = substr(raw, 9) }
-			else if (low ~ /^quic:\/\//) { proto = "quic"; def_port = 853; rest = substr(raw, 8) }
-			else if (low ~ /^tls:\/\//) { proto = "tls"; def_port = 853; rest = substr(raw, 7) }
-			else if (low ~ /^tcp:\/\//) { proto = "tcp"; def_port = 53; rest = substr(raw, 7) }
-			else if (low ~ /^udp:\/\//) { proto = "udp"; def_port = 53; rest = substr(raw, 7) }
-			else if (low !~ /^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?$/) { next }
-
-			authority = rest
-			path = ""
-			slash = index(rest, "/")
-			if (slash > 0) {
-				authority = substr(rest, 1, slash - 1)
-				path = substr(rest, slash)
-			}
-			host = authority
-			port = def_port
-			if (host ~ /^\[.*\]:[0-9]+$/) {
-				sub(/^\[/, "", host)
-				idx = index(host, "]:")
-				port = substr(host, idx + 2) + 0
-				host = substr(host, 1, idx - 1)
-			} else if (host ~ /^[^:]+:[0-9]+$/) {
-				idx = index(host, ":")
-				port = substr(host, idx + 1) + 0
-				host = substr(host, 1, idx - 1)
-			}
-			host_low = tolower(host)
-			sub(/\.$/, "", host_low)
-			if (host_low == "" || host_low == "127.0.0.1" || host_low == "localhost") next
-
-			# Well-known public DNS on standard port & standard path -> skip
-			is_pub = (host_low in pub)
-			has_custom_port = (port != def_port)
-			has_token_path = (path != "" && path != "/" && path != "/dns-query" && path != "/resolve")
-			if (is_pub && !has_custom_port && !has_token_path) next
-
-			if (!seen[raw]++) print raw
-		}
-	'
-}
-
 sub_extract_airport_dns_urls_to_file(){
 	local payload_file="$1"
 	local extractor="$2"
 	local output_file="$3"
+	local sub_tool=""
 	[ -f "${payload_file}" ] || return 1
 	[ -n "${output_file}" ] || return 1
+	sub_tool="$(pick_sub_tool 2>/dev/null)" || return 1
 	case "${extractor}" in
 	clash.nameserver)
-		sub_extract_clash_nameserver_lines "${payload_file}" | sed '/^$/d' | sort -u > "${output_file}"
+		"${sub_tool}" extract-dns --input "${payload_file}" --key nameserver --private-only 0 --output "${output_file}" >/dev/null 2>&1 || return 1
 		;;
 	clash.proxy-server-nameserver)
-		sub_extract_clash_dns_section_lines "${payload_file}" "proxy-server-nameserver" | sub_filter_private_airport_dns_urls | sed '/^$/d' | sort -u > "${output_file}"
+		"${sub_tool}" extract-dns --input "${payload_file}" --key proxy-server-nameserver --private-only 1 --output "${output_file}" >/dev/null 2>&1 || return 1
 		;;
 	*)
 		rm -f "${output_file}"
@@ -1455,34 +1312,14 @@ sub_filter_xray_retired_nodes(){
 	local keep_file="${src_file}.xray_ok.$$"
 	local skip_file="${src_file}.xray_skip.$$"
 	local warn_file="${src_file}.xray_warn.$$"
-	local skip_cnt=0 warn_cnt=0 shown=0 xver="" nname="" nreason="" jq_bin=""
+	local skip_cnt=0 warn_cnt=0 shown=0 xver="" nname="" nreason="" sub_tool=""
 
 	[ -f "${src_file}" ] && [ -s "${src_file}" ] || return 0
-	[ -n "${FSS_XRAY_RETIRED_JQ:-}" ] || return 0
-	jq_bin="$(fss_pick_jq_bin 2>/dev/null)" || jq_bin="jq"
-	# Single jq pass over JSONL:
-	# - hard_retired_reason -> SKIP (do not write)
-	# - allow_insecure_flag_reason (Trojan / Hy2 / TLS allowInsecure=1) -> KEEP & WARN (write and mark as config_err)
-	"${jq_bin}" -rc "${FSS_XRAY_RETIRED_JQ}"'
-		hard_retired_reason as $hr
-		| allow_insecure_flag_reason as $wr
-		| ((.name // ._id // "未命名节点") | tostring | gsub("[\r\n\t]+"; " ")) as $nm
-		| if $hr != "" then
-			"SKIP\t" + $nm + "\t" + $hr
-		  elif $wr != "" then
-			("WARN\t" + $nm + "\t" + $wr),
-			("KEEP\t" + tojson)
-		  else
-			"KEEP\t" + tojson
-		  end
-	' "${src_file}" 2>/dev/null | awk -F '\t' -v kf="${keep_file}" -v sf="${skip_file}" -v wf="${warn_file}" '
-		$1 == "KEEP" { print substr($0, 6) > kf; next }
-		$1 == "SKIP" { print $2 "\t" $3 > sf; next }
-		$1 == "WARN" { print $2 "\t" $3 > wf; next }
-	' || {
+	sub_tool="$(pick_sub_tool 2>/dev/null)" || return 0
+	if ! "${sub_tool}" filter-xray-retired --input "${src_file}" --output "${keep_file}" --skip-output "${skip_file}" --warn-output "${warn_file}" >/dev/null 2>&1; then
 		rm -f "${keep_file}" "${skip_file}" "${warn_file}"
 		return 0
-	}
+	fi
 	[ -s "${skip_file}" ] || [ -s "${warn_file}" ] || {
 		rm -f "${keep_file}" "${skip_file}" "${warn_file}"
 		return 0
@@ -2442,12 +2279,6 @@ sub_get_node_snapshot_plain(){
 	fss_node_json_snapshot_tsv "${node_json}"
 }
 
-sub_node_exists_in_order(){
-	local node_id="$1"
-	[ -z "${node_id}" ] && return 1
-	sub_list_node_ids | grep -Fxq "${node_id}"
-}
-
 sub_capture_active_nodes(){
 	local current_snapshot=""
 	local failover_snapshot=""
@@ -2463,30 +2294,6 @@ sub_capture_active_nodes(){
 	${failover_snapshot}
 	EOF
 	[ -n "${FAILOVER_NODE_IDENTITY}" ] || FAILOVER_NODE_IDENTITY=$(sub_get_node_identity_plain "${FAILOVER_NODE}")
-}
-
-sub_find_node_id_in_file(){
-	local file="$1"
-	local name="$2"
-	local type="$3"
-	local server="$4"
-	local port="$5"
-	[ -f "${file}" ] || return 1
-	jq -r \
-		--arg name "${name}" \
-		--arg type "${type}" \
-		--arg server "${server}" \
-		--arg port "${port}" \
-	'select((.name // "") == $name and (.type // "") == $type and ((.server // .hy2_server // "") == $server) and ((.port // .hy2_port // "") == $port)) | ._id // empty' \
-		"${file}" 2>/dev/null | sed -n '1p'
-}
-
-sub_find_node_id_by_identity_in_file(){
-	local file="$1"
-	local identity="$2"
-	[ -f "${file}" ] || return 1
-	[ -n "${identity}" ] || return 1
-	jq -r --arg identity "${identity}" 'select((._identity // "") == $identity) | ._id // empty' "${file}" 2>/dev/null | sed -n '1p'
 }
 
 sub_export_local_node_json(){
@@ -3000,178 +2807,6 @@ sub_log_nodes_file_change_reason(){
 	fi
 }
 
-sub_reference_notice_reset(){
-	: > "${SCHEMA2_REFERENCE_NOTICE_FILE}"
-}
-
-sub_reference_notice_add(){
-	local ref_type="$1"
-	local title="$2"
-	local message="$3"
-	local old_id="$4"
-	local new_id="$5"
-	local reason="$6"
-	local level="$7"
-	local payload=""
-
-	[ -n "${ref_type}${title}${message}" ] || return 0
-	[ -n "${level}" ] || level="warn"
-	payload=$(jq -cn \
-		--arg type "${ref_type}" \
-		--arg title "${title}" \
-		--arg message "${message}" \
-		--arg old_id "${old_id}" \
-		--arg new_id "${new_id}" \
-		--arg reason "${reason}" \
-		--arg level "${level}" \
-		'{
-			type: $type,
-			title: $title,
-			message: $message,
-			old_id: $old_id,
-			new_id: $new_id,
-			reason: $reason,
-			level: $level
-		}' 2>/dev/null)
-	[ -n "${payload}" ] || return 0
-	printf '%s\n' "${payload}" >> "${SCHEMA2_REFERENCE_NOTICE_FILE}"
-}
-
-sub_parse_shunt_rule_fields(){
-	local rule_json="$1"
-	[ -n "${rule_json}" ] || return 0
-	printf '%s' "${rule_json}" | jq -r '
-		def text($v):
-			if $v == null then
-				""
-			elif ($v | type) == "string" then
-				$v
-			else
-				($v | tostring)
-			end;
-		[
-			(text(.target_node_id) | @base64),
-			(text(.target_node_identity) | @base64),
-			(text(.id) | @base64),
-			(text(.remark) | @base64),
-			(text(.preset) | @base64)
-		] | join("\u001f")
-	' 2>/dev/null
-}
-
-sub_reference_notice_commit(){
-	local payload=""
-	[ -s "${SCHEMA2_REFERENCE_NOTICE_FILE}" ] || {
-		fss_clear_reference_notice
-		return 0
-	}
-	payload=$(jq -sc --arg ts "$(fss_now_ts_ms)" '{version:"1", ts:$ts, items:.}' "${SCHEMA2_REFERENCE_NOTICE_FILE}" 2>/dev/null)
-	[ -n "${payload}" ] || {
-		fss_clear_reference_notice
-		return 0
-	}
-	fss_set_reference_notice_json "${payload}"
-}
-
-sub_collect_runtime_reference_notice_after_rewrite(){
-	local input_file="$1"
-	local matched_current=""
-	local matched_failover=""
-	local restored_current=""
-	local restored_failover=""
-	local restored_current_name=""
-	local restored_failover_name=""
-
-	[ -f "${input_file}" ] || return 0
-	if [ -n "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] && [ -f "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ];then
-		restored_current="$(awk -F '\t' '$1 == "current" {print $4; exit}' "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" 2>/dev/null)"
-		restored_failover="$(awk -F '\t' '$1 == "failover" {print $4; exit}' "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" 2>/dev/null)"
-		if [ -n "${CURR_NODE}" ] && [ -n "${restored_current}" ] && [ "${restored_current}" != "${CURR_NODE}" ];then
-			restored_current_name="$(sub_get_node_field_plain "${restored_current}" name)"
-			sub_reference_notice_add \
-				"current" \
-				"运行节点已调整" \
-				"原运行节点【${CURR_NODE_NAME:-ID ${CURR_NODE}}】已无法恢复，系统已切换到【${restored_current_name:-ID ${restored_current}}】。请确认当前运行节点。" \
-				"${CURR_NODE}" \
-				"${restored_current}" \
-				"fallback"
-		fi
-		if [ -n "${FAILOVER_NODE}" ];then
-			if [ -n "${restored_failover}" ] && [ "${restored_failover}" != "${FAILOVER_NODE}" ];then
-				restored_failover_name="$(sub_get_node_field_plain "${restored_failover}" name)"
-				sub_reference_notice_add \
-					"failover" \
-					"故障转移节点已调整" \
-					"原故障转移节点【${FAILOVER_NODE_NAME:-ID ${FAILOVER_NODE}}】已无法恢复，系统已改为【${restored_failover_name:-ID ${restored_failover}}】。请确认故障转移配置。" \
-					"${FAILOVER_NODE}" \
-					"${restored_failover}" \
-					"fallback"
-			elif [ -z "${restored_failover}" ];then
-				sub_reference_notice_add \
-					"failover" \
-					"故障转移节点已失效" \
-					"原故障转移节点【${FAILOVER_NODE_NAME:-ID ${FAILOVER_NODE}}】已无法恢复，当前已清空故障转移目标，请重新选择。" \
-					"${FAILOVER_NODE}" \
-					"" \
-					"missing"
-			fi
-		fi
-		return 0
-	fi
-	if sub_node_exists_in_order "${CURR_NODE}";then
-		if [ -z "${FAILOVER_NODE}" ] || sub_node_exists_in_order "${FAILOVER_NODE}";then
-			return 0
-		fi
-	fi
-
-	restored_current="$(fss_get_current_node_id 2>/dev/null)"
-	restored_failover="$(fss_get_failover_node_id 2>/dev/null)"
-
-	if [ -n "${CURR_NODE}" ];then
-		matched_current="$(sub_find_node_id_by_identity_in_file "${input_file}" "${CURR_NODE_IDENTITY}")"
-		if [ -z "${matched_current}" ];then
-			matched_current="$(sub_find_node_id_in_file "${input_file}" "${CURR_NODE_NAME}" "${CURR_NODE_TYPE}" "${CURR_NODE_SERVER}" "${CURR_NODE_PORT}")"
-		fi
-		if [ -z "${matched_current}" ] && [ -n "${restored_current}" ] && [ "${restored_current}" != "${CURR_NODE}" ];then
-			restored_current_name="$(sub_get_node_field_plain "${restored_current}" name)"
-			sub_reference_notice_add \
-				"current" \
-				"运行节点已调整" \
-				"原运行节点【${CURR_NODE_NAME:-ID ${CURR_NODE}}】已无法恢复，系统已切换到【${restored_current_name:-ID ${restored_current}}】。请确认当前运行节点。" \
-				"${CURR_NODE}" \
-				"${restored_current}" \
-				"fallback"
-		fi
-	fi
-
-	if [ -n "${FAILOVER_NODE}" ];then
-		matched_failover="$(sub_find_node_id_by_identity_in_file "${input_file}" "${FAILOVER_NODE_IDENTITY}")"
-		if [ -z "${matched_failover}" ];then
-			matched_failover="$(sub_find_node_id_in_file "${input_file}" "${FAILOVER_NODE_NAME}" "${FAILOVER_NODE_TYPE}" "${FAILOVER_NODE_SERVER}" "${FAILOVER_NODE_PORT}")"
-		fi
-		if [ -z "${matched_failover}" ];then
-			if [ -n "${restored_failover}" ] && [ "${restored_failover}" != "${FAILOVER_NODE}" ];then
-				restored_failover_name="$(sub_get_node_field_plain "${restored_failover}" name)"
-				sub_reference_notice_add \
-					"failover" \
-					"故障转移节点已调整" \
-					"原故障转移节点【${FAILOVER_NODE_NAME:-ID ${FAILOVER_NODE}}】已无法恢复，系统已改为【${restored_failover_name:-ID ${restored_failover}}】。请确认故障转移配置。" \
-					"${FAILOVER_NODE}" \
-					"${restored_failover}" \
-					"fallback"
-			else
-				sub_reference_notice_add \
-					"failover" \
-					"故障转移节点已失效" \
-					"原故障转移节点【${FAILOVER_NODE_NAME:-ID ${FAILOVER_NODE}}】已无法恢复，当前已清空故障转移目标，请重新选择。" \
-					"${FAILOVER_NODE}" \
-					"" \
-					"missing"
-			fi
-		fi
-	fi
-}
-
 sub_node_tool_plan_current_changed(){
 	[ -n "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] || return 1
 	[ -f "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] || return 1
@@ -3258,7 +2893,9 @@ sub_should_refresh_runtime_caches(){
 
 sub_run_reference_postwrite_steps(){
 	local input_file="$1"
-	local step_start=""
+	local step_start="" node_tool="" sync_out=""
+	local tag="" f1="" f2="" f3="" f4="" f5=""
+	local changed_default=0 changed_rules=0 synced_identities=0 unresolved=0
 
 	if [ "${SUB_FAST_APPEND_USED}" = "1" ];then
 		echo_date "🧭本次为快速追加写入，跳过运行节点/分流引用改写。"
@@ -3271,10 +2908,39 @@ sub_run_reference_postwrite_steps(){
 
 	echo_date "🧭开始同步运行节点/分流引用；分流规则较多时此步骤可能需要数秒..."
 	step_start=$(sub_now_epoch)
-	sub_reference_notice_reset
-	sub_apply_shunt_reference_rewrite
-	sub_collect_runtime_reference_notice_after_rewrite "${input_file}"
-	sub_reference_notice_commit
+	node_tool="$(pick_node_tool 2>/dev/null)" || {
+		echo_date "⚠️错误：未找到 node-tool 二进制文件，跳过引用同步。"
+		return 1
+	}
+	sync_out="${DIR}/sync_refs.out.$$"
+	set -- sync-refs --format shell
+	[ -n "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] && [ -f "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] && set -- "$@" --plan "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}"
+	[ -n "${CURR_NODE}" ] && set -- "$@" --old-current-id "${CURR_NODE}"
+	[ -n "${CURR_NODE_NAME}" ] && set -- "$@" --old-current-name "${CURR_NODE_NAME}"
+	[ -n "${FAILOVER_NODE}" ] && set -- "$@" --old-failover-id "${FAILOVER_NODE}"
+	[ -n "${FAILOVER_NODE_NAME}" ] && set -- "$@" --old-failover-name "${FAILOVER_NODE_NAME}"
+	if "${node_tool}" "$@" > "${sync_out}" 2>/dev/null; then
+		while IFS="$(printf '\t')" read -r tag f1 f2 f3 f4 f5
+		do
+			case "${tag}" in
+			unresolved_rule)
+				echo_date "🧭分流规则保持原值：【${f1}】未能解析新目标节点。"
+				;;
+			summary)
+				changed_default="${f1:-0}"
+				changed_rules="${f2:-0}"
+				synced_identities="${f3:-0}"
+				unresolved="${f4:-0}"
+				if [ "${changed_default}" -gt 0 ] || [ "${changed_rules}" -gt 0 ] || [ "${synced_identities}" -gt 0 ] || [ "${unresolved}" -gt 0 ]; then
+					echo_date "🧭分流引用已同步：兜底调整 ${changed_default} 项，规则调整 ${changed_rules} 项，补全 identity ${synced_identities} 项，未解析 ${unresolved} 项。"
+				fi
+				;;
+			esac
+		done < "${sync_out}"
+	else
+		echo_date "⚠️node-tool 同步运行节点/分流引用失败。"
+	fi
+	rm -f "${sync_out}" >/dev/null 2>&1
 	echo_date "🧭运行节点/分流引用同步完成，用时 $(sub_elapsed_text "${step_start}")。"
 }
 
@@ -3300,214 +2966,6 @@ sub_refresh_runtime_dns_after_airport_special_change(){
 	else
 		fss_refresh_node_direct_cache >/dev/null 2>&1 || true
 	fi
-}
-
-sub_resolve_reference_from_plan(){
-	local current_id="$1"
-	local current_identity="$2"
-	local line=""
-	[ -n "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] || return 1
-	[ -f "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] || return 1
-	if [ -n "${current_identity}" ];then
-		line=$(awk -F '\t' -v identity="${current_identity}" '$1 == "map" && $4 == identity {print $5 "\t" $6; exit}' "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" 2>/dev/null)
-	fi
-	if [ -z "${line}" ] && [ -n "${current_id}" ];then
-		line=$(awk -F '\t' -v node_id="${current_id}" '$1 == "map" && $3 == node_id {print $5 "\t" $6; exit}' "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" 2>/dev/null)
-	fi
-	[ -n "${line}" ] || return 1
-	printf '%s' "${line}"
-	return 0
-}
-
-sub_resolve_reference_new_id(){
-	local current_id="$1"
-	local current_identity="$2"
-	local mapped=""
-	local mapped_identity=""
-	local plan_result=""
-
-	SUB_REFERENCE_RESOLVED_IDENTITY=""
-	plan_result="$(sub_resolve_reference_from_plan "${current_id}" "${current_identity}" 2>/dev/null)" || plan_result=""
-	if [ -n "${plan_result}" ];then
-		mapped="$(printf '%s' "${plan_result}" | awk -F '\t' '{print $1}')"
-		mapped_identity="$(printf '%s' "${plan_result}" | awk -F '\t' '{print $2}')"
-		if [ -n "${mapped}" ];then
-			SUB_REFERENCE_RESOLVED_IDENTITY="${mapped_identity}"
-			printf '%s' "${mapped}"
-			return 0
-		fi
-	fi
-	if [ -n "${current_identity}" ];then
-		mapped="$(fss_find_node_id_by_identity "${current_identity}" 2>/dev/null)"
-		if [ -n "${mapped}" ];then
-			SUB_REFERENCE_RESOLVED_IDENTITY="$(fss_get_node_identity_by_id "${mapped}" 2>/dev/null)"
-			printf '%s' "${mapped}"
-			return 0
-		fi
-	fi
-	if [ -n "${current_id}" ] && fss_node_id_exists "${current_id}" 2>/dev/null;then
-		SUB_REFERENCE_RESOLVED_IDENTITY="$(fss_get_node_identity_by_id "${current_id}" 2>/dev/null)"
-		printf '%s' "${current_id}"
-		return 0
-	fi
-	return 1
-}
-
-sub_apply_shunt_reference_rewrite(){
-	local default_target=""
-	local default_identity=""
-	local mapped_target=""
-	local mapped_identity=""
-	local changed_default=0
-	local changed_rules=0
-	local synced_identities=0
-	local unresolved=0
-	local rules_b64=""
-	local rules_json=""
-	local line=""
-	local new_line=""
-	local target_id=""
-	local target_identity=""
-	local rule_id=""
-	local remark=""
-	local preset=""
-	local label=""
-	local sep="$(printf '\037')"
-	local rules_file="${DIR}/shunt_apply_rules.$$"
-	local updated_rules_file="${DIR}/shunt_apply_rules_new.$$"
-	local new_json=""
-	local rule_fields=""
-	local target_id_b64=""
-	local target_identity_b64=""
-	local rule_id_b64=""
-	local remark_b64=""
-	local preset_b64=""
-	local desired_target=""
-	local desired_identity=""
-	local target_changed="0"
-	local identity_changed="0"
-
-	default_target="$(dbus get ss_basic_shunt_default_node)"
-	default_identity="$(dbus get ss_basic_shunt_default_node_identity)"
-	case "${default_target}" in
-	DIRECT|REJECT)
-		if [ -n "${default_identity}" ];then
-			dbus set ss_basic_shunt_default_node_identity=""
-			changed_default=$((changed_default + 1))
-		fi
-		;;
-	"")
-		:
-		;;
-	*)
-		mapped_target="$(sub_resolve_reference_new_id "${default_target}" "${default_identity}" 2>/dev/null)"
-		if [ -n "${mapped_target}" ];then
-			mapped_identity="${SUB_REFERENCE_RESOLVED_IDENTITY}"
-			[ -n "${mapped_identity}" ] || mapped_identity="$(fss_get_node_identity_by_id "${mapped_target}" 2>/dev/null)"
-			if [ "${mapped_target}" != "${default_target}" ];then
-				dbus set ss_basic_shunt_default_node="${mapped_target}"
-				changed_default=$((changed_default + 1))
-			fi
-			if [ -n "${mapped_identity}" ] && [ "${mapped_identity}" != "${default_identity}" ];then
-				dbus set ss_basic_shunt_default_node_identity="${mapped_identity}"
-				synced_identities=$((synced_identities + 1))
-			fi
-		elif [ -n "${default_target}${default_identity}" ];then
-			sub_reference_notice_add \
-				"shunt_default" \
-				"分流兜底节点已失效" \
-				"节点分流的兜底目标节点已无法恢复，请进入节点分流页面重新选择兜底节点。" \
-				"${default_target}" \
-				"" \
-				"missing"
-			unresolved=$((unresolved + 1))
-		fi
-		;;
-	esac
-
-	rules_b64="$(dbus get ss_basic_shunt_rules)"
-	[ -n "${rules_b64}" ] || {
-		[ "${changed_default}" -gt 0 -o "${synced_identities}" -gt 0 -o "${unresolved}" -gt 0 ] && echo_date "🧭分流引用已同步：兜底调整 ${changed_default} 项，规则调整 ${changed_rules} 项，补全 identity ${synced_identities} 项，未解析 ${unresolved} 项。"
-		return 0
-	}
-	rules_json=$(printf '%s' "${rules_b64}" | base64 -d 2>/dev/null) || return 0
-	printf '%s' "${rules_json}" | jq -c '.[]?' 2>/dev/null > "${rules_file}" || {
-		rm -f "${rules_file}" "${updated_rules_file}"
-		return 0
-	}
-	: > "${updated_rules_file}"
-	while IFS= read -r line
-	do
-		[ -n "${line}" ] || continue
-		new_line="${line}"
-		rule_fields="$(sub_parse_shunt_rule_fields "${line}")" || rule_fields=""
-		IFS="${sep}" read -r target_id_b64 target_identity_b64 rule_id_b64 remark_b64 preset_b64 <<-EOF
-		${rule_fields}
-		EOF
-		target_id=""
-		target_identity=""
-		rule_id=""
-		remark=""
-		preset=""
-		[ -n "${target_id_b64}" ] && target_id="$(fss_b64_decode "${target_id_b64}")"
-		[ -n "${target_identity_b64}" ] && target_identity="$(fss_b64_decode "${target_identity_b64}")"
-		[ -n "${rule_id_b64}" ] && rule_id="$(fss_b64_decode "${rule_id_b64}")"
-		[ -n "${remark_b64}" ] && remark="$(fss_b64_decode "${remark_b64}")"
-		[ -n "${preset_b64}" ] && preset="$(fss_b64_decode "${preset_b64}")"
-		label="${remark}"
-		[ -n "${label}" ] || label="${preset}"
-		[ -n "${label}" ] || label="${rule_id}"
-		desired_target="${target_id}"
-		desired_identity="${target_identity}"
-		target_changed="0"
-		identity_changed="0"
-		case "${target_id}" in
-		DIRECT|REJECT)
-			if [ -n "${target_identity}" ];then
-				desired_identity=""
-				identity_changed="1"
-			fi
-			;;
-		*)
-			mapped_target="$(sub_resolve_reference_new_id "${target_id}" "${target_identity}" 2>/dev/null)"
-			if [ -n "${mapped_target}" ];then
-				mapped_identity="${SUB_REFERENCE_RESOLVED_IDENTITY}"
-				[ -n "${mapped_identity}" ] || mapped_identity="$(fss_get_node_identity_by_id "${mapped_target}" 2>/dev/null)"
-				if [ "${mapped_target}" != "${target_id}" ];then
-					desired_target="${mapped_target}"
-					target_changed="1"
-				fi
-				if [ -n "${mapped_identity}" ] && [ "${mapped_identity}" != "${target_identity}" ];then
-					desired_identity="${mapped_identity}"
-					identity_changed="1"
-				fi
-			elif [ -n "${target_id}${target_identity}" ];then
-				echo_date "🧭分流规则保持原值：【${label}】未能解析新目标节点。"
-				sub_reference_notice_add \
-					"shunt_rule" \
-					"分流规则目标节点已失效" \
-					"节点分流规则【${label}】的目标节点已无法恢复，请进入节点分流页面重新选择。" \
-					"${target_id}" \
-					"" \
-					"missing"
-				unresolved=$((unresolved + 1))
-			fi
-			;;
-		esac
-		if [ "${target_changed}" = "1" -o "${identity_changed}" = "1" ];then
-			new_line="$(printf '%s' "${new_line}" | jq -c --arg target "${desired_target}" --arg identity "${desired_identity}" '.target_node_id = $target | .target_node_identity = $identity' 2>/dev/null)"
-			[ "${target_changed}" = "1" ] && changed_rules=$((changed_rules + 1))
-			[ "${identity_changed}" = "1" ] && synced_identities=$((synced_identities + 1))
-		fi
-		printf '%s\n' "${new_line}" >> "${updated_rules_file}"
-	done < "${rules_file}"
-	new_json="$(jq -s -c '.' "${updated_rules_file}" 2>/dev/null)"
-	if [ -n "${new_json}" ] && [ "${new_json}" != "${rules_json}" ];then
-		dbus set ss_basic_shunt_rules="$(fss_b64_encode "${new_json}")"
-	fi
-	rm -f "${rules_file}" "${updated_rules_file}"
-	[ "${changed_default}" -gt 0 -o "${changed_rules}" -gt 0 -o "${synced_identities}" -gt 0 -o "${unresolved}" -gt 0 ] && echo_date "🧭分流引用已同步：兜底调整 ${changed_default} 项，规则调整 ${changed_rules} 项，补全 identity ${synced_identities} 项，未解析 ${unresolved} 项。"
-	return 0
 }
 
 sub_validate_jsonl_file(){
@@ -3800,39 +3258,12 @@ sub_try_sync_single_source_fast_path(){
 }
 
 sub_restore_active_nodes_after_rewrite(){
-	local input_file="$1"
-	local restore_current="" restore_failover="" first_id=""
-
+	local restore_current="" restore_failover=""
 	if [ -n "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ] && [ -f "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" ];then
 		restore_current="$(awk -F '\t' '$1 == "current" {print $4; exit}' "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" 2>/dev/null)"
 		restore_failover="$(awk -F '\t' '$1 == "failover" {print $4; exit}' "${SUB_NODE_TOOL_PLAN_FILE_CURRENT}" 2>/dev/null)"
-		[ -z "${restore_current}" ] && restore_current="$(sub_list_node_ids | sed -n '1p')"
-		fss_set_current_node_id "${restore_current}"
-		fss_set_failover_node_id "${restore_failover}"
-		return 0
 	fi
-
-	first_id=$(sub_list_node_ids | sed -n '1p')
-
-	if sub_node_exists_in_order "${CURR_NODE}";then
-		restore_current="${CURR_NODE}"
-	else
-		restore_current=$(sub_find_node_id_by_identity_in_file "${input_file}" "${CURR_NODE_IDENTITY}")
-	fi
-	if [ -z "${restore_current}" ];then
-		restore_current=$(sub_find_node_id_in_file "${input_file}" "${CURR_NODE_NAME}" "${CURR_NODE_TYPE}" "${CURR_NODE_SERVER}" "${CURR_NODE_PORT}")
-	fi
-	[ -z "${restore_current}" ] && restore_current="${first_id}"
-
-	if sub_node_exists_in_order "${FAILOVER_NODE}";then
-		restore_failover="${FAILOVER_NODE}"
-	else
-		restore_failover=$(sub_find_node_id_by_identity_in_file "${input_file}" "${FAILOVER_NODE_IDENTITY}")
-	fi
-	if [ -z "${restore_failover}" ];then
-		restore_failover=$(sub_find_node_id_in_file "${input_file}" "${FAILOVER_NODE_NAME}" "${FAILOVER_NODE_TYPE}" "${FAILOVER_NODE_SERVER}" "${FAILOVER_NODE_PORT}")
-	fi
-
+	[ -z "${restore_current}" ] && restore_current="$(sub_list_node_ids | sed -n '1p')"
 	fss_set_current_node_id "${restore_current}"
 	fss_set_failover_node_id "${restore_failover}"
 }
@@ -4079,128 +3510,39 @@ sub_find_local_source_file(){
 	printf '%s' "${first_match}"
 }
 
-skipdb2json(){
+nodes2files(){
+	local node_tool="" export_err="${DIR}/export_sources.err"
 	if [ "${SEQ_NU}" == "0" ];then
-		return
+		return 0
 	fi
-	rm -f "${LOCAL_SPLIT_META}"
+	rm -rf "$DIR"/local_*.txt "${LOCAL_SPLIT_META}" "${DIR}/account_tags.tsv" "${DIR}/unbound_accounts" "${DIR}/long_hash_accounts" "${export_err}"
 	LOCAL_SPLIT_META_VALID=0
-	sub_prepare_schema2_export_jsonl || {
-		echo_date "⚠️节点文件处理失败！请重启路由器后重试！"
+	node_tool="$(pick_node_tool 2>/dev/null)" || {
+		echo_date "⚠️错误：未找到 node-tool 二进制文件，无法导出节点库！请重新安装 fancyss 插件。"
 		exit 1
 	}
-	cp -f "${SCHEMA2_EXPORT_JSONL}" "${LOCAL_NODES_SPL}"
+	if ! "${node_tool}" export-sources \
+		--accounts "${DIR}/accounts.json" \
+		--output-dir "${DIR}" \
+		--meta "${LOCAL_SPLIT_META}" \
+		--all-jsonl "${LOCAL_NODES_SPL}" \
+		--format shell >/dev/null 2>"${export_err}"; then
+		if grep -q "AmbiguousLegacyAccount" "${export_err}" 2>/dev/null; then
+			echo_date "⚠️无法唯一识别旧订阅节点的归属，已保留节点和引用，请核对订阅来源。"
+			rm -f "${export_err}"
+			return 1
+		fi
+		rm -f "${export_err}"
+		echo_date "⚠️节点文件处理失败！请重启路由器后重试！"
+		exit 1
+	fi
+	rm -f "${export_err}"
 	if [ -f "${LOCAL_NODES_SPL}" ];then
 		echo_date "📁所有本地节点成功整理到文件：${LOCAL_NODES_SPL}"
-		cp -rf ${LOCAL_NODES_SPL} ${LOCAL_NODES_BAK}
+		cp -f "${LOCAL_NODES_SPL}" "${LOCAL_NODES_BAK}"
+		cp -f "${LOCAL_NODES_SPL}" "${SCHEMA2_EXPORT_JSONL}"
 	else
 		echo_date "⚠️节点文件处理失败！请重启路由器后重试！"
-		exit 1
-	fi
-	return 0
-}
-
-nodes2files(){
-	if [ "${SEQ_NU}" == "0" ];then
-		return
-	fi
-	rm -rf "$DIR"/local_*.txt "${LOCAL_SPLIT_META}"
-	[ -f "${LOCAL_NODES_SPL}" ] || return 0
-	local split_total
-	: > "${LOCAL_SPLIT_META}"
-	: > "${DIR}/account_tags.tsv"
-	jq -Rnr --slurpfile accounts "${DIR}/accounts.json" '
-		def raw_group: (.group // "null");
-		def trimmed_group:
-			(raw_group | sub("^\\s+"; "") | sub("\\s+$"; ""));
-		def group_label:
-			if (trimmed_group == "" or trimmed_group == "null" or trimmed_group == "_") then
-				""
-			else
-				(trimmed_group | sub("_[^_]+$"; ""))
-			end;
-		def group_hash:
-			raw_group as $raw
-			| if (group_label == "") then
-				"user"
-			elif ($raw | contains("_")) then
-				($raw | sub("^.*_"; ""))
-			else
-				$raw
-			end;
-		def bucket($profiles; $hashes; $domains):
-			(._profile_id // "") as $p | (._source_url_hash // "") as $url
-			| if (((._source // "") != "" and ._source != "subscribe") or (group_hash == "user" and $p == "" and $url == "")) then "user"
-			  elif $p != "" then ($profiles[$p] // [])
-			  elif ((._source_scope // "") | startswith("profile_")) then ($profiles[._source_scope[8:]] // [])
-			  elif $url != "" then
-				group_hash as $tag | ($hashes[$url] // (if $url == $tag then $domains[$tag] else null end) // []) |
-				if length > 1 then
-					map(select(.domain == $tag or .legacy == $tag)) |
-					if length == 1 then . else error("ambiguous legacy URL hash") end
-				else . end
-			  else ($domains[group_hash] // []) end
-			| if type == "string" then .
-			  elif length == 1 then "acct-" + .[0].hash
-			  elif length == 0 then "inactive"
-			  else error("ambiguous legacy subscription") end;
-		def index_by(f): reduce .[] as $a ({}; ($a | f) as $k | .[$k] += [$a]);
-		$accounts[0] as $all
-		| ($all | index_by(.id)) as $profiles
-		| ($all | index_by(.hash[:4]) + index_by(.hash)) as $hashes
-		| ([$all[] | . as $a | ([.domain,.hash[:4],.legacy] | unique[]) as $k | $a + {key:$k}] | index_by(.key)) as $domains
-		| inputs as $raw | ($raw | fromjson) | bucket($profiles;$hashes;$domains) as $key
-		| "\($key)\u001f\(group_label | gsub("[[:cntrl:]]"; " "))\u001f\(group_hash)\u001f\(._profile_id // "")\u001f\(._source_url_hash // "")\u001f\($raw)"
-	' "${LOCAL_NODES_SPL}" > "${DIR}/account_rows" || {
-		echo_date "⚠️无法唯一识别旧订阅节点的归属，已保留节点和引用，请核对订阅来源。"
-		return 1
-	}
-	awk -F '\037' -v dir="${DIR}" -v meta="${LOCAL_SPLIT_META}" '
-		BEGIN {
-			next_idx = 0
-		}
-		{
-			hash = $1
-			label = $2
-			physical = $3
-			if ($4 == "" && !unbound[hash]++) print hash >> (dir "/unbound_accounts")
-			if (length($5) == 32 && !long_hash[hash]++) print hash >> (dir "/long_hash_accounts")
-			json = $6
-			if (!seen[hash SUBSEP physical]++) print hash "\t" physical >> (dir "/account_tags.tsv")
-			if (hash == "" || hash == "null") {
-				hash = "user"
-			}
-			if (!(hash in file_path)) {
-				if (hash == "user") {
-					file_path[hash] = dir "/local_0_user.txt"
-					order[++order_count] = hash
-					group_value[hash] = "user"
-					group_label[hash] = ""
-				} else {
-					next_idx++
-					file_path[hash] = dir "/local_" next_idx "_" hash ".txt"
-					order[++order_count] = hash
-					group_value[hash] = hash
-					group_label[hash] = label
-				}
-			}
-			print json >> file_path[hash]
-			count[hash]++
-		}
-		END {
-			for (i = 1; i <= order_count; i++) {
-				hash = order[i]
-				printf "%s\t%s\t%s\t%s\n", file_path[hash], count[hash] + 0, group_value[hash], group_label[hash] >> meta
-			}
-		}
-	' "${DIR}/account_rows" || {
-		echo_date "⚠节点文件处理失败！请重启路由器后重试！"
-		exit 1
-	}
-
-	split_total=$(awk -F '\t' '{total += $2} END {print total + 0}' "${LOCAL_SPLIT_META}" 2>/dev/null)
-	if [ "${split_total}" != "$(wc -l < "${LOCAL_NODES_SPL}")" ];then
-		echo_date "⚠节点文件处理失败！请重启路由器后重试！"
 		exit 1
 	fi
 	LOCAL_SPLIT_META_VALID=1
@@ -5384,10 +4726,7 @@ start_node_subscribe(){
 	# 3.订阅前检查节点是否储存正常，不需要了
 	# 检查节点顺序与数据完整性（已迁移至 schema 2）
 
-	# 4. skipd节点数据储存到文件
-	skipdb2json
-
-	# 4. 储存的节点文件，按照不通机场拆分
+	# 4. 通过 node-tool 一次性导出并按订阅来源拆分本地节点
 	nodes2files || return 1
 
 	# 5. 用拆分文件统计节点

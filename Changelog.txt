@@ -2,6 +2,11 @@ fancyss Changelog
 
 3.6.8（20261215）
 
+  订阅核心下沉与节点库稳定性
+   - perf	升级 `sub-tool` 至 `v0.1.39` 并接入 `ss_node_subscribe.sh`：将 Clash YAML 机场私有 DNS 提取（`extract-dns`）与 Xray-core 退役/不安全节点配置校验（`filter-xray-retired`，覆盖公网明文 VLESS、内网 VLESS 放行、已移除传输及 `allowInsecure` 标记）整体下沉至原生工具。
+   - perf	升级 `node-tool` 至 `v0.1.38` 并接入 `ss_node_subscribe.sh`：新增按订阅账号分桶导出（`export-sources --accounts`）与运行节点/分流引用原子同步（`sync-refs`，含分流兜底、分流规则、身份补全及失效通知写入），`ss_node_subscribe.sh` 进一步精简至 5,122 行（再减 661 行），全架构分流引用同步耗时降至 0s。
+   - fix	修复 `node-tool` 在 Linux < 4.11（如 TUF-AX3000 4.1 / RT-AC88U 2.6.36）下读取外部配置文件触发 `statx` 报错的问题；并修复存量 `fss_node_next_id` 小于已有最大节点 ID 时追加导入可能复用到已占用 ID 并覆盖旧节点的隐患。
+
 3.6.7（20261215）
 
   DNS 与界面交互
