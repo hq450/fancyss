@@ -4894,14 +4894,10 @@ __timeout_run() {
 
 	[ -z "${1}" ] && return 127
 
-	if [ -x "/koolshare/bin/timeout-zig" ]; then
-		env -i PATH="${PATH}" ${TZ:+TZ="${TZ}"} /koolshare/bin/timeout-zig -k 2 "${_t}" "$@"
-		_rc=$?
-		[ "${_rc}" = "137" ] && return 124
-		return "${_rc}"
-	fi
-
-	env -i PATH="${PATH}" ${TZ:+TZ="${TZ}"} "$@"
+	env -i PATH="${PATH}" ${TZ:+TZ="${TZ}"} /koolshare/bin/timeout-zig -k 2 "${_t}" "$@"
+	_rc=$?
+	[ "${_rc}" = "137" ] && return 124
+	return "${_rc}"
 }
 
 run5(){

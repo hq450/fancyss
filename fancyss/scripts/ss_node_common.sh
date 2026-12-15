@@ -4965,11 +4965,7 @@ fss_chain_resolve_host_ips() {
 		printf '%s\n' "${host}"
 		return 0
 	fi
-	if [ -x "/koolshare/bin/timeout-zig" ]; then
-		out="$(/koolshare/bin/timeout-zig -k 1 3 nslookup "${host}" 2>/dev/null || true)"
-	else
-		out="$(nslookup "${host}" 2>/dev/null || true)"
-	fi
+	out="$(/koolshare/bin/timeout-zig -k 1 3 nslookup "${host}" 2>/dev/null || true)"
 	printf '%s\n' "${out}" | awk '
 		/^Name:/ { in_ans=1; next }
 		in_ans && /^Address/ {
