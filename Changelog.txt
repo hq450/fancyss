@@ -2,12 +2,12 @@ fancyss Changelog
 
 3.6.8（20261215）
 
-  订阅核心下沉与节点库稳定性
-   - perf	升级 `sub-tool` 至 `v0.1.42` 并深度接入 `ss_node_subscribe.sh`（保持纯无状态解析过滤职责）：下沉 Clash YAML 机场私有 DNS 提取（`extract-dns`）、Xray-core 退役/不安全配置校验（`filter-xray-retired`，覆盖公网明文 VLESS、内网 VLESS 放行、已移除传输及 `allowInsecure` 标记）、POSIX ERE 正则关键词过滤（兼容 `,`/`|` 分隔与 `{m,n}`/`[...]` 括号保护，支持 `^...$` 锚点并移除原 Shell 正则回退）、XDRIVE JSON 完整校验与解析（`parse-xdrive` 及 `inspect` 的 `has_outbound` 判定）、节点规范化哈希与变更原因判定（`hash-nodes` / `compare-files`）、离线手动节点规范化（`normalize-manual`）、单次解析汇总与节点日志直出（`--shell-summary-output` 含不支持协议汇总、`--node-log-output`、`jsonl-meta` 元数据操作）及中文变更日志直出（`--diff-format log`）。
-   - perf	升级 `node-tool` 至 `v0.1.40` 并接入 `ss_node_subscribe.sh`（保持唯一 DBus/skipd 写入权威）：新增订阅档案直读分桶导出（`export-sources --from-profiles` / `--accounts`）、离线粘贴重复节点自动重命名（`dedup-offline`）、5 级唯一映射 ID 继承（`bind-ids`）、全量 JSONL 校验与快追加判定（`validate-jsonl`），并将运行节点/分流引用同步（`sync-refs`）内联整合进 `sync-source` / `json2node` 原子写入；`ss_node_subscribe.sh` 进一步精简至 4,246 行（较 3.6.7 累计再减 1,537 行），脚本内活跃 `jq` 调用降至仅 2 处（`airport_profile.json` 冷查表），全架构分流引用同步耗时降至 0s。
-   - add	Web 端订阅管理（新版订阅配置编辑器与旧版订阅设置）新增排除/保留关键词保存前语法校验，主动拦截中文逗号/分号/换行、空项、空 `|` 分支、末尾悬空反斜杠、路由器 POSIX 正则不支持的 PCRE 语法（`(?=...)`/`(?!...)`/`(?:...)`/`\d`/`\w`/`\s`）及非法正则并弹窗明确提示修正方式。
-   - fix	修复 `sub-tool` 在真实多机场场景下的 4 处解析与缓存问题：支持 Clash YAML 中 JSON 风格带引号键名（如 `- {"name":"..."}`）、独占一行的裸 `-` 列表项（V2Board/XBoard/Symfony 导出格式）与旧版 `Proxy:` 头；修复 `hash-nodes` 与 `normalize-manual` 未兼容无填充/URL-safe Base64 密码及未对齐 `node-tool` 各协议默认字段（如 VMess `v2ray_grpc_mode` / `v2ray_headtype_*` 等）导致二次同步误报「本地节点被修改/删除」而反复重写的问题。
-   - fix	修复 `ss_subscribe_profile_lib.sh` 读取订阅档案布尔项时 `false // true` 误判导致取消勾选「保留信息节点」或「节点日志」无法生效的问题；修复 `node-tool` 在 Linux < 4.11（如 TUF-AX3000 4.1 / RT-AC88U 2.6.36）下读取外部配置文件触发 `statx` 报错以及存量 `fss_node_next_id` 过低时追加导入可能撞 ID 覆盖旧节点的隐患。
+  订阅性能、兼容与交互
+   - perf	将订阅解析、正则过滤、变更比对、节点写入与分流引用同步等核心流程进一步下沉至自研二进制工具，大幅精简订阅脚本体积并显著提升多机场更新速度，弱机更新与分流引用同步响应更快。
+   - add	订阅管理的「排除/保留关键词」新增保存前语法校验，输入中文标点、空项、非法正则或路由器不支持的正则语法时自动弹窗提示并引导修正；同时支持标准正则关键词匹配。
+   - fix	修复部分 Clash 订阅格式（JSON 风格带引号字段、多行缩进列表项等）解析不出节点的问题，提升多类型机场订阅的兼容性。
+   - fix	修复部分 VMess / SS / SSR 订阅在内容未变化时无法命中缓存、每次同步误判本地节点被修改而反复重写的问题。
+   - fix	修复订阅配置中取消勾选「保留信息节点」或「节点日志」不生效，以及部分旧内核机型读取配置报错和追加导入节点偶发编号冲突的问题。
 
 3.6.7（20261215）
 
