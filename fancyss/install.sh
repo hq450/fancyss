@@ -2132,7 +2132,7 @@ estimate_reclaimable_jffs_kb() {
 		dnsmasq Pcap_DNSProxy cdns chinadns chinadns1 https_dns_proxy \
 		pdu koolgame dnscrypt-proxy resolveip ss-redir ss-tunnel ss-local \
 		geotool xapi-tool sub-tool node-tool status-tool statusctl \
-		webtest-tool webtestctl websocketd jq
+		webtest-tool webtestctl websocketd timeout-zig jq
 	do
 		path="/koolshare/bin/${name}"
 		[ -e "${path}" ] && [ ! -L "${path}" ] && set -- "$@" "${path}"

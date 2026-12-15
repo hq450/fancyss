@@ -193,6 +193,15 @@ sync_binary(){
 	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/webtestctl
 	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/webtestctl
 	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/webtestctl
+
+	local TIMEOUT_ZIG_VER="v$(zig_tool_version timeout-zig)"
+	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/timeout-zig
+	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/timeout-zig
+	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/timeout-zig
+	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/timeout-zig
+	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/timeout-zig
+	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/timeout-zig
+	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/timeout-zig
 }
 
 verify_zig_tool_binaries(){
@@ -303,6 +312,15 @@ verify_zig_tool_binaries(){
 	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7hf" hnd webtestctl
 	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7a" qca webtestctl
 	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv5te" arm webtestctl
+
+	local TIMEOUT_ZIG_VER="v$(zig_tool_version timeout-zig)"
+	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64" mtk timeout-zig
+	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64" hnd_v8 timeout-zig
+	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64" ipq64 timeout-zig
+	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a" ipq32 timeout-zig
+	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7hf" hnd timeout-zig
+	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a" qca timeout-zig
+	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv5te" arm timeout-zig
 
 	return ${missing}
 }

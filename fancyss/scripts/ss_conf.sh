@@ -125,7 +125,7 @@ backup_tar(){
 	# binary
 	for _item in isutf8 obfs-local rss-local smartdns dns_cache_mgr \
 		chinadns-ng sponge jq xray xapi-tool geotool sub-tool node-tool \
-		status-tool statusctl webtest-tool webtestctl curl-fancyss dnsclient \
+		status-tool statusctl webtest-tool webtestctl timeout-zig curl-fancyss dnsclient \
 		sslocal websocketd ipt2socks anytls-zig
 	do
 		backup_tar_copy_file "/koolshare/bin/${_item}" "${TARGET_FOLDER}/bin/"

@@ -114,6 +114,7 @@ rm -rf /koolshare/bin/webtest-tool
 rm -rf /koolshare/bin/webtestctl
 rm -rf /koolshare/bin/status-tool
 rm -rf /koolshare/bin/statusctl
+rm -rf /koolshare/bin/timeout-zig
 
 # 如果系统里有jq，删掉/koolshare/bin/jq
 if [ -n /usr/bin/jq ];then

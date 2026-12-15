@@ -822,7 +822,7 @@ get_zig_tool_version() {
 	node-tool|sub-tool|xapi-tool)
 		"${bin}" version 2>&1 | sed '/^[[:space:]]*$/d; 1q' | tr -d '\r'
 		;;
-		anytls-zig|geotool|status-tool|statusctl|webtest-tool|webtestctl|websocketd)
+		anytls-zig|geotool|status-tool|statusctl|webtest-tool|webtestctl|websocketd|timeout-zig)
 			"${bin}" --version 2>&1 | sed '/^[[:space:]]*$/d; 1q' | tr -d '\r'
 			;;
 	*)
@@ -886,6 +886,9 @@ ECHO_VERSION(){
 	print_bin_version_line "webtestctl" "$(get_zig_tool_version /koolshare/bin/webtestctl)" "fancyss Zig / webtest-tool 控制端"
 	print_bin_version_line "geotool" "$(get_zig_tool_version /koolshare/bin/geotool)" "fancyss Zig / geosite geoip 规则导出"
 	print_bin_version_line "websocketd" "$(get_zig_tool_version /koolshare/bin/websocketd)" "fancyss Zig / WebSocket 命令通道"
+	if [ -x "/koolshare/bin/timeout-zig" ];then
+		print_bin_version_line "timeout-zig" "$(get_zig_tool_version /koolshare/bin/timeout-zig)" "fancyss Zig / 轻量级进程超时控制"
+	fi
 	echo --------------------------------------------------------------------------------------------------------
 }
 
