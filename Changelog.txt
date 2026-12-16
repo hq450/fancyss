@@ -25,6 +25,7 @@ fancyss Changelog
    - fix	修正插件帮助弹窗中的 Telegram 交流群链接，与插件顶部介绍链接保持一致。
    - update	统一所有新建节点行为的默认模式为「Xray 分流模式（7）」：涵盖手工添加节点、在线订阅新建配置（含 ssLinks 一键登录）、URI/XDRIVE JSON 粘贴导入、本地文件导入及底层工具缺省补齐（修复老版本 DBus 残留隐藏的 `ssr_subscribe_mode=2` 静默劫持 URI/本地导入与 ssLinks 新建订阅的问题）；用户显式指定的模式照常保留，不支持 Xray 分流的协议（如 Naïve、SS+TLS obfs）自动安全回退至大陆白名单模式（2）。
    - update	重写「附加功能 → 代理行为 → 开启 IPv6 代理」的帮助说明文案，清晰补充功能效果、启用前提、默认关闭行为、与「节点域名仅解析 IPv4」/ ACL 的配合说明及实用建议。
+   - fix	修复开启「替换 dnsmasq（实验特性）」后华硕路由器内置域名（`router.asus.com`、`www.asusrouter.com`、`asusrouter.com`、`findasus.local`、路由器本机域名等）失效的问题：统一自动汇总各机型 `/etc/hosts`、静态 DHCP `/etc/hosts.dnsmasq` 及 `/etc/dnsmasq.conf` 中的本地 `hosts`/`address` 记录并注入 SmartDNS 与 ChinaDNS-NG。
 
 3.6.7（20261215）
 
