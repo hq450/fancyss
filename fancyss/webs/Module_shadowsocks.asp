@@ -419,8 +419,51 @@ body .submgr-layer .layui-layer-btn .layui-layer-btn0{background:#2563eb !import
 body .submgr-layer .layui-layer-btn .layui-layer-btn1{background:#159957 !important;border-color:#159957 !important;color:#fff !important;}
 body .submgr-layer .layui-layer-btn .layui-layer-btn2{background:rgba(255,255,255,0.08) !important;border-color:rgba(255,255,255,0.18) !important;color:#f3f7fb !important;}
 body .submgr-layer .layui-layer-btn a{border-radius:5px !important;}
-body .submgr-editor-layer .layui-layer-btn a{border-radius:5px !important;}
-body .submgr-editor-layer .layui-layer-btn .layui-layer-btn1{background:linear-gradient(135deg,#159957,#38d27a) !important;border-color:#159957 !important;color:#fff !important;box-shadow:0 10px 20px rgba(0,0,0,0.18) !important;font-weight:700 !important;}
+body .submgr-editor-layer{border:1px solid rgba(59,130,246,0.34) !important;}
+body .submgr-editor-layer .layui-layer-title{height:38px !important;line-height:38px !important;font-size:13.5px !important;padding:0 42px 0 16px !important;}
+body .submgr-editor-layer .layui-layer-setwin{top:11px !important;}
+body .submgr-editor-layer .submgr-editor-saving-mask{inset:38px 0 0;}
+body .submgr-editor-layer .layui-layer-content{box-sizing:border-box;max-height:calc(88vh - 94px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
+body .submgr-editor-layer .layui-layer-content::-webkit-scrollbar,
+body .submgr-editor-layer .submgr-url-textarea::-webkit-scrollbar{width:6px;height:6px;}
+body .submgr-editor-layer .layui-layer-content::-webkit-scrollbar-track,
+body .submgr-editor-layer .submgr-url-textarea::-webkit-scrollbar-track{background:transparent;}
+body .submgr-editor-layer .layui-layer-content::-webkit-scrollbar-thumb,
+body .submgr-editor-layer .submgr-url-textarea::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.34);border-radius:999px;}
+body .submgr-editor-layer .layui-layer-content::-webkit-scrollbar-thumb:hover,
+body .submgr-editor-layer .submgr-url-textarea::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,0.54);}
+body .submgr-editor-layer .shunt-editor{padding:11px 16px 4px;font-size:12px;}
+body .submgr-editor-layer .shunt-editor-row{gap:10px;margin-bottom:6px;}
+body .submgr-editor-layer .shunt-editor-label{width:64px;flex:0 0 64px;line-height:28px;font-size:12px;color:#cbd5e1;}
+body .submgr-editor-layer .shunt-editor-control{font-size:12px;color:#e2e8f0;}
+body .submgr-editor-layer .shunt-editor-control label{min-height:26px;font-size:12px;gap:5px;}
+body .submgr-editor-layer .shunt-editor-row.checkbox-row .shunt-editor-control{min-height:26px;}
+body .submgr-editor-layer .shunt-editor-control input[type='text'],
+body .submgr-editor-layer .shunt-editor-control select{height:28px;padding:0 8px;font-size:12px;border-radius:5px !important;background:rgba(0,0,0,0.34);border:1px solid rgba(56,130,210,0.42);color:#f8fafc;}
+body .submgr-editor-layer .shunt-editor-control input[type='text']:focus,
+body .submgr-editor-layer .shunt-editor-control select:focus,
+body .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea:focus{outline:none !important;border-color:#38bdf8 !important;background:rgba(0,0,0,0.46) !important;box-shadow:0 0 0 2px rgba(56,189,248,0.18) !important;}
+body .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea{display:block;width:100%;min-height:28px;height:28px;max-height:64px;padding:4px 8px;font-size:12px;line-height:18px;resize:none;overflow-y:hidden;word-break:break-all;overflow-wrap:anywhere;border-radius:5px !important;background:rgba(0,0,0,0.34);border:1px solid rgba(56,130,210,0.42);color:#f8fafc;box-sizing:border-box;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;}
+body .submgr-editor-layer .submgr-field-hint{margin-top:4px;font-size:11px;line-height:1.45;color:#94a3b8;}
+body .submgr-editor-layer .submgr-flag-list{padding:7px 10px;border-radius:6px;background:rgba(15,23,36,0.58);border:1px solid rgba(100,148,196,0.24);}
+body .submgr-editor-layer .submgr-flag-item + .submgr-flag-item{margin-top:6px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.14);}
+body .submgr-editor-layer .submgr-flag-check{display:inline-flex !important;align-items:center;gap:6px;min-height:20px !important;font-size:12px !important;font-weight:600;color:#f1f5f9;cursor:pointer;margin:0;}
+body .submgr-editor-layer .submgr-flag-desc{margin:2px 0 0 20px;font-size:11px;line-height:1.48;color:#94a3b8;}
+body .submgr-editor-layer input[type='checkbox']{accent-color:#38bdf8;}
+body .submgr-editor-layer .submgr-hy2-inline{gap:8px;font-size:12px;color:#cbd5e1;}
+body .submgr-editor-layer .submgr-hy2-inline > span{gap:5px;}
+body .submgr-editor-layer .submgr-hy2-inline input[type='text']{width:46px !important;height:28px;}
+body .submgr-editor-layer .submgr-hy2-inline select{width:96px !important;height:28px;}
+body .submgr-editor-layer .submgr-schedule-inline{gap:6px;font-size:12px;color:#cbd5e1;}
+body .submgr-editor-layer .submgr-schedule-inline > span,
+body .submgr-editor-layer .submgr-schedule-inline > label{gap:5px;}
+body .submgr-editor-layer .submgr-schedule-inline select{width:76px !important;height:28px;}
+body .submgr-editor-layer .submgr-schedule-inline input[type='text']{width:76px !important;height:28px;}
+body .submgr-editor-layer .layui-layer-btn{padding:6px 16px 12px !important;}
+body .submgr-editor-layer .layui-layer-btn a{height:29px !important;line-height:29px !important;padding:0 15px !important;font-size:12px !important;border-radius:5px !important;}
+body .submgr-editor-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border-color:rgba(56,189,248,0.5) !important;color:#fff !important;font-weight:700 !important;}
+body .submgr-editor-layer .layui-layer-btn .layui-layer-btn1{background:linear-gradient(135deg,#159957,#38d27a) !important;border-color:#159957 !important;color:#fff !important;box-shadow:0 6px 14px rgba(0,0,0,0.18) !important;font-weight:700 !important;}
+body .submgr-editor-layer .layui-layer-btn .layui-layer-btn2{background:rgba(255,255,255,0.06) !important;border-color:rgba(255,255,255,0.16) !important;color:#cbd5e1 !important;}
 body .submgr-layer .ss_btn{border-radius:5px !important;}
 body .submgr-log-layer .layui-layer-btn a.submgr-log-close-disabled{background:#6b7280 !important;border-color:#6b7280 !important;color:#eef2f7 !important;cursor:not-allowed !important;pointer-events:none !important;opacity:.72 !important;}
 .socks5-warn-body{padding:16px 20px 8px;color:#e2e8f0;font-size:12.5px;line-height:1.6;box-sizing:border-box;}
@@ -773,6 +816,8 @@ body .rules-detail-layer .layui-layer-content{height:555px !important;overflow:h
 	.shunt-editor-label{width:auto;line-height:1.6;padding-bottom:6px;display:block;}
 	.shunt-editor-control{max-width:none;}
 	.shunt-editor{padding:16px 16px 4px;}
+	body .submgr-editor-layer .shunt-editor-label{width:auto;flex:none;line-height:1.5;padding-bottom:3px;}
+	body .submgr-editor-layer .submgr-hy2-inline{flex-wrap:wrap;}
 }
 
 /* ========================================
@@ -906,6 +951,32 @@ body[skin="ROG"] .shunt-editor-control select:focus{
 	outline:1px solid rgb(204 23 23);
 	background:rgba(0,0,0,0.5);
 	box-shadow:none;
+}
+body[skin="ROG"] .submgr-editor-layer {
+	border-color: rgba(255,70,70,0.36) !important;
+}
+body[skin="ROG"] .submgr-editor-layer .submgr-flag-list {
+	background: rgba(34,10,14,0.68);
+	border-color: rgba(255,70,70,0.28);
+}
+body[skin="ROG"] .submgr-editor-layer .shunt-editor-control input[type='text'],
+body[skin="ROG"] .submgr-editor-layer .shunt-editor-control select,
+body[skin="ROG"] .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea {
+	border-color: rgba(165,42,42,0.72);
+}
+body[skin="ROG"] .submgr-editor-layer .shunt-editor-control input[type='text']:focus,
+body[skin="ROG"] .submgr-editor-layer .shunt-editor-control select:focus,
+body[skin="ROG"] .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea:focus {
+	border-color: #ff5757 !important;
+	box-shadow: 0 0 0 2px rgba(255,87,87,0.18) !important;
+}
+body[skin="ROG"] .submgr-editor-layer input[type='checkbox'] {
+	accent-color: #ff5757;
+}
+body[skin="ROG"] .submgr-editor-layer .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#dc2626,#ff5757) !important;
+	border-color: rgba(255,96,96,0.58) !important;
+	box-shadow: 0 4px 12px rgba(220,38,38,0.28) !important;
 }
 
 /* ASUSWRT 皮肤 (蓝灰色主题) */
@@ -1097,6 +1168,32 @@ body[skin="TUF"] .shunt-editor-control select:focus{
 	background:rgba(0,0,0,0.5);
 	box-shadow:none;
 }
+body[skin="TUF"] .submgr-editor-layer {
+	border-color: rgba(251,146,60,0.36) !important;
+}
+body[skin="TUF"] .submgr-editor-layer .submgr-flag-list {
+	background: rgba(34,22,12,0.68);
+	border-color: rgba(251,146,60,0.28);
+}
+body[skin="TUF"] .submgr-editor-layer .shunt-editor-control input[type='text'],
+body[skin="TUF"] .submgr-editor-layer .shunt-editor-control select,
+body[skin="TUF"] .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea {
+	border-color: rgba(146,101,15,0.75);
+}
+body[skin="TUF"] .submgr-editor-layer .shunt-editor-control input[type='text']:focus,
+body[skin="TUF"] .submgr-editor-layer .shunt-editor-control select:focus,
+body[skin="TUF"] .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea:focus {
+	border-color: #fb923c !important;
+	box-shadow: 0 0 0 2px rgba(251,146,60,0.18) !important;
+}
+body[skin="TUF"] .submgr-editor-layer input[type='checkbox'] {
+	accent-color: #fb923c;
+}
+body[skin="TUF"] .submgr-editor-layer .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#ea580c,#fb923c) !important;
+	border-color: rgba(251,146,60,0.58) !important;
+	box-shadow: 0 4px 12px rgba(234,88,12,0.28) !important;
+}
 body[skin="TUF"] .shunt-summary-card {
 	border-color: rgba(120,80,40,0.28);
 	background: linear-gradient(180deg,rgba(36,28,20,0.98),rgba(24,18,12,0.94));
@@ -1215,6 +1312,32 @@ body[skin="TS"] .shunt-editor-control select:focus{
 	outline:1px solid rgb(25 196 220);
 	background:rgba(0,0,0,0.5);
 	box-shadow:none;
+}
+body[skin="TS"] .submgr-editor-layer {
+	border-color: rgba(34,211,238,0.36) !important;
+}
+body[skin="TS"] .submgr-editor-layer .submgr-flag-list {
+	background: rgba(10,28,34,0.70);
+	border-color: rgba(34,211,238,0.28);
+}
+body[skin="TS"] .submgr-editor-layer .shunt-editor-control input[type='text'],
+body[skin="TS"] .submgr-editor-layer .shunt-editor-control select,
+body[skin="TS"] .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea {
+	border-color: rgba(22,128,140,0.78);
+}
+body[skin="TS"] .submgr-editor-layer .shunt-editor-control input[type='text']:focus,
+body[skin="TS"] .submgr-editor-layer .shunt-editor-control select:focus,
+body[skin="TS"] .submgr-editor-layer .shunt-editor-control textarea.submgr-url-textarea:focus {
+	border-color: #22d3ee !important;
+	box-shadow: 0 0 0 2px rgba(34,211,238,0.18) !important;
+}
+body[skin="TS"] .submgr-editor-layer input[type='checkbox'] {
+	accent-color: #22d3ee;
+}
+body[skin="TS"] .submgr-editor-layer .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#0891b2,#22d3ee) !important;
+	border-color: rgba(34,211,238,0.58) !important;
+	box-shadow: 0 4px 12px rgba(8,145,178,0.28) !important;
 }
 body[skin="TS"] .submgr-card:hover {
 	border-color: rgba(34,211,238,0.42);
@@ -11011,6 +11134,31 @@ function on_submgr_profile_security_flag_change(changed) {
 		$("#submgr_profile_force_secure").prop("checked", false);
 	}
 }
+function auto_resize_subscription_url_textarea(el) {
+	var node = el && el.nodeType ? el : E("submgr_profile_url");
+	if (!node) return;
+	var raw = String(node.value || "");
+	if (/[\r\n]/.test(raw)) {
+		var pos = node.selectionStart;
+		var cleaned = raw.replace(/[\r\n]+/g, "");
+		node.value = cleaned;
+		if (typeof pos == "number") {
+			var nextPos = Math.min(pos, cleaned.length);
+			try { node.setSelectionRange(nextPos, nextPos); } catch (e) {}
+		}
+	}
+	var minH = 28;
+	var maxH = 64;
+	node.style.height = minH + "px";
+	var scrollH = node.scrollHeight || minH;
+	var borderOffset = (node.offsetHeight || minH) - (node.clientHeight || (minH - 2));
+	if (!isFinite(borderOffset) || borderOffset < 0 || borderOffset > 6) {
+		borderOffset = 2;
+	}
+	var targetH = Math.min(maxH, Math.max(minH, scrollH + borderOffset));
+	node.style.height = targetH + "px";
+	node.style.overflowY = (scrollH + borderOffset > maxH) ? "auto" : "hidden";
+}
 function open_subscription_profile_editor(profileId) {
 	var profile = null;
 	if (profileId && subscribeProfileMap[profileId]) {
@@ -11027,8 +11175,8 @@ function open_subscription_profile_editor(profileId) {
 	var html = "";
 	html += '<div class="shunt-editor">';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">别名</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_name" value="' + htmlEscape(state.name) + '" maxlength="64" placeholder="例如：sslinks 主号"></div></div>';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">订阅链接</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_url" value="' + htmlEscape(state.url) + '" placeholder="https://example.com/..."></div></div>';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">启用</div><div class="shunt-editor-control"><label><input type="checkbox" id="submgr_profile_enabled"' + (state.enabled ? ' checked' : '') + '> 启用该订阅配置</label></div></div>';
+	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">订阅链接</div><div class="shunt-editor-control"><textarea id="submgr_profile_url" class="submgr-url-textarea" rows="1" spellcheck="false" placeholder="https://example.com/..." oninput="auto_resize_subscription_url_textarea(this)" onpaste="setTimeout(function(){auto_resize_subscription_url_textarea();},0)" onkeydown="if(event.keyCode===13){event.preventDefault();return false;}">' + htmlEscape(state.url) + '</textarea><div class="submgr-field-hint">支持通用 Base64 订阅（V2rayN / Shadowrocket 等）、Clash / Mihomo YAML 订阅、明文节点链接列表与 XDRIVE JSON 订阅格式。</div></div></div>';
+	html += '<div class="shunt-editor-row checkbox-row"><div class="shunt-editor-label">启用</div><div class="shunt-editor-control"><label><input type="checkbox" id="submgr_profile_enabled"' + (state.enabled ? ' checked' : '') + '> 启用该订阅配置</label></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">节点模式</div><div class="shunt-editor-control"><select id="submgr_profile_subscribe_mode">' + render_subscription_select_options(option_modes || [["7", "xray分流模式"]], state.subscribe_mode) + '</select></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">下载策略</div><div class="shunt-editor-control"><select id="submgr_profile_download_policy">' + render_subscription_select_options([["auto", "自动判断"], ["proxy", "走代理"], ["direct", "不走代理"]], state.download_policy) + '</select></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">UA 模式</div><div class="shunt-editor-control"><select id="submgr_profile_ua_mode" onchange="toggle_subscription_profile_ua_fields()">' + render_subscription_select_options([["auto", "自动检测"], ["fixed", "固定预设"], ["custom", "自定义字符串"]], state.ua_mode) + '</select></div></div>';
@@ -11036,11 +11184,11 @@ function open_subscription_profile_editor(profileId) {
 	html += '<div class="shunt-editor-row" id="submgr_profile_ua_custom_row"><div class="shunt-editor-label">UA 自定义</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_ua_custom" value="' + htmlEscape(state.ua_custom) + '" placeholder="自定义 User-Agent 字符串"></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">排除关键词</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_exclude" value="' + htmlEscape(state.exclude) + '" placeholder="多个关键词用英文逗号分隔"></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">包含关键词</div><div class="shunt-editor-control"><input type="text" id="submgr_profile_include" value="' + htmlEscape(state.include) + '" placeholder="多个关键词用英文逗号分隔"></div></div>';
-	html += '<div class="shunt-editor-row checkbox-row"><div class="shunt-editor-label">附加选项</div><div class="shunt-editor-control">';
-	html += '<label style="margin-right:16px;"><input type="checkbox" id="submgr_profile_allow_insecure" onchange="on_submgr_profile_security_flag_change(\'allow_insecure\')"' + (state.allow_insecure ? ' checked' : '') + '> 允许不安全</label>';
-	html += '<label style="margin-right:14px;"><input type="checkbox" id="submgr_profile_force_secure" onchange="on_submgr_profile_security_flag_change(\'force_secure\')"' + (state.force_secure ? ' checked' : '') + '> 强制安全</label>';
-	html += '<div style="margin-top:5px;font-size:11px;line-height:1.55;color:#94a3b8;">• <b>允许不安全</b>：仅对 AnyTLS / TUIC 协议生效；因 Xray-core 上游安全策略已移除 allowInsecure，此选项对 VLESS / VMess / Trojan / Hysteria2 不再生效。<br>• <b>强制安全</b>：开启后订阅的节点将强制复写为关闭允许不安全，即使机场节点勾选了允许不安全！注意强制安全后并不意味着该节点就一定可用。</div>';
-	html += '</div></div>';
+	html += '<div class="shunt-editor-row submgr-flags-row"><div class="shunt-editor-label">附加选项</div><div class="shunt-editor-control">';
+	html += '<div class="submgr-flag-list">';
+	html += '<div class="submgr-flag-item"><label class="submgr-flag-check"><input type="checkbox" id="submgr_profile_allow_insecure" onchange="on_submgr_profile_security_flag_change(\'allow_insecure\')"' + (state.allow_insecure ? ' checked' : '') + '> <span>允许不安全</span></label><div class="submgr-flag-desc">仅对 AnyTLS / TUIC 协议生效；因 Xray-core 上游安全策略已移除 allowInsecure，此选项对 VLESS / VMess / Trojan / Hysteria2 不再生效。</div></div>';
+	html += '<div class="submgr-flag-item"><label class="submgr-flag-check"><input type="checkbox" id="submgr_profile_force_secure" onchange="on_submgr_profile_security_flag_change(\'force_secure\')"' + (state.force_secure ? ' checked' : '') + '> <span>强制安全</span></label><div class="submgr-flag-desc">开启后订阅的节点将强制复写为关闭允许不安全，即使机场节点勾选了允许不安全！注意强制安全后并不意味着该节点就一定可用。</div></div>';
+	html += '</div></div></div>';
 	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">Hy2 默认</div><div class="shunt-editor-control"><div class="submgr-hy2-inline"><span>上行 <input type="text" id="submgr_profile_hy2_up" value="' + htmlEscape(state.hy2_up) + '"> mbps</span><span>下行 <input type="text" id="submgr_profile_hy2_dl" value="' + htmlEscape(state.hy2_dl) + '"> mbps</span><span>TFO <select id="submgr_profile_hy2_tfo_switch">' + render_subscription_select_options([["0", "强制关闭"], ["1", "强制开启"], ["2", "根据订阅"]], state.hy2_tfo_switch) + '</select></span><span>拥塞 <select id="submgr_profile_hy2_cg_opt">' + render_subscription_select_options(option_hy2_cg && option_hy2_cg.length ? option_hy2_cg : ["bbr", "brutal"], state.hy2_cg_opt) + '</select></span></div></div></div>';
 	html += '<div class="shunt-editor-row checkbox-row"><div class="shunt-editor-label">定时更新</div><div class="shunt-editor-control submgr-schedule-inline"><label><input type="checkbox" id="submgr_profile_schedule_enabled" onchange="toggle_subscription_schedule_fields()"' + (state.schedule_enabled ? ' checked' : '') + '></label><div id="submgr_profile_schedule_fields" class="submgr-schedule-fields"><span>按 <select id="submgr_profile_schedule_type" onchange="toggle_subscription_schedule_fields()">' + render_subscription_select_options([["1", "每天"], ["2", "每周"], ["3", "每月"], ["4", "每隔"], ["5", "自定义"]], state.schedule_type == "0" ? "1" : state.schedule_type) + '</select></span><span class="submgr-schedule-week"><select id="submgr_profile_schedule_week">' + render_subscription_select_options(option_rebw || [["1", "一"], ["2", "二"], ["3", "三"], ["4", "四"], ["5", "五"], ["6", "六"], ["7", "日"]], state.schedule_week) + '</select></span><span class="submgr-schedule-day"><select id="submgr_profile_schedule_day">' + render_subscription_select_options(build_subscription_number_options(1, 31, ""), state.schedule_day) + '</select> 日,</span><span class="submgr-schedule-interval"><select id="submgr_profile_schedule_interval_value">' + render_subscription_select_options(build_subscription_number_options(1, 30, ""), state.schedule_interval_value) + '</select> <select id="submgr_profile_schedule_interval_unit" onchange="toggle_subscription_schedule_fields()">' + render_subscription_select_options(option_rebip || [["1", "分钟"], ["2", "小时"], ["3", "天"]], state.schedule_interval_unit) + '</select></span><span class="submgr-schedule-custom">每天 <input type="text" id="submgr_profile_schedule_custom_hours" value="' + htmlEscape(state.schedule_custom_hours) + '" placeholder="3,8,12" title="填写说明：此处填写0-23之间任意小时；多个小时用英文逗号分隔，如：当天的3点、8点、12点则填入：3,8,12"> 时</span><span class="submgr-schedule-time"><span class="submgr-schedule-time-prefix">在 </span><select id="submgr_profile_schedule_hour">' + render_subscription_select_options(build_subscription_number_options(0, 23, ""), state.schedule_hour) + '</select> 时</span><span class="submgr-schedule-minute"><select id="submgr_profile_schedule_minute">' + render_subscription_select_options(build_subscription_number_options(0, 59, ""), state.schedule_minute) + '</select><span class="submgr-schedule-minute-tail"> 分更新</span></span></div></div></div>';
 	html += '</div>';
@@ -11052,8 +11200,8 @@ function open_subscription_profile_editor(profileId) {
 		type: 1,
 		title: profile ? "编辑订阅配置" : "新增订阅配置",
 		skin: "shunt-editor-layer submgr-editor-layer",
-		area: [$(window).width() < 760 ? '92%' : '760px', $(window).width() < 760 ? '88%' : 'auto'],
-		maxHeight: 720,
+		area: [$(window).width() < 760 ? '92%' : '680px', $(window).width() < 760 ? '88%' : 'auto'],
+		maxHeight: 680,
 		shadeClose: false,
 		content: html,
 		btn: ["仅保存配置", "保存并同步", "取消"],
@@ -11061,9 +11209,10 @@ function open_subscription_profile_editor(profileId) {
 		success: function(layero, index) {
 			subscribeProfileEditorLayerIndex = index;
 			layero.attr("data-profile-id", state.id || "");
-			layero.children(".layui-layer-content").css({height: "auto", overflowY: "visible"});
+			layero.children(".layui-layer-content").css({height: "auto", overflowY: "auto"});
 			toggle_subscription_profile_ua_fields();
 			toggle_subscription_schedule_fields();
+			auto_resize_subscription_url_textarea();
 		},
 		end: function() {
 			subscribeProfileEditorLayerIndex = null;
@@ -11101,7 +11250,7 @@ function get_subscription_profile_editor_payload() {
 	return {
 		id: profileId,
 		name: $.trim($("#submgr_profile_name").val() || ""),
-		url: $.trim($("#submgr_profile_url").val() || ""),
+		url: $.trim(String($("#submgr_profile_url").val() || "").replace(/[\r\n]+/g, "")),
 		enabled: !!$("#submgr_profile_enabled").prop("checked"),
 		subscribe_mode: String($("#submgr_profile_subscribe_mode").val() || "7"),
 		download_policy: String($("#submgr_profile_download_policy").val() || "auto"),
