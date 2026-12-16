@@ -1,0 +1,837 @@
+#!/bin/sh
+# Lazy-loaded SmartDNS runtime module for fancyss (sourced on demand by ssconfig.sh)
+
+smartdns_format_addr() {
+	local addr="$1"
+	local port="$2"
+	if [ -z "${port}" ] || [ "${port}" = "${3:-53}" ];then
+		echo "${addr}"
+		return
+	fi
+	case "${addr}" in
+	*:* )
+		echo "[${addr}]:${port}"
+		;;
+	*)
+		echo "${addr}:${port}"
+		;;
+	esac
+}
+
+smartdns_server_flags() {
+	local mode="$1"
+	local scope="$2"
+	case "${mode}_${scope}" in
+	1_chn_group)
+		echo "-group chn -blacklist-ip"
+		;;
+	1_gfw_group)
+		echo "-group gfw -exclude-default-group"
+		;;
+	2_chn_group)
+		echo "-group chn -blacklist-ip -exclude-default-group"
+		;;
+	2_gfw_group)
+		echo "-group gfw"
+		;;
+	3_chn0_group)
+		echo "-group chn0 -blacklist-ip -exclude-default-group"
+		;;
+	3_chn_group)
+		echo "-group chn -whitelist-ip -blacklist-ip -exclude-default-group"
+		;;
+	3_chn_fallback)
+		echo "-group chn -fallback -blacklist-ip -exclude-default-group"
+		;;
+	3_gfw_group)
+		echo "-group gfw -blacklist-ip -exclude-default-group"
+		;;
+	3_chn_default)
+		echo "-whitelist-ip -blacklist-ip"
+		;;
+	3_gfw_default)
+		echo "-blacklist-ip"
+		;;
+	esac
+}
+
+smartdns_append_server_line() {
+	local outfile="$1"
+	local proto="$2"
+	local addr="$3"
+	local port="$4"
+	local host="$5"
+	local host_ip="$6"
+	local flags="$7"
+	local use_proxy="$8"
+	local url="$9"
+	local line=""
+	local extras="${flags}"
+	if [ "${use_proxy}" = "1" ];then
+		extras="${extras} -proxy fancy_proxy"
+	fi
+	case "${proto}" in
+	udp)
+		line="server $(smartdns_format_addr "${addr}" "${port}" 53)"
+		;;
+	tcp)
+		line="server-tcp $(smartdns_format_addr "${addr}" "${port}" 53)"
+		;;
+	dot)
+		line="server-tls $(smartdns_format_addr "${host}" "${port}" 853)"
+		;;
+	doh|h3)
+		[ -n "${url}" ] || return 0
+		line="server-https ${url}"
+		;;
+	doq)
+		if [ -n "${url}" ];then
+			line="server-quic ${url}"
+		elif [ -n "${host}" ];then
+			line="server-quic quic://$(smartdns_format_addr "${host}" "${port}" 853)"
+		else
+			return 0
+		fi
+		;;
+	*)
+		return 0
+		;;
+	esac
+	[ -n "${extras}" ] && line="${line} ${extras}"
+	case "${proto}" in
+	dot|doh|h3|doq)
+		[ -n "${host_ip}" ] && line="${line} -host-ip ${host_ip}"
+		;;
+	esac
+	echo "${line}" >> "${outfile}"
+}
+
+smartdns_append_group_servers() {
+	local outfile="$1"
+	local mode="$2"
+	local group="$3"
+	local scope="$4"
+	local append_count=0
+	local skip_udp_count=0
+	local flags="$(smartdns_server_flags "${mode}" "${scope}")"
+	local use_proxy="0"
+	local sep="$(printf '\037')"
+	local id proto provider description kind slot addr port host host_ip isp net url
+	[ "${group}" = "gfw" ] && use_proxy="1"
+	while IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url
+	do
+		if [ "${group}" = "gfw" ] && ! proxy_core_supports_udp;then
+			case "${proto}" in
+			udp|h3|doq)
+				skip_udp_count=$((skip_udp_count + 1))
+				continue
+				;;
+			esac
+		fi
+		smartdns_append_server_line "${outfile}" "${proto}" "${addr}" "${port}" "${host}" "${host_ip}" "${flags}" "${use_proxy}" "${url}"
+		append_count=$((append_count + 1))
+	done <<-EOF
+$(smartdns_group_items_tsv "${group}")
+EOF
+	if [ "${group}" = "gfw" ] && ! proxy_core_supports_udp;then
+		if [ "${skip_udp_count}" -gt 0 ];then
+			echo_date "⚠️smartdns ${scope}：已跳过 ${skip_udp_count} 个 gfw 组 UDP/H3/DoQ DNS。"
+		fi
+		if [ "${append_count}" -eq 0 ];then
+			smartdns_append_server_line "${outfile}" "tcp" "8.8.8.8" "53" "" "" "${flags}" "${use_proxy}" ""
+			echo_date "⚠️smartdns ${scope}：gfw 组没有可用 TCP/DoT/DoH DNS，已使用 tcp://8.8.8.8 兜底。"
+		fi
+	fi
+}
+
+smartdns_airport_group_name() {
+	local airport_identity="$1"
+	[ -n "${airport_identity}" ] || return 1
+	printf 'airport_%s\n' "${airport_identity}"
+}
+
+smartdns_airport_dns_group_name() {
+	local airport_identity="$1"
+	[ -n "${airport_identity}" ] || return 1
+	printf 'airport_dns_%s\n' "${airport_identity}"
+}
+
+# Emit the servers for one subscription only if it has a usable numeric endpoint.
+# SmartDNS falls back to its default group when an explicitly selected group is empty.
+smartdns_airport_servers_by_target() {
+	local target_id="$1"
+	local urls_file="$2"
+	local map_file="$3"
+	local group_name="$(smartdns_airport_group_name "${target_id}")"
+	local sep="$(printf '\037')"
+	local proto raw addr port host host_ip line ip ready=0
+	while IFS="${sep}" read -r proto raw addr port host host_ip
+	do
+		case "${proto}" in
+		udp|tcp)
+			[ -n "${addr}" ] || continue
+			if [ "${proto}" = tcp ];then line=server-tcp; else line=server; fi
+			line="${line} $(smartdns_format_addr "${addr}" "${port}")"
+			;;
+		tls)
+			line="server-tls ${raw#tls://}"
+			;;
+		https)
+			line="server-https ${raw}"
+			;;
+		quic)
+			line="server-quic ${raw}"
+			;;
+		*) continue ;;
+		esac
+		line="${line} -group ${group_name} -exclude-default-group"
+		ip=""
+		if [ -n "${host_ip}" ] && [ "${proto}" = tls ];then
+			# tls://name@IP is an explicit bootstrap address.
+			line="server-tls ${host}:${port} -group ${group_name} -exclude-default-group"
+			ip="${host_ip}"
+		elif [ -n "${host}" ];then
+			ip="$(awk -v host="${host}" '$1 == host {print $2; exit}' "${map_file}")"
+		fi
+		if [ -n "${ip}" ];then
+			printf '%s -host-ip %s\n' "${line}" "${ip}"
+			ready=1
+		else
+			printf '%s\n' "${line}"
+			# An unresolved sibling can register later, alongside a ready server.
+			[ -n "${host}" ] || ready=1
+		fi
+	done <<-EOF
+	$(fss_airport_runtime_iter_dns_items_tsv_from_file "${urls_file}" 2>/dev/null)
+	EOF
+	[ "${ready}" = "1" ]
+}
+
+# Resolve upstream names with the same domestic servers (including TCP/DoT)
+# before publishing the main listener. Never use the router's default resolver.
+smartdns_prepare_airport_servers() (
+	local targets=""
+	targets="$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)" || return 0
+	[ -n "${targets}" ] || return 0
+	bootstrap_dir="/tmp/fss_airport_bootstrap.$$.${RANDOM:-0}"
+	bootstrap_pid=""
+	local bind_port="" name="" ip="" tries=0
+	local target_id="" airport_identity="" airport_label="" airport_plan="" domain_file="" urls_file=""
+	umask 077
+	mkdir "${bootstrap_dir}" || return 1
+	trap '[ -z "${bootstrap_pid}" ] || { kill "${bootstrap_pid}" 2>/dev/null; wait "${bootstrap_pid}" 2>/dev/null; }; rm -rf "${bootstrap_dir}"' EXIT
+	trap 'exit 1' HUP INT TERM
+	: > "${bootstrap_dir}/map"
+	fss_airport_runtime_iter_current_dns_items_tsv | awk -F "$(printf '\037')" '$5 != "" && $6 == "" {print $5}' | sort -u > "${bootstrap_dir}/names"
+	if [ -s "${bootstrap_dir}/names" ];then
+		bind_port="$(get_rand_port)"
+		[ -n "${bind_port}" ] || return 1
+		cat > "${bootstrap_dir}/smartdns.conf" <<-EOF
+			bind 127.0.0.1:${bind_port}
+			speed-check-mode none
+			dualstack-ip-selection no
+			cache-size 0
+			cache-persist no
+			blacklist-ip 10.0.0.0/8
+			ca-file /etc/ssl/certs/ca-certificates.crt
+			log-file ${bootstrap_dir}/smartdns.log
+			log-level error
+		EOF
+		smartdns_append_group_servers "${bootstrap_dir}/smartdns.conf" 1 chn chn_group >&2
+		# A hostname-only domestic group would itself need the system resolver.
+		local anchor=0 server arg
+		while read -r server arg extras; do
+			case "${server}" in
+			server|server-tcp)
+				case "${arg}" in
+				\[*\]:*) arg="${arg%]:*}"; arg="${arg#\[}" ;;
+				*:*:*) : ;;
+				*) arg="${arg%:*}" ;;
+				esac ;;
+			server-tls) arg="${extras##* -host-ip }"; arg="${arg%% *}" ;;
+			*) continue ;;
+			esac
+			if fss_dns_is_ip_literal "${arg}";then anchor=1; break; fi
+		done < "${bootstrap_dir}/smartdns.conf"
+		if [ "${anchor}" != "1" ];then
+			echo_date "专属 DNS 引导需要国内 DNS 组至少有一个 IP 上游或指定 IP 的 DoT 上游。" >&2
+			return 1
+		fi
+		smartdns -f -p - -c "${bootstrap_dir}/smartdns.conf" > /dev/null 2>&1 &
+		bootstrap_pid=$!
+		until fss_listener_owners udp4 "$bind_port" "$bootstrap_pid" local4 >/dev/null; do
+			kill -0 "${bootstrap_pid}" 2>/dev/null && [ "${tries}" -lt 30 ] || return 1
+			usleep 100000
+			tries=$((tries + 1))
+		done
+		while IFS= read -r name; do
+			[ -n "${name}" ] || continue
+			# One configured upstream stays one SmartDNS server, including on dual stack.
+			ip="$(dnsclient -46 -q -p "${bind_port}" -t 1 -i 2 @127.0.0.1 "${name}" 2>/dev/null | head -n1)"
+			fss_dns_is_ip_literal "${ip}" || continue
+			printf '%s %s\n' "${name}" "${ip}" >> "${bootstrap_dir}/map"
+		done < "${bootstrap_dir}/names"
+		kill -0 "${bootstrap_pid}" 2>/dev/null || return 1
+	fi
+	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan domain_file urls_file; do
+		[ -n "${target_id}" ] && [ -s "${urls_file}" ] || continue
+		smartdns_airport_servers_by_target "${target_id}" "${urls_file}" "${bootstrap_dir}/map" || {
+			echo_date "机场【${airport_label:-${airport_identity}}】的专属 DNS（${target_id}）暂无可用引导地址。" >&2
+			return 1
+		}
+	done <<-EOF
+	${targets}
+	EOF
+)
+
+smartdns_append_ipv6_policy() {
+	local outfile="$1"
+	local mode="$2"
+	local has_node_direct="0"
+	local node_v6_act="-6"
+	local airport_identity=""
+	local airport_dns_group=""
+	local airport_dns_file=""
+	local target_id="" _aid="" _albl="" _apln="" airport_domain_file="" _turls="" airport_group=""
+	[ -s /tmp/ss_node_domains.txt ] && has_node_direct="1"
+	[ "${ss_basic_node_ipv4_only}" = "1" ] && node_v6_act="#6"
+	smartdns_append_node_and_airport_ipv6_lines() {
+		if [ "${has_node_direct}" = "1" ];then
+			echo "address /domain-set:node_direct/${node_v6_act}" >> "${outfile}"
+		fi
+		if [ "${ss_basic_node_ipv4_only}" = "1" ];then
+			while IFS="$(printf '\037')" read -r target_id _aid _albl _apln airport_domain_file _turls
+			do
+				[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
+				airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
+				echo "address /domain-set:${airport_group}/#6" >> "${outfile}"
+			done <<-EOF
+$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
+			EOF
+		fi
+		while IFS="$(printf '\037')" read -r airport_identity _airport_label _airport_plan
+		do
+			[ -n "${airport_identity}" ] || continue
+			airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
+			airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
+			[ -s "${airport_dns_file}" ] && echo "address /domain-set:${airport_dns_group}/-6" >> "${outfile}"
+		done <<-EOF
+$(fss_airport_special_iter_active_tsv 2>/dev/null)
+		EOF
+	}
+	if [ "${ss_basic_proxy_ipv6}" = "1" ];then
+		cat >> "${outfile}" <<-'EOF'
+force-AAAA-SOA no
+EOF
+		smartdns_append_node_and_airport_ipv6_lines
+		return
+	fi
+	case "${mode}" in
+	1)
+		cat >> "${outfile}" <<-'EOF'
+force-AAAA-SOA no
+address /domain-set:gfwlist/#6
+address /domain-set:black_list/#6
+address /domain-set:rotlist/#6
+EOF
+		smartdns_append_node_and_airport_ipv6_lines
+		;;
+	2|3)
+		cat >> "${outfile}" <<-'EOF'
+force-AAAA-SOA yes
+address /domain-set:chnlist/-6
+address /domain-set:white_list/-6
+EOF
+		smartdns_append_node_and_airport_ipv6_lines
+		;;
+	5)
+		cat >> "${outfile}" <<-'EOF'
+force-AAAA-SOA yes
+address /domain-set:white_list/-6
+EOF
+		smartdns_append_node_and_airport_ipv6_lines
+		;;
+	*)
+		cat >> "${outfile}" <<-'EOF'
+force-AAAA-SOA no
+EOF
+		smartdns_append_node_and_airport_ipv6_lines
+		;;
+	esac
+}
+
+smartdns_load_cache_cfg() {
+	local mode="${1:-1}"
+	local raw_b64="" decoded="" vals=""
+	SMRT_CACHE_ENABLE=1
+	SMRT_CACHE_SIZE=4096
+	SMRT_CACHE_TTL_MIN=0
+	SMRT_CACHE_TTL_MAX=600
+	SMRT_CACHE_TTL_REPLY_MAX=60
+	SMRT_CACHE_PREFETCH=1
+	if [ "${mode}" = "3" ]; then
+		SMRT_CACHE_SERVE_EXPIRED=0
+	else
+		SMRT_CACHE_SERVE_EXPIRED=1
+	fi
+	SMRT_CACHE_SERVE_EXPIRED_TTL=3600
+	SMRT_CACHE_SERVE_EXPIRED_REPLY_TTL=3
+	SMRT_CACHE_PERSIST=0
+	SMRT_CACHE_CHECKPOINT=3600
+
+	raw_b64="$(dbus get ss_basic_smrt_cache_cfg 2>/dev/null)"
+	[ -n "${raw_b64}" ] || return 0
+	decoded="$(printf '%s' "${raw_b64}" | base64 -d 2>/dev/null || true)"
+	[ -n "${decoded}" ] || return 0
+	vals="$(printf '%s' "${decoded}" | jq -r '
+		def clamp($v; $lo; $hi; $def):
+			if ($v | type) == "number" then
+				($v | floor) | if . < $lo then $lo elif . > $hi then $hi else . end
+			elif ($v | type) == "string" and ($v | test("^[0-9]+$")) then
+				($v | tonumber | floor) | if . < $lo then $lo elif . > $hi then $hi else . end
+			elif ($v | type) == "boolean" then
+				if $v then 1 else 0 end
+			else $def end;
+		[
+			clamp(.enable; 0; 1; 1),
+			clamp(.size; 0; 65536; 4096),
+			clamp(.ttl_min; 0; 86400; 0),
+			clamp(.ttl_max; 0; 604800; 600),
+			clamp(.ttl_reply_max; 0; 86400; 60),
+			clamp(.prefetch; 0; 1; 1),
+			(if has("serve_expired") then clamp(.serve_expired; 0; 1; 1) else -1 end),
+			clamp(.serve_expired_ttl; 0; 604800; 3600),
+			clamp(.serve_expired_reply_ttl; 0; 3600; 3),
+			clamp(.persist; 0; 1; 0),
+			clamp(.checkpoint; 60; 86400; 3600)
+		] | map(tostring) | join(" ")
+	' 2>/dev/null || true)"
+	[ -n "${vals}" ] || return 0
+	local _se=""
+	read -r SMRT_CACHE_ENABLE SMRT_CACHE_SIZE SMRT_CACHE_TTL_MIN SMRT_CACHE_TTL_MAX \
+		SMRT_CACHE_TTL_REPLY_MAX SMRT_CACHE_PREFETCH _se \
+		SMRT_CACHE_SERVE_EXPIRED_TTL SMRT_CACHE_SERVE_EXPIRED_REPLY_TTL \
+		SMRT_CACHE_PERSIST SMRT_CACHE_CHECKPOINT <<-EOF
+		${vals}
+	EOF
+	if [ "${_se}" = "0" ] || [ "${_se}" = "1" ]; then
+		SMRT_CACHE_SERVE_EXPIRED="${_se}"
+	fi
+	if [ "${SMRT_CACHE_TTL_MAX}" -gt 0 ] && [ "${SMRT_CACHE_TTL_MIN}" -gt "${SMRT_CACHE_TTL_MAX}" ]; then
+		SMRT_CACHE_TTL_MIN="${SMRT_CACHE_TTL_MAX}"
+	fi
+}
+
+smartdns_write_nocache_domains() {
+	local outfile="${1:-/tmp/smartdns_nocache.txt}"
+	local raw_b64="" cfg_b64=""
+	: > "${outfile}"
+	raw_b64="$(dbus get ss_basic_smrt_nocache 2>/dev/null)"
+	cfg_b64="$(dbus get ss_basic_smrt_cache_cfg 2>/dev/null)"
+	if [ -z "${raw_b64}" ] && [ -z "${cfg_b64}" ]; then
+		echo "asuscomm.com" > "${outfile}"
+		return 0
+	fi
+	[ -n "${raw_b64}" ] || return 0
+	printf '%s' "${raw_b64}" | base64 -d 2>/dev/null | awk '
+		{
+			sub(/\r$/, "")
+			sub(/#.*/, "")
+			gsub(/^[ \t]+|[ \t]+$/, "")
+			if ($0 == "") next
+			gsub(/^\*\./, "")
+			gsub(/^\./, "")
+			gsub(/\.$/, "")
+			d = tolower($0)
+			if (d ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ && !(d in seen)) {
+				seen[d] = 1
+				print d
+			}
+		}
+	' > "${outfile}"
+}
+
+smartdns_write_chnlist_noipset_domains() {
+	local outfile="${1:-/tmp/smartdns_chnlist_noipset.txt}"
+	local shunt_proxy_file="$2"
+	local tmpfile="${outfile}.$$"
+	local tld_regex=""
+	: > "${tmpfile}"
+	if [ ! -s /tmp/chnlist.txt ]; then
+		mv -f "${tmpfile}" "${outfile}" 2>/dev/null || rm -f "${tmpfile}"
+		return 0
+	fi
+	# Prevent chnlist subdomains (e.g. dl.google.com, fonts.googleapis.com, connectivitycheck.gstatic.com)
+	# from inheriting parent proxy ipset rules (gfwlist/black_list/rotlist/shunt_proxy) in SmartDNS,
+	# without setting DOMAIN_FLAG_IPSET_*_IGN on domains that also have explicit ipset rules.
+	tld_regex=$({
+		[ -s /tmp/gfwlist.txt ] && cat /tmp/gfwlist.txt
+		[ -s /tmp/black_list.txt ] && cat /tmp/black_list.txt
+		[ -s /tmp/rotlist.txt ] && cat /tmp/rotlist.txt
+		[ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ] && cat "${shunt_proxy_file}"
+	} | awk 'NF && index($0, ".") == 0 { d = tolower($0); if (d ~ /^[a-z0-9-]+$/ && !(d in seen)) { seen[d] = 1; printf "%s%s", (n++ ? "|" : ""), d } }')
+	{
+		echo "__SEC_P__"
+		[ -s /tmp/gfwlist.txt ] && cat /tmp/gfwlist.txt
+		[ -s /tmp/black_list.txt ] && cat /tmp/black_list.txt
+		[ -s /tmp/rotlist.txt ] && cat /tmp/rotlist.txt
+		[ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ] && cat "${shunt_proxy_file}"
+		echo "__SEC_W__"
+		[ -s /tmp/white_list.txt ] && cat /tmp/white_list.txt
+		echo "__SEC_C__"
+		grep '\..*\.' /tmp/chnlist.txt 2>/dev/null || true
+		[ -n "${tld_regex}" ] && grep -E "\.(${tld_regex})$" /tmp/chnlist.txt 2>/dev/null || true
+	} | awk '
+		$0 == "__SEC_P__" { sec = 1; next }
+		$0 == "__SEC_W__" { sec = 2; next }
+		$0 == "__SEC_C__" { sec = 3; next }
+		{
+			d = tolower($0)
+			if (d == "") next
+			if (sec == 1) {
+				p[d] = 1
+				o[d] = 1
+				pos = index(d, ".")
+				while (pos > 0) {
+					d = substr(d, pos + 1)
+					anc_o[d] = 1
+					pos = index(d, ".")
+				}
+				next
+			}
+			if (sec == 2) {
+				o[d] = 1
+				pos = index(d, ".")
+				while (pos > 0) {
+					d = substr(d, pos + 1)
+					anc_o[d] = 1
+					pos = index(d, ".")
+				}
+				next
+			}
+			if (sec == 3) {
+				if ((d in seen) || (d in o) || (d in anc_o)) next
+				orig = d
+				pos = index(d, ".")
+				while (pos > 0) {
+					d = substr(d, pos + 1)
+					if (d in p) {
+						seen[orig] = 1
+						print orig
+						break
+					}
+					pos = index(d, ".")
+				}
+			}
+		}
+	' > "${tmpfile}"
+	mv -f "${tmpfile}" "${outfile}" 2>/dev/null || rm -f "${tmpfile}"
+}
+
+smartdns_generate_runtime_conf() {
+	local outfile="$1"
+	local mode="$2"
+	local listen_port="7913"
+	local airport_servers="$3"
+	local cache_file="/tmp/smartdns_${mode}.cache" cache_key=""
+	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ] && [ -z "${airport_servers}" ];then
+		airport_servers="$(smartdns_prepare_airport_servers)" || return 1
+	fi
+	if [ -n "${airport_servers}" ];then
+		# An answer cached while an old dedicated group was empty belongs to a
+		# different policy. Keep these entries apart from the ordinary node cache.
+		cache_key=$({
+			printf '%s\n' "${curr_node_hash}" "${airport_servers}"
+			md5sum /tmp/ss_node_domains_airport_*.txt 2>/dev/null
+		} | md5sum | awk '{print $1}')
+		cache_file="/tmp/smartdns_${mode}_airport_${cache_key}.cache"
+	fi
+	local airport_identity=""
+	local airport_label=""
+	local airport_plan=""
+	local airport_group=""
+	local airport_dns_group=""
+	local airport_domain_file=""
+	local airport_dns_file=""
+	[ "${ss_basic_dns_serverx}" = "1" ] && listen_port="53"
+	: > "${outfile}"
+	generate_runtime_hosts_file /tmp/etc/fss_hosts
+	[ "${mode}" = "3" ] && generate_smartdns_whitelist_file /tmp/whitelist_ip.txt
+	cat > "${outfile}" <<-EOF
+# Auto-generated by fancyss.
+bind [::]:${listen_port}
+EOF
+	[ -s /tmp/etc/fss_hosts ] && echo "hosts-file /tmp/etc/fss_hosts" >> "${outfile}"
+	cat >> "${outfile}" <<-EOF
+
+domain-set -name chnlist -file /tmp/chnlist.txt
+domain-set -name gfwlist -file /tmp/gfwlist.txt
+domain-set -name rotlist -file /tmp/rotlist.txt
+domain-set -name white_list -file /tmp/white_list.txt
+domain-set -name black_list -file /tmp/black_list.txt
+EOF
+	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
+	do
+		[ -n "${airport_identity}" ] || continue
+		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
+		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
+		[ -s "${airport_dns_file}" ] && echo "domain-set -name ${airport_dns_group} -file ${airport_dns_file}" >> "${outfile}"
+	done <<-EOF
+$(fss_airport_special_iter_active_tsv 2>/dev/null)
+	EOF
+	local target_id="" target_urls_file=""
+	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan airport_domain_file target_urls_file
+	do
+		[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
+		airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
+		echo "domain-set -name ${airport_group} -file ${airport_domain_file}" >> "${outfile}"
+	done <<-EOF
+$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
+	EOF
+	[ -s /tmp/ss_node_domains.txt ] && echo "domain-set -name node_direct -file /tmp/ss_node_domains.txt" >> "${outfile}"
+	[ "${ss_basic_block_resov}" = "1" ] && echo "domain-set -name block_list -file /tmp/block_list.txt" >> "${outfile}"
+	smartdns_write_nocache_domains /tmp/smartdns_nocache.txt
+	[ -s /tmp/smartdns_nocache.txt ] && echo "domain-set -name nocache -file /tmp/smartdns_nocache.txt" >> "${outfile}"
+
+	local shunt_proxy_file=""
+	if [ "$(get_runtime_proxy_mode)" = "7" ]; then
+		shunt_proxy_file="${FSS_SHUNT_RUNTIME_PROXY_FILE:-/tmp/ss_shunt_proxy.txt}"
+		[ -f "${shunt_proxy_file}" ] || : > "${shunt_proxy_file}" || return 1
+		echo "domain-set -name shunt_proxy -file ${shunt_proxy_file}" >> "${outfile}"
+	fi
+	smartdns_write_chnlist_noipset_domains /tmp/smartdns_chnlist_noipset.txt "${shunt_proxy_file}"
+	[ -s /tmp/smartdns_chnlist_noipset.txt ] && echo "domain-set -name chnlist_noipset -file /tmp/smartdns_chnlist_noipset.txt" >> "${outfile}"
+
+	[ "${mode}" = "3" ] && echo "conf-file /tmp/whitelist_ip.txt" >> "${outfile}"
+	echo "" >> "${outfile}"
+	[ "${ss_basic_block_resov}" = "1" ] && echo "address /domain-set:block_list/#" >> "${outfile}"
+	local direct_chn_group="chn"
+	[ "${mode}" = "3" ] && direct_chn_group="chn0"
+	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
+	do
+		[ -n "${airport_identity}" ] || continue
+		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
+		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
+		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
+	done <<-EOF
+$(fss_airport_special_iter_active_tsv 2>/dev/null)
+	EOF
+	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan airport_domain_file target_urls_file
+	do
+		[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
+		airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
+		echo "domain-rules /domain-set:${airport_group}/ -p #4:ignlist,#6:ignlist6 -c none -n ${airport_group}" >> "${outfile}"
+	done <<-EOF
+$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
+	EOF
+	[ -s /tmp/ss_node_domains.txt ] && echo "domain-rules /domain-set:node_direct/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
+	cat >> "${outfile}" <<-EOF
+
+domain-rules /domain-set:chnlist/ -c ping,tcp:80,tcp:443 -r first-ping -d yes -n chn
+domain-rules /domain-set:white_list/ -p #4:white_list,#6:white_list6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}
+EOF
+	[ -s /tmp/smartdns_chnlist_noipset.txt ] && echo "domain-rules /domain-set:chnlist_noipset/ -p #4:-,#6:-" >> "${outfile}"
+	if [ -n "${shunt_proxy_file}" ]; then
+		echo "domain-rules /domain-set:shunt_proxy/ -p #4:gfwlist,#6:gfwlist6 -c none -n gfw" >> "${outfile}"
+	fi
+	cat >> "${outfile}" <<-'EOF'
+domain-rules /domain-set:gfwlist/ -p #4:gfwlist,#6:gfwlist6 -c none -n gfw
+domain-rules /domain-set:black_list/ -p #4:black_list,#6:black_list6 -c none -n gfw
+domain-rules /domain-set:rotlist/ -p #4:router,#6:router6 -c none -n gfw
+EOF
+	[ -s /tmp/smartdns_nocache.txt ] && echo "domain-rules /domain-set:nocache/ -no-cache" >> "${outfile}"
+	case "${mode}" in
+	1)
+		cat >> "${outfile}" <<-'EOF'
+speed-check-mode ping,tcp:80,tcp:443
+response-mode first-ping
+dualstack-ip-selection yes
+dualstack-ip-selection-threshold 10
+EOF
+		;;
+	2)
+		cat >> "${outfile}" <<-'EOF'
+speed-check-mode none
+EOF
+		;;
+	3)
+		cat >> "${outfile}" <<-'EOF'
+speed-check-mode ping,tcp:80,tcp:443
+response-mode fastest-ip
+dualstack-ip-selection yes
+dualstack-ip-selection-threshold 10
+EOF
+		;;
+	esac
+	smartdns_load_cache_cfg "${mode}"
+	if [ "${SMRT_CACHE_ENABLE}" = "0" ] || [ "${SMRT_CACHE_SIZE}" = "0" ]; then
+		cat >> "${outfile}" <<-EOF
+cache-size 0
+cache-persist no
+cache-file ${cache_file}
+prefetch-domain no
+serve-expired no
+EOF
+	else
+		local _pref="no" _exp="no" _ckpt="86400"
+		[ "${SMRT_CACHE_PREFETCH}" = "1" ] && _pref="yes"
+		[ "${SMRT_CACHE_SERVE_EXPIRED}" = "1" ] && _exp="yes"
+		[ "${SMRT_CACHE_PERSIST}" = "1" ] && _ckpt="${SMRT_CACHE_CHECKPOINT}"
+		# Always keep cache-persist yes with a fresh cache-file when cache is enabled so
+		# clean SIGTERM can export an exact TTL snapshot on demand; start_smartdns clears
+		# stale cache files before launch whenever SMRT_CACHE_PERSIST=0.
+		cat >> "${outfile}" <<-EOF
+cache-size ${SMRT_CACHE_SIZE}
+cache-persist yes
+cache-file ${cache_file}
+prefetch-domain ${_pref}
+serve-expired ${_exp}
+serve-expired-ttl ${SMRT_CACHE_SERVE_EXPIRED_TTL}
+serve-expired-reply-ttl ${SMRT_CACHE_SERVE_EXPIRED_REPLY_TTL}
+cache-checkpoint-time ${_ckpt}
+EOF
+		[ "${SMRT_CACHE_TTL_MIN}" -gt 0 ] && echo "rr-ttl-min ${SMRT_CACHE_TTL_MIN}" >> "${outfile}"
+		[ "${SMRT_CACHE_TTL_MAX}" -gt 0 ] && echo "rr-ttl-max ${SMRT_CACHE_TTL_MAX}" >> "${outfile}"
+		[ "${SMRT_CACHE_TTL_REPLY_MAX}" -gt 0 ] && echo "rr-ttl-reply-max ${SMRT_CACHE_TTL_REPLY_MAX}" >> "${outfile}"
+	fi
+	smartdns_append_ipv6_policy "${outfile}" "${mode}"
+	cat >> "${outfile}" <<-'EOF'
+force-qtype-SOA 65
+log-level info
+log-file /tmp/smartdns_log.txt
+log-size 2M
+log-num 1
+audit-enable yes
+audit-file /tmp/smartdns_audit.txt
+audit-size 2M
+audit-num 1
+ca-file /etc/ssl/certs/ca-certificates.crt
+blacklist-ip 10.0.0.0/8
+proxy-server socks5://127.0.0.1:23456 -name fancy_proxy
+EOF
+	if [ -n "${airport_servers}" ];then
+		printf '\n%s\n' "${airport_servers}" >> "${outfile}"
+	fi
+	if [ "${mode}" = "3" ];then
+		echo "" >> "${outfile}"
+		echo "# chn0 group upstreams (bootstrap / node_direct / white_list, no whitelist-ip / no fallback)" >> "${outfile}"
+		smartdns_append_group_servers "${outfile}" "${mode}" "chn" "chn0_group"
+	fi
+	echo "" >> "${outfile}"
+	echo "# chn group upstreams" >> "${outfile}"
+	smartdns_append_group_servers "${outfile}" "${mode}" "chn" "chn_group"
+	if [ "${mode}" = "3" ];then
+		smartdns_append_group_servers "${outfile}" "${mode}" "gfw" "chn_fallback"
+	fi
+	echo "" >> "${outfile}"
+	echo "# gfw group upstreams" >> "${outfile}"
+	smartdns_append_group_servers "${outfile}" "${mode}" "gfw" "gfw_group"
+	if [ "${mode}" = "3" ];then
+		echo "" >> "${outfile}"
+		echo "# default group upstreams" >> "${outfile}"
+		smartdns_append_group_servers "${outfile}" "${mode}" "chn" "chn_default"
+		smartdns_append_group_servers "${outfile}" "${mode}" "gfw" "gfw_default"
+	fi
+}
+
+start_smartdns(){
+	local idx=$1
+	local smartdns_conf=/tmp/smartdns_fancyss.conf
+	local airport_servers="$2"
+	local cache_file="" old_cache=""
+	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ] && [ -z "${airport_servers}" ];then
+		airport_servers="$(smartdns_prepare_airport_servers)" || {
+			echo_date "专属 DNS 引导失败，停止本次启动。"
+			return 1
+		}
+	fi
+
+	rm -rf /tmp/smartdns_log.txt
+	rm -rf /tmp/smartdns_audit.txt
+	smartdns_load_cache_cfg "${idx}"
+	# When persist=0 (default) or cache disabled, clear stale cache files so rebuilt ipsets
+	# (ignlist/gfwlist/white_list/black_list) stay strictly in sync with SmartDNS.
+	if [ "${SMRT_CACHE_PERSIST}" != "1" ] || [ "${SMRT_CACHE_ENABLE}" = "0" ] || [ "${SMRT_CACHE_SIZE}" = "0" ]; then
+		rm -f /tmp/smartdns_[0-9]*.cache
+	fi
+
+	echo_date "生成smartdns运行时配置：${smartdns_conf}"
+	if ! smartdns_generate_runtime_conf "${smartdns_conf}.$$" "${idx}" "${airport_servers}" || ! mv -f "${smartdns_conf}.$$" "${smartdns_conf}";then
+		rm -f "${smartdns_conf}.$$"
+		return 1
+	fi
+	if [ "${SMRT_CACHE_PERSIST}" = "1" ]; then
+		cache_file=$(awk '$1 == "cache-file" {print $2; exit}' "${smartdns_conf}")
+		for old_cache in /tmp/smartdns_${idx}_airport_*.cache; do
+			[ ! -f "${old_cache}" ] || [ "${old_cache}" = "${cache_file}" ] || rm -f "${old_cache}"
+		done
+	fi
+
+	echo_date "启动smartdns，使用smartdns配置文件：${smartdns_conf}"
+	run_bg smartdns -c ${smartdns_conf}
+	FSS_WAIT_PID=$!
+	detect_running_status3 "smartdns" "53|7913" "0"
+	echo_date "smartdns启动成功!"
+}
+
+reload_smartdns_cache() {
+	local op="${1:-apply}"
+	local smartdns_conf="/tmp/smartdns_fancyss.conf"
+	local pids="" cache_file="" airport_servers="" idx="${ss_basic_smrt:-1}" i=0
+
+	if [ "$(dbus get ss_basic_enable)" != "1" ] || [ "$(dbus get ss_basic_dns_plan)" != "2" ]; then
+		if [ "${op}" = "flush" ]; then
+			rm -f /tmp/smartdns_[0-9]*.cache /tmp/smartdns_audit.txt /tmp/smartdns_snapshot.cache
+		fi
+		echo "SMARTDNS_SAVED_IDLE"
+		return 0
+	fi
+
+	fss_require_base_dns || return 1
+	fss_airport_dns_override_load >/dev/null 2>&1 || true
+	smartdns_load_cache_cfg "${idx}"
+	if [ -r "${smartdns_conf}" ]; then
+		cache_file=$(awk '$1 == "cache-file" {print $2; exit}' "${smartdns_conf}" 2>/dev/null)
+	fi
+
+	if [ "${op}" = "snapshot" ]; then
+		# Cleanly stop SmartDNS so it writes its live in-memory cache to cache_file,
+		# copy to /tmp/smartdns_snapshot.cache, then restart SmartDNS immediately
+		# (keeping cache_file intact since ipsets were NOT flushed).
+		fss_stop_proc_graceful smartdns 3000 3000
+		if [ -n "${cache_file}" ] && [ -s "${cache_file}" ]; then
+			cp -f "${cache_file}" /tmp/smartdns_snapshot.cache 2>/dev/null || true
+		fi
+		if [ -r "${smartdns_conf}" ]; then
+			run_bg smartdns -c "${smartdns_conf}"
+			FSS_WAIT_PID=$!
+			detect_running_status3 "smartdns" "53|7913" "0" >/dev/null 2>&1
+		fi
+		echo "SMARTDNS_RELOADED"
+		return 0
+	fi
+
+	airport_servers="$(smartdns_prepare_airport_servers)" || return 1
+	if ! smartdns_generate_runtime_conf "${smartdns_conf}.$$" "${idx}" "${airport_servers}" || ! mv -f "${smartdns_conf}.$$" "${smartdns_conf}"; then
+		rm -f "${smartdns_conf}.$$"
+		return 1
+	fi
+
+	fss_stop_proc_graceful smartdns 3000 3000
+
+	if [ "${op}" = "flush" ] || [ "${SMRT_CACHE_ENABLE}" = "0" ] || [ "${SMRT_CACHE_SIZE}" = "0" ] || [ "${SMRT_CACHE_PERSIST}" != "1" ]; then
+		rm -f /tmp/smartdns_[0-9]*.cache
+		[ "${op}" = "flush" ] && rm -f /tmp/smartdns_audit.txt /tmp/smartdns_snapshot.cache
+	fi
+
+	run_bg smartdns -c "${smartdns_conf}"
+	FSS_WAIT_PID=$!
+	detect_running_status3 "smartdns" "53|7913" "0" >/dev/null 2>&1
+	# Also clear dnsmasq cache if user ever had custom cache-size
+	local dm_pids=""
+	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+	[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
+	acknowledge_dns_settings >/dev/null 2>&1 || true
+	echo "SMARTDNS_RELOADED"
+	return 0
+}

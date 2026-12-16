@@ -230,6 +230,7 @@ acl_stage_family() {
 
 reload_client_firewall() (
 	umask 077
+	type fss_require_iptables >/dev/null 2>&1 && { fss_require_iptables || return 1; }
 	local dir=/var/run/fancyss-acl.$$ VLAN_INDEXS families=4 family table bin done_tables="" item rc
 	mkdir "$dir" || return 1
 	trap "rm -rf '$dir'" EXIT
