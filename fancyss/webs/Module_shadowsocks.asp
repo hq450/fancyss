@@ -165,7 +165,39 @@ a.shunt-chip.shunt-chip-link:hover .shunt-chip-value{text-decoration:underline;c
 .shunt-fallback-card:hover{border-color:rgba(242,153,74,0.52);}
 .shunt-fallback-target{max-width:100%;padding-top:6px;}
 .shunt-fallback-target select,.shunt-fallback-target .input_option{width:100%;max-width:100%;height:34px;border-radius:8px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.15);padding-left:10px;color:#fff;}
-.shunt-layer-tip{max-width:320px;line-height:1.8;color:#f2f6fb;font-size:12px;}
+.shunt-layer-tip{max-width:320px;line-height:1.7;color:#f1f5f9 !important;font-size:12px;}
+body .layui-layer-tips.fss-tips-layer .layui-layer-content{color:#f1f5f9 !important;border:1px solid rgba(148,163,184,0.34);border-radius:6px;box-shadow:0 12px 28px rgba(0,0,0,0.48);padding:9px 12px;}
+body[skin="ROG"] .layui-layer-tips.fss-tips-layer .layui-layer-content{border-color:rgba(255,90,90,0.42);}
+body[skin="TUF"] .layui-layer-tips.fss-tips-layer .layui-layer-content{border-color:rgba(251,146,60,0.42);}
+body[skin="TS"] .layui-layer-tips.fss-tips-layer .layui-layer-content{border-color:rgba(34,211,238,0.42);}
+body .fss-dialog-layer{background:#0b1018 !important;border:1px solid rgba(59,130,246,0.36) !important;border-radius:8px !important;box-shadow:0 22px 48px rgba(0,0,0,0.58) !important;color:#e2e8f0 !important;overflow:hidden;}
+body .fss-dialog-layer .layui-layer-title{height:38px !important;line-height:38px !important;padding:0 40px 0 16px !important;font-size:13.5px !important;font-weight:700 !important;color:#f8fafc !important;background:rgba(59,130,246,0.1) !important;border-bottom:1px solid rgba(148,163,184,0.16) !important;}
+body .fss-dialog-layer .layui-layer-setwin{top:11px !important;}
+body .fss-dialog-layer .layui-layer-content{padding:0 !important;background:transparent !important;color:#e2e8f0 !important;height:auto !important;overflow:visible !important;}
+body .fss-dialog-layer .layui-layer-btn{text-align:center !important;padding:6px 16px 14px !important;background:transparent !important;}
+body .fss-dialog-layer .layui-layer-btn a{height:29px !important;line-height:29px !important;padding:0 16px !important;font-size:12px !important;font-weight:600 !important;border-radius:5px !important;margin:0 5px !important;}
+body .fss-dialog-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border:1px solid rgba(56,189,248,0.52) !important;color:#fff !important;}
+body .fss-dialog-layer .layui-layer-btn .layui-layer-btn1{background:rgba(255,255,255,0.07) !important;border:1px solid rgba(255,255,255,0.18) !important;color:#e2e8f0 !important;}
+body .fss-dialog-layer.is-warn{border-color:rgba(245,158,11,0.52) !important;box-shadow:0 22px 48px rgba(0,0,0,0.62),0 0 0 1px rgba(245,158,11,0.16) !important;}
+body .fss-dialog-layer.is-warn .layui-layer-title{background:linear-gradient(90deg,rgba(245,158,11,0.2),rgba(245,158,11,0.05)) !important;border-bottom-color:rgba(245,158,11,0.28) !important;color:#fef3c7 !important;}
+body .fss-dialog-layer.is-warn .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#d97706,#f59e0b) !important;border-color:rgba(251,191,36,0.56) !important;color:#fff !important;box-shadow:0 4px 12px rgba(217,119,6,0.3) !important;}
+body .fss-dialog-layer.is-danger{border-color:rgba(239,68,68,0.52) !important;box-shadow:0 22px 48px rgba(0,0,0,0.62),0 0 0 1px rgba(239,68,68,0.16) !important;}
+body .fss-dialog-layer.is-danger .layui-layer-title{background:linear-gradient(90deg,rgba(239,68,68,0.22),rgba(239,68,68,0.05)) !important;border-bottom-color:rgba(239,68,68,0.28) !important;color:#fee2e2 !important;}
+body .fss-dialog-layer.is-danger .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#dc2626,#ef4444) !important;border-color:rgba(248,113,113,0.56) !important;color:#fff !important;box-shadow:0 4px 12px rgba(220,38,38,0.32) !important;}
+.fss-dlg-body{display:flex;align-items:flex-start;gap:12px;padding:15px 18px 10px;text-align:left;box-sizing:border-box;}
+.fss-dlg-icon{flex:0 0 34px;width:34px;height:34px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;margin-top:1px;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.38);color:#38bdf8;}
+.fss-dlg-icon.is-warn{background:rgba(245,158,11,0.16);border-color:rgba(251,191,36,0.46);color:#fbbf24;}
+.fss-dlg-icon.is-danger{background:rgba(239,68,68,0.16);border-color:rgba(248,113,113,0.46);color:#f87171;}
+.fss-dlg-main{flex:1 1 auto;min-width:0;}
+.fss-dlg-lead{font-size:13px;font-weight:700;line-height:1.5;color:#f8fafc;margin-bottom:5px;word-break:break-word;}
+.fss-dlg-badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;line-height:1.45;margin-bottom:7px;}
+.fss-dlg-badge.is-warn{background:rgba(245,158,11,0.15);border:1px solid rgba(251,191,36,0.36);color:#fcd34d;}
+.fss-dlg-text{font-size:12px;line-height:1.68;color:#cbd5e1;word-break:break-word;}
+.fss-dlg-code{margin-top:8px;padding:7px 9px;border-radius:5px;background:rgba(0,0,0,0.4);border:1px solid rgba(148,163,184,0.2);color:#94a3b8;font-size:11px;line-height:1.5;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;word-break:break-all;}
+.fss-help-wrap{padding:14px 16px 8px;display:flex;flex-direction:column;gap:9px;text-align:left;box-sizing:border-box;}
+.fss-help-card{padding:10px 12px;border-radius:7px;background:rgba(15,23,36,0.68);border:1px solid rgba(100,148,196,0.24);}
+.fss-help-card-title{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#7dd3fc;margin-bottom:4px;}
+.fss-help-card-text{font-size:12px;line-height:1.65;color:#cbd5e1;}
 .shunt-editor{padding:18px 22px 4px;color:#fff;}
 .submgr-editor-saving-mask{position:absolute;inset:43px 0 0;display:flex;align-items:center;justify-content:center;background:rgba(9,9,9,0.72);backdrop-filter:blur(2px);z-index:20;border-radius:0 0 10px 10px;}
 .submgr-editor-saving-box{display:flex;align-items:center;gap:12px;padding:13px 18px;border-radius:12px;border:1px solid rgba(255,255,255,0.12);background:linear-gradient(180deg,rgba(24,32,44,0.96),rgba(12,16,22,0.96));box-shadow:0 18px 38px rgba(0,0,0,0.36);color:#edf4fb;font-size:13px;font-weight:600;letter-spacing:0.2px;}
@@ -978,6 +1010,29 @@ body[skin="ROG"] .submgr-editor-layer .layui-layer-btn .layui-layer-btn0 {
 	border-color: rgba(255,96,96,0.58) !important;
 	box-shadow: 0 4px 12px rgba(220,38,38,0.28) !important;
 }
+body[skin="ROG"] .fss-dialog-layer.is-info {
+	background: #14090b !important;
+	border-color: rgba(255,70,70,0.38) !important;
+}
+body[skin="ROG"] .fss-dialog-layer.is-info .layui-layer-title {
+	background: rgba(255,70,70,0.12) !important;
+}
+body[skin="ROG"] .fss-dialog-layer.is-info .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#dc2626,#ff5757) !important;
+	border-color: rgba(255,96,96,0.58) !important;
+}
+body[skin="ROG"] .fss-dlg-icon.is-info {
+	background: rgba(255,70,70,0.16);
+	border-color: rgba(255,96,96,0.42);
+	color: #ff6b6b;
+}
+body[skin="ROG"] .fss-help-card {
+	background: rgba(34,10,14,0.72);
+	border-color: rgba(255,70,70,0.28);
+}
+body[skin="ROG"] .fss-help-card-title {
+	color: #fca5a5;
+}
 
 /* ASUSWRT 皮肤 (蓝灰色主题) */
 body[skin="ASUSWRT"] .node-card-section-head {
@@ -1194,6 +1249,29 @@ body[skin="TUF"] .submgr-editor-layer .layui-layer-btn .layui-layer-btn0 {
 	border-color: rgba(251,146,60,0.58) !important;
 	box-shadow: 0 4px 12px rgba(234,88,12,0.28) !important;
 }
+body[skin="TUF"] .fss-dialog-layer.is-info {
+	background: #140e09 !important;
+	border-color: rgba(251,146,60,0.38) !important;
+}
+body[skin="TUF"] .fss-dialog-layer.is-info .layui-layer-title {
+	background: rgba(251,146,60,0.12) !important;
+}
+body[skin="TUF"] .fss-dialog-layer.is-info .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#ea580c,#fb923c) !important;
+	border-color: rgba(251,146,60,0.58) !important;
+}
+body[skin="TUF"] .fss-dlg-icon.is-info {
+	background: rgba(251,146,60,0.16);
+	border-color: rgba(251,146,60,0.42);
+	color: #fb923c;
+}
+body[skin="TUF"] .fss-help-card {
+	background: rgba(34,22,12,0.72);
+	border-color: rgba(251,146,60,0.28);
+}
+body[skin="TUF"] .fss-help-card-title {
+	color: #fdba74;
+}
 body[skin="TUF"] .shunt-summary-card {
 	border-color: rgba(120,80,40,0.28);
 	background: linear-gradient(180deg,rgba(36,28,20,0.98),rgba(24,18,12,0.94));
@@ -1338,6 +1416,29 @@ body[skin="TS"] .submgr-editor-layer .layui-layer-btn .layui-layer-btn0 {
 	background: linear-gradient(135deg,#0891b2,#22d3ee) !important;
 	border-color: rgba(34,211,238,0.58) !important;
 	box-shadow: 0 4px 12px rgba(8,145,178,0.28) !important;
+}
+body[skin="TS"] .fss-dialog-layer.is-info {
+	background: #081316 !important;
+	border-color: rgba(34,211,238,0.38) !important;
+}
+body[skin="TS"] .fss-dialog-layer.is-info .layui-layer-title {
+	background: rgba(34,211,238,0.12) !important;
+}
+body[skin="TS"] .fss-dialog-layer.is-info .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#0891b2,#22d3ee) !important;
+	border-color: rgba(34,211,238,0.58) !important;
+}
+body[skin="TS"] .fss-dlg-icon.is-info {
+	background: rgba(34,211,238,0.16);
+	border-color: rgba(34,211,238,0.42);
+	color: #22d3ee;
+}
+body[skin="TS"] .fss-help-card {
+	background: rgba(10,28,34,0.74);
+	border-color: rgba(34,211,238,0.28);
+}
+body[skin="TS"] .fss-help-card-title {
+	color: #67e8f9;
 }
 body[skin="TS"] .submgr-card:hover {
 	border-color: rgba(34,211,238,0.42);
@@ -4021,37 +4122,31 @@ function load_smartdns_cache_view(callback) {
 }
 function trigger_smartdns_cache_flush() {
 	if (smartdnsCacheBusy) return;
-	if (typeof layer != "undefined" && layer.confirm) {
-		layer.confirm("清空 SmartDNS 全部缓存需要短暂重启 SmartDNS 进程（约 0.5–1 秒，不影响已有代理连接），是否继续？", {
-			title: "清空缓存确认",
-			btn: ["确认清空", "取消"]
-		}, function(cidx) {
-			layer.close(cidx);
+	fss_open_notice_layer({
+		tone: "warn",
+		title: "清空缓存确认",
+		lead: "确认清空 SmartDNS 全部缓存？",
+		message: "清空 SmartDNS 全部缓存需要短暂重启 SmartDNS 进程（约 0.5–1 秒，不影响已有代理连接），是否继续？",
+		btn: ["确认清空", "取消"],
+		onConfirm: function() {
 			exec_smartdns_cache_action("smartdns-cache-flush", "正在清空缓存并热重载 SmartDNS...", "SmartDNS 已短暂重启，缓存已全部清空");
-		});
-		return;
-	}
-	exec_smartdns_cache_action("smartdns-cache-flush", "正在清空缓存并热重载 SmartDNS...", "SmartDNS 已短暂重启，缓存已全部清空");
+		}
+	});
 }
 function trigger_smartdns_cache_snapshot() {
 	if (smartdnsCacheBusy) return;
-	var msg = "导出完整内存缓存快照（含精确剩余 TTL）需要短暂重启 SmartDNS（约 0.5–1 秒，不影响已有代理连接），是否继续？";
-	if (typeof layer != "undefined" && layer.confirm) {
-		layer.confirm(msg, {
-			title: "导出缓存快照",
-			btn: ["导出快照", "取消"]
-		}, function(cidx) {
-			layer.close(cidx);
+	fss_open_notice_layer({
+		tone: "info",
+		title: "导出缓存快照",
+		lead: "确认导出 SmartDNS 完整内存快照？",
+		message: "导出完整内存缓存快照（含精确剩余 TTL）需要短暂重启 SmartDNS（约 0.5–1 秒，不影响已有代理连接），是否继续？",
+		btn: ["导出快照", "取消"],
+		onConfirm: function() {
 			exec_smartdns_cache_action("smartdns-cache-snapshot", "正在短暂重启 SmartDNS 导出快照...", "SmartDNS 已短暂重启，缓存快照导出完成", function() {
 				smartdnsCacheViewerMode = "snapshot";
 				load_smartdns_cache_view();
 			});
-		});
-		return;
-	}
-	exec_smartdns_cache_action("smartdns-cache-snapshot", "正在短暂重启 SmartDNS 导出快照...", "SmartDNS 已短暂重启，缓存快照导出完成", function() {
-		smartdnsCacheViewerMode = "snapshot";
-		load_smartdns_cache_view();
+		}
 	});
 }
 function exec_smartdns_cache_action(actionName, loadingText, doneText, onDone) {
@@ -4766,18 +4861,16 @@ function load_chinadns_cache_view(callback) {
 }
 function trigger_chinadns_cache_flush() {
 	if (chinadnsCacheBusy) return;
-	var msg = "清空 ChinaDNS-NG 全部响应缓存与分流判决缓存需要短暂重启 ChinaDNS-NG（约 0.3–0.5 秒，不影响已有代理连接），是否继续？";
-	if (typeof layer != "undefined" && layer.confirm) {
-		layer.confirm(msg, {
-			title: "清空缓存确认",
-			btn: ["确认清空", "取消"]
-		}, function(cidx) {
-			layer.close(cidx);
+	fss_open_notice_layer({
+		tone: "warn",
+		title: "清空缓存确认",
+		lead: "确认清空 ChinaDNS-NG 全部缓存？",
+		message: "清空 ChinaDNS-NG 全部响应缓存与分流判决缓存需要短暂重启 ChinaDNS-NG（约 0.3–0.5 秒，不影响已有代理连接），是否继续？",
+		btn: ["确认清空", "取消"],
+		onConfirm: function() {
 			exec_chinadns_cache_action(["chinadns-cache-flush"], "正在清空缓存并热重载 ChinaDNS-NG...", "ChinaDNS-NG 已短暂重启，缓存已全部清空");
-		});
-		return;
-	}
-	exec_chinadns_cache_action(["chinadns-cache-flush"], "正在清空缓存并热重载 ChinaDNS-NG...", "ChinaDNS-NG 已短暂重启，缓存已全部清空");
+		}
+	});
 }
 function trigger_chinadns_cache_remove(domain) {
 	var d = String(domain || "").trim().toLowerCase();
@@ -6937,14 +7030,87 @@ var ChainHelper = {
 function on_chain_select_change(prefix) {
 	ChainHelper.refreshForm(prefix);
 }
-function is_shunt_supported_node(nodeId) {
+function fss_get_dialog_icon_svg(tone) {
+	if (tone == "warn" || tone == "danger") {
+		return '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
+	}
+	return '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
+}
+function fss_open_notice_layer(opts) {
+	opts = opts || {};
+	var tone = (opts.tone == "warn" || opts.tone == "danger") ? opts.tone : "info";
+	var title = opts.title || (tone == "danger" ? "危险操作确认" : (tone == "warn" ? "警告提醒" : "提示"));
+	var width = opts.width || ($(window).width() < 520 ? "92%" : "440px");
+	var btn = (opts.btn && opts.btn.length) ? opts.btn : ["我知道了"];
+	var html = opts.rawHtml || "";
+	if (!html) {
+		html = '<div class="fss-dlg-body">';
+		html += '<div class="fss-dlg-icon is-' + tone + '">' + fss_get_dialog_icon_svg(tone) + '</div>';
+		html += '<div class="fss-dlg-main">';
+		if (opts.lead) {
+			html += '<div class="fss-dlg-lead">' + htmlEscape(opts.lead) + '</div>';
+		}
+		if (opts.badge) {
+			html += '<div class="fss-dlg-badge is-' + tone + '">' + htmlEscape(opts.badge) + '</div>';
+		}
+		if (opts.messageHtml) {
+			html += '<div class="fss-dlg-text">' + opts.messageHtml + '</div>';
+		} else if (opts.message) {
+			html += '<div class="fss-dlg-text">' + htmlEscape(opts.message).replace(/\n/g, "<br />") + '</div>';
+		}
+		if (opts.code) {
+			html += '<div class="fss-dlg-code">' + htmlEscape(opts.code) + '</div>';
+		}
+		html += '</div></div>';
+	}
+	if (typeof layer != "undefined" && layer.open) {
+		return layer.open({
+			type: 1,
+			title: title,
+			skin: "fss-dialog-layer is-" + tone,
+			area: [width, "auto"],
+			shade: typeof opts.shade == "number" ? opts.shade : 0.72,
+			shadeClose: !!opts.shadeClose,
+			time: opts.time || 0,
+			content: html,
+			btn: btn,
+			btnAlign: "c",
+			yes: function(index) {
+				if (typeof opts.onConfirm === "function") {
+					if (opts.onConfirm(index) === false) return false;
+				}
+				layer.close(index);
+			},
+			btn2: function(index) {
+				if (typeof opts.onCancel === "function") {
+					opts.onCancel(index);
+				}
+				layer.close(index);
+			},
+			cancel: function(index) {
+				if (typeof opts.onCancel === "function") {
+					opts.onCancel(index);
+				}
+			}
+		});
+	}
+	var fallbackText = [opts.lead, opts.badge, opts.message].filter(Boolean).join("\n");
+	if (btn.length > 1) {
+		if (confirm(fallbackText || title) && typeof opts.onConfirm === "function") {
+			opts.onConfirm(0);
+		} else if (typeof opts.onCancel === "function") {
+			opts.onCancel(0);
+		}
+	} else {
+		alert(fallbackText || title);
+	}
+	return 0;
+}
+function is_shunt_protocol_supported(nodeId) {
 	var sid = String(nodeId || "");
 	var c = confs[sid];
 	var ssObfs = "";
 	if (!c) {
-		return false;
-	}
-	if (typeof get_node_cfg_err_info === "function" && get_node_cfg_err_info(sid, c)) {
 		return false;
 	}
 	switch (String(c["type"] || "")) {
@@ -6967,6 +7133,17 @@ function is_shunt_supported_node(nodeId) {
 		return false;
 	}
 }
+function is_shunt_supported_node(nodeId) {
+	var sid = String(nodeId || "");
+	var c = confs[sid];
+	if (!is_shunt_protocol_supported(sid)) {
+		return false;
+	}
+	if (typeof get_node_cfg_err_info === "function" && get_node_cfg_err_info(sid, c)) {
+		return false;
+	}
+	return true;
+}
 function is_shunt_64bit_router() {
 	var arch = String(PKG_ARCH || "").toLowerCase();
 	if (!arch || arch == "unknown") {
@@ -6985,14 +7162,13 @@ function get_shunt_protocol_limits() {
 	};
 }
 function show_shunt_quota_block_layer(msg) {
-	if (typeof layer != "undefined" && layer.alert) {
-		layer.alert(msg, {
-			title: "节点分流数量限制",
-			shade: 0.8
-		});
-		return;
-	}
-	alert(msg);
+	fss_open_notice_layer({
+		tone: "warn",
+		title: "节点分流数量限制",
+		lead: "超出当前设备节点分流配额",
+		message: msg,
+		btn: ["我知道了"]
+	});
 }
 function check_shunt_protocol_quotas(rules, mainNodeId, fallbackNodeId, silent) {
 	var limits = get_shunt_protocol_limits();
@@ -7073,9 +7249,16 @@ function get_chain_broken_message(nodeId) {
 	return "该链式节点当前不可用（" + (p.brokenReason || "配置无效") + "），请编辑该节点修改前置或出口/落地节点！";
 }
 function get_shunt_node_block_message(nodeId) {
-	var c = confs[nodeId] || {};
+	var sid = String(nodeId || "");
+	var c = confs[sid] || {};
+	if (typeof get_node_cfg_err_info === "function") {
+		var cfgErr = get_node_cfg_err_info(sid, c);
+		if (cfgErr) {
+			return "该节点配置异常，请检查并修复配置后重试。" + (cfgErr.zhReason ? ("\n原因：" + cfgErr.zhReason) : "");
+		}
+	}
 	if (String(c["type"] || "") == "10") {
-		var chainMsg = get_chain_broken_message(nodeId);
+		var chainMsg = get_chain_broken_message(sid);
 		if (chainMsg) {
 			return chainMsg;
 		}
@@ -7087,15 +7270,24 @@ function get_shunt_node_block_message(nodeId) {
 	return typeLabel + "协议节点暂不支持xray分流，请选择其它节点或者使用其它分流模式！";
 }
 function show_shunt_node_block_layer(nodeId) {
-	var msg = get_shunt_node_block_message(nodeId);
-	if (typeof layer != "undefined" && layer.alert) {
-		layer.alert(msg, {
-			title: "节点选择提醒",
-			shade: 0.8
-		});
-		return;
+	var sid = String(nodeId || "");
+	var c = confs[sid] || {};
+	if (typeof get_node_cfg_err_info === "function") {
+		var cfgErr = get_node_cfg_err_info(sid, c);
+		if (cfgErr) {
+			show_cfg_err_block_layer(sid, cfgErr);
+			return;
+		}
 	}
-	alert(msg);
+	var msg = get_shunt_node_block_message(sid);
+	var name = c["name"] ? String(c["name"]) : "";
+	fss_open_notice_layer({
+		tone: "warn",
+		title: "节点选择提醒",
+		lead: name ? ("节点【" + name + "】无法在当前模式下启用") : "当前节点无法启用",
+		message: msg,
+		btn: ["我知道了"]
+	});
 }
 function rollback_shunt_mode_selection(prevMode) {
 	if (E("ss_basic_mode")) {
@@ -7342,6 +7534,29 @@ function get_shunt_supported_target_nodes() {
 	for (var i = 0; i < orderedNodes.length; i++) {
 		var nodeId = orderedNodes[i];
 		if (!is_shunt_supported_node(nodeId)) {
+			continue;
+		}
+		nodes.push({
+			id: String(nodeId),
+			label: get_shunt_target_node_label(nodeId)
+		});
+	}
+	return nodes;
+}
+function get_shunt_target_select_nodes() {
+	var nodes = [];
+	var orderedNodes = get_ordered_node_ids();
+	for (var i = 0; i < orderedNodes.length; i++) {
+		var nodeId = orderedNodes[i];
+		var c = confs[nodeId];
+		if (!c) {
+			continue;
+		}
+		var t = String(c["type"] || "");
+		var allowType = (t == "0" || t == "1" || t == "3" || t == "4" || t == "5" || t == "8" || t == "9" || t == "10");
+		if (t == "6") allowType = true;																				//fancyss-full
+		if (t == "7") allowType = true;																				//fancyss-full
+		if (!allowType) {
 			continue;
 		}
 		nodes.push({
@@ -7891,6 +8106,11 @@ function update_shunt_default_target(nodeId) {
 		shuntFallbackNodeId = SHUNT_DIRECT_TARGET;
 	} else {
 		var resolved = resolve_node_id(nodeId || "", true);
+		if (resolved && !is_shunt_supported_node(resolved)) {
+			show_shunt_node_block_layer(resolved);
+			refresh_shunt_ui();
+			return;
+		}
 		if (resolved && !check_shunt_protocol_quotas(shuntRulesState, resolved, resolved, false)) {
 			refresh_shunt_ui();
 			return;
@@ -7901,7 +8121,7 @@ function update_shunt_default_target(nodeId) {
 }
 function render_shunt_target_select(selectedId, includeEmpty, elementId, extraAttr, options) {
 	options = options || {};
-	var nodes = get_shunt_supported_target_nodes();
+	var nodes = get_shunt_target_select_nodes();
 	var html = includeEmpty ? '<option value="">请选择出站节点</option>' : "";
 	var selectedValue = String(selectedId || "");
 	var hasSelected = false;
@@ -8011,6 +8231,12 @@ function get_node_option_latency_suffix(nodeId) {
 		return "";
 	}
 	var c = confs && confs[nodeId];
+	if (c && typeof get_node_cfg_err_info == "function") {
+		var cfgErr = get_node_cfg_err_info(nodeId, c);
+		if (cfgErr) {
+			return " [⚠️配置异常]";
+		}
+	}
 	if (c && typeof get_chain_broken_badge_info == "function") {
 		var bInfo = get_chain_broken_badge_info(c);
 		if (bInfo && bInfo.shortLabel) {
@@ -8255,6 +8481,13 @@ function bind_shunt_hint_global_events() {
 		close_shunt_hint();
 	});
 }
+function get_shunt_hint_tip_bg() {
+	var skin = String($("body").attr("skin") || "").toUpperCase();
+	if (skin == "ROG") return "#2b1216";
+	if (skin == "TUF") return "#2b1d10";
+	if (skin == "TS") return "#0d242c";
+	return "#162436";
+}
 function show_shunt_hint(obj, event) {
 	var text = "";
 	if (event) {
@@ -8271,7 +8504,8 @@ function show_shunt_hint(obj, event) {
 	close_shunt_hint();
 	if (typeof layer != "undefined" && layer.tips) {
 		shuntHintLayerIndex = layer.tips('<div class="shunt-layer-tip">' + htmlEscape(text).replace(/\n/g, "<br />") + '</div>', obj, {
-			tips: [1, "#24364a"],
+			tips: [1, get_shunt_hint_tip_bg()],
+			skin: "fss-tips-layer",
 			time: 0
 		});
 	}
@@ -8684,19 +8918,24 @@ function render_shunt_add_card() {
 	return html;
 }
 function show_shunt_add_help() {
-	var msg = '<div style="text-align:left;line-height:1.8;padding:10px;">';
-	msg += '<p><strong>规则匹配顺序：</strong></p>';
-	msg += '<p>规则从上到下依次匹配，一旦匹配成功就走相应出站，后续规则不再匹配同一流量。请注意调整规则顺序。</p>';
-	msg += '<p><strong>全局引流建议：</strong></p>';
-	msg += '<p>在"全量引流"模式下，建议将必要规则走代理，兜底规则走直连，以免国内网站被代理。</p>';
+	var msg = '<div class="fss-help-wrap">';
+	msg += '<div class="fss-help-card">';
+	msg += '<div class="fss-help-card-title"><span>1. 规则匹配顺序</span></div>';
+	msg += '<div class="fss-help-card-text">规则从上到下依次匹配，一旦匹配成功即走对应出站，后续规则不再重复匹配同一流量。可拖动规则卡片调整匹配优先级。</div>';
 	msg += '</div>';
-	layer.open({
-		type: 1,
-		title: '节点分流规则说明',
-		area: ['480px', 'auto'],
-		shade: 0.6,
+	msg += '<div class="fss-help-card">';
+	msg += '<div class="fss-help-card-title"><span>2. 全量引流建议</span></div>';
+	msg += '<div class="fss-help-card-text">在「全量引流」模式下，建议将需要代理的规则设为代理节点出站，将「兜底出站」设为直连（DIRECT），以免国内网站流量被误代理。</div>';
+	msg += '</div>';
+	msg += '</div>';
+	fss_open_notice_layer({
+		tone: "info",
+		title: "节点分流规则说明",
+		width: $(window).width() < 520 ? "92%" : "480px",
+		shade: 0.68,
 		shadeClose: true,
-		content: msg
+		rawHtml: msg,
+		btn: ["我知道了"]
 	});
 }
 function render_shunt_rule_card(rule, idx) {
@@ -9021,8 +9260,18 @@ function save_shunt_rule_editor_state(editing, originalRulesState, layerIndex) {
 		nextRule.target_node_identity = "";
 	} else {
 		nextRule.target_node_id = resolve_node_id($("#shunt_rule_target").val() || "", true);
-		if (!nextRule.target_node_id || !is_shunt_supported_node(nextRule.target_node_id)) {
-			alert("请选择一个可用于 xray 分流的目标节点。");
+		if (!nextRule.target_node_id) {
+			fss_open_notice_layer({
+				tone: "warn",
+				title: "节点选择提醒",
+				lead: "尚未选择出站节点",
+				message: "请选择一个可用于 xray 分流的目标节点。",
+				btn: ["我知道了"]
+			});
+			return false;
+		}
+		if (!is_shunt_supported_node(nextRule.target_node_id)) {
+			show_shunt_node_block_layer(nextRule.target_node_id);
 			return false;
 		}
 		nextRule.target_node_identity = get_node_identity(nextRule.target_node_id);
@@ -9147,7 +9396,19 @@ function open_shunt_rule_editor(ruleId, overrides) {
 			shuntRuleEditorLayerIndex = index;
 			position_shunt_rule_editor_layer(index);
 			toggle_shunt_editor_source_fields(sourceValue);
-			$("#shunt_rule_source,#shunt_rule_target").off(".shuntEditor").on("change.shuntEditor", refresh_shunt_rule_editor_preview);
+			$("#shunt_rule_source").off(".shuntEditor").on("change.shuntEditor", refresh_shunt_rule_editor_preview);
+			$("#shunt_rule_target").data("prev-target", String($("#shunt_rule_target").val() || "")).off(".shuntEditor").on("change.shuntEditor", function() {
+				var $sel = $(this);
+				var nextVal = String($sel.val() || "");
+				if (nextVal && !is_shunt_direct_target(nextVal) && !is_shunt_reject_target(nextVal) && !is_shunt_supported_node(nextVal)) {
+					$sel.val(String($sel.data("prev-target") || ""));
+					show_shunt_node_block_layer(nextVal);
+					refresh_shunt_rule_editor_preview();
+					return;
+				}
+				$sel.data("prev-target", nextVal);
+				refresh_shunt_rule_editor_preview();
+			});
 			set_shunt_editor_action(actionValue, false);
 			layero.find(".layui-layer-btn0").attr("id", "shunt_rule_save").off("click").on("click", function(e) {
 				e.preventDefault();
@@ -11520,27 +11781,31 @@ function delete_subscription_profile(profileId) {
 	if (!profileId) {
 		return false;
 	}
-	layer.confirm("确定删除这个订阅配置吗？<br><br>删除此订阅会同时删除对应节点！", {
-		shade: 0.8
-	}, function(index) {
-		layer.close(index);
-		call_subscription_profile_api("delete", {"ss_subscribe_profile_id": profileId}, function(ok) {
-			if (!ok) {
-				layer.msg("删除订阅配置失败");
-				return;
-			}
-			wait_subscription_profiles_until(function(items) {
-				for (var i = 0; i < items.length; i++) {
-					if (String((items[i] || {}).id || "") == String(profileId || "")) {
-						return false;
-					}
+	fss_open_notice_layer({
+		tone: "danger",
+		title: "删除订阅配置",
+		lead: "确定删除这个订阅配置吗？",
+		message: "删除此订阅配置后，该订阅关联的本地节点也将一并删除且无法恢复。",
+		btn: ["确认删除", "取消"],
+		onConfirm: function() {
+			call_subscription_profile_api("delete", {"ss_subscribe_profile_id": profileId}, function(ok) {
+				if (!ok) {
+					layer.msg("删除订阅配置失败");
+					return;
 				}
-				return true;
-			}, function() {
-				refresh_table();
-				render_subscription_manager();
+				wait_subscription_profiles_until(function(items) {
+					for (var i = 0; i < items.length; i++) {
+						if (String((items[i] || {}).id || "") == String(profileId || "")) {
+							return false;
+						}
+					}
+					return true;
+				}, function() {
+					refresh_table();
+					render_subscription_manager();
+				});
 			});
-		});
+		}
 	});
 	return false;
 }
@@ -18769,24 +19034,23 @@ function render_basic_node_cfg_err_notice() {
 function show_cfg_err_block_layer(nodeId, info) {
 	var c = (nodeId && typeof confs !== "undefined" && confs) ? confs[String(nodeId)] : null;
 	var name = (c && c["name"]) ? String(c["name"]) : ("节点 #" + nodeId);
-	var body = '<div style="line-height:1.65;font-size:13px;">'
-		+ '<div style="margin-bottom:6px;"><b>节点【' + htmlEscape(name) + '】无法启用</b></div>'
-		+ '<div style="color:#d97706;font-weight:600;margin-bottom:6px;">问题来源：Xray-core 新版本上游不再支持该配置，并非 fancyss 插件故障</div>'
-		+ '<div>' + htmlEscape(info.zhReason || "当前节点配置不被新版 Xray-core 支持，请升级服务端配置或切换其它节点。") + '</div>'
-		+ (info.rawErr ? ('<div style="margin-top:6px;font-size:11px;opacity:.82;font-family:monospace;">Xray 原始报错：' + htmlEscape(info.rawErr) + '</div>') : '')
-		+ '</div>';
-	if (typeof layer !== "undefined" && layer.confirm) {
-		layer.confirm(body, {
-			title: "节点配置不兼容（Xray-core）",
-			shade: 0.75,
-			btn: ["去编辑节点", "取消"]
-		}, function(idx) {
-			layer.close(idx);
+	var reason = (info && info.zhReason) ? info.zhReason : "该节点配置异常，请检查并修复配置后重试。";
+	fss_open_notice_layer({
+		tone: "warn",
+		title: "节点配置异常提醒",
+		width: $(window).width() < 540 ? "92%" : "490px",
+		lead: "节点【" + name + "】配置异常，暂不可启用",
+		badge: "问题来源：Xray-core 上游安全策略不兼容，并非 fancyss 插件故障",
+		message: reason + "\n请检查并修复该节点配置后重试（或在对应订阅中开启「强制安全」后重新同步）。",
+		code: (info && info.rawErr) ? ("Xray 原始报错：" + info.rawErr) : "",
+		btn: ["去编辑节点", "取消"],
+		onConfirm: function() {
+			if (typeof close_shunt_rule_editor === "function") {
+				close_shunt_rule_editor();
+			}
 			open_node_card_editor(nodeId);
-		});
-		return;
-	}
-	alert("节点【" + name + "】无法启用（新版 Xray-core 不支持，非 fancyss 插件故障）：\n" + (info.zhReason || ""));
+		}
+	});
 }
 function build_cfg_err_map_clear_fields(nodeId) {
 	var nid = String(nodeId || "");
@@ -21103,15 +21367,16 @@ function handle_ss_status_heartbeat(showRefreshPrompt) {
 		statusHeartbeatAckPending = false;
 		if (String(reply.result) !== "1") return;
 		if (showRefreshPrompt) {
-			layer.confirm('<li>科学上网插件页面需要刷新！</li><br /><li>由于故障转移功能已经在后台切换了节点，为了保证页面显示正确配置！需要刷新此页面！</li><br /><li>确定现在刷新吗？</li>', {
+			fss_open_notice_layer({
+				tone: "info",
+				title: "页面需要刷新",
+				lead: "故障转移已在后台切换节点",
+				message: "为保证页面显示当前最新的节点与运行配置，建议立即刷新本页面。确定现在刷新吗？",
 				time: 3e4,
-				shade: 0.8
-			}, function(index) {
-				layer.close(index);
-				refreshpage();
-			}, function(index) {
-				layer.close(index);
-				return false;
+				btn: ["立即刷新", "稍后"],
+				onConfirm: function() {
+					refreshpage();
+				}
 			});
 		}
 	}, function() { statusHeartbeatAckPending = false; });
@@ -22638,17 +22903,20 @@ function handle_acl_quic_toggle(udpId, quicId) {
 	var confirmMsg = udpBox.checked
 		? '代理quic流量可能导致youtube视频速度慢等问题，请确认是否要启用quic代理？'
 		: '不代理udp的情况下，如果不屏蔽quic流量会导致访问http3网站走直连，导致chatgpt,gemini等网站检测到国内ip而不可用，请确认是否要关闭quic屏蔽？';
-	layer.confirm(confirmMsg, {
-		shade: 0.8,
-	}, function(index) {
-		layer.close(index);
-		set_acl_raw_bool_state(quicId, "0");
-		update_acl_udp_quic_label_pair(udpId, quicId);
-	}, function(index) {
-		layer.close(index);
-		set_acl_raw_bool_state(quicId, "1");
-		update_acl_udp_quic_label_pair(udpId, quicId);
-		return false;
+	fss_open_notice_layer({
+		tone: "warn",
+		title: "QUIC 流量风险提醒",
+		lead: udpBox.checked ? "确认启用 QUIC 代理？" : "确认关闭 QUIC 屏蔽？",
+		message: confirmMsg,
+		btn: ["确认修改", "取消"],
+		onConfirm: function() {
+			set_acl_raw_bool_state(quicId, "0");
+			update_acl_udp_quic_label_pair(udpId, quicId);
+		},
+		onCancel: function() {
+			set_acl_raw_bool_state(quicId, "1");
+			update_acl_udp_quic_label_pair(udpId, quicId);
+		}
 	});
 }
 function handle_acl_port_change(portId) {
@@ -23087,14 +23355,15 @@ function get_proc_status_httpd() {
 
 function get_online_nodes(action) {
 	if (action == 0 || action == 1) {
-		layer.confirm('你确定要删除吗？', {
-			shade: 0.8,
-		}, function(index) {
-			layer.close(index);
-			save_online_nodes(action);
-		}, function(index) {
-			layer.close(index);
-			return false;
+		fss_open_notice_layer({
+			tone: "danger",
+			title: "删除节点确认",
+			lead: action == 0 ? "确定删除全部节点吗？" : "确定删除订阅节点吗？",
+			message: "删除操作无法撤销，请确认是否继续。",
+			btn: ["确认删除", "取消"],
+			onConfirm: function() {
+				save_online_nodes(action);
+			}
 		});
 	} else {
 		save_online_nodes(action);
