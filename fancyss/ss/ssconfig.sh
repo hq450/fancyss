@@ -6721,28 +6721,71 @@ get_acl_source_rule4() {
 	local acl="$1"
 	local ipaddr=""
 	local acl_mac=""
+	local match_mode=""
 	eval ipaddr=\$ss_acl_ip_${acl}
-	if acl_is_cidr_rule "${ipaddr}"; then
+	match_mode=$(get_acl_match_mode "${acl}")
+
+	case "${match_mode}" in
+	ip)
+		[ -n "${ipaddr}" ] && is_valid_acl_source "${ipaddr}" || return 1
 		echo "$(factor "${ipaddr}" "-s")"
 		return 0
-	fi
-	acl_mac=$(resolve_acl_mac "${acl}")
-	if [ -n "${acl_mac}" ]; then
+		;;
+	mac)
+		acl_mac=$(resolve_acl_mac "${acl}" || true)
+		[ -n "${acl_mac}" ] || return 1
 		echo "-m mac --mac-source ${acl_mac}"
-	else
-		echo "$(factor "${ipaddr}" "-s")"
-	fi
+		return 0
+		;;
+	ip_mac)
+		[ -n "${ipaddr}" ] && is_valid_acl_source "${ipaddr}" && ! acl_is_cidr_rule "${ipaddr}" || return 1
+		acl_mac=$(resolve_acl_mac "${acl}" || true)
+		[ -n "${acl_mac}" ] || return 1
+		echo "-s ${ipaddr} -m mac --mac-source ${acl_mac}"
+		return 0
+		;;
+	*)
+		if acl_is_cidr_rule "${ipaddr}"; then
+			echo "$(factor "${ipaddr}" "-s")"
+			return 0
+		fi
+		acl_mac=$(resolve_acl_mac "${acl}" || true)
+		if [ -n "${acl_mac}" ]; then
+			echo "-m mac --mac-source ${acl_mac}"
+		elif [ -n "${ipaddr}" ]; then
+			echo "$(factor "${ipaddr}" "-s")"
+		else
+			return 1
+		fi
+		;;
+	esac
 }
 
 get_acl_source_rule6() {
 	local acl="$1"
 	local ipaddr=""
 	local acl_mac=""
+	local match_mode=""
 	eval ipaddr=\$ss_acl_ip_${acl}
-	acl_is_cidr_rule "${ipaddr}" && return 1
-	acl_mac=$(resolve_acl_mac "${acl}")
-	[ -n "${acl_mac}" ] || return 1
-	echo "-m mac --mac-source ${acl_mac}"
+	match_mode=$(get_acl_match_mode "${acl}")
+
+	case "${match_mode}" in
+	ip|ip_mac)
+		return 1
+		;;
+	mac)
+		acl_mac=$(resolve_acl_mac "${acl}" || true)
+		[ -n "${acl_mac}" ] || return 1
+		echo "-m mac --mac-source ${acl_mac}"
+		return 0
+		;;
+	*)
+		acl_is_cidr_rule "${ipaddr}" && return 1
+		acl_mac=$(resolve_acl_mac "${acl}" || true)
+		[ -n "${acl_mac}" ] || return 1
+		echo "-m mac --mac-source ${acl_mac}"
+		;;
+	esac
 }
 
 apply_acl_udp_rule() {
@@ -6811,10 +6854,13 @@ resolve_ipv6_default_acl() {
 	local acl_nu=$(get_acl_rule_indexes)
 	local acl=""
 	local ipaddr=""
+	local acl_label=""
+	local match_mode=""
 	local source_rule6=""
 
 	IPV6_ACL_RULES=""
 	IPV6_ACL_SKIP_CIDR=""
+	IPV6_ACL_SKIP_IPV4ONLY=""
 	IPV6_ACL_SKIP_NOMAC=""
 	IPV6_ACL_TOTAL_COUNT="0"
 	IPV6_ACL_ACTIVE_COUNT="0"
@@ -6825,17 +6871,23 @@ resolve_ipv6_default_acl() {
 		for acl in ${acl_nu}
 		do
 			ipaddr=$(eval echo \$ss_acl_ip_${acl})
+			acl_label=$(get_acl_rule_label "${acl}")
+			match_mode=$(get_acl_match_mode "${acl}")
 			IPV6_ACL_TOTAL_COUNT=$((${IPV6_ACL_TOTAL_COUNT} + 1))
-			if acl_is_cidr_rule "${ipaddr}"; then
-				IPV6_ACL_SKIP_CIDR=$(append_acl_desc_list "${IPV6_ACL_SKIP_CIDR}" "${ipaddr}")
+			if [ "${match_mode}" = "ip" -o "${match_mode}" = "ip_mac" ]; then
+				IPV6_ACL_SKIP_IPV4ONLY=$(append_acl_desc_list "${IPV6_ACL_SKIP_IPV4ONLY}" "${acl_label}")
 				continue
 			fi
-			source_rule6=$(get_acl_source_rule6 ${acl})
+			if [ -n "${ipaddr}" ] && acl_is_cidr_rule "${ipaddr}"; then
+				IPV6_ACL_SKIP_CIDR=$(append_acl_desc_list "${IPV6_ACL_SKIP_CIDR}" "${acl_label}")
+				continue
+			fi
+			source_rule6=$(get_acl_source_rule6 ${acl} || true)
 			if [ -n "${source_rule6}" ];then
 				IPV6_ACL_RULES="${IPV6_ACL_RULES} ${acl}"
 				IPV6_ACL_ACTIVE_COUNT=$((${IPV6_ACL_ACTIVE_COUNT} + 1))
 			else
-				IPV6_ACL_SKIP_NOMAC=$(append_acl_desc_list "${IPV6_ACL_SKIP_NOMAC}" "${ipaddr}")
+				IPV6_ACL_SKIP_NOMAC=$(append_acl_desc_list "${IPV6_ACL_SKIP_NOMAC}" "${acl_label}")
 			fi
 		done
 		if [ "${IPV6_ACL_ACTIVE_COUNT}" -gt "0" ];then
@@ -6904,15 +6956,22 @@ apply_acl_quic_filter_rule6() {
 apply_quic_block() {
 	# lan access control
 	local default_mode=""
+	local acl_label=""
+	local source_rule=""
 	acl_nu=$(get_acl_rule_indexes)
 	if [ -n "$acl_nu" ]; then
 		# 先设定访问控制内的主机
 		for acl in $acl_nu; do
-			ipaddr=$(eval echo \$ss_acl_ip_$acl)
+			acl_label=$(get_acl_rule_label "${acl}")
+			source_rule=$(get_acl_source_rule4 "${acl}")
+			if [ -z "${source_rule}" ]; then
+				echo_date "⚠️UDP 443过滤规则：ACL【${acl_label}】匹配条件不完整（未获取到有效MAC或IP），已跳过。"
+				continue
+			fi
 			proxy_mode=$(eval echo \$ss_acl_mode_$acl)
 			udp_flag=$(get_acl_udp_flag ${acl} ${proxy_mode})
 			quic_flag=$(get_acl_quic_flag ${acl} ${proxy_mode} "${udp_flag}")
-			apply_acl_quic_filter_rule "${ipaddr}" "$(get_acl_source_rule4 ${acl})" "${proxy_mode}" "${quic_flag}"
+			apply_acl_quic_filter_rule "${acl_label}" "${source_rule}" "${proxy_mode}" "${quic_flag}"
 		done
 		default_mode="$(resolve_acl_default_mode 1)"
 		udp_flag=$(get_acl_udp_flag "" "${default_mode}")
@@ -6930,13 +6989,19 @@ lan_access_control() {
 	# lan access control
 	local default_mode=""
 	local default_ports=""
+	local acl_label=""
 	acl_nu=$(get_acl_rule_indexes)
 	if [ -n "$acl_nu" ]; then
 		acl_default_label="剩余主机"
 		for acl in $acl_nu; do
 			ipaddr=$(eval echo \$ss_acl_ip_$acl)
-			ipaddr_hex=$(get_acl_ip_mark "${ipaddr}")
+			acl_label=$(get_acl_rule_label "${acl}")
+			ipaddr_hex=$(get_acl_ip_mark "${ipaddr}" 2>/dev/null || true)
 			source_rule=$(get_acl_source_rule4 ${acl})
+			if [ -z "${source_rule}" ]; then
+				echo_date "⚠️加载ACL规则：ACL【${acl_label}】匹配条件不完整（未获取到有效MAC或IP），已跳过。"
+				continue
+			fi
 			proxy_mode=$(eval echo \$ss_acl_mode_$acl)
 			ports=$(resolve_acl_ports "$(eval echo \$ss_acl_port_$acl)" "${proxy_mode}")
 			proxy_name=$(eval echo \$ss_acl_name_$acl)
@@ -6944,18 +7009,20 @@ lan_access_control() {
 			quic_flag=$(get_acl_quic_flag ${acl} ${proxy_mode} "${udp_flag}")
 			if [ "$ports" == "all" ]; then
 				ports=""
-				echo_date "加载ACL规则：【$ipaddr】【全部端口】模式为：$(get_mode_name $proxy_mode)"
+				echo_date "加载ACL规则：【${acl_label}】【全部端口】模式为：$(get_mode_name $proxy_mode)"
 			else
-				echo_date "加载ACL规则：【$ipaddr】【$ports】模式为：$(get_mode_name $proxy_mode)"
+				echo_date "加载ACL规则：【${acl_label}】【$ports】模式为：$(get_mode_name $proxy_mode)"
 			fi
 			# 1 acl in SHADOWSOCKS for nat
 			iptables -t nat -A SHADOWSOCKS ${source_rule} -p tcp $(factor $ports "-m multiport --dport") -$(get_jump_mode $proxy_mode) $(get_action_chain $proxy_mode)
 			
 			# 2 acl in OUTPUT（used by koolproxy）
-			iptables -t nat -A SHADOWSOCKS_EXT -p tcp $(factor $ports "-m multiport --dport") -m mark --mark "$ipaddr_hex" -$(get_jump_mode $proxy_mode) $(get_action_chain $proxy_mode)
+			if [ -n "${ipaddr_hex}" ]; then
+				iptables -t nat -A SHADOWSOCKS_EXT -p tcp $(factor $ports "-m multiport --dport") -m mark --mark "$ipaddr_hex" -$(get_jump_mode $proxy_mode) $(get_action_chain $proxy_mode)
+			fi
 			
 			# 3 acl in SHADOWSOCKS for mangle
-			apply_acl_udp_rule "${ipaddr}" "${source_rule}" "${ports}" "${proxy_mode}" "${udp_flag}" "${quic_flag}"
+			apply_acl_udp_rule "${acl_label}" "${source_rule}" "${ports}" "${proxy_mode}" "${udp_flag}" "${quic_flag}"
 		done
 
 		default_mode="$(resolve_acl_default_mode 1)"
@@ -7010,17 +7077,25 @@ dns_hijack_control() {
 					ipaddr=$(eval echo \$ss_acl_ip_$acl)
 					proxy_mode=$(eval echo \$ss_acl_mode_$acl)
 					if [ "${proxy_mode}" == "0" ]; then
+						local acl_label=$(get_acl_rule_label "${acl}")
+						local match_mode=$(get_acl_match_mode "${acl}")
 						if [ "${type}" == "4" ];then
 							local source_rule=$(get_acl_source_rule4 ${acl})
-							${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule} -p udp -j RETURN || return 1
+							if [ -n "${source_rule}" ]; then
+								${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule} -p udp -j RETURN || return 1
+							else
+								echo_date "IPv4 DNS劫持：ACL【${acl_label}】匹配条件不完整，跳过豁免。"
+							fi
 						else
 							local source_rule6=$(get_acl_source_rule6 ${acl})
 							if [ -n "${source_rule6}" ]; then
 								${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule6} -p udp -j RETURN || return 1
-							elif acl_is_cidr_rule "${ipaddr}"; then
-								echo_date "IPv6 DNS劫持：ACL【${ipaddr}】为CIDR规则，无法按设备豁免DNS劫持，继续按IPv6默认DNS规则处理。"
+							elif [ "${match_mode}" = "ip" -o "${match_mode}" = "ip_mac" ]; then
+								echo_date "IPv6 DNS劫持：ACL【${acl_label}】为仅IPv4匹配规则，不作用于IPv6，继续按IPv6默认DNS规则处理。"
+							elif [ -n "${ipaddr}" ] && acl_is_cidr_rule "${ipaddr}"; then
+								echo_date "IPv6 DNS劫持：ACL【${acl_label}】为CIDR规则，无法按设备豁免DNS劫持，继续按IPv6默认DNS规则处理。"
 							else
-								echo_date "IPv6 DNS劫持：ACL【${ipaddr}】未获取到MAC地址，无法按设备豁免DNS劫持，继续按IPv6默认DNS规则处理。"
+								echo_date "IPv6 DNS劫持：ACL【${acl_label}】未获取到MAC地址，无法按设备豁免DNS劫持，继续按IPv6默认DNS规则处理。"
 							fi
 						fi
 					fi
@@ -7378,8 +7453,8 @@ append_client_acl6() {
 	if [ -n "${acl_nu}" ];then
 		for acl in ${acl_nu}
 		do
-			ipaddr=$(eval echo \$ss_acl_ip_${acl})
-			source_rule6=$(get_acl_source_rule6 ${acl})
+			acl_label=$(get_acl_rule_label "${acl}")
+			source_rule6=$(get_acl_source_rule6 ${acl} || true)
 			if [ -z "${source_rule6}" ];then
 				continue
 			fi
@@ -7390,14 +7465,14 @@ append_client_acl6() {
 			quic_flag=$(get_acl_quic_flag ${acl} ${proxy_mode} "${udp_flag}")
 			if [ "${ports}" == "all" ]; then
 				ports=""
-				echo_date "加载IPv6 ACL规则：【${ipaddr}】【全部端口】模式为：$(get_mode_name ${proxy_mode})"
+				echo_date "加载IPv6 ACL规则：【${acl_label}】【全部端口】模式为：$(get_mode_name ${proxy_mode})"
 			else
-				echo_date "加载IPv6 ACL规则：【${ipaddr}】【${ports}】模式为：$(get_mode_name ${proxy_mode})"
+				echo_date "加载IPv6 ACL规则：【${acl_label}】【${ports}】模式为：$(get_mode_name ${proxy_mode})"
 			fi
 
 			append_if_not_exists6 nat -A SHADOWSOCKS6 ${source_rule6} -p tcp $(factor ${ports} "-m multiport --dport") -$(get_jump_mode ${proxy_mode}) $(get_action_chain6 ${proxy_mode}) || return 1
-			apply_acl_udp_rule6 "${ipaddr}" "${source_rule6}" "${ports}" "${proxy_mode}" "${udp_flag}" "${quic_flag}" || return 1
-			apply_acl_quic_filter_rule6 "${ipaddr}" "${source_rule6}" "${proxy_mode}" "${quic_flag}" || return 1
+			apply_acl_udp_rule6 "${acl_label}" "${source_rule6}" "${ports}" "${proxy_mode}" "${udp_flag}" "${quic_flag}" || return 1
+			apply_acl_quic_filter_rule6 "${acl_label}" "${source_rule6}" "${proxy_mode}" "${quic_flag}" || return 1
 		done
 	fi
 
@@ -7685,6 +7760,9 @@ _start_ipv6_iptables() {
 		echo_date "加载IPv6默认ACL规则：【${IPV6_ACL_DEFAULT_LABEL}】【全部端口】模式为：$(get_mode_name ${IPV6_ACL_DEFAULT_MODE})"
 	else
 		echo_date "加载IPv6默认ACL规则：【${IPV6_ACL_DEFAULT_LABEL}】【${ipv6_ports}】模式为：$(get_mode_name ${IPV6_ACL_DEFAULT_MODE})"
+	fi
+	if [ -n "${IPV6_ACL_SKIP_IPV4ONLY}" ];then
+		echo_date "IPv6 ACL提示：以下规则为仅IPv4匹配（仅IP / IP+MAC），不作用于IPv6，其IPv6流量按默认规则处理：${IPV6_ACL_SKIP_IPV4ONLY}"
 	fi
 	if [ -n "${IPV6_ACL_SKIP_CIDR}" ];then
 		echo_date "IPv6 ACL提示：以下CIDR规则继续仅用于IPv4：${IPV6_ACL_SKIP_CIDR}"

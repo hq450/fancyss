@@ -506,6 +506,77 @@ body .submgr-editor-layer .layui-layer-btn a{height:29px !important;line-height:
 body .submgr-editor-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border-color:rgba(56,189,248,0.5) !important;color:#fff !important;font-weight:700 !important;}
 body .submgr-editor-layer .layui-layer-btn .layui-layer-btn1{background:linear-gradient(135deg,#159957,#38d27a) !important;border-color:#159957 !important;color:#fff !important;box-shadow:0 6px 14px rgba(0,0,0,0.18) !important;font-weight:700 !important;}
 body .submgr-editor-layer .layui-layer-btn .layui-layer-btn2{background:rgba(255,255,255,0.06) !important;border-color:rgba(255,255,255,0.16) !important;color:#cbd5e1 !important;}
+/* ACL Hybrid Toolbar, Merged Client Trigger & Editor Modal */
+.acl-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 11px;margin:0 0 6px;border-radius:6px;background:rgba(15,23,36,0.56);border:1px solid rgba(56,130,210,0.34);box-sizing:border-box;}
+.acl-toolbar-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:#cbd5e1;line-height:1.4;}
+.acl-toolbar-count{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.36);color:#7dd3fc;}
+.acl-toolbar-tip{font-size:11.5px;color:#94a3b8;}
+.acl-add-btn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 13px;border-radius:5px;border:1px solid rgba(56,189,248,0.52);background:linear-gradient(135deg,#2563eb,#38bdf8);color:#fff;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 3px 10px rgba(37,99,235,0.24);transition:filter .15s ease,transform .12s ease;}
+.acl-add-btn:hover{filter:brightness(1.08);}
+.acl-add-btn:active{transform:translateY(1px);}
+.acl-client-trigger{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:5px 8px;border-radius:5px;border:1px solid rgba(100,148,196,0.30);background:rgba(0,0,0,0.24);color:#f1f5f9;text-align:left;cursor:pointer;box-sizing:border-box;transition:border-color .15s ease,background .15s ease;}
+.acl-client-trigger:hover{border-color:#38bdf8;background:rgba(56,189,248,0.12);}
+.acl-client-line1{display:flex;align-items:center;gap:6px;width:100%;min-width:0;}
+.acl-client-alias{font-size:12px;font-weight:600;color:#f8fafc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;}
+.acl-client-line2{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;font-size:11px;color:#94a3b8;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;}
+.acl-client-target{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;}
+.acl-client-edit-ico{flex:none;font-size:11px;color:#7dd3fc;opacity:.82;}
+.acl-client-trigger:hover .acl-client-edit-ico{opacity:1;}
+.acl-match-badge{flex:none;display:inline-flex;align-items:center;justify-content:center;padding:1px 6px;border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.3px;line-height:1.35;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
+.acl-match-badge.is-ip{background:rgba(56,189,248,0.18);color:#7dd3fc;border:1px solid rgba(56,189,248,0.40);}
+.acl-match-badge.is-mac{background:rgba(52,211,153,0.18);color:#6ee7b7;border:1px solid rgba(52,211,153,0.40);}
+.acl-match-badge.is-ip_mac{background:rgba(251,191,36,0.18);color:#fcd34d;border:1px solid rgba(251,191,36,0.42);}
+.acl-default-cell{display:flex;align-items:center;justify-content:center;gap:6px;padding:3px 4px;font-size:12px;font-weight:600;}
+.acl-default-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:600;background:rgba(148,163,184,0.14);border:1px solid rgba(148,163,184,0.28);color:#cbd5e1;}
+body .acl-editor-layer{background:#0f1722 !important;border:1px solid rgba(59,130,246,0.38) !important;border-radius:8px !important;overflow:hidden !important;box-shadow:0 22px 54px rgba(0,0,0,0.62) !important;}
+body .acl-editor-layer .layui-layer-title{height:38px !important;line-height:38px !important;font-size:13.5px !important;font-weight:700 !important;padding:0 42px 0 16px !important;background:rgba(56,189,248,0.10) !important;border-bottom:1px solid rgba(100,148,196,0.24) !important;color:#f8fafc !important;}
+body .acl-editor-layer .layui-layer-setwin{top:11px !important;}
+body .acl-editor-layer .layui-layer-content{box-sizing:border-box;max-height:calc(88vh - 94px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
+body .acl-editor-layer .layui-layer-content::-webkit-scrollbar,
+body .acl-editor-layer .acl-online-list::-webkit-scrollbar{width:6px;height:6px;}
+body .acl-editor-layer .layui-layer-content::-webkit-scrollbar-thumb,
+body .acl-editor-layer .acl-online-list::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.34);border-radius:999px;}
+.acl-ed-body{padding:11px 15px 4px;font-size:12px;color:#e2e8f0;box-sizing:border-box;}
+.acl-ed-sec{padding:9px 11px;border-radius:6px;background:rgba(15,23,36,0.62);border:1px solid rgba(100,148,196,0.26);margin-bottom:9px;}
+.acl-ed-sec:last-child{margin-bottom:4px;}
+.acl-ed-sec-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:#7dd3fc;margin-bottom:7px;}
+.acl-ed-sec-sub{font-size:11px;font-weight:400;color:#94a3b8;}
+.acl-seg-wrap{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.acl-seg{display:inline-flex;background:rgba(0,0,0,0.38);border:1px solid rgba(100,148,196,0.32);border-radius:6px;padding:2px;gap:2px;}
+.acl-seg-btn{padding:4px 11px;border:none;border-radius:4px;background:transparent;color:#94a3b8;font-size:11.5px;font-weight:600;cursor:pointer;transition:background .15s ease,color .15s ease;}
+.acl-seg-btn:hover{color:#e2e8f0;}
+.acl-seg-btn.active{background:linear-gradient(135deg,#2563eb,#38bdf8);color:#fff;box-shadow:0 2px 8px rgba(37,99,235,0.28);}
+.acl-online-box{margin-top:8px;padding-top:7px;border-top:1px dashed rgba(148,163,184,0.18);}
+.acl-online-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;font-size:11px;color:#94a3b8;}
+.acl-online-filter{width:140px;height:22px;padding:0 7px;border-radius:4px !important;border:1px solid rgba(56,130,210,0.38);background:rgba(0,0,0,0.34);color:#f1f5f9;font-size:11px;box-sizing:border-box;}
+.acl-online-filter:focus{outline:none !important;border-color:#38bdf8 !important;}
+.acl-online-list{display:flex;flex-wrap:wrap;gap:5px;max-height:74px;overflow-y:auto;padding:1px 0;}
+.acl-online-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:4px;border:1px solid rgba(100,148,196,0.28);background:rgba(255,255,255,0.04);color:#e2e8f0;font-size:11px;cursor:pointer;max-width:100%;transition:border-color .15s ease,background .15s ease;}
+.acl-online-chip:hover{border-color:#38bdf8;background:rgba(56,189,248,0.14);color:#fff;}
+.acl-online-chip.is-offline{opacity:.68;}
+.acl-online-chip-ip{color:#94a3b8;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;font-size:10.5px;}
+.acl-ed-row{display:flex;align-items:center;gap:8px;margin-top:8px;}
+.acl-ed-label{width:64px;flex:0 0 64px;font-size:11.5px;color:#cbd5e1;white-space:nowrap;}
+.acl-ed-req{color:#f87171;margin-left:2px;}
+.acl-ed-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.acl-ed-input,.acl-ed-select{flex:1;min-width:0;width:100%;height:28px;padding:0 8px;border-radius:5px !important;border:1px solid rgba(56,130,210,0.42);background:rgba(0,0,0,0.36);color:#f8fafc;font-size:12px;box-sizing:border-box;}
+.acl-ed-input.is-mono{font-family:Menlo,Monaco,Consolas,"Courier New",monospace;}
+.acl-ed-input:focus,.acl-ed-select:focus{outline:none !important;border-color:#38bdf8 !important;background:rgba(0,0,0,0.48) !important;box-shadow:0 0 0 2px rgba(56,189,248,0.18) !important;}
+.acl-ed-input:disabled,.acl-ed-select:disabled{opacity:.48;cursor:not-allowed;}
+.acl-ed-select option{background:#111827;color:#f8fafc;}
+.acl-ed-hint{margin-top:8px;padding:7px 9px;border-radius:5px;background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.30);color:#bae6fd;font-size:11px;line-height:1.52;}
+.acl-ed-checks{display:flex;align-items:center;gap:18px;flex-wrap:wrap;min-height:26px;}
+.acl-ed-check-label{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;margin:0;}
+body .acl-editor-layer input[type='checkbox']{accent-color:#38bdf8;}
+body .acl-editor-layer .layui-layer-btn{padding:6px 15px 13px !important;text-align:center !important;}
+body .acl-editor-layer .layui-layer-btn a{height:29px !important;line-height:29px !important;padding:0 16px !important;font-size:12px !important;border-radius:5px !important;}
+body .acl-editor-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border-color:rgba(56,189,248,0.54) !important;color:#fff !important;font-weight:700 !important;}
+body .acl-editor-layer .layui-layer-btn .layui-layer-btn1{background:rgba(255,255,255,0.06) !important;border-color:rgba(255,255,255,0.16) !important;color:#cbd5e1 !important;}
+@media (max-width:600px){
+	.acl-ed-grid2{grid-template-columns:1fr;}
+	.acl-toolbar{flex-direction:column;align-items:stretch;}
+	.acl-add-btn{justify-content:center;}
+}
 body .submgr-layer .ss_btn{border-radius:5px !important;}
 body .submgr-log-layer .layui-layer-btn a.submgr-log-close-disabled{background:#6b7280 !important;border-color:#6b7280 !important;color:#eef2f7 !important;cursor:not-allowed !important;pointer-events:none !important;opacity:.72 !important;}
 .socks5-warn-body{padding:16px 20px 8px;color:#e2e8f0;font-size:12.5px;line-height:1.6;box-sizing:border-box;}
@@ -1043,6 +1114,84 @@ body[skin="ROG"] .fss-help-card {
 body[skin="ROG"] .fss-help-card-title {
 	color: #fca5a5;
 }
+body[skin="ROG"] .acl-toolbar {
+	background: rgba(34,10,14,0.66);
+	border-color: rgba(255,70,70,0.34);
+}
+body[skin="ROG"] .acl-toolbar-count {
+	background: rgba(255,70,70,0.16);
+	border-color: rgba(255,96,96,0.40);
+	color: #fca5a5;
+}
+body[skin="ROG"] .acl-add-btn {
+	background: linear-gradient(135deg,#dc2626,#ff5757);
+	border-color: rgba(255,96,96,0.58);
+	box-shadow: 0 3px 10px rgba(220,38,38,0.28);
+}
+body[skin="ROG"] .acl-client-trigger {
+	border-color: rgba(165,42,42,0.52);
+	background: rgba(24,8,11,0.42);
+}
+body[skin="ROG"] .acl-client-trigger:hover {
+	border-color: #ff5757;
+	background: rgba(255,70,70,0.14);
+}
+body[skin="ROG"] .acl-client-edit-ico {
+	color: #fca5a5;
+}
+body[skin="ROG"] .acl-editor-layer {
+	background: #14090b !important;
+	border-color: rgba(255,70,70,0.40) !important;
+}
+body[skin="ROG"] .acl-editor-layer .layui-layer-title {
+	background: rgba(255,70,70,0.12) !important;
+	border-bottom-color: rgba(255,70,70,0.26) !important;
+}
+body[skin="ROG"] .acl-ed-sec {
+	background: rgba(34,10,14,0.68);
+	border-color: rgba(255,70,70,0.28);
+}
+body[skin="ROG"] .acl-ed-sec-title {
+	color: #fca5a5;
+}
+body[skin="ROG"] .acl-seg {
+	border-color: rgba(255,70,70,0.32);
+}
+body[skin="ROG"] .acl-seg-btn.active {
+	background: linear-gradient(135deg,#dc2626,#ff5757);
+	box-shadow: 0 2px 8px rgba(220,38,38,0.30);
+}
+body[skin="ROG"] .acl-online-filter,
+body[skin="ROG"] .acl-ed-input,
+body[skin="ROG"] .acl-ed-select {
+	border-color: rgba(165,42,42,0.72);
+}
+body[skin="ROG"] .acl-online-filter:focus,
+body[skin="ROG"] .acl-ed-input:focus,
+body[skin="ROG"] .acl-ed-select:focus {
+	border-color: #ff5757 !important;
+	box-shadow: 0 0 0 2px rgba(255,87,87,0.18) !important;
+}
+body[skin="ROG"] .acl-online-chip {
+	border-color: rgba(255,70,70,0.26);
+}
+body[skin="ROG"] .acl-online-chip:hover {
+	border-color: #ff5757;
+	background: rgba(255,70,70,0.16);
+}
+body[skin="ROG"] .acl-ed-hint {
+	background: rgba(255,70,70,0.11);
+	border-color: rgba(255,70,70,0.32);
+	color: #fecaca;
+}
+body[skin="ROG"] .acl-editor-layer input[type='checkbox'] {
+	accent-color: #ff5757;
+}
+body[skin="ROG"] .acl-editor-layer .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#dc2626,#ff5757) !important;
+	border-color: rgba(255,96,96,0.58) !important;
+	box-shadow: 0 4px 12px rgba(220,38,38,0.28) !important;
+}
 
 /* ASUSWRT 皮肤 (蓝灰色主题) */
 body[skin="ASUSWRT"] .node-card-section-head {
@@ -1282,6 +1431,84 @@ body[skin="TUF"] .fss-help-card {
 body[skin="TUF"] .fss-help-card-title {
 	color: #fdba74;
 }
+body[skin="TUF"] .acl-toolbar {
+	background: rgba(34,22,12,0.68);
+	border-color: rgba(251,146,60,0.34);
+}
+body[skin="TUF"] .acl-toolbar-count {
+	background: rgba(251,146,60,0.16);
+	border-color: rgba(251,146,60,0.40);
+	color: #fdba74;
+}
+body[skin="TUF"] .acl-add-btn {
+	background: linear-gradient(135deg,#ea580c,#fb923c);
+	border-color: rgba(251,146,60,0.58);
+	box-shadow: 0 3px 10px rgba(234,88,12,0.28);
+}
+body[skin="TUF"] .acl-client-trigger {
+	border-color: rgba(146,101,15,0.56);
+	background: rgba(26,17,10,0.42);
+}
+body[skin="TUF"] .acl-client-trigger:hover {
+	border-color: #fb923c;
+	background: rgba(251,146,60,0.14);
+}
+body[skin="TUF"] .acl-client-edit-ico {
+	color: #fdba74;
+}
+body[skin="TUF"] .acl-editor-layer {
+	background: #140e09 !important;
+	border-color: rgba(251,146,60,0.40) !important;
+}
+body[skin="TUF"] .acl-editor-layer .layui-layer-title {
+	background: rgba(251,146,60,0.12) !important;
+	border-bottom-color: rgba(251,146,60,0.26) !important;
+}
+body[skin="TUF"] .acl-ed-sec {
+	background: rgba(34,22,12,0.70);
+	border-color: rgba(251,146,60,0.28);
+}
+body[skin="TUF"] .acl-ed-sec-title {
+	color: #fdba74;
+}
+body[skin="TUF"] .acl-seg {
+	border-color: rgba(251,146,60,0.32);
+}
+body[skin="TUF"] .acl-seg-btn.active {
+	background: linear-gradient(135deg,#ea580c,#fb923c);
+	box-shadow: 0 2px 8px rgba(234,88,12,0.30);
+}
+body[skin="TUF"] .acl-online-filter,
+body[skin="TUF"] .acl-ed-input,
+body[skin="TUF"] .acl-ed-select {
+	border-color: rgba(146,101,15,0.75);
+}
+body[skin="TUF"] .acl-online-filter:focus,
+body[skin="TUF"] .acl-ed-input:focus,
+body[skin="TUF"] .acl-ed-select:focus {
+	border-color: #fb923c !important;
+	box-shadow: 0 0 0 2px rgba(251,146,60,0.18) !important;
+}
+body[skin="TUF"] .acl-online-chip {
+	border-color: rgba(251,146,60,0.26);
+}
+body[skin="TUF"] .acl-online-chip:hover {
+	border-color: #fb923c;
+	background: rgba(251,146,60,0.16);
+}
+body[skin="TUF"] .acl-ed-hint {
+	background: rgba(251,146,60,0.11);
+	border-color: rgba(251,146,60,0.32);
+	color: #fed7aa;
+}
+body[skin="TUF"] .acl-editor-layer input[type='checkbox'] {
+	accent-color: #fb923c;
+}
+body[skin="TUF"] .acl-editor-layer .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#ea580c,#fb923c) !important;
+	border-color: rgba(251,146,60,0.58) !important;
+	box-shadow: 0 4px 12px rgba(234,88,12,0.28) !important;
+}
 body[skin="TUF"] .shunt-summary-card {
 	border-color: rgba(120,80,40,0.28);
 	background: linear-gradient(180deg,rgba(36,28,20,0.98),rgba(24,18,12,0.94));
@@ -1449,6 +1676,84 @@ body[skin="TS"] .fss-help-card {
 }
 body[skin="TS"] .fss-help-card-title {
 	color: #67e8f9;
+}
+body[skin="TS"] .acl-toolbar {
+	background: rgba(10,28,34,0.68);
+	border-color: rgba(34,211,238,0.34);
+}
+body[skin="TS"] .acl-toolbar-count {
+	background: rgba(34,211,238,0.16);
+	border-color: rgba(34,211,238,0.40);
+	color: #a5f3fc;
+}
+body[skin="TS"] .acl-add-btn {
+	background: linear-gradient(135deg,#0891b2,#22d3ee);
+	border-color: rgba(34,211,238,0.58);
+	box-shadow: 0 3px 10px rgba(8,145,178,0.28);
+}
+body[skin="TS"] .acl-client-trigger {
+	border-color: rgba(22,128,140,0.58);
+	background: rgba(8,22,26,0.42);
+}
+body[skin="TS"] .acl-client-trigger:hover {
+	border-color: #22d3ee;
+	background: rgba(34,211,238,0.14);
+}
+body[skin="TS"] .acl-client-edit-ico {
+	color: #a5f3fc;
+}
+body[skin="TS"] .acl-editor-layer {
+	background: #081316 !important;
+	border-color: rgba(34,211,238,0.40) !important;
+}
+body[skin="TS"] .acl-editor-layer .layui-layer-title {
+	background: rgba(34,211,238,0.12) !important;
+	border-bottom-color: rgba(34,211,238,0.26) !important;
+}
+body[skin="TS"] .acl-ed-sec {
+	background: rgba(10,28,34,0.70);
+	border-color: rgba(34,211,238,0.28);
+}
+body[skin="TS"] .acl-ed-sec-title {
+	color: #a5f3fc;
+}
+body[skin="TS"] .acl-seg {
+	border-color: rgba(34,211,238,0.32);
+}
+body[skin="TS"] .acl-seg-btn.active {
+	background: linear-gradient(135deg,#0891b2,#22d3ee);
+	box-shadow: 0 2px 8px rgba(8,145,178,0.30);
+}
+body[skin="TS"] .acl-online-filter,
+body[skin="TS"] .acl-ed-input,
+body[skin="TS"] .acl-ed-select {
+	border-color: rgba(22,128,140,0.78);
+}
+body[skin="TS"] .acl-online-filter:focus,
+body[skin="TS"] .acl-ed-input:focus,
+body[skin="TS"] .acl-ed-select:focus {
+	border-color: #22d3ee !important;
+	box-shadow: 0 0 0 2px rgba(34,211,238,0.18) !important;
+}
+body[skin="TS"] .acl-online-chip {
+	border-color: rgba(34,211,238,0.26);
+}
+body[skin="TS"] .acl-online-chip:hover {
+	border-color: #22d3ee;
+	background: rgba(34,211,238,0.16);
+}
+body[skin="TS"] .acl-ed-hint {
+	background: rgba(34,211,238,0.11);
+	border-color: rgba(34,211,238,0.32);
+	color: #cffafe;
+}
+body[skin="TS"] .acl-editor-layer input[type='checkbox'] {
+	accent-color: #22d3ee;
+}
+body[skin="TS"] .acl-editor-layer .layui-layer-btn .layui-layer-btn0 {
+	background: linear-gradient(135deg,#0891b2,#22d3ee) !important;
+	border-color: rgba(34,211,238,0.58) !important;
+	box-shadow: 0 4px 12px rgba(8,145,178,0.28) !important;
 }
 body[skin="TS"] .submgr-card:hover {
 	border-color: rgba(34,211,238,0.42);
@@ -13076,14 +13381,29 @@ function save(_chainValidated, _socksConfirmed) {
 	// collect values in acl table
 	if(E("ACL_table")){
 		var tr = E("ACL_table").getElementsByTagName("tr");
-		for (var i = 1; i < tr.length - 1; i++) {
-			var rowid = tr[i].getAttribute("id").split("_")[2];
+		for (var i = 0; i < tr.length; i++) {
+			var trId = tr[i].getAttribute("id") || "";
+			if (trId.indexOf("acl_tr_") !== 0) {
+				continue;
+			}
+			var rowid = trId.split("_")[2];
+			if (!rowid || !E("ss_acl_mode_" + rowid)) {
+				continue;
+			}
 			var aclMode = E("ss_acl_mode_" + rowid).value;
 			if (String(aclMode) == "7" && String(E("ss_basic_mode").value || "") != "7") {
-				alert("访问控制中的 xray分流模式 仅在主模式切换为 xray分流模式后才能生效。");
+				fss_open_notice_layer({
+					tone: "warn",
+					title: "访问控制模式冲突",
+					lead: "xray分流模式需要主模式同步启用",
+					message: "访问控制中的 xray分流模式 仅在主模式切换为 xray分流模式后才能生效。"
+				});
 				return false;
 			}
-			dbus["ss_acl_name_" + rowid] = E("ss_acl_name_" + rowid).value;
+			dbus["ss_acl_ip_" + rowid] = E("ss_acl_ip_" + rowid) ? E("ss_acl_ip_" + rowid).value : "";
+			dbus["ss_acl_mac_" + rowid] = E("ss_acl_mac_" + rowid) ? E("ss_acl_mac_" + rowid).value : "";
+			dbus["ss_acl_match_" + rowid] = E("ss_acl_match_" + rowid) ? E("ss_acl_match_" + rowid).value : "";
+			dbus["ss_acl_name_" + rowid] = E("ss_acl_name_" + rowid) ? E("ss_acl_name_" + rowid).value : "";
 			dbus["ss_acl_mode_" + rowid] = aclMode;
 			dbus["ss_acl_port_" + rowid] = get_acl_port_save_value("ss_acl_port_" + rowid);
 			dbus["ss_acl_udp_" + rowid] = get_acl_checkbox_save_value("ss_acl_udp_" + rowid);
@@ -22303,36 +22623,118 @@ function count_down_close() {
 function reload_Soft_Center() {
 	location.href = "/Module_Softcenter.asp";
 }
+function normalize_acl_match_mode_js(raw, ip, mac) {
+	var m = String(raw || "").trim().toLowerCase();
+	if (m === "ip" || m === "mac" || m === "ip_mac") {
+		return m;
+	}
+	if (is_acl_cidr_ip(ip)) {
+		return "ip";
+	}
+	if (normalize_acl_mac_js(mac)) {
+		return "mac";
+	}
+	return "ip";
+}
+function normalize_acl_mac_js(mac) {
+	var s = String(mac || "").trim().toLowerCase().replace(/-/g, ":");
+	if (!s || s === "00:00:00:00:00:00") {
+		return "";
+	}
+	if (/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(s)) {
+		return s;
+	}
+	return "";
+}
+function is_valid_acl_ipv4_js(ip) {
+	var s = String(ip || "").trim();
+	if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(s)) {
+		return false;
+	}
+	var parts = s.split(".");
+	for (var i = 0; i < 4; i++) {
+		var n = parseInt(parts[i], 10);
+		if (isNaN(n) || n < 0 || n > 255 || String(n) !== parts[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+function is_valid_acl_ipv4_or_cidr_js(val) {
+	var s = String(val || "").trim();
+	if (!s) {
+		return false;
+	}
+	if (s.indexOf("/") !== -1) {
+		var parts = s.split("/");
+		if (parts.length !== 2) {
+			return false;
+		}
+		if (!is_valid_acl_ipv4_js(parts[0])) {
+			return false;
+		}
+		if (!/^\d{1,2}$/.test(parts[1])) {
+			return false;
+		}
+		var prefix = parseInt(parts[1], 10);
+		return prefix >= 0 && prefix <= 32;
+	}
+	return is_valid_acl_ipv4_js(s);
+}
+function get_acl_match_badge_meta(matchMode) {
+	if (matchMode === "mac") {
+		return { cls: "is-mac", text: "MAC", label: "仅 MAC" };
+	}
+	if (matchMode === "ip_mac") {
+		return { cls: "is-ip_mac", text: "IP+MAC", label: "IP + MAC" };
+	}
+	return { cls: "is-ip", text: "IP", label: "仅 IP / CIDR" };
+}
 function getACLConfigs() {
 	var dict = {};
 	acl_node_max = 0;
 	for (var field in db_acl) {
-		names = field.split("_");
-		dict[names[names.length - 1]] = 'ok';
+		var m = /^ss_acl_(?:ip|mac|match|name|port|mode|udp|quic)_(\d+)$/.exec(field);
+		if (m) {
+			dict[m[1]] = 'ok';
+		}
 	}
 	acl_confs = {};
 	var p = "ss_acl";
-	var params = ["ip", "port", "mode"];
-	for (var field in dict) {
+	var params = ["port", "mode"];
+	var keys = Object.keys(dict).sort(function(a, b) {
+		return parseInt(a, 10) - parseInt(b, 10);
+	});
+	for (var k = 0; k < keys.length; k++) {
+		var field = keys[k];
 		var obj = {};
-		if (typeof db_acl[p + "_name_" + field] == "undefined") {
-			obj["name"] = db_acl[p + "_ip_" + field];
-		} else {
-			obj["name"] = db_acl[p + "_name_" + field];
-		}
 		for (var i = 0; i < params.length; i++) {
 			var ofield = p + "_" + params[i] + "_" + field;
-			if (typeof db_acl[ofield] == "undefined") {
+			if (typeof db_acl[ofield] == "undefined" || db_acl[ofield] === "") {
 				obj = null;
 				break;
 			}
 			obj[params[i]] = db_acl[ofield];
 		}
 		if (obj != null) {
-			obj["mac"] = db_acl[p + "_mac_" + field] || "";
+			var ip = String(db_acl[p + "_ip_" + field] || "").trim();
+			var mac = normalize_acl_mac_js(db_acl[p + "_mac_" + field] || "");
+			if (!ip && !mac) {
+				continue;
+			}
+			var rawMatch = String(db_acl[p + "_match_" + field] || "").trim().toLowerCase();
+			obj["ip"] = ip;
+			obj["mac"] = mac;
+			obj["match_explicit"] = (rawMatch === "ip" || rawMatch === "mac" || rawMatch === "ip_mac") ? rawMatch : "";
+			obj["match"] = normalize_acl_match_mode_js(rawMatch, ip, mac);
+			if (typeof db_acl[p + "_name_" + field] == "undefined" || db_acl[p + "_name_" + field] === "") {
+				obj["name"] = ip || mac;
+			} else {
+				obj["name"] = db_acl[p + "_name_" + field];
+			}
 			obj["udp"] = get_acl_udp_value(obj["mode"], db_acl[p + "_udp_" + field]);
 			obj["quic"] = get_acl_quic_value(db_acl[p + "_quic_" + field]);
-			var node_a = parseInt(field);
+			var node_a = parseInt(field, 10);
 			if (node_a > acl_node_max) {
 				acl_node_max = node_a;
 			}
@@ -22342,50 +22744,18 @@ function getACLConfigs() {
 	}
 	return acl_confs;
 }
-function addTr() {
-	var acls = {};
-	var p = "ss_acl";
-	acl_node_max += 1;
-	acls[p + "_ip_" + acl_node_max] = $('#' + p + "_ip").val();
-	acls[p + "_name_" + acl_node_max] = $('#' + p + "_name").val();
-	acls[p + "_mode_" + acl_node_max] = $('#' + p + "_mode").val();
-	acls[p + "_port_" + acl_node_max] = get_acl_port_save_value("ss_acl_port");
-	acls[p + "_mac_" + acl_node_max] = E("ss_acl_mac").value || "";
-	acls[p + "_udp_" + acl_node_max] = get_acl_checkbox_save_value("ss_acl_udp");
-	acls[p + "_quic_" + acl_node_max] = get_acl_checkbox_save_value("ss_acl_quic");
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "dummy_script.sh", "params":[], "fields": acls};
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		error: function(xhr) {
-			console.log("error in posting config of table");
-		},
-		success: function(response) {
-			//confs = generate_node_info();
-			refresh_acl_table();
-			E("ss_acl_name").value = ""
-			E("ss_acl_ip").value = ""
-			set_acl_input_mac("")
-		}
-	});
-	aclid = 0;
-}
 function delTr(o) {
 	var id = $(o).attr("id");
 	var ids = id.split("_");
 	var p = "ss_acl";
 	id = ids[ids.length - 1];
 	var acls = {};
-	var params = ["ip", "mac", "name", "port", "mode", "udp", "quic"];
+	var params = ["ip", "mac", "match", "name", "port", "mode", "udp", "quic"];
 	for (var i = 0; i < params.length; i++) {
 		acls[p + "_" + params[i] + "_" + id] = "";
 	}
-	var id = parseInt(Math.random() * 100000000);
-	var postData = {"id": id, "method": "dummy_script.sh", "params":[], "fields": acls};
+	var rpcId = parseInt(Math.random() * 100000000);
+	var postData = {"id": rpcId, "method": "dummy_script.sh", "params":[], "fields": acls};
 	$.ajax({
 		type: "POST",
 		cache:false,
@@ -22569,25 +22939,32 @@ function get_acl_default_raw_port_from_dbus() {
 	return typeof db_acl["ss_acl_default_ports"] != "undefined" ? db_acl["ss_acl_default_ports"] : "22,80,443,8080,8443";
 }
 
-function get_acl_source_meta(ip, mac) {
+function get_acl_source_meta(ip, mac, matchMode) {
 	var ipv6Enabled = acl_ipv6_proxy_enabled();
-	if (is_acl_cidr_ip(ip)) {
+	var mode = normalize_acl_match_mode_js(matchMode, ip, mac);
+	var normMac = normalize_acl_mac_js(mac);
+	if (mode === "ip_mac") {
 		return {
-			title: ipv6Enabled ? "CIDR规则使用IP/CIDR匹配，仅用于IPv4 ACL，不使用MAC匹配" : "CIDR规则使用IP/CIDR匹配，当前仅用于IPv4 ACL"
+			title: "匹配方式：IP + MAC（" + (ip || "-") + " + " + (normMac || "待补全MAC") + "），仅对 IPv4 生效" + (ipv6Enabled ? "；开启 IPv6 代理时该主机 IPv6 流量走底部默认规则" : "")
 		};
 	}
-	if (mac) {
+	if (mode === "ip") {
+		if (is_acl_cidr_ip(ip)) {
+			return {
+				title: "匹配方式：仅 IP / CIDR（" + ip + "），仅对 IPv4 生效" + (ipv6Enabled ? "；IPv6 流量走底部默认规则" : "")
+			};
+		}
 		return {
-			title: "MAC: " + String(mac).toLowerCase() + (ipv6Enabled ? "，IPv4/IPv6 ACL均按MAC匹配" : "，ACL规则为MAC匹配")
+			title: "匹配方式：仅 IP（" + (ip || "-") + "），不校验 MAC，仅对 IPv4 生效" + (ipv6Enabled ? "；IPv6 流量走底部默认规则" : "")
 		};
 	}
 	return {
-		title: ipv6Enabled ? "未记录MAC地址，当前仅按IPv4地址匹配；后台会尝试通过ARP自动补全以启用IPv6 ACL" : "未记录MAC地址，当前按IPv4地址匹配"
+		title: "匹配方式：仅 MAC（" + (normMac || "将尝试从 ARP 获取") + (ip ? "，备注 IP: " + ip : "") + "），" + (ipv6Enabled ? "IPv4 / IPv6 ACL 同时按 MAC 生效" : "按 MAC 地址匹配（IPv4 生效；开启 IPv6 代理时也会同步生效）")
 	};
 }
 
-function get_acl_source_title(ip, mac) {
-	return get_acl_source_meta(ip, mac).title;
+function get_acl_source_title(ip, mac, matchMode) {
+	return get_acl_source_meta(ip, mac, matchMode).title;
 }
 
 function ensure_acl_source_tip() {
@@ -22643,9 +23020,10 @@ function show_acl_source_tip(event, obj) {
 	if (!obj) {
 		return;
 	}
-	var ip = obj.getAttribute("data-acl-ip") || obj.textContent || "";
+	var ip = obj.getAttribute("data-acl-ip") || "";
 	var mac = obj.getAttribute("data-acl-mac") || "";
-	var text = get_acl_source_title(ip, mac);
+	var matchMode = obj.getAttribute("data-acl-match") || "";
+	var text = get_acl_source_title(ip, mac, matchMode);
 	if (!text) {
 		return;
 	}
@@ -22663,38 +23041,45 @@ function hide_acl_source_tip() {
 	}
 }
 
-function render_acl_source_cell(ip, mac) {
-	var title = get_acl_source_title(ip, mac);
+function format_acl_client_target_line(ac) {
+	var mode = normalize_acl_match_mode_js(ac.match_explicit || ac.match, ac.ip, ac.mac);
+	if (mode === "mac") {
+		return ac.mac || ac.ip || "-";
+	}
+	if (mode === "ip_mac") {
+		return (ac.ip || "-") + " · " + (ac.mac || "未填MAC");
+	}
+	return ac.ip || "-";
+}
+
+function render_acl_client_cell(ac) {
+	var id = ac["acl_node"];
+	var ip = ac["ip"] || "";
+	var mac = ac["mac"] || "";
+	var matchMode = normalize_acl_match_mode_js(ac["match_explicit"] || ac["match"], ip, mac);
+	var matchSaveVal = ac["match_explicit"] || "";
+	var alias = ac["name"] || (id + "号机");
+	var badge = get_acl_match_badge_meta(matchMode);
+	var targetLine = format_acl_client_target_line(ac);
+	var title = get_acl_source_title(ip, mac, matchMode);
 	var code = '';
-	code += '<td width="18%">';
-	code += '<span style="display:inline-block;max-width:100%;word-break:break-all;cursor:help;" data-acl-ip="' + escape_acl_attr(ip) + '" data-acl-mac="' + escape_acl_attr(String(mac || "").toLowerCase()) + '" data-acl-tip="' + escape_acl_attr(title) + '" onmouseenter="show_acl_source_tip(event, this)" onmousemove="move_acl_source_tip(event)" onmouseleave="hide_acl_source_tip()">' + escape_acl_html(ip) + '</span>';
+	code += '<td width="38%" style="padding:4px 6px;">';
+	code += '<input type="hidden" id="ss_acl_ip_' + id + '" value="' + escape_acl_attr(ip) + '" />';
+	code += '<input type="hidden" id="ss_acl_mac_' + id + '" value="' + escape_acl_attr(mac) + '" />';
+	code += '<input type="hidden" id="ss_acl_match_' + id + '" value="' + escape_acl_attr(matchSaveVal) + '" />';
+	code += '<input type="hidden" id="ss_acl_name_' + id + '" value="' + escape_acl_attr(ac["name"] || "") + '" />';
+	code += '<button type="button" class="acl-client-trigger" data-acl-ip="' + escape_acl_attr(ip) + '" data-acl-mac="' + escape_acl_attr(mac) + '" data-acl-match="' + escape_acl_attr(matchMode) + '" data-acl-tip="' + escape_acl_attr(title) + '" onmouseenter="show_acl_source_tip(event, this)" onmousemove="move_acl_source_tip(event)" onmouseleave="hide_acl_source_tip()" onclick="open_acl_rule_editor(\'' + id + '\')">';
+	code += '<span class="acl-client-line1">';
+	code += '<span class="acl-match-badge ' + badge.cls + '">' + badge.text + '</span>';
+	code += '<span class="acl-client-alias">' + escape_acl_html(alias) + '</span>';
+	code += '</span>';
+	code += '<span class="acl-client-line2">';
+	code += '<span class="acl-client-target">' + escape_acl_html(targetLine) + '</span>';
+	code += '<span class="acl-client-edit-ico" title="点击编辑主机规则">✎</span>';
+	code += '</span>';
+	code += '</button>';
 	code += '</td>';
 	return code;
-}
-
-function update_acl_input_source_title() {
-	if (!E("ss_acl_ip")) {
-		return;
-	}
-	var ip = E("ss_acl_ip").value || "";
-	var mac = E("ss_acl_mac") ? E("ss_acl_mac").value || "" : "";
-	if (!ip) {
-		E("ss_acl_ip").removeAttribute("title");
-		return;
-	}
-	E("ss_acl_ip").title = get_acl_source_title(ip, mac);
-}
-
-function set_acl_input_mac(mac) {
-	var val = mac || "";
-	if (E("ss_acl_mac")) {
-		E("ss_acl_mac").value = val;
-	}
-	update_acl_input_source_title();
-}
-
-function clear_acl_input_mac() {
-	set_acl_input_mac("");
 }
 
 function capture_node_form_defaults() {
@@ -22800,10 +23185,6 @@ function get_acl_port_by_mode(mode) {
 	}
 	return "22,80,443,8080,8443";
 }
-function set_mode_1() {
-	sync_acl_port_state("ss_acl_port", $('#ss_acl_mode').val());
-	update_acl_udp_quic_label_pair("ss_acl_udp", "ss_acl_quic");
-}
 function set_mode_2(o) {
 	var id2 = $(o).attr("id");
 	var ids2 = id2.split("_");
@@ -22827,9 +23208,6 @@ function is_acl_force_port_mode(mode) {
 }
 function acl_control_is_default(udpId) {
 	return udpId == "ss_acl_default_udp";
-}
-function acl_control_is_input(udpId) {
-	return udpId == "ss_acl_udp";
 }
 function get_acl_effective_mode_by_udp_id(udpId) {
 	var rawMode = get_acl_mode_value_by_udp_id(udpId);
@@ -23101,7 +23479,6 @@ function apply_acl_form_states() {
 			continue;
 		}
 		$('#ss_acl_mode_' + i).val(db_acl["ss_acl_mode_" + i]);
-		$('#ss_acl_name_' + i).val(db_acl["ss_acl_name_" + i]);
 		set_acl_raw_port_state("ss_acl_port_" + i, typeof db_acl["ss_acl_port_" + i] != "undefined" ? db_acl["ss_acl_port_" + i] : get_acl_port_by_mode(db_acl["ss_acl_mode_" + i]));
 		set_acl_raw_bool_state("ss_acl_udp_" + i, typeof db_acl["ss_acl_udp_" + i] != "undefined" ? db_acl["ss_acl_udp_" + i] : "0");
 		set_acl_raw_bool_state("ss_acl_quic_" + i, typeof db_acl["ss_acl_quic_" + i] != "undefined" ? db_acl["ss_acl_quic_" + i] : "1");
@@ -23109,17 +23486,9 @@ function apply_acl_form_states() {
 		update_acl_udp_quic_label_pair("ss_acl_udp_" + i, "ss_acl_quic_" + i);
 	}
 
-	$('#ss_acl_mode').val("1");
-	set_acl_raw_port_state("ss_acl_port", "80,443");
-	set_acl_raw_bool_state("ss_acl_udp", "0");
-	set_acl_raw_bool_state("ss_acl_quic", "1");
-	set_acl_input_mac("");
-
 	sync_acl_default_mode_follow_option();
 	sync_acl_port_state("ss_acl_default_ports", E("ss_acl_default_mode") ? $('#ss_acl_default_mode').val() : "follow");
 	update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
-	sync_acl_port_state("ss_acl_port", $('#ss_acl_mode').val());
-	update_acl_udp_quic_label_pair("ss_acl_udp", "ss_acl_quic");
 	sync_acl_udp_quic_labels();
 }
 function bind_acl_mode_sync() {
@@ -23187,84 +23556,677 @@ function render_acl_quic_control(udpId, quicId, quicChecked) {
 	code += '</div>';
 	return code;
 }
+function get_acl_online_clients_list() {
+	var list = [];
+	var seen = {};
+	if (typeof clientList === "undefined" || !clientList) {
+		return list;
+	}
+	var keys = [];
+	if (typeof clientList.length === "number" && clientList.length > 0) {
+		for (var i = 0; i < clientList.length; i++) {
+			if (clientList[i]) {
+				keys.push(clientList[i]);
+			}
+		}
+	} else {
+		keys = Object.keys(clientList);
+	}
+	for (var k = 0; k < keys.length; k++) {
+		var macKey = keys[k];
+		var c = clientList[macKey];
+		if (!c || typeof c !== "object") {
+			continue;
+		}
+		if (c.isGateway) {
+			continue;
+		}
+		var ip = String(c.ip || "").trim();
+		if (ip === "offline" || ip === "0.0.0.0" || !is_valid_acl_ipv4_js(ip)) {
+			ip = "";
+		}
+		var mac = normalize_acl_mac_js(c.mac || macKey);
+		if (!ip && !mac) {
+			continue;
+		}
+		var dedup = ip + "|" + mac;
+		if (seen[dedup]) {
+			continue;
+		}
+		seen[dedup] = true;
+		var name = String(c.nickName || c.name || "").trim();
+		if (!name || name.toLowerCase() === mac) {
+			name = ip || mac;
+		}
+		list.push({
+			ip: ip,
+			mac: mac,
+			name: name,
+			isOnline: !!c.isOnline
+		});
+	}
+	list.sort(function(a, b) {
+		if (a.isOnline !== b.isOnline) {
+			return a.isOnline ? -1 : 1;
+		}
+		var pa = a.ip ? a.ip.split(".").map(function(x) { return parseInt(x, 10) || 0; }) : [999, 999, 999, 999];
+		var pb = b.ip ? b.ip.split(".").map(function(x) { return parseInt(x, 10) || 0; }) : [999, 999, 999, 999];
+		for (var j = 0; j < 4; j++) {
+			if (pa[j] !== pb[j]) {
+				return pa[j] - pb[j];
+			}
+		}
+		return a.name.localeCompare(b.name);
+	});
+	return list;
+}
+
+var aclEditorState = {
+	layerIndex: null,
+	editRowId: null,
+	matchMode: "mac",
+	rawPort: "80,443",
+	rawUdp: "0",
+	rawQuic: "1",
+	clients: []
+};
+
+function get_acl_editor_match_hint_html(matchMode) {
+	if (matchMode === "ip") {
+		return '<b>仅 IP / CIDR（仅 IPv4 生效）</b>：按源 IPv4 或子网段（如 <code>192.168.50.0/24</code>）匹配，不校验设备 MAC；适合 Wi-Fi 桥接虚拟机、旁路由及网段控制。开启 IPv6 代理时，该规则不作用于 IPv6（IPv6 流量走底部默认规则）。';
+	}
+	if (matchMode === "ip_mac") {
+		return '<b>IP + MAC（仅 IPv4 精准联合匹配）</b>：同时满足源 IPv4 与源 MAC 才命中（不支持 CIDR）；适合 Wi-Fi 桥接虚拟机（宿主机与虚拟机共用同 MAC 但不同 IP），兼防 DHCP 换 IP 误命中。开启 IPv6 代理时，该规则不作用于 IPv6（IPv6 流量走底部默认规则）。';
+	}
+	return '<b>仅 MAC（IPv4 + IPv6 同时生效）</b>：仅按设备 MAC 匹配，DHCP 更换 IP 仍自动命中；开启 IPv6 代理时，该主机（含「不通过代理」）的 IPv6 流量也会同步按此规则处理。若设备与宿主机共用 Wi-Fi 网卡 MAC（如桥接虚拟机），请改用「仅 IP」或「IP + MAC」。';
+}
+
+function render_acl_editor_online_chips(filterText) {
+	var box = E("acl_ed_online_list");
+	if (!box) {
+		return;
+	}
+	var kw = String(filterText || "").trim().toLowerCase();
+	var clients = aclEditorState.clients || [];
+	var html = "";
+	var shown = 0;
+	for (var i = 0; i < clients.length; i++) {
+		var c = clients[i];
+		if (kw) {
+			var hay = (c.name + " " + c.ip + " " + c.mac).toLowerCase();
+			if (hay.indexOf(kw) === -1) {
+				continue;
+			}
+		}
+		shown++;
+		var labelText = c.name;
+		var subText = c.ip || c.mac;
+		html += '<button type="button" class="acl-online-chip' + (c.isOnline ? '' : ' is-offline') + '" data-idx="' + i + '" onclick="pick_acl_editor_client(' + i + ')" title="' + escape_acl_attr((c.isOnline ? '在线' : '离线') + ' · IP: ' + (c.ip || '无') + ' · MAC: ' + (c.mac || '无')) + '">';
+		html += '<span>' + escape_acl_html(labelText) + '</span>';
+		if (subText && subText !== labelText) {
+			html += '<span class="acl-online-chip-ip">' + escape_acl_html(subText) + '</span>';
+		}
+		html += '</button>';
+	}
+	if (!shown) {
+		html = '<span style="font-size:11px;color:#94a3b8;padding:2px 0;">' + (clients.length ? '未匹配到相关局域网设备' : '当前未读取到在线设备列表，请手动填写 IP / MAC') + '</span>';
+	}
+	box.innerHTML = html;
+}
+
+function pick_acl_editor_client(idx) {
+	var c = (aclEditorState.clients || [])[idx];
+	if (!c) {
+		return;
+	}
+	if (E("acl_ed_ip")) {
+		E("acl_ed_ip").value = c.ip || "";
+	}
+	if (E("acl_ed_mac")) {
+		E("acl_ed_mac").value = c.mac || "";
+	}
+	if (E("acl_ed_name")) {
+		E("acl_ed_name").value = c.name || c.ip || c.mac || "";
+	}
+	if (aclEditorState.matchMode === "mac" && !c.mac && c.ip) {
+		set_acl_editor_match_mode("ip");
+	} else if (aclEditorState.matchMode === "ip" && !c.ip && c.mac) {
+		set_acl_editor_match_mode("mac");
+	}
+}
+
+function set_acl_editor_match_mode(mode) {
+	var next = (mode === "ip" || mode === "mac" || mode === "ip_mac") ? mode : "mac";
+	aclEditorState.matchMode = next;
+	var btns = document.querySelectorAll("#acl_ed_seg .acl-seg-btn");
+	for (var i = 0; i < btns.length; i++) {
+		var m = btns[i].getAttribute("data-match");
+		if (m === next) {
+			btns[i].classList.add("active");
+		} else {
+			btns[i].classList.remove("active");
+		}
+	}
+	var ipInput = E("acl_ed_ip");
+	var macInput = E("acl_ed_mac");
+	var ipLabel = E("acl_ed_ip_label");
+	var macLabel = E("acl_ed_mac_label");
+	if (next === "mac") {
+		if (ipInput) {
+			ipInput.disabled = false;
+			ipInput.placeholder = "选填，仅作备注 IP";
+		}
+		if (macInput) {
+			macInput.disabled = false;
+			macInput.placeholder = "aa:bb:cc:11:22:33";
+		}
+		if (ipLabel) {
+			ipLabel.innerHTML = '备注 IP';
+		}
+		if (macLabel) {
+			macLabel.innerHTML = 'MAC 地址<span class="acl-ed-req">*</span>';
+		}
+	} else if (next === "ip") {
+		if (ipInput) {
+			ipInput.disabled = false;
+			ipInput.placeholder = "192.168.50.10 或 /24";
+		}
+		if (macInput) {
+			macInput.disabled = true;
+			macInput.placeholder = "仅 IP 模式不匹配 MAC";
+		}
+		if (ipLabel) {
+			ipLabel.innerHTML = 'IP / CIDR<span class="acl-ed-req">*</span>';
+		}
+		if (macLabel) {
+			macLabel.innerHTML = 'MAC 地址';
+		}
+	} else {
+		if (ipInput) {
+			ipInput.disabled = false;
+			ipInput.placeholder = "单个 IPv4（不支持 CIDR）";
+		}
+		if (macInput) {
+			macInput.disabled = false;
+			macInput.placeholder = "aa:bb:cc:11:22:33";
+		}
+		if (ipLabel) {
+			ipLabel.innerHTML = '源 IPv4<span class="acl-ed-req">*</span>';
+		}
+		if (macLabel) {
+			macLabel.innerHTML = 'MAC 地址<span class="acl-ed-req">*</span>';
+		}
+	}
+	if (E("acl_ed_hint")) {
+		E("acl_ed_hint").innerHTML = get_acl_editor_match_hint_html(next);
+	}
+}
+
+function handle_acl_editor_ip_input() {
+	var val = E("acl_ed_ip") ? String(E("acl_ed_ip").value || "").trim() : "";
+	if (val.indexOf("/") !== -1 && aclEditorState.matchMode !== "ip") {
+		set_acl_editor_match_mode("ip");
+	}
+}
+
+function sync_acl_editor_policy_controls() {
+	var modeSel = E("acl_ed_mode");
+	var portSel = E("acl_ed_port");
+	var udpBox = E("acl_ed_udp");
+	var quicBox = E("acl_ed_quic");
+	if (!modeSel || !portSel || !udpBox || !quicBox) {
+		return;
+	}
+	var mode = String(modeSel.value || "1");
+	if (is_acl_force_port_mode(mode)) {
+		portSel.value = "all";
+		portSel.disabled = true;
+		portSel.title = is_acl_no_proxy_mode(mode) ? "不通过代理时，目标端口将全部走本地网络直连" : "游戏模式下代理端口固定为all，无法修改";
+	} else {
+		portSel.value = aclEditorState.rawPort || get_acl_port_by_mode(mode);
+		portSel.disabled = false;
+		portSel.title = "";
+	}
+
+	if (is_acl_no_proxy_mode(mode)) {
+		udpBox.checked = false;
+		quicBox.checked = false;
+		udpBox.disabled = true;
+		quicBox.disabled = true;
+	} else if (!acl_current_node_supports_udp()) {
+		udpBox.checked = false;
+		quicBox.checked = true;
+		udpBox.disabled = true;
+		quicBox.disabled = true;
+	} else if (is_acl_game_mode(mode)) {
+		udpBox.checked = true;
+		quicBox.checked = aclEditorState.rawQuic === "1";
+		udpBox.disabled = true;
+		quicBox.disabled = false;
+	} else {
+		udpBox.checked = aclEditorState.rawUdp === "1";
+		quicBox.checked = aclEditorState.rawQuic === "1";
+		udpBox.disabled = false;
+		quicBox.disabled = false;
+	}
+}
+
+function handle_acl_editor_mode_change() {
+	var mode = E("acl_ed_mode") ? String(E("acl_ed_mode").value || "1") : "1";
+	if (!is_acl_force_port_mode(mode) && !aclEditorState.rawPort) {
+		aclEditorState.rawPort = get_acl_port_by_mode(mode);
+	}
+	sync_acl_editor_policy_controls();
+}
+
+function handle_acl_editor_port_change() {
+	var portSel = E("acl_ed_port");
+	if (portSel && !portSel.disabled) {
+		aclEditorState.rawPort = portSel.value;
+	}
+}
+
+function handle_acl_editor_udp_change() {
+	var udpBox = E("acl_ed_udp");
+	var quicBox = E("acl_ed_quic");
+	if (!udpBox || udpBox.disabled) {
+		return;
+	}
+	aclEditorState.rawUdp = udpBox.checked ? "1" : "0";
+	if (acl_current_node_supports_udp() && !udpBox.checked && quicBox && !quicBox.checked) {
+		aclEditorState.rawQuic = "1";
+	}
+	sync_acl_editor_policy_controls();
+}
+
+function handle_acl_editor_quic_change() {
+	var udpBox = E("acl_ed_udp");
+	var quicBox = E("acl_ed_quic");
+	if (!quicBox || quicBox.disabled) {
+		return;
+	}
+	if (quicBox.checked) {
+		aclEditorState.rawQuic = "1";
+		sync_acl_editor_policy_controls();
+		return;
+	}
+	var confirmMsg = (udpBox && udpBox.checked)
+		? '代理quic流量可能导致youtube视频速度慢等问题，请确认是否要启用quic代理？'
+		: '不代理udp的情况下，如果不屏蔽quic流量会导致访问http3网站走直连，导致chatgpt,gemini等网站检测到国内ip而不可用，请确认是否要关闭quic屏蔽？';
+	fss_open_notice_layer({
+		tone: "warn",
+		title: "QUIC 流量风险提醒",
+		lead: (udpBox && udpBox.checked) ? "确认启用 QUIC 代理？" : "确认关闭 QUIC 屏蔽？",
+		message: confirmMsg,
+		btn: ["确认修改", "取消"],
+		onConfirm: function() {
+			aclEditorState.rawQuic = "0";
+			sync_acl_editor_policy_controls();
+		},
+		onCancel: function() {
+			aclEditorState.rawQuic = "1";
+			sync_acl_editor_policy_controls();
+		}
+	});
+}
+
+function snapshot_acl_inline_changes(excludeRowId) {
+	var snap = { rows: {}, def: null };
+	if (E("ACL_table")) {
+		var trs = E("ACL_table").getElementsByTagName("tr");
+		for (var i = 0; i < trs.length; i++) {
+			var trId = trs[i].getAttribute("id") || "";
+			if (trId.indexOf("acl_tr_") !== 0) {
+				continue;
+			}
+			var rid = trId.split("_")[2];
+			if (!rid || rid === String(excludeRowId || "") || !E("ss_acl_mode_" + rid)) {
+				continue;
+			}
+			snap.rows[rid] = {
+				mode: E("ss_acl_mode_" + rid).value,
+				port: get_acl_port_save_value("ss_acl_port_" + rid),
+				udp: get_acl_checkbox_save_value("ss_acl_udp_" + rid),
+				quic: get_acl_checkbox_save_value("ss_acl_quic_" + rid)
+			};
+		}
+	}
+	if (E("ss_acl_default_ports")) {
+		snap.def = {
+			mode: E("ss_acl_default_mode") ? E("ss_acl_default_mode").value : null,
+			port: get_acl_port_save_value("ss_acl_default_ports"),
+			udp: get_acl_checkbox_save_value("ss_acl_default_udp"),
+			quic: get_acl_checkbox_save_value("ss_acl_default_quic")
+		};
+	}
+	return snap;
+}
+
+function restore_acl_inline_changes(snap) {
+	if (!snap) {
+		return;
+	}
+	for (var rid in snap.rows) {
+		if (!Object.prototype.hasOwnProperty.call(snap.rows, rid) || !E("ss_acl_mode_" + rid)) {
+			continue;
+		}
+		var r = snap.rows[rid];
+		$('#ss_acl_mode_' + rid).val(r.mode);
+		set_acl_raw_port_state("ss_acl_port_" + rid, r.port);
+		set_acl_raw_bool_state("ss_acl_udp_" + rid, r.udp);
+		set_acl_raw_bool_state("ss_acl_quic_" + rid, r.quic);
+		sync_acl_port_state("ss_acl_port_" + rid, r.mode);
+		update_acl_udp_quic_label_pair("ss_acl_udp_" + rid, "ss_acl_quic_" + rid);
+	}
+	if (snap.def && E("ss_acl_default_ports")) {
+		if (snap.def.mode !== null && E("ss_acl_default_mode")) {
+			$('#ss_acl_default_mode').val(snap.def.mode);
+		}
+		set_acl_raw_port_state("ss_acl_default_ports", snap.def.port);
+		set_acl_raw_bool_state("ss_acl_default_udp", snap.def.udp);
+		set_acl_raw_bool_state("ss_acl_default_quic", snap.def.quic);
+		sync_acl_default_mode_follow_option();
+		sync_acl_port_state("ss_acl_default_ports", E("ss_acl_default_mode") ? $('#ss_acl_default_mode').val() : "follow");
+		update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
+	}
+}
+
+function save_acl_editor_rule(layerIndex) {
+	var matchMode = aclEditorState.matchMode || "mac";
+	var ipVal = E("acl_ed_ip") ? String(E("acl_ed_ip").value || "").trim() : "";
+	var macRaw = E("acl_ed_mac") ? String(E("acl_ed_mac").value || "").trim() : "";
+	var macVal = normalize_acl_mac_js(macRaw);
+	var nameVal = E("acl_ed_name") ? String(E("acl_ed_name").value || "").trim() : "";
+	var modeVal = E("acl_ed_mode") ? String(E("acl_ed_mode").value || "1") : "1";
+	var portVal = aclEditorState.rawPort || get_acl_port_by_mode(modeVal);
+	var udpVal = aclEditorState.rawUdp === "1" ? "1" : "0";
+	var quicVal = aclEditorState.rawQuic === "1" ? "1" : "0";
+
+	if (matchMode === "mac") {
+		if (!macVal) {
+			fss_open_notice_layer({
+				tone: "warn",
+				title: "MAC 地址格式有误",
+				lead: "仅 MAC 匹配必须填写有效的 MAC 地址",
+				message: "请输入 6 组十六进制 MAC 地址（例如 aa:bb:cc:11:22:33），或点击上方在线设备一键填充。"
+			});
+			return false;
+		}
+		if (ipVal && !is_valid_acl_ipv4_js(ipVal)) {
+			fss_open_notice_layer({
+				tone: "warn",
+				title: "备注 IP 格式有误",
+				lead: "备注 IP 需要为合法的 IPv4 地址",
+				message: "仅 MAC 模式下 IP 为选填备注；如需填写，请输入标准 IPv4 地址（如 192.168.50.10），留空也可以。"
+			});
+			return false;
+		}
+	} else if (matchMode === "ip") {
+		if (!is_valid_acl_ipv4_or_cidr_js(ipVal)) {
+			fss_open_notice_layer({
+				tone: "warn",
+				title: "IP / CIDR 格式有误",
+				lead: "仅 IP 匹配需要填写合法的 IPv4 或 CIDR 网段",
+				message: "请输入单个 IPv4（如 192.168.50.120）或 CIDR 网段（如 192.168.50.0/24）。"
+			});
+			return false;
+		}
+		if (is_acl_cidr_ip(ipVal)) {
+			macVal = "";
+		}
+	} else if (matchMode === "ip_mac") {
+		if (!is_valid_acl_ipv4_js(ipVal)) {
+			fss_open_notice_layer({
+				tone: "warn",
+				title: "源 IPv4 格式有误",
+				lead: "IP + MAC 联合匹配必须填写单个 IPv4 地址",
+				message: "请输入合法的单个 IPv4 地址（如 192.168.50.120）；不支持 /24 等 CIDR 网段。"
+			});
+			return false;
+		}
+		if (!macVal) {
+			fss_open_notice_layer({
+				tone: "warn",
+				title: "MAC 地址格式有误",
+				lead: "IP + MAC 联合匹配必须同时填写有效的 MAC 地址",
+				message: "请输入 6 组十六进制 MAC 地址（例如 aa:bb:cc:11:22:33），或从在线设备列表中选择。"
+			});
+			return false;
+		}
+	}
+
+	if (modeVal === "7" && String(E("ss_basic_mode") ? E("ss_basic_mode").value : "") !== "7") {
+		fss_open_notice_layer({
+			tone: "warn",
+			title: "访问控制模式冲突",
+			lead: "xray分流模式需要主模式同步启用",
+			message: "访问控制中的 xray分流模式 仅在主模式切换为 xray分流模式后才能生效。"
+		});
+		return false;
+	}
+
+	var editId = aclEditorState.editRowId;
+	var curConfs = getACLConfigs();
+	for (var fid in curConfs) {
+		if (!Object.prototype.hasOwnProperty.call(curConfs, fid)) {
+			continue;
+		}
+		if (editId && String(fid) === String(editId)) {
+			continue;
+		}
+		var other = curConfs[fid];
+		var sameTarget = false;
+		if (matchMode === "mac" && other.match === "mac" && other.mac === macVal) {
+			sameTarget = true;
+		} else if (matchMode === "ip" && other.match === "ip" && other.ip === ipVal) {
+			sameTarget = true;
+		} else if (matchMode === "ip_mac" && other.match === "ip_mac" && other.ip === ipVal && other.mac === macVal) {
+			sameTarget = true;
+		}
+		if (sameTarget) {
+			fss_open_notice_layer({
+				tone: "warn",
+				title: "重复的访问控制规则",
+				lead: "已存在相同匹配条件的客户端规则",
+				message: "规则「" + (other.name || other.ip || other.mac) + "」已配置相同匹配目标，请直接编辑原有规则。"
+			});
+			return false;
+		}
+	}
+
+	var targetId = editId ? String(editId) : String(acl_node_max + 1);
+	if (!nameVal) {
+		nameVal = ipVal || macVal;
+	}
+	var snap = snapshot_acl_inline_changes(editId);
+	var acls = {};
+	acls["ss_acl_ip_" + targetId] = ipVal;
+	acls["ss_acl_mac_" + targetId] = macVal;
+	acls["ss_acl_match_" + targetId] = matchMode;
+	acls["ss_acl_name_" + targetId] = nameVal;
+	acls["ss_acl_mode_" + targetId] = modeVal;
+	acls["ss_acl_port_" + targetId] = portVal;
+	acls["ss_acl_udp_" + targetId] = udpVal;
+	acls["ss_acl_quic_" + targetId] = quicVal;
+
+	var rpcId = parseInt(Math.random() * 100000000);
+	var postData = {"id": rpcId, "method": "dummy_script.sh", "params": [], "fields": acls};
+	$.ajax({
+		type: "POST",
+		cache: false,
+		url: "/_api/",
+		data: JSON.stringify(postData),
+		dataType: "json",
+		error: function() {
+			fss_open_notice_layer({
+				tone: "danger",
+				title: "保存失败",
+				lead: "写入主机访问控制规则失败",
+				message: "与路由器通信异常，请稍后重试。"
+			});
+		},
+		success: function() {
+			if (typeof layer !== "undefined" && layerIndex != null) {
+				layer.close(layerIndex);
+			}
+			refresh_acl_table(null, function() {
+				restore_acl_inline_changes(snap);
+			});
+		}
+	});
+	return false;
+}
+
+function open_acl_rule_editor(rowId) {
+	hide_acl_source_tip();
+	var isEdit = !!(rowId !== null && typeof rowId !== "undefined" && String(rowId) !== "");
+	var existing = isEdit ? (acl_confs[String(rowId)] || null) : null;
+	if (isEdit && !existing) {
+		return;
+	}
+	var initIp = isEdit ? (E("ss_acl_ip_" + rowId) ? E("ss_acl_ip_" + rowId).value : existing.ip) : "";
+	var initMac = isEdit ? (E("ss_acl_mac_" + rowId) ? E("ss_acl_mac_" + rowId).value : existing.mac) : "";
+	var initName = isEdit ? (E("ss_acl_name_" + rowId) ? E("ss_acl_name_" + rowId).value : existing.name) : "";
+	var initMatch = isEdit ? normalize_acl_match_mode_js(E("ss_acl_match_" + rowId) ? E("ss_acl_match_" + rowId).value : existing.match, initIp, initMac) : "mac";
+	var initMode = isEdit ? (E("ss_acl_mode_" + rowId) ? E("ss_acl_mode_" + rowId).value : existing.mode) : ($("#ss_basic_mode").val() == "6" ? "0" : "1");
+	var initPort = isEdit ? get_acl_port_save_value("ss_acl_port_" + rowId) : get_acl_port_by_mode(initMode);
+	var initUdp = isEdit ? get_acl_checkbox_save_value("ss_acl_udp_" + rowId) : "0";
+	var initQuic = isEdit ? get_acl_checkbox_save_value("ss_acl_quic_" + rowId) : "1";
+
+	aclEditorState.editRowId = isEdit ? String(rowId) : null;
+	aclEditorState.matchMode = initMatch;
+	aclEditorState.rawPort = initPort || get_acl_port_by_mode(initMode);
+	aclEditorState.rawUdp = initUdp;
+	aclEditorState.rawQuic = initQuic;
+	aclEditorState.clients = get_acl_online_clients_list();
+
+	var modeOptions = '';
+	if ($("#ss_basic_mode").val() == 6) {
+		modeOptions += '<option value="0">不通过代理</option>';
+	} else {
+		modeOptions += '<option value="0">不通过代理</option>';
+		modeOptions += '<option value="1">gfw黑名单模式</option>';
+		modeOptions += '<option value="2">大陆白名单模式</option>';
+		modeOptions += '<option value="3">游戏模式</option>';
+		modeOptions += '<option value="5">全局代理模式</option>';
+		modeOptions += '<option value="7">xray分流模式</option>';
+	}
+
+	var content = '';
+	content += '<div class="acl-ed-body">';
+	content += '  <div class="acl-ed-sec">';
+	content += '    <div class="acl-ed-sec-title"><span>1. 客户端识别与匹配方式</span><span class="acl-ed-sec-sub">支持按 MAC / IP / 联合匹配</span></div>';
+	content += '    <div class="acl-seg-wrap">';
+	content += '      <div class="acl-seg" id="acl_ed_seg">';
+	content += '        <button type="button" class="acl-seg-btn" data-match="mac" onclick="set_acl_editor_match_mode(\'mac\')">仅 MAC</button>';
+	content += '        <button type="button" class="acl-seg-btn" data-match="ip" onclick="set_acl_editor_match_mode(\'ip\')">仅 IP / CIDR</button>';
+	content += '        <button type="button" class="acl-seg-btn" data-match="ip_mac" onclick="set_acl_editor_match_mode(\'ip_mac\')">IP + MAC</button>';
+	content += '      </div>';
+	content += '    </div>';
+	content += '    <div class="acl-online-box">';
+	content += '      <div class="acl-online-head">';
+	content += '        <span>从局域网设备快选（共 ' + aclEditorState.clients.length + ' 台）：</span>';
+	if (aclEditorState.clients.length > 5) {
+		content += '        <input type="text" class="acl-online-filter" id="acl_ed_online_filter" placeholder="筛选名称 / IP / MAC" oninput="render_acl_editor_online_chips(this.value)" />';
+	}
+	content += '      </div>';
+	content += '      <div class="acl-online-list" id="acl_ed_online_list"></div>';
+	content += '    </div>';
+	content += '    <div class="acl-ed-row"><label class="acl-ed-label" for="acl_ed_name">主机别名</label><input type="text" id="acl_ed_name" class="acl-ed-input" maxlength="50" value="' + escape_acl_attr(initName) + '" placeholder="如：主力机 / VMware虚拟机 / PS5" autocomplete="off" /></div>';
+	content += '    <div class="acl-ed-grid2">';
+	content += '      <div class="acl-ed-row"><label class="acl-ed-label" id="acl_ed_ip_label" for="acl_ed_ip">IP / CIDR</label><input type="text" id="acl_ed_ip" class="acl-ed-input is-mono" maxlength="18" value="' + escape_acl_attr(initIp) + '" oninput="handle_acl_editor_ip_input()" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
+	content += '      <div class="acl-ed-row"><label class="acl-ed-label" id="acl_ed_mac_label" for="acl_ed_mac">MAC 地址</label><input type="text" id="acl_ed_mac" class="acl-ed-input is-mono" maxlength="17" value="' + escape_acl_attr(initMac) + '" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
+	content += '    </div>';
+	content += '    <div class="acl-ed-hint" id="acl_ed_hint"></div>';
+	content += '  </div>';
+	content += '  <div class="acl-ed-sec">';
+	content += '    <div class="acl-ed-sec-title"><span>2. 代理与流量策略</span><span class="acl-ed-sec-sub">保存后记得点击页面底部「保存&应用」生效</span></div>';
+	content += '    <div class="acl-ed-grid2">';
+	content += '      <div class="acl-ed-row"><label class="acl-ed-label" for="acl_ed_mode">访问模式</label><select id="acl_ed_mode" class="acl-ed-select" onchange="handle_acl_editor_mode_change()">' + modeOptions + '</select></div>';
+	content += '      <div class="acl-ed-row"><label class="acl-ed-label" for="acl_ed_port">代理端口</label><select id="acl_ed_port" class="acl-ed-select" onchange="handle_acl_editor_port_change()"><option value="80,443">80,443</option><option value="22,80,443">22,80,443</option><option value="22,80,443,8080,8443">22,80,443,8080,8443</option><option value="all">all</option></select></div>';
+	content += '    </div>';
+	content += '    <div class="acl-ed-row" style="margin-top:9px;">';
+	content += '      <label class="acl-ed-label">高级选项</label>';
+	content += '      <div class="acl-ed-checks">';
+	content += '        <label class="acl-ed-check-label"><input type="checkbox" id="acl_ed_udp" onchange="handle_acl_editor_udp_change()" /> <span>UDP 代理</span></label>';
+	content += '        <label class="acl-ed-check-label"><input type="checkbox" id="acl_ed_quic" onchange="handle_acl_editor_quic_change()" /> <span>屏蔽 QUIC (UDP 443)</span></label>';
+	content += '      </div>';
+	content += '    </div>';
+	content += '  </div>';
+	content += '</div>';
+
+	if (aclEditorState.layerIndex != null && typeof layer !== "undefined") {
+		layer.close(aclEditorState.layerIndex);
+		aclEditorState.layerIndex = null;
+	}
+	aclEditorState.layerIndex = layer.open({
+		type: 1,
+		skin: "shunt-editor-layer acl-editor-layer",
+		title: isEdit ? "编辑主机访问控制" : "新增主机访问控制",
+		area: ["540px", "auto"],
+		shade: 0.56,
+		shadeClose: true,
+		closeBtn: 1,
+		maxmin: false,
+		move: ".layui-layer-title",
+		content: content,
+		btn: [isEdit ? "保存修改" : "添加规则", "取消"],
+		success: function(layero) {
+			if (E("acl_ed_mode")) {
+				E("acl_ed_mode").value = initMode;
+			}
+			set_acl_editor_match_mode(initMatch);
+			render_acl_editor_online_chips("");
+			sync_acl_editor_policy_controls();
+			if (typeof position_fss_notice_layer === "function") {
+				position_fss_notice_layer(layero);
+			}
+		},
+		yes: function(index) {
+			return save_acl_editor_rule(index);
+		},
+		end: function() {
+			aclEditorState.layerIndex = null;
+		}
+	});
+}
+
 function refresh_acl_html() {
 	acl_confs = getACLConfigs();
-	var n = 0;
-	for (var i in acl_confs) {
-		n++;
-	}
+	var keys = Object.keys(acl_confs).sort(function(a, b) {
+		return parseInt(a, 10) - parseInt(b, 10);
+	});
+	var n = keys.length;
 	var code = '';
+	// acl toolbar
+	code += '<div class="acl-toolbar acl_lists">';
+	code += '  <div class="acl-toolbar-meta">';
+	code += '    <span class="acl-toolbar-count">已配置 ' + n + ' 条主机规则</span>';
+	code += '    <span class="acl-toolbar-tip">支持 仅 MAC / 仅 IP(CIDR) / IP+MAC 匹配；点击任意客户端可编辑</span>';
+	code += '  </div>';
+	code += '  <button type="button" class="acl-add-btn" onclick="open_acl_rule_editor(null)">＋ 添加主机规则</button>';
+	code += '</div>';
 	// acl table th
-	code += '<table width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="FormTable_table acl_lists" style="margin:-1px 0px 0px 0px;">'
-	code += '<tr>'
-	code += '<th width="18%">客户端地址</th>'
-	code += '<th width="20%">主机别名</th>'
-	code += '<th width="18%">访问控制</th>'
-	code += '<th width="8%"><a onmouseover="mOver(this, 150)" onmouseout="RunmOut(this)" class="hintstyle" style="color:#03a9f4;" href="javascript:void(0);">UDP代理</a></th>'
-	code += '<th width="8%"><a onmouseover="mOver(this, 152)" onmouseout="RunmOut(this)" class="hintstyle" style="color:#03a9f4;" href="javascript:void(0);">屏蔽QUIC</a></th>'
-	code += '<th width="22%">代理端口</th>'
-	code += '<th width="6%">操作</th>'
-	code += '</tr>'
-	code += '</table>'
-	// acl table input area
-	code += '<table id="ACL_table" width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="list_table acl_lists" style="margin:-1px 0px 0px 0px;">'
-	code += '<tr>'
-	// ip addr
-	code += '<td width="18%">'
-	code += '<div style="display:flex;align-items:center;gap:0;padding:0 4px;box-sizing:border-box;">'
-		code += '<input type="text" maxlength="18" class="input_ss_table" id="ss_acl_ip" align="left" style="flex:1;min-width:0;width:auto;height:25px;line-height:25px;margin-left:0;text-align:center;box-sizing:border-box;" autocomplete="off" oninput="clear_acl_input_mac();" onClick="hideClients_Block();" autocorrect="off" autocapitalize="off">'
-	code += '<input type="hidden" id="ss_acl_mac" value="" />'
-	code += '<img id="pull_arrow" height="14px;" src="/res/arrow-down.gif" style="flex:none;cursor:pointer;" onclick="pullLANIPList(this);" title="<#select_IP#>">'
-	code += '</div>'
-	code += '<div id="ClientList_Block" class="clientlist_dropdown" style="margin-left:2px;margin-top:25px;"></div>'
-	code += '</td>'
-	// name
-	code += '<td width="20%">'
-	code += '<input type="text" id="ss_acl_name" class="input_ss_table" maxlength="50" style="display:block;width:92%;max-width:92%;height:25px;line-height:25px;margin:0 auto;box-sizing:border-box;text-align:center" placeholder="" />'
-	code += '</td>'
-	// mode
-	code += '<td width="18%">'
-	code += '<select id="ss_acl_mode" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;text-align:center;text-align-last:center;padding-left:0;" class="input_option" onchange="set_mode_1(this);">'
-	code += '<option value="0">不通过代理</option>'
-	code += '<option value="1">gfw黑名单模式</option>'
-	code += '<option value="2">大陆白名单模式</option>'
-	code += '<option value="3">游戏模式</option>'
-	code += '<option value="5">全局代理模式</option>'
-	code += '<option value="7">xray分流模式</option>'
-	// code += '<option value="6">回国模式</option>'
-	code += '</select>'
-	code += '</td>'
-	code += '<td width="8%">'
-	code += render_acl_udp_control('ss_acl_udp', 'ss_acl_quic', false);
-	code += '</td>'
-	code += '<td width="8%">'
-	code += render_acl_quic_control('ss_acl_udp', 'ss_acl_quic', true);
-	code += '</td>'
-	// port
-	code += '<td width="22%">'
-	code += render_acl_port_select('ss_acl_port', 'input_option', 'width:100%;max-width:100%;box-sizing:border-box;margin:0;text-align-last:center;padding-left:0;')
-	code += '</td>'
-	// add/delete
-	code += '<td width="6%">'
-	code += '<input style="margin-left: 6px;margin: -2px 0px -4px -2px;" type="button" class="add_btn" onclick="addTr()" value="" />'
-	code += '</td>'
-	code += '</tr>'
-	// acl table rule area
-	for (var field in acl_confs) {
-		var ac = acl_confs[field];
+	code += '<table width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="FormTable_table acl_lists" style="margin:-1px 0px 0px 0px;">';
+	code += '<tr>';
+	code += '<th width="38%">客户端（匹配方式 / 别名 / 地址）</th>';
+	code += '<th width="18%">访问控制</th>';
+	code += '<th width="8%"><a onmouseover="mOver(this, 150)" onmouseout="RunmOut(this)" class="hintstyle" style="color:#03a9f4;" href="javascript:void(0);">UDP代理</a></th>';
+	code += '<th width="8%"><a onmouseover="mOver(this, 152)" onmouseout="RunmOut(this)" class="hintstyle" style="color:#03a9f4;" href="javascript:void(0);">屏蔽QUIC</a></th>';
+	code += '<th width="22%">代理端口</th>';
+	code += '<th width="6%">操作</th>';
+	code += '</tr>';
+	code += '</table>';
+	// acl table body
+	code += '<table id="ACL_table" width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="list_table acl_lists" style="margin:-1px 0px 0px 0px;">';
+	for (var k = 0; k < keys.length; k++) {
+		var ac = acl_confs[keys[k]];
 		code += '<tr id="acl_tr_' + ac["acl_node"] + '">';
-		
-		code += render_acl_source_cell(ac["ip"], ac["mac"]);
-		
-		code += '<td width="20%">';
-		code += '<input type="text" placeholder="' + ac["acl_node"] + '号机" id="ss_acl_name_' + ac["acl_node"] + '" name="ss_acl_name_' + ac["acl_node"] + '" class="input_option_2" maxlength="50" style="display:block;width:92%;max-width:92%;height:25px;line-height:25px;margin:0 auto;box-sizing:border-box;" placeholder="" />';
-		code += '</td>';
-		
+		code += render_acl_client_cell(ac);
 		code += '<td width="18%">';
 		code += '<select id="ss_acl_mode_' + ac["acl_node"] + '" name="ss_acl_mode_' + ac["acl_node"] + '" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="sel_option" onchange="set_mode_2(this);">';
 		if ($("#ss_basic_mode").val() == 6) {
 			code += '<option value="0">不通过代理</option>';
-			//code += '<option value="6">回国模式</option>';
 		} else {
 			code += '<option value="0">不通过代理</option>';
 			code += '<option value="1">gfw黑名单模式</option>';
@@ -23272,9 +24234,8 @@ function refresh_acl_html() {
 			code += '<option value="3">游戏模式</option>';
 			code += '<option value="5">全局代理模式</option>';
 			code += '<option value="7">xray分流模式</option>';
-			//code += '<option value="6">回国模式</option>';
 		}
-		code += '</select>'
+		code += '</select>';
 		code += '</td>';
 		code += '<td width="8%">';
 		code += render_acl_udp_control('ss_acl_udp_' + ac["acl_node"], 'ss_acl_quic_' + ac["acl_node"], ac["udp"]);
@@ -23285,19 +24246,18 @@ function refresh_acl_html() {
 		code += '<td width="22%">';
 		code += render_acl_port_select('ss_acl_port_' + ac["acl_node"], 'sel_option', 'width:100%;max-width:100%;box-sizing:border-box;');
 		code += '</td>';
-		
 		code += '<td width="6%">';
-		code += '<input style="margin: -2px 0px -4px -2px;" id="acl_node_' + ac["acl_node"] + '" class="remove_btn" type="button" onclick="delTr(this);" value="">'
+		code += '<input style="margin: -2px 0px -4px -2px;" id="acl_node_' + ac["acl_node"] + '" class="remove_btn" type="button" onclick="delTr(this);" value="">';
 		code += '</td>';
 		code += '</tr>';
 	}
-	code += '<tr>';
-	if (n == 0) {
-		code += '<td width="18%">所有主机</td>';
-	} else {
-		code += '<td width="18%">其它主机</td>';
-	}
-	code += '<td width="20%">默认规则</td>';
+	code += '<tr id="acl_tr_default">';
+	code += '<td width="38%">';
+	code += '<div class="acl-default-cell">';
+	code += '<span>' + (n == 0 ? '所有主机' : '其它主机') + '</span>';
+	code += '<span class="acl-default-tag">默认规则</span>';
+	code += '</div>';
+	code += '</td>';
 	ssmode = E("ss_basic_mode").value;
 	var defaultMode = get_acl_default_raw_mode_from_dbus();
 	var defaultUdp = get_acl_udp_value(defaultMode, get_acl_default_raw_udp_from_dbus(), false);
@@ -23316,13 +24276,13 @@ function refresh_acl_html() {
 		} else if (ssmode == 7) {
 			code += '<td width="18%"><span id="ss_acl_default_mode_text">xray分流模式</span></td>';
 		} else if (ssmode == 6) {
-			//code += '<td width="18%">回国模式</td>';
+			code += '<td width="18%"><span id="ss_acl_default_mode_text">回国模式</span></td>';
 		}
 	} else {
 		code += '<td width="18%">';
 		code += '<select id="ss_acl_default_mode" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="sel_option" onchange="set_default_port();">';
 		if (ssmode == 0) {
-			code += '<td>插件未启用</td>';
+			code += '<option value="0">插件未启用</option>';
 		} else {
 			code += '<option value="follow"' + (String(defaultMode) == "follow" ? ' selected' : '') + '>' + get_acl_follow_mode_option_text() + '</option>';
 			code += '<option value="0"' + (String(defaultMode) == "0" ? ' selected' : '') + '>不通过代理</option>';
@@ -23347,28 +24307,6 @@ function refresh_acl_html() {
 	$(".acl_lists").remove();
 	$('#ss_acl_table').append(code);
 	sync_acl_udp_quic_labels();
-	
-	showDropdownClientList('setClientIP', 'ip>mac', 'all', 'ClientList_Block', 'pull_arrow', 'online');
-}
-function setClientIP(ip, mac, name) {
-	E("ss_acl_ip").value = ip;
-	E("ss_acl_name").value = name;
-	set_acl_input_mac(mac);
-	hideClients_Block();
-}
-function pullLANIPList(obj) {
-	var element = E('ClientList_Block');
-	var isMenuopen = element.offsetWidth > 0 || element.offsetHeight > 0;
-	if (isMenuopen == 0) {
-		obj.src = "/res/arrow-top.gif"
-		element.style.display = 'block';
-	} else{
-		hideClients_Block();
-	}
-}
-function hideClients_Block() {
-	E("pull_arrow").src = "/res/arrow-down.gif";
-	E('ClientList_Block').style.display = 'none';
 }
 function close_proc_status() {
 	if (window.procStatusWs) {
@@ -24749,6 +25687,7 @@ function toggleKeyMask(o, show){
 													<div><i>3&nbsp;&nbsp;当你设置默认规则为正在使用节点的模式，除了添加的主机才会走相应的模式，未添加的主机会走默认规则的模式。</i></div>
 													<div><i>4&nbsp;&nbsp;开启udp代理的情况下，建议勾选屏蔽QUIC，不屏蔽QUIC的话一些媒体网站如youtube使用QUIC流量，速度可能会比较慢</i></div>
 													<div><i>5&nbsp;&nbsp;关闭udp代理的情况下，建议勾选屏蔽QUIC，不屏蔽QUIC的话会直连访问http3网站，导致比如chatgpt，gemini等检测到国内ip地址</i></div>
+													<div><i>6&nbsp;&nbsp;匹配方式说明：「仅 MAC」对 IPv4 与 IPv6 同时生效；「仅 IP / CIDR」与「IP + MAC」仅对 IPv4 生效（适合 Wi-Fi 桥接虚拟机、旁路由与网段），开启 IPv6 代理时其 IPv6 流量按底部默认规则处理。</i></div>
 												</div>
 											</div>
 											<div id="tablet_9" style="display: none;">

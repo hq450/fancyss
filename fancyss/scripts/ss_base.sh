@@ -260,7 +260,7 @@ resolve_acl_ports() {
 
 clear_acl_fields() {
 	local suffix="$1" field key present
-	for field in ip mac name port udp quic mode; do
+	for field in ip mac match name port udp quic mode; do
 		key=ss_acl_${field}${suffix}
 		eval "present=\${$key+x}"
 		[ "$present" = x ] || continue
@@ -273,12 +273,29 @@ clear_acl_fields() {
 cleanup_acl_rule() {
 	local acl="$1" field key value
 	# A row may have been completed since the settings were loaded.
-	for field in ip mode port; do
+	for field in ip mac match mode port; do
 		key=ss_acl_${field}_${acl}
 		eval "value=\${$key}"
 		[ "$(dbus get "$key")" = "$value" ] || return 0
 	done
 	clear_acl_fields "_$acl"
+}
+
+normalize_acl_match_mode() {
+	case "$1" in
+	ip|mac|ip_mac)
+		echo "$1"
+		;;
+	*)
+		echo ""
+		;;
+	esac
+}
+
+get_acl_match_mode() {
+	local acl="$1" raw=""
+	eval raw=\$ss_acl_match_${acl}
+	normalize_acl_match_mode "${raw}"
 }
 
 get_acl_host_ip() {
@@ -327,18 +344,32 @@ get_arp_mac_by_ip() {
 }
 
 resolve_acl_mac() {
-	local acl="$1" acl_ip acl_mac saved
+	local acl="$1" acl_ip acl_mac match_mode saved
 	case "$acl" in ''|*[!0-9]*) return 1 ;; esac
 	eval acl_ip=\$ss_acl_ip_${acl}
-	[ -n "$acl_ip" ] && ! acl_is_cidr_rule "$acl_ip" || return 1
 	eval acl_mac=\$ss_acl_mac_${acl}
+	match_mode=$(get_acl_match_mode "${acl}")
+
+	if [ -n "$acl_ip" ] && acl_is_cidr_rule "$acl_ip"; then
+		return 1
+	fi
+	if [ "${match_mode}" = "ip" ]; then
+		return 1
+	fi
+
 	saved=$(normalize_acl_mac "$acl_mac")
 	if [ -n "$saved" ]; then printf '%s\n' "$saved"; return 0; fi
 
 	# Subshell callers may still hold a snapshot from before the first learn.
-	[ "$(dbus get "ss_acl_ip_$acl")" = "$acl_ip" ] || return 1
+	if [ -n "$acl_ip" ]; then
+		[ "$(dbus get "ss_acl_ip_$acl")" = "$acl_ip" ] || return 1
+	elif [ "${match_mode}" != "mac" ]; then
+		return 1
+	fi
 	saved=$(normalize_acl_mac "$(dbus get "ss_acl_mac_$acl")")
 	if [ -n "$saved" ]; then printf '%s\n' "$saved"; return 0; fi
+
+	[ -n "$acl_ip" ] || return 1
 	acl_mac=$(get_arp_mac_by_ip "$acl_ip") || return 1
 	[ -n "$acl_mac" ] || return 1
 	(
@@ -391,6 +422,8 @@ get_acl_ip_mark() {
 	local n1 n2 n3 n4
 	local rem
 
+	[ -n "${acl_ip}" ] && is_valid_acl_source "${acl_ip}" || return 1
+
 	case "${acl_ip}" in
 	*/*)
 		host_ip="${acl_ip%/*}"
@@ -426,18 +459,69 @@ EOF
 is_acl_rule_complete() {
 	local acl="$1"
 	local acl_ip=""
+	local acl_mac=""
+	local acl_match=""
 	local acl_mode=""
 	local acl_port=""
 	eval acl_ip=\$ss_acl_ip_${acl}
+	eval acl_mac=\$ss_acl_mac_${acl}
 	eval acl_mode=\$ss_acl_mode_${acl}
 	eval acl_port=\$ss_acl_port_${acl}
+	acl_match=$(get_acl_match_mode "${acl}")
 
-	if [ -z "${acl_ip}" -o -z "${acl_mode}" -o -z "${acl_port}" ];then
+	if [ -z "${acl_mode}" -o -z "${acl_port}" ];then
 		return 1
 	fi
 
-	is_valid_acl_source "${acl_ip}" || return 1
-	return 0
+	case "${acl_match}" in
+	mac)
+		if is_valid_acl_mac "${acl_mac}"; then
+			return 0
+		fi
+		[ -n "${acl_ip}" ] && is_valid_acl_source "${acl_ip}" && ! acl_is_cidr_rule "${acl_ip}" || return 1
+		return 0
+		;;
+	ip)
+		[ -n "${acl_ip}" ] && is_valid_acl_source "${acl_ip}" || return 1
+		return 0
+		;;
+	ip_mac)
+		[ -n "${acl_ip}" ] && is_valid_acl_source "${acl_ip}" && ! acl_is_cidr_rule "${acl_ip}" || return 1
+		return 0
+		;;
+	*)
+		[ -n "${acl_ip}" ] && is_valid_acl_source "${acl_ip}" || return 1
+		return 0
+		;;
+	esac
+}
+
+get_acl_rule_label() {
+	local acl="$1" acl_ip="" acl_mac="" acl_match="" acl_name="" target=""
+	eval acl_ip=\$ss_acl_ip_${acl}
+	eval acl_mac=\$ss_acl_mac_${acl}
+	eval acl_name=\$ss_acl_name_${acl}
+	acl_match=$(get_acl_match_mode "${acl}")
+	acl_mac=$(normalize_acl_mac "${acl_mac}")
+	case "${acl_match}" in
+	mac)
+		target="${acl_mac:-${acl_ip}}"
+		echo "${target}[MAC]"
+		;;
+	ip)
+		echo "${acl_ip}[IP]"
+		;;
+	ip_mac)
+		if [ -n "${acl_mac}" ]; then
+			echo "${acl_ip}+${acl_mac}[IP+MAC]"
+		else
+			echo "${acl_ip}[IP+MAC]"
+		fi
+		;;
+	*)
+		echo "${acl_ip:-${acl_mac}}"
+		;;
+	esac
 }
 
 list_acl_rule_indexes() {
@@ -455,7 +539,7 @@ get_acl_rule_indexes() {
 # Run only when applying the rules. Loading a status or diagnostic script
 # must not delete incomplete rows or migrate stored settings.
 prepare_acl_rules() {
-	local acl acl_ip stored
+	local acl acl_ip acl_match stored
 	clear_acl_fields "" || return 1
 	fss_cleanup_acl_default_port_keys >/dev/null 2>&1 || :
 	for acl in $(list_acl_rule_indexes); do
@@ -463,8 +547,16 @@ prepare_acl_rules() {
 			cleanup_acl_rule "$acl" || return 1
 			continue
 		fi
-		resolve_acl_mac "$acl" >/dev/null && continue
+		acl_match=$(get_acl_match_mode "$acl")
 		eval acl_ip=\$ss_acl_ip_${acl}
+		if [ "${acl_match}" = "ip" ]; then
+			stored=$(dbus get "ss_acl_mac_$acl")
+			if [ -n "$stored" ] && { acl_is_cidr_rule "$acl_ip" || ! is_valid_acl_mac "$stored"; }; then
+				dbus remove "ss_acl_mac_$acl"
+			fi
+			continue
+		fi
+		resolve_acl_mac "$acl" >/dev/null && continue
 		stored=$(dbus get "ss_acl_mac_$acl")
 		[ -n "$stored" ] && [ "$(dbus get "ss_acl_ip_$acl")" = "$acl_ip" ] || continue
 		if acl_is_cidr_rule "$acl_ip" || ! is_valid_acl_mac "$stored"; then dbus remove "ss_acl_mac_$acl"; fi
