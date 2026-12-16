@@ -1075,6 +1075,14 @@ function openssHint(itemNum, flag) {
 		statusmenu = "gfw 组是 SmartDNS 的海外上游，查询将经由代理转发防污染，请务必仅填写海外可信 DNS。<br /><br />";
 		statusmenu += "点击下拉框可搜索、按协议筛选、直接勾选或在底部进入自定义管理（支持 UDP / TCP / DoT / DoH / H3 / DoQ）。其中 TCP / DoT / DoH 兼容全部节点；UDP / H3 / DoQ 需当前代理节点支持 UDP 转发。";
 		_caption = "SmartDNS 海外 DNS 组";
+	} else if (itemNum == 159) {
+		width = "620px";
+		statusmenu = "1. 开启后，路由器 DNS 方案（SmartDNS / ChinaDNS-NG）将过滤所有代理节点服务器域名（含机场专属 DNS 策略组与 XHTTP 独立下行域名）的 AAAA（IPv6）记录，强制代理核心仅通过 <b>IPv4</b> 连接代理服务器。<br /><br />";
+		statusmenu += "2. 适用场景：路由器已开启 IPv6（或同时开启了「IPv6 代理」），希望局域网正常访问或代理 IPv6 流量，但不希望与代理服务器之间的连接走 IPv6（例如双栈节点/中转的 IPv6 出口不稳定、高延迟或丢包）。<br /><br />";
+		statusmenu += "3. 本选项仅限制节点服务器域名的解析，<b>不会影响</b>「开启 IPv6 代理」对局域网 IPv6 流量的代理，也不会影响普通直连/代理网站的 IPv6 解析。<br /><br />";
+		statusmenu += "4. <b>注意</b>：开启后，仅存在 AAAA 记录（无 IPv4 A 记录）的纯 IPv6 域名节点将无法解析；直接填写 IPv6 数字地址的节点不受本开关影响。<br /><br />";
+		statusmenu += "5. 覆盖范围：通过路由器 DNS 层统一生效，对全部代理核心与多节点分流有效，无需启用 Xray 内置 DNS 模块。";
+		_caption = "节点域名仅解析 IPv4";
 	}
 	return overlib(statusmenu, OFFSETX, 30, OFFSETY, 10, RIGHT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 
