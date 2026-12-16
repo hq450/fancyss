@@ -85,11 +85,17 @@ sslinks_write_profile() {
 			break
 		}
 	done)"
+	local existing_subscribe_mode="7"
+	if [ -n "${existing_profile_id}" ]; then
+		_exist_json="$(subprof_dbus_get_json_by_key "$(subprof_profile_key "${existing_profile_id}")" 2>/dev/null || true)"
+		_exist_mode="$(printf '%s' "${_exist_json}" | "${jq_bin}" -r '.subscribe_mode // empty' 2>/dev/null | sed -n '1p')"
+		[ -n "${_exist_mode}" ] && existing_subscribe_mode="${_exist_mode}"
+	fi
 	profile_payload="$("${jq_bin}" -cn \
 		--arg id "${existing_profile_id}" \
 		--arg name "ssLinks" \
 		--arg url "${subscribe_url}" \
-		--arg subscribe_mode "$(dbus get ssr_subscribe_mode)" \
+		--arg subscribe_mode "${existing_subscribe_mode}" \
 		--arg ua "${SSLINKS_UA}" \
 		'{
 			version: 1,

@@ -4095,6 +4095,9 @@ start_offline_update() {
 	local offline_summary="${DIR}/offline_summary.json"
 	local sub_tool=""
 	local effective_sub_ai="" effective_hy2_up="" effective_hy2_dl="" effective_hy2_tfo="" effective_hy2_cg=""
+	# Offline URI / XDRIVE JSON import has no mode picker in UI; always default to xray shunt mode (7),
+	# never inherit a stale hidden legacy ssr_subscribe_mode value from DBus.
+	SUB_MODE="7"
 	local pkg_type=$(dbus get ss_basic_pkg_type)
 	[ -n "${pkg_type}" ] || pkg_type=$(cat /koolshare/webs/Module_shadowsocks.asp | tr -d '\r' | grep -Eo "PKG_TYPE=.+"|awk -F "=" '{print $2}'|sed 's/"//g')
 

@@ -4,7 +4,7 @@
 sub_import_prepare_nodes(){
 	local tool="$1" input="$2" summary="$DIR/summary.json"
 	"$tool" parse-uri-lines --input "$input" --output "$DIR/parsed" --format fancyss \
-		--pkg-type "$3" --mode "${SUB_MODE:-2}" --keep-info-node 1 --summary-output "$summary" 2>/dev/null || return 1
+		--pkg-type "$3" --mode "7" --keep-info-node 1 --summary-output "$summary" 2>/dev/null || return 1
 	jq -e '(.kind == "clash-yaml" or .kind == "uri-lines" or .kind == "base64-uri-lines")
 		and .invalid_lines == 0 and .kept_nodes > 0' "$summary" >/dev/null || return 1
 	# The parser produces subscription records. Drop their ownership and identities;

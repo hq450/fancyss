@@ -2302,16 +2302,16 @@ var NODE_BOOL_FIELDS = ["v2ray_use_json", "v2ray_mux_enable", "v2ray_network_sec
 var NODE_B64_FIELDS = ["password", "naive_pass", "v2ray_json", "xray_json", "tuic_json"];
 var NODE_RUNTIME_FIELDS = ["latency", "ping"];
 var NODE_EMPTY_DEFAULT_FIELDS_BY_TYPE = {
-	"0": {"mode": "2", "ss_obfs": "0"},
-	"1": {"mode": "2", "rss_protocol": "origin", "rss_obfs": "plain"},
-	"3": {"mode": "2", "v2ray_alterid": "0", "v2ray_security": "auto", "v2ray_network": "tcp", "v2ray_headtype_tcp": "none", "v2ray_headtype_kcp": "none", "v2ray_headtype_quic": "none", "v2ray_grpc_mode": "multi", "v2ray_network_security": "none"},
-	"4": {"mode": "2", "xray_alterid": "0", "xray_encryption": "none", "xray_network": "tcp", "xray_headtype_tcp": "none", "xray_headtype_kcp": "none", "xray_headtype_quic": "none", "xray_grpc_mode": "gun", "xray_xhttp_mode": "auto", "xray_network_security": "none"},
-	"5": {"mode": "2"},
+	"0": {"mode": "7", "ss_obfs": "0"},
+	"1": {"mode": "7", "rss_protocol": "origin", "rss_obfs": "plain"},
+	"3": {"mode": "7", "v2ray_alterid": "0", "v2ray_security": "auto", "v2ray_network": "tcp", "v2ray_headtype_tcp": "none", "v2ray_headtype_kcp": "none", "v2ray_headtype_quic": "none", "v2ray_grpc_mode": "multi", "v2ray_network_security": "none"},
+	"4": {"mode": "7", "xray_alterid": "0", "xray_encryption": "none", "xray_network": "tcp", "xray_headtype_tcp": "none", "xray_headtype_kcp": "none", "xray_headtype_quic": "none", "xray_grpc_mode": "gun", "xray_xhttp_mode": "auto", "xray_network_security": "none"},
+	"5": {"mode": "7"},
 	"6": {"mode": "2", "naive_prot": "https"},
-	"7": {"mode": "2"},
-	"8": {"mode": "2", "hy2_obfs": "0"},
-	"9": {"mode": "2", "anytls_ai": "0"},
-	"10": {"mode": "2"}
+	"7": {"mode": "7"},
+	"8": {"mode": "7", "hy2_obfs": "0"},
+	"9": {"mode": "7", "anytls_ai": "0"},
+	"10": {"mode": "7"}
 };
 var NODE_STORAGE_COMMON_FIELDS = ["group", "name", "mode", "type"];
 var NODE_STORAGE_FIELDS_BY_TYPE = {
@@ -15734,6 +15734,7 @@ function edit_conf_table(o) {
 		set_node_table_field_value(c, params1_input[i]);
 	}
 	if (E("ss_node_table_mode")) {
+		E("ss_node_table_mode").value = "7";
 		E("ss_node_table_mode").removeAttribute("data-auto-fallback-shunt");
 	}
 	XdriveForm.load("ss_node_table");
@@ -23092,6 +23093,7 @@ function reset_node_form() {
 		}
 	});
 	if (E("ss_node_table_mode")) {
+		E("ss_node_table_mode").value = "7";
 		E("ss_node_table_mode").removeAttribute("data-auto-fallback-shunt");
 	}
 	$("#ssTitle").html("SS");
@@ -24980,7 +24982,7 @@ function toggleKeyMask(o, show){
 														$('#table_basic').forms([
 															// commom
 															{ title: '节点选择', id:'ssconf_basic_node', type:'select', func:'onchange="ss_node_sel();"', style:'width:auto;min-width:164px;max-width:450px;', options:[], value: "1"},
-															{ title: '模式', id:'ss_basic_mode', type:'select', func:'v', hint:'1', options:option_main_modes, value: "1"},
+															{ title: '模式', id:'ss_basic_mode', type:'select', func:'v', hint:'1', options:option_main_modes, value: "7"},
 															{ title: '使用json配置', id:'ss_basic_v2ray_use_json', data:{show:'v2ray_on'}, type:'checkbox', func:'v', hint:'27'},
 															{ title: '使用json配置', id:'ss_basic_xray_use_json', data:{show:'xray_json_toggle_on'}, type:'checkbox', func:'v', hint:'27'},
 															{ title: '服务器地址', id:'ss_basic_server', data:{show:'basic_server_on'}, type:'text', maxlen:'253'},
