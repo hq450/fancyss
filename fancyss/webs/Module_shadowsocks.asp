@@ -184,16 +184,26 @@ body .fss-dialog-layer.is-warn .layui-layer-btn .layui-layer-btn0{background:lin
 body .fss-dialog-layer.is-danger{border-color:rgba(239,68,68,0.52) !important;box-shadow:0 22px 48px rgba(0,0,0,0.62),0 0 0 1px rgba(239,68,68,0.16) !important;}
 body .fss-dialog-layer.is-danger .layui-layer-title{background:linear-gradient(90deg,rgba(239,68,68,0.22),rgba(239,68,68,0.05)) !important;border-bottom-color:rgba(239,68,68,0.28) !important;color:#fee2e2 !important;}
 body .fss-dialog-layer.is-danger .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#dc2626,#ef4444) !important;border-color:rgba(248,113,113,0.56) !important;color:#fff !important;box-shadow:0 4px 12px rgba(220,38,38,0.32) !important;}
-.fss-dlg-body{display:flex;align-items:flex-start;gap:12px;padding:15px 18px 10px;text-align:left;box-sizing:border-box;}
+.fss-dlg-body{display:flex;align-items:flex-start;gap:14px;padding:16px 22px 12px 18px;text-align:left;box-sizing:border-box;}
 .fss-dlg-icon{flex:0 0 34px;width:34px;height:34px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;margin-top:1px;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.38);color:#38bdf8;}
 .fss-dlg-icon.is-warn{background:rgba(245,158,11,0.16);border-color:rgba(251,191,36,0.46);color:#fbbf24;}
 .fss-dlg-icon.is-danger{background:rgba(239,68,68,0.16);border-color:rgba(248,113,113,0.46);color:#f87171;}
-.fss-dlg-main{flex:1 1 auto;min-width:0;}
-.fss-dlg-lead{font-size:13px;font-weight:700;line-height:1.5;color:#f8fafc;margin-bottom:5px;word-break:break-word;}
-.fss-dlg-badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;line-height:1.45;margin-bottom:7px;}
+.fss-dlg-main{flex:1 1 auto;min-width:0;padding-right:4px;}
+.fss-dlg-lead{font-size:13.5px;font-weight:700;line-height:1.5;color:#f8fafc;margin-bottom:6px;word-break:break-word;}
+.fss-dlg-badge{display:inline-block;padding:3px 9px;border-radius:4px;font-size:11px;font-weight:600;line-height:1.45;margin-bottom:10px;}
 .fss-dlg-badge.is-warn{background:rgba(245,158,11,0.15);border:1px solid rgba(251,191,36,0.36);color:#fcd34d;}
-.fss-dlg-text{font-size:12px;line-height:1.68;color:#cbd5e1;word-break:break-word;}
-.fss-dlg-code{margin-top:8px;padding:7px 9px;border-radius:5px;background:rgba(0,0,0,0.4);border:1px solid rgba(148,163,184,0.2);color:#94a3b8;font-size:11px;line-height:1.5;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;word-break:break-all;}
+.fss-dlg-text{font-size:12px;line-height:1.72;color:#cbd5e1;word-break:break-word;padding-right:6px;}
+.fss-dlg-card{padding:10px 14px;border-radius:7px;background:rgba(255,255,255,0.03);border:1px solid rgba(245,158,11,0.2);}
+.fss-dlg-sec + .fss-dlg-sec{margin-top:9px;padding-top:9px;border-top:1px solid rgba(148,163,184,0.14);}
+.fss-dlg-sec-title{font-size:12px;font-weight:700;color:#fde68a;line-height:1.45;margin-bottom:4px;}
+.fss-dlg-sec-body{padding-left:20px;padding-right:6px;font-size:12px;line-height:1.7;color:#cbd5e1;}
+.fss-dlg-sec-list{margin:0;padding:0 6px 0 20px;list-style:none;}
+.fss-dlg-sec-list li{position:relative;padding-left:12px;font-size:12px;line-height:1.7;color:#cbd5e1;}
+.fss-dlg-sec-list li + li{margin-top:4px;}
+.fss-dlg-sec-list li::before{content:"•";position:absolute;left:0;top:0;color:#fbbf24;font-weight:700;}
+.fss-dlg-sec-list strong{color:#f1f5f9;font-weight:600;}
+.fss-dlg-inline-code{display:inline-block;padding:0 4px;margin:0 1px;border-radius:3px;background:rgba(255,255,255,0.07);border:1px solid rgba(148,163,184,0.2);color:#e2e8f0;font-size:11px;line-height:1.5;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;}
+.fss-dlg-code{margin-top:9px;padding:8px 10px;border-radius:5px;background:rgba(0,0,0,0.4);border:1px solid rgba(148,163,184,0.2);color:#94a3b8;font-size:11px;line-height:1.55;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;word-break:break-all;}
 .fss-help-wrap{padding:14px 16px 8px;display:flex;flex-direction:column;gap:9px;text-align:left;box-sizing:border-box;}
 .fss-help-card{padding:10px 12px;border-radius:7px;background:rgba(15,23,36,0.68);border:1px solid rgba(100,148,196,0.24);}
 .fss-help-card-title{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#7dd3fc;margin-bottom:4px;}
@@ -19031,17 +19041,65 @@ function render_basic_node_cfg_err_notice() {
 	}
 	$box.hide().empty();
 }
+function build_cfg_err_dialog_sections_html(info) {
+	var raw = String((info && info.zhReason) || "");
+	var causeHtml = "";
+	var policyHtml = "";
+	var tips = [];
+
+	if (/allowinsecure|允许不安全|跳过证书验证/i.test(raw)) {
+		var isCustomJson = /自定义\s*JSON/i.test(raw);
+		causeHtml = isCustomJson
+			? '自定义 JSON 配置中包含 <span class="fss-dlg-inline-code">allowInsecure: true</span>。'
+			: '开启了已移除的「允许不安全 / 跳过证书验证（<span class="fss-dlg-inline-code">allowInsecure</span>）」。';
+		policyHtml = 'Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数，不再允许跳过服务端证书验证。';
+		if (isCustomJson) {
+			tips.push('<strong>修改 JSON：</strong>点击下方「去编辑节点」，移除 <span class="fss-dlg-inline-code">allowInsecure</span> 并升级服务端使用正规证书，或改用 <span class="fss-dlg-inline-code">pinnedPeerCertSha256</span> / <span class="fss-dlg-inline-code">verifyPeerCertByName</span>。');
+		} else {
+			tips.push('<strong>单节点修复：</strong>点击下方「去编辑节点」，取消勾选「允许不安全 / 跳过证书验证」后保存（服务端使用正规证书即可恢复可用），或改用 <span class="fss-dlg-inline-code">pinnedPeerCertSha256</span> / <span class="fss-dlg-inline-code">verifyPeerCertByName</span>。');
+			tips.push('<strong>订阅机场批量修复：</strong>可在「订阅管理 → 编辑订阅」中开启「强制安全」并重新同步，一键覆写关闭允许不安全。');
+		}
+	} else if (/明文\s*VLESS|无加密传输/i.test(raw)) {
+		causeHtml = '公网 VLESS 节点使用了无加密明文传输（未开启 TLS / REALITY 且未配置 VLESS 加密）。';
+		policyHtml = 'Xray-core 新版本仅允许内网或本地地址使用明文 VLESS，已禁止公网地址明文传输。';
+		tips.push('<strong>升级配置：</strong>请点击「去编辑节点」配合服务端开启 TLS / REALITY 或 VLESS 加密。');
+		tips.push('<strong>切换节点：</strong>若该机场暂未升级服务端，请切换其它合规协议节点。');
+	} else if (/xtls|vision|mkcp|seed|http\/2|h2|quic/i.test(raw)) {
+		var cleaned = raw.replace(/[（(][^（）()]*并非\s*fancyss\s*插件故障[^（）()]*[）)]/g, "").replace(/\s{2,}/g, " ").trim();
+		causeHtml = htmlEscape(cleaned || "该节点使用了新版 Xray-core 已弃用或移除的旧传输/安全参数。");
+		policyHtml = '新版 Xray-core 已在上游移除了旧版传输或流控参数，无法直接启动。';
+		tips.push('<strong>更新配置：</strong>请点击「去编辑节点」按服务端最新参数调整传输与安全设置，或切换其它可用节点。');
+	} else {
+		var fallbackText = raw.replace(/[（(][^（）()]*并非\s*fancyss\s*插件故障[^（）()]*[）)]/g, "").trim() || "当前节点配置不被新版 Xray-core 支持。";
+		causeHtml = htmlEscape(fallbackText);
+		tips.push('<strong>排查修复：</strong>请点击下方「去编辑节点」检查并修正参数后重试，或切换其它可用节点。');
+	}
+
+	var html = '<div class="fss-dlg-card">';
+	html += '<div class="fss-dlg-sec"><div class="fss-dlg-sec-title">📌 异常原因</div><div class="fss-dlg-sec-body">' + causeHtml + '</div></div>';
+	if (policyHtml) {
+		html += '<div class="fss-dlg-sec"><div class="fss-dlg-sec-title">📢 上游说明</div><div class="fss-dlg-sec-body">' + policyHtml + '</div></div>';
+	}
+	if (tips.length) {
+		html += '<div class="fss-dlg-sec"><div class="fss-dlg-sec-title">🛠️ 修复建议</div><ul class="fss-dlg-sec-list">';
+		for (var i = 0; i < tips.length; i++) {
+			html += '<li>' + tips[i] + '</li>';
+		}
+		html += '</ul></div>';
+	}
+	html += '</div>';
+	return html;
+}
 function show_cfg_err_block_layer(nodeId, info) {
 	var c = (nodeId && typeof confs !== "undefined" && confs) ? confs[String(nodeId)] : null;
 	var name = (c && c["name"]) ? String(c["name"]) : ("节点 #" + nodeId);
-	var reason = (info && info.zhReason) ? info.zhReason : "该节点配置异常，请检查并修复配置后重试。";
 	fss_open_notice_layer({
 		tone: "warn",
 		title: "节点配置异常提醒",
-		width: $(window).width() < 540 ? "92%" : "490px",
+		width: $(window).width() < 600 ? "92%" : "560px",
 		lead: "节点【" + name + "】配置异常，暂不可启用",
 		badge: "问题来源：Xray-core 上游安全策略不兼容，并非 fancyss 插件故障",
-		message: reason + "\n请检查并修复该节点配置后重试（或在对应订阅中开启「强制安全」后重新同步）。",
+		messageHtml: build_cfg_err_dialog_sections_html(info),
 		code: (info && info.rawErr) ? ("Xray 原始报错：" + info.rawErr) : "",
 		btn: ["去编辑节点", "取消"],
 		onConfirm: function() {
