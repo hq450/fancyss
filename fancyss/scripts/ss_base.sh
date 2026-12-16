@@ -371,6 +371,25 @@ resolve_acl_mac() {
 	)
 }
 
+fss_valid_ip4() {
+	local raw="$1" o1="" o2="" o3="" o4="" extra=""
+	case "${raw}" in
+	*.*.*.*)
+		case "${raw}" in
+		*[!0-9.]*|.*|*.|*..*) return 1 ;;
+		esac
+		IFS='.' read -r o1 o2 o3 o4 extra <<-EOF
+		${raw}
+		EOF
+		[ -z "${extra}" ] && [ -n "${o1}" ] && [ -n "${o2}" ] && [ -n "${o3}" ] && [ -n "${o4}" ] &&
+		[ "${o1}" -le 255 ] 2>/dev/null && [ "${o2}" -le 255 ] 2>/dev/null &&
+		[ "${o3}" -le 255 ] 2>/dev/null && [ "${o4}" -le 255 ] 2>/dev/null
+		return $?
+		;;
+	esac
+	return 1
+}
+
 is_valid_acl_source() {
 	local acl_ip="$1"
 	local host_ip="${acl_ip}"
@@ -390,12 +409,7 @@ is_valid_acl_source() {
 		;;
 	esac
 
-	echo "${host_ip}" | grep -Eq "^([0-9]{1,3}[.]){3}[0-9]{1,3}$" || return 1
-	for octet in $(echo "${host_ip}" | tr '.' ' ')
-	do
-		[ "${octet}" -ge 0 ] && [ "${octet}" -le 255 ] || return 1
-	done
-	return 0
+	fss_valid_ip4 "${host_ip}"
 }
 
 get_acl_ip_mark() {
@@ -514,6 +528,10 @@ list_acl_rule_indexes() {
 }
 
 get_acl_rule_indexes() {
+	if [ -n "${FSS_ACL_INDEXES_CACHE_SET:-}" ]; then
+		echo ${FSS_ACL_INDEXES_CACHE}
+		return 0
+	fi
 	local acl valid=""
 	for acl in $(list_acl_rule_indexes); do
 		is_acl_rule_complete "$acl" && valid="${valid} ${acl}"
@@ -1015,25 +1033,9 @@ run5(){
 # Pure-shell IPv4 validation (0 forks) + POSIX-safe IPv6 validation (no PCRE \d/\s).
 # Returns: 0 = IPv4, 1 = IPv6, 2 = invalid.
 fss_valid_ip46() {
-	local raw="$1" o1="" o2="" o3="" o4="" extra=""
+	local raw="$1"
 	[ -n "${raw}" ] || return 2
-	case "${raw}" in
-	*.*.*.*)
-		case "${raw}" in
-		*[!0-9.]*|.*|*.|*..*) ;;
-		*)
-			IFS='.' read -r o1 o2 o3 o4 extra <<-EOF
-			${raw}
-			EOF
-			if [ -z "${extra}" ] && [ -n "${o1}" ] && [ -n "${o2}" ] && [ -n "${o3}" ] && [ -n "${o4}" ] &&
-			   [ "${o1}" -le 255 ] 2>/dev/null && [ "${o2}" -le 255 ] 2>/dev/null &&
-			   [ "${o3}" -le 255 ] 2>/dev/null && [ "${o4}" -le 255 ] 2>/dev/null; then
-				return 0
-			fi
-			;;
-		esac
-		;;
-	esac
+	fss_valid_ip4 "${raw}" && return 0
 	case "${raw}" in
 	*:*)
 		local addr="${raw%%\%*}"

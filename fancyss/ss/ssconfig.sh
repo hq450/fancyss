@@ -6553,64 +6553,34 @@ creat_ipset() {
 	} | ipset -R && [ -n "${base_stamp}" ] && printf '%s\n' "${base_stamp}" >/tmp/.fss_chnroute_ipset.stamp
 }
 
-get_action_chain() {
-	case "$1" in
-	0)
-		echo "RETURN"
-		;;
-	1)
-		echo "SHADOWSOCKS_GFW"
-		;;
-	2)
-		echo "SHADOWSOCKS_CHN"
-		;;
-	3)
-		echo "SHADOWSOCKS_GAM"
-		;;
-	5)
-		echo "SHADOWSOCKS_GLO"
-		;;
-	6)
-		echo "SHADOWSOCKS_HOM"
-		;;
+get_action_chain_for_family() {
+	local family="$1"
+	local mode="$2"
+	local prefix="SHADOWSOCKS"
+	[ "${family}" = "6" ] && prefix="SHADOWSOCKS6"
+	case "${mode}" in
+	0) echo "RETURN" ;;
+	1) echo "${prefix}_GFW" ;;
+	2) echo "${prefix}_CHN" ;;
+	3) echo "${prefix}_GAM" ;;
+	5) echo "${prefix}_GLO" ;;
+	6) echo "${prefix}_HOM" ;;
 	7)
 		if [ "${ss_basic_mode}" = "7" ]; then
-			echo "SHADOWSOCKS_SHU"
+			echo "${prefix}_SHU"
 		else
-			get_action_chain "$(get_runtime_proxy_mode)"
+			get_action_chain_for_family "${family}" "$(get_runtime_proxy_mode)"
 		fi
 		;;
 	esac
 }
 
+get_action_chain() {
+	get_action_chain_for_family 4 "$1"
+}
+
 get_action_chain6() {
-	case "$1" in
-	0)
-		echo "RETURN"
-		;;
-	1)
-		echo "SHADOWSOCKS6_GFW"
-		;;
-	2)
-		echo "SHADOWSOCKS6_CHN"
-		;;
-	3)
-		echo "SHADOWSOCKS6_GAM"
-		;;
-	5)
-		echo "SHADOWSOCKS6_GLO"
-		;;
-	6)
-		echo "SHADOWSOCKS6_HOM"
-		;;
-	7)
-		if [ "${ss_basic_mode}" = "7" ]; then
-			echo "SHADOWSOCKS6_SHU"
-		else
-			get_action_chain6 "$(get_runtime_proxy_mode)"
-		fi
-		;;
-	esac
+	get_action_chain_for_family 6 "$1"
 }
 
 get_mode_name() {
@@ -6815,54 +6785,88 @@ get_acl_source_rule6() {
 	esac
 }
 
-apply_acl_udp_rule() {
-	local acl_desc="$1"
-	local source_rule="$2"
-	local ports="$3"
-	local proxy_mode="$4"
-	local udp_flag="$5"
-	local quic_flag="$6"
+apply_acl_udp_rule_family() {
+	local family="$1"
+	local acl_desc="$2"
+	local source_rule="$3"
+	local ports="$4"
+	local proxy_mode="$5"
+	local udp_flag="$6"
+	local quic_flag="$7"
+	local cmd="iptables"
+	local chain="SHADOWSOCKS"
+	local log_prefix=""
+	if [ "${family}" = "6" ]; then
+		cmd="ip6tables"
+		chain="SHADOWSOCKS6"
+		log_prefix="IPv6 "
+	fi
 
 	if [ "${proxy_mode}" != "0" -a "${udp_flag}" == "1" ];then
-		echo_date "UDP代理规则：【${acl_desc}】开启UDP代理，模式：$(get_mode_name ${proxy_mode})"
+		echo_date "${log_prefix}UDP代理规则：【${acl_desc}】开启UDP代理，模式：$(get_mode_name ${proxy_mode})"
 		if [ "${quic_flag}" == "1" ];then
-			echo_date "UDP 443处理：【${acl_desc}】屏蔽QUIC流量，先直连放行至filter表进一步处理。"
-			iptables -t mangle -A SHADOWSOCKS ${source_rule} -p udp --dport 443 -j RETURN
+			echo_date "${log_prefix}UDP 443处理：【${acl_desc}】屏蔽QUIC流量，先直连放行至filter表进一步处理。"
+			append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" ${source_rule} -p udp --dport 443 -j RETURN || return 1
 		else
-			echo_date "UDP 443处理：【${acl_desc}】不屏蔽QUIC流量。"
+			echo_date "${log_prefix}UDP 443处理：【${acl_desc}】不屏蔽QUIC流量。"
 		fi
-		iptables -t mangle -A SHADOWSOCKS ${source_rule} -p udp $(factor ${ports} "-m multiport --dport") -$(get_jump_mode ${proxy_mode}) $(get_action_chain ${proxy_mode})
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" ${source_rule} -p udp $(factor ${ports} "-m multiport --dport") -$(get_jump_mode ${proxy_mode}) $(get_action_chain_for_family "${family}" "${proxy_mode}") || return 1
 	else
 		if [ "${proxy_mode}" == "0" ];then
-			echo_date "UDP代理规则：【${acl_desc}】不通过代理，UDP流量直连。"
+			echo_date "${log_prefix}UDP代理规则：【${acl_desc}】不通过代理，UDP流量直连。"
 		elif ! acl_proxy_supports_udp; then
-			echo_date "UDP代理规则：【${acl_desc}】当前节点不支持UDP代理，已忽略UDP代理设置。"
+			echo_date "${log_prefix}UDP代理规则：【${acl_desc}】当前节点不支持UDP代理，已忽略UDP代理设置。"
 		else
-			echo_date "UDP代理规则：【${acl_desc}】关闭UDP代理。"
+			echo_date "${log_prefix}UDP代理规则：【${acl_desc}】关闭UDP代理。"
 		fi
-		iptables -t mangle -A SHADOWSOCKS ${source_rule} -p udp -j RETURN
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" ${source_rule} -p udp -j RETURN || return 1
+	fi
+}
+
+apply_acl_udp_rule() {
+	apply_acl_udp_rule_family 4 "$@"
+}
+
+apply_acl_udp_rule6() {
+	apply_acl_udp_rule_family 6 "$@"
+}
+
+apply_acl_quic_filter_rule_family() {
+	local family="$1"
+	local acl_desc="$2"
+	local source_rule="$3"
+	local proxy_mode="$4"
+	local quic_flag="$5"
+	local cmd="iptables"
+	local chain="SHADOWSOCKS"
+	local log_prefix=""
+	if [ "${family}" = "6" ]; then
+		cmd="ip6tables"
+		chain="SHADOWSOCKS6"
+		log_prefix="IPv6 "
+	fi
+
+	if [ "${proxy_mode}" == "0" ];then
+		echo_date "${log_prefix}UDP 443过滤规则：【${acl_desc}】不通过代理，UDP 443直连。"
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" ${source_rule} -p udp --dport 443 -j RETURN || return 1
+	elif ! acl_proxy_supports_udp; then
+		echo_date "${log_prefix}UDP 443过滤规则：【${acl_desc}】因当前节点不支持UDP代理，默认屏蔽QUIC流量，按$(get_mode_name ${proxy_mode})处理海外UDP 443。"
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" ${source_rule} -p udp --dport 443 -$(get_jump_mode ${proxy_mode}) $(get_action_chain_for_family "${family}" "${proxy_mode}") || return 1
+	elif [ "${quic_flag}" == "1" ];then
+		echo_date "${log_prefix}UDP 443过滤规则：【${acl_desc}】屏蔽QUIC流量，按$(get_mode_name ${proxy_mode})处理海外UDP 443。"
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" ${source_rule} -p udp --dport 443 -$(get_jump_mode ${proxy_mode}) $(get_action_chain_for_family "${family}" "${proxy_mode}") || return 1
+	else
+		echo_date "${log_prefix}UDP 443过滤规则：【${acl_desc}】不屏蔽QUIC流量。"
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" ${source_rule} -p udp --dport 443 -j RETURN || return 1
 	fi
 }
 
 apply_acl_quic_filter_rule() {
-	local acl_desc="$1"
-	local source_rule="$2"
-	local proxy_mode="$3"
-	local quic_flag="$4"
+	apply_acl_quic_filter_rule_family 4 "$@"
+}
 
-	if [ "${proxy_mode}" == "0" ];then
-		echo_date "UDP 443过滤规则：【${acl_desc}】不通过代理，UDP 443直连。"
-		append_if_not_exists filter -A SHADOWSOCKS ${source_rule} -p udp --dport 443 -j RETURN
-	elif ! acl_proxy_supports_udp; then
-		echo_date "UDP 443过滤规则：【${acl_desc}】因当前节点不支持UDP代理，默认屏蔽QUIC流量，按$(get_mode_name ${proxy_mode})处理海外UDP 443。"
-		append_if_not_exists filter -A SHADOWSOCKS ${source_rule} -p udp --dport 443 -$(get_jump_mode ${proxy_mode}) $(get_action_chain ${proxy_mode})
-	elif [ "${quic_flag}" == "1" ];then
-		echo_date "UDP 443过滤规则：【${acl_desc}】屏蔽QUIC流量，按$(get_mode_name ${proxy_mode})处理海外UDP 443。"
-		append_if_not_exists filter -A SHADOWSOCKS ${source_rule} -p udp --dport 443 -$(get_jump_mode ${proxy_mode}) $(get_action_chain ${proxy_mode})
-	else
-		echo_date "UDP 443过滤规则：【${acl_desc}】不屏蔽QUIC流量。"
-		append_if_not_exists filter -A SHADOWSOCKS ${source_rule} -p udp --dport 443 -j RETURN
-	fi
+apply_acl_quic_filter_rule6() {
+	apply_acl_quic_filter_rule_family 6 "$@"
 }
 
 append_acl_desc_list() {
@@ -6930,56 +6934,6 @@ resolve_ipv6_default_acl() {
 	IPV6_ACL_DEFAULT_PORTS="$(resolve_acl_ports "$(resolve_acl_default_ports_raw)" "${IPV6_ACL_DEFAULT_MODE}")"
 }
 
-apply_acl_udp_rule6() {
-	local acl_desc="$1"
-	local source_rule="$2"
-	local ports="$3"
-	local proxy_mode="$4"
-	local udp_flag="$5"
-	local quic_flag="$6"
-
-	if [ "${proxy_mode}" != "0" -a "${udp_flag}" == "1" ];then
-		echo_date "IPv6 UDP代理规则：【${acl_desc}】开启UDP代理，模式：$(get_mode_name ${proxy_mode})"
-		if [ "${quic_flag}" == "1" ];then
-			echo_date "IPv6 UDP 443处理：【${acl_desc}】屏蔽QUIC流量，先直连放行至filter表进一步处理。"
-			append_if_not_exists6 mangle -A SHADOWSOCKS6 ${source_rule} -p udp --dport 443 -j RETURN || return 1
-		else
-			echo_date "IPv6 UDP 443处理：【${acl_desc}】不屏蔽QUIC流量。"
-		fi
-		append_if_not_exists6 mangle -A SHADOWSOCKS6 ${source_rule} -p udp $(factor ${ports} "-m multiport --dport") -$(get_jump_mode ${proxy_mode}) $(get_action_chain6 ${proxy_mode}) || return 1
-	else
-		if [ "${proxy_mode}" == "0" ];then
-			echo_date "IPv6 UDP代理规则：【${acl_desc}】不通过代理，UDP流量直连。"
-		elif ! acl_proxy_supports_udp; then
-			echo_date "IPv6 UDP代理规则：【${acl_desc}】当前节点不支持UDP代理，已忽略UDP代理设置。"
-		else
-			echo_date "IPv6 UDP代理规则：【${acl_desc}】关闭UDP代理。"
-		fi
-		append_if_not_exists6 mangle -A SHADOWSOCKS6 ${source_rule} -p udp -j RETURN || return 1
-	fi
-}
-
-apply_acl_quic_filter_rule6() {
-	local acl_desc="$1"
-	local source_rule="$2"
-	local proxy_mode="$3"
-	local quic_flag="$4"
-
-	if [ "${proxy_mode}" == "0" ];then
-		echo_date "IPv6 UDP 443过滤规则：【${acl_desc}】不通过代理，UDP 443直连。"
-		append_if_not_exists6 filter -A SHADOWSOCKS6 ${source_rule} -p udp --dport 443 -j RETURN || return 1
-	elif ! acl_proxy_supports_udp; then
-		echo_date "IPv6 UDP 443过滤规则：【${acl_desc}】因当前节点不支持UDP代理，默认屏蔽QUIC流量，按$(get_mode_name ${proxy_mode})处理海外UDP 443。"
-		append_if_not_exists6 filter -A SHADOWSOCKS6 ${source_rule} -p udp --dport 443 -$(get_jump_mode ${proxy_mode}) $(get_action_chain6 ${proxy_mode}) || return 1
-	elif [ "${quic_flag}" == "1" ];then
-		echo_date "IPv6 UDP 443过滤规则：【${acl_desc}】屏蔽QUIC流量，按$(get_mode_name ${proxy_mode})处理海外UDP 443。"
-		append_if_not_exists6 filter -A SHADOWSOCKS6 ${source_rule} -p udp --dport 443 -$(get_jump_mode ${proxy_mode}) $(get_action_chain6 ${proxy_mode}) || return 1
-	else
-		echo_date "IPv6 UDP 443过滤规则：【${acl_desc}】不屏蔽QUIC流量。"
-		append_if_not_exists6 filter -A SHADOWSOCKS6 ${source_rule} -p udp --dport 443 -j RETURN || return 1
-	fi
-}
-
 apply_quic_block() {
 	# lan access control
 	local default_mode=""
@@ -7041,11 +6995,11 @@ lan_access_control() {
 				echo_date "加载ACL规则：【${acl_label}】【$ports】模式为：$(get_mode_name $proxy_mode)"
 			fi
 			# 1 acl in SHADOWSOCKS for nat
-			iptables -t nat -A SHADOWSOCKS ${source_rule} -p tcp $(factor $ports "-m multiport --dport") -$(get_jump_mode $proxy_mode) $(get_action_chain $proxy_mode)
+			fss_ipt_exec iptables -t nat -A SHADOWSOCKS ${source_rule} -p tcp $(factor $ports "-m multiport --dport") -$(get_jump_mode $proxy_mode) $(get_action_chain $proxy_mode)
 			
 			# 2 acl in OUTPUT（used by koolproxy）
 			if [ -n "${ipaddr_hex}" ]; then
-				iptables -t nat -A SHADOWSOCKS_EXT -p tcp $(factor $ports "-m multiport --dport") -m mark --mark "$ipaddr_hex" -$(get_jump_mode $proxy_mode) $(get_action_chain $proxy_mode)
+				fss_ipt_exec iptables -t nat -A SHADOWSOCKS_EXT -p tcp $(factor $ports "-m multiport --dport") -m mark --mark "$ipaddr_hex" -$(get_jump_mode $proxy_mode) $(get_action_chain $proxy_mode)
 			fi
 			
 			# 3 acl in SHADOWSOCKS for mangle
@@ -7086,19 +7040,19 @@ dns_hijack_control() {
 	fi
 	
 	if [ "$ss_basic_dns_hijack" == "1" ]; then
+		local acl_nu=$(get_acl_rule_indexes)
 		for VLAN_INDEX in ${VLAN_INDEXS}
 		do
 			if [ "${type}" == "4" ];then
 				local dest_ipaddr=$(ifconfig br${VLAN_INDEX} | awk -F "inet addr:" 'NF > 1 {split($2, addr, " "); print addr[1]; exit}')
 				[ -n "${dest_ipaddr}" ] || continue
 			else
-				local dest_ipaddr=$(ip -6 addr show dev br${VLAN_INDEX} scope global 2>/dev/null | awk '/inet6/ {print $2}' | head -n1 | awk -F "/" '{print $1}')
+				local dest_ipaddr=$(ip -6 addr show dev br${VLAN_INDEX} scope global 2>/dev/null | awk '/inet6/{sub(/\/.*/, "", $2); print $2; exit}')
 				if [ -z "${dest_ipaddr}" ];then
 					echo_date "IPv6 DNS劫持：未获取到br${VLAN_INDEX}的IPv6地址，跳过该接口。"
 					continue
 				fi
 			fi
-			local acl_nu=$(get_acl_rule_indexes)
 			if [ -n "$acl_nu" ]; then
 				for acl in $acl_nu; do
 					ipaddr=$(eval echo \$ss_acl_ip_$acl)
@@ -7109,14 +7063,14 @@ dns_hijack_control() {
 						if [ "${type}" == "4" ];then
 							local source_rule=$(get_acl_source_rule4 ${acl})
 							if [ -n "${source_rule}" ]; then
-								${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule} -p udp -j RETURN || return 1
+								fss_ipt_exec "${iptab}" -t nat -A "${chain_prefix}_${VLAN_INDEX}" ${source_rule} -p udp -j RETURN || return 1
 							else
 								echo_date "IPv4 DNS劫持：ACL【${acl_label}】匹配条件不完整，跳过豁免。"
 							fi
 						else
 							local source_rule6=$(get_acl_source_rule6 ${acl})
 							if [ -n "${source_rule6}" ]; then
-								${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} ${source_rule6} -p udp -j RETURN || return 1
+								fss_ipt_exec "${iptab}" -t nat -A "${chain_prefix}_${VLAN_INDEX}" ${source_rule6} -p udp -j RETURN || return 1
 							elif [ "${match_mode}" = "ip" -o "${match_mode}" = "ip_mac" ]; then
 								echo_date "IPv6 DNS劫持：ACL【${acl_label}】为仅IPv4匹配规则，不作用于IPv6，继续按IPv6默认DNS规则处理。"
 							elif [ -n "${ipaddr}" ] && acl_is_cidr_rule "${ipaddr}"; then
@@ -7129,13 +7083,17 @@ dns_hijack_control() {
 				done
 			fi
 			if [ "${type}" == "4" ];then
-				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to "${dest_ipaddr}:53" || return 1
+				fss_ipt_exec "${iptab}" -t nat -A "${chain_prefix}_${VLAN_INDEX}" -p udp -j DNAT --to "${dest_ipaddr}:53" || return 1
 			else
-				${iptab} -t nat -A ${chain_prefix}_${VLAN_INDEX} -p udp -j DNAT --to-destination "[${dest_ipaddr}]:53" || return 1
+				fss_ipt_exec "${iptab}" -t nat -A "${chain_prefix}_${VLAN_INDEX}" -p udp -j DNAT --to-destination "[${dest_ipaddr}]:53" || return 1
 			fi
 			# Leave LAN UDP DNS to the NAT chain, including its direct ACL exemptions.
-			if [ "${mangle}" != "0" ] && ! ${iptab} -t mangle -C ${udp_chain} -i br${VLAN_INDEX} -p udp --dport 53 -j RETURN >/dev/null 2>&1; then
-				${iptab} -t mangle -I ${udp_chain} -i br${VLAN_INDEX} -p udp --dport 53 -j RETURN || return 1
+			if [ "${mangle}" != "0" ]; then
+				if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+					fss_ipt_exec "${iptab}" -t mangle -I "${udp_chain}" -i "br${VLAN_INDEX}" -p udp --dport 53 -j RETURN || return 1
+				elif ! ${iptab} -t mangle -C "${udp_chain}" -i "br${VLAN_INDEX}" -p udp --dport 53 -j RETURN >/dev/null 2>&1; then
+					${iptab} -t mangle -I "${udp_chain}" -i "br${VLAN_INDEX}" -p udp --dport 53 -j RETURN || return 1
+				fi
 			fi
 		done
 	fi
@@ -7211,62 +7169,25 @@ stop_dns_process() {
 }
 
 flush_ip6tables() {
+	local restore_v6="/tmp/fss_ip6tables_flush.$$"
+	local need_v6="0"
+	local restore_v6_ok="0"
 	if [ -d "/tmp/.xt" ];then
 		export XTABLES_LIBDIR=/tmp/.xt
 	fi
 
-	local NAT6_RULES=$(ip6tables -t nat -S 2>/dev/null | grep -E "SHADOWSOCKS6|3333|3334" | sort)
-	if [ -n "${NAT6_RULES}" ];then
-		echo_date "清除ip6tables nat规则..."
-		echo "${NAT6_RULES}" | while read line
-		do
-			local TYPE=$(echo "$line" | awk '{print $1}' | sed 's/^-//g')
-			if [ "${TYPE}" == "A" ];then
-				local CMD1=$(echo "$line" | sed 's/^-A/ip6tables -t nat -D/g')
-				run_bg $CMD1
-			elif [ "${TYPE}" == "N" ];then
-				local CMD2=$(echo "$line" | sed 's/^-N/ip6tables -t nat -F/g')
-				run_bg $CMD2
-				local CMD3=$(echo "$line" | sed 's/^-N/ip6tables -t nat -X/g')
-				run_bg $CMD3
-			fi
-		done
+	: > "${restore_v6}" || true
+	flush_iptables_restore_append ip6tables nat "SHADOWSOCKS6|3333|3334" "清除ip6tables nat规则..." "${restore_v6}" && need_v6="1"
+	flush_iptables_restore_append ip6tables mangle "SHADOWSOCKS6|3333|3334|0x7" "清除ip6tables mangle规则..." "${restore_v6}" && need_v6="1"
+	flush_iptables_restore_append ip6tables filter "SHADOWSOCKS6" "清除ip6tables filter规则..." "${restore_v6}" && need_v6="1"
+	if [ "${need_v6}" = "1" ] && ip6tables-restore -n < "${restore_v6}" >/dev/null 2>&1; then
+		restore_v6_ok="1"
 	fi
-
-	local MANGLE6_RULES=$(ip6tables -t mangle -S 2>/dev/null | grep -E "SHADOWSOCKS6|3333|3334|0x7" | sort)
-	if [ -n "${MANGLE6_RULES}" ];then
-		echo_date "清除ip6tables mangle规则..."
-		echo "${MANGLE6_RULES}" | while read line
-		do
-			local TYPE=$(echo "$line" | awk '{print $1}' | sed 's/^-//g')
-			if [ "${TYPE}" == "A" ];then
-				local CMD1=$(echo "$line" | sed 's/^-A/ip6tables -t mangle -D/g')
-				run_bg $CMD1
-			elif [ "${TYPE}" == "N" ];then
-				local CMD2=$(echo "$line" | sed 's/^-N/ip6tables -t mangle -F/g')
-				run_bg $CMD2
-				local CMD3=$(echo "$line" | sed 's/^-N/ip6tables -t mangle -X/g')
-				run_bg $CMD3
-			fi
-		done
-	fi
-
-	local FILTER6_RULES=$(ip6tables -t filter -S 2>/dev/null | grep -E "SHADOWSOCKS6" | sort)
-	if [ -n "${FILTER6_RULES}" ];then
-		echo_date "清除ip6tables filter规则..."
-		echo "${FILTER6_RULES}" | while read line
-		do
-			local TYPE=$(echo "$line" | awk '{print $1}' | sed 's/^-//g')
-			if [ "${TYPE}" == "A" ];then
-				local CMD1=$(echo "$line" | sed 's/^-A/ip6tables -t filter -D/g')
-				run_bg $CMD1
-			elif [ "${TYPE}" == "N" ];then
-				local CMD2=$(echo "$line" | sed 's/^-N/ip6tables -t filter -F/g')
-				run_bg $CMD2
-				local CMD3=$(echo "$line" | sed 's/^-N/ip6tables -t filter -X/g')
-				run_bg $CMD3
-			fi
-		done
+	rm -f "${restore_v6}" >/dev/null 2>&1
+	if [ "${need_v6}" = "1" ] && [ "${restore_v6_ok}" != "1" ]; then
+		flush_iptables_legacy_table ip6tables nat "SHADOWSOCKS6|3333|3334" "清除ip6tables nat规则..."
+		flush_iptables_legacy_table ip6tables mangle "SHADOWSOCKS6|3333|3334|0x7" "清除ip6tables mangle规则..."
+		flush_iptables_legacy_table ip6tables filter "SHADOWSOCKS6" "清除ip6tables filter规则..."
 	fi
 
 	local ip6_rule_exist=$(ip -6 rule show 2>/dev/null | grep "lookup 310" | grep -c 310)
@@ -7299,6 +7220,9 @@ fallback_ipv6_proxy_to_ipv4() {
 
 load_iptables() {
 	fss_init_acl_context
+	if [ -d "/tmp/.xt" ]; then
+		export XTABLES_LIBDIR=/tmp/.xt
+	fi
 	#local nat_ready=$(ip6tables -t nat -L PREROUTING -v -n --line-numbers | grep -v PREROUTING | grep -v destination)
 	local nat_ready=$(iptables -t nat -L PREROUTING -v -n --line-numbers | grep -v PREROUTING | grep -v destination)
 	i=300
@@ -7314,9 +7238,14 @@ load_iptables() {
 	# Firmware can replace a table while a WAN/NAT hook is installing chains.
 	local retries=0
 	case "$SERVICE_ACTION" in start|start_nat) retries=2 ;; esac
+	FSS_ACL_INDEXES_CACHE_SET=""
+	FSS_ACL_INDEXES_CACHE="$(get_acl_rule_indexes)"
+	FSS_ACL_INDEXES_CACHE_SET="1"
 	until _start_iptables; do
 		flush_iptables
 		if [ "$retries" -eq 0 ]; then
+			FSS_ACL_INDEXES_CACHE_SET=""
+			FSS_ACL_INDEXES_CACHE=""
 			echo_date "错误：写入iptables透明代理规则失败，正在回滚..."
 			flush_ipset
 			close_in_five flag 1
@@ -7325,6 +7254,108 @@ load_iptables() {
 		retries=$((retries-1))
 		sleep 2
 	done
+	FSS_ACL_INDEXES_CACHE_SET=""
+	FSS_ACL_INDEXES_CACHE=""
+}
+
+fss_ipt_batch_begin() {
+	local family="$1"
+	local dir="/tmp/fss_ipt_batch.${family}.$$"
+	rm -rf "${dir}" >/dev/null 2>&1
+	mkdir -p "${dir}" || return 1
+	FSS_IPT_BATCH_DIR="${dir}"
+	FSS_IPT_BATCH_CHAINS=""
+}
+
+fss_ipt_batch_end() {
+	if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+		rm -rf "${FSS_IPT_BATCH_DIR}" >/dev/null 2>&1
+		FSS_IPT_BATCH_DIR=""
+		FSS_IPT_BATCH_CHAINS=""
+	fi
+}
+
+fss_ipt_exec() {
+	local cmd="$1"
+	if [ -z "${FSS_IPT_BATCH_DIR:-}" ]; then
+		"$@"
+		return $?
+	fi
+	local family="4"
+	[ "${cmd}" = "ip6tables" ] && family="6"
+	if [ "$2" != "-t" ]; then
+		"$@"
+		return $?
+	fi
+	local table="$3"
+	shift 3
+	case "$1" in
+	-A|-I)
+		printf '%s\n' "$*" >> "${FSS_IPT_BATCH_DIR}/${family}.${table}.rules" || return 1
+		;;
+	*)
+		"${cmd}" -t "${table}" "$@"
+		;;
+	esac
+}
+
+fss_ipt_batch_commit() {
+	local family="$1"
+	local restore_bin="iptables-restore"
+	local restore_file="${FSS_IPT_BATCH_DIR}/${family}.restore"
+	local err_file="${FSS_IPT_BATCH_DIR}/${family}.err"
+	local table=""
+	[ "${family}" = "6" ] && restore_bin="ip6tables-restore"
+
+	{
+		for table in nat mangle filter; do
+			local cfile="${FSS_IPT_BATCH_DIR}/${family}.${table}.chains"
+			local rfile="${FSS_IPT_BATCH_DIR}/${family}.${table}.rules"
+			if [ ! -s "${cfile}" ] && [ ! -s "${rfile}" ]; then
+				continue
+			fi
+			printf '__TABLE__ %s\n' "${table}"
+			[ -s "${cfile}" ] && cat "${cfile}"
+			printf '__RULES__\n'
+			[ -s "${rfile}" ] && cat "${rfile}"
+			printf '__END__\n'
+		done
+	} | awk '
+		$1 == "__TABLE__" {
+			table = $2
+			printf "*%s\n", table
+			nc = 0
+			mode = 1
+			next
+		}
+		$0 == "__RULES__" {
+			for (i = 1; i <= nc; i++) printf "-F %s\n", chains[i]
+			mode = 2
+			next
+		}
+		$0 == "__END__" {
+			print "COMMIT"
+			mode = 0
+			next
+		}
+		mode == 1 && $0 != "" && !cseen[table, $0]++ {
+			chains[++nc] = $0
+			printf ":%s - [0:0]\n", $0
+		}
+		mode == 2 && $0 != "" && !rseen[table, $0]++ { print }
+	' > "${restore_file}" || return 1
+
+	[ -s "${restore_file}" ] || return 0
+	if [ -d "/tmp/.xt" ]; then
+		export XTABLES_LIBDIR=/tmp/.xt
+	fi
+	if ! "${restore_bin}" -n < "${restore_file}" >/dev/null 2>"${err_file}"; then
+		local err_msg=""
+		err_msg=$(head -n 2 "${err_file}" 2>/dev/null | tr '\n' ' ')
+		[ -n "${err_msg}" ] && echo_date "⚠️${restore_bin} 批量写入失败：${err_msg}"
+		return 1
+	fi
+	return 0
 }
 
 ensure_chain() {
@@ -7339,6 +7370,18 @@ ensure_chain_with_cmd() {
 	local cmd="$1"
 	local table="$2"
 	local chain="$3"
+	if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+		local family="4"
+		[ "${cmd}" = "ip6tables" ] && family="6"
+		case " ${FSS_IPT_BATCH_CHAINS} " in
+		*" ${family}:${table}:${chain} "*)
+			return 0
+			;;
+		esac
+		FSS_IPT_BATCH_CHAINS="${FSS_IPT_BATCH_CHAINS} ${family}:${table}:${chain}"
+		printf '%s\n' "${chain}" >> "${FSS_IPT_BATCH_DIR}/${family}.${table}.chains" || return 1
+		return 0
+	fi
 	if ! ${cmd} -t "$table" -L "$chain" >/dev/null 2>&1; then
 		${cmd} -t "$table" -N "$chain" >/dev/null 2>&1 || return 1
 	fi
@@ -7356,8 +7399,11 @@ append_if_not_exists_with_cmd() {
 	local cmd="$1"
 	local table="$2"
 	shift 2
-	set -- "$@"
 	if [ "$1" = "-A" ]; then
+		if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+			fss_ipt_exec "${cmd}" -t "${table}" "$@"
+			return $?
+		fi
 		local chain="$2"
 		shift 2
 		if ! ${cmd} -t "$table" -C "$chain" "$@" >/dev/null 2>&1; then
@@ -7370,22 +7416,20 @@ append_if_not_exists_with_cmd() {
 }
 
 insert_if_not_exists() {
-	table="$1"
+	local table="$1"
 	shift
-	# 剩余参数为完整规则，例如：-A CHAIN ... -j ...
-	# 先构造对应的 -C 检查：把 -A 改为 -C
-	# 注意：iptables -C 格式为：iptables -t table -C chain rule-spec
-	# 因此需要拆出链名和去掉 -A
-	set -- "$@"
 	if [ "$1" = "-I" ]; then
-		chain="$2"
-		# 去掉前两个参数 "-A chain"
+		if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+			fss_ipt_exec iptables -t "${table}" "$@"
+			return $?
+		fi
+		local chain="$2"
 		shift 2
 		if ! iptables -t "$table" -C "$chain" "$@" >/dev/null 2>&1; then
-		  iptables -t "$table" -I "$chain" "$@"
+			iptables -t "$table" -I "$chain" "$@"
 		fi
 	else
-		echo "append_if_not_exists 需要以 -I 开头的参数" >&2
+		echo "insert_if_not_exists 需要以 -I 开头的参数" >&2
 		return 1
 	fi
 }
@@ -7402,63 +7446,162 @@ get_shunt_ingress_mode() {
 	esac
 }
 
-init_shunt_chain_v4() {
+init_shunt_chain() {
+	local family="$1"
+	local port="${2:-3333}"
 	local ingress_mode="$(get_shunt_ingress_mode)"
+	local cmd="iptables"
+	local chain="SHADOWSOCKS_SHU"
+	local sfx=""
+	local icmp_reject="icmp-port-unreachable"
+	if [ "${family}" = "6" ]; then
+		cmd="ip6tables"
+		chain="SHADOWSOCKS6_SHU"
+		sfx="6"
+		icmp_reject="icmp6-port-unreachable"
+		[ -n "${2:-}" ] || port="$(get_tproxy_port6)"
+	fi
 
-	ensure_chain nat SHADOWSOCKS_SHU
-	ensure_chain mangle SHADOWSOCKS_SHU
-	ensure_chain filter SHADOWSOCKS_SHU
+	ensure_chain_with_cmd "${cmd}" nat "${chain}" || return 1
+	ensure_chain_with_cmd "${cmd}" mangle "${chain}" || return 1
+	ensure_chain_with_cmd "${cmd}" filter "${chain}" || return 1
 	if [ "${ingress_mode}" = "5" ]; then
-		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set white_list dst -j RETURN
-		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -j REDIRECT --to-ports 3333
-		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set white_list dst -j RETURN
-		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x07
-		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set white_list dst -j RETURN
-		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -j REJECT --reject-with icmp-port-unreachable
+		append_if_not_exists_with_cmd "${cmd}" nat -A "${chain}" -p tcp -m set --match-set white_list${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" nat -A "${chain}" -p tcp -j REDIRECT --to-ports "${port}" || return 1
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" -p udp -m set --match-set white_list${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" -p udp -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" -p udp -m set --match-set white_list${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" -p udp -j REJECT --reject-with "${icmp_reject}" || return 1
 	else
-		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set chnroute dst -j RETURN
-		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -m set --match-set white_list dst -j RETURN
-		append_if_not_exists nat -A SHADOWSOCKS_SHU -p tcp -j REDIRECT --to-ports 3333
-		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set chnroute dst -j RETURN
-		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -m set --match-set white_list dst -j RETURN
-		append_if_not_exists mangle -A SHADOWSOCKS_SHU -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x07
-		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set chnroute dst -j RETURN
-		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -m set --match-set white_list dst -j RETURN
-		append_if_not_exists filter -A SHADOWSOCKS_SHU -p udp -j REJECT --reject-with icmp-port-unreachable
+		append_if_not_exists_with_cmd "${cmd}" nat -A "${chain}" -p tcp -m set --match-set black_list${sfx} dst -j REDIRECT --to-ports "${port}" || return 1
+		append_if_not_exists_with_cmd "${cmd}" nat -A "${chain}" -p tcp -m set --match-set chnroute${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" nat -A "${chain}" -p tcp -m set --match-set white_list${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" nat -A "${chain}" -p tcp -j REDIRECT --to-ports "${port}" || return 1
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" -p udp -m set --match-set black_list${sfx} dst -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" -p udp -m set --match-set chnroute${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" -p udp -m set --match-set white_list${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" mangle -A "${chain}" -p udp -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" -p udp -m set --match-set black_list${sfx} dst -j REJECT --reject-with "${icmp_reject}" || return 1
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" -p udp -m set --match-set chnroute${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" -p udp -m set --match-set white_list${sfx} dst -j RETURN || return 1
+		append_if_not_exists_with_cmd "${cmd}" filter -A "${chain}" -p udp -j REJECT --reject-with "${icmp_reject}" || return 1
 	fi
 }
 
-init_shunt_chain_v6() {
-	local ingress_mode="$(get_shunt_ingress_mode)"
-	local tproxy_port6="$(get_tproxy_port6)"
+init_shunt_chain_v4() {
+	init_shunt_chain 4 3333
+}
 
-	ensure_chain6 nat SHADOWSOCKS6_SHU || return 1
-	ensure_chain6 mangle SHADOWSOCKS6_SHU || return 1
-	ensure_chain6 filter SHADOWSOCKS6_SHU || return 1
-	if [ "${ingress_mode}" = "5" ]; then
-		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
-		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -j REDIRECT --to-ports ${tproxy_port6} || return 1
-		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -j TPROXY --on-port ${tproxy_port6} --tproxy-mark 0x07 || return 1
-		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
-	else
-		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports ${tproxy_port6} || return 1
-		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set chnroute6 dst -j RETURN || return 1
-		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
-		append_if_not_exists6 nat -A SHADOWSOCKS6_SHU -p tcp -j REDIRECT --to-ports ${tproxy_port6} || return 1
-		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set black_list6 dst -j TPROXY --on-port ${tproxy_port6} --tproxy-mark 0x07 || return 1
-		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
-		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-		append_if_not_exists6 mangle -A SHADOWSOCKS6_SHU -p udp -j TPROXY --on-port ${tproxy_port6} --tproxy-mark 0x07 || return 1
-		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
-		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-		append_if_not_exists6 filter -A SHADOWSOCKS6_SHU -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
+init_shunt_chain_v6() {
+	init_shunt_chain 6 "${1:-$(get_tproxy_port6)}"
+}
+
+fss_ipt_init_mode_chains() {
+	local family="$1"
+	local port="$2"
+	local cmd="iptables"
+	local p="SHADOWSOCKS"
+	local s=""
+	local icmp_reject="icmp-port-unreachable"
+	if [ "${family}" = "6" ]; then
+		cmd="ip6tables"
+		p="SHADOWSOCKS6"
+		s="6"
+		icmp_reject="icmp6-port-unreachable"
 	fi
+
+	# nat mode chains
+	ensure_chain_with_cmd "${cmd}" nat "${p}_GLO" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GLO" -p tcp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GLO" -p tcp -j REDIRECT --to-ports "${port}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" nat "${p}_GFW" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GFW" -p tcp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GFW" -p tcp -m set --match-set black_list${s} dst -j REDIRECT --to-ports "${port}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GFW" -p tcp -m set --match-set gfwlist${s} dst -j REDIRECT --to-ports "${port}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GFW" -p tcp -m set --match-set router${s} dst -j REDIRECT --to-ports "${port}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" nat "${p}_CHN" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_CHN" -p tcp -m set --match-set black_list${s} dst -j REDIRECT --to-ports "${port}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_CHN" -p tcp -m set --match-set chnroute${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_CHN" -p tcp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_CHN" -p tcp -j REDIRECT --to-ports "${port}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" nat "${p}_GAM" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GAM" -p tcp -m set --match-set black_list${s} dst -j REDIRECT --to-ports "${port}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GAM" -p tcp -m set --match-set chnroute${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GAM" -p tcp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_GAM" -p tcp -j REDIRECT --to-ports "${port}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" nat "${p}_HOM" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_HOM" -p tcp -m set --match-set black_list${s} dst -j REDIRECT --to-ports "${port}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_HOM" -p tcp -m set --match-set gfwlist${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" nat -A "${p}_HOM" -p tcp -m set --match-set white_list${s} dst -j RETURN || return 1
+
+	# mangle UDP mode chains
+	ensure_chain_with_cmd "${cmd}" mangle "${p}_GFW" || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GFW" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GFW" -p udp -m set --match-set black_list${s} dst -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GFW" -p udp -m set --match-set gfwlist${s} dst -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GFW" -p udp -m set --match-set router${s} dst -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+
+	ensure_chain_with_cmd "${cmd}" mangle "${p}_CHN" || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_CHN" -p udp -m set --match-set black_list${s} dst -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_CHN" -p udp -m set --match-set chnroute${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_CHN" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_CHN" -p udp -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+
+	ensure_chain_with_cmd "${cmd}" mangle "${p}_GAM" || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GAM" -p udp -m set --match-set black_list${s} dst -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GAM" -p udp -m set --match-set chnroute${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GAM" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GAM" -p udp -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+
+	ensure_chain_with_cmd "${cmd}" mangle "${p}_GLO" || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GLO" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_GLO" -p udp -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+
+	ensure_chain_with_cmd "${cmd}" mangle "${p}_HOM" || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_HOM" -p udp -m set --match-set black_list${s} dst -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_HOM" -p udp -m set --match-set gfwlist${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_HOM" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" mangle -A "${p}_HOM" -p udp -j TPROXY --on-port "${port}" --tproxy-mark 0x07 || return 1
+
+	# filter UDP 443 mode chains
+	ensure_chain_with_cmd "${cmd}" filter "${p}_GFW" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GFW" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GFW" -p udp -m set --match-set black_list${s} dst -j REJECT --reject-with "${icmp_reject}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GFW" -p udp -m set --match-set gfwlist${s} dst -j REJECT --reject-with "${icmp_reject}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GFW" -p udp -m set --match-set router${s} dst -j REJECT --reject-with "${icmp_reject}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" filter "${p}_CHN" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_CHN" -p udp -m set --match-set black_list${s} dst -j REJECT --reject-with "${icmp_reject}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_CHN" -p udp -m set --match-set chnroute${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_CHN" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_CHN" -p udp -j REJECT --reject-with "${icmp_reject}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" filter "${p}_GAM" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GAM" -p udp -m set --match-set black_list${s} dst -j REJECT --reject-with "${icmp_reject}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GAM" -p udp -m set --match-set chnroute${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GAM" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GAM" -p udp -j REJECT --reject-with "${icmp_reject}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" filter "${p}_GLO" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GLO" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_GLO" -p udp -j REJECT --reject-with "${icmp_reject}" || return 1
+
+	ensure_chain_with_cmd "${cmd}" filter "${p}_HOM" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_HOM" -p udp -m set --match-set black_list${s} dst -j REJECT --reject-with "${icmp_reject}" || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_HOM" -p udp -m set --match-set gfwlist${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_HOM" -p udp -m set --match-set white_list${s} dst -j RETURN || return 1
+	append_if_not_exists_with_cmd "${cmd}" filter -A "${p}_HOM" -p udp -j REJECT --reject-with "${icmp_reject}" || return 1
+
+	if [ "${family}" = "6" ]; then
+		echo_date "创建IPv6 xray分流模式专用链，入口策略：$( [ "$(get_shunt_ingress_mode)" = "5" ] && echo 全量引流 || echo 大陆白名单引流 )"
+	else
+		echo_date "创建xray分流模式专用链，入口策略：$( [ "$(get_shunt_ingress_mode)" = "5" ] && echo 全量引流 || echo 大陆白名单引流 )"
+	fi
+	init_shunt_chain "${family}" "${port}" || return 1
 }
 
 append_default_acl4() {
@@ -7513,262 +7656,98 @@ append_client_acl6() {
 
 _start_iptables() {
 	#----------------------BASIC RULES---------------------
-	echo_date "写入iptables规则到nat表中..."
-	local VLAN_INDEXS=$(ifconfig | grep -E "^br" | awk '{print $1}' | sed 's/^br//g')
-
-	# 创建SHADOWSOCKS nat rule
-	ensure_chain nat SHADOWSOCKS 
-
-	if [ "$ss_basic_dns_hijack" == "1" ]; then
-		for VLAN_INDEX in $VLAN_INDEXS
-		do
-			# iptables -t nat -N SHADOWSOCKS_DNS_${VLAN_INDEX}
-			ensure_chain nat SHADOWSOCKS_DNS_${VLAN_INDEX} 
-		done
-	fi
-	
-	# 扩展
-	ensure_chain nat SHADOWSOCKS_EXT 
-	
-	# IP/cidr/白域名 白名单控制（不go proxy）
-	append_if_not_exists nat -A SHADOWSOCKS -p tcp -m set --match-set ignlist dst -j RETURN
-	append_if_not_exists nat -A SHADOWSOCKS_EXT -p tcp -m set --match-set ignlist dst -j RETURN
-	
-	#-----------------------FOR GLOABLE---------------------
-	# 创建全局模式 nat rule
-	ensure_chain nat SHADOWSOCKS_GLO 
-	# {white_list} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_GLO -p tcp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_GLO -p tcp -j REDIRECT --to-ports 3333
-	
-	#-----------------------FOR GFWLIST---------------------
-	# 创建gfwlist模式 nat rule
-	ensure_chain nat SHADOWSOCKS_GFW 
-	# {white_list} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_GFW -p tcp -m set --match-set white_list dst -j RETURN	
-	# {black_list} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_GFW -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-	# {gfwlist} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_GFW -p tcp -m set --match-set gfwlist dst -j REDIRECT --to-ports 3333
-	# {rotlist} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_GFW -p tcp -m set --match-set router dst -j REDIRECT --to-ports 3333
-	
-	#-----------------------FOR CHNMODE---------------------
-	# 创建大陆白名单模式nat rule
-	ensure_chain nat SHADOWSOCKS_CHN 
-	# {black_list} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_CHN -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-	# {chnroute} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_CHN -p tcp -m set --match-set chnroute dst -j RETURN
-	# {white_list} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_CHN -p tcp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_CHN -p tcp -j REDIRECT --to-ports 3333
-	
-	#-----------------------FOR GAMEMODE---------------------
-	# 创建游戏模式nat rule
-	ensure_chain nat SHADOWSOCKS_GAM 
-	# {black_list} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_GAM -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-	# {chnroute} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_GAM -p tcp -m set --match-set chnroute dst -j RETURN
-	# {white_list} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_GAM -p tcp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_GAM -p tcp -j REDIRECT --to-ports 3333
-	
-	#-----------------------FOR HOMEMODE---------------------
-	# 创建回国模式nat rule
-	ensure_chain nat SHADOWSOCKS_HOM 
-	# {black_list} 代理
-	append_if_not_exists nat -A SHADOWSOCKS_HOM -p tcp -m set --match-set black_list dst -j REDIRECT --to-ports 3333
-	# {gfwlist} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_HOM -p tcp -m set --match-set gfwlist dst -j RETURN
-	# {white_list} 直连
-	append_if_not_exists nat -A SHADOWSOCKS_HOM -p tcp -m set --match-set white_list dst -j RETURN
+	echo_date "写入iptables规则到nat/mangle/filter表中..."
+	local VLAN_INDEXS=$(ifconfig | awk '/^br[0-9]+[ \t]/{print substr($1,3)}')
 
 	#-----------------------FOR TPROXY---------------------
 	load_tproxy
 	if [ -z "$(ip rule show table 310 2>/dev/null)" ];then
 		ip rule add fwmark 0x07 table 310
 	fi
-	
 	if [ -z "$(ip route show table 310 2>/dev/null)" ];then
 		ip route add local 0.0.0.0/0 dev lo table 310
 	fi
 
-	# 创建游戏模式udp rule
-	ensure_chain mangle SHADOWSOCKS
+	fss_ipt_batch_begin 4 || return 1
 
-	# IP/cidr/白域名 白名单控制（不go proxy）
-	append_if_not_exists mangle -A SHADOWSOCKS -p udp -m set --match-set ignlist dst -j RETURN
-
-	# 创建gfw模式udp rule
-	ensure_chain mangle SHADOWSOCKS_GFW
-	# {white_list} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_GFW -p udp -m set --match-set white_list dst -j RETURN
-	# {black_list} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_GFW -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	# {gfwlist} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_GFW -p udp -m set --match-set gfwlist dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	# {rotlist} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_GFW -p udp -m set --match-set router dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-
-	# 创建白名单模式udp rule
-	ensure_chain mangle SHADOWSOCKS_CHN
-	# {black_list} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_CHN -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	# {chnroute} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_CHN -p udp -m set --match-set chnroute dst -j RETURN
-	# {white_list} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_CHN -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_CHN -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x07
-
-	# 创建游戏模式udp rule
-	ensure_chain mangle SHADOWSOCKS_GAM
-	# {black_list} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_GAM -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	# {chnroute} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_GAM -p udp -m set --match-set chnroute dst -j RETURN
-	# {white_list} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_GAM -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_GAM -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x07
-
-	# 创建glo模式udp rule
-	ensure_chain mangle SHADOWSOCKS_GLO
-	# {white_list} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_GLO -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_GLO -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x07
-
-	echo_date "创建xray分流模式专用链，入口策略：$( [ "$(get_shunt_ingress_mode)" = "5" ] && echo 全量引流 || echo 大陆白名单引流 )"
-	init_shunt_chain_v4
-
-	# 创建回国模式udp rule
-	ensure_chain mangle SHADOWSOCKS_HOM
-	# {black_list} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_HOM -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	# {gfwlist} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_HOM -p udp -m set --match-set gfwlist dst -j RETURN
-	# {white_list} 直连
-	append_if_not_exists mangle -A SHADOWSOCKS_HOM -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 代理
-	append_if_not_exists mangle -A SHADOWSOCKS_HOM -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x07
-	
-	#-----------------------FOR FILTER UDP443---------------------
-	# 创建过滤 udp rule
-	ensure_chain filter SHADOWSOCKS
-
-	# {ignlist}不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS -p udp -m set --match-set ignlist dst -j RETURN
-
-	# 创建gfw模式udp filter rule
-	ensure_chain filter SHADOWSOCKS_GFW
-	# {white_list} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GFW -p udp -m set --match-set white_list dst -j RETURN
-	# {black_list} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GFW -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-	# {gfwlist} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GFW -p udp -m set --match-set gfwlist dst -j REJECT --reject-with icmp-port-unreachable
-	# {rotlist} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GFW -p udp -m set --match-set router dst -j REJECT --reject-with icmp-port-unreachable
-
-	# 创建白名单模式udp filter rule
-	ensure_chain filter SHADOWSOCKS_CHN
-	# {black_list} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-	# {chnroute} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -m set --match-set chnroute dst -j RETURN
-	# {white_list} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_CHN -p udp -j REJECT --reject-with icmp-port-unreachable
-
-	# 创建游戏模式udp filter rule（仅在开启屏蔽QUIC或节点不支持UDP时由filter表跳转）
-	ensure_chain filter SHADOWSOCKS_GAM
-	# {black_list} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-	# {chnroute} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set chnroute dst -j RETURN
-	# {white_list} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GAM -p udp -j REJECT --reject-with icmp-port-unreachable
-
-	# 创建glo模式udp rule
-	ensure_chain filter SHADOWSOCKS_GLO
-	# {white_list} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GLO -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_GLO -p udp -j REJECT --reject-with icmp-port-unreachable
-
-	# 创建回国模式udp filter rule
-	ensure_chain filter SHADOWSOCKS_HOM
-	# {black_list} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_HOM -p udp -m set --match-set black_list dst -j REJECT --reject-with icmp-port-unreachable
-	# {gfwlist} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_HOM -p udp -m set --match-set gfwlist dst -j RETURN
-	# {white_list} 不过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_HOM -p udp -m set --match-set white_list dst -j RETURN
-	# {剩余流量} 过滤udp 443
-	append_if_not_exists filter -A SHADOWSOCKS_HOM -p udp -j REJECT --reject-with icmp-port-unreachable
-	
-	#-------------------------------------------------------
-	# 局域网黑名单（不go proxy）/局域网黑名单（go proxy）
-	lan_access_control $1
-
-	# Block QUIC(UDP/443) to non-China destinations (HTTP/3) so clients fallback to TCP.
-	apply_quic_block
-	
-	# DNS 劫持
-	dns_hijack_control 4 || return 1
-	#-----------------------FOR ROUTER---------------------
-	# router itself
-	if [ "${ss_basic_mode}" != "6" ];then
-		append_if_not_exists nat -A OUTPUT -p tcp -m set --match-set router dst -j REDIRECT --to-ports 3333
-
-		# make sure these match go proxy inside router
-		# append_if_not_exists mangle -A OUTPUT -p udp -m set --match-set router dst -j MARK --set-mark 0x07
-		append_if_not_exists mangle -A OUTPUT -p udp -m set --match-set router dst -m udp --dport 53 -j MARK --set-mark 0x7/0xffffffff
+	# 创建SHADOWSOCKS主链及基础豁免规则
+	ensure_chain nat SHADOWSOCKS || { fss_ipt_batch_end; return 1; }
+	if [ "$ss_basic_dns_hijack" == "1" ]; then
+		for VLAN_INDEX in $VLAN_INDEXS
+		do
+			ensure_chain nat SHADOWSOCKS_DNS_${VLAN_INDEX} || { fss_ipt_batch_end; return 1; }
+		done
 	fi
-	append_if_not_exists nat -A OUTPUT -p tcp -m mark --mark "$ip_prefix_hex" -j SHADOWSOCKS_EXT
+	ensure_chain nat SHADOWSOCKS_EXT || { fss_ipt_batch_end; return 1; }
+	append_if_not_exists nat -A SHADOWSOCKS -p tcp -m set --match-set ignlist dst -j RETURN || { fss_ipt_batch_end; return 1; }
+	append_if_not_exists nat -A SHADOWSOCKS_EXT -p tcp -m set --match-set ignlist dst -j RETURN || { fss_ipt_batch_end; return 1; }
 
-	append_default_acl4
+	ensure_chain mangle SHADOWSOCKS || { fss_ipt_batch_end; return 1; }
+	append_if_not_exists mangle -A SHADOWSOCKS -p udp -m set --match-set ignlist dst -j RETURN || { fss_ipt_batch_end; return 1; }
+
+	ensure_chain filter SHADOWSOCKS || { fss_ipt_batch_end; return 1; }
+	append_if_not_exists filter -A SHADOWSOCKS -p udp -m set --match-set ignlist dst -j RETURN || { fss_ipt_batch_end; return 1; }
+
+	# 创建各代理模式专用链（GLO/GFW/CHN/GAM/HOM/SHU across nat/mangle/filter）
+	fss_ipt_init_mode_chains 4 3333 || { fss_ipt_batch_end; return 1; }
+
+	#-------------------------------------------------------
+	# 局域网访问控制、QUIC屏蔽与DNS劫持
+	lan_access_control $1 || { fss_ipt_batch_end; return 1; }
+	apply_quic_block || { fss_ipt_batch_end; return 1; }
+	dns_hijack_control 4 || { fss_ipt_batch_end; return 1; }
+
+	#-----------------------FOR ROUTER---------------------
+	if [ "${ss_basic_mode}" != "6" ];then
+		append_if_not_exists nat -A OUTPUT -p tcp -m set --match-set router dst -j REDIRECT --to-ports 3333 || { fss_ipt_batch_end; return 1; }
+		append_if_not_exists mangle -A OUTPUT -p udp -m set --match-set router dst -m udp --dport 53 -j MARK --set-mark 0x7/0xffffffff || { fss_ipt_batch_end; return 1; }
+	fi
+	append_if_not_exists nat -A OUTPUT -p tcp -m mark --mark "$ip_prefix_hex" -j SHADOWSOCKS_EXT || { fss_ipt_batch_end; return 1; }
+
+	append_default_acl4 || { fss_ipt_batch_end; return 1; }
 
 	# 重定所有流量到 SHADOWSOCKS
-	KP_NU=$(iptables -nvL PREROUTING -t nat | sed 1,2d | sed -n '/KOOLPROXY/=' | head -n1)
+	KP_NU=$(iptables -nvL PREROUTING -t nat | awk 'NR>2 && /KOOLPROXY/{print NR-2; exit}')
 	[ -z "${KP_NU}" ] && KP_NU=0
-	INSET_NU=$(expr "${KP_NU}" + 1)
-	iptables -t nat -I PREROUTING "${INSET_NU}" -p tcp -j SHADOWSOCKS
-	
-	[ "${mangle}" != "0" ] && append_if_not_exists mangle -A PREROUTING -p udp -j SHADOWSOCKS
+	INSET_NU=$((KP_NU + 1))
+	fss_ipt_exec iptables -t nat -I PREROUTING "${INSET_NU}" -p tcp -j SHADOWSOCKS || { fss_ipt_batch_end; return 1; }
+
+	if [ "${mangle}" != "0" ]; then
+		append_if_not_exists mangle -A PREROUTING -p udp -j SHADOWSOCKS || { fss_ipt_batch_end; return 1; }
+	fi
 
 	# FOR FILTER
-	insert_if_not_exists filter -I FORWARD 1 -p udp --dport 443 -j SHADOWSOCKS
+	insert_if_not_exists filter -I FORWARD 1 -p udp --dport 443 -j SHADOWSOCKS || { fss_ipt_batch_end; return 1; }
 
 	if [ "$ss_basic_dns_hijack" == "1" ]; then
-		echo_date "开启DNS劫持功能功能，防止DNS污染..."
-		#INSET_NU_DNS=$(expr "${INSET_NU}" + 1)
-		local INSET_NU_DNS=$((${INSET_NU} + 1))
-		#append_if_not_exists nat -I PREROUTING "$INSET_NU_DNS" -p udp ! -s ${lan_ipaddr} --dport 53 -j SHADOWSOCKS_DNS
+		echo_date "开启DNS劫持功能，防止DNS污染..."
+		local INSET_NU_DNS=$((INSET_NU + 1))
 		for VLAN_INDEX in ${VLAN_INDEXS}
 		do
-			iptables -t nat -I PREROUTING "${INSET_NU_DNS}" -i br${VLAN_INDEX} -p udp -m udp --dport 53 -j SHADOWSOCKS_DNS_${VLAN_INDEX} || return 1
-			let INSET_NU_DNS+=1
+			fss_ipt_exec iptables -t nat -I PREROUTING "${INSET_NU_DNS}" -i br${VLAN_INDEX} -p udp -m udp --dport 53 -j SHADOWSOCKS_DNS_${VLAN_INDEX} || { fss_ipt_batch_end; return 1; }
+			INSET_NU_DNS=$((INSET_NU_DNS + 1))
 		done
 	else
 		echo_date "DNS劫持功能未开启，建议开启！"
 	fi
 
 	# QOS开启的情况下
-	QOSO=$(iptables -t mangle -S | grep -o QOSO | wc -l)
-	RRULE=$(iptables -t mangle -S | grep "A QOSO" | head -n1 | grep RETURN)
-	if [ "$QOSO" -gt "1" -a -z "$RRULE" ]; then
-		iptables -t mangle -I QOSO0 -m mark --mark "$ip_prefix_hex" -j RETURN
+	if iptables -t mangle -S 2>/dev/null | awk '
+		{
+			s = $0
+			while (sub(/QOSO/, "", s)) qoso++
+			if (!first_a && $0 ~ /A QOSO/) {
+				first_a = 1
+				if ($0 ~ /RETURN/) has_ret = 1
+			}
+		}
+		END { exit !(qoso > 1 && !has_ret) }
+	'; then
+		fss_ipt_exec iptables -t mangle -I QOSO0 -m mark --mark "$ip_prefix_hex" -j RETURN || { fss_ipt_batch_end; return 1; }
 	fi
+
+	fss_ipt_batch_commit 4 || { fss_ipt_batch_end; return 1; }
+	fss_ipt_batch_end
 
 	if ipv6_proxy_enabled; then
 		if ! _start_ipv6_iptables; then
@@ -7782,6 +7761,7 @@ _start_ipv6_iptables() {
 
 	resolve_ipv6_default_acl
 
+	local tproxy_port6="$(get_tproxy_port6)"
 	local ipv6_ports="${IPV6_ACL_DEFAULT_PORTS}"
 	if [ "${ipv6_ports}" == "all" ];then
 		ipv6_ports=""
@@ -7802,43 +7782,6 @@ _start_ipv6_iptables() {
 		echo_date "IPv6 ACL提示：当前没有可直接用于IPv6的自定义主机规则，全部IPv6流量将按默认规则处理。"
 	fi
 
-	#-----------------------FOR NAT TCP---------------------
-	ensure_chain6 nat SHADOWSOCKS6 || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6 -p tcp -m set --match-set ignlist6 dst -j RETURN || return 1
-	if [ "$ss_basic_dns_hijack" == "1" ]; then
-		for VLAN_INDEX in ${VLAN_INDEXS}
-		do
-			ensure_chain6 nat SHADOWSOCKS6_DNS_${VLAN_INDEX} || return 1
-		done
-	fi
-
-	ensure_chain6 nat SHADOWSOCKS6_GLO || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GLO -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GLO -p tcp -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-
-	ensure_chain6 nat SHADOWSOCKS6_GFW || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GFW -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GFW -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GFW -p tcp -m set --match-set gfwlist6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GFW -p tcp -m set --match-set router6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-
-	ensure_chain6 nat SHADOWSOCKS6_CHN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -m set --match-set chnroute6 dst -j RETURN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_CHN -p tcp -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-
-	ensure_chain6 nat SHADOWSOCKS6_GAM || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -m set --match-set chnroute6 dst -j RETURN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_GAM -p tcp -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-
-	ensure_chain6 nat SHADOWSOCKS6_HOM || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_HOM -p tcp -m set --match-set black_list6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_HOM -p tcp -m set --match-set gfwlist6 dst -j RETURN || return 1
-	append_if_not_exists6 nat -A SHADOWSOCKS6_HOM -p tcp -m set --match-set white_list6 dst -j RETURN || return 1
-
 	#-----------------------FOR TPROXY UDP---------------------
 	load_tproxy
 	if [ -z "$(ip -6 rule show table 310 2>/dev/null | grep "fwmark 0x7")" ];then
@@ -7848,108 +7791,58 @@ _start_ipv6_iptables() {
 		ip -6 route add local ::/0 dev lo table 310 >/dev/null 2>&1 || return 1
 	fi
 
-	ensure_chain6 mangle SHADOWSOCKS6 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6 -p udp -m set --match-set ignlist6 dst -j RETURN || return 1
+	fss_ipt_batch_begin 6 || return 1
 
-	ensure_chain6 mangle SHADOWSOCKS6_GFW || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GFW -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GFW -p udp -m set --match-set black_list6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GFW -p udp -m set --match-set gfwlist6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GFW -p udp -m set --match-set router6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-
-	ensure_chain6 mangle SHADOWSOCKS6_CHN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -m set --match-set black_list6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_CHN -p udp -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-
-	ensure_chain6 mangle SHADOWSOCKS6_GAM || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -m set --match-set black_list6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GAM -p udp -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-
-	ensure_chain6 mangle SHADOWSOCKS6_GLO || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GLO -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_GLO -p udp -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-
-	ensure_chain6 mangle SHADOWSOCKS6_HOM || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_HOM -p udp -m set --match-set black_list6 dst -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_HOM -p udp -m set --match-set gfwlist6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_HOM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 mangle -A SHADOWSOCKS6_HOM -p udp -j TPROXY --on-port $(get_tproxy_port6) --tproxy-mark 0x07 || return 1
-
-	#-----------------------FOR FILTER UDP443---------------------
-	ensure_chain6 filter SHADOWSOCKS6 || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6 -p udp -m set --match-set ignlist6 dst -j RETURN || return 1
-
-	ensure_chain6 filter SHADOWSOCKS6_GFW || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GFW -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GFW -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GFW -p udp -m set --match-set gfwlist6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GFW -p udp -m set --match-set router6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-
-	ensure_chain6 filter SHADOWSOCKS6_CHN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_CHN -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
-
-	ensure_chain6 filter SHADOWSOCKS6_GAM || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set chnroute6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GAM -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
-
-	ensure_chain6 filter SHADOWSOCKS6_GLO || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GLO -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_GLO -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
-
-	echo_date "创建IPv6 xray分流模式专用链，入口策略：$( [ "$(get_shunt_ingress_mode)" = "5" ] && echo 全量引流 || echo 大陆白名单引流 )"
-	init_shunt_chain_v6 || return 1
-
-	ensure_chain6 filter SHADOWSOCKS6_HOM || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_HOM -p udp -m set --match-set black_list6 dst -j REJECT --reject-with icmp6-port-unreachable || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_HOM -p udp -m set --match-set gfwlist6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_HOM -p udp -m set --match-set white_list6 dst -j RETURN || return 1
-	append_if_not_exists6 filter -A SHADOWSOCKS6_HOM -p udp -j REJECT --reject-with icmp6-port-unreachable || return 1
-
-	append_client_acl6 || return 1
-
-	if ! ip6tables -t nat -C PREROUTING -p tcp -j SHADOWSOCKS6 >/dev/null 2>&1; then
-		ip6tables -t nat -I PREROUTING 1 -p tcp -j SHADOWSOCKS6 >/dev/null 2>&1 || return 1
+	#-----------------------BASIC CHAINS---------------------
+	ensure_chain6 nat SHADOWSOCKS6 || { fss_ipt_batch_end; return 1; }
+	append_if_not_exists6 nat -A SHADOWSOCKS6 -p tcp -m set --match-set ignlist6 dst -j RETURN || { fss_ipt_batch_end; return 1; }
+	if [ "$ss_basic_dns_hijack" == "1" ]; then
+		for VLAN_INDEX in ${VLAN_INDEXS}
+		do
+			ensure_chain6 nat SHADOWSOCKS6_DNS_${VLAN_INDEX} || { fss_ipt_batch_end; return 1; }
+		done
 	fi
+
+	ensure_chain6 mangle SHADOWSOCKS6 || { fss_ipt_batch_end; return 1; }
+	append_if_not_exists6 mangle -A SHADOWSOCKS6 -p udp -m set --match-set ignlist6 dst -j RETURN || { fss_ipt_batch_end; return 1; }
+
+	ensure_chain6 filter SHADOWSOCKS6 || { fss_ipt_batch_end; return 1; }
+	append_if_not_exists6 filter -A SHADOWSOCKS6 -p udp -m set --match-set ignlist6 dst -j RETURN || { fss_ipt_batch_end; return 1; }
+
+	fss_ipt_init_mode_chains 6 "${tproxy_port6}" || { fss_ipt_batch_end; return 1; }
+
+	append_client_acl6 || { fss_ipt_batch_end; return 1; }
+
+	fss_ipt_exec ip6tables -t nat -I PREROUTING 1 -p tcp -j SHADOWSOCKS6 || { fss_ipt_batch_end; return 1; }
 
 	if [ "$ss_basic_dns_hijack" == "1" ]; then
 		echo_date "开启IPv6 DNS劫持功能，防止IPv6 DNS污染..."
-		dns_hijack_control 6 || return 1
+		dns_hijack_control 6 || { fss_ipt_batch_end; return 1; }
 		local INSET_NU_DNS6=1
 		for VLAN_INDEX in ${VLAN_INDEXS}
 		do
-			local br_ipv6=$(ip -6 addr show dev br${VLAN_INDEX} scope global 2>/dev/null | awk '/inet6/ {print $2}' | head -n1)
+			local br_ipv6=$(ip -6 addr show dev br${VLAN_INDEX} scope global 2>/dev/null | awk '/inet6/{print $2; exit}')
 			[ -z "${br_ipv6}" ] && continue
-			ip6tables -t nat -I PREROUTING "${INSET_NU_DNS6}" -i br${VLAN_INDEX} -p udp -m udp --dport 53 -j SHADOWSOCKS6_DNS_${VLAN_INDEX} >/dev/null 2>&1 || return 1
-			let INSET_NU_DNS6+=1
+			fss_ipt_exec ip6tables -t nat -I PREROUTING "${INSET_NU_DNS6}" -i br${VLAN_INDEX} -p udp -m udp --dport 53 -j SHADOWSOCKS6_DNS_${VLAN_INDEX} || { fss_ipt_batch_end; return 1; }
+			INSET_NU_DNS6=$((INSET_NU_DNS6 + 1))
 		done
 	else
 		echo_date "IPv6 DNS劫持功能未开启，建议开启！"
 	fi
 
 	if [ "${ss_basic_mode}" != "6" ];then
-		append_if_not_exists6 nat -A OUTPUT -p tcp -m set --match-set router6 dst -j REDIRECT --to-ports $(get_tproxy_port6) || return 1
-		append_if_not_exists6 mangle -A OUTPUT -p udp -m set --match-set router6 dst -m udp --dport 53 -j MARK --set-mark 0x7/0xffffffff || return 1
+		append_if_not_exists6 nat -A OUTPUT -p tcp -m set --match-set router6 dst -j REDIRECT --to-ports "${tproxy_port6}" || { fss_ipt_batch_end; return 1; }
+		append_if_not_exists6 mangle -A OUTPUT -p udp -m set --match-set router6 dst -m udp --dport 53 -j MARK --set-mark 0x7/0xffffffff || { fss_ipt_batch_end; return 1; }
 	fi
 
 	if [ "${mangle}" != "0" ];then
-		if ! ip6tables -t mangle -C PREROUTING -p udp -j SHADOWSOCKS6 >/dev/null 2>&1; then
-			ip6tables -t mangle -A PREROUTING -p udp -j SHADOWSOCKS6 >/dev/null 2>&1 || return 1
-		fi
+		append_if_not_exists6 mangle -A PREROUTING -p udp -j SHADOWSOCKS6 || { fss_ipt_batch_end; return 1; }
 	fi
 
-	if ! ip6tables -t filter -C FORWARD -p udp --dport 443 -j SHADOWSOCKS6 >/dev/null 2>&1; then
-		ip6tables -t filter -I FORWARD 1 -p udp --dport 443 -j SHADOWSOCKS6 >/dev/null 2>&1 || return 1
-	fi
+	fss_ipt_exec ip6tables -t filter -I FORWARD 1 -p udp --dport 443 -j SHADOWSOCKS6 || { fss_ipt_batch_end; return 1; }
 
+	fss_ipt_batch_commit 6 || { fss_ipt_batch_end; return 1; }
+	fss_ipt_batch_end
 	return 0
 }
 
