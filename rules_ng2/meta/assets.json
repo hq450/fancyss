@@ -360,6 +360,16 @@
           "type": "local_plain_domain_suffix",
           "path": "rules_ng/google_china.txt"
         }
+      ],
+      "exclude": [
+        "domain:redirector.xn--ngstr-lra8j.com",
+        "domain:redirector.gvt1.com",
+        "domain:redirector.gcpcdn.gvt1.com",
+        "domain:redirector.offline-maps.gvt1.com",
+        "domain:redirector.snap.gvt1.com",
+        "domain:redirector.c.play.google.com",
+        "domain:c.android.clients.google.com",
+        "domain:safebrowsing.googleapis.com"
       ]
     },
     {
@@ -417,6 +427,16 @@
           "type": "local_gzip_domain_suffix",
           "path": "rules_ng/chnlist.gz"
         }
+      ],
+      "exclude": [
+        "domain:redirector.xn--ngstr-lra8j.com",
+        "domain:redirector.gvt1.com",
+        "domain:redirector.gcpcdn.gvt1.com",
+        "domain:redirector.offline-maps.gvt1.com",
+        "domain:redirector.snap.gvt1.com",
+        "domain:redirector.c.play.google.com",
+        "domain:c.android.clients.google.com",
+        "domain:safebrowsing.googleapis.com"
       ]
     },
     {

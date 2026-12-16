@@ -13,7 +13,6 @@ beacons.gvt2.com
 beacons2.gvt2.com
 beacons3.gvt2.com
 c.admob.com
-c.android.clients.google.com
 c.pki.goog
 cache-management-prod.google.com
 cache.pack.google.com
@@ -85,15 +84,8 @@ redirector.bdn.dev
 redirector.c.chat.google.com
 redirector.c.mail.google.com
 redirector.c.pack.google.com
-redirector.c.play.google.com
 redirector.c.youtubeeducation.com
-redirector.gcpcdn.gvt1.com
-redirector.gvt1.com
-redirector.offline-maps.gvt1.com
-redirector.snap.gvt1.com
-redirector.xn--ngstr-lra8j.com
 safebrowsing-cache.google.com
-safebrowsing.googleapis.com
 service.urchin.com
 ssl-google-analytics.l.google.com
 ssl.gstatic.com

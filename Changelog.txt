@@ -19,6 +19,7 @@ fancyss Changelog
    - fix	修复订阅配置中取消勾选「保留信息节点」或「节点日志」不生效，以及部分旧内核机型读取配置报错和追加导入节点偶发编号冲突的问题。
    - update	全面加固「打包插件」功能：明确脱敏排除运行态配置、自定义 `postscripts` 与本机安装回执，自动跳过复用固件内置的动态链接程序避免跨固件异常，打包文件名加入日期与时间戳，并补齐 Lite/Full 精确打包清单与安装校验清单、`/tmp` 空间预检、并发防重入及异步下载失败提示。
    - update	SmartDNS 与 ChinaDNS-NG 缓存管理统一默认将 `asuscomm.com` 纳入不缓存域名列表，避免华硕内置 DDNS 域名更新后被 DNS 缓存滞留。
+   - fix	完善 Google Play 全链路代理一致性：从 `chnlist` / `google-cn` 直连规则中剔除 `redirector.xn--ngstr-lra8j.com`、`redirector.gvt1.com`（含 `gcpcdn`/`offline-maps`/`snap`）、`redirector.c.play.google.com`、`c.android.clients.google.com` 与 `safebrowsing.googleapis.com` 共 8 个重定向/下载校验子域，使其与 `gfwlist` 中的 `googleapis.cn`、`xn--ngstr-lra8j.com`、`gvt1.com` 保持同侧代理，消除 GFWlist 模式下“重定向直连国内 GGC、分片下载却走海外代理”导致的 Google Play 无法下载或卡进度问题（`dl.google.com`、`fonts.googleapis.com` 等常用国内直连加速仍保留）。
    - fix	修复当全部节点均为纯 IP 地址（无域名节点）时，启动插件反复触发慢速兜底扫描导致老旧/弱性能路由器（如 RT-AC68U）在「启用节点」阶段卡顿数分钟的问题。
 
 3.6.7（20261215）

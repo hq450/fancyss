@@ -13,7 +13,6 @@ domain:beacons.gvt2.com
 domain:beacons2.gvt2.com
 domain:beacons3.gvt2.com
 domain:c.admob.com
-domain:c.android.clients.google.com
 domain:c.pki.goog
 domain:cache-management-prod.google.com
 domain:cache.pack.google.com
@@ -85,15 +84,8 @@ domain:redirector.bdn.dev
 domain:redirector.c.chat.google.com
 domain:redirector.c.mail.google.com
 domain:redirector.c.pack.google.com
-domain:redirector.c.play.google.com
 domain:redirector.c.youtubeeducation.com
-domain:redirector.gcpcdn.gvt1.com
-domain:redirector.gvt1.com
-domain:redirector.offline-maps.gvt1.com
-domain:redirector.snap.gvt1.com
-domain:redirector.xn--ngstr-lra8j.com
 domain:safebrowsing-cache.google.com
-domain:safebrowsing.googleapis.com
 domain:service.urchin.com
 domain:ssl-google-analytics.l.google.com
 domain:ssl.gstatic.com

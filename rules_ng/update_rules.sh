@@ -315,12 +315,18 @@ update_chnlist_and_related() {
 	grep -q '^server=/' "$apple_conf" || die "apple.china.conf missing server=/ entries"
 	grep -q '^server=/' "$google_conf" || die "google.china.conf missing server=/ entries"
 
+	# Exclude Google Play redirect/download/verify subdomains from chnlist/google_china
+	# so they stay aligned with parent proxy domains (xn--ngstr-lra8j.com, gvt1.com,
+	# google.com, googleapis.com) and never split-brain Play Store downloads in GFWlist mode.
+	local play_exclude_re='^(redirector\.xn--ngstr-lra8j\.com|redirector\.(gcpcdn\.|offline-maps\.|snap\.)?gvt1\.com|redirector\.c\.play\.google\.com|c\.android\.clients\.google\.com|safebrowsing\.googleapis\.com)$'
+
 	cat "$chn_conf" "$apple_conf" "$google_conf" \
 		| sed '/^#/d' \
 		| sed 's/server=\/\.//g' \
 		| sed 's/server=\///g' \
 		| sed -r 's/\/\S{1,30}//g' \
 		| filter_valid_domains \
+		| grep -Ev "$play_exclude_re" \
 		| sort -u >"$chn_txt"
 	check_count_guard "chnlist" "$(line_count "$chn_txt")" 50000 "$(json_get '.chnlist.count')"
 	update_generated_gz_rule "chnlist" "chnlist.gz" "$chn_txt"
@@ -342,6 +348,7 @@ update_chnlist_and_related() {
 		| sed 's/server=\///g' \
 		| sed -r 's/\/\S{1,30}//g' \
 		| filter_valid_domains \
+		| grep -Ev "$play_exclude_re" \
 		| sort -u >"$google_txt"
 	check_count_guard "google_china" "$(line_count "$google_txt")" 30 "$(json_get '.google_china.count')"
 	update_generated_txt_rule "google_china" "google_china.txt" "$google_txt"

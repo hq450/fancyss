@@ -2268,7 +2268,7 @@ smartdns_write_chnlist_noipset_domains() {
 		mv -f "${tmpfile}" "${outfile}" 2>/dev/null || rm -f "${tmpfile}"
 		return 0
 	fi
-	# Prevent chnlist subdomains (e.g. redirector.gvt1.com, dl.google.com, safebrowsing.googleapis.com)
+	# Prevent chnlist subdomains (e.g. dl.google.com, fonts.googleapis.com, connectivitycheck.gstatic.com)
 	# from inheriting parent proxy ipset rules (gfwlist/black_list/rotlist/shunt_proxy) in SmartDNS,
 	# without setting DOMAIN_FLAG_IPSET_*_IGN on domains that also have explicit ipset rules.
 	tld_regex=$({

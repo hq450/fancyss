@@ -7,9 +7,9 @@
   },
   "chnlist": {
     "name": "chnlist.gz",
-    "date": "2026-12-14 04:07",
-    "md5": "0e6ecff6b16eb016cd98e196ee96f0cb",
-    "count": "108108",
+    "date": "2026-12-16 13:09",
+    "md5": "20530020aa852f9d3ed22e848e76595c",
+    "count": "108100",
     "note": "merged from dnsmasq-china-list"
   },
   "chnroute": {
@@ -73,9 +73,9 @@
   },
   "google_china": {
     "name": "google_china.txt",
-    "date": "2026-12-04 23:51",
-    "md5": "9910b5e06dfcdb5a9be57e131dcc35d9",
-    "count": "112"
+    "date": "2026-12-16 13:09",
+    "md5": "1d6a062757c1535899af7590be9ede35",
+    "count": "104"
   },
   "cdn_test": {
     "name": "cdn_test.txt",
