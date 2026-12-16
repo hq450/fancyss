@@ -7046,6 +7046,36 @@ function fss_get_dialog_icon_svg(tone) {
 	}
 	return '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
 }
+function position_fss_notice_layer(layero) {
+	if (!layero || !layero.length) return;
+	var winW = $(window).width() || 0;
+	var winH = $(window).height() || 0;
+	var layerW = layero.outerWidth() || 0;
+	var layerH = layero.outerHeight() || 0;
+	if (!layerW || !layerH) return;
+
+	var targetLeft = Math.round((winW - layerW) / 2);
+	var targetTop = Math.round((winH - layerH) / 2);
+	var $mainArea = $("#FormTitle");
+	if ($mainArea.length && $mainArea[0] && $mainArea[0].getBoundingClientRect) {
+		var rect = $mainArea[0].getBoundingClientRect();
+		if (rect.width > 0 && rect.height > 0) {
+			var visLeft = Math.max(0, rect.left);
+			var visRight = Math.min(winW, rect.right);
+			var visTop = Math.max(0, rect.top);
+			var visBottom = Math.min(winH, rect.bottom);
+			if (visRight - visLeft >= 200) {
+				targetLeft = Math.round((visLeft + visRight - layerW) / 2);
+			}
+			if (visBottom - visTop >= 120) {
+				targetTop = Math.round((visTop + visBottom - layerH) / 2);
+			}
+		}
+	}
+	targetLeft = Math.max(12, Math.min(Math.max(12, winW - layerW - 12), targetLeft));
+	targetTop = Math.max(16, Math.min(Math.max(16, winH - layerH - 16), targetTop));
+	layero.css({ left: targetLeft + "px", top: targetTop + "px" });
+}
 function fss_open_notice_layer(opts) {
 	opts = opts || {};
 	var tone = (opts.tone == "warn" || opts.tone == "danger") ? opts.tone : "info";
@@ -7074,6 +7104,7 @@ function fss_open_notice_layer(opts) {
 		html += '</div></div>';
 	}
 	if (typeof layer != "undefined" && layer.open) {
+		var openedIndex = 0;
 		return layer.open({
 			type: 1,
 			title: title,
@@ -7085,6 +7116,18 @@ function fss_open_notice_layer(opts) {
 			content: html,
 			btn: btn,
 			btnAlign: "c",
+			success: function(layero, index) {
+				openedIndex = index;
+				position_fss_notice_layer(layero);
+				$(window).off("resize.fssNotice" + index).on("resize.fssNotice" + index, function() {
+					position_fss_notice_layer(layero);
+				});
+			},
+			end: function() {
+				if (openedIndex) {
+					$(window).off("resize.fssNotice" + openedIndex);
+				}
+			},
 			yes: function(index) {
 				if (typeof opts.onConfirm === "function") {
 					if (opts.onConfirm(index) === false) return false;
