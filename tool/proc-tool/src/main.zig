@@ -1,0 +1,1322 @@
+const std = @import("std");
+const build_options = @import("build_options");
+const mem = std.mem;
+const posix = std.posix;
+const linux = std.os.linux;
+
+const version = build_options.version;
+
+const MAX_PORTS = 64;
+const MAX_BINS = 32;
+const MAX_PIDS = 128;
+const MAX_SOCKETS = 256;
+const MAX_OWNERS = 256;
+
+const Proto = enum {
+    tcp4,
+    tcp6,
+    tcp,
+    udp4,
+    udp6,
+    udp,
+    any,
+};
+
+const BindMode = enum {
+    any,
+    local4,
+};
+
+const SocketEntry = struct {
+    port: u16,
+    inode: u64,
+    is_tcp: bool,
+    is_wild6: bool,
+};
+
+const OwnerEntry = struct {
+    port: u16,
+    pid: i32,
+};
+
+const PortList = struct {
+    items: [MAX_PORTS]u16 = undefined,
+    len: usize = 0,
+
+    fn contains(self: *const PortList, port: u16) bool {
+        for (self.items[0..self.len]) |p| {
+            if (p == port) return true;
+        }
+        return false;
+    }
+
+    fn add(self: *PortList, port: u16) void {
+        if (port == 0 or self.len >= MAX_PORTS or self.contains(port)) return;
+        self.items[self.len] = port;
+        self.len += 1;
+    }
+};
+
+const BinList = struct {
+    items: [MAX_BINS][]const u8 = undefined,
+    len: usize = 0,
+
+    fn add(self: *BinList, name: []const u8) void {
+        if (name.len == 0 or self.len >= MAX_BINS) return;
+        self.items[self.len] = name;
+        self.len += 1;
+    }
+
+    fn contains(self: *const BinList, name: []const u8) bool {
+        for (self.items[0..self.len]) |b| {
+            if (mem.eql(u8, b, name)) return true;
+        }
+        return false;
+    }
+};
+
+const PidList = struct {
+    items: [MAX_PIDS]i32 = undefined,
+    len: usize = 0,
+    all: bool = false,
+
+    fn add(self: *PidList, pid: i32) void {
+        if (pid <= 0 or self.len >= MAX_PIDS) return;
+        for (self.items[0..self.len]) |p| {
+            if (p == pid) return;
+        }
+        self.items[self.len] = pid;
+        self.len += 1;
+    }
+};
+
+fn writeAllFd(fd: posix.fd_t, msg: []const u8) void {
+    var off: usize = 0;
+    while (off < msg.len) {
+        const rc = linux.write(fd, msg.ptr + off, msg.len - off);
+        const signed: isize = @bitCast(rc);
+        if (signed < 0) {
+            if (-signed == @intFromEnum(linux.E.INTR)) continue;
+            return;
+        }
+        if (rc == 0) return;
+        off += rc;
+    }
+}
+
+fn formatU64(buf: []u8, val: u64) []const u8 {
+    return std.fmt.bufPrint(buf, "{d}", .{val}) catch "";
+}
+
+fn parseUint(comptime T: type, s: []const u8) ?T {
+    if (s.len == 0) return null;
+    var acc: T = 0;
+    for (s) |c| {
+        if (c < '0' or c > '9') return null;
+        const d: T = @intCast(c - '0');
+        acc = std.math.mul(T, acc, 10) catch return null;
+        acc = std.math.add(T, acc, d) catch return null;
+    }
+    return acc;
+}
+
+fn parseHexU16(s: []const u8) ?u16 {
+    if (s.len == 0 or s.len > 4) return null;
+    var acc: u16 = 0;
+    for (s) |c| {
+        const v: u16 = switch (c) {
+            '0'...'9' => c - '0',
+            'a'...'f' => c - 'a' + 10,
+            'A'...'F' => c - 'A' + 10,
+            else => return null,
+        };
+        acc = (acc << 4) | v;
+    }
+    return acc;
+}
+
+fn parseProto(s: []const u8) ?Proto {
+    if (mem.eql(u8, s, "tcp4")) return .tcp4;
+    if (mem.eql(u8, s, "tcp6")) return .tcp6;
+    if (mem.eql(u8, s, "tcp")) return .tcp;
+    if (mem.eql(u8, s, "udp4")) return .udp4;
+    if (mem.eql(u8, s, "udp6")) return .udp6;
+    if (mem.eql(u8, s, "udp")) return .udp;
+    if (mem.eql(u8, s, "any")) return .any;
+    return null;
+}
+
+fn parseBindMode(s: []const u8) ?BindMode {
+    if (mem.eql(u8, s, "any")) return .any;
+    if (mem.eql(u8, s, "local4")) return .local4;
+    return null;
+}
+
+fn parsePorts(s: []const u8, out: *PortList) void {
+    var it = mem.tokenizeAny(u8, s, " ,|\t");
+    while (it.next()) |tok| {
+        if (parseUint(u16, tok)) |p| {
+            if (p > 0) out.add(p);
+        }
+    }
+}
+
+fn parseBins(s: []const u8, out: *BinList) void {
+    var it = mem.tokenizeAny(u8, s, " ,\t");
+    while (it.next()) |tok| {
+        out.add(tok);
+    }
+}
+
+fn parsePids(s: []const u8, out: *PidList) void {
+    if (mem.eql(u8, s, "all")) {
+        out.all = true;
+        return;
+    }
+    var it = mem.tokenizeAny(u8, s, " ,\t");
+    while (it.next()) |tok| {
+        if (parseUint(u32, tok)) |p| {
+            if (p > 0 and p <= std.math.maxInt(i32)) {
+                out.add(@intCast(p));
+            }
+        }
+    }
+}
+
+fn openReadOnlyZ(path: [*:0]const u8) ?posix.fd_t {
+    const flags: linux.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true };
+    const rc = linux.openat(linux.AT.FDCWD, path, flags, 0);
+    const signed: isize = @bitCast(rc);
+    if (signed < 0) return null;
+    return @intCast(rc);
+}
+
+fn openDirZ(path: [*:0]const u8) ?posix.fd_t {
+    const flags: linux.O = .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true };
+    const rc = linux.openat(linux.AT.FDCWD, path, flags, 0);
+    const signed: isize = @bitCast(rc);
+    if (signed < 0) return null;
+    return @intCast(rc);
+}
+
+fn readFileSmallZ(path: [*:0]const u8, buf: []u8) ?[]const u8 {
+    const fd = openReadOnlyZ(path) orelse return null;
+    defer _ = linux.close(fd);
+    var total: usize = 0;
+    while (total < buf.len) {
+        const rc = linux.read(fd, buf.ptr + total, buf.len - total);
+        const signed: isize = @bitCast(rc);
+        if (signed < 0) {
+            if (-signed == @intFromEnum(linux.E.INTR)) continue;
+            return null;
+        }
+        if (rc == 0) break;
+        total += rc;
+    }
+    return buf[0..total];
+}
+
+fn readProcComm(pid: i32, buf: []u8) ?[]const u8 {
+    var path_buf: [64]u8 = undefined;
+    const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/comm", .{pid}) catch return null;
+    const raw = readFileSmallZ(path_z.ptr, buf) orelse return null;
+    return mem.trimRight(u8, raw, "\r\n");
+}
+
+fn readProcCmdline(pid: i32, buf: []u8) ?[]const u8 {
+    var path_buf: [64]u8 = undefined;
+    const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/cmdline", .{pid}) catch return null;
+    return readFileSmallZ(path_z.ptr, buf);
+}
+
+fn statPathZ(path: [*:0]const u8) ?linux.Stat {
+    var st: linux.Stat = undefined;
+    // Direct fstatat syscall (fstatat64 on 32-bit ARM, newfstatat on 64-bit) — avoids statx for Linux 2.6.36+.
+    const rc = linux.fstatat(linux.AT.FDCWD, path, &st, 0);
+    const signed: isize = @bitCast(rc);
+    if (signed < 0) return null;
+    return st;
+}
+
+fn pidAlive(pid: i32) bool {
+    if (pid <= 0) return false;
+    const rc = linux.kill(pid, 0);
+    const signed: isize = @bitCast(rc);
+    if (signed == 0) return true;
+    const err = -signed;
+    return err == @intFromEnum(linux.E.PERM);
+}
+
+fn sleepMs(ms: u64) void {
+    const req = linux.timespec{
+        .sec = @intCast(ms / 1000),
+        .nsec = @intCast((ms % 1000) * 1_000_000),
+    };
+    _ = linux.nanosleep(&req, null);
+}
+
+fn nowMs() u64 {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(linux.CLOCK.MONOTONIC, &ts);
+    const s: u64 = if (ts.sec > 0) @intCast(ts.sec) else 0;
+    const ns: u64 = if (ts.nsec > 0) @intCast(ts.nsec) else 0;
+    return s * 1000 + ns / 1_000_000;
+}
+
+fn parseProcNetTable(
+    data: []const u8,
+    is_tcp: bool,
+    ports: *const PortList,
+    bind: BindMode,
+    out: *[MAX_SOCKETS]SocketEntry,
+    out_len: *usize,
+) void {
+    var line_it = mem.splitScalar(u8, data, '\n');
+    _ = line_it.next(); // skip header line
+    while (line_it.next()) |raw_line| {
+        const line = mem.trim(u8, raw_line, " \t\r");
+        if (line.len == 0) continue;
+
+        var col_it = mem.tokenizeAny(u8, line, " \t");
+        _ = col_it.next() orelse continue; // col 0: sl
+        const local_addr = col_it.next() orelse continue; // col 1: local_address
+        const rem_addr = col_it.next() orelse continue; // col 2: rem_address
+        const st = col_it.next() orelse continue; // col 3: st
+
+        if (is_tcp) {
+            if (!mem.eql(u8, st, "0A")) continue;
+        } else {
+            if (!mem.eql(u8, st, "07")) continue;
+            if (!mem.endsWith(u8, rem_addr, ":0000")) continue;
+        }
+
+        // Advance to col 9: inode (skip cols 4..8)
+        var skip: usize = 0;
+        while (skip < 5) : (skip += 1) {
+            _ = col_it.next() orelse break;
+        }
+        if (skip < 5) continue;
+        const inode_str = col_it.next() orelse continue;
+        const inode = parseUint(u64, inode_str) orelse continue;
+        if (inode == 0) continue;
+
+        const colon = mem.lastIndexOfScalar(u8, local_addr, ':') orelse continue;
+        const ip_hex = local_addr[0..colon];
+        const port_hex = local_addr[colon + 1 ..];
+        const port = parseHexU16(port_hex) orelse continue;
+        if (!ports.contains(port)) continue;
+
+        var is_wild6 = false;
+        if (bind == .local4) {
+            if (mem.eql(u8, ip_hex, "00000000000000000000000000000000")) {
+                is_wild6 = true;
+            } else if (!mem.eql(u8, ip_hex, "0100007F") and
+                !mem.eql(u8, ip_hex, "00000000") and
+                !mem.eql(u8, ip_hex, "0000000000000000FFFF00000100007F"))
+            {
+                continue;
+            }
+        }
+
+        if (out_len.* < MAX_SOCKETS) {
+            out[out_len.*] = .{
+                .port = port,
+                .inode = inode,
+                .is_tcp = is_tcp,
+                .is_wild6 = is_wild6,
+            };
+            out_len.* += 1;
+        }
+    }
+}
+
+fn readProcNetStream(
+    path_z: [*:0]const u8,
+    is_tcp: bool,
+    ports: *const PortList,
+    bind: BindMode,
+    out: *[MAX_SOCKETS]SocketEntry,
+    out_len: *usize,
+) void {
+    const fd = openReadOnlyZ(path_z) orelse return;
+    defer _ = linux.close(fd);
+
+    // Stream line-by-line so even huge /proc/net/tcp tables never truncate.
+    var buf: [16384]u8 = undefined;
+    var carry: usize = 0;
+    var first_line = true;
+    while (true) {
+        const rc = linux.read(fd, buf[carry..].ptr, buf.len - carry);
+        const signed: isize = @bitCast(rc);
+        if (signed < 0) {
+            if (-signed == @intFromEnum(linux.E.INTR)) continue;
+            return;
+        }
+        const n: usize = @intCast(rc);
+        const total = carry + n;
+        if (total == 0) break;
+
+        var start: usize = 0;
+        while (mem.indexOfScalarPos(u8, buf[0..total], start, '\n')) |nl| {
+            const line = buf[start..nl];
+            if (first_line) {
+                first_line = false;
+            } else {
+                parseProcNetSingleLine(line, is_tcp, ports, bind, out, out_len);
+            }
+            start = nl + 1;
+        }
+        if (n == 0) {
+            if (!first_line and start < total) {
+                parseProcNetSingleLine(buf[start..total], is_tcp, ports, bind, out, out_len);
+            }
+            break;
+        }
+        carry = total - start;
+        if (carry == buf.len) {
+            // Overlong line; drop safely.
+            carry = 0;
+        } else if (carry > 0 and start > 0) {
+            mem.copyForwards(u8, buf[0..carry], buf[start..total]);
+        }
+    }
+}
+
+fn parseProcNetSingleLine(
+    raw_line: []const u8,
+    is_tcp: bool,
+    ports: *const PortList,
+    bind: BindMode,
+    out: *[MAX_SOCKETS]SocketEntry,
+    out_len: *usize,
+) void {
+    const line = mem.trim(u8, raw_line, " \t\r");
+    if (line.len == 0) return;
+
+    var col_it = mem.tokenizeAny(u8, line, " \t");
+    _ = col_it.next() orelse return;
+    const local_addr = col_it.next() orelse return;
+    const rem_addr = col_it.next() orelse return;
+    const st = col_it.next() orelse return;
+
+    if (is_tcp) {
+        if (!mem.eql(u8, st, "0A")) return;
+    } else {
+        if (!mem.eql(u8, st, "07")) return;
+        if (!mem.endsWith(u8, rem_addr, ":0000")) return;
+    }
+
+    var skip: usize = 0;
+    while (skip < 5) : (skip += 1) {
+        _ = col_it.next() orelse return;
+    }
+    const inode_str = col_it.next() orelse return;
+    const inode = parseUint(u64, inode_str) orelse return;
+    if (inode == 0) return;
+
+    const colon = mem.lastIndexOfScalar(u8, local_addr, ':') orelse return;
+    const ip_hex = local_addr[0..colon];
+    const port_hex = local_addr[colon + 1 ..];
+    const port = parseHexU16(port_hex) orelse return;
+    if (!ports.contains(port)) return;
+
+    var is_wild6 = false;
+    if (bind == .local4) {
+        if (mem.eql(u8, ip_hex, "00000000000000000000000000000000")) {
+            is_wild6 = true;
+        } else if (!mem.eql(u8, ip_hex, "0100007F") and
+            !mem.eql(u8, ip_hex, "00000000") and
+            !mem.eql(u8, ip_hex, "0000000000000000FFFF00000100007F"))
+        {
+            return;
+        }
+    }
+
+    if (out_len.* < MAX_SOCKETS) {
+        out[out_len.*] = .{
+            .port = port,
+            .inode = inode,
+            .is_tcp = is_tcp,
+            .is_wild6 = is_wild6,
+        };
+        out_len.* += 1;
+    }
+}
+
+fn filterLocal4Precedence(entries: *[MAX_SOCKETS]SocketEntry, len: *usize) void {
+    // A separate IPv4 listener takes precedence over an IPv6 wildcard for the same (proto, port).
+    var w: usize = 0;
+    for (entries[0..len.*]) |e| {
+        if (e.is_wild6) {
+            var shadowed = false;
+            for (entries[0..len.*]) |other| {
+                if (!other.is_wild6 and other.is_tcp == e.is_tcp and other.port == e.port) {
+                    shadowed = true;
+                    break;
+                }
+            }
+            if (shadowed) continue;
+        }
+        entries[w] = e;
+        w += 1;
+    }
+    len.* = w;
+}
+
+fn collectListenerInodes(proto: Proto, ports: *const PortList, bind: BindMode, out: *[MAX_SOCKETS]SocketEntry) usize {
+    var len: usize = 0;
+    switch (proto) {
+        .tcp4 => readProcNetStream("/proc/net/tcp", true, ports, bind, out, &len),
+        .tcp6 => readProcNetStream("/proc/net/tcp6", true, ports, bind, out, &len),
+        .tcp => {
+            readProcNetStream("/proc/net/tcp", true, ports, bind, out, &len);
+            readProcNetStream("/proc/net/tcp6", true, ports, bind, out, &len);
+        },
+        .udp4 => readProcNetStream("/proc/net/udp", false, ports, bind, out, &len),
+        .udp6 => readProcNetStream("/proc/net/udp6", false, ports, bind, out, &len),
+        .udp => {
+            readProcNetStream("/proc/net/udp", false, ports, bind, out, &len);
+            readProcNetStream("/proc/net/udp6", false, ports, bind, out, &len);
+        },
+        .any => {
+            readProcNetStream("/proc/net/tcp", true, ports, bind, out, &len);
+            readProcNetStream("/proc/net/tcp6", true, ports, bind, out, &len);
+            readProcNetStream("/proc/net/udp", false, ports, bind, out, &len);
+            readProcNetStream("/proc/net/udp6", false, ports, bind, out, &len);
+        },
+    }
+    if (bind == .local4) {
+        filterLocal4Precedence(out, &len);
+    }
+    return len;
+}
+
+fn addOwnerDedup(owners: *[MAX_OWNERS]OwnerEntry, len: *usize, port: u16, pid: i32) void {
+    for (owners[0..len.*]) |o| {
+        if (o.port == port and o.pid == pid) return;
+    }
+    if (len.* < MAX_OWNERS) {
+        owners[len.*] = .{ .port = port, .pid = pid };
+        len.* += 1;
+    }
+}
+
+fn scanPidFds(pid: i32, sockets: []const SocketEntry, owners: *[MAX_OWNERS]OwnerEntry, owners_len: *usize) void {
+    var dir_path: [64]u8 = undefined;
+    const dir_z = std.fmt.bufPrintZ(&dir_path, "/proc/{d}/fd", .{pid}) catch return;
+    const dir_fd = openDirZ(dir_z.ptr) orelse return;
+    defer _ = linux.close(dir_fd);
+
+    var dent_buf: [4096]u8 align(@alignOf(linux.dirent64)) = undefined;
+    var link_buf: [128]u8 = undefined;
+
+    while (true) {
+        const rc = linux.getdents64(dir_fd, &dent_buf, dent_buf.len);
+        const signed: isize = @bitCast(rc);
+        if (signed <= 0) break;
+        const nread: usize = @intCast(rc);
+        var pos: usize = 0;
+        while (pos < nread) {
+            const dent: *const linux.dirent64 = @ptrCast(@alignCast(&dent_buf[pos]));
+            if (dent.reclen == 0) break;
+            pos += dent.reclen;
+
+            const name_ptr: [*:0]const u8 = @ptrCast(&dent.name);
+            const name = mem.sliceTo(name_ptr, 0);
+            if (name.len == 0 or name[0] == '.') continue;
+
+            const lrc = linux.readlinkat(dir_fd, name_ptr, &link_buf, link_buf.len);
+            const lsigned: isize = @bitCast(lrc);
+            if (lsigned <= 0) continue;
+            const target = link_buf[0..@intCast(lrc)];
+            if (target.len > 9 and mem.startsWith(u8, target, "socket:[") and target[target.len - 1] == ']') {
+                const inode = parseUint(u64, target[8 .. target.len - 1]) orelse continue;
+                for (sockets) |s| {
+                    if (s.inode == inode) {
+                        addOwnerDedup(owners, owners_len, s.port, pid);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn collectProcPidsMatching(bins: ?*const BinList, out: *[MAX_PIDS]i32) usize {
+    const dir_fd = openDirZ("/proc") orelse return 0;
+    defer _ = linux.close(dir_fd);
+
+    const self_pid = linux.getpid();
+    var dent_buf: [8192]u8 align(@alignOf(linux.dirent64)) = undefined;
+    var comm_buf: [128]u8 = undefined;
+    var len: usize = 0;
+
+    while (true) {
+        const rc = linux.getdents64(dir_fd, &dent_buf, dent_buf.len);
+        const signed: isize = @bitCast(rc);
+        if (signed <= 0) break;
+        const nread: usize = @intCast(rc);
+        var pos: usize = 0;
+        while (pos < nread) {
+            const dent: *const linux.dirent64 = @ptrCast(@alignCast(&dent_buf[pos]));
+            if (dent.reclen == 0) break;
+            pos += dent.reclen;
+
+            const name_ptr: [*:0]const u8 = @ptrCast(&dent.name);
+            const name = mem.sliceTo(name_ptr, 0);
+            if (name.len == 0 or name[0] < '0' or name[0] > '9') continue;
+            const pid_u = parseUint(u32, name) orelse continue;
+            if (pid_u == 0 or pid_u > std.math.maxInt(i32)) continue;
+            const pid: i32 = @intCast(pid_u);
+            if (pid == self_pid) continue;
+
+            if (bins) |bl| {
+                const comm = readProcComm(pid, &comm_buf) orelse continue;
+                if (!bl.contains(comm)) continue;
+            }
+            if (len < MAX_PIDS) {
+                out[len] = pid;
+                len += 1;
+            }
+        }
+    }
+    return len;
+}
+
+fn findOwners(
+    proto: Proto,
+    ports: *const PortList,
+    pids: *const PidList,
+    bins: ?*const BinList,
+    bind: BindMode,
+    owners: *[MAX_OWNERS]OwnerEntry,
+) usize {
+    var sockets: [MAX_SOCKETS]SocketEntry = undefined;
+    const slen = collectListenerInodes(proto, ports, bind, &sockets);
+    if (slen == 0) return 0;
+
+    var owners_len: usize = 0;
+    if (bins != null) {
+        var matched_pids: [MAX_PIDS]i32 = undefined;
+        const mlen = collectProcPidsMatching(bins, &matched_pids);
+        for (matched_pids[0..mlen]) |pid| {
+            scanPidFds(pid, sockets[0..slen], owners, &owners_len);
+        }
+        return owners_len;
+    }
+
+    if (pids.all) {
+        const dir_fd = openDirZ("/proc") orelse return 0;
+        defer _ = linux.close(dir_fd);
+        var dent_buf: [8192]u8 align(@alignOf(linux.dirent64)) = undefined;
+        while (true) {
+            const rc = linux.getdents64(dir_fd, &dent_buf, dent_buf.len);
+            const signed: isize = @bitCast(rc);
+            if (signed <= 0) break;
+            const nread: usize = @intCast(rc);
+            var pos: usize = 0;
+            while (pos < nread) {
+                const dent: *const linux.dirent64 = @ptrCast(@alignCast(&dent_buf[pos]));
+                if (dent.reclen == 0) break;
+                pos += dent.reclen;
+                const name_ptr: [*:0]const u8 = @ptrCast(&dent.name);
+                const name = mem.sliceTo(name_ptr, 0);
+                if (name.len == 0 or name[0] < '0' or name[0] > '9') continue;
+                const pid_u = parseUint(u32, name) orelse continue;
+                if (pid_u == 0 or pid_u > std.math.maxInt(i32)) continue;
+                scanPidFds(@intCast(pid_u), sockets[0..slen], owners, &owners_len);
+            }
+        }
+    } else {
+        for (pids.items[0..pids.len]) |pid| {
+            scanPidFds(pid, sockets[0..slen], owners, &owners_len);
+        }
+    }
+    return owners_len;
+}
+
+fn cmdlineHasFlagPair(cmdline: []const u8, flag: []const u8, expected: []const u8) bool {
+    var it = mem.splitScalar(u8, cmdline, 0);
+    var prev: []const u8 = "";
+    while (it.next()) |arg| {
+        if (arg.len == 0) continue;
+        if (mem.eql(u8, prev, flag) and mem.eql(u8, arg, expected)) return true;
+        prev = arg;
+    }
+    return false;
+}
+
+fn cmdlineEqualsArgs(cmdline: []const u8, expected_args: []const []const u8) bool {
+    var it = mem.splitScalar(u8, cmdline, 0);
+    _ = it.next() orelse return false; // skip argv[0]
+    var idx: usize = 0;
+    while (it.next()) |arg| {
+        if (arg.len == 0) continue;
+        if (idx >= expected_args.len) return false;
+        if (!mem.eql(u8, arg, expected_args[idx])) return false;
+        idx += 1;
+    }
+    return idx == expected_args.len;
+}
+
+fn isManagedFancyssProcess(pid: i32, comm: []const u8) bool {
+    if (pid <= 1) return false;
+
+    const MatchRule = union(enum) {
+        flag_pair: struct { flag: []const u8, val: []const u8 },
+        exact: []const []const u8,
+    };
+
+    const ipt2socks_args = [_][]const u8{ "-p", "23456", "-l", "3333", "-b", "0.0.0.0", "-B", "::", "-n", "10000", "-R" };
+    const naive_args = [_][]const u8{"/proc/self/fd/0"};
+
+    const rule: MatchRule = if (mem.eql(u8, comm, "xray"))
+        .{ .flag_pair = .{ .flag = "-c", .val = "/koolshare/ss/xray.json" } }
+    else if (mem.eql(u8, comm, "smartdns"))
+        .{ .flag_pair = .{ .flag = "-c", .val = "/tmp/smartdns_fancyss.conf" } }
+    else if (mem.eql(u8, comm, "chinadns-ng"))
+        .{ .flag_pair = .{ .flag = "-C", .val = "/tmp/chinadns_ng.conf" } }
+    else if (mem.eql(u8, comm, "rss-local"))
+        .{ .flag_pair = .{ .flag = "-c", .val = "/koolshare/ss/ssr.json" } }
+    else if (mem.eql(u8, comm, "tuic-client"))
+        .{ .flag_pair = .{ .flag = "-c", .val = "/koolshare/ss/tuic.json" } }
+    else if (mem.eql(u8, comm, "anytls-zig"))
+        .{ .flag_pair = .{ .flag = "--password-file", .val = "/tmp/anytls_pass" } }
+    else if (mem.eql(u8, comm, "ipt2socks"))
+        .{ .exact = &ipt2socks_args }
+    else if (mem.eql(u8, comm, "naive"))
+        .{ .exact = &naive_args }
+    else
+        return false;
+
+    // Verify /proc/<pid>/exe refers to the same inode+dev as /koolshare/bin/<comm>.
+    var exe_path: [64]u8 = undefined;
+    var bin_path: [128]u8 = undefined;
+    const exe_z = std.fmt.bufPrintZ(&exe_path, "/proc/{d}/exe", .{pid}) catch return false;
+    const bin_z = std.fmt.bufPrintZ(&bin_path, "/koolshare/bin/{s}", .{comm}) catch return false;
+    const st_exe = statPathZ(exe_z.ptr) orelse return false;
+    const st_bin = statPathZ(bin_z.ptr) orelse return false;
+    if (st_exe.dev != st_bin.dev or st_exe.ino != st_bin.ino) return false;
+
+    var cmd_buf: [2048]u8 = undefined;
+    const cmdline = readProcCmdline(pid, &cmd_buf) orelse return false;
+    return switch (rule) {
+        .flag_pair => |fp| cmdlineHasFlagPair(cmdline, fp.flag, fp.val),
+        .exact => |ex| cmdlineEqualsArgs(cmdline, ex),
+    };
+}
+
+fn findByCmdlineMatch(bin_name: []const u8, substr: []const u8) ?i32 {
+    var bins: BinList = .{};
+    if (bin_name.len > 0) bins.add(bin_name);
+    var pids: [MAX_PIDS]i32 = undefined;
+    const plen = collectProcPidsMatching(if (bins.len > 0) &bins else null, &pids);
+    var cmd_buf: [2048]u8 = undefined;
+
+    for (pids[0..plen]) |pid| {
+        const cmdline = readProcCmdline(pid, &cmd_buf) orelse continue;
+        // Replace NULs with spaces in-place inside cmd_buf to match substring across args.
+        for (cmd_buf[0..cmdline.len]) |*c| {
+            if (c.* == 0) c.* = ' ';
+        }
+        const text = cmd_buf[0..cmdline.len];
+        if (substr.len == 0 or mem.indexOf(u8, text, substr) != null) {
+            return pid;
+        }
+    }
+    return null;
+}
+
+fn cmdInodes(args: []const []const u8) u8 {
+    var proto: Proto = .any;
+    var bind: BindMode = .any;
+    var ports: PortList = .{};
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--proto") and i + 1 < args.len) {
+            i += 1;
+            proto = parseProto(args[i]) orelse return 1;
+        } else if (mem.eql(u8, args[i], "--ports") and i + 1 < args.len) {
+            i += 1;
+            parsePorts(args[i], &ports);
+        } else if (mem.eql(u8, args[i], "--bind") and i + 1 < args.len) {
+            i += 1;
+            bind = parseBindMode(args[i]) orelse return 1;
+        }
+    }
+    if (ports.len == 0) return 1;
+    var sockets: [MAX_SOCKETS]SocketEntry = undefined;
+    const slen = collectListenerInodes(proto, &ports, bind, &sockets);
+    if (slen == 0) return 1;
+    var line_buf: [64]u8 = undefined;
+    for (sockets[0..slen]) |s| {
+        const line = std.fmt.bufPrint(&line_buf, "{d} {d}\n", .{ s.port, s.inode }) catch continue;
+        writeAllFd(1, line);
+    }
+    return 0;
+}
+
+fn cmdOwners(args: []const []const u8) u8 {
+    var proto: Proto = .any;
+    var bind: BindMode = .any;
+    var ports: PortList = .{};
+    var pids: PidList = .{ .all = true };
+    var pids_set = false;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--proto") and i + 1 < args.len) {
+            i += 1;
+            proto = parseProto(args[i]) orelse return 1;
+        } else if (mem.eql(u8, args[i], "--ports") and i + 1 < args.len) {
+            i += 1;
+            parsePorts(args[i], &ports);
+        } else if (mem.eql(u8, args[i], "--pids") and i + 1 < args.len) {
+            i += 1;
+            pids = .{};
+            parsePids(args[i], &pids);
+            pids_set = true;
+        } else if (mem.eql(u8, args[i], "--bind") and i + 1 < args.len) {
+            i += 1;
+            bind = parseBindMode(args[i]) orelse return 1;
+        }
+    }
+    if (ports.len == 0) return 1;
+    if (pids_set and !pids.all and pids.len == 0) return 1;
+
+    var owners: [MAX_OWNERS]OwnerEntry = undefined;
+    const olen = findOwners(proto, &ports, &pids, null, bind, &owners);
+    if (olen == 0) return 1;
+    var line_buf: [64]u8 = undefined;
+    for (owners[0..olen]) |o| {
+        const line = std.fmt.bufPrint(&line_buf, "{d} {d}\n", .{ o.port, o.pid }) catch continue;
+        writeAllFd(1, line);
+    }
+    return 0;
+}
+
+fn cmdNamedListener(args: []const []const u8) u8 {
+    var proto: Proto = .any;
+    var bind: BindMode = .any;
+    var ports: PortList = .{};
+    var bins: BinList = .{};
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--proto") and i + 1 < args.len) {
+            i += 1;
+            proto = parseProto(args[i]) orelse return 1;
+        } else if (mem.eql(u8, args[i], "--ports") and i + 1 < args.len) {
+            i += 1;
+            parsePorts(args[i], &ports);
+        } else if (mem.eql(u8, args[i], "--bins") and i + 1 < args.len) {
+            i += 1;
+            parseBins(args[i], &bins);
+        } else if (mem.eql(u8, args[i], "--bind") and i + 1 < args.len) {
+            i += 1;
+            bind = parseBindMode(args[i]) orelse return 1;
+        }
+    }
+    if (ports.len == 0 or bins.len == 0) return 1;
+    var dummy_pids: PidList = .{};
+    var owners: [MAX_OWNERS]OwnerEntry = undefined;
+    const olen = findOwners(proto, &ports, &dummy_pids, &bins, bind, &owners);
+    if (olen == 0) return 1;
+
+    var buf: [32]u8 = undefined;
+    const out = std.fmt.bufPrint(&buf, "{d}\n", .{owners[0].pid}) catch return 1;
+    writeAllFd(1, out);
+    return 0;
+}
+
+fn cmdWait(args: []const []const u8) u8 {
+    var bin_name: []const u8 = "";
+    var match_sub: []const u8 = "";
+    var pidfile_path: []const u8 = "";
+    var watch_pid: i32 = 0;
+    var ports: PortList = .{};
+    var proto: Proto = .any;
+    var bind: BindMode = .any;
+    var timeout_ms: u64 = 5000;
+    var report_conflicts = false;
+
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--bin") and i + 1 < args.len) {
+            i += 1;
+            bin_name = args[i];
+        } else if (mem.eql(u8, args[i], "--pid") and i + 1 < args.len) {
+            i += 1;
+            if (parseUint(u32, args[i])) |p| {
+                if (p > 0 and p <= std.math.maxInt(i32)) watch_pid = @intCast(p);
+            }
+        } else if (mem.eql(u8, args[i], "--pidfile") and i + 1 < args.len) {
+            i += 1;
+            pidfile_path = args[i];
+        } else if (mem.eql(u8, args[i], "--match") and i + 1 < args.len) {
+            i += 1;
+            match_sub = args[i];
+        } else if ((mem.eql(u8, args[i], "--port") or mem.eql(u8, args[i], "--ports")) and i + 1 < args.len) {
+            i += 1;
+            parsePorts(args[i], &ports);
+        } else if (mem.eql(u8, args[i], "--proto") and i + 1 < args.len) {
+            i += 1;
+            proto = parseProto(args[i]) orelse return 1;
+        } else if (mem.eql(u8, args[i], "--bind") and i + 1 < args.len) {
+            i += 1;
+            bind = parseBindMode(args[i]) orelse return 1;
+        } else if (mem.eql(u8, args[i], "--timeout-ms") and i + 1 < args.len) {
+            i += 1;
+            timeout_ms = parseUint(u64, args[i]) orelse 5000;
+        } else if (mem.eql(u8, args[i], "--report-conflicts")) {
+            report_conflicts = true;
+        }
+    }
+
+    var bins: BinList = .{};
+    if (bin_name.len > 0) parseBins(bin_name, &bins);
+
+    const start_ms = nowMs();
+    var tick: usize = 0;
+    var dead_ticks: usize = 0;
+    var out_buf: [64]u8 = undefined;
+
+    while (true) {
+        if (ports.len > 0) {
+            var owners: [MAX_OWNERS]OwnerEntry = undefined;
+            var pids: PidList = .{};
+            const olen = if (bins.len > 0)
+                findOwners(proto, &ports, &pids, &bins, bind, &owners)
+            else if (watch_pid > 0) blk: {
+                pids.add(watch_pid);
+                break :blk findOwners(proto, &ports, &pids, null, bind, &owners);
+            } else blk: {
+                pids.all = true;
+                break :blk findOwners(proto, &ports, &pids, null, bind, &owners);
+            };
+            if (olen > 0) {
+                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{owners[0].pid}) catch return 0;
+                writeAllFd(1, line);
+                return 0;
+            }
+        } else if (pidfile_path.len > 0) {
+            var pf_z_buf: [256]u8 = undefined;
+            var pf_content: [64]u8 = undefined;
+            if (std.fmt.bufPrintZ(&pf_z_buf, "{s}", .{pidfile_path})) |pf_z| {
+                if (readFileSmallZ(pf_z.ptr, &pf_content)) |raw| {
+                    const trimmed = mem.trim(u8, raw, " \t\r\n");
+                    if (parseUint(u32, trimmed)) |pf_u| {
+                        if (pf_u > 0 and pf_u <= std.math.maxInt(i32)) {
+                            const pf_pid: i32 = @intCast(pf_u);
+                            if (pidAlive(pf_pid)) {
+                                var comm_buf: [128]u8 = undefined;
+                                const comm = readProcComm(pf_pid, &comm_buf) orelse "";
+                                if (bins.len == 0 or bins.contains(comm)) {
+                                    const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{pf_pid}) catch return 0;
+                                    writeAllFd(1, line);
+                                    return 0;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else |_| {}
+        } else if (match_sub.len > 0) {
+            if (findByCmdlineMatch(bin_name, match_sub)) |pid| {
+                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{pid}) catch return 0;
+                writeAllFd(1, line);
+                return 0;
+            }
+        } else if (bins.len > 0) {
+            var matched: [MAX_PIDS]i32 = undefined;
+            const mlen = collectProcPidsMatching(&bins, &matched);
+            if (mlen > 0) {
+                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{matched[0]}) catch return 0;
+                writeAllFd(1, line);
+                return 0;
+            }
+        } else if (watch_pid > 0) {
+            if (pidAlive(watch_pid)) {
+                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{watch_pid}) catch return 0;
+                writeAllFd(1, line);
+                return 0;
+            }
+        } else {
+            return 1;
+        }
+
+        // Fail-fast: if watched PID has exited AND no matching binary process exists for 2 consecutive checks.
+        if (watch_pid > 0 and !pidAlive(watch_pid)) {
+            var any_bin_alive = false;
+            if (bins.len > 0) {
+                var matched: [MAX_PIDS]i32 = undefined;
+                any_bin_alive = collectProcPidsMatching(&bins, &matched) > 0;
+            }
+            if (!any_bin_alive) {
+                dead_ticks += 1;
+                if (dead_ticks >= 2) {
+                    if (report_conflicts and ports.len > 0) emitConflicts(proto, &ports, bind);
+                    return 2;
+                }
+            }
+        }
+
+        const elapsed = nowMs() -| start_ms;
+        if (elapsed >= timeout_ms) {
+            if (report_conflicts and ports.len > 0) emitConflicts(proto, &ports, bind);
+            return 1;
+        }
+
+        const step_ms: u64 = if (tick < 10) 10 else if (tick < 20) 25 else 50;
+        const remain = timeout_ms - elapsed;
+        sleepMs(@min(step_ms, remain));
+        tick += 1;
+    }
+}
+
+fn emitConflicts(proto: Proto, ports: *const PortList, bind: BindMode) void {
+    var all_pids: PidList = .{ .all = true };
+    var owners: [MAX_OWNERS]OwnerEntry = undefined;
+    const olen = findOwners(proto, ports, &all_pids, null, bind, &owners);
+    var comm_buf: [128]u8 = undefined;
+    var line_buf: [192]u8 = undefined;
+    for (owners[0..olen]) |o| {
+        const comm = readProcComm(o.pid, &comm_buf) orelse continue;
+        const line = std.fmt.bufPrint(&line_buf, "CONFLICT {d} {d} {s}\n", .{ o.port, o.pid, comm }) catch continue;
+        writeAllFd(2, line);
+    }
+}
+
+fn cmdStop(args: []const []const u8) u8 {
+    var bins: BinList = .{};
+    var timeout_ms: u64 = 3000;
+    var force_after_ms: u64 = 1500;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if ((mem.eql(u8, args[i], "--bin") or mem.eql(u8, args[i], "--bins")) and i + 1 < args.len) {
+            i += 1;
+            parseBins(args[i], &bins);
+        } else if (mem.eql(u8, args[i], "--timeout-ms") and i + 1 < args.len) {
+            i += 1;
+            timeout_ms = parseUint(u64, args[i]) orelse 3000;
+        } else if (mem.eql(u8, args[i], "--force-after-ms") and i + 1 < args.len) {
+            i += 1;
+            force_after_ms = parseUint(u64, args[i]) orelse 1500;
+        }
+    }
+    if (bins.len == 0) return 1;
+
+    var pids: [MAX_PIDS]i32 = undefined;
+    var plen = collectProcPidsMatching(&bins, &pids);
+    if (plen == 0) return 0;
+
+    for (pids[0..plen]) |pid| {
+        _ = linux.kill(pid, linux.SIG.TERM);
+    }
+
+    const start_ms = nowMs();
+    var forced = false;
+    while (true) {
+        sleepMs(20);
+        plen = collectProcPidsMatching(&bins, &pids);
+        if (plen == 0) return 0;
+
+        const elapsed = nowMs() -| start_ms;
+        if (!forced and elapsed >= force_after_ms) {
+            for (pids[0..plen]) |pid| {
+                _ = linux.kill(pid, linux.SIG.KILL);
+            }
+            forced = true;
+        }
+        if (elapsed >= timeout_ms) {
+            for (pids[0..plen]) |pid| {
+                _ = linux.kill(pid, linux.SIG.KILL);
+            }
+            sleepMs(20);
+            return if (collectProcPidsMatching(&bins, &pids) == 0) 0 else 1;
+        }
+    }
+}
+
+fn cmdCleanupPorts(args: []const []const u8) u8 {
+    var ports: PortList = .{};
+    var skip_xray = false;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--ports") and i + 1 < args.len) {
+            i += 1;
+            parsePorts(args[i], &ports);
+        } else if (mem.eql(u8, args[i], "--skip-xray")) {
+            skip_xray = true;
+        }
+    }
+    if (ports.len == 0) return 0;
+
+    var all_pids: PidList = .{ .all = true };
+    var owners: [MAX_OWNERS]OwnerEntry = undefined;
+    const olen = findOwners(.any, &ports, &all_pids, null, .any, &owners);
+    if (olen == 0) return 0;
+
+    var comm_buf: [128]u8 = undefined;
+    var line_buf: [192]u8 = undefined;
+    for (owners[0..olen]) |o| {
+        const comm = readProcComm(o.pid, &comm_buf) orelse continue;
+        if (skip_xray and mem.eql(u8, comm, "xray")) {
+            const line = std.fmt.bufPrint(&line_buf, "SKIP_XRAY {d} {d} {s}\n", .{ o.port, o.pid, comm }) catch continue;
+            writeAllFd(1, line);
+            continue;
+        }
+        // Recheck ownership right before acting on the saved PID.
+        var one_port: PortList = .{};
+        one_port.add(o.port);
+        var one_pid: PidList = .{};
+        one_pid.add(o.pid);
+        var verify_owners: [MAX_OWNERS]OwnerEntry = undefined;
+        if (findOwners(.any, &one_port, &one_pid, null, .any, &verify_owners) == 0) continue;
+
+        if (!isManagedFancyssProcess(o.pid, comm)) {
+            const line = std.fmt.bufPrint(&line_buf, "KEEP_OTHER {d} {d} {s}\n", .{ o.port, o.pid, comm }) catch continue;
+            writeAllFd(1, line);
+            continue;
+        }
+        _ = linux.kill(o.pid, linux.SIG.KILL);
+        const line = std.fmt.bufPrint(&line_buf, "KILLED {d} {d} {s}\n", .{ o.port, o.pid, comm }) catch continue;
+        writeAllFd(1, line);
+    }
+    return 0;
+}
+
+fn markUsedPortsFromProcNet(path_z: [*:0]const u8, used: *[8192]u8) void {
+    const fd = openReadOnlyZ(path_z) orelse return;
+    defer _ = linux.close(fd);
+    var buf: [16384]u8 = undefined;
+    var carry: usize = 0;
+    var first_line = true;
+    while (true) {
+        const rc = linux.read(fd, buf[carry..].ptr, buf.len - carry);
+        const signed: isize = @bitCast(rc);
+        if (signed < 0) {
+            if (-signed == @intFromEnum(linux.E.INTR)) continue;
+            return;
+        }
+        const n: usize = @intCast(rc);
+        const total = carry + n;
+        if (total == 0) break;
+
+        var start: usize = 0;
+        while (mem.indexOfScalarPos(u8, buf[0..total], start, '\n')) |nl| {
+            const line = buf[start..nl];
+            if (first_line) {
+                first_line = false;
+            } else {
+                markUsedPortLine(line, used);
+            }
+            start = nl + 1;
+        }
+        if (n == 0) {
+            if (!first_line and start < total) markUsedPortLine(buf[start..total], used);
+            break;
+        }
+        carry = total - start;
+        if (carry == buf.len) {
+            carry = 0;
+        } else if (carry > 0 and start > 0) {
+            mem.copyForwards(u8, buf[0..carry], buf[start..total]);
+        }
+    }
+}
+
+fn markUsedPortLine(raw_line: []const u8, used: *[8192]u8) void {
+    const line = mem.trim(u8, raw_line, " \t\r");
+    if (line.len == 0) return;
+    var col_it = mem.tokenizeAny(u8, line, " \t");
+    _ = col_it.next() orelse return;
+    const local_addr = col_it.next() orelse return;
+    const colon = mem.lastIndexOfScalar(u8, local_addr, ':') orelse return;
+    const port = parseHexU16(local_addr[colon + 1 ..]) orelse return;
+    used[port >> 3] |= (@as(u8, 1) << @as(u3, @truncate(port)));
+}
+
+fn markUsedPortsFromFile(path: []const u8, used: *[8192]u8) void {
+    var path_buf: [512]u8 = undefined;
+    const path_z = std.fmt.bufPrintZ(&path_buf, "{s}", .{path}) catch return;
+    const fd = openReadOnlyZ(path_z.ptr) orelse return;
+    defer _ = linux.close(fd);
+    var buf: [8192]u8 = undefined;
+    var carry: usize = 0;
+    while (true) {
+        const rc = linux.read(fd, buf[carry..].ptr, buf.len - carry);
+        const signed: isize = @bitCast(rc);
+        if (signed <= 0) break;
+        const n: usize = @intCast(rc);
+        const total = carry + n;
+        var start: usize = 0;
+        while (mem.indexOfScalarPos(u8, buf[0..total], start, '\n')) |nl| {
+            const tok = mem.trim(u8, buf[start..nl], " \t\r");
+            if (parseUint(u16, tok)) |p| {
+                used[p >> 3] |= (@as(u8, 1) << @as(u3, @truncate(p)));
+            }
+            start = nl + 1;
+        }
+        carry = total - start;
+        if (carry == buf.len) carry = 0 else if (carry > 0 and start > 0) mem.copyForwards(u8, buf[0..carry], buf[start..total]);
+    }
+    if (carry > 0) {
+        const tok = mem.trim(u8, buf[0..carry], " \t\r");
+        if (parseUint(u16, tok)) |p| {
+            used[p >> 3] |= (@as(u8, 1) << @as(u3, @truncate(p)));
+        }
+    }
+}
+
+fn cmdAvailPorts(args: []const []const u8) u8 {
+    var need: usize = 1;
+    var min_port: u32 = 12000;
+    var max_port: u32 = 31999;
+    var used: [8192]u8 = [_]u8{0} ** 8192;
+
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--count") and i + 1 < args.len) {
+            i += 1;
+            need = parseUint(usize, args[i]) orelse 1;
+            if (need == 0) need = 1;
+        } else if (mem.eql(u8, args[i], "--min") and i + 1 < args.len) {
+            i += 1;
+            min_port = parseUint(u32, args[i]) orelse 12000;
+        } else if (mem.eql(u8, args[i], "--max") and i + 1 < args.len) {
+            i += 1;
+            max_port = parseUint(u32, args[i]) orelse 31999;
+        } else if (mem.eql(u8, args[i], "--exclude-file") and i + 1 < args.len) {
+            i += 1;
+            markUsedPortsFromFile(args[i], &used);
+        }
+    }
+    if (min_port < 1 or max_port > 65535 or min_port > max_port) return 1;
+
+    markUsedPortsFromProcNet("/proc/net/tcp", &used);
+    markUsedPortsFromProcNet("/proc/net/tcp6", &used);
+    markUsedPortsFromProcNet("/proc/net/udp", &used);
+    markUsedPortsFromProcNet("/proc/net/udp6", &used);
+    markUsedPortsFromProcNet("/proc/net/raw", &used);
+    markUsedPortsFromProcNet("/proc/net/raw6", &used);
+
+    const range: u32 = max_port - min_port + 1;
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(linux.CLOCK.REALTIME, &ts);
+    const seed: u64 = (@as(u64, @bitCast(@as(i64, ts.sec))) ^ @as(u64, @bitCast(@as(i64, ts.nsec))) ^ (@as(u64, @intCast(linux.getpid())) << 16));
+    const start_off: u32 = @intCast(seed % range);
+
+    var found: usize = 0;
+    var offset: u32 = 0;
+    var out_buf: [16]u8 = undefined;
+    while (offset < range and found < need) : (offset += 1) {
+        const port: u16 = @intCast(min_port + ((start_off + offset) % range));
+        const bit = (@as(u8, 1) << @as(u3, @truncate(port)));
+        if ((used[port >> 3] & bit) == 0) {
+            used[port >> 3] |= bit;
+            const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{port}) catch continue;
+            writeAllFd(1, line);
+            found += 1;
+        }
+    }
+    return if (found == need) 0 else 1;
+}
+
+fn printUsage() void {
+    writeAllFd(
+        1,
+        "Usage: proc-tool <command> [options]\n" ++
+            "Commands:\n" ++
+            "  inodes          List listening socket port+inode pairs\n" ++
+            "  owners          List listening socket port+pid pairs\n" ++
+            "  named-listener  Find PID of named binary listening on port(s)\n" ++
+            "  wait            Wait for process/port readiness with fail-fast\n" ++
+            "  stop            Gracefully stop process(es) by binary name\n" ++
+            "  cleanup-ports   Clean up managed fancyss listeners on port(s)\n" ++
+            "  avail-ports     Allocate free random port(s)\n" ++
+            "  -V, --version   Show version\n",
+    );
+}
+
+pub fn main() u8 {
+    var argv_buf: [128][]const u8 = undefined;
+    var argc: usize = 0;
+    for (std.os.argv) |cstr| {
+        if (argc >= argv_buf.len) break;
+        argv_buf[argc] = mem.sliceTo(cstr, 0);
+        argc += 1;
+    }
+    const args = argv_buf[0..argc];
+    if (args.len < 2) {
+        printUsage();
+        return 1;
+    }
+    const sub = args[1];
+    if (mem.eql(u8, sub, "-V") or mem.eql(u8, sub, "--version")) {
+        writeAllFd(1, version ++ "\n");
+        return 0;
+    }
+    if (mem.eql(u8, sub, "-h") or mem.eql(u8, sub, "--help")) {
+        printUsage();
+        return 0;
+    }
+    const rest = args[2..];
+    if (mem.eql(u8, sub, "inodes")) return cmdInodes(rest);
+    if (mem.eql(u8, sub, "owners")) return cmdOwners(rest);
+    if (mem.eql(u8, sub, "named-listener")) return cmdNamedListener(rest);
+    if (mem.eql(u8, sub, "wait")) return cmdWait(rest);
+    if (mem.eql(u8, sub, "stop")) return cmdStop(rest);
+    if (mem.eql(u8, sub, "cleanup-ports")) return cmdCleanupPorts(rest);
+    if (mem.eql(u8, sub, "avail-ports")) return cmdAvailPorts(rest);
+    printUsage();
+    return 1;
+}
+
+test "parseProcNetTable tcp/udp and local4 wildcard precedence" {
+    const sample_tcp =
+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" ++
+        "   0: 0100007F:5B9F 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12345 1 0\n" ++
+        "   1: 0100007F:5B9F 0100007F:9999 01 00000000:00000000 00:00000000 00000000     0        0 12346 1 0\n";
+    const sample_tcp6 =
+        "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" ++
+        "   0: 00000000000000000000000000000000:5B9F 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 99999 1 0\n" ++
+        "   1: 00000000000000000000000000000000:1EE9 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 88888 1 0\n";
+
+    var ports: PortList = .{};
+    parsePorts("23455|7913", &ports); // 0x5B9F = 23455, 0x1EE9 = 7913
+    var out: [MAX_SOCKETS]SocketEntry = undefined;
+    var len: usize = 0;
+    parseProcNetTable(sample_tcp, true, &ports, .local4, &out, &len);
+    parseProcNetTable(sample_tcp6, true, &ports, .local4, &out, &len);
+    filterLocal4Precedence(&out, &len);
+
+    // 23455 IPv6 wildcard (99999) should be shadowed by IPv4 127.0.0.1 (12345); 7913 wildcard (88888) remains.
+    try std.testing.expectEqual(@as(usize, 2), len);
+    try std.testing.expectEqual(@as(u16, 23455), out[0].port);
+    try std.testing.expectEqual(@as(u64, 12345), out[0].inode);
+    try std.testing.expectEqual(@as(u16, 7913), out[1].port);
+    try std.testing.expectEqual(@as(u64, 88888), out[1].inode);
+}
+
+test "cmdline matching helpers" {
+    const xray_cmd = "/koolshare/bin/xray\x00run\x00-c\x00/koolshare/ss/xray.json\x00";
+    try std.testing.expect(cmdlineHasFlagPair(xray_cmd, "-c", "/koolshare/ss/xray.json"));
+    try std.testing.expect(!cmdlineHasFlagPair(xray_cmd, "-c", "/tmp/other.json"));
+
+    const ipt_cmd = "ipt2socks\x00-p\x0023456\x00-l\x003333\x00-b\x000.0.0.0\x00-B\x00::\x00-n\x0010000\x00-R\x00";
+    const expected = [_][]const u8{ "-p", "23456", "-l", "3333", "-b", "0.0.0.0", "-B", "::", "-n", "10000", "-R" };
+    try std.testing.expect(cmdlineEqualsArgs(ipt_cmd, &expected));
+}
+
+test "parsePorts and markUsedPortLine" {
+    var pl: PortList = .{};
+    parsePorts("53|7913, 23456 3333", &pl);
+    try std.testing.expectEqual(@as(usize, 4), pl.len);
+    try std.testing.expect(pl.contains(53));
+    try std.testing.expect(pl.contains(7913));
+    try std.testing.expect(pl.contains(23456));
+    try std.testing.expect(pl.contains(3333));
+
+    var used: [8192]u8 = [_]u8{0} ** 8192;
+    markUsedPortLine("  0: 00000000:1EE9 00000000:0000 0A 00:00 00:00 00 0 0 100", &used);
+    const bit = (@as(u8, 1) << @as(u3, @truncate(@as(u16, 7913))));
+    try std.testing.expect((used[7913 >> 3] & bit) != 0);
+}

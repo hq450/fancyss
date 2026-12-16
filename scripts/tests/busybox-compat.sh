@@ -37,6 +37,7 @@ if kind == socket.SOCK_STREAM:
 print(s.getsockname()[1], flush=True)
 signal.pause()
 PY
+[ -x /koolshare/bin/proc-tool ] || export FSS_PROC_TOOL="$(ls "$repo"/binaries/proc-tool/proc-tool-v*-linux-x86_64 2>/dev/null | head -n1)"
 . "$KSROOT/scripts/ss_listeners.sh"
 start_socket() {
 	local path="$tmp/$1-$2-$3"

@@ -259,7 +259,7 @@ backup_tar_do(){
 
 	# 4. Binaries (exact full/lite manifest, skipping firmware-builtin symlinks)
 	for _item in anytls-zig chinadns-ng curl-fancyss dns_cache_mgr dnsclient geotool \
-		ipt2socks jq node-tool obfs-local rss-local smartdns sponge status-tool \
+		ipt2socks jq node-tool obfs-local proc-tool rss-local smartdns sponge status-tool \
 		statusctl sub-tool timeout-zig websocketd webtest-tool webtestctl xapi-tool xray
 	do
 		backup_tar_copy_bin "${_item}" "${target_dir}/bin" || {

@@ -1130,90 +1130,88 @@ close_in_five() {
 	exit "${2:-0}"
 }
 
+fss_stop_proc_graceful() {
+	local bin="$1" timeout_ms="${2:-3000}" force_after_ms="${3:-1500}"
+	[ -n "${bin}" ] || return 0
+	/koolshare/bin/proc-tool stop --bin "${bin}" --timeout-ms "${timeout_ms}" --force-after-ms "${force_after_ms}" >/dev/null 2>&1
+}
+
 detect_running_status(){
-	# detect process by binary name and PIDFILE content
-	local BINNAME=$1
-	local PIDFILE=$2
-	local FORCE=$3
-	[ "${ss_basic_noruncheck}" == "1" -a -z "${FORCE}" ] && return
-	local PID1="" PID2=""
-	local i=40
-	if [ -n "${PIDFILE}" ];then
-		while [ "$i" -gt 0 ]; do
-			PID1=$(pidof ${BINNAME} 2>/dev/null)
-			[ -r "${PIDFILE}" ] && read -r PID2 < "${PIDFILE}" 2>/dev/null || PID2=""
-			case " ${PID1} " in
-			*" ${PID2} "*)
-				if [ -n "${PID2}" ]; then
-					echo_date "$1启动成功！pid：${PID2}"
-					return 0
-				fi
-				;;
-			esac
-			i=$((i - 1))
-			if [ "$i" -lt 1 ]; then
-				echo_date "$1进程启动失败！请检查你的配置！"
-				close_in_five flag
-			fi
-			usleep 100000
-		done
-	else
-		while [ "$i" -gt 0 ]; do
-			PID1=$(pidof ${BINNAME} 2>/dev/null)
-			if [ -n "${PID1}" ]; then
-				echo_date "$1启动成功，pid：${PID1}"
-				return 0
-			fi
-			i=$((i - 1))
-			if [ "$i" -lt 1 ]; then
-				echo_date "$1进程启动失败，请检查你的配置！"
-				close_in_five flag
-			fi
-			usleep 100000
-		done
+	# detect process by binary name and optional PIDFILE via /koolshare/bin/proc-tool
+	local BINNAME="$1"
+	local PIDFILE="$2"
+	local FORCE="$3"
+	local watch_pid="${FSS_WAIT_PID:-}"
+	FSS_WAIT_PID=""
+	[ "${ss_basic_noruncheck}" = "1" ] && [ -z "${FORCE}" ] && return 0
+	local pid="" rc=0
+	set -- wait --bin "${BINNAME}" --timeout-ms 10000
+	[ -n "${PIDFILE}" ] && set -- "$@" --pidfile "${PIDFILE}"
+	[ -n "${watch_pid}" ] && set -- "$@" --pid "${watch_pid}"
+	pid=$(/koolshare/bin/proc-tool "$@" 2>/dev/null)
+	rc=$?
+	if [ "${rc}" = "0" ] && [ -n "${pid}" ]; then
+		if [ -n "${PIDFILE}" ]; then
+			echo_date "${BINNAME}启动成功！pid：${pid}"
+		else
+			echo_date "${BINNAME}启动成功，pid：${pid}"
+		fi
+		return 0
 	fi
+	echo_date "${BINNAME}进程启动失败！请检查你的配置！"
+	close_in_five flag
 }
 
 detect_running_status2(){
-	# detect process by binary name and key word
-	local BINNAME=$1
-	local KEY=$2
-	local SLIENT=$3
-	local FORCE=$4
-	[ "${ss_basic_noruncheck}" == "1" -a -z "${FORCE}" ] && return
-	local i=100
-	local DPID=""
-	while [ "$i" -gt 0 ]; do
-		DPID=$(ps -w | awk -v b="${BINNAME}" -v k="${KEY}" 'index($0, b) && index($0, k) && !/awk/ {print $1; exit}')
-		if [ -n "${DPID}" ]; then
-			[ -z "${SLIENT}" ] && echo_date "$1启动成功，pid：${DPID}"
-			return 0
-		fi
-		i=$((i - 1))
-		if [ "$i" -lt 1 ]; then
-			echo_date "$1进程启动失败，请检查你的配置！"
-			close_in_five flag
-		fi
-		usleep 100000
-	done
+	# detect process by binary name and cmdline keyword via /koolshare/bin/proc-tool
+	local BINNAME="$1"
+	local KEY="$2"
+	local SLIENT="$3"
+	local FORCE="$4"
+	local watch_pid="${FSS_WAIT_PID:-}"
+	FSS_WAIT_PID=""
+	[ "${ss_basic_noruncheck}" = "1" ] && [ -z "${FORCE}" ] && return 0
+	local pid="" rc=0
+	set -- wait --bin "${BINNAME}" --match "${KEY}" --timeout-ms 10000
+	[ -n "${watch_pid}" ] && set -- "$@" --pid "${watch_pid}"
+	pid=$(/koolshare/bin/proc-tool "$@" 2>/dev/null)
+	rc=$?
+	if [ "${rc}" = "0" ] && [ -n "${pid}" ]; then
+		[ -z "${SLIENT}" ] && echo_date "${BINNAME}启动成功，pid：${pid}"
+		return 0
+	fi
+	echo_date "${BINNAME}进程启动失败，请检查你的配置！"
+	close_in_five flag
 }
 
 detect_running_status3(){
-	local bin="$1" ports="$2" verbose="$3" force="$4" protocol="${5:-any}" pid port name i=50
+	# detect named binary listening on expected port(s) with fail-fast crash detection
+	local bin="$1" ports="$2" verbose="$3" force="$4" protocol="${5:-any}"
+	local watch_pid="${6:-${FSS_WAIT_PID:-}}"
+	FSS_WAIT_PID=""
 	[ "${ss_basic_noruncheck}" != 1 ] || [ -n "$force" ] || return 0
-	while [ "$i" -gt 0 ]; do
-		pid=$(fss_named_listener "$protocol" "$ports" "$bin") && {
-			[ "$verbose" != 1 ] || echo_date "${bin}启动成功，pid：$pid"
-			return 0
-		}
-		usleep 100000
-		i=$((i-1))
-	done
-	echo_date "$bin 未监听预期端口 $ports，请检查配置及端口占用。"
-	fss_listener_owners "$protocol" "$ports" all | while read -r port pid; do
-		IFS= read -r name 2>/dev/null <"/proc/$pid/comm" || continue
-		echo_date "端口 $port 的监听者：$name（pid $pid）。"
-	done
+	local pid="" rc=0 err_file="/tmp/fss_wait_err.$$" tag="" port="" cpid="" cname=""
+	set -- wait --bin "${bin}" --port "${ports}" --proto "${protocol}" --timeout-ms 5000 --report-conflicts
+	[ -n "${watch_pid}" ] && set -- "$@" --pid "${watch_pid}"
+	pid=$(/koolshare/bin/proc-tool "$@" 2>"${err_file}")
+	rc=$?
+	if [ "${rc}" = "0" ] && [ -n "${pid}" ]; then
+		rm -f "${err_file}" >/dev/null 2>&1
+		[ "$verbose" != 1 ] || echo_date "${bin}启动成功，pid：$pid"
+		return 0
+	fi
+	if [ "${rc}" = "2" ]; then
+		echo_date "$bin 进程在启动阶段异常退出（未监听端口 $ports），请检查配置！"
+	else
+		echo_date "$bin 未监听预期端口 $ports，请检查配置及端口占用。"
+	fi
+	if [ -s "${err_file}" ]; then
+		while read -r tag port cpid cname; do
+			[ "${tag}" = "CONFLICT" ] || continue
+			echo_date "端口 ${port} 的监听者：${cname}（pid ${cpid}）。"
+		done < "${err_file}"
+	fi
+	rm -f "${err_file}" >/dev/null 2>&1
 	close_in_five flag
 	return 1
 }
@@ -1223,77 +1221,18 @@ get_rand_port(){
 }
 
 get_avail_ports(){
-	local need="$1"
-	local tmp_dir=""
-	local used_file="${tmp_dir}/used.txt"
-	local extra_file=""
-	local tmp_seed=""
-	local tmp_try=0
-	local ret=0
-
-	printf '%s' "${need}" | grep -Eq '^[0-9]+$' || need=1
+	local need="$1" extra_file="" n=0
+	case "${need}" in ''|*[!0-9]*) need=1 ;; esac
 	[ "${need}" -gt 0 ] || need=1
-	tmp_seed=$(date +%s 2>/dev/null)
-	[ -n "${tmp_seed}" ] || tmp_seed="0"
-	while [ "${tmp_try}" -lt 128 ]
-	do
-		tmp_dir="/tmp/fss_ports.${tmp_seed}.$$.$tmp_try"
-		if mkdir "${tmp_dir}" 2>/dev/null; then
-			break
-		fi
-		tmp_try=$((tmp_try + 1))
-	done
-	[ -n "${tmp_dir}" ] && [ -d "${tmp_dir}" ] || return 1
-	used_file="${tmp_dir}/used.txt"
-	: > "${used_file}"
-
-	# `-nlp` 只能看到监听端口，测速时大量已建立/TIME_WAIT 的本地端口也会占用 bind。
-	netstat -an 2>/dev/null | awk '
-		/^(tcp|udp|raw)/ {
-			n = split($4, parts, ":")
-			port = parts[n]
-			if (port ~ /^[0-9]+$/) {
-				print port
-			}
-		}
-	' > "${used_file}"
 	shift
-	for extra_file in "$@"
-	do
-		[ -f "${extra_file}" ] || continue
-		cat "${extra_file}" >> "${used_file}"
+	n=$#
+	while [ "$n" -gt 0 ]; do
+		extra_file="$1"
+		shift
+		[ -f "${extra_file}" ] && set -- "$@" --exclude-file "${extra_file}"
+		n=$((n - 1))
 	done
-	awk -v need="${need}" -v seed="${tmp_seed}" '
-		/^[0-9]+$/ {
-			used[$1] = 1
-			next
-		}
-		END {
-			min = 12000
-			max = 31999
-			range = max - min + 1
-			if (need < 1) {
-				need = 1
-			}
-			srand(seed + 0)
-			start = int(rand() * range)
-			count = 0
-			for (offset = 0; offset < range && count < need; offset++) {
-				port = min + ((start + offset) % range)
-				if (!(port in used)) {
-					print port
-					used[port] = 1
-					count++
-				}
-			}
-			if (count < need) {
-				exit 1
-			}
-		}
-	' "${used_file}"
-	ret=$?
-	rm -rf "${tmp_dir}"
-	return "${ret}"
+	/koolshare/bin/proc-tool avail-ports --count "${need}" --min 12000 --max 31999 "$@"
 }
 
 kill_used_port(){
@@ -1303,25 +1242,26 @@ kill_used_port(){
 }
 
 fss_cleanup_listener_ports() {
-	local owners port pid name
-	owners=$(fss_listener_owners any "$1" all) || return 0
-	while read -r port pid; do
-		IFS= read -r name <"/proc/$pid/comm" || continue
-		if [ "${FSS_SKIP_XRAY_PORT_CLEANUP}" = 1 ] && [ "$name" = xray ]; then
-			echo_date "[hot-reload] 端口 $port 由 xray 占用，保留进程 $pid。"
-			continue
-		fi
-		# Recheck ownership immediately before acting on the saved PID.
-		fss_listener_owners any "$port" "$pid" >/dev/null || continue
-		if ! fss_plugin_listener_process "$pid" "$name"; then
-			echo_date "端口 $port 由 $name（pid $pid）占用，保留该进程。"
-			continue
-		fi
-		echo_date "关闭残留的 fancyss 进程 $name（pid $pid），释放端口 $port。"
-		kill -9 "$pid" 2>/dev/null || :
-	done <<-OWNERS
-	$owners
-	OWNERS
+	local action="" port="" pid="" name="" out=""
+	set -- cleanup-ports --ports "$1"
+	[ "${FSS_SKIP_XRAY_PORT_CLEANUP}" = 1 ] && set -- "$@" --skip-xray
+	out=$(/koolshare/bin/proc-tool "$@" 2>/dev/null) || return 0
+	[ -n "${out}" ] || return 0
+	while read -r action port pid name; do
+		case "${action}" in
+		SKIP_XRAY)
+			echo_date "[hot-reload] 端口 ${port} 由 ${name} 占用，保留进程 ${pid}。"
+			;;
+		KEEP_OTHER)
+			echo_date "端口 ${port} 由 ${name}（pid ${pid}）占用，保留该进程。"
+			;;
+		KILLED)
+			echo_date "关闭残留的 fancyss 进程 ${name}（pid ${pid}），释放端口 ${port}。"
+			;;
+		esac
+	done <<-CLEANUP
+	${out}
+	CLEANUP
 }
 
 set_default() {

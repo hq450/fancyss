@@ -2596,6 +2596,7 @@ start_smartdns(){
 
 	echo_date "启动smartdns，使用smartdns配置文件：${smartdns_conf}"
 	run_bg smartdns -c ${smartdns_conf}
+	FSS_WAIT_PID=$!
 	detect_running_status3 "smartdns" "53|7913" "0"
 	echo_date "smartdns启动成功!"
 }
@@ -2624,20 +2625,13 @@ reload_smartdns_cache() {
 		# Cleanly stop SmartDNS so it writes its live in-memory cache to cache_file,
 		# copy to /tmp/smartdns_snapshot.cache, then restart SmartDNS immediately
 		# (keeping cache_file intact since ipsets were NOT flushed).
-		pids=$(pidof smartdns 2>/dev/null || true)
-		if [ -n "${pids}" ]; then
-			kill -TERM ${pids} >/dev/null 2>&1 || true
-			i=0
-			while pidof smartdns >/dev/null 2>&1 && [ "${i}" -lt 60 ]; do
-				usleep 50000 2>/dev/null || sleep 1
-				i=$((i + 1))
-			done
-		fi
+		fss_stop_proc_graceful smartdns 3000 3000
 		if [ -n "${cache_file}" ] && [ -s "${cache_file}" ]; then
 			cp -f "${cache_file}" /tmp/smartdns_snapshot.cache 2>/dev/null || true
 		fi
 		if [ -r "${smartdns_conf}" ]; then
 			run_bg smartdns -c "${smartdns_conf}"
+			FSS_WAIT_PID=$!
 			detect_running_status3 "smartdns" "53|7913" "0" >/dev/null 2>&1
 		fi
 		echo "SMARTDNS_RELOADED"
@@ -2650,15 +2644,7 @@ reload_smartdns_cache() {
 		return 1
 	fi
 
-	pids=$(pidof smartdns 2>/dev/null || true)
-	if [ -n "${pids}" ]; then
-		kill -TERM ${pids} >/dev/null 2>&1 || true
-		i=0
-		while pidof smartdns >/dev/null 2>&1 && [ "${i}" -lt 60 ]; do
-			usleep 50000 2>/dev/null || sleep 1
-			i=$((i + 1))
-		done
-	fi
+	fss_stop_proc_graceful smartdns 3000 3000
 
 	if [ "${op}" = "flush" ] || [ "${SMRT_CACHE_ENABLE}" = "0" ] || [ "${SMRT_CACHE_SIZE}" = "0" ] || [ "${SMRT_CACHE_PERSIST}" != "1" ]; then
 		rm -f /tmp/smartdns_[0-9]*.cache
@@ -2666,6 +2652,7 @@ reload_smartdns_cache() {
 	fi
 
 	run_bg smartdns -c "${smartdns_conf}"
+	FSS_WAIT_PID=$!
 	detect_running_status3 "smartdns" "53|7913" "0" >/dev/null 2>&1
 	# Also clear dnsmasq cache if user ever had custom cache-size
 	local dm_pids=""
@@ -3718,8 +3705,11 @@ start_chinadns_ng(){
 	else
 		env -i PATH=${PATH} chinadns-ng -C /tmp/chinadns_ng.conf >/dev/null 2>&1 &
 	fi
-	
-	detect_running_status chinadns-ng
+	FSS_WAIT_PID=$!
+
+	local _chng_wait_port="7913"
+	[ "${ss_basic_dns_serverx}" = "1" ] && _chng_wait_port="53"
+	detect_running_status3 "chinadns-ng" "${_chng_wait_port}" "1" "" "udp"
 	echo_date "---------------------------------------------------------"
 }
 
@@ -3792,19 +3782,7 @@ reload_chinadns_cache() {
 		fi
 	fi
 
-	pids=$(pidof chinadns-ng 2>/dev/null || true)
-	if [ -n "${pids}" ]; then
-		kill -TERM ${pids} >/dev/null 2>&1 || true
-		i=0
-		while pidof chinadns-ng >/dev/null 2>&1 && [ "${i}" -lt 60 ]; do
-			usleep 50000 2>/dev/null || sleep 1
-			i=$((i + 1))
-		done
-		if pidof chinadns-ng >/dev/null 2>&1; then
-			kill -KILL ${pids} >/dev/null 2>&1 || true
-			usleep 50000 2>/dev/null || sleep 1
-		fi
-	fi
+	fss_stop_proc_graceful chinadns-ng 3500 3000
 
 	if [ "${op}" = "flush" ]; then
 		rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db
@@ -3838,7 +3816,8 @@ reload_chinadns_cache() {
 	fi
 
 	env -i PATH=${PATH} chinadns-ng -C "${conf}" </dev/null >/dev/null 2>&1 &
-	detect_running_status3 "chinadns-ng" "53|7913" "0" >/dev/null 2>&1
+	FSS_WAIT_PID=$!
+	detect_running_status3 "chinadns-ng" "53|7913" "0" "" "udp" >/dev/null 2>&1
 	usleep 120000 2>/dev/null || sleep 1
 	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 	[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
@@ -3852,29 +3831,12 @@ reload_chinadns_cache() {
 }
 
 dns_stop_daemon_graceful() {
-	local _ds_bin="$1" _ds_port="$2" _ds_pids="" _ds_i=0
+	local _ds_bin="$1" _ds_port="$2" _ds_i=0
 	if [ "${_ds_bin}" = "chinadns-ng" ] && [ -d "/koolshare/perp/chinadns-ng" ]; then
 		perpctl d chinadns-ng >/dev/null 2>&1 || true
 		rm -rf /koolshare/perp/chinadns-ng >/dev/null 2>&1 || true
 	fi
-	_ds_pids=$(pidof "${_ds_bin}" 2>/dev/null || true)
-	if [ -n "${_ds_pids}" ]; then
-		kill -TERM ${_ds_pids} >/dev/null 2>&1 || true
-		_ds_i=0
-		while pidof "${_ds_bin}" >/dev/null 2>&1 && [ "${_ds_i}" -lt 60 ]; do
-			usleep 50000 2>/dev/null || sleep 1
-			_ds_i=$((_ds_i + 1))
-		done
-		_ds_pids=$(pidof "${_ds_bin}" 2>/dev/null || true)
-		if [ -n "${_ds_pids}" ]; then
-			kill -KILL ${_ds_pids} >/dev/null 2>&1 || true
-			_ds_i=0
-			while pidof "${_ds_bin}" >/dev/null 2>&1 && [ "${_ds_i}" -lt 20 ]; do
-				usleep 50000 2>/dev/null || sleep 1
-				_ds_i=$((_ds_i + 1))
-			done
-		fi
-	fi
+	fss_stop_proc_graceful "${_ds_bin}" 3500 3000
 	if [ -n "${_ds_port}" ] && type fss_named_listener >/dev/null 2>&1; then
 		_ds_i=0
 		while fss_named_listener udp "${_ds_port}" "${_ds_bin}" >/dev/null 2>&1 && [ "${_ds_i}" -lt 20 ]; do
@@ -3891,29 +3853,15 @@ dns_launch_daemon() {
 	else
 		env -i PATH=${PATH} chinadns-ng -C "${_dl_conf}" </dev/null >/dev/null 2>&1 &
 	fi
+	FSS_WAIT_PID=$!
 }
 
 dns_wait_daemon_ready() {
-	local _dw_bin="$1" _dw_port="$2" _dw_i=0 _dw_seen=0 _dw_pids=""
-	while [ "${_dw_i}" -lt 150 ]; do
-		_dw_pids=$(pidof "${_dw_bin}" 2>/dev/null || true)
-		if [ -n "${_dw_pids}" ]; then
-			_dw_seen=1
-			if type fss_named_listener >/dev/null 2>&1; then
-				if fss_named_listener udp "${_dw_port}" "${_dw_bin}" >/dev/null 2>&1; then
-					return 0
-				fi
-			elif [ "${_dw_i}" -ge 4 ]; then
-				return 0
-			fi
-		elif [ "${_dw_seen}" = "1" ] && [ "${_dw_i}" -ge 6 ]; then
-			# Process started and exited immediately (e.g. bad config)
-			return 1
-		fi
-		usleep 50000 2>/dev/null || sleep 1
-		_dw_i=$((_dw_i + 1))
-	done
-	return 1
+	local _dw_bin="$1" _dw_port="$2" _dw_pid="${FSS_WAIT_PID:-}"
+	FSS_WAIT_PID=""
+	set -- wait --bin "${_dw_bin}" --port "${_dw_port}" --proto udp --timeout-ms 7500
+	[ -n "${_dw_pid}" ] && set -- "$@" --pid "${_dw_pid}"
+	/koolshare/bin/proc-tool "$@" >/dev/null 2>&1
 }
 
 # Same-plan DNS hot-reload for chinadns-ng (plan=1) or smartdns (plan=2).
@@ -5746,11 +5694,12 @@ start_xray_launch() {
 	else
 		run_bg /koolshare/bin/xray run -c /koolshare/ss/xray.json
 	fi
+	FSS_XRAY_LAUNCH_PID=$!
 }
 
 start_xray() {
 	start_xray_launch
-	detect_running_status3 xray 23456 0 force tcp
+	detect_running_status3 xray 23456 0 force tcp "${FSS_XRAY_LAUNCH_PID}"
 }
 
 creat_chain_json() {
@@ -8553,7 +8502,7 @@ apply_ss() {
 	# 开启代理主程序
 	if [ "${ss_basic_mode}" = "7" ]; then
 		if [ "${xray_wait_pending}" = "1" ]; then
-			detect_running_status3 xray 23456 0 force tcp
+			detect_running_status3 xray 23456 0 force tcp "${FSS_XRAY_LAUNCH_PID}"
 		elif [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
 			echo_date "[hot-reload] 检测到 xray 配置未变化，保留当前 xray 进程并复用已有运行时统计。"
 			type fss_shunt_start_protocol_sidecars >/dev/null 2>&1 && fss_shunt_start_protocol_sidecars >/dev/null 2>&1 || true
@@ -8570,7 +8519,7 @@ apply_ss() {
 				start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
 				bootstrap_dns_first="1"
 			fi
-			detect_running_status3 xray 23456 0 force tcp
+			detect_running_status3 xray 23456 0 force tcp "${FSS_XRAY_LAUNCH_PID}"
 		fi
 	else
 		[ "${ss_basic_type}" == "0" ] && start_xray
