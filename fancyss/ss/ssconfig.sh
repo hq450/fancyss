@@ -3332,9 +3332,9 @@ chinadns_append_airport_groups() {
 
 	target_count="$(printf '%s\n' "${targets}" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
 
-	# ChinaDNS-NG supports at most 6 custom groups (node/white/black/router already use up to 4).
-	# When active airport/policy targets exceed 2, consolidate all of them into one lightweight smartdns sidecar.
-	if [ "${target_count}" -gt 2 ]; then
+	# ChinaDNS-NG supports up to 20 custom groups (node/white/black/router/null use up to 5).
+	# Up to 12 airport/policy strategy groups run natively in ChinaDNS-NG; above 12, consolidate into one lightweight smartdns sidecar.
+	if [ "${target_count}" -gt 12 ]; then
 		local sidecar_file="/tmp/smartdns_airport_sidecar_all.conf"
 		cat > "${sidecar_file}" <<-EOF
 			bind 127.0.0.1:${sidecar_port}
@@ -3512,7 +3512,7 @@ chinadns_append_airport_groups() {
 	EOF
 }
 
-	# 机场专属 DNS 域名引导文件并入 group node（均走国内直连上游，避免多占 chinadns-ng 的 6 个自定义组配额）
+	# 机场专属 DNS 域名引导文件并入 group node（均走国内直连上游，节省 chinadns-ng 自定义组配额）
 	local node_dnl_list=""
 	[ -s /tmp/ss_node_domains.txt ] && node_dnl_list="/tmp/ss_node_domains.txt"
 	if [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
