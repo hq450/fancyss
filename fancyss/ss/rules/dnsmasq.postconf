@@ -5,7 +5,9 @@
 # ss_basic_dns_serverx=0，dns query → dnsmasq(53) → chinadns-ng(7913)
 # ss_basic_dns_serverx=1，dns query → dnsmasq(53) → martdns(7913)
 
-source /koolshare/scripts/ss_base.sh
+# Lightweight init: dnsmasq.postconf only needs helper.sh (pc_insert) and dbus.
+source /koolshare/scripts/base.sh
+source helper.sh
 CONFIG=$1
 INDEX=$2
 

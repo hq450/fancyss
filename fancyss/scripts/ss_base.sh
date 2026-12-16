@@ -20,46 +20,29 @@ fss_require_shunt_lib() {
 	FSS_SHUNT_LIB_LOADED=1
 }
 [ "${FSS_BASE_SKIP_SHUNT_SOURCE:-0}" = "1" ] || fss_require_shunt_lib >/dev/null 2>&1 || true
-NEW_PATH=$(echo $PATH|tr ':' '\n'|sed '/opt/d;/mmc/d'|awk '!a[$0]++'|tr '\n' ':'|sed '$ s/:$//')
+NEW_PATH=$(printf '%s\n' "$PATH" | awk -F: '{out=""; for(i=1;i<=NF;i++){if($i!="" && $i !~ /opt|mmc/ && !a[$i]++){out=(out==""?$i:out":"$i)}} print out}')
 export PATH=${NEW_PATH}
 source helper.sh
-eval $(dbus export ss | sed 's/export //' | sed 's/;export /\n/g;' | sed '/ssconf_.*$/d'|sed 's/^/export /' | tr '\n' ';')
+eval "$(dbus export ss | awk '
+	{
+		if (NR == 1) sub(/^export /, "")
+		n = split($0, parts, ";export ")
+		for (i = 1; i <= n; i++) {
+			sub(/;+$/, "", parts[i])
+			if (parts[i] != "" && parts[i] !~ /^ssconf_/) printf "export %s\n", parts[i]
+		}
+	}
+')"
 export FSS_GLOBAL_BASIC_MODE="${ss_basic_mode}"
 AIRPORT_DNS_ACTIVE="0"
 AIRPORT_DNS_CURRENT_MATCHED="0"
 AIRPORT_DNS_AIRPORT_IDENTITY=""
 AIRPORT_DNS_AIRPORT_LABEL=""
 AIRPORT_DNS_PREFERRED_PLAN=""
-unset usb2jffs_time_hour
-unset usb2jffs_week
-unset usb2jffs_title
-unset usb2jffs_day
-unset usb2jffs_rsync
-unset usb2jffs_sync
-unset usb2jffs_inter_day
-unset usb2jffs_inter_pre
-unset usb2jffs_version
-unset usb2jffs_mount_path
-unset usb2jffs_inter_hour
-unset usb2jffs_time_min
-unset usb2jffs_inter_min
-unset usb2jffs_backupfile_name
-unset usb2jffs_backup_file
-unset usb2jffs_mtd_jffs
-unset usb2jffs_warn_2
-unset DEVICENAME
-unset DEVNAME
-unset DEVPATH
-unset DEVTYPE
-unset INTERFACE
-unset PRODUCT
-unset USBPORT
-unset SUBSYSTEM
-unset SEQNUM
-unset MAJOR
-unset MINOR
-unset SHLVL
-unset TERM
+unset usb2jffs_time_hour usb2jffs_week usb2jffs_title usb2jffs_day usb2jffs_rsync usb2jffs_sync \
+	usb2jffs_inter_day usb2jffs_inter_pre usb2jffs_version usb2jffs_mount_path usb2jffs_inter_hour \
+	usb2jffs_time_min usb2jffs_inter_min usb2jffs_backupfile_name usb2jffs_backup_file usb2jffs_mtd_jffs \
+	usb2jffs_warn_2 DEVICENAME DEVNAME DEVPATH DEVTYPE INTERFACE PRODUCT USBPORT SUBSYSTEM SEQNUM MAJOR MINOR SHLVL TERM
 
 . "$KSROOT/scripts/ss_log.sh"
 
@@ -139,6 +122,8 @@ fss_base_load_current_node_env() {
 		export ss_failover_s4_3
 	fi
 	FSS_CURRENT_NODE_ENV_LOADED=1
+	FSS_BASE_NODE_VARS_NORMALIZED=0
+	type fss_normalize_base_node_vars >/dev/null 2>&1 && fss_normalize_base_node_vars
 }
 
 [ "${FSS_BASE_EAGER_NODE_ENV:-1}" = "1" ] && fss_base_load_current_node_env
@@ -564,59 +549,67 @@ prepare_acl_rules() {
 	return 0
 }
 
-if [ "${FSS_BASE_SKIP_ACL_INIT:-0}" != "1" ]; then
-acl_nu=$(get_acl_rule_indexes)
-if [ -n "${acl_nu}" ];then
-	default_mode=$(resolve_acl_default_mode 1)
-else
-	default_mode=$(resolve_acl_default_mode 0)
-fi
-default_udp_flag=$(resolve_acl_udp_flag "$(resolve_acl_default_udp_raw)" "${default_mode}")
-if [ "${default_mode}" != "0" -a "${default_udp_flag}" == "1" ];then
-	mangle=1
-fi
-
-for acl in ${acl_nu}
-do
-	eval acl_mode=\$ss_acl_mode_${acl}
-	eval acl_udp=\$ss_acl_udp_${acl}
-	acl_udp=$(resolve_acl_udp_flag "${acl_udp}" "${acl_mode}")
-	if [ "${acl_mode}" != "0" -a "${acl_udp}" == "1" ];then
-		mangle=1
-		break
-	fi
-done
-
-# naive / ss tls obfs 节点不支持udp
-if [ "${ss_basic_type}" == "6" ] || [ "${ss_basic_type}" == "0" -a "${ss_basic_ss_obfs}" == "tls" ];then
+fss_init_acl_context() {
 	mangle=0
-fi
-
-if [ "${ss_basic_type}" == "6" ];then
-	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ]; then
-		ss_basic_password="${ss_basic_naive_pass}"
+	acl_nu=$(get_acl_rule_indexes)
+	if [ -n "${acl_nu}" ];then
+		default_mode=$(resolve_acl_default_mode 1)
 	else
-		ss_basic_password=$(printf '%s' "${ss_basic_naive_pass}" | base64_decode)
+		default_mode=$(resolve_acl_default_mode 0)
 	fi
-	ss_basic_server=${ss_basic_naive_server}
-elif [ "${ss_basic_type}" == "8" ];then
-	ss_basic_server=${ss_basic_hy2_server}
-elif [ "${ss_basic_type}" == "9" ];then
-	ss_basic_password="${ss_basic_anytls_pass}"
-	ss_basic_server=${ss_basic_anytls_server}
-else
-	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ]; then
-		:
+	default_udp_flag=$(resolve_acl_udp_flag "$(resolve_acl_default_udp_raw)" "${default_mode}")
+	if [ "${default_mode}" != "0" -a "${default_udp_flag}" == "1" ];then
+		mangle=1
+	fi
+
+	for acl in ${acl_nu}
+	do
+		eval acl_mode=\$ss_acl_mode_${acl}
+		eval acl_udp=\$ss_acl_udp_${acl}
+		acl_udp=$(resolve_acl_udp_flag "${acl_udp}" "${acl_mode}")
+		if [ "${acl_mode}" != "0" -a "${acl_udp}" == "1" ];then
+			mangle=1
+			break
+		fi
+	done
+
+	# naive / ss tls obfs 节点不支持udp
+	if [ "${ss_basic_type}" == "6" ] || [ "${ss_basic_type}" == "0" -a "${ss_basic_ss_obfs}" == "tls" ];then
+		mangle=0
+	fi
+}
+
+fss_normalize_base_node_vars() {
+	[ -z "${ss_basic_furl}" ] && ss_basic_furl="$(get_fancyss_default_furl)"
+	[ -z "${ss_basic_curl}" ] && ss_basic_curl="$(get_fancyss_default_curl)"
+	[ "${FSS_BASE_NODE_VARS_NORMALIZED:-0}" = "1" ] && return 0
+	[ "${FSS_CURRENT_NODE_ENV_LOADED:-0}" = "1" ] || [ -n "${ss_basic_type}" ] || return 0
+	if [ "${ss_basic_type}" == "6" ];then
+		if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ]; then
+			ss_basic_password="${ss_basic_naive_pass}"
+		else
+			ss_basic_password=$(printf '%s' "${ss_basic_naive_pass}" | base64_decode)
+		fi
+		ss_basic_server=${ss_basic_naive_server}
+	elif [ "${ss_basic_type}" == "8" ];then
+		ss_basic_server=${ss_basic_hy2_server}
+	elif [ "${ss_basic_type}" == "9" ];then
+		ss_basic_password="${ss_basic_anytls_pass}"
+		ss_basic_server=${ss_basic_anytls_server}
 	else
-		ss_basic_password=$(echo ${ss_basic_password} | base64_decode)
+		if [ "$(fss_detect_storage_schema 2>/dev/null)" != "2" ]; then
+			ss_basic_password=$(echo ${ss_basic_password} | base64_decode)
+		fi
 	fi
-fi
 
-ss_basic_server_orig=${ss_basic_server}
+	ss_basic_server_orig=${ss_basic_server}
+	FSS_BASE_NODE_VARS_NORMALIZED=1
+}
 
-[ -z "$(dbus get ss_basic_furl)" ] && ss_basic_furl="$(get_fancyss_default_furl)"
-[ -z "$(dbus get ss_basic_curl)" ] && ss_basic_curl="$(get_fancyss_default_curl)"
+if [ "${FSS_BASE_SKIP_ACL_INIT:-0}" != "1" ]; then
+	fss_init_acl_context
 fi
+fss_normalize_base_node_vars
 
 #----------------------------
 number_test(){
@@ -976,13 +969,28 @@ fss_build_tuic_runtime_json(){
 	'
 }
 
-run_loud(){
-	echo_date "$@"
-	"$@"
-}
-
 run_bg(){
 	env -i PATH=${PATH} "$@" >/dev/null 2>&1 &
+}
+
+fss_dbus_set_if_diff() {
+	local key="$1" val="$2" cur=""
+	eval "cur=\${${key}:-}"
+	if [ "${cur}" != "${val}" ]; then
+		eval "${key}=\$val"
+		dbus set "${key}=${val}"
+	fi
+}
+
+fss_set_tfo() {
+	local enable="$1" desc="${2:-}"
+	[ "${LINUX_VER}" != "26" ] || return 0
+	if [ "${enable}" = "1" ]; then
+		[ -n "${desc}" ] && echo_date "${desc}"
+		echo 3 >/proc/sys/net/ipv4/tcp_fastopen
+	else
+		echo 1 >/proc/sys/net/ipv4/tcp_fastopen
+	fi
 }
 
 __timeout_run() {
@@ -1004,66 +1012,82 @@ run5(){
 	__timeout_run 5 "$@"
 }
 
-run2(){
-	__timeout_run 2 "$@"
+# Pure-shell IPv4 validation (0 forks) + POSIX-safe IPv6 validation (no PCRE \d/\s).
+# Returns: 0 = IPv4, 1 = IPv6, 2 = invalid.
+fss_valid_ip46() {
+	local raw="$1" o1="" o2="" o3="" o4="" extra=""
+	[ -n "${raw}" ] || return 2
+	case "${raw}" in
+	*.*.*.*)
+		case "${raw}" in
+		*[!0-9.]*|.*|*.|*..*) ;;
+		*)
+			IFS='.' read -r o1 o2 o3 o4 extra <<-EOF
+			${raw}
+			EOF
+			if [ -z "${extra}" ] && [ -n "${o1}" ] && [ -n "${o2}" ] && [ -n "${o3}" ] && [ -n "${o4}" ] &&
+			   [ "${o1}" -le 255 ] 2>/dev/null && [ "${o2}" -le 255 ] 2>/dev/null &&
+			   [ "${o3}" -le 255 ] 2>/dev/null && [ "${o4}" -le 255 ] 2>/dev/null; then
+				return 0
+			fi
+			;;
+		esac
+		;;
+	esac
+	case "${raw}" in
+	*:*)
+		local addr="${raw%%\%*}"
+		printf '%s\n' "${addr}" | awk '
+			function v4(s, a, i) {
+				if (split(s, a, ".") != 4) return 0
+				for (i = 1; i <= 4; i++) if (a[i] !~ /^[0-9]+$/ || length(a[i]) > 3 || a[i]+0 > 255) return 0
+				return 1
+			}
+			{
+				s = $0
+				if (s ~ /[^0-9A-Fa-f:.]/ || s ~ /:::/ || s ~ /::.*::/ || s ~ /^:[^:]/ || s ~ /[^:]:$/) exit 1
+				shortened = (s ~ /::/)
+				if (!shortened && (s ~ /^:/ || s ~ /:$/)) exit 1
+				has_v4 = (index(s, ".") > 0)
+				if (has_v4) {
+					n = split(s, p, ":")
+					if (!v4(p[n])) exit 1
+					sub(/:[^:]+$/, "", s)
+					if (s == "") exit 1
+					s = s ":0:0"
+				}
+				n = split(s, a, ":")
+				for (i = 1; i <= n; i++) if (a[i] != "" && (length(a[i]) > 4 || a[i] !~ /^[0-9A-Fa-f]+$/)) exit 1
+				gsub(/::/, " ", s); gsub(/:/, " ", s)
+				cnt = split(s, b, " ")
+				if (shortened ? (cnt < 8) : (cnt == 8)) exit 0
+				exit 1
+			}
+		' && return 1
+		;;
+	esac
+	return 2
 }
 
 __valid_ip() {
-	# 验证是否为ipv4或者ipv6地址，是则正确返回，不是返回空值
-	local format_4=$(echo "$1" | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}$")
-	local format_6=$(echo "$1" | grep -Eo '^\s*((([0-9A-Fa-f]{1,4}:){7}([0-9A-Fa-f]{1,4}|:))|(([0-9A-Fa-f]{1,4}:){6}(:[0-9A-Fa-f]{1,4}|((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){5}(((:[0-9A-Fa-f]{1,4}){1,2})|:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){4}(((:[0-9A-Fa-f]{1,4}){1,3})|((:[0-9A-Fa-f]{1,4})?:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){3}(((:[0-9A-Fa-f]{1,4}){1,4})|((:[0-9A-Fa-f]{1,4}){0,2}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){2}(((:[0-9A-Fa-f]{1,4}){1,5})|((:[0-9A-Fa-f]{1,4}){0,3}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){1}(((:[0-9A-Fa-f]{1,4}){1,6})|((:[0-9A-Fa-f]{1,4}){0,4}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(:(((:[0-9A-Fa-f]{1,4}){1,7})|((:[0-9A-Fa-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(%.+)?\s*')
-	if [ -n "${format_4}" -a -z "${format_6}" ]; then
-		echo "${format_4}"
+	fss_valid_ip46 "$1"
+	local rc=$?
+	if [ "${rc}" = "0" ] || [ "${rc}" = "1" ]; then
+		echo "$1"
 		return 0
-	elif [ -z "${format_4}" -a -n "${format_6}" ]; then
-		echo "$format_6"
-		return 0
-	else
-		echo ""
-		return 1
 	fi
+	echo ""
+	return 1
 }
 
 __valid_ip_silent() {
-	# 验证是否为ipv4或者ipv6地址，是则正确返回，不是返回空值
-	local format_4=$(echo "$1" | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}$")
-	local format_6=$(echo "$1" | grep -Eo '^\s*((([0-9A-Fa-f]{1,4}:){7}([0-9A-Fa-f]{1,4}|:))|(([0-9A-Fa-f]{1,4}:){6}(:[0-9A-Fa-f]{1,4}|((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){5}(((:[0-9A-Fa-f]{1,4}){1,2})|:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){4}(((:[0-9A-Fa-f]{1,4}){1,3})|((:[0-9A-Fa-f]{1,4})?:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){3}(((:[0-9A-Fa-f]{1,4}){1,4})|((:[0-9A-Fa-f]{1,4}){0,2}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){2}(((:[0-9A-Fa-f]{1,4}){1,5})|((:[0-9A-Fa-f]{1,4}){0,3}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){1}(((:[0-9A-Fa-f]{1,4}){1,6})|((:[0-9A-Fa-f]{1,4}){0,4}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(:(((:[0-9A-Fa-f]{1,4}){1,7})|((:[0-9A-Fa-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(%.+)?\s*')
-	if [ -n "${format_4}" -a -z "${format_6}" ]; then
-		return 0
-	elif [ -z "${format_4}" -a -n "${format_6}" ]; then
-		return 0
-	else
-		return 1
-	fi
+	fss_valid_ip46 "$1"
+	local rc=$?
+	[ "${rc}" = "0" ] || [ "${rc}" = "1" ]
 }
 
 __valid_ip46() {
-	# 验证是否为ipv4或者ipv6地址，ipv4返回0，ipv6返回1
-	local format_4=$(echo "$1" | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}$")
-	local format_6=$(echo "$1" | grep -Eo '^\s*((([0-9A-Fa-f]{1,4}:){7}([0-9A-Fa-f]{1,4}|:))|(([0-9A-Fa-f]{1,4}:){6}(:[0-9A-Fa-f]{1,4}|((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){5}(((:[0-9A-Fa-f]{1,4}){1,2})|:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){4}(((:[0-9A-Fa-f]{1,4}){1,3})|((:[0-9A-Fa-f]{1,4})?:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){3}(((:[0-9A-Fa-f]{1,4}){1,4})|((:[0-9A-Fa-f]{1,4}){0,2}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){2}(((:[0-9A-Fa-f]{1,4}){1,5})|((:[0-9A-Fa-f]{1,4}){0,3}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){1}(((:[0-9A-Fa-f]{1,4}){1,6})|((:[0-9A-Fa-f]{1,4}){0,4}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(:(((:[0-9A-Fa-f]{1,4}){1,7})|((:[0-9A-Fa-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(%.+)?\s*')
-	if [ -n "${format_4}" -a -z "${format_6}" ]; then
-		return 0
-	elif [ -z "${format_4}" -a -n "${format_6}" ]; then
-		return 1
-	else
-		return 2
-	fi
-}
-
-__valid_port() {
-	local port=$1
-	if [ $(number_test ${port}) != "0" ];then
-		echo ""
-		return 1
-	fi
-
-	if [ ${port} -gt "1" -a ${port} -lt "65535" ];then
-		echo "${port}"
-		return 0
-	else
-		echo ""
-		return 1
-	fi
+	fss_valid_ip46 "$1"
 }
 
 close_in_five() {
@@ -1112,34 +1136,41 @@ detect_running_status(){
 	local PIDFILE=$2
 	local FORCE=$3
 	[ "${ss_basic_noruncheck}" == "1" -a -z "${FORCE}" ] && return
-	local PID1
-	local PID2
+	local PID1="" PID2=""
 	local i=40
 	if [ -n "${PIDFILE}" ];then
-		until [ -n "${PID1}" -a -n "${PID2}" -a -n $(echo ${PID1} | grep -Eow ${PID2} 2>/dev/null) ]; do
-			usleep 250000
-			i=$(($i - 1))
-			PID1=$(pidof ${BINNAME})
-			PID2=$(cat ${PIDFILE})
+		while [ "$i" -gt 0 ]; do
+			PID1=$(pidof ${BINNAME} 2>/dev/null)
+			[ -r "${PIDFILE}" ] && read -r PID2 < "${PIDFILE}" 2>/dev/null || PID2=""
+			case " ${PID1} " in
+			*" ${PID2} "*)
+				if [ -n "${PID2}" ]; then
+					echo_date "$1启动成功！pid：${PID2}"
+					return 0
+				fi
+				;;
+			esac
+			i=$((i - 1))
 			if [ "$i" -lt 1 ]; then
 				echo_date "$1进程启动失败！请检查你的配置！"
-				#return 1
 				close_in_five flag
 			fi
+			usleep 100000
 		done
-		echo_date "$1启动成功！pid：${PID2}"
 	else
-		until [ -n "${PID1}" ]; do
-			usleep 250000
-			i=$(($i - 1))
-			PID1=$(pidof ${BINNAME})
+		while [ "$i" -gt 0 ]; do
+			PID1=$(pidof ${BINNAME} 2>/dev/null)
+			if [ -n "${PID1}" ]; then
+				echo_date "$1启动成功，pid：${PID1}"
+				return 0
+			fi
+			i=$((i - 1))
 			if [ "$i" -lt 1 ]; then
 				echo_date "$1进程启动失败，请检查你的配置！"
-				#return 1
 				close_in_five flag
 			fi
+			usleep 100000
 		done
-		echo_date "$1启动成功，pid：${PID1}"
 	fi
 }
 
@@ -1151,21 +1182,20 @@ detect_running_status2(){
 	local FORCE=$4
 	[ "${ss_basic_noruncheck}" == "1" -a -z "${FORCE}" ] && return
 	local i=100
-	local DPID
- 	until [ -n "${DPID}" ]; do
- 		# wait for 0.1s
-		usleep 100000
-		i=$(($i - 1))
-		DPID=$(ps -w | grep "${BINNAME}" | grep -v "grep" | grep "${KEY}" | awk '{print $1}')
+	local DPID=""
+	while [ "$i" -gt 0 ]; do
+		DPID=$(ps -w | awk -v b="${BINNAME}" -v k="${KEY}" 'index($0, b) && index($0, k) && !/awk/ {print $1; exit}')
+		if [ -n "${DPID}" ]; then
+			[ -z "${SLIENT}" ] && echo_date "$1启动成功，pid：${DPID}"
+			return 0
+		fi
+		i=$((i - 1))
 		if [ "$i" -lt 1 ]; then
 			echo_date "$1进程启动失败，请检查你的配置！"
-			#return 1
 			close_in_five flag
 		fi
+		usleep 100000
 	done
-	if [ -z "${SLIENT}" ];then
-		echo_date "$1启动成功，pid：${DPID}"
-	fi
 }
 
 detect_running_status3(){

@@ -4,8 +4,9 @@
 
 FSS_BASE_EAGER_NODE_ENV=0
 FSS_BASE_SKIP_SHUNT_SOURCE=1
+FSS_BASE_SKIP_ACL_INIT=1
 source /koolshare/scripts/ss_base.sh
-unset FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_SHUNT_SOURCE
+unset FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_SHUNT_SOURCE FSS_BASE_SKIP_ACL_INIT
 . /koolshare/scripts/ss_failover.sh
 
 LOGFILE_F=/tmp/upload/ssf_status.txt

@@ -16,7 +16,9 @@ unset FSS_ADMIN_RPC
 
 FSS_BASE_SKIP_SHUNT_SOURCE=1
 FSS_BASE_EAGER_NODE_ENV=0
+FSS_BASE_SKIP_ACL_INIT=1
 source /koolshare/scripts/ss_base.sh
+unset FSS_BASE_SKIP_SHUNT_SOURCE FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_ACL_INIT
 source /koolshare/scripts/ss_webtest_gen.sh
 LOGTIME1=⌚$(TZ=UTC-8 date -R "+%H:%M:%S")
 TMP2=/tmp/fancyss_webtest

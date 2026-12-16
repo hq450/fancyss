@@ -2,6 +2,9 @@ fancyss Changelog
 
 3.6.9（20261216）
 
+  启动性能与核心脚本优化
+   - perf	Phase 1 主脚本轻量化与启动提速：优化 `ss_base.sh` 环境变量导出与顶层 ACL 惰性初始化（消除非 ACL 脚本误加载分流库，实测脚本加载提速 2~4.5 倍），精简 `dnsmasq.postconf` 依赖；重构 `add_white_black` 静态名单为单次 `ipset -R` 批量写入；重启插件时在基础规则未变化前提下自动复用内核已有 `chnroute`/`chnroute6` 集合（弱机 RT-AC88U 单次重启直省约 9 秒）；合并 `prepare_system` NVRAM 写入为至多一次 `nvram commit`；消除 6 处 1.1MB `Module_shadowsocks.asp` 全文扫描并清理 15 个无引用死函数；同步修复 `kill_process` 误用 `killall` 杀 `haveged` PID、IPv4/IPv6 校验非标准正则与退出码判断等 6 处潜在缺陷。
+
 3.6.8（20261216）
 
   订阅性能、兼容与安全
