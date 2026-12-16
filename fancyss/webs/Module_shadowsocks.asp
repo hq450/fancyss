@@ -528,52 +528,59 @@ body .submgr-editor-layer .layui-layer-btn .layui-layer-btn2{background:rgba(255
 .acl-match-badge.is-ip_mac{background:rgba(251,191,36,0.18);color:#fcd34d;border:1px solid rgba(251,191,36,0.42);}
 .acl-default-cell{display:flex;align-items:center;justify-content:center;gap:6px;padding:3px 4px;font-size:12px;font-weight:600;}
 .acl-default-tag{display:inline-flex;align-items:center;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:600;background:rgba(148,163,184,0.14);border:1px solid rgba(148,163,184,0.28);color:#cbd5e1;}
-body .acl-editor-layer{background:#0f1722 !important;border:1px solid rgba(59,130,246,0.38) !important;border-radius:8px !important;overflow:hidden !important;box-shadow:0 22px 54px rgba(0,0,0,0.62) !important;}
-body .acl-editor-layer .layui-layer-title{height:38px !important;line-height:38px !important;font-size:13.5px !important;font-weight:700 !important;padding:0 42px 0 16px !important;background:rgba(56,189,248,0.10) !important;border-bottom:1px solid rgba(100,148,196,0.24) !important;color:#f8fafc !important;}
+body .acl-editor-layer{border:1px solid rgba(59,130,246,0.34) !important;max-width:calc(100vw - 24px) !important;}
+body .acl-editor-layer .layui-layer-title{height:38px !important;line-height:38px !important;font-size:13.5px !important;padding:0 42px 0 16px !important;}
 body .acl-editor-layer .layui-layer-setwin{top:11px !important;}
-body .acl-editor-layer .layui-layer-content{box-sizing:border-box;max-height:calc(88vh - 94px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
+body .acl-editor-layer .layui-layer-content{box-sizing:border-box;max-height:calc(92vh - 88px);overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.34) transparent;}
 body .acl-editor-layer .layui-layer-content::-webkit-scrollbar,
 body .acl-editor-layer .acl-online-list::-webkit-scrollbar{width:6px;height:6px;}
+body .acl-editor-layer .layui-layer-content::-webkit-scrollbar-track,
+body .acl-editor-layer .acl-online-list::-webkit-scrollbar-track{background:transparent;}
 body .acl-editor-layer .layui-layer-content::-webkit-scrollbar-thumb,
 body .acl-editor-layer .acl-online-list::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.34);border-radius:999px;}
-.acl-ed-body{padding:11px 15px 4px;font-size:12px;color:#e2e8f0;box-sizing:border-box;}
-.acl-ed-sec{padding:9px 11px;border-radius:6px;background:rgba(15,23,36,0.62);border:1px solid rgba(100,148,196,0.26);margin-bottom:9px;}
+.acl-ed-body{padding:12px 16px 4px;font-size:12px;color:#e2e8f0;box-sizing:border-box;}
+.acl-ed-sec{padding:11px 14px;border-radius:8px;background:rgba(15,23,36,0.62);border:1px solid rgba(100,148,196,0.22);margin-bottom:10px;}
 .acl-ed-sec:last-child{margin-bottom:4px;}
-.acl-ed-sec-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:#7dd3fc;margin-bottom:7px;}
+.acl-ed-sec-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:9px;}
+.acl-ed-sec-title{font-size:12.5px;font-weight:700;color:#f1f5f9;}
 .acl-ed-sec-sub{font-size:11px;font-weight:400;color:#94a3b8;}
-.acl-seg-wrap{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
-.acl-seg{display:inline-flex;background:rgba(0,0,0,0.38);border:1px solid rgba(100,148,196,0.32);border-radius:6px;padding:2px;gap:2px;}
-.acl-seg-btn{padding:4px 11px;border:none;border-radius:4px;background:transparent;color:#94a3b8;font-size:11.5px;font-weight:600;cursor:pointer;transition:background .15s ease,color .15s ease;}
-.acl-seg-btn:hover{color:#e2e8f0;}
-.acl-seg-btn.active{background:linear-gradient(135deg,#2563eb,#38bdf8);color:#fff;box-shadow:0 2px 8px rgba(37,99,235,0.28);}
-.acl-online-box{margin-top:8px;padding-top:7px;border-top:1px dashed rgba(148,163,184,0.18);}
-.acl-online-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;font-size:11px;color:#94a3b8;}
-.acl-online-filter{width:140px;height:22px;padding:0 7px;border-radius:4px !important;border:1px solid rgba(56,130,210,0.38);background:rgba(0,0,0,0.34);color:#f1f5f9;font-size:11px;box-sizing:border-box;}
-.acl-online-filter:focus{outline:none !important;border-color:#38bdf8 !important;}
-.acl-online-list{display:flex;flex-wrap:wrap;gap:5px;max-height:74px;overflow-y:auto;padding:1px 0;}
-.acl-online-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 7px;border-radius:4px;border:1px solid rgba(100,148,196,0.28);background:rgba(255,255,255,0.04);color:#e2e8f0;font-size:11px;cursor:pointer;max-width:100%;transition:border-color .15s ease,background .15s ease;}
-.acl-online-chip:hover{border-color:#38bdf8;background:rgba(56,189,248,0.14);color:#fff;}
-.acl-online-chip.is-offline{opacity:.68;}
-.acl-online-chip-ip{color:#94a3b8;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;font-size:10.5px;}
-.acl-ed-row{display:flex;align-items:center;gap:8px;margin-top:8px;}
-.acl-ed-label{width:64px;flex:0 0 64px;font-size:11.5px;color:#cbd5e1;white-space:nowrap;}
+.acl-seg{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;}
+.acl-seg-btn{height:26px;padding:0 11px;border-radius:5px;border:1px solid rgba(148,163,184,0.22);background:rgba(255,255,255,0.04);color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;transition:all .14s ease;}
+.acl-seg-btn:hover{background:rgba(255,255,255,0.09);color:#fff;}
+.acl-seg-btn.active{background:linear-gradient(135deg,#2563eb,#38bdf8);border-color:rgba(56,189,248,0.52);color:#fff;box-shadow:0 3px 10px rgba(37,99,235,0.24);}
+.acl-ed-grid3{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:10px;align-items:end;}
+.acl-ed-field{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.acl-ed-label{font-size:11.5px;color:#cbd5e1;white-space:nowrap;line-height:1.3;}
 .acl-ed-req{color:#f87171;margin-left:2px;}
-.acl-ed-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
-.acl-ed-input,.acl-ed-select{flex:1;min-width:0;width:100%;height:28px;padding:0 8px;border-radius:5px !important;border:1px solid rgba(56,130,210,0.42);background:rgba(0,0,0,0.36);color:#f8fafc;font-size:12px;box-sizing:border-box;}
+.acl-ed-input,.acl-ed-select{width:100%;min-width:0;height:28px;padding:0 8px;border-radius:5px !important;border:1px solid rgba(56,130,210,0.42);background:rgba(0,0,0,0.34);color:#f8fafc;font-size:12px;box-sizing:border-box;}
 .acl-ed-input.is-mono{font-family:Menlo,Monaco,Consolas,"Courier New",monospace;}
-.acl-ed-input:focus,.acl-ed-select:focus{outline:none !important;border-color:#38bdf8 !important;background:rgba(0,0,0,0.48) !important;box-shadow:0 0 0 2px rgba(56,189,248,0.18) !important;}
+.acl-ed-input:focus,.acl-ed-select:focus{outline:none !important;border-color:#38bdf8 !important;background:rgba(0,0,0,0.46) !important;box-shadow:0 0 0 2px rgba(56,189,248,0.18) !important;}
 .acl-ed-input:disabled,.acl-ed-select:disabled{opacity:.48;cursor:not-allowed;}
 .acl-ed-select option{background:#111827;color:#f8fafc;}
-.acl-ed-hint{margin-top:8px;padding:7px 9px;border-radius:5px;background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.30);color:#bae6fd;font-size:11px;line-height:1.52;}
-.acl-ed-checks{display:flex;align-items:center;gap:18px;flex-wrap:wrap;min-height:26px;}
-.acl-ed-check-label{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#e2e8f0;cursor:pointer;margin:0;}
+.acl-online-box{margin-top:10px;padding-top:9px;border-top:1px solid rgba(148,163,184,0.14);}
+.acl-online-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;font-size:11.5px;color:#cbd5e1;}
+.acl-online-filter{width:190px;height:24px;padding:0 8px;border-radius:5px !important;border:1px solid rgba(56,130,210,0.42);background:rgba(0,0,0,0.34);color:#f8fafc;font-size:11.5px;box-sizing:border-box;}
+.acl-online-filter:focus{outline:none !important;border-color:#38bdf8 !important;background:rgba(0,0,0,0.46) !important;box-shadow:0 0 0 2px rgba(56,189,248,0.18) !important;}
+.acl-online-list{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;min-height:124px;max-height:142px;overflow-y:auto;padding:8px 9px;border-radius:6px;background:rgba(0,0,0,0.24);border:1px solid rgba(148,163,184,0.16);box-sizing:border-box;}
+.acl-online-chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;border:1px solid rgba(56,189,248,0.28);background:rgba(56,189,248,0.10);color:#bae6fd;font-size:11px;cursor:pointer;max-width:100%;transition:all .14s ease;}
+.acl-online-chip:hover{background:rgba(56,189,248,0.22);border-color:rgba(56,189,248,0.52);color:#fff;}
+.acl-online-chip.is-offline{opacity:.58;}
+.acl-online-chip-ip{opacity:.82;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;font-size:10.5px;}
+.acl-ed-hint{margin-top:9px;padding:7px 10px;border-radius:6px;background:rgba(0,0,0,0.24);border:1px solid rgba(148,163,184,0.16);color:#94a3b8;font-size:11px;line-height:1.52;}
+.acl-ed-hint b{color:#e2e8f0;}
+.acl-ed-hint code{padding:0 4px;border-radius:3px;background:rgba(255,255,255,0.08);color:#e2e8f0;font-family:Menlo,Monaco,Consolas,"Courier New",monospace;}
+.acl-ed-policy-row{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;}
+.acl-ed-policy-mode{flex:1 1 170px;min-width:155px;}
+.acl-ed-policy-port{flex:1 1 185px;min-width:165px;}
+.acl-ed-policy-flags{flex:1 1 210px;display:flex;align-items:center;gap:16px;min-height:28px;padding-bottom:1px;flex-wrap:wrap;}
+.acl-ed-check-label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#e2e8f0;cursor:pointer;margin:0;white-space:nowrap;}
 body .acl-editor-layer input[type='checkbox']{accent-color:#38bdf8;}
-body .acl-editor-layer .layui-layer-btn{padding:6px 15px 13px !important;text-align:center !important;}
+body .acl-editor-layer .layui-layer-btn{padding:6px 16px 12px !important;text-align:center !important;}
 body .acl-editor-layer .layui-layer-btn a{height:29px !important;line-height:29px !important;padding:0 16px !important;font-size:12px !important;border-radius:5px !important;}
-body .acl-editor-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border-color:rgba(56,189,248,0.54) !important;color:#fff !important;font-weight:700 !important;}
+body .acl-editor-layer .layui-layer-btn .layui-layer-btn0{background:linear-gradient(135deg,#2563eb,#38bdf8) !important;border-color:rgba(56,189,248,0.5) !important;color:#fff !important;font-weight:700 !important;}
 body .acl-editor-layer .layui-layer-btn .layui-layer-btn1{background:rgba(255,255,255,0.06) !important;border-color:rgba(255,255,255,0.16) !important;color:#cbd5e1 !important;}
-@media (max-width:600px){
-	.acl-ed-grid2{grid-template-columns:1fr;}
+@media (max-width:680px){
+	.acl-ed-grid3{grid-template-columns:1fr;}
 	.acl-toolbar{flex-direction:column;align-items:stretch;}
 	.acl-add-btn{justify-content:center;}
 }
@@ -1140,26 +1147,16 @@ body[skin="ROG"] .acl-client-edit-ico {
 	color: #fca5a5;
 }
 body[skin="ROG"] .acl-editor-layer {
-	background: #14090b !important;
-	border-color: rgba(255,70,70,0.40) !important;
-}
-body[skin="ROG"] .acl-editor-layer .layui-layer-title {
-	background: rgba(255,70,70,0.12) !important;
-	border-bottom-color: rgba(255,70,70,0.26) !important;
+	border-color: rgba(255,70,70,0.36) !important;
 }
 body[skin="ROG"] .acl-ed-sec {
-	background: rgba(34,10,14,0.68);
-	border-color: rgba(255,70,70,0.28);
-}
-body[skin="ROG"] .acl-ed-sec-title {
-	color: #fca5a5;
-}
-body[skin="ROG"] .acl-seg {
-	border-color: rgba(255,70,70,0.32);
+	background: rgba(34,10,14,0.72);
+	border-color: rgba(255,70,70,0.26);
 }
 body[skin="ROG"] .acl-seg-btn.active {
 	background: linear-gradient(135deg,#dc2626,#ff5757);
-	box-shadow: 0 2px 8px rgba(220,38,38,0.30);
+	border-color: rgba(255,96,96,0.58);
+	box-shadow: 0 4px 12px rgba(220,38,38,0.28);
 }
 body[skin="ROG"] .acl-online-filter,
 body[skin="ROG"] .acl-ed-input,
@@ -1173,16 +1170,14 @@ body[skin="ROG"] .acl-ed-select:focus {
 	box-shadow: 0 0 0 2px rgba(255,87,87,0.18) !important;
 }
 body[skin="ROG"] .acl-online-chip {
-	border-color: rgba(255,70,70,0.26);
+	border-color: rgba(255,90,90,0.34);
+	background: rgba(255,70,70,0.12);
+	color: #ffc2c2;
 }
 body[skin="ROG"] .acl-online-chip:hover {
-	border-color: #ff5757;
-	background: rgba(255,70,70,0.16);
-}
-body[skin="ROG"] .acl-ed-hint {
-	background: rgba(255,70,70,0.11);
-	border-color: rgba(255,70,70,0.32);
-	color: #fecaca;
+	border-color: rgba(255,110,110,0.56);
+	background: rgba(255,70,70,0.24);
+	color: #fff;
 }
 body[skin="ROG"] .acl-editor-layer input[type='checkbox'] {
 	accent-color: #ff5757;
@@ -1457,26 +1452,16 @@ body[skin="TUF"] .acl-client-edit-ico {
 	color: #fdba74;
 }
 body[skin="TUF"] .acl-editor-layer {
-	background: #140e09 !important;
-	border-color: rgba(251,146,60,0.40) !important;
-}
-body[skin="TUF"] .acl-editor-layer .layui-layer-title {
-	background: rgba(251,146,60,0.12) !important;
-	border-bottom-color: rgba(251,146,60,0.26) !important;
+	border-color: rgba(251,146,60,0.36) !important;
 }
 body[skin="TUF"] .acl-ed-sec {
-	background: rgba(34,22,12,0.70);
-	border-color: rgba(251,146,60,0.28);
-}
-body[skin="TUF"] .acl-ed-sec-title {
-	color: #fdba74;
-}
-body[skin="TUF"] .acl-seg {
-	border-color: rgba(251,146,60,0.32);
+	background: rgba(34,22,12,0.72);
+	border-color: rgba(251,146,60,0.26);
 }
 body[skin="TUF"] .acl-seg-btn.active {
 	background: linear-gradient(135deg,#ea580c,#fb923c);
-	box-shadow: 0 2px 8px rgba(234,88,12,0.30);
+	border-color: rgba(251,146,60,0.58);
+	box-shadow: 0 4px 12px rgba(234,88,12,0.28);
 }
 body[skin="TUF"] .acl-online-filter,
 body[skin="TUF"] .acl-ed-input,
@@ -1490,16 +1475,14 @@ body[skin="TUF"] .acl-ed-select:focus {
 	box-shadow: 0 0 0 2px rgba(251,146,60,0.18) !important;
 }
 body[skin="TUF"] .acl-online-chip {
-	border-color: rgba(251,146,60,0.26);
+	border-color: rgba(251,146,60,0.34);
+	background: rgba(251,146,60,0.12);
+	color: #fed7aa;
 }
 body[skin="TUF"] .acl-online-chip:hover {
-	border-color: #fb923c;
-	background: rgba(251,146,60,0.16);
-}
-body[skin="TUF"] .acl-ed-hint {
-	background: rgba(251,146,60,0.11);
-	border-color: rgba(251,146,60,0.32);
-	color: #fed7aa;
+	border-color: rgba(251,176,90,0.56);
+	background: rgba(251,146,60,0.24);
+	color: #fff;
 }
 body[skin="TUF"] .acl-editor-layer input[type='checkbox'] {
 	accent-color: #fb923c;
@@ -1703,26 +1686,16 @@ body[skin="TS"] .acl-client-edit-ico {
 	color: #a5f3fc;
 }
 body[skin="TS"] .acl-editor-layer {
-	background: #081316 !important;
-	border-color: rgba(34,211,238,0.40) !important;
-}
-body[skin="TS"] .acl-editor-layer .layui-layer-title {
-	background: rgba(34,211,238,0.12) !important;
-	border-bottom-color: rgba(34,211,238,0.26) !important;
+	border-color: rgba(34,211,238,0.36) !important;
 }
 body[skin="TS"] .acl-ed-sec {
-	background: rgba(10,28,34,0.70);
-	border-color: rgba(34,211,238,0.28);
-}
-body[skin="TS"] .acl-ed-sec-title {
-	color: #a5f3fc;
-}
-body[skin="TS"] .acl-seg {
-	border-color: rgba(34,211,238,0.32);
+	background: rgba(10,28,34,0.74);
+	border-color: rgba(34,211,238,0.26);
 }
 body[skin="TS"] .acl-seg-btn.active {
 	background: linear-gradient(135deg,#0891b2,#22d3ee);
-	box-shadow: 0 2px 8px rgba(8,145,178,0.30);
+	border-color: rgba(34,211,238,0.58);
+	box-shadow: 0 4px 12px rgba(8,145,178,0.28);
 }
 body[skin="TS"] .acl-online-filter,
 body[skin="TS"] .acl-ed-input,
@@ -1736,16 +1709,14 @@ body[skin="TS"] .acl-ed-select:focus {
 	box-shadow: 0 0 0 2px rgba(34,211,238,0.18) !important;
 }
 body[skin="TS"] .acl-online-chip {
-	border-color: rgba(34,211,238,0.26);
+	border-color: rgba(34,211,238,0.34);
+	background: rgba(34,211,238,0.12);
+	color: #a5f3fc;
 }
 body[skin="TS"] .acl-online-chip:hover {
-	border-color: #22d3ee;
-	background: rgba(34,211,238,0.16);
-}
-body[skin="TS"] .acl-ed-hint {
-	background: rgba(34,211,238,0.11);
-	border-color: rgba(34,211,238,0.32);
-	color: #cffafe;
+	border-color: rgba(103,232,249,0.56);
+	background: rgba(34,211,238,0.24);
+	color: #fff;
 }
 body[skin="TS"] .acl-editor-layer input[type='checkbox'] {
 	accent-color: #22d3ee;
@@ -24115,39 +24086,39 @@ function open_acl_rule_editor(rowId) {
 	var content = '';
 	content += '<div class="acl-ed-body">';
 	content += '  <div class="acl-ed-sec">';
-	content += '    <div class="acl-ed-sec-title"><span>1. 客户端识别与匹配方式</span><span class="acl-ed-sec-sub">支持按 MAC / IP / 联合匹配</span></div>';
-	content += '    <div class="acl-seg-wrap">';
+	content += '    <div class="acl-ed-sec-head">';
+	content += '      <div class="acl-ed-sec-title">1. 客户端识别与匹配方式</div>';
 	content += '      <div class="acl-seg" id="acl_ed_seg">';
 	content += '        <button type="button" class="acl-seg-btn" data-match="mac" onclick="set_acl_editor_match_mode(\'mac\')">仅 MAC</button>';
 	content += '        <button type="button" class="acl-seg-btn" data-match="ip" onclick="set_acl_editor_match_mode(\'ip\')">仅 IP / CIDR</button>';
 	content += '        <button type="button" class="acl-seg-btn" data-match="ip_mac" onclick="set_acl_editor_match_mode(\'ip_mac\')">IP + MAC</button>';
 	content += '      </div>';
 	content += '    </div>';
+	content += '    <div class="acl-ed-grid3">';
+	content += '      <div class="acl-ed-field"><label class="acl-ed-label" for="acl_ed_name">主机别名</label><input type="text" id="acl_ed_name" class="acl-ed-input" maxlength="50" value="' + escape_acl_attr(initName) + '" placeholder="如：主力机 / VMware虚拟机" autocomplete="off" /></div>';
+	content += '      <div class="acl-ed-field"><label class="acl-ed-label" id="acl_ed_ip_label" for="acl_ed_ip">IP / CIDR</label><input type="text" id="acl_ed_ip" class="acl-ed-input is-mono" maxlength="18" value="' + escape_acl_attr(initIp) + '" oninput="handle_acl_editor_ip_input()" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
+	content += '      <div class="acl-ed-field"><label class="acl-ed-label" id="acl_ed_mac_label" for="acl_ed_mac">MAC 地址</label><input type="text" id="acl_ed_mac" class="acl-ed-input is-mono" maxlength="17" value="' + escape_acl_attr(initMac) + '" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
+	content += '    </div>';
 	content += '    <div class="acl-online-box">';
 	content += '      <div class="acl-online-head">';
-	content += '        <span>从局域网设备快选（共 ' + aclEditorState.clients.length + ' 台）：</span>';
-	if (aclEditorState.clients.length > 5) {
-		content += '        <input type="text" class="acl-online-filter" id="acl_ed_online_filter" placeholder="筛选名称 / IP / MAC" oninput="render_acl_editor_online_chips(this.value)" />';
+	content += '        <span>从局域网设备快选（共 ' + aclEditorState.clients.length + ' 台，点击即可填充）：</span>';
+	if (aclEditorState.clients.length > 0) {
+		content += '        <input type="text" class="acl-online-filter" id="acl_ed_online_filter" placeholder="筛选设备名 / IP / MAC" oninput="render_acl_editor_online_chips(this.value)" />';
 	}
 	content += '      </div>';
 	content += '      <div class="acl-online-list" id="acl_ed_online_list"></div>';
 	content += '    </div>';
-	content += '    <div class="acl-ed-row"><label class="acl-ed-label" for="acl_ed_name">主机别名</label><input type="text" id="acl_ed_name" class="acl-ed-input" maxlength="50" value="' + escape_acl_attr(initName) + '" placeholder="如：主力机 / VMware虚拟机 / PS5" autocomplete="off" /></div>';
-	content += '    <div class="acl-ed-grid2">';
-	content += '      <div class="acl-ed-row"><label class="acl-ed-label" id="acl_ed_ip_label" for="acl_ed_ip">IP / CIDR</label><input type="text" id="acl_ed_ip" class="acl-ed-input is-mono" maxlength="18" value="' + escape_acl_attr(initIp) + '" oninput="handle_acl_editor_ip_input()" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
-	content += '      <div class="acl-ed-row"><label class="acl-ed-label" id="acl_ed_mac_label" for="acl_ed_mac">MAC 地址</label><input type="text" id="acl_ed_mac" class="acl-ed-input is-mono" maxlength="17" value="' + escape_acl_attr(initMac) + '" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
-	content += '    </div>';
 	content += '    <div class="acl-ed-hint" id="acl_ed_hint"></div>';
 	content += '  </div>';
 	content += '  <div class="acl-ed-sec">';
-	content += '    <div class="acl-ed-sec-title"><span>2. 代理与流量策略</span><span class="acl-ed-sec-sub">保存后记得点击页面底部「保存&应用」生效</span></div>';
-	content += '    <div class="acl-ed-grid2">';
-	content += '      <div class="acl-ed-row"><label class="acl-ed-label" for="acl_ed_mode">访问模式</label><select id="acl_ed_mode" class="acl-ed-select" onchange="handle_acl_editor_mode_change()">' + modeOptions + '</select></div>';
-	content += '      <div class="acl-ed-row"><label class="acl-ed-label" for="acl_ed_port">代理端口</label><select id="acl_ed_port" class="acl-ed-select" onchange="handle_acl_editor_port_change()"><option value="80,443">80,443</option><option value="22,80,443">22,80,443</option><option value="22,80,443,8080,8443">22,80,443,8080,8443</option><option value="all">all</option></select></div>';
+	content += '    <div class="acl-ed-sec-head">';
+	content += '      <div class="acl-ed-sec-title">2. 代理与流量策略</div>';
+	content += '      <div class="acl-ed-sec-sub">保存规则后，请点击页面底部「保存&amp;应用」使防火墙规则生效</div>';
 	content += '    </div>';
-	content += '    <div class="acl-ed-row" style="margin-top:9px;">';
-	content += '      <label class="acl-ed-label">高级选项</label>';
-	content += '      <div class="acl-ed-checks">';
+	content += '    <div class="acl-ed-policy-row">';
+	content += '      <div class="acl-ed-field acl-ed-policy-mode"><label class="acl-ed-label" for="acl_ed_mode">访问模式</label><select id="acl_ed_mode" class="acl-ed-select" onchange="handle_acl_editor_mode_change()">' + modeOptions + '</select></div>';
+	content += '      <div class="acl-ed-field acl-ed-policy-port"><label class="acl-ed-label" for="acl_ed_port">代理端口</label><select id="acl_ed_port" class="acl-ed-select" onchange="handle_acl_editor_port_change()"><option value="80,443">80,443</option><option value="22,80,443">22,80,443</option><option value="22,80,443,8080,8443">22,80,443,8080,8443</option><option value="all">all</option></select></div>';
+	content += '      <div class="acl-ed-policy-flags">';
 	content += '        <label class="acl-ed-check-label"><input type="checkbox" id="acl_ed_udp" onchange="handle_acl_editor_udp_change()" /> <span>UDP 代理</span></label>';
 	content += '        <label class="acl-ed-check-label"><input type="checkbox" id="acl_ed_quic" onchange="handle_acl_editor_quic_change()" /> <span>屏蔽 QUIC (UDP 443)</span></label>';
 	content += '      </div>';
@@ -24163,7 +24134,7 @@ function open_acl_rule_editor(rowId) {
 		type: 1,
 		skin: "shunt-editor-layer acl-editor-layer",
 		title: isEdit ? "编辑主机访问控制" : "新增主机访问控制",
-		area: ["540px", "auto"],
+		area: ["760px", "auto"],
 		shade: 0.56,
 		shadeClose: true,
 		closeBtn: 1,
