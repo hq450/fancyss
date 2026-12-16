@@ -13260,7 +13260,6 @@ function save(_chainValidated, _socksConfirmed) {
 	  "ss_basic_nonetcheck",
 	  "ss_basic_nochnipcheck",
 	  "ss_basic_nofrnipcheck",
-	  "ss_basic_noruncheck",
 	  "ss_basic_dns_hijack",
 	  "ss_basic_shunt_hot_reload",
 	  "ss_basic_chng_china_dns_1_chk",
@@ -25766,7 +25765,6 @@ function toggleKeyMask(o, show){
 															{ title: '插件开启时 - 跳过网络可用性检测', id:'ss_basic_nonetcheck', hint:'138', type:'checkbox', value:false},
 															{ title: '插件开启时 - 跳过国内出口ip检测', id:'ss_basic_nochnipcheck', hint:'142', type:'checkbox', value:false},
 															{ title: '插件开启时 - 跳过代理出口ip检测', id:'ss_basic_nofrnipcheck', hint:'143', type:'checkbox', value:false},
-															{ title: '插件开启时 - 跳过程序启动检测', id:'ss_basic_noruncheck', hint:'144', type:'checkbox', value:false},
 														]);
 													</script>
 												</table>

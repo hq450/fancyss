@@ -1402,7 +1402,7 @@ kill_process() {
 		/(^|[ \/])smartdns([ \t]|$)/ { sdns = sdns " " pid }
 		index($0, "/koolshare/bin/haveged") { haveged = haveged " " pid }
 		/socat/ && /(2055|2056)/ { socat = socat " " pid }
-		/ipt2socks/ { ipt2socks = ipt2socks " " pid }
+		/(^|[ \/])ipt2socks([ \t]|$)/ { ipt2socks = ipt2socks " " pid }
 		/(^|[ \/])naive([ \t]|$)/ { naive = naive " " pid }
 		/(^|[ \/])tuic-client([ \t]|$)/ { tuic = tuic " " pid }
 		/(^|[ \/])anytls-zig([ \t]|$)/ { anytls = anytls " " pid }
@@ -1656,7 +1656,7 @@ start_ssr_local() {
 
 	echo_date "开启ssr-local，提供socks5代理端口：23456"
 	run_bg rss-local -b 127.0.0.1 -l 23456 -c ${CONFIG_FILE} -u -f /var/run/ssrlocal.pid
-	detect_running_status rss-local "/var/run/ssrlocal.pid"
+	fss_wait_service --bin rss-local --port 23456 --proto tcp --pidfile /var/run/ssrlocal.pid --verbose
 }
 
 start_dns_x(){
@@ -1873,10 +1873,12 @@ dns_launch_daemon() {
 	local _dl_bin="$1" _dl_conf="$2"
 	if [ "${_dl_bin}" = "smartdns" ]; then
 		run_bg smartdns -c "${_dl_conf}"
+		# smartdns daemonizes by default; parent exits after forking the worker.
+		FSS_WAIT_PID=""
 	else
 		env -i PATH=${PATH} chinadns-ng -C "${_dl_conf}" </dev/null >/dev/null 2>&1 &
+		FSS_WAIT_PID=$!
 	fi
-	FSS_WAIT_PID=$!
 }
 
 dns_wait_daemon_ready() {
@@ -2322,10 +2324,14 @@ auto_start() {
 	[ ! -L "/koolshare/init.d/N99shadowsocks.sh" ] && ln -sf /koolshare/ss/ssconfig.sh /koolshare/init.d/N99shadowsocks.sh
 }
 
-start_ssr_redir() {
+start_ipt2socks() {
 	echo_date "开启ipt2socks进程..."
 	run_bg ipt2socks -p 23456 -l 3333 -b 0.0.0.0 -B :: -n 10000 -R
-	detect_running_status2 ipt2socks 23456
+	fss_wait_service --bin ipt2socks --port 3333 --proto tcp --pid "$!" --verbose
+}
+
+start_ssr_redir() {
+	start_ipt2socks
 
 	# rss-local 提供 127.0.0.1:23456 的 TCP + UDP socks5，同时承接 ipt2socks 透明代理与本机探测
 	start_ssr_local
@@ -2435,7 +2441,7 @@ start_ss_obfs_helper() {
 	[ -x "${_script}" ] || return 0
 	echo_date "开启simple-obfs混淆辅助进程..."
 	sh "${_script}"
-	detect_running_status obfs-local /var/run/obfs_local.pid
+	fss_wait_service --bin obfs-local --pidfile /var/run/obfs_local.pid --verbose
 }
 
 get_value_null(){
@@ -2691,7 +2697,7 @@ start_xray_launch() {
 
 start_xray() {
 	start_xray_launch
-	detect_running_status3 xray 23456 0 force tcp "${FSS_XRAY_LAUNCH_PID}"
+	fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
 }
 
 creat_chain_json() {
@@ -2756,7 +2762,7 @@ start_trojan(){
 	echo_date "开启Xray主进程，用以运行trojan协议节点..."
 	cd /koolshare/bin
 	run_bg /koolshare/bin/xray run -c $TROJAN_CONFIG_FILE
-	detect_running_status3 xray 23456 0 force tcp "$!"
+	fss_wait_service --bin xray --port 23456 --proto tcp --pid "$!"
 }
 
 creat_hy2_json(){
@@ -2806,7 +2812,7 @@ start_hy2(){
 	echo_date "开启Xray主进程，用以运行hysteria2协议节点..."
 	cd /koolshare/bin
 	run_bg /koolshare/bin/xray run -c $HY2_CONFIG_FILE
-	detect_running_status3 xray 23456 0 force tcp "$!"
+	fss_wait_service --bin xray --port 23456 --proto tcp --pid "$!"
 }
 
 start_naive(){
@@ -2845,13 +2851,11 @@ start_naive(){
 		close_in_five flag
 		return 1
 	fi
-	echo_date "开启ipt2socks进程..."
-	run_bg ipt2socks -p 23456 -l 3333 -b 0.0.0.0 -B :: -n 10000 -R
-	detect_running_status2 ipt2socks 23456
+	start_ipt2socks
 	
 	echo_date "开启NaïveProxy主进程..."
 	printf '%s\n' "$naive_config" | env -i PATH="$PATH" naive /proc/self/fd/0 >/dev/null 2>&1 &
-	detect_running_status3 naive 23456 1 "" tcp
+	fss_wait_service --bin naive --port 23456 --proto tcp --pid "$!" --verbose
 }
 
 start_tuic(){
@@ -2924,27 +2928,20 @@ start_tuic(){
 		echo_date "检测到tuic配置server已直接使用ip地址：${tuic_server}，跳过域名解析。"
 	fi
 	
-	echo_date "开启ipt2socks进程..."
-	run_bg ipt2socks -p 23456 -l 3333 -b 0.0.0.0 -B :: -n 10000 -R
-	detect_running_status2 ipt2socks 23456
+	start_ipt2socks
 	
 	echo_date "开启tuic-client主进程..."
-	local ca_file
+	local ca_file tuic_pid=""
 	set -- tuic-client -c "${config_file}"
 	if ca_file=$(fss_tuic_quiche_ca_file "${config_file}"); then
 		set -- env "SSL_CERT_FILE=${ca_file}" "$@"
 	fi
 	run_bg "$@"
-	detect_running_status tuic-client
+	tuic_pid=$!
+	fss_wait_service --bin tuic-client --pid "${tuic_pid}" --verbose
 	# tuic-client 2.x eager 模式需先完成 QUIC/TLS 初始化再绑定 23456，
 	# 慢速机型上非致命等待端口就绪（最长 10s），避免紧随其后的出口 IP 自检误报。
-	local tuic_wait=0
-	while [ "${tuic_wait}" -lt 50 ]; do
-		fss_named_listener tcp 23456 tuic-client >/dev/null 2>&1 && break
-		[ -n "$(pidof tuic-client 2>/dev/null)" ] || break
-		usleep 200000
-		tuic_wait=$((tuic_wait + 1))
-	done
+	fss_wait_service --bin tuic-client --port 23456 --proto tcp --pid "${tuic_pid}" --timeout-ms 10000 --soft || true
 }
 
 anytls_hostport() {
@@ -3022,9 +3019,7 @@ start_anytls(){
 		verify_arg="--verify"
 	fi
 
-	echo_date "开启ipt2socks进程..."
-	run_bg ipt2socks -p 23456 -l 3333 -b 0.0.0.0 -B :: -n 10000 -R
-	detect_running_status2 ipt2socks 23456
+	start_ipt2socks
 
 	echo_date "开启AnyTLS客户端进程..."
 	if [ -n "${ss_basic_anytls_sni}" ]; then
@@ -3032,7 +3027,7 @@ start_anytls(){
 	else
 		run_bg /koolshare/bin/anytls-zig -server "${server_addr}" --password-file "${pass_file}" -l 127.0.0.1:23456 "${verify_arg}" ${extra_args}
 	fi
-	detect_running_status3 anytls-zig 23456 1 force tcp
+	fss_wait_service --bin anytls-zig --port 23456 --proto tcp --pid "$!" --verbose
 }
 
 #--------------------------------------nat part begin------------------------------------------------
@@ -3074,7 +3069,7 @@ restart_dnsmasq() {
 	# Restart dnsmasq
 	echo_date "重启dnsmasq服务..."
 	service restart_dnsmasq >/dev/null 2>&1 &
-	detect_running_status dnsmasq
+	fss_wait_service --bin dnsmasq --verbose
 }
 
 load_module() {
@@ -3608,7 +3603,7 @@ apply_ss() {
 	# 开启代理主程序
 	if [ "${ss_basic_mode}" = "7" ]; then
 		if [ "${xray_wait_pending}" = "1" ]; then
-			detect_running_status3 xray 23456 0 force tcp "${FSS_XRAY_LAUNCH_PID}"
+			fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
 		elif [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
 			echo_date "[hot-reload] 检测到 xray 配置未变化，保留当前 xray 进程并复用已有运行时统计。"
 			type fss_shunt_start_protocol_sidecars >/dev/null 2>&1 && fss_shunt_start_protocol_sidecars >/dev/null 2>&1 || true
@@ -3625,7 +3620,7 @@ apply_ss() {
 				start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
 				bootstrap_dns_first="1"
 			fi
-			detect_running_status3 xray 23456 0 force tcp "${FSS_XRAY_LAUNCH_PID}"
+			fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
 		fi
 	else
 		[ "${ss_basic_type}" == "0" ] && start_xray

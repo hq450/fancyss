@@ -1086,11 +1086,11 @@ start_chinadns_ng(){
 	else
 		env -i PATH=${PATH} chinadns-ng -C /tmp/chinadns_ng.conf >/dev/null 2>&1 &
 	fi
-	FSS_WAIT_PID=$!
+	local _chng_pid=$!
 
 	local _chng_wait_port="7913"
 	[ "${ss_basic_dns_serverx}" = "1" ] && _chng_wait_port="53"
-	detect_running_status3 "chinadns-ng" "${_chng_wait_port}" "1" "" "udp"
+	fss_wait_service --bin chinadns-ng --port "${_chng_wait_port}" --proto udp --pid "${_chng_pid}" --verbose
 	echo_date "---------------------------------------------------------"
 }
 
@@ -1197,9 +1197,10 @@ reload_chinadns_cache() {
 	fi
 
 	env -i PATH=${PATH} chinadns-ng -C "${conf}" </dev/null >/dev/null 2>&1 &
-	FSS_WAIT_PID=$!
-	detect_running_status3 "chinadns-ng" "53|7913" "0" "" "udp" >/dev/null 2>&1
-	usleep 120000 2>/dev/null || sleep 1
+	local _chng_pid=$!
+	local _chng_wait_port="7913"
+	[ "${ss_basic_dns_serverx}" = "1" ] && _chng_wait_port="53"
+	fss_wait_service --bin chinadns-ng --port "${_chng_wait_port}" --proto udp --pid "${_chng_pid}" --soft >/dev/null 2>&1 || true
 	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 	[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
 	if [ "${op}" = "remove" ]; then

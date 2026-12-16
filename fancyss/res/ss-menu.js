@@ -944,11 +944,6 @@ function openssHint(itemNum, flag) {
 		statusmenu = "在插件开启后期（代理程序和分流规则等都已经应用完毕），插件会通过当前代理对出口ip进行一次连通性检测并在启动日志中展示。<br /><br />";
 		statusmenu += "该检测仅用于启动诊断提示，检测结果不影响当前版本的 DNS 解析与代理正常运行；勾选后可跳过此检测以略微加快启动速度。";
 		_caption = "跳过代理出口ip检测";
-	} else if (itemNum == 144) {
-		width = "450px";
-		statusmenu = "fancyss在开启的时候会运行代理程序、dns程序等相关程序，每个程序启动后会马上进行检测，以得知该程序是否已经在后台运行了.<br /><br />";
-		statusmenu += "如果勾选此选项，那么程序启动后将不会进行相应的检测，这可以节约一些fancyss的启动时间。";
-		_caption = "跳过程序启动检测";
 	} else if (itemNum == 145) {
 		width = "680px";
 		statusmenu = ipv6DnsProxyHint + "<br /><br />";

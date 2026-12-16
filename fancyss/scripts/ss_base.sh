@@ -1138,84 +1138,90 @@ fss_stop_proc_graceful() {
 	/koolshare/bin/proc-tool stop --bin "${bin}" --timeout-ms "${timeout_ms}" --force-after-ms "${force_after_ms}" >/dev/null 2>&1
 }
 
-detect_running_status(){
-	# detect process by binary name and optional PIDFILE via /koolshare/bin/proc-tool
-	local BINNAME="$1"
-	local PIDFILE="$2"
-	local FORCE="$3"
-	local watch_pid="${FSS_WAIT_PID:-}"
-	FSS_WAIT_PID=""
-	[ "${ss_basic_noruncheck}" = "1" ] && [ -z "${FORCE}" ] && return 0
-	local pid="" rc=0
-	set -- wait --bin "${BINNAME}" --timeout-ms 10000
-	[ -n "${PIDFILE}" ] && set -- "$@" --pidfile "${PIDFILE}"
-	[ -n "${watch_pid}" ] && set -- "$@" --pid "${watch_pid}"
-	pid=$(/koolshare/bin/proc-tool "$@" 2>/dev/null)
-	rc=$?
-	if [ "${rc}" = "0" ] && [ -n "${pid}" ]; then
-		if [ -n "${PIDFILE}" ]; then
-			echo_date "${BINNAME}启动成功！pid：${pid}"
-		else
-			echo_date "${BINNAME}启动成功，pid：${pid}"
-		fi
-		return 0
+# Unified daemon readiness check powered by /koolshare/bin/proc-tool wait.
+# Usage: fss_wait_service --bin <name> [--port <p1|p2>] [--proto <any|tcp|udp>]
+#                         [--pid <pid>] [--pidfile <path>] [--match <substr>]
+#                         [--timeout-ms <ms>] [--verbose] [--soft]
+fss_wait_service() {
+	local bin="" ports="" proto="any" pid="" pidfile="" match="" timeout_ms="" verbose="0" soft="0"
+	while [ "$#" -gt 0 ]; do
+		case "$1" in
+		--bin) bin="$2"; shift 2 ;;
+		--port) ports="$2"; shift 2 ;;
+		--proto) proto="$2"; shift 2 ;;
+		--pid) pid="$2"; shift 2 ;;
+		--pidfile) pidfile="$2"; shift 2 ;;
+		--match) match="$2"; shift 2 ;;
+		--timeout-ms) timeout_ms="$2"; shift 2 ;;
+		--verbose) verbose="1"; shift ;;
+		--soft) soft="1"; shift ;;
+		*) shift ;;
+		esac
+	done
+	[ -n "${bin}" ] || return 1
+	if [ -z "${pid}" ] && [ -n "${FSS_WAIT_PID:-}" ]; then
+		pid="${FSS_WAIT_PID}"
 	fi
-	echo_date "${BINNAME}进程启动失败！请检查你的配置！"
-	close_in_five flag
-}
-
-detect_running_status2(){
-	# detect process by binary name and cmdline keyword via /koolshare/bin/proc-tool
-	local BINNAME="$1"
-	local KEY="$2"
-	local SLIENT="$3"
-	local FORCE="$4"
-	local watch_pid="${FSS_WAIT_PID:-}"
 	FSS_WAIT_PID=""
-	[ "${ss_basic_noruncheck}" = "1" ] && [ -z "${FORCE}" ] && return 0
-	local pid="" rc=0
-	set -- wait --bin "${BINNAME}" --match "${KEY}" --timeout-ms 10000
-	[ -n "${watch_pid}" ] && set -- "$@" --pid "${watch_pid}"
-	pid=$(/koolshare/bin/proc-tool "$@" 2>/dev/null)
-	rc=$?
-	if [ "${rc}" = "0" ] && [ -n "${pid}" ]; then
-		[ -z "${SLIENT}" ] && echo_date "${BINNAME}启动成功，pid：${pid}"
-		return 0
+	if [ -z "${timeout_ms}" ]; then
+		[ -n "${ports}" ] && timeout_ms="5000" || timeout_ms="10000"
 	fi
-	echo_date "${BINNAME}进程启动失败，请检查你的配置！"
-	close_in_five flag
-}
-
-detect_running_status3(){
-	# detect named binary listening on expected port(s) with fail-fast crash detection
-	local bin="$1" ports="$2" verbose="$3" force="$4" protocol="${5:-any}"
-	local watch_pid="${6:-${FSS_WAIT_PID:-}}"
-	FSS_WAIT_PID=""
-	[ "${ss_basic_noruncheck}" != 1 ] || [ -n "$force" ] || return 0
-	local pid="" rc=0 err_file="/tmp/fss_wait_err.$$" tag="" port="" cpid="" cname=""
-	set -- wait --bin "${bin}" --port "${ports}" --proto "${protocol}" --timeout-ms 5000 --report-conflicts
-	[ -n "${watch_pid}" ] && set -- "$@" --pid "${watch_pid}"
-	pid=$(/koolshare/bin/proc-tool "$@" 2>"${err_file}")
+	local got_pid="" rc=0 err_file="/tmp/fss_wait_err.$$" tag="" cport="" cpid="" cname=""
+	set -- wait --bin "${bin}" --timeout-ms "${timeout_ms}"
+	[ -n "${ports}" ] && set -- "$@" --port "${ports}" --proto "${proto}" --report-conflicts
+	[ -n "${pid}" ] && set -- "$@" --pid "${pid}"
+	[ -n "${pidfile}" ] && set -- "$@" --pidfile "${pidfile}"
+	[ -n "${match}" ] && set -- "$@" --match "${match}"
+	got_pid=$(/koolshare/bin/proc-tool "$@" 2>"${err_file}")
 	rc=$?
-	if [ "${rc}" = "0" ] && [ -n "${pid}" ]; then
+	if [ "${rc}" = "0" ] && [ -n "${got_pid}" ]; then
 		rm -f "${err_file}" >/dev/null 2>&1
-		[ "$verbose" != 1 ] || echo_date "${bin}启动成功，pid：$pid"
+		[ "${verbose}" = "1" ] && echo_date "${bin}启动成功，pid：${got_pid}"
 		return 0
 	fi
-	if [ "${rc}" = "2" ]; then
-		echo_date "$bin 进程在启动阶段异常退出（未监听端口 $ports），请检查配置！"
-	else
-		echo_date "$bin 未监听预期端口 $ports，请检查配置及端口占用。"
+	if [ "${soft}" = "1" ]; then
+		rm -f "${err_file}" >/dev/null 2>&1
+		return "${rc}"
 	fi
-	if [ -s "${err_file}" ]; then
-		while read -r tag port cpid cname; do
-			[ "${tag}" = "CONFLICT" ] || continue
-			echo_date "端口 ${port} 的监听者：${cname}（pid ${cpid}）。"
-		done < "${err_file}"
+	if [ -n "${ports}" ]; then
+		if [ "${rc}" = "2" ]; then
+			echo_date "${bin} 进程在启动阶段异常退出（未监听端口 ${ports}），请检查配置！"
+		else
+			echo_date "${bin} 未监听预期端口 ${ports}，请检查配置及端口占用。"
+		fi
+		if [ -s "${err_file}" ]; then
+			while read -r tag cport cpid cname; do
+				[ "${tag}" = "CONFLICT" ] || continue
+				echo_date "端口 ${cport} 的监听者：${cname}（pid ${cpid}）。"
+			done < "${err_file}"
+		fi
+	else
+		echo_date "${bin}进程启动失败！请检查你的配置！"
 	fi
 	rm -f "${err_file}" >/dev/null 2>&1
 	close_in_five flag
 	return 1
+}
+
+# Thin compatibility wrappers for external/user postscripts.
+detect_running_status() {
+	set -- --bin "$1" --verbose
+	[ -n "${2:-}" ] && set -- "$@" --pidfile "$2"
+	fss_wait_service "$@"
+}
+
+detect_running_status2() {
+	set -- --bin "$1" --match "$2"
+	[ -z "${3:-}" ] && set -- "$@" --verbose
+	fss_wait_service "$@"
+}
+
+detect_running_status3() {
+	local bin="$1" ports="$2" verbose="$3" proto="${5:-any}" watch_pid="${6:-}"
+	set -- --bin "${bin}" --port "${ports}" --proto "${proto}"
+	[ "${verbose}" = "1" ] && set -- "$@" --verbose
+	[ -n "${watch_pid}" ] && set -- "$@" --pid "${watch_pid}"
+	fss_wait_service "$@"
 }
 
 get_rand_port(){

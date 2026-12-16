@@ -2805,7 +2805,7 @@ install_now(){
 	[ -z "${ss_basic_notimecheck}" ] && dbus set ss_basic_notimecheck=1
 	[ -z "${ss_basic_nocdnscheck}" ] && dbus set ss_basic_nocdnscheck=1
 	[ -z "${ss_basic_nofdnscheck}" ] && dbus set ss_basic_nofdnscheck=1
-	[ -z "${ss_basic_noruncheck}" ] && dbus set ss_basic_noruncheck=1
+	dbus remove ss_basic_noruncheck >/dev/null 2>&1
 	[ -z "${ss_basic_qrcode}" ] && dbus set ss_basic_qrcode=1
 	[ -z "${ss_basic_node_cards}" ] && dbus set ss_basic_node_cards=1
 

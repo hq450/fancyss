@@ -769,8 +769,9 @@ start_smartdns(){
 
 	echo_date "启动smartdns，使用smartdns配置文件：${smartdns_conf}"
 	run_bg smartdns -c ${smartdns_conf}
-	FSS_WAIT_PID=$!
-	detect_running_status3 "smartdns" "53|7913" "0"
+	local _smrt_wait_port="7913"
+	[ "${ss_basic_dns_serverx}" = "1" ] && _smrt_wait_port="53"
+	fss_wait_service --bin smartdns --port "${_smrt_wait_port}" --proto udp
 	echo_date "smartdns启动成功!"
 }
 
@@ -804,8 +805,9 @@ reload_smartdns_cache() {
 		fi
 		if [ -r "${smartdns_conf}" ]; then
 			run_bg smartdns -c "${smartdns_conf}"
-			FSS_WAIT_PID=$!
-			detect_running_status3 "smartdns" "53|7913" "0" >/dev/null 2>&1
+			local _smrt_wait_port="7913"
+			[ "${ss_basic_dns_serverx}" = "1" ] && _smrt_wait_port="53"
+			fss_wait_service --bin smartdns --port "${_smrt_wait_port}" --proto udp --soft >/dev/null 2>&1 || true
 		fi
 		echo "SMARTDNS_RELOADED"
 		return 0
@@ -825,8 +827,9 @@ reload_smartdns_cache() {
 	fi
 
 	run_bg smartdns -c "${smartdns_conf}"
-	FSS_WAIT_PID=$!
-	detect_running_status3 "smartdns" "53|7913" "0" >/dev/null 2>&1
+	local _smrt_wait_port="7913"
+	[ "${ss_basic_dns_serverx}" = "1" ] && _smrt_wait_port="53"
+	fss_wait_service --bin smartdns --port "${_smrt_wait_port}" --proto udp --soft >/dev/null 2>&1 || true
 	# Also clear dnsmasq cache if user ever had custom cache-size
 	local dm_pids=""
 	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
