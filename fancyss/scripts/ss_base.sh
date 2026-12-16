@@ -1255,6 +1255,25 @@ fss_cleanup_listener_ports() {
 	[ "${FSS_SKIP_XRAY_PORT_CLEANUP}" = 1 ] && set -- "$@" --skip-xray
 	out=$(/koolshare/bin/proc-tool "$@" 2>/dev/null) || return 0
 	[ -n "${out}" ] || return 0
+	out=$(printf '%s\n' "${out}" | awk '
+		NF >= 4 {
+			k = $1 SUBSEP $3 SUBSEP $4
+			if (!(k in seen)) {
+				order[++n] = k
+				act[k] = $1; pid[k] = $3; name[k] = $4
+				seen[k] = 1
+			}
+			if (!pseen[k, $2]++) {
+				ports[k] = (ports[k] == "" ? $2 : ports[k] "、" $2)
+			}
+		}
+		END {
+			for (i = 1; i <= n; i++) {
+				k = order[i]
+				print act[k], ports[k], pid[k], name[k]
+			}
+		}
+	')
 	while read -r action port pid name; do
 		case "${action}" in
 		SKIP_XRAY)
