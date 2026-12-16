@@ -561,7 +561,7 @@ body .acl-editor-layer .acl-online-list::-webkit-scrollbar-thumb{background:rgba
 .acl-online-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;font-size:11.5px;color:#cbd5e1;}
 .acl-online-filter{width:190px;height:24px;padding:0 8px;border-radius:5px !important;border:1px solid rgba(56,130,210,0.42);background:rgba(0,0,0,0.34);color:#f8fafc;font-size:11.5px;box-sizing:border-box;}
 .acl-online-filter:focus{outline:none !important;border-color:#38bdf8 !important;background:rgba(0,0,0,0.46) !important;box-shadow:0 0 0 2px rgba(56,189,248,0.18) !important;}
-.acl-online-list{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;min-height:124px;max-height:142px;overflow-y:auto;padding:8px 9px;border-radius:6px;background:rgba(0,0,0,0.24);border:1px solid rgba(148,163,184,0.16);box-sizing:border-box;}
+.acl-online-list{display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;height:118px;min-height:118px;max-height:118px;overflow-y:auto;padding:8px 9px;border-radius:6px;background:rgba(0,0,0,0.24);border:1px solid rgba(148,163,184,0.16);box-sizing:border-box;}
 .acl-online-chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:999px;border:1px solid rgba(56,189,248,0.28);background:rgba(56,189,248,0.10);color:#bae6fd;font-size:11px;cursor:pointer;max-width:100%;transition:all .14s ease;}
 .acl-online-chip:hover{background:rgba(56,189,248,0.22);border-color:rgba(56,189,248,0.52);color:#fff;}
 .acl-online-chip.is-offline{opacity:.58;}
@@ -23731,6 +23731,22 @@ function set_acl_editor_match_mode(mode) {
 	if (E("acl_ed_hint")) {
 		E("acl_ed_hint").innerHTML = get_acl_editor_match_hint_html(next);
 	}
+	sync_acl_editor_layer_layout();
+}
+
+function sync_acl_editor_layer_layout() {
+	if (aclEditorState.layerIndex == null) {
+		return;
+	}
+	var layero = $("#layui-layer" + aclEditorState.layerIndex);
+	if (!layero || !layero.length) {
+		return;
+	}
+	layero.css("height", "auto");
+	layero.find(".layui-layer-content").css("height", "auto");
+	if (typeof position_fss_notice_layer === "function") {
+		position_fss_notice_layer(layero);
+	}
 }
 
 function handle_acl_editor_ip_input() {
@@ -24108,7 +24124,7 @@ function open_acl_rule_editor(rowId) {
 	content += '      </div>';
 	content += '      <div class="acl-online-list" id="acl_ed_online_list"></div>';
 	content += '    </div>';
-	content += '    <div class="acl-ed-hint" id="acl_ed_hint"></div>';
+	content += '    <div class="acl-ed-hint" id="acl_ed_hint">' + get_acl_editor_match_hint_html(initMatch) + '</div>';
 	content += '  </div>';
 	content += '  <div class="acl-ed-sec">';
 	content += '    <div class="acl-ed-sec-head">';
@@ -24142,16 +24158,15 @@ function open_acl_rule_editor(rowId) {
 		move: ".layui-layer-title",
 		content: content,
 		btn: [isEdit ? "保存修改" : "添加规则", "取消"],
-		success: function(layero) {
+		success: function(layero, index) {
+			aclEditorState.layerIndex = index;
 			if (E("acl_ed_mode")) {
 				E("acl_ed_mode").value = initMode;
 			}
 			set_acl_editor_match_mode(initMatch);
 			render_acl_editor_online_chips("");
 			sync_acl_editor_policy_controls();
-			if (typeof position_fss_notice_layer === "function") {
-				position_fss_notice_layer(layero);
-			}
+			sync_acl_editor_layer_layout();
 		},
 		yes: function(index) {
 			return save_acl_editor_rule(index);
