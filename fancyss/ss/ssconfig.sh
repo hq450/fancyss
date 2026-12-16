@@ -1315,15 +1315,17 @@ refresh_node_direct_domain_file() {
 
 refresh_node_direct_dns() {
 	local airport_servers=""
-	# Resolve the replacement policy before touching the files or the running resolver.
+	# Refresh domain/policy targets first so smartdns_prepare_airport_servers sees the latest partition.
 	case "${ss_basic_enable}:${ss_basic_dns_plan}" in
 	1:1|1:2)
 		fss_require_base_dns || return 1
-		airport_servers=$(smartdns_prepare_airport_servers) || return 1
+		refresh_node_direct_domain_file || return 1
+		if [ "${ss_basic_dns_plan}" = "2" ] && [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
+			airport_servers=$(smartdns_prepare_airport_servers) || return 1
+		fi
 		;;
 	*) refresh_node_direct_domain_file; return $? ;;
 	esac
-	refresh_node_direct_domain_file || return 1
 	stop_dns_process
 	restart_dnsmasq
 	start_dns_x "${airport_servers}"
@@ -1964,10 +1966,11 @@ smartdns_airport_dns_group_name() {
 
 # Emit the servers for one subscription only if it has a usable numeric endpoint.
 # SmartDNS falls back to its default group when an explicitly selected group is empty.
-smartdns_airport_servers_by_identity() {
-	local airport_identity="$1"
-	local map_file="$2"
-	local group_name="$(smartdns_airport_group_name "${airport_identity}")"
+smartdns_airport_servers_by_target() {
+	local target_id="$1"
+	local urls_file="$2"
+	local map_file="$3"
+	local group_name="$(smartdns_airport_group_name "${target_id}")"
 	local sep="$(printf '\037')"
 	local proto raw addr port host host_ip line ip ready=0
 	while IFS="${sep}" read -r proto raw addr port host host_ip
@@ -2007,7 +2010,7 @@ smartdns_airport_servers_by_identity() {
 			[ -n "${host}" ] || ready=1
 		fi
 	done <<-EOF
-	$(fss_airport_runtime_iter_dns_items_tsv_by_identity "${airport_identity}" 2>/dev/null)
+	$(fss_airport_runtime_iter_dns_items_tsv_from_file "${urls_file}" 2>/dev/null)
 	EOF
 	[ "${ready}" = "1" ]
 }
@@ -2015,13 +2018,13 @@ smartdns_airport_servers_by_identity() {
 # Resolve upstream names with the same domestic servers (including TCP/DoT)
 # before publishing the main listener. Never use the router's default resolver.
 smartdns_prepare_airport_servers() (
-	local active
-	active="$(fss_airport_special_iter_active_tsv)" || return 1
-	[ -n "${active}" ] || return 0
+	local targets=""
+	targets="$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)" || return 0
+	[ -n "${targets}" ] || return 0
 	bootstrap_dir="/tmp/fss_airport_bootstrap.$$.${RANDOM:-0}"
 	bootstrap_pid=""
 	local bind_port="" name="" ip="" tries=0
-	local airport_identity airport_label airport_plan
+	local target_id="" airport_identity="" airport_label="" airport_plan="" domain_file="" urls_file=""
 	umask 077
 	mkdir "${bootstrap_dir}" || return 1
 	trap '[ -z "${bootstrap_pid}" ] || { kill "${bootstrap_pid}" 2>/dev/null; wait "${bootstrap_pid}" 2>/dev/null; }; rm -rf "${bootstrap_dir}"' EXIT
@@ -2078,14 +2081,14 @@ smartdns_prepare_airport_servers() (
 		done < "${bootstrap_dir}/names"
 		kill -0 "${bootstrap_pid}" 2>/dev/null || return 1
 	fi
-	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan; do
-		[ -n "${airport_identity}" ] || continue
-		smartdns_airport_servers_by_identity "${airport_identity}" "${bootstrap_dir}/map" || {
-			echo_date "机场【${airport_label:-${airport_identity}}】的专属 DNS 暂无可用引导地址。" >&2
+	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan domain_file urls_file; do
+		[ -n "${target_id}" ] && [ -s "${urls_file}" ] || continue
+		smartdns_airport_servers_by_target "${target_id}" "${urls_file}" "${bootstrap_dir}/map" || {
+			echo_date "机场【${airport_label:-${airport_identity}}】的专属 DNS（${target_id}）暂无可用引导地址。" >&2
 			return 1
 		}
 	done <<-EOF
-	${active}
+	${targets}
 	EOF
 )
 
@@ -2373,14 +2376,20 @@ EOF
 	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
 	do
 		[ -n "${airport_identity}" ] || continue
-		airport_group="$(smartdns_airport_group_name "${airport_identity}" 2>/dev/null)" || continue
 		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
-		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
 		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
 		[ -s "${airport_dns_file}" ] && echo "domain-set -name ${airport_dns_group} -file ${airport_dns_file}" >> "${outfile}"
-		[ -s "${airport_domain_file}" ] && echo "domain-set -name ${airport_group} -file ${airport_domain_file}" >> "${outfile}"
 	done <<-EOF
 $(fss_airport_special_iter_active_tsv 2>/dev/null)
+	EOF
+	local target_id="" target_urls_file=""
+	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan airport_domain_file target_urls_file
+	do
+		[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
+		airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
+		echo "domain-set -name ${airport_group} -file ${airport_domain_file}" >> "${outfile}"
+	done <<-EOF
+$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
 	EOF
 	[ -s /tmp/ss_node_domains.txt ] && echo "domain-set -name node_direct -file /tmp/ss_node_domains.txt" >> "${outfile}"
 	[ "${ss_basic_block_resov}" = "1" ] && echo "domain-set -name block_list -file /tmp/block_list.txt" >> "${outfile}"
@@ -2404,14 +2413,19 @@ $(fss_airport_special_iter_active_tsv 2>/dev/null)
 	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
 	do
 		[ -n "${airport_identity}" ] || continue
-		airport_group="$(smartdns_airport_group_name "${airport_identity}" 2>/dev/null)" || continue
 		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
-		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
 		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
 		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
-		[ -s "${airport_domain_file}" ] && echo "domain-rules /domain-set:${airport_group}/ -p #4:ignlist,#6:ignlist6 -c none -n ${airport_group}" >> "${outfile}"
 	done <<-EOF
 $(fss_airport_special_iter_active_tsv 2>/dev/null)
+	EOF
+	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan airport_domain_file target_urls_file
+	do
+		[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
+		airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
+		echo "domain-rules /domain-set:${airport_group}/ -p #4:ignlist,#6:ignlist6 -c none -n ${airport_group}" >> "${outfile}"
+	done <<-EOF
+$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
 	EOF
 	[ -s /tmp/ss_node_domains.txt ] && echo "domain-rules /domain-set:node_direct/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
 	cat >> "${outfile}" <<-EOF
@@ -3300,23 +3314,104 @@ chinadns_resolve_airport_host_ip() {
 chinadns_append_airport_groups() {
 	local outfile="$1"
 	local cdns_line="$2"
-	local active=""
+	local targets=""
 	local sep="$(printf '\037')"
 	local idx=0
+	local target_count=0
 	local sidecar_port=7914
-	local airport_identity="" airport_label="" airport_plan=""
-	local airport_domain_file="" airport_dns_file=""
+	local target_id="" airport_identity="" airport_label="" airport_plan=""
+	local airport_domain_file="" urls_file=""
 
 	[ "${AIRPORT_DNS_ACTIVE}" = "1" ] || return 0
-	active="$(fss_airport_special_iter_active_tsv 2>/dev/null)" || return 0
-	[ -n "${active}" ] || return 0
+	targets="$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)" || return 0
+	[ -n "${targets}" ] || return 0
 	rm -f /tmp/smartdns_airport_sidecar_*.conf >/dev/null 2>&1
+	local _stale_sc_pids=""
+	_stale_sc_pids="$(ps w 2>/dev/null | awk '/[s]martdns.*smartdns_airport_sidecar_/{print $1}')"
+	[ -n "${_stale_sc_pids}" ] && kill ${_stale_sc_pids} >/dev/null 2>&1 || true
 
-	while IFS="${sep}" read -r airport_identity airport_label airport_plan
+	target_count="$(printf '%s\n' "${targets}" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
+
+	# ChinaDNS-NG supports at most 6 custom groups (node/white/black/router already use up to 4).
+	# When active airport/policy targets exceed 2, consolidate all of them into one lightweight smartdns sidecar.
+	if [ "${target_count}" -gt 2 ]; then
+		local sidecar_file="/tmp/smartdns_airport_sidecar_all.conf"
+		cat > "${sidecar_file}" <<-EOF
+			bind 127.0.0.1:${sidecar_port}
+			cache-size 256
+			prefetch-domain no
+			speed-check-mode none
+			ca-file /etc/ssl/certs/ca-certificates.crt
+		EOF
+		local proto="" raw="" addr="" port="" host="" host_ip="" target_ip="" grp=""
+		while IFS="${sep}" read -r target_id airport_identity airport_label airport_plan airport_domain_file urls_file
+		do
+			[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] && [ -s "${urls_file}" ] || continue
+			grp="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
+			printf 'domain-set -name %s -file %s\n' "${grp}" "${airport_domain_file}" >> "${sidecar_file}"
+			printf 'domain-rules /domain-set:%s/ -c none -n %s\n' "${grp}" "${grp}" >> "${sidecar_file}"
+			while IFS="${sep}" read -r proto raw addr port host host_ip
+			do
+				[ -n "${proto}" ] || continue
+				target_ip=""
+				if [ -n "${host_ip}" ]; then
+					target_ip="${host_ip}"
+				elif [ -n "${host}" ]; then
+					target_ip="$(chinadns_resolve_airport_host_ip "${host}" 2>/dev/null || true)"
+				fi
+				case "${proto}" in
+				https)
+					if [ -n "${target_ip}" ]; then
+						printf 'server-https %s -group %s -exclude-default-group -host-ip %s\n' "${raw}" "${grp}" "${target_ip}" >> "${sidecar_file}"
+					else
+						printf 'server-https %s -group %s -exclude-default-group\n' "${raw}" "${grp}" >> "${sidecar_file}"
+					fi
+					;;
+				tls)
+					if [ -n "${target_ip}" ] && [ -n "${host}" ]; then
+						printf 'server-tls %s:%s -group %s -exclude-default-group -host-ip %s\n' "${host}" "${port}" "${grp}" "${target_ip}" >> "${sidecar_file}"
+					else
+						printf 'server-tls %s -group %s -exclude-default-group\n' "${raw#tls://}" "${grp}" >> "${sidecar_file}"
+					fi
+					;;
+				quic)
+					if [ -n "${target_ip}" ]; then
+						printf 'server-quic %s -group %s -exclude-default-group -host-ip %s\n' "${raw}" "${grp}" "${target_ip}" >> "${sidecar_file}"
+					else
+						printf 'server-quic %s -group %s -exclude-default-group\n' "${raw}" "${grp}" >> "${sidecar_file}"
+					fi
+					;;
+				tcp)
+					[ -n "${addr}" ] && printf 'server-tcp %s -group %s -exclude-default-group\n' "$(smartdns_format_addr "${addr}" "${port}")" "${grp}" >> "${sidecar_file}"
+					;;
+				udp)
+					[ -n "${addr}" ] && printf 'server %s -group %s -exclude-default-group\n' "$(smartdns_format_addr "${addr}" "${port}")" "${grp}" >> "${sidecar_file}"
+					;;
+				esac
+			done <<-EOF
+			$(fss_airport_runtime_iter_dns_items_tsv_from_file "${urls_file}" 2>/dev/null)
+			EOF
+		done <<-EOF
+		${targets}
+		EOF
+		if [ -s "${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}" ]; then
+			echo_date "ℹ️检测到 ${target_count} 组机场/域名专属 DNS 策略，启动统一旁路 smartdns（127.0.0.1:${sidecar_port}）以避免超过 chinadns-ng 自定义组上限。"
+			run_bg smartdns -f -p - -c "${sidecar_file}"
+			cat >> "${outfile}" <<-EOF
+				# 机场及域名策略专属节点域名（统一旁路 smartdns）
+				group airport_1
+				group-dnl ${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}
+				group-upstream udp://127.0.0.1#${sidecar_port}
+				group-ipset ignlist,ignlist6
+
+			EOF
+		fi
+		return 0
+	fi
+
+	while IFS="${sep}" read -r target_id airport_identity airport_label airport_plan airport_domain_file urls_file
 	do
-		[ -n "${airport_identity}" ] || continue
-		airport_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || continue
-		[ -s "${airport_domain_file}" ] || continue
+		[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] && [ -s "${urls_file}" ] || continue
 		idx=$((idx + 1))
 
 		local native_list=""
@@ -3385,14 +3480,14 @@ chinadns_append_airport_groups() {
 				fi
 			fi
 		done <<-EOF
-		$(fss_airport_runtime_iter_dns_items_tsv_by_identity "${airport_identity}" 2>/dev/null)
+		$(fss_airport_runtime_iter_dns_items_tsv_from_file "${urls_file}" 2>/dev/null)
 		EOF
 
 		if [ -n "${native_list}" ]; then
 			rm -f "${sidecar_file}" >/dev/null 2>&1
-			echo_date "ℹ️机场【${airport_label:-${airport_identity}}】专属 DNS 由 chinadns-ng 原生接管，无需启动 smartdns。"
+			echo_date "ℹ️机场【${airport_label:-${airport_identity}}】（${target_id}）专属 DNS 由 chinadns-ng 原生接管，无需启动 smartdns。"
 			cat >> "${outfile}" <<-EOF
-				# 机场【${airport_label:-${airport_identity}}】专属节点域名（chinadns-ng 原生）
+				# 机场【${airport_label:-${airport_identity}}】（${target_id}）专属节点域名（chinadns-ng 原生）
 				group airport_${idx}
 				group-dnl ${airport_domain_file}
 				group-upstream ${native_list}
@@ -3400,10 +3495,10 @@ chinadns_append_airport_groups() {
 
 			EOF
 		elif [ "${sidecar_has}" = "1" ] && [ -s "${sidecar_file}" ]; then
-			echo_date "ℹ️机场【${airport_label:-${airport_identity}}】专属 DNS 暂无法由 chinadns-ng 原生覆盖，启动极简旁路 smartdns（127.0.0.1:${sidecar_port}）。"
+			echo_date "ℹ️机场【${airport_label:-${airport_identity}}】（${target_id}）专属 DNS 暂无法由 chinadns-ng 原生覆盖，启动极简旁路 smartdns（127.0.0.1:${sidecar_port}）。"
 			run_bg smartdns -f -p - -c "${sidecar_file}"
 			cat >> "${outfile}" <<-EOF
-				# 机场【${airport_label:-${airport_identity}}】专属节点域名（极简旁路 smartdns）
+				# 机场【${airport_label:-${airport_identity}}】（${target_id}）专属节点域名（极简旁路 smartdns）
 				group airport_${idx}
 				group-dnl ${airport_domain_file}
 				group-upstream udp://127.0.0.1#${sidecar_port}
@@ -3413,7 +3508,7 @@ chinadns_append_airport_groups() {
 			sidecar_port=$((sidecar_port + 1))
 		fi
 	done <<-EOF
-	${active}
+	${targets}
 	EOF
 }
 

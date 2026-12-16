@@ -480,7 +480,7 @@ fss_touch_node_config_ts() {
 
 fss_node_field_affects_direct_domains() {
 	case "$1" in
-	type|server|naive_server|hy2_server|anytls_server|v2ray_use_json|v2ray_json|xray_use_json|xray_json|tuic_json|chain_relay_id|chain_landing_id)
+	type|server|naive_server|hy2_server|anytls_server|v2ray_use_json|v2ray_json|xray_use_json|xray_json|xray_xhttp_extra|tuic_json|chain_relay_id|chain_landing_id)
 		return 0
 		;;
 	esac
@@ -3740,9 +3740,13 @@ fss_list_node_airport_domains() {
 		} <<-EOF
 		$(fss_get_node_server_host_port "${node_id}" 2>/dev/null)
 		EOF
-		[ -n "${host}" ] || continue
-		[ -n "$(fss_is_domain_name "${host}")" ] || continue
-		printf '%s\t%s\n' "${airport_identity}" "${host}"
+		[ -n "${host}" ] && [ -n "$(fss_is_domain_name "${host}")" ] && printf '%s\t%s\n' "${airport_identity}" "${host}"
+		local extra_raw="" dl_host=""
+		extra_raw="$(fss_get_node_field "${node_id}" "xray_xhttp_extra" 2>/dev/null)" || extra_raw=""
+		if [ -n "${extra_raw}" ]; then
+			dl_host="$(printf '%s' "${extra_raw}" | jq -r '.downloadSettings.address // empty' 2>/dev/null || true)"
+			[ -n "${dl_host}" ] && [ -n "$(fss_is_domain_name "${dl_host}")" ] && printf '%s\t%s\n' "${airport_identity}" "${dl_host}"
+		fi
 	done <<-EOF
 	$(fss_list_node_ids)
 	EOF

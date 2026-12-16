@@ -66,6 +66,33 @@ fss_airport_special_conf_iter_dns_urls() {
 	sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d;/^[A-Za-z0-9_][A-Za-z0-9_]*=/d' "${conf_path}" 2>/dev/null
 }
 
+fss_airport_special_conf_iter_policy_lines() {
+	local conf_path="$1"
+	[ -f "${conf_path}" ] || return 1
+	sed -n 's/^policy=//p' "${conf_path}" 2>/dev/null | sed '/^[[:space:]]*$/d'
+}
+
+fss_airport_special_runtime_targets_file() {
+	echo "/tmp/ss_node_domains_airport_targets.tsv"
+}
+
+fss_airport_runtime_iter_targets_tsv() {
+	local targets_file="$(fss_airport_special_runtime_targets_file)"
+	[ -s "${targets_file}" ] || return 1
+	cat "${targets_file}" 2>/dev/null
+}
+
+fss_airport_runtime_iter_dns_items_tsv_from_file() {
+	local urls_file="$1"
+	local raw=""
+	[ -s "${urls_file}" ] || return 1
+	while IFS= read -r raw
+	do
+		[ -n "${raw}" ] || continue
+		fss_airport_dns_raw_to_tsv "${raw}" 2>/dev/null || true
+	done < "${urls_file}"
+}
+
 fss_airport_special_conf_iter_identities() {
 	[ -f "${FSS_AIRPORT_SPECIAL_INDEX_FILE}" ] || return 1
 	sed '/^[[:space:]]*#/d;/^[[:space:]]*$/d' "${FSS_AIRPORT_SPECIAL_INDEX_FILE}" 2>/dev/null
@@ -87,7 +114,9 @@ fss_clear_airport_special_runtime_files() {
 	rm -f /tmp/ss_node_domains_airport.txt \
 		/tmp/ss_node_domains_airport_dns.txt \
 		/tmp/ss_node_domains_other.txt \
+		/tmp/ss_node_domains_airport_targets.tsv \
 		/tmp/ss_node_domains_airport_*.txt \
+		/tmp/ss_node_domains_airport_urls_*.txt \
 		/tmp/ss_node_domains_airport_dns_*.txt >/dev/null 2>&1
 }
 
@@ -249,14 +278,27 @@ fss_airport_dns_raw_to_tsv() {
 }
 
 fss_airport_runtime_iter_current_dns_items_tsv() {
-	local airport_identity=""
+	local targets_file="$(fss_airport_special_runtime_targets_file)"
+	local sep="$(printf '\037')"
+	local target_id="" airport_identity="" airport_label="" airport_plan="" domain_file="" urls_file=""
+	if [ -s "${targets_file}" ]; then
+		while IFS="${sep}" read -r target_id airport_identity airport_label airport_plan domain_file urls_file
+		do
+			[ -n "${urls_file}" ] && [ -s "${urls_file}" ] || continue
+			fss_airport_runtime_iter_dns_items_tsv_from_file "${urls_file}" 2>/dev/null || true
+		done < "${targets_file}"
+		return 0
+	fi
 	local conf_path=""
 	while IFS= read -r airport_identity
 	do
 		[ -n "${airport_identity}" ] || continue
 		conf_path="$(fss_airport_special_conf_path "${airport_identity}" 2>/dev/null)" || continue
 		[ -f "${conf_path}" ] || continue
-		fss_airport_special_conf_iter_dns_urls "${conf_path}" 2>/dev/null | while IFS= read -r raw
+		{
+			fss_airport_special_conf_iter_dns_urls "${conf_path}" 2>/dev/null
+			fss_airport_special_conf_iter_policy_lines "${conf_path}" 2>/dev/null | awk -F '|' 'NF >= 2 && $2 != "" {print $2}'
+		} | sort -u | while IFS= read -r raw
 		do
 			[ -n "${raw}" ] || continue
 			fss_airport_dns_raw_to_tsv "${raw}" 2>/dev/null || true
@@ -282,54 +324,198 @@ fss_airport_runtime_iter_dns_items_tsv_by_identity() {
 fss_refresh_airport_special_runtime_domain_files() {
 	local airport_file="${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}"
 	local other_file="${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}"
+	local targets_file="$(fss_airport_special_runtime_targets_file)"
 	local airport_tmp="${airport_file}.tmp.$$"
 	local other_tmp="${other_file}.tmp.$$"
+	local targets_tmp="${targets_file}.tmp.$$"
 	local active_ids_file="${airport_file}.active.$$"
-	local airport_identity=""
-	local airport_identity_tmp=""
-	local domain_file=""
-	local domain_tmp=""
+	local sep="$(printf '\037')"
+	local airport_identity="" conf_path="" conf_label="" conf_plan=""
+	local default_urls_file="" default_domain_file=""
+	local policy_lines_file="" policy_meta_file="" airport_domains_all=""
+	local pidx="" p_urls_file="" p_domain_file=""
 
 	fss_clear_airport_special_runtime_files
-	rm -f "${airport_tmp}" "${other_tmp}" "${active_ids_file}"
+	rm -f "${airport_tmp}" "${other_tmp}" "${targets_tmp}" "${active_ids_file}"
 	fss_refresh_node_direct_cache >/dev/null 2>&1 || return 1
 	fss_airport_special_active_identities 2>/dev/null | sort -u > "${active_ids_file}"
 	[ -s "${active_ids_file}" ] || {
-		rm -f "${airport_file}" "${other_file}" "${active_ids_file}"
+		rm -f "${airport_file}" "${other_file}" "${targets_file}" "${active_ids_file}"
 		return 0
 	}
-	awk -F '\t' -v active_ids="${active_ids_file}" -v airport_out="${airport_tmp}" -v other_out="${other_tmp}" '
+
+	# Domains belonging to airports without a special DNS conf go directly to other_tmp
+	awk -F '\t' -v active_ids="${active_ids_file}" '
 		BEGIN {
-			while ((getline line < active_ids) > 0) {
-				active[line] = 1
-			}
+			while ((getline line < active_ids) > 0) active[line] = 1
 		}
-		NF >= 2 && $2 != "" {
-			if ($1 in active) {
-				print $2 >> airport_out
-				print $2 >> sprintf("/tmp/ss_node_domains_airport_%s.txt.tmp.__ACTIVE__", $1)
-			} else {
-				print $2 >> other_out
-			}
-		}
-	' "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" 2>/dev/null
+		NF >= 2 && $2 != "" && !($1 in active) { print $2 }
+	' "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" > "${other_tmp}" 2>/dev/null
+
+	: > "${airport_tmp}"
+	: > "${targets_tmp}"
+
+	while IFS= read -r airport_identity
+	do
+		[ -n "${airport_identity}" ] || continue
+		conf_path="$(fss_airport_special_conf_path "${airport_identity}" 2>/dev/null)" || continue
+		[ -f "${conf_path}" ] || continue
+		conf_label="$(fss_airport_special_conf_get_value "${conf_path}" "airport_label" 2>/dev/null)"
+		[ -n "${conf_label}" ] || conf_label="${airport_identity}"
+		conf_plan="$(fss_airport_special_conf_get_value "${conf_path}" "preferred_dns_plan" 2>/dev/null)"
+		[ -n "${conf_plan}" ] || conf_plan="smartdns"
+
+		default_urls_file="/tmp/ss_node_domains_airport_urls_${airport_identity}.txt"
+		default_domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}")"
+		policy_lines_file="/tmp/fss_ap_pol_${airport_identity}.$$"
+		policy_meta_file="/tmp/fss_ap_meta_${airport_identity}.$$"
+		airport_domains_all="/tmp/fss_ap_doms_${airport_identity}.$$"
+
+		fss_airport_special_conf_iter_dns_urls "${conf_path}" 2>/dev/null | sort -u > "${default_urls_file}"
+		fss_airport_special_conf_iter_policy_lines "${conf_path}" 2>/dev/null > "${policy_lines_file}"
+		awk -F '\t' -v id="${airport_identity}" 'NF >= 2 && $1 == id && $2 != "" {print $2}' "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" 2>/dev/null | sort -u > "${airport_domains_all}"
+
+		if [ ! -s "${policy_lines_file}" ]; then
+			# Fast path: no per-domain policy lines, keep exact legacy behavior
+			if [ -s "${default_urls_file}" ] && [ -s "${airport_domains_all}" ]; then
+				cp -f "${airport_domains_all}" "${default_domain_file}"
+				cat "${default_domain_file}" >> "${airport_tmp}"
+				printf '%s%s%s%s%s%s%s%s%s%s%s\n' \
+					"${airport_identity}" "${sep}" "${airport_identity}" "${sep}" "${conf_label}" "${sep}" "${conf_plan}" "${sep}" "${default_domain_file}" "${sep}" "${default_urls_file}" >> "${targets_tmp}"
+			else
+				rm -f "${default_urls_file}" "${default_domain_file}"
+				[ -s "${airport_domains_all}" ] && cat "${airport_domains_all}" >> "${other_tmp}"
+			fi
+		else
+			# Per-domain policy partitioning (exact > longest suffix; unmatched -> default_urls or other_tmp)
+			local has_default="0"
+			[ -s "${default_urls_file}" ] && has_default="1"
+			rm -f "${default_domain_file}" \
+				/tmp/ss_node_domains_airport_"${airport_identity}"_p*.txt \
+				/tmp/ss_node_domains_airport_urls_"${airport_identity}"_p*.txt >/dev/null 2>&1
+			awk -v aid="${airport_identity}" -v has_def="${has_default}" \
+				-v def_dom_file="${default_domain_file}" -v other_file="${other_tmp}" \
+				-v pol_file="${policy_lines_file}" -v meta_file="${policy_meta_file}" '
+				function ends_with_dot(dom, suf,    dl, sl) {
+					dl = length(dom); sl = length(suf)
+					if (dl <= sl) return 0
+					return (substr(dom, dl - sl, sl + 1) == "." suf)
+				}
+				BEGIN {
+					pat_count = 0
+					while ((getline line < pol_file) > 0) {
+						bar = index(line, "|")
+						if (bar <= 1) continue
+						pat = tolower(substr(line, 1, bar - 1))
+						url = substr(line, bar + 1)
+						if (pat == "" || url == "") continue
+						if (!(pat in pat_seen)) {
+							pat_seen[pat] = 1
+							pat_count++
+							pats[pat_count] = pat
+						}
+						key = pat "\037" url
+						if (!(key in pat_url_seen)) {
+							pat_url_seen[key] = 1
+							if (pat_urls[pat] == "") pat_urls[pat] = url
+							else pat_urls[pat] = pat_urls[pat] "\n" url
+						}
+					}
+					close(pol_file)
+
+					# Deduplicate distinct resolver URL sets into group indices p1, p2, ...
+					grp_count = 0
+					for (i = 1; i <= pat_count; i++) {
+						p = pats[i]
+						sig = pat_urls[p]
+						if (!(sig in sig_to_grp)) {
+							grp_count++
+							sig_to_grp[sig] = grp_count
+							grp_urls[grp_count] = sig
+						}
+						pat_grp[p] = sig_to_grp[sig]
+					}
+				}
+				{
+					orig = $0
+					dom = tolower(orig)
+					best_score = 0
+					best_grp = 0
+					for (i = 1; i <= pat_count; i++) {
+						p = pats[i]
+						sc = 0
+						if (substr(p, 1, 2) == "+.") {
+							suf = substr(p, 3)
+							if (dom == suf || ends_with_dot(dom, suf)) sc = 1000 + length(suf)
+						} else if (substr(p, 1, 2) == "*.") {
+							suf = substr(p, 3)
+							if (ends_with_dot(dom, suf) && index(substr(dom, 1, length(dom) - length(suf) - 1), ".") == 0) sc = 1000 + length(suf)
+						} else if (substr(p, 1, 1) == ".") {
+							suf = substr(p, 2)
+							if (ends_with_dot(dom, suf)) sc = 1000 + length(suf)
+						} else {
+							if (dom == p) sc = 2000 + length(p)
+						}
+						if (sc > best_score) {
+							best_score = sc
+							best_grp = pat_grp[p]
+						}
+					}
+					if (best_grp > 0) {
+						out_f = sprintf("/tmp/ss_node_domains_airport_%s_p%d.txt", aid, best_grp)
+						print orig >> out_f
+						grp_hit[best_grp] = 1
+					} else if (has_def == "1") {
+						print orig >> def_dom_file
+						def_hit = 1
+					} else {
+						print orig >> other_file
+					}
+				}
+				END {
+					for (g = 1; g <= grp_count; g++) {
+						if (!grp_hit[g]) continue
+						u_f = sprintf("/tmp/ss_node_domains_airport_urls_%s_p%d.txt", aid, g)
+						d_f = sprintf("/tmp/ss_node_domains_airport_%s_p%d.txt", aid, g)
+						print grp_urls[g] > u_f
+						close(u_f)
+						close(d_f)
+						printf "%s_p%d\t%s\t%s\n", aid, g, d_f, u_f >> meta_file
+					}
+					if (def_hit) close(def_dom_file)
+				}
+			' "${airport_domains_all}" 2>/dev/null
+
+			if [ -s "${default_urls_file}" ] && [ -s "${default_domain_file}" ]; then
+				sort -u "${default_domain_file}" -o "${default_domain_file}" 2>/dev/null
+				cat "${default_domain_file}" >> "${airport_tmp}"
+				printf '%s%s%s%s%s%s%s%s%s%s%s\n' \
+					"${airport_identity}" "${sep}" "${airport_identity}" "${sep}" "${conf_label}" "${sep}" "${conf_plan}" "${sep}" "${default_domain_file}" "${sep}" "${default_urls_file}" >> "${targets_tmp}"
+			else
+				rm -f "${default_domain_file}"
+				[ "${has_default}" = "1" ] || rm -f "${default_urls_file}"
+			fi
+
+			if [ -s "${policy_meta_file}" ]; then
+				while IFS="$(printf '\t')" read -r pidx p_domain_file p_urls_file
+				do
+					[ -n "${pidx}" ] && [ -s "${p_domain_file}" ] && [ -s "${p_urls_file}" ] || continue
+					sort -u "${p_domain_file}" -o "${p_domain_file}" 2>/dev/null
+					cat "${p_domain_file}" >> "${airport_tmp}"
+					printf '%s%s%s%s%s%s%s%s%s%s%s\n' \
+						"${pidx}" "${sep}" "${airport_identity}" "${sep}" "${conf_label}" "${sep}" "${conf_plan}" "${sep}" "${p_domain_file}" "${sep}" "${p_urls_file}" >> "${targets_tmp}"
+				done < "${policy_meta_file}"
+			fi
+		fi
+		rm -f "${policy_lines_file}" "${policy_meta_file}" "${airport_domains_all}"
+	done < "${active_ids_file}"
 	rm -f "${active_ids_file}"
 
-	for airport_identity_tmp in /tmp/ss_node_domains_airport_*.txt.tmp.__ACTIVE__
-	do
-		[ -f "${airport_identity_tmp}" ] || continue
-		airport_identity="${airport_identity_tmp#/tmp/ss_node_domains_airport_}"
-		airport_identity="${airport_identity%.txt.tmp.__ACTIVE__}"
-		domain_file="$(fss_airport_special_runtime_domain_file "${airport_identity}" 2>/dev/null)" || {
-			rm -f "${airport_identity_tmp}"
-			continue
-		}
-		domain_tmp="${domain_file}.tmp.$$"
-		sort -u "${airport_identity_tmp}" -o "${airport_identity_tmp}" 2>/dev/null
-		cat "${airport_identity_tmp}" > "${domain_tmp}" 2>/dev/null && mv -f "${domain_tmp}" "${domain_file}"
-		rm -f "${airport_identity_tmp}" "${domain_tmp}"
-	done
-
+	if [ -s "${targets_tmp}" ]; then
+		mv -f "${targets_tmp}" "${targets_file}"
+	else
+		rm -f "${targets_tmp}" "${targets_file}"
+	fi
 	if [ -s "${airport_tmp}" ];then
 		sort -u "${airport_tmp}" -o "${airport_tmp}" 2>/dev/null
 		mv -f "${airport_tmp}" "${airport_file}"
@@ -346,12 +532,12 @@ fss_refresh_airport_special_runtime_domain_files() {
 
 fss_refresh_airport_dns_host_runtime_file() {
 	local runtime_file="${FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE}"
+	local targets_file="$(fss_airport_special_runtime_targets_file)"
 	local tmp_file="${runtime_file}.tmp.$$"
 	local sep="$(printf '\037')"
 	local proto="" raw="" addr="" port="" host="" host_ip=""
-	local airport_identity=""
-	local airport_runtime_file=""
-	local airport_tmp_file=""
+	local target_id="" airport_identity="" airport_label="" airport_plan="" domain_file="" urls_file=""
+	local airport_runtime_file="" airport_tmp_file=""
 
 	rm -f "${tmp_file}"
 	fss_airport_runtime_iter_current_dns_items_tsv 2>/dev/null | while IFS="${sep}" read -r proto raw addr port host host_ip
@@ -371,10 +557,16 @@ fss_refresh_airport_dns_host_runtime_file() {
 		airport_runtime_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
 		airport_tmp_file="${airport_runtime_file}.tmp.$$"
 		rm -f "${airport_tmp_file}"
-		fss_airport_runtime_iter_dns_items_tsv_by_identity "${airport_identity}" 2>/dev/null | while IFS="${sep}" read -r proto raw addr port host host_ip
-		do
-			[ -n "${host}" ] && printf '%s\n' "${host}"
-		done | sort -u > "${airport_tmp_file}" 2>/dev/null
+		if [ -s "${targets_file}" ]; then
+			while IFS="${sep}" read -r target_id t_aid airport_label airport_plan domain_file urls_file
+			do
+				[ "${t_aid}" = "${airport_identity}" ] && [ -s "${urls_file}" ] || continue
+				fss_airport_runtime_iter_dns_items_tsv_from_file "${urls_file}" 2>/dev/null | while IFS="${sep}" read -r proto raw addr port host host_ip
+				do
+					[ -n "${host}" ] && printf '%s\n' "${host}"
+				done
+			done < "${targets_file}" | sort -u > "${airport_tmp_file}" 2>/dev/null
+		fi
 		if [ -s "${airport_tmp_file}" ];then
 			mv -f "${airport_tmp_file}" "${airport_runtime_file}"
 		else
@@ -422,6 +614,11 @@ fss_airport_dns_override_load() {
 	[ -n "${AIRPORT_DNS_AIRPORT_LABEL}" ] || AIRPORT_DNS_AIRPORT_LABEL="${AIRPORT_DNS_AIRPORT_IDENTITY}"
 	[ -n "${AIRPORT_DNS_PREFERRED_PLAN}" ] || AIRPORT_DNS_PREFERRED_PLAN="smartdns"
 	fss_refresh_airport_special_runtime_domain_files >/dev/null 2>&1 || true
+	if [ ! -s "$(fss_airport_special_runtime_targets_file)" ]; then
+		AIRPORT_DNS_ACTIVE="0"
+		AIRPORT_DNS_CURRENT_MATCHED="0"
+		return 0
+	fi
 	fss_refresh_airport_dns_host_runtime_file >/dev/null 2>&1 || true
 }
 
