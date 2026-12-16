@@ -956,10 +956,13 @@ function openssHint(itemNum, flag) {
 		statusmenu += "【过滤直连】单独控制直连域名。有可用 IPv6 网络时，保留直连域名的 AAAA 可让终端通过 IPv6 直连。";
 		_caption = "过滤 AAAA 记录";
 	} else if (itemNum == 146) {
-		width = "600px";
-		statusmenu = ipv6DnsProxyHint + "<br /><br />";
-		statusmenu += "保存并应用后，插件会检查固件、WAN 的 IPv6 连通性以及节点类型。检查通过后，匹配代理规则的 IPv6 连接才由插件接管。";
-		_caption = "IPv6 代理";
+		width = "620px";
+		statusmenu = "1. <b>功能说明</b>：开启后，匹配代理规则的局域网 IPv6 流量将由插件通过 ip6tables 透明代理接管，同时 DNS 方案（SmartDNS / ChinaDNS-NG）会自动放行代理域名的 AAAA（IPv6）解析，插件运行状态中的国外检测也会拆分为【国外IPv4】与【国外IPv6】两项。<br /><br />";
+		statusmenu += "2. <b>启用前提</b>：需要路由器已开启 IPv6 且 WAN 获取到可用公网 IPv6 地址、固件支持 ip6tables REDIRECT/TPROXY，并且<b>所选代理节点本身具备 IPv6 出站能力</b>（若任一条件不满足，启动预检时会自动回退至纯 IPv4 代理）。<br /><br />";
+		statusmenu += "3. <b>未开启时的行为（默认推荐）</b>：关闭本开关时，插件会自动过滤代理域名的 AAAA 记录，确保需要代理的网站稳定走 IPv4 代理通道、不会经 IPv6 绕过或访问失败；同时国内直连网站依然可以正常使用 IPv6。<br /><br />";
+		statusmenu += "4. <b>配合说明</b>：开启 IPv6 代理后，若希望只代理局域网 IPv6 流量而不走 IPv6 连接代理服务器，可同时勾选下方的【节点域名仅解析 IPv4】；访问控制（ACL）中仅「仅 MAC」匹配规则对 IPv6 生效，「仅 IP / IP + MAC」仅作用于 IPv4。<br /><br />";
+		statusmenu += "5. <b>实用建议</b>：如果机场/自建节点不支持 IPv6 出站，或开启后部分海外网站变慢、测速【国外IPv6】失败，保持关闭即可，绝大多数场景仅开启 IPv4 代理更稳定。";
+		_caption = "开启 IPv6 代理";
 	} else if (itemNum == 147) {
 		width = "500px";
 		statusmenu = "1. 此处设定的网址将用于所有节点的 web 延迟测试，同时用于插件运行状态中的国外状态检测，保存后立即生效。<br /><br />";
