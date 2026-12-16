@@ -1,11 +1,11 @@
 {
-  "generated_at": 1797397764,
+  "generated_at": 0,
   "date": "2026-12-16",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "824b04a43958f1196996a00a8e9b5e53",
-      "size": 2810774
+      "md5": "ced390dbd21e3347421db075573cb2be",
+      "size": 2811035
     },
     "geoip.dat": {
       "md5": "0e48c0d83f332aea9237bbc1e1433488",
@@ -14,7 +14,7 @@
   },
   "site": {
     "ai": {
-      "total": 241
+      "total": 242
     },
     "apple": {
       "total": 1671
@@ -86,7 +86,7 @@
       "total": 65
     },
     "media": {
-      "total": 1274
+      "total": 1275
     },
     "microsoft": {
       "total": 761
@@ -98,7 +98,7 @@
       "total": 24
     },
     "networktest": {
-      "total": 1959
+      "total": 1960
     },
     "openai": {
       "total": 28
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25888
+      "total": 25898
     },
     "pubg": {
       "total": 15
@@ -143,7 +143,7 @@
       "total": 24
     },
     "youtube": {
-      "total": 177
+      "total": 178
     }
   },
   "ip": {
@@ -190,9 +190,9 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 241,
+      "site_count": 242,
       "ip_count": 0,
-      "total": 241
+      "total": 242
     },
     "openai": {
       "site_assets": [
@@ -286,18 +286,18 @@
         "media"
       ],
       "ip_assets": [],
-      "site_count": 1274,
+      "site_count": 1275,
       "ip_count": 0,
-      "total": 1274
+      "total": 1275
     },
     "youtube": {
       "site_assets": [
         "youtube"
       ],
       "ip_assets": [],
-      "site_count": 177,
+      "site_count": 178,
       "ip_count": 0,
-      "total": 177
+      "total": 178
     },
     "netflix": {
       "site_assets": [
@@ -405,9 +405,9 @@
         "networktest"
       ],
       "ip_assets": [],
-      "site_count": 1959,
+      "site_count": 1960,
       "ip_count": 0,
-      "total": 1959
+      "total": 1960
     },
     "connectivity-check": {
       "site_assets": [
@@ -545,9 +545,9 @@
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25888,
+      "site_count": 25898,
       "ip_count": 0,
-      "total": 25888
+      "total": 25898
     },
     "gfw": {
       "site_assets": [

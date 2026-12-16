@@ -184,6 +184,7 @@ domain:trae.ai
 domain:tripo3d.ai
 domain:turn.livekit.cloud
 domain:typesafe.ai
+domain:undetectable.ai
 domain:vibes.ai
 domain:windsurf.build
 domain:windsurf.com
