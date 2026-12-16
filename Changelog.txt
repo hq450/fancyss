@@ -8,6 +8,7 @@ fancyss Changelog
    - perf	Phase 3 重构 IPv4/IPv6 透明代理防火墙写入链路为单次原子批量 `iptables-restore -n` / `ip6tables-restore -n` 提交（消除启动与 `start_nat` 阶段 200~500 次 `iptables`/`ip6tables` 进程派生，同时将 `flush_ip6tables` 同步切换为批量清除），合并 IPv4/IPv6 全部模式链与 ACL UDP/QUIC/分流入口公共 helper 并保持与局部 ACL 热重载（`ss_partial_apply.sh`）100% 兼容，实测四机及 IPv6 双栈规则零差异通过，RT-BE88U 重启再提速约 2.2 秒。
    - perf	Phase 4 升级内置 `node-tool`（`v0.1.44`）新增 `build-config` 子命令，全面接管单节点 Xray（Shadowsocks / VMess / VLESS / Trojan / Hysteria2 / 链式代理及自定义 JSON）运行配置生成，彻底替代原脚本内约 1,300 行慢速 `cat + jq + sponge` 拼接逻辑；同步将 `ssconfig.sh` 按功能边界拆分为三个按需懒加载模块（`ss_dns_smartdns.sh`、`ss_dns_chinadns.sh`、`ss_iptables.sh`），`ssconfig.sh` 总行数由 9,369 行精简至 3,937 行（-58%），SmartDNS / ChinaDNS-NG 与局部热重载互不加载多余脚本，全 14 离线包构建及四机全流程验证通过。
    - update	合并 `detect_running_status` / `2` / `3` 为统一基于 `proc-tool` 的 `fss_wait_service`（`ipt2socks`、`rss-local`、`tuic-client`、`naive`、`anytls-zig`、`xray`、`smartdns`、`chinadns-ng` 全部升级为端口实际绑定与崩溃早退校验），合并同一进程占用多个端口时的冲突/热重载保留日志为单行显示，并移除「附加功能 → 插件开启时 - 跳过程序启动检测」开关（`ss_basic_noruncheck`，升级安装时自动清理旧 DBus 键），所有常驻进程默认始终执行毫秒级启动就绪校验。
+   - update	移除「附加功能 → 运行状态检测模式」下拉选项（`ss_basic_status_mode`，升级安装与配置重置时自动清理旧键），统一按需自动策略：未开故障转移时固定使用 `status-tool serve` 低开销常驻按需响应，开启故障转移时固定使用 `status-tool daemon` 持续巡检。
 
 3.6.8（20261216）
 

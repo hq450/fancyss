@@ -568,15 +568,10 @@ GET_PROC_UPTIME_MULTI() {
 GET_STATUS_TOOL_MODE() {
 	if [ "${ss_failover_enable}" = "1" ]; then
 		echo "daemon"
-		return 0
-	fi
-	case "$(dbus get ss_basic_status_mode 2>/dev/null)" in
-	serve|"")
+	else
 		echo "serve"
-		return 0
-		;;
-	esac
-	return 1
+	fi
+	return 0
 }
 
 GET_STATUS_TOOL_PID() {

@@ -12841,9 +12841,6 @@ function conf2obj(obj, action) {
 		Socks5Form.reset("ss_basic");
 	}
 	if (typeof XrayJson !== "undefined" && XrayJson && XrayJson.syncHy2FinalMaskButton) XrayJson.syncHy2FinalMaskButton("ss_basic");
-	if (E("ss_basic_status_mode") && typeof obj["ss_basic_status_mode"] == "undefined") {
-		E("ss_basic_status_mode").value = "serve";
-	}
 }
 function ssconf_node2obj(node_sel) {
 	obj_node = {};
@@ -13237,7 +13234,6 @@ function save(_chainValidated, _socksConfirmed) {
 		  "ss_basic_lt_web_time",
 	  "ss_basic_lt_cru_opts",
 	  "ss_basic_lt_cru_time",
-	  "ss_basic_status_mode",
 	  "ss_basic_hy2_up_speed",
 	  "ss_basic_hy2_dl_speed",
 	  "ss_basic_hy2_tfo_switch",
@@ -22046,8 +22042,7 @@ function get_ss_status_front_websocket() {
 		return false;
 	}
 	statusFrontPending = true;
-	var statusMode = (typeof db_ss["ss_basic_status_mode"] == "undefined" || db_ss["ss_basic_status_mode"] === "") ? "serve" : String(db_ss["ss_basic_status_mode"]);
-	status_front_ws_direct = (statusMode == "serve");
+	status_front_ws_direct = true;
 	clear_front_status_ws_watchdog();
 	statusFrontWsWatchdog = setTimeout(function() {
 		statusFrontPending = false;
@@ -24587,11 +24582,6 @@ function toggleKeyMask(o, show){
 											["60", "60分钟"]
 										   ]
 								var lt_time = [["15", "每隔15分钟"], ["20", "每隔20分钟"], ["30", "每隔30分钟"], ["60", "每隔60分钟"]];
-								var option_status_mode = [
-									["serve", "serve 常驻低开销（推荐）"],
-									["once", "once 按次启动"],
-									["", "兼容模式"]
-								];
 									$('#table_test').forms([
 										{ title: '延迟测试设置', thead:'1'},
 										{ title: '<a onmouseover="mOver(this, 147)" onmouseout="RunmOut(this)" class="hintstyle" style="color:#03a9f4;" href="javascript:void(0);">web延迟测试网址 - 国外</a>', id:'ss_basic_furl', type:'select', style:'width:auto', options:furl, value:''},
@@ -25760,7 +25750,6 @@ function toggleKeyMask(o, show){
 															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">性能优化</td></tr>'},
 															{ title: 'ss/v2ray/xray开启tcp fast open', id:'ss_basic_tfo', type:'checkbox', value:false},										//fancyss-hnd
 															{ title: 'xray热重载', id:'ss_basic_shunt_hot_reload', type:'checkbox', value:false},
-															{ title: '运行状态检测模式', id:'ss_basic_status_mode', type:'select', style:'width:auto', options:option_status_mode, value:'serve'},
 															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">其它</td></tr>'},
 															{ title: '插件开启时 - 跳过网络可用性检测', id:'ss_basic_nonetcheck', hint:'138', type:'checkbox', value:false},
 															{ title: '插件开启时 - 跳过国内出口ip检测', id:'ss_basic_nochnipcheck', hint:'142', type:'checkbox', value:false},

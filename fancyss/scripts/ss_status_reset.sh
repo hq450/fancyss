@@ -65,15 +65,7 @@ ensure_waiting_cache() {
 }
 
 status_probe_mode() {
-	local mode="$(dbus get ss_basic_status_mode 2>/dev/null)"
-	case "${mode}" in
-	serve|once)
-		printf '%s' "${mode}"
-		;;
-	*)
-		printf '%s' "serve"
-		;;
-	esac
+	printf '%s' "serve"
 }
 
 stop_status_runtime() {

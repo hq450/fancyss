@@ -296,15 +296,7 @@ refresh_payload_once(){
 }
 
 status_probe_mode(){
-	local mode="$(dbus get ss_basic_status_mode 2>/dev/null)"
-	case "${mode}" in
-	serve|once)
-		printf '%s' "${mode}"
-		;;
-	*)
-		printf '%s' "serve"
-		;;
-	esac
+	printf '%s' "serve"
 }
 
 refresh_payload_via_ctl(){
