@@ -13252,7 +13252,6 @@ function save(_chainValidated, _socksConfirmed) {
 	  "ss_basic_dragable",
 	  "ss_basic_qrcode",
 	  "ss_basic_enable",
-	  "ss_basic_tfo",
 	  "ss_basic_nonetcheck",
 	  "ss_basic_nochnipcheck",
 	  "ss_basic_nofrnipcheck",
@@ -25748,7 +25747,6 @@ function toggleKeyMask(o, show){
 															{ title: '节点域名仅解析 IPv4', id:'ss_basic_node_ipv4_only', hint:'159', type:'checkbox', value:false},
 															{ title: 'New Bing模式', id:'ss_basic_proxy_newb', hint:'149', type:'checkbox', value:true},
 															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">性能优化</td></tr>'},
-															{ title: 'ss/v2ray/xray开启tcp fast open', id:'ss_basic_tfo', type:'checkbox', value:false},										//fancyss-hnd
 															{ title: 'xray热重载', id:'ss_basic_shunt_hot_reload', type:'checkbox', value:false},
 															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">其它</td></tr>'},
 															{ title: '插件开启时 - 跳过网络可用性检测', id:'ss_basic_nonetcheck', hint:'138', type:'checkbox', value:false},

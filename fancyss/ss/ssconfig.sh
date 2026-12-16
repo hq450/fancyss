@@ -2577,13 +2577,8 @@ creat_xray_ss_json() {
 		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" || return 1
 	elif [ "${ss_basic_ss_obfs}" = "tls" ]; then
 		echo_date "检测到SS tls obfs，生成/koolshare/ss/start-obfs.sh辅助启动脚本。"
-		local OBFS_ARG=""
-		if [ "${ss_basic_tfo}" == "1" -a "${LINUX_VER}" != "26" ]; then
-			OBFS_ARG="--fast-open"
-			echo 3 >/proc/sys/net/ipv4/tcp_fastopen
-		fi
 		local obfs_port=$(get_rand_port)
-		write_ss_obfs_start_script "/koolshare/ss/start-obfs.sh" "${ss_basic_server}" "${ss_basic_port}" "${obfs_port}" "${ss_basic_ss_obfs}" "${ss_basic_ss_obfs_host}" "${OBFS_ARG}"
+		write_ss_obfs_start_script "/koolshare/ss/start-obfs.sh" "${ss_basic_server}" "${ss_basic_port}" "${obfs_port}" "${ss_basic_ss_obfs}" "${ss_basic_ss_obfs_host}" ""
 		start_ss_obfs_helper
 		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" --obfs-port "${obfs_port}" || return 1
 	else
@@ -2672,8 +2667,6 @@ creat_shunt_json() {
 }
 
 start_xray_launch() {
-	# tfo start
-	fss_set_tfo "${ss_basic_tfo}" "开启tcp fast open支持."
 	# xray start
 	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_start_anytls_sidecar >/dev/null 2>&1; then
 		fss_shunt_start_anytls_sidecar || echo_date "⚠️anytls-zig 分流旁路启动失败，AnyTLS 分流节点可能不可用。"

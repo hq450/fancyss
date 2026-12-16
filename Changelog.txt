@@ -9,6 +9,7 @@ fancyss Changelog
    - perf	Phase 4 升级内置 `node-tool`（`v0.1.44`）新增 `build-config` 子命令，全面接管单节点 Xray（Shadowsocks / VMess / VLESS / Trojan / Hysteria2 / 链式代理及自定义 JSON）运行配置生成，彻底替代原脚本内约 1,300 行慢速 `cat + jq + sponge` 拼接逻辑；同步将 `ssconfig.sh` 按功能边界拆分为三个按需懒加载模块（`ss_dns_smartdns.sh`、`ss_dns_chinadns.sh`、`ss_iptables.sh`），`ssconfig.sh` 总行数由 9,369 行精简至 3,937 行（-58%），SmartDNS / ChinaDNS-NG 与局部热重载互不加载多余脚本，全 14 离线包构建及四机全流程验证通过。
    - update	合并 `detect_running_status` / `2` / `3` 为统一基于 `proc-tool` 的 `fss_wait_service`（`ipt2socks`、`rss-local`、`tuic-client`、`naive`、`anytls-zig`、`xray`、`smartdns`、`chinadns-ng` 全部升级为端口实际绑定与崩溃早退校验），合并同一进程占用多个端口时的冲突/热重载保留日志为单行显示，并移除「附加功能 → 插件开启时 - 跳过程序启动检测」开关（`ss_basic_noruncheck`，升级安装时自动清理旧 DBus 键），所有常驻进程默认始终执行毫秒级启动就绪校验。
    - update	移除「附加功能 → 运行状态检测模式」下拉选项（`ss_basic_status_mode`，升级安装与配置重置时自动清理旧键），统一按需自动策略：未开故障转移时固定使用 `status-tool serve` 低开销常驻按需响应，开启故障转移时固定使用 `status-tool daemon` 持续巡检。
+   - update	移除「附加功能 → 性能优化 → ss/v2ray/xray开启tcp fast open」全局开关（`ss_basic_tfo`，升级安装与配置重置时自动清理旧键），同步升级内置 `node-tool`（`v0.1.45`）停止读取该键并移除 SS/VMess/VLESS 默认 `tcpFastOpen` 注入与无效顶层 `sockopt`；移除原因：Linux 3.7+ 内核默认已启用客户端 TFO（`/proc/sys/net/ipv4/tcp_fastopen=1`），强行写入 `3` 无实际收益，且公网运营商与中间盒/NAT 经常丢弃携带数据的 TFO SYN 包反而引发握手降级卡顿或超时，同时现代多路复用（XHTTP/gRPC/H2）与 QUIC 协议（Hysteria2/TUIC）几乎无法从中获益；如有专线确需启用，仍可在自定义 Xray JSON 的 `streamSettings.sockopt.tcpFastOpen` 中自行配置。
 
 3.6.8（20261216）
 

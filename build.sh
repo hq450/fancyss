@@ -418,7 +418,6 @@ gen_folder(){
 		echo arm > ./shadowsocks/.valid
 		sed -i '/fancyss-hnd/d' ./shadowsocks/webs/Module_shadowsocks.asp
 		sed -i '/ss_basic_mcore/d' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i '/ss_basic_tfo/d' ./shadowsocks/webs/Module_shadowsocks.asp
 	fi
 	if [ "${platform}" == "mtk" ];then
 		rm -rf ./shadowsocks/bin-arm

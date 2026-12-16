@@ -416,11 +416,6 @@ wt_gen_ss_outbound() {
 	start_file=$(wt_get_start_file_path "${nu}" "${mark}")
 	stop_file=$(wt_get_stop_file_path "${nu}" "${mark}")
 
-	if [ "${ss_basic_tfo}" == "1" -a "${LINUX_VER}" != "26" ]; then
-		OBFS_ARG="--fast-open"
-		echo 3 >/proc/sys/net/ipv4/tcp_fastopen
-	fi
-
 	rm -f "${start_file}" "${stop_file}" >/dev/null 2>&1
 	if [ "${ss_obfs}" = "http" ]; then
 		_server_ip_tmp="${_server_ip}"
@@ -497,17 +492,9 @@ wt_gen_ss_outbound() {
 			"streamSettings": {
 				"network": "${_network}"
 				${_tcp_settings_line}
-			},
-			"sockopt": {
-				"tcpFastOpen": $(get_function_switch ${ss_basic_tfo}),
-				"tcpMptcp": false,
-				"tcpcongestion": "bbr"
 			}
 		}
 	EOF
-	if [ "${LINUX_VER}" == "26" ]; then
-		sed -i '/tcpFastOpen/d' "${out_file}" 2>/dev/null
-	fi
 	if [ -n "${hy2_fm}" ]; then
 		fss_xray_apply_hy2_finalmask "${out_file}" "${hy2_fm}" || return 1
 	fi
@@ -933,16 +920,12 @@ ${xray_user_json}
 					,"grpcSettings": $gr
 					,"httpupgradeSettings": $htup
 					,"xhttpSettings": $xht
-					,"sockopt": {"tcpFastOpen": $(get_function_switch ${ss_basic_tfo})}
 				},
 				"mux": {"enabled": false}
 			}
 		EOF
 
 		wt_strip_null_keys "${out_file}"
-		if [ "${LINUX_VER}" == "26" ]; then
-			sed -i '/tcpFastOpen/d' "${out_file}" 2>/dev/null
-		fi
 		fss_xray_apply_form_objects "${out_file}" "$(wt_node_get_plain xray_xhttp_extra "${nu}")" "$(wt_node_get_plain xray_fm "${nu}")" || return 1
 	else
 		wt_node_get_plain xray_json ${nu} >${TMP2}/xray_user_${nu}.json

@@ -3605,7 +3605,6 @@ wt_webtest_cache_write_global_meta() {
 		cache_rev=${WT_WEBTEST_CACHE_REV}
 		gen_rev=${WT_WEBTEST_CACHE_GEN_REV}
 		linux_ver=${LINUX_VER}
-		ss_basic_tfo=${ss_basic_tfo}
 		node_config_ts=${node_config_ts}
 		xray_count=${xray_count}
 		xray_ids_md5=${xray_ids_md5}
@@ -3622,7 +3621,6 @@ wt_webtest_cache_is_globally_fresh() {
 	local cache_rev=""
 	local gen_rev=""
 	local linux_ver=""
-	local cache_tfo=""
 	local cache_node_config_ts=""
 	local cache_xray_count=""
 	local cache_xray_ids_md5=""
@@ -3636,7 +3634,6 @@ wt_webtest_cache_is_globally_fresh() {
 	cache_rev=$(wt_webtest_cache_global_meta_get "cache_rev")
 	gen_rev=$(wt_webtest_cache_global_meta_get "gen_rev")
 	linux_ver=$(wt_webtest_cache_global_meta_get "linux_ver")
-	cache_tfo=$(wt_webtest_cache_global_meta_get "ss_basic_tfo")
 	cache_node_config_ts=$(wt_webtest_cache_global_meta_get "node_config_ts")
 	cache_xray_count=$(wt_webtest_cache_global_meta_get "xray_count")
 	cache_xray_ids_md5=$(wt_webtest_cache_global_meta_get "xray_ids_md5")
@@ -3644,7 +3641,6 @@ wt_webtest_cache_is_globally_fresh() {
 	[ "${cache_rev}" = "${WT_WEBTEST_CACHE_REV}" ] || return 1
 	[ "${gen_rev}" = "${WT_WEBTEST_CACHE_GEN_REV}" ] || return 1
 	[ "${linux_ver}" = "${LINUX_VER}" ] || return 1
-	[ "${cache_tfo}" = "${ss_basic_tfo}" ] || return 1
 	[ "${cache_node_config_ts}" = "${node_config_ts}" ] || return 1
 	[ "${cache_xray_count}" = "${current_count}" ] || return 1
 	[ "${cache_xray_ids_md5}" = "${current_ids_md5}" ] || return 1
@@ -3721,17 +3717,14 @@ wt_webtest_cache_settings_match() {
 	local cache_rev=""
 	local gen_rev=""
 	local linux_ver=""
-	local cache_tfo=""
 
 	[ -f "${FSS_WEBTEST_CACHE_GLOBAL_META_FILE}" ] || return 1
 	cache_rev=$(wt_webtest_cache_global_meta_get "cache_rev")
 	gen_rev=$(wt_webtest_cache_global_meta_get "gen_rev")
 	linux_ver=$(wt_webtest_cache_global_meta_get "linux_ver")
-	cache_tfo=$(wt_webtest_cache_global_meta_get "ss_basic_tfo")
 	[ "${cache_rev}" = "${WT_WEBTEST_CACHE_REV}" ] || return 1
 	[ "${gen_rev}" = "${WT_WEBTEST_CACHE_GEN_REV}" ] || return 1
 	[ "${linux_ver}" = "${LINUX_VER}" ] || return 1
-	[ "${cache_tfo}" = "${ss_basic_tfo}" ] || return 1
 }
 
 wt_node_json_meta_get() {
@@ -3889,8 +3882,6 @@ wt_webtest_cache_build_node() {
 	[ -n "${node_id}" ] || return 1
 	[ -n "${WT_NODE_CACHE_DIR}" ] || return 1
 	[ -n "${LINUX_VER}" ] || LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
-	[ -n "${ss_basic_tfo}" ] || ss_basic_tfo="$(dbus get ss_basic_tfo)"
-	[ -n "${ss_basic_tfo}" ] || ss_basic_tfo="0"
 	wt_webtest_cache_prepare_dirs || return 1
 	node_type=$(wt_node_get type "${node_id}")
 	cache_mark="cache_${node_id}"
@@ -3954,7 +3945,6 @@ wt_webtest_cache_build_node() {
 		node_type=${node_type}
 		node_rev=${current_rev}
 		linux_ver=${LINUX_VER}
-		ss_basic_tfo=${ss_basic_tfo}
 		builder=shell
 		has_start=0
 		has_stop=0
@@ -4144,7 +4134,6 @@ wt_single_node_cache_is_fresh() {
 	local meta_type=""
 	local meta_rev=""
 	local meta_linux_ver=""
-	local meta_tfo=""
 	local meta_has_start=""
 	local relay_id=""
 	local relay_rev=""
@@ -4166,7 +4155,6 @@ wt_single_node_cache_is_fresh() {
 		node_type) meta_type="${v}" ;;
 		node_rev) meta_rev="${v}" ;;
 		linux_ver) meta_linux_ver="${v}" ;;
-		ss_basic_tfo) meta_tfo="${v}" ;;
 		has_start) meta_has_start="${v}" ;;
 		chain_relay_id) relay_id="${v}" ;;
 		chain_relay_rev) relay_rev="${v}" ;;
@@ -4177,7 +4165,6 @@ wt_single_node_cache_is_fresh() {
 
 	[ -n "${meta_type}" ] || return 1
 	[ "${meta_linux_ver}" = "${LINUX_VER}" ] || return 1
-	[ "${meta_tfo}" = "${ss_basic_tfo}" ] || return 1
 	[ -n "${meta_rev}" ] || meta_rev="0"
 
 	cur_type="$(fss_get_node_field_plain "${node_id}" "type" 2>/dev/null)"

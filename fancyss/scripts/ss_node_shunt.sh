@@ -2243,15 +2243,10 @@ fss_shunt_get_webtest_cache_meta() {
 
 fss_shunt_webtest_cache_settings_match() {
 	local cache_linux_ver=""
-	local cache_tfo=""
 
 	[ -n "${LINUX_VER}" ] || LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
-	[ -n "${ss_basic_tfo}" ] || ss_basic_tfo="$(dbus get ss_basic_tfo)"
-	[ -n "${ss_basic_tfo}" ] || ss_basic_tfo="0"
 	cache_linux_ver="$(fss_shunt_get_webtest_cache_meta linux_ver)"
-	cache_tfo="$(fss_shunt_get_webtest_cache_meta ss_basic_tfo)"
 	[ "${cache_linux_ver}" = "${LINUX_VER}" ] || return 1
-	[ "${cache_tfo}" = "${ss_basic_tfo}" ] || return 1
 	return 0
 }
 
@@ -2262,23 +2257,18 @@ fss_shunt_webtest_cache_node_is_fresh() {
 	local current_rev=""
 	local cached_rev=""
 	local cache_linux_ver=""
-	local cache_tfo=""
 
 	[ -n "${node_id}" ] || return 1
 	[ -s "${cache_out}" ] || return 1
 	[ -f "${meta_file}" ] || return 1
 	[ -n "${LINUX_VER}" ] || LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
-	[ -n "${ss_basic_tfo}" ] || ss_basic_tfo="$(dbus get ss_basic_tfo)"
-	[ -n "${ss_basic_tfo}" ] || ss_basic_tfo="0"
 	current_rev="$(fss_get_node_field_plain "${node_id}" "_rev" 2>/dev/null)"
 	[ -n "${current_rev}" ] || current_rev="0"
 	cached_rev="$(sed -n 's/^node_rev=//p' "${meta_file}" | sed -n '1p')"
 	[ -n "${cached_rev}" ] || cached_rev="0"
 	cache_linux_ver="$(sed -n 's/^linux_ver=//p' "${meta_file}" | sed -n '1p')"
-	cache_tfo="$(sed -n 's/^ss_basic_tfo=//p' "${meta_file}" | sed -n '1p')"
 	[ "${cached_rev}" = "${current_rev}" ] || return 1
 	[ "${cache_linux_ver}" = "${LINUX_VER}" ] || return 1
-	[ "${cache_tfo}" = "${ss_basic_tfo}" ] || return 1
 	return 0
 }
 
