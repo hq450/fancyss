@@ -77,44 +77,19 @@ sed -e "s#/koolshare/#$tmp/ks/#g" -e "s#/proc/\\\$pid#$tmp/proc/\\\$pid#g" "$KSR
 )
 
 sed -n '/^fss_xray_form_transport_issue()/,/^}/p' "$KSROOT/scripts/ss_base.sh" >"$tmp/webtest_guard.sh"
-sed -n '/^wt_gen_vmess_outbound()/,/^}/p;/^wt_gen_vless_outbound()/,/^}/p' "$KSROOT/scripts/ss_webtest_gen.sh" >>"$tmp/webtest_guard.sh"
 cat >"$tmp/webtest_check.sh" <<'EOF'
 set -eu
 . "$1"
-echo_date() { printf '%s\n' "$*"; }
-wt_get_out_file_path() { printf '%s\n' "$2/out.json"; }
-wt_get_server_addr() { printf '%s\n' "example.com"; }
-wt_get_value_empty() { printf '""'; }
-wt_get_value_null() { printf 'null'; }
-wt_get_path_empty() { printf '""'; }
-get_function_switch() { printf 'false'; }
-wt_node_get_plain() { eval "printf '%s' \"\${MOCK_$1:-}\""; }
-
-work=$2
-MOCK_server=example.com
-MOCK_port=443
-MOCK_xray_use_json=0
-MOCK_xray_network=tcp
-MOCK_xray_flow=xtls-rprx-direct
-MOCK_xray_network_security=tls
-if wt_gen_vless_outbound 1 "$work" 2>"$work/err1"; then exit 1; fi
-grep -q "流控" "$work/err1"
-
-MOCK_xray_flow=
-MOCK_xray_network_security=xtls
-if wt_gen_vless_outbound 1 "$work" 2>"$work/err2"; then exit 1; fi
-grep -q "XTLS" "$work/err2"
-
-MOCK_v2ray_use_json=0
-MOCK_v2ray_network=tcp
-MOCK_v2ray_flow=
-MOCK_v2ray_network_security=xtls
-if wt_gen_vmess_outbound 1 "$work" 2>"$work/err3"; then exit 1; fi
-grep -q "XTLS" "$work/err3"
+if ! err1=$(fss_xray_form_transport_issue tcp "" "" xtls-rprx-direct tls 4 example.com none 0); then exit 1; fi
+printf '%s\n' "$err1" | grep -q "流控"
+if ! err2=$(fss_xray_form_transport_issue tcp "" "" "" xtls 4 example.com none 0); then exit 1; fi
+printf '%s\n' "$err2" | grep -q "XTLS"
+if ! err3=$(fss_xray_form_transport_issue tcp "" "" "" xtls 3 example.com "" 0); then exit 1; fi
+printf '%s\n' "$err3" | grep -q "XTLS"
 EOF
 if command -v busybox >/dev/null; then
 	busybox ash "$tmp/webtest_check.sh" "$tmp/webtest_guard.sh" "$tmp"
 else
 	sh "$tmp/webtest_check.sh" "$tmp/webtest_guard.sh" "$tmp"
 fi
-echo 'Naive listener validation and retired-transport wt_gen guards passed.'
+echo 'Naive listener validation and retired-transport form guards passed.'

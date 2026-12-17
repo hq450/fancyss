@@ -35,7 +35,6 @@ dbus() {
 http_response() { echo "$1" >response; }
 SH
 cp scripts/base.sh scripts/ss_base.sh
-: >scripts/ss_webtest_gen.sh
 echo 'fss_node_id_exists() { return 0; }' >scripts/ss_node_common.sh
 cat >workers <<'SH'
 ensure_latency_batch() { :; }

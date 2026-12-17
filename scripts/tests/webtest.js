@@ -32,6 +32,7 @@ const page = {
     is_latency_feature_enabled:()=>true, should_run_node_latency_live:()=>true, is_ws_available:()=>false,
     close_latency_ws:noop, cancel_schema2_postchange_jobs:noop, update_latency_action_links:noop,
     update_latency_finish_time:noop, update_shunt_latency_chips:noop, sync_all_node_select_latencies:noop,
+    refresh_cfg_err_map_from_server:noop, get_node_cfg_err_info:()=>null,
     start_latency_ws:()=>true, fssAdminFile:req=>reads.push(req), base64_encode_utf8:s=>Buffer.from(s).toString("base64"),
     batch_test_running:false, batch_stop_pending:false, single_test_running:false,
     schema2NodeDeleteInFlight:false, schema2NodeDeleteQueue:[], nodeLatencyStateMap:{}, db_ss:{},

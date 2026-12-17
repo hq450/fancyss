@@ -19,13 +19,6 @@ FSS_BASE_EAGER_NODE_ENV=0
 FSS_BASE_SKIP_ACL_INIT=1
 source /koolshare/scripts/ss_base.sh
 unset FSS_BASE_SKIP_SHUNT_SOURCE FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_ACL_INIT
-WT_WEBTEST_GEN_LOADED=0
-wt_require_webtest_gen() {
-	[ "${WT_WEBTEST_GEN_LOADED}" = "1" ] && return 0
-	[ -f /koolshare/scripts/ss_webtest_gen.sh ] || return 1
-	source /koolshare/scripts/ss_webtest_gen.sh
-	WT_WEBTEST_GEN_LOADED=1
-}
 LOGTIME1=⌚$(TZ=UTC-8 date -R "+%H:%M:%S")
 TMP2=/tmp/fancyss_webtest
 WT_WEBTEST_FILE=/tmp/upload/webtest.txt
@@ -1706,40 +1699,6 @@ wt_build_group_outbounds_json() {
 	[ -s "${out_file}" ]
 }
 
-wt_webtest_cache_write_all_outbounds() {
-	local ids_file="$1"
-	local tmp_file="${FSS_WEBTEST_CACHE_AGG_OUTBOUNDS_FILE}.tmp.$$"
-	local node_id=""
-	local cache_out=""
-	local first="1"
-
-	[ -f "${ids_file}" ] || return 1
-	wt_webtest_cache_prepare_dirs || return 1
-	{
-		echo '{'
-		echo '  "outbounds": ['
-		while IFS= read -r node_id
-		do
-			[ -n "${node_id}" ] || continue
-			cache_out="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_outbounds.json"
-			[ -s "${cache_out}" ] || continue
-			if [ "${first}" = "1" ]; then
-				first="0"
-			else
-				echo ','
-			fi
-			cat "${cache_out}"
-		done < "${ids_file}"
-		echo '  ]'
-		echo '}'
-	} > "${tmp_file}"
-	if [ "${first}" = "1" ]; then
-		rm -f "${tmp_file}" "${FSS_WEBTEST_CACHE_AGG_OUTBOUNDS_FILE}"
-		return 1
-	fi
-	mv -f "${tmp_file}" "${FSS_WEBTEST_CACHE_AGG_OUTBOUNDS_FILE}"
-}
-
 wt_materialize_cached_nodes() {
 	local ids_file="$1"
 	local out_file="$2"
@@ -3268,32 +3227,6 @@ wt_prepare_group_order() {
 	WT_GROUP_ORDER_PREPARED=1
 }
 
-wt_webtest_cache_write_materialize_index() {
-	local tmp_file="${FSS_WEBTEST_CACHE_INDEX_FILE}.tmp.$$"
-	local meta_file=""
-	local node_id=""
-	local start_port=""
-	local count=0
-
-	wt_webtest_cache_prepare_dirs || return 1
-	: > "${tmp_file}"
-	for meta_file in "${FSS_WEBTEST_CACHE_META_DIR}"/*.meta
-	do
-		[ -f "${meta_file}" ] || continue
-		node_id=$(basename "${meta_file}" .meta)
-		[ -s "${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_outbounds.json" ] || continue
-		start_port=$(sed -n 's/^start_port=//p' "${meta_file}" | sed -n '1p')
-		printf '%s|%s\n' "${node_id}" "${start_port}" >> "${tmp_file}"
-		count=$((count + 1))
-	done
-	if [ "${count}" -gt 0 ]; then
-		sort -t "|" -nk1 "${tmp_file}" -o "${tmp_file}" 2>/dev/null
-		mv -f "${tmp_file}" "${FSS_WEBTEST_CACHE_INDEX_FILE}"
-	else
-		rm -f "${tmp_file}" "${FSS_WEBTEST_CACHE_INDEX_FILE}"
-	fi
-}
-
 wt_group_type_is_xray_like() {
 	case "$1" in
 	00_01|00_02|00_04|00_05|03|04|05|08|10)
@@ -3393,12 +3326,6 @@ refresh_node_direct_after_schema2_change() {
 	return 0
 }
 
-wt_webtest_cache_prepare_dirs() {
-	mkdir -p "${FSS_WEBTEST_CACHE_DIR}" \
-		"${FSS_WEBTEST_CACHE_NODE_DIR}" \
-		"${FSS_WEBTEST_CACHE_META_DIR}" || return 1
-}
-
 wt_webtest_cache_global_meta_get() {
 	local key="$1"
 
@@ -3447,32 +3374,6 @@ wt_md5_of_file() {
 	md5sum "${file_path}" 2>/dev/null | awk '{print $1}'
 }
 
-wt_webtest_cache_write_global_meta() {
-	local ids_file="$1"
-	local tmp_file="${FSS_WEBTEST_CACHE_GLOBAL_META_FILE}.tmp.$$"
-	local node_config_ts=""
-	local xray_count=""
-	local xray_ids_md5=""
-
-	[ -f "${ids_file}" ] || return 1
-	wt_webtest_cache_prepare_dirs || return 1
-	node_config_ts=$(fss_get_node_config_ts)
-	[ "${node_config_ts}" != "0" ] || node_config_ts=$(fss_touch_node_config_ts)
-	xray_count=$(wc -l < "${ids_file}" | tr -d ' ')
-	[ -n "${xray_count}" ] || xray_count=0
-	xray_ids_md5=$(wt_md5_of_file "${ids_file}")
-	cat > "${tmp_file}" <<-EOF
-		cache_rev=${WT_WEBTEST_CACHE_REV}
-		gen_rev=${WT_WEBTEST_CACHE_GEN_REV}
-		linux_ver=${LINUX_VER}
-		node_config_ts=${node_config_ts}
-		xray_count=${xray_count}
-		xray_ids_md5=${xray_ids_md5}
-		built_at=$(date +%s)
-	EOF
-	mv -f "${tmp_file}" "${FSS_WEBTEST_CACHE_GLOBAL_META_FILE}"
-}
-
 wt_webtest_cache_is_globally_fresh() {
 	local ids_file="$1"
 	local node_config_ts=""
@@ -3507,70 +3408,6 @@ wt_webtest_cache_is_globally_fresh() {
 	[ -s "${FSS_WEBTEST_CACHE_INDEX_FILE}" ] || return 1
 	awk -F '|' '{print $1}' "${FSS_WEBTEST_CACHE_INDEX_FILE}" 2>/dev/null | cmp -s - "${ids_file}" || return 1
 	[ -s "${FSS_WEBTEST_CACHE_AGG_OUTBOUNDS_FILE}" ] || return 1
-}
-
-wt_webtest_cache_lock_acquire() {
-	local waited=0
-	local owner_pid=""
-	local owner_phase=""
-	local owner_count=""
-
-	while ! mkdir "${WT_WEBTEST_CACHE_LOCK}" 2>/dev/null
-	do
-		owner_pid=$(sed -n '1p' "${WT_WEBTEST_CACHE_LOCK}/pid" 2>/dev/null)
-		if [ -n "${owner_pid}" ] && kill -0 "${owner_pid}" 2>/dev/null; then
-			if [ "${WT_CACHE_LOGGING}" = "1" ]; then
-				owner_phase="$(wt_cache_state_get "phase")"
-				owner_count="$(wt_cache_state_get "target_count")"
-				[ $((waited % 3)) -eq 0 ] && wt_cache_log "ℹ️节点配置缓存正在由其它任务重建，当前阶段：${owner_phase:-unknown}，目标节点：${owner_count:-0}，已等待 ${waited}s。"
-			fi
-			[ "${waited}" -lt 120 ] || return 1
-			sleep 1
-			waited=$((waited + 1))
-			continue
-		fi
-		rm -rf "${WT_WEBTEST_CACHE_LOCK}" >/dev/null 2>&1
-	done
-	echo "$$" > "${WT_WEBTEST_CACHE_LOCK}/pid"
-}
-
-wt_webtest_cache_lock_release() {
-	rm -rf "${WT_WEBTEST_CACHE_LOCK}" >/dev/null 2>&1
-}
-
-wt_webtest_cache_prune_stale() {
-	local source_ids_file="$1"
-	local active_ids_file="${TMP2}/webtest_cache_active_ids.txt"
-	local node_id=""
-
-	wt_webtest_cache_prepare_dirs >/dev/null 2>&1 || return 0
-	if [ -n "${source_ids_file}" ] && [ -f "${source_ids_file}" ]; then
-		sort -u "${source_ids_file}" > "${active_ids_file}" 2>/dev/null || cp -f "${source_ids_file}" "${active_ids_file}"
-	elif [ -s "${TMP2}/nodes_index.txt" ]; then
-		: > "${active_ids_file}"
-		wt_collect_xray_like_ids_file "${active_ids_file}"
-	else
-		: > "${active_ids_file}"
-	fi
-	{
-		find "${FSS_WEBTEST_CACHE_META_DIR}" -name "*.meta" 2>/dev/null | while read -r meta_file
-		do
-			[ -n "${meta_file}" ] || continue
-			basename "${meta_file}" .meta
-		done
-		find "${FSS_WEBTEST_CACHE_NODE_DIR}" -name '*_outbounds.json' 2>/dev/null | sed -n 's#^.*/\([0-9][0-9]*\)_outbounds\.json$#\1#p'
-	} | sort -u | while read -r node_id
-	do
-		[ -n "${node_id}" ] || continue
-		grep -Fxq "${node_id}" "${active_ids_file}" 2>/dev/null && continue
-		rm -f "${FSS_WEBTEST_CACHE_META_DIR}/${node_id}.meta" \
-			"${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_outbounds.json" \
-			"${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_start.sh" \
-			"${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_stop.sh" \
-			"${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_anytls.pass" \
-			"${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_anytls.pid"
-	done
-	rm -f "${active_ids_file}"
 }
 
 wt_webtest_cache_settings_match() {
@@ -3611,320 +3448,25 @@ wt_node_current_rev_get() {
 	printf '%s\n' "${current_rev}"
 }
 
-wt_collect_missing_webtest_cache_ids() {
-	local ids_file="$1"
-	local out_file="$2"
-	local node_id=""
-	local cache_out=""
-	local meta_file=""
-	local current_rev=""
-	local cached_rev=""
-
-	[ -f "${ids_file}" ] || return 1
-	[ -n "${out_file}" ] || return 1
-	: > "${out_file}"
-	while IFS= read -r node_id
-	do
-		[ -n "${node_id}" ] || continue
-		cache_out="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_outbounds.json"
-		meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${node_id}.meta"
-		if [ -s "${cache_out}" ] && [ -f "${meta_file}" ]; then
-			current_rev=$(wt_node_current_rev_get "${node_id}")
-			cached_rev=$(sed -n 's/^node_rev=//p' "${meta_file}" | sed -n '1p')
-			[ -n "${cached_rev}" ] || cached_rev="0"
-			[ "${cached_rev}" = "${current_rev}" ] && continue
-		fi
-		printf '%s\n' "${node_id}" >> "${out_file}"
-	done < "${ids_file}"
-}
-
-wt_rebuild_webtest_cache_from_ids() {
-	local ids_file="$1"
-	local build_ids_file="${TMP2}/cache_build_ids.txt"
-	local node_id=""
-	local xray_count=0
-	local worker_pids=""
-	local worker_fifo="${TMP2}/cache_build_fifo"
-	local worker_threads="1"
-	local fail_file="${TMP2}/cache_build.fail"
-	local allow_incremental="0"
-
-	[ -f "${ids_file}" ] || return 1
-	wt_cache_state_begin "webtest_rebuild" "${ids_file}" "检测到节点配置缓存缺失或已过期，开始重建。"
-	wt_cache_log "ℹ️检测到节点配置缓存缺失或已过期，开始重建。"
-	if wt_try_node_tool_webtest_cache "${ids_file}"; then
-		wt_cache_state_ready "webtest_rebuild" "${ids_file}" "node-tool 已完成节点配置缓存重建。"
-		return 0
-	fi
-	wt_cache_log "ℹ️node-tool 未完成缓存构建，回退 shell 生成器继续重建。"
-	wt_webtest_cache_prepare_dirs || return 1
-	wt_webtest_cache_prune_stale "${ids_file}" >/dev/null 2>&1
-	xray_count=$(wc -l < "${ids_file}" | tr -d ' ')
-	[ -n "${xray_count}" ] || xray_count=0
-	if wt_webtest_cache_settings_match; then
-		allow_incremental="1"
-	fi
-	if [ "${allow_incremental}" = "1" ]; then
-		wt_cache_state_phase "scan" "webtest_rebuild" "${ids_file}" "正在检查缺失或过期的节点配置缓存。"
-		wt_cache_log "ℹ️正在检查缺失或过期的节点配置缓存。"
-		wt_collect_missing_webtest_cache_ids "${ids_file}" "${build_ids_file}" || return 1
-	else
-		wt_cache_state_phase "full_rebuild" "webtest_rebuild" "${ids_file}" "当前缓存不可增量复用，准备全量重建。"
-		wt_cache_log "ℹ️当前缓存不可增量复用，准备全量重建。"
-		cp -f "${ids_file}" "${build_ids_file}" || return 1
-	fi
-	[ -s "${build_ids_file}" ] || {
-		wt_cache_state_phase "finalize" "webtest_rebuild" "${ids_file}" "缓存已是最新，正在整理索引。"
-		wt_cache_log "ℹ️缓存已是最新，正在整理索引。"
-		wt_webtest_cache_prune_stale "${ids_file}" >/dev/null 2>&1
-		wt_webtest_cache_write_materialize_index || return 1
-		wt_webtest_cache_write_all_outbounds "${ids_file}" >/dev/null 2>&1 || true
-		wt_webtest_cache_write_global_meta "${ids_file}" || return 1
-		wt_cache_state_ready "webtest_rebuild" "${ids_file}" "节点配置缓存已就绪。"
-		return 0
-	}
-	wt_cache_state_phase "prepare" "webtest_rebuild" "${ids_file}" "正在准备测速运行产物。"
-	wt_cache_log "ℹ️正在准备测速运行产物。"
-	wt_init_reserved_ports
-	wt_reset_active_node_env
-	WT_CACHE_START_PORT_MAP_FILE="${TMP2}/cache_start_ports.txt"
-	wt_assign_webtest_cache_start_ports "${build_ids_file}" || return 1
-	worker_threads=$(wt_get_cache_build_threads)
-	printf '%s' "${worker_threads}" | grep -Eq '^[0-9]+$' || worker_threads="1"
-	[ "${worker_threads}" -gt 0 ] || worker_threads="1"
-	rm -f "${fail_file}"
-	wt_open_fifo_pool "${worker_threads}" "${worker_fifo}"
-	wt_cache_state_phase "build" "webtest_rebuild" "${ids_file}" "正在生成节点测速配置缓存。"
-	wt_cache_log "ℹ️正在生成节点测速配置缓存。"
-	while IFS= read -r node_id
-	do
-		[ -n "${node_id}" ] || continue
-		read -r _ <&3
-		{
-			trap 'echo >&3' EXIT
-			wt_webtest_cache_build_node "${node_id}" >/dev/null 2>&1 || {
-				echo "${node_id}" >> "${fail_file}"
-				fss_clear_webtest_cache_node "${node_id}" >/dev/null 2>&1
-			}
-		} &
-		worker_pids="${worker_pids} $!"
-	done < "${build_ids_file}"
-	[ -n "${worker_pids}" ] && wait ${worker_pids}
-	wt_close_fifo_pool
-	rm -f "${WT_CACHE_START_PORT_MAP_FILE}"
-	WT_CACHE_START_PORT_MAP_FILE=""
-	[ ! -s "${fail_file}" ] || return 1
-
-	wt_cache_state_phase "finalize" "webtest_rebuild" "${ids_file}" "正在整理测速缓存索引。"
-	wt_cache_log "ℹ️正在整理测速缓存索引。"
-	wt_webtest_cache_prune_stale "${ids_file}" >/dev/null 2>&1
-	wt_webtest_cache_write_materialize_index || return 1
-	wt_webtest_cache_write_all_outbounds "${ids_file}" >/dev/null 2>&1 || true
-	wt_webtest_cache_write_global_meta "${ids_file}" || return 1
-	wt_cache_state_ready "webtest_rebuild" "${ids_file}" "节点配置缓存重建完成。"
-	wt_cache_log "ℹ️节点配置缓存重建完成。"
-}
-
-wt_webtest_cache_build_node() {
-	wt_require_webtest_gen || return 1
-	local node_id="$1"
-	local node_type=""
-	local cache_mark=""
-	local meta_file=""
-	local cache_out=""
-	local cache_start=""
-	local cache_stop=""
-	local tmp_meta=""
-	local tmp_out=""
-	local tmp_start=""
-	local tmp_stop=""
-	local current_rev="0"
-
-	[ -n "${node_id}" ] || return 1
-	[ -n "${WT_NODE_CACHE_DIR}" ] || return 1
-	[ -n "${LINUX_VER}" ] || LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
-	wt_webtest_cache_prepare_dirs || return 1
-	node_type=$(wt_node_get type "${node_id}")
-	cache_mark="cache_${node_id}"
-	meta_file="${FSS_WEBTEST_CACHE_META_DIR}/${node_id}.meta"
-	cache_out="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_outbounds.json"
-	cache_start="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_start.sh"
-	cache_stop="${FSS_WEBTEST_CACHE_NODE_DIR}/${node_id}_stop.sh"
-	tmp_meta="${meta_file}.tmp.$$"
-	tmp_out="${cache_out}.tmp.$$"
-	tmp_start="${cache_start}.tmp.$$"
-	tmp_stop="${cache_stop}.tmp.$$"
-
-	rm -f "${tmp_meta}" "${tmp_out}" "${tmp_start}" "${tmp_stop}"
-	WT_LAST_START_PORT=""
-	WT_PRESET_START_PORT=""
-	[ -n "${WT_CACHE_START_PORT_MAP_FILE}" ] && WT_PRESET_START_PORT=$(wt_cache_start_port_get "${node_id}")
-	WT_GEN_OUT_FILE="${tmp_out}"
-	WT_GEN_START_FILE="${tmp_start}"
-	WT_GEN_STOP_FILE="${tmp_stop}"
-	WT_OUTBOUND_OBJECT_ONLY="1"
-
-	case "${node_type}" in
-	0)
-		wt_gen_ss_outbound "${node_id}" "${cache_mark}"
-		;;
-	3)
-		wt_gen_vmess_outbound "${node_id}" "${cache_mark}"
-		;;
-	4)
-		wt_gen_vless_outbound "${node_id}" "${cache_mark}"
-		;;
-	5)
-		wt_gen_trojan_outbound "${node_id}" "${cache_mark}"
-		;;
-	8)
-		wt_gen_hy2_outbound "${node_id}" "${cache_mark}"
-		;;
-	9)
-		wt_gen_anytls_outbound "${node_id}" "${cache_mark}"
-		;;
-	*)
-		WT_OUTBOUND_OBJECT_ONLY=""
-		WT_GEN_OUT_FILE=""
-		WT_GEN_START_FILE=""
-		WT_GEN_STOP_FILE=""
-		return 1
-		;;
-	esac
-	WT_OUTBOUND_OBJECT_ONLY=""
-	WT_GEN_OUT_FILE=""
-	WT_GEN_START_FILE=""
-	WT_GEN_STOP_FILE=""
-
-	[ -s "${tmp_out}" ] || {
-		rm -f "${tmp_meta}" "${tmp_out}" "${tmp_start}" "${tmp_stop}"
-		return 1
-	}
-
-	current_rev=$(wt_node_current_rev_get "${node_id}")
-	cat > "${tmp_meta}" <<-EOF
-		node_type=${node_type}
-		node_rev=${current_rev}
-		linux_ver=${LINUX_VER}
-		builder=shell
-		has_start=0
-		has_stop=0
-		start_port=${WT_LAST_START_PORT}
-		built_at=$(date +%s)
-	EOF
-
-	if [ -f "${tmp_start}" ]; then
-		sed -i '/^has_start=/c\has_start=1' "${tmp_meta}" 2>/dev/null
-	fi
-	if [ -f "${tmp_stop}" ]; then
-		sed -i '/^has_stop=/c\has_stop=1' "${tmp_meta}" 2>/dev/null
-	fi
-
-	mv -f "${tmp_out}" "${cache_out}" || {
-		rm -f "${tmp_out}" "${tmp_meta}" "${tmp_start}" "${tmp_stop}"
-		return 1
-	}
-	if [ -f "${tmp_start}" ]; then
-		mv -f "${tmp_start}" "${cache_start}"
-		chmod +x "${cache_start}"
-	else
-		rm -f "${cache_start}"
-	fi
-	if [ -f "${tmp_stop}" ]; then
-		mv -f "${tmp_stop}" "${cache_stop}"
-		chmod +x "${cache_stop}"
-	else
-		rm -f "${cache_stop}"
-	fi
-	mv -f "${tmp_meta}" "${meta_file}" || {
-		rm -f "${tmp_meta}"
-		return 1
-	}
-	return 0
-}
-
 wt_ensure_webtest_cache_nodes_file() {
 	local src_ids_file="$1"
-	local ids_file="${TMP2}/xray_like_nodes.ensure"
-	local build_ids_file="${TMP2}/cache_build.ensure"
-	local node_id=""
-	local ret=0
 
 	[ -f "${src_ids_file}" ] || return 1
-	if [ "$(fss_detect_storage_schema)" = "2" ]; then
 	if wt_try_node_tool_webtest_cache "${src_ids_file}"; then
-			return 0
-		fi
-	fi
-	wt_prepare_node_cache >/dev/null 2>&1 || return 1
-	wt_ensure_node_direct_dns_ready >/dev/null 2>&1 || true
-	wt_build_nodes_index || return 1
-	wt_filter_supported_ids_file "${src_ids_file}" "${ids_file}" || return 1
-	[ -s "${ids_file}" ] || return 0
-	if wt_webtest_cache_is_globally_fresh "${ids_file}"; then
-		rm -f "${ids_file}" >/dev/null 2>&1
 		return 0
 	fi
-	if wt_try_node_tool_webtest_cache "${ids_file}"; then
-		rm -f "${ids_file}" >/dev/null 2>&1
-		return 0
-	fi
-	wt_webtest_cache_prepare_dirs || return 1
-	wt_webtest_cache_lock_acquire || return 1
-	if wt_webtest_cache_settings_match; then
-		wt_collect_missing_webtest_cache_ids "${ids_file}" "${build_ids_file}" || ret=1
-	else
-		cp -f "${ids_file}" "${build_ids_file}" || ret=1
-	fi
-	if [ "${ret}" = "0" ] && [ -s "${build_ids_file}" ]; then
-		wt_init_reserved_ports
-		wt_reset_active_node_env
-		if [ "${ret}" = "0" ]; then
-			while IFS= read -r node_id
-			do
-				[ -n "${node_id}" ] || continue
-				wt_webtest_cache_build_node "${node_id}" >/dev/null 2>&1 || {
-					fss_clear_webtest_cache_node "${node_id}" >/dev/null 2>&1
-					ret=1
-					break
-				}
-			done < "${build_ids_file}"
-		fi
-	fi
-	rm -f "${WT_CACHE_START_PORT_MAP_FILE}" "${build_ids_file}" "${ids_file}" >/dev/null 2>&1
-	WT_CACHE_START_PORT_MAP_FILE=""
-	wt_webtest_cache_lock_release
-	[ "${ret}" = "0" ] || wt_cache_state_failed "webtest_rebuild" "${src_ids_file}" "节点配置缓存重建失败。"
-	return "${ret}"
+	wt_cache_state_failed "webtest_rebuild" "${src_ids_file}" "node-tool 节点配置缓存构建失败。"
+	return 1
 }
 
 wt_ensure_webtest_cache_ready() {
 	local ids_file="${TMP2}/xray_like_nodes.all"
-	local ret=0
 
-	if [ "$(fss_detect_storage_schema)" = "2" ]; then
-		if wt_try_node_tool_webtest_cache_all; then
-			return 0
-		fi
-	fi
-	wt_build_nodes_index || return 1
-	wt_collect_xray_like_ids_file "${ids_file}" || return 1
-	if wt_webtest_cache_is_globally_fresh "${ids_file}"; then
+	if wt_try_node_tool_webtest_cache_all; then
 		return 0
 	fi
-	if wt_try_node_tool_webtest_cache "${ids_file}"; then
-		return 0
-	fi
-	wt_webtest_cache_lock_acquire || return 1
-	if wt_webtest_cache_is_globally_fresh "${ids_file}"; then
-		wt_webtest_cache_lock_release
-		return 0
-	fi
-	wt_rebuild_webtest_cache_from_ids "${ids_file}"
-	ret=$?
-	wt_webtest_cache_lock_release
-	[ "${ret}" = "0" ] || wt_cache_state_failed "webtest_rebuild" "${ids_file}" "节点配置缓存重建失败。"
-	return "${ret}"
+	wt_cache_state_failed "webtest_rebuild" "${ids_file}" "node-tool 节点配置缓存构建失败。"
+	return 1
 }
 
 wt_build_group_inbounds_json() {
@@ -4128,27 +3670,6 @@ wt_prepare_xray_group_runtime() {
 
 	printf '%s|%s|%s|%s\n' "${json_dir}" "${logs_dir}" "${valid_nodes_file}" "${valid_pairs_file}"
 	return 0
-}
-
-wt_open_fifo_pool() {
-	local slots="$1"
-	local fifo_path="$2"
-	local i=0
-
-	[ -n "${slots}" ] || slots=1
-	[ "${slots}" -gt 0 ] 2>/dev/null || slots=1
-	[ -e "${fifo_path}" ] || mknod "${fifo_path}" p
-	exec 3<>"${fifo_path}"
-	rm -f "${fifo_path}"
-	while [ ${i} -lt "${slots}" ]; do
-		echo >&3
-		i=$((i + 1))
-	done
-}
-
-wt_close_fifo_pool() {
-	exec 3<&-
-	exec 3>&-
 }
 
 wt_prepare_webtest_preview() {
@@ -5325,13 +4846,20 @@ wt_prepare_anytls_batch_runtime() {
 wt_wait_anytls_batch_ready() {
 	local batch_pid="$1"
 	local last_port="$2"
-	local last_port_hex="" _w=0
 
 	[ -n "${batch_pid}" ] || return 1
 	case "${last_port}" in
-	''|*[!0-9]*) last_port_hex="" ;;
-	*) last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)" ;;
+	''|*[!0-9]*)
+		kill -0 "${batch_pid}" 2>/dev/null
+		return $?
+		;;
 	esac
+	if [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait --bin anytls-zig --port "${last_port}" --proto tcp --pid "${batch_pid}" --timeout-ms 3000 >/dev/null 2>&1
+		return $?
+	fi
+	local last_port_hex="" _w=0
+	last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)"
 	while [ "${_w}" -lt 60 ]; do
 		kill -0 "${batch_pid}" 2>/dev/null || return 1
 		if [ -z "${last_port_hex}" ] || awk -v p=":${last_port_hex}" '$2 ~ p"$" && $4 == "0A" {f=1; exit} END{exit !f}' /proc/net/tcp 2>/dev/null; then
@@ -5736,7 +5264,6 @@ wt_prepare_single_test_state() {
 }
 
 warm_webtest_cache() {
-	local ids_file=""
 	local scanned=0
 	local start_ts=""
 	local end_ts=""
@@ -5750,51 +5277,18 @@ warm_webtest_cache() {
 	mkdir -p "${TMP2}"
 	rm -rf "${TMP2}/node_cache" "${TMP2}/node_env" "${TMP2}/nodes_index.txt"
 	start_ts=$(date +%s)
-	if [ "$(fss_detect_storage_schema)" = "2" ]; then
-		if wt_try_node_tool_webtest_cache_all; then
-			end_ts=$(date +%s)
-			duration=$((end_ts - start_ts))
-			scanned=$(wt_get_webtest_cache_xray_count 2>/dev/null)
-			[ -n "${scanned}" ] || scanned=0
-			wt_cache_log "ℹ️测速配置缓存预热：${scanned} 个 xray 类节点缓存已就绪，耗时 ${duration}s。"
-			rm -rf "${TMP2}" >/dev/null 2>&1
-			return 0
-		fi
-	fi
-	wt_prepare_node_cache >/dev/null 2>&1 || return 1
-	wt_ensure_node_direct_dns_ready >/dev/null 2>&1 || true
-	wt_build_nodes_index || return 1
-	wt_webtest_cache_prepare_dirs || return 1
-	ids_file="${TMP2}/xray_like_nodes.all"
-	wt_collect_xray_like_ids_file "${ids_file}" || return 1
-	scanned=$(wc -l < "${ids_file}" | tr -d ' ')
-	[ -n "${scanned}" ] || scanned=0
-	start_ts=$(date +%s)
-
-	if [ "${scanned}" -gt 0 ]; then
-		if ! wt_webtest_cache_is_globally_fresh "${ids_file}"; then
-			if ! wt_try_node_tool_webtest_cache "${ids_file}"; then
-				wt_webtest_cache_lock_acquire || ret=1
-				if [ "${ret}" = "0" ]; then
-					if ! wt_webtest_cache_is_globally_fresh "${ids_file}"; then
-						wt_rebuild_webtest_cache_from_ids "${ids_file}" >/dev/null 2>&1 || ret=1
-					fi
-					wt_webtest_cache_lock_release
-				fi
-			fi
-		fi
-	fi
-
-	end_ts=$(date +%s)
-	duration=$((end_ts - start_ts))
-	if [ "${scanned}" = "0" ]; then
-		wt_cache_log "ℹ️测速配置缓存预热：未发现可由 xray 批量测速的节点，跳过。"
-	elif [ "${ret}" != "0" ]; then
-		wt_cache_log "⚠️测速配置缓存预热失败：目标 ${scanned} 个 xray 类节点，耗时 ${duration}s。"
-	elif wt_webtest_cache_is_globally_fresh "${ids_file}"; then
+	if wt_try_node_tool_webtest_cache_all; then
+		end_ts=$(date +%s)
+		duration=$((end_ts - start_ts))
+		scanned=$(wt_get_webtest_cache_xray_count 2>/dev/null)
+		[ -n "${scanned}" ] || scanned=0
 		wt_cache_log "ℹ️测速配置缓存预热：${scanned} 个 xray 类节点缓存已就绪，耗时 ${duration}s。"
+		ret=0
 	else
-		wt_cache_log "⚠️测速配置缓存预热未完成：目标 ${scanned} 个 xray 类节点，耗时 ${duration}s。"
+		end_ts=$(date +%s)
+		duration=$((end_ts - start_ts))
+		wt_cache_log "⚠️测速配置缓存预热失败（node-tool 构建异常），耗时 ${duration}s。"
+		ret=1
 	fi
 	rm -rf "${TMP2}" >/dev/null 2>&1
 	return "${ret}"
@@ -5955,6 +5449,16 @@ wt_build_tuic_runtime_json() {
 wait_local_port(){
 	local port="$1" retries="${2:-20}" interval="${3:-100000}" watch_pid="${4:-}"
 	[ -n "$port" ] || return 1
+	if [ -x /koolshare/bin/proc-tool ]; then
+		local timeout_ms=$((retries * interval / 1000))
+		[ "${timeout_ms}" -lt 200 ] && timeout_ms=200
+		if [ -n "${watch_pid}" ]; then
+			/koolshare/bin/proc-tool wait --bin wt-xray --port "${port}" --proto tcp --pid "${watch_pid}" --timeout-ms "${timeout_ms}" >/dev/null 2>&1
+		else
+			/koolshare/bin/proc-tool wait --bin wt-xray --port "${port}" --proto tcp --timeout-ms "${timeout_ms}" >/dev/null 2>&1
+		fi
+		return $?
+	fi
 	while [ "$retries" -gt 0 ]; do
 		if [ -n "${watch_pid}" ] && ! kill -0 "${watch_pid}" 2>/dev/null; then
 			return 2
@@ -5967,33 +5471,6 @@ wait_local_port(){
 }
 
 
-get_function_switch() {
-	case "$1" in
-	1)
-		echo "true"
-		;;
-	0 | *)
-		echo "false"
-		;;
-	esac
-}
-
-
-get_value_null(){
-	if [ -n "$1" ]; then
-		echo \"$1\"
-	else
-		echo null
-	fi
-}
-
-get_value_empty(){
-	if [ -n "$1" ]; then
-		echo \"$1\"
-	else
-		echo \"\"
-	fi
-}
 
 clean_webtest(){
 	# Destructive cleanup is reserved for explicitly clearing or disabling tests.
