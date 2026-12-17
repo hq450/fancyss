@@ -212,10 +212,12 @@ hot_render_rules() (
 	else
 		printf '[]\n' >"$HOT_WORK/request.json"
 	fi
-	jq -es 'length==1 and (.[0]|type=="array") and all(.[0][];
-		((.id // "")|tostring|length>0 and test("^[^/|[:cntrl:]]+$")))' "$HOT_WORK/request.json" >/dev/null || return 1
-	jq -r '.[] | select((.enabled // 1 | tostring)!="0") | .target_node_id // empty' \
-		"$HOT_WORK/request.json" >"$HOT_WORK/requested" || return 1
+	jq -rs '
+		if (length==1 and (.[0]|type=="array") and all(.[0][];
+			((.id // "")|tostring|length>0 and test("^[^/|[:cntrl:]]+$"))))
+		then .[0][] | select((.enabled // 1 | tostring)!="0") | .target_node_id // empty
+		else halt_error(1) end
+	' "$HOT_WORK/request.json" >"$HOT_WORK/requested" || return 1
 	while IFS= read -r target; do
 		case "$target" in ''|*[!0-9]*) continue ;; esac
 		preload_ids="${preload_ids:+${preload_ids} }${target}"

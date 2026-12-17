@@ -531,35 +531,45 @@ fss_shunt_sync_identity_shadows() {
 	local default_identity=""
 	local new_default_identity=""
 	local new_json=""
+	local rows="" updates="" idx="" target_id="" target_identity="" resolved_identity=""
 
 	json="$(fss_shunt_rules_json)"
 	jq_bin="$(fss_pick_jq_bin)"
 	[ -n "${jq_bin}" ] || return 0
-	new_json="$(printf '%s' "${json}" | "${jq_bin}" -c '.[]?' 2>/dev/null | while IFS= read -r line
-	do
-		local target_id=""
-		local target_identity=""
-		local resolved_identity=""
-		[ -n "${line}" ] || continue
-		target_id=$(printf '%s' "${line}" | "${jq_bin}" -r '.target_node_id // empty' 2>/dev/null)
-		target_identity=$(printf '%s' "${line}" | "${jq_bin}" -r '.target_node_identity // empty' 2>/dev/null)
-		if fss_shunt_target_is_direct "${target_id}" || fss_shunt_target_is_reject "${target_id}"; then
-			printf '%s' "${line}" | "${jq_bin}" -c '.target_node_identity = ""'
-			continue
-		fi
-		if [ -n "${target_id}" ] && fss_shunt_target_is_proxy_node "${target_id}" && fss_shunt_needs_identity_sync "$target_id" "$target_identity" "$saved_ids"; then
-			resolved_identity="$(fss_get_node_identity_by_id "${target_id}" 2>/dev/null)"
-			if [ -n "${resolved_identity}" ]; then
-				printf '%s' "${line}" | "${jq_bin}" -c --arg identity "${resolved_identity}" '.target_node_identity = $identity'
+	rows="$(printf '%s' "${json}" | "${jq_bin}" -r '
+		to_entries[] | [(.key | tostring), (.value.target_node_id // "" | tostring), (.value.target_node_identity // "" | tostring)] | join("|")
+	' 2>/dev/null || true)"
+	if [ -n "${rows}" ]; then
+		local _nl="
+"
+		while IFS='|' read -r idx target_id target_identity; do
+			[ -n "${idx}" ] || continue
+			if fss_shunt_target_is_direct "${target_id}" || fss_shunt_target_is_reject "${target_id}"; then
+				if [ -n "${target_identity}" ]; then
+					updates="${updates}${updates:+${_nl}}${idx}|"
+				fi
 				continue
 			fi
+			if [ -n "${target_id}" ] && fss_shunt_target_is_proxy_node "${target_id}" && fss_shunt_needs_identity_sync "$target_id" "$target_identity" "$saved_ids"; then
+				resolved_identity="$(fss_get_node_identity_by_id "${target_id}" 2>/dev/null)"
+				if [ -n "${resolved_identity}" ] && [ "${resolved_identity}" != "${target_identity}" ]; then
+					updates="${updates}${updates:+${_nl}}${idx}|${resolved_identity}"
+				fi
+			fi
+		done <<-EOF
+		${rows}
+		EOF
+	fi
+	if [ -n "${updates}" ]; then
+		new_json="$(printf '%s' "${json}" | "${jq_bin}" -c --arg updates "${updates}" '
+			($updates | split("\n") | map(select(length > 0) | split("|")) | map({key: .[0], value: (.[1:] | join("|"))}) | from_entries) as $u
+			| to_entries | map(if ($u[(.key | tostring)] != null) then .value.target_node_identity = $u[(.key | tostring)] else .value end)
+		' 2>/dev/null || true)"
+		[ -n "${new_json}" ] || new_json="${json}"
+		if [ "${new_json}" != "${json}" ]; then
+			dbus set ${FSS_SHUNT_RULES_DBUS_KEY}="$(fss_b64_encode "${new_json}")"
+			fss_shunt_write_rules_mirror "${new_json}" >/dev/null 2>&1 || true
 		fi
-		printf '%s\n' "${line}"
-	done | "${jq_bin}" -s -c '.')"
-	[ -n "${new_json}" ] || new_json='[]'
-	if [ "${new_json}" != "${json}" ]; then
-		dbus set ${FSS_SHUNT_RULES_DBUS_KEY}="$(fss_b64_encode "${new_json}")"
-		fss_shunt_write_rules_mirror "${new_json}" >/dev/null 2>&1 || true
 	fi
 
 	default_target="${ss_basic_shunt_default_node}"
@@ -603,6 +613,7 @@ fss_shunt_resolve_target_id() {
 fss_shunt_rules_json_resolved() {
 	local json=""
 	local jq_bin=""
+	local rows="" updates="" idx="" target_id="" target_identity="" resolved=""
 
 	[ "${FSS_NODE_READONLY:-0}" = 1 ] || fss_shunt_sync_identity_shadows >/dev/null 2>&1 || true
 	json="$(fss_shunt_rules_json)"
@@ -611,17 +622,30 @@ fss_shunt_rules_json_resolved() {
 		echo '[]'
 		return 0
 	}
-	printf '%s' "${json}" | "${jq_bin}" -c '.[]?' 2>/dev/null | while IFS= read -r line
-	do
-		local target_id=""
-		local target_identity=""
-		local resolved=""
-		[ -n "${line}" ] || continue
-		target_id=$(printf '%s' "${line}" | "${jq_bin}" -r '.target_node_id // empty' 2>/dev/null)
-		target_identity=$(printf '%s' "${line}" | "${jq_bin}" -r '.target_node_identity // empty' 2>/dev/null)
-		resolved=$(fss_shunt_resolve_target_id "${target_id}" "${target_identity}" 2>/dev/null) || resolved="${target_id}"
-		printf '%s' "${line}" | "${jq_bin}" -c --arg target "${resolved}" '.target_node_id = $target'
-	done | "${jq_bin}" -s -c '.'
+	rows="$(printf '%s' "${json}" | "${jq_bin}" -r '
+		to_entries[] | [(.key | tostring), (.value.target_node_id // "" | tostring), (.value.target_node_identity // "" | tostring)] | join("|")
+	' 2>/dev/null || true)"
+	if [ -n "${rows}" ]; then
+		local _nl="
+"
+		while IFS='|' read -r idx target_id target_identity; do
+			[ -n "${idx}" ] || continue
+			resolved=$(fss_shunt_resolve_target_id "${target_id}" "${target_identity}" 2>/dev/null) || resolved="${target_id}"
+			if [ "${resolved}" != "${target_id}" ]; then
+				updates="${updates}${updates:+${_nl}}${idx}|${resolved}"
+			fi
+		done <<-EOF
+		${rows}
+		EOF
+	fi
+	if [ -z "${updates}" ]; then
+		printf '%s\n' "${json}"
+		return 0
+	fi
+	printf '%s' "${json}" | "${jq_bin}" -c --arg updates "${updates}" '
+		($updates | split("\n") | map(select(length > 0) | split("|")) | map({key: .[0], value: (.[1:] | join("|"))}) | from_entries) as $u
+		| to_entries | map(if ($u[(.key | tostring)] != null) then .value.target_node_id = $u[(.key | tostring)] else .value end)
+	' 2>/dev/null || printf '%s\n' "${json}"
 }
 
 fss_shunt_write_rules_mirror() {

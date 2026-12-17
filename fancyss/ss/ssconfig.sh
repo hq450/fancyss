@@ -305,14 +305,18 @@ check_time(){
 	
 	local RET=$(fss_wan_curl 4 -sk --connect-timeout 2 --max-time 2 "http://worldtimeapi.org/api/timezone/Asia/Shanghai")
 	if [ -n "${RET}" ];then
+		local _tmeta="" _client_ip=""
+		_tmeta=$(printf '%s' "${RET}" | run jq -r '[(.client_ip // "" | tostring), (.unixtime // "" | tostring)] | join("|")' 2>/dev/null || true)
+		IFS='|' read -r _client_ip SERVER_TIMESTAMP <<-EOF
+		${_tmeta}
+		EOF
 		if [ "${ss_basic_nochnipcheck}" != "1" ];then
 			REMOTE_IP_OUT_SRC="worldtimeapi.org"
-			REMOTE_IP_OUT=$(echo ${RET}|run jq -r '.client_ip')
+			REMOTE_IP_OUT="${_client_ip}"
 		fi
 		local TIMESTAMP_SOURCE="worldtimeapi.org"
-		local SERVER_TIMESTAMP=$(echo ${RET}|run jq -r '.unixtime')
 		if [ "${SERVER_TIMESTAMP}" == "null" ];then
-			local SERVER_TIMESTAMP=""
+			SERVER_TIMESTAMP=""
 		fi
 		compare_time "worldtimeapi.org" ${SERVER_TIMESTAMP}
 	fi
@@ -1023,20 +1027,19 @@ proxy_core_udp_unsupported_name() {
 }
 
 normalize_server_resolv_mode() {
-	ss_basic_server_resolv_mode="1"
-	dbus set ss_basic_server_resolv_mode="1"
-	dbus remove ss_basic_server_resolv
-	dbus remove ss_basic_server_resolv_user
-	dbus remove ss_basic_lastru
+	fss_dbus_set_if_diff "ss_basic_server_resolv_mode" "1"
+	[ -n "${ss_basic_server_resolv:-}" ] && { unset ss_basic_server_resolv; dbus remove ss_basic_server_resolv; }
+	[ -n "${ss_basic_server_resolv_user:-}" ] && { unset ss_basic_server_resolv_user; dbus remove ss_basic_server_resolv_user; }
+	[ -n "${ss_basic_lastru:-}" ] && { unset ss_basic_lastru; dbus remove ss_basic_lastru; }
 }
 
 clear_current_node_server_ip() {
 	unset CURRENT_NODE_SERVER_RESOLVED_IP
 	unset CURRENT_NODE_SERVER_RESOLVED_HOST
+	[ -n "${ss_basic_server_ip:-}" ] && dbus remove ss_basic_server_ip
+	[ -n "${ss_basic_server_ip_host:-}" ] && dbus remove ss_basic_server_ip_host
 	unset ss_basic_server_ip
 	unset ss_basic_server_ip_host
-	dbus remove ss_basic_server_ip
-	dbus remove ss_basic_server_ip_host
 }
 
 record_current_node_server_ip() {
@@ -1182,14 +1185,17 @@ resolve_current_node_server_meta() {
 		;;
 	7)
 		json_text="$(printf '%s' "${ss_basic_tuic_json}" | base64_decode 2>/dev/null)"
-		relay_server="$(printf '%s' "${json_text}" | run jq -r '(.server // .relay.server) // empty' 2>/dev/null)"
+		local _tmeta="" pinned_ip=""
+		_tmeta="$(printf '%s' "${json_text}" | run jq -r '[((.server // .relay.server) // "" | tostring), (((.ip // .relay.ip) | select(type=="string" and length>0)) // "")] | join("|")' 2>/dev/null || true)"
+		IFS='|' read -r relay_server pinned_ip <<-EOF
+		${_tmeta}
+		EOF
 		{
 			read -r host
 			read -r port
 		} <<-EOF
 		$(extract_tuic_server_host_port "${relay_server}")
 		EOF
-		local pinned_ip="$(printf '%s' "${json_text}" | run jq -r '(.ip // .relay.ip) | select(type=="string" and length>0)' 2>/dev/null)"
 		[ -z "${pinned_ip}" ] || host="${pinned_ip}"
 		;;
 	8)
@@ -2815,7 +2821,11 @@ start_tuic(){
 	fi
 
 	# 检测用户是否配置了ip地址
-	local tuic_server_raw=$(run jq -r '(.server // .relay.server)' "${config_file}")
+	local _tuic_meta="" tuic_server_raw="" tuic_pinned_ip=""
+	_tuic_meta=$(run jq -r '[((.server // .relay.server) // "" | tostring), ((.ip // .relay.ip) // "" | tostring)] | join("|")' "${config_file}" 2>/dev/null || true)
+	IFS='|' read -r tuic_server_raw tuic_pinned_ip <<-EOF
+	${_tuic_meta}
+	EOF
 	local tuic_server=""
 	case "${tuic_server_raw}" in
 	\[*\]:*)
@@ -2840,7 +2850,7 @@ start_tuic(){
 
 	local tuic_server_is_domain=""
 	[ -n "$(is_domain "${tuic_server}")" ] && tuic_server_is_domain="1"
-	if [ -n "$(run jq -r '(.ip // .relay.ip) // empty' "${config_file}")" ]; then
+	if [ -n "${tuic_pinned_ip}" ]; then
 		echo_date "TUIC 使用节点指定的 relay.ip 连接服务器。"
 	elif [ -n "${tuic_server_is_domain}" ];then
 		echo_date "TUIC 使用 relay.server 域名动态解析。"

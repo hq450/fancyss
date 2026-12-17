@@ -771,7 +771,7 @@ fss_cfg_err_map_record_simple(){
 	[ -n "${clean_err}" ] || clean_err="xray rejected node config"
 	raw_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
 	if [ -n "${raw_b64}" ]; then
-		cur_map="$(fss_b64_decode "${raw_b64}" 2>/dev/null | "${jq_bin}" -c 'if type=="object" then . else {} end' 2>/dev/null)" || cur_map="{}"
+		cur_map="$(fss_b64_decode "${raw_b64}" 2>/dev/null)" || cur_map="{}"
 	fi
 	[ -n "${cur_map}" ] || cur_map="{}"
 	new_map="$(printf '%s' "${cur_map}" | "${jq_bin}" -c \
@@ -779,9 +779,11 @@ fss_cfg_err_map_record_simple(){
 		--arg err "${clean_err}" \
 		--arg xver "${xver}" \
 		--argjson rev "${rev}" \
-		'.[$id] = {"err": $err, "xver": $xver, "rev": $rev}' 2>/dev/null)" || return 1
+		'(if type=="object" then . else {} end) | .[$id] = {"err": $err, "xver": $xver, "rev": $rev}' 2>/dev/null)" || return 1
 	dbus set fss_data_cfg_err_map="$(fss_b64_encode "${new_map}")" >/dev/null 2>&1 || true
-	[ -n "${xver}" ] && dbus set fss_data_xray_ver="${xver}" >/dev/null 2>&1 || true
+	if [ -n "${xver}" ] && [ "$(dbus get fss_data_xray_ver 2>/dev/null)" != "${xver}" ]; then
+		dbus set fss_data_xray_ver="${xver}" >/dev/null 2>&1 || true
+	fi
 }
 
 # Add opaque provider objects after the generated defaults have been stripped of nulls.
@@ -947,15 +949,6 @@ fss_build_tuic_runtime_json(){
 		| if $log_level != "" then .log_level = $log_level else . end
 		| if $config_mode == "legacy" then .relay.startup_mode = "eager" else .lazy = false end
 	'
-}
-
-fss_dbus_set_if_diff() {
-	local key="$1" val="$2" cur=""
-	eval "cur=\${${key}:-}"
-	if [ "${cur}" != "${val}" ]; then
-		eval "${key}=\$val"
-		dbus set "${key}=${val}"
-	fi
 }
 
 fss_set_tfo() {

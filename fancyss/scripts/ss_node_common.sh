@@ -2327,11 +2327,12 @@ fss_get_node_server_host_port() {
 	schema=$(fss_detect_storage_schema)
 	if [ "${schema}" = "2" ];then
 		node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null)" || return 1
-		node_type="$(printf '%s' "${node_json}" | jq -r '.type // "" | tostring' 2>/dev/null)"
+		local relay_id="" relay_identity="" resolved_relay="" _meta=""
+		_meta="$(printf '%s' "${node_json}" | jq -r '[(.type // "" | tostring), (.chain_relay_id // "" | tostring), (.chain_relay_identity // "" | tostring)] | join("|")' 2>/dev/null || true)"
+		IFS='|' read -r node_type relay_id relay_identity <<-EOF
+		${_meta}
+		EOF
 		if [ "${node_type}" = "10" ]; then
-			local relay_id="" relay_identity="" resolved_relay=""
-			relay_id="$(printf '%s' "${node_json}" | jq -r '.chain_relay_id // "" | tostring' 2>/dev/null)"
-			relay_identity="$(printf '%s' "${node_json}" | jq -r '.chain_relay_identity // "" | tostring' 2>/dev/null)"
 			resolved_relay="$(fss_chain_resolve_target_id "${relay_id}" "${relay_identity}" 2>/dev/null || true)"
 			[ -n "${resolved_relay}" ] && [ "${resolved_relay}" != "${node_id}" ] && {
 				node_json="$(fss_v2_get_node_json_by_id "${resolved_relay}" 2>/dev/null)" || return 1
@@ -2377,14 +2378,17 @@ fss_get_node_server_host_port() {
 		;;
 	7)
 		json_text="$(fss_get_node_field_plain "${node_id}" "tuic_json")"
-		relay_server="$(printf '%s' "${json_text}" | jq -r '.server // .relay.server // empty' 2>/dev/null)"
+		local _tuic_meta="" pinned_ip=""
+		_tuic_meta="$(printf '%s' "${json_text}" | jq -r '[(.server // .relay.server // "" | tostring), (.ip // .relay.ip // "" | tostring)] | join("|")' 2>/dev/null || true)"
+		IFS='|' read -r relay_server pinned_ip <<-EOF
+		${_tuic_meta}
+		EOF
 		{
 			read -r host
 			read -r port
 		} <<-EOF
 		$(fss_extract_tuic_server_host_port "${relay_server}")
 		EOF
-		local pinned_ip="$(printf '%s' "${json_text}" | jq -r '.ip // .relay.ip // empty' 2>/dev/null)"
 		[ -z "${pinned_ip}" ] || host="${pinned_ip}"
 		;;
 	8)
@@ -2965,15 +2969,15 @@ fss_chain_resolve_target_id() {
 
 fss_chain_resolve_pair() {
 	local chain_id="$1"
-	local chain_json="" r_id="" r_ident="" l_id="" l_ident=""
+	local chain_json="" c_type="" r_id="" r_ident="" l_id="" l_ident="" _meta=""
 	FSS_CHAIN_RESOLVED_RELAY_ID=""
 	FSS_CHAIN_RESOLVED_LANDING_ID=""
 	chain_json="$(fss_v2_get_node_json_by_id "${chain_id}" 2>/dev/null)" || return 1
-	[ "$(printf '%s' "${chain_json}" | jq -r '.type // "" | tostring' 2>/dev/null)" = "10" ] || return 1
-	r_id="$(printf '%s' "${chain_json}" | jq -r '.chain_relay_id // "" | tostring' 2>/dev/null)"
-	r_ident="$(printf '%s' "${chain_json}" | jq -r '.chain_relay_identity // "" | tostring' 2>/dev/null)"
-	l_id="$(printf '%s' "${chain_json}" | jq -r '.chain_landing_id // "" | tostring' 2>/dev/null)"
-	l_ident="$(printf '%s' "${chain_json}" | jq -r '.chain_landing_identity // "" | tostring' 2>/dev/null)"
+	_meta="$(printf '%s' "${chain_json}" | jq -r '[(.type // "" | tostring), (.chain_relay_id // "" | tostring), (.chain_relay_identity // "" | tostring), (.chain_landing_id // "" | tostring), (.chain_landing_identity // "" | tostring)] | join("|")' 2>/dev/null || true)"
+	IFS='|' read -r c_type r_id r_ident l_id l_ident <<-EOF
+	${_meta}
+	EOF
+	[ "${c_type}" = "10" ] || return 1
 	FSS_CHAIN_RESOLVED_RELAY_ID="$(fss_chain_resolve_target_id "${r_id}" "${r_ident}" 2>/dev/null || true)"
 	FSS_CHAIN_RESOLVED_LANDING_ID="$(fss_chain_resolve_target_id "${l_id}" "${l_ident}" 2>/dev/null || true)"
 	[ -n "${FSS_CHAIN_RESOLVED_RELAY_ID}" ] && [ -n "${FSS_CHAIN_RESOLVED_LANDING_ID}" ]
@@ -3003,29 +3007,11 @@ fss_chain_validate_pair() {
 	fi
 
 	# Shell fallback validation
-	local r_json="" l_json="" r_type="" l_type="" r_ident="" l_ident=""
+	local r_json="" l_json="" r_type="" l_type="" r_ident="" l_ident="" same_sub="" _vmeta=""
 	r_json="$(fss_v2_get_node_json_by_id "${relay_id}" 2>/dev/null)" || { FSS_CHAIN_VALIDATE_ERROR="前置节点不存在"; return 1; }
 	l_json="$(fss_v2_get_node_json_by_id "${landing_id}" 2>/dev/null)" || { FSS_CHAIN_VALIDATE_ERROR="落地节点不存在"; return 1; }
 	[ "${relay_id}" = "${landing_id}" ] && { FSS_CHAIN_VALIDATE_ERROR="前置节点与落地节点不能为同一节点"; return 1; }
-	r_type="$(printf '%s' "${r_json}" | jq -r '.type // "" | tostring' 2>/dev/null)"
-	l_type="$(printf '%s' "${l_json}" | jq -r '.type // "" | tostring' 2>/dev/null)"
-	case "${r_type}" in
-	0|1|3|4|5|8) ;;
-	7) [ -x "/koolshare/bin/tuic-client" ] || { FSS_CHAIN_VALIDATE_ERROR="当前固件缺少 tuic-client，无法将该节点作为前置"; return 1; } ;;
-	9) [ -x "/koolshare/bin/anytls-zig" ] || { FSS_CHAIN_VALIDATE_ERROR="当前固件缺少 anytls-zig，无法将该节点作为前置"; return 1; } ;;
-	*) FSS_CHAIN_VALIDATE_ERROR="该协议暂不支持作为前置节点"; return 1 ;;
-	esac
-	case "${l_type}" in
-	0|3|4|5|8) ;;
-	*) FSS_CHAIN_VALIDATE_ERROR="该协议暂不支持作为落地节点（落地需为 Xray 原生协议）"; return 1 ;;
-	esac
-	r_ident="$(printf '%s' "${r_json}" | jq -r '._identity // ""' 2>/dev/null)"
-	l_ident="$(printf '%s' "${l_json}" | jq -r '._identity // ""' 2>/dev/null)"
-	if [ -n "${r_ident}" ] && [ "${r_ident}" = "${l_ident}" ]; then
-		FSS_CHAIN_VALIDATE_ERROR="前置节点与落地节点不能为同一节点"
-		return 1
-	fi
-	if jq -en --argjson r "${r_json}" --argjson l "${l_json}" '
+	_vmeta="$(jq -rn --argjson r "${r_json}" --argjson l "${l_json}" '
 		def norm($v): (($v // "") | tostring | ascii_downcase | gsub("^\\s+|\\s+$"; ""));
 		def is_sub($n):
 			norm($n._source) == "subscribe"
@@ -3036,14 +3022,33 @@ fss_chain_validate_pair() {
 			or norm($n.group) != "";
 		def same_nz($a; $b): ($a != "" and $a == $b);
 		def same_airport_key($a; $b): ($a != "" and $a != "local" and $a != "sub" and $a == $b);
-		is_sub($r) and is_sub($l) and (
+		(is_sub($r) and is_sub($l) and (
 			same_nz(norm($r._profile_id); norm($l._profile_id))
 			or same_airport_key(norm($r._airport_identity); norm($l._airport_identity))
 			or same_airport_key(norm($r._source_scope); norm($l._source_scope))
 			or same_nz(norm($r._source_url_hash); norm($l._source_url_hash))
 			or same_nz(norm($r.group); norm($l.group))
-		)
-	' >/dev/null 2>&1; then
+		)) as $same
+		| [($r.type // "" | tostring), ($l.type // "" | tostring), ($r._identity // "" | tostring), ($l._identity // "" | tostring), (if $same then "1" else "0" end)] | join("|")
+	' 2>/dev/null || true)"
+	IFS='|' read -r r_type l_type r_ident l_ident same_sub <<-EOF
+	${_vmeta}
+	EOF
+	case "${r_type}" in
+	0|1|3|4|5|8) ;;
+	7) [ -x "/koolshare/bin/tuic-client" ] || { FSS_CHAIN_VALIDATE_ERROR="当前固件缺少 tuic-client，无法将该节点作为前置"; return 1; } ;;
+	9) [ -x "/koolshare/bin/anytls-zig" ] || { FSS_CHAIN_VALIDATE_ERROR="当前固件缺少 anytls-zig，无法将该节点作为前置"; return 1; } ;;
+	*) FSS_CHAIN_VALIDATE_ERROR="该协议暂不支持作为前置节点"; return 1 ;;
+	esac
+	case "${l_type}" in
+	0|3|4|5|8) ;;
+	*) FSS_CHAIN_VALIDATE_ERROR="该协议暂不支持作为落地节点（落地需为 Xray 原生协议）"; return 1 ;;
+	esac
+	if [ -n "${r_ident}" ] && [ "${r_ident}" = "${l_ident}" ]; then
+		FSS_CHAIN_VALIDATE_ERROR="前置节点与落地节点不能为同一节点"
+		return 1
+	fi
+	if [ "${same_sub}" = "1" ]; then
 		FSS_CHAIN_VALIDATE_ERROR="同一机场的节点不能互为链式代理"
 		return 1
 	fi
@@ -3161,10 +3166,11 @@ fss_chain_sync_identity_shadows() {
 		[ -n "${node_id}" ] || continue
 		node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null || true)"
 		[ -n "${node_json}" ] || continue
-		r_id="$(printf '%s' "${node_json}" | jq -r '.chain_relay_id // "" | tostring' 2>/dev/null)"
-		r_ident="$(printf '%s' "${node_json}" | jq -r '.chain_relay_identity // "" | tostring' 2>/dev/null)"
-		l_id="$(printf '%s' "${node_json}" | jq -r '.chain_landing_id // "" | tostring' 2>/dev/null)"
-		l_ident="$(printf '%s' "${node_json}" | jq -r '.chain_landing_identity // "" | tostring' 2>/dev/null)"
+		local _cmeta=""
+		_cmeta="$(printf '%s' "${node_json}" | jq -r '[(.chain_relay_id // "" | tostring), (.chain_relay_identity // "" | tostring), (.chain_landing_id // "" | tostring), (.chain_landing_identity // "" | tostring)] | join("|")' 2>/dev/null || true)"
+		IFS='|' read -r r_id r_ident l_id l_ident <<-EOF
+		${_cmeta}
+		EOF
 		new_r_id="${r_id}"
 		new_l_id="${l_id}"
 		new_r_ident="${r_ident}"

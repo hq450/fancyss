@@ -136,3 +136,12 @@ set_skin() {
 		nvram commit
 	fi
 }
+
+fss_dbus_set_if_diff() {
+	local key="$1" val="$2" cur=""
+	eval "cur=\${${key}:-}"
+	if [ "${cur}" != "${val}" ]; then
+		eval "${key}=\$val"
+		dbus set "${key}=${val}"
+	fi
+}

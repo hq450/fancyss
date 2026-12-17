@@ -466,16 +466,17 @@ wt_cfg_err_map_read_json() {
 wt_cfg_err_map_write_json() {
 	local map_json="$1"
 	local xver="${2:-}"
-	local jq_bin="" compact="" count="0"
+	local jq_bin="" compact=""
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
 	compact="$(printf '%s' "${map_json}" | "${jq_bin}" -c 'if type=="object" then . else {} end' 2>/dev/null)" || compact="{}"
-	count="$(printf '%s' "${compact}" | "${jq_bin}" -r 'keys | length' 2>/dev/null)" || count="0"
-	if [ "${count}" = "0" ] || [ "${compact}" = "{}" ]; then
+	if [ -z "${compact}" ] || [ "${compact}" = "{}" ]; then
 		dbus remove fss_data_cfg_err_map >/dev/null 2>&1 || true
 	else
 		dbus set fss_data_cfg_err_map="$(fss_b64_encode "${compact}")" >/dev/null 2>&1 || true
 	fi
-	[ -n "${xver}" ] && dbus set fss_data_xray_ver="${xver}" >/dev/null 2>&1 || true
+	if [ -n "${xver}" ] && [ "$(dbus get fss_data_xray_ver 2>/dev/null)" != "${xver}" ]; then
+		dbus set fss_data_xray_ver="${xver}" >/dev/null 2>&1 || true
+	fi
 }
 
 wt_cfg_err_map_record() {
@@ -507,8 +508,8 @@ wt_cfg_err_map_clear_node() {
 	[ -n "${raw_b64}" ] || return 0
 	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
 	cur_map="$(wt_cfg_err_map_read_json)"
-	printf '%s' "${cur_map}" | "${jq_bin}" -e --arg id "${node_id}" 'has($id)' >/dev/null 2>&1 || return 0
-	new_map="$(printf '%s' "${cur_map}" | "${jq_bin}" -c --arg id "${node_id}" 'del(.[$id])' 2>/dev/null)" || return 0
+	new_map="$(printf '%s' "${cur_map}" | "${jq_bin}" -c --arg id "${node_id}" 'if has($id) then del(.[$id]) else empty end' 2>/dev/null)" || return 0
+	[ -n "${new_map}" ] || return 0
 	wt_cfg_err_map_write_json "${new_map}"
 }
 
@@ -529,7 +530,7 @@ wt_exclude_cfg_err_nodes_from_groups() {
 	[ -n "${json_files}" ] || return 0
 
 	# Single jq pass: validate active entries (same xray ver + same node _rev), prune stale entries, and cascade to dependent chains.
-	"${jq_bin}" -rsc --arg xver "${xver}" --argjson err_map "${cur_map}" '
+	"${jq_bin}" -rs --arg xver "${xver}" --argjson err_map "${cur_map}" '
 		(reduce .[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
 		| (reduce .[] as $n ({}; (($n._identity // $n.identity // "") | tostring) as $idn | if $idn != "" then .[$idn] = (($n._id // "") | tostring) else . end)) as $by_ident
 		| def resolve($tid; $tident):
@@ -544,35 +545,30 @@ wt_exclude_cfg_err_nodes_from_groups() {
 				.[$e.key] = $e.value
 			  else . end
 		)) as $valid_map
-		| (
-			($valid_map | keys[]) ,
-			(
-				.[]
-				| select(((.type // "") | tostring) == "10")
-				| resolve(.chain_relay_id; .chain_relay_identity) as $r
-				| resolve(.chain_landing_id; .chain_landing_identity) as $l
-				| select(($r != "" and ($valid_map[$r] != null)) or ($l != "" and ($valid_map[$l] != null)))
-				| (._id // "" | tostring)
-			)
-		) as $skip_id
-		| {
-			"pruned": $valid_map,
-			"skip_id": $skip_id
-		}
-	' ${json_files} 2>/dev/null > "${TMP2}/wt_cfg_err_eval.$$.jsonl" || {
-		rm -f "${TMP2}/wt_cfg_err_eval.$$.jsonl"
+		| ($valid_map | tojson),
+		  ($valid_map | keys[]),
+		  (
+			.[]
+			| select(((.type // "") | tostring) == "10")
+			| resolve(.chain_relay_id; .chain_relay_identity) as $r
+			| resolve(.chain_landing_id; .chain_landing_identity) as $l
+			| select(($r != "" and ($valid_map[$r] != null)) or ($l != "" and ($valid_map[$l] != null)))
+			| (._id // "" | tostring)
+		  )
+	' ${json_files} 2>/dev/null > "${TMP2}/wt_cfg_err_eval.$$.out" || {
+		rm -f "${TMP2}/wt_cfg_err_eval.$$.out"
 		return 0
 	}
 
-	if [ -s "${TMP2}/wt_cfg_err_eval.$$.jsonl" ]; then
-		pruned_map="$(head -n 1 "${TMP2}/wt_cfg_err_eval.$$.jsonl" | "${jq_bin}" -c '.pruned // {}' 2>/dev/null)" || pruned_map="{}"
-		"${jq_bin}" -r '.skip_id // empty' "${TMP2}/wt_cfg_err_eval.$$.jsonl" 2>/dev/null | awk 'NF && !seen[$0]++ { print $0 "\tconfig_err" }' > "${skip_file}"
+	if [ -s "${TMP2}/wt_cfg_err_eval.$$.out" ]; then
+		IFS= read -r pruned_map < "${TMP2}/wt_cfg_err_eval.$$.out" || pruned_map="{}"
+		[ -n "${pruned_map}" ] || pruned_map="{}"
+		awk 'NR > 1 && NF && !seen[$0]++ { print $0 "\tconfig_err" }' "${TMP2}/wt_cfg_err_eval.$$.out" > "${skip_file}"
 	else
-		# All entries in cur_map are stale (e.g., xray upgraded or all poison nodes edited/deleted) -> prune map cleanly!
 		pruned_map="{}"
 		: > "${skip_file}"
 	fi
-	rm -f "${TMP2}/wt_cfg_err_eval.$$.jsonl"
+	rm -f "${TMP2}/wt_cfg_err_eval.$$.out"
 	if [ "${pruned_map}" != "${cur_map}" ]; then
 		wt_cfg_err_map_write_json "${pruned_map}" "${xver}"
 	fi
@@ -628,10 +624,9 @@ wt_exclude_static_retired_from_groups() {
 		local chain_files=""
 		chain_files=$(awk -F '|' -v nd="${WT_NODE_CACHE_DIR}" '$2 == "10" && $1 != "" { print nd "/" $1 ".json" }' "${TMP2}/nodes_index.txt" 2>/dev/null)
 		if [ -n "${chain_files}" ]; then
-			local bad_json=""
-			bad_json=$("${jq_bin}" -Rsc 'split("\n") | map(select(length>0)) | reduce .[] as $id ({}; .[$id]=true)' "${skip_ids}" 2>/dev/null) || bad_json="{}"
-			"${jq_bin}" -r --argjson bad "${bad_json}" '
-				select((($bad[(.chain_relay_id // "" | tostring)] // false) == true) or (($bad[(.chain_landing_id // "" | tostring)] // false) == true))
+			"${jq_bin}" -r --rawfile bad_txt "${skip_ids}" '
+				($bad_txt | split("\n") | map(select(length>0)) | reduce .[] as $id ({}; .[$id]=true)) as $bad
+				| select((($bad[(.chain_relay_id // "" | tostring)] // false) == true) or (($bad[(.chain_landing_id // "" | tostring)] // false) == true))
 				| ((._id // "") | tostring)
 			' ${chain_files} 2>/dev/null >> "${skip_ids}" || true
 			sort -u "${skip_ids}" -o "${skip_ids}" 2>/dev/null || true

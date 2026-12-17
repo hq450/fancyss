@@ -441,10 +441,10 @@ sync_pkg_meta_runtime() {
 	pkg_type="$(get_pkg_field_from_file "${pkg_file}" "TYPE")"
 	pkg_exta="$(get_pkg_field_from_file "${pkg_file}" "EXTA")"
 
-	[ -n "${pkg_name}" ] && dbus set ss_basic_pkg_name="${pkg_name}"
-	[ -n "${pkg_arch}" ] && dbus set ss_basic_pkg_arch="${pkg_arch}"
-	[ -n "${pkg_type}" ] && dbus set ss_basic_pkg_type="${pkg_type}"
-	dbus set ss_basic_pkg_exta="${pkg_exta}"
+	[ -n "${pkg_name}" ] && fss_dbus_set_if_diff "ss_basic_pkg_name" "${pkg_name}"
+	[ -n "${pkg_arch}" ] && fss_dbus_set_if_diff "ss_basic_pkg_arch" "${pkg_arch}"
+	[ -n "${pkg_type}" ] && fss_dbus_set_if_diff "ss_basic_pkg_type" "${pkg_type}"
+	fss_dbus_set_if_diff "ss_basic_pkg_exta" "${pkg_exta}"
 
 	if [ -n "${pkg_arch}" ];then
 		echo "${pkg_arch}" > /koolshare/.valid
@@ -2750,8 +2750,8 @@ install_now(){
 	[ -z "${ss_basic_notimecheck}" ] && dbus set ss_basic_notimecheck=1
 	[ -z "${ss_basic_nocdnscheck}" ] && dbus set ss_basic_nocdnscheck=1
 	[ -z "${ss_basic_nofdnscheck}" ] && dbus set ss_basic_nofdnscheck=1
-	dbus remove ss_basic_noruncheck >/dev/null 2>&1
-	dbus remove ss_basic_tfo >/dev/null 2>&1
+	[ -n "${ss_basic_noruncheck}" ] && dbus remove ss_basic_noruncheck >/dev/null 2>&1
+	[ -n "${ss_basic_tfo}" ] && dbus remove ss_basic_tfo >/dev/null 2>&1
 	[ -z "${ss_basic_qrcode}" ] && dbus set ss_basic_qrcode=1
 	[ -z "${ss_basic_node_cards}" ] && dbus set ss_basic_node_cards=1
 
@@ -2761,22 +2761,21 @@ install_now(){
 	
 	# others
 	fss_cleanup_acl_default_port_keys >/dev/null 2>&1
-	[ -z "$(dbus get ss_acl_default_mode)" ] && dbus set ss_acl_default_mode=follow
-	[ -z "$(dbus get ss_acl_default_mode_format)" ] && dbus set ss_acl_default_mode_format=2
-	[ -z "$(dbus get ss_acl_default_udp)" ] && dbus set ss_acl_default_udp=0
-	[ -z "$(dbus get ss_acl_default_quic)" ] && dbus set ss_acl_default_quic=1
+	[ -z "${ss_acl_default_mode}" ] && dbus set ss_acl_default_mode=follow
+	[ -z "${ss_acl_default_mode_format}" ] && dbus set ss_acl_default_mode_format=2
+	[ -z "${ss_acl_default_udp}" ] && dbus set ss_acl_default_udp=0
+	[ -z "${ss_acl_default_quic}" ] && dbus set ss_acl_default_quic=1
 	[ -z "$(dbus get ss_acl_default_ports)" ] && dbus set ss_acl_default_ports="22,80,443,8080,8443"
-	[ -z "$(dbus get ss_basic_interval)" ] && dbus set ss_basic_interval=2
-	dbus remove ss_basic_status_mode >/dev/null 2>&1
-	[ -z "$(dbus get ss_basic_furl)" ] && dbus set ss_basic_furl="http://www.google.com/generate_204"
-	[ -z "$(dbus get ss_basic_curl)" ] && dbus set ss_basic_curl="http://connectivitycheck.platform.hicloud.com/generate_204"
+	[ -z "${ss_basic_interval}" ] && dbus set ss_basic_interval=2
+	[ -n "${ss_basic_status_mode}" ] && dbus remove ss_basic_status_mode >/dev/null 2>&1
+	[ -z "${ss_basic_furl}" ] && dbus set ss_basic_furl="http://www.google.com/generate_204"
+	[ -z "${ss_basic_curl}" ] && dbus set ss_basic_curl="http://connectivitycheck.platform.hicloud.com/generate_204"
 
 	# 延迟测试默认开启，所有平台默认显示 web 落地延迟列；若用户已手动关闭（ss_basic_latency_val=0），升级时保持关闭
-	local _latency_val="$(dbus get ss_basic_latency_val 2>/dev/null)"
-	if [ "${_latency_val}" != "0" ]; then
-		dbus set ss_basic_latency_val="2"
+	if [ "${ss_basic_latency_val}" != "0" ]; then
+		fss_dbus_set_if_diff "ss_basic_latency_val" "2"
 	fi
-	[ -z "$(dbus get ss_basic_latency_batch 2>/dev/null)" ] && dbus set ss_basic_latency_batch="1"
+	[ -z "${ss_basic_latency_batch}" ] && dbus set ss_basic_latency_batch="1"
 
 	# 因版本变化导致一些值没有了，更改一下
 	if [ "${ss_basic_chng_china_2_tcp}" == "5" ];then
@@ -2785,11 +2784,9 @@ install_now(){
 
 	# 某些版本不含ss-rust，默认由xray运行ss协议
 	if [ ! -x "/koolshare/bin/sslocal" ];then
-		dbus set ss_basic_score=1
-		ss_basic_score=1
+		fss_dbus_set_if_diff "ss_basic_score" "1"
 	else
-		dbus set ss_basic_score=0
-		ss_basic_score=0
+		fss_dbus_set_if_diff "ss_basic_score" "0"
 	fi
 
 	local MIGRATED_SUB_PROFILES=""
@@ -2931,7 +2928,7 @@ install_now(){
 
 	# dbus value
 	echo_date "设置插件安装参数..."
-	dbus set ss_basic_version_local="${PLVER}"
+	fss_dbus_set_if_diff "ss_basic_version_local" "${PLVER}"
 	dbus set softcenter_module_${module}_version="${PLVER}"
 	dbus set softcenter_module_${module}_install="4"
 	dbus set softcenter_module_${module}_name="${module}"

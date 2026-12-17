@@ -976,13 +976,13 @@ chinadns_append_airport_groups() {
 	
 	if [ "${INTERNET6}" == "0" ];then
 		# 检测到系统未开启ipv6功能，默认关闭所有ipv6解析
-		dbus set ss_basic_internet6_flag=0
+		fss_dbus_set_if_diff "ss_basic_internet6_flag" "0"
 		cat >>"${chng_conf}" <<-EOF
 			# ipv6请求行为：全部过滤
 			no-ipv6
 		EOF
 	else
-		dbus set ss_basic_internet6_flag=1
+		fss_dbus_set_if_diff "ss_basic_internet6_flag" "1"
 		local chng_drop_direc="${ss_basic_chng_ipv6_drop_direc}"
 		local chng_drop_proxy="${ss_basic_chng_ipv6_drop_proxy}"
 		local chng_no_ipv6_rules=""
