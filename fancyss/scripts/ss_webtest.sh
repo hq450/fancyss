@@ -222,56 +222,7 @@ wt_is_pure_socks_node() {
 	[ "${proto}" = "socks" ] || [ "${proto}" = "socks5" ]
 }
 
-wt_exclude_pure_socks_from_groups() {
-	local skip_file="${TMP2}/wt_skip_socks.txt"
-	local jq_bin="" json_files="" gf="" tmp_f=""
-	local cand_id=""
-
-	rm -f "${skip_file}" >/dev/null 2>&1
-	: > "${skip_file}"
-	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ]; then
-		jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
-		json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
-		if [ -n "${json_files}" ]; then
-			"${jq_bin}" -r '
-				select((.type == "4" and .xray_use_json == "1") or (.type == "3" and .v2ray_use_json == "1"))
-				| (if .type == "4" then (.xray_prot // "") else "" end | ascii_downcase) as $xp
-				| (if .type == "4" then (.xray_json // "") else (.v2ray_json // "") end) as $raw
-				| (if ($xp == "socks" or $xp == "socks5") then true
-				   elif ($raw | type) == "string" and ($raw | startswith("{")) then
-				     ((try ($raw | fromjson) catch {}) | (.outbound // (.outbounds[0] // {})) | (.protocol // "") | ascii_downcase | (. == "socks" or . == "socks5"))
-				   else false end) as $is_socks
-				| select($is_socks)
-				| (._id // (input_filename | split("/")[-1] | rtrimstr(".json")))
-			' ${json_files} 2>/dev/null | sort -un > "${skip_file}" || : > "${skip_file}"
-		fi
-	elif [ -s "${TMP2}/nodes_index.txt" ]; then
-		awk -F '|' '$2 == "04" || $2 == "03" { print $1 }' "${TMP2}/nodes_index.txt" | while read -r cand_id
-		do
-			[ -n "${cand_id}" ] || continue
-			wt_is_pure_socks_node "${cand_id}" && printf '%s\n' "${cand_id}" >> "${skip_file}"
-		done
-	fi
-	[ -s "${skip_file}" ] || {
-		rm -f "${skip_file}" >/dev/null 2>&1
-		return 0
-	}
-	for gf in "${TMP2}/wt_xray_group.txt" "${TMP2}"/wt_*_04.txt "${TMP2}"/wt_*_03.txt
-	do
-		[ -f "${gf}" ] || continue
-		tmp_f="${gf}.nosocks.$$"
-		awk '
-			NR == FNR { skip[$1] = 1; next }
-			!($1 in skip) { print }
-		' "${skip_file}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
-		if [ ! -s "${gf}" ]; then
-			rm -f "${gf}" >/dev/null 2>&1
-			if [ -f "${TMP2}/nodes_file_name.txt" ]; then
-				awk -v target="${gf}" '$0 != target { print }' "${TMP2}/nodes_file_name.txt" > "${TMP2}/nodes_file_name.txt.tmp.$$" 2>/dev/null && mv -f "${TMP2}/nodes_file_name.txt.tmp.$$" "${TMP2}/nodes_file_name.txt" || rm -f "${TMP2}/nodes_file_name.txt.tmp.$$" >/dev/null 2>&1
-			fi
-		fi
-	done
-}
+# Single-pass exclusion across pure-socks, broken-chain, runtime cfg_err_map (with pruning), and static retired transports.
 
 wt_chain_resolve_target_exists() {
 	local tid="$1" tident="$2"
@@ -366,71 +317,6 @@ wt_chain_broken_state() {
 	return 1
 }
 
-wt_exclude_broken_chains_from_groups() {
-	local skip_file="${TMP2}/wt_skip_chains.txt"
-	local skip_ids="${TMP2}/wt_skip_chains_ids.txt"
-	local jq_bin="" json_files="" gf="" tmp_f=""
-	local cand_id="" cstate=""
-
-	rm -f "${skip_file}" "${skip_ids}" >/dev/null 2>&1
-	: > "${skip_file}"
-	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ]; then
-		jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
-		json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
-		if [ -n "${json_files}" ]; then
-			"${jq_bin}" -rs '
-				(reduce .[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
-				| (reduce .[] as $n ({}; (($n._identity // $n.identity // "") | tostring) as $idn | if $idn != "" then .[$idn] = (($n._id // "") | tostring) else . end)) as $by_ident
-				| def resolve($tid; $tident):
-				    ($tid // "" | tostring) as $id
-				    | ($tident // "" | tostring) as $idn
-				    | if ($id != "" and ($by_id[$id] != null) and ($idn == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == $idn)) then $id
-				      elif ($idn != "" and ($by_ident[$idn] != null)) then $by_ident[$idn]
-				      else "" end;
-				.[]
-				| select(((.type // "") | tostring) == "10")
-				| resolve(.chain_relay_id; .chain_relay_identity) as $r
-				| resolve(.chain_landing_id; .chain_landing_identity) as $l
-				| (if ($r == "" and $l == "") then "broken_both"
-				   elif ($r == "") then "broken_relay"
-				   elif ($l == "") then "broken_landing"
-				   elif ($r == $l) then "broken_chain"
-				   else "" end) as $st
-				| select($st != "")
-				| "\((._id // "") | tostring)\t\($st)"
-			' ${json_files} 2>/dev/null | sort -u > "${skip_file}" || : > "${skip_file}"
-		fi
-	elif [ -s "${TMP2}/nodes_index.txt" ]; then
-		awk -F '|' '$2 == "10" { print $1 }' "${TMP2}/nodes_index.txt" | while read -r cand_id
-		do
-			[ -n "${cand_id}" ] || continue
-			cstate="$(wt_chain_broken_state "${cand_id}" 2>/dev/null || true)"
-			[ -n "${cstate}" ] && printf '%s\t%s\n' "${cand_id}" "${cstate}" >> "${skip_file}"
-		done
-	fi
-	[ -s "${skip_file}" ] || {
-		rm -f "${skip_file}" "${skip_ids}" >/dev/null 2>&1
-		return 0
-	}
-	cut -f1 "${skip_file}" > "${skip_ids}" 2>/dev/null
-	for gf in "${TMP2}/wt_xray_group.txt" "${TMP2}"/wt_*_10.txt
-	do
-		[ -f "${gf}" ] || continue
-		tmp_f="${gf}.nochain.$$"
-		awk '
-			NR == FNR { skip[$1] = 1; next }
-			!($1 in skip) { print }
-		' "${skip_ids}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
-		if [ ! -s "${gf}" ]; then
-			rm -f "${gf}" >/dev/null 2>&1
-			if [ -f "${TMP2}/nodes_file_name.txt" ]; then
-				awk -v target="${gf}" '$0 != target { print }' "${TMP2}/nodes_file_name.txt" > "${TMP2}/nodes_file_name.txt.tmp.$$" 2>/dev/null && mv -f "${TMP2}/nodes_file_name.txt.tmp.$$" "${TMP2}/nodes_file_name.txt" || rm -f "${TMP2}/nodes_file_name.txt.tmp.$$" >/dev/null 2>&1
-			fi
-		fi
-	done
-	rm -f "${skip_ids}" >/dev/null 2>&1
-}
-
 wt_get_xray_version() {
 	if [ -z "${WT_XRAY_VERSION:-}" ] && [ -x "/koolshare/bin/xray" ]; then
 		WT_XRAY_VERSION=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
@@ -513,81 +399,164 @@ wt_cfg_err_map_clear_node() {
 	wt_cfg_err_map_write_json "${new_map}"
 }
 
-wt_exclude_cfg_err_nodes_from_groups() {
-	local raw_b64="" skip_file="${TMP2}/wt_skip_cfg_err.txt" skip_ids="${TMP2}/wt_skip_cfg_err_ids.txt"
-	local jq_bin="" xver="" cur_map="" pruned_map="" json_files="" gf="" tmp_f=""
-	rm -f "${skip_file}" "${skip_ids}" >/dev/null 2>&1
-	raw_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
-	[ -n "${raw_b64}" ] || return 0
-	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
-	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
-	xver="$(wt_get_xray_version)"
-	cur_map="$(wt_cfg_err_map_read_json)"
-	[ "${cur_map}" != "{}" ] || return 0
+wt_exclude_untestable_nodes_from_groups() {
+	local skip_socks="${TMP2}/wt_skip_socks.txt"
+	local skip_chains="${TMP2}/wt_skip_chains.txt"
+	local skip_cfg_err="${TMP2}/wt_skip_cfg_err.txt"
+	local skip_all="${TMP2}/wt_skip_all_ids.txt"
+	local eval_out="${TMP2}/wt_exclude_eval.$$.out"
+	local jq_bin="" json_files="" raw_b64="" cur_map="{}" has_err_map=0 xver="" pruned_map=""
+	local retired_def="${FSS_XRAY_RETIRED_JQ:-def retired_transport: false;}"
+	local gf="" tmp_f="" cand_id="" cstate=""
+
+	rm -f "${skip_socks}" "${skip_chains}" "${skip_cfg_err}" "${skip_all}" "${eval_out}" >/dev/null 2>&1
 	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || wt_prepare_node_cache >/dev/null 2>&1 || true
-	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || return 0
-	json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
-	[ -n "${json_files}" ] || return 0
 
-	# Single jq pass: validate active entries (same xray ver + same node _rev), prune stale entries, and cascade to dependent chains.
-	"${jq_bin}" -rs --arg xver "${xver}" --argjson err_map "${cur_map}" '
-		(reduce .[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
-		| (reduce .[] as $n ({}; (($n._identity // $n.identity // "") | tostring) as $idn | if $idn != "" then .[$idn] = (($n._id // "") | tostring) else . end)) as $by_ident
-		| def resolve($tid; $tident):
-		    ($tid // "" | tostring) as $id
-		    | ($tident // "" | tostring) as $idn
-		    | if ($id != "" and ($by_id[$id] != null) and ($idn == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == $idn)) then $id
-		      elif ($idn != "" and ($by_ident[$idn] != null)) then $by_ident[$idn]
-		      else "" end;
-		(reduce ($err_map | to_entries[]) as $e ({};
-			($by_id[$e.key]) as $n
-			| if ($n != null and (($e.value.xver // "") == $xver) and ((($e.value.rev // -1) | tonumber? // -1) == ((($n._rev // 0) | tonumber? // 0)))) then
-				.[$e.key] = $e.value
-			  else . end
-		)) as $valid_map
-		| ($valid_map | tojson),
-		  ($valid_map | keys[]),
-		  (
-			.[]
-			| select(((.type // "") | tostring) == "10")
-			| resolve(.chain_relay_id; .chain_relay_identity) as $r
-			| resolve(.chain_landing_id; .chain_landing_identity) as $l
-			| select(($r != "" and ($valid_map[$r] != null)) or ($l != "" and ($valid_map[$l] != null)))
-			| (._id // "" | tostring)
-		  )
-	' ${json_files} 2>/dev/null > "${TMP2}/wt_cfg_err_eval.$$.out" || {
-		rm -f "${TMP2}/wt_cfg_err_eval.$$.out"
+	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ]; then
+		json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
+	fi
+
+	if [ -n "${json_files}" ]; then
+		jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+		if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ]; then
+			raw_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
+			if [ -n "${raw_b64}" ]; then
+				cur_map="$(wt_cfg_err_map_read_json)"
+				[ "${cur_map}" != "{}" ] && has_err_map=1
+			fi
+		fi
+		[ "${has_err_map}" = "1" ] && xver="$(wt_get_xray_version)"
+
+		# Single full-cache jq pass: pure SOCKS + broken chains + runtime cfg_err_map (+ pruning) + static retired (+ chain cascade).
+		"${jq_bin}" -rs --arg xver "${xver}" --argjson err_map "${cur_map}" --argjson has_err "${has_err_map}" "${retired_def}"'
+			(reduce .[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
+			| (reduce .[] as $n ({}; (($n._identity // $n.identity // "") | tostring) as $idn | if $idn != "" then .[$idn] = (($n._id // "") | tostring) else . end)) as $by_ident
+			| def resolve($tid; $tident):
+			    ($tid // "" | tostring) as $id
+			    | ($tident // "" | tostring) as $idn
+			    | if ($id != "" and ($by_id[$id] != null) and ($idn == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == "" or (($by_id[$id]._identity // $by_id[$id].identity // "") | tostring) == $idn)) then $id
+			      elif ($idn != "" and ($by_ident[$idn] != null)) then $by_ident[$idn]
+			      else "" end;
+			(if $has_err == 1 then
+				(reduce ($err_map | to_entries[]) as $e ({};
+					($by_id[$e.key]) as $n
+					| if ($n != null and (($e.value.xver // "") == $xver) and ((($e.value.rev // -1) | tonumber? // -1) == ((($n._rev // 0) | tonumber? // 0)))) then
+						.[$e.key] = $e.value
+					  else . end
+				))
+			 else {} end) as $valid_map
+			| (reduce .[] as $n ({};
+				(($n.type // "") | tostring) as $t
+				| if (($t == "3" or $t == "4" or $t == "5" or $t == "8") and ($n | retired_transport)) then
+					.[(($n._id // "") | tostring)] = true
+				  else . end
+			)) as $static_bad
+			| "PRUNED\t" + ($valid_map | tojson),
+			  (
+				.[]
+				| select((.type == "4" and .xray_use_json == "1") or (.type == "3" and .v2ray_use_json == "1"))
+				| (if .type == "4" then (.xray_prot // "") else "" end | ascii_downcase) as $xp
+				| (if .type == "4" then (.xray_json // "") else (.v2ray_json // "") end) as $raw
+				| select(
+					($xp == "socks" or $xp == "socks5")
+					or (($raw | type) == "string" and ($raw | startswith("{"))
+						and (((try ($raw | fromjson) catch {}) | (.outbound // (.outbounds[0] // {})) | (.protocol // "") | ascii_downcase | (. == "socks" or . == "socks5"))))
+				  )
+				| "SOCKS\t" + ((._id // "") | tostring)
+			  ),
+			  (
+				.[]
+				| select(((.type // "") | tostring) == "10")
+				| resolve(.chain_relay_id; .chain_relay_identity) as $r
+				| resolve(.chain_landing_id; .chain_landing_identity) as $l
+				| (if ($r == "" and $l == "") then "broken_both"
+				   elif ($r == "") then "broken_relay"
+				   elif ($l == "") then "broken_landing"
+				   elif ($r == $l) then "broken_chain"
+				   else "" end) as $st
+				| select($st != "")
+				| "CHAIN\t" + ((._id // "") | tostring) + "\t" + $st
+			  ),
+			  ($valid_map | keys[] | "CFGERR\t" + .),
+			  ($static_bad | keys[] | "CFGERR\t" + .),
+			  (
+				.[]
+				| select(((.type // "") | tostring) == "10")
+				| resolve(.chain_relay_id; .chain_relay_identity) as $r
+				| resolve(.chain_landing_id; .chain_landing_identity) as $l
+				| (.chain_relay_id // "" | tostring) as $rr
+				| (.chain_landing_id // "" | tostring) as $rl
+				| select(
+					($r != "" and (($valid_map[$r] != null) or ($static_bad[$r] == true)))
+					or ($l != "" and (($valid_map[$l] != null) or ($static_bad[$l] == true)))
+					or ($rr != "" and ($static_bad[$rr] == true))
+					or ($rl != "" and ($static_bad[$rl] == true))
+				  )
+				| "CFGERR\t" + ((._id // "") | tostring)
+			  )
+		' ${json_files} 2>/dev/null > "${eval_out}" || : > "${eval_out}"
+
+		if [ -s "${eval_out}" ]; then
+			pruned_map="$(awk -F '\t' -v fs="${skip_socks}" -v fc="${skip_chains}" -v fe="${skip_cfg_err}" -v fa="${skip_all}" '
+				$1 == "PRUNED" { pruned = substr($0, 8); next }
+				$1 == "SOCKS" && $2 != "" {
+					if (!ss[$2]++) print $2 > fs
+					if (!sa[$2]++) print $2 > fa
+					next
+				}
+				$1 == "CHAIN" && $2 != "" && $3 != "" {
+					if (!sc[$2]++) print $2 "\t" $3 > fc
+					if (!sa[$2]++) print $2 > fa
+					next
+				}
+				$1 == "CFGERR" && $2 != "" {
+					if (!se[$2]++) print $2 "\tconfig_err" > fe
+					if (!sa[$2]++) print $2 > fa
+					next
+				}
+				END { print (pruned != "" ? pruned : "{}") }
+			' "${eval_out}" 2>/dev/null)"
+			[ -n "${pruned_map}" ] || pruned_map="{}"
+			[ -s "${skip_socks}" ] && sort -un "${skip_socks}" -o "${skip_socks}" 2>/dev/null || rm -f "${skip_socks}" >/dev/null 2>&1
+			[ -s "${skip_chains}" ] && sort -u "${skip_chains}" -o "${skip_chains}" 2>/dev/null || rm -f "${skip_chains}" >/dev/null 2>&1
+			[ -s "${skip_cfg_err}" ] && sort -u "${skip_cfg_err}" -o "${skip_cfg_err}" 2>/dev/null || rm -f "${skip_cfg_err}" >/dev/null 2>&1
+		else
+			pruned_map="{}"
+		fi
+		rm -f "${eval_out}" >/dev/null 2>&1
+		if [ "${has_err_map}" = "1" ] && [ "${pruned_map}" != "${cur_map}" ]; then
+			wt_cfg_err_map_write_json "${pruned_map}" "${xver}"
+		fi
+	elif [ -s "${TMP2}/nodes_index.txt" ]; then
+		awk -F '|' '$2 == "04" || $2 == "03" { print $1 }' "${TMP2}/nodes_index.txt" | while read -r cand_id; do
+			[ -n "${cand_id}" ] || continue
+			wt_is_pure_socks_node "${cand_id}" && {
+				printf '%s\n' "${cand_id}" >> "${skip_socks}"
+				printf '%s\n' "${cand_id}" >> "${skip_all}"
+			}
+		done
+		awk -F '|' '$2 == "10" { print $1 }' "${TMP2}/nodes_index.txt" | while read -r cand_id; do
+			[ -n "${cand_id}" ] || continue
+			cstate="$(wt_chain_broken_state "${cand_id}" 2>/dev/null || true)"
+			[ -n "${cstate}" ] && {
+				printf '%s\t%s\n' "${cand_id}" "${cstate}" >> "${skip_chains}"
+				printf '%s\n' "${cand_id}" >> "${skip_all}"
+			}
+		done
+	fi
+
+	[ -s "${skip_all}" ] || {
+		rm -f "${skip_all}" >/dev/null 2>&1
 		return 0
 	}
-
-	if [ -s "${TMP2}/wt_cfg_err_eval.$$.out" ]; then
-		IFS= read -r pruned_map < "${TMP2}/wt_cfg_err_eval.$$.out" || pruned_map="{}"
-		[ -n "${pruned_map}" ] || pruned_map="{}"
-		awk 'NR > 1 && NF && !seen[$0]++ { print $0 "\tconfig_err" }' "${TMP2}/wt_cfg_err_eval.$$.out" > "${skip_file}"
-	else
-		pruned_map="{}"
-		: > "${skip_file}"
-	fi
-	rm -f "${TMP2}/wt_cfg_err_eval.$$.out"
-	if [ "${pruned_map}" != "${cur_map}" ]; then
-		wt_cfg_err_map_write_json "${pruned_map}" "${xver}"
-	fi
-	[ -s "${skip_file}" ] || {
-		rm -f "${skip_file}" "${skip_ids}" >/dev/null 2>&1
-		return 0
-	}
-	cut -f1 "${skip_file}" > "${skip_ids}" 2>/dev/null
 	for gf in "${TMP2}/wt_xray_group.txt" "${TMP2}"/wt_*.txt
 	do
 		[ -f "${gf}" ] || continue
 		case "${gf}" in
 			"${TMP2}/wt_display_order.txt"|"${TMP2}/wt_skip_"*) continue ;;
 		esac
-		tmp_f="${gf}.nocfgerr.$$"
-		awk '
-			NR == FNR { skip[$1] = 1; next }
-			!($1 in skip) { print }
-		' "${skip_ids}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
+		tmp_f="${gf}.pruned.$$"
+		awk 'NR == FNR { skip[$1] = 1; next } !($1 in skip) { print }' "${skip_all}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
 		if [ ! -s "${gf}" ]; then
 			rm -f "${gf}" >/dev/null 2>&1
 			if [ -f "${TMP2}/nodes_file_name.txt" ]; then
@@ -595,61 +564,7 @@ wt_exclude_cfg_err_nodes_from_groups() {
 			fi
 		fi
 	done
-	rm -f "${skip_ids}" >/dev/null 2>&1
-}
-
-wt_exclude_static_retired_from_groups() {
-	local skip_file="${TMP2}/wt_skip_cfg_err.txt"
-	local skip_ids="${TMP2}/wt_skip_static_retired_ids.txt"
-	local jq_bin="" cand_files="" gf="" tmp_f=""
-	[ -n "${FSS_XRAY_RETIRED_JQ:-}" ] || return 0
-	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || wt_prepare_node_cache >/dev/null 2>&1 || true
-	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || return 0
-	[ -s "${TMP2}/nodes_index.txt" ] || return 0
-	# Scan type 03 / 04 / 05 / 08 JSON files (VMess / VLESS / Trojan / Hysteria2)
-	cand_files=$(awk -F '|' -v nd="${WT_NODE_CACHE_DIR}" '($2 == "03" || $2 == "04" || $2 == "05" || $2 == "08") && $1 != "" { print nd "/" $1 ".json" }' "${TMP2}/nodes_index.txt" 2>/dev/null)
-	[ -n "${cand_files}" ] || return 0
-	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
-	rm -f "${skip_ids}" >/dev/null 2>&1
-	printf '%s\n' "${cand_files}" | xargs "${jq_bin}" -r "${FSS_XRAY_RETIRED_JQ}"'
-		select(retired_transport)
-		| ((._id // "") | tostring)
-	' 2>/dev/null | awk 'NF && !seen[$0]++ { print }' > "${skip_ids}" || : > "${skip_ids}"
-	[ -s "${skip_ids}" ] || {
-		rm -f "${skip_ids}" >/dev/null 2>&1
-		return 0
-	}
-	# Cascade to chain nodes referencing any static-retired node
-	if [ -d "${WT_NODE_CACHE_DIR}" ]; then
-		local chain_files=""
-		chain_files=$(awk -F '|' -v nd="${WT_NODE_CACHE_DIR}" '$2 == "10" && $1 != "" { print nd "/" $1 ".json" }' "${TMP2}/nodes_index.txt" 2>/dev/null)
-		if [ -n "${chain_files}" ]; then
-			"${jq_bin}" -r --rawfile bad_txt "${skip_ids}" '
-				($bad_txt | split("\n") | map(select(length>0)) | reduce .[] as $id ({}; .[$id]=true)) as $bad
-				| select((($bad[(.chain_relay_id // "" | tostring)] // false) == true) or (($bad[(.chain_landing_id // "" | tostring)] // false) == true))
-				| ((._id // "") | tostring)
-			' ${chain_files} 2>/dev/null >> "${skip_ids}" || true
-			sort -u "${skip_ids}" -o "${skip_ids}" 2>/dev/null || true
-		fi
-	fi
-	awk '{ print $1 "\tconfig_err" }' "${skip_ids}" >> "${skip_file}"
-	sort -u "${skip_file}" -o "${skip_file}" 2>/dev/null || true
-	for gf in "${TMP2}/wt_xray_group.txt" "${TMP2}"/wt_*.txt
-	do
-		[ -f "${gf}" ] || continue
-		case "${gf}" in
-			"${TMP2}/wt_display_order.txt"|"${TMP2}/wt_skip_"*) continue ;;
-		esac
-		tmp_f="${gf}.noret.$$"
-		awk 'NR == FNR { skip[$1] = 1; next } !($1 in skip) { print }' "${skip_ids}" "${gf}" > "${tmp_f}" 2>/dev/null && mv -f "${tmp_f}" "${gf}" || rm -f "${tmp_f}" >/dev/null 2>&1
-		if [ ! -s "${gf}" ]; then
-			rm -f "${gf}" >/dev/null 2>&1
-			if [ -f "${TMP2}/nodes_file_name.txt" ]; then
-				awk -v target="${gf}" '$0 != target { print }' "${TMP2}/nodes_file_name.txt" > "${TMP2}/nodes_file_name.txt.tmp.$$" 2>/dev/null && mv -f "${TMP2}/nodes_file_name.txt.tmp.$$" "${TMP2}/nodes_file_name.txt" || rm -f "${TMP2}/nodes_file_name.txt.tmp.$$" >/dev/null 2>&1
-			fi
-		fi
-	done
-	rm -f "${skip_ids}" >/dev/null 2>&1
+	rm -f "${skip_all}" >/dev/null 2>&1
 }
 
 wt_prune_xray_group_non_xray_like() {
@@ -914,7 +829,7 @@ wt_webtest_tool_build_job() {
 	EOF
 	rm -f "${job_file}.targets.tmp.$$"
 	mv -f "${job_file}.tmp.$$" "${job_file}"
-	"${jq_bin}" . "${job_file}" >/dev/null 2>&1 || return 1
+	[ -s "${job_file}" ] || return 1
 	return 0
 }
 
@@ -1388,7 +1303,7 @@ wt_webtest_tool_build_targets_job() {
 	EOF
 	rm -f "${job_file}.targets.tmp.$$"
 	mv -f "${job_file}.tmp.$$" "${job_file}"
-	"${jq_bin}" . "${job_file}" >/dev/null 2>&1 || return 1
+	[ -s "${job_file}" ] || return 1
 	return 0
 }
 
@@ -2480,8 +2395,46 @@ wt_request_stop_batch() {
 }
 
 wt_reset_active_node_env() {
+	local _k=""
+	for _k in ${WT_NODE_FIELDS_KEYS:-}; do
+		unset "WT_NF_${_k}"
+	done
+	WT_NODE_FIELDS_KEYS=""
+	WT_NODE_FIELDS_ID=""
 	WT_NODE_ACTIVE_ID=""
 	WT_NODE_ACTIVE_JSON=""
+}
+
+wt_preload_node_fields() {
+	local node_id="$1" jq_bin="" script=""
+	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -n "${node_id}" ] || return 1
+	[ "${WT_NODE_FIELDS_ID:-}" = "${node_id}" ] && return 0
+	wt_load_node_env "${node_id}" || return 1
+	jq_bin=$(fss_pick_jq_bin) || return 1
+	script=$(printf '%s' "${WT_NODE_ACTIVE_JSON}" | "${jq_bin}" -r '
+		def is_b64_field($key):
+			$key == "password"
+			or $key == "naive_pass"
+			or $key == "v2ray_json"
+			or $key == "xray_json"
+			or $key == "tuic_json";
+		. as $root
+		| [to_entries[] | select(.key | test("^[a-zA-Z_][a-zA-Z0-9_]*$"))] as $entries
+		| ($entries | map(.key) | join(" ")) as $klist
+		| "WT_NODE_FIELDS_KEYS=" + ($klist | @sh),
+		  ($entries[] |
+			(.value) as $v |
+			(if ($v | type) == "null" then ""
+			 elif ($v | type) == "string" then
+				if is_b64_field(.key) and (($root._b64_mode // "") != "raw") and (($root._source // "") == "subscribe") then
+					(try ($v | @base64d) catch $v)
+				else $v end
+			 else ($v | tostring) end) as $val |
+			"WT_NF_" + .key + "=" + ($val | @sh)
+		  )
+	' 2>/dev/null) || return 1
+	eval "${script}" || return 1
+	WT_NODE_FIELDS_ID="${node_id}"
 }
 
 wt_get_router_model() {
@@ -2745,6 +2698,10 @@ wt_node_get_plain_from_cache() {
 	[ -n "${node_id}" ] || return 1
 	[ -n "${field}" ] || return 1
 	store_field=$(fss_resolve_node_field_name "${field}")
+	if [ "${WT_NODE_FIELDS_ID:-}" = "${node_id}" ]; then
+		eval "printf '%s' \"\${WT_NF_${store_field}:-}\""
+		return 0
+	fi
 	wt_load_node_env "${node_id}" || return 1
 	jq_bin=$(fss_pick_jq_bin)
 	[ -n "${jq_bin}" ] || return 1
@@ -3879,10 +3836,7 @@ sort_nodes(){
 		if wt_try_node_tool_webtest_groups; then
 			wt_build_nodes_index || return 1
 			wt_prune_xray_group_non_xray_like
-			wt_exclude_pure_socks_from_groups
-			wt_exclude_broken_chains_from_groups
-			wt_exclude_cfg_err_nodes_from_groups
-			wt_exclude_static_retired_from_groups
+			wt_exclude_untestable_nodes_from_groups
 			return 0
 		fi
 	fi
@@ -3921,10 +3875,7 @@ sort_nodes(){
 			}
 		}
 	' "${TMP2}/nodes_index.txt"
-	wt_exclude_pure_socks_from_groups
-	wt_exclude_broken_chains_from_groups
-	wt_exclude_cfg_err_nodes_from_groups
-	wt_exclude_static_retired_from_groups
+	wt_exclude_untestable_nodes_from_groups
 }
 
 test_nodes(){
@@ -4393,6 +4344,7 @@ test_07_sr(){
 	while read -r nu
 	do
 		[ -n "${nu}" ] || continue
+		wt_preload_node_fields "${nu}" >/dev/null 2>&1 || true
 		_server_ip=$(wt_node_get server ${nu})
 		socks5_port=$(wt_get_reserved_port)
 		[ -n "${socks5_port}" ] || {
@@ -5151,6 +5103,7 @@ single_test_node(){
 		wt_set_batch_state "${test_node}" "waiting..."
 	fi
 	wt_prepare_node_cache >/dev/null 2>&1
+	wt_preload_node_fields "${test_node}" >/dev/null 2>&1 || true
 	wt_ensure_node_direct_dns_ready >/dev/null 2>&1
 
 	local single_file="wt_single_${test_node}.txt"

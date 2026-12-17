@@ -1489,27 +1489,16 @@ shunt_configs_equivalent() {
 
 	[ -s "${old_file}" ] || return 1
 	[ -s "${new_file}" ] || return 1
+	cmp -s "${old_file}" "${new_file}" && return 0
 	if type fss_pick_jq_bin >/dev/null 2>&1; then
 		jq_bin="$(fss_pick_jq_bin 2>/dev/null)"
 	fi
 	[ -n "${jq_bin}" ] || jq_bin="$(command -v jq 2>/dev/null)"
 	if [ -n "${jq_bin}" ]; then
-		old_norm="${old_file}.norm.$$"
-		new_norm="${new_file}.norm.$$"
-		"${jq_bin}" -S . "${old_file}" > "${old_norm}" 2>/dev/null || {
-			rm -f "${old_norm}" "${new_norm}" >/dev/null 2>&1
-			return 1
-		}
-		"${jq_bin}" -S . "${new_file}" > "${new_norm}" 2>/dev/null || {
-			rm -f "${old_norm}" "${new_norm}" >/dev/null 2>&1
-			return 1
-		}
-		cmp -s "${old_norm}" "${new_norm}"
-		local ret=$?
-		rm -f "${old_norm}" "${new_norm}" >/dev/null 2>&1
-		return "${ret}"
+		"${jq_bin}" -en --slurpfile a "${old_file}" --slurpfile b "${new_file}" '$a == $b' >/dev/null 2>&1
+		return $?
 	fi
-	cmp -s "${old_file}" "${new_file}"
+	return 1
 }
 # ================================= ss start ==============================
 

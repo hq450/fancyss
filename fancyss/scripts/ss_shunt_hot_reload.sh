@@ -199,14 +199,7 @@ hot_check_live_rules() {
 		.rules == ($config[0].routing.rules | map({rule_tag:(.ruleTag // ""),tag:.outboundTag}))' >/dev/null
 }
 
-hot_render_rules() (
-	fss_shunt_runtime_paths "$HOT_WORK/next"
-	FSS_SHUNT_RUNTIME_PROXY_FILE="$HOT_WORK/next.domains"
-	FSS_SHUNT_RULES_FILE="$HOT_WORK/next.mirror"
-	unset FSS_SHUNT_RUNTIME_READY FSS_SHUNT_RUNTIME_READY_KEY
-	# Reading a candidate must not heal references in the saved configuration.
-	fss_shunt_sync_identity_shadows() { :; }
-	local target preload_ids=""
+hot_prepare_request() {
 	if [ -n "$ss_basic_shunt_rules" ]; then
 		printf '%s' "$ss_basic_shunt_rules" | base64 -d >"$HOT_WORK/request.json" || return 1
 	else
@@ -218,13 +211,17 @@ hot_render_rules() (
 		then .[0][] | select((.enabled // 1 | tostring)!="0") | .target_node_id // empty
 		else halt_error(1) end
 	' "$HOT_WORK/request.json" >"$HOT_WORK/requested" || return 1
-	while IFS= read -r target; do
-		case "$target" in ''|*[!0-9]*) continue ;; esac
-		preload_ids="${preload_ids:+${preload_ids} }${target}"
-	done <"$HOT_WORK/requested"
-	target="$(fss_shunt_get_configured_default_target 2>/dev/null || true)"
-	case "$target" in ''|*[!0-9]*) ;; *) preload_ids="${preload_ids:+${preload_ids} }${target}" ;; esac
-	[ -n "$preload_ids" ] && type fss_shunt_preload_supported_nodes >/dev/null 2>&1 && fss_shunt_preload_supported_nodes $preload_ids
+}
+
+hot_render_rules() (
+	fss_shunt_runtime_paths "$HOT_WORK/next"
+	FSS_SHUNT_RUNTIME_PROXY_FILE="$HOT_WORK/next.domains"
+	FSS_SHUNT_RULES_FILE="$HOT_WORK/next.mirror"
+	unset FSS_SHUNT_RUNTIME_READY FSS_SHUNT_RUNTIME_READY_KEY
+	# Reading a candidate must not heal references in the saved configuration.
+	fss_shunt_sync_identity_shadows() { :; }
+	local target _def_tag=""
+	[ -f "$HOT_WORK/requested" ] || hot_prepare_request || return 1
 	while IFS= read -r target; do
 		[ -n "$target" ] || continue
 		fss_shunt_target_is_special "$target" || fss_shunt_target_is_proxy_node "$target" || {
@@ -235,10 +232,11 @@ hot_render_rules() (
 	sed "s!$FSS_SHUNT_RUNTIME_RULE_DIR/!/tmp/fancyss_shunt/rules/!g" "$HOT_WORK/hot.tsv" >"$FSS_SHUNT_HOT_STATE_FILE" || return 1
 	target=$(fss_shunt_get_effective_default_target) || return 1
 	fss_shunt_emit_routing_rules_json >"$HOT_WORK/entries" || return 1
+	_def_tag="$(fss_shunt_target_outbound_tag "$target")"
 	{
 		printf '['
 		if [ -s "$HOT_WORK/entries" ]; then cat "$HOT_WORK/entries"; printf ','; fi
-		jq -nc --arg tag "$(fss_shunt_target_outbound_tag "$target")" '{type:"field",ruleTag:"fss_default",network:"tcp,udp",outboundTag:$tag}'
+		printf '{"type":"field","ruleTag":"fss_default","network":"tcp,udp","outboundTag":"%s"}' "${_def_tag}"
 		printf ']'
 	} >"$HOT_WORK/rules.json" || return 1
 	# Runtime consumers expect the canonical rule file paths after publication.
@@ -532,20 +530,28 @@ hot_rollback() {
 }
 
 hot_apply_transaction() {
-	local cur_hint=""
+	local cur_hint="" preload_ids="" target=""
+	apply_progress shunt "生成分流配置"
+	hot_prepare_request || { hot_log "生成分流规则失败。"; return 1; }
 	if type fss_resolve_current_node_id >/dev/null 2>&1; then
 		fss_resolve_current_node_id >/dev/null 2>&1 || true
 		cur_hint="${FSS_CURRENT_NODE_ID_RESULT:-}"
 	fi
-	[ -n "$cur_hint" ] && type fss_shunt_preload_supported_nodes >/dev/null 2>&1 && fss_shunt_preload_supported_nodes "$cur_hint"
-	apply_progress shunt "生成分流配置"
+	case "$cur_hint" in ''|*[!0-9]*) ;; *) preload_ids="${cur_hint}" ;; esac
+	while IFS= read -r target; do
+		case "$target" in ''|*[!0-9]*) continue ;; esac
+		preload_ids="${preload_ids:+${preload_ids} }${target}"
+	done <"$HOT_WORK/requested"
+	target="$(fss_shunt_get_configured_default_target 2>/dev/null || true)"
+	case "$target" in ''|*[!0-9]*) ;; *) preload_ids="${preload_ids:+${preload_ids} }${target}" ;; esac
+	[ -n "$preload_ids" ] && type fss_shunt_preload_supported_nodes >/dev/null 2>&1 && fss_shunt_preload_supported_nodes $preload_ids
 	hot_render_rules || { hot_log "生成分流规则失败。"; return 1; }
 	apply_progress shunt "校验 Xray 活动路由"
 	hot_check_live_rules "$XRAY_CONFIG" || { hot_log "Xray 活动路由与已保存的规则不一致。"; return 1; }
 	apply_progress shunt "准备目标出站配置"
 	hot_prepare_outbounds || { hot_log "准备目标出站失败。"; return 1; }
 	if cmp -s "$HOT_WORK/fields" "$HOT_STATE_DIR/applied" &&
-		jq -e --slurpfile old "$XRAY_CONFIG" '. == $old[0]' "$HOT_WORK/next.json" >/dev/null &&
+		{ cmp -s "$HOT_WORK/next.json" "$XRAY_CONFIG" || jq -e --slurpfile old "$XRAY_CONFIG" '. == $old[0]' "$HOT_WORK/next.json" >/dev/null; } &&
 		[ ! -s "$HOT_WORK/missing" ] && cmp -s "$HOT_WORK/next.domains" "$FSS_SHUNT_RUNTIME_PROXY_FILE"; then
 		mv -f "$HOT_WORK/new.stamps" "$HOT_STATE_DIR/stamps" || return 1
 		fss_get_node_config_ts 2>/dev/null >"$HOT_STATE_DIR/node_ts" || :
