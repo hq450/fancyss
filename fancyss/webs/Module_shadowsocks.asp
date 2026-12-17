@@ -15987,7 +15987,6 @@ function edit_conf_table(o) {
 		set_node_table_field_value(c, params1_input[i]);
 	}
 	if (E("ss_node_table_mode")) {
-		E("ss_node_table_mode").value = "7";
 		E("ss_node_table_mode").removeAttribute("data-auto-fallback-shunt");
 	}
 	XdriveForm.load("ss_node_table");
