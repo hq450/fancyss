@@ -2932,12 +2932,14 @@ install_now(){
 
 	# dbus value
 	echo_date "设置插件安装参数..."
-	fss_dbus_set_if_diff "ss_basic_version_local" "${PLVER}"
-	dbus set softcenter_module_${module}_version="${PLVER}"
-	dbus set softcenter_module_${module}_install="4"
-	dbus set softcenter_module_${module}_name="${module}"
-	dbus set softcenter_module_${module}_title="${TITLE_NEW}"
-	dbus set softcenter_module_${module}_description="${DESCR}"
+	local _dbus_prefix=""
+	[ "${FSS_NODE_TOOL_CLEAN_ENV:-0}" = "1" ] && _dbus_prefix="env -i PATH=/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	${_dbus_prefix} dbus set ss_basic_version_local="${PLVER}" || env -i PATH="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin" dbus set ss_basic_version_local="${PLVER}"
+	${_dbus_prefix} dbus set softcenter_module_${module}_version="${PLVER}"
+	${_dbus_prefix} dbus set softcenter_module_${module}_install="4"
+	${_dbus_prefix} dbus set softcenter_module_${module}_name="${module}"
+	${_dbus_prefix} dbus set softcenter_module_${module}_title="${TITLE_NEW}"
+	${_dbus_prefix} dbus set softcenter_module_${module}_description="${DESCR}"
 	
 	# finish
 	echo_date "${TITLE_NEW}插件安装安装成功！"

@@ -59,9 +59,9 @@ update_fetch() {
 # BusyBox ash drops function-local variables before running an EXIT trap.
 # Keep ownership information in the update worker until all callees return.
 update_cleanup() {
-	[ -z "$core_stage" ] || rm -rf "$core_stage"
-	if [ -n "$package_marker" ] && [ -f "$package_marker" ]; then rm -rf /tmp/shadowsocks; fi
-	rm -rf "$work"
+	[ -z "$core_stage" ] || rm -rf "$core_stage" >/dev/null 2>&1 || true
+	if [ -n "$package_marker" ] && [ -f "$package_marker" ]; then rm -rf /tmp/shadowsocks >/dev/null 2>&1 || true; fi
+	rm -rf "$work" >/dev/null 2>&1 || true
 }
 
 # The callback acknowledges dispatch. The existing UI follows ss_log.txt to
