@@ -2005,40 +2005,99 @@ plan_manifest_install() {
 	return 0
 }
 
+verify_manifest_candidates() {
+	local pkg_dir="$1" actions_file="$2"
+	local _m_mnt="" _m_act="" _m_rel="" _m_dst="" _m_tpath="" _m_rawb="" _m_md5="" _m_fsb=""
+	local _src="" _sz="" _sum=""
+	[ -r "${actions_file}" ] || return 1
+	while IFS="$(printf '\t')" read -r _m_mnt _m_act _m_rel _m_dst _m_tpath _m_rawb _m_md5 _m_fsb; do
+		[ -n "${_m_rel}" ] || continue
+		[ "${_m_act}" = "WRITE" ] || continue
+		_src="${pkg_dir}/${_m_rel}"
+		if [ ! -f "${_src}" ]; then
+			# Only confirmed deferred self-update websocketd may have been moved out already.
+			if [ "${_m_rel}" = "bin/websocketd" ] && [ -f /tmp/fancyss_pending_websocketd_restart ] && [ -f /tmp/fancyss_deferred_websocketd/websocketd ]; then
+				_src="/tmp/fancyss_deferred_websocketd/websocketd"
+			else
+				echo_date "安装包候选文件缺失：${_m_rel}，保留现有文件并退出安装！"
+				return 1
+			fi
+		fi
+		_sz=$(wc -c < "${_src}" 2>/dev/null | awk '{print $1}')
+		if [ -n "${_m_rawb}" ] && [ "${_sz}" != "${_m_rawb}" ]; then
+			echo_date "安装包候选文件长度异常：${_m_rel}（实际 ${_sz:-0}，期望 ${_m_rawb}），保留现有文件并退出安装！"
+			return 1
+		fi
+		if [ -n "${_m_md5}" ]; then
+			_sum=$(md5_file "${_src}" 2>/dev/null || true)
+			if [ "${_sum}" != "${_m_md5}" ]; then
+				echo_date "安装包候选文件摘要不符：${_m_rel}，保留现有文件并退出安装！"
+				return 1
+			fi
+		fi
+	done < "${actions_file}"
+	return 0
+}
+
 atomic_install_file() {
 	local src="$1"
 	local dst="$2"
 	local mode="$3"
 	local file_kb="$4"
 	local mnt_point="$5"
+	local ram_tmp="${6:-/tmp}"
 	local dst_dir="${dst%/*}"
 	local dst_base="${dst##*/}"
 	local tmp_dst="${dst_dir}/.${dst_base}.fssnew.$$"
-	local cur_avail=""
+	local ram_bak="${ram_tmp}/.${dst_base}.fssbak.$$"
+	local cur_avail="" old_bytes="" old_kb="" ram_avail="" bak_bytes="" deleted_old=0
 
-	[ -f "${src}" ] || return 0
+	if [ ! -f "${src}" ] || [ ! -r "${src}" ]; then
+		return 1
+	fi
 	mkdir -p "${dst_dir}" || return 1
 
-	# If replacing a symlink with a regular file, remove symlink first.
-	if [ -L "${dst}" ]; then
-		rm -f "${dst}" >/dev/null 2>&1 || true
-	elif [ -f "${dst}" ]; then
+	# For symlinks (e.g. pointing to /data), stage first and let rename() replace atomically
+	# so a copy failure never drops the existing symlink.
+	if [ ! -L "${dst}" ] && [ -f "${dst}" ]; then
 		cur_avail=$(mount_available_kb "${mnt_point}")
 		# Adaptive fallback for tight flash (e.g. 26MB /jffs replacing 6MB xray):
-		# free old single file before staging if headroom cannot hold two copies simultaneously.
+		# back up old file to RAM (/tmp) before freeing flash so copy/rename failure restores it.
 		if [ -n "${cur_avail}" ] && [ "${cur_avail}" -le "$((file_kb + 1024))" ]; then
+			old_bytes=$(wc -c < "${dst}" 2>/dev/null | awk '{print $1}')
+			[ -n "${old_bytes}" ] || old_bytes=0
+			old_kb=$(((old_bytes + 1023) / 1024))
+			ram_avail=$(mount_available_kb "${ram_tmp}")
+			if [ -z "${ram_avail}" ] || [ "${ram_avail}" -lt "$((old_kb + 512))" ]; then
+				return 1
+			fi
+			if ! cp -p "${dst}" "${ram_bak}" 2>/dev/null; then
+				rm -f "${ram_bak}" >/dev/null 2>&1 || true
+				return 1
+			fi
+			bak_bytes=$(wc -c < "${ram_bak}" 2>/dev/null | awk '{print $1}')
+			if [ "${bak_bytes}" != "${old_bytes}" ]; then
+				rm -f "${ram_bak}" >/dev/null 2>&1 || true
+				return 1
+			fi
 			rm -f "${dst}" >/dev/null 2>&1 || true
 			sync
+			deleted_old=1
 		fi
 	fi
 
-	if cp -f "${src}" "${tmp_dst}"; then
+	if cp -f "${src}" "${tmp_dst}" 2>/dev/null; then
 		chmod "${mode}" "${tmp_dst}" >/dev/null 2>&1 || true
-		if mv -f "${tmp_dst}" "${dst}"; then
+		if mv -f "${tmp_dst}" "${dst}" 2>/dev/null; then
+			[ "${deleted_old}" = "1" ] && rm -f "${ram_bak}" >/dev/null 2>&1 || true
 			return 0
 		fi
 	fi
 	rm -f "${tmp_dst}" >/dev/null 2>&1 || true
+	if [ "${deleted_old}" = "1" ] && [ -f "${ram_bak}" ]; then
+		cp -p "${ram_bak}" "${dst}" >/dev/null 2>&1 && sync || true
+		rm -f "${ram_bak}" >/dev/null 2>&1 || true
+	fi
 	return 1
 }
 
@@ -2312,7 +2371,8 @@ install_now(){
 			echo_date "空间不足，保留现有配置与文件并退出安装！"
 			exit_install 1
 		fi
-		echo_date "空间满足，继续增量原子安装！"
+		verify_manifest_candidates "${DIR}" "${PLAN_DIR}/plan_actions.tsv" || exit_install 1
+		echo_date "空间满足且候选文件校验通过，继续增量原子安装！"
 	else
 		if [ -n "${PRE_DATA_AVAL}" ];then
 			PRE_DATA_RECLAIM=$(estimate_reclaimable_data_kb "${PRE_DATA_FS_TYPE}")
@@ -2574,10 +2634,16 @@ install_now(){
 					printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
 					continue
 				fi
-				# Deferred self-update websocketd was already moved out of ${DIR}/bin/websocketd
+				# Only confirmed deferred self-update websocketd may have been moved out of ${DIR}/bin/websocketd.
+				if [ "${_m_rel}" = "bin/websocketd" ] && [ ! -f "${DIR}/${_m_rel}" ];then
+					if [ -f /tmp/fancyss_pending_websocketd_restart ] && [ -f /tmp/fancyss_deferred_websocketd/websocketd ];then
+						printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
+						continue
+					fi
+				fi
 				if [ ! -f "${DIR}/${_m_rel}" ];then
-					printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
-					continue
+					echo_date "缺失必需候选文件：${_m_rel}，退出安装！"
+					exit_install 1
 				fi
 				_m_fkb=$(fs_bytes_to_kb "${PRE_JFFS_FS_TYPE}" "${_m_fsb}" "${PRE_JFFS_LEB}")
 				_m_mode=$(manifest_file_mode "${_m_dst}")
