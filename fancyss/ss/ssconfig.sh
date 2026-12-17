@@ -1318,16 +1318,19 @@ should_bootstrap_dns_before_proxy() {
 
 restore_conf() {
 	local clean_base_rules="${1:-0}"
+	local keep_dnsmasq_for_restart="${2:-0}"
 	echo_date "删除fancyss相关的名单配置文件..."
-	rm -f /jffs/configs/dnsmasq.d/custom.conf
+	if [ "${keep_dnsmasq_for_restart}" != "1" ]; then
+		rm -f /jffs/configs/dnsmasq.d/custom.conf
+		rm -f /jffs/scripts/dnsmasq.postconf
+		rm -f /jffs/scripts/dnsmasq-sdn.postconf
+		rm -f /tmp/custom.conf
+		rm -f /tmp/ss_node_domains.txt
+	fi
 	rm -f /jffs/configs/dnsmasq.d/ss_host.conf
 	rm -f /jffs/configs/dnsmasq.d/ss_server.conf
 	rm -f /jffs/configs/dnsmasq.d/ss_domain.conf
-	rm -f /jffs/scripts/dnsmasq.postconf
-	rm -f /jffs/scripts/dnsmasq-sdn.postconf
-	rm -f /tmp/custom.conf
 	rm -f /tmp/ss_host.conf
-	rm -f /tmp/ss_node_domains.txt
 	rm -f /tmp/black_list.txt
 	rm -f /tmp/white_list.txt
 	if [ "${clean_base_rules}" = "1" ]; then
@@ -1338,6 +1341,9 @@ restore_conf() {
 		rm -f /tmp/chnroute.txt
 		rm -f /tmp/chnroute6.txt
 		rm -f /tmp/.fss_base_rules.stamp
+		rm -f /tmp/.fss_dnsmasq_applied.sig
+		rm -f /tmp/.fss_airport_dns_runtime.stamp
+		rm -f /tmp/.fss_shunt_xray.stamp
 	fi
 	FSS_RUNTIME_BASE_RULES_READY="0"
 
@@ -2567,19 +2573,57 @@ wait_async_xray_test() {
 	fss_run_xray_test_with_fp_fallback "${conf}" "xray分流配置文件" "请检查当前节点和分流规则。" "${rc}"
 }
 
+fss_shunt_xray_stamp() {
+	local current_id="${1:-${ssconf_basic_node:-}}"
+	local cfg_ts="" bins=""
+	cfg_ts="$(fss_get_node_config_ts 2>/dev/null || echo 0)"
+	[ -x /koolshare/bin/anytls-zig ] && bins="${bins}a"
+	[ -x /koolshare/bin/tuic-client ] && bins="${bins}t"
+	[ -x /koolshare/bin/rss-local ] && bins="${bins}r"
+	{
+		printf 'id=%s\ncfg_ts=%s\nbins=%s\n' "${current_id}" "${cfg_ts}" "${bins}"
+		printf 'rules=%s\ndef=%s\npresets=%s\ningress=%s\n' \
+			"${ss_basic_shunt_rules:-}" \
+			"${ss_basic_shunt_default_node:-}" \
+			"${ss_basic_shunt_custom_presets:-}" \
+			"${ss_basic_shunt_ingress_mode:-}"
+		ls -l /koolshare/bin/xray /koolshare/ss/rules_ng2/dat/geosite.dat /koolshare/ss/rules_ng2/dat/geoip.dat 2>/dev/null
+	} | md5sum | awk '{print $1}'
+}
+
 creat_shunt_json() {
 	local current_id=""
 	local shunt_config="/koolshare/ss/xray.json"
+	local stamp_file="/tmp/.fss_shunt_xray.stamp"
+	local cur_stamp="" saved_stamp=""
 
 	current_id="$(fss_shunt_get_default_node_id)"
 	[ -n "${current_id}" ] || current_id="${ssconf_basic_node}"
+	cur_stamp="$(fss_shunt_xray_stamp "${current_id}")"
+	[ -r "${stamp_file}" ] && read -r saved_stamp < "${stamp_file}" 2>/dev/null || true
+
+	if [ "${shunt_hot_restart:-0}" = "1" ] && [ -n "${cur_stamp}" ] && [ "${cur_stamp}" = "${saved_stamp}" ] &&
+		[ -s "${shunt_config}" ] && [ -s "${FSS_SHUNT_RUNTIME_PROXY_FILE:-/tmp/ss_shunt_proxy.txt}" ] &&
+		[ -s "/tmp/fancyss_shunt/runtime.meta" ] &&
+		[ -n "${shunt_prev_xray_json:-}" ] && cmp -s "${shunt_prev_xray_json}" "${shunt_config}"; then
+		echo_date "[hot-reload] 分流规则与节点配置未变化，复用现有${shunt_config}并跳过重复校验。"
+		return 0
+	fi
+
 	echo_date "创建xray分流配置文件到${shunt_config}"
 	rm -f /koolshare/ss/start-obfs.sh >/dev/null 2>&1
 	rm -f "${shunt_config}"
 	fss_shunt_build_xray_config "${shunt_config}" "${current_id}" || {
+		rm -f "${stamp_file}" >/dev/null 2>&1
 		echo_date "错误：xray分流配置生成失败，请检查兜底节点和分流规则设置。"
 		close_in_five flag
 	}
+	[ -n "${cur_stamp}" ] && printf '%s\n' "${cur_stamp}" > "${stamp_file}"
+	if [ "${shunt_hot_restart:-0}" = "1" ] && [ -n "${shunt_prev_xray_json:-}" ] &&
+		shunt_configs_equivalent "${shunt_prev_xray_json}" "${shunt_config}"; then
+		echo_date "[hot-reload] 新生成的xray分流配置与当前运行配置一致，跳过重复校验。"
+		return 0
+	fi
 	if [ "${FSS_ASYNC_XRAY_TEST:-0}" = "1" ]; then
 		echo_date "测试xray配置文件..."
 		start_async_xray_test "${shunt_config}"
@@ -2991,6 +3035,46 @@ restart_dnsmasq() {
 	fss_wait_service --bin dnsmasq --verbose
 }
 
+fss_dnsmasq_runtime_sig() {
+	local vlan_sdn="0" _br=""
+	for _br in /sys/class/net/br[1-9]*; do
+		[ -e "${_br}" ] && { vlan_sdn="1"; break; }
+	done
+	{
+		printf 'serverx=%s\nvlan=%s\ncustom=%s\n' "${ss_basic_dns_serverx:-0}" "${vlan_sdn}" "${ss_dnsmasq:-}"
+		[ -r /koolshare/ss/rules/dnsmasq.postconf ] && md5sum /koolshare/ss/rules/dnsmasq.postconf 2>/dev/null
+	} | md5sum | awk '{print $1}'
+}
+
+fss_dnsmasq_config_live() {
+	pidof dnsmasq >/dev/null 2>&1 || return 1
+	[ -L /jffs/scripts/dnsmasq.postconf ] || return 1
+	[ -z "${ss_dnsmasq:-}" ] || [ -L /jffs/configs/dnsmasq.d/custom.conf ] || return 1
+	grep -Fq "127.0.0.1" /etc/resolv.conf 2>/dev/null || return 1
+	if [ "${ss_basic_dns_serverx}" = "1" ]; then
+		grep -Eq '^port=0([[:space:]]|$)' /etc/dnsmasq.conf 2>/dev/null || return 1
+	else
+		grep -Fq "server=127.0.0.1#7913" /etc/dnsmasq.conf 2>/dev/null || return 1
+	fi
+	return 0
+}
+
+restart_dnsmasq_if_needed() {
+	local sig_file="/tmp/.fss_dnsmasq_applied.sig"
+	local cur_sig="" saved_sig="" _dpids=""
+	cur_sig="$(fss_dnsmasq_runtime_sig)"
+	[ -r "${sig_file}" ] && read -r saved_sig < "${sig_file}" 2>/dev/null || true
+	if [ -n "${cur_sig}" ] && [ "${cur_sig}" = "${saved_sig}" ] && fss_dnsmasq_config_live; then
+		_dpids="$(pidof dnsmasq 2>/dev/null || true)"
+		[ -n "${_dpids}" ] && kill -HUP ${_dpids} >/dev/null 2>&1 || true
+		echo_date "dnsmasq配置未变化，跳过重启（已发送HUP刷新）..."
+		return 0
+	fi
+	create_dnsmasq_conf
+	restart_dnsmasq
+	[ -n "${cur_sig}" ] && printf '%s\n' "${cur_sig}" > "${sig_file}"
+}
+
 load_module() {
 	local xt="" OS=""
 	xt=$(lsmod 2>/dev/null | grep -E '^xt_set[[:space:]]')
@@ -3329,6 +3413,16 @@ finish_start(){
 	if [ "${ss_basic_nofrnipcheck}" != "1" ];then
 		echo_date "---------------------------------------------------------"
 		echo_date "所有服务和规则加载完毕，运行一些检测..."
+		if [ -n "${async_frn_pid:-}" ]; then
+			wait "${async_frn_pid}" >/dev/null 2>&1 || true
+			async_frn_pid=""
+			if [ -s "${async_frn_log:-}" ]; then
+				cat "${async_frn_log}"
+				rm -f "${async_frn_log}" >/dev/null 2>&1
+				return 0
+			fi
+			rm -f "${async_frn_log}" >/dev/null 2>&1
+		fi
 		check_frn_public_ip
 	fi
 }
@@ -3414,8 +3508,13 @@ apply_ss() {
 		fi
 		remove_ss_trigger_job
 		remove_ss_reboot_job
-		restore_conf
-		restart_dnsmasq
+		if [ "${ss_basic_notimecheck}" = "1" ] || { [ "${ss_basic_type}" != "3" ] && [ "${ss_basic_type}:${ss_basic_xray_use_json}" != "4:1" ]; }; then
+			restore_conf 0 1
+		else
+			rm -f /tmp/.fss_dnsmasq_applied.sig
+			restore_conf 0 0
+			restart_dnsmasq
+		fi
 		flush_iptables
 		flush_ipset --keep-chnroute
 		kill_cron_job
@@ -3461,7 +3560,6 @@ apply_ss() {
 	fi
 	load_module
 	creat_ipset
-	create_dnsmasq_conf
 	# 生成代理主程序配置
 	FSS_ASYNC_XRAY_TEST="0"
 	if [ "${ss_basic_mode}" = "7" ]; then
@@ -3496,12 +3594,12 @@ apply_ss() {
 		wait_async_xray_test
 		start_xray_launch
 		xray_wait_pending="1"
-		restart_dnsmasq
+		restart_dnsmasq_if_needed
 		start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
 		bootstrap_dns_first="1"
 	elif should_bootstrap_dns_before_proxy; then
 		bootstrap_dns_first="1"
-		restart_dnsmasq
+		restart_dnsmasq_if_needed
 		start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
 		if [ -n "${async_ip_pid}" ]; then
 			wait "${async_ip_pid}" >/dev/null 2>&1 || true
@@ -3535,7 +3633,7 @@ apply_ss() {
 			fi
 			start_xray_launch
 			if [ "${bootstrap_dns_first}" != "1" ]; then
-				restart_dnsmasq
+				restart_dnsmasq_if_needed
 				start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
 				bootstrap_dns_first="1"
 			fi
@@ -3555,7 +3653,7 @@ apply_ss() {
 	fi
 
 	if [ "${bootstrap_dns_first}" != "1" ]; then
-		restart_dnsmasq
+		restart_dnsmasq_if_needed
 		start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
 	fi
 
@@ -3572,6 +3670,13 @@ apply_ss() {
 	fi
 
 	get_proxy_server_ip
+	local async_frn_pid=""
+	local async_frn_log="/tmp/fss_frn_ip_log.$$"
+	rm -f "${async_frn_log}" >/dev/null 2>&1
+	if [ "${ss_basic_nofrnipcheck}" != "1" ] && fss_socks_listener >/dev/null; then
+		( check_frn_public_ip ) >"${async_frn_log}" 2>&1 8>&- 9>&- &
+		async_frn_pid=$!
+	fi
 	load_iptables
 	#restart_dnsmasq
 	local post_bg_pid=""

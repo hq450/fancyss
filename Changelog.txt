@@ -19,6 +19,7 @@ fancyss Changelog
    - perf	三大热路径 `jq` 深度收口：将批量测速前置 4 次全库扫描（纯 SOCKS / 损坏链式代理 / 运行态 `cfg_err_map` 裁剪 / 静态淘汰传输）及 4 轮分组文件重写合并为单遍 `wt_exclude_untestable_nodes_from_groups` 扫描（净减 91 行）；新增 `wt_preload_node_fields` 一次缓存单节点字段供单测与 SSR 批测零 `jq` 复用，并移除 `webtest-tool` 任务文件冗余空校验；优化 `ssconfig.sh` `shunt_configs_equivalent` 与 `ss_shunt_hot_reload.sh` 前置 `cmp -s`、去重预加载与纯 `printf` 默认规则，实测 `TUF-AX3000` 四条热路径 `jq` 全部进一步压降（重启 9→7 次 `0.28s`、热重载 13→10 次 `0.42s`、批量测速 12→8 次 `0.37s`、单节点测速 7→2 次 `0.06s`）。
    - perf	升级内置零 libc 静态工具 `proc-tool`（`v0.1.2`，约 30~32 KB）新增 `log` 子命令并接入 `ss_log.sh` 的 `echo_date`（支持升级期自动优先调用新包内二进制并在缺失时无缝回退原版 `printf + date`），以单次零动态链接静态调用替代每次 `echo_date` 的双次动态 BusyBox `date + printf` 派生，四机实测全插件日志输出提速 **6.7× ~ 9.6×**（`GS7` `0.15ms`、`RT-BE88U` `0.35ms`、`RT-AC88U` `0.80ms`、`TUF-AX3000` `0.90ms`）。
    - fix	修复 Phase D 测速端口就绪检测切换至 `proc-tool wait` 时 `wt_wait_anytls_batch_ready` 误传 `--bin anytls-zig`（测速实际进程名为 `wt-anytls-zig`）导致 AnyTLS 节点测速全部误判 `failed` 的问题，改为按精确 `--pid` 校验并保留超时软检测语义。
+   - perf	启动/重启极限提速阶段 1：新增 `dnsmasq` 运行态指纹与活态校验（`restart_dnsmasq_if_needed`），稳态重启且 `dnsmasq` 配置未变化时做到 **0 次 `service restart_dnsmasq`**（仅发 `HUP` 刷新，冷启/停用/配置变更照常重启）；新增机场专属 DNS 运行态指纹缓存（`fss_airport_dns_override_load`）与分流 `xray.json` 指纹复用（配置未变直接跳过重建与 1~3 秒 `xray run -test`）；将 `finish_start` 的外网出口 IP 检测（`check_frn_public_ip`）前置至 `load_iptables` 期间后台并行，四机实测稳态重启降至 `GS7` `4.89s`、`RT-BE88U` `12.20s`、`TUF-AX3000` `16.48s`、`RT-AC88U` `20.16s`。
 
 3.6.8（20261216）
 

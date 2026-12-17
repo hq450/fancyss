@@ -533,14 +533,51 @@ fss_airport_dns_override_reset() {
 	fss_clear_airport_special_runtime_files
 }
 
+fss_airport_dns_runtime_sig() {
+	local schema="" catalog_ts="0" conf_sig=""
+	schema="$(fss_detect_storage_schema 2>/dev/null || echo 1)"
+	catalog_ts="$(fss_get_node_catalog_ts 2>/dev/null || echo 0)"
+	conf_sig="$({
+		[ -f "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" ] && ls -l "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" 2>/dev/null
+		[ -d /koolshare/configs/fancyss ] && ls -l /koolshare/configs/fancyss 2>/dev/null
+	} | md5sum | awk '{print $1}')"
+	printf '%s|%s|%s|%s\n' "${schema}" "${catalog_ts}" "${ssconf_basic_node:-}" "${conf_sig}"
+}
+
 fss_airport_dns_override_load() {
 	local current_airport=""
 	local conf_path=""
 	local active_identity=""
 	local active_conf_path=""
+	local stamp_file="/tmp/.fss_airport_dns_runtime.stamp"
+	local cur_sig="" saved_sig="" s_active="" s_matched="" s_ident="" s_label="" s_plan=""
+	local targets_file="" sep=""
+
 	fss_airport_dns_override_reset
+	sep="$(printf '\037')"
+	cur_sig="$(fss_airport_dns_runtime_sig)"
+	if [ -n "${cur_sig}" ] && [ -r "${stamp_file}" ]; then
+		IFS="${sep}" read -r saved_sig s_active s_matched s_ident s_label s_plan < "${stamp_file}" 2>/dev/null || saved_sig=""
+		if [ "${saved_sig}" = "${cur_sig}" ]; then
+			targets_file="$(fss_airport_special_runtime_targets_file)"
+			if [ "${s_active}" = "1" ] && [ -s "${targets_file}" ]; then
+				AIRPORT_DNS_ACTIVE="1"
+				AIRPORT_DNS_CURRENT_MATCHED="${s_matched}"
+				AIRPORT_DNS_AIRPORT_IDENTITY="${s_ident}"
+				AIRPORT_DNS_AIRPORT_LABEL="${s_label}"
+				AIRPORT_DNS_PREFERRED_PLAN="${s_plan}"
+				return 0
+			elif [ "${s_active}" = "0" ] && [ ! -s "${targets_file}" ]; then
+				return 0
+			fi
+		fi
+	fi
+
 	active_identity="$(fss_airport_special_active_identities 2>/dev/null | sed -n '1p')" || active_identity=""
-	[ -n "${active_identity}" ] || return 0
+	if [ -z "${active_identity}" ]; then
+		printf '%s%s0%s0%s%s%s\n' "${cur_sig}" "${sep}" "${sep}" "${sep}" "${sep}" "${sep}" > "${stamp_file}.$$" 2>/dev/null && mv -f "${stamp_file}.$$" "${stamp_file}" 2>/dev/null || rm -f "${stamp_file}.$$"
+		return 0
+	fi
 	AIRPORT_DNS_ACTIVE="1"
 	current_airport="$(fss_get_current_node_airport_identity 2>/dev/null)" || current_airport=""
 	conf_path=""
@@ -564,9 +601,17 @@ fss_airport_dns_override_load() {
 	if [ ! -s "$(fss_airport_special_runtime_targets_file)" ]; then
 		AIRPORT_DNS_ACTIVE="0"
 		AIRPORT_DNS_CURRENT_MATCHED="0"
+		printf '%s%s0%s0%s%s%s\n' "${cur_sig}" "${sep}" "${sep}" "${sep}" "${sep}" "${sep}" > "${stamp_file}.$$" 2>/dev/null && mv -f "${stamp_file}.$$" "${stamp_file}" 2>/dev/null || rm -f "${stamp_file}.$$"
 		return 0
 	fi
 	fss_refresh_airport_dns_host_runtime_file >/dev/null 2>&1 || true
+	printf '%s%s%s%s%s%s%s%s%s%s%s\n' \
+		"${cur_sig}" "${sep}" \
+		"${AIRPORT_DNS_ACTIVE}" "${sep}" \
+		"${AIRPORT_DNS_CURRENT_MATCHED}" "${sep}" \
+		"${AIRPORT_DNS_AIRPORT_IDENTITY}" "${sep}" \
+		"${AIRPORT_DNS_AIRPORT_LABEL}" "${sep}" \
+		"${AIRPORT_DNS_PREFERRED_PLAN}" > "${stamp_file}.$$" 2>/dev/null && mv -f "${stamp_file}.$$" "${stamp_file}" 2>/dev/null || rm -f "${stamp_file}.$$"
 }
 
 smartdns_decode_json_value() {
