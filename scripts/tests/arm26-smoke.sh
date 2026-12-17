@@ -22,23 +22,28 @@ nod /dev/random 0666 0 0 c 1 8
 nod /dev/urandom 0666 0 0 c 1 9
 file /init init 0755 0 0
 file /versions versions 0644 0 0
+file /versions_count versions_count 0644 0 0
 file /probe.json probe.json 0644 0 0
 LIST
 echo '{"probes":[{"name":"offline-probe","url":"http://127.0.0.1:9/","family":"ipv4","warmup":0,"attempts":1,"timeout_ms":100}],"output":"json"}' >probe.json
 python3 - "$repo" "$package" <<'PY'
-import sys, tarfile
+import json, sys, tarfile
 from pathlib import Path
 repo = Path(sys.argv[1])
+manifest = json.loads((repo / "scripts/release_manifest.json").read_text(encoding="utf-8"))
+zig_tools = manifest["zig_tools"]
 with tarfile.open(sys.argv[2]) as archive, open("versions", "w") as versions, open("files", "a") as files:
     if archive.extractfile("shadowsocks/.valid").read().strip() != b"arm":
         sys.exit("expected a legacy arm package")
-    for name in ("geotool", "node-tool", "sub-tool", "anytls-zig", "websocketd", "status-tool", "statusctl", "webtest-tool", "webtestctl"):
-        module = {"websocketd": "ws-tool", "statusctl": "status-tool", "webtestctl": "webtest-tool"}.get(name, name)
-        version = (repo / "tool" / module / "VERSION").read_text().strip()
-        option = "version" if name in ("node-tool", "sub-tool") else "--version"
+    for item in zig_tools:
+        name = item["exe"]
+        module = item["module"]
+        option = item["version_arg"]
+        version = (repo / "tool" / module / "VERSION").read_text(encoding="utf-8").strip()
         Path(name).write_bytes(archive.extractfile("shadowsocks/bin/" + name).read())
         print("/bin/" + name, option, version, file=versions)
         print("file /bin/" + name, name, "0755 0 0", file=files)
+Path("versions_count").write_text(f"{len(zig_tools)}\n", encoding="utf-8")
 PY
 "$kernel/usr/gen_init_cpio" files | gzip -n >initrd.gz
 QEMU_AUDIO_DRV=none timeout 45 qemu-system-arm -M realview-pbx-a9 -cpu cortex-a9 -m 256M \

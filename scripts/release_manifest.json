@@ -1,0 +1,91 @@
+{
+  "abis": {
+    "arm": "armv5te",
+    "hnd": "armv7hf",
+    "hnd_v8": "aarch64",
+    "mtk": "aarch64",
+    "ipq32": "armv7a",
+    "ipq64": "aarch64",
+    "qca": "armv7a"
+  },
+  "zig_tools": [
+    {
+      "exe": "geotool",
+      "module": "geotool",
+      "dist": "geotool",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "xapi-tool",
+      "module": "xapi-tool",
+      "dist": "xapi-tool",
+      "version_arg": "version"
+    },
+    {
+      "exe": "sub-tool",
+      "module": "sub-tool",
+      "dist": "sub-tool",
+      "version_arg": "version"
+    },
+    {
+      "exe": "node-tool",
+      "module": "node-tool",
+      "dist": "node-tool",
+      "version_arg": "version"
+    },
+    {
+      "exe": "anytls-zig",
+      "module": "anytls-zig",
+      "dist": "anytls-zig",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "websocketd",
+      "module": "ws-tool",
+      "dist": "websocketd",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "status-tool",
+      "module": "status-tool",
+      "dist": "status-tool",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "statusctl",
+      "module": "status-tool",
+      "dist": "status-tool",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "webtest-tool",
+      "module": "webtest-tool",
+      "dist": "webtest-tool",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "webtestctl",
+      "module": "webtest-tool",
+      "dist": "webtest-tool",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "timeout-zig",
+      "module": "timeout-zig",
+      "dist": "timeout-zig",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "dnsclient",
+      "module": "dnsclient-zig",
+      "dist": "dnsclient",
+      "version_arg": "--version"
+    },
+    {
+      "exe": "proc-tool",
+      "module": "proc-tool",
+      "dist": "proc-tool",
+      "version_arg": "--version"
+    }
+  ]
+}

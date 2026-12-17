@@ -82,8 +82,15 @@ static int checks(void)
     if (!list)
         return 0;
     char path[80], option[24], version[32], output[2048];
-    unsigned count = 0;
+    unsigned count = 0, expected = 0;
     int all = 1;
+    FILE *cntf = fopen("/versions_count", "r");
+    if (!cntf || fscanf(cntf, "%u", &expected) != 1 || expected == 0) {
+        if (cntf) fclose(cntf);
+        fclose(list);
+        return 0;
+    }
+    fclose(cntf);
     while (fscanf(list, "%79s %23s %31s", path, option, version) == 3) {
         char *args[] = {path, option, NULL};
         int ok = run(args, output, sizeof(output));
@@ -105,7 +112,7 @@ static int checks(void)
     config = config && value && strncmp(value, "false", 5) == 0;
     if (!config) printf("probe output: %s\n", output);
     printf("read probe configuration and report closed endpoint: %s\n", config ? "PASS" : "FAIL");
-    return all && count == 9 && config && webtest_ping();
+    return all && count == expected && config && webtest_ping();
 }
 
 int main(void)

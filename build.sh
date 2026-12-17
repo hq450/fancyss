@@ -108,257 +108,51 @@ sync_binary(){
 	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@arm-linux-musleabi@v7a ${CURR_PATH}/fancyss/bin-qca/dns_cache_mgr
 	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@arm-linux-musleabi@v5te ${CURR_PATH}/fancyss/bin-arm/dns_cache_mgr
 
-	local GEOTOOL_VER="v$(zig_tool_version geotool)"
-	cp -rf ${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/geotool
-	cp -rf ${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/geotool
-	cp -rf ${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/geotool
-	cp -rf ${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/geotool
-	cp -rf ${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/geotool
-	cp -rf ${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/geotool
-	cp -rf ${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/geotool
-
-	local XAPITOOL_VER="v$(zig_tool_version xapi-tool)"
-	cp -rf ${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/xapi-tool
-	cp -rf ${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/xapi-tool
-	cp -rf ${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/xapi-tool
-	cp -rf ${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/xapi-tool
-	cp -rf ${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/xapi-tool
-	cp -rf ${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/xapi-tool
-	cp -rf ${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/xapi-tool
-
-	local SUBTOOL_VER="v$(zig_tool_version sub-tool)"
-	cp -rf ${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/sub-tool
-	cp -rf ${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/sub-tool
-	cp -rf ${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/sub-tool
-	cp -rf ${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/sub-tool
-	cp -rf ${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/sub-tool
-	cp -rf ${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/sub-tool
-	cp -rf ${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/sub-tool
-
-	local NODETOOL_VER="v$(zig_tool_version node-tool)"
-	cp -rf ${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/node-tool
-	cp -rf ${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/node-tool
-	cp -rf ${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/node-tool
-	cp -rf ${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/node-tool
-	cp -rf ${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/node-tool
-	cp -rf ${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/node-tool
-	cp -rf ${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/node-tool
-
-	local ANYTLS_ZIG_VER="v$(zig_tool_version anytls-zig)"
-	cp -rf ${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/anytls-zig
-	cp -rf ${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/anytls-zig
-	cp -rf ${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/anytls-zig
-	cp -rf ${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/anytls-zig
-	cp -rf ${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/anytls-zig
-	cp -rf ${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/anytls-zig
-	cp -rf ${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/anytls-zig
-
-	local WEBSOCKETD_VER="v$(zig_tool_version ws-tool)"
-	cp -rf ${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/websocketd
-	cp -rf ${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/websocketd
-	cp -rf ${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/websocketd
-	cp -rf ${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/websocketd
-	cp -rf ${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/websocketd
-	cp -rf ${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/websocketd
-	cp -rf ${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/websocketd
-
-	local STATUSTOOL_VER="v$(zig_tool_version status-tool)"
-	cp -rf ${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/status-tool
-	cp -rf ${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/status-tool
-	cp -rf ${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/status-tool
-	cp -rf ${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/status-tool
-	cp -rf ${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/status-tool
-	cp -rf ${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/status-tool
-	cp -rf ${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/status-tool
-	cp -rf ${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/statusctl
-	cp -rf ${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/statusctl
-	cp -rf ${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/statusctl
-	cp -rf ${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/statusctl
-	cp -rf ${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/statusctl
-	cp -rf ${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/statusctl
-	cp -rf ${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/statusctl
-
-	local WEBTESTTOOL_VER="v$(zig_tool_version webtest-tool)"
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/webtest-tool
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/webtest-tool
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/webtest-tool
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/webtest-tool
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/webtest-tool
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/webtest-tool
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/webtest-tool
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/webtestctl
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/webtestctl
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/webtestctl
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/webtestctl
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/webtestctl
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/webtestctl
-	cp -rf ${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/webtestctl
-
-	local TIMEOUT_ZIG_VER="v$(zig_tool_version timeout-zig)"
-	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/timeout-zig
-	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/timeout-zig
-	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/timeout-zig
-	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/timeout-zig
-	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/timeout-zig
-	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/timeout-zig
-	cp -rf ${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/timeout-zig
-
-	local DNSCLIENT_VER="v$(zig_tool_version dnsclient-zig)"
-	cp -rf ${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/dnsclient
-	cp -rf ${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/dnsclient
-	cp -rf ${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/dnsclient
-	cp -rf ${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/dnsclient
-	cp -rf ${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/dnsclient
-	cp -rf ${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/dnsclient
-	cp -rf ${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/dnsclient
-
-	local PROC_TOOL_VER="v$(zig_tool_version proc-tool)"
-	cp -rf ${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-mtk/proc-tool
-	cp -rf ${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-hnd_v8/proc-tool
-	cp -rf ${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-aarch64 ${CURR_PATH}/fancyss/bin-ipq64/proc-tool
-	cp -rf ${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-ipq32/proc-tool
-	cp -rf ${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv7hf ${CURR_PATH}/fancyss/bin-hnd/proc-tool
-	cp -rf ${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv7a ${CURR_PATH}/fancyss/bin-qca/proc-tool
-	cp -rf ${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv5te ${CURR_PATH}/fancyss/bin-arm/proc-tool
+	# Sync all Zig tools from shared scripts/release_manifest.json across all platforms
+	python3 - "${CURR_PATH}" <<'PY' || return 1
+import json, shutil, sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+manifest = json.loads((repo / "scripts/release_manifest.json").read_text(encoding="utf-8"))
+for tool in manifest["zig_tools"]:
+    ver = "v" + (repo / "tool" / tool["module"] / "VERSION").read_text(encoding="utf-8").strip()
+    for plat, abi in manifest["abis"].items():
+        src = repo / "binaries" / tool["dist"] / f'{tool["exe"]}-{ver}-linux-{abi}'
+        dst = repo / "fancyss" / f"bin-{plat}" / tool["exe"]
+        shutil.copy2(src, dst)
+PY
 }
 
 verify_zig_tool_binaries(){
-	local bin_platform=""
-	local source_file=""
-	local target_file=""
-	local missing=0
-
-	verify_zig_copy(){
-		source_file="$1"
-		bin_platform="$2"
-		target_file="$3"
-		target_file="${CURR_PATH}/fancyss/bin-${bin_platform}/${target_file}"
-
-		if [ ! -x "${target_file}" ]; then
-			echo "!!! missing Zig tool binary: ${target_file#${CURR_PATH}/}" >&2
-			missing=1
-			return
-		fi
-		if ! cmp -s "${source_file}" "${target_file}"; then
-			echo "!!! stale Zig tool binary: ${target_file#${CURR_PATH}/} != ${source_file#${CURR_PATH}/}" >&2
-			missing=1
-		fi
-	}
-
-	local GEOTOOL_VER="v$(zig_tool_version geotool)"
-	verify_zig_copy "${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-aarch64" mtk geotool
-	verify_zig_copy "${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-aarch64" hnd_v8 geotool
-	verify_zig_copy "${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-aarch64" ipq64 geotool
-	verify_zig_copy "${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv7a" ipq32 geotool
-	verify_zig_copy "${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv7hf" hnd geotool
-	verify_zig_copy "${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv7a" qca geotool
-	verify_zig_copy "${CURR_PATH}/binaries/geotool/geotool-${GEOTOOL_VER}-linux-armv5te" arm geotool
-
-	local XAPITOOL_VER="v$(zig_tool_version xapi-tool)"
-	verify_zig_copy "${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-aarch64" mtk xapi-tool
-	verify_zig_copy "${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-aarch64" hnd_v8 xapi-tool
-	verify_zig_copy "${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-aarch64" ipq64 xapi-tool
-	verify_zig_copy "${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv7a" ipq32 xapi-tool
-	verify_zig_copy "${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv7hf" hnd xapi-tool
-	verify_zig_copy "${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv7a" qca xapi-tool
-	verify_zig_copy "${CURR_PATH}/binaries/xapi-tool/xapi-tool-${XAPITOOL_VER}-linux-armv5te" arm xapi-tool
-
-	local SUBTOOL_VER="v$(zig_tool_version sub-tool)"
-	verify_zig_copy "${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-aarch64" mtk sub-tool
-	verify_zig_copy "${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-aarch64" hnd_v8 sub-tool
-	verify_zig_copy "${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-aarch64" ipq64 sub-tool
-	verify_zig_copy "${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv7a" ipq32 sub-tool
-	verify_zig_copy "${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv7hf" hnd sub-tool
-	verify_zig_copy "${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv7a" qca sub-tool
-	verify_zig_copy "${CURR_PATH}/binaries/sub-tool/sub-tool-${SUBTOOL_VER}-linux-armv5te" arm sub-tool
-
-	local NODETOOL_VER="v$(zig_tool_version node-tool)"
-	verify_zig_copy "${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-aarch64" mtk node-tool
-	verify_zig_copy "${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-aarch64" hnd_v8 node-tool
-	verify_zig_copy "${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-aarch64" ipq64 node-tool
-	verify_zig_copy "${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv7a" ipq32 node-tool
-	verify_zig_copy "${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv7hf" hnd node-tool
-	verify_zig_copy "${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv7a" qca node-tool
-	verify_zig_copy "${CURR_PATH}/binaries/node-tool/node-tool-${NODETOOL_VER}-linux-armv5te" arm node-tool
-
-	local ANYTLS_ZIG_VER="v$(zig_tool_version anytls-zig)"
-	verify_zig_copy "${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-aarch64" mtk anytls-zig
-	verify_zig_copy "${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-aarch64" hnd_v8 anytls-zig
-	verify_zig_copy "${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-aarch64" ipq64 anytls-zig
-	verify_zig_copy "${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv7a" ipq32 anytls-zig
-	verify_zig_copy "${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv7hf" hnd anytls-zig
-	verify_zig_copy "${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv7a" qca anytls-zig
-	verify_zig_copy "${CURR_PATH}/binaries/anytls-zig/anytls-zig-${ANYTLS_ZIG_VER}-linux-armv5te" arm anytls-zig
-
-	local WEBSOCKETD_VER="v$(zig_tool_version ws-tool)"
-	verify_zig_copy "${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-aarch64" mtk websocketd
-	verify_zig_copy "${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-aarch64" hnd_v8 websocketd
-	verify_zig_copy "${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-aarch64" ipq64 websocketd
-	verify_zig_copy "${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv7a" ipq32 websocketd
-	verify_zig_copy "${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv7hf" hnd websocketd
-	verify_zig_copy "${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv7a" qca websocketd
-	verify_zig_copy "${CURR_PATH}/binaries/websocketd/websocketd-${WEBSOCKETD_VER}-linux-armv5te" arm websocketd
-
-	local STATUSTOOL_VER="v$(zig_tool_version status-tool)"
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-aarch64" mtk status-tool
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-aarch64" hnd_v8 status-tool
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-aarch64" ipq64 status-tool
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv7a" ipq32 status-tool
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv7hf" hnd status-tool
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv7a" qca status-tool
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/status-tool-${STATUSTOOL_VER}-linux-armv5te" arm status-tool
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-aarch64" mtk statusctl
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-aarch64" hnd_v8 statusctl
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-aarch64" ipq64 statusctl
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv7a" ipq32 statusctl
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv7hf" hnd statusctl
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv7a" qca statusctl
-	verify_zig_copy "${CURR_PATH}/binaries/status-tool/statusctl-${STATUSTOOL_VER}-linux-armv5te" arm statusctl
-
-	local WEBTESTTOOL_VER="v$(zig_tool_version webtest-tool)"
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-aarch64" mtk webtest-tool
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-aarch64" hnd_v8 webtest-tool
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-aarch64" ipq64 webtest-tool
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv7a" ipq32 webtest-tool
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv7hf" hnd webtest-tool
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv7a" qca webtest-tool
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtest-tool-${WEBTESTTOOL_VER}-linux-armv5te" arm webtest-tool
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-aarch64" mtk webtestctl
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-aarch64" hnd_v8 webtestctl
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-aarch64" ipq64 webtestctl
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7a" ipq32 webtestctl
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7hf" hnd webtestctl
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv7a" qca webtestctl
-	verify_zig_copy "${CURR_PATH}/binaries/webtest-tool/webtestctl-${WEBTESTTOOL_VER}-linux-armv5te" arm webtestctl
-
-	local TIMEOUT_ZIG_VER="v$(zig_tool_version timeout-zig)"
-	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64" mtk timeout-zig
-	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64" hnd_v8 timeout-zig
-	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-aarch64" ipq64 timeout-zig
-	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a" ipq32 timeout-zig
-	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7hf" hnd timeout-zig
-	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv7a" qca timeout-zig
-	verify_zig_copy "${CURR_PATH}/binaries/timeout-zig/timeout-zig-${TIMEOUT_ZIG_VER}-linux-armv5te" arm timeout-zig
-
-	local DNSCLIENT_VER="v$(zig_tool_version dnsclient-zig)"
-	verify_zig_copy "${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-aarch64" mtk dnsclient
-	verify_zig_copy "${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-aarch64" hnd_v8 dnsclient
-	verify_zig_copy "${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-aarch64" ipq64 dnsclient
-	verify_zig_copy "${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv7a" ipq32 dnsclient
-	verify_zig_copy "${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv7hf" hnd dnsclient
-	verify_zig_copy "${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv7a" qca dnsclient
-	verify_zig_copy "${CURR_PATH}/binaries/dnsclient/dnsclient-${DNSCLIENT_VER}-linux-armv5te" arm dnsclient
-
-	local PROC_TOOL_VER="v$(zig_tool_version proc-tool)"
-	verify_zig_copy "${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-aarch64" mtk proc-tool
-	verify_zig_copy "${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-aarch64" hnd_v8 proc-tool
-	verify_zig_copy "${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-aarch64" ipq64 proc-tool
-	verify_zig_copy "${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv7a" ipq32 proc-tool
-	verify_zig_copy "${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv7hf" hnd proc-tool
-	verify_zig_copy "${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv7a" qca proc-tool
-	verify_zig_copy "${CURR_PATH}/binaries/proc-tool/proc-tool-${PROC_TOOL_VER}-linux-armv5te" arm proc-tool
-
-	return ${missing}
+	python3 - "${CURR_PATH}" <<'PY'
+import filecmp, json, os, platform, subprocess, sys
+from pathlib import Path
+repo = Path(sys.argv[1])
+manifest = json.loads((repo / "scripts/release_manifest.json").read_text(encoding="utf-8"))
+host_arch = platform.machine()
+missing = 0
+for tool in manifest["zig_tools"]:
+    ver_num = (repo / "tool" / tool["module"] / "VERSION").read_text(encoding="utf-8").strip()
+    ver = "v" + ver_num
+    for plat, abi in manifest["abis"].items():
+        src = repo / "binaries" / tool["dist"] / f'{tool["exe"]}-{ver}-linux-{abi}'
+        dst = repo / "fancyss" / f"bin-{plat}" / tool["exe"]
+        if not dst.is_file() or not os.access(dst, os.X_OK):
+            print(f"!!! missing Zig tool binary: {dst.relative_to(repo)}", file=sys.stderr)
+            missing = 1
+            continue
+        if not src.is_file() or not filecmp.cmp(src, dst, shallow=False):
+            print(f"!!! stale Zig tool binary: {dst.relative_to(repo)} != {src.relative_to(repo)}", file=sys.stderr)
+            missing = 1
+    if host_arch == "x86_64":
+        host_bin = repo / "binaries" / tool["dist"] / f'{tool["exe"]}-{ver}-linux-x86_64'
+        if host_bin.is_file() and os.access(host_bin, os.X_OK):
+            out = subprocess.check_output([str(host_bin), tool["version_arg"]], stderr=subprocess.STDOUT, text=True).splitlines()[0].strip()
+            if out != ver_num:
+                print(f"!!! Zig tool version string mismatch: {host_bin.relative_to(repo)} printed {out!r} != {ver_num!r}", file=sys.stderr)
+                missing = 1
+sys.exit(missing)
+PY
 }
 
 gen_folder(){
