@@ -2,6 +2,9 @@ fancyss Changelog
 
 3.6.10（20261217）
 
+  问题修复与稳定性优化
+   - fix	修复启动阶段「应用ignlist与静态IP/CIDR黑白名单」在黑白名单包含 IPv6 地址/网段或非标准条目时，批量 `ipset -R` 提前退出在 Web 后台忽略 `SIGPIPE` 场景下输出 `echo: write error: Broken pipe` 报错的问题：新增 IPv4/IPv6 CIDR 清洗与地址族分流（合法 IPv6 静态黑白名单同步写入 `white_list6` / `black_list6` 并在热重载时保留，自动过滤无效条目与 `/0` 前缀，仅在存在 `ignlist6` 时写入 IPv6 集合），并将批量导入改用临时文件输入 + `ipset -! -R` 彻底消除管道断开报错。
+
 3.6.9（20261217）
 
   启动提速与核心架构重构

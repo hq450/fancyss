@@ -126,8 +126,9 @@ hot_sync_dns() (
 	# black_list also holds user CIDRs and the static service ranges. Prepare
 	# their replacement before invalidating any answers learned by the old DNS.
 	ipset create "$static_set" nethash || return 1
-	trap 'ipset destroy "fss_hot_bl_$$" >/dev/null 2>&1 || :' EXIT
-	fss_blacklist_ipv4_entries | awk -v s="$static_set" 'NF{print "add " s " " $1}' | ipset -! -R || return 1
+	trap 'ipset destroy "fss_hot_bl_$$" >/dev/null 2>&1 || :; rm -f "/tmp/fss_hot_bl_$$.ipset" "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || :' EXIT
+	fss_blacklist_ipv4_entries | awk -v s="$static_set" 'NF{print "add " s " " $1}' > "/tmp/fss_hot_bl_$$.ipset" || return 1
+	ipset -! -R < "/tmp/fss_hot_bl_$$.ipset" >/dev/null 2>&1 || return 1
 	touch "$pending" && mv -f "$next" /tmp/black_list.txt || return 1
 	if [ -n "$pids" ]; then
 		kill $pids || return 1
@@ -147,6 +148,12 @@ hot_sync_dns() (
 	for set in black_list6 gfwlist gfwlist6; do
 		ipset flush "$set" || return 1
 	done
+	if type fss_blacklist_ipv6_entries >/dev/null 2>&1 && ipset list -t black_list6 >/dev/null 2>&1; then
+		fss_blacklist_ipv6_entries | awk 'NF{print "add black_list6 " $1}' > "/tmp/fss_hot_bl6_$$.ipset"
+		if [ -s "/tmp/fss_hot_bl6_$$.ipset" ]; then
+			ipset -! -R < "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || true
+		fi
+	fi
 	if [ "$bin" = smartdns ]; then
 		rm -f "$cache" || return 1
 	else

@@ -2224,42 +2224,75 @@ add_white_black() {
 		node_white_ips=$(printf '%s\n' "${_ssconf_servers}" | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$')
 		node_white_domains=$(printf '%s\n' "${_ssconf_servers}" | grep -Ev '^([0-9]{1,3}\.){3}[0-9]{1,3}$')
 	fi
-	ss_wan_white_ip=$(printf '%s' "${ss_wan_white_ip}" | base64_decode | sed '/#/d')
+	local white_raw="" white_v4="" white_v6="" black_v4="" black_v6="" has_ipset6="0"
+	local restore_file="/tmp/fss_ipset_static.$$"
+	[ -n "${ss_wan_white_ip}" ] && white_raw=$(printf '%s' "${ss_wan_white_ip}" | base64_decode)
+	white_v4=$(printf '%s\n%s\n' "${white_raw}" "${node_white_ips}" | fss_filter_ip_cidr_entries 4)
+	white_v6=$(printf '%s\n' "${white_raw}" | fss_filter_ip_cidr_entries 6)
+	black_v4=$(fss_blacklist_ipv4_entries)
+	black_v6=$(fss_blacklist_ipv6_entries)
+	ipset list -t ignlist6 >/dev/null 2>&1 && has_ipset6="1"
 
 	echo_date "应用ignlist与静态IP/CIDR黑白名单"
 	{
 		for ip in 8.8.8.8 8.8.4.4 1.1.1.1 9.9.9.9 9.9.9.10 9.9.9.11 149.112.112.112 149.112.112.11 149.112.112.10; do
-			printf 'add router %s -exist\n' "${ip}"
+			printf 'add router %s\n' "${ip}"
 		done
 		for ip in ${ip_lan}; do
-			printf 'add ignlist %s -exist\n' "${ip}"
+			printf 'add ignlist %s\n' "${ip}"
 		done
-		printf 'add ignlist6 ::1/128 -exist\n'
-		printf 'add ignlist6 fe80::/10 -exist\n'
-		for ip in $(fss_blacklist_ipv4_entries); do
-			printf 'add black_list %s -exist\n' "${ip}"
+		if [ "${has_ipset6}" = "1" ]; then
+			printf 'add ignlist6 ::1/128\n'
+			printf 'add ignlist6 fe80::/10\n'
+		fi
+		for ip in ${black_v4}; do
+			printf 'add black_list %s\n' "${ip}"
 		done
-		for ip in ${ss_wan_white_ip} ${node_white_ips}; do
-			printf 'add white_list %s -exist\n' "${ip}"
+		if [ "${has_ipset6}" = "1" ] && [ -n "${black_v6}" ]; then
+			for ip in ${black_v6}; do
+				printf 'add black_list6 %s\n' "${ip}"
+			done
+		fi
+		for ip in ${white_v4}; do
+			printf 'add white_list %s\n' "${ip}"
 		done
-		echo "COMMIT"
-	} | ipset -R >/dev/null 2>&1 || {
-		# Fallback if any malformed user CIDR rejected batch restore
+		if [ "${has_ipset6}" = "1" ] && [ -n "${white_v6}" ]; then
+			for ip in ${white_v6}; do
+				printf 'add white_list6 %s\n' "${ip}"
+			done
+		fi
+		printf 'COMMIT\n'
+	} > "${restore_file}"
+	if ! ipset -! -R < "${restore_file}" >/dev/null 2>&1; then
+		# Fallback if any unexpected entry rejected batch restore
 		for ip in 8.8.8.8 8.8.4.4 1.1.1.1 9.9.9.9 9.9.9.10 9.9.9.11 149.112.112.112 149.112.112.11 149.112.112.10; do
 			ipset -! add router "${ip}" >/dev/null 2>&1
 		done
 		for ip in ${ip_lan}; do
 			ipset -! add ignlist "${ip}" >/dev/null 2>&1
 		done
-		ipset -! add ignlist6 ::1/128 >/dev/null 2>&1
-		ipset -! add ignlist6 fe80::/10 >/dev/null 2>&1
-		for ip in $(fss_blacklist_ipv4_entries); do
+		if [ "${has_ipset6}" = "1" ]; then
+			ipset -! add ignlist6 ::1/128 >/dev/null 2>&1
+			ipset -! add ignlist6 fe80::/10 >/dev/null 2>&1
+		fi
+		for ip in ${black_v4}; do
 			ipset -! add black_list "${ip}" >/dev/null 2>&1
 		done
-		for ip in ${ss_wan_white_ip} ${node_white_ips}; do
+		if [ "${has_ipset6}" = "1" ]; then
+			for ip in ${black_v6}; do
+				ipset -! add black_list6 "${ip}" >/dev/null 2>&1
+			done
+		fi
+		for ip in ${white_v4}; do
 			ipset -! add white_list "${ip}" >/dev/null 2>&1
 		done
-	}
+		if [ "${has_ipset6}" = "1" ]; then
+			for ip in ${white_v6}; do
+				ipset -! add white_list6 "${ip}" >/dev/null 2>&1
+			done
+		fi
+	fi
+	rm -f "${restore_file}" >/dev/null 2>&1
 
 	# {black_list}, black domain
 	local shunt_proxy_file=""

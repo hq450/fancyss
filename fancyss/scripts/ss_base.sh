@@ -1199,13 +1199,74 @@ set_default() {
 	esac
 }
 
-# Static entries share black_list with the resolver's learned addresses.
+# Filter and normalize static IP/CIDR list entries for ipset hash:net (family 4 or 6).
+# Strips CR, comments, brackets, invalid tokens, and /0 prefixes rejected by ipset hash:net.
+fss_filter_ip_cidr_entries() {
+	local fam="${1:-4}"
+	awk -v fam="${fam}" '
+		function valid_v4(s,    n, p, i, o) {
+			n = split(s, p, "/")
+			if (n > 2) return 0
+			if (n == 2) {
+				if (p[2] !~ /^[0-9]+$/) return 0
+				if (p[2] + 0 < 1 || p[2] + 0 > 32) return 0
+			}
+			if (split(p[1], o, ".") != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (o[i] !~ /^[0-9]+$/ || o[i] + 0 > 255) return 0
+			}
+			return 1
+		}
+		function valid_v6(s,    n, p, addr, d) {
+			n = split(s, p, "/")
+			if (n > 2) return 0
+			if (n == 2) {
+				if (p[2] !~ /^[0-9]+$/) return 0
+				if (p[2] + 0 < 1 || p[2] + 0 > 128) return 0
+			}
+			addr = p[1]
+			if (addr == ":" || index(addr, ":") == 0) return 0
+			if (addr !~ /^[0-9A-Fa-f:.]+$/) return 0
+			if (index(addr, ":::") > 0) return 0
+			if (split(addr, d, "::") > 2) return 0
+			if (addr ~ /^:[^:]/ || addr ~ /[^:]:$/) return 0
+			return 1
+		}
+		{
+			gsub(/\r/, "")
+			sub(/#.*/, "")
+			gsub(/[,;]/, " ")
+			for (i = 1; i <= NF; i++) {
+				tok = $i
+				if (tok ~ /^\[.*\]/) {
+					sub(/^\[/, "", tok)
+					sub(/\]/, "", tok)
+				}
+				if (fam == "4") {
+					if (valid_v4(tok) && !seen[tok]++) print tok
+				} else {
+					if (valid_v6(tok) && !seen[tok]++) print tok
+				}
+			}
+		}
+	'
+}
+
+# Static entries share black_list/black_list6 with the resolver's learned addresses.
 fss_blacklist_ipv4_entries() {
-	if [ "${ss_basic_mode}" != "6" ]; then
-		printf '%s\n' 149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24
-	fi
+	{
+		if [ "${ss_basic_mode}" != "6" ]; then
+			printf '%s\n' 149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24
+		fi
+		if [ -n "${ss_wan_black_ip}" ]; then
+			fss_b64_decode "${ss_wan_black_ip}"
+		fi
+	} | fss_filter_ip_cidr_entries 4
+}
+
+fss_blacklist_ipv6_entries() {
 	if [ -n "${ss_wan_black_ip}" ]; then
-		fss_b64_decode "${ss_wan_black_ip}" | sed '/#/d'
+		fss_b64_decode "${ss_wan_black_ip}" | fss_filter_ip_cidr_entries 6
 	fi
 }
 
