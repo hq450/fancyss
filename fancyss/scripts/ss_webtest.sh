@@ -5141,24 +5141,6 @@ single_test_node(){
 		return 0
 	fi
 	case "$node_type" in 3|4|5|8) wt_retired_form "$test_node" "$node_type" && node_type=retired ;; esac
-	if [ "${node_type}" != "retired" ]; then
-		local _ce_b64="" _ce_xver="" _ce_rev="" _ce_jq=""
-		_ce_b64="$(dbus get fss_data_cfg_err_map 2>/dev/null)"
-		if [ -n "${_ce_b64}" ]; then
-			_ce_jq="$(wt_pick_jq 2>/dev/null)" || _ce_jq=""
-			_ce_xver="$(wt_get_xray_version 2>/dev/null)" || _ce_xver=""
-			_ce_rev="$(wt_node_get_plain _rev "${test_node}" 2>/dev/null)"
-			[ -n "${_ce_rev}" ] || _ce_rev="0"
-			if [ -n "${_ce_jq}" ] && fss_b64_decode "${_ce_b64}" 2>/dev/null | "${_ce_jq}" -e --arg id "${test_node}" --arg xv "${_ce_xver}" --arg rev "${_ce_rev}" '
-				(.[$id] // null) as $e
-				| $e != null
-				and (($e.xver // "") == "" or $xv == "" or ($e.xver | tostring) == $xv)
-				and (($e.rev // "0" | tostring) == $rev)
-			' >/dev/null 2>&1; then
-				node_type="retired"
-			fi
-		fi
-	fi
 	case ${node_type} in
 	retired)
 		wt_mark_cfg_err_result "${test_node}"

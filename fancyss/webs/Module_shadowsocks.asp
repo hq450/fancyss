@@ -20368,7 +20368,7 @@ function test_latency_single(node){
 		return;
 	}
 	var cfgErrSingle = (confs && confs[node]) ? get_node_cfg_err_info(node, confs[node]) : null;
-	if(cfgErrSingle){
+	if(cfgErrSingle && cfgErrSingle.isStatic){
 		layer.msg("该节点配置异常，不允许测速：" + (cfgErrSingle.zhReason || cfgErrSingle.tip || "当前配置不被新版 Xray-core 支持"), {time: 4000});
 		return;
 	}

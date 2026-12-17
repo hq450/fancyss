@@ -3,6 +3,7 @@ fancyss Changelog
 3.6.10（20261218）
 
   问题修复与稳定性优化
+   - fix	修复运行时配置异常节点（`fss_data_cfg_err_map`）提示「点击单测可复验」但实际单节点测速入口仍被前端 `test_latency_single` 与后端 `single_test_node` 拦截的问题：保持静态废弃配置（`isStatic` / `wt_retired_form`）的单测拦截与批量测速对运行时异常的自动跳过，放行运行时异常节点执行单测复验（复验通过即自动清除异常标记并刷新徽章）。
    - fix	修复 ChinaDNS-NG 方案下机场/域名专属 DNS 上游（如纯域名 DoH/DoT/DoQ）在 IPv4 引导解析失败时，整组专属规则静默输出 0 字节并返回 0 的问题：改为先完整暂存并校验全部有绑定域名的专属策略组（含 `<=12` 组原生路径与 `>12` 组统一旁路 SmartDNS 路径），任一组缺少可用上游即输出包含机场名与组 ID 的明确错误并返回非零码（不提前停掉既有旁路实例）；同步在 `chinadns_generate_runtime_conf`、`start_chinadns_ng` 与 `refresh_node_direct_dns` 中传播校验结果，热更新失败时保留原运行中 ChinaDNS-NG 与分桶并置待重试标记，上游恢复后自动重试生效。
    - fix	修复 SmartDNS 方案下 Xray 分流热重载（`hot_sync_dns`）更新代理域名清单后未同步重算派生防继承名单（`/tmp/smartdns_chnlist_noipset.txt`）、签名指纹（`/tmp/.fss_smartdns_noipset.stamp`）及 `/tmp/smartdns_fancyss.conf` 中对应 `domain-set` / `domain-rules` 条件引用，导致热更新与冷启动重建结果不一致的问题：改为在重启 SmartDNS 前原子暂存并同步更新派生名单、指纹与配置条件行（完整覆盖非空转空、空转非空、过期自愈及失败回滚），与完整冷启动重建保持逐字节一致。
    - fix	修复 SmartDNS 专属 DNS 上游预检失败时仍提前覆写运行态节点分桶文件（`/tmp/ss_node_domains*.txt`），导致后续测速差异检查误判「无变化」而跳过重试的问题：改为先在隔离临时目录暂存候选分桶并面向暂存目录执行预检，预检通过且 DNS 重启成功后再发布至运行态（失败时保留原分桶文件并写入待重试标记 `/tmp/.fss_node_direct_dns.pending`，上游恢复后无需重新编辑节点即可自动重试）；同步加固 `reload_dns_runtime` 与 `reload_smartdns_cache` 的运行态分桶备份回滚。
