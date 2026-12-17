@@ -178,13 +178,56 @@ hot_sync_dns() (
 	hot_log "代理域名清单已由 $bin 重新加载。"
 )
 
+hot_proc_start_time() {
+	local pid="$1"
+	[ -r "/proc/$pid/stat" ] || return 1
+	awk '{s=$0; sub(/^.*\) /, "", s); split(s, a, " "); if (a[20] ~ /^[0-9]+$/) print a[20]}' "/proc/$pid/stat" 2>/dev/null
+}
+
 hot_stop_helpers() {
-	local pid started
+	local pid started proto id
 	[ -f "$1" ] || return 0
-	while read -r pid started; do
+	while read -r pid started proto id; do
 		case "$pid" in ''|*[!0-9]*) continue ;; esac
-		[ "$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)" != "$started" ] || kill "$pid" 2>/dev/null || :
+		[ "$(hot_proc_start_time "$pid")" != "$started" ] || kill "$pid" 2>/dev/null || :
+		case "$proto:$id" in
+		tuic:[0-9]*|ssr:[0-9]*)
+			rm -f "${FSS_SHUNT_SIDECAR_DIR}/${proto}_${id}.pid" 2>/dev/null || : ;;
+		esac
 	done <"$1"
+}
+
+hot_prune_unused_helpers() {
+	local helpers_file="$1" keep_ids_file="$2" want_obfs="${3:-0}"
+	local pid started proto id keep_file="${helpers_file}.keep.$$" keep=0
+	[ -s "$helpers_file" ] || return 0
+	: >"$keep_file"
+	while read -r pid started proto id; do
+		case "$pid" in ''|*[!0-9]*) continue ;; esac
+		keep=0
+		if [ -n "$id" ]; then
+			if [ -f "$keep_ids_file" ] && grep -Fxq "$id" "$keep_ids_file" 2>/dev/null; then
+				keep=1
+			fi
+		elif [ "$want_obfs" = "1" ]; then
+			# Legacy 2-column entry without proto/id belonged to obfs-local.
+			keep=1
+		fi
+		if [ "$keep" = "1" ]; then
+			printf '%s %s %s %s\n' "$pid" "$started" "$proto" "$id" >>"$keep_file"
+		else
+			[ "$(hot_proc_start_time "$pid")" != "$started" ] || kill "$pid" 2>/dev/null || :
+			case "$proto:$id" in
+			tuic:[0-9]*|ssr:[0-9]*)
+				rm -f "${FSS_SHUNT_SIDECAR_DIR}/${proto}_${id}.pid" 2>/dev/null || : ;;
+			esac
+		fi
+	done <"$helpers_file"
+	if [ -s "$keep_file" ]; then
+		mv -f "$keep_file" "$helpers_file"
+	else
+		rm -f "$keep_file" "$helpers_file"
+	fi
 }
 
 hot_save_fields() (
@@ -444,7 +487,7 @@ hot_write_candidate_config() {
 }
 
 hot_add_outbounds() {
-	local id tag artifact="$HOT_WORK/artifacts" port pid dependency
+	local id tag artifact="$HOT_WORK/artifacts" port pid started dependency
 	while IFS= read -r id; do
 		tag="proxy$id"
 		local stamp
@@ -463,12 +506,14 @@ hot_add_outbounds() {
 				[ -x /koolshare/bin/tuic-client ] && [ -s "$artifact/nodes/${id}_tuic.json" ] || return 1
 				fss_shunt_start_one_sidecar tuic "$id" "$port" "$artifact/nodes/${id}_tuic.json" || return 1
 				pid=$(cat "${FSS_SHUNT_SIDECAR_DIR}/tuic_${id}.pid" 2>/dev/null || true)
-				[ -n "$pid" ] && [ -r "/proc/$pid/stat" ] && awk '{print $1, $22}' "/proc/$pid/stat" >>"$HOT_WORK/helpers" || true
+				[ -n "$pid" ] && started=$(hot_proc_start_time "$pid" || true) && [ -n "$started" ] &&
+					printf '%s %s tuic %s\n' "$pid" "$started" "$id" >>"$HOT_WORK/helpers" || true
 			elif grep -qx 'node_type=1' "$artifact/meta/$id.meta"; then
 				[ -x /koolshare/bin/rss-local ] && [ -s "$artifact/nodes/${id}_ssr.json" ] || return 1
 				fss_shunt_start_one_sidecar ssr "$id" "$port" "$artifact/nodes/${id}_ssr.json" || return 1
 				pid=$(cat "${FSS_SHUNT_SIDECAR_DIR}/ssr_${id}.pid" 2>/dev/null || true)
-				[ -n "$pid" ] && [ -r "/proc/$pid/stat" ] && awk '{print $1, $22}' "/proc/$pid/stat" >>"$HOT_WORK/helpers" || true
+				[ -n "$pid" ] && started=$(hot_proc_start_time "$pid" || true) && [ -n "$started" ] &&
+					printf '%s %s ssr %s\n' "$pid" "$started" "$id" >>"$HOT_WORK/helpers" || true
 			else
 				[ -z "$(fss_listener_inodes tcp "$port")" ] || return 1
 				# The shared builder emits a wt-obfs command. Give the live shunt
@@ -480,7 +525,8 @@ hot_add_outbounds() {
 				WT_RUNTIME_ROOT="$artifact" sh "$artifact/nodes/${id}_start.sh" 8>&- || return 1
 				pid=$(fss_listener_owners tcp "$port" all | awk 'NR==1{print $2}') || return 1
 				[ -n "$pid" ] && [ "/proc/$pid/exe" -ef "$HOT_STATE_DIR/shunt-obfs" ] || return 1
-				awk '{print $1, $22}' "/proc/$pid/stat" >>"$HOT_WORK/helpers" || { kill "$pid"; return 1; }
+				started=$(hot_proc_start_time "$pid") && [ -n "$started" ] &&
+					printf '%s %s obfs %s\n' "$pid" "$started" "$id" >>"$HOT_WORK/helpers" || { kill "$pid"; return 1; }
 			fi
 		fi
 		# Record intent before RPC: the server may accept it even if the response is lost.
@@ -588,10 +634,9 @@ hot_prune_single_mode_old_outbounds() {
 			[ -n "$pid" ] && kill "$pid" >/dev/null 2>&1 || true
 			rm -f /var/run/obfs_local.pid /koolshare/ss/start-obfs.sh >/dev/null 2>&1
 		fi
-		if [ -s "$HOT_STATE_DIR/helpers" ]; then
-			hot_stop_helpers "$HOT_STATE_DIR/helpers"
-			rm -f "$HOT_STATE_DIR/helpers"
-		fi
+	fi
+	if [ -s "$HOT_STATE_DIR/helpers" ]; then
+		hot_prune_unused_helpers "$HOT_STATE_DIR/helpers" "$HOT_WORK/wanted.ids" "$want_obfs"
 	fi
 	# Clear stale cached single-node server IP so status view stays accurate.
 	dbus remove ss_basic_server_ip >/dev/null 2>&1 || true
