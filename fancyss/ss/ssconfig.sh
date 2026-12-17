@@ -257,55 +257,6 @@ log_xray_conf_test_failure(){
 	fi
 }
 
-test_xray_conf(){
-	#uset _test_ret _test_dur
-	local conf="$1"
-	local quiet="${2:-0}"
-	local xray_asset_dir=""
-	local _t0="" _t1="" _s0="" _c0="" _s1="" _c1="" _dcs=0 _ds=0 _dt=0
-	_test_dur=""
-	[ "${quiet}" = "1" ] || echo_date "🧪测试xray配置文件..."
-	read -r _t0 _ < /proc/uptime 2>/dev/null || _t0=""
-	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_xray_asset_dir >/dev/null 2>&1; then
-		xray_asset_dir="$(fss_shunt_xray_asset_dir 2>/dev/null || true)"
-	fi
-	if [ -n "${xray_asset_dir}" ]; then
-		local test_ret=$(run env "xray.location.asset=${xray_asset_dir}" /koolshare/bin/xray run -config="${conf}" -test 2>&1)
-	else
-		local test_ret=$(run /koolshare/bin/xray run -config="${conf}" -test 2>&1)
-	fi
-	read -r _t1 _ < /proc/uptime 2>/dev/null || _t1=""
-	case "${_t0}:${_t1}" in
-	*[!0-9.:]*|:*|*:) ;;
-	*.*:*.*)
-		_s0="${_t0%.*}"; _c0="${_t0#*.}"; _c0="${_c0#0}"; [ -n "${_c0}" ] || _c0=0
-		_s1="${_t1%.*}"; _c1="${_t1#*.}"; _c1="${_c1#0}"; [ -n "${_c1}" ] || _c1=0
-		_dcs=$(( (_s1 - _s0) * 100 + _c1 - _c0 ))
-		[ "${_dcs}" -lt 0 ] && _dcs=0
-		_ds=$(( _dcs / 100 ))
-		_dt=$(( (_dcs % 100 + 5) / 10 ))
-		if [ "${_dt}" -ge 10 ]; then _ds=$(( _ds + 1 )); _dt=0; fi
-		_test_dur="${_ds}.${_dt}s"
-		;;
-	esac
-	local ret_1=$(echo "$test_ret" | grep "Configuration OK.")
-	local ret_2=$(echo "$test_ret" | grep "does not support fingerprint")
-	#local ret_2=$(echo $test_ret | grep "Old version of XTLS does not support fingerprint")
-	if [ -n "${ret_1}" ]; then
-		# test OK
-		_test_ret=${ret_1}
-		return 0
-	elif [ -n "${ret_2}" ];then
-		# fingerprint should be deleted
-		_test_ret=${ret_2}
-		return 2
-	else
-		# test faild
-		_test_ret=${test_ret}
-		return 1
-	fi
-}
-
 check_time(){
 	# 因为vmess代理协议要求本地时间和服务器时间一致才能工作，所以检测下路由器时间是否设置正确
 	# 时间检测优先从worldtimeapi.org获取，如果获取成功，能同时得到公网出口ipv4地址
@@ -2484,49 +2435,6 @@ fss_report_xray_migration_error() {
 	return 1
 }
 
-fss_run_xray_test_with_fp_fallback() {
-	local conf="$1"
-	local label="${2:-Xray配置文件}"
-	local fail_hint="${3:-请检查设置!!!}"
-	local rc="${4:-}"
-	local dur="${5:-}"
-	if [ -z "${rc}" ]; then
-		test_xray_conf "${conf}"
-		rc=$?
-		dur="${_test_dur:-}"
-	fi
-	case "${rc}" in
-	0)
-		echo_date "🧪${label}通过测试（${_test_ret}${dur:+，用时 ${dur}}）"
-		;;
-	2)
-		echo_date "🧪测试结果：${_test_ret}"
-		echo_date "🧪检测到当前Xray-core版本不支持fingerprint，自动移除后重试。"
-		run jq 'del(.. | .fingerprint?)' "${conf}" | run sponge "${conf}"
-		test_xray_conf "${conf}"
-		case "$?" in
-		0)
-			echo_date "🧪${label}通过测试（${_test_ret}${_test_dur:+，用时 ${_test_dur}}）"
-			;;
-		*)
-			echo_date "🧪测试结果：${_test_ret}"
-			log_xray_conf_test_failure "${_test_ret}"
-			echo_date "🧪${label}没有通过测试，${fail_hint}"
-			rm -f "${conf}"
-			close_in_five flag
-			;;
-		esac
-		;;
-	*)
-		echo_date "🧪测试结果：${_test_ret}"
-		log_xray_conf_test_failure "${_test_ret}"
-		echo_date "🧪${label}没有通过测试，${fail_hint}"
-		rm -f "${conf}"
-		close_in_five flag
-		;;
-	esac
-}
-
 fss_build_single_xray_config() {
 	local node_id="$1"
 	local out_file="$2"
@@ -2575,7 +2483,6 @@ creat_vmess_json() {
 		fi
 	fi
 	echo_date "Xray配置文件写入成功到${VMESS_CONFIG_FILE}"
-	fss_run_xray_test_with_fp_fallback "${VMESS_CONFIG_FILE}" "Xray配置文件" "请检查设置!!!"
 }
 
 creat_xray_ss_json() {
@@ -2624,42 +2531,6 @@ creat_vless_json() {
 		fi
 	fi
 	echo_date "Xray配置文件写入成功到${VLESS_CONFIG_FILE}"
-	fss_run_xray_test_with_fp_fallback "${VLESS_CONFIG_FILE}" "Xray配置文件" "请检查设置!!!"
-}
-
-FSS_ASYNC_XRAY_TEST_PID=""
-FSS_ASYNC_XRAY_TEST_CONF=""
-FSS_ASYNC_XRAY_TEST_OUT=""
-
-start_async_xray_test() {
-	local conf="$1"
-	FSS_ASYNC_XRAY_TEST_CONF="${conf}"
-	FSS_ASYNC_XRAY_TEST_OUT="/tmp/fss_xray_test.$$"
-	rm -f "${FSS_ASYNC_XRAY_TEST_OUT}.rc" "${FSS_ASYNC_XRAY_TEST_OUT}.out" "${FSS_ASYNC_XRAY_TEST_OUT}.dur" >/dev/null 2>&1
-	(
-		test_xray_conf "${conf}" 1 >/dev/null 2>&1
-		rc=$?
-		printf '%s\n' "${rc}" > "${FSS_ASYNC_XRAY_TEST_OUT}.rc"
-		printf '%s\n' "${_test_ret}" > "${FSS_ASYNC_XRAY_TEST_OUT}.out"
-		printf '%s\n' "${_test_dur}" > "${FSS_ASYNC_XRAY_TEST_OUT}.dur"
-	) 8>&- 9>&- &
-	FSS_ASYNC_XRAY_TEST_PID=$!
-}
-
-wait_async_xray_test() {
-	[ -n "${FSS_ASYNC_XRAY_TEST_PID}" ] || return 0
-	local conf="${FSS_ASYNC_XRAY_TEST_CONF}"
-	local out_base="${FSS_ASYNC_XRAY_TEST_OUT}"
-	local rc=1 dur=""
-	wait "${FSS_ASYNC_XRAY_TEST_PID}" >/dev/null 2>&1 || true
-	FSS_ASYNC_XRAY_TEST_PID=""
-	FSS_ASYNC_XRAY_TEST_CONF=""
-	FSS_ASYNC_XRAY_TEST_OUT=""
-	[ -f "${out_base}.rc" ] && read -r rc < "${out_base}.rc"
-	[ -f "${out_base}.dur" ] && read -r dur < "${out_base}.dur"
-	_test_ret="$(cat "${out_base}.out" 2>/dev/null || true)"
-	rm -f "${out_base}.rc" "${out_base}.out" "${out_base}.dur" >/dev/null 2>&1
-	fss_run_xray_test_with_fp_fallback "${conf}" "xray分流配置文件" "请检查当前节点和分流规则。" "${rc}" "${dur}"
 }
 
 fss_shunt_xray_stamp() {
@@ -2710,42 +2581,99 @@ creat_shunt_json() {
 	[ -n "${cur_stamp}" ] && printf '%s\n' "${cur_stamp}" > "${stamp_file}"
 	if [ "${shunt_hot_restart:-0}" = "1" ] && [ -n "${shunt_prev_xray_json:-}" ] &&
 		shunt_configs_equivalent "${shunt_prev_xray_json}" "${shunt_config}"; then
-		echo_date "[hot-reload] 新生成的xray分流配置与当前运行配置一致，跳过重复校验。"
+		echo_date "[hot-reload] 新生成的xray分流配置与当前运行配置一致，跳过重复启动。"
 		return 0
 	fi
-	if [ "${FSS_ASYNC_XRAY_TEST:-0}" = "1" ]; then
-		echo_date "🧪后台并行测试xray配置文件..."
-		start_async_xray_test "${shunt_config}"
-		return 0
-	fi
-	fss_run_xray_test_with_fp_fallback "${shunt_config}" "xray分流配置文件" "请检查当前节点和分流规则。"
 }
 
+FSS_XRAY_START_LOG="/tmp/fss_xray_start.log"
+FSS_XRAY_LAUNCH_PID=""
+FSS_XRAY_LAUNCH_CONF="/koolshare/ss/xray.json"
+
 start_xray_launch() {
+	local conf="${1:-/koolshare/ss/xray.json}"
+	local msg="${2:-开启Xray主进程...}"
+	local skip_sidecars="${3:-0}"
 	# xray start
-	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_start_anytls_sidecar >/dev/null 2>&1; then
-		fss_shunt_start_anytls_sidecar || echo_date "⚠️anytls-zig 分流旁路启动失败，AnyTLS 分流节点可能不可用。"
+	if [ "${skip_sidecars}" != "1" ] && [ "$(get_runtime_proxy_mode)" = "7" ]; then
+		if type fss_shunt_start_anytls_sidecar >/dev/null 2>&1; then
+			fss_shunt_start_anytls_sidecar || echo_date "⚠️anytls-zig 分流旁路启动失败，AnyTLS 分流节点可能不可用。"
+		fi
+		if type fss_shunt_start_protocol_sidecars >/dev/null 2>&1; then
+			fss_shunt_start_protocol_sidecars || echo_date "⚠️部分 TUIC/SSR 分流旁路启动失败，对应分流节点可能不可用。"
+		fi
 	fi
-	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_start_protocol_sidecars >/dev/null 2>&1; then
-		fss_shunt_start_protocol_sidecars || echo_date "⚠️部分 TUIC/SSR 分流旁路启动失败，对应分流节点可能不可用。"
-	fi
-	echo_date "开启Xray主进程..."
+	echo_date "${msg}"
 	cd /koolshare/bin
 	local xray_asset_dir=""
 	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_xray_asset_dir >/dev/null 2>&1; then
 		xray_asset_dir="$(fss_shunt_xray_asset_dir 2>/dev/null || true)"
 	fi
+	rm -f "${FSS_XRAY_START_LOG}" >/dev/null 2>&1
 	if [ -n "${xray_asset_dir}" ]; then
-		run_bg env "xray.location.asset=${xray_asset_dir}" /koolshare/bin/xray run -c /koolshare/ss/xray.json
+		env -i PATH="${PATH}" "xray.location.asset=${xray_asset_dir}" /koolshare/bin/xray run -c "${conf}" </dev/null >"${FSS_XRAY_START_LOG}" 2>&1 8>&- 9>&- &
 	else
-		run_bg /koolshare/bin/xray run -c /koolshare/ss/xray.json
+		env -i PATH="${PATH}" /koolshare/bin/xray run -c "${conf}" </dev/null >"${FSS_XRAY_START_LOG}" 2>&1 8>&- 9>&- &
 	fi
 	FSS_XRAY_LAUNCH_PID=$!
+	FSS_XRAY_LAUNCH_CONF="${conf}"
+}
+
+wait_xray_ready() {
+	local conf="${1:-${FSS_XRAY_LAUNCH_CONF:-/koolshare/ss/xray.json}}"
+	local rc=0 raw_out="" err_lines="" cpid="" cname=""
+	fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}" --soft
+	rc=$?
+	if [ "${rc}" = "0" ]; then
+		rm -f "${FSS_XRAY_START_LOG}" >/dev/null 2>&1
+		return 0
+	fi
+	if [ "${rc}" = "2" ]; then
+		wait "${FSS_XRAY_LAUNCH_PID}" >/dev/null 2>&1 || true
+	fi
+	raw_out="$(cat "${FSS_XRAY_START_LOG}" 2>/dev/null || true)"
+	# Auto-strip unsupported fingerprint for older Xray cores and retry once.
+	if printf '%s\n' "${raw_out}" | grep -Fq "does not support fingerprint"; then
+		echo_date "检测到当前Xray-core版本不支持fingerprint，自动移除后重试启动..."
+		run jq 'del(.. | .fingerprint?)' "${conf}" | run sponge "${conf}"
+		start_xray_launch "${conf}" "重新开启Xray主进程..." 1
+		fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}" --soft
+		rc=$?
+		if [ "${rc}" = "0" ]; then
+			rm -f "${FSS_XRAY_START_LOG}" >/dev/null 2>&1
+			return 0
+		fi
+		[ "${rc}" = "2" ] && wait "${FSS_XRAY_LAUNCH_PID}" >/dev/null 2>&1 || true
+		raw_out="$(cat "${FSS_XRAY_START_LOG}" 2>/dev/null || true)"
+	fi
+	if [ "${rc}" = "2" ]; then
+		echo_date "❌ Xray 进程启动失败（配置错误或异常退出）！"
+	else
+		echo_date "❌ Xray 未能在规定时间内监听端口 23456，请检查配置及端口占用！"
+		if [ -x /koolshare/bin/proc-tool ]; then
+			local _owners="" _line=""
+			_owners="$(/koolshare/bin/proc-tool owners tcp 23456 2>/dev/null || true)"
+			if [ -n "${_owners}" ]; then
+				echo_date "端口 23456 占用信息：${_owners}"
+			fi
+		fi
+		[ -n "${FSS_XRAY_LAUNCH_PID}" ] && kill "${FSS_XRAY_LAUNCH_PID}" >/dev/null 2>&1 || true
+	fi
+	err_lines="$(printf '%s\n' "${raw_out}" | grep -Ev '^(Xray [0-9]|A unified platform for anti-censorship\.|[0-9]{4}/[0-9]{2}/[0-9]{2} .* \[Info\] infra/conf/serial: Reading config:|$)' | tail -n 8)"
+	if [ -n "${err_lines}" ]; then
+		printf '%s\n' "${err_lines}" | while IFS= read -r _eline; do
+			[ -n "${_eline}" ] && echo_date "Xray 报错：${_eline}"
+		done
+	fi
+	log_xray_conf_test_failure "${raw_out}"
+	rm -f "${FSS_XRAY_START_LOG}" "${conf}" /tmp/.fss_shunt_xray.stamp >/dev/null 2>&1
+	close_in_five flag
+	return 1
 }
 
 start_xray() {
-	start_xray_launch
-	fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
+	start_xray_launch "/koolshare/ss/xray.json" "开启Xray主进程..."
+	wait_xray_ready "/koolshare/ss/xray.json"
 }
 
 FSS_SINGLE_CHAIN_RELAY_ID=""
@@ -2797,10 +2725,9 @@ creat_chain_json() {
 	FSS_SINGLE_CHAIN_RELAY_ID="${relay_id}"
 	if [ "${shunt_hot_restart:-0}" = "1" ] && [ -n "${shunt_prev_xray_json:-}" ] &&
 		shunt_configs_equivalent "${shunt_prev_xray_json}" "${chain_config}"; then
-		echo_date "[hot-reload] 新生成的xray链式配置与当前运行配置一致，跳过重复校验。"
+		echo_date "[hot-reload] 新生成的xray链式配置与当前运行配置一致，跳过重复启动。"
 		return 0
 	fi
-	fss_run_xray_test_with_fp_fallback "${chain_config}" "xray链式配置文件" "请检查链式代理设置。"
 }
 
 creat_trojan_json(){
@@ -2819,11 +2746,8 @@ creat_trojan_json(){
 
 start_trojan(){
 	fss_set_tfo "${ss_basic_trojan_tfo}" "Trojan协议开启tcp fast open支持."
-
-	echo_date "开启Xray主进程，用以运行trojan协议节点..."
-	cd /koolshare/bin
-	run_bg /koolshare/bin/xray run -c $TROJAN_CONFIG_FILE
-	fss_wait_service --bin xray --port 23456 --proto tcp --pid "$!"
+	start_xray_launch "${TROJAN_CONFIG_FILE}" "开启Xray主进程，用以运行trojan协议节点..."
+	wait_xray_ready "${TROJAN_CONFIG_FILE}"
 }
 
 creat_hy2_json(){
@@ -2869,11 +2793,8 @@ creat_hy2_json(){
 
 start_hy2(){
 	fss_set_tfo "${ss_basic_hy2_tfo}" "hysteria2协议开启tcp fast open支持"
-
-	echo_date "开启Xray主进程，用以运行hysteria2协议节点..."
-	cd /koolshare/bin
-	run_bg /koolshare/bin/xray run -c $HY2_CONFIG_FILE
-	fss_wait_service --bin xray --port 23456 --proto tcp --pid "$!"
+	start_xray_launch "${HY2_CONFIG_FILE}" "开启Xray主进程，用以运行hysteria2协议节点..."
+	wait_xray_ready "${HY2_CONFIG_FILE}"
 }
 
 start_naive(){
@@ -3664,11 +3585,8 @@ apply_ss() {
 	load_module
 	creat_ipset
 	# 生成代理主程序配置
-	FSS_ASYNC_XRAY_TEST="0"
 	if [ "${ss_basic_mode}" = "7" ]; then
-		FSS_ASYNC_XRAY_TEST="1"
 		creat_shunt_json
-		FSS_ASYNC_XRAY_TEST="0"
 		add_white_black
 	else
 		add_white_black
@@ -3694,7 +3612,6 @@ apply_ss() {
 	local xray_wait_pending="0"
 	if [ "${ss_basic_mode}" = "7" ] && [ "${shunt_hot_restart}" != "1" ] && ! should_bootstrap_dns_before_proxy; then
 		# Overlap Xray binary unpack/startup with dnsmasq + DNS startup when node is IP-based.
-		wait_async_xray_test
 		start_xray_launch
 		xray_wait_pending="1"
 		restart_dnsmasq_if_needed
@@ -3718,12 +3635,10 @@ apply_ss() {
 		fi
 	fi
 
-	wait_async_xray_test
-
 	# 开启代理主程序
 	if [ "${ss_basic_mode}" = "7" ]; then
 		if [ "${xray_wait_pending}" = "1" ]; then
-			fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
+			wait_xray_ready "/koolshare/ss/xray.json"
 		elif [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
 			echo_date "[hot-reload] 检测到 xray 配置未变化，保留当前 xray 进程并复用已有运行时统计。"
 			type fss_shunt_start_protocol_sidecars >/dev/null 2>&1 && fss_shunt_start_protocol_sidecars >/dev/null 2>&1 || true
@@ -3740,7 +3655,7 @@ apply_ss() {
 				start_dns_x "${prepped_airport_servers}" || { close_in_five flag; return 1; }
 				bootstrap_dns_first="1"
 			fi
-			fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
+			wait_xray_ready "/koolshare/ss/xray.json"
 		fi
 	else
 		case "${ss_basic_type}" in

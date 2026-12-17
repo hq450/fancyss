@@ -238,13 +238,25 @@ fn statPathZ(path: [*:0]const u8) ?linux.Stat {
     return st;
 }
 
+fn isProcZombie(pid: i32) bool {
+    var path_buf: [64]u8 = undefined;
+    var stat_buf: [256]u8 = undefined;
+    const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/stat", .{pid}) catch return false;
+    const raw = readFileSmallZ(path_z.ptr, &stat_buf) orelse return false;
+    const rparen = mem.lastIndexOfScalar(u8, raw, ')') orelse return false;
+    if (rparen + 2 >= raw.len) return false;
+    const state = raw[rparen + 2];
+    return state == 'Z' or state == 'X' or state == 'x';
+}
+
 fn pidAlive(pid: i32) bool {
     if (pid <= 0) return false;
     const rc = linux.kill(pid, 0);
     const signed: isize = @bitCast(rc);
-    if (signed == 0) return true;
+    if (signed == 0) return !isProcZombie(pid);
     const err = -signed;
-    return err == @intFromEnum(linux.E.PERM);
+    if (err == @intFromEnum(linux.E.PERM)) return !isProcZombie(pid);
+    return false;
 }
 
 fn sleepMs(ms: u64) void {
