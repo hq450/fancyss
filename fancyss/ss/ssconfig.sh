@@ -2465,9 +2465,33 @@ write_ss_obfs_start_script() {
 		_obfs='${_obfs}'
 		_host='${_host}'
 		_obfs_arg='${_obfs_arg}'
-		if fss_named_listener tcp "\${_local_port}" obfs-local >/dev/null && ps w | grep "obfs-local" | grep -w "\${_server}" | grep -w "\${_port}" | grep -w "\${_local_port}" | grep -v grep >/dev/null 2>&1; then
+		_match_running() {
+			local _line=""
+			_line="\$(ps w 2>/dev/null | awk -v s="\${_server}" -v p="\${_port}" -v lp="\${_local_port}" -v ob="\${_obfs}" -v h="\${_host}" '
+				{
+					if (\$5 != "obfs-local" && \$5 !~ /\/obfs-local\$/) next
+					cmd = ""
+					for (i = 5; i <= NF; i++) cmd = (cmd == "" ? \$i : cmd " " \$i)
+					pad = " " cmd " "
+					if (!index(pad, " -s " s " ")) next
+					if (!index(pad, " -p " p " ")) next
+					if (!index(pad, " -l " lp " ")) next
+					if (!index(pad, " --obfs " ob " ")) next
+					if (h != "") {
+						if (!index(pad, " --obfs-host " h " ")) next
+					} else {
+						if (index(pad, " --obfs-host ")) next
+					}
+					print \$1; exit
+				}
+			')"
+			[ -n "\${_line}" ]
+		}
+		if fss_named_listener tcp "\${_local_port}" obfs-local >/dev/null && _match_running; then
 			exit 0
 		fi
+		command -v obfs-local >/dev/null 2>&1 || exit 1
+		rm -f /var/run/obfs_local.pid >/dev/null 2>&1
 		if [ -n "\${_host}" ]; then
 			obfs-local -s "\${_server}" -p "\${_port}" -l "\${_local_port}" --obfs "\${_obfs}" --obfs-host "\${_host}" \${_obfs_arg} -f /var/run/obfs_local.pid >/dev/null 2>&1 &
 		else
@@ -2476,7 +2500,7 @@ write_ss_obfs_start_script() {
 		_i=20
 		while [ \${_i} -gt 0 ]; do
 			fss_named_listener tcp "\${_local_port}" obfs-local >/dev/null && exit 0
-			usleep 100000
+			usleep 100000 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
 			_i=\$((\${_i} - 1))
 		done
 		exit 1
@@ -2484,13 +2508,67 @@ write_ss_obfs_start_script() {
 	chmod 755 "${_script}"
 }
 
+stop_ss_obfs_helper() {
+	local _pid="" _p_obfs="" _p_i=0
+	if [ -s /var/run/obfs_local.pid ]; then
+		IFS= read -r _pid </var/run/obfs_local.pid 2>/dev/null || true
+		[ -n "${_pid}" ] && fss_stop_managed_pids "obfs-local shunt-obfs" 1 "${_pid}"
+		rm -f /var/run/obfs_local.pid >/dev/null 2>&1
+	fi
+	if [ -n "${FSS_SINGLE_OBFS_PORT:-}" ] && type fss_named_listener >/dev/null 2>&1; then
+		while fss_named_listener tcp "${FSS_SINGLE_OBFS_PORT}" obfs-local >/dev/null 2>&1 && [ "${_p_i}" -lt 20 ]; do
+			usleep 50000 2>/dev/null || sleep 0.05 2>/dev/null || sleep 1
+			_p_i=$((_p_i + 1))
+		done
+	fi
+}
+
+publish_ss_obfs_helper() {
+	local _dst="/koolshare/ss/start-obfs.sh"
+	if [ "${FSS_SINGLE_OBFS_NEED_START:-0}" != "1" ]; then
+		rm -f "${_dst}" "${FSS_SINGLE_OBFS_STAGE:-}" >/dev/null 2>&1
+		FSS_SINGLE_OBFS_STAGE=""
+		return 0
+	fi
+	if [ -z "${FSS_SINGLE_OBFS_STAGE:-}" ] || [ ! -s "${FSS_SINGLE_OBFS_STAGE}" ]; then
+		echo_date "❌错误：SS TLS 混淆辅助启动脚本缺失，无法启动代理！"
+		close_in_five flag
+		return 1
+	fi
+	if ! mv -f "${FSS_SINGLE_OBFS_STAGE}" "${_dst}" || ! chmod 755 "${_dst}"; then
+		rm -f "${FSS_SINGLE_OBFS_STAGE}" >/dev/null 2>&1
+		FSS_SINGLE_OBFS_STAGE=""
+		echo_date "❌错误：发布 SS TLS 混淆辅助启动脚本失败！"
+		close_in_five flag
+		return 1
+	fi
+	FSS_SINGLE_OBFS_STAGE=""
+	return 0
+}
+
 start_ss_obfs_helper() {
+	local _required="${1:-1}"
 	local _script="/koolshare/ss/start-obfs.sh"
 
-	[ -x "${_script}" ] || return 0
+	if [ ! -x "${_script}" ]; then
+		if [ "${_required}" = "1" ]; then
+			echo_date "❌错误：缺少必需的 simple-obfs 辅助启动脚本（${_script}）！"
+			close_in_five flag
+			return 1
+		fi
+		return 0
+	fi
 	echo_date "开启simple-obfs混淆辅助进程..."
-	sh "${_script}"
-	fss_wait_service --bin obfs-local --pidfile /var/run/obfs_local.pid --verbose
+	if ! sh "${_script}"; then
+		echo_date "❌错误：simple-obfs 混淆辅助进程启动失败！"
+		close_in_five flag
+		return 1
+	fi
+	if [ -n "${FSS_SINGLE_OBFS_PORT:-}" ]; then
+		fss_wait_service --bin obfs-local --port "${FSS_SINGLE_OBFS_PORT}" --proto tcp --pidfile /var/run/obfs_local.pid --verbose || return 1
+	else
+		fss_wait_service --bin obfs-local --pidfile /var/run/obfs_local.pid --verbose || return 1
+	fi
 }
 
 get_value_null(){
@@ -2577,20 +2655,35 @@ creat_vmess_json() {
 creat_xray_ss_json() {
 	echo_date "创建$(__get_type_abbr_name)节点配置文件到${SS_CONFIG_FILE}"
 	FSS_SINGLE_OBFS_NEED_START="0"
+	FSS_SINGLE_OBFS_STAGE=""
+	FSS_SINGLE_OBFS_PORT=""
 	if [ "${ss_basic_ss_obfs}" = "http" ]; then
 		rm -f /koolshare/ss/start-obfs.sh >/dev/null 2>&1
 		echo_date "检测到SS http obfs，使用Xray原生HTTP伪装运行。"
 		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" || return 1
 	elif [ "${ss_basic_ss_obfs}" = "tls" ]; then
-		echo_date "检测到SS tls obfs，生成/koolshare/ss/start-obfs.sh辅助启动脚本。"
+		echo_date "检测到SS tls obfs，生成辅助启动脚本候选。"
 		local obfs_port=""
 		if [ "${shunt_hot_restart:-0}" = "1" ] && [ -s "${shunt_prev_xray_json:-}" ] && wan_ss_obfs_ready >/dev/null 2>&1; then
 			obfs_port="$(jq -r 'first(.outbounds[]? | select((.tag=="proxy" or (.tag | test("^proxy[0-9]+$"))) and .protocol=="shadowsocks") | .settings.servers[0] | select(.address=="127.0.0.1") | .port) // empty' "${shunt_prev_xray_json}" 2>/dev/null || true)"
 		fi
 		case "${obfs_port}" in ''|*[!0-9]*) obfs_port="$(get_rand_port)" ;; esac
-		write_ss_obfs_start_script "/koolshare/ss/start-obfs.sh" "${ss_basic_server}" "${ss_basic_port}" "${obfs_port}" "${ss_basic_ss_obfs}" "${ss_basic_ss_obfs_host}" ""
+		FSS_SINGLE_OBFS_STAGE="/tmp/fss_start_obfs.$$.sh"
+		FSS_SINGLE_OBFS_PORT="${obfs_port}"
+		write_ss_obfs_start_script "${FSS_SINGLE_OBFS_STAGE}" "${ss_basic_server}" "${ss_basic_port}" "${obfs_port}" "${ss_basic_ss_obfs}" "${ss_basic_ss_obfs_host}" "" || {
+			rm -f "${FSS_SINGLE_OBFS_STAGE}" >/dev/null 2>&1
+			FSS_SINGLE_OBFS_STAGE=""
+			echo_date "❌错误：生成 SS TLS 混淆辅助启动脚本失败！"
+			close_in_five flag
+			return 1
+		}
 		FSS_SINGLE_OBFS_NEED_START="1"
-		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" --obfs-port "${obfs_port}" || return 1
+		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" --obfs-port "${obfs_port}" || {
+			rm -f "${FSS_SINGLE_OBFS_STAGE}" >/dev/null 2>&1
+			FSS_SINGLE_OBFS_STAGE=""
+			FSS_SINGLE_OBFS_NEED_START="0"
+			return 1
+		}
 	else
 		rm -f /koolshare/ss/start-obfs.sh >/dev/null 2>&1
 		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" || return 1
@@ -3762,8 +3855,16 @@ apply_ss() {
 			if [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
 				echo_date "[hot-reload] 检测到 xray 配置未变化，保留当前 xray 进程。"
 				[ "${ss_basic_type}" = "10" ] && start_single_chain_relay_sidecar
-				if [ "${FSS_SINGLE_OBFS_NEED_START:-0}" = "1" ] && ! wan_ss_obfs_ready >/dev/null 2>&1; then
-					start_ss_obfs_helper
+				if [ "${FSS_SINGLE_OBFS_NEED_START:-0}" = "1" ]; then
+					if [ -x /koolshare/ss/start-obfs.sh ] && [ -s "${FSS_SINGLE_OBFS_STAGE:-}" ] && cmp -s "${FSS_SINGLE_OBFS_STAGE}" /koolshare/ss/start-obfs.sh && wan_ss_obfs_ready >/dev/null 2>&1; then
+						rm -f "${FSS_SINGLE_OBFS_STAGE}" >/dev/null 2>&1
+						FSS_SINGLE_OBFS_STAGE=""
+					else
+						echo_date "[hot-reload] SS TLS 混淆参数已变化或辅助进程未就绪，重新启动 simple-obfs 辅助进程。"
+						stop_ss_obfs_helper
+						publish_ss_obfs_helper || return 1
+						start_ss_obfs_helper 1 || return 1
+					fi
 				fi
 			else
 				if [ "${shunt_hot_restart}" = "1" ]; then
@@ -3772,7 +3873,10 @@ apply_ss() {
 					kill_process
 					bootstrap_dns_first="0"
 				fi
-				[ "${FSS_SINGLE_OBFS_NEED_START:-0}" = "1" ] && start_ss_obfs_helper
+				if [ "${FSS_SINGLE_OBFS_NEED_START:-0}" = "1" ]; then
+					publish_ss_obfs_helper || return 1
+					start_ss_obfs_helper 1 || return 1
+				fi
 				[ "${ss_basic_type}" = "10" ] && start_single_chain_relay_sidecar
 				[ "${ss_basic_type}" = "5" ] && start_trojan
 				[ "${ss_basic_type}" = "8" ] && start_hy2
