@@ -2069,8 +2069,8 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/validator.js"></script>
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=4"></script>
-<script src="/res/ss-admin.js?v=10"></script>
+<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=5"></script>
+<script src="/res/ss-admin.js?v=11"></script>
 <script src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.6.8"></script>
