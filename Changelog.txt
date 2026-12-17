@@ -18,6 +18,7 @@ fancyss Changelog
   DNS 与 IPv6 兼容性修复
    - fix	修复路由器重启后因 WAN 口 IPv6（DHCPv6/SLAAC）晚于 IPv4 下发导致开机预检查永久关闭「开启 IPv6 代理」开关的问题（#33978）：遇到暂未获取全局 IPv6 或公网暂不可达等临时状态时，仅本次运行期回退纯 IPv4 模式并保留用户开关（状态页明确提示等待就绪），通过 WAN 事件与最长 120 秒轻量后台监测在 IPv6 就绪后自动启用 IPv6 透明代理；固件真正不支持或未启用 IPv6 时仍自动关闭开关。
    - fix	修复 ChinaDNS-NG 与 SmartDNS 默认仅监听 UDP 导致局域网 TCP DNS 查询失败的问题（#33979）：移除 ChinaDNS-NG 的 `@udp` 限制并为 SmartDNS 补齐 `bind-tcp`，无论是否启用「替换 dnsmasq」（`7913` / `53` 端口），现均同时监听 UDP 与 TCP，完整支持 `dig +tcp` 及 UDP 截断回退 TCP。
+   - fix	升级内置 `sub-tool`（`v0.1.47`），修复导入 Clash VLESS XHTTP 节点时独立下行（`download-settings`）未按 Mihomo 语义继承主连接 REALITY 与 SNI 的问题（#33980）：下行单独指定 `server` 或显式写 `tls: true` 但省略 `reality-opts` / `servername` 时，现正确继承主连接的 REALITY（`publicKey`/`shortId`）与 `serverName`（同时保留显式 `reality-opts` / `servername` 独立覆盖、`reality-opts: {}` 清空回退普通 TLS 及 `tls: false` 关闭加密的行为）。
 
 3.6.8（20261216）
 
