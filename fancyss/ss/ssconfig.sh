@@ -2212,7 +2212,7 @@ add_white_black() {
 	rm -rf /tmp/white_list.txt
 
 	# export base rules from rules_ng2 geodata
-	echo_date "通过geotool批量导出基础规则：chnlist / gfwlist / rotlist / block_list / chnroute / chnroute6。"
+	echo_date "通过geotool导出基础规则：chnlist|gfwlist|rotlist|block_list|chnroute|chnroute6"
 	ensure_runtime_base_rules || { close_in_five flag; return 1; }
 	
 	# Batch all static router/ignlist/black_list/white_list ipset additions into a single ipset -R call.
