@@ -573,7 +573,7 @@ hot_copy() {
 }
 
 hot_ensure_ignlist_ips() {
-	local id="" addr=""
+	local id="" addr="" fam_rc=2 setname=""
 	[ -s "$HOT_WORK/wanted.ids" ] || return 0
 	while IFS= read -r id; do
 		[ -n "$id" ] || continue
@@ -582,13 +582,32 @@ hot_ensure_ignlist_ips() {
 				(.settings.vnext[0].address // .settings.servers[0].address // .settings.address // empty))
 		' "$HOT_WORK/next.json" 2>/dev/null || true)"
 		[ -n "$addr" ] || continue
+		case "$addr" in \[*\]) addr="${addr#\[}"; addr="${addr%\]}" ;; esac
 		case "$addr" in 127.*|::1|localhost) continue ;; esac
-		if fss_valid_ip4 "$addr" 2>/dev/null; then
-			ipset -! add ignlist "$addr" >/dev/null 2>&1 || true
-		elif fss_valid_ip46 "$addr" >/dev/null 2>&1; then
-			ipset -! add ignlist6 "$addr" >/dev/null 2>&1 || true
+		fam_rc=0
+		fss_valid_ip46 "$addr" >/dev/null 2>&1 || fam_rc=$?
+		case "$fam_rc" in
+		0) setname="ignlist" ;;
+		1) setname="ignlist6" ;;
+		*) continue ;;
+		esac
+		if ipset test "$setname" "$addr" >/dev/null 2>&1; then
+			continue
+		fi
+		if ipset -! add "$setname" "$addr" >/dev/null 2>&1; then
+			printf '%s %s\n' "$setname" "$addr" >>"$HOT_WORK/added.ignlist"
 		fi
 	done <"$HOT_WORK/wanted.ids"
+}
+
+hot_rollback_ignlist_ips() {
+	local setname="" addr=""
+	[ -s "$HOT_WORK/added.ignlist" ] || return 0
+	while read -r setname addr; do
+		[ -n "$setname" ] && [ -n "$addr" ] || continue
+		ipset -! del "$setname" "$addr" >/dev/null 2>&1 || true
+	done <"$HOT_WORK/added.ignlist"
+	rm -f "$HOT_WORK/added.ignlist" >/dev/null 2>&1 || true
 }
 
 hot_prune_single_mode_old_outbounds() {
@@ -706,6 +725,7 @@ hot_rollback() {
 	if [ "$rc" = 0 ]; then
 		hot_remove_added && hot_stop_helpers "$HOT_WORK/helpers" || rc=1
 	fi
+	hot_rollback_ignlist_ips
 	if [ -f "$HOT_WORK/publishing" ]; then
 		if hot_mode_is_shunt; then
 			hot_publish "$HOT_WORK/old" && hot_sync_dns || rc=1
