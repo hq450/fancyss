@@ -2748,6 +2748,7 @@ install_now(){
 		dbus set ss_basic_udpall=0
 	fi
 	[ -z "${ss_basic_nonetcheck}" ] && dbus set ss_basic_nonetcheck=1
+	[ -z "${ss_basic_nochnipcheck}" ] && dbus set ss_basic_nochnipcheck=1
 	[ -z "${ss_basic_notimecheck}" ] && dbus set ss_basic_notimecheck=1
 	[ -z "${ss_basic_nocdnscheck}" ] && dbus set ss_basic_nocdnscheck=1
 	[ -z "${ss_basic_nofdnscheck}" ] && dbus set ss_basic_nofdnscheck=1
