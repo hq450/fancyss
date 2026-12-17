@@ -2069,7 +2069,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/validator.js"></script>
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=5"></script>
+<script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=11"></script>
 <script src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.8"></script>
@@ -11929,6 +11929,222 @@ function validate_subscription_custom_hours() {
 	}
 	return true;
 }
+function fss_is_valid_ipv4_addr(addr) {
+	var parts = String(addr || "").split(".");
+	if (parts.length !== 4) return false;
+	for (var i = 0; i < 4; i++) {
+		if (!/^(0|[1-9]\d{0,2})$/.test(parts[i])) return false;
+		var n = parseInt(parts[i], 10);
+		if (isNaN(n) || n < 0 || n > 255) return false;
+	}
+	return true;
+}
+function fss_is_valid_ipv6_addr(addr) {
+	var s = String(addr || "");
+	if (!s || s === ":" || s.indexOf(":") === -1 || s.indexOf(":::") !== -1) return false;
+	if (/^:[^:]/.test(s) || /[^:]:$/.test(s)) return false;
+	var dcParts = s.split("::");
+	if (dcParts.length > 2) return false;
+	var parseSide = function(side, allowIpv4Tail) {
+		if (!side) return 0;
+		var segs = side.split(":");
+		var count = 0;
+		for (var i = 0; i < segs.length; i++) {
+			var seg = segs[i];
+			if (!seg) return -1;
+			if (seg.indexOf(".") !== -1) {
+				if (!allowIpv4Tail || i !== segs.length - 1 || !fss_is_valid_ipv4_addr(seg)) return -1;
+				count += 2;
+			} else {
+				if (!/^[0-9A-Fa-f]{1,4}$/.test(seg)) return -1;
+				count += 1;
+			}
+		}
+		return count;
+	};
+	if (dcParts.length === 1) {
+		return parseSide(dcParts[0], true) === 8;
+	}
+	var leftCnt = parseSide(dcParts[0], false);
+	var rightCnt = parseSide(dcParts[1], true);
+	if (leftCnt < 0 || rightCnt < 0) return false;
+	return (leftCnt + rightCnt) <= 7;
+}
+function fss_is_valid_wblist_domain(token) {
+	var d = String(token || "").toLowerCase();
+	if (!d || d.length > 253 || d.indexOf(".") === -1 || d.indexOf("..") !== -1) return false;
+	var labels = d.split(".");
+	for (var i = 0; i < labels.length; i++) {
+		if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(labels[i])) return false;
+	}
+	var tld = labels[labels.length - 1];
+	return /^([a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(tld);
+}
+function fss_validate_wblist_ip_line(rawLine) {
+	var clean = String(rawLine || "").replace(/#.*$/, "");
+	var token = $.trim(clean);
+	if (!token) return { ok: true, normalized: rawLine };
+	if (/^\[[^\]]+\]:\d+$/.test(token) || /^\d+\.\d+\.\d+\.\d+:\d+$/.test(token)) {
+		return { ok: false, reason: "不支持填写端口号，请去掉端口部分" };
+	}
+	var normToken = token;
+	var bracketChanged = false;
+	if (/^\[([^\]]+)\](\/\d+)?$/.test(token)) {
+		normToken = token.replace(/^\[([^\]]+)\](\/\d+)?$/, "$1$2");
+		bracketChanged = true;
+	}
+	if (/[\s,，;；、]/.test(normToken)) {
+		return { ok: false, reason: "一行请仅填写一个 IP 或 CIDR（勿含空格、逗号或中文标点）" };
+	}
+	if (/^https?:\/\//i.test(normToken) || (normToken.match(/\//g) || []).length > 1) {
+		return { ok: false, reason: "请勿填写网址或路径；域名请改填到下方「域名白/黑名单」" };
+	}
+	var slashIdx = normToken.indexOf("/");
+	var host = slashIdx >= 0 ? normToken.slice(0, slashIdx) : normToken;
+	var prefixStr = slashIdx >= 0 ? normToken.slice(slashIdx + 1) : "";
+	if (slashIdx >= 0 && !/^\d+$/.test(prefixStr)) {
+		return { ok: false, reason: "CIDR 前缀长度无效（示例：4.4.4.4/24 或 2001:db8::/32）" };
+	}
+	var prefix = slashIdx >= 0 ? parseInt(prefixStr, 10) : -1;
+	if (fss_is_valid_ipv4_addr(host)) {
+		if (slashIdx >= 0 && (prefix < 1 || prefix > 32)) {
+			return { ok: false, reason: prefix === 0 ? "ipset 不支持 /0 全网段，IPv4 前缀需为 /1 ~ /32" : "IPv4 CIDR 前缀范围应为 /1 ~ /32" };
+		}
+		var outV4 = bracketChanged ? rawLine.replace(token, normToken) : rawLine;
+		return { ok: true, normalized: outV4 };
+	}
+	if (fss_is_valid_ipv6_addr(host)) {
+		if (slashIdx >= 0 && (prefix < 1 || prefix > 128)) {
+			return { ok: false, reason: prefix === 0 ? "ipset 不支持 /0 全网段，IPv6 前缀需为 /1 ~ /128" : "IPv6 CIDR 前缀范围应为 /1 ~ /128" };
+		}
+		var outV6 = bracketChanged ? rawLine.replace(token, normToken) : rawLine;
+		return { ok: true, normalized: outV6 };
+	}
+	if (slashIdx < 0 && fss_is_valid_wblist_domain(host)) {
+		return { ok: false, reason: "检测到域名，请改填到下方「域名白/黑名单」" };
+	}
+	return { ok: false, reason: "不是有效的 IPv4/IPv6 地址或 CIDR（示例：2.2.2.2、4.4.4.4/24、2400:3200::1/64）" };
+}
+function fss_validate_wblist_domain_line(rawLine) {
+	var clean = String(rawLine || "").replace(/#.*$/, "");
+	var token = $.trim(clean);
+	if (!token) return { ok: true, normalized: rawLine };
+	if (/[\s,，;；、]/.test(token)) {
+		return { ok: false, reason: "一行请仅填写一个域名（勿含空格、逗号或中文标点）" };
+	}
+	if (/^https?:\/\//i.test(token)) {
+		return { ok: false, reason: "请勿包含 http:// 或 https:// 协议头，仅填写纯域名" };
+	}
+	var ipCheck = fss_validate_wblist_ip_line(token);
+	if (ipCheck.ok) {
+		return { ok: false, reason: "检测到 IP/CIDR 地址，请改填到上方「IP/CIDR 白/黑名单」" };
+	}
+	if (token.indexOf("/") !== -1) {
+		return { ok: false, reason: "请勿包含路径或斜杠，仅填写纯域名（如 example.com）" };
+	}
+	if (/:[0-9]+$/.test(token)) {
+		return { ok: false, reason: "请勿包含端口号，仅填写纯域名" };
+	}
+	if (token.indexOf("*.") === 0 || token.charAt(0) === "." || token.indexOf("*") !== -1) {
+		return { ok: false, reason: "请勿添加通配符 * 或前导点，直接填写域名即可（如 google.com）" };
+	}
+	if (/[^\x00-\x7F]/.test(token)) {
+		return { ok: false, reason: "包含中文或非 ASCII 字符，请填写标准英文或 Punycode 域名" };
+	}
+	if (!fss_is_valid_wblist_domain(token)) {
+		return { ok: false, reason: "不是有效的域名格式（示例：google.com、openai.com）" };
+	}
+	return { ok: true, normalized: rawLine };
+}
+function validate_wblist_fields_for_save() {
+	var isWblistTabVisible = $("#tablet_4").is(":visible");
+	var specs = [
+		{ id: "ss_wan_white_ip", label: "IP/CIDR 白名单", kind: "ip" },
+		{ id: "ss_wan_white_domain", label: "域名白名单", kind: "domain" },
+		{ id: "ss_wan_black_ip", label: "IP/CIDR 黑名单", kind: "ip" },
+		{ id: "ss_wan_black_domain", label: "域名黑名单", kind: "domain" }
+	];
+	for (var s = 0; s < specs.length; s++) {
+		var spec = specs[s];
+		var el = E(spec.id);
+		if (!el) continue;
+		var curVal = String(el.value || "").replace(/\r\n?/g, "\n");
+		var baseRaw = (typeof db_ss != "undefined" && db_ss && db_ss[spec.id]) ? String(db_ss[spec.id]) : "";
+		var baseVal = "";
+		if (baseRaw) {
+			try {
+				baseVal = String(Base64.decode(baseRaw) || "").replace(/\r\n?/g, "\n");
+			} catch (e) {
+				baseVal = "";
+			}
+		}
+		var changed = (curVal !== baseVal);
+		if (!isWblistTabVisible && !changed) {
+			continue;
+		}
+		var lines = curVal.split("\n");
+		var normalizedLines = [];
+		var errors = [];
+		for (var i = 0; i < lines.length; i++) {
+			var res = spec.kind === "ip"
+				? fss_validate_wblist_ip_line(lines[i])
+				: fss_validate_wblist_domain_line(lines[i]);
+			if (!res.ok) {
+				errors.push({
+					line: i + 1,
+					text: $.trim(lines[i]).slice(0, 64),
+					reason: res.reason
+				});
+			} else {
+				normalizedLines.push(res.normalized);
+			}
+		}
+		if (errors.length > 0) {
+			var maxShow = 5;
+			var detailHtml = '<div style="line-height:1.65;">';
+			for (var k = 0; k < errors.length && k < maxShow; k++) {
+				var err = errors[k];
+				detailHtml += '<div style="margin-bottom:5px;">• <b>第 ' + err.line + ' 行</b> <code>' + htmlEscape(err.text) + '</code>：' + htmlEscape(err.reason) + '</div>';
+			}
+			if (errors.length > maxShow) {
+				detailHtml += '<div style="opacity:0.8;margin-top:4px;">… 另有 ' + (errors.length - maxShow) + ' 处格式问题未展开</div>';
+			}
+			detailHtml += '</div>';
+			(function(targetId) {
+				fss_open_notice_layer({
+					tone: "warn",
+					title: "黑白名单格式校验未通过",
+					lead: "「" + spec.label + "」检测到 " + errors.length + " 处格式问题",
+					badge: "请修正后再保存应用",
+					width: $(window).width() < 560 ? "92%" : "520px",
+					messageHtml: detailHtml,
+					btn: ["定位修改", "取消"],
+					onConfirm: function() {
+						tabSelect(4);
+						if (tab_actions && typeof tab_actions[4] === "function") {
+							tab_actions[4]();
+						}
+						setTimeout(function() {
+							var input = E(targetId);
+							if (input) {
+								try {
+									input.scrollIntoView({ behavior: "smooth", block: "center" });
+								} catch (e) {}
+								input.focus();
+							}
+						}, 60);
+					}
+				});
+			})(spec.id);
+			return false;
+		}
+		var finalVal = normalizedLines.join("\n");
+		if (finalVal !== el.value) {
+			el.value = finalVal;
+		}
+	}
+	return true;
+}
 function validate_subscription_keyword_filter(rawValue, fieldLabel, focusSelector) {
 	var raw = $.trim(String(rawValue || ""));
 	if (!raw) {
@@ -13310,6 +13526,9 @@ function save(_chainValidated, _socksConfirmed) {
 		dbus[ACL_DEFAULT_MODE_FORMAT_KEY] = "2";
 	}
 	if (!collect_smartdns_dns_groups_for_save(dbus)) {
+		return false;
+	}
+	if (!validate_wblist_fields_for_save()) {
 		return false;
 	}
 	// data need base64 encode, format b with plain text
@@ -25522,9 +25741,9 @@ function toggleKeyMask(o, show){
 											<div id="tablet_4" style="display: none;">
 												<table id="table_wblist" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable">
 													<script type="text/javascript">
-														var ph1 = "# 填入不需要走代理的外网ip地址，一行一个，格式（IP/CIDR）如下&#10;2.2.2.2&#10;3.3.3.3&#10;4.4.4.4/24";
+														var ph1 = "# 填入不需要走代理的外网 IP/CIDR（支持 IPv4 与 IPv6），一行一个，格式如下：&#10;2.2.2.2&#10;4.4.4.4/24&#10;2400:3200::1&#10;2001:db8::/32";
 														var ph2 = "# 填入不需要走代理的域名，一行一个，格式如下：&#10;google.com&#10;facebook.com&#10;# 需要清空电脑DNS缓存，才能立即看到效果。";
-														var ph3 = "# 填入需要强制走代理的外网ip地址，一行一个，格式（IP/CIDR）如下：&#10;5.5.5.5&#10;6.6.6.6&#10;7.7.7.7/8";
+														var ph3 = "# 填入需要强制走代理的外网 IP/CIDR（支持 IPv4 与 IPv6），一行一个，格式如下：&#10;5.5.5.5&#10;7.7.7.7/8&#10;2606:4700:4700::1111&#10;2606:4700::/32";
 														var ph4 = "# 填入需要强制走代理的域名，一行一个，格式如下：&#10;baidu.com&#10;taobao.com&#10;# 需要清空电脑DNS缓存，才能立即看到效果。";
 														$('#table_wblist').forms([
 															{ title: 'IP/CIDR白名单<br><br><font color="#ffcc00">添加不需要走代理的外网ip地址</font>', id:'ss_wan_white_ip', type:'textarea', hint:'38', rows:'7', ph:ph1},

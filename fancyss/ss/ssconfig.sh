@@ -2224,14 +2224,12 @@ add_white_black() {
 		node_white_ips=$(printf '%s\n' "${_ssconf_servers}" | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$')
 		node_white_domains=$(printf '%s\n' "${_ssconf_servers}" | grep -Ev '^([0-9]{1,3}\.){3}[0-9]{1,3}$')
 	fi
-	local white_raw="" white_v4="" white_v6="" black_v4="" black_v6="" has_ipset6="0"
-	local restore_file="/tmp/fss_ipset_static.$$"
-	[ -n "${ss_wan_white_ip}" ] && white_raw=$(printf '%s' "${ss_wan_white_ip}" | base64_decode)
-	white_v4=$(printf '%s\n%s\n' "${white_raw}" "${node_white_ips}" | fss_filter_ip_cidr_entries 4)
-	white_v6=$(printf '%s\n' "${white_raw}" | fss_filter_ip_cidr_entries 6)
-	black_v4=$(fss_blacklist_ipv4_entries)
-	black_v6=$(fss_blacklist_ipv6_entries)
-	ipset list -t ignlist6 >/dev/null 2>&1 && has_ipset6="1"
+	local has_ipset6="0" restore_file="/tmp/fss_ipset_static.$$"
+	if [ "${FSS_HAS_IPSET6:-}" = "1" ]; then
+		has_ipset6="1"
+	elif ipset list -t ignlist6 >/dev/null 2>&1; then
+		has_ipset6="1"
+	fi
 
 	echo_date "应用ignlist与静态IP/CIDR黑白名单"
 	{
@@ -2245,52 +2243,28 @@ add_white_black() {
 			printf 'add ignlist6 ::1/128\n'
 			printf 'add ignlist6 fe80::/10\n'
 		fi
-		for ip in ${black_v4}; do
-			printf 'add black_list %s\n' "${ip}"
-		done
-		if [ "${has_ipset6}" = "1" ] && [ -n "${black_v6}" ]; then
-			for ip in ${black_v6}; do
-				printf 'add black_list6 %s\n' "${ip}"
+		if [ "${ss_basic_mode}" != "6" ]; then
+			for ip in 149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24; do
+				printf 'add black_list %s\n' "${ip}"
 			done
 		fi
-		for ip in ${white_v4}; do
-			printf 'add white_list %s\n' "${ip}"
-		done
-		if [ "${has_ipset6}" = "1" ] && [ -n "${white_v6}" ]; then
-			for ip in ${white_v6}; do
-				printf 'add white_list6 %s\n' "${ip}"
-			done
+		if [ -n "${ss_wan_black_ip}" ]; then
+			printf '%s' "${ss_wan_black_ip}" | base64_decode | fss_emit_ipset_add_lines black_list black_list6 "${has_ipset6}"
+		fi
+		if [ -n "${ss_wan_white_ip}" ] || [ -n "${node_white_ips}" ]; then
+			{
+				[ -n "${ss_wan_white_ip}" ] && printf '%s\n' "${ss_wan_white_ip}" | base64_decode
+				[ -n "${node_white_ips}" ] && printf '\n%s\n' "${node_white_ips}"
+			} | fss_emit_ipset_add_lines white_list white_list6 "${has_ipset6}"
 		fi
 		printf 'COMMIT\n'
 	} > "${restore_file}"
 	if ! ipset -! -R < "${restore_file}" >/dev/null 2>&1; then
 		# Fallback if any unexpected entry rejected batch restore
-		for ip in 8.8.8.8 8.8.4.4 1.1.1.1 9.9.9.9 9.9.9.10 9.9.9.11 149.112.112.112 149.112.112.11 149.112.112.10; do
-			ipset -! add router "${ip}" >/dev/null 2>&1
-		done
-		for ip in ${ip_lan}; do
-			ipset -! add ignlist "${ip}" >/dev/null 2>&1
-		done
-		if [ "${has_ipset6}" = "1" ]; then
-			ipset -! add ignlist6 ::1/128 >/dev/null 2>&1
-			ipset -! add ignlist6 fe80::/10 >/dev/null 2>&1
-		fi
-		for ip in ${black_v4}; do
-			ipset -! add black_list "${ip}" >/dev/null 2>&1
-		done
-		if [ "${has_ipset6}" = "1" ]; then
-			for ip in ${black_v6}; do
-				ipset -! add black_list6 "${ip}" >/dev/null 2>&1
-			done
-		fi
-		for ip in ${white_v4}; do
-			ipset -! add white_list "${ip}" >/dev/null 2>&1
-		done
-		if [ "${has_ipset6}" = "1" ]; then
-			for ip in ${white_v6}; do
-				ipset -! add white_list6 "${ip}" >/dev/null 2>&1
-			done
-		fi
+		local _cmd="" _set="" _entry="" _rest=""
+		while read -r _cmd _set _entry _rest; do
+			[ "${_cmd}" = "add" ] && [ -n "${_set}" ] && [ -n "${_entry}" ] && ipset -! add "${_set}" "${_entry}" >/dev/null 2>&1
+		done < "${restore_file}"
 	fi
 	rm -f "${restore_file}" >/dev/null 2>&1
 

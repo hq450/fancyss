@@ -1252,15 +1252,73 @@ fss_filter_ip_cidr_entries() {
 	'
 }
 
+# Single-pass awk emitter: split raw IP/CIDR lines directly into `add <v4_set>` and `add <v6_set>` lines.
+fss_emit_ipset_add_lines() {
+	local v4_set="$1"
+	local v6_set="$2"
+	local has_v6="${3:-1}"
+	awk -v s4="${v4_set}" -v s6="${v6_set}" -v h6="${has_v6}" '
+		function valid_v4(s,    n, p, i, o) {
+			n = split(s, p, "/")
+			if (n > 2) return 0
+			if (n == 2) {
+				if (p[2] !~ /^[0-9]+$/) return 0
+				if (p[2] + 0 < 1 || p[2] + 0 > 32) return 0
+			}
+			if (split(p[1], o, ".") != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (o[i] !~ /^[0-9]+$/ || o[i] + 0 > 255) return 0
+			}
+			return 1
+		}
+		function valid_v6(s,    n, p, addr, d) {
+			n = split(s, p, "/")
+			if (n > 2) return 0
+			if (n == 2) {
+				if (p[2] !~ /^[0-9]+$/) return 0
+				if (p[2] + 0 < 1 || p[2] + 0 > 128) return 0
+			}
+			addr = p[1]
+			if (addr == ":" || index(addr, ":") == 0) return 0
+			if (addr !~ /^[0-9A-Fa-f:.]+$/) return 0
+			if (index(addr, ":::") > 0) return 0
+			if (split(addr, d, "::") > 2) return 0
+			if (addr ~ /^:[^:]/ || addr ~ /[^:]:$/) return 0
+			return 1
+		}
+		{
+			gsub(/\r/, "")
+			sub(/#.*/, "")
+			gsub(/[,;]/, " ")
+			for (i = 1; i <= NF; i++) {
+				tok = $i
+				if (tok ~ /^\[.*\]/) {
+					sub(/^\[/, "", tok)
+					sub(/\]/, "", tok)
+				}
+				if (s4 != "" && valid_v4(tok)) {
+					if (!seen4[tok]++) print "add " s4 " " tok
+				} else if (h6 == "1" && s6 != "" && valid_v6(tok)) {
+					if (!seen6[tok]++) print "add " s6 " " tok
+				}
+			}
+		}
+	'
+}
+
 # Static entries share black_list/black_list6 with the resolver's learned addresses.
 fss_blacklist_ipv4_entries() {
+	if [ -z "${ss_wan_black_ip}" ]; then
+		if [ "${ss_basic_mode}" != "6" ]; then
+			printf '%s\n' 149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24
+		fi
+		return 0
+	fi
 	{
 		if [ "${ss_basic_mode}" != "6" ]; then
 			printf '%s\n' 149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24
 		fi
-		if [ -n "${ss_wan_black_ip}" ]; then
-			fss_b64_decode "${ss_wan_black_ip}"
-		fi
+		fss_b64_decode "${ss_wan_black_ip}"
 	} | fss_filter_ip_cidr_entries 4
 }
 

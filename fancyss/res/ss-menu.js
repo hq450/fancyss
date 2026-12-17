@@ -752,11 +752,12 @@ function openssHint(itemNum, flag) {
 		_caption = "kcp伪装类型 (type)";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -290, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	} else if (itemNum == 38) {
-		statusmenu = "填入不需要走代理的外网ip/cidr地址，一行一个，格式如下："
+		statusmenu = "填入不需要走代理的外网 IP/CIDR 地址（同时支持 IPv4 与 IPv6），一行一个，格式如下："
 		statusmenu += "<br /><br />2.2.2.2"
-		statusmenu += "<br />3.3.3.3"
 		statusmenu += "<br />4.4.4.4/24"
-		statusmenu += "<br /><br /><font color='#00F'>说明：</font>在 Xray 分流模式下，此处定义的 IP/CIDR 将作为最高优先级内置规则强制直连（优先于所有用户分流规则）。"
+		statusmenu += "<br />2400:3200::1"
+		statusmenu += "<br />2001:db8::/32"
+		statusmenu += "<br /><br /><font color='#00F'>说明：</font>支持 <code>#</code> 开头注释行，IPv4 前缀范围为 <code>/1~/32</code>，IPv6 前缀范围为 <code>/1~/128</code>（不支持 <code>/0</code> 及端口号）。在 Xray 分流模式下，此处定义的 IP/CIDR 将作为最高优先级内置规则强制直连（优先于所有用户分流规则）。"
 		_caption = "IP/CIDR白名单";
 	} else if (itemNum == 39) {
 		statusmenu = "填入不需要走代理的域名，一行一个，格式如下："
@@ -767,11 +768,12 @@ function openssHint(itemNum, flag) {
 		statusmenu += "<br /><br />需要清空电脑DNS缓存，才能立即看到效果"
 		_caption = "域名白名单";
 	} else if (itemNum == 40) {
-		statusmenu = "填入需要强制走代理的外网ip/cidr地址，一行一个，格式如下："
+		statusmenu = "填入需要强制走代理的外网 IP/CIDR 地址（同时支持 IPv4 与 IPv6），一行一个，格式如下："
 		statusmenu += "<br /><br />5.5.5.5"
-		statusmenu += "<br />6.6.6.6"
 		statusmenu += "<br />7.7.7.7/8"
-		statusmenu += "<br /><br /><font color='#00F'>说明：</font>在 Xray 分流模式下，此处定义的 IP/CIDR 将作为最高优先级内置规则<b>强制走主节点</b>（不受自定义分流规则或剩余流量直连影响）。"
+		statusmenu += "<br />2606:4700:4700::1111"
+		statusmenu += "<br />2606:4700::/32"
+		statusmenu += "<br /><br /><font color='#00F'>说明：</font>支持 <code>#</code> 开头注释行，IPv4 前缀范围为 <code>/1~/32</code>，IPv6 前缀范围为 <code>/1~/128</code>（不支持 <code>/0</code> 及端口号）。在 Xray 分流模式下，此处定义的 IP/CIDR 将作为最高优先级内置规则<b>强制走主节点</b>（不受自定义分流规则或剩余流量直连影响）。"
 		_caption = "IP/CIDR黑名单";
 	} else if (itemNum == 41) {
 		statusmenu = "填入需要强制走代理的域名，一行一个，格式如下："

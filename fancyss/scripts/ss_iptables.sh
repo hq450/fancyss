@@ -187,7 +187,10 @@ creat_ipset() {
 		fi
 
 		echo "COMMIT"
-	} | ipset -R && [ -n "${base_stamp}" ] && printf '%s\n' "${base_stamp}" >/tmp/.fss_chnroute_ipset.stamp
+	} | ipset -R && {
+		FSS_HAS_IPSET6="1"
+		[ -n "${base_stamp}" ] && printf '%s\n' "${base_stamp}" >/tmp/.fss_chnroute_ipset.stamp
+	}
 }
 
 get_action_chain_for_family() {
