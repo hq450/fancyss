@@ -97,18 +97,32 @@ hot_resolver_pids() {
 }
 
 hot_sync_dns() (
+	local dns_dir="${FSS_DNS_TMP_DIR:-/tmp}"
 	local next="${HOT_STATE_DIR}/black_list.next" pending="${HOT_STATE_DIR}/dns.pending"
-	local bin=chinadns-ng conf=/tmp/chinadns_ng.conf flag=-C pids port cache ip set i
+	local noipset_file="${dns_dir}/smartdns_chnlist_noipset.txt"
+	local noipset_stamp="${dns_dir}/.fss_smartdns_noipset.stamp"
+	local noipset_next="${HOT_STATE_DIR}/chnlist_noipset.next.$$"
+	local conf_next="${HOT_STATE_DIR}/smartdns_fancyss.conf.next.$$"
+	local bin=chinadns-ng conf="${dns_dir}/chinadns_ng.conf" flag=-C pids port cache ip set i
 	local static_set="fss_hot_bl_$$" static_set6="fss_hot_bl6_$$" has_bl6=0
+	local noipset_stale="0" _cur_ns_sig="" _saved_ns_sig="" _new_ns_sig=""
 	fss_write_black_domains "${FSS_SHUNT_RUNTIME_PROXY_FILE}" > "$next" || return 1
-	if [ ! -f "$pending" ] && cmp -s "$next" /tmp/black_list.txt; then
+	if [ "$ss_basic_dns_plan" = "2" ] && [ -s "${dns_dir}/chnlist.txt" ]; then
+		if type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || [ -r /koolshare/scripts/ss_dns_smartdns.sh ]; then
+			type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || . /koolshare/scripts/ss_dns_smartdns.sh
+			_cur_ns_sig="$(smartdns_chnlist_noipset_sig "${FSS_SHUNT_RUNTIME_PROXY_FILE}" 2>/dev/null || true)"
+			read -r _saved_ns_sig < "${noipset_stamp}" 2>/dev/null || _saved_ns_sig=""
+			[ -n "${_cur_ns_sig}" ] && [ "${_cur_ns_sig}" != "${_saved_ns_sig}" ] && noipset_stale="1"
+		fi
+	fi
+	if [ ! -f "$pending" ] && [ "${noipset_stale}" = "0" ] && cmp -s "$next" "${dns_dir}/black_list.txt"; then
 		rm -f "$next"
 		return 0
 	fi
 	apply_progress shunt "同步 DNS 域名规则"
 	pids=$(hot_resolver_pids "$bin" "$conf")
 	if [ -z "$pids" ] && [ "$ss_basic_dns_plan" = 2 ]; then
-		bin=smartdns; conf=/tmp/smartdns_fancyss.conf; flag=-c
+		bin=smartdns; conf="${dns_dir}/smartdns_fancyss.conf"; flag=-c
 		pids=$(hot_resolver_pids "$bin" "$conf")
 	fi
 	[ -r "$conf" ] && { [ -n "$pids" ] || [ -f "$pending" ]; } || return 1
@@ -116,8 +130,11 @@ hot_sync_dns() (
 		grep -Fqx "domain-set -name shunt_proxy -file ${FSS_SHUNT_RUNTIME_PROXY_FILE}" "$conf" || return 1
 		[ -f "${FSS_SHUNT_RUNTIME_PROXY_FILE}" ] || : > "${FSS_SHUNT_RUNTIME_PROXY_FILE}" || return 1
 		cache=$(awk '$1=="cache-file"{print $2;exit}' "$conf")
-		case "$cache" in /tmp/smartdns_*.cache) [ "${cache%/*}" = /tmp ] || return 1 ;; *) return 1 ;; esac
+		case "$cache" in "${dns_dir}"/smartdns_*.cache) [ "${cache%/*}" = "${dns_dir}" ] || return 1 ;; *) return 1 ;; esac
 		port=$(awk '$1=="bind"{p=$2;sub(/^.*:/,"",p);print p;exit}' "$conf")
+		if ! type smartdns_write_chnlist_noipset_domains >/dev/null 2>&1 || ! type smartdns_sync_chnlist_noipset_conf >/dev/null 2>&1; then
+			. /koolshare/scripts/ss_dns_smartdns.sh || return 1
+		fi
 	else
 		port=$(awk '$1=="bind-port"{p=$2;sub(/@.*/,"",p);print p;exit}' "$conf")
 	fi
@@ -126,20 +143,35 @@ hot_sync_dns() (
 	# black_list and black_list6 hold user CIDRs and static service ranges. Prepare
 	# both replacement sets atomically before invalidating any live DNS answers or sets.
 	ipset create "$static_set" nethash || return 1
-	trap 'ipset destroy "fss_hot_bl_$$" >/dev/null 2>&1 || :; ipset destroy "fss_hot_bl6_$$" >/dev/null 2>&1 || :; rm -f "/tmp/fss_hot_bl_$$.ipset" "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || :' EXIT
-	fss_blacklist_ipv4_entries | awk -v s="$static_set" 'NF{print "add " s " " $1}' > "/tmp/fss_hot_bl_$$.ipset" || return 1
-	ipset -! -R < "/tmp/fss_hot_bl_$$.ipset" >/dev/null 2>&1 || return 1
+	trap "ipset destroy \"${static_set}\" >/dev/null 2>&1 || :; ipset destroy \"${static_set6}\" >/dev/null 2>&1 || :; rm -f \"${dns_dir}/fss_hot_bl_$$.ipset\" \"${dns_dir}/fss_hot_bl6_$$.ipset\" \"${noipset_next}\" \"${conf_next}\" >/dev/null 2>&1 || :" EXIT
+	fss_blacklist_ipv4_entries | awk -v s="$static_set" 'NF{print "add " s " " $1}' > "${dns_dir}/fss_hot_bl_$$.ipset" || return 1
+	ipset -! -R < "${dns_dir}/fss_hot_bl_$$.ipset" >/dev/null 2>&1 || return 1
 	if ipset list -t black_list6 >/dev/null 2>&1; then
 		has_bl6=1
 		ipset create "$static_set6" hash:net family inet6 || return 1
 		if type fss_blacklist_ipv6_entries >/dev/null 2>&1; then
-			fss_blacklist_ipv6_entries | awk -v s="$static_set6" 'NF{print "add " s " " $1}' > "/tmp/fss_hot_bl6_$$.ipset" || return 1
-			if [ -s "/tmp/fss_hot_bl6_$$.ipset" ]; then
-				ipset -! -R < "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || return 1
+			fss_blacklist_ipv6_entries | awk -v s="$static_set6" 'NF{print "add " s " " $1}' > "${dns_dir}/fss_hot_bl6_$$.ipset" || return 1
+			if [ -s "${dns_dir}/fss_hot_bl6_$$.ipset" ]; then
+				ipset -! -R < "${dns_dir}/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || return 1
 			fi
 		fi
 	fi
-	touch "$pending" && mv -f "$next" /tmp/black_list.txt || return 1
+	if [ "$bin" = smartdns ]; then
+		# Stage derived chnlist_noipset domain list and conditional config lines before touching live files.
+		smartdns_write_chnlist_noipset_domains "$noipset_next" "${FSS_SHUNT_RUNTIME_PROXY_FILE}" "$next" || return 1
+		smartdns_sync_chnlist_noipset_conf "$conf" "$noipset_next" "${FSS_SHUNT_RUNTIME_PROXY_FILE}" "$conf_next" "$noipset_file" || return 1
+	fi
+	touch "$pending" && mv -f "$next" "${dns_dir}/black_list.txt" || return 1
+	if [ "$bin" = smartdns ]; then
+		mv -f "$noipset_next" "$noipset_file" || return 1
+		if [ -s "${dns_dir}/chnlist.txt" ]; then
+			_new_ns_sig="$(smartdns_chnlist_noipset_sig "${FSS_SHUNT_RUNTIME_PROXY_FILE}" 2>/dev/null || true)"
+			[ -n "${_new_ns_sig}" ] && printf '%s\n' "${_new_ns_sig}" > "${noipset_stamp}" 2>/dev/null || true
+		else
+			rm -f "${noipset_stamp}" 2>/dev/null || true
+		fi
+		mv -f "$conf_next" "$conf" || return 1
+	fi
 	if [ -n "$pids" ]; then
 		kill $pids || return 1
 		i=0
@@ -164,9 +196,9 @@ hot_sync_dns() (
 	if [ "$bin" = smartdns ]; then
 		rm -f "$cache" || return 1
 	else
-		rm -f /tmp/chinadns_cache.db /tmp/chinadns_verdict_cache.db || return 1
+		rm -f "${dns_dir}/chinadns_cache.db" "${dns_dir}/chinadns_verdict_cache.db" || return 1
 	fi
-	run_bg "/koolshare/bin/$bin" "$flag" "$conf" 8>&-
+	run_bg "${FSS_HOT_BIN_DIR:-/koolshare/bin}/$bin" "$flag" "$conf" 8>&-
 	if [ -x /koolshare/bin/proc-tool ]; then
 		/koolshare/bin/proc-tool wait --bin "$bin" --port "$port" --proto udp --timeout-ms 5000 >/dev/null 2>&1 || return 1
 	else
