@@ -620,9 +620,9 @@ chinadns_generate_runtime_conf(){
 	# gen chinadns-ng conf
 	rm -rf "${chng_conf}"
 	cat >>"${chng_conf}" <<-EOF
-		# 监听地址和端口
+		# 监听地址和端口（同时监听 UDP 与 TCP，避免 dnsmasq 或客户端 TCP DNS 查询被断开）
 		bind-addr ::
-		bind-port ${chng_bind_port}@udp
+		bind-port ${chng_bind_port}
 
 		proxy-server socks5://127.0.0.1:23456
 		proxy-group gfw,black,router
