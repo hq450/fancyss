@@ -2864,16 +2864,45 @@ install_now(){
 	esac
 
 	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ];then
+		local _need_secret_full=0
+		local _need_anytls_scan=0
 		if [ "${STORAGE_SCHEMA_BEFORE}" != "2" ];then
 			if [ "$(dbus get fss_data_secret_mode 2>/dev/null)" = "raw" ];then
 				echo_date "schema1 -> schema2 升级已使用 raw 密码字段，跳过密码字段二次校正。"
 			else
-				normalize_schema2_secret_fields_after_install "schema1 -> schema2 升级"
+				_need_secret_full=1
 			fi
 		elif [ "${FORCE_SCHEMA2_SECRET_NORMALIZE}" = "1" ]; then
-			normalize_schema2_secret_fields_after_install "旧版 schema2 数据纠偏" "1"
+			_need_secret_full=1
 		fi
-		normalize_schema2_anytls_pass_after_install "旧版 AnyTLS 数据纠偏"
+		[ "$(dbus get fss_data_anytls_pass_raw 2>/dev/null)" = "1" ] || _need_anytls_scan=1
+
+		if [ "${_need_secret_full}" = "1" ] || [ "${_need_anytls_scan}" = "1" ]; then
+			local _nt_bin="$(fss_pick_node_tool 2>/dev/null)"
+			if [ -n "${_nt_bin}" ] && fss_node_tool_supports_command "${_nt_bin}" "normalize-secrets"; then
+				local _ns_args=""
+				if [ "${_need_secret_full}" = "1" ]; then
+					[ "${FORCE_SCHEMA2_SECRET_NORMALIZE}" = "1" ] && _ns_args="--force"
+				else
+					_ns_args="--anytls-only"
+				fi
+				local _ns_out=""
+				_ns_out="$("${_nt_bin}" normalize-secrets ${_ns_args} 2>/dev/null)" && {
+					echo_date "node-tool 密码字段校正完成：${_ns_out}"
+				} || {
+					[ "${_need_secret_full}" = "1" ] && normalize_schema2_secret_fields_after_install "旧版 schema2 数据纠偏" "${FORCE_SCHEMA2_SECRET_NORMALIZE}"
+					[ "${_need_anytls_scan}" = "1" ] && normalize_schema2_anytls_pass_after_install "旧版 AnyTLS 数据纠偏" && dbus set fss_data_anytls_pass_raw=1
+				}
+			else
+				if [ "${_need_secret_full}" = "1" ]; then
+					normalize_schema2_secret_fields_after_install "旧版 schema2 数据纠偏" "${FORCE_SCHEMA2_SECRET_NORMALIZE}"
+				fi
+				if [ "${_need_anytls_scan}" = "1" ]; then
+					normalize_schema2_anytls_pass_after_install "旧版 AnyTLS 数据纠偏"
+					dbus set fss_data_anytls_pass_raw=1
+				fi
+			fi
+		fi
 	fi
 
 	if [ -n "${MIGRATED_SUB_PROFILES}" ]; then

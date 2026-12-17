@@ -90,8 +90,12 @@ fss_admin_reject_rpc() {
 	http_response FSS_DENIED >/dev/null
 	return 1
 }
-fss_admin_known_node() (
+fss_admin_known_node() {
 	fss_admin_node "$1" || return 1
-	. /koolshare/scripts/ss_node_common.sh
-	fss_node_id_exists "$1"
-)
+	[ -n "$(dbus get "fss_node_$1" 2>/dev/null)" ] && return 0
+	[ "$(dbus get fss_data_schema 2>/dev/null)" = "2" ] && return 1
+	(
+		. /koolshare/scripts/ss_node_common.sh
+		fss_node_id_exists "$1"
+	)
+}
