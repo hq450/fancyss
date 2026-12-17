@@ -1096,14 +1096,17 @@ fss_wait_service() {
 
 # Thin compatibility wrappers for external/user postscripts.
 detect_running_status() {
-	set -- --bin "$1" --verbose
-	[ -n "${2:-}" ] && set -- "$@" --pidfile "$2"
+	local bin="$1" pidfile="${2:-}"
+	set -- --bin "${bin}" --verbose
+	[ -n "${pidfile}" ] && set -- "$@" --pidfile "${pidfile}"
 	fss_wait_service "$@"
 }
 
 detect_running_status2() {
-	set -- --bin "$1" --match "$2"
-	[ -z "${3:-}" ] && set -- "$@" --verbose
+	local bin="$1" match="${2:-}" silent="${3:-}"
+	set -- --bin "${bin}"
+	[ -n "${match}" ] && set -- "$@" --match "${match}"
+	[ -z "${silent}" ] && set -- "$@" --verbose
 	fss_wait_service "$@"
 }
 
