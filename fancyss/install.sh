@@ -9,6 +9,7 @@ MODEL=
 FW_TYPE_NAME=
 DIR=$(cd $(dirname $0); pwd)
 FSS_INSTALL_SCRIPTS="$DIR/scripts"
+[ -x "$DIR/bin/proc-tool" ] && FSS_LOG_BIN="$DIR/bin/proc-tool" || FSS_LOG_BIN=""
 . "$DIR/scripts/ss_common_util.sh"
 . "$DIR/scripts/ss_jq.sh"
 [ -f "${DIR}/scripts/ss_node_common.sh" ] && source "${DIR}/scripts/ss_node_common.sh"

@@ -1234,6 +1234,7 @@ fn printUsage() void {
             "  avail-ports     Allocate free random port(s)\n" ++
             "  stats           Collect PIDs, VmRSS (kB), and uptime for binary name(s)\n" ++
             "  wait-socket     Wait until a Unix socket path exists\n" ++
+            "  log             Print UTC+8 timestamped log line (fast echo_date)\n" ++
             "  -V, --version   Show version\n",
     );
 }
@@ -1270,6 +1271,7 @@ pub fn main() u8 {
     if (mem.eql(u8, sub, "avail-ports")) return cmdAvailPorts(rest);
     if (mem.eql(u8, sub, "stats")) return cmdStats(rest);
     if (mem.eql(u8, sub, "wait-socket")) return cmdWaitSocket(rest);
+    if (mem.eql(u8, sub, "log")) return cmdLog();
     printUsage();
     return 1;
 }
@@ -1452,6 +1454,99 @@ fn cmdWaitSocket(args: []const []const u8) u8 {
     }
 }
 
+fn formatUtc8Timestamp(epoch_sec: i64, out: *[17]u8) void {
+    const local_sec: i64 = epoch_sec + 8 * 3600;
+    const z_days: i64 = @divFloor(local_sec, 86400);
+    const sod: u64 = @intCast(@mod(local_sec, 86400));
+
+    const z: i64 = z_days + 719468;
+    const era: i64 = @divFloor(z, 146097);
+    const doe: u64 = @intCast(z - era * 146097);
+    const yoe: u64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const y0: i64 = @as(i64, @intCast(yoe)) + era * 400;
+    const doy: u64 = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const mp: u64 = (5 * doy + 2) / 153;
+    const day: u8 = @intCast(doy - (153 * mp + 2) / 5 + 1);
+    const month: u8 = @intCast(if (mp < 10) mp + 3 else mp - 9);
+    const year_raw: i64 = y0 + (if (month <= 2) @as(i64, 1) else @as(i64, 0));
+    const year: u32 = if (year_raw < 0) 0 else if (year_raw > 9999) 9999 else @intCast(year_raw);
+
+    const hour: u8 = @intCast(sod / 3600);
+    const minute: u8 = @intCast((sod % 3600) / 60);
+    const second: u8 = @intCast(sod % 60);
+
+    out[0] = @intCast('0' + (year / 1000) % 10);
+    out[1] = @intCast('0' + (year / 100) % 10);
+    out[2] = @intCast('0' + (year / 10) % 10);
+    out[3] = @intCast('0' + year % 10);
+    out[4] = @intCast('0' + month / 10);
+    out[5] = @intCast('0' + month % 10);
+    out[6] = @intCast('0' + day / 10);
+    out[7] = @intCast('0' + day % 10);
+    out[8] = ' ';
+    out[9] = @intCast('0' + hour / 10);
+    out[10] = @intCast('0' + hour % 10);
+    out[11] = ':';
+    out[12] = @intCast('0' + minute / 10);
+    out[13] = @intCast('0' + minute % 10);
+    out[14] = ':';
+    out[15] = @intCast('0' + second / 10);
+    out[16] = @intCast('0' + second % 10);
+}
+
+fn cmdLog() u8 {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(linux.CLOCK.REALTIME, &ts);
+    var ts_buf: [17]u8 = undefined;
+    formatUtc8Timestamp(@intCast(ts.sec), &ts_buf);
+
+    var buf: [4096]u8 = undefined;
+    var pos: usize = 0;
+    const open_bracket = "\xe3\x80\x90"; // 【
+    const close_prefix = "\xe3\x80\x91: "; // 】: 
+    @memcpy(buf[pos .. pos + open_bracket.len], open_bracket);
+    pos += open_bracket.len;
+    @memcpy(buf[pos .. pos + ts_buf.len], &ts_buf);
+    pos += ts_buf.len;
+    @memcpy(buf[pos .. pos + close_prefix.len], close_prefix);
+    pos += close_prefix.len;
+
+    const raw_argv = std.os.argv;
+    var idx: usize = 2;
+    while (idx < raw_argv.len) : (idx += 1) {
+        const arg = mem.sliceTo(raw_argv[idx], 0);
+        if (idx > 2) {
+            if (pos >= buf.len) {
+                writeAllFd(1, buf[0..pos]);
+                pos = 0;
+            }
+            buf[pos] = ' ';
+            pos += 1;
+        }
+        if (arg.len > buf.len - pos) {
+            if (pos > 0) {
+                writeAllFd(1, buf[0..pos]);
+                pos = 0;
+            }
+            if (arg.len >= buf.len) {
+                writeAllFd(1, arg);
+                continue;
+            }
+        }
+        @memcpy(buf[pos .. pos + arg.len], arg);
+        pos += arg.len;
+    }
+
+    if (pos >= buf.len) {
+        writeAllFd(1, buf[0..pos]);
+        pos = 0;
+    }
+    buf[pos] = '\n';
+    pos += 1;
+    writeAllFd(1, buf[0..pos]);
+    return 0;
+}
+
 test "parseProcNetTable tcp/udp and local4 wildcard precedence" {
     const sample_tcp =
         "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" ++
@@ -1512,4 +1607,29 @@ test "parseVmRssKb and parseStatStartTimeTicks" {
 
     const sample_stat = "7731 (xray (1)) S 1 7731 7731 0 -1 4194304 100 0 0 0 10 20 0 0 20 0 8 0 1234500 999 888";
     try std.testing.expectEqual(@as(?u64, 1234500), parseStatStartTimeTicks(sample_stat));
+}
+
+test "formatUtc8Timestamp covers epoch, leap day, rollover, and Y2038" {
+    var buf: [17]u8 = undefined;
+
+    formatUtc8Timestamp(0, &buf);
+    try std.testing.expectEqualStrings("19700101 08:00:00", &buf);
+
+    formatUtc8Timestamp(1709164800, &buf);
+    try std.testing.expectEqualStrings("20240229 08:00:00", &buf);
+
+    formatUtc8Timestamp(1709222399, &buf);
+    try std.testing.expectEqualStrings("20240229 23:59:59", &buf);
+
+    formatUtc8Timestamp(1709222400, &buf);
+    try std.testing.expectEqualStrings("20240301 00:00:00", &buf);
+
+    formatUtc8Timestamp(1797470979, &buf);
+    try std.testing.expectEqualStrings("20261217 09:29:39", &buf);
+
+    formatUtc8Timestamp(2147483647, &buf);
+    try std.testing.expectEqualStrings("20380119 11:14:07", &buf);
+
+    formatUtc8Timestamp(253402271999, &buf);
+    try std.testing.expectEqualStrings("99991231 23:59:59", &buf);
 }
