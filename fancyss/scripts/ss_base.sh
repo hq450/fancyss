@@ -1031,16 +1031,23 @@ fss_stop_proc_graceful() {
 
 # Unified daemon readiness check powered by /koolshare/bin/proc-tool wait.
 # Usage: fss_wait_service --bin <name> [--port <p1|p2>] [--proto <any|tcp|udp>]
-#                         [--pid <pid>] [--pidfile <path>] [--match <substr>]
+#                         [--pid <pid>] [--allow-fork] [--start-time <ticks>]
+#                         [--min-start-time <ticks>] [--stable-ms <ms>]
+#                         [--pidfile <path>] [--match <substr>]
 #                         [--timeout-ms <ms>] [--verbose] [--soft]
 fss_wait_service() {
 	local bin="" ports="" proto="any" pid="" pidfile="" match="" timeout_ms="" verbose="0" soft="0"
+	local allow_fork="0" start_time="" min_start_time="" stable_ms=""
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
 		--bin) bin="$2"; shift 2 ;;
 		--port) ports="$2"; shift 2 ;;
 		--proto) proto="$2"; shift 2 ;;
 		--pid) pid="$2"; shift 2 ;;
+		--allow-fork) allow_fork="1"; shift ;;
+		--start-time) start_time="$2"; shift 2 ;;
+		--min-start-time) min_start_time="$2"; shift 2 ;;
+		--stable-ms) stable_ms="$2"; shift 2 ;;
 		--pidfile) pidfile="$2"; shift 2 ;;
 		--match) match="$2"; shift 2 ;;
 		--timeout-ms) timeout_ms="$2"; shift 2 ;;
@@ -1061,14 +1068,22 @@ fss_wait_service() {
 	set -- wait --bin "${bin}" --timeout-ms "${timeout_ms}"
 	[ -n "${ports}" ] && set -- "$@" --port "${ports}" --proto "${proto}" --report-conflicts
 	[ -n "${pid}" ] && set -- "$@" --pid "${pid}"
+	[ "${allow_fork}" = "1" ] && set -- "$@" --allow-fork
+	[ -n "${start_time}" ] && set -- "$@" --start-time "${start_time}"
+	[ -n "${min_start_time}" ] && set -- "$@" --min-start-time "${min_start_time}"
+	[ -n "${stable_ms}" ] && set -- "$@" --stable-ms "${stable_ms}"
 	[ -n "${pidfile}" ] && set -- "$@" --pidfile "${pidfile}"
 	[ -n "${match}" ] && set -- "$@" --match "${match}"
 	got_pid=$(/koolshare/bin/proc-tool "$@" 2>"${err_file}")
 	rc=$?
 	if [ "${rc}" = "0" ] && [ -n "${got_pid}" ]; then
-		rm -f "${err_file}" >/dev/null 2>&1
-		[ "${verbose}" = "1" ] && echo_date "${bin}启动成功，pid：${got_pid}"
-		return 0
+		if [ -n "${pid}" ] && [ "${allow_fork}" != "1" ] && [ "${got_pid}" != "${pid}" ]; then
+			rc=1
+		else
+			rm -f "${err_file}" >/dev/null 2>&1
+			[ "${verbose}" = "1" ] && echo_date "${bin}启动成功，pid：${got_pid}"
+			return 0
+		fi
 	fi
 	if [ "${soft}" = "1" ]; then
 		rm -f "${err_file}" >/dev/null 2>&1

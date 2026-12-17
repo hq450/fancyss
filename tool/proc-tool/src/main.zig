@@ -69,7 +69,8 @@ const BinList = struct {
 
     fn contains(self: *const BinList, name: []const u8) bool {
         for (self.items[0..self.len]) |b| {
-            if (mem.eql(u8, b, name)) return true;
+            const cmp = if (b.len > 15) b[0..15] else b;
+            if (mem.eql(u8, cmp, name) or mem.eql(u8, b, name)) return true;
         }
         return false;
     }
@@ -238,24 +239,60 @@ fn statPathZ(path: [*:0]const u8) ?linux.Stat {
     return st;
 }
 
-fn isProcZombie(pid: i32) bool {
-    var path_buf: [64]u8 = undefined;
-    var stat_buf: [256]u8 = undefined;
-    const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/stat", .{pid}) catch return false;
-    const raw = readFileSmallZ(path_z.ptr, &stat_buf) orelse return false;
-    const rparen = mem.lastIndexOfScalar(u8, raw, ')') orelse return false;
-    if (rparen + 2 >= raw.len) return false;
-    const state = raw[rparen + 2];
+const ProcStatInfo = struct {
+    state: u8,
+    ppid: i32,
+    start_time: u64,
+};
+
+fn isDeadState(state: u8) bool {
     return state == 'Z' or state == 'X' or state == 'x';
+}
+
+fn parseProcStatInfo(stat_data: []const u8) ?ProcStatInfo {
+    const rparen = mem.lastIndexOfScalar(u8, stat_data, ')') orelse return null;
+    if (rparen + 1 >= stat_data.len) return null;
+    var tok = mem.tokenizeAny(u8, stat_data[rparen + 1 ..], " \t\r\n");
+    const st_tok = tok.next() orelse return null;
+    if (st_tok.len == 0) return null;
+    const ppid_tok = tok.next() orelse return null;
+    const ppid_u = parseUint(u32, ppid_tok) orelse 0;
+    const ppid: i32 = if (ppid_u <= std.math.maxInt(i32)) @intCast(ppid_u) else 0;
+    // Field 3 is token 0 (state), field 4 is token 1 (ppid); skip tokens 2..18 (17 tokens) to reach field 22 (starttime).
+    var skip: usize = 0;
+    while (skip < 17) : (skip += 1) {
+        _ = tok.next() orelse return null;
+    }
+    const start_tok = tok.next() orelse return null;
+    const start_time = parseUint(u64, start_tok) orelse return null;
+    return .{
+        .state = st_tok[0],
+        .ppid = ppid,
+        .start_time = start_time,
+    };
+}
+
+fn readProcStatInfo(pid: i32) ?ProcStatInfo {
+    var path_buf: [64]u8 = undefined;
+    var stat_buf: [512]u8 = undefined;
+    const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/stat", .{pid}) catch return null;
+    const raw = readFileSmallZ(path_z.ptr, &stat_buf) orelse return null;
+    return parseProcStatInfo(raw);
+}
+
+fn isProcZombie(pid: i32) bool {
+    const info = readProcStatInfo(pid) orelse return false;
+    return isDeadState(info.state);
 }
 
 fn pidAlive(pid: i32) bool {
     if (pid <= 0) return false;
     const rc = linux.kill(pid, 0);
     const signed: isize = @bitCast(rc);
-    if (signed == 0) return !isProcZombie(pid);
-    const err = -signed;
-    if (err == @intFromEnum(linux.E.PERM)) return !isProcZombie(pid);
+    if (signed == 0 or -signed == @intFromEnum(linux.E.PERM)) {
+        const info = readProcStatInfo(pid) orelse return false;
+        return !isDeadState(info.state);
+    }
     return false;
 }
 
@@ -585,6 +622,8 @@ fn collectProcPidsMatching(bins: ?*const BinList, out: *[MAX_PIDS]i32) usize {
                 const comm = readProcComm(pid, &comm_buf) orelse continue;
                 if (!bl.contains(comm)) continue;
             }
+            const st_info = readProcStatInfo(pid) orelse continue;
+            if (isDeadState(st_info.state)) continue;
             if (len < MAX_PIDS) {
                 out[len] = pid;
                 len += 1;
@@ -838,11 +877,73 @@ fn cmdNamedListener(args: []const []const u8) u8 {
     return 0;
 }
 
+fn pidMatchesCmdline(pid: i32, substr: []const u8) bool {
+    if (substr.len == 0) return true;
+    var cmd_buf: [2048]u8 = undefined;
+    const cmdline = readProcCmdline(pid, &cmd_buf) orelse return false;
+    for (cmd_buf[0..cmdline.len]) |*c| {
+        if (c.* == 0) c.* = ' ';
+    }
+    return mem.indexOf(u8, cmd_buf[0..cmdline.len], substr) != null;
+}
+
+fn pidSatisfiesWait(
+    pid: i32,
+    bins: *const BinList,
+    match_sub: []const u8,
+    proto: Proto,
+    ports: *const PortList,
+    bind: BindMode,
+    expected_start_time: ?u64,
+    min_start_time: ?u64,
+) bool {
+    if (pid <= 0) return false;
+    const info = readProcStatInfo(pid) orelse return false;
+    if (isDeadState(info.state)) return false;
+    if (expected_start_time) |est| {
+        if (info.start_time != est) return false;
+    }
+    if (min_start_time) |mst| {
+        if (info.start_time < mst) return false;
+    }
+    if (bins.len > 0) {
+        var comm_buf: [128]u8 = undefined;
+        const comm = readProcComm(pid, &comm_buf) orelse return false;
+        if (!bins.contains(comm)) return false;
+    }
+    if (match_sub.len > 0) {
+        if (!pidMatchesCmdline(pid, match_sub)) return false;
+    }
+    if (ports.len > 0) {
+        var single: PidList = .{};
+        single.add(pid);
+        var owners: [MAX_OWNERS]OwnerEntry = undefined;
+        const olen = findOwners(proto, ports, &single, null, bind, &owners);
+        if (olen == 0) return false;
+    }
+    return true;
+}
+
+fn readPidfile(pidfile_path: []const u8) ?i32 {
+    var pf_z_buf: [256]u8 = undefined;
+    var pf_content: [64]u8 = undefined;
+    const pf_z = std.fmt.bufPrintZ(&pf_z_buf, "{s}", .{pidfile_path}) catch return null;
+    const raw = readFileSmallZ(pf_z.ptr, &pf_content) orelse return null;
+    const trimmed = mem.trim(u8, raw, " \t\r\n");
+    const pf_u = parseUint(u32, trimmed) orelse return null;
+    if (pf_u == 0 or pf_u > std.math.maxInt(i32)) return null;
+    return @intCast(pf_u);
+}
+
 fn cmdWait(args: []const []const u8) u8 {
     var bin_name: []const u8 = "";
     var match_sub: []const u8 = "";
     var pidfile_path: []const u8 = "";
     var watch_pid: i32 = 0;
+    var allow_fork = false;
+    var expected_start_time: ?u64 = null;
+    var min_start_time: ?u64 = null;
+    var stable_ms: u64 = 0;
     var ports: PortList = .{};
     var proto: Proto = .any;
     var bind: BindMode = .any;
@@ -859,6 +960,17 @@ fn cmdWait(args: []const []const u8) u8 {
             if (parseUint(u32, args[i])) |p| {
                 if (p > 0 and p <= std.math.maxInt(i32)) watch_pid = @intCast(p);
             }
+        } else if (mem.eql(u8, args[i], "--allow-fork")) {
+            allow_fork = true;
+        } else if (mem.eql(u8, args[i], "--start-time") and i + 1 < args.len) {
+            i += 1;
+            expected_start_time = parseUint(u64, args[i]);
+        } else if (mem.eql(u8, args[i], "--min-start-time") and i + 1 < args.len) {
+            i += 1;
+            min_start_time = parseUint(u64, args[i]);
+        } else if (mem.eql(u8, args[i], "--stable-ms") and i + 1 < args.len) {
+            i += 1;
+            stable_ms = parseUint(u64, args[i]) orelse 0;
         } else if (mem.eql(u8, args[i], "--pidfile") and i + 1 < args.len) {
             i += 1;
             pidfile_path = args[i];
@@ -885,88 +997,144 @@ fn cmdWait(args: []const []const u8) u8 {
     var bins: BinList = .{};
     if (bin_name.len > 0) parseBins(bin_name, &bins);
 
+    if (watch_pid == 0 and pidfile_path.len == 0 and bins.len == 0 and ports.len == 0 and match_sub.len == 0) {
+        return 1;
+    }
+
+    var effective_min_start = min_start_time;
+    if (watch_pid > 0) {
+        if (readProcStatInfo(watch_pid)) |info| {
+            if (!isDeadState(info.state)) {
+                if (expected_start_time == null and !allow_fork) {
+                    expected_start_time = info.start_time;
+                }
+                if (allow_fork and effective_min_start == null) {
+                    effective_min_start = info.start_time;
+                }
+            }
+        }
+    }
+
     const start_ms = nowMs();
     var tick: usize = 0;
     var dead_ticks: usize = 0;
     var out_buf: [64]u8 = undefined;
 
     while (true) {
-        if (ports.len > 0) {
-            var owners: [MAX_OWNERS]OwnerEntry = undefined;
-            var pids: PidList = .{};
-            const olen = if (bins.len > 0)
-                findOwners(proto, &ports, &pids, &bins, bind, &owners)
-            else if (watch_pid > 0) blk: {
-                pids.add(watch_pid);
-                break :blk findOwners(proto, &ports, &pids, null, bind, &owners);
-            } else blk: {
-                pids.all = true;
-                break :blk findOwners(proto, &ports, &pids, null, bind, &owners);
-            };
-            if (olen > 0) {
-                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{owners[0].pid}) catch return 0;
-                writeAllFd(1, line);
-                return 0;
+        var ready_pid: ?i32 = null;
+        var watch_dead = false;
+
+        if (watch_pid > 0 and !allow_fork) {
+            // Strict foreground PID mode: ONLY watch_pid itself (with matching start_time, comm, match, port) can satisfy readiness.
+            const info_opt = readProcStatInfo(watch_pid);
+            const alive = if (info_opt) |info|
+                !isDeadState(info.state) and (expected_start_time == null or info.start_time == expected_start_time.?)
+            else
+                false;
+            if (!alive) {
+                watch_dead = true;
+            } else {
+                dead_ticks = 0;
+                if (expected_start_time == null) expected_start_time = info_opt.?.start_time;
+                if (pidSatisfiesWait(watch_pid, &bins, match_sub, proto, &ports, bind, expected_start_time, effective_min_start)) {
+                    ready_pid = watch_pid;
+                }
             }
-        } else if (pidfile_path.len > 0) {
-            var pf_z_buf: [256]u8 = undefined;
-            var pf_content: [64]u8 = undefined;
-            if (std.fmt.bufPrintZ(&pf_z_buf, "{s}", .{pidfile_path})) |pf_z| {
-                if (readFileSmallZ(pf_z.ptr, &pf_content)) |raw| {
-                    const trimmed = mem.trim(u8, raw, " \t\r\n");
-                    if (parseUint(u32, trimmed)) |pf_u| {
-                        if (pf_u > 0 and pf_u <= std.math.maxInt(i32)) {
-                            const pf_pid: i32 = @intCast(pf_u);
-                            if (pidAlive(pf_pid)) {
-                                var comm_buf: [128]u8 = undefined;
-                                const comm = readProcComm(pf_pid, &comm_buf) orelse "";
-                                if (bins.len == 0 or bins.contains(comm)) {
-                                    const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{pf_pid}) catch return 0;
-                                    writeAllFd(1, line);
-                                    return 0;
-                                }
-                            }
+        } else if (watch_pid > 0 and allow_fork) {
+            // Daemonizing fork mode: accept watch_pid or a freshly spawned child matching bins/match/ports with start_time >= watch start_time.
+            if (pidSatisfiesWait(watch_pid, &bins, match_sub, proto, &ports, bind, expected_start_time, effective_min_start)) {
+                ready_pid = watch_pid;
+            } else if (bins.len > 0 or match_sub.len > 0 or ports.len > 0) {
+                var cands: [MAX_PIDS]i32 = undefined;
+                const clen = collectProcPidsMatching(if (bins.len > 0) &bins else null, &cands);
+                for (cands[0..clen]) |cpid| {
+                    if (pidSatisfiesWait(cpid, &bins, match_sub, proto, &ports, bind, null, effective_min_start)) {
+                        ready_pid = cpid;
+                        break;
+                    }
+                }
+            }
+            if (ready_pid == null and !pidAlive(watch_pid)) {
+                var any_fresh_alive = false;
+                if (bins.len > 0) {
+                    var cands: [MAX_PIDS]i32 = undefined;
+                    const clen = collectProcPidsMatching(&bins, &cands);
+                    for (cands[0..clen]) |cpid| {
+                        const cinfo = readProcStatInfo(cpid) orelse continue;
+                        if (effective_min_start == null or cinfo.start_time >= effective_min_start.?) {
+                            any_fresh_alive = true;
+                            break;
                         }
                     }
                 }
-            } else |_| {}
-        } else if (match_sub.len > 0) {
-            if (findByCmdlineMatch(bin_name, match_sub)) |pid| {
-                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{pid}) catch return 0;
-                writeAllFd(1, line);
-                return 0;
+                if (!any_fresh_alive) watch_dead = true else dead_ticks = 0;
+            } else if (ready_pid == null) {
+                dead_ticks = 0;
             }
-        } else if (bins.len > 0) {
-            var matched: [MAX_PIDS]i32 = undefined;
-            const mlen = collectProcPidsMatching(&bins, &matched);
-            if (mlen > 0) {
-                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{matched[0]}) catch return 0;
-                writeAllFd(1, line);
-                return 0;
+        } else if (pidfile_path.len > 0) {
+            if (readPidfile(pidfile_path)) |pf_pid| {
+                if (pidSatisfiesWait(pf_pid, &bins, match_sub, proto, &ports, bind, null, effective_min_start)) {
+                    ready_pid = pf_pid;
+                }
             }
-        } else if (watch_pid > 0) {
-            if (pidAlive(watch_pid)) {
-                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{watch_pid}) catch return 0;
-                writeAllFd(1, line);
-                return 0;
+        } else if (bins.len > 0 or match_sub.len > 0) {
+            var cands: [MAX_PIDS]i32 = undefined;
+            const clen = collectProcPidsMatching(if (bins.len > 0) &bins else null, &cands);
+            for (cands[0..clen]) |cpid| {
+                if (pidSatisfiesWait(cpid, &bins, match_sub, proto, &ports, bind, null, effective_min_start)) {
+                    ready_pid = cpid;
+                    break;
+                }
             }
-        } else {
-            return 1;
+        } else if (ports.len > 0) {
+            var all_pids: PidList = .{ .all = true };
+            var owners: [MAX_OWNERS]OwnerEntry = undefined;
+            const olen = findOwners(proto, &ports, &all_pids, null, bind, &owners);
+            for (owners[0..olen]) |o| {
+                const info = readProcStatInfo(o.pid) orelse continue;
+                if (isDeadState(info.state)) continue;
+                if (effective_min_start) |mst| {
+                    if (info.start_time < mst) continue;
+                }
+                ready_pid = o.pid;
+                break;
+            }
         }
 
-        // Fail-fast: if watched PID has exited AND no matching binary process exists for 2 consecutive checks.
-        if (watch_pid > 0 and !pidAlive(watch_pid)) {
-            var any_bin_alive = false;
-            if (bins.len > 0) {
-                var matched: [MAX_PIDS]i32 = undefined;
-                any_bin_alive = collectProcPidsMatching(&bins, &matched) > 0;
+        if (ready_pid) |rpid| {
+            if (stable_ms == 0) {
+                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{rpid}) catch return 0;
+                writeAllFd(1, line);
+                return 0;
             }
-            if (!any_bin_alive) {
-                dead_ticks += 1;
-                if (dead_ticks >= 2) {
-                    if (report_conflicts and ports.len > 0) emitConflicts(proto, &ports, bind);
-                    return 2;
+            const hold_st = if (readProcStatInfo(rpid)) |hi| hi.start_time else null;
+            const hold_start = nowMs();
+            var held_ok = (hold_st != null);
+            while (held_ok) {
+                const held = nowMs() -| hold_start;
+                if (held >= stable_ms) break;
+                const rem_hold = stable_ms - held;
+                sleepMs(@min(@as(u64, 25), rem_hold));
+                if (!pidSatisfiesWait(rpid, &bins, match_sub, proto, &ports, bind, hold_st, effective_min_start)) {
+                    held_ok = false;
                 }
+            }
+            if (held_ok) {
+                const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{rpid}) catch return 0;
+                writeAllFd(1, line);
+                return 0;
+            }
+            if (watch_pid > 0 and !allow_fork) {
+                if (report_conflicts and ports.len > 0) emitConflicts(proto, &ports, bind);
+                return 2;
+            }
+        }
+
+        if (watch_dead) {
+            dead_ticks += 1;
+            if (dead_ticks >= 2) {
+                if (report_conflicts and ports.len > 0) emitConflicts(proto, &ports, bind);
+                return 2;
             }
         }
 
@@ -1310,16 +1478,8 @@ fn parseVmRssKb(status_data: []const u8) u64 {
 }
 
 fn parseStatStartTimeTicks(stat_data: []const u8) ?u64 {
-    // Field 2 is "(comm)" which may contain spaces/parens; locate the last ')'.
-    const rparen = mem.lastIndexOfScalar(u8, stat_data, ')') orelse return null;
-    if (rparen + 1 >= stat_data.len) return null;
-    var tok = mem.tokenizeAny(u8, stat_data[rparen + 1 ..], " \t\r\n");
-    // Field 3 is token 0; field 22 (starttime) is token 19.
-    var idx: usize = 0;
-    while (tok.next()) |field| : (idx += 1) {
-        if (idx == 19) return parseUint(u64, field);
-    }
-    return null;
+    const info = parseProcStatInfo(stat_data) orelse return null;
+    return info.start_time;
 }
 
 fn readProcRssKb(pid: i32) u64 {
