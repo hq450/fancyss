@@ -103,6 +103,9 @@ done
 
 if binaries_dir="$(resolve_fancyss_binaries_dir "proc-tool")"; then
     mkdir -p "$binaries_dir"
+    if [[ ${#TARGETS[@]} -eq 5 ]]; then
+        find "$binaries_dir" -maxdepth 1 -type f \( -name 'proc-tool-v*-linux-*' -o -name 'SHA256SUMS-v*' \) ! -name "proc-tool-v${VERSION}-linux-*" ! -name "SHA256SUMS-v${VERSION}" -delete
+    fi
     for f in "${BUILT_FILES[@]}"; do
         cp -f "$OUT_DIR/$f" "$binaries_dir/"
         chmod 0755 "$binaries_dir/$f"

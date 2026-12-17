@@ -151,6 +151,11 @@ for tool in manifest["zig_tools"]:
             if out != ver_num:
                 print(f"!!! Zig tool version string mismatch: {host_bin.relative_to(repo)} printed {out!r} != {ver_num!r}", file=sys.stderr)
                 missing = 1
+    dist_dir = repo / "binaries" / tool["dist"]
+    stale_sums = sorted(p.name for p in dist_dir.glob("SHA256SUMS-v*") if p.name != f"SHA256SUMS-{ver}")
+    if stale_sums:
+        print(f"!!! stale historical checksums in {dist_dir.relative_to(repo)}: {stale_sums}", file=sys.stderr)
+        missing = 1
 sys.exit(missing)
 PY
 }
