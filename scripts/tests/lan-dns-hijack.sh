@@ -4,7 +4,14 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-sed -n '/^dns_hijack_control() {/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" > "$tmp/rules.sh"
+{
+    for fn in normalize_acl_match_mode get_acl_match_mode is_valid_acl_mac normalize_acl_mac get_acl_rule_label; do
+        sed -n "/^${fn}() {/,/^}/p" "$repo/fancyss/scripts/ss_base.sh"
+    done
+    for fn in fss_ipt_exec dns_hijack_control; do
+        sed -n "/^${fn}() {/,/^}/p" "$repo/fancyss/scripts/ss_iptables.sh"
+    done
+} > "$tmp/rules.sh"
 source "$tmp/rules.sh"
 
 VLAN_INDEXS="0 97 98"

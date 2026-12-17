@@ -2,20 +2,47 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 tool=${SUB_TOOL:-"$repo/binaries/sub-tool/sub-tool-v$(cat "$repo/tool/sub-tool/VERSION")-linux-x86_64"}
+node_tool=${NODE_TOOL:-"$repo/binaries/node-tool/node-tool-v$(cat "$repo/tool/node-tool/VERSION")-linux-x86_64"}
 DIR=$(mktemp -d)
-trap 'rm -rf "$DIR"' EXIT
+MOCK_PID=""
+cleanup() {
+    [[ -n "$MOCK_PID" ]] && kill "$MOCK_PID" 2>/dev/null || true
+    rm -rf "$DIR"
+}
+trap cleanup EXIT
+printf '{"fss_data_schema":"2","fss_node_order":""}\n' > "$DIR/skipd.json"
+python3 "$repo/scripts/tests/lib/mock_skipd.py" "$DIR/skipd.sock" "$DIR/skipd.json" &
+MOCK_PID=$!
+for _ in $(seq 1 50); do
+    [[ -S "$DIR/skipd.sock" ]] && break
+    sleep 0.05
+done
+[[ -S "$DIR/skipd.sock" ]] || { echo "mock skipd failed to start" >&2; exit 1; }
+mkdir -p "$DIR/bin"
+cat > "$DIR/bin/node-tool" <<EOF
+#!/bin/sh
+if [ "\${1:-}" = "version" ]; then
+    exec "$node_tool" version
+fi
+exec "$node_tool" "\$@" --socket "$DIR/skipd.sock"
+EOF
+chmod +x "$DIR/bin/node-tool"
+export PATH="$DIR/bin:$PATH"
 source "$repo/fancyss/scripts/ss_local_import.sh"
-source <(sed -n '/^sub_validate_jsonl_file(){/,/^}/p' "$repo/fancyss/scripts/ss_node_subscribe.sh")
+source <(sed -n '/^pick_node_tool(){/,/^}/p; /^sub_validate_jsonl_file(){/,/^}/p' "$repo/fancyss/scripts/ss_node_subscribe.sh")
+LOCAL_SPLIT_META_VALID=0
+LOCAL_SPLIT_META=""
 echo_date() { :; }
 cat > "$DIR/upload" <<'EOF'
 proxies:
   - {name: Base, type: ss, server: one.invalid, port: 443, cipher: aes-128-gcm, password: "abc +@"}
-  - {name: Extra, type: anytls, server: two.invalid, port: 443, password: extra}
+  - {name: AnyTLS, type: anytls, server: two.invalid, port: 443, password: extra}
+  - {name: FullOnly, type: tuic, server: three.invalid, port: 443, uuid: 11111111-1111-1111-1111-111111111111, password: secret}
 EOF
 sub_import_prepare_nodes "$tool" "$DIR/upload" full
-jq -es 'length == 2 and all(.[]; has("group")==false and has("_source")==false and has("_profile_id")==false and has("_id")==false)' "$DIR/input" >/dev/null
+jq -es 'length == 3 and all(.[]; has("group")==false and has("_source")==false and has("_profile_id")==false and has("_id")==false)' "$DIR/input" >/dev/null
 sub_import_prepare_nodes "$tool" "$DIR/upload" lite
-jq -es 'length == 1 and .[0].name=="Base" and (.[0].password|@base64d)=="abc +@"' "$DIR/input" >/dev/null
+jq -es 'length == 2 and .[0].name=="Base" and (.[0].password|@base64d)=="abc +@" and .[1].name=="AnyTLS"' "$DIR/input" >/dev/null
 echo '  - {type: trojan, name: incomplete}' >> "$DIR/upload"
 if sub_import_prepare_nodes "$tool" "$DIR/upload" full; then exit 1; fi
 printf 'proxy-groups:\n  - {name: Direct, type: select, proxies: [DIRECT]}\n' > "$DIR/upload"

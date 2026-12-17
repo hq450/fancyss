@@ -6,9 +6,12 @@ version=$(cat "$repo/tool/sub-tool/VERSION")
 tool=${SUB_TOOL:-"$repo/binaries/sub-tool/sub-tool-v$version-linux-x86_64"}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin"
+ln -s "$tool" "$tmp/bin/sub-tool"
+export PATH="$tmp/bin:$PATH"
 cd "$tmp"
 # Avoid sourcing the updater's router bootstrap or opening its DBus socket.
-sed -n '/^SUB_XRAY_DEFAULTS=/p; /^sub_parse_xdrive_json() (/ ,/^)/p; /^sub_filter_xdrive_links()(/ ,/^)/p' \
+sed -n '/^SUB_XRAY_DEFAULTS=/p; /^pick_sub_tool(){/,/^}/p; /^sub_parse_xdrive_json() (/ ,/^)/p; /^sub_filter_xdrive_links()(/ ,/^)/p' \
     "$repo/fancyss/scripts/ss_node_subscribe.sh" > parsers.sh
 source ./parsers.sh
 echo_date() { echo "$@"; }
@@ -40,22 +43,18 @@ done
 cat > doc <<'JSON'
 {"remarks":"fixture","outbounds":[{"protocol":"vless","settings":{"vnext":[{"address":"test.invalid","port":443,"users":[{"id":"user","encryption":"private-key"}]}]},"streamSettings":{"network":"xdrive","xdriveSettings":{"service":"local","remoteFolder":"private-store"}},"mux":{"enabled":true}}],"wide":9223372036854775807}
 JSON
-for SUB_STORAGE_SCHEMA in 1 2; do
-    for security in absent null '""' '"none"' '"tls"'; do
-        if [[ $security == absent ]]; then
-            cp doc accepted
-        else
-            sed "s/\"network\":\"xdrive\"/\"network\":\"xdrive\",\"security\":$security/" doc > accepted
-        fi
-        sub_parse_xdrive_json accepted nodes group
-        jq -e '.type == "4" and .xray_use_json == "1"' nodes >/dev/null
-        if [[ $SUB_STORAGE_SCHEMA == 2 ]]; then
-            jq -e --argjson defaults "$SUB_XRAY_DEFAULTS" 'contains($defaults)' nodes >/dev/null
-        fi
-        stored=$(jq -r '.xray_json' nodes)
-        if [[ $SUB_STORAGE_SCHEMA == 1 ]]; then stored=$(printf '%s' "$stored" | base64 -d); fi
-        test "$stored" = "$(cat accepted)"
-    done
+SUB_XRAY_DEFAULTS='{"xray_alterid":"0","xray_encryption":"none","xray_network":"tcp","xray_headtype_tcp":"none","xray_headtype_kcp":"none","xray_headtype_quic":"none","xray_grpc_mode":"gun","xray_xhttp_mode":"auto","xray_network_security":"none"}'
+for security in absent null '""' '"none"' '"tls"'; do
+    if [[ $security == absent ]]; then
+        cp doc accepted
+    else
+        sed "s/\"network\":\"xdrive\"/\"network\":\"xdrive\",\"security\":$security/" doc > accepted
+    fi
+    sub_parse_xdrive_json accepted nodes group
+    jq -e '.type == "4" and .xray_use_json == "1" and ._b64_mode == "raw"' nodes >/dev/null
+    jq -e --argjson defaults "$SUB_XRAY_DEFAULTS" 'contains($defaults)' nodes >/dev/null
+    stored=$(jq -r '.xray_json' nodes)
+    test "$stored" = "$(cat accepted)"
 done
 for security in '"reality"' '"private-unsupported"' false 0 '[]' '{}'; do
     sed "s/\"network\":\"xdrive\"/\"network\":\"xdrive\",\"security\":$security/" doc > invalid

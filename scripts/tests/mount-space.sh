@@ -45,7 +45,7 @@ detect_dig
 echo 'mount space and dig selection passed'
 
 # Exercise BusyBox ash pre-flight JFFS space checks and P*.sh rollback in install.sh.
-sed -n '/^exit_install()/,/^}/p;/^cleanup_install_tmp()/,/^}/p;/^mount_available_kb()/,/^}/p;/^measure_paths_kb()/,/^}/p;/^estimate_reclaimable_jffs_kb()/,/^}/p;/^estimate_reclaimable_data_kb()/,/^}/p;/^estimate_candidate_jffs_need_kb()/,/^}/p;/^install_now()/,/^}/p' "$repo/fancyss/install.sh" |
+sed -n '/^FSS_DATA_OFFLOAD_BINS=/p;/^FSS_DATA_CLEANUP_BINS=/p;/^get_ubi_leb_size()/,/^}/p;/^system_has_entropy_daemon()/,/^}/p;/^exit_install()/,/^}/p;/^cleanup_install_tmp()/,/^}/p;/^mount_available_kb()/,/^}/p;/^measure_paths_kb()/,/^}/p;/^estimate_reclaimable_jffs_kb()/,/^}/p;/^estimate_reclaimable_data_kb()/,/^}/p;/^estimate_candidate_jffs_need_kb()/,/^}/p;/^install_now()/,/^}/p' "$repo/fancyss/install.sh" |
 	sed -e "s#/koolshare/#$tmp/ks/#g" \
 		-e "s#/koolshare\"#$tmp/ks\"#g" \
 		-e "s#/tmp/ss_backup#$tmp/ss_backup#g" \

@@ -63,8 +63,8 @@ smartdns_append_server_line() {
 	local host="$5"
 	local host_ip="$6"
 	local flags="$7"
-	local use_proxy="$8"
-	local url="$9"
+	local use_proxy="${8:-0}"
+	local url="${9:-}"
 	local line=""
 	local extras="${flags}"
 	if [ "${use_proxy}" = "1" ];then

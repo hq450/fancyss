@@ -11,8 +11,8 @@ import pathlib, re, sys
 
 repo = pathlib.Path(sys.argv[1])
 ss_conf = (repo / "fancyss/scripts/ss_conf.sh").read_text(encoding="utf-8")
-m = re.search(r"backup_tar\(\)\{(.*?)\n\}", ss_conf, re.S)
-assert m, "backup_tar() not found"
+m = re.search(r"backup_tar_do\(\)\{(.*?)\n\}", ss_conf, re.S)
+assert m, "backup_tar_do() not found"
 body = m.group(1)
 
 expected_bins = set()
@@ -34,12 +34,13 @@ assert not missing_res, f"backup_tar missing res: {missing_res}"
 PY
 
 # 2. Exercise backup_tar() under BusyBox ash for full (including /data symlink & layer/layer.js) and lite.
-sed -n '/^backup_tar_copy_file()/,/^}/p;/^backup_tar()/,/^}/p' "$repo/fancyss/scripts/ss_conf.sh" |
+sed -n '/^backup_tar_copy_file()/,/^}/p;/^backup_tar_copy_bin()/,/^}/p;/^backup_tar_generate_manifest()/,/^}/p;/^backup_tar_write_ready_marker()/,/^}/p;/^backup_tar_do()/,/^}/p;/^backup_tar()/,/^}/p' "$repo/fancyss/scripts/ss_conf.sh" |
 	sed -e "s#/koolshare/#$tmp/ks/#g" \
 		-e "s#/koolshare\$#$tmp/ks#g" \
 		-e "s# /koolshare # $tmp/ks #g" \
 		-e "s#cd /tmp#cd \"$tmp\"#g" \
 		-e "s#/tmp/files#$tmp/files#g" \
+		-e "s#/tmp/fancyss_pack_stage#$tmp/fancyss_pack_stage#g" \
 		-e "s#/tmp/shadowsocks#$tmp/shadowsocks#g" >"$tmp/backup.sh"
 
 run_case() {
@@ -82,6 +83,8 @@ run_case() {
 set -eu
 echo_date() { :; }
 prepare_download_dir() { mkdir -p "$tmp/files"; }
+with_download_job_lock() { shift; "\$@"; }
+df() { printf 'Filesystem 1K-blocks Used Available Use%% Mounted on\n/dev/root 1048576 100000 948576 10%% /tmp\n'; }
 get_pkg_name() { echo fancyss; }
 get_pkg_arch() { echo qca; }
 get_pkg_type() { echo "$pkg_type"; }
@@ -104,6 +107,7 @@ EOF
 	tar -tzf "$tmp/files/shadowsocks.tar.gz" >"$tmp/members.txt"
 	for req in \
 		shadowsocks/.valid \
+		shadowsocks/.size_manifest \
 		shadowsocks/install.sh \
 		shadowsocks/uninstall.sh \
 		shadowsocks/webs/Module_shadowsocks.asp \
@@ -114,6 +118,10 @@ EOF
 		shadowsocks/res/flag-emoji.css \
 		shadowsocks/res/layer.js \
 		shadowsocks/bin/geotool \
+		shadowsocks/bin/proc-tool \
+		shadowsocks/bin/dnsclient \
+		shadowsocks/bin/timeout-zig \
+		shadowsocks/bin/xapi-tool \
 		shadowsocks/bin/webtest-tool \
 		shadowsocks/bin/webtestctl \
 		shadowsocks/bin/anytls-zig \
@@ -122,6 +130,7 @@ EOF
 	do
 		grep -Fxq "$req" "$tmp/members.txt" || { echo "missing $req in $pkg_type archive" >&2; exit 1; }
 	done
+	grep -q '^OK|' "$tmp/files/.fancyss_pack_ready" || { echo "missing OK pack ready marker" >&2; exit 1; }
 
 	# Symlinked binaries like /data/xray must be packed as regular files, not dangling symlinks.
 	mkdir -p "$tmp/unpack-$pkg_type"

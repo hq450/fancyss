@@ -233,7 +233,7 @@ sed "s#/var/run/fancyss-#$work/fancyss-#g" "$repo/fancyss/scripts/ss_partial_app
 . "$work/apply.sh"
 . "$repo/fancyss/scripts/ss_cron.sh"
 {
-	for fn in get_acl_rule_label get_acl_match_mode; do
+	for fn in normalize_acl_match_mode get_acl_match_mode is_valid_acl_mac normalize_acl_mac get_acl_rule_label; do
 		sed -n "/^${fn}() {/,/^}/p" "$repo/fancyss/scripts/ss_base.sh"
 	done
 	for fn in fss_ipt_exec dns_hijack_control; do

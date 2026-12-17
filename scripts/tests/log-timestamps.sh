@@ -10,7 +10,7 @@ cat >"$KSROOT/scripts/base.sh" <<'SH'
 alias echo_date='echo 【$(date "+%Y年%m月%d日 %T")】:'
 dbus() { :; }
 SH
-for lib in ss_jq ss_log ss_node_common ss_subscribe_profile_lib ss_node_shunt; do
+for lib in ss_common_util ss_jq ss_log ss_node_common ss_subscribe_profile_lib ss_node_shunt; do
 	ln -s "$repo/fancyss/scripts/$lib.sh" "$KSROOT/scripts/$lib.sh"
 	ln -s "$repo/fancyss/scripts/$lib.sh" "$tmp/pkg/scripts/$lib.sh"
 done

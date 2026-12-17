@@ -269,7 +269,7 @@ $(fss_airport_special_active_identities 2>/dev/null)
 
 fss_dns_is_ip_literal() {
 	case "$1" in
-	*:*) __valid_ip46 "$1" >/dev/null 2>&1 || [ "$?" = "1" ] ;;
+	*:*) fss_valid_ip46 "$1" >/dev/null 2>&1 || [ "$?" = "1" ] ;;
 	*) printf '%s\n' "$1" | awk -F '.' 'NF != 4 {exit 1} {for (i=1; i<=4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1}' ;;
 	esac
 }

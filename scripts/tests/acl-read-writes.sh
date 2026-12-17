@@ -6,7 +6,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 mkdir db
-for fn in normalize_acl_mac is_valid_acl_mac acl_is_cidr_rule get_acl_host_ip get_arp_mac_by_ip resolve_acl_mac \
+source "$repo/fancyss/scripts/ss_common_util.sh"
+for fn in normalize_acl_match_mode get_acl_match_mode normalize_acl_mac is_valid_acl_mac acl_is_cidr_rule get_acl_host_ip get_arp_mac_by_ip resolve_acl_mac \
     is_valid_acl_source is_acl_rule_complete list_acl_rule_indexes get_acl_rule_indexes clear_acl_fields cleanup_acl_rule prepare_acl_rules; do
     sed -n "/^$fn() {/,/^}/p" "$repo/fancyss/scripts/ss_base.sh"
 done | sed "s#/var/lock/fancyss-acl-mac.lock#$tmp/mac.lock#g" >functions.sh

@@ -264,7 +264,7 @@ normalize_acl_match_mode() {
 
 get_acl_match_mode() {
 	local acl="$1" raw=""
-	eval raw=\$ss_acl_match_${acl}
+	eval raw=\"\${ss_acl_match_${acl}:-}\"
 	normalize_acl_match_mode "${raw}"
 }
 
@@ -463,9 +463,9 @@ is_acl_rule_complete() {
 
 get_acl_rule_label() {
 	local acl="$1" acl_ip="" acl_mac="" acl_match="" acl_name="" target=""
-	eval acl_ip=\$ss_acl_ip_${acl}
-	eval acl_mac=\$ss_acl_mac_${acl}
-	eval acl_name=\$ss_acl_name_${acl}
+	eval acl_ip=\"\${ss_acl_ip_${acl}:-}\"
+	eval acl_mac=\"\${ss_acl_mac_${acl}:-}\"
+	eval acl_name=\"\${ss_acl_name_${acl}:-}\"
 	acl_match=$(get_acl_match_mode "${acl}")
 	acl_mac=$(normalize_acl_mac "${acl_mac}")
 	case "${acl_match}" in
