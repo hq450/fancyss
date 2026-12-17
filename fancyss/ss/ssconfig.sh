@@ -258,10 +258,14 @@ log_xray_conf_test_failure(){
 }
 
 test_xray_conf(){
-	#uset _test_ret
-	local conf=$1
+	#uset _test_ret _test_dur
+	local conf="$1"
+	local quiet="${2:-0}"
 	local xray_asset_dir=""
-	echo_date "测试xray配置文件..."
+	local _t0="" _t1="" _s0="" _c0="" _s1="" _c1="" _dcs=0 _ds=0 _dt=0
+	_test_dur=""
+	[ "${quiet}" = "1" ] || echo_date "🧪测试xray配置文件..."
+	read -r _t0 _ < /proc/uptime 2>/dev/null || _t0=""
 	if [ "$(get_runtime_proxy_mode)" = "7" ] && type fss_shunt_xray_asset_dir >/dev/null 2>&1; then
 		xray_asset_dir="$(fss_shunt_xray_asset_dir 2>/dev/null || true)"
 	fi
@@ -270,6 +274,20 @@ test_xray_conf(){
 	else
 		local test_ret=$(run /koolshare/bin/xray run -config="${conf}" -test 2>&1)
 	fi
+	read -r _t1 _ < /proc/uptime 2>/dev/null || _t1=""
+	case "${_t0}:${_t1}" in
+	*[!0-9.:]*|:*|*:) ;;
+	*.*:*.*)
+		_s0="${_t0%.*}"; _c0="${_t0#*.}"; _c0="${_c0#0}"; [ -n "${_c0}" ] || _c0=0
+		_s1="${_t1%.*}"; _c1="${_t1#*.}"; _c1="${_c1#0}"; [ -n "${_c1}" ] || _c1=0
+		_dcs=$(( (_s1 - _s0) * 100 + _c1 - _c0 ))
+		[ "${_dcs}" -lt 0 ] && _dcs=0
+		_ds=$(( _dcs / 100 ))
+		_dt=$(( (_dcs % 100 + 5) / 10 ))
+		if [ "${_dt}" -ge 10 ]; then _ds=$(( _ds + 1 )); _dt=0; fi
+		_test_dur="${_ds}.${_dt}s"
+		;;
+	esac
 	local ret_1=$(echo "$test_ret" | grep "Configuration OK.")
 	local ret_2=$(echo "$test_ret" | grep "does not support fingerprint")
 	#local ret_2=$(echo $test_ret | grep "Old version of XTLS does not support fingerprint")
@@ -2471,38 +2489,38 @@ fss_run_xray_test_with_fp_fallback() {
 	local label="${2:-Xray配置文件}"
 	local fail_hint="${3:-请检查设置!!!}"
 	local rc="${4:-}"
+	local dur="${5:-}"
 	if [ -z "${rc}" ]; then
 		test_xray_conf "${conf}"
 		rc=$?
+		dur="${_test_dur:-}"
 	fi
 	case "${rc}" in
 	0)
-		echo_date "测试结果：${_test_ret}"
-		echo_date "${label}通过测试!!!"
+		echo_date "🧪${label}通过测试（${_test_ret}${dur:+，用时 ${dur}}）"
 		;;
 	2)
-		echo_date "测试结果：${_test_ret}"
-		echo_date "检测到当前Xray-core版本不支持fingerprint，自动移除后重试。"
+		echo_date "🧪测试结果：${_test_ret}"
+		echo_date "🧪检测到当前Xray-core版本不支持fingerprint，自动移除后重试。"
 		run jq 'del(.. | .fingerprint?)' "${conf}" | run sponge "${conf}"
 		test_xray_conf "${conf}"
 		case "$?" in
 		0)
-			echo_date "测试结果：${_test_ret}"
-			echo_date "${label}通过测试!!!"
+			echo_date "🧪${label}通过测试（${_test_ret}${_test_dur:+，用时 ${_test_dur}}）"
 			;;
 		*)
-			echo_date "测试结果：${_test_ret}"
+			echo_date "🧪测试结果：${_test_ret}"
 			log_xray_conf_test_failure "${_test_ret}"
-			echo_date "${label}没有通过测试，${fail_hint}"
+			echo_date "🧪${label}没有通过测试，${fail_hint}"
 			rm -f "${conf}"
 			close_in_five flag
 			;;
 		esac
 		;;
 	*)
-		echo_date "测试结果：${_test_ret}"
+		echo_date "🧪测试结果：${_test_ret}"
 		log_xray_conf_test_failure "${_test_ret}"
-		echo_date "${label}没有通过测试，${fail_hint}"
+		echo_date "🧪${label}没有通过测试，${fail_hint}"
 		rm -f "${conf}"
 		close_in_five flag
 		;;
@@ -2617,12 +2635,13 @@ start_async_xray_test() {
 	local conf="$1"
 	FSS_ASYNC_XRAY_TEST_CONF="${conf}"
 	FSS_ASYNC_XRAY_TEST_OUT="/tmp/fss_xray_test.$$"
-	rm -f "${FSS_ASYNC_XRAY_TEST_OUT}.rc" "${FSS_ASYNC_XRAY_TEST_OUT}.out" >/dev/null 2>&1
+	rm -f "${FSS_ASYNC_XRAY_TEST_OUT}.rc" "${FSS_ASYNC_XRAY_TEST_OUT}.out" "${FSS_ASYNC_XRAY_TEST_OUT}.dur" >/dev/null 2>&1
 	(
-		test_xray_conf "${conf}" >/dev/null 2>&1
+		test_xray_conf "${conf}" 1 >/dev/null 2>&1
 		rc=$?
 		printf '%s\n' "${rc}" > "${FSS_ASYNC_XRAY_TEST_OUT}.rc"
 		printf '%s\n' "${_test_ret}" > "${FSS_ASYNC_XRAY_TEST_OUT}.out"
+		printf '%s\n' "${_test_dur}" > "${FSS_ASYNC_XRAY_TEST_OUT}.dur"
 	) 8>&- 9>&- &
 	FSS_ASYNC_XRAY_TEST_PID=$!
 }
@@ -2631,15 +2650,16 @@ wait_async_xray_test() {
 	[ -n "${FSS_ASYNC_XRAY_TEST_PID}" ] || return 0
 	local conf="${FSS_ASYNC_XRAY_TEST_CONF}"
 	local out_base="${FSS_ASYNC_XRAY_TEST_OUT}"
-	local rc=1
+	local rc=1 dur=""
 	wait "${FSS_ASYNC_XRAY_TEST_PID}" >/dev/null 2>&1 || true
 	FSS_ASYNC_XRAY_TEST_PID=""
 	FSS_ASYNC_XRAY_TEST_CONF=""
 	FSS_ASYNC_XRAY_TEST_OUT=""
 	[ -f "${out_base}.rc" ] && read -r rc < "${out_base}.rc"
+	[ -f "${out_base}.dur" ] && read -r dur < "${out_base}.dur"
 	_test_ret="$(cat "${out_base}.out" 2>/dev/null || true)"
-	rm -f "${out_base}.rc" "${out_base}.out" >/dev/null 2>&1
-	fss_run_xray_test_with_fp_fallback "${conf}" "xray分流配置文件" "请检查当前节点和分流规则。" "${rc}"
+	rm -f "${out_base}.rc" "${out_base}.out" "${out_base}.dur" >/dev/null 2>&1
+	fss_run_xray_test_with_fp_fallback "${conf}" "xray分流配置文件" "请检查当前节点和分流规则。" "${rc}" "${dur}"
 }
 
 fss_shunt_xray_stamp() {
@@ -2694,7 +2714,7 @@ creat_shunt_json() {
 		return 0
 	fi
 	if [ "${FSS_ASYNC_XRAY_TEST:-0}" = "1" ]; then
-		echo_date "测试xray配置文件..."
+		echo_date "🧪后台并行测试xray配置文件..."
 		start_async_xray_test "${shunt_config}"
 		return 0
 	fi
@@ -2780,7 +2800,7 @@ creat_chain_json() {
 		echo_date "[hot-reload] 新生成的xray链式配置与当前运行配置一致，跳过重复校验。"
 		return 0
 	fi
-	test_xray_conf "${chain_config}"
+	fss_run_xray_test_with_fp_fallback "${chain_config}" "xray链式配置文件" "请检查链式代理设置。"
 }
 
 creat_trojan_json(){
