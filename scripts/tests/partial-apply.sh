@@ -232,7 +232,14 @@ cd "$work"
 sed "s#/var/run/fancyss-#$work/fancyss-#g" "$repo/fancyss/scripts/ss_partial_apply.sh" >"$work/apply.sh"
 . "$work/apply.sh"
 . "$repo/fancyss/scripts/ss_cron.sh"
-sed -n '/^dns_hijack_control() {/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" >"$work/dns.sh"
+{
+	for fn in get_acl_rule_label get_acl_match_mode; do
+		sed -n "/^${fn}() {/,/^}/p" "$repo/fancyss/scripts/ss_base.sh"
+	done
+	for fn in fss_ipt_exec dns_hijack_control; do
+		sed -n "/^${fn}() {/,/^}/p" "$repo/fancyss/scripts/ss_iptables.sh"
+	done
+} >"$work/dns.sh"
 . "$work/dns.sh"
 
 cat >"$work/bin/restore-common.sh" <<'RESTORE'

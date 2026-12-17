@@ -10,6 +10,10 @@ apply_progress() {
 }
 
 apply_xray_pid() {
+	if [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait --bin xray --match /koolshare/ss/xray.json --timeout-ms 0 2>/dev/null
+		return $?
+	fi
 	local pid
 	for pid in $(pidof xray); do
 		[ -r "/proc/$pid/cmdline" ] || continue
@@ -63,8 +67,8 @@ apply_settings_signature() (
 	export TMPDIR="$dir" LC_ALL=C
 	for group in core cron acl shunt dns; do : >"$dir/$group" || return 1; done
 	dbus list ss >"$dir/settings" && dbus list fss_ >>"$dir/settings" || return 1
-	grep -q '^ss_basic_enable=' "$dir/settings" || return 1
 	awk -F= -v d="$dir" -v shunt_mode="$(dbus get ss_basic_mode)" '
+		$1 == "ss_basic_enable" {has_enable=1}
 		shunt_mode == 7 && $1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/shunt"); next}
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_reboot_check|ss_basic_(rule_update(_(time|min|week|day|inter_(pre|hour|day)|custom))?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/ {print > (d "/cron"); next}
@@ -72,7 +76,8 @@ apply_settings_signature() (
 		$1 ~ /^ss_acl_((ip|mac|match|name|mode|port|udp|quic)_[0-9]+|default_(mode|mode_format|ports|udp|quic))$/ {print > (d "/acl"); next}
 		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$)/ {print > (d "/dns"); next}
 		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_basic_(status|wait|webtest_ts|webtest_ts_epoch|latency_val|latency_batch|action|tablet))$/ {next}
-		{print > (d "/core")}' "$dir/settings" || return 1
+		{print > (d "/core")}
+		END {if (!has_enable) exit 1}' "$dir/settings" || return 1
 	for group in core cron acl shunt dns; do
 		sort "$dir/$group" -o "$dir/$group" || return 1
 		digest=$(md5sum "$dir/$group") || return 1
@@ -109,28 +114,37 @@ saved_apply_scope() {
 # An existing shunt API update acknowledges its own rules only. ACL/DNS rows may
 # already be saved by another page but still be awaiting application.
 acknowledge_shunt_settings() {
-	local head shunt tail
-	head=$(sed -n '1,3p' "$FSS_APPLY_STATE" 2>/dev/null) || return 0
-	tail=$(sed -n '5p' "$FSS_APPLY_STATE" 2>/dev/null) || return 0
-	shunt=$(printf '%s\n' "$1" | sed -n '4p')
-	[ -n "$shunt" ] && [ -n "$head" ] && [ -n "$tail" ] || return 0
-	save_apply_signature "$head
+	local l1 l2 l3 l4 l5 s1 s2 s3 shunt
+	[ -s "$FSS_APPLY_STATE" ] || return 0
+	{ read -r l1 && read -r l2 && read -r l3 && read -r l4 && read -r l5; } <"$FSS_APPLY_STATE" || return 0
+	{ read -r s1 && read -r s2 && read -r s3 && read -r shunt; } <<-EOF || return 0
+	$1
+	EOF
+	[ -n "$shunt" ] && [ -n "$l1" ] && [ -n "$l5" ] || return 0
+	save_apply_signature "$l1
+$l2
+$l3
 $shunt
-$tail"
+$l5"
 }
 
 # Standalone DNS hot-reload actions (cache manager, SmartDNS quick apply) acknowledge
 # only the dns signature bucket so unrelated pending changes remain detectable.
 acknowledge_dns_settings() {
-	local head sig dns
+	local l1 l2 l3 l4 sig s1 s2 s3 s4 dns
 	[ -s "$FSS_APPLY_STATE" ] || return 0
-	head=$(sed -n '1,4p' "$FSS_APPLY_STATE" 2>/dev/null) || return 0
-	[ "$(printf '%s\n' "$head" | wc -l)" -eq 4 ] || return 0
+	{ read -r l1 && read -r l2 && read -r l3 && read -r l4; } <"$FSS_APPLY_STATE" || return 0
+	[ -n "$l1" ] && [ -n "$l4" ] || return 0
 	sig="${1:-}"
 	[ -n "$sig" ] || sig=$(apply_settings_signature) || return 0
-	dns=$(printf '%s\n' "$sig" | sed -n '5p')
+	{ read -r s1 && read -r s2 && read -r s3 && read -r s4 && read -r dns; } <<-EOF || return 0
+	$sig
+	EOF
 	[ -n "$dns" ] || return 0
-	save_apply_signature "$head
+	save_apply_signature "$l1
+$l2
+$l3
+$l4
 $dns"
 }
 

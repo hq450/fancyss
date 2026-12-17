@@ -81,16 +81,22 @@ hot_sync_dns() (
 	# their replacement before invalidating any answers learned by the old DNS.
 	ipset create "$static_set" nethash || return 1
 	trap 'ipset destroy "fss_hot_bl_$$" >/dev/null 2>&1 || :' EXIT
-	for ip in $(fss_blacklist_ipv4_entries); do
-		ipset -! add "$static_set" "$ip" || return 1
-	done
+	fss_blacklist_ipv4_entries | awk -v s="$static_set" 'NF{print "add " s " " $1}' | ipset -! -R || return 1
 	touch "$pending" && mv -f "$next" /tmp/black_list.txt || return 1
-	[ -z "$pids" ] || kill $pids || return 1
-	i=0
-	while [ -n "$(hot_resolver_pids "$bin" "$conf")" ]; do
-		i=$((i+1)); [ "$i" -lt 100 ] || return 1
-		usleep 50000
-	done
+	if [ -n "$pids" ]; then
+		kill $pids || return 1
+		i=0
+		while [ "$i" -lt 250 ]; do
+			local _alive=0 _p=""
+			for _p in $pids; do
+				kill -0 "$_p" 2>/dev/null && _alive=1
+			done
+			[ "$_alive" -eq 0 ] && break
+			i=$((i+1))
+			usleep 20000 2>/dev/null || sleep 1
+		done
+		[ -z "$(hot_resolver_pids "$bin" "$conf")" ] || return 1
+	fi
 	ipset swap "$static_set" black_list || return 1
 	for set in black_list6 gfwlist gfwlist6; do
 		ipset flush "$set" || return 1
@@ -101,11 +107,15 @@ hot_sync_dns() (
 		rm -f /tmp/chinadns_cache.db /tmp/chinadns_verdict_cache.db || return 1
 	fi
 	run_bg "/koolshare/bin/$bin" "$flag" "$conf" 8>&-
-	i=0
-	until fss_listener_owners udp "$port" "$(hot_resolver_pids "$bin" "$conf")" >/dev/null; do
-		i=$((i+1)); [ "$i" -lt 100 ] || return 1
-		usleep 50000
-	done
+	if [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait --bin "$bin" --port "$port" --proto udp --timeout-ms 5000 >/dev/null 2>&1 || return 1
+	else
+		i=0
+		until fss_listener_owners udp "$port" "$(hot_resolver_pids "$bin" "$conf")" >/dev/null; do
+			i=$((i+1)); [ "$i" -lt 100 ] || return 1
+			usleep 50000
+		done
+	fi
 	# Clients can also reach this resolver through the firmware DNS forwarder.
 	if [ "$port" != 53 ]; then
 		pids=$(pidof dnsmasq)
@@ -148,24 +158,20 @@ hot_restore_fields() {
 }
 
 hot_node_stamp() {
-	local id="$1" value="" node_type="" extra=""
+	local id="$1" value="" tool=""
 	if [ "$(fss_detect_storage_schema)" = 2 ]; then
-		value=$(dbus get "fss_node_$id") || return 1
-		value=$(printf '%s' "$value" | base64 -d | jq -ceS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" '
-			select(type=="object") | with_entries(select(.key as $k |
-			($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not)))') || return 1
-		node_type=$(printf '%s' "$value" | jq -r '.type // "" | tostring' 2>/dev/null || true)
-		if [ "$node_type" = "10" ] && fss_chain_resolve_pair "$id" 2>/dev/null; then
-			local r_val="" l_val=""
-			r_val=$(dbus get "fss_node_${FSS_CHAIN_RESOLVED_RELAY_ID}" 2>/dev/null | base64 -d 2>/dev/null | jq -ceS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" 'select(type=="object") | with_entries(select(.key as $k | ($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not)))' 2>/dev/null || true)
-			l_val=$(dbus get "fss_node_${FSS_CHAIN_RESOLVED_LANDING_ID}" 2>/dev/null | base64 -d 2>/dev/null | jq -ceS --arg runtime "$FSS_NODE_RUNTIME_FIELDS" 'select(type=="object") | with_entries(select(.key as $k | ($k|startswith("_")|not) and ($runtime|gsub("[[:space:]]+";" ")|split(" ")|index($k)|not)))' 2>/dev/null || true)
-			extra="|$r_val|$l_val"
+		tool="$(fss_pick_node_tool 2>/dev/null || true)"
+		if [ -n "$tool" ]; then
+			value=$("$tool" node-stamp --id "$id" 2>/dev/null) && [ -n "$value" ] || return 1
+			printf '%s\n' "$value"
+			return 0
 		fi
+		return 1
 	else
 		value=$(dbus list ssconf_basic_ | awk -F= -v id="$id" '$1 ~ ("_"id"$")' | LC_ALL=C sort)
 	fi
 	[ -n "$value" ] || return 1
-	printf '%s%s' "$value" "$extra" | md5sum | cut -d' ' -f1
+	printf '%s' "$value" | md5sum | cut -d' ' -f1
 }
 
 hot_core_id() {
@@ -558,7 +564,8 @@ hot_apply_transaction() {
 		local _pf="" _base="" _proto="" _sid="" _stag=""
 		for _pf in "${FSS_SHUNT_SIDECAR_DIR}"/*.pid; do
 			[ -f "$_pf" ] || continue
-			_base="$(basename "$_pf" .pid)"
+			_base="${_pf##*/}"
+			_base="${_base%.pid}"
 			_proto="${_base%%_*}"
 			_sid="${_base#*_}"
 			if ! grep -Fxq "$_sid" "$HOT_WORK/wanted.ids" 2>/dev/null; then
@@ -615,10 +622,27 @@ hot_change() {
 }
 
 hot_seed_stamps() {
-	local tags_file="$1" out_file="$2" tag="" stamp=""
-	# Always derive seeded stamps with hot_node_stamp so schema-2 sub-JSON fields
-	# (tuic_json / xray_json) and chain (type=10) relay+landing composites match
-	# hot_prepare_outbounds() bit-for-bit.
+	local tags_file="$1" out_file="$2" tag="" stamp="" tool="" csv="" expected=0 got=0
+	# Derive seeded stamps with node-tool node-stamp (batched for Schema 2) so
+	# schema-2 sub-JSON fields and chain (type=10) composites match hot_prepare_outbounds() bit-for-bit.
+	if [ "$(fss_detect_storage_schema)" = 2 ]; then
+		tool="$(fss_pick_node_tool 2>/dev/null || true)"
+		if [ -n "$tool" ]; then
+			while IFS= read -r tag; do
+				[ -n "$tag" ] || continue
+				expected=$((expected + 1))
+				csv="${csv:+${csv},}${tag#proxy}"
+			done <"$tags_file"
+			if [ "$expected" -eq 0 ]; then
+				: >"$out_file"
+				return 0
+			fi
+			"$tool" node-stamp --ids "$csv" 2>/dev/null | awk -F'\t' 'NF>=2 && $1!="" && $2!="" {print "proxy"$1" "$2}' >"$out_file" || return 1
+			got=$(wc -l <"$out_file" 2>/dev/null || echo 0)
+			[ "$got" -eq "$expected" ] && return 0
+			return 1
+		fi
+	fi
 	while IFS= read -r tag; do
 		[ -n "$tag" ] || continue
 		stamp=$(hot_node_stamp "${tag#proxy}") && echo "$tag $stamp" || return 1

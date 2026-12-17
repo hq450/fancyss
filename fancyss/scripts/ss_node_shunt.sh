@@ -2453,8 +2453,12 @@ fss_shunt_start_anytls_sidecar() {
 
 	jq_bin="$(fss_pick_jq_bin)"
 	if [ -n "${jq_bin}" ]; then
-		ep_count="$("${jq_bin}" -r '.endpoints | length' "${out_conf}" 2>/dev/null || echo 0)"
-		last_port="$("${jq_bin}" -r '.endpoints[-1].listen // ""' "${out_conf}" 2>/dev/null | awk -F':' '{print $NF}')"
+		local _meta=""
+		_meta="$("${jq_bin}" -r '[(.endpoints | length | tostring), (.endpoints[-1].listen // "")] | join("\t")' "${out_conf}" 2>/dev/null || true)"
+		ep_count="${_meta%%	*}"
+		[ -n "${ep_count}" ] || ep_count=0
+		last_port="${_meta#*	}"
+		last_port="${last_port##*:}"
 	fi
 	fss_shunt_log "开启 anytls-zig 分流旁路进程（承载 ${ep_count} 个 AnyTLS 出站）..."
 	/koolshare/bin/anytls-zig -c "${out_conf}" >/dev/null 2>&1 8>&- 9>&- &
@@ -2463,9 +2467,18 @@ fss_shunt_start_anytls_sidecar() {
 	printf '%s\n' "${cur_md5}" > "${md5_file}"
 
 	case "${last_port}" in
-	''|*[!0-9]*) last_port_hex="" ;;
-	*) last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)" ;;
+	''|*[!0-9]*) last_port="" ;;
 	esac
+	if [ -n "${last_port}" ] && [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait --pid "${new_pid}" --port "${last_port}" --proto tcp --timeout-ms 2000 >/dev/null 2>&1
+		case $? in
+		0) return 0 ;;
+		2) return 1 ;;
+		esac
+		kill -0 "${new_pid}" 2>/dev/null
+		return $?
+	fi
+	[ -n "${last_port}" ] && last_port_hex="$(printf '%04X' "${last_port}" 2>/dev/null)" || last_port_hex=""
 	_w=0
 	while [ "${_w}" -lt 20 ]; do
 		kill -0 "${new_pid}" 2>/dev/null || return 1
@@ -2575,6 +2588,15 @@ fss_shunt_start_one_sidecar() {
 	printf '%s\n' "${cur_md5}" > "${md5_file}"
 	printf '%s\n' "${port}" > "${port_file}"
 
+	if [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait --pid "${new_pid}" --port "${port}" --proto tcp --timeout-ms 2500 >/dev/null 2>&1
+		case $? in
+		0) return 0 ;;
+		2) return 1 ;;
+		esac
+		kill -0 "${new_pid}" 2>/dev/null
+		return $?
+	fi
 	port_hex="$(printf '%04X' "${port}" 2>/dev/null || true)"
 	_w=0
 	while [ "${_w}" -lt 25 ]; do
@@ -2602,8 +2624,14 @@ fss_shunt_sync_protocol_sidecar_configs() {
 			[ -n "${node_id}" ] || continue
 			meta_file="${FSS_SHUNT_RUNTIME_ARTIFACT_DIR}/meta/${node_id}.meta"
 			[ -f "${meta_file}" ] || continue
-			ntype="$(sed -n 's/^node_type=//p' "${meta_file}" | sed -n '1p')"
-			port="$(sed -n 's/^start_port=//p' "${meta_file}" | sed -n '1p')"
+			ntype=""; port=""
+			local _mk="" _mv=""
+			while IFS='=' read -r _mk _mv; do
+				case "${_mk}" in
+				node_type) [ -n "${ntype}" ] || ntype="${_mv}" ;;
+				start_port) [ -n "${port}" ] || port="${_mv}" ;;
+				esac
+			done < "${meta_file}"
 			if [ "${ntype}" = "7" ]; then
 				conf="${FSS_SHUNT_RUNTIME_ARTIFACT_DIR}/nodes/${node_id}_tuic.json"
 				[ -s "${conf}" ] && printf 'tuic\t%s\t%s\t%s\n' "${node_id}" "${port}" "${conf}" >> "${tmp_wanted}"
@@ -2628,7 +2656,8 @@ fss_shunt_start_protocol_sidecars() {
 	fi
 	for pid_file in "${FSS_SHUNT_SIDECAR_DIR}"/*.pid; do
 		[ -f "${pid_file}" ] || continue
-		base="$(basename "${pid_file}" .pid)"
+		base="${pid_file##*/}"
+		base="${base%.pid}"
 		proto="${base%%_*}"
 		node_id="${base#*_}"
 		if ! grep -Eq "^${proto}	${node_id}	" "${wanted_file}" 2>/dev/null; then

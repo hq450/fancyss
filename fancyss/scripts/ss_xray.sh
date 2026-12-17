@@ -55,11 +55,20 @@ xray_main_pids() {
 }
 
 start_updated_xray() {
-	local n=0
+	local n=0 _pid=""
 	if [ "$supervised" = 1 ]; then
 		perpctl u xray || return 1
 	else
 		env -i PATH="$PATH" "xray.location.asset=$assets" /koolshare/bin/xray run -c "$config" </dev/null >/dev/null 2>&1 9>&- &
+		_pid=$!
+	fi
+	if [ -x /koolshare/bin/proc-tool ]; then
+		if [ -n "$_pid" ]; then
+			/koolshare/bin/proc-tool wait --bin xray --match "$config" --pid "$_pid" --timeout-ms 6000 >/dev/null 2>&1 && return 0
+		else
+			/koolshare/bin/proc-tool wait --bin xray --match "$config" --timeout-ms 6000 >/dev/null 2>&1 && return 0
+		fi
+		return 1
 	fi
 	while [ "$n" -lt 6 ]; do
 		sleep 1
@@ -91,7 +100,10 @@ install_xray() {
 	if [ -n "$pid" ]; then
 		if [ "$supervised" = 1 ]; then perpctl d xray; else kill "$pid"; fi
 		n=0
-		while [ "$(xray_main_pids)" = "$pid" ] && [ "$n" -lt 6 ]; do sleep 1; n=$((n+1)); done
+		while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 120 ]; do
+			usleep 50000 2>/dev/null || sleep 1
+			n=$((n+1))
+		done
 		if [ "$(xray_main_pids)" = "$pid" ] || ! start_updated_xray; then
 			update_log "新核心未完成切换，恢复原核心。"
 			mv -f "$stage/old" "$target" || return 1
