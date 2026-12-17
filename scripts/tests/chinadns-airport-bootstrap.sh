@@ -1,0 +1,235 @@
+#!/bin/sh
+# Regression test for B11: ChinaDNS-NG airport DNS upstream bootstrap failure
+# must return an explicit retryable error instead of silently dropping the group
+# with 0 bytes, must preserve running config/buckets on hot refresh, and must
+# propagate through chinadns_generate_runtime_conf (covering <=12 native and >12 sidecar).
+set -eu
+
+repo=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+	printf 'FAIL: %s\n' "$1" >&2
+	exit 1
+}
+
+. "$repo/fancyss/scripts/ss_base_dns.sh"
+. "$repo/fancyss/scripts/ss_dns_chinadns.sh"
+. "$repo/fancyss/scripts/ss_dns_smartdns.sh"
+sed -n '/^fss_sync_node_direct_runtime() {/,/^}/p' "$repo/fancyss/scripts/ss_node_common.sh" > "$tmp/sut.sh"
+sed -n '/^fss_node_direct_cache_differs_from_runtime() {/,/^}/p' "$repo/fancyss/scripts/ss_node_common.sh" >> "$tmp/sut.sh"
+sed -n '/^refresh_node_direct_domain_file() {/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" >> "$tmp/sut.sh"
+sed -n '/^refresh_node_direct_dns() {/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" >> "$tmp/sut.sh"
+sed -n '/^wt_ensure_node_direct_dns_ready() {/,/^}/p' "$repo/fancyss/scripts/ss_webtest.sh" \
+	| sed 's|sh /koolshare/ss/ssconfig.sh refresh_node_direct_dns|refresh_node_direct_dns|g' >> "$tmp/sut.sh"
+sed -n '/^parse_dns_addr_port(){/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" >> "$tmp/sut.sh"
+sed -n '/^get_dns_selected_net(){/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" >> "$tmp/sut.sh"
+sed -n '/^get_dns_effective_net(){/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" >> "$tmp/sut.sh"
+sed -n '/^get_proxy_type(){/,/^}/p' "$repo/fancyss/ss/ssconfig.sh" >> "$tmp/sut.sh"
+. "$tmp/sut.sh"
+
+live_dir="$tmp/live"
+conf_dir="$tmp/conf"
+sc_dir="$tmp/sidecars"
+mkdir -p "$live_dir" "$conf_dir" "$sc_dir"
+
+FSS_AIRPORT_SPECIAL_INDEX_FILE="$conf_dir/airport_special.list"
+FSS_NODE_DIRECT_CACHE_FILE="$tmp/node_direct_domains.txt"
+FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE="$tmp/node_airport_domains.txt"
+FSS_NODE_DIRECT_RUNTIME_DIR="$live_dir"
+FSS_NODE_DIRECT_RUNTIME_FILE="$live_dir/ss_node_domains.txt"
+FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="$live_dir/ss_node_domains_other.txt"
+FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="$live_dir/ss_node_domains_airport.txt"
+FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="$live_dir/ss_node_domains_airport_dns.txt"
+FSS_NODE_DIRECT_RETRY_FILE="$tmp/.pending"
+FSS_CHINADNS_SIDECAR_DIR="$sc_dir"
+
+ss_basic_enable=1
+ss_basic_dns_plan=1
+ss_basic_dns_serverx=0
+ss_basic_chng=3
+ss_basic_chng_no_ipv6=0
+ss_basic_node_ipv4_only=0
+ss_basic_block_resov=0
+INTERNET6=0
+ISP_DNS1="223.5.5.5"
+
+DNS_BOOTSTRAP_IP=""
+STOP_CALLS=0
+START_CALLS=0
+SIDECAR_STARTS=0
+LOG_FILE="$tmp/test.log"
+: > "$LOG_FILE"
+
+set_default() {
+	eval "[ -n \"\${$1:-}\" ] || $1=\"\$2\""
+}
+proxy_core_supports_udp() { return 0; }
+ipset() { return 0; }
+__valid_ip46() {
+	case "$1" in
+	*:*) return 1 ;;
+	[0-9]*.[0-9]*.[0-9]*.[0-9]*) return 0 ;;
+	*) return 2 ;;
+	esac
+}
+echo_date() { printf '%s\n' "$*" >> "$LOG_FILE"; }
+dbus() {
+	case "$1:$2" in
+	get:ss_basic_enable) printf '%s\n' "${ss_basic_enable}" ;;
+	get:ss_basic_dns_plan) printf '%s\n' "${ss_basic_dns_plan}" ;;
+	*) : ;;
+	esac
+}
+fss_dbus_set_if_diff() { :; }
+fss_require_base_dns() { return 0; }
+fss_require_dns_chinadns() { return 0; }
+fss_require_dns_smartdns() { return 0; }
+fss_refresh_node_direct_cache() { return 0; }
+fss_detect_storage_schema() { printf '1\n'; }
+fss_pick_node_tool() { return 1; }
+fss_get_node_catalog_ts() { printf '1\n'; }
+fss_get_current_node_airport_identity() { printf 'alpha\n'; }
+fss_airport_special_conf_path() { printf '%s/%s.conf\n' "$conf_dir" "$1"; }
+fss_is_domain_name() {
+	case "$1" in
+	*.*) printf '%s\n' "$1" ;;
+	*) return 1 ;;
+	esac
+}
+run() {
+	if [ "$1" = "dnsclient" ]; then
+		if [ -n "${DNS_BOOTSTRAP_IP}" ]; then
+			printf '%s\n' "${DNS_BOOTSTRAP_IP}"
+			return 0
+		fi
+		return 1
+	fi
+	"$@"
+}
+run_bg() {
+	SIDECAR_STARTS=$((SIDECAR_STARTS + 1))
+	printf '%s\n' "$*" >> "$tmp/sidecar_runs.log"
+}
+stop_dns_process() { STOP_CALLS=$((STOP_CALLS + 1)); }
+restart_dnsmasq() { :; }
+start_dns_x() { START_CALLS=$((START_CALLS + 1)); return 0; }
+generate_runtime_hosts_file() { :; }
+
+# Seed policy +.example.test with hostname-only DoH https://dns.example.net:8443/t/dns-query
+printf 'alpha\n' > "$FSS_AIRPORT_SPECIAL_INDEX_FILE"
+cat > "$conf_dir/alpha.conf" <<'EOF'
+airport_label=Alpha
+preferred_dns_plan=chinadns-ng
+policy=+.example.test|https://dns.example.net:8443/t/dns-query
+EOF
+printf 'alpha\told.example.test\nlocal\tlocal.example.test\n' > "$FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE"
+printf 'local.example.test\nold.example.test\n' > "$FSS_NODE_DIRECT_CACHE_FILE"
+refresh_node_direct_domain_file
+
+# === Case 1: Native path (<=12) bootstrap fails -> explicit non-zero error, 0 bytes written, old sidecar untouched ===
+printf 'old-sidecar\n' > "$sc_dir/smartdns_airport_sidecar_1.conf"
+: > "$tmp/out_fail.conf"
+: > "$LOG_FILE"
+DNS_BOOTSTRAP_IP=""
+rc=0
+chinadns_append_airport_groups "$tmp/out_fail.conf" "udp://223.5.5.5#53" || rc=$?
+[ "$rc" -ne 0 ] || fail "Case 1 expected non-zero return on bootstrap failure"
+[ ! -s "$tmp/out_fail.conf" ] || fail "Case 1 should not append broken group on failure"
+grep -q 'Alpha' "$LOG_FILE" || fail "Case 1 missing airport label in diagnostic log"
+grep -q 'alpha_p1' "$LOG_FILE" || fail "Case 1 missing target id in diagnostic log"
+grep -qx 'old-sidecar' "$sc_dir/smartdns_airport_sidecar_1.conf" || fail "Case 1 deleted existing sidecar conf on failed bootstrap"
+
+# === Case 2: Native path (<=12) bootstrap returns 192.0.2.10 -> succeeds & emits upstream ===
+: > "$tmp/out_ok.conf"
+DNS_BOOTSTRAP_IP="192.0.2.10"
+chinadns_append_airport_groups "$tmp/out_ok.conf" "udp://223.5.5.5#53" || fail "Case 2 expected success with 192.0.2.10"
+grep -Fq 'group airport_1' "$tmp/out_ok.conf" || fail "Case 2 missing group airport_1"
+grep -Fq 'group-upstream https://dns.example.net@192.0.2.10#8443/t/dns-query' "$tmp/out_ok.conf" || fail "Case 2 missing bootstrapped DoH upstream"
+
+# === Case 3: chinadns_generate_runtime_conf propagates failure and removes partial config ===
+(
+set +u
+ss_basic_mode=7
+ss_basic_chng_china_dns_1_chk=1
+ss_basic_chng_china_net_1_typ=udp
+ss_basic_chng_china_udp_1_opt=1
+ss_basic_chng_trust_dns_1_chk=1
+ss_basic_chng_trust_net_1_typ=tcp
+ss_basic_chng_trust_tcp_1_opt=1
+ss_basic_chng_repeat=0
+CHNG_CACHE_ENABLE=0
+CHNG_VERDICT_ENABLE=0
+DNS_BOOTSTRAP_IP=""
+rc=0
+chinadns_generate_runtime_conf "$tmp/full_fail.conf" || rc=$?
+[ "$rc" -ne 0 ] || fail "Case 3 chinadns_generate_runtime_conf did not propagate airport bootstrap failure"
+[ ! -e "$tmp/full_fail.conf" ] || fail "Case 3 partial config file left behind on failure"
+
+DNS_BOOTSTRAP_IP="192.0.2.10"
+chinadns_generate_runtime_conf "$tmp/full_ok.conf" || fail "Case 3 chinadns_generate_runtime_conf failed with valid IP"
+grep -Fq 'group-upstream https://dns.example.net@192.0.2.10#8443/t/dns-query' "$tmp/full_ok.conf" || fail "Case 3 generated config missing airport upstream"
+)
+
+# === Case 4: Hot refresh (refresh_node_direct_dns + wt_ensure_node_direct_dns_ready) preserves old group & retries ===
+rm -f "$live_dir"/ss_node_domains* "$live_dir"/.fss_airport_dns_runtime.stamp "$FSS_NODE_DIRECT_RETRY_FILE"
+DNS_BOOTSTRAP_IP="192.0.2.10"
+wt_ensure_node_direct_dns_ready || fail "Case 4 initial refresh failed"
+[ "$START_CALLS" = "1" ] || fail "Case 4 expected initial start_dns_x"
+grep -qx 'old.example.test' "$live_dir/ss_node_domains_airport.txt" || fail "Case 4 initial live bucket missing old.example.test"
+
+# Update domain to new.example.test and break bootstrap
+printf 'alpha\tnew.example.test\nlocal\tlocal.example.test\n' > "$FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE"
+printf 'local.example.test\nnew.example.test\n' > "$FSS_NODE_DIRECT_CACHE_FILE"
+DNS_BOOTSTRAP_IP=""
+rc=0
+wt_ensure_node_direct_dns_ready || rc=$?
+[ "$rc" -ne 0 ] || fail "Case 4 expected hot refresh to fail when ChinaDNS-NG bootstrap fails"
+[ "$STOP_CALLS" = "1" ] || fail "Case 4 failed bootstrap stopped running chinadns-ng"
+[ "$START_CALLS" = "1" ] || fail "Case 4 failed bootstrap called start_dns_x"
+grep -qx 'old.example.test' "$live_dir/ss_node_domains_airport.txt" || fail "Case 4 live bucket was overwritten on ChinaDNS-NG bootstrap failure"
+[ -f "$FSS_NODE_DIRECT_RETRY_FILE" ] || fail "Case 4 retry marker missing after ChinaDNS-NG bootstrap failure"
+
+# Recover bootstrap -> next wt_ensure_node_direct_dns_ready retries automatically without node edit
+DNS_BOOTSTRAP_IP="192.0.2.10"
+wt_ensure_node_direct_dns_ready || fail "Case 4 recovery refresh failed"
+[ "$START_CALLS" = "2" ] || fail "Case 4 expected recovery start_dns_x"
+[ ! -f "$FSS_NODE_DIRECT_RETRY_FILE" ] || fail "Case 4 retry marker not cleared after recovery"
+grep -qx 'new.example.test' "$live_dir/ss_node_domains_airport.txt" || fail "Case 4 live bucket not updated after recovery"
+
+# === Case 5: >12 groups unified sidecar path rejects unbootstrapped group and succeeds when bootstrapped ===
+: > "$FSS_AIRPORT_SPECIAL_INDEX_FILE"
+: > "$FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE"
+: > "$FSS_NODE_DIRECT_CACHE_FILE"
+i=1
+while [ "$i" -le 13 ]; do
+	printf 'ap%d\n' "$i" >> "$FSS_AIRPORT_SPECIAL_INDEX_FILE"
+	cat > "$conf_dir/ap${i}.conf" <<EOF
+airport_label=AP${i}
+preferred_dns_plan=chinadns-ng
+https://dns${i}.example.net:8443/dns-query
+EOF
+	printf 'ap%d\tnode%d.example.test\n' "$i" "$i" >> "$FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE"
+	printf 'node%d.example.test\n' "$i" >> "$FSS_NODE_DIRECT_CACHE_FILE"
+	i=$((i + 1))
+done
+refresh_node_direct_domain_file
+
+: > "$tmp/out_gt12_fail.conf"
+SIDECAR_STARTS=0
+DNS_BOOTSTRAP_IP=""
+rc=0
+chinadns_append_airport_groups "$tmp/out_gt12_fail.conf" "udp://223.5.5.5#53" || rc=$?
+[ "$rc" -ne 0 ] || fail "Case 5 (>12) expected failure when bootstrap fails"
+[ "$SIDECAR_STARTS" = "0" ] || fail "Case 5 (>12) started sidecar despite bootstrap failure"
+[ ! -s "$tmp/out_gt12_fail.conf" ] || fail "Case 5 (>12) appended output despite failure"
+
+: > "$tmp/out_gt12_ok.conf"
+DNS_BOOTSTRAP_IP="192.0.2.10"
+chinadns_append_airport_groups "$tmp/out_gt12_ok.conf" "udp://223.5.5.5#53" || fail "Case 5 (>12) expected success with 192.0.2.10"
+[ "$SIDECAR_STARTS" = "1" ] || fail "Case 5 (>12) expected 1 unified sidecar launch"
+grep -Fq 'group airport_1' "$tmp/out_gt12_ok.conf" || fail "Case 5 (>12) missing group airport_1"
+grep -Fq -- '-host-ip 192.0.2.10' "$sc_dir/smartdns_airport_sidecar_all.conf" || fail "Case 5 (>12) sidecar conf missing -host-ip"
+
+echo "PASS: B11 ChinaDNS-NG airport upstream bootstrap error handling (5/5 cases)"

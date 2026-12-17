@@ -1321,6 +1321,27 @@ refresh_node_direct_dns() {
 				: > "${retry_file}" 2>/dev/null || true
 				return 1
 			}
+		elif [ "${ss_basic_dns_plan}" = "1" ] && [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
+			fss_require_dns_chinadns || {
+				FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
+				FSS_NODE_DIRECT_RUNTIME_FILE="${orig_file}"
+				FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="${orig_other}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${orig_airport}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${orig_airport_dns}"
+				rm -rf "${stage_dir}"
+				: > "${retry_file}" 2>/dev/null || true
+				return 1
+			}
+			chinadns_append_airport_groups "/dev/null" "" 1 || {
+				FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
+				FSS_NODE_DIRECT_RUNTIME_FILE="${orig_file}"
+				FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="${orig_other}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${orig_airport}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${orig_airport_dns}"
+				rm -rf "${stage_dir}"
+				: > "${retry_file}" 2>/dev/null || true
+				return 1
+			}
 		fi
 
 		FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
