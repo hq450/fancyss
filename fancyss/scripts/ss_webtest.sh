@@ -4802,7 +4802,12 @@ wt_wait_anytls_batch_ready() {
 		;;
 	esac
 	if [ -x /koolshare/bin/proc-tool ]; then
-		/koolshare/bin/proc-tool wait --bin anytls-zig --port "${last_port}" --proto tcp --pid "${batch_pid}" --timeout-ms 3000 >/dev/null 2>&1
+		/koolshare/bin/proc-tool wait --pid "${batch_pid}" --port "${last_port}" --proto tcp --timeout-ms 3000 >/dev/null 2>&1
+		case $? in
+		0) return 0 ;;
+		2) return 1 ;;
+		esac
+		kill -0 "${batch_pid}" 2>/dev/null
 		return $?
 	fi
 	local last_port_hex="" _w=0
