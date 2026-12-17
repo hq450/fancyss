@@ -38,20 +38,6 @@ smartdns_store_json_value() {
 	echo "${SMARTDNS_STORAGE_PREFIX}$(smartdns_json_encode_one_line "$1")"
 }
 
-fss_airport_runtime_current_entry_json() {
-	return 1
-}
-
-fss_airport_special_current_conf_path() {
-	local airport_identity=""
-	local conf_path=""
-	airport_identity="$(fss_get_current_node_airport_identity 2>/dev/null)" || return 1
-	[ -n "${airport_identity}" ] || return 1
-	conf_path="$(fss_airport_special_conf_path "${airport_identity}" 2>/dev/null)" || return 1
-	[ -f "${conf_path}" ] || return 1
-	printf '%s\n' "${conf_path}"
-}
-
 fss_airport_special_conf_get_value() {
 	local conf_path="$1"
 	local key="$2"
@@ -142,32 +128,6 @@ fss_airport_special_active_identities() {
 	done <<-EOF
 $(fss_airport_special_conf_iter_identities 2>/dev/null)
 	EOF
-}
-
-fss_airport_special_active_label_by_plan() {
-	local preferred_plan="${1:-smartdns}"
-	local airport_identity=""
-	local conf_path=""
-	local conf_plan=""
-	local conf_label=""
-
-	while IFS= read -r airport_identity
-	do
-		[ -n "${airport_identity}" ] || continue
-		conf_path="$(fss_airport_special_conf_path "${airport_identity}" 2>/dev/null)" || continue
-		[ -f "${conf_path}" ] || continue
-		conf_plan="$(fss_airport_special_conf_get_value "${conf_path}" "preferred_dns_plan" 2>/dev/null)"
-		[ -n "${conf_plan}" ] || conf_plan="smartdns"
-		[ "${conf_plan}" = "${preferred_plan}" ] || continue
-		fss_airport_special_conf_has_active_nodes "${airport_identity}" || continue
-		conf_label="$(fss_airport_special_conf_get_value "${conf_path}" "airport_label" 2>/dev/null)"
-		[ -n "${conf_label}" ] || conf_label="${airport_identity}"
-		printf '%s\n' "${conf_label}"
-		return 0
-	done <<-EOF
-$(fss_airport_special_active_identities 2>/dev/null)
-	EOF
-	return 1
 }
 
 fss_airport_special_active_labels_by_plan() {
@@ -306,19 +266,6 @@ fss_airport_runtime_iter_current_dns_items_tsv() {
 	done <<-EOF
 $(fss_airport_special_active_identities 2>/dev/null)
 	EOF
-}
-
-fss_airport_runtime_iter_dns_items_tsv_by_identity() {
-	local airport_identity="$1"
-	local conf_path=""
-	[ -n "${airport_identity}" ] || return 1
-	conf_path="$(fss_airport_special_conf_path "${airport_identity}" 2>/dev/null)" || return 1
-	[ -f "${conf_path}" ] || return 1
-	fss_airport_special_conf_iter_dns_urls "${conf_path}" 2>/dev/null | while IFS= read -r raw
-	do
-		[ -n "${raw}" ] || continue
-		fss_airport_dns_raw_to_tsv "${raw}" 2>/dev/null || true
-	done
 }
 
 fss_refresh_airport_special_runtime_domain_files() {
@@ -763,52 +710,6 @@ smartdns_group_json() {
 	fi
 }
 
-smartdns_iter_group_items() {
-	local group="$1"
-	smartdns_group_json "${group}" | run jq -rc '.items[] | @base64'
-}
-
-smartdns_resolve_item_tsv() {
-	local item_b64="$1"
-	local decoded
-	decoded="$(printf '%s' "${item_b64}" | base64_decode 2>/dev/null)" || return 1
-	local fields
-	local sep="$(printf '\037')"
-	fields="$(printf '%s' "${decoded}" | run jq -r --arg sep "${sep}" '[.id, .proto, (.provider // ""), (.description // ""), (.kind // "preset"), ((.slot // "") | tostring), (.addr // ""), ((.port // "") | tostring), (.host // ""), (.host_ip // ""), ((.isp // 0) | tostring), (.net // ""), (.url // "")] | join($sep)')" || return 1
-	local id proto provider description kind slot addr port host host_ip isp net url
-	IFS="${sep}" read -r id proto provider description kind slot addr port host host_ip isp net url <<-EOF
-${fields}
-EOF
-	if [ "${kind}" = "isp" ];then
-		addr="$(smartdns_get_isp_dns_slot "${slot}")"
-		[ -n "${addr}" ] || return 1
-		port="53"
-		net="$(echo "${addr}" | grep -q ':' && echo ipv6 || echo ipv4)"
-	fi
-	case "${proto}" in
-	dot)
-		[ -n "${host}" ] || return 1
-		if [ "${kind}" != "custom" ];then
-			[ -n "${host_ip}" ] || return 1
-		fi
-		[ -n "${port}" ] || port="853"
-		;;
-	doh|h3)
-		[ -n "${url}" ] || return 1
-		[ -n "${port}" ] || port="443"
-		;;
-	doq)
-		[ -n "${url}" ] || [ -n "${host}" ] || return 1
-		[ -n "${port}" ] || port="853"
-		;;
-	*)
-		[ -n "${addr}" ] || return 1
-		[ -n "${port}" ] || port="53"
-		;;
-	esac
-	printf '%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' "${id}" "${proto}" "${provider}" "${description}" "${kind}" "${slot}" "${addr}" "${port}" "${host}" "${host_ip}" "${isp}" "${net}" "${url}"
-}
-
 smartdns_group_items_tsv() {
 	local group="$1"
 	local sep="$(printf '\037')"
@@ -914,125 +815,3 @@ EOF
 	return 1
 }
 
-smartdns_ensure_dns_groups() {
-	case "${ss_basic_smrt}" in
-	4)
-		ss_basic_smrt="1"
-		dbus set ss_basic_smrt="1"
-		;;
-	5)
-		ss_basic_smrt="2"
-		dbus set ss_basic_smrt="2"
-		;;
-	6)
-		ss_basic_smrt="3"
-		dbus set ss_basic_smrt="3"
-		;;
-	"")
-		ss_basic_smrt="3"
-		dbus set ss_basic_smrt="3"
-		;;
-	esac
-
-	local seed_isp="$(smartdns_should_seed_isp_defaults)"
-	if ! smartdns_validate_group_value "chn" "${ss_basic_smrt_chn_dns}"; then
-		ss_basic_smrt_chn_dns="$(smartdns_store_json_value "$(smartdns_default_group_json chn "${seed_isp}")")"
-		dbus set ss_basic_smrt_chn_dns="${ss_basic_smrt_chn_dns}"
-	fi
-	if ! smartdns_validate_group_value "gfw" "${ss_basic_smrt_gfw_dns}"; then
-		ss_basic_smrt_gfw_dns="$(smartdns_store_json_value "$(smartdns_default_group_json gfw "${seed_isp}")")"
-		dbus set ss_basic_smrt_gfw_dns="${ss_basic_smrt_gfw_dns}"
-	fi
-	if [ -n "${ss_basic_add_ispdns}" ];then
-		dbus remove ss_basic_add_ispdns
-		unset ss_basic_add_ispdns
-	fi
-	if [ -n "${ss_basic_smartdns_rule}" ];then
-		dbus remove ss_basic_smartdns_rule
-		unset ss_basic_smartdns_rule
-	fi
-}
-
-generate_smartdns_runtime_policy_file() {
-	local outfile="$1"
-	local mode="${ss_basic_mode}"
-	[ -n "${outfile}" ] || return 1
-	: > "${outfile}"
-
-	cat > "${outfile}" <<-'EOF'
-# ------------------------------------------------------------------------------
-# fancyss smartdns 运行时 IPv6 / AAAA 策略
-# ------------------------------------------------------------------------------
-# 此文件由 fancyss 在插件启动时自动生成。
-# SmartDNS 关键语法：
-#   force-AAAA-SOA yes      -> 全局关闭 AAAA 响应
-#   address /example.com/#6 -> 对指定域名/域名集合关闭 AAAA
-#   address /example.com/-6 -> 对指定域名/域名集合清除全局 AAAA 抑制
-# ------------------------------------------------------------------------------
-EOF
-
-	if [ "${ss_basic_proxy_ipv6}" = "1" ];then
-		cat >> "${outfile}" <<-'EOF'
-# 已开启 IPv6 透明代理：
-# 保留 SmartDNS 对各域名集合的 AAAA 响应能力。
-EOF
-		return 0
-	fi
-
-	case "${mode}" in
-	1)
-		cat >> "${outfile}" <<-'EOF'
-# gfw 黑名单模式：
-# - 代理域名：gfwlist / black_list / rotlist
-# - 直连域名：chnlist / white_list / default
-# 保留直连域名的双栈能力，同时抑制代理域名集合的 AAAA。
-address /domain-set:gfwlist/#6
-address /domain-set:black_list/#6
-address /domain-set:rotlist/#6
-EOF
-		;;
-	2|3)
-		cat >> "${outfile}" <<-'EOF'
-# 大陆白名单模式 / 游戏模式：
-# - 明确直连域名：chnlist / white_list
-# - 其余域名可能在后续路由判断中继续走代理
-# 为避免代理域名解析到 IPv6 后直连，先全局抑制 AAAA，再对白名单域名集合放开。
-force-AAAA-SOA yes
-address /domain-set:chnlist/-6
-address /domain-set:white_list/-6
-EOF
-		;;
-	5)
-		cat >> "${outfile}" <<-'EOF'
-# 全局模式：
-# - 直连域名：white_list
-# - 其余域名全部走代理
-# 先全局抑制 AAAA，再仅对白名单域名集合放开。
-force-AAAA-SOA yes
-address /domain-set:white_list/-6
-EOF
-		;;
-	*)
-		cat >> "${outfile}" <<-'EOF'
-# 当前模式无需追加额外的 AAAA 抑制规则。
-EOF
-		;;
-	esac
-}
-
-append_smartdns_runtime_policy_conf() {
-	local smartdns_conf="$1"
-	local policy_file="$2"
-	[ -f "${smartdns_conf}" ] || return 1
-	[ -n "${policy_file}" ] || return 1
-
-	generate_smartdns_runtime_policy_file "${policy_file}" || return 1
-	sed -i '/# BEGIN FANCYSS SMARTDNS RUNTIME POLICY/,/# END FANCYSS SMARTDNS RUNTIME POLICY/d' "${smartdns_conf}" 2>/dev/null
-	cat >> "${smartdns_conf}" <<-EOF
-
-# BEGIN FANCYSS SMARTDNS RUNTIME POLICY
-# The following file is generated by fancyss on each startup.
-conf-file ${policy_file}
-# END FANCYSS SMARTDNS RUNTIME POLICY
-EOF
-}

@@ -257,35 +257,6 @@ release_status_http_lock(){
 	rmdir "${STATUS_HTTP_LOCK_DIR}" >/dev/null 2>&1
 }
 
-json_probe_line(){
-	local json_text="$1"
-	local probe_name="$2"
-	local label="$3"
-	local now="$4"
-	local ok="" ms=""
-	IFS="$(printf '\037')" read -r ok ms <<-EOF
-	$(printf '%s' "${json_text}" | jq -r --arg name "${probe_name}" '
-		(.results // []) | map(select(.name == $name)) as $items
-		| if ($items | length) == 0 then
-			["false", "0"]
-		  else
-			[
-				(($items[0].ok // false) | tostring),
-				(($items[0].elapsed_ms // 0) | tostring)
-			]
-		  end
-		| join("\u001f")
-	' 2>/dev/null)
-	EOF
-	if [ "${ok}" = "true" ];then
-		if [ "${ms}" != "0" ];then
-			printf '%s' "${label} 【${now}】 ✓&nbsp;&nbsp;${ms} ms"
-			return 0
-		fi
-	fi
-	printf '%s' "${label} 【${now}】 <font color=\"#FF0000\">X</font>"
-}
-
 refresh_payload_once(){
 	local status_tool="$1"
 	if [ "${PROXY_IPV6}" = "1" ];then

@@ -53,7 +53,3 @@ get_pkg_type() {
 get_pkg_exta() {
 	get_pkg_meta "EXTA"
 }
-
-get_pkg_full_name() {
-	echo "$(get_pkg_name)_$(get_pkg_arch)_$(get_pkg_type)$(get_pkg_exta)"
-}

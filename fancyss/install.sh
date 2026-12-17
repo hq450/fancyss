@@ -3,12 +3,13 @@
 # fancyss script for asuswrt/merlin based router with software center
 
 source /koolshare/scripts/base.sh
-NEW_PATH=$(echo $PATH|tr ':' '\n'|sed '/opt/d;/mmc/d'|awk '!a[$0]++'|tr '\n' ':'|sed '$ s/:$//')
+NEW_PATH=$(printf '%s\n' "$PATH" | awk -F: '{out=""; for(i=1;i<=NF;i++){if($i!="" && $i !~ /opt|mmc/ && !a[$i]++){out=(out==""?$i:out":"$i)}} print out}')
 export PATH=${NEW_PATH}
 MODEL=
 FW_TYPE_NAME=
 DIR=$(cd $(dirname $0); pwd)
 FSS_INSTALL_SCRIPTS="$DIR/scripts"
+. "$DIR/scripts/ss_common_util.sh"
 . "$DIR/scripts/ss_jq.sh"
 [ -f "${DIR}/scripts/ss_node_common.sh" ] && source "${DIR}/scripts/ss_node_common.sh"
 [ -f "${DIR}/scripts/ss_subscribe_profile_lib.sh" ] && source "${DIR}/scripts/ss_subscribe_profile_lib.sh"
@@ -16,10 +17,6 @@ FSS_INSTALL_SCRIPTS="$DIR/scripts"
 unset FSS_INSTALL_SCRIPTS
 module=${DIR##*/}
 LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
-
-run_bg(){
-	env -i PATH=${PATH} "$@" >/dev/null 2>&1 &
-}
 
 version_ge() {
 	local current="$1"
@@ -49,12 +46,6 @@ invalidate_runtime_caches_after_install() {
 	fss_clear_webtest_runtime_results >/dev/null 2>&1 || true
 	rm -rf /tmp/fancyss_webtest >/dev/null 2>&1
 	rm -rf /tmp/fancyss_cache_state >/dev/null 2>&1
-}
-
-refresh_runtime_caches_after_install() {
-	invalidate_runtime_caches_after_install
-	fss_refresh_node_json_cache >/dev/null 2>&1 || true
-	fss_schedule_webtest_cache_warm >/dev/null 2>&1 || true
 }
 
 get_proc_name(){
@@ -1094,32 +1085,6 @@ platform_test(){
 	fi
 }
 
-set_skin(){
-	local UI_TYPE=ASUSWRT
-	local SC_SKIN=$(nvram get sc_skin)
-	local TS_FLAG=$(grep -o "2ED9C3" /www/css/difference.css 2>/dev/null|head -n1)
-	local ROG_FLAG=$(cat /www/form_style.css|grep -A1 ".tab_NW:hover{"|grep "background"|sed 's/,//g'|grep -o "2071044")
-	local TUF_FLAG=$(cat /www/form_style.css|grep -A1 ".tab_NW:hover{"|grep "background"|sed 's/,//g'|grep -o "D0982C")
-	local WRT_FLAG=$(cat /www/form_style.css|grep -A1 ".tab_NW:hover{"|grep "background"|sed 's/,//g'|grep -o "4F5B5F")
-	if [ -n "${TS_FLAG}" ];then
-		UI_TYPE="TS"
-	else
-		if [ -n "${TUF_FLAG}" ];then
-			UI_TYPE="TUF"
-		fi
-		if [ -n "${ROG_FLAG}" ];then
-			UI_TYPE="ROG"
-		fi
-		if [ -n "${WRT_FLAG}" ];then
-			UI_TYPE="ASUSWRT"
-		fi
-	fi
-	if [ -z "${SC_SKIN}" -o "${SC_SKIN}" != "${UI_TYPE}" ];then
-		nvram set sc_skin="${UI_TYPE}"
-		nvram commit
-	fi
-}
-
 exit_install(){
 	local state=$1
 	local PKG_ARCH=$(cat ${DIR}/.valid)
@@ -2074,25 +2039,6 @@ atomic_install_file() {
 	fi
 	rm -f "${tmp_dst}" >/dev/null 2>&1 || true
 	return 1
-}
-
-write_installed_sizes_receipt() {
-	local plan_dir="$1"
-	local jffs_fs="$2"
-	local data_fs="$3"
-	local receipt="/koolshare/ss/.installed_sizes"
-	local tmp_receipt="/koolshare/ss/.installed_sizes.fssnew.$$"
-	local mnt action rel dst tpath raw_b md5 fs_b
-
-	mkdir -p /koolshare/ss || return 1
-	{
-		printf '# format=1\n'
-		printf '# fs: jffs=%s data=%s\n' "${jffs_fs}" "${data_fs}"
-		while IFS="$(printf '\t')" read -r mnt action rel dst tpath raw_b md5 fs_b; do
-			[ -n "${tpath}" ] || continue
-			printf '%s\t%s\t%s\t%s\n' "${mnt}" "${tpath}" "${raw_b}" "${fs_b}"
-		done < "${plan_dir}/plan_actions.tsv"
-	} > "${tmp_receipt}" && mv -f "${tmp_receipt}" "${receipt}"
 }
 
 measure_paths_kb() {

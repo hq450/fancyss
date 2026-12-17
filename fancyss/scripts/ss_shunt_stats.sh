@@ -2,6 +2,7 @@
 
 PATH="/bin:/sbin:/usr/bin:/usr/sbin:/koolshare/bin:${PATH}"
 export PATH
+. /koolshare/scripts/ss_common_util.sh
 . /koolshare/scripts/ss_listeners.sh
 
 ss_basic_mode="$(dbus get ss_basic_mode 2>/dev/null)"
@@ -70,6 +71,27 @@ follow_ws_prepare_owner() {
 	fi
 }
 
+run_ws_once() {
+	local cache_file="$OUTPUT_FILE"
+	local sample_dir="/tmp/fss-shunt-stats.$$.${RANDOM:-0}"
+	local orig_mode="$OUTPUT_MODE"
+	local rc=0
+	(umask 077; mkdir "$sample_dir") || return 1
+	OUTPUT_MODE="ws"
+	OUTPUT_FILE="$sample_dir/stats"
+	ss_basic_mode="$(dbus get ss_basic_mode 2>/dev/null)"
+	main
+	rc=$?
+	if [ "$rc" = "0" ] && [ -s "$OUTPUT_FILE" ]; then
+		mv -f "$OUTPUT_FILE" "$cache_file"
+	fi
+	rm -f "$OUTPUT_FILE" >/dev/null 2>&1
+	rmdir "$sample_dir" >/dev/null 2>&1 || true
+	OUTPUT_FILE="$cache_file"
+	OUTPUT_MODE="$orig_mode"
+	return "$rc"
+}
+
 follow_ws_stream() {
 	follow_ws_prepare_owner
 	trap 'follow_ws_cleanup_state' EXIT INT TERM PIPE
@@ -77,13 +99,9 @@ follow_ws_stream() {
 	do
 		follow_ws_is_current_owner || break
 		[ "${PPID}" != "1" ] || break
-		sh /koolshare/scripts/ss_shunt_stats.sh ws || break
+		run_ws_once || break
 		follow_ws_sleep_guarded 6 || break
 	done
-}
-
-run() {
-	env -i PATH=${PATH} "$@"
 }
 
 write_empty_payload() {
@@ -405,12 +423,7 @@ fi
 # Concurrent browser reads must each emit the process sample and counters from
 # their own request. Publish the finished snapshot for legacy file readers.
 if [ "$OUTPUT_MODE" = ws ]; then
-	cache_file=$OUTPUT_FILE
-	sample_dir=/tmp/fss-shunt-stats.$$.${RANDOM:-0}
-	(umask 077; mkdir "$sample_dir") || exit 1
-	OUTPUT_FILE=$sample_dir/stats
-	trap 'rm -f "$OUTPUT_FILE"; rmdir "$sample_dir"' EXIT
-	main "$@" && [ -s "$OUTPUT_FILE" ] && mv -f "$OUTPUT_FILE" "$cache_file"
+	run_ws_once
 else
 	main "$@"
 fi

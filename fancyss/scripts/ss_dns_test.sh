@@ -1,6 +1,7 @@
 #!/bin/sh
 
 source /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_common_util.sh
 . /koolshare/scripts/ss_log.sh
 rm -rf /tmp/upload/dns*.txt
 LOCK_FILE=/var/lock/koolss_dns.lock
@@ -16,14 +17,6 @@ unset_lock() {
 }
 
 count=0
-font_bold() {
-	if [ "${web_test}" == "0" ];then
-		printf "\e[1m$*\e[0m"
-	else
-		printf "$*"
-	fi
-}
-
 color_yellow() {
 	if [ "${web_test}" == "0" ];then
 		printf "\e[35m$*\e[0m"
@@ -70,13 +63,10 @@ if [ -z "${ENTRIES}" ] || [ "${ENTRIES}" = "0" ];then
 fi
 
 _valid_ip() {
-	# 验证是否为ipv4或者ipv6地址，是则正确返回，不是返回空值
-	local format_4=$(echo "$1" | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}")
-	# local format_6=$(echo "$1" | grep -Eo '^\s*((([0-9A-Fa-f]{1,4}:){7}([0-9A-Fa-f]{1,4}|:))|(([0-9A-Fa-f]{1,4}:){6}(:[0-9A-Fa-f]{1,4}|((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){5}(((:[0-9A-Fa-f]{1,4}){1,2})|:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})|:))|(([0-9A-Fa-f]{1,4}:){4}(((:[0-9A-Fa-f]{1,4}){1,3})|((:[0-9A-Fa-f]{1,4})?:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){3}(((:[0-9A-Fa-f]{1,4}){1,4})|((:[0-9A-Fa-f]{1,4}){0,2}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){2}(((:[0-9A-Fa-f]{1,4}){1,5})|((:[0-9A-Fa-f]{1,4}){0,3}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(([0-9A-Fa-f]{1,4}:){1}(((:[0-9A-Fa-f]{1,4}){1,6})|((:[0-9A-Fa-f]{1,4}){0,4}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:))|(:(((:[0-9A-Fa-f]{1,4}){1,7})|((:[0-9A-Fa-f]{1,4}){0,5}:((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}))|:)))(%.+)?\s*')
-	if [ -n "$format_4" ]; then
-		echo "$format_4"
+	if fss_valid_ip4 "$1"; then
+		printf '%s\n' "$1"
 	else
-		echo ""
+		printf '\n'
 	fi
 }
 
@@ -84,21 +74,21 @@ test(){
 	START=$(date +%s)
 	for line in ${LISTS_FILE}; do
 		IP=$(dnsclient -46 -p 53 -t 3 -i 1 @127.0.0.1 "${line}" 2>/dev/null|head -n1)
-		IP=$(_valid_ip ${IP})
+		IP=$(_valid_ip "${IP}")
 		
-		let count++
+		count=$((count + 1))
 		
 		if [ -n "${IP}" ]; then
-			ipset test chnroute ${IP} >/dev/null 2>&1
+			ipset test chnroute "${IP}" >/dev/null 2>&1
 			if [ "$?" != "0" ]; then
 				# 是国外IP
-				echo -e ${count}"\t"${IP}"\t"overseas_ip!"\t"${line}
+				printf '%s\t%s\toverseas_ip!\t%s\n' "${count}" "${IP}" "${line}"
 			else
 				# 是国内ip 
-				echo -e ${count}"\t"${IP}"\t"mainland_ip!"\t"${line}
+				printf '%s\t%s\tmainland_ip!\t%s\n' "${count}" "${IP}" "${line}"
 			fi
 		else
-			echo -e ${count}"\t"---------------"\t"------------"\t"${line}
+			printf '%s\t---------------\t------------\t%s\n' "${count}" "${line}"
 		fi
 	done
 	END=$(date +%s)
@@ -108,17 +98,17 @@ test(){
 summary(){
 	echo 
 	echo $(color_yellow ------------------------------------------------------------------------)
-	RESOLVED=$(cat ${RESULT_FILE}|awk '{print $3}'|grep -c "ip")
-	FAILED=$((${count} - ${RESOLVED}))
-	OVERSEAS=$(cat ${RESULT_FILE}|awk '{print $3}'|grep -c "overseas")
-	MAINLAND=$(cat ${RESULT_FILE}|awk '{print $3}'|grep -c "mainland")
+	read -r RESOLVED OVERSEAS MAINLAND <<-EOF
+	$(awk '{ if ($3 ~ /ip/) r++; if ($3 ~ /overseas/) o++; if ($3 ~ /mainland/) m++ } END { printf "%d %d %d\n", r+0, o+0, m+0 }' "${RESULT_FILE}" 2>/dev/null)
+	EOF
+	FAILED=$((${count} - ${RESOLVED:-0}))
 	RUNTIME=$((${END} - ${START}))
-	echo -e 解析总共耗时："\t"$(color_yellow ${RUNTIME})秒
-	echo -e 总共解析域名："\t"$(color_yellow ${count})个
-	echo -e 解析成功个数："\t"$(color_green ${RESOLVED})个
-	echo -e 解析失败个数："\t"$(color_red ${FAILED})个
-	echo -e 解析为大陆ip："\t"$(color_green ${MAINLAND})个
-	echo -e 解析为海外ip："\t"$(color_red ${OVERSEAS})个
+	printf '解析总共耗时：\t%s秒\n' "$(color_yellow ${RUNTIME})"
+	printf '总共解析域名：\t%s个\n' "$(color_yellow ${count})"
+	printf '解析成功个数：\t%s个\n' "$(color_green ${RESOLVED:-0})"
+	printf '解析失败个数：\t%s个\n' "$(color_red ${FAILED})"
+	printf '解析为大陆ip：\t%s个\n' "$(color_green ${MAINLAND:-0})"
+	printf '解析为海外ip：\t%s个\n' "$(color_red ${OVERSEAS:-0})"
 	echo $(color_yellow ------------------------------------------------------------------------)
 }
 

@@ -408,21 +408,6 @@ fss_clear_reference_notice() {
 	dbus remove "${FSS_REFERENCE_NOTICE_TS_DBUS_KEY_LEGACY}" >/dev/null 2>&1
 }
 
-fss_set_reference_notice_json() {
-	local notice_json="$1"
-	local ts=""
-
-	[ -n "${notice_json}" ] || {
-		fss_clear_reference_notice
-		return 0
-	}
-	ts="$(fss_now_ts_ms)"
-	dbus set "${FSS_REFERENCE_NOTICE_DBUS_KEY}=$(fss_b64_encode "${notice_json}")"
-	dbus set "${FSS_REFERENCE_NOTICE_TS_DBUS_KEY}=${ts}"
-	dbus remove "${FSS_REFERENCE_NOTICE_DBUS_KEY_LEGACY}" >/dev/null 2>&1
-	dbus remove "${FSS_REFERENCE_NOTICE_TS_DBUS_KEY_LEGACY}" >/dev/null 2>&1
-}
-
 fss_get_node_catalog_ts() {
 	local ts
 
@@ -1708,16 +1693,6 @@ fss_legacy_node_count() {
 	fss_list_legacy_node_indices | sed '/^$/d' | wc -l
 }
 
-fss_v2_node_count() {
-	local order
-	order=$(dbus get fss_node_order)
-	[ -z "${order}" ] && {
-		echo 0
-		return
-	}
-	printf '%s' "${order}" | tr ',' '\n' | sed '/^$/d' | wc -l
-}
-
 fss_kv_lines_to_json() {
 	jq -Rs '
 		split("\u0000") as $kv
@@ -1927,39 +1902,6 @@ fss_create_migration_snapshot() {
 	fss_report_progress "${progress_cb}" "阶段1/4：生成旧版兼容快照..."
 	fss_export_legacy_backup "${snapshot_path}" || return 1
 	fss_prune_migration_snapshots
-}
-
-fss_validate_v2_tempdir() {
-	local tmp_dir="$1"
-	local expected_count="$2"
-	local node_id
-	local actual_count=0
-	local current_id failover_id order_csv
-
-	[ -d "${tmp_dir}" ] || return 1
-	[ -f "${tmp_dir}/order" ] || return 1
-	order_csv=$(tr '\n' ',' < "${tmp_dir}/order" | sed 's/,$//')
-	actual_count=$(printf '%s' "${order_csv}" | tr ',' '\n' | sed '/^$/d' | awk 'END{print NR}')
-	[ "${actual_count}" = "${expected_count}" ] || return 1
-
-	current_id=$(cat "${tmp_dir}/current" 2>/dev/null)
-	failover_id=$(cat "${tmp_dir}/failover" 2>/dev/null)
-	if [ -n "${current_id}" ];then
-		printf '%s\n' "${order_csv}" | tr ',' '\n' | grep -Fxq "${current_id}" || return 1
-	fi
-	if [ -n "${failover_id}" ];then
-		printf '%s\n' "${order_csv}" | tr ',' '\n' | grep -Fxq "${failover_id}" || return 1
-	fi
-
-	while IFS= read -r node_id
-	do
-		[ -z "${node_id}" ] && continue
-		[ -s "${tmp_dir}/node_${node_id}.json" ] || return 1
-		jq -e --arg id "${node_id}" '._schema == 2 and ._id == $id' "${tmp_dir}/node_${node_id}.json" >/dev/null 2>&1 || return 1
-		[ -s "${tmp_dir}/node_${node_id}.b64" ] || return 1
-	done < "${tmp_dir}/order"
-
-	return 0
 }
 
 fss_migrate_legacy_nodes() {
@@ -3061,13 +3003,6 @@ fss_get_node_airport_identity_by_id() {
 	printf '%s' "${airport}"
 }
 
-fss_get_current_node_source_scope() {
-	local node_id
-	node_id=$(fss_get_current_node_id 2>/dev/null) || return 1
-	[ -n "${node_id}" ] || return 1
-	fss_get_node_source_scope_by_id "${node_id}"
-}
-
 fss_get_current_node_airport_identity() {
 	local node_id
 	node_id=$(fss_get_current_node_id 2>/dev/null) || return 1
@@ -3584,145 +3519,6 @@ fss_get_node_server_host_port() {
 	printf '%s\n%s\n' "${host}" "${port}"
 }
 
-fss_list_node_server_domains_slow() {
-	local node_id="" host="" port=""
-	while IFS= read -r node_id
-	do
-		[ -n "${node_id}" ] || continue
-		{
-			read -r host
-			read -r port
-		} <<-EOF
-		$(fss_get_node_server_host_port "${node_id}")
-		EOF
-		[ -n "${host}" ] || continue
-		[ -n "$(fss_is_domain_name "${host}")" ] || continue
-		printf '%s\n' "${host}"
-	done <<-EOF
-	$(fss_list_node_ids)
-	EOF
-}
-
-fss_list_node_server_domains_v2_fast() {
-	local jq_bin="" line="" key="" value=""
-
-	jq_bin=$(fss_pick_jq_bin)
-	[ -n "${jq_bin}" ] || return 1
-
-	dbus list fss_node_ 2>/dev/null | while IFS= read -r line
-	do
-		[ -n "${line}" ] || continue
-		key=${line%%=*}
-		value=${line#*=}
-		case "${key}" in
-		fss_node_[0-9]*)
-			fss_b64_decode "${value}" 2>/dev/null || true
-			printf '\n'
-			;;
-		esac
-	done | "${jq_bin}" -Rnr '
-		def parse_embedded_json:
-			if type != "string" or . == "" then
-				{}
-			else
-				(try fromjson catch {})
-			end;
-		def split_host($raw):
-			($raw // "") as $s
-			| if $s == "" then ""
-			  elif ($s | startswith("[")) then
-				(try ($s | capture("^\\[(?<host>[^\\]]+)\\](?::.*)?$").host) catch "")
-			  else
-				($s | sub(":.*$"; ""))
-			  end;
-		def url_host($raw):
-			($raw // "") as $s
-			| if ($s | test("^https?://"; "i")) then
-				($s | sub("^https?://"; ""; "i") | sub("[/?#].*$"; "") | sub("^.*@"; "") | split_host(.))
-			  else ""
-			  end;
-		def xray_like_hosts($root):
-			($root.outbound // ($root.outbounds[0] // {})) as $ob
-			| ($ob.protocol // "") as $protocol
-			| [
-				if ($protocol == "vmess" or $protocol == "vless") then
-					($ob.settings.vnext[0].address // "")
-				elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
-					($ob.settings.servers[0].address // "")
-				elif ($protocol == "hysteria") then
-					($ob.settings.address // "")
-				elif ($protocol == "wireguard") then
-					(($ob.settings.peers // [])[] | split_host(.endpoint // ""))
-				else
-					empty
-				end,
-				if (($ob.streamSettings.network // "") == "xdrive" or (($ob.streamSettings.xdriveSettings | type) == "object")) then
-					($ob.streamSettings.xdriveSettings // {}) as $xd
-					| ($xd.s3.endpoint, $xd.template.put.url, $xd.template.get.url, $xd.template.delete.url, $xd.template.list.url, $xd.template.auth.tokenUrl)
-					| select(type == "string" and length > 0)
-					| url_host(.)
-				else
-					empty
-				end
-			  ]
-			| .[]
-			| select(type == "string" and length > 0);
-		def tuic_host:
-			if . == "" then
-				""
-			elif startswith("[") then
-				(try capture("^\\[(?<host>[^\\]]+)\\](?::.*)?$").host catch "")
-			else
-				sub(":.*$"; "")
-			end;
-		inputs
-		| (try fromjson catch null)
-		| select(type == "object")
-		| (.type // "") as $type
-		| if ($type == "0" or $type == "1" or $type == "5") then
-			(.server // "")
-		elif $type == "6" then
-			(.naive_server // "")
-		elif $type == "8" then
-			(.hy2_server // "")
-		elif $type == "9" then
-			(.anytls_server // "")
-		elif $type == "10" then
-			""
-		elif $type == "3" then
-			if (.v2ray_use_json // "0") == "1" then
-				(.v2ray_json | parse_embedded_json | xray_like_hosts(.))
-			else
-				(.server // "")
-			end
-		elif $type == "4" then
-			if (.xray_use_json // "0") == "1" then
-				(.xray_json | parse_embedded_json | xray_like_hosts(.))
-			else
-				(.server // "")
-			end
-		elif $type == "7" then
-			(.tuic_json | parse_embedded_json
-			 | (.ip // .relay.ip // "") as $ip
-			 | if $ip != "" then $ip else (.server // .relay.server // "" | tuic_host) end)
-		else
-			(.server // "")
-		end
-	' 2>/dev/null | while IFS= read -r host
-	do
-		[ -n "${host}" ] || continue
-		[ -n "$(fss_is_domain_name "${host}")" ] || continue
-		printf '%s\n' "${host}"
-	done
-}
-
-fss_list_node_server_domains() {
-	if [ "$(fss_detect_storage_schema)" = "2" ]; then
-		fss_list_node_server_domains_v2_fast && return 0
-	fi
-	fss_list_node_server_domains_slow
-}
-
 fss_list_node_airport_domains() {
 	local node_id=""
 	local airport_identity=""
@@ -3802,50 +3598,6 @@ fss_refresh_node_direct_cache() {
 	fi
 }
 
-fss_refresh_airport_node_direct_runtime_by_airport() {
-	local airport_identity="$1"
-	local airport_file="${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}"
-	local other_file="${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}"
-	local airport_tmp="${airport_file}.tmp.$$"
-	local other_tmp="${other_file}.tmp.$$"
-	local line_airport=""
-	local line_host=""
-
-	rm -f "${airport_tmp}" "${other_tmp}"
-	[ -n "${airport_identity}" ] || {
-		rm -f "${airport_file}" "${other_file}"
-		return 0
-	}
-	fss_refresh_node_direct_cache || return 1
-	[ -s "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}" ] || {
-		rm -f "${airport_file}" "${other_file}"
-		return 0
-	}
-	while IFS="$(printf '\t')" read -r line_airport line_host
-	do
-		[ -n "${line_airport}" ] || continue
-		[ -n "${line_host}" ] || continue
-		if [ "${line_airport}" = "${airport_identity}" ];then
-			printf '%s\n' "${line_host}" >> "${airport_tmp}"
-		else
-			printf '%s\n' "${line_host}" >> "${other_tmp}"
-		fi
-	done < "${FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE}"
-
-	if [ -s "${airport_tmp}" ];then
-		sort -u "${airport_tmp}" -o "${airport_tmp}" 2>/dev/null
-		mv -f "${airport_tmp}" "${airport_file}"
-	else
-		rm -f "${airport_tmp}" "${airport_file}"
-	fi
-	if [ -s "${other_tmp}" ];then
-		sort -u "${other_tmp}" -o "${other_tmp}" 2>/dev/null
-		mv -f "${other_tmp}" "${other_file}"
-	else
-		rm -f "${other_tmp}" "${other_file}"
-	fi
-}
-
 fss_refresh_node_json_cache() {
 	local cache_dir="${FSS_NODE_JSON_CACHE_DIR}"
 	local tmp_dir="${cache_dir}.tmp.$$"
@@ -3896,11 +3648,6 @@ fss_refresh_node_json_cache() {
 	}
 	rm -rf "${old_dir}"
 	fss_write_node_json_cache_meta "${config_ts}"
-}
-
-fss_refresh_node_env_cache() {
-	fss_clear_node_env_cache_artifacts >/dev/null 2>&1 || true
-	return 1
 }
 
 fss_sync_node_direct_runtime() {
@@ -4474,71 +4221,6 @@ EOF
 
 	chmod +x "${output_file}"
 	rm -rf "${tmp_dir}"
-}
-
-fss_restore_native_backup_to_legacy() {
-	local json_file="$1"
-	local script_file="$2"
-	local idx=0
-	local node_id="" node_json=""
-	local node_order_count=0
-	local node_current_id="" node_failover_id="" current_pos="" failover_pos=""
-	local key value
-	local acl_default_ports=""
-
-	[ -f "${json_file}" ] || return 1
-	[ -z "${script_file}" ] && return 1
-	jq -e '.format == "fancyss-backup" and (.schema_version | tostring) == "2"' "${json_file}" >/dev/null 2>&1 || return 1
-
-	cat > "${script_file}" <<-EOF
-#!/bin/sh
-source /koolshare/scripts/base.sh
-EOF
-
-	jq -r '.global | to_entries[] | @base64' "${json_file}" | while IFS= read -r entry
-	do
-		[ -z "${entry}" ] && continue
-		key=$(printf '%s' "${entry}" | base64 -d 2>/dev/null | jq -r '.key')
-		value=$(printf '%s' "${entry}" | base64 -d 2>/dev/null | jq -r '.value')
-		printf 'dbus set %s=%s\n' "${key}" "$(fss_shell_quote "${value}")" >> "${script_file}"
-	done
-
-	jq -r '.acl | to_entries[] | @base64' "${json_file}" | while IFS= read -r entry
-	do
-		[ -z "${entry}" ] && continue
-		key=$(printf '%s' "${entry}" | base64 -d 2>/dev/null | jq -r '.key')
-		value=$(printf '%s' "${entry}" | base64 -d 2>/dev/null | jq -r '.value')
-		[ "${key}" = "ss_acl_default_port" ] && continue
-		printf 'dbus set %s=%s\n' "${key}" "$(fss_shell_quote "${value}")" >> "${script_file}"
-	done
-	acl_default_ports=$(jq -r '.acl.ss_acl_default_ports // .acl.ss_acl_default_port // empty' "${json_file}")
-	[ -n "${acl_default_ports}" ] && printf 'dbus set ss_acl_default_port=%s\n' "$(fss_shell_quote "${acl_default_ports}")" >> "${script_file}"
-
-	node_current_id=$(jq -r '.node_current // empty' "${json_file}")
-	node_failover_id=$(jq -r '.node_failover_backup // empty' "${json_file}")
-	node_order_count=$(jq '.node_order | length' "${json_file}" 2>/dev/null)
-	if [ -z "${node_order_count}" ] || [ "${node_order_count}" = "0" ];then
-		jq -r '.nodes[]._id' "${json_file}" > "${script_file}.order"
-	else
-		jq -r '.node_order[]' "${json_file}" > "${script_file}.order"
-	fi
-
-	while IFS= read -r node_id
-	do
-		[ -z "${node_id}" ] && continue
-		idx=$((idx + 1))
-		[ "${node_current_id}" = "${node_id}" ] && current_pos="${idx}"
-		[ "${node_failover_id}" = "${node_id}" ] && failover_pos="${idx}"
-		node_json=$(jq -c --arg id "${node_id}" '.nodes[] | select(._id == $id)' "${json_file}" | sed -n '1p')
-		[ -z "${node_json}" ] && continue
-		printf '%s' "${node_json}" | fss_node_v2_to_legacy_script_lines "${idx}" >> "${script_file}"
-	done < "${script_file}.order"
-
-	[ -n "${current_pos}" ] && printf 'dbus set ssconf_basic_node=%s\n' "$(fss_shell_quote "${current_pos}")" >> "${script_file}"
-	[ -n "${failover_pos}" ] && printf 'dbus set ss_failover_s4_3=%s\n' "$(fss_shell_quote "${failover_pos}")" >> "${script_file}"
-
-	chmod +x "${script_file}"
-	rm -f "${script_file}.order"
 }
 
 fss_restore_legacy_backup_sh_fast() {

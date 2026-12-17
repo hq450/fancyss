@@ -437,19 +437,8 @@ remove_now(){
 	# 延迟测试默认开启，所有平台默认显示 web 落地延迟列
 	dbus set ss_basic_latency_val=2
 	dbus set ss_basic_latency_batch=1
-	
-	# lite
-	if [ ! -x "/koolshare/bin/v2ray" ];then
-		dbus set ss_basic_vcore=1
-	else
-		dbus set ss_basic_vcore=0
-	fi
-	
-	if [ ! -x "/koolshare/bin/trojan" ];then
-		dbus set ss_basic_tcore=1
-	else
-		dbus set ss_basic_tcore=0
-	fi
+	dbus remove ss_basic_vcore >/dev/null 2>&1
+	dbus remove ss_basic_tcore >/dev/null 2>&1
 
 	echo_date "设置完毕"
 }

@@ -16,10 +16,11 @@ fancyss) [ "$#" = 2 ] && [ "$2" = 3 ] || exit 1 ;;
 esac
 
 source /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_common_util.sh
 . /koolshare/scripts/ss_listeners.sh
 source /koolshare/scripts/ss_node_common.sh
 [ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
-NEW_PATH=$(echo $PATH|tr ':' '\n'|sed '/opt/d;/mmc/d'|awk '!a[$0]++'|tr '\n' ':'|sed '$ s/:$//')
+NEW_PATH=$(printf '%s\n' "$PATH" | awk -F: '{out=""; for(i=1;i<=NF;i++){if($i!="" && $i !~ /opt|mmc/ && !a[$i]++){out=(out==""?$i:out":"$i)}} print out}')
 export PATH=${NEW_PATH}
 LC_ALL=C
 LANG=C
@@ -2570,29 +2571,6 @@ set_lock(){
 unset_lock(){
 	# Waiting jobs hold this inode too. Keep the lock file for the next opener.
 	flock -u 233
-}
-
-run(){
-	env -i PATH=${PATH} "$@"
-}
-
-__timeout_run() {
-	# Usage: __timeout_run <seconds> <cmd...>
-	# Always uses bundled /koolshare/bin/timeout-zig (GNU semantics, returns 124 on timeout).
-	local _t="$1"
-	local _rc=0
-	shift
-
-	[ -z "${1}" ] && return 127
-
-	env -i PATH="${PATH}" ${TZ:+TZ="${TZ}"} /koolshare/bin/timeout-zig -k 2 "${_t}" "$@"
-	_rc=$?
-	[ "${_rc}" = "137" ] && return 124
-	return "${_rc}"
-}
-
-run5(){
-	__timeout_run 5 "$@"
 }
 
 json2skipd(){

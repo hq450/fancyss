@@ -8,12 +8,10 @@ case "$#:$1" in 1:ws|0:) ;; *)
 esac
 
 FSS_NODE_READONLY=1
+FSS_BASE_SKIP_ACL_INIT=1
+FSS_BASE_SKIP_SHUNT_SOURCE=1
 source /koolshare/scripts/ss_base.sh
-[ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
-
-run(){
-	env -i PATH=${PATH} "$@"
-}
+unset FSS_BASE_SKIP_ACL_INIT FSS_BASE_SKIP_SHUNT_SOURCE
 
 GET_MODE_NAME() {
 	case "${ss_basic_mode}" in
@@ -79,17 +77,7 @@ GET_PROXY_TOOL(){
 	1)
 		echo "shadowsocksR"
 		;;
-	3)
-		if [ "${ss_basic_vcore}"  == "1" ];then
-			echo "xray-core"
-		else
-			echo "v2ray-core"
-		fi
-		;;
-	4)
-		echo "xray-core"
-		;;
-	5)
+	3|4|5|8|10)
 		echo "xray-core"
 		;;
 	6)
@@ -97,9 +85,6 @@ GET_PROXY_TOOL(){
 		;;
 	7)
 		echo "tuic"
-		;;
-	8)
-		echo "xray-core"
 		;;
 	9)
 		echo "anytls-zig"
@@ -293,36 +278,36 @@ GET_SUBS_UPDATE(){
 }
 
 GET_SUBS_COUNT(){
-	local profile_id=""
-	local profile_key=""
-	local profile_json=""
-	local enabled=""
-	local total=0
-	local enabled_count=0
-	local disabled_count=0
-	local legacy_count=0
-	local jq_bin=""
+	local profile_id="" raw_val="" profile_json=""
+	local total=0 enabled_count=0 disabled_count=0 legacy_count=0
+	local ids="${ss_subprof_ids}"
+	local old_ifs="${IFS}"
 
-	if type subprof_list_profile_ids >/dev/null 2>&1 && type subprof_profile_key >/dev/null 2>&1 && type subprof_dbus_get_json_by_key >/dev/null 2>&1; then
-		jq_bin="$(subprof_jq_bin 2>/dev/null)" || jq_bin=""
-		for profile_id in $(subprof_list_profile_ids 2>/dev/null)
-		do
+	if [ -n "${ids}" ]; then
+		IFS=','
+		for profile_id in ${ids}; do
+			IFS="${old_ifs}"
 			[ -n "${profile_id}" ] || continue
-			profile_key="$(subprof_profile_key "${profile_id}" 2>/dev/null)" || continue
-			profile_json="$(subprof_dbus_get_json_by_key "${profile_key}" 2>/dev/null)" || profile_json=""
+			case "${profile_id}" in *[!A-Za-z0-9_]*) continue ;; esac
+			eval "raw_val=\${ss_subprof_${profile_id}:-}"
+			[ -n "${raw_val}" ] || raw_val="$(dbus get "ss_subprof_${profile_id}" 2>/dev/null)"
+			[ -n "${raw_val}" ] || continue
+			case "${raw_val}" in
+			\{*) profile_json="${raw_val}" ;;
+			*) profile_json="$(printf '%s' "${raw_val}" | base64 -d 2>/dev/null)" ;;
+			esac
 			[ -n "${profile_json}" ] || continue
 			total=$((total + 1))
-			if [ -n "${jq_bin}" ]; then
-				enabled="$(printf '%s' "${profile_json}" | "${jq_bin}" -r 'if .enabled == null then "true" else (.enabled|tostring) end' 2>/dev/null | sed -n '1p')"
-			else
-				enabled="true"
-			fi
-			if [ "${enabled}" = "false" ]; then
+			case "${profile_json}" in
+			*'"enabled":false'*|*'"enabled": false'*|*'"enabled":"false"'*|*'"enabled": "false"'*)
 				disabled_count=$((disabled_count + 1))
-			else
+				;;
+			*)
 				enabled_count=$((enabled_count + 1))
-			fi
+				;;
+			esac
 		done
+		IFS="${old_ifs}"
 	fi
 
 	if [ "${total}" -gt 0 ]; then
@@ -444,11 +429,6 @@ has_filter_table4() {
 
 has_filter_table6() {
 	chain_exists ip6tables filter SHADOWSOCKS6
-}
-
-GET_VM_RSS(){
-	# Backward-compatible wrapper for single pid; supports multiple pids too.
-	GET_VM_RSS_MULTI "$@"
 }
 
 __format_kb() {

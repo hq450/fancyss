@@ -19,7 +19,13 @@ FSS_BASE_EAGER_NODE_ENV=0
 FSS_BASE_SKIP_ACL_INIT=1
 source /koolshare/scripts/ss_base.sh
 unset FSS_BASE_SKIP_SHUNT_SOURCE FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_ACL_INIT
-source /koolshare/scripts/ss_webtest_gen.sh
+WT_WEBTEST_GEN_LOADED=0
+wt_require_webtest_gen() {
+	[ "${WT_WEBTEST_GEN_LOADED}" = "1" ] && return 0
+	[ -f /koolshare/scripts/ss_webtest_gen.sh ] || return 1
+	source /koolshare/scripts/ss_webtest_gen.sh
+	WT_WEBTEST_GEN_LOADED=1
+}
 LOGTIME1=⌚$(TZ=UTC-8 date -R "+%H:%M:%S")
 TMP2=/tmp/fancyss_webtest
 WT_WEBTEST_FILE=/tmp/upload/webtest.txt
@@ -721,10 +727,6 @@ wt_try_node_tool_json_cache() {
 	return 0
 }
 
-wt_try_node_tool_env_cache() {
-	return 1
-}
-
 wt_pick_webtest_tool() {
 	if command -v webtest-tool >/dev/null 2>&1; then
 		command -v webtest-tool
@@ -732,30 +734,6 @@ wt_pick_webtest_tool() {
 	fi
 	if [ -x "/koolshare/bin/webtest-tool" ]; then
 		echo "/koolshare/bin/webtest-tool"
-		return 0
-	fi
-	return 1
-}
-
-wt_pick_webtestctl() {
-	if command -v webtestctl >/dev/null 2>&1; then
-		command -v webtestctl
-		return 0
-	fi
-	if [ -x "/koolshare/bin/webtestctl" ]; then
-		echo "/koolshare/bin/webtestctl"
-		return 0
-	fi
-	return 1
-}
-
-wt_pick_statusctl() {
-	if command -v statusctl >/dev/null 2>&1; then
-		command -v statusctl
-		return 0
-	fi
-	if [ -x "/koolshare/bin/statusctl" ]; then
-		echo "/koolshare/bin/statusctl"
 		return 0
 	fi
 	return 1
@@ -770,31 +748,6 @@ wt_pick_jq() {
 		echo "/koolshare/bin/jq"
 		return 0
 	fi
-	return 1
-}
-
-wt_get_previous_webtest_latency() {
-	local node_id="$1"
-	local file_path=""
-	local value=""
-
-	[ -n "${node_id}" ] || return 1
-	for file_path in "${WT_WEBTEST_BACKUP}" "${WT_WEBTEST_FILE}" "${WT_WEBTEST_HISTORY}"
-	do
-		[ -f "${file_path}" ] || continue
-		value=$(awk -F '>' -v id="${node_id}" '
-			$1 == id && $2 ~ /^[0-9]+$/ {
-				v = $2
-			}
-			END {
-				if (v != "") print v
-			}
-		' "${file_path}" 2>/dev/null)
-		if [ -n "${value}" ]; then
-			echo "${value}"
-			return 0
-		fi
-	done
 	return 1
 }
 
@@ -1669,45 +1622,6 @@ wt_write_webtest_snapshot() {
 	fi
 }
 
-wt_extract_single_outbound_object() {
-	local src="$1"
-	local out_file="$2"
-
-	[ -f "${src}" ] || return 1
-	[ -n "${out_file}" ] || return 1
-	awk '
-		BEGIN {
-			seen_outbounds = 0
-			capture = 0
-			depth = 0
-		}
-		{
-			if (capture == 0) {
-				if (seen_outbounds == 0) {
-					if ($0 ~ /"outbounds"[[:space:]]*:/) {
-						seen_outbounds = 1
-					}
-					next
-				}
-			if ($0 ~ /[{]/) {
-				capture = 1
-			} else {
-				next
-			}
-		}
-			print $0
-			line = $0
-			opens = gsub(/[{]/, "{", line)
-			closes = gsub(/[}]/, "}", line)
-			depth += opens - closes
-			if (capture == 1 && depth <= 0) {
-				exit
-			}
-		}
-	' "${src}" > "${out_file}" || return 1
-	[ -s "${out_file}" ]
-}
-
 wt_build_group_outbounds_json() {
 	local list_file="$1"
 	local out_file="$2"
@@ -2159,24 +2073,6 @@ wt_prune_webtest_entries() {
 	wt_file_lock_release
 }
 
-wt_latency_state_is_transient() {
-	case "$1" in
-	waiting...|loading...|booting...|queued...|warming...|testing...)
-		return 0
-		;;
-	esac
-	return 1
-}
-
-wt_latency_state_is_terminal() {
-	case "$1" in
-	failed|timeout|ns|skip|config_err|broken_relay|broken_landing|broken_both|broken_chain|stopped|canceled)
-		return 0
-		;;
-	esac
-	echo "$1" | grep -Eq '^[0-9]+$'
-}
-
 wt_init_batch_state_file() {
 	WT_WEBTEST_STATE_FILE="${TMP2}/webtest.state"
 	rm -f "${WT_WEBTEST_STATE_LOCK}"
@@ -2231,18 +2127,6 @@ wt_batch_state_lock_acquire() {
 
 wt_batch_state_lock_release() {
 	flock -u 235
-}
-
-wt_get_batch_state() {
-	local node_id="$1"
-	[ -n "${WT_WEBTEST_STATE_FILE}" ] || return 1
-	[ -f "${WT_WEBTEST_STATE_FILE}" ] || return 1
-	awk -F '>' -v node="${node_id}" '
-		$1 == node {
-			print $2
-			exit
-		}
-	' "${WT_WEBTEST_STATE_FILE}" 2>/dev/null
 }
 
 wt_set_batch_state() {
@@ -2646,14 +2530,6 @@ wt_reset_active_node_env() {
 	WT_NODE_ACTIVE_JSON=""
 }
 
-wt_build_node_env_file() {
-	return 0
-}
-
-wt_build_node_env_files_bulk() {
-	return 0
-}
-
 wt_get_router_model() {
 	local odmpid=""
 	local productid=""
@@ -2980,14 +2856,6 @@ wt_node_get_plain() {
 	fss_get_node_field_plain "${node_id}" "${field}"
 }
 
-wt_node_count() {
-	fss_get_node_count
-}
-
-run(){
-	env -i PATH=${PATH} "$@"
-}
-
 wt_run_xray(){
 	if [ -n "${WT_XRAY_GOMEMLIMIT}" ]; then
 		env -i PATH="${PATH}" GOMEMLIMIT="${WT_XRAY_GOMEMLIMIT}" "$@"
@@ -3057,14 +2925,6 @@ wt_prepare_node_env_cache() {
 	[ -n "${WT_NODE_CACHE_DIR}" ] || wt_prepare_node_cache || return 1
 	fss_clear_node_env_cache_artifacts >/dev/null 2>&1 || true
 	return 0
-}
-
-wt_list_group_files() {
-	if [ -f "${TMP2}/nodes_file_name.txt" ]; then
-		sed 's#^.*/##' "${TMP2}/nodes_file_name.txt" 2>/dev/null
-		return 0
-	fi
-	find ${TMP2} -name "wt_*.txt" 2>/dev/null | sed 's#^.*/##' | grep -v '^wt_xray_group\.txt$' | sort -t '_' -k2,2n -k3,3n
 }
 
 wt_retired_form(){
@@ -3866,6 +3726,7 @@ wt_rebuild_webtest_cache_from_ids() {
 }
 
 wt_webtest_cache_build_node() {
+	wt_require_webtest_gen || return 1
 	local node_id="$1"
 	local node_type=""
 	local cache_mark=""
@@ -4322,23 +4183,6 @@ ensure_latency_batch(){
 		dbus set ss_basic_latency_batch="1"
 		ss_basic_latency_batch="1"
 	fi
-}
-
-update_webtest_file(){
-	local snapshot_file="${TMP2}/webtest.snapshot"
-
-	rm -f "${snapshot_file}"
-	if [ "${WT_SINGLE}" != "1" ];then
-		return 0
-	fi
-	if [ "${WT_SINGLE}" == "1" ];then
-		find ${TMP2}/results/ -name "*.txt" | sort -t "/" -nk5 | xargs cat > "${snapshot_file}"
-		cat "${snapshot_file}" >> "${WT_WEBTEST_FILE}"
-	else
-		find ${TMP2}/results/ -name "*.txt" | sort -t "/" -nk5 | xargs cat > "${snapshot_file}"
-		wt_write_webtest_snapshot "${snapshot_file}"
-	fi
-	rm -f "${snapshot_file}"
 }
 
 get_webtest_usable_count(){
@@ -5730,152 +5574,6 @@ test_13_at(){
 	wt_cleanup_anytls_batch_runtime "${batch_pid}" "${mark}"
 }
 
-creat_trojan_json(){
-	local nu=$1
-	local trojan_server=$(wt_node_get server ${nu})
-	local trojan_port=$(wt_node_get port ${nu})
-	local trojan_uuid=$(wt_node_get trojan_uuid ${nu})
-	local trojan_sni=$(wt_node_get trojan_sni ${nu})
-	local trojan_ai=$(wt_node_get trojan_ai ${nu})
-	local trojan_pcs=$(wt_node_get_plain trojan_pcs ${nu})
-	local trojan_vcn=$(wt_node_get_plain trojan_vcn ${nu})
-	local trojan_ai_global=$(dbus get ss_basic_tjai${nu})
-	if [ "${trojan_ai_global}" == "1" ];then
-		local trojan_ai="1"
-	fi
-	local trojan_tfo=$(wt_node_get trojan_tfo ${nu})
-	local _server_ip="${trojan_server}"
-
-	
-	# outbounds area
-	cat >>${TMP2}/conf/${nu}_outbounds.json <<-EOF
-		{
-		"outbounds": [
-			{
-				"tag": "proxy${nu}",
-				"protocol": "trojan",
-				"settings": {
-					"servers": [{
-					"address": "${_server_ip}",
-					"port": ${trojan_port},
-					"password": "${trojan_uuid}"
-					}]
-				},
-				"streamSettings": {
-					"network": "raw",
-					"security": "tls",
-					"tlsSettings": {
-						"serverName": $(get_value_null ${trojan_sni}),
-						"pinnedPeerCertSha256": $(get_value_empty ${trojan_pcs}),
-						"verifyPeerCertByName": $(get_value_empty ${trojan_vcn})
-    				}
-    				,"sockopt": {"tcpFastOpen": $(get_function_switch ${trojan_tfo})}
-    			}
-  			}
-  		]
-  		}
-	EOF
-	if [ "${LINUX_VER}" == "26" ]; then
-		sed -i '/tcpFastOpen/d' ${TMP2}/conf/${nu}_outbounds.json
-	fi
-	# inbounds
-	local socks5_port=$(wt_get_reserved_port)
-	echo "export socks5_port_${nu}=${socks5_port}" >> ${TMP2}/socsk5_ports.txt
-	cat >>${TMP2}/conf/${nu}_inbounds.json <<-EOF
-		{
-		  "inbounds": [
-		    {
-		      "port": ${socks5_port},
-		      "protocol": "socks",
-		      "settings": {
-		        "auth": "noauth",
-		        "udp": true
-		      },
-		      "tag": "socks${nu}"
-		    }
-		  ]
-		}
-	EOF
-	# routing
-	cat >>${TMP2}/conf/${nu}_routing.json <<-EOF
-		{
-		  "routing": {
-		    "rules": [
-		      {
-		        "type": "field",
-		        "inboundTag": ["socks${nu}"],
-		        "outboundTag": "proxy${nu}"
-		      }
-		    ]
-		  }
-		}
-	EOF
-}
-
-creat_hy2_yaml(){
-	local nu=$1
-	local mark=$2
-	if [ -z "$(wt_node_get hy2_sni ${nu})" ];then
-		__valid_ip_silent "$(wt_node_get hy2_server ${nu})"
-		if [ "$?" != "0" ];then
-			# not ip, should be a domain
-			local hy2_sni=$(wt_node_get hy2_server ${nu})
-		else
-			local hy2_sni=""
-		fi
-	else
-		local hy2_sni="$(wt_node_get hy2_sni ${nu})"
-	fi
-
-	local _server_ip=$(wt_node_get hy2_server ${nu})
-
-	cat >> ${TMP2}/conf_${mark}/${nu}.yaml <<-EOF
-		server: ${_server_ip}:$(wt_node_get hy2_port ${nu})
-		
-		auth: $(wt_node_get hy2_pass ${nu})
-
-		tls:
-		  sni: ${hy2_sni}
-		  insecure: $(get_function_switch $(wt_node_get hy2_ai ${nu}))
-		
-		fastOpen: $(get_function_switch $(wt_node_get hy2_tfo ${nu}))
-		
-	EOF
-	
-	if [ -n "$(wt_node_get hy2_up ${nu})" -o -n "$(wt_node_get hy2_dl ${nu})" ];then
-		cat >> ${TMP2}/conf_${mark}/${nu}.yaml <<-EOF
-			bandwidth: 
-			  up: $(wt_node_get hy2_up ${nu}) mbps
-			  down: $(wt_node_get hy2_dl ${nu}) mbps
-			
-		EOF
-	fi
-
-	if [ "$(wt_node_get hy2_obfs ${nu})" == "1" -a -n "$(wt_node_get hy2_obfs_pass ${nu})" ];then
-		cat >> ${TMP2}/conf_${mark}/${nu}.yaml <<-EOF
-			obfs:
-			  type: salamander
-			  salamander:
-			    password: "$(wt_node_get hy2_obfs_pass ${nu})"
-			
-		EOF
-	fi
-
-	local interval
-	interval=$(wt_node_get hy2_hop_interval "${nu}")
-	interval=$(fss_hy2_hop_seconds "${interval:-30}") || return 1
-	local socks5_port=$(wt_get_reserved_port)
-	echo "export socks5_port_${nu}=${socks5_port}" >> ${TMP2}/socsk5_ports.txt
-	cat >> ${TMP2}/conf_${mark}/${nu}.yaml <<-EOF
-		transport:
-		  udp:
-		    hopInterval: ${interval}s
-		
-		socks5:
-		  listen: 127.0.0.1:${socks5_port}
-	EOF
-}
-
 wt_single_lock_clear() {
 	wt_single_mutex_acquire
 	rm -f "${WT_SINGLE_LOCK}" >/dev/null 2>&1
@@ -6237,10 +5935,6 @@ wt_finalize_single_result(){
 	wt_file_lock_release
 }
 
-update_single_backup(){
-	wt_finalize_single_result "$1" "failed"
-}
-
 wt_build_tuic_runtime_json() {
 	local node_id="$1"
 	local local_addr="$2"
@@ -6258,21 +5952,6 @@ wt_build_tuic_runtime_json() {
 	(umask 077; printf '%s' "${raw_json}" | fss_build_tuic_runtime_json "${local_addr}" "" "${config_mode}" "" >"${out_file}")
 }
 
-wait_program(){
-	local BINNAME=$1
-	local PID1
-	local i=40
-	until [ -n "${PID1}" ]; do
-		usleep 250000
-		i=$(($i - 1))
-		PID1=$(pidof ${BINNAME})
-		if [ "$i" -lt 1 ]; then
-			return 1
-		fi
-	done
-	usleep 500000
-}
-
 wait_local_port(){
 	local port="$1" retries="${2:-20}" interval="${3:-100000}" watch_pid="${4:-}"
 	[ -n "$port" ] || return 1
@@ -6287,22 +5966,6 @@ wait_local_port(){
 	return 1
 }
 
-get_path_empty() {
-	if [ -n "$1" ]; then
-		echo [\"$1\"]
-	else
-		echo [\"/\"]
-	fi
-}
-
-
-get_host_empty() {
-	if [ -n "$1" ]; then
-		echo [\"$1\"]
-	else
-		echo [\"\"]
-	fi
-}
 
 get_function_switch() {
 	case "$1" in
@@ -6313,33 +5976,6 @@ get_function_switch() {
 		echo "false"
 		;;
 	esac
-}
-
-get_grpc_multimode(){
-	case "$1" in
-	multi)
-		echo true
-		;;
-	gun|*)
-		echo false
-		;;
-	esac
-}
-
-get_ws_header() {
-	if [ -n "$1" ]; then
-		echo {\"Host\": \"$1\"}
-	else
-		echo null
-	fi
-}
-
-get_host() {
-	if [ -n "$1" ]; then
-		echo [\"$1\"]
-	else
-		echo null
-	fi
 }
 
 

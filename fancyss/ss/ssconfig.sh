@@ -135,34 +135,6 @@ get_model_name(){
 	fi
 }
 
-set_skin(){
-	local UI_TYPE="ASUSWRT"
-	local SC_SKIN=$(nvram get sc_skin)
-	if [ -r /www/css/difference.css ] && grep -q "2ED9C3" /www/css/difference.css 2>/dev/null; then
-		UI_TYPE="TS"
-	elif [ -r /www/form_style.css ]; then
-		UI_TYPE=$(awk '
-			/\.tab_NW:hover\{/ { want = 2; next }
-			want > 0 {
-				want--
-				if (/background/) {
-					line = $0
-					gsub(/,/, "", line)
-					if (index(line, "2071044")) { ui = "ROG"; exit }
-					if (index(line, "D0982C")) { ui = "TUF"; exit }
-					if (index(line, "4F5B5F")) { ui = "ASUSWRT"; exit }
-				}
-			}
-			END { print (ui != "" ? ui : "ASUSWRT") }
-		' /www/form_style.css 2>/dev/null)
-		[ -n "${UI_TYPE}" ] || UI_TYPE="ASUSWRT"
-	fi
-	if [ -z "${SC_SKIN}" -o "${SC_SKIN}" != "${UI_TYPE}" ];then
-		nvram set sc_skin="${UI_TYPE}"
-		nvram commit
-	fi
-}
-
 get_time(){
 	local src=$1
 	local debug=$2
@@ -2337,23 +2309,6 @@ start_ssr_redir() {
 	start_ssr_local
 }
 
-get_path_empty() {
-	if [ -n "$1" ]; then
-		echo [\"$1\"]
-	else
-		echo [\"/\"]
-	fi
-}
-
-
-get_host_empty() {
-	if [ -n "$1" ]; then
-		echo [\"$1\"]
-	else
-		echo [\"\"]
-	fi
-}
-
 get_function_switch() {
 	case "$1" in
 	1)
@@ -2364,34 +2319,6 @@ get_function_switch() {
 		;;
 	esac
 }
-
-get_grpc_multimode(){
-	case "$1" in
-	multi)
-		echo true
-		;;
-	gun|*)
-		echo false
-		;;
-	esac
-}
-
-get_ws_header() {
-	if [ -n "$1" ]; then
-		echo {\"Host\": \"$1\"}
-	else
-		echo null
-	fi
-}
-
-get_host() {
-	if [ -n "$1" ]; then
-		echo [\"$1\"]
-	else
-		echo null
-	fi
-}
-
 
 write_ss_obfs_start_script() {
 	local _script="$1"

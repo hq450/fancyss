@@ -83,33 +83,25 @@ fss_admin_show_view() {
 		local res_file="/var/run/fancyss-apply-results/$2"
 		local log_file="/var/run/fancyss-apply-results/logs/$2"
 		local last_state="" state="" sent=0 lines=0 from=0 tick=0
-		while [ "$tick" -lt 1200 ]; do
-			if [ -f "$log_file" ]; then
-				lines=$(wc -l <"$log_file" 2>/dev/null || echo 0)
-				lines=${lines##* }
-				if [ "${lines:-0}" -gt "$sent" ]; then
-					from=$((sent+1))
-					sed -n "${from},${lines}p" "$log_file" 2>/dev/null | while IFS= read -r line; do
-						printf '__FSS_APPLY_LOG__ %s\n' "$line"
-					done
-					sent=$lines
-				fi
+		_flush_apply_logs() {
+			[ -f "$log_file" ] || return 0
+			lines=$(wc -l <"$log_file" 2>/dev/null || echo 0)
+			lines=${lines##* }
+			if [ "${lines:-0}" -gt "$sent" ]; then
+				from=$((sent+1))
+				sed -n "${from},${lines}p" "$log_file" 2>/dev/null | while IFS= read -r line; do
+					printf '__FSS_APPLY_LOG__ %s\n' "$line"
+				done
+				sent=$lines
 			fi
+		}
+		while [ "$tick" -lt 1200 ]; do
+			_flush_apply_logs
 			if [ -f "$res_file" ]; then
 				IFS= read -r state <"$res_file" 2>/dev/null || state=""
 				case "$state" in
 				ok\ *|error\ *)
-					if [ -f "$log_file" ]; then
-						lines=$(wc -l <"$log_file" 2>/dev/null || echo 0)
-						lines=${lines##* }
-						if [ "${lines:-0}" -gt "$sent" ]; then
-							from=$((sent+1))
-							sed -n "${from},${lines}p" "$log_file" 2>/dev/null | while IFS= read -r line; do
-								printf '__FSS_APPLY_LOG__ %s\n' "$line"
-							done
-							sent=$lines
-						fi
-					fi
+					_flush_apply_logs
 					if [ -n "$state" ] && [ "$state" != "$last_state" ]; then
 						printf '__FSS_APPLY_STATE__ %s\n' "$state"
 					fi
@@ -138,7 +130,8 @@ fss_admin_show_view() {
 		if [ -f "$data/webtest.txt" ]; then
 			_lock_alive=0
 			if [ -f /tmp/webtest.single.lock ]; then
-				_lpid=$(sed -n '1p' /tmp/webtest.single.lock 2>/dev/null | tr -dc '0-9')
+				IFS= read -r _lpid </tmp/webtest.single.lock 2>/dev/null || _lpid=""
+				case "$_lpid" in ''|*[!0-9]*) _lpid="" ;; esac
 				[ -n "$_lpid" ] && kill -0 "$_lpid" 2>/dev/null && _lock_alive=1
 			fi
 			awk -F '>' -v n="$2" -v alive="$_lock_alive" '

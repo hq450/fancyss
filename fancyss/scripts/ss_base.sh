@@ -9,6 +9,7 @@
 
 export KSROOT=/koolshare
 source $KSROOT/scripts/base.sh
+. "$KSROOT/scripts/ss_common_util.sh"
 . "$KSROOT/scripts/ss_listeners.sh"
 . "$KSROOT/scripts/ss_wan.sh"
 source $KSROOT/scripts/ss_node_common.sh
@@ -57,22 +58,6 @@ get_runtime_proxy_mode() {
 		[ -n "${mode}" ] || mode="${ss_basic_mode}"
 	fi
 	echo "${mode}"
-}
-
-get_type_name() {
-	case "$1" in
-	0) echo "SS" ;;
-	1) echo "SSR" ;;
-	3) echo "V2Ray" ;;
-	4) echo "Xray" ;;
-	5) echo "Trojan" ;;
-	6) echo "NaïveProxy" ;;
-	7) echo "TUIC" ;;
-	8) echo "Hysteria2" ;;
-	9) echo "AnyTLS" ;;
-	10) echo "Chain" ;;
-	*) echo "未知协议" ;;
-	esac
 }
 
 get_fancyss_default_furl() {
@@ -371,25 +356,6 @@ resolve_acl_mac() {
 	)
 }
 
-fss_valid_ip4() {
-	local raw="$1" o1="" o2="" o3="" o4="" extra=""
-	case "${raw}" in
-	*.*.*.*)
-		case "${raw}" in
-		*[!0-9.]*|.*|*.|*..*) return 1 ;;
-		esac
-		IFS='.' read -r o1 o2 o3 o4 extra <<-EOF
-		${raw}
-		EOF
-		[ -z "${extra}" ] && [ -n "${o1}" ] && [ -n "${o2}" ] && [ -n "${o3}" ] && [ -n "${o4}" ] &&
-		[ "${o1}" -le 255 ] 2>/dev/null && [ "${o2}" -le 255 ] 2>/dev/null &&
-		[ "${o3}" -le 255 ] 2>/dev/null && [ "${o4}" -le 255 ] 2>/dev/null
-		return $?
-		;;
-	esac
-	return 1
-}
-
 is_valid_acl_source() {
 	local acl_ip="$1"
 	local host_ip="${acl_ip}"
@@ -644,10 +610,6 @@ number_test(){
 cmd() {
 	echo_date "$@"
 	env -i PATH=${PATH} "$@" >/dev/null 2>&1 &
-}
-
-run(){
-	env -i PATH=${PATH} "$@"
 }
 
 fss_is_private_xray_host(){
@@ -987,10 +949,6 @@ fss_build_tuic_runtime_json(){
 	'
 }
 
-run_bg(){
-	env -i PATH=${PATH} "$@" >/dev/null 2>&1 &
-}
-
 fss_dbus_set_if_diff() {
 	local key="$1" val="$2" cur=""
 	eval "cur=\${${key}:-}"
@@ -1009,66 +967,6 @@ fss_set_tfo() {
 	else
 		echo 1 >/proc/sys/net/ipv4/tcp_fastopen
 	fi
-}
-
-__timeout_run() {
-	# Usage: __timeout_run <seconds> <cmd...>
-	# Always uses bundled /koolshare/bin/timeout-zig (GNU semantics, returns 124 on timeout).
-	local _t="$1"
-	local _rc=0
-	shift
-
-	[ -z "${1}" ] && return 127
-
-	env -i PATH="${PATH}" ${TZ:+TZ="${TZ}"} /koolshare/bin/timeout-zig -k 2 "${_t}" "$@"
-	_rc=$?
-	[ "${_rc}" = "137" ] && return 124
-	return "${_rc}"
-}
-
-run5(){
-	__timeout_run 5 "$@"
-}
-
-# Pure-shell IPv4 validation (0 forks) + POSIX-safe IPv6 validation (no PCRE \d/\s).
-# Returns: 0 = IPv4, 1 = IPv6, 2 = invalid.
-fss_valid_ip46() {
-	local raw="$1"
-	[ -n "${raw}" ] || return 2
-	fss_valid_ip4 "${raw}" && return 0
-	case "${raw}" in
-	*:*)
-		local addr="${raw%%\%*}"
-		printf '%s\n' "${addr}" | awk '
-			function v4(s, a, i) {
-				if (split(s, a, ".") != 4) return 0
-				for (i = 1; i <= 4; i++) if (a[i] !~ /^[0-9]+$/ || length(a[i]) > 3 || a[i]+0 > 255) return 0
-				return 1
-			}
-			{
-				s = $0
-				if (s ~ /[^0-9A-Fa-f:.]/ || s ~ /:::/ || s ~ /::.*::/ || s ~ /^:[^:]/ || s ~ /[^:]:$/) exit 1
-				shortened = (s ~ /::/)
-				if (!shortened && (s ~ /^:/ || s ~ /:$/)) exit 1
-				has_v4 = (index(s, ".") > 0)
-				if (has_v4) {
-					n = split(s, p, ":")
-					if (!v4(p[n])) exit 1
-					sub(/:[^:]+$/, "", s)
-					if (s == "") exit 1
-					s = s ":0:0"
-				}
-				n = split(s, a, ":")
-				for (i = 1; i <= n; i++) if (a[i] != "" && (length(a[i]) > 4 || a[i] !~ /^[0-9A-Fa-f]+$/)) exit 1
-				gsub(/::/, " ", s); gsub(/:/, " ", s)
-				cnt = split(s, b, " ")
-				if (shortened ? (cnt < 8) : (cnt == 8)) exit 0
-				exit 1
-			}
-		' && return 1
-		;;
-	esac
-	return 2
 }
 
 __valid_ip() {

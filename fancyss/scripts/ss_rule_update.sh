@@ -53,14 +53,12 @@ check_dat_content() {
 			return 1
 		}
 		local cn_got gfw_got blk_got rot_got cn_exp gfw_exp blk_exp rot_exp
-		cn_got=$(awk -F'\t' 'tolower($1)=="cn"{print $2}' "$work/stat.tsv")
-		gfw_got=$(awk -F'\t' 'tolower($1)=="gfw"{print $2}' "$work/stat.tsv")
-		blk_got=$(awk -F'\t' 'tolower($1)=="block-list"{print $2}' "$work/stat.tsv")
-		rot_got=$(awk -F'\t' 'tolower($1)=="rotlist"{print $2}' "$work/stat.tsv")
-		cn_exp=$(jq -r '.site.cn.total // 0' "$work/online")
-		gfw_exp=$(jq -r '.site.gfw.total // 0' "$work/online")
-		blk_exp=$(jq -r '.site["block-list"].total // 0' "$work/online")
-		rot_exp=$(jq -r '.site.rotlist.total // 0' "$work/online")
+		read -r cn_got gfw_got blk_got rot_got <<-EOF
+		$(awk -F'\t' '{k=tolower($1); v[k]=$2} END {printf "%d %d %d %d\n", v["cn"]+0, v["gfw"]+0, v["block-list"]+0, v["rotlist"]+0}' "$work/stat.tsv")
+		EOF
+		read -r cn_exp gfw_exp blk_exp rot_exp <<-EOF
+		$(jq -r '[.site.cn.total//0, .site.gfw.total//0, .site["block-list"].total//0, .site.rotlist.total//0] | @tsv' "$work/online")
+		EOF
 		[ "${cn_got:-0}" = "$cn_exp" ] && [ "${gfw_got:-0}" = "$gfw_exp" ] && \
 			[ "${blk_got:-0}" = "$blk_exp" ] && [ "${rot_got:-0}" = "$rot_exp" ] || {
 			update_log "$name 条目数校验不符。"
@@ -71,8 +69,9 @@ check_dat_content() {
 		local v4_got v6_got v4_exp v6_exp
 		v4_got=$("$geotool_bin" geoip-stat -i "$file" -c cn --ipv4 2>/dev/null | awk -F'\t' 'tolower($1)=="cn"{print $2}')
 		v6_got=$("$geotool_bin" geoip-stat -i "$file" -c cn --ipv6 2>/dev/null | awk -F'\t' 'tolower($1)=="cn"{print $2}')
-		v4_exp=$(jq -r '.ip.cn.ipv4 // 0' "$work/online")
-		v6_exp=$(jq -r '.ip.cn.ipv6 // 0' "$work/online")
+		read -r v4_exp v6_exp <<-EOF
+		$(jq -r '[.ip.cn.ipv4//0, .ip.cn.ipv6//0] | @tsv' "$work/online")
+		EOF
 		[ "${v4_got:-0}" = "$v4_exp" ] && [ "${v6_got:-0}" = "$v6_exp" ] || {
 			update_log "$name 条目数校验不符：IPv4 ${v4_got:-0}/$v4_exp IPv6 ${v6_got:-0}/$v6_exp"
 			return 1

@@ -40,14 +40,6 @@ wt_get_grpc_multimode() {
 	esac
 }
 
-wt_get_ws_header() {
-	if [ -n "$1" ]; then
-		echo {\"Host\": \"$1\"}
-	else
-		echo null
-	fi
-}
-
 wt_get_xray_ws_settings() {
 	local path="$1"
 	local host="$2"

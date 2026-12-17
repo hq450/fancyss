@@ -3,7 +3,6 @@
 [ -z "${KSROOT}" ] && export KSROOT=/koolshare
 [ -f "${KSROOT}/scripts/base.sh" ] && source ${KSROOT}/scripts/base.sh
 [ -f "${KSROOT}/scripts/ss_node_common.sh" ] && source ${KSROOT}/scripts/ss_node_common.sh
-[ -f "${KSROOT}/scripts/ss_webtest_gen.sh" ] && source ${KSROOT}/scripts/ss_webtest_gen.sh
 
 eval $(dbus export ss_basic_)
 
@@ -162,10 +161,6 @@ fss_shunt_rules_enabled() {
 	return 0
 }
 
-fss_shunt_is_active() {
-	fss_shunt_mode_selected
-}
-
 fss_shunt_cleanup_runtime() {
 	fss_shunt_stop_runtime_artifact_helpers >/dev/null 2>&1 || true
 	rm -rf "${FSS_SHUNT_RUNTIME_DIR}" >/dev/null 2>&1
@@ -314,58 +309,6 @@ fss_shunt_export_ip_assets() {
 		[ -f "${FSS_SHUNT_IP_DIR}/${asset_id}.txt" ] || continue
 		cat "${FSS_SHUNT_IP_DIR}/${asset_id}.txt"
 	done | awk '!seen[$0]++' > "${out_file}"
-}
-
-fss_shunt_export_runtime_base_rules() {
-	local geotool_bin=""
-	local stamp_file="/tmp/.fss_base_rules.stamp"
-	local cur_stamp="" saved_stamp=""
-	local plan_file="/tmp/fss_shunt_base_rules.plan.$$"
-
-	fss_shunt_dat_store_ready || return 1
-	cur_stamp="$(md5sum "${FSS_SHUNT_GEOSITE_FILE}" "${FSS_SHUNT_GEOIP_FILE}" 2>/dev/null | awk '{printf "%s%s", (NR>1 ? ":" : ""), $1} END{printf "\n"}')"
-	if [ -n "${cur_stamp}" ] && [ -s "${stamp_file}" ] && \
-		[ -s "${FSS_SHUNT_RUNTIME_CHNLIST_FILE}" ] && [ -s "${FSS_SHUNT_RUNTIME_GFWLIST_FILE}" ] && \
-		[ -s "/tmp/rotlist.txt" ] && [ -s "/tmp/block_list.txt" ] && \
-		[ -s "${FSS_SHUNT_RUNTIME_CHNROUTE4_FILE}" ] && [ -s "${FSS_SHUNT_RUNTIME_CHNROUTE6_FILE}" ]; then
-		IFS= read -r saved_stamp < "${stamp_file}" 2>/dev/null || saved_stamp=""
-		if [ "${saved_stamp}" = "${cur_stamp}" ]; then
-			return 0
-		fi
-	fi
-
-	geotool_bin="$(fss_shunt_pick_geotool)" || return 1
-	rm -f "${stamp_file}"
-
-	cat > "${plan_file}" <<-EOF
-		site|domain|cn|${FSS_SHUNT_RUNTIME_CHNLIST_FILE}
-		site|domain|gfw|${FSS_SHUNT_RUNTIME_GFWLIST_FILE}
-		site|domain|rotlist|/tmp/rotlist.txt
-		site|domain|block-list|/tmp/block_list.txt
-		ip|cidr4|cn|${FSS_SHUNT_RUNTIME_CHNROUTE4_FILE}
-		ip|cidr6|cn|${FSS_SHUNT_RUNTIME_CHNROUTE6_FILE}
-	EOF
-
-	"${geotool_bin}" batch-export \
-		--geosite "${FSS_SHUNT_GEOSITE_FILE}" \
-		--geoip "${FSS_SHUNT_GEOIP_FILE}" \
-		--plan "${plan_file}" >/dev/null 2>&1
-	local ret=$?
-	rm -f "${plan_file}"
-	if [ "${ret}" = "0" ] && [ -n "${cur_stamp}" ]; then
-		printf '%s\n' "${cur_stamp}" > "${stamp_file}.tmp.$$" && mv -f "${stamp_file}.tmp.$$" "${stamp_file}"
-	fi
-	return "${ret}"
-}
-
-fss_shunt_get_runtime_chnroute4_file() {
-	[ -s "${FSS_SHUNT_RUNTIME_CHNROUTE4_FILE}" ] || return 1
-	printf '%s\n' "${FSS_SHUNT_RUNTIME_CHNROUTE4_FILE}"
-}
-
-fss_shunt_get_runtime_chnroute6_file() {
-	[ -s "${FSS_SHUNT_RUNTIME_CHNROUTE6_FILE}" ] || return 1
-	printf '%s\n' "${FSS_SHUNT_RUNTIME_CHNROUTE6_FILE}"
 }
 
 fss_shunt_batch_export_assets() {
@@ -992,12 +935,6 @@ fss_shunt_get_active_rule_count() {
 	}
 	count="$(printf '%s' "${json}" | "${jq_bin}" -r '[.[]? | select((.enabled // 1 | tostring) != "0") | select((.target_node_id // "" | tostring) != "")] | length' 2>/dev/null)"
 	printf '%s\n' "${count:-0}"
-}
-
-fss_shunt_current_node_supported() {
-	local node_id="$1"
-	[ -n "${node_id}" ] || node_id="$(fss_shunt_get_default_node_id)"
-	fss_shunt_node_supported "${node_id}"
 }
 
 fss_shunt_get_configured_default_target() {
@@ -1700,29 +1637,6 @@ fss_shunt_prepare_runtime() {
 	rm -rf "${tmp_dir}" >/dev/null 2>&1
 }
 
-fss_shunt_host_from_url() {
-	local url="$1"
-	local host=""
-
-	[ -n "${url}" ] || return 1
-	host="${url#*://}"
-	host="${host%%/*}"
-	host="${host%%\?*}"
-	host="${host%%#*}"
-	host="${host##*@}"
-	case "${host}" in
-	\[*\]*)
-		host="${host#\[}"
-		host="${host%%\]*}"
-		;;
-	*:*)
-		host="${host%%:*}"
-		;;
-	esac
-	[ -n "${host}" ] || return 1
-	printf '%s\n' "${host}"
-}
-
 fss_shunt_decode_b64_text() {
 	local raw="$1"
 	[ -n "${raw}" ] || return 0
@@ -1954,31 +1868,6 @@ fss_shunt_json_array_from_file() {
 			printf "]"
 		}
 	' "${file}"
-}
-
-fss_shunt_json_array_from_csv() {
-	local csv="$1"
-	local prefix="$2"
-	local old_ifs="${IFS}"
-	local item=""
-	local first=1
-
-	IFS=','
-	printf '['
-	for item in ${csv}
-	do
-		[ -n "${item}" ] || continue
-		item="${prefix}${item}"
-		item=$(printf '%s' "${item}" | sed 's/\\/\\\\/g; s/"/\\"/g')
-		if [ "${first}" = "1" ]; then
-			first=0
-		else
-			printf ','
-		fi
-		printf '"%s"' "${item}"
-	done
-	printf ']'
-	IFS="${old_ifs}"
 }
 
 fss_shunt_csv_to_xray_refs() {
@@ -2239,15 +2128,6 @@ fss_shunt_get_webtest_cache_meta() {
 	[ -n "${key}" ] || return 1
 	[ -f "${FSS_WEBTEST_CACHE_GLOBAL_META_FILE}" ] || return 1
 	sed -n "s/^${key}=//p" "${FSS_WEBTEST_CACHE_GLOBAL_META_FILE}" | sed -n '1p'
-}
-
-fss_shunt_webtest_cache_settings_match() {
-	local cache_linux_ver=""
-
-	[ -n "${LINUX_VER}" ] || LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
-	cache_linux_ver="$(fss_shunt_get_webtest_cache_meta linux_ver)"
-	[ "${cache_linux_ver}" = "${LINUX_VER}" ] || return 1
-	return 0
 }
 
 fss_shunt_webtest_cache_node_is_fresh() {
