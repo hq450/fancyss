@@ -1185,15 +1185,18 @@ fss_cleanup_listener_ports() {
 set_default() {
 	local var_name="$1"
 	local default_value="$2"
+	local current_value=""
 	
 	# 使用间接变量引用获取变量的值
 	eval "current_value=\$$var_name"
 	
-	# 如果该变量为空，则赋值并更新 dbus
-	if [ -z "$current_value" ]; then
+	# 如果该变量为空，则赋值并更新 dbus（使用内置 case 避免高频外部 [ fork）
+	case "${current_value}" in
+	"")
 		eval "$var_name=\$default_value"
 		dbus set "$var_name=$default_value"
-	fi
+		;;
+	esac
 }
 
 # Static entries share black_list with the resolver's learned addresses.

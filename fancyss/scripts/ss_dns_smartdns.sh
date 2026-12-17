@@ -456,11 +456,25 @@ smartdns_write_chnlist_noipset_domains() {
 	local shunt_proxy_file="$2"
 	local tmpfile="${outfile}.$$"
 	local tld_regex=""
-	: > "${tmpfile}"
+	local stamp_file="/tmp/.fss_smartdns_noipset.stamp"
+	local cur_sig="" saved_sig="" use_stamp="0"
+	[ "${outfile}" = "/tmp/smartdns_chnlist_noipset.txt" ] && use_stamp="1"
 	if [ ! -s /tmp/chnlist.txt ]; then
+		: > "${tmpfile}"
 		mv -f "${tmpfile}" "${outfile}" 2>/dev/null || rm -f "${tmpfile}"
+		[ "${use_stamp}" = "1" ] && rm -f "${stamp_file}" 2>/dev/null || true
 		return 0
 	fi
+	if [ "${use_stamp}" = "1" ]; then
+		cur_sig=$(md5sum /tmp/chnlist.txt /tmp/gfwlist.txt /tmp/black_list.txt /tmp/rotlist.txt /tmp/white_list.txt ${shunt_proxy_file:+"${shunt_proxy_file}"} 2>/dev/null | md5sum | awk '{print $1}')
+		if [ -n "${cur_sig}" ] && [ -r "${outfile}" ] && [ -r "${stamp_file}" ]; then
+			read -r saved_sig < "${stamp_file}" 2>/dev/null || saved_sig=""
+			if [ "${saved_sig}" = "${cur_sig}" ]; then
+				return 0
+			fi
+		fi
+	fi
+	: > "${tmpfile}"
 	# Prevent chnlist subdomains (e.g. dl.google.com, fonts.googleapis.com, connectivitycheck.gstatic.com)
 	# from inheriting parent proxy ipset rules (gfwlist/black_list/rotlist/shunt_proxy) in SmartDNS,
 	# without setting DOMAIN_FLAG_IPSET_*_IGN on domains that also have explicit ipset rules.
@@ -526,6 +540,9 @@ smartdns_write_chnlist_noipset_domains() {
 		}
 	' > "${tmpfile}"
 	mv -f "${tmpfile}" "${outfile}" 2>/dev/null || rm -f "${tmpfile}"
+	if [ "${use_stamp}" = "1" ] && [ -n "${cur_sig}" ] && [ -r "${outfile}" ]; then
+		printf '%s\n' "${cur_sig}" > "${stamp_file}" 2>/dev/null || true
+	fi
 }
 
 smartdns_generate_runtime_conf() {
@@ -570,24 +587,42 @@ domain-set -name rotlist -file /tmp/rotlist.txt
 domain-set -name white_list -file /tmp/white_list.txt
 domain-set -name black_list -file /tmp/black_list.txt
 EOF
-	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
-	do
-		[ -n "${airport_identity}" ] || continue
-		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
-		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
-		[ -s "${airport_dns_file}" ] && echo "domain-set -name ${airport_dns_group} -file ${airport_dns_file}" >> "${outfile}"
-	done <<-EOF
-$(fss_airport_special_iter_active_tsv 2>/dev/null)
-	EOF
+	local direct_chn_group="chn"
+	[ "${mode}" = "3" ] && direct_chn_group="chn0"
+	local _nl='
+'
+	local _sep="" airport_set_lines="" airport_rule_lines=""
+	local active_tsv="" targets_tsv=""
+	_sep="$(printf '\037')"
+	active_tsv="$(fss_airport_special_iter_active_tsv 2>/dev/null || true)"
+	targets_tsv="$(fss_airport_runtime_iter_targets_tsv 2>/dev/null || true)"
+	if [ -n "${active_tsv}" ]; then
+		while IFS="${_sep}" read -r airport_identity airport_label airport_plan
+		do
+			[ -n "${airport_identity}" ] || continue
+			airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
+			airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
+			if [ -s "${airport_dns_file}" ]; then
+				airport_set_lines="${airport_set_lines}domain-set -name ${airport_dns_group} -file ${airport_dns_file}${_nl}"
+				airport_rule_lines="${airport_rule_lines}domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}${_nl}"
+			fi
+		done <<-EOF
+${active_tsv}
+		EOF
+	fi
 	local target_id="" target_urls_file=""
-	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan airport_domain_file target_urls_file
-	do
-		[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
-		airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
-		echo "domain-set -name ${airport_group} -file ${airport_domain_file}" >> "${outfile}"
-	done <<-EOF
-$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
-	EOF
+	if [ -n "${targets_tsv}" ]; then
+		while IFS="${_sep}" read -r target_id airport_identity airport_label airport_plan airport_domain_file target_urls_file
+		do
+			[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
+			airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
+			airport_set_lines="${airport_set_lines}domain-set -name ${airport_group} -file ${airport_domain_file}${_nl}"
+			airport_rule_lines="${airport_rule_lines}domain-rules /domain-set:${airport_group}/ -p #4:ignlist,#6:ignlist6 -c none -n ${airport_group}${_nl}"
+		done <<-EOF
+${targets_tsv}
+		EOF
+	fi
+	[ -n "${airport_set_lines}" ] && printf '%s' "${airport_set_lines}" >> "${outfile}"
 	[ -s /tmp/ss_node_domains.txt ] && echo "domain-set -name node_direct -file /tmp/ss_node_domains.txt" >> "${outfile}"
 	[ "${ss_basic_block_resov}" = "1" ] && echo "domain-set -name block_list -file /tmp/block_list.txt" >> "${outfile}"
 	smartdns_write_nocache_domains /tmp/smartdns_nocache.txt
@@ -605,25 +640,7 @@ $(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
 	[ "${mode}" = "3" ] && echo "conf-file /tmp/whitelist_ip.txt" >> "${outfile}"
 	echo "" >> "${outfile}"
 	[ "${ss_basic_block_resov}" = "1" ] && echo "address /domain-set:block_list/#" >> "${outfile}"
-	local direct_chn_group="chn"
-	[ "${mode}" = "3" ] && direct_chn_group="chn0"
-	while IFS="$(printf '\037')" read -r airport_identity airport_label airport_plan
-	do
-		[ -n "${airport_identity}" ] || continue
-		airport_dns_group="$(smartdns_airport_dns_group_name "${airport_identity}" 2>/dev/null)" || continue
-		airport_dns_file="$(fss_airport_special_runtime_dns_file "${airport_identity}" 2>/dev/null)" || continue
-		[ -s "${airport_dns_file}" ] && echo "domain-rules /domain-set:${airport_dns_group}/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
-	done <<-EOF
-$(fss_airport_special_iter_active_tsv 2>/dev/null)
-	EOF
-	while IFS="$(printf '\037')" read -r target_id airport_identity airport_label airport_plan airport_domain_file target_urls_file
-	do
-		[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
-		airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
-		echo "domain-rules /domain-set:${airport_group}/ -p #4:ignlist,#6:ignlist6 -c none -n ${airport_group}" >> "${outfile}"
-	done <<-EOF
-$(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
-	EOF
+	[ -n "${airport_rule_lines}" ] && printf '%s' "${airport_rule_lines}" >> "${outfile}"
 	[ -s /tmp/ss_node_domains.txt ] && echo "domain-rules /domain-set:node_direct/ -p #4:ignlist,#6:ignlist6 -c ping,tcp:80,tcp:443 -r first-ping -d yes -n ${direct_chn_group}" >> "${outfile}"
 	cat >> "${outfile}" <<-EOF
 

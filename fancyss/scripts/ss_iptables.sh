@@ -2,16 +2,25 @@
 # Lazy-loaded iptables/ip6tables/ipset/ACL runtime module for fancyss (sourced on demand by ssconfig.sh)
 
 load_tproxy() {
-	MODULES="xt_TPROXY xt_socket xt_comment"
-	for MODULE in ${MODULES}
+	local loaded="" mod="" rest="" MODULE=""
+	if [ -r /proc/modules ]; then
+		while read -r mod rest; do
+			loaded="${loaded} ${mod}"
+		done < /proc/modules
+	else
+		loaded=" $(lsmod 2>/dev/null | awk 'NR>1{print $1}')"
+	fi
+	for MODULE in xt_TPROXY xt_socket xt_comment
 	do
-		lsmod | grep ${MODULE} &>/dev/null
-		if [ "$?" != "0" ]; then
-			echo_date "加载${MODULE}模块..."
-			modprobe ${MODULE}.ko
-		else
+		case " ${loaded} " in
+		*" ${MODULE} "*)
 			echo_date "${MODULE}模块已加载..."
-		fi
+			;;
+		*)
+			echo_date "加载${MODULE}模块..."
+			modprobe "${MODULE}.ko"
+			;;
+		esac
 	done
 }
 
@@ -19,39 +28,27 @@ flush_ipset() {
 	# flush ipset (pass --keep-chnroute during restart to avoid reloading 10,000+ static CIDRs)
 	local keep_chnroute="0"
 	[ "$1" = "--keep-chnroute" ] && keep_chnroute="1"
-	local existing_sets=""
-	local set_name=""
 	local restore_file="/tmp/fss_ipset_flush.$$"
-	local restore_ok="0"
+	local restore_ok="0" set_name="" ip_args="" ip_arg=""
 
-	existing_sets="$(ipset list -name 2>/dev/null)"
-	if [ -n "${existing_sets}" ]; then
-		: > "${restore_file}" || true
-		while IFS= read -r set_name
-		do
-			case "${set_name}" in
-			ignlist|ignlist6|white_list|white_list6|black_list|black_list6|chnlist|chnlist6|gfwlist|gfwlist6|router|router6)
-				printf 'flush %s\ndestroy %s\n' "${set_name}" "${set_name}" >> "${restore_file}"
-				;;
-			chnroute|chnroute6)
-				if [ "${keep_chnroute}" != "1" ]; then
-					printf 'flush %s\ndestroy %s\n' "${set_name}" "${set_name}" >> "${restore_file}"
-				fi
-				;;
-			esac
-		done <<EOF
-${existing_sets}
-EOF
-		if [ -s "${restore_file}" ]; then
-			echo_date "清除ipset规则集..."
-			if ipset -R < "${restore_file}" >/dev/null 2>&1; then
-				restore_ok="1"
-			fi
-		elif [ "${keep_chnroute}" = "1" ]; then
+	ipset list -name 2>/dev/null | awk -v keep="${keep_chnroute}" '
+		$0 ~ /^(ignlist|ignlist6|white_list|white_list6|black_list|black_list6|chnlist|chnlist6|gfwlist|gfwlist6|router|router6)$/ {
+			printf "flush %s\ndestroy %s\n", $0, $0
+			next
+		}
+		keep != "1" && ($0 == "chnroute" || $0 == "chnroute6") {
+			printf "flush %s\ndestroy %s\n", $0, $0
+		}
+	' > "${restore_file}" 2>/dev/null
+	if [ -s "${restore_file}" ]; then
+		echo_date "清除ipset规则集..."
+		if ipset -R < "${restore_file}" >/dev/null 2>&1; then
 			restore_ok="1"
 		fi
-		rm -f "${restore_file}" >/dev/null 2>&1
+	elif [ "${keep_chnroute}" = "1" ]; then
+		restore_ok="1"
 	fi
+	rm -f "${restore_file}" >/dev/null 2>&1
 
 	if [ "${restore_ok}" != "1" ]; then
 		echo_date "清除ipset规则集..."
@@ -65,17 +62,15 @@ EOF
 	fi
 	[ "${keep_chnroute}" != "1" ] && rm -f /tmp/.fss_chnroute_ipset.stamp >/dev/null 2>&1
 	#remove_redundant_rule
-	local ip_rule_exist=$(ip rule show | grep "lookup 310" | grep -c 310)
-	if [ -n "${ip_rule_exist}" ]; then
-		#echo_date 清除重复的ip rule规则.
-		until [ "${ip_rule_exist}" == "0" ]; do
-			IP_ARG=$(ip rule show | grep "lookup 310" | head -n 1 | cut -d " " -f3,4,5,6)
-			ip rule del $IP_ARG
-			ip_rule_exist=$(expr $ip_rule_exist - 1)
-		done
+	ip_args=$(ip rule show 2>/dev/null | awk '/lookup 310/{print $3, $4, $5, $6}')
+	if [ -n "${ip_args}" ]; then
+		while IFS= read -r ip_arg; do
+			[ -n "${ip_arg}" ] && ip rule del ${ip_arg} >/dev/null 2>&1
+		done <<EOF
+${ip_args}
+EOF
 	fi
 	#remove_route_table
-	#echo_date 删除ip route规则.
 	ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
 }
 
@@ -85,40 +80,26 @@ flush_iptables_restore_append() {
 	local match="$3"
 	local label="$4"
 	local restore_file="$5"
-	local rules=""
-	local line=""
-	local chain=""
 
-	[ -n "${ipt}" ] || return 1
-	[ -n "${restore_file}" ] || return 1
-	rules="$("${ipt}" -t "${table}" -S 2>/dev/null | grep -E "${match}")"
-	[ -n "${rules}" ] || return 1
+	case "${ipt}" in "") return 1 ;; esac
+	case "${restore_file}" in "") return 1 ;; esac
+	"${ipt}" -t "${table}" -S 2>/dev/null | awk -v tbl="${table}" -v pat="${match}" '
+		$0 ~ pat {
+			if (substr($0, 1, 3) == "-A ") {
+				del[++nd] = "-D " substr($0, 4)
+			} else if (substr($0, 1, 3) == "-N ") {
+				ch[++nc] = substr($0, 4)
+			}
+		}
+		END {
+			if (nd == 0 && nc == 0) exit 1
+			printf "*%s\n", tbl
+			for (i = 1; i <= nd; i++) print del[i]
+			for (i = 1; i <= nc; i++) printf "-F %s\n-X %s\n", ch[i], ch[i]
+			print "COMMIT"
+		}
+	' >> "${restore_file}" || return 1
 	echo_date "${label}"
-	{
-		printf '*%s\n' "${table}"
-		while IFS= read -r line
-		do
-			case "${line}" in
-			-A\ *)
-				printf -- '-D %s\n' "${line#-A }"
-				;;
-			esac
-		done <<EOF
-${rules}
-EOF
-		while IFS= read -r line
-		do
-			case "${line}" in
-			-N\ *)
-				chain="${line#-N }"
-				printf -- '-F %s\n-X %s\n' "${chain}" "${chain}"
-				;;
-			esac
-		done <<EOF
-${rules}
-EOF
-		echo COMMIT
-	} >> "${restore_file}"
 	return 0
 }
 
@@ -894,6 +875,9 @@ load_iptables() {
 	FSS_ACL_INDEXES_CACHE=""
 }
 
+FSS_IPT_NL='
+'
+
 fss_ipt_batch_begin() {
 	local family="$1"
 	local dir="/tmp/fss_ipt_batch.${family}.$$"
@@ -901,33 +885,59 @@ fss_ipt_batch_begin() {
 	mkdir -p "${dir}" || return 1
 	FSS_IPT_BATCH_DIR="${dir}"
 	FSS_IPT_BATCH_CHAINS=""
+	FSS_IPT_C_4_nat="" FSS_IPT_C_4_mangle="" FSS_IPT_C_4_filter=""
+	FSS_IPT_R_4_nat="" FSS_IPT_R_4_mangle="" FSS_IPT_R_4_filter=""
+	FSS_IPT_C_6_nat="" FSS_IPT_C_6_mangle="" FSS_IPT_C_6_filter=""
+	FSS_IPT_R_6_nat="" FSS_IPT_R_6_mangle="" FSS_IPT_R_6_filter=""
 }
 
 fss_ipt_batch_end() {
-	if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+	case "${FSS_IPT_BATCH_DIR:-}" in
+	"") ;;
+	*)
 		rm -rf "${FSS_IPT_BATCH_DIR}" >/dev/null 2>&1
 		FSS_IPT_BATCH_DIR=""
 		FSS_IPT_BATCH_CHAINS=""
-	fi
+		FSS_IPT_C_4_nat="" FSS_IPT_C_4_mangle="" FSS_IPT_C_4_filter=""
+		FSS_IPT_R_4_nat="" FSS_IPT_R_4_mangle="" FSS_IPT_R_4_filter=""
+		FSS_IPT_C_6_nat="" FSS_IPT_C_6_mangle="" FSS_IPT_C_6_filter=""
+		FSS_IPT_R_6_nat="" FSS_IPT_R_6_mangle="" FSS_IPT_R_6_filter=""
+		;;
+	esac
 }
 
 fss_ipt_exec() {
 	local cmd="$1"
-	if [ -z "${FSS_IPT_BATCH_DIR:-}" ]; then
+	case "${FSS_IPT_BATCH_DIR:-}" in
+	"")
 		"$@"
 		return $?
-	fi
+		;;
+	esac
+	case "$2" in
+	-t) ;;
+	*)
+		"$@"
+		return $?
+		;;
+	esac
 	local family="4"
-	[ "${cmd}" = "ip6tables" ] && family="6"
-	if [ "$2" != "-t" ]; then
-		"$@"
-		return $?
-	fi
+	case "${cmd}" in
+	ip6tables) family="6" ;;
+	esac
 	local table="$3"
 	shift 3
 	case "$1" in
 	-A|-I)
-		printf '%s\n' "$*" >> "${FSS_IPT_BATCH_DIR}/${family}.${table}.rules" || return 1
+		case "${family}:${table}" in
+		4:nat)    FSS_IPT_R_4_nat="${FSS_IPT_R_4_nat}$*${FSS_IPT_NL}" ;;
+		4:mangle) FSS_IPT_R_4_mangle="${FSS_IPT_R_4_mangle}$*${FSS_IPT_NL}" ;;
+		4:filter) FSS_IPT_R_4_filter="${FSS_IPT_R_4_filter}$*${FSS_IPT_NL}" ;;
+		6:nat)    FSS_IPT_R_6_nat="${FSS_IPT_R_6_nat}$*${FSS_IPT_NL}" ;;
+		6:mangle) FSS_IPT_R_6_mangle="${FSS_IPT_R_6_mangle}$*${FSS_IPT_NL}" ;;
+		6:filter) FSS_IPT_R_6_filter="${FSS_IPT_R_6_filter}$*${FSS_IPT_NL}" ;;
+		*)        "${cmd}" -t "${table}" "$@" ;;
+		esac
 		;;
 	*)
 		"${cmd}" -t "${table}" "$@"
@@ -940,21 +950,23 @@ fss_ipt_batch_commit() {
 	local restore_bin="iptables-restore"
 	local restore_file="${FSS_IPT_BATCH_DIR}/${family}.restore"
 	local err_file="${FSS_IPT_BATCH_DIR}/${family}.err"
-	local table=""
+	local table="" cdata="" rdata=""
 	[ "${family}" = "6" ] && restore_bin="ip6tables-restore"
 
 	{
 		for table in nat mangle filter; do
-			local cfile="${FSS_IPT_BATCH_DIR}/${family}.${table}.chains"
-			local rfile="${FSS_IPT_BATCH_DIR}/${family}.${table}.rules"
-			if [ ! -s "${cfile}" ] && [ ! -s "${rfile}" ]; then
-				continue
-			fi
-			printf '__TABLE__ %s\n' "${table}"
-			[ -s "${cfile}" ] && cat "${cfile}"
-			printf '__RULES__\n'
-			[ -s "${rfile}" ] && cat "${rfile}"
-			printf '__END__\n'
+			case "${family}:${table}" in
+			4:nat)    cdata="${FSS_IPT_C_4_nat}";    rdata="${FSS_IPT_R_4_nat}" ;;
+			4:mangle) cdata="${FSS_IPT_C_4_mangle}"; rdata="${FSS_IPT_R_4_mangle}" ;;
+			4:filter) cdata="${FSS_IPT_C_4_filter}"; rdata="${FSS_IPT_R_4_filter}" ;;
+			6:nat)    cdata="${FSS_IPT_C_6_nat}";    rdata="${FSS_IPT_R_6_nat}" ;;
+			6:mangle) cdata="${FSS_IPT_C_6_mangle}"; rdata="${FSS_IPT_R_6_mangle}" ;;
+			6:filter) cdata="${FSS_IPT_C_6_filter}"; rdata="${FSS_IPT_R_6_filter}" ;;
+			esac
+			case "${cdata}${rdata}" in
+			"") continue ;;
+			esac
+			printf '__TABLE__ %s\n%s__RULES__\n%s__END__\n' "${table}" "${cdata}" "${rdata}"
 		done
 	} | awk '
 		$1 == "__TABLE__" {
@@ -1006,18 +1018,30 @@ ensure_chain_with_cmd() {
 	local cmd="$1"
 	local table="$2"
 	local chain="$3"
-	if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+	case "${FSS_IPT_BATCH_DIR:-}" in
+	"") ;;
+	*)
 		local family="4"
-		[ "${cmd}" = "ip6tables" ] && family="6"
+		case "${cmd}" in
+		ip6tables) family="6" ;;
+		esac
 		case " ${FSS_IPT_BATCH_CHAINS} " in
 		*" ${family}:${table}:${chain} "*)
 			return 0
 			;;
 		esac
 		FSS_IPT_BATCH_CHAINS="${FSS_IPT_BATCH_CHAINS} ${family}:${table}:${chain}"
-		printf '%s\n' "${chain}" >> "${FSS_IPT_BATCH_DIR}/${family}.${table}.chains" || return 1
+		case "${family}:${table}" in
+		4:nat)    FSS_IPT_C_4_nat="${FSS_IPT_C_4_nat}${chain}${FSS_IPT_NL}" ;;
+		4:mangle) FSS_IPT_C_4_mangle="${FSS_IPT_C_4_mangle}${chain}${FSS_IPT_NL}" ;;
+		4:filter) FSS_IPT_C_4_filter="${FSS_IPT_C_4_filter}${chain}${FSS_IPT_NL}" ;;
+		6:nat)    FSS_IPT_C_6_nat="${FSS_IPT_C_6_nat}${chain}${FSS_IPT_NL}" ;;
+		6:mangle) FSS_IPT_C_6_mangle="${FSS_IPT_C_6_mangle}${chain}${FSS_IPT_NL}" ;;
+		6:filter) FSS_IPT_C_6_filter="${FSS_IPT_C_6_filter}${chain}${FSS_IPT_NL}" ;;
+		esac
 		return 0
-	fi
+		;;
+	esac
 	if ! ${cmd} -t "$table" -L "$chain" >/dev/null 2>&1; then
 		${cmd} -t "$table" -N "$chain" >/dev/null 2>&1 || return 1
 	fi
@@ -1035,39 +1059,53 @@ append_if_not_exists_with_cmd() {
 	local cmd="$1"
 	local table="$2"
 	shift 2
-	if [ "$1" = "-A" ]; then
-		if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+	case "$1" in
+	-A)
+		case "${FSS_IPT_BATCH_DIR:-}" in
+		"")
+			local chain="$2"
+			shift 2
+			if ! ${cmd} -t "$table" -C "$chain" "$@" >/dev/null 2>&1; then
+				${cmd} -t "$table" -A "$chain" "$@" >/dev/null 2>&1 || return 1
+			fi
+			;;
+		*)
 			fss_ipt_exec "${cmd}" -t "${table}" "$@"
 			return $?
-		fi
-		local chain="$2"
-		shift 2
-		if ! ${cmd} -t "$table" -C "$chain" "$@" >/dev/null 2>&1; then
-			${cmd} -t "$table" -A "$chain" "$@" >/dev/null 2>&1 || return 1
-		fi
-	else
+			;;
+		esac
+		;;
+	*)
 		echo "append_if_not_exists 需要以 -A 开头的参数" >&2
 		return 1
-	fi
+		;;
+	esac
 }
 
 insert_if_not_exists() {
 	local table="$1"
 	shift
-	if [ "$1" = "-I" ]; then
-		if [ -n "${FSS_IPT_BATCH_DIR:-}" ]; then
+	case "$1" in
+	-I)
+		case "${FSS_IPT_BATCH_DIR:-}" in
+		"")
+			local chain="$2"
+			shift 2
+			if ! iptables -t "$table" -C "$chain" "$@" >/dev/null 2>&1; then
+				iptables -t "$table" -I "$chain" "$@"
+			fi
+			;;
+		*)
 			fss_ipt_exec iptables -t "${table}" "$@"
 			return $?
-		fi
-		local chain="$2"
-		shift 2
-		if ! iptables -t "$table" -C "$chain" "$@" >/dev/null 2>&1; then
-			iptables -t "$table" -I "$chain" "$@"
-		fi
-	else
+			;;
+		esac
+		;;
+	*)
 		echo "insert_if_not_exists 需要以 -I 开头的参数" >&2
 		return 1
-	fi
+		;;
+	esac
 }
 
 get_shunt_ingress_mode() {

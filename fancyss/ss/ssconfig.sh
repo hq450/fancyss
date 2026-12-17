@@ -1344,6 +1344,7 @@ restore_conf() {
 		rm -f /tmp/.fss_dnsmasq_applied.sig
 		rm -f /tmp/.fss_airport_dns_runtime.stamp
 		rm -f /tmp/.fss_shunt_xray.stamp
+		rm -f /tmp/.fss_smartdns_noipset.stamp
 	fi
 	FSS_RUNTIME_BASE_RULES_READY="0"
 

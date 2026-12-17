@@ -553,7 +553,6 @@ fss_airport_dns_override_load() {
 	local cur_sig="" saved_sig="" s_active="" s_matched="" s_ident="" s_label="" s_plan=""
 	local targets_file="" sep=""
 
-	fss_airport_dns_override_reset
 	sep="$(printf '\037')"
 	cur_sig="$(fss_airport_dns_runtime_sig)"
 	if [ -n "${cur_sig}" ] && [ -r "${stamp_file}" ]; then
@@ -568,10 +567,16 @@ fss_airport_dns_override_load() {
 				AIRPORT_DNS_PREFERRED_PLAN="${s_plan}"
 				return 0
 			elif [ "${s_active}" = "0" ] && [ ! -s "${targets_file}" ]; then
+				AIRPORT_DNS_ACTIVE="0"
+				AIRPORT_DNS_CURRENT_MATCHED="0"
+				AIRPORT_DNS_AIRPORT_IDENTITY=""
+				AIRPORT_DNS_AIRPORT_LABEL=""
+				AIRPORT_DNS_PREFERRED_PLAN=""
 				return 0
 			fi
 		fi
 	fi
+	fss_airport_dns_override_reset
 
 	active_identity="$(fss_airport_special_active_identities 2>/dev/null | sed -n '1p')" || active_identity=""
 	if [ -z "${active_identity}" ]; then
