@@ -818,7 +818,11 @@ reload_smartdns_cache() {
 		return 0
 	fi
 
+	local nd_live_dir="" nd_bak_dir=""
 	fss_require_base_dns || return 1
+	nd_live_dir="$(fss_airport_runtime_dir)"
+	nd_bak_dir="${nd_live_dir}/.fss_smrtcache_ndbak.$$"
+	fss_snapshot_node_direct_runtime "${nd_bak_dir}" "${nd_live_dir}" >/dev/null 2>&1 || true
 	fss_airport_dns_override_load >/dev/null 2>&1 || true
 	smartdns_load_cache_cfg "${idx}"
 	if [ -r "${smartdns_conf}" ]; then
@@ -827,6 +831,7 @@ reload_smartdns_cache() {
 
 	if [ "${op}" = "snapshot" ]; then
 		if [ ! -r "${smartdns_conf}" ]; then
+			rm -rf "${nd_bak_dir}"
 			echo "smartdns 配置文件缺失，无法生成缓存快照" >&2
 			return 1
 		fi
@@ -840,30 +845,39 @@ reload_smartdns_cache() {
 		run_bg smartdns -c "${smartdns_conf}"
 		if ! smartdns_wait_tcp_udp_ready "${_smrt_wait_port}"; then
 			fss_stop_proc_graceful smartdns 3000 3000
+			rm -rf "${nd_bak_dir}"
 			echo "smartdns 快照后重启失败（端口 ${_smrt_wait_port} UDP/TCP 未就绪）" >&2
 			return 1
 		fi
+		rm -rf "${nd_bak_dir}"
 		echo "SMARTDNS_RELOADED"
 		return 0
 	fi
 
 	if [ -r "${smartdns_conf}" ]; then
 		cp -f "${smartdns_conf}" "${bak_conf}" 2>/dev/null || {
+			fss_publish_node_direct_runtime "${nd_bak_dir}" "${nd_live_dir}" "" >/dev/null 2>&1 || true
+			rm -rf "${nd_bak_dir}"
 			echo "备份 smartdns 原配置失败" >&2
 			return 1
 		}
 	fi
 
 	airport_servers="$(smartdns_prepare_airport_servers)" || {
-		rm -f "${bak_conf}" "${next_conf}"
+		fss_publish_node_direct_runtime "${nd_bak_dir}" "${nd_live_dir}" "" >/dev/null 2>&1 || true
+		rm -rf "${bak_conf}" "${next_conf}" "${nd_bak_dir}"
+		: > "${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}" 2>/dev/null || true
 		echo "专属 DNS 引导失败，已保留原 smartdns 运行" >&2
 		return 1
 	}
 	if ! smartdns_generate_runtime_conf "${next_conf}" "${idx}" "${airport_servers}" || [ ! -s "${next_conf}" ]; then
-		rm -f "${bak_conf}" "${next_conf}"
+		fss_publish_node_direct_runtime "${nd_bak_dir}" "${nd_live_dir}" "" >/dev/null 2>&1 || true
+		rm -rf "${bak_conf}" "${next_conf}" "${nd_bak_dir}"
+		: > "${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}" 2>/dev/null || true
 		echo "生成 smartdns 配置失败，已保留原 smartdns 运行" >&2
 		return 1
 	fi
+	rm -rf "${nd_bak_dir}"
 
 	fss_stop_proc_graceful smartdns 3000 3000
 

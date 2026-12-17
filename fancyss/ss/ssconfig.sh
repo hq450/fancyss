@@ -1266,21 +1266,95 @@ refresh_node_direct_domain_file() {
 
 refresh_node_direct_dns() {
 	local airport_servers=""
-	# Refresh domain/policy targets first so smartdns_prepare_airport_servers sees the latest partition.
+	local live_dir="" stage_dir="" bak_dir=""
+	local orig_dir="${FSS_NODE_DIRECT_RUNTIME_DIR:-}"
+	local orig_file="${FSS_NODE_DIRECT_RUNTIME_FILE}"
+	local orig_other="${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}"
+	local orig_airport="${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}"
+	local orig_airport_dns="${FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE}"
+	local retry_file="${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}"
+
+	# Stage candidate domain/policy buckets in an isolated temp dir before precheck so a failed
+	# upstream preflight never mutates live runtime files or masks subsequent retries.
 	case "${ss_basic_enable}:${ss_basic_dns_plan}" in
 	1:1|1:2)
 		fss_require_base_dns || return 1
-		refresh_node_direct_domain_file || return 1
-		if [ "${ss_basic_dns_plan}" = "2" ] && [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
-			fss_require_dns_smartdns || return 1
-			airport_servers=$(smartdns_prepare_airport_servers) || return 1
+		live_dir="$(fss_airport_runtime_dir)"
+		stage_dir="${live_dir}/.fss_nd_stage.$$"
+		bak_dir="${live_dir}/.fss_nd_bak.$$"
+		rm -rf "${stage_dir}" "${bak_dir}"
+		mkdir -p "${stage_dir}" || return 1
+
+		FSS_NODE_DIRECT_RUNTIME_DIR="${stage_dir}"
+		FSS_NODE_DIRECT_RUNTIME_FILE="${stage_dir}/ss_node_domains.txt"
+		FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="${stage_dir}/ss_node_domains_other.txt"
+		FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${stage_dir}/ss_node_domains_airport.txt"
+		FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${stage_dir}/ss_node_domains_airport_dns.txt"
+		if ! refresh_node_direct_domain_file; then
+			FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
+			FSS_NODE_DIRECT_RUNTIME_FILE="${orig_file}"
+			FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="${orig_other}"
+			FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${orig_airport}"
+			FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${orig_airport_dns}"
+			rm -rf "${stage_dir}"
+			: > "${retry_file}" 2>/dev/null || true
+			return 1
 		fi
+		if [ "${ss_basic_dns_plan}" = "2" ] && [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
+			fss_require_dns_smartdns || {
+				FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
+				FSS_NODE_DIRECT_RUNTIME_FILE="${orig_file}"
+				FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="${orig_other}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${orig_airport}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${orig_airport_dns}"
+				rm -rf "${stage_dir}"
+				: > "${retry_file}" 2>/dev/null || true
+				return 1
+			}
+			airport_servers=$(smartdns_prepare_airport_servers) || {
+				FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
+				FSS_NODE_DIRECT_RUNTIME_FILE="${orig_file}"
+				FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="${orig_other}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${orig_airport}"
+				FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${orig_airport_dns}"
+				rm -rf "${stage_dir}"
+				: > "${retry_file}" 2>/dev/null || true
+				return 1
+			}
+		fi
+
+		FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
+		FSS_NODE_DIRECT_RUNTIME_FILE="${orig_file}"
+		FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="${orig_other}"
+		FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${orig_airport}"
+		FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${orig_airport_dns}"
+
+		fss_snapshot_node_direct_runtime "${bak_dir}" "${live_dir}" >/dev/null 2>&1 || true
+		if ! fss_publish_node_direct_runtime "${stage_dir}" "${live_dir}" "${stage_dir}"; then
+			fss_publish_node_direct_runtime "${bak_dir}" "${live_dir}" "" >/dev/null 2>&1 || true
+			rm -rf "${stage_dir}" "${bak_dir}"
+			: > "${retry_file}" 2>/dev/null || true
+			return 1
+		fi
+		rm -rf "${stage_dir}"
 		;;
-	*) refresh_node_direct_domain_file; return $? ;;
+	*)
+		refresh_node_direct_domain_file || return $?
+		rm -f "${retry_file}" 2>/dev/null || true
+		return 0
+		;;
 	esac
 	stop_dns_process
 	restart_dnsmasq
-	start_dns_x "${airport_servers}"
+	if start_dns_x "${airport_servers}"; then
+		rm -rf "${bak_dir}"
+		rm -f "${retry_file}" 2>/dev/null || true
+		return 0
+	fi
+	fss_publish_node_direct_runtime "${bak_dir}" "${live_dir}" "" >/dev/null 2>&1 || true
+	rm -rf "${bak_dir}"
+	: > "${retry_file}" 2>/dev/null || true
+	return 1
 }
 
 refresh_current_node_server_ip_runtime() {
@@ -1803,7 +1877,8 @@ start_dns_x(){
 		fi
 	
 		fss_require_dns_chinadns || return 1
-		start_chinadns_ng
+		start_chinadns_ng || return $?
+		rm -f "${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}" 2>/dev/null || true
 	elif [ "${dns_plan_runtime}" == "2" ];then
 		# DNS分流模式和iptables分流需要匹配，不然效果不好，这里需要检测用户当前代理模式和当前DNS模式
 		if [ "${runtime_mode}" == "1" ];then
@@ -1824,7 +1899,8 @@ start_dns_x(){
 	
 		fss_require_dns_smartdns || return 1
 		echo_date "start smartdns"
-		start_smartdns "${ss_basic_smrt}" "$1"
+		start_smartdns "${ss_basic_smrt}" "$1" || return $?
+		rm -f "${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}" 2>/dev/null || true
 	fi
 }
 
@@ -1995,10 +2071,18 @@ reload_dns_runtime() {
 	_rdns_next="${_rdns_conf}.hotnext.$$"
 	_rdns_bak="${_rdns_conf}.hotbak.$$"
 
+	local _rdns_nd_bak="" _rdns_live_dir=""
 	fss_wan_refresh
 	fss_require_base_dns || return 1
+	_rdns_live_dir="$(fss_airport_runtime_dir)"
+	_rdns_nd_bak="${_rdns_live_dir}/.fss_rdns_ndbak.$$"
+	fss_snapshot_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" >/dev/null 2>&1 || true
 	fss_airport_dns_override_load >/dev/null 2>&1 || true
-	ensure_runtime_base_rules || return 1
+	ensure_runtime_base_rules || {
+		fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
+		rm -rf "${_rdns_nd_bak}"
+		return 1
+	}
 	if [ -z "${INTERNET6:-}" ]; then
 		INTERNET6="$(dbus get ss_basic_internet6_flag 2>/dev/null)"
 		[ -n "${INTERNET6}" ] || check_internet6_pre >/dev/null 2>&1 || true
@@ -2033,36 +2117,53 @@ reload_dns_runtime() {
 			dbus set ss_basic_smrt="2"
 		fi
 	else
+		fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
+		rm -rf "${_rdns_nd_bak}"
 		return 1
 	fi
 
 	# Stage new configuration while the existing resolver is still serving.
 	if [ -r "${_rdns_conf}" ]; then
-		cp -f "${_rdns_conf}" "${_rdns_bak}" 2>/dev/null || return 1
+		cp -f "${_rdns_conf}" "${_rdns_bak}" 2>/dev/null || {
+			fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
+			rm -rf "${_rdns_nd_bak}"
+			return 1
+		}
 	fi
 	if [ "${_rdns_plan}" = "2" ]; then
-		fss_require_dns_smartdns || return 1
+		fss_require_dns_smartdns || {
+			fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
+			rm -rf "${_rdns_bak}" "${_rdns_nd_bak}"
+			return 1
+		}
 		if [ "${AIRPORT_DNS_ACTIVE}" = "1" ]; then
 			_rdns_airport="$(smartdns_prepare_airport_servers)" || {
-				rm -f "${_rdns_next}" "${_rdns_bak}"
+				fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
+				rm -rf "${_rdns_next}" "${_rdns_bak}" "${_rdns_nd_bak}"
+				: > "${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}" 2>/dev/null || true
 				echo_date "⚠️ 专属 DNS 引导失败，已保留原 smartdns 运行。"
 				return 1
 			}
 		fi
 		smartdns_load_cache_cfg "${ss_basic_smrt}"
 		if ! smartdns_generate_runtime_conf "${_rdns_next}" "${ss_basic_smrt}" "${_rdns_airport}" || [ ! -s "${_rdns_next}" ]; then
-			rm -f "${_rdns_next}" "${_rdns_bak}"
+			fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
+			rm -rf "${_rdns_next}" "${_rdns_bak}" "${_rdns_nd_bak}"
+			: > "${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}" 2>/dev/null || true
 			echo_date "⚠️ 生成 smartdns 配置失败，已保留原 smartdns 运行。"
 			return 1
 		fi
 	else
 		fss_require_dns_chinadns || return 1
 		if ! chinadns_generate_runtime_conf "${_rdns_next}" || [ ! -s "${_rdns_next}" ]; then
-			rm -f "${_rdns_next}" "${_rdns_bak}"
+			fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
+			rm -rf "${_rdns_next}" "${_rdns_bak}" "${_rdns_nd_bak}"
+			: > "${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}" 2>/dev/null || true
 			echo_date "⚠️ 生成 chinadns-ng 配置失败，已保留原 chinadns-ng 运行。"
 			return 1
 		fi
 	fi
+	rm -rf "${_rdns_nd_bak}"
 
 	# Stop old resolver gracefully, swap config, clear stale DNS caches & dynamic gfwlist ipsets.
 	dns_stop_daemon_graceful "${_rdns_bin}" "${_rdns_port}"

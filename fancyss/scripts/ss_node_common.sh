@@ -64,6 +64,7 @@ FSS_NODE_DIRECT_RUNTIME_FILE="/tmp/ss_node_domains.txt"
 FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="/tmp/ss_node_domains_other.txt"
 FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="/tmp/ss_node_domains_airport.txt"
 FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="/tmp/ss_node_domains_airport_dns.txt"
+FSS_NODE_DIRECT_RETRY_FILE="/tmp/.fss_node_direct_dns.pending"
 FSS_NODE_DIRECT_CACHE_META_FILE="/koolshare/configs/fancyss/node_direct_domains.meta"
 FSS_NODE_JSON_CACHE_DIR="/koolshare/configs/fancyss/node_json_cache"
 FSS_NODE_JSON_CACHE_META_FILE="/koolshare/configs/fancyss/node_json_cache.meta"
@@ -1346,6 +1347,7 @@ fss_clear_v2_nodes() {
 		"${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}" \
 		"${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}" \
 		"${FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE}" \
+		"${FSS_NODE_DIRECT_RETRY_FILE}" \
 		"${FSS_NODE_DIRECT_CACHE_META_FILE}" >/dev/null 2>&1
 	fss_clear_airport_special_confs >/dev/null 2>&1 || true
 	dbus list fss_node_ | while IFS= read -r line
@@ -2585,6 +2587,8 @@ fss_node_direct_cache_differs_from_runtime() {
 	local runtime_exists="0"
 	local airport_exists="0"
 	local tmp_cache="" tmp_runtime="" rc=0
+
+	[ -n "${FSS_NODE_DIRECT_RETRY_FILE:-}" ] && [ -f "${FSS_NODE_DIRECT_RETRY_FILE}" ] && return 0
 
 	[ -s "${FSS_NODE_DIRECT_CACHE_FILE}" ] && cache_exists="1"
 	[ -s "${FSS_NODE_DIRECT_RUNTIME_FILE}" ] && runtime_exists="1"

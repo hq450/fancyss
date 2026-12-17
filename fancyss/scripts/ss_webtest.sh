@@ -3246,6 +3246,7 @@ wt_ensure_node_direct_dns_ready() {
 	fi
 	[ "$(dbus get ss_basic_enable)" = "1" ] || {
 		fss_sync_node_direct_runtime >/dev/null 2>&1
+		rm -f "${FSS_NODE_DIRECT_RETRY_FILE}" >/dev/null 2>&1 || true
 		return 0
 	}
 	dns_plan=$(dbus get ss_basic_dns_plan)
@@ -3255,6 +3256,7 @@ wt_ensure_node_direct_dns_ready() {
 		;;
 	*)
 		fss_sync_node_direct_runtime >/dev/null 2>&1
+		rm -f "${FSS_NODE_DIRECT_RETRY_FILE}" >/dev/null 2>&1 || true
 		;;
 	esac
 }
@@ -3268,6 +3270,7 @@ refresh_node_direct_after_schema2_change() {
 	fi
 	[ "$(dbus get ss_basic_enable)" = "1" ] || {
 		fss_sync_node_direct_runtime >/dev/null 2>&1
+		rm -f "${FSS_NODE_DIRECT_RETRY_FILE}" >/dev/null 2>&1 || true
 		return 0
 	}
 	dns_plan=$(dbus get ss_basic_dns_plan)
@@ -3277,6 +3280,7 @@ refresh_node_direct_after_schema2_change() {
 		;;
 	*)
 		fss_sync_node_direct_runtime >/dev/null 2>&1
+		rm -f "${FSS_NODE_DIRECT_RETRY_FILE}" >/dev/null 2>&1 || true
 		;;
 	esac
 	return 0
