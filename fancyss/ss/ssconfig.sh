@@ -2737,10 +2737,20 @@ wait_xray_ready() {
 	else
 		echo_date "❌ Xray 未能在规定时间内监听端口 23456，请检查配置及端口占用！"
 		if [ -x /koolshare/bin/proc-tool ]; then
-			local _owners="" _line=""
-			_owners="$(/koolshare/bin/proc-tool owners tcp 23456 2>/dev/null || true)"
+			local _owners="" _oport="" _opid="" _ocomm="" _summary=""
+			_owners="$(/koolshare/bin/proc-tool owners --proto tcp --ports 23456 2>/dev/null || true)"
 			if [ -n "${_owners}" ]; then
-				echo_date "端口 23456 占用信息：${_owners}"
+				_summary="$(printf '%s\n' "${_owners}" | while read -r _oport _opid; do
+					[ -n "${_opid}" ] || continue
+					_ocomm=""
+					[ -r "/proc/${_opid}/comm" ] && IFS= read -r _ocomm < "/proc/${_opid}/comm" 2>/dev/null || true
+					if [ -n "${_ocomm}" ]; then
+						printf '%s(pid %s) ' "${_ocomm}" "${_opid}"
+					else
+						printf 'pid %s ' "${_opid}"
+					fi
+				done)"
+				[ -n "${_summary}" ] && echo_date "端口 23456 占用信息：${_summary% }"
 			fi
 		fi
 		[ -n "${FSS_XRAY_LAUNCH_PID}" ] && kill "${FSS_XRAY_LAUNCH_PID}" >/dev/null 2>&1 || true
