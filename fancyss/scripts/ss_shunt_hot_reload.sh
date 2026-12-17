@@ -99,7 +99,7 @@ hot_resolver_pids() {
 hot_sync_dns() (
 	local next="${HOT_STATE_DIR}/black_list.next" pending="${HOT_STATE_DIR}/dns.pending"
 	local bin=chinadns-ng conf=/tmp/chinadns_ng.conf flag=-C pids port cache ip set i
-	local static_set="fss_hot_bl_$$"
+	local static_set="fss_hot_bl_$$" static_set6="fss_hot_bl6_$$" has_bl6=0
 	fss_write_black_domains "${FSS_SHUNT_RUNTIME_PROXY_FILE}" > "$next" || return 1
 	if [ ! -f "$pending" ] && cmp -s "$next" /tmp/black_list.txt; then
 		rm -f "$next"
@@ -123,12 +123,22 @@ hot_sync_dns() (
 	fi
 	case "$port" in 53|7913) ;; *) return 1 ;; esac
 
-	# black_list also holds user CIDRs and the static service ranges. Prepare
-	# their replacement before invalidating any answers learned by the old DNS.
+	# black_list and black_list6 hold user CIDRs and static service ranges. Prepare
+	# both replacement sets atomically before invalidating any live DNS answers or sets.
 	ipset create "$static_set" nethash || return 1
-	trap 'ipset destroy "fss_hot_bl_$$" >/dev/null 2>&1 || :; rm -f "/tmp/fss_hot_bl_$$.ipset" "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || :' EXIT
+	trap 'ipset destroy "fss_hot_bl_$$" >/dev/null 2>&1 || :; ipset destroy "fss_hot_bl6_$$" >/dev/null 2>&1 || :; rm -f "/tmp/fss_hot_bl_$$.ipset" "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || :' EXIT
 	fss_blacklist_ipv4_entries | awk -v s="$static_set" 'NF{print "add " s " " $1}' > "/tmp/fss_hot_bl_$$.ipset" || return 1
 	ipset -! -R < "/tmp/fss_hot_bl_$$.ipset" >/dev/null 2>&1 || return 1
+	if ipset list -t black_list6 >/dev/null 2>&1; then
+		has_bl6=1
+		ipset create "$static_set6" hash:net family inet6 || return 1
+		if type fss_blacklist_ipv6_entries >/dev/null 2>&1; then
+			fss_blacklist_ipv6_entries | awk -v s="$static_set6" 'NF{print "add " s " " $1}' > "/tmp/fss_hot_bl6_$$.ipset" || return 1
+			if [ -s "/tmp/fss_hot_bl6_$$.ipset" ]; then
+				ipset -! -R < "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || return 1
+			fi
+		fi
+	fi
 	touch "$pending" && mv -f "$next" /tmp/black_list.txt || return 1
 	if [ -n "$pids" ]; then
 		kill $pids || return 1
@@ -145,15 +155,12 @@ hot_sync_dns() (
 		[ -z "$(hot_resolver_pids "$bin" "$conf")" ] || return 1
 	fi
 	ipset swap "$static_set" black_list || return 1
-	for set in black_list6 gfwlist gfwlist6; do
+	if [ "$has_bl6" = "1" ]; then
+		ipset swap "$static_set6" black_list6 || return 1
+	fi
+	for set in gfwlist gfwlist6; do
 		ipset flush "$set" || return 1
 	done
-	if type fss_blacklist_ipv6_entries >/dev/null 2>&1 && ipset list -t black_list6 >/dev/null 2>&1; then
-		fss_blacklist_ipv6_entries | awk 'NF{print "add black_list6 " $1}' > "/tmp/fss_hot_bl6_$$.ipset"
-		if [ -s "/tmp/fss_hot_bl6_$$.ipset" ]; then
-			ipset -! -R < "/tmp/fss_hot_bl6_$$.ipset" >/dev/null 2>&1 || true
-		fi
-	fi
 	if [ "$bin" = smartdns ]; then
 		rm -f "$cache" || return 1
 	else

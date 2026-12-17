@@ -1763,35 +1763,71 @@ fss_shunt_parse_wblist_ips() {
 	local b64_val="$1"
 	[ -n "${b64_val}" ] || return 0
 	fss_shunt_decode_b64_text "${b64_val}" | awk '
-		function valid_v4_octet(o) {
-			return (o ~ /^[0-9]+$/ && (o + 0) >= 0 && (o + 0) <= 255)
-		}
-		function valid_v4(ip,    a, n) {
+		function valid_v4(ip,    a, n, i) {
 			n = split(ip, a, ".")
 			if (n != 4) return 0
-			return valid_v4_octet(a[1]) && valid_v4_octet(a[2]) && valid_v4_octet(a[3]) && valid_v4_octet(a[4])
+			for (i = 1; i <= 4; i++) {
+				if (a[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || a[i] + 0 > 255) return 0
+			}
+			return 1
 		}
-		function valid_entry(tok,    p, addr, mask) {
-			p = index(tok, "/")
-			if (p > 0) {
-				addr = substr(tok, 1, p - 1)
-				mask = substr(tok, p + 1)
+		function parse_v6_side(side, allow_v4,    n, segs, i, seg, cnt) {
+			if (side == "") return 0
+			n = split(side, segs, ":")
+			cnt = 0
+			for (i = 1; i <= n; i++) {
+				seg = segs[i]
+				if (seg == "") return -1
+				if (index(seg, ".") > 0) {
+					if (!allow_v4 || i != n || !valid_v4(seg)) return -1
+					cnt += 2
+				} else {
+					if (length(seg) > 4 || seg !~ /^[0-9a-f]+$/) return -1
+					cnt += 1
+				}
+			}
+			return cnt
+		}
+		function valid_v6(addr,    dc, lc, rc) {
+			if (addr == "" || addr == ":" || index(addr, ":") == 0) return 0
+			if (index(addr, ":::") > 0) return 0
+			if (addr ~ /^:[^:]/ || addr ~ /[^:]:$/) return 0
+			if (split(addr, dc, "::") > 2) return 0
+			if (index(addr, "::") == 0) {
+				return parse_v6_side(addr, 1) == 8
+			}
+			lc = parse_v6_side(dc[1], 0)
+			rc = parse_v6_side(dc[2], 1)
+			if (lc < 0 || rc < 0) return 0
+			return (lc + rc) <= 7
+		}
+		function valid_entry(tok,    n, p, addr, mask) {
+			n = split(tok, p, "/")
+			if (n > 2) return 0
+			addr = p[1]
+			if (n == 2) {
+				mask = p[2]
 				if (mask !~ /^[0-9]+$/) return 0
 				if (index(addr, ":") > 0) {
-					return (addr ~ /^[0-9a-f:]+$/ && (mask + 0) >= 0 && (mask + 0) <= 128)
+					return (valid_v6(addr) && (mask + 0) >= 1 && (mask + 0) <= 128)
 				}
-				return (valid_v4(addr) && (mask + 0) >= 0 && (mask + 0) <= 32)
+				return (valid_v4(addr) && (mask + 0) >= 1 && (mask + 0) <= 32)
 			}
-			if (index(tok, ":") > 0) {
-				return (tok ~ /^[0-9a-f:]+$/)
+			if (index(addr, ":") > 0) {
+				return valid_v6(addr)
 			}
-			return valid_v4(tok)
+			return valid_v4(addr)
 		}
 		{
 			gsub(/\r/, "")
 			sub(/#.*/, "")
+			gsub(/[,;]/, " ")
 			for (i = 1; i <= NF; i++) {
 				tok = tolower($i)
+				if (tok ~ /^\[.*\](|\/[0-9]+)$/) {
+					sub(/^\[/, "", tok)
+					sub(/\]/, "", tok)
+				}
 				if (valid_entry(tok) && !seen[tok]++) {
 					print tok
 				}

@@ -1218,24 +1218,45 @@ set_default() {
 }
 
 # Filter and normalize static IP/CIDR list entries for ipset hash:net (family 4 or 6).
-# Strips CR, comments, brackets, invalid tokens, and /0 prefixes rejected by ipset hash:net.
+# Enforces full RFC 4291 IPv6 segment count, hex group length (1..4), IPv4-mapped tail,
+# and rejects /0 prefixes disallowed by ipset hash:net.
 fss_filter_ip_cidr_entries() {
 	local fam="${1:-4}"
 	awk -v fam="${fam}" '
-		function valid_v4(s,    n, p, i, o) {
+		function valid_v4_addr(ip,    i, o) {
+			if (split(ip, o, ".") != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (o[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || o[i] + 0 > 255) return 0
+			}
+			return 1
+		}
+		function valid_v4(s,    n, p) {
 			n = split(s, p, "/")
 			if (n > 2) return 0
 			if (n == 2) {
 				if (p[2] !~ /^[0-9]+$/) return 0
 				if (p[2] + 0 < 1 || p[2] + 0 > 32) return 0
 			}
-			if (split(p[1], o, ".") != 4) return 0
-			for (i = 1; i <= 4; i++) {
-				if (o[i] !~ /^[0-9]+$/ || o[i] + 0 > 255) return 0
-			}
-			return 1
+			return valid_v4_addr(p[1])
 		}
-		function valid_v6(s,    n, p, addr, d) {
+		function parse_v6_side(side, allow_v4,    n, segs, i, seg, cnt) {
+			if (side == "") return 0
+			n = split(side, segs, ":")
+			cnt = 0
+			for (i = 1; i <= n; i++) {
+				seg = segs[i]
+				if (seg == "") return -1
+				if (index(seg, ".") > 0) {
+					if (!allow_v4 || i != n || !valid_v4_addr(seg)) return -1
+					cnt += 2
+				} else {
+					if (length(seg) > 4 || seg !~ /^[0-9A-Fa-f]+$/) return -1
+					cnt += 1
+				}
+			}
+			return cnt
+		}
+		function valid_v6(s,    n, p, addr, dc, lc, rc) {
 			n = split(s, p, "/")
 			if (n > 2) return 0
 			if (n == 2) {
@@ -1243,12 +1264,17 @@ fss_filter_ip_cidr_entries() {
 				if (p[2] + 0 < 1 || p[2] + 0 > 128) return 0
 			}
 			addr = p[1]
-			if (addr == ":" || index(addr, ":") == 0) return 0
-			if (addr !~ /^[0-9A-Fa-f:.]+$/) return 0
+			if (addr == "" || addr == ":" || index(addr, ":") == 0) return 0
 			if (index(addr, ":::") > 0) return 0
-			if (split(addr, d, "::") > 2) return 0
 			if (addr ~ /^:[^:]/ || addr ~ /[^:]:$/) return 0
-			return 1
+			if (split(addr, dc, "::") > 2) return 0
+			if (index(addr, "::") == 0) {
+				return parse_v6_side(addr, 1) == 8
+			}
+			lc = parse_v6_side(dc[1], 0)
+			rc = parse_v6_side(dc[2], 1)
+			if (lc < 0 || rc < 0) return 0
+			return (lc + rc) <= 7
 		}
 		{
 			gsub(/\r/, "")
@@ -1256,7 +1282,7 @@ fss_filter_ip_cidr_entries() {
 			gsub(/[,;]/, " ")
 			for (i = 1; i <= NF; i++) {
 				tok = $i
-				if (tok ~ /^\[.*\]/) {
+				if (tok ~ /^\[.*\](|\/[0-9]+)$/) {
 					sub(/^\[/, "", tok)
 					sub(/\]/, "", tok)
 				}
@@ -1276,20 +1302,40 @@ fss_emit_ipset_add_lines() {
 	local v6_set="$2"
 	local has_v6="${3:-1}"
 	awk -v s4="${v4_set}" -v s6="${v6_set}" -v h6="${has_v6}" '
-		function valid_v4(s,    n, p, i, o) {
+		function valid_v4_addr(ip,    i, o) {
+			if (split(ip, o, ".") != 4) return 0
+			for (i = 1; i <= 4; i++) {
+				if (o[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || o[i] + 0 > 255) return 0
+			}
+			return 1
+		}
+		function valid_v4(s,    n, p) {
 			n = split(s, p, "/")
 			if (n > 2) return 0
 			if (n == 2) {
 				if (p[2] !~ /^[0-9]+$/) return 0
 				if (p[2] + 0 < 1 || p[2] + 0 > 32) return 0
 			}
-			if (split(p[1], o, ".") != 4) return 0
-			for (i = 1; i <= 4; i++) {
-				if (o[i] !~ /^[0-9]+$/ || o[i] + 0 > 255) return 0
-			}
-			return 1
+			return valid_v4_addr(p[1])
 		}
-		function valid_v6(s,    n, p, addr, d) {
+		function parse_v6_side(side, allow_v4,    n, segs, i, seg, cnt) {
+			if (side == "") return 0
+			n = split(side, segs, ":")
+			cnt = 0
+			for (i = 1; i <= n; i++) {
+				seg = segs[i]
+				if (seg == "") return -1
+				if (index(seg, ".") > 0) {
+					if (!allow_v4 || i != n || !valid_v4_addr(seg)) return -1
+					cnt += 2
+				} else {
+					if (length(seg) > 4 || seg !~ /^[0-9A-Fa-f]+$/) return -1
+					cnt += 1
+				}
+			}
+			return cnt
+		}
+		function valid_v6(s,    n, p, addr, dc, lc, rc) {
 			n = split(s, p, "/")
 			if (n > 2) return 0
 			if (n == 2) {
@@ -1297,12 +1343,17 @@ fss_emit_ipset_add_lines() {
 				if (p[2] + 0 < 1 || p[2] + 0 > 128) return 0
 			}
 			addr = p[1]
-			if (addr == ":" || index(addr, ":") == 0) return 0
-			if (addr !~ /^[0-9A-Fa-f:.]+$/) return 0
+			if (addr == "" || addr == ":" || index(addr, ":") == 0) return 0
 			if (index(addr, ":::") > 0) return 0
-			if (split(addr, d, "::") > 2) return 0
 			if (addr ~ /^:[^:]/ || addr ~ /[^:]:$/) return 0
-			return 1
+			if (split(addr, dc, "::") > 2) return 0
+			if (index(addr, "::") == 0) {
+				return parse_v6_side(addr, 1) == 8
+			}
+			lc = parse_v6_side(dc[1], 0)
+			rc = parse_v6_side(dc[2], 1)
+			if (lc < 0 || rc < 0) return 0
+			return (lc + rc) <= 7
 		}
 		{
 			gsub(/\r/, "")
@@ -1310,7 +1361,7 @@ fss_emit_ipset_add_lines() {
 			gsub(/[,;]/, " ")
 			for (i = 1; i <= NF; i++) {
 				tok = $i
-				if (tok ~ /^\[.*\]/) {
+				if (tok ~ /^\[.*\](|\/[0-9]+)$/) {
 					sub(/^\[/, "", tok)
 					sub(/\]/, "", tok)
 				}
