@@ -21597,7 +21597,7 @@ function toggle_func() {
 		$('.sub-btn2').addClass('active2');
 		verifyFields()
 	});
-	var default_tab = current_mode_is_shunt() ? 5 : parseInt(E("ss_basic_tablet").checked ? "1":"0");
+	var default_tab = (E("ss_basic_tablet") && E("ss_basic_tablet").checked) ? 1 : (current_mode_is_shunt() ? 5 : 0);
 	if (node_nu == 0 && poped == 0) {
 		$(".show-btn1").trigger("click");
 	}else{
