@@ -266,10 +266,6 @@ refresh_payload_once(){
 	fi
 }
 
-status_probe_mode(){
-	printf '%s' "serve"
-}
-
 refresh_payload_via_ctl(){
 	local payload=""
 	[ -x "${STATUS_CTL_BIN}" ] || return 1
@@ -310,7 +306,11 @@ ensure_status_serve_runtime(){
 	fi
 	[ -x "${STATUS_DAEMON_SCRIPT}" ] || return 1
 	sh "${STATUS_DAEMON_SCRIPT}" restart >/dev/null 2>&1 || return 1
-	sleep 1
+	if [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait-socket "${STATUS_SERVE_SOCKET}" --timeout-ms 2000 >/dev/null 2>&1 || return 1
+	else
+		sleep 1
+	fi
 	[ -S "${STATUS_SERVE_SOCKET}" ] || return 1
 	status_serve_process_running
 }

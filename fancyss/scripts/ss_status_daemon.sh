@@ -17,13 +17,13 @@ STATUS_WS_LOCK_DIR="/tmp/fancyss_status_ws.lock"
 STATUS_HTTP_LOCK_DIR="/tmp/fancyss_status_http.lock"
 
 kill_status_stream_followers() {
-	ps w | grep -F "/tmp/upload/ssf_status.stream" | grep -v grep | awk '{print $1}' | while read -r pid; do
-		[ -n "${pid}" ] && kill "${pid}" >/dev/null 2>&1
-	done
-	ps w | grep -F "/tmp/upload/ssc_status.stream" | grep -v grep | awk '{print $1}' | while read -r pid; do
-		[ -n "${pid}" ] && kill "${pid}" >/dev/null 2>&1
-	done
-	ps w | grep -F "sh /koolshare/scripts/ss_status_ws.sh" | grep -v grep | awk '{print $1}' | while read -r pid; do
+	ps w 2>/dev/null | awk '
+		index($0, "/tmp/upload/ssf_status.stream") ||
+		index($0, "/tmp/upload/ssc_status.stream") ||
+		index($0, "sh /koolshare/scripts/ss_status_ws.sh") {
+			if ($0 !~ /awk/) print $1
+		}
+	' | while read -r pid; do
 		[ -n "${pid}" ] && kill "${pid}" >/dev/null 2>&1
 	done
 }
@@ -96,10 +96,6 @@ start_status_daemon() {
 		--legacy-file "${STATUS_DAEMON_LEGACY}"
 }
 
-status_probe_mode() {
-	printf '%s' "serve"
-}
-
 start_status_serve() {
 	[ -x "${STATUS_TOOL_BIN}" ] || return 1
 	local chn_url
@@ -130,7 +126,11 @@ start_status_serve() {
 		--foreign-proxy "socks5://127.0.0.1:23456" \
 		--state-file "${STATUS_DAEMON_STATE}" \
 		--legacy-file "${STATUS_DAEMON_LEGACY}" >/tmp/upload/status-tool-serve.log 2>&1
-	sleep 1
+	if [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait-socket "${STATUS_SERVE_SOCKET}" --timeout-ms 2000 >/dev/null 2>&1
+	else
+		sleep 1
+	fi
 	if [ -f "${STATUS_SERVE_PIDFILE}" ] && [ -S "${STATUS_SERVE_SOCKET}" ];then
 		return 0
 	fi
@@ -138,6 +138,7 @@ start_status_serve() {
 }
 
 stop_status_daemon() {
+	killall statusctl >/dev/null 2>&1
 	kill_status_stream_followers
 	if [ -f "${STATUS_DAEMON_PIDFILE}" ];then
 		start-stop-daemon -K -q -p "${STATUS_DAEMON_PIDFILE}" >/dev/null 2>&1
@@ -157,7 +158,7 @@ restart_status_daemon() {
 	stop_status_daemon
 	if [ "$(dbus get ss_failover_enable)" = "1" ];then
 		start_status_daemon
-	elif [ "$(status_probe_mode)" = "serve" ];then
+	else
 		start_status_serve
 	fi
 }
@@ -166,7 +167,7 @@ case "$1" in
 start)
 	if [ "$(dbus get ss_failover_enable)" = "1" ];then
 		start_status_daemon
-	elif [ "$(status_probe_mode)" = "serve" ];then
+	else
 		start_status_serve
 	fi
 	;;

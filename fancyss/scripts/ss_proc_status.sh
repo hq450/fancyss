@@ -603,187 +603,94 @@ GET_PROG_STAT(){
 	local current_type="$(GET_CURRENT_NODE_TYPE_ID)"
 	local status_tool_mode=""
 	local STATUS_TOOL_PID=""
-	local STATUS_TOOL_RSS=""
-	local STATUS_TOOL_UPTIME=""
 	local WEBSOCKETD_PID=""
-	local WEBSOCKETD_RSS=""
-	local WEBSOCKETD_UPTIME=""
+	local _PT_STATS=""
+	if [ -x /koolshare/bin/proc-tool ]; then
+		_PT_STATS="$(/koolshare/bin/proc-tool stats xray,anytls-zig,tuic-client,rss-local,obfs-local,ipt2socks,naive,chinadns-ng,smartdns,dnsmasq 2>/dev/null || true)"
+	fi
+
+	print_proc_row() {
+		local label="$1" bin="$2" role="$3" optional="${4:-0}"
+		local pids="" rss_kb="" up_sec="" rss_txt="" up_txt="" line=""
+		local tab="$(printf '\t')"
+		if [ -n "${_PT_STATS}" ]; then
+			line="$(printf '%s\n' "${_PT_STATS}" | awk -F '\t' -v b="${bin}" '$1==b {print; exit}')"
+			if [ -n "${line}" ]; then
+				IFS="${tab}" read -r _ pids rss_kb up_sec <<-EOF
+				${line}
+				EOF
+				rss_txt="$(__format_kb "${rss_kb:-0}")"
+				up_txt="$(__format_duration "${up_sec:-0}")"
+			fi
+		else
+			pids="$(pidof "${bin}" 2>/dev/null)"
+			if [ -n "${pids}" ]; then
+				rss_txt="$(GET_VM_RSS_MULTI ${pids})"
+				up_txt="$(GET_PROC_UPTIME_MULTI ${pids})"
+			fi
+		fi
+		if [ -n "${pids}" ]; then
+			printf '%s\t运行中🟢\t\t%s\t\t%s\t\t%s\t\t%s\n' "${label}" "${role}" "${pids}" "${rss_txt}" "${up_txt}"
+		elif [ "${optional}" != "1" ]; then
+			printf '%s\t未运行🔴\t\t%s\n' "${label}" "${role}"
+		fi
+	}
+
 	echo
 	echo "1️⃣ 检测当前相关进程工作状态："
 	echo "--------------------------------------------------------------------------------------------------------"
 	echo "程序		状态		作用		PID		内存		运行时长"
 
 	# proxy core program
-	if [ "${ss_basic_mode}" == "7" ]; then
-		local XRAY_PID=$(pidof xray)
-		local XRAY_RSS=$(GET_VM_RSS_MULTI ${XRAY_PID})
-		local XRAY_UPTIME=$(GET_PROC_UPTIME_MULTI ${XRAY_PID})
-		if [ -n "${XRAY_PID}" ];then
-			echo "Xray		运行中🟢		透明代理		${XRAY_PID}		${XRAY_RSS}		${XRAY_UPTIME}"
-		else
-			echo "Xray		未运行🔴		透明代理"
-		fi
-		local ANYTLS_PID=$(pidof anytls-zig)
-		if [ -n "${ANYTLS_PID}" ]; then
-			echo "anytls-zig	运行中🟢		分流旁路		${ANYTLS_PID}		$(GET_VM_RSS_MULTI ${ANYTLS_PID})		$(GET_PROC_UPTIME_MULTI ${ANYTLS_PID})"
-		fi
-		local TUIC_PID=$(pidof tuic-client)
-		if [ -n "${TUIC_PID}" ]; then
-			echo "tuic-client	运行中🟢		分流旁路		${TUIC_PID}		$(GET_VM_RSS_MULTI ${TUIC_PID})		$(GET_PROC_UPTIME_MULTI ${TUIC_PID})"
-		fi
-		local RSS_LOCAL_PID=$(pidof rss-local)
-		if [ -n "${RSS_LOCAL_PID}" ]; then
-			echo "rss-local	运行中🟢		分流旁路		${RSS_LOCAL_PID}		$(GET_VM_RSS_MULTI ${RSS_LOCAL_PID})		$(GET_PROC_UPTIME_MULTI ${RSS_LOCAL_PID})"
-		fi
-		local SIMPLEOBFS_PID=$(pidof obfs-local)
-		if [ -n "${SIMPLEOBFS_PID}" ]; then
-			echo "obfs-local	运行中🟢		混淆插件		${SIMPLEOBFS_PID}		$(GET_VM_RSS_MULTI ${SIMPLEOBFS_PID})		$(GET_PROC_UPTIME_MULTI ${SIMPLEOBFS_PID})"
-		fi
-	elif [ "${current_type}" == "1" ]; then
-		# ssr (rss-local + ipt2socks)
-		local RSS_LOCAL_PID=$(pidof rss-local)
-		local RSS_LOCAL_RSS=$(GET_VM_RSS_MULTI ${RSS_LOCAL_PID})
-		local RSS_LOCAL_UPTIME=$(GET_PROC_UPTIME_MULTI ${RSS_LOCAL_PID})
-		if [ -n "${RSS_LOCAL_PID}" ];then
-			echo "rss-local	运行中🟢		socks5		${RSS_LOCAL_PID}		${RSS_LOCAL_RSS}		${RSS_LOCAL_UPTIME}"
-		else
-			echo "rss-local	未运行🔴		socks5"
-		fi
-		local IPT2SOCKS_PID=$(pidof ipt2socks)
-		local IPT2SOCKS_RSS=$(GET_VM_RSS_MULTI ${IPT2SOCKS_PID})
-		local IPT2SOCKS_UPTIME=$(GET_PROC_UPTIME_MULTI ${IPT2SOCKS_PID})
-		if [ -n "${IPT2SOCKS_PID}" ]; then
-			echo "ipt2socks	运行中🟢		透明代理		${IPT2SOCKS_PID}		${IPT2SOCKS_RSS}		${IPT2SOCKS_UPTIME}"
-		else
-			echo "ipt2socks	未运行🔴		透明代理"
-		fi
-	elif [ "${current_type}" == "0" -o "${current_type}" == "3" -o "${current_type}" == "4" -o "${current_type}" == "5" -o "${current_type}" == "8" -o "${current_type}" == "10" ]; then
-		# xray
-		local XRAY_PID=$(pidof xray)
-		local XRAY_RSS=$(GET_VM_RSS_MULTI ${XRAY_PID})
-		local XRAY_UPTIME=$(GET_PROC_UPTIME_MULTI ${XRAY_PID})
-		if [ -n "${XRAY_PID}" ];then
-			echo "Xray		运行中🟢		透明代理		${XRAY_PID}		${XRAY_RSS}		${XRAY_UPTIME}"
-		else
-			echo "Xray	未运行🔴"
-		fi
+	if [ "${ss_basic_mode}" = "7" ]; then
+		print_proc_row "Xray	" "xray" "透明代理"
+		print_proc_row "anytls-zig" "anytls-zig" "分流旁路" 1
+		print_proc_row "tuic-client" "tuic-client" "分流旁路" 1
+		print_proc_row "rss-local" "rss-local" "分流旁路" 1
+		print_proc_row "obfs-local" "obfs-local" "混淆插件" 1
+	elif [ "${current_type}" = "1" ]; then
+		print_proc_row "rss-local" "rss-local" "socks5"
+		print_proc_row "ipt2socks" "ipt2socks" "透明代理"
+	elif [ "${current_type}" = "0" -o "${current_type}" = "3" -o "${current_type}" = "4" -o "${current_type}" = "5" -o "${current_type}" = "8" -o "${current_type}" = "10" ]; then
+		print_proc_row "Xray	" "xray" "透明代理"
 		local OBFS_SWITCH="${ss_basic_ss_obfs}"
 		if [ -n "${OBFS_SWITCH}" -a "${OBFS_SWITCH}" != "0" -a "${OBFS_SWITCH}" != "http" ]; then
-			local SIMPLEOBFS_PID=$(pidof obfs-local)
-			local SIMPLEOBFS_RSS=$(GET_VM_RSS_MULTI ${SIMPLEOBFS_PID})
-			local SIMPLEOBFS_UPTIME=$(GET_PROC_UPTIME_MULTI ${SIMPLEOBFS_PID})
-			if [ -n "${SIMPLEOBFS_PID}" ]; then
-				echo "obfs-local	运行中🟢		混淆插件		${SIMPLEOBFS_PID}		${SIMPLEOBFS_RSS}		${SIMPLEOBFS_UPTIME}"
-			else
-				echo "obfs-local	未运行🔴		混淆插件"
-			fi
+			print_proc_row "obfs-local" "obfs-local" "混淆插件"
 		fi
-	elif [ "${current_type}" == "9" ]; then
-		local ANYTLS_PID=$(pidof anytls-zig)
-		local ANYTLS_RSS=$(GET_VM_RSS_MULTI ${ANYTLS_PID})
-		local ANYTLS_UPTIME=$(GET_PROC_UPTIME_MULTI ${ANYTLS_PID})
-		if [ -n "${ANYTLS_PID}" ]; then
-			echo "anytls-zig	运行中🟢		socks5		${ANYTLS_PID}		${ANYTLS_RSS}		${ANYTLS_UPTIME}"
-		else
-			echo "anytls-zig	未运行🔴		socks5"
-		fi
-		local IPT2SOCKS_PID=$(pidof ipt2socks)
-		local IPT2SOCKS_RSS=$(GET_VM_RSS_MULTI ${IPT2SOCKS_PID})
-		local IPT2SOCKS_UPTIME=$(GET_PROC_UPTIME_MULTI ${IPT2SOCKS_PID})
-		if [ -n "${IPT2SOCKS_PID}" ]; then
-			echo "ipt2socks	运行中🟢		透明代理		${IPT2SOCKS_PID}		${IPT2SOCKS_RSS}		${IPT2SOCKS_UPTIME}"
-		else
-			echo "ipt2socks	未运行🔴		透明代理"
-		fi
-	elif [ "${current_type}" == "6" ]; then
-		# naive
-		local NAIVE_PID=$(pidof naive)
-		local NAIVE_RSS=$(GET_VM_RSS_MULTI ${NAIVE_PID})
-		local NAIVE_UPTIME=$(GET_PROC_UPTIME_MULTI ${NAIVE_PID})
-		if [ -n "${NAIVE_PID}" ]; then
-			echo "naive		运行中🟢		socks5		${NAIVE_PID}		${NAIVE_RSS}		${NAIVE_UPTIME}"
-		else
-			echo "naive		未运行🔴		socks5"
-		fi
-		local IPT2SOCKS_PID=$(pidof ipt2socks)
-		local IPT2SOCKS_RSS=$(GET_VM_RSS_MULTI ${IPT2SOCKS_PID})
-		local IPT2SOCKS_UPTIME=$(GET_PROC_UPTIME_MULTI ${IPT2SOCKS_PID})
-		if [ -n "${IPT2SOCKS_PID}" ]; then
-			echo "ipt2socks	运行中🟢		透明代理		${IPT2SOCKS_PID}		${IPT2SOCKS_RSS}		${IPT2SOCKS_UPTIME}"
-		else
-			echo "ipt2socks	未运行🔴		透明代理"
-		fi
-	elif [ "${current_type}" == "7" ]; then
-		# tuic
-		local TUIC_PID=$(pidof tuic-client)
-		local TUIC_RSS=$(GET_VM_RSS_MULTI ${TUIC_PID})
-		local TUIC_UPTIME=$(GET_PROC_UPTIME_MULTI ${TUIC_PID})
-		if [ -n "${TUIC_PID}" ]; then
-			echo "tuic-client	运行中🟢		socks5		${TUIC_PID}		${TUIC_RSS}		${TUIC_UPTIME}"
-		else
-			echo "tuic-client	未运行🔴		socks5"
-		fi
-		local IPT2SOCKS_PID=$(pidof ipt2socks)
-		local IPT2SOCKS_RSS=$(GET_VM_RSS_MULTI ${IPT2SOCKS_PID})
-		local IPT2SOCKS_UPTIME=$(GET_PROC_UPTIME_MULTI ${IPT2SOCKS_PID})
-		if [ -n "${IPT2SOCKS_PID}" ]; then
-			echo "ipt2socks	运行中🟢		透明代理		${IPT2SOCKS_PID}		${IPT2SOCKS_RSS}		${IPT2SOCKS_UPTIME}"
-		else
-			echo "ipt2socks	未运行🔴		透明代理"
-		fi
+	elif [ "${current_type}" = "9" ]; then
+		print_proc_row "anytls-zig" "anytls-zig" "socks5"
+		print_proc_row "ipt2socks" "ipt2socks" "透明代理"
+	elif [ "${current_type}" = "6" ]; then
+		print_proc_row "naive	" "naive" "socks5"
+		print_proc_row "ipt2socks" "ipt2socks" "透明代理"
+	elif [ "${current_type}" = "7" ]; then
+		print_proc_row "tuic-client" "tuic-client" "socks5"
+		print_proc_row "ipt2socks" "ipt2socks" "透明代理"
 	fi
 
 	# DNS program
-	if [ "${ss_basic_dns_plan}" == "1" ];then
-		# chinadns-ng
-		local CHNG_PID=$(pidof chinadns-ng)
-		local CHNG_RSS=$(GET_VM_RSS_MULTI ${CHNG_PID})
-		local CHNG_UPTIME=$(GET_PROC_UPTIME_MULTI ${CHNG_PID})
-		if [ -n "${CHNG_PID}" ];then
-			echo "chinadns-ng	运行中🟢		DNS分流		${CHNG_PID}		${CHNG_RSS}		${CHNG_UPTIME}"
-		else
-			echo "chinadns-ng	未运行🔴		DNS分流"
-		fi
+	if [ "${ss_basic_dns_plan}" = "1" ];then
+		print_proc_row "chinadns-ng" "chinadns-ng" "DNS分流"
 	else
-		# smartdns
-		local SMRT_PID=$(pidof smartdns)
-		local SMRT_RSS=$(GET_VM_RSS_MULTI ${SMRT_PID})
-		local SMRT_UPTIME=$(GET_PROC_UPTIME_MULTI ${SMRT_PID})
-		if [ -n "${SMRT_PID}" ];then
-			echo "smartdns	运行中🟢		DNS分流		${SMRT_PID}		${SMRT_RSS}		${SMRT_UPTIME}"
-		else
-			echo "smartdns	未运行🔴		DNS分流"
-		fi
+		print_proc_row "smartdns" "smartdns" "DNS分流"
 	fi
-		
 	if [ "${ss_basic_dns_serverx}" != "1" ];then
-		local DMQ_PID=$(pidof dnsmasq)
-		local DMQ_RSS=$(GET_VM_RSS_MULTI ${DMQ_PID})
-		local DMQ_UPTIME=$(GET_PROC_UPTIME_MULTI ${DMQ_PID})
-		if [ -n "${DMQ_PID}" ];then
-			echo "dnsmasq		运行中🟢		DNS解析		${DMQ_PID}	${DMQ_RSS}		${DMQ_UPTIME}"
-		else
-			echo "dnsmasq	未运行🔴		DNS解析"
-		fi
+		print_proc_row "dnsmasq	" "dnsmasq" "DNS解析"
 	fi
 
 	status_tool_mode="$(GET_STATUS_TOOL_MODE)"
 	if [ -n "${status_tool_mode}" ]; then
 		STATUS_TOOL_PID="$(GET_STATUS_TOOL_PID "${status_tool_mode}")"
-		STATUS_TOOL_RSS=$(GET_VM_RSS_MULTI ${STATUS_TOOL_PID})
-		STATUS_TOOL_UPTIME=$(GET_PROC_UPTIME_MULTI ${STATUS_TOOL_PID})
 		if [ -n "${STATUS_TOOL_PID}" ]; then
-			echo "status-tool	运行中🟢		状态探测(${status_tool_mode})	${STATUS_TOOL_PID}		${STATUS_TOOL_RSS}		${STATUS_TOOL_UPTIME}"
+			echo "status-tool	运行中🟢		状态探测(${status_tool_mode})	${STATUS_TOOL_PID}		$(GET_VM_RSS_MULTI ${STATUS_TOOL_PID})		$(GET_PROC_UPTIME_MULTI ${STATUS_TOOL_PID})"
 		else
 			echo "status-tool	未运行🔴		状态探测(${status_tool_mode})"
 		fi
 	fi
 
 	WEBSOCKETD_PID="$(GET_WEBSOCKETD_PID)"
-	WEBSOCKETD_RSS=$(GET_VM_RSS_MULTI ${WEBSOCKETD_PID})
-	WEBSOCKETD_UPTIME=$(GET_PROC_UPTIME_MULTI ${WEBSOCKETD_PID})
 	if [ -n "${WEBSOCKETD_PID}" ]; then
-		echo "websocketd	运行中🟢		WebSocket通道	${WEBSOCKETD_PID}		${WEBSOCKETD_RSS}		${WEBSOCKETD_UPTIME}"
+		echo "websocketd	运行中🟢		WebSocket通道	${WEBSOCKETD_PID}		$(GET_VM_RSS_MULTI ${WEBSOCKETD_PID})		$(GET_PROC_UPTIME_MULTI ${WEBSOCKETD_PID})"
 	else
 		echo "websocketd	未运行🔴		WebSocket通道"
 	fi
@@ -797,7 +704,7 @@ get_zig_tool_version() {
 	node-tool|sub-tool|xapi-tool)
 		"${bin}" version 2>&1 | sed '/^[[:space:]]*$/d; 1q' | tr -d '\r'
 		;;
-		anytls-zig|geotool|status-tool|statusctl|webtest-tool|webtestctl|websocketd|timeout-zig)
+		anytls-zig|geotool|status-tool|statusctl|webtest-tool|webtestctl|websocketd|timeout-zig|proc-tool)
 			"${bin}" --version 2>&1 | sed '/^[[:space:]]*$/d; 1q' | tr -d '\r'
 			;;
 	*)
@@ -863,6 +770,9 @@ ECHO_VERSION(){
 	print_bin_version_line "websocketd" "$(get_zig_tool_version /koolshare/bin/websocketd)" "fancyss Zig / WebSocket 命令通道"
 	if [ -x "/koolshare/bin/timeout-zig" ];then
 		print_bin_version_line "timeout-zig" "$(get_zig_tool_version /koolshare/bin/timeout-zig)" "fancyss Zig / 轻量级进程超时控制"
+	fi
+	if [ -x "/koolshare/bin/proc-tool" ];then
+		print_bin_version_line "proc-tool" "$(get_zig_tool_version /koolshare/bin/proc-tool)" "fancyss Zig / 进程端口与状态检测工具"
 	fi
 	echo --------------------------------------------------------------------------------------------------------
 }

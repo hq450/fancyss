@@ -68,18 +68,11 @@ append_status_log_line() {
 	printf '%s\n' "${line}" >> "${streamfile}"
 }
 
-clean_f_log() {
-	[ $(wc -l "$LOGFILE_F" | awk '{print $1}') -le "$LOG_MAX" ] && return
-	local logdata=$(tail -n 500 "$LOGFILE_F")
-	echo "$logdata" > $LOGFILE_F 2> /dev/null
-	unset logdata
-}
-
-clean_c_log() {
-	[ $(wc -l "$LOGFILE_C" | awk '{print $1}') -le "$LOG_MAX" ] && return
-	local logdata=$(tail -n 500 "$LOGFILE_C")
-	echo "$logdata" > $LOGFILE_C 2> /dev/null
-	unset logdata
+clean_status_log() {
+	local target="$1"
+	[ -f "$target" ] || return 0
+	[ "$(wc -l < "$target" 2>/dev/null | tr -d ' ')" -le "$LOG_MAX" ] && return 0
+	tail -n 500 "$target" > "${target}.tmp.$$" 2>/dev/null && mv -f "${target}.tmp.$$" "$target"
 }
 
 LOGM() {
@@ -87,32 +80,23 @@ LOGM() {
 	logger $1
 }
 
-pick_jq_bin() {
-	if command -v jq >/dev/null 2>&1; then
-		command -v jq
-		return 0
-	fi
-	if [ -x "/koolshare/bin/jq" ]; then
-		echo "/koolshare/bin/jq"
-		return 0
-	fi
-	return 1
-}
-
 extract_status_ms() {
-	printf '%s' "$1" | grep -Eo '[0-9]+ ms' | tail -n1 | awk '{print $1}'
+	printf '%s\n' "$1" | awk '{ v=""; while (match($0, /[0-9]+ ms/)) { v=substr($0, RSTART, RLENGTH-3); $0=substr($0, RSTART+RLENGTH) } if (v != "") print v }'
 }
 
 status_line_ok() {
-	printf '%s' "$1" | grep -q "✓"
+	case "$1" in
+	*✓*) return 0 ;;
+	*) return 1 ;;
+	esac
 }
 
 status_cache_foreign_line() {
-	printf '%s' "$1" | awk -F '@@' '{print $1}'
+	printf '%s' "${1%%@@*}"
 }
 
 status_cache_china_line() {
-	printf '%s' "$1" | awk -F '@@' '{print $NF}'
+	printf '%s' "${1##*@@}"
 }
 
 status_probe_host() {
@@ -125,20 +109,36 @@ status_probe_host() {
 }
 
 status_daemon_state_snapshot() {
-	local jq_bin=""
 	[ -s "${STATUS_STATE_FILE}" ] || return 1
-	jq_bin="$(pick_jq_bin)" || return 1
-	"${jq_bin}" -r '
-		def pick($name):
-			((.results // []) | map(select(.name == $name)) | .[0]) // {};
-		[
-			((pick("foreign4").ok // false) | tostring),
-			((pick("foreign4").status_code // 0) | tostring),
-			((pick("foreign4").elapsed_ms // 0) | tostring),
-			((pick("china").ok // false) | tostring),
-			((pick("china").status_code // 0) | tostring),
-			((pick("china").elapsed_ms // 0) | tostring)
-		] | @tsv
+	awk '
+		/"name"[[:space:]]*:[[:space:]]*"/ {
+			s = $0
+			sub(/.*"name"[[:space:]]*:[[:space:]]*"/, "", s)
+			sub(/".*/, "", s)
+			cur = s
+			next
+		}
+		cur == "foreign4" || cur == "china" {
+			if ($0 ~ /"ok"[[:space:]]*:/) {
+				v = $0; sub(/.*"ok"[[:space:]]*:[[:space:]]*/, "", v); sub(/[^a-z].*/, "", v)
+				ok[cur] = v
+			} else if ($0 ~ /"status_code"[[:space:]]*:/) {
+				v = $0; sub(/.*"status_code"[[:space:]]*:[[:space:]]*/, "", v); sub(/[^0-9].*/, "", v)
+				code[cur] = v
+			} else if ($0 ~ /"elapsed_ms"[[:space:]]*:/) {
+				v = $0; sub(/.*"elapsed_ms"[[:space:]]*:[[:space:]]*/, "", v); sub(/[^0-9].*/, "", v)
+				ms[cur] = v
+			}
+		}
+		END {
+			printf "%s\t%s\t%s\t%s\t%s\t%s\n", \
+				(ok["foreign4"] != "" ? ok["foreign4"] : "false"), \
+				(code["foreign4"] != "" ? code["foreign4"] : "0"), \
+				(ms["foreign4"] != "" ? ms["foreign4"] : "0"), \
+				(ok["china"] != "" ? ok["china"] : "false"), \
+				(code["china"] != "" ? code["china"] : "0"), \
+				(ms["china"] != "" ? ms["china"] : "0")
+		}
 	' "${STATUS_STATE_FILE}" 2>/dev/null
 }
 
@@ -150,8 +150,8 @@ write_status_logs_from_cache() {
 	local china_line="$(status_cache_china_line "${cache_payload}")"
 	local foreign_ms="$(extract_status_ms "${foreign_line}")"
 	local china_ms="$(extract_status_ms "${china_line}")"
-	local foreign_url="$(dbus get ss_basic_furl)"
-	local china_url="$(dbus get ss_basic_curl)"
+	local foreign_url="${ss_basic_furl}"
+	local china_url="${ss_basic_curl}"
 	local foreign_host=""
 	local china_host=""
 	local foreign_ok=""
@@ -341,8 +341,8 @@ main(){
 		
 		# clean clog incase of log grow too big
 		if [ -f "/tmp/upload/ssf_status.txt" ];then
-			clean_f_log
-			clean_c_log
+			clean_status_log "$LOGFILE_F"
+			clean_status_log "$LOGFILE_C"
 		fi
 		
 		# exit loop when fancyss not enabled
@@ -368,8 +368,8 @@ main(){
 			fi
 		fi
 
-		# conter
-		let COUNT++
+		# counter
+		COUNT=$((COUNT + 1))
 		
 		# random sleep $(_get_interval) time
 		local INTER=$(shuf -i $(_get_interval) -n 1)

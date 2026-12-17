@@ -4,6 +4,7 @@
 
 . /koolshare/scripts/base.sh
 . /koolshare/scripts/ss_jq.sh
+. /koolshare/scripts/ss_dns_cache_common.sh
 
 if [ "$1" = "view" ]; then
 	ACTION="view"
@@ -134,9 +135,9 @@ emit_view_json() {
 				printf "STATS\037%d\037%d\037%d\n", tot + 0, valid + 0, stale + 0
 			}
 		')
-		cache_total=$(printf '%s\n' "${parsed_cache}" | awk -F "$(printf '\037')" '$1=="STATS"{print $2; exit}')
-		cache_valid=$(printf '%s\n' "${parsed_cache}" | awk -F "$(printf '\037')" '$1=="STATS"{print $3; exit}')
-		cache_stale=$(printf '%s\n' "${parsed_cache}" | awk -F "$(printf '\037')" '$1=="STATS"{print $4; exit}')
+		read -r cache_total cache_valid cache_stale <<-EOF
+		$(printf '%s\n' "${parsed_cache}" | awk -F "$(printf '\037')" '$1=="STATS"{print $2, $3, $4; exit}')
+		EOF
 		cache_json=$(printf '%s\n' "${parsed_cache}" | awk -F "$(printf '\037')" '$1=="ROW"{
 			printf "%s\037%s\037%s\037%s\037%s\037%s\n", $2, $3, $4, $5, $6, $7
 		}' | "${jq_bin}" -Rsc '
@@ -171,9 +172,9 @@ emit_view_json() {
 				printf "STATS\037%d\037%d\037%d\n", tot + 0, cn + 0, fg + 0
 			}
 		' "${verdict_db}" 2>/dev/null)
-		verdict_total=$(printf '%s\n' "${parsed_verdict}" | awk -F "$(printf '\037')" '$1=="STATS"{print $2; exit}')
-		verdict_cn=$(printf '%s\n' "${parsed_verdict}" | awk -F "$(printf '\037')" '$1=="STATS"{print $3; exit}')
-		verdict_foreign=$(printf '%s\n' "${parsed_verdict}" | awk -F "$(printf '\037')" '$1=="STATS"{print $4; exit}')
+		read -r verdict_total verdict_cn verdict_foreign <<-EOF
+		$(printf '%s\n' "${parsed_verdict}" | awk -F "$(printf '\037')" '$1=="STATS"{print $2, $3, $4; exit}')
+		EOF
 		verdict_json=$(printf '%s\n' "${parsed_verdict}" | awk -F "$(printf '\037')" '$1=="ROW"{
 			printf "%s\037%s\n", $2, $3
 		}' | "${jq_bin}" -Rsc '
@@ -184,8 +185,8 @@ emit_view_json() {
 		' 2>/dev/null || echo "[]")
 	fi
 
-	# 3. Fast batch IP geo tagging (cn / overseas / lan) via kernel ipset chnroute/chnroute6
-	local uniq_ips="" has_ipset_v4=0 has_ipset_v6=0 ipset_names=""
+	# 3. Fast batch IP geo tagging (cn / overseas / lan) via shared helper
+	local uniq_ips=""
 	uniq_ips=$(printf '%s\n' "${parsed_cache}" | awk -F "$(printf '\037')" '
 		$1 == "ROW" && $4 != "" {
 			res = $4
@@ -199,100 +200,7 @@ emit_view_json() {
 			}
 		}
 	')
-	if [ -n "${uniq_ips}" ]; then
-		ipset_names=$(ipset list -n 2>/dev/null || true)
-		printf '%s\n' "${ipset_names}" | grep -qx 'chnroute' && has_ipset_v4=1
-		printf '%s\n' "${ipset_names}" | grep -qx 'chnroute6' && has_ipset_v6=1
-		local lan_tsv="" ipset_cmds="" ipset_tsv="" fallback_v4_ips="" fallback_v4_tsv=""
-		lan_tsv=$(printf '%s\n' "${uniq_ips}" | awk '
-			function is_lan_v4(ip, a) {
-				if (split(ip, a, ".") != 4) return 0
-				if (a[1] == 10 || a[1] == 127 || a[1] == 0) return 1
-				if (a[1] == 192 && a[2] == 168) return 1
-				if (a[1] == 169 && a[2] == 254) return 1
-				if (a[1] == 172 && a[2] >= 16 && a[2] <= 31) return 1
-				if (a[1] == 100 && a[2] >= 64 && a[2] <= 127) return 1
-				return 0
-			}
-			function is_lan_v6(ip, l) {
-				l = tolower(ip)
-				if (l == "::1" || l == "::") return 1
-				if (l ~ /^f[cd][0-9a-f]{2}:/ || l ~ /^fe[89ab][0-9a-f]:/) return 1
-				return 0
-			}
-			{
-				if (index($0, ":") > 0) {
-					if (is_lan_v6($0)) printf "%s\037lan\n", $0
-					else printf "PUB6\037%s\n", $0
-				} else {
-					if (is_lan_v4($0)) printf "%s\037lan\n", $0
-					else printf "PUB4\037%s\n", $0
-				}
-			}
-		')
-		if [ "${has_ipset_v4}" = "1" ] || [ "${has_ipset_v6}" = "1" ]; then
-			ipset_cmds=$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" -v v4="${has_ipset_v4}" -v v6="${has_ipset_v6}" '
-				$1 == "PUB4" && v4 == 1 { print "test chnroute " $2 }
-				$1 == "PUB6" && v6 == 1 { print "test chnroute6 " $2 }
-			')
-			if [ -n "${ipset_cmds}" ]; then
-				ipset_tsv=$(printf '%s\n' "${ipset_cmds}" | ipset - -exist 2>&1 | awk '
-					{
-						line = $0
-						gsub(/(ipset> )+/, "", line)
-						sub(/^Warning: /, "", line)
-						if (line ~ / is in set chnroute6?\./) {
-							split(line, a, " ")
-							if (a[1] != "") printf "%s\037cn\n", a[1]
-						} else if (line ~ / is NOT in set chnroute6?\./) {
-							split(line, a, " ")
-							if (a[1] != "") printf "%s\037overseas\n", a[1]
-						}
-					}
-				')
-			fi
-		fi
-		if [ "${has_ipset_v4}" = "0" ] && [ -s /tmp/chnroute.txt ]; then
-			fallback_v4_ips=$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" '$1 == "PUB4" { print $2 }')
-			if [ -n "${fallback_v4_ips}" ]; then
-				fallback_v4_tsv=$(printf '%s\n' "${fallback_v4_ips}" | awk '
-					function ip2n(ip, a) {
-						if (split(ip, a, ".") != 4) return -1
-						return (((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4])
-					}
-					BEGIN {
-						p = 1
-						for (i = 0; i <= 32; i++) { pow2[i] = p; p *= 2 }
-						while ((getline line < "/tmp/chnroute.txt") > 0) {
-							if (split(line, c, "/") != 2) continue
-							pl = c[2] + 0
-							if (pl < 1 || pl > 32) continue
-							n = ip2n(c[1])
-							if (n < 0) continue
-							cidr[pl ":" int(n / pow2[32 - pl])] = 1
-							lens[pl] = 1
-						}
-						close("/tmp/chnroute.txt")
-					}
-					{
-						n = ip2n($0)
-						if (n < 0) next
-						hit = 0
-						for (pl in lens) {
-							if ((pl ":" int(n / pow2[32 - pl])) in cidr) { hit = 1; break }
-						}
-						printf "%s\037%s\n", $0, (hit ? "cn" : "overseas")
-					}
-				')
-			fi
-		fi
-		ip_geo_json=$(printf '%s\n%s\n%s\n' \
-			"$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" '$1 != "PUB4" && $1 != "PUB6" && NF == 2 { print }')" \
-			"${ipset_tsv}" \
-			"${fallback_v4_tsv}" | "${jq_bin}" -Rsc '
-			split("\n") | map(select(length > 0) | split("\u001f")) | map(select(length == 2) | {key: .[0], value: .[1]}) | from_entries
-		' 2>/dev/null || echo "{}")
-	fi
+	ip_geo_json=$(fss_dns_cache_build_ip_geo_json "${uniq_ips}" "${jq_bin}")
 
 	local dns_plan="$(dbus get ss_basic_dns_plan)"
 	[ -n "${dns_plan}" ] || dns_plan="1"

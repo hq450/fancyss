@@ -1232,6 +1232,8 @@ fn printUsage() void {
             "  stop            Gracefully stop process(es) by binary name\n" ++
             "  cleanup-ports   Clean up managed fancyss listeners on port(s)\n" ++
             "  avail-ports     Allocate free random port(s)\n" ++
+            "  stats           Collect PIDs, VmRSS (kB), and uptime for binary name(s)\n" ++
+            "  wait-socket     Wait until a Unix socket path exists\n" ++
             "  -V, --version   Show version\n",
     );
 }
@@ -1266,8 +1268,188 @@ pub fn main() u8 {
     if (mem.eql(u8, sub, "stop")) return cmdStop(rest);
     if (mem.eql(u8, sub, "cleanup-ports")) return cmdCleanupPorts(rest);
     if (mem.eql(u8, sub, "avail-ports")) return cmdAvailPorts(rest);
+    if (mem.eql(u8, sub, "stats")) return cmdStats(rest);
+    if (mem.eql(u8, sub, "wait-socket")) return cmdWaitSocket(rest);
     printUsage();
     return 1;
+}
+
+fn readSystemUptimeSec() u64 {
+    var buf: [128]u8 = undefined;
+    const raw = readFileSmallZ("/proc/uptime", &buf) orelse return 0;
+    var it = mem.tokenizeAny(u8, raw, " \t\r\n");
+    const first = it.next() orelse return 0;
+    const dot = mem.indexOfScalar(u8, first, '.') orelse first.len;
+    return parseUint(u64, first[0..dot]) orelse 0;
+}
+
+fn parseVmRssKb(status_data: []const u8) u64 {
+    var line_it = mem.splitScalar(u8, status_data, '\n');
+    while (line_it.next()) |line| {
+        if (mem.startsWith(u8, line, "VmRSS:")) {
+            var tok = mem.tokenizeAny(u8, line[6..], " \t\r");
+            const num = tok.next() orelse return 0;
+            return parseUint(u64, num) orelse 0;
+        }
+    }
+    return 0;
+}
+
+fn parseStatStartTimeTicks(stat_data: []const u8) ?u64 {
+    // Field 2 is "(comm)" which may contain spaces/parens; locate the last ')'.
+    const rparen = mem.lastIndexOfScalar(u8, stat_data, ')') orelse return null;
+    if (rparen + 1 >= stat_data.len) return null;
+    var tok = mem.tokenizeAny(u8, stat_data[rparen + 1 ..], " \t\r\n");
+    // Field 3 is token 0; field 22 (starttime) is token 19.
+    var idx: usize = 0;
+    while (tok.next()) |field| : (idx += 1) {
+        if (idx == 19) return parseUint(u64, field);
+    }
+    return null;
+}
+
+fn readProcRssKb(pid: i32) u64 {
+    var path_buf: [64]u8 = undefined;
+    var buf: [4096]u8 = undefined;
+    const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/status", .{pid}) catch return 0;
+    const raw = readFileSmallZ(path_z.ptr, &buf) orelse return 0;
+    return parseVmRssKb(raw);
+}
+
+fn readProcUptimeSec(pid: i32, sys_uptime: u64) u64 {
+    var path_buf: [64]u8 = undefined;
+    var buf: [1024]u8 = undefined;
+    const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/stat", .{pid}) catch return 0;
+    const raw = readFileSmallZ(path_z.ptr, &buf) orelse return 0;
+    const ticks = parseStatStartTimeTicks(raw) orelse return 0;
+    const start_sec = ticks / 100;
+    return if (sys_uptime >= start_sec) sys_uptime - start_sec else 0;
+}
+
+fn cmdStats(args: []const []const u8) u8 {
+    var bins: BinList = .{};
+    for (args) |arg| {
+        var it = mem.tokenizeAny(u8, arg, ", ");
+        while (it.next()) |name| bins.add(name);
+    }
+    if (bins.len == 0) return 1;
+
+    const Agg = struct {
+        pids: [32]i32 = undefined,
+        pid_len: usize = 0,
+        rss_kb: u64 = 0,
+        max_uptime: u64 = 0,
+    };
+    var aggs: [MAX_BINS]Agg = [_]Agg{.{}} ** MAX_BINS;
+    const sys_uptime = readSystemUptimeSec();
+
+    const dir_fd = openDirZ("/proc") orelse return 1;
+    defer _ = linux.close(dir_fd);
+
+    var dent_buf: [4096]u8 align(@alignOf(linux.dirent64)) = undefined;
+    var comm_buf: [64]u8 = undefined;
+    var cmd_buf: [512]u8 = undefined;
+
+    while (true) {
+        const rc = linux.getdents64(dir_fd, &dent_buf, dent_buf.len);
+        const signed: isize = @bitCast(rc);
+        if (signed <= 0) break;
+        const nread: usize = @intCast(rc);
+        var pos: usize = 0;
+        while (pos < nread) {
+            const d: *const linux.dirent64 = @ptrCast(@alignCast(&dent_buf[pos]));
+            pos += d.reclen;
+            const dname = mem.sliceTo(@as([*:0]const u8, @ptrCast(&d.name)), 0);
+            const pid_u = parseUint(u32, dname) orelse continue;
+            const pid: i32 = @intCast(pid_u);
+            if (pid <= 0) continue;
+
+            const comm = readProcComm(pid, &comm_buf) orelse continue;
+            var match_idx: ?usize = null;
+            for (bins.items[0..bins.len], 0..) |b, bi| {
+                if (mem.eql(u8, comm, b)) {
+                    match_idx = bi;
+                    break;
+                }
+            }
+            if (match_idx == null) {
+                if (readProcCmdline(pid, &cmd_buf)) |cmd| {
+                    const nul = mem.indexOfScalar(u8, cmd, 0) orelse cmd.len;
+                    const argv0 = cmd[0..nul];
+                    const slash = mem.lastIndexOfScalar(u8, argv0, '/');
+                    const base = if (slash) |s| argv0[s + 1 ..] else argv0;
+                    for (bins.items[0..bins.len], 0..) |b, bi| {
+                        if (mem.eql(u8, base, b)) {
+                            match_idx = bi;
+                            break;
+                        }
+                    }
+                }
+            }
+            const bi = match_idx orelse continue;
+            var agg = &aggs[bi];
+            if (agg.pid_len < agg.pids.len) {
+                agg.pids[agg.pid_len] = pid;
+                agg.pid_len += 1;
+            }
+            agg.rss_kb += readProcRssKb(pid);
+            const up = readProcUptimeSec(pid, sys_uptime);
+            if (up > agg.max_uptime) agg.max_uptime = up;
+        }
+    }
+
+    var out_buf: [512]u8 = undefined;
+    for (bins.items[0..bins.len], 0..) |b, bi| {
+        const agg = &aggs[bi];
+        if (agg.pid_len == 0) continue;
+        var pos: usize = 0;
+        const head = std.fmt.bufPrint(out_buf[pos..], "{s}\t", .{b}) catch continue;
+        pos += head.len;
+        for (agg.pids[0..agg.pid_len], 0..) |p, pi| {
+            const pstr = std.fmt.bufPrint(out_buf[pos..], "{s}{d}", .{ if (pi > 0) " " else "", p }) catch break;
+            pos += pstr.len;
+        }
+        const tail = std.fmt.bufPrint(out_buf[pos..], "\t{d}\t{d}\n", .{ agg.rss_kb, agg.max_uptime }) catch continue;
+        pos += tail.len;
+        writeAllFd(1, out_buf[0..pos]);
+    }
+    return 0;
+}
+
+fn cmdWaitSocket(args: []const []const u8) u8 {
+    var sock_path: []const u8 = "";
+    var timeout_ms: u64 = 2000;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--timeout-ms") and i + 1 < args.len) {
+            i += 1;
+            timeout_ms = parseUint(u64, args[i]) orelse 2000;
+        } else if (sock_path.len == 0 and args[i].len > 0 and args[i][0] != '-') {
+            sock_path = args[i];
+        }
+    }
+    if (sock_path.len == 0 or sock_path.len >= 256) return 1;
+    var path_buf: [256]u8 = undefined;
+    @memcpy(path_buf[0..sock_path.len], sock_path);
+    path_buf[sock_path.len] = 0;
+    const path_z: [*:0]const u8 = path_buf[0..sock_path.len :0];
+
+    const start = nowMs();
+    var step: u64 = 10;
+    while (true) {
+        if (statPathZ(path_z)) |st| {
+            if ((st.mode & linux.S.IFMT) == linux.S.IFSOCK) return 0;
+        }
+        const elapsed = nowMs() - start;
+        if (elapsed >= timeout_ms) return 1;
+        const remain = timeout_ms - elapsed;
+        sleepMs(if (step < remain) step else remain);
+        if (step == 10) {
+            step = 25;
+        } else if (step == 25) {
+            step = 50;
+        }
+    }
 }
 
 test "parseProcNetTable tcp/udp and local4 wildcard precedence" {
@@ -1319,4 +1501,15 @@ test "parsePorts and markUsedPortLine" {
     markUsedPortLine("  0: 00000000:1EE9 00000000:0000 0A 00:00 00:00 00 0 0 100", &used);
     const bit = (@as(u8, 1) << @as(u3, @truncate(@as(u16, 7913))));
     try std.testing.expect((used[7913 >> 3] & bit) != 0);
+}
+
+test "parseVmRssKb and parseStatStartTimeTicks" {
+    const sample_status =
+        "Name:\txray\n" ++
+        "VmSize:\t  123456 kB\n" ++
+        "VmRSS:\t   51252 kB\n";
+    try std.testing.expectEqual(@as(u64, 51252), parseVmRssKb(sample_status));
+
+    const sample_stat = "7731 (xray (1)) S 1 7731 7731 0 -1 4194304 100 0 0 0 10 20 0 0 20 0 8 0 1234500 999 888";
+    try std.testing.expectEqual(@as(?u64, 1234500), parseStatStartTimeTicks(sample_stat));
 }
