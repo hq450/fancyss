@@ -3,6 +3,7 @@ fancyss Changelog
 3.6.10（20261218）
 
   问题修复与稳定性优化
+   - add	新增机场专属 DNS 多来源同域名冲突检测与界面提示：当同一节点域名同时出现在不同专属 DNS 上游或普通直连分桶中时，启动与 DNS 重载日志输出明确的冲突域名与来源列表，并在「DNS 设置」页面顶部展示非阻断提示横幅（冲突消除或停用专属 DNS 后自动清除，不改变既有解析规则）。
    - fix	恢复并补强 `scripts/tests/` 全部 10 个因 3.6.9 模块拆分与工具化而失效的回归测试（`acl-read-writes.sh`、`airport-dns-refresh.sh`、`backup-tar.sh`、`chinadns-hosts.sh`、`lan-dns-hijack.sh`、`local-clash-import.sh`、`log-timestamps.sh`、`mount-space.sh`、`subscription-accounts.sh`、`xdrive-subscription.sh`）及 `partial-apply.sh` 未设置变量告警：新增共享本地 `mock_skipd.py` 适配真实 `node-tool` / `sub-tool`，保留并加强预检不污染旧文件与失败回滚断言；同步加固 `ss_base_dns.sh`（`fss_dns_is_ip_literal` 直接调用 `fss_valid_ip46` 解除对 `ss_base.sh` 隐式依赖）、`ss_base.sh`（`get_acl_match_mode` / `get_acl_rule_label` 兼容 `set -u`）与 `ss_dns_smartdns.sh`（`smartdns_append_server_line` 第 8/9 参数默认空值），全套 48 项主机回归测试与 54 份 Shell BusyBox 语法检查 100% 通过。
    - fix	修复可复现打包校验器（`scripts/tests/repro-packages.py`）与旧内核冒烟测试（`scripts/tests/arm26-smoke.sh` / `arm26-init.c`）落后于实际发行产物的问题：新增共享清单 `scripts/release_manifest.json` 由 `build.sh`、发布核验与旧内核测试共同读取，移除老 ARM 排除 `xapi-tool` 的过期逻辑、补齐 `timeout-zig` / `dnsclient` / `proc-tool` 与全部 13 个 Zig 工具校验及包内 `.size_manifest` 逐行完整性核验，并在 `build.sh` 新增本机版本字符串自检（同步纠正 `node-tool v0.1.50` 与 `sub-tool v0.1.48` 内置 `app_version` 常量）。
    - fix	修复运行时配置异常节点（`fss_data_cfg_err_map`）提示「点击单测可复验」但实际单节点测速入口仍被前端 `test_latency_single` 与后端 `single_test_node` 拦截的问题：保持静态废弃配置（`isStatic` / `wt_retired_form`）的单测拦截与批量测速对运行时异常的自动跳过，放行运行时异常节点执行单测复验（复验通过即自动清除异常标记并刷新徽章）。

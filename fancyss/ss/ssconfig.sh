@@ -1859,6 +1859,7 @@ start_dns_x(){
 		fi
 	fi
 	[ -n "${special_dns_hint}" ] && echo_date "${special_dns_hint}"
+	fss_report_airport_dns_domain_conflicts || true
 	if ! proxy_core_supports_udp;then
 		local trust_udp_fallback=""
 		local n=""
@@ -2099,6 +2100,7 @@ reload_dns_runtime() {
 	_rdns_nd_bak="${_rdns_live_dir}/.fss_rdns_ndbak.$$"
 	fss_snapshot_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" >/dev/null 2>&1 || true
 	fss_airport_dns_override_load >/dev/null 2>&1 || true
+	fss_report_airport_dns_domain_conflicts || true
 	ensure_runtime_base_rules || {
 		fss_publish_node_direct_runtime "${_rdns_nd_bak}" "${_rdns_live_dir}" "" >/dev/null 2>&1 || true
 		rm -rf "${_rdns_nd_bak}"

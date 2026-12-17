@@ -617,6 +617,136 @@ fss_airport_dns_override_reset() {
 	fss_clear_airport_special_runtime_files
 }
 
+fss_detect_airport_dns_domain_conflicts() {
+	local targets_file="$(fss_airport_special_runtime_targets_file)"
+	local direct_file="${FSS_NODE_DIRECT_RUNTIME_FILE}"
+	local sep="$(printf '\037')"
+	local manifest_file=""
+	local target_id="" aid="" albl="" aplan="" dom_file="" urls_file="" up_sig="" label=""
+
+	[ "${AIRPORT_DNS_ACTIVE}" = "1" ] || return 0
+	[ -s "${targets_file}" ] || return 0
+
+	manifest_file="$(fss_airport_runtime_dir)/.fss_ap_conflict_manifest.$$"
+	: > "${manifest_file}" || return 0
+
+	while IFS="${sep}" read -r target_id aid albl aplan dom_file urls_file
+	do
+		[ -n "${target_id}" ] && [ -s "${dom_file}" ] && [ -s "${urls_file}" ] || continue
+		up_sig="$(sort -u "${urls_file}" 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
+		[ -n "${up_sig}" ] || continue
+		label="${albl:-${aid}}"
+		[ "${target_id}" != "${aid}" ] && label="${label}(${target_id})"
+		printf '%s\t%s\t%s\n' "${label}" "${up_sig}" "${dom_file}" >> "${manifest_file}"
+	done < "${targets_file}"
+
+	if [ -s "${direct_file}" ]; then
+		printf '%s\t%s\t%s\n' "普通直连" "__direct__" "${direct_file}" >> "${manifest_file}"
+	fi
+
+	if [ "$(wc -l < "${manifest_file}" 2>/dev/null | tr -d ' ')" -lt 2 ]; then
+		rm -f "${manifest_file}"
+		return 0
+	fi
+
+	awk -F '\t' '
+		{
+			label = $1
+			sig = $2
+			fpath = $3
+			while ((getline raw < fpath) > 0) {
+				gsub(/\r/, "", raw)
+				gsub(/^[[:space:]]+|[[:space:]]+$/, "", raw)
+				if (raw == "") continue
+				dom = tolower(raw)
+				sk = dom "\037" sig
+				if (!(sk in dom_sig_seen)) {
+					dom_sig_seen[sk] = 1
+					dom_sig_cnt[dom]++
+				}
+				lk = dom "\037" label
+				if (!(lk in dom_lbl_seen)) {
+					dom_lbl_seen[lk] = 1
+					if (dom_lbls[dom] == "") dom_lbls[dom] = label
+					else dom_lbls[dom] = dom_lbls[dom] "\037" label
+				}
+			}
+			close(fpath)
+		}
+		END {
+			for (d in dom_sig_cnt) {
+				if (dom_sig_cnt[d] >= 2) {
+					print d "\t" dom_lbls[d]
+				}
+			}
+		}
+	' "${manifest_file}" 2>/dev/null | sort
+	rm -f "${manifest_file}"
+}
+
+fss_report_airport_dns_domain_conflicts() {
+	local tmp_c="$(fss_airport_runtime_dir)/.fss_ap_conflicts.$$"
+	local total=0 preview="" json_payload="" b64_payload="" prev=""
+
+	fss_detect_airport_dns_domain_conflicts > "${tmp_c}" 2>/dev/null || : > "${tmp_c}"
+	if [ ! -s "${tmp_c}" ]; then
+		rm -f "${tmp_c}"
+		prev="$(dbus get fss_data_airport_dns_conflicts 2>/dev/null || true)"
+		[ -n "${prev}" ] && dbus remove fss_data_airport_dns_conflicts >/dev/null 2>&1 || true
+		return 0
+	fi
+
+	total="$(wc -l < "${tmp_c}" 2>/dev/null | tr -d ' ')"
+	preview="$(awk -F '\t' '
+		NR <= 5 {
+			srcs = $2
+			gsub(/\037/, " / ", srcs)
+			item = $1 "（" srcs "）"
+			if (out == "") out = item
+			else out = out "；" item
+		}
+		END { print out }
+	' "${tmp_c}")"
+	if [ "${total}" -gt 5 ]; then
+		echo_date "⚠️ 检测到 ${total} 个节点域名同时归属多个不同 DNS 上游来源（同一解析器无法按节点来源区分同名域名，可能命中非预期上游）：${preview} 等共 ${total} 个。"
+	else
+		echo_date "⚠️ 检测到 ${total} 个节点域名同时归属多个不同 DNS 上游来源（同一解析器无法按节点来源区分同名域名，可能命中非预期上游）：${preview}。"
+	fi
+
+	json_payload="$(awk -F '\t' -v total="${total}" '
+		function jesc(s) {
+			gsub(/\\/, "\\\\", s)
+			gsub(/"/, "\\\"", s)
+			gsub(/\r/, "", s)
+			gsub(/\t/, "\\t", s)
+			return s
+		}
+		BEGIN { printf "{\"count\":%d,\"items\":[", total + 0; emitted = 0 }
+		NR <= 20 {
+			if (emitted > 0) printf ","
+			printf "{\"domain\":\"%s\",\"sources\":[", jesc($1)
+			n = split($2, arr, "\037")
+			for (i = 1; i <= n; i++) {
+				if (i > 1) printf ","
+				printf "\"%s\"", jesc(arr[i])
+			}
+			printf "]}"
+			emitted++
+		}
+		END { printf "]}" }
+	' "${tmp_c}")"
+	rm -f "${tmp_c}"
+
+	if [ -n "${json_payload}" ]; then
+		b64_payload="$(printf '%s' "${json_payload}" | base64 | tr -d '\r\n')"
+		prev="$(dbus get fss_data_airport_dns_conflicts 2>/dev/null || true)"
+		if [ "${prev}" != "${b64_payload}" ]; then
+			dbus set fss_data_airport_dns_conflicts="${b64_payload}" >/dev/null 2>&1 || true
+		fi
+	fi
+	return 0
+}
+
 fss_airport_dns_runtime_sig() {
 	local schema="" catalog_ts="0" conf_sig="" aid="" cp=""
 	schema="$(fss_detect_storage_schema 2>/dev/null || echo 1)"

@@ -1363,6 +1363,7 @@ fss_clear_v2_nodes() {
 	dbus remove "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY_LEGACY}"
 	dbus remove "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY_LEGACY}"
 	fss_clear_reference_notice
+	dbus remove fss_data_airport_dns_conflicts >/dev/null 2>&1 || true
 	dbus remove fss_node_next_id
 	dbus remove fss_data_schema
 	fss_set_storage_schema_cache 1

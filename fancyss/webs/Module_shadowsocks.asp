@@ -2389,7 +2389,13 @@ function get_fss_data(cb) {
 			if (!Object.prototype.hasOwnProperty.call(result, "fss_data_cfg_err_map") || !result["fss_data_cfg_err_map"]) {
 				delete db_fss["fss_data_cfg_err_map"];
 			}
+			if (!Object.prototype.hasOwnProperty.call(result, "fss_data_airport_dns_conflicts") || !result["fss_data_airport_dns_conflicts"]) {
+				delete db_fss["fss_data_airport_dns_conflicts"];
+			}
 			_cfgErrMapCacheRaw = null;
+			if (typeof render_airport_dns_conflict_notice === "function") {
+				render_airport_dns_conflict_notice();
+			}
 			if (typeof cb === "function") {
 				cb(db_fss);
 			}
@@ -15132,6 +15138,9 @@ function update_visibility() {
 		$(".smrt").hide();
 	}
 	sync_chinadns_ipv6_drop_proxy_ui();
+	if (typeof render_airport_dns_conflict_notice === "function") {
+		render_airport_dns_conflict_notice();
+	}
 	showhide("ss_dnsmasq_cus", E("ss_basic_dns_serverx").checked == false);
 }
 
@@ -19565,6 +19574,47 @@ function get_node_cfg_err_info(nodeId, c) {
 		xver: String(entry.xver || curXver || ""),
 		tip: tip
 	};
+}
+function get_airport_dns_conflicts_payload() {
+	var raw = (typeof db_fss !== "undefined" && db_fss && db_fss["fss_data_airport_dns_conflicts"]) ? String(db_fss["fss_data_airport_dns_conflicts"]) : "";
+	if (!raw) return null;
+	try {
+		var txt = (typeof Base64 !== "undefined" && Base64 && typeof Base64.decode === "function") ? Base64.decode(raw) : "";
+		if (!txt) return null;
+		var obj = JSON.parse(txt);
+		if (!obj || typeof obj !== "object" || !obj.count || !Array.isArray(obj.items) || !obj.items.length) return null;
+		return obj;
+	} catch (e) {
+		return null;
+	}
+}
+function build_airport_dns_conflict_notice_html(payload) {
+	if (!payload || !payload.count || !Array.isArray(payload.items) || !payload.items.length) return "";
+	var total = parseInt(payload.count, 10) || payload.items.length;
+	var shown = payload.items.slice(0, 6);
+	var lines = [];
+	for (var i = 0; i < shown.length; i++) {
+		var item = shown[i];
+		if (!item || !item.domain) continue;
+		var srcs = Array.isArray(item.sources) ? item.sources.join(" / ") : "";
+		lines.push(item.domain + (srcs ? ("（" + srcs + "）") : ""));
+	}
+	if (!lines.length) return "";
+	var detail = lines.join("；") + (total > shown.length ? (" 等共 " + total + " 个") : "");
+	return '<span class="cfg-err-title">⚠️ 检测到 ' + htmlEscape(String(total)) + ' 个节点域名同时归属多个不同 DNS 上游来源：</span>'
+		+ '同一 DNS 解析器无法按节点来源区分同名域名，解析时可能命中非预期上游（当前保持既有配置，仅作提示）。'
+		+ '<span class="cfg-err-raw">冲突域名：' + htmlEscape(detail) + '</span>';
+}
+function render_airport_dns_conflict_notice() {
+	var $box = $("#airport_dns_conflict_notice");
+	if (!$box.length) return;
+	var payload = get_airport_dns_conflicts_payload();
+	var html = build_airport_dns_conflict_notice_html(payload);
+	if (!html) {
+		$box.hide().empty();
+		return;
+	}
+	$box.html(html).show();
 }
 function render_cfg_err_latency_html(info) {
 	var tip = (info && info.tip) ? info.tip : "当前节点配置不被新版 Xray-core 支持（非插件故障），批量测速已跳过；请编辑节点升级配置";
@@ -25423,6 +25473,7 @@ function toggleKeyMask(o, show){
 												</table>
 											</div>
 											<div id="tablet_3" style="display: none;">
+												<div id="airport_dns_conflict_notice" class="node-editor-cfg-err-notice" style="margin:0 0 8px;"></div>
 												<div id="ss_dns_table"></div>
 												<table id="table_dns" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable">
 													<script type="text/javascript">
