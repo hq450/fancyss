@@ -2932,30 +2932,51 @@ install_now(){
 
 	# dbus value
 	echo_date "设置插件安装参数..."
-	local _dbus_prefix=""
-	[ "${FSS_NODE_TOOL_CLEAN_ENV:-0}" = "1" ] && _dbus_prefix="env -i PATH=/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	${_dbus_prefix} dbus set ss_basic_version_local="${PLVER}" || env -i PATH="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin" dbus set ss_basic_version_local="${PLVER}"
-	${_dbus_prefix} dbus set softcenter_module_${module}_version="${PLVER}"
-	${_dbus_prefix} dbus set softcenter_module_${module}_install="4"
-	${_dbus_prefix} dbus set softcenter_module_${module}_name="${module}"
-	${_dbus_prefix} dbus set softcenter_module_${module}_title="${TITLE_NEW}"
-	${_dbus_prefix} dbus set softcenter_module_${module}_description="${DESCR}"
-	
-	# finish
-	echo_date "${TITLE_NEW}插件安装安装成功！"
+	local _dbus_prefix="" _clean_path="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	[ "${FSS_NODE_TOOL_CLEAN_ENV:-0}" = "1" ] && _dbus_prefix="env -i PATH=${_clean_path}"
+	_install_dbus_set() {
+		${_dbus_prefix} dbus set "$1=$2" >/dev/null 2>&1 || env -i PATH="${_clean_path}" dbus set "$1=$2" >/dev/null 2>&1
+	}
+	_install_dbus_set "ss_basic_version_local" "${PLVER}" || true
+	_install_dbus_set "softcenter_module_${module}_version" "${PLVER}" || true
+	_install_dbus_set "softcenter_module_${module}_install" "4" || true
+	_install_dbus_set "softcenter_module_${module}_name" "${module}" || true
+	_install_dbus_set "softcenter_module_${module}_title" "${TITLE_NEW}" || true
+	_install_dbus_set "softcenter_module_${module}_description" "${DESCR}" || true
 
-	# restart
-	if [ "${ENABLE}" == "1" -a -f "/koolshare/ss/ssconfig.sh" ];then
-		echo_date 重启科学上网插件！
-		sh /koolshare/ss/ssconfig.sh restart
-		restart_status_runtime_async
+	local _reg_local="" _reg_sc=""
+	_reg_local="$(${_dbus_prefix} dbus get ss_basic_version_local 2>/dev/null || env -i PATH="${_clean_path}" dbus get ss_basic_version_local 2>/dev/null || true)"
+	_reg_sc="$(${_dbus_prefix} dbus get "softcenter_module_${module}_version" 2>/dev/null || env -i PATH="${_clean_path}" dbus get "softcenter_module_${module}_version" 2>/dev/null || true)"
+	if [ "${_reg_local}" != "${PLVER}" ] || [ "${_reg_sc}" != "${PLVER}" ]; then
 		handle_websocketd_after_install
-	else
-		handle_websocketd_after_install
+		echo_date "❌ 插件文件已更新至 ${PLVER}，但 DBus/软件中心版本登记校验失败（local=${_reg_local:-空}，softcenter=${_reg_sc:-空}）！"
+		echo_date "请检查 skipd/DBus 状态并查看 /tmp/upload/ss_log.txt 后重新执行安装。"
+		exit_install 1
 	fi
 
-	echo_date "更新完毕，请等待网页自动刷新！"
-	exit_install
+	# finish
+	echo_date "${TITLE_NEW}插件文件安装与版本登记成功（${PLVER}）！"
+
+	# restart
+	if [ "${ENABLE}" = "1" ] && [ -f "/koolshare/ss/ssconfig.sh" ];then
+		echo_date "重启科学上网插件..."
+		if sh /koolshare/ss/ssconfig.sh restart; then
+			restart_status_runtime_async
+			handle_websocketd_after_install
+			echo_date "更新完毕，请等待网页自动刷新！"
+			exit_install
+		else
+			local _restart_rc=$?
+			handle_websocketd_after_install
+			echo_date "⚠️ 插件文件与版本已更新至 ${PLVER}，但服务恢复启动失败（rc=${_restart_rc}）！"
+			echo_date "请查看 /tmp/upload/ss_log.txt 定位原因，并在插件页面手动点击【保存&应用】恢复运行。"
+			exit_install 1
+		fi
+	else
+		handle_websocketd_after_install
+		echo_date "更新完毕（插件原为关闭状态，保持停用），请等待网页自动刷新！"
+		exit_install
+	fi
 }
 
 install(){
