@@ -2753,6 +2753,7 @@ install_now(){
 	[ -z "${ss_basic_nofdnscheck}" ] && dbus set ss_basic_nofdnscheck=1
 	[ -n "${ss_basic_noruncheck}" ] && dbus remove ss_basic_noruncheck >/dev/null 2>&1
 	[ -n "${ss_basic_tfo}" ] && dbus remove ss_basic_tfo >/dev/null 2>&1
+	[ -n "${ss_basic_shunt_hot_reload}" ] && dbus remove ss_basic_shunt_hot_reload >/dev/null 2>&1
 	[ -z "${ss_basic_qrcode}" ] && dbus set ss_basic_qrcode=1
 	[ -z "${ss_basic_node_cards}" ] && dbus set ss_basic_node_cards=1
 

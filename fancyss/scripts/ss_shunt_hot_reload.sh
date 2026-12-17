@@ -12,7 +12,7 @@ HOT_STATE_DIR=/var/run/fancyss-shunt-hot
 XRAY_BIN=/koolshare/bin/xray
 XRAY_CONFIG=/koolshare/ss/xray.json
 HOT_LOCK_FILE=/var/lock/fss_shunt_hot_reload.lock
-HOT_FIELDS="fss_node_current fss_node_current_identity ssconf_basic_node ss_basic_shunt_rules ss_basic_shunt_custom_presets ss_basic_shunt_default_node ss_basic_shunt_default_node_identity ss_basic_shunt_ingress_mode ss_basic_shunt_rule_ts"
+HOT_FIELDS="ss_basic_mode fss_node_current fss_node_current_identity ssconf_basic_node ss_basic_shunt_rules ss_basic_shunt_custom_presets ss_basic_shunt_default_node ss_basic_shunt_default_node_identity ss_basic_shunt_ingress_mode ss_basic_shunt_rule_ts"
 HOT_WORK="$HOT_STATE_DIR/pending"
 
 hot_log() {
@@ -23,18 +23,64 @@ hot_ensure_state_dir() {
 	mkdir -p "${HOT_STATE_DIR}" >/dev/null 2>&1 || return 1
 }
 
-hot_require_ready() {
-	fss_shunt_mode_selected || {
-		hot_log "当前不是 xray 分流模式，跳过。"
+hot_mode_is_shunt() {
+	[ "${ss_basic_mode}" = "7" ]
+}
+
+hot_resolve_single_xray_node_id() {
+	local id="" ntype="" _meta="" _json=""
+	if type fss_resolve_current_node_id >/dev/null 2>&1; then
+		fss_resolve_current_node_id >/dev/null 2>&1 || true
+		id="${FSS_CURRENT_NODE_ID_RESULT:-}"
+	fi
+	[ -n "$id" ] || id="${ssconf_basic_node:-}"
+	case "$id" in ''|*[!0-9]*) return 1 ;; esac
+	if [ "$(fss_detect_storage_schema)" = "2" ]; then
+		_json="$(fss_v2_get_node_json_by_id "$id" 2>/dev/null)" || return 1
+		ntype="$(printf '%s' "$_json" | sed -n 's/.*"type"[[:space:]]*:[[:space:]]*"\{0,1\}\([0-9][0-9]*\)"\{0,1\}.*/\1/p' | sed -n '1p')"
+	else
+		ntype="$(fss_get_node_field_plain "$id" type)"
+	fi
+	case "$ntype" in
+	0)
+		printf '%s\n' "$id"
+		return 0
+		;;
+	3|4|5|8)
+		fss_shunt_node_has_static_cfg_err "$id" "$ntype" && return 1
+		printf '%s\n' "$id"
+		return 0
+		;;
+	10)
+		fss_chain_resolve_pair "$id" 2>/dev/null &&
+			fss_chain_validate_pair "${FSS_CHAIN_RESOLVED_RELAY_ID}" "${FSS_CHAIN_RESOLVED_LANDING_ID}" 0 >/dev/null 2>&1 || return 1
+		printf '%s\n' "$id"
+		return 0
+		;;
+	*)
 		return 1
-	}
+		;;
+	esac
+}
+
+hot_require_ready() {
+	if ! hot_mode_is_shunt; then
+		hot_resolve_single_xray_node_id >/dev/null 2>&1 || {
+			hot_log "当前节点不使用 Xray 客户端或配置异常，跳过热重载。"
+			return 2
+		}
+	fi
 	[ -x "${XAPI_TOOL_BIN}" ] || {
 		hot_log "缺少 xapi-tool，无法执行热重载。"
-		return 1
+		return 2
 	}
 	pidof xray >/dev/null 2>&1 || {
 		hot_log "Xray 未运行，无法执行热重载。"
-		return 1
+		return 2
+	}
+	hot_core_id >/dev/null 2>&1 || {
+		hot_log "当前 Xray 未监听本地 API 端口，无法执行热重载。"
+		return 2
 	}
 	return 0
 }
@@ -214,6 +260,13 @@ hot_prepare_request() {
 }
 
 hot_render_rules() (
+	if ! hot_mode_is_shunt; then
+		local single_id=""
+		single_id=$(hot_resolve_single_xray_node_id) || {
+			hot_log "目标节点不支持 Xray 热重载或配置异常。"; return 2; }
+		printf '[{"type":"field","ruleTag":"fss_default","network":"tcp,udp","outboundTag":"proxy%s"}]' "${single_id}" >"$HOT_WORK/rules.json" || return 1
+		return 0
+	fi
 	fss_shunt_runtime_paths "$HOT_WORK/next"
 	FSS_SHUNT_RUNTIME_PROXY_FILE="$HOT_WORK/next.domains"
 	FSS_SHUNT_RULES_FILE="$HOT_WORK/next.mirror"
@@ -303,7 +356,11 @@ hot_prepare_outbounds() {
 	local tag id tool stamp current_id current_tag artifact="$HOT_WORK/artifacts" cur_node_ts="" saved_node_ts=""
 	# SOCKS, status probes and the DNS relay always use a proxy, including
 	# when the general fallback is DIRECT. Match the full startup selection.
-	current_id=$(fss_shunt_get_default_node_id) || return 1
+	if hot_mode_is_shunt; then
+		current_id=$(fss_shunt_get_default_node_id) || return 1
+	else
+		current_id=$(hot_resolve_single_xray_node_id) || return 2
+	fi
 	case "$current_id" in ''|*[!0-9]*) return 1 ;; esac
 	current_tag="proxy$current_id"
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
@@ -314,7 +371,9 @@ hot_prepare_outbounds() {
 	awk '{print "proxy"$0}' "$HOT_WORK/wanted.ids" >"$HOT_WORK/wanted.proxy"
 	grep -Ev '^proxy[0-9]+$' "$HOT_WORK/wanted" >"$HOT_WORK/wanted.special" 2>/dev/null || true
 	cat "$HOT_WORK/wanted.proxy" "$HOT_WORK/wanted.special" | awk '!seen[$0]++' >"$HOT_WORK/wanted"
-	fss_shunt_validate_protocol_quotas "$HOT_WORK/wanted.ids" || return 1
+	if hot_mode_is_shunt; then
+		fss_shunt_validate_protocol_quotas "$HOT_WORK/wanted.ids" || return 1
+	fi
 	jq -r '.outbounds[].tag // empty' "$XRAY_CONFIG" >"$HOT_WORK/config.tags" || return 1
 	cur_node_ts=$(fss_get_node_config_ts 2>/dev/null || echo 0)
 	[ -r "$HOT_STATE_DIR/node_ts" ] && saved_node_ts=$(cat "$HOT_STATE_DIR/node_ts" 2>/dev/null || true)
@@ -350,7 +409,7 @@ hot_prepare_outbounds() {
 		while IFS= read -r id; do
 			tag="proxy$id"
 			hot_outbound_unchanged "$id" "$tag" "$artifact" || {
-				hot_log "已加载的 $tag 出站配置已变化，请完整应用。"; return 1; }
+				hot_log "已加载的 $tag 出站配置已变化，自动回退为完整应用。"; return 2; }
 			stamp=$(hot_node_stamp "$id") && sed -i "/^$tag /d" "$HOT_WORK/new.stamps" &&
 				echo "$tag $stamp" >>"$HOT_WORK/new.stamps" || return 1
 		done <"$HOT_WORK/changed"
@@ -386,7 +445,7 @@ hot_add_outbounds() {
 		jq -e --arg t "$tag" '{outbounds:[.outbounds[]|select(.tag==$t)]} | select(.outbounds|length==1)' \
 			"$HOT_WORK/next.json" >"$HOT_WORK/add.json" || return 1
 		dependency=$(jq -r '.outbounds[0] | .proxySettings.tag // .streamSettings.sockopt.dialerProxy // empty' "$HOT_WORK/add.json") || return 1
-		[ -z "$dependency" ] || grep -Fxq "$dependency" "$HOT_WORK/before.tags" || return 1
+		[ -z "$dependency" ] || grep -Fxq "$dependency" "$HOT_WORK/before.tags" || grep -Fxq "$dependency" "$HOT_WORK/added" || return 1
 		if grep -qx 'has_start=1' "$artifact/meta/$id.meta"; then
 			port=$(sed -n 's/^start_port=//p' "$artifact/meta/$id.meta")
 			case "$port" in ''|*[!0-9]*) return 1 ;; esac
@@ -426,7 +485,6 @@ hot_add_outbounds() {
 			hot_log "Xray 未能添加出站 $tag。"
 			return 1
 		fi
-		echo "$tag" >>"$HOT_WORK/before.tags"
 	done <"$HOT_WORK/missing"
 	[ -s "$HOT_WORK/missing" ] || return 0
 	hot_list_outbounds "$HOT_WORK/after.tags" || return 1
@@ -461,9 +519,82 @@ hot_copy() {
 	return "$rc"
 }
 
+hot_ensure_ignlist_ips() {
+	local id="" addr=""
+	[ -s "$HOT_WORK/wanted.ids" ] || return 0
+	while IFS= read -r id; do
+		[ -n "$id" ] || continue
+		addr="$(jq -r --arg t "proxy$id" '
+			first(.outbounds[]? | select(.tag==$t) |
+				(.settings.vnext[0].address // .settings.servers[0].address // .settings.address // empty))
+		' "$HOT_WORK/next.json" 2>/dev/null || true)"
+		[ -n "$addr" ] || continue
+		case "$addr" in 127.*|::1|localhost) continue ;; esac
+		if fss_valid_ip4 "$addr" 2>/dev/null; then
+			ipset -! add ignlist "$addr" >/dev/null 2>&1 || true
+		elif fss_valid_ip46 "$addr" >/dev/null 2>&1; then
+			ipset -! add ignlist6 "$addr" >/dev/null 2>&1 || true
+		fi
+	done <"$HOT_WORK/wanted.ids"
+}
+
+hot_prune_single_mode_old_outbounds() {
+	local tag="" old_id="" want_anytls=0 want_obfs=0 ntype="" obfs_mode="" pid=""
+	[ -s "$HOT_WORK/wanted.ids" ] || return 0
+	while IFS= read -r tag; do
+		case "$tag" in proxy[0-9]*) ;; *) continue ;; esac
+		old_id="${tag#proxy}"
+		grep -Fxq "$old_id" "$HOT_WORK/wanted.ids" 2>/dev/null && continue
+		if [ -n "${XAPI_TOOL_BIN:-}" ]; then
+			run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || true
+		fi
+		sed -i "/^${tag} /d" "$HOT_WORK/new.stamps" 2>/dev/null || true
+		if jq --arg t "$tag" '.outbounds = [.outbounds[] | select(.tag != $t)]' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
+			hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
+		fi
+	done <"$HOT_WORK/before.tags"
+
+	# Determine if any active single-mode node (or chain relay) still needs anytls or obfs-local.
+	while IFS= read -r old_id; do
+		[ -n "$old_id" ] || continue
+		if [ "$(fss_detect_storage_schema)" = "2" ]; then
+			local _nj=""
+			_nj="$(fss_v2_get_node_json_by_id "$old_id" 2>/dev/null || true)"
+			ntype="$(printf '%s' "$_nj" | sed -n 's/.*"type"[[:space:]]*:[[:space:]]*"\{0,1\}\([0-9][0-9]*\)"\{0,1\}.*/\1/p' | sed -n '1p')"
+			obfs_mode="$(printf '%s' "$_nj" | sed -n 's/.*"ss_obfs"[[:space:]]*:[[:space:]]*"\{0,1\}\([^",}]*\)"\{0,1\}.*/\1/p' | sed -n '1p')"
+		else
+			ntype="$(fss_get_node_field_plain "$old_id" type)"
+			obfs_mode="$(fss_get_node_field_plain "$old_id" ss_obfs)"
+		fi
+		[ "$ntype" = "9" ] && want_anytls=1
+		[ "$ntype" = "0" ] && [ "$obfs_mode" = "tls" ] && want_obfs=1
+	done <"$HOT_WORK/wanted.ids"
+
+	if [ "$want_anytls" = "0" ] && [ -s /var/run/anytls_shunt.pid ]; then
+		read -r pid </var/run/anytls_shunt.pid 2>/dev/null || true
+		[ -n "$pid" ] && kill "$pid" >/dev/null 2>&1 || true
+		rm -f /var/run/anytls_shunt.pid /var/run/anytls_shunt.md5 /tmp/anytls_shunt.json >/dev/null 2>&1
+	fi
+	if [ "$want_obfs" = "0" ]; then
+		if [ -s /var/run/obfs_local.pid ]; then
+			read -r pid </var/run/obfs_local.pid 2>/dev/null || true
+			[ -n "$pid" ] && kill "$pid" >/dev/null 2>&1 || true
+			rm -f /var/run/obfs_local.pid /koolshare/ss/start-obfs.sh >/dev/null 2>&1
+		fi
+		if [ -s "$HOT_STATE_DIR/helpers" ]; then
+			hot_stop_helpers "$HOT_STATE_DIR/helpers"
+			rm -f "$HOT_STATE_DIR/helpers"
+		fi
+	fi
+	# Clear stale cached single-node server IP so status view stays accurate.
+	dbus remove ss_basic_server_ip >/dev/null 2>&1 || true
+	dbus remove ss_basic_server_ip_host >/dev/null 2>&1 || true
+}
+
 # Only generated rule files are exchanged. Running transports and their helper
 # processes keep their original runtime directory and sockets.
 hot_publish() {
+	if ! hot_mode_is_shunt; then return 0; fi
 	local from="$1" item
 	for item in active_rules.tsv target_nodes.txt runtime.meta proxy.meta hot_reload_state.tsv; do
 		hot_copy "$from/$item" "$FSS_SHUNT_RUNTIME_DIR/$item" || return 1
@@ -475,6 +606,10 @@ hot_publish() {
 }
 
 hot_backup() {
+	if ! hot_mode_is_shunt; then
+		cp "$XRAY_CONFIG" "$HOT_WORK/old.json"
+		return $?
+	fi
 	local item
 	mkdir -p "$HOT_WORK/old/rules" || return 1
 	for item in active_rules.tsv target_nodes.txt runtime.meta proxy.meta hot_reload_state.tsv; do
@@ -520,7 +655,9 @@ hot_rollback() {
 		hot_remove_added && hot_stop_helpers "$HOT_WORK/helpers" || rc=1
 	fi
 	if [ -f "$HOT_WORK/publishing" ]; then
-		hot_publish "$HOT_WORK/old" && hot_sync_dns || rc=1
+		if hot_mode_is_shunt; then
+			hot_publish "$HOT_WORK/old" && hot_sync_dns || rc=1
+		fi
 		hot_copy "$HOT_WORK/old.json" "$XRAY_CONFIG" || rc=1
 	fi
 	[ ! -f "$HOT_WORK/old.stamps" ] || hot_copy "$HOT_WORK/old.stamps" "$HOT_STATE_DIR/stamps" || rc=1
@@ -530,44 +667,70 @@ hot_rollback() {
 }
 
 hot_apply_transaction() {
-	local cur_hint="" preload_ids="" target=""
-	apply_progress shunt "生成分流配置"
-	hot_prepare_request || { hot_log "生成分流规则失败。"; return 1; }
-	if type fss_resolve_current_node_id >/dev/null 2>&1; then
-		fss_resolve_current_node_id >/dev/null 2>&1 || true
-		cur_hint="${FSS_CURRENT_NODE_ID_RESULT:-}"
+	local cur_hint="" preload_ids="" target="" rc=0
+	if hot_mode_is_shunt; then
+		apply_progress shunt "生成分流配置"
+		hot_prepare_request || { hot_log "生成分流规则失败。"; return 1; }
+		if type fss_resolve_current_node_id >/dev/null 2>&1; then
+			fss_resolve_current_node_id >/dev/null 2>&1 || true
+			cur_hint="${FSS_CURRENT_NODE_ID_RESULT:-}"
+		fi
+		case "$cur_hint" in ''|*[!0-9]*) ;; *) preload_ids="${cur_hint}" ;; esac
+		while IFS= read -r target; do
+			case "$target" in ''|*[!0-9]*) continue ;; esac
+			preload_ids="${preload_ids:+${preload_ids} }${target}"
+		done <"$HOT_WORK/requested"
+		target="$(fss_shunt_get_configured_default_target 2>/dev/null || true)"
+		case "$target" in ''|*[!0-9]*) ;; *) preload_ids="${preload_ids:+${preload_ids} }${target}" ;; esac
+		[ -n "$preload_ids" ] && type fss_shunt_preload_supported_nodes >/dev/null 2>&1 && fss_shunt_preload_supported_nodes $preload_ids
+	else
+		apply_progress shunt "准备 Xray 节点配置"
 	fi
-	case "$cur_hint" in ''|*[!0-9]*) ;; *) preload_ids="${cur_hint}" ;; esac
-	while IFS= read -r target; do
-		case "$target" in ''|*[!0-9]*) continue ;; esac
-		preload_ids="${preload_ids:+${preload_ids} }${target}"
-	done <"$HOT_WORK/requested"
-	target="$(fss_shunt_get_configured_default_target 2>/dev/null || true)"
-	case "$target" in ''|*[!0-9]*) ;; *) preload_ids="${preload_ids:+${preload_ids} }${target}" ;; esac
-	[ -n "$preload_ids" ] && type fss_shunt_preload_supported_nodes >/dev/null 2>&1 && fss_shunt_preload_supported_nodes $preload_ids
-	hot_render_rules || { hot_log "生成分流规则失败。"; return 1; }
+	rc=0; hot_render_rules || rc=$?
+	if [ "$rc" != 0 ]; then
+		[ "$rc" = 2 ] || hot_log "生成分流/路由规则失败。"
+		return "$rc"
+	fi
 	apply_progress shunt "校验 Xray 活动路由"
-	hot_check_live_rules "$XRAY_CONFIG" || { hot_log "Xray 活动路由与已保存的规则不一致。"; return 1; }
+	hot_check_live_rules "$XRAY_CONFIG" || { hot_log "Xray 活动路由与已保存的规则不一致。"; return 2; }
 	apply_progress shunt "准备目标出站配置"
-	hot_prepare_outbounds || { hot_log "准备目标出站失败。"; return 1; }
+	rc=0; hot_prepare_outbounds || rc=$?
+	if [ "$rc" != 0 ]; then
+		[ "$rc" = 2 ] || hot_log "准备目标出站失败。"
+		return "$rc"
+	fi
 	if cmp -s "$HOT_WORK/fields" "$HOT_STATE_DIR/applied" &&
 		{ cmp -s "$HOT_WORK/next.json" "$XRAY_CONFIG" || jq -e --slurpfile old "$XRAY_CONFIG" '. == $old[0]' "$HOT_WORK/next.json" >/dev/null; } &&
-		[ ! -s "$HOT_WORK/missing" ] && cmp -s "$HOT_WORK/next.domains" "$FSS_SHUNT_RUNTIME_PROXY_FILE"; then
+		[ ! -s "$HOT_WORK/missing" ] &&
+		{ ! hot_mode_is_shunt || cmp -s "$HOT_WORK/next.domains" "$FSS_SHUNT_RUNTIME_PROXY_FILE"; }; then
 		mv -f "$HOT_WORK/new.stamps" "$HOT_STATE_DIR/stamps" || return 1
 		fss_get_node_config_ts 2>/dev/null >"$HOT_STATE_DIR/node_ts" || :
-		hot_log "当前规则与已记录基线一致，无需重复热重载。"
+		hot_log "当前配置与已记录基线一致，无需重复热重载。"
 		return 0
 	fi
 	hot_backup || return 1
+	hot_ensure_ignlist_ips
 	if [ -s "$HOT_WORK/missing" ]; then apply_progress shunt "向 Xray 添加出站"; fi
 	hot_add_outbounds || return 1
-	apply_progress shunt "向 Xray 载入分流规则"
+	if hot_mode_is_shunt; then
+		apply_progress shunt "向 Xray 载入分流规则"
+	else
+		apply_progress shunt "切换 Xray 活动出站"
+	fi
 	touch "$HOT_WORK/routing" && hot_replace_rules "$HOT_WORK/next.json" || return 1
-	apply_progress shunt "保存分流规则"
-	touch "$HOT_WORK/publishing" && hot_publish "$HOT_WORK/next" || return 1
-	if ! cmp -s "$HOT_WORK/next.domains" "$HOT_WORK/old.domains"; then touch "$HOT_STATE_DIR/dns.pending" || return 1; fi
-	hot_sync_dns || return 1
+	if hot_mode_is_shunt; then
+		apply_progress shunt "保存分流规则"
+		touch "$HOT_WORK/publishing" && hot_publish "$HOT_WORK/next" || return 1
+		if ! cmp -s "$HOT_WORK/next.domains" "$HOT_WORK/old.domains"; then touch "$HOT_STATE_DIR/dns.pending" || return 1; fi
+		hot_sync_dns || return 1
+	else
+		apply_progress shunt "保存 Xray 配置"
+		touch "$HOT_WORK/publishing"
+	fi
 	hot_copy "$HOT_WORK/next.json" "$XRAY_CONFIG" || return 1
+	if ! hot_mode_is_shunt; then
+		hot_prune_single_mode_old_outbounds
+	fi
 	if [ -d "${FSS_SHUNT_SIDECAR_DIR}" ] && [ -f "$HOT_WORK/wanted.ids" ]; then
 		local _pf="" _base="" _proto="" _sid="" _stag=""
 		for _pf in "${FSS_SHUNT_SIDECAR_DIR}"/*.pid; do
@@ -597,10 +760,19 @@ hot_apply_transaction() {
 
 hot_change() {
 	local request="$1"
-	local core
+	local core="" saved_mode="" rc=0
 	apply_progress shunt "检查 Xray 运行状态"
-	hot_require_ready && [ -s "$HOT_STATE_DIR/applied" ] && core=$(hot_core_id) && [ -n "$core" ] &&
-		[ "$(cat "$HOT_STATE_DIR/core" 2>/dev/null)" = "$core" ] || { hot_log "运行基线不可用，请完整应用配置。"; return 1; }
+	hot_require_ready || return $?
+	if [ ! -s "$HOT_STATE_DIR/applied" ] || ! core=$(hot_core_id) || [ -z "$core" ] ||
+		[ "$(cat "$HOT_STATE_DIR/core" 2>/dev/null)" != "$core" ]; then
+		hot_log "运行基线不可用，需要完整应用配置。"
+		return 2
+	fi
+	saved_mode="$(awk '$1=="ss_basic_mode"{print $2; exit}' "$HOT_STATE_DIR/applied" 2>/dev/null | base64 -d 2>/dev/null || true)"
+	if [ -n "$saved_mode" ] && [ "$saved_mode" != "${ss_basic_mode}" ]; then
+		hot_log "代理模式已变更（${saved_mode} → ${ss_basic_mode}），需要完整应用配置。"
+		return 2
+	fi
 	if [ -d "$HOT_WORK" ]; then
 		hot_save_fields "$HOT_STATE_DIR/incoming" && hot_rollback &&
 			hot_restore_fields "$HOT_STATE_DIR/incoming" || { hot_log "上次更新未完成，恢复失败。"; return 1; }
@@ -612,16 +784,25 @@ hot_change() {
 		cp "$HOT_STATE_DIR/stamps" "$prep/old.stamps" && cp "$HOT_STATE_DIR/stamps" "$prep/new.stamps" &&
 		mv "$prep" "$HOT_WORK" || { rm -rf "$prep"; return 1; }
 	[ "$request" != revert ] || hot_restore_fields "$HOT_STATE_DIR/base" || return 1
-	if hot_save_fields "$HOT_WORK/fields" && hot_apply_transaction &&
-		mv -f "$HOT_WORK/fields" "$HOT_STATE_DIR/applied"; then
+	rc=0
+	if hot_save_fields "$HOT_WORK/fields"; then
+		hot_apply_transaction || rc=$?
+	else
+		rc=1
+	fi
+	if [ "$rc" = 0 ] && mv -f "$HOT_WORK/fields" "$HOT_STATE_DIR/applied"; then
 		rm -rf "$HOT_WORK"
 		if [ "$request" = revert ]; then hot_log "已回滚到热重载基线。"; else hot_log "热重载完成。"; fi
 		return 0
 	fi
+	if [ "$rc" = 2 ] && [ ! -f "$HOT_WORK/routing" ] && [ ! -s "$HOT_WORK/added" ] && [ ! -f "$HOT_WORK/publishing" ]; then
+		rm -rf "$HOT_WORK"
+		return 2
+	fi
 	if hot_rollback; then
 		rm -rf "$HOT_WORK"
 		apply_progress restored
-		hot_log "应用失败，已保留原分流规则和出口。"
+		hot_log "应用失败，已保留原运行配置和出口。"
 	else
 		apply_progress restore-failed
 		hot_log "热重载回滚未完成，请检查运行状态。"

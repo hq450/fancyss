@@ -1526,12 +1526,22 @@ kill_process() {
 	fss_set_tfo 0
 }
 
+fss_runtime_uses_xray_client() {
+	[ "${ss_basic_mode}" = "7" ] && return 0
+	case "${ss_basic_type}" in
+	0|3|4|5|8|10) return 0 ;;
+	esac
+	return 1
+}
+
 shunt_hot_restart_eligible() {
 	[ "${FSS_FORCE_RESTART:-0}" != 1 ] || return 1
 	[ -z "${fss_trial_node:-}" ] || return 1
 	[ "${ss_basic_status}" = "1" ] || return 1
-	[ "${ss_basic_mode}" = "7" ] || return 1
-	[ "${ss_basic_shunt_hot_reload}" = "1" ] || return 1
+	if [ "${ss_basic_mode}" != "7" ]; then
+		fss_base_load_current_node_env >/dev/null 2>&1 || true
+	fi
+	fss_runtime_uses_xray_client || return 1
 	[ -x "/koolshare/scripts/ss_shunt_hot_reload.sh" ] || return 1
 	[ -s "/koolshare/ss/xray.json" ] || return 1
 	pidof xray >/dev/null 2>&1 || return 1
@@ -1553,7 +1563,8 @@ shunt_configs_equivalent() {
 	fi
 	[ -n "${jq_bin}" ] || jq_bin="$(command -v jq 2>/dev/null)"
 	if [ -n "${jq_bin}" ]; then
-		"${jq_bin}" -en --slurpfile a "${old_file}" --slurpfile b "${new_file}" '$a == $b' >/dev/null 2>&1
+		"${jq_bin}" -en --slurpfile a "${old_file}" --slurpfile b "${new_file}" \
+			'($a[0] | if (.outbounds | type) == "array" then .outbounds |= sort_by(.tag // "") else . end) == ($b[0] | if (.outbounds | type) == "array" then .outbounds |= sort_by(.tag // "") else . end)' >/dev/null 2>&1
 		return $?
 	fi
 	return 1
@@ -2551,17 +2562,23 @@ creat_vmess_json() {
 
 creat_xray_ss_json() {
 	echo_date "创建$(__get_type_abbr_name)节点配置文件到${SS_CONFIG_FILE}"
-	rm -f /koolshare/ss/start-obfs.sh >/dev/null 2>&1
+	FSS_SINGLE_OBFS_NEED_START="0"
 	if [ "${ss_basic_ss_obfs}" = "http" ]; then
+		rm -f /koolshare/ss/start-obfs.sh >/dev/null 2>&1
 		echo_date "检测到SS http obfs，使用Xray原生HTTP伪装运行。"
 		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" || return 1
 	elif [ "${ss_basic_ss_obfs}" = "tls" ]; then
 		echo_date "检测到SS tls obfs，生成/koolshare/ss/start-obfs.sh辅助启动脚本。"
-		local obfs_port=$(get_rand_port)
+		local obfs_port=""
+		if [ "${shunt_hot_restart:-0}" = "1" ] && [ -s "${shunt_prev_xray_json:-}" ] && wan_ss_obfs_ready >/dev/null 2>&1; then
+			obfs_port="$(jq -r 'first(.outbounds[]? | select((.tag=="proxy" or (.tag | test("^proxy[0-9]+$"))) and .protocol=="shadowsocks") | .settings.servers[0] | select(.address=="127.0.0.1") | .port) // empty' "${shunt_prev_xray_json}" 2>/dev/null || true)"
+		fi
+		case "${obfs_port}" in ''|*[!0-9]*) obfs_port="$(get_rand_port)" ;; esac
 		write_ss_obfs_start_script "/koolshare/ss/start-obfs.sh" "${ss_basic_server}" "${ss_basic_port}" "${obfs_port}" "${ss_basic_ss_obfs}" "${ss_basic_ss_obfs_host}" ""
-		start_ss_obfs_helper
+		FSS_SINGLE_OBFS_NEED_START="1"
 		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" --obfs-port "${obfs_port}" || return 1
 	else
+		rm -f /koolshare/ss/start-obfs.sh >/dev/null 2>&1
 		fss_build_single_xray_config "${ssconf_basic_node}" "${SS_CONFIG_FILE}" || return 1
 	fi
 	echo_date "Xray配置文件写入成功到${SS_CONFIG_FILE}"
@@ -2711,12 +2728,40 @@ start_xray() {
 	fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
 }
 
+FSS_SINGLE_CHAIN_RELAY_ID=""
+
+start_single_chain_relay_sidecar() {
+	local chain_dir="/tmp/fss_chain_single"
+	local relay_id="${FSS_SINGLE_CHAIN_RELAY_ID:-}"
+	local relay_type="" relay_port=""
+	[ -n "${relay_id}" ] || return 0
+	[ -f "${chain_dir}/meta/${relay_id}.meta" ] && grep -qx 'has_start=1' "${chain_dir}/meta/${relay_id}.meta" || return 0
+	relay_type="$(sed -n 's/^node_type=//p' "${chain_dir}/meta/${relay_id}.meta" | sed -n '1p')"
+	relay_port="$(sed -n 's/^start_port=//p' "${chain_dir}/meta/${relay_id}.meta" | sed -n '1p')"
+	if [ "${relay_type}" = "9" ] && [ -s "${chain_dir}/nodes/${relay_id}_anytls_endpoint.json" ]; then
+		fss_require_shunt_lib >/dev/null 2>&1 || true
+		run jq -s '{endpoints: .}' "${chain_dir}/nodes/${relay_id}_anytls_endpoint.json" > /tmp/anytls_shunt.json
+		fss_shunt_start_anytls_sidecar || echo_date "⚠️链式前置 anytls-zig 旁路启动失败（端口 ${relay_port}）。"
+	elif [ "${relay_type}" = "7" ] && [ -s "${chain_dir}/nodes/${relay_id}_tuic.json" ]; then
+		fss_require_shunt_lib >/dev/null 2>&1 || true
+		echo_date "开启链式前置 tuic-client 进程（端口 ${relay_port}）..."
+		fss_shunt_start_one_sidecar tuic "${relay_id}" "${relay_port}" "${chain_dir}/nodes/${relay_id}_tuic.json" || echo_date "⚠️链式前置 TUIC 旁路启动失败。"
+	elif [ "${relay_type}" = "1" ] && [ -s "${chain_dir}/nodes/${relay_id}_ssr.json" ]; then
+		fss_require_shunt_lib >/dev/null 2>&1 || true
+		echo_date "开启链式前置 rss-local 进程（端口 ${relay_port}）..."
+		fss_shunt_start_one_sidecar ssr "${relay_id}" "${relay_port}" "${chain_dir}/nodes/${relay_id}_ssr.json" || echo_date "⚠️链式前置 SSR 旁路启动失败。"
+	elif [ -x "${chain_dir}/nodes/${relay_id}_start.sh" ]; then
+		WT_RUNTIME_ROOT="${chain_dir}" sh "${chain_dir}/nodes/${relay_id}_start.sh" >/dev/null 2>&1 || echo_date "⚠️链式前置辅助进程启动失败。"
+	fi
+}
+
 creat_chain_json() {
 	local chain_id="${ssconf_basic_node}"
 	local chain_dir="/tmp/fss_chain_single"
 	local chain_config="/koolshare/ss/xray.json"
-	local relay_id="" landing_id="" relay_type="" relay_port=""
+	local relay_id="" landing_id=""
 
+	FSS_SINGLE_CHAIN_RELAY_ID=""
 	echo_date "创建xray链式代理配置文件到${chain_config}"
 	if ! fss_chain_resolve_pair "${chain_id}" 2>/dev/null; then
 		echo_date "❌错误：链式节点(${chain_id})引用的前置或落地节点不存在！"
@@ -2729,28 +2774,13 @@ creat_chain_json() {
 		close_in_five flag
 	fi
 	fss_build_single_xray_config "${chain_id}" "${chain_config}" --chain-dir "${chain_dir}" || return 1
-	test_xray_conf "${chain_config}"
-
-	# Start relay sidecar if the relay node uses AnyTLS / TUIC / SSR / SS-TLS-obfs
-	if [ -f "${chain_dir}/meta/${relay_id}.meta" ] && grep -qx 'has_start=1' "${chain_dir}/meta/${relay_id}.meta"; then
-		relay_type="$(sed -n 's/^node_type=//p' "${chain_dir}/meta/${relay_id}.meta" | sed -n '1p')"
-		relay_port="$(sed -n 's/^start_port=//p' "${chain_dir}/meta/${relay_id}.meta" | sed -n '1p')"
-		if [ "${relay_type}" = "9" ] && [ -s "${chain_dir}/nodes/${relay_id}_anytls_endpoint.json" ]; then
-			run jq -s '{endpoints: .}' "${chain_dir}/nodes/${relay_id}_anytls_endpoint.json" > /tmp/anytls_shunt.json
-			echo_date "开启链式前置 anytls-zig 进程（端口 ${relay_port}）..."
-			start-stop-daemon -S -q -b -m -p /var/run/anytls_shunt.pid -x /koolshare/bin/anytls-zig -- --config /tmp/anytls_shunt.json
-		elif [ "${relay_type}" = "7" ] && [ -s "${chain_dir}/nodes/${relay_id}_tuic.json" ]; then
-			fss_require_shunt_lib >/dev/null 2>&1 || true
-			echo_date "开启链式前置 tuic-client 进程（端口 ${relay_port}）..."
-			fss_shunt_start_one_sidecar tuic "${relay_id}" "${relay_port}" "${chain_dir}/nodes/${relay_id}_tuic.json" || echo_date "⚠️链式前置 TUIC 旁路启动失败。"
-		elif [ "${relay_type}" = "1" ] && [ -s "${chain_dir}/nodes/${relay_id}_ssr.json" ]; then
-			fss_require_shunt_lib >/dev/null 2>&1 || true
-			echo_date "开启链式前置 rss-local 进程（端口 ${relay_port}）..."
-			fss_shunt_start_one_sidecar ssr "${relay_id}" "${relay_port}" "${chain_dir}/nodes/${relay_id}_ssr.json" || echo_date "⚠️链式前置 SSR 旁路启动失败。"
-		elif [ -x "${chain_dir}/nodes/${relay_id}_start.sh" ]; then
-			WT_RUNTIME_ROOT="${chain_dir}" sh "${chain_dir}/nodes/${relay_id}_start.sh" >/dev/null 2>&1 || echo_date "⚠️链式前置辅助进程启动失败。"
-		fi
+	FSS_SINGLE_CHAIN_RELAY_ID="${relay_id}"
+	if [ "${shunt_hot_restart:-0}" = "1" ] && [ -n "${shunt_prev_xray_json:-}" ] &&
+		shunt_configs_equivalent "${shunt_prev_xray_json}" "${chain_config}"; then
+		echo_date "[hot-reload] 新生成的xray链式配置与当前运行配置一致，跳过重复校验。"
+		return 0
 	fi
+	test_xray_conf "${chain_config}"
 }
 
 creat_trojan_json(){
@@ -3548,7 +3578,7 @@ apply_ss() {
 			cp -f /koolshare/ss/xray.json "${shunt_prev_xray_json}" >/dev/null 2>&1 || shunt_prev_xray_json=""
 			if [ -s "${shunt_prev_xray_json}" ]; then
 				shunt_hot_restart="1"
-				echo_date "[hot-reload] 检测到 xray 分流热重载已启用，将在新配置生成后判断是否可保留当前 xray 进程。"
+				echo_date "[hot-reload] 检测到当前使用 Xray 客户端，将在新配置生成后判断是否可保留当前 xray 进程。"
 			fi
 		fi
 		echo_date ------------------------- 关闭【科学上网】 -----------------------------
@@ -3693,16 +3723,40 @@ apply_ss() {
 			fss_wait_service --bin xray --port 23456 --proto tcp --pid "${FSS_XRAY_LAUNCH_PID}"
 		fi
 	else
-		[ "${ss_basic_type}" == "0" ] && start_xray
-		[ "${ss_basic_type}" == "1" ] && start_ssr_redir
-		[ "${ss_basic_type}" == "3" ] && start_xray
-		[ "${ss_basic_type}" == "4" ] && start_xray
-		[ "${ss_basic_type}" == "5" ] && start_trojan
-		[ "${ss_basic_type}" == "6" ] && start_naive
-		[ "${ss_basic_type}" == "7" ] && start_tuic
-		[ "${ss_basic_type}" == "8" ] && start_hy2
-		[ "${ss_basic_type}" == "9" ] && start_anytls
-		[ "${ss_basic_type}" == "10" ] && start_xray
+		case "${ss_basic_type}" in
+		0|3|4|5|8|10)
+			if [ "${shunt_hot_restart}" = "1" ] && shunt_configs_equivalent "${shunt_prev_xray_json}" "/koolshare/ss/xray.json"; then
+				echo_date "[hot-reload] 检测到 xray 配置未变化，保留当前 xray 进程。"
+				[ "${ss_basic_type}" = "10" ] && start_single_chain_relay_sidecar
+				if [ "${FSS_SINGLE_OBFS_NEED_START:-0}" = "1" ] && ! wan_ss_obfs_ready >/dev/null 2>&1; then
+					start_ss_obfs_helper
+				fi
+			else
+				if [ "${shunt_hot_restart}" = "1" ]; then
+					echo_date "[hot-reload] 检测到 xray 配置已变化，回退为重启 xray 主进程。"
+					FSS_SKIP_XRAY_PORT_CLEANUP=""
+					kill_process
+					bootstrap_dns_first="0"
+				fi
+				[ "${FSS_SINGLE_OBFS_NEED_START:-0}" = "1" ] && start_ss_obfs_helper
+				[ "${ss_basic_type}" = "10" ] && start_single_chain_relay_sidecar
+				[ "${ss_basic_type}" = "5" ] && start_trojan
+				[ "${ss_basic_type}" = "8" ] && start_hy2
+				case "${ss_basic_type}" in 0|3|4|10) start_xray ;; esac
+			fi
+			;;
+		1|6|7|9)
+			if [ "${shunt_hot_restart}" = "1" ]; then
+				FSS_SKIP_XRAY_PORT_CLEANUP=""
+				kill_process
+				bootstrap_dns_first="0"
+			fi
+			[ "${ss_basic_type}" = "1" ] && start_ssr_redir
+			[ "${ss_basic_type}" = "6" ] && start_naive
+			[ "${ss_basic_type}" = "7" ] && start_tuic
+			[ "${ss_basic_type}" = "9" ] && start_anytls
+			;;
+		esac
 	fi
 
 	if [ "${bootstrap_dns_first}" != "1" ]; then
@@ -3740,7 +3794,7 @@ apply_ss() {
 		write_cron_job
 		set_ss_reboot_job
 		write_numbers
-		if [ "${ss_basic_mode}" = "7" ] && [ "${ss_basic_shunt_hot_reload}" = "1" ] && [ -x "/koolshare/scripts/ss_shunt_hot_reload.sh" ]; then
+		if fss_runtime_uses_xray_client && [ -x "/koolshare/scripts/ss_shunt_hot_reload.sh" ]; then
 			sh /koolshare/scripts/ss_shunt_hot_reload.sh seed >/dev/null 2>&1 || true
 		fi
 	) >"${post_bg_log}" 2>&1 8>&- 9>&- &

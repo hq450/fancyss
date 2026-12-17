@@ -273,43 +273,72 @@ assert.strictEqual(acceptedUpdate.logStarted, 1);
 assert.deepStrictEqual(acceptedUpdate.toasts, []);
 console.log("Concurrent online update busy handling passed");
 
-// Switching shunt fallback node while enabled must compare against the incoming current node,
-// not the previously saved node returned by get_current_node_id().
+// Default-on Xray hot-reload eligibility across Mode 7 (shunt) and single-node Xray modes (1/2/3/5/6).
 const hotSnippet = [
 	'var SHUNT_DIRECT_TARGET = "DIRECT";',
 	extractAspFn("is_shunt_direct_target"),
+	extractAspFn("is_xray_client_node"),
 	extractAspFn("should_use_shunt_hot_reload")
 ].join("\n");
-const hotCtx = {
-	db_ss: {ss_basic_status: "1"},
-	E: key => ({
-		ss_basic_enable: {checked: true},
-		ss_basic_mode: {value: "7"},
-		ss_basic_shunt_hot_reload: {checked: true},
-		ssconf_basic_node: {value: "481"}
-	}[key] || null),
-	resolve_node_id: v => String(v || ""),
-	get_current_node_id: () => "2"
+const hotConfs = {
+	"2": {type: "4"},
+	"481": {type: "8"},
+	"500": {type: "0", ss_obfs: "tls"},
+	"510": {type: "10", chain_relay_id: "520", chain_landing_id: "2"},
+	"520": {type: "9"},
+	"530": {type: "7"},
+	"540": {type: "6"},
+	"550": {type: "1"}
 };
-vm.runInNewContext(hotSnippet, hotCtx);
-assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
+function makeHotCtx(mode, prevNode, nextNode) {
+	const ctx = {
+		db_ss: {ss_basic_status: "1", ss_basic_mode: String(mode)},
+		confs: hotConfs,
+		ChainHelper: {resolveChainPair: c => ({valid: !!(c && c.chain_relay_id && c.chain_landing_id)})},
+		E: key => ({
+			ss_basic_enable: {checked: true},
+			ss_basic_mode: {value: String(mode)},
+			ssconf_basic_node: {value: String(nextNode || prevNode)}
+		}[key] || null),
+		resolve_node_id: v => String(v || ""),
+		get_current_node_id: () => String(prevNode),
+		is_shunt_supported_node: id => !!hotConfs[String(id)] && String(hotConfs[String(id)].type) !== "6" && String(hotConfs[String(id)].ss_obfs || "") !== "tls"
+	};
+	vm.runInNewContext(hotSnippet, ctx);
+	return ctx;
+}
+// Mode 7 (shunt): default-on without any checkbox, supports AnyTLS/TUIC/SSR/Chain sidecars
+const hot7 = makeHotCtx("7", "2", "481");
+assert.strictEqual(hot7.should_use_shunt_hot_reload({
 	fss_node_current: "481",
 	fss_node_current_identity: "id-481",
 	ss_basic_shunt_default_node: "481",
 	ss_basic_shunt_default_node_identity: "id-481",
 	ss_basic_shunt_rule_ts: "1796658331002"
 }), true);
-assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
+assert.strictEqual(hot7.should_use_shunt_hot_reload({
+	fss_node_current: "520",
+	ss_basic_shunt_default_node: "520"
+}), true);
+assert.strictEqual(hot7.should_use_shunt_hot_reload({
 	fss_node_current: "999",
 	ss_basic_shunt_default_node: "481"
 }), false);
-assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
-	fss_node_current: "481",
-	ss_basic_shunt_default_node: "DIRECT"
-}), false);
-assert.strictEqual(hotCtx.should_use_shunt_hot_reload({
+assert.strictEqual(hot7.should_use_shunt_hot_reload({
 	fss_node_current: "481",
 	ss_basic_shunt_default_node: "481",
 	fss_node_481: "edited"
 }), false);
-console.log("Shunt fallback hot-reload eligibility passed");
+// Mode 2 (single-node): hot-reload for Xray clients (VLESS/HY2/SS-TLS/Chain-with-AnyTLS), NOT pure AnyTLS/TUIC/Naive/SSR
+const hot2 = makeHotCtx("2", "2", "481");
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "481", ssconf_basic_node: "481"}), true);
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "500", ssconf_basic_node: "500"}), true);
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "510", ssconf_basic_node: "510"}), true);
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "520", ssconf_basic_node: "520"}), false);
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "530", ssconf_basic_node: "530"}), false);
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "540", ssconf_basic_node: "540"}), false);
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "550", ssconf_basic_node: "550"}), false);
+assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "481", fss_node_481: "edited"}), false);
+const hot2FromAnytls = makeHotCtx("2", "520", "2");
+assert.strictEqual(hot2FromAnytls.should_use_shunt_hot_reload({fss_node_current: "2", ssconf_basic_node: "2"}), false);
+console.log("Xray hot-reload eligibility (Mode 7 + single-node Xray) passed");

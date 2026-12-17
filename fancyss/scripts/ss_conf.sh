@@ -431,6 +431,7 @@ remove_now(){
 	[ -z "$(dbus get ss_basic_interval)" ] && dbus set ss_basic_interval=2
 	dbus remove ss_basic_status_mode >/dev/null 2>&1
 	dbus remove ss_basic_tfo >/dev/null 2>&1
+	dbus remove ss_basic_shunt_hot_reload >/dev/null 2>&1
 	[ -z "$(dbus get ss_basic_furl)" ] && dbus set ss_basic_furl="http://www.google.com/generate_204"
 	[ -z "$(dbus get ss_basic_curl)" ] && dbus set ss_basic_curl="http://connectivitycheck.platform.hicloud.com/generate_204"
 

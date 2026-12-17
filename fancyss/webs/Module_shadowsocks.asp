@@ -9567,9 +9567,7 @@ function toggle_shunt_editor_source_fields(sourceValue) {
 	refresh_shunt_rule_editor_preview();
 }
 function show_shunt_rule_restart_notice() {
-	var msg = E("ss_basic_shunt_hot_reload") && E("ss_basic_shunt_hot_reload").checked
-		? "点击页面底部“保存&应用”热更新分流规则。新目标出站会自动加载。"
-		: "点击页面底部“保存&应用”重启插件，使分流规则生效。";
+	var msg = "点击页面底部“保存&应用”热更新分流规则。新目标出站会自动加载。";
 	if (typeof layer != "undefined" && layer.msg) {
 		layer.msg(msg);
 	} else {
@@ -9830,7 +9828,7 @@ function capture_main_panel_node_snapshot() {
 			parts.push(id + "=" + (el.type == "checkbox" ? (el.checked ? "1" : "0") : String(el.value || "")));
 			continue;
 		}
-		if (id.indexOf("ss_basic_") !== 0 || id == "ss_basic_enable" || id == "ss_basic_mode" || id == "ss_basic_shunt_hot_reload") {
+		if (id.indexOf("ss_basic_") !== 0 || id == "ss_basic_enable" || id == "ss_basic_mode") {
 			continue;
 		}
 		var field = id.substring("ss_basic_".length);
@@ -13256,7 +13254,6 @@ function save(_chainValidated, _socksConfirmed) {
 	  "ss_basic_nochnipcheck",
 	  "ss_basic_nofrnipcheck",
 	  "ss_basic_dns_hijack",
-	  "ss_basic_shunt_hot_reload",
 	  "ss_basic_chng_china_dns_1_chk",
 	  "ss_basic_chng_china_dns_2_chk",
 	  "ss_basic_chng_china_dns_3_chk",
@@ -13657,8 +13654,12 @@ function save(_chainValidated, _socksConfirmed) {
 
 	attach_schema2_postsave_marker(post_dbus);
 	var targetLabel = "";
-	if (submit_arg == "start_shunt_hot" && Object.prototype.hasOwnProperty.call(post_dbus, "ss_basic_shunt_default_node")) {
-		targetLabel = is_shunt_direct_target(shuntDefaultNodeId) ? "DIRECT（直连）" : String((confs[shuntDefaultNodeId] || {}).name || ("节点 " + shuntDefaultNodeId));
+	if (submit_arg == "start_shunt_hot") {
+		if (String(dbus["ss_basic_mode"] || "") == "7" && Object.prototype.hasOwnProperty.call(post_dbus, "ss_basic_shunt_default_node")) {
+			targetLabel = is_shunt_direct_target(shuntDefaultNodeId) ? "DIRECT（直连）" : String((confs[shuntDefaultNodeId] || {}).name || ("节点 " + shuntDefaultNodeId));
+		} else if (String(dbus["ss_basic_mode"] || "") != "7" && (Object.prototype.hasOwnProperty.call(post_dbus, "fss_node_current") || Object.prototype.hasOwnProperty.call(post_dbus, "ssconf_basic_node"))) {
+			targetLabel = String((confs[node_sel] || {}).name || ("节点 " + node_sel));
+		}
 	}
 	fssApplySettings(dbus["ss_basic_enable"] == "1" ? submit_arg : "stop", post_dbus, targetLabel);
 }
@@ -13681,32 +13682,73 @@ function should_touch_shunt_rule_ts(nextFields){
 	return false;
 }
 
+function is_xray_client_node(nodeId){
+	var sid = String(nodeId || "");
+	var c = (typeof confs != "undefined" && confs) ? confs[sid] : null;
+	if (!c) return false;
+	if (typeof get_node_cfg_err_info === "function" && get_node_cfg_err_info(sid, c)) return false;
+	switch (String(c["type"] || "")) {
+	case "0":
+	case "3":
+	case "4":
+	case "5":
+	case "8":
+		return true;
+	case "10":
+		return typeof ChainHelper !== "undefined" && ChainHelper.resolveChainPair(c).valid;
+	default:
+		return false;
+	}
+}
+
 function should_use_shunt_hot_reload(post_dbus){
 	if (!post_dbus) return false;
 	if (!E("ss_basic_enable") || !E("ss_basic_enable").checked) return false;
-	if (!E("ss_basic_mode") || String(E("ss_basic_mode").value || "") != "7") return false;
-	if (!E("ss_basic_shunt_hot_reload") || !E("ss_basic_shunt_hot_reload").checked) return false;
+	if (!E("ss_basic_mode")) return false;
 	if (String(db_ss["ss_basic_status"] || "0") != "1") return false;
-	var allowed = {
-		"ss_basic_shunt_rules": 1,
-		"ss_basic_shunt_default_node": 1,
-		"ss_basic_shunt_default_node_identity": 1,
-		"ss_basic_shunt_custom_presets": 1,
-		"ss_basic_shunt_rule_ts": 1
-	};
-	var nextCurrentId = resolve_node_id(post_dbus.fss_node_current || post_dbus.ssconf_basic_node || (E("ssconf_basic_node") ? E("ssconf_basic_node").value : "") || get_current_node_id(), true);
-	if (nextCurrentId && is_shunt_supported_node(nextCurrentId)) {
-		allowed.fss_node_current = allowed.fss_node_current_identity = allowed.ssconf_basic_node = 1;
-	}
-	var has_real_change = false;
-	for (var key in post_dbus) {
-		if (!post_dbus.hasOwnProperty(key)) continue;
-		if (!allowed[key]) return false;
-		if (key != "ss_basic_shunt_rule_ts") {
-			has_real_change = true;
+	var nextMode = String(E("ss_basic_mode").value || "");
+	var prevMode = String(db_ss["ss_basic_mode"] || nextMode);
+	if (nextMode != prevMode) return false;
+	if (nextMode == "7") {
+		var allowed = {
+			"ss_basic_shunt_rules": 1,
+			"ss_basic_shunt_default_node": 1,
+			"ss_basic_shunt_default_node_identity": 1,
+			"ss_basic_shunt_custom_presets": 1,
+			"ss_basic_shunt_rule_ts": 1
+		};
+		var nextCurrentId = resolve_node_id(post_dbus.fss_node_current || post_dbus.ssconf_basic_node || (E("ssconf_basic_node") ? E("ssconf_basic_node").value : "") || get_current_node_id(), true);
+		if (nextCurrentId && (typeof is_shunt_supported_node !== "function" || is_shunt_supported_node(nextCurrentId))) {
+			allowed.fss_node_current = allowed.fss_node_current_identity = allowed.ssconf_basic_node = 1;
 		}
+		var has_real_change = false;
+		for (var key in post_dbus) {
+			if (!post_dbus.hasOwnProperty(key)) continue;
+			if (!allowed[key]) return false;
+			if (key != "ss_basic_shunt_rule_ts") {
+				has_real_change = true;
+			}
+		}
+		return has_real_change;
 	}
-	return has_real_change;
+	// Non-shunt modes (1/2/3/5/6): hot-reload node switch when both old and new nodes use Xray client
+	// (SS incl. TLS obfs, VMess, VLESS, Trojan, Hysteria2, and Chain incl. AnyTLS/TUIC/SSR/SS-TLS relay).
+	var prevNodeId = resolve_node_id(get_current_node_id(), true);
+	var targetNodeId = resolve_node_id(post_dbus.fss_node_current || post_dbus.ssconf_basic_node || "", true);
+	if (!prevNodeId || !targetNodeId || prevNodeId == targetNodeId) return false;
+	if (!is_xray_client_node(prevNodeId) || !is_xray_client_node(targetNodeId)) return false;
+	var singleAllowed = {
+		"fss_node_current": 1,
+		"fss_node_current_identity": 1,
+		"ssconf_basic_node": 1
+	};
+	var hasNodeChange = false;
+	for (var k in post_dbus) {
+		if (!post_dbus.hasOwnProperty(k)) continue;
+		if (!singleAllowed[k]) return false;
+		hasNodeChange = true;
+	}
+	return hasNodeChange;
 }
 var realtimeLogStartTimer = null;
 var textFilePollStates = {};
@@ -25746,8 +25788,6 @@ function toggleKeyMask(o, show){
 															{ title: '开启ipv6代理', id:'ss_basic_proxy_ipv6', hint:'146', type:'checkbox', func:'u', value:false},
 															{ title: '节点域名仅解析 IPv4', id:'ss_basic_node_ipv4_only', hint:'159', type:'checkbox', value:false},
 															{ title: 'New Bing模式', id:'ss_basic_proxy_newb', hint:'149', type:'checkbox', value:true},
-															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">性能优化</td></tr>'},
-															{ title: 'xray热重载', id:'ss_basic_shunt_hot_reload', type:'checkbox', value:false},
 															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">其它</td></tr>'},
 															{ title: '插件开启时 - 跳过网络可用性检测', id:'ss_basic_nonetcheck', hint:'138', type:'checkbox', value:false},
 															{ title: '插件开启时 - 跳过国内出口ip检测', id:'ss_basic_nochnipcheck', hint:'142', type:'checkbox', value:false},

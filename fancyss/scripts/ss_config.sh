@@ -63,28 +63,34 @@ start_fancyss(){
 }
 
 start_fancyss_shunt_hot(){
-	if [ "$(dbus get ss_basic_shunt_hot_reload)" = "1" ]; then
-		apply_progress shunt "等待应用分流配置"
-		echo_date "[hot-reload] 尝试通过 Xray API 热更新节点分流规则..."
-		if (
-			exec 9>/var/lock/koolss.lock
-			flock -x 9 || exit 1
-			. /koolshare/scripts/ss_partial_apply.sh
-			apply_progress shunt "核对已保存的配置"
-			signature=$(apply_settings_signature)
-			/bin/sh /koolshare/scripts/ss_shunt_hot_reload.sh apply 9>&- || exit 1
-			apply_progress shunt "记录已生效的配置"
-			acknowledge_shunt_settings "$signature" || {
-				rm -f "$FSS_APPLY_STATE"
-				echo_date "分流已更新，下次保存将重新核对完整配置。"
-			}
-		); then
-			return 0
-		fi
-		echo_date "[hot-reload] 热更新未成功，请检查分流日志。"
-		return 1
+	local hot_rc=0
+	apply_progress shunt "等待应用 Xray 热重载"
+	echo_date "[hot-reload] 尝试通过 Xray API 热更新出站/分流配置..."
+	(
+		exec 9>/var/lock/koolss.lock
+		flock -x 9 || exit 1
+		. /koolshare/scripts/ss_partial_apply.sh
+		apply_progress shunt "核对已保存的配置"
+		signature=$(apply_settings_signature)
+		/bin/sh /koolshare/scripts/ss_shunt_hot_reload.sh apply 9>&-
+		rc=$?
+		[ "$rc" = 0 ] || exit "$rc"
+		apply_progress shunt "记录已生效的配置"
+		acknowledge_shunt_settings "$signature" || {
+			rm -f "$FSS_APPLY_STATE"
+			echo_date "Xray 热重载已完成，下次保存将重新核对完整配置。"
+		}
+	) || hot_rc=$?
+	if [ "$hot_rc" = 0 ]; then
+		return 0
 	fi
-	start_fancyss
+	if [ "$hot_rc" = 2 ]; then
+		echo_date "[hot-reload] 当前运行状态不满足热重载条件，自动回退为完整重启..."
+		start_fancyss
+		return $?
+	fi
+	echo_date "[hot-reload] 热更新未成功，请检查运行日志。"
+	return 1
 }
 
 # Keep per-request results in RAM so another tab's save cannot satisfy this one.
@@ -168,7 +174,11 @@ if fss_admin_uint "$1"; then
 	pid=$(apply_xray_pid)
 	tag=$(apply_default_tag)
 	if [ "$scope" = shunt ] && [ "$rc" = 0 ] && [ -n "$tag" ] && [ "$tag" != "$FSS_APPLY_OLD_TAG" ]; then
-		note="兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"
+		if [ "$(dbus get ss_basic_mode)" = 7 ]; then
+			note="兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"
+		else
+			note="Xray 节点已热切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"
+		fi
 	fi
 	{
 		[ -z "$note" ] || echo_date "$note"

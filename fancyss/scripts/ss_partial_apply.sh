@@ -34,16 +34,21 @@ apply_default_tag() {
 wan_ss_obfs_ready() {
 	local port pid owner
 	[ "${ss_basic_mode:-}" != 7 ] || return 0
-	if [ ! -x /koolshare/ss/start-obfs.sh ]; then
-		[ "${ss_basic_type:-}:${ss_basic_ss_obfs:-}" != "0:tls" ]
-		return
+	if [ ! -x /koolshare/ss/start-obfs.sh ] && [ "${ss_basic_type:-}:${ss_basic_ss_obfs:-}" != "0:tls" ]; then
+		return 0
 	fi
-	port=$(jq -er 'first(.outbounds[] | select(.tag=="proxy" and .protocol=="shadowsocks") |
+	[ -s /koolshare/ss/xray.json ] || return 1
+	port=$(jq -er 'first(.outbounds[] | select((.tag=="proxy" or (.tag | test("^proxy[0-9]+$"))) and .protocol=="shadowsocks") |
 		.settings.servers[0] | select(.address=="127.0.0.1") | .port) | numbers' /koolshare/ss/xray.json) || return 1
-	pid=$(cat /var/run/obfs_local.pid 2>/dev/null) || return 1
-	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-	[ "/proc/$pid/exe" -ef /koolshare/bin/obfs-local ] || return 1
-	owner=$(fss_named_listener tcp "$port" obfs-local local4) && [ "$owner" = "$pid" ]
+	if [ -x /koolshare/ss/start-obfs.sh ]; then
+		pid=$(cat /var/run/obfs_local.pid 2>/dev/null) || return 1
+		case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+		[ "/proc/$pid/exe" -ef /koolshare/bin/obfs-local ] || return 1
+		owner=$(fss_named_listener tcp "$port" obfs-local local4) && [ "$owner" = "$pid" ]
+		return $?
+	fi
+	fss_named_listener tcp "$port" shunt-obfs local4 >/dev/null 2>&1 ||
+		fss_named_listener tcp "$port" obfs-local local4 >/dev/null 2>&1
 }
 
 wan_services_ready() {
@@ -67,9 +72,9 @@ apply_settings_signature() (
 	export TMPDIR="$dir" LC_ALL=C
 	for group in core cron acl shunt dns; do : >"$dir/$group" || return 1; done
 	dbus list ss >"$dir/settings" && dbus list fss_ >>"$dir/settings" || return 1
-	awk -F= -v d="$dir" -v shunt_mode="$(dbus get ss_basic_mode)" '
+	awk -F= -v d="$dir" '
 		$1 == "ss_basic_enable" {has_enable=1}
-		shunt_mode == 7 && $1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/shunt"); next}
+		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/shunt"); next}
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_reboot_check|ss_basic_(rule_update(_(time|min|week|day|inter_(pre|hour|day)|custom))?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/ {print > (d "/cron"); next}
 		$1 ~ /^ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts)$/ {print > (d "/shunt"); next}
@@ -270,15 +275,7 @@ reload_client_firewall() (
 
 
 plan_saved_settings() {
-	local hot_opt=""
-	hot_opt=$(dbus get ss_basic_shunt_hot_reload)
 	signature=$(apply_settings_signature) && scope=$(saved_apply_scope "$signature") || scope=full
-	# Pure same-plan DNS changes and unchanged saves do not require xray hot-reload;
-	# other partial scopes (acl/cron) remain gated behind hot-reload opt-in.
-	if [ "$hot_opt" != 1 ] && [ "$scope" != dns ] && [ "$scope" != unchanged ]; then
-		scope=full
-		return 0
-	fi
 	[ "$scope" != full ] || return 0
 	ss_basic_status=$(dbus get ss_basic_status)
 	ss_basic_dns_plan=$(dbus get ss_basic_dns_plan)
