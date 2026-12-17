@@ -46,17 +46,69 @@ xray_same_commit() {
 	case "$right" in "$left"*) return 0 ;; *) return 1 ;; esac
 }
 
+xray_pid_alive() {
+	local p="$1" st=""
+	[ -n "$p" ] && kill -0 "$p" 2>/dev/null || return 1
+	if [ -r "/proc/$p/stat" ]; then
+		IFS= read -r st <"/proc/$p/stat" 2>/dev/null || return 1
+		st="${st##*) }"
+		case "${st%% *}" in Z|X|x) return 1 ;; esac
+	fi
+	return 0
+}
+
 xray_main_pids() {
 	local pid args
 	for pid in $(pidof xray); do
+		xray_pid_alive "$pid" || continue
 		args=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) || continue
 		case "$args" in "/koolshare/bin/xray run -c $config "|"xray run -c $config ") echo "$pid" ;; esac
 	done
 }
 
-start_updated_xray() {
-	local n=0 _pid=""
+xray_expected_port() {
+	local cfg="$1" p=""
+	if command -v jq >/dev/null 2>&1 && [ -r "$cfg" ]; then
+		p=$(jq -r '([.inbounds[]? | .port | select(type == "number" or (type == "string" and test("^[0-9]+$")))] | if index(23456) then 23456 else .[0] // empty end)' "$cfg" 2>/dev/null)
+	fi
+	case "$p" in
+	''|*[!0-9]*) echo "23456" ;;
+	*) echo "$p" ;;
+	esac
+}
+
+xray_proc_now_ticks() {
+	local stat_line="" rest=""
+	[ -r /proc/self/stat ] || return 1
+	IFS= read -r stat_line </proc/self/stat 2>/dev/null || return 1
+	rest="${stat_line##*) }"
+	[ "$rest" != "$stat_line" ] || return 1
+	printf '%s\n' "$rest" | awk '{print $20}'
+}
+
+xray_stop_pid() {
+	local target_pid="$1" n=0
+	[ -n "$target_pid" ] || return 0
 	if [ "$supervised" = 1 ]; then
+		perpctl d xray >/dev/null 2>&1 || true
+	else
+		kill "$target_pid" >/dev/null 2>&1 || true
+	fi
+	while xray_pid_alive "$target_pid" && [ "$n" -lt 120 ]; do
+		usleep 50000 2>/dev/null || sleep 0.05 2>/dev/null || sleep 1
+		n=$((n+1))
+	done
+	if xray_pid_alive "$target_pid"; then
+		kill -9 "$target_pid" >/dev/null 2>&1 || true
+		usleep 50000 2>/dev/null || sleep 0.05 2>/dev/null || true
+	fi
+}
+
+start_updated_xray() {
+	local n=0 _pid="" listen_port="" stable_ms="${XRAY_UPGRADE_STABLE_MS:-1000}" min_st="" got_pid=""
+	listen_port=$(xray_expected_port "$config")
+	if [ "$supervised" = 1 ]; then
+		min_st=$(xray_proc_now_ticks 2>/dev/null || true)
 		perpctl u xray || return 1
 	else
 		env -i PATH="$PATH" "xray.location.asset=$assets" /koolshare/bin/xray run -c "$config" </dev/null >/dev/null 2>&1 9>&- &
@@ -64,23 +116,56 @@ start_updated_xray() {
 	fi
 	if [ -x /koolshare/bin/proc-tool ]; then
 		if [ -n "$_pid" ]; then
-			/koolshare/bin/proc-tool wait --bin xray --match "$config" --pid "$_pid" --timeout-ms 6000 >/dev/null 2>&1 && return 0
+			got_pid=$(/koolshare/bin/proc-tool wait --bin xray --match "$config" --pid "$_pid" --port "$listen_port" --proto tcp --stable-ms "$stable_ms" --timeout-ms 6000 2>/dev/null)
+			if [ "$?" = "0" ] && [ "$got_pid" = "$_pid" ]; then
+				return 0
+			fi
+			kill "$_pid" >/dev/null 2>&1 || true
+			usleep 50000 2>/dev/null || true
+			kill -9 "$_pid" >/dev/null 2>&1 || true
+			wait "$_pid" >/dev/null 2>&1 || true
+			return 1
 		else
-			/koolshare/bin/proc-tool wait --bin xray --match "$config" --timeout-ms 6000 >/dev/null 2>&1 && return 0
+			if [ -n "$min_st" ]; then
+				got_pid=$(/koolshare/bin/proc-tool wait --bin xray --match "$config" --port "$listen_port" --proto tcp --min-start-time "$min_st" --stable-ms "$stable_ms" --timeout-ms 6000 2>/dev/null)
+			else
+				got_pid=$(/koolshare/bin/proc-tool wait --bin xray --match "$config" --port "$listen_port" --proto tcp --stable-ms "$stable_ms" --timeout-ms 6000 2>/dev/null)
+			fi
+			if [ "$?" = "0" ] && [ -n "$got_pid" ]; then
+				return 0
+			fi
+			perpctl d xray >/dev/null 2>&1 || true
+			return 1
 		fi
-		return 1
 	fi
 	while [ "$n" -lt 6 ]; do
 		sleep 1
-		[ -z "$(xray_main_pids)" ] || return 0
+		got_pid=$(xray_main_pids)
+		if [ -n "$got_pid" ] && { [ -z "$_pid" ] || [ "$got_pid" = "$_pid" ]; }; then
+			if ! type fss_named_listener >/dev/null 2>&1 || fss_named_listener tcp "$listen_port" xray >/dev/null 2>&1; then
+				sleep 1
+				if [ "$(xray_main_pids)" = "$got_pid" ]; then
+					if ! type fss_named_listener >/dev/null 2>&1 || fss_named_listener tcp "$listen_port" xray >/dev/null 2>&1; then
+						return 0
+					fi
+				fi
+				break
+			fi
+		fi
 		n=$((n+1))
 	done
+	if [ "$supervised" = 1 ]; then
+		perpctl d xray >/dev/null 2>&1 || true
+	elif [ -n "$_pid" ]; then
+		kill "$_pid" >/dev/null 2>&1 || true
+		wait "$_pid" >/dev/null 2>&1 || true
+	fi
 	return 1
 }
 
 install_xray() {
 	local target="$1" digest="$2" stage="${1%/*}/.fancyss-xray.$$"
-	local config=/koolshare/ss/xray.json assets supervised=0 pid n
+	local config=/koolshare/ss/xray.json assets supervised=0 pid n leftover
 	cd /koolshare/bin || return 1
 	(umask 077; mkdir "$stage") || return 1
 	core_stage="$stage"
@@ -98,16 +183,26 @@ install_xray() {
 	# A rename within the destination filesystem also preserves /data symlinks.
 	mv -f "$stage/new" "$target" || return 1
 	if [ -n "$pid" ]; then
-		if [ "$supervised" = 1 ]; then perpctl d xray; else kill "$pid"; fi
-		n=0
-		while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 120 ]; do
-			usleep 50000 2>/dev/null || sleep 1
-			n=$((n+1))
-		done
+		xray_stop_pid "$pid"
 		if [ "$(xray_main_pids)" = "$pid" ] || ! start_updated_xray; then
-			update_log "新核心未完成切换，恢复原核心。"
+			update_log "新核心未通过端口监听与稳定驻留校验，正在恢复原核心。"
+			if [ "$supervised" = 1 ]; then
+				perpctl d xray >/dev/null 2>&1 || true
+			fi
+			for leftover in $(xray_main_pids); do
+				[ "$leftover" = "$pid" ] && continue
+				kill "$leftover" >/dev/null 2>&1 || true
+				usleep 50000 2>/dev/null || true
+				kill -9 "$leftover" >/dev/null 2>&1 || true
+			done
 			mv -f "$stage/old" "$target" || return 1
-			[ -n "$(xray_main_pids)" ] || start_updated_xray
+			if [ -z "$(xray_main_pids)" ]; then
+				if start_updated_xray; then
+					update_log "已恢复原核心运行。"
+				else
+					update_log "原核心恢复启动失败，请手动重启插件。"
+				fi
+			fi
 			return 1
 		fi
 	fi
