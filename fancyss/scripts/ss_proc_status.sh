@@ -840,7 +840,11 @@ check_status() {
 	echo "🟠 DNS方案：$(GET_DNS_PLAN_NAME)"
 	echo "🟠 DNS劫持：$(GET_SWITCH_NAME "${ss_basic_dns_hijack}")"
 	echo "🟠 UDP透明代理：$(GET_SWITCH_NAME "${mangle}")"
-	echo "🟠 IPv6代理：$(GET_SWITCH_NAME "${ss_basic_proxy_ipv6}")"
+	if [ "${ss_basic_proxy_ipv6}" = "1" ] && [ -f /tmp/.fss_ipv6_proxy_deferred ]; then
+		echo "🟠 IPv6代理：已开启（等待路由器IPv6就绪，当前以纯IPv4模式运行）"
+	else
+		echo "🟠 IPv6代理：$(GET_SWITCH_NAME "${ss_basic_proxy_ipv6}")"
+	fi
 	echo "🟠 黑名单数：域名 ${CURR_BAKD}条，IP/CIDR ${CURR_BAKI}条"
 	echo "🟠 白名单数：域名 ${CURR_WHTD}条，IP/CIDR ${CURR_WHTI}条"
 	echo "🟠 订阅数量：${CURR_SUBS}"
@@ -857,7 +861,7 @@ check_status() {
 
 	ECHO_IPTABLES
 
-	if [ "${ss_basic_proxy_ipv6}" = "1" ];then
+	if [ "${ss_basic_proxy_ipv6}" = "1" ] && [ ! -f /tmp/.fss_ipv6_proxy_deferred ];then
 		ECHO_IP6TABLES
 	fi
 

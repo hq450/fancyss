@@ -403,8 +403,55 @@ check_internet(){
 	[ "$INTERNET6" != 1 ] || check_internet6
 }
 
+FSS_IPV6_DEFER_FLAG="/tmp/.fss_ipv6_proxy_deferred"
+FSS_IPV6_WATCHER_PID="/var/run/fss_ipv6_wait.pid"
+
 ipv6_proxy_enabled() {
-	[ "${ss_basic_proxy_ipv6}" == "1" ]
+	[ "${ss_basic_proxy_ipv6}" == "1" ] && [ ! -f "${FSS_IPV6_DEFER_FLAG}" ]
+}
+
+stop_ipv6_defer_watcher() {
+	local wpid=""
+	if [ -r "${FSS_IPV6_WATCHER_PID}" ]; then
+		read -r wpid < "${FSS_IPV6_WATCHER_PID}" 2>/dev/null || wpid=""
+		case "${wpid}" in
+		''|*[!0-9]*) ;;
+		*) kill "${wpid}" >/dev/null 2>&1 || true ;;
+		esac
+		rm -f "${FSS_IPV6_WATCHER_PID}" >/dev/null 2>&1 || true
+	fi
+}
+
+defer_ipv6_proxy_runtime() {
+	ss_basic_proxy_ipv6="0"
+	ss_basic_chng_ipv6_drop_proxy="1"
+	: > "${FSS_IPV6_DEFER_FLAG}" 2>/dev/null || true
+}
+
+start_ipv6_defer_watcher() {
+	[ -f "${FSS_IPV6_DEFER_FLAG}" ] || return 0
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+	[ "$(dbus get ss_basic_proxy_ipv6 2>/dev/null)" = "1" ] || return 0
+	stop_ipv6_defer_watcher
+	(
+		i=0
+		while [ "${i}" -lt 24 ]; do
+			sleep 5
+			[ -f "${FSS_IPV6_DEFER_FLAG}" ] || exit 0
+			[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || exit 0
+			[ "$(dbus get ss_basic_proxy_ipv6 2>/dev/null)" = "1" ] || exit 0
+			fss_wan_refresh >/dev/null 2>&1 || true
+			if check_internet6_pre >/dev/null 2>&1; then
+				sleep 2
+				[ -f "${FSS_IPV6_DEFER_FLAG}" ] || exit 0
+				/bin/sh /koolshare/ss/ssconfig.sh start_nat >/dev/null 2>&1 || true
+				exit 0
+			fi
+			i=$((i + 1))
+		done
+		rm -f "${FSS_IPV6_WATCHER_PID}" >/dev/null 2>&1 || true
+	) </dev/null >/dev/null 2>&1 8>&- 9>&- 1000>&- &
+	printf '%s\n' "$!" > "${FSS_IPV6_WATCHER_PID}" 2>/dev/null || true
 }
 
 ipv6_proxy_supported() {
@@ -421,6 +468,8 @@ ipv6_proxy_supported() {
 }
 
 check_ipv6_proxy_prerequisites() {
+	stop_ipv6_defer_watcher
+	rm -f "${FSS_IPV6_DEFER_FLAG}" >/dev/null 2>&1 || true
 	ipv6_proxy_enabled || return 0
 	echo_date "➡️ IPv6透明代理预检查..."
 	if ! ipv6_proxy_supported; then
@@ -456,20 +505,22 @@ check_ipv6_proxy_prerequisites() {
 	check_internet6_pre
 	if [ "${INTERNET6}" != "1" ];then
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		echo_date "+ 检测到路由器当前没有可用的IPv6全局地址，无法开启IPv6透明代理！ +"
+		echo_date "+ 检测到路由器当前暂未获取到可用的IPv6全局地址，本次先回退到纯IPv4模式！ +"
+		echo_date "+ 已保留【开启ipv6代理】开关，待路由器获取到IPv6地址后将自动启用。       +"
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		disable_ipv6_proxy_runtime
-		echo_date "↪ 已自动关闭IPv6代理开关，回退到纯IPv4代理模式继续运行。"
+		defer_ipv6_proxy_runtime
+		echo_date "↪ 本次以纯IPv4代理模式继续运行（未修改IPv6代理开关设置）。"
 		return 0
 	fi
 
 	check_internet6
 	if [ "${INTERNET6}" != "1" ];then
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		echo_date "+ 检测到路由器当前无法正常访问IPv6公网，无法开启IPv6透明代理！ +"
+		echo_date "+ 检测到路由器当前暂无法正常访问IPv6公网，本次先回退到纯IPv4模式！     +"
+		echo_date "+ 已保留【开启ipv6代理】开关，待IPv6网络就绪后将自动启用。             +"
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		disable_ipv6_proxy_runtime
-		echo_date "↪ 已自动关闭IPv6代理开关，回退到纯IPv4代理模式继续运行。"
+		defer_ipv6_proxy_runtime
+		echo_date "↪ 本次以纯IPv4代理模式继续运行（未修改IPv6代理开关设置）。"
 		return 0
 	fi
 
@@ -3452,7 +3503,8 @@ check_status() {
 
 disable_ss() {
 	fss_require_iptables || return 1
-	rm -f "$WAN_STATE" "$FSS_APPLY_STATE"
+	stop_ipv6_defer_watcher
+	rm -f "$WAN_STATE" "$FSS_APPLY_STATE" "${FSS_IPV6_DEFER_FLAG}"
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date ------------------------- 关闭【科学上网】 -----------------------------
@@ -3706,6 +3758,7 @@ apply_ss() {
 	# store current status
 	dbus set ss_basic_status="1"
 	save_apply_signature "$startup_signature" || echo_date "配置基线保存失败，下次将完整应用。"
+	start_ipv6_defer_watcher
 	echo_date ------------------------ 【科学上网】 启动完毕 ------------------------
 	FSS_SKIP_XRAY_PORT_CLEANUP=""
 	rm -f "${shunt_prev_xray_json}" >/dev/null 2>&1
@@ -3817,7 +3870,10 @@ handle_wan_event() {
 	fss_base_load_current_node_env
 	refresh_runtime_context
 	check_internet6_pre
-	if [ -n "$FSS_WAN_IF" ] && [ -d "/sys/class/net/$FSS_WAN_IF" ] && [ -s "$WAN_STATE" ] && [ "$(cat "$WAN_STATE")" = "$(fss_wan_signature)" ] && wan_services_ready; then
+	if [ -f "${FSS_IPV6_DEFER_FLAG}" ] && [ "${INTERNET6}" = "1" ]; then
+		echo_date "检测到路由器IPv6已就绪，正在自动启用IPv6透明代理..."
+		apply_ss
+	elif [ -n "$FSS_WAN_IF" ] && [ -d "/sys/class/net/$FSS_WAN_IF" ] && [ -s "$WAN_STATE" ] && [ "$(cat "$WAN_STATE")" = "$(fss_wan_signature)" ] && wan_services_ready; then
 		check_internet || return 1
 		apply_ss_by_nat
 	else

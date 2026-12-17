@@ -58,6 +58,7 @@ pick_status_urls() {
 write_waiting_cache() {
 	local now="$(TZ=UTC-8 date -R "+%Y-%m-%d %H:%M:%S")"
 	local ipv6="$(dbus get ss_basic_proxy_ipv6)"
+	[ ! -f /tmp/.fss_ipv6_proxy_deferred ] || ipv6="0"
 	mkdir -p /tmp/upload
 	if [ "${ipv6}" = "1" ];then
 		printf '%s' "国外IPv4 【${now}】：等待...@@国外IPv6 【${now}】：等待...@@国内连接 【${now}】：等待..." > "${STATUS_DAEMON_LEGACY}"
@@ -86,6 +87,7 @@ start_status_daemon() {
 	EOF
 	interval_ms="$(pick_status_interval_ms)"
 	proxy_ipv6="$(dbus get ss_basic_proxy_ipv6)"
+	[ ! -f /tmp/.fss_ipv6_proxy_deferred ] || proxy_ipv6="0"
 	env TZ="$(status_tool_tz)" start-stop-daemon -S -q -b -m -p "${STATUS_DAEMON_PIDFILE}" -x "${STATUS_TOOL_BIN}" -- daemon \
 		--china-url "${chn_url}" \
 		--foreign-url "${frn_url}" \
@@ -109,6 +111,7 @@ start_status_serve() {
 	$(pick_status_urls)
 	EOF
 	proxy_ipv6="$(dbus get ss_basic_proxy_ipv6)"
+	[ ! -f /tmp/.fss_ipv6_proxy_deferred ] || proxy_ipv6="0"
 	ps w | grep -E '(^| )/koolshare/bin/status-tool serve( |$)' | grep -v grep | awk '{print $1}' | while read -r pid; do
 		[ -n "${pid}" ] && kill "${pid}" >/dev/null 2>&1
 	done

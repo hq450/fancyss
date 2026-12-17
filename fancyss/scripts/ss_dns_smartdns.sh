@@ -319,7 +319,7 @@ $(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
 $(fss_airport_special_iter_active_tsv 2>/dev/null)
 		EOF
 	}
-	if [ "${ss_basic_proxy_ipv6}" = "1" ];then
+	if [ "${ss_basic_proxy_ipv6}" = "1" ] && [ ! -f /tmp/.fss_ipv6_proxy_deferred ];then
 		cat >> "${outfile}" <<-'EOF'
 force-AAAA-SOA no
 EOF

@@ -40,6 +40,7 @@ HEART_STATUS=$(dbus get ss_heart_beat)
 CHN_TEST_SITE="${ss_basic_curl}"
 FRN_TEST_SITE="${ss_basic_furl}"
 PROXY_IPV6=$(dbus get ss_basic_proxy_ipv6)
+[ ! -f /tmp/.fss_ipv6_proxy_deferred ] || PROXY_IPV6="0"
 [ -n "${CHN_TEST_SITE}" ] || CHN_TEST_SITE="$(get_fancyss_default_curl)"
 [ -n "${FRN_TEST_SITE}" ] || FRN_TEST_SITE="$(get_fancyss_default_furl)"
 

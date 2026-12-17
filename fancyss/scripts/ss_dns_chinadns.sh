@@ -990,6 +990,8 @@ chinadns_append_airport_groups() {
 		if ipv6_proxy_enabled; then
 			chng_drop_proxy="0"
 			echo_date "检测到IPv6透明代理已开启，代理域名的AAAA过滤将自动关闭。"
+		elif [ -f /tmp/.fss_ipv6_proxy_deferred ]; then
+			chng_drop_proxy="1"
 		fi
 		if [ "${chng_drop_direc}" == "0" -a "${chng_drop_proxy}" == "1" ];then
 			chng_no_ipv6_desc="过滤代理域名"
