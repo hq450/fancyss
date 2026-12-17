@@ -2754,6 +2754,75 @@ fss_shunt_build_xray_config() {
 	build_started="$(date +%s)"
 	fss_shunt_validate_current_node "${current_id}" || return 1
 	fss_shunt_prepare_runtime || return 1
+
+	local node_tool=""
+	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] && node_tool="$(fss_pick_node_tool 2>/dev/null)" && fss_node_tool_supports_command "${node_tool}" "build-shunt-config"; then
+		local nt_backend="" nt_tuic_lim=0 nt_ssr_lim=0 nt_arch_label="32位"
+		local nt_out="" nt_err_file="${tmp_file}.nt_err" nt_rc=0
+		local nt_rebuilt=0 nt_pruned=0 nt_helpers=0 nt_native=0 nt_shell=0 nt_missing=0 nt_other=0
+		local _k="" _v=""
+		default_target="$(fss_shunt_get_effective_default_target 2>/dev/null || true)"
+		[ -n "${default_target}" ] || default_target="${current_id}"
+		nt_backend="$(fss_shunt_rule_backend)"
+		nt_tuic_lim="$(fss_shunt_protocol_limit 7)"
+		nt_ssr_lim="$(fss_shunt_protocol_limit 1)"
+		fss_shunt_is_64bit_arch && nt_arch_label="64位"
+		fss_shunt_runtime_artifact_lock_acquire || return 1
+		nt_out="$("${node_tool}" build-shunt-config \
+			--id "${current_id}" \
+			--default-target "${default_target}" \
+			--runtime-dir "${FSS_SHUNT_RUNTIME_DIR}" \
+			--output "${tmp_file}" \
+			--backend "${nt_backend}" \
+			--presets-file "${FSS_SHUNT_META_PRESETS_FILE}" \
+			--anytls-conf "/tmp/anytls_shunt.json" \
+			--tuic-limit "${nt_tuic_lim}" \
+			--ssr-limit "${nt_ssr_lim}" \
+			--arch-label "${nt_arch_label}" 2>"${nt_err_file}")" || nt_rc=$?
+		if [ "${nt_rc}" -eq 0 ] && [ -s "${tmp_file}" ]; then
+			while IFS='=' read -r _k _v; do
+				case "${_k}" in
+				rebuilt) nt_rebuilt="${_v}" ;;
+				pruned) nt_pruned="${_v}" ;;
+				helpers) nt_helpers="${_v}" ;;
+				native) nt_native="${_v}" ;;
+				shell) nt_shell="${_v}" ;;
+				missing) nt_missing="${_v}" ;;
+				other) nt_other="${_v}" ;;
+				esac
+			done <<-EOF_NT_SHUNT
+${nt_out}
+EOF_NT_SHUNT
+			if [ "${nt_helpers}" = "1" ]; then
+				fss_shunt_start_runtime_artifact_helpers "${FSS_SHUNT_RUNTIME_DIR}/cache_ids.txt" >/dev/null 2>&1 || true
+			fi
+			if [ "${nt_pruned}" = "1" ] && [ -f "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}" ]; then
+				fss_shunt_rebuild_proxy_domains "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}" "${FSS_SHUNT_RUNTIME_ACTIVE_FILE}.proxy.$$" >/dev/null 2>&1 || true
+			fi
+			fss_shunt_state_ready "runtime_artifact" "${FSS_SHUNT_RUNTIME_DIR}/cache_ids.txt" "分流运行产物已就绪。"
+			fss_shunt_runtime_artifact_lock_release
+			rm -f "${nt_err_file}" >/dev/null 2>&1
+			if [ "${nt_rebuilt}" = "1" ]; then
+				fss_shunt_log "ℹ️通过node-tool重建shunt统一运行产物与配置（native ${nt_native}，shell ${nt_shell}，missing ${nt_missing}，other ${nt_other}）。"
+			else
+				fss_shunt_log "ℹ️通过node-tool复用shunt运行产物并生成配置（native ${nt_native}，shell ${nt_shell}，missing ${nt_missing}，other ${nt_other}）。"
+			fi
+			mv -f "${tmp_file}" "${config_file}"
+			build_elapsed=$(( $(date +%s) - build_started ))
+			fss_shunt_log "xray分流配置已生成，用时${build_elapsed}s。"
+			return 0
+		fi
+		fss_shunt_runtime_artifact_lock_release
+		if [ -s "${nt_err_file}" ]; then
+			local _err_line=""
+			while IFS= read -r _err_line; do
+				[ -n "${_err_line}" ] && fss_shunt_log "${_err_line}"
+			done < "${nt_err_file}"
+		fi
+		rm -f "${nt_err_file}" "${tmp_file}" >/dev/null 2>&1
+		return 1
+	fi
+
 	fss_shunt_prepare_outbound_cache "${current_id}" || return 1
 	fss_shunt_sync_anytls_config "${current_id}" || return 1
 	fss_shunt_sync_protocol_sidecar_configs || return 1
