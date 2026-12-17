@@ -2755,7 +2755,7 @@ install_now(){
 	[ -n "${ss_basic_noruncheck}" ] && dbus remove ss_basic_noruncheck >/dev/null 2>&1
 	[ -n "${ss_basic_tfo}" ] && dbus remove ss_basic_tfo >/dev/null 2>&1
 	[ -n "${ss_basic_shunt_hot_reload}" ] && dbus remove ss_basic_shunt_hot_reload >/dev/null 2>&1
-	[ -z "${ss_basic_qrcode}" ] && dbus set ss_basic_qrcode=1
+	[ -n "${ss_basic_qrcode}" ] && dbus remove ss_basic_qrcode >/dev/null 2>&1
 	[ -z "${ss_basic_node_cards}" ] && dbus set ss_basic_node_cards=1
 
 	[ -z "${ss_basic_chng_xact}" ] && dbus set ss_basic_chng_xact=0

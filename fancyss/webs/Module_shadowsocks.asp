@@ -13248,7 +13248,6 @@ function save(_chainValidated, _socksConfirmed) {
 	  "ss_basic_noserver",
 	  "ss_basic_node_cards",
 	  "ss_basic_dragable",
-	  "ss_basic_qrcode",
 	  "ss_basic_enable",
 	  "ss_basic_nonetcheck",
 	  "ss_basic_nochnipcheck",
@@ -14674,7 +14673,7 @@ function verifyFields(r) {
 	}
 	// push on click
 	var trid = $(r).attr("id")
-	if ( trid == "ss_basic_qrcode" || trid == "ss_basic_dragable" || trid == "ss_basic_tablet" || trid == "ss_basic_noserver" || trid == "ss_basic_node_cards") {
+	if ( trid == "ss_basic_dragable" || trid == "ss_basic_tablet" || trid == "ss_basic_noserver" || trid == "ss_basic_node_cards") {
 		var dbus_post = {};
 		dbus_post[trid] = E(trid).checked ? '1' : '0';
 		push_data("dummy_script.sh", "", dbus_post, "1");
@@ -17693,8 +17692,8 @@ function refresh_html() {
 	for (var i = 0; i < displayNodes.length; i++) {
 		var c = confs[displayNodes[i]];
 		if (!c) continue;
-		var qrcodeEnabled = E("ss_basic_qrcode").checked;
-		var serverDragable = !qrcodeEnabled && E("ss_basic_dragable").checked;
+		var qrcodeEnabled = true;
+		var serverDragable = false;
 	//for (var field in confs) {
 		//var c = confs[field];
 		html += '<tr id="node_' + c["node"] + '">';
@@ -25779,7 +25778,6 @@ function toggleKeyMask(o, show){
 															]},
 															{ td: '<tr><td class="smth" style="font-weight: bold;" colspan="2">节点列表</td></tr>'},
 															{ title: '节点列表最大显示行数', id:'ss_basic_row', type:'select', func:'onchange="save_row();"', style:'width:auto', options:[]},
-															{ title: '开启生成二维码功能', id:'ss_basic_qrcode', func:'v', type:'checkbox', value:true},
 															{ title: '开启节点排序功能', id:'ss_basic_dragable', func:'v', type:'checkbox', value:true},
 															{ title: '节点管理使用卡片视图', id:'ss_basic_node_cards', func:'v', type:'checkbox', value:true},
 															{ title: '节点管理页面设为默认标签页', id:'ss_basic_tablet', func:'v', type:'checkbox', value:false},
