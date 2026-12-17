@@ -2865,6 +2865,10 @@ wt_retired_form(){
 		return 1
 	fi
 	ai="$(wt_node_get_plain "${p}_network_security_ai" "$n")"
+	if [ "${t}" = "4" ] && [ "$(wt_node_get_plain xray_network "$n")" = "xhttp" ]; then
+		local _xextra="$(wt_node_get_plain xray_xhttp_extra "$n")"
+		[ -n "${_xextra}" ] && printf '%s' "${_xextra}" | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+	fi
 	fss_xray_form_transport_issue \
 		"$(wt_node_get_plain "${p}_network" "$n")" \
 		"$(wt_node_get_plain "${p}_headtype_kcp" "$n")" \

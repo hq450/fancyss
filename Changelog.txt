@@ -3,6 +3,7 @@ fancyss Changelog
 3.6.10（20261218）
 
   问题修复与稳定性优化
+   - fix	升级内置 `sub-tool` 至 `v0.1.48`，统一 XHTTP 独立下行（`downloadSettings`）的订阅安全选项优先级与后台预检：`--force-secure 1` 现同时剥离 URI 与 Clash XHTTP 下行中的 `allowInsecure`，`--sub-ai 1` 不再对 Clash VLESS/VMess XHTTP 下行注入 `allowInsecure: true`（严格限定于 AnyTLS/TUIC）；同步补齐 Shell/jq（`retired_transport`）与测速预检（`wt_retired_form`）对 `xray_xhttp_extra` 中 `allowInsecure: true` 的识别，与 `sub-tool filter-xray-retired` 保持完全一致。
    - fix	升级订阅解析缓存结构版本 `SUB_PARSED_CACHE_META_SCHEMA` 至 `11`，确保从旧版升级后首次原样刷新订阅即可自动重建解析缓存并应用最新解析修复（如 #33980 XHTTP 独立下行继承修复），同时保留节点 ID、主备与分流引用，第二次刷新恢复零写入缓存命中。
    - fix	加固增量安装器（`install.sh`）在 `/jffs` 空间紧张与异常包场景下的文件安全性：清理旧文件前新增 `verify_manifest_candidates` 逐项核验全部待写候选文件的存在性、字节长度与 MD5 摘要（仅已确认延期移交的 `websocketd` 例外）；`atomic_install_file` 源文件缺失改为报错、替换软链接改为先完整写入临时文件再原子 `mv`、空间紧张腾挪前先在内存临时目录保留旧文件副本并在复制或更名失败时自动回滚恢复（内存不足无法备份时拒绝破坏性删除）。
    - fix	完善在线更新与安装收尾的分段核验：分别校验文件更新、`ss_basic_version_local` 与软件中心版本号（`softcenter_module_shadowsocks_version`，均支持大环境 `env -i` 干净写入回退）以及原启用状态下的 `ssconfig.sh restart` 服务恢复结果，不再在软件中心登记失败或重启失败时误报「更新完毕」，失败时给出明确的日志路径与手动恢复指引（原停用设备仍保持停用）。
