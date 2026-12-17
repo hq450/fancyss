@@ -166,8 +166,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 	var id = 1 + Math.floor(Math.random() * 99999999), toast, previousText, fullLog = false;
 	var startedAt = performance.now(), stepElement, latestStep;
 	var mode = action === "restart" ? db_ss.ss_basic_mode : E("ss_basic_mode").value;
-	var hot = E("ss_basic_shunt_hot_reload");
-	var logOnly = !hot || !hot.checked || action === "restart" || action === "stop";
+	var logOnly = action === "restart" || action === "stop";
 	var labels = {shunt:"正在热更新分流规则", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", dns:"正在热重载 DNS 服务", "acl-cron":"正在更新访问控制和定时任务", "acl-dns":"正在更新访问控制和 DNS", "cron-dns":"正在更新定时任务和 DNS", "acl-cron-dns":"正在局部更新配置"};
 	function target(tag) {
 		if (tag === "direct") return "DIRECT（直连）";
@@ -336,7 +335,10 @@ function fssApplySettings(action, fields, requestedTarget) {
 	function retry() {
 		if (completed) return;
 		if (Date.now() >= deadline) unavailable();
-		else setTimeout(poll, fullLog ? 1000 : 250);
+		else {
+			var waitFirstLog = fullLog && (!E("log_content3") || !E("log_content3").value || E("log_content3").value === "正在读取本次操作日志…");
+			setTimeout(poll, fullLog ? (waitFirstLog ? 350 : 1000) : 250);
+		}
 	}
 	function fallbackToHttpPoll() {
 		if (completed || wsFallbackStarted) return;

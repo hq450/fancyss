@@ -8,7 +8,7 @@ SERVICE_ACTION=$1
 . /koolshare/scripts/ss_jq.sh
 case "$1" in
 restart|apply|start|start_nat|failover)
-	if { [ "$SERVICE_ACTION" = restart ] || [ "$(dbus get ss_basic_enable)" = 1 ]; } && ! PATH=/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin fss_prepare_jq; then
+	if [ "${FSS_JQ_PREPARED:-0}" != "1" ] && { [ "$SERVICE_ACTION" = restart ] || [ "$(dbus get ss_basic_enable)" = 1 ]; } && ! PATH=/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin fss_prepare_jq; then
 		printf '%s\n' "$FSS_JQ_HINT" >&2
 		# Boot, cron and WAN hooks can run without a web log collector.
 		if [ -z "${FSS_APPLY_RESULT:-}" ]; then
@@ -3479,6 +3479,8 @@ disable_ss() {
 }
 
 apply_ss() {
+	echo_date ======================= 梅林固件 - 【科学上网】 ========================
+	echo_date
 	fss_require_iptables || return 1
 	prepare_acl_rules || return 1
 	fss_init_acl_context
@@ -3488,8 +3490,6 @@ apply_ss() {
 	local shunt_hot_restart="0"
 	local shunt_prev_xray_json=""
 
-	echo_date ======================= 梅林固件 - 【科学上网】 ========================
-	echo_date
 	if [ "${ss_basic_status}" == "1" ];then
 		if shunt_hot_restart_eligible; then
 			shunt_prev_xray_json="/tmp/fss_shunt_prev_xray.json.$$"

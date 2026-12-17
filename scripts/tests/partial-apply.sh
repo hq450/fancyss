@@ -64,7 +64,7 @@ echo 'fss_node_current=24' >fss_.db
 acknowledge_shunt_settings "$(apply_settings_signature)"
 [[ $(scope_now) = full ]]
 
-# Identical saved settings restart the service while hot reload is off (also on older installs).
+# Identical saved settings skip restart even while xray hot reload is off; ACL edits remain gated.
 (
 	WAN_STATE=$tmp/wan-state
 	echo fixture >"$WAN_STATE"
@@ -76,7 +76,7 @@ acknowledge_shunt_settings "$(apply_settings_signature)"
 		[[ $hot == missing ]] || echo "ss_basic_shunt_hot_reload=$hot" >>ss.db
 		save_apply_signature "$(apply_settings_signature)"
 		plan_saved_settings
-		if [[ $hot == 1 ]]; then [[ $scope == unchanged ]]; else [[ $scope == full ]]; fi
+		[[ $scope == unchanged ]]
 		echo 'ss_acl_mode_3=0' >>ss.db
 		plan_saved_settings
 		if [[ $hot == 1 ]]; then [[ $scope == acl ]]; else [[ $scope == full ]]; fi

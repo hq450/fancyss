@@ -685,6 +685,69 @@ fss_shunt_node_has_static_cfg_err() {
 	local node_id="$1"
 	local node_type="$2"
 	local p="xray" ai="" uj="" jb64=""
+	local nt_bin="" nt_out="" qfields="" line="" k="" v=""
+	local f_server="" f_hy2_server="" f_net="" f_kcp="" f_seed="" f_flow="" f_sec="" f_enc=""
+	case "${node_type}" in
+	3) p="v2ray" ;;
+	4) p="xray" ;;
+	5|8) ;;
+	*) return 1 ;;
+	esac
+	if [ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] && nt_bin="$(fss_pick_node_tool 2>/dev/null)"; then
+		case "${node_type}" in
+		5) qfields="server trojan_ai" ;;
+		8) qfields="hy2_server hy2_ai" ;;
+		3) qfields="v2ray_use_json v2ray_network v2ray_headtype_kcp v2ray_kcp_seed v2ray_flow v2ray_network_security v2ray_network_security_ai server" ;;
+		4) qfields="xray_use_json xray_network xray_headtype_kcp xray_kcp_seed xray_flow xray_network_security xray_network_security_ai server xray_encryption" ;;
+		esac
+		nt_out="$("${nt_bin}" current-env --ids "${node_id}" --fields "${qfields}" 2>/dev/null || true)"
+		if [ -n "${nt_out}" ]; then
+			while IFS= read -r line; do
+				case "${line}" in
+				export\ ss_basic_*=*)
+					k="${line#export ss_basic_}"
+					v="${k#*=}"
+					k="${k%%=*}"
+					v="${v#\'}"
+					v="${v%\'}"
+					case "${k}" in
+					server) f_server="${v}" ;;
+					hy2_server) f_hy2_server="${v}" ;;
+					trojan_ai|hy2_ai|v2ray_network_security_ai|xray_network_security_ai) ai="${v}" ;;
+					v2ray_use_json|xray_use_json) uj="${v}" ;;
+					v2ray_network|xray_network) f_net="${v}" ;;
+					v2ray_headtype_kcp|xray_headtype_kcp) f_kcp="${v}" ;;
+					v2ray_kcp_seed|xray_kcp_seed) f_seed="${v}" ;;
+					v2ray_flow|xray_flow) f_flow="${v}" ;;
+					v2ray_network_security|xray_network_security) f_sec="${v}" ;;
+					xray_encryption) f_enc="${v}" ;;
+					esac
+					;;
+				esac
+			done <<-EOF_NT_ERR
+${nt_out}
+EOF_NT_ERR
+			case "${node_type}" in
+			5)
+				fss_xray_form_transport_issue "" "" "" "" "" "5" "${f_server}" "" "${ai}" >/dev/null
+				return $?
+				;;
+			8)
+				fss_xray_form_transport_issue "" "" "" "" "" "8" "${f_hy2_server}" "" "${ai}" >/dev/null
+				return $?
+				;;
+			esac
+			if [ "${uj}" = "1" ]; then
+				jb64="$(fss_get_node_field_plain "${node_id}" "${p}_json" 2>/dev/null)"
+				[ -n "${jb64}" ] && fss_b64_decode "${jb64}" 2>/dev/null | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+				return 1
+			fi
+			fss_xray_form_transport_issue \
+				"${f_net}" "${f_kcp}" "${f_seed}" "${f_flow}" "${f_sec}" \
+				"${node_type}" "${f_server}" "${f_enc}" "${ai}" >/dev/null
+			return $?
+		fi
+	fi
 	case "${node_type}" in
 	5)
 		fss_xray_form_transport_issue "" "" "" "" "" "5" "$(fss_get_node_field_plain "${node_id}" server 2>/dev/null)" "" "$(fss_get_node_field_plain "${node_id}" trojan_ai 2>/dev/null)" >/dev/null
@@ -694,9 +757,6 @@ fss_shunt_node_has_static_cfg_err() {
 		fss_xray_form_transport_issue "" "" "" "" "" "8" "$(fss_get_node_field_plain "${node_id}" hy2_server 2>/dev/null)" "" "$(fss_get_node_field_plain "${node_id}" hy2_ai 2>/dev/null)" >/dev/null
 		return $?
 		;;
-	3) p="v2ray" ;;
-	4) p="xray" ;;
-	*) return 1 ;;
 	esac
 	uj="$(fss_get_node_field_plain "${node_id}" "${p}_use_json" 2>/dev/null)"
 	if [ "${uj}" = "1" ]; then
@@ -1032,10 +1092,18 @@ fss_shunt_resolve_default_node_id() {
 	local node_id="$1"
 	FSS_SHUNT_DEFAULT_NODE_ID_PICK=""
 
-	[ -n "${node_id}" ] || node_id="$(fss_shunt_get_current_node_id 2>/dev/null)"
-	if [ -n "${node_id}" ] && fss_shunt_target_is_proxy_node "${node_id}"; then
-		FSS_SHUNT_DEFAULT_NODE_ID_PICK="${node_id}"
-		return 0
+	if [ -n "${node_id}" ]; then
+		if fss_shunt_target_is_proxy_node "${node_id}"; then
+			FSS_SHUNT_DEFAULT_NODE_ID_PICK="${node_id}"
+			return 0
+		fi
+	else
+		node_id="$(fss_shunt_get_current_node_id 2>/dev/null)"
+		if [ -n "${node_id}" ]; then
+			FSS_SHUNT_DEFAULT_NODE_ID_PICK="${node_id}"
+			FSS_SHUNT_NODE_SUPPORTED_CACHE="${FSS_SHUNT_NODE_SUPPORTED_CACHE:-} ${node_id}"
+			return 0
+		fi
 	fi
 	node_id="$(fss_shunt_get_configured_default_target 2>/dev/null)"
 	if [ -n "${node_id}" ] && fss_shunt_target_is_proxy_node "${node_id}"; then

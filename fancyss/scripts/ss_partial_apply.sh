@@ -273,9 +273,9 @@ plan_saved_settings() {
 	local hot_opt=""
 	hot_opt=$(dbus get ss_basic_shunt_hot_reload)
 	signature=$(apply_settings_signature) && scope=$(saved_apply_scope "$signature") || scope=full
-	# Pure same-plan DNS changes hot-reload regardless of the xray hot-reload checkbox;
-	# other partial scopes (acl/cron/unchanged) remain gated behind hot-reload opt-in.
-	if [ "$hot_opt" != 1 ] && [ "$scope" != dns ]; then
+	# Pure same-plan DNS changes and unchanged saves do not require xray hot-reload;
+	# other partial scopes (acl/cron) remain gated behind hot-reload opt-in.
+	if [ "$hot_opt" != 1 ] && [ "$scope" != dns ] && [ "$scope" != unchanged ]; then
 		scope=full
 		return 0
 	fi
