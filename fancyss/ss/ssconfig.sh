@@ -1381,6 +1381,112 @@ restore_conf() {
 	fi
 }
 
+fss_proc_start_time() {
+	local pid="$1" stat_line="" rest=""
+	[ -r "/proc/${pid}/stat" ] || return 1
+	IFS= read -r stat_line < "/proc/${pid}/stat" 2>/dev/null || return 1
+	rest="${stat_line##*) }"
+	[ "${rest}" != "${stat_line}" ] || return 1
+	# Field 22 of /proc/<pid>/stat is starttime; after ") ", state is field 1 -> starttime is field 20.
+	printf '%s\n' "${rest}" | awk '{print $20}'
+}
+
+fss_proc_comm_matches() {
+	local pid="$1" expected="$2" comm="" exp="" exp15=""
+	[ -r "/proc/${pid}/comm" ] || return 0
+	IFS= read -r comm < "/proc/${pid}/comm" 2>/dev/null || return 0
+	[ -n "${comm}" ] || return 1
+	for exp in ${expected}; do
+		[ "${comm}" = "${exp}" ] && return 0
+		if [ "${#exp}" -gt 15 ]; then
+			exp15="${exp%${exp#???????????????}}"
+			[ "${comm}" = "${exp15}" ] && return 0
+		fi
+	done
+	return 1
+}
+
+fss_stop_managed_pids() {
+	local expected="$1" force9="$2"
+	shift 2
+	local p="" st="" pairs="" pair="" alive="" cur_st=""
+	for p in "$@"; do
+		[ -n "${p}" ] || continue
+		fss_proc_comm_matches "${p}" "${expected}" || continue
+		st="$(fss_proc_start_time "${p}" 2>/dev/null || true)"
+		kill "${p}" >/dev/null 2>&1 || true
+		pairs="${pairs} ${p}:${st}"
+	done
+	if [ "${force9}" = "1" ] && [ -n "${pairs# }" ]; then
+		for pair in ${pairs}; do
+			p="${pair%%:*}"
+			st="${pair#*:}"
+			kill -0 "${p}" 2>/dev/null || continue
+			alive="${alive} ${pair}"
+		done
+		if [ -n "${alive# }" ]; then
+			usleep 50000 2>/dev/null || true
+			for pair in ${alive}; do
+				p="${pair%%:*}"
+				st="${pair#*:}"
+				kill -0 "${p}" 2>/dev/null || continue
+				fss_proc_comm_matches "${p}" "${expected}" || continue
+				if [ -n "${st}" ]; then
+					cur_st="$(fss_proc_start_time "${p}" 2>/dev/null || true)"
+					[ "${cur_st}" = "${st}" ] || continue
+				fi
+				kill -9 "${p}" >/dev/null 2>&1 || true
+			done
+		fi
+	fi
+}
+
+fss_collect_managed_pids() {
+	local ps_snap="${1:-}"
+	[ -n "${ps_snap}" ] || ps_snap=$(ps w 2>/dev/null)
+	printf '%s\n' "${ps_snap}" | awk '
+		BEGIN { cmd_col = 5 }
+		NR == 1 && $1 !~ /^[0-9]+$/ {
+			for (i = 1; i <= NF; i++) {
+				if ($i == "COMMAND" || $i == "CMD") { cmd_col = i; break }
+			}
+			next
+		}
+		{
+			pid = $1
+			if (pid !~ /^[0-9]+$/ || NF < cmd_col) next
+			argv0 = $(cmd_col)
+			if (substr(argv0, 1, 1) == "[") next
+			bin = argv0
+			sub(/^.*\//, "", bin)
+			args = ""
+			for (i = cmd_col + 1; i <= NF; i++) {
+				args = (args == "" ? $i : args " " $i)
+			}
+			cmdline = (args == "" ? argv0 : argv0 " " args)
+		}
+		bin == "v2ray" && (index(cmdline, "/koolshare/ss/") || argv0 == "/koolshare/bin/v2ray") { v2ray = v2ray " " pid; next }
+		bin == "xray" && index(cmdline, "/koolshare/ss/") { xray = xray " " pid; next }
+		bin == "rss-redir" && (index(cmdline, "/koolshare/ss/") || index(cmdline, "/var/run/") || argv0 == "/koolshare/bin/rss-redir") { rssredir = rssredir " " pid; next }
+		bin == "rss-local" && args ~ /(^|[ \t])23456([ \t]|$)/ && (index(cmdline, "/koolshare/ss/") || index(cmdline, "/var/run/ssrlocal.pid")) { ssrlocal = ssrlocal " " pid; next }
+		bin == "rss-local" && index(cmdline, "fss_shunt_sidecars") { ssrshunt = ssrshunt " " pid; next }
+		bin == "ss-tunnel" && (index(cmdline, "/koolshare/ss/") || index(cmdline, "/var/run/") || argv0 == "/koolshare/bin/ss-tunnel") { sstunnel = sstunnel " " pid; next }
+		bin == "chinadns-ng" && (index(cmdline, "/tmp/chinadns_ng") || index(cmdline, "/koolshare/ss/")) { chng = chng " " pid; next }
+		bin == "smartdns" && (index(cmdline, "/tmp/smartdns_fancyss") || index(cmdline, "/tmp/smartdns_airport_sidecar_") || index(cmdline, "/tmp/fss_airport_bootstrap.") || index(cmdline, "/koolshare/ss/")) { sdns = sdns " " pid; next }
+		bin == "haveged" && argv0 == "/koolshare/bin/haveged" { haveged = haveged " " pid; next }
+		bin == "socat" && args ~ /(2055|2056)/ { socat = socat " " pid; next }
+		bin == "ipt2socks" && args ~ /(^|[ \t])3333([ \t]|$)/ && args ~ /(^|[ \t])23456([ \t]|$)/ { ipt2socks = ipt2socks " " pid; next }
+		bin == "naive" && (index(cmdline, "/proc/self/fd/0") || index(cmdline, "/koolshare/ss/")) { naive = naive " " pid; next }
+		bin == "tuic-client" && (index(cmdline, "/koolshare/ss/") || index(cmdline, "fss_shunt_sidecars") || index(cmdline, "fancyss-shunt-hot")) { tuic = tuic " " pid; next }
+		bin == "anytls-zig" && (index(cmdline, "/tmp/anytls_pass") || index(cmdline, "/tmp/anytls_shunt.json") || index(cmdline, "127.0.0.1:23456") || index(cmdline, "fss_shunt_sidecars") || index(cmdline, "fancyss-shunt-hot")) { anytls = anytls " " pid; next }
+		(bin == "obfs-local" || bin == "shunt-obfs") && (index(cmdline, "/var/run/obfs_local.pid") || index(cmdline, "fss_shunt_sidecars") || index(cmdline, "fancyss-shunt-hot")) { obfs = obfs " " pid; next }
+		END {
+			printf "p_v2ray=\"%s\"; p_xray=\"%s\"; p_rssredir=\"%s\"; p_ssrlocal=\"%s\"; p_ssrshunt=\"%s\"; p_sstunnel=\"%s\"; p_chng=\"%s\"; p_sdns=\"%s\"; p_haveged=\"%s\"; p_socat=\"%s\"; p_ipt2socks=\"%s\"; p_naive=\"%s\"; p_tuic=\"%s\"; p_anytls=\"%s\"; p_obfs=\"%s\"\n",
+				v2ray, xray, rssredir, ssrlocal, ssrshunt, sstunnel, chng, sdns, haveged, socat, ipt2socks, naive, tuic, anytls, obfs
+		}
+	'
+}
+
 kill_process() {
 	if [ -d /var/run/fancyss-shunt-hot ]; then
 		sh /koolshare/scripts/ss_shunt_hot_reload.sh clear || echo_date "清理动态出站辅助进程时遇到错误，继续关闭代理。"
@@ -1389,39 +1495,14 @@ kill_process() {
 		fss_shunt_stop_protocol_sidecars
 	fi
 
-	# Single ps w snapshot instead of 14 separate pidof / ps|grep pipelines.
-	local ps_snap="" p_v2ray="" p_xray="" p_rssredir="" p_ssrlocal="" p_ssrshunt="" p_sstunnel=""
+	# Single ps w snapshot filtered by exact executable name and fancyss-owned config/marker.
+	local p_v2ray="" p_xray="" p_rssredir="" p_ssrlocal="" p_ssrshunt="" p_sstunnel=""
 	local p_chng="" p_sdns="" p_haveged="" p_socat="" p_ipt2socks="" p_naive="" p_tuic="" p_anytls="" p_obfs=""
-	ps_snap=$(ps w 2>/dev/null)
-	eval "$(printf '%s\n' "${ps_snap}" | awk '
-		/awk/ { next }
-		{ pid = $1 }
-		pid !~ /^[0-9]+$/ { next }
-		/(^|[ \/])v2ray([ \t]|$)/ { v2ray = v2ray " " pid }
-		/(^|[ \/])xray([ \t]|$)/ { xray = xray " " pid }
-		/(^|[ \/])rss-redir([ \t]|$)/ { rssredir = rssredir " " pid }
-		/(^|[ \/])rss-local([ \t]|$)/ && /(^|[ \t])23456([ \t]|$)/ { ssrlocal = ssrlocal " " pid }
-		/(^|[ \/])rss-local([ \t]|$)/ && index($0, "fss_shunt_sidecars") { ssrshunt = ssrshunt " " pid }
-		/(^|[ \/])ss-tunnel([ \t]|$)/ { sstunnel = sstunnel " " pid }
-		/(^|[ \/])chinadns-ng([ \t]|$)/ { chng = chng " " pid }
-		/(^|[ \/])smartdns([ \t]|$)/ { sdns = sdns " " pid }
-		index($0, "/koolshare/bin/haveged") { haveged = haveged " " pid }
-		/socat/ && /(2055|2056)/ { socat = socat " " pid }
-		/(^|[ \/])ipt2socks([ \t]|$)/ { ipt2socks = ipt2socks " " pid }
-		/(^|[ \/])naive([ \t]|$)/ { naive = naive " " pid }
-		/(^|[ \/])tuic-client([ \t]|$)/ { tuic = tuic " " pid }
-		/(^|[ \/])anytls-zig([ \t]|$)/ { anytls = anytls " " pid }
-		/(^|[ \/])obfs-local([ \t]|$)/ { obfs = obfs " " pid }
-		END {
-			printf "p_v2ray=\"%s\"; p_xray=\"%s\"; p_rssredir=\"%s\"; p_ssrlocal=\"%s\"; p_ssrshunt=\"%s\"; p_sstunnel=\"%s\"; p_chng=\"%s\"; p_sdns=\"%s\"; p_haveged=\"%s\"; p_socat=\"%s\"; p_ipt2socks=\"%s\"; p_naive=\"%s\"; p_tuic=\"%s\"; p_anytls=\"%s\"; p_obfs=\"%s\"\n",
-				v2ray, xray, rssredir, ssrlocal, ssrshunt, sstunnel, chng, sdns, haveged, socat, ipt2socks, naive, tuic, anytls, obfs
-		}
-	')"
+	eval "$(fss_collect_managed_pids)"
 
 	if [ -n "${p_v2ray# }" ]; then
 		echo_date "关闭V2Ray进程..."
-		kill ${p_v2ray} >/dev/null 2>&1
-		kill -9 ${p_v2ray} >/dev/null 2>&1
+		fss_stop_managed_pids "v2ray" 1 ${p_v2ray}
 	fi
 	if [ -n "${p_xray# }" ]; then
 		echo_date "关闭xray进程..."
@@ -1429,24 +1510,23 @@ kill_process() {
 			perpctl d xray >/dev/null 2>&1
 			rm -rf /koolshare/perp/xray >/dev/null 2>&1
 		fi
-		kill ${p_xray} >/dev/null 2>&1
-		kill -9 ${p_xray} >/dev/null 2>&1
+		fss_stop_managed_pids "xray" 1 ${p_xray}
 	fi
 	if [ -n "${p_rssredir# }" ]; then
 		echo_date "关闭ssr-redir进程..."
-		kill ${p_rssredir} >/dev/null 2>&1
+		fss_stop_managed_pids "rss-redir" 0 ${p_rssredir}
 	fi
 	if [ -n "${p_ssrlocal# }" ]; then
 		echo_date "关闭ssr-local进程:23456端口..."
-		kill ${p_ssrlocal} >/dev/null 2>&1
+		fss_stop_managed_pids "rss-local" 0 ${p_ssrlocal}
 	fi
 	if [ -n "${p_ssrshunt# }" ]; then
 		echo_date "关闭rss-local分流旁路进程..."
-		kill ${p_ssrshunt} >/dev/null 2>&1
+		fss_stop_managed_pids "rss-local" 0 ${p_ssrshunt}
 	fi
 	if [ -n "${p_sstunnel# }" ]; then
 		echo_date "关闭进程..."
-		kill ${p_sstunnel} >/dev/null 2>&1
+		fss_stop_managed_pids "ss-tunnel" 0 ${p_sstunnel}
 	fi
 	if [ -n "${p_chng# }" ]; then
 		echo_date "关闭chinadns-ng进程..."
@@ -1454,40 +1534,39 @@ kill_process() {
 			perpctl d chinadns-ng >/dev/null 2>&1
 			rm -rf /koolshare/perp/chinadns-ng >/dev/null 2>&1
 		fi
-		kill ${p_chng} >/dev/null 2>&1
-		kill -9 ${p_chng} >/dev/null 2>&1
+		fss_stop_managed_pids "chinadns-ng" 1 ${p_chng}
 	fi
 	if [ -n "${p_sdns# }" ]; then
 		echo_date "关闭smartdns进程..."
-		kill ${p_sdns} >/dev/null 2>&1
+		fss_stop_managed_pids "smartdns" 0 ${p_sdns}
 	fi
 	if [ -n "${p_haveged# }" ]; then
 		echo_date "关闭haveged进程..."
-		kill -9 ${p_haveged} >/dev/null 2>&1
+		fss_stop_managed_pids "haveged" 1 ${p_haveged}
 	fi
 	if [ -n "${p_socat# }" ]; then
 		echo_date "关闭socat进程..."
-		kill -9 ${p_socat} >/dev/null 2>&1
+		fss_stop_managed_pids "socat" 1 ${p_socat}
 	fi
 	if [ -n "${p_ipt2socks# }" ]; then
 		echo_date "关闭ipt2socks进程..."
-		kill ${p_ipt2socks} >/dev/null 2>&1
+		fss_stop_managed_pids "ipt2socks" 0 ${p_ipt2socks}
 	fi
 	if [ -n "${p_naive# }" ]; then
 		echo_date "关闭naive进程..."
-		kill ${p_naive} >/dev/null 2>&1
+		fss_stop_managed_pids "naive" 0 ${p_naive}
 	fi
 	if [ -n "${p_tuic# }" ]; then
 		echo_date "关闭tuic-client进程..."
-		kill ${p_tuic} >/dev/null 2>&1
+		fss_stop_managed_pids "tuic-client" 0 ${p_tuic}
 	fi
 	if [ -n "${p_anytls# }" ]; then
 		echo_date "关闭anytls-zig进程..."
-		kill ${p_anytls} >/dev/null 2>&1
+		fss_stop_managed_pids "anytls-zig" 0 ${p_anytls}
 	fi
 	if [ -n "${p_obfs# }" ]; then
 		echo_date "关闭obfs-local进程..."
-		kill ${p_obfs} >/dev/null 2>&1
+		fss_stop_managed_pids "obfs-local shunt-obfs" 0 ${p_obfs}
 	fi
 	rm -f /koolshare/ss/start-obfs.sh >/dev/null 2>&1
 	
@@ -3025,23 +3104,23 @@ start_anytls(){
 
 #--------------------------------------nat part begin------------------------------------------------
 stop_dns_process() {
-	local CHNG_PID=$(pidof chinadns-ng)
-	if [ -n "${CHNG_PID}" ];then
+	local p_v2ray="" p_xray="" p_rssredir="" p_ssrlocal="" p_ssrshunt="" p_sstunnel=""
+	local p_chng="" p_sdns="" p_haveged="" p_socat="" p_ipt2socks="" p_naive="" p_tuic="" p_anytls="" p_obfs=""
+	eval "$(fss_collect_managed_pids)"
+
+	if [ -n "${p_chng# }" ];then
 		echo_date "关闭chinadns-ng进程..."
 		if [ -d "/koolshare/perp/chinadns-ng" ];then
 			perpctl d chinadns-ng >/dev/null 2>&1
 			rm -rf /koolshare/perp/chinadns-ng >/dev/null 2>&1
 		fi
-		killall chinadns-ng >/dev/null 2>&1
-		kill -9 ${CHNG_PID} >/dev/null 2>&1
+		fss_stop_managed_pids "chinadns-ng" 1 ${p_chng}
 	fi
 
-	local smartdns_process=$(pidof smartdns)
-	if [ -n "$smartdns_process" ]; then
+	if [ -n "${p_sdns# }" ]; then
 		echo_date "关闭smartdns进程..."
-		killall smartdns >/dev/null 2>&1
+		fss_stop_managed_pids "smartdns" 0 ${p_sdns}
 	fi
-
 }
 
 restart_dnsmasq() {
