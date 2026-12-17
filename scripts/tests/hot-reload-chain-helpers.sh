@@ -63,6 +63,8 @@ trap cleanup EXIT
 		esac
 	}
 	hot_copy() { cp -f "$1" "$2"; }
+	hot_log() { :; }
+	hot_remove_outbound_confirmed() { return 0; }
 
 	# shellcheck source=/dev/null
 	. "$TMP/hot_funcs.sh"

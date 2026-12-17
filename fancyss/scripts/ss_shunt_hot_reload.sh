@@ -610,23 +610,42 @@ hot_rollback_ignlist_ips() {
 	rm -f "$HOT_WORK/added.ignlist" >/dev/null 2>&1 || true
 }
 
+hot_remove_outbound_confirmed() {
+	local tag="$1" live_file="$HOT_WORK/prune_live.tags"
+	if [ -n "${XAPI_TOOL_BIN:-}" ]; then
+		run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || true
+	elif [ -n "${XRAY_BIN:-}" ]; then
+		run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api rmo --server="$XRAY_API_SERVER" "$tag" >/dev/null 2>&1 || true
+	else
+		return 1
+	fi
+	hot_list_outbounds "$live_file" || return 1
+	if grep -Fxq "$tag" "$live_file" 2>/dev/null; then
+		return 1
+	fi
+	return 0
+}
+
 hot_prune_single_mode_old_outbounds() {
 	local tag="" old_id="" want_anytls=0 want_obfs=0 ntype="" obfs_mode="" pid=""
 	[ -s "$HOT_WORK/wanted.ids" ] || return 0
+	cp -f "$HOT_WORK/wanted.ids" "$HOT_WORK/keep.ids" 2>/dev/null || return 0
 	while IFS= read -r tag; do
 		case "$tag" in proxy[0-9]*) ;; *) continue ;; esac
 		old_id="${tag#proxy}"
 		grep -Fxq "$old_id" "$HOT_WORK/wanted.ids" 2>/dev/null && continue
-		if [ -n "${XAPI_TOOL_BIN:-}" ]; then
-			run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || true
-		fi
-		sed -i "/^${tag} /d" "$HOT_WORK/new.stamps" 2>/dev/null || true
-		if jq --arg t "$tag" '.outbounds = [.outbounds[] | select(.tag != $t)]' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
-			hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
+		if hot_remove_outbound_confirmed "$tag"; then
+			sed -i "/^${tag} /d" "$HOT_WORK/new.stamps" 2>/dev/null || true
+			if jq --arg t "$tag" '.outbounds = [.outbounds[] | select(.tag != $t)]' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
+				hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
+			fi
+		else
+			hot_log "移除旧出站 $tag 未获确认，保留其磁盘记录与辅助进程待下次重试。"
+			grep -Fxq "$old_id" "$HOT_WORK/keep.ids" 2>/dev/null || printf '%s\n' "$old_id" >>"$HOT_WORK/keep.ids"
 		fi
 	done <"$HOT_WORK/before.tags"
 
-	# Determine if any active single-mode node (or chain relay) still needs anytls or obfs-local.
+	# Determine if any kept outbound (wanted or failed-to-remove) still needs anytls or obfs-local.
 	while IFS= read -r old_id; do
 		[ -n "$old_id" ] || continue
 		if [ "$(fss_detect_storage_schema)" = "2" ]; then
@@ -640,7 +659,7 @@ hot_prune_single_mode_old_outbounds() {
 		fi
 		[ "$ntype" = "9" ] && want_anytls=1
 		[ "$ntype" = "0" ] && [ "$obfs_mode" = "tls" ] && want_obfs=1
-	done <"$HOT_WORK/wanted.ids"
+	done <"$HOT_WORK/keep.ids"
 
 	if [ "$want_anytls" = "0" ] && [ -s /var/run/anytls_shunt.pid ]; then
 		read -r pid </var/run/anytls_shunt.pid 2>/dev/null || true
@@ -655,7 +674,7 @@ hot_prune_single_mode_old_outbounds() {
 		fi
 	fi
 	if [ -s "$HOT_STATE_DIR/helpers" ]; then
-		hot_prune_unused_helpers "$HOT_STATE_DIR/helpers" "$HOT_WORK/wanted.ids" "$want_obfs"
+		hot_prune_unused_helpers "$HOT_STATE_DIR/helpers" "$HOT_WORK/keep.ids" "$want_obfs"
 	fi
 	# Clear stale cached single-node server IP so status view stays accurate.
 	dbus remove ss_basic_server_ip >/dev/null 2>&1 || true
@@ -804,22 +823,24 @@ hot_apply_transaction() {
 		hot_prune_single_mode_old_outbounds
 	fi
 	if [ -d "${FSS_SHUNT_SIDECAR_DIR}" ] && [ -f "$HOT_WORK/wanted.ids" ]; then
-		local _pf="" _base="" _proto="" _sid="" _stag=""
+		local _pf="" _base="" _proto="" _sid="" _stag="" _keep_ids="$HOT_WORK/wanted.ids"
+		[ -f "$HOT_WORK/keep.ids" ] && _keep_ids="$HOT_WORK/keep.ids"
 		for _pf in "${FSS_SHUNT_SIDECAR_DIR}"/*.pid; do
 			[ -f "$_pf" ] || continue
 			_base="${_pf##*/}"
 			_base="${_base%.pid}"
 			_proto="${_base%%_*}"
 			_sid="${_base#*_}"
-			if ! grep -Fxq "$_sid" "$HOT_WORK/wanted.ids" 2>/dev/null; then
+			if ! grep -Fxq "$_sid" "$_keep_ids" 2>/dev/null; then
 				_stag="proxy${_sid}"
-				if [ -n "${XAPI_TOOL_BIN:-}" ]; then
-					run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$_stag" >/dev/null 2>&1 || true
-				fi
-				fss_shunt_stop_one_sidecar "$_proto" "$_sid"
-				sed -i "/^${_stag} /d" "$HOT_WORK/new.stamps" 2>/dev/null || true
-				if jq --arg t "$_stag" '.outbounds = [.outbounds[] | select(.tag != $t)]' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
-					hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
+				if hot_remove_outbound_confirmed "$_stag"; then
+					fss_shunt_stop_one_sidecar "$_proto" "$_sid"
+					sed -i "/^${_stag} /d" "$HOT_WORK/new.stamps" 2>/dev/null || true
+					if jq --arg t "$_stag" '.outbounds = [.outbounds[] | select(.tag != $t)]' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
+						hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
+					fi
+				else
+					hot_log "移除旁路出站 $_stag 未获确认，保留其磁盘记录与旁路进程待下次重试。"
 				fi
 			fi
 		done

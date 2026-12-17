@@ -3,6 +3,7 @@ fancyss Changelog
 3.6.10（20261218）
 
   问题修复与稳定性优化
+   - fix	修复 Xray 热重载清理旧出站时，即使 `handler-remove-outbound` 调用失败仍删除 `xray.json` 中对应出站、本地签名与辅助进程导致下次切回时一致性检查失败的问题：改为移除后通过实时出站列表二次确认目标标签已不存在，未获确认前完整保留磁盘记录、签名及关联旁路进程，同时兼容接口超时但实际已删的收敛重试。
    - fix	修复 Xray 热切换直连例外表（`ignlist` / `ignlist6`）因把 `fss_valid_ip46` 的 IPv6 返回码 `1` 误判为失败条件而漏加 IPv6 服务器地址，以及热切换失败回滚时残留新增直连条目的问题：改为显式按返回码分流 IPv4/IPv6、仅记录本次新增条目并在 `hot_rollback` 时精准撤销（完整保留既有共享条目）。
    - fix	修复单节点模式下链式节点之间热切复用动态 TUIC / SSR 前置旁路时，因 `helpers` 进程表未记录协议与节点 ID、目标无需 `obfs-local` 即整表停止导致仍被新链引用的前置进程被误杀的问题：升级 `helpers` 记录为 `pid starttime proto id` 四列格式并按 `wanted.ids` 逐项精准清理，仅停止不再被引用的旁路进程，完整保留仍被复用的前置旁路。
    - fix	修复单节点模式下切到 SS TLS 混淆触发 Xray 热重载回退重启时，候选 `/koolshare/ss/start-obfs.sh` 在 `kill_process` 中被提前删除、随后 `start_ss_obfs_helper` 静默返回 0 导致缺少 `obfs-local` 辅助进程的问题：改为先在临时路径暂存候选脚本、清理旧进程后再发布并强制校验启动结果（缺失或启动失败即报错中断）；同步核对 `server` / `port` / `obfs-host` 参数变化，避免仅修改远端或混淆域名并复用本地端口时跳过重启 `obfs-local`。
