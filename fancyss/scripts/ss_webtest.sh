@@ -2861,7 +2861,7 @@ wt_retired_form(){
 	esac
 	if [ "$(wt_node_get_plain "${p}_use_json" "$n")" = "1" ]; then
 		local jb64="$(wt_node_get_plain "${p}_json" "$n")"
-		[ -n "${jb64}" ] && fss_b64_decode "${jb64}" 2>/dev/null | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+		[ -n "${jb64}" ] && fss_json_field_has_allow_insecure "${jb64}" && return 0
 		return 1
 	fi
 	ai="$(wt_node_get_plain "${p}_network_security_ai" "$n")"

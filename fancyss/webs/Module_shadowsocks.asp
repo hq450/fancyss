@@ -9925,6 +9925,9 @@ function sanitize_node_payload_value(field, value) {
 		return decode_legacy_anytls_pass_if_needed(value);
 	}
 	if (is_node_b64_field(field) && value) {
+		if ((field === "v2ray_json" || field === "xray_json" || field === "tuic_json") && /^\s*\{/.test(value)) {
+			return value;
+		}
 		try {
 			return Base64.decode(value);
 		} catch (e) {

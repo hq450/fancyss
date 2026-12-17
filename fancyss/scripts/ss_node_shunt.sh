@@ -739,8 +739,12 @@ EOF_NT_ERR
 			esac
 			if [ "${uj}" = "1" ]; then
 				jb64="$(fss_get_node_field_plain "${node_id}" "${p}_json" 2>/dev/null)"
-				[ -n "${jb64}" ] && fss_b64_decode "${jb64}" 2>/dev/null | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+				[ -n "${jb64}" ] && fss_json_field_has_allow_insecure "${jb64}" && return 0
 				return 1
+			fi
+			if [ "${node_type}" = "4" ] && [ "${f_net}" = "xhttp" ]; then
+				local _sxextra="$(fss_get_node_field_plain "${node_id}" xray_xhttp_extra 2>/dev/null)"
+				[ -n "${_sxextra}" ] && printf '%s' "${_sxextra}" | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
 			fi
 			fss_xray_form_transport_issue \
 				"${f_net}" "${f_kcp}" "${f_seed}" "${f_flow}" "${f_sec}" \
@@ -761,10 +765,14 @@ EOF_NT_ERR
 	uj="$(fss_get_node_field_plain "${node_id}" "${p}_use_json" 2>/dev/null)"
 	if [ "${uj}" = "1" ]; then
 		jb64="$(fss_get_node_field_plain "${node_id}" "${p}_json" 2>/dev/null)"
-		[ -n "${jb64}" ] && fss_b64_decode "${jb64}" 2>/dev/null | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+		[ -n "${jb64}" ] && fss_json_field_has_allow_insecure "${jb64}" && return 0
 		return 1
 	fi
 	ai="$(fss_get_node_field_plain "${node_id}" "${p}_network_security_ai" 2>/dev/null)"
+	if [ "${node_type}" = "4" ] && [ "$(fss_get_node_field_plain "${node_id}" xray_network 2>/dev/null)" = "xhttp" ]; then
+		local _sxextra2="$(fss_get_node_field_plain "${node_id}" xray_xhttp_extra 2>/dev/null)"
+		[ -n "${_sxextra2}" ] && printf '%s' "${_sxextra2}" | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true' && return 0
+	fi
 	fss_xray_form_transport_issue \
 		"$(fss_get_node_field_plain "${node_id}" "${p}_network" 2>/dev/null)" \
 		"$(fss_get_node_field_plain "${node_id}" "${p}_headtype_kcp" 2>/dev/null)" \

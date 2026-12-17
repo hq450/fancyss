@@ -96,8 +96,8 @@ def hard_retired_reason:
 	| (.[$p+"kcp_seed"] // "" | tostring) as $kcp_s
 	| if ($t != "3" and $t != "4") then ""
 	  elif $uj == "1" then
-		(.[$p+"json"] // "" | tostring) as $jb64
-		| (try ($jb64 | @base64d) catch "") as $jtxt
+		(.[$p+"json"] // "" | tostring) as $jraw
+		| (if ($jraw | test("^[[:space:]]*\\{")) then $jraw else (try ($jraw | @base64d) catch "") end) as $jtxt
 		| if ($jtxt != "" and ($jtxt | test("\"allowInsecure\"[[:space:]]*:[[:space:]]*true"))) then
 			"自定义 JSON 中包含 allowInsecure: true。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
 		  else "" end
@@ -161,6 +161,26 @@ FSS_REFERENCE_NOTICE_DBUS_KEY_LEGACY="fss_reference_notice"
 FSS_REFERENCE_NOTICE_TS_DBUS_KEY_LEGACY="fss_reference_notice_ts"
 FSS_AIRPORT_PROFILE_FILE="/koolshare/ss/rules/airport-profile.json"
 FSS_AIRPORT_SPECIAL_INDEX_FILE="/koolshare/configs/fancyss/airport_special.list"
+
+fss_decode_json_field_plain() {
+	local raw="$1"
+	[ -n "${raw}" ] || return 1
+	case "${raw}" in
+	\{*) printf '%s' "${raw}"; return 0 ;;
+	*\{*)
+		if [ "$(printf '%s' "${raw}" | tr -d ' \t\r\n' | cut -c1)" = "{" ]; then
+			printf '%s' "${raw}"
+			return 0
+		fi ;;
+	esac
+	fss_b64_decode "${raw}" 2>/dev/null
+}
+
+fss_json_field_has_allow_insecure() {
+	local txt=""
+	txt="$(fss_decode_json_field_plain "$1")" || return 1
+	[ -n "${txt}" ] && printf '%s' "${txt}" | grep -Eq '"allowInsecure"[[:space:]]*:[[:space:]]*true'
+}
 
 fss_pick_node_tool() {
 	if [ -n "${FSS_NODE_TOOL_PICKED:-}" ]; then
