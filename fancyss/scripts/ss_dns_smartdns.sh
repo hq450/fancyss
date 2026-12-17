@@ -793,10 +793,22 @@ start_smartdns(){
 	echo_date "smartdns启动成功!"
 }
 
+smartdns_wait_tcp_udp_ready() {
+	local wait_port="$1"
+	fss_wait_service --bin smartdns --port "${wait_port}" --proto udp --soft >/dev/null 2>&1 || return $?
+	fss_wait_service --bin smartdns --port "${wait_port}" --proto tcp --soft >/dev/null 2>&1 || return $?
+	return 0
+}
+
 reload_smartdns_cache() {
 	local op="${1:-apply}"
-	local smartdns_conf="/tmp/smartdns_fancyss.conf"
-	local pids="" cache_file="" airport_servers="" idx="${ss_basic_smrt:-1}" i=0
+	local smartdns_conf="${FSS_SMARTDNS_CONF:-/tmp/smartdns_fancyss.conf}"
+	local bak_conf="${smartdns_conf}.cachebak.$$"
+	local next_conf="${smartdns_conf}.cachenext.$$"
+	local bak_cache_dir="${smartdns_conf%/*}/.fss_smrt_cachebak.$$"
+	local cache_file="" airport_servers="" idx="${ss_basic_smrt:-1}"
+	local _smrt_wait_port="7913" _f=""
+	[ "${ss_basic_dns_serverx}" = "1" ] && _smrt_wait_port="53"
 
 	if [ "$(dbus get ss_basic_enable)" != "1" ] || [ "$(dbus get ss_basic_dns_plan)" != "2" ]; then
 		if [ "${op}" = "flush" ]; then
@@ -814,6 +826,10 @@ reload_smartdns_cache() {
 	fi
 
 	if [ "${op}" = "snapshot" ]; then
+		if [ ! -r "${smartdns_conf}" ]; then
+			echo "smartdns 配置文件缺失，无法生成缓存快照" >&2
+			return 1
+		fi
 		# Cleanly stop SmartDNS so it writes its live in-memory cache to cache_file,
 		# copy to /tmp/smartdns_snapshot.cache, then restart SmartDNS immediately
 		# (keeping cache_file intact since ipsets were NOT flushed).
@@ -821,38 +837,78 @@ reload_smartdns_cache() {
 		if [ -n "${cache_file}" ] && [ -s "${cache_file}" ]; then
 			cp -f "${cache_file}" /tmp/smartdns_snapshot.cache 2>/dev/null || true
 		fi
-		if [ -r "${smartdns_conf}" ]; then
-			run_bg smartdns -c "${smartdns_conf}"
-			local _smrt_wait_port="7913"
-			[ "${ss_basic_dns_serverx}" = "1" ] && _smrt_wait_port="53"
-			fss_wait_service --bin smartdns --port "${_smrt_wait_port}" --proto udp --soft >/dev/null 2>&1 || true
+		run_bg smartdns -c "${smartdns_conf}"
+		if ! smartdns_wait_tcp_udp_ready "${_smrt_wait_port}"; then
+			fss_stop_proc_graceful smartdns 3000 3000
+			echo "smartdns 快照后重启失败（端口 ${_smrt_wait_port} UDP/TCP 未就绪）" >&2
+			return 1
 		fi
 		echo "SMARTDNS_RELOADED"
 		return 0
 	fi
 
-	airport_servers="$(smartdns_prepare_airport_servers)" || return 1
-	if ! smartdns_generate_runtime_conf "${smartdns_conf}.$$" "${idx}" "${airport_servers}" || ! mv -f "${smartdns_conf}.$$" "${smartdns_conf}"; then
-		rm -f "${smartdns_conf}.$$"
+	if [ -r "${smartdns_conf}" ]; then
+		cp -f "${smartdns_conf}" "${bak_conf}" 2>/dev/null || {
+			echo "备份 smartdns 原配置失败" >&2
+			return 1
+		}
+	fi
+
+	airport_servers="$(smartdns_prepare_airport_servers)" || {
+		rm -f "${bak_conf}" "${next_conf}"
+		echo "专属 DNS 引导失败，已保留原 smartdns 运行" >&2
+		return 1
+	}
+	if ! smartdns_generate_runtime_conf "${next_conf}" "${idx}" "${airport_servers}" || [ ! -s "${next_conf}" ]; then
+		rm -f "${bak_conf}" "${next_conf}"
+		echo "生成 smartdns 配置失败，已保留原 smartdns 运行" >&2
 		return 1
 	fi
 
 	fss_stop_proc_graceful smartdns 3000 3000
 
 	if [ "${op}" = "flush" ] || [ "${SMRT_CACHE_ENABLE}" = "0" ] || [ "${SMRT_CACHE_SIZE}" = "0" ] || [ "${SMRT_CACHE_PERSIST}" != "1" ]; then
-		rm -f /tmp/smartdns_[0-9]*.cache
-		[ "${op}" = "flush" ] && rm -f /tmp/smartdns_audit.txt /tmp/smartdns_snapshot.cache
+		mkdir -p "${bak_cache_dir}" 2>/dev/null || true
+		for _f in /tmp/smartdns_[0-9]*.cache; do
+			[ -e "${_f}" ] && mv -f "${_f}" "${bak_cache_dir}/" 2>/dev/null || true
+		done
+		if [ "${op}" = "flush" ]; then
+			[ -e /tmp/smartdns_audit.txt ] && mv -f /tmp/smartdns_audit.txt "${bak_cache_dir}/" 2>/dev/null || true
+			[ -e /tmp/smartdns_snapshot.cache ] && mv -f /tmp/smartdns_snapshot.cache "${bak_cache_dir}/" 2>/dev/null || true
+		fi
 	fi
 
-	run_bg smartdns -c "${smartdns_conf}"
-	local _smrt_wait_port="7913"
-	[ "${ss_basic_dns_serverx}" = "1" ] && _smrt_wait_port="53"
-	fss_wait_service --bin smartdns --port "${_smrt_wait_port}" --proto udp --soft >/dev/null 2>&1 || true
-	# Also clear dnsmasq cache if user ever had custom cache-size
-	local dm_pids=""
-	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
-	[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
-	acknowledge_dns_settings >/dev/null 2>&1 || true
-	echo "SMARTDNS_RELOADED"
-	return 0
+	if mv -f "${next_conf}" "${smartdns_conf}"; then
+		run_bg smartdns -c "${smartdns_conf}"
+		if smartdns_wait_tcp_udp_ready "${_smrt_wait_port}"; then
+			rm -rf "${bak_conf}" "${bak_cache_dir}"
+			# Also clear dnsmasq cache if user ever had custom cache-size
+			local dm_pids=""
+			dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+			[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
+			acknowledge_dns_settings >/dev/null 2>&1 || true
+			echo "SMARTDNS_RELOADED"
+			return 0
+		fi
+	fi
+
+	# Rollback: restore previous config & cache files and restart the original resolver.
+	fss_stop_proc_graceful smartdns 3000 3000
+	rm -f "${next_conf}"
+	if [ -d "${bak_cache_dir}" ]; then
+		for _f in "${bak_cache_dir}"/*; do
+			[ -e "${_f}" ] && mv -f "${_f}" /tmp/ 2>/dev/null || true
+		done
+		rm -rf "${bak_cache_dir}"
+	fi
+	if [ -s "${bak_conf}" ] && mv -f "${bak_conf}" "${smartdns_conf}"; then
+		run_bg smartdns -c "${smartdns_conf}"
+		if smartdns_wait_tcp_udp_ready "${_smrt_wait_port}"; then
+			echo "smartdns 重载失败，已自动回滚并恢复原服务与配置" >&2
+			return 1
+		fi
+	fi
+	rm -f "${bak_conf}"
+	echo "smartdns 重载失败且自动回滚失败，请重启插件" >&2
+	return 2
 }

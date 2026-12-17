@@ -251,7 +251,10 @@ apply|flush|remove)
 		*CHINADNS_REMOVED*) http_response "ok:removed" >/dev/null ;;
 		*CHINADNS_RELOADED*) http_response "ok:reloaded" >/dev/null ;;
 		*CHINADNS_SAVED_IDLE*) http_response "ok:saved" >/dev/null ;;
-		*) http_response "ok:reloaded" >/dev/null ;;
+		*)
+			http_response "err:${out:-chinadns reload failed}" >/dev/null
+			exit 1
+			;;
 		esac
 	else
 		http_response "err:${out}" >/dev/null

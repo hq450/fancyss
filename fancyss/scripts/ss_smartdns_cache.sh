@@ -241,7 +241,10 @@ apply|flush|snapshot)
 		case "${out}" in
 		*SMARTDNS_RELOADED*) http_response "ok:reloaded" >/dev/null ;;
 		*SMARTDNS_SAVED_IDLE*) http_response "ok:saved" >/dev/null ;;
-		*) http_response "ok:reloaded" >/dev/null ;;
+		*)
+			http_response "err:${out:-smartdns reload failed}" >/dev/null
+			exit 1
+			;;
 		esac
 	else
 		http_response "err:${out}" >/dev/null

@@ -3,6 +3,7 @@ fancyss Changelog
 3.6.10（20261218）
 
   问题修复与稳定性优化
+   - fix	修复 SmartDNS 与 ChinaDNS-NG 缓存管理（应用/清空/快照/单域名删除）在服务启动失败或无可用缓存文件时仍误报成功并写入 DNS 配置指纹的问题：改为先备份原配置与缓存文件，重启后同时核验 UDP 与 TCP 双协议端口就绪，任一失败即自动回滚配置与缓存并恢复原解析器（不更新 DNS 指纹）；同步为同方案 DNS 热重载补充 TCP 端口就绪检查，并收紧缓存 CGI 接口的默认成功兜底。
    - fix	升级内置 `proc-tool` 至 `v0.1.4`，修复 `wait` 在同时指定 `--bin` 与 `--pid` 时误接受其他旧实例监听端口或同名僵尸进程的问题：前台直拉进程严格校验目标 PID、启动时间（`starttime`）、非僵尸/死亡态（排除 `Z/X/x`）、命令行匹配与端口归属，新增 `--allow-fork`（守护派生子进程模式，按最小启动时间过滤旧实例）与 `--stable-ms`（稳定驻留校验），`fss_wait_service` 同步核对返回 PID 一致性。
    - fix	修复兼容包装函数 `detect_running_status` 与 `detect_running_status2` 因先执行 `set --` 覆盖位置参数导致 `--pidfile` 错位及默认 `--verbose` 丢失的问题。
    - fix	修复 Xray 启动超时诊断中 `proc-tool owners` 参数漏写 `--proto` / `--ports` 导致无法输出端口 23456 实际占用进程的问题，并补充占用方进程名显示。

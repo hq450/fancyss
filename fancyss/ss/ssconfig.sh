@@ -1970,6 +1970,9 @@ dns_wait_daemon_ready() {
 	FSS_WAIT_PID=""
 	set -- wait --bin "${_dw_bin}" --port "${_dw_port}" --proto udp --timeout-ms 7500
 	[ -n "${_dw_pid}" ] && set -- "$@" --pid "${_dw_pid}"
+	/koolshare/bin/proc-tool "$@" >/dev/null 2>&1 || return $?
+	set -- wait --bin "${_dw_bin}" --port "${_dw_port}" --proto tcp --timeout-ms 7500
+	[ -n "${_dw_pid}" ] && set -- "$@" --pid "${_dw_pid}"
 	/koolshare/bin/proc-tool "$@" >/dev/null 2>&1
 }
 

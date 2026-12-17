@@ -1096,17 +1096,40 @@ start_chinadns_ng(){
 	echo_date "---------------------------------------------------------"
 }
 
+chinadns_wait_tcp_udp_ready() {
+	local wait_port="$1" watch_pid="${2:-}"
+	if [ -n "${watch_pid}" ]; then
+		fss_wait_service --bin chinadns-ng --port "${wait_port}" --proto udp --pid "${watch_pid}" --soft >/dev/null 2>&1 || return $?
+		fss_wait_service --bin chinadns-ng --port "${wait_port}" --proto tcp --pid "${watch_pid}" --soft >/dev/null 2>&1 || return $?
+	else
+		fss_wait_service --bin chinadns-ng --port "${wait_port}" --proto udp --soft >/dev/null 2>&1 || return $?
+		fss_wait_service --bin chinadns-ng --port "${wait_port}" --proto tcp --soft >/dev/null 2>&1 || return $?
+	fi
+	return 0
+}
+
 reload_chinadns_cache() {
 	local op="${1:-apply}"
 	local target_domain="${2:-}"
-	local conf="/tmp/chinadns_ng.conf"
-	local pids="" i=0 dm_pids="" dns_plan=""
+	local conf="${FSS_CHINADNS_CONF:-/tmp/chinadns_ng.conf}"
+	local cache_db="${FSS_CHINADNS_CACHE_DB:-/tmp/chinadns_cache.db}"
+	local cache_db_dump="${FSS_CHINADNS_CACHE_DUMP:-/tmp/chinadns@cache.db}"
+	local verdict_db="${FSS_CHINADNS_VERDICT_DB:-/tmp/chinadns_verdict_cache.db}"
+	local verdict_db_dump="${FSS_CHINADNS_VERDICT_DUMP:-/tmp/chinadns@verdict-cache.db}"
+	local cache_mgr="${FSS_DNS_CACHE_MGR:-/koolshare/bin/dns_cache_mgr}"
+	local cache_dir="${cache_db%/*}"
+	local bak_conf="${conf}.cachebak.$$"
+	local new_conf="${conf}.cachenext.$$"
+	local bak_cache_dir="${cache_dir}/.fss_chng_cachebak.$$"
+	local pids="" dm_pids="" dns_plan="" _f="" _chng_pid="" _rb_pid=""
+	local _chng_wait_port="7913"
+	[ "${ss_basic_dns_serverx}" = "1" ] && _chng_wait_port="53"
 
 	dns_plan="$(dbus get ss_basic_dns_plan 2>/dev/null)"
 	[ -n "${dns_plan}" ] || dns_plan="1"
 	if [ "$(dbus get ss_basic_enable 2>/dev/null)" != "1" ] || [ "${dns_plan}" = "2" ] || ! pidof chinadns-ng >/dev/null 2>&1 || [ ! -r "${conf}" ]; then
 		if [ "${op}" = "flush" ]; then
-			rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db
+			rm -f "${cache_db}" "${cache_db_dump}" "${verdict_db}" "${verdict_db_dump}"
 		fi
 		echo "CHINADNS_SAVED_IDLE"
 		return 0
@@ -1114,9 +1137,19 @@ reload_chinadns_cache() {
 
 	chinadns_load_cache_cfg
 
+	if [ "${op}" = "remove" ] && [ -z "${target_domain}" ]; then
+		echo "missing domain" >&2
+		return 1
+	fi
+
+	cp -f "${conf}" "${bak_conf}" 2>/dev/null || {
+		echo "备份 chinadns-ng 原配置失败" >&2
+		return 1
+	}
+
+	local have_staged_conf=0
 	if [ "${op}" = "apply" ]; then
-		local block_file="/tmp/chinadns_cache_block.$$"
-		local new_conf="${conf}.$$"
+		local block_file="${cache_dir}/chinadns_cache_block.$$"
 		chinadns_write_cache_block > "${block_file}"
 		if grep -q '^# === FANCYSS_CHNG_CACHE_BEGIN ===' "${conf}" 2>/dev/null; then
 			awk -v bf="${block_file}" '
@@ -1141,75 +1174,129 @@ reload_chinadns_cache() {
 			' "${conf}" > "${new_conf}"
 		fi
 		rm -f "${block_file}"
-		if [ -s "${new_conf}" ]; then
-			mv -f "${new_conf}" "${conf}"
-		else
-			rm -f "${new_conf}"
+		if [ ! -s "${new_conf}" ]; then
+			rm -f "${new_conf}" "${bak_conf}"
+			echo "生成 chinadns-ng 缓存配置失败，已保留原运行状态" >&2
 			return 1
 		fi
-	fi
-
-	if [ "${op}" = "remove" ]; then
-		if [ -z "${target_domain}" ]; then
-			echo "missing domain" >&2
-			return 1
-		fi
+		have_staged_conf=1
+	elif [ "${op}" = "remove" ]; then
 		# Ensure cache-db is present so SIGTERM dumps and restart reloads remaining entries.
 		if ! grep -q '^cache-db ' "${conf}" 2>/dev/null; then
 			pids=$(pidof chinadns-ng 2>/dev/null || true)
 			[ -n "${pids}" ] && kill -USR1 ${pids} >/dev/null 2>&1 || true
 			usleep 120000 2>/dev/null || sleep 1
-			[ -s /tmp/chinadns@cache.db ] && mv -f /tmp/chinadns@cache.db /tmp/chinadns_cache.db 2>/dev/null || true
-			sed -i 's/^[ \t]*#cache-db /cache-db /' "${conf}" 2>/dev/null || true
-			grep -q '^cache-db ' "${conf}" 2>/dev/null || echo "cache-db /tmp/chinadns_cache.db" >> "${conf}"
+			[ -s "${cache_db_dump}" ] && mv -f "${cache_db_dump}" "${cache_db}" 2>/dev/null || true
+			cp -f "${conf}" "${new_conf}" 2>/dev/null || {
+				rm -f "${bak_conf}"
+				return 1
+			}
+			sed -i 's/^[ \t]*#cache-db /cache-db /' "${new_conf}" 2>/dev/null || true
+			grep -q '^cache-db ' "${new_conf}" 2>/dev/null || echo "cache-db ${cache_db}" >> "${new_conf}"
+			have_staged_conf=1
 		fi
 	fi
 
 	fss_stop_proc_graceful chinadns-ng 3500 3000
 
+	# Snapshot existing cache DB files so a failed remove or startup can roll back cleanly.
+	mkdir -p "${bak_cache_dir}" 2>/dev/null || true
+	for _f in "${cache_db}" "${cache_db_dump}" "${verdict_db}" "${verdict_db_dump}"; do
+		[ -e "${_f}" ] && cp -f "${_f}" "${bak_cache_dir}/" 2>/dev/null || true
+	done
+
+	local op_err=""
 	if [ "${op}" = "flush" ]; then
-		rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db
+		rm -f "${cache_db}" "${cache_db_dump}" "${verdict_db}" "${verdict_db_dump}"
 	elif [ "${op}" = "remove" ]; then
-		if [ -s /tmp/chinadns_cache.db ] && [ -x /koolshare/bin/dns_cache_mgr ]; then
-			/koolshare/bin/dns_cache_mgr -f /tmp/chinadns_cache.db -r "${target_domain}" >/dev/null 2>&1 || true
+		local _removed_any=0
+		if [ -s "${cache_db}" ]; then
+			if [ ! -x "${cache_mgr}" ]; then
+				op_err="缺少 dns_cache_mgr，无法删除 DNS 缓存条目"
+			elif ! "${cache_mgr}" -f "${cache_db}" -r "${target_domain}" >/dev/null 2>&1; then
+				op_err="删除 DNS 缓存条目失败：${target_domain}"
+			else
+				_removed_any=1
+			fi
 		fi
-		if [ -s /tmp/chinadns_verdict_cache.db ]; then
-			awk -v tgt="$(printf '%s' "${target_domain}" | tr 'A-Z' 'a-z')" '
+		if [ -z "${op_err}" ] && [ -s "${verdict_db}" ]; then
+			if awk -v tgt="$(printf '%s' "${target_domain}" | tr 'A-Z' 'a-z')" '
 				{
 					d = tolower($2)
 					n = length(d); m = length(tgt)
 					if (d == tgt || (n > m && substr(d, n - m) == "." tgt)) next
 					print
 				}
-			' /tmp/chinadns_verdict_cache.db > /tmp/chinadns_verdict_cache.db.$$ && mv -f /tmp/chinadns_verdict_cache.db.$$ /tmp/chinadns_verdict_cache.db
+			' "${verdict_db}" > "${verdict_db}.$$" && mv -f "${verdict_db}.$$" "${verdict_db}"; then
+				_removed_any=1
+			else
+				rm -f "${verdict_db}.$$"
+				op_err="删除判决缓存条目失败：${target_domain}"
+			fi
+		fi
+		if [ -z "${op_err}" ] && [ "${_removed_any}" != "1" ]; then
+			op_err="未找到可操作的 chinadns-ng 缓存文件"
 		fi
 	else
 		# apply: clear db unless persist=1; if persist=1, purge any newly ignored domains from existing db
 		if [ "${CHNG_CACHE_PERSIST}" != "1" ] || [ "${CHNG_CACHE_ENABLE}" = "0" ] || [ "${CHNG_CACHE_SIZE}" = "0" ]; then
-			rm -f /tmp/chinadns_cache.db /tmp/chinadns@cache.db
-		elif [ -s /tmp/chinadns_cache.db ] && [ -x /koolshare/bin/dns_cache_mgr ]; then
+			rm -f "${cache_db}" "${cache_db_dump}"
+		elif [ -s "${cache_db}" ] && [ -x "${cache_mgr}" ]; then
 			local _ig=""
 			for _ig in $(chinadns_emit_nocache_domains); do
-				/koolshare/bin/dns_cache_mgr -f /tmp/chinadns_cache.db -r "${_ig}" >/dev/null 2>&1 || true
+				"${cache_mgr}" -f "${cache_db}" -r "${_ig}" >/dev/null 2>&1 || true
 			done
 		fi
 		if [ "${CHNG_VERDICT_PERSIST}" != "1" ] || [ "${CHNG_VERDICT_ENABLE}" = "0" ] || [ "${CHNG_VERDICT_SIZE}" = "0" ]; then
-			rm -f /tmp/chinadns_verdict_cache.db /tmp/chinadns@verdict-cache.db
+			rm -f "${verdict_db}" "${verdict_db_dump}"
 		fi
 	fi
 
-	env -i PATH=${PATH} chinadns-ng -C "${conf}" </dev/null >/dev/null 2>&1 &
-	local _chng_pid=$!
-	local _chng_wait_port="7913"
-	[ "${ss_basic_dns_serverx}" = "1" ] && _chng_wait_port="53"
-	fss_wait_service --bin chinadns-ng --port "${_chng_wait_port}" --proto udp --pid "${_chng_pid}" --soft >/dev/null 2>&1 || true
-	dm_pids=$(pidof dnsmasq 2>/dev/null || true)
-	[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
-	if [ "${op}" = "remove" ]; then
-		echo "CHINADNS_REMOVED"
-	else
-		acknowledge_dns_settings >/dev/null 2>&1 || true
-		echo "CHINADNS_RELOADED"
+	if [ -z "${op_err}" ]; then
+		if [ "${have_staged_conf}" = "1" ] && ! mv -f "${new_conf}" "${conf}"; then
+			op_err="替换 chinadns-ng 配置文件失败"
+		fi
 	fi
-	return 0
+
+	if [ -z "${op_err}" ]; then
+		env -i PATH=${PATH} chinadns-ng -C "${conf}" </dev/null >/dev/null 2>&1 &
+		_chng_pid=$!
+		if chinadns_wait_tcp_udp_ready "${_chng_wait_port}" "${_chng_pid}"; then
+			rm -rf "${bak_conf}" "${new_conf}" "${bak_cache_dir}"
+			dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+			[ -z "${dm_pids}" ] || kill -HUP ${dm_pids} >/dev/null 2>&1 || true
+			if [ "${op}" = "remove" ]; then
+				echo "CHINADNS_REMOVED"
+			else
+				acknowledge_dns_settings >/dev/null 2>&1 || true
+				echo "CHINADNS_RELOADED"
+			fi
+			return 0
+		fi
+		[ -n "${_chng_pid}" ] && kill "${_chng_pid}" >/dev/null 2>&1 || true
+		fss_stop_proc_graceful chinadns-ng 3500 3000
+		op_err="chinadns-ng 重载启动失败（端口 ${_chng_wait_port} UDP/TCP 未就绪）"
+	fi
+
+	# Rollback: restore previous config & cache files and restart the original resolver.
+	rm -f "${new_conf}"
+	if [ -d "${bak_cache_dir}" ]; then
+		rm -f "${cache_db}" "${cache_db_dump}" "${verdict_db}" "${verdict_db_dump}"
+		for _f in "${bak_cache_dir}"/*; do
+			[ -e "${_f}" ] && mv -f "${_f}" "${cache_dir}/" 2>/dev/null || true
+		done
+		rm -rf "${bak_cache_dir}"
+	fi
+	if [ -s "${bak_conf}" ] && mv -f "${bak_conf}" "${conf}"; then
+		env -i PATH=${PATH} chinadns-ng -C "${conf}" </dev/null >/dev/null 2>&1 &
+		_rb_pid=$!
+		if chinadns_wait_tcp_udp_ready "${_chng_wait_port}" "${_rb_pid}"; then
+			echo "${op_err}，已自动回滚并恢复原 chinadns-ng 服务" >&2
+			return 1
+		fi
+		[ -n "${_rb_pid}" ] && kill "${_rb_pid}" >/dev/null 2>&1 || true
+	fi
+	rm -f "${bak_conf}"
+	echo "${op_err}，且自动回滚恢复 chinadns-ng 失败，请重启插件" >&2
+	return 2
 }
