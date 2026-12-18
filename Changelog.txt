@@ -2,35 +2,22 @@ fancyss Changelog
 
 3.6.10（20261218）
 
-  问题修复与稳定性优化
-   - perf	优化两处 DNS 热路径微开销：将 SmartDNS 派生防继承名单指纹（`smartdns_chnlist_noipset_sig`）下沉至常驻共享库 `ss_common_util.sh` 并复用 `.fss_base_rules.stamp` 避免在分流热切与重启阶段反复加载完整 SmartDNS 脚本及对 1.5 MB 基础规则做 `md5sum`（无域名变更路径压至单次小文件校验，有变更路径跳过预检仅在落盘后计算一次）；同时为 ChinaDNS-NG 机场专属 DNS 上游引导解析增加单次操作级缓存，复用 `refresh_node_direct_dns` 预检结果并合并多策略共享同一上游域名的重复 `dnsclient` 查询。
-   - update	清理 `binaries/node-tool`、`binaries/sub-tool` 与 `binaries/proc-tool` 中残留的 262 个历史版本二进制与摘要文件（释放约 62 MiB），统一仅保留与当前 `VERSION` 对应的最新版；同步为三者的 `build-release.sh` 增加全架构构建自动清理旧版本逻辑，并在 `build.sh` 核验中拒绝残留历史摘要清单。
-   - add	新增机场专属 DNS 多来源同域名冲突检测与界面提示：当同一节点域名同时出现在不同专属 DNS 上游或普通直连分桶中时，启动与 DNS 重载日志输出明确的冲突域名与来源列表，并在「DNS 设置」页面顶部展示非阻断提示横幅（冲突消除或停用专属 DNS 后自动清除，不改变既有解析规则）。
-   - fix	恢复并补强 `scripts/tests/` 全部 10 个因 3.6.9 模块拆分与工具化而失效的回归测试（`acl-read-writes.sh`、`airport-dns-refresh.sh`、`backup-tar.sh`、`chinadns-hosts.sh`、`lan-dns-hijack.sh`、`local-clash-import.sh`、`log-timestamps.sh`、`mount-space.sh`、`subscription-accounts.sh`、`xdrive-subscription.sh`）及 `partial-apply.sh` 未设置变量告警：新增共享本地 `mock_skipd.py` 适配真实 `node-tool` / `sub-tool`，保留并加强预检不污染旧文件与失败回滚断言；同步加固 `ss_base_dns.sh`（`fss_dns_is_ip_literal` 直接调用 `fss_valid_ip46` 解除对 `ss_base.sh` 隐式依赖）、`ss_base.sh`（`get_acl_match_mode` / `get_acl_rule_label` 兼容 `set -u`）与 `ss_dns_smartdns.sh`（`smartdns_append_server_line` 第 8/9 参数默认空值），全套 48 项主机回归测试与 54 份 Shell BusyBox 语法检查 100% 通过。
-   - fix	修复可复现打包校验器（`scripts/tests/repro-packages.py`）与旧内核冒烟测试（`scripts/tests/arm26-smoke.sh` / `arm26-init.c`）落后于实际发行产物的问题：新增共享清单 `scripts/release_manifest.json` 由 `build.sh`、发布核验与旧内核测试共同读取，移除老 ARM 排除 `xapi-tool` 的过期逻辑、补齐 `timeout-zig` / `dnsclient` / `proc-tool` 与全部 13 个 Zig 工具校验及包内 `.size_manifest` 逐行完整性核验，并在 `build.sh` 新增本机版本字符串自检（同步纠正 `node-tool v0.1.50` 与 `sub-tool v0.1.48` 内置 `app_version` 常量）。
-   - fix	修复运行时配置异常节点（`fss_data_cfg_err_map`）提示「点击单测可复验」但实际单节点测速入口仍被前端 `test_latency_single` 与后端 `single_test_node` 拦截的问题：保持静态废弃配置（`isStatic` / `wt_retired_form`）的单测拦截与批量测速对运行时异常的自动跳过，放行运行时异常节点执行单测复验（复验通过即自动清除异常标记并刷新徽章）。
-   - fix	修复 ChinaDNS-NG 方案下机场/域名专属 DNS 上游（如纯域名 DoH/DoT/DoQ）在 IPv4 引导解析失败时，整组专属规则静默输出 0 字节并返回 0 的问题：改为先完整暂存并校验全部有绑定域名的专属策略组（含 `<=12` 组原生路径与 `>12` 组统一旁路 SmartDNS 路径），任一组缺少可用上游即输出包含机场名与组 ID 的明确错误并返回非零码（不提前停掉既有旁路实例）；同步在 `chinadns_generate_runtime_conf`、`start_chinadns_ng` 与 `refresh_node_direct_dns` 中传播校验结果，热更新失败时保留原运行中 ChinaDNS-NG 与分桶并置待重试标记，上游恢复后自动重试生效。
-   - fix	修复 SmartDNS 方案下 Xray 分流热重载（`hot_sync_dns`）更新代理域名清单后未同步重算派生防继承名单（`/tmp/smartdns_chnlist_noipset.txt`）、签名指纹（`/tmp/.fss_smartdns_noipset.stamp`）及 `/tmp/smartdns_fancyss.conf` 中对应 `domain-set` / `domain-rules` 条件引用，导致热更新与冷启动重建结果不一致的问题：改为在重启 SmartDNS 前原子暂存并同步更新派生名单、指纹与配置条件行（完整覆盖非空转空、空转非空、过期自愈及失败回滚），与完整冷启动重建保持逐字节一致。
-   - fix	修复 SmartDNS 专属 DNS 上游预检失败时仍提前覆写运行态节点分桶文件（`/tmp/ss_node_domains*.txt`），导致后续测速差异检查误判「无变化」而跳过重试的问题：改为先在隔离临时目录暂存候选分桶并面向暂存目录执行预检，预检通过且 DNS 重启成功后再发布至运行态（失败时保留原分桶文件并写入待重试标记 `/tmp/.fss_node_direct_dns.pending`，上游恢复后无需重新编辑节点即可自动重试）；同步加固 `reload_dns_runtime` 与 `reload_smartdns_cache` 的运行态分桶备份回滚。
-   - fix	修复 Schema 2 明文存储的自定义 `xray_json` / `v2ray_json` 在分流候选预检（`FSS_XRAY_RETIRED_JQ`）、测速预检（`wt_retired_form`）、分流节点支持检查与前端载荷清洗（`sanitize_node_payload_value`）中被二次 Base64 解码导致漏检 `allowInsecure: true` 的问题：先识别 JSON 对象文本（兼容首行缩进/多行），仅对旧版 Base64 编码内容执行解码。
-   - fix	升级内置 `sub-tool` 至 `v0.1.48`，统一 XHTTP 独立下行（`downloadSettings`）的订阅安全选项优先级与后台预检：`--force-secure 1` 现同时剥离 URI 与 Clash XHTTP 下行中的 `allowInsecure`，`--sub-ai 1` 不再对 Clash VLESS/VMess XHTTP 下行注入 `allowInsecure: true`（严格限定于 AnyTLS/TUIC）；同步补齐 Shell/jq（`retired_transport`）与测速预检（`wt_retired_form`）对 `xray_xhttp_extra` 中 `allowInsecure: true` 的识别，与 `sub-tool filter-xray-retired` 保持完全一致。
-   - fix	升级订阅解析缓存结构版本 `SUB_PARSED_CACHE_META_SCHEMA` 至 `11`，确保从旧版升级后首次原样刷新订阅即可自动重建解析缓存并应用最新解析修复（如 #33980 XHTTP 独立下行继承修复），同时保留节点 ID、主备与分流引用，第二次刷新恢复零写入缓存命中。
-   - fix	加固增量安装器（`install.sh`）在 `/jffs` 空间紧张与异常包场景下的文件安全性：清理旧文件前新增 `verify_manifest_candidates` 逐项核验全部待写候选文件的存在性、字节长度与 MD5 摘要（仅已确认延期移交的 `websocketd` 例外）；`atomic_install_file` 源文件缺失改为报错、替换软链接改为先完整写入临时文件再原子 `mv`、空间紧张腾挪前先在内存临时目录保留旧文件副本并在复制或更名失败时自动回滚恢复（内存不足无法备份时拒绝破坏性删除）。
-   - fix	完善在线更新与安装收尾的分段核验：分别校验文件更新、`ss_basic_version_local` 与软件中心版本号（`softcenter_module_shadowsocks_version`，均支持大环境 `env -i` 干净写入回退）以及原启用状态下的 `ssconfig.sh restart` 服务恢复结果，不再在软件中心登记失败或重启失败时误报「更新完毕」，失败时给出明确的日志路径与手动恢复指引（原停用设备仍保持停用）。
-   - fix	统一静态黑白名单与 Xray 分流 IPv4/IPv6/CIDR 严格校验规则（覆盖 `ss_base.sh`、`ss_node_shunt.sh`、前端页面与 `node-tool v0.1.50`），完整校验 IPv6 段数、每段 1–4 位十六进制长度、IPv4 映射混合地址（如 `::ffff:192.0.2.1`）、方括号剥离及统一拒绝 `/0` 前缀与非法前导零；同步将分流热重载的 `black_list6` 改为先构造临时集合并通过 `ipset -! -R` 校验后再原子 `swap`，失败时保留原集合与 `dns.pending` 状态不丢规则。
-   - fix	修复 Xray 热重载清理旧出站时，即使 `handler-remove-outbound` 调用失败仍删除 `xray.json` 中对应出站、本地签名与辅助进程导致下次切回时一致性检查失败的问题：改为移除后通过实时出站列表二次确认目标标签已不存在，未获确认前完整保留磁盘记录、签名及关联旁路进程，同时兼容接口超时但实际已删的收敛重试。
-   - fix	修复 Xray 热切换直连例外表（`ignlist` / `ignlist6`）因把 `fss_valid_ip46` 的 IPv6 返回码 `1` 误判为失败条件而漏加 IPv6 服务器地址，以及热切换失败回滚时残留新增直连条目的问题：改为显式按返回码分流 IPv4/IPv6、仅记录本次新增条目并在 `hot_rollback` 时精准撤销（完整保留既有共享条目）。
-   - fix	修复单节点模式下链式节点之间热切复用动态 TUIC / SSR 前置旁路时，因 `helpers` 进程表未记录协议与节点 ID、目标无需 `obfs-local` 即整表停止导致仍被新链引用的前置进程被误杀的问题：升级 `helpers` 记录为 `pid starttime proto id` 四列格式并按 `wanted.ids` 逐项精准清理，仅停止不再被引用的旁路进程，完整保留仍被复用的前置旁路。
-   - fix	修复单节点模式下切到 SS TLS 混淆触发 Xray 热重载回退重启时，候选 `/koolshare/ss/start-obfs.sh` 在 `kill_process` 中被提前删除、随后 `start_ss_obfs_helper` 静默返回 0 导致缺少 `obfs-local` 辅助进程的问题：改为先在临时路径暂存候选脚本、清理旧进程后再发布并强制校验启动结果（缺失或启动失败即报错中断）；同步核对 `server` / `port` / `obfs-host` 参数变化，避免仅修改远端或混淆域名并复用本地端口时跳过重启 `obfs-local`。
-   - fix	修复在线升级 Xray 核心时仅做无端口瞬时进程存在性检查导致短命崩溃核心被误判成功、跳过旧核心回滚的问题：结合 `proc-tool v0.1.4` 严格校验新实例 PID/最小启动时间、配置内主端口 TCP 监听归属与 1 秒稳定驻留（前台与 `perp` 托管模式均覆盖，排除僵尸态等待卡顿），任一校验未通过即清理失败进程、自动回滚旧核心并恢复运行且不写入新版本记录。
-   - fix	修复 SmartDNS 与 ChinaDNS-NG 缓存管理（应用/清空/快照/单域名删除）在服务启动失败或无可用缓存文件时仍误报成功并写入 DNS 配置指纹的问题：改为先备份原配置与缓存文件，重启后同时核验 UDP 与 TCP 双协议端口就绪，任一失败即自动回滚配置与缓存并恢复原解析器（不更新 DNS 指纹）；同步为同方案 DNS 热重载补充 TCP 端口就绪检查，并收紧缓存 CGI 接口的默认成功兜底。
-   - fix	升级内置 `proc-tool` 至 `v0.1.4`，修复 `wait` 在同时指定 `--bin` 与 `--pid` 时误接受其他旧实例监听端口或同名僵尸进程的问题：前台直拉进程严格校验目标 PID、启动时间（`starttime`）、非僵尸/死亡态（排除 `Z/X/x`）、命令行匹配与端口归属，新增 `--allow-fork`（守护派生子进程模式，按最小启动时间过滤旧实例）与 `--stable-ms`（稳定驻留校验），`fss_wait_service` 同步核对返回 PID 一致性。
-   - fix	修复兼容包装函数 `detect_running_status` 与 `detect_running_status2` 因先执行 `set --` 覆盖位置参数导致 `--pidfile` 错位及默认 `--verbose` 丢失的问题。
-   - fix	修复 Xray 启动超时诊断中 `proc-tool owners` 参数漏写 `--proto` / `--ports` 导致无法输出端口 23456 实际占用进程的问题，并补充占用方进程名显示。
-   - fix	修复插件关闭或重启清理进程时，仅在命令行参数中提及 `xray` / `smartdns` 等程序名的无关任务或第三方独立实例可能被误杀的问题：重构 `kill_process` 与 `stop_dns_process` 为按可执行文件基名 + 插件专属配置/路径归属精确筛选，并在终止前核验 `/proc/<pid>/comm` 与进程启动时间，避免误停维护脚本及其他独立服务。
-   - fix	修复编辑既有节点（仅修改名称或参数）时原使用模式被无条件覆盖为 `xray分流模式（7）` 的回归问题：移除 `edit_conf_table` 中的误赋值，完整保留节点原有模式、节点 ID 与链式引用（缺省空模式与不支持分流协议仍按默认规则回退，新建节点表单仍默认模式 7）。
-   - fix	修复在线更新完成并重启后偶发误报「在线更新失败，请查看上面的原因」且无报错原因的问题：安装收尾直接写入 `ss_basic_version_local` 并兼容大 DBus 环境的干净 `env -i` 写入避免 `E2BIG`；在线更新核验拆分为清晰诊断日志，版本文件已就绪而 DBus 版本未同步时自动补写复验，并将非致命的 `ss_basic_version_web` 更新与临时目录清理设为不阻断整体结果（正常路径零额外耗时）。
-   - fix	修复启动阶段「应用ignlist与静态IP/CIDR黑白名单」在黑白名单包含 IPv6 地址/网段或非标准条目时，批量 `ipset -R` 提前退出在 Web 后台忽略 `SIGPIPE` 场景下输出 `echo: write error: Broken pipe` 报错的问题：后端新增单次 `awk` 地址族分流与清洗（空名单零额外开销，合法 IPv6 静态黑白名单同步写入 `white_list6` / `black_list6` 并在热重载时保留，自动过滤非法条目与 `/0` 前缀），改用临时文件输入 + `ipset -! -R` 彻底消除管道断开报错；前端同步为「黑白名单」4 个输入框补齐保存前格式防呆校验（支持 IPv4/IPv6 与 CIDR 识别、常见误填精准行号提示、4 主题警告弹窗一键定位修改，且仅在修改或停留黑白名单页时校验以避免误伤既有老配置）并更新示例与帮助说明。
+  核心进程、热重载与启动稳定性
+   - fix	升级内置 `proc-tool` 至 `v0.1.4`，严格校验目标 PID、启动时间、非僵尸态、监听端口与稳定驻留，并修复在线升级 Xray 核心未核验端口监听与稳定性导致异常核心漏回滚的问题；同步收紧关闭/重启进程筛选（按可执行文件与插件专属路径精准匹配，不再误停无关脚本或第三方独立实例），修复 Xray 启动超时端口占用诊断及兼容包装函数参数错位。
+   - fix	加固 Xray 原地热重载与辅助进程管理：修复链式节点热切复用动态 TUIC / SSR 前置旁路时被误停的问题；修复热切直连例外表（`ignlist` / `ignlist6`）漏加 IPv6 服务器地址及回滚残留；移除旧出站改为经实时出站列表二次确认后再清理磁盘记录与旁路进程；修复单节点 SS TLS 混淆回退重启时启动脚本被提前删除及混淆参数变更未重启 `obfs-local` 的问题。
+   - fix	修复静态 IP/CIDR 黑白名单包含 IPv6 或非法条目时启动报错 `echo: write error: Broken pipe` 的问题，统一前端保存前格式防呆校验（四主题警告弹窗与精准行号提示）、后端分流及内置 `node-tool`（`v0.1.50`）的 IPv4/IPv6/CIDR 严格校验规则，补齐 IPv6 静态黑白名单同步写入与分流热重载 `black_list6` 原子交换。
+
+  DNS 解析、缓存管理与热路径优化
+   - fix	修复 SmartDNS 与 ChinaDNS-NG 缓存管理（应用/清空/快照/单域名删除）在服务启动失败或无可用缓存文件时仍误报成功的问题：改为先备份原配置与缓存，重启后同步核验 UDP 与 TCP 双协议就绪，任一失败即自动回滚恢复原解析器（同方案 DNS 热重载同步补齐 TCP 就绪校验）。
+   - fix	修复 SmartDNS 方案下 Xray 分流热重载未同步重算派生防继承名单及配置条件引用的问题，现原子暂存更新并与冷启动重建保持一致；同步优化指纹校验（复用基础规则印记跳过 1.5 MB 基础规则重复哈希），进一步压低分流热切与重启开销。
+   - fix	修复 SmartDNS 与 ChinaDNS-NG 机场专属 DNS 上游预检或 IPv4 引导失败时提前覆盖运行态分桶或静默丢弃专属组的问题：改为隔离暂存完成全量校验后再发布，失败时保留原运行中解析器与分桶并置待重试标记，上游恢复后自动重试生效；同步为 ChinaDNS-NG 引导解析增加单次操作级缓存，避免预检与多策略共享上游域名时重复查询。
+   - add	新增机场专属 DNS 多来源同域名冲突检测与界面提示：当同一节点域名同时归属多个不同专属上游或普通直连来源时，启动与 DNS 重载日志输出明确提示，并在「DNS 设置」页顶部展示非阻断提示横幅（冲突消除后自动隐藏，不改变既有解析规则）。
+
+  订阅解析、节点管理与更新打包
+   - fix	升级内置 `sub-tool` 至 `v0.1.48`，统一 URI 与 Clash XHTTP 独立下行（`downloadSettings`）的「强制安全」与「允许不安全」语义，补齐后台预检对 `xray_xhttp_extra` 及 Schema 2 明文自定义 JSON 的准确识别（不再二次 Base64 解码漏检 `allowInsecure`）；同步递增订阅解析缓存版本，升级后首次刷新订阅自动重建缓存应用最新修复，后续恢复零写入缓存命中。
+   - fix	修复编辑既有节点时原有使用模式被误覆盖为「Xray 分流模式（7）」的回归问题（新建节点仍默认模式 7）；同步修复运行时配置异常节点点击「单测」仍被拦截的问题，放行单测复验并在通过后自动清除异常标记（静态废弃配置拦截与批量测速自动跳过逻辑不变）。
+   - fix	完善在线更新与增量安装安全性：收尾分段核验文件更新、软件中心版本登记（支持大 DBus 环境干净写入回退）与原启用状态下的重启恢复结果，消除已更新却误报失败或重启失败漏报的问题；增量安装清理旧文件前逐项核验待写文件长度与 MD5，空间紧张替换旧文件前先在内存盘备份以便失败自动回滚，软链接替换改为原子更名。
+   - update	统一构建打包、可复现校验与旧内核冒烟测试的工具清单（完整覆盖全部 13 个内置 Zig 工具与 `.size_manifest` 核验），恢复并补齐全仓回归测试与 Shell 兼容健壮性；清理 `binaries/` 残留的 262 个历史版本二进制文件（约 62 MiB），统一仅保留最新版并在构建脚本中自动维护。
 
 3.6.9（20261217）
 
