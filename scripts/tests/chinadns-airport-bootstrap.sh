@@ -232,4 +232,68 @@ chinadns_append_airport_groups "$tmp/out_gt12_ok.conf" "udp://223.5.5.5#53" || f
 grep -Fq 'group airport_1' "$tmp/out_gt12_ok.conf" || fail "Case 5 (>12) missing group airport_1"
 grep -Fq -- '-host-ip 192.0.2.10' "$sc_dir/smartdns_airport_sidecar_all.conf" || fail "Case 5 (>12) sidecar conf missing -host-ip"
 
-echo "PASS: B11 ChinaDNS-NG airport upstream bootstrap error handling (5/5 cases)"
+# === Case 6: Bootstrap resolution cache deduplicates within a call AND across refresh_node_direct_dns precheck->start_dns_x ===
+DNSCLIENT_LOG="$tmp/dnsclient_calls.log"
+: > "$DNSCLIENT_LOG"
+run() {
+	if [ "$1" = "dnsclient" ]; then
+		printf '%s\n' "$*" >> "$DNSCLIENT_LOG"
+		if [ -n "${DNS_BOOTSTRAP_IP}" ]; then
+			printf '%s\n' "${DNS_BOOTSTRAP_IP}"
+			return 0
+		fi
+		return 1
+	fi
+	"$@"
+}
+
+printf 'alpha\n' > "$FSS_AIRPORT_SPECIAL_INDEX_FILE"
+cat > "$conf_dir/alpha.conf" <<'EOF'
+airport_label=Alpha
+preferred_dns_plan=chinadns-ng
+policy=+.a.example.test|https://dns.shared.example.net:8443/dns-query
+policy=+.b.example.test|https://dns.shared.example.net:8443/dns-query
+policy=+.c.example.test|tls://dns.shared.example.net:853
+EOF
+printf 'alpha\tn1.a.example.test\nalpha\tn2.b.example.test\nalpha\tn3.c.example.test\n' > "$FSS_NODE_AIRPORT_DOMAIN_CACHE_FILE"
+printf 'n1.a.example.test\nn2.b.example.test\nn3.c.example.test\n' > "$FSS_NODE_DIRECT_CACHE_FILE"
+refresh_node_direct_domain_file
+
+# 6a: Standalone chinadns_append_airport_groups with 3 policies sharing dns.shared.example.net -> 1 dnsclient call
+: > "$DNSCLIENT_LOG"
+: > "$tmp/out_dedup.conf"
+DNS_BOOTSTRAP_IP="192.0.2.55"
+chinadns_append_airport_groups "$tmp/out_dedup.conf" "udp://223.5.5.5#53" || fail "Case 6a expected success"
+calls_6a=$(wc -l < "$DNSCLIENT_LOG" | tr -d ' ')
+[ "$calls_6a" = "1" ] || fail "Case 6a expected 1 dnsclient call across 3 shared-host policies, got $calls_6a"
+grep -Fq 'https://dns.shared.example.net@192.0.2.55#8443/dns-query' "$tmp/out_dedup.conf" || fail "Case 6a missing DoH upstream"
+grep -Fq 'tls://dns.shared.example.net@192.0.2.55#853' "$tmp/out_dedup.conf" || fail "Case 6a missing DoT upstream"
+
+# 6b: refresh_node_direct_dns precheck -> start_dns_x -> chinadns_append_airport_groups reuses precheck cache (1 call total)
+: > "$DNSCLIENT_LOG"
+OUT_REFRESH="$tmp/out_refresh.conf"
+: > "$OUT_REFRESH"
+start_dns_x() {
+	START_CALLS=$((START_CALLS + 1))
+	chinadns_append_airport_groups "$OUT_REFRESH" "udp://223.5.5.5#53"
+}
+DNS_BOOTSTRAP_IP="192.0.2.66"
+refresh_node_direct_dns || fail "Case 6b refresh_node_direct_dns failed"
+calls_6b=$(wc -l < "$DNSCLIENT_LOG" | tr -d ' ')
+[ "$calls_6b" = "1" ] || fail "Case 6b expected 1 total dnsclient call across precheck+start_dns_x, got $calls_6b"
+grep -Fq 'https://dns.shared.example.net@192.0.2.66#8443/dns-query' "$OUT_REFRESH" || fail "Case 6b missing cached IP in start_dns_x output"
+if ls "$live_dir"/.fss_chng_ap_resolve.* >/dev/null 2>&1; then
+	fail "Case 6b leaked temporary resolve cache file in $live_dir"
+fi
+
+# 6c: Next refresh_node_direct_dns does NOT reuse stale IP from previous run
+: > "$DNSCLIENT_LOG"
+OUT_REFRESH="$tmp/out_refresh2.conf"
+: > "$OUT_REFRESH"
+DNS_BOOTSTRAP_IP="192.0.2.77"
+refresh_node_direct_dns || fail "Case 6c second refresh_node_direct_dns failed"
+calls_6c=$(wc -l < "$DNSCLIENT_LOG" | tr -d ' ')
+[ "$calls_6c" = "1" ] || fail "Case 6c expected fresh 1 dnsclient call on next refresh, got $calls_6c"
+grep -Fq 'https://dns.shared.example.net@192.0.2.77#8443/dns-query' "$OUT_REFRESH" || fail "Case 6c reused stale IP instead of 192.0.2.77"
+
+echo "PASS: B11 ChinaDNS-NG airport upstream bootstrap error handling + resolve cache (6/6 cases)"

@@ -105,19 +105,26 @@ hot_sync_dns() (
 	local conf_next="${HOT_STATE_DIR}/smartdns_fancyss.conf.next.$$"
 	local bin=chinadns-ng conf="${dns_dir}/chinadns_ng.conf" flag=-C pids port cache ip set i
 	local static_set="fss_hot_bl_$$" static_set6="fss_hot_bl6_$$" has_bl6=0
-	local noipset_stale="0" _cur_ns_sig="" _saved_ns_sig="" _new_ns_sig=""
+	local noipset_stale="0" _cur_ns_sig="" _saved_ns_sig="" _new_ns_sig="" _bl_same="0"
 	fss_write_black_domains "${FSS_SHUNT_RUNTIME_PROXY_FILE}" > "$next" || return 1
-	if [ "$ss_basic_dns_plan" = "2" ] && [ -s "${dns_dir}/chnlist.txt" ]; then
-		if type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || [ -r /koolshare/scripts/ss_dns_smartdns.sh ]; then
-			type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || . /koolshare/scripts/ss_dns_smartdns.sh
-			_cur_ns_sig="$(smartdns_chnlist_noipset_sig "${FSS_SHUNT_RUNTIME_PROXY_FILE}" 2>/dev/null || true)"
-			read -r _saved_ns_sig < "${noipset_stamp}" 2>/dev/null || _saved_ns_sig=""
-			[ -n "${_cur_ns_sig}" ] && [ "${_cur_ns_sig}" != "${_saved_ns_sig}" ] && noipset_stale="1"
-		fi
+	if cmp -s "$next" "${dns_dir}/black_list.txt"; then
+		_bl_same="1"
 	fi
-	if [ ! -f "$pending" ] && [ "${noipset_stale}" = "0" ] && cmp -s "$next" "${dns_dir}/black_list.txt"; then
-		rm -f "$next"
-		return 0
+	if [ ! -f "$pending" ] && [ "${_bl_same}" = "1" ]; then
+		if [ "$ss_basic_dns_plan" = "2" ] && [ -s "${dns_dir}/chnlist.txt" ]; then
+			if [ ! -r "${noipset_file}" ] || [ ! -r "${noipset_stamp}" ]; then
+				noipset_stale="1"
+			elif type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || [ -r /koolshare/scripts/ss_dns_smartdns.sh ]; then
+				type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || . /koolshare/scripts/ss_dns_smartdns.sh
+				_cur_ns_sig="$(smartdns_chnlist_noipset_sig "${FSS_SHUNT_RUNTIME_PROXY_FILE}" 2>/dev/null || true)"
+				read -r _saved_ns_sig < "${noipset_stamp}" 2>/dev/null || _saved_ns_sig=""
+				[ -n "${_cur_ns_sig}" ] && [ "${_cur_ns_sig}" != "${_saved_ns_sig}" ] && noipset_stale="1"
+			fi
+		fi
+		if [ "${noipset_stale}" = "0" ]; then
+			rm -f "$next"
+			return 0
+		fi
 	fi
 	apply_progress shunt "同步 DNS 域名规则"
 	pids=$(hot_resolver_pids "$bin" "$conf")

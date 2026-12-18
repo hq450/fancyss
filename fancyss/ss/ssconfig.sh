@@ -1266,7 +1266,8 @@ refresh_node_direct_domain_file() {
 
 refresh_node_direct_dns() {
 	local airport_servers=""
-	local live_dir="" stage_dir="" bak_dir=""
+	local live_dir="" stage_dir="" bak_dir="" chng_resolve_cache=""
+	local FSS_CHINADNS_AIRPORT_RESOLVE_CACHE="${FSS_CHINADNS_AIRPORT_RESOLVE_CACHE:-}"
 	local orig_dir="${FSS_NODE_DIRECT_RUNTIME_DIR:-}"
 	local orig_file="${FSS_NODE_DIRECT_RUNTIME_FILE}"
 	local orig_other="${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}"
@@ -1332,6 +1333,9 @@ refresh_node_direct_dns() {
 				: > "${retry_file}" 2>/dev/null || true
 				return 1
 			}
+			chng_resolve_cache="${live_dir}/.fss_chng_ap_resolve.$$"
+			: > "${chng_resolve_cache}" 2>/dev/null || chng_resolve_cache=""
+			FSS_CHINADNS_AIRPORT_RESOLVE_CACHE="${chng_resolve_cache}"
 			chinadns_append_airport_groups "/dev/null" "" 1 || {
 				FSS_NODE_DIRECT_RUNTIME_DIR="${orig_dir}"
 				FSS_NODE_DIRECT_RUNTIME_FILE="${orig_file}"
@@ -1339,6 +1343,7 @@ refresh_node_direct_dns() {
 				FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="${orig_airport}"
 				FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="${orig_airport_dns}"
 				rm -rf "${stage_dir}"
+				[ -n "${chng_resolve_cache}" ] && rm -f "${chng_resolve_cache}"
 				: > "${retry_file}" 2>/dev/null || true
 				return 1
 			}
@@ -1354,6 +1359,7 @@ refresh_node_direct_dns() {
 		if ! fss_publish_node_direct_runtime "${stage_dir}" "${live_dir}" "${stage_dir}"; then
 			fss_publish_node_direct_runtime "${bak_dir}" "${live_dir}" "" >/dev/null 2>&1 || true
 			rm -rf "${stage_dir}" "${bak_dir}"
+			[ -n "${chng_resolve_cache}" ] && rm -f "${chng_resolve_cache}"
 			: > "${retry_file}" 2>/dev/null || true
 			return 1
 		fi
@@ -1369,11 +1375,13 @@ refresh_node_direct_dns() {
 	restart_dnsmasq
 	if start_dns_x "${airport_servers}"; then
 		rm -rf "${bak_dir}"
+		[ -n "${chng_resolve_cache}" ] && rm -f "${chng_resolve_cache}"
 		rm -f "${retry_file}" 2>/dev/null || true
 		return 0
 	fi
 	fss_publish_node_direct_runtime "${bak_dir}" "${live_dir}" "" >/dev/null 2>&1 || true
 	rm -rf "${bak_dir}"
+	[ -n "${chng_resolve_cache}" ] && rm -f "${chng_resolve_cache}"
 	: > "${retry_file}" 2>/dev/null || true
 	return 1
 }

@@ -192,4 +192,61 @@ kill -0 "$live_pid" 2>/dev/null || fail "Case 4 staging failure killed live smar
 cmp -s "$tmp/orig_bl.txt" "$dns_dir/black_list.txt" || fail "Case 4 staging failure mutated black_list.txt"
 cmp -s "$tmp/orig_noipset.txt" "$dns_dir/smartdns_chnlist_noipset.txt" || fail "Case 4 staging failure mutated chnlist_noipset"
 
-echo "PASS: B10 SmartDNS hot-reload chnlist_noipset consistency (4/4 cases)"
+# === Case 5: Fast-stamp mode (.fss_base_rules.stamp) parity, zero chnlist.txt hashing on fast path, and single-sig on change ===
+printf 'example.com\n' > "$FSS_SHUNT_RUNTIME_PROXY_FILE"
+printf 'gfw.example.test\n' > "$dns_dir/gfwlist.txt"
+printf 'rot.example.test\n' > "$dns_dir/rotlist.txt"
+printf 'aaa111:bbb222\n' > "$dns_dir/.fss_base_rules.stamp"
+smartdns_generate_runtime_conf "$dns_dir/smartdns_fancyss.conf" 1 ""
+
+# Parity between ss_common_util.sh and ss_dns_smartdns.sh definitions
+sig_smartdns=$(smartdns_chnlist_noipset_sig "$FSS_SHUNT_RUNTIME_PROXY_FILE")
+sig_common=$(
+	FSS_DNS_TMP_DIR="$dns_dir"
+	. "$repo/fancyss/scripts/ss_common_util.sh"
+	smartdns_chnlist_noipset_sig "$FSS_SHUNT_RUNTIME_PROXY_FILE"
+)
+[ "$sig_smartdns" = "$sig_common" ] || fail "Case 5 ss_common_util.sh vs ss_dns_smartdns.sh sig mismatch ($sig_common vs $sig_smartdns)"
+case "$sig_common" in
+v2:aaa111:bbb222\|*) ;;
+*) fail "Case 5 expected fast v2 base_rules stamp sig, got: $sig_common" ;;
+esac
+
+# Spy on md5sum invocations: no-change hot_sync_dns must NOT hash chnlist.txt or restart smartdns
+touch "$dns_dir/smartdns_1.cache"
+start_dummy_smartdns
+live_pid=$(cat "$tmp/live_smartdns.pid")
+MD5_LOG="$tmp/md5_calls.log"
+: > "$MD5_LOG"
+md5sum() {
+	printf '%s\n' "$*" >> "$MD5_LOG"
+	command md5sum "$@"
+}
+hot_sync_dns || fail "Case 5a no-change hot_sync_dns failed"
+kill -0 "$live_pid" 2>/dev/null || fail "Case 5a no-change hot_sync_dns needlessly restarted smartdns"
+if grep -q 'chnlist\.txt' "$MD5_LOG"; then
+	fail "Case 5a fast-path hashed chnlist.txt despite .fss_base_rules.stamp: $(cat "$MD5_LOG")"
+fi
+[ "$(wc -l < "$MD5_LOG" | tr -d ' ')" = "1" ] || fail "Case 5a expected exactly 1 md5sum call on no-change fast path, got $(wc -l < "$MD5_LOG")"
+
+# Domain change: must compute sig only ONCE (at commit), never hashing chnlist.txt
+: > "$MD5_LOG"
+printf 'example.com\ndl.example.com\n' > "$FSS_SHUNT_RUNTIME_PROXY_FILE"
+hot_sync_dns || fail "Case 5b change hot_sync_dns failed"
+if grep -q 'chnlist\.txt' "$MD5_LOG"; then
+	fail "Case 5b change path hashed chnlist.txt despite .fss_base_rules.stamp"
+fi
+[ "$(wc -l < "$MD5_LOG" | tr -d ' ')" = "1" ] || fail "Case 5b expected exactly 1 md5sum call on change path (skip pre-check), got $(wc -l < "$MD5_LOG")"
+
+# Base rules stamp update must invalidate stamp and trigger rebuild
+touch "$dns_dir/smartdns_1.cache"
+start_dummy_smartdns
+printf 'ccc333:ddd444\n' > "$dns_dir/.fss_base_rules.stamp"
+hot_sync_dns || fail "Case 5c base_rules stamp update hot_sync_dns failed"
+case "$(cat "$dns_dir/.fss_smartdns_noipset.stamp")" in
+v2:ccc333:ddd444\|*) ;;
+*) fail "Case 5c stamp did not refresh after .fss_base_rules.stamp changed" ;;
+esac
+unset -f md5sum
+
+echo "PASS: B10 SmartDNS hot-reload chnlist_noipset consistency + fast-stamp optimization (5/5 cases)"

@@ -3,6 +3,7 @@ fancyss Changelog
 3.6.10（20261218）
 
   问题修复与稳定性优化
+   - perf	优化两处 DNS 热路径微开销：将 SmartDNS 派生防继承名单指纹（`smartdns_chnlist_noipset_sig`）下沉至常驻共享库 `ss_common_util.sh` 并复用 `.fss_base_rules.stamp` 避免在分流热切与重启阶段反复加载完整 SmartDNS 脚本及对 1.5 MB 基础规则做 `md5sum`（无域名变更路径压至单次小文件校验，有变更路径跳过预检仅在落盘后计算一次）；同时为 ChinaDNS-NG 机场专属 DNS 上游引导解析增加单次操作级缓存，复用 `refresh_node_direct_dns` 预检结果并合并多策略共享同一上游域名的重复 `dnsclient` 查询。
    - update	清理 `binaries/node-tool`、`binaries/sub-tool` 与 `binaries/proc-tool` 中残留的 262 个历史版本二进制与摘要文件（释放约 62 MiB），统一仅保留与当前 `VERSION` 对应的最新版；同步为三者的 `build-release.sh` 增加全架构构建自动清理旧版本逻辑，并在 `build.sh` 核验中拒绝残留历史摘要清单。
    - add	新增机场专属 DNS 多来源同域名冲突检测与界面提示：当同一节点域名同时出现在不同专属 DNS 上游或普通直连分桶中时，启动与 DNS 重载日志输出明确的冲突域名与来源列表，并在「DNS 设置」页面顶部展示非阻断提示横幅（冲突消除或停用专属 DNS 后自动清除，不改变既有解析规则）。
    - fix	恢复并补强 `scripts/tests/` 全部 10 个因 3.6.9 模块拆分与工具化而失效的回归测试（`acl-read-writes.sh`、`airport-dns-refresh.sh`、`backup-tar.sh`、`chinadns-hosts.sh`、`lan-dns-hijack.sh`、`local-clash-import.sh`、`log-timestamps.sh`、`mount-space.sh`、`subscription-accounts.sh`、`xdrive-subscription.sh`）及 `partial-apply.sh` 未设置变量告警：新增共享本地 `mock_skipd.py` 适配真实 `node-tool` / `sub-tool`，保留并加强预检不污染旧文件与失败回滚断言；同步加固 `ss_base_dns.sh`（`fss_dns_is_ip_literal` 直接调用 `fss_valid_ip46` 解除对 `ss_base.sh` 隐式依赖）、`ss_base.sh`（`get_acl_match_mode` / `get_acl_rule_label` 兼容 `set -u`）与 `ss_dns_smartdns.sh`（`smartdns_append_server_line` 第 8/9 参数默认空值），全套 48 项主机回归测试与 54 份 Shell BusyBox 语法检查 100% 通过。

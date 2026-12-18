@@ -156,18 +156,33 @@ chinadns_write_cache_block() {
 }
 
 chinadns_resolve_airport_host_ip() {
-	local host="$1"
+	local host="${1:-}"
 	local dns_srv=""
 	local resolved=""
+	local cache_file="${FSS_CHINADNS_AIRPORT_RESOLVE_CACHE:-}"
+	local _ch="" _cip=""
 	[ -n "${host}" ] || return 1
+	if [ -n "${cache_file}" ] && [ -r "${cache_file}" ]; then
+		while IFS=' ' read -r _ch _cip; do
+			if [ "${_ch}" = "${host}" ]; then
+				[ "${_cip}" = "-" ] && return 1
+				if fss_dns_is_ip_literal "${_cip}" 2>/dev/null; then
+					printf '%s\n' "${_cip}"
+					return 0
+				fi
+			fi
+		done < "${cache_file}"
+	fi
 	for dns_srv in "${ISP_DNS1:-}" "223.5.5.5" "119.29.29.29"; do
 		[ -n "${dns_srv}" ] || continue
 		resolved="$(run dnsclient -4 -t 2 -i 0 "@${dns_srv}" "${host}" 2>/dev/null | head -n1)"
 		if fss_dns_is_ip_literal "${resolved}" 2>/dev/null; then
+			[ -n "${cache_file}" ] && printf '%s %s\n' "${host}" "${resolved}" >> "${cache_file}" 2>/dev/null || true
 			printf '%s\n' "${resolved}"
 			return 0
 		fi
 	done
+	[ -n "${cache_file}" ] && printf '%s -\n' "${host}" >> "${cache_file}" 2>/dev/null || true
 	return 1
 }
 
@@ -195,6 +210,9 @@ chinadns_append_airport_groups() {
 
 	rm -rf "${stage_dir}"
 	mkdir -p "${stage_dir}" || return 1
+	# Reuse caller-scoped cache across precheck->start_dns_x, or fall back to a per-call cache
+	# inside stage_dir so repeated hostnames across policies/protocols only query dnsclient once.
+	local FSS_CHINADNS_AIRPORT_RESOLVE_CACHE="${FSS_CHINADNS_AIRPORT_RESOLVE_CACHE:-${stage_dir}/resolve_cache.txt}"
 	: > "${tmp_blocks}"
 	: > "${sidecar_list}"
 	: > "${log_list}"
