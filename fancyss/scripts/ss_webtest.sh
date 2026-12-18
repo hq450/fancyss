@@ -2775,6 +2775,17 @@ wt_run_xray(){
 	fi
 }
 
+wt_start_xray_bg(){
+	local log_file="$1"
+	shift
+	if [ -n "${WT_XRAY_GOMEMLIMIT}" ]; then
+		env -i PATH="${PATH}" GOMEMLIMIT="${WT_XRAY_GOMEMLIMIT}" "$@" >"${log_file}" 2>&1 &
+	else
+		env -i PATH="${PATH}" "$@" >"${log_file}" 2>&1 &
+	fi
+	WT_XRAY_BG_PID=$!
+}
+
 wt_prepare_node_cache() {
 	local node_id=""
 	local blob=""
@@ -4261,8 +4272,8 @@ test_xray_group(){
 		# now we can start xray to host multiple outbounds
 		first_port=$(awk -F '|' 'NR == 1 {print $2; exit}' "${valid_pairs_file}" 2>/dev/null)
 		wt_set_batch_state_from_file "${valid_nodes_file}" "booting..." ""
-		wt_run_xray ${TMP2}/wt-xray run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
-		xray_pid=$!
+		wt_start_xray_bg "${logs_dir}/log.txt" "${TMP2}/wt-xray" run -confdir "${json_dir}/"
+		xray_pid="${WT_XRAY_BG_PID}"
 
 		# make sure xray is runing, otherwise isolate config-error nodes or output error
 		# Preserve the startup budget for a large group; detect early crash immediately via watch_pid.
@@ -4911,8 +4922,8 @@ test_unified_xray_anytls_group() {
 
 	# Launch wt-xray and wt-anytls-zig in parallel so startup latency overlaps
 	if [ -n "${xg_first_port}" ] && [ -d "${json_dir}" ]; then
-		wt_run_xray "${TMP2}/wt-xray" run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
-		xray_pid=$!
+		wt_start_xray_bg "${logs_dir}/log.txt" "${TMP2}/wt-xray" run -confdir "${json_dir}/"
+		xray_pid="${WT_XRAY_BG_PID}"
 	fi
 	local at_err_file="${TMP2}/conf/anytls_batch_09.err"
 	if [ -n "${at_json}" ] && [ -s "${at_json}" ]; then
@@ -4959,8 +4970,8 @@ test_unified_xray_anytls_group() {
 					xg_nodes="${xg_info%%|*}"
 					xg_pairs="${xg_info##*|}"
 					xg_first_port=$(awk -F '|' 'NR == 1 {print $2; exit}' "${xg_pairs}" 2>/dev/null)
-					wt_run_xray "${TMP2}/wt-xray" run -confdir "${json_dir}/" >"${logs_dir}/log.txt" 2>&1 &
-					xray_pid=$!
+					wt_start_xray_bg "${logs_dir}/log.txt" "${TMP2}/wt-xray" run -confdir "${json_dir}/"
+					xray_pid="${WT_XRAY_BG_PID}"
 					wait_local_port "${xg_first_port}" 70 100000 "${xray_pid}"
 					_u_wrc=$?
 					if [ "${_u_wrc}" = "0" ]; then

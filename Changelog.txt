@@ -1,6 +1,7 @@
 fancyss Changelog
 
 3.6.11（20261218）
+   - fix	修复 3.6.10 节点测速（单测与批量测速）中全部 Xray 组节点（SS / VMess / VLESS / Trojan / Hysteria2）因后台调用壳函数 `wt_run_xray ... &` 产生中间 `sh` 子壳 PID、触发 `proc-tool v0.1.4` 严格 `--pid` 归属校验超时导致全部显示 `failed!` 的回归问题；改为 `wt_start_xray_bg` 直接后台拉起 `wt-xray` 进程并直接跟踪其 PID，同时恢复异常节点快速隔离与精准进程清理（#33987, #33988）。
 
 3.6.10（20261218）
 
