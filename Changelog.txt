@@ -1,7 +1,8 @@
 fancyss Changelog
 
 3.6.11（20261218）
-   - fix	修复 3.6.10 节点测速（单测与批量测速）中全部 Xray 组节点（SS / VMess / VLESS / Trojan / Hysteria2）因后台调用壳函数 `wt_run_xray ... &` 产生中间 `sh` 子壳 PID、触发 `proc-tool v0.1.4` 严格 `--pid` 归属校验超时导致全部显示 `failed!` 的回归问题；改为 `wt_start_xray_bg` 直接后台拉起 `wt-xray` 进程并直接跟踪其 PID，同时恢复异常节点快速隔离与精准进程清理（#33987, #33988）。
+   - fix	修复 3.6.10 节点测速（单测与批量测速）中全部 Xray 组节点（SS / VMess / VLESS / Trojan / Hysteria2）因后台调用壳函数 `wt_run_xray ... &` 产生中间 `sh` 子壳 PID、触发 `proc-tool v0.1.4` 严格 `--pid` 归属校验超时导致全部显示 `failed!` 的回归问题；改为 `wt_start_xray_bg` 直接后台拉起 `wt-xray` 并跟踪真实 PID，同时恢复异常节点快速隔离与精准进程回收（#33987, #33988）。
+   - fix	升级内置 `chinadns-ng` 至 `2026.12.18`（`6c7ce95`），修复 TCP / DoT / DoH 上游在对端主动关闭空闲连接（如阿里 DoT 空闲约 5 秒关闭、DNSPod DoT 频繁断连）时因收发双协程同步唤醒重入未执行清理导致 `CLOSE_WAIT` 套接字残留及 5 秒查询超时的根因缺陷；对端关闭后现立即释放连接，复用连接突发断连时自动无退避重连重发，彻底解决间歇性解析超时（#33989）。
 
 3.6.10（20261218）
 
