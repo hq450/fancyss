@@ -152,6 +152,7 @@ domain:opal.google.com
 domain:openai.com
 domain:openai.com.cdn.cloudflare.net
 domain:openai.org
+domain:openaifoundation.org
 domain:openaimerge.com
 domain:openart.ai
 domain:openclaw.ai
@@ -177,6 +178,7 @@ domain:sora.com
 domain:spicywriter.com
 domain:stitch.withgoogle.com
 domain:syntx.ai
+domain:tabbit.ai
 domain:talkai.info
 domain:tapnow.ai
 domain:themeforest.net

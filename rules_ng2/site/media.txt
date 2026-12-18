@@ -1089,6 +1089,7 @@ full:abematv.akamaized.net
 full:agb9r0ad.qllfkl.com
 full:amp-api-edge-lb-cn.itunes-apple.com.akadns.net
 full:amp-api-edge-lb.itunes-apple.com.akadns.net
+full:amp-api-edge.media.apple.com
 full:amp-api-edge.music.apple.com
 full:amp-api.music.apple.com
 full:amp-api.podcasts.apple.com
@@ -1241,6 +1242,7 @@ full:roovza-launches.appsflyersdk.com
 full:roovza.inapps.appsflyersdk.com
 full:roovza.launches.appsflyersdk.com
 full:roovza.skadsdk.appsflyersdk.com
+full:sandbox.itunes.apple.com
 full:scc-hamivideo.cdn.hinet.net
 full:scc.ott.hinet.net
 full:se-edge.itunes.apple.com

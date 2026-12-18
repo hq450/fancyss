@@ -15296,6 +15296,7 @@ domain:mobilepornmovies.com
 domain:mobileview.page
 domain:mobilevrxxx.com
 domain:mobileways.de
+domain:mobilism.org
 domain:mobmyanmar.com
 domain:moby.to
 domain:mochajs.org
@@ -17091,6 +17092,7 @@ domain:opac-project.eu
 domain:open.firstory.me
 domain:openai.com
 domain:openai.org
+domain:openaifoundation.org
 domain:openaimerge.com
 domain:openamt.com
 domain:openapiplatform.com
@@ -21238,6 +21240,7 @@ domain:t2.ru
 domain:t66y.com
 domain:taa-usa.org
 domain:taaze.tw
+domain:tabbit.ai
 domain:taboola.com
 domain:tabooporn.tv
 domain:tabooporns.com
