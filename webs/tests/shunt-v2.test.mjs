@@ -106,8 +106,8 @@ assert.equal(formatBytes(0), '0 B');
 assert.equal(formatBytes(1536), '1.50 KB');
 
 // 7. Compiled production bundle integrity
-const jsPath = path.join(repoRoot, 'fancyss/res/app/shunt-v2.js');
-const cssPath = path.join(repoRoot, 'fancyss/res/app/shunt-v2.css');
+const jsPath = path.join(repoRoot, 'webs/dist/shunt-v2.js');
+const cssPath = path.join(repoRoot, 'webs/dist/shunt-v2.css');
 const jsText = fs.readFileSync(jsPath, 'utf8');
 const cssText = fs.readFileSync(cssPath, 'utf8');
 assert.ok(jsText.includes('FssShuntV2'), 'Built IIFE must expose FssShuntV2');

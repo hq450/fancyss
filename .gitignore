@@ -14,5 +14,6 @@ AGENTS.md
 CLAUDE.md
 tmp_test_file/
 doc/migration/
-frontend/node_modules/
-frontend/.vite/
+webs/node_modules/
+webs/.vite/
+webs/dist/

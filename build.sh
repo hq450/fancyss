@@ -168,6 +168,10 @@ gen_folder(){
 	cd ${CURR_PATH}
 	rm -rf shadowsocks
 	cp -rf fancyss shadowsocks
+	if [ -d "${CURR_PATH}/webs/dist" ];then
+		mkdir -p ./shadowsocks/res/app
+		cp -f "${CURR_PATH}/webs/dist/"* ./shadowsocks/res/app/
+	fi
 	# ssLinks dedicated API is not ready yet; keep the UI/helper code in source,
 	# but do not ship the login backend in release packages for now.
 	rm -rf ./shadowsocks/scripts/sslinks_login.sh
@@ -334,9 +338,11 @@ gen_folder(){
 		sed -i 's/config\.json\.js/config_lite\.json\.js/g' ./shadowsocks/res/ss-menu.js
 	fi
 
-	# Auto-stamp cache-busting query version for static data scripts
+	# Auto-stamp cache-busting query version for static data scripts & compiled Vue3 bundles
 	sed -i "s|shunt_manifest\.json\.js\(?v=[^\"']*\)\?|shunt_manifest.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
 	sed -i "s|dns_servers\.json\.js\(?v=[^\"']*\)\?|dns_servers.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
+	sed -i "s|shunt-v2\.js\(?v=[^\"']*\)\?|shunt-v2.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
+	sed -i "s|shunt-v2\.css\(?v=[^\"']*\)\?|shunt-v2.css?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
 
 	if [ "${release_type}" == "release" ];then
 		# 移除注释
@@ -426,11 +432,34 @@ do_backup(){
 	fi
 }
 
+build_webs_assets(){
+	if [ ! -f "${CURR_PATH}/webs/package.json" ];then
+		return 0
+	fi
+	if ! command -v npm >/dev/null 2>&1;then
+		echo "ERROR: npm not found; cannot build webs/ frontend assets!" >&2
+		return 1
+	fi
+	echo ">>> build webs/ Vue3 frontend assets"
+	(
+		cd "${CURR_PATH}/webs" || exit 1
+		if [ ! -d node_modules ];then
+			npm ci --no-audit --no-fund || exit 1
+		fi
+		npm run build || exit 1
+	) || return 1
+	if [ ! -s "${CURR_PATH}/webs/dist/shunt-v2.js" ] || [ ! -s "${CURR_PATH}/webs/dist/shunt-v2.css" ];then
+		echo "ERROR: webs/dist/shunt-v2.{js,css} missing after build!" >&2
+		return 1
+	fi
+}
+
 papare(){
 	prepare_geodata_assets || exit 1
 	cp_rules_ng2
 	sync_binary
 	verify_zig_tool_binaries || exit 1
+	build_webs_assets || exit 1
 	rm -f ${CURR_PATH}/packages/*
 	cat >${CURR_PATH}/packages/version_tmp.json.js <<-EOF
 	{
