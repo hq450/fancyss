@@ -1,0 +1,313 @@
+/* Scoped 4-theme design tokens for fancyss Advanced Shunting (ASUSWRT / ROG / TUF / TS).
+ * Strictly scoped to .fss-adv-shunt so zero rules leak into legacy Module_shadowsocks.asp.
+ */
+
+.fss-adv-shunt {
+  --fss-bg: #1e2a30;
+  --fss-surface: #25333a;
+  --fss-surface-2: #1a2429;
+  --fss-surface-hover: #2c3d46;
+  --fss-border: rgba(148, 184, 206, 0.24);
+  --fss-border-strong: rgba(56, 189, 248, 0.48);
+  --fss-text: #eef4f8;
+  --fss-text-2: #b4c7d4;
+  --fss-text-3: #8399a8;
+  --fss-accent: #38bdf8;
+  --fss-accent-2: #2563eb;
+  --fss-accent-soft: rgba(56, 189, 248, 0.14);
+  --fss-accent-text: #7dd3fc;
+
+  --fss-direct: #34d399;
+  --fss-direct-soft: rgba(52, 211, 153, 0.14);
+  --fss-direct-border: rgba(52, 211, 153, 0.42);
+
+  --fss-block: #fb7185;
+  --fss-block-soft: rgba(251, 113, 133, 0.14);
+  --fss-block-border: rgba(251, 113, 133, 0.42);
+
+  --fss-proxy: #38bdf8;
+  --fss-proxy-soft: rgba(56, 189, 248, 0.14);
+  --fss-proxy-border: rgba(56, 189, 248, 0.42);
+
+  --fss-warn: #fbbf24;
+  --fss-warn-soft: rgba(251, 191, 36, 0.14);
+  --fss-warn-border: rgba(251, 191, 36, 0.42);
+
+  --fss-purple: #a78bfa;
+  --fss-purple-soft: rgba(167, 139, 250, 0.14);
+  --fss-purple-border: rgba(167, 139, 250, 0.42);
+
+  --fss-kernel-accent: #f59e0b;
+  --fss-kernel-soft: rgba(245, 158, 11, 0.13);
+  --fss-kernel-border: rgba(245, 158, 11, 0.4);
+
+  --fss-radius: 8px;
+  --fss-radius-sm: 5px;
+  --fss-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  --fss-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --fss-mono: Menlo, Monaco, Consolas, "Courier New", monospace;
+
+  font-family: var(--fss-font);
+  color: var(--fss-text);
+  font-size: 12px;
+  line-height: 1.45;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+}
+
+.fss-adv-shunt *,
+.fss-adv-shunt *::before,
+.fss-adv-shunt *::after {
+  box-sizing: border-box;
+}
+
+/* ROG Skin */
+.fss-adv-shunt[data-fss-skin="ROG"] {
+  --fss-bg: #16090e;
+  --fss-surface: #220e15;
+  --fss-surface-2: #12070b;
+  --fss-surface-hover: #2d131c;
+  --fss-border: rgba(239, 68, 68, 0.28);
+  --fss-border-strong: rgba(255, 59, 92, 0.56);
+  --fss-text: #fdf2f4;
+  --fss-text-2: #d8b4bc;
+  --fss-text-3: #a67c86;
+  --fss-accent: #ff3b5c;
+  --fss-accent-2: #cf0a2c;
+  --fss-accent-soft: rgba(255, 59, 92, 0.15);
+  --fss-accent-text: #ff7a92;
+  --fss-proxy: #ff5c7c;
+  --fss-proxy-soft: rgba(255, 92, 124, 0.15);
+  --fss-proxy-border: rgba(255, 92, 124, 0.45);
+}
+
+/* TUF Skin */
+.fss-adv-shunt[data-fss-skin="TUF"] {
+  --fss-bg: #191611;
+  --fss-surface: #242018;
+  --fss-surface-2: #14120d;
+  --fss-surface-hover: #2e281d;
+  --fss-border: rgba(208, 152, 44, 0.28);
+  --fss-border-strong: rgba(245, 184, 61, 0.54);
+  --fss-text: #faf6ee;
+  --fss-text-2: #d6c8ad;
+  --fss-text-3: #9e8f72;
+  --fss-accent: #e5a935;
+  --fss-accent-2: #b87e14;
+  --fss-accent-soft: rgba(229, 169, 53, 0.15);
+  --fss-accent-text: #fbd075;
+  --fss-proxy: #f0b43c;
+  --fss-proxy-soft: rgba(240, 180, 60, 0.15);
+  --fss-proxy-border: rgba(240, 180, 60, 0.44);
+}
+
+/* TS (Tianshi / Cyan-Mint) Skin */
+.fss-adv-shunt[data-fss-skin="TS"] {
+  --fss-bg: #101a1f;
+  --fss-surface: #17252c;
+  --fss-surface-2: #0c1418;
+  --fss-surface-hover: #1e313a;
+  --fss-border: rgba(46, 217, 195, 0.26);
+  --fss-border-strong: rgba(46, 217, 195, 0.54);
+  --fss-text: #ecfdf9;
+  --fss-text-2: #a9cfc9;
+  --fss-text-3: #759d97;
+  --fss-accent: #2ed9c3;
+  --fss-accent-2: #129f8f;
+  --fss-accent-soft: rgba(46, 217, 195, 0.14);
+  --fss-accent-text: #72f0e0;
+  --fss-proxy: #2ed9c3;
+  --fss-proxy-soft: rgba(46, 217, 195, 0.14);
+  --fss-proxy-border: rgba(46, 217, 195, 0.44);
+}
+
+/* Common utility button / pill / input primitives */
+.fss-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+  color: var(--fss-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, filter 0.15s ease, transform 0.1s ease;
+}
+
+.fss-btn:hover:not(:disabled) {
+  border-color: var(--fss-border-strong);
+  background: var(--fss-surface-hover);
+}
+
+.fss-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.fss-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fss-btn--primary {
+  background: linear-gradient(135deg, var(--fss-accent-2), var(--fss-accent));
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+.fss-btn--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: linear-gradient(135deg, var(--fss-accent-2), var(--fss-accent));
+}
+
+.fss-btn--danger {
+  border-color: var(--fss-block-border);
+  color: var(--fss-block);
+  background: var(--fss-block-soft);
+}
+
+.fss-btn--danger:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.fss-btn--sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.fss-btn--xs {
+  height: 21px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+
+.fss-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fss-text-2);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.fss-icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fss-text);
+  border-color: var(--fss-border);
+}
+
+.fss-icon-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.fss-icon-btn--danger:hover:not(:disabled) {
+  color: var(--fss-block);
+  border-color: var(--fss-block-border);
+  background: var(--fss-block-soft);
+}
+
+.fss-select,
+.fss-input,
+.fss-textarea {
+  background: var(--fss-surface-2);
+  color: var(--fss-text);
+  border: 1px solid var(--fss-border);
+  border-radius: var(--fss-radius-sm);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.fss-select,
+.fss-input {
+  height: 28px;
+  padding: 0 8px;
+}
+
+.fss-textarea {
+  padding: 7px 9px;
+  width: 100%;
+  resize: vertical;
+  font-family: var(--fss-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.fss-select:focus,
+.fss-input:focus,
+.fss-textarea:focus {
+  border-color: var(--fss-accent);
+}
+
+.fss-mono {
+  font-family: var(--fss-mono);
+}
+
+.fss-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  border: 1px solid var(--fss-border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--fss-text-2);
+}
+
+.fss-badge--direct {
+  background: var(--fss-direct-soft);
+  border-color: var(--fss-direct-border);
+  color: var(--fss-direct);
+}
+
+.fss-badge--block {
+  background: var(--fss-block-soft);
+  border-color: var(--fss-block-border);
+  color: var(--fss-block);
+}
+
+.fss-badge--proxy {
+  background: var(--fss-proxy-soft);
+  border-color: var(--fss-proxy-border);
+  color: var(--fss-accent-text);
+}
+
+.fss-badge--kernel {
+  background: var(--fss-kernel-soft);
+  border-color: var(--fss-kernel-border);
+  color: #fbbf24;
+}
+
+.fss-badge--purple {
+  background: var(--fss-purple-soft);
+  border-color: var(--fss-purple-border);
+  color: var(--fss-purple);
+}
+
+.fss-badge--muted {
+  background: rgba(148, 163, 184, 0.1);
+  border-color: rgba(148, 163, 184, 0.25);
+  color: var(--fss-text-3);
+}

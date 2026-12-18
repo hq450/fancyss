@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>fancyss 3.6.11 高级分流 · 本地预览与验收台</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        background: #0d1318;
+        color: #e2e8f0;
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      .preview-bar {
+        max-width: 760px;
+        margin: 0 auto 14px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #17212b;
+        border: 1px solid rgba(148, 184, 206, 0.28);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        font-size: 12px;
+      }
+      .preview-bar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .preview-bar select,
+      .preview-bar button {
+        height: 26px;
+        padding: 0 8px;
+        border-radius: 5px;
+        border: 1px solid rgba(148, 184, 206, 0.32);
+        background: #0f1720;
+        color: #f1f5f9;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .preview-stage {
+        margin: 0 auto;
+        transition: width 0.2s ease;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="preview-bar">
+      <strong>fancyss 3.6.11 高级分流验收台</strong>
+      <label>
+        主题皮肤
+        <select id="skinSel">
+          <option value="ASUSWRT">ASUSWRT</option>
+          <option value="ROG">ROG</option>
+          <option value="TUF">TUF</option>
+          <option value="TS">TS</option>
+        </select>
+      </label>
+      <label>
+        主代理模式
+        <select id="modeSel">
+          <option value="7">7 - Xray 分流模式</option>
+          <option value="2">2 - 大陆白名单模式（仅内核直控）</option>
+          <option value="1">1 - GFWList 模式（仅内核直控）</option>
+        </select>
+      </label>
+      <label>
+        视口宽度
+        <select id="widthSel">
+          <option value="760px">760px（路由器主栏）</option>
+          <option value="390px">390px（手机窄屏）</option>
+          <option value="100%">自适应全宽</option>
+        </select>
+      </label>
+    </div>
+    <div id="stage" class="preview-stage" style="width: 760px">
+      <div id="app"></div>
+    </div>
+    <script type="module" src="/src/preview/main.js"></script>
+  </body>
+</html>
