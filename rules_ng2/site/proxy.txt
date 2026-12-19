@@ -12689,6 +12689,7 @@ domain:itmedia.co.jp
 domain:itnel.com
 domain:itools.info
 domain:itripto.com
+domain:itsacg.com
 domain:itsbetterwhenyouwinit.com
 domain:itsfuck.com
 domain:itshidden.com
