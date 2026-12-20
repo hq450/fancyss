@@ -423,6 +423,7 @@ domain:areca-backup.org
 domain:arena.ai
 domain:arena.taipei
 domain:arethusa.su
+domain:arhivach.ng
 domain:arlingtoncemetery.mil
 domain:army.mil
 domain:art4tibet1998.org
@@ -1722,6 +1723,7 @@ domain:effers.com
 domain:efksoft.com
 domain:efreenews.com
 domain:efukt.com
+domain:ehgt.org
 domain:eic-av.com
 domain:eireinikotaerukai.com
 domain:eksisozluk.com
@@ -2031,7 +2033,6 @@ domain:forum.cyberctm.com
 domain:forum.slime.com.tw
 domain:forum.tvb.com
 domain:forum4hk.com
-domain:fotile.me
 domain:fountmedia.io
 domain:fourface.nodesnoop.com
 domain:fourthinternational.org
@@ -3192,6 +3193,7 @@ domain:itemdb.com
 domain:itemfix.com
 domain:itiger.com
 domain:itigerup.com
+domain:itsacg.com
 domain:itsaol.com
 domain:itshidden.com
 domain:itweet.net
@@ -3751,7 +3753,6 @@ domain:miami-airport.com
 domain:microvpn.com
 domain:middle-way.net
 domain:midphoto.com
-domain:mihk.hk
 domain:mihr.com
 domain:mihua.org
 domain:mij.rip
@@ -3827,6 +3828,7 @@ domain:mo.nightlife141.com
 domain:mobatek.net
 domain:mobile01.com
 domain:mobileways.de
+domain:mobilism.org
 domain:moby.to
 domain:mobypicture.com
 domain:mod.io
@@ -4075,6 +4077,7 @@ domain:nfscofficial.com
 domain:nftstorage.link
 domain:nga.mil
 domain:ngensis.com
+domain:nhentai.com
 domain:nhentai.net
 domain:nhk-ondemand.jp
 domain:nic.cz.cc
@@ -5416,7 +5419,6 @@ domain:tbswd.org
 domain:tbtemple.org.uk
 domain:tbthouston.org
 domain:tccwonline.org
-domain:tcewf.org
 domain:tchrd.org
 domain:tcmb.culture.tw
 domain:tcmbdata.culture.tw
@@ -5506,6 +5508,7 @@ domain:thehun.net
 domain:theinitium.com
 domain:theintercept.com
 domain:thelallantop.com
+domain:themoviedb.org
 domain:thenewslens.com
 domain:theonlinecitizen.com
 domain:thepiratebay.ee
@@ -5874,7 +5877,6 @@ domain:twittertim.es
 domain:twitturk.com
 domain:twitturly.com
 domain:twitvid.com
-domain:twiyia.com
 domain:twkan.com
 domain:twnorth.org.tw
 domain:twreporter.org
@@ -5891,6 +5893,7 @@ domain:tyc.edu.tw
 domain:tycool.com
 domain:typekit.net
 domain:typepad.com
+domain:typesafe.ai
 domain:typeset.io
 domain:typora.io
 domain:u15.info
@@ -5993,7 +5996,6 @@ domain:uvwxyz.xyz
 domain:uwants.com
 domain:uyghur-archive.com
 domain:uyghur-j.org
-domain:uyghur.co.uk
 domain:uyghuraa.org
 domain:uyghuramerican.org
 domain:uyghurbiz.org
@@ -6081,6 +6083,7 @@ domain:vllcs.org
 domain:vmixcore.com
 domain:vmpsoft.com
 domain:vnet.link
+domain:vo.live
 domain:voa-11.akacast.akamaistream.net
 domain:voa.mobi
 domain:voacambodia.com
@@ -6454,7 +6457,6 @@ domain:xiaohu8.com
 domain:xiaolan.me
 domain:xiaoma.org
 domain:xiaomi.eu
-domain:xiaoxue.iis.sinica.edu.tw
 domain:xiaxiaoqiang.net
 domain:xicons.org
 domain:xiezhua.com

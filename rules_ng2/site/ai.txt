@@ -17,6 +17,7 @@ domain:anythingllm.com
 domain:arena.ai
 domain:artificialanalysis.ai
 domain:bard.google.com
+domain:bolt.new
 domain:cerebras.ai
 domain:chat.com
 domain:chatbotclaude.com
@@ -120,6 +121,9 @@ domain:langchain.com
 domain:liveperson.net
 domain:llama.com
 domain:lmstudio.ai
+domain:lovable.app
+domain:lovable.dev
+domain:lovableproject.com
 domain:lovart.ai
 domain:lpsnmedia.net
 domain:magnific.com
@@ -177,6 +181,8 @@ domain:sider.ai
 domain:sora.com
 domain:spicywriter.com
 domain:stitch.withgoogle.com
+domain:suno.ai
+domain:suno.com
 domain:syntx.ai
 domain:tabbit.ai
 domain:talkai.info
@@ -187,6 +193,8 @@ domain:tripo3d.ai
 domain:turn.livekit.cloud
 domain:typesafe.ai
 domain:undetectable.ai
+domain:v0.app
+domain:v0.dev
 domain:vibes.ai
 domain:windsurf.build
 domain:windsurf.com

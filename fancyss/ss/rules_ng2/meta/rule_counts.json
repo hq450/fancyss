@@ -1,20 +1,20 @@
 {
-  "generated_at": 1797712563,
-  "date": "2026-12-20",
+  "generated_at": 1797799126,
+  "date": "2026-12-21",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "97c37bab856e2da557254991b8a5274f",
-      "size": 2805930
+      "md5": "a243287255058825f8e1a1739167f7d5",
+      "size": 2804363
     },
     "geoip.dat": {
-      "md5": "26f7015f802fdc9f4013f5b3f672289f",
-      "size": 83682
+      "md5": "48204a9bfed8bf6004ae735b2b300dfb",
+      "size": 83098
     }
   },
   "site": {
     "ai": {
-      "total": 244
+      "total": 252
     },
     "apple": {
       "total": 1668
@@ -47,7 +47,7 @@
       "total": 76
     },
     "cn": {
-      "total": 108100
+      "total": 107989
     },
     "connectivity-check": {
       "total": 28
@@ -71,7 +71,7 @@
       "total": 58
     },
     "gfw": {
-      "total": 6715
+      "total": 6717
     },
     "github": {
       "total": 64
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25902
+      "total": 25915
     },
     "pubg": {
       "total": 15
@@ -153,10 +153,10 @@
       "ipv6": 80
     },
     "cn": {
-      "total": 5438,
-      "ipv4": 4109,
-      "ipv6": 1329,
-      "ipv4_ips": 285100031
+      "total": 5412,
+      "ipv4": 4110,
+      "ipv6": 1302,
+      "ipv4_ips": 285097727
     },
     "discord": {
       "total": 13,
@@ -190,9 +190,9 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 244,
+      "site_count": 252,
       "ip_count": 0,
-      "total": 244
+      "total": 252
     },
     "openai": {
       "site_assets": [
@@ -536,27 +536,27 @@
         "cn",
         "private"
       ],
-      "site_count": 108100,
-      "ip_count": 5466,
-      "total": 113566
+      "site_count": 107989,
+      "ip_count": 5440,
+      "total": 113429
     },
     "proxy": {
       "site_assets": [
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25902,
+      "site_count": 25915,
       "ip_count": 0,
-      "total": 25902
+      "total": 25915
     },
     "gfw": {
       "site_assets": [
         "gfw"
       ],
       "ip_assets": [],
-      "site_count": 6715,
+      "site_count": 6717,
       "ip_count": 0,
-      "total": 6715
+      "total": 6717
     }
   }
 }
