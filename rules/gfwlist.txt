@@ -423,6 +423,7 @@ areca-backup.org
 arena.ai
 arena.taipei
 arethusa.su
+arhivach.ng
 arlingtoncemetery.mil
 army.mil
 art4tibet1998.org
@@ -1722,6 +1723,7 @@ effers.com
 efksoft.com
 efreenews.com
 efukt.com
+ehgt.org
 eic-av.com
 eireinikotaerukai.com
 eksisozluk.com
@@ -2031,7 +2033,6 @@ forum.cyberctm.com
 forum.slime.com.tw
 forum.tvb.com
 forum4hk.com
-fotile.me
 fountmedia.io
 fourface.nodesnoop.com
 fourthinternational.org
@@ -3191,6 +3192,7 @@ itemdb.com
 itemfix.com
 itiger.com
 itigerup.com
+itsacg.com
 itsaol.com
 itshidden.com
 itweet.net
@@ -3750,7 +3752,6 @@ miami-airport.com
 microvpn.com
 middle-way.net
 midphoto.com
-mihk.hk
 mihr.com
 mihua.org
 mij.rip
@@ -3826,6 +3827,7 @@ mo.nightlife141.com
 mobatek.net
 mobile01.com
 mobileways.de
+mobilism.org
 moby.to
 mobypicture.com
 mod.io
@@ -4074,6 +4076,7 @@ nfscofficial.com
 nftstorage.link
 nga.mil
 ngensis.com
+nhentai.com
 nhentai.net
 nhk-ondemand.jp
 nic.cz.cc
@@ -5415,7 +5418,6 @@ tbswd.org
 tbtemple.org.uk
 tbthouston.org
 tccwonline.org
-tcewf.org
 tchrd.org
 tcmb.culture.tw
 tcmbdata.culture.tw
@@ -5505,6 +5507,7 @@ thehun.net
 theinitium.com
 theintercept.com
 thelallantop.com
+themoviedb.org
 thenewslens.com
 theonlinecitizen.com
 thepiratebay.ee
@@ -5873,7 +5876,6 @@ twittertim.es
 twitturk.com
 twitturly.com
 twitvid.com
-twiyia.com
 twkan.com
 twnorth.org.tw
 twreporter.org
@@ -5890,6 +5892,7 @@ tyc.edu.tw
 tycool.com
 typekit.net
 typepad.com
+typesafe.ai
 typeset.io
 typora.io
 u15.info
@@ -5992,7 +5995,6 @@ uvwxyz.xyz
 uwants.com
 uyghur-archive.com
 uyghur-j.org
-uyghur.co.uk
 uyghuraa.org
 uyghuramerican.org
 uyghurbiz.org
@@ -6080,6 +6082,7 @@ vllcs.org
 vmixcore.com
 vmpsoft.com
 vnet.link
+vo.live
 voa-11.akacast.akamaistream.net
 voa.mobi
 voacambodia.com
@@ -6453,7 +6456,6 @@ xiaohu8.com
 xiaolan.me
 xiaoma.org
 xiaomi.eu
-xiaoxue.iis.sinica.edu.tw
 xiaxiaoqiang.net
 xicons.org
 xiezhua.com
