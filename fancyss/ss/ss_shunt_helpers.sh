@@ -106,7 +106,7 @@ h_cancel() {
 
 h_stage() {
 	local gen="$1" entry proto file cfg port bin pid ticks ports r prior previous
-	local bridge="$2" instance="$3" candidate
+	local bridge="$2" instance="$3" candidate wait_ms
 	regular ./request.json && regular "$tool" && regular "$proc" || fail missing_tool 64
 	# The host passes the original snapshot bytes directly to the strict
 	# bundle reader. The independent commands still need their own preflight.
@@ -183,7 +183,12 @@ h_stage() {
 			entry=$(echo "$entry"|jq -ce --arg gen "$gen" --arg ticks "$ticks" --argjson pid "$pid" \
 				'.+{gen:$gen,ticks:$ticks,pid:$pid}') || exit 70
 			printf '%s\n' "$entry" >>"$gen/new" || exit 70
-			"$proc" wait --pid "$pid" --port "$port" --proto tcp4 --timeout-ms 3000 >/dev/null 2>&1 || fail start_failed 69
+			# TUIC connects before opening its listener. Give only newly
+			# spawned TUIC relays the main client's startup budget. Live
+			# leases skip this wait and must still pass h_check below.
+			wait_ms=3000
+			[ "$proto" != tuic ] || wait_ms=10000
+			"$proc" wait --pid "$pid" --port "$port" --proto tcp4 --timeout-ms "$wait_ms" >/dev/null 2>&1 || fail start_failed 69
 		fi
 		h_check ready "$entry" || fail not_ready 69
 		printf '%s\n' "$entry" >>"$gen/stage" || exit 70

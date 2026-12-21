@@ -5,7 +5,7 @@
 - [上游仓库](https://github.com/hq450/node-tool)
 - [固定源码](../../tool/node-tool)和 [VERSION](../../tool/node-tool/VERSION)。同版本的 `SHA256SUMS-v<版本>` 覆盖五份分发文件。
 
-当前版本 `0.1.53`，主要用途如下。
+当前版本 `0.1.54`，主要用途如下。
 
 - 编译与校验高级分流计划，一次生成 Xray、防火墙和 DNS 候选，提供预览、应用账本、引用迁移及私有备份恢复
 - 为 `fancyss` 的本地节点库操作提供轻量级结构化 CLI

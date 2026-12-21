@@ -11,7 +11,7 @@ for host in '' 'edge.example' 'quoted"host'; do
 		.header.type=="http" and .header.request.method=="GET" and
 		(.header.request.headers | .Connection==["Upgrade"] and .Upgrade==["websocket"] and .Host==[$host|select(length>0)])' >/dev/null
 done
-source <(sed -n '/^FSS_WEBTEST_CACHE_GEN_REV=/p' "$repo/fancyss/scripts/ss_node_common.sh")
+source <(sed -n '/^FSS_WEBTEST_CACHE_GEN_REV=/p;/^FSS_SHUNT_CACHE_GEN_REV=/p' "$repo/fancyss/scripts/ss_node_common.sh")
 for fn in fss_shunt_runtime_artifacts_ready_for_ids fss_shunt_get_webtest_cache_meta fss_shunt_need_webtest_cache_rebuild; do
 	sed -n "/^$fn() {/,/^}/p" "$repo/fancyss/scripts/ss_node_shunt.sh"
 done >read-cache.sh
@@ -26,6 +26,9 @@ echo gen_rev=20261205_anytls >cache.meta
 if fss_shunt_runtime_artifacts_ready_for_ids ids; then exit 1; fi
 fss_shunt_need_webtest_cache_rebuild ids
 echo "gen_rev=$FSS_WEBTEST_CACHE_GEN_REV" >cache.meta
-fss_shunt_runtime_artifacts_ready_for_ids ids
+if fss_shunt_runtime_artifacts_ready_for_ids ids; then exit 1; fi
 if fss_shunt_need_webtest_cache_rebuild ids; then exit 1; fi
+echo "gen_rev=$FSS_SHUNT_CACHE_GEN_REV" >cache.meta
+fss_shunt_runtime_artifacts_ready_for_ids ids
+fss_shunt_need_webtest_cache_rebuild ids
 echo 'SS HTTP headers and generation checks on both shunt cache paths passed'

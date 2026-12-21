@@ -2404,7 +2404,7 @@ fss_shunt_runtime_artifacts_ready_for_ids() {
 
 	[ -f "${ids_file}" ] || return 1
 	[ -f "${meta_file}" ] || return 1
-	grep -Fxq "gen_rev=$FSS_WEBTEST_CACHE_GEN_REV" "$meta_file" || return 1
+	grep -Fxq "gen_rev=$FSS_SHUNT_CACHE_GEN_REV" "$meta_file" || return 1
 	cur_ts="$(fss_get_node_config_ts 2>/dev/null || true)"
 	if [ -n "${cur_ts}" ] && [ "${cur_ts}" != "0" ]; then
 		grep -Fxq "node_config_ts=${cur_ts}" "$meta_file" || return 1
@@ -2676,6 +2676,41 @@ fss_shunt_stop_protocol_sidecars() {
 	rm -rf "${FSS_SHUNT_SIDECAR_DIR}" >/dev/null 2>&1
 }
 
+# A TUIC process can be alive for several seconds before QUIC is
+# connected. Never accept another process's socket or just a live PID.
+fss_shunt_tuic_owned() {
+	local pid="$1" cfg="$2"
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$pid" -gt 1 ] && [ "/proc/$pid/exe" -ef /koolshare/bin/tuic-client ] &&
+		tr '\000' '\n' <"/proc/$pid/cmdline" | awk -v cfg="$cfg" 'prev=="-c" && $0==cfg{ok=1}{prev=$0}END{exit !ok}'
+}
+
+fss_shunt_tuic_wait() {
+	local pid="$1" port="$2" cfg="$3" timeout="$4" hex inode fd
+	if [ -x /koolshare/bin/proc-tool ]; then
+		/koolshare/bin/proc-tool wait --pid "$pid" --port "$port" --proto tcp4 --bind local4 --timeout-ms "$timeout" >/dev/null 2>&1 &&
+			fss_shunt_tuic_owned "$pid" "$cfg"
+		return $?
+	fi
+	hex=$(printf '%04X' "$port") || return 1
+	while kill -0 "$pid" 2>/dev/null; do
+		inode=$(awk -v p="$hex" '$2=="0100007F:"p && $4=="0A"{print $10;exit}' /proc/net/tcp)
+		if [ -n "$inode" ]; then
+			for fd in /proc/"$pid"/fd/*; do
+				if [ "$(readlink "$fd")" = "socket:[$inode]" ]; then
+					fss_shunt_tuic_owned "$pid" "$cfg"
+					return $?
+				fi
+			done
+			return 1
+		fi
+		[ "$timeout" -gt 0 ] || return 1
+		if usleep 100000 2>/dev/null; then timeout=$((timeout-100))
+		else sleep 1; timeout=$((timeout-1000)); fi
+	done
+	return 1
+}
+
 fss_shunt_start_one_sidecar() {
 	local proto="$1"
 	local node_id="$2"
@@ -2703,8 +2738,12 @@ fss_shunt_start_one_sidecar() {
 	cur_md5="$(md5sum "${src_conf}" 2>/dev/null | awk '{print $1}')"
 	[ -s "${md5_file}" ] && read -r old_md5 < "${md5_file}" 2>/dev/null || true
 	[ -s "${pid_file}" ] && read -r old_pid < "${pid_file}" 2>/dev/null || true
+	if [ "$proto" = tuic ] && ! fss_shunt_tuic_owned "$old_pid" "$dst_conf"; then
+		old_pid=""
+	fi
 	if [ -n "${old_pid}" ] && kill -0 "${old_pid}" 2>/dev/null && [ -n "${cur_md5}" ] && [ "${cur_md5}" = "${old_md5}" ]; then
-		return 0
+		[ "$proto" != tuic ] || fss_shunt_tuic_wait "$old_pid" "$port" "$dst_conf" 10000
+		return $?
 	fi
 	[ -n "${old_pid}" ] && kill "${old_pid}" >/dev/null 2>&1 || true
 	rm -f "${pid_file}" >/dev/null 2>&1
@@ -2720,6 +2759,14 @@ fss_shunt_start_one_sidecar() {
 	printf '%s\n' "${cur_md5}" > "${md5_file}"
 	printf '%s\n' "${port}" > "${port_file}"
 
+	if [ "$proto" = tuic ]; then
+		fss_shunt_tuic_wait "$new_pid" "$port" "$dst_conf" 10000 && return 0
+		if fss_shunt_tuic_owned "$new_pid" "$dst_conf"; then
+			kill "$new_pid" 2>/dev/null || :
+		fi
+		rm -f "$pid_file" "$md5_file" "$port_file" "$dst_conf"
+		return 1
+	fi
 	if [ -x /koolshare/bin/proc-tool ]; then
 		/koolshare/bin/proc-tool wait --pid "${new_pid}" --port "${port}" --proto tcp --timeout-ms 2500 >/dev/null 2>&1
 		case $? in

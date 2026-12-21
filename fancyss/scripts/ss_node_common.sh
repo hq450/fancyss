@@ -9,6 +9,7 @@ type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 
 [ ! -f "${KSROOT}/scripts/ss_shunt_catalog.sh" ] || . "${KSROOT}/scripts/ss_shunt_catalog.sh"
 FSS_WEBTEST_CACHE_GEN_REV="20261216_no_global_tfo"
+FSS_SHUNT_CACHE_GEN_REV="20261221_tuic_eager"
 
 # simple-obfs HTTP requires an Upgrade request even though the payload is a
 # Shadowsocks TCP stream. This is Xray's HTTP header, not a WebSocket transport.

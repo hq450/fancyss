@@ -124,6 +124,10 @@ def run(root, args):
         assert len(rows(first))==3
         refs={entry["key"]:entry["nodes"][0]["refs"] for entry in first["active"]}
         assert refs=={"ssr:2":2,"tuic:3":2,"anytls":3}
+        tuic = next(entry for entry in first["active"] if entry["key"] == "tuic:3")
+        transport = json.loads((root/tuic["gen"]/"material"/tuic["config"]).read_bytes())
+        assert transport["lazy"] is False and "startup_mode" not in transport["relay"]
+        assert transport["local"]["server"] == "127.0.0.1:"+str(tuic["nodes"][0]["port"])
         cfg=json.loads((root/first["gen"]/"cold/xray.json").read_bytes())
         out={e["tag"]:e for e in cfg["outbounds"]}
         assert out["proxy5"]["streamSettings"]["sockopt"]["dialerProxy"]=="proxy4"

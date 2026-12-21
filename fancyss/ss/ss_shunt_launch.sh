@@ -14,6 +14,7 @@ fss_shunt_xray_stamp() {
 	[ -x /koolshare/bin/tuic-client ] && bins="${bins}t"
 	[ -x /koolshare/bin/rss-local ] && bins="${bins}r"
 	{
+		printf 'shunt_rev=%s\n' "${FSS_SHUNT_CACHE_GEN_REV:-}"
 		printf 'id=%s\ncfg_ts=%s\nbins=%s\n' "${current_id}" "${cfg_ts}" "${bins}"
 		printf 'rules=%s\ndef=%s\npresets=%s\ningress=%s\n' \
 			"${ss_basic_shunt_rules:-}" \
