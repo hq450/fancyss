@@ -423,4 +423,29 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
   assert.equal(a.remainingCard.value.mode, 0);
 }
 
+// Disabled plugin state must not display "已应用", and saving/discarding drafts keeps disabled.
+{
+  const b = createMockBridge();
+  const base = await b.loadProfiles();
+  const disabledBridge = {
+    ...b,
+    loadProfiles: async () => ({ ...base, runtimeState: 'disabled' }),
+  };
+  const a = await mount(disabledBridge);
+  assert.equal(a.runtimeState.value, 'disabled');
+  assert.equal(a.headerStatusChip.value.text, '插件已停用');
+  assert.equal(a.headerStatusChip.value.tone, 'muted');
+  change(a);
+  assert.ok(a.headerStatusChip.value.text.startsWith('插件已停用 · '));
+  await preview(a);
+  await a.handleSaveDraft();
+  assert.equal(a.runtimeState.value, 'disabled');
+  assert.equal(a.draftPending.value, true);
+  assert.equal(a.headerStatusChip.value.text, '插件已停用 · 有暂存草稿');
+  await a.discardDraft();
+  assert.equal(a.runtimeState.value, 'disabled');
+  assert.equal(a.draftPending.value, false);
+  assert.equal(a.headerStatusChip.value.text, '插件已停用');
+}
+
 console.log('PASS: schema migration, device order, dormant rules, snapshots, draft, preview, recovery, rollback, undo and CN protection');

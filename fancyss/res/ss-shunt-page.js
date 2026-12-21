@@ -4,6 +4,7 @@
 	'use strict';
 	var revision = 's06.1', owner = 'checking', editor, bridge, loading;
 	var active = false, visible = false, timer, generation = 0, polling = false;
+	var monitorWs = null, wsReadyOnce = false;
 	var queued = false;
 	var touched = {}, initial = {}, requested = false;
 	function el(id) { return d.getElementById(id); }
@@ -70,9 +71,49 @@
 			d.head.appendChild(item);
 		});
 	}
+	function stopMonitorWs() {
+		if (!monitorWs) return;
+		var s = monitorWs;
+		monitorWs = null;
+		s.onopen = s.onmessage = s.onerror = s.onclose = null;
+		try { s.close(); } catch (_) {}
+	}
+	function canUseWsMonitor() {
+		return typeof w.is_ws_available === 'function' && w.is_ws_available() && typeof w.fssAdminSocket === 'function';
+	}
+	function startMonitorWs() {
+		if (!active || !visible || d.hidden || !editor || monitorWs) return false;
+		if (!canUseWsMonitor()) return false;
+		var sock;
+		try { sock = w.fssAdminSocket(); } catch (_) { return false; }
+		monitorWs = sock;
+		sock.onopen = function () {
+			if (monitorWs !== sock || !visible || d.hidden) { stopMonitorWs(); return; }
+			try { sock.send('shunt-monitor'); } catch (_) { stopMonitorWs(); poll(); }
+		};
+		sock.onmessage = function (ev) {
+			if (monitorWs !== sock || !editor) return;
+			try {
+				var data = JSON.parse(String(ev.data || ''));
+				editor.stats(visible && !d.hidden ? data : {paused:true});
+			} catch (_) {
+				editor.stats({error:true});
+			}
+		};
+		sock.onerror = sock.onclose = function () {
+			if (monitorWs !== sock) return;
+			monitorWs = null;
+			if (active && visible && !d.hidden) {
+				clearTimeout(timer);
+				timer = setTimeout(poll, 5000);
+			}
+		};
+		return true;
+	}
 	function poll() {
 		clearTimeout(timer);
 		if (!active || !visible || d.hidden || polling || !editor) return;
+		if (startMonitorWs()) return;
 		polling = true;
 		read('shunt-monitor').then(function(data) {
 			editor.stats(visible && !d.hidden ? data : {paused:true});
@@ -81,9 +122,11 @@
 			if(visible && !d.hidden) timer=setTimeout(poll,5000);
 		});
 	}
-	function activity() {
+	function activity(delayMs) {
 		clearTimeout(timer);
-		if (!visible || d.hidden) { if(editor)editor.stats({paused:true}); return; }
+		if (!visible || d.hidden) { stopMonitorWs(); if(editor)editor.stats({paused:true}); return; }
+		if (monitorWs) return;
+		if (typeof delayMs === 'number' && delayMs > 0) { timer = setTimeout(poll, delayMs); return; }
 		poll();
 	}
 	function mount() {
@@ -106,7 +149,10 @@
 				pageScope:check,
 
 				bindEditor:function (api) { editor=api; },
-				onReady:function () { if(queued){ queued=false; save(); } },
+				onReady:function () {
+					if(queued){ queued=false; save(); }
+					if(!wsReadyOnce && canUseWsMonitor()){ wsReadyOnce=true; activity(5000); }
+				},
 				openNodeEditor:function(id){if(w.open_node_card_editor)w.open_node_card_editor(id);}
 			});
 			if(bridge.bridgeVersion!==2 || bridge.profileSchemaVersion!==2 || bridge.isMock)throw Error('配置桥版本不兼容。');
@@ -114,7 +160,7 @@
 			app.mount(el('fss_shunt_v2'),bridge);
 			active=true;
 			notice('');
-			activity();
+			if (!canUseWsMonitor()) activity();
 		}).catch(function(error){notice(error.message);}).then(function(){loading=null;});
 	}
 	function inspect() {

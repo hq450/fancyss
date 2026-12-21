@@ -39,4 +39,49 @@ for (const damage of ['hash','empty','order'])await assert.rejects(fake(valid,da
 await assert.rejects(fake(valid).saveProfiles(request));
 await assert.rejects(fake({method:'getApplyStatus',requestId:id,done:true,ok:true,result:{...valid,requestId:'else'}}).getApplyStatus(id));
 await assert.rejects(fake(valid).applyChanges({...request,profiles:{junk:'x'.repeat(1048576)}}));
-console.log('10 digest lengths, one valid receipt and 16 error paths passed');
+
+// Single-grant READ fast-path for zero-payload loadProfiles.
+{
+  let grantPhases = [], sawRead = false;
+  const connect = () => {
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    let reqId = '';
+    const socket = {
+      close() {},
+      send(packet) {
+        if (packet.startsWith('READ ')) {
+          sawRead = true;
+          reqId = packet.split(' ')[1];
+          emit('PROFILE-AUTH read ' + nonce);
+        }
+        if (packet.startsWith('confirm read ')) {
+          emit('PROFILE-ACCEPTED ' + reqId);
+          const payload = {
+            ok: true, status: 'ok', method: 'loadProfiles', requestId: reqId,
+            schemaVersion: 2, savedRev: 2, appliedRev: 2, runtimeState: 'applied',
+            profiles: { version: 2, rev: 2 }, appliedProfiles: { version: 2, rev: 2 },
+            context: { mainMode: 7, nodes: [] }, runningContext: { mainMode: 7, nodes: [] },
+          };
+          const data = new TextEncoder().encode(JSON.stringify(payload));
+          emit(['PROFILE-RESULT', reqId, data.length, profileDigest(data)].join(' '));
+          emit('DATA 0 ' + btoa(String.fromCharCode(...data)));
+          emit('PROFILE-END ' + reqId);
+        }
+      },
+    };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  const bridge = createFssBridge({
+    connect,
+    client: nonce,
+    grant: async (_n, phase) => { grantPhases.push(phase); },
+  });
+  const loaded = await bridge.loadProfiles();
+  assert.equal(sawRead, true);
+  assert.deepEqual(grantPhases, ['read']);
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.savedRev, 2);
+}
+
+console.log('10 digest lengths, one valid receipt, single-grant loadProfiles and 16 error paths passed');

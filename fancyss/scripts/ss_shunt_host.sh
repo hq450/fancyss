@@ -222,6 +222,71 @@ host_apply() (
 		result >runtime.result
 )
 
+host_kill_status_main() {
+	local pid
+	ps w 2>/dev/null | awk 'index($0, "/koolshare/scripts/ss_status_main.sh") && $0 !~ /awk/ {print $1}' |
+		while read -r pid; do
+			[ -n "$pid" ] && kill -9 "$pid" >/dev/null 2>&1 || :
+		done
+}
+
+host_ensure_ws() {
+	[ -x /koolshare/bin/websocketd ] && [ -f /koolshare/ss/websocket ] || return 0
+	if ps w 2>/dev/null | grep -F "/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket" | grep -v grep >/dev/null 2>&1; then
+		return 0
+	fi
+	if command -v start-stop-daemon >/dev/null 2>&1; then
+		start-stop-daemon -S -q -b -m -p /var/run/fancyss-websocketd.pid \
+			-x /koolshare/bin/websocketd -- --port=803 /koolshare/ss/websocket \
+			3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 || :
+	else
+		(trap '' HUP; exec /koolshare/bin/websocketd --port=803 /koolshare/ss/websocket) \
+			3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/tmp/upload/websocketd.log 2>&1 &
+		echo $! >/var/run/fancyss-websocketd.pid 2>/dev/null || :
+	fi
+}
+
+host_start_aux() {
+	local force="${1:-0}" fo
+	[ "$(dbus get ss_basic_wait)" != "1" ] || dbus remove ss_basic_wait >/dev/null 2>&1 || :
+	host_ensure_ws
+	[ -x /koolshare/bin/status-tool ] && [ -f /koolshare/scripts/ss_status_daemon.sh ] || return 0
+	fo=$(dbus get ss_failover_enable 2>/dev/null)
+	if [ "$fo" = 1 ]; then
+		if [ "$force" = 1 ] ||
+			! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool daemon( |$)' | grep -v grep >/dev/null 2>&1 ||
+			! ps w 2>/dev/null | grep -F "/koolshare/scripts/ss_status_main.sh" | grep -v grep >/dev/null 2>&1; then
+			host_kill_status_main
+			(
+				umask 022
+				trap '' HUP
+				/bin/sh /koolshare/scripts/ss_status_daemon.sh restart >/dev/null 2>&1 || :
+				mkdir -p /tmp/upload >/dev/null 2>&1 || :
+				echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssf_status.txt
+				echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssc_status.txt
+				exec /bin/sh /koolshare/scripts/ss_status_main.sh
+			) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
+		fi
+	else
+		host_kill_status_main
+		if [ "$force" = 1 ] || [ ! -S /tmp/status-tool.sock ] ||
+			! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool serve( |$)' | grep -v grep >/dev/null 2>&1; then
+			(
+				umask 022
+				trap '' HUP
+				exec /bin/sh /koolshare/scripts/ss_status_daemon.sh restart
+			) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
+		fi
+	fi
+}
+
+host_stop_aux() {
+	[ -x /koolshare/bin/status-tool ] && [ -f /koolshare/scripts/ss_status_daemon.sh ] || return 0
+	host_kill_status_main
+	/bin/sh /koolshare/scripts/ss_status_daemon.sh stop 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 || :
+	rm -f /tmp/upload/ss_status.txt >/dev/null 2>&1 || :
+}
+
 # Recovery is callable directly at boot, without any browser, PID file
 # from the prior boot or mutable request from an editor.
 host_service() (
@@ -236,17 +301,20 @@ host_service() (
 			read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
 			host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
 		fi
-		[ "$action" != stop ] && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+		if [ "$action" = stop ]; then host_stop_aux; exit 0; fi
+		[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 		txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
 		cd "$txn_work" || exit 1
 		cleanup_host=$txn_work
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_first_start || { echo_date "高级分流启动未通过核验，原档案已保留。"; exit 1; }
+		host_start_aux 1
 		echo_date "已自动载入高级分流配置。"
 		exit 0
 	fi
 	host_attached || { echo_date "高级分流运行记录不完整。";exit 1; }
 	if [ "$action" = stop ]; then
+		host_stop_aux
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
 		echo_date "高级分流已停止，保留已应用版和草稿。"
 		exit 0
@@ -263,6 +331,7 @@ host_service() (
 		host_refresh_settings "$action" || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
 		if [ "$settings_applied" = 1 ];then
 			dbus set ss_basic_status=1
+			host_start_aux 1
 			echo_date "已更新高级分流的主节点和运行环境，保留独立草稿。"
 			exit 0
 		fi
@@ -273,13 +342,17 @@ host_service() (
 	start|start_nat|apply)
 		if txn_verify applied; then
 			echo_date "高级分流运行核验通过，保留当前出口和未应用草稿。"
-			dbus set ss_basic_status=1; exit $?
+			dbus set ss_basic_status=1 || exit 1
+			host_start_aux 0
+			exit 0
 		fi ;;
 	esac
 	if txn_host_restore && txn_verify applied; then
 		dbus set ss_basic_status=1 || exit 1
+		host_start_aux 1
 		echo_date "高级分流已恢复运行版 #$(jq -r .snapshot.profiles.rev expected)，暂存版保持不变。"
 	else
+		host_stop_aux
 		dbus set ss_basic_status=0
 		echo_date "高级分流恢复失败，保留已应用版，未切换到暂存版。"
 		exit 1

@@ -59,10 +59,11 @@ export function profileTransport({grant = window.fssAdminProfileGrant, connect, 
     const body = new TextEncoder().encode(JSON.stringify({...params,requestId:id,method}));
     if (body.length > 1048576) throw new Error('高级分流请求超过 1 MiB。');
     const digest = profileDigest(body);
+    const fastRead = method === 'loadProfiles' && (!params || Object.keys(params).length === 0);
     const count = Math.ceil(body.length / 1536);
     return new Promise((resolve,reject) => {
       const socket = open();
-      let state = 'open', nonce, length, hash, offset = 0, chunks = [], finished = false;
+      let state = fastRead ? 'read' : 'open', nonce, length, hash, offset = 0, chunks = [], finished = false;
       const timer = setTimeout(() => fail('请求超时，请查询原请求结果。'), 300000);
       function finish(error,data) {
         if (finished) return;
@@ -75,14 +76,14 @@ export function profileTransport({grant = window.fssAdminProfileGrant, connect, 
       socket.onerror = socket.onclose = () => fail('连接已断开，请查询原请求结果。');
       socket.onopen = () => {
         socket.send('profile ' + method);
-        socket.send(['BEGIN',id,body.length,count,digest].join(' '));
+        socket.send(fastRead ? ['READ',id,digest].join(' ') : ['BEGIN',id,body.length,count,digest].join(' '));
       };
       socket.onmessage = async event => {
         if (finished) return;
         try {
           const line = String(event.data);
           if (line === 'FSS-DENIED') return fail('登录已失效或请求未通过校验。');
-          const auth = /^PROFILE-AUTH (open|commit) ([0-9a-f]{32})$/.exec(line);
+          const auth = /^PROFILE-AUTH (open|commit|read) ([0-9a-f]{32})$/.exec(line);
           if (auth && auth[1] === state && (!nonce || auth[2] === nonce)) {
             const phase = state;
             nonce = auth[2]; state = 'authorizing';

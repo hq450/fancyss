@@ -4,7 +4,7 @@ function fssAdminSocket() {
 	var wire = new WebSocket("ws://" + window.location.hostname + ":803/");
 	var socket = {readyState: 0};
 	var active = "", nonce = "", granted = false, timer = null, auth = null;
-	var repeat = {"shunt":6000, "history-foreign":2000, "history-china":2000, "test-live":500};
+	var repeat = {"shunt":6000, "shunt-monitor":5000, "history-foreign":2000, "history-china":2000, "test-live":500};
 	function cancel() {
 		clearTimeout(timer);
 		if (auth) { var pending = auth; auth = null; pending.abort(); }

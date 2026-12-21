@@ -17,17 +17,59 @@ fss_archive_prepare() (
 
 # A category list may stay byte-identical when its DAT membership changes.
 # Use the verified manifest and both DATs. Do not include absolute paths.
+fss_file_sig() {
+	if command -v stat >/dev/null 2>&1; then
+		stat -L -c '%i:%s:%Y:%Z' "$1" 2>/dev/null && return 0
+	fi
+	ls -Li -e "$1" 2>/dev/null || ls -Li --full-time "$1" 2>/dev/null
+}
+
 fss_ruleset_revision() (
-	local meta="${1%/*}" file row key=""
+	local meta="${1%/*}" file row key="" sig="" cached="" cache_dir="${profile_root:-/var/run/fancyss-profile}" cache_ok=0 cache_file=""
+	local dat_file dat_sig dat_sum new_cache="" dirty=0
 	[ -r "$1" ] || exit 1
+	if [ -d "$cache_dir" ] && [ ! -L "$cache_dir" ] &&
+		ls -nd "$cache_dir" 2>/dev/null | awk '$1=="drwx------" && $3==0{ok=1}END{exit !ok}'; then
+		cache_ok=1
+		cache_file="$cache_dir/ruleset-dat.cache"
+	fi
 	for file in "$1" "$meta/rule_counts.json" "$meta/../dat/geosite.dat" "$meta/../dat/geoip.dat"; do
 		if [ -f "$file" ]; then
-			row=$(md5sum <"$file") || exit 1
-			key="$key:${row%% *}"
+			row=""
+			case "$file" in
+			*.dat)
+				if [ "$cache_ok" = 1 ]; then
+					sig=$(fss_file_sig "$file") || sig=""
+					if [ -n "$sig" ] && [ -f "$cache_file" ] && [ ! -L "$cache_file" ]; then
+						row=$(awk -F'|' -v f="$file" -v s="$sig" '$1==f && $2==s && $3~/^[0-9a-f]{32}$/{print $3; exit}' "$cache_file" 2>/dev/null)
+					fi
+				fi ;;
+			esac
+			if [ -z "$row" ]; then
+				row=$(md5sum <"$file") || exit 1
+				row=${row%% *}
+				case "$file" in
+				*.dat)
+					if [ "$cache_ok" = 1 ] && [ -n "$sig" ]; then
+						dirty=1
+					fi ;;
+				esac
+			fi
+			case "$file" in
+			*.dat)
+				if [ "$cache_ok" = 1 ] && [ -n "$sig" ]; then
+					new_cache="${new_cache}${file}|${sig}|${row}
+"
+				fi ;;
+			esac
+			key="$key:${row}"
 		else
 			key="$key:-"
 		fi
 	done
+	if [ "$cache_ok" = 1 ] && [ "$dirty" = 1 ] && [ -n "$new_cache" ]; then
+		(umask 077; printf '%s' "$new_cache" >"$cache_file.tmp.$$" && mv -f "$cache_file.tmp.$$" "$cache_file") 2>/dev/null || :
+	fi
 	row=$(printf '%s' "$key" | md5sum) || exit 1
 	printf '%s\n' "${row%% *}"
 )

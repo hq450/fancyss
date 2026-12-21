@@ -29,6 +29,26 @@ bridge_telemetry() {
 }
 
 bridge_live_source() {
+	if [ -s "$ledger/state.json" ]; then
+		local main mode ipv6 rev
+		main=$(dbus get fss_node_current)
+		[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
+		case "$main" in *[!0-9]*) return 1 ;; esac
+		mode=$(dbus get ss_basic_mode)
+		ipv6=$(dbus get ss_basic_proxy_ipv6)
+		rev=$(fss_ruleset_revision /koolshare/ss/rules_ng2/meta/presets.json) || return 1
+		if [ -n "$main" ]; then
+			"$profile_tool" node2json --canonical --format json |
+				jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rev "${rev%% *}" '
+					select(length==1 and (.[0]|type=="array")) |
+					{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6},mainId:$current,
+					 nodes:(.[0]|map({id,identity,type:(.type|tonumber)})|sort_by(.id)),rulesetRev:$rev}'
+		else
+			jq -cn --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rev "${rev%% *}" '
+				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6},mainId:$current,nodes:[],rulesetRev:$rev}'
+		fi
+		return $?
+	fi
 	fss_archive_source "$profile_tool" jq /koolshare/ss/rules_ng2/meta/presets.json
 }
 
@@ -51,7 +71,9 @@ bridge_refresh() {
 	# Reject even same-ID transport edits until the service owner has
 	# verified the rebased running snapshot.
 	[ ! -e "$profile_root/catalog.event" ] && [ ! -e "$profile_root/catalog.processing" ] || return 1
-	bridge_live_source >catalog &&
+	if [ "${bridge_catalog_fresh:-0}" != 1 ] || [ ! -s catalog ]; then
+		bridge_live_source >catalog || return 1
+	fi
 	jq -e --slurpfile c catalog '
 		.snapshot as $s | $c[0] as $live |
 		($s.nodes|map({id,identity,type})|sort_by(.id))==$live.nodes and

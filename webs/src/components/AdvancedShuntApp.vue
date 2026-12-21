@@ -220,6 +220,14 @@ const headerStatusChip = computed(() => {
   if (runtimeState.value === 'failed') return { tone: 'error', text: '应用失败' };
   if (runtimeState.value === 'rolled_back') return { tone: 'error', text: '应用失败·已回滚' };
   if (runtimeState.value === 'conflict') return { tone: 'warn', text: '存在并发冲突' };
+  if (runtimeState.value === 'disabled') {
+    if (unsaved.value) {
+      const cnt = livePlan.value.affectedDevices.length || 1;
+      return { tone: 'warn', text: `插件已停用 · ${cnt} 项未暂存` };
+    }
+    if (draftPending.value) return { tone: 'warn', text: '插件已停用 · 有暂存草稿' };
+    return { tone: 'muted', text: '插件已停用' };
+  }
   if (draftPending.value && !unsaved.value) return { tone: 'warn', text: '有暂存草稿' };
   if (dirty.value) {
     const cnt = livePlan.value.affectedDevices.length || 1;
@@ -866,7 +874,7 @@ async function handleSaveDraft() {
       savedRev.value = res.savedRev;
       savedProfiles.value = { ...tx.profiles, rev: res.savedRev };
       profiles.value.rev = res.savedRev;
-      runtimeState.value = 'draft_pending';
+      if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
       showBanner('info', editGen.value === tx.gen ? res.message || '草稿已暂存' : '已暂存预览版本，后续编辑尚未保存。');
     } else {
       showBanner('error', res?.ok === false && res.message || '未确认草稿保存结果，请核对配置版本。');
@@ -896,7 +904,7 @@ async function discardDraft() {
     if (gen === editGen.value) profiles.value = snapshot(runningProfiles.value);
     profiles.value.rev = res.savedRev;
     undoState.value = null;
-    runtimeState.value = 'applied';
+    if (runtimeState.value !== 'disabled') runtimeState.value = 'applied';
     showBanner('info', gen === editGen.value ? '已放弃草稿，继续使用当前运行版。' : '已放弃暂存草稿，后续编辑仍保留在本地。');
   } catch (err) {
     showBanner('error', err.message || '放弃草稿失败。');

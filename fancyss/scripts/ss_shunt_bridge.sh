@@ -39,20 +39,75 @@ bridge_context() {
 		slots:($p.slots|map(select(.port!=null)|{key:.deviceId,value:.port})|from_entries),occupiedPorts:($s.occupiedPorts//[]),lanDevices:($lan[0]//[]),trafficStats:($stats[0]//{})}' "$1"
 }
 
-bridge_load() {
+bridge_cache_usable() {
+	[ -n "${profile_root:-}" ] && [ -d "$profile_root" ] && [ ! -L "$profile_root" ] &&
+		ls -nd "$profile_root" 2>/dev/null | awk '$1=="drwx------" && $3==0{ok=1}END{exit !ok}'
+}
+
+bridge_runtime_state() {
+	if bridge_runtime_ready 2>/dev/null; then
+		printf 'active\n'
+	else
+		printf 'disabled\n'
+	fi
+}
+
+bridge_try_view_cache() {
+	local cache="$profile_root/view.cache" asig rstate
+	bridge_cache_usable && [ -f "$cache" ] && [ ! -L "$cache" ] || return 1
+	[ -s "$ledger/state.json" ] && [ ! -L "$ledger/state.json" ] && [ -f "$ledger/archive.json" ] && [ ! -L "$ledger/archive.json" ] || return 1
+	[ ! -e "$profile_root/catalog.event" ] && [ ! -e "$profile_root/catalog.processing" ] || return 1
+	asig=$(fss_file_sig "$ledger/archive.json") && [ -n "$asig" ] || return 1
+	bridge_live_source >catalog 2>/dev/null && [ -s catalog ] || { rm -f catalog; return 1; }
+	bridge_catalog_fresh=1
+	jq -e --arg ledger "$ledger" --arg asig "$asig" --slurpfile st "$ledger/state.json" --slurpfile cat catalog '
+		.version==1 and .ledger==$ledger and .archiveSig==$asig and .state==$st[0] and .catalog==$cat[0] and (.payload|type=="object")
+	' "$cache" >/dev/null 2>&1 || return 1
 	bridge_telemetry || return 1
-	for side in applied saved; do
-		jq -ce .snapshot "$side" | "$profile_tool" shunt-plan --stdin >"$side.plan" || return 1
-		bridge_context "$side" "$side.plan" >"$side.context" || return 1
-	done
+	rstate=$(bridge_runtime_state)
+	jq -ce --arg rstate "$rstate" --slurpfile req body --slurpfile lan lan --slurpfile stats stats '
+		.payload |
+		.runtimeState=(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end) |
+		.runningContext.lanDevices=($lan[0]//[]) | .runningContext.trafficStats=($stats[0]//{}) |
+		.context.lanDevices=($lan[0]//[]) | .context.trafficStats=($stats[0]//{}) |
+		. + ($req[0]|{method,requestId})' "$cache"
+}
+
+bridge_load() {
+	local same_rev=0 rstate asig cache="$profile_root/view.cache"
+	bridge_telemetry || return 1
+	if jq -e '.appliedRev==.savedRev' archive >/dev/null 2>&1; then same_rev=1; fi
+	if [ "$same_rev" = 1 ]; then
+		jq -ce .snapshot applied | "$profile_tool" shunt-plan --stdin >applied.plan || return 1
+		bridge_context applied applied.plan >applied.context || return 1
+		cp applied.context saved.context || return 1
+	else
+		for side in applied saved; do
+			jq -ce .snapshot "$side" | "$profile_tool" shunt-plan --stdin >"$side.plan" || return 1
+			bridge_context "$side" "$side.plan" >"$side.context" || return 1
+		done
+	fi
 	jq -cn --slurpfile a applied --slurpfile b saved \
 		'{running:$a[0].snapshot,candidate:$b[0].snapshot,baseRev:$b[0].snapshot.profiles.rev}' |
 		"$profile_tool" shunt-preview --stdin | jq -er .catalogRev >catalog.rev || return 1
-	jq -ce --arg catalog "$(cat catalog.rev)" --slurpfile req body --slurpfile saved saved.context --slurpfile live applied.context '
+	rstate=$(bridge_runtime_state)
+	jq -ce --arg catalog "$(cat catalog.rev)" --arg rstate "$rstate" --slurpfile req body --slurpfile saved saved.context --slurpfile live applied.context '
 		{ok:true,status:"ok",schemaVersion:2,profiles,appliedProfiles,savedRev,appliedRev,
-		 runtimeState:(if .appliedRev==.savedRev then "applied" else "draft_pending" end),
+		 runtimeState:(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end),
 		 runningContext:$live[0],context:($saved[0]+{catalogRev:$catalog}),catalogRev:$catalog,rulesetRev:$saved[0].rulesetRev}
-		 + ($req[0]|{method,requestId})' archive
+		 + ($req[0]|{method,requestId})' archive >view.raw || return 1
+	if [ -s "$ledger/state.json" ] && [ -s catalog ] && bridge_cache_usable; then
+		asig=$(fss_file_sig "$ledger/archive.json" 2>/dev/null) || asig=""
+		if [ -n "$asig" ]; then
+			jq -cn --arg ledger "$ledger" --arg asig "$asig" --slurpfile st "$ledger/state.json" --slurpfile cat catalog --slurpfile p view.raw '
+				{version:1,ledger:$ledger,archiveSig:$asig,state:$st[0],catalog:$cat[0],
+				 payload:($p[0] | del(.method,.requestId,.runtimeState) |
+				   .runningContext.lanDevices=[] | .runningContext.trafficStats={} |
+				   .context.lanDevices=[] | .context.trafficStats={})}
+			' >"$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null || rm -f "$cache.tmp.$$" 2>/dev/null
+		fi
+	fi
+	cat view.raw
 }
 
 bridge_plan() {
@@ -84,7 +139,7 @@ bridge_plan() {
 }
 
 bridge_locked() {
-	local rc=0
+	local rc=0 bridge_catalog_fresh=0
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
 		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
@@ -95,6 +150,13 @@ bridge_locked() {
 		*) bridge_error conflict "已恢复上次确认的运行版，草稿已保留。请刷新后重新预览。";return ;;
 		esac
 	fi
+	if [ "$method" = loadProfiles ] && bridge_try_view_cache; then
+		return 0
+	fi
+	case "$method" in
+	saveProfiles|discardDraft|applyChanges|savePreset|deletePreset)
+		! bridge_cache_usable || rm -f "$profile_root/view.cache" 2>/dev/null || : ;;
+	esac
 	echo '{"op":"archive-load"}' | bridge_store >archive || return 1
 	if ! jq -e '.ok' archive >/dev/null; then
 		case "$(jq -r .status archive)" in
@@ -135,8 +197,12 @@ bridge_locked() {
 			return
 		fi
 	else
-		echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
-			echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
+		if jq -e '.appliedRev==.savedRev' archive >/dev/null 2>&1; then
+			echo '{"op":"load","side":"applied"}' | bridge_store >applied && cp applied saved || return 1
+		else
+			echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
+				echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
+		fi
 		bridge_refresh || { bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。";return; }
 	fi
 	if [ "$method" = loadProfiles ]; then bridge_load;return $?;fi
@@ -231,7 +297,7 @@ receipt=$profile_root/r-$rid
 bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执行未完成。" >result || exit 1
 # Only the response and a bounded, session-bound receipt survive execution.
 rm -f source lists adoption initial candidate initial.plan initial.preview bridges caps dns.settings white_domain white_ip black_domain black_ip seed first head \
-	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats \
+	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats view.raw \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time
 rm -rf compiled decoded
 rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes
