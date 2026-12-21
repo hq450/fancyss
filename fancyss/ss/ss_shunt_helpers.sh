@@ -1,0 +1,262 @@
+#!/bin/sh
+# Sourced only by the locked, opt-in trial entry. An immutable generation
+# owns its credentials; the small manifest is the only publication point.
+# No global PID files, restart, port cleanup or generated shell scripts.
+h_now() { awk '{print int($1)}' /proc/uptime; }
+h_start() {
+	# stat field 22 after the last closing parenthesis of comm.
+	awk '{sub(/^.*\) /,"");if ($1!="Z" && $1!="X") print $20}' "/proc/$1/stat" 2>/dev/null
+}
+h_binary() {
+	case "$1" in
+	ssr) echo "$bins/rss-local" ;;
+	tuic) echo "$bins/tuic-client" ;;
+	anytls) echo "$bins/anytls-zig" ;;
+	*) return 1 ;;
+	esac
+}
+
+# A missing PID is harmless on removal. An unproved owner is not.
+h_check() {
+	local op="$1" entry="$2" proto gen file pid ticks bin cfg port n
+	read -r proto gen file pid ticks <<-EOF
+	$(printf '%s\n' "$entry" | jq -er '[.protocol,.gen,.config,.pid,.ticks]|@tsv')
+	EOF
+	case "$pid:$ticks" in :*|*:|*[!0-9:]*) return 1 ;; esac
+	[ "$pid" -gt 1 ] && [ "$ticks" -gt 0 ] || return 1
+	printf '%s\n' "$gen/$file" | grep -Eq '^h-[0-9]+-[0-9]+/helper-[0-9]+\.json$' || return 1
+	bin=$(h_binary "$proto") || return 1
+	cfg="$root/$gen/material/$file"
+	if [ ! -d "/proc/$pid" ] || grep -q '^State:.*Z' "/proc/$pid/status" 2>/dev/null; then [ "$op" = stop ]; return; fi
+	[ "$(h_start "$pid")" = "$ticks" ] &&
+		[ "/proc/$pid/exe" -ef "$bin" ] &&
+		tr '\000' '\n' <"/proc/$pid/cmdline" | awk -v f="$cfg" 'prev=="-c" && $0==f {yes=1} {prev=$0} END {exit !yes}' || return 1
+	if [ "$op" = stop ]; then
+		[ "$(h_start "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef "$bin" ] || return 1
+		kill -TERM "$pid" 2>/dev/null || [ ! -d "/proc/$pid" ] || return 1
+		for n in 1 2 3 4 5 6 7 8 9 10; do
+			[ "$(h_start "$pid")" = "$ticks" ] || return 0
+			if type usleep >/dev/null 2>&1; then usleep 100000; else sleep 0.1 2>/dev/null || sleep 1; fi
+		done
+		return 1
+	fi
+	regular "$cfg" || return 1
+	for port in $(printf '%s\n' "$entry" | jq -er '.nodes[].port'); do
+		[ "$("$proc" owners --proto tcp4 --ports "$port" --pids all --bind local4)" = "$port $pid" ] || return 1
+		# --bind local4 also accepts wildcards. A sidecar must be loopback-only.
+		awk -v p="$(printf '%04X' "$port")" '
+			$2=="0100007F:"p && $4=="0A" {ok++}
+			$2~(":"p"$") && $4=="0A" {n++}
+			END {exit !(ok==1 && n==1)}' /proc/net/tcp /proc/net/tcp6 || return 1
+	done
+	[ "$(h_start "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef "$bin" ]
+}
+
+h_stop_rows() {
+	local row
+	while IFS= read -r row; do
+		[ -z "$row" ] || h_check stop "$row" || return 1
+	done
+}
+
+h_clean_dir() {
+	local dir="$1" file
+	printf '%s\n' "$dir" | grep -Eq '^h-[0-9]+-[0-9]+$' || return 1
+	private_dir "$dir" && regular "$dir/owner" && [ "$(cat "$dir/owner")" = "$id" ] || return 1
+	for file in material cold; do
+		[ -d "$dir/$file" ] || continue
+		private_dir "$dir/$file" || return 1
+		case "$file" in
+		material) rm -f "$dir/material/runtime.json" "$dir/material/xray-request.json" "$dir"/material/helper-[0-9]*.json ;;
+		cold) rm -f "$dir/cold/xray.json" "$dir/cold/rules.json" "$dir/cold/receipt.json" ;;
+		esac
+		rmdir "$dir/$file" || return 1
+	done
+	rm -f "$dir"/new "$dir"/rows "$dir"/request "$dir"/prior "$dir"/leases "$dir"/stage "$dir"/next || return 1
+	rm -f "$dir/owner" && rmdir "$dir"
+}
+
+h_gc() {
+	local dir
+	for dir in h-[0-9]*; do
+		[ -d "$dir" ] && private_dir "$dir" && regular "$dir/owner" && [ "$(cat "$dir/owner")" = "$id" ] || continue
+		if [ -f helpers.json ]; then
+			jq -e --arg d "$dir" '([.gen,.active[].gen,.retiring[].gen] | index($d))==null' helpers.json >/dev/null || continue
+		fi
+		h_clean_dir "$dir" || return 1
+	done
+}
+
+h_cancel() {
+	local gen="$1"
+	private_dir "$gen" && regular "$gen/owner" && [ "$(cat "$gen/owner")" = "$id" ] || return 1
+	if [ -f helpers.json ] && [ "$(jq -r .gen helpers.json)" = "$gen" ]; then
+		rm -f helpers.pending
+		return
+	fi
+	if [ -f "$gen/new" ]; then h_stop_rows <"$gen/new" || return 1; fi
+	h_clean_dir "$gen" && rm -f helpers.pending
+}
+
+h_stage() {
+	local gen="$1" entry proto file cfg port bin pid ticks ports r prior previous
+	regular ./request.json && regular "$tool" && regular "$proc" || fail missing_tool 64
+	# Strict first pass before jq can collapse duplicate JSON keys.
+	prior=$("$tool" shunt-plan --stdin <./request.json) || {
+		printf '%s\n' "$prior" | jq -c '{ok,errors:[.errors[]|{code,field,used,limit}]}' >&2
+		fail invalid_plan 65
+	}
+	mkdir "$gen" && echo "$id" >"$gen/owner" || fail generation 70
+	echo "$gen" >helpers.pending || fail journal 70
+	# ash unwinds function locals before its EXIT trap.
+	h_pending=$gen
+	trap 'r=$?; trap - EXIT; h_cancel "$h_pending" || r=70; exit "$r"' EXIT
+	printf '%s\n' "$state" >"$gen/prior" || exit 70
+	jq -c '.active[],.retiring[]' "$gen/prior" >"$gen/rows" || exit 70
+	: >"$gen/leases" || exit 70
+	while IFS= read -r entry; do
+		if h_check ready "$entry"; then printf '%s\n' "$entry" >>"$gen/leases" || exit 70; fi
+	done <"$gen/rows"
+	ports=$("$proc" avail-ports --count 16 --min 12000 --max 31999) || fail no_ports 65
+	printf '%s\n' "$ports" | jq -es --slurpfile leases "$gen/leases" --slurpfile req ./request.json '
+		{snapshot:$req[0], leases:$leases, availablePorts:map(select(.!=23456))}' >"$gen/request" || exit 70
+	"$tool" shunt-runtime --bin-dir "$bins" --stdin --output-dir "$root/$gen/material" <"$gen/request" ||
+		fail material_rejected 65
+	"$tool" "$compiler" --stdin --output-dir "$root/$gen/cold" <"$gen/material/xray-request.json" >/dev/null ||
+		fail candidate_rejected 65
+	env -i PATH="$PATH" "xray.location.asset=/koolshare/ss/rules_ng2/dat" "$bins/xray" run -test -c "$root/$gen/cold/xray.json" </dev/null >/dev/null 2>&1 ||
+		fail xray_rejected 65
+	# Never evict an old outlet to make space. Include retiring processes
+	# in the peak count. A lease returning within the grace period is reused.
+	jq -e --slurpfile known "$gen/leases" '
+		.limits as $l | ($known + [.groups[]|select(.reused|not)]) as $peak |
+		([$peak[]|select(.protocol=="ssr")]|length)<=$l.maxSsr and
+		([$peak[]|select(.protocol=="tuic")]|length)<=$l.maxTuic and
+		($l.maxSidecarProcesses==null or ($peak|length)<=$l.maxSidecarProcesses)
+	' "$gen/material/runtime.json" >/dev/null || fail peak_quota 65
+	: >"$gen/new" && : >"$gen/stage" || exit 70
+	jq -c '.groups[]' "$gen/material/runtime.json" >"$gen/rows" || exit 70
+	while IFS= read -r entry; do
+		if [ "$(echo "$entry" | jq -r .reused)" = true ]; then
+			file=$(echo "$entry" | jq -er .config) || fail invalid_reuse 70
+			entry=$(echo "$entry" | jq -ce --slurpfile prev "$gen/leases" '
+				. as $new | $prev[] | select(.key==$new.key and .digest==$new.digest) |
+				.nodes=$new.nodes | .reused=true | del(.after)') || fail invalid_reuse 70
+			previous=$(echo "$entry" | jq -er '.gen+"/material/"+.config') || fail invalid_reuse 70
+			cmp -s "$gen/material/$file" "$previous" || fail helper_config_changed 75
+		else
+			read -r proto file port <<-EOF
+			$(echo "$entry"|jq -er '[.protocol,.config,.nodes[0].port]|@tsv')
+			EOF
+			bin=$(h_binary "$proto") || fail unknown_process 70
+			cfg="$root/$gen/material/$file"
+			regular "$cfg" || fail bad_material 70
+			set -- -c "$cfg"
+			[ "$proto" != ssr ] || set -- -b 127.0.0.1 -l "$port" -c "$cfg" -u
+			(trap '' HUP; exec "$bin" "$@") </dev/null >/dev/null 2>&1 5<&- 6<&- 7<&- 8<&- 9<&- &
+			pid=$!
+			ticks=$(h_start "$pid")
+			[ -n "$ticks" ] || fail start_failed 69
+			entry=$(echo "$entry"|jq -ce --arg gen "$gen" --arg ticks "$ticks" --argjson pid "$pid" \
+				'.+{gen:$gen,ticks:$ticks,pid:$pid}') || exit 70
+			printf '%s\n' "$entry" >>"$gen/new" || exit 70
+			"$proc" wait --pid "$pid" --port "$port" --proto tcp4 --timeout-ms 3000 >/dev/null 2>&1 || fail start_failed 69
+		fi
+		h_check ready "$entry" || fail not_ready 69
+		printf '%s\n' "$entry" >>"$gen/stage" || exit 70
+	done <"$gen/rows"
+	trap - EXIT
+	echo 'helpers: staged'
+}
+
+h_commit() {
+	local gen="$1" row now grace=15
+	regular "$gen/stage" && regular "$gen/prior" || fail incomplete 70
+	regular ./request.json && [ "$(cat "$gen/prior")" = "$state" ] &&
+		jq -e --slurpfile req ./request.json '($req|length)==1 and .snapshot==$req[0]' "$gen/request" >/dev/null || fail stale 75
+	while IFS= read -r row; do h_check ready "$row" || fail not_ready 69; done <"$gen/stage"
+	now=$(h_now) || exit 70
+	# A cold replacement already drained the previous Xray process.
+	[ "$compiler" != shunt-cold ] || grace=0
+	jq -ce --arg g "$gen" --argjson deadline "$((now + grace))" --slurpfile active "$gen/stage" '
+		def keep: . as $old | all($active[]; .pid!=$old.pid or .ticks!=$old.ticks);
+		{version:1,gen:$g,active:$active,
+		 retiring:([.retiring[]|select(keep)]+[.active[]|select(keep)|.after=$deadline])}
+	' "$gen/prior" >"$gen/next" && mv -f "$gen/next" helpers.json || fail publish_failed 70
+	rm -f helpers.pending
+	h_gc || fail cleanup_required 70
+	if [ "$compiler" = shunt-cold ]; then h_reap || fail cleanup_required 70; else h_schedule; fi
+	echo 'helpers: committed'
+}
+
+# Do not inherit any writer lock during the grace period. Re-enter through
+# the same lock order and re-read the ledger; another commit can cancel GC.
+h_schedule() {
+	[ -f helpers.json ] && jq -e '.retiring|length>0' helpers.json >/dev/null || return 0
+	(
+		trap - EXIT
+		trap '' HUP
+		exec 9<&- 8<&- 7<&- 6<&- 5<&-
+		sleep 16
+		# A separate shell must own its own /proc/$$/fd checks. ash keeps
+		# the initial shell's $$ in subshells, even after that shell exits.
+		for attempt in 1 2 3 4; do
+			[ . -ef "$root" ] && private_dir . && regular ./helpers.json && regular "$launcher" || exit 0
+			FSS_SHUNT_TRIAL=1 /bin/sh "$launcher" helpers-reap "$root" && exit 0
+			[ "$?" = 75 ] || exit 1
+			sleep 1
+		done
+	) </dev/null >/dev/null 2>&1 &
+}
+
+h_reap() {
+	local now row
+	[ -f helpers.json ] || return 0
+	now=$(h_now) || return 1
+	jq -c --argjson now "$now" '.retiring[]|select(.after<=$now)' helpers.json | h_stop_rows || return 1
+	jq -ce --argjson now "$now" '.retiring|=map(select(.after>$now))' helpers.json >"reap.$$.tmp" &&
+		mv -f "reap.$$.tmp" helpers.json && h_gc
+}
+
+trial_helpers() (
+	launcher="$root/trial.sh"
+	[ -e "$launcher" ] || launcher=/koolshare/ss/ss_shunt_trial.sh
+	bins=/koolshare/bin
+	proc=/koolshare/bin/proc-tool
+	local compiler=shunt-xray gen="" state='{"version":1,"gen":"","active":[],"retiring":[]}'
+	trap 'exit 1' INT HUP TERM
+	[ "${2:-}" != cold ] || compiler=shunt-cold
+	if [ -e helpers.json ] || [ -L helpers.json ]; then
+		regular helpers.json && jq -e '.version==1 and (.active|type=="array") and (.retiring|type=="array")' helpers.json >/dev/null || fail invalid_state 70
+		state=$(cat helpers.json) || exit 70
+	fi
+	if [ -e helpers.pending ] || [ -L helpers.pending ]; then
+		regular helpers.pending && read -r gen <helpers.pending &&
+			printf '%s\n' "$gen" | grep -Eq '^h-[0-9]+-[0-9]+$' && private_dir "$gen" &&
+			regular "$gen/owner" && [ "$(cat "$gen/owner")" = "$id" ] || fail invalid_pending 70
+	fi
+	case "$1" in
+	helpers-status) printf '%s\n' "$state" ;;
+	helpers-stage)
+		[ -z "$gen" ] || fail pending 75
+		# A resident controller can prepare multiple generations per second.
+		local seq
+		seq=$(h_now) || exit 70
+		while [ -e "h-$seq-$$" ]; do seq=$((seq + 1)); done
+		h_stage "h-$seq-$$" ;;
+	helpers-commit)
+		[ -n "$gen" ] || fail no_candidate 64
+		h_commit "$gen" ;;
+	helpers-abort)
+		[ -z "$gen" ] || h_cancel "$gen" || fail cleanup_required 70
+		h_schedule ;;
+	helpers-reap)
+		[ -z "$gen" ] || fail pending 75
+		h_reap || fail cleanup_required 70 ;;
+	helpers-clear)
+		[ -z "$gen" ] || h_cancel "$gen" || fail cleanup_required 70
+		printf '%s\n' "$state" | jq -c '.active[],.retiring[]' | h_stop_rows || fail cleanup_required 70
+		rm -f helpers.json && h_gc || fail cleanup_required 70
+		echo 'helpers: cleared' ;;
+	esac
+)

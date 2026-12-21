@@ -1,6 +1,6 @@
 {
   "name": "fancyss-frontend",
-  "version": "3.6.11",
+  "version": "3.6.12",
   "private": true,
   "type": "module",
   "scripts": {

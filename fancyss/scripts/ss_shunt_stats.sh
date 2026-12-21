@@ -77,13 +77,17 @@ run_ws_once() {
 	local orig_mode="$OUTPUT_MODE"
 	local rc=0
 	(umask 077; mkdir "$sample_dir") || return 1
-	OUTPUT_MODE="ws"
+	OUTPUT_MODE="$orig_mode"
 	OUTPUT_FILE="$sample_dir/stats"
 	ss_basic_mode="$(dbus get ss_basic_mode 2>/dev/null)"
 	main
 	rc=$?
 	if [ "$rc" = "0" ] && [ -s "$OUTPUT_FILE" ]; then
-		mv -f "$OUTPUT_FILE" "$cache_file"
+		if [ "$orig_mode" = monitor ]; then
+			cat "$OUTPUT_FILE"
+		else
+			mv -f "$OUTPUT_FILE" "$cache_file"
+		fi
 	fi
 	rm -f "$OUTPUT_FILE" >/dev/null 2>&1
 	rmdir "$sample_dir" >/dev/null 2>&1 || true
@@ -132,6 +136,7 @@ respond_api() {
 }
 
 emit_response() {
+	[ "$OUTPUT_MODE" != monitor ] || return 0
 	if [ "${OUTPUT_MODE}" = "ws" ]; then
 		[ -s "${OUTPUT_FILE}" ] && cat "${OUTPUT_FILE}"
 	else
@@ -171,8 +176,16 @@ collect_stats_payload() {
 	local xapi_tool=""
 	local xray_bin="$1"
 	if xapi_tool="$(pick_xapi_tool 2>/dev/null)"; then
-		run "${xapi_tool}" stats-query --server "${XRAY_API_SERVER}" --pattern "outbound>>>" 2>/dev/null
-		return 0
+		# xapi-tool totals include direct, block and API outbounds.
+		# Count each physical proxy tag once, even if several cards share it.
+		run "${xapi_tool}" stats-query --server "${XRAY_API_SERVER}" --pattern "outbound>>>" 2>/dev/null |
+			jq -ces 'select(length==1)|.[0]|select(.summary.traffic_ready==1 and (.stats|type=="object"))|
+			[.stats|to_entries[]|select(.key|test("^proxy[0-9]+$"))|.value] as $p |
+			.summary.total_uplink=([$p[].uplink]|add//0) |
+			.summary.total_downlink=([$p[].downlink]|add//0) |
+			.summary.total_traffic=(.summary.total_uplink+.summary.total_downlink) |
+			.summary.proxy_count=($p|length) | .ok=1 | .enabled=1 | .updated_at=(now|floor)'
+		return $?
 	fi
 	run "${xray_bin}" api statsquery --server="${XRAY_API_SERVER}" 2>/dev/null | awk '
 	function flush_stat(tag, uplink, downlink, total, first_item) {
@@ -422,7 +435,7 @@ fi
 
 # Concurrent browser reads must each emit the process sample and counters from
 # their own request. Publish the finished snapshot for legacy file readers.
-if [ "$OUTPUT_MODE" = ws ]; then
+if [ "$OUTPUT_MODE" = ws ] || [ "$OUTPUT_MODE" = monitor ]; then
 	run_ws_once
 else
 	main "$@"

@@ -36,6 +36,7 @@ chinadns_find_cache_db() {
 		printf '%s\n' "${f}"
 		return 0
 	fi
+	grep -q '^# FSS_JOINT ' "$conf" 2>/dev/null && return 1
 	if [ -s /tmp/chinadns_cache.db ]; then
 		printf '%s\n' "/tmp/chinadns_cache.db"
 		return 0
@@ -56,6 +57,7 @@ chinadns_find_verdict_db() {
 		printf '%s\n' "${f}"
 		return 0
 	fi
+	grep -q '^# FSS_JOINT ' "$conf" 2>/dev/null && return 1
 	if [ -s /tmp/chinadns_verdict_cache.db ]; then
 		printf '%s\n' "/tmp/chinadns_verdict_cache.db"
 		return 0

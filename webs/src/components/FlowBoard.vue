@@ -1,138 +1,540 @@
 <script setup>
+import { vReorder } from '../shunt/reorder.js';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import {
   buildOrderedOutbounds,
   describeRuleCondition,
   formatBytes,
-  targetToKey,
+  formatLatency,
+  getGatePortsExpr,
+  getProxyCoreLabel,
+  isOnDemandProtocolUnsupported,
+  MODE_LABELS,
+  normalizeIngressMode,
+  normalizeTarget,
+  normalizeTrafficStats,
+  resolveNodeTarget,
+  resolveOutboundKey,
 } from '../shunt/schema.js';
 
 const props = defineProps({
-  rules: { type: Array, required: true },
-  defaultTarget: { type: Object, required: true },
+  mode: { type: Number, default: 7 },
+  mainMode: { type: Number, default: 7 },
+  outboundPolicy: { type: String, default: 'pin_main' },
+  sharedOnly: { type: Boolean, default: false },
+  rules: { type: Array, default: () => [] },
+  defaultTarget: { type: Object, default: () => ({ kind: 'main' }) },
   outboundOrder: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   trafficStats: { type: Object, default: () => ({}) },
-  ingressMode: { type: String, default: 'chnroute' },
-  gateUdp: { type: Boolean, default: true },
+  ingressMode: { type: String, default: '' },
+  blacklistPolicy: { type: String, default: 'after_user_rules' },
+  gate: {
+    type: Object,
+    default: () => ({ ports: 'all', custom_ports: '', udp: true, quic_block: true }),
+  },
+  ipStackLabel: { type: String, default: 'IPv4' },
+  inboundTag: { type: String, default: 'tproxy-in' },
+  gateEl: { type: Object, default: null },
   highlightedRuleId: { type: String, default: '' },
 });
 
 const emit = defineEmits([
+  'add-rule',
   'edit-rule',
+  'duplicate-rule',
   'delete-rule',
   'toggle-rule',
   'move-rule',
   'edit-default',
   'move-outbound',
   'open-node-editor',
+  'query-ref',
 ]);
 
+const outboundKey = target => resolveOutboundKey(target, props.nodes, props.currentNode);
 const boardRef = ref(null);
-const ruleEls = new Map();
-const outboundEls = new Map();
-const svgSize = ref({ w: 120, h: 200 });
-const lines = ref([]);
+const effectiveMode = computed(() => props.mode === 7 ? props.mainMode : props.mode);
+const hasXray = computed(() => props.mainMode === 7 && (props.sharedOnly || effectiveMode.value === 7));
+const hasKernel = computed(() => !(hasXray.value && props.sharedOnly));
+const quicEnabled = computed(() => hasKernel.value && effectiveMode.value !== 0 && Boolean(props.gate?.quic_block));
+// A firmware column may be narrow inside a wide window. Follow its width
+// until the user explicitly selects a view or expands the kernel pane.
+const narrow = ref(false);
+const chosenView = ref(null);
+const kernelOpen = ref(null);
+const compactViewMode = computed({
+  get: () => chosenView.value ?? (narrow.value ? 'list' : 'flow'),
+  set: value => { chosenView.value = value; },
+});
+const showKernelZone = computed({
+  get: () => hasKernel.value && (!hasXray.value || (kernelOpen.value ?? !narrow.value)),
+  set: value => { kernelOpen.value = value; },
+});
+const showBlackHint = ref(false);
+const focusedRuleId = ref('');
 
-const hoverRuleId = ref('');
-const hoverOutboundKey = ref('');
-const showSystemPre = ref(false);
+// Element refs
+const kRuleEls = new Map();
+const kTargetEls = new Map();
+const kBusRef = ref(null);
+const kSvgRef = ref(null);
+const bridgeRef = ref(null);
+const xRuleEls = new Map();
+const xOutEls = new Map();
+const xBusRef = ref(null);
+const xSvgRef = ref(null);
 
-// Drag state for left rules and right outbounds
-const dragRuleIdx = ref(-1);
-const dragOverRuleIdx = ref(-1);
-const dragOutIdx = ref(-1);
-const dragOverOutIdx = ref(-1);
+// Computed geometry states
+const kSvgSize = ref({ w: 180, h: 160 });
+const kLines = ref([]);
+const kQuicGeom = ref(null);
+const kBusSize = ref({ w: 44, h: 160 });
+const kCascade = ref({ entry: null, hops: [] });
 
-const outbounds = computed(() =>
-  buildOrderedOutbounds(
+const bridgeSize = ref({ w: 680, h: 40 });
+const bridgeGeom = ref({ path: '', startX: 560, endX: 16, midY: 20 });
+
+const xSvgSize = ref({ w: 180, h: 160 });
+const xLines = ref([]);
+const xBusSize = ref({ w: 44, h: 160 });
+const xCascade = ref({ entry: null, hops: [] });
+
+// Hover states
+const hoverKernelRuleId = ref('');
+const hoverKernelTargetKey = ref('');
+const hoverQuicFilter = ref(false);
+const hoverXrayRuleId = ref('');
+const hoverXrayOutKey = ref('');
+
+const normIngress = computed(() => normalizeIngressMode(props.ingressMode || props.gate?.ingress_mode));
+const isOnDemand = computed(() => hasXray.value && normIngress.value === 'on_demand');
+const normStats = computed(() => normalizeTrafficStats(props.trafficStats));
+const mainNodeLabel = computed(() => props.currentNode?.name || '当前主节点');
+const emptyRulesText = computed(() => {
+  if (isOnDemand.value && hasKernel.value) return '尚未添加按需规则 · 可添加需要代理或屏蔽的域名/IP';
+  return '尚未添加精细规则 · 已进入 Xray 的流量按下面的默认路径处理';
+});
+const followRemaining = computed(() => props.mainMode === 7 && !hasXray.value && props.outboundPolicy === 'follow_shunt');
+const legacyBlacklist = computed(() => props.blacklistPolicy === 'legacy_before_user_rules');
+
+const blackHint = computed(() => {
+  if (props.mainMode !== 7) return '命中黑名单的流量交给当前代理核心。系统豁免、白名单和设备端口限制仍然有效。';
+  if (!hasXray.value && !followRemaining.value) return '黑名单目标通过设备入口筛选后，固定走当前主节点。';
+  const owner = followRemaining.value ? '剩余主机' : '本卡';
+  return legacyBlacklist.value
+    ? '保留旧版优先级。黑名单目标进入 Xray 后优先走主节点，再处理其他目标的自定义规则。'
+    : '黑名单目标通过入口筛选后，先匹配' + owner + '的自定义规则，未命中再走主节点。';
+});
+
+// All modes share one ordered list, used by the labels, hover paths and SVG.
+// A card's mode selects the destination set. The main mode selects the core.
+const kernelRules = computed(() => {
+  const m = effectiveMode.value;
+  if (m === 0) {
+    return [{
+      id: 'k_bypass', name: '该设备全部流量', chip: 'RETURN 放行', isRest: true,
+      tip: '全部流量由内核直接放行，不再匹配后续设备规则。', targetKey: 'kernel_direct',
+    }];
+  }
+  const g = props.gate || {};
+  const list = [];
+  const add = (id, name, chip, tip, targetKey, options = {}) => {
+    list.push({ id, name, chip, tip, targetKey, ...options });
+  };
+  const direct = 'kernel_direct';
+  const proxy = 'proxy_core';
+  add('k_private', '私有 / 局域网 IP', 'ignlist', '局域网、保留地址及代理服务器 IP 直接放行，避免环路。', direct);
+
+  if (g.ports && g.ports !== 'all') {
+    const coupled = g.legacy_udp_port_coupling && g.udp;
+    const ports = getGatePortsExpr(g);
+    add('k_ports', coupled ? '非代理 TCP / UDP 端口' : '非代理 TCP 端口', ports,
+      coupled ? '沿用旧设备规则，TCP 和 UDP 共用端口范围，未选端口直连。'
+        : '仅允许 TCP 端口 ' + ports + ' 进入代理链，其余 TCP 端口直接放行。',
+      direct, { isGateRule: true });
+  }
+  if (g.udp === false) {
+    add('k_udp_off', 'UDP 流量（未代理）', g.quic_block ? '非 443 直连' : 'UDP 关',
+      g.quic_block ? '仅拒绝待代理目标的 UDP 443，其余 UDP 流量直接放行。' : '全部 UDP 流量直接放行。',
+      direct, { isGateRule: true });
+  }
+
+  add('k_white', '全局白名单', 'white_list', '命中域名或 IP 白名单的流量优先直连。', direct);
+  if (m === 6) {
+    add('k_gfw', '海外 GFW 域名', 'gfwlist', '回国模式下，GFWList 目标在本地直连。', direct);
+  }
+  if (m !== 5) {
+    add('k_black', '全局黑名单', 'black_list', blackHint.value, proxy, { hasBlackHint: true });
+  }
+
+  const rest = (name, chip, tip, target) => add('k_rest', name, chip, tip, target, { isRest: true });
+  if (m === 1) {
+    add('k_gfw', 'GFWList 域名集合', 'gfwlist', '经 DNS 解析写入 GFWList 集合的目标交给代理核心。', proxy);
+    add('k_router', '路由器代理名单', 'router', '命中 router 或 router6 集合的目标也交给代理核心。', proxy);
+    rest('其余未命中流量', '内核放行', '未命中上述代理名单的流量直接放行。', direct);
+  } else if (m === 6) {
+    rest('其余回国目标流量', '剩余流量', '未被前述规则放行的流量交给代理核心。', proxy);
+  } else if (isOnDemand.value) {
+    add('k_ondemand', '共享按需候选集', 'shunt_od_dyn / static',
+      '按需设备共享 DNS 回填地址和静态网段。进入 Xray 后按本卡规则顺序匹配。', proxy);
+    rest('其余未命中流量', '按需直通', '未命中黑名单和共享候选集的流量直接放行。', direct);
+  } else if (m === 5 || (m === 7 && normIngress.value === 'all')) {
+    rest('其余全部流量', '含国内 IP', '系统豁免和白名单以外的流量全部交给代理核心。', proxy);
+  } else {
+    add('k_chnroute', '大陆 IP 段', 'chnroute', '命中 chnroute 或 chnroute6 的大陆 IP 直接放行。', direct);
+    rest('其余海外流量', '剩余流量', '未命中直连集合的流量交给代理核心。', proxy);
+  }
+  return list;
+});
+
+const proxyDestination = computed(() => {
+  if (hasXray.value) {
+    return { label: 'Xray 入口', tag: props.inboundTag || 'tproxy-in', desc: '导入 Xray 核心 · 进入下方选出口' };
+  }
+  if (followRemaining.value) {
+    return { label: 'Xray 入口 (:3333)', sub: '跟随「剩余主机」分流', desc: '仅执行共享规则，不再匹配设备' };
+  }
+  const sub = props.currentNode?.name ? '主节点 · ' + props.currentNode.name : '当前主节点';
+  if (props.mainMode === 7) {
+    return { label: '固定主节点 (:3335)', sub, desc: '跳过设备分流规则' };
+  }
+  return { label: getProxyCoreLabel(props.currentNode, props.mainMode), sub, desc: '由当前代理核心转发' };
+});
+
+const kernelTargets = computed(() => {
+  const list = [{
+    key: 'kernel_direct',
+    label: '内核直连',
+    desc: '内核直接放行，不进入代理核心',
+    stroke: '#34d399',
+    soft: 'rgba(52, 211, 153, 0.14)',
+    border: 'rgba(52, 211, 153, 0.42)',
+    kind: 'kdirect',
+  }];
+  if (effectiveMode.value === 0) return list;
+  if (quicEnabled.value) {
+    list.push({
+      key: 'kernel_block',
+      label: '内核屏蔽',
+      desc: '拒绝 UDP 443，应用可能回退 TCP',
+      stroke: '#fb7185',
+      soft: 'rgba(251, 113, 133, 0.14)',
+      border: 'rgba(251, 113, 133, 0.44)',
+      kind: 'kblock',
+    });
+  }
+  list.push({
+    key: 'proxy_core',
+    ...proxyDestination.value,
+    stroke: '#38bdf8',
+    soft: 'rgba(56, 189, 248, 0.15)',
+    border: 'rgba(56, 189, 248, 0.46)',
+    kind: 'proxy_core',
+  });
+  return list;
+});
+
+const kernelTargetMap = computed(() => {
+  const m = new Map();
+  for (const t of kernelTargets.value) m.set(t.key, t);
+  return m;
+});
+
+const xrayOutbounds = computed(() => {
+  if (!hasXray.value) return [];
+  return buildOrderedOutbounds(
     props.rules,
     props.defaultTarget,
     props.outboundOrder,
     props.nodes,
-    props.currentNode
-  )
-);
+    props.currentNode,
+    { includeDefault: !isOnDemand.value }
+  );
+});
 
-const outboundByKey = computed(() => {
+const xrayOutboundByKey = computed(() => {
   const m = new Map();
-  for (const ob of outbounds.value) m.set(ob.key, ob);
+  for (const ob of xrayOutbounds.value) m.set(ob.key, ob);
   return m;
 });
 
-const maxOutboundTraffic = computed(() => {
-  const map = props.trafficStats?.stats || {};
-  let max = 0;
-  for (const ob of outbounds.value) {
-    const t = Number(map[ob.statsTag]?.total || 0);
-    if (t > max) max = t;
-  }
-  return max;
+const defaultOutboundLabel = computed(() => {
+  const r = resolveNodeTarget(props.defaultTarget, props.nodes, props.currentNode);
+  if (r.kind === 'main') return `主节点 · ${r.label}`;
+  return r.label;
 });
 
 function getOutboundStat(ob) {
-  const ready = Number(props.trafficStats?.traffic_ready || 0) === 1;
-  const entry = props.trafficStats?.stats?.[ob.statsTag];
-  if (ob.kind === 'block') {
-    const total = Number(entry?.total || 0);
-    return { ready, total, uplink: 0, downlink: 0, ratio: 0, isBlock: true };
-  }
-  if (!ready || !entry) {
-    return { ready: false, total: 0, uplink: 0, downlink: 0, ratio: 0, isBlock: false };
-  }
-  const total = Number(entry.total || 0);
-  const uplink = Number(entry.uplink || 0);
-  const downlink = Number(entry.downlink || 0);
-  const ratio = maxOutboundTraffic.value > 0 ? Math.min(100, Math.round((total / maxOutboundTraffic.value) * 100)) : 0;
-  return { ready: true, total, uplink, downlink, ratio, isBlock: false };
+  if (!ob.statsTag || ob.cfgErr) return { ready: false, status: 'unavailable' };
+  if (ob.kind === 'block') return { ready: false, status: 'block', uplink: 0, downlink: 0 };
+  const ns = normStats.value;
+  if (!ns.ready) return { ready: false, status: ns.status, uplink: 0, downlink: 0 };
+  const entry = ns.stats?.[ob.statsTag];
+  if (!entry) return { ready: false, status: 'missing' };
+  return {
+    ready: true,
+    status: 'ready',
+    uplink: Number(entry.uplink || 0),
+    downlink: Number(entry.downlink || 0),
+  };
 }
 
-function setRuleRef(id, el) {
-  if (el) ruleEls.set(id, el);
-  else ruleEls.delete(id);
+function getRuleOutboundLabel(rule) {
+  const r = resolveNodeTarget(rule.target, props.nodes, props.currentNode);
+  if (r.kind === 'main') return `主 · ${r.label}`;
+  return r.label;
 }
 
-function setOutboundRef(key, el) {
-  if (el) outboundEls.set(key, el);
-  else outboundEls.delete(key);
+function setKRuleRef(id, el) {
+  if (el) kRuleEls.set(id, el);
+  else kRuleEls.delete(id);
+}
+function setKTargetRef(key, el) {
+  if (el) kTargetEls.set(key, el);
+  else kTargetEls.delete(key);
+}
+function setXRuleRef(id, el) {
+  if (el) xRuleEls.set(id, el);
+  else xRuleEls.delete(id);
+}
+function setXOutRef(key, el) {
+  if (el) xOutEls.set(key, el);
+  else xOutEls.delete(key);
 }
 
 function isUdpWarning(rule) {
-  return !props.gateUdp && (rule.network === 'udp' || (rule.match_type === 'protocol' && rule.protocol?.includes('bittorrent')));
+  const udpOn = !hasKernel.value || props.gate?.udp !== false;
+  return !udpOn && (rule.network === 'udp' || (rule.match_type === 'protocol' && rule.protocol?.includes('bittorrent')));
 }
 
-function isRuleHighlighted(ruleId, targetKey) {
-  if (props.highlightedRuleId) return props.highlightedRuleId === ruleId;
-  if (hoverRuleId.value) return hoverRuleId.value === ruleId;
-  if (hoverOutboundKey.value) return hoverOutboundKey.value === targetKey;
+function isQuicConflictWarning(rule) {
+  return Boolean(quicEnabled.value && rule.match_type === 'protocol' && rule.protocol?.includes('quic'));
+}
+
+function isOnDemandProtoWarning(rule) {
+  return hasKernel.value && isOnDemand.value && isOnDemandProtocolUnsupported(rule);
+}
+
+// --- Focus & Cascade Highlighting Helpers (only animate active highlighted path!) ---
+const activeXrayRuleFocus = computed(() => props.highlightedRuleId || hoverXrayRuleId.value || focusedRuleId.value);
+const anyKernelFocus = computed(() => showKernelZone.value && Boolean(hoverKernelRuleId.value || hoverKernelTargetKey.value || hoverQuicFilter.value));
+const anyXrayFocus = computed(() => hasXray.value && Boolean(activeXrayRuleFocus.value || hoverXrayOutKey.value));
+
+const focusedKernelIndex = computed(() => {
+  if (!hoverKernelRuleId.value) return -1;
+  return kernelRules.value.findIndex((r) => r.id === hoverKernelRuleId.value);
+});
+
+const focusedKernelMaxIndex = computed(() => {
+  if (hoverKernelRuleId.value) return focusedKernelIndex.value;
+  const targetFilter =
+    hoverQuicFilter.value || hoverKernelTargetKey.value === 'kernel_block'
+      ? 'proxy_core'
+      : hoverKernelTargetKey.value;
+  if (targetFilter) {
+    let max = -1;
+    kernelRules.value.forEach((r, i) => {
+      if (r.targetKey === targetFilter) max = i;
+    });
+    return max;
+  }
+  return -1;
+});
+
+function isKernelRuleHit(rule) {
+  if (hoverKernelRuleId.value) return hoverKernelRuleId.value === rule.id;
+  if (hoverQuicFilter.value || hoverKernelTargetKey.value === 'kernel_block') {
+    return rule.targetKey === 'proxy_core';
+  }
+  if (hoverKernelTargetKey.value) return rule.targetKey === hoverKernelTargetKey.value;
+  return false;
+}
+function isKernelRuleOnPath(idx) {
+  return anyKernelFocus.value && focusedKernelMaxIndex.value >= 0 && idx < focusedKernelMaxIndex.value;
+}
+function isKernelRuleDimmed(rule, idx) {
+  if (!anyKernelFocus.value) return false;
+  return !isKernelRuleHit(rule) && !isKernelRuleOnPath(idx);
+}
+function isKernelTargetHighlighted(key) {
+  if (hoverQuicFilter.value) return key === 'proxy_core' || key === 'kernel_block';
+  if (hoverKernelTargetKey.value) return hoverKernelTargetKey.value === key;
+  if (hoverKernelRuleId.value) {
+    const r = kernelRules.value.find((x) => x.id === hoverKernelRuleId.value);
+    if (!r) return false;
+    if (r.targetKey === 'proxy_core' && quicEnabled.value) return key === 'proxy_core' || key === 'kernel_block';
+    return r.targetKey === key;
+  }
+  if (anyXrayFocus.value && key === 'proxy_core') return true;
+  return false;
+}
+function isKernelTargetDimmed(key) {
+  if (!anyKernelFocus.value) return false;
+  return !isKernelTargetHighlighted(key);
+}
+
+const isQuicFilterHighlighted = computed(() => {
+  if (hoverQuicFilter.value || anyXrayFocus.value) return true;
+  if (hoverKernelTargetKey.value === 'proxy_core' || hoverKernelTargetKey.value === 'kernel_block') return true;
+  if (hoverKernelRuleId.value) {
+    const r = kernelRules.value.find((x) => x.id === hoverKernelRuleId.value);
+    return r?.targetKey === 'proxy_core';
+  }
+  return false;
+});
+const isQuicFilterDimmed = computed(() => anyKernelFocus.value && !isQuicFilterHighlighted.value);
+
+const isQuicOutHighlighted = computed(() => {
+  if (hoverQuicFilter.value || anyXrayFocus.value || hoverKernelTargetKey.value === 'proxy_core') return true;
+  if (hoverKernelRuleId.value) {
+    const r = kernelRules.value.find((x) => x.id === hoverKernelRuleId.value);
+    return r?.targetKey === 'proxy_core';
+  }
+  return false;
+});
+const isQuicOutDimmed = computed(() => anyKernelFocus.value && !isQuicOutHighlighted.value);
+
+const isQuicBlockHighlighted = computed(() => {
+  if (hoverQuicFilter.value || hoverKernelTargetKey.value === 'kernel_block') return true;
+  if (hoverKernelRuleId.value) {
+    const r = kernelRules.value.find((x) => x.id === hoverKernelRuleId.value);
+    return r?.targetKey === 'proxy_core';
+  }
+  return false;
+});
+const isQuicBlockDimmed = computed(() => anyKernelFocus.value && !isQuicBlockHighlighted.value);
+
+const activeXrayIds = computed(() => {
+  const ids = [];
+  for (const r of props.rules) if (r.enabled !== false) ids.push(r.id);
+  if (!isOnDemand.value) ids.push('__default__');
+  return ids;
+});
+
+function isXrayRuleHit(ruleId, targetKey) {
+  if (activeXrayRuleFocus.value) return activeXrayRuleFocus.value === ruleId;
+  if (hoverXrayOutKey.value) return hoverXrayOutKey.value === targetKey;
   return false;
 }
 
-function isRuleDimmed(ruleId, targetKey) {
-  const anyActive = Boolean(props.highlightedRuleId || hoverRuleId.value || hoverOutboundKey.value);
-  return anyActive && !isRuleHighlighted(ruleId, targetKey);
-}
+const focusedXrayActiveMaxPos = computed(() => {
+  if (!anyXrayFocus.value) return -1;
+  let max = -1;
+  activeXrayIds.value.forEach((id, pos) => {
+    const key =
+      id === '__default__'
+        ? outboundKey(props.defaultTarget)
+        : outboundKey(props.rules.find((r) => r.id === id)?.target);
+    if (isXrayRuleHit(id, key)) max = pos;
+  });
+  return max;
+});
 
-function isOutboundHighlighted(key) {
-  if (props.highlightedRuleId) {
-    if (props.highlightedRuleId === '__default__') return targetToKey(props.defaultTarget) === key;
-    const r = props.rules.find((x) => x.id === props.highlightedRuleId);
-    return r ? targetToKey(r.target) === key : false;
+function isXrayRuleOnPath(ruleId) {
+  if (!anyXrayFocus.value || focusedXrayActiveMaxPos.value < 0) return false;
+  const pos = activeXrayIds.value.indexOf(ruleId);
+  return pos >= 0 && pos < focusedXrayActiveMaxPos.value;
+}
+function isXrayRuleDimmed(ruleId, targetKey) {
+  if (!anyXrayFocus.value) return false;
+  return !isXrayRuleHit(ruleId, targetKey) && !isXrayRuleOnPath(ruleId);
+}
+function isXrayOutHighlighted(key) {
+  if (activeXrayRuleFocus.value) {
+    if (activeXrayRuleFocus.value === '__default__') return outboundKey(props.defaultTarget) === key;
+    const r = props.rules.find((x) => x.id === activeXrayRuleFocus.value);
+    return r ? outboundKey(r.target) === key : false;
   }
-  if (hoverOutboundKey.value) return hoverOutboundKey.value === key;
-  if (hoverRuleId.value) {
-    if (hoverRuleId.value === '__default__') return targetToKey(props.defaultTarget) === key;
-    const r = props.rules.find((x) => x.id === hoverRuleId.value);
-    return r ? targetToKey(r.target) === key : false;
-  }
+  if (hoverXrayOutKey.value) return hoverXrayOutKey.value === key;
   return false;
 }
+function isXrayOutDimmed(key) {
+  return anyXrayFocus.value && !isXrayOutHighlighted(key);
+}
 
-function isOutboundDimmed(key) {
-  const anyActive = Boolean(props.highlightedRuleId || hoverRuleId.value || hoverOutboundKey.value);
-  return anyActive && !isOutboundHighlighted(key);
+const isBridgeHighlighted = computed(() => {
+  if (anyXrayFocus.value || hoverQuicFilter.value || hoverKernelTargetKey.value === 'proxy_core') return true;
+  if (hoverKernelRuleId.value) {
+    const r = kernelRules.value.find((x) => x.id === hoverKernelRuleId.value);
+    return r?.targetKey === 'proxy_core';
+  }
+  return false;
+});
+
+const bridgeHighlightStroke = computed(() => {
+  if (hoverXrayOutKey.value) return xrayOutboundByKey.value.get(hoverXrayOutKey.value)?.color?.stroke || '#38bdf8';
+  if (activeXrayRuleFocus.value) {
+    const key =
+      activeXrayRuleFocus.value === '__default__'
+        ? outboundKey(props.defaultTarget)
+        : outboundKey(props.rules.find((r) => r.id === activeXrayRuleFocus.value)?.target);
+    return xrayOutboundByKey.value.get(key)?.color?.stroke || '#38bdf8';
+  }
+  return '#38bdf8';
+});
+
+// --- Geometry Computation (strictly separated from trafficStats polling!) ---
+function buildCascadeSegments(busEl, orderedIds, elMap, startYOverride = 0) {
+  if (!busEl) return { size: { w: 44, h: 120 }, entry: null, hops: [] };
+  const bRect = busEl.getBoundingClientRect();
+  if (bRect.width <= 0 || bRect.height <= 0) {
+    return { size: { w: 44, h: 120 }, entry: null, hops: [] };
+  }
+  const size = { w: Math.max(22, Number(bRect.width.toFixed(2))), h: Math.max(40, Number(bRect.height.toFixed(2))) };
+  const laneX = Math.max(8, Math.min(16, bRect.width * 0.32));
+  const xEdge = bRect.width + 0.5;
+
+  const rects = [];
+  for (const id of orderedIds) {
+    const el = elMap.get(id);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    const top = r.top - bRect.top;
+    const h = r.height;
+    rects.push({ id, yIn: top + h * 0.34, yOut: top + h * 0.68 });
+  }
+  if (!rects.length) return { size, entry: null, hops: [] };
+
+  const first = rects[0];
+  const startY = startYOverride;
+  const rEntry = Math.min(8, Math.max(3, (xEdge - laneX) * 0.35, Math.abs(first.yIn - startY) * 0.35));
+  const effREntry = Math.min(rEntry, Math.max(2, first.yIn - startY - 1));
+  const entryPath =
+    first.yIn > startY + 4
+      ? `M ${laneX.toFixed(1)} ${startY.toFixed(1)} L ${laneX.toFixed(1)} ${(first.yIn - effREntry).toFixed(1)} Q ${laneX.toFixed(1)} ${first.yIn.toFixed(1)}, ${(laneX + effREntry).toFixed(1)} ${first.yIn.toFixed(1)} L ${xEdge.toFixed(1)} ${first.yIn.toFixed(1)}`
+      : `M ${laneX.toFixed(1)} ${first.yIn.toFixed(1)} L ${xEdge.toFixed(1)} ${first.yIn.toFixed(1)}`;
+
+  const entry = { toId: first.id, toIdx: 0, startX: laneX, startY, inX: xEdge, inY: first.yIn, d: entryPath };
+  const hops = [];
+  for (let i = 0; i < rects.length - 1; i++) {
+    const cur = rects[i];
+    const nxt = rects[i + 1];
+    const dy = Math.max(4, nxt.yIn - cur.yOut);
+    const r = Math.min(7.5, Math.max(2.5, dy / 2.4), Math.max(2.5, (xEdge - laneX) * 0.32));
+    hops.push({
+      id: `${cur.id}->${nxt.id}`,
+      fromId: cur.id,
+      toId: nxt.id,
+      fromIdx: i,
+      toIdx: i + 1,
+      outX: xEdge,
+      outY: cur.yOut,
+      inX: xEdge,
+      inY: nxt.yIn,
+      d: [
+        `M ${xEdge.toFixed(1)} ${cur.yOut.toFixed(1)}`,
+        `L ${(laneX + r).toFixed(1)} ${cur.yOut.toFixed(1)}`,
+        `Q ${laneX.toFixed(1)} ${cur.yOut.toFixed(1)}, ${laneX.toFixed(1)} ${(cur.yOut + r).toFixed(1)}`,
+        `L ${laneX.toFixed(1)} ${(nxt.yIn - r).toFixed(1)}`,
+        `Q ${laneX.toFixed(1)} ${nxt.yIn.toFixed(1)}, ${(laneX + r).toFixed(1)} ${nxt.yIn.toFixed(1)}`,
+        `L ${xEdge.toFixed(1)} ${nxt.yIn.toFixed(1)}`,
+      ].join(' '),
+    });
+  }
+  return { size, entry, hops };
 }
 
 let rafId = 0;
@@ -140,140 +542,266 @@ function scheduleRedraw() {
   if (rafId) cancelAnimationFrame(rafId);
   rafId = requestAnimationFrame(() => {
     rafId = 0;
-    computeLines();
+    computeAll();
   });
 }
 
-function computeLines() {
-  const board = boardRef.value;
-  if (!board) return;
-  const svgEl = board.querySelector('.fss-flow-svg-col');
-  if (!svgEl) return;
-  const sRect = svgEl.getBoundingClientRect();
-  if (sRect.width <= 0 || sRect.height <= 0) return;
+function computeAll() {
+  if (!boardRef.value) return;
 
-  svgSize.value = { w: Math.max(40, Math.round(sRect.width)), h: Math.max(60, Math.round(sRect.height)) };
+  // 1. Kernel Zone
+  if (showKernelZone.value && kSvgRef.value && kBusRef.value) {
+    const sRect = kSvgRef.value.getBoundingClientRect();
+    if (sRect.width > 0 && sRect.height > 0) {
+      kSvgSize.value = { w: Math.max(40, Number(sRect.width.toFixed(2))), h: Math.max(60, Number(sRect.height.toFixed(2))) };
 
-  const nextLines = [];
-  const addCurve = (ruleId, target, enabled, isDefault) => {
-    const rEl = ruleEls.get(ruleId);
-    const key = targetToKey(target);
-    const oEl = outboundEls.get(key);
-    if (!rEl || !oEl) return;
-    const rRect = rEl.getBoundingClientRect();
-    const oRect = oEl.getBoundingClientRect();
-    const y1 = rRect.top + rRect.height / 2 - sRect.top;
-    const y2 = oRect.top + oRect.height / 2 - sRect.top;
-    const x1 = 3;
-    const x2 = sRect.width - 3;
-    const dx = Math.max(20, x2 - x1);
-    const cx1 = x1 + dx * 0.46;
-    const cx2 = x2 - dx * 0.46;
-    const ob = outboundByKey.value.get(key);
-    nextLines.push({
-      id: `${ruleId}->${key}`,
-      ruleId,
-      targetKey: key,
-      enabled,
-      isDefault,
-      x1,
-      y1,
-      x2,
-      y2,
-      d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${y1.toFixed(1)}, ${cx2.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
-      stroke: ob?.color?.stroke || '#38bdf8',
-    });
-  };
+      const coreEl = kTargetEls.get('proxy_core');
+      const kBlkEl = kTargetEls.get('kernel_block');
+      const useInlineQuic = Boolean(quicEnabled.value && coreEl && sRect.width >= 112);
+      let qGeom = null;
+      if (useInlineQuic) {
+        const coreRect = coreEl.getBoundingClientRect();
+        const boxH = Math.max(40, Math.round(coreRect.height));
+        const cy = coreRect.top + coreRect.height / 2 - sRect.top;
+        const topY = cy - boxH / 2;
+        const boxW = Math.min(88, Math.max(70, Math.round(sRect.width * 0.36)));
+        const rightGap = Math.max(22, Math.min(34, Math.round(sRect.width * 0.15)));
+        const rightX = sRect.width - rightGap;
+        const leftX = Math.max(24, rightX - boxW);
+        const cx = (leftX + rightX) / 2;
+        const x2 = sRect.width + 0.5;
 
-  for (const r of props.rules) {
-    addCurve(r.id, r.target, r.enabled !== false, false);
+        let blockPath = '';
+        let blockCy = 0;
+        if (kBlkEl) {
+          const bRect = kBlkEl.getBoundingClientRect();
+          if (bRect.height > 0) {
+            blockCy = bRect.top + bRect.height / 2 - sRect.top;
+            const startY = topY + 0.5;
+            const dy = Math.max(12, startY - blockCy);
+            const dx = Math.max(20, x2 - cx);
+            blockPath = `M ${cx.toFixed(1)} ${startY.toFixed(1)} C ${cx.toFixed(1)} ${(blockCy + dy * 0.16).toFixed(1)}, ${(cx + dx * 0.24).toFixed(1)} ${blockCy.toFixed(1)}, ${x2.toFixed(1)} ${blockCy.toFixed(1)}`;
+          }
+        }
+        qGeom = {
+          cx,
+          cy,
+          boxW,
+          boxH,
+          leftX,
+          rightX,
+          topY,
+          x2,
+          outPath: `M ${(rightX - 0.5).toFixed(1)} ${cy.toFixed(1)} L ${x2.toFixed(1)} ${cy.toFixed(1)}`,
+          blockPath,
+          blockCy,
+        };
+      }
+      kQuicGeom.value = qGeom;
+
+      const nextKLines = [];
+      for (const kr of kernelRules.value) {
+        const rEl = kRuleEls.get(kr.id);
+        const tEl = kTargetEls.get(kr.targetKey);
+        if (!rEl || !tEl) continue;
+        const rRect = rEl.getBoundingClientRect();
+        const tRect = tEl.getBoundingClientRect();
+        const y1 = rRect.top + rRect.height / 2 - sRect.top;
+        const y2 = tRect.top + tRect.height / 2 - sRect.top;
+        const x1 = -0.5;
+        const routeViaQuic = Boolean(qGeom && kr.targetKey === 'proxy_core');
+        const x2 = routeViaQuic ? qGeom.leftX + 0.5 : sRect.width + 0.5;
+        const endY = routeViaQuic ? qGeom.cy : y2;
+        const dx = Math.max(16, x2 - x1);
+        const cx1 = x1 + dx * 0.48;
+        const cx2 = x2 - dx * 0.48;
+        const tMeta = kernelTargetMap.value.get(kr.targetKey);
+        nextKLines.push({
+          id: `${kr.id}->${kr.targetKey}`,
+          ruleId: kr.id,
+          targetKey: kr.targetKey,
+          kind: tMeta?.kind || 'kdirect',
+          viaQuic: routeViaQuic,
+          d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${y1.toFixed(1)}, ${cx2.toFixed(1)} ${endY.toFixed(1)}, ${x2.toFixed(1)} ${endY.toFixed(1)}`,
+          stroke: tMeta?.stroke || '#34d399',
+        });
+      }
+      kLines.value = nextKLines;
+    }
+
+    const bRect = kBusRef.value.getBoundingClientRect();
+    let kStartY = 0;
+    if (props.gateEl && typeof props.gateEl.getBoundingClientRect === 'function') {
+      const gRect = props.gateEl.getBoundingClientRect();
+      // Only attach directly to gateEl if gateEl sits cleanly above kBus without crossing another toolbar row
+      if (gRect.height > 0 && bRect.top - gRect.bottom >= 0 && bRect.top - gRect.bottom <= 64) {
+        kStartY = gRect.bottom - bRect.top;
+      }
+    }
+    const kc = buildCascadeSegments(kBusRef.value, kernelRules.value.map((r) => r.id), kRuleEls, kStartY);
+    kBusSize.value = kc.size;
+    kCascade.value = { entry: kc.entry, hops: kc.hops };
+  } else {
+    kLines.value = [];
+    kQuicGeom.value = null;
+    kCascade.value = { entry: null, hops: [] };
   }
-  addCurve('__default__', props.defaultTarget, true, true);
-  lines.value = nextLines;
+
+  // 2. Inter-Zone Bridge
+  if (hasKernel.value && hasXray.value && bridgeRef.value) {
+    const brRect = bridgeRef.value.getBoundingClientRect();
+    const xbRect = xBusRef.value?.getBoundingClientRect();
+    if (brRect.width > 0 && brRect.height > 0) {
+      const w = Math.max(120, Number(brRect.width.toFixed(2)));
+      const h = Math.max(28, Number(brRect.height.toFixed(2)));
+      bridgeSize.value = { w, h };
+
+      const laneX = xbRect && xbRect.width > 0 ? Math.max(8, Math.min(16, xbRect.width * 0.32)) : 14;
+      const endX = xbRect && xbRect.width > 0 ? Math.max(8, xbRect.left - brRect.left + laneX) : 22;
+      const midY = h / 2;
+
+      if (showKernelZone.value && kTargetEls.get('proxy_core')) {
+        const coreRect = kTargetEls.get('proxy_core').getBoundingClientRect();
+        const startX = Math.min(w - 16, Math.max(endX + 40, coreRect.left + coreRect.width / 2 - brRect.left));
+        const startY = Math.min(0, coreRect.bottom - 0.5 - brRect.top);
+        const r = Math.min(11, Math.max(4, midY - 3));
+        const path = [
+          `M ${startX.toFixed(1)} ${startY.toFixed(1)}`,
+          `L ${startX.toFixed(1)} ${(midY - r).toFixed(1)}`,
+          `Q ${startX.toFixed(1)} ${midY.toFixed(1)}, ${(startX - r).toFixed(1)} ${midY.toFixed(1)}`,
+          `L ${(endX + r).toFixed(1)} ${midY.toFixed(1)}`,
+          `Q ${endX.toFixed(1)} ${midY.toFixed(1)}, ${endX.toFixed(1)} ${(midY + r).toFixed(1)}`,
+          `L ${endX.toFixed(1)} ${h.toFixed(1)}`,
+        ].join(' ');
+        bridgeGeom.value = { path, startX, endX, midY };
+      } else {
+        bridgeGeom.value = { path: `M ${endX.toFixed(1)} 0 L ${endX.toFixed(1)} ${h.toFixed(1)}`, startX: endX, endX, midY };
+      }
+    }
+  }
+
+  // 3. Lower Xray Zone
+  if (hasXray.value && compactViewMode.value === 'flow' && xSvgRef.value && xBusRef.value) {
+    const sRect = xSvgRef.value.getBoundingClientRect();
+    if (sRect.width > 0 && sRect.height > 0) {
+      xSvgSize.value = { w: Math.max(40, Number(sRect.width.toFixed(2))), h: Math.max(60, Number(sRect.height.toFixed(2))) };
+      const entries = props.rules.map((r) => ({
+        ruleId: r.id,
+        target: r.target,
+        enabled: r.enabled !== false,
+        isDefault: false,
+      }));
+      if (!isOnDemand.value) {
+        entries.push({ ruleId: '__default__', target: props.defaultTarget, enabled: true, isDefault: true });
+      }
+      const nextXLines = [];
+      for (const item of entries) {
+        const rEl = xRuleEls.get(item.ruleId);
+        const key = outboundKey(item.target);
+        const oEl = xOutEls.get(key);
+        if (!rEl || !oEl) continue;
+        const rRect = rEl.getBoundingClientRect();
+        const oRect = oEl.getBoundingClientRect();
+        const y1 = rRect.top + rRect.height / 2 - sRect.top;
+        const y2 = oRect.top + oRect.height / 2 - sRect.top;
+        const x1 = -0.5;
+        const x2 = sRect.width + 0.5;
+        const dx = Math.max(20, x2 - x1);
+        const cx1 = x1 + dx * 0.46;
+        const cx2 = x2 - dx * 0.46;
+        const ob = xrayOutboundByKey.value.get(key);
+        nextXLines.push({
+          id: `${item.ruleId}->${key}`,
+          ruleId: item.ruleId,
+          targetKey: key,
+          kind: ob?.kind || 'node',
+          enabled: item.enabled,
+          d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${cx1.toFixed(1)} ${y1.toFixed(1)}, ${cx2.toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`,
+          stroke: ob?.color?.stroke || '#38bdf8',
+        });
+      }
+      xLines.value = nextXLines;
+    }
+
+    let xStartY = 0;
+    if (hasKernel.value && hasXray.value && bridgeRef.value) {
+      const brRect = bridgeRef.value.getBoundingClientRect();
+      const xbRect = xBusRef.value.getBoundingClientRect();
+      xStartY = Math.min(0, brRect.bottom - xbRect.top);
+    }
+    const xc = buildCascadeSegments(xBusRef.value, activeXrayIds.value, xRuleEls, xStartY);
+    xBusSize.value = xc.size;
+    xCascade.value = { entry: xc.entry, hops: xc.hops };
+  }
 }
 
-// Left rule drag handlers
-function onRuleDragStart(idx, e) {
-  dragRuleIdx.value = idx;
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', `rule:${idx}`);
-  }
-}
-function onRuleDragOver(idx, e) {
-  if (dragRuleIdx.value === -1) return;
-  e.preventDefault();
-  dragOverRuleIdx.value = idx;
-}
-function onRuleDrop(idx, e) {
-  e.preventDefault();
-  if (dragRuleIdx.value !== -1 && dragRuleIdx.value !== idx) {
-    emit('move-rule', { from: dragRuleIdx.value, to: idx });
-  }
-  dragRuleIdx.value = -1;
-  dragOverRuleIdx.value = -1;
-}
-function onRuleDragEnd() {
-  dragRuleIdx.value = -1;
-  dragOverRuleIdx.value = -1;
+function moveRule(change) {
+  emit('move-rule', change);
 }
 
-// Right outbound drag handlers
-function onOutDragStart(idx, e) {
-  dragOutIdx.value = idx;
-  if (e.dataTransfer) {
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/plain', `outbound:${idx}`);
-  }
-}
-function onOutDragOver(idx, e) {
-  if (dragOutIdx.value === -1) return;
-  e.preventDefault();
-  dragOverOutIdx.value = idx;
-}
-function onOutDrop(idx, e) {
-  e.preventDefault();
-  if (dragOutIdx.value !== -1 && dragOutIdx.value !== idx) {
-    const keys = outbounds.value.map((o) => o.key);
-    const [moved] = keys.splice(dragOutIdx.value, 1);
-    keys.splice(idx, 0, moved);
-    emit('move-outbound', keys);
-  }
-  dragOutIdx.value = -1;
-  dragOverOutIdx.value = -1;
-}
-function onOutDragEnd() {
-  dragOutIdx.value = -1;
-  dragOverOutIdx.value = -1;
-}
-
-function nudgeOutbound(idx, delta) {
-  const targetIdx = idx + delta;
-  if (targetIdx < 0 || targetIdx >= outbounds.value.length) return;
-  const keys = outbounds.value.map((o) => o.key);
-  const [moved] = keys.splice(idx, 1);
-  keys.splice(targetIdx, 0, moved);
+function moveOutbound({ from, to }) {
+  const keys = xrayOutbounds.value.map(ob => ob.orderKey || ob.key);
+  const [key] = keys.splice(from, 1);
+  keys.splice(to, 0, key);
   emit('move-outbound', keys);
 }
 
 let ro = null;
+function syncWidth() {
+  const host = boardRef.value?.closest('.fss-adv-shunt') || boardRef.value;
+  if (host?.clientWidth) narrow.value = host.clientWidth < 520;
+  scheduleRedraw();
+}
+
 onMounted(() => {
-  nextTick(scheduleRedraw);
+  syncWidth();
   if (typeof ResizeObserver !== 'undefined' && boardRef.value) {
-    ro = new ResizeObserver(scheduleRedraw);
+    ro = new ResizeObserver(syncWidth);
     ro.observe(boardRef.value);
+    const host = boardRef.value.closest('.fss-adv-shunt');
+    if (host) ro.observe(host);
   }
-  window.addEventListener('resize', scheduleRedraw);
+  window.addEventListener('resize', syncWidth);
 });
 
 onBeforeUnmount(() => {
   if (rafId) cancelAnimationFrame(rafId);
   if (ro) ro.disconnect();
-  window.removeEventListener('resize', scheduleRedraw);
+  window.removeEventListener('resize', syncWidth);
 });
 
+// A mode switch can remove the hovered DOM node without a mouseleave event.
+watch([effectiveMode, hasKernel, hasXray, quicEnabled, showKernelZone], () => {
+  hoverKernelRuleId.value = '';
+  hoverKernelTargetKey.value = '';
+  hoverQuicFilter.value = false;
+  hoverXrayRuleId.value = '';
+  hoverXrayOutKey.value = '';
+  focusedRuleId.value = '';
+  showBlackHint.value = false;
+});
+
+// Watch geometry inputs only. Traffic counters must not trigger layout.
 watch(
-  [() => props.rules, () => props.defaultTarget, () => props.outboundOrder, () => props.trafficStats, showSystemPre],
+  [
+    () => props.rules,
+    () => props.defaultTarget,
+    () => props.outboundOrder,
+    () => xrayOutbounds.value.map(ob => ob.key).join(','),
+    effectiveMode,
+    hasKernel,
+    hasXray,
+    normIngress,
+    proxyDestination,
+    () => props.inboundTag,
+    () => props.ipStackLabel,
+    () => props.blacklistPolicy,
+    () => props.gate,
+    () => props.gateEl,
+    showKernelZone,
+    showBlackHint,
+    compactViewMode,
+  ],
   () => nextTick(scheduleRedraw),
   { deep: true }
 );
@@ -281,82 +809,565 @@ watch(
 
 <template>
   <div ref="boardRef" class="fss-flow-wrap">
-    <!-- Collapsible System Built-in Pre-rules Bar -->
-    <div class="fss-syspre">
-      <button type="button" class="fss-syspre-toggle" @click="showSystemPre = !showSystemPre">
-        <span class="fss-syspre-caret" :class="{ open: showSystemPre }">▸</span>
-        <span class="fss-syspre-title">系统内置前置规则</span>
-        <span class="fss-badge fss-badge--muted">私网 · {{ ingressMode === 'chnroute' ? '大陆IP' : '全量引流' }} · 全局黑白名单</span>
-        <span class="fss-syspre-hint">{{ showSystemPre ? '收起' : '展开查看' }}</span>
-      </button>
-      <div v-if="showSystemPre" class="fss-syspre-list">
-        <div class="fss-syspre-item">
-          <span class="fss-badge fss-badge--kernel">内核直通</span>
-          <span>局域网 / 私有 IP (ignlist)</span>
-          <span class="fss-syspre-arrow">→</span>
-          <span class="fss-badge fss-badge--direct">直连</span>
+    <!-- ================================================================ -->
+    <!-- 01 UPPER ZONE: KERNEL SCREENING (iptables · Real Order)          -->
+    <!-- ================================================================ -->
+    <div v-if="hasKernel" class="fss-zone fss-zone--kernel">
+      <div class="fss-zone-head">
+        <div class="fss-zone-title">
+          <span class="fss-zone-dot is-kernel" />
+          <span v-if="hasXray" class="fss-zone-step fss-mono">01</span>
+          <span>内核筛选{{ hasXray ? '' : ' · ' + MODE_LABELS[effectiveMode] }}</span>
+          <span v-if="hasXray" class="fss-zone-meta">决定哪些流量进入 Xray（逻辑流向图）</span>
+          <span v-else class="fss-bridge-stack fss-mono">{{ ipStackLabel }}</span>
         </div>
-        <div v-if="ingressMode === 'chnroute'" class="fss-syspre-item">
-          <span class="fss-badge fss-badge--kernel">内核直通</span>
-          <span>大陆 IP 段 (chnroute)</span>
-          <span class="fss-syspre-arrow">→</span>
-          <span class="fss-badge fss-badge--direct">直连</span>
+        <button
+          v-if="hasXray"
+          type="button"
+          class="fss-zone-toggle"
+          :aria-expanded="showKernelZone"
+          @click="showKernelZone = !showKernelZone"
+        >
+          {{ showKernelZone ? '收起内核区 ▴' : '展开内核区 ▾' }}
+        </button>
+      </div>
+
+      <div v-if="showKernelZone" class="fss-flow-grid">
+        <!-- Track 0: Kernel Cascade -->
+        <div ref="kBusRef" class="fss-bus-col" aria-hidden="true">
+          <svg class="fss-bus-svg" :viewBox="`0 0 ${kBusSize.w} ${kBusSize.h}`" preserveAspectRatio="none">
+            <g v-if="kCascade.entry">
+              <circle :cx="kCascade.entry.startX" :cy="kCascade.entry.startY" r="2.6" fill="var(--fss-kernel-accent)" />
+              <path
+                :d="kCascade.entry.d"
+                fill="none"
+                stroke="var(--fss-kernel-accent)"
+                :stroke-width="anyKernelFocus && focusedKernelMaxIndex >= 0 ? 2.1 : 1.5"
+                :stroke-opacity="anyKernelFocus && focusedKernelMaxIndex < 0 ? 0.2 : 0.78"
+                stroke-linecap="round"
+                class="fss-cascade-path"
+              />
+              <circle
+                :cx="kCascade.entry.inX"
+                :cy="kCascade.entry.inY"
+                r="2.8"
+                fill="var(--fss-kernel-accent)"
+                :fill-opacity="anyKernelFocus && focusedKernelMaxIndex < 0 ? 0.2 : 0.94"
+              />
+            </g>
+
+            <g v-for="h in kCascade.hops" :key="h.id">
+              <path
+                :d="h.d"
+                fill="none"
+                :stroke="anyKernelFocus && h.toIdx <= focusedKernelMaxIndex ? 'var(--fss-kernel-accent)' : 'rgba(245, 158, 11, 0.65)'"
+                :stroke-width="anyKernelFocus && h.toIdx <= focusedKernelMaxIndex ? 2.1 : 1.4"
+                :stroke-opacity="anyKernelFocus ? (h.toIdx <= focusedKernelMaxIndex ? 0.96 : 0.14) : 0.68"
+                stroke-linecap="round"
+                class="fss-cascade-path"
+              />
+              <circle
+                :cx="h.outX"
+                :cy="h.outY"
+                r="2.4"
+                fill="var(--fss-surface-2)"
+                :stroke="anyKernelFocus && h.toIdx <= focusedKernelMaxIndex ? 'var(--fss-kernel-accent)' : '#94a3b8'"
+                stroke-width="1.4"
+                :stroke-opacity="anyKernelFocus ? (h.toIdx <= focusedKernelMaxIndex ? 0.96 : 0.18) : 0.82"
+              />
+              <circle
+                :cx="h.inX"
+                :cy="h.inY"
+                r="2.8"
+                :fill="anyKernelFocus && h.toIdx <= focusedKernelMaxIndex ? 'var(--fss-kernel-accent)' : 'rgba(245, 158, 11, 0.88)'"
+                :fill-opacity="anyKernelFocus ? (h.toIdx <= focusedKernelMaxIndex ? 0.98 : 0.18) : 0.88"
+              />
+            </g>
+          </svg>
         </div>
-        <div class="fss-syspre-item">
-          <span class="fss-badge fss-badge--muted">全局内置</span>
-          <span>全局白名单 (white_list)</span>
-          <span class="fss-syspre-arrow">→</span>
-          <span class="fss-badge fss-badge--direct">直连</span>
+
+        <!-- Track 1: Left Kernel Rules -->
+        <div class="fss-flow-col fss-flow-col--kernel">
+          <div class="fss-col-head">
+            <span>iptables 规则顺序</span>
+            <span class="fss-col-sub">● 进 · ○ 未命中下流</span>
+          </div>
+
+          <div
+            v-for="(kr, idx) in kernelRules"
+            :key="kr.id"
+            :ref="(el) => setKRuleRef(kr.id, el)"
+            class="fss-rule-card fss-rule-card--kernel"
+            :class="{
+              'is-gate-rule': kr.isGateRule,
+              'is-rest-rule': kr.isRest,
+              'is-highlighted': isKernelRuleHit(kr),
+              'is-on-path': isKernelRuleOnPath(idx),
+              'is-dimmed': isKernelRuleDimmed(kr, idx),
+            }"
+            @mouseenter="hoverKernelRuleId = kr.id"
+            @mouseleave="hoverKernelRuleId = ''"
+          >
+            <div class="fss-rule-main">
+              <div class="fss-rule-top">
+                <span class="fss-rule-idx fss-rule-idx--kern">{{ idx + 1 }}</span>
+                <span class="fss-rule-name fss-rule-name--sys" :title="kr.name">{{ kr.name }}</span>
+                <button
+                  v-if="kr.hasBlackHint"
+                  type="button"
+                  class="fss-hint-q"
+                  :class="{ active: showBlackHint }"
+                  :title="blackHint"
+                  @click.stop="showBlackHint = !showBlackHint"
+                >?</button>
+              </div>
+              <div v-if="kr.hasBlackHint && showBlackHint" class="fss-black-hint-box">
+                {{ blackHint }}
+              </div>
+            </div>
+            <div v-if="!(kr.hasBlackHint && showBlackHint)" class="fss-rule-hover-tip" role="tooltip">
+              <span class="fss-hover-tip-chip fss-mono">{{ kr.chip }}</span>
+              <span>{{ kr.tip }}</span>
+            </div>
+            <span
+              class="fss-anchor fss-anchor--right"
+              :style="{ background: kernelTargetMap.get(kr.targetKey)?.stroke || '#34d399' }"
+            />
+          </div>
         </div>
-        <div class="fss-syspre-item">
-          <span class="fss-badge fss-badge--muted">全局内置</span>
-          <span>全局黑名单 (black_list)</span>
-          <span class="fss-syspre-arrow">→</span>
-          <span class="fss-badge fss-badge--proxy">主节点</span>
+
+        <!-- Track 2: Kernel Curves + Inline QUIC Filter -->
+        <div ref="kSvgRef" class="fss-flow-svg-col">
+          <svg class="fss-flow-svg" :viewBox="`0 0 ${kSvgSize.w} ${kSvgSize.h}`" preserveAspectRatio="none">
+            <g v-for="ln in kLines" :key="ln.id">
+              <path
+                v-if="isKernelRuleHit({ id: ln.ruleId, targetKey: ln.targetKey })"
+                :d="ln.d"
+                fill="none"
+                :stroke="ln.stroke"
+                stroke-width="5.2"
+                stroke-opacity="0.22"
+                stroke-linecap="round"
+              />
+              <path
+                :d="ln.d"
+                fill="none"
+                :stroke="ln.stroke"
+                :stroke-width="isKernelRuleHit({ id: ln.ruleId, targetKey: ln.targetKey }) ? 2.3 : 1.65"
+                :stroke-opacity="anyKernelFocus ? (isKernelRuleHit({ id: ln.ruleId, targetKey: ln.targetKey }) ? 0.98 : 0.14) : 0.7"
+                stroke-linecap="round"
+                class="fss-flow-path"
+                :class="{
+                  'is-direct': ln.kind === 'kdirect',
+                }"
+              />
+            </g>
+
+            <g v-if="quicEnabled && kQuicGeom">
+              <path
+                v-if="isQuicOutHighlighted"
+                :d="kQuicGeom.outPath"
+                fill="none"
+                stroke="#38bdf8"
+                stroke-width="5.2"
+                stroke-opacity="0.22"
+                stroke-linecap="round"
+              />
+              <path
+                :d="kQuicGeom.outPath"
+                fill="none"
+                stroke="#38bdf8"
+                :stroke-width="isQuicOutHighlighted ? 2.3 : 1.75"
+                :stroke-opacity="isQuicOutDimmed ? 0.16 : 0.88"
+                stroke-linecap="round"
+                class="fss-flow-path"
+              />
+
+              <template v-if="kQuicGeom.blockPath">
+                <path
+                  v-if="isQuicBlockHighlighted"
+                  :d="kQuicGeom.blockPath"
+                  fill="none"
+                  stroke="#fb7185"
+                  stroke-width="5.2"
+                  stroke-opacity="0.24"
+                  stroke-linecap="round"
+                />
+                <path
+                  :d="kQuicGeom.blockPath"
+                  fill="none"
+                  stroke="#fb7185"
+                  :stroke-width="isQuicBlockHighlighted ? 2.3 : 1.7"
+                  :stroke-opacity="isQuicBlockDimmed ? 0.16 : 0.84"
+                  stroke-linecap="round"
+                  class="fss-flow-path is-block"
+                />
+              </template>
+            </g>
+          </svg>
+
+          <!-- Equal-height Solid QUIC Filter Node -->
+          <div
+            v-if="quicEnabled && kQuicGeom"
+            class="fss-quic-node"
+            :class="{
+              'is-highlighted': isQuicFilterHighlighted,
+              'is-dimmed': isQuicFilterDimmed,
+            }"
+            :style="{
+              left: `${kQuicGeom.leftX}px`,
+              top: `${kQuicGeom.cy}px`,
+              width: `${kQuicGeom.boxW}px`,
+              height: `${kQuicGeom.boxH}px`,
+            }"
+            @mouseenter="hoverQuicFilter = true"
+            @mouseleave="hoverQuicFilter = false"
+          >
+            <span class="fss-quic-anchor fss-quic-anchor--l" />
+            <span v-if="kQuicGeom.blockPath" class="fss-quic-anchor fss-quic-anchor--t" />
+            <div class="fss-quic-node-top">
+              <span class="fss-quic-ico">🛡️</span>
+              <span>QUIC过滤</span>
+            </div>
+            <div class="fss-quic-node-sub">拦截 UDP443</div>
+            <span class="fss-quic-anchor fss-quic-anchor--r" />
+            <div class="fss-quic-tip" role="tooltip">
+              <strong>UDP 443 (QUIC) 过滤</strong> 先在 mangle 表绕过 TPROXY，再由 filter 表拒绝待代理目标的 UDP 443 流量。应用可能回退到 TCP，直连目标不受影响。
+            </div>
+          </div>
+        </div>
+
+        <!-- Track 3: Fixed Kernel Destinations -->
+        <div class="fss-flow-col fss-flow-col--outbounds">
+          <div class="fss-col-head">
+            <span>内核行为</span>
+            <span class="fss-col-sub">固定位置</span>
+          </div>
+
+          <div class="fss-out-list fss-out-list--kernel">
+            <div
+              v-for="kt in kernelTargets"
+              :key="kt.key"
+              :ref="(el) => setKTargetRef(kt.key, el)"
+              class="fss-out-card fss-out-card--fixed"
+              :class="{
+                'is-kblock': kt.kind === 'kblock',
+                'is-xray-in': hasXray && kt.kind === 'proxy_core',
+                'is-highlighted': isKernelTargetHighlighted(kt.key),
+                'is-dimmed': isKernelTargetDimmed(kt.key),
+              }"
+              :style="{ '--ob-stroke': kt.stroke, '--ob-soft': kt.soft, '--ob-border': kt.border }"
+              @mouseenter="hoverKernelTargetKey = kt.key"
+              @mouseleave="hoverKernelTargetKey = ''"
+            >
+              <span class="fss-anchor fss-anchor--left" :style="{ background: kt.stroke }" />
+              <div class="fss-out-head">
+                <span class="fss-out-dot" :style="{ background: kt.stroke }" />
+                <span class="fss-out-name" :title="kt.label">{{ kt.label }}</span>
+                <span v-if="kt.tag" class="fss-ktag fss-mono" :title="kt.tag">{{ kt.tag }}</span>
+                <span class="fss-pin-lock" title="固定行为卡片，不可移动">
+                  <svg viewBox="0 0 14 14" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2.5" y="6.2" width="9" height="6" rx="1.4" />
+                    <path d="M4.5 6.2V4.5a2.5 2.5 0 0 1 5 0v1.7" />
+                  </svg>
+                </span>
+              </div>
+              <div v-if="kt.sub" class="fss-out-sub" :title="kt.sub">{{ kt.sub }}</div>
+              <div class="fss-out-desc" :title="kt.desc">{{ kt.desc }}</div>
+              <div
+                v-if="kt.kind === 'proxy_core' && quicEnabled && !kQuicGeom"
+                class="fss-quic-shield-mini"
+              >🛡️ 拦截 UDP 443 (QUIC)</div>
+              <span
+                v-if="hasXray && kt.kind === 'proxy_core'"
+                class="fss-anchor-bottom"
+                :style="{ background: kt.stroke }"
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- Three-column Flow Board (preserved on both desktop & narrow mobile!) -->
-    <div class="fss-flow-grid">
-      <!-- Column 1: Narrower Left Rule Cards (non-bold smaller title, draggable, pausable) -->
-      <div class="fss-flow-col fss-flow-col--rules">
-        <div class="fss-col-head">
-          <span>匹配规则（自上而下）</span>
-          <span class="fss-col-sub">可拖拽调序 / 暂停</span>
-        </div>
+    <!-- ================================================================ -->
+    <!-- INTER-ZONE BRIDGE                                                -->
+    <!-- ================================================================ -->
+    <div v-if="hasKernel && hasXray" ref="bridgeRef" class="fss-zone-bridge" :class="{ 'is-compact': !showKernelZone }">
+      <svg
+        class="fss-bridge-svg"
+        :viewBox="`0 0 ${bridgeSize.w} ${bridgeSize.h}`"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <path
+          v-if="bridgeGeom.path && isBridgeHighlighted"
+          :d="bridgeGeom.path"
+          fill="none"
+          :stroke="bridgeHighlightStroke"
+          stroke-width="5.5"
+          stroke-opacity="0.22"
+          stroke-linecap="round"
+        />
+        <path
+          v-if="bridgeGeom.path"
+          :d="bridgeGeom.path"
+          fill="none"
+          :stroke="isBridgeHighlighted ? bridgeHighlightStroke : '#38bdf8'"
+          :stroke-width="isBridgeHighlighted ? 2.3 : 1.75"
+          :stroke-opacity="isBridgeHighlighted ? 0.98 : 0.78"
+          stroke-linecap="round"
+          class="fss-flow-path"
+        />
+      </svg>
+      <div class="fss-bridge-pill" :class="{ 'is-active': isBridgeHighlighted }">
+        <span>⚡ 导入 Xray 核心 · 域名 / 协议嗅探</span>
+        <span class="fss-bridge-stack fss-mono">{{ ipStackLabel }}</span>
+      </div>
+    </div>
 
+    <!-- ================================================================ -->
+    <!-- 02 LOWER ZONE: XRAY OUTBOUND SELECTION                           -->
+    <!-- ================================================================ -->
+    <div v-if="hasXray" class="fss-zone fss-zone--xray">
+      <div class="fss-zone-head">
+        <div class="fss-zone-title">
+          <span class="fss-zone-dot is-xray" />
+          <span v-if="hasKernel" class="fss-zone-step fss-mono">02</span>
+          <span>Xray 选出口</span>
+          <span class="fss-zone-meta">{{ hasKernel ? '按左侧顺序匹配' : '仅处理选择跟随剩余主机的设备流量' }} · 右侧流量为节点总计</span>
+        </div>
+        <div class="fss-zone-actions">
+          <div class="fss-view-switch" role="group" aria-label="视图模式">
+            <button
+              type="button"
+              class="fss-vsw-btn"
+              :class="{ active: compactViewMode === 'flow' }"
+              @click="compactViewMode = 'flow'"
+            >流向</button>
+            <button
+              type="button"
+              class="fss-vsw-btn"
+              :class="{ active: compactViewMode === 'list' }"
+              @click="compactViewMode = 'list'"
+            >列表</button>
+          </div>
+          <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="emit('add-rule')">
+            + 添加规则
+          </button>
+        </div>
+      </div>
+
+      <div v-if="legacyBlacklist" class="fss-fallthrough-bar">
+        <span class="fss-ft-label">先匹配全局黑名单</span>
+        <span class="fss-ft-chip"><span class="fss-ft-arr">→</span><span class="fss-ft-v">{{ mainNodeLabel }}</span></span>
+        <span class="fss-ft-label">其余目标按下方规则处理</span>
+      </div>
+
+      <!-- Compact List View (for phones / touch-first editing) -->
+      <div v-if="compactViewMode === 'list'" class="fss-list-mode">
         <div
           v-for="(rule, idx) in rules"
           :key="rule.id"
-          :ref="(el) => setRuleRef(rule.id, el)"
-          class="fss-rule-card"
+          class="fss-list-row"
+          v-reorder="{ group: 'rule', index: idx, disabled: rules.length < 2, move: moveRule }"
           :class="{
             'is-paused': rule.enabled === false,
-            'is-highlighted': isRuleHighlighted(rule.id, targetToKey(rule.target)),
-            'is-dimmed': isRuleDimmed(rule.id, targetToKey(rule.target)),
-            'is-dragover': dragOverRuleIdx === idx && dragRuleIdx !== idx,
+            'is-highlighted': activeXrayRuleFocus === rule.id,
           }"
-          draggable="true"
-          @dragstart="onRuleDragStart(idx, $event)"
-          @dragover="onRuleDragOver(idx, $event)"
-          @drop="onRuleDrop(idx, $event)"
-          @dragend="onRuleDragEnd"
-          @mouseenter="hoverRuleId = rule.id"
-          @mouseleave="hoverRuleId = ''"
         >
-          <div class="fss-rule-top">
-            <span class="fss-drag-grip" title="拖动调整优先级">⋮⋮</span>
-            <span class="fss-rule-idx">{{ idx + 1 }}</span>
-            <button
-              type="button"
-              class="fss-rule-name"
-              :title="rule.name || '未命名规则'"
-              @click="emit('edit-rule', rule)"
-            >
-              {{ rule.name || '未命名规则' }}
-            </button>
+          <span v-if="rules.length > 1" class="fss-drag-grip" data-fss-grip title="按住拖动调整规则顺序" aria-hidden="true">⋮⋮</span>
+          <div class="fss-list-main" role="button" tabindex="0" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+            @click="emit('edit-rule', rule)" @keydown.enter.prevent="emit('edit-rule', rule)" @keydown.space.prevent="emit('edit-rule', rule)">
+            <div class="fss-list-top">
+              <span class="fss-rule-idx">{{ idx + 1 }}</span>
+              <span class="fss-list-name">{{ rule.name || '未命名规则' }}</span>
+              <span class="fss-list-arrow">→</span>
+              <span class="fss-list-target">{{ getRuleOutboundLabel(rule) }}</span>
+            </div>
+            <div class="fss-list-chips">
+              <span v-if="rule.enabled === false" class="fss-chip fss-chip--paused">已暂停</span>
+              <span v-for="(c, ci) in describeRuleCondition(rule, presets)" :key="ci" class="fss-chip">{{ c }}</span>
+              <span v-if="isUdpWarning(rule)" class="fss-chip fss-chip--warn">UDP未进</span>
+              <span v-if="isQuicConflictWarning(rule)" class="fss-chip fss-chip--warn">QUIC已被内核拦截</span>
+              <span v-if="isOnDemandProtoWarning(rule)" class="fss-chip fss-chip--warn">按需不独立触发</span>
+            </div>
+          </div>
+          <div class="fss-list-ops">
+            <button type="button" class="fss-mini-btn" :disabled="idx === 0" title="上移" @click="emit('move-rule', { from: idx, to: idx - 1 })">↑</button>
+            <button type="button" class="fss-mini-btn" :disabled="idx === rules.length - 1" title="下移" @click="emit('move-rule', { from: idx, to: idx + 1 })">↓</button>
+            <button type="button" class="fss-mini-btn" :title="rule.enabled === false ? '恢复' : '暂停'" @click="emit('toggle-rule', rule.id)">{{ rule.enabled === false ? '▶' : '⏸' }}</button>
+            <button type="button" class="fss-mini-btn" title="复制规则" @click="emit('duplicate-rule', rule)">⧉</button>
+            <button type="button" class="fss-mini-btn fss-mini-btn--del" title="删除规则" @click="emit('delete-rule', rule.id)">✕</button>
+          </div>
+        </div>
+
+        <div v-if="!rules.length" class="fss-rule-empty-od">
+          {{ emptyRulesText }}
+        </div>
+
+        <div v-if="!isOnDemand" class="fss-list-row fss-list-row--def" role="button" tabindex="0"
+          @keydown.enter.prevent="emit('edit-default')" @keydown.space.prevent="emit('edit-default')" @click="emit('edit-default')">
+          <div class="fss-list-main">
+            <div class="fss-list-top">
+              <span class="fss-rule-idx fss-rule-idx--def">兜</span>
+              <span class="fss-list-name">剩余流量兜底</span>
+              <span class="fss-list-arrow">→</span>
+              <span class="fss-list-target">{{ defaultOutboundLabel }}</span>
+            </div>
+          </div>
+          <span class="fss-rule-def-edit">改出站</span>
+        </div>
+      </div>
+
+      <!-- Visual 4-Track Flow View -->
+      <div v-else class="fss-flow-grid">
+        <!-- Track 0: Xray Cascade -->
+        <div ref="xBusRef" class="fss-bus-col" aria-hidden="true">
+          <svg class="fss-bus-svg" :viewBox="`0 0 ${xBusSize.w} ${xBusSize.h}`" preserveAspectRatio="none">
+            <g v-if="xCascade.entry">
+              <path
+                v-if="anyXrayFocus && focusedXrayActiveMaxPos >= 0"
+                :d="xCascade.entry.d"
+                fill="none"
+                :stroke="bridgeHighlightStroke"
+                stroke-width="4.8"
+                stroke-opacity="0.2"
+                stroke-linecap="round"
+              />
+              <path
+                :d="xCascade.entry.d"
+                fill="none"
+                :stroke="anyXrayFocus && focusedXrayActiveMaxPos >= 0 ? bridgeHighlightStroke : '#38bdf8'"
+                :stroke-width="anyXrayFocus && focusedXrayActiveMaxPos >= 0 ? 2.15 : 1.55"
+                :stroke-opacity="anyXrayFocus && focusedXrayActiveMaxPos < 0 ? 0.2 : 0.82"
+                stroke-linecap="round"
+                class="fss-cascade-path"
+              />
+              <circle
+                :cx="xCascade.entry.inX"
+                :cy="xCascade.entry.inY"
+                r="2.8"
+                :fill="anyXrayFocus && focusedXrayActiveMaxPos >= 0 ? bridgeHighlightStroke : '#38bdf8'"
+                :fill-opacity="anyXrayFocus && focusedXrayActiveMaxPos < 0 ? 0.2 : 0.94"
+              />
+            </g>
+
+            <g v-for="h in xCascade.hops" :key="h.id">
+              <path
+                v-if="anyXrayFocus && h.toIdx <= focusedXrayActiveMaxPos"
+                :d="h.d"
+                fill="none"
+                :stroke="bridgeHighlightStroke"
+                stroke-width="4.4"
+                stroke-opacity="0.2"
+                stroke-linecap="round"
+              />
+              <path
+                :d="h.d"
+                fill="none"
+                :stroke="anyXrayFocus && h.toIdx <= focusedXrayActiveMaxPos ? bridgeHighlightStroke : 'rgba(56, 189, 248, 0.65)'"
+                :stroke-width="anyXrayFocus && h.toIdx <= focusedXrayActiveMaxPos ? 2.1 : 1.45"
+                :stroke-opacity="anyXrayFocus ? (h.toIdx <= focusedXrayActiveMaxPos ? 0.98 : 0.14) : 0.7"
+                stroke-linecap="round"
+                class="fss-cascade-path"
+              />
+              <circle
+                :cx="h.outX"
+                :cy="h.outY"
+                r="2.4"
+                fill="var(--fss-surface-2)"
+                :stroke="anyXrayFocus && h.toIdx <= focusedXrayActiveMaxPos ? bridgeHighlightStroke : '#7dd3fc'"
+                stroke-width="1.4"
+                :stroke-opacity="anyXrayFocus ? (h.toIdx <= focusedXrayActiveMaxPos ? 0.98 : 0.18) : 0.82"
+              />
+              <circle
+                :cx="h.inX"
+                :cy="h.inY"
+                r="2.8"
+                :fill="anyXrayFocus && h.toIdx <= focusedXrayActiveMaxPos ? bridgeHighlightStroke : '#38bdf8'"
+                :fill-opacity="anyXrayFocus ? (h.toIdx <= focusedXrayActiveMaxPos ? 0.98 : 0.18) : 0.92"
+              />
+            </g>
+          </svg>
+        </div>
+
+        <!-- Track 1: Xray Rules -->
+        <div class="fss-flow-col">
+          <div class="fss-col-head">
+            <span>Xray 匹配规则</span>
+            <span class="fss-col-sub">拖拽调优先级</span>
+          </div>
+
+          <div
+            v-for="(rule, idx) in rules"
+            :key="rule.id"
+            :ref="(el) => setXRuleRef(rule.id, el)"
+            class="fss-rule-card"
+            v-reorder="{ group: 'rule', index: idx, disabled: rules.length < 2, move: moveRule }"
+            :class="{
+              'is-paused': rule.enabled === false,
+              'is-highlighted': isXrayRuleHit(rule.id, outboundKey(rule.target)),
+              'is-on-path': isXrayRuleOnPath(rule.id),
+              'is-dimmed': isXrayRuleDimmed(rule.id, outboundKey(rule.target)),
+            }"
+            @mouseenter="hoverXrayRuleId = rule.id"
+            @mouseleave="hoverXrayRuleId = ''"
+          >
+            <div class="fss-rule-main">
+              <div class="fss-rule-top">
+                <span
+                  class="fss-drag-grip"
+                  data-fss-grip
+                  aria-hidden="true"
+                  title="按住拖动，或聚焦规则名后按 Alt + ↑ / ↓ 排序"
+                >⋮⋮</span>
+                <span class="fss-rule-idx">{{ idx + 1 }}</span>
+                <button
+                  type="button"
+                  class="fss-rule-name"
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  :title="`${rule.name || '未命名规则'}（点击编辑，拖动排序）`"
+                  @click="emit('edit-rule', rule)"
+                  @focus="focusedRuleId = $event.target.matches(':focus-visible') ? rule.id : ''"
+                  @blur="focusedRuleId = ''"
+                >
+                  {{ rule.name || '未命名规则' }}
+                </button>
+              </div>
+
+              <div
+                v-if="rule.enabled === false || describeRuleCondition(rule, presets).length || isUdpWarning(rule) || isQuicConflictWarning(rule) || isOnDemandProtoWarning(rule)"
+                class="fss-rule-meta"
+                @click="emit('edit-rule', rule)"
+              >
+                <span v-if="rule.enabled === false" class="fss-chip fss-chip--paused">已暂停 · 已旁路</span>
+                <span
+                  v-for="(chip, cidx) in describeRuleCondition(rule, presets)"
+                  :key="cidx"
+                  class="fss-chip"
+                >{{ chip }}</span>
+                <span v-if="isUdpWarning(rule)" class="fss-chip fss-chip--warn" title="入口闸门未开启 UDP 进入 Xray">UDP未进</span>
+                <span v-if="isQuicConflictWarning(rule)" class="fss-chip fss-chip--warn" title="入口闸门已开启拦截 UDP 443，海外 QUIC 在内核即被拒绝">QUIC已拦</span>
+                <span
+                  v-if="isOnDemandProtoWarning(rule)"
+                  class="fss-chip fss-chip--warn"
+                  title="按需引流仅接收可展开的域名和 IP。纯协议、任意目标、关键词和正则规则无法独立触发引流。"
+                >按需不独立触发</span>
+              </div>
+            </div>
+
             <div class="fss-rule-actions">
+              <button
+                type="button"
+                class="fss-mini-btn"
+                title="复制规则"
+                @click.stop="emit('duplicate-rule', rule)"
+              >
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.4" />
+                  <path d="M10.5 5.5V3.9A1.4 1.4 0 0 0 9.1 2.5H3.9A1.4 1.4 0 0 0 2.5 3.9v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6" />
+                </svg>
+              </button>
               <button
                 type="button"
                 class="fss-mini-btn"
@@ -364,207 +1375,204 @@ watch(
                 :class="{ 'is-paused-btn': rule.enabled === false }"
                 @click.stop="emit('toggle-rule', rule.id)"
               >
-                <svg v-if="rule.enabled === false" viewBox="0 0 12 12" width="10" height="10"><path d="M3 2l7 4-7 4z" fill="currentColor" /></svg>
-                <svg v-else viewBox="0 0 12 12" width="10" height="10"><rect x="2.5" y="2" width="2.4" height="8" rx="0.6" fill="currentColor" /><rect x="7.1" y="2" width="2.4" height="8" rx="0.6" fill="currentColor" /></svg>
+                <svg v-if="rule.enabled === false" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                  <path d="M4.2 3.2l8.6 4.8-8.6 4.8V3.2z" fill="currentColor" />
+                </svg>
+                <svg v-else viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                  <rect x="3.5" y="3" width="3.2" height="10" rx="0.8" fill="currentColor" />
+                  <rect x="9.3" y="3" width="3.2" height="10" rx="0.8" fill="currentColor" />
+                </svg>
               </button>
-              <button
-                type="button"
-                class="fss-mini-btn"
-                title="上移"
-                :disabled="idx === 0"
-                @click.stop="emit('move-rule', { from: idx, to: idx - 1 })"
-              >▲</button>
-              <button
-                type="button"
-                class="fss-mini-btn"
-                title="下移"
-                :disabled="idx === rules.length - 1"
-                @click.stop="emit('move-rule', { from: idx, to: idx + 1 })"
-              >▼</button>
               <button
                 type="button"
                 class="fss-mini-btn fss-mini-btn--del"
                 title="删除规则"
                 @click.stop="emit('delete-rule', rule.id)"
-              >×</button>
+              >
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.8 4.4h10.4" />
+                  <path d="M6.2 4.4V3.1c0-.5.4-.9.9-.9h1.8c.5 0 .9.4.9.9v1.3" />
+                  <path d="M4.2 4.4l.6 8.3c.04.6.54 1.1 1.15 1.1h4.1c.61 0 1.11-.5 1.15-1.1l.6-8.3" />
+                  <path d="M6.7 7v4.2M9.3 7v4.2" />
+                </svg>
+              </button>
             </div>
-          </div>
 
-          <div
-            v-if="rule.enabled === false || describeRuleCondition(rule, presets).length || isUdpWarning(rule)"
-            class="fss-rule-meta"
-            @click="emit('edit-rule', rule)"
-          >
-            <span v-if="rule.enabled === false" class="fss-chip fss-chip--paused">已暂停</span>
             <span
-              v-for="(chip, cidx) in describeRuleCondition(rule, presets)"
-              :key="cidx"
-              class="fss-chip"
-            >{{ chip }}</span>
-            <span v-if="isUdpWarning(rule)" class="fss-chip fss-chip--warn" title="入口闸门未开启 UDP 进入 Xray">UDP未进</span>
+              class="fss-anchor fss-anchor--right"
+              :style="{
+                background: rule.enabled === false ? 'var(--fss-text-3)' : (xrayOutboundByKey.get(outboundKey(rule.target))?.color?.stroke || '#38bdf8')
+              }"
+            />
           </div>
 
-          <span
-            class="fss-anchor fss-anchor--right"
-            :style="{
-              background: rule.enabled === false ? 'var(--fss-text-3)' : (outboundByKey.get(targetToKey(rule.target))?.color?.stroke || '#38bdf8')
+          <div v-if="isOnDemand && !rules.length" class="fss-rule-empty-od">
+            {{ emptyRulesText }}
+          </div>
+
+          <!-- Pinned Catch-all (chnroute / all only) -->
+          <div
+            v-if="!isOnDemand"
+            :ref="(el) => setXRuleRef('__default__', el)"
+            class="fss-rule-card fss-rule-card--default"
+            :class="{
+              'is-highlighted': isXrayRuleHit('__default__', outboundKey(defaultTarget)),
+              'is-dimmed': isXrayRuleDimmed('__default__', outboundKey(defaultTarget)),
             }"
-          />
-        </div>
-
-        <!-- Pinned Catch-all Rule -->
-        <div
-          :ref="(el) => setRuleRef('__default__', el)"
-          class="fss-rule-card fss-rule-card--default"
-          :class="{
-            'is-highlighted': isRuleHighlighted('__default__', targetToKey(defaultTarget)),
-            'is-dimmed': isRuleDimmed('__default__', targetToKey(defaultTarget)),
-          }"
-          @mouseenter="hoverRuleId = '__default__'"
-          @mouseleave="hoverRuleId = ''"
-          @click="emit('edit-default')"
-        >
-          <div class="fss-rule-top">
-            <span class="fss-rule-idx fss-rule-idx--def">兜</span>
-            <span class="fss-rule-name fss-rule-name--default">剩余流量</span>
-            <span class="fss-rule-def-edit">改出站</span>
+            @mouseenter="hoverXrayRuleId = '__default__'"
+            @mouseleave="hoverXrayRuleId = ''"
+            @click="emit('edit-default')"
+          >
+            <div class="fss-rule-top">
+              <span class="fss-rule-idx fss-rule-idx--def">兜</span>
+              <span class="fss-rule-name fss-rule-name--default">剩余流量</span>
+              <span class="fss-rule-def-edit">改出站</span>
+            </div>
+            <span
+              class="fss-anchor fss-anchor--right"
+              :style="{ background: xrayOutboundByKey.get(outboundKey(defaultTarget))?.color?.stroke || '#34d399' }"
+            />
           </div>
-          <span
-            class="fss-anchor fss-anchor--right"
-            :style="{ background: outboundByKey.get(targetToKey(defaultTarget))?.color?.stroke || '#34d399' }"
-          />
-        </div>
-      </div>
-
-      <!-- Column 2: Wider Middle SVG Bezier Flow Canvas -->
-      <div class="fss-flow-svg-col">
-        <svg
-          class="fss-flow-svg"
-          :viewBox="`0 0 ${svgSize.w} ${svgSize.h}`"
-          preserveAspectRatio="none"
-        >
-          <g v-for="ln in lines" :key="ln.id">
-            <!-- Soft glow line when highlighted -->
-            <path
-              v-if="ln.enabled && isRuleHighlighted(ln.ruleId, ln.targetKey)"
-              :d="ln.d"
-              fill="none"
-              :stroke="ln.stroke"
-              stroke-width="6"
-              stroke-opacity="0.24"
-              stroke-linecap="round"
-            />
-            <!-- Main Bezier curve -->
-            <path
-              :d="ln.d"
-              fill="none"
-              :stroke="ln.enabled ? ln.stroke : '#64748b'"
-              :stroke-width="isRuleHighlighted(ln.ruleId, ln.targetKey) ? 2.6 : (ln.isDefault ? 1.8 : 1.75)"
-              :stroke-dasharray="!ln.enabled ? '3 4' : (ln.isDefault ? '5 3' : 'none')"
-              :stroke-opacity="!ln.enabled ? 0.34 : (isRuleDimmed(ln.ruleId, ln.targetKey) ? 0.16 : (isRuleHighlighted(ln.ruleId, ln.targetKey) ? 0.98 : 0.72))"
-              stroke-linecap="round"
-              class="fss-flow-path"
-            />
-            <!-- Target arrow chevron -->
-            <circle
-              :cx="ln.x2"
-              :cy="ln.y2"
-              :r="isRuleHighlighted(ln.ruleId, ln.targetKey) ? 3.2 : 2.3"
-              :fill="ln.enabled ? ln.stroke : '#64748b'"
-              :fill-opacity="!ln.enabled ? 0.35 : (isRuleDimmed(ln.ruleId, ln.targetKey) ? 0.2 : 0.92)"
-            />
-          </g>
-        </svg>
-      </div>
-
-      <!-- Column 3: Wider Right Outbound Cards (Direct -> Block -> Proxy, draggable, cumulative traffic) -->
-      <div class="fss-flow-col fss-flow-col--outbounds">
-        <div class="fss-col-head">
-          <span>出站节点 / 累计流量</span>
-          <span class="fss-col-sub">可拖拽调序</span>
         </div>
 
-        <div
-          v-for="(ob, idx) in outbounds"
-          :key="ob.key"
-          :ref="(el) => setOutboundRef(ob.key, el)"
-          class="fss-out-card"
-          :class="{
-            'is-highlighted': isOutboundHighlighted(ob.key),
-            'is-dimmed': isOutboundDimmed(ob.key),
-            'is-dragover': dragOverOutIdx === idx && dragOutIdx !== idx,
-            'has-err': Boolean(ob.cfgErr),
-          }"
-          :style="{ '--ob-stroke': ob.color.stroke, '--ob-soft': ob.color.soft, '--ob-border': ob.color.border, '--ob-text': ob.color.text }"
-          draggable="true"
-          @dragstart="onOutDragStart(idx, $event)"
-          @dragover="onOutDragOver(idx, $event)"
-          @drop="onOutDrop(idx, $event)"
-          @dragend="onOutDragEnd"
-          @mouseenter="hoverOutboundKey = ob.key"
-          @mouseleave="hoverOutboundKey = ''"
-        >
-          <span class="fss-anchor fss-anchor--left" :style="{ background: ob.color.stroke }" />
+        <!-- Track 2: Xray Bezier Curves -->
+        <div ref="xSvgRef" class="fss-flow-svg-col">
+          <svg class="fss-flow-svg" :viewBox="`0 0 ${xSvgSize.w} ${xSvgSize.h}`" preserveAspectRatio="none">
+            <g v-for="ln in xLines" :key="ln.id">
+              <path
+                v-if="ln.enabled && isXrayRuleHit(ln.ruleId, ln.targetKey)"
+                :d="ln.d"
+                fill="none"
+                :stroke="ln.stroke"
+                stroke-width="5.5"
+                stroke-opacity="0.22"
+                stroke-linecap="round"
+              />
+              <path
+                :d="ln.d"
+                fill="none"
+                :stroke="ln.enabled ? ln.stroke : '#64748b'"
+                :stroke-width="isXrayRuleHit(ln.ruleId, ln.targetKey) ? 2.4 : (ln.enabled ? 1.75 : 1.25)"
+                :stroke-opacity="!ln.enabled ? (isXrayRuleHit(ln.ruleId, ln.targetKey) ? 0.65 : 0.2) : (isXrayRuleDimmed(ln.ruleId, ln.targetKey) ? 0.14 : (isXrayRuleHit(ln.ruleId, ln.targetKey) ? 1 : 0.72))"
+                stroke-linecap="round"
+                class="fss-flow-path"
+                :class="{
+                  'is-direct': ln.enabled && ln.kind === 'direct',
+                  'is-block': ln.enabled && ln.kind === 'block',
+                  'is-paused': !ln.enabled,
+                }"
+              />
+            </g>
+          </svg>
+        </div>
 
-          <div class="fss-out-head">
-            <span class="fss-drag-grip" title="拖动调整出口卡片顺序">⋮⋮</span>
-            <span class="fss-out-dot" :style="{ background: ob.color.stroke }" />
-            <span class="fss-out-name" :title="ob.label">{{ ob.label }}</span>
-            <div class="fss-out-move">
-              <button
-                type="button"
-                class="fss-mini-btn"
-                title="上移出口卡"
-                :disabled="idx === 0"
-                @click.stop="nudgeOutbound(idx, -1)"
-              >▲</button>
-              <button
-                type="button"
-                class="fss-mini-btn"
-                title="下移出口卡"
-                :disabled="idx === outbounds.length - 1"
-                @click.stop="nudgeOutbound(idx, 1)"
-              >▼</button>
+        <!-- Track 3: Xray Outbounds -->
+        <div class="fss-flow-col fss-flow-col--outbounds">
+          <div class="fss-col-head">
+            <span>Xray 出站</span>
+            <span class="fss-col-sub" title="拖动右侧卡片仅用于减少连线交叉，不改变左侧规则匹配顺序">排列出口，不改顺序</span>
+          </div>
+
+          <div class="fss-out-list">
+            <div
+              v-for="(ob, idx) in xrayOutbounds"
+              :key="ob.key"
+              :ref="(el) => setXOutRef(ob.key, el)"
+              class="fss-out-card"
+              v-reorder="{ group: 'outbound', index: idx, disabled: xrayOutbounds.length < 2, move: moveOutbound }"
+              tabindex="0"
+              aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+              :class="{
+                'is-direct': ob.kind === 'direct',
+                'is-block': ob.kind === 'block',
+                'is-paused-only': ob.pausedOnly,
+                'is-highlighted': isXrayOutHighlighted(ob.key),
+                'is-dimmed': isXrayOutDimmed(ob.key),
+                'has-err': Boolean(ob.cfgErr),
+              }"
+              :style="{ '--ob-stroke': ob.color.stroke, '--ob-soft': ob.color.soft, '--ob-border': ob.color.border, '--ob-text': ob.color.text }"
+              title="拖动可调整右侧展示顺序（不改变左侧匹配优先级）"
+              @mouseenter="hoverXrayOutKey = ob.key"
+              @mouseleave="hoverXrayOutKey = ''"
+            >
+              <span class="fss-anchor fss-anchor--left" :style="{ background: ob.color.stroke }" />
+
+              <div class="fss-out-head" data-fss-grip>
+                <span class="fss-out-dot" :style="{ background: ob.color.stroke }" />
+                <span v-if="ob.kind === 'main'" class="fss-out-main-tag" title="动态跟随当前主节点">主</span>
+                <span class="fss-out-name" :title="ob.label">{{ ob.label }}</span>
+                <span v-if="ob.pausedOnly" class="fss-out-paused-tag" title="当前仅被已暂停规则引用">暂停引用</span>
+                <button
+                  v-if="ob.kind === 'node' || ob.kind === 'main'"
+                  type="button"
+                  class="fss-out-ref-btn"
+                  title="查看全屋哪些设备与规则引用了此节点"
+                  @click.stop="emit('query-ref', ob.referenceKey)"
+                >引用</button>
+              </div>
+
+              <div v-if="ob.kind === 'block'" class="fss-out-desc">
+                ⊘ 经 Xray 核心直接阻断并丢弃
+              </div>
+              <div v-else class="fss-out-subrow">
+                <div
+                  class="fss-out-traffic"
+                  :title="ob.kind === 'direct' ? 'Xray freedom 直出累计总计（全屋汇总）' : '该代理出站节点累计总计（全屋汇总，非单设备流量）'"
+                >
+                  <template v-if="ob.sharedStats">
+                    <span class="fss-traffic-muted">同一出口，流量已显示</span>
+                  </template>
+                  <template v-else-if="getOutboundStat(ob).ready">
+                    <span class="fss-traffic-dir fss-mono"><em class="fss-up">↑</em>{{ formatBytes(getOutboundStat(ob).uplink) }}</span>
+                    <span class="fss-traffic-dir fss-mono"><em class="fss-dn">↓</em>{{ formatBytes(getOutboundStat(ob).downlink) }}</span>
+                  </template>
+                  <template v-else-if="getOutboundStat(ob).status === 'disabled'">
+                    <span class="fss-traffic-muted">统计已关闭</span>
+                  </template>
+                  <template v-else-if="['missing','paused','stale'].includes(getOutboundStat(ob).status)">
+                    <span class="fss-traffic-muted">{{ ({missing:'尚无节点样本',paused:'统计已暂停',stale:'统计已过期'})[getOutboundStat(ob).status] }}</span>
+                  </template>
+                  <template v-else-if="ob.kind === 'direct'">
+                    <span class="fss-traffic-muted">经 Xray 核心直出，不走代理</span>
+                  </template>
+                  <template v-else>
+                    <span class="fss-traffic-muted">流量暂不可用</span>
+                  </template>
+                </div>
+                <span
+                  v-if="(ob.kind === 'node' || ob.kind === 'main') && formatLatency(ob.latency).text"
+                  class="fss-out-lat fss-mono"
+                  :class="`is-${formatLatency(ob.latency).level}`"
+                  title="最近测速延迟"
+                >{{ formatLatency(ob.latency).text }}</span>
+              </div>
+
+              <div v-if="ob.cfgErr" class="fss-out-err">
+                <span :title="ob.cfgErr">⚠️ {{ ob.cfgErr }}</span>
+                <button v-if="ob.kind === 'node' && ob.resolvedNodeId" type="button" class="fss-link-btn" @click.stop="emit('open-node-editor', ob.resolvedNodeId)">去修复</button>
+              </div>
+            </div>
+
+            <div v-if="!xrayOutbounds.length" class="fss-out-empty">
+              暂无 Xray 出站 · 添加规则后自动呈现
             </div>
           </div>
-
-          <div class="fss-out-sub">
-            <span class="fss-out-tag">{{ ob.subLabel }}</span>
-            <span class="fss-out-refs">
-              {{ ob.activeRuleIds.length }} 条生效<template v-if="ob.pausedRuleIds.length"> · {{ ob.pausedRuleIds.length }} 暂停</template><template v-if="ob.isDefault"> · 兜底</template>
-            </span>
-          </div>
-
-          <!-- Cumulative Traffic Row -->
-          <div class="fss-out-traffic" :title="ob.kind === 'block' ? '拦截出站不产生外部转发流量' : '该出站自本次启动以来的累计流量'">
-            <template v-if="getOutboundStat(ob).isBlock">
-              <span class="fss-traffic-total fss-mono">已拦截</span>
-              <span class="fss-traffic-split fss-mono">BLACKHOLE</span>
-            </template>
-            <template v-else-if="getOutboundStat(ob).ready">
-              <span class="fss-traffic-total fss-mono">{{ formatBytes(getOutboundStat(ob).total) }}</span>
-              <span class="fss-traffic-split fss-mono">
-                ↑{{ formatBytes(getOutboundStat(ob).uplink) }} · ↓{{ formatBytes(getOutboundStat(ob).downlink) }}
-              </span>
-            </template>
-            <template v-else>
-              <span class="fss-traffic-total fss-mono fss-traffic-na">--</span>
-              <span class="fss-traffic-split">等待 Xray 统计</span>
-            </template>
-          </div>
-
-          <div v-if="ob.cfgErr" class="fss-out-err">
-            <span>⚠️ {{ ob.cfgErr }}</span>
-            <button v-if="ob.kind === 'node'" type="button" class="fss-link-btn" @click.stop="emit('open-node-editor', ob.target.node_id)">去修复</button>
-          </div>
-
-          <div class="fss-out-bar">
-            <div
-              class="fss-out-bar-fill"
-              :style="{ width: `${getOutboundStat(ob).ratio}%`, background: ob.color.stroke }"
-            />
-          </div>
         </div>
+      </div>
+
+      <div class="fss-fallthrough-bar">
+        <span class="fss-ft-label">若以上规则均未匹配</span>
+        <span v-if="!legacyBlacklist" class="fss-ft-chip">
+          <span class="fss-ft-k">全局黑名单</span>
+          <span class="fss-ft-arr">→</span>
+          <span class="fss-ft-v">{{ mainNodeLabel }}</span>
+        </span>
+        <span v-if="!legacyBlacklist" class="fss-ft-sep">·</span>
+        <span class="fss-ft-chip">
+          <span class="fss-ft-k">其余流量</span>
+          <span class="fss-ft-arr">→</span>
+          <span class="fss-ft-v">{{ isOnDemand ? 'Xray直连（隐式兜底）' : defaultOutboundLabel }}</span>
+        </span>
       </div>
     </div>
   </div>
@@ -574,83 +1582,194 @@ watch(
 .fss-flow-wrap {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   container-type: inline-size;
 }
 
-.fss-syspre {
-  border: 1px dashed var(--fss-border);
+.fss-zone {
   border-radius: var(--fss-radius-sm);
-  background: rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--fss-border);
+  padding: 8px 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
-.fss-syspre-toggle {
+.fss-zone--kernel {
+  background: rgba(245, 158, 11, 0.03);
+  border-color: var(--fss-kernel-border);
+}
+
+.fss-zone--xray {
+  background: rgba(56, 189, 248, 0.025);
+  border-color: rgba(56, 189, 248, 0.24);
+}
+
+.fss-zone-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 44px;
+  flex-wrap: wrap;
+}
+
+.fss-zone-title {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  width: 100%;
-  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fss-text);
+  flex-wrap: wrap;
+}
+
+.fss-zone-step {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--fss-text-2);
+  opacity: 0.9;
+}
+
+.fss-zone-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.fss-zone-dot.is-kernel {
+  background: var(--fss-kernel-accent);
+}
+.fss-zone-dot.is-xray {
+  background: var(--fss-proxy);
+}
+
+.fss-zone-meta {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fss-text-3);
+}
+
+.fss-zone-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fss-view-switch {
+  display: none;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  overflow: hidden;
+}
+
+.fss-vsw-btn {
+  border: none;
   background: transparent;
-  border: 0;
+  color: var(--fss-text-3);
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.fss-vsw-btn.active {
+  background: var(--fss-brand-soft);
+  color: var(--fss-brand-text);
+  font-weight: 600;
+}
+
+.fss-zone-toggle {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--fss-border);
+  background: rgba(255, 255, 255, 0.04);
   color: var(--fss-text-2);
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
-  text-align: left;
-  flex-wrap: wrap;
 }
-
-.fss-syspre-caret {
-  display: inline-block;
-  transition: transform 0.16s ease;
-  color: var(--fss-text-3);
-}
-.fss-syspre-caret.open {
-  transform: rotate(90deg);
-}
-
-.fss-syspre-title {
+.fss-zone-toggle:hover {
+  border-color: var(--fss-border-strong);
   color: var(--fss-text);
-  font-weight: 500;
 }
 
-.fss-syspre-hint {
-  margin-left: auto;
-  font-size: 10.5px;
-  color: var(--fss-text-3);
-}
-
-.fss-syspre-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 5px 10px;
-  padding: 4px 10px 8px;
-  border-top: 1px dashed var(--fss-border);
-}
-
-.fss-syspre-item {
+/* Inter-Zone Bridge */
+.fss-zone-bridge {
+  position: relative;
+  height: 40px;
+  width: 100%;
   display: flex;
   align-items: center;
+  justify-content: center;
+}
+.fss-zone-bridge.is-compact {
+  height: 28px;
+}
+.fss-bridge-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.fss-bridge-pill {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: var(--fss-bg);
+  color: var(--fss-proxy-text);
   font-size: 11px;
-  color: var(--fss-text-2);
+  transition: border-color 0.16s ease;
+}
+.fss-bridge-pill.is-active {
+  border-color: var(--fss-proxy);
+}
+.fss-bridge-stack {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--fss-proxy-soft);
+  font-size: 10px;
+  color: var(--fss-text);
 }
 
-.fss-syspre-arrow {
-  color: var(--fss-text-3);
-  margin-left: auto;
-}
-
-/* Three-column visual flow layout:
- * Narrower left rule column, wider middle SVG Bezier area, wider right outbound cards.
- */
+/* 4-Track Grid */
 .fss-flow-grid {
   display: grid;
-  grid-template-columns: minmax(156px, 27%) minmax(108px, 31%) minmax(210px, 42%);
+  grid-template-columns: 44px minmax(146px, 0.94fr) minmax(124px, 1.08fr) minmax(154px, 0.94fr);
   align-items: stretch;
   gap: 0;
-  width: 100%;
+  min-width: 0;
+}
+
+.fss-bus-col {
   position: relative;
+  width: 100%;
+  min-height: 54px;
+  overflow: visible;
+}
+.fss-bus-svg {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+/* All active routes flow, including the entry and fallback paths. */
+.fss-cascade-path {
+  stroke-dasharray: 4 6;
+  transition: stroke-opacity 0.16s ease, stroke-width 0.16s ease;
+  animation: fss-flow 1.35s linear infinite;
+  --dash-travel: -20;
 }
 
 .fss-flow-col {
@@ -659,237 +1778,374 @@ watch(
   gap: 6px;
   min-width: 0;
 }
+.fss-flow-col--kernel {
+  gap: 5px;
+}
+
+.fss-out-list {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  flex: 1;
+}
+.fss-out-list--kernel {
+  justify-content: space-between;
+}
 
 .fss-col-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
   padding: 0 2px 2px;
-  font-size: 10.5px;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--fss-text-3);
 }
-
 .fss-col-sub {
+  font-weight: 400;
   font-size: 10px;
-  opacity: 0.85;
 }
 
-/* Left Rule Card: compact, smaller non-bold rule name */
+/* Rule Cards */
 .fss-rule-card {
   position: relative;
+  z-index: 2;
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 5px 7px 5px 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  min-height: 44px;
+  padding: 6px 8px 6px 8px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border);
   background: var(--fss-surface-2);
-  transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
-  cursor: grab;
-  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+  user-select: none;
 }
-
-.fss-rule-card:hover,
-.fss-rule-card.is-highlighted {
+.fss-rule-card:hover {
   border-color: var(--fss-border-strong);
   background: var(--fss-surface-hover);
 }
-
-.fss-rule-card.is-paused {
-  opacity: 0.56;
-  border-style: dashed;
-  background: rgba(0, 0, 0, 0.18);
+.fss-rule-card--kernel {
+  min-height: 32px;
+  padding: 4px 10px 4px 8px;
+  cursor: help;
+  background: rgba(255, 255, 255, 0.025);
+  border-color: var(--fss-kernel-border);
+}
+.fss-rule-card--kernel:hover {
+  z-index: 25;
+  border-color: var(--fss-kernel-accent);
+  background: rgba(245, 158, 11, 0.06);
 }
 
+.fss-rule-hover-tip {
+  position: absolute;
+  left: 4px;
+  bottom: calc(100% + 6px);
+  z-index: 60;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 200px;
+  max-width: 280px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--fss-border-strong);
+  background: var(--fss-bg);
+  color: var(--fss-text-2);
+  font-size: 11px;
+  line-height: 1.45;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translateY(3px);
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.fss-rule-card--kernel:hover .fss-rule-hover-tip {
+  opacity: 1;
+  transform: translateY(0);
+}
+.fss-hover-tip-chip {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--fss-kernel-soft);
+  border: 1px solid var(--fss-kernel-border);
+  color: var(--fss-warn-text);
+  font-size: 10px;
+}
+
+.fss-rule-card--kernel.is-gate-rule {
+  border-style: dashed;
+}
+.fss-rule-card--kernel.is-rest-rule {
+  border-style: dashed;
+  border-color: rgba(56, 189, 248, 0.34);
+}
+.fss-rule-card.is-on-path {
+  border-color: rgba(56, 189, 248, 0.42);
+  opacity: 0.9;
+}
+.fss-rule-card--kernel.is-on-path {
+  border-color: rgba(245, 158, 11, 0.5);
+  opacity: 0.9;
+}
+.fss-rule-card.is-highlighted {
+  border-color: var(--fss-proxy);
+  background: var(--fss-surface-hover);
+}
+.fss-rule-card--kernel.is-highlighted {
+  border-color: var(--fss-kernel-accent);
+}
 .fss-rule-card.is-dimmed {
   opacity: 0.34;
 }
-
-.fss-rule-card.is-dragover {
-  border-color: var(--fss-accent);
-  box-shadow: 0 -2px 0 0 var(--fss-accent);
+.fss-rule-card[data-fss-sort] {
+  cursor: grab;
+  user-select: none;
 }
-
+.fss-rule-card.is-paused {
+  opacity: 0.52;
+  border-style: dashed;
+}
 .fss-rule-card--default {
   border-style: dashed;
-  border-color: rgba(148, 184, 206, 0.34);
+  border-color: var(--fss-direct-border);
+  background: rgba(52, 211, 153, 0.05);
   cursor: pointer;
 }
+.fss-rule-card--default:hover {
+  background: rgba(52, 211, 153, 0.1);
+}
 
+.fss-rule-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 .fss-rule-top {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
-
 .fss-drag-grip {
-  flex: none;
-  font-size: 10px;
-  line-height: 1;
   color: var(--fss-text-3);
-  cursor: grab;
-  user-select: none;
+  font-size: 11px;
   letter-spacing: -1px;
-}
-
-.fss-rule-idx {
   flex: none;
+  opacity: 0.82;
+  cursor: grab;
+  padding: 2px 1px;
+}
+.fss-drag-grip:active {
+  cursor: grabbing;
+}
+.fss-rule-idx {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 3px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--fss-text-3);
-  font-size: 9.5px;
-  font-family: var(--fss-mono);
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fss-text-2);
+  font-size: 10px;
+  font-weight: 600;
+  flex: none;
 }
-
+.fss-rule-idx--kern {
+  background: var(--fss-kernel-soft);
+  color: var(--fss-warn-text);
+}
 .fss-rule-idx--def {
   background: var(--fss-direct-soft);
-  color: var(--fss-direct);
+  color: var(--fss-direct-text);
 }
-
-/* Explicitly smaller, non-bold rule title per user A1 */
 .fss-rule-name {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
+  border: none;
   background: transparent;
+  padding: 0;
   color: var(--fss-text);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 400;
   text-align: left;
+  cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: pointer;
+  flex: 1;
+  min-width: 0;
 }
-
+.fss-rule-name:hover {
+  color: var(--fss-brand-text);
+}
+.fss-rule-name--sys,
 .fss-rule-name--default {
-  color: var(--fss-text-2);
+  cursor: default;
+  flex: 0 1 auto;
+}
+.fss-rule-name--sys:hover,
+.fss-rule-name--default:hover {
+  color: var(--fss-text);
 }
 
-.fss-rule-def-edit {
-  flex: none;
-  font-size: 10px;
-  color: var(--fss-accent-text);
-  opacity: 0.85;
-}
-
-.fss-rule-actions {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-}
-
-.fss-mini-btn {
+.fss-hint-q {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 16px;
   height: 16px;
+  flex: none;
   padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--fss-text-3);
-  font-size: 8.5px;
+  border-radius: 50%;
+  border: 1px solid var(--fss-border-strong);
+  background: var(--fss-proxy-soft);
+  color: var(--fss-proxy-text);
+  font-size: 10px;
+  font-weight: 600;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
 }
-
-.fss-mini-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--fss-text);
+.fss-hint-q:hover,
+.fss-hint-q.active {
+  background: var(--fss-proxy);
+  color: #081822;
 }
-
-.fss-mini-btn:disabled {
-  opacity: 0.22;
-  cursor: not-allowed;
+.fss-black-hint-box {
+  margin-top: 3px;
+  padding: 5px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--fss-border-strong);
+  background: var(--fss-bg);
+  color: var(--fss-text-2);
+  font-size: 11px;
+  line-height: 1.48;
 }
-
-.fss-mini-btn.is-paused-btn {
-  color: var(--fss-warn);
-  background: var(--fss-warn-soft);
-}
-
-.fss-mini-btn--del:hover:not(:disabled) {
-  color: var(--fss-block);
-  background: var(--fss-block-soft);
+.fss-rule-def-edit {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--fss-brand-text);
+  flex: none;
 }
 
 .fss-rule-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 3px;
-  padding-left: 19px;
+  flex-wrap: wrap;
+  padding-left: 22px;
   cursor: pointer;
 }
-
 .fss-chip {
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--fss-text-2);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+}
+.fss-chip--paused {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--fss-text-3);
+}
+.fss-chip--warn {
+  background: var(--fss-warn-soft);
+  border-color: var(--fss-warn-border);
+  color: var(--fss-warn-text);
+}
+
+.fss-rule-actions {
   display: inline-flex;
   align-items: center;
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: 9.5px;
-  line-height: 1.45;
-  background: rgba(255, 255, 255, 0.06);
+  gap: 2px;
+  flex: none;
+  align-self: center;
+}
+.fss-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
   color: var(--fss-text-3);
-  font-family: var(--fss-mono);
+  cursor: pointer;
 }
-
-.fss-chip--paused {
-  background: var(--fss-warn-soft);
-  color: var(--fss-warn);
-  font-family: var(--fss-font);
+.fss-mini-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fss-text);
 }
-
-.fss-chip--warn {
+.fss-mini-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+.fss-mini-btn.is-paused-btn {
+  color: var(--fss-direct);
+}
+.fss-mini-btn--del:hover {
   background: var(--fss-block-soft);
-  color: var(--fss-block);
-  font-family: var(--fss-font);
+  color: var(--fss-block-text);
+}
+
+.fss-rule-empty-od {
+  padding: 10px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px dashed var(--fss-border);
+  background: rgba(255, 255, 255, 0.018);
+  color: var(--fss-text-3);
+  font-size: 11.5px;
+  text-align: center;
+  line-height: 1.45;
 }
 
 /* Anchors */
 .fss-anchor {
   position: absolute;
   top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.fss-anchor--right {
+  right: -3.5px;
+}
+.fss-anchor--left {
+  left: -3.5px;
+}
+.fss-anchor-bottom {
+  position: absolute;
+  left: 50%;
+  bottom: -3.5px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  transform: translateY(-50%);
-  box-shadow: 0 0 0 2px var(--fss-surface);
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
-.fss-anchor--right {
-  right: -4px;
-}
-
-.fss-anchor--left {
-  left: -4px;
-}
-
-/* Middle SVG Bezier Flow Canvas */
+/* Middle SVG Flow Canvas */
 .fss-flow-svg-col {
   position: relative;
-  min-height: 80px;
+  min-height: 60px;
   width: 100%;
   overflow: visible;
 }
-
 .fss-flow-svg {
   position: absolute;
   inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
   overflow: visible;
@@ -897,38 +2153,71 @@ watch(
 }
 
 .fss-flow-path {
+  stroke-dasharray: 6 5;
   transition: stroke-opacity 0.16s ease, stroke-width 0.16s ease;
 }
+.fss-flow-path.is-block {
+  --dash-travel: -20;
+  stroke-dasharray: 4 6;
+}
+.fss-flow-path.is-paused {
+  stroke-dasharray: 3 4;
+}
+.fss-flow-path:not(.is-paused) {
+  animation: fss-flow 1.45s linear infinite;
+}
+.fss-flow-path.is-direct {
+  animation-duration: 1.7s;
+}
 
-/* Right Outbound Cards: wider, draggable, cumulative traffic */
+@keyframes fss-flow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: var(--dash-travel, -22); }
+}
+
+/* Right Outbound Cards */
 .fss-out-card {
   position: relative;
+  z-index: 2;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 4px;
-  padding: 7px 10px 8px 11px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--ob-border, var(--fss-border));
-  background: linear-gradient(135deg, var(--ob-soft, rgba(56, 189, 248, 0.08)), var(--fss-surface-2) 68%);
-  transition: border-color 0.15s ease, transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+  min-height: 46px;
+  padding: 6px 8px 6px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--ob-border, rgba(74, 108, 138, 0.28));
+  background: linear-gradient(180deg, var(--ob-soft, rgba(56, 189, 248, 0.08)), var(--fss-surface-2) 74%);
+  transition: border-color 0.16s ease, opacity 0.15s ease;
   cursor: grab;
-  overflow: hidden;
+  user-select: none;
+  overflow: visible;
   min-width: 0;
 }
-
+.fss-out-card:focus-visible { outline: 2px solid var(--fss-brand); }
+.fss-out-card:active {
+  cursor: grabbing;
+}
+.fss-out-card--fixed,
+.fss-out-card--fixed:active {
+  cursor: default;
+}
+.fss-out-card.is-paused-only {
+  opacity: 0.56;
+  border-style: dashed;
+}
 .fss-out-card:hover,
 .fss-out-card.is-highlighted {
-  border-color: var(--ob-stroke, var(--fss-accent));
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.24);
+  border-color: var(--ob-stroke, var(--fss-proxy));
 }
-
+.fss-out-card.is-highlighted .fss-anchor--left {
+  transform: translateY(-50%) scale(1.2);
+}
 .fss-out-card.is-dimmed {
-  opacity: 0.34;
+  opacity: 0.32;
 }
-
-.fss-out-card.is-dragover {
-  border-color: var(--fss-accent);
-  box-shadow: 0 -2px 0 0 var(--fss-accent);
+.fss-out-card.has-err {
+  border-color: var(--fss-block);
 }
 
 .fss-out-head {
@@ -937,151 +2226,467 @@ watch(
   gap: 5px;
   min-width: 0;
 }
-
 .fss-out-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
+  flex: none;
 }
-
-.fss-out-name {
-  flex: 1;
+.fss-out-main-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  height: 15px;
+  border-radius: 3px;
+  border: 1px solid var(--ob-border);
+  background: var(--ob-soft);
+  color: var(--ob-text, var(--fss-proxy-text));
+  font-size: 10px;
+  flex: none;
+}
+.fss-out-paused-tag {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--fss-text-3);
+  font-size: 9.5px;
+}
+.fss-out-ref-btn {
+  opacity: 0;
+  margin-left: auto;
+  flex: none;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+  color: var(--fss-text-2);
+  border-radius: 4px;
+  padding: 0 5px;
+  height: 16px;
+  font-size: 9.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 0.14s ease;
+}
+.fss-out-card:hover .fss-out-ref-btn,
+.fss-out-ref-btn:focus-visible {
+  opacity: 1;
+}
+.fss-ktag {
+  margin-left: auto;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--fss-text-3);
+  font-size: 10px;
+  white-space: nowrap;
   min-width: 0;
+  max-width: 54%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fss-pin-lock {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  color: var(--fss-text-3);
+  opacity: 0.65;
+  flex: none;
+}
+.fss-ktag + .fss-pin-lock {
+  margin-left: 2px;
+}
+.fss-out-name {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--fss-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.fss-out-sub {
+  color: var(--fss-text-2);
+  font-size: 11px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fss-out-desc {
+  font-size: 10.5px;
+  color: var(--fss-text-3);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fss-quic-shield-mini {
+  margin-top: 2px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(251, 146, 60, 0.45);
+  background: rgba(251, 146, 60, 0.1);
+  color: #fdba74;
+  font-size: 10px;
 }
 
-.fss-out-move {
-  flex: none;
+/* Inline Equal-Height QUIC Filter Node */
+.fss-quic-node {
+  position: absolute;
+  transform: translateY(-50%);
+  z-index: 12;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 146, 60, 0.54);
+  background: linear-gradient(180deg, rgba(251, 146, 60, 0.14), var(--fss-surface-2) 76%);
+  text-align: center;
+  cursor: help;
+  transition: border-color 0.16s ease, opacity 0.16s ease;
+}
+.fss-quic-node:hover,
+.fss-quic-node.is-highlighted {
+  z-index: 30;
+  border-color: #fb923c;
+}
+.fss-quic-node.is-dimmed {
+  opacity: 0.28;
+}
+.fss-quic-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #fdba74;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.fss-quic-node-sub {
+  font-size: 9.5px;
+  color: var(--fss-text-3);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.fss-quic-anchor {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  pointer-events: none;
+}
+.fss-quic-anchor--l {
+  left: -3.5px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.fss-quic-anchor--r {
+  right: -3.5px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.fss-quic-anchor--t {
+  left: 50%;
+  top: -3.5px;
+  transform: translateX(-50%);
+  background: #fb7185;
+}
+.fss-quic-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%) translateY(3px);
+  width: 248px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(251, 146, 60, 0.55);
+  background: var(--fss-bg);
+  color: var(--fss-text-2);
+  font-size: 11px;
+  line-height: 1.48;
+  text-align: left;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.fss-quic-tip strong {
+  color: #fdba74;
+}
+.fss-quic-node:hover .fss-quic-tip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.fss-out-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.fss-out-traffic {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--fss-text-2);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fss-traffic-dir {
   display: inline-flex;
   align-items: center;
   gap: 1px;
-}
-
-.fss-out-sub {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 10.5px;
-  color: var(--fss-text-3);
-}
-
-.fss-out-tag {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ob-text, var(--fss-text-2));
-}
-
-.fss-out-refs {
-  flex: none;
-  white-space: nowrap;
-}
-
-.fss-out-traffic {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 3px 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.22);
-  font-variant-numeric: tabular-nums;
-}
-
-.fss-traffic-total {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--fss-text);
-  white-space: nowrap;
-}
-
-.fss-traffic-na {
-  color: var(--fss-text-3);
-}
-
-.fss-traffic-split {
   font-size: 10px;
+}
+.fss-traffic-dir em {
+  font-style: normal;
+  font-weight: 600;
+}
+.fss-up { color: #38bdf8; }
+.fss-dn { color: #34d399; }
+.fss-traffic-muted {
   color: var(--fss-text-3);
+  font-size: 10px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.fss-out-lat {
+  flex: none;
+  padding: 0 5px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 999px;
+  font-size: 10px;
+  border: 1px solid transparent;
   white-space: nowrap;
 }
+.fss-out-lat.is-fast { color: #34d399; background: rgba(52, 211, 153, 0.12); border-color: rgba(52, 211, 153, 0.28); }
+.fss-out-lat.is-good { color: #38bdf8; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.28); }
+.fss-out-lat.is-mid { color: #fbbf24; background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.28); }
+.fss-out-lat.is-bad { color: #fb7185; background: rgba(251, 113, 133, 0.12); border-color: rgba(251, 113, 133, 0.28); }
+.fss-out-lat.is-na { color: var(--fss-text-3); background: rgba(255, 255, 255, 0.05); border-color: var(--fss-border); }
 
 .fss-out-err {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
   font-size: 10.5px;
-  color: var(--fss-block);
+  color: var(--fss-block-text);
 }
-
 .fss-link-btn {
-  border: 0;
+  border: none;
   background: transparent;
-  color: var(--fss-accent-text);
+  color: var(--fss-brand-text);
   font-size: 10.5px;
-  cursor: pointer;
   text-decoration: underline;
+  cursor: pointer;
   padding: 0;
+  flex: none;
 }
 
-.fss-out-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2.5px;
-  background: rgba(255, 255, 255, 0.05);
+.fss-out-empty {
+  padding: 14px 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--fss-border);
+  color: var(--fss-text-3);
+  font-size: 11.5px;
+  text-align: center;
+  line-height: 1.45;
 }
 
-.fss-out-bar-fill {
-  height: 100%;
-  transition: width 0.3s ease;
-  opacity: 0.78;
+/* Explicit 2-step post-rule fallthrough footer */
+.fss-fallthrough-bar {
+  margin-top: 2px;
+  padding: 6px 8px 2px 44px;
+  border-top: 1px dashed var(--fss-border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--fss-text-3);
+}
+.fss-ft-label {
+  color: var(--fss-text-3);
+}
+.fss-ft-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fss-ft-k {
+  color: var(--fss-warn-text);
+}
+.fss-ft-arr {
+  color: var(--fss-text-3);
+}
+.fss-ft-v {
+  color: var(--fss-proxy-text);
+}
+.fss-ft-sep {
+  opacity: 0.5;
 }
 
-/* Mobile / narrow screens: KEEP the 3-column visual flow side-by-side! */
-@media (max-width: 560px) {
-  .fss-flow-grid {
-    grid-template-columns: minmax(104px, 30%) minmax(54px, 24%) minmax(136px, 46%);
+/* Touch / Mobile List View */
+.fss-list-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fss-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+}
+.fss-list-row .fss-drag-grip {
+  display: grid;
+  align-self: stretch;
+  place-items: center;
+  min-width: 24px;
+  margin-left: -6px;
+}
+.fss-list-row.is-paused {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.fss-list-row.is-highlighted {
+  border-color: var(--fss-proxy);
+  background: var(--fss-surface-hover);
+}
+.fss-list-row--def {
+  border-style: dashed;
+  border-color: var(--fss-direct-border);
+  cursor: pointer;
+}
+.fss-list-main {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+.fss-list-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.fss-list-name {
+  color: var(--fss-text);
+  font-weight: 500;
+}
+.fss-list-arrow {
+  color: var(--fss-text-3);
+}
+.fss-list-target {
+  color: var(--fss-proxy-text);
+}
+.fss-list-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding-left: 22px;
+}
+.fss-list-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+@container (max-width: 560px) {
+  .fss-zone-head {
+    padding-left: 0;
   }
-  .fss-col-sub { display: none; }
-  .fss-rule-card { padding: 4px 5px; gap: 2px; }
-  .fss-rule-name { font-size: 10.5px; }
-  .fss-rule-idx { display: none; }
-  .fss-mini-btn { width: 14px; height: 14px; font-size: 8px; }
-  .fss-rule-meta { padding-left: 10px; }
-  .fss-out-card { padding: 5px 6px 6px 7px; gap: 3px; }
-  .fss-out-name { font-size: 11px; }
-  .fss-out-sub { font-size: 9.5px; }
-  .fss-out-traffic { flex-direction: column; align-items: flex-start; gap: 1px; padding: 2px 5px; }
-  .fss-traffic-total { font-size: 10.5px; }
-  .fss-traffic-split { font-size: 9px; }
-}
-
-@container (max-width: 520px) {
-  .fss-flow-grid {
-    grid-template-columns: minmax(104px, 30%) minmax(54px, 24%) minmax(136px, 46%);
+  .fss-fallthrough-bar {
+    padding-left: 4px;
   }
-  .fss-col-sub { display: none; }
-  .fss-rule-card { padding: 4px 5px; gap: 2px; }
-  .fss-rule-name { font-size: 10.5px; }
-  .fss-rule-idx { display: none; }
-  .fss-mini-btn { width: 14px; height: 14px; font-size: 8px; }
-  .fss-rule-meta { padding-left: 10px; }
-  .fss-out-card { padding: 5px 6px 6px 7px; gap: 3px; }
-  .fss-out-name { font-size: 11px; }
-  .fss-out-sub { font-size: 9.5px; }
-  .fss-out-traffic { flex-direction: column; align-items: flex-start; gap: 1px; padding: 2px 5px; }
-  .fss-traffic-total { font-size: 10.5px; }
-  .fss-traffic-split { font-size: 9px; }
+  .fss-view-switch {
+    display: inline-flex;
+  }
+  .fss-flow-grid {
+    grid-template-columns: 24px minmax(112px, 1.15fr) minmax(26px, 0.48fr) minmax(108px, 1.04fr);
+  }
+  .fss-rule-card {
+    padding: 5px 6px;
+    min-height: 36px;
+  }
+  .fss-rule-name {
+    font-size: 11.5px;
+  }
+  .fss-rule-actions {
+    gap: 0;
+  }
+  .fss-out-card {
+    padding: 5px 6px;
+    min-height: 40px;
+  }
+  .fss-out-card.is-kblock {
+    display: none;
+  }
+  .fss-out-name {
+    font-size: 11px;
+  }
+  .fss-out-desc {
+    white-space: normal;
+  }
+  .fss-zone--kernel .fss-out-head {
+    flex-wrap: wrap;
+  }
+  .fss-zone--kernel .fss-ktag {
+    order: 1;
+    max-width: 100%;
+    margin-left: 0;
+  }
+  .fss-zone--kernel .fss-out-name,
+  .fss-rule-name--sys {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .fss-out-subrow {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .fss-out-ref-btn {
+    display: none;
+  }
+}
+@container (max-width: 330px) {
+  .fss-zone--kernel .fss-flow-grid {
+    grid-template-columns: 18px minmax(0, 1.1fr) 32px minmax(0, 1fr);
+  }
+  .fss-zone--kernel .fss-pin-lock,
+  .fss-zone--kernel .fss-col-sub {
+    display: none;
+  }
+  .fss-rule-card--kernel, .fss-out-card--fixed {
+    padding: 5px;
+    gap: 3px;
+  }
+  .fss-zone--kernel .fss-rule-hover-tip {
+    min-width: min(200px, 75cqi);
+    flex-wrap: wrap;
+  }
+  .fss-zone--kernel .fss-bridge-stack {
+    white-space: nowrap;
+  }
 }
 </style>

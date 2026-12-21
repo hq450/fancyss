@@ -4,20 +4,30 @@ import {
   NETWORK_OPTIONS,
   PROTOCOL_OPTIONS,
   RULE_PORT_PRESETS,
-  buildXrayRulePreview,
+  buildXrayPhysicalRules,
   createRule,
-  isValidPortExpr,
   keyToTarget,
+  fixedNodeProblem,
+  presetChoices,
+  preservedNodeOption,
+  shuntNodeProblem,
+  validResolution,
+  resolveNodeTarget,
   targetToKey,
+  validateCustomDomainLines,
+  validateCustomIpLines,
+  validatePortExpr,
 } from '../shunt/schema.js';
+import { useModalA11y } from '../shunt/useModalA11y.js';
 
 const props = defineProps({
   open: { type: Boolean, default: false },
+  treeActive: { type: Boolean, default: true },
   mode: { type: String, default: 'rule' }, // 'rule' | 'default'
   rule: { type: Object, default: null },
   defaultTarget: { type: Object, default: null },
   cardTitle: { type: String, default: '' },
-  sourceIp: { type: String, default: '' },
+  inboundTag: { type: String, default: '' },
   nodes: { type: Array, default: () => [] },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
@@ -25,15 +35,22 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'save-rule', 'save-default']);
 
+const modalRef = ref(null);
+useModalA11y(() => props.open, modalRef, () => emit('close'));
+
 const form = ref(createRule());
-const targetKey = ref('direct');
+const targetKey = ref('main');
+const origTarget = ref(null);
 const customDomainsText = ref('');
 const customIpsText = ref('');
 const errorMsg = ref('');
+const showJsonPreview = ref(false);
+const copied = ref(false);
 
+const choices = computed(() => presetChoices(props.presets));
 const groupedPresets = computed(() => {
   const map = new Map();
-  for (const p of props.presets) {
+  for (const p of choices.value) {
     const g = p.group || '其它规则';
     if (!map.has(g)) map.set(g, []);
     map.get(g).push(p);
@@ -41,17 +58,34 @@ const groupedPresets = computed(() => {
   return Array.from(map.entries());
 });
 
+const preservedTargetOption = computed(() =>
+  preservedNodeOption(targetKey.value, origTarget.value, props.nodes)
+);
+
+const missingPresetOption = computed(() => {
+  if (form.value.match_type !== 'preset' || !form.value.preset_id) return null;
+  const exists = props.presets.some((p) => p.id === form.value.preset_id);
+  return exists ? null : form.value.preset_id;
+});
+
 watch(
   () => [props.open, props.rule, props.defaultTarget, props.mode],
   () => {
     if (!props.open) return;
     errorMsg.value = '';
+    showJsonPreview.value = false;
+    copied.value = false;
     if (props.mode === 'default') {
-      targetKey.value = targetToKey(props.defaultTarget || { kind: 'direct' });
+      origTarget.value = JSON.parse(JSON.stringify(props.defaultTarget || { kind: 'main' }));
+      targetKey.value = targetToKey(origTarget.value);
       return;
     }
-    const src = props.rule ? JSON.parse(JSON.stringify(props.rule)) : createRule({ preset_id: props.presets[0]?.id || '', name: props.presets[0]?.name || '' });
+    // New rules start blank (never prefill "AI 服务 → 直连"!)
+    const src = props.rule
+      ? JSON.parse(JSON.stringify(props.rule))
+      : createRule({ name: '', preset_id: '', target: { kind: 'main' } });
     form.value = src;
+    origTarget.value = props.rule ? JSON.parse(JSON.stringify(src.target)) : null;
     targetKey.value = targetToKey(src.target);
     customDomainsText.value = (src.custom_domains || []).join('\n');
     customIpsText.value = (src.custom_ips || []).join('\n');
@@ -59,11 +93,16 @@ watch(
   { immediate: true }
 );
 
+watch([form, targetKey, customDomainsText, customIpsText], () => {
+  errorMsg.value = '';
+  copied.value = false;
+}, { deep: true });
+
 function onPresetChange(presetId) {
   form.value.preset_id = presetId;
-  const found = props.presets.find((p) => p.id === presetId);
-  if (found && (!form.value.name || props.presets.some((p) => p.name === form.value.name))) {
-    form.value.name = found.name;
+  const found = choices.value.find((p) => p.id === presetId);
+  if (found && (!form.value.name || props.presets.some((p) => p.name === form.value.name || p.label === form.value.name))) {
+    form.value.name = found.name || found.label;
   }
 }
 
@@ -78,44 +117,77 @@ function toggleProtocol(val) {
   }
 }
 
-const previewJson = computed(() => {
-  if (props.mode === 'default') {
-    const t = keyToTarget(targetKey.value, props.nodes);
-    const out = { type: 'field' };
-    if (props.sourceIp) out.source = [props.sourceIp];
-    out.network = 'tcp,udp';
-    out.outboundTag = t.kind === 'direct' ? 'direct' : t.kind === 'block' ? 'block' : t.kind === 'main' ? (props.currentNode?.id ? `proxy${props.currentNode.id}` : 'proxy') : `proxy${t.node_id}`;
-    return JSON.stringify(out, null, 2);
-  }
-  const draft = buildDraftRule();
-  return JSON.stringify(buildXrayRulePreview(draft, props.sourceIp, props.currentNode), null, 2);
-});
+const domainValidation = computed(() => validateCustomDomainLines(customDomainsText.value));
+const ipValidation = computed(() => validateCustomIpLines(customIpsText.value));
+const portValidation = computed(() => validatePortExpr(form.value.port, { required: false }));
 
 function buildDraftRule() {
-  const domains = customDomainsText.value
-    .split(/[\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const ips = customIpsText.value
-    .split(/[\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
   return {
     ...form.value,
-    custom_domains: domains,
-    custom_ips: ips,
-    target: keyToTarget(targetKey.value, props.nodes),
+    name: String(form.value.name || '').trim(),
+    custom_domains: domainValidation.value.items,
+    custom_ips: ipValidation.value.items,
+    port: String(form.value.port || '').trim(),
+    target: keyToTarget(targetKey.value, props.nodes, origTarget.value),
   };
+}
+
+const physicalPreviewRules = computed(() => {
+  if (props.mode === 'default') {
+    const t = keyToTarget(targetKey.value, props.nodes, origTarget.value);
+    const resolved = resolveNodeTarget(t, props.nodes, props.currentNode);
+    const out = { type: 'field' };
+    if (props.inboundTag) out.inboundTag = [props.inboundTag];
+    out.network = 'tcp,udp';
+    if (!validResolution(resolved)) return [];
+    out.outboundTag = resolved.outboundTag;
+    return [out];
+  }
+  const draft = buildDraftRule();
+  return buildXrayPhysicalRules(draft, {
+    inboundTag: props.inboundTag,
+    presets: props.presets,
+    nodes: props.nodes,
+    currentNode: props.currentNode,
+  });
+});
+
+const previewJson = computed(() =>
+  JSON.stringify(
+    physicalPreviewRules.value.length === 1 ? physicalPreviewRules.value[0] : physicalPreviewRules.value,
+    null,
+    2
+  )
+);
+
+async function copyPreviewJson() {
+  try {
+    await navigator.clipboard?.writeText(previewJson.value);
+    copied.value = true;
+    setTimeout(() => {
+      copied.value = false;
+    }, 1800);
+  } catch {
+    copied.value = false;
+  }
 }
 
 function submit() {
   errorMsg.value = '';
+  const target = keyToTarget(targetKey.value, props.nodes, origTarget.value);
+  if (props.treeActive !== false && (props.mode === 'default' || form.value.enabled !== false)) {
+    const resolved = resolveNodeTarget(target, props.nodes, props.currentNode);
+    if (!validResolution(resolved)) {
+      errorMsg.value = resolved.reason || resolved.node?.cfgErr || '出站节点已变化，请重新选择';
+      return;
+    }
+  }
   if (props.mode === 'default') {
-    emit('save-default', keyToTarget(targetKey.value, props.nodes));
+    emit('save-default', target);
     return;
   }
   const draft = buildDraftRule();
-  if (!draft.name.trim()) {
+  if (!draft.name) {
     errorMsg.value = '请填写规则名称';
     return;
   }
@@ -123,16 +195,35 @@ function submit() {
     errorMsg.value = '请选择一个规则合集';
     return;
   }
+  if (draft.match_type === 'preset' && draft.enabled && props.treeActive !== false) {
+    const preset = choices.value.find(p => p.id === draft.preset_id);
+    if (preset?.status !== 'exact') {
+      errorMsg.value = preset?.problem || '规则集已删除，请重新选择或暂停此规则。';
+      return;
+    }
+  }
   if (draft.match_type === 'protocol' && !draft.protocol.length) {
     errorMsg.value = '请至少勾选一个嗅探协议';
     return;
   }
-  if (draft.match_type === 'custom' && !draft.custom_domains.length && !draft.custom_ips.length) {
-    errorMsg.value = '请至少填写一条自定义域名或 IP/CIDR';
-    return;
+  if (draft.match_type === 'custom') {
+    if (!domainValidation.value.ok) {
+      const e = domainValidation.value.errors[0];
+      errorMsg.value = `域名第 ${e.line} 行格式有误：${e.reason}`;
+      return;
+    }
+    if (!ipValidation.value.ok) {
+      const e = ipValidation.value.errors[0];
+      errorMsg.value = `IP/CIDR 第 ${e.line} 行格式有误：${e.reason}`;
+      return;
+    }
+    if (!draft.custom_domains.length && !draft.custom_ips.length) {
+      errorMsg.value = '请至少填写一条自定义域名或 IP/CIDR';
+      return;
+    }
   }
-  if (!isValidPortExpr(draft.port)) {
-    errorMsg.value = '目标端口格式不正确（示例：443 或 80,443 或 50000-65535）';
+  if (!portValidation.value.ok) {
+    errorMsg.value = `目标端口错误：${portValidation.value.reason}`;
     return;
   }
   emit('save-rule', draft);
@@ -141,12 +232,19 @@ function submit() {
 
 <template>
   <div v-if="open" class="fss-modal-mask" @click.self="emit('close')">
-    <div class="fss-modal">
+    <div
+      ref="modalRef"
+      class="fss-modal"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="mode === 'default' ? `修改 ${cardTitle} 兜底出站` : (rule ? '编辑分流规则' : '添加分流规则')"
+      tabindex="-1"
+    >
       <div class="fss-modal-head">
         <span>
           {{ mode === 'default' ? `修改【${cardTitle}】兜底出站` : (rule ? `编辑规则 · ${cardTitle}` : `添加分流规则 · ${cardTitle}`) }}
         </span>
-        <button type="button" class="fss-icon-btn" @click="emit('close')">×</button>
+        <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="emit('close')">×</button>
       </div>
 
       <div class="fss-modal-body">
@@ -174,8 +272,13 @@ function submit() {
             <label class="fss-form-label">规则合集</label>
             <select class="fss-select fss-flex-1" :value="form.preset_id" @change="onPresetChange($event.target.value)">
               <option value="">请选择内置或自定义规则合集</option>
+              <option v-if="missingPresetOption" :value="missingPresetOption">
+                ⚠️ 缺失的规则集 ({{ missingPresetOption }})
+              </option>
               <optgroup v-for="[grp, items] in groupedPresets" :key="grp" :label="grp">
-                <option v-for="p in items" :key="p.id" :value="p.id">{{ p.name }} ({{ p.id }})</option>
+                <option v-for="p in items" :key="p.id" :value="p.id" :disabled="Boolean(p.problem)">
+                  {{ p.name }} ({{ p.id }}){{ p.problem ? ' · ' + p.problem : '' }}
+                </option>
               </optgroup>
             </select>
           </div>
@@ -192,12 +295,28 @@ function submit() {
 
           <div v-else-if="form.match_type === 'custom'" class="fss-custom-box">
             <div>
-              <label class="fss-sub-label">域名列表（每行一个，支持 domain:/full:/regexp: 前缀）</label>
-              <textarea v-model="customDomainsText" class="fss-textarea" rows="3" placeholder="example.com&#10;full:api.example.org" />
+              <label class="fss-sub-label">域名列表（严格按行分隔，支持 domain: / full: / keyword: / regexp:，# 开头为注释）</label>
+              <textarea
+                v-model="customDomainsText"
+                class="fss-textarea fss-mono"
+                rows="3"
+                placeholder="example.com&#10;full:api.example.org&#10;regexp:^[a-z]{2,4}\.cdn\.example\.com$"
+              />
+              <div v-if="!domainValidation.ok" class="fss-field-err">
+                第 {{ domainValidation.errors[0].line }} 行：{{ domainValidation.errors[0].reason }}
+              </div>
             </div>
             <div>
-              <label class="fss-sub-label">IP / CIDR 列表（每行一个）</label>
-              <textarea v-model="customIpsText" class="fss-textarea" rows="2" placeholder="1.1.1.1&#10;198.51.100.0/24" />
+              <label class="fss-sub-label">IP / CIDR 列表（每行一个 IPv4 / IPv6 / CIDR / geoip: 标签；与上方域名为“或”关系，将编译为独立物理规则）</label>
+              <textarea
+                v-model="customIpsText"
+                class="fss-textarea fss-mono"
+                rows="2"
+                placeholder="1.1.1.1&#10;198.51.100.0/24&#10;2001:db8::/32"
+              />
+              <div v-if="!ipValidation.ok" class="fss-field-err">
+                第 {{ ipValidation.errors[0].line }} 行：{{ ipValidation.errors[0].reason }}
+              </div>
             </div>
           </div>
 
@@ -219,6 +338,7 @@ function submit() {
             <label class="fss-form-label">目标端口</label>
             <div class="fss-port-box">
               <input v-model="form.port" class="fss-input fss-mono" placeholder="留空表示全部端口，如 443 或 50000-65535" />
+              <div v-if="!portValidation.ok" class="fss-field-err">{{ portValidation.reason }}</div>
               <div class="fss-port-quick">
                 <button
                   v-for="pp in RULE_PORT_PRESETS"
@@ -235,30 +355,52 @@ function submit() {
         <div class="fss-form-row">
           <label class="fss-form-label">{{ mode === 'default' ? '兜底出站' : '目标出站' }}</label>
           <select v-model="targetKey" class="fss-select fss-flex-1">
+            <option v-if="preservedTargetOption" :value="preservedTargetOption.key">
+              {{ preservedTargetOption.label }}
+            </option>
             <optgroup label="基础策略">
-              <option value="direct">🟢 直连 (DIRECT)</option>
-              <option value="block">🔴 屏蔽 (BLOCK)</option>
-              <option value="main">⭐ 当前主节点 ({{ currentNode?.name || '跟随主节点' }})</option>
+              <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">⭐ 当前主节点 ({{ currentNode?.name || '跟随主节点' }})</option>
+              <option value="direct">🟢 Xray直连 (DIRECT)</option>
+              <option value="block">🔴 Xray屏蔽 (REJECT)</option>
             </optgroup>
             <optgroup label="指定代理节点">
               <option
                 v-for="n in nodes"
                 :key="n.id"
-                :value="`node:${n.id}`"
-                :disabled="n.shuntSupported === false"
+                :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
+                :disabled="Boolean(fixedNodeProblem(n))"
               >
-                {{ n.name }} [{{ n.typeName }}]{{ n.cfgErr ? ` ⚠️${n.cfgErr}` : '' }}
+                {{ n.name }} [{{ n.typeName }}]{{ fixedNodeProblem(n) ? ' · ' + fixedNodeProblem(n) : '' }}
               </option>
             </optgroup>
           </select>
         </div>
 
+        <!-- Collapsible Accurate Xray Physical Rule Preview -->
         <div class="fss-json-preview">
-          <div class="fss-json-head">实时 Xray Routing 规则预览</div>
-          <pre class="fss-mono">{{ previewJson }}</pre>
+          <div class="fss-json-head">
+            <button
+              type="button"
+              class="fss-json-toggle"
+              :aria-expanded="showJsonPreview"
+              @click="showJsonPreview = !showJsonPreview"
+            >
+              <span>{{ showJsonPreview ? '▾' : '▸' }}</span>
+              <span>查看实际生成的 {{ physicalPreviewRules.length }} 条 Xray 物理规则（示意）</span>
+            </button>
+            <button
+              v-if="showJsonPreview"
+              type="button"
+              class="fss-btn fss-btn--xs"
+              @click="copyPreviewJson"
+            >
+              {{ copied ? '已复制' : '复制 JSON' }}
+            </button>
+          </div>
+          <pre v-if="showJsonPreview" class="fss-mono">{{ previewJson }}</pre>
         </div>
 
-        <div v-if="errorMsg" class="fss-err-bar">⚠️ {{ errorMsg }}</div>
+        <div v-if="errorMsg" class="fss-err-bar" role="alert">⚠️ {{ errorMsg }}</div>
       </div>
 
       <div class="fss-modal-foot">
@@ -274,7 +416,7 @@ function submit() {
   position: fixed;
   inset: 0;
   z-index: 9999;
-  background: rgba(0, 0, 0, 0.58);
+  background: var(--fss-mask);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -284,17 +426,19 @@ function submit() {
 .fss-modal {
   width: 100%;
   max-width: 560px;
-  max-height: 90vh;
+  max-height: min(90dvh, 740px);
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
   border: 1px solid var(--fss-border-strong);
   background: var(--fss-bg);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.52);
+  box-shadow: var(--fss-shadow);
   overflow: hidden;
+  color: var(--fss-text);
 }
 
 .fss-modal-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -307,11 +451,16 @@ function submit() {
 }
 
 .fss-modal-body {
+  flex: 1;
+  min-height: 0;
   padding: 12px 14px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.fss-modal-body > * {
+  flex-shrink: 0;
 }
 
 .fss-form-row {
@@ -320,14 +469,12 @@ function submit() {
   gap: 10px;
   flex-wrap: wrap;
 }
-
 .fss-form-label {
   width: 68px;
   flex: none;
   font-size: 12px;
   color: var(--fss-text-2);
 }
-
 .fss-flex-1 {
   flex: 1;
   min-width: 160px;
@@ -347,7 +494,6 @@ function submit() {
   gap: 4px;
   flex-wrap: wrap;
 }
-
 .fss-seg-btn {
   height: 26px;
   padding: 0 10px;
@@ -359,11 +505,10 @@ function submit() {
   font-size: 11.5px;
   cursor: pointer;
 }
-
 .fss-seg-btn.active {
-  border-color: var(--fss-accent);
-  background: var(--fss-accent-soft);
-  color: var(--fss-accent-text);
+  border-color: var(--fss-brand);
+  background: var(--fss-brand-soft);
+  color: var(--fss-brand-text);
   font-weight: 600;
 }
 
@@ -372,7 +517,6 @@ function submit() {
   flex-wrap: wrap;
   gap: 6px;
 }
-
 .fss-check-pill {
   display: inline-flex;
   align-items: center;
@@ -391,12 +535,16 @@ function submit() {
   gap: 8px;
   padding-left: 78px;
 }
-
 .fss-sub-label {
   display: block;
   margin-bottom: 4px;
   font-size: 11px;
   color: var(--fss-text-3);
+}
+.fss-field-err {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--fss-block-text);
 }
 
 .fss-port-box {
@@ -406,7 +554,6 @@ function submit() {
   gap: 5px;
   min-width: 200px;
 }
-
 .fss-port-quick {
   display: flex;
   flex-wrap: wrap;
@@ -419,22 +566,37 @@ function submit() {
   background: var(--fss-surface-2);
   overflow: hidden;
 }
-
 .fss-json-head {
-  padding: 4px 9px;
-  font-size: 10.5px;
-  color: var(--fss-text-3);
-  border-bottom: 1px solid var(--fss-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 9px;
   background: rgba(255, 255, 255, 0.03);
 }
-
+.fss-json-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--fss-text-2);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.fss-json-toggle:hover {
+  color: var(--fss-text);
+}
 .fss-json-preview pre {
   margin: 0;
-  padding: 7px 9px;
+  padding: 8px 9px;
+  border-top: 1px solid var(--fss-border);
   font-size: 10.5px;
-  color: var(--fss-accent-text);
+  color: var(--fss-proxy-text);
   overflow-x: auto;
-  max-height: 120px;
+  max-height: 150px;
 }
 
 .fss-err-bar {
@@ -442,16 +604,26 @@ function submit() {
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-block-border);
   background: var(--fss-block-soft);
-  color: var(--fss-block);
+  color: var(--fss-block-text);
   font-size: 11.5px;
 }
 
 .fss-modal-foot {
+  flex-shrink: 0;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   padding: 9px 14px;
   border-top: 1px solid var(--fss-border);
   background: var(--fss-surface);
+}
+
+@media (max-width: 520px) {
+  .fss-form-label {
+    width: 100%;
+  }
+  .fss-custom-box {
+    padding-left: 0;
+  }
 }
 </style>

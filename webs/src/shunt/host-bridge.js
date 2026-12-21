@@ -1,0 +1,185 @@
+// The management page is commonly HTTP, where SubtleCrypto is unavailable.
+// Standard SHA-256 of the UTF-8 request, also checked independently by Zig.
+const K = new Uint32Array([
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+]);
+export function profileDigest(bytes) {
+  const h = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const block = new Uint8Array(Math.ceil((bytes.length + 9) / 64) * 64);
+  block.set(bytes);
+  block[bytes.length] = 128;
+  const v = new DataView(block.buffer);
+  v.setUint32(block.length - 4, bytes.length * 8);
+  const w = new Uint32Array(64);
+  const r = (n,b) => (n >>> b) | (n << (32 - b));
+  for (let off = 0; off < block.length; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = v.getUint32(off + 4 * i);
+    for (let i = 16; i < 64; i++) {
+      const x = w[i-15], y = w[i-2];
+      w[i] = w[i-16] + (r(x,7)^r(x,18)^(x>>>3)) + w[i-7] + (r(y,17)^r(y,19)^(y>>>10));
+    }
+    let [a,b,c,d,e,f,g,z] = h;
+    for (let i = 0; i < 64; i++) {
+      const t = z + (r(e,6)^r(e,11)^r(e,25)) + ((e&f)^(~e&g)) + K[i] + w[i];
+      const u = (r(a,2)^r(a,13)^r(a,22)) + ((a&b)^(a&c)^(b&c));
+      z=g; g=f; f=e; e=(d+t)>>>0; d=c; c=b; b=a; a=(t+u)>>>0;
+    }
+    [a,b,c,d,e,f,g,z].forEach((n,i) => { h[i] += n; });
+  }
+  return Array.from(h, n => n.toString(16).padStart(8,'0')).join('');
+}
+
+const copy = x => JSON.parse(JSON.stringify(x));
+const token = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
+function pageKey() {
+  const name = 'fancyss.shunt.page.v2';
+  try {
+    const existing = sessionStorage.getItem(name);
+    if (/^[a-f0-9]{32}$/.test(existing)) return existing;
+    const secret = token();
+    sessionStorage.setItem(name,secret);
+    return secret;
+  } catch { return token(); }
+}
+
+// Each transaction gets a fresh socket. Only short approval metadata
+// crosses /_api/. The immutable data remains on the private channel.
+export function profileTransport({grant = window.fssAdminProfileGrant, connect, client = pageKey()} = {}) {
+  const open = connect || (() => new WebSocket('ws://' + location.hostname + ':803/'));
+  return function exchange(method, params) {
+    const id = params.requestId || token();
+    if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || /[\r\n]/.test(id)) throw new Error('请求编号无效。');
+    const body = new TextEncoder().encode(JSON.stringify({...params,requestId:id,method}));
+    if (body.length > 1048576) throw new Error('高级分流请求超过 1 MiB。');
+    const digest = profileDigest(body);
+    const count = Math.ceil(body.length / 1536);
+    return new Promise((resolve,reject) => {
+      const socket = open();
+      let state = 'open', nonce, length, hash, offset = 0, chunks = [], finished = false;
+      const timer = setTimeout(() => fail('请求超时，请查询原请求结果。'), 300000);
+      function finish(error,data) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        socket.close();
+        if (error) reject(error); else resolve(data);
+      }
+      function fail(s) { finish(new Error(s || '响应不完整或与本次请求不匹配。')); }
+      socket.onerror = socket.onclose = () => fail('连接已断开，请查询原请求结果。');
+      socket.onopen = () => {
+        socket.send('profile ' + method);
+        socket.send(['BEGIN',id,body.length,count,digest].join(' '));
+      };
+      socket.onmessage = async event => {
+        if (finished) return;
+        try {
+          const line = String(event.data);
+          if (line === 'FSS-DENIED') return fail('登录已失效或请求未通过校验。');
+          const auth = /^PROFILE-AUTH (open|commit) ([0-9a-f]{32})$/.exec(line);
+          if (auth && auth[1] === state && (!nonce || auth[2] === nonce)) {
+            const phase = state;
+            nonce = auth[2]; state = 'authorizing';
+            await grant(nonce,phase,method,id,digest,client);
+            if (finished) return;
+            state = phase === 'open' ? 'ready' : 'accepted';
+            socket.send('confirm ' + phase + ' ' + nonce);
+          } else if (state === 'ready' && line === 'PROFILE-READY ' + nonce) {
+            state = 'commit';
+            for (let i=0;i<count;i++) {
+              const part = body.subarray(i*1536,(i+1)*1536);
+              socket.send('PART ' + i + ' ' + btoa(String.fromCharCode(...part)));
+            }
+            socket.send('END ' + nonce);
+          } else if (state === 'accepted' && line === 'PROFILE-ACCEPTED ' + id) {
+            state = 'header';
+          } else if (state === 'header') {
+            const m = /^PROFILE-RESULT ([\w-]+) ([1-9]\d{0,6}) ([a-f0-9]{64})$/.exec(line);
+            if (!m || m[1]!==id || +m[2]>8388608) return fail();
+            length=+m[2]; hash=m[3]; state='data';
+          } else if (state === 'data' && line === 'PROFILE-END ' + id) {
+            const bytes=Uint8Array.from(atob(chunks.join('')), c => c.charCodeAt(0));
+            if (!length || bytes.length!==length || profileDigest(bytes)!==hash) return fail();
+            const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+            if (data?.requestId!==id || data.method!==method || typeof data.ok!=='boolean') return fail();
+            finish(null,data);
+          } else if (state === 'data') {
+            const m=/^DATA (0|[1-9]\d*) ([A-Za-z0-9+/=]{1,8192})$/.exec(line);
+            if (!m || +m[1]!==chunks.length || m[2].length!==Math.min(8192,4*Math.ceil(length/3)-offset)) return fail();
+            chunks.push(m[2]); offset+=m[2].length;
+          } else fail();
+        } catch (err) { finish(err); }
+      };
+    });
+  };
+}
+
+export function createFssBridge(options={}) {
+  const send = profileTransport(options);
+  let host={}, previewScope;
+  function pageScope() { return options.pageScope?.() ?? ''; }
+  const listeners=new Set();
+  async function commit(method,req) {
+    if(!req?.requestId || !req.planId || !req.candidateDigest) throw new Error('缺少预览凭据。');
+    if (options.pageScope && previewScope!==pageScope()) return {...req,ok:false,conflict:true,status:'conflict',message:'页面设置已变化，请重新预览。'};
+    const res=await send(method,req);
+    if (res.baseRev!==req.baseRev || res.planId!==req.planId || res.candidateDigest!==req.candidateDigest ||
+        (res.ok && (!Number.isSafeInteger(res.savedRev) ||
+        (method==='applyChanges' ? !['applied','noop'].includes(res.status) || res.appliedRev!==res.savedRev || res.savedRev<req.baseRev :
+          res.status!=='saved' || res.savedRev<=req.baseRev)))) throw new Error('未取得对应的操作回执。');
+    return res;
+  }
+  return {
+    bridgeVersion:2,profileSchemaVersion:2,isMock:false,
+    getSkin:()=>options.skin?.() || host.skin || 'ASUSWRT',
+    getMainMode:()=>host.mainMode, getProxyIpv6:()=>host.proxyIpv6,
+    getCurrentNode:()=>copy(host.currentNode||null),getNodes:()=>copy(host.nodes||[]),
+    getCapabilities:()=>copy(host.capabilities||null),getLimits:()=>copy(host.limits||null),
+    getPresets:()=>copy(host.presets||[]),getLanDevices:()=>copy(host.lanDevices||[]),
+    getTrafficStats:()=>copy(host.trafficStats||{}),getSlots:()=>copy(host.slots||{}),
+    getOccupiedPorts:()=>copy(host.occupiedPorts||[]),
+    getCatalogRev:()=>host.catalogRev,getRulesetRev:()=>host.rulesetRev,
+    bindEditor:controller=>options.bindEditor?.(controller),
+    onReady:()=>options.onReady?.(),
+    onUpdate(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
+    openNodeEditor:id=>options.openNodeEditor?.(id),
+    openCustomPresetManager:()=>options.openCustomPresetManager?.(),
+    openLegacyAcl:()=>options.openLegacyAcl?.(),
+    async loadProfiles() {
+      const data=await send('loadProfiles',{});
+      if(data.ok && (data.status!=='ok' || !data.context || !data.profiles || data.schemaVersion!==2 || data.profiles.version!==2 || data.profiles.rev!==data.savedRev || data.appliedProfiles?.rev!==data.appliedRev || !Number.isSafeInteger(data.appliedRev) || data.appliedRev>data.savedRev)) throw new Error('档案响应不完整。');
+      host=data.context||{};
+      for(const fn of listeners) fn();
+      return data;
+    },
+    async planChanges({baseRev,profiles}) {
+      const before=pageScope();
+      const r=await send('planChanges',{baseRev,profiles});
+      if(before!==pageScope())throw new Error('页面设置已变化，请重新预览。');
+      previewScope=before;
+      if(r.ok && (r.baseRev!==baseRev || !r.planId || !r.candidateDigest || !Number.isInteger(r.tier) ||
+        r.tier<0 || r.tier>4 || !Array.isArray(r.errors) || !Array.isArray(r.affectedDevices))) throw new Error('预览结果不完整。');
+      return r;
+    },
+    saveProfiles:req=>commit('saveProfiles',req),
+    async discardDraft(req) {
+      const r=await send('discardDraft',req);
+      if(r.ok && (!['discarded','noop'].includes(r.status) || !Number.isSafeInteger(r.savedRev) ||
+        r.savedRev!==r.appliedRev || r.savedRev<req.baseRev)) throw new Error('无法核对草稿修订。');
+      return r;
+    },
+    applyChanges:req=>commit('applyChanges',req),
+    async getApplyStatus(requestId) {
+      const status=await send('getApplyStatus',{requestId});
+      if(!status.ok || typeof status.done!=='boolean' || (status.done && (!status.result ||
+        status.result.requestId!==requestId || status.result.method!=='applyChanges'))) throw new Error('无法核对原请求结果。');
+      return status;
+    }
+  };
+}

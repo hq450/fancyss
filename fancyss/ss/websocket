@@ -1,5 +1,5 @@
 #!/bin/sh
-# This listener only serves finite, authenticated views. Firmware HTTP owns writes.
+# Finite views and bounded profile transfers. Firmware HTTP owns writes.
 umask 077
 set -f
 . /koolshare/scripts/ss_admin_policy.sh
@@ -57,6 +57,14 @@ while IFS= read -r view; do
 	[ "${#view}" -le 64 ] || deny
 	# Word splitting is confined to the fixed verb and its decimal node ID.
 	set -- $view
+	if [ "$1" = profile ]; then
+		[ "$#" = 2 ] && [ "$view" = "$*" ] && fss_profile_method "$2" || deny
+		. /koolshare/scripts/ss_admin_fields.sh || deny
+		. /koolshare/scripts/ss_admin_profile.sh || deny
+		trap 'cleanup; exit 1' HUP INT TERM
+		fss_profile_upload "$2" 2>/dev/null || { cleanup; challenge_dir=; deny; }
+		exit 0
+	fi
 	[ "$view" = "$*" ] && fss_admin_view_allowed "$@" || deny
 	authorize "$@" || deny
 	fss_admin_show_view "$@" || deny

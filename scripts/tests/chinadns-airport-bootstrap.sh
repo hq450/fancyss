@@ -170,6 +170,71 @@ chinadns_generate_runtime_conf "$tmp/full_fail.conf" || rc=$?
 DNS_BOOTSTRAP_IP="192.0.2.10"
 chinadns_generate_runtime_conf "$tmp/full_ok.conf" || fail "Case 3 chinadns_generate_runtime_conf failed with valid IP"
 grep -Fq 'group-upstream https://dns.example.net@192.0.2.10#8443/t/dns-query' "$tmp/full_ok.conf" || fail "Case 3 generated config missing airport upstream"
+
+# B18: exercise the full generator, including its real FDNS_LINE, with a
+# separately built, opt-in resolver. Substitute only the staged binary path.
+if [ -n "${CHNG_TEST_EXE:-}" ]; then
+	[ -x "$CHNG_TEST_EXE" ] || fail "missing B18 core"
+	sed "s|/koolshare/bin/chinadns-ng|$CHNG_TEST_EXE|g" "$repo/fancyss/scripts/ss_dns_chinadns.sh" >"$tmp/b18.sh"
+	. "$tmp/b18.sh"
+	od="$tmp/od"
+	mkdir "$od"
+	printf '%s\n' '{"ok":true,"sets":[{"name":"shunt_od_dyn"},{"name":"shunt_od_dyn6"}],"filterOnDemandAAAA":false}' >"$od/receipt.json"
+	echo od.test >"$od/shunt_ondemand_domains.txt"
+	echo only.test >"$od/shunt_ondemand_full.txt"
+	INTERNET6=1
+	ss_basic_node_ipv4_only=1
+	ss_basic_chng_ipv6_drop_proxy=1
+	ss_basic_chng_ipv6_drop_direc=0
+	ipv6_proxy_enabled() { [ "$v6" = 1 ]; }
+	for v6 in 0 1; do
+		for ss_basic_dns_serverx in 0 1; do
+			conf="$tmp/full-od-$v6-$ss_basic_dns_serverx.conf"
+			chinadns_generate_runtime_conf "$conf" "$od" || fail "B18 config generation"
+			awk '$1=="group" {tag=$2} $1=="group-upstream" {u[tag]=$2}
+				END{exit !(u["black"]!="" && u["black"]==u["ondemand"] && u["black"]!="trust")}' "$conf" ||
+				fail "wrong ondemand FDNS_LINE"
+			grep -Fq 'group-upstream https://dns.example.net@192.0.2.10#8443/t/dns-query' "$conf" || fail "lost airport bootstrap"
+			grep -q '^no-ipv6 .*tag:airport_1' "$conf" || fail "lost airport AAAA exception"
+			port=7913
+			[ "$ss_basic_dns_serverx" = 0 ] || port=53
+			grep -qx "bind-port $port" "$conf" || fail "wrong DNS port"
+			if [ "$v6" = 0 ]; then
+				grep -qx 'group-ipset shunt_od_dyn' "$conf" && grep -qx 'no-ipv6 tag:ondemand' "$conf" ||
+					fail "stale IPv6 capability should not override effective DNS policy"
+			else
+				grep -qx 'group-ipset shunt_od_dyn,shunt_od_dyn6' "$conf" || fail "missing IPv6 set"
+				! grep -q '^no-ipv6 .*tag:ondemand' "$conf" || fail "unexpected AAAA filter"
+			fi
+		done
+	done
+	echo 'PASS: B18 real configuration generation (4/4)'
+	if "$CHNG_TEST_EXE" -h 2>&1 | grep -q 'group-ipset-also'; then
+		. "$repo/fancyss/scripts/ss_dns_joint.sh"
+		sed "s|/tmp/|$tmp/|g" "$tmp/b18.sh" >"$tmp/b20.sh"
+		. "$tmp/b20.sh"
+		echo 'domain:reg.test' >"$od/regular.tokens"
+		echo same.test >>"$od/shunt_ondemand_domains.txt"
+		echo same.test >"$tmp/gfwlist.txt"
+		echo home.test >"$tmp/chnlist.txt"
+		echo white.test >"$tmp/white_list.txt"
+		for ss_basic_chng in 1 2 3; do
+			for v6 in 0 1; do
+				conf="$tmp/full20-$ss_basic_chng-$v6"
+				chinadns_generate_runtime_conf "$conf" "$od" || fail "B20 config generation"
+				grep -qx 'group-ipset-also gfw' "$conf" || fail "missing second writer"
+				grep -qx 'group joint' "$conf" || fail "joint group absent"
+				[ -n "$(chinadns_joint_cache_suffix "$conf")" ] || fail "missing joint cache key"
+				if [ "$v6" = 0 ]; then
+					grep -qx 'no-ipv6 tag:joint' "$conf" || fail "joint IPv4 filtering"
+				else
+					! grep -qx 'no-ipv6 tag:joint' "$conf" || fail "joint IPv6 filtering"
+				fi
+			done
+		done
+		echo 'PASS B20 ChinaDNS-NG production config (6/6)'
+	fi
+fi
 )
 
 # === Case 4: Hot refresh (refresh_node_direct_dns + wt_ensure_node_direct_dns_ready) preserves old group & retries ===

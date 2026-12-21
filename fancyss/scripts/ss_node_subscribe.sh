@@ -2362,6 +2362,12 @@ sub_apply_existing_ids_by_identity(){
 
 sub_sync_chain_shadows_from_plan() {
 	local plan_file="$1"
+	if type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound; then
+		if [ -s "$plan_file" ] && awk -F '\t' '$1=="summary" && NF==7 && !($2+$3+$4+$5+$7) {same=1} END{exit !same}' "$plan_file"; then
+			return 0
+		fi
+		fss_catalog_notify nodes || return 1
+	fi
 	local updated_ids=""
 
 	if [ -n "${plan_file}" ] && [ -f "${plan_file}" ];then

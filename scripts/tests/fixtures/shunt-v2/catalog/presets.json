@@ -1,0 +1,38 @@
+[
+  {
+    "id": "media",
+    "name": "媒体样本",
+    "site": [
+      "media"
+    ],
+    "ip": [],
+    "sampleDomains": [
+      "video.example.org"
+    ]
+  },
+  {
+    "id": "github",
+    "name": "代码托管样本",
+    "site": [
+      "github"
+    ],
+    "ip": [],
+    "sampleDomains": [
+      "repo.example.org"
+    ]
+  },
+  {
+    "id": "chnlist",
+    "name": "国内直连样本",
+    "site": [
+      "cn"
+    ],
+    "ip": [
+      "cn",
+      "private"
+    ],
+    "sampleDomains": [
+      "cn.example.org"
+    ]
+  }
+]

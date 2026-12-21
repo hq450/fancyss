@@ -35,7 +35,7 @@ PY
 
 # 2. Exercise backup_tar() under BusyBox ash for full (including /data symlink & layer/layer.js) and lite.
 sed -n '/^backup_tar_copy_file()/,/^}/p;/^backup_tar_copy_bin()/,/^}/p;/^backup_tar_generate_manifest()/,/^}/p;/^backup_tar_write_ready_marker()/,/^}/p;/^backup_tar_do()/,/^}/p;/^backup_tar()/,/^}/p' "$repo/fancyss/scripts/ss_conf.sh" |
-	sed -e "s#/koolshare/#$tmp/ks/#g" \
+	sed -e "s#^		/data/#		$tmp/data/#" -e "s#/koolshare/#$tmp/ks/#g" \
 		-e "s#/koolshare\$#$tmp/ks#g" \
 		-e "s# /koolshare # $tmp/ks #g" \
 		-e "s#cd /tmp#cd \"$tmp\"#g" \
@@ -52,6 +52,10 @@ run_case() {
 	printf '#!/bin/sh\n' >"$tmp/ks/scripts/uninstall_shadowsocks.sh"
 	printf '#!/bin/sh\n' >"$tmp/ks/scripts/ss_config.sh"
 	printf '<h1>ui</h1>\n' >"$tmp/ks/webs/Module_shadowsocks.asp"
+	mkdir -p "$tmp/ks/res/app" "$tmp/ks/ss/rules_ng2/"{meta,dat}
+	for item in res/app/shunt-v2.js res/app/shunt-v2.css scripts/ss_shunt_backup.sh scripts/ss_lifecycle.sh scripts/ss_shunt_archive.sh ss/ssconfig.sh ss/rules_ng2/dat/{geosite,geoip}.dat ss/rules_ng2/meta/{assets,presets,rule_counts}.json; do
+		echo asset >"$tmp/ks/$item"
+	done
 	printf 'version\n' >"$tmp/ks/ss/version"
 	printf 'gfw\n' >"$tmp/ks/ss/rules/gfwlist.gz"
 	printf '{"stale":1}\n' >"$tmp/ks/ss/xray.json"
@@ -90,6 +94,7 @@ get_pkg_arch() { echo qca; }
 get_pkg_type() { echo "$pkg_type"; }
 get_pkg_exta() { echo ""; }
 dbus() { echo "3.5.31"; }
+. "$repo/fancyss/scripts/ss_lifecycle.sh"
 . "$tmp/backup.sh"
 backup_tar
 EOF
@@ -111,6 +116,7 @@ EOF
 		shadowsocks/install.sh \
 		shadowsocks/uninstall.sh \
 		shadowsocks/webs/Module_shadowsocks.asp \
+		shadowsocks/res/app/shunt-v2.js shadowsocks/res/app/shunt-v2.css shadowsocks/res/ss-shunt-page.js \
 		shadowsocks/res/ss-admin.js \
 		shadowsocks/res/ss-xdrive.js \
 		shadowsocks/res/dns_servers.json.js \

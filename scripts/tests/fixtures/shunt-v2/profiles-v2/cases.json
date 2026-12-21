@@ -1,0 +1,1159 @@
+[
+  {
+    "id": "V01",
+    "title": "C1 电视先于直连网段",
+    "covers": [
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "按示例媒体域名推演。入口为试算分支对应的逻辑标签，槽位为档案值，未验证内核或真实 DAT。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      }
+    },
+    "expected": {
+      "device": "tv",
+      "filter": "大陆白名单入口",
+      "inbound": "in_tv",
+      "slot": 3341,
+      "rule": "tv_media",
+      "outbound": "媒体出口乙",
+      "certainty": "conditional",
+      "evidence": "仅匹配本地样例，仍需路由器核对完整 DAT。"
+    }
+  },
+  {
+    "id": "V02",
+    "title": "C1 直连网段前移",
+    "covers": [
+      "T03",
+      "T14"
+    ],
+    "status": "expected_difference",
+    "note": "相同 IPv4 改由先出现的网段卡直连，顺序变化不让后续电视卡接手。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "order": [
+        "lan",
+        "tv",
+        "nas"
+      ]
+    },
+    "expected": {
+      "device": "lan",
+      "filter": "Mode 0 不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（Mode 0 不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V03",
+    "title": "C1 网段前移后电视 IPv6",
+    "covers": [
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "IPv4 网段不匹配 IPv6，按电视 MAC 选择专属入口。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv6",
+        "ip": "2001:db8:3::22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "order": [
+        "lan",
+        "tv",
+        "nas"
+      ]
+    },
+    "expected": {
+      "device": "tv",
+      "filter": "大陆白名单入口",
+      "inbound": "in_tv",
+      "slot": 3341,
+      "rule": "tv_media",
+      "outbound": "媒体出口乙",
+      "certainty": "conditional",
+      "evidence": "仅匹配本地样例，仍需路由器核对完整 DAT。"
+    }
+  },
+  {
+    "id": "V04",
+    "title": "C1 同网段其他设备",
+    "covers": [
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "不匹配电视的其他 IPv4 客户端由直连网段接管。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.21",
+        "mac": "02:00:00:00:03:21",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      }
+    },
+    "expected": {
+      "device": "lan",
+      "filter": "Mode 0 不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（Mode 0 不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V05",
+    "title": "C2 电视 TCP 22 未过门闸",
+    "covers": [
+      "T03",
+      "T06"
+    ],
+    "status": "equivalent",
+    "note": "命中电视后立即直连，不能跌落到下方网段卡。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 22
+      }
+    },
+    "expected": {
+      "device": "tv",
+      "filter": "TCP 端口未纳入",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（TCP 端口未纳入）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V06",
+    "title": "C2 电视模式往返与保留树",
+    "covers": [
+      "T03",
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "模拟编辑模式字段，核对规则、暂停项、出口排序及槽位在往返后无损；不覆盖浏览器事件。",
+    "input": {
+      "op": "cycle",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "deviceId": "tv",
+      "modes": [
+        7,
+        2,
+        7
+      ]
+    },
+    "expected": {
+      "sequence": "tv:in_tv:tv_media:媒体出口乙:conditional|tv:direct-main-in:-:主节点 · 主出口甲:conditional|tv:in_tv:tv_media:媒体出口乙:conditional",
+      "unchanged": true
+    }
+  },
+  {
+    "id": "V07",
+    "title": "C3 主模式切换和专属卡休眠",
+    "covers": [
+      "T02",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "第二步主模式为 2，原模式 7 设备休眠，恢复时重新使用原编号。",
+    "input": {
+      "op": "cycle",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "modes": [
+        7,
+        2,
+        7
+      ]
+    },
+    "expected": {
+      "sequence": "tv:in_tv:tv_media:媒体出口乙:conditional|lan:-:-:内核直连（Mode 0 不代理）:certain|tv:in_tv:tv_media:媒体出口乙:conditional",
+      "unchanged": true
+    }
+  },
+  {
+    "id": "V08",
+    "title": "C4 默认直连，仅剩一台普通设备",
+    "covers": [
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "未匹配主机始终按显式 0 直连，设备数量不影响结果。",
+    "input": {
+      "op": "trace",
+      "profile": "edge",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {}
+    },
+    "expected": {
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V09",
+    "title": "C4 默认直连，最后一台改专属模式",
+    "covers": [
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "未匹配主机始终按显式 0 直连，设备数量不影响结果。",
+    "input": {
+      "op": "trace",
+      "profile": "edge",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {
+        "devices.0.mode": 7
+      }
+    },
+    "expected": {
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V10",
+    "title": "C4 默认直连，全部设备暂停",
+    "covers": [
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "未匹配主机始终按显式 0 直连，设备数量不影响结果。",
+    "input": {
+      "op": "trace",
+      "profile": "edge",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {
+        "devices.0.enabled": false
+      }
+    },
+    "expected": {
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V11",
+    "title": "C4 默认直连，删除最后一台",
+    "covers": [
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "未匹配主机始终按显式 0 直连，设备数量不影响结果。",
+    "input": {
+      "op": "trace",
+      "profile": "edge",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {
+        "devices": []
+      }
+    },
+    "expected": {
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V12",
+    "title": "C5 普通全局设备跟随共享树",
+    "covers": [
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "默认主机直连且默认端口只含 443，已命中的普通设备仍按自身 22 端口使用共享树。",
+    "input": {
+      "op": "trace",
+      "profile": "shared",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.70",
+        "mac": "02:00:00:00:03:70",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "tcp",
+        "port": 22
+      }
+    },
+    "expected": {
+      "device": "follow",
+      "filter": "按全局模式筛选目标",
+      "inbound": "tproxy-in",
+      "slot": null,
+      "rule": "via",
+      "outbound": "媒体出口乙",
+      "certainty": "conditional",
+      "evidence": "未读取运行中的动态豁免与黑白名单，以下路径假设未被优先直连。"
+    }
+  },
+  {
+    "id": "V13",
+    "title": "C5 普通全局设备固定走主节点",
+    "covers": [
+      "T03",
+      "T14"
+    ],
+    "status": "expected_difference",
+    "note": "只修改旧设备的兼容出口策略，观察其跳过共享树。",
+    "input": {
+      "op": "trace",
+      "profile": "shared",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.70",
+        "mac": "02:00:00:00:03:70",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "tcp",
+        "port": 22
+      },
+      "set": {
+        "devices.0.outbound_policy": "pin_main"
+      }
+    },
+    "expected": {
+      "device": "follow",
+      "filter": "按全局模式筛选目标",
+      "inbound": "direct-main-in",
+      "slot": null,
+      "rule": null,
+      "outbound": "主节点 · 主出口甲",
+      "certainty": "conditional",
+      "evidence": "未读取运行中的动态豁免与黑白名单，以下路径假设未被优先直连。"
+    }
+  },
+  {
+    "id": "V14",
+    "title": "群晖 IPv4 联合匹配",
+    "covers": [
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "普通模式只用主出口，代码托管规则处于保留状态。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.50.11",
+        "mac": "02:00:00:00:50:11",
+        "targetType": "domain",
+        "domain": "repo.example.org",
+        "network": "tcp",
+        "port": 443
+      }
+    },
+    "expected": {
+      "device": "nas",
+      "filter": "按大陆白名单筛选目标",
+      "inbound": "direct-main-in",
+      "slot": null,
+      "rule": null,
+      "outbound": "主节点 · 主出口甲",
+      "certainty": "conditional",
+      "evidence": "未读取运行中的动态豁免与黑白名单，以下路径假设未被优先直连。"
+    }
+  },
+  {
+    "id": "V15",
+    "title": "群晖 IPv6 换地址仍按 MAC",
+    "covers": [
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "开启双栈且支持 MAC 的模拟条件；未验证固件能力。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv6",
+        "ip": "2001:db8:50:70::abcd",
+        "mac": "02:00:00:00:50:11",
+        "targetType": "domain",
+        "domain": "repo.example.org",
+        "network": "tcp",
+        "port": 443
+      }
+    },
+    "expected": {
+      "device": "nas",
+      "filter": "按大陆白名单筛选目标",
+      "inbound": "direct-main-in",
+      "slot": null,
+      "rule": null,
+      "outbound": "主节点 · 主出口甲",
+      "certainty": "conditional",
+      "evidence": "未读取运行中的动态豁免与黑白名单，以下路径假设未被优先直连。"
+    }
+  },
+  {
+    "id": "V16",
+    "title": "群晖沿用旧联合规则的 IPv6 范围",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "旧联合规则不接管 IPv6，同 MAC 也交给默认策略。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv6",
+        "ip": "2001:db8:50::11",
+        "mac": "02:00:00:00:50:11",
+        "targetType": "domain",
+        "domain": "repo.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {
+        "devices.2.ipv6_mode": "skip"
+      }
+    },
+    "expected": {
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V17",
+    "title": "群晖 IPv6 暂缓",
+    "covers": [
+      "T05"
+    ],
+    "status": "equivalent",
+    "note": "只测能力快照驱动的试算，不声称已测得真实 DNS 或 IPv6 恢复。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv6",
+        "ip": "2001:db8:50::11",
+        "mac": "02:00:00:00:50:11",
+        "targetType": "domain",
+        "domain": "repo.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "capabilities": "pending"
+    },
+    "expected": {
+      "device": null,
+      "filter": "IPv6 代理尚未就绪",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（IPv6 代理尚未就绪）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "V18",
+    "title": "固件缺少 IPv6 MAC 匹配",
+    "covers": [
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "跳过设备选择，使用显式直连的默认主机策略。",
+    "input": {
+      "op": "trace",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv6",
+        "ip": "2001:db8:50::11",
+        "mac": "02:00:00:00:50:11",
+        "targetType": "domain",
+        "domain": "repo.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "capabilities": "noMac6"
+    },
+    "expected": {
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": "固件无法按 MAC 接管 IPv6，使用默认主机策略。"
+    }
+  },
+  {
+    "id": "V19",
+    "title": "C6 后置 CIDR 贡献入口，首条 UDP 规则屏蔽",
+    "covers": [
+      "T04",
+      "T06"
+    ],
+    "status": "equivalent",
+    "note": "后置 8.8.8.8/32 负责候选，进入 Xray 后仍按顺序由首条规则屏蔽。",
+    "input": {
+      "op": "trace",
+      "profile": "ondemand",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.60",
+        "mac": "02:00:00:00:03:60",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "udp",
+        "port": 3000
+      }
+    },
+    "expected": {
+      "device": "ond",
+      "filter": "本卡静态网段",
+      "inbound": "in_ond",
+      "slot": 3342,
+      "rule": "udp_block",
+      "outbound": "Xray屏蔽 (reject)",
+      "certainty": "conditional",
+      "evidence": "未读取运行中的动态豁免与黑白名单，以下路径假设未被优先直连。"
+    }
+  },
+  {
+    "id": "V20",
+    "title": "C6 暂停最后一条静态候选规则",
+    "covers": [
+      "T04"
+    ],
+    "status": "indeterminate",
+    "note": "入口和屏蔽仅表示假设已进入后的路径。缺少路由器共享集合、黑名单及计数，不能将它判为必然拦截。",
+    "input": {
+      "op": "trace",
+      "profile": "ondemand",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.60",
+        "mac": "02:00:00:00:03:60",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "udp",
+        "port": 3000
+      },
+      "set": {
+        "devices.0.rules.1.enabled": false
+      }
+    },
+    "expected": {
+      "device": "ond",
+      "filter": "未找到可独立引流的已知候选",
+      "inbound": "in_ond",
+      "slot": 3342,
+      "rule": "udp_block",
+      "outbound": "Xray屏蔽 (reject)",
+      "certainty": "conditional",
+      "evidence": "候选地址须由路由器 DNS 或静态网段提供。共享地址和黑名单也可能引流，未引流则内核直连。"
+    }
+  },
+  {
+    "id": "V21",
+    "title": "旧 ID 已被新身份复用",
+    "covers": [
+      "T08"
+    ],
+    "status": "equivalent",
+    "note": "保存和编辑必须保留原身份；启用前拦截，不得选同号新节点。",
+    "input": {
+      "op": "target",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.target": {
+          "kind": "node",
+          "node_id": "3",
+          "identity": "gone"
+        }
+      }
+    },
+    "expected": {
+      "status": "missing",
+      "resolvedId": null,
+      "candidateTag": null,
+      "candidates": 0,
+      "editId": "3",
+      "editIdentity": "gone",
+      "blocking": true
+    }
+  },
+  {
+    "id": "V22",
+    "title": "旧 ID 已复用，原身份唯一换号",
+    "covers": [
+      "T08"
+    ],
+    "status": "equivalent",
+    "note": "自动跟随唯一有效身份，编辑和试算的出站一致。",
+    "input": {
+      "op": "target",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.target": {
+          "kind": "node",
+          "node_id": "3",
+          "identity": "moved"
+        }
+      }
+    },
+    "expected": {
+      "status": "rebound",
+      "resolvedId": "7",
+      "candidateTag": "proxy7",
+      "candidates": 0,
+      "editId": "7",
+      "editIdentity": "moved",
+      "blocking": false
+    }
+  },
+  {
+    "id": "V23",
+    "title": "旧 ID 已复用，原身份多候选",
+    "covers": [
+      "T08"
+    ],
+    "status": "equivalent",
+    "note": "两个候选必须人工消歧；拒绝首项猜测。",
+    "input": {
+      "op": "target",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.target": {
+          "kind": "node",
+          "node_id": "3",
+          "identity": "ambiguous"
+        }
+      }
+    },
+    "expected": {
+      "status": "ambiguous",
+      "resolvedId": null,
+      "candidateTag": null,
+      "candidates": 2,
+      "editId": "3",
+      "editIdentity": "ambiguous",
+      "blocking": true
+    }
+  },
+  {
+    "id": "V24",
+    "title": "失效引用所在规则暂停",
+    "covers": [
+      "T07",
+      "T08"
+    ],
+    "status": "equivalent",
+    "note": "原引用仍在保留树，暂停时不影响其他规则。与 V21 对照重新启用。",
+    "input": {
+      "op": "target",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.target": {
+          "kind": "node",
+          "node_id": "3",
+          "identity": "gone"
+        },
+        "devices.0.rules.0.enabled": false
+      }
+    },
+    "expected": {
+      "status": "missing",
+      "resolvedId": null,
+      "candidateTag": null,
+      "candidates": 0,
+      "editId": "3",
+      "editIdentity": "gone",
+      "blocking": false
+    }
+  },
+  {
+    "id": "V25",
+    "title": "自定义端口恰好 15 槽",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "范围按两个槽位计，另加一个单端口。",
+    "input": {
+      "op": "ports",
+      "profile": "edge",
+      "set": {
+        "devices.0.gate.ports": "custom",
+        "devices.0.gate.custom_ports": "1-2,3-4,5-6,7-8,9-10,11-12,13-14,65535"
+      }
+    },
+    "expected": {
+      "ok": true,
+      "slots": 15,
+      "blocked": false
+    }
+  },
+  {
+    "id": "V26",
+    "title": "自定义端口 16 槽",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "第八个范围超出 multiport 限制，前端体检拦截。",
+    "input": {
+      "op": "ports",
+      "profile": "edge",
+      "set": {
+        "devices.0.gate.ports": "custom",
+        "devices.0.gate.custom_ports": "1-2,3-4,5-6,7-8,9-10,11-12,13-14,15-16"
+      }
+    },
+    "expected": {
+      "ok": false,
+      "slots": 16,
+      "blocked": true
+    }
+  },
+  {
+    "id": "V27",
+    "title": "自定义端口为空",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "禁止将空输入理解为全部端口。",
+    "input": {
+      "op": "ports",
+      "profile": "edge",
+      "set": {
+        "devices.0.gate.ports": "custom",
+        "devices.0.gate.custom_ports": ""
+      }
+    },
+    "expected": {
+      "ok": false,
+      "slots": 0,
+      "blocked": true
+    }
+  },
+  {
+    "id": "V28",
+    "title": "端口越界",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "超出 65535 时不得提交。",
+    "input": {
+      "op": "ports",
+      "profile": "edge",
+      "set": {
+        "devices.0.gate.ports": "custom",
+        "devices.0.gate.custom_ports": "443,65536"
+      }
+    },
+    "expected": {
+      "ok": false,
+      "slots": 0,
+      "blocked": true
+    }
+  },
+  {
+    "id": "V29",
+    "title": "未来档案",
+    "covers": [
+      "T09"
+    ],
+    "status": "equivalent",
+    "note": "只读保护，不能规范化成 v2 写回。",
+    "input": {
+      "op": "load",
+      "profile": "mixed",
+      "set": {
+        "version": 3
+      },
+      "envelope": {}
+    },
+    "expected": {
+      "error": "future_schema"
+    }
+  },
+  {
+    "id": "V30",
+    "title": "伪成功空档案",
+    "covers": [
+      "T09"
+    ],
+    "status": "equivalent",
+    "note": "接口成功但无内容，禁止覆盖。",
+    "input": {
+      "op": "load",
+      "profile": "mixed",
+      "set": {},
+      "envelope": {
+        "profiles": null
+      }
+    },
+    "expected": {
+      "error": "corrupted"
+    }
+  },
+  {
+    "id": "V31",
+    "title": "结构损坏，协议列表为空",
+    "covers": [
+      "T07",
+      "T09"
+    ],
+    "status": "equivalent",
+    "note": "缺失协议条件时禁止变为全匹配。",
+    "input": {
+      "op": "load",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.match_type": "protocol"
+      },
+      "envelope": {}
+    },
+    "expected": {
+      "error": "corrupted"
+    }
+  },
+  {
+    "id": "V32",
+    "title": "暂存与运行修订号倒置",
+    "covers": [
+      "T09"
+    ],
+    "status": "equivalent",
+    "note": "同一档案保存修订号不能低于运行版。",
+    "input": {
+      "op": "load",
+      "profile": "mixed",
+      "set": {},
+      "envelope": {
+        "appliedRev": 8,
+        "runtimeState": "draft_pending"
+      }
+    },
+    "expected": {
+      "error": "error"
+    }
+  },
+  {
+    "id": "V33",
+    "title": "正则逗号与双栈地址混合展开",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "域名和地址分别生成两条物理规则，保留正则逗号、目标和逻辑 ID。",
+    "input": {
+      "op": "expand",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.match_type": "custom",
+        "devices.0.rules.0.preset_id": "",
+        "devices.0.rules.0.custom_domains": [
+          "regexp:^cdn[0-9]{1,3}\\.example\\.org$"
+        ],
+        "devices.0.rules.0.custom_ips": [
+          "192.0.2.0/24",
+          "2001:db8:1::/64"
+        ]
+      }
+    },
+    "expected": {
+      "id": "tv_media",
+      "count": 2,
+      "combined": false,
+      "domains": "regexp:^cdn[0-9]{1,3}\\.example\\.org$",
+      "ips": "192.0.2.0/24|2001:db8:1::/64",
+      "targets": "proxy2|proxy2"
+    }
+  },
+  {
+    "id": "V34",
+    "title": "自定义 IPv4 前缀超限",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "不将无效前缀截断或删除，拒收原始档案。",
+    "input": {
+      "op": "load",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.match_type": "custom",
+        "devices.0.rules.0.preset_id": "",
+        "devices.0.rules.0.custom_ips": [
+          "192.0.2.9/33"
+        ]
+      }
+    },
+    "expected": {
+      "error": "corrupted"
+    }
+  },
+  {
+    "id": "V35",
+    "title": "自定义 IPv6 前缀超限",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "IPv6 的前缀长度上限为 128。",
+    "input": {
+      "op": "load",
+      "profile": "mixed",
+      "set": {
+        "devices.0.rules.0.match_type": "custom",
+        "devices.0.rules.0.preset_id": "",
+        "devices.0.rules.0.custom_ips": [
+          "2001:db8::/129"
+        ]
+      }
+    },
+    "expected": {
+      "error": "corrupted"
+    }
+  },
+  {
+    "id": "V36",
+    "title": "C2 电视在所有普通模式与专属模式之间往返",
+    "covers": [
+      "T03",
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "普通模式结果均以该流量已被筛选进入为前提，未测内核集合。每次返回 7 时都应恢复电视规则，往返末尾核对完整配置。",
+    "input": {
+      "op": "cycle",
+      "profile": "mixed",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "deviceId": "tv",
+      "modes": [
+        7,
+        0,
+        7,
+        1,
+        7,
+        2,
+        7,
+        3,
+        7,
+        5,
+        7,
+        6,
+        7
+      ]
+    },
+    "expected": {
+      "sequence": "tv:in_tv:tv_media:媒体出口乙:conditional|tv:-:-:内核直连（Mode 0 不代理）:certain|tv:in_tv:tv_media:媒体出口乙:conditional|tv:direct-main-in:-:主节点 · 主出口甲:conditional|tv:in_tv:tv_media:媒体出口乙:conditional|tv:direct-main-in:-:主节点 · 主出口甲:conditional|tv:in_tv:tv_media:媒体出口乙:conditional|tv:direct-main-in:-:主节点 · 主出口甲:conditional|tv:in_tv:tv_media:媒体出口乙:conditional|tv:direct-main-in:-:主节点 · 主出口甲:conditional|tv:in_tv:tv_media:媒体出口乙:conditional|tv:direct-main-in:-:主节点 · 主出口甲:conditional|tv:in_tv:tv_media:媒体出口乙:conditional",
+      "unchanged": true
+    }
+  },
+  {
+    "id": "V37",
+    "title": "同号异人时保留休眠规则",
+    "covers": [
+      "T07",
+      "T08"
+    ],
+    "status": "equivalent",
+    "note": "处于普通模式时不启用保留的失效引用。与 V21 比较重新启用前的阻断行为。",
+    "input": {
+      "op": "target",
+      "profile": "mixed",
+      "set": {
+        "devices.0.mode": 2,
+        "devices.0.rules.0.target": {
+          "kind": "node",
+          "node_id": "3",
+          "identity": "gone"
+        }
+      }
+    },
+    "expected": {
+      "status": "missing",
+      "resolvedId": null,
+      "candidateTag": null,
+      "candidates": 0,
+      "editId": "3",
+      "editIdentity": "gone",
+      "blocking": false
+    }
+  },
+  {
+    "id": "V38",
+    "title": "已知偏差，空 MAC 被提示值恢复为生效绑定",
+    "covers": [
+      "T01",
+      "T07"
+    ],
+    "status": "expected_difference",
+    "note": "仅冻结现有前端偏差，命中预期不代表符合 §5.1。联合匹配的 mac 缺失时必须阻断，不能用 mac_hint 接管 IPv6。B02 后端须以原始字段校验，修复后单独复核该基线。",
+    "input": {
+      "op": "hint",
+      "profile": "mixed",
+      "set": {
+        "devices.0.mac": "",
+        "devices.0.mac_hint": "02:00:00:00:03:22"
+      },
+      "query": {
+        "family": "ipv6",
+        "ip": "2001:db8:3::22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      }
+    },
+    "expected": {
+      "rawBlocked": true,
+      "normalizedBlocked": false,
+      "normalizedMac": "02:00:00:00:03:22",
+      "device": "tv",
+      "filter": "大陆白名单入口",
+      "inbound": "in_tv",
+      "slot": 3341,
+      "rule": "tv_media",
+      "outbound": "媒体出口乙",
+      "certainty": "conditional",
+      "evidence": "仅匹配本地样例，仍需路由器核对完整 DAT。"
+    }
+  }
+]

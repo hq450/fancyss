@@ -27,7 +27,8 @@ fss_admin_fields_commit() {
 	# preserves the storage semantics for legacy fields and schema2 blobs.
 	"$jq_bin" -ces --arg op "$op" --arg action "$action" --argjson id "$inner" '
 		def valid_key:
-			if $op == "test-settings" then
+			if test("^(ss_|ss_basic_|fss_)(shunt_profiles|shunt_applied|shunt_ledger|port_slots)(_|$)") then false
+			elif $op == "test-settings" then
 				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
 			elif $op == "smartdns-cache-save" then
 				IN("ss_basic_smrt_cache_cfg","ss_basic_smrt_nocache")
@@ -54,6 +55,12 @@ fss_admin_fields_commit() {
 			(.value|type=="string") and (.value|test("^(j1:[A-Za-z0-9+/=]+)?\\z"))))
 		| {id:$id,method:"dummy_script.sh",params:[],fields:.}
 	' "$dir/fields" >"$dir/native.json" || return 1
+	# A stale page cannot use the generic settings endpoint as a second
+	# writer once the verified v2 store owns routing.
+	if [ -e /koolshare/configs/fancyss/shunt-ledger/state.json ] ||
+		[ -e /koolshare/configs/fancyss/shunt-ledger/txn.json ]; then
+		"$jq_bin" -e '.fields|keys|all(test("^(ss_acl_|ss_basic_shunt_|ssconf_basic_node$|fss_node_current(_identity)?$|ss_basic_(mode|proxy_ipv6)$)")|not)' "$dir/native.json" >/dev/null || return 1
+	fi
 	local reply
 	reply=$(curl -fsS --noproxy '*' --max-time 30 -H 'Content-Type: application/json' --data-binary "@$dir/native.json" http://127.0.0.1:3030/_api/) || return 1
 	printf '%s' "$reply" | "$jq_bin" -e --arg id "$inner" '(.result|tostring)==$id' >/dev/null
@@ -67,4 +74,12 @@ fss_admin_form_live() {
 	local now last
 	now=$(cut -d. -f1 /proc/uptime) && read -r last <"$1/time" || return 1
 	fss_admin_uint "$last" && [ "$((now-last))" -ge 0 ] && [ "$((now-last))" -lt 300 ]
+}
+
+# Dedicated transport. Never concatenate profile fragments into DBus fields.
+fss_profile_part() {
+	local data="$1" size="$2"
+	[ "${#data}" = "$size" ] && [ "$size" -le 2048 ] || return 1
+	case "$data" in ''|*[!A-Za-z0-9+/=]*) return 1 ;; esac
+	printf '%s' "$data"
 }

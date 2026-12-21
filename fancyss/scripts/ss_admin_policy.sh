@@ -59,9 +59,10 @@ fss_admin_domain() {
 
 fss_admin_view_allowed() {
 	case "$#:$1" in
-	1:wan-dns|1:wan-dns-slots|1:rule-summary|1:history-foreign-file|1:history-china-file|1:ping|1:status|1:status-native|1:status-cache|1:process|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:history-foreign|1:history-china|1:test-cache|1:test-backup|1:test-live) return 0 ;;
+	1:shunt-host|1:shunt-monitor|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:history-foreign-file|1:history-china-file|1:ping|1:status|1:status-native|1:status-cache|1:process|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:history-foreign|1:history-china|1:test-cache|1:test-backup|1:test-live) return 0 ;;
 	2:apply-result|2:apply-log|2:apply-stream) fss_admin_uint "$2" && [ "${#2}" -le 8 ] ;;
-	2:test-node) fss_admin_node "$2" ;;
+	2:shunt-preset-refs) fss_admin_profile "$2" ;;
+	2:shunt-node-refs|2:test-node) fss_admin_node "$2" ;;
 	2:log-import) fss_admin_token "$2" ;;
 	*) return 1 ;;
 	esac
@@ -71,6 +72,7 @@ fss_admin_control_allowed() {
 	1:start|1:start_shunt_hot|1:restart|1:stop|1:ack-heartbeat|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush) return 0 ;;
 	2:chinadns-cache-remove) fss_admin_domain "$2" ;;
 	2:test-settings) case "$2" in 0|1|2|3) return 0 ;; *) return 1 ;; esac ;;
+	3:shunt-delete) fss_admin_node "$2" && fss_admin_profile "$3" ;;
 	2:test-single) fss_admin_node "$2" ;;
 	2:test-group) [ "${#2}" -le 2048 ] && fss_admin_node_spec "$2" ;;
 	2:subscribe) case "$2" in 0|1|2|3|4) return 0 ;; *) return 1 ;; esac ;;
@@ -98,4 +100,21 @@ fss_admin_known_node() {
 		. /koolshare/scripts/ss_node_common.sh
 		fss_node_id_exists "$1"
 	)
+}
+
+# Never add these to read/run/form_allowed. A new upload must pass two
+# independent, same-origin firmware grants, even on a previously used socket.
+fss_profile_method() {
+	case "$1" in
+	loadProfiles|planChanges|saveProfiles|discardDraft|applyChanges|getApplyStatus) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+fss_profile_hash() {
+	[ "${#1}" = 64 ] || return 1
+	case "$1" in *[!0-9a-f]*) return 1 ;; esac
+}
+fss_profile_id() {
+	case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
+	[ "${#1}" -le 64 ]
 }

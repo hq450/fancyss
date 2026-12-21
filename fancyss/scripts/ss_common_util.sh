@@ -168,5 +168,14 @@ smartdns_chnlist_noipset_sig() {
 	done <<-EOF
 	${out}
 	EOF
+	if [ -n "${FSS_SMARTDNS_OD_DIR:-}" ]; then
+		local od="$FSS_SMARTDNS_OD_DIR" od_hash=""
+		od_hash=$(md5sum "$od/receipt.json" "$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt") || return 1
+		if [ -f "$od/regular.tokens" ]; then
+			od_hash="$od_hash $(md5sum "$od/regular.tokens")" || return 1
+		fi
+		sig="$sig|od=$(printf '%s' "$od_hash" | md5sum | awk '{print $1}')|v6=${ss_basic_proxy_ipv6:-0}"
+		[ ! -f /tmp/.fss_ipv6_proxy_deferred ] || sig="$sig|deferred"
+	fi
 	printf '%s\n' "${sig}"
 }

@@ -1,0 +1,102 @@
+// Offline integration guards for the actual ASP, host JS and two-stage grant.
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const vm=require("node:vm");
+const read=f=>fs.readFileSync(__dirname+"/../../fancyss/"+f,"utf8");
+const asp=read("webs/Module_shadowsocks.asp");
+const admin=read("res/ss-admin.js");
+const host=read("res/ss-shunt-page.js");
+function body(name) {
+ const start=asp.indexOf("function "+name+"(");
+ assert(start>0,name);
+ return asp.slice(start,asp.indexOf("\n}",start)+2);
+}
+const page={nodes:{},assets:[],handlers:{},reads:0,previews:0,legacy:false};
+function el(id){return page.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){}}}
+const document={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:el,
+ querySelectorAll:()=>[el("ss_basic_mode")],createElement:()=>({remove(){}}),
+ addEventListener:(name,fn)=>{page.handlers[name]=fn},
+ head:{appendChild:item=>{page.assets.push(item);queueMicrotask(item.onload)}}};
+const window={document,console,fssAdminRead:(view,opts)=>{
+ if(view==="shunt-host"){
+  if(page.failed)return opts.error();
+  return opts.success(JSON.stringify({mode:page.legacy?"legacy":"managed",revision:"b28.1",bridgeVersion:2,profileSchemaVersion:2}));
+ }
+ if(view.startsWith("shunt-node-refs ")||view.startsWith("shunt-preset-refs "))return opts.success(JSON.stringify(page.answer));
+ assert.equal(view,"shunt-monitor");page.reads++;opts.success('{"enabled":1}');
+},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"b28.1",
+ createFssBridge(options){page.options=options;return {profileSchemaVersion:2,bridgeVersion:2}},
+ mount(){page.options.bindEditor({pending:()=>false,preview(){page.previews++;},stats(){}})}},
+ jQuery(){return {trigger(){window.fssShuntPage.tab(6)}}},layer:{msg(){}}};
+const env=vm.createContext({window,document,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
+async function init(){
+ vm.runInContext(host,env);
+ const api=env.fssShuntPage=window.fssShuntPage;
+ api.init();
+ await new Promise(setImmediate);
+ return api;
+}
+async function check(){
+ const ids=vm.createContext({ss_nodes:["1","2","3"],get_node_identity:id=>({"1":"new","2":"old","3":"third"})[id],
+   resolve_node_id:id=>id,get_first_node_id:()=>"1"});
+ vm.runInContext(body("resolve_node_id_by_identity")+body("resolve_node_id_with_identity"),ids);
+ assert.equal(ids.resolve_node_id_with_identity("1","old",false),"2");
+ assert.equal(ids.resolve_node_id_with_identity("1","missing",false),"");
+ ids.get_node_identity=id=>id==="1"?"new":"old";
+ assert.equal(ids.resolve_node_id_with_identity("1","old",false),"");
+ assert.equal(ids.resolve_node_id_with_identity("3","old",false),"3");
+ const api=await init();
+ assert.equal(page.assets.length,0);
+ assert(!api.legacy());
+ api.tab(6);
+ await new Promise(setImmediate);
+ assert.equal(page.assets.length,2);
+ api.tab(1);api.tab(6);
+ assert.equal(page.assets.length,2);
+ assert(page.reads>=1);
+ const methods=['save','save_acl_editor_rule','open_acl_rule_editor','delTr','persist_shunt_local_fields',
+  'persist_shunt_custom_presets_state','save_shunt_rule_editor_state','select_node_card','update_shunt_default_target'];
+ for(const method of methods){
+  const returned=vm.runInContext('('+body(method)+')()',env);
+  assert.equal(returned,false,method);
+ }
+ assert.equal(page.previews,1);
+ let deleted=0;
+ window.fssAdminControl=(id,params,fields,ok)=>{assert.equal(params.join(" "),"shunt-delete 2 stable");ok({result:id});};
+ page.answer={ok:true,inUse:true,report:{separate:true,hits:[{cardId:"tv",active:false,field:"chain_relay_id",side:"saved"}]}};
+ assert(api.remove("node","2","stable",()=>deleted++));
+ await new Promise(setImmediate);
+ assert(!deleted && el("fss_shunt_message").textContent.includes("草稿 1 处"));
+ assert(api.remove("preset","abc"));
+ await new Promise(setImmediate);
+ assert(!deleted);
+ page.answer={ok:true,inUse:false,report:{hits:[]}};
+ assert(api.remove("node","2","stable",()=>deleted++));
+ await new Promise(setImmediate);
+ assert.equal(deleted,1);
+ const first=page.options.pageScope();
+ el("ss_basic_mode").value="other";
+ page.handlers.change({target:el("ss_basic_mode"),isTrusted:true});
+ assert.throws(()=>page.options.pageScope());
+ api.save();
+ assert.equal(page.previews,1);
+ el("ss_basic_mode").value="original";
+ assert.notEqual(first,page.options.pageScope());
+ page.failed=true;
+ assert((await init()).refuse());
+ page.failed=false;page.legacy=true;
+ assert((await init()).legacy());
+ assert(!window.fssShuntPage.save());
+ const source=admin.slice(admin.indexOf("function fssAdminProfileGrant"),admin.indexOf("// Commit settings"));
+ let fault="";
+ env.fssAdminRequest=(id,tokens,accepted)=>{
+  const valid="FSS-GRANT."+id+"."+tokens[2]+"."+tokens[1];
+  accepted({id:fault==="id"?id+1:id,result:fault==="numeric"?id:fault==="nonce"?valid+"0":fault==="phase"?valid.replace("open","commit"):valid});
+ };
+ vm.runInContext(source,env);
+ const grant=()=>env.fssAdminProfileGrant("0".repeat(32),"open","loadProfiles","r","a".repeat(64),"b".repeat(32));
+ await grant();
+ for(fault of ["numeric","nonce","id","phase"])await assert.rejects(grant());
+ console.log("ASP guards, lazy loading, settings conflicts, recovery, legacy path and grant binding passed");
+}
+check().catch(e=>{console.error(e);process.exitCode=1});

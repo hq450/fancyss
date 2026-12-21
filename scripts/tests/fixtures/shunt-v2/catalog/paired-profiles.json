@@ -1,0 +1,668 @@
+{
+  "empty": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "zero": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "unmatched": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "ip",
+        "ip": "192.0.2.9",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "mode": 2,
+        "outbound_policy": "follow_shunt",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": true,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "common": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "common",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "ssh": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "custom",
+      "custom_ports": "22",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "direct": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "direct"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "direct-after-rule": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [
+        {
+          "id": "probe",
+          "enabled": true,
+          "name": "站点对照",
+          "match_type": "custom",
+          "custom_domains": [
+            "full:other.example"
+          ],
+          "custom_ips": [],
+          "port": "",
+          "network": "tcp,udp",
+          "target": {
+            "kind": "main"
+          }
+        }
+      ],
+      "default_target": {
+        "kind": "direct"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "legacy-mac": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "ip_mac",
+        "ip": "192.0.2.9",
+        "mac": "02:00:00:00:00:09",
+        "ipv6_mode": "skip",
+        "mode": 2,
+        "outbound_policy": "follow_shunt",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": true,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "mac": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "mac",
+        "ip": "",
+        "mac": "02:00:00:00:00:09",
+        "ipv6_mode": "mac",
+        "mode": 2,
+        "outbound_policy": "follow_shunt",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": true,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "game": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "ip",
+        "ip": "192.0.2.9",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "mode": 3,
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "all",
+          "custom_ports": "",
+          "udp": true,
+          "quic_block": false,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "game-raw": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "ip",
+        "ip": "192.0.2.9",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "mode": 3,
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": false,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "quic-raw": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "ip",
+        "ip": "192.0.2.9",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "mode": 2,
+        "outbound_policy": "follow_shunt",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": false,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "reused": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [
+        {
+          "id": "probe",
+          "enabled": true,
+          "name": "站点对照",
+          "match_type": "custom",
+          "custom_domains": [
+            "full:probe.example"
+          ],
+          "custom_ips": [],
+          "port": "",
+          "network": "tcp,udp",
+          "target": {
+            "kind": "node",
+            "node_id": "3",
+            "identity": "old"
+          }
+        }
+      ],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "reject": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [],
+    "remaining_xray": {
+      "rules": [
+        {
+          "id": "probe",
+          "enabled": true,
+          "name": "站点对照",
+          "match_type": "custom",
+          "custom_domains": [
+            "full:probe.example"
+          ],
+          "custom_ips": [],
+          "port": "",
+          "network": "tcp,udp",
+          "target": {
+            "kind": "block"
+          }
+        }
+      ],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "cidr": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": 0,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": false,
+      "quic_block": true,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "ip",
+        "ip": "192.0.2.0/24",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "mode": 0,
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": true,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "udp": {
+    "version": 2,
+    "rev": 1,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_acl_mode": "follow",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "all",
+      "custom_ports": "",
+      "udp": true,
+      "quic_block": false,
+      "legacy_udp_port_coupling": true
+    },
+    "devices": [
+      {
+        "id": "acl_1",
+        "enabled": true,
+        "name": "对照设备",
+        "match_mode": "ip",
+        "ip": "192.0.2.9",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "mode": 2,
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": true,
+          "quic_block": false,
+          "legacy_udp_port_coupling": true
+        },
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  }
+}

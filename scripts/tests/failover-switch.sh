@@ -66,16 +66,20 @@ done
 # Replay a swap interrupted after the backup write. Also exercise a later manual selection.
 strategy=1; dbus set ss_failover_s4_2=1
 fss_set_current_node_id 11; fss_set_failover_node_id 11
-dbus set 'ss_failover_pending=11 12 1'; failover_commit_pending
+dbus set 'ss_failover_pending=11 12 1 id-11 id-12'; failover_commit_pending
 failover_refs_match 12 11
-dbus set 'ss_failover_pending=11 12 1'; fss_set_current_node_id 13; failover_commit_pending
+dbus set 'ss_failover_pending=11 12 1 id-11 id-12'; fss_set_current_node_id 13; failover_commit_pending
+failover_refs_match 13 11; [[ ! -e db/ss_failover_pending ]]
+
+dbus set 'ss_failover_pending=13 12 1 id-13 replaced'
+if failover_commit_pending; then exit 1; fi
 failover_refs_match 13 11; [[ ! -e db/ss_failover_pending ]]
 
 # A failed identity write after a successful live probe leaves the verified journal for replay.
 fss_set_current_node_id 11; fss_set_failover_node_id 12
 echo 'primary_identity=id-12' >fail-write
 if failover_accept; then exit 1; fi
-[[ $(dbus get ss_failover_pending) = '11 12 1' ]]
+[[ $(dbus get ss_failover_pending) = '11 12 1 id-11 id-12' ]]
 WAN_STATE=$tmp/wan.context; touch "$WAN_STATE"
 failover_commit_pending recovery
 failover_refs_match 12 11
@@ -92,8 +96,7 @@ for seconds in 60 180 300 300; do
 	tick=$((tick+1)); failover_retry_due '11:12:1'
 done
 
-# Mode 7 (Xray shunt): failover keeps non-DIRECT shunt fallback aligned with current node,
-# replays partial shunt-default writes, and preserves explicit DIRECT fallback.
+# Mode 7. A fixed target equal to the previous primary stays fixed.
 ss_basic_mode=7; strategy=1; schema=2
 dbus set ss_basic_mode=7
 dbus set ss_failover_s4_2=1
@@ -101,13 +104,15 @@ fss_set_current_node_id 11; fss_set_failover_node_id 12
 dbus set ss_basic_shunt_default_node=11
 dbus set ss_basic_shunt_default_node_identity=id-11
 listening=yes; listener_pid=222; http=204
-echo 'ss_basic_shunt_default_node_identity=id-12' >fail-write
+fss_trial_identity=wrong
+fss_previous_identity=id-11
 if failover_accept; then exit 1; fi
-[[ $(dbus get ss_failover_pending) = '11 12 1' ]]
-failover_commit_pending recovery
+failover_refs_match 11 12
+unset fss_trial_identity
+failover_accept
 failover_refs_match 12 11
-[[ $(dbus get ss_basic_shunt_default_node) = 12 ]]
-[[ $(dbus get ss_basic_shunt_default_node_identity) = id-12 ]]
+[[ $(dbus get ss_basic_shunt_default_node) = 11 ]]
+[[ $(dbus get ss_basic_shunt_default_node_identity) = id-11 ]]
 [[ ! -e db/ss_failover_pending ]]
 
 # Explicit DIRECT fallback stays DIRECT across mode 7 failover.
@@ -119,8 +124,7 @@ failover_refs_match 12 11
 [[ $(dbus get ss_basic_shunt_default_node) = DIRECT ]]
 [[ -z $(dbus get ss_basic_shunt_default_node_identity) ]]
 
-# During mode 7 failover trial, fss_shunt_get_effective_default_target routes non-DIRECT
-# fallback to fss_trial_node while keeping DIRECT when active rules exist.
+# Only a blank (follow-main) fallback tracks the candidate during a trial.
 sed -n '/^fss_shunt_get_effective_default_target()/,/^}/p' "$repo/fancyss/scripts/ss_node_shunt.sh" >"$tmp/shunt_default_fn.sh"
 source "$tmp/shunt_default_fn.sh"
 FSS_SHUNT_DIRECT_TARGET=DIRECT
@@ -130,6 +134,8 @@ fss_shunt_get_active_rule_count() { echo 1; }
 fss_shunt_get_default_node_id() { echo 11; }
 fss_shunt_get_configured_default_target() { dbus get ss_basic_shunt_default_node; }
 dbus set ss_basic_shunt_default_node=11
+[[ $(fss_trial_node=12 fss_shunt_get_effective_default_target) = 11 ]]
+dbus set ss_basic_shunt_default_node=
 [[ $(fss_trial_node=12 fss_shunt_get_effective_default_target) = 12 ]]
 [[ $(fss_trial_node= fss_shunt_get_effective_default_target) = 11 ]]
 dbus set ss_basic_shunt_default_node=DIRECT

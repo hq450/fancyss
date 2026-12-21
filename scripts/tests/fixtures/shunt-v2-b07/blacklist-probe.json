@@ -1,0 +1,222 @@
+{
+  "queries": [
+    {
+      "destIp": "198.51.100.18",
+      "domain": "video.example.test",
+      "family": "ipv4",
+      "ip": "192.0.2.90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "gfwlist"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    },
+    {
+      "destIp": "198.51.100.18",
+      "domain": "video.example.test",
+      "family": "ipv4",
+      "ip": "192.0.2.90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "gfwlist",
+        "black_list"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    },
+    {
+      "destIp": "198.51.100.18",
+      "domain": "video.example.test",
+      "family": "ipv4",
+      "ip": "192.0.2.90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "gfwlist",
+        "black_list",
+        "black_domain"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    },
+    {
+      "destIp": "198.51.100.18",
+      "domain": "video.example.test",
+      "family": "ipv4",
+      "ip": "192.0.2.90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "white_list",
+        "black_list"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    },
+    {
+      "destIp": "2001:db8:2::8",
+      "domain": "video.example.test",
+      "family": "ipv6",
+      "ip": "2001:db8:1::90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "gfwlist6"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    },
+    {
+      "destIp": "2001:db8:2::8",
+      "domain": "video.example.test",
+      "family": "ipv6",
+      "ip": "2001:db8:1::90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "gfwlist6",
+        "black_list6"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    },
+    {
+      "destIp": "2001:db8:2::8",
+      "domain": "video.example.test",
+      "family": "ipv6",
+      "ip": "2001:db8:1::90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "gfwlist6",
+        "black_list6",
+        "black_domain"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    },
+    {
+      "destIp": "2001:db8:2::8",
+      "domain": "video.example.test",
+      "family": "ipv6",
+      "ip": "2001:db8:1::90",
+      "mac": "02:00:00:00:00:90",
+      "network": "tcp",
+      "port": 443,
+      "protocol": "tls",
+      "sets": [
+        "white_list6",
+        "black_list6"
+      ],
+      "sniffed": true,
+      "targetType": "domain"
+    }
+  ],
+  "snapshot": {
+    "capabilities": {
+      "arch": "mtk",
+      "dnsGroupsMax": 20,
+      "dnsGroupsUsed": 6,
+      "dnsPlan": "chinadns-ng",
+      "ip6tables": true,
+      "ipsetV6": true,
+      "ipv6Deferred": false,
+      "ipv6Ready": true,
+      "isLite": false,
+      "policyRoutingV4": true,
+      "policyRoutingV6": true,
+      "supportedSidecars": [
+        "ssr",
+        "anytls",
+        "tuic"
+      ],
+      "tproxyV4": true,
+      "tproxyV6": true,
+      "unsupportedProtocols": [
+        "naive"
+      ],
+      "xtMacV4": true,
+      "xtMacV6": true
+    },
+    "mainId": "1",
+    "mainMode": 7,
+    "nodes": [
+      {
+        "id": "1",
+        "identity": "test-a",
+        "type": 4
+      },
+      {
+        "id": "2",
+        "identity": "test-b",
+        "type": 4
+      }
+    ],
+    "presets": [],
+    "profiles": {
+      "blacklist_policy": "legacy_before_user_rules",
+      "default_acl_mode": "follow",
+      "default_gate": {
+        "custom_ports": "",
+        "ingress_mode": "chnroute",
+        "legacy_udp_port_coupling": true,
+        "ports": "all",
+        "quic_block": true,
+        "udp": false
+      },
+      "devices": [],
+      "remaining_xray": {
+        "default_target": {
+          "kind": "main"
+        },
+        "global_ack": false,
+        "global_ack_digest": "",
+        "outbound_order": [],
+        "rules": [
+          {
+            "custom_domains": [
+              "domain:video.example.test"
+            ],
+            "custom_ips": [],
+            "enabled": true,
+            "id": "demo",
+            "match_type": "custom",
+            "name": "demo",
+            "network": "tcp,udp",
+            "port": "",
+            "preset_id": "",
+            "protocol": [],
+            "target": {
+              "identity": "test-b",
+              "kind": "node",
+              "label_snapshot": "",
+              "node_id": "2"
+            }
+          }
+        ]
+      },
+      "rev": 1,
+      "updated_at": 0,
+      "version": 2
+    },
+    "proxyIpv6": true,
+    "rulesetRev": "offline-b08"
+  }
+}

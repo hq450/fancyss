@@ -25,6 +25,15 @@ case "$1" in ''|,*|*,|*,,*|*[!a-zA-Z0-9,._/+=-]*) deny ;; esac
 wire=$1
 IFS=,; set -- $wire; unset IFS
 case "$1" in
+profile-grant)
+	shift
+	. /koolshare/scripts/ss_admin_profile.sh || deny
+	fss_profile_grant "$@" || deny
+	# Do not rely on the global ID or the firmware LAN address in base.sh.
+	# Only the approval for this challenge, phase and RPC is a valid ACK.
+	printf 'FSS-GRANT.%s.%s.%s' "$rpc_id" "$2" "$1" |
+		curl -q -fsS --noproxy '*' --max-time 10 --data-binary @- "http://127.0.0.1:3030/_resp/$rpc_id" >/dev/null || exit 1
+	exit 0 ;;
 read)
 	shift
 	fss_admin_view_allowed "$@" || deny
@@ -106,6 +115,7 @@ apply|commit|run)
 		flock -x 8 || deny
 		export FSS_CONFIG_FORM_LOCK=1 ;;
 	esac
+	if [ "$1" = start_shunt_hot ] && [ -e /koolshare/configs/fancyss/shunt-ledger/state.json ]; then deny; fi
 	if [ "$mode" != run ]; then
 		if [ "$mode" = apply ]; then
 			fss_admin_part_ok "$body" || deny
@@ -149,6 +159,11 @@ apply|commit|run)
 	export FSS_ADMIN_RPC=1
 	if [ "$mode" = run ] && [ "$1" = stop ]; then export FSS_CHECK_STOPPED=1; fi
 	case "$1" in
+	shunt-delete)
+		[ "$mode" = run ] || deny
+		. /koolshare/scripts/ss_shunt_catalog.sh || deny
+		fss_catalog_delete "$2" "$3" || deny
+		ID=$rpc_id; http_response "$rpc_id" >/dev/null ;;
 	ack-heartbeat)
 		consumed=$(
 			exec 9>/var/lock/fancyss-heartbeat.lock

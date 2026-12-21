@@ -23,25 +23,7 @@ fss_prepare_backup_node_json() {
 }
 
 
-fss_capture_legacy_backup_sh() {
-	local script_file="$1"
-	local output_file="$2"
-
-	[ -f "${script_file}" ] || return 1
-	[ -n "${output_file}" ] || return 1
-	: > "${output_file}"
-
-	(
-		_FSS_RESTORE_CAPTURE_OUT="${output_file}"
-		dbus() {
-			[ "$1" = "set" ] || return 0
-			[ -n "$2" ] || return 0
-			printf '%s\n' "$2" >> "${_FSS_RESTORE_CAPTURE_OUT}"
-		}
-		. "${script_file}"
-	) >/dev/null 2>&1
-}
-
+. "${FSS_INSTALL_SCRIPTS:-${KSROOT:-/koolshare}/scripts}/ss_shunt_backup.sh"
 
 fss_node_v2_to_legacy_script_lines() {
 	local node_index="$1"
@@ -75,7 +57,7 @@ fss_node_v2_to_legacy_script_lines() {
 }
 
 
-fss_export_native_backup() {
+fss_export_node_payload() {
 	local output_file="$1"
 	local progress_cb="$2"
 	local schema=$(fss_detect_storage_schema)
@@ -91,7 +73,7 @@ fss_export_native_backup() {
 	if [ -n "${progress_cb}" ] && type "${progress_cb}" >/dev/null 2>&1; then
 		progress_enabled=1
 	fi
-	tmp_dir=$(fss_mktemp_dir fss_backup)
+	tmp_dir=$(fss_mktemp_dir fss_backup) || return 1
 	if [ "${progress_enabled}" = "1" ];then
 		"${progress_cb}" "阶段1/5：准备导出环境..."
 	fi
@@ -100,11 +82,11 @@ fss_export_native_backup() {
 	if [ "${progress_enabled}" = "1" ];then
 		"${progress_cb}" "阶段2/5：导出普通配置..."
 	fi
-	global_json=$(fss_export_global_json)
+	global_json=$(fss_export_global_json) || { rm -rf "$tmp_dir"; return 1; }
 	if [ "${progress_enabled}" = "1" ];then
 		"${progress_cb}" "阶段3/5：导出访问控制配置..."
 	fi
-	acl_json=$(fss_export_acl_json)
+	acl_json=$(fss_export_acl_json) || { rm -rf "$tmp_dir"; return 1; }
 	printf '%s' "${global_json}" > "${tmp_dir}/global.json"
 	printf '%s' "${acl_json}" > "${tmp_dir}/acl.json"
 
@@ -212,7 +194,7 @@ fss_export_native_backup() {
 			node_next_id: $node_next_id,
 			acl: $acl[0]
 		}
-		' > "${output_file}"
+		' > "${output_file}" || { rm -rf "$tmp_dir"; return 1; }
 	if [ "${progress_enabled}" = "1" ];then
 		local output_size
 		output_size=$(du -h "${output_file}" 2>/dev/null | awk '{print $1}')
@@ -254,7 +236,7 @@ EOF
 		if [ -n "${progress_cb}" ] && type "${progress_cb}" >/dev/null 2>&1; then
 			"${progress_cb}" "阶段2/4：导出全局配置..."
 		fi
-		dbus list ss | grep -v '^ssconf_basic_' | grep -v '^ss_acl_' | grep -v '^ss_basic_enable=' | grep -v '^ssid_' | grep -v '^ss_failover_s4_3=' | while IFS= read -r line
+		dbus list ss | fss_owned_settings | grep -v '^ssconf_basic_' | grep -v '^ss_acl_' | grep -v '^ss_basic_enable=' | grep -v '^ssid_' | grep -v '^ss_failover_s4_3=' | while IFS= read -r line
 		do
 			[ -z "${line}" ] && continue
 			key=${line%%=*}
@@ -304,7 +286,7 @@ EOF
 		[ -n "${current_pos}" ] && printf 'dbus set ssconf_basic_node=%s\n' "$(fss_shell_quote "${current_pos}")"
 		[ -n "${failover_pos}" ] && printf 'dbus set ss_failover_s4_3=%s\n' "$(fss_shell_quote "${failover_pos}")"
 	else
-		dbus list ss | grep -v '^ss_basic_enable=' | grep -v '^ssid_' | while IFS= read -r line
+		dbus list ss | fss_owned_settings | grep -v '^ss_basic_enable=' | grep -v '^ssid_' | while IFS= read -r line
 		do
 			[ -z "${line}" ] && continue
 			key=${line%%=*}
@@ -412,302 +394,24 @@ fss_restore_legacy_backup_sh_fast() {
 	fi
 
 	echo_date "检测到兼容SH备份：普通配置${global_count}项，ACL配置${acl_count}项，节点${node_count}个。"
-	echo_date "开始恢复普通配置和ACL配置..."
-
-	fss_clear_all_node_storage
-	fss_clear_global_and_acl_storage
-	while IFS= read -r line
-	do
-		[ -n "${line}" ] || continue
-		key=${line%%=*}
-		value=${line#*=}
-		dbus set "${key}=${value}"
-	done < "${global_file}"
-	fss_cleanup_acl_default_port_keys >/dev/null 2>&1
-	echo_date "普通配置和ACL配置恢复完成！"
-
-	if [ ! -s "${order_file}" ];then
-		dbus set fss_data_schema=2
-		fss_set_storage_schema_cache 2
-		dbus set fss_node_next_id=1
-		dbus set fss_data_migrated=1
-		dbus remove fss_data_migration_notice
-		dbus remove fss_data_migration_time
-		dbus remove fss_data_legacy_snapshot
-		dbus remove fss_data_migrating
-		rm -rf "${tmp_dir}"
-		return 0
-	fi
-
-	echo_date "开始恢复节点到新存储结构..."
-	node_ts="$(fss_now_ts_ms)"
-	fss_legacy_node_dump_to_v2_tsv "${node_dump_file}" "${order_file}" "restore-sh" "${node_ts}" > "${tmp_dir}/nodes.tsv" || {
-		rm -rf "${tmp_dir}"
-		return 1
-	}
-	while IFS='	' read -r node_id node_b64
-	do
-		[ -n "${node_id}" ] || continue
-		[ -n "${node_b64}" ] || continue
-		dbus set "fss_node_${node_id}=${node_b64}"
-		restored_nodes=$((restored_nodes + 1))
-		if [ "${restored_nodes}" = "${node_count}" ] || [ $((restored_nodes % 50)) = 0 ];then
-			echo_date "恢复节点进度：${restored_nodes}/${node_count}"
-		fi
-	done < "${tmp_dir}/nodes.tsv" || {
-		rm -rf "${tmp_dir}"
-		return 1
-	}
-
-	order_csv=$(tr '\n' ',' < "${order_file}" | sed 's/,$//')
-	max_id=$(sed -n '$p' "${order_file}")
-	[ -n "${max_id}" ] || max_id=0
-
-	next_id=$((max_id + 1))
-	dbus set fss_node_order="${order_csv}"
-	if [ -n "${current_id}" ];then
-		grep -Fxq "${current_id}" "${order_file}" || current_id="$(sed -n '1p' "${order_file}")"
-	else
-		current_id="$(sed -n '1p' "${order_file}")"
-	fi
-	if [ -n "${failover_id}" ];then
-		grep -Fxq "${failover_id}" "${order_file}" || failover_id=""
-	fi
-	fss_set_current_node_id "${current_id}"
-	fss_set_failover_node_id "${failover_id}"
-	dbus set fss_node_next_id="${next_id}"
-	fss_touch_node_catalog_ts >/dev/null 2>&1
-	fss_touch_node_config_ts >/dev/null 2>&1
-	dbus set fss_data_schema=2
-	fss_set_storage_schema_cache 2
-	dbus set fss_data_migrated=1
-	dbus remove fss_data_migration_notice
-	dbus remove fss_data_migration_time
-	dbus remove fss_data_legacy_snapshot
-	dbus remove fss_data_migrating
-	echo_date "节点恢复完成：${restored_nodes}个节点。"
-
-	rm -rf "${tmp_dir}"
-	return 0
-}
-
-
-fss_restore_native_backup_v2() {
-	local json_file="$1"
-	local tmp_dir node_order_file global_tsv acl_tsv nodes_tsv
-	local node_id node_b64 current_id failover_id next_id max_id=0 restored_nodes=0
-	local key value_b64 value
-	local node_count=0 global_count=0 acl_count=0 node_ts=0
-
-	[ -f "${json_file}" ] || return 1
-	jq -e '.format == "fancyss-backup" and (.schema_version | tostring) == "2"' "${json_file}" >/dev/null 2>&1 || return 1
-
-	tmp_dir=$(fss_mktemp_dir fss_restore) || return 1
-	node_order_file="${tmp_dir}/order"
-	global_tsv="${tmp_dir}/global.tsv"
-	acl_tsv="${tmp_dir}/acl.tsv"
-	nodes_tsv="${tmp_dir}/nodes.tsv"
-
-	echo_date "JSON备份节点较多时可能耗时较长，请耐心等待..."
-	echo_date "阶段1/4：校验备份结构..."
-	jq -r '
-		if ((.node_order // []) | length) > 0 then
-			.node_order[]
-		else
-			.nodes[]._id // empty
-		end
-	' "${json_file}" | sed '/^$/d' | awk '!seen[$0]++' > "${node_order_file}" || {
-		rm -rf "${tmp_dir}"
-		return 1
-	}
-	node_count=$(wc -l < "${node_order_file}" 2>/dev/null)
-	global_count=$(jq '(.global // {}) | length' "${json_file}" 2>/dev/null)
-	acl_count=$(jq '(.acl // {}) | length' "${json_file}" 2>/dev/null)
-	[ -n "${global_count}" ] || global_count=0
-	[ -n "${acl_count}" ] || acl_count=0
-	[ -n "${node_count}" ] || node_count=0
-	echo_date "检测到JSON备份：普通配置${global_count}项，ACL配置${acl_count}项，节点${node_count}个。"
-
-	echo_date "阶段2/4：恢复普通配置和ACL配置..."
-	jq -r '
-		.global // {}
-		| to_entries[]?
-		| [.key, ((.value | if type == "string" then . else tostring end) | @base64)]
-		| @tsv
-	' "${json_file}" > "${global_tsv}" || {
-		rm -rf "${tmp_dir}"
-		return 1
-	}
-	jq -r '
-		.acl // {}
-		| to_entries[]?
-		| [.key, ((.value | if type == "string" then . else tostring end) | @base64)]
-		| @tsv
-	' "${json_file}" > "${acl_tsv}" || {
-		rm -rf "${tmp_dir}"
-		return 1
-	}
-
-	fss_clear_all_node_storage
-	fss_clear_global_and_acl_storage
-
-	while IFS='	' read -r key value_b64
-	do
-		[ -n "${key}" ] || continue
-		value=$(fss_b64_decode "${value_b64}")
-		dbus set "${key}=${value}"
-	done < "${global_tsv}"
-
-	while IFS='	' read -r key value_b64
-	do
-		[ -n "${key}" ] || continue
-		value=$(fss_b64_decode "${value_b64}")
-		dbus set "${key}=${value}"
-	done < "${acl_tsv}"
-	fss_cleanup_acl_default_port_keys >/dev/null 2>&1
-	echo_date "普通配置和ACL配置恢复完成！"
-
-	current_id=$(jq -r '.node_current // empty' "${json_file}")
-	failover_id=$(jq -r '.node_failover_backup // empty' "${json_file}")
-	next_id=$(jq -r '.node_next_id // empty' "${json_file}")
-	node_ts=$(fss_now_ts_ms)
-
-	if [ "${node_count}" -gt 0 ];then
-		echo_date "阶段3/4：准备节点数据，共 ${node_count} 个节点..."
-		jq -r \
-			--argjson ts "${node_ts}" '
-			def keep_common($k):
-				$k == "group"
-				or $k == "name"
-				or $k == "mode"
-				or $k == "type";
-			def keep_type($type; $k):
-				if $type == "0" then
-					$k == "server" or $k == "port" or $k == "method" or $k == "password" or $k == "ss_obfs" or $k == "ss_obfs_host"
-				elif $type == "1" then
-					$k == "server" or $k == "port" or $k == "method" or $k == "password" or $k == "rss_protocol" or $k == "rss_protocol_param" or $k == "rss_obfs" or $k == "rss_obfs_param"
-				elif $type == "3" then
-					$k == "server" or $k == "port" or $k == "v2ray_uuid" or $k == "v2ray_alterid" or $k == "v2ray_security" or $k == "v2ray_network" or $k == "v2ray_headtype_tcp" or $k == "v2ray_headtype_kcp" or $k == "v2ray_kcp_seed" or $k == "v2ray_headtype_quic" or $k == "v2ray_grpc_mode" or $k == "v2ray_grpc_authority" or $k == "v2ray_network_path" or $k == "v2ray_network_host" or $k == "v2ray_network_security" or $k == "v2ray_network_security_ai" or $k == "v2ray_network_security_alpn_h3" or $k == "v2ray_network_security_alpn_h2" or $k == "v2ray_network_security_alpn_http" or $k == "v2ray_network_security_sni" or $k == "v2ray_mux_concurrency" or $k == "v2ray_json" or $k == "v2ray_use_json" or $k == "v2ray_mux_enable"
-				elif $type == "4" then
-					$k == "server" or $k == "port" or $k == "xray_uuid" or $k == "xray_alterid" or $k == "xray_prot" or $k == "xray_encryption" or $k == "xray_flow" or $k == "xray_network" or $k == "xray_headtype_tcp" or $k == "xray_headtype_kcp" or $k == "xray_kcp_seed" or $k == "xray_headtype_quic" or $k == "xray_grpc_mode" or $k == "xray_grpc_authority" or $k == "xray_xhttp_mode" or $k == "xray_xhttp_extra" or $k == "xray_fm" or $k == "xray_network_path" or $k == "xray_network_host" or $k == "xray_network_security" or $k == "xray_network_security_ai" or $k == "xray_network_security_alpn_h3" or $k == "xray_network_security_alpn_h2" or $k == "xray_network_security_alpn_http" or $k == "xray_network_security_sni" or $k == "xray_pcs" or $k == "xray_vcn" or $k == "xray_fingerprint" or $k == "xray_publickey" or $k == "xray_shortid" or $k == "xray_spiderx" or $k == "xray_show" or $k == "xray_json" or $k == "xray_use_json"
-				elif $type == "5" then
-					$k == "server" or $k == "port" or $k == "trojan_ai" or $k == "trojan_alpn_h3" or $k == "trojan_alpn_h2" or $k == "trojan_alpn_http" or $k == "trojan_uuid" or $k == "trojan_sni" or $k == "trojan_pcs" or $k == "trojan_vcn" or $k == "trojan_tfo" or $k == "trojan_plugin" or $k == "trojan_obfs" or $k == "trojan_obfshost" or $k == "trojan_obfsuri"
-				elif $type == "6" then
-					$k == "naive_prot" or $k == "naive_server" or $k == "naive_port" or $k == "naive_user" or $k == "naive_pass"
-				elif $type == "7" then
-					$k == "tuic_json"
-				elif $type == "8" then
-					$k == "hy2_server" or $k == "hy2_port" or $k == "hy2_hop_interval" or $k == "hy2_pass" or $k == "hy2_up" or $k == "hy2_dl" or $k == "hy2_obfs" or $k == "hy2_obfs_pass" or $k == "hy2_sni" or $k == "hy2_pcs" or $k == "hy2_vcn" or $k == "hy2_ai" or $k == "hy2_tfo" or $k == "hy2_cg" or $k == "hy2_fm"
-				elif $type == "9" then
-					$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle" or $k == "anytls_ai"
-				elif $type == "10" then
-					$k == "chain_relay_id" or $k == "chain_relay_identity" or $k == "chain_landing_id" or $k == "chain_landing_identity"
-				else
-					false
-				end;
-			def restore_source:
-				if ((._source // "") != "") then
-					.
-				elif ((._profile_id // "") != "") then
-					._source = "subscribe"
-				elif ((._source_scope // "") != "" and (._source_scope // "") != "local") then
-					._source = "subscribe"
-				elif ((._airport_identity // "") != "" and (._airport_identity // "") != "local") then
-					._source = "subscribe"
-				elif ((._source_url_hash // "") != "") then
-					._source = "subscribe"
-				else
-					._source = "restore"
-				end;
-			def prune:
-				. as $root
-				| (($root.type // "") | tostring) as $type
-				| with_entries(select((.key | startswith("_")) or keep_common(.key) or keep_type($type; .key)));
-			(.nodes | map({key: ((._id // "") | tostring), value: .}) | from_entries) as $nodes_map
-			| ((.node_order // []) | map(tostring) | map(select(length > 0))) as $order0
-			| ($order0 | if length > 0 then . else (.nodes | map((._id // "") | tostring) | map(select(length > 0))) end) as $order
-			| $order[]
-			| . as $id
-			| ($nodes_map[$id] // empty)
-			| with_entries(select(.value != "" and .value != null))
-			| del(.server_ip, .latency, .ping)
-				| if ((.type // "") == "4" and ((.xray_prot // "") == "")) then .xray_prot = "vless" else . end
-				| ._schema = 2
-				| ._id = $id
-				| ._rev = (((._rev // 0) | tonumber? // 0) + 1)
-				| ._b64_mode = ((._b64_mode // "") | if . == "" then "raw" else . end)
-				| ._updated_at = $ts
-				| ._created_at = (((._created_at // $ts) | tonumber? // $ts) | if . < 1000000000000 then (. * 1000) else . end)
-				| restore_source
-				| prune
-				| [$id, (tojson | @base64)] | @tsv
-			' "${json_file}" > "${nodes_tsv}" || {
-			rm -rf "${tmp_dir}"
-			return 1
+	: > "$tmp_dir/nodes.tsv"
+	if [ -s "$order_file" ]; then
+		node_ts=$(fss_now_ts_ms)
+		fss_legacy_node_dump_to_v2_tsv "$node_dump_file" "$order_file" "restore-sh" "$node_ts" >"$tmp_dir/nodes.tsv" || {
+			rm -rf "$tmp_dir"; return 1
 		}
-		restored_nodes=$(wc -l < "${nodes_tsv}" 2>/dev/null)
-		[ -n "${restored_nodes}" ] || restored_nodes=0
-		[ "${restored_nodes}" = "${node_count}" ] || {
-			rm -rf "${tmp_dir}"
-			return 1
-		}
-	else
-		: > "${nodes_tsv}"
+		[ -n "$current_id" ] || current_id=$(sed -n '1p' "$order_file")
 	fi
-
-	echo_date "阶段4/4：写入节点数据..."
-	restored_nodes=0
-	max_id=0
-	while IFS='	' read -r node_id node_b64
-	do
-		[ -n "${node_id}" ] || continue
-		[ -n "${node_b64}" ] || continue
-		dbus set "fss_node_${node_id}=${node_b64}"
-		restored_nodes=$((restored_nodes + 1))
-		if [ "${node_id}" -gt "${max_id}" ] 2>/dev/null;then
-			max_id="${node_id}"
-		fi
-		if [ "${restored_nodes}" = "1" ] || [ $((restored_nodes % 25)) = 0 ] || [ "${restored_nodes}" = "${node_count}" ];then
-			echo_date "JSON节点恢复进度：${restored_nodes}/${node_count}"
-		fi
-	done < "${nodes_tsv}"
-
-	if [ -z "${next_id}" ] || [ "${next_id}" -le "${max_id}" ] 2>/dev/null;then
-		next_id=$((max_id + 1))
-	fi
-	[ "${node_count}" -gt 0 ] || next_id=1
-
-	dbus set fss_data_schema=2
-	fss_set_storage_schema_cache 2
-	if [ "${node_count}" -gt 0 ];then
-		dbus set fss_node_order="$(tr '\n' ',' < "${node_order_file}" | sed 's/,$//')"
-		if [ -n "${current_id}" ];then
-			grep -Fxq "${current_id}" "${node_order_file}" || current_id=$(sed -n '1p' "${node_order_file}")
-		else
-			current_id=$(sed -n '1p' "${node_order_file}")
-		fi
-		if [ -n "${failover_id}" ];then
-			grep -Fxq "${failover_id}" "${node_order_file}" || failover_id=""
-		fi
-		fss_set_current_node_id "${current_id}"
-		fss_set_failover_node_id "${failover_id}"
-	else
-		dbus remove fss_node_order
-		fss_set_current_node_id ""
-		fss_set_failover_node_id ""
-	fi
-	dbus set fss_node_next_id="${next_id}"
-	fss_touch_node_catalog_ts >/dev/null 2>&1
-	fss_touch_node_config_ts >/dev/null 2>&1
-	dbus set fss_data_migrated=1
-	dbus remove fss_data_migration_notice
-	dbus remove fss_data_migration_time
-	dbus remove fss_data_legacy_snapshot
-	dbus remove fss_data_migrating
-	dbus set ss_basic_enable="0"
-	echo_date "节点恢复完成：${restored_nodes}个节点。"
-
-	rm -rf "${tmp_dir}"
-	return 0
+	local rc=0
+	jq -Rn --arg cur "$current_id" --arg fo "$failover_id" --rawfile vals "$global_file" --rawfile rows "$tmp_dir/nodes.tsv" --rawfile ids "$order_file" '
+		(reduce ($vals|split("\n")[]|select(length>0)) as $line ({};
+			($line|index("=")) as $at | .[$line[:$at]]=$line[$at+1:])) as $db |
+		($ids|split("\n")|map(select(length>0))) as $order |
+		{format:"fancyss-backup",schema_version:2,global:($db|with_entries(select(.key|startswith("ss_acl_")|not))),
+		 acl:($db|with_entries(select(.key|startswith("ss_acl_")))),
+		 nodes:($rows|split("\n")|map(select(length>0)|split("\t")|.[1]|@base64d|fromjson)),
+		 node_order:$order,node_current:$cur,node_failover_backup:$fo,node_next_id:((($order|map(tonumber)|max)//0)+1)}' >"$tmp_dir/legacy.json" &&
+		fss_restore_native_backup_v2 "$tmp_dir/legacy.json" || rc=1
+	rm -rf "$tmp_dir"
+	return "$rc"
 }
-

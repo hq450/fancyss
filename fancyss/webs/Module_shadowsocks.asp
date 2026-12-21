@@ -2070,7 +2070,18 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
-<script src="/res/ss-admin.js?v=11"></script>
+<script src="/res/ss-admin.js?v=12"></script>
+<script src="/res/ss-shunt-page.js?v=b29.1"></script>
+<style>
+#tablet_6 {width:100%;min-width:0;box-sizing:border-box}
+#fss_shunt_v2 {width:100%;min-width:0;isolation:isolate}
+#fss_shunt_message,#fss_legacy_notice {padding:10px 12px;background:rgba(154,115,20,.18);color:#ffe199;line-height:1.6;border-left:3px solid #e8bc57}
+.fss-host-links {display:flex;gap:16px;justify-content:flex-end;align-items:center;margin:8px 0}
+.fss-host-links button,#fss_legacy_return {font:inherit;background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:5px 0}
+#app.fss-routing-bound:not(.fss-routing-inspect) #show_btn5,#app.fss-routing-bound:not(.fss-routing-inspect) #show_btn8,
+#app.fss-routing-inspect #apply_button {display:none!important}
+#app.fss-routing-bound #tablet_5,#app.fss-routing-bound #tablet_8 {pointer-events:none;opacity:.7}
+</style>
 <script src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.6.8"></script>
@@ -2373,6 +2384,8 @@ function init() {
 	bind_shunt_hint_global_events();
 	try_ws_connect(true);
 	get_dbus_data(function() {
+		if (window.fssShuntPage) fssShuntPage.init();
+		else $("#fss_shunt_message").text("高级分流宿主未加载，请强制刷新页面。").show();
 		check_node_migration_notice();
 		wait_ws_probe_then_start_status(0);
 	});
@@ -6025,30 +6038,22 @@ function resolve_node_id(nodeId, allowBlank) {
 	return allowBlank ? "" : get_first_node_id();
 }
 function resolve_node_id_by_identity(identity, allowBlank) {
-	var ids = ss_nodes || [];
-	var idx = 0;
-	var nodeId = "";
-	identity = identity ? String(identity) : "";
-	if (identity) {
-		for (idx = 0; idx < ids.length; idx++) {
-			nodeId = String(ids[idx] || "");
-			if (nodeId && get_node_identity(nodeId) == identity) {
-				return nodeId;
-			}
-		}
+	var ids = ss_nodes || [], match = "";
+	identity = String(identity || "");
+	if (!identity) return allowBlank ? "" : get_first_node_id();
+	for (var idx = 0; idx < ids.length; idx++) {
+		var id = String(ids[idx] || "");
+		if (!id || get_node_identity(id) !== identity) continue;
+		if (match) return "";
+		match = id;
 	}
-	return allowBlank ? "" : get_first_node_id();
+	return match;
 }
 function resolve_node_id_with_identity(nodeId, identity, allowBlank) {
 	var resolved = resolve_node_id(nodeId, true);
-	if (resolved) {
-		return resolved;
-	}
-	resolved = resolve_node_id_by_identity(identity, true);
-	if (resolved) {
-		return resolved;
-	}
-	return allowBlank ? "" : get_first_node_id();
+	if (!identity) return resolved || (allowBlank ? "" : get_first_node_id());
+	if (resolved && get_node_identity(resolved) === String(identity)) return resolved;
+	return resolve_node_id_by_identity(identity, true);
 }
 function get_fss_raw_node(nodeId) {
 	if (!nodeId) {
@@ -7725,7 +7730,7 @@ function get_saved_shunt_default_node_id() {
 	if (is_shunt_direct_target(value)) {
 		return SHUNT_DIRECT_TARGET;
 	}
-	return resolve_node_id(value, true);
+	return resolve_node_id_with_identity(value, get_saved_shunt_default_node_identity(), true);
 }
 function get_saved_shunt_default_node_identity() {
 	return $.trim(db_ss["ss_basic_shunt_default_node_identity"] || "");
@@ -8292,6 +8297,7 @@ function delete_shunt_custom_preset_from_form() {
 	if (!presetId || presetId == "__new__") {
 		return false;
 	}
+	if (!window.fssShuntPage || !fssShuntPage.remove || fssShuntPage.remove("preset",String(presetId))) return false;
 	var oldPresets = JSON.stringify(shuntCustomPresetsState || []);
 	var oldRules = JSON.stringify(shuntRulesState || []);
 	for (var i = 0; i < shuntCustomPresetsState.length; i++) {
@@ -8317,6 +8323,7 @@ function delete_shunt_custom_preset_from_form() {
 	return false;
 }
 function save_shunt_custom_preset_from_form() {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var existingId = $("#shunt_custom_pick").val() || "";
 	if (existingId == "__new__") {
 		existingId = "";
@@ -8437,6 +8444,7 @@ function check_shunt_rule_limits(rules) {
 	return true;
 }
 function update_shunt_default_target(nodeId) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	if (is_shunt_direct_target(nodeId)) {
 		shuntFallbackNodeId = SHUNT_DIRECT_TARGET;
 	} else {
@@ -8545,6 +8553,7 @@ function get_shunt_ingress_mode_text(mode) {
 	return normalize_shunt_ingress_mode(mode) == "5" ? "全量引流" : "大陆白名单引流";
 }
 function update_shunt_ingress_mode(mode) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	if (E("ss_basic_shunt_ingress_mode")) {
 		E("ss_basic_shunt_ingress_mode").value = normalize_shunt_ingress_mode(mode);
 	}
@@ -9458,6 +9467,7 @@ function handle_shunt_rule_card_click(ruleId, event) {
 	return false;
 }
 function delete_shunt_rule(ruleId, event) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	if (event) {
 		event.preventDefault();
 		event.stopPropagation();
@@ -9476,6 +9486,7 @@ function delete_shunt_rule(ruleId, event) {
 	return false;
 }
 function move_shunt_rule_to(ruleId, targetRuleId, placeBefore) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var fromIndex = -1;
 	var targetIndex = -1;
 	for (var i = 0; i < shuntRulesState.length; i++) {
@@ -9581,6 +9592,7 @@ function show_shunt_rule_restart_notice() {
 	}
 }
 function save_shunt_rule_editor_state(editing, originalRulesState, layerIndex) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var nextRule = normalize_shunt_rule(editing, 1);
 	var selectedSource = $("#shunt_rule_source").val() || "";
 	var selectedAction = get_shunt_editor_selected_action();
@@ -9650,6 +9662,7 @@ function save_shunt_rule_editor_state(editing, originalRulesState, layerIndex) {
 	return true;
 }
 function open_shunt_rule_editor(ruleId, overrides) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var editing = null;
 	var originalRulesState = JSON.stringify(shuntRulesState || []);
 	close_shunt_hint();
@@ -13295,6 +13308,7 @@ function show_socks5_direct_confirm_layer(items, onContinue) {
 }
 function save(_chainValidated, _socksConfirmed) {
 	if (fssApplyPending) return;
+	if (!window.fssShuntPage || fssShuntPage.save()) return false;
 	var dbus = {};
 	var node_sel = resolve_node_id(E("ssconf_basic_node").value);
 	var saveMainPanelNode = false;
@@ -13928,6 +13942,7 @@ function is_xray_client_node(nodeId){
 }
 
 function should_use_shunt_hot_reload(post_dbus){
+	if (typeof window !== "undefined" && window.fssShuntPage && !window.fssShuntPage.legacy()) return false;
 	if (!post_dbus) return false;
 	if (!E("ss_basic_enable") || !E("ss_basic_enable").checked) return false;
 	if (!E("ss_basic_mode")) return false;
@@ -14370,6 +14385,7 @@ function push_subscription_data(action, obj, title, profileId, affectsNodeList) 
 	}, failed);
 }
 function persist_shunt_local_fields(fields, successText) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var id = parseInt(Math.random() * 100000000);
 	var ok = false;
 	var errMsg = "";
@@ -14408,6 +14424,7 @@ function persist_shunt_local_fields(fields, successText) {
 	return true;
 }
 function persist_shunt_custom_presets_state(extraFields, successText) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var fields = $.extend({}, extraFields || {});
 	fields["ss_basic_shunt_custom_presets"] = encode_shunt_custom_presets_payload(shuntCustomPresetsState);
 	if (fields["ss_basic_shunt_custom_presets"].length > SHUNT_CUSTOM_PRESETS_FIELD_MAX) {
@@ -15929,6 +15946,11 @@ function enqueue_schema2_node_delete(nodeId) {
 	if (batch_test_running || single_test_running || batch_stop_pending) {
 		return false;
 	}
+	if (!window.fssShuntPage || !fssShuntPage.remove ||
+		fssShuntPage.remove("node", nodeId, get_node_identity(nodeId), function() {
+			schedule_schema2_node_cache_prune(nodeId);
+			schedule_schema2_node_delete_refresh(get_node_table_scroll_top());
+		})) return false;
 	if (schema2NodeDeletePendingMap[nodeId]) {
 		return false;
 	}
@@ -17643,6 +17665,7 @@ function get_node_card_protocol_class(c) {
 	return "";
 }
 function select_node_card(nodeId) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	if (new Date().getTime() < nodeCardSuppressSelectUntil) {
 		return false;
 	}
@@ -21780,6 +21803,9 @@ var tab_actions = {
 			noAutoStart: true
 		});
 	},
+	6: function() {
+		$('#apply_button,#ss_failover_save').hide();
+	},
 	7: function() {
 		refresh_rule_counts();
 		$('#apply_button').hide();
@@ -21818,6 +21844,7 @@ function handle_tab_click() {
 		stop_node_latency_live_runtime();
 	}
 	tabSelect(idx);
+	if (window.fssShuntPage) fssShuntPage.tab(idx);
 	if (tab_actions[idx]) {
 		tab_actions[idx]();
 	}
@@ -23020,6 +23047,7 @@ function getACLConfigs() {
 	return acl_confs;
 }
 function delTr(o) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var id = $(o).attr("id");
 	var ids = id.split("_");
 	var p = "ss_acl";
@@ -24224,6 +24252,7 @@ function restore_acl_inline_changes(snap) {
 }
 
 function save_acl_editor_rule(layerIndex) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	var matchMode = aclEditorState.matchMode || "mac";
 	var ipVal = E("acl_ed_ip") ? String(E("acl_ed_ip").value || "").trim() : "";
 	var macRaw = E("acl_ed_mac") ? String(E("acl_ed_mac").value || "").trim() : "";
@@ -24370,6 +24399,7 @@ function save_acl_editor_rule(layerIndex) {
 }
 
 function open_acl_rule_editor(rowId) {
+	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
 	hide_acl_source_tip();
 	var isEdit = !!(rowId !== null && typeof rowId !== "undefined" && String(rowId) !== "");
 	var existing = isEdit ? (acl_confs[String(rowId)] || null) : null;
@@ -25088,6 +25118,7 @@ function toggleKeyMask(o, show){
 														<td cellpadding="0" cellspacing="0" style="padding:0" border="1" bordercolor="#222">
 															<input id="show_btn0" class="show-btn0" style="cursor:pointer" type="button" value="帐号设置" />
 															<input id="show_btn1" class="show-btn1" style="cursor:pointer" type="button" value="节点管理" />
+															<input id="show_btn6" class="show-btn6" style="cursor:pointer" type="button" value="高级分流" />
 															<input id="show_btn5" class="show-btn5" style="cursor:pointer;display:none;" type="button" value="节点分流" />
 															<input id="show_btn2" class="show-btn2" style="cursor:pointer" type="button" value="故障转移" />
 															<input id="show_btn3" class="show-btn3" style="cursor:pointer" type="button" value="DNS设定" />
@@ -25272,6 +25303,15 @@ function toggleKeyMask(o, show){
 													<input id="edit_node" style="display: none;" class="button_gen" type="button" onclick="edit_ss_node_conf(save_flag);" value="修改">
 													<a id="continue_add" style="display: none;margin-left: 20px;"><input id="continue_add_box" type="checkbox"  />连续添加</a>
 												</div>
+											</div>
+											<div id="fss_legacy_notice" style="display:none">高级分流已接管，旧规则仅供核对。 <button type="button" id="fss_legacy_return">返回高级分流</button></div>
+											<div id="tablet_6" style="display:none">
+												<div class="fss-host-links">
+													<button type="button" id="fss_shunt_legacy">查看旧版访问控制</button>
+													<button type="button" id="fss_shunt_retry">重新加载</button>
+												</div>
+												<div id="fss_shunt_message" role="status">正在核对路由器上的配置版本…</div>
+												<div id="fss_shunt_v2"></div>
 											</div>
 											<div id="tablet_0" style="display: none;">
 												<table id="table_basic" width="100%" border="0" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable">

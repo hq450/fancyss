@@ -1,0 +1,160 @@
+#!/bin/sh
+# Catalog events contain no credentials. Re-read the actual catalog under
+# the runtime locks; do not trust an ID or a mapping supplied by a browser.
+fss_catalog_bound() {
+	local dir="${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger"
+	[ -e "$dir/state.json" ] || [ -L "$dir/state.json" ] || [ -L "$dir" ] || [ -e "$dir/catalog.pending" ]
+}
+fss_catalog_notify() (
+	fss_catalog_bound || exit 0
+	case "$1" in nodes|presets|rules|compact) ;; *) exit 1 ;; esac
+	umask 077
+	local dir="${profile_root:-/var/run/fancyss-profile}"
+	[ ! -L "$dir" ] && mkdir -p "$dir" &&
+		ls -ldn "$dir" | awk '$1=="drwx------" && $3==0 {ok=1}END{exit !ok}' || exit 1
+	echo "$1" >"$dir/catalog.event.$$" && mv -f "$dir/catalog.event.$$" "$dir/catalog.event"
+)
+
+fss_catalog_usage() (
+	local dir tool
+	fss_catalog_bound || { echo '{"ok":true,"inUse":false,"legacy":true}';exit; }
+	dir=$(cd -P "${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger" && pwd -P) || exit 1
+	tool="${KSROOT:-/koolshare}/bin/node-tool"
+	case "$1" in node|preset) ;; *) exit 1 ;; esac
+	jq -cn --arg kind "$1" --arg id "$2" --arg identity "${3:-}" \
+		'{op:"catalog-usage",query:{kind:$kind,id:$id,identity:$identity}}' |
+		"$tool" shunt-journal --output-dir "$dir" --stdin
+)
+
+# This pipe is private. The unredacted catalog must never reach an admin
+# response, shell argument or /tmp/upload.
+fss_catalog_input() (
+	local dir="${1:-${KSROOT:-/koolshare}/ss/rules_ng2}" node="${KSROOT:-/koolshare}/bin/node-tool" rev
+	type fss_ruleset_revision >/dev/null 2>&1 || . "${KSROOT:-/koolshare}/scripts/ss_shunt_archive.sh" || exit 1
+	rev=$(fss_ruleset_revision "$dir/meta/presets.json") || exit 1
+	# The v2 archive owns custom presets. Do not inject stale legacy DBus
+	# definitions during an unrelated node or DAT update.
+	"$node" node2json --format json |
+		jq -ces --slurpfile p "$dir/meta/presets.json" --arg rev "$rev" '
+		select(length==1 and (.[0]|type=="array") and ($p|length)==1) |
+		{op:"catalog-check",catalog:{
+		nodes:(.[0]|map(.id=(._id|tostring)|.identity=(._identity//"")|.type=(.type|tonumber)|
+			del(._rev,._updated_at,.server_ip,.latency,.ping))),
+		presets:($p[0]|map({id,site,ip})),rulesetRev:$rev}}'
+)
+
+# The runtime supplies txn_store, txn_host_verify and txn_host_restore.
+# The saved generation may be a newer draft. It is never a launch input.
+fss_catalog_finish() {
+	local action="$1" proof_key="$2"
+	jq -cn --arg ticket "$catalog_ticket" --arg op "catalog-$action" --arg key "$proof_key" '
+		{op:$op,ticket:$ticket,verified:{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}}' |
+		txn_store >"$txn_work/catalog.result" &&
+		jq -e .ok "$txn_work/catalog.result" >/dev/null
+}
+fss_catalog_recover() {
+	local catalog_ticket key_before status
+	status=$(echo '{"op":"catalog-status"}' | txn_store) || return 1
+	printf '%s\n' "$status" | jq -e '.pending' >/dev/null || return 0
+	catalog_ticket=$(printf '%s\n' "$status" | jq -er .ticket) || return 1
+	key_before=$(txn_read state | jq -er .applied.key) || return 1
+	txn_host_restore && txn_verify applied || return 1
+	if printf '%s\n' "$status" | jq -e .committed >/dev/null; then
+		fss_catalog_finish commit "$key_before"
+	else
+		fss_catalog_finish abort "$key_before"
+	fi
+}
+
+# Keep the runtime verification channel available for probes. Only the
+# final reply may be redirected to a caller-owned private file.
+fss_catalog_reply() {
+	if [ -n "$catalog_output" ]; then
+		jq -ce "$@" >"$catalog_output"
+	else
+		jq -ce "$@"
+	fi
+}
+
+fss_catalog_apply() {
+	local catalog_output="${2:-}"
+	local request="$1" plan="$txn_work/catalog.plan" catalog_ticket candidate_key
+	local file="$txn_work/catalog.candidate" state
+	[ ! -e "$txn_dir/txn.json" ] && [ ! -e "$txn_dir/catalog.pending" ] || return 1
+	txn_store <"$request" >"$plan" || return 1
+	state=$(jq -er .status "$plan") || return 1
+	case "$state" in
+	noop|blocked) fss_catalog_reply '{ok,status,savedRev,appliedRev,report}' "$plan";return ;;
+	changed) ;;
+	*) return 1 ;;
+	esac
+	catalog_ticket=$(jq -er .ticket "$plan") || return 1
+	candidate_key=$(jq -ce --arg ticket "$catalog_ticket" '.op="catalog-stage"|.ticket=$ticket' "$request" |
+		txn_store | jq -er 'select(.status=="staged")|.key') || return 1
+	if jq -cn --arg ticket "$catalog_ticket" '{op:"catalog-candidate",ticket:$ticket}' | txn_store >"$file" &&
+		txn_catalog_launch "$file" && txn_host_verify "$file" &&
+		fss_catalog_finish commit "$candidate_key"; then
+		txn_host_finish || return 1
+	else
+		# A lost commit reply is resolved using the actual head. Never
+		# roll back a generation which already won the atomic rename.
+		if [ -e "$txn_dir/catalog.pending" ]; then
+			fss_catalog_recover || { fss_catalog_reply -n '{"ok":false,"status":"failed_rollback_error"}';return; }
+		elif [ "$(txn_read state|jq -er .applied.key)" != "$candidate_key" ]; then
+			return 1
+		fi
+	fi
+	fss_catalog_reply --slurpfile p "$plan" '.+{ok:(.status=="applied"),report:$p[0].report}' "$txn_work/catalog.result"
+}
+
+# Consume only while the service owner holds the writer locks. An event
+# arriving after the rename stays queued, even on a failed attempt.
+fss_catalog_drain() {
+	local dir="${profile_root:-/var/run/fancyss-profile}" req="$txn_work/catalog.live"
+	local rc=0
+	if [ -f "$dir/catalog.event" ]; then
+		mv "$dir/catalog.event" "$dir/catalog.processing" || return 1
+	fi
+	[ -f "$dir/catalog.processing" ] || return 0
+	fss_catalog_input >"$req" && fss_catalog_apply "$req" "$txn_work/catalog.reply" &&
+		jq -e '.ok and (.status=="applied" or .status=="noop")' "$txn_work/catalog.reply" >/dev/null || rc=1
+	rm -f "$req"
+	[ "$rc" = 0 ] && rm "$dir/catalog.processing"
+}
+
+fss_catalog_switch() {
+	local req
+	[ -n "${txn_work:-}" ] && type txn_catalog_launch >/dev/null 2>&1 || return 1
+	req="$txn_work/catalog.switch"
+	fss_catalog_input | jq -ce --arg a "$1" --arg b "$2" --arg c "$3" --arg d "$4" \
+		'.switchMain={fromId:$a,fromIdentity:$b,toId:$c,toIdentity:$d}' >"$req" && [ -s "$req" ] &&
+		fss_catalog_apply "$req" "$txn_work/catalog.reply" &&
+		jq -e '.ok and .status=="applied"' "$txn_work/catalog.reply" >/dev/null
+}
+
+fss_catalog_check_rules() (
+	local ledger
+	ledger=$(cd -P "${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger" && pwd -P) || exit 1
+	fss_catalog_input "$1" | "${KSROOT:-/koolshare}/bin/node-tool" shunt-journal --output-dir "$ledger" --stdin |
+		jq -es 'length==1 and .[0].ok' >/dev/null
+)
+
+# Verify again inside the writer critical section. Never let a stale page
+# submit an unqualified DBus removal ahead of the reference check.
+fss_catalog_delete() (
+	local id="$1" identity="$2" tool="${KSROOT:-/koolshare}/bin/node-tool" out
+	exec 6>/var/lock/fancyss.lock 7>/var/lock/fancyss-online-update.lock 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock || exit 1
+	flock -n 6 && flock -n 7 && flock -n 8 && flock -n 9 && fss_catalog_bound || exit 1
+	[ -n "$identity" ] && [ "$id" != "$(dbus get fss_node_current)" ] &&
+		[ "$id" != "$(dbus get fss_node_failover_backup)" ] &&
+		[ "$identity" != "$(dbus get fss_node_failover_identity)" ] || exit 1
+	fss_catalog_usage node "$id" "$identity" | jq -es 'length==1 and .[0].ok and (.[0].inUse==false)' >/dev/null || exit 1
+	"$tool" node2json --format json | jq -es --arg id "$id" --arg key "$identity" '
+		length==1 and (.[0]|type=="array" and
+		any(.[];(._id|tostring)==$id and ._identity==$key) and
+		all(.[];(.type|tostring)!="10" or
+			((.chain_relay_id|tostring)!=$id and (.chain_landing_id|tostring)!=$id and
+			.chain_relay_identity!=$key and .chain_landing_identity!=$key)))' >/dev/null || exit 1
+	out=$("$tool" delete-node --ids "$id" --identity "$identity") &&
+		printf '%s\n' "$out" | grep -qx 'removed: 1' && fss_catalog_notify nodes
+)

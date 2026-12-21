@@ -15,6 +15,9 @@ FSS_INSTALL_SCRIPTS="$DIR/scripts"
 [ -f "${DIR}/scripts/ss_node_common.sh" ] && source "${DIR}/scripts/ss_node_common.sh"
 [ -f "${DIR}/scripts/ss_subscribe_profile_lib.sh" ] && source "${DIR}/scripts/ss_subscribe_profile_lib.sh"
 . "$DIR/scripts/ss_log.sh"
+. "$DIR/scripts/ss_lifecycle.sh" || exit 1
+fss_checkpoint=""
+fss_stopped=0
 unset FSS_INSTALL_SCRIPTS
 module=${DIR##*/}
 LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
@@ -1087,7 +1090,8 @@ platform_test(){
 }
 
 exit_install(){
-	local state=$1
+	local state="${1:-0}"
+	if [ -n "${fss_checkpoint:-}" ]; then fss_checkpoint_end "$state" || state=1; fi
 	local PKG_ARCH=$(cat ${DIR}/.valid)
 	cleanup_install_tmp
 	case $state in
@@ -1893,7 +1897,7 @@ plan_manifest_install() {
 
 	# Also catch legacy/dropped binaries & scripts when upgrading from <= 3.6.5 (without .installed_sizes) or full->lite.
 	for fpath in \
-		/koolshare/scripts/ss_* /koolshare/webs/Module_shadowsocks* \
+		/koolshare/webs/Module_shadowsocks.asp \
 		/koolshare/ss/rules/shunt /koolshare/ss/rules/gfwlist.gz /koolshare/ss/rules/chnlist.gz \
 		/koolshare/ss/rules/adslist.gz /koolshare/ss/rules/chnroute.txt /koolshare/ss/rules/chnroute6.txt \
 		/koolshare/ss/rules/apple_china.txt /koolshare/ss/rules/google_china.txt \
@@ -2124,7 +2128,7 @@ estimate_reclaimable_jffs_kb() {
 	local path="" name=""
 	set --
 	[ -d /koolshare/ss ] && [ ! -L /koolshare/ss ] && set -- "$@" /koolshare/ss
-	for path in /koolshare/scripts/ss_* /koolshare/webs/Module_shadowsocks*; do
+	for path in /koolshare/webs/Module_shadowsocks.asp; do
 		[ -e "${path}" ] && [ ! -L "${path}" ] || continue
 		set -- "$@" "${path}"
 	done
@@ -2386,11 +2390,43 @@ install_now(){
 		fi
 	fi
 
+	# Protect both installation branches before the first migration write.
+	exec 5>/var/lock/fss-lifecycle.lock || exit_install 1
+	flock -n 5 && fss_checkpoint_begin || { echo_date "无法保存安装前的恢复副本，保持原配置。";exit_install 1; }
+	trap 'fss_checkpoint_end 1' EXIT
+	trap 'exit_install 1' HUP INT TERM
+
+	# Capture ACL and the old shared tree before stop or any defaults.
+	local archive_init="" archive_key="" archive_rev="" archive_status=""
+	if "$DIR/bin/node-tool" shunt-journal --help 2>/dev/null | grep -q archive-install; then
+		. "$DIR/scripts/ss_shunt_archive.sh" || exit_install 1
+		archive_init=$(fss_archive_install "$DIR/bin/node-tool" "$jq_source" "$DIR/ss/rules_ng2/meta/presets.json" /koolshare/configs) || {
+			echo_date "高级分流旧配置读取失败，已停止安装并保留原配置。"
+			exit_install 1
+		}
+		archive_status=$(printf '%s\n' "$archive_init" | "$jq_source" -er .status)
+		case "$archive_status" in
+		initialized|migrated|adopted)
+			archive_key=$(printf '%s\n' "$archive_init" | "$jq_source" -er .sourceKey)
+			archive_rev=$(printf '%s\n' "$archive_init" | "$jq_source" -er .savedRev)
+			echo_date "已保留原始配置并初始化高级分流档案，暂存内容不会自动应用。" ;;
+		existing) echo_date "沿用已有高级分流档案。" ;;
+		legacy_changed)
+			echo_date "检测到退版后旧分流配置有变化，已保留双方原件。可选择保留新版、重新迁移或查看差异。" ;;
+		review) echo_date "旧分流配置需要人工核对，已保留旧来源，未启用高级分流。" ;;
+		*) echo_date "高级分流档案损坏、版本过高或尚未恢复，已停止安装，原件保持不变。"; exit_install 1 ;;
+		esac
+	elif [ -e /koolshare/configs/fancyss/shunt_profiles.json ]; then
+		echo_date "安装包中的 node-tool 无法管理已有高级分流档案，已停止安装。"
+		exit_install 1
+	fi
+
 	# stop first
 	local ENABLE=$(dbus get ss_basic_enable)
 	if [ "${ENABLE}" == "1" -a -f "/koolshare/ss/ssconfig.sh" ];then
 		echo_date "安装前先关闭${TITLE_OLD}插件，保证文件更新成功！"
-		sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1
+		fss_stopped=1
+		sh /koolshare/ss/ssconfig.sh stop 5>&- >/dev/null 2>&1 || exit_install 1
 	fi
 
 	# backup some file first (only needed on legacy destructive cleanup)
@@ -2418,14 +2454,22 @@ install_now(){
 	# full → lite, backup nodes
 	if [ "${PKG_TYPE}" == "lite" -a "${OLD_TYPE}" == "full" ];then
 		echo_date "当前版本：full，即将安装：lite"
-		full2lite
+		if [ -f /koolshare/configs/fancyss/shunt_profiles.json ]; then
+			"$DIR/bin/node-tool" node2json --format json | "$jq_source" -es '
+				length==1 and (.[0]|type=="array" and all(.[];(.type|tostring|IN("6","7"))|not))' >/dev/null || {
+				echo_date "存在 lite 不支持的 Naive 或 TUIC 节点，请先调整相关引用，已取消降级。"
+				exit_install 1
+			}
+		else
+			full2lite || exit_install 1
+		fi
 	fi
 	
 	# lite → full, restore nodes
 	if [ "${PKG_TYPE}" == "full" -a "${OLD_TYPE}" == "lite" ];then
 		# only restore backup node when upgrade fancyss from lite to full
 		echo_date "当前版本：lite，即将安装：full"
-		lite2full
+		lite2full || exit_install 1
 	fi
 
 	# lite 升级/重装时，自动恢复旧版 full→lite 遗留备份中的 AnyTLS 节点
@@ -2465,8 +2509,7 @@ install_now(){
 	else
 		echo_date "清理旧文件"
 		rm -rf /koolshare/ss/*
-		rm -rf /koolshare/scripts/ss_*
-		rm -rf /koolshare/webs/Module_shadowsocks*
+		rm -f /koolshare/webs/Module_shadowsocks.asp
 		rm -rf /koolshare/bin/rss-redir
 		rm -rf /koolshare/bin/rss-tunnel
 		rm -rf /koolshare/bin/rss-local
@@ -2754,16 +2797,16 @@ install_now(){
 
 		echo_date "复制相关二进制文件！此步时间可能较长！"
 		prepare_websocketd_for_copy
-		cp -rf /tmp/shadowsocks/bin/* /koolshare/bin/
+		cp -rf /tmp/shadowsocks/bin/* /koolshare/bin/ || exit_install 1
 		
 		echo_date "复制相关的脚本文件！"
-		cp -rf /tmp/shadowsocks/ss /koolshare/
-		cp -rf /tmp/shadowsocks/scripts/* /koolshare/scripts/
-		cp -rf /tmp/shadowsocks/install.sh /koolshare/scripts/ss_install.sh
-		cp -rf /tmp/shadowsocks/uninstall.sh /koolshare/scripts/uninstall_shadowsocks.sh
+		cp -rf /tmp/shadowsocks/ss /koolshare/ || exit_install 1
+		cp -rf /tmp/shadowsocks/scripts/* /koolshare/scripts/ || exit_install 1
+		cp -rf /tmp/shadowsocks/install.sh /koolshare/scripts/ss_install.sh || exit_install 1
+		cp -rf /tmp/shadowsocks/uninstall.sh /koolshare/scripts/uninstall_shadowsocks.sh || exit_install 1
 		
 		echo_date "复制相关的网页文件！"
-		cp -rf /tmp/shadowsocks/webs/* /koolshare/webs/
+		cp -rf /tmp/shadowsocks/webs/* /koolshare/webs/ || exit_install 1
 		sync_pkg_meta_runtime /tmp/shadowsocks/webs/Module_shadowsocks.asp
 		local _LAYJS_MD5=$(md5sum /koolshare/res/layer/layer.js | awk '{print $1}')
 		if [ -f "/koolshare/res/layer/layer.js" -a "${_LAYJS_MD5}" == "9d72838d6f33e45f058cc1fa00b7a5c7" ];then
@@ -2771,7 +2814,7 @@ install_now(){
 		else
 			rm /tmp/shadowsocks/res/layer.js >/dev/null 2>&1
 		fi
-		cp -rf /tmp/shadowsocks/res/* /koolshare/res/
+		cp -rf /tmp/shadowsocks/res/* /koolshare/res/ || exit_install 1
 		sync
 
 		# Permissions
@@ -2996,6 +3039,11 @@ install_now(){
 		fss_refresh_node_json_cache >/dev/null 2>&1 || true
 	fi
 
+	if [ -n "$archive_key" ]; then
+		fss_archive_seal /koolshare/bin/node-tool jq /koolshare/ss/rules_ng2/meta/presets.json /koolshare/configs "$archive_rev" "$archive_key" ||
+			{ echo_date "未能记录安装后的旧键摘要，取消安装。"; exit_install 1; }
+	fi
+
 	# dbus value
 	echo_date "设置插件安装参数..."
 	local _dbus_prefix="" _clean_path="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -3026,7 +3074,8 @@ install_now(){
 	# restart
 	if [ "${ENABLE}" = "1" ] && [ -f "/koolshare/ss/ssconfig.sh" ];then
 		echo_date "重启科学上网插件..."
-		if sh /koolshare/ss/ssconfig.sh restart; then
+		if sh /koolshare/ss/ssconfig.sh restart 5>&- &&
+			{ [ -z "${fss_checkpoint:-}" ] || [ "$(dbus get ss_basic_status)" = 1 ]; }; then
 			restart_status_runtime_async
 			handle_websocketd_after_install
 			echo_date "更新完毕，请等待网页自动刷新！"

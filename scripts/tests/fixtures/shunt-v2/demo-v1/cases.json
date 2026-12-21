@@ -1,0 +1,340 @@
+[
+  {
+    "id": "D01",
+    "title": "旧普通 7 与专属规则合并，原跟随出口保持",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "只验证 Demo v1。普通 7 迁为 2，先于暂停卡及电视，使用自身 TCP 22 门闸后进入共享树。",
+    "input": {
+      "op": "migrate",
+      "profile": "legacy",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.30",
+        "mac": "02:00:00:00:03:30",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "tcp",
+        "port": 22
+      },
+      "set": {}
+    },
+    "expected": {
+      "version": 2,
+      "savedRev": 4,
+      "appliedRev": 4,
+      "saved": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "running": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "fallback": 0,
+      "oldArrays": false,
+      "linkedUdp": true,
+      "preservedRules": "tv_media:true|tv_paused:false",
+      "idempotent": true,
+      "device": "old",
+      "filter": "按大陆白名单筛选目标",
+      "inbound": "tproxy-in",
+      "slot": null,
+      "rule": "via",
+      "outbound": "媒体出口乙",
+      "certainty": "conditional",
+      "evidence": "未读取运行中的动态豁免与黑白名单，以下路径假设未被优先直连。"
+    }
+  },
+  {
+    "id": "D02",
+    "title": "旧联合匹配保留跳过 IPv6",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "同一 MAC 的 IPv6 不应用旧联合策略，默认直连。",
+    "input": {
+      "op": "migrate",
+      "profile": "legacy",
+      "query": {
+        "family": "ipv6",
+        "ip": "2001:db8:3::30",
+        "mac": "02:00:00:00:03:30",
+        "targetType": "ip",
+        "destIp": "2001:4860:4860::8888",
+        "network": "tcp",
+        "port": 22
+      },
+      "set": {}
+    },
+    "expected": {
+      "version": 2,
+      "savedRev": 4,
+      "appliedRev": 4,
+      "saved": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "running": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "fallback": 0,
+      "oldArrays": false,
+      "linkedUdp": true,
+      "preservedRules": "tv_media:true|tv_paused:false",
+      "idempotent": true,
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "D03",
+    "title": "旧默认 0 在无启用普通卡时还原跟随",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "expected_difference",
+    "note": "仅迁移时还原旧默认 0 实际跟随的行为。新建 v2 的 0 不再随设备数改变。",
+    "input": {
+      "op": "migrate",
+      "profile": "legacy",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.30",
+        "mac": "02:00:00:00:03:30",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {
+        "kernel_cards.0.enabled": false
+      }
+    },
+    "expected": {
+      "version": 2,
+      "savedRev": 4,
+      "appliedRev": 4,
+      "saved": "old:2:false:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "running": "old:2:false:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "fallback": "follow",
+      "oldArrays": false,
+      "linkedUdp": true,
+      "preservedRules": "tv_media:true|tv_paused:false",
+      "idempotent": true,
+      "device": null,
+      "filter": "大陆白名单入口",
+      "inbound": "tproxy-in",
+      "slot": null,
+      "rule": "__default__",
+      "outbound": "主节点 · 主出口甲",
+      "certainty": "conditional",
+      "evidence": "大陆地址通常在内核直连，命中黑名单时可进入 Xray。"
+    }
+  },
+  {
+    "id": "D04",
+    "title": "旧电视规则与槽位可再次规范化",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "命中媒体样本时保留规则和入口槽位，未连接真实媒体站点。",
+    "input": {
+      "op": "migrate",
+      "profile": "legacy",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {}
+    },
+    "expected": {
+      "version": 2,
+      "savedRev": 4,
+      "appliedRev": 4,
+      "saved": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "running": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "fallback": 0,
+      "oldArrays": false,
+      "linkedUdp": true,
+      "preservedRules": "tv_media:true|tv_paused:false",
+      "idempotent": true,
+      "device": "tv",
+      "filter": "大陆白名单入口",
+      "inbound": "in_tv",
+      "slot": 3341,
+      "rule": "tv_media",
+      "outbound": "媒体出口乙",
+      "certainty": "conditional",
+      "evidence": "仅匹配本地样例，仍需路由器核对完整 DAT。"
+    }
+  },
+  {
+    "id": "D05",
+    "title": "旧暂存草稿与生效快照分别迁移",
+    "covers": [
+      "T01",
+      "T09"
+    ],
+    "status": "equivalent",
+    "note": "草稿停用电视，运行快照仍启用。此处试算草稿，另比对两版启停与顺序。",
+    "input": {
+      "op": "migrate",
+      "profile": "legacy",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "targetType": "domain",
+        "domain": "video.example.org",
+        "network": "tcp",
+        "port": 443
+      },
+      "set": {
+        "rev": 5,
+        "xray_cards.0.enabled": false
+      },
+      "applied": {
+        "profile": "legacy"
+      }
+    },
+    "expected": {
+      "version": 2,
+      "savedRev": 5,
+      "appliedRev": 4,
+      "saved": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:false:mac:pin_main",
+      "running": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "fallback": 0,
+      "oldArrays": false,
+      "linkedUdp": true,
+      "preservedRules": "tv_media:true|tv_paused:false",
+      "idempotent": true,
+      "device": null,
+      "filter": "默认主机不代理",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（默认主机不代理）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "D06",
+    "title": "旧普通模式 7 的固定主节点策略",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "旧模式 7 走大陆白名单筛选，保留固定出口，不生成旧设备专属规则。",
+    "input": {
+      "op": "migrate",
+      "profile": "legacy",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.30",
+        "mac": "02:00:00:00:03:30",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "tcp",
+        "port": 22
+      },
+      "set": {
+        "kernel_cards.0.outbound_policy": "pin_main"
+      }
+    },
+    "expected": {
+      "version": 2,
+      "savedRev": 4,
+      "appliedRev": 4,
+      "saved": "old:2:true:skip:pin_main|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "running": "old:2:true:skip:pin_main|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "fallback": 0,
+      "oldArrays": false,
+      "linkedUdp": true,
+      "preservedRules": "tv_media:true|tv_paused:false",
+      "idempotent": true,
+      "device": "old",
+      "filter": "按大陆白名单筛选目标",
+      "inbound": "direct-main-in",
+      "slot": null,
+      "rule": null,
+      "outbound": "主节点 · 主出口甲",
+      "certainty": "conditional",
+      "evidence": "未读取运行中的动态豁免与黑白名单，以下路径假设未被优先直连。"
+    }
+  },
+  {
+    "id": "D07",
+    "title": "旧 UDP 端口与 TCP 绑定",
+    "covers": [
+      "T01",
+      "T06"
+    ],
+    "status": "equivalent",
+    "note": "已启用 UDP，但旧联动端口只有 22 和 443，3478 不进入规则树。",
+    "input": {
+      "op": "migrate",
+      "profile": "legacy",
+      "query": {
+        "family": "ipv4",
+        "ip": "192.168.3.30",
+        "mac": "02:00:00:00:03:30",
+        "targetType": "ip",
+        "destIp": "8.8.8.8",
+        "network": "udp",
+        "port": 3478
+      },
+      "set": {}
+    },
+    "expected": {
+      "version": 2,
+      "savedRev": 4,
+      "appliedRev": 4,
+      "saved": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "running": "old:2:true:skip:follow_shunt|paused:0:false:skip:pin_main|tv:7:true:mac:pin_main",
+      "fallback": 0,
+      "oldArrays": false,
+      "linkedUdp": true,
+      "preservedRules": "tv_media:true|tv_paused:false",
+      "idempotent": true,
+      "device": "old",
+      "filter": "UDP 端口未纳入",
+      "inbound": null,
+      "slot": null,
+      "rule": null,
+      "outbound": "内核直连（UDP 端口未纳入）",
+      "certainty": "certain",
+      "evidence": null
+    }
+  },
+  {
+    "id": "D08",
+    "title": "旧档案缺少专属列表",
+    "covers": [
+      "T01",
+      "T09"
+    ],
+    "status": "equivalent",
+    "note": "缺损档案须只读，不能当作空列表迁移。",
+    "input": {
+      "op": "load",
+      "profile": "legacy",
+      "set": {
+        "xray_cards": null
+      }
+    },
+    "expected": {
+      "error": "corrupted"
+    }
+  }
+]

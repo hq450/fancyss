@@ -144,6 +144,11 @@ stage_rules() {
 }
 
 apply_rules() {
+	if type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound; then
+		# Never bootstrap legacy settings over a managed snapshot.
+		[ -n "${txn_work:-}" ] && fss_catalog_notify rules && fss_catalog_drain
+		return $?
+	fi
 	env -i PATH="$PATH" FSS_RULE_APPLY=1 sh /koolshare/ss/ssconfig.sh restart 9>&- &&
 		[ "$(dbus get ss_basic_status)" = 1 ]
 }
@@ -157,7 +162,11 @@ run_rules() {
 	if [ "$changed" = 0 ] && jq -es '.[0]==.[1]' "$rules/$manifest" "$work/online" >/dev/null; then
 		update_log "规则与清单均已是最新。"; return 0;
 	fi
+	if [ -f /koolshare/scripts/ss_shunt_catalog.sh ]; then . /koolshare/scripts/ss_shunt_catalog.sh || return 1; fi
 	stage_rules || { update_log "提交准备失败，请检查规则盘可用空间。"; return 1; }
+	if type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound; then
+		fss_catalog_check_rules "$next" || { update_log "规则更新与高级分流引用冲突，保留原规则。"; return 1; }
+	fi
 	sync
 	mv "$rules" "$old" && mv "$next" "$rules" || { update_log "规则目录切换失败。"; return 1; }
 	sync
@@ -176,6 +185,7 @@ run_rules() {
 		return 1
 	fi
 	sync
+	if [ "$applied" = 0 ] && type fss_catalog_notify >/dev/null 2>&1; then fss_catalog_notify rules || return 1; fi
 	update_log "整批规则和清单已提交。"
 }
 

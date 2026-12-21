@@ -1,0 +1,398 @@
+[
+  {
+    "id": "P01",
+    "title": "空表按原始 0 直译",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "expected_difference",
+    "note": "反例。新版显式 0 的默认直连不会随有效行数变化。",
+    "input": {
+      "legacy": "L01",
+      "profile": "zero"
+    },
+    "expected": {
+      "device": "default",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": "inbound,outbound,rule"
+    }
+  },
+  {
+    "id": "P02",
+    "title": "空表按实际生效的跟随值迁入",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "正确对照。主模式 7，进入共享树后仍走主节点。",
+    "input": {
+      "legacy": "L01",
+      "profile": "empty"
+    },
+    "expected": {
+      "device": "default",
+      "rule": "fss_default",
+      "inbound": "tproxy-in",
+      "outbound": "proxy1",
+      "certainty": "conditional",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P03",
+    "title": "已有设备，默认 0 命中",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "未匹配主机保持直连。",
+    "input": {
+      "legacy": "L02",
+      "profile": "unmatched"
+    },
+    "expected": {
+      "device": "default",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P04",
+    "title": "还原旧跟随的常用端口",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "TCP 8022 不应按 DBus 中的 all 放行进代理。",
+    "input": {
+      "legacy": "L03",
+      "profile": "common"
+    },
+    "expected": {
+      "device": "default",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P05",
+    "title": "复数键优先保留 443",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "443 进入透明入口，继续使用原有共享树。",
+    "input": {
+      "legacy": "L04",
+      "profile": "empty"
+    },
+    "expected": {
+      "device": "default",
+      "rule": "fss_default",
+      "inbound": "tproxy-in",
+      "outbound": "proxy1",
+      "certainty": "conditional",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P06",
+    "title": "只有旧单数键 22",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "443 未纳入，按直连路径结束。",
+    "input": {
+      "legacy": "L05",
+      "profile": "ssh"
+    },
+    "expected": {
+      "device": "default",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P07",
+    "title": "无规则的 DIRECT 按原值直译",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "expected_difference",
+    "note": "反例。原版回落到主节点；新版显式直连生效。",
+    "input": {
+      "legacy": "L08",
+      "profile": "direct"
+    },
+    "expected": {
+      "device": "default",
+      "rule": "fss_default",
+      "inbound": "tproxy-in",
+      "outbound": "direct",
+      "certainty": "conditional",
+      "changes": "outbound"
+    }
+  },
+  {
+    "id": "P08",
+    "title": "无规则的 DIRECT 按实际出口迁入",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "还原实际为主节点的旧出口。",
+    "input": {
+      "legacy": "L08",
+      "profile": "empty"
+    },
+    "expected": {
+      "device": "default",
+      "rule": "fss_default",
+      "inbound": "tproxy-in",
+      "outbound": "proxy1",
+      "certainty": "conditional",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P09",
+    "title": "有一条未命中规则的 DIRECT",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "同样的 DIRECT 有有效规则时不能一律改为主节点。",
+    "input": {
+      "legacy": "L09",
+      "profile": "direct-after-rule"
+    },
+    "expected": {
+      "device": "default",
+      "rule": "fss_default",
+      "inbound": "tproxy-in",
+      "outbound": "direct",
+      "certainty": "conditional",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P10",
+    "title": "联合匹配沿用旧 IPv6 范围",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "旧 ip_mac 跳过 IPv6。未匹配主机默认直连。",
+    "input": {
+      "legacy": "L10",
+      "profile": "legacy-mac"
+    },
+    "expected": {
+      "device": "default",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P11",
+    "title": "MAC 设备 IPv6 保留共享树",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "按 MAC 命中原设备，已选来源不得再套默认直连。",
+    "input": {
+      "legacy": "L11",
+      "profile": "mac"
+    },
+    "expected": {
+      "device": "acl_1",
+      "rule": "fss_default",
+      "inbound": "tproxy-in",
+      "outbound": "proxy1",
+      "certainty": "conditional",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P12",
+    "title": "游戏模式按原始 UDP 开关直译",
+    "covers": [
+      "T01",
+      "T06"
+    ],
+    "status": "expected_difference",
+    "note": "反例。旧游戏模式强制 UDP，新模式允许关闭。",
+    "input": {
+      "legacy": "L12",
+      "profile": "game-raw"
+    },
+    "expected": {
+      "device": "acl_1",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": "inbound,outbound,rule"
+    }
+  },
+  {
+    "id": "P13",
+    "title": "游戏模式按有效值还原全端口和 UDP",
+    "covers": [
+      "T01",
+      "T06"
+    ],
+    "status": "equivalent",
+    "note": "主模式 2，保留命中时交给主节点的路径。",
+    "input": {
+      "legacy": "L12",
+      "profile": "game"
+    },
+    "expected": {
+      "device": "acl_1",
+      "rule": "fss_default",
+      "inbound": "redir-in",
+      "outbound": "proxy1",
+      "certainty": "conditional",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P14",
+    "title": "UDP 与 QUIC 都关闭的原值直译",
+    "covers": [
+      "T01",
+      "T06"
+    ],
+    "status": "expected_difference",
+    "note": "反例。旧侧会强制拦截待代理目标的 UDP 443。",
+    "input": {
+      "legacy": "L13",
+      "profile": "quic-raw"
+    },
+    "expected": {
+      "device": "acl_1",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": "outbound"
+    }
+  },
+  {
+    "id": "P15",
+    "title": "固定节点编号 3 被复用",
+    "covers": [
+      "T01",
+      "T08"
+    ],
+    "status": "expected_difference",
+    "note": "旧 Shell 优先取有效编号 3；按稳定身份 old 唯一重绑到 7。",
+    "input": {
+      "legacy": "L14",
+      "profile": "reused"
+    },
+    "expected": {
+      "device": "default",
+      "rule": "probe",
+      "inbound": "tproxy-in",
+      "outbound": "proxy7",
+      "certainty": "conditional",
+      "changes": "outbound"
+    }
+  },
+  {
+    "id": "P16",
+    "title": "REJECT 规则保持屏蔽",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "自定义精确域名命中，物理标签还原到同一逻辑规则。",
+    "input": {
+      "legacy": "L15",
+      "profile": "reject"
+    },
+    "expected": {
+      "device": "default",
+      "rule": "probe",
+      "inbound": "tproxy-in",
+      "outbound": "reject",
+      "certainty": "conditional",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P17",
+    "title": "旧空匹配的 CIDR",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "网段优先，保留 IPv4 来源和直连模式。",
+    "input": {
+      "legacy": "L16",
+      "profile": "cidr"
+    },
+    "expected": {
+      "device": "acl_1",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": ""
+    }
+  },
+  {
+    "id": "P18",
+    "title": "端口联动后的设备独占",
+    "covers": [
+      "T01",
+      "T06"
+    ],
+    "status": "expected_difference",
+    "note": "UDP 3478 旧链跌落默认规则；新版首条锁定后端口不符直接放行。需列为迁移差异。",
+    "input": {
+      "legacy": "L20",
+      "profile": "udp"
+    },
+    "expected": {
+      "device": "acl_1",
+      "rule": null,
+      "inbound": null,
+      "outbound": "direct",
+      "certainty": "certain",
+      "changes": "device,inbound,outbound,rule"
+    }
+  }
+]

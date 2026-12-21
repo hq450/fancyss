@@ -87,6 +87,39 @@ function fssAdminRequest(id, params, success, failure) {
 		}, error:failure});
 }
 
+// WebSocket requests never enter the eager fields writer. The UI approves
+// its own method, request ID and digest, never values chosen by a peer.
+function fssAdminProfileGrant(nonce, phase, method, requestId, digest, client) {
+	return new Promise(function(resolve, reject) {
+		var id = 100 + Math.floor(Math.random() * 99999900);
+		var params = ["profile-grant", nonce, phase, method, requestId, digest, client];
+		var expected = "FSS-GRANT." + id + "." + phase + "." + nonce;
+		function denied(xhr) {
+			var reason = xhr && xhr.status === 0 ? "授权请求未送达，请检查连接。" : "管理会话未获授权或已过期，请重新登录。";
+			reject(new Error(reason));
+		}
+		var rpc = fssAdminRequest(id, params, function(reply) {
+			if (typeof reply.result !== "string" || reply.result !== expected ||
+				(reply.id != null && String(reply.id) !== String(id))) {
+				// Never log the nonce, cookie, grant, form body or response content.
+				var kind = typeof reply.result;
+				if (/^[0-9]+$/.test(String(reply.result))) kind = "numeric";
+				else if (!reply.result) kind = "empty";
+				else if (reply.result === "busy") kind = "busy";
+				else if (String(reply.result).indexOf("FSS-GRANT.") === 0) kind = "mismatch";
+				if (window.console) console.warn("fancyss grant", phase, method, kind);
+				reject(new Error("授权回执不匹配，已停止提交。请查询原请求或刷新后重试。"));
+				return;
+			}
+			resolve();
+		}, denied);
+		if (rpc && rpc.abort) {
+			var deadline = setTimeout(function() { rpc.abort(); }, 15000);
+			rpc.always(function() { clearTimeout(deadline); });
+		}
+	});
+}
+
 // Commit settings only after the action and its arguments have been checked.
 // Small settings fit in one RPC. Large ones are staged in private tmpfs.
 function fssAdminControl(id, operation, fields, success, onError) {
@@ -160,6 +193,7 @@ function fssAdminSessionHint() {
 // The initial RPC acknowledges admission. Only the matching worker can report completion.
 var fssApplyPending = false;
 function fssApplySettings(action, fields, requestedTarget) {
+	if (typeof window !== "undefined" && window.fssShuntPage && (action === "start" || action === "start_shunt_hot") && window.fssShuntPage.save()) return;
 	if (fssApplyPending) return;
 	fssApplyPending = true;
 	submit_flag = "1";

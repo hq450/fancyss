@@ -1,33 +1,76 @@
-// Bridge adapter connecting the Vue 3 Advanced Shunting app to either:
-// 1. Live window.FssBridge provided by Module_shadowsocks.asp on the router, OR
-// 2. Rich standalone mock bridge for local Vite dev / automated visual verification.
+// Bridge adapter & realistic FssBridgeV2 Mock for local preview / automated tests.
+// Production entry (src/entries/shunt-v2.js) NEVER auto-falls back to createMockBridge().
 
-import { normalizeProfiles } from './schema.js';
+import {
+  DEFAULT_LIMITS,
+  SCHEMA_VERSION,
+  computeApplyPlan,
+  createDefaultProfiles,
+  createDevice,
+  normalizeProfiles,
+  queryEntityReferences,
+  uid,
+} from './schema.js';
+import { planContextKey, profileContent, readLoadedProfiles, runningContextReady, snapshot } from './transaction.js';
+import { previewToken } from './planContext.js';
 
-export function createMockBridge() {
+// Real preset catalog aligned with rules_ng2/meta/presets.json + sample custom preset
+export const REAL_PRESET_CATALOG = [
+  { id: 'ai', name: 'AI 服务', label: 'AI', group: 'AI 与开发', policy: 'proxy', site: ['ai'], ip: [], sampleDomains: ['chatgpt.com', 'openai.com', 'api.openai.com', 'claude.ai', 'anthropic.com', 'gemini.google.com', 'perplexity.ai', 'cursor.sh'] },
+  { id: 'openai', name: 'OpenAI', label: 'OpenAI', group: 'AI 与开发', policy: 'proxy', site: ['openai'], ip: [], sampleDomains: ['chatgpt.com', 'openai.com', 'api.openai.com', 'oaistatic.com'] },
+  { id: 'claude', name: 'Claude', label: 'Claude', group: 'AI 与开发', policy: 'proxy', site: ['claude'], ip: [], sampleDomains: ['claude.ai', 'anthropic.com', 'api.anthropic.com'] },
+  { id: 'gemini', name: 'Gemini', label: 'Gemini', group: 'AI 与开发', policy: 'proxy', site: ['gemini'], ip: [], sampleDomains: ['gemini.google.com', 'aistudio.google.com', 'notebooklm.google.com'] },
+  { id: 'github', name: 'GitHub', label: 'GitHub', group: 'AI 与开发', policy: 'proxy', site: ['github'], ip: [], sampleDomains: ['github.com', 'api.github.com', 'githubusercontent.com', 'ghcr.io'] },
+  { id: 'media', name: '媒体合集', label: '媒体合集', group: '流媒体与娱乐', policy: 'proxy', site: ['media'], ip: [], sampleDomains: ['netflix.com', 'nflxvideo.net', 'disneyplus.com', 'hulu.com', 'youtube.com', 'spotify.com'] },
+  { id: 'youtube', name: 'YouTube', label: 'YouTube', group: '流媒体与娱乐', policy: 'proxy', site: ['youtube'], ip: [], sampleDomains: ['youtube.com', 'youtu.be', 'googlevideo.com', 'ytimg.com'] },
+  { id: 'netflix', name: 'Netflix', label: 'Netflix', group: '流媒体与娱乐', policy: 'proxy', site: ['netflix'], ip: ['netflix'], sampleDomains: ['netflix.com', 'nflxvideo.net', 'nflxext.com'], sampleCidrs: ['45.57.0.0/17'] },
+  { id: 'disney', name: 'Disney+', label: 'Disney+', group: '流媒体与娱乐', policy: 'proxy', site: ['disney'], ip: [], sampleDomains: ['disneyplus.com', 'bamgrid.com'] },
+  { id: 'spotify', name: 'Spotify', label: 'Spotify', group: '流媒体与娱乐', policy: 'proxy', site: ['spotify'], ip: [], sampleDomains: ['spotify.com', 'scdn.co'] },
+  { id: 'tiktok', name: 'TikTok', label: 'TikTok', group: '流媒体与娱乐', policy: 'proxy', site: ['tiktok'], ip: [], sampleDomains: ['tiktok.com', 'tiktokv.com'] },
+  { id: 'telegram', name: 'Telegram', label: 'Telegram', group: '代理与平台', policy: 'proxy', site: ['telegram'], ip: ['telegram'], sampleDomains: ['t.me', 'telegram.org', 'web.telegram.org'], sampleCidrs: ['91.108.4.0/22', '149.154.160.0/20'] },
+  { id: 'twitter', name: 'Twitter/X', label: 'Twitter/X', group: '代理与平台', policy: 'proxy', site: ['twitter'], ip: ['twitter'], sampleDomains: ['x.com', 'twitter.com', 'twimg.com'] },
+  { id: 'discord', name: 'Discord', label: 'Discord', group: '代理与平台', policy: 'proxy', site: ['discord'], ip: ['discord'], sampleDomains: ['discord.com', 'discord.gg', 'discordapp.com'] },
+  { id: 'google', name: 'Google', label: 'Google', group: '代理与平台', policy: 'proxy', site: ['google'], ip: [], sampleDomains: ['google.com', 'googleapis.com', 'gstatic.com', 'gmail.com'] },
+  { id: 'cryptocurrency', name: '加密货币', label: '加密货币', group: '代理与平台', policy: 'proxy', site: ['cryptocurrency'], ip: [], sampleDomains: ['binance.com', 'okx.com', 'coinbase.com', 'bybit.com'] },
+  { id: 'paypal', name: 'PayPal', label: 'PayPal', group: '代理与平台', policy: 'proxy', site: ['paypal'], ip: [], sampleDomains: ['paypal.com', 'paypalobjects.com'] },
+  { id: 'cloudflare', name: 'Cloudflare', label: 'Cloudflare', group: '网络与平台', policy: 'proxy', site: ['cloudflare'], ip: ['cloudflare'], sampleDomains: ['cloudflare.com', 'dash.cloudflare.com'], sampleCidrs: ['104.16.0.0/13', '172.64.0.0/13'] },
+  { id: 'games', name: '游戏平台', label: '游戏平台', group: '网络与平台', policy: 'proxy', site: ['games'], ip: [], sampleDomains: ['steampowered.com', 'epicgames.com', 'nintendo.net'] },
+  { id: 'gfw', name: 'GFW 扩展', label: 'GFW 扩展', group: '网络与平台', policy: 'proxy', site: ['gfw'], ip: [], sampleDomains: ['google.com', 'wikipedia.org', 'bbc.com'] },
+  { id: 'proxy', name: '代理扩展', label: '代理扩展', group: '网络与平台', policy: 'proxy', site: ['proxy'], ip: [], sampleDomains: ['medium.com', 'reddit.com', 'quora.com'] },
+  { id: 'chnlist', name: '国内常见 (CN)', label: '国内常见', group: '直连推荐', policy: 'direct', direct: true, site: ['cn'], ip: ['cn', 'private'], sampleDomains: ['baidu.com', 'qq.com', 'bilibili.com', 'taobao.com', 'jd.com', 'zhihu.com'], sampleCidrs: ['114.114.114.114/32', '223.5.5.5/32'] },
+  { id: 'apple-cn', name: 'Apple 中国', label: 'Apple 中国', group: '直连推荐', policy: 'direct', direct: true, site: ['apple-cn'], ip: [], sampleDomains: ['apple.com.cn', 'icloud.com.cn'] },
+  { id: 'google-cn', name: 'Google 中国', label: 'Google 中国', group: '直连推荐', policy: 'direct', direct: true, site: ['google-cn'], ip: [], sampleDomains: ['google.cn', 'dl.google.com'] },
+  { id: 'games-cn', name: '游戏下载直连', label: '游戏下载直连', group: '直连推荐', policy: 'direct', direct: true, site: ['games-cn'], ip: [], sampleDomains: ['steamcontent.com', 'cdn.steamstatic.com'] },
+  { id: 'custom_ads', name: '自定义广告拦截', label: '自定义广告拦截', group: '用户自定义规则集', policy: 'proxy', custom: true, domains: ['domain:doubleclick.net', 'domain:googlesyndication.com', 'domain:adservice.google.com'], ips: [], sampleDomains: ['doubleclick.net', 'googlesyndication.com', 'adservice.google.com'] },
+];
+
+export function createMockBridge(options = {}) {
   const listeners = new Set();
-  let skin = 'ASUSWRT';
-  let mainMode = 7;
+  // Demo revision markers. The production host supplies real catalog digests.
+  const catalogRev = options.catalogRev || 'preview-nodes-1';
+  const rulesetRev = options.rulesetRev || 'preview-presets-1';
+  let skin = options.skin || 'ASUSWRT';
+  let mainMode = Number(options.mainMode || 7);
+  let proxyIpv6 = options.proxyIpv6 !== undefined ? Boolean(options.proxyIpv6) : true;
+
+  // Test simulation hooks (for Chrome visual & error-recovery verification)
+  const sim = {
+    loadBehavior: 'ok', // 'ok' | 'error' | 'corrupted' | 'future_schema'
+    applyBehavior: 'ok', // 'ok' | 'fail_rollback' | 'fail_rollback_error' | 'conflict'
+    applyDelayMs: 0,
+  };
 
   const nodes = [
-    { id: '1', name: '🇭🇰 香港 BGP 01', identity: 'hk01', group: '极速机场', type: 4, typeName: 'VLESS', cfgErr: '', shuntSupported: true },
-    { id: '2', name: '🇸🇬 新加坡 流媒体', identity: 'sg01', group: '极速机场', type: 4, typeName: 'VLESS', cfgErr: '', shuntSupported: true },
-    { id: '3', name: '🇺🇸 美国 AI 专线', identity: 'us01', group: '极速机场', type: 4, typeName: 'VLESS', cfgErr: '', shuntSupported: true },
-    { id: '4', name: '🇯🇵 日本 东京 02', identity: 'jp02', group: '备用机场', type: 8, typeName: 'Hysteria2', cfgErr: '', shuntSupported: true },
-    { id: '5', name: '🛡️ 自建 VPS (洛杉矶)', identity: 'vps1', group: '手动节点', type: 4, typeName: 'VLESS-REALITY', cfgErr: '', shuntSupported: true },
+    { id: '1', name: '🇭🇰 香港 BGP 01', identity: 'hk01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '42', cfgErr: '', shuntSupported: true },
+    { id: '2', name: '🇸🇬 新加坡 流媒体', identity: 'sg01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '68', cfgErr: '', shuntSupported: true },
+    { id: '3', name: '🇺🇸 美国 AI 专线', identity: 'us01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '142', cfgErr: '', shuntSupported: true },
+    { id: '4', name: '🇯🇵 日本 东京 02', identity: 'jp02', group: '备用机场', type: 8, typeName: 'Hysteria2', latency: '89', cfgErr: '', shuntSupported: true },
+    { id: '5', name: '🛡️ 自建 VPS (洛杉矶)', identity: 'vps1', group: '手动节点', type: 4, typeName: 'VLESS-REALITY', latency: '218', cfgErr: '', shuntSupported: true },
+    { id: '6', name: '🇹🇼 台湾 动画疯', identity: 'tw01', group: '备用机场', type: 9, typeName: 'AnyTLS', latency: '56', cfgErr: '', shuntSupported: true },
+    { id: '7', name: '🧪 仅单节点 Naïve', identity: 'nv01', group: '手动节点', type: 6, typeName: 'NaïveProxy', latency: '180', cfgErr: '', shuntSupported: false, unsupportedReason: 'NaïveProxy 不支持作为 Xray 分流出站' },
   ];
 
-  const presets = [
-    { id: 'openai', name: 'AI 服务', group: '代理与平台', sampleDomains: ['chatgpt.com', 'openai.com', 'claude.ai', 'gemini.google.com'] },
-    { id: 'streaming', name: '流媒体合集', group: '流媒体与娱乐', sampleDomains: ['netflix.com', 'disneyplus.com', 'hulu.com', 'youtube.com'] },
-    { id: 'youtube', name: 'YouTube', group: '流媒体与娱乐', sampleDomains: ['youtube.com', 'youtu.be', 'googlevideo.com'] },
-    { id: 'github', name: 'GitHub', group: '网络与工具', sampleDomains: ['github.com', 'githubusercontent.com'] },
-    { id: 'crypto', name: '加密货币', group: '代理与平台', sampleDomains: ['binance.com', 'okx.com', 'coinbase.com'] },
-    { id: 'telegram', name: 'Telegram', group: '代理与平台', sampleDomains: ['t.me', 'telegram.org'] },
-    { id: 'google', name: 'Google', group: '代理与平台', sampleDomains: ['google.com', 'googleapis.com'] },
-    { id: 'apple', name: 'Apple 服务', group: '直连推荐', sampleDomains: ['apple.com', 'icloud.com'] },
-    { id: 'ads', name: '广告拦截', group: '网络与工具', sampleDomains: ['doubleclick.net', 'googlesyndication.com'] },
-  ];
+  const presets = snapshot(REAL_PRESET_CATALOG);
 
   const lanDevices = [
     { name: '客厅 Apple TV', ip: '192.168.3.22', mac: 'A4:83:E7:11:22:33', online: true },
@@ -35,103 +78,275 @@ export function createMockBridge() {
     { name: '群晖 NAS', ip: '192.168.3.88', mac: '00:11:32:77:88:99', online: true },
     { name: 'Nintendo Switch', ip: '192.168.3.55', mac: '98:B6:E9:AA:BB:CC', online: true },
     { name: '小米扫地机器人', ip: '192.168.3.120', mac: '64:90:C1:DD:EE:FF', online: true },
+    { name: '卧室 MacBook Pro', ip: '192.168.3.36', mac: 'BC:D0:74:33:44:55', online: true },
   ];
 
+  const capabilities = {
+    ipv6Ready: true,
+    ipv6Deferred: false,
+    xtMacV4: true,
+    xtMacV6: true,
+    ipsetV6: true,
+    dnsPlan: 'chinadns-ng',
+    dnsGroupsUsed: 7,
+    dnsGroupsMax: 20,
+    arch: 'hnd/aarch64 (模拟预览)',
+    isLite: false,
+    supportedSidecars: ['AnyTLS', 'TUIC', 'SSR'],
+    unsupportedProtocols: ['NaïveProxy'],
+  };
+
+  let savedRev = 1;
+  let appliedRev = 1;
+  let runtimeState = 'applied';
+
+  // Only hard-coded demo templates use form defaults. Never fill missing
+  // fields on a loaded document or a proposed transaction before validation.
+  const defaults = createDefaultProfiles();
   let profiles = normalizeProfiles({
-    version: 1,
-    ingress_mode: 'chnroute',
-    default_gate: { ports: 'common', custom_ports: '', udp: true, quic_block: true },
-    default_acl_mode: 2,
-    kernel_cards: [
+    ...defaults,
+    blacklist_policy: 'after_user_rules',
+    default_acl_mode: 'follow',
+    devices: [
       {
         id: 'kc_iot',
         enabled: true,
         name: '小米扫地机器人 (IoT)',
+        icon: 'chip',
         match_mode: 'mac',
         ip: '',
         mac: '64:90:C1:DD:EE:FF',
+        ipv6_mode: 'mac',
         mode: 0,
-        ports: 'common',
-        udp: false,
-        quic_block: false,
-        outbound_policy: 'follow_shunt',
+        gate: { ingress_mode: 'chnroute', ports: 'common', custom_ports: '', udp: false, quic_block: false },
+        outbound_policy: 'pin_main',
       },
       {
         id: 'kc_switch',
         enabled: true,
         name: 'Nintendo Switch',
+        icon: 'game',
         match_mode: 'ip_mac',
         ip: '192.168.3.55',
         mac: '98:B6:E9:AA:BB:CC',
+        ipv6_mode: 'mac',
         mode: 3,
-        ports: 'all',
-        udp: true,
-        quic_block: false,
-        outbound_policy: 'follow_shunt',
+        gate: { ingress_mode: 'chnroute', ports: 'all', custom_ports: '', udp: true, quic_block: false },
+        outbound_policy: 'pin_main',
       },
-    ],
-    xray_cards: [
       {
         id: 'xc_pc',
+        mode: 7,
         enabled: true,
         name: '书房主力 PC',
         icon: 'pc',
+        match_mode: 'ip_mac',
         ip: '192.168.3.10',
-        mac_hint: 'D8:BB:C1:44:55:66',
-        gate: { ports: 'all', custom_ports: '', udp: true, quic_block: true },
+        mac: 'D8:BB:C1:44:55:66',
+        ipv6_mode: 'mac',
+        port_slot: 3341,
+        gate: { ingress_mode: 'chnroute', ports: 'all', custom_ports: '', udp: true, quic_block: true },
         rules: [
-          { id: 'r_pc_ads', enabled: true, name: '广告拦截', match_type: 'preset', preset_id: 'ads', network: 'tcp,udp', port: '', target: { kind: 'block' } },
-          { id: 'r_pc_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'openai', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '3', identity: 'us01' } },
-          { id: 'r_pc_crypto', enabled: true, name: '加密货币', match_type: 'preset', preset_id: 'crypto', network: 'tcp', port: '443', target: { kind: 'node', node_id: '4', identity: 'jp02' } },
-          { id: 'r_pc_yt', enabled: true, name: 'YouTube', match_type: 'preset', preset_id: 'youtube', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '1', identity: 'hk01' } },
+          { id: 'r_pc_ads', enabled: true, name: '广告拦截', match_type: 'preset', preset_id: 'custom_ads', network: 'tcp,udp', port: '', target: { kind: 'block' } },
+          { id: 'r_pc_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'ai', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' } },
+          { id: 'r_pc_crypto', enabled: true, name: '加密货币', match_type: 'preset', preset_id: 'cryptocurrency', network: 'tcp', port: '443', target: { kind: 'node', node_id: '4', identity: 'jp02', label_snapshot: '🇯🇵 日本 东京 02' } },
+          { id: 'r_pc_yt', enabled: true, name: 'YouTube', match_type: 'preset', preset_id: 'youtube', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01' } },
           { id: 'r_pc_bt', enabled: false, name: 'P2P 下载', match_type: 'protocol', protocol: ['bittorrent'], network: 'tcp,udp', port: '', target: { kind: 'direct' } },
         ],
-        default_target: { kind: 'node', node_id: '5', identity: 'vps1' },
+        default_target: { kind: 'node', node_id: '5', identity: 'vps1', label_snapshot: '🛡️ 自建 VPS (洛杉矶)' },
         outbound_order: ['direct', 'block', 'node:3', 'node:4', 'node:1', 'node:5'],
       },
       {
         id: 'xc_tv',
+        mode: 7,
         enabled: true,
         name: '客厅 Apple TV',
         icon: 'tv',
-        ip: '192.168.3.22',
-        mac_hint: 'A4:83:E7:11:22:33',
-        gate: { ports: 'all', custom_ports: '', udp: true, quic_block: true },
+        match_mode: 'mac',
+        ip: '',
+        mac: 'A4:83:E7:11:22:33',
+        ipv6_mode: 'mac',
+        port_slot: 3342,
+        gate: { ingress_mode: 'on_demand', ports: 'all', custom_ports: '', udp: true, quic_block: true },
         rules: [
-          { id: 'r_tv_stream', enabled: true, name: '流媒体合集', match_type: 'preset', preset_id: 'streaming', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '2', identity: 'sg01' } },
+          { id: 'r_tv_stream', enabled: true, name: '流媒体合集', match_type: 'preset', preset_id: 'media', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' } },
         ],
         default_target: { kind: 'direct' },
         outbound_order: ['direct', 'block', 'node:2'],
       },
       {
         id: 'xc_nas',
+        mode: 7,
         enabled: true,
         name: '群晖 NAS',
         icon: 'nas',
+        match_mode: 'ip_mac',
         ip: '192.168.3.88',
-        mac_hint: '00:11:32:77:88:99',
-        gate: { ports: 'all', custom_ports: '', udp: true, quic_block: false },
+        mac: '00:11:32:77:88:99',
+        ipv6_mode: 'mac',
+        port_slot: 3343,
+        gate: { ingress_mode: 'chnroute', ports: 'all', custom_ports: '', udp: true, quic_block: false },
         rules: [
           { id: 'r_nas_bt', enabled: true, name: 'BitTorrent', match_type: 'protocol', protocol: ['bittorrent'], network: 'tcp,udp', port: '', target: { kind: 'direct' } },
-          { id: 'r_nas_gh', enabled: true, name: 'GitHub', match_type: 'preset', preset_id: 'github', network: 'tcp', port: '443', target: { kind: 'node', node_id: '2', identity: 'sg01' } },
+          { id: 'r_nas_gh', enabled: true, name: 'GitHub', match_type: 'preset', preset_id: 'github', network: 'tcp', port: '443', target: { kind: 'node', node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' } },
         ],
         default_target: { kind: 'direct' },
         outbound_order: ['direct', 'block', 'node:2'],
       },
-    ],
+    ].map(createDevice),
     remaining_xray: {
+      ...defaults.remaining_xray,
       rules: [
-        { id: 'r_rem_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'openai', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '3', identity: 'us01' } },
-        { id: 'r_rem_stream', enabled: true, name: '流媒体合集', match_type: 'preset', preset_id: 'streaming', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '2', identity: 'sg01' } },
+        { id: 'r_rem_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'ai', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' } },
+        { id: 'r_rem_media', enabled: true, name: '媒体合集', match_type: 'preset', preset_id: 'media', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' } },
       ],
       default_target: { kind: 'main' },
       outbound_order: ['direct', 'block', 'main', 'node:3', 'node:2'],
     },
   });
 
+  // A draft must never become the comparison baseline until apply succeeds.
+  let appliedProfiles = snapshot(profiles);
+  const plans = new Map();
+  const receipts = new Map();
+  const context = () => ({
+    mainMode, proxyIpv6, nodes, currentNode: nodes[0], presets, catalogRev, rulesetRev, limits: DEFAULT_LIMITS,
+    slots: options.slots, occupiedPorts: options.occupiedPorts,
+    capabilities: { ...capabilities, ipv6Ready: proxyIpv6 },
+  });
+  let runningContext = snapshot(context());
+  // Only the standalone preview opts in. A stress dataset must never replace
+  // the user's ordinary preview, even after it is subsequently edited.
+  const storageKey = 'fancyss:shunt-preview:v2';
+  // The storage key identifies the preview session, not its schema. Read
+  // existing v1 envelopes in place; only an explicit successful write upgrades them.
+  let storage = options.session || null;
+  let recovery = null;
+  if (storage) {
+    let raw = null;
+    try {
+      raw = storage.getItem(storageKey);
+    } catch {
+      storage = null;
+    }
+    if (raw != null) {
+      try {
+        const entry = JSON.parse(raw);
+        const loaded = readLoadedProfiles(entry);
+        if (loaded.error) {
+          recovery = { ...entry, ok: false, status: loaded.error, message: loaded.message };
+        } else {
+          profiles = loaded.saved;
+          appliedProfiles = loaded.running;
+          savedRev = entry.savedRev;
+          appliedRev = entry.appliedRev;
+          runtimeState = entry.runtimeState;
+          mainMode = entry.mainMode ?? mainMode;
+          proxyIpv6 = entry.proxyIpv6 ?? proxyIpv6;
+          // Earlier demo sessions stored the two scalar flags only. A
+          // supplied full snapshot must never be replaced with live data.
+          if ('runningContext' in entry) {
+            const prev = entry.runningContext;
+            if (!runningContextReady(prev)) throw new Error('invalid running snapshot');
+            runningContext = snapshot(prev);
+          } else {
+            runningContext = snapshot({
+              ...context(), mainMode: entry.runningMainMode ?? mainMode, proxyIpv6: entry.runningProxyIpv6 ?? proxyIpv6,
+            });
+          }
+        }
+      } catch {
+        recovery = { ok: false, status: 'corrupted', message: '预览档案无法读取，已保留原始数据。' };
+      }
+    }
+  }
+  function persist() {
+    if (!storage) return;
+    try {
+      storage.setItem(storageKey, JSON.stringify({
+        ok: true, status: 'ok', schemaVersion: SCHEMA_VERSION, profiles, appliedProfiles, savedRev, appliedRev, runtimeState,
+        mainMode, proxyIpv6, runningContext,
+      }));
+    } catch {
+      // Private browsing or quota limits may make storage unavailable.
+      storage = null;
+    }
+  }
+  function planAgainstRunning(next) {
+    return computeApplyPlan(appliedProfiles, next, {
+      ...context(),
+      runningMainMode: runningContext.mainMode,
+      runningProxyIpv6: runningContext.proxyIpv6,
+      runningNodes: runningContext.nodes,
+      runningCurrentNode: runningContext.currentNode,
+      runningPresets: runningContext.presets,
+      runningRulesetRev: runningContext.rulesetRev,
+      runningCapabilities: runningContext.capabilities,
+      runningSlots: runningContext.slots, runningOccupiedPorts: runningContext.occupiedPorts,
+    });
+  }
+  function remember(map, key, value) {
+    map.set(key, value);
+    if (map.size > 32) map.delete(map.keys().next().value);
+  }
+  function evidence() {
+    return JSON.stringify([appliedRev, planContextKey(runningContext), planContextKey(context())]);
+  }
+  function conflict(req) {
+    if (recovery) return { ok: false, status: 'failed', message: recovery.message };
+    const expected = plans.get(req.planId);
+    if (!expected || req.baseRev !== savedRev || expected.baseRev !== savedRev ||
+        expected.digest !== req.candidateDigest || expected.body !== JSON.stringify(req.profiles) ||
+        expected.context !== evidence()) {
+      return { ok: false, conflict: true, status: 'conflict', savedRev, appliedRev, message: '预览或配置版本已过期，请重新核对后再应用。' };
+    }
+    return null;
+  }
+  async function executeApply(req) {
+    const candidate = req.profiles;
+    await delay(sim.applyDelayMs);
+    const stale = conflict(req);
+    if (stale) return stale;
+    if (sim.applyBehavior === 'conflict') {
+      return { ok: false, status: 'conflict', savedRev, appliedRev, message: '检测到并发编辑冲突，您的本地修改已保留。' };
+    }
+    const plan = planAgainstRunning(candidate);
+    if (!plan.ok) return { ok: false, status: 'failed', savedRev, appliedRev, message: '预检未通过，未改动运行配置。' };
+    if (sim.applyBehavior === 'fail_rollback') {
+      runtimeState = 'rolled_back';
+      return { ok: false, status: 'failed_rolled_back', tier: plan.tier, appliedRev, savedRev,
+        message: '应用失败（模拟 Xray API 拒绝规则），已确认回滚至上一版配置，您的修改已保留' };
+    }
+    if (sim.applyBehavior === 'fail_rollback_error') {
+      runtimeState = 'rollback_failed';
+      return { ok: false, status: 'failed_rollback_error', tier: plan.tier, appliedRev, savedRev,
+        affectedServices: ['iptables (IPv6)', 'ChinaDNS-NG'],
+        message: '应用失败且自动回滚异常，IPv6 防火墙与 DNS 可能处于中间态，请检查日志或重施配置' };
+    }
+    if (!plan.hasAnyDiff && savedRev === appliedRev) {
+      return { ok: true, status: 'noop', tier: 0, savedRev, appliedRev, message: '配置与运行版相同，无需重载。' };
+    }
+    const nextRev = profileContent(profiles) !== profileContent(candidate) || appliedRev === savedRev ? savedRev + 1 : savedRev;
+    if (!Number.isSafeInteger(nextRev)) throw new Error('配置修订号超出范围');
+    profiles = normalizeProfiles({ ...candidate, rev: nextRev });
+    appliedRev = savedRev = nextRev;
+    appliedProfiles = snapshot(profiles);
+    runningContext = snapshot(context());
+    runtimeState = 'applied';
+    persist();
+    return {
+      ok: true, status: 'applied', tier: plan.tier, savedRev, appliedRev,
+      message: plan.tier === 0 ? '展示偏好已保存，Xray 与防火墙未重载（预览模拟）'
+        : `已更新预览模拟状态。${plan.tierLabel}，实际执行方式待设备验证。`,
+    };
+  }
+
+  // Matches real ss_shunt_stats.sh shape (traffic_ready inside summary)
   const stats = {
-    traffic_ready: 1,
+    ok: 1,
+    enabled: 1,
     summary: {
+      traffic_ready: 1,
       memory_text: '26.4 MB',
       uptime_text: '3天 14小时',
       total_uplink: 4120000000,
@@ -146,13 +361,18 @@ export function createMockBridge() {
       proxy3: { uplink: 920000000, downlink: 4850000000, total: 5770000000 },
       proxy4: { uplink: 310000000, downlink: 1620000000, total: 1930000000 },
       proxy5: { uplink: 970000000, downlink: 4920000000, total: 5890000000 },
+      proxy6: { uplink: 140000000, downlink: 1850000000, total: 1990000000 },
     },
   };
 
   const emit = () => listeners.forEach((fn) => fn());
+  const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
   return {
+    bridgeVersion: 2,
+    profileSchemaVersion: SCHEMA_VERSION,
     isMock: true,
+    sim,
     getSkin: () => skin,
     setSkin(next) {
       skin = next;
@@ -160,26 +380,193 @@ export function createMockBridge() {
     },
     getMainMode: () => mainMode,
     setMainMode(next) {
+      if (mainMode !== Number(next)) plans.clear();
       mainMode = Number(next);
       emit();
     },
+    getProxyIpv6: () => proxyIpv6,
+    setProxyIpv6(next) {
+      if (proxyIpv6 !== Boolean(next)) plans.clear();
+      proxyIpv6 = Boolean(next);
+      emit();
+    },
+    getCapabilities: () => ({ ...capabilities, ipv6Ready: proxyIpv6 }),
+    getLimits: () => ({ ...DEFAULT_LIMITS }),
     getCurrentNode: () => nodes[0],
     getNodes: () => nodes,
+    getSlots: () => options.slots,
+    getOccupiedPorts: () => options.occupiedPorts,
     getPresets: () => presets,
+    getRulesetRev: () => rulesetRev,
+    getCatalogRev: () => catalogRev,
     getLanDevices: () => lanDevices,
-    getLimits: () => ({ maxRules: 64, maxTargets: 16, isLite: false }),
-    async loadProfiles() {
-      return JSON.parse(JSON.stringify(profiles));
-    },
-    async saveProfiles(next) {
-      profiles = normalizeProfiles(next);
-      return { ok: true, message: '配置已暂存（预览模式）' };
-    },
-    async applyChanges(next) {
-      profiles = normalizeProfiles(next);
-      return { ok: true, mode: mainMode === 7 ? 'hot' : 'acl', message: mainMode === 7 ? '已通过 Xray 热重载生效' : '已热更新内核直控规则' };
-    },
     getTrafficStats: () => stats,
+
+    async loadProfiles() {
+      if (recovery) return snapshot(recovery);
+      if (sim.loadBehavior === 'error') {
+        return { ok: false, status: 'error', message: '模拟读取超时：路由器 CGI 未响应（15s）' };
+      }
+      if (sim.loadBehavior === 'corrupted') {
+        return { ok: false, status: 'corrupted', message: 'shunt_profiles.json 校验失败（JSON 语法损坏），已阻止空模板覆盖' };
+      }
+      if (sim.loadBehavior === 'future_schema') {
+        return {
+          ok: true,
+          status: 'future_schema',
+          schemaVersion: SCHEMA_VERSION + 1,
+          profiles: { ...snapshot(profiles), version: SCHEMA_VERSION + 1, __futureSchema: true },
+          savedRev,
+          appliedRev,
+          runtimeState,
+          message: `检测到较新版本配置（Schema v${SCHEMA_VERSION + 1}），已进入只读保护模式`,
+        };
+      }
+      return {
+        ok: true,
+        status: 'ok',
+        schemaVersion: SCHEMA_VERSION,
+        profiles: snapshot(profiles),
+        appliedProfiles: snapshot(appliedProfiles),
+        runningContext: snapshot(runningContext),
+        catalogRev, rulesetRev,
+        savedRev,
+        appliedRev,
+        runtimeState,
+      };
+    },
+
+    async planChanges({ baseRev, profiles: candidate }) {
+      if (recovery) return { ok: false, message: recovery.message };
+      if (candidate?.version !== SCHEMA_VERSION) throw new Error('请先将档案迁移至统一设备配置。');
+      if (baseRev !== savedRev) return { ok: false, conflict: true, message: '配置版本已变化，请重新载入。' };
+      const plan = planAgainstRunning(candidate);
+      const contextKey = evidence();
+      const digest = previewToken('candidate', [baseRev, contextKey, appliedProfiles, candidate]);
+      if (plan.ok || plan.canSaveDraft) {
+        remember(plans, plan.planId, { body: JSON.stringify(candidate), context: contextKey, baseRev, digest });
+      }
+      return { ...plan, baseRev, appliedRev, catalogRev, rulesetRev, candidateDigest: digest };
+    },
+
+    async saveProfiles(request) {
+      const req = snapshot(request);
+      await delay(sim.applyDelayMs);
+      const stale = conflict(req);
+      if (stale) return stale;
+      const plan = planAgainstRunning(req.profiles);
+      if (!plan.ok && !plan.canSaveDraft) return { ok: false, message: '配置存在校验错误，已阻止保存' };
+      if (!Number.isSafeInteger(savedRev + 1)) throw new Error('配置修订号超出范围');
+      profiles = normalizeProfiles({ ...req.profiles, rev: savedRev + 1 });
+      savedRev = profiles.rev;
+      runtimeState = 'draft_pending';
+      persist();
+      return { ok: true, savedRev, requestId: req.requestId, candidateDigest: req.candidateDigest, planId: req.planId, baseRev: req.baseRev,
+        message: `草稿已暂存（修订 #${savedRev}，${storage ? '刷新本页可继续编辑' : '仅保留在本次预览内存中'}）` };
+    },
+
+    async discardDraft({ baseRev }) {
+      if (recovery) return { ok: false, message: recovery.message };
+      if (baseRev !== savedRev) return { ok: false, conflict: true, message: '草稿有更新，请重新载入。' };
+      if (!Number.isSafeInteger(savedRev + 1)) throw new Error('配置修订号超出范围');
+      // Preserve monotonic revisions so stale tabs cannot overwrite the next draft.
+      savedRev += 1;
+      appliedRev = savedRev;
+      profiles = { ...snapshot(appliedProfiles), rev: savedRev };
+      appliedProfiles = snapshot(profiles);
+      runtimeState = 'applied';
+      persist();
+      return { ok: true, savedRev, appliedRev };
+    },
+
+    async applyChanges(req) {
+      const { requestId, planId, baseRev, candidateDigest } = req;
+      if (!requestId) throw new Error('缺少请求编号');
+      const prior = receipts.get(requestId);
+      const key = JSON.stringify(req);
+      if (prior) {
+        if (prior.key !== key) throw new Error('同一请求编号不能提交不同候选');
+        return prior.promise;
+      }
+      const entry = { key };
+      entry.promise = executeApply(snapshot(req)).then(result => {
+        entry.result = { ...result, requestId, planId, baseRev, candidateDigest };
+        return snapshot(entry.result);
+      });
+      remember(receipts, requestId, entry);
+      return entry.promise;
+    },
+
+    async getApplyStatus(requestId) {
+      const result = receipts.get(requestId)?.result;
+      return result ? { done: true, result: snapshot(result) } : { done: false };
+    },
+
+    async queryReferences(q) {
+      return queryEntityReferences(profiles, q, nodes, nodes[0], mainMode);
+    },
+
+    // Stress dataset helper for Chrome & QA pressure testing (long names, many devices, many rules)
+    loadStressDataset() {
+      storage = null;
+      recovery = null;
+      const devices = [];
+      for (let i = 1; i <= 12; i++) {
+        devices.push({
+          id: `kc_s_${i}`,
+          enabled: i % 4 !== 0,
+          name: i === 1 ? '超长设备名称测试客厅智能电视机顶盒Pro Max Ultra' : `实验室 IoT 传感器节点 #${i}`,
+          match_mode: i % 3 === 0 ? 'ip' : i % 3 === 1 ? 'mac' : 'ip_mac',
+          ip: i % 3 === 1 ? '' : `192.168.3.${150 + i}`,
+          mac: i % 3 === 0 ? '' : `64:90:C1:AA:00:${String(i).padStart(2, '0')}`,
+          ipv6_mode: i % 3 === 0 ? 'skip' : 'mac',
+          mode: i % 2 === 0 ? 0 : 3,
+          gate: { ingress_mode: 'chnroute', ports: 'all', udp: i % 2 !== 0, quic_block: i % 2 !== 0 },
+          outbound_policy: 'pin_main',
+        });
+      }
+      for (let i = 1; i <= 8; i++) {
+        const rules = [];
+        for (let r = 1; r <= 6; r++) {
+          const presetIds = ['ai', 'youtube', 'netflix', 'github', 'cryptocurrency', 'telegram'];
+          rules.push({
+            id: `r_s_${i}_${r}`,
+            enabled: r !== 5,
+            name: `${['AI 服务', 'YouTube 4K', 'Netflix 原画', 'GitHub 研发', '备用规则', 'Telegram 通知'][r - 1]}`,
+            match_type: 'preset',
+            preset_id: presetIds[r - 1],
+            network: 'tcp,udp',
+            port: r === 4 ? '443' : '',
+            target: { kind: 'node', node_id: String(((i + r) % 5) + 1), identity: nodes[((i + r) % 5)].identity },
+          });
+        }
+        devices.push({
+          mode: 7,
+          id: `xc_s_${i}`,
+          enabled: true,
+          name: i === 1 ? '研发工作站超长主机别名-MacStudio-M4-Ultra-10GbE' : `精细分流终端 #${i}`,
+          icon: ['pc', 'tv', 'nas', 'phone', 'game'][i % 5],
+          match_mode: i % 2 === 0 ? 'ip_mac' : 'mac',
+          ip: i % 2 === 0 ? `192.168.3.${20 + i}` : '',
+          mac: `D8:BB:C1:EE:00:${String(i).padStart(2, '0')}`,
+          ipv6_mode: 'mac',
+          port_slot: 3340 + i,
+          gate: { ingress_mode: i === 2 ? 'on_demand' : 'chnroute', ports: 'all', udp: true, quic_block: true },
+          rules,
+          default_target: { kind: 'main' },
+          outbound_order: ['direct', 'block', 'main'],
+        });
+      }
+      savedRev += 1;
+      appliedRev = savedRev;
+      runtimeState = 'applied';
+      profiles = normalizeProfiles({ ...profiles, rev: savedRev, devices: devices.map(createDevice) });
+      appliedProfiles = snapshot(profiles);
+      runningContext = snapshot(context());
+      emit();
+      return snapshot(profiles);
+    },
+
     onUpdate(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);
@@ -190,11 +577,8 @@ export function createMockBridge() {
     openNodeEditor(nodeId) {
       alert(`在路由器端将跳转编辑节点 #${nodeId}`);
     },
+    openLegacyAcl() {
+      alert('在路由器端将跳转打开旧版访问控制入口');
+    },
   };
-}
-
-export function resolveBridge(customBridge) {
-  if (customBridge) return customBridge;
-  if (typeof window !== 'undefined' && window.FssBridge) return window.FssBridge;
-  return createMockBridge();
 }

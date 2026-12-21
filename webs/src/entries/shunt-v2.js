@@ -1,16 +1,26 @@
 import { createApp } from 'vue';
+import { createFssBridge } from '../shunt/host-bridge.js';
 import '../styles/tokens.css';
 import AdvancedShuntApp from '../components/AdvancedShuntApp.vue';
-import { resolveBridge } from '../shunt/bridge.js';
 
 const mountedApps = new WeakMap();
 
+/**
+ * Production mount entry for Module_shadowsocks.asp.
+ * NEVER falls back to MockBridge when window.FssBridge is missing or invalid;
+ * instead passes null so the UI enters a safe read-only recovery view.
+ */
 export function mount(container, customBridge) {
   const el = typeof container === 'string' ? document.querySelector(container) : container;
   if (!el) throw new Error('FssShuntV2.mount: target container not found');
   unmount(el);
-  const bridge = resolveBridge(customBridge);
-  const app = createApp(AdvancedShuntApp, { bridge });
+
+  const hostBridge = customBridge ?? (typeof window !== 'undefined' ? window.FssBridge : null);
+  // Only the standalone development entry explicitly injects a test bridge.
+  const app = createApp(AdvancedShuntApp, {
+    bridge: hostBridge || null,
+    productionGuard: import.meta.env.PROD || !customBridge,
+  });
   app.mount(el);
   mountedApps.set(el, app);
   return app;
@@ -26,4 +36,13 @@ export function unmount(container) {
   }
 }
 
-export const version = '3.6.11';
+export const version = '3.6.12';
+export const bridgeCompatibility = 2;
+export const pageRevision = 'b28.1';
+
+export { createFssBridge };
+// The legacy page owns the decision to load this bundle. Never replace a
+// bridge installed explicitly by a host or initialize the demo implicitly.
+if (typeof window !== 'undefined' && !window.FssBridge && typeof window.fssAdminProfileGrant === 'function') {
+  window.FssBridge = createFssBridge();
+}

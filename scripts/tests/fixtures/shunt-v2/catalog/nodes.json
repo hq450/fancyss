@@ -1,0 +1,51 @@
+[
+  {
+    "id": "1",
+    "identity": "main-a",
+    "name": "主出口甲",
+    "type": 4,
+    "shuntSupported": true
+  },
+  {
+    "id": "2",
+    "identity": "media-b",
+    "name": "媒体出口乙",
+    "type": 4,
+    "shuntSupported": true
+  },
+  {
+    "id": "3",
+    "identity": "reused",
+    "name": "同号新节点",
+    "type": 4,
+    "shuntSupported": true
+  },
+  {
+    "id": "6",
+    "identity": "ambiguous",
+    "name": "候选甲",
+    "type": 5,
+    "shuntSupported": true
+  },
+  {
+    "id": "7",
+    "identity": "moved",
+    "name": "换号节点",
+    "type": 4,
+    "shuntSupported": true
+  },
+  {
+    "id": "8",
+    "identity": "ambiguous",
+    "name": "候选乙",
+    "type": 4,
+    "shuntSupported": true
+  },
+  {
+    "id": "9",
+    "identity": "unsupported",
+    "name": "不可用协议示例",
+    "type": 6,
+    "shuntSupported": false
+  }
+]

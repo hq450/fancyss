@@ -299,12 +299,12 @@ smartdns_append_ipv6_policy() {
 		if [ "${has_node_direct}" = "1" ];then
 			echo "address /domain-set:node_direct/${node_v6_act}" >> "${outfile}"
 		fi
-		if [ "${ss_basic_node_ipv4_only}" = "1" ];then
+		if [ "${ss_basic_node_ipv4_only}" = "1" ] || [ -n "${FSS_SMARTDNS_OD_DIR:-}" ];then
 			while IFS="$(printf '\037')" read -r target_id _aid _albl _apln airport_domain_file _turls
 			do
 				[ -n "${target_id}" ] && [ -s "${airport_domain_file}" ] || continue
 				airport_group="$(smartdns_airport_group_name "${target_id}" 2>/dev/null)" || continue
-				echo "address /domain-set:${airport_group}/#6" >> "${outfile}"
+				echo "address /domain-set:${airport_group}/${node_v6_act}" >> "${outfile}"
 			done <<-EOF
 $(fss_airport_runtime_iter_targets_tsv 2>/dev/null)
 			EOF
@@ -334,6 +334,7 @@ address /domain-set:gfwlist/#6
 address /domain-set:black_list/#6
 address /domain-set:rotlist/#6
 EOF
+		[ -z "${FSS_SMARTDNS_OD_DIR:-}" ] || echo "address /domain-set:white_list/-6" >> "${outfile}"
 		smartdns_append_node_and_airport_ipv6_lines
 		;;
 	2|3)
@@ -451,6 +452,140 @@ smartdns_write_nocache_domains() {
 	' > "${outfile}"
 }
 
+# B19: use the same B17 projection for a fresh config and a staged DNS
+# refresh. Only candidate-owned files are written, never the user lists.
+smartdns_attach_ondemand() (
+	local conf="$1" od="$2" map="${3:-}" core="${4:-/koolshare/bin/smartdns}" allow6="${5:-0}"
+	local suffix="$od/shunt_ondemand_domains.txt" full="$od/shunt_ondemand_full.txt"
+	local receipt="$od/receipt.json" dest="${od%/*}" tmp="" sig="" set4="" set6="" names=""
+	local hosts="" skip="" file="" cache="" chn="" tag=""
+	[ -s "$conf" ] && [ -s "$receipt" ] && [ -f "$suffix" ] && [ -f "$full" ] || return 1
+	jq -e '.ok and (.sets|type=="array")' "$receipt" >/dev/null || return 1
+	if [ -f "$od/regular.tokens" ] && { [ -z "$map" ] || jq -e '.v4.sets.gfwlist' "$map" >/dev/null; }; then
+		type fss_dns_joint >/dev/null 2>&1 || . /koolshare/scripts/ss_dns_joint.sh || return 1
+		fss_dns_joint smart "$conf" "$od" "$map" "$core" "$allow6" ""
+		return
+	fi
+	# Require a generation directory, not a global /tmp list or symlink.
+	[ "$dest" != /tmp ] && [ "$dest" != "$od" ] && [ -d "$dest" ] && [ ! -L "$dest" ] || return 1
+	umask 077
+	tmp="$dest/.smartdns-od.$$"
+	mkdir "$tmp" || return 1
+	# ash clears function locals before the EXIT trap. Keep this copy in the subshell.
+	od_work="$tmp"
+	trap 'test -d "$od_work" && rm -f "$od_work"/base "$od_work"/allow "$od_work"/names "$od_work"/skip "$od_work"/paths "$od_work"/conf "$od_work"/key && rmdir "$od_work"' EXIT
+	awk '
+		/^# FSS_OD_BEGIN$/ { if(skip)exit 1; skip=1; next }
+		/^# FSS_OD_END$/ { skip=0; next }
+		!skip {print}
+		END {if(skip)exit 1}
+	' "$conf" >"$tmp/base" || return 1
+	# Same-name or covered node, airport, white and ad rules keep their
+	# original route. A more specific Chinese child cancels a parent ipset.
+	awk '$1=="domain-set" && $2=="-name" && $4=="-file" &&
+		$3~/^(white_list|node_direct|airport_.+|block_list)$/ {print $5}' "$tmp/base" >"$tmp/paths" || return 1
+	: >"$tmp/allow" || return 1
+	while IFS= read -r file; do
+		[ -r "$file" ] || return 1
+		cat "$file" >>"$tmp/allow" && echo >>"$tmp/allow" || return 1
+	done <"$tmp/paths"
+	chn=$(awk '$1=="domain-set"&&$3=="chnlist"{print $5;exit}' "$tmp/base")
+	[ -n "$chn" ] || chn=/dev/null
+	: >"$tmp/skip" || return 1
+	awk -v allow="$tmp/allow" -v suffix="$suffix" -v full="$full" -v skip="$tmp/skip" '
+		function covered(d,list,  i) {
+			while (d!="") {
+				if (d in list) return 1
+				i=index(d,"."); if(!i) break
+				d=substr(d,i+1)
+			}
+			return 0
+		}
+		{
+			d=tolower($1); sub(/\.$/,"",d)
+			if (d=="" || substr(d,1,1)=="#") next
+			if (FILENAME==allow) {guard[d]=1; next}
+			if (FILENAME==suffix || FILENAME==full) {
+				if (d !~ /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/ || length(d)>253) exit 1
+				if (covered(d,guard) || (d in roots)) next
+				if (FILENAME==suffix) {roots[d]=1; print d}
+				else {exact[d]=1; print "-." d}
+				next
+			}
+			if (!(d in exact) && !(d in roots) && covered(d,roots) && !covered(d,guard)) print d >skip
+		}
+	' "$tmp/allow" "$suffix" "$full" "$chn" >"$tmp/names" || return 1
+	cache=$(awk '$1=="cache-file"{print $2;exit}' "$tmp/base")
+	[ -n "$cache" ] || return 1
+	cache=$(printf '%s\n' "$cache" | sed -E 's/(_od_[a-f0-9]{32})?\.cache$//')
+	if [ -s "$tmp/names" ]; then
+		"$core" -h 2>&1 | grep -q 'ipset-on-hit4' || { echo '按需回填需要支持 ipset-on-hit4 的 SmartDNS。' >&2; return 1; }
+		if jq -e '.sets[]|select(.name=="shunt_od_dyn")' "$receipt" >/dev/null; then
+			set4=shunt_od_dyn
+			if [ -n "$map" ]; then set4=$(jq -er '.v4.sets.shunt_od_dyn' "$map") || return 1; fi
+		fi
+		if [ "$allow6" = 1 ] && jq -e '(.filterOnDemandAAAA|not) and any(.sets[];.name=="shunt_od_dyn6")' "$receipt" >/dev/null; then
+			set6=shunt_od_dyn6
+			if [ -n "$map" ]; then set6=$(jq -er '.v6.sets.shunt_od_dyn6' "$map") || return 1; fi
+		fi
+		case "$set4$set6" in ''|*[!a-zA-Z0-9_.-]*) return 1 ;; esac
+		[ -z "$set4" ] || names="#4:$set4"
+		[ -z "$set6" ] || names="${names:+$names,}#6:$set6"
+	fi
+	# Stable across cache-only edits, distinct for rules, family,
+	# upstream selection and protected host list changes.
+	{
+		echo "$names"
+		awk '$1~/^(server|server-tcp|server-https|server-tls|server-quic|force-AAAA-SOA|address|domain-rules)$/ {print}' "$tmp/base"
+		md5sum "$tmp/names" "$tmp/skip" "$tmp/allow" "$receipt" | awk '{print $1}'
+	} >"$tmp/key" || return 1
+	sig=$(md5sum "$tmp/key" | awk '{print $1}')
+	[ "${#sig}" = 32 ] || return 1
+	cache="${cache}_od_$sig"
+	if [ -s "$tmp/names" ]; then
+		hosts="$dest/smartdns_od_$sig.list"
+		skip="$dest/smartdns_od_$sig.skip"
+		for tag in names skip; do
+			file=$hosts; [ "$tag" != skip ] || file=$skip
+			if [ -e "$file" ]; then
+				[ ! -L "$file" ] && cmp -s "$tmp/$tag" "$file" || return 1
+			else
+				mv "$tmp/$tag" "$file" || return 1
+			fi
+		done
+	fi
+	awk -v cache="$cache.cache" '$1=="cache-file" {print "cache-file " cache; next} {print}' "$tmp/base" >"$tmp/conf" || return 1
+	if [ -n "$hosts" ]; then
+		{
+			echo '# FSS_OD_BEGIN'
+			[ -z "$set4" ] || echo "ipset-on-hit4 $set4"
+			[ -z "$set6" ] || echo "ipset-on-hit6 $set6"
+			echo "domain-set -name shunt_od -file $hosts"
+			echo "domain-rules /domain-set:shunt_od/ -p $names -c none -d no -n gfw"
+			[ -n "$set6" ] || echo 'address /domain-set:shunt_od/#6'
+			if [ -s "$skip" ]; then
+				echo "domain-set -name shunt_od_chnlist_noipset -file $skip"
+				echo 'domain-rules /domain-set:shunt_od_chnlist_noipset/ -p #4:-,#6:-'
+				[ -n "$set6" ] || echo 'address /domain-set:shunt_od_chnlist_noipset/-6'
+			fi
+			echo '# FSS_OD_END'
+		} >>"$tmp/conf" || return 1
+	fi
+	mv -f "$tmp/conf" "$conf"
+)
+
+smartdns_finish_ondemand() {
+	local enabled=0
+	if [ -z "${FSS_SMARTDNS_OD_DIR:-}" ]; then
+		# An enabled generation needs an explicit empty receipt to remove
+		# the last reference. Never carry a stale overlay into a new policy.
+		! grep -qx '# FSS_OD_BEGIN' "$1"
+		return
+	fi
+	if [ "${ss_basic_proxy_ipv6:-0}" = 1 ] && [ ! -f /tmp/.fss_ipv6_proxy_deferred ]; then enabled=1; fi
+	smartdns_attach_ondemand "$1" "$FSS_SMARTDNS_OD_DIR" "" /koolshare/bin/smartdns "$enabled"
+}
+
 if ! type smartdns_chnlist_noipset_sig >/dev/null 2>&1; then
 smartdns_chnlist_noipset_sig() {
 	local shunt_proxy_file="${1:-}"
@@ -471,6 +606,15 @@ smartdns_chnlist_noipset_sig() {
 	done <<-EOF
 	${out}
 	EOF
+	if [ -n "${FSS_SMARTDNS_OD_DIR:-}" ]; then
+		local od="$FSS_SMARTDNS_OD_DIR" od_hash=""
+		od_hash=$(md5sum "$od/receipt.json" "$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt") || return 1
+		if [ -f "$od/regular.tokens" ]; then
+			od_hash="$od_hash $(md5sum "$od/regular.tokens")" || return 1
+		fi
+		sig="$sig|od=$(printf '%s' "$od_hash" | md5sum | awk '{print $1}')|v6=${ss_basic_proxy_ipv6:-0}"
+		[ ! -f /tmp/.fss_ipv6_proxy_deferred ] || sig="$sig|deferred"
+	fi
 	printf '%s\n' "${sig}"
 }
 fi
@@ -490,6 +634,7 @@ smartdns_sync_chnlist_noipset_conf() {
 		-v shunt_rule="domain-rules /domain-set:shunt_proxy/ -p #4:gfwlist,#6:gfwlist6 -c none -n gfw" \
 		-v noipset_rule="domain-rules /domain-set:chnlist_noipset/ -p #4:-,#6:-" '
 		BEGIN { set_emitted = 0; rule_emitted = 0 }
+		{sub(/^# FSS_BASE /,"")}
 		/^domain-set -name chnlist_noipset -file / { next }
 		/^domain-rules \/domain-set:chnlist_noipset\// { next }
 		$0 == shunt_set {
@@ -512,7 +657,8 @@ smartdns_sync_chnlist_noipset_conf() {
 		END {
 			if (want == "1" && (!set_emitted || !rule_emitted)) exit 2
 		}
-	' "${src_conf}" > "${out_conf}"
+	' "${src_conf}" > "${out_conf}" || return 1
+	smartdns_finish_ondemand "$out_conf"
 }
 
 smartdns_write_chnlist_noipset_domains() {
@@ -533,7 +679,7 @@ smartdns_write_chnlist_noipset_domains() {
 		return 0
 	fi
 	if [ "${use_stamp}" = "1" ]; then
-		cur_sig=$(smartdns_chnlist_noipset_sig "${shunt_proxy_file}")
+		cur_sig=$(smartdns_chnlist_noipset_sig "${shunt_proxy_file}") || return 1
 		if [ -n "${cur_sig}" ] && [ -r "${outfile}" ] && [ -r "${stamp_file}" ]; then
 			read -r saved_sig < "${stamp_file}" 2>/dev/null || saved_sig=""
 			if [ "${saved_sig}" = "${cur_sig}" ]; then
@@ -558,6 +704,9 @@ smartdns_write_chnlist_noipset_domains() {
 		[ -s "${dns_dir}/rotlist.txt" ] && cat "${dns_dir}/rotlist.txt"
 		[ -n "${shunt_proxy_file}" ] && [ -s "${shunt_proxy_file}" ] && cat "${shunt_proxy_file}"
 		echo "__SEC_W__"
+		if [ -n "${FSS_SMARTDNS_OD_DIR:-}" ]; then
+			cat "$FSS_SMARTDNS_OD_DIR/shunt_ondemand_domains.txt" "$FSS_SMARTDNS_OD_DIR/shunt_ondemand_full.txt" || exit 1
+		fi
 		[ -s "${dns_dir}/white_list.txt" ] && cat "${dns_dir}/white_list.txt"
 		echo "__SEC_C__"
 		grep '\..*\.' "${dns_dir}/chnlist.txt" 2>/dev/null || true
@@ -613,6 +762,7 @@ smartdns_write_chnlist_noipset_domains() {
 }
 
 smartdns_generate_runtime_conf() {
+	local FSS_SMARTDNS_OD_DIR="${4:-${FSS_SMARTDNS_OD_DIR:-}}"
 	local outfile="$1"
 	local mode="$2"
 	local listen_port="7913"
@@ -703,7 +853,7 @@ ${targets_tsv}
 		echo "domain-set -name shunt_proxy -file ${shunt_proxy_file}" >> "${outfile}"
 	fi
 	local noipset_file="${FSS_DNS_TMP_DIR:-/tmp}/smartdns_chnlist_noipset.txt"
-	smartdns_write_chnlist_noipset_domains "${noipset_file}" "${shunt_proxy_file}"
+	smartdns_write_chnlist_noipset_domains "${noipset_file}" "${shunt_proxy_file}" || return 1
 	[ -s "${noipset_file}" ] && echo "domain-set -name chnlist_noipset -file ${noipset_file}" >> "${outfile}"
 
 	[ "${mode}" = "3" ] && echo "conf-file /tmp/whitelist_ip.txt" >> "${outfile}"
@@ -818,6 +968,7 @@ EOF
 		smartdns_append_group_servers "${outfile}" "${mode}" "chn" "chn_default"
 		smartdns_append_group_servers "${outfile}" "${mode}" "gfw" "gfw_default"
 	fi
+	if [ -n "$FSS_SMARTDNS_OD_DIR" ]; then smartdns_finish_ondemand "$outfile" || return 1; fi
 }
 
 start_smartdns(){
@@ -874,6 +1025,7 @@ reload_smartdns_cache() {
 	local bak_conf="${smartdns_conf}.cachebak.$$"
 	local next_conf="${smartdns_conf}.cachenext.$$"
 	local bak_cache_dir="${smartdns_conf%/*}/.fss_smrt_cachebak.$$"
+	local snapshot_file="/tmp/smartdns_snapshot.cache"
 	local cache_file="" airport_servers="" idx="${ss_basic_smrt:-1}"
 	local _smrt_wait_port="7913" _f=""
 	[ "${ss_basic_dns_serverx}" = "1" ] && _smrt_wait_port="53"
@@ -897,6 +1049,7 @@ reload_smartdns_cache() {
 		cache_file=$(awk '$1 == "cache-file" {print $2; exit}' "${smartdns_conf}" 2>/dev/null)
 	fi
 
+	case "$cache_file" in *_od_*.cache) snapshot_file="$cache_file.snapshot" ;; esac
 	if [ "${op}" = "snapshot" ]; then
 		if [ ! -r "${smartdns_conf}" ]; then
 			rm -rf "${nd_bak_dir}"
@@ -908,7 +1061,7 @@ reload_smartdns_cache() {
 		# (keeping cache_file intact since ipsets were NOT flushed).
 		fss_stop_proc_graceful smartdns 3000 3000
 		if [ -n "${cache_file}" ] && [ -s "${cache_file}" ]; then
-			cp -f "${cache_file}" /tmp/smartdns_snapshot.cache 2>/dev/null || true
+			cp -f "${cache_file}" "$snapshot_file" 2>/dev/null || true
 		fi
 		run_bg smartdns -c "${smartdns_conf}"
 		if ! smartdns_wait_tcp_udp_ready "${_smrt_wait_port}"; then
@@ -956,7 +1109,7 @@ reload_smartdns_cache() {
 		done
 		if [ "${op}" = "flush" ]; then
 			[ -e /tmp/smartdns_audit.txt ] && mv -f /tmp/smartdns_audit.txt "${bak_cache_dir}/" 2>/dev/null || true
-			[ -e /tmp/smartdns_snapshot.cache ] && mv -f /tmp/smartdns_snapshot.cache "${bak_cache_dir}/" 2>/dev/null || true
+			[ -e "$snapshot_file" ] && mv -f "$snapshot_file" "${bak_cache_dir}/" 2>/dev/null || true
 		fi
 	fi
 

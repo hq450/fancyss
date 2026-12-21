@@ -7,6 +7,7 @@ type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 [ -f "${KSROOT}/scripts/base.sh" ] && source ${KSROOT}/scripts/base.sh
 . "${FSS_INSTALL_SCRIPTS:-$KSROOT/scripts}/ss_log.sh"
 
+[ ! -f "${KSROOT}/scripts/ss_shunt_catalog.sh" ] || . "${KSROOT}/scripts/ss_shunt_catalog.sh"
 FSS_WEBTEST_CACHE_GEN_REV="20261216_no_global_tfo"
 
 # simple-obfs HTTP requires an Upgrade request even though the payload is a
@@ -1510,7 +1511,8 @@ fss_compact_json_value() {
 }
 
 fss_export_global_json() {
-	dbus list ss | grep -v '^ssconf_basic_' | grep -v '^ss_acl_' | grep -v '^ssid_' | grep -v '^ss_failover_s4_3=' | fss_emit_kv_lines | fss_kv_lines_to_json
+	type fss_owned_settings >/dev/null 2>&1 || . "${FSS_INSTALL_SCRIPTS:-${KSROOT:-/koolshare}/scripts}/ss_lifecycle.sh" || return 1
+	dbus list ss | fss_owned_settings | grep -v '^ssconf_basic_' | grep -v '^ss_acl_' | grep -v '^ssid_' | grep -v '^ss_failover_s4_3=' | fss_emit_kv_lines | fss_kv_lines_to_json
 }
 
 fss_export_acl_json() {
@@ -1685,7 +1687,8 @@ fss_resolve_reference_node_id() {
 	local resolved_id=""
 
 	[ -n "${allow_blank}" ] || allow_blank="0"
-	if [ -n "${node_id}" ] && fss_node_id_exists "${node_id}"; then
+	if [ -n "${node_id}" ] && fss_node_id_exists "${node_id}" &&
+		{ [ -z "$node_identity" ] || [ "$(fss_get_node_identity_by_id "$node_id")" = "$node_identity" ]; }; then
 		printf '%s' "${node_id}"
 		return 0
 	fi
@@ -1695,6 +1698,7 @@ fss_resolve_reference_node_id() {
 			printf '%s' "${resolved_id}"
 			return 0
 		fi
+		return 1
 	fi
 	if [ "${allow_blank}" = "1" ]; then
 		return 1
@@ -1773,13 +1777,10 @@ fss_resolve_current_node_id() {
 	schema=$(fss_detect_storage_schema)
 	if [ "${schema}" = "2" ];then
 		current_id=$(dbus get fss_node_current)
-		if [ -n "${current_id}" ] && fss_node_id_exists "${current_id}"; then
-			FSS_CURRENT_NODE_ID_RESULT="${current_id}"
-			return 0
-		fi
 		current_identity=$(dbus get "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY}")
 		[ -n "${current_identity}" ] || current_identity=$(dbus get "${FSS_CURRENT_NODE_IDENTITY_DBUS_KEY_LEGACY}")
 		resolved_id=$(fss_resolve_reference_node_id "${current_id}" "${current_identity}" "0" 2>/dev/null)
+		[ -n "$resolved_id" ] || [ -z "$current_identity" ] || return 1
 		[ -n "${resolved_id}" ] || resolved_id=$(fss_get_first_node_id)
 		if [ "${FSS_NODE_READONLY:-0}" != 1 ]; then
 			if [ -n "${resolved_id}" ] && [ "${resolved_id}" != "${current_id}" ]; then
@@ -1808,13 +1809,10 @@ fss_resolve_failover_node_id() {
 	schema=$(fss_detect_storage_schema)
 	if [ "${schema}" = "2" ];then
 		failover_id=$(dbus get fss_node_failover_backup)
-		if [ -n "${failover_id}" ] && fss_node_id_exists "${failover_id}"; then
-			FSS_FAILOVER_NODE_ID_RESULT="${failover_id}"
-			return 0
-		fi
 		failover_identity=$(dbus get "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY}")
 		[ -n "${failover_identity}" ] || failover_identity=$(dbus get "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY_LEGACY}")
 		resolved_id=$(fss_resolve_reference_node_id "${failover_id}" "${failover_identity}" "1" 2>/dev/null)
+		[ -n "$resolved_id" ] || [ -z "$failover_identity" ] || return 1
 		if [ -n "${resolved_id}" ]; then
 			if [ "${FSS_NODE_READONLY:-0}" != 1 ] && [ "${resolved_id}" != "${failover_id}" ]; then
 				fss_set_schema2_reference_node_id "fss_node_failover_backup" "${FSS_FAILOVER_NODE_IDENTITY_DBUS_KEY}" "${resolved_id}" >/dev/null 2>&1
@@ -1950,7 +1948,7 @@ fss_find_node_id_by_identity() {
 	if [ "${schema}" = "2" ]; then
 		node_tool="$(fss_pick_node_tool 2>/dev/null || true)"
 		if [ -n "${node_tool}" ]; then
-			node_id="$("${node_tool}" list --format jsonl 2>/dev/null | jq -r --arg identity "${identity}" 'select((.identity // "") == $identity) | .id // empty' 2>/dev/null | sed -n '1p')"
+			node_id="$("${node_tool}" list --format jsonl 2>/dev/null | jq -r --arg identity "${identity}" 'select((.identity // "") == $identity) | .id // empty' 2>/dev/null | awk 'NF {id=$0; n++} END {if (n==1) print id}')"
 			if [ -n "${node_id}" ]; then
 				printf '%s' "${node_id}"
 				return 0
@@ -1969,7 +1967,7 @@ fss_find_node_id_by_identity() {
 					printf '\n'
 					;;
 				esac
-			done | jq -r --arg identity "${identity}" 'select((._identity // "") == $identity) | ._id // empty' 2>/dev/null | sed -n '1p'
+			done | jq -r --arg identity "${identity}" 'select((._identity // "") == $identity) | ._id // empty' 2>/dev/null | awk 'NF {id=$0; n++} END {if (n==1) print id}'
 		)
 		if [ -n "${node_id}" ];then
 			printf '%s' "${node_id}"
@@ -2978,7 +2976,7 @@ fss_chain_resolve_target_id() {
 				return 0
 			fi
 			cur_identity="$(printf '%s' "${node_json}" | jq -r '._identity // ""' 2>/dev/null)"
-			if [ -z "${cur_identity}" ] || [ "${cur_identity}" = "${target_identity}" ]; then
+			if [ "${cur_identity}" = "${target_identity}" ]; then
 				printf '%s' "${target_id}"
 				return 0
 			fi
@@ -3135,7 +3133,7 @@ fss_chain_sync_identity_shadows() {
 			' 2>/dev/null)"
 			new_r_ident="${r_ident}"
 			new_l_ident="${l_ident}"
-			if [ -n "${saved_ids}" ]; then
+			if [ -n "${saved_ids}" ] && [ "${2:-}" = manual ]; then
 				case " ${saved_ids} " in *" ${r_id} "*)
 					val="$(awk -F '\t' -v id="${r_id}" '$1 == id { print $3; exit }' "${map_file}")"
 					[ -n "${val}" ] && new_r_ident="${val}"
@@ -3154,14 +3152,14 @@ fss_chain_sync_identity_shadows() {
 				new_l_ident="$(awk -F '\t' -v id="${l_id}" '$1 == id { print $3; exit }' "${map_file}")"
 			fi
 			new_r_id="$(awk -F '\t' -v tid="${r_id}" -v tident="${new_r_ident}" '
-				$1 == tid && tid != "" && (tident == "" || $3 == "" || $3 == tident) { print $1; found=1; exit }
-				tident != "" && $3 == tident && fallback == "" { fallback=$1 }
-				END { if (!found) print (fallback != "" ? fallback : tid) }
+				$1 == tid && tid != "" && (tident == "" || $3 == tident) { print $1; found=1; exit }
+				tident != "" && $3 == tident { fallback=$1; count++ }
+				END { if (!found) print (count==1 ? fallback : tid) }
 			' "${map_file}")"
 			new_l_id="$(awk -F '\t' -v tid="${l_id}" -v tident="${new_l_ident}" '
-				$1 == tid && tid != "" && (tident == "" || $3 == "" || $3 == tident) { print $1; found=1; exit }
-				tident != "" && $3 == tident && fallback == "" { fallback=$1 }
-				END { if (!found) print (fallback != "" ? fallback : tid) }
+				$1 == tid && tid != "" && (tident == "" || $3 == tident) { print $1; found=1; exit }
+				tident != "" && $3 == tident { fallback=$1; count++ }
+				END { if (!found) print (count==1 ? fallback : tid) }
 			' "${map_file}")"
 			if [ "${new_r_id}" != "${r_id}" ] || [ "${new_l_id}" != "${l_id}" ] || [ "${new_r_ident}" != "${r_ident}" ] || [ "${new_l_ident}" != "${l_ident}" ]; then
 				updated="$(printf '%s' "${node_json}" | jq -c \
@@ -3202,7 +3200,7 @@ fss_chain_sync_identity_shadows() {
 		new_l_id="${l_id}"
 		new_r_ident="${r_ident}"
 		new_l_ident="${l_ident}"
-		if [ -n "${saved_ids}" ]; then
+		if [ -n "${saved_ids}" ] && [ "${2:-}" = manual ]; then
 			case " ${saved_ids} " in *" ${r_id} "*) new_r_ident="$(fss_get_node_identity_by_id "${r_id}" 2>/dev/null || printf '%s' "${r_ident}")" ;; esac
 			case " ${saved_ids} " in *" ${l_id} "*) new_l_ident="$(fss_get_node_identity_by_id "${l_id}" 2>/dev/null || printf '%s' "${l_ident}")" ;; esac
 		fi

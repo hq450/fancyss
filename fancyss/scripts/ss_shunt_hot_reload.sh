@@ -5,6 +5,7 @@ FSS_BASE_SKIP_ACL_INIT=1
 source /koolshare/scripts/ss_base.sh
 fss_require_shunt_lib >/dev/null 2>&1 || source /koolshare/scripts/ss_node_shunt.sh
 . /koolshare/scripts/ss_partial_apply.sh
+. /koolshare/scripts/ss_shunt_managed.sh || exit 1
 
 XRAY_API_SERVER="127.0.0.1:10085"
 XAPI_TOOL_BIN="/koolshare/bin/xapi-tool"
@@ -111,12 +112,13 @@ hot_sync_dns() (
 		_bl_same="1"
 	fi
 	if [ ! -f "$pending" ] && [ "${_bl_same}" = "1" ]; then
-		if [ "$ss_basic_dns_plan" = "2" ] && [ -s "${dns_dir}/chnlist.txt" ]; then
+		if [ "$ss_basic_dns_plan" = "2" ] && { [ -s "${dns_dir}/chnlist.txt" ] || [ -n "${FSS_SMARTDNS_OD_DIR:-}" ]; }; then
 			if [ ! -r "${noipset_file}" ] || [ ! -r "${noipset_stamp}" ]; then
 				noipset_stale="1"
 			elif type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || [ -r /koolshare/scripts/ss_dns_smartdns.sh ]; then
 				type smartdns_chnlist_noipset_sig >/dev/null 2>&1 || . /koolshare/scripts/ss_dns_smartdns.sh
 				_cur_ns_sig="$(smartdns_chnlist_noipset_sig "${FSS_SHUNT_RUNTIME_PROXY_FILE}" 2>/dev/null || true)"
+				[ -z "${FSS_SMARTDNS_OD_DIR:-}" ] || [ -n "$_cur_ns_sig" ] || return 1
 				read -r _saved_ns_sig < "${noipset_stamp}" 2>/dev/null || _saved_ns_sig=""
 				[ -n "${_cur_ns_sig}" ] && [ "${_cur_ns_sig}" != "${_saved_ns_sig}" ] && noipset_stale="1"
 			fi
@@ -134,7 +136,8 @@ hot_sync_dns() (
 	fi
 	[ -r "$conf" ] && { [ -n "$pids" ] || [ -f "$pending" ]; } || return 1
 	if [ "$bin" = smartdns ]; then
-		grep -Fqx "domain-set -name shunt_proxy -file ${FSS_SHUNT_RUNTIME_PROXY_FILE}" "$conf" || return 1
+		grep -Fqx "domain-set -name shunt_proxy -file ${FSS_SHUNT_RUNTIME_PROXY_FILE}" "$conf" ||
+			{ [ -n "${FSS_SMARTDNS_OD_DIR:-}" ] && grep -Fqx "# FSS_BASE domain-set -name shunt_proxy -file ${FSS_SHUNT_RUNTIME_PROXY_FILE}" "$conf"; } || return 1
 		[ -f "${FSS_SHUNT_RUNTIME_PROXY_FILE}" ] || : > "${FSS_SHUNT_RUNTIME_PROXY_FILE}" || return 1
 		cache=$(awk '$1=="cache-file"{print $2;exit}' "$conf")
 		case "$cache" in "${dns_dir}"/smartdns_*.cache) [ "${cache%/*}" = "${dns_dir}" ] || return 1 ;; *) return 1 ;; esac
@@ -338,7 +341,8 @@ hot_check_live_rules() {
 	local live
 	live=$(run "$XAPI_TOOL_BIN" routing-list-rule --server "$XRAY_API_SERVER") || return 1
 	printf '%s' "$live" | jq -e --slurpfile config "$1" '
-		.rules == ($config[0].routing.rules | map({rule_tag:(.ruleTag // ""),tag:.outboundTag}))' >/dev/null
+		.rules == ($config[0].routing.rules | map({rule_tag:(.ruleTag // ""),tag:.outboundTag}))' >/dev/null || return 1
+	[ -z "${2:-}" ] || hot_check_witnesses "$2"
 }
 
 hot_prepare_request() {
@@ -356,6 +360,18 @@ hot_prepare_request() {
 }
 
 hot_render_rules() (
+	# The v2 compiler has already expanded OR branches and scoped every
+	# managed entry to an inbound. Do not reconstruct it from legacy DBus.
+	if [ -n "${1:-}" ]; then
+		jq -e '
+			.routing.rules | arrays | map(select((.ruleTag // "")|startswith("fss_m_"))) |
+			select(length > 0 and all(.[];
+				(.inboundTag | type=="array" and length>0 and all(.[];type=="string" and length>0)) and
+				(.outboundTag|type=="string" and length>0))) |
+			select((map(.ruleTag)|unique|length)==length)
+		' "$1" >"$HOT_WORK/rules.json" || return 2
+		return 0
+	fi
 	if ! hot_mode_is_shunt; then
 		local single_id=""
 		single_id=$(hot_resolve_single_xray_node_id) || {
@@ -518,8 +534,9 @@ hot_prepare_outbounds() {
 }
 
 hot_write_candidate_config() {
-	jq --arg current "$1" --slurpfile add "$HOT_WORK/additions" --slurpfile rules "$HOT_WORK/rules.json" '
-		# Older configs have no ruleTag on the built-in SOCKS and DNS relays.
+	local current="$1" origin="${FSS_SHUNT_RUNTIME_ACTIVE_FILE:-/dev/null}"
+	[ -r "$origin" ] || origin=/dev/null
+	jq -e --arg current "$current" --rawfile active "$origin" --slurpfile add "$HOT_WORK/additions" --slurpfile rules "$HOT_WORK/rules.json" '
 		def legacy_proxy_inbound:
 			(keys == ["inboundTag","outboundTag","type"]) and .type == "field" and
 			(.outboundTag | test("^proxy[0-9]+$")) and
@@ -527,9 +544,27 @@ hot_write_candidate_config() {
 				(. == ["socks-in"] or all(.[]; test("^dns_udp_[0-9]+$"))));
 		def follows_current:
 			(.ruleTag | IN("fss_socks_in","fss_status_probe","fss_dns_udp_relay","fss_internal_proxy_site","fss_internal_proxy_cidr")) or legacy_proxy_inbound;
-		.outbounds = ([.outbounds[] | select(.tag as $t | all($add[]; .tag!=$t))] + $add)
-		| .routing.rules = ([.routing.rules[] | select((.ruleTag // "" | test("^fss_(default(__.*)?|.*_(domain|ip)(__.*)?)$")) | not) | if follows_current then .outboundTag = $current else . end] + $rules[0])' \
-		"$XRAY_CONFIG" >"$HOT_WORK/next.json" && fss_xray_update_runtime_config "$HOT_WORK/next.json"
+		def distinct: length == (unique|length);
+		# The entire v2 prefix is reserved. Suffixes alone do not prove
+		# ownership of legacy rules. Use the previous active rule IDs.
+		($active|split("\n")|map(split("|")[0]|select(length>0))|
+			map(. as $id|("fss_"+$id+"_domain","fss_"+$id+"_ip"))|INDEX(.)) as $old |
+		def managed:
+			(.ruleTag // "") as $t | ($t|startswith("fss_m_")) or
+			($t|test("^fss_default(__[0-9]+)?$")) or
+			($old[$t] != null) or ($old[($t|sub("__[0-9]+$";""))] != null);
+		select(($rules|length)==1 and ($rules[0]|type=="array" and length>0)) |
+		select(($current=="") or all(.routing.rules[]; ((.ruleTag // "")|startswith("fss_m_")|not))) |
+		(.routing.rules|to_entries|map(select(.value|managed)|.key)) as $idx |
+		# Never move a third-party rule across the managed block.
+		select(($idx|length)==0 or ($idx[-1]-$idx[0]+1)==($idx|length)) |
+		(.routing.rules|map(if $current!="" and follows_current then .outboundTag=$current else . end)) as $r |
+		($idx[0] // ($r|length)) as $at |
+		.routing.rules = ($r[:$at] + $rules[0] + $r[($at+($idx|length)):]) |
+		select([.routing.rules[].ruleTag|select(.!=null and .!="")]|distinct) |
+		.outbounds += $add |
+		select([.outbounds[].tag]|distinct)' "$XRAY_CONFIG" >"$HOT_WORK/next.json" || return 1
+	[ -z "$current" ] || fss_xray_update_runtime_config "$HOT_WORK/next.json"
 }
 
 hot_add_outbounds() {
@@ -537,12 +572,16 @@ hot_add_outbounds() {
 	while IFS= read -r id; do
 		tag="proxy$id"
 		local stamp
-		stamp=$(hot_node_stamp "$id") && echo "$tag $stamp" >>"$HOT_WORK/new.stamps" || return 1
+		if [ "${1:-}" != managed ]; then
+			stamp=$(hot_node_stamp "$id") && echo "$tag $stamp" >>"$HOT_WORK/new.stamps" || return 1
+		fi
 		jq -e --arg t "$tag" '{outbounds:[.outbounds[]|select(.tag==$t)]} | select(.outbounds|length==1)' \
 			"$HOT_WORK/next.json" >"$HOT_WORK/add.json" || return 1
-		dependency=$(jq -r '.outbounds[0] | .proxySettings.tag // .streamSettings.sockopt.dialerProxy // empty' "$HOT_WORK/add.json") || return 1
-		[ -z "$dependency" ] || grep -Fxq "$dependency" "$HOT_WORK/before.tags" || grep -Fxq "$dependency" "$HOT_WORK/added" || return 1
-		if grep -qx 'has_start=1' "$artifact/meta/$id.meta"; then
+		jq -r '.outbounds[0] | (.proxySettings.tag, .streamSettings.sockopt.dialerProxy) | strings | select(length>0)' "$HOT_WORK/add.json" >"$HOT_WORK/deps" || return 1
+		while IFS= read -r dependency; do
+			grep -Fxq "$dependency" "$HOT_WORK/before.tags" || grep -Fxq "$dependency" "$HOT_WORK/added" || return 1
+		done <"$HOT_WORK/deps"
+		if [ "${1:-}" != managed ] && grep -qx 'has_start=1' "$artifact/meta/$id.meta"; then
 			port=$(sed -n 's/^start_port=//p' "$artifact/meta/$id.meta")
 			case "$port" in ''|*[!0-9]*) return 1 ;; esac
 			if grep -qx 'node_type=9' "$artifact/meta/$id.meta"; then
@@ -592,20 +631,21 @@ hot_add_outbounds() {
 
 hot_replace_rules() {
 	local rc=0
-	if [ -n "${XAPI_TOOL_BIN:-}" ]; then
-		rc=0
-		run "$XAPI_TOOL_BIN" routing-replace-rules --server "$XRAY_API_SERVER" --config "$1" >"$HOT_WORK/adrules.log" 2>&1 || rc=$?
-		if [ "$rc" = 0 ]; then
-			hot_check_live_rules "$1"
-			return $?
-		fi
-		# Exit 3 means an unsupported rule construct; fall back to xray api adrules.
-		if [ "$rc" != 3 ] && ! grep -Eq "InvalidArguments|Usage:" "$HOT_WORK/adrules.log" 2>/dev/null; then
-			return "$rc"
-		fi
+	[ -n "${XAPI_TOOL_BIN:-}" ] || return 1
+	run "$XAPI_TOOL_BIN" routing-replace-rules --server "$XRAY_API_SERVER" --config "$1" >"$HOT_WORK/adrules.log" 2>&1 || rc=$?
+	if [ "$rc" = 0 ]; then
+		hot_check_live_rules "$1" "${2:-}"
+		return $?
 	fi
+	# Only a validated native-only condition may request a second
+	# decoder. Unknown fields can silently disappear in Go JSON.
+	if [ "$rc" != 3 ]; then
+		[ "$rc" != 4 ] || hot_log "规则含无效或未支持的条件，已阻止下发。"
+		return "$rc"
+	fi
+	hot_log "规则含仅原生 API 支持的条件，改用 Xray adrules。"
 	run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api adrules \
-		--server="$XRAY_API_SERVER" "$1" >/dev/null 2>&1 && hot_check_live_rules "$1"
+		--server="$XRAY_API_SERVER" "$1" >/dev/null 2>&1 && hot_check_live_rules "$1" "${2:-}"
 }
 
 hot_copy() {
@@ -619,31 +659,37 @@ hot_copy() {
 }
 
 hot_ensure_ignlist_ips() {
-	local id="" addr="" fam_rc=2 setname=""
+	local addr="" fam_rc=2 setname=""
+	: >"$HOT_WORK/wanted.ignlist" || return 1
 	[ -s "$HOT_WORK/wanted.ids" ] || return 0
-	while IFS= read -r id; do
-		[ -n "$id" ] || continue
-		addr="$(jq -r --arg t "proxy$id" '
-			first(.outbounds[]? | select(.tag==$t) |
-				(.settings.vnext[0].address // .settings.servers[0].address // .settings.address // empty))
-		' "$HOT_WORK/next.json" 2>/dev/null || true)"
+	jq -r --rawfile ids "$HOT_WORK/wanted.ids" '
+		($ids|split("\n")|map("proxy"+.)|INDEX(.)) as $tags |
+		[.outbounds[]|select($tags[.tag])|.settings|
+			(.vnext[]?.address,.servers[]?.address,.address) | strings | select(length>0)] | unique[]
+	' "$HOT_WORK/next.json" >"$HOT_WORK/servers" || return 1
+	while IFS= read -r addr; do
 		[ -n "$addr" ] || continue
 		case "$addr" in \[*\]) addr="${addr#\[}"; addr="${addr%\]}" ;; esac
 		case "$addr" in 127.*|::1|localhost) continue ;; esac
 		fam_rc=0
 		fss_valid_ip46 "$addr" >/dev/null 2>&1 || fam_rc=$?
 		case "$fam_rc" in
-		0) setname="ignlist" ;;
-		1) setname="ignlist6" ;;
+		0) setname="${HOT_IGN4:-ignlist}" ;;
+		1) setname="${HOT_IGN6:-ignlist6}" ;;
 		*) continue ;;
 		esac
+		printf '%s %s\n' "$setname" "$addr" >>"$HOT_WORK/wanted.ignlist" || return 1
 		if ipset test "$setname" "$addr" >/dev/null 2>&1; then
 			continue
 		fi
-		if ipset -! add "$setname" "$addr" >/dev/null 2>&1; then
-			printf '%s %s\n' "$setname" "$addr" >>"$HOT_WORK/added.ignlist"
+		# A racing owner can insert this address after our test. Only
+		# record an exclusive add, never claim a pre-existing exemption.
+		if ipset add "$setname" "$addr" >/dev/null 2>&1; then
+			printf '%s %s\n' "$setname" "$addr" >>"$HOT_WORK/added.ignlist" ||
+				{ ipset del "$setname" "$addr" >/dev/null 2>&1; return 1; }
 		fi
-	done <"$HOT_WORK/wanted.ids"
+		ipset test "$setname" "$addr" >/dev/null 2>&1 || return 1
+	done <"$HOT_WORK/servers"
 }
 
 hot_rollback_ignlist_ips() {
@@ -651,13 +697,19 @@ hot_rollback_ignlist_ips() {
 	[ -s "$HOT_WORK/added.ignlist" ] || return 0
 	while read -r setname addr; do
 		[ -n "$setname" ] && [ -n "$addr" ] || continue
-		ipset -! del "$setname" "$addr" >/dev/null 2>&1 || true
+		ipset -! del "$setname" "$addr" >/dev/null 2>&1 || return 1
 	done <"$HOT_WORK/added.ignlist"
 	rm -f "$HOT_WORK/added.ignlist" >/dev/null 2>&1 || true
 }
 
 hot_remove_outbound_confirmed() {
-	local tag="$1" live_file="$HOT_WORK/prune_live.tags"
+	local tag="$1" live_file="$HOT_WORK/prune_live.tags" config="${2:-$XRAY_CONFIG}"
+	# A referenced relay may have no rule of its own. Do not remove it
+	# (or release its helper) until all surviving dependants are gone.
+	jq -e --arg t "$tag" '
+		all(.routing.rules[]?;.outboundTag!=$t) and
+		all(.outbounds[]?;.proxySettings.tag!=$t and .streamSettings.sockopt.dialerProxy!=$t)
+	' "$config" >/dev/null || return 1
 	if [ -n "${XAPI_TOOL_BIN:-}" ]; then
 		run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || true
 	elif [ -n "${XRAY_BIN:-}" ]; then
@@ -742,6 +794,7 @@ hot_publish() {
 }
 
 hot_backup() {
+	if [ "${1:-}" = --v2 ]; then txn_backup "$2"; return $?; fi
 	if ! hot_mode_is_shunt; then
 		cp "$XRAY_CONFIG" "$HOT_WORK/old.json"
 		return $?
@@ -761,10 +814,12 @@ hot_remove_added() {
 	local tag
 	[ -s "$HOT_WORK/added" ] || return 0
 	hot_list_outbounds "$HOT_WORK/rollback.tags" || return 1
+	awk '{tags[NR]=$0} END {for(i=NR;i;i--) print tags[i]}' "$HOT_WORK/added" >"$HOT_WORK/undo.tags" || return 1
 	while IFS= read -r tag; do
 		grep -Fxq "$tag" "$HOT_WORK/rollback.tags" || continue
-		run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || return 1
-	done <"$HOT_WORK/added"
+		! grep -Fxq "$tag" "$HOT_WORK/before.tags" || return 1
+		run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || :
+	done <"$HOT_WORK/undo.tags"
 	hot_list_outbounds "$HOT_WORK/rollback.tags" || return 1
 	while IFS= read -r tag; do
 		if grep -Fxq "$tag" "$HOT_WORK/rollback.tags"; then return 1; fi
@@ -773,6 +828,7 @@ hot_remove_added() {
 }
 
 hot_rollback() {
+	if [ "${1:-}" = --v2 ]; then txn_recover; return $?; fi
 	local rc=0 core
 	apply_progress shunt "恢复原分流配置"
 	if [ -s "$HOT_WORK/added" ] || [ -f "$HOT_WORK/routing" ]; then
@@ -784,13 +840,14 @@ hot_rollback() {
 		fi
 	fi
 	if [ -f "$HOT_WORK/routing" ]; then
-		hot_check_live_rules "$HOT_WORK/old.json" || hot_replace_rules "$HOT_WORK/old.json" || rc=1
+		# ListRule cannot distinguish a port-only update. Always replay.
+		hot_replace_rules "$HOT_WORK/old.json" || rc=1
 	fi
 	# Keep any handler still referenced by live rules if the API is unreachable.
 	if [ "$rc" = 0 ]; then
 		hot_remove_added && hot_stop_helpers "$HOT_WORK/helpers" || rc=1
 	fi
-	hot_rollback_ignlist_ips
+	if [ "$rc" = 0 ]; then hot_rollback_ignlist_ips || rc=1; fi
 	if [ -f "$HOT_WORK/publishing" ]; then
 		if hot_mode_is_shunt; then
 			hot_publish "$HOT_WORK/old" && hot_sync_dns || rc=1
@@ -804,6 +861,7 @@ hot_rollback() {
 }
 
 hot_apply_transaction() {
+	if [ "${1:-}" = --v2 ]; then txn_execute "$2"; return $?; fi
 	local cur_hint="" preload_ids="" target="" rc=0
 	if hot_mode_is_shunt; then
 		apply_progress shunt "生成分流配置"
@@ -846,9 +904,10 @@ hot_apply_transaction() {
 		return 0
 	fi
 	hot_backup || return 1
-	hot_ensure_ignlist_ips
+	hot_ensure_ignlist_ips || return 1
 	if [ -s "$HOT_WORK/missing" ]; then apply_progress shunt "向 Xray 添加出站"; fi
 	hot_add_outbounds || return 1
+	hot_probe_added || return 1
 	if hot_mode_is_shunt; then
 		apply_progress shunt "向 Xray 载入分流规则"
 	else

@@ -95,6 +95,55 @@ save_apply_signature() {
 	(umask 077; printf '%s\n' "$1" >"$FSS_APPLY_STATE.$$" && mv -f "$FSS_APPLY_STATE.$$" "$FSS_APPLY_STATE")
 }
 
+# Both the old form and the v2 host enter here. Match a real rule tag,
+# never a node name, a log string, or an untrusted form flag.
+apply_v2_active() {
+	local config="${1:-/koolshare/ss/xray.json}"
+	# B11 can legitimately have only its two service rules while all
+	# device trees sleep. The legacy API rule does not carry fss_api_in.
+	[ -s "$config" ] && grep -Eq 'fss_m_|fss_api_in' "$config" &&
+		jq -e '.routing.rules | arrays |
+			any(.[]; (.ruleTag//"") | startswith("fss_m_")) or
+			(any(.[];.ruleTag=="fss_api_in" and .inboundTag==["api-in"] and .outboundTag=="api") and
+			 any(.[];.ruleTag=="fss_socks_in" and .inboundTag==["socks-in"]))' "$config" >/dev/null 2>&1
+}
+
+apply_has_pending_transaction() {
+	local path=/koolshare/configs/fancyss/shunt-ledger/txn.json
+	if type txn_host_restore >/dev/null 2>&1 && [ -n "${txn_dir:-}" ]; then path="$txn_dir/txn.json"; fi
+	[ -e "$path" ] || [ -L "$path" ] || [ -e "${path%/*}/catalog.pending" ] || [ -L "${path%/*}/catalog.pending" ]
+}
+
+# Under the runtime lock, before any legacy fallback or new save.
+# A host with no bound service adapter cannot safely consume a v2 journal.
+apply_pending_transaction() {
+	case "$1" in start|start_nat|restart|apply|failover) ;; *) return 1 ;; esac
+	apply_has_pending_transaction || return 0
+	if type txn_host_restore >/dev/null 2>&1 && [ -n "${txn_dir:-}" ]; then
+		if [ -e "$txn_dir/catalog.pending" ]; then
+			type fss_catalog_recover >/dev/null 2>&1 && fss_catalog_recover || return 3
+			return 10
+		fi
+		type txn_recover >/dev/null 2>&1 || . /koolshare/scripts/ss_shunt_transaction.sh || return 3
+		hot_rollback --v2 || return 3
+		return 10
+	fi
+	apply_progress restore-failed "存在待恢复的高级分流事务，已阻止旧版覆盖。"
+	return 3
+}
+
+apply_tiered_scopes() {
+	# A legacy save has no authority to reconstruct a v2 candidate or
+	# approve a higher tier. Only a locked host may bind the adapters.
+	if ! type tier_prepare >/dev/null 2>&1 || [ -z "${tier_work:-}" ] ||
+		[ ! -s "$tier_work/confirmed.json" ] || [ ! -s "$tier_work/preview.json" ]; then
+		apply_progress preview "高级分流需要重新预览，已保留现有运行配置。"
+		return 2
+	fi
+	type tier_dispatch >/dev/null 2>&1 || . /koolshare/scripts/ss_shunt_dispatch.sh || return 1
+	tier_dispatch
+}
+
 saved_apply_scope() {
 	local old_core old_cron old_acl old_shunt old_dns core cron acl shunt dns out=""
 	[ -s "$FSS_APPLY_STATE" ] || { echo full; return; }
@@ -106,7 +155,7 @@ saved_apply_scope() {
 		echo full
 		return
 	fi
-	if [ -z "$core" ] || [ -z "$acl" ] || [ -z "$cron" ] || [ -z "$dns" ] || [ "$core" != "$old_core" ] || [ "$shunt" != "$old_shunt" ]; then
+	if [ -z "$core" ] || [ -z "$acl" ] || [ -z "$cron" ] || [ -z "$dns" ] || [ "$core" != "$old_core" ] || { [ "${2:-}" != shunt ] && [ "$shunt" != "$old_shunt" ]; }; then
 		echo full
 		return
 	fi
@@ -275,14 +324,21 @@ reload_client_firewall() (
 
 
 plan_saved_settings() {
+	if [ "${FSS_FORCE_RESTART:-0}" = 1 ]; then scope=full; return 0; fi
 	signature=$(apply_settings_signature) && scope=$(saved_apply_scope "$signature") || scope=full
+	if apply_v2_active; then
+		case "$scope" in
+		cron|unchanged) ;;
+		*) scope=advanced; return 0 ;;
+		esac
+	fi
 	[ "$scope" != full ] || return 0
 	ss_basic_status=$(dbus get ss_basic_status)
 	ss_basic_dns_plan=$(dbus get ss_basic_dns_plan)
 	ss_basic_dns_serverx=$(dbus get ss_basic_dns_serverx)
 	fss_wan_refresh
 	if ! wan_services_ready || [ ! -s "$WAN_STATE" ] || [ "$(cat "$WAN_STATE")" != "$(fss_wan_signature)" ]; then
-		scope=full
+		if apply_v2_active; then scope=advanced; else scope=full; fi
 	fi
 }
 

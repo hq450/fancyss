@@ -1,0 +1,283 @@
+{
+  "caseIds": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05",
+    "L06",
+    "L07",
+    "L08",
+    "L09",
+    "L10",
+    "L11",
+    "L12",
+    "L13",
+    "L14",
+    "L15",
+    "L16",
+    "L17",
+    "L18",
+    "L19",
+    "L20",
+    "L21",
+    "D01",
+    "D02",
+    "D03",
+    "D04",
+    "D05",
+    "D06",
+    "D07",
+    "D08",
+    "V01",
+    "V02",
+    "V03",
+    "V04",
+    "V05",
+    "V06",
+    "V07",
+    "V08",
+    "V09",
+    "V10",
+    "V11",
+    "V12",
+    "V13",
+    "V14",
+    "V15",
+    "V16",
+    "V17",
+    "V18",
+    "V19",
+    "V20",
+    "V21",
+    "V22",
+    "V23",
+    "V24",
+    "V25",
+    "V26",
+    "V27",
+    "V28",
+    "V29",
+    "V30",
+    "V31",
+    "V32",
+    "V33",
+    "V34",
+    "V35",
+    "V36",
+    "V37",
+    "V38",
+    "P01",
+    "P02",
+    "P03",
+    "P04",
+    "P05",
+    "P06",
+    "P07",
+    "P08",
+    "P09",
+    "P10",
+    "P11",
+    "P12",
+    "P13",
+    "P14",
+    "P15",
+    "P16",
+    "P17",
+    "P18"
+  ],
+  "development": "111959a93f097dd595253669e152e245d5b46330",
+  "fileInventories": {
+    "3.6.11": "602e58ee1c95f97cfbae4306cba25b0fd5c29867b8d447737dd28f0bf3fe3a01",
+    "3.6.12": "96e25f128618837cd6d6da0d0559a267465d857a13780c80779a76b990be22f6"
+  },
+  "inputs": {
+    "fancyss/ss/version": "3a1ef72692578bf8f28b818ad702d299da4765415d09a6ddfdc92f4e60f8c523",
+    "packages/version.json.js": "31985699ce3324bef079f73bf14bebc4cd3ac60a7e5aae7bd57f844783ea034f",
+    "rules_ng2/dat/geoip.dat": "750672eeb1c7d1ad6957e3a6da026327469b7a068d92f37e8b29674deffc033b",
+    "rules_ng2/dat/geosite.dat": "48d67f789b5b260cb70f0291c63f806cbb230df31ae2df6d7c1961d20ca5476e",
+    "rules_ng2/meta/assets.json": "4464e07840e67854fd9ad3731fea28b951dc0648cb8fff1f72581db76ccaa56f",
+    "rules_ng2/meta/presets.json": "a6937ac8339795c1a3b07bb7b7f63f6f4a15f241677f546d55022830380b288b",
+    "rules_ng2/meta/rule_counts.json": "4625e234828ed8dd600aa6f8d827db51600e0620a52c12720267d9812fef2cba",
+    "scripts/release_manifest.json": "4bb4d8cf2b042222a5f27a8fa38995174a6116d9d8214fd91e13b3f7587ef4e0"
+  },
+  "legacyScripts": {
+    "ss_base.sh": "a7bdaafd8fe190654049f90e07fc60f58bba08bd1fdd623acfbb3e02a23bfb95",
+    "ss_common_util.sh": "a88cffdf4032567b2dbd47de6605f76e984531196b3fe6c3839ee0b78044e2bb",
+    "ss_iptables.sh": "5e2cd558537a5d0d4a68b3753efdbac26a7eae92b9a686016f14af2b506d768d",
+    "ss_node_shunt.sh": "253c15033bda2150b557e853b3938a848f74b78e739d3bef58b85872868179e3"
+  },
+  "release": "d7bd92755125da2b34bf4889bd952aaca1804203",
+  "releasePackages": {
+    "arm_full": "5fe21d4819814b419558a7505805b0a27ae99416a59e8b42aea6a1890b6776a9",
+    "arm_lite": "d2a7404e92b176ede3102d09c18d1584acba1b173de83d9650c971e2f8bf9b7b",
+    "hnd_full": "f1afc22c15162a1fcaff912b3053d28969179f48a96ae1499c5a3152069d26c9",
+    "hnd_lite": "f10d9a18552fbdf186d58a408d52980217fba6882bb0b211998a07ce433b5a77",
+    "hnd_v8_full": "fa2015263e642a682bd6d4208799eaddc32a24e2c94dab0aae55789f319d0fae",
+    "hnd_v8_lite": "dbce578f4bfc2675423015c986099fac90503ee47764fc5ac9abf3d6cd05d19d",
+    "ipq32_full": "a910a33dbba9f527e8f25b3372b782a8803b501e882d2c1f96c3d1d2c8ef8495",
+    "ipq32_lite": "3bfe65b3667ba5cd14e04e328b34b4ce3dd0e8dcee37790e090d21b12e1903e5",
+    "ipq64_full": "0d432d453bab366f42e62651f75849f9e479ef600a2da76206a811d073f010e0",
+    "ipq64_lite": "7e78063704f1a2359f00be6320bb17a032e2cef65bd9135483a48e52fb634415",
+    "mtk_full": "d2b11f77ac918da85d0307cdf5604c5ec5d01863136223f5fdb15f85c632b1af",
+    "mtk_lite": "05f56a8514df2fb44b9921ef9e3a1c61ce65bfcc28fe16a3157463c46c8b7d49",
+    "qca_full": "1c26010120f983b9afbe330cbfe25163cff026a4b0b4f7017bcbc6fdc4eee0df",
+    "qca_lite": "f7b12676722f1b6e058292e525ca862cde01eb5b9c6705ca8458c7eafe635679"
+  },
+  "submodules": {
+    "tool/anytls-zig": "b6ee25646e8d3dcfe8225aa314e4c449687c4fb8",
+    "tool/chinadns-ng": "6c7ce95d46515fe32cd02b80bbf3ca0961de6c3d",
+    "tool/geotool": "9acf8809db18c7e511ec9b94f7e3b95114ca880f",
+    "tool/node-tool": "3c87a1a3ea57faadd747f39e558998258d7a4523",
+    "tool/shadow-tls-zig": "87554917f4f1e0012a76d6634cb09a3732189218",
+    "tool/status-tool": "17b244f54692ade6babcc3786d944ae23c543b6b",
+    "tool/sub-get": "3f59b396477e04059e3630da245cc610ddf9d5bb",
+    "tool/sub-tool": "22a4d799d6c7af591280353e5967438ad2ffe6ed",
+    "tool/webtest-tool": "37ea7d85e0c8ae5d4d9c1bd1b995c7148c61a5c9",
+    "tool/ws-tool": "a6e3fb99338d204e8aedad815d59b517ac75684d",
+    "tool/xapi-tool": "7863b29bf14acc11f6304e2d9637b4e36596c694"
+  },
+  "versions": {
+    "anytls-zig": "0.1.12",
+    "dnsclient-zig": "0.1.0",
+    "geotool": "1.3",
+    "node-tool": "0.1.50",
+    "proc-tool": "0.1.4",
+    "shadow-tls-zig": "0.1.0",
+    "smartdns": "v48.5-minimal",
+    "status-tool": "0.1.7",
+    "sub-tool": "0.1.48",
+    "timeout-zig": "0.1.0",
+    "webtest-tool": "0.1.8",
+    "ws-tool": "0.1.4",
+    "xapi-tool": "0.3.0",
+    "xray": "v26.11.9-676eaf6-lite"
+  },
+  "webs": {
+    "webs/index.html": {
+      "mode": "644",
+      "sha256": "e96afa2accd1455775e3b10867395cebfc9e10c05a8edbf93457d27be887962f"
+    },
+    "webs/package-lock.json": {
+      "mode": "644",
+      "sha256": "355cb1e9d619e3237100b58f4d79c50b1e906b0b7d6ad794893fa7836a629ff2"
+    },
+    "webs/package.json": {
+      "mode": "644",
+      "sha256": "7439d05722ee93552fb95d6c85b18e4c6bee44d1dcf206a566e37756625dcc69"
+    },
+    "webs/src/components/AdvancedShuntApp.vue": {
+      "mode": "644",
+      "sha256": "0aef049a1679014c2d688e92b2362782b1e66e9e9907e22cfa24e53ef7cb41c0"
+    },
+    "webs/src/components/ApplyPreviewModal.vue": {
+      "mode": "644",
+      "sha256": "ef6f3a4d84e7b744f90c06872d257c99f457f04f57e2ee0e3150ceb5d16276da"
+    },
+    "webs/src/components/DeviceCard.vue": {
+      "mode": "644",
+      "sha256": "e71b4bc8e0e9ac05182e7d1b76bcda9d28cb9fe61b3852b39585b416e6291a2e"
+    },
+    "webs/src/components/DeviceEditorModal.vue": {
+      "mode": "644",
+      "sha256": "eea2af297afb4323177af0432765053b86133523733880659e8868f49f1914a0"
+    },
+    "webs/src/components/DeviceGate.vue": {
+      "mode": "644",
+      "sha256": "34e50820862995b15c912b7f5f0b78bd7cb4e3673d35a1c291a27adeee25876c"
+    },
+    "webs/src/components/DeviceIcon.vue": {
+      "mode": "644",
+      "sha256": "7866e8460abd1c0241b85a60d5af0207c69af5308eeb72d28ec9aa08f1cb8ab1"
+    },
+    "webs/src/components/DeviceStrip.vue": {
+      "mode": "644",
+      "sha256": "0cc73c129ff8b25116d3b0714d00127e9356758ece85f01e537c5894b331ecd1"
+    },
+    "webs/src/components/DiagnosticsModal.vue": {
+      "mode": "644",
+      "sha256": "36cded27503f7c0f70be7bdfdee6fb5bba21755808a17a0c4e57393008a32278"
+    },
+    "webs/src/components/FlowBoard.vue": {
+      "mode": "644",
+      "sha256": "6463e311c91004056fdf6d5c5d847664c2198400695782dfa6946f9b03b4870a"
+    },
+    "webs/src/components/IngressGuideModal.vue": {
+      "mode": "644",
+      "sha256": "d709624b49011328c32ed3c7c2140c6ab98aa89955f3c94fb657646302b4f49a"
+    },
+    "webs/src/components/ModePicker.vue": {
+      "mode": "644",
+      "sha256": "f6319c81a4133766170bd511702b988081727430cee4f00639e6c8e66eb27367"
+    },
+    "webs/src/components/ReferenceModal.vue": {
+      "mode": "644",
+      "sha256": "6dd84b81de8b86b208c88ebd3ef568fb780acec9130c88a9c78a765a953af529"
+    },
+    "webs/src/components/RuleEditorModal.vue": {
+      "mode": "644",
+      "sha256": "97b5db2e66567f3f3dd298bbf0c6b0fc599992fa5c94f5ab05d90e4196c453af"
+    },
+    "webs/src/components/TrafficTracer.vue": {
+      "mode": "644",
+      "sha256": "a6bd7a8986abff026742d96c53d8d12d0ed9b99f8d34dbda70dd6abf4e6a574a"
+    },
+    "webs/src/entries/shunt-v2.js": {
+      "mode": "644",
+      "sha256": "f2d05e5380fcd631d77f0a586bc3c45c384d411aef7f5a936e72df7222256b3d"
+    },
+    "webs/src/preview/main.js": {
+      "mode": "644",
+      "sha256": "c207a45ff4e541c1fecca0bdc4d740743f5773ad9540d02751861cd78cea88e7"
+    },
+    "webs/src/shunt/bridge.js": {
+      "mode": "644",
+      "sha256": "7b82057a9b423ba7ccaa53d62e37ce9dbe39412498ac56af8116dae5620e4a17"
+    },
+    "webs/src/shunt/reorder.js": {
+      "mode": "644",
+      "sha256": "8a1650c6ac371d0af590da30f443ec270de995b6d1c892cb82c063fb5bd4fe03"
+    },
+    "webs/src/shunt/schema.js": {
+      "mode": "644",
+      "sha256": "3a2f6f6ae90691d14137ab4e454234eb38b8b9fb6ffe2430227a6368a8d50675"
+    },
+    "webs/src/shunt/transaction.js": {
+      "mode": "644",
+      "sha256": "fe546459155f83e494bede0b93f9ab6a973602cc28f657ebb9856c4a579eb6eb"
+    },
+    "webs/src/shunt/useModalA11y.js": {
+      "mode": "644",
+      "sha256": "78ef058d969f25efa18155f1bf9828824734db34da1dab94d2270558f1a31a73"
+    },
+    "webs/src/styles/tokens.css": {
+      "mode": "644",
+      "sha256": "a5820b53dff83dbc578bdc822f3d2cd2beb65f06e2acd4f9a53df9263135a039"
+    },
+    "webs/tests/interactions.browser.mjs": {
+      "mode": "644",
+      "sha256": "693e0d94d2811860a2874f7d4bc547d03b88b1e3d12efc1eabac8a99ba944bd4"
+    },
+    "webs/tests/planner.test.mjs": {
+      "mode": "644",
+      "sha256": "6dfba5e859967d5348f73d58097a57219e49926e6e79658eada9afa0aa3d4914"
+    },
+    "webs/tests/shunt-v2.test.mjs": {
+      "mode": "644",
+      "sha256": "7376a2becd056fc81bf244eab2419e84aea31bc6c70fdbd830fb46753e0eace9"
+    },
+    "webs/tests/trace.test.mjs": {
+      "mode": "644",
+      "sha256": "5be33a034a73893767a54dfe7d51aad740626c768ee1c48d926736ce0b55d8fd"
+    },
+    "webs/tests/transactions.test.mjs": {
+      "mode": "644",
+      "sha256": "9d191cc614eb8f877cd0d2e92a87cdd324d39bc96e428c0e63c4d2a6f40547d0"
+    },
+    "webs/vite.config.js": {
+      "mode": "644",
+      "sha256": "7b81d9451ebb6316c497a1aa9380e6712949c8c4ad81b9462c06b5c2e57a66a5"
+    }
+  },
+  "websArchive": "552619c512491bcc1026ee0b5b6fcbdcfec3306d31f0c471f7cc7c39b4f23095"
+}

@@ -85,6 +85,8 @@ for value in geo.example manual.example ip.sb bing.com; do grep -Fxq "$value" bl
 sed -n '/^hot_write_candidate_config() {/,/^}/p' "$repo/fancyss/scripts/ss_shunt_hot_reload.sh" >candidate.sh
 source candidate.sh
 HOT_WORK=$tmp
+FSS_SHUNT_RUNTIME_ACTIVE_FILE=$tmp/legacy.active
+printf 'r|24|test.domains\n' >"$FSS_SHUNT_RUNTIME_ACTIVE_FILE"
 XRAY_CONFIG=$tmp/old.json
 fss_xray_update_runtime_config() { jq -e '.routing.rules|length>0' "$1" >/dev/null; }
 cat >"$XRAY_CONFIG" <<'JSON'

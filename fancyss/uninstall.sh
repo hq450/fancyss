@@ -5,7 +5,7 @@
 remove_dbus_prefix(){
 	local prefix="$1"
 	local line key
-	dbus list "${prefix}" | while IFS= read -r line
+	dbus list "${prefix}" | fss_owned_settings | while IFS= read -r line
 	do
 		[ -n "${line}" ] || continue
 		key=${line%%=*}
@@ -68,6 +68,9 @@ stop_fancyss_websocketd(){
 	rm -f "${WS_PIDFILE}" >/dev/null 2>&1 || true
 }
 
+. /koolshare/scripts/ss_lifecycle.sh || exit 1
+fss_profile_idle /koolshare/configs/fancyss || exit 1
+
 # stop process
 sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1
 
@@ -83,8 +86,8 @@ remove_fancyss_cron
 rm -rf /koolshare/bin/websocketd >/dev/null 2>&1
 
 # remove files
-rm -rf /koolshare/scripts/ss_*
-rm -rf /koolshare/webs/Module_shadowsocks*
+fss_remove_program_assets
+rm -f /koolshare/webs/Module_shadowsocks.asp
 rm -rf /koolshare/bin/rss-tunnel
 rm -rf /koolshare/bin/rss-local
 rm -rf /koolshare/bin/obfs-local
@@ -116,11 +119,7 @@ rm -rf /koolshare/bin/status-tool
 rm -rf /koolshare/bin/statusctl
 rm -rf /koolshare/bin/timeout-zig
 
-# 如果系统里有jq，删掉/koolshare/bin/jq
-if [ -n /usr/bin/jq ];then
-	rm -rf /koolshare/bin/jq >/dev/null 2>&1
-fi
-
+# jq can be shared by other plugins.
 rm -rf /koolshare/res/icon-shadowsocks.png
 rm -rf /koolshare/res/arrow-down.gif
 rm -rf /koolshare/res/arrow-up.gif
@@ -132,7 +131,7 @@ rm -rf /koolshare/res/tablednd.js
 
 # some file may exist in /data
 for _data_bin in xray naive smartdns tuic-client curl-fancyss chinadns-ng \
-	rss-local rss-redir jq anytls-zig node-tool \
+	rss-local rss-redir anytls-zig node-tool \
 	v2ray hysteria2 sslocal rss-tunnel ss-local ss-redir ss-tunnel
 do
 	rm -rf "/data/${_data_bin}" >/dev/null 2>&1
@@ -140,8 +139,9 @@ done
 
 # folder renmove
 rm -rf /koolshare/ss
-rm -rf /koolshare/configs/fancyss
-rm -rf /koolshare/.valid
+rm -rf /koolshare/configs/fancyss /var/run/fancyss-profile
+rm -f /koolshare/configs/fanyss/fancyss_kv.json /tmp/files/ssconf_backup_v2.json /tmp/files/ssconf_backup.sh
+
 
 rm -rf /koolshare/res/shadowsocks.css
 rm -rf /koolshare/res/fancyss.css
@@ -151,7 +151,6 @@ find /koolshare/init.d/ -name "*socks5.sh" | xargs rm -rf
 
 # optional file maybe exist should be removed
 rm -rf /koolshare/bin/sslocal
-rm -rf /koolshare/bin/dig
 
 # legacy file should be removed for sure
 rm -rf /koolshare/bin/v2ray-plugin
@@ -163,7 +162,6 @@ rm -rf /koolshare/bin/dns2tcp
 rm -rf /koolshare/bin/dns-ecs-forcer
 rm -rf /koolshare/bin/uredir
 rm -rf /koolshare/bin/v2ctl
-rm -rf /koolshare/bin/dnsmasq
 rm -rf /koolshare/bin/Pcap_DNSProxy
 rm -rf /koolshare/bin/client_linux_arm*
 rm -rf /koolshare/bin/cdns

@@ -88,6 +88,9 @@ hot_replace_rules next.json
 xapi_replace_rc=3
 hot_replace_rules next.json
 [[ $(grep -c '^adrules$' calls.log || true) -eq 1 && $(grep -c '^check$' calls.log || true) -eq 2 ]]
+xapi_replace_rc=4
+if hot_replace_rules next.json; then exit 1; fi
+[[ $(grep -c '^adrules$' calls.log || true) -eq 1 && $(grep -c '^check$' calls.log || true) -eq 2 ]]
 xapi_replace_rc=1
 if hot_replace_rules next.json; then exit 1; fi
 [[ $(grep -c '^adrules$' calls.log || true) -eq 1 && $(grep -c '^check$' calls.log || true) -eq 2 ]]

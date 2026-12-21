@@ -16,8 +16,30 @@ install_verified_package() {
 	local was_enabled=""
 	was_enabled=$(dbus get ss_basic_enable 2>/dev/null || true)
 	echo "$$" >/tmp/fancyss_self_update_installing || return 1
-	sh "$dir/install.sh" 9>&-
-	local rc=$? installed_ver="" dbus_ver="" sc_ver="" now_enabled="" post_status=""
+	local rc=0
+	if [ ! -f "$dir/scripts/ss_lifecycle.sh" ] && [ -f /koolshare/scripts/ss_lifecycle.sh ]; then
+		# Older installers cannot checkpoint themselves. The new host
+		# retains the restore functions even when the old files replace it.
+		(
+			DIR="$dir"
+			fss_checkpoint=""
+			fss_stopped="$was_enabled"
+			echo_date() { update_log "$@"; }
+			. /koolshare/scripts/ss_lifecycle.sh || exit 1
+			exec 5>/var/lock/fss-lifecycle.lock
+			flock -n 5 && fss_checkpoint_begin || exit 1
+			trap 'fss_checkpoint_end 1' EXIT
+			sh "$dir/install.sh" 5>&- 9>&- && [ "$(cat /koolshare/ss/version)" = "$online" ] &&
+				[ "$(dbus get ss_basic_version_local)" = "$online" ] &&
+				[ "$(dbus get softcenter_module_shadowsocks_version)" = "$online" ] &&
+				[ "$was_enabled" = "$(dbus get ss_basic_enable)" ] &&
+				{ [ "$was_enabled" != 1 ] || [ "$(dbus get ss_basic_status)" = 1 ]; } || exit 1
+			fss_checkpoint_end 0
+		) || rc=1
+	else
+		sh "$dir/install.sh" 9>&- || rc=$?
+	fi
+	local installed_ver="" dbus_ver="" sc_ver="" now_enabled="" post_status=""
 	local clean_path="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	if [ ! -f /tmp/fancyss_pending_websocketd_restart ]; then rm -f /tmp/fancyss_self_update_installing; fi
 	installed_ver=$(cat /koolshare/ss/version 2>/dev/null || true)

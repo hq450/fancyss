@@ -524,6 +524,7 @@ fss_shunt_needs_identity_sync() {
 }
 
 fss_shunt_sync_identity_shadows() {
+	if type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound; then return 0; fi
 	local saved_ids="${1:-}"
 	local json=""
 	local jq_bin=""
@@ -596,7 +597,8 @@ fss_shunt_resolve_target_id() {
 		echo "${FSS_SHUNT_REJECT_TARGET}"
 		return 0
 	fi
-	if [ -n "${target_id}" ] && fss_shunt_target_is_proxy_node "${target_id}"; then
+	if [ -n "${target_id}" ] && fss_shunt_target_is_proxy_node "${target_id}" &&
+		{ [ -z "$target_identity" ] || [ "$target_identity" = "$(fss_get_node_identity_by_id "$target_id")" ]; }; then
 		echo "${target_id}"
 		return 0
 	fi
@@ -1042,17 +1044,11 @@ fss_shunt_get_configured_default_target() {
 		return 0
 	fi
 	fss_shunt_target_is_reject "${target}" && return 1
-	if printf '%s' "${target}" | grep -Eq '^[0-9]+$'; then
-		echo "${target}"
+	if [ -z "$target_identity" ] && printf '%s' "$target" | grep -Eq '^[0-9]+$'; then
+		echo "$target"
 		return 0
 	fi
-	if [ -n "${target_identity}" ]; then
-		mapped="$(fss_find_node_id_by_identity "${target_identity}" 2>/dev/null)" || return 1
-		[ -n "${mapped}" ] || return 1
-	else
-		mapped="$(fss_shunt_resolve_target_id "${target}" "${target_identity}" 2>/dev/null)" || return 1
-	fi
-	echo "${mapped}"
+	fss_shunt_resolve_target_id "$target" "$target_identity"
 }
 
 fss_shunt_get_effective_default_target() {
@@ -1069,7 +1065,7 @@ fss_shunt_get_effective_default_target() {
 		fi
 		target=""
 	fi
-	if [ -z "${1:-}" ] && [ -n "${fss_trial_node:-}" ] && fss_shunt_target_is_proxy_node "${fss_trial_node}"; then
+	if [ -z "$target" ] && [ -n "${fss_trial_node:-}" ] && fss_shunt_target_is_proxy_node "${fss_trial_node}"; then
 		echo "${fss_trial_node}"
 		return 0
 	fi

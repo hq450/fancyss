@@ -1,7 +1,12 @@
-// Canonical data model, validators, outbound sorting, and traffic tracer for
-// /koolshare/configs/fancyss/shunt_profiles.json (Schema v1).
+// Canonical data model, strict validators, conflict analyzer, rule diagnostics,
+// Tier 0-4 apply planner, reference back-query, and accurate traffic tracer for
+// /koolshare/configs/fancyss/shunt_profiles.json (Schema v2, fancyss 3.6.12).
 
-export const SCHEMA_VERSION = 1;
+import { createPresetCatalog } from './presets.js';
+import { stable, nodeEvidence, planContextKey, previewToken } from './planContext.js';
+
+export { planContextKey };
+export const SCHEMA_VERSION = 2;
 
 export const MODE_LABELS = {
   0: '不通过代理',
@@ -13,12 +18,63 @@ export const MODE_LABELS = {
   7: 'Xray 分流',
 };
 
+// The same device can switch between kernel-only and per-device Xray policy.
+const DEVICE_MODES = [
+  { value: 0, tone: 'direct', badge: '直连', subtitle: '所有流量直连，跳过后续设备规则。' },
+  { value: 1, tone: 'kernel', shortLabel: 'GFWList', badge: '按名单', subtitle: '主要代理 GFWList 和黑名单目标。' },
+  { value: 2, tone: 'kernel', badge: '日常上网', subtitle: '大陆 IP 通常直连，海外和黑名单走代理。' },
+  { value: 3, tone: 'kernel', badge: '游戏联机', subtitle: '大陆白名单分流，建议全端口并启用 UDP。' },
+  { value: 5, tone: 'all', badge: '全量', subtitle: '除系统豁免和白名单外，全部交给代理。' },
+  { value: 6, tone: 'kernel', badge: '境外使用', subtitle: '在境外使用国内节点访问国内服务。' },
+  { value: 7, tone: 'xray', badge: '专属规则', subtitle: '按本设备的专属规则选择出口。' },
+].map(item => ({ ...item, label: MODE_LABELS[item.value] }));
+
+export function kernelModeOptions(mainMode, { remaining, storedXray } = {}) {
+  const follow = {
+    label: `跟随主模式（${MODE_LABELS[mainMode]}）`, shortLabel: '跟随主模式',
+    tone: 'kernel', badge: '随主模式切换',
+  };
+  if (remaining) return [
+    { ...follow, value: 'follow', subtitle: '未匹配的设备沿用主模式，端口可单独设置。' },
+    {
+      ...DEVICE_MODES[0], disabled: false,
+      subtitle: '未匹配的设备全部直连，代理设置暂不生效。',
+    },
+  ];
+  if (Number(mainMode) === 7) return DEVICE_MODES;
+  const modes = DEVICE_MODES.filter(m => m.value !== 7);
+  if (storedXray) modes.push({
+    ...DEVICE_MODES.find(m => m.value === 7), disabled: true, badge: '已暂停',
+    subtitle: '当前主模式下跳过本设备卡，切回 Xray 分流后恢复。',
+  });
+  return modes;
+}
+
+export function getProxyCoreLabel(node, mainMode = 7) {
+  if (Number(mainMode) === 7) return 'Xray 代理';
+  const t = Number(node?.type);
+  switch (t) {
+    case 0: return 'SS 代理';
+    case 1: return 'SSR 代理';
+    case 3: return 'V2Ray 代理';
+    case 4: return 'Xray 代理';
+    case 5: return 'Trojan 代理';
+    case 6: return 'NaïveProxy 代理';
+    case 7: return 'TUIC 代理';
+    case 8: return 'Hysteria2 代理';
+    case 9: return 'AnyTLS 代理';
+    case 10: return '链式代理';
+    default:
+      return node?.typeName ? `${node.typeName} 代理` : '代理核心';
+  }
+}
+
 export const PORT_PRESETS = [
-  { value: 'common', label: '常用端口 (22,80,443,8080,8443)', ports: '22,80,443,8080,8443' },
-  { value: 'all', label: '全部端口 (all)', ports: 'all' },
-  { value: 'web', label: '网页端口 (80,443)', ports: '80,443' },
-  { value: '443', label: '仅 HTTPS (443)', ports: '443' },
-  { value: 'custom', label: '自定义端口', ports: '' },
+  { value: 'common', shortLabel: '常用 TCP 端口', label: '常用端口 (22,80,443,8080,8443)', ports: '22,80,443,8080,8443' },
+  { value: 'all', shortLabel: '全部 TCP 端口', label: '全部端口 (all)', ports: 'all' },
+  { value: 'web', shortLabel: '网页端口 (80,443)', label: '网页端口 (80,443)', ports: '80,443' },
+  { value: '443', shortLabel: '仅 HTTPS (443)', label: '仅 HTTPS (443)', ports: '443' },
+  { value: 'custom', shortLabel: '自定义 TCP 端口', label: '自定义端口', ports: '' },
 ];
 
 export const RULE_PORT_PRESETS = [
@@ -43,65 +99,460 @@ export const NETWORK_OPTIONS = [
 ];
 
 export const MATCH_MODE_LABELS = {
-  ip: '仅 IP',
+  ip: 'IPv4 / CIDR',
   ip_mac: 'IP + MAC',
   mac: '仅 MAC',
 };
 
-export const OUTBOUND_PALETTE = [
-  { stroke: '#38bdf8', soft: 'rgba(56, 189, 248, 0.15)', border: 'rgba(56, 189, 248, 0.45)', text: '#7dd3fc' },
-  { stroke: '#a78bfa', soft: 'rgba(167, 139, 250, 0.15)', border: 'rgba(167, 139, 250, 0.45)', text: '#c4b5fd' },
-  { stroke: '#fbbf24', soft: 'rgba(251, 191, 36, 0.15)', border: 'rgba(251, 191, 36, 0.45)', text: '#fde68a' },
-  { stroke: '#2dd4bf', soft: 'rgba(45, 212, 191, 0.15)', border: 'rgba(45, 212, 191, 0.45)', text: '#5eead4' },
-  { stroke: '#fb923c', soft: 'rgba(251, 146, 60, 0.15)', border: 'rgba(251, 146, 60, 0.45)', text: '#fdba74' },
-  { stroke: '#f472b6', soft: 'rgba(244, 114, 182, 0.15)', border: 'rgba(244, 114, 182, 0.45)', text: '#f9a8d4' },
+export const INGRESS_MODES = [
+  {
+    value: 'chnroute',
+    label: '大陆白名单引流',
+    shortLabel: '大陆白名单',
+    badge: '默认 · 均衡',
+    tone: 'chnroute',
+    subtitle: '大陆 IP 通常直连，其他目标交给 Xray。',
+  },
+  {
+    value: 'on_demand',
+    label: '按需引流',
+    shortLabel: '按需引流',
+    badge: '共享候选 · 轻量',
+    tone: 'on_demand',
+    subtitle: '共享候选 IP 和黑名单目标进入 Xray。',
+  },
+  {
+    value: 'all',
+    label: '全局引流',
+    shortLabel: '全局引流',
+    badge: '极客 · 高开销',
+    tone: 'all',
+    subtitle: '国内外都进 Xray，国内直连需另设规则。',
+  },
 ];
+
+export function normalizeIngressMode(mode) {
+  const s = String(mode || '').trim().toLowerCase();
+  if (s === 'on_demand' || s === 'ondemand' || s === 'gfwlist' || s === '1') return 'on_demand';
+  if (s === 'all' || s === 'global' || s === '5') return 'all';
+  return 'chnroute';
+}
+
+export function getIngressModeInfo(mode) {
+  const norm = normalizeIngressMode(mode);
+  return INGRESS_MODES.find((m) => m.value === norm) || INGRESS_MODES[0];
+}
+
+// Distinct connection palette (used purely for distinguishing node wires, never success/failure)
+export const OUTBOUND_PALETTE = [
+  { stroke: '#38bdf8', soft: 'rgba(56, 189, 248, 0.14)', border: 'rgba(56, 189, 248, 0.42)', text: '#7dd3fc' },
+  { stroke: '#a78bfa', soft: 'rgba(167, 139, 250, 0.14)', border: 'rgba(167, 139, 250, 0.42)', text: '#c4b5fd' },
+  { stroke: '#fbbf24', soft: 'rgba(251, 191, 36, 0.14)', border: 'rgba(251, 191, 36, 0.42)', text: '#fde68a' },
+  { stroke: '#2dd4bf', soft: 'rgba(45, 212, 191, 0.14)', border: 'rgba(45, 212, 191, 0.42)', text: '#5eead4' },
+  { stroke: '#fb923c', soft: 'rgba(251, 146, 60, 0.14)', border: 'rgba(251, 146, 60, 0.42)', text: '#fdba74' },
+  { stroke: '#f472b6', soft: 'rgba(244, 114, 182, 0.14)', border: 'rgba(244, 114, 182, 0.42)', text: '#f9a8d4' },
+];
+
+export const DEFAULT_LIMITS = {
+  maxDevices: 56,
+  maxKernelCards: 32,
+  maxXrayCards: 24,
+  maxRules: 64,
+  maxTargets: 16,
+  maxSidecars: 4,
+  isLite: false,
+};
 
 export function uid(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+// ==================== Strict Validators ====================
+
+export function isValidIpv4(str) {
+  const s = String(str || '').trim();
+  if (!s || s.includes('/')) return false;
+  const parts = s.split('.');
+  if (parts.length !== 4) return false;
+  for (const p of parts) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(p) || Number(p) > 255) return false;
+  }
+  return true;
+}
+
+export function isValidIpv4OrCidr(str) {
+  const s = String(str || '').trim();
+  if (!s) return false;
+  const pieces = s.split('/');
+  if (pieces.length > 2) return false;
+  const [ip, mask] = pieces;
+  if (ip !== ip.trim() || !isValidIpv4(ip)) return false;
+  if (mask !== undefined) {
+    if (!/^[0-9]+$/.test(mask)) return false;
+    const m = Number(mask);
+    if (m < 1 || m > 32) return false;
+  }
+  return true;
+}
+
+export function parseIpv6ToBigInt(str) {
+  const raw = String(str || '').trim();
+  if (!raw || raw.includes('/') || raw.includes('%')) return null;
+  if (!/^[0-9a-fA-F:]+$/.test(raw)) return null;
+  const doubleColons = raw.match(/::/g);
+  if (doubleColons && doubleColons.length > 1) return null;
+  let groups = [];
+  if (raw.includes('::')) {
+    const [left, right] = raw.split('::');
+    const l = left ? left.split(':') : [];
+    const r = right ? right.split(':') : [];
+    const missing = 8 - (l.length + r.length);
+    if (missing < 1) return null;
+    groups = [...l, ...Array(missing).fill('0'), ...r];
+  } else {
+    groups = raw.split(':');
+    if (groups.length !== 8) return null;
+  }
+  let val = 0n;
+  for (const g of groups) {
+    if (!/^[0-9a-fA-F]{1,4}$/.test(g)) return null;
+    val = (val << 16n) | BigInt(parseInt(g, 16));
+  }
+  return val;
+}
+
+export function isValidIpv6(str) {
+  return parseIpv6ToBigInt(str) !== null;
+}
+
+export function isValidIpv6OrCidr(str) {
+  const s = String(str || '').trim();
+  if (!s) return false;
+  const pieces = s.split('/');
+  if (pieces.length > 2) return false;
+  const [ip, mask] = pieces;
+  if (ip !== ip.trim() || !isValidIpv6(ip)) return false;
+  if (mask !== undefined) {
+    if (!/^[0-9]+$/.test(mask)) return false;
+    const m = Number(mask);
+    if (m < 1 || m > 128) return false;
+  }
+  return true;
+}
+
+export function isValidIpOrCidr(str) {
+  return isValidIpv4OrCidr(str) || isValidIpv6OrCidr(str);
+}
+
+export function validateMac(str) {
+  const s = String(str || '').trim().toUpperCase();
+  if (!/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(s)) {
+    return { ok: false, reason: 'MAC 地址格式无效（示例：AA:BB:CC:DD:EE:FF）' };
+  }
+  if (s === '00:00:00:00:00:00') {
+    return { ok: false, reason: '不能使用全零 MAC 地址' };
+  }
+  if (s === 'FF:FF:FF:FF:FF:FF') {
+    return { ok: false, reason: '不能使用广播 MAC 地址' };
+  }
+  const firstOctet = parseInt(s.slice(0, 2), 16);
+  if ((firstOctet & 1) === 1) {
+    return { ok: false, reason: '不能使用组播 MAC 地址（首字节最低位不可为奇数）' };
+  }
+  return { ok: true, value: s };
+}
+
+export function isValidMac(str) {
+  return validateMac(str).ok;
+}
+
+export function parsePortExprSlots(str) {
+  const s = String(str || '').trim();
+  if (!s) return { ok: true, empty: true, slots: 0, ranges: [] };
+  const segs = s.split(',');
+  let slots = 0;
+  const ranges = [];
+  for (const seg of segs) {
+    const t = seg.trim();
+    if (/^[0-9]+$/.test(t)) {
+      const p = Number(t);
+      if (p < 1 || p > 65535) return { ok: false, reason: `端口号 ${t} 超出 1–65535 范围`, slots: 0, ranges: [] };
+      slots += 1;
+      ranges.push([p, p]);
+    } else if (/^[0-9]+-[0-9]+$/.test(t)) {
+      const [a, b] = t.split('-').map(Number);
+      if (a < 1 || b > 65535 || a > b) {
+        return { ok: false, reason: `端口范围 ${t} 无效（需满足 1 <= 起始 <= 结束 <= 65535）`, slots: 0, ranges: [] };
+      }
+      slots += 2;
+      ranges.push([a, b]);
+    } else {
+      return { ok: false, reason: `端口片段 "${t || '(空)'}" 格式无效`, slots: 0, ranges: [] };
+    }
+  }
+  return { ok: true, empty: false, slots, ranges };
+}
+
+export function validatePortExpr(str, { required = false, maxSlots = 0 } = {}) {
+  const parsed = parsePortExprSlots(str);
+  if (!parsed.ok) return parsed;
+  if (required && parsed.empty) {
+    return { ok: false, reason: '选择自定义端口时不能为空（示例：80,443,8080-8090）', slots: 0, ranges: [] };
+  }
+  if (maxSlots > 0 && parsed.slots > maxSlots) {
+    return {
+      ok: false,
+      reason: `自定义端口共占用 ${parsed.slots} 个 multiport 槽位，超出单条 iptables 规则上限（${maxSlots} 槽，端口段占 2 槽）`,
+      slots: parsed.slots,
+      ranges: parsed.ranges,
+    };
+  }
+  return parsed;
+}
+
+export function isValidPortExpr(str, opts = {}) {
+  return validatePortExpr(str, opts).ok;
+}
+
+export function portMatchesExpr(portNum, expr) {
+  const p = Number(portNum);
+  if (!Number.isFinite(p) || p < 1 || p > 65535) return false;
+  const s = String(expr || '').trim();
+  if (!s || s === 'all') return true;
+  const parsed = parsePortExprSlots(s);
+  if (!parsed.ok) return false;
+  return parsed.ranges.some(([a, b]) => p >= a && p <= b);
+}
+
+export function getGatePortsExpr(gate) {
+  const p = gate?.ports || 'common';
+  if (p === 'all') return 'all';
+  if (p === 'web') return '80,443';
+  if (p === '443') return '443';
+  if (p === 'custom') return String(gate?.custom_ports || '').trim();
+  return '22,80,443,8080,8443';
+}
+
+// Strict line-by-line domain parser: preserves commas and semicolons inside regexp:...
+export function parseCustomDomainsLines(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+}
+
+export function validateCustomDomainLine(line) {
+  const s = String(line || '').trim();
+  if (!s) return { ok: true };
+  if (s.startsWith('regexp:')) {
+    const pattern = s.slice(7);
+    if (!pattern) return { ok: false, reason: 'regexp: 后不能为空' };
+    try {
+      // eslint-disable-next-line no-new
+      new RegExp(pattern);
+      return { ok: true, kind: 'regexp' };
+    } catch (e) {
+      return { ok: false, reason: `正则表达式语法错误：${e.message}` };
+    }
+  }
+  if (s.startsWith('geosite:')) {
+    const tag = s.slice(8);
+    return /^[a-zA-Z0-9._@-]+$/.test(tag)
+      ? { ok: true, kind: 'geosite' }
+      : { ok: false, reason: 'geosite: 标签名格式无效' };
+  }
+  if (s.startsWith('keyword:')) {
+    const kw = s.slice(8);
+    return kw.length > 0 && !/\s/.test(kw)
+      ? { ok: true, kind: 'keyword' }
+      : { ok: false, reason: 'keyword: 不能为空且不能包含空格' };
+  }
+  const host = s.startsWith('full:') ? s.slice(5) : s.startsWith('domain:') ? s.slice(7) : s;
+  if (!host || /\s/.test(host) || host.includes('/') || host.includes(':')) {
+    return { ok: false, reason: '域名不能含空格、协议头或路径（支持 domain:/full:/keyword:/regexp: 前缀）' };
+  }
+  if (!/^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/.test(host)) {
+    return { ok: false, reason: `域名 "${host}" 格式无效` };
+  }
+  return { ok: true, kind: s.startsWith('full:') ? 'full' : 'domain' };
+}
+
+export function validateCustomDomainLines(text) {
+  const rawLines = String(text || '').split(/\r?\n/);
+  const items = [];
+  const errors = [];
+  rawLines.forEach((raw, idx) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const res = validateCustomDomainLine(line);
+    if (!res.ok) errors.push({ line: idx + 1, value: line, reason: res.reason });
+    else items.push(line);
+  });
+  return { ok: errors.length === 0, items, errors };
+}
+
+export function parseCustomIpsLines(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+}
+
+export function validateCustomIpLine(line) {
+  const s = String(line || '').trim();
+  if (!s) return { ok: true };
+  if (s.startsWith('geoip:')) {
+    const tag = s.slice(6);
+    return /^[a-zA-Z0-9_-]+$/.test(tag)
+      ? { ok: true, kind: 'geoip' }
+      : { ok: false, reason: 'geoip: 标签格式无效' };
+  }
+  if (isValidIpv4OrCidr(s)) return { ok: true, kind: 'ipv4' };
+  if (isValidIpv6OrCidr(s)) return { ok: true, kind: 'ipv6' };
+  return { ok: false, reason: `"${s}" 不是合法的 IPv4、IPv6 或 CIDR 网段` };
+}
+
+export function validateCustomIpLines(text) {
+  const rawLines = String(text || '').split(/\r?\n/);
+  const items = [];
+  const errors = [];
+  rawLines.forEach((raw, idx) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const res = validateCustomIpLine(line);
+    if (!res.ok) errors.push({ line: idx + 1, value: line, reason: res.reason });
+    else items.push(line);
+  });
+  return { ok: errors.length === 0, items, errors };
+}
+
+// ==================== IPv4 / IPv6 Range & CIDR Math ====================
+
+export function ipv4ToInt(ip) {
+  if (!isValidIpv4(ip)) return null;
+  const p = ip.trim().split('.').map(Number);
+  return (((p[0] << 24) >>> 0) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0;
+}
+
+export function parseIpv4Range(str) {
+  const s = String(str || '').trim();
+  if (!isValidIpv4OrCidr(s)) return null;
+  const [ip, maskStr] = s.split('/');
+  const base = ipv4ToInt(ip);
+  const prefix = maskStr !== undefined ? Number(maskStr) : 32;
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  const start = (base & mask) >>> 0;
+  const end = (start | (~mask >>> 0)) >>> 0;
+  return { start, end, prefix, isCidr: maskStr !== undefined && prefix < 32 };
+}
+
+export function ipMatchesCidr(ipStr, cidrStr) {
+  const ip = String(ipStr || '').trim();
+  const cidr = String(cidrStr || '').trim();
+  if (!ip || !cidr) return false;
+  if (isValidIpv4(ip) && isValidIpv4OrCidr(cidr)) {
+    const n = ipv4ToInt(ip);
+    const r = parseIpv4Range(cidr);
+    return r !== null && n >= r.start && n <= r.end;
+  }
+  if (isValidIpv6(ip) && isValidIpv6OrCidr(cidr)) {
+    const val = parseIpv6ToBigInt(ip);
+    const [baseStr, maskStr] = cidr.split('/');
+    const base = parseIpv6ToBigInt(baseStr);
+    const prefix = maskStr !== undefined ? Number(maskStr) : 128;
+    if (val === null || base === null) return false;
+    const shift = BigInt(128 - prefix);
+    return (val >> shift) === (base >> shift);
+  }
+  return false;
+}
+
+// ==================== Factories & Normalization ====================
+
 export function createDefaultGate(overrides = {}) {
   return {
+    ingress_mode: 'chnroute',
     ports: 'common',
     custom_ports: '',
     udp: true,
     quic_block: true,
+    legacy_udp_port_coupling: false,
     ...overrides,
+    ingress_mode: normalizeIngressMode(overrides?.ingress_mode),
   };
 }
 
-export function createKernelCard(overrides = {}) {
-  return {
-    id: uid('kc'),
-    enabled: true,
-    name: '',
-    match_mode: 'ip',
-    ip: '',
-    mac: '',
-    mode: 0,
-    ports: 'common',
-    custom_ports: '',
-    udp: false,
-    quic_block: true,
-    outbound_policy: 'follow_shunt',
-    ...overrides,
-  };
+export function isDeviceActive(card, mainMode = 7) {
+  return card?.enabled === true && (card.mode !== 7 || Number(mainMode) === 7);
 }
 
-export function createXrayCard(overrides = {}) {
-  return {
-    id: uid('xc'),
+function followsRemaining(card) {
+  return card.enabled && card.mode !== 0 && card.mode !== 7 && card.outbound_policy === 'follow_shunt';
+}
+
+// One identity and one gate survive every change of forwarding mode.
+export function createDevice(overrides = {}) {
+  const mode = Number(overrides.mode ?? 2);
+  const mac = String(overrides?.mac || '').trim().toUpperCase();
+  const ip = String(overrides?.ip || '').trim();
+  const rawMatch = overrides?.match_mode;
+  const match_mode =
+    rawMatch === 'ip' || rawMatch === 'ip_mac' || rawMatch === 'mac'
+      ? rawMatch
+      : (mac && ip ? 'ip_mac' : mac ? 'mac' : 'ip');
+  const ipv6_mode =
+    overrides?.ipv6_mode === 'skip' || overrides?.ipv6_mode === 'mac'
+      ? overrides.ipv6_mode
+      : match_mode === 'ip'
+        ? 'skip'
+        : 'mac';
+  const device = {
     enabled: true,
     name: '',
     icon: 'device',
-    ip: '',
-    mac_hint: '',
-    gate: createDefaultGate({ ports: 'all', udp: true, quic_block: true }),
+    port_slot: null,
     rules: [],
-    default_target: { kind: 'direct' },
-    outbound_order: ['direct', 'block'],
+    default_target: { kind: 'main' },
+    outbound_order: ['direct', 'block', 'main'],
+    global_ack: false,
+    global_ack_digest: '',
+    outbound_policy: 'pin_main',
     ...overrides,
+    id: overrides.id ?? uid('device'),
+    mode,
+    gate: createDefaultGate({ ports: mode === 7 ? 'all' : 'common', ...overrides.gate }),
+    match_mode,
+    ip,
+    mac,
+    mac_hint: overrides.mac_hint ?? '',
+    ipv6_mode,
+  };
+  for (const field of LEGACY_DEVICE_FIELDS) delete device[field];
+  return device;
+}
+
+export function cloneDevice(card) {
+  const copy = JSON.parse(JSON.stringify(card));
+  return createDevice({
+    ...copy,
+    id: uid('device'),
+    name: copy.name ? `${copy.name} (副本)` : '',
+    ip: '',
+    mac: '',
+    mac_hint: '',
+    port_slot: null,
+    global_ack: false,
+    global_ack_digest: '',
+    rules: (copy.rules || []).map((r) => ({ ...r, id: uid('r') })),
+  });
+}
+
+export function cloneRule(rule) {
+  const copy = JSON.parse(JSON.stringify(rule));
+  return {
+    ...copy,
+    id: uid('r'),
+    name: copy.name ? `${copy.name} (副本)` : '',
   };
 }
 
@@ -117,112 +568,869 @@ export function createRule(overrides = {}) {
     protocol: [],
     network: 'tcp,udp',
     port: '',
-    target: { kind: 'direct' },
+    target: { kind: 'main' },
     ...overrides,
   };
 }
 
-export function createDefaultProfiles() {
-  return {
-    version: SCHEMA_VERSION,
-    updated_at: Math.floor(Date.now() / 1000),
-    ingress_mode: 'chnroute',
-    default_gate: createDefaultGate({ ports: 'common', udp: true, quic_block: true }),
-    default_acl_mode: 2,
-    kernel_cards: [],
-    xray_cards: [],
-    remaining_xray: {
-      rules: [],
-      default_target: { kind: 'main' },
-      outbound_order: ['direct', 'block', 'main'],
-    },
-  };
+// Uses real fancyss preset ID `chnlist` (site:["cn"], ip:["cn","private"]) from rules_ng2/meta/presets.json.
+// Returns null if `chnlist` is unavailable so UI never falsely claims CN protection succeeded.
+export function createCnDirectRule(presets = []) {
+  const chn = cnPreset(presets);
+  if (!chn) return null;
+  return createRule({
+    name: chn.label || chn.name || '国内常见 (CN)',
+    match_type: 'preset',
+    preset_id: chn.id,
+    network: 'tcp,udp',
+    port: '',
+    target: { kind: 'direct' },
+  });
 }
 
 export function normalizeTarget(t) {
-  if (!t || typeof t !== 'object') return { kind: 'direct' };
+  if (!t || typeof t !== 'object') return { kind: 'unknown', raw: t ?? null };
   if (t.kind === 'direct' || t.kind === 'block' || t.kind === 'main') {
     return { kind: t.kind };
   }
-  if (t.kind === 'node' && t.node_id) {
+  if (t.kind === 'node' && (t.node_id || t.identity)) {
     return {
       kind: 'node',
-      node_id: String(t.node_id),
+      ...(t.node_id ? { node_id: String(t.node_id) } : {}),
       identity: String(t.identity || ''),
+      label_snapshot: String(t.label_snapshot || ''),
     };
   }
-  return { kind: 'direct' };
+  if (t.kind === 'unknown') {
+    return { kind: 'unknown', raw: 'raw' in t ? t.raw : t };
+  }
+  // Preserve unrecognized target kinds safely instead of silently converting to direct!
+  return { kind: 'unknown', raw: JSON.parse(JSON.stringify(t)) };
 }
 
 export function targetToKey(target) {
+  const t = normalizeTarget(target);
+  if (t.kind === 'node') {
+    return t.identity ? `node:${t.node_id || ''}@${t.identity}` : `node:${t.node_id}`;
+  }
+  if (t.kind === 'unknown') return 'unknown';
+  return t.kind;
+}
+
+export function targetToShortKey(target) {
   const t = normalizeTarget(target);
   if (t.kind === 'node') return `node:${t.node_id}`;
   return t.kind;
 }
 
-export function keyToTarget(key, nodes = []) {
+// Use the current physical ID for graph connections. Unresolved references
+// stay separate from whoever now owns that ID. "main" remains a distinct
+// logical choice even when its traffic comes from the same proxyN counter.
+export function resolveOutboundKey(target, nodes = [], currentNode = null) {
+  const t = normalizeTarget(target);
+  if (t.kind !== 'node') return t.kind;
+  const resolved = resolveNodeTarget(t, nodes, currentNode);
+  return resolved.node ? 'node:' + resolved.node.id : 'unresolved:' + targetToKey(t);
+}
+
+const shuntNodeTypes = new Set([0, 1, 3, 4, 5, 7, 8, 9, 10]);
+
+export function shuntNodeProblem(node) {
+  if (!node) return '未取得当前节点';
+  if (node.cfgErr) return String(node.cfgErr);
+  if (node.shuntSupported === false || !shuntNodeTypes.has(node.type)) {
+    return node.unsupportedReason || `协议 ${node.typeName || node.type || '未知'} 不支持作为 Xray 分流出站`;
+  }
+  return '';
+}
+
+// Index one catalog snapshot. Do not cache across subscription or editor updates.
+function indexNodeCatalog(rows, source = false) {
+  const key = source ? 'sourceNodes' : 'nodes';
+  if (!Array.isArray(rows)) throw new TypeError(key + ' 必须为数组');
+  const byId = new Map(), byIdentity = new Map();
+  for (const [i, n] of rows.entries()) {
+    const path = key + '[' + i + ']';
+    if (!record(n) || !isText(n.id) || !positiveId.test(n.id) || byId.has(n.id)) {
+      throw new TypeError(path + '.id 无效或重复');
+    }
+    if (own(n, 'identity') && (!isText(n.identity) || (n.identity && !nonEmpty(n.identity)))) {
+      throw new TypeError(path + '.identity 无效');
+    }
+    if (!source) {
+      if (!natural(n.type)) throw new TypeError(path + '.type 无效');
+      if (own(n, 'shuntSupported') && !boolean(n.shuntSupported)) throw new TypeError(path + '.shuntSupported 无效');
+      if (own(n, 'cfgErr') && !isText(n.cfgErr)) throw new TypeError(path + '.cfgErr 无效');
+    }
+    byId.set(n.id, n);
+    if (n.identity) {
+      if (!byIdentity.has(n.identity)) byIdentity.set(n.identity, []);
+      byIdentity.get(n.identity).push(n);
+    }
+  }
+  return { byId, byIdentity };
+}
+
+function indexReferenceContext({ nodes, currentNode = null, sourceNodes = [], presets = [], customPresets = [] }) {
+  return {
+    nodes: indexNodeCatalog(nodes === undefined ? (currentNode ? [currentNode] : []) : nodes),
+    currentNode,
+    sourceNodes: indexNodeCatalog(sourceNodes, true),
+    catalog: createPresetCatalog(presets, customPresets),
+  };
+}
+
+function catalogById(nodes, id) {
+  return Array.isArray(nodes) ? nodes.find(n => String(n.id) === id) : nodes.byId.get(id);
+}
+
+export function fixedNodeProblem(node) {
+  return shuntNodeProblem(node) || (!nonEmpty(node.identity) ? '缺少稳定身份，无法固定绑定' : '');
+}
+
+// Preserve the selected key while the catalog changes under an open editor.
+// If that key disappears, show the original intent rather than the first row.
+export function preservedNodeOption(key, previous, nodes) {
+  if (!key?.startsWith('node:')) return null;
+  const saved = keyToTarget(key, [], previous);
+  const resolved = resolveNodeTarget(saved, nodes);
+  if (resolved.node && targetToKey({ ...saved, node_id: resolved.node.id }) === key) return null;
+  const hint = resolved.reason || '已按节点身份重新匹配';
+  return { key, label: resolved.label + '（' + hint + '）' };
+}
+
+export function validResolution(result) {
+  return result.status === 'exact' || result.status === 'rebound';
+}
+
+function proxyResolution(node, kind, status, sourceId = '') {
+  const problem = shuntNodeProblem(node);
+  const tag = problem ? '' : 'proxy' + node.id;
+  const moved = status === 'rebound' && sourceId && sourceId !== String(node.id);
+  return {
+    kind, node, status: problem ? 'unsupported' : status,
+    label: node.name || '节点 #' + node.id, statsTag: tag, outboundTag: tag,
+    reboundFromId: moved ? sourceId : '',
+    reason: problem || (moved ? `节点编号已从 #${sourceId} 变更为 #${node.id}（已按身份自动跟随）` : ''),
+  };
+}
+
+// A legacy ID is evidence only in the immutable source catalog supplied by
+// migration. Looking it up in today's catalog can redirect to a different user.
+export function resolveNodeTarget(target, nodes, currentNode = null, sourceNodes = []) {
+  const nt = normalizeTarget(target);
+  if (nt.kind === 'direct') {
+    return { status: 'exact', kind: 'direct', label: 'Xray直连', statsTag: 'direct', outboundTag: 'direct' };
+  }
+  if (nt.kind === 'block') {
+    return { status: 'exact', kind: 'block', label: 'Xray屏蔽', statsTag: 'block', outboundTag: 'reject' };
+  }
+  if (nt.kind === 'main') {
+    // getCurrentNode() can lag a subscription refresh. A supplied list,
+    // even an empty one, always owns the current row and its capabilities.
+    if (nodes !== undefined && currentNode?.id) {
+      const current = catalogById(nodes, String(currentNode.id));
+      // A compact catalog can omit revision data exposed by the detailed
+      // current-node endpoint. Never transfer metadata across an ID reuse.
+      if (current?.identity && current.identity === currentNode.identity && String(current.id) === String(currentNode.id)) {
+        const supplement = {};
+        for (const key of ['rev', '_rev', 'configDigest']) {
+          if (current[key] == null && currentNode[key] != null) supplement[key] = currentNode[key];
+        }
+        if (Object.keys(supplement).length) currentNode = { ...current, ...supplement };
+        else currentNode = current;
+      } else currentNode = current;
+    }
+    if (!currentNode?.id) {
+      return { status: 'missing', kind: 'main', label: '当前主节点', reason: '未取得当前主节点，无法确认实际出站。' };
+    }
+    return proxyResolution(currentNode, 'main', 'exact');
+  }
+  if (nt.kind !== 'node') {
+    return { status: 'unknown', kind: 'unknown', label: '未识别出站', reason: '来自较新版本或未知格式的目标类型' };
+  }
+
+  nodes ??= [];
+  const id = nt.node_id || '';
+  const fromSource = !nt.identity && id && (!Array.isArray(sourceNodes) || sourceNodes.length)
+    ? catalogById(Array.isArray(sourceNodes) ? indexNodeCatalog(sourceNodes, true) : sourceNodes, id)?.identity : '';
+  const identity = nt.identity || fromSource || '';
+  const byId = id ? catalogById(nodes, id) : null;
+  const missing = {
+    status: 'missing', kind: 'node', identity, statsTag: '', outboundTag: '',
+    label: (nt.label_snapshot || `节点 #${id || '?'}`) + '（已失效）',
+  };
+  if (!nonEmpty(identity)) {
+    return { ...missing, reason: '缺少原始节点身份，无法确认当前编号是否仍指向同一节点，请重新选择。' };
+  }
+  if (byId?.identity === identity) return { ...proxyResolution(byId, 'node', 'exact'), identity };
+  const matches = Array.isArray(nodes) ? nodes.filter(n => n.identity === identity) : nodes.byIdentity.get(identity) || [];
+  if (matches.length === 1) return { ...proxyResolution(matches[0], 'node', 'rebound', id), identity };
+  if (matches.length > 1) {
+    return {
+      ...missing, status: 'ambiguous', candidates: matches,
+      label: (nt.label_snapshot || `节点 #${id || '?'}`) + '（身份冲突）',
+      reason: `发现 ${matches.length} 个同身份候选节点，需人工确认`,
+    };
+  }
+  const reused = byId ? `（#${id} 现已被【${byId.name || id}】复用，已拒绝错误绑定）` : '';
+  return { ...missing, reason: `原节点身份 ${identity} 不存在${reused}，请重新选择` };
+}
+
+export function keyToTarget(key, nodes = [], prevTarget = null) {
   if (key === 'direct' || key === 'block' || key === 'main') {
     return { kind: key };
   }
+  if (key === '__preserve__' && prevTarget) {
+    return normalizeTarget(prevTarget);
+  }
   if (key && key.startsWith('node:')) {
-    const id = key.slice(5);
-    const found = nodes.find((n) => String(n.id) === id);
+    const rest = key.slice(5);
+    const split = rest.indexOf('@');
+    const idPart = split < 0 ? rest : rest.slice(0, split);
+    const identPart = split < 0 ? '' : rest.slice(split + 1);
+    // If previous target matches this exact key and is missing/ambiguous, preserve it untouched
+    if (prevTarget && prevTarget.kind === 'node' && targetToKey(prevTarget) === key) {
+      const resolved = resolveNodeTarget(prevTarget, nodes);
+      if (!validResolution(resolved)) {
+        return normalizeTarget(prevTarget);
+      }
+      if (resolved.node) {
+        return {
+          kind: 'node',
+          node_id: String(resolved.node.id),
+          identity: String(resolved.node.identity || ''),
+          label_snapshot: String(resolved.node.name || ''),
+        };
+      }
+    }
+    const found = resolveNodeTarget({ kind: 'node', node_id: idPart, identity: identPart }, nodes).node;
+    if (found) {
+      return {
+        kind: 'node',
+        node_id: String(found.id),
+        identity: String(found.identity || ''),
+        label_snapshot: String(found.name || ''),
+      };
+    }
     return {
       kind: 'node',
-      node_id: id,
-      identity: found ? String(found.identity || '') : '',
+      ...(idPart ? { node_id: idPart } : {}),
+      identity: identPart || '',
+      label_snapshot: prevTarget?.identity === identPart ? prevTarget?.label_snapshot || '' : '',
     };
   }
-  return { kind: 'direct' };
+  return normalizeTarget(prevTarget);
 }
 
-export function normalizeProfiles(raw) {
-  const base = createDefaultProfiles();
-  if (!raw || typeof raw !== 'object') return base;
+export function createDefaultProfiles() {
   return {
     version: SCHEMA_VERSION,
-    updated_at: Number(raw.updated_at) || base.updated_at,
-    ingress_mode: raw.ingress_mode === 'all' ? 'all' : 'chnroute',
-    default_gate: createDefaultGate(raw.default_gate || {}),
-    default_acl_mode: Number.isFinite(Number(raw.default_acl_mode)) ? Number(raw.default_acl_mode) : 2,
-    kernel_cards: Array.isArray(raw.kernel_cards)
-      ? raw.kernel_cards.map((c) => createKernelCard(c))
-      : [],
-    xray_cards: Array.isArray(raw.xray_cards)
-      ? raw.xray_cards.map((c) => ({
-          ...createXrayCard(c),
-          gate: createDefaultGate(c.gate || {}),
-          rules: Array.isArray(c.rules) ? c.rules.map((r) => ({ ...createRule(r), target: normalizeTarget(r.target) })) : [],
-          default_target: normalizeTarget(c.default_target),
-          outbound_order: Array.isArray(c.outbound_order) ? [...c.outbound_order] : ['direct', 'block'],
-        }))
-      : [],
+    rev: 1,
+    updated_at: Math.floor(Date.now() / 1000),
+    blacklist_policy: 'after_user_rules',
+    migration_meta: null,
+    default_gate: createDefaultGate({ ingress_mode: 'chnroute', ports: 'common', udp: true, quic_block: true }),
+    default_acl_mode: 'follow',
+    devices: [],
     remaining_xray: {
-      rules: Array.isArray(raw.remaining_xray?.rules)
-        ? raw.remaining_xray.rules.map((r) => ({ ...createRule(r), target: normalizeTarget(r.target) }))
-        : [],
-      default_target: normalizeTarget(raw.remaining_xray?.default_target || { kind: 'main' }),
-      outbound_order: Array.isArray(raw.remaining_xray?.outbound_order)
-        ? [...raw.remaining_xray.outbound_order]
-        : ['direct', 'block', 'main'],
+      rules: [],
+      default_target: { kind: 'main' },
+      outbound_order: ['direct', 'block', 'main'],
+      global_ack: false,
+      global_ack_digest: '',
     },
   };
 }
 
-/**
- * Default outbound display rank (per user A1 requirement):
- * 1. direct (直连)
- * 2. block (屏蔽)
- * 3. main (当前主节点)
- * 4. proxy nodes (in first-referenced order)
- * Respects user's saved outbound_order when present, inserting newly added
- * outbounds according to the default rank.
- */
-export function buildOrderedOutbounds(rules, defaultTarget, savedOrder = [], nodes = [], currentNode = null) {
-  const referenced = new Map(); // key -> { key, target, activeRuleIds[], pausedRuleIds[], isDefault }
+export function normalizeDefaultAclMode(val) {
+  if (val === 0 || val === '0') return 0;
+  return 'follow';
+}
+
+export function resolveDefaultKernelMode(profiles, mainMode = 7) {
+  const m = Number(mainMode || 7);
+  const raw = normalizeDefaultAclMode(profiles?.default_acl_mode);
+  if (raw === 0 && (!isLegacyProfile(profiles) || profiles.kernel_cards?.some(c => c.enabled !== false))) return 0;
+  return m;
+}
+
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const LEGACY_DEVICE_FIELDS = ['type', 'engine', 'cardType', 'kind', 'ports', 'udp', 'custom_ports', 'quic_block', 'legacy_udp_port_coupling', 'ingress_mode'];
+const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
+const systemIds = ['remaining', 'remaining_xray', 'default_kernel', '__default__', '__main__', '__blacklist__', '__ondemand_direct__'];
+const gateKeys = ['ingress_mode', 'ports', 'custom_ports', 'udp', 'quic_block', 'legacy_udp_port_coupling'];
+const treeKeys = ['rules', 'default_target', 'outbound_order', 'global_ack', 'global_ack_digest'];
+const deviceKeys = ['id', 'enabled', 'match_mode', 'ipv6_mode'];
+const deviceText = ['name', 'icon', 'ip', 'mac', 'mac_hint'];
+const positiveId = /^[1-9][0-9]*$/;
+const isText = value => typeof value === 'string' && !/[\0\r\n\uD800-\uDFFF]/u.test(value);
+const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const child = (path, key) => path ? path + '.' + key : key;
+const boolean = value => typeof value === 'boolean';
+const natural = value => Number.isSafeInteger(value) && value >= 0;
+
+// Validate persisted shapes without calling any factory first. The same
+// condition/target checks protect physical-rule previews during editing.
+function profileValidator(legacy) {
+  const issues = [];
+  const ids = new Set();
+  const slots = new Set();
+  const fail = (path, code, message, ctx) => issues.push({ path: path || '$', code, message, ...ctx });
+  function fields(obj, path, ctx, required, optional = []) {
+    if (!record(obj)) {
+      fail(path, 'type', '必须为对象', ctx);
+      return false;
+    }
+    for (const key of required) {
+      if (!own(obj, key)) fail(child(path, key), 'required', '缺少必填字段', ctx);
+    }
+    for (const key of Object.keys(obj)) {
+      if (!required.includes(key) && !optional.includes(key)) fail(child(path, key), 'unknown_field', '无法识别的字段', ctx);
+    }
+    return true;
+  }
+  function check(obj, path, ctx, key, valid, code = 'type', message = '字段类型无效') {
+    if (own(obj, key) && !valid(obj[key])) fail(child(path, key), code, message, ctx);
+  }
+  function choice(obj, path, ctx, key, values) {
+    check(obj, path, ctx, key, value => values.includes(value), 'invalid_enum', '不支持该取值');
+  }
+  function array(obj, path, ctx, key, visit) {
+    if (!own(obj, key)) return;
+    const items = obj[key], at = child(path, key);
+    if (!Array.isArray(items)) return fail(at, 'type', '必须为数组', ctx);
+    for (let i = 0; i < items.length; i++) visit(items[i], at + '[' + i + ']');
+  }
+  function checkId(obj, path, ctx) {
+    const id = obj.id;
+    if (!own(obj, 'id')) return;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      fail(path + '.id', 'invalid_id', 'ID 必须由 1–64 个英文字母、数字、下划线或连字符组成', ctx);
+    } else if (systemIds.includes(id)) {
+      fail(path + '.id', 'reserved_id', 'ID 为系统保留值', ctx);
+    } else if (ids.has(id)) {
+      fail(path + '.id', 'duplicate_id', '设备和规则 ID 必须全局唯一', ctx);
+    } else ids.add(id);
+  }
+  function target(t, path, ctx) {
+    const node = t?.kind === 'node';
+    if (!fields(t, path, ctx, ['kind'], node ? ['node_id', 'identity', 'label_snapshot'] : [])) return;
+    choice(t, path, ctx, 'kind', ['direct', 'block', 'main', 'node']);
+    if (!node) return;
+    check(t, path, ctx, 'node_id', id => (legacy && id === '' && nonEmpty(t.identity)) ||
+      (isText(id) && positiveId.test(id)), 'invalid_target', '节点编号必须为无前导零的正整数字符串');
+    check(t, path, ctx, 'identity', isText);
+    check(t, path, ctx, 'label_snapshot', isText);
+    if (!own(t, 'node_id') && !nonEmpty(t.identity)) fail(path, 'invalid_target', '缺少节点编号或稳定身份', ctx);
+  }
+  function checkRule(r, path, parent = {}) {
+    const ctx = typeof r?.id === 'string' ? { ...parent, rule_id: r.id } : parent;
+    const required = ['id', 'enabled', 'match_type', 'network', 'target'];
+    if (!legacy) required.push('port');
+    if (!fields(r, path, ctx, required, ['name', 'preset_id', 'custom_domains', 'custom_ips', 'protocol', 'port'])) return;
+    checkId(r, path, ctx);
+    check(r, path, ctx, 'enabled', boolean);
+    check(r, path, ctx, 'name', isText);
+    choice(r, path, ctx, 'match_type', ['preset', 'protocol', 'custom', 'any']);
+    choice(r, path, ctx, 'network', NETWORK_OPTIONS.map(n => n.value));
+    check(r, path, ctx, 'port', value => isText(value) && (value === '' || validatePortExpr(value, { required: true }).ok),
+      'invalid_port', '目标端口须为空字符串或 1–65535 的端口列表');
+    if (own(r, 'target')) target(r.target, path + '.target', ctx);
+    check(r, path, ctx, 'preset_id', isText);
+    if (r.match_type === 'preset' && !nonEmpty(r.preset_id)) fail(path + '.preset_id', 'required', '缺少预设 ID', ctx);
+    if (r.match_type === 'protocol' && !r.protocol?.length) fail(path + '.protocol', 'required', '请选择至少一个协议', ctx);
+    if (r.match_type === 'custom' && !r.custom_domains?.length && !r.custom_ips?.length) {
+      fail(path, 'required', '自定义规则需要至少一条域名或地址', ctx);
+    }
+    array(r, path, ctx, 'protocol', (value, at) => {
+      if (!PROTOCOL_OPTIONS.some(o => o.value === value)) fail(at, 'invalid_enum', '不支持该嗅探协议', ctx);
+    });
+    array(r, path, ctx, 'custom_domains', (value, at) => {
+      if (!isText(value) || !nonEmpty(value) || !validateCustomDomainLine(value).ok) fail(at, 'invalid_domain', '自定义域名无效', ctx);
+    });
+    array(r, path, ctx, 'custom_ips', (value, at) => {
+      if (!isText(value) || !nonEmpty(value) || !validateCustomIpLine(value).ok) fail(at, 'invalid_ip', '自定义地址或网段无效', ctx);
+    });
+  }
+  function tree(obj, path, ctx) {
+    if (own(obj, 'default_target')) target(obj.default_target, path + '.default_target', ctx);
+    check(obj, path, ctx, 'global_ack', boolean);
+    check(obj, path, ctx, 'global_ack_digest', isText);
+    const seen = new Set();
+    array(obj, path, ctx, 'outbound_order', (key, at) => {
+      if (!isText(key) || !/^(?:main|direct|block|node:[1-9][0-9]*(?:@(?=.*\S).+)?)$/.test(key)) {
+        fail(at, 'invalid_target', '出站排序键无效', ctx);
+      } else if (seen.has(key)) fail(at, 'duplicate_target', '出站排序键重复', ctx);
+      else seen.add(key);
+    });
+    array(obj, path, ctx, 'rules', (rule, at) => checkRule(rule, at, ctx));
+  }
+  function gate(g, path, ctx, flat = false) {
+    if (!flat && !fields(g, path, ctx, legacy ? ['ingress_mode', 'ports', 'udp', 'quic_block'] : gateKeys, gateKeys)) return;
+    if (!flat) choice(g, path, ctx, 'ingress_mode', INGRESS_MODES.map(m => m.value));
+    choice(g, path, ctx, 'ports', PORT_PRESETS.map(p => p.value));
+    for (const key of ['udp', 'quic_block', 'legacy_udp_port_coupling']) check(g, path, ctx, key, boolean);
+    check(g, path, ctx, 'custom_ports', isText);
+    if (g.ports === 'custom' && (legacy || own(g, 'custom_ports')) && (g.custom_ports == null || isText(g.custom_ports))) {
+      const v = validatePortExpr(g.custom_ports, { required: true, maxSlots: 15 });
+      if (!v.ok) fail(path + '.custom_ports', 'invalid_port', v.reason, ctx);
+    }
+  }
+  function device(c, path, group) {
+    const ctx = typeof c?.id === 'string' ? { device_id: c.id } : {};
+    const flat = group === 'kernel_cards';
+    const required = [...deviceKeys];
+    if (group !== 'xray_cards') required.push('mode', 'outbound_policy');
+    if (flat) required.push('ports', 'udp', 'quic_block');
+    else required.push('gate', ...(legacy ? ['rules', 'default_target'] : ['port_slot', ...treeKeys]));
+    const extra = flat ? ['custom_ports', 'legacy_udp_port_coupling'] : ['port_slot', ...treeKeys];
+    if (!fields(c, path, ctx, required, [...deviceText, ...extra])) return;
+    checkId(c, path, ctx);
+    check(c, path, ctx, 'enabled', boolean);
+    for (const key of ['name', 'icon', 'mac_hint']) check(c, path, ctx, key, isText);
+    choice(c, path, ctx, 'mode', DEVICE_MODES.map(m => m.value));
+    choice(c, path, ctx, 'outbound_policy', ['pin_main', 'follow_shunt']);
+    choice(c, path, ctx, 'match_mode', ['ip', 'mac', 'ip_mac']);
+    choice(c, path, ctx, 'ipv6_mode', c.match_mode === 'ip' ? ['skip'] : c.match_mode === 'mac' ? ['mac'] : ['mac', 'skip']);
+    if (c.match_mode !== 'mac' && !own(c, 'ip')) fail(path + '.ip', 'required', '缺少匹配 IP', ctx);
+    if (c.match_mode !== 'ip' && !own(c, 'mac')) fail(path + '.mac', 'required', '缺少匹配 MAC', ctx);
+    check(c, path, ctx, 'ip', value => isText(value) &&
+      ((c.match_mode === 'mac' && value === '') || (c.match_mode === 'ip_mac' ? isValidIpv4(value) : isValidIpv4OrCidr(value))),
+      'invalid_ip', c.match_mode === 'ip_mac' ? '联合匹配需要单个 IPv4 地址' : 'IPv4 地址或网段无效');
+    check(c, path, ctx, 'mac', value => isText(value) &&
+      ((c.match_mode === 'ip' && value === '') || isValidMac(value)), 'invalid_mac', '需要有效的单播 MAC 地址');
+    if (flat) return gate(c, path, ctx, true);
+    if (own(c, 'port_slot') && c.port_slot !== null) {
+      if (!Number.isInteger(c.port_slot) || c.port_slot < 3341 || c.port_slot > 3399) {
+        fail(path + '.port_slot', 'invalid_slot', '槽位必须为空或 3341–3399 的整数', ctx);
+      } else if (slots.has(c.port_slot)) fail(path + '.port_slot', 'duplicate_slot', '入口槽位重复', ctx);
+      else slots.add(c.port_slot);
+    }
+    if (own(c, 'gate')) gate(c.gate, path + '.gate', ctx);
+    tree(c, path, ctx);
+  }
+  function document(raw) {
+    const groups = legacy ? ['kernel_cards', 'xray_cards'] : ['devices'];
+    const required = ['version', 'blacklist_policy', 'default_acl_mode', 'default_gate', ...groups, 'remaining_xray'];
+    if (!legacy) required.push('rev', 'updated_at');
+    if (!fields(raw, '', {}, required, ['rev', 'updated_at', 'migration_meta', ...(legacy ? ['ingress_mode'] : [])])) return;
+    check(raw, '', {}, 'version', v => v === (legacy ? 1 : SCHEMA_VERSION), 'unsupported_version', '不支持的配置版本');
+    for (const key of ['rev', 'updated_at']) check(raw, '', {}, key, natural, 'type', '必须为非负安全整数');
+    choice(raw, '', {}, 'default_acl_mode', legacy ? [0, '0', 'follow'] : [0, 'follow']);
+    choice(raw, '', {}, 'blacklist_policy', ['after_user_rules', 'legacy_before_user_rules']);
+    // Retired v1 hint. Required nested gates remain authoritative.
+    if (legacy) choice(raw, '', {}, 'ingress_mode',
+      ['chnroute', 'on_demand', 'ondemand', 'gfwlist', 'all', 'global', '1', '2', '5', 1, 2, 5]);
+    const meta = raw.migration_meta;
+    if (own(raw, 'migration_meta') && meta !== null && fields(meta, 'migration_meta', {}, [], ['legacy_source_digest'])) {
+      check(meta, 'migration_meta', {}, 'legacy_source_digest', isText);
+      if (isText(meta.legacy_source_digest) && !nonEmpty(meta.legacy_source_digest)) {
+        fail('migration_meta.legacy_source_digest', 'required', '来源摘要不能为空');
+      }
+    }
+    if (own(raw, 'default_gate')) gate(raw.default_gate, 'default_gate', {});
+    for (const group of groups) array(raw, '', {}, group, (card, path) => device(card, path, group));
+    const rem = raw.remaining_xray;
+    if (own(raw, 'remaining_xray') &&
+        fields(rem, 'remaining_xray', {}, legacy ? ['rules', 'default_target'] : treeKeys, treeKeys)) {
+      tree(rem, 'remaining_xray', {});
+    }
+  }
+  return { issues, document, checkRule };
+}
+
+function ruleShapeError(rule) {
+  const validator = profileValidator(false);
+  validator.checkRule(rule, 'rule');
+  return validator.issues[0]?.message || '';
+}
+
+function isLegacyProfile(raw) {
+  return raw?.version === 1;
+}
+
+function unifiedProfile(raw) {
+  return isLegacyProfile(raw) ? normalizeProfiles(raw) : raw;
+}
+
+export function validateProfileStructure(raw) {
+  const { document, issues } = profileValidator(isLegacyProfile(raw));
+  document(raw);
+  return { ok: issues.length === 0, issues, errors: issues.map(e => e.path + ' ' + e.message) };
+}
+
+function requireProfile(raw) {
+  const validation = validateProfileStructure(raw);
+  if (!validation.ok) {
+    const error = new TypeError(validation.errors[0]);
+    error.issues = validation.issues;
+    throw error;
+  }
+  return raw;
+}
+
+function normalizeRuleTree(card = {}) {
+  return {
+    rules: (card.rules ?? []).map(r => createRule({
+      ...r, enabled: r.enabled !== false && r.enabled !== '0', target: normalizeTarget(r.target),
+    })),
+    default_target: normalizeTarget(card.default_target ?? { kind: 'main' }),
+    outbound_order: [...(card.outbound_order ?? ['direct', 'block', 'main'])],
+    global_ack: Boolean(card.global_ack),
+    global_ack_digest: String(card.global_ack_digest || ''),
+  };
+}
+
+function migrateKernelCard(raw) {
+  const { ports = 'common', custom_ports = '', udp = false, quic_block = true,
+    legacy_udp_port_coupling = false, mode = 0, outbound_policy = 'follow_shunt', ...device } = raw;
+  // v1's kernel mode 7 used the mainland bypass gate. It had no dedicated
+  // inbound or rule tree. Preserve its existing destination policy instead.
+  return createDevice({
+    ...device, mode: mode === 7 ? 2 : mode,
+    outbound_policy: mode === 0 ? 'pin_main' : outbound_policy,
+    gate: { ports, custom_ports, udp, quic_block, legacy_udp_port_coupling },
+  });
+}
+
+export function normalizeProfiles(raw) {
+  if (Number.isSafeInteger(raw?.version) && raw.version > SCHEMA_VERSION) {
+    return { ...JSON.parse(JSON.stringify(raw)), __futureSchema: true };
+  }
+  requireProfile(raw);
+  const legacy = isLegacyProfile(raw);
+  const ingress_mode = normalizeIngressMode(raw.ingress_mode);
+  const devices = legacy
+    ? [
+        ...(raw.kernel_cards || []).map(migrateKernelCard),
+        ...(raw.xray_cards || []).map(c => createDevice({
+          ...c, ...normalizeRuleTree(c), mode: 7, gate: { ingress_mode, ...c.gate },
+        })),
+      ]
+    : (raw.devices || []).map(c => createDevice({ ...c, ...normalizeRuleTree(c) }));
+  return requireProfile({
+    version: SCHEMA_VERSION,
+    rev: raw.rev ?? 1,
+    updated_at: raw.updated_at ?? 0,
+    blacklist_policy: raw.blacklist_policy === 'legacy_before_user_rules' ? 'legacy_before_user_rules' : 'after_user_rules',
+    migration_meta: raw.migration_meta ? { ...raw.migration_meta } : null,
+    default_gate: createDefaultGate({ ingress_mode, ...raw.default_gate }),
+    // Only v1 ignored a direct default when all kernel cards were absent or paused.
+    default_acl_mode: resolveDefaultKernelMode(raw) === 0 ? 0 : 'follow',
+    devices,
+    remaining_xray: normalizeRuleTree(raw.remaining_xray),
+  });
+}
+
+// ==================== IP Stack Status & 4D Conflict Analysis ====================
+
+export function getDeviceIpStackStatus(card, { isRemaining = false, proxyIpv6 = false } = {}) {
+  if (!proxyIpv6) {
+    return {
+      code: 'v4',
+      label: 'IPv4',
+      shortLabel: 'IPv4',
+      dualStack: false,
+      warn: false,
+      tip: '当前未开启全局 IPv6 代理，仅处理 IPv4 流量',
+    };
+  }
+  if (isRemaining) {
+    return {
+      code: 'v4v6',
+      label: 'IPv4 + IPv6',
+      shortLabel: '双栈',
+      dualStack: true,
+      warn: false,
+      tip: '已开启 IPv6 代理：下方规则同时对 IPv4 与 IPv6 流量生效',
+    };
+  }
+  const mm = card?.match_mode || 'ip';
+  const mac = String(card?.mac || '').trim();
+  const ipv6Mode = card?.ipv6_mode || (mm === 'ip' ? 'skip' : 'mac');
+  if ((mm === 'mac' || (mm === 'ip_mac' && ipv6Mode === 'mac')) && isValidMac(mac)) {
+    return {
+      code: 'v4v6',
+      label: 'IPv4 + IPv6',
+      shortLabel: '双栈',
+      dualStack: true,
+      warn: false,
+      tip: mm === 'ip_mac'
+        ? 'IPv4 同时校验 IP 和 MAC，IPv6 仅按 MAC 匹配。'
+        : '按 MAC 匹配该设备的 IPv4 和 IPv6 流量。',
+    };
+  }
+  return {
+    code: 'v4_only',
+    label: '仅 IPv4',
+    shortLabel: '仅匹配 IPv4',
+    dualStack: false,
+    warn: true,
+    tip: mm === 'ip_mac' && ipv6Mode === 'skip'
+      ? '此设备仅匹配 IPv4，IPv6 继续匹配后续设备。'
+      : 'IP / CIDR 仅匹配 IPv4，IPv6 继续匹配后续设备。请选择 IP + MAC 或仅 MAC 接管双栈。',
+  };
+}
+
+function cardScope(card, cardType, proxyIpv6) {
+  const mm = card.match_mode || 'ip';
+  const ip = String(card.ip || '').trim();
+  const mac = String(card.mac || '').trim().toUpperCase();
+  const ipv6Mode = card.ipv6_mode || (mm === 'ip' ? 'skip' : 'mac');
+  const v4Range = mm !== 'mac' ? parseIpv4Range(ip) : null;
+  const v4Active = mm === 'mac' ? isValidMac(mac) : Boolean(v4Range) && (mm !== 'ip_mac' || isValidMac(mac));
+  const v6Active = Boolean(proxyIpv6 && (mm === 'mac' || (mm === 'ip_mac' && ipv6Mode === 'mac')) && isValidMac(mac));
+  return {
+    id: card.id,
+    name: card.name || ip || mac || '未命名设备',
+    cardType,
+    match_mode: mm,
+    ip,
+    mac: isValidMac(mac) ? mac : '',
+    v4Range,
+    isCidr: Boolean(v4Range?.isCidr),
+    v4Active,
+    v6Active,
+  };
+}
+
+function compareScopes(upper, lower) {
+  // Returns { v4: 'none'|'full'|'partial'|'neighbor', v6: 'none'|'full' }
+  let v4 = 'none';
+  if (upper.v4Active && lower.v4Active) {
+    if (upper.match_mode === 'mac') {
+      if (lower.match_mode === 'mac' || lower.match_mode === 'ip_mac') {
+        if (upper.mac === lower.mac) v4 = 'full';
+      } else {
+        // Upper is MAC-only, lower is IP-only: overlap depends on ARP neighbor binding
+        v4 = 'neighbor';
+      }
+    } else if (upper.match_mode === 'ip') {
+      if (lower.match_mode === 'mac') {
+        v4 = 'neighbor';
+      } else if (upper.v4Range && lower.v4Range) {
+        if (upper.v4Range.start <= lower.v4Range.start && upper.v4Range.end >= lower.v4Range.end) {
+          v4 = 'full';
+        } else if (upper.v4Range.start <= lower.v4Range.end && upper.v4Range.end >= lower.v4Range.start) {
+          v4 = 'partial';
+        }
+      }
+    } else if (upper.match_mode === 'ip_mac') {
+      if (lower.match_mode === 'ip_mac' && upper.v4Range && lower.v4Range) {
+        const ipSame = upper.v4Range.start <= lower.v4Range.start && upper.v4Range.end >= lower.v4Range.end;
+        if (ipSame && upper.mac === lower.mac) v4 = 'full';
+        // Same IP + different MAC -> disjoint! (fixes Codex review false-positive bug)
+      } else if (lower.match_mode === 'ip' && upper.v4Range && lower.v4Range) {
+        if (upper.v4Range.start <= lower.v4Range.end && upper.v4Range.end >= lower.v4Range.start) {
+          v4 = 'partial';
+        }
+      } else if (lower.match_mode === 'mac' && upper.mac === lower.mac) {
+        v4 = 'partial';
+      }
+    }
+  }
+
+  let v6 = 'none';
+  if (upper.v6Active && lower.v6Active && upper.mac && lower.mac && upper.mac === lower.mac) {
+    v6 = 'full';
+  }
+  return { v4, v6 };
+}
+
+// A single priority order drives address-family coverage and traffic matching.
+export function analyzeCardConflicts(profiles, { proxyIpv6 = false, mainMode = 7 } = {}) {
+  const result = new Map(); // cardId -> ConflictReport
+  const ordered = (unifiedProfile(profiles)?.devices || [])
+    .filter(c => isDeviceActive(c, mainMode))
+    .map(c => ({ scope: cardScope(c, 'device', proxyIpv6) }));
+
+  for (let i = 0; i < ordered.length; i++) {
+    const cur = ordered[i];
+    const s = cur.scope;
+    const upperHits = [];
+    let v4Covered = false;
+    let v4Partial = false;
+    let v4Neighbor = false;
+    let v6Covered = false;
+    let fullBlocker = null;
+    const ranges = [];
+
+    for (let u = 0; u < i; u++) {
+      const up = ordered[u];
+      const cmp = compareScopes(up.scope, s);
+      if (cmp.v4 === 'none' && cmp.v6 === 'none') continue;
+      // A historical MAC hint is not evidence of a current address binding.
+      if (cmp.v4 === 'neighbor' && cmp.v6 === 'none') {
+        const sameName = up.scope.name && s.name && up.scope.name === s.name;
+        if (!sameName) continue;
+        v4Neighbor = true;
+      }
+      if (cmp.v4 === 'full') v4Covered = true;
+      if (cmp.v4 === 'partial') v4Partial = true;
+      if (cmp.v4 === 'partial' && up.scope.match_mode === 'ip' && s.v4Range) {
+        ranges.push(up.scope.v4Range);
+      }
+      if (cmp.v6 === 'full') v6Covered = true;
+      if ((cmp.v4 === 'full' || !s.v4Active) && (cmp.v6 === 'full' || !s.v6Active)) {
+        if (!fullBlocker) fullBlocker = up;
+      }
+      upperHits.push({
+        id: up.scope.id,
+        name: up.scope.name,
+        cardType: up.scope.cardType,
+        isCidr: up.scope.isCidr,
+        v4: cmp.v4,
+        v6: cmp.v6,
+      });
+    }
+
+    if (!upperHits.length) continue;
+    // A MAC-qualified rule cannot cover an entire IP subnet on its own.
+    if (!v4Covered && ranges.length) {
+      let next = s.v4Range.start;
+      for (const range of ranges.sort((a, b) => a.start - b.start)) {
+        if (range.start > next) break;
+        next = Math.max(next, range.end + 1);
+      }
+      v4Covered = next > s.v4Range.end;
+    }
+
+    let level = 'partial_overlap';
+    let badge = '⚠ 部分重叠';
+    let summary = '';
+    const primary = fullBlocker ? fullBlocker.scope : upperHits[0];
+
+    const v4FullyShadowed = !s.v4Active || v4Covered;
+    const v6FullyShadowed = !s.v6Active || v6Covered;
+
+    if (v4FullyShadowed && v6FullyShadowed && (v4Covered || v6Covered)) {
+      level = 'full_shadow';
+      badge = '⚠ 已被上方卡遮蔽';
+      summary = `上方设备卡【${primary.name}】优先级更高并已完全覆盖本卡匹配范围，本卡不会收到流量。`;
+    } else if (v4Covered && s.v6Active && !v6Covered) {
+      level = 'v4_only_shadow';
+      badge = '⚠ IPv4 被接管';
+      summary = `上方【${primary.name}】已优先接管本设备的 IPv4 流量；当前本卡仅对 IPv6 生效。`;
+    } else if (v6Covered && s.v4Active && !v4Covered) {
+      level = 'v6_only_shadow';
+      badge = '⚠ IPv6 被接管';
+      summary = `上方【${primary.name}】已按相同 MAC 优先接管本设备的 IPv6 流量；本卡仅对 IPv4 生效。`;
+    } else if (v4Neighbor && !v4Partial) {
+      level = 'neighbor_dependent';
+      badge = 'ℹ 可能重叠';
+      summary = `上方【${primary.name}】与本卡可能指向同一终端（取决于路由器当前 ARP 邻居绑定）。`;
+    } else {
+      level = 'partial_overlap';
+      badge = '⚠ 部分地址重叠';
+      summary = `与上方【${primary.name}】存在部分网段或条件重叠，重叠部分将优先命中上方卡片。`;
+    }
+
+    if (v4Covered && !fullBlocker && upperHits.length > 1) {
+      const names = upperHits.filter(h => h.v4 !== 'neighbor' || h.v6 === 'full').map(h => h.name);
+      summary = '上方多张卡片【' + names.join('、') + '】共同覆盖' +
+        (v6FullyShadowed ? '本卡全部匹配范围。' : '本卡 IPv4 范围，IPv6 仍可命中。');
+    }
+    result.set(s.id, {
+      cardId: s.id,
+      cardType: s.cardType,
+      level,
+      badge,
+      summary,
+      primaryUpstream: primary,
+      // Only allow 1-click pausing an upstream single-device card on confirmed full shadow (never a whole /24 CIDR!)
+      canSafePauseUpstream: level === 'full_shadow' && upperHits.length === 1 && Boolean(fullBlocker) && !fullBlocker.scope.isCidr,
+      upstreams: upperHits,
+    });
+  }
+  return result;
+}
+
+// ==================== Outbounds, CN Protection & Rule Helpers ====================
+
+export function isOnDemandProtocolUnsupported(rule) {
+  if (normalizeTarget(rule?.target).kind === 'direct') return false;
+  if (rule?.match_type === 'protocol' || rule?.match_type === 'any') return true;
+  if (rule?.match_type !== 'custom') return false;
+  return !rule.custom_domains?.some(isProjectableDomain) && !rule.custom_ips?.length;
+}
+
+export function hasActiveDirectRule(rules = []) {
+  return rules.some((r) => r.enabled !== false && normalizeTarget(r.target).kind === 'direct');
+}
+
+function cnPreset(presets, customPresets = []) {
+  try {
+    const record = presets.find(p => p.id === 'chnlist' && !p.custom && !p.customPreset &&
+      Array.isArray(p.site) && Array.isArray(p.ip));
+    if (!record) return null;
+    const resolved = createPresetCatalog(presets, customPresets).resolve('chnlist');
+    return resolved.status === 'exact' && resolved.domains.includes('geosite:cn') &&
+      resolved.ips.includes('geoip:cn') && resolved.ips.includes('geoip:private') ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+// Before the complete rule, an earlier non-direct match can preempt part of
+// CN traffic. Its absence cannot be proven from a display sample or the label.
+export function hasCnDirectProtection(rules = [], presets = [], customPresets = []) {
+  for (const r of rules) {
+    if (!r.enabled) continue;
+    if (normalizeTarget(r.target).kind !== 'direct') return false;
+    if (r.match_type === 'preset' && r.preset_id === 'chnlist' &&
+        r.network === 'tcp,udp' && r.port === '') return !!cnPreset(presets, customPresets);
+  }
+  return false;
+}
+
+// Pure-global consent covers this effective rule order, resolved catalog and
+// the source priority leading up to this device. Ignore inactive rules,
+// names, icons, MAC hints, outbound display order and confirmation fields.
+export function globalRiskKey(profiles, card, gate, ctx) {
+  const id = card.id || 'remaining_xray';
+  const scope = [];
+  for (const c of profiles.devices) {
+    if (!isDeviceActive(c, ctx.mainMode ?? 7)) continue;
+    scope.push([c.id, c.mode, c.match_mode, c.match_mode === 'mac' ? '' : c.ip,
+      c.match_mode === 'ip' ? '' : c.mac, c.ipv6_mode]);
+    if (c.id === id) break;
+  }
+  const rules = card.rules.filter(r => r.enabled).map(r => [
+    r.id, r.match_type, r.network, r.port, targetToKey(r.target),
+    r.match_type === 'preset' ? r.preset_id : r.match_type === 'protocol' ? r.protocol :
+      r.match_type === 'custom' ? [r.custom_domains, r.custom_ips] : null,
+  ]);
+  return previewToken('global', [id, scope, rules, gate, targetToKey(card.default_target),
+    profiles.blacklist_policy, profiles.default_acl_mode, planContextKey(ctx)]);
+}
+
+export function globalAcknowledged(profiles, card, gate, ctx) {
+  return card.global_ack === true && !!card.global_ack_digest &&
+    card.global_ack_digest === globalRiskKey(profiles, card, gate, ctx);
+}
+
+export function hasActiveProxyOrBlockRule(rules = []) {
+  return rules.some((r) => {
+    if (r.enabled === false) return false;
+    const k = normalizeTarget(r.target).kind;
+    return k === 'main' || k === 'node' || k === 'block';
+  });
+}
+
+export function buildOrderedOutbounds(
+  rules,
+  defaultTarget,
+  savedOrder = [],
+  nodes,
+  currentNode = null,
+  options = {}
+) {
+  const includeDefault = options.includeDefault !== false;
+  const referenced = new Map();
   const ensure = (target) => {
     const t = normalizeTarget(target);
-    const key = targetToKey(t);
+    const key = resolveOutboundKey(t, nodes, currentNode);
     if (!referenced.has(key)) {
       referenced.set(key, {
         key,
@@ -243,8 +1451,10 @@ export function buildOrderedOutbounds(rules, defaultTarget, savedOrder = [], nod
       entry.pausedRuleIds.push(r.id);
     }
   }
-  const defEntry = ensure(defaultTarget);
-  defEntry.isDefault = true;
+  if (includeDefault && defaultTarget) {
+    const defEntry = ensure(defaultTarget);
+    defEntry.isDefault = true;
+  }
 
   const defaultRank = (key) => {
     if (key === 'direct') return 0;
@@ -257,79 +1467,125 @@ export function buildOrderedOutbounds(rules, defaultTarget, savedOrder = [], nod
   const savedIdx = new Map();
   if (Array.isArray(savedOrder)) {
     savedOrder.forEach((k, i) => {
-      if (!savedIdx.has(k)) savedIdx.set(k, i);
+      if (typeof k !== 'string') return;
+      const key = k.startsWith('node:') && k.includes('@')
+        ? resolveOutboundKey(keyToTarget(k, nodes), nodes, currentNode)
+        : k;
+      if (!savedIdx.has(key)) savedIdx.set(key, i);
     });
   }
 
-  // Partition into saved keys (preserving user drag order) and newly discovered keys
   const ordered = [];
   const inSaved = keys.filter((k) => savedIdx.has(k)).sort((a, b) => savedIdx.get(a) - savedIdx.get(b));
   const notInSaved = keys.filter((k) => !savedIdx.has(k)).sort((a, b) => defaultRank(a) - defaultRank(b));
 
-  // If savedOrder only has defaults or is empty, sort everything by defaultRank cleanly
   if (inSaved.length === 0) {
     ordered.push(...notInSaved);
   } else {
-    // Insert direct/block at top if not yet in savedOrder, proxy nodes at end
     const headNew = notInSaved.filter((k) => defaultRank(k) <= 1);
     const tailNew = notInSaved.filter((k) => defaultRank(k) > 1);
     ordered.push(...headNew, ...inSaved, ...tailNew);
   }
 
   let proxyColorIdx = 0;
+  const shownStats = new Set();
   return ordered.map((key) => {
     const info = referenced.get(key);
-    let label = '未知节点';
+    const resolved = resolveNodeTarget(info.target, nodes, currentNode);
+    const kind = info.target.kind;
+    let label = resolved.label || '未知出站';
     let subLabel = '';
-    let kind = info.target.kind;
-    let statsTag = '';
+    let statsTag = resolved.statsTag || '';
     let color = { stroke: '#38bdf8', soft: 'rgba(56,189,248,0.14)', border: 'rgba(56,189,248,0.42)', text: '#7dd3fc' };
     let cfgErr = '';
+    let latency = '';
 
     if (kind === 'direct') {
-      label = '直连';
+      label = 'Xray直连';
       subLabel = 'DIRECT';
       statsTag = 'direct';
-      color = { stroke: '#34d399', soft: 'rgba(52,211,153,0.14)', border: 'rgba(52,211,153,0.44)', text: '#6ee7b7' };
+      color = { stroke: '#34d399', soft: 'rgba(52,211,153,0.14)', border: 'rgba(52,211,153,0.42)', text: '#6ee7b7' };
     } else if (kind === 'block') {
-      label = '屏蔽';
-      subLabel = 'BLOCK';
+      label = 'Xray屏蔽';
+      subLabel = 'REJECT';
       statsTag = 'block';
       color = { stroke: '#fb7185', soft: 'rgba(251,113,133,0.14)', border: 'rgba(251,113,133,0.44)', text: '#fda4af' };
     } else if (kind === 'main') {
-      label = currentNode?.name ? `${currentNode.name}` : '当前主节点';
+      label = resolved.label;
       subLabel = '主节点';
-      statsTag = currentNode?.id ? `proxy${currentNode.id}` : 'proxy';
+      statsTag = resolved.statsTag || '';
+      latency = resolved.node?.latency ?? '';
+      if (resolved.reason) cfgErr = resolved.reason;
       color = OUTBOUND_PALETTE[proxyColorIdx % OUTBOUND_PALETTE.length];
       proxyColorIdx++;
     } else if (kind === 'node') {
-      const node = nodes.find((n) => String(n.id) === String(info.target.node_id)) ||
-        (info.target.identity ? nodes.find((n) => n.identity && n.identity === info.target.identity) : null);
-      if (node) {
-        label = node.name;
-        subLabel = node.group || node.typeName || `节点 #${node.id}`;
-        statsTag = `proxy${node.id}`;
-        cfgErr = node.cfgErr || '';
+      if (resolved.node) {
+        label = resolved.node.name;
+        subLabel = resolved.node.group || resolved.node.typeName || `节点 #${resolved.node.id}`;
+        statsTag = resolved.statsTag;
+        cfgErr = resolved.node.cfgErr || (resolved.status === 'unsupported' ? resolved.reason : '');
+        latency = resolved.node.latency ?? '';
       } else {
-        label = `节点 #${info.target.node_id} (已失效)`;
+        label = resolved.label;
         subLabel = '请重新选择';
-        statsTag = `proxy${info.target.node_id}`;
-        cfgErr = '节点不存在';
+        cfgErr = resolved.reason || '节点不存在';
       }
       color = OUTBOUND_PALETTE[proxyColorIdx % OUTBOUND_PALETTE.length];
       proxyColorIdx++;
+    } else {
+      cfgErr = resolved.reason || '未识别目标';
+      color = { stroke: '#94a3b8', soft: 'rgba(148,163,184,0.12)', border: 'rgba(148,163,184,0.36)', text: '#cbd5e1' };
     }
+
+    const pausedOnly = info.activeRuleIds.length === 0 && !info.isDefault && info.pausedRuleIds.length > 0;
+    const sharedStats = !!statsTag && shownStats.has(statsTag);
+    if (statsTag) shownStats.add(statsTag);
 
     return {
       ...info,
+      target: kind === 'node' && resolved.node
+        ? { ...info.target, node_id: String(resolved.node.id) }
+        : info.target,
+      orderKey: kind === 'node' && resolved.node
+        ? targetToKey({ ...info.target, node_id: String(resolved.node.id) })
+        : targetToKey(info.target),
+      resolvedNodeId: resolved.node?.id != null ? String(resolved.node.id) : '',
       kind,
       label,
       subLabel,
       statsTag,
       color,
       cfgErr,
+      latency,
+      sharedStats,
+      referenceKey: referenceChoiceKey(info.target, resolved.node),
+      resolveStatus: resolved.status,
+      reboundFromId: resolved.reboundFromId || '',
+      pausedOnly,
     };
   });
+}
+
+// ==================== Formatters & Descriptions ====================
+
+export function normalizeTrafficStats(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { ready: false, status: 'unavailable', summary: {}, stats: {} };
+  }
+  const summary = raw.summary || {};
+  const readyFlag = summary.traffic_ready !== undefined ? summary.traffic_ready : raw.traffic_ready;
+  const age = raw.updated_at ? Date.now() / 1000 - Number(raw.updated_at) : 0;
+  const stale = raw.stale === true || age > 30;
+  const problem = raw.paused ? 'paused' : raw.error ? 'error' : raw.enabled === 0 ? 'disabled' :
+    stale ? 'stale' : Number(readyFlag || 0) !== 1 ? 'unavailable' : '';
+  const ready = !problem;
+  const status = problem || 'ready';
+  return {
+    ready,
+    status,
+    summary,
+    stats: raw.stats || {},
+  };
 }
 
 export function formatBytes(bytes) {
@@ -344,6 +1600,23 @@ export function formatBytes(bytes) {
     u++;
   }
   return val >= 100 ? `${val.toFixed(0)} ${units[u]}` : val >= 10 ? `${val.toFixed(1)} ${units[u]}` : `${val.toFixed(2)} ${units[u]}`;
+}
+
+export function formatLatency(raw) {
+  if (raw === null || raw === undefined) return { text: '', level: 'na' };
+  const s = String(raw).trim();
+  if (!s) return { text: '', level: 'na' };
+  const lower = s.toLowerCase();
+  if (lower === 'failed' || lower === 'failed!' || lower === 'timeout' || lower === 'timeout!' || lower === 'config_err') {
+    return { text: lower.startsWith('timeout') ? '超时' : '失败', level: 'bad' };
+  }
+  const num = Number(s.replace(/ms$/i, '').trim());
+  if (Number.isFinite(num) && num >= 0) {
+    const rounded = Math.round(num);
+    const level = rounded <= 100 ? 'fast' : rounded <= 200 ? 'good' : rounded <= 350 ? 'mid' : 'bad';
+    return { text: `${rounded}ms`, level };
+  }
+  return { text: s, level: 'na' };
 }
 
 export function describeGateShort(gate) {
@@ -365,11 +1638,12 @@ export function describeRuleCondition(rule, presets = []) {
     chips.push(rule.protocol.map((p) => p.toUpperCase()).join('/'));
   } else if (rule.match_type === 'preset' && rule.preset_id) {
     const p = presets.find((x) => x.id === rule.preset_id);
-    if (p && p.name !== rule.name) chips.push(p.name);
+    if (!p) chips.push(`⚠缺失:${rule.preset_id}`);
+    else if ((p.label || p.name) !== rule.name) chips.push(p.label || p.name);
   } else if (rule.match_type === 'custom') {
     const dCount = rule.custom_domains?.length || 0;
     const iCount = rule.custom_ips?.length || 0;
-    if (dCount && iCount) chips.push(`${dCount}域+${iCount}IP`);
+    if (dCount && iCount) chips.push(`${dCount}域或${iCount}IP`);
     else if (dCount) chips.push(`${dCount}域名`);
     else if (iCount) chips.push(`${iCount}IP`);
   } else if (rule.match_type === 'any') {
@@ -385,193 +1659,1350 @@ export function describeRuleCondition(rule, presets = []) {
   return chips;
 }
 
-export function buildXrayRulePreview(rule, sourceIp = '', currentNode = null) {
-  const out = { type: 'field' };
-  if (sourceIp) out.source = [sourceIp];
-  if (rule.match_type === 'preset' && rule.preset_id) {
-    out.domain = [`ext:geosite.dat:${rule.preset_id}`];
-  } else if (rule.match_type === 'protocol' && rule.protocol?.length) {
-    out.protocol = [...rule.protocol];
-  } else if (rule.match_type === 'custom') {
-    if (rule.custom_domains?.length) out.domain = [...rule.custom_domains];
-    if (rule.custom_ips?.length) out.ip = [...rule.custom_ips];
-  }
-  if (rule.network) out.network = rule.network;
-  if (rule.port) out.port = rule.port;
+// ==================== Accurate Xray Physical Rule Compilation Preview ====================
 
-  const t = normalizeTarget(rule.target);
-  if (t.kind === 'direct') out.outboundTag = 'direct';
-  else if (t.kind === 'block') out.outboundTag = 'block';
-  else if (t.kind === 'main') out.outboundTag = currentNode?.id ? `proxy${currentNode.id}` : 'proxy';
-  else out.outboundTag = `proxy${t.node_id}`;
+// Keep display metadata and samples separate from the materialized rule
+// conditions. A duplicate, missing or corrupt entry must never be previewed
+// using the first matching object.
+export function presetChoices(presets) {
+  const catalog = createPresetCatalog(presets);
+  const choices = new Map();
+  for (const item of presets) {
+    if (choices.has(item.id)) continue;
+    const resolved = catalog.resolve(item.id);
+    const name = item.name || item.label || item.id;
+    choices.set(item.id, { ...item, name, status: resolved.status,
+      problem: resolved.status === 'exact' ? '' : presetMessage(item.id, resolved.status) });
+  }
+  return [...choices.values()];
+}
+
+function tracePresets(presets, customPresets) {
+  const catalog = createPresetCatalog(presets, customPresets);
+  const active = [];
+  for (const p of [...presets, ...customPresets]) {
+    const resolved = catalog.resolve(p.id);
+    if (resolved.status !== 'exact') continue;
+    const custom = p.custom || own(p, 'domain_b64') || own(p, 'ip_b64') || customPresets.includes(p);
+    active.push(custom ? { id: p.id, custom: true, domains: resolved.domains, ips: resolved.ips } : p);
+  }
+  return active;
+}
+
+export function presetMessage(id, status) {
+  const reason = status === 'missing' ? '已删除或缺失' : status === 'ambiguous' ? 'ID 重复' : '内容为空或格式不受支持';
+  return `规则集「${id}」${reason}，请重新选择或修复规则库。`;
+}
+
+export function buildXrayPhysicalRules(rule, {
+  inboundTag = '', presets = [], customPresets = [], nodes, currentNode = null, sourceNodes = [], catalog,
+} = {}) {
+  if (ruleShapeError(rule) || rule.enabled === false) return [];
+  const resolved = resolveNodeTarget(rule.target, nodes, currentNode, sourceNodes);
+  if (!validResolution(resolved)) return [];
+  const outboundTag = resolved.outboundTag;
+  const base = { type: 'field' };
+  if (inboundTag) base.inboundTag = [inboundTag];
+  if (rule.network && rule.network !== 'tcp,udp') base.network = rule.network;
+  if (rule.port) base.port = rule.port;
+
+  const out = [];
+  if (rule.match_type === 'preset' && rule.preset_id) {
+    const preset = (catalog || createPresetCatalog(presets, customPresets)).resolve(rule.preset_id);
+    if (preset.status !== 'exact') return [];
+    if (preset.domains.length) out.push({ ...base, domain: [...preset.domains], outboundTag });
+    if (preset.ips.length) out.push({ ...base, ip: [...preset.ips], outboundTag });
+  } else if (rule.match_type === 'protocol' && rule.protocol?.length) {
+    out.push({ ...base, protocol: [...rule.protocol], outboundTag });
+  } else if (rule.match_type === 'custom') {
+    // CRITICAL: Separate domain and IP into 2 physical rules because fields within one Xray rule are logical AND!
+    if (rule.custom_domains?.length) out.push({ ...base, domain: [...rule.custom_domains], outboundTag });
+    if (rule.custom_ips?.length) out.push({ ...base, ip: [...rule.custom_ips], outboundTag });
+  } else if (rule.match_type === 'any') {
+    out.push({ ...base, network: rule.network || 'tcp,udp', outboundTag });
+  }
   return out;
 }
 
-export function isValidIpv4OrCidr(str) {
-  const s = String(str || '').trim();
-  const [ip, mask] = s.split('/');
-  if (s.split('/').length > 2) return false;
-  const parts = ip.split('.');
-  if (parts.length !== 4) return false;
-  for (const p of parts) {
-    if (!/^(0|[1-9][0-9]{0,2})$/.test(p) || Number(p) > 255) return false;
-  }
-  if (mask !== undefined) {
-    if (!/^[0-9]+$/.test(mask)) return false;
-    const m = Number(mask);
-    if (m < 1 || m > 32) return false;
-  }
-  return true;
+export function buildXrayRulePreview(rule, scope = '', currentNode = null, presets = [], nodes) {
+  const inboundTag = typeof scope === 'object' ? scope?.inboundTag || '' : scope || '';
+  const list = buildXrayPhysicalRules(rule, { inboundTag, presets, nodes, currentNode });
+  return list.length === 1 ? list[0] : list;
 }
 
-export function isValidMac(str) {
-  return /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(String(str || '').trim());
+// ==================== Comprehensive Rule Diagnostics Engine ====================
+
+export function runRuleDiagnostics(profiles, ctx = {}) {
+  const { mainMode = 7, proxyIpv6 = false, nodes, currentNode = null, presets = [], limits = DEFAULT_LIMITS,
+    capabilities = null, customPresets = [], sourceNodes = [] } = ctx;
+  const issues = [];
+  const lim = { ...DEFAULT_LIMITS, ...(limits || {}) };
+  const push = (issue) => issues.push({ id: `diag_${issues.length + 1}`, ...issue });
+
+  if (profiles?.__futureSchema || Number(profiles?.version || 1) > SCHEMA_VERSION) {
+    push({
+      severity: 'error',
+      category: 'schema',
+      title: `不支持的未来配置版本 (v${profiles?.version})`,
+      detail: '当前页面支持 Schema v1 和 v2，已自动切换为只读保护以防覆盖较新配置。',
+    });
+    return { issues, errors: issues, warnings: [], infos: [], quota: {} };
+  }
+
+  const structure = validateProfileStructure(profiles);
+  if (!structure.ok) {
+    for (const error of structure.issues) {
+      const remaining = /^(default_gate|remaining_xray)\./.test(error.path);
+      push({
+        ...error, severity: 'error', category: 'schema', title: '分流档案结构无效',
+        cardId: error.device_id || (remaining ? (mainMode === 7 ? 'remaining_xray' : 'default_kernel') : ''),
+        ruleId: error.rule_id || '', detail: error.path + ' ' + error.message,
+      });
+    }
+    return { issues, errors: issues, warnings: [], infos: [], quota: {}, conflicts: new Map() };
+  }
+  profiles = unifiedProfile(profiles);
+  const conflicts = analyzeCardConflicts(profiles, { proxyIpv6: proxyIpv6 && capabilities?.xtMacV6 !== false, mainMode });
+  const active = profiles.devices.filter(c => isDeviceActive(c, mainMode));
+  const kCards = active.filter(c => c.mode !== 7);
+  const xCards = active.filter(c => c.mode === 7);
+
+  // Quota check: cards
+  if (profiles.devices.length > lim.maxDevices) {
+    push({ severity: 'error', category: 'quota', title: '设备总数超限',
+      detail: `共 ${profiles.devices.length} 台设备，当前设备上限为 ${lim.maxDevices} 台。` });
+  }
+  if (kCards.length > lim.maxKernelCards) {
+    push({
+      severity: 'error',
+      category: 'quota',
+      title: `已启用的普通模式设备超限（${kCards.length} / ${lim.maxKernelCards}）`,
+      detail: '请合并网段或暂停部分设备。',
+    });
+  }
+  if (mainMode === 7 && xCards.length > lim.maxXrayCards) {
+    push({
+      severity: 'error',
+      category: 'quota',
+      title: `Xray 专属入站数量超限（${xCards.length} / ${lim.maxXrayCards}）`,
+      detail: `每台启用 Xray 分流的设备需要独立入站，当前上限为 ${lim.maxXrayCards} 个。`,
+    });
+  }
+
+  // Validate the device and its active gate once, independent of its mode.
+  for (const card of active) {
+    const name = card.name || card.ip || card.mac || '未命名设备';
+    const scope = { cardType: 'device', cardId: card.id };
+    const invalid = (title, detail) => push({
+      ...scope, severity: 'error', category: 'validation', title: '【' + name + '】' + title, detail,
+    });
+    const hit = conflicts.get(card.id);
+    if (hit) {
+      push({ ...scope, severity: hit.level.endsWith('_shadow') ? 'warn' : 'info', category: 'conflict',
+        title: '【' + name + '】' + hit.badge.replace(/^⚠\s*|^ℹ\s*/, ''), detail: hit.summary });
+    }
+    if (card.match_mode === 'ip' && !isValidIpv4OrCidr(card.ip)) invalid('IP/CIDR 无效', '请输入合法 IPv4 地址或 CIDR。');
+    if (card.match_mode === 'ip_mac' && !isValidIpv4(card.ip)) invalid('IP+MAC 仅支持单 IPv4', '请输入单个 IPv4 地址。');
+    if (card.match_mode !== 'ip') {
+      const mv = validateMac(card.mac);
+      if (!mv.ok) invalid('MAC 地址无效', mv.reason);
+    }
+    if (card.mode !== 0 && card.gate.ports === 'custom') {
+      const pv = validatePortExpr(card.gate.custom_ports, { required: true, maxSlots: 15 });
+      if (!pv.ok) invalid('自定义端口非法', pv.reason);
+    }
+    if (proxyIpv6 && getDeviceIpStackStatus(card, { proxyIpv6 }).code === 'v4_only') {
+      push({ ...scope, severity: 'info', category: 'ipv6', title: '【' + name + '】仅匹配 IPv4',
+        detail: '该设备的 IPv6 流量继续匹配下一张生效设备卡或默认策略。' });
+    }
+  }
+
+  // A direct default bypasses this gate. Explicit followers still use
+  // the remaining Xray rule tree through their own kernel gates.
+  const defaultGateActive = resolveDefaultKernelMode(profiles, mainMode) !== 0;
+  if (defaultGateActive && profiles.default_gate.ports === 'custom') {
+    const pv = validatePortExpr(profiles.default_gate.custom_ports, { required: true, maxSlots: 15 });
+    if (!pv.ok) {
+      push({
+        severity: 'error',
+        category: 'validation',
+        cardType: mainMode === 7 ? 'xray' : 'kernel',
+        cardId: mainMode === 7 ? 'remaining_xray' : 'default_kernel',
+        title: '【剩余主机】自定义端口非法',
+        detail: pv.reason,
+      });
+    }
+  }
+
+  // 2. Validate Xray cards & remaining_xray (only active in Mode 7)
+  let activeRuleCount = 0;
+  let physicalRuleCount = 0;
+  const activeProxyTargets = new Set();
+  const activeSidecars = new Map();
+  function countTarget(node) {
+    if (!node?.id) return;
+    const id = String(node.id);
+    if (activeProxyTargets.has(id)) return;
+    activeProxyTargets.add(id);
+    const type = Number(node.type);
+    if ([1, 7, 9].includes(type)) activeSidecars.set(id, type);
+    if (type === 10 && node.chain_relay_id) {
+      const relay = resolveNodeTarget({ kind: 'node', node_id: node.chain_relay_id, identity: node.chain_relay_identity }, nodes);
+      if (validResolution(relay)) countTarget(relay.node);
+    }
+  }
+  const onDemandCards = [];
+
+  let catalog, live, source;
+  try {
+    ({ catalog, nodes: live, sourceNodes: source } =
+      indexReferenceContext({ nodes, currentNode, sourceNodes, presets, customPresets }));
+  } catch (err) {
+    push({ severity: 'error', category: 'schema', title: '引用目录无效', detail: err.message });
+    return { issues, errors: issues, warnings: [], infos: [], quota: {}, conflicts };
+  }
+
+  // Include inactive records in diagnostics, but never load a sidecar or
+  // consume a quota slot for them. The same traversal drives reverse lookups.
+  visitReferences(profiles, mainMode, (target, scope, presetId) => {
+    const { cardType, cardId, cardName, ruleId, ruleName, active } = scope;
+    const issue = (category, reason) => push({
+      severity: active ? 'error' : 'warn', category, cardType, cardId, ruleId,
+      title: `【${cardName}】${ruleName || ruleId} · ${active ? '引用无效' : '保留的引用待修复'}`,
+      detail: active ? reason : '当前未使用，重新启用前请修复。' + reason,
+    });
+    if (presetId) {
+      const { status } = catalog.resolve(presetId);
+      if (status !== 'exact') issue('preset', presetMessage(presetId, status));
+    }
+    const resolved = resolveNodeTarget(target, live, currentNode, source);
+    if (!validResolution(resolved)) {
+      if (active || resolved.kind !== 'main') issue('node', resolved.reason);
+    } else if (active && resolved.node) {
+      countTarget(resolved.node);
+    }
+  });
+
+  if (mainMode === 7) {
+    const main = resolveNodeTarget({ kind: 'main' }, live, currentNode);
+    if (validResolution(main)) countTarget(main.node);
+    else push({ severity: 'error', category: 'node', title: '系统主节点不可用', detail: main.reason });
+
+    for (const tree of referenceTrees(profiles, mainMode)) {
+      if (!tree.active) continue;
+      const { cardType } = tree;
+      const blk = {
+        name: tree.cardName, id: tree.cardId, isRemaining: cardType === 'xray', gate: tree.gate,
+        rules: tree.card.rules, defaultTarget: tree.card.default_target,
+      };
+      const ingress = normalizeIngressMode(blk.gate.ingress_mode);
+      const gateActive = !blk.isRemaining || defaultGateActive;
+      if (ingress === 'on_demand' && gateActive) onDemandCards.push(blk);
+
+      // Global ingress risk check (must verify genuine CN direct protection!)
+      const defKind = normalizeTarget(blk.defaultTarget).kind;
+      if (gateActive && ingress === 'all' && defKind !== 'direct' &&
+          !hasCnDirectProtection(blk.rules, presets, customPresets) &&
+          !globalAcknowledged(profiles, tree.card, blk.gate, ctx)) {
+        push({
+          severity: 'error',
+          category: 'global_risk',
+          cardType,
+          cardId: blk.id,
+          title: `【${blk.name}】全局引流缺少国内直连保护`,
+          detail: '国内流量可能走代理或被拦截。请补充完整的国内直连规则，或在设备卡确认采用纯全局后再应用。',
+        });
+      }
+
+      let seenCatchAllRule = null;
+      for (const r of blk.rules) {
+        if (r.enabled === false) continue;
+        activeRuleCount++;
+        const phys = buildXrayPhysicalRules(r, {
+          inboundTag: blk.isRemaining ? 'tproxy-in' : `in_${blk.id}`,
+          catalog, nodes: live, currentNode, sourceNodes: source,
+        });
+        physicalRuleCount += phys.length;
+
+        // Unreachable rule check (shadowed by an earlier broad `any` rule)
+        if (seenCatchAllRule) {
+          push({
+            severity: 'warn',
+            category: 'unreachable',
+            cardType,
+            cardId: blk.id,
+            ruleId: r.id,
+            title: `【${blk.name}】规则「${r.name || '未命名'}」无法命中`,
+            detail: `上方全匹配规则「${seenCatchAllRule.name || '任意目标'}」会提前拦截所有流量，请调整规则顺序。`,
+          });
+        }
+        if (r.match_type === 'any' && (!r.network || r.network === 'tcp,udp') && !r.port) {
+          seenCatchAllRule = r;
+        }
+
+        // Gate vs Rule contradictions: UDP off / QUIC blocked / On-demand unprojectable
+        if (!gateActive) continue;
+        if (blk.gate?.udp === false && (r.network === 'udp' || (r.match_type === 'protocol' && r.protocol?.includes('bittorrent')))) {
+          push({
+            severity: 'warn',
+            category: 'gate_conflict',
+            cardType,
+            cardId: blk.id,
+            ruleId: r.id,
+            title: `【${blk.name}】规则「${r.name}」所需 UDP 未进入 Xray`,
+            detail: '入口闸门已关闭 UDP 代理，该规则匹配的 UDP 流量将在内核直接放行。',
+          });
+        }
+        if (blk.gate?.quic_block && r.match_type === 'protocol' && r.protocol?.includes('quic')) {
+          push({
+            severity: 'warn',
+            category: 'gate_conflict',
+            cardType,
+            cardId: blk.id,
+            ruleId: r.id,
+            title: `【${blk.name}】QUIC 规则将被内核提前拦截`,
+            detail: '入口闸门已开启「拦截 UDP 443」，海外 QUIC 流量在进入 Xray 前已被内核 REJECT。',
+          });
+        }
+        if (ingress === 'on_demand' && isOnDemandProtocolUnsupported(r)) {
+          push({
+            severity: 'warn',
+            category: 'ondemand_limit',
+            cardType,
+            cardId: blk.id,
+            ruleId: r.id,
+            title: `【${blk.name}】按需模式下「${r.name}」无法独立触发引流`,
+            detail: '纯协议、任意目标或正则规则无法投射到内核候选集合，仅对因其他规则或共享候选集已进入 Xray 的连接生效。',
+          });
+        }
+      }
+    }
+
+    // Multi-on_demand shared candidate pool honest disclosure
+    if (onDemandCards.length >= 2) {
+      const anyQuic = onDemandCards.some((b) => b.gate?.quic_block);
+      push({
+        severity: 'info',
+        category: 'ondemand_shared',
+        title: `${onDemandCards.length} 张按需卡片共用全局候选集 (shunt_od)`,
+        detail: anyQuic
+          ? '多台按需设备共享候选 IP 集合；若共享 CDN IP 被另一设备写入集合，开启「拦截 UDP 443」的按需设备访问该 IP 时可能提前触发内核 REJECT。追求彻底隔离建议切为「大陆白名单」。'
+          : '多台按需设备共享候选 IP 集合，未命中本卡规则的共享 CDN IP 会经 Xray 尾部隐式直连转发（略有额外 CPU 开销）。',
+      });
+    }
+
+    // Quota checks: rules, targets, sidecars
+    if (activeRuleCount > lim.maxRules) {
+      push({
+        severity: 'error',
+        category: 'quota',
+        title: `启用规则总数超限（${activeRuleCount} / ${lim.maxRules}）`,
+        detail: `当前全屋共启用 ${activeRuleCount} 条规则（编译为 ${physicalRuleCount} 条物理 Xray 规则），请暂停或合并部分规则。`,
+      });
+    }
+    if (activeProxyTargets.size > lim.maxTargets) {
+      push({
+        severity: 'error',
+        category: 'quota',
+        title: `并发引用出站节点超限（${activeProxyTargets.size} / ${lim.maxTargets}）`,
+        detail: `已引用 ${activeProxyTargets.size} 个不同代理节点，超出上限 ${lim.maxTargets}。`,
+      });
+    }
+    if (activeSidecars.size > lim.maxSidecars) {
+      push({
+        severity: 'error',
+        category: 'quota',
+        title: `外挂旁路协议节点超限（${activeSidecars.size} / ${lim.maxSidecars}）`,
+        detail: `同时引用了 ${activeSidecars.size} 个旁路节点（AnyTLS/TUIC/SSR），超出上限 ${lim.maxSidecars}。`,
+      });
+    }
+    const arch = capabilities?.arch || '';
+    const is64 = /aarch64|arm64|hnd_v8|ipq64|mtk|x86_64/i.test(arch);
+    const is32 = /armv[57]|^arm$|^hnd$|ipq32|qca/i.test(arch);
+    for (const [type, name, max] of [
+      [7, 'TUIC', lim.maxTuic ?? (is64 ? 2 : is32 ? 1 : Infinity)],
+      [1, 'SSR', lim.maxSsr ?? (is64 ? 3 : is32 ? 2 : Infinity)],
+      [9, 'AnyTLS', lim.maxAnytls ?? Infinity],
+    ]) {
+      const used = [...activeSidecars.values()].filter(t => t === type).length;
+      const supported = capabilities?.supportedSidecars?.some(s => s.toLowerCase() === name.toLowerCase());
+      if (used > max || (used && supported === false)) {
+        push({ severity: 'error', category: 'quota', title: name + ' 旁路超出设备能力',
+          detail: '需要 ' + used + ' 个节点，上限为 ' + (supported === false ? 0 : max) + '。' });
+      }
+    }
+    if (physicalRuleCount > lim.maxPhysicalRules) {
+      push({ severity: 'error', category: 'quota', title: '展开后的物理规则超限',
+        detail: '需要 ' + physicalRuleCount + ' 条，上限为 ' + lim.maxPhysicalRules + ' 条。' });
+    }
+    if (capabilities && capabilities.dnsPlan === 'chinadns-ng' && onDemandCards.length > 0 && capabilities.dnsGroupsUsed + 1 > capabilities.dnsGroupsMax) {
+      push({
+        severity: 'error',
+        category: 'dns_quota',
+        title: `ChinaDNS-NG 自定义组配额不足（${capabilities.dnsGroupsUsed + 1} / ${capabilities.dnsGroupsMax}）`,
+        detail: '启用按需引流需要 1 个自定义 DNS 组（group ondemand），请精简机场专属 DNS 组或改用大陆白名单引流。',
+      });
+    }
+  }
+
+  return {
+    issues,
+    errors: issues.filter((i) => i.severity === 'error'),
+    warnings: issues.filter((i) => i.severity === 'warn'),
+    infos: issues.filter((i) => i.severity === 'info'),
+    conflicts,
+    quota: {
+      devices: profiles.devices.length,
+      kernelCards: kCards.length,
+      xrayCards: xCards.length,
+      activeRules: activeRuleCount,
+      physicalRules: physicalRuleCount,
+      targets: activeProxyTargets.size,
+      sidecars: activeSidecars.size,
+      sidecarProcesses: new Set([...activeSidecars].map(([id, type]) => type === 9 ? 'anytls' : id)).size,
+      limits: lim,
+    },
+  };
 }
 
-export function isValidPortExpr(str) {
-  const s = String(str || '').trim();
-  if (!s) return true;
-  const segs = s.split(',');
-  for (const seg of segs) {
-    const t = seg.trim();
-    if (/^[0-9]+$/.test(t)) {
-      const p = Number(t);
-      if (p < 1 || p > 65535) return false;
-    } else if (/^[0-9]+-[0-9]+$/.test(t)) {
-      const [a, b] = t.split('-').map(Number);
-      if (a < 1 || b > 65535 || a > b) return false;
+// ==================== Tier 0-4 Artifact-Diff Pre-Apply Planner ====================
+
+function targetLabelShort(target, { nodes, currentNode, sourceNodes }) {
+  const r = resolveNodeTarget(target, nodes, currentNode, sourceNodes);
+  if (r.kind === 'main') return `主节点 (${r.label})`;
+  return r.label;
+}
+
+// Match B06 trial allocation: retain old owners (including sleeping cards),
+// reserve busy ports and place new or displaced listeners in bytewise ID order.
+// Never write a trial choice back to the profile.
+function listenerSlots(profiles, cards, slots, occupied) {
+  const requested = new Map(Object.entries(slots || {}));
+  const local = new Set(requested.values());
+  for (const card of profiles.devices) {
+    if (card.port_slot != null && !requested.has(card.id) && !local.has(card.port_slot)) requested.set(card.id, card.port_slot);
+  }
+  const busy = new Set(occupied || []);
+  const reserved = new Set([...requested.values(), ...busy]);
+  const assigned = new Map();
+  let next = 3341;
+  for (const id of cards.map(c => c.id).sort()) {
+    let port = requested.get(id);
+    if (!port || busy.has(port)) {
+      while (next <= 3399 && reserved.has(next)) next++;
+      port = next <= 3399 ? next++ : null;
+    }
+    assigned.set(id, port);
+  }
+  return assigned;
+}
+
+// Preview only. Compare separate running and candidate snapshots, ignoring
+// telemetry and UI metadata. The router owns the final compiled plan.
+function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, currentNode, catalog, rulesetRev, sourceNodes, slots, occupiedPorts }) {
+  const shunt = mainMode === 7;
+  const active = profiles.devices.filter(c => isDeviceActive(c, mainMode));
+  const cards = active.filter(c => c.mode === 7);
+  const remainingMode = resolveDefaultKernelMode(profiles, mainMode);
+  const v6 = Boolean(proxyIpv6 && capabilities?.ipv6Ready !== false && !capabilities?.ipv6Deferred &&
+    capabilities?.ipsetV6 !== false && capabilities?.ip6tables !== false &&
+    capabilities?.policyRoutingV6 !== false && capabilities?.tproxyV6 !== false);
+  const dual = c => v6 && c.ipv6_mode === 'mac' && capabilities?.xtMacV6 !== false;
+  const pins = active.filter(c => c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'pin_main');
+  const shared = active.filter(followsRemaining);
+  const shared6 = v6 && (!!remainingMode || shared.some(dual));
+  const hasShared = shunt && Boolean(remainingMode || shared.length);
+  // B06 ordinary cores open UDP only when an effective forwarding gate
+  // needs it. Shunt listeners already serve both protocols independently.
+  const forwarded = active.filter(c => c.mode !== 0);
+  const ordinaryListener = shunt ? null : [
+    Boolean(remainingMode || forwarded.length),
+    Boolean((remainingMode && profiles.default_gate.udp) || forwarded.some(c => c.gate.udp)),
+    v6 && Boolean(remainingMode || forwarded.some(dual)),
+  ];
+  const assigned = listenerSlots(profiles, cards, slots, occupiedPorts);
+  const inbound = [mainMode, ordinaryListener, shunt && pins.length > 0, shunt && pins.some(dual),
+    hasShared, hasShared && shared6,
+    cards.map(c => [c.id, assigned.get(c.id), dual(c)]).sort(([a], [b]) => a.localeCompare(b))];
+  const endpoints = new Map();
+  const ordinary = new Set();
+  const regular = new Set();
+  const dynamic = new Set();
+  const fixed = new Set();
+  const route = [];
+  let needsDat = false;
+  const gate = g => [getGatePortsExpr(g), g.udp, g.quic_block, Boolean(g.legacy_udp_port_coupling)];
+  const match = c => [c.id, c.match_mode, c.match_mode === 'mac' ? '' : c.ip,
+    c.match_mode === 'ip' ? '' : c.mac, dual(c)];
+  const firewall = [
+    v6, v6 && capabilities?.xtMacV6 !== false, capabilities?.xtMacV4 === false,
+    active.map(c => [
+      match(c), c.mode, assigned.get(c.id), c.mode !== 0 && gate(c.gate),
+      c.mode === 7 ? c.gate.ingress_mode : shunt && c.mode !== 0 && c.outbound_policy,
+    ]),
+    remainingMode, remainingMode && gate(profiles.default_gate), shunt && remainingMode && profiles.default_gate.ingress_mode,
+  ];
+  const register = target => {
+    const resolved = resolveNodeTarget(target, nodes, currentNode, sourceNodes);
+    if (!validResolution(resolved)) return '';
+    const { node, outboundTag } = resolved;
+    // Main is registered first. A fixed alias of the same endpoint must
+    // not erase the detailed revision when the directory is compact.
+    if (node && !endpoints.has(String(node.id))) {
+      const links = Number(node.type) === 10 ? ['relay', 'landing'].map(part => {
+        const dependency = resolveNodeTarget({ kind: 'node', node_id: node['chain_' + part + '_id'],
+          identity: node['chain_' + part + '_identity'] }, nodes, currentNode, sourceNodes);
+        return [dependency.status, nodeEvidence(dependency.node)];
+      }) : [];
+      endpoints.set(String(node.id), { type: Number(node.type), stamp: stable([nodeEvidence(node), links]) });
+    }
+    return outboundTag;
+  };
+  // Even outside shunt mode a same-ID change can replace the active core.
+  const mainTag = register({ kind: 'main' });
+  const pool6 = shunt && ((remainingMode && profiles.default_gate.ingress_mode === 'on_demand' && v6) ||
+    cards.some(c => c.gate.ingress_mode === 'on_demand' && dual(c)));
+  if (shunt) {
+    route.push(profiles.blacklist_policy, mainTag);
+    const compile = (id, rules, def, ingress, hasGate, tree6) => {
+      const ondemand = ingress === 'on_demand';
+      const physical = [];
+      for (const r of rules) {
+        if (!r.enabled) continue;
+        register(r.target);
+        const entries = buildXrayPhysicalRules(r, { inboundTag: id, nodes, currentNode, catalog, sourceNodes });
+        physical.push([r.id, entries]);
+        if (entries.some(e => e.domain?.some(d => d.startsWith('geosite:')) || e.ip?.some(ip => ip.startsWith('geoip:')))) needsDat = true;
+        if (r.target.kind === 'direct') continue;
+        for (const entry of entries) {
+          for (const d of entry.domain || []) {
+            if (!isProjectableDomain(d)) continue;
+            const token = d.startsWith('geosite:') ? d : d.toLowerCase();
+            if (r.target.kind !== 'block') {
+              ordinary.add(token);
+              if (!ondemand || !hasGate) regular.add(token);
+              if (tree6) ordinary.add('v6:' + token);
+            }
+            if (ondemand && hasGate) dynamic.add(token);
+          }
+          if (ondemand && hasGate) for (const ip of entry.ip || []) {
+            if (!ip.includes(':') || ip.startsWith('geoip:') || pool6) fixed.add(ip);
+          }
+        }
+      }
+      route.push([id, physical, ondemand ? 'direct' : register(def)]);
+    };
+    // Each inbound is isolated. Reordering devices affects firewall priority
+    // but cannot reorder the rules within an inbound.
+    for (const c of [...cards].sort((a, b) => a.id.localeCompare(b.id))) {
+      compile('in_' + c.id, c.rules, c.default_target, c.gate.ingress_mode, true, dual(c));
+    }
+    if (hasShared) {
+      compile('tproxy-in', profiles.remaining_xray.rules, profiles.remaining_xray.default_target,
+        profiles.default_gate.ingress_mode, remainingMode !== 0, shared6);
+    }
+  }
+  const dat = values => Array.from(values).some(v => /^(geosite|geoip|ext):/.test(v)) ? rulesetRev : null;
+  const resolver = capabilities?.dnsPlan === 'smartdns' ? 'SmartDNS' : 'ChinaDNS-NG';
+  const dynamicSets = [[...dynamic].sort(), dat(dynamic), dynamic.size > 0 && Boolean(pool6)];
+  const dns = [resolver, v6, [...ordinary].sort(), dat(ordinary), [...regular].sort(), dynamicSets];
+  const staticSets = [[...fixed].sort(), dat(fixed), fixed.size > 0 && Boolean(pool6)];
+  return {
+    inbound: JSON.stringify(inbound), firewall: JSON.stringify(firewall),
+    dns: JSON.stringify(dns), resolver, assigned, dynamicSets: JSON.stringify(dynamicSets),
+    staticSets: JSON.stringify(staticSets), endpoints,
+    routing: JSON.stringify([route, needsDat ? rulesetRev : null]), mainTag,
+  };
+}
+
+function profileData(profiles) {
+  const { updated_at, rev, ...content } = profiles;
+  return stable(content);
+}
+
+
+export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
+  const { mainMode = 7, proxyIpv6 = false, nodes, currentNode = null, presets = [], limits = DEFAULT_LIMITS, capabilities = null } = ctx;
+  const diag = runRuleDiagnostics(draftProfiles, ctx);
+  const baseline = validateProfileStructure(runningProfiles);
+  const errors = [...diag.errors];
+  if (!baseline.ok) errors.push({ severity: 'error', category: 'schema', title: '运行快照无效', detail: baseline.errors.join('；') });
+  let running, draft;
+  if (!errors.some(e => e.category === 'schema')) {
+    // Only absent snapshots inherit the host context. Never substitute the
+    // draft when the bridge actually supplied a malformed running catalog.
+    const previous = (key, fallback) => ctx[key] === undefined ? fallback : ctx[key];
+    draft = indexReferenceContext(ctx);
+    try {
+      running = indexReferenceContext({
+        nodes: previous('runningNodes', nodes), currentNode: previous('runningCurrentNode', currentNode),
+        presets: previous('runningPresets', presets), customPresets: previous('runningCustomPresets', ctx.customPresets),
+        sourceNodes: previous('runningSourceNodes', ctx.sourceNodes),
+      });
+    } catch (err) {
+      errors.push({ severity: 'error', category: 'schema', title: '运行版引用目录无效', detail: err.message });
+    }
+  }
+  if (!running) {
+    return { ...diag, errors, ok: false, planId: uid('plan'), tier: 0, tierLabel: '无法生成应用计划',
+      needsRestart: false, mayInterruptConnections: false, affectedDevices: [], changedRuleCount: 0, hasAnyDiff: false };
+  }
+  const base = unifiedProfile(runningProfiles);
+  const next = unifiedProfile(draftProfiles);
+
+  const affectedDevices = [];
+  let changedRuleCount = 0;
+
+  const runningMode = ctx.runningMainMode ?? mainMode;
+  const modeSummary = (card, mode) =>
+    card.mode === 7 && mode !== 7 ? 'Xray 分流（当前主模式下暂停）' : MODE_LABELS[card.mode];
+
+  const activeTrees = (p, mode) => new Set(referenceTrees(p, mode).filter(t => t.active).map(t => t.cardId));
+  const oldTrees = activeTrees(base, runningMode), newTrees = activeTrees(next, mainMode);
+  const changedPresets = new Map();
+  const presetChanged = id => {
+    if (!changedPresets.has(id)) {
+      const before = running.catalog.resolve(id), after = draft.catalog.resolve(id);
+      const dat = after.domains.some(d => d.startsWith('geosite:')) || after.ips.some(ip => ip.startsWith('geoip:'));
+      changedPresets.set(id, stable(before) !== stable(after) ||
+        (dat && ctx.runningRulesetRev !== undefined && ctx.runningRulesetRev !== ctx.rulesetRev));
+    }
+    return changedPresets.get(id);
+  };
+  const diffRuleList = (cardId, oldRules = [], newRules = [], ruleIds) => {
+    const ch = [];
+    const oldMap = new Map(oldRules.map((r) => [r.id, r]));
+    const newMap = new Map(newRules.map((r) => [r.id, r]));
+    for (const r of newRules) {
+      const pr = oldMap.get(r.id);
+      const edited = !pr || stable(pr) !== stable(r);
+      const expanded = pr?.enabled && r.enabled && oldTrees.has(cardId) && newTrees.has(cardId) &&
+        pr.match_type === 'preset' && r.match_type === 'preset' && pr.preset_id === r.preset_id && presetChanged(r.preset_id);
+      if (edited || expanded) ruleIds.push(r.id);
+      if (expanded) {
+        if (!edited) changedRuleCount++;
+        ch.push(`规则「${r.name || r.id}」引用的规则集「${r.preset_id}」内容已变化`);
+      }
+      if (!pr) {
+        changedRuleCount++;
+        ch.push(`新增规则「${r.name}」→ ${targetLabelShort(r.target, draft)}`);
+      } else if (edited) {
+        changedRuleCount++;
+        if (pr.enabled !== r.enabled) {
+          ch.push(`${r.enabled === false ? '暂停' : '恢复'}规则「${r.name}」`);
+        } else if (targetToKey(pr.target) !== targetToKey(r.target)) {
+          ch.push(`「${r.name}」由 ${targetLabelShort(pr.target, running)} 切换为 ${targetLabelShort(r.target, draft)}`);
+        } else if (r.name !== pr.name) {
+          ch.push(`更新规则名称「${pr.name}」→「${r.name}」`);
+        } else {
+          ch.push(`修改规则「${r.name}」匹配条件`);
+        }
+      } else if (r.enabled && ['node', 'main'].includes(r.target.kind)) {
+        const before = targetLabelShort(pr.target, running);
+        const after = targetLabelShort(r.target, draft);
+        if (before !== after) ch.push(`规则「${r.name}」有效出口由 ${before} 切换为 ${after}`);
+      }
+    }
+    for (const pr of oldRules) {
+      if (!newMap.has(pr.id)) {
+        ruleIds.push(pr.id);
+        changedRuleCount++;
+        ch.push(`删除规则「${pr.name}」`);
+      }
+    }
+    if (!ch.length) {
+      const oldOrder = oldRules.map((r) => r.id).join(',');
+      const newOrder = newRules.map((r) => r.id).join(',');
+      if (oldOrder !== newOrder) {
+        changedRuleCount++;
+        ch.push('调整规则匹配优先级顺序');
+      }
+    }
+    return ch;
+  };
+
+  // Device priority is global. Ignore index shifts caused solely by inserting
+  // or removing unrelated devices, but show the original and new positions.
+  const oldDevices = new Map(base.devices.map((d, i) => [d.id, { card: d, index: i }]));
+  const newIds = new Set(next.devices.map(d => d.id));
+  const oldOrder = base.devices.filter(d => newIds.has(d.id)).map(d => d.id);
+  const newOrder = next.devices.filter(d => oldDevices.has(d.id)).map(d => d.id);
+  for (const [index, card] of next.devices.entries()) {
+    const old = oldDevices.get(card.id);
+    const prev = old?.card;
+    const changes = [], ruleIds = [];
+    const name = card.name || card.ip || card.mac || '未命名设备';
+    if (!prev) {
+      changedRuleCount += card.rules.length;
+      changes.push('新增设备（' + modeSummary(card, mainMode) + '），顺位第 ' + (index + 1) + ' 位');
     } else {
+      if (oldOrder.indexOf(card.id) !== newOrder.indexOf(card.id)) {
+        changes.push('设备顺位由第 ' + (old.index + 1) + ' 位改为第 ' + (index + 1) + ' 位');
+      }
+      if (prev.enabled !== card.enabled) changes.push(card.enabled ? '启用设备卡' : '暂停设备卡');
+      if (modeSummary(prev, runningMode) !== modeSummary(card, mainMode)) {
+        changes.push('模式由「' + modeSummary(prev, runningMode) + '」改为「' + modeSummary(card, mainMode) + '」');
+      }
+      const active = isDeviceActive(card, mainMode);
+      if (prev.port_slot !== card.port_slot) changes.push('更换监听端口槽位');
+      if (JSON.stringify(prev.gate) !== JSON.stringify(card.gate)) {
+        if (card.mode === 7 && prev.gate.ingress_mode !== card.gate.ingress_mode) {
+          changes.push('引流模式改为' + getIngressModeInfo(card.gate.ingress_mode).shortLabel);
+        } else {
+          changes.push(active && card.mode !== 0 ? '更新端口 / UDP / QUIC 门闸' : '保留未启用的门闸设置');
+        }
+      }
+      if (prev.outbound_policy !== card.outbound_policy) {
+        changes.push('普通模式出口改为' + (card.outbound_policy === 'pin_main' ? '固定主节点' : '跟随剩余主机'));
+      }
+      if (targetToKey(prev.default_target) !== targetToKey(card.default_target)) {
+        changes.push('兜底出站改为 ' + targetLabelShort(card.default_target, draft));
+      }
+      changes.push(...diffRuleList(card.id, prev.rules, card.rules, ruleIds));
+      if (JSON.stringify(prev.outbound_order) !== JSON.stringify(card.outbound_order)) changes.push('调整出口展示顺序');
+      if (['match_mode', 'ip', 'mac', 'ipv6_mode'].some(k => prev[k] !== card[k])) changes.push('更新设备匹配条件');
+      if (!changes.length && JSON.stringify(prev) !== JSON.stringify(card)) changes.push('更新设备显示或确认设置');
+    }
+    if (changes.length) affectedDevices.push({ id: card.id, cardType: 'device', name, changes, ruleIds });
+  }
+  for (const card of base.devices) {
+    if (newIds.has(card.id)) continue;
+    changedRuleCount += card.rules.length;
+    affectedDevices.push({ id: card.id, cardType: 'device', name: card.name || card.ip || card.mac, changes: ['删除设备卡'] });
+  }
+
+  // Diff Remaining / Default host
+  const remChanges = [], remRuleIds = [];
+  const activeDefault = resolveDefaultKernelMode(next, mainMode);
+  if (normalizeDefaultAclMode(base.default_acl_mode) !== normalizeDefaultAclMode(next.default_acl_mode) ||
+      resolveDefaultKernelMode(base, runningMode) !== activeDefault) {
+    remChanges.push(activeDefault === 0 ? '未匹配设备不通过代理' : `未匹配设备跟随主模式（${MODE_LABELS[activeDefault]}）`);
+  }
+  if (JSON.stringify(base.default_gate) !== JSON.stringify(next.default_gate)) {
+    const oldM = normalizeIngressMode(base.default_gate?.ingress_mode);
+    const newM = normalizeIngressMode(next.default_gate?.ingress_mode);
+    if (mainMode === 7 && oldM !== newM) {
+      remChanges.push(`引流模式改为「${getIngressModeInfo(newM).shortLabel}」`);
+    } else {
+      remChanges.push(activeDefault === 0 ? '保留未启用的默认门闸设置' : '更新默认入口门闸（端口 / UDP / QUIC）');
+    }
+  }
+  if (mainMode === 7) {
+    if (targetToKey(base.remaining_xray?.default_target) !== targetToKey(next.remaining_xray?.default_target)) {
+      remChanges.push(`兜底出站改为 ${targetLabelShort(next.remaining_xray?.default_target, draft)}`);
+    }
+    remChanges.push(...diffRuleList('remaining_xray', base.remaining_xray.rules, next.remaining_xray.rules, remRuleIds));
+    if (!remChanges.length && JSON.stringify(base.remaining_xray?.outbound_order) !== JSON.stringify(next.remaining_xray?.outbound_order)) {
+      remChanges.push('仅调整右侧出口展示顺序（不改匹配语义）');
+    }
+  }
+  if (remChanges.length) {
+    affectedDevices.push({
+      id: mainMode === 7 ? 'remaining_xray' : 'default_kernel',
+      cardType: mainMode === 7 ? 'xray' : 'kernel',
+      name: next.devices.some(c => isDeviceActive(c, mainMode)) ? '剩余主机' : '全部主机',
+      changes: remChanges, ruleIds: remRuleIds,
+    });
+  }
+
+  // Compare the actual running context as well as the editable profile.
+  const old = effectivePlan(base, {
+    ...running, mainMode: runningMode, proxyIpv6: ctx.runningProxyIpv6 ?? proxyIpv6,
+    capabilities: ctx.runningCapabilities ?? capabilities, rulesetRev: ctx.runningRulesetRev ?? ctx.rulesetRev,
+    slots: ctx.runningSlots, occupiedPorts: ctx.runningOccupiedPorts,
+  });
+  const planned = effectivePlan(next, { ...draft, mainMode, proxyIpv6, capabilities, rulesetRev: ctx.rulesetRev,
+    slots: ctx.slots, occupiedPorts: ctx.occupiedPorts });
+  for (const [id, port] of planned.assigned) {
+    const before = old.assigned.get(id);
+    if (port == null) {
+      errors.push({ severity: 'error', category: 'quota', title: '无可用监听槽位', cardId: id,
+        detail: '3341–3399 已全部分配或占用，无法安排设备监听。' });
+    } else if (before && before !== port) {
+      const card = next.devices.find(c => c.id === id);
+      let item = affectedDevices.find(d => d.id === id);
+      if (!item) {
+        item = { id, cardType: 'device', name: card.name || card.ip || card.mac, changes: [] };
+        affectedDevices.push(item);
+      }
+      item.changes.push(`监听端口预计从 ${before} 调整到 ${port}`);
+    }
+  }
+  const inboundChanged = old.inbound !== planned.inbound;
+  const dnsChanged = old.dns !== planned.dns;
+  const fwChanged = old.firewall !== planned.firewall || old.staticSets !== planned.staticSets || old.dynamicSets !== planned.dynamicSets;
+  const routeChanged = old.routing !== planned.routing;
+  const added = [...planned.endpoints].filter(([id]) => !old.endpoints.has(id));
+  const removed = [...old.endpoints].filter(([id]) => !planned.endpoints.has(id));
+  const replaced = old.mainTag !== planned.mainTag || [...planned.endpoints].some(([id, info]) =>
+    old.endpoints.has(id) && info.stamp !== old.endpoints.get(id).stamp);
+  const helpers = (plan, mode) => new Map([...plan.endpoints].filter(([, info]) =>
+    mode === 7 && [1, 7, 9].includes(info.type)));
+  const previousHelpers = helpers(old, runningMode), nextHelpers = helpers(planned, mainMode);
+  const sidecarChanged = previousHelpers.size !== nextHelpers.size ||
+    [...nextHelpers].some(([id, info]) => previousHelpers.get(id)?.stamp !== info.stamp);
+  const chainChanged = [...added, ...removed].some(([, info]) => info.type === 10);
+  const endpointsChanged = Boolean(added.length || removed.length);
+  const hasAnyDiff = profileData(base) !== profileData(next) || inboundChanged || dnsChanged ||
+    fwChanged || routeChanged || replaced || endpointsChanged;
+  if (hasAnyDiff && !affectedDevices.length) {
+    affectedDevices.push({
+      id: mainMode === 7 ? 'remaining_xray' : 'default_kernel',
+      cardType: mainMode === 7 ? 'xray' : 'kernel',
+      name: '全局配置',
+      changes: [inboundChanged ? '主模式或入口变化' : '节点、规则库、策略或展示信息变化'],
+    });
+  }
+
+  const tier = inboundChanged || sidecarChanged || chainChanged || replaced ? 4 :
+    dnsChanged ? 3 : fwChanged || endpointsChanged ? 2 : routeChanged ? 1 : 0;
+  const tierLabel = [
+    hasAnyDiff ? '仅保存档案或展示设置' : '配置无实质变更',
+    '调整 Xray 路由', '调整防火墙、集合或出站', '调整 DNS 与规则投射', '监听或出站变化，预计重启核心',
+  ][tier] + '（预计 Tier ' + tier + '）';
+  const changedServices = [];
+  if (dnsChanged) {
+    if (old.resolver !== planned.resolver) changedServices.push(old.resolver);
+    changedServices.push(planned.resolver);
+  }
+  if (fwChanged) changedServices.push('防火墙与地址集合');
+  if (routeChanged || endpointsChanged || replaced || inboundChanged) changedServices.push('代理核心');
+  if (sidecarChanged) changedServices.push('旁路进程');
+
+  return {
+    ok: errors.length === 0,
+    canSaveDraft: errors.every(e => e.category === 'global_risk'),
+    planId: uid('plan'),
+    tier, tierLabel, changedServices,
+    needsRestart: tier === 4,
+    mayInterruptConnections: tier > 0,
+    affectedDevices,
+    changedRuleCount,
+    errors,
+    warnings: diag.warnings,
+    infos: diag.infos,
+    quota: diag.quota,
+    hasAnyDiff,
+  };
+}
+
+// ==================== Reference Back-Query ====================
+
+// The device tree and its saved fallback can both be dormant. A kernel
+// follower still consumes remaining_xray even when the default gate is direct.
+function referenceTrees(profiles, mainMode) {
+  const remaining = mainMode === 7 &&
+    (resolveDefaultKernelMode(profiles, mainMode) !== 0 || profiles.devices.some(followsRemaining));
+  return [
+    ...profiles.devices.map(card => ({
+      cardId: card.id, cardName: card.name || card.ip || card.mac, cardType: 'device', card,
+      active: isDeviceActive(card, mainMode) && card.mode === 7, gate: card.gate,
+    })),
+    {
+      cardId: 'remaining_xray', cardType: 'xray', card: profiles.remaining_xray,
+      cardName: profiles.devices.some(c => isDeviceActive(c, mainMode)) ? '剩余主机' : '全部主机',
+      active: remaining, gate: profiles.default_gate,
+    },
+  ];
+}
+
+function visitReferences(profiles, mainMode, visit, includeKernel = false) {
+  for (const { card, cardId, cardName, cardType, active, gate } of referenceTrees(profiles, mainMode)) {
+    const scope = { cardId, cardName, cardType };
+    if (includeKernel && cardType === 'device' && isDeviceActive(card, mainMode) && card.mode !== 0 &&
+        card.mode !== 7 && (mainMode !== 7 || !followsRemaining(card))) {
+      visit({ kind: 'main' }, { ...scope, ruleId: '__main__', ruleName: '设备主节点', role: 'default', active: true });
+    }
+    for (const rule of card.rules) {
+      visit(rule.target, {
+        ...scope, ruleId: rule.id, ruleName: rule.name, role: 'rule', active: active && rule.enabled,
+      }, rule.match_type === 'preset' ? rule.preset_id : '');
+    }
+    visit(card.default_target, {
+      ...scope, ruleId: '__default__', ruleName: '卡片兜底', role: 'default',
+      active: active && normalizeIngressMode(gate.ingress_mode) !== 'on_demand',
+    });
+  }
+}
+
+// B03 is a read-only projection. It never rewrites user data, identities,
+// paused rules or ordering keys. Invalid inputs and broken references differ.
+export function resolveProfileReferences(input) {
+  const allowed = ['profiles', 'nodes', 'sourceNodes', 'mainMode', 'mainId', 'presets', 'customPresets', 'rulesetRev'];
+  if (!record(input) || Object.keys(input).some(k => !allowed.includes(k))) throw new TypeError('引用上下文字段无效');
+  const { profiles, nodes, sourceNodes = [], mainMode, mainId, presets, customPresets = [], rulesetRev } = input;
+  if (profiles?.version !== SCHEMA_VERSION) throw new TypeError('请先将设备档案迁移到当前版本');
+  requireProfile(profiles);
+  if (!DEVICE_MODES.some(m => m.value === mainMode)) throw new TypeError('mainMode 无效');
+  if (!isText(mainId) || (mainId !== '' && !positiveId.test(mainId))) throw new TypeError('mainId 无效');
+  if (!isText(rulesetRev) || !nonEmpty(rulesetRev)) throw new TypeError('缺少有效的 rulesetRev');
+  const live = indexNodeCatalog(nodes);
+  const source = indexNodeCatalog(sourceNodes, true);
+  const currentNode = live.byId.get(mainId);
+  const catalog = createPresetCatalog(presets, customPresets);
+  const main = resolveNodeTarget({ kind: 'main' }, live, currentNode);
+  const mainStatus = mainMode === 7 ? main.status : 'inactive';
+  const tags = new Set(), references = [], presetRefs = new Map();
+  let ok = mainMode !== 7 || validResolution(main);
+  if (mainMode === 7 && ok) tags.add(main.outboundTag);
+  let candidateCount = 0, outputBytes = 0;
+  const encoder = new TextEncoder();
+  function account(value) {
+    outputBytes += encoder.encode(JSON.stringify(value)).length;
+    if (outputBytes > 16 * 1024 * 1024) throw new RangeError('引用结果超过容量限制');
+  }
+
+  visitReferences(profiles, mainMode, (target, { cardId, ruleId, active }, presetId = '') => {
+    const resolved = resolveNodeTarget(target, live, currentNode, source);
+    candidateCount += resolved.candidates?.length || 0;
+    if (candidateCount > 65536) throw new RangeError('候选节点数量超过容量限制');
+    if (presetId && !presetRefs.has(presetId)) {
+      const { status, domains, ips } = catalog.resolve(presetId);
+      const preset = { id: presetId, status, domains, ips };
+      account(preset);
+      presetRefs.set(presetId, preset);
+    }
+    const presetStatus = presetId ? presetRefs.get(presetId).status : '';
+    if (active) {
+      if (!validResolution(resolved) || (presetId && presetStatus !== 'exact')) ok = false;
+      if (validResolution(resolved) && resolved.node) tags.add(resolved.outboundTag);
+    }
+    const ref = {
+      cardId, ruleId, active, kind: resolved.kind, status: resolved.status,
+      nodeId: resolved.node?.id || '',
+      identity: resolved.kind === 'main' ? currentNode?.identity || '' : resolved.identity || '',
+      outboundTag: resolved.outboundTag || '',
+      candidates: (resolved.candidates || []).map(n => n.id), presetId, presetStatus,
+    };
+    account(ref);
+    references.push(ref);
+  });
+  return { ok, rulesetRev, mainStatus, physicalTags: [...tags], references, presets: [...presetRefs.values()] };
+}
+
+// Include orphaned and dormant selections. Do not list unrelated catalog
+// entries or merge an orphan with a new user of the same number.
+export function referenceChoiceKey(target, node) {
+  return node ? 'node:' + node.id + '@' + (node.identity || '') : 'unresolved:' + targetToKey(target);
+}
+
+export function referenceChoices(profiles, nodes, currentNode, presets, mainMode = 7) {
+  const rows = new Map();
+  const names = new Map(presets.map(p => [p.id, p.name || p.label || p.id]));
+  visitReferences(profiles, mainMode, (target, scope, presetId) => {
+    if (presetId) {
+      const key = 'preset:' + presetId;
+      rows.set(key, { key, kind: 'preset', id: presetId, label: names.get(presetId) || presetId + '（缺失）' });
+    }
+    if (!['node', 'main'].includes(target.kind)) return;
+    const resolved = resolveNodeTarget(target, nodes, currentNode);
+    const id = String(resolved.node?.id || target.node_id || '');
+    const identity = resolved.node?.identity || target.identity || '';
+    const key = referenceChoiceKey(target, resolved.node);
+    const label = (id ? '#' + id + ' ' : '') + resolved.label;
+    rows.set(key, { key, kind: 'node', id, identity, label, unresolved: !resolved.node, missingMain: target.kind === 'main' && !resolved.node });
+  }, true);
+  return [...rows.values()];
+}
+
+export function queryEntityReferences(profiles, { kind, id, identity = '', unresolved = false, missingMain = false }, nodes, currentNode = null, mainMode = 7, sourceNodes = []) {
+  if (!profiles) return [];
+  const hits = [];
+  visitReferences(unifiedProfile(profiles), mainMode, (target, scope, presetId) => {
+    if (kind === 'preset' && presetId && presetId === id) {
+      hits.push({ ...scope, bindingType: 'preset', note: scope.active ? '生效规则引用' : '已暂停或休眠规则引用' });
+      return;
+    }
+    if (kind !== 'node' || !['node', 'main'].includes(target.kind)) return;
+    const resolved = resolveNodeTarget(target, nodes, currentNode, sourceNodes);
+    const node = resolved.node;
+    const dynamic = target.kind === 'main';
+    if (node && Number(node.type) === 10 && !missingMain) {
+      for (const end of ['relay', 'landing']) {
+        const endpoint = { kind: 'node', node_id: node['chain_' + end + '_id'], identity: node['chain_' + end + '_identity'] };
+        if (!endpoint.node_id && !endpoint.identity) continue;
+        const via = resolveNodeTarget(endpoint, nodes, currentNode, sourceNodes);
+        if (via.node ? !unresolved && (id || identity) && (!id || String(via.node.id) === String(id)) && (!identity || via.node.identity === identity)
+          : unresolved && String(endpoint.node_id || '') === String(id || '') && (via.identity || '') === identity) {
+          hits.push({ ...scope, bindingType: 'chain_' + end, status: via.status, note: end === 'relay' ? '链式中转节点' : '链式落地节点' });
+        }
+      }
+    }
+    // Once a result has a current ID, match it and its identity together.
+    // Unresolved intent is still discoverable for repair, never as a new
+    // reference to the current owner of a recycled number.
+    const found = node
+      ? !missingMain && !unresolved && (id || identity) && (!id || String(node.id) === String(id)) && (!identity || node.identity === identity)
+      : dynamic ? missingMain : !missingMain && unresolved && String(target.node_id || '') === String(id || '') &&
+          (resolved.identity || '') === identity;
+    if (!found) return;
+    const note = dynamic ? '动态跟随主节点' : '固定节点引用';
+    hits.push({ ...scope, bindingType: dynamic ? 'dynamic_main' : 'fixed_node', status: resolved.status,
+      note: resolved.reason ? note + ' · ' + resolved.reason : note });
+  }, true);
+  return hits;
+}
+
+// ==================== Upgraded Accurate Traffic Tracer ====================
+
+function domainMatchesExpr(domain, expr) {
+  const d = String(domain || '').trim().toLowerCase();
+  const e = String(expr || '').trim();
+  if (!d || !e) return false;
+  if (e.startsWith('full:')) return d === e.slice(5).toLowerCase();
+  if (e.startsWith('keyword:')) return d.includes(e.slice(8).toLowerCase());
+  if (e.startsWith('regexp:')) {
+    try {
+      return new RegExp(e.slice(7), 'i').test(d);
+    } catch {
       return false;
     }
   }
-  return true;
+  const clean = (e.startsWith('domain:') ? e.slice(7) : e).toLowerCase();
+  return d === clean || d.endsWith('.' + clean);
 }
 
-/**
- * Lightweight client-side Traffic Tracer to simulate how a packet/request flows through
- * kernel_cards -> gate -> xray_cards -> remaining_xray.
- */
-export function traceTraffic(profiles, query, { mainMode, presets = [], nodes = [], currentNode = null }) {
+export function isProjectableDomain(expr) {
+  const e = String(expr || '').trim();
+  if (!e || e.startsWith('keyword:') || e.startsWith('regexp:')) return false;
+  return validateCustomDomainLine(e).ok;
+}
+
+// Mirror the static ignlist in ssconfig.sh. Dynamically exempted servers
+// and the user's allow/deny sets are not available to a local simulation.
+const STATIC_EXEMPT = [
+  '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+  '172.16.0.0/12', '192.168.0.0/16', '192.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4',
+  '223.5.5.5', '223.6.6.6', '114.114.114.114', '114.114.115.115', '1.2.4.8', '210.2.4.8',
+  '117.50.11.11', '117.50.22.22', '180.76.76.76', '119.29.29.29', '::1/128', 'fe80::/10',
+];
+
+const CONNECTIVITY_HOSTS = new Set([
+  'connectivitycheck.platform.hicloud.com', 'connectivitycheck.platform.hihonorcloud.com',
+  'connectivitycheck.cbg-app.huawei.com', 'connect.rom.miui.com', 'wifi.vivo.com.cn',
+  'conn1.oppomobile.com', 'conn2.oppomobile.com', 'connectivity.samsung.com.cn', 'www.qualcomm.cn',
+]);
+
+// DNS and static address projection happens before checking any rule's
+// transport or port. A candidate may have come from a different device.
+function sharedCandidate(profiles, domain, destIp, presets) {
+  const sources = profiles.devices.filter(c => c.mode === 7 && isDeviceActive(c, 7));
+  if (resolveDefaultKernelMode(profiles, 7) !== 0) {
+    sources.push({ ...profiles.remaining_xray, id: 'remaining_xray', gate: profiles.default_gate });
+  }
+  let possible = null;
+  for (const card of sources) {
+    if (card.enabled === false || normalizeIngressMode(card.gate?.ingress_mode) !== 'on_demand') continue;
+    for (const r of card.rules || []) {
+      if (r.enabled === false || normalizeTarget(r.target).kind === 'direct') continue;
+      if (r.match_type !== 'custom' && r.match_type !== 'preset') continue;
+      const preset = r.match_type === 'preset' ? presets.find((p) => p.id === r.preset_id) : null;
+      if (r.match_type === 'preset' && !preset) continue;
+      const ips = preset ? preset.ips || preset.sampleCidrs : r.custom_ips;
+      const domains = preset ? preset.domains || preset.sampleDomains : r.custom_domains;
+      if (destIp && ips?.some((ip) => ipMatchesCidr(destIp, ip))) {
+        return { cardId: card.id, staticHit: !preset || preset.custom, kind: preset && !preset.custom ? '样例网段' : '静态网段' };
+      }
+      if (domain && domains?.some((d) => isProjectableDomain(d) && domainMatchesExpr(domain, d))) {
+        possible = { cardId: card.id, kind: '域名候选，需 DNS 回填' };
+      }
+    }
+  }
+  return possible;
+}
+
+function evaluateTraceRule(rule, { domain, destIp, network, port, protocol }, presets) {
+  if (rule.enabled === false) return { reason: '规则已暂停' };
+  if (rule.network && !rule.network.split(',').includes(network)) return { reason: '传输协议不符' };
+  if (rule.port && !portMatchesExpr(port, rule.port)) return { reason: '目标端口未纳入' };
+  if (rule.match_type === 'any') return { hit: true };
+  if (rule.match_type === 'protocol') {
+    if (!protocol) return { unknown: true, reason: '尚无嗅探结果' };
+    return rule.protocol?.includes(protocol) ? { hit: true, note: '此路径假设实际嗅探到所选协议。' } : { reason: '嗅探协议不符' };
+  }
+  const preset = rule.match_type === 'preset' ? presets.find((p) => p.id === rule.preset_id) : null;
+  if (rule.match_type === 'preset' && !preset) return { unknown: true, reason: '缺少规则集' };
+  const domains = (preset ? preset.domains || preset.sampleDomains : rule.custom_domains) || [];
+  const ips = (preset ? preset.ips || preset.sampleCidrs : rule.custom_ips) || [];
+  const sample = preset && !preset.custom;
+  if (domains.some((d) => domainMatchesExpr(domain, d)) || (destIp && ips.some((ip) => ipMatchesCidr(destIp, ip)))) {
+    return { hit: true, note: sample ? '仅匹配本地样例，仍需路由器核对完整 DAT。' : '' };
+  }
+  if (sample || domains.some((d) => d.startsWith('geosite:')) || ips.some((ip) => ip.startsWith('geoip:'))) {
+    return { unknown: true, reason: '样例未命中，须核对完整 DAT' };
+  }
+  if ((!destIp && ips.length) || (!domain && domains.length)) {
+    return { unknown: true, reason: !destIp ? '缺少解析地址' : '缺少嗅探域名' };
+  }
+  return { reason: '域名与地址均未命中' };
+}
+
+// A shared DNS address only establishes kernel membership. User lists
+// belong to the Xray stage and are checked against this request's name/IP.
+function traceListEvidence(query, domain, destIp, family) {
+  const sets = query.sets;
+  const lists = own(query, 'xrayLists') ? query.xrayLists : {};
+  const suffix = family === 'ipv6' ? '6' : '';
+  const keys = ['whiteDomains', 'whiteCidrs', 'blackDomains', 'blackCidrs'];
+  const kernel = ['ignlist', 'white_list', 'black_list', 'chnroute', 'gfwlist', 'router', 'shunt_od_dyn', 'shunt_od_static'];
+  if (!lists || typeof lists !== 'object' || Array.isArray(lists) ||
+      Object.keys(lists).some((key) => !keys.includes(key))) return null;
+  if (own(query, 'sniffed') && typeof query.sniffed !== 'boolean') return null;
+  const allowed = new Set(kernel.map((name) => name + suffix));
+  if (domain) allowed.add('white_domain').add('black_domain');
+  if (sets !== undefined && (!Array.isArray(sets) || sets.length > 65536 || sets.some((s) => !allowed.has(s)))) return null;
+  for (const [key, entries] of Object.entries(lists)) {
+    if (!Array.isArray(entries) || entries.length > 65536) return null;
+    for (const entry of entries) {
+      if (!isText(entry) || entry !== entry.trim()) return null;
+      if (key.endsWith('Domains')) {
+        if (entry.includes(':') && !/^(domain|full):/.test(entry)) return null;
+        if (!['domain', 'full'].includes(validateCustomDomainLine(entry).kind)) return null;
+      } else if (!isValidIpOrCidr(entry)) return null;
+    }
+  }
+  const member = (name) => sets?.includes(name + suffix);
+  const result = { member };
+  for (const color of ['white', 'black']) {
+    const names = lists[color + 'Domains'];
+    const cidrs = lists[color + 'Cidrs']?.filter((entry) => entry.includes(':') === (family === 'ipv6'));
+    const witness = sets?.includes(color + '_domain');
+    const byName = names?.some((entry) => domainMatchesExpr(domain, entry));
+    if (witness && names && !byName) return null;
+    if (witness || byName) result[color] = '域名';
+    else if (cidrs?.some((entry) => ipMatchesCidr(destIp, entry))) result[color] = '地址或网段';
+    else if (!names || !cidrs || (!domain && !query.sniffed && names.length) || (!destIp && cidrs.length)) result[color] = null;
+    else result[color] = false;
+  }
+  return result;
+}
+
+// The preview never invents DNS, DAT or ipset evidence. A hypothetical
+// branch is labelled conditional even if its Xray decision is unambiguous.
+export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false, capabilities, presets = [], customPresets = [], sourceNodes = [], nodes, currentNode = null } = {}) {
+  profiles = unifiedProfile(profiles);
+  const family = query.family === 'ipv6' ? 'ipv6' : 'ipv4';
   const srcIp = String(query.ip || '').trim();
   const srcMac = String(query.mac || '').trim().toUpperCase();
-  const proto = String(query.protocol || '').trim().toLowerCase();
-  const domain = String(query.domain || '').trim().toLowerCase();
+  const domain = query.targetType === 'ip' ? '' : String(query.domain || '').trim().toLowerCase().replace(/\.$/, '');
+  const destIp = String(query.destIp || (query.targetType === 'ip' ? query.domain : '') || '').trim();
+  const protocol = String(query.protocol || '').trim().toLowerCase();
   const network = String(query.network || 'tcp').toLowerCase();
-  const port = Number(query.port || 443);
-
-  const steps = [];
-  const resolveTargetLabel = (t) => {
-    const nt = normalizeTarget(t);
-    if (nt.kind === 'direct') return '直连 (direct)';
-    if (nt.kind === 'block') return '屏蔽 (block)';
-    if (nt.kind === 'main') return `主节点 · ${currentNode?.name || '默认'}`;
-    const n = nodes.find((x) => String(x.id) === String(nt.node_id));
-    return n ? n.name : `节点 #${nt.node_id}`;
+  const port = Number(query.port ?? 443);
+  const steps = [], misses = [], notes = [];
+  let certainty = 'certain';
+  let cardType = 'system', cardId = '';
+  const step = (label, ruleId = null) => steps.push({ label, cardType, cardId, ruleId });
+  const finish = (outboundLabel, ruleId = null) => ({ cardId, cardType, ruleId, certainty, outboundLabel, steps, misses, notes });
+  const unknown = (reason) => {
+    certainty = 'insufficient';
+    step(reason);
+    return finish('信息不足，无法判断去向');
+  };
+  const direct = (reason) => {
+    step(reason);
+    return finish('内核直连（' + reason + '）');
+  };
+  const labelFor = (target) => {
+    const resolved = resolveNodeTarget(target, nodes, currentNode, sourceNodes);
+    if (!validResolution(resolved)) {
+      certainty = 'insufficient';
+      notes.push(resolved.reason || '无法确定所选出站。');
+      return '出站不可用';
+    }
+    if (resolved.kind === 'direct') return 'Xray直连 (direct)';
+    if (resolved.kind === 'block') return 'Xray屏蔽 (reject)';
+    return resolved.kind === 'main' ? '主节点 · ' + resolved.label : resolved.label;
   };
 
-  // 1. Check kernel cards first (always highest priority)
-  for (const kc of profiles.kernel_cards) {
-    if (kc.enabled === false) continue;
-    const ipHit = kc.ip && srcIp && kc.ip === srcIp;
-    const macHit = kc.mac && srcMac && kc.mac.toUpperCase() === srcMac;
-    let matched = false;
-    if (kc.match_mode === 'ip') matched = Boolean(ipHit);
-    else if (kc.match_mode === 'mac') matched = Boolean(macHit);
-    else if (kc.match_mode === 'ip_mac') matched = Boolean(ipHit && macHit);
-    if (!matched) continue;
-
-    steps.push(`命中内核直控卡【${kc.name || kc.ip || kc.mac}】（${MATCH_MODE_LABELS[kc.match_mode]}）`);
-    if (kc.mode === 0) {
-      steps.push('iptables 直接放行 → 不进入代理内核');
-      return { cardId: kc.id, cardType: 'kernel', ruleId: null, outboundLabel: '直连（内核直通）', steps };
-    }
-    if (network === 'udp' && port === 443 && kc.quic_block) {
-      steps.push('入口闸门拦截 UDP 443 (QUIC) → 浏览器自动回退 TCP');
-      return { cardId: kc.id, cardType: 'kernel', ruleId: null, outboundLabel: '屏蔽 QUIC (REJECT)', steps };
-    }
-    if (network === 'udp' && !kc.udp) {
-      steps.push('UDP 未进入代理 → iptables 直连放行');
-      return { cardId: kc.id, cardType: 'kernel', ruleId: null, outboundLabel: '直连（UDP 未代理）', steps };
-    }
-    if (mainMode !== 7 || kc.mode !== 7) {
-      steps.push(`按内核模式【${MODE_LABELS[kc.mode] || kc.mode}】处理`);
-      return { cardId: kc.id, cardType: 'kernel', ruleId: null, outboundLabel: `${MODE_LABELS[kc.mode]} → ${currentNode?.name || '主节点'}`, steps };
-    }
-    if (kc.outbound_policy === 'pin_main' && kc.match_mode !== 'mac') {
-      steps.push('已选「固定主节点」→ 直接路由至主节点');
-      return { cardId: kc.id, cardType: 'kernel', ruleId: null, outboundLabel: resolveTargetLabel({ kind: 'main' }), steps };
-    }
-    steps.push('放行进入 Xray，跟随下方「剩余主机」分流规则');
-    break;
+  const validIp = family === 'ipv6' ? isValidIpv6 : isValidIpv4;
+  if (!query.skipDeviceMatch && srcIp && !validIp(srcIp)) return unknown('来源 IP 与所选地址族不符');
+  if (!query.skipDeviceMatch && srcMac && !isValidMac(srcMac)) return unknown('来源 MAC 无效');
+  if (destIp && !validIp(destIp)) return unknown('目标 IP 与所选地址族不符');
+  const evidence = traceListEvidence(query, domain, destIp, family);
+  if (!evidence) return unknown('地址集合或 Xray 用户名单证据无效或相互矛盾');
+  const { member } = evidence;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return unknown('目标端口无效');
+  if (family === 'ipv6') {
+    if (capabilities?.ipv6Deferred || capabilities?.ipv6Ready === false) return direct('IPv6 代理尚未就绪');
+    if (capabilities?.ipsetV6 === false) return direct('固件缺少 IPv6 地址集合支持');
+    if (capabilities?.ip6tables === false || capabilities?.policyRoutingV6 === false ||
+        capabilities?.tproxyV6 === false) return direct('固件不具备 IPv6 透明代理所需能力');
+    if (!proxyIpv6) return direct('IPv6 未代理');
+    if (capabilities?.xtMacV6 === false) notes.push('固件无法按 MAC 接管 IPv6，使用默认主机策略。');
+  }
+  if (destIp && STATIC_EXEMPT.some((range) => ipMatchesCidr(destIp, range))) return direct('命中系统保留地址');
+  if (member('ignlist')) return direct('命中系统动态豁免集合');
+  if (CONNECTIVITY_HOSTS.has(domain)) {
+    certainty = 'conditional';
+    step('系统连通性检测域名优先直连');
+    return finish('系统直连（依赖域名识别）');
   }
 
+  // A missing source field must not fall through to a lower priority card.
+  function selectCard(cards) {
+    for (const card of cards || []) {
+      if (!isDeviceActive(card, mainMode)) continue;
+      const mode = card.match_mode || 'ip';
+      const mac = String(card.mac || '').trim().toUpperCase();
+      if (family === 'ipv6' && (mode === 'ip' || (mode === 'ip_mac' && card.ipv6_mode === 'skip'))) continue;
+      const needIp = family === 'ipv4' && mode !== 'mac';
+      const needMac = mode !== 'ip';
+      if (needMac && !isValidMac(mac)) continue;
+      if (needIp && srcIp && !ipMatchesCidr(srcIp, card.ip)) continue;
+      if (needMac && srcMac && mac !== srcMac) continue;
+      if (needIp && !srcIp) return { missing: '来源 IPv4' };
+      if (needMac && !srcMac) return { missing: '来源 MAC' };
+      return card;
+    }
+    return null;
+  }
+
+  const skipDevices = query.skipDeviceMatch || (family === 'ipv6' && capabilities?.xtMacV6 === false);
+  if (skipDevices) step('跳过设备匹配，仅查默认策略');
+  const selected = !skipDevices && selectCard(profiles.devices);
+  if (selected?.missing) return unknown('缺少' + selected.missing + '，无法确认优先设备卡');
+  const mode = selected ? selected.mode : resolveDefaultKernelMode(profiles, mainMode);
+  const gate = selected?.gate || profiles.default_gate;
+  cardType = selected ? 'device' : mainMode !== 7 ? 'kernel' : 'xray';
+  cardId = selected?.id || (mainMode !== 7 ? 'default_kernel' : 'remaining_xray');
+  if (selected) step('命中设备卡【' + (selected.name || selected.ip || selected.mac) + '】');
+  if (mode === 0) return direct(selected ? 'Mode 0 不代理' : '默认主机不代理');
+
+  const quic = network === 'udp' && port === 443 && gate.quic_block;
+  if (network === 'udp' && !gate.udp && !quic) return direct('UDP 未代理');
+  if (!quic && (network === 'tcp' || gate.legacy_udp_port_coupling) && !portMatchesExpr(port, getGatePortsExpr(gate))) {
+    return direct(network.toUpperCase() + ' 端口未纳入');
+  }
+  if (!domain && !destIp && !protocol) return unknown('请提供目标域名、目标 IP 或嗅探协议');
+
+  const ingress = mode === 7 ? normalizeIngressMode(gate.ingress_mode) : null;
+  try {
+    presets = tracePresets(presets, customPresets);
+  } catch (err) {
+    return unknown(err.message);
+  }
+  const candidate = ingress === 'on_demand' ? sharedCandidate(profiles, domain, destIp, presets) : null;
+  const candidateKnown = candidate?.staticHit || member('shunt_od_dyn') || member('shunt_od_static') || member('black_list');
+  const assume = (note) => {
+    if (certainty === 'certain') certainty = 'conditional';
+    notes.push(note);
+  };
+  if (!query.sets || !destIp) assume('缺少内核地址集合或目标 IP，以下路径假设未被优先直连。');
+  if (member('white_list')) return direct('命中内核白名单集合');
+  if (mode === 6 && member('gfwlist')) return direct('回国模式命中 GFWList');
+  if (!member('black_list')) {
+    if ((mode === 2 || mode === 3 || ingress === 'chnroute') && member('chnroute')) return direct('命中大陆网段');
+    if (query.sets && destIp && mode === 1 && !member('gfwlist') && !member('router')) return direct('未命中转发集合');
+    if (query.sets && destIp && ingress === 'on_demand' && !candidateKnown) return direct('未命中按需引流集合');
+  }
+  if (ingress === 'on_demand') {
+    if (candidate) {
+      step((candidate.cardId === cardId ? '本卡' : '其他卡共享') + candidate.kind);
+    } else {
+      step('未找到可独立引流的已知候选');
+    }
+    if (!candidateKnown) notes.push('候选地址须由路由器 DNS 或静态网段提供。共享地址和黑名单也可能引流，未引流则内核直连。');
+  } else if (ingress === 'chnroute') {
+    step('大陆白名单入口');
+    notes.push('大陆地址通常在内核直连，命中黑名单时可进入 Xray。');
+  } else if (ingress === 'all') {
+    step('全局引流入口');
+  } else {
+    step('按' + MODE_LABELS[mode] + '筛选目标');
+  }
+
+  if (quic) {
+    step('UDP 443 按入口候选集合过滤，先于 Xray 规则');
+    if (query.sets && destIp) return finish('内核屏蔽 QUIC (REJECT)');
+    return finish('待代理目标屏蔽 QUIC (REJECT)，其余直连');
+  }
   if (mainMode !== 7) {
-    steps.push(`当前主模式为【${MODE_LABELS[mainMode] || mainMode}】，按底部默认主机规则处理`);
-    return { cardId: 'default_kernel', cardType: 'kernel', ruleId: null, outboundLabel: `${MODE_LABELS[mainMode]} → ${currentNode?.name || '主节点'}`, steps };
+    // Ordinary mode has no Xray rule tree to verify the main exit against.
+    certainty = 'conditional';
+    return finish('若通过入口筛选，走' + ((nodes === undefined ? currentNode : catalogById(nodes, String(currentNode?.id)))?.name || '主节点'));
+  }
+  if (!query.sniffed) assume('以下按 Xray 能识别所填域名和协议推演。');
+  if (evidence.white) {
+    step('命中 Xray 用户白名单' + evidence.white + '，优先直连');
+    return finish(labelFor({ kind: 'direct' }));
+  }
+  if (evidence.white === null) assume('Xray 用户白名单证据不完整，若命中则直连。');
+  if (member('black_list')) step('内核黑名单集合可由 DNS 回填，Xray 仍需独立判断');
+  if (mode !== 7 && !followsRemaining(selected)) {
+    step('固定主节点，经 direct-main-in 绕过设备规则树');
+    return finish(labelFor({ kind: 'main' }));
   }
 
-  // 2. Match Xray device cards
-  const matchRule = (r) => {
-    if (r.enabled === false) return false;
-    if (r.network === 'tcp' && network !== 'tcp') return false;
-    if (r.network === 'udp' && network !== 'udp') return false;
-    if (r.port) {
-      const hitPort = r.port.split(',').some((seg) => {
-        const s = seg.trim();
-        if (s.includes('-')) {
-          const [a, b] = s.split('-').map(Number);
-          return port >= a && port <= b;
-        }
-        return Number(s) === port;
-      });
-      if (!hitPort) return false;
-    }
-    if (r.match_type === 'any') return true;
-    if (r.match_type === 'protocol') {
-      return proto && Array.isArray(r.protocol) && r.protocol.includes(proto);
-    }
-    if (r.match_type === 'custom') {
-      return Boolean(domain && (r.custom_domains || []).some((d) => domain === d || domain.endsWith(`.${d}`)));
-    }
-    if (r.match_type === 'preset') {
-      const p = presets.find((x) => x.id === r.preset_id);
-      if (!p || !domain) return false;
-      const sample = (p.sampleDomains || []).some((d) => domain === d || domain.endsWith(`.${d}`));
-      return sample || domain.includes(String(r.preset_id).toLowerCase());
-    }
-    return false;
+  const target = mode === 7 && selected ? selected : profiles.remaining_xray;
+  if (mode !== 7) {
+    cardType = 'xray';
+    cardId = 'remaining_xray';
+    step('跟随剩余主机，仅执行其规则树');
+  }
+  const implicitDirect = normalizeIngressMode(target.gate?.ingress_mode || profiles.default_gate.ingress_mode) === 'on_demand';
+  const legacy = profiles.blacklist_policy === 'legacy_before_user_rules';
+  const checkBlacklist = () => {
+    if (evidence.black === null) assume('Xray 用户黑名单证据不完整，以下按未命中推演。若命中则走主节点。');
+    if (!evidence.black) return null;
+    step('命中 Xray 用户黑名单' + evidence.black + '，走主节点', '__blacklist__');
+    return finish(labelFor({ kind: 'main' }), '__blacklist__');
   };
+  if (legacy) {
+    step('旧版黑名单优先，先检查 Xray 用户黑名单');
+    const forced = checkBlacklist();
+    if (forced) return forced;
+  }
 
-  let matchedXray = null;
-  for (const xc of profiles.xray_cards) {
-    if (xc.enabled === false) continue;
-    if (xc.ip && srcIp && xc.ip === srcIp) {
-      matchedXray = xc;
+  // Candidate membership does not alter rule order. A protocol or port-only
+  // rule can win even when a different card or later rule admitted the packet.
+  for (const rule of target.rules || []) {
+    const ev = evaluateTraceRule(rule, { domain, destIp, protocol, network, port }, presets);
+    if (!ev.hit) {
+      misses.push({ ruleId: rule.id, name: rule.name, reason: ev.reason });
+      if (ev.unknown && certainty !== 'insufficient') {
+        certainty = 'insufficient';
+        notes.push('【' + rule.name + '】' + ev.reason + '。后续路径仅在该规则及其他待确认规则均未命中时成立。');
+      }
+      continue;
+    }
+    if (ev.note) assume(ev.note);
+    const label = labelFor(rule.target);
+    step('若已进入 Xray，按顺序匹配【' + rule.name + '】→ ' + label, rule.id);
+    return finish(label, rule.id);
+  }
+  if (!legacy) {
+    const forced = checkBlacklist();
+    if (forced) return forced;
+  }
+  if (implicitDirect) {
+    step('剩余流量由 Xray 隐式直连', '__ondemand_direct__');
+    return finish(ingress === 'on_demand' && !candidateKnown ? '未引流则内核直连，进入 Xray 后兜底直连' : 'Xray 兜底直连', '__ondemand_direct__');
+  }
+  const label = labelFor(target.default_target);
+  step('进入 Xray 后的卡片兜底 → ' + label, '__default__');
+  return finish(label, '__default__');
+}
+
+export function compareTraceResults(runningRes, draftRes) {
+  if (!runningRes || !draftRes) return null;
+  const changed =
+    runningRes.outboundLabel !== draftRes.outboundLabel ||
+    runningRes.cardId !== draftRes.cardId ||
+    runningRes.ruleId !== draftRes.ruleId ||
+    runningRes.certainty !== draftRes.certainty;
+  let divergeIndex = -1;
+  const maxLen = Math.max(runningRes.steps.length, draftRes.steps.length);
+  for (let i = 0; i < maxLen; i++) {
+    if ((runningRes.steps[i]?.label || '') !== (draftRes.steps[i]?.label || '')) {
+      divergeIndex = i;
       break;
     }
   }
-
-  const targetBlock = matchedXray
-    ? { id: matchedXray.id, name: matchedXray.name || matchedXray.ip, gate: matchedXray.gate, rules: matchedXray.rules, default_target: matchedXray.default_target }
-    : { id: 'remaining_xray', name: profiles.xray_cards.length ? '剩余主机' : '全部主机', gate: profiles.default_gate, rules: profiles.remaining_xray.rules, default_target: profiles.remaining_xray.default_target };
-
-  steps.push(`进入 Xray 卡片【${targetBlock.name}】`);
-  if (network === 'udp' && port === 443 && targetBlock.gate.quic_block) {
-    steps.push('入口闸门拦截 UDP 443 (QUIC)');
-    return { cardId: targetBlock.id, cardType: 'xray', ruleId: null, outboundLabel: '屏蔽 QUIC (REJECT)', steps };
-  }
-  if (network === 'udp' && !targetBlock.gate.udp) {
-    steps.push('入口闸门未放行 UDP → 直连放行');
-    return { cardId: targetBlock.id, cardType: 'xray', ruleId: null, outboundLabel: '直连（UDP 未进 Xray）', steps };
-  }
-
-  for (const r of targetBlock.rules) {
-    if (matchRule(r)) {
-      steps.push(`命中规则【${r.name}】→ ${resolveTargetLabel(r.target)}`);
-      return { cardId: targetBlock.id, cardType: 'xray', ruleId: r.id, outboundLabel: resolveTargetLabel(r.target), steps };
-    }
-  }
-
-  steps.push(`未命中细化规则，走卡片兜底 → ${resolveTargetLabel(targetBlock.default_target)}`);
-  return { cardId: targetBlock.id, cardType: 'xray', ruleId: '__default__', outboundLabel: resolveTargetLabel(targetBlock.default_target), steps };
+  return {
+    changed: changed || divergeIndex >= 0,
+    divergeIndex,
+    runningOutbound: runningRes.outboundLabel,
+    draftOutbound: draftRes.outboundLabel,
+  };
 }

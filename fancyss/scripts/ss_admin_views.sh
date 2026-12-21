@@ -38,6 +38,29 @@ fss_admin_show_view() {
 	local data=/tmp/upload
 	case "$1" in
 	ping) echo ws_ok ;;
+	shunt-node-refs|shunt-preset-refs)
+		. /koolshare/scripts/ss_shunt_catalog.sh || return 1
+		if [ "$1" = shunt-node-refs ]; then
+			local identity
+			identity=$(/koolshare/bin/node-tool node2json --ids "$2" --format json |
+				jq -er 'select(length==1)|.[0]._identity|select(type=="string" and length>0)') || return 1
+			fss_catalog_usage node "$2" "$identity"
+		else
+			fss_catalog_usage preset "$2"
+		fi ;;
+	shunt-host)
+		# A pending/corrupt generation must never switch the page back to
+		# legacy writes. Only report ownership, never private file content.
+		local store=/koolshare/configs/fancyss/shunt-ledger mode=legacy
+		if [ -e "$store/state.json" ] || [ -L "$store/state.json" ] ||
+			[ -e "$store/txn.json" ] || [ -L "$store/txn.json" ] ||
+			[ -e "$store/catalog.pending" ] || [ -e "$store/archive.next" ] || [ -L "$store" ]; then
+			mode=managed
+		elif [ -e "$store/archive.json" ]; then
+			jq -e '.data.appliedKey==null and .data.version==1' "$store/archive.json" >/dev/null 2>&1 || mode=protected
+		fi
+		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"b28.1","mode":"%s"}\n' "$mode" ;;
+	shunt-monitor) /bin/sh /koolshare/scripts/ss_shunt_stats.sh monitor ;;
 	wan-dns)
 		. /koolshare/scripts/ss_wan.sh
 		fss_wan_refresh
@@ -145,4 +168,17 @@ fss_admin_show_view() {
 		fi
 		;;
 	esac
+}
+
+# A single finite private response, bound to this controller and nonce.
+# Base64 lines stay below ws-tool's 16 KiB frame limit.
+fss_profile_view() {
+	local file="$1" id="$2" sum bytes
+	[ -s "$file" ] && [ ! -L "$file" ] || return 1
+	bytes=$(wc -c <"$file" | tr -d ' ') || return 1
+	[ "$bytes" -gt 0 ] && [ "$bytes" -le 8388608 ] || return 1
+	sum=$("$profile_tool" shunt-digest --stdin <"$file") && fss_profile_hash "$sum" || return 1
+	printf 'PROFILE-RESULT %s %s %s\n' "$id" "$bytes" "$sum"
+	base64 <"$file" | awk '{s=s $0;while(length(s)>=8192){print "DATA " n+0 " " substr(s,1,8192);s=substr(s,8193);n++}} END{if(length(s))print "DATA " n+0 " " s}'
+	printf 'PROFILE-END %s\n' "$id"
 }

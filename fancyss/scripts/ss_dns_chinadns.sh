@@ -123,6 +123,13 @@ chinadns_emit_nocache_domains() {
 	'
 }
 
+# Only accept our own fixed-format generation token. Never use a path
+# parsed from a resolver config as the target of a flush or rollback.
+chinadns_joint_cache_suffix() {
+	[ -r "$1" ] || return 0
+	awk '$1=="#" && $2=="FSS_JOINT" && length($3)==32 && $3~/^[0-9a-f]+$/ {print ".joint-" $3; exit}' "$1"
+}
+
 chinadns_write_cache_block() {
 	local dom=""
 	echo "# === FANCYSS_CHNG_CACHE_BEGIN ==="
@@ -142,7 +149,7 @@ chinadns_write_cache_block() {
 		# Always bind cache-db to /tmp/chinadns_cache.db when cache is enabled so live SIGUSR1
 		# inspection and single-domain removal via dns_cache_mgr work cleanly.
 		# When persist=0, stale db is cleared before cold startup.
-		echo "cache-db /tmp/chinadns_cache.db"
+		echo "cache-db /tmp/chinadns_cache.db${chng_cache_suffix:-}"
 	fi
 	echo ""
 	echo "# verdict 缓存 (用于 tag:none 域名)"
@@ -150,7 +157,7 @@ chinadns_write_cache_block() {
 		echo "verdict-cache 0"
 	else
 		echo "verdict-cache ${CHNG_VERDICT_SIZE}"
-		echo "verdict-cache-db /tmp/chinadns_verdict_cache.db"
+		echo "verdict-cache-db /tmp/chinadns_verdict_cache.db${chng_cache_suffix:-}"
 	fi
 	echo "# === FANCYSS_CHNG_CACHE_END ==="
 }
@@ -453,6 +460,32 @@ chinadns_append_airport_groups() {
 		return 0
 	fi
 
+	# Preflight before touching the current airport sidecars. Reserve the
+	# groups emitted later by chinadns_generate_runtime_conf as well.
+	if [ -n "${od_dir:-}" ]; then
+		if [ -f "$od_dir/regular.tokens" ]; then
+			# Count the actual nonempty projections before touching the
+			# airport sidecars. Reserving all three can reject a valid 20.
+			{
+				cat "$outfile" "$tmp_blocks" || return 1
+				echo 'group white'
+				echo 'group-dnl /tmp/white_list.txt'
+				if [ "${ss_basic_block_resov:-0}" = 1 ]; then
+					echo 'group null'
+					echo 'group-dnl /tmp/block_list.txt'
+				fi
+			} >"$stage_dir/remaining" || return 1
+			chinadns_attach_ondemand "$stage_dir/remaining" "$FDNS_LINE" "$od_dir" "" /koolshare/bin/chinadns-ng 0 ||
+				{ rm -rf "$stage_dir"; return 1; }
+		else
+			{
+				echo 'group white'
+				[ "${ss_basic_block_resov:-0}" != 1 ] || echo 'group null'
+				if [ -s "$od_dir/shunt_ondemand_domains.txt" ] || [ -s "$od_dir/shunt_ondemand_full.txt" ]; then echo 'group ondemand'; fi
+			} >"$stage_dir/remaining" || return 1
+			chinadns_group_budget "$outfile" "$tmp_blocks" "$stage_dir/remaining" || { rm -rf "$stage_dir"; return 1; }
+		fi
+	fi
 	# Commit staged sidecars and append validated group blocks only after all groups succeed.
 	local _stale_sc_pids=""
 	_stale_sc_pids="$(ps w 2>/dev/null | awk '/[s]martdns.*smartdns_airport_sidecar_/{print $1}')"
@@ -476,7 +509,78 @@ chinadns_append_airport_groups() {
 	return 0
 }
 
+# Count actual registered names, including proxy-group references. Repeated
+# declarations and the two built-in upstreams do not consume extra slots.
+chinadns_group_budget() {
+	awk '
+		function group(g) {
+			if (g!="" && g!="chn" && g!="gfw" && g!="none" && !seen[g]++) n++
+		}
+		$1=="group" { group($2) }
+		$1=="proxy-group" { count=split($2,a,","); for(i=1;i<=count;i++) group(a[i]) }
+		END { if (n>20) { print "ChinaDNS-NG 自定义组 " n " 个，超过上限 20。" >"/dev/stderr"; exit 1 } }
+	' "$@"
+}
+
+# The caller passes a verified B17 directory, the actual FDNS_LINE, and
+# optionally the private B15 physical set map. Never import ordinary.tokens.
+chinadns_attach_ondemand() {
+	local conf="$1" fdns="$2" od="$3" map="$4" core="${5:-/koolshare/bin/chinadns-ng}"
+	local next="$conf.od.$$" suffix="$od/shunt_ondemand_domains.txt" exact="$od/shunt_ondemand_full.txt"
+	local v4="" v6="" names="" filter=0 feature=""
+	[ -s "$conf" ] && [ -r "$od/receipt.json" ] && [ -f "$suffix" ] && [ -f "$exact" ] || return 1
+	jq -e '.ok and (.sets|type=="array")' "$od/receipt.json" >/dev/null || return 1
+	if [ -f "$od/regular.tokens" ] && { [ -z "$map" ] || jq -e '.v4.sets.gfwlist' "$map" >/dev/null; }; then
+		type fss_dns_joint >/dev/null 2>&1 || . /koolshare/scripts/ss_dns_joint.sh || return 1
+		fss_dns_joint china "$conf" "$od" "$map" "$core" "${6:-1}" "$fdns"
+		return
+	fi
+	if [ ! -s "$suffix" ] && [ ! -s "$exact" ]; then
+		chinadns_group_budget "$conf"
+		return
+	fi
+	[ -n "$fdns" ] && [ -x "$core" ] || return 1
+	feature=$("$core" -h 2>&1) || return 1
+	case "$feature" in *--group-ipset-on-hit*) ;; *) return 1 ;; esac
+	if [ -s "$exact" ]; then case "$feature" in *--group-dnl-exact*) ;; *) return 1 ;; esac; fi
+	# The suffix index can hold eight labels; never silently truncate.
+	awk -F. 'NF>8 || NF==0 {exit 1}' "$suffix" || return 1
+	if jq -e '.sets[]|select(.name=="shunt_od_dyn")' "$od/receipt.json" >/dev/null; then
+		v4=shunt_od_dyn
+		if [ -n "$map" ]; then v4=$(jq -er '.v4.sets.shunt_od_dyn' "$map") || return 1; fi
+	fi
+	if [ "${6:-1}" = 1 ] && jq -e '.sets[]|select(.name=="shunt_od_dyn6")' "$od/receipt.json" >/dev/null; then
+		v6=shunt_od_dyn6
+		if [ -n "$map" ]; then v6=$(jq -er '.v6.sets.shunt_od_dyn6' "$map") || return 1; fi
+	fi
+	[ -n "$v4$v6" ] || return 1
+	case "$v4$v6" in *[!a-zA-Z0-9_.-]*) return 1 ;; esac
+	names=$v4
+	[ -z "$v6" ] || names="${v4:-null},$v6"
+	if [ -z "$v6" ] || jq -e '.filterOnDemandAAAA' "$od/receipt.json" >/dev/null; then filter=1; fi
+	# Register before node, airport, white and null, retaining their priority.
+	awk '
+		$1=="group" && $2=="ondemand" {exit 1}
+		$1=="proxy-group" {print "proxy-group ondemand," $2; found=1; next}
+		{print}
+		END {if(!found)exit 1}
+	' "$conf" >"$next" || { rm -f "$next"; return 1; }
+	{
+		echo "group ondemand"
+		if [ -s "$suffix" ]; then echo "group-dnl $suffix"; fi
+		if [ -s "$exact" ]; then echo "group-dnl-exact $exact"; fi
+		printf 'group-upstream %s\n' "$fdns"
+		echo "group-ipset $names"
+		echo "group-ipset-on-hit"
+		if [ "$filter" = 1 ]; then echo "no-ipv6 tag:ondemand"; fi
+	} >>"$next" && chinadns_group_budget "$next" && mv -f "$next" "$conf" || {
+		rm -f "$next"
+		return 1
+	}
+}
+
 chinadns_generate_runtime_conf(){
+	local od_dir="${2:-${FSS_CHINADNS_OD_DIR:-}}"
 	local chng_conf="${1:-/tmp/chinadns_ng.conf}"
 	# 0. set default var
 	local CDNS_LINE=""
@@ -1155,6 +1259,11 @@ chinadns_generate_runtime_conf(){
 		# 详细日志
 		#verbose
 	EOF
+	if [ -n "$od_dir" ]; then
+		local od_v6=0
+		if [ "${INTERNET6:-0}" = 1 ] && ipv6_proxy_enabled; then od_v6=1; fi
+		chinadns_attach_ondemand "$chng_conf" "$FDNS_LINE" "$od_dir" "" /koolshare/bin/chinadns-ng "$od_v6" || return 1
+	fi
 	[ -s "${chng_conf}" ]
 }
 
@@ -1171,13 +1280,14 @@ start_chinadns_ng(){
 	}
 	echo_date "🆗 chinadns-ng配置文件生成完毕，位于/tmp/chinadns_ng.conf"
 	echo_date "⚡️ 开启chinadns-ng，用于所有域名的DNS解析..."
+	local generation="$(chinadns_joint_cache_suffix "$chng_conf")"
 	rm -rf /tmp/chinadns@cache.db >/dev/null 2>&1
 	rm -rf /tmp/chinadns@verdict-cache.db >/dev/null 2>&1
 	if [ "${CHNG_CACHE_PERSIST}" != "1" ] || [ "${CHNG_CACHE_ENABLE}" = "0" ] || [ "${CHNG_CACHE_SIZE}" = "0" ]; then
-		rm -f /tmp/chinadns_cache.db >/dev/null 2>&1
+		rm -f "/tmp/chinadns_cache.db$generation" >/dev/null 2>&1
 	fi
 	if [ "${CHNG_VERDICT_PERSIST}" != "1" ] || [ "${CHNG_VERDICT_ENABLE}" = "0" ] || [ "${CHNG_VERDICT_SIZE}" = "0" ]; then
-		rm -f /tmp/chinadns_verdict_cache.db >/dev/null 2>&1
+		rm -f "/tmp/chinadns_verdict_cache.db$generation" >/dev/null 2>&1
 	fi
 	rm -rf /tmp/chinadns_log.txt >/dev/null 2>&1
 
@@ -1221,6 +1331,32 @@ chinadns_wait_tcp_udp_ready() {
 	return 0
 }
 
+chinadns_replace_cache_block() {
+	local conf="$1" block_file="$2" new_conf="$3"
+	if grep -q '^# === FANCYSS_CHNG_CACHE_BEGIN ===' "${conf}" 2>/dev/null; then
+		awk -v bf="${block_file}" '
+			/^# === FANCYSS_CHNG_CACHE_BEGIN ===/ {
+				while ((getline line < bf) > 0) print line
+				close(bf)
+				skip = 1
+				next
+			}
+			/^# === FANCYSS_CHNG_CACHE_END ===/ { skip = 0; next }
+			!skip { print }
+		' "${conf}" > "${new_conf}"
+	else
+		awk -v bf="${block_file}" '
+			/^[ \t]*(# dns 缓存|# verdict 缓存|cache[ \t]|cache-stale[ \t]|cache-refresh[ \t]|cache-min-ttl[ \t]|cache-max-ttl[ \t]|cache-nodata-ttl[ \t]|cache-ignore[ \t]|#?cache-db[ \t]|verdict-cache[ \t]|verdict-cache-db[ \t])/ { next }
+			{ print }
+			END {
+				print ""
+				while ((getline line < bf) > 0) print line
+				close(bf)
+			}
+		' "${conf}" > "${new_conf}"
+	fi
+}
+
 reload_chinadns_cache() {
 	local op="${1:-apply}"
 	local target_domain="${2:-}"
@@ -1230,6 +1366,9 @@ reload_chinadns_cache() {
 	local verdict_db="${FSS_CHINADNS_VERDICT_DB:-/tmp/chinadns_verdict_cache.db}"
 	local verdict_db_dump="${FSS_CHINADNS_VERDICT_DUMP:-/tmp/chinadns@verdict-cache.db}"
 	local cache_mgr="${FSS_DNS_CACHE_MGR:-/koolshare/bin/dns_cache_mgr}"
+	local chng_cache_suffix="$(chinadns_joint_cache_suffix "$conf")"
+	cache_db="$cache_db$chng_cache_suffix"
+	verdict_db="$verdict_db$chng_cache_suffix"
 	local cache_dir="${cache_db%/*}"
 	local bak_conf="${conf}.cachebak.$$"
 	local new_conf="${conf}.cachenext.$$"
@@ -1264,27 +1403,9 @@ reload_chinadns_cache() {
 	if [ "${op}" = "apply" ]; then
 		local block_file="${cache_dir}/chinadns_cache_block.$$"
 		chinadns_write_cache_block > "${block_file}"
-		if grep -q '^# === FANCYSS_CHNG_CACHE_BEGIN ===' "${conf}" 2>/dev/null; then
-			awk -v bf="${block_file}" '
-				/^# === FANCYSS_CHNG_CACHE_BEGIN ===/ {
-					while ((getline line < bf) > 0) print line
-					close(bf)
-					skip = 1
-					next
-				}
-				/^# === FANCYSS_CHNG_CACHE_END ===/ { skip = 0; next }
-				!skip { print }
-			' "${conf}" > "${new_conf}"
-		else
-			awk -v bf="${block_file}" '
-				/^[ \t]*(# dns 缓存|# verdict 缓存|cache[ \t]|cache-stale[ \t]|cache-refresh[ \t]|cache-min-ttl[ \t]|cache-max-ttl[ \t]|cache-nodata-ttl[ \t]|cache-ignore[ \t]|#?cache-db[ \t]|verdict-cache[ \t]|verdict-cache-db[ \t])/ { next }
-				{ print }
-				END {
-					print ""
-					while ((getline line < bf) > 0) print line
-					close(bf)
-				}
-			' "${conf}" > "${new_conf}"
+		if ! chinadns_replace_cache_block "$conf" "$block_file" "$new_conf"; then
+			rm -f "$block_file" "$new_conf" "$bak_conf"
+			return 1
 		fi
 		rm -f "${block_file}"
 		if [ ! -s "${new_conf}" ]; then

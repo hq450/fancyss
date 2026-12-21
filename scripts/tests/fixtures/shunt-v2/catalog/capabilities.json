@@ -1,0 +1,59 @@
+{
+  "dual": {
+    "ipv6Ready": true,
+    "ipv6Deferred": false,
+    "xtMacV4": true,
+    "xtMacV6": true,
+    "ipsetV6": true,
+    "dnsPlan": "chinadns-ng",
+    "dnsGroupsUsed": 6,
+    "dnsGroupsMax": 20,
+    "isLite": false,
+    "supportedSidecars": [
+      "ssr",
+      "anytls",
+      "tuic"
+    ],
+    "unsupportedProtocols": [
+      "naive"
+    ]
+  },
+  "pending": {
+    "ipv6Ready": false,
+    "ipv6Deferred": true,
+    "xtMacV4": true,
+    "xtMacV6": true,
+    "ipsetV6": true,
+    "dnsPlan": "smartdns",
+    "dnsGroupsUsed": 0,
+    "dnsGroupsMax": 20,
+    "isLite": false,
+    "supportedSidecars": [
+      "ssr",
+      "anytls",
+      "tuic"
+    ],
+    "unsupportedProtocols": [
+      "naive"
+    ]
+  },
+  "noMac6": {
+    "ipv6Ready": true,
+    "ipv6Deferred": false,
+    "xtMacV4": true,
+    "xtMacV6": false,
+    "ipsetV6": true,
+    "dnsPlan": "chinadns-ng",
+    "dnsGroupsUsed": 6,
+    "dnsGroupsMax": 20,
+    "isLite": true,
+    "supportedSidecars": [
+      "ssr",
+      "anytls"
+    ],
+    "unsupportedProtocols": [
+      "naive",
+      "tuic"
+    ]
+  }
+}

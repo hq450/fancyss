@@ -1,0 +1,589 @@
+{
+  "legacy": {
+    "version": 1,
+    "rev": 4,
+    "updated_at": 1797690000,
+    "blacklist_policy": "legacy_before_user_rules",
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": true,
+      "quic_block": true,
+      "legacy_udp_port_coupling": false
+    },
+    "default_acl_mode": 0,
+    "kernel_cards": [
+      {
+        "id": "old",
+        "enabled": true,
+        "name": "旧联合设备",
+        "match_mode": "ip_mac",
+        "ip": "192.168.3.30",
+        "mac": "02:00:00:00:03:30",
+        "ipv6_mode": "skip",
+        "mode": 7,
+        "ports": "custom",
+        "custom_ports": "22,443",
+        "udp": true,
+        "quic_block": false,
+        "legacy_udp_port_coupling": true,
+        "outbound_policy": "follow_shunt"
+      },
+      {
+        "id": "paused",
+        "enabled": false,
+        "name": "已暂停设备",
+        "mode": 0,
+        "match_mode": "ip",
+        "ip": "192.168.4.0/24",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "ports": "all",
+        "custom_ports": "",
+        "udp": false,
+        "quic_block": false,
+        "outbound_policy": "follow_shunt"
+      }
+    ],
+    "xray_cards": [
+      {
+        "id": "tv",
+        "name": "电视",
+        "enabled": true,
+        "icon": "device",
+        "match_mode": "ip_mac",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "ipv6_mode": "mac",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": true,
+          "quic_block": true,
+          "legacy_udp_port_coupling": false
+        },
+        "port_slot": 3341,
+        "rules": [
+          {
+            "id": "tv_media",
+            "enabled": true,
+            "name": "媒体",
+            "match_type": "preset",
+            "preset_id": "media",
+            "custom_domains": [],
+            "custom_ips": [],
+            "protocol": [],
+            "network": "tcp,udp",
+            "port": "",
+            "target": {
+              "kind": "node",
+              "node_id": "2",
+              "identity": "media-b",
+              "label_snapshot": "媒体出口乙"
+            }
+          },
+          {
+            "id": "tv_paused",
+            "enabled": false,
+            "name": "暂停的直连",
+            "match_type": "any",
+            "preset_id": "",
+            "custom_domains": [],
+            "custom_ips": [],
+            "protocol": [],
+            "network": "tcp,udp",
+            "port": "",
+            "target": {
+              "kind": "direct"
+            }
+          }
+        ],
+        "default_target": {
+          "kind": "direct"
+        },
+        "outbound_order": [
+          "node:2@media-b",
+          "direct"
+        ],
+        "global_ack": false,
+        "global_ack_digest": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [
+        {
+          "id": "via",
+          "enabled": true,
+          "name": "共享树出口",
+          "match_type": "any",
+          "preset_id": "",
+          "custom_domains": [],
+          "custom_ips": [],
+          "protocol": [],
+          "network": "tcp",
+          "port": "22",
+          "target": {
+            "kind": "node",
+            "node_id": "2",
+            "identity": "media-b",
+            "label_snapshot": "媒体出口乙"
+          }
+        }
+      ],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [
+        "node:2@media-b",
+        "main"
+      ],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "mixed": {
+    "version": 2,
+    "rev": 7,
+    "updated_at": 1797690000,
+    "blacklist_policy": "after_user_rules",
+    "migration_meta": null,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": true,
+      "quic_block": true,
+      "legacy_udp_port_coupling": false
+    },
+    "default_acl_mode": 0,
+    "devices": [
+      {
+        "id": "tv",
+        "name": "电视",
+        "enabled": true,
+        "icon": "device",
+        "mode": 7,
+        "match_mode": "ip_mac",
+        "ip": "192.168.3.22",
+        "mac": "02:00:00:00:03:22",
+        "ipv6_mode": "mac",
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "443",
+          "custom_ports": "",
+          "udp": true,
+          "quic_block": true,
+          "legacy_udp_port_coupling": false
+        },
+        "port_slot": 3341,
+        "rules": [
+          {
+            "id": "tv_media",
+            "enabled": true,
+            "name": "媒体",
+            "match_type": "preset",
+            "preset_id": "media",
+            "custom_domains": [],
+            "custom_ips": [],
+            "protocol": [],
+            "network": "tcp,udp",
+            "port": "",
+            "target": {
+              "kind": "node",
+              "node_id": "2",
+              "identity": "media-b",
+              "label_snapshot": "媒体出口乙"
+            }
+          },
+          {
+            "id": "tv_paused",
+            "enabled": false,
+            "name": "暂停的直连",
+            "match_type": "any",
+            "preset_id": "",
+            "custom_domains": [],
+            "custom_ips": [],
+            "protocol": [],
+            "network": "tcp,udp",
+            "port": "",
+            "target": {
+              "kind": "direct"
+            }
+          }
+        ],
+        "default_target": {
+          "kind": "direct"
+        },
+        "outbound_order": [
+          "node:2@media-b",
+          "direct"
+        ],
+        "global_ack": false,
+        "global_ack_digest": "",
+        "mac_hint": "02:00:00:00:03:22"
+      },
+      {
+        "id": "lan",
+        "name": "直连网段",
+        "enabled": true,
+        "icon": "device",
+        "mode": 0,
+        "match_mode": "ip",
+        "ip": "192.168.3.0/24",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "common",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": false,
+          "legacy_udp_port_coupling": false
+        },
+        "port_slot": null,
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [
+          "direct",
+          "block",
+          "main"
+        ],
+        "global_ack": false,
+        "global_ack_digest": "",
+        "mac_hint": ""
+      },
+      {
+        "id": "nas",
+        "name": "群晖",
+        "enabled": true,
+        "icon": "device",
+        "mode": 2,
+        "match_mode": "ip_mac",
+        "ip": "192.168.50.11",
+        "mac": "02:00:00:00:50:11",
+        "ipv6_mode": "mac",
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "web",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": false,
+          "legacy_udp_port_coupling": false
+        },
+        "port_slot": null,
+        "rules": [
+          {
+            "id": "nas_dev",
+            "enabled": true,
+            "name": "代码托管",
+            "match_type": "preset",
+            "preset_id": "github",
+            "custom_domains": [],
+            "custom_ips": [],
+            "protocol": [],
+            "network": "tcp",
+            "port": "443",
+            "target": {
+              "kind": "node",
+              "node_id": "2",
+              "identity": "media-b",
+              "label_snapshot": "媒体出口乙"
+            }
+          }
+        ],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [
+          "node:2@media-b",
+          "main"
+        ],
+        "global_ack": false,
+        "global_ack_digest": "",
+        "mac_hint": "02:00:00:00:50:11"
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [
+        "direct",
+        "block",
+        "main"
+      ],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "shared": {
+    "version": 2,
+    "rev": 7,
+    "updated_at": 1797690000,
+    "blacklist_policy": "after_user_rules",
+    "migration_meta": null,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": true,
+      "quic_block": true,
+      "legacy_udp_port_coupling": false
+    },
+    "default_acl_mode": 0,
+    "devices": [
+      {
+        "id": "follow",
+        "name": "原跟随设备",
+        "enabled": true,
+        "icon": "device",
+        "mode": 5,
+        "match_mode": "ip",
+        "ip": "192.168.3.70",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "outbound_policy": "follow_shunt",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "custom",
+          "custom_ports": "22",
+          "udp": true,
+          "quic_block": true,
+          "legacy_udp_port_coupling": false
+        },
+        "port_slot": null,
+        "rules": [],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [
+          "direct",
+          "block",
+          "main"
+        ],
+        "global_ack": false,
+        "global_ack_digest": "",
+        "mac_hint": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [
+        {
+          "id": "via",
+          "enabled": true,
+          "name": "共享树出口",
+          "match_type": "any",
+          "preset_id": "",
+          "custom_domains": [],
+          "custom_ips": [],
+          "protocol": [],
+          "network": "tcp",
+          "port": "22",
+          "target": {
+            "kind": "node",
+            "node_id": "2",
+            "identity": "media-b",
+            "label_snapshot": "媒体出口乙"
+          }
+        }
+      ],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [
+        "direct",
+        "block",
+        "main"
+      ],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "ondemand": {
+    "version": 2,
+    "rev": 7,
+    "updated_at": 1797690000,
+    "blacklist_policy": "after_user_rules",
+    "migration_meta": null,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": true,
+      "quic_block": true,
+      "legacy_udp_port_coupling": false
+    },
+    "default_acl_mode": 0,
+    "devices": [
+      {
+        "id": "ond",
+        "name": "按需设备",
+        "enabled": true,
+        "icon": "device",
+        "mode": 7,
+        "match_mode": "ip",
+        "ip": "192.168.3.60",
+        "mac": "",
+        "ipv6_mode": "skip",
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "on_demand",
+          "ports": "all",
+          "custom_ports": "",
+          "udp": true,
+          "quic_block": true,
+          "legacy_udp_port_coupling": false
+        },
+        "port_slot": 3342,
+        "rules": [
+          {
+            "id": "udp_block",
+            "enabled": true,
+            "name": "UDP 3000 屏蔽",
+            "match_type": "any",
+            "preset_id": "",
+            "custom_domains": [],
+            "custom_ips": [],
+            "protocol": [],
+            "network": "udp",
+            "port": "3000",
+            "target": {
+              "kind": "block"
+            }
+          },
+          {
+            "id": "static",
+            "enabled": true,
+            "name": "地址候选",
+            "match_type": "custom",
+            "preset_id": "",
+            "custom_domains": [],
+            "custom_ips": [
+              "8.8.8.8/32"
+            ],
+            "protocol": [],
+            "network": "udp",
+            "port": "",
+            "target": {
+              "kind": "main"
+            }
+          }
+        ],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [
+          "direct",
+          "block",
+          "main"
+        ],
+        "global_ack": false,
+        "global_ack_digest": "",
+        "mac_hint": ""
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [
+        "direct",
+        "block",
+        "main"
+      ],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  },
+  "edge": {
+    "version": 2,
+    "rev": 7,
+    "updated_at": 1797690000,
+    "blacklist_policy": "after_user_rules",
+    "migration_meta": null,
+    "default_gate": {
+      "ingress_mode": "chnroute",
+      "ports": "443",
+      "custom_ports": "",
+      "udp": true,
+      "quic_block": true,
+      "legacy_udp_port_coupling": false
+    },
+    "default_acl_mode": 0,
+    "devices": [
+      {
+        "id": "nas",
+        "name": "群晖",
+        "enabled": true,
+        "icon": "device",
+        "mode": 2,
+        "match_mode": "ip_mac",
+        "ip": "192.168.50.11",
+        "mac": "02:00:00:00:50:11",
+        "ipv6_mode": "mac",
+        "outbound_policy": "pin_main",
+        "gate": {
+          "ingress_mode": "chnroute",
+          "ports": "web",
+          "custom_ports": "",
+          "udp": false,
+          "quic_block": false,
+          "legacy_udp_port_coupling": false
+        },
+        "port_slot": null,
+        "rules": [
+          {
+            "id": "nas_dev",
+            "enabled": true,
+            "name": "代码托管",
+            "match_type": "preset",
+            "preset_id": "github",
+            "custom_domains": [],
+            "custom_ips": [],
+            "protocol": [],
+            "network": "tcp",
+            "port": "443",
+            "target": {
+              "kind": "node",
+              "node_id": "2",
+              "identity": "media-b",
+              "label_snapshot": "媒体出口乙"
+            }
+          }
+        ],
+        "default_target": {
+          "kind": "main"
+        },
+        "outbound_order": [
+          "node:2@media-b",
+          "main"
+        ],
+        "global_ack": false,
+        "global_ack_digest": "",
+        "mac_hint": "02:00:00:00:50:11"
+      }
+    ],
+    "remaining_xray": {
+      "rules": [],
+      "default_target": {
+        "kind": "main"
+      },
+      "outbound_order": [
+        "direct",
+        "block",
+        "main"
+      ],
+      "global_ack": false,
+      "global_ack_digest": ""
+    }
+  }
+}

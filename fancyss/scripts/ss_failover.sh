@@ -68,18 +68,10 @@ failover_shunt_default_is_direct() {
 	esac
 }
 
+# A blank fallback follows the primary without a write. Numeric targets
+# (even one equal to the previous primary), DIRECT and REJECT are fixed.
 failover_sync_shunt_default() {
-	local target="$1" shunt_default="" identity=""
-	[ "$(dbus get ss_basic_mode)" = 7 ] || return 0
-	shunt_default=$(dbus get ss_basic_shunt_default_node)
-	failover_shunt_default_is_direct "$shunt_default" && return 0
-	dbus set "ss_basic_shunt_default_node=$target" || return 1
-	if [ "$(fss_detect_storage_schema)" = 2 ]; then
-		identity=$(fss_get_node_identity_by_id "$target") || return 1
-		[ -n "$identity" ] && dbus set "ss_basic_shunt_default_node_identity=$identity" || return 1
-	else
-		dbus remove ss_basic_shunt_default_node_identity >/dev/null 2>&1 || true
-	fi
+	return 0
 }
 
 failover_refs_match() {
@@ -91,15 +83,6 @@ failover_refs_match() {
 		[ -n "$primary_identity" ] && [ "$(dbus get fss_node_current)" = "$primary" ] &&
 			[ "$(dbus get "$FSS_CURRENT_NODE_IDENTITY_DBUS_KEY")" = "$primary_identity" ] || return 1
 	fi
-	if [ "$(dbus get ss_basic_mode)" = 7 ]; then
-		shunt_default=$(dbus get ss_basic_shunt_default_node)
-		if ! failover_shunt_default_is_direct "$shunt_default"; then
-			[ "$shunt_default" = "$primary" ] || return 1
-			if [ -n "$primary_identity" ]; then
-				[ "$(dbus get ss_basic_shunt_default_node_identity)" = "$primary_identity" ] || return 1
-			fi
-		fi
-	fi
 	[ "$(fss_detect_storage_schema)" = 2 ] || return 0
 	[ -n "$backup" ] || return 0
 	identity=$(fss_get_node_identity_by_id "$backup") || return 1
@@ -110,17 +93,25 @@ failover_refs_match() {
 # skipd writes one key at a time. Replay only a verified transaction whose
 # references still belong to the original pair. Respect subsequent manual edits.
 failover_commit_pending() {
-	local pending old new policy cur backup expected_backup=""
+	local pending old new policy old_identity new_identity cur backup expected_backup=""
 	pending=$(dbus get ss_failover_pending)
 	[ -n "$pending" ] || return 0
 	# A previous process may have stopped after changing the live core.
 	[ "${1:-}" != recovery ] || rm -f "$WAN_STATE"
-	IFS=' ' read -r old new policy <<-EOF
+	IFS=' ' read -r old new policy old_identity new_identity <<-EOF
 	$pending
 	EOF
 	case "$old" in ''|*[!0-9]*) dbus remove ss_failover_pending; return 0 ;; esac
 	case "$new" in ''|*[!0-9]*) dbus remove ss_failover_pending; return 0 ;; esac
 	case "$policy" in 1|2|3) ;; *) dbus remove ss_failover_pending; return 0 ;; esac
+	if [ "$(fss_detect_storage_schema)" = 2 ] && {
+		[ -z "$old_identity" ] || [ -z "$new_identity" ] ||
+		[ "$old_identity" != "$(fss_get_node_identity_by_id "$old")" ] ||
+		[ "$new_identity" != "$(fss_get_node_identity_by_id "$new")" ]
+	}; then
+		dbus remove ss_failover_pending
+		return 1
+	fi
 	cur=$(fss_get_current_node_id)
 	backup=$(fss_get_failover_node_id)
 	if { [ "$cur" != "$old" ] && [ "$cur" != "$new" ]; } ||
@@ -142,7 +133,22 @@ failover_accept() {
 	# Read the saved selection again, outside the candidate's runtime override.
 	local fss_trial_node="" expected_backup=""
 	failover_probe && failover_selection_matches || return 1
-	dbus set "ss_failover_pending=$previous $target $strategy" && failover_commit_pending || return 1
+	if [ -n "${fss_trial_identity:-}" ]; then
+		[ "$(fss_get_node_identity_by_id "$target")" = "$fss_trial_identity" ] &&
+			[ "$(fss_get_node_identity_by_id "$previous")" = "$fss_previous_identity" ] || return 1
+	fi
+	failover_save_verified
+}
+
+failover_save_verified() {
+	local expected_backup="" pair=""
+	if [ "$(fss_detect_storage_schema)" = 2 ]; then
+		local a b
+		a=$(fss_get_node_identity_by_id "$previous") && b=$(fss_get_node_identity_by_id "$target") || return 1
+		[ -n "$a" ] && [ -n "$b" ] && [ "$a" = "${fss_previous_identity:-$a}" ] && [ "$b" = "${fss_trial_identity:-$b}" ] || return 1
+		pair=" $a $b"
+	fi
+	dbus set "ss_failover_pending=$previous $target $strategy$pair" && failover_commit_pending || return 1
 	[ "$strategy" != 1 ] || expected_backup=$previous
 	failover_refs_match "$target" "$expected_backup" || return 1
 	dbus set ss_heart_beat=1
@@ -159,7 +165,20 @@ failover_switch() {
 	if [ "$ss_basic_mode" = 7 ]; then
 		fss_require_shunt_lib && fss_shunt_target_is_proxy_node "$target" || { failover_record_failure "$key"; return 1; }
 	fi
-	local previous_listener
+	local previous_listener fss_trial_identity="" fss_previous_identity=""
+	if [ "$(fss_detect_storage_schema)" = 2 ]; then
+		fss_trial_identity=$(fss_get_node_identity_by_id "$target") || return 1
+		fss_previous_identity=$(fss_get_node_identity_by_id "$previous") || return 1
+		[ -n "$fss_trial_identity" ] && [ -n "$fss_previous_identity" ] || return 1
+	fi
+	if type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound; then
+		if fss_catalog_switch "$previous" "$fss_previous_identity" "$target" "$fss_trial_identity"; then
+			failover_save_verified
+			return $?
+		fi
+		failover_record_failure "$key"
+		return 1
+	fi
 	previous_listener=$(fss_socks_listener)
 	rm -f "$WAN_STATE"
 	echo_date "故障转移：开始验证节点 $target，当前节点 $previous。"

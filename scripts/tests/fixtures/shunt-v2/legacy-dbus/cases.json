@@ -1,0 +1,1123 @@
+[
+  {
+    "id": "L01",
+    "title": "空 ACL 的默认模式 0",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "expected_difference",
+    "note": "旧版没有有效自定义行时忽略原值 0，迁移应保留实际生效的跟随主模式。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L02",
+    "title": "已有 ACL，未匹配设备按默认 0 直连",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "有效的第 1 行属于其他设备，默认 0 仍能终止未匹配的 TCP 流量。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "7",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.12",
+      "mac": "02:00:00:00:00:12",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 0,
+      "ports": "all",
+      "udp": false,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS",
+      "terminal": "RETURN",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L03",
+    "title": "旧格式跟随忽略已存端口与 UDP",
+    "covers": [
+      "T01",
+      "T02",
+      "T06"
+    ],
+    "status": "equivalent",
+    "note": "旧数字 2 归为跟随，旧格式只放行五个常用 TCP 端口，UDP 关闭，UDP 443 按目的集合拦截。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "2",
+      "ss_acl_default_mode_format": "1",
+      "ss_acl_default_ports": "all",
+      "ss_acl_default_udp": "1",
+      "ss_acl_default_quic": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 8022,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "22,80,443,8080,8443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS",
+      "terminal": "FALLTHROUGH",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L04",
+    "title": "跟随格式 2 优先读取复数端口键",
+    "covers": [
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "单数为 22，复数为 443。命中 443 说明优先读取复数键。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "follow",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_default_port": "22"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L05",
+    "title": "只有旧单数端口键时回退读取",
+    "covers": [
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "相比 L04 仅删除复数键。单数 22 使 443 未命中。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "follow",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_default_port": "22"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "22",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS",
+      "terminal": "FALLTHROUGH",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L06",
+    "title": "设备 SHU 2 命中大陆网段",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "合成目标只在 chnroute 内，旧 SHU 入口放行。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "7",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0",
+      "ss_basic_shunt_ingress_mode": "2"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": [
+        "chnroute"
+      ]
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "RETURN",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L07",
+    "title": "设备 SHU 5 全量引流",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "相对 L06 仅改引流方式，目的地址由全量入口接管。旧全局树与新独立设备树不能直接等同。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "7",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0",
+      "ss_basic_shunt_ingress_mode": "5"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": [
+        "chnroute"
+      ]
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 5,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L08",
+    "title": "DIRECT 兜底且没有活动规则",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "expected_difference",
+    "note": "旧版在无活动分流规则时按主节点转发，迁移应报告与字面 DIRECT 的差异。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "follow",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_basic_shunt_default_node": "DIRECT"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L09",
+    "title": "DIRECT 兜底且有一条未命中规则",
+    "covers": [
+      "T01",
+      "T02"
+    ],
+    "status": "equivalent",
+    "note": "相比 L08 增加一条未命中的有效规则，此时已进入 Xray 并从 direct 直出。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "follow",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_basic_shunt_default_node": "DIRECT"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [
+      {
+        "id": "probe",
+        "enabled": "1",
+        "source": "custom",
+        "target_node_id": "1",
+        "target_node_identity": "main",
+        "text": "full:other.example"
+      }
+    ],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L10",
+    "title": "旧联合匹配不接管 IPv6",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "旧版 IP 与 MAC 联合仅生成 IPv4 来源条件。IPv6 走默认直连，迁移应保留 skip。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip_mac",
+      "ss_acl_mode_1": "7",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0",
+      "ss_acl_mac_1": "02:00:00:00:00:09"
+    },
+    "query": {
+      "family": 6,
+      "ip": "2001:db8:1::9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "2001:db8:2::8",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": "-s 192.0.2.9 -m mac --mac-source 02:00:00:00:00:09",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 0,
+      "ports": "all",
+      "udp": false,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS6",
+      "terminal": "RETURN",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L11",
+    "title": "旧 MAC 方式接管两种地址族",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "相比 L10 只改匹配模式，IPv6 使用来源 MAC，命中旧共享分流入站。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "mac",
+      "ss_acl_mode_1": "7",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0",
+      "ss_acl_mac_1": "02:00:00:00:00:09"
+    },
+    "query": {
+      "family": 6,
+      "ip": "2001:db8:1::9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "2001:db8:2::8",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-m mac --mac-source 02:00:00:00:00:09",
+      "source6": "-m mac --mac-source 02:00:00:00:00:09",
+      "default_mode": 0,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS6_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L12",
+    "title": "游戏模式覆盖端口和 UDP 开关",
+    "covers": [
+      "T01",
+      "T06"
+    ],
+    "status": "expected_difference",
+    "note": "旧版即使记录 443 和 UDP 关闭，支持 UDP 的节点在游戏模式仍按全端口和 UDP 开启运行。",
+    "dbus": {
+      "ss_basic_mode": "2",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "3",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "udp",
+      "port": 3478,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 3,
+      "ports": "all",
+      "udp": true,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_GAM",
+      "terminal": "TPROXY",
+      "inbound": "redir-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L13",
+    "title": "UDP 关闭时强制为 443 启用 QUIC 过滤",
+    "covers": [
+      "T06"
+    ],
+    "status": "expected_difference",
+    "note": "旧版 UDP 与 QUIC 均为 0 时，非直连设备仍对待代理目标 UDP 443 生成 REJECT。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "2",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "udp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 2,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_CHN",
+      "terminal": "REJECT",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "reject",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L14",
+    "title": "节点旧 ID 被复用且身份已迁往新 ID",
+    "covers": [
+      "T07",
+      "T08"
+    ],
+    "status": "expected_difference",
+    "note": "固定节点目录中 3 的身份为 new，old 只对应 7。旧解析先接受仍可用的编号 3，新计划应按唯一身份改绑 7。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "follow",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [
+      {
+        "id": "probe",
+        "enabled": "1",
+        "source": "custom",
+        "target_node_id": "3",
+        "target_node_identity": "old",
+        "text": "full:probe.example"
+      }
+    ],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_probe_domain",
+      "logical_rule_id": "probe",
+      "outbound": "proxy3",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L15",
+    "title": "REJECT 规则命中精确域名",
+    "covers": [
+      "T07"
+    ],
+    "status": "equivalent",
+    "note": "真实旧规则生成器将 REJECT 映射到 reject，此处是 Xray 规则屏蔽而非内核 UDP 443 过滤。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "follow",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [
+      {
+        "id": "probe",
+        "enabled": "1",
+        "source": "custom",
+        "target_node_id": "REJECT",
+        "target_node_identity": "",
+        "text": "full:probe.example"
+      }
+    ],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 7,
+      "mode": 7,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_SHU",
+      "terminal": "REDIRECT",
+      "inbound": "tproxy-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_probe_domain",
+      "logical_rule_id": "probe",
+      "outbound": "reject",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L16",
+    "title": "空匹配字段遇到 CIDR 和已存 MAC",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "equivalent",
+    "note": "旧缺省匹配方式下 CIDR 优先使用网段，即使 DBus 同时存有 MAC。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.0/24",
+      "ss_acl_mode_1": "0",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0",
+      "ss_acl_mac_1": "02:00:00:00:00:09"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.0/24",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 0,
+      "ports": "all",
+      "udp": false,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS",
+      "terminal": "RETURN",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L17",
+    "title": "联合匹配缺失 MAC 和邻居表",
+    "covers": [
+      "T01",
+      "T03"
+    ],
+    "status": "indeterminate",
+    "note": "隔离邻居表为空时该行被跳过、测试流量命中默认 0。真实网络可能学习到 MAC，迁移不得擅自改为仅 IP。",
+    "dbus": {
+      "ss_basic_mode": "7",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip_mac",
+      "ss_acl_mode_1": "7",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": null,
+      "source6": null,
+      "default_mode": 0,
+      "mode": 0,
+      "ports": "all",
+      "udp": false,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS",
+      "terminal": "RETURN",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": true
+    }
+  },
+  {
+    "id": "L18",
+    "title": "回国模式 TCP 链尾",
+    "covers": [
+      "T06"
+    ],
+    "status": "expected_difference",
+    "note": "未命中任何目的集合时，旧回国模式 TCP 在链尾放行。与统一新策略的其余流量转发有差异。",
+    "dbus": {
+      "ss_basic_mode": "6",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "6",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "1",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 6,
+      "ports": "443",
+      "udp": true,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_HOM",
+      "terminal": "FALLTHROUGH",
+      "inbound": null,
+      "inbound_port": null,
+      "rule_id": null,
+      "logical_rule_id": null,
+      "outbound": "direct",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L19",
+    "title": "模式 2 旧白黑名单重叠",
+    "covers": [
+      "T03"
+    ],
+    "status": "expected_difference",
+    "note": "合成目标同时命中白名单和黑名单。旧 CHN 链黑名单在前，按新白名单优先策略将改为直连。",
+    "dbus": {
+      "ss_basic_mode": "2",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "2",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "0",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "tcp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": [
+        "black_list",
+        "white_list"
+      ]
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 2,
+      "ports": "443",
+      "udp": false,
+      "quic": true,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_CHN",
+      "terminal": "REDIRECT",
+      "inbound": "redir-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L20",
+    "title": "UDP 沿用 TCP 端口并跌落到默认主机",
+    "covers": [
+      "T03",
+      "T06"
+    ],
+    "status": "expected_difference",
+    "note": "旧设备只选 443，UDP 3478 未进该设备分支，随后由默认全端口规则代理。新设备首匹配锁定不可自然复现此跌落。",
+    "dbus": {
+      "ss_basic_mode": "2",
+      "ss_acl_default_mode": "follow",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "all",
+      "ss_acl_default_udp": "1",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "2",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "1",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "udp",
+      "port": 3478,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "default",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 2,
+      "mode": 2,
+      "ports": "all",
+      "udp": true,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_CHN",
+      "terminal": "TPROXY",
+      "inbound": "redir-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  },
+  {
+    "id": "L21",
+    "title": "回国模式 UDP 链尾",
+    "covers": [
+      "T06"
+    ],
+    "status": "equivalent",
+    "note": "未命中任何目的集合且 QUIC 未拦截时，旧回国模式 UDP 链尾经 TPROXY 进入当前核心。",
+    "dbus": {
+      "ss_basic_mode": "6",
+      "ss_acl_default_mode": "0",
+      "ss_acl_default_mode_format": "2",
+      "ss_acl_default_ports": "443",
+      "ss_acl_default_udp": "0",
+      "ss_acl_default_quic": "0",
+      "ss_acl_ip_1": "192.0.2.9",
+      "ss_acl_match_1": "ip",
+      "ss_acl_mode_1": "6",
+      "ss_acl_port_1": "443",
+      "ss_acl_udp_1": "1",
+      "ss_acl_quic_1": "0"
+    },
+    "query": {
+      "family": 4,
+      "ip": "192.0.2.9",
+      "mac": "02:00:00:00:00:09",
+      "network": "udp",
+      "port": 443,
+      "destIp": "198.51.100.18",
+      "domain": "probe.example",
+      "sets": []
+    },
+    "rules": [],
+    "expected": {
+      "device_id": "acl_1",
+      "source4": "-s 192.0.2.9",
+      "source6": null,
+      "default_mode": 0,
+      "mode": 6,
+      "ports": "443",
+      "udp": true,
+      "quic": false,
+      "shunt_ingress": 2,
+      "chain": "SHADOWSOCKS_HOM",
+      "terminal": "TPROXY",
+      "inbound": "redir-in",
+      "inbound_port": 3333,
+      "rule_id": "fss_default",
+      "logical_rule_id": "fss_default",
+      "outbound": "proxy1",
+      "needs_dynamic_evidence": false
+    }
+  }
+]

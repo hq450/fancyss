@@ -8,6 +8,7 @@ FSS_BASE_SKIP_ACL_INIT=1
 source /koolshare/scripts/ss_base.sh
 unset FSS_BASE_EAGER_NODE_ENV FSS_BASE_SKIP_SHUNT_SOURCE FSS_BASE_SKIP_ACL_INIT
 source /koolshare/scripts/ss_node_common.sh
+. /koolshare/scripts/ss_lifecycle.sh
 [ -f /koolshare/scripts/ss_subscribe_profile_lib.sh ] && source /koolshare/scripts/ss_subscribe_profile_lib.sh
 LOG_FILE=/tmp/upload/ss_log.txt
 
@@ -75,7 +76,7 @@ generate_legacy_backup_file(){
 generate_native_backup_file(){
 	local output_file="$1"
 	echo_date "开始生成新版本JSON配置..." >&2
-	echo_date "新版本JSON配置会完整导出普通配置、ACL配置和全部节点；节点较多时可能耗时较长，请耐心等待。" >&2
+	echo_date "私有 JSON 含节点凭据、订阅、ACL、高级分流运行版和草稿，请勿公开分享。节点较多时可能耗时较长，请耐心等待。" >&2
 	if ! fss_export_native_backup "${output_file}" report_export_progress;then
 		echo_date "新版本JSON配置生成失败，请检查配置数据后重试。" >&2
 		return 1
@@ -104,6 +105,7 @@ backup_conf_json(){
 backup_tar_copy_file(){
 	local src="$1"
 	local dst="$2"
+	[ ! -L "$src" ] || return 1
 	[ -f "${src}" ] || return 0
 	cp -f "${src}" "${dst}"
 }
@@ -121,6 +123,8 @@ backup_tar_copy_bin(){
 			echo_date "ℹ️检测到 ${bin_name} 复用本机固件内置程序（${link_target}），已跳过打包以免跨固件缺动态库。"
 			return 0
 			;;
+		/data/"$bin_name") [ ! -L "$link_target" ] || return 1 ;;
+		*) return 1 ;;
 		esac
 	fi
 	if [ ! -f "${src}" ]; then
@@ -184,8 +188,9 @@ backup_tar_write_ready_marker(){
 }
 
 backup_tar_do(){
+	(
 	local pkg_name pkg_arch pkg_type pkg_exta pkg_vers _pkg_name pack_ts final_name
-	local tmp_avail_kb min_req_kb stage_dir target_dir tmp_tgz
+	local tmp_avail_kb min_req_kb target_dir
 	local _item="" _src="" _base="" _user_post_cnt=0
 
 	prepare_download_dir
@@ -200,6 +205,7 @@ backup_tar_do(){
 	pkg_vers=$(dbus get ss_basic_version_local)
 	[ -n "${pkg_vers}" ] || pkg_vers=$(cat /koolshare/ss/version 2>/dev/null | tr -d '\r\n')
 	pack_ts=$(date '+%Y%m%d_%H%M%S')
+	case "$pkg_name$pkg_arch$pkg_type$pkg_exta$pkg_vers" in *[!A-Za-z0-9_.-]*) return 1 ;; esac
 	_pkg_name=${pkg_name}_${pkg_arch}_${pkg_type}${pkg_exta}
 	if [ -n "${_pkg_name}" ] && [ -n "${pkg_vers}" ]; then
 		final_name="${_pkg_name}_${pkg_vers}_${pack_ts}.tar.gz"
@@ -217,10 +223,14 @@ backup_tar_do(){
 		return 1
 	fi
 
-	stage_dir="/tmp/fancyss_pack_stage.$$"
+	umask 077
+	for _src in /koolshare/res /koolshare/res/app /koolshare/ss/rules /koolshare/ss/rules_ng2 /koolshare/ss/rules_ng2/dat /koolshare/ss/rules_ng2/meta /koolshare/ss/postscripts; do
+		[ ! -L "$_src" ] || return 1
+	done
+	stage_dir=$(fss_private_dir /tmp/fancyss_pack_stage) || return 1
+	trap 'rm -rf "$stage_dir"; rm -f "$tmp_tgz"' EXIT
 	target_dir="${stage_dir}/shadowsocks"
 	tmp_tgz="/tmp/files/.shadowsocks.tar.gz.tmp.$$"
-	rm -rf "${stage_dir}" "${tmp_tgz}"
 	if ! mkdir -p "${target_dir}/bin" "${target_dir}/scripts" "${target_dir}/webs" "${target_dir}/res" \
 		"${target_dir}/ss/rules" "${target_dir}/ss/postscripts"; then
 		echo_date "❌创建打包临时目录失败！"
@@ -237,24 +247,28 @@ backup_tar_do(){
 		backup_tar_write_ready_marker "ERR" "missing_install_sh"
 		return 1
 	fi
-	backup_tar_copy_file /koolshare/scripts/ss_install.sh "${target_dir}/install.sh"
-	backup_tar_copy_file /koolshare/scripts/uninstall_shadowsocks.sh "${target_dir}/uninstall.sh"
+	backup_tar_copy_file /koolshare/scripts/ss_install.sh "${target_dir}/install.sh" || return 1
+	backup_tar_copy_file /koolshare/scripts/uninstall_shadowsocks.sh "${target_dir}/uninstall.sh" || return 1
 
-	# 3. Runtime scripts (exclude duplicate ss_install.sh, internal sslinks_login.sh, and temp/bak files)
-	for _src in /koolshare/scripts/ss_*; do
-		[ -f "${_src}" ] || continue
-		_base="${_src##*/}"
-		case "${_base}" in
-		ss_install.sh|sslinks_login.sh|*.bak|*.tmp|*.log|*~)
-			continue
-			;;
-		esac
-		cp -f "${_src}" "${target_dir}/scripts/${_base}" || {
-			echo_date "❌复制脚本失败：${_base}"
-			rm -rf "${stage_dir}"
-			backup_tar_write_ready_marker "ERR" "copy_scripts_failed"
-			return 1
-		}
+	# Only package known entry points. A matching prefix proves no ownership.
+	for _base in ss_admin.sh ss_admin_fields.sh ss_admin_policy.sh ss_admin_profile.sh \
+		ss_admin_views.sh ss_base.sh ss_base_dns.sh ss_chinadns_cache.sh \
+		ss_common_util.sh ss_conf.sh ss_config.sh ss_cron.sh \
+		ss_dns_cache_common.sh ss_dns_chinadns.sh ss_dns_joint.sh ss_dns_smartdns.sh \
+		ss_dns_test.sh ss_failover.sh ss_iptables.sh ss_jq.sh \
+		ss_lifecycle.sh ss_listeners.sh ss_local_import.sh ss_log.sh \
+		ss_node_backup.sh ss_node_cache.sh ss_node_common.sh ss_node_defaults.jq \
+		ss_node_migrate.sh ss_node_postsave.sh ss_node_shunt.sh ss_node_subscribe.sh \
+		ss_parse_ip_geoip.sh ss_partial_apply.sh ss_pkg_meta.sh ss_posix_cksum.awk \
+		ss_proc_status.sh ss_reboot_job.sh ss_rule_update.sh ss_shunt_archive.sh \
+		ss_shunt_backup.sh ss_shunt_bridge.sh ss_shunt_bridge_host.sh ss_shunt_catalog.sh \
+		ss_shunt_dispatch.sh ss_shunt_hot_reload.sh ss_shunt_managed.sh ss_shunt_stats.sh \
+		ss_shunt_transaction.sh ss_smartdns_cache.sh ss_status.sh ss_status_daemon.sh \
+		ss_status_main.sh ss_status_reset.sh ss_status_ws.sh ss_subscribe_profile.sh \
+		ss_subscribe_profile_lib.sh ss_update.sh ss_update_common.sh ss_wan.sh \
+		ss_webtest.sh ss_xray.sh
+	do
+		backup_tar_copy_file "/koolshare/scripts/$_base" "$target_dir/scripts/" || return 1
 	done
 
 	# 4. Binaries (exact full/lite manifest, skipping firmware-builtin symlinks)
@@ -281,7 +295,7 @@ backup_tar_do(){
 	fi
 
 	# 5. Web UI & static resources
-	cp -f /koolshare/webs/Module_shadowsocks*.asp "${target_dir}/webs/" || {
+	backup_tar_copy_file /koolshare/webs/Module_shadowsocks.asp "${target_dir}/webs/" || {
 		echo_date "❌复制 Web 页面失败！"
 		rm -rf "${stage_dir}"
 		backup_tar_write_ready_marker "ERR" "copy_webs_failed"
@@ -289,52 +303,58 @@ backup_tar_do(){
 	}
 	for _item in arrow-down.gif arrow-top.gif arrow-up.gif accountadd.png \
 		accountdelete.png accountedit.png edit.png icon-shadowsocks.png \
-		qrcode.png speed.png speed_blue.png ss-menu.js ss-admin.js ss-xdrive.js \
+		qrcode.png speed.png speed_blue.png ss-menu.js ss-admin.js ss-xdrive.js ss-shunt-page.js \
 		dns_servers.json.js shunt_manifest.json.js tablednd.js qrcode.js fancyss.css flag-emoji.css
 	do
-		backup_tar_copy_file "/koolshare/res/${_item}" "${target_dir}/res/"
+		backup_tar_copy_file "/koolshare/res/${_item}" "${target_dir}/res/" || return 1
 	done
 	if [ -f "/koolshare/res/layer.js" ]; then
-		backup_tar_copy_file "/koolshare/res/layer.js" "${target_dir}/res/"
+		backup_tar_copy_file "/koolshare/res/layer.js" "${target_dir}/res/" || return 1
 	elif [ -f "/koolshare/res/layer/layer.js" ]; then
-		backup_tar_copy_file "/koolshare/res/layer/layer.js" "${target_dir}/res/"
+		backup_tar_copy_file "/koolshare/res/layer/layer.js" "${target_dir}/res/" || return 1
 	fi
 
 	# 6. Clean /koolshare/ss assets only (explicitly exclude runtime configs, .installed_sizes & custom postscripts)
-	backup_tar_copy_file /koolshare/ss/ssconfig.sh "${target_dir}/ss/"
-	backup_tar_copy_file /koolshare/ss/version "${target_dir}/ss/"
-	backup_tar_copy_file /koolshare/ss/websocket "${target_dir}/ss/"
-	for _item in airport-profile.json dnsmasq.postconf node-tool.conf; do
-		backup_tar_copy_file "/koolshare/ss/rules/${_item}" "${target_dir}/ss/rules/"
+	backup_tar_copy_file /koolshare/ss/ssconfig.sh "${target_dir}/ss/" || return 1
+	backup_tar_copy_file /koolshare/ss/version "${target_dir}/ss/" || return 1
+	backup_tar_copy_file /koolshare/ss/websocket "${target_dir}/ss/" || return 1
+	for _item in ss_shunt_chinadns.sh ss_shunt_cold.sh ss_shunt_dual.sh ss_shunt_helpers.sh \
+		ss_shunt_launch.sh ss_shunt_ondemand.sh ss_shunt_slots.sh ss_shunt_smartdns.sh \
+		ss_shunt_tcp4.sh ss_shunt_tiers.sh ss_shunt_trial.sh ss_shunt_txn_lab.sh \
+		ss_shunt_udp4.sh
+	do
+		backup_tar_copy_file "/koolshare/ss/$_item" "$target_dir/ss/" || return 1
 	done
-	if [ -d "/koolshare/ss/rules_ng2" ]; then
-		cp -rf /koolshare/ss/rules_ng2 "${target_dir}/ss/" || {
-			echo_date "❌复制规则文件失败！"
-			rm -rf "${stage_dir}"
-			backup_tar_write_ready_marker "ERR" "copy_rules_failed"
-			return 1
-		}
-	fi
-	backup_tar_copy_file /koolshare/ss/postscripts/change_my_name.sh "${target_dir}/ss/postscripts/"
-	if [ -d "/koolshare/ss/postscripts" ]; then
-		for _src in /koolshare/ss/postscripts/*; do
-			[ -e "${_src}" ] || continue
-			_base="${_src##*/}"
-			[ "${_base}" = "change_my_name.sh" ] && continue
-			_user_post_cnt=$((_user_post_cnt + 1))
-		done
-		if [ "${_user_post_cnt}" -gt 0 ]; then
-			echo_date "🔒已自动跳过 ${_user_post_cnt} 个用户自定义 postscripts 脚本，避免泄露个人配置。"
-		fi
-	fi
+	mkdir -p "$target_dir/res/app" "$target_dir/ss/rules_ng2/dat" "$target_dir/ss/rules_ng2/meta" || return 1
+	for _item in res/app/shunt-v2.js res/app/shunt-v2.css ss/rules_ng2/dat/geosite.dat ss/rules_ng2/dat/geoip.dat \
+		ss/rules_ng2/meta/assets.json ss/rules_ng2/meta/presets.json ss/rules_ng2/meta/rule_counts.json
+	do
+		backup_tar_copy_file "/koolshare/$_item" "$target_dir/$_item" || return 1
+	done
+	# Editable templates can contain a user's subscription mappings.
+	# Copy only the distribution originals, never local modifications.
+	for _item in 3d277f4cc1c95c2f1857f195d97e48a0:ss/postscripts/change_my_name.sh cd1c3827a1fe28a6d62d0359c6825733:ss/rules/airport-profile.json adc6abf7cdc9c3b3ea0659e2797a3f6d:ss/rules/dnsmasq.postconf 68c692be0e78e0599783fe5355031b28:ss/rules/node-tool.conf
+	do
+		_src="/koolshare/${_item#*:}"
+		[ -f "$_src" ] && [ ! -L "$_src" ] || continue
+		[ "$(md5sum <"$_src" | cut -d' ' -f1)" = "${_item%%:*}" ] || continue
+		backup_tar_copy_file "$_src" "$target_dir/${_item#*:}" || return 1
+	done
+	for _item in install.sh uninstall.sh webs/Module_shadowsocks.asp scripts/ss_config.sh \
+		scripts/ss_shunt_backup.sh scripts/ss_lifecycle.sh scripts/ss_shunt_archive.sh \
+		res/ss-shunt-page.js res/app/shunt-v2.js res/app/shunt-v2.css bin/node-tool \
+		ss/ssconfig.sh ss/version ss/rules_ng2/dat/geosite.dat ss/rules_ng2/dat/geoip.dat \
+		ss/rules_ng2/meta/assets.json ss/rules_ng2/meta/presets.json ss/rules_ng2/meta/rule_counts.json
+	do
+		[ -s "$target_dir/$_item" ] || { echo_date "程序资产不完整，已取消分享包。"; return 1; }
+	done
 
 	# 7. Arch tag & size/md5 manifest for accurate incremental install.sh
 	echo "${pkg_arch}" > "${target_dir}/.valid"
 	if backup_tar_generate_manifest "${target_dir}"; then
 		echo_date "ℹ️已生成安装包校验清单（.size_manifest）。"
 	else
-		echo_date "⚠️生成 .size_manifest 失败，安装包将回退为常规覆盖安装模式。"
-		rm -f "${target_dir}/.size_manifest"
+		echo_date "生成安装清单失败，已取消打包。"; return 1
 	fi
 
 	# 8. Create archive atomically
@@ -363,6 +383,7 @@ backup_tar_do(){
 	echo_date "打包完毕！正在触发浏览器下载..."
 	backup_tar_write_ready_marker "OK" "${final_name}"
 	return 0
+	)
 }
 
 backup_tar(){
@@ -371,7 +392,7 @@ backup_tar(){
 }
 
 list_ss_clearable_keys(){
-	dbus list ss | cut -d "=" -f 1 | grep -v "version" | grep -v "ssserver_" | grep -v "ssid_" | grep -v "ss_basic_state_china" | grep -v "ss_basic_state_foreign"
+	dbus list ss | fss_owned_settings | cut -d "=" -f 1 | grep -v "version" | grep -v "ssserver_" | grep -v "ssid_" | grep -v "ss_basic_state_china" | grep -v "ss_basic_state_foreign"
 }
 
 clear_ss_config_storage(){
@@ -389,10 +410,12 @@ clear_ss_config_storage(){
 		dbus remove "${conf}"
 	done
 	fss_clear_v2_nodes
+	fss_reset_profiles || return 1
 	echo_date "旧配置清理完成：普通配置 ${conf_count} 项，节点 ${node_count} 个。"
 }
 
 remove_now(){
+	fss_profile_idle /koolshare/configs/fancyss || { echo_date "尚有分流事务待恢复，已取消重置。";return 1; }
 	# 1. 关闭插件
 	echo_date "开始清空科学上网配置..."
 	echo_date "清空配置前先关闭科学上网..."
@@ -400,7 +423,7 @@ remove_now(){
 	sh /koolshare/ss/ssconfig.sh stop 2>&1 | grep -v "Terminated"
 
 	# 2. 清空配置
-	clear_ss_config_storage
+	clear_ss_config_storage || return 1
 	
 	# 2. 设置默认值
 	echo_date "设置一些默认参数..."
@@ -446,31 +469,13 @@ remove_now(){
 	echo_date "设置完毕"
 }
 
-remove_silent(){
-	echo_date "先清除已有的参数..."
-	clear_ss_config_storage
-	echo_date "设置一些默认参数..."
-	dbus set ss_basic_version_local=$(cat /koolshare/ss/version) 
-	echo_date "--------------------"
-}
-
 restore_sh(){
 	echo_date "检测到科学上网备份文件..."
 	echo_date "开始恢复配置..."
 	echo_date "兼容SH备份恢复耗时可能较长，请耐心等待..."
-	chmod +x /tmp/upload/ssconf_backup.sh
-	if fss_restore_legacy_backup_sh_fast /tmp/upload/ssconf_backup.sh; then
-		echo_date "兼容SH备份快速恢复完成！"
-	else
-		echo_date "快速恢复失败，回退到兼容恢复模式..."
-		echo_date "开始执行备份脚本..."
-		sh /tmp/upload/ssconf_backup.sh
-		echo_date "备份脚本执行完成，开始迁移节点数据..."
-		if fss_auto_migrate_if_needed 1 >/dev/null 2>&1; then
-			echo_date "节点数据迁移完成！"
-		else
-			echo_date "节点数据迁移未执行或无需迁移，继续..."
-		fi
+	if ! fss_restore_legacy_backup_sh_fast /tmp/upload/ssconf_backup.sh; then
+		echo_date "兼容备份无效或无法恢复，已停止导入。"
+		return 1
 	fi
 	dbus set ss_basic_enable="0"
 	dbus set ss_basic_version_local=$(cat /koolshare/ss/version) 
@@ -710,11 +715,9 @@ case $act in
 	true > ${LOG_FILE}
 	if [ "${ws_flag}" == "0" ];then
 		http_response "$1"
-		remove_silent >> ${LOG_FILE}
 		restore_now >> ${LOG_FILE}
 		echo XU6J03M6 >> ${LOG_FILE}
 	else
-		remove_silent | tee -a ${LOG_FILE}
 		restore_now | tee -a ${LOG_FILE}
 		echo XU6J03M6 | tee -a ${LOG_FILE}
 	fi

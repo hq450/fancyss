@@ -1,0 +1,195 @@
+#!/bin/sh
+# Private worker. Only a firmware-approved profile-grant can publish a
+# job directory. The WS reader has no permission to invoke service actions.
+umask 077
+set -f
+. /koolshare/scripts/ss_admin_policy.sh || exit 1
+. /koolshare/scripts/ss_admin_fields.sh || exit 1
+. /koolshare/scripts/ss_admin_profile.sh || exit 1
+. /koolshare/scripts/ss_shunt_archive.sh || exit 1
+. /koolshare/scripts/ss_shunt_bridge_host.sh || exit 1
+
+bridge_store() {
+	"$profile_tool" shunt-journal --output-dir "$ledger" --stdin
+}
+bridge_error() {
+	jq -cn --slurpfile req body --arg status "$1" --arg text "$2" '
+		($req[0]|{method,requestId,baseRev,planId,candidateDigest}) +
+		{ok:false,status:$status,conflict:($status=="conflict"),message:$text}'
+}
+bridge_receipt() {
+	jq -ce --slurpfile req body '
+		. + ($req[0]|{method,requestId,baseRev,planId,candidateDigest})'
+}
+
+# A stored generation includes credentials. It never crosses the view
+# boundary. Project only the fields used by the profile editor.
+bridge_context() {
+	jq -ce --slurpfile plan "$2" --slurpfile lan lan --slurpfile stats stats '
+		.snapshot as $s | $plan[0] as $p |
+		($s.nodes|map({id,identity,type,name:(.name // ("节点 "+.id)),typeName,shuntSupported,cfgErr,
+			ss_obfs,chainNodeId,chain_relay_id,chain_landing_id,chain_relay_identity,chain_landing_identity} | with_entries(select(.value!=null)))) as $nodes |
+		{ok:$p.ok,routingCompiled:$p.routingCompiled,mainMode:$s.mainMode,proxyIpv6:$s.proxyIpv6,
+		nodes:$nodes,currentNode:([$nodes[]|select(.id==$s.mainId)][0]),
+		presets:(($s.presets//[])+($s.customPresets//[])),rulesetRev:$s.rulesetRev,
+		catalogRev:($s.catalogRev//$p.catalogRev),capabilities:$p.capabilities,limits:$p.resources.limits,
+		slots:($p.slots|map(select(.port!=null)|{key:.deviceId,value:.port})|from_entries),occupiedPorts:($s.occupiedPorts//[]),lanDevices:($lan[0]//[]),trafficStats:($stats[0]//{})}' "$1"
+}
+
+bridge_load() {
+	bridge_telemetry || return 1
+	for side in applied saved; do
+		jq -ce .snapshot "$side" | "$profile_tool" shunt-plan --stdin >"$side.plan" || return 1
+		bridge_context "$side" "$side.plan" >"$side.context" || return 1
+	done
+	jq -cn --slurpfile a applied --slurpfile b saved \
+		'{running:$a[0].snapshot,candidate:$b[0].snapshot,baseRev:$b[0].snapshot.profiles.rev}' |
+		"$profile_tool" shunt-preview --stdin | jq -er .catalogRev >catalog.rev || return 1
+	jq -ce --arg catalog "$(cat catalog.rev)" --slurpfile req body --slurpfile saved saved.context --slurpfile live applied.context '
+		{ok:true,status:"ok",schemaVersion:2,profiles,appliedProfiles,savedRev,appliedRev,
+		 runtimeState:(if .appliedRev==.savedRev then "applied" else "draft_pending" end),
+		 runningContext:$live[0],context:($saved[0]+{catalogRev:$catalog}),catalogRev:$catalog,rulesetRev:$saved[0].rulesetRev}
+		 + ($req[0]|{method,requestId})' archive
+}
+
+bridge_plan() {
+	jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body '
+		{baseRev:$req[0].baseRev,running:$a[0].snapshot,
+		 candidate:($b[0].snapshot|.profiles=$req[0].profiles)}' >pair || return 1
+	"$profile_tool" shunt-preview --stdin <pair >preview || [ -s preview ] || return 1
+	# Keep B07's native confirmation private. Bind the external plan ID
+	# to all five groups of page settings, excluding telemetry.
+	local native external page
+	native=$(jq -r '.planId//empty' preview) || return 1
+	page=$(bridge_page_signature) && fss_profile_hash "$page" || return 1
+	external=$(printf '%s\n%s' "$native" "$page" | "$profile_tool" shunt-digest --stdin) &&
+		fss_profile_hash "$external" || return 1
+	external="sha256:$external"
+	if [ "$method" = planChanges ]; then
+		jq -ce --arg external "$external" --slurpfile req body '
+			{ok,status,baseRev,planId:(if .planId then $external else null end),candidateDigest,catalogRev,rulesetRev,tier,tierLabel,needsRestart,
+			 mayInterruptConnections,affectedDevices,changedServices,changedRuleCount,errors,warnings,risks,hasAnyDiff,
+			 quota:(.quota|.rules=.logicalRules),appliedRev:.confirmation.appliedRev}
+			 + ($req[0]|{method,requestId})' preview
+		return $?
+	fi
+	jq -e --arg external "$external" --slurpfile req body '.ok and .confirmation!=null and $external==$req[0].planId and
+		.candidateDigest==$req[0].candidateDigest and .baseRev==$req[0].baseRev' preview >/dev/null || return 2
+	jq -ce --slurpfile proof preview '.confirmation=$proof[0].confirmation' pair |
+		"$profile_tool" shunt-confirm --stdin >confirmed &&
+		jq -e '.ok and .confirmed' confirmed >/dev/null || return 2
+}
+
+bridge_locked() {
+	local rc=0
+	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
+	echo '{"op":"archive-load"}' | bridge_store >archive || return 1
+	if ! jq -e '.ok' archive >/dev/null; then
+		case "$(jq -r .status archive)" in
+		missing) bridge_error not_initialized "等待初始化。" ;;
+		corrupted|future_schema) bridge_error "$(jq -r .status archive)" "档案受保护，请检查原件。" ;;
+		*) bridge_error error "档案不可用或存在待恢复事务。" ;;
+		esac
+		return
+	fi
+	if [ "$method" != loadProfiles ] && ! jq -e --slurpfile r body '.savedRev==$r[0].baseRev' archive >/dev/null; then
+		bridge_error conflict "另一页面已更新档案，请重新读取。";return
+	fi
+	if [ "$method" = discardDraft ]; then
+		jq -ce '{op:"archive-discard",baseRev}' body | bridge_store |
+			jq -ce '{ok,status,savedRev,appliedRev,conflict:(.status=="conflict")}' | bridge_receipt
+		return $?
+	fi
+	if ! jq -e '.appliedRev!=null' archive >/dev/null || [ ! -s "$ledger/state.json" ]; then
+		bridge_unattached
+		return $?
+	fi
+	echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
+		echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
+	bridge_refresh || { bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。";return; }
+	if [ "$method" = loadProfiles ]; then bridge_load;return $?;fi
+	bridge_plan || rc=$?
+	case "$rc" in
+	2) bridge_error conflict "原预览已失效，请重新预览。"; return ;;
+	0) ;;
+	*) return 1 ;;
+	esac
+	[ "$method" != planChanges ] || return 0
+	if [ "$method" = applyChanges ] && ! bridge_runtime_ready; then
+		bridge_error failed "运行宿主尚未就绪，未修改配置。";return
+	fi
+	if [ "$method" = saveProfiles ] || ! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
+		jq -ce '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1)}' body | bridge_store >saved.result || return 1
+		if ! jq -e '.ok and .status=="saved"' saved.result >/dev/null;then
+			bridge_error conflict "保存版本冲突或候选不可用。";return
+		fi
+		if [ "$method" = saveProfiles ]; then
+			jq -ce '{ok,status,savedRev,appliedRev}' saved.result | bridge_receipt
+			return $?
+		fi
+	fi
+	# B24 rechecks the new internal revision. Preserve the browser's
+	# original pre-save confirmation separately in the external receipt.
+	bridge_runtime_apply || return 1
+	jq -ce --arg id "$rid" 'select(.requestId==$id and .done==true and
+		(.status|IN("applied","noop","conflict","failed_rolled_back","failed_rollback_error"))) |
+		{ok,status,savedRev,appliedRev,tier,affectedServices,message,recovery,execution}' runtime.result | bridge_receipt
+}
+
+bridge_status() {
+	local owner kind
+	[ -f "$receipt/owner" ] && read -r owner <"$receipt/owner" &&
+		[ "$owner" = "$actor" ] && read -r kind <"$receipt/method" && [ "$kind" = applyChanges ] ||
+		{ bridge_error denied "未找到本会话的应用请求。";return; }
+	if [ -s "$receipt/result" ]; then
+		jq -ce --arg id "$rid" 'select(.requestId==$id and .method=="applyChanges") |
+			{ok:true,method:"getApplyStatus",requestId:$id,done:true,result:.}' "$receipt/result"
+	else
+		jq -cn --arg id "$rid" '{ok:true,method:"getApplyStatus",requestId:$id,done:false,stage:"applying"}'
+	fi
+}
+
+bridge_execute() (
+	local prior signature
+	if [ "$method" = getApplyStatus ]; then bridge_status;return;fi
+	exec 4>"$profile_root/serialize" && flock -x 4 || exit 1
+	if [ "$method" != loadProfiles ] && [ "$method" != planChanges ]; then
+		signature=$(jq -er .intent meta) || exit 1
+		if [ -e "$receipt" ]; then
+			read -r prior <"$receipt/owner" && [ "$prior" = "$actor" ] &&
+				read -r prior <"$receipt/intent" && [ "$prior" = "$signature" ] ||
+				{ bridge_error conflict "请求编号已被使用。";return; }
+			[ -s "$receipt/result" ] && cat "$receipt/result" || bridge_error failed "请查询原请求状态。"
+			return
+		fi
+		# Bound the number of retained IDs even for a very busy session.
+		set +f
+		set -- "$profile_root"/r-*
+		set -f
+		[ "$#" -lt 256 ] || { bridge_error failed "回执数量达到上限，请稍后重试。";return; }
+		mkdir "$receipt" && echo "$actor" >"$receipt/owner" && echo "$signature" >"$receipt/intent" &&
+			echo "$method" >"$receipt/method" && profile_clock && echo "$profile_now" >"$receipt/time" || exit 1
+	fi
+	bridge_host_call >reply && jq -e --arg method "$method" --arg id "$rid" \
+		'.method==$method and .requestId==$id and (.ok|type=="boolean")' reply >/dev/null ||
+		bridge_error failed "未取得有效回执，请检查运行状态。" >reply || exit 1
+	if [ "$method" != loadProfiles ] && [ "$method" != planChanges ]; then
+		cp reply "$receipt/next" && mv "$receipt/next" "$receipt/result" || exit 1
+	fi
+	cat reply
+)
+
+[ "$#" = 1 ] && fss_admin_token "$1" || exit 1
+job=$profile_root/job-$1
+cd "$job" && [ ! -L "$job" ] && read -r actor <owner && fss_profile_hash "$actor" || exit 1
+rid=$(jq -er .requestId meta) && method=$(jq -er .method meta) &&
+	fss_profile_id "$rid" && fss_profile_method "$method" || exit 1
+receipt=$profile_root/r-$rid
+bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执行未完成。" >result || exit 1
+# Only the response and a bounded, session-bound receipt survive execution.
+rm -f catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats \
+	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time
+: >done
+i=0
+while [ -d "$job" ] && [ "$i" -lt 30 ];do sleep 1;i=$((i+1));done
+rm -rf "$job"

@@ -3,55 +3,66 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>fancyss 3.6.11 高级分流 · 本地预览与验收台</title>
+    <title>fancyss 3.6.12 高级分流 · 本地预览与验收台</title>
     <style>
+      * { box-sizing: border-box; }
       body {
         margin: 0;
-        padding: 16px;
+        padding: 12px;
         background: #0d1318;
         color: #e2e8f0;
         font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
       }
       .preview-bar {
-        max-width: 760px;
-        margin: 0 auto 14px;
-        padding: 10px 12px;
+        max-width: 960px;
+        margin: 0 auto 12px;
+        padding: 8px 12px;
         border-radius: 8px;
         background: #17212b;
         border: 1px solid rgba(148, 184, 206, 0.28);
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 10px;
+        gap: 8px 10px;
         font-size: 12px;
       }
       .preview-bar label {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
       }
       .preview-bar select,
       .preview-bar button {
         height: 26px;
-        padding: 0 8px;
+        padding: 0 7px;
         border-radius: 5px;
         border: 1px solid rgba(148, 184, 206, 0.32);
         background: #0f1720;
         color: #f1f5f9;
         cursor: pointer;
-        font-size: 12px;
+        font-size: 11.5px;
+      }
+      .preview-badge {
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.36);
+        color: #7dd3fc;
+        font-size: 10.5px;
       }
       .preview-stage {
         margin: 0 auto;
-        transition: width 0.2s ease;
+        max-width: 100%;
+        transition: width 0.18s ease;
       }
     </style>
   </head>
   <body>
     <div class="preview-bar">
-      <strong>fancyss 3.6.11 高级分流验收台</strong>
+      <strong>fancyss 3.6.12 高级分流</strong>
+      <span class="preview-badge">Mock 预览台</span>
       <label>
-        主题皮肤
+        皮肤
         <select id="skinSel">
           <option value="ASUSWRT">ASUSWRT</option>
           <option value="ROG">ROG</option>
@@ -60,19 +71,51 @@
         </select>
       </label>
       <label>
-        主代理模式
+        主模式
         <select id="modeSel">
-          <option value="7">7 - Xray 分流模式</option>
-          <option value="2">2 - 大陆白名单模式（仅内核直控）</option>
-          <option value="1">1 - GFWList 模式（仅内核直控）</option>
+          <option value="7">7 - Xray 分流</option>
+          <option value="2">2 - 大陆白名单</option>
+          <option value="1">1 - GFWList</option>
+          <option value="3">3 - 游戏模式</option>
+          <option value="5">5 - 全局模式</option>
+          <option value="6">6 - 回国模式</option>
         </select>
       </label>
       <label>
-        视口宽度
+        IPv6
+        <select id="ipv6Sel">
+          <option value="1" selected>开启 (双栈)</option>
+          <option value="0">关闭 (仅 IPv4)</option>
+        </select>
+      </label>
+      <label>
+        容器宽
         <select id="widthSel">
-          <option value="760px">760px（路由器主栏）</option>
-          <option value="390px">390px（手机窄屏）</option>
-          <option value="100%">自适应全宽</option>
+          <option value="760px" selected>760px (路由器主栏)</option>
+          <option value="680px">680px</option>
+          <option value="600px">600px</option>
+          <option value="560px">560px</option>
+          <option value="520px">520px</option>
+          <option value="480px">480px</option>
+          <option value="428px">428px</option>
+          <option value="390px">390px (手机)</option>
+          <option value="360px">360px</option>
+          <option value="320px">320px</option>
+          <option value="100%">100% 全宽</option>
+        </select>
+      </label>
+      <label>
+        模拟场景
+        <select id="simSel">
+          <option value="normal">正常响应</option>
+          <option value="delay">延迟响应 (1.2s)</option>
+          <option value="fail_rollback">应用失败 (已回滚)</option>
+          <option value="fail_rollback_error">应用失败 (回滚异常)</option>
+          <option value="conflict">并发编辑冲突</option>
+          <option value="load_error">加载失败 (只读保护)</option>
+          <option value="future_schema">未来版本 (只读保护)</option>
+          <option value="stress">压力场景 (多设备/长名称)</option>
+          <option value="reset">重置默认演示数据</option>
         </select>
       </label>
     </div>
