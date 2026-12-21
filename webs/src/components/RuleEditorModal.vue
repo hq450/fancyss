@@ -14,8 +14,6 @@ import {
   validResolution,
   resolveNodeTarget,
   targetToKey,
-  validateCustomDomainLines,
-  validateCustomIpLines,
   validatePortExpr,
 } from '../shunt/schema.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
@@ -41,8 +39,6 @@ useModalA11y(() => props.open, modalRef, () => emit('close'));
 const form = ref(createRule());
 const targetKey = ref('main');
 const origTarget = ref(null);
-const customDomainsText = ref('');
-const customIpsText = ref('');
 const errorMsg = ref('');
 const showJsonPreview = ref(false);
 const copied = ref(false);
@@ -87,13 +83,11 @@ watch(
     form.value = src;
     origTarget.value = props.rule ? JSON.parse(JSON.stringify(src.target)) : null;
     targetKey.value = targetToKey(src.target);
-    customDomainsText.value = (src.custom_domains || []).join('\n');
-    customIpsText.value = (src.custom_ips || []).join('\n');
   },
   { immediate: true }
 );
 
-watch([form, targetKey, customDomainsText, customIpsText], () => {
+watch([form, targetKey], () => {
   errorMsg.value = '';
   copied.value = false;
 }, { deep: true });
@@ -117,16 +111,12 @@ function toggleProtocol(val) {
   }
 }
 
-const domainValidation = computed(() => validateCustomDomainLines(customDomainsText.value));
-const ipValidation = computed(() => validateCustomIpLines(customIpsText.value));
 const portValidation = computed(() => validatePortExpr(form.value.port, { required: false }));
 
 function buildDraftRule() {
   return {
     ...form.value,
     name: String(form.value.name || '').trim(),
-    custom_domains: domainValidation.value.items,
-    custom_ips: ipValidation.value.items,
     port: String(form.value.port || '').trim(),
     target: keyToTarget(targetKey.value, props.nodes, origTarget.value),
   };
@@ -206,22 +196,6 @@ function submit() {
     errorMsg.value = '请至少勾选一个嗅探协议';
     return;
   }
-  if (draft.match_type === 'custom') {
-    if (!domainValidation.value.ok) {
-      const e = domainValidation.value.errors[0];
-      errorMsg.value = `域名第 ${e.line} 行格式有误：${e.reason}`;
-      return;
-    }
-    if (!ipValidation.value.ok) {
-      const e = ipValidation.value.errors[0];
-      errorMsg.value = `IP/CIDR 第 ${e.line} 行格式有误：${e.reason}`;
-      return;
-    }
-    if (!draft.custom_domains.length && !draft.custom_ips.length) {
-      errorMsg.value = '请至少填写一条自定义域名或 IP/CIDR';
-      return;
-    }
-  }
   if (!portValidation.value.ok) {
     errorMsg.value = `目标端口错误：${portValidation.value.reason}`;
     return;
@@ -263,7 +237,6 @@ function submit() {
             <div class="fss-seg">
               <button type="button" class="fss-seg-btn" :class="{ active: form.match_type === 'preset' }" @click="form.match_type = 'preset'">规则合集</button>
               <button type="button" class="fss-seg-btn" :class="{ active: form.match_type === 'protocol' }" @click="form.match_type = 'protocol'">协议嗅探</button>
-              <button type="button" class="fss-seg-btn" :class="{ active: form.match_type === 'custom' }" @click="form.match_type = 'custom'">自定义域/IP</button>
               <button type="button" class="fss-seg-btn" :class="{ active: form.match_type === 'any' }" @click="form.match_type = 'any'">纯条件(端口/协议)</button>
             </div>
           </div>
@@ -271,7 +244,7 @@ function submit() {
           <div v-if="form.match_type === 'preset'" class="fss-form-row">
             <label class="fss-form-label">规则合集</label>
             <select class="fss-select fss-flex-1" :value="form.preset_id" @change="onPresetChange($event.target.value)">
-              <option value="">请选择内置或自定义规则合集</option>
+              <option value="">请选择内置或定制规则集</option>
               <option v-if="missingPresetOption" :value="missingPresetOption">
                 ⚠️ 缺失的规则集 ({{ missingPresetOption }})
               </option>
@@ -293,32 +266,9 @@ function submit() {
             </div>
           </div>
 
-          <div v-else-if="form.match_type === 'custom'" class="fss-custom-box">
-            <div>
-              <label class="fss-sub-label">域名列表（严格按行分隔，支持 domain: / full: / keyword: / regexp:，# 开头为注释）</label>
-              <textarea
-                v-model="customDomainsText"
-                class="fss-textarea fss-mono"
-                rows="3"
-                placeholder="example.com&#10;full:api.example.org&#10;regexp:^[a-z]{2,4}\.cdn\.example\.com$"
-              />
-              <div v-if="!domainValidation.ok" class="fss-field-err">
-                第 {{ domainValidation.errors[0].line }} 行：{{ domainValidation.errors[0].reason }}
-              </div>
-            </div>
-            <div>
-              <label class="fss-sub-label">IP / CIDR 列表（每行一个 IPv4 / IPv6 / CIDR / geoip: 标签；与上方域名为“或”关系，将编译为独立物理规则）</label>
-              <textarea
-                v-model="customIpsText"
-                class="fss-textarea fss-mono"
-                rows="2"
-                placeholder="1.1.1.1&#10;198.51.100.0/24&#10;2001:db8::/32"
-              />
-              <div v-if="!ipValidation.ok" class="fss-field-err">
-                第 {{ ipValidation.errors[0].line }} 行：{{ ipValidation.errors[0].reason }}
-              </div>
-            </div>
-          </div>
+          <p v-else-if="form.match_type === 'custom'" class="fss-sub-label">
+            已保留原有匹配内容。请在「定制规则」维护域名与 IP。
+          </p>
 
           <div class="fss-form-row">
             <label class="fss-form-label">传输协议</label>
@@ -529,12 +479,6 @@ function submit() {
   cursor: pointer;
 }
 
-.fss-custom-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-left: 78px;
-}
 .fss-sub-label {
   display: block;
   margin-bottom: 4px;
@@ -621,9 +565,6 @@ function submit() {
 @media (max-width: 520px) {
   .fss-form-label {
     width: 100%;
-  }
-  .fss-custom-box {
-    padding-left: 0;
   }
 }
 </style>
