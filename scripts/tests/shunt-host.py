@@ -164,6 +164,67 @@ def exercise(tmp):
     print("cleanup ok")
 
 
+def joint_cache(tmp, auth, events):
+    """Use the real resolver. A warm answer must repopulate both new sets."""
+    base = runpy.run_path(str(HERE/"shunt-bundle.py"))
+    doc = base["fixture"](1, 3, 3)
+    for i, n in enumerate(doc["nodes"]):
+        n.update(port=str(38731+i), password=auth[i])
+    doc["xrayLists"]["blackCidrs"] = []
+    card = doc["profiles"]["devices"][0]
+    card["gate"].update(ingress_mode="on_demand", ports="all", udp=False)
+    card.update(mode=7, outbound_policy="pin_main")
+    target = base["R"]["target"](3)
+    card["rules"] = [dict(base["R"]["rule"](99), port="", target=target,
+                          custom_domains=["domain:shared.test", "domain:od.test", "domain:under.white.test"])]
+    rules = doc["profiles"]["remaining_xray"]["rules"]
+    rules[0]["custom_domains"] = ["domain:shared.test"]
+    rules[1]["custom_domains"] = ["domain:proxy.test"]
+    source = tmp/"candidate.host"
+    engine = ["busybox", "sh", tmp/"ss/ss_shunt_engine.sh"]
+    previous = None
+    try:
+        for index, (op, cache) in enumerate((("initial","miss"), ("target","hit"), ("delete","miss"),
+                                             ("damage","miss"), ("revision","miss"), ("same","hit"))):
+            if op == "target":
+                rules[1]["target"] = target
+            elif op == "delete":
+                rules.pop(1)
+            elif op == "damage":
+                next(slot.glob("joint-*/regular.list")).write_text("wrong.test\\n")
+            elif op == "revision":
+                doc["rulesetRev"] = "updated"
+            source.write_text(json.dumps(dict(snapshot=doc)))
+            for verb in ("replace", "verify"):
+                run(*engine, verb, "br32", source)
+            slot = tmp/"host"/(tmp/"host/active").read_text().strip()
+            assert (slot/"joint.status").read_text().strip() == cache, op
+            sets = json.loads((slot/"dual/dual.json").read_bytes())["v4"]["sets"]
+            names = {"g":sets["gfwlist"], "o":sets["shunt_od_dyn"]}
+            assert names != previous
+            previous = names
+            for case, (host, goal) in enumerate((("shared.test","go"), ("od.test","o"),
+                                                ("proxy.test","g" if index < 2 else ""), ("under.white.test",""))):
+                port = 27000+40*index+4*case
+                for step, proto in enumerate(("udp","tcp")):
+                    for name in names.values():
+                        assert name.startswith("FSH4_") and (slot/(name+".owned")).is_file()
+                        run("ipset", "flush", name)
+                    before = len(events.read_text().splitlines())
+                    ips = DNS["client"](host, 1, proto, port+step)
+                    assert ips == sorted(DNS["TARGETS" if goal else "DIRECT"][1])
+                    assert len(events.read_text().splitlines())-before == int(step==0)
+                    for key, name in names.items():
+                        rows = run("ipset", "save", name).decode().splitlines()
+                        members = sorted(line.split()[2] for line in rows if line.startswith("add "))
+                        assert members == (ips if key in goal else []), (op, host, proto, members)
+                if goal:
+                    assert not DNS["client"](host, 28, "udp", port+2)
+            print("DNS", op, cache)
+    finally:
+        run(*engine, "stop", "br32")
+
+
 def main():
     if os.getpid() != 1 or os.environ.get("FSS_HOST_NS") != "1":
         os.execvpe("unshare", ["unshare", "-Urnpf", "--mount-proc", sys.executable, "-BS", *sys.argv],
@@ -179,9 +240,10 @@ def main():
     run("ip", "addr", "add", D["GW"]+"/24", "dev", "br32")
     with tempfile.TemporaryDirectory(dir="/tmp") as wd:
         tmp = Path(wd)
-        with DNS["authorities"](tmp), C["services"](tmp, bins, peer, dns=True, joint=True) as auth:
+        with DNS["authorities"](tmp) as events, C["services"](tmp, bins, peer, dns=True, joint=True) as auth:
             stage(tmp, node, bins, auth)
             exercise(tmp)
+            joint_cache(tmp, auth, events)
 
 
 if __name__ == "__main__":
