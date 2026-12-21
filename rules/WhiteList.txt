@@ -2,7 +2,7 @@
 ## China mainland domains
 ## Get the latest database: https://github.com/xinhugo/Free-List/blob/master/WhiteList.txt
 ## Report an issue: https://github.com/xinhugo/Free-List/issues
--e ## Last update: 2026-12-19
+-e ## Last update: 2026-12-21
 
 .*\b0\.xn--czrs0t
 .*\b0\.xn--unup4y
@@ -90,7 +90,6 @@
 .*\b008n0l12145\.xin
 .*\b008sport\.com
 .*\b009\.xin
-.*\b009513\.xyz
 .*\b009y\.com
 .*\b00bx\.com
 .*\b00cdn\.com
@@ -853,7 +852,6 @@
 .*\b0ag8kg01470\.xin
 .*\b0ape4t08268\.xin
 .*\b0axoa626262\.xin
-.*\b0b4xq91061\.xin
 .*\b0b8ky116130\.xin
 .*\b0bjasw18181\.xin
 .*\b0bke7a16362\.xin
@@ -2688,7 +2686,6 @@
 .*\b225image\.com
 .*\b225image\.vip
 .*\b226500\.com
-.*\b226531\.com
 .*\b226969\.xyz
 .*\b2280\.com
 .*\b2281wa\.ren
@@ -3911,9 +3908,7 @@
 .*\b3dmjiasu\.com
 .*\b3dmomoda\.com
 .*\b3dmxku\.com
-.*\b3dnew\.com
 .*\b3doe\.com
-.*\b3drrr\.com
 .*\b3dsjw\.com
 .*\b3dsnail\.com
 .*\b3dtakers\.com
@@ -5013,7 +5008,6 @@
 .*\b51txapp\.com
 .*\b51tys\.com
 .*\b51tyty\.com
-.*\b51tz\.com
 .*\b51u\.co
 .*\b51uc\.com
 .*\b51usz\.com
@@ -5402,7 +5396,6 @@
 .*\b52youpiao\.com
 .*\b52youtu\.com
 .*\b52youzai\.com
-.*\b52yq\.com
 .*\b52yushi\.com
 .*\b52yuwan\.com
 .*\b52ywan\.com
@@ -7317,7 +7310,6 @@
 .*\b86amsdy\.com
 .*\b86bus\.com
 .*\b86crk\.com
-.*\b86ditu\.com
 .*\b86dk\.com
 .*\b86eye\.com
 .*\b86fis\.com
@@ -9520,7 +9512,6 @@
 .*\baibiaomei\.com
 .*\baibiaow\.com
 .*\baibilun\.com
-.*\baibll\.com
 .*\baibo123\.com
 .*\baiboce\.com
 .*\baiboco\.com
@@ -9951,7 +9942,6 @@
 .*\baitiancheng\.com
 .*\baitielu\.com
 .*\baiting\.com
-.*\baitists\.com
 .*\baitiyu\.com
 .*\baitkcn\.com
 .*\baitntnews\.com
@@ -10738,7 +10728,6 @@
 .*\banda-cn\.com
 .*\banda-tech\.com
 .*\bandaike\.com
-.*\bandakc\.com
 .*\bandan\.me
 .*\bandazr\.com
 .*\bandcaifu\.com
@@ -13770,7 +13759,6 @@
 .*\bbeijinghuafu\.com
 .*\bbeijinghuiyizhongxin\.com
 .*\bbeijinglandbridge\.com
-.*\bbeijingnongjiayuan\.com
 .*\bbeijingnorthstar\.com
 .*\bbeijingrc\.com
 .*\bbeijingrc\.net
@@ -14544,6 +14532,7 @@
 .*\bbingganqy\.com
 .*\bbinggo\.com
 .*\bbinghelengmei\.com
+.*\bbingimg\.xyz
 .*\bbingjo\.com
 .*\bbinglai\.net
 .*\bbinglanggu\.com
@@ -14683,7 +14672,6 @@
 .*\bbiqugexs\.la
 .*\bbiqugexsapp\.com
 .*\bbiqugexsw\.com
-.*\bbiqugezw\.us
 .*\bbiqugg\.org
 .*\bbiqugo\.net
 .*\bbiqugu\.cc
@@ -16501,7 +16489,6 @@
 .*\bbwae\.org
 .*\bbwangel\.me
 .*\bbwave\.cc
-.*\bbwbeer\.com
 .*\bbwbot\.org
 .*\bbwchinese\.com
 .*\bbwcj\.com
@@ -19247,7 +19234,6 @@
 .*\bchengdun\.com
 .*\bchengdurail\.com
 .*\bchengduzhishang\.com
-.*\bchenger0711\.com
 .*\bchengezhao\.com
 .*\bchengfeilong\.com
 .*\bchengfengboli\.com
@@ -20359,7 +20345,6 @@
 .*\bchinasanbai\.com
 .*\bchinasanc\.com
 .*\bchinasantian\.com
-.*\bchinasareview\.com
 .*\bchinasatcom\.com
 .*\bchinasbm-eet\.com
 .*\bchinasbm\.com
@@ -21190,7 +21175,6 @@
 .*\bcinsos\.com
 .*\bcio360\.net
 .*\bcioage\.com
-.*\bcioln\.help
 .*\bciomp-cggc\.com
 .*\bciopharma\.com
 .*\bciotimes\.com
@@ -21287,7 +21271,6 @@
 .*\bcivilness\.com
 .*\bciviw\.com
 .*\bciweek\.com
-.*\bciweekforum\.com
 .*\bciweekly\.com
 .*\bciwei\.net
 .*\bciweimao\.com
@@ -22947,7 +22930,6 @@
 .*\bcodechina\.net
 .*\bcodecomeon\.com
 .*\bcodedefault\.com
-.*\bcodeeeee\.com
 .*\bcodeflying\.net
 .*\bcodeforge\.com
 .*\bcodehy\.com
@@ -23572,7 +23554,6 @@
 .*\bcqcp\.net
 .*\bcqcpt\.com
 .*\bcqcrane\.com
-.*\bcqcsic\.com
 .*\bcqcssk120\.com
 .*\bcqcsskyy\.com
 .*\bcqcy\.com
@@ -26417,6 +26398,7 @@
 .*\bdebaochina\.com
 .*\bdeben\.me
 .*\bdebian-cdn\.org
+.*\bdebug\.group
 .*\bdebug\.moe
 .*\bdebugdump\.com
 .*\bdebugo\.com
@@ -26533,7 +26515,6 @@
 .*\bdelicacyup\.com
 .*\bdelicloud\.com
 .*\bdelilegal\.com
-.*\bdelin-sh\.com
 .*\bdelingkeji\.com
 .*\bdelinklab\.com
 .*\bdelishi\.com
@@ -27061,7 +27042,6 @@
 .*\bdianji007\.com
 .*\bdianjianggame\.com
 .*\bdianjiangrcw\.com
-.*\bdianjiangxin\.cc
 .*\bdianjihr\.com
 .*\bdianjin123\.com
 .*\bdianjinghu\.com
@@ -27978,7 +27958,6 @@
 .*\bdodo8\.com
 .*\bdodobook\.net
 .*\bdodoeasy\.com
-.*\bdodoedu\.com
 .*\bdodoh5\.com
 .*\bdodonecq\.com
 .*\bdodonew\.com
@@ -28590,7 +28569,6 @@
 .*\bdrscrm\.com
 .*\bdrsmilehealth\.com
 .*\bdrsrp\.com
-.*\bdrstour\.com
 .*\bdrtyf\.com
 .*\bdrugadmin\.com
 .*\bdrugfuture\.com
@@ -29276,7 +29254,6 @@
 .*\bdzdvip\.com
 .*\bdzemotor\.com
 .*\bdzfc\.com
-.*\bdzfjsm\.com
 .*\bdzfwjd\.com
 .*\bdzgg\.com
 .*\bdzglsb\.net
@@ -29786,6 +29763,7 @@
 .*\becho-isoftstone\.com
 .*\becho188\.com
 .*\bechoing\.tech
+.*\bechooai\.com
 .*\bechoteen\.com
 .*\bechovelle\.com
 .*\bechu-cable\.com
@@ -30151,7 +30129,6 @@
 .*\begoint\.com
 .*\begongzheng\.com
 .*\begonlin\.com
-.*\begooad\.com
 .*\begood995\.com
 .*\begoonet\.com
 .*\begotops\.com
@@ -30533,7 +30510,6 @@
 .*\bendurance-shinmaywa\.com
 .*\benec\.net
 .*\benelcn\.com
-.*\benergy-greenland\.com
 .*\benergy-root\.com
 .*\benergy-zj\.com
 .*\benergychina\.press
@@ -31795,7 +31771,6 @@
 .*\bfanruanclub\.com
 .*\bfanryes\.com
 .*\bfans35\.com
-.*\bfans8\.com
 .*\bfanshicekong\.com
 .*\bfanshigang\.com
 .*\bfanshui\.net
@@ -31961,6 +31936,7 @@
 .*\bfayufaguo\.com
 .*\bfazhi12368\.com
 .*\bfazhijx\.com
+.*\bfazhipro\.com
 .*\bfazz\.fun
 .*\bfb32dc52302e6b9b\.com
 .*\bfb56\.com
@@ -32970,6 +32946,7 @@
 .*\bflash8\.net
 .*\bflash8f\.com
 .*\bflashcat\.cloud
+.*\bflashduty\.com
 .*\bflashgame163\.com
 .*\bflashgene\.com
 .*\bflashkrypton\.com
@@ -33773,7 +33750,6 @@
 .*\bfujinotrade\.com
 .*\bfujutec\.com
 .*\bfuka\.cc
-.*\bfukangjixie\.com
 .*\bfukangqipai\.com
 .*\bfukexie\.com
 .*\bfulantv\.com
@@ -34029,7 +34005,6 @@
 .*\bfxingw\.com
 .*\bfxjia\.shop
 .*\bfxkedu\.com
-.*\bfxlbb\.com
 .*\bfxlbl\.com
 .*\bfxltsbl\.com
 .*\bfxm\.so
@@ -35895,7 +35870,6 @@
 .*\bgiltbridge\.com
 .*\bgiltworld\.com
 .*\bgimcyun\.com
-.*\bgimhoy\.com
 .*\bgimmgimm\.com
 .*\bgimoo\.net
 .*\bgimsh\.com
@@ -36431,7 +36405,6 @@
 .*\bgobroadhealthcare-sh\.com
 .*\bgobroadhealthcare\.com
 .*\bgobyd\.com
-.*\bgocagola\.com
 .*\bgocarjourney\.com
 .*\bgocashback\.com
 .*\bgocchina\.com
@@ -36439,7 +36412,6 @@
 .*\bgocea\.net
 .*\bgoclee\.com
 .*\bgocn\.vip
-.*\bgocye\.com
 .*\bgodaily\.org
 .*\bgodasai\.com
 .*\bgodbiao\.com
@@ -39788,7 +39760,6 @@
 .*\bgzdingjie\.com
 .*\bgzdingyu\.com
 .*\bgzdingyue\.com
-.*\bgzdingyun\.com
 .*\bgzdisheng\.com
 .*\bgzdjy\.org
 .*\bgzdli\.com
@@ -41383,7 +41354,6 @@
 .*\bhb96369\.com
 .*\bhb96568\.com
 .*\bhbaas\.com
-.*\bhbad168\.com
 .*\bhbaec\.com
 .*\bhbafa\.com
 .*\bhbafxh\.org
@@ -43399,7 +43369,6 @@
 .*\bhlw1588\.com
 .*\bhlwarp\.com
 .*\bhlwidc\.com
-.*\bhlwjnm\.com
 .*\bhlwwhy\.com
 .*\bhlxky\.com
 .*\bhlxstipark\.com
@@ -44380,6 +44349,7 @@
 .*\bhouqinbao\.com
 .*\bhouqun\.net
 .*\bhouquner\.com
+.*\bhourenlx\.com
 .*\bhourui-arch\.net
 .*\bhouse086\.com
 .*\bhouse178\.com
@@ -44589,7 +44559,6 @@
 .*\bhrgsmz\.com
 .*\bhrgxyy\.com
 .*\bhrhgstock\.com
-.*\bhrhuiyi\.com
 .*\bhrhy365\.com
 .*\bhrintl\.com\.hk
 .*\bhrjkjt\.com
@@ -46808,7 +46777,6 @@
 .*\bhzrc\.com
 .*\bhzrdjt\.com
 .*\bhzredream\.com
-.*\bhzrib\.com
 .*\bhzriyue\.com
 .*\bhzrjjg\.com
 .*\bhzrjkf\.com
@@ -47227,7 +47195,6 @@
 .*\bibox\.art
 .*\biboxpay\.com
 .*\bibreader\.com
-.*\bibribery\.com
 .*\bibrilife\.com
 .*\bibroadlink\.com
 .*\bibruce\.info
@@ -47519,7 +47486,6 @@
 .*\bidaima\.com
 .*\bidangyang\.com
 .*\bidanpianji\.com
-.*\bidaocao\.com
 .*\bidaotuo\.com
 .*\bidasai\.com
 .*\bidatacube\.com
@@ -48065,7 +48031,6 @@
 .*\bijiangyin\.com
 .*\bijianji\.com
 .*\bijiaoxue\.net
-.*\bijiatv\.com
 .*\bijicai\.com
 .*\bijie\.com
 .*\bijiebao\.com
@@ -50812,7 +50777,6 @@
 .*\bjianshen8\.com
 .*\bjianshiduo\.com
 .*\bjianshihui\.net
-.*\bjianshionline\.com
 .*\bjianshu\.com
 .*\bjianshu\.io
 .*\bjianshuapi\.com
@@ -52685,7 +52649,6 @@
 .*\bjoywok\.com
 .*\bjoyworkshop\.com
 .*\bjoyy\.com
-.*\bjoyyan\.com
 .*\bjoyyang\.com
 .*\bjoyyinc\.com
 .*\bjoyyued\.com
@@ -54781,7 +54744,6 @@
 .*\bkashen8\.com
 .*\bkashengauto\.com
 .*\bkasitesoft\.com
-.*\bkaslyju\.com
 .*\bkasscloud\.com
 .*\bkate-kanebo\.net
 .*\bkatvr\.com
@@ -55734,7 +55696,6 @@
 .*\bkolyun\.com
 .*\bkomect\.com
 .*\bkometo\.com
-.*\bkompasszdcom\.site
 .*\bkonami\.cc
 .*\bkoncoo\.com
 .*\bkonekomoe\.com
@@ -57890,7 +57851,6 @@
 .*\blfwin\.com
 .*\blfx20\.com
 .*\blfxww\.com
-.*\blfywood\.com
 .*\blfyx\.ink
 .*\blfyzjck\.com
 .*\blfzhaopin\.com
@@ -58738,7 +58698,6 @@
 .*\blisheng\.gold
 .*\blishengstone\.com
 .*\blishi-test\.com
-.*\blishi6\.com
 .*\blishi7\.com
 .*\blishibu\.com
 .*\blishichunqiu\.com
@@ -58815,7 +58774,6 @@
 .*\bliuchengguanli\.com
 .*\bliuchengtu\.com
 .*\bliuchengtu\.net
-.*\bliuchenkeji\.com
 .*\bliuchuo\.net
 .*\bliudaoxiang\.com
 .*\bliudatxt\.com
@@ -60357,7 +60315,6 @@
 .*\blxway\.net
 .*\blxwlcn\.com
 .*\blxxarq\.com
-.*\blxxdyzx\.com
 .*\blxxm\.com
 .*\blxyai\.com
 .*\blxybaike\.com
@@ -61369,7 +61326,6 @@
 .*\bmarmot-cloud\.com
 .*\bmaro6\.com
 .*\bmarry5\.com
-.*\bmars-block\.com
 .*\bmarshal-ceramics\.com
 .*\bmarshotspot\.com
 .*\bmarssenger\.com
@@ -61982,7 +61938,6 @@
 .*\bmeimingbao\.net
 .*\bmeimingteng\.com
 .*\bmeimingxuan\.com
-.*\bmeinali\.com
 .*\bmeinenggas\.com
 .*\bmeinenggou\.com
 .*\bmeinv\.com
@@ -62968,7 +62923,6 @@
 .*\bminxiwang\.com
 .*\bminxue\.net
 .*\bminyukji\.com
-.*\bminyunit\.cool
 .*\bminz\.press
 .*\bminzu56\.net
 .*\bmiooku\.com
@@ -64732,7 +64686,6 @@
 .*\bnahuo9\.com
 .*\bnaibabiji\.com
 .*\bnaichabiao\.com
-.*\bnaideceas\.com
 .*\bnaids\.com
 .*\bnaifei\.pro
 .*\bnaifenzhiku\.com
@@ -67020,7 +66973,6 @@
 .*\bns-china\.net
 .*\bns1\.hk
 .*\bns1011\.com
-.*\bns1666\.com
 .*\bns168\.net
 .*\bns222s\.com
 .*\bns365\.net
@@ -69241,7 +69193,6 @@
 .*\bpg-leak\.com
 .*\bpg114\.net
 .*\bpg245348\.cc
-.*\bpgbee\.com
 .*\bpgc\.tv
 .*\bpgcaststone\.com
 .*\bpgcog\.com
@@ -70052,7 +70003,6 @@
 .*\bpowerbeijing-ec\.com
 .*\bpowerbeijing\.com
 .*\bpowerbibbs\.com
-.*\bpowercdn\.com
 .*\bpowerchina-intl\.com
 .*\bpowerchinaleasing\.com
 .*\bpowerchinanewenergy\.com
@@ -70861,7 +70811,6 @@
 .*\bqcymall\.com
 .*\bqcyoung\.com
 .*\bqcyuns\.com
-.*\bqd-dy\.com
 .*\bqd-metro\.com
 .*\bqd-weimob\.com
 .*\bqd\.ink
@@ -71505,6 +71454,7 @@
 .*\bqijiapay\.com
 .*\bqijiayoudao\.net
 .*\bqijilvxing\.com
+.*\bqijing\.net
 .*\bqijishow\.com
 .*\bqijishu\.com
 .*\bqijiyun\.vip
@@ -72080,7 +72030,6 @@
 .*\bqlivewebrtc2\.com
 .*\bqll-times\.com
 .*\bqlmec\.com
-.*\bqlmf\.com
 .*\bqlotc\.net
 .*\bqlrc\.com
 .*\bqlrc114\.com
@@ -72222,7 +72171,6 @@
 .*\bqq163\.com
 .*\bqq190\.net
 .*\bqq260\.com
-.*\bqq2tdd0xx\.com
 .*\bqq3366\.net
 .*\bqq499\.com
 .*\bqq52o\.me
@@ -76369,7 +76317,6 @@
 .*\bsdyanbao\.com
 .*\bsdyftr\.com
 .*\bsdyhne\.com
-.*\bsdyhqp\.com
 .*\bsdyifeng\.com
 .*\bsdyinshuachang\.com
 .*\bsdyizhibi\.com
@@ -78352,7 +78299,6 @@
 .*\bshortdramaop\.com
 .*\bshortof\.com
 .*\bshotnba\.com
-.*\bshou-qi\.com
 .*\bshoubaiart\.com
 .*\bshoubanjiang\.com
 .*\bshoubaodan\.com
@@ -78567,7 +78513,6 @@
 .*\bshsz17\.com
 .*\bshszsoft\.com
 .*\bshtalentgroup\.com
-.*\bshtaoism\.com
 .*\bshtazy\.com
 .*\bshtbi\.com
 .*\bshtdgj\.com
@@ -78609,7 +78554,6 @@
 .*\bshuaji\.net
 .*\bshuajibao\.com
 .*\bshuajizhijia\.net
-.*\bshualian\.work
 .*\bshuame\.com
 .*\bshuang-feng\.com
 .*\bshuang-sen\.com
@@ -79879,7 +79823,6 @@
 .*\bskyton123\.com
 .*\bskytv\.cc
 .*\bskyue\.com
-.*\bskyw\.cc
 .*\bskywalkeryacht\.com
 .*\bskywavewifi\.com
 .*\bskywek\.com
@@ -81595,7 +81538,6 @@
 .*\bsugon\.com
 .*\bsugou\.com
 .*\bsuguangxx\.com
-.*\bsugwedding\.com
 .*\bsuhergroup\.com
 .*\bsuhuishou\.com
 .*\bsui\.com
@@ -82589,7 +82531,6 @@
 .*\bsyrhkj\.com
 .*\bsyrinxchina\.com
 .*\bsyrqgas\.com
-.*\bsyrszs\.com
 .*\bsys-ele\.com
 .*\bsys321\.com
 .*\bsyscan360\.com
@@ -83404,7 +83345,6 @@
 .*\bszx-tencentclb\.com
 .*\bszx-tencentclb\.net
 .*\bszx-tencentclb\.work
-.*\bszx58\.com
 .*\bszxbbus\.com
 .*\bszxbjt\.com
 .*\bszxbyx\.com
@@ -83867,7 +83807,6 @@
 .*\btanweime\.com
 .*\btanwuapp\.com
 .*\btanx\.com
-.*\btanxingfuli\.com
 .*\btanxinyu\.work
 .*\btanxuling\.com
 .*\btanyu\.mobi
@@ -83940,7 +83879,6 @@
 .*\btaohhui\.com
 .*\btaohua\.com
 .*\btaohuaqizhi\.com
-.*\btaohuazu\.net
 .*\btaohuazu\.pw
 .*\btaohui\.pub
 .*\btaohuren\.com
@@ -83988,7 +83926,6 @@
 .*\btaoshengtc\.com
 .*\btaoshouyou\.com
 .*\btaoshu\.com
-.*\btaoshuashua\.net
 .*\btaoshudang\.com
 .*\btaosj\.com
 .*\btaotao\.com
@@ -85228,7 +85165,6 @@
 .*\bthz56\.com
 .*\bthzab\.com
 .*\bthztv\.net
-.*\bthzu\.cc
 .*\bti-solar\.com
 .*\bti0s\.com
 .*\btiamaes\.com
@@ -85532,7 +85468,6 @@
 .*\btiebaimg\.com
 .*\btiebanzi\.com
 .*\btiebaobei\.com
-.*\btiedan2019\.com
 .*\btiegu\.com
 .*\btiejiang\.org
 .*\btiejunmedia\.com
@@ -88200,7 +88135,6 @@
 .*\bukiea\.com
 .*\bukin-tech\.com
 .*\bukingtech\.com
-.*\bukluhu\.com
 .*\bukonline2000\.com
 .*\bukoo\.net
 .*\bukosgolfcart\.com
@@ -88441,7 +88375,6 @@
 .*\bunsedu\.com
 .*\bunsemi\.com\.tw
 .*\bunshan\.com
-.*\bunsuv\.com
 .*\bunwtonews\.com
 .*\bunyx\.com
 .*\bunzg\.com
@@ -88476,7 +88409,6 @@
 .*\bup135\.com
 .*\bup360\.com
 .*\bup368\.com
-.*\bup37\.com
 .*\bup4dev\.com
 .*\bup62\.org
 .*\bup71\.com
@@ -92179,7 +92111,6 @@
 .*\bwifenxiao\.com
 .*\bwifi\.com
 .*\bwifi188\.com
-.*\bwifi33\.com
 .*\bwifi6667\.com
 .*\bwifi8\.com
 .*\bwifiapi\.net
@@ -93856,7 +93787,6 @@
 .*\bwxsswgs\.com
 .*\bwxsteed\.com
 .*\bwxstratos\.com
-.*\bwxstztg\.com
 .*\bwxsxxj\.com
 .*\bwxsywater\.com
 .*\bwxsyyxh\.com
@@ -94464,6 +94394,7 @@
 .*\bxcxwo\.com
 .*\bxcxymw\.com
 .*\bxcxzww\.com
+.*\bxcyaigc\.com
 .*\bxcyg\.net
 .*\bxczhmzb\.com
 .*\bxczhsh\.com
@@ -95405,7 +95336,6 @@
 .*\bxiaoweirobot\.com
 .*\bxiaowenan\.com
 .*\bxiaowiba\.com
-.*\bxiaowm\.com
 .*\bxiaowuwl\.com
 .*\bxiaoxia\.vip
 .*\bxiaoxiang\.club
@@ -95428,7 +95358,6 @@
 .*\bxiaoxintoutiao\.com
 .*\bxiaoxintuku\.com
 .*\bxiaoxiong360\.com
-.*\bxiaoxiongjita\.com
 .*\bxiaoxiongmeishu\.com
 .*\bxiaoxiongxitong\.com
 .*\bxiaoxiongyouhao\.com
@@ -96232,7 +96161,6 @@
 .*\bxinyueclub\.com
 .*\bxinyuefei\.com
 .*\bxinyuehealth\.com
-.*\bxinyuejiaxiao\.net
 .*\bxinyueseo\.com
 .*\bxinyuevod\.com
 .*\bxinyuhole\.com
@@ -96962,7 +96890,6 @@
 .*\bxn--fiqx7ci2whnj\.com
 .*\bxn--fjq5py34j65v\.com
 .*\bxn--glr604k\.com
-.*\bxn--gmq22ktps713c\.cc
 .*\bxn--gmq64zxnt8llcrb\.xn--6qq986b3xl
 .*\bxn--gmq65d2wksq4b0bt\.xn--czr694b
 .*\bxn--gmqr9gdtrhuf56g\.com
@@ -97128,11 +97055,6 @@
 .*\bxopenbeta\.com
 .*\bxorlink\.com
 .*\bxorpay\.com
-.*\bxoso13\.com
-.*\bxoso57\.com
-.*\bxoso64\.com
-.*\bxoso94\.com
-.*\bxoso96\.com
 .*\bxoss\.co
 .*\bxox717\.com
 .*\bxox848\.com
@@ -97574,7 +97496,6 @@
 .*\bxuewangzhan\.com
 .*\bxuewangzhan\.net
 .*\bxueweigui\.com
-.*\bxueweijiema\.com
 .*\bxuewennet\.com
 .*\bxuexb\.com
 .*\bxuexi\.la
@@ -97638,7 +97559,6 @@
 .*\bxueyou\.org
 .*\bxuezeshi\.com
 .*\bxuezhangbb\.com
-.*\bxuezhao\.space
 .*\bxuezhiyou\.com
 .*\bxuezhouyi\.com
 .*\bxufa315\.com
@@ -98940,7 +98860,6 @@
 .*\bycool\.com
 .*\bycpack\.net
 .*\bycpec\.com
-.*\bycphkj\.com
 .*\bycpsy\.com
 .*\bycpw1chbvb\.com
 .*\bycqfw\.net
@@ -98969,7 +98888,6 @@
 .*\byctxrj\.com
 .*\bycty\.org
 .*\byculblog\.com
-.*\bycur\.net
 .*\bycwalker\.com
 .*\bycwb\.com
 .*\bycwljt\.com
@@ -101478,7 +101396,6 @@
 .*\byqfoodec\.com
 .*\byqfxw\.net
 .*\byqh\.com
-.*\byqh1969\.com
 .*\byqh5\.com
 .*\byqhlm\.com
 .*\byqjtgs\.com
@@ -101577,7 +101494,6 @@
 .*\bysext\.com
 .*\bysfog\.com
 .*\bysgfood\.com
-.*\bysghh\.com
 .*\bysgtg\.com
 .*\byshoufa\.com
 .*\byshp\.net
@@ -102813,7 +102729,6 @@
 .*\byxtvg\.com
 .*\byxuankeji\.com
 .*\byxun\.net
-.*\byxwg21lyyn\.com
 .*\byxwh5\.com
 .*\byxwic\.com
 .*\byxwsgame\.com
@@ -102849,7 +102764,6 @@
 .*\byy845\.com
 .*\byy960\.com
 .*\byyaotec\.com
-.*\byyarea\.com
 .*\byyblly\.com
 .*\byybnet\.net
 .*\byybox\.cc
@@ -103125,7 +103039,6 @@
 .*\byzx0771\.com
 .*\byzxdyrmyy\.com
 .*\byzxw\.com
-.*\byzxxfzy\.com
 .*\byzy-gx\.com
 .*\byzygo\.com
 .*\byzyhyy\.com
@@ -104141,7 +104054,6 @@
 .*\bzhangrunnan\.com
 .*\bzhangsenhao\.com
 .*\bzhangshangtong\.com
-.*\bzhangshengrong\.com
 .*\bzhangshi\.org
 .*\bzhangshuchang\.com
 .*\bzhangtaiwuye\.com
@@ -105459,7 +105371,6 @@
 .*\bzhuwang360\.com
 .*\bzhuwona\.com
 .*\bzhuxian\.com
-.*\bzhuxianfei\.com
 .*\bzhuxiaobang\.com
 .*\bzhuxuezi\.com
 .*\bzhuye\.kim
@@ -107775,7 +107686,6 @@
 .*\bzzwljc\.com
 .*\bzzwonder\.com
 .*\bzzwqqx\.com
-.*\bzzwro\.com
 .*\bzzwwiidd\.com
 .*\bzzwzj\.com
 .*\bzzxca\.com
