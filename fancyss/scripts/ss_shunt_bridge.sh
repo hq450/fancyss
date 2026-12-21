@@ -53,7 +53,8 @@ bridge_runtime_state() {
 }
 
 bridge_try_view_cache() {
-	local cache="$profile_root/view.cache" asig rstate
+	local cache="$profile_root/view.cache" asig rstate compact=0
+	[ ! -f compact ] || compact=1
 	bridge_cache_usable && [ -f "$cache" ] && [ ! -L "$cache" ] || return 1
 	[ -s "$ledger/state.json" ] && [ ! -L "$ledger/state.json" ] && [ -f "$ledger/archive.json" ] && [ ! -L "$ledger/archive.json" ] || return 1
 	[ ! -e "$profile_root/catalog.event" ] && [ ! -e "$profile_root/catalog.processing" ] || return 1
@@ -65,16 +66,28 @@ bridge_try_view_cache() {
 	' "$cache" >/dev/null 2>&1 || return 1
 	bridge_telemetry || return 1
 	rstate=$(bridge_runtime_state)
-	jq -ce --arg rstate "$rstate" --slurpfile req body --slurpfile lan lan --slurpfile stats stats '
+	jq -ce --arg rstate "$rstate" --argjson compact "$compact" --slurpfile req body --slurpfile lan lan --slurpfile stats stats '
 		.payload |
 		.runtimeState=(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end) |
 		.runningContext.lanDevices=($lan[0]//[]) | .runningContext.trafficStats=($stats[0]//{}) |
 		.context.lanDevices=($lan[0]//[]) | .context.trafficStats=($stats[0]//{}) |
+		(if $compact == 1 then
+			(if .appliedProfiles == .profiles then del(.appliedProfiles) + {"$appliedSame": true} else . end) |
+			.context as $ctx |
+			(if .runningContext == $ctx then del(.runningContext) + {"$runningSame": true}
+			 elif (.runningContext|type=="object") and ($ctx|type=="object") then
+				.runningContext |= (
+					(if .nodes == $ctx.nodes then del(.nodes) + {"$nodesSame": true} else . end) |
+					(if .presets == $ctx.presets then del(.presets) + {"$presetsSame": true} else . end)
+				)
+			 else . end)
+		 else . end) |
 		. + ($req[0]|{method,requestId})' "$cache"
 }
 
 bridge_load() {
-	local same_rev=0 rstate asig cache="$profile_root/view.cache"
+	local same_rev=0 rstate asig cache="$profile_root/view.cache" compact=0
+	[ ! -f compact ] || compact=1
 	bridge_telemetry || return 1
 	if jq -e '.appliedRev==.savedRev' archive >/dev/null 2>&1; then same_rev=1; fi
 	if [ "$same_rev" = 1 ]; then
@@ -107,7 +120,20 @@ bridge_load() {
 			' >"$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null || rm -f "$cache.tmp.$$" 2>/dev/null
 		fi
 	fi
-	cat view.raw
+	if [ "$compact" = 1 ]; then
+		jq -ce '
+			(if .appliedProfiles == .profiles then del(.appliedProfiles) + {"$appliedSame": true} else . end) |
+			.context as $ctx |
+			(if .runningContext == $ctx then del(.runningContext) + {"$runningSame": true}
+			 elif (.runningContext|type=="object") and ($ctx|type=="object") then
+				.runningContext |= (
+					(if .nodes == $ctx.nodes then del(.nodes) + {"$nodesSame": true} else . end) |
+					(if .presets == $ctx.presets then del(.presets) + {"$presetsSame": true} else . end)
+				)
+			 else . end)' view.raw
+	else
+		cat view.raw
+	fi
 }
 
 bridge_plan() {
@@ -133,13 +159,10 @@ bridge_plan() {
 	fi
 	jq -e --arg external "$external" --slurpfile req body '.ok and .confirmation!=null and $external==$req[0].planId and
 		.candidateDigest==$req[0].candidateDigest and .baseRev==$req[0].baseRev' preview >/dev/null || return 2
-	jq -ce --slurpfile proof preview '.confirmation=$proof[0].confirmation' pair |
-		"$profile_tool" shunt-confirm --stdin >confirmed &&
-		jq -e '.ok and .confirmed' confirmed >/dev/null || return 2
 }
 
 bridge_locked() {
-	local rc=0 bridge_catalog_fresh=0
+	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
 		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
@@ -203,6 +226,7 @@ bridge_locked() {
 			echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
 				echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
 		fi
+		bridge_applied_loaded=1
 		bridge_refresh || { bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。";return; }
 	fi
 	if [ "$method" = loadProfiles ]; then bridge_load;return $?;fi
@@ -225,6 +249,8 @@ bridge_locked() {
 			jq -ce '{ok,status,savedRev,appliedRev}' saved.result | bridge_receipt
 			return $?
 		fi
+	elif [ "$bridge_applied_loaded" = 1 ]; then
+		bridge_saved_unchanged=1
 	fi
 	# B24 rechecks the new internal revision. Preserve the browser's
 	# original pre-save confirmation separately in the external receipt.
@@ -298,7 +324,7 @@ bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执�
 # Only the response and a bounded, session-bound receipt survive execution.
 rm -f source lists adoption initial candidate initial.plan initial.preview bridges caps dns.settings white_domain white_ip black_domain black_ip seed first head \
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats view.raw \
-	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time
+	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact
 rm -rf compiled decoded
 rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes
 : >done

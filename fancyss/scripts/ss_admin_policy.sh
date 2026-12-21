@@ -118,3 +118,93 @@ fss_profile_id() {
 	case "$1" in ''|*[!A-Za-z0-9_-]*) return 1 ;; esac
 	[ "${#1}" -le 64 ]
 }
+
+# Verified WS session markers live only in root-owned 0700 tmpfs and are
+# created exclusively by ss_admin.sh behind firmware httpd authentication.
+# Every reuse checks REMOTE_ADDR, live ASUS login_ip_str and http_autologout.
+fss_ws_session_root=${FSS_WS_SESSION_ROOT:-/var/run/fancyss-ws}
+fss_ws_remote_addr() {
+	local ip="${REMOTE_ADDR:-}"
+	ip=${ip#::ffff:}
+	case "$ip" in ''|*[!0-9a-fA-F.:]*) return 1 ;; esac
+	[ "${#ip}" -le 64 ] || return 1
+	printf '%s\n' "$ip"
+}
+fss_ws_cookie_session() {
+	local tool="${1:-/koolshare/bin/node-tool}" cookie=";${HTTP_COOKIE:-}" hash
+	case "$cookie" in
+	*"; asus_token="*) cookie=${cookie#*; asus_token=} ;;
+	*";asus_token="*) cookie=${cookie#*;asus_token=} ;;
+	*) return 1 ;;
+	esac
+	cookie=${cookie%%;*}
+	[ -n "$cookie" ] && [ "${#cookie}" -le 256 ] || return 1
+	hash=$(printf '%s' "$cookie" | "$tool" shunt-digest --stdin) || return 1
+	unset cookie
+	fss_profile_hash "$hash" && printf '%s\n' "$hash"
+}
+fss_ws_session_ttl() {
+	local m=""
+	if type nvram >/dev/null 2>&1; then
+		m=$(nvram get http_autologout 2>/dev/null)
+	fi
+	case "$m" in
+	''|0|*[!0-9]*) echo 86400 ;;
+	*)
+		if [ "$m" -gt 1440 ]; then echo 86400
+		else echo $((m * 60))
+		fi ;;
+	esac
+}
+fss_ws_session_issue() (
+	local session="$1" addr="$2" now rest f root="$fss_ws_session_root"
+	fss_profile_hash "$session" || exit 1
+	case "$addr" in ''|*[!0-9a-fA-F.:]*) exit 1 ;; esac
+	[ "${#addr}" -le 64 ] || exit 1
+	umask 077
+	mkdir -p "$root" && [ ! -L "$root" ] &&
+		[ "$(ls -nd "$root" | awk '{print $1 ":" $3}')" = "drwx------:0" ] || exit 1
+	read -r now rest </proc/uptime || exit 1
+	now=${now%%.*}
+	fss_admin_uint "$now" || exit 1
+	if type nvram >/dev/null 2>&1; then
+		set +f
+		for f in "$root"/sess-*; do
+			[ -e "$f" ] || continue
+			[ "$f" = "$root/sess-$session" ] || rm -f "$f" 2>/dev/null || :
+		done
+		set -f
+	fi
+	printf '%s %s\n' "$addr" "$now" >"$root/sess-$session.tmp.$$" &&
+		mv -f "$root/sess-$session.tmp.$$" "$root/sess-$session"
+)
+fss_ws_session_valid() {
+	local session="$1" addr="$2" root="$fss_ws_session_root"
+	local file="$root/sess-$session" s_addr s_ts now rest ttl live_ip
+	fss_profile_hash "$session" || return 1
+	case "$addr" in ''|*[!0-9a-fA-F.:]*) return 1 ;; esac
+	[ -d "$root" ] && [ ! -L "$root" ] &&
+		[ "$(ls -nd "$root" | awk '{print $1 ":" $3}')" = "drwx------:0" ] || return 1
+	[ -f "$file" ] && [ ! -L "$file" ] || return 1
+	read -r s_addr s_ts <"$file" || return 1
+	[ "$s_addr" = "$addr" ] && fss_admin_uint "$s_ts" || return 1
+	if type nvram >/dev/null 2>&1; then
+		live_ip=$(nvram get login_ip_str 2>/dev/null)
+		if [ -z "$live_ip" ] || [ "$live_ip" != "$addr" ]; then
+			rm -f "$file" 2>/dev/null || :
+			return 1
+		fi
+	fi
+	read -r now rest </proc/uptime || return 1
+	now=${now%%.*}
+	fss_admin_uint "$now" && [ "$now" -ge "$s_ts" ] || return 1
+	ttl=$(fss_ws_session_ttl)
+	if [ "$((now - s_ts))" -ge "$ttl" ]; then
+		rm -f "$file" 2>/dev/null || :
+		return 1
+	fi
+	if [ "$((now - s_ts))" -ge 60 ]; then
+		(umask 077; printf '%s %s\n' "$addr" "$now" >"$file.tmp.$$" && mv -f "$file.tmp.$$" "$file") 2>/dev/null || :
+	fi
+	return 0
+}

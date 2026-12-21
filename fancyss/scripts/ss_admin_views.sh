@@ -167,12 +167,34 @@ fss_admin_show_view() {
 # A single finite private response, bound to this controller and nonce.
 # Base64 lines stay below ws-tool's 16 KiB frame limit.
 fss_profile_view() {
-	local file="$1" id="$2" sum bytes
+	local file="$1" id="$2" want_gz="${3:-0}" sum bytes payload="$1" tag="PROFILE-RESULT" gzfile=""
 	[ -s "$file" ] && [ ! -L "$file" ] || return 1
 	bytes=$(wc -c <"$file" | tr -d ' ') || return 1
 	[ "$bytes" -gt 0 ] && [ "$bytes" -le 8388608 ] || return 1
-	sum=$("$profile_tool" shunt-digest --stdin <"$file") && fss_profile_hash "$sum" || return 1
-	printf 'PROFILE-RESULT %s %s %s\n' "$id" "$bytes" "$sum"
-	base64 <"$file" | awk '{s=s $0;while(length(s)>=8192){print "DATA " n+0 " " substr(s,1,8192);s=substr(s,8193);n++}} END{if(length(s))print "DATA " n+0 " " s}'
+	if [ "$want_gz" = 1 ] && [ "$bytes" -gt 2048 ] && type gzip >/dev/null 2>&1; then
+		gzfile="${file}.gz.$$"
+		if gzip -c "$file" >"$gzfile" 2>/dev/null && [ -s "$gzfile" ]; then
+			local gzbytes
+			gzbytes=$(wc -c <"$gzfile" | tr -d ' ') || gzbytes=0
+			if [ "$gzbytes" -gt 0 ] && [ "$gzbytes" -lt "$bytes" ]; then
+				payload=$gzfile
+				bytes=$gzbytes
+				tag="PROFILE-RESULT-GZ"
+			else
+				rm -f "$gzfile" 2>/dev/null || :
+				gzfile=""
+			fi
+		else
+			rm -f "$gzfile" 2>/dev/null || :
+			gzfile=""
+		fi
+	fi
+	sum=$("$profile_tool" shunt-digest --stdin <"$payload") && fss_profile_hash "$sum" || {
+		[ -z "$gzfile" ] || rm -f "$gzfile" 2>/dev/null || :
+		return 1
+	}
+	printf '%s %s %s %s\n' "$tag" "$id" "$bytes" "$sum"
+	base64 <"$payload" | awk '{s=s $0;while(length(s)>=8192){print "DATA " n+0 " " substr(s,1,8192);s=substr(s,8193);n++}} END{if(length(s))print "DATA " n+0 " " s}'
 	printf 'PROFILE-END %s\n' "$id"
+	[ -z "$gzfile" ] || rm -f "$gzfile" 2>/dev/null || :
 }

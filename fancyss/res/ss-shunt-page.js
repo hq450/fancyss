@@ -13,7 +13,7 @@
 		if (box) { box.textContent = text; box.style.display = text ? '' : 'none'; }
 		if (text && !visible && w.layer) w.layer.msg(text);
 	}
-	function read(view) {
+	function readHttp(view) {
 		return new Promise(function (resolve, reject) {
 			w.fssAdminRead(view, {timeout:12000, silentAuth:true,
 				success:function (raw) {
@@ -21,6 +21,42 @@
 				}, error:function () { reject(Error('无法确认管理会话或组件版本，请刷新页面并检查登录状态。')); }
 			});
 		});
+	}
+	function readWs(view) {
+		return new Promise(function (resolve, reject) {
+			var sock, done = false, buf = [];
+			var alarm = setTimeout(function () { finish(Error('ws_timeout')); }, 8000);
+			function finish(err, val) {
+				if (done) return;
+				done = true;
+				clearTimeout(alarm);
+				if (sock) {
+					sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+					try { sock.close(); } catch (_) {}
+				}
+				if (err) reject(err); else resolve(val);
+			}
+			try { sock = w.fssAdminSocket(); } catch (e) { finish(e); return; }
+			sock.onopen = function () {
+				try { sock.send(view); } catch (e) { finish(e); }
+			};
+			sock.onmessage = function (ev) {
+				var line = String(ev.data || '').trim();
+				if (!line) return;
+				buf.push(line);
+				try {
+					var parsed = JSON.parse(buf.join('\n'));
+					finish(null, parsed);
+				} catch (_) {}
+			};
+			sock.onerror = sock.onclose = function () { finish(Error('ws_closed')); };
+		});
+	}
+	function read(view) {
+		if (canUseWsMonitor()) {
+			return readWs(view).catch(function () { return readHttp(view); });
+		}
+		return readHttp(view);
 	}
 	function value(input) {
 		return input.type === 'checkbox' || input.type === 'radio' ? input.checked : input.value;
@@ -253,9 +289,16 @@
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
 		el('fss_shunt_retry').onclick=function(){ if(active)w.location.reload();else inspect(); };
-
-
-		inspect();
+		var tries = 0;
+		function startInspect() {
+			if (w.ws_probe_pending && tries < 15) {
+				tries++;
+				setTimeout(startInspect, 80);
+				return;
+			}
+			inspect();
+		}
+		startInspect();
 	}
 	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready};
 })(window,document);

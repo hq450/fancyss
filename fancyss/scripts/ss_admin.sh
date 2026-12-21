@@ -34,6 +34,31 @@ profile-grant)
 	printf 'FSS-GRANT.%s.%s.%s' "$rpc_id" "$2" "$1" |
 		curl -q -fsS --noproxy '*' --max-time 10 --data-binary @- "http://127.0.0.1:3030/_resp/$rpc_id" >/dev/null || exit 1
 	exit 0 ;;
+profile-http)
+	shift
+	. /koolshare/scripts/ss_admin_profile.sh || deny
+	fss_profile_http_exec "$rpc_id" "$@" || deny
+	exit 0 ;;
+profile-begin)
+	shift
+	. /koolshare/scripts/ss_admin_profile.sh || deny
+	fss_profile_http_begin "$rpc_id" "$@" || deny
+	exit 0 ;;
+profile-part)
+	shift
+	. /koolshare/scripts/ss_admin_profile.sh || deny
+	fss_profile_http_part "$rpc_id" "$@" || deny
+	exit 0 ;;
+profile-commit)
+	shift
+	. /koolshare/scripts/ss_admin_profile.sh || deny
+	fss_profile_http_commit "$rpc_id" "$@" || deny
+	exit 0 ;;
+profile-poll)
+	shift
+	. /koolshare/scripts/ss_admin_profile.sh || deny
+	fss_profile_http_poll "$rpc_id" "$@" || deny
+	exit 0 ;;
 read)
 	shift
 	fss_admin_view_allowed "$@" || deny
@@ -61,12 +86,15 @@ grant)
 	# expected operation, not echo a server-supplied operation.
 	(
 		umask 077
-		cd "/var/run/fancyss-ws/$nonce" || exit 1
+		cd "$fss_ws_session_root/$nonce" || exit 1
 		read -r issued <time && read -r wanted <view || exit 1
 		fss_admin_uint "$issued" && [ "$wanted" = "$*" ] || exit 1
 		read -r now rest </proc/uptime; now=${now%%.*}
 		[ "$now" -ge "$issued" ] && [ "$((now-issued))" -lt 20 ] || exit 1
 		set -C; : >approved
+		if [ -f session ] && [ -f addr ]; then
+			read -r sess <session && read -r addr <addr && fss_ws_session_issue "$sess" "$addr" || :
+		fi
 	) 2>/dev/null || deny
 	http_response "$rpc_id" >/dev/null
 	;;

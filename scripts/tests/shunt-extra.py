@@ -56,7 +56,11 @@ def exercise(tmp, dual):
     assert call("deletePreset",baseRev=call("loadProfiles")["savedRev"],preset={"id":"custom_work"})["status"]=="conflict"
     save("other.test","198.51.100.128/29")
     (tmp/"reject-once").touch()
-    assert apply()["status"]=="failed_rolled_back"
+    os.environ["FSS_VERIFY_FULL_PROBE"] = "1"
+    try:
+        assert apply()["status"]=="failed_rolled_back"
+    finally:
+        os.environ.pop("FSS_VERIFY_FULL_PROBE", None)
     assert C["tcp"](C["TV"],40932,22)=="proxy3"
     assert apply()["ok"]
     assert C["tcp"](C["TV"],40933,22)=="direct"

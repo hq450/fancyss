@@ -121,7 +121,12 @@ def matrix(tmp, root, dual):
             (root/"late").touch()
         if op == "health":
             (tmp/"reject-once").touch()
-        return sample(tmp, root, op, n, lambda: call("applyChanges", **request))
+            os.environ["FSS_VERIFY_FULL_PROBE"] = "1"
+        try:
+            return sample(tmp, root, op, n, lambda: call("applyChanges", **request))
+        finally:
+            if op == "health":
+                os.environ.pop("FSS_VERIFY_FULL_PROBE", None)
 
     assert apply(0, "boot", "boot")["ok"]
     live = root/(root/"active").read_text().strip()

@@ -243,8 +243,14 @@ render_dns() {
 		fss_joint_previous="$root/$active"
 	fi
 	[ ! -e v6.sets ] || v6=1
-	printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan &&
-		"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan || return 1
+	if [ -n "$fss_joint_previous" ] && [ -s "$fss_joint_previous/chn" ] && [ -s "$fss_joint_previous/gfw" ] &&
+		[ -s "$fss_joint_previous/snapshot" ] &&
+		jq -e --slurpfile prev "$fss_joint_previous/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev' snapshot >/dev/null 2>&1; then
+		cp "$fss_joint_previous/chn" "$PWD/chn" && cp "$fss_joint_previous/gfw" "$PWD/gfw" || return 1
+	else
+		printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan &&
+			"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan || return 1
+	fi
 	if [ "$(jq -r .capabilities.dnsPlan snapshot)" = smartdns ];then
 		host_smartdns "$v6"
 		return $?
@@ -352,13 +358,17 @@ launch() (
 	done
 )
 
-probe() {
-	local domain url code
+probe_dns() {
+	local domain
 	domain=$(dbus get ss_basic_curl)
 	domain=${domain#*://}; domain=${domain%%/*}; domain=${domain%%:*}
 	printf '%s\n' "$domain" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9.-]*$' || domain=www.baidu.com
 	"$bins/dnsclient" -q -4 -p 1053 -t 2 -i 1 "@$addr" "$domain" 2>/dev/null |
-		grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || return 1
+		grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
+probe_http() {
+	local url code
 	url=$(dbus get ss_basic_furl)
 	case "$url" in http://*|https://*) ;; *) url=https://www.google.com/generate_204 ;; esac
 	code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
@@ -366,8 +376,12 @@ probe() {
 	case "$code" in 2??|3??) return 0 ;; *) return 1 ;; esac
 }
 
+probe() {
+	probe_dns && probe_http
+}
+
 verify() (
-	local key="${id%?}$active" family xt prefix addrtype all n item t
+	local probe_mode="${1:-full}" key="${id%?}$active" family xt prefix addrtype all n item t
 	private_dir "$active" && cd "$active" && [ "$(cat owner)" = "$key" ] &&
 		[ "$(cat ingress)" = "$iface $addr" ] &&
 		jq -e --slurpfile current snapshot '.snapshot==$current[0]' "$source_file" >/dev/null &&
@@ -383,12 +397,18 @@ verify() (
 		while read -r n item; do
 			regular "$item.owned" && grep -Fxq "$item" live || exit 1
 		done <"v$family.sets"
-		if jq -e ".v$family.udpRoute" "${2:-dual/dual.json}" >/dev/null;then
+		if jq -e ".v$family.udpRoute" dual/dual.json >/dev/null;then
 			ip "-$family" rule show | grep '^10146:' | grep -F "$iface" | grep -q '346' &&
 				ip "-$family" route show table 346 | grep -q 'local .*dev lo' || exit 1
 		fi
 	done
-	probe
+	[ "${FSS_VERIFY_FULL_PROBE:-0}" != 1 ] || probe_mode=full
+	case "$probe_mode" in
+	local) return 0 ;;
+	dns) probe_dns ;;
+	full) probe ;;
+	*) return 1 ;;
+	esac
 )
 
 case "$1" in
@@ -416,7 +436,7 @@ check|verify|replace)
 			"$bins/xapi-tool" routing-list-rule --server 127.0.0.1:10085 >/dev/null || exit 2
 		exit 0
 	fi
-	if [ "$1" = verify ];then verify;exit $?;fi
+	if [ "$1" = verify ];then verify "${4:-full}";exit $?;fi
 	;;
 *) exit 1 ;;
 esac

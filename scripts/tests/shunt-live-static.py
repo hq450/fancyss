@@ -101,10 +101,15 @@ def exercise(tmp, dual):
             (tmp/"fail6").touch()
         if op == "health":
             (tmp/"reject-once").touch()
+            os.environ["FSS_VERIFY_FULL_PROBE"] = "1"
         files = [live/k for k in ("snapshot", "files.md5", "xray.json", "dual/dual.json",
                                   "ondemand/shunt_od_static.txt", "ondemand/shunt_od_static6.txt")]
         before = [f.read_bytes() for f in files]
-        reply = apply(nets)
+        try:
+            reply = apply(nets)
+        finally:
+            if op == "health":
+                os.environ.pop("FSS_VERIFY_FULL_PROBE", None)
         tier = 1 if not dual and op in ("add6", "del6") else 2
         assert reply["tier"] == tier
         steps_run = [row["step"] for row in reply["execution"]]

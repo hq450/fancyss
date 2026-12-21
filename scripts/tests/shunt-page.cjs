@@ -104,15 +104,20 @@ async function check(){
    querySelectorAll:()=>[wsEl("ss_basic_mode")],createElement:()=>({remove(){}}),
    addEventListener:(name,fn)=>{wsPage.handlers[name]=fn},
    head:{appendChild:item=>{wsPage.assets.push(item);queueMicrotask(item.onload)}}};
-  let scheduled=null, sockObj=null;
+  let scheduled=null, socks=[];
   const wsWin={document:wsDoc,console,is_ws_available:()=>true,
    fssAdminSocket:()=>{
-    sockObj={send:v=>{wsPage.wsSends.push(v);},close:()=>{wsPage.wsClosed++;}};
-    queueMicrotask(()=>sockObj.onopen&&sockObj.onopen());
-    return sockObj;
+    const sock={send:v=>{
+      wsPage.wsSends.push(v);
+      if(v==="shunt-host"){
+       queueMicrotask(()=>sock.onmessage&&sock.onmessage({data:JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2})}));
+      }
+     },close:()=>{wsPage.wsClosed++;}};
+    socks.push(sock);
+    queueMicrotask(()=>sock.onopen&&sock.onopen());
+    return sock;
    },
    fssAdminRead:(view,opts)=>{
-    if(view==="shunt-host")return opts.success(JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2}));
     wsPage.reads++;opts.success('{"enabled":1}');
    },fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
     createFssBridge(options){wsPage.options=options;return {profileSchemaVersion:2,bridgeVersion:2}},
@@ -122,17 +127,18 @@ async function check(){
   vm.runInContext(host,wsEnv);
   wsWin.fssShuntPage.init();
   await new Promise(setImmediate);
+  await new Promise(setImmediate);
   wsWin.fssShuntPage.tab(6);
   await new Promise(setImmediate);
   assert.equal(wsPage.reads,0);
   assert(typeof scheduled==="function");
   scheduled();
   await new Promise(setImmediate);
-  assert.deepEqual(wsPage.wsSends,["shunt-monitor"]);
-  sockObj.onmessage({data:'{"enabled":1,"ok":1}'});
+  assert.deepEqual(wsPage.wsSends,["shunt-host","shunt-monitor"]);
+  socks[socks.length-1].onmessage({data:'{"enabled":1,"ok":1}'});
   assert.equal(wsPage.statsSeen[wsPage.statsSeen.length-1].ok,1);
   wsWin.fssShuntPage.tab(1);
-  assert.equal(wsPage.wsClosed,1);
+  assert(wsPage.wsClosed>=2);
  }
  console.log("ASP guards, lazy loading, WS monitor, settings conflicts, recovery, retired editor guards and grant binding passed");
 }

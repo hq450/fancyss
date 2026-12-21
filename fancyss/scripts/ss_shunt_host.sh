@@ -114,7 +114,7 @@ host_attached() {
 		read -r ingress <"$ledger/ingress" && printf '%s\n' "$ingress" | grep -Eq '^br[0-9]{1,4}$'
 }
 
-txn_host_verify() { host_engine verify "$ingress" "$1"; }
+txn_host_verify() { host_engine verify "$ingress" "$1" "${2:-full}"; }
 txn_host_restore() {
 	local pending
 	if [ -s "$txn_dir/txn.json" ];then
@@ -166,12 +166,22 @@ host_recover_locked() (
 # A browser disconnect cannot cancel it and no long-lived job FIFO is needed.
 host_apply() (
 	local txn_dir="$ledger" txn_tool="$profile_tool" txn_work="$PWD" txn_id="$rid" ingress rc=0 start
+	local apply_tier verify_mode
 	start=$(awk '{printf "%.0f",$1*1000}' /proc/uptime)
 	host_attached && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 1
-	txn_action load applied >old && txn_action load saved >next || exit 1
-	jq -cen --slurpfile a old --slurpfile b next \
-		'{baseRev:$b[0].snapshot.profiles.rev,running:$a[0].snapshot,candidate:$b[0].snapshot}' |
-		"$profile_tool" shunt-preview --stdin >host.plan || exit 1
+	if [ "${bridge_applied_loaded:-0}" = 1 ] && [ -s applied ]; then
+		cp applied old || exit 1
+	else
+		txn_action load applied >old || exit 1
+	fi
+	if [ "${bridge_saved_unchanged:-0}" = 1 ] && [ -s saved ] && [ -s preview ]; then
+		cp saved next && cp preview host.plan || exit 1
+	else
+		txn_action load saved >next || exit 1
+		jq -cen --slurpfile a old --slurpfile b next \
+			'{baseRev:$b[0].snapshot.profiles.rev,running:$a[0].snapshot,candidate:$b[0].snapshot}' |
+			"$profile_tool" shunt-preview --stdin >host.plan || exit 1
+	fi
 	# A loss of readiness must never silently turn an approved live edit
 	# into a restart. The engine checks the actual PIDs/API before mutation.
 	jq -ce .options old >old.options && jq -ce .options next >next.options || exit 1
@@ -203,10 +213,16 @@ host_apply() (
 	fi
 	: >execution
 	txn_backup confirmed.host || rc=$?
+	apply_tier=$(jq -r .tier confirmed.host)
+	case "$apply_tier" in
+	0|1|2) verify_mode=local ;;
+	3) verify_mode=dns ;;
+	*) verify_mode=full ;;
+	esac
 	case "$rc" in
 	0)
 		if host_run_plan && txn_mark published &&
-			txn_verify candidate &&
+			txn_verify candidate "$verify_mode" &&
 			jq -c --arg id "$txn_id" '{op:"mark",phase:"verified",requestId:$id,verified:.}' proof |
 				txn_store | jq -e '.ok and .stage=="verified"' >/dev/null &&
 			txn_proven commit >/dev/null && txn_proven ack >/dev/null; then
@@ -235,7 +251,7 @@ host_ensure_ws() {
 	if ps w 2>/dev/null | grep -F "/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket" | grep -v grep >/dev/null 2>&1; then
 		return 0
 	fi
-	if command -v start-stop-daemon >/dev/null 2>&1; then
+	if type start-stop-daemon >/dev/null 2>&1; then
 		start-stop-daemon -S -q -b -m -p /var/run/fancyss-websocketd.pid \
 			-x /koolshare/bin/websocketd -- --port=803 /koolshare/ss/websocket \
 			3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 || :

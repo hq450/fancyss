@@ -120,6 +120,98 @@ function fssAdminProfileGrant(nonce, phase, method, requestId, digest, client) {
 	});
 }
 
+// HTTP /_api/ fallback for profile transactions when WS (:803) is unavailable.
+function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantGz) {
+	var gzFlag = wantGz ? "1" : "0";
+	function rpcCall(params, timeoutMs) {
+		return new Promise(function(resolve, reject) {
+			var id = 100 + Math.floor(Math.random() * 99999900);
+			for (var i = 0; i < params.length; i++) {
+				if (typeof params[i] !== "string" || !/^[A-Za-z0-9._+/=-]+$/.test(params[i]) || /[\r\n]/.test(params[i])) {
+					reject(new Error("请求参数无效。"));
+					return;
+				}
+			}
+			$.ajax({
+				type: "POST", contentType: "application/json", url: "/_api/", cache: false, dataType: "json",
+				timeout: timeoutMs || 35000,
+				data: JSON.stringify({id: id, method: "ss_admin.sh", params: [params.join(",")], fields: {}}),
+				success: function(reply) {
+					if (!reply || typeof reply.result !== "string" || reply.result === "FSS_DENIED") {
+						reject(new Error("管理会话未获授权或已过期，请重新登录。"));
+						return;
+					}
+					resolve({id: id, result: reply.result});
+				},
+				error: function(xhr) {
+					var reason = xhr && xhr.status === 0 ? "请求未送达，请检查连接。" : "管理接口请求失败，请检查登录状态。";
+					reject(new Error(reason));
+				}
+			});
+		});
+	}
+	function encodeBytes(u8) {
+		var s = "";
+		for (var i = 0; i < u8.length; i += 8192) {
+			s += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + 8192)));
+		}
+		return btoa(s);
+	}
+	function parseResponse(text, deadline) {
+		if (text.indexOf("FSS-PROFILE-PENDING ") === 0) {
+			var nonce = text.slice(20).trim();
+			if (!/^[a-f0-9]{32}$/.test(nonce)) return Promise.reject(new Error("回执状态无效。"));
+			if (Date.now() >= deadline) return Promise.reject(new Error("请求超时，请查询原请求结果。"));
+			return new Promise(function(resolve) { setTimeout(resolve, 400); }).then(function() {
+				return rpcCall(["profile-poll", nonce, requestId, client, gzFlag], 35000);
+			}).then(function(r) { return parseResponse(r.result, deadline); });
+		}
+		var m = /^(FSS-PROFILE(?:-GZ)?) ([\w-]+) ([1-9]\d{0,6}) ([a-f0-9]{64}) ([A-Za-z0-9+/=]+)$/.exec(text);
+		if (!m || m[2] !== requestId) return Promise.reject(new Error("响应不完整或与本次请求不匹配。"));
+		var raw = atob(m[5]);
+		var bytes = new Uint8Array(raw.length);
+		for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+		return Promise.resolve({compressed: m[1] === "FSS-PROFILE-GZ", bytes: bytes, length: Number(m[3]), hash: m[4]});
+	}
+	var deadline = Date.now() + 300000;
+	var fastRead = method === "loadProfiles" && bodyBytes.length <= 64 &&
+		new TextDecoder("utf-8").decode(bodyBytes) === '{"requestId":"' + requestId + '","method":"loadProfiles"}';
+	if (fastRead) {
+		return rpcCall(["profile-http", method, requestId, digest, client, gzFlag, "-"], 35000)
+			.then(function(r) { return parseResponse(r.result, deadline); });
+	}
+	var b64 = encodeBytes(bodyBytes);
+	if (b64.length <= 512) {
+		return rpcCall(["profile-http", method, requestId, digest, client, gzFlag, b64], 35000)
+			.then(function(r) { return parseResponse(r.result, deadline); });
+	}
+	var partSize = 512;
+	var count = Math.ceil(b64.length / partSize);
+	return rpcCall(["profile-begin", String(count), method, requestId, String(bodyBytes.length), digest, client, gzFlag], 15000)
+		.then(function(r) {
+			var expectedPrefix = "FSS-PROFILE-BEGIN." + r.id + ".";
+			if (r.result.indexOf(expectedPrefix) !== 0) throw new Error("分片传输初始化失败。");
+			var nonce = r.result.slice(expectedPrefix.length);
+			if (!/^[a-f0-9]{32}$/.test(nonce)) throw new Error("分片传输令牌无效。");
+			var p = Promise.resolve();
+			for (var i = 0; i < count; i++) {
+				(function(idx) {
+					var chunk = b64.slice(idx * partSize, (idx + 1) * partSize);
+					p = p.then(function() {
+						return rpcCall(["profile-part", nonce, String(idx), chunk], 15000).then(function(pr) {
+							if (String(pr.result) !== String(pr.id)) throw new Error("分片传输未获确认。");
+						});
+					});
+				})(i);
+			}
+			return p.then(function() {
+				return rpcCall(["profile-commit", nonce, method, requestId, digest, client, gzFlag], 35000);
+			}).then(function(cr) {
+				return parseResponse(cr.result, deadline);
+			});
+		});
+}
+
 // Commit settings only after the action and its arguments have been checked.
 // Small settings fit in one RPC. Large ones are staged in private tmpfs.
 function fssAdminControl(id, operation, fields, success, onError) {

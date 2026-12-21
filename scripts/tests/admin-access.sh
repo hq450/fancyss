@@ -104,4 +104,35 @@ test "$(sub_requested_profile)" = current
 SUB_SELECTED_PROFILE_ID=""
 SUB_RPC_PROFILE_EXPLICIT=0
 test "$(sub_requested_profile)" = previous
+# Verify WS session binding, IP mismatch, logout revocation and TTL expiry.
+ws_sess_dir="$tmp/ws-sess"
+mkdir -m 700 "$ws_sess_dir"
+if [ "$(id -u)" = 0 ]; then
+    fss_ws_session_root="$ws_sess_dir"
+    mock_login_ip="192.168.7.237"
+    mock_autologout="10"
+    nvram() {
+        case "$1:$2" in
+        get:login_ip_str) printf '%s\n' "$mock_login_ip" ;;
+        get:http_autologout) printf '%s\n' "$mock_autologout" ;;
+        esac
+    }
+    sess_a=$(printf 'a%.0s' $(seq 1 64))
+    sess_b=$(printf 'b%.0s' $(seq 1 64))
+    accept fss_ws_session_issue "$sess_a" "192.168.7.237"
+    accept fss_ws_session_valid "$sess_a" "192.168.7.237"
+    reject fss_ws_session_valid "$sess_a" "192.168.7.99"
+    # New login revokes prior token on ASUSWRT.
+    accept fss_ws_session_issue "$sess_b" "192.168.7.237"
+    reject fss_ws_session_valid "$sess_a" "192.168.7.237"
+    accept fss_ws_session_valid "$sess_b" "192.168.7.237"
+    # Logout clears login_ip_str -> immediate revocation.
+    mock_login_ip=""
+    reject fss_ws_session_valid "$sess_b" "192.168.7.237"
+    # Expired TTL -> rejected.
+    mock_login_ip="192.168.7.237"
+    printf '192.168.7.237 1\n' >"$ws_sess_dir/sess-$sess_b"
+    reject fss_ws_session_valid "$sess_b" "192.168.7.237"
+    unset -f nvram
+fi
 echo 'management operation and field admission checks passed'

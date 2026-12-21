@@ -12,7 +12,12 @@ origin="http://${SERVER_NAME}"
 [ -z "$port" ] || [ "$port" = 80 ] || origin="$origin:$port"
 [ -n "$SERVER_NAME" ] && [ "$HTTP_ORIGIN" = "$origin" ] || deny
 
-root=/var/run/fancyss-ws
+# Derive opaque session hash once per socket, never log or keep the raw cookie.
+ws_session=$(fss_ws_cookie_session /koolshare/bin/node-tool) || ws_session=""
+unset HTTP_COOKIE HTTP_AUTHORIZATION
+ws_remote=$(fss_ws_remote_addr) || ws_remote=""
+
+root=$fss_ws_session_root
 challenge_dir=
 FSS_WS_CURSOR="/tmp/.fss_ws_cur.$$"
 cleanup() {
@@ -26,6 +31,13 @@ auth_at=0
 last_nonce=
 authorize() {
 	local nonce ack issued now rest
+	if [ -n "$ws_session" ] && [ -n "$ws_remote" ] && fss_ws_session_valid "$ws_session" "$ws_remote"; then
+		if [ -z "$last_nonce" ]; then
+			last_nonce=$(fss_admin_random) || return 1
+		fi
+		printf 'FSS-OK %s\n' "$last_nonce"
+		return 0
+	fi
 	read -r now rest </proc/uptime; now=${now%%.*}
 	if [ "$auth_at" -gt 0 ] && [ "$now" -ge "$auth_at" ] && [ "$((now-auth_at))" -lt 60 ] && [ -n "$last_nonce" ]; then
 		printf 'FSS-OK %s\n' "$last_nonce"
@@ -40,6 +52,10 @@ authorize() {
 	read -r issued rest </proc/uptime; issued=${issued%%.*}
 	printf '%s\n' "$issued" >"$challenge_dir/time" &&
 		printf '%s\n' "$*" >"$challenge_dir/view" || return 1
+	if [ -n "$ws_session" ] && [ -n "$ws_remote" ]; then
+		printf '%s\n' "$ws_session" >"$challenge_dir/session" 2>/dev/null || :
+		printf '%s\n' "$ws_remote" >"$challenge_dir/addr" 2>/dev/null || :
+	fi
 	printf 'FSS-AUTH %s\n' "$nonce"
 	IFS= read -r -t 20 ack || return 1
 	read -r now rest </proc/uptime; now=${now%%.*}

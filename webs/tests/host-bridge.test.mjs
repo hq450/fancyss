@@ -1,6 +1,7 @@
 // Wire shape and incomplete replies. End-to-end coverage is in shunt-bridge.py.
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { createFssBridge, profileDigest } from '../src/shunt/host-bridge.js';
 for(const length of [0,1,55,56,57,1535,1536,1537,65535,1048576]){
   const bytes=Uint8Array.from({length},(_,i)=>(i*79+33)%256);
@@ -84,4 +85,117 @@ await assert.rejects(fake(valid).applyChanges({...request,profiles:{junk:'x'.rep
   assert.equal(loaded.savedRev, 2);
 }
 
-console.log('10 digest lengths, one valid receipt, single-grant loadProfiles and 16 error paths passed');
+// Pure WS verified session (0 grant calls) + gzip response + compact dedup hydration.
+{
+  let grantCalls = 0;
+  let seenCmd = '';
+  const connect = () => {
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    let reqId = '';
+    const socket = {
+      close() {},
+      send(packet) {
+        if (packet.startsWith('READ ')) {
+          seenCmd = packet;
+          const parts = packet.split(' ');
+          reqId = parts[1];
+          assert.equal(parts[3], nonce);
+          assert.equal(parts[4], 'gz');
+          emit('PROFILE-ACCEPTED ' + reqId);
+          const payload = {
+            ok: true, status: 'ok', method: 'loadProfiles', requestId: reqId,
+            schemaVersion: 2, savedRev: 5, appliedRev: 5, runtimeState: 'applied',
+            profiles: { version: 2, rev: 5, devices: [] }, $appliedSame: true,
+            context: { mainMode: 7, nodes: [{ id: '1', name: 'A' }], presets: [{ id: 'ai' }] },
+            $runningSame: true,
+          };
+          const gz = new Uint8Array(gzipSync(Buffer.from(JSON.stringify(payload), 'utf8')));
+          emit(['PROFILE-RESULT-GZ', reqId, gz.length, profileDigest(gz)].join(' '));
+          emit('DATA 0 ' + Buffer.from(gz).toString('base64'));
+          emit('PROFILE-END ' + reqId);
+        }
+      },
+    };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  const bridge = createFssBridge({
+    connect,
+    client: nonce,
+    grant: async () => { grantCalls++; },
+  });
+  const loaded = await bridge.loadProfiles();
+  assert.equal(grantCalls, 0);
+  assert(seenCmd.endsWith(' ' + nonce + ' gz'));
+  assert.deepEqual(loaded.appliedProfiles, loaded.profiles);
+  assert.deepEqual(loaded.runningContext, loaded.context);
+  assert.equal(loaded.$appliedSame, undefined);
+  assert.equal(loaded.$runningSame, undefined);
+}
+
+// Pure WS verified session on BEGIN (0 grant calls) + partial runningContext dedup.
+{
+  let grantCalls = 0;
+  const connect = () => {
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    let reqId = '';
+    const socket = {
+      close() {},
+      send(packet) {
+        if (packet.startsWith('BEGIN ')) {
+          const parts = packet.split(' ');
+          reqId = parts[1];
+          assert.equal(parts[5], nonce);
+          assert.equal(parts[6], 'gz');
+          emit('PROFILE-READY ' + nonce);
+        } else if (packet === 'END ' + nonce) {
+          emit('PROFILE-ACCEPTED ' + reqId);
+          const payload = { ...valid, requestId: reqId };
+          const raw = new TextEncoder().encode(JSON.stringify(payload));
+          emit(['PROFILE-RESULT', reqId, raw.length, profileDigest(raw)].join(' '));
+          emit('DATA 0 ' + Buffer.from(raw).toString('base64'));
+          emit('PROFILE-END ' + reqId);
+        }
+      },
+    };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  const bridge = createFssBridge({ connect, client: nonce, grant: async () => { grantCalls++; } });
+  const res = await bridge.applyChanges(request);
+  assert.equal(grantCalls, 0);
+  assert.equal(res.status, 'applied');
+}
+
+// HTTP /_api/ fallback when WS is unavailable (never opens WebSocket).
+{
+  let wsOpened = 0, httpCalls = 0;
+  const bridge = createFssBridge({
+    wsAvailable: () => false,
+    connect: () => { wsOpened++; throw new Error('must not open ws'); },
+    client: nonce,
+    httpFallback: async (method, reqId, _body, _digest, client, wantGz) => {
+      httpCalls++;
+      assert.equal(method, 'loadProfiles');
+      assert.equal(client, nonce);
+      assert.equal(wantGz, true);
+      const payload = {
+        ok: true, status: 'ok', method, requestId: reqId,
+        schemaVersion: 2, savedRev: 4, appliedRev: 3, runtimeState: 'draft_pending',
+        profiles: { version: 2, rev: 4, devices: [] },
+        appliedProfiles: { version: 2, rev: 3, devices: [] },
+        context: { mainMode: 7, nodes: [{ id: '1' }], presets: [{ id: 'gfw' }] },
+        runningContext: { mainMode: 7, $nodesSame: true, $presetsSame: true },
+      };
+      const gz = new Uint8Array(gzipSync(Buffer.from(JSON.stringify(payload), 'utf8')));
+      return { compressed: true, bytes: gz, length: gz.length, hash: profileDigest(gz) };
+    },
+  });
+  const loaded = await bridge.loadProfiles();
+  assert.equal(wsOpened, 0);
+  assert.equal(httpCalls, 1);
+  assert.deepEqual(loaded.runningContext.nodes, loaded.context.nodes);
+  assert.deepEqual(loaded.runningContext.presets, loaded.context.presets);
+}
+
+console.log('10 digest lengths, pure WS, gzip+dedup, HTTP fallback and 16 error paths passed');

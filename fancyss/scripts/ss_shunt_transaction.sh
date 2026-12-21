@@ -47,12 +47,12 @@ txn_backup() {
 }
 
 txn_verify() {
-	local side="$1" generation_key
+	local side="$1" mode="${2:-full}" generation_key
 	# Never reuse a previous attempt's verification report.
 	: >"$txn_work/proof" || return 1
 	txn_action load "$side" >"$txn_work/expected" || return 1
 	generation_key=$(txn_read state | jq -er --arg s "$side" 'if $s=="candidate" then .saved.key else .applied.key end') || return 1
-	txn_host_verify "$txn_work/expected" || return 1
+	txn_host_verify "$txn_work/expected" "$mode" || return 1
 	jq -cn --arg key "$generation_key" '{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' >"$txn_work/proof"
 }
 

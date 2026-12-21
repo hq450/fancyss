@@ -18,7 +18,7 @@ fss_archive_prepare() (
 # A category list may stay byte-identical when its DAT membership changes.
 # Use the verified manifest and both DATs. Do not include absolute paths.
 fss_file_sig() {
-	if command -v stat >/dev/null 2>&1; then
+	if type stat >/dev/null 2>&1; then
 		stat -L -c '%i:%s:%Y:%Z' "$1" 2>/dev/null && return 0
 	fi
 	ls -Li -e "$1" 2>/dev/null || ls -Li --full-time "$1" 2>/dev/null

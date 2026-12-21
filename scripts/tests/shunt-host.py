@@ -183,9 +183,13 @@ def exercise(tmp):
     assert check(3, 24604) == current and resolver() == dns0 and result["tier"] == 2
     tick()
     assert cache_status() == "hit"
-    # Reject the next health check, then allow the previous generation.
+    # Reject the next health check under full probe mode, then allow the previous generation.
     (tmp/"reject-once").touch()
-    failed = change("applyChanges", 2)
+    os.environ["FSS_VERIFY_FULL_PROBE"] = "1"
+    try:
+        failed = change("applyChanges", 2)
+    finally:
+        os.environ.pop("FSS_VERIFY_FULL_PROBE", None)
     assert failed["status"] == "failed_rolled_back"
     assert failed["appliedRev"] == result["appliedRev"] < failed["savedRev"]
     assert check(3, 24605) == current and resolver() == dns0
@@ -212,7 +216,11 @@ def exercise(tmp):
     tick()
     previous = digest()
     (tmp/"reject-once").touch()
-    rejected = change("applyChanges", 3, rules("new.test", 1))
+    os.environ["FSS_VERIFY_FULL_PROBE"] = "1"
+    try:
+        rejected = change("applyChanges", 3, rules("new.test", 1))
+    finally:
+        os.environ.pop("FSS_VERIFY_FULL_PROBE", None)
     assert rejected["status"] == "failed_rolled_back" and digest() == previous
     assert DNS["client"]("new.test", 1, "udp", 25121) == DNS["DIRECT"][1]
     assert DNS["client"]("one.test", 1, "tcp", 25122) == sorted(DNS["TARGETS"][1])
@@ -231,7 +239,11 @@ def exercise(tmp):
     assert check(3, 24608) == current
     def ports(doc):
         doc["default_gate"]["ports"] = "web"
+    # Verify Tier 2 firewall-only apply skips redundant public HTTP 204 probe.
+    (tmp/"reject-once").touch()
     assert change("applyChanges", 3, ports)["ok"]
+    assert (tmp/"reject-once").exists(), "Tier 2 verify unexpectedly ran public HTTP probe"
+    (tmp/"reject-once").unlink()
     assert C["tcp"](C["TV"], 24609, 22) == "direct"
     def udp(doc):
         doc["default_gate"].update(ports="all", udp=True, quic_block=False)
@@ -241,7 +253,11 @@ def exercise(tmp):
     def revert(doc):
         doc["default_gate"].update(ports="all", udp=False, quic_block=True)
     (tmp/"reject-once").touch()
-    assert change("applyChanges", 3, revert)["status"] == "failed_rolled_back"
+    os.environ["FSS_VERIFY_FULL_PROBE"] = "1"
+    try:
+        assert change("applyChanges", 3, revert)["status"] == "failed_rolled_back"
+    finally:
+        os.environ.pop("FSS_VERIFY_FULL_PROBE", None)
     assert b"10146:" in run("ip", "rule", "show")
     assert change("applyChanges", 3, revert)["ok"]
     assert b"10146:" not in run("ip", "rule", "show")

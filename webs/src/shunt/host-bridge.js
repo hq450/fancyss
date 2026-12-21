@@ -49,75 +49,174 @@ function pageKey() {
   } catch { return token(); }
 }
 
-// Each transaction gets a fresh socket. Only short approval metadata
-// crosses /_api/. The immutable data remains on the private channel.
-export function profileTransport({grant = window.fssAdminProfileGrant, connect, client = pageKey()} = {}) {
+async function decodeReplyBytes(bytes, compressed) {
+  if (!compressed) return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (typeof DecompressionStream !== 'function') throw new Error('浏览器不支持解压响应。');
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const buf = await new Response(stream).arrayBuffer();
+  return new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(buf));
+}
+
+function hydrateProfileReply(data) {
+  if (!data || typeof data !== 'object') return data;
+  if (data.$appliedSame && data.profiles) {
+    data.appliedProfiles = copy(data.profiles);
+    delete data.$appliedSame;
+  }
+  if (data.context && data.$runningSame) {
+    data.runningContext = copy(data.context);
+    delete data.$runningSame;
+  } else if (data.context && data.runningContext && typeof data.runningContext === 'object') {
+    if (data.runningContext.$nodesSame) {
+      data.runningContext.nodes = copy(data.context.nodes || []);
+      delete data.runningContext.$nodesSame;
+    }
+    if (data.runningContext.$presetsSame) {
+      data.runningContext.presets = copy(data.context.presets || []);
+      delete data.runningContext.$presetsSame;
+    }
+  }
+  return data;
+}
+
+async function waitWsProbe() {
+  if (typeof window === 'undefined' || !window.ws_probe_pending) return;
+  const deadline = Date.now() + 1800;
+  while (window.ws_probe_pending && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+}
+
+// Each transaction prefers a pure WebSocket channel when available, avoiding
+// per-request /_api/ calls. Falls back to /_api/ HTTP only when WS is unavailable.
+export function profileTransport({
+  grant = typeof window !== 'undefined' ? window.fssAdminProfileGrant : undefined,
+  connect,
+  httpFallback,
+  wsAvailable,
+  client = pageKey(),
+  gzip = typeof DecompressionStream === 'function',
+} = {}) {
+  const customConnect = typeof connect === 'function';
   const open = connect || (() => new WebSocket('ws://' + location.hostname + ':803/'));
-  return function exchange(method, params) {
+  const getHttp = () => (typeof httpFallback === 'function'
+    ? httpFallback
+    : (typeof window !== 'undefined' && typeof window.fssAdminProfileHttp === 'function' ? window.fssAdminProfileHttp : null));
+  const checkWsAvailable = () => {
+    if (typeof wsAvailable === 'function') return !!wsAvailable();
+    if (customConnect) return true;
+    if (typeof window !== 'undefined' && typeof window.is_ws_available === 'function') return !!window.is_ws_available();
+    return typeof location !== 'undefined' && location.protocol === 'http:';
+  };
+  async function verifyAndDecode(method, id, bytes, length, hash, compressed) {
+    if (!length || bytes.length !== length || profileDigest(bytes) !== hash) {
+      throw new Error('响应不完整或与本次请求不匹配。');
+    }
+    const text = await decodeReplyBytes(bytes, compressed);
+    const data = hydrateProfileReply(JSON.parse(text));
+    if (data?.requestId !== id || data.method !== method || typeof data.ok !== 'boolean') {
+      throw new Error('响应不完整或与本次请求不匹配。');
+    }
+    return data;
+  }
+  async function exchangeHttp(method, id, body, digest, wantGz) {
+    const http = getHttp();
+    if (!http) throw new Error('WebSocket 不可用且未找到 HTTP 回退接口。');
+    const res = await http(method, id, body, digest, client, wantGz);
+    return verifyAndDecode(method, id, res.bytes, res.length, res.hash, !!res.compressed);
+  }
+  return async function exchange(method, params) {
     const id = params.requestId || token();
     if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || /[\r\n]/.test(id)) throw new Error('请求编号无效。');
     const body = new TextEncoder().encode(JSON.stringify({...params,requestId:id,method}));
     if (body.length > 1048576) throw new Error('高级分流请求超过 1 MiB。');
     const digest = profileDigest(body);
     const fastRead = method === 'loadProfiles' && (!params || Object.keys(params).length === 0);
+    const wantGz = !!gzip && typeof DecompressionStream === 'function';
     const count = Math.ceil(body.length / 1536);
-    return new Promise((resolve,reject) => {
-      const socket = open();
-      let state = fastRead ? 'read' : 'open', nonce, length, hash, offset = 0, chunks = [], finished = false;
-      const timer = setTimeout(() => fail('请求超时，请查询原请求结果。'), 300000);
-      function finish(error,data) {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        socket.close();
-        if (error) reject(error); else resolve(data);
+    if (!customConnect) await waitWsProbe();
+    if (!checkWsAvailable()) {
+      return exchangeHttp(method, id, body, digest, wantGz);
+    }
+    try {
+      return await new Promise((resolve,reject) => {
+        let socket;
+        try { socket = open(); } catch (e) { const err = new Error('连接已断开，请查询原请求结果。'); err._wsOpenFailed = true; reject(err); return; }
+        let state = fastRead ? 'read' : 'open', nonce, length, hash, compressed = false, offset = 0, chunks = [], finished = false, opened = false;
+        const timer = setTimeout(() => fail('请求超时，请查询原请求结果。'), 300000);
+        function finish(error,data) {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          try { socket.close(); } catch {}
+          if (error) reject(error); else resolve(data);
+        }
+        function fail(s, openFail = false) {
+          const err = new Error(s || '响应不完整或与本次请求不匹配。');
+          if (openFail) err._wsOpenFailed = true;
+          finish(err);
+        }
+        function sendChunks(readyNonce) {
+          nonce = readyNonce;
+          state = 'commit';
+          for (let i=0;i<count;i++) {
+            const part = body.subarray(i*1536,(i+1)*1536);
+            socket.send('PART ' + i + ' ' + btoa(String.fromCharCode(...part)));
+          }
+          socket.send('END ' + nonce);
+        }
+        socket.onerror = socket.onclose = () => fail('连接已断开，请查询原请求结果。', !opened);
+        socket.onopen = () => {
+          opened = true;
+          socket.send('profile ' + method);
+          const cmd = fastRead
+            ? ['READ', id, digest, client, ...(wantGz ? ['gz'] : [])]
+            : ['BEGIN', id, body.length, count, digest, client, ...(wantGz ? ['gz'] : [])];
+          socket.send(cmd.join(' '));
+        };
+        socket.onmessage = async event => {
+          if (finished) return;
+          try {
+            const line = String(event.data);
+            if (line === 'FSS-DENIED') return fail('登录已失效或请求未通过校验。');
+            const auth = /^PROFILE-AUTH (open|commit|read) ([0-9a-f]{32})$/.exec(line);
+            if (auth && auth[1] === state && (!nonce || auth[2] === nonce)) {
+              const phase = state;
+              nonce = auth[2]; state = 'authorizing';
+              await grant(nonce,phase,method,id,digest,client);
+              if (finished) return;
+              state = phase === 'open' ? 'ready' : 'accepted';
+              socket.send('confirm ' + phase + ' ' + nonce);
+            } else if ((state === 'ready' || state === 'open') && /^PROFILE-READY ([0-9a-f]{32})$/.test(line)) {
+              const readyNonce = line.slice(14);
+              if (nonce && readyNonce !== nonce) return fail();
+              sendChunks(readyNonce);
+            } else if ((state === 'accepted' || state === 'read' || state === 'commit') && line === 'PROFILE-ACCEPTED ' + id) {
+              state = 'header';
+            } else if (state === 'header') {
+              const m = /^(PROFILE-RESULT(?:-GZ)?) ([\w-]+) ([1-9]\d{0,6}) ([a-f0-9]{64})$/.exec(line);
+              if (!m || m[2]!==id || +m[3]>8388608) return fail();
+              compressed = m[1] === 'PROFILE-RESULT-GZ';
+              length=+m[3]; hash=m[4]; state='data';
+            } else if (state === 'data' && line === 'PROFILE-END ' + id) {
+              const bytes=Uint8Array.from(atob(chunks.join('')), c => c.charCodeAt(0));
+              const data = await verifyAndDecode(method, id, bytes, length, hash, compressed);
+              finish(null,data);
+            } else if (state === 'data') {
+              const m=/^DATA (0|[1-9]\d*) ([A-Za-z0-9+/=]{1,8192})$/.exec(line);
+              if (!m || +m[1]!==chunks.length || m[2].length!==Math.min(8192,4*Math.ceil(length/3)-offset)) return fail();
+              chunks.push(m[2]); offset+=m[2].length;
+            } else fail();
+          } catch (err) { finish(err); }
+        };
+      });
+    } catch (err) {
+      // Only fall back to HTTP if the WS handshake never even opened (no side effects sent).
+      if (err && err._wsOpenFailed && !customConnect && getHttp()) {
+        return exchangeHttp(method, id, body, digest, wantGz);
       }
-      function fail(s) { finish(new Error(s || '响应不完整或与本次请求不匹配。')); }
-      socket.onerror = socket.onclose = () => fail('连接已断开，请查询原请求结果。');
-      socket.onopen = () => {
-        socket.send('profile ' + method);
-        socket.send(fastRead ? ['READ',id,digest].join(' ') : ['BEGIN',id,body.length,count,digest].join(' '));
-      };
-      socket.onmessage = async event => {
-        if (finished) return;
-        try {
-          const line = String(event.data);
-          if (line === 'FSS-DENIED') return fail('登录已失效或请求未通过校验。');
-          const auth = /^PROFILE-AUTH (open|commit|read) ([0-9a-f]{32})$/.exec(line);
-          if (auth && auth[1] === state && (!nonce || auth[2] === nonce)) {
-            const phase = state;
-            nonce = auth[2]; state = 'authorizing';
-            await grant(nonce,phase,method,id,digest,client);
-            if (finished) return;
-            state = phase === 'open' ? 'ready' : 'accepted';
-            socket.send('confirm ' + phase + ' ' + nonce);
-          } else if (state === 'ready' && line === 'PROFILE-READY ' + nonce) {
-            state = 'commit';
-            for (let i=0;i<count;i++) {
-              const part = body.subarray(i*1536,(i+1)*1536);
-              socket.send('PART ' + i + ' ' + btoa(String.fromCharCode(...part)));
-            }
-            socket.send('END ' + nonce);
-          } else if (state === 'accepted' && line === 'PROFILE-ACCEPTED ' + id) {
-            state = 'header';
-          } else if (state === 'header') {
-            const m = /^PROFILE-RESULT ([\w-]+) ([1-9]\d{0,6}) ([a-f0-9]{64})$/.exec(line);
-            if (!m || m[1]!==id || +m[2]>8388608) return fail();
-            length=+m[2]; hash=m[3]; state='data';
-          } else if (state === 'data' && line === 'PROFILE-END ' + id) {
-            const bytes=Uint8Array.from(atob(chunks.join('')), c => c.charCodeAt(0));
-            if (!length || bytes.length!==length || profileDigest(bytes)!==hash) return fail();
-            const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-            if (data?.requestId!==id || data.method!==method || typeof data.ok!=='boolean') return fail();
-            finish(null,data);
-          } else if (state === 'data') {
-            const m=/^DATA (0|[1-9]\d*) ([A-Za-z0-9+/=]{1,8192})$/.exec(line);
-            if (!m || +m[1]!==chunks.length || m[2].length!==Math.min(8192,4*Math.ceil(length/3)-offset)) return fail();
-            chunks.push(m[2]); offset+=m[2].length;
-          } else fail();
-        } catch (err) { finish(err); }
-      };
-    });
+      throw err;
+    }
   };
 }
 
