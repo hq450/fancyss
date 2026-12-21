@@ -134,7 +134,7 @@ def exercise(tmp, dual):
     assert b"FSH" not in run("ipset", "list", "-n")
 
 
-def main():
+def main(suite=exercise):
     mode = os.environ.get("FSS_STATIC_NS")
     if os.getpid() != 1 or mode not in ("dual", "degraded"):
         for mode in ("dual", "degraded"):
@@ -157,7 +157,7 @@ def main():
         tmp = Path(wd)
         with DNS["authorities"](tmp), C["services"](tmp, bins, peer, dns=True, joint=True) as auth:
             H["stage"](tmp, node, bins, auth, v6=True)
-            exercise(tmp, mode == "dual")
+            suite(tmp, mode == "dual")
 
 
 if __name__ == "__main__":

@@ -86,6 +86,15 @@ bridge_plan() {
 bridge_locked() {
 	local rc=0
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
+	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
+		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
+		# Never let a mutation submitted against a partially switched runtime
+		# also apply or discard the recovered draft in this request.
+		case "$method" in
+		loadProfiles|planChanges) ;;
+		*) bridge_error conflict "已恢复上次确认的运行版，草稿已保留。请刷新后重新预览。";return ;;
+		esac
+	fi
 	echo '{"op":"archive-load"}' | bridge_store >archive || return 1
 	if ! jq -e '.ok' archive >/dev/null; then
 		case "$(jq -r .status archive)" in

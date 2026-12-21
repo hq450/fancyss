@@ -144,10 +144,24 @@ live_tables_undo() {
 	live_policy old after
 }
 
-# Preserve the original set itself, including remaining dynamic timeouts.
-# The installed name never disappears. Only our private generation is eligible.
+# Each family has its own write-ahead record. A swap is its own inverse,
+# so a crash between the syscall and a checkpoint cannot be replayed blindly.
+# The saved kernel image also covers DNS entries populated since startup.
+live_set_image() {
+	local set="$1" dest="$2"
+	ipset save "$set" >"$dest.raw" || return 1
+	awk -v s="$set" '
+		NR==1 && $1=="create" && $2==s && ($3=="hash:net" || $3=="hash:ip") {next}
+		NR==1 || $1!="add" || $2!=s || $3!~/^[0-9a-fA-F:.\/]+$/ {exit 1}
+		NF==3 {print $3;next}
+		NF==5 && $4=="timeout" && $5~/^[0-9]+$/ {print $3,$5;next}
+		{exit 1}
+		END {if (!NR) exit 1}
+	' "$dest.raw" >"$dest" && rm "$dest.raw"
+}
+
 live_swap() {
-	local kind="$1" family logical set name type addrtype input lease
+	local kind="$1" family logical set name type addrtype input lease state
 	for family in 4 6;do
 		case "$kind" in
 		static) logical=shunt_od_static; [ "$family" = 4 ] || logical=shunt_od_static6 ;;
@@ -160,20 +174,68 @@ live_swap() {
 		regular "$live/$set.owned" || return 1
 		addrtype=inet; [ "$family" = 4 ] || addrtype=inet6
 		name="FL_${key}_${kind}${family}"
+		state="$tier_work/$kind$family"
 		type=hash:net; lease=""
 		if [ "$kind" = dyn ];then type=hash:ip; lease="timeout 600";fi
-		ipset create "$name" "$type" family "$addrtype" hashsize 128 maxelem 131072 $lease || return 1
-		echo "$name" >>"$tier_work/created" || { ipset destroy "$name"; return 1; }
 		if [ "$kind" = static ];then
 			input="$stage/ondemand/$logical.txt"
+			cmp -s "$input" "$backup/ondemand/$logical.txt" && continue
+		fi
+		# Reserve only an absent name in our private generation. Persist the
+		# claim before create, including the window before the first swap.
+		ipset list -n >"$tier_work/remaining" || return 1
+		if grep -Fxq "$name" "$tier_work/remaining";then return 1;fi
+		: >"$state.claim" || return 1
+		if ! ipset create "$name" "$type" family "$addrtype" hashsize 128 maxelem 131072 $lease;then
+			rm "$state.claim"
+			return 1
+		fi
+		if [ "$kind" = static ];then
 			awk -v n="$name" 'NF!=1 || $1!~/^[0-9a-fA-F:.]+\/[0-9]+$/ {exit 1} {print "add",n,$1}' "$input" >"$tier_work/entries" || return 1
 			[ ! -s "$tier_work/entries" ] || ipset restore <"$tier_work/entries" || return 1
 		fi
-		ipset swap "$name" "$set" || return 1
-		echo "$name $set" >>"$tier_work/swaps" || { ipset swap "$name" "$set"; return 1; }
+		awk '{print int($1)}' /proc/uptime >"$state.time" &&
+			live_set_image "$set" "$state.old" && echo "$set" >"$state.next" &&
+			mv "$state.next" "$state.intent" && ipset swap "$name" "$set" &&
+			mv "$state.intent" "$state.swapped" || return 1
 	done
 }
 tier_static() { live_swap static; }
+
+live_sets_undo() {
+	local id state name set age
+	for id in static4 static6 regular4 regular6 dyn4 dyn6;do
+		state="$tier_work/$id"
+		[ -f "$state.intent" ] || [ -f "$state.swapped" ] || continue
+		name="FL_${key}_$id"
+		regular "$state.claim" && regular "$state.old" || return 1
+		if [ -f "$state.swapped" ];then
+			# Normal rollback keeps the original kernel object and timeouts.
+			mv "$state.swapped" "$state.intent" || return 1
+		else
+			# Either direction may have completed. Rebuild only the detached
+			# set. Never flush a name referenced by live packet filters.
+			age=$(awk 'NR==1{t=$1;next} {print int($1)-t}' "$state.time" /proc/uptime) || return 1
+			case "$age" in ''|*[!0-9]*) return 1 ;; esac
+			awk -v n="$name" -v age="$age" '
+				NF==1 {print "add",n,$1;next}
+				NF!=2 {exit 1}
+				$2==0 || $2>age {print "add",n,$1,"timeout",($2==0 ? 0 : $2-age)}
+			' "$state.old" >"$tier_work/entries" && ipset flush "$name" || return 1
+			[ ! -s "$tier_work/entries" ] || ipset restore <"$tier_work/entries" || return 1
+		fi
+		regular "$state.intent" && read -r set <"$state.intent" || return 1
+		case "$set" in "FSH${id#${id%?}}_${key}_s"[0-9]*) ;; *) return 1 ;; esac
+		regular "$live/$set.owned" && ipset swap "$name" "$set" || return 1
+		case "$id" in
+		static*)
+			live_set_image "$set" "$state.check" &&
+				sort "$state.old" >"$state.expected" && sort "$state.check" >"$state.actual" &&
+				cmp -s "$state.expected" "$state.actual" || return 1 ;;
+		esac
+		rm "$state.intent" || return 1
+	done
+}
 
 live_dns_files() (
 	local dir="$1" item
@@ -272,18 +334,12 @@ live_publish() (
 )
 
 live_undo() {
-	local name set
 	[ -f "$tier_work/prepared" ] || return 0
 	if [ -f "$tier_work/api.started" ];then
 		read -r managed_core <"$tier_work/core" && hot_managed_restore || return 1
 	fi
 	if [ -f "$tier_work/dns.started" ];then live_dns_stop || return 1;fi
-	if [ -s "$tier_work/swaps" ];then
-		while read -r name set;do
-			ipset swap "$name" "$set" || return 1
-		done <"$tier_work/swaps"
-		rm "$tier_work/swaps" || return 1
-	fi
+	live_sets_undo || return 1
 	if [ -f "$tier_work/fw.started" ];then live_tables_undo || return 1;fi
 	if [ -f "$tier_work/publishing" ];then live_publish "$backup" || return 1;fi
 	if [ -f "$tier_work/dns.started" ];then
@@ -293,16 +349,16 @@ live_undo() {
 }
 
 live_finish() {
-	local name
-	if [ -s "$tier_work/created" ];then
-		ipset list -n >"$tier_work/remaining" || return 1
-		while read -r name; do
-			case "$name" in "FL_${key}_"*) ;; *) return 1 ;; esac
-			grep -Fxq "$name" "$tier_work/remaining" || continue
-			ipset destroy "$name" || return 1
-		done <"$tier_work/created"
-	fi
-	rm -r "$tier_work"
+	local id name
+	ipset list -n >"$tier_work/remaining" || return 1
+	for id in static4 static6 regular4 regular6 dyn4 dyn6;do
+		[ -f "$tier_work/$id.claim" ] || continue
+		name="FL_${key}_$id"
+		grep -Fxq "$name" "$tier_work/remaining" || continue
+		ipset destroy "$name" || return 1
+	done
+	# Don't leave a half-deleted change/ missing its transaction identity.
+	mv "$tier_work" "$root/finished" && rm -r "$root/finished"
 }
 
 live_command() (
@@ -314,6 +370,9 @@ live_command() (
 	local FSS_SHUNT_RUNTIME_ACTIVE_FILE=/dev/null ss_basic_furl
 	case "$1" in
 	undo|finish)
+		if [ "$1" = finish ] && [ -d "$root/finished" ];then
+			private_dir "$root/finished" && rm -r "$root/finished" || exit 1
+		fi
 		[ -e "$tier_work" ] || exit 0
 		private_dir "$tier_work" && [ "$(cat "$tier_work/request.id")" = "$txn_id" ] &&
 			[ "$(cat "$tier_work/owner")" = "$key" ] || exit 1

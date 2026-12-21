@@ -156,7 +156,7 @@ txn_host_restore() {
 	host_engine replace "$ingress" "$txn_work/restore"
 }
 txn_host_finish() {
-	[ ! -d /tmp/fancyss-host/change ] || host_engine finish "$ingress" - "$txn_id"
+	{ [ ! -d /tmp/fancyss-host/change ] && [ ! -d /tmp/fancyss-host/finished ]; } || host_engine finish "$ingress" - "$txn_id"
 }
 txn_catalog_launch() { host_engine replace "$ingress" "$1"; }
 
@@ -170,6 +170,18 @@ host_run_plan() {
 		host_engine inplace "$ingress" "$PWD/next" "$txn_id" "$txn_dir"
 	fi
 }
+
+# The authenticated editor already holds both service locks. Resolve an
+# interrupted transaction before archive-load, without re-entering host_service
+# or mixing the recovery receipt with the current job's result.
+host_recover_locked() (
+	local txn_dir="$ledger" txn_tool="$profile_tool" txn_id="" txn_work ingress
+	host_attached && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 1
+	txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
+	trap 'case "$txn_work" in /tmp/fss-owner.*) rm -rf "$txn_work" ;; esac' EXIT
+	cd "$txn_work" && txn_recover || exit 1
+	[ "$(dbus get ss_basic_status)" = 1 ] || dbus set ss_basic_status=1
+)
 
 # One firmware job owns the transaction until it has a verified receipt.
 # A browser disconnect cannot cancel it and no long-lived job FIFO is needed.
