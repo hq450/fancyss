@@ -311,6 +311,37 @@ live_prepare() {
 	hot_managed_core
 }
 
+# Rollback may need the old config, the old DNS files and scratch space
+# for rebuilding and checking static sets. The candidate is disposable on
+# undo. Back the difference with real blocks, even for a large -> small edit.
+live_reserve() {
+	local need blocks sizes
+	set -- "$backup" "$stage" "$tier_work/material" "$tier_work/request"
+	[ ! -s "$HOT_WORK/old.json" ] || set -- "$@" "$HOT_WORK/old.json"
+	sizes=$(du -sk "$@") || return 1
+	need=$(printf '%s\n' "$sizes" | awk '
+		$1!~/^[0-9]+$/ {exit 1}
+		NR==1 {kb=3*$1+512;next}
+		NR<=4 {kb-=$1;next}
+		{kb+=$1}
+		END{if (NR<4) exit 1;print (kb>0 ? kb : 0)}') || return 1
+	[ "$need" -gt 0 ] || return 0
+	blocks=$(((need+63)/64))
+	dd if=/dev/zero of="$tier_work/reserve" bs=65536 count="$blocks" 2>/dev/null &&
+		[ "$(wc -c <"$tier_work/reserve")" -eq "$((blocks*65536))" ]
+}
+
+# Free the reserve before any command that needs to write a file. None of
+# these paths holds the previous generation, API undo log or ipset images.
+live_reclaim() {
+	local dir
+	rm -f "$tier_work/reserve" "$tier_work/request" || return 1
+	for dir in "$stage" "$tier_work/material";do
+		[ -d "$dir" ] || continue
+		private_dir "$dir" && rm -r "$dir" || return 1
+	done
+}
+
 live_publish() (
 	local from="$1" file
 	cd "$live" || exit 1
@@ -334,6 +365,7 @@ live_publish() (
 )
 
 live_undo() {
+	live_reclaim || return 1
 	[ -f "$tier_work/prepared" ] || return 0
 	if [ -f "$tier_work/api.started" ];then
 		read -r managed_core <"$tier_work/core" && hot_managed_restore || return 1
@@ -387,12 +419,14 @@ live_command() (
 	ss_basic_furl=$(dbus get ss_basic_furl)
 	[ -n "$ss_basic_furl" ] || ss_basic_furl=https://www.google.com/generate_204
 	start=$(tier_clock)
-	live_prepare && : >"$tier_work/prepared" || rc=1
+	live_prepare && { [ ! -s "$tier_work/actions" ] || live_reserve; } && : >"$tier_work/prepared" || rc=1
 	tier_record prepare "$start" || exit 1
-	if [ "$rc" = 0 ];then
-		tier_run "$txn_work/confirmed.host" && : >"$tier_work/publishing" &&
-			live_publish "$stage" || rc=1
-	fi
+	if [ "$rc" = 0 ];then tier_run "$txn_work/confirmed.host" || rc=1;fi
+	# Keep step timings when the job shares /tmp with the generation and
+	# the final publication runs out of space.
 	cp "$tier_work/timing" "$txn_work/execution" || exit 1
+	if [ "$rc" = 0 ];then
+		: >"$tier_work/publishing" && live_publish "$stage" || rc=1
+	fi
 	exit "$rc"
 )

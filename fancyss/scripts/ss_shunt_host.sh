@@ -138,7 +138,6 @@ host_attached() {
 
 txn_host_verify() { host_engine verify "$ingress" "$1"; }
 txn_host_restore() {
-	txn_action load applied >"$txn_work/restore" || return 1
 	local pending
 	if [ -s "$txn_dir/txn.json" ];then
 		pending=$(txn_read pending) || return 1
@@ -153,6 +152,7 @@ txn_host_restore() {
 			return $?
 		fi
 	fi
+	txn_action load applied >"$txn_work/restore" || return 1
 	host_engine replace "$ingress" "$txn_work/restore"
 }
 txn_host_finish() {
@@ -208,6 +208,19 @@ host_apply() (
 		jq -cn --arg id "$rid" '{ok:false,requestId:$id,done:true,status:"conflict",
 			message:"运行环境已变化，已保留草稿。请重新预览或手动重启。"}' >runtime.result
 		exit $?
+	fi
+	# Keep enough room for transaction metadata. Large candidates also
+	# reserve rollback space in the engine before the first live mutation.
+	if jq -e '.tier<4 and (.steps|length)>0' confirmed.host >/dev/null;then
+		local free
+		free=$(fss_free_kb /tmp/fancyss-host) || exit 1
+		if [ "$free" -lt 512 ];then
+			jq -cn --arg id "$rid" --slurpfile a old --slurpfile b next --slurpfile p confirmed.host '
+				{ok:false,requestId:$id,done:true,status:"failed",tier:$p[0].tier,execution:[],
+				 appliedRev:$a[0].snapshot.profiles.rev,savedRev:$b[0].snapshot.profiles.rev,
+				 message:"临时空间不足，未切换运行配置，已保留草稿。"}' >runtime.result
+			exit $?
+		fi
 	fi
 	: >execution
 	txn_backup confirmed.host || rc=$?

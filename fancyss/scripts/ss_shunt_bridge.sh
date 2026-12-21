@@ -145,7 +145,7 @@ bridge_locked() {
 	# original pre-save confirmation separately in the external receipt.
 	bridge_runtime_apply || return 1
 	jq -ce --arg id "$rid" 'select(.requestId==$id and .done==true and
-		(.status|IN("applied","noop","conflict","failed_rolled_back","failed_rollback_error"))) |
+		(.status|IN("applied","noop","conflict","failed","failed_rolled_back","failed_rollback_error"))) |
 		{ok,status,savedRev,appliedRev,tier,affectedServices,message,recovery,execution,elapsedMs}' runtime.result | bridge_receipt
 }
 

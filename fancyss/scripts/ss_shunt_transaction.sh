@@ -11,11 +11,11 @@ txn_read() {
 }
 
 txn_action() {
-	# The store reports request conflicts in-band. Never treat a conflict
-	# as a successful mutation based on the exit status alone.
-	local result
-	result=$(txn_read "$1" "${2:-}") || return 1
-	printf '%s\n' "$result" | jq -ce 'select(.status!="conflict")'
+	# Some firmware shells exec an external printf. Keep the generation on
+	# stdin even when a single argument would exceed the kernel limit.
+	# The final sentinel also preserves the producer's status without pipefail.
+	{ txn_read "$1" "${2:-}" && printf '\ntrue\n'; } |
+		jq -ces 'select(length==2 and .[1]==true and (.[0]|type=="object") and .[0].status!="conflict") | .[0]'
 }
 
 txn_proven() {
