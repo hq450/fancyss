@@ -1,5 +1,7 @@
 # geotool
 
+1.4 支持 `geotool compile -i rules.json -o new-directory`。输入为 `[{"id":"work","domains":["domain:example.org","full:a.test"],"ips":["192.0.2.0/24","2001:db8::/48"]}]`。输出 geosite_extra.dat 与 geoip_extra.dat。目录必须尚不存在，类别 ID 不区分大小写。关键词和正则请用 keyword: 与 regexp: 前缀，重复项合并，网络地址按前缀长度归一化。
+
 `geotool` 是一个使用 Zig 编写的轻量级命令行工具，用于解析 `geosite.dat` / `dlc.dat` 这类 geosite 文件。
 
 它的目标很明确：
@@ -38,7 +40,7 @@
 
 ## 构建
 
-当前版本：`1.3`
+当前版本：`1.4`
 
 当前代码已在 Zig `0.15.2` 下验证。
 
@@ -77,7 +79,7 @@ bash ./scripts/build-release.sh
 脚本默认行为：
 
 - 默认启用 UPX 压缩
-- 输出文件名带版本号，例如 `geotool-v1.3-linux-armv7a`
+- 输出文件名带版本号，例如 `geotool-v1.4-linux-armv7a`
 
 关闭 UPX：
 
