@@ -256,12 +256,12 @@ live_dns_files() (
 live_dns_start() (
 	local pid ticks
 	cd "$live" &&
-		worker dns.worker "$bins/chinadns-ng" -C "$live/dns.conf" &&
+		host_dns_start &&
 		read -r pid ticks <dns.worker &&
 		"$proc" wait --pid "$pid" --proto udp4 --port 1053 --timeout-ms 3500 >/dev/null &&
 		listeners
 )
-live_dns_stop() { stop_worker "$live/dns.worker" "$bins/chinadns-ng" "$live/dns.conf"; }
+live_dns_stop() { stop_worker "$live/dns.worker" "$(host_dns_bin "$live")" "$live/dns.conf"; }
 tier_dns() {
 	: >"$tier_work/dns.started" && live_dns_stop && live_dns_files "$stage" &&
 		live_swap regular && live_swap dyn && live_dns_start

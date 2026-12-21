@@ -34,6 +34,16 @@ if [ ! -s owner ]; then
 	set +C
 fi
 regular owner && read -r id <owner && printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{12}$' || exit 1
+# A stable private asset directory lets a live Xray resolve new digest
+# names without modifying the packaged DAT tree.
+if [ -f /koolshare/scripts/ss_shunt_presets.sh ]; then
+	. /koolshare/scripts/ss_shunt_presets.sh || exit 1
+	case "$1" in
+	replace|inplace)
+		regular "$source_file" && extra_assets "$source_file" /koolshare/configs/fancyss/shunt-ledger/extra "$root/assets" "$dat" || exit 1 ;;
+	esac
+	[ ! -d "$root/assets" ] || dat="$root/assets"
+fi
 active=""
 if [ -e active ]; then
 	regular active && read -r active <active || exit 1
@@ -168,6 +178,62 @@ upstreams() {
 	printf '%s\n' "$result"
 }
 
+host_smartdns() (
+	local v6="$1" k group sets
+	. /koolshare/scripts/ss_base_dns.sh || exit 1
+	. /koolshare/scripts/ss_dns_smartdns.sh || exit 1
+	base64_decode() { base64 -d; }
+	run() { "$@"; }
+	echo_date() { echo "$*" >&2; }
+	proxy_core_supports_udp() { jq -e '.capabilities.tproxyV4!=false' snapshot >/dev/null; }
+	ss_basic_smrt_chn_dns=$(dbus get ss_basic_smrt_chn_dns)
+	ss_basic_smrt_gfw_dns=$(dbus get ss_basic_smrt_gfw_dns)
+	ss_basic_add_ispdns=$(dbus get ss_basic_add_ispdns)
+	: >smart && : >upstreams || exit 1
+	smartdns_append_group_servers ./upstreams 1 chn chn_group &&
+		smartdns_append_group_servers ./upstreams 1 gfw gfw_group &&
+		grep -q -- '-group chn' upstreams && grep -q -- '-group gfw' upstreams || exit 1
+	{
+		echo "bind $addr:1053"
+		echo "bind-tcp $addr:1053"
+		echo "log-file $PWD/smart.log"
+		echo 'log-level error'
+		echo 'speed-check-mode none'
+		echo 'dualstack-ip-selection no'
+		echo 'cache-size 256'
+		echo 'cache-persist no'
+		echo "cache-file $PWD/dns.cache"
+		echo 'prefetch-domain no'
+		echo 'serve-expired no'
+		echo 'proxy-server socks5://127.0.0.1:23456 -name fancy_proxy'
+		cat upstreams
+		echo "domain-set -name chnlist -file $PWD/chn"
+		echo "domain-set -name gfwlist -file $PWD/gfw"
+		echo 'domain-rules /domain-set:chnlist/ -c none -n chn'
+		for k in white black;do
+			jq -r --arg k "${k}Domains" '.xrayLists[$k][]' snapshot >"$k.list" || exit 1
+			[ -s "$k.list" ] || continue
+			group=chn;[ "$k" = white ] || group=gfw
+			sets=$(jq -er --arg k "${k}_list" '["#4:"+.v4.sets[$k],(if .v6 then "#6:"+.v6.sets[$k] else empty end)]|join(",")' dual/dual.json) || exit 1
+			echo "domain-set -name ${k}_list -file $PWD/$k.list"
+			echo "domain-rules /domain-set:${k}_list/ -c none -n $group -p $sets"
+			if [ "$v6" != 1 ] && [ "$group" = gfw ];then echo 'address /domain-set:black_list/#6';fi
+		done
+	} >dns.conf || exit 1
+	smartdns_attach_ondemand "$PWD/dns.conf" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/smartdns" "$v6"
+)
+
+host_dns_bin() {
+	if [ -f "$1/smart" ];then echo "$bins/smartdns";else echo "$bins/chinadns-ng";fi
+}
+host_dns_start() {
+	if [ -f smart ];then
+		worker dns.worker "$bins/smartdns" -f -p - -c "$PWD/dns.conf"
+	else
+		worker dns.worker "$bins/chinadns-ng" -C "$PWD/dns.conf"
+	fi
+}
+
 # Use the installed resolver and the same private set map as the firewall.
 render_dns() {
 	local china trust v6=0 k sets black=""
@@ -176,11 +242,14 @@ render_dns() {
 		[ "$(cat "$root/$active/owner")" = "${id%?}$active" ]; then
 		fss_joint_previous="$root/$active"
 	fi
-	china=$(upstreams china) && trust=$(upstreams trust) || return 1
-	[ "$(jq -r .capabilities.dnsPlan snapshot)" = chinadns-ng ] || return 1
 	[ ! -e v6.sets ] || v6=1
 	printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan &&
 		"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan || return 1
+	if [ "$(jq -r .capabilities.dnsPlan snapshot)" = smartdns ];then
+		host_smartdns "$v6"
+		return $?
+	fi
+	china=$(upstreams china) && trust=$(upstreams trust) || return 1
 	jq -e '.xrayLists.blackDomains|length>0' snapshot >/dev/null && black=",black"
 	{
 		echo "bind-addr $addr"
@@ -256,7 +325,7 @@ listeners() {
 	while read -r port proto af; do
 		"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 3500 >/dev/null || return 1
 	done <ports
-	owned dns.worker "$bins/chinadns-ng" "$PWD/dns.conf" && read -r pid ticks <dns.worker || return 1
+	owned dns.worker "$(host_dns_bin "$PWD")" "$PWD/dns.conf" && read -r pid ticks <dns.worker || return 1
 	for proto in tcp4 udp4;do
 		"$proc" wait --pid "$pid" --proto "$proto" --port 1053 --timeout-ms 3500 >/dev/null || return 1
 	done
@@ -272,7 +341,7 @@ launch() (
 		[ ! -f "v$family.sets" ] || { select_family "$family" && dual_table guard add; } || exit 1
 	done
 	worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
-		worker dns.worker "$bins/chinadns-ng" -C "$PWD/dns.conf" || exit 1
+		host_dns_start || exit 1
 	# Give exec a chance to replace the spawning shell before checking inode.
 	read -r pid ticks <core.worker && "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null &&
 		listeners || exit 1
@@ -341,7 +410,7 @@ check|verify|replace)
 		[ -n "$active" ] && private_dir "$active" && cd "$active" &&
 			[ "$(cat owner)" = "${id%?}$active" ] && [ "$(cat ingress)" = "$iface $addr" ] &&
 			owned core.worker "$bins/xray" "$PWD/xray.json" &&
-			owned dns.worker "$bins/chinadns-ng" "$PWD/dns.conf" || exit 1
+			owned dns.worker "$(host_dns_bin "$PWD")" "$PWD/dns.conf" || exit 1
 		read -r pid ticks <core.worker &&
 			[ "$("$proc" owners --proto tcp4 --ports 10085 --pids all)" = "10085 $pid" ] &&
 			"$bins/xapi-tool" routing-list-rule --server 127.0.0.1:10085 >/dev/null || exit 2

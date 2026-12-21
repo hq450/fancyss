@@ -61,7 +61,8 @@ def inputs(folder,bins=None):
         add("helper.src",fn(install,"atomic_install_file")+fn(uninstall,"remove_dbus_prefix")+fn(uninstall,"purge_fancyss_dbus")+
             "".join(fn(conf,f) for f in ("prepare_download_dir","backup_tar_copy_file","backup_tar_copy_bin",
              "backup_tar_generate_manifest","backup_tar_write_ready_marker","backup_tar_do","list_ss_clearable_keys","clear_ss_config_storage")))
-        for name in ("ss_node_common","ss_log","ss_node_backup","ss_shunt_backup","ss_lifecycle","ss_shunt_archive","ss_jq","ss_node_migrate"):
+        if bins: tf.add(bins/"geotool","ks/bin/geotool")
+        for name in ("ss_shunt_presets","ss_node_common","ss_log","ss_node_backup","ss_shunt_backup","ss_lifecycle","ss_shunt_archive","ss_jq","ss_node_migrate"):
             tf.add(src/(name+".sh"),"copy/"+name+".sh")
 
 def exercise(io,p,launch,events,doc,scope,mode):
@@ -85,8 +86,14 @@ def matrix(io,p,doc,s,pending,changed,unused,config,verify,invoke,observations):
     io.store(s,pending)
     put(io,"tier.options",changed)
     assert invoke("txn-save")==dict(status="saved",savedRev=8,appliedRev=7)
+    compact = None
     def check():
         live=db.run("load")
+        if compact:
+            assert live["profiles"]==compact["profiles"]
+            assert live["appliedProfiles"]==compact["appliedProfiles"]
+            assert all("extra" in r for r in live["customPresets"]+live["appliedCustomPresets"])
+            return
         assert live["profiles"]==pending["profiles"]
         assert live["appliedProfiles"]==doc["profiles"]
         assert live["customPresets"]==live["appliedCustomPresets"]==doc["customPresets"]
@@ -102,6 +109,13 @@ def matrix(io,p,doc,s,pending,changed,unused,config,verify,invoke,observations):
         raise AssertionError(text[-290:])
     cases=text.splitlines()
     assert cases[-1]=="complete",cases[-2:]
+    compact=db.run("load")
+    for field, prior in [("profiles",pending),("appliedProfiles",doc)]:
+        for before,after in zip(prior["profiles"]["devices"],compact[field]["devices"]):
+            assert before["id"]==after["id"] and before["gate"]==after["gate"]
+            assert [(r["id"],r["target"],r["enabled"])for r in before["rules"]]==[(r["id"],r["target"],r["enabled"])for r in after["rules"]]
+    sh("mkdir -p bindings; cp "+str(B["ASSETS"]/"dat")+"/*.dat configs/fancyss/shunt-ledger/extra/*.dat bindings/; "+
+       "sed -i 's|"+str(B["ASSETS"]/"dat")+"|"+root+"/bindings|g' ss_shunt_*.sh trial.sh")
     check()
     print("passed",len(cases)-1,"storage checks",file=sys.stderr,flush=True)
     # The backup contains draft revision 8. Rebooted service must use 7.
@@ -114,7 +128,7 @@ def matrix(io,p,doc,s,pending,changed,unused,config,verify,invoke,observations):
     config("explicit")
     receipt=invoke("txn-apply")
     assert receipt["status"]=="applied" and receipt["appliedRev"]==8,(receipt.get("status"),receipt.get("code"),receipt.get("stage"))
-    assert db.run("load")["appliedProfiles"]==pending["profiles"]
+    assert db.run("load")["appliedProfiles"]==compact["profiles"]
     assert msg(p,"stop")["status"]=="stopped"
     p.communicate(timeout=35)
     assert p.returncode==0

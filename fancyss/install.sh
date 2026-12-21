@@ -2397,29 +2397,18 @@ install_now(){
 	trap 'exit_install 1' HUP INT TERM
 
 	# Capture ACL and the old shared tree before stop or any defaults.
-	local archive_init="" archive_key="" archive_rev="" archive_status=""
-	if "$DIR/bin/node-tool" shunt-journal --help 2>/dev/null | grep -q archive-install; then
-		. "$DIR/scripts/ss_shunt_archive.sh" || exit_install 1
-		archive_init=$(fss_archive_install "$DIR/bin/node-tool" "$jq_source" "$DIR/ss/rules_ng2/meta/presets.json" /koolshare/configs) || {
-			echo_date "高级分流旧配置读取失败，已停止安装并保留原配置。"
-			exit_install 1
-		}
-		archive_status=$(printf '%s\n' "$archive_init" | "$jq_source" -er .status)
-		case "$archive_status" in
-		initialized|migrated|adopted)
-			archive_key=$(printf '%s\n' "$archive_init" | "$jq_source" -er .sourceKey)
-			archive_rev=$(printf '%s\n' "$archive_init" | "$jq_source" -er .savedRev)
-			echo_date "已保留原始配置并初始化高级分流档案，暂存内容不会自动应用。" ;;
-		existing) echo_date "沿用已有高级分流档案。" ;;
-		legacy_changed)
-			echo_date "检测到退版后旧分流配置有变化，已保留双方原件。可选择保留新版、重新迁移或查看差异。" ;;
-		review) echo_date "旧分流配置需要人工核对，已保留旧来源，未启用高级分流。" ;;
-		*) echo_date "高级分流档案损坏、版本过高或尚未恢复，已停止安装，原件保持不变。"; exit_install 1 ;;
-		esac
-	elif [ -e /koolshare/configs/fancyss/shunt_profiles.json ]; then
-		echo_date "安装包中的 node-tool 无法管理已有高级分流档案，已停止安装。"
+	local archive_init archive_status
+	. "$DIR/scripts/ss_shunt_archive.sh" || exit_install 1
+	archive_init=$(fss_archive_install "$DIR/bin/node-tool" "$jq_source" "$DIR/ss/rules_ng2/meta/presets.json" /koolshare/configs) || {
+		echo_date "高级分流档案转换失败，已停止安装并保留原配置。"
 		exit_install 1
-	fi
+	}
+	archive_status=$(printf '%s\n' "$archive_init" | "$jq_source" -er .status)
+	case "$archive_status" in
+	normalized) echo_date "已自动导入设备策略、分流规则与定制规则。" ;;
+	existing) echo_date "沿用高级分流档案，保留未应用的草稿。" ;;
+	*) echo_date "无法核实分流档案，已停止安装。"; exit_install 1 ;;
+	esac
 
 	# stop first
 	local ENABLE=$(dbus get ss_basic_enable)
@@ -2873,12 +2862,6 @@ install_now(){
 	[ -z "${ss_basic_chng_xmc}" ] && dbus set ss_basic_chng_xmc=0
 	
 	# others
-	fss_cleanup_acl_default_port_keys >/dev/null 2>&1
-	[ -z "${ss_acl_default_mode}" ] && dbus set ss_acl_default_mode=follow
-	[ -z "${ss_acl_default_mode_format}" ] && dbus set ss_acl_default_mode_format=2
-	[ -z "${ss_acl_default_udp}" ] && dbus set ss_acl_default_udp=0
-	[ -z "${ss_acl_default_quic}" ] && dbus set ss_acl_default_quic=1
-	[ -z "$(dbus get ss_acl_default_ports)" ] && dbus set ss_acl_default_ports="22,80,443,8080,8443"
 	[ -z "${ss_basic_interval}" ] && dbus set ss_basic_interval=2
 	[ -n "${ss_basic_status_mode}" ] && dbus remove ss_basic_status_mode >/dev/null 2>&1
 	[ -z "${ss_basic_furl}" ] && dbus set ss_basic_furl="http://www.google.com/generate_204"
@@ -3039,11 +3022,6 @@ install_now(){
 		fss_refresh_node_json_cache >/dev/null 2>&1 || true
 	fi
 
-	if [ -n "$archive_key" ]; then
-		fss_archive_seal /koolshare/bin/node-tool jq /koolshare/ss/rules_ng2/meta/presets.json /koolshare/configs "$archive_rev" "$archive_key" ||
-			{ echo_date "未能记录安装后的旧键摘要，取消安装。"; exit_install 1; }
-	fi
-
 	# dbus value
 	echo_date "设置插件安装参数..."
 	local _dbus_prefix="" _clean_path="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -3076,6 +3054,7 @@ install_now(){
 		echo_date "重启科学上网插件..."
 		if sh /koolshare/ss/ssconfig.sh restart 5>&- &&
 			{ [ -z "${fss_checkpoint:-}" ] || [ "$(dbus get ss_basic_status)" = 1 ]; }; then
+			fss_retire_old_routing || exit_install 1
 			restart_status_runtime_async
 			handle_websocketd_after_install
 			echo_date "更新完毕，请等待网页自动刷新！"
@@ -3089,6 +3068,7 @@ install_now(){
 		fi
 	else
 		handle_websocketd_after_install
+		fss_retire_old_routing || exit_install 1
 		echo_date "更新完毕（插件原为关闭状态，保持停用），请等待网页自动刷新！"
 		exit_install
 	fi

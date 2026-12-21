@@ -139,6 +139,7 @@ run_config_action() (
 	exec 8>&-
 	case "$action" in
 	start)
+		export FSS_GLOBAL_APPLY=1
 		pre_start || exit 1
 		if fss_admin_uint "$1"; then /bin/sh /koolshare/ss/ssconfig.sh apply; else start_fancyss; fi ;;
 	start_shunt_hot) pre_start && start_fancyss_shunt_hot ;;

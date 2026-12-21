@@ -36,27 +36,22 @@ fss_ruleset_revision() (
 # duplicates. The catalog carries only IDs, protocol numbers and identities.
 fss_archive_source() (
 	umask 077
-	local node="$1" parser="$2" presets="$3" main rev key rows part db nodes
-	# Keep raw records in this subshell. Some firmware ash builds drop
-	# function-local variables before an EXIT trap runs.
-	rows=$(dbus list ss_acl_) || return 1
-	part=$(dbus list ss_basic_shunt_) || return 1
-	rows="$rows
-$part"
+	local node="$1" parser="$2" presets="$3" main rev key spool="${4:-$PWD}"
+	# Two legacy Base64 fields may exceed the firmware's single-argument limit.
+	# Both callers own private temporary directories.
+	dbus list ss_acl_ >"$spool/legacy.rows" && dbus list ss_basic_shunt_ >>"$spool/legacy.rows" || exit 1
 	for key in mode type ss_obfs block_quic udpall proxy_ipv6; do
-		part=$(dbus list "ss_basic_$key") || return 1
-		part=$(printf '%s\n' "$part" | awk -v k="ss_basic_$key" 'index($0,k"=")==1') || return 1
-		rows="$rows
-$part"
+		dbus list "ss_basic_$key" >"$spool/legacy.part" &&
+			awk -v k="ss_basic_$key" 'index($0,k"=")==1' "$spool/legacy.part" >>"$spool/legacy.rows" || exit 1
 	done
-	db=$(printf '%s\n' "$rows" | "$parser" -Rsc 'split("\n")|map(select(length>0))|
+	"$parser" -Rsc 'split("\n")|map(select(length>0))|
 		reduce .[] as $line ({};
 		  ($line|index("=")) as $n | ($line[:$n]) as $k |
 		  if ($n==null or ($k|test("^ss_(acl_|basic_)[A-Za-z0-9_]+$")|not) or has($k))
 		  then error("invalid legacy key")
 		  elif ($k=="ss_basic_shunt_rule_ts" or $k=="ss_basic_shunt_hot_reload") then .
-		  else .[$k]=$line[$n+1:] end)') || return 1
-	if [ "$db" = '{}' ]; then
+		  else .[$k]=$line[$n+1:] end)' "$spool/legacy.rows" >"$spool/legacy.db" || exit 1
+	if "$parser" -e 'length==0' "$spool/legacy.db" >/dev/null; then
 		[ ! -f /koolshare/ss/version ] || return 1
 		echo '{"source":"new"}'
 		return
@@ -67,16 +62,14 @@ $part"
 	# Older installations without nodes still have no activated advanced
 	# profile. Never turn a failed DBus or node read into an empty catalog.
 	if [ -n "$main" ]; then
-		local catalog
-		catalog=$("$node" node2json --canonical --format json) || return 1
-		nodes=$(printf '%s\n' "$catalog" | "$parser" -ces '
-			select(length==1 and (.[0]|type=="array")) | .[0] |
-			map({id,identity,type:(.type|tonumber)}) | sort_by(.id)') || return 1
+		"$node" node2json --canonical --format json >"$spool/legacy.raw" &&
+			"$parser" -ces 'select(length==1 and (.[0]|type=="array")) | .[0] |
+				map({id,identity,type:(.type|tonumber)}) | sort_by(.id)' "$spool/legacy.raw" >"$spool/legacy.nodes" || exit 1
 	else
-		nodes='[]'
+		echo '[]' >"$spool/legacy.nodes" || exit 1
 	fi
 	rev=$(fss_ruleset_revision "$presets") || return 1
-	printf '%s\n' "$db" "$nodes" | "$parser" -ces --slurpfile presets "$presets" \
+	"$parser" -ces --slurpfile presets "$presets" \
 		--arg current "$main" --arg rev "${rev%% *}" '
 		select(length==2 and (.[0]|type=="object") and (.[1]|type=="array") and ($presets|length)==1) |
 		{source:"dbus",dbus:.[0],mainId:$current,nodes:.[1],
@@ -84,27 +77,39 @@ $part"
 		if (.dbus.ss_basic_type//"")=="" then
 			([.nodes[]|select(.id==$current)][0].type) as $t |
 			if $t!=null then .udp_capable=($t!=6 and ($t!=0 or .dbus.ss_basic_ss_obfs!="tls")) else . end
-		else . end'
+		else . end' "$spool/legacy.db" "$spool/legacy.nodes"
 )
 
 fss_archive_install() (
-	local node="$1" parser="$2" presets="$3" base="$4" ledger source
-	ledger=$(fss_archive_prepare "$base") || return 1
-	source=$(fss_archive_source "$node" "$parser" "$presets") || return 1
-	printf '%s\n' "$source" | "$parser" -ce '{op:"archive-install",source:.}' |
-		"$node" shunt-journal --output-dir "$ledger" --stdin
-)
-
-# Remember the installer's own normalization of legacy keys only on the
-# first successful capture. Reinstallation cannot accept later changes.
-fss_archive_seal() (
-	local node="$1" parser="$2" presets="$3" base="$4" rev="$5" key="$6" ledger source
-	ledger=$(fss_archive_prepare "$base") || return 1
-	source=$(fss_archive_source "$node" "$parser" "$presets") || return 1
-	printf '%s\n' "$source" | "$parser" -ce --arg key "$key" --argjson rev "$rev" \
-		'{op:"archive-seal",source:.,baseRev:$rev,sourceKey:$key}' |
-		"$node" shunt-journal --output-dir "$ledger" --stdin |
-		"$parser" -e '.ok and .status=="sealed"' >/dev/null
+	umask 077
+	local node="$1" parser="$2" presets="$3" base="$4" ledger work lib
+	ledger=$(fss_archive_prepare "$base") || exit 1
+	local i=0
+	while :; do
+		work=/tmp/fss-upgrade.$$.${RANDOM:-0}.$i
+		mkdir "$work" 2>/dev/null && break
+		i=$((i+1)); [ "$i" -lt 16 ] || exit 1
+	done
+	trap 'rm -rf "$work"' EXIT
+	lib="${node%/bin/node-tool}/scripts/ss_shunt_presets.sh"
+	[ -f "$lib" ] || exit 1
+	. "$lib" || exit 1
+	# The first pass runs before legacy defaults and node conversions.
+	# Never recapture the retired DBus mirror over a native archive.
+	if [ -s "$ledger/archive.json" ];then
+		echo '{"op":"archive-info"}' | "$node" shunt-journal --output-dir "$ledger" --stdin >"$work/info" &&
+			"$parser" -e '.ok' "$work/info" >/dev/null || exit 1
+		if "$parser" -e '.origin=="native"' "$work/info" >/dev/null;then
+			echo '{"ok":true,"status":"existing"}'
+			exit 0
+		fi
+	fi
+	fss_archive_source "$node" "$parser" "$presets" "$work" >"$work/source" &&
+		"$parser" -ce '{op:"archive-install",source:.}' "$work/source" >"$work/input" &&
+		"$node" shunt-journal --output-dir "$ledger" --stdin <"$work/input" >"$work/response" &&
+		"$parser" -e '.ok' "$work/response" >/dev/null || exit 1
+	PATH="${parser%/*}:$PATH"
+	extra_normalize "$node" "$ledger" "$work"
 )
 
 # Boot material is private. No saved profile is ever used as a fallback.
@@ -135,3 +140,22 @@ fss_archive_start() {
 	fi
 	return 3
 }
+
+# Only after the install checkpoint can still undo a failed activation.
+fss_retire_old_routing() (
+	local root="${KSROOT:-/koolshare}" key
+	echo '{"op":"archive-info"}' | "$root/bin/node-tool" shunt-journal --output-dir "$root/configs/fancyss/shunt-ledger" --stdin |
+		jq -e '.ok and .origin=="native" and .appliedRev!=null' >/dev/null || exit 1
+	dbus list ss_acl_ | cut -d= -f1 |
+		while read -r key;do
+			case "$key" in
+			ss_acl_default_mode|ss_acl_default_mode_format|ss_acl_default_port|ss_acl_default_ports|ss_acl_default_udp|ss_acl_default_quic) ;;
+			ss_acl_*) printf '%s\n' "$key" | grep -Eq '^ss_acl_(ip|mac|name|match|mode|port|udp|quic)_[0-9]+$' || continue ;;
+			*) continue ;;
+			esac
+			dbus remove "$key" || exit 1
+		done || exit 1
+	for key in rules default_node default_node_identity ingress_mode custom_presets rule_ts rule_backend hot_reload;do
+		dbus remove "ss_basic_shunt_$key" >/dev/null 2>&1 || [ -z "$(dbus get "ss_basic_shunt_$key")" ] || exit 1
+	done
+)

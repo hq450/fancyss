@@ -149,17 +149,9 @@ export function createFssBridge(options={}) {
     onReady:()=>options.onReady?.(),
     onUpdate(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     openNodeEditor:id=>options.openNodeEditor?.(id),
-    openCustomPresetManager:()=>options.openCustomPresetManager?.(),
-    openLegacyAcl:()=>options.openLegacyAcl?.(),
-    async confirmMigration({baseRev, planId, bridge}) {
-      const result = await send('confirmMigration', {baseRev, planId, bridge});
-      if (result.ok) {
-        if (result.status !== 'activated' || result.bridge !== bridge || result.savedRev !== baseRev ||
-            !Number.isSafeInteger(result.appliedRev) || result.appliedRev > baseRev) throw Error('迁移回执无效，请重新核对。');
-        options.onMigrated?.();
-      }
-      return result;
-    },
+    readPreset:(baseRev,id)=>send('readPreset',{baseRev,preset:{id}}),
+    savePreset:(baseRev,preset)=>send('savePreset',{baseRev,preset}),
+    deletePreset:(baseRev,id)=>send('deletePreset',{baseRev,preset:{id}}),
     async loadProfiles() {
       const data=await send('loadProfiles',{});
       if(data.ok && (data.status!=='ok' || !data.context || !data.profiles || data.schemaVersion!==2 || data.profiles.version!==2 || data.profiles.rev!==data.savedRev || data.appliedProfiles?.rev!==data.appliedRev || !Number.isSafeInteger(data.appliedRev) || data.appliedRev>data.savedRev)) throw new Error('档案响应不完整。');

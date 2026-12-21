@@ -33,7 +33,7 @@ if [ "$1" = apply ]; then . /koolshare/scripts/base.sh; fi
 . /koolshare/scripts/ss_shunt_archive.sh || exit 1
 case "$SERVICE_ACTION" in
 start|start_nat|restart|apply|stop|failover)
-	if [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress.next ]; then
+	if [ -s /koolshare/configs/fancyss/shunt-ledger/archive.json ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress.next ]; then
 		. /koolshare/scripts/ss_shunt_host.sh || exit 1
 		host_service "$SERVICE_ACTION"
 		exit $?

@@ -10,6 +10,7 @@ FSS_INSTALL_SCRIPTS=$base/testlib
 mkdir -p testlib locks private files data db ks/bin ks/ss/rules_ng2/dat ks/ss/rules_ng2/meta ks/ss/postscripts
 ln -s "$base/configs" ks/configs
 cp node-tool ks/bin/node-tool
+[ -x ks/bin/geotool ] || cp /koolshare/bin/geotool ks/bin/geotool
 echo 3.6.12 >ks/ss/version
 echo 3.6.12 >ks/bin/xray
 echo 3.6.12 >ks/bin/tuic-client
@@ -120,13 +121,17 @@ log remapped-slot
 busy='[]'
 fss_restore_native_backup_v2 "$base/private.json"
 fss_export_native_backup "$base/second.json" ""
-jq -es '.[0].shunt_profiles==.[1].shunt_profiles and .[0].bindings==.[1].bindings and .[0].node_order==.[1].node_order and
+jq -es '(.[1].shunt_profiles.extraBlobs|length)>0 and
+	([.[0].shunt_profiles.profiles.devices[].rules[].id]==[.[1].shunt_profiles.profiles.devices[].rules[].id]) and
+	([.[0].shunt_profiles.appliedProfiles.devices[].rules[].target]==[.[1].shunt_profiles.appliedProfiles.devices[].rules[].target]) and .[0].bindings==.[1].bindings and .[0].node_order==.[1].node_order and
 	.[0].global.ss_online_links==.[1].global.ss_online_links and (.[0].nodes|map(._identity))==(.[1].nodes|map(._identity))' private.json second.json >/dev/null
 foreign
+cp second.json private.json
 edition=lite
 fss_restore_native_backup_v2 "$base/private.json"
 fss_export_native_backup "$base/lite.json" ""
 edition=full
+jq -es '.[0].shunt_profiles==.[1].shunt_profiles' private.json lite.json >/dev/null
 fss_restore_native_backup_v2 "$base/lite.json"
 foreign
 [ "$(dbus get ss_subprof_a001)" = UFJJVkFURV9CMzBfUFJPRklMRQ== ] && [ "$(dbus get ss_subprof_a001_state)" = e30= ] || exit 1
@@ -144,7 +149,7 @@ log full-lite-full
 dbus set ss_basic_mode=7
 jq -e '.schema_version==2 and (has("shunt_profiles")|not)' legacy.json >/dev/null
 fss_restore_native_backup_v2 "$base/legacy.json"
-echo '{"op":"archive-load"}' | journal | jq -e '.origin=="dbus" and .appliedRev==null and (.profiles.devices|length)==0' >/dev/null
+echo '{"op":"archive-load"}' | journal | jq -e '.origin=="native" and .appliedRev==.savedRev and (.profiles.devices|length)==0' >/dev/null
 [ ! -e "$ledger/state.json" ]
 log legacy-json
 printf '%s\n' '#!/bin/sh' "source $KSROOT/scripts/base.sh" "dbus set ss_basic_mode='2'" "dbus set ss_basic_type='0'" \
@@ -241,10 +246,10 @@ dbus set ss_basic_mode=2
 cat >"$DIR/bin/node-tool" <<'SH'
 #!/bin/sh
 if [ "$1" = node2json ];then jq -c '.nodes |map({id,identity,type})' original.json;exit;fi
-exec ./node-tool "$@"
+exec "$(dirname "$0")/../../node-tool" "$@"
 SH
 chmod 700 "$DIR/bin/node-tool"
-cp testlib/ss_shunt_archive.sh "$DIR/scripts/"
+cp testlib/ss_shunt_archive.sh testlib/ss_shunt_presets.sh "$DIR/scripts/"
 ln -s "$base/configs" "$DIR/configs"
 mkdir -p "$DIR/ss/rules_ng2/meta"
 cp ks/ss/rules_ng2/meta/presets.json "$DIR/ss/rules_ng2/meta/"
@@ -252,22 +257,25 @@ jq_source=jq
 exit_install() { exit 91; }
 install_before() { . ./before.sh; captured=$archive_status; report=$archive_init; }
 install_before
-[ "$captured" = legacy_changed ]
-echo "$report"|jq -e '(.changedKeys|index("ss_basic_mode"))!=null and (.choices|length)==3' >/dev/null
+[ "$captured" = existing ]
 echo '{"op":"archive-load"}'|journal|jq -e '.appliedRev==7 and .savedRev==8' >/dev/null
 install_fixture incremental ok 3.6.12
-log downgrade-diff
+log independent-reinstall
 fss_reset_profiles
 [ ! -e "$ledger" ] && [ ! -e configs/fancyss/port_slots.json ]
 foreign
 log reset
 fss_restore_native_backup_v2 "$base/private.json"
 purge_fancyss_dbus
+cp ks/bin/geotool ./keep-tool
 fss_remove_program_assets
 [ ! -e ks/scripts/ss_shunt_catalog.sh ] && [ ! -e ks/res/app/shunt-v2.js ] &&
 	[ -s ks/res/app/PRIVATE.js ] && [ -s ks/scripts/ss_private.sh ] && [ ! -f db/fss_node_2 ] || exit 1
 foreign
 log uninstall-owned-only
+mkdir -p ks/scripts ks/bin
+cp testlib/ss_shunt_presets.sh ks/scripts/
+cp keep-tool ks/bin/geotool
 fss_restore_native_backup_v2 "$base/private.json"
 foreign
 log reconstructed

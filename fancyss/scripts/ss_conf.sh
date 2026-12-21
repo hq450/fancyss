@@ -262,7 +262,7 @@ backup_tar_do(){
 		ss_parse_ip_geoip.sh ss_partial_apply.sh ss_pkg_meta.sh ss_posix_cksum.awk \
 		ss_proc_status.sh ss_reboot_job.sh ss_rule_update.sh ss_shunt_archive.sh \
 		ss_shunt_backup.sh ss_shunt_bridge.sh ss_shunt_bridge_host.sh ss_shunt_catalog.sh \
-		ss_shunt_dispatch.sh ss_shunt_host.sh ss_shunt_hot_reload.sh ss_shunt_managed.sh ss_shunt_stats.sh \
+		ss_shunt_dispatch.sh ss_shunt_host.sh ss_shunt_presets.sh ss_shunt_hot_reload.sh ss_shunt_managed.sh ss_shunt_stats.sh \
 		ss_shunt_transaction.sh ss_smartdns_cache.sh ss_status.sh ss_status_daemon.sh \
 		ss_status_main.sh ss_status_reset.sh ss_status_ws.sh ss_subscribe_profile.sh \
 		ss_subscribe_profile_lib.sh ss_update.sh ss_update_common.sh ss_wan.sh \
@@ -447,12 +447,6 @@ remove_now(){
 	dbus set ss_basic_node_cards=1
 
 	# others
-	fss_cleanup_acl_default_port_keys >/dev/null 2>&1
-	[ -z "$(dbus get ss_acl_default_mode)" ] && dbus set ss_acl_default_mode=follow
-	[ -z "$(dbus get ss_acl_default_mode_format)" ] && dbus set ss_acl_default_mode_format=2
-	[ -z "$(dbus get ss_acl_default_udp)" ] && dbus set ss_acl_default_udp=0
-	[ -z "$(dbus get ss_acl_default_quic)" ] && dbus set ss_acl_default_quic=1
-	[ -z "$(dbus get ss_acl_default_ports)" ] && dbus set ss_acl_default_ports="22,80,443,8080,8443"
 	[ -z "$(dbus get ss_basic_interval)" ] && dbus set ss_basic_interval=2
 	dbus remove ss_basic_status_mode >/dev/null 2>&1
 	dbus remove ss_basic_tfo >/dev/null 2>&1

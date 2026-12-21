@@ -19,14 +19,14 @@ def inputs(folder,bins=None):
     A["inputs"](folder,bins)
     (folder/"configs").mkdir()
     shutil.copy(src/"ss_shunt_archive.sh",folder)
+    shutil.copy(src/"ss_shunt_presets.sh",folder)
     shutil.copy(HERE/"fixtures/shunt-v2-b26/install.sh",folder/"check-install.sh")
     install=(SS.parent/"install.sh").read_text()
     first=install.index("# Capture ACL and the old shared tree")
-    after=install.index('if [ -n "$archive_key" ]')
-    assert first<install.index("# stop first",first)<install.index("fss_cleanup_acl_default_port_keys",first)<after
-    for file,snippet in [("before",install[first:install.index("# stop first",first)]),
-                         ("after",install[after:install.index("# dbus value",after)])]:
-        (folder/(file+".sh")).write_text(snippet.replace("/koolshare/",'"$DIR"/'))
+    after=install.index("# stop first",first)
+    assert first<after<install.index('fss_retire_old_routing',after)
+    assert 'fss_archive_seal' not in install
+    (folder/"before.sh").write_text(install[first:after].replace("/koolshare/",'"$DIR"/'))
     # The profile branch runs under the usual locks and contains no crash hooks.
     shutil.copy(src/"ss_shunt_transaction.sh",folder)
 
@@ -107,41 +107,17 @@ def paths(io):
     ok("dbus-backup")
     post=deepcopy(legacy)
     post["dbus"]["ss_acl_default_ports"]=post["dbus"].pop("ss_acl_default_port")
-    seal=dict(source=post,baseRev=1,sourceKey=first["sourceKey"])
-    assert b.run("seal",**seal)["status"]=="sealed"
-    assert b.run("seal",**seal)["status"]=="conflict"
-    base=b.tree()
+    # Only a previously unattached DBus mirror is refreshed during conversion.
     assert b.run("install",source=post)["status"]=="existing"
-    assert b.run("install",source=dict(post,dbus=dict(reversed(list(post["dbus"].items())))))["status"]=="existing"
-    extra=dict(post,mainId="3")
-    assert b.run("install",source=extra)["contextChanged"]
-    assert base==b.tree()
-    ok("post-defaults-replay")
-    changed=deepcopy(post)
-    changed["dbus"]["ss_acl_default_ports"]="8443"
-    x=b.run("install",source=changed)
-    assert int(b.sh("ls shunt-ledger/incoming-*|wc -l"))==1
+    fresh=b.run("load")
+    native=dict(fresh["profiles"],migration_meta=None)
+    assert b.run("normalize",baseRev=1,profiles=native,appliedProfiles=native,customPresets=[],appliedCustomPresets=[])["ok"]
     base=b.tree()
-    assert x["status"]=="legacy_changed" and set(x["choices"])=={"keep","remigrate","diff"}
-    assert x==b.run("diff",source=changed) and x["changedKeys"]==["ss_acl_default_ports"]
-    choice=dict(baseRev=1,sourceDigest=x["sourceDigest"])
-    assert b.run("keep",source=dict(changed,mainId="3"),**choice)["status"]=="conflict"
-    assert b.tree()==base
-    assert b.run("keep",source=changed,**choice)["status"]=="kept"
-    assert b.run("load")["profiles"]==v["profiles"]
-    assert b.run("install",source=changed)["status"]=="existing"
-    ok("downgrade-diff-keep")
-    newer=deepcopy(changed)
-    newer["dbus"]["ss_basic_shunt_rules"]=G["b64"]([G["rule"]("second")])
-    x=b.run("diff",source=newer)
-    assert b.run("remigrate",source=newer,**choice)["status"]=="conflict"
-    assert b.run("remigrate",source=newer,baseRev=1,sourceDigest=x["sourceDigest"])["status"]=="remigrated"
-    v=b.run("load")
-    assert v["savedRev"]==2 and v["appliedRev"] is None
-    assert v["profiles"]["remaining_xray"]["rules"][0]["id"]=="second"
-    assert int(b.sh("ls shunt-ledger/prior-*|wc -l"))==2
+    assert b.run("install",source=legacy)["status"]=="existing"
+    assert b.run("load")["profiles"]==native and base==b.tree()
+    assert not b.run("remigrate",source=legacy)["ok"]
     b.private()
-    ok("downgrade-remigrate")
+    ok("native-profile-wins")
     unknown=G["snapshot"](extra={"ss_acl_port_user_1":"extra"})
     r=Archive(io,"review").run("install",source=unknown)
     assert r["migration"]["status"]=="review" and r["appliedRev"] is None
@@ -273,15 +249,10 @@ def matrix(io,p,doc,s,pending,changed,unused,config,verify,invoke,observations):
     receipt=invoke("txn-apply")
     assert receipt["status"]=="applied" and receipt["appliedRev"]==10,receipt.get("status")
     record("explicit-apply",10,10)
-    # Reinstall with a changed legacy source. Keeping the newer profile
-    # must not touch either the running processes or their routing plan.
-    legacy=G["snapshot"]()
-    request=db.run("install",source=legacy)
-    assert request["status"]=="legacy_changed"
     identity=salt()
-    assert db.run("keep",source=legacy,baseRev=10,sourceDigest=request["sourceDigest"])["status"]=="kept"
+    assert db.run("install",source=G["snapshot"]())["status"]=="existing"
     assert identity==salt()
-    record("keep-after-rollback",10,10)
+    record("native-reinstall",10,10)
     restart(10)
     record("restart-after-apply",10,10)
     later=deepcopy(pending)

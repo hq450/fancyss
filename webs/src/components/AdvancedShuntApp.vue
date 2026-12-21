@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import PresetManager from './PresetManager.vue';
 import DeviceCard from './DeviceCard.vue';
 import RuleEditorModal from './RuleEditorModal.vue';
 import DeviceEditorModal from './DeviceEditorModal.vue';
@@ -48,6 +49,19 @@ const ipv6Requested = ref(false);
 const currentNode = ref(null);
 const nodes = ref([]);
 const presets = ref([]);
+const libraryOpen = ref(false);
+function openLibrary() {
+  if (unsaved.value || saving.value || unresolved.value) {
+    showBanner('warn','请先暂存当前页面的修改或核对上次应用结果。');
+    return;
+  }
+  libraryOpen.value = true;
+}
+async function libraryUpdated(status) {
+  libraryOpen.value = false;
+  await reloadFromBridge();
+  if (!isReadOnlyBlocked.value) showBanner('info', status === 'noop' ? '规则内容没有改变。' : '定制规则已暂存，请预览并应用。');
+}
 const catalogRev = ref('');
 const rulesetRev = ref('');
 const lanDevices = ref([]);
@@ -58,7 +72,7 @@ const slots = ref();
 const occupiedPorts = ref();
 const proxyIpv6 = computed(() => ipv6Requested.value && capabilities.value?.ipv6Ready === true &&
   !capabilities.value?.ipv6Deferred && capabilities.value?.ipsetV6 !== false &&
-  capabilities.value?.ip6tables !== false && capabilities.value?.tproxyV6 !== false &&
+  capabilities.value?.ip6tables !== false && capabilities.value?.redirectV6 !== false && capabilities.value?.tproxyV6 !== false &&
   capabilities.value?.policyRoutingV6 !== false);
 const deviceIpv6 = computed(() => proxyIpv6.value && capabilities.value?.xtMacV6 !== false);
 const ipv6Label = computed(() => proxyIpv6.value
@@ -73,27 +87,6 @@ const savedRev = ref(0);
 const appliedRev = ref(0);
 const runtimeState = ref('loading');
 const loadState = ref('loading');
-const migration = ref(null);
-const ingress = ref('');
-const accepted = ref(false);
-
-async function confirmMigration() {
-  const m = migration.value;
-  if (!m?.canActivate || !m.bridges.includes(ingress.value) || !accepted.value || saving.value) return;
-  saving.value = true;
-  let reload = false;
-  try {
-    const r = await props.bridge.confirmMigration({baseRev:m.savedRev, planId:m.planId, bridge:ingress.value});
-    reload = r.ok;
-    if (!reload) loadErrorMsg.value = r.message || '迁移未生效，请重新加载后核对。';
-  } catch {
-    loadErrorMsg.value = '没有收到确认结果，请重新加载以核对运行版本。';
-  } finally {
-    saving.value = false;
-    accepted.value = false;
-  }
-  if (reload) await reloadFromBridge();
-}
 const loadErrorMsg = ref('');
 const diagnosticRaw = ref(null);
 const editGen = ref(0);
@@ -220,6 +213,7 @@ const hasRemainingGlobalRisk = computed(() => {
 const headerStatusChip = computed(() => {
   if (loadState.value === 'loading') return { tone: 'muted', text: '正在加载...' };
   if (isReadOnlyBlocked.value) return { tone: 'error', text: '只读保护' };
+  if (runningContext.value?.awaitingNode) return { tone: 'muted', text: '请先选择主节点' };
   if (saving.value || runtimeState.value === 'applying') return { tone: 'proxy', text: '正在应用...' };
   if (unresolved.value) return { tone: 'warn', text: '应用结果待确认' };
   if (runtimeState.value === 'rollback_failed') return { tone: 'error', text: '回滚异常' };
@@ -357,15 +351,6 @@ async function reloadFromBridge() {
     }
     const res = await props.bridge.loadProfiles();
     if (seq !== loadSeq) return;
-    if (res?.status === 'migration_pending' && !res.ok && Array.isArray(res.bridges) && props.bridge.confirmMigration) {
-      migration.value = res;
-      ingress.value = '';
-      accepted.value = false;
-      loadErrorMsg.value = res.message || '';
-      loadState.value = 'migration';
-      return;
-    }
-    migration.value = null;
     diagnosticRaw.value = res?.profiles ?? res ?? null;
     const result = readLoadedProfiles(res);
     if (result.error) {
@@ -1037,7 +1022,10 @@ function downloadDiagnosticJson() {
         </div>
       </div>
 
+      <PresetManager v-if="libraryOpen" :presets="presets" :bridge="bridge" :rev="savedRev"
+        :saved="savedProfiles" :running="runningProfiles" @close="libraryOpen=false" @updated="libraryUpdated" />
       <div v-if="!isReadOnlyBlocked" class="fss-topbar-actions">
+        <button v-if="bridge?.savePreset" type="button" class="fss-btn fss-btn--sm" @click="openLibrary">定制规则</button>
         <button v-if="isShuntMode" type="button" class="fss-btn fss-btn--sm" @click="openIngressGuide('overview')">
           引流说明
         </button>
@@ -1061,29 +1049,7 @@ function downloadDiagnosticJson() {
     </header>
 
     <!-- Read-Only Recovery Screen (Load Failure / Corrupted JSON / Future Schema / Missing Production Bridge) -->
-    <section v-if="migration && loadState==='migration'" class="fss-recovery-panel fss-migration" aria-label="确认高级分流迁移">
-      <strong>确认迁移到高级分流</strong>
-      <p>检测到 {{ migration.devices }} 台设备、{{ migration.rules }} 条规则。当前主节点为「{{ migration.mainName || '未选择' }}」。</p>
-      <p>仅接管所选网桥的流量。首次启用将验证代理出口和 DNS，成功后保存运行版。原 ACL 保留，后续草稿须单独应用。</p>
-      <ul v-if="migration.issues?.length">
-        <li v-for="(issue,i) in migration.issues" :key="i">{{ issue.message || issue.code }}</li>
-      </ul>
-      <p v-if="loadErrorMsg" class="fss-recovery-msg">{{ loadErrorMsg }}</p>
-      <template v-if="migration.canActivate">
-        <label>接管入口
-          <select class="fss-select" v-model="ingress" :disabled="saving" aria-label="接管入口">
-            <option disabled value="">请选择网桥</option>
-            <option v-for="port in migration.bridges" :key="port" :value="port">{{ port }}</option>
-          </select>
-        </label>
-        <label><input type="checkbox" v-model="accepted" :disabled="!ingress || saving"> 我已核对迁移提示，确认接管 {{ ingress || '所选网桥' }} 并启用新配置</label>
-      </template>
-      <div class="fss-recovery-actions">
-        <button v-if="migration.canActivate" class="fss-btn fss-btn--primary" type="button" :disabled="saving || !ingress || !accepted" @click="confirmMigration">{{ saving ? '正在验证并启用…' : '确认迁移并启用' }}</button>
-        <button class="fss-btn fss-btn--ghost" type="button" :disabled="saving" @click="reloadFromBridge">重新核对</button>
-      </div>
-    </section>
-    <section v-else-if="isReadOnlyBlocked" class="fss-recovery-panel" role="alert">
+    <section v-if="isReadOnlyBlocked" class="fss-recovery-panel" role="alert">
       <div class="fss-recovery-head">
         <span>🛡️</span>
         <strong>
@@ -1110,14 +1076,6 @@ function downloadDiagnosticJson() {
           @click="downloadDiagnosticJson"
         >
           下载原始 JSON
-        </button>
-        <button
-          v-if="bridge?.openLegacyAcl"
-          type="button"
-          class="fss-btn fss-btn--sm"
-          @click="bridge.openLegacyAcl()"
-        >
-          打开旧版访问控制入口
         </button>
       </div>
     </section>
@@ -1432,10 +1390,6 @@ function downloadDiagnosticJson() {
 </template>
 
 <style scoped>
-.fss-migration { color:var(--fss-text); display:grid; gap:14px; overflow-wrap:anywhere; }
-.fss-migration p { margin:0; line-height:1.65; }
-.fss-migration label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-.fss-migration select { max-width:100%; min-width:150px; }
 
 .fss-execution { margin:8px 0; border-left:3px solid var(--fss-proxy); padding:10px 14px; color:var(--fss-text-2); background:var(--fss-surface); line-height:1.75; }
 .fss-execution summary { cursor:pointer; color:var(--fss-text); font-weight:600; }

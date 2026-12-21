@@ -39,8 +39,9 @@ def fixture(auth, v6=False):
     return data, nodes
 
 
-def stage(tmp, node, bins, auth, v6=False):
+def stage(tmp, node, bins, auth, v6=False, legacy=None):
     data, nodes = fixture(auth, v6)
+    data.update(legacy or {})
     data.update(ss_basic_pkg_arch="qca", ss_basic_pkg_type="full")
     for item in ("bin", "ss", "scripts", "configs", "db", "jobs"):
         (tmp/item).mkdir()
@@ -72,6 +73,7 @@ else exec {node} "$@"; fi
 cd {tmp}/db
 case "$1" in
  get) if [ -f "$2" ];then cat "$2";fi ;;
+ remove) rm -f "$2" ;;
  set) printf '%s' "${{2#*=}}" >"${{2%%=*}}" ;;
  list) for k in "$2"*; do [ ! -f "$k" ] || echo "$k=$(cat "$k")";done ;;
  *) exit 1 ;;
@@ -100,6 +102,18 @@ def bridge_caller(tmp):
         return res
 
     return call
+
+
+def automatic_start(tmp, call):
+    assert not (tmp/"host/active").exists()
+    assert (tmp/"db/ss_basic_enable").read_text() == "0"
+    view = call("loadProfiles")
+    assert view["ok"] and view["savedRev"] == view["appliedRev"]
+    assert not (tmp/"host/active").exists()
+    (tmp/"db/ss_basic_enable").write_text("1")
+    run("busybox", "sh", tmp/"ss/ssconfig.sh", "start")
+    assert (tmp/"host/active").is_file()
+    assert call("loadProfiles")["ok"]
 
 
 def exercise(tmp):
@@ -134,14 +148,7 @@ def exercise(tmp):
             print("tier", result["tier"], result["affectedServices"], result["execution"])
         return result
 
-    view = call("loadProfiles")
-    assert view["canActivate"] and view["bridges"] == ["br32"]
-    args = dict(baseRev=view["savedRev"], planId=view["planId"])
-    assert call("confirmMigration", bridge="br0", **args)["status"] == "conflict"
-    (tmp/"db/ss_basic_block_quic").write_text("1")
-    assert call("confirmMigration", bridge="br32", **args)["status"] == "conflict"
-    (tmp/"db/ss_basic_block_quic").write_text("0")
-    assert call("confirmMigration", bridge="br32", **args)["ok"]
+    automatic_start(tmp, call)
     old = check(2, 24600)
     assert cache_status() == "miss"
     res = change("saveProfiles", 3)

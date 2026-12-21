@@ -147,7 +147,7 @@ h_stage() {
 			fail candidate_rejected 65
 		candidate="$root/$gen/cold/xray.json"
 	fi
-	env -i PATH="$PATH" "xray.location.asset=/koolshare/ss/rules_ng2/dat" "$bins/xray" run -test -c "$candidate" </dev/null >/dev/null 2>&1 ||
+	env -i PATH="$PATH" "xray.location.asset=${dat:-/koolshare/ss/rules_ng2/dat}" "$bins/xray" run -test -c "$candidate" </dev/null >/dev/null 2>&1 ||
 		fail xray_rejected 65
 	# Never evict an old outlet to make space. Include retiring processes
 	# in the peak count. A lease returning within the grace period is reused.

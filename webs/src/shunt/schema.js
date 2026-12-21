@@ -2203,7 +2203,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
         for (const entry of entries) {
           for (const d of entry.domain || []) {
             if (!isProjectableDomain(d)) continue;
-            const token = d.startsWith('geosite:') ? d : d.toLowerCase();
+            const token = (d.startsWith('geosite:') || d.startsWith('ext:')) ? d : d.toLowerCase();
             if (r.target.kind !== 'block') {
               ordinary.add(token);
               if (!ondemand || !hasGate) regular.add(token);
@@ -2212,7 +2212,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
             if (ondemand && hasGate) dynamic.add(token);
           }
           if (ondemand && hasGate) for (const ip of entry.ip || []) {
-            if (!ip.includes(':') || ip.startsWith('geoip:') || pool6) fixed.add(ip);
+            if (!ip.includes(':') || ip.startsWith('geoip:') || ip.startsWith('ext:geoip_extra_') || pool6) fixed.add(ip);
           }
         }
       }
@@ -2696,6 +2696,7 @@ function domainMatchesExpr(domain, expr) {
 export function isProjectableDomain(expr) {
   const e = String(expr || '').trim();
   if (!e || e.startsWith('keyword:') || e.startsWith('regexp:')) return false;
+  if (/^ext:geosite_extra_[0-9a-f]{16}\.dat:FSS$/.test(e)) return true;
   return validateCustomDomainLine(e).ok;
 }
 
@@ -2758,6 +2759,9 @@ function evaluateTraceRule(rule, { domain, destIp, network, port, protocol }, pr
   const sample = preset && !preset.custom;
   if (domains.some((d) => domainMatchesExpr(domain, d)) || (destIp && ips.some((ip) => ipMatchesCidr(destIp, ip)))) {
     return { hit: true, note: sample ? '仅匹配本地样例，仍需路由器核对完整 DAT。' : '' };
+  }
+  if (domains.some(d => d.startsWith('ext:')) || ips.some(ip => ip.startsWith('ext:'))) {
+    return { unknown: true, reason: '定制规则内容由路由器加载，需核对实际匹配结果' };
   }
   if (sample || domains.some((d) => d.startsWith('geosite:')) || ips.some((ip) => ip.startsWith('geoip:'))) {
     return { unknown: true, reason: '样例未命中，须核对完整 DAT' };

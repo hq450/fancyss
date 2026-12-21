@@ -45,8 +45,7 @@ def exercise(tmp, dual):
     (tmp/"scripts/base.sh").touch()
     instrument(tmp)
     call = H["bridge_caller"](tmp)
-    first = call("loadProfiles")
-    assert call("confirmMigration", bridge="br32", baseRev=first["savedRev"], planId=first["planId"])["ok"]
+    H["automatic_start"](tmp, call)
 
     def args(nets, domain="pin.test"):
         view = call("loadProfiles")

@@ -12,16 +12,23 @@ host_private() {
 		ls -nd "$1" | awk '$1=="drwx------" && $3==0{ok=1}END{exit !ok}'
 }
 
-host_bridges() (
-	set +f
-	local dir name
-	for dir in /sys/class/net/br*/bridge; do
-		[ -d "$dir" ] || continue
-		name=${dir%/*}; name=${name##*/}
-		printf '%s\n' "$name" | grep -Eq '^br[0-9]{1,4}$' || continue
-		ip -4 addr show dev "$name" | grep -q 'inet ' || continue
-		printf '%s\n' "$name"
-	done
+# Resolve the firmware's LAN locally. Web requests never select interfaces.
+host_lan() (
+	local lan dir one=""
+	lan=$(nvram get lan_ifname 2>/dev/null)
+	[ -n "$lan" ] || lan=br0
+	if [ ! -d "/sys/class/net/$lan/bridge" ];then
+		# A stripped firmware or isolated namespace may lack nvram.
+		set +f
+		for dir in /sys/class/net/br*/bridge;do
+			[ -d "$dir" ] || continue
+			[ -z "$one" ] || exit 1
+			one=${dir%/*}; one=${one##*/}
+		done
+		lan=$one
+	fi
+	printf '%s\n' "$lan" | grep -Eq '^br[0-9]{1,4}$' &&
+		ip -4 addr show dev "$lan" | grep -q 'inet ' && echo "$lan"
 )
 
 host_lists() (
@@ -35,96 +42,67 @@ host_lists() (
 		{whiteDomains:($wd|lines),whiteCidrs:($wi|lines),blackDomains:($bd|lines),blackCidrs:($bi|lines)}'
 )
 
-# Only the signed-in preview can authorize a specific revision. Recompute
-# all inputs under lock at confirmation, including the candidates for ingress.
+# The same input is used for the stopped editor and first service start.
+# The initial generation is published only after checking the actual service.
 host_prepare() {
-	local dns page token
-	bridge_live_source >source && fss_catalog_input >catalog && host_lists >lists || return 1
-	if jq -e '.origin=="dbus" and .appliedRev==null' archive >/dev/null;then
-		jq -ce --slurpfile x lists '{op:"archive-candidate",source:.,xrayLists:$x[0]}' source | bridge_store >adoption || return 1
-		if jq -e .ok adoption >/dev/null; then
-			jq -ce --slurpfile a adoption '.profiles=$a[0].profiles' archive >candidate || return 1
-		else
-			cp archive candidate || return 1
-		fi
-	else
-		cp archive candidate || return 1
-	fi
-	# Resolve the host's effective limits and occupied sockets, not client hints.
+	local dns main mode ipv6
+	fss_catalog_input >catalog && host_lists >lists || return 1
 	dns=$(dbus get ss_basic_dns_plan)
+	main=$(dbus get fss_node_current)
+	[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
+	mode=$(dbus get ss_basic_mode)
+	ipv6=$(dbus get ss_basic_proxy_ipv6)
 	jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
 		fss_restore_host dns.settings >caps || return 1
-	(host_bridges) | jq -Rsc 'split("\n")|map(select(length>0))|sort' >bridges || return 1
-	jq -cen --slurpfile a candidate --slurpfile src source --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists '
-		$a[0] as $r | $src[0] as $s |
-		$cat[0].catalog + $caps[0] + {
+	jq -cen --slurpfile a archive --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists \
+		--arg main "$main" --arg mode "${mode:-2}" --arg ipv6 "$ipv6" '
+		$a[0] as $r | $cat[0].catalog + $caps[0] + {
 			profiles:($r.appliedProfiles//$r.profiles),customPresets:($r.appliedCustomPresets//$r.customPresets//[]),
-			mainId:($s.mainId//""),mainMode:(($s.dbus.ss_basic_mode//"0")|tonumber),
-			proxyIpv6:($s.dbus.ss_basic_proxy_ipv6=="1"), xrayLists:$lists[0]}' >initial || return 1
-	"$profile_tool" shunt-plan --stdin <initial >initial.plan || [ -s initial.plan ] || return 1
-	jq -ce '{baseRev:.profiles.rev,running:.,candidate:.}' initial |
-		"$profile_tool" shunt-preview --stdin >initial.preview || [ -s initial.preview ] || return 1
-	page=$(bridge_page_signature) || return 1
-	token=$({ cat initial source archive bridges; echo "$page"; } | "$profile_tool" shunt-digest --stdin) &&
-		fss_profile_hash "$token" || return 1
-	host_ticket="sha256:$token"
-	host_reason=""
-	if [ "$dns" = 2 ];then
-		host_reason="当前接管入口只支持 ChinaDNS-NG，请先切换 DNS 方案。"
-	elif [ "$(dbus get ss_basic_enable)" = 1 ] || [ "$(dbus get ss_basic_status)" = 1 ]; then
-		host_reason="请先停用旧服务，再重新核对迁移。"
-	elif ! jq -e '.mainId!="" and (.mainMode==7 or .mainMode==2)' initial >/dev/null; then
-		host_reason="请先选择有效主节点，并使用 Xray 分流或大陆白名单模式。"
-	elif ! jq -e 'length>0' bridges >/dev/null; then
-		host_reason="尚未找到有 IPv4 地址的 LAN 网桥。"
-	elif [ -f adoption ] && ! jq -e .ok adoption >/dev/null; then
-		host_reason="旧配置有变化或存在无法等价迁移的项目，请重新核对后再迁移。"
-	elif ! jq -e '.ok and .routingCompiled' initial.plan >/dev/null || ! jq -e .ok initial.preview >/dev/null; then
-		host_reason="计划校验未通过，请核对节点、规则、端口和当前包型。"
-	fi
+			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >initial
 }
 
-host_onboard() {
-	local host_reason host_ticket ingress key reply
-	case "$method" in
-	loadProfiles|confirmMigration) ;;
-	*) bridge_error failed "请先确认首次迁移。";return ;;
-	esac
-	host_prepare || { bridge_error failed "无法核对主节点或运行能力，保留原配置。";return; }
-	if [ "$method" = loadProfiles ]; then
-		jq -cen --slurpfile a archive --slurpfile p initial --slurpfile plan initial.preview --slurpfile r body \
-			--slurpfile ifs bridges --arg why "$host_reason" --arg ticket "$host_ticket" '
-			$p[0] as $s | $a[0] as $ar |
-			{ok:false,status:"migration_pending",requestId:$r[0].requestId,method:$r[0].method,
-			 savedRev:$ar.savedRev,planId:$ticket,bridges:$ifs[0],message:$why,canActivate:($why==""),
-			 devices:($s.profiles.devices|length),rules:([$s.profiles.devices[].rules[]?, $s.profiles.remaining_xray.rules[]?]|length),
-			 mainName:([$s.nodes[]|select(.id==$s.mainId)][0].name//""),
-			 issues:((($ar.migration.issues//[])+($plan[0].errors//[]))[:12]|map({code,message}))}'
-		return
+# Account, DNS and mode controls still live outside the profile editor.
+# Project them onto both heads, never promote a saved draft on restart.
+host_refresh_settings() {
+	local action="$1" result lan
+	lan=$(host_lan) || return 1
+	if [ "$lan" != "$ingress" ] && [ ! -e /tmp/fancyss-host/active ];then
+		printf '%s\n' "$lan" >"$ledger/ingress.next" &&
+			mv "$ledger/ingress.next" "$ledger/ingress" || return 1
+		ingress=$lan
 	fi
-	[ -z "$host_reason" ] && jq -e --arg token "$host_ticket" --slurpfile allowed bridges \
-		'.bridge as $i | .planId==$token and ($allowed[0]|index($i)!=null)' body >/dev/null ||
-		{ bridge_error conflict "入口、节点、档案或运行状态已变化，请重新核对。";return; }
-	ingress=$(jq -er .bridge body) || return 1
-	jq -ce '{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed || return 1
-	key=$(bridge_store <seed | jq -er .key) || { bridge_error failed "首次候选生成失败，未接管。";return; }
-	jq -ce '{snapshot:.snapshot,options:.options}' seed >first || return 1
+	txn_action archive-load >archive && host_prepare && txn_action load applied >prior || return 1
+	jq -cen --slurpfile from prior --slurpfile to initial '
+		$from[0].snapshot as $a | $to[0] as $b |
+		{op:"catalog-check",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
+		if $a.mainId==$b.mainId then . else
+			.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
+				toId:$b.mainId,toIdentity:([$b.nodes[]|select(.id==$b.mainId)][0].identity)}
+		end' >settings || return 1
+	fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" &&
+		result=$(jq -er 'select(.ok)|.status' settings.reply) || return 1
+	if [ "$result" = applied ];then settings_applied=1;fi
+}
+
+host_first_start() {
+	local key
+	txn_action archive-load >archive && host_prepare || return 1
+	jq -ce 'select(.mainId!="")|{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed &&
+		key=$(txn_store <seed|jq -er .key) &&
+		jq -ce '{snapshot:.snapshot,options:.options}' seed >first || return 1
+	ingress=$(host_lan) || return 1
 	printf '%s\n' "$ingress" >"$ledger/ingress.next" || return 1
-	host_engine replace "$ingress" "$PWD/first" && host_engine verify "$ingress" "$PWD/first" || {
-		host_engine stop "$ingress" && rm -f "$ledger/ingress.next" || return 1
-		bridge_error failed "首次启动或出口核验失败，已撤销本次接管。";return
-	}
-	if ! mv "$ledger/ingress.next" "$ledger/ingress" ||
-		! jq -ce --arg key "$key" '.op="init"|.verified={key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' seed |
-			bridge_store >head || ! jq -e --arg key "$key" '.applied.key==$key' head >/dev/null; then
-		if [ ! -s "$ledger/state.json" ]; then
-			rm -f "$ledger/ingress" "$ledger/ingress.next"
-			host_engine stop "$ingress" || return 1
-		fi
-		bridge_error failed "未确认首次发布结果，请重新核对。";return
+	if host_engine replace "$ingress" "$PWD/first" && host_engine verify "$ingress" "$PWD/first" &&
+		mv "$ledger/ingress.next" "$ledger/ingress" &&
+		jq -ce --arg key "$key" '.op="init"|.verified={key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' seed |
+			txn_store >head && jq -e --arg key "$key" '.applied.key==$key' head >/dev/null;then
+		dbus set ss_basic_status=1
+		return $?
 	fi
-	dbus set ss_basic_enable=1 && dbus set ss_basic_status=1 || return 1
-	jq -ce --arg i "$ingress" '{ok:true,status:"activated",bridge:$i,savedRev:.saved.rev,appliedRev:.applied.rev}' head | bridge_receipt
+	if [ ! -s "$ledger/state.json" ];then
+		host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next"
+	fi
+	return 1
 }
 
 host_engine() {
@@ -247,19 +225,25 @@ host_apply() (
 # from the prior boot or mutable request from an editor.
 host_service() (
 	umask 077
-	local ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
+	local settings_applied=0 ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
 	ledger=$(cd -P /koolshare/configs/fancyss/shunt-ledger && pwd -P) || exit 1
 	txn_dir=$ledger
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock
 	flock -x 8 && flock -x 9 || exit 1
-	if [ ! -s "$ledger/state.json" ]; then
-		# An interrupted first confirmation has no committed owner.
-		if [ -f "$ledger/ingress" ]; then read -r ingress <"$ledger/ingress";else read -r ingress <"$ledger/ingress.next";fi
-		host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
-		echo_date "首次迁移尚未完成，已撤销未确认的入口。"
+	if [ ! -s "$ledger/state.json" ];then
+		if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
+			read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
+			host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
+		fi
+		[ "$action" != stop ] && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+		txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
+		cd "$txn_work" || exit 1
+		trap 'case "$txn_work" in /tmp/fss-owner.*) rm -rf "$txn_work" ;; esac' EXIT
+		host_first_start || { echo_date "高级分流启动未通过核验，原档案已保留。"; exit 1; }
+		echo_date "已自动载入高级分流配置。"
 		exit 0
 	fi
-	host_attached || { echo_date "高级分流入口尚未确认，已保留配置。";exit 1; }
+	host_attached || { echo_date "高级分流运行记录不完整。";exit 1; }
 	if [ "$action" = stop ]; then
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
 		echo_date "高级分流已停止，保留已应用版和草稿。"
@@ -273,6 +257,15 @@ host_service() (
 	if [ -s "$ledger/txn.json" ]; then txn_recover || exit 1; fi
 	if [ -s "$ledger/catalog.pending" ]; then fss_catalog_recover || exit 1; fi
 	fss_catalog_drain || echo_date "节点或规则库有冲突，继续使用已核验的运行版。"
+	if [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ];then
+		host_refresh_settings "$action" || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
+		if [ "$settings_applied" = 1 ];then
+			dbus set ss_basic_status=1
+			echo_date "已更新高级分流的主节点和运行环境，保留独立草稿。"
+			exit 0
+		fi
+	fi
+	[ "${FSS_GLOBAL_APPLY:-0}" != 1 ] || action=restart
 	case "$action" in
 	failover) exit 1 ;;
 	start|start_nat|apply)

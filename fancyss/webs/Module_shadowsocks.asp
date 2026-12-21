@@ -2071,16 +2071,13 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=12"></script>
-<script src="/res/ss-shunt-page.js?v=b29.1"></script>
+<script src="/res/ss-shunt-page.js?v=s06.1"></script>
 <style>
 #tablet_6 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2 {width:100%;min-width:0;isolation:isolate}
-#fss_shunt_message,#fss_legacy_notice {padding:10px 12px;background:rgba(154,115,20,.18);color:#ffe199;line-height:1.6;border-left:3px solid #e8bc57}
+#fss_shunt_message {padding:10px 12px;background:rgba(154,115,20,.18);color:#ffe199;line-height:1.6;border-left:3px solid #e8bc57}
 .fss-host-links {display:flex;gap:16px;justify-content:flex-end;align-items:center;margin:8px 0}
-.fss-host-links button,#fss_legacy_return {font:inherit;background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:5px 0}
-#app.fss-routing-bound:not(.fss-routing-inspect) #show_btn5,#app.fss-routing-bound:not(.fss-routing-inspect) #show_btn8,
-#app.fss-routing-inspect #apply_button {display:none!important}
-#app.fss-routing-bound #tablet_5,#app.fss-routing-bound #tablet_8 {pointer-events:none;opacity:.7}
+.fss-host-links button {font:inherit;background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:5px 0}
 </style>
 <script src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.8"></script>
@@ -2208,35 +2205,13 @@ var prepared_route_files = {};
 var pending_route_callbacks = {};
 var referenceNoticeShownTs = "";
 var nodeCardCollapseState = {};
-var shuntRulesState = [];
-var shuntCustomPresetsState = [];
-var shuntPresetMap = {};
-var shuntPresetManifestState = [];
-var shuntFallbackNodeId = "";
 var SHUNT_DIRECT_TARGET = "DIRECT";
 var SHUNT_REJECT_TARGET = "REJECT";
-var SHUNT_MAX_RULES = 16;
-var SHUNT_MAX_TARGETS = 8;
-var SHUNT_MAX_CUSTOM_PRESETS = 24;
-var SHUNT_CUSTOM_PRESETS_FIELD_MAX = 65515;
-var SHUNT_CUSTOM_PRESETS_FIELD_WARN = 62000;
-var shuntDragRuleId = "";
-var shuntDropRuleId = "";
-var shuntSuppressCardClickUntil = 0;
-var shuntRuleEditorLayerIndex = null;
-var shuntCustomPresetLayerIndex = null;
-var shuntHintLayerIndex = null;
-var shuntStatsCache = {};
-var shuntStatsSummary = {};
-var shuntStatsHint = "正在读取";
 var nodeCardDragState = null;
 var nodeCardSuppressSelectUntil = 0;
 var NODE_CARD_DRAG_START_DISTANCE = 12;
 var NODE_CARD_REFLOW_ANIMATION_MS = 280;
 var NODE_CARD_REFLOW_MIN_INTERVAL = 90;
-var shuntStatsTimer = null;
-var shuntStatsRequestPending = false;
-var shuntStatsWs = null;
 var schema2NodeDeleteQueue = [];
 var schema2NodeDeletePendingMap = {};
 var schema2NodeDeleteInFlight = false;
@@ -2245,14 +2220,7 @@ var schema2NodeDeleteRestoreScrollTop = null;
 var suppressLatencyCacheReloadOnce = false;
 var nodeTableRefreshSeq = 0;
 var nodeTableRefreshXhr = null;
-var shuntStatsWsOpenTimer = null;
-var shuntStatsWsInitTimer = null;
-var shuntStatsWsClosing = false;
-var shuntStatsWsReceived = false;
 var pageLiveRuntimeBound = false;
-var shuntUptimeTicker = null;
-var shuntUptimeBaseSeconds = -1;
-var shuntUptimeBaseClientMs = 0;
 var subscribeProfilesState = [];
 var subscribeProfileMap = {};
 var subscribeProfileScopeMap = {};
@@ -2272,8 +2240,7 @@ var subscribeLogCloseCountdown = -1;
 var subscribeLogCloseTimer = null;
 var subscribeLogUserInteracted = false;
 var subscribeLogDoneCallback = null;
-var SHUNT_STATS_REFRESH_INTERVAL = 6000;
-var ACL_DEFAULT_MODE_FORMAT_KEY = "ss_acl_default_mode_format";
+
 var SMARTDNS_STORAGE_PREFIX = "j1:";
 var SMARTDNS_GROUP_LIMIT = 16;
 var SMARTDNS_CUSTOM_LIMIT = 32;
@@ -2381,7 +2348,6 @@ String.prototype.myReplace = function(f, e){
 }
 function init() {
 	show_menu(menu_hook);
-	bind_shunt_hint_global_events();
 	try_ws_connect(true);
 	get_dbus_data(function() {
 		if (window.fssShuntPage) fssShuntPage.init();
@@ -6770,77 +6736,8 @@ function normalize_fss_node_for_ui(nodeId, raw) {
 function htmlEscape(value) {
 	return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-function init_shunt_preset_map() {
-	shuntPresetMap = {};
-	shuntPresetManifestState = [];
-	var manifest = (typeof SHUNT_PRESET_MANIFEST != "undefined" && isArray(SHUNT_PRESET_MANIFEST)) ? SHUNT_PRESET_MANIFEST.slice(0) : [];
-	for (var i = 0; i < manifest.length; i++) {
-		var item = manifest[i];
-		if (!item || !item.id) {
-			continue;
-		}
-		shuntPresetManifestState.push(item);
-		shuntPresetMap[String(item.id)] = item;
-	}
-	for (var j = 0; j < shuntCustomPresetsState.length; j++) {
-		var customItem = normalize_shunt_custom_preset(shuntCustomPresetsState[j], j + 1);
-		if (!customItem || !customItem.id) {
-			continue;
-		}
-		shuntPresetManifestState.push(customItem);
-		shuntPresetMap[String(customItem.id)] = customItem;
-	}
-}
-function normalize_shunt_custom_preset(item, idx) {
-	var obj = $.extend({}, item || {});
-	obj.id = String(obj.id || ("custom_preset_" + idx));
-	obj.label = $.trim(String(obj.label || obj.name || ""));
-	obj.description = $.trim(String(obj.description || ""));
-	obj.policy = normalize_shunt_action(obj.policy || "proxy");
-	obj.domain_b64 = String(obj.domain_b64 || "");
-	obj.ip_b64 = String(obj.ip_b64 || "");
-	obj.customPreset = true;
-	obj.kind = "定制规则";
-	obj.site_count = count_shunt_custom_domains(decode_shunt_custom_text(obj.domain_b64));
-	obj.ip_count = count_shunt_custom_ip_rules(decode_shunt_custom_text(obj.ip_b64));
-	obj.count = obj.site_count + obj.ip_count;
-	return obj;
-}
-function count_shunt_custom_ip_rules(text) {
-	if (!text) {
-		return 0;
-	}
-	return text.replace(/\r/g, "").split("\n").filter(function(line) {
-		var trimmed = $.trim(line || "");
-		return trimmed && trimmed.indexOf("#") !== 0;
-	}).length;
-}
-function get_shunt_custom_presets_from_dbus() {
-	var raw = [];
-	try {
-		raw = JSON.parse(base64_decode_utf8(db_ss["ss_basic_shunt_custom_presets"] || "W10=") || "[]");
-	} catch (e) {
-		raw = [];
-	}
-	if (!isArray(raw)) {
-		raw = [];
-	}
-	var items = [];
-	for (var i = 0; i < raw.length; i++) {
-		items.push(normalize_shunt_custom_preset(raw[i], i + 1));
-	}
-	return items;
-}
-function encode_shunt_custom_presets_payload(presets) {
-	try {
-		return base64_encode_utf8(JSON.stringify(presets || []));
-	} catch (e) {
-		return "";
-	}
-}
-function get_shunt_custom_presets_payload_len(presets) {
-	return encode_shunt_custom_presets_payload(presets).length;
-}
+
+
 function get_str_utf8_byte_length(text) {
 	var value = String(text || "");
 	if (typeof TextEncoder != "undefined") {
@@ -6848,105 +6745,8 @@ function get_str_utf8_byte_length(text) {
 	}
 	return unescape(encodeURIComponent(value)).length;
 }
-function get_shunt_custom_text_stats(text, type) {
-	var raw = String(text || "").replace(/\r/g, "");
-	var lines = raw ? raw.split("\n") : [];
-	var count = 0;
-	for (var i = 0; i < lines.length; i++) {
-		var line = $.trim(lines[i] || "");
-		if (!line || line.indexOf("#") === 0) {
-			continue;
-		}
-		count++;
-	}
-	return {
-		count: count,
-		bytes: get_str_utf8_byte_length(raw),
-		type: type || "domain"
-	};
-}
-function build_shunt_custom_presets_after_edit(preset, existingId) {
-	var list = [];
-	var replaced = false;
-	var currentId = String(existingId || (preset ? preset.id : ""));
-	for (var i = 0; i < shuntCustomPresetsState.length; i++) {
-		var item = $.extend({}, shuntCustomPresetsState[i] || {});
-		if (preset && currentId && String(item.id || "") == currentId) {
-			list.push($.extend({}, preset));
-			replaced = true;
-		} else {
-			list.push(item);
-		}
-	}
-	if (preset && !replaced) {
-		list.push($.extend({}, preset));
-	}
-	return list;
-}
-function get_shunt_custom_presets_usage_snapshot(preset, existingId) {
-	var merged = build_shunt_custom_presets_after_edit(preset, existingId);
-	var payload = encode_shunt_custom_presets_payload(merged);
-	return {
-		payload_len: payload.length,
-		remaining: SHUNT_CUSTOM_PRESETS_FIELD_MAX - payload.length,
-		overlimit: payload.length > SHUNT_CUSTOM_PRESETS_FIELD_MAX,
-		warn: payload.length >= SHUNT_CUSTOM_PRESETS_FIELD_WARN,
-		preset_count: merged.length
-	};
-}
-function render_shunt_custom_preset_usage(snapshot, preset) {
-	var domainText = preset ? decode_shunt_custom_text(preset.domain_b64) : "";
-	var ipText = preset ? decode_shunt_custom_text(preset.ip_b64) : "";
-	var domainStats = get_shunt_custom_text_stats(domainText, "domain");
-	var ipStats = get_shunt_custom_text_stats(ipText, "ip");
-	var percent = SHUNT_CUSTOM_PRESETS_FIELD_MAX > 0 ? Math.min(100, Math.max(0, Math.round(snapshot.payload_len * 100 / SHUNT_CUSTOM_PRESETS_FIELD_MAX))) : 0;
-	var statusClass = snapshot.overlimit ? "danger" : (snapshot.warn ? "warn" : "");
-	var statusText = snapshot.overlimit ? "已超出软件中心单字段上限，无法保存。" : (snapshot.warn ? ("剩余 " + snapshot.remaining + " bytes，已接近上限。") : ("剩余 " + snapshot.remaining + " bytes"));
-	var html = '<div class="shunt-custom-usage">';
-	html += '<div class="shunt-custom-usage-summary">';
-	html += '<span class="shunt-custom-usage-main">总占用：' + snapshot.payload_len + ' / ' + SHUNT_CUSTOM_PRESETS_FIELD_MAX + ' bytes</span>';
-	html += '<span class="shunt-custom-usage-status ' + statusClass + '">' + statusText + '</span>';
-	html += '</div>';
-	html += '<div class="shunt-custom-meter"><div class="shunt-custom-meter-bar ' + statusClass + '" style="width:' + percent + '%;"></div></div>';
-	html += '<div class="shunt-custom-usage-foot">域名 ' + domainStats.count + ' 条 / ' + domainStats.bytes + ' bytes，IP ' + ipStats.count + ' 条 / ' + ipStats.bytes + ' bytes；域名和 IP 会一起编码进同一个 <code>ss_basic_shunt_custom_presets</code> 字段后再统一计算总大小。</div>';
-	html += '</div>';
-	return html;
-}
-function update_shunt_custom_preset_usage(existingId) {
-	var name = $.trim($("#shunt_custom_name").val() || "");
-	var desc = $.trim($("#shunt_custom_desc").val() || "");
-	var policy = normalize_shunt_action($("#shunt_custom_policy").val() || "proxy");
-	var domainText = ($("#shunt_custom_domain").val() || "").replace(/\r/g, "");
-	var ipText = ($("#shunt_custom_ip").val() || "").replace(/\r/g, "");
-	var domainStats = get_shunt_custom_text_stats(domainText, "domain");
-	var ipStats = get_shunt_custom_text_stats(ipText, "ip");
-	var preset = normalize_shunt_custom_preset({
-		id: existingId || "custom_preset_preview",
-		label: name || "未命名集合",
-		description: desc,
-		policy: policy,
-		domain_b64: base64_encode_utf8(domainText),
-		ip_b64: base64_encode_utf8(ipText)
-	}, 1);
-	var snapshot = get_shunt_custom_presets_usage_snapshot(preset, existingId);
-	$("#shunt_custom_usage").html(render_shunt_custom_preset_usage(snapshot, preset));
-	$("#shunt_custom_domain_stats").html('域名规则：' + domainStats.count + ' 条 / ' + domainStats.bytes + ' bytes');
-	$("#shunt_custom_ip_stats").html('IP/CIDR：' + ipStats.count + ' 条 / ' + ipStats.bytes + ' bytes');
-	$("#shunt_custom_domain").toggleClass("is-overlimit", snapshot.overlimit);
-	$("#shunt_custom_ip").toggleClass("is-overlimit", snapshot.overlimit);
-	return snapshot;
-}
-function bind_shunt_custom_preset_usage_events() {
-	var sync = function() {
-		var existingId = $("#shunt_custom_pick").val() || "";
-		if (existingId == "__new__") {
-			existingId = "";
-		}
-		update_shunt_custom_preset_usage(existingId);
-	};
-	$("#shunt_custom_pick,#shunt_custom_name,#shunt_custom_desc,#shunt_custom_policy,#shunt_custom_domain,#shunt_custom_ip").off(".shuntUsage").on("input.shuntUsage change.shuntUsage", sync);
-	sync();
-}
+
+
 function current_mode_is_shunt() {
 	if (E("ss_basic_mode")) {
 		return String(E("ss_basic_mode").value || "") == "7";
@@ -7484,90 +7284,8 @@ function is_shunt_supported_node(nodeId) {
 	}
 	return true;
 }
-function is_shunt_64bit_router() {
-	var arch = String(PKG_ARCH || "").toLowerCase();
-	if (!arch || arch == "unknown") {
-		arch = String((typeof db_ss != "undefined" && db_ss["ss_basic_pkg_arch"]) || "").toLowerCase();
-	}
-	return arch == "hnd_v8" || arch == "mtk" || arch == "ipq64";
-}
-function get_shunt_protocol_limits() {
-	var is64 = is_shunt_64bit_router();
-	var isLite = String(PKG_TYPE || "full").toLowerCase() == "lite";
-	return {
-		is64: is64,
-		archLabel: is64 ? "64位" : "32位",
-		tuic: isLite ? 0 : (is64 ? 2 : 1),
-		ssr: is64 ? 3 : 2
-	};
-}
-function show_shunt_quota_block_layer(msg) {
-	fss_open_notice_layer({
-		tone: "warn",
-		title: "节点分流数量限制",
-		lead: "超出当前设备节点分流配额",
-		message: msg,
-		btn: ["我知道了"]
-	});
-}
-function check_shunt_protocol_quotas(rules, mainNodeId, fallbackNodeId, silent) {
-	var limits = get_shunt_protocol_limits();
-	var seen = {};
-	var tuicIds = [];
-	var ssrIds = [];
-	var addCandidate = function(rawId) {
-		if (!rawId || is_shunt_direct_target(rawId) || is_shunt_reject_target(rawId)) {
-			return;
-		}
-		var id = resolve_node_id(rawId, true);
-		if (!id || seen[id]) {
-			return;
-		}
-		var c = confs[id];
-		if (!c) {
-			return;
-		}
-		seen[id] = 1;
-		var t = String(c["type"] || "");
-		if (t == "10") {
-			var pair = ChainHelper.resolveChainPair(c);
-			if (pair && pair.relayId) {
-				addCandidate(pair.relayId);
-			}
-		} else if (t == "7") {
-			tuicIds.push(id);
-		} else if (t == "1") {
-			ssrIds.push(id);
-		}
-	};
-	addCandidate(mainNodeId);
-	addCandidate(fallbackNodeId);
-	rules = rules || [];
-	for (var i = 0; i < rules.length; i++) {
-		var rule = normalize_shunt_rule(rules[i], i + 1);
-		if (rule.enabled != "1") {
-			continue;
-		}
-		addCandidate(rule.target_node_id);
-	}
-	if (tuicIds.length > limits.tuic) {
-		if (!silent) {
-			if (limits.tuic <= 0) {
-				show_shunt_quota_block_layer("当前 Lite 版本未内置 tuic-client，不支持 TUIC 节点参与 xray 分流。");
-			} else {
-				show_shunt_quota_block_layer("当前" + limits.archLabel + "路由器在 xray 分流模式下最多允许 " + limits.tuic + " 个 TUIC 节点参与分流（分流规则 + 兜底/主节点去重计数），当前已选 " + tuicIds.length + " 个。");
-			}
-		}
-		return false;
-	}
-	if (ssrIds.length > limits.ssr) {
-		if (!silent) {
-			show_shunt_quota_block_layer("当前" + limits.archLabel + "路由器在 xray 分流模式下最多允许 " + limits.ssr + " 个 SSR 节点参与分流（分流规则 + 兜底/主节点去重计数），当前已选 " + ssrIds.length + " 个。");
-		}
-		return false;
-	}
-	return true;
-}
+
+
 function get_chain_broken_message(nodeId) {
 	var c = confs[nodeId];
 	if (!c || String(c["type"] || "") != "10" || typeof ChainHelper == "undefined") {
@@ -7633,7 +7351,7 @@ function rollback_shunt_mode_selection(prevMode) {
 	if (E("ss_basic_mode")) {
 		E("ss_basic_mode").value = String(prevMode || "2");
 	}
-	refresh_shunt_ui();
+
 }
 function rollback_shunt_node_selection(prevNodeId) {
 	var rollbackId = resolve_node_id(prevNodeId, true) || get_saved_current_node_id() || get_first_node_id();
@@ -7646,143 +7364,18 @@ function rollback_shunt_node_selection(prevNodeId) {
 	verifyFields();
 	refresh_basic_method_width();
 	refresh_basic_input_width();
-	refresh_shunt_ui();
+
 }
-function guard_shunt_main_node_selection(nodeId, silent) {
-	nodeId = resolve_node_id(nodeId, true);
-	if (!current_mode_is_shunt() || !nodeId) {
-		return nodeId;
-	}
-	if (!is_shunt_supported_node(nodeId)) {
-		if (!silent) {
-			show_shunt_node_block_layer(nodeId);
-		}
-		return "";
-	}
-	var nextFallback = is_shunt_direct_target(shuntFallbackNodeId) ? SHUNT_DIRECT_TARGET : nodeId;
-	if (!check_shunt_protocol_quotas(shuntRulesState, nodeId, nextFallback, silent)) {
-		return "";
-	}
-	return nodeId;
-}
-function decode_shunt_custom_text(customB64) {
-	try {
-		return customB64 ? base64_decode_utf8(customB64) : "";
-	} catch (e) {
-		return "";
-	}
-}
-function normalize_shunt_rule(rule, idx) {
-	var obj = $.extend({}, rule || {});
-	obj.id = String(obj.id || ("rule_" + idx + "_" + new Date().getTime()));
-	obj.enabled = String(obj.enabled || "1") == "0" ? "0" : "1";
-	obj.source = String(obj.source || "builtin") == "custom" ? "custom" : "builtin";
-	obj.preset = String(obj.preset || "");
-	obj.custom_b64 = String(obj.custom_b64 || "");
-	if (is_shunt_direct_target(obj.target_node_id)) {
-		obj.target_node_id = SHUNT_DIRECT_TARGET;
-	} else if (is_shunt_reject_target(obj.target_node_id)) {
-		obj.target_node_id = SHUNT_REJECT_TARGET;
-	} else {
-		obj.target_node_id = resolve_node_id(obj.target_node_id || "", true);
-	}
-	obj.target_node_identity = String(obj.target_node_identity || "");
-	obj.remark = String(obj.remark || "");
-	return obj;
-}
-function get_shunt_rules_from_dbus(strict) {
-	var raw = [];
-	try {
-		raw = JSON.parse(base64_decode_utf8(db_ss["ss_basic_shunt_rules"] || "W10=") || "[]");
-	} catch (e) {
-		return strict ? null : [];
-	}
-	if (!isArray(raw)) {
-		return strict ? null : [];
-	}
-	var rules = [];
-	for (var i = 0; i < raw.length; i++) {
-		rules.push(normalize_shunt_rule(raw[i], i + 1));
-	}
-	return rules;
-}
-function encode_shunt_rules_for_save() {
-	var rules = shuntRulesState.map(function(rule, i) { return normalize_shunt_rule(rule, i + 1); });
-	var text = JSON.stringify(rules);
-	var stored = db_ss.ss_basic_shunt_rules;
-	// Older rules can omit optional fields. Opening them fills in form defaults.
-	if (stored && JSON.stringify(get_shunt_rules_from_dbus(true)) === text) return stored;
-	return base64_encode_utf8(text);
-}
-function sync_shunt_state_from_dbus() {
-	shuntCustomPresetsState = get_shunt_custom_presets_from_dbus();
-	shuntRulesState = get_shunt_rules_from_dbus();
-	shuntFallbackNodeId = get_saved_shunt_default_node_id();
-}
+
+
 function is_shunt_direct_target(nodeId) {
 	return String(nodeId || "").toUpperCase() == SHUNT_DIRECT_TARGET;
 }
 function is_shunt_reject_target(nodeId) {
 	return String(nodeId || "").toUpperCase() == SHUNT_REJECT_TARGET;
 }
-function get_saved_shunt_default_node_id() {
-	var value = $.trim(db_ss["ss_basic_shunt_default_node"] || "");
-	if (is_shunt_direct_target(value)) {
-		return SHUNT_DIRECT_TARGET;
-	}
-	return resolve_node_id_with_identity(value, get_saved_shunt_default_node_identity(), true);
-}
-function get_saved_shunt_default_node_identity() {
-	return $.trim(db_ss["ss_basic_shunt_default_node_identity"] || "");
-}
-function get_saved_shunt_runtime_node_id() {
-	var savedFallback = get_saved_shunt_default_node_id();
-	var explicitId = is_shunt_direct_target(savedFallback) ? "" : resolve_node_id(savedFallback || "", true);
-	if (explicitId && is_shunt_supported_node(explicitId)) {
-		return explicitId;
-	}
-	var savedCurrentId = resolve_node_id(get_saved_current_node_id() || "", true);
-	if (savedCurrentId && is_shunt_supported_node(savedCurrentId)) {
-		return savedCurrentId;
-	}
-	for (var i = 0; i < shuntRulesState.length; i++) {
-		var rule = normalize_shunt_rule(shuntRulesState[i], i + 1);
-		if (rule.target_node_id && is_shunt_supported_node(rule.target_node_id)) {
-			return String(rule.target_node_id);
-		}
-	}
-	var nodes = get_shunt_supported_target_nodes();
-	return nodes.length ? nodes[0].id : "";
-}
-function get_shunt_runtime_node_id(preferredNodeId) {
-	var explicitId = is_shunt_direct_target(shuntFallbackNodeId) ? "" : resolve_node_id(shuntFallbackNodeId || "", true);
-	if (explicitId && is_shunt_supported_node(explicitId)) {
-		return explicitId;
-	}
-	var currentId = resolve_node_id(preferredNodeId || get_saved_current_node_id() || "", true);
-	if (currentId && is_shunt_supported_node(currentId)) {
-		return currentId;
-	}
-	for (var i = 0; i < shuntRulesState.length; i++) {
-		var rule = normalize_shunt_rule(shuntRulesState[i], i + 1);
-		if (rule.target_node_id && is_shunt_supported_node(rule.target_node_id)) {
-			return String(rule.target_node_id);
-		}
-	}
-	var nodes = get_shunt_supported_target_nodes();
-	return nodes.length ? nodes[0].id : "";
-}
-function get_shunt_default_node_id() {
-	var explicitValue = shuntFallbackNodeId || "";
-	if (is_shunt_direct_target(explicitValue)) {
-		return shuntRulesState.length ? SHUNT_DIRECT_TARGET : get_shunt_runtime_node_id();
-	}
-	var explicitId = resolve_node_id(explicitValue, true);
-	if (explicitId && is_shunt_supported_node(explicitId)) {
-		return explicitId;
-	}
-	return get_shunt_runtime_node_id();
-}
+
+
 function collect_node_reference_delete_impact(nodeId) {
 	nodeId = String(nodeId || "");
 	var impact = {
@@ -7793,16 +7386,6 @@ function collect_node_reference_delete_impact(nodeId) {
 	};
 	if (!nodeId) {
 		return impact;
-	}
-	impact.shuntDefault = get_saved_shunt_default_node_id() == nodeId;
-	for (var i = 0; i < shuntRulesState.length; i++) {
-		var rule = normalize_shunt_rule(shuntRulesState[i], i + 1);
-		if (String(rule.enabled || "1") == "0") {
-			continue;
-		}
-		if (String(rule.target_node_id || "") == nodeId) {
-			impact.shuntRuleCount += 1;
-		}
 	}
 	return impact;
 }
@@ -7819,12 +7402,6 @@ function show_deleted_node_reference_notice(nodeName, impact, nextCurrentId) {
 	}
 	if (impact.failover) {
 		lines.push("原故障转移节点【" + nodeName + "】已被删除，故障转移目标已自动清空，请重新选择。");
-	}
-	if (impact.shuntDefault) {
-		lines.push("节点分流的兜底目标原本指向【" + nodeName + "】，请进入节点分流页面重新确认兜底节点。");
-	}
-	if (impact.shuntRuleCount > 0) {
-		lines.push("节点分流中有 " + impact.shuntRuleCount + " 条规则仍引用【" + nodeName + "】，请进入节点分流页面检查并重新选择目标节点。");
 	}
 	if (!lines.length) {
 		return;
@@ -7852,129 +7429,8 @@ function show_deleted_node_reference_notice(nodeName, impact, nextCurrentId) {
 	}
 	alert(lines.join("\n"));
 }
-function get_shunt_target_node_label(nodeId) {
-	if (is_shunt_direct_target(nodeId)) {
-		return "DIRECT（直连）";
-	}
-	if (is_shunt_reject_target(nodeId)) {
-		return "REJECT（拒绝）";
-	}
-	var node = confs[nodeId];
-	if (!node) {
-		return "已删除节点(" + nodeId + ")";
-	}
-	var typeText = get_node_display_type_label(node, {includeMigration: false}) || "节点";
-	var displayGroup = get_node_display_group_label(nodeId, node);
-	var groupText = displayGroup ? ("[" + displayGroup + "] ") : "";
-	return "【" + typeText + "】" + groupText + node.name;
-}
-function get_shunt_supported_target_nodes() {
-	var nodes = [];
-	var orderedNodes = get_ordered_node_ids();
-	for (var i = 0; i < orderedNodes.length; i++) {
-		var nodeId = orderedNodes[i];
-		if (!is_shunt_supported_node(nodeId)) {
-			continue;
-		}
-		nodes.push({
-			id: String(nodeId),
-			label: get_shunt_target_node_label(nodeId)
-		});
-	}
-	return nodes;
-}
-function get_shunt_target_select_nodes() {
-	var nodes = [];
-	var orderedNodes = get_ordered_node_ids();
-	for (var i = 0; i < orderedNodes.length; i++) {
-		var nodeId = orderedNodes[i];
-		var c = confs[nodeId];
-		if (!c) {
-			continue;
-		}
-		var t = String(c["type"] || "");
-		var allowType = (t == "0" || t == "1" || t == "3" || t == "4" || t == "5" || t == "8" || t == "9" || t == "10");
-		if (t == "6") allowType = true;																				//fancyss-full
-		if (t == "7") allowType = true;																				//fancyss-full
-		if (!allowType) {
-			continue;
-		}
-		nodes.push({
-			id: String(nodeId),
-			label: get_shunt_target_node_label(nodeId)
-		});
-	}
-	return nodes;
-}
-function count_shunt_custom_domains(text) {
-	if (!text) {
-		return 0;
-	}
-	return text.replace(/\r/g, "").split("\n").filter(function(line) {
-		var trimmed = $.trim(line || "");
-		return trimmed && trimmed.indexOf("#") !== 0;
-	}).length;
-}
-function get_shunt_rule_meta(rule) {
-	var meta = {
-		label: "",
-		description: "",
-		count: 0,
-		siteCount: 0,
-		ipCount: 0,
-		siteAssets: [],
-		ipAssets: [],
-		kind: rule && rule.source == "custom" ? "自定义规则" : "内置规则"
-	};
-	if (rule && rule.source == "custom") {
-		var customText = decode_shunt_custom_text(rule.custom_b64);
-		var customIpText = "";
-		meta.label = rule.remark || "自定义规则集";
-		customIpText = customText;
-		meta.siteCount = count_shunt_custom_domains(customText);
-		meta.ipCount = count_shunt_custom_ip_rules(customIpText);
-		meta.count = meta.siteCount + meta.ipCount;
-		meta.description = meta.count ? ("手动维护的规则集合，共 " + meta.count + " 条") : "手动维护的规则集合";
-		return meta;
-	}
-	var preset = rule ? shuntPresetMap[rule.preset] : null;
-	meta.label = preset ? preset.label : ((rule && rule.preset) || "内置分类");
-	meta.count = preset && preset.count ? Number(preset.count) : 0;
-	meta.siteCount = preset && preset.site_count ? Number(preset.site_count) : 0;
-	meta.ipCount = preset && preset.ip_count ? Number(preset.ip_count) : 0;
-	meta.description = preset && preset.description ? preset.description : "预置域名合集";
-	if (preset && preset.customPreset) {
-		meta.kind = "定制规则";
-	} else if (preset) {
-		meta.siteAssets = isArray(preset.site_assets) ? preset.site_assets.slice(0) : [];
-		meta.ipAssets = isArray(preset.ip_assets) ? preset.ip_assets.slice(0) : [];
-	}
-	return meta;
-}
-function get_shunt_rule_breakdown_hint(meta) {
-	if (!meta) {
-		return "";
-	}
-	var parts = [];
-	if (Number(meta.siteCount || 0) > 0) {
-		parts.push("域名规则：" + Number(meta.siteCount || 0) + " 条");
-	}
-	if (Number(meta.ipCount || 0) > 0) {
-		parts.push("IP/CIDR规则：" + Number(meta.ipCount || 0) + " 条");
-	}
-	return parts.join("\n");
-}
-function get_shunt_rule_category_text(rule) {
-	return get_shunt_rule_meta(rule).label;
-}
-function get_shunt_rule_detail_text(rule) {
-	var meta = get_shunt_rule_meta(rule);
-	var breakdown = get_shunt_rule_breakdown_hint(meta);
-	if (meta.count) {
-		return meta.description + "（" + meta.count + " 条）" + (breakdown ? ("；" + breakdown.replace(/\n/g, "，")) : "");
-	}
-	return meta.description;
-}
+
+
 function normalize_shunt_action(action) {
 	switch (String(action || "").toLowerCase()) {
 	case "direct":
@@ -7985,23 +7441,8 @@ function normalize_shunt_action(action) {
 		return "proxy";
 	}
 }
-function get_shunt_action_from_target(targetId) {
-	if (is_shunt_direct_target(targetId)) {
-		return "direct";
-	}
-	if (is_shunt_reject_target(targetId)) {
-		return "reject";
-	}
-	return "proxy";
-}
-function get_shunt_preset_policy(sourceValue) {
-	if (!sourceValue || String(sourceValue) == "__custom__") {
-		return "proxy";
-	}
-	var preset = shuntPresetMap[String(sourceValue)] || null;
-	return normalize_shunt_action(preset && preset.policy ? preset.policy : "proxy");
-}
-var SHUNT_RULE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "直连推荐", "定制规则"];
+
+
 var RULE_SITE_GROUP_ORDER = ["代理与平台", "流媒体与娱乐", "网络与工具", "直连推荐", "系统内部规则"];
 var RULE_SITE_INTERNAL_ORDER = ["block-list", "rotlist", "private", "cdn-test"];
 var RULE_SITE_DIRECT_ORDER = ["chnlist", "cn", "google-cn", "apple-cn", "microsoft-cn", "games-cn"];
@@ -8032,543 +7473,8 @@ function get_rule_category_group(id, policy, isCustom) {
 	}
 	return "代理与平台";
 }
-function get_shunt_preset_group(item) {
-	return get_rule_category_group(item && item.id, item && item.policy, !!(item && item.customPreset));
-}
-function get_shunt_preset_icon(item) {
-	var id = String((item && item.id) || "");
-	var policy = normalize_shunt_action(item && item.policy ? item.policy : "proxy");
-	if (item && item.customPreset) return "🧩";
-	if (policy == "direct") {
-		return "🟢";
-	}
-	if (id == "ai" || id == "openai") return "🤖";
-	if (id == "claude") return "🧠";
-	if (id == "gemini") return "✨";
-	if (id == "telegram") return "✈️";
-	if (id == "twitter" || id == "social-media") return "💬";
-	if (id == "discord") return "🎧";
-	if (id == "github") return "💻";
-	if (id == "google") return "🌐";
-	if (id == "apple") return "🍎";
-	if (id == "cloudflare") return "☁️";
-	if (id == "media") return "🎬";
-	if (id == "youtube") return "▶️";
-	if (id == "netflix") return "🎞️";
-	if (id == "disney") return "🏰";
-	if (id == "max") return "🎥";
-	if (id == "primevideo") return "📺";
-	if (id == "appletv") return "📱";
-	if (id == "spotify") return "🎵";
-	if (id == "tiktok") return "🎶";
-	if (id == "bilibili") return "📼";
-	if (id == "bahamut") return "🐉";
-	if (id == "games") return "🎮";
-	if (id == "pubg") return "🎯";
-	if (id == "networktest") return "📈";
-	if (id == "connectivity-check") return "🧭";
-	if (id == "trackerslist") return "🧲";
-	if (id == "microsoft") return "🪟";
-	if (id == "scholar") return "🎓";
-	if (id == "bybit") return "💸";
-	if (id == "cryptocurrency") return "₿";
-	if (id == "paypal") return "💳";
-	if (id == "proxy") return "🛡️";
-	if (id == "gfw") return "🚧";
-	return policy == "neutral" ? "🟡" : "🔵";
-}
-function render_shunt_action_selector(selectedAction, elementId) {
-	var action = normalize_shunt_action(selectedAction);
-	var buttons = [
-		{value: "proxy", label: "节点"},
-		{value: "direct", label: "直连"},
-		{value: "reject", label: "屏蔽"}
-	];
-	var html = '<input type="hidden" id="' + elementId + '" value="' + action + '" />';
-	html += '<div class="shunt-action-group">';
-	for (var i = 0; i < buttons.length; i++) {
-		var item = buttons[i];
-		html += '<button type="button" class="shunt-action-btn' + (item.value == action ? ' active' : '') + '" data-action="' + item.value + '" onclick="return set_shunt_editor_action(\'' + item.value + '\', true);">' + item.label + '</button>';
-	}
-	html += '</div>';
-	return html;
-}
-function get_shunt_editor_selected_action() {
-	if (!E("shunt_rule_action")) {
-		return "proxy";
-	}
-	return normalize_shunt_action(E("shunt_rule_action").value);
-}
-function get_shunt_editor_effective_target_value() {
-	var action = get_shunt_editor_selected_action();
-	if (action == "direct") {
-		return SHUNT_DIRECT_TARGET;
-	}
-	if (action == "reject") {
-		return SHUNT_REJECT_TARGET;
-	}
-	return ($("#shunt_rule_target").val() || "");
-}
-function set_shunt_editor_action(actionValue, refreshPreview) {
-	var action = normalize_shunt_action(actionValue);
-	if (E("shunt_rule_action")) {
-		E("shunt_rule_action").value = action;
-	}
-	$(".shunt-action-btn").removeClass("active");
-	$('.shunt-action-btn[data-action="' + action + '"]').addClass("active");
-	$("#shunt_rule_target_row").toggle(action == "proxy");
-	if (refreshPreview !== false) {
-		refresh_shunt_rule_editor_preview();
-	}
-	return false;
-}
-function get_shunt_editor_preview_meta(sourceValue, remarkValue, customText) {
-	var rule = {
-		source: String(sourceValue || "") == "__custom__" ? "custom" : "builtin",
-		preset: String(sourceValue || ""),
-		custom_b64: base64_encode_utf8((customText || "").replace(/\r/g, "")),
-		remark: $.trim(remarkValue || "")
-	};
-	return get_shunt_rule_meta(rule);
-}
-function scroll_shunt_rule_into_view(ruleId) {
-	var node = document.getElementById("shunt_rule_card_" + ruleId);
-	if (!node || !node.scrollIntoView) {
-		return;
-	}
-	try {
-		node.scrollIntoView({behavior: "smooth", block: "nearest"});
-	} catch (e) {
-		node.scrollIntoView(false);
-	}
-}
-function position_shunt_rule_editor_layer(index) {
-	var $layer = $("#layui-layer" + index);
-	if (!$layer.length) {
-		return;
-	}
-	var viewportHeight = $(window).height() || 0;
-	var layerHeight = $layer.outerHeight() || 0;
-	var top = Math.max($(window).width() < 760 ? 18 : 30, Math.round(viewportHeight / 3 - layerHeight / 2));
-	$layer.css("top", top + "px");
-}
-function close_shunt_rule_editor() {
-	if (shuntRuleEditorLayerIndex !== null && typeof layer != "undefined" && layer.close) {
-		layer.close(shuntRuleEditorLayerIndex);
-	}
-	shuntRuleEditorLayerIndex = null;
-}
-function render_shunt_rule_editor_preview(sourceValue, targetId, remarkValue, customText) {
-	var meta = get_shunt_editor_preview_meta(sourceValue, remarkValue, customText);
-	var normalizedTargetId = resolve_node_id(targetId, true) || targetId;
-	var targetLabel = normalizedTargetId ? get_shunt_target_node_label(normalizedTargetId) : "尚未选择";
-	var targetNote = "尚未选择出站节点或处理动作。";
-	var behaviorNote = "命中该规则后，会按当前选择的动作处理；未命中则继续往下匹配。";
-	if (normalizedTargetId) {
-		if (is_shunt_direct_target(normalizedTargetId)) {
-			targetNote = "DIRECT";
-			behaviorNote = "命中后 -> 直接放行";
-		} else if (is_shunt_reject_target(normalizedTargetId)) {
-			targetNote = "REJECT";
-			behaviorNote = "命中后 -> 直接拒绝";
-		} else {
-			targetNote = "PROXY";
-			behaviorNote = "命中后 -> 「" + targetLabel + "」出站";
-		}
-	}
-	var html = "";
-	html += '<div class="shunt-editor-preview-section">';
-	html += '<div class="shunt-editor-preview-label">规则介绍</div>';
-	html += '<div class="shunt-editor-preview-main">' + htmlEscape(meta.label || "未命名规则") + '</div>';
-	html += '<div class="shunt-editor-preview-note">' + htmlEscape(meta.description || "选择规则合集后，这里会显示规则摘要。") + '</div>';
-	html += '<div class="shunt-chip-list">';
-	html += render_shunt_metric_chip("规则类型", meta.kind, meta.kind == "自定义规则" ? "custom" : "muted");
-	if (meta.count) {
-		html += render_shunt_metric_chip("规则数", meta.count + " 条", "muted");
-	}
-	if (Number(meta.siteCount || 0) > 0) {
-		html += render_shunt_asset_metric_chip("域名规则", meta.siteCount, "site", meta.siteAssets);
-	}
-	if (Number(meta.ipCount || 0) > 0) {
-		html += render_shunt_asset_metric_chip("IP/CIDR", meta.ipCount, "ip", meta.ipAssets);
-	}
-	html += '</div>';
-	html += '</div>';
-	html += '<div class="shunt-editor-preview-section">';
-	html += '<div class="shunt-editor-preview-label">节点信息</div>';
-	html += '<div class="shunt-editor-preview-value">' + htmlEscape(targetLabel) + '</div>';
-	if (!is_shunt_direct_target(normalizedTargetId) && !is_shunt_reject_target(normalizedTargetId) && normalizedTargetId) {
-		html += '<div class="shunt-chip-list">' + render_shunt_latency_chip(normalizedTargetId, "") + '</div>';
-	}
-	html += '</div>';
-	html += '<div class="shunt-editor-preview-section">';
-	html += '<div class="shunt-editor-preview-label">命中后行为</div>';
-	html += '<div class="shunt-editor-preview-note">' + htmlEscape(behaviorNote) + '</div>';
-	html += '</div>';
-	return html;
-}
-function refresh_shunt_rule_editor_preview() {
-	if (!$("#shunt_rule_preview").length) {
-		return;
-	}
-	var sourceValue = $("#shunt_rule_source").val() || "";
-	var targetId = get_shunt_editor_effective_target_value();
-	var remarkValue = $("#shunt_rule_remark").val() || "";
-	var customText = $("#shunt_rule_custom").val() || "";
-	$("#shunt_rule_preview").html(render_shunt_rule_editor_preview(sourceValue, targetId, remarkValue, customText));
-}
-function build_shunt_custom_preset_from_form(existingId) {
-	var name = $.trim($("#shunt_custom_name").val() || "");
-	var desc = $.trim($("#shunt_custom_desc").val() || "");
-	var policy = normalize_shunt_action($("#shunt_custom_policy").val() || "proxy");
-	var domainText = ($("#shunt_custom_domain").val() || "").replace(/\r/g, "");
-	var ipText = ($("#shunt_custom_ip").val() || "").replace(/\r/g, "");
-	if (!name) {
-		alert("请填写集合名称。");
-		return null;
-	}
-	if (!$.trim(domainText) && !$.trim(ipText)) {
-		alert("请至少填写域名规则或 IP/CIDR 规则。");
-		return null;
-	}
-	var preset = normalize_shunt_custom_preset({
-		id: existingId || ("custom_preset_" + new Date().getTime()),
-		label: name,
-		description: desc,
-		policy: policy,
-		domain_b64: base64_encode_utf8(domainText),
-		ip_b64: base64_encode_utf8(ipText)
-	}, 1);
-	var snapshot = get_shunt_custom_presets_usage_snapshot(preset, existingId);
-	$("#shunt_custom_usage").html(render_shunt_custom_preset_usage(snapshot, preset));
-	if (snapshot.overlimit) {
-		alert("定制规则编码后总长度将达到 " + snapshot.payload_len + " bytes，超过软件中心单字段上限 " + SHUNT_CUSTOM_PRESETS_FIELD_MAX + " bytes，请减少域名/IP 规则数量。");
-		return null;
-	}
-	return preset;
-}
-function get_shunt_custom_preset_by_id(presetId) {
-	for (var i = 0; i < shuntCustomPresetsState.length; i++) {
-		if (String(shuntCustomPresetsState[i].id) == String(presetId)) {
-			return normalize_shunt_custom_preset(shuntCustomPresetsState[i], i + 1);
-		}
-	}
-	return null;
-}
-function get_shunt_policy_text(policy) {
-	switch (normalize_shunt_action(policy)) {
-	case "direct":
-		return "直连";
-	case "reject":
-		return "屏蔽";
-	default:
-		return "代理";
-	}
-}
-function render_shunt_custom_preset_select(selectedId) {
-	var html = '<option value="__new__">+ 新建规则集合</option>';
-	for (var i = 0; i < shuntCustomPresetsState.length; i++) {
-		var item = normalize_shunt_custom_preset(shuntCustomPresetsState[i], i + 1);
-		var itemLabel = "[" + get_shunt_policy_text(item.policy) + "] " + item.label;
-		if (item.count) {
-			itemLabel += " (" + item.count + ")";
-		}
-		html += '<option value="' + htmlEscape(item.id) + '"' + (String(item.id) == String(selectedId || "") ? ' selected' : '') + '>' + htmlEscape(itemLabel) + '</option>';
-	}
-	return '<select id="shunt_custom_pick" class="input_option" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" onchange="return switch_shunt_custom_preset_editor(this.value);">' + html + '</select>';
-}
-function fill_shunt_custom_preset_form(preset) {
-	var item = preset ? normalize_shunt_custom_preset(preset, 1) : null;
-	$("#shunt_custom_pick").val(item ? item.id : "__new__");
-	$("#shunt_custom_name").val(item ? item.label : "");
-	$("#shunt_custom_desc").val(item ? item.description : "");
-	$("#shunt_custom_policy").val(item ? normalize_shunt_action(item.policy) : "proxy");
-	$("#shunt_custom_domain").val(item ? decode_shunt_custom_text(item.domain_b64) : "");
-	$("#shunt_custom_ip").val(item ? decode_shunt_custom_text(item.ip_b64) : "");
-	$("#shunt_custom_delete").toggle(!!item);
-	update_shunt_custom_preset_usage(item ? item.id : "");
-}
-function switch_shunt_custom_preset_editor(presetId) {
-	fill_shunt_custom_preset_form(presetId && presetId != "__new__" ? get_shunt_custom_preset_by_id(presetId) : null);
-	return false;
-}
-function delete_shunt_custom_preset_from_form() {
-	var presetId = $("#shunt_custom_pick").val() || "";
-	if (!presetId || presetId == "__new__") {
-		return false;
-	}
-	if (!window.fssShuntPage || !fssShuntPage.remove || fssShuntPage.remove("preset",String(presetId))) return false;
-	var oldPresets = JSON.stringify(shuntCustomPresetsState || []);
-	var oldRules = JSON.stringify(shuntRulesState || []);
-	for (var i = 0; i < shuntCustomPresetsState.length; i++) {
-		if (String(shuntCustomPresetsState[i].id) == String(presetId)) {
-			shuntCustomPresetsState.splice(i, 1);
-			for (var j = shuntRulesState.length - 1; j >= 0; j--) {
-				if (String(shuntRulesState[j].preset || "") == String(presetId)) {
-					shuntRulesState.splice(j, 1);
-				}
-			}
-			if (!persist_shunt_custom_presets_state({
-				"ss_basic_shunt_rules": base64_encode_utf8(JSON.stringify(shuntRulesState || []))
-			}, "定制规则已保存到当前配置。点击页面底部“保存&应用”，使引用它的分流规则生效。")) {
-				shuntCustomPresetsState = JSON.parse(oldPresets || "[]");
-				shuntRulesState = JSON.parse(oldRules || "[]");
-			}
-			init_shunt_preset_map();
-			fill_shunt_custom_preset_form(null);
-			refresh_shunt_ui();
-			return false;
-		}
-	}
-	return false;
-}
-function save_shunt_custom_preset_from_form() {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var existingId = $("#shunt_custom_pick").val() || "";
-	if (existingId == "__new__") {
-		existingId = "";
-	}
-	var oldPresets = JSON.stringify(shuntCustomPresetsState || []);
-	var preset = build_shunt_custom_preset_from_form(existingId);
-	if (!preset) {
-		return false;
-	}
-	var replaced = false;
-	for (var i = 0; i < shuntCustomPresetsState.length; i++) {
-		if (String(shuntCustomPresetsState[i].id) == String(preset.id)) {
-			shuntCustomPresetsState[i] = preset;
-			replaced = true;
-			break;
-		}
-	}
-	if (!replaced) {
-		if (shuntCustomPresetsState.length >= SHUNT_MAX_CUSTOM_PRESETS) {
-			alert("定制规则当前最多支持 " + SHUNT_MAX_CUSTOM_PRESETS + " 组。");
-			return false;
-		}
-		shuntCustomPresetsState.push(preset);
-	}
-	if (!persist_shunt_custom_presets_state({}, "定制规则已保存到当前配置。点击页面底部“保存&应用”，使引用它的分流规则生效。")) {
-		shuntCustomPresetsState = JSON.parse(oldPresets || "[]");
-	}
-	init_shunt_preset_map();
-	fill_shunt_custom_preset_form(preset);
-	refresh_shunt_ui();
-	return false;
-}
-function open_shunt_custom_presets_manager() {
-	var html = "";
-	html += '<div class="shunt-editor">';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">已有规则</div><div class="shunt-editor-control">' + render_shunt_custom_preset_select("") + '<div class="shunt-editor-hint">这里统一管理可重复复用的定制规则；保存后会出现在节点分流的“规则合集”下拉中。</div></div></div>';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">集合名称</div><div class="shunt-editor-control"><input id="shunt_custom_name" type="text" maxlength="64" placeholder="例如：常用 AI / 常用直连 / 屏蔽站点" /></div></div>';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">集合描述</div><div class="shunt-editor-control"><input id="shunt_custom_desc" type="text" maxlength="120" placeholder="简单说明该规则集适合匹配哪些域名或地址" /></div></div>';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">推荐用于</div><div class="shunt-editor-control"><select id="shunt_custom_policy" class="input_option" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;"><option value="proxy">代理</option><option value="direct">直连</option><option value="reject">屏蔽</option></select></div></div>';
-	html += '<div class="shunt-editor-shell">';
-	html += '<div class="shunt-editor-main">';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">域名规则</div><div class="shunt-editor-control"><textarea id="shunt_custom_domain" rows="11" placeholder="# 支持 bare domain / full: / domain: / keyword:&#10;openai.com&#10;domain:chatgpt.com&#10;keyword:claude"></textarea><div class="shunt-editor-meta-row"><span id="shunt_custom_domain_stats">域名规则：0 条 / 0 bytes</span></div><div class="shunt-editor-hint">支持 bare domain、full:、domain:、keyword:，也兼容 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD 风格。</div></div></div>';
-	html += '</div>';
-	html += '<div class="shunt-editor-side">';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">IP/CIDR</div><div class="shunt-editor-control"><textarea id="shunt_custom_ip" rows="11" placeholder="# 支持 CIDR 或 ip-cidr: 前缀&#10;1.2.3.0/24&#10;ip-cidr:2001:db8::/32"></textarea><div class="shunt-editor-meta-row"><span id="shunt_custom_ip_stats">IP/CIDR：0 条 / 0 bytes</span></div><div class="shunt-editor-hint">支持纯 CIDR 或 ip-cidr: 前缀写法；当前不提供 geoip: 自定义输入。</div></div></div>';
-	html += '</div>';
-	html += '</div>';
-	html += '<div class="shunt-editor-row"><div class="shunt-editor-label">占用预估</div><div class="shunt-editor-control"><div id="shunt_custom_usage" class="shunt-editor-hint">loading...</div></div></div>';
-	html += '<div class="shunt-editor-actions-tip">保存后可在“规则合集”中选择。点击页面底部“保存&amp;应用”，使引用它的分流规则生效。</div>';
-	html += '</div>';
-	if (shuntCustomPresetLayerIndex !== null && typeof layer != "undefined" && layer.close) {
-		layer.close(shuntCustomPresetLayerIndex);
-	}
-	layer.open({
-		type: 1,
-		title: "定制规则",
-		skin: "shunt-editor-layer",
-		area: [$(window).width() < 760 ? '94%' : '960px', $(window).width() < 760 ? '88%' : 'auto'],
-		content: html,
-		btn: ["保存", "关闭"],
-		success: function(layero, index) {
-			shuntCustomPresetLayerIndex = index;
-			position_shunt_rule_editor_layer(index);
-			$(window).off("resize.shuntCustom").on("resize.shuntCustom", function() {
-				position_shunt_rule_editor_layer(index);
-			});
-			var $btnBox = layero.find(".layui-layer-btn");
-			if ($btnBox.length) {
-				$btnBox.prepend('<a href="javascript:void(0);" id="shunt_custom_delete" class="layui-layer-btn1" style="display:none;float:left;margin-left:0;">删除</a>');
-				$("#shunt_custom_delete").off("click").on("click", function() {
-					return delete_shunt_custom_preset_from_form();
-				});
-				$btnBox.find(".layui-layer-btn0").attr("id", "shunt_custom_save").off("click").on("click", function(e) {
-					e.preventDefault();
-					e.stopImmediatePropagation();
-					return save_shunt_custom_preset_from_form();
-				});
-			}
-			fill_shunt_custom_preset_form(null);
-			bind_shunt_custom_preset_usage_events();
-		},
-		end: function() {
-			$(window).off("resize.shuntCustom");
-			shuntCustomPresetLayerIndex = null;
-		},
-		yes: function(index) {
-			return save_shunt_custom_preset_from_form();
-		}
-	});
-	return false;
-}
-function check_shunt_rule_limits(rules) {
-	var activeTargets = {};
-	var activeTargetCount = 0;
-	if (rules.length > SHUNT_MAX_RULES) {
-		alert("节点分流一期最多支持 " + SHUNT_MAX_RULES + " 条规则。");
-		return false;
-	}
-	for (var i = 0; i < rules.length; i++) {
-		var rule = normalize_shunt_rule(rules[i], i + 1);
-		if (rule.enabled != "1" || !rule.target_node_id || is_shunt_direct_target(rule.target_node_id) || is_shunt_reject_target(rule.target_node_id)) {
-			continue;
-		}
-		if (!activeTargets[rule.target_node_id]) {
-			activeTargets[rule.target_node_id] = 1;
-			activeTargetCount++;
-		}
-	}
-	if (activeTargetCount > SHUNT_MAX_TARGETS) {
-		alert("节点分流一期最多支持 " + SHUNT_MAX_TARGETS + " 个启用中的目标节点。");
-		return false;
-	}
-	var quotaMainId = current_mode_is_shunt() ? get_current_node_id() : "";
-	var quotaFallbackId = get_shunt_default_node_id();
-	if (!check_shunt_protocol_quotas(rules, quotaMainId, quotaFallbackId, false)) {
-		return false;
-	}
-	return true;
-}
-function update_shunt_default_target(nodeId) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	if (is_shunt_direct_target(nodeId)) {
-		shuntFallbackNodeId = SHUNT_DIRECT_TARGET;
-	} else {
-		var resolved = resolve_node_id(nodeId || "", true);
-		if (resolved && !is_shunt_supported_node(resolved)) {
-			show_shunt_node_block_layer(resolved);
-			refresh_shunt_ui();
-			return;
-		}
-		if (resolved && !check_shunt_protocol_quotas(shuntRulesState, resolved, resolved, false)) {
-			refresh_shunt_ui();
-			return;
-		}
-		shuntFallbackNodeId = sync_shunt_current_node_selection(nodeId || "");
-	}
-	refresh_shunt_ui();
-}
-function render_shunt_target_select(selectedId, includeEmpty, elementId, extraAttr, options) {
-	options = options || {};
-	var nodes = get_shunt_target_select_nodes();
-	var html = includeEmpty ? '<option value="">请选择出站节点</option>' : "";
-	var selectedValue = String(selectedId || "");
-	var hasSelected = false;
-	if (options.allowDirect) {
-		hasSelected = is_shunt_direct_target(selectedValue);
-		html += '<option value="' + SHUNT_DIRECT_TARGET + '"' + (hasSelected ? ' selected' : '') + '>DIRECT（直连）</option>';
-	}
-	for (var i = 0; i < nodes.length; i++) {
-		if (String(nodes[i].id) == selectedValue) {
-			hasSelected = true;
-		}
-		var optLatSuffix = typeof get_node_option_latency_suffix == "function" ? get_node_option_latency_suffix(nodes[i].id) : "";
-		html += '<option value="' + nodes[i].id + '" data-base-label="' + htmlEscape(nodes[i].label) + '"' + (String(nodes[i].id) == selectedValue ? ' selected' : '') + '>' + htmlEscape(nodes[i].label + optLatSuffix) + '</option>';
-	}
-	if (selectedValue && !hasSelected && !is_shunt_direct_target(selectedValue) && !is_shunt_reject_target(selectedValue)) {
-		html = '<option value="' + htmlEscape(selectedValue) + '" selected>' + htmlEscape(get_shunt_target_node_label(selectedValue)) + '（不可用）</option>' + html;
-	}
-	if (elementId) {
-		html = '<select id="' + elementId + '" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="input_option"' + (extraAttr ? (' ' + extraAttr) : '') + '>' + html + '</select>';
-	}
-	return html;
-}
-function render_shunt_source_select(selectedValue, elementId, includeCustom, extraAttr, customLabel) {
-	var manifest = shuntPresetManifestState && shuntPresetManifestState.length ? shuntPresetManifestState : ((typeof SHUNT_PRESET_MANIFEST != "undefined" && isArray(SHUNT_PRESET_MANIFEST)) ? SHUNT_PRESET_MANIFEST : []);
-	var buckets = {};
-	var extraGroups = [];
-	for (var i = 0; i < manifest.length; i++) {
-		var item = manifest[i];
-		if (!item || !item.id) continue;
-		var group = get_shunt_preset_group(item);
-		if (!buckets[group]) {
-			buckets[group] = [];
-			if (SHUNT_RULE_GROUP_ORDER.indexOf(group) === -1) {
-				extraGroups.push(group);
-			}
-		}
-		buckets[group].push(item);
-	}
-	if (buckets["直连推荐"] && buckets["直连推荐"].length > 1) {
-		buckets["直连推荐"].sort(function(a, b) {
-			var ia = RULE_SITE_DIRECT_ORDER.indexOf(String(a.id || ""));
-			var ib = RULE_SITE_DIRECT_ORDER.indexOf(String(b.id || ""));
-			if (ia === -1) ia = 999;
-			if (ib === -1) ib = 999;
-			return ia - ib;
-		});
-	}
-	var orderedGroups = SHUNT_RULE_GROUP_ORDER.concat(extraGroups);
-	var html = "";
-	for (var g = 0; g < orderedGroups.length; g++) {
-		var groupName = orderedGroups[g];
-		var list = buckets[groupName];
-		if (!list || !list.length) continue;
-		html += '<optgroup label="' + htmlEscape(groupName + "（" + list.length + "）") + '">';
-		for (var j = 0; j < list.length; j++) {
-			var entry = list[j];
-			html += '<option value="' + entry.id + '"' + (String(entry.id) == String(selectedValue || "") ? ' selected' : '') + '>' + htmlEscape(get_shunt_preset_icon(entry) + " " + entry.label) + '</option>';
-		}
-		html += '</optgroup>';
-	}
-	if (includeCustom !== false) {
-		html += '<option value="__custom__"' + (String(selectedValue || "") == "__custom__" ? ' selected' : '') + '>' + htmlEscape("📝 " + (customLabel || "自定义规则集合")) + '</option>';
-	}
-	if (elementId) {
-		html = '<select id="' + elementId + '" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="input_option"' + (extraAttr ? (' ' + extraAttr) : '') + '>' + html + '</select>';
-	}
-	return html;
-}
-function get_default_shunt_source_value() {
-	var manifest = shuntPresetManifestState && shuntPresetManifestState.length ? shuntPresetManifestState : ((typeof SHUNT_PRESET_MANIFEST != "undefined" && isArray(SHUNT_PRESET_MANIFEST)) ? SHUNT_PRESET_MANIFEST : []);
-	if (manifest.length && manifest[0] && manifest[0].id) {
-		return String(manifest[0].id);
-	}
-	return "__custom__";
-}
-function normalize_shunt_ingress_mode(mode) {
-	return String(mode || "") == "5" ? "5" : "2";
-}
-function get_shunt_ingress_mode() {
-	if (E("ss_basic_shunt_ingress_mode")) {
-		return normalize_shunt_ingress_mode(E("ss_basic_shunt_ingress_mode").value);
-	}
-	return normalize_shunt_ingress_mode(db_ss["ss_basic_shunt_ingress_mode"] || "2");
-}
-function get_shunt_ingress_mode_text(mode) {
-	return normalize_shunt_ingress_mode(mode) == "5" ? "全量引流" : "大陆白名单引流";
-}
-function update_shunt_ingress_mode(mode) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	if (E("ss_basic_shunt_ingress_mode")) {
-		E("ss_basic_shunt_ingress_mode").value = normalize_shunt_ingress_mode(mode);
-	}
-	refresh_shunt_ui();
-}
-function render_shunt_ingress_select(selectedValue, elementId, extraAttr) {
-	var value = normalize_shunt_ingress_mode(selectedValue);
-	var html = '';
-	html += '<option value="2"' + (value == "2" ? ' selected' : '') + '>大陆白名单引流</option>';
-	html += '<option value="5"' + (value == "5" ? ' selected' : '') + '>全量引流</option>';
-	if (elementId) {
-		html = '<select id="' + elementId + '" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="input_option"' + (extraAttr ? (' ' + extraAttr) : '') + '>' + html + '</select>';
-	}
-	return html;
-}
+
+
 function get_node_option_latency_suffix(nodeId) {
 	nodeId = String(nodeId || "");
 	if (!nodeId || is_shunt_direct_target(nodeId) || is_shunt_reject_target(nodeId)) {
@@ -8685,1096 +7591,8 @@ function get_shunt_node_latency(nodeId) {
 	}
 	return text;
 }
-function normalize_shunt_latency_text(value) {
-	var text = $.trim(String(value || ""));
-	if (!text || text == "-") {
-		return "—";
-	}
-	text = text.replace(/\s+/g, " ");
-	if (/^failed!?$/i.test(text)) {
-		return "failed!";
-	}
-	if (/^timeout!?$/i.test(text)) {
-		return "timeout!";
-	}
-	if (/^(waiting|loading|booting|queued|testing|warming)(\.\.\.)?$/i.test(text)) {
-		return text.replace(/\.\.\.+$/, "");
-	}
-	return text;
-}
-function parse_shunt_latency_ms(value) {
-	var text = $.trim(String(value || ""));
-	var match = text.match(/([0-9]+(?:\.[0-9]+)?)\s*ms$/i) || text.match(/^([0-9]+(?:\.[0-9]+)?)$/);
-	if (!match) {
-		return null;
-	}
-	return Number(match[1]);
-}
-function get_shunt_latency_chip_class(value) {
-	var text = normalize_shunt_latency_text(value).toLowerCase();
-	var latencyMs = parse_shunt_latency_ms(text);
-	if (latencyMs !== null && isFinite(latencyMs)) {
-		if (latencyMs <= 100) {
-			return "latency-fast";
-		}
-		if (latencyMs <= 200) {
-			return "latency-good";
-		}
-		if (latencyMs <= 300) {
-			return "latency-mid";
-		}
-		return "latency-slow";
-	}
-	if (text == "waiting" || text == "waiting...") {
-		return "latency-waiting";
-	}
-	if (text == "loading" || text == "loading...") {
-		return "latency-loading";
-	}
-	if (text == "booting" || text == "booting...") {
-		return "latency-booting";
-	}
-	if (text == "queued" || text == "queued...") {
-		return "latency-queued";
-	}
-	if (text == "testing" || text == "testing..." || text == "warming" || text == "warming...") {
-		return "latency-testing";
-	}
-	if (text == "failed!" || text == "timeout!" || text == "不支持!" || text == "stopped" || text == "canceled") {
-		return "latency-failed";
-	}
-	return "muted";
-}
-function render_shunt_metric_chip(label, value, extraClass) {
-	if (!value) {
-		return "";
-	}
-	return '<span class="shunt-chip' + (extraClass ? (' ' + extraClass) : '') + '"><span class="shunt-chip-label">' + htmlEscape(label) + '</span><span class="shunt-chip-value">' + htmlEscape(value) + '</span></span>';
-}
-function get_shunt_rule_github_url(assetType, assetName) {
-	var dir = assetType == "ip" ? "ip" : "site";
-	return "https://github.com/hq450/fancyss/blob/3.0/rules_ng2/" + dir + "/" + encodeURIComponent(String(assetName || "")) + ".txt";
-}
-function render_shunt_asset_metric_chip(label, count, assetType, assets) {
-	var num = Number(count || 0);
-	if (num <= 0) {
-		return "";
-	}
-	var valueText = num + " 条";
-	var list = isArray(assets) ? assets.filter(function(item) { return !!String(item || ""); }) : [];
-	if (!list.length) {
-		return render_shunt_metric_chip(label, valueText, "muted");
-	}
-	var dir = assetType == "ip" ? "ip" : "site";
-	if (list.length == 1) {
-		var asset = String(list[0]);
-		var url = get_shunt_rule_github_url(dir, asset);
-		var title = "点击查看 GitHub 规则原文件：rules_ng2/" + dir + "/" + asset + ".txt";
-		return '<a class="shunt-chip shunt-chip-link muted" href="' + url + '" target="_blank" rel="noopener noreferrer" title="' + htmlEscape(title) + '"><span class="shunt-chip-label">' + htmlEscape(label) + '</span><span class="shunt-chip-value">' + htmlEscape(valueText) + '</span><span class="shunt-chip-link-arrow">↗</span></a>';
-	}
-	var sublinks = [];
-	for (var i = 0; i < list.length; i++) {
-		var aName = String(list[i]);
-		var aUrl = get_shunt_rule_github_url(dir, aName);
-		var aTitle = "点击查看 GitHub 规则原文件：rules_ng2/" + dir + "/" + aName + ".txt";
-		sublinks.push('<a href="' + aUrl + '" target="_blank" rel="noopener noreferrer" title="' + htmlEscape(aTitle) + '">' + htmlEscape(aName) + '↗</a>');
-	}
-	return '<span class="shunt-chip shunt-chip-multi muted"><span class="shunt-chip-label">' + htmlEscape(label) + '</span><span class="shunt-chip-value">' + htmlEscape(valueText) + '</span><span class="shunt-chip-sublinks">(' + sublinks.join(" / ") + ')</span></span>';
-}
-function render_shunt_latency_chip(nodeId, chipId) {
-	if (!nodeId || is_shunt_direct_target(nodeId) || is_shunt_reject_target(nodeId)) {
-		return "";
-	}
-	if (!is_latency_feature_enabled()) {
-		return "";
-	}
-	var latency = normalize_shunt_latency_text(get_shunt_node_latency(nodeId));
-	var cls = get_shunt_latency_chip_class(latency);
-	var attr = chipId ? (' id="' + chipId + '"') : "";
-	return '<span' + attr + ' class="shunt-chip shunt-latency-chip ' + cls + '" data-node-id="' + htmlEscape(String(nodeId || "")) + '"><span class="shunt-chip-label">落地延迟</span><span class="shunt-chip-value">' + htmlEscape(latency) + '</span></span>';
-}
-function update_shunt_latency_chip($chip) {
-	if (!$chip || !$chip.length) {
-		return;
-	}
-	var nodeId = String($chip.attr("data-node-id") || "");
-	var latency = normalize_shunt_latency_text(get_shunt_node_latency(nodeId));
-	$chip.attr("class", "shunt-chip shunt-latency-chip " + get_shunt_latency_chip_class(latency));
-	$chip.find(".shunt-chip-value").text(latency);
-}
-function update_shunt_latency_chips() {
-	$(".shunt-latency-chip").each(function() {
-		update_shunt_latency_chip($(this));
-	});
-}
-function close_shunt_hint() {
-	if (shuntHintLayerIndex !== null && typeof layer != "undefined" && layer.close) {
-		layer.close(shuntHintLayerIndex);
-	}
-	shuntHintLayerIndex = null;
-}
-function bind_shunt_hint_global_events() {
-	$(document).off(".shuntHint").on("mousedown.shuntHint touchstart.shuntHint", function(event) {
-		var $target = $(event.target);
-		if ($target.closest(".shunt-help,.layui-layer-tips").length) {
-			return;
-		}
-		close_shunt_hint();
-	});
-	$(window).off(".shuntHint").on("scroll.shuntHint resize.shuntHint", function() {
-		close_shunt_hint();
-	});
-}
-function get_shunt_hint_tip_bg() {
-	var skin = String($("body").attr("skin") || "").toUpperCase();
-	if (skin == "ROG") return "#2b1216";
-	if (skin == "TUF") return "#2b1d10";
-	if (skin == "TS") return "#0d242c";
-	return "#162436";
-}
-function show_shunt_hint(obj, event) {
-	var text = "";
-	if (event) {
-		event.preventDefault();
-		event.stopPropagation();
-	}
-	if (!obj) {
-		return false;
-	}
-	text = $(obj).attr("data-tip") || "";
-	if (!text) {
-		return false;
-	}
-	close_shunt_hint();
-	if (typeof layer != "undefined" && layer.tips) {
-		shuntHintLayerIndex = layer.tips('<div class="shunt-layer-tip">' + htmlEscape(text).replace(/\n/g, "<br />") + '</div>', obj, {
-			tips: [1, get_shunt_hint_tip_bg()],
-			skin: "fss-tips-layer",
-			time: 0
-		});
-	}
-	return false;
-}
-function render_shunt_hint_trigger(text) {
-	if (!text) {
-		return "";
-	}
-	return '<a href="javascript:void(0);" class="shunt-help" data-tip="' + htmlEscape(text) + '" onclick="return show_shunt_hint(this, event);">?</a>';
-}
-function render_shunt_card_title(title, hintText) {
-	return '<div class="shunt-title-row"><span class="shunt-title-text">' + htmlEscape(title) + '</span>' + render_shunt_hint_trigger(hintText) + '</div>';
-}
-function render_shunt_mini_item(label, value, hintText, extraClass) {
-	if (!value && value !== 0) {
-		return "";
-	}
-	return '<div class="shunt-mini-item"><div class="shunt-mini-label"><span>' + htmlEscape(label) + '</span></div><div class="shunt-mini-value' + (extraClass ? (' ' + extraClass) : '') + '">' + htmlEscape(value) + '</div></div>';
-}
-function render_shunt_flow_link() {
-	return '<div class="shunt-flow-link" aria-hidden="true"><span class="shunt-flow-link-dot left"></span><span class="shunt-flow-link-line"></span><span class="shunt-flow-link-dot right"></span><span class="shunt-flow-link-trace"></span></div>';
-}
-function format_shunt_bytes(bytes) {
-	var size = Number(bytes || 0);
-	var units = ["B", "KB", "MB", "GB", "TB"];
-	var idx = 0;
-	if (!isFinite(size) || size < 0) {
-		size = 0;
-	}
-	while (size >= 1024 && idx < units.length - 1) {
-		size = size / 1024;
-		idx++;
-	}
-	return (idx === 0 ? Math.round(size) : size.toFixed(size >= 100 ? 0 : (size >= 10 ? 1 : 2))) + " " + units[idx];
-}
-function format_shunt_duration(seconds) {
-	var total = Number(seconds || 0);
-	var days = 0;
-	var hours = 0;
-	var mins = 0;
-	var secs = 0;
-	if (!isFinite(total) || total < 0) {
-		total = 0;
-	}
-	total = Math.floor(total);
-	days = Math.floor(total / 86400);
-	hours = Math.floor((total % 86400) / 3600);
-	mins = Math.floor((total % 3600) / 60);
-	secs = total % 60;
-	if (days > 0) {
-		return days + "天" + hours + "时" + mins + "分" + secs + "秒";
-	}
-	if (hours > 0) {
-		return hours + "时" + mins + "分" + secs + "秒";
-	}
-	if (mins > 0) {
-		return mins + "分" + secs + "秒";
-	}
-	return secs + "秒";
-}
-function stop_shunt_uptime_tick() {
-	if (shuntUptimeTicker) {
-		clearInterval(shuntUptimeTicker);
-		shuntUptimeTicker = null;
-	}
-}
-function reset_shunt_uptime_clock(summary) {
-	var secs = Number(summary && summary.uptime_seconds);
-	if (isFinite(secs) && secs >= 0 && String((summary && summary.uptime_text) || "") !== "") {
-		shuntUptimeBaseSeconds = Math.floor(secs);
-		shuntUptimeBaseClientMs = new Date().getTime();
-		return;
-	}
-	shuntUptimeBaseSeconds = -1;
-	shuntUptimeBaseClientMs = 0;
-	stop_shunt_uptime_tick();
-}
-function get_shunt_uptime_text() {
-	var summary = shuntStatsSummary || {};
-	var elapsed = 0;
-	if (shuntUptimeBaseSeconds >= 0 && shuntUptimeBaseClientMs > 0) {
-		elapsed = Math.floor((new Date().getTime() - shuntUptimeBaseClientMs) / 1000);
-		if (elapsed < 0) {
-			elapsed = 0;
-		}
-		return format_shunt_duration(shuntUptimeBaseSeconds + elapsed);
-	}
-	return summary.uptime_text || "—";
-}
-function start_shunt_uptime_tick() {
-	stop_shunt_uptime_tick();
-	if (!is_shunt_tab_active() || shuntUptimeBaseSeconds < 0) {
-		return;
-	}
-	shuntUptimeTicker = setInterval(function() {
-		if (!is_shunt_tab_active()) {
-			stop_shunt_uptime_tick();
-			return;
-		}
-		if ($("#shunt_info_connection").length) {
-			$("#shunt_info_connection").text(get_shunt_uptime_text());
-		}
-	}, 1000);
-}
-function get_shunt_stats_tag(nodeId) {
-	return is_shunt_direct_target(nodeId) ? "direct" : ("proxy" + String(nodeId || ""));
-}
-function get_shunt_usage_stats(nodeId) {
-	var tag = get_shunt_stats_tag(nodeId);
-	return shuntStatsCache[tag] || null;
-}
-function render_shunt_usage_chip(nodeId, chipId) {
-	var stats = get_shunt_usage_stats(nodeId);
-	var totalText = stats ? format_shunt_bytes(stats.total || 0) : "0 B";
-	return '<span id="' + chipId + '" class="shunt-chip muted shunt-usage-chip" data-node-id="' + htmlEscape(String(nodeId || "")) + '"><span class="shunt-chip-label">已用流量</span><span class="shunt-chip-value">' + htmlEscape(totalText) + '</span></span>';
-}
-function update_shunt_usage_chip($chip) {
-	if (!$chip || !$chip.length) {
-		return;
-	}
-	var nodeId = String($chip.attr("data-node-id") || "");
-	var stats = get_shunt_usage_stats(nodeId);
-	var totalText = format_shunt_bytes(stats ? (stats.total || 0) : 0);
-	$chip.find(".shunt-chip-value").text(totalText);
-}
-function apply_shunt_stats_to_cards() {
-	update_shunt_latency_chips();
-	$(".shunt-usage-chip").each(function() {
-		update_shunt_usage_chip($(this));
-	});
-	update_shunt_info_cards();
-}
-function normalize_shunt_stats_payload(res) {
-	var payload = res;
-	if (typeof res == "string") {
-		try {
-			payload = JSON.parse(res);
-		} catch (e) {
-			payload = {};
-		}
-	}
-	if (!payload || !payload.summary || typeof payload.summary != "object") return null;
-	if (!payload.stats || typeof payload.stats != "object") {
-		payload.stats = {};
-	}
-	payload.summary.traffic_ready = Number(payload.summary.traffic_ready || 0);
-	return payload;
-}
-function has_shunt_process_payload(summary) {
-	summary = summary || shuntStatsSummary || {};
-	if ((summary.memory_text && summary.memory_text !== "") || (summary.uptime_text && summary.uptime_text !== "")) {
-		return true;
-	}
-	return false;
-}
-function has_shunt_traffic_payload(summary, stats) {
-	summary = summary || shuntStatsSummary || {};
-	stats = stats || shuntStatsCache || {};
-	if (Number(summary.traffic_ready || 0) === 1) {
-		return true;
-	}
-	if (Number(summary.total_uplink || 0) > 0 || Number(summary.total_downlink || 0) > 0 || Number(summary.total_traffic || 0) > 0) {
-		return true;
-	}
-	return Object.keys(stats || {}).length > 0;
-}
-function get_shunt_total_proxy_traffic_summary() {
-	var uplink = 0;
-	var downlink = 0;
-	for (var key in shuntStatsCache) {
-		if (!shuntStatsCache.hasOwnProperty(key) || key.indexOf("proxy") !== 0) {
-			continue;
-		}
-		uplink += Number((shuntStatsCache[key] && shuntStatsCache[key].uplink) || 0);
-		downlink += Number((shuntStatsCache[key] && shuntStatsCache[key].downlink) || 0);
-	}
-	return {
-		uplink: uplink,
-		downlink: downlink,
-		total: uplink + downlink
-	};
-}
-function update_shunt_info_cards() {
-	var summary = shuntStatsSummary || {};
-	var traffic = get_shunt_total_proxy_traffic_summary();
-	var processReady = has_shunt_process_payload(summary);
-	var trafficReady = has_shunt_traffic_payload(summary);
-	if ($("#shunt_info_memory").length) {
-		$("#shunt_info_memory").text(summary.memory_text || (processReady ? "—" : shuntStatsHint));
-	}
-	if ($("#shunt_info_traffic").length) {
-		$("#shunt_info_traffic").text(trafficReady ? ("↑ " + format_shunt_bytes(traffic.uplink) + " / ↓ " + format_shunt_bytes(traffic.downlink)) : shuntStatsHint);
-	}
-	if ($("#shunt_info_connection").length) {
-		$("#shunt_info_connection").text(processReady ? get_shunt_uptime_text() : shuntStatsHint);
-	}
-	if ($("#shunt_info_custom").length) {
-		$("#shunt_info_custom").text((shuntCustomPresetsState || []).length + " 组");
-	}
-}
-function is_shunt_tab_active() {
-	if (!current_mode_is_shunt()) {
-		return false;
-	}
-	if (!E("shunt_panel")) {
-		return false;
-	}
-	return ($("#show_btn5").is(":visible") && $.trim($("#shunt_panel").html() || "").length > 0);
-}
-function stop_shunt_stats_refresh() {
-	if (shuntStatsTimer) {
-		clearTimeout(shuntStatsTimer);
-		shuntStatsTimer = null;
-	}
-}
-function clear_shunt_stats_ws_timers() {
-	if (shuntStatsWsOpenTimer) {
-		clearTimeout(shuntStatsWsOpenTimer);
-		shuntStatsWsOpenTimer = null;
-	}
-	if (shuntStatsWsInitTimer) {
-		clearTimeout(shuntStatsWsInitTimer);
-		shuntStatsWsInitTimer = null;
-	}
-}
-function close_shunt_stats_ws(triggerFallback) {
-	var socket = shuntStatsWs;
-	clear_shunt_stats_ws_timers();
-	if (!socket) {
-		return;
-	}
-	shuntStatsWsClosing = triggerFallback ? false : true;
-	shuntStatsWs = null;
-	try {
-		socket.onopen = null;
-		socket.onmessage = null;
-		socket.onerror = null;
-		socket.onclose = null;
-		socket.close();
-	} catch (e) {}
-}
-function stop_shunt_stats_runtime() {
-	stop_shunt_stats_refresh();
-	close_shunt_stats_ws(false);
-	stop_shunt_uptime_tick();
-}
-function apply_shunt_stats_payload(payload) {
-	var normalized = normalize_shunt_stats_payload(payload);
-	if (!normalized) return false;
-	shuntStatsHint = Number(normalized.enabled) === 0 ? "分流未运行" : "暂无统计";
-	if (Number(normalized.enabled) === 0) { shuntStatsSummary = {}; shuntStatsCache = {}; }
-	var incomingStats = normalized.stats || {};
-	var incomingSummary = normalized.summary || {};
-	var nextSummary = $.extend({}, shuntStatsSummary || {}, incomingSummary);
-	var incomingTrafficReady = has_shunt_traffic_payload(incomingSummary, incomingStats);
-	if (incomingTrafficReady) {
-		shuntStatsCache = incomingStats;
-		nextSummary.traffic_ready = 1;
-	} else {
-		nextSummary.total_uplink = Number((shuntStatsSummary || {}).total_uplink || 0);
-		nextSummary.total_downlink = Number((shuntStatsSummary || {}).total_downlink || 0);
-		nextSummary.total_traffic = Number((shuntStatsSummary || {}).total_traffic || 0);
-		nextSummary.connection_count = String((shuntStatsSummary || {}).connection_count || "");
-		nextSummary.connection_text = String((shuntStatsSummary || {}).connection_text || "");
-		nextSummary.traffic_ready = Number((shuntStatsSummary || {}).traffic_ready || 0);
-	}
-	shuntStatsSummary = nextSummary;
-	reset_shunt_uptime_clock(shuntStatsSummary);
-	apply_shunt_stats_to_cards();
-	start_shunt_uptime_tick();
-	return true;
-}
-function fallback_shunt_stats_ws() {
-	if (!should_run_shunt_stats_live()) {
-		return;
-	}
-	close_shunt_stats_ws(true);
-	stop_shunt_stats_refresh();
-	shuntStatsTimer = setTimeout(fetch_shunt_stats_http, 0);
-}
-function handle_shunt_stats_ws_payload(raw) {
-	var lines = String(raw || "").split(/\r?\n/);
-	var handled = false;
-	for (var i = 0; i < lines.length; i++) {
-		var line = $.trim(lines[i] || "");
-		if (!line || line.charAt(0) != "{") {
-			continue;
-		}
-		if (apply_shunt_stats_payload(line)) handled = true;
-	}
-	return handled;
-}
-function start_shunt_stats_ws() {
-	if (!should_run_shunt_stats_live() || !is_ws_available()) {
-		return false;
-	}
-	if (shuntStatsWs) {
-		return true;
-	}
-	shuntStatsWsClosing = false;
-	shuntStatsWsReceived = false;
-	shuntStatsWs = fssAdminSocket();
-	shuntStatsWsOpenTimer = setTimeout(function() {
-		if (!shuntStatsWsReceived) {
-			fallback_shunt_stats_ws();
-		}
-	}, 1800);
-	shuntStatsWs.onopen = function() {
-		clear_shunt_stats_ws_timers();
-		try {
-			shuntStatsWs.send("shunt");
-		} catch (e) {
-			fallback_shunt_stats_ws();
-			return;
-		}
-		shuntStatsWsInitTimer = setTimeout(function() {
-			if (!shuntStatsWsReceived) {
-				fallback_shunt_stats_ws();
-			}
-		}, 2500);
-	};
-	shuntStatsWs.onmessage = function(event) {
-		if (handle_shunt_stats_ws_payload(event.data)) {
-			clear_shunt_stats_ws_timers();
-			shuntStatsWsReceived = true;
-		}
-	};
-	shuntStatsWs.onerror = function() {
-		if (!shuntStatsWsClosing) {
-			fallback_shunt_stats_ws();
-		}
-	};
-	shuntStatsWs.onclose = function() {
-		var shouldFallback = !shuntStatsWsClosing;
-		shuntStatsWs = null;
-		shuntStatsWsClosing = false;
-		clear_shunt_stats_ws_timers();
-		if (shouldFallback && should_run_shunt_stats_live()) {
-			stop_shunt_stats_refresh();
-			shuntStatsTimer = setTimeout(fetch_shunt_stats_http, 0);
-		}
-	};
-	return true;
-}
-function schedule_shunt_stats_refresh(immediate) {
-	stop_shunt_stats_refresh();
-	if (!should_run_shunt_stats_live()) {
-		stop_shunt_stats_runtime();
-		return;
-	}
-	if (ws_probe_pending && ws_enable == 1) {
-		shuntStatsTimer = setTimeout(function() {
-			schedule_shunt_stats_refresh(true);
-		}, immediate ? 120 : 260);
-		return;
-	}
-	if (is_ws_available()) {
-		if (start_shunt_stats_ws()) {
-			return;
-		}
-	}
-	shuntStatsTimer = setTimeout(fetch_shunt_stats_http, immediate ? 0 : SHUNT_STATS_REFRESH_INTERVAL);
-}
-function fetch_shunt_stats_http() {
-	if (!should_run_shunt_stats_live()) { stop_shunt_stats_runtime(); return; }
-	if (shuntStatsRequestPending) { schedule_shunt_stats_refresh(false); return; }
-	shuntStatsRequestPending = true;
-	fssAdminRead("shunt", {
-		success: function(data) {
-			if (!apply_shunt_stats_payload(data.trim().split("\n").pop())) { shuntStatsHint = "读取失败，正在重试"; update_shunt_info_cards(); }
-		},
-		error: function() { shuntStatsHint = "读取失败，正在重试"; update_shunt_info_cards(); },
-		complete: function() {
-			shuntStatsRequestPending = false;
-			schedule_shunt_stats_refresh(false);
-		}
-	});
-}
-function render_shunt_summary_card(title, bodyHtml, hintText, extraClass) {
-	var html = '<div class="shunt-summary-card' + (extraClass ? (' ' + extraClass) : '') + '">';
-	html += '<div class="shunt-summary-card-head">' + render_shunt_card_title(title, hintText) + '</div>';
-	html += '<div class="shunt-summary-card-body">' + bodyHtml + '</div>';
-	html += '</div>';
-	return html;
-}
-function render_shunt_info_card(cardId, title, value, note, extraClass, onclickJs) {
-	var cls = "shunt-info-card" + (extraClass ? (" " + extraClass) : "");
-	var attr = onclickJs ? (' onclick="' + onclickJs + '"') : "";
-	return '<div class="' + cls + '"' + attr + '><div class="shunt-info-title">' + htmlEscape(title) + '</div><div id="' + cardId + '" class="shunt-info-value">' + htmlEscape(value || "—") + '</div></div>';
-}
-function render_shunt_info_band() {
-	var summary = shuntStatsSummary || {};
-	var traffic = get_shunt_total_proxy_traffic_summary();
-	var processReady = has_shunt_process_payload(summary);
-	var trafficReady = has_shunt_traffic_payload(summary);
-	var cards = "";
-	cards += render_shunt_info_card("shunt_info_memory", "内存占用", summary.memory_text || (processReady ? "—" : shuntStatsHint), "代理 Xray 主进程内存", "memory");
-	cards += render_shunt_info_card("shunt_info_traffic", "流量统计", trafficReady ? ("↑ " + format_shunt_bytes(traffic.uplink) + " / ↓ " + format_shunt_bytes(traffic.downlink)) : shuntStatsHint, "经过代理的累计上下行", "traffic");
-	cards += render_shunt_info_card("shunt_info_connection", "运行时长", processReady ? get_shunt_uptime_text() : shuntStatsHint, "主 Xray 进程运行时长", "connection");
-	cards += render_shunt_info_card("shunt_info_custom", "定制规则", (shuntCustomPresetsState || []).length + " 组", "点击管理自定义规则集合", "custom is-action", "return open_shunt_custom_presets_manager();");
-	return '<div class="shunt-info-band">' + cards + '</div>';
-}
-function render_shunt_add_card() {
-	var html = "";
-	html += '<div class="shunt-summary-card shunt-summary-card--add" onclick="open_new_shunt_rule_editor()" title="添加新的节点分流规则" role="button" tabindex="0" onkeydown="if(event.keyCode==13||event.keyCode==32){open_new_shunt_rule_editor();return false;}">';
-	html += '<div class="shunt-summary-card-head"><div class="shunt-title-row"><span class="shunt-title-text">添加节点分流</span><a class="shunt-help" href="javascript:void(0);" onclick="event.stopPropagation();show_shunt_add_help();" title="查看规则说明">?</a></div></div>';
-	html += '<div class="shunt-summary-card-body"><div class="shunt-add-frame"><span>+</span></div></div>';
-	html += '</div>';
-	return html;
-}
-function show_shunt_add_help() {
-	var msg = '<div class="fss-help-wrap">';
-	msg += '<div class="fss-help-card">';
-	msg += '<div class="fss-help-card-title"><span>1. 规则匹配顺序</span></div>';
-	msg += '<div class="fss-help-card-text">规则从上到下依次匹配，一旦匹配成功即走对应出站，后续规则不再重复匹配同一流量。可拖动规则卡片调整匹配优先级。</div>';
-	msg += '</div>';
-	msg += '<div class="fss-help-card">';
-	msg += '<div class="fss-help-card-title"><span>2. 全量引流建议</span></div>';
-	msg += '<div class="fss-help-card-text">在「全量引流」模式下，建议将需要代理的规则设为代理节点出站，将「兜底出站」设为直连（DIRECT），以免国内网站流量被误代理。</div>';
-	msg += '</div>';
-	msg += '</div>';
-	fss_open_notice_layer({
-		tone: "info",
-		title: "节点分流规则说明",
-		width: $(window).width() < 520 ? "92%" : "480px",
-		shade: 0.68,
-		shadeClose: true,
-		rawHtml: msg,
-		btn: ["我知道了"]
-	});
-}
-function render_shunt_rule_card(rule, idx) {
-	var isSpecialTarget = is_shunt_direct_target(rule.target_node_id) || is_shunt_reject_target(rule.target_node_id);
-	var targetSupported = isSpecialTarget || (!!confs[rule.target_node_id] && is_shunt_supported_node(rule.target_node_id));
-	var canDrag = shuntRulesState.length > 1;
-	var cardId = "shunt_rule_card_" + rule.id;
-	var meta = get_shunt_rule_meta(rule);
-	var targetLabel = get_shunt_target_node_label(rule.target_node_id);
-	var isCustom = rule.source == "custom";
-	var ruleKindText = isCustom ? "自定义规则" : "内置规则";
-	var ruleCountText = meta.count ? (meta.count + " 条") : (isCustom ? "0 条" : "未统计");
-	var actionBadgeClass = is_shunt_direct_target(rule.target_node_id) ? "direct" : (is_shunt_reject_target(rule.target_node_id) ? "reject" : "proxy");
-	var actionBadgeText = is_shunt_direct_target(rule.target_node_id) ? "直连放行" : (is_shunt_reject_target(rule.target_node_id) ? "直接屏蔽" : "节点出站");
-	var html = '<div id="' + cardId + '" class="shunt-rule-card' + (targetSupported ? "" : " is-unavailable") + (canDrag ? " is-draggable" : "") + '" onclick="handle_shunt_rule_card_click(\'' + rule.id + '\', event)"';
-	if (canDrag) {
-		html += ' draggable="true" ondragstart="start_shunt_rule_drag(\'' + rule.id + '\', event)" ondragover="allow_shunt_rule_drop(\'' + rule.id + '\', event)" ondrop="drop_shunt_rule(\'' + rule.id + '\', event)" ondragend="end_shunt_rule_drag()"';
-	}
-	html += '>';
-	html += '<div class="shunt-rule-toolbar">';
-	html += '<a href="javascript:void(0);" class="shunt-rule-delete" title="删除此规则" onclick="delete_shunt_rule(\'' + rule.id + '\', event)">&times;</a>';
-	html += '</div>';
-	html += '<div class="shunt-rule-shell">';
-	html += '<div class="shunt-flow-panel shunt-flow-panel--source">';
-	html += '<div class="shunt-panel-head" style="justify-content:flex-end;margin-bottom:6px;">';
-	html += '<div class="shunt-panel-badges"><span class="shunt-rule-kind-badge' + (isCustom ? ' custom' : '') + '">' + ruleKindText + '</span></div>';
-	html += '</div>';
-	html += '<div class="shunt-panel-title-row"><div class="shunt-panel-title">' + htmlEscape(meta.label) + '</div></div>';
-	html += '<div class="shunt-chip-list">';
-	html += render_shunt_metric_chip("规则数量", ruleCountText);
-	html += render_shunt_metric_chip("匹配顺序", "#" + (idx + 1));
-	html += '</div>';
-	html += '</div>';
-	html += render_shunt_flow_link();
-	html += '<div class="shunt-flow-panel shunt-flow-panel--target">';
-	html += '<div class="shunt-panel-head">';
-	html += '<div class="shunt-panel-heading"><span class="shunt-panel-caption">出站节点</span></div>';
-	html += '<div class="shunt-panel-badges"><span class="shunt-rule-kind-badge ' + actionBadgeClass + '">' + actionBadgeText + '</span>';
-	if (!targetSupported) {
-		html += '<span class="shunt-rule-kind-badge warning">节点不可用</span>';
-	}
-	html += '</div>';
-	html += '</div>';
-	html += '<div class="shunt-mini-value shunt-mini-value--node">' + htmlEscape(targetLabel) + '</div>';
-	html += '<div class="shunt-chip-list">';
-	if (!isSpecialTarget) {
-		html += render_shunt_latency_chip(rule.target_node_id, "shunt_latency_rule_" + rule.id);
-	}
-	if (!isSpecialTarget) {
-		html += render_shunt_usage_chip(rule.target_node_id, "shunt_usage_rule_" + rule.id);
-	}
-	html += '</div>';
-	if (is_shunt_reject_target(rule.target_node_id)) {
-		html += '<div class="shunt-inline-warning">命中该规则后，流量会被立即拒绝。</div>';
-	} else if (is_shunt_direct_target(rule.target_node_id)) {
-		html += '<div class="shunt-inline-warning">命中该规则后，流量会直接放行，不再经过代理节点。</div>';
-	} else if (!targetSupported) {
-		html += '<div class="shunt-inline-warning">当前目标节点不可用，请点击卡片重新选择。</div>';
-	}
-	html += '</div>';
-	html += '</div>';
-	html += '</div>';
-	return html;
-}
-function render_shunt_fallback_card(fallbackId) {
-	var hintText = is_shunt_direct_target(fallbackId) ? '当前兜底为 DIRECT，剩余流量将直接放行。' : '当前未命中的剩余流量，会由该节点统一出站。';
-	hintText += '\n兜底规则只允许选择代理节点或 DIRECT，暂不开放 REJECT（屏蔽）动作。';
-	var html = "";
-	html += '<div class="shunt-fallback-card">';
-	html += '<div class="shunt-rule-toolbar"><a href="javascript:void(0);" class="shunt-rule-delete" style="visibility:hidden;" tabindex="-1">&times;</a></div>';
-	html += '<div class="shunt-rule-shell">';
-	html += '<div class="shunt-flow-panel shunt-flow-panel--source">';
-	html += '<div class="shunt-panel-head">';
-	html += '<div class="shunt-panel-heading"><span class="shunt-panel-caption">兜底策略</span></div>';
-	html += '<div class="shunt-panel-badges"><span class="shunt-rule-kind-badge fallback">兜底规则</span></div>';
-	html += '</div>';
-	html += '<div class="shunt-panel-title-row"><div class="shunt-panel-title">所有剩余流量</div></div>';
-	html += '<div class="shunt-chip-list">';
-	html += render_shunt_metric_chip("规则类型", "兜底规则");
-	html += render_shunt_metric_chip("匹配范围", "剩余流量");
-	html += '</div>';
-	html += '</div>';
-	html += render_shunt_flow_link();
-	html += '<div class="shunt-flow-panel shunt-flow-panel--target">';
-	html += '<div class="shunt-panel-head">';
-	html += '<div class="shunt-panel-heading"><span class="shunt-panel-caption">兜底出站</span>' + render_shunt_hint_trigger(hintText) + '</div>';
-	html += '</div>';
-	html += '<div class="shunt-fallback-target">' + render_shunt_target_select(fallbackId, false, "shunt_default_target", 'onchange="update_shunt_default_target(this.value)"', {allowDirect: shuntRulesState.length >= 1}) + '</div>';
-	html += '<div class="shunt-chip-list">';
-	if (!is_shunt_direct_target(fallbackId)) {
-		html += render_shunt_latency_chip(fallbackId, "shunt_latency_fallback");
-	}
-	if (!is_shunt_direct_target(fallbackId)) {
-		html += render_shunt_usage_chip(fallbackId, "shunt_usage_fallback");
-	}
-	html += '</div>';
-	html += '</div>';
-	html += '</div>';
-	html += '</div>';
-	return html;
-}
-function render_shunt_rule_list() {
-	if (!E("shunt_panel")) {
-		return;
-	}
-	var html = "";
-	close_shunt_hint();
-	if (!current_mode_is_shunt()) {
-		html += '<div style="padding:10px 0;color:#A0A0A0;">切换到 xray分流模式 后，此处显示节点分流规则。</div>';
-		$("#shunt_panel").html(html);
-		return;
-	}
-	var fallbackId = get_shunt_default_node_id();
-	var fallbackLabel = fallbackId ? get_shunt_target_node_label(fallbackId) : "暂无可用节点";
-	var currentId = get_saved_shunt_runtime_node_id();
-	var currentSupported = currentId && is_shunt_supported_node(currentId);
-	var supportedNodes = get_shunt_supported_target_nodes();
-	var ingressMode = get_shunt_ingress_mode();
-	if (!supportedNodes.length) {
-		html += '<div style="padding:10px 0;color:#ffb300;">当前没有可用于 xray 分流的节点。支持 SS(无obfs/http obfs)/SSR/VMess/VLESS/Trojan/TUIC/Hysteria2/AnyTLS 节点。</div>';
-		$("#shunt_panel").html(html);
-		return;
-	}
-	var uniqueTargets = {};
-	for (var i = 0; i < shuntRulesState.length; i++) {
-		var activeRule = normalize_shunt_rule(shuntRulesState[i], i + 1);
-		if (activeRule.enabled == "1" && activeRule.target_node_id && !is_shunt_direct_target(activeRule.target_node_id) && !is_shunt_reject_target(activeRule.target_node_id)) {
-			uniqueTargets[activeRule.target_node_id] = 1;
-		}
-	}
-	var runtimeTargetId = currentId || fallbackId;
-	html += '<div class="shunt-summary-grid">';
-	var runtimeBody = '<div class="shunt-summary-primary">' + htmlEscape(get_shunt_target_node_label(currentId || fallbackId)) + '</div>';
-	if (runtimeTargetId && !is_shunt_direct_target(runtimeTargetId) && !is_shunt_reject_target(runtimeTargetId)) {
-		runtimeBody += '<div class="shunt-chip-list">' + render_shunt_latency_chip(runtimeTargetId, "shunt_latency_runtime") + '</div>';
-	}
-	html += render_shunt_summary_card("运行节点", runtimeBody, currentSupported ? "当前运行节点支持 xray 分流，界面展示的是实际承载分流流量的节点。" : "当前主节点不支持 xray 分流，运行时会自动切换到其它可用节点。", "shunt-summary-card--runtime");
-	html += render_shunt_summary_card("入口策略", '<div class="shunt-summary-inline">' + render_shunt_ingress_select(ingressMode, "ss_basic_shunt_ingress_mode", 'onchange="update_shunt_ingress_mode(this.value)"') + '</div>', "大陆白名单引流只把海外流量交给 xray；全量引流会把更多流量交给 xray，再由节点分流规则继续细分。", "shunt-summary-card--ingress");
-	html += render_shunt_summary_card("规则状态", '<div class="shunt-summary-primary">' + shuntRulesState.length + ' 条规则 / ' + Object.keys(uniqueTargets).length + ' 个目标节点</div><div class="shunt-summary-secondary">当前兜底：' + htmlEscape(fallbackLabel) + '</div>', "规则按顺序匹配，首次命中即停止。修改后点击页面底部“保存&应用”生效。", "shunt-summary-card--status");
-	html += render_shunt_add_card();
-	html += '</div>';
-	html += render_shunt_info_band();
-	html += '<div class="shunt-rule-stack">';
-	if (!shuntRulesState.length) {
-		html += '<div class="shunt-empty-state">还没有用户定义的节点分流规则。当前所有进入 xray 的流量，都将直接走下方兜底规则。</div>';
-	}
-	for (var j = 0; j < shuntRulesState.length; j++) {
-		html += render_shunt_rule_card(normalize_shunt_rule(shuntRulesState[j], j + 1), j);
-	}
-	html += render_shunt_fallback_card(fallbackId);
-	html += '</div>';
-	$("#shunt_panel").html(html);
-	apply_shunt_stats_to_cards();
-	start_shunt_uptime_tick();
-	schedule_shunt_stats_refresh(true);
-}
-function refresh_shunt_tab_visibility() {
-	var show = current_mode_is_shunt();
-	$("#show_btn5").toggle(show);
-	if (!show && $(".show-btn5").hasClass("active")) {
-		$(".show-btn1").trigger("click");
-		stop_shunt_stats_runtime();
-	}
-}
-function refresh_shunt_ui() {
-	init_shunt_preset_map();
-	refresh_shunt_tab_visibility();
-	render_shunt_rule_list();
-}
-function clear_shunt_drop_targets() {
-	$(".shunt-rule-card").removeClass("is-drop-target");
-	shuntDropRuleId = "";
-}
-function handle_shunt_rule_card_click(ruleId, event) {
-	if (event && event.target) {
-		var $target = $(event.target);
-		if ($target.closest(".shunt-rule-delete,.shunt-help").length) {
-			return false;
-		}
-	}
-	if (new Date().getTime() < shuntSuppressCardClickUntil) {
-		return false;
-	}
-	open_shunt_rule_editor(ruleId);
-	return false;
-}
-function delete_shunt_rule(ruleId, event) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	if (event) {
-		event.preventDefault();
-		event.stopPropagation();
-	}
-	for (var i = 0; i < shuntRulesState.length; i++) {
-		if (String(shuntRulesState[i].id) == String(ruleId)) {
-			shuntRulesState.splice(i, 1);
-			if (!shuntRulesState.length && is_shunt_direct_target(shuntFallbackNodeId)) {
-				shuntFallbackNodeId = "";
-			}
-			render_shunt_rule_list();
-			show_shunt_rule_restart_notice();
-			return false;
-		}
-	}
-	return false;
-}
-function move_shunt_rule_to(ruleId, targetRuleId, placeBefore) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var fromIndex = -1;
-	var targetIndex = -1;
-	for (var i = 0; i < shuntRulesState.length; i++) {
-		var currentId = String(shuntRulesState[i].id || "");
-		if (currentId == String(ruleId)) {
-			fromIndex = i;
-		}
-		if (currentId == String(targetRuleId)) {
-			targetIndex = i;
-		}
-	}
-	if (fromIndex < 0 || targetIndex < 0 || fromIndex == targetIndex) {
-		return false;
-	}
-	var item = shuntRulesState.splice(fromIndex, 1)[0];
-	if (fromIndex < targetIndex) {
-		targetIndex--;
-	}
-	if (!placeBefore) {
-		targetIndex++;
-	}
-	if (targetIndex < 0) {
-		targetIndex = 0;
-	}
-	if (targetIndex > shuntRulesState.length) {
-		targetIndex = shuntRulesState.length;
-	}
-	shuntRulesState.splice(targetIndex, 0, item);
-	return true;
-}
-function start_shunt_rule_drag(ruleId, event) {
-	shuntDragRuleId = String(ruleId || "");
-	clear_shunt_drop_targets();
-	if (event && event.dataTransfer) {
-		event.dataTransfer.effectAllowed = "move";
-		try {
-			event.dataTransfer.setData("text/plain", shuntDragRuleId);
-		} catch (e) {}
-	}
-	setTimeout(function() {
-		$("#shunt_rule_card_" + ruleId).addClass("is-dragging");
-	}, 0);
-}
-function allow_shunt_rule_drop(ruleId, event) {
-	if (!shuntDragRuleId || String(shuntDragRuleId) == String(ruleId)) {
-		return false;
-	}
-	if (event) {
-		event.preventDefault();
-	}
-	clear_shunt_drop_targets();
-	shuntDropRuleId = String(ruleId || "");
-	$("#shunt_rule_card_" + ruleId).addClass("is-drop-target");
-	return false;
-}
-function drop_shunt_rule(ruleId, event) {
-	if (event) {
-		event.preventDefault();
-		event.stopPropagation();
-	}
-	if (!shuntDragRuleId || String(shuntDragRuleId) == String(ruleId)) {
-		end_shunt_rule_drag();
-		return false;
-	}
-	var placeBefore = true;
-	var node = document.getElementById("shunt_rule_card_" + ruleId);
-	if (node && event && typeof event.clientY == "number") {
-		var rect = node.getBoundingClientRect();
-		placeBefore = event.clientY < (rect.top + rect.height / 2);
-	}
-	if (move_shunt_rule_to(shuntDragRuleId, ruleId, placeBefore)) {
-		shuntSuppressCardClickUntil = new Date().getTime() + 300;
-		render_shunt_rule_list();
-		show_shunt_rule_restart_notice();
-	}
-	end_shunt_rule_drag();
-	return false;
-}
-function end_shunt_rule_drag() {
-	shuntDragRuleId = "";
-	$(".shunt-rule-card").removeClass("is-dragging");
-	clear_shunt_drop_targets();
-}
-function open_new_shunt_rule_editor() {
-	open_shunt_rule_editor("", {
-		target_node_id: is_shunt_direct_target(get_shunt_default_node_id()) ? get_shunt_runtime_node_id() : get_shunt_default_node_id()
-	});
-	return false;
-}
-function add_shunt_rule_entry() {
-	return open_new_shunt_rule_editor();
-}
-function toggle_shunt_editor_source_fields(sourceValue) {
-	set_shunt_editor_action(get_shunt_preset_policy(sourceValue), false);
-	refresh_shunt_rule_editor_preview();
-}
-function show_shunt_rule_restart_notice() {
-	var msg = "点击页面底部“保存&应用”热更新分流规则。新目标出站会自动加载。";
-	if (typeof layer != "undefined" && layer.msg) {
-		layer.msg(msg);
-	} else {
-		alert(msg);
-	}
-}
-function save_shunt_rule_editor_state(editing, originalRulesState, layerIndex) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var nextRule = normalize_shunt_rule(editing, 1);
-	var selectedSource = $("#shunt_rule_source").val() || "";
-	var selectedAction = get_shunt_editor_selected_action();
-	nextRule.enabled = "1";
-	if (selectedAction == "direct") {
-		nextRule.target_node_id = SHUNT_DIRECT_TARGET;
-		nextRule.target_node_identity = "";
-	} else if (selectedAction == "reject") {
-		nextRule.target_node_id = SHUNT_REJECT_TARGET;
-		nextRule.target_node_identity = "";
-	} else {
-		nextRule.target_node_id = resolve_node_id($("#shunt_rule_target").val() || "", true);
-		if (!nextRule.target_node_id) {
-			fss_open_notice_layer({
-				tone: "warn",
-				title: "节点选择提醒",
-				lead: "尚未选择出站节点",
-				message: "请选择一个可用于 xray 分流的目标节点。",
-				btn: ["我知道了"]
-			});
-			return false;
-		}
-		if (!is_shunt_supported_node(nextRule.target_node_id)) {
-			show_shunt_node_block_layer(nextRule.target_node_id);
-			return false;
-		}
-		nextRule.target_node_identity = get_node_identity(nextRule.target_node_id);
-	}
-	if (!shuntPresetMap[selectedSource]) {
-		alert("请选择一个规则合集。");
-		return false;
-	}
-	nextRule.source = "builtin";
-	nextRule.preset = String(selectedSource);
-	nextRule.custom_b64 = "";
-	nextRule.remark = shuntPresetMap[selectedSource] ? shuntPresetMap[selectedSource].label : String(selectedSource);
-	var nextRules = shuntRulesState.slice(0);
-	var replaced = false;
-	for (var i = 0; i < nextRules.length; i++) {
-		if (String(nextRules[i].id) == String(nextRule.id)) {
-			nextRules[i] = nextRule;
-			replaced = true;
-			break;
-		}
-	}
-	if (!replaced) {
-		if (selectedAction == "proxy") {
-			nextRules.push(nextRule);
-		} else {
-			nextRules.unshift(nextRule);
-		}
-	}
-	if (!check_shunt_rule_limits(nextRules)) {
-		return false;
-	}
-	if (JSON.stringify(nextRules) == originalRulesState) {
-		layer.close(layerIndex);
-		return true;
-	}
-	shuntRulesState = nextRules;
-	render_shunt_rule_list();
-	layer.close(layerIndex);
-	setTimeout(function() {
-		scroll_shunt_rule_into_view(nextRule.id);
-	}, 80);
-	show_shunt_rule_restart_notice();
-	return true;
-}
-function open_shunt_rule_editor(ruleId, overrides) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var editing = null;
-	var originalRulesState = JSON.stringify(shuntRulesState || []);
-	close_shunt_hint();
-	for (var i = 0; i < shuntRulesState.length; i++) {
-		if (String(shuntRulesState[i].id) == String(ruleId)) {
-			editing = normalize_shunt_rule(shuntRulesState[i], i + 1);
-			break;
-		}
-	}
-	if (editing && overrides) {
-		editing = normalize_shunt_rule($.extend({}, editing, overrides || {}), 1);
-	}
-	if (!editing) {
-		var defaultPreset = get_default_shunt_source_value();
-		editing = normalize_shunt_rule($.extend({
-			id: "rule_" + new Date().getTime(),
-			enabled: "1",
-			source: "builtin",
-			preset: defaultPreset == "__custom__" ? "" : defaultPreset,
-			custom_b64: "",
-			target_node_id: "",
-			remark: ""
-		}, overrides || {}), shuntRulesState.length + 1);
-	}
-	var sourceValue = editing.preset || get_default_shunt_source_value();
-	var editorTitle = ruleId ? "编辑分流规则" : "添加分流规则";
-	var editorAction = ruleId ? "保存" : "添加";
-	var html = "";
-	html += '<div class="shunt-editor">';
-	html += '<div class="shunt-editor-shell">';
-	html += '<div class="shunt-editor-main">';
-	var actionValue = get_shunt_action_from_target(editing.target_node_id);
-	if (actionValue == "proxy") {
-		actionValue = get_shunt_preset_policy(sourceValue);
-	}
-	html += '<div class="shunt-editor-row">';
-	html += '<div class="shunt-editor-label">规则合集</div>';
-	html += '<div class="shunt-editor-control">';
-	html += render_shunt_source_select(sourceValue, "shunt_rule_source", false, 'onchange="toggle_shunt_editor_source_fields(this.value)"');
-	html += '<div class="shunt-editor-hint">内置类别与定制规则都在这里选择；定制规则请通过上方“定制规则”入口统一管理。</div>';
-	html += '</div>';
-	html += '</div>';
-	html += '<div class="shunt-editor-row">';
-	html += '<div class="shunt-editor-label">处理动作</div>';
-	html += '<div class="shunt-editor-control">';
-	html += render_shunt_action_selector(actionValue, "shunt_rule_action");
-	html += '<div class="shunt-editor-hint">节点表示切换到代理节点出站；直连表示命中后直接放行；屏蔽表示命中后直接拒绝。</div>';
-	html += '</div>';
-	html += '</div>';
-	html += '<div id="shunt_rule_target_row" class="shunt-editor-row"' + (actionValue == "proxy" ? '' : ' style="display:none;"') + '>';
-	html += '<div class="shunt-editor-label">出站节点</div>';
-	html += '<div class="shunt-editor-control">';
-	html += render_shunt_target_select(editing.target_node_id, true, "shunt_rule_target");
-	var shuntLimits = get_shunt_protocol_limits();
-	var quotaHintText = shuntLimits.tuic > 0
-		? ("规则按顺序匹配，命中后立即走对应节点出站。当前" + shuntLimits.archLabel + "设备最多允许 " + shuntLimits.tuic + " 个 TUIC、" + shuntLimits.ssr + " 个 SSR 节点参与分流（含兜底）。")
-		: ("规则按顺序匹配，命中后立即走对应节点出站。当前" + shuntLimits.archLabel + "设备最多允许 " + shuntLimits.ssr + " 个 SSR 节点参与分流（含兜底）。");
-	html += '<div class="shunt-editor-hint">' + quotaHintText + '</div>';
-	html += '</div>';
-	html += '</div>';
-	html += '<div class="shunt-editor-actions-tip">保存后更新规则草稿。点击页面底部“保存&amp;应用”使规则生效。</div>';
-	html += '</div>';
-	html += '<div class="shunt-editor-side"><div id="shunt_rule_preview" class="shunt-editor-preview">' + render_shunt_rule_editor_preview(sourceValue, editing.target_node_id, "", "") + '</div></div>';
-	html += '</div>';
-	html += '</div>';
-	close_shunt_rule_editor();
-	layer.open({
-		type: 1,
-		title: editorTitle,
-		skin: "shunt-editor-layer",
-		area: [$(window).width() < 760 ? '92%' : '860px', $(window).width() < 760 ? '86%' : 'auto'],
-		maxHeight: 650,
-		shadeClose: false,
-		content: html,
-		btn: [editorAction, '取消'],
-		success: function(layero, index) {
-			shuntRuleEditorLayerIndex = index;
-			position_shunt_rule_editor_layer(index);
-			toggle_shunt_editor_source_fields(sourceValue);
-			$("#shunt_rule_source").off(".shuntEditor").on("change.shuntEditor", refresh_shunt_rule_editor_preview);
-			$("#shunt_rule_target").data("prev-target", String($("#shunt_rule_target").val() || "")).off(".shuntEditor").on("change.shuntEditor", function() {
-				var $sel = $(this);
-				var nextVal = String($sel.val() || "");
-				if (nextVal && !is_shunt_direct_target(nextVal) && !is_shunt_reject_target(nextVal) && !is_shunt_supported_node(nextVal)) {
-					$sel.val(String($sel.data("prev-target") || ""));
-					show_shunt_node_block_layer(nextVal);
-					refresh_shunt_rule_editor_preview();
-					return;
-				}
-				$sel.data("prev-target", nextVal);
-				refresh_shunt_rule_editor_preview();
-			});
-			set_shunt_editor_action(actionValue, false);
-			layero.find(".layui-layer-btn0").attr("id", "shunt_rule_save").off("click").on("click", function(e) {
-				e.preventDefault();
-				e.stopImmediatePropagation();
-				return save_shunt_rule_editor_state(editing, originalRulesState, index);
-			});
-			$(window).off("resize.shuntEditor").on("resize.shuntEditor", function() {
-				position_shunt_rule_editor_layer(index);
-			});
-			refresh_shunt_rule_editor_preview();
-		},
-		end: function() {
-			$(window).off("resize.shuntEditor");
-			shuntRuleEditorLayerIndex = null;
-		},
-		yes: function(index) {
-			return save_shunt_rule_editor_state(editing, originalRulesState, index);
-		}
-	});
-}
+
+
 function get_saved_current_node_id() {
 	if (get_node_storage_schema() == 2) {
 		var resolvedCurrent = resolve_node_id_with_identity(db_fss["fss_node_current"] || "", db_fss["fss_node_current_identity"] || db_fss["fss_current_node_identity"] || "", false);
@@ -9819,17 +7637,7 @@ function sync_shunt_current_node_selection(nodeId) {
 	}
 	return resolved;
 }
-function sync_shunt_fallback_with_current_node(nodeId) {
-	var resolved = resolve_node_id(nodeId || "", true);
-	if (!resolved || !current_mode_is_shunt() || !is_shunt_supported_node(resolved)) {
-		return false;
-	}
-	if (is_shunt_direct_target(shuntFallbackNodeId)) {
-		return false;
-	}
-	shuntFallbackNodeId = resolved;
-	return true;
-}
+
 function capture_main_panel_node_snapshot() {
 	var root = E("tablet_0");
 	if (!root) {
@@ -12534,7 +10342,7 @@ function should_run_front_status_live() {
 	return true;
 }
 function should_run_node_latency_live() {
-	return is_page_live_updates_allowed() && (is_node_tab_active() || is_shunt_tab_active());
+	return is_page_live_updates_allowed() && (is_node_tab_active());
 }
 function is_latency_feature_enabled() {
 	var value = db_ss["ss_basic_latency_val"];
@@ -12543,9 +10351,7 @@ function is_latency_feature_enabled() {
 	}
 	return String(value) != "0";
 }
-function should_run_shunt_stats_live() {
-	return is_page_live_updates_allowed() && is_shunt_tab_active();
-}
+
 function close_optional_socket(refName) {
 	var socket = window[refName];
 	if (!socket) {
@@ -12612,7 +10418,7 @@ function close_proc_status_socket() {
 }
 function stop_page_live_runtime() {
 	stop_front_status_runtime();
-	stop_shunt_stats_runtime();
+
 	stop_node_latency_live_runtime();
 	close_status_history_ws();
 	close_optional_socket("wsl");
@@ -12620,7 +10426,7 @@ function stop_page_live_runtime() {
 	close_proc_status_socket();
 }
 function stop_page_background_runtime() {
-	stop_shunt_stats_runtime();
+
 	stop_node_latency_live_runtime();
 	close_status_history_ws();
 	close_optional_socket("wsl");
@@ -12682,9 +10488,7 @@ function resume_page_live_runtime(options) {
 	if (!is_page_live_updates_allowed()) {
 		return false;
 	}
-	if (should_run_shunt_stats_live()) {
-		schedule_shunt_stats_refresh(true);
-	}
+
 	if (should_run_node_latency_live()) {
 		resume_node_latency_live_runtime({
 			noAutoStart: !!options.noAutoStartLatency
@@ -12961,7 +10765,7 @@ function get_dbus_data(cb) {
 					generate_node_info();
 					// generate options for node select
 					refresh_options();
-					sync_shunt_state_from_dbus();
+
 					// generate node table
 					refresh_html();
 						if(is_latency_feature_enabled() && db_ss["ss_basic_lt_cru_opts"] != "1" && db_ss["ss_basic_lt_web_time"] != "0"){
@@ -12970,7 +10774,7 @@ function get_dbus_data(cb) {
 					init_subscription_manager_entry();
 					// fill node value
 					ss_node_sel();
-					refresh_shunt_ui();
+
 					check_reference_notice();
 					// define click action
 					toggle_func();
@@ -13127,18 +10931,14 @@ function ss_node_sel() {
 	mainPanelNodeSnapshot = capture_main_panel_node_snapshot();
 	refresh_basic_method_width();
 	refresh_basic_input_width();
-	refresh_shunt_ui();
+
 	if (current_mode_is_shunt() && !is_shunt_supported_node(node_sel)) {
 		show_shunt_node_block_layer(node_sel);
 		rollback_shunt_node_selection(prevNodeId);
 	}
 	if (E("ss_basic_mode")) {
 		$("#ss_basic_mode").data("prev-mode", String(E("ss_basic_mode").value || ""));
-		if (E("ACL_table")) {
-			sync_acl_default_mode_follow_option();
-			sync_acl_port_state("ss_acl_default_ports", E("ss_acl_default_mode") ? $('#ss_acl_default_mode').val() : "follow");
-			update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
-		}
+
 	}
 }
 function refresh_options() {
@@ -13219,33 +11019,7 @@ function collect_direct_socks5_usage_for_save(nodeSel, saveMainPanelNode) {
 		var name = (confs && confs[nid] && confs[nid]["name"]) ? String(confs[nid]["name"]) : ("节点 " + nid);
 		items.push({ id: nid, name: name, role: role });
 	}
-	var mode = E("ss_basic_mode") ? String(E("ss_basic_mode").value || "") : "";
-	if (mode == "7") {
-		var savedCur = String(get_saved_current_node_id() || "");
-		var effectiveFallback = shuntFallbackNodeId || "";
-		if (String(nodeSel || "") && String(nodeSel) != savedCur && !is_shunt_direct_target(effectiveFallback)) {
-			effectiveFallback = String(nodeSel);
-		}
-		if (!effectiveFallback) {
-			effectiveFallback = String(nodeSel || get_shunt_default_node_id() || "");
-		}
-		if (effectiveFallback && !is_shunt_direct_target(effectiveFallback) && !is_shunt_reject_target(effectiveFallback)) {
-			addItem(effectiveFallback, "分流兜底出站");
-		} else if (!shuntRulesState.length) {
-			addItem(nodeSel, "分流运行节点");
-		}
-		for (var i = 0; i < shuntRulesState.length; i++) {
-			var rule = normalize_shunt_rule(shuntRulesState[i], i + 1);
-			if (rule.target_node_id && !is_shunt_direct_target(rule.target_node_id) && !is_shunt_reject_target(rule.target_node_id)) {
-				addItem(rule.target_node_id, "分流规则「" + (rule.name || ("规则" + (i + 1))) + "」");
-			}
-		}
-		if (!items.length && is_standalone_socks5_node_id(nodeSel, saveMainPanelNode, nodeSel) && !is_shunt_direct_target(effectiveFallback)) {
-			addItem(nodeSel, "当前主节点");
-		}
-	} else {
-		addItem(nodeSel, "当前主节点");
-	}
+	addItem(nodeSel, "当前主节点");
 	return items;
 }
 function show_socks5_direct_confirm_layer(items, onContinue) {
@@ -13312,8 +11086,8 @@ function save(_chainValidated, _socksConfirmed) {
 	var dbus = {};
 	var node_sel = resolve_node_id(E("ssconf_basic_node").value);
 	var saveMainPanelNode = false;
-	var shuntDefaultNodeId = "";
-	var shuntRuntimeNodeId = "";
+
+
 	if (node_sel) {
 		E("ssconf_basic_node").value = node_sel;
 	}
@@ -13352,22 +11126,6 @@ function save(_chainValidated, _socksConfirmed) {
 			show_socks5_direct_confirm_layer(directSocksItems, function() {
 				save(_chainValidated, true);
 			});
-			return false;
-		}
-	}
-	if (E("ss_basic_mode") && E("ss_basic_mode").value == "7") {
-		node_sel = sync_shunt_current_node_selection(node_sel) || node_sel;
-		if (String(node_sel) != String(get_saved_current_node_id() || "")) {
-			sync_shunt_fallback_with_current_node(node_sel);
-		}
-		shuntDefaultNodeId = get_shunt_default_node_id();
-		shuntRuntimeNodeId = get_shunt_runtime_node_id(node_sel);
-		if (is_shunt_direct_target(shuntDefaultNodeId) && !shuntRulesState.length) {
-			alert("至少需要一条分流规则后，兜底规则才能选择 DIRECT。");
-			return false;
-		}
-		if (!shuntRuntimeNodeId || !is_shunt_supported_node(shuntRuntimeNodeId)) {
-			alert("xray分流模式当前至少需要一个可用的运行节点。");
 			return false;
 		}
 	}
@@ -13455,8 +11213,8 @@ function save(_chainValidated, _socksConfirmed) {
 	  "ss_basic_node_update_hr",
 	  "ss_basic_exclude",
 	  "ss_basic_include",
-	  "ss_acl_default_ports",
-	  "ss_acl_default_mode",
+
+
 	  "ss_reboot_check",
 	  "ss_basic_week",
 	  "ss_basic_day",
@@ -13474,8 +11232,7 @@ function save(_chainValidated, _socksConfirmed) {
 	  "ss_basic_hy2_up_speed",
 	  "ss_basic_hy2_dl_speed",
 	  "ss_basic_hy2_tfo_switch",
-	  "ss_basic_hy2_cg_opt",
-	  "ss_basic_shunt_ingress_mode"
+	  "ss_basic_hy2_cg_opt"
 	];
 	var params_check = [
 	  "ss_failover_enable",
@@ -13507,15 +11264,14 @@ function save(_chainValidated, _socksConfirmed) {
 	  "ss_basic_udpoff",
 	  "ss_basic_udpall",
 	  "ss_basic_block_quic",
-	  "ss_acl_default_udp",
-	  "ss_acl_default_quic",
+
+
 		  "ss_basic_sub_ai",
 		  "ss_basic_sub_node_log",
 		  "ss_basic_sub_keep_info_node"
 	];
 	var params_base64 = ["ss_dnsmasq", "ss_wan_white_ip", "ss_wan_white_domain", "ss_wan_black_ip", "ss_wan_black_domain", "ss_online_links", "ss_basic_custom"];
 	var params_no_store = ["ss_base64_links"];
-	var aclNodeSupportsUdp = acl_current_node_supports_udp();
 	//---------------------------------------------------------------
 	// collect data from input
 	for (var i = 0; i < params_input.length; i++) {
@@ -13528,26 +11284,9 @@ function save(_chainValidated, _socksConfirmed) {
 	// collect data from checkbox
 		for (var i = 0; i < params_check.length; i++) {
 			if (E(params_check[i])) {
-				if (!aclNodeSupportsUdp && (params_check[i] == "ss_acl_default_udp" || params_check[i] == "ss_acl_default_quic")) {
-					dbus[params_check[i]] = get_acl_checkbox_save_value(params_check[i]);
-				} else {
-					dbus[params_check[i]] = E(params_check[i]).checked ? '1' : '0';
-				}
+				dbus[params_check[i]] = E(params_check[i]).checked ? '1' : '0';
 			}
 		}
-		if (E("ss_acl_default_ports")) {
-			dbus["ss_acl_default_ports"] = get_acl_port_save_value("ss_acl_default_ports");
-		}
-	if (E("ss_acl_default_udp")) {
-		dbus["ss_acl_default_udp"] = get_acl_checkbox_save_value("ss_acl_default_udp");
-	}
-	if (E("ss_acl_default_quic")) {
-		dbus["ss_acl_default_quic"] = get_acl_checkbox_save_value("ss_acl_default_quic");
-	}
-	if (E("ss_acl_default_mode")) {
-		dbus["ss_acl_default_mode"] = $('#ss_acl_default_mode').val();
-		dbus[ACL_DEFAULT_MODE_FORMAT_KEY] = "2";
-	}
 	if (!collect_smartdns_dns_groups_for_save(dbus)) {
 		return false;
 	}
@@ -13557,61 +11296,6 @@ function save(_chainValidated, _socksConfirmed) {
 	// data need base64 encode, format b with plain text
 	for (var i = 0; i < params_base64.length; i++) {
 		dbus[params_base64[i]] = Base64.encode(E(params_base64[i]).value);
-	}
-	if (!check_shunt_rule_limits(shuntRulesState)) {
-		return false;
-	}
-	dbus["ss_basic_shunt_default_node"] = "";
-	dbus["ss_basic_shunt_default_node_identity"] = "";
-	if (E("ss_basic_mode") && E("ss_basic_mode").value == "7") {
-		if (is_shunt_direct_target(shuntDefaultNodeId)) {
-			dbus["ss_basic_shunt_default_node"] = SHUNT_DIRECT_TARGET;
-		} else if (shuntDefaultNodeId) {
-			dbus["ss_basic_shunt_default_node"] = shuntDefaultNodeId;
-			dbus["ss_basic_shunt_default_node_identity"] = get_node_identity(shuntDefaultNodeId);
-		}
-	}
-	dbus["ss_basic_shunt_rules"] = encode_shunt_rules_for_save();
-	var shuntCustomPresetsPayload = encode_shunt_custom_presets_payload(shuntCustomPresetsState);
-	if (shuntCustomPresetsPayload.length > SHUNT_CUSTOM_PRESETS_FIELD_MAX) {
-		alert("定制规则编码后总长度为 " + shuntCustomPresetsPayload.length + " bytes，超过软件中心单字段上限 " + SHUNT_CUSTOM_PRESETS_FIELD_MAX + " bytes，请减少定制规则内容。");
-		return false;
-	}
-	dbus["ss_basic_shunt_custom_presets"] = shuntCustomPresetsPayload;
-	if (should_touch_shunt_rule_ts(dbus)) {
-		dbus["ss_basic_shunt_rule_ts"] = String(new Date().getTime());
-	}
-	// collect values in acl table
-	if(E("ACL_table")){
-		var tr = E("ACL_table").getElementsByTagName("tr");
-		for (var i = 0; i < tr.length; i++) {
-			var trId = tr[i].getAttribute("id") || "";
-			if (trId.indexOf("acl_tr_") !== 0) {
-				continue;
-			}
-			var rowid = trId.split("_")[2];
-			if (!rowid || !E("ss_acl_mode_" + rowid)) {
-				continue;
-			}
-			var aclMode = E("ss_acl_mode_" + rowid).value;
-			if (String(aclMode) == "7" && String(E("ss_basic_mode").value || "") != "7") {
-				fss_open_notice_layer({
-					tone: "warn",
-					title: "访问控制模式冲突",
-					lead: "xray分流模式需要主模式同步启用",
-					message: "访问控制中的 xray分流模式 仅在主模式切换为 xray分流模式后才能生效。"
-				});
-				return false;
-			}
-			dbus["ss_acl_ip_" + rowid] = E("ss_acl_ip_" + rowid) ? E("ss_acl_ip_" + rowid).value : "";
-			dbus["ss_acl_mac_" + rowid] = E("ss_acl_mac_" + rowid) ? E("ss_acl_mac_" + rowid).value : "";
-			dbus["ss_acl_match_" + rowid] = E("ss_acl_match_" + rowid) ? E("ss_acl_match_" + rowid).value : "";
-			dbus["ss_acl_name_" + rowid] = E("ss_acl_name_" + rowid) ? E("ss_acl_name_" + rowid).value : "";
-			dbus["ss_acl_mode_" + rowid] = aclMode;
-			dbus["ss_acl_port_" + rowid] = get_acl_port_save_value("ss_acl_port_" + rowid);
-			dbus["ss_acl_udp_" + rowid] = get_acl_checkbox_save_value("ss_acl_udp_" + rowid);
-			dbus["ss_acl_quic_" + rowid] = get_acl_checkbox_save_value("ss_acl_quic_" + rowid);
-		}
 	}
 	// node data: write node data under using from the main pannel incase of data change
 	if (saveMainPanelNode) {
@@ -13886,42 +11570,9 @@ function save(_chainValidated, _socksConfirmed) {
 		strip_legacy_node_fields(dbus, node_sel);
 	}
 	var post_dbus = compfilter(get_compare_store(), dbus);
-	var submit_arg = "start";
-	if (dbus["ss_basic_enable"] == "1" && should_use_shunt_hot_reload(post_dbus)) {
-		submit_arg = "start_shunt_hot";
-	}
-	//console.log("post_dbus", post_dbus);
-
 	attach_schema2_postsave_marker(post_dbus);
-	var targetLabel = "";
-	if (submit_arg == "start_shunt_hot") {
-		if (String(dbus["ss_basic_mode"] || "") == "7" && Object.prototype.hasOwnProperty.call(post_dbus, "ss_basic_shunt_default_node")) {
-			targetLabel = is_shunt_direct_target(shuntDefaultNodeId) ? "DIRECT（直连）" : String((confs[shuntDefaultNodeId] || {}).name || ("节点 " + shuntDefaultNodeId));
-		} else if (String(dbus["ss_basic_mode"] || "") != "7" && (Object.prototype.hasOwnProperty.call(post_dbus, "fss_node_current") || Object.prototype.hasOwnProperty.call(post_dbus, "ssconf_basic_node"))) {
-			targetLabel = String((confs[node_sel] || {}).name || ("节点 " + node_sel));
-		}
-	}
-	fssApplySettings(dbus["ss_basic_enable"] == "1" ? submit_arg : "stop", post_dbus, targetLabel);
+	fssApplySettings(dbus["ss_basic_enable"] == "1" ? "start" : "stop", post_dbus, "");
 }
-function should_touch_shunt_rule_ts(nextFields){
-	if (!nextFields) return false;
-	if (!db_ss["ss_basic_shunt_rule_ts"] && nextFields.ss_basic_mode == "7") return true;
-	var watched = [
-		"ss_basic_shunt_rules",
-		"ss_basic_shunt_custom_presets",
-		"ss_basic_shunt_default_node",
-		"ss_basic_shunt_default_node_identity",
-		"ss_basic_shunt_ingress_mode"
-	];
-	for (var i = 0; i < watched.length; i++) {
-		var key = watched[i];
-		if (Object.prototype.hasOwnProperty.call(nextFields, key) && String(nextFields[key] || "") != String(db_ss[key] || "")) {
-			return true;
-		}
-	}
-	return false;
-}
-
 function is_xray_client_node(nodeId){
 	var sid = String(nodeId || "");
 	var c = (typeof confs != "undefined" && confs) ? confs[sid] : null;
@@ -13941,56 +11592,7 @@ function is_xray_client_node(nodeId){
 	}
 }
 
-function should_use_shunt_hot_reload(post_dbus){
-	if (typeof window !== "undefined" && window.fssShuntPage && !window.fssShuntPage.legacy()) return false;
-	if (!post_dbus) return false;
-	if (!E("ss_basic_enable") || !E("ss_basic_enable").checked) return false;
-	if (!E("ss_basic_mode")) return false;
-	if (String(db_ss["ss_basic_status"] || "0") != "1") return false;
-	var nextMode = String(E("ss_basic_mode").value || "");
-	var prevMode = String(db_ss["ss_basic_mode"] || nextMode);
-	if (nextMode != prevMode) return false;
-	if (nextMode == "7") {
-		var allowed = {
-			"ss_basic_shunt_rules": 1,
-			"ss_basic_shunt_default_node": 1,
-			"ss_basic_shunt_default_node_identity": 1,
-			"ss_basic_shunt_custom_presets": 1,
-			"ss_basic_shunt_rule_ts": 1
-		};
-		var nextCurrentId = resolve_node_id(post_dbus.fss_node_current || post_dbus.ssconf_basic_node || (E("ssconf_basic_node") ? E("ssconf_basic_node").value : "") || get_current_node_id(), true);
-		if (nextCurrentId && (typeof is_shunt_supported_node !== "function" || is_shunt_supported_node(nextCurrentId))) {
-			allowed.fss_node_current = allowed.fss_node_current_identity = allowed.ssconf_basic_node = 1;
-		}
-		var has_real_change = false;
-		for (var key in post_dbus) {
-			if (!post_dbus.hasOwnProperty(key)) continue;
-			if (!allowed[key]) return false;
-			if (key != "ss_basic_shunt_rule_ts") {
-				has_real_change = true;
-			}
-		}
-		return has_real_change;
-	}
-	// Non-shunt modes (1/2/3/5/6): hot-reload node switch when both old and new nodes use Xray client
-	// (SS incl. TLS obfs, VMess, VLESS, Trojan, Hysteria2, and Chain incl. AnyTLS/TUIC/SSR/SS-TLS relay).
-	var prevNodeId = resolve_node_id(get_current_node_id(), true);
-	var targetNodeId = resolve_node_id(post_dbus.fss_node_current || post_dbus.ssconf_basic_node || "", true);
-	if (!prevNodeId || !targetNodeId || prevNodeId == targetNodeId) return false;
-	if (!is_xray_client_node(prevNodeId) || !is_xray_client_node(targetNodeId)) return false;
-	var singleAllowed = {
-		"fss_node_current": 1,
-		"fss_node_current_identity": 1,
-		"ssconf_basic_node": 1
-	};
-	var hasNodeChange = false;
-	for (var k in post_dbus) {
-		if (!post_dbus.hasOwnProperty(k)) continue;
-		if (!singleAllowed[k]) return false;
-		hasNodeChange = true;
-	}
-	return hasNodeChange;
-}
+
 var realtimeLogStartTimer = null;
 var textFilePollStates = {};
 function get_backend_action_profile(script, flag){
@@ -14384,55 +11986,8 @@ function push_subscription_data(action, obj, title, profileId, affectsNodeList) 
 		start_subscription_log_http();
 	}, failed);
 }
-function persist_shunt_local_fields(fields, successText) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var id = parseInt(Math.random() * 100000000);
-	var ok = false;
-	var errMsg = "";
-	$.ajax({
-		type: "POST",
-		cache: false,
-		async: false,
-		url: "/_api/",
-		data: JSON.stringify({"id": id, "method": "dummy_script.sh", "params": [], "fields": fields || {}}),
-		dataType: "json",
-		success: function(response) {
-			if (response && String(response.result) == String(id)) {
-				ok = true;
-				for (var key in fields) {
-					if (fields.hasOwnProperty(key)) {
-						db_ss[key] = fields[key];
-					}
-				}
-			} else {
-				errMsg = "软件中心返回结果异常";
-			}
-		},
-		error: function(xhr, status, error) {
-			errMsg = error || status || "unknown";
-		}
-	});
-	if (!ok) {
-		alert("保存失败：" + (errMsg || "软件中心接口调用失败"));
-		return false;
-	}
-	if (successText) {
-		if (typeof layer != "undefined" && layer.msg) {
-			layer.msg(successText);
-		}
-	}
-	return true;
-}
-function persist_shunt_custom_presets_state(extraFields, successText) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var fields = $.extend({}, extraFields || {});
-	fields["ss_basic_shunt_custom_presets"] = encode_shunt_custom_presets_payload(shuntCustomPresetsState);
-	if (fields["ss_basic_shunt_custom_presets"].length > SHUNT_CUSTOM_PRESETS_FIELD_MAX) {
-		alert("定制规则编码后总长度为 " + fields["ss_basic_shunt_custom_presets"].length + " bytes，超过软件中心单字段上限 " + SHUNT_CUSTOM_PRESETS_FIELD_MAX + " bytes，请减少定制规则内容。");
-		return false;
-	}
-	return persist_shunt_local_fields(fields, successText);
-}
+
+
 function applyVisibility(container, ctx) {
 	if (!ctx) return;
 	var root = (typeof container == "string") ? document.querySelector(container) : container;
@@ -14931,10 +12486,8 @@ function verifyFields(r) {
 		push_data("dummy_script.sh", "", dbus_post, "2");
 	}
 	sync_chinadns_ipv6_drop_proxy_ui();
-	if (E("ACL_table")) {
-		sync_acl_udp_quic_labels();
-	}
-	refresh_shunt_ui();
+
+
 }
 function sync_chinadns_ipv6_drop_proxy_ui() {
 	var dropProxy = E("ss_basic_chng_ipv6_drop_proxy");
@@ -16483,9 +14036,9 @@ function refresh_node_panel(cb) {
 			refresh_fss_bundle(function() {
 				generate_node_info();
 				refresh_options();
-				sync_shunt_state_from_dbus();
+
 				ss_node_sel();
-				refresh_shunt_ui();
+
 				if (typeof cb === "function") {
 					cb();
 				}
@@ -17250,9 +14803,7 @@ function save_node_card_order_from_dom() {
 	refresh_options();
 	if (prevBasicSel && E("ssconf_basic_node")) E("ssconf_basic_node").value = prevBasicSel;
 	if (prevFailoverSel && E("ss_failover_s4_3")) E("ss_failover_s4_3").value = prevFailoverSel;
-	if (typeof refresh_shunt_ui == "function") {
-		refresh_shunt_ui();
-	}
+
 	if (!Object.keys(fields).length) {
 		return;
 	}
@@ -17665,7 +15216,7 @@ function get_node_card_protocol_class(c) {
 	return "";
 }
 function select_node_card(nodeId) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
+	if (!window.fssShuntPage || !fssShuntPage.ready()) return false;
 	if (new Date().getTime() < nodeCardSuppressSelectUntil) {
 		return false;
 	}
@@ -19765,9 +17316,7 @@ function show_cfg_err_block_layer(nodeId, info) {
 		code: (info && info.rawErr) ? ("Xray 原始报错：" + info.rawErr) : "",
 		btn: ["去编辑节点", "取消"],
 		onConfirm: function() {
-			if (typeof close_shunt_rule_editor === "function") {
-				close_shunt_rule_editor();
-			}
+
 			open_node_card_editor(nodeId);
 		}
 	});
@@ -20959,7 +18508,7 @@ function write_webtest(ps, opts){
 			}
 		}
 	}
-	update_shunt_latency_chips();
+
 	sync_all_node_select_latencies(changedLatencyIds);
 }
 function save_row(action) {
@@ -21641,7 +19190,7 @@ function message_show() {
 			}else{
 				if (node_nu == 0 && poped == 0) pop_node_add();
 			}
-			
+
 			var rand_1 = parseInt(Math.random() * 100)
 			// 通知1，一般通知下更新日志，如果已经升级到最新版本，则不再显示更新日志
 			if (res["msg_1"] && res["switch_1"]){
@@ -21722,7 +19271,7 @@ function tabSelect(w) {
 	}
 	hide_log_switch_panel();
 	$('.show-btn' + w).addClass('active');
-	$('#tablet_' + w).show();	
+	$('#tablet_' + w).show();
 }
 
 var tab_actions = {
@@ -21795,14 +19344,6 @@ var tab_actions = {
 			autoTextarea(E(fields[i]), 0, 400);
 		}
 	},
-	5: function() {
-		$('#apply_button').show();
-		$('#ss_failover_save').hide();
-		refresh_shunt_ui();
-		resume_node_latency_live_runtime({
-			noAutoStart: true
-		});
-	},
 	6: function() {
 		$('#apply_button,#ss_failover_save').hide();
 	},
@@ -21813,11 +19354,6 @@ var tab_actions = {
 		verifyFields();
 		update_visibility();
 		init_subscription_manager_entry();
-	},
-	8: function() {
-		$('#apply_button').show();
-		$('#ss_failover_save').hide();
-		refresh_acl_table();
 	},
 	9: function() {
 		$('#apply_button').show();
@@ -21838,7 +19374,7 @@ function handle_tab_click() {
 	if (!match) return;
 	var idx = parseInt(match[1], 10);
 	if (idx !== 5) {
-		stop_shunt_stats_runtime();
+
 	}
 	if (idx !== 1 && idx !== 5) {
 		stop_node_latency_live_runtime();
@@ -21891,7 +19427,7 @@ function toggle_func() {
 		$('.sub-btn2').addClass('active2');
 		verifyFields()
 	});
-	var default_tab = (E("ss_basic_tablet") && E("ss_basic_tablet").checked) ? 1 : (current_mode_is_shunt() ? 5 : 0);
+	var default_tab = (E("ss_basic_tablet") && E("ss_basic_tablet").checked) ? 1 : (current_mode_is_shunt() ? 6 : 0);
 	if (node_nu == 0 && poped == 0) {
 		$(".show-btn1").trigger("click");
 	}else{
@@ -22422,7 +19958,7 @@ function get_ss_status_back() {
 		var time_wait = 63000;
 	}
 	//console.log("time_wait: ", time_wait);
-	
+
 	setup_status_ws(get_ss_status_back_httpd, true, get_ss_status_back_websocket);
 }
 function get_ss_status_back_websocket() {
@@ -22757,7 +20293,7 @@ function get_status_log(s) {
 }
 function get_status_log_httpd(s) {
 	if(STATUS_FLAG == 0) return;
-	
+
 	if(s == 1){
 		var file = '/_temp/ssf_status.txt';
 		var retArea = E("log_content_f");
@@ -22856,7 +20392,7 @@ function get_log_httpd() {
 			var retArea = E("log_content1");
 			if (response.search("XU6J03M6") != -1) {
 				retArea.value = response.myReplace("XU6J03M6", " ");
-				var pageH = parseInt(E("FormTitle").style.height.split("px")[0]); 
+				var pageH = parseInt(E("FormTitle").style.height.split("px")[0]);
 				if(pageH){
 					autoTextarea(E("log_content1"), 0, (pageH - 308));
 				}else{
@@ -22925,156 +20461,6 @@ function count_down_close() {
 function reload_Soft_Center() {
 	location.href = "/Module_Softcenter.asp";
 }
-function normalize_acl_match_mode_js(raw, ip, mac) {
-	var m = String(raw || "").trim().toLowerCase();
-	if (m === "ip" || m === "mac" || m === "ip_mac") {
-		return m;
-	}
-	if (is_acl_cidr_ip(ip)) {
-		return "ip";
-	}
-	if (normalize_acl_mac_js(mac)) {
-		return "mac";
-	}
-	return "ip";
-}
-function normalize_acl_mac_js(mac) {
-	var s = String(mac || "").trim().toLowerCase().replace(/-/g, ":");
-	if (!s || s === "00:00:00:00:00:00") {
-		return "";
-	}
-	if (/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(s)) {
-		return s;
-	}
-	return "";
-}
-function is_valid_acl_ipv4_js(ip) {
-	var s = String(ip || "").trim();
-	if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(s)) {
-		return false;
-	}
-	var parts = s.split(".");
-	for (var i = 0; i < 4; i++) {
-		var n = parseInt(parts[i], 10);
-		if (isNaN(n) || n < 0 || n > 255 || String(n) !== parts[i]) {
-			return false;
-		}
-	}
-	return true;
-}
-function is_valid_acl_ipv4_or_cidr_js(val) {
-	var s = String(val || "").trim();
-	if (!s) {
-		return false;
-	}
-	if (s.indexOf("/") !== -1) {
-		var parts = s.split("/");
-		if (parts.length !== 2) {
-			return false;
-		}
-		if (!is_valid_acl_ipv4_js(parts[0])) {
-			return false;
-		}
-		if (!/^\d{1,2}$/.test(parts[1])) {
-			return false;
-		}
-		var prefix = parseInt(parts[1], 10);
-		return prefix >= 0 && prefix <= 32;
-	}
-	return is_valid_acl_ipv4_js(s);
-}
-function get_acl_match_badge_meta(matchMode) {
-	if (matchMode === "mac") {
-		return { cls: "is-mac", text: "MAC", label: "仅 MAC" };
-	}
-	if (matchMode === "ip_mac") {
-		return { cls: "is-ip_mac", text: "IP+MAC", label: "IP + MAC" };
-	}
-	return { cls: "is-ip", text: "IP", label: "仅 IP / CIDR" };
-}
-function getACLConfigs() {
-	var dict = {};
-	acl_node_max = 0;
-	for (var field in db_acl) {
-		var m = /^ss_acl_(?:ip|mac|match|name|port|mode|udp|quic)_(\d+)$/.exec(field);
-		if (m) {
-			dict[m[1]] = 'ok';
-		}
-	}
-	acl_confs = {};
-	var p = "ss_acl";
-	var params = ["port", "mode"];
-	var keys = Object.keys(dict).sort(function(a, b) {
-		return parseInt(a, 10) - parseInt(b, 10);
-	});
-	for (var k = 0; k < keys.length; k++) {
-		var field = keys[k];
-		var obj = {};
-		for (var i = 0; i < params.length; i++) {
-			var ofield = p + "_" + params[i] + "_" + field;
-			if (typeof db_acl[ofield] == "undefined" || db_acl[ofield] === "") {
-				obj = null;
-				break;
-			}
-			obj[params[i]] = db_acl[ofield];
-		}
-		if (obj != null) {
-			var ip = String(db_acl[p + "_ip_" + field] || "").trim();
-			var mac = normalize_acl_mac_js(db_acl[p + "_mac_" + field] || "");
-			if (!ip && !mac) {
-				continue;
-			}
-			var rawMatch = String(db_acl[p + "_match_" + field] || "").trim().toLowerCase();
-			obj["ip"] = ip;
-			obj["mac"] = mac;
-			obj["match_explicit"] = (rawMatch === "ip" || rawMatch === "mac" || rawMatch === "ip_mac") ? rawMatch : "";
-			obj["match"] = normalize_acl_match_mode_js(rawMatch, ip, mac);
-			if (typeof db_acl[p + "_name_" + field] == "undefined" || db_acl[p + "_name_" + field] === "") {
-				obj["name"] = ip || mac;
-			} else {
-				obj["name"] = db_acl[p + "_name_" + field];
-			}
-			obj["udp"] = get_acl_udp_value(obj["mode"], db_acl[p + "_udp_" + field]);
-			obj["quic"] = get_acl_quic_value(db_acl[p + "_quic_" + field]);
-			var node_a = parseInt(field, 10);
-			if (node_a > acl_node_max) {
-				acl_node_max = node_a;
-			}
-			obj["acl_node"] = field;
-			acl_confs[field] = obj;
-		}
-	}
-	return acl_confs;
-}
-function delTr(o) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var id = $(o).attr("id");
-	var ids = id.split("_");
-	var p = "ss_acl";
-	id = ids[ids.length - 1];
-	var acls = {};
-	var params = ["ip", "mac", "match", "name", "port", "mode", "udp", "quic"];
-	for (var i = 0; i < params.length; i++) {
-		acls[p + "_" + params[i] + "_" + id] = "";
-	}
-	var rpcId = parseInt(Math.random() * 100000000);
-	var postData = {"id": rpcId, "method": "dummy_script.sh", "params":[], "fields": acls};
-	$.ajax({
-		type: "POST",
-		cache:false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		success: function(response) {
-			refresh_acl_table();
-		}
-	});
-}
-
-function is_acl_cidr_ip(ip) {
-	return String(ip).indexOf("/") !== -1;
-}
-
 function escape_acl_html(str) {
 	return String(str || "")
 		.replace(/&/g, "&amp;")
@@ -23086,189 +20472,6 @@ function escape_acl_attr(str) {
 	return escape_acl_html(str).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
-function acl_ipv6_proxy_enabled() {
-	if (E("ss_basic_proxy_ipv6")) {
-		return !!E("ss_basic_proxy_ipv6").checked;
-	}
-	if (typeof db_ss["ss_basic_proxy_ipv6"] != "undefined") {
-		return db_ss["ss_basic_proxy_ipv6"] == "1";
-	}
-	return false;
-}
-
-function get_acl_current_node_id() {
-	return get_current_node_id();
-}
-
-function get_acl_current_node_type() {
-	return get_node_type(get_acl_current_node_id());
-}
-
-function acl_current_node_supports_udp() {
-	var nodeType = get_acl_current_node_type();
-	var node = confs[get_acl_current_node_id()] || {};
-	if (nodeType == "0" && node["ss_obfs"] == "tls") {
-		return false;
-	}
-	return nodeType != "6";
-}
-
-function get_acl_udp_unsupported_node_label() {
-	var nodeType = get_acl_current_node_type();
-	if (nodeType == "0") {
-		return "Shadowsocks TLS obfs节点";
-	}
-	return "Naïve节点";
-}
-
-function get_acl_main_mode() {
-	if (E("ss_basic_mode")) {
-		return String(E("ss_basic_mode").value || "2");
-	}
-	if (typeof db_ss["ss_basic_mode"] != "undefined") {
-		return String(db_ss["ss_basic_mode"]);
-	}
-	return "2";
-}
-
-function get_acl_mode_name(mode) {
-	switch (String(mode)) {
-	case "0":
-		return "不通过代理";
-	case "1":
-		return "gfw黑名单模式";
-	case "2":
-		return "大陆白名单模式";
-	case "3":
-		return "游戏模式";
-	case "5":
-		return "全局代理模式";
-	case "6":
-		return "回国模式";
-	case "7":
-		return "xray分流模式";
-	default:
-		return String(mode || "");
-	}
-}
-
-function is_acl_follow_mode(mode) {
-	return String(mode) == "follow";
-}
-
-function normalize_acl_default_raw_mode(mode) {
-	var raw = String(mode || "");
-	if (raw == "0" || raw == "follow") {
-		return raw;
-	}
-	if (raw == "1" || raw == "2" || raw == "3" || raw == "5" || raw == "6" || raw === "") {
-		return "follow";
-	}
-	return "follow";
-}
-
-function get_acl_effective_mode(rawMode, isDefaultRule, forceFollow) {
-	var mode = String(rawMode || "");
-	if (forceFollow || (isDefaultRule && is_acl_follow_mode(mode))) {
-		return get_acl_main_mode();
-	}
-	return mode;
-}
-
-function get_acl_follow_mode_option_text() {
-	return get_acl_mode_name(get_acl_main_mode());
-}
-
-function set_acl_raw_bool_state(id, value) {
-	var box = E(id);
-	if (!box) {
-		return;
-	}
-	box.setAttribute("data-raw-checked", String(value) == "1" ? "1" : "0");
-}
-
-function get_acl_raw_bool_state(id, fallbackValue) {
-	var box = E(id);
-	if (!box) {
-		return String(fallbackValue) == "1" ? "1" : "0";
-	}
-	var raw = box.getAttribute("data-raw-checked");
-	if (raw === "1" || raw === "0") {
-		return raw;
-	}
-	return String(fallbackValue) == "1" ? "1" : "0";
-}
-
-function set_acl_raw_port_state(id, value) {
-	var select = E(id);
-	if (!select) {
-		return;
-	}
-	select.setAttribute("data-raw-port", value || "");
-}
-
-function get_acl_raw_port_state(id, fallbackValue) {
-	var select = E(id);
-	if (!select) {
-		return fallbackValue || "";
-	}
-	var raw = select.getAttribute("data-raw-port");
-	if (raw !== null && typeof raw != "undefined" && raw !== "") {
-		return raw;
-	}
-	return fallbackValue || "";
-}
-
-function get_acl_default_raw_mode_from_dbus() {
-	return normalize_acl_default_raw_mode(db_acl["ss_acl_default_mode"]);
-}
-
-function is_legacy_acl_default_follow_profile() {
-	var rawMode = String(db_acl["ss_acl_default_mode"] || "");
-	return rawMode != "0" && String(db_acl[ACL_DEFAULT_MODE_FORMAT_KEY] || "") != "2" && get_acl_default_raw_mode_from_dbus() == "follow";
-}
-
-function get_acl_default_raw_udp_from_dbus() {
-	if (is_legacy_acl_default_follow_profile()) {
-		return "0";
-	}
-	return typeof db_acl["ss_acl_default_udp"] != "undefined" ? db_acl["ss_acl_default_udp"] : "0";
-}
-
-function get_acl_default_raw_port_from_dbus() {
-	if (is_legacy_acl_default_follow_profile()) {
-		return "22,80,443,8080,8443";
-	}
-	return typeof db_acl["ss_acl_default_ports"] != "undefined" ? db_acl["ss_acl_default_ports"] : "22,80,443,8080,8443";
-}
-
-function get_acl_source_meta(ip, mac, matchMode) {
-	var ipv6Enabled = acl_ipv6_proxy_enabled();
-	var mode = normalize_acl_match_mode_js(matchMode, ip, mac);
-	var normMac = normalize_acl_mac_js(mac);
-	if (mode === "ip_mac") {
-		return {
-			title: "匹配方式：IP + MAC（" + (ip || "-") + " + " + (normMac || "待补全MAC") + "），仅对 IPv4 生效" + (ipv6Enabled ? "；开启 IPv6 代理时该主机 IPv6 流量走底部默认规则" : "")
-		};
-	}
-	if (mode === "ip") {
-		if (is_acl_cidr_ip(ip)) {
-			return {
-				title: "匹配方式：仅 IP / CIDR（" + ip + "），仅对 IPv4 生效" + (ipv6Enabled ? "；IPv6 流量走底部默认规则" : "")
-			};
-		}
-		return {
-			title: "匹配方式：仅 IP（" + (ip || "-") + "），不校验 MAC，仅对 IPv4 生效" + (ipv6Enabled ? "；IPv6 流量走底部默认规则" : "")
-		};
-	}
-	return {
-		title: "匹配方式：仅 MAC（" + (normMac || "将尝试从 ARP 获取") + (ip ? "，备注 IP: " + ip : "") + "），" + (ipv6Enabled ? "IPv4 / IPv6 ACL 同时按 MAC 生效" : "按 MAC 地址匹配（IPv4 生效；开启 IPv6 代理时也会同步生效）")
-	};
-}
-
-function get_acl_source_title(ip, mac, matchMode) {
-	return get_acl_source_meta(ip, mac, matchMode).title;
-}
 
 function ensure_acl_source_tip() {
 	var tip = E("acl_source_tip");
@@ -23319,70 +20522,12 @@ function move_acl_source_tip(event) {
 	tip.style.top = top + "px";
 }
 
-function show_acl_source_tip(event, obj) {
-	if (!obj) {
-		return;
-	}
-	var ip = obj.getAttribute("data-acl-ip") || "";
-	var mac = obj.getAttribute("data-acl-mac") || "";
-	var matchMode = obj.getAttribute("data-acl-match") || "";
-	var text = get_acl_source_title(ip, mac, matchMode);
-	if (!text) {
-		return;
-	}
-	obj.setAttribute("data-acl-tip", text);
-	var tip = ensure_acl_source_tip();
-	tip.textContent = text;
-	tip.style.display = "block";
-	move_acl_source_tip(event);
-}
 
 function hide_acl_source_tip() {
 	var tip = E("acl_source_tip");
 	if (tip) {
 		tip.style.display = "none";
 	}
-}
-
-function format_acl_client_target_line(ac) {
-	var mode = normalize_acl_match_mode_js(ac.match_explicit || ac.match, ac.ip, ac.mac);
-	if (mode === "mac") {
-		return ac.mac || ac.ip || "-";
-	}
-	if (mode === "ip_mac") {
-		return (ac.ip || "-") + " · " + (ac.mac || "未填MAC");
-	}
-	return ac.ip || "-";
-}
-
-function render_acl_client_cell(ac) {
-	var id = ac["acl_node"];
-	var ip = ac["ip"] || "";
-	var mac = ac["mac"] || "";
-	var matchMode = normalize_acl_match_mode_js(ac["match_explicit"] || ac["match"], ip, mac);
-	var matchSaveVal = ac["match_explicit"] || "";
-	var alias = ac["name"] || (id + "号机");
-	var badge = get_acl_match_badge_meta(matchMode);
-	var targetLine = format_acl_client_target_line(ac);
-	var title = get_acl_source_title(ip, mac, matchMode);
-	var code = '';
-	code += '<td width="38%" style="padding:4px 6px;">';
-	code += '<input type="hidden" id="ss_acl_ip_' + id + '" value="' + escape_acl_attr(ip) + '" />';
-	code += '<input type="hidden" id="ss_acl_mac_' + id + '" value="' + escape_acl_attr(mac) + '" />';
-	code += '<input type="hidden" id="ss_acl_match_' + id + '" value="' + escape_acl_attr(matchSaveVal) + '" />';
-	code += '<input type="hidden" id="ss_acl_name_' + id + '" value="' + escape_acl_attr(ac["name"] || "") + '" />';
-	code += '<button type="button" class="acl-client-trigger" data-acl-ip="' + escape_acl_attr(ip) + '" data-acl-mac="' + escape_acl_attr(mac) + '" data-acl-match="' + escape_acl_attr(matchMode) + '" data-acl-tip="' + escape_acl_attr(title) + '" onmouseenter="show_acl_source_tip(event, this)" onmousemove="move_acl_source_tip(event)" onmouseleave="hide_acl_source_tip()" onclick="open_acl_rule_editor(\'' + id + '\')">';
-	code += '<span class="acl-client-line1">';
-	code += '<span class="acl-match-badge ' + badge.cls + '">' + badge.text + '</span>';
-	code += '<span class="acl-client-alias">' + escape_acl_html(alias) + '</span>';
-	code += '</span>';
-	code += '<span class="acl-client-line2">';
-	code += '<span class="acl-client-target">' + escape_acl_html(targetLine) + '</span>';
-	code += '<span class="acl-client-edit-ico" title="点击编辑主机规则">✎</span>';
-	code += '</span>';
-	code += '</button>';
-	code += '</td>';
-	return code;
 }
 
 function capture_node_form_defaults() {
@@ -23456,354 +20601,6 @@ function reset_node_form() {
 	$('#add_fancyss_node_title').html("添加节点");
 	edit_id = null;
 }
-function refresh_acl_table(q, cb) {
-	return $.ajax({
-		type: "GET",
-		url: "/_api/ss_acl",
-		dataType: "json",
-		success: function(data) {
-			db_acl = data.result[0];
-			refresh_acl_html();
-			apply_acl_form_states();
-			bind_acl_mode_sync();
-			if (typeof cb === "function") {
-				cb();
-			}
-		},
-		error: function() {
-			if (typeof cb === "function") {
-				cb();
-			}
-		}
-	});
-}
-function get_acl_port_by_mode(mode) {
-	if (is_acl_follow_mode(mode)) {
-		mode = get_acl_main_mode();
-	}
-	if (String(mode) == "0" || String(mode) == "3") {
-		return "all";
-	}
-	if (String(mode) == "1") {
-		return "80,443";
-	}
-	return "22,80,443,8080,8443";
-}
-function set_mode_2(o) {
-	var id2 = $(o).attr("id");
-	var ids2 = id2.split("_");
-	id2 = ids2[ids2.length - 1];
-	sync_acl_port_state("ss_acl_port_" + id2, $(o).val());
-	update_acl_udp_quic_label_pair("ss_acl_udp_" + id2, "ss_acl_quic_" + id2);
-}
-function set_default_port() {
-	sync_acl_default_mode_follow_option();
-	sync_acl_port_state("ss_acl_default_ports", $('#ss_acl_default_mode').val());
-	update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
-}
-function is_acl_game_mode(mode) {
-	return String(mode) == "3";
-}
-function is_acl_no_proxy_mode(mode) {
-	return String(mode) == "0";
-}
-function is_acl_force_port_mode(mode) {
-	return is_acl_no_proxy_mode(mode) || is_acl_game_mode(mode);
-}
-function acl_control_is_default(udpId) {
-	return udpId == "ss_acl_default_udp";
-}
-function get_acl_effective_mode_by_udp_id(udpId) {
-	var rawMode = get_acl_mode_value_by_udp_id(udpId);
-	var isDefault = acl_control_is_default(udpId);
-	var forceFollow = isDefault && !E("ss_acl_default_mode");
-	return get_acl_effective_mode(rawMode, isDefault, forceFollow);
-}
-function get_acl_mode_value_by_udp_id(udpId) {
-	if (udpId == "ss_acl_udp") {
-		return $('#ss_acl_mode').val();
-	}
-	if (udpId == "ss_acl_default_udp") {
-		if (E("ss_acl_default_mode")) {
-			return $('#ss_acl_default_mode').val();
-		}
-		return "follow";
-	}
-	var ids = udpId.split("_");
-	var rowid = ids[ids.length - 1];
-	if (rowid && E("ss_acl_mode_" + rowid)) {
-		return $('#ss_acl_mode_' + rowid).val();
-	}
-	return "";
-}
-function sync_acl_checkbox_ui(boxId, title, disabled) {
-	var box = E(boxId);
-	if (!box) {
-		return;
-	}
-	var labelWrap = box.parentNode;
-	var text = E(boxId + "_label");
-	box.disabled = !!disabled;
-	box.title = title;
-	box.style.cursor = disabled ? "not-allowed" : "pointer";
-	if (labelWrap) {
-		labelWrap.style.cursor = disabled ? "not-allowed" : "pointer";
-		labelWrap.title = title;
-	}
-	if (text) {
-		text.title = title;
-	}
-}
-function sync_acl_port_state(portId, mode) {
-	var portSelect = E(portId);
-	if (!portSelect) {
-		return;
-	}
-	var effectiveMode = get_acl_effective_mode(mode, portId == "ss_acl_default_ports", portId == "ss_acl_default_ports" && !E("ss_acl_default_mode"));
-	var rawPort = get_acl_raw_port_state(portId, get_acl_port_by_mode(mode));
-	if (is_acl_force_port_mode(effectiveMode)) {
-		portSelect.value = "all";
-	} else {
-		portSelect.value = rawPort;
-	}
-	portSelect.disabled = is_acl_force_port_mode(effectiveMode);
-	if (is_acl_no_proxy_mode(effectiveMode)) {
-		portSelect.title = "不通过代理时，目标端口将全部走本地网络直连";
-	} else if (is_acl_game_mode(effectiveMode)) {
-		portSelect.title = "游戏模式下代理端口固定为all，无法修改";
-	} else {
-		portSelect.title = "";
-	}
-	portSelect.style.cursor = portSelect.disabled ? "not-allowed" : "pointer";
-}
-function get_acl_checkbox_save_value(id) {
-	var raw = get_acl_raw_bool_state(id, E(id) && E(id).checked ? "1" : "0");
-	if (raw === "1" || raw === "0") {
-		return raw;
-	}
-	return E(id) && E(id).checked ? "1" : "0";
-}
-function get_acl_port_save_value(id) {
-	return get_acl_raw_port_state(id, E(id) ? E(id).value : "");
-}
-function get_acl_udp_value(mode, value, fallbackValue) {
-	if (is_acl_game_mode(mode)) {
-		return true;
-	}
-	if (typeof value != "undefined") {
-		return value == "1";
-	}
-	if (typeof fallbackValue != "undefined") {
-		return !!fallbackValue;
-	}
-	return db_ss["ss_basic_udpall"] == "1";
-}
-function get_acl_quic_value(value, fallbackValue) {
-	if (typeof value != "undefined") {
-		return value == "1";
-	}
-	if (typeof fallbackValue != "undefined") {
-		return !!fallbackValue;
-	}
-	if (typeof db_ss["ss_basic_block_quic"] != "undefined") {
-		return db_ss["ss_basic_block_quic"] == "1";
-	}
-	return true;
-}
-function sync_acl_checkbox_state_by_mode(udpId, quicId, mode) {
-	var udpBox = E(udpId);
-	var quicBox = E(quicId);
-	if (!udpBox || !quicBox) {
-		return;
-	}
-	var effectiveMode = get_acl_effective_mode_by_udp_id(udpId);
-	var rawUdp = get_acl_raw_bool_state(udpId, "0") == "1";
-	var rawQuic = get_acl_raw_bool_state(quicId, "1") == "1";
-	if (is_acl_no_proxy_mode(effectiveMode)) {
-		udpBox.checked = false;
-		quicBox.checked = false;
-		sync_acl_checkbox_ui(udpId, "不通过代理时，udp将走本地网络直连", true);
-		sync_acl_checkbox_ui(quicId, "不通过代理时，quic流量将走本地网络直连", true);
-		return;
-	}
-	if (!acl_current_node_supports_udp()) {
-		udpBox.checked = false;
-		quicBox.checked = true;
-		sync_acl_checkbox_ui(udpId, "当前" + get_acl_udp_unsupported_node_label() + "不支持UDP代理，已忽略此开关", true);
-		sync_acl_checkbox_ui(quicId, "当前" + get_acl_udp_unsupported_node_label() + "不支持UDP代理，默认屏蔽QUIC流量", true);
-		return;
-	}
-	if (is_acl_game_mode(effectiveMode)) {
-		udpBox.checked = true;
-		quicBox.checked = rawQuic;
-		sync_acl_checkbox_ui(udpId, "游戏模式下UDP默认开启，无法关闭", true);
-		sync_acl_checkbox_ui(quicId, "勾选后屏蔽此设备的海外QUIC流量", false);
-		return;
-	}
-	udpBox.checked = rawUdp;
-	quicBox.checked = rawQuic;
-	sync_acl_checkbox_ui(udpId, "勾选后开启此设备的UDP代理", false);
-	sync_acl_checkbox_ui(quicId, "勾选后屏蔽此设备的海外QUIC流量", false);
-}
-function set_acl_checkbox_state(id, checked) {
-	if (E(id)) {
-		E(id).checked = !!checked;
-	}
-}
-function handle_acl_udp_toggle(udpId, quicId) {
-	var udpBox = E(udpId);
-	var quicBox = E(quicId);
-	if (!udpBox || !quicBox) {
-		return;
-	}
-	var effectiveMode = get_acl_effective_mode_by_udp_id(udpId);
-	if (udpBox.disabled) {
-		update_acl_udp_quic_label_pair(udpId, quicId);
-		return;
-	}
-	set_acl_raw_bool_state(udpId, udpBox.checked ? "1" : "0");
-	if (acl_current_node_supports_udp() && !is_acl_no_proxy_mode(effectiveMode) && !udpBox.checked && !quicBox.checked) {
-		set_acl_raw_bool_state(quicId, "1");
-	}
-	update_acl_udp_quic_label_pair(udpId, quicId);
-}
-function handle_acl_quic_toggle(udpId, quicId) {
-	var udpBox = E(udpId);
-	var quicBox = E(quicId);
-	if (!udpBox || !quicBox) {
-		return;
-	}
-	var effectiveMode = get_acl_effective_mode_by_udp_id(udpId);
-	if (quicBox.disabled || !acl_current_node_supports_udp() || is_acl_no_proxy_mode(effectiveMode)) {
-		update_acl_udp_quic_label_pair(udpId, quicId);
-		return;
-	}
-	if (quicBox.checked) {
-		set_acl_raw_bool_state(quicId, "1");
-		update_acl_udp_quic_label_pair(udpId, quicId);
-		return;
-	}
-	var confirmMsg = udpBox.checked
-		? '代理quic流量可能导致youtube视频速度慢等问题，请确认是否要启用quic代理？'
-		: '不代理udp的情况下，如果不屏蔽quic流量会导致访问http3网站走直连，导致chatgpt,gemini等网站检测到国内ip而不可用，请确认是否要关闭quic屏蔽？';
-	fss_open_notice_layer({
-		tone: "warn",
-		title: "QUIC 流量风险提醒",
-		lead: udpBox.checked ? "确认启用 QUIC 代理？" : "确认关闭 QUIC 屏蔽？",
-		message: confirmMsg,
-		btn: ["确认修改", "取消"],
-		onConfirm: function() {
-			set_acl_raw_bool_state(quicId, "0");
-			update_acl_udp_quic_label_pair(udpId, quicId);
-		},
-		onCancel: function() {
-			set_acl_raw_bool_state(quicId, "1");
-			update_acl_udp_quic_label_pair(udpId, quicId);
-		}
-	});
-}
-function handle_acl_port_change(portId) {
-	var portSelect = E(portId);
-	if (!portSelect || portSelect.disabled) {
-		return;
-	}
-	set_acl_raw_port_state(portId, portSelect.value);
-}
-function update_acl_udp_quic_label_pair(udpId, quicId) {
-	var effectiveMode = get_acl_effective_mode_by_udp_id(udpId);
-	sync_acl_checkbox_state_by_mode(udpId, quicId, get_acl_mode_value_by_udp_id(udpId));
-	var udpLabel = E(udpId + "_label");
-	var quicLabel = E(quicId + "_label");
-	if (is_acl_no_proxy_mode(effectiveMode)) {
-		if (udpLabel) {
-			udpLabel.style.textDecoration = "none";
-			udpLabel.style.color = "#999999";
-			udpLabel.style.opacity = "1";
-		}
-		if (quicLabel) {
-			quicLabel.style.textDecoration = "none";
-			quicLabel.style.color = "#999999";
-			quicLabel.style.opacity = "1";
-		}
-		return;
-	}
-	if (udpLabel && E(udpId)) {
-		var udpEnabled = E(udpId).checked;
-		udpLabel.style.textDecoration = udpEnabled ? "none" : "line-through";
-		udpLabel.style.color = udpEnabled ? "#3cb371" : "#d9534f";
-		udpLabel.style.opacity = "1";
-	}
-	if (quicLabel && E(quicId)) {
-		var quicBlocked = E(quicId).checked;
-		quicLabel.style.textDecoration = quicBlocked ? "line-through" : "none";
-		quicLabel.style.color = quicBlocked ? "#d9534f" : "#3cb371";
-		quicLabel.style.opacity = "1";
-	}
-}
-function sync_acl_udp_quic_labels() {
-	var boxes = document.querySelectorAll('input[type="checkbox"]');
-	for (var i = 0; i < boxes.length; i++) {
-		var udpId = boxes[i].id;
-		if (udpId.indexOf("ss_acl") !== 0 || udpId.indexOf("udp") === -1) {
-			continue;
-		}
-		var quicId = udpId.replace("_udp", "_quic");
-		if (quicId !== udpId) {
-			update_acl_udp_quic_label_pair(udpId, quicId);
-		}
-	}
-}
-function sync_acl_default_mode_follow_option() {
-	var select = E("ss_acl_default_mode");
-	if (!select) {
-		var text = E("ss_acl_default_mode_text");
-		if (text) {
-			text.innerHTML = get_acl_mode_name(get_acl_main_mode());
-		}
-		return;
-	}
-	for (var i = 0; i < select.options.length; i++) {
-		if (String(select.options[i].value) == "follow") {
-			select.options[i].text = get_acl_follow_mode_option_text();
-			break;
-		}
-	}
-}
-function apply_acl_form_states() {
-	var defaultRawMode = get_acl_default_raw_mode_from_dbus();
-	if (E("ss_acl_default_mode")) {
-		$('#ss_acl_default_mode').val(defaultRawMode);
-	}
-	set_acl_raw_port_state("ss_acl_default_ports", get_acl_default_raw_port_from_dbus());
-	set_acl_raw_bool_state("ss_acl_default_udp", get_acl_default_raw_udp_from_dbus());
-	set_acl_raw_bool_state("ss_acl_default_quic", typeof db_acl["ss_acl_default_quic"] != "undefined" ? db_acl["ss_acl_default_quic"] : "1");
-
-	for (var i = 1; i < acl_node_max + 1; i++) {
-		if (!E("ss_acl_mode_" + i)) {
-			continue;
-		}
-		$('#ss_acl_mode_' + i).val(db_acl["ss_acl_mode_" + i]);
-		set_acl_raw_port_state("ss_acl_port_" + i, typeof db_acl["ss_acl_port_" + i] != "undefined" ? db_acl["ss_acl_port_" + i] : get_acl_port_by_mode(db_acl["ss_acl_mode_" + i]));
-		set_acl_raw_bool_state("ss_acl_udp_" + i, typeof db_acl["ss_acl_udp_" + i] != "undefined" ? db_acl["ss_acl_udp_" + i] : "0");
-		set_acl_raw_bool_state("ss_acl_quic_" + i, typeof db_acl["ss_acl_quic_" + i] != "undefined" ? db_acl["ss_acl_quic_" + i] : "1");
-		sync_acl_port_state("ss_acl_port_" + i, db_acl["ss_acl_mode_" + i]);
-		update_acl_udp_quic_label_pair("ss_acl_udp_" + i, "ss_acl_quic_" + i);
-	}
-
-	sync_acl_default_mode_follow_option();
-	sync_acl_port_state("ss_acl_default_ports", E("ss_acl_default_mode") ? $('#ss_acl_default_mode').val() : "follow");
-	update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
-	sync_acl_udp_quic_labels();
-}
-function bind_acl_mode_sync() {
-	$("#ss_basic_mode").off("change.acl_sync").on("change.acl_sync", function() {
-		if (E("ACL_table")) {
-			sync_acl_default_mode_follow_option();
-			sync_acl_port_state("ss_acl_default_ports", E("ss_acl_default_mode") ? $('#ss_acl_default_mode').val() : "follow");
-			update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
-		}
-	});
-}
 function bind_shunt_mode_sync() {
 	$("#ss_basic_mode").data("prev-mode", $("#ss_basic_mode").val() || get_selected_main_mode());
 	$("#ss_basic_mode").off("change.shunt_sync").on("change.shunt_sync", function() {
@@ -23816,818 +20613,8 @@ function bind_shunt_mode_sync() {
 			return false;
 		}
 		$(this).data("prev-mode", nextMode);
-		refresh_shunt_ui();
-		if (nextMode == "7") {
-			$(".show-btn5").trigger("click");
-		}
+
 	});
-}
-function render_acl_port_select(id, className, style) {
-	var code = '';
-	code += '<select id="' + id + '"';
-	if (className) {
-		code += ' class="' + className + '"';
-	}
-	if (style) {
-		code += ' style="' + style + '"';
-	}
-	code += ' onchange="handle_acl_port_change(\'' + id + '\')"';
-	code += '>';
-	code += '<option value="80,443">80,443</option>';
-	code += '<option value="22,80,443">22,80,443</option>';
-	code += '<option value="22,80,443,8080,8443">22,80,443,8080,8443</option>';
-	code += '<option value="all">all</option>';
-	code += '</select>';
-	return code;
-}
-function render_acl_udp_control(udpId, quicId, udpChecked) {
-	var code = '';
-	code += '<div style="display:flex;align-items:center;justify-content:center;white-space:nowrap;font-size:11px;line-height:1;">';
-	code += '<label style="display:flex;align-items:center;gap:3px;cursor:pointer;margin:0;" title="勾选后开启此设备的UDP代理">';
-	code += '<input type="checkbox" id="' + udpId + '"' + (udpChecked ? ' checked' : '') + ' onchange="handle_acl_udp_toggle(\'' + udpId + '\', \'' + quicId + '\')" />';
-	code += '<span id="' + udpId + '_label">UDP</span>';
-	code += '</label>';
-	code += '</div>';
-	return code;
-}
-function render_acl_quic_control(udpId, quicId, quicChecked) {
-	var code = '';
-	code += '<div style="display:flex;align-items:center;justify-content:center;white-space:nowrap;font-size:11px;line-height:1;">';
-	code += '<label style="display:flex;align-items:center;gap:3px;cursor:pointer;margin:0;" title="勾选后屏蔽此设备的海外QUIC流量">';
-	code += '<input type="checkbox" id="' + quicId + '"' + (quicChecked ? ' checked' : '') + ' onchange="handle_acl_quic_toggle(\'' + udpId + '\', \'' + quicId + '\')" />';
-	code += '<span id="' + quicId + '_label">QUIC</span>';
-	code += '</label>';
-	code += '</div>';
-	return code;
-}
-function get_acl_online_clients_list() {
-	var list = [];
-	var seen = {};
-	if (typeof clientList === "undefined" || !clientList) {
-		return list;
-	}
-	var keys = [];
-	if (typeof clientList.length === "number" && clientList.length > 0) {
-		for (var i = 0; i < clientList.length; i++) {
-			if (clientList[i]) {
-				keys.push(clientList[i]);
-			}
-		}
-	} else {
-		keys = Object.keys(clientList);
-	}
-	for (var k = 0; k < keys.length; k++) {
-		var macKey = keys[k];
-		var c = clientList[macKey];
-		if (!c || typeof c !== "object") {
-			continue;
-		}
-		if (c.isGateway) {
-			continue;
-		}
-		var ip = String(c.ip || "").trim();
-		if (ip === "offline" || ip === "0.0.0.0" || !is_valid_acl_ipv4_js(ip)) {
-			ip = "";
-		}
-		var mac = normalize_acl_mac_js(c.mac || macKey);
-		if (!ip && !mac) {
-			continue;
-		}
-		var dedup = ip + "|" + mac;
-		if (seen[dedup]) {
-			continue;
-		}
-		seen[dedup] = true;
-		var name = String(c.nickName || c.name || "").trim();
-		if (!name || name.toLowerCase() === mac) {
-			name = ip || mac;
-		}
-		list.push({
-			ip: ip,
-			mac: mac,
-			name: name,
-			isOnline: !!c.isOnline
-		});
-	}
-	list.sort(function(a, b) {
-		if (a.isOnline !== b.isOnline) {
-			return a.isOnline ? -1 : 1;
-		}
-		var pa = a.ip ? a.ip.split(".").map(function(x) { return parseInt(x, 10) || 0; }) : [999, 999, 999, 999];
-		var pb = b.ip ? b.ip.split(".").map(function(x) { return parseInt(x, 10) || 0; }) : [999, 999, 999, 999];
-		for (var j = 0; j < 4; j++) {
-			if (pa[j] !== pb[j]) {
-				return pa[j] - pb[j];
-			}
-		}
-		return a.name.localeCompare(b.name);
-	});
-	return list;
-}
-
-var aclEditorState = {
-	layerIndex: null,
-	editRowId: null,
-	matchMode: "mac",
-	rawPort: "80,443",
-	rawUdp: "0",
-	rawQuic: "1",
-	clients: []
-};
-
-function get_acl_editor_match_hint_html(matchMode) {
-	if (matchMode === "ip") {
-		return '<b>仅 IP / CIDR（仅 IPv4 生效）</b>：按源 IPv4 或子网段（如 <code>192.168.50.0/24</code>）匹配，不校验设备 MAC；适合 Wi-Fi 桥接虚拟机、旁路由及网段控制。开启 IPv6 代理时，该规则不作用于 IPv6（IPv6 流量走底部默认规则）。';
-	}
-	if (matchMode === "ip_mac") {
-		return '<b>IP + MAC（仅 IPv4 精准联合匹配）</b>：同时满足源 IPv4 与源 MAC 才命中（不支持 CIDR）；适合 Wi-Fi 桥接虚拟机（宿主机与虚拟机共用同 MAC 但不同 IP），兼防 DHCP 换 IP 误命中。开启 IPv6 代理时，该规则不作用于 IPv6（IPv6 流量走底部默认规则）。';
-	}
-	return '<b>仅 MAC（IPv4 + IPv6 同时生效）</b>：仅按设备 MAC 匹配，DHCP 更换 IP 仍自动命中；开启 IPv6 代理时，该主机（含「不通过代理」）的 IPv6 流量也会同步按此规则处理。若设备与宿主机共用 Wi-Fi 网卡 MAC（如桥接虚拟机），请改用「仅 IP」或「IP + MAC」。';
-}
-
-function render_acl_editor_online_chips(filterText) {
-	var box = E("acl_ed_online_list");
-	if (!box) {
-		return;
-	}
-	var kw = String(filterText || "").trim().toLowerCase();
-	var clients = aclEditorState.clients || [];
-	var html = "";
-	var shown = 0;
-	for (var i = 0; i < clients.length; i++) {
-		var c = clients[i];
-		if (kw) {
-			var hay = (c.name + " " + c.ip + " " + c.mac).toLowerCase();
-			if (hay.indexOf(kw) === -1) {
-				continue;
-			}
-		}
-		shown++;
-		var labelText = c.name;
-		var subText = c.ip || c.mac;
-		html += '<button type="button" class="acl-online-chip' + (c.isOnline ? '' : ' is-offline') + '" data-idx="' + i + '" onclick="pick_acl_editor_client(' + i + ')" title="' + escape_acl_attr((c.isOnline ? '在线' : '离线') + ' · IP: ' + (c.ip || '无') + ' · MAC: ' + (c.mac || '无')) + '">';
-		html += '<span>' + escape_acl_html(labelText) + '</span>';
-		if (subText && subText !== labelText) {
-			html += '<span class="acl-online-chip-ip">' + escape_acl_html(subText) + '</span>';
-		}
-		html += '</button>';
-	}
-	if (!shown) {
-		html = '<span style="font-size:11px;color:#94a3b8;padding:2px 0;">' + (clients.length ? '未匹配到相关局域网设备' : '当前未读取到在线设备列表，请手动填写 IP / MAC') + '</span>';
-	}
-	box.innerHTML = html;
-}
-
-function pick_acl_editor_client(idx) {
-	var c = (aclEditorState.clients || [])[idx];
-	if (!c) {
-		return;
-	}
-	if (E("acl_ed_ip")) {
-		E("acl_ed_ip").value = c.ip || "";
-	}
-	if (E("acl_ed_mac")) {
-		E("acl_ed_mac").value = c.mac || "";
-	}
-	if (E("acl_ed_name")) {
-		E("acl_ed_name").value = c.name || c.ip || c.mac || "";
-	}
-	if (aclEditorState.matchMode === "mac" && !c.mac && c.ip) {
-		set_acl_editor_match_mode("ip");
-	} else if (aclEditorState.matchMode === "ip" && !c.ip && c.mac) {
-		set_acl_editor_match_mode("mac");
-	}
-}
-
-function set_acl_editor_match_mode(mode) {
-	var next = (mode === "ip" || mode === "mac" || mode === "ip_mac") ? mode : "mac";
-	aclEditorState.matchMode = next;
-	var btns = document.querySelectorAll("#acl_ed_seg .acl-seg-btn");
-	for (var i = 0; i < btns.length; i++) {
-		var m = btns[i].getAttribute("data-match");
-		if (m === next) {
-			btns[i].classList.add("active");
-		} else {
-			btns[i].classList.remove("active");
-		}
-	}
-	var ipInput = E("acl_ed_ip");
-	var macInput = E("acl_ed_mac");
-	var ipLabel = E("acl_ed_ip_label");
-	var macLabel = E("acl_ed_mac_label");
-	if (next === "mac") {
-		if (ipInput) {
-			ipInput.disabled = false;
-			ipInput.placeholder = "选填，仅作备注 IP";
-		}
-		if (macInput) {
-			macInput.disabled = false;
-			macInput.placeholder = "aa:bb:cc:11:22:33";
-		}
-		if (ipLabel) {
-			ipLabel.innerHTML = '备注 IP';
-		}
-		if (macLabel) {
-			macLabel.innerHTML = 'MAC 地址<span class="acl-ed-req">*</span>';
-		}
-	} else if (next === "ip") {
-		if (ipInput) {
-			ipInput.disabled = false;
-			ipInput.placeholder = "192.168.50.10 或 /24";
-		}
-		if (macInput) {
-			macInput.disabled = true;
-			macInput.placeholder = "仅 IP 模式不匹配 MAC";
-		}
-		if (ipLabel) {
-			ipLabel.innerHTML = 'IP / CIDR<span class="acl-ed-req">*</span>';
-		}
-		if (macLabel) {
-			macLabel.innerHTML = 'MAC 地址';
-		}
-	} else {
-		if (ipInput) {
-			ipInput.disabled = false;
-			ipInput.placeholder = "单个 IPv4（不支持 CIDR）";
-		}
-		if (macInput) {
-			macInput.disabled = false;
-			macInput.placeholder = "aa:bb:cc:11:22:33";
-		}
-		if (ipLabel) {
-			ipLabel.innerHTML = '源 IPv4<span class="acl-ed-req">*</span>';
-		}
-		if (macLabel) {
-			macLabel.innerHTML = 'MAC 地址<span class="acl-ed-req">*</span>';
-		}
-	}
-	if (E("acl_ed_hint")) {
-		E("acl_ed_hint").innerHTML = get_acl_editor_match_hint_html(next);
-	}
-	sync_acl_editor_layer_layout();
-}
-
-function sync_acl_editor_layer_layout() {
-	if (aclEditorState.layerIndex == null) {
-		return;
-	}
-	var layero = $("#layui-layer" + aclEditorState.layerIndex);
-	if (!layero || !layero.length) {
-		return;
-	}
-	layero.css("height", "auto");
-	layero.find(".layui-layer-content").css("height", "auto");
-	if (typeof position_fss_notice_layer === "function") {
-		position_fss_notice_layer(layero);
-	}
-}
-
-function handle_acl_editor_ip_input() {
-	var val = E("acl_ed_ip") ? String(E("acl_ed_ip").value || "").trim() : "";
-	if (val.indexOf("/") !== -1 && aclEditorState.matchMode !== "ip") {
-		set_acl_editor_match_mode("ip");
-	}
-}
-
-function sync_acl_editor_policy_controls() {
-	var modeSel = E("acl_ed_mode");
-	var portSel = E("acl_ed_port");
-	var udpBox = E("acl_ed_udp");
-	var quicBox = E("acl_ed_quic");
-	if (!modeSel || !portSel || !udpBox || !quicBox) {
-		return;
-	}
-	var mode = String(modeSel.value || "1");
-	if (is_acl_force_port_mode(mode)) {
-		portSel.value = "all";
-		portSel.disabled = true;
-		portSel.title = is_acl_no_proxy_mode(mode) ? "不通过代理时，目标端口将全部走本地网络直连" : "游戏模式下代理端口固定为all，无法修改";
-	} else {
-		portSel.value = aclEditorState.rawPort || get_acl_port_by_mode(mode);
-		portSel.disabled = false;
-		portSel.title = "";
-	}
-
-	if (is_acl_no_proxy_mode(mode)) {
-		udpBox.checked = false;
-		quicBox.checked = false;
-		udpBox.disabled = true;
-		quicBox.disabled = true;
-	} else if (!acl_current_node_supports_udp()) {
-		udpBox.checked = false;
-		quicBox.checked = true;
-		udpBox.disabled = true;
-		quicBox.disabled = true;
-	} else if (is_acl_game_mode(mode)) {
-		udpBox.checked = true;
-		quicBox.checked = aclEditorState.rawQuic === "1";
-		udpBox.disabled = true;
-		quicBox.disabled = false;
-	} else {
-		udpBox.checked = aclEditorState.rawUdp === "1";
-		quicBox.checked = aclEditorState.rawQuic === "1";
-		udpBox.disabled = false;
-		quicBox.disabled = false;
-	}
-}
-
-function handle_acl_editor_mode_change() {
-	var mode = E("acl_ed_mode") ? String(E("acl_ed_mode").value || "1") : "1";
-	if (!is_acl_force_port_mode(mode) && !aclEditorState.rawPort) {
-		aclEditorState.rawPort = get_acl_port_by_mode(mode);
-	}
-	sync_acl_editor_policy_controls();
-}
-
-function handle_acl_editor_port_change() {
-	var portSel = E("acl_ed_port");
-	if (portSel && !portSel.disabled) {
-		aclEditorState.rawPort = portSel.value;
-	}
-}
-
-function handle_acl_editor_udp_change() {
-	var udpBox = E("acl_ed_udp");
-	var quicBox = E("acl_ed_quic");
-	if (!udpBox || udpBox.disabled) {
-		return;
-	}
-	aclEditorState.rawUdp = udpBox.checked ? "1" : "0";
-	if (acl_current_node_supports_udp() && !udpBox.checked && quicBox && !quicBox.checked) {
-		aclEditorState.rawQuic = "1";
-	}
-	sync_acl_editor_policy_controls();
-}
-
-function handle_acl_editor_quic_change() {
-	var udpBox = E("acl_ed_udp");
-	var quicBox = E("acl_ed_quic");
-	if (!quicBox || quicBox.disabled) {
-		return;
-	}
-	if (quicBox.checked) {
-		aclEditorState.rawQuic = "1";
-		sync_acl_editor_policy_controls();
-		return;
-	}
-	var confirmMsg = (udpBox && udpBox.checked)
-		? '代理quic流量可能导致youtube视频速度慢等问题，请确认是否要启用quic代理？'
-		: '不代理udp的情况下，如果不屏蔽quic流量会导致访问http3网站走直连，导致chatgpt,gemini等网站检测到国内ip而不可用，请确认是否要关闭quic屏蔽？';
-	fss_open_notice_layer({
-		tone: "warn",
-		title: "QUIC 流量风险提醒",
-		lead: (udpBox && udpBox.checked) ? "确认启用 QUIC 代理？" : "确认关闭 QUIC 屏蔽？",
-		message: confirmMsg,
-		btn: ["确认修改", "取消"],
-		onConfirm: function() {
-			aclEditorState.rawQuic = "0";
-			sync_acl_editor_policy_controls();
-		},
-		onCancel: function() {
-			aclEditorState.rawQuic = "1";
-			sync_acl_editor_policy_controls();
-		}
-	});
-}
-
-function snapshot_acl_inline_changes(excludeRowId) {
-	var snap = { rows: {}, def: null };
-	if (E("ACL_table")) {
-		var trs = E("ACL_table").getElementsByTagName("tr");
-		for (var i = 0; i < trs.length; i++) {
-			var trId = trs[i].getAttribute("id") || "";
-			if (trId.indexOf("acl_tr_") !== 0) {
-				continue;
-			}
-			var rid = trId.split("_")[2];
-			if (!rid || rid === String(excludeRowId || "") || !E("ss_acl_mode_" + rid)) {
-				continue;
-			}
-			snap.rows[rid] = {
-				mode: E("ss_acl_mode_" + rid).value,
-				port: get_acl_port_save_value("ss_acl_port_" + rid),
-				udp: get_acl_checkbox_save_value("ss_acl_udp_" + rid),
-				quic: get_acl_checkbox_save_value("ss_acl_quic_" + rid)
-			};
-		}
-	}
-	if (E("ss_acl_default_ports")) {
-		snap.def = {
-			mode: E("ss_acl_default_mode") ? E("ss_acl_default_mode").value : null,
-			port: get_acl_port_save_value("ss_acl_default_ports"),
-			udp: get_acl_checkbox_save_value("ss_acl_default_udp"),
-			quic: get_acl_checkbox_save_value("ss_acl_default_quic")
-		};
-	}
-	return snap;
-}
-
-function restore_acl_inline_changes(snap) {
-	if (!snap) {
-		return;
-	}
-	for (var rid in snap.rows) {
-		if (!Object.prototype.hasOwnProperty.call(snap.rows, rid) || !E("ss_acl_mode_" + rid)) {
-			continue;
-		}
-		var r = snap.rows[rid];
-		$('#ss_acl_mode_' + rid).val(r.mode);
-		set_acl_raw_port_state("ss_acl_port_" + rid, r.port);
-		set_acl_raw_bool_state("ss_acl_udp_" + rid, r.udp);
-		set_acl_raw_bool_state("ss_acl_quic_" + rid, r.quic);
-		sync_acl_port_state("ss_acl_port_" + rid, r.mode);
-		update_acl_udp_quic_label_pair("ss_acl_udp_" + rid, "ss_acl_quic_" + rid);
-	}
-	if (snap.def && E("ss_acl_default_ports")) {
-		if (snap.def.mode !== null && E("ss_acl_default_mode")) {
-			$('#ss_acl_default_mode').val(snap.def.mode);
-		}
-		set_acl_raw_port_state("ss_acl_default_ports", snap.def.port);
-		set_acl_raw_bool_state("ss_acl_default_udp", snap.def.udp);
-		set_acl_raw_bool_state("ss_acl_default_quic", snap.def.quic);
-		sync_acl_default_mode_follow_option();
-		sync_acl_port_state("ss_acl_default_ports", E("ss_acl_default_mode") ? $('#ss_acl_default_mode').val() : "follow");
-		update_acl_udp_quic_label_pair("ss_acl_default_udp", "ss_acl_default_quic");
-	}
-}
-
-function save_acl_editor_rule(layerIndex) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	var matchMode = aclEditorState.matchMode || "mac";
-	var ipVal = E("acl_ed_ip") ? String(E("acl_ed_ip").value || "").trim() : "";
-	var macRaw = E("acl_ed_mac") ? String(E("acl_ed_mac").value || "").trim() : "";
-	var macVal = normalize_acl_mac_js(macRaw);
-	var nameVal = E("acl_ed_name") ? String(E("acl_ed_name").value || "").trim() : "";
-	var modeVal = E("acl_ed_mode") ? String(E("acl_ed_mode").value || "1") : "1";
-	var portVal = aclEditorState.rawPort || get_acl_port_by_mode(modeVal);
-	var udpVal = aclEditorState.rawUdp === "1" ? "1" : "0";
-	var quicVal = aclEditorState.rawQuic === "1" ? "1" : "0";
-
-	if (matchMode === "mac") {
-		if (!macVal) {
-			fss_open_notice_layer({
-				tone: "warn",
-				title: "MAC 地址格式有误",
-				lead: "仅 MAC 匹配必须填写有效的 MAC 地址",
-				message: "请输入 6 组十六进制 MAC 地址（例如 aa:bb:cc:11:22:33），或点击上方在线设备一键填充。"
-			});
-			return false;
-		}
-		if (ipVal && !is_valid_acl_ipv4_js(ipVal)) {
-			fss_open_notice_layer({
-				tone: "warn",
-				title: "备注 IP 格式有误",
-				lead: "备注 IP 需要为合法的 IPv4 地址",
-				message: "仅 MAC 模式下 IP 为选填备注；如需填写，请输入标准 IPv4 地址（如 192.168.50.10），留空也可以。"
-			});
-			return false;
-		}
-	} else if (matchMode === "ip") {
-		if (!is_valid_acl_ipv4_or_cidr_js(ipVal)) {
-			fss_open_notice_layer({
-				tone: "warn",
-				title: "IP / CIDR 格式有误",
-				lead: "仅 IP 匹配需要填写合法的 IPv4 或 CIDR 网段",
-				message: "请输入单个 IPv4（如 192.168.50.120）或 CIDR 网段（如 192.168.50.0/24）。"
-			});
-			return false;
-		}
-		if (is_acl_cidr_ip(ipVal)) {
-			macVal = "";
-		}
-	} else if (matchMode === "ip_mac") {
-		if (!is_valid_acl_ipv4_js(ipVal)) {
-			fss_open_notice_layer({
-				tone: "warn",
-				title: "源 IPv4 格式有误",
-				lead: "IP + MAC 联合匹配必须填写单个 IPv4 地址",
-				message: "请输入合法的单个 IPv4 地址（如 192.168.50.120）；不支持 /24 等 CIDR 网段。"
-			});
-			return false;
-		}
-		if (!macVal) {
-			fss_open_notice_layer({
-				tone: "warn",
-				title: "MAC 地址格式有误",
-				lead: "IP + MAC 联合匹配必须同时填写有效的 MAC 地址",
-				message: "请输入 6 组十六进制 MAC 地址（例如 aa:bb:cc:11:22:33），或从在线设备列表中选择。"
-			});
-			return false;
-		}
-	}
-
-	if (modeVal === "7" && String(E("ss_basic_mode") ? E("ss_basic_mode").value : "") !== "7") {
-		fss_open_notice_layer({
-			tone: "warn",
-			title: "访问控制模式冲突",
-			lead: "xray分流模式需要主模式同步启用",
-			message: "访问控制中的 xray分流模式 仅在主模式切换为 xray分流模式后才能生效。"
-		});
-		return false;
-	}
-
-	var editId = aclEditorState.editRowId;
-	var curConfs = getACLConfigs();
-	for (var fid in curConfs) {
-		if (!Object.prototype.hasOwnProperty.call(curConfs, fid)) {
-			continue;
-		}
-		if (editId && String(fid) === String(editId)) {
-			continue;
-		}
-		var other = curConfs[fid];
-		var sameTarget = false;
-		if (matchMode === "mac" && other.match === "mac" && other.mac === macVal) {
-			sameTarget = true;
-		} else if (matchMode === "ip" && other.match === "ip" && other.ip === ipVal) {
-			sameTarget = true;
-		} else if (matchMode === "ip_mac" && other.match === "ip_mac" && other.ip === ipVal && other.mac === macVal) {
-			sameTarget = true;
-		}
-		if (sameTarget) {
-			fss_open_notice_layer({
-				tone: "warn",
-				title: "重复的访问控制规则",
-				lead: "已存在相同匹配条件的客户端规则",
-				message: "规则「" + (other.name || other.ip || other.mac) + "」已配置相同匹配目标，请直接编辑原有规则。"
-			});
-			return false;
-		}
-	}
-
-	var targetId = editId ? String(editId) : String(acl_node_max + 1);
-	if (!nameVal) {
-		nameVal = ipVal || macVal;
-	}
-	var snap = snapshot_acl_inline_changes(editId);
-	var acls = {};
-	acls["ss_acl_ip_" + targetId] = ipVal;
-	acls["ss_acl_mac_" + targetId] = macVal;
-	acls["ss_acl_match_" + targetId] = matchMode;
-	acls["ss_acl_name_" + targetId] = nameVal;
-	acls["ss_acl_mode_" + targetId] = modeVal;
-	acls["ss_acl_port_" + targetId] = portVal;
-	acls["ss_acl_udp_" + targetId] = udpVal;
-	acls["ss_acl_quic_" + targetId] = quicVal;
-
-	var rpcId = parseInt(Math.random() * 100000000);
-	var postData = {"id": rpcId, "method": "dummy_script.sh", "params": [], "fields": acls};
-	$.ajax({
-		type: "POST",
-		cache: false,
-		url: "/_api/",
-		data: JSON.stringify(postData),
-		dataType: "json",
-		error: function() {
-			fss_open_notice_layer({
-				tone: "danger",
-				title: "保存失败",
-				lead: "写入主机访问控制规则失败",
-				message: "与路由器通信异常，请稍后重试。"
-			});
-		},
-		success: function() {
-			if (typeof layer !== "undefined" && layerIndex != null) {
-				layer.close(layerIndex);
-			}
-			refresh_acl_table(null, function() {
-				restore_acl_inline_changes(snap);
-			});
-		}
-	});
-	return false;
-}
-
-function open_acl_rule_editor(rowId) {
-	if (!window.fssShuntPage || fssShuntPage.refuse()) return false;
-	hide_acl_source_tip();
-	var isEdit = !!(rowId !== null && typeof rowId !== "undefined" && String(rowId) !== "");
-	var existing = isEdit ? (acl_confs[String(rowId)] || null) : null;
-	if (isEdit && !existing) {
-		return;
-	}
-	var initIp = isEdit ? (E("ss_acl_ip_" + rowId) ? E("ss_acl_ip_" + rowId).value : existing.ip) : "";
-	var initMac = isEdit ? (E("ss_acl_mac_" + rowId) ? E("ss_acl_mac_" + rowId).value : existing.mac) : "";
-	var initName = isEdit ? (E("ss_acl_name_" + rowId) ? E("ss_acl_name_" + rowId).value : existing.name) : "";
-	var initMatch = isEdit ? normalize_acl_match_mode_js(E("ss_acl_match_" + rowId) ? E("ss_acl_match_" + rowId).value : existing.match, initIp, initMac) : "mac";
-	var initMode = isEdit ? (E("ss_acl_mode_" + rowId) ? E("ss_acl_mode_" + rowId).value : existing.mode) : ($("#ss_basic_mode").val() == "6" ? "0" : "1");
-	var initPort = isEdit ? get_acl_port_save_value("ss_acl_port_" + rowId) : get_acl_port_by_mode(initMode);
-	var initUdp = isEdit ? get_acl_checkbox_save_value("ss_acl_udp_" + rowId) : "0";
-	var initQuic = isEdit ? get_acl_checkbox_save_value("ss_acl_quic_" + rowId) : "1";
-
-	aclEditorState.editRowId = isEdit ? String(rowId) : null;
-	aclEditorState.matchMode = initMatch;
-	aclEditorState.rawPort = initPort || get_acl_port_by_mode(initMode);
-	aclEditorState.rawUdp = initUdp;
-	aclEditorState.rawQuic = initQuic;
-	aclEditorState.clients = get_acl_online_clients_list();
-
-	var modeOptions = '';
-	if ($("#ss_basic_mode").val() == 6) {
-		modeOptions += '<option value="0">不通过代理</option>';
-	} else {
-		modeOptions += '<option value="0">不通过代理</option>';
-		modeOptions += '<option value="1">gfw黑名单模式</option>';
-		modeOptions += '<option value="2">大陆白名单模式</option>';
-		modeOptions += '<option value="3">游戏模式</option>';
-		modeOptions += '<option value="5">全局代理模式</option>';
-		modeOptions += '<option value="7">xray分流模式</option>';
-	}
-
-	var content = '';
-	content += '<div class="acl-ed-body">';
-	content += '  <div class="acl-ed-sec">';
-	content += '    <div class="acl-ed-sec-head">';
-	content += '      <div class="acl-ed-sec-title">1. 客户端识别与匹配方式</div>';
-	content += '      <div class="acl-seg" id="acl_ed_seg">';
-	content += '        <button type="button" class="acl-seg-btn" data-match="mac" onclick="set_acl_editor_match_mode(\'mac\')">仅 MAC</button>';
-	content += '        <button type="button" class="acl-seg-btn" data-match="ip" onclick="set_acl_editor_match_mode(\'ip\')">仅 IP / CIDR</button>';
-	content += '        <button type="button" class="acl-seg-btn" data-match="ip_mac" onclick="set_acl_editor_match_mode(\'ip_mac\')">IP + MAC</button>';
-	content += '      </div>';
-	content += '    </div>';
-	content += '    <div class="acl-ed-grid3">';
-	content += '      <div class="acl-ed-field"><label class="acl-ed-label" for="acl_ed_name">主机别名</label><input type="text" id="acl_ed_name" class="acl-ed-input" maxlength="50" value="' + escape_acl_attr(initName) + '" placeholder="如：主力机 / VMware虚拟机" autocomplete="off" /></div>';
-	content += '      <div class="acl-ed-field"><label class="acl-ed-label" id="acl_ed_ip_label" for="acl_ed_ip">IP / CIDR</label><input type="text" id="acl_ed_ip" class="acl-ed-input is-mono" maxlength="18" value="' + escape_acl_attr(initIp) + '" oninput="handle_acl_editor_ip_input()" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
-	content += '      <div class="acl-ed-field"><label class="acl-ed-label" id="acl_ed_mac_label" for="acl_ed_mac">MAC 地址</label><input type="text" id="acl_ed_mac" class="acl-ed-input is-mono" maxlength="17" value="' + escape_acl_attr(initMac) + '" autocomplete="off" autocorrect="off" autocapitalize="off" /></div>';
-	content += '    </div>';
-	content += '    <div class="acl-online-box">';
-	content += '      <div class="acl-online-head">';
-	content += '        <span>从局域网设备快选（共 ' + aclEditorState.clients.length + ' 台，点击即可填充）：</span>';
-	if (aclEditorState.clients.length > 0) {
-		content += '        <input type="text" class="acl-online-filter" id="acl_ed_online_filter" placeholder="筛选设备名 / IP / MAC" oninput="render_acl_editor_online_chips(this.value)" />';
-	}
-	content += '      </div>';
-	content += '      <div class="acl-online-list" id="acl_ed_online_list"></div>';
-	content += '    </div>';
-	content += '    <div class="acl-ed-hint" id="acl_ed_hint">' + get_acl_editor_match_hint_html(initMatch) + '</div>';
-	content += '  </div>';
-	content += '  <div class="acl-ed-sec">';
-	content += '    <div class="acl-ed-sec-head">';
-	content += '      <div class="acl-ed-sec-title">2. 代理与流量策略</div>';
-	content += '      <div class="acl-ed-sec-sub">保存规则后，请点击页面底部「保存&amp;应用」使防火墙规则生效</div>';
-	content += '    </div>';
-	content += '    <div class="acl-ed-policy-row">';
-	content += '      <div class="acl-ed-field acl-ed-policy-mode"><label class="acl-ed-label" for="acl_ed_mode">访问模式</label><select id="acl_ed_mode" class="acl-ed-select" onchange="handle_acl_editor_mode_change()">' + modeOptions + '</select></div>';
-	content += '      <div class="acl-ed-field acl-ed-policy-port"><label class="acl-ed-label" for="acl_ed_port">代理端口</label><select id="acl_ed_port" class="acl-ed-select" onchange="handle_acl_editor_port_change()"><option value="80,443">80,443</option><option value="22,80,443">22,80,443</option><option value="22,80,443,8080,8443">22,80,443,8080,8443</option><option value="all">all</option></select></div>';
-	content += '      <div class="acl-ed-policy-flags">';
-	content += '        <label class="acl-ed-check-label"><input type="checkbox" id="acl_ed_udp" onchange="handle_acl_editor_udp_change()" /> <span>UDP 代理</span></label>';
-	content += '        <label class="acl-ed-check-label"><input type="checkbox" id="acl_ed_quic" onchange="handle_acl_editor_quic_change()" /> <span>屏蔽 QUIC (UDP 443)</span></label>';
-	content += '      </div>';
-	content += '    </div>';
-	content += '  </div>';
-	content += '</div>';
-
-	if (aclEditorState.layerIndex != null && typeof layer !== "undefined") {
-		layer.close(aclEditorState.layerIndex);
-		aclEditorState.layerIndex = null;
-	}
-	aclEditorState.layerIndex = layer.open({
-		type: 1,
-		skin: "shunt-editor-layer acl-editor-layer",
-		title: isEdit ? "编辑主机访问控制" : "新增主机访问控制",
-		area: ["760px", "auto"],
-		shade: 0.56,
-		shadeClose: true,
-		closeBtn: 1,
-		maxmin: false,
-		move: ".layui-layer-title",
-		content: content,
-		btn: [isEdit ? "保存修改" : "添加规则", "取消"],
-		success: function(layero, index) {
-			aclEditorState.layerIndex = index;
-			if (E("acl_ed_mode")) {
-				E("acl_ed_mode").value = initMode;
-			}
-			set_acl_editor_match_mode(initMatch);
-			render_acl_editor_online_chips("");
-			sync_acl_editor_policy_controls();
-			sync_acl_editor_layer_layout();
-		},
-		yes: function(index) {
-			return save_acl_editor_rule(index);
-		},
-		end: function() {
-			aclEditorState.layerIndex = null;
-		}
-	});
-}
-
-function refresh_acl_html() {
-	acl_confs = getACLConfigs();
-	var keys = Object.keys(acl_confs).sort(function(a, b) {
-		return parseInt(a, 10) - parseInt(b, 10);
-	});
-	var n = keys.length;
-	var code = '';
-	// acl toolbar
-	code += '<div class="acl-toolbar acl_lists">';
-	code += '  <div class="acl-toolbar-meta">';
-	code += '    <span class="acl-toolbar-count">已配置 ' + n + ' 条主机规则</span>';
-	code += '    <span class="acl-toolbar-tip">支持 仅 MAC / 仅 IP(CIDR) / IP+MAC 匹配；点击任意客户端可编辑</span>';
-	code += '  </div>';
-	code += '  <button type="button" class="acl-add-btn" onclick="open_acl_rule_editor(null)">＋ 添加主机规则</button>';
-	code += '</div>';
-	// acl table th
-	code += '<table width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="FormTable_table acl_lists" style="margin:-1px 0px 0px 0px;">';
-	code += '<tr>';
-	code += '<th width="38%">客户端（匹配方式 / 别名 / 地址）</th>';
-	code += '<th width="18%">访问控制</th>';
-	code += '<th width="8%"><a onmouseover="mOver(this, 150)" onmouseout="RunmOut(this)" class="hintstyle" style="color:#03a9f4;" href="javascript:void(0);">UDP代理</a></th>';
-	code += '<th width="8%"><a onmouseover="mOver(this, 152)" onmouseout="RunmOut(this)" class="hintstyle" style="color:#03a9f4;" href="javascript:void(0);">屏蔽QUIC</a></th>';
-	code += '<th width="22%">代理端口</th>';
-	code += '<th width="6%">操作</th>';
-	code += '</tr>';
-	code += '</table>';
-	// acl table body
-	code += '<table id="ACL_table" width="100%" border="0" align="center" cellpadding="4" cellspacing="0" class="list_table acl_lists" style="margin:-1px 0px 0px 0px;">';
-	for (var k = 0; k < keys.length; k++) {
-		var ac = acl_confs[keys[k]];
-		code += '<tr id="acl_tr_' + ac["acl_node"] + '">';
-		code += render_acl_client_cell(ac);
-		code += '<td width="18%">';
-		code += '<select id="ss_acl_mode_' + ac["acl_node"] + '" name="ss_acl_mode_' + ac["acl_node"] + '" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="sel_option" onchange="set_mode_2(this);">';
-		if ($("#ss_basic_mode").val() == 6) {
-			code += '<option value="0">不通过代理</option>';
-		} else {
-			code += '<option value="0">不通过代理</option>';
-			code += '<option value="1">gfw黑名单模式</option>';
-			code += '<option value="2">大陆白名单模式</option>';
-			code += '<option value="3">游戏模式</option>';
-			code += '<option value="5">全局代理模式</option>';
-			code += '<option value="7">xray分流模式</option>';
-		}
-		code += '</select>';
-		code += '</td>';
-		code += '<td width="8%">';
-		code += render_acl_udp_control('ss_acl_udp_' + ac["acl_node"], 'ss_acl_quic_' + ac["acl_node"], ac["udp"]);
-		code += '</td>';
-		code += '<td width="8%">';
-		code += render_acl_quic_control('ss_acl_udp_' + ac["acl_node"], 'ss_acl_quic_' + ac["acl_node"], ac["quic"]);
-		code += '</td>';
-		code += '<td width="22%">';
-		code += render_acl_port_select('ss_acl_port_' + ac["acl_node"], 'sel_option', 'width:100%;max-width:100%;box-sizing:border-box;');
-		code += '</td>';
-		code += '<td width="6%">';
-		code += '<input style="margin: -2px 0px -4px -2px;" id="acl_node_' + ac["acl_node"] + '" class="remove_btn" type="button" onclick="delTr(this);" value="">';
-		code += '</td>';
-		code += '</tr>';
-	}
-	code += '<tr id="acl_tr_default">';
-	code += '<td width="38%">';
-	code += '<div class="acl-default-cell">';
-	code += '<span>' + (n == 0 ? '所有主机' : '其它主机') + '</span>';
-	code += '<span class="acl-default-tag">默认规则</span>';
-	code += '</div>';
-	code += '</td>';
-	ssmode = E("ss_basic_mode").value;
-	var defaultMode = get_acl_default_raw_mode_from_dbus();
-	var defaultUdp = get_acl_udp_value(defaultMode, get_acl_default_raw_udp_from_dbus(), false);
-	var defaultQuic = get_acl_quic_value(db_acl["ss_acl_default_quic"], true);
-	if (n == 0) {
-		if (ssmode == 0) {
-			code += '<td width="18%"><span id="ss_acl_default_mode_text">插件未启用</span></td>';
-		} else if (ssmode == 1) {
-			code += '<td width="18%"><span id="ss_acl_default_mode_text">gfw黑名单模式</span></td>';
-		} else if (ssmode == 2) {
-			code += '<td width="18%"><span id="ss_acl_default_mode_text">大陆白名单模式</span></td>';
-		} else if (ssmode == 3) {
-			code += '<td width="18%"><span id="ss_acl_default_mode_text">游戏模式</span></td>';
-		} else if (ssmode == 5) {
-			code += '<td width="18%"><span id="ss_acl_default_mode_text">全局代理模式</span></td>';
-		} else if (ssmode == 7) {
-			code += '<td width="18%"><span id="ss_acl_default_mode_text">xray分流模式</span></td>';
-		} else if (ssmode == 6) {
-			code += '<td width="18%"><span id="ss_acl_default_mode_text">回国模式</span></td>';
-		}
-	} else {
-		code += '<td width="18%">';
-		code += '<select id="ss_acl_default_mode" style="width:100%;max-width:100%;box-sizing:border-box;margin:0;" class="sel_option" onchange="set_default_port();">';
-		if (ssmode == 0) {
-			code += '<option value="0">插件未启用</option>';
-		} else {
-			code += '<option value="follow"' + (String(defaultMode) == "follow" ? ' selected' : '') + '>' + get_acl_follow_mode_option_text() + '</option>';
-			code += '<option value="0"' + (String(defaultMode) == "0" ? ' selected' : '') + '>不通过代理</option>';
-		}
-		code += '</select>';
-		code += '</td>';
-	}
-	code += '<td width="8%">';
-	code += render_acl_udp_control('ss_acl_default_udp', 'ss_acl_default_quic', defaultUdp);
-	code += '</td>';
-	code += '<td width="8%">';
-	code += render_acl_quic_control('ss_acl_default_udp', 'ss_acl_default_quic', defaultQuic);
-	code += '</td>';
-	code += '<td width="22%">';
-	code += render_acl_port_select('ss_acl_default_ports', 'sel_option', 'width:100%;max-width:100%;box-sizing:border-box;');
-	code += '</td>';
-	code += '<td width="6%">';
-	code += '</td>';
-	code += '</tr>';
-	code += '</table>';
-
-	$(".acl_lists").remove();
-	$('#ss_acl_table').append(code);
-	sync_acl_udp_quic_labels();
 }
 function close_proc_status() {
 	if (window.procStatusWs) {
@@ -24798,7 +20785,7 @@ function set_cron(action) {
 		for (var i = 0; i < cron_params1.length; i++) {
 			dbus_post[cron_params1[i]] = E(cron_params1[i]).value;
 		}
-		
+
 		if (!E("ss_basic_custom").value) {
 			dbus_post["ss_basic_custom"] = "";
 		} else {
@@ -24966,7 +20953,7 @@ function toggleKeyMask(o, show){
 												var FANCYSS_TITLE=" - " + pkg_name;
 												$("#title_name").html(MODEL + " 科学上网插件" + FANCYSS_TITLE);
 												$("#ss_title").html(MODEL + " - fancyss");
-											</script>										
+											</script>
 											<div style="float:right; width:15px; height:25px;margin-top:-20px">
 												<img id="return_btn" onclick="reload_Soft_Center();" align="right" style="cursor:pointer;position:absolute;margin-left:-30px;margin-top:-25px;" title="返回软件中心" src="/images/backprev.png" onMouseOver="this.src='/images/backprevclick.png'" onMouseOut="this.src='/images/backprev.png'"></img>
 											</div>
@@ -25119,12 +21106,10 @@ function toggleKeyMask(o, show){
 															<input id="show_btn0" class="show-btn0" style="cursor:pointer" type="button" value="帐号设置" />
 															<input id="show_btn1" class="show-btn1" style="cursor:pointer" type="button" value="节点管理" />
 															<input id="show_btn6" class="show-btn6" style="cursor:pointer" type="button" value="高级分流" />
-															<input id="show_btn5" class="show-btn5" style="cursor:pointer;display:none;" type="button" value="节点分流" />
 															<input id="show_btn2" class="show-btn2" style="cursor:pointer" type="button" value="故障转移" />
 															<input id="show_btn3" class="show-btn3" style="cursor:pointer" type="button" value="DNS设定" />
 															<input id="show_btn4" class="show-btn4" style="cursor:pointer" type="button" value="黑白名单" />
 															<input id="show_btn7" class="show-btn7" style="cursor:pointer" type="button" value="更新管理" />
-															<input id="show_btn8" class="show-btn8" style="cursor:pointer" type="button" value="访问控制" />
 															<input id="show_btn9" class="show-btn9" style="cursor:pointer" type="button" value="附加功能" />
 															<input id="show_btn10" class="show-btn10" style="cursor:pointer" type="button" value="查看日志" />
 														</td>
@@ -25304,10 +21289,8 @@ function toggleKeyMask(o, show){
 													<a id="continue_add" style="display: none;margin-left: 20px;"><input id="continue_add_box" type="checkbox"  />连续添加</a>
 												</div>
 											</div>
-											<div id="fss_legacy_notice" style="display:none">高级分流已接管，旧规则仅供核对。 <button type="button" id="fss_legacy_return">返回高级分流</button></div>
 											<div id="tablet_6" style="display:none">
 												<div class="fss-host-links">
-													<button type="button" id="fss_shunt_legacy">查看旧版访问控制</button>
 													<button type="button" id="fss_shunt_retry">重新加载</button>
 												</div>
 												<div id="fss_shunt_message" role="status">正在核对路由器上的配置版本…</div>
@@ -25847,15 +21830,6 @@ function toggleKeyMask(o, show){
 													</script>
 												</table>
 											</div>
-											<div id="tablet_5" style="display: none;">
-												<table id="table_shunt" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable">
-													<script type="text/javascript">
-														$('#table_shunt').forms([
-															{ td: '<tr><td colspan="2"><div id="shunt_panel" style="padding:6px 0 2px 0;"></div></td></tr>'}
-														]);
-													</script>
-												</table>
-											</div>
 											<!--fancyss_full_2-->
 											<div id="tablet_7" style="display: none;">
 												<table id="table_rules" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable" >
@@ -26005,17 +21979,6 @@ function toggleKeyMask(o, show){
 														]);
 													</script>
 												</table>
-											</div>
-											<div id="tablet_8" style="display: none;">
-												<div id="ss_acl_table"></div>
-												<div id="ACL_note" style="margin:10px 0 0 5px">
-													<div><i>1&nbsp;&nbsp;默认状态下，所有局域网的设备流量都会走当前节点的模式（主模式），即相当于不启用局域网访问控制。</i></div>
-													<div><i>2&nbsp;&nbsp;当你设置默认规则为不通过代理，添加了主机走大陆白名单模式，则只有添加的主机才会走代理(大陆白名单模式)。</i></div>
-													<div><i>3&nbsp;&nbsp;当你设置默认规则为正在使用节点的模式，除了添加的主机才会走相应的模式，未添加的主机会走默认规则的模式。</i></div>
-													<div><i>4&nbsp;&nbsp;开启udp代理的情况下，建议勾选屏蔽QUIC，不屏蔽QUIC的话一些媒体网站如youtube使用QUIC流量，速度可能会比较慢</i></div>
-													<div><i>5&nbsp;&nbsp;关闭udp代理的情况下，建议勾选屏蔽QUIC，不屏蔽QUIC的话会直连访问http3网站，导致比如chatgpt，gemini等检测到国内ip地址</i></div>
-													<div><i>6&nbsp;&nbsp;匹配方式说明：「仅 MAC」对 IPv4 与 IPv6 同时生效；「仅 IP / CIDR」与「IP + MAC」仅对 IPv4 生效（适合 Wi-Fi 桥接虚拟机、旁路由与网段），开启 IPv6 代理时其 IPv6 流量按底部默认规则处理。</i></div>
-												</div>
 											</div>
 											<div id="tablet_9" style="display: none;">
 												<table id="table_addons" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable" >

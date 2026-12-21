@@ -57,9 +57,9 @@ fss_admin_fields_commit() {
 	' "$dir/fields" >"$dir/native.json" || return 1
 	# A stale page cannot use the generic settings endpoint as a second
 	# writer once the verified v2 store owns routing.
-	if [ -e /koolshare/configs/fancyss/shunt-ledger/state.json ] ||
+	if [ -e /koolshare/configs/fancyss/shunt-ledger/archive.json ] ||
 		[ -e /koolshare/configs/fancyss/shunt-ledger/txn.json ]; then
-		"$jq_bin" -e '.fields|keys|all(test("^(ss_acl_|ss_basic_shunt_|ssconf_basic_node$|fss_node_current(_identity)?$|ss_basic_(mode|proxy_ipv6)$)")|not)' "$dir/native.json" >/dev/null || return 1
+		"$jq_bin" -e '.fields|keys|all(test("^(ss_acl_|ss_basic_shunt_)")|not)' "$dir/native.json" >/dev/null || return 1
 	fi
 	local reply
 	reply=$(curl -fsS --noproxy '*' --max-time 30 -H 'Content-Type: application/json' --data-binary "@$dir/native.json" http://127.0.0.1:3030/_api/) || return 1

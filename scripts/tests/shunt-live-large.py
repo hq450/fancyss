@@ -97,9 +97,7 @@ def exercise(tmp, dual):
 
 def matrix(tmp, root, dual):
     call = H["bridge_caller"](tmp)
-    first = call("loadProfiles")
-    assert first["canActivate"]
-    assert call("confirmMigration", bridge="br32", baseRev=first["savedRev"], planId=first["planId"])["ok"]
+    H["automatic_start"](tmp, call)
 
     def apply(n, variant, op):
         view = call("loadProfiles")

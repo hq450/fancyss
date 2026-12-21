@@ -41,9 +41,7 @@ exec "$real" "$@"
 def exercise(tmp, dual):
     prepare(tmp, dual)
     call = H["bridge_caller"](tmp)
-    first = call("loadProfiles")
-    assert first["canActivate"], first.get("issues")
-    assert call("confirmMigration", bridge="br32", baseRev=first["savedRev"], planId=first["planId"])["ok"]
+    H["automatic_start"](tmp, call)
 
     def apply(nets):
         view = call("loadProfiles")
@@ -134,7 +132,7 @@ def exercise(tmp, dual):
     assert b"FSH" not in run("ipset", "list", "-n")
 
 
-def main(suite=exercise):
+def main(suite=exercise, legacy=None):
     mode = os.environ.get("FSS_STATIC_NS")
     if os.getpid() != 1 or mode not in ("dual", "degraded"):
         for mode in ("dual", "degraded"):
@@ -156,7 +154,7 @@ def main(suite=exercise):
     with tempfile.TemporaryDirectory(dir="/tmp") as wd:
         tmp = Path(wd)
         with DNS["authorities"](tmp), C["services"](tmp, bins, peer, dns=True, joint=True) as auth:
-            H["stage"](tmp, node, bins, auth, v6=True)
+            H["stage"](tmp, node, bins, auth, v6=True, legacy=legacy)
             suite(tmp, mode == "dual")
 
 

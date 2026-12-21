@@ -49,17 +49,11 @@ fss_admin_show_view() {
 			fss_catalog_usage preset "$2"
 		fi ;;
 	shunt-host)
-		# A pending/corrupt generation must never switch the page back to
-		# legacy writes. Only report ownership, never private file content.
-		local store=/koolshare/configs/fancyss/shunt-ledger mode=legacy
-		if [ -e "$store/state.json" ] || [ -L "$store/state.json" ] ||
-			[ -e "$store/txn.json" ] || [ -L "$store/txn.json" ] ||
-			[ -e "$store/catalog.pending" ] || [ -e "$store/archive.next" ] || [ -L "$store" ]; then
+		local store=/koolshare/configs/fancyss/shunt-ledger mode=protected
+		if [ -f "$store/archive.json" ] && [ ! -L "$store" ] && [ ! -L "$store/archive.json" ];then
 			mode=managed
-		elif [ -e "$store/archive.json" ]; then
-			jq -e '.data.appliedKey==null and .data.version==1' "$store/archive.json" >/dev/null 2>&1 || mode=protected
 		fi
-		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"b32.2","mode":"%s"}\n' "$mode" ;;
+		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"s06.1","mode":"%s"}\n' "$mode" ;;
 	shunt-monitor) /bin/sh /koolshare/scripts/ss_shunt_stats.sh monitor ;;
 	wan-dns)
 		. /koolshare/scripts/ss_wan.sh

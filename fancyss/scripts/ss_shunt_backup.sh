@@ -51,6 +51,9 @@ fss_export_native_backup() (
 		ledger=$(cd -P "$ledger" && pwd -P) || exit 1
 		printf '%s\n' '{"op":"archive-export"}' | "$node" shunt-journal --output-dir "$ledger" --stdin >"$work/profile" &&
 			jq -e '.version==1 and .profiles.version==2' "$work/profile" >/dev/null || exit 1
+		if [ -d "$ledger/extra" ];then
+			. "$root/scripts/ss_shunt_presets.sh" && extra_pack "$ledger" "$work/profile" "$work" || exit 1
+		fi
 	else
 		[ ! -e "$ledger/state.json" ] && [ ! -e "$root/configs/fancyss/shunt_profiles.json" ] &&
 			[ ! -e "$root/configs/fancyss/shunt_applied.json" ] || exit 1
@@ -221,18 +224,25 @@ fss_build_restore_stage() {
 			host:($target[0]+{nodes:$nodes,presets:$presets,rulesetRev:$rev})} end
 	' "$input" >"$dir/request" || return 1
 	ledger=$(fss_archive_prepare "$dir/configs") || return 1
+	if jq -e 'any(.shunt_profiles|objects|(.customPresets[],.appliedCustomPresets[]?); has("extra"))' "$input" >/dev/null;then
+		. "${node%/bin/node-tool}/scripts/ss_shunt_presets.sh" &&
+			extra_unpack "$ledger" "$input" "${node%/*}/geotool" "$dir" || return 1
+	fi
 	"$node" shunt-journal --output-dir "$ledger" --stdin <"$dir/request" >"$dir/receipt" &&
 		jq -e '.ok and (.status|IN("restored","initialized","migrated","adopted"))' "$dir/receipt" >/dev/null || return 1
-	if jq -e '.migration.status=="review"' "$dir/receipt" >/dev/null; then
-		echo_date "旧配置有无法等价迁移的项目，保留迁移原件，请核对后再启用。"
-	fi
+	if [ -f "${node%/bin/node-tool}/scripts/ss_shunt_presets.sh" ];then
+		. "${node%/bin/node-tool}/scripts/ss_shunt_presets.sh" || return 1
+		mkdir "$dir/compact" && extra_normalize "$node" "$ledger" "$dir/compact" >"$dir/new.receipt" &&
+			jq -e '.ok' "$dir/new.receipt" >/dev/null || return 1
+		echo '{"op":"archive-info"}' | "$node" shunt-journal --output-dir "$ledger" --stdin >"$dir/receipt" || return 1
+	else return 1;fi
 	# Preserve the target package registration. Construct all node and
 	# selector writes before taking the first mutation step.
 	awk -F= '$1~/^(softcenter_module_shadowsocks_|ss_basic_pkg_|ss_basic_version_local$)/' "$dir/db" >"$dir/nextdb" || return 1
 	jq -r --slurpfile n "$dir/nodes" --arg ts "$node_ts" '
 		. as $b | ($n[0]|map({key:.id,value:.identity})|from_entries) as $ids |
 		(.node_current|tostring) as $cur | (.node_failover_backup|tostring) as $fo |
-		((.global+.acl)|with_entries(select(.key|test("^(ss_basic_(pkg_|version_local$|enable$|status$)|ss_failover_(s4_3|pending)$)")|not)) |
+		((.global+.acl)|with_entries(select(.key|test("^(ss_acl_|ss_basic_shunt_|ss_basic_(pkg_|version_local$|enable$|status$)|ss_failover_(s4_3|pending)$)")|not)) |
 		. + {ss_basic_enable:0,ss_basic_status:0,fss_data_schema:2,fss_data_migrated:1,
 		fss_node_next_id:([($b.node_next_id|tonumber? // 1),(($b.nodes|map(._id|tonumber)|max//0)+1)]|max),
 		fss_node_current:$cur,ssconf_basic_node:$cur,fss_node_current_identity:($ids[$cur]//""),

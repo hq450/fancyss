@@ -2,10 +2,10 @@
 // owns the draft, the immutable preview and its eventual receipt.
 (function (w, d) {
 	'use strict';
-	var revision = 'b32.2', owner = 'checking', editor, bridge, loading;
+	var revision = 's06.1', owner = 'checking', editor, bridge, loading;
 	var active = false, visible = false, timer, generation = 0, polling = false;
 	var queued = false;
-	var touched = {}, initial = {}, oldView = false, requested = false;
+	var touched = {}, initial = {}, requested = false;
 	function el(id) { return d.getElementById(id); }
 	function notice(text) {
 		var box = el('fss_shunt_message');
@@ -49,22 +49,10 @@
 		if (changed()) throw Error('其他标签页有尚未提交的更改。请先还原这些更改并重新预览，未写入任何设置。');
 		return scope();
 	}
-	function trusted() { return owner === 'legacy'; }
-	function refuse() {
-		if (trusted()) return false;
-		notice(owner === 'managed' ? '当前由高级分流管理，请在高级分流中预览并应用。' : '尚未核实分流档案，已阻止旧设置覆盖。');
+	function ready(){ return owner === 'managed'; }
+	function refuse(){
+		notice('分流档案不可用，请检查插件安装或重新加载。');
 		return true;
-	}
-	function navigation() {
-		var guarded = !trusted();
-		d.body.classList.toggle('fss-routing-bound', guarded);
-		d.body.classList.toggle('fss-routing-inspect', oldView);
-		el('fss_shunt_legacy').textContent = trusted() ? '返回旧版访问控制' : '查看旧版访问控制（只读）';
-		if (guarded) {
-			['tablet_5','tablet_8'].forEach(function (id) { el(id).setAttribute('inert',''); });
-		} else {
-			['tablet_5','tablet_8'].forEach(function (id) { el(id).removeAttribute('inert'); });
-		}
 	}
 	function asset(tag, path) {
 		return new Promise(function (resolve, reject) {
@@ -103,7 +91,7 @@
 		if (loading || owner==='checking') return;
 		notice('正在加载高级分流…');
 		loading=Promise.all([asset('link','/res/app/shunt-v2.css'),
-			asset('script','/res/app/shunt-v2.js?v=3.6.12-b29.1')]).then(function() {
+			asset('script','/res/app/shunt-v2.js?v=3.6.12-s06.1')]).then(function() {
 			// ASUS httpd can return 404 for a CSS path with a query.
 			// Verify an in-sheet marker even when the cache key is stable.
 			if (w.getComputedStyle && w.getComputedStyle(el('fss_shunt_v2')).getPropertyValue('--fss-page-revision').trim() !== revision)
@@ -116,47 +104,47 @@
 			bridge=app.createFssBridge({
 				skin:function () {return d.body.getAttribute('skin')||'ASUSWRT';},
 				pageScope:check,
-				onMigrated:function () { owner='managed'; navigation(); notice(''); mount(); },
+
 				bindEditor:function (api) { editor=api; },
 				onReady:function () { if(queued){ queued=false; save(); } },
-				openLegacyAcl:legacy, openNodeEditor:function(id){if(w.open_node_card_editor)w.open_node_card_editor(id);},
-				openCustomPresetManager:function(){notice('定制规则集请在完成分流预览后管理。');}
+				openNodeEditor:function(id){if(w.open_node_card_editor)w.open_node_card_editor(id);}
 			});
 			if(bridge.bridgeVersion!==2 || bridge.profileSchemaVersion!==2 || bridge.isMock)throw Error('配置桥版本不兼容。');
 			w.FssBridge=bridge;
 			app.mount(el('fss_shunt_v2'),bridge);
 			active=true;
-			notice(owner==='managed' ? '' : '高级分流尚未接管，旧配置保持原状。');
+			notice('');
 			activity();
 		}).catch(function(error){notice(error.message);}).then(function(){loading=null;});
 	}
 	function inspect() {
 		owner='checking';
-		navigation();
+
 		return read('shunt-host').then(function (result) {
 			if (result.bridgeVersion!==2 || result.profileSchemaVersion!==2 || result.revision!==revision ||
-				['managed','legacy'].indexOf(result.mode)<0) throw Error('分流档案或接口版本无法核实，当前只读。请检查插件版本。');
+				result.mode!=='managed') throw Error('分流档案或接口版本无法核实，当前只读。请检查插件版本。');
 			owner=result.mode;
-			navigation();
+
 			if(visible)mount();
-		}).catch(function(error){owner='protected';navigation();notice(error.message);});
+		}).catch(function(error){owner='protected';notice(error.message);});
 	}
 	function tab(index) {
 		visible=index===6;
-		oldView=(index===8 || index===5) && !trusted();
-		navigation();
-		el('fss_legacy_notice').style.display=oldView?'':'none';
+
+
+
 		if(!visible){activity();return;}
 		if(owner==='protected')inspect();else mount();
 	}
-	function legacy() {
-		if (editor && editor.pending()) {notice('请先核对待确认的应用结果。');return;}
-		w.jQuery('#show_btn8').trigger('click');
-	}
 	function save() {
-		if(trusted())return false;
-		if(owner!=='managed'){refuse();return true;}
-		if(!visible)w.jQuery('#show_btn6').trigger('click');
+		if(!ready()) return refuse();
+		if(!visible) {
+			if (editor && (editor.pending() || (editor.unsaved && editor.unsaved()))) {
+				notice('请先暂存高级分流的修改，或等待上次操作完成。');
+				return true;
+			}
+			return false;
+		}
 		if(!editor){queued=true; notice('正在加载高级分流，完成后将预览更改。');return true;}
 		try { check(); notice(''); editor.preview(); } catch(e){notice(e.message);}
 		return true;
@@ -182,7 +170,7 @@
 		return true;
 	}
 	function remove(kind,id,key,done) {
-		if (trusted()) return false;
+
 		if (owner !== 'managed' || removing) { refuse(); return true; }
 		if (editor && (editor.pending() || (editor.unsaved && editor.unsaved()))) {
 			notice('请先暂存或放弃编辑中的更改。'); return true;
@@ -219,9 +207,9 @@
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
 		el('fss_shunt_retry').onclick=function(){ if(active)w.location.reload();else inspect(); };
-		el('fss_shunt_legacy').onclick=legacy;
-		el('fss_legacy_return').onclick=function(){w.jQuery('#show_btn6').trigger('click');};
+
+
 		inspect();
 	}
-	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,legacy:trusted};
+	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready};
 })(window,document);

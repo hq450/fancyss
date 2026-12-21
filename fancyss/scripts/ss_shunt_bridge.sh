@@ -107,19 +107,38 @@ bridge_locked() {
 	if [ "$method" != loadProfiles ] && ! jq -e --slurpfile r body '.savedRev==$r[0].baseRev' archive >/dev/null; then
 		bridge_error conflict "另一页面已更新档案，请重新读取。";return
 	fi
+	case "$method" in
+	readPreset|savePreset|deletePreset)
+		. /koolshare/scripts/ss_shunt_presets.sh || return 1
+		extra_request || bridge_error failed "定制规则操作失败，请刷新档案后重试。"
+		return ;;
+	esac
 	if [ "$method" = discardDraft ]; then
 		jq -ce '{op:"archive-discard",baseRev}' body | bridge_store |
 			jq -ce '{ok,status,savedRev,appliedRev,conflict:(.status=="conflict")}' | bridge_receipt
 		return $?
 	fi
-	if ! jq -e '.appliedRev!=null' archive >/dev/null || [ ! -s "$ledger/state.json" ]; then
-		if type host_onboard >/dev/null 2>&1; then host_onboard; else bridge_unattached; fi
-		return $?
+	if [ ! -s "$ledger/state.json" ];then
+		if ! type host_prepare >/dev/null 2>&1;then bridge_unattached;return;fi
+		host_prepare &&
+			jq -ce '{snapshot:.}' initial >applied &&
+			jq -ce --slurpfile a archive '{snapshot:(. + {profiles:$a[0].profiles,customPresets:$a[0].customPresets})}' initial >saved || return 1
+		if [ "$method" = loadProfiles ] && ! jq -e '.mainId!=""' initial >/dev/null;then
+			jq -cn --slurpfile s initial --slurpfile a archive --slurpfile r body '
+				$a[0] as $ar | $s[0] as $src |
+				{nodes:[],currentNode:null,presets:($src.presets+$ar.customPresets),
+				 mainMode:$src.mainMode,proxyIpv6:$src.proxyIpv6,capabilities:$src.capabilities,
+				 rulesetRev:$src.rulesetRev,catalogRev:"empty",slots:{},occupiedPorts:[],lanDevices:[]} as $ctx |
+				{method:"loadProfiles",requestId:$r[0].requestId,ok:true,status:"ok",schemaVersion:2,profiles:$ar.profiles,
+				 appliedProfiles:$src.profiles,savedRev:$ar.savedRev,appliedRev:$src.profiles.rev,
+				 runtimeState:"disabled",context:$ctx,runningContext:($ctx+{awaitingNode:true}),rulesetRev:$src.rulesetRev,catalogRev:"empty"}'
+			return
+		fi
+	else
+		echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
+			echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
+		bridge_refresh || { bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。";return; }
 	fi
-	if [ "$method" = confirmMigration ]; then bridge_error conflict "其他页面已完成迁移，请刷新。";return; fi
-	echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
-		echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
-	bridge_refresh || { bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。";return; }
 	if [ "$method" = loadProfiles ]; then bridge_load;return $?;fi
 	bridge_plan || rc=$?
 	case "$rc" in
@@ -129,7 +148,7 @@ bridge_locked() {
 	esac
 	[ "$method" != planChanges ] || return 0
 	if [ "$method" = applyChanges ] && ! bridge_runtime_ready; then
-		bridge_error failed "运行宿主尚未就绪，未修改配置。";return
+		bridge_error failed "插件未运行，请先暂存分流配置，启用后再应用。";return
 	fi
 	if [ "$method" = saveProfiles ] || ! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
 		jq -ce '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1)}' body | bridge_store >saved.result || return 1
@@ -144,6 +163,9 @@ bridge_locked() {
 	# B24 rechecks the new internal revision. Preserve the browser's
 	# original pre-save confirmation separately in the external receipt.
 	bridge_runtime_apply || return 1
+	if [ -d "$ledger/extra" ] && jq -e '.ok and .done' runtime.result >/dev/null;then
+		. /koolshare/scripts/ss_shunt_presets.sh && extra_gc "$ledger" || :
+	fi
 	jq -ce --arg id "$rid" 'select(.requestId==$id and .done==true and
 		(.status|IN("applied","noop","conflict","failed","failed_rolled_back","failed_rollback_error"))) |
 		{ok,status,savedRev,appliedRev,tier,affectedServices,message,recovery,execution,elapsedMs}' runtime.result | bridge_receipt
@@ -165,8 +187,16 @@ bridge_status() {
 bridge_execute() (
 	local prior signature
 	if [ "$method" = getApplyStatus ]; then bridge_status;return;fi
+	case "$method" in
+	planChanges|saveProfiles|applyChanges)
+		if [ -s "$ledger/archive.json" ] && jq -e '.data.origin=="native"' "$ledger/archive.json" >/dev/null &&
+			! jq -e 'all(.profiles|(.devices[],.remaining_xray)|.rules[];
+				.match_type!="custom" and ((.custom_domains//[])+(.custom_ips//[])|length)==0)' body >/dev/null;then
+			bridge_error failed "请先在定制规则中建立集合，再选择集合及出口。";return
+		fi ;;
+	esac
 	exec 4>"$profile_root/serialize" && flock -x 4 || exit 1
-	if [ "$method" != loadProfiles ] && [ "$method" != planChanges ]; then
+	if [ "$method" != loadProfiles ] && [ "$method" != readPreset ] && [ "$method" != planChanges ]; then
 		signature=$(jq -er .intent meta) || exit 1
 		if [ -e "$receipt" ]; then
 			read -r prior <"$receipt/owner" && [ "$prior" = "$actor" ] &&
@@ -186,7 +216,7 @@ bridge_execute() (
 	bridge_host_call >reply && jq -e --arg method "$method" --arg id "$rid" \
 		'.method==$method and .requestId==$id and (.ok|type=="boolean")' reply >/dev/null ||
 		bridge_error failed "未取得有效回执，请检查运行状态。" >reply || exit 1
-	if [ "$method" != loadProfiles ] && [ "$method" != planChanges ]; then
+	if [ "$method" != loadProfiles ] && [ "$method" != readPreset ] && [ "$method" != planChanges ]; then
 		cp reply "$receipt/next" && mv "$receipt/next" "$receipt/result" || exit 1
 	fi
 	cat reply
@@ -203,6 +233,8 @@ bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执�
 rm -f source lists adoption initial candidate initial.plan initial.preview bridges caps dns.settings white_domain white_ip black_domain black_ip seed first head \
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time
+rm -rf compiled decoded
+rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes
 : >done
 i=0
 while [ -d "$job" ] && [ "$i" -lt 30 ];do sleep 1;i=$((i+1));done

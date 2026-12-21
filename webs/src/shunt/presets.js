@@ -79,6 +79,19 @@ function parseList(items, builtin, ip) {
 }
 
 function parseItem(item, custom) {
+  if (item.extra && item.custom === true) {
+    const get = (kind, refs) => {
+      const digest = item.extra[kind];
+      const tags = item.extra[refs] || [];
+      if (!Array.isArray(tags) || tags.some(t => typeof t !== 'string' || !/^[A-Za-z0-9_.@-]+$/.test(t)) ||
+          (digest !== '' && !/^[0-9a-f]{32}$/.test(digest))) return null;
+      const values = tags.map(t => 'geo' + kind + ':' + t);
+      if (digest) values.unshift('ext:geo' + kind + '_extra_' + digest.slice(0, 16) + '.dat:FSS');
+      return values;
+    };
+    const names = get('site', 'siteRefs'), nets = get('ip', 'ipRefs');
+    return names && nets && (names.length || nets.length) ? result('exact', names, nets) : unsupported;
+  }
   for (const key of ['custom', 'customPreset']) {
     if (has(item, key) && typeof item[key] !== 'boolean') return unsupported;
   }

@@ -236,6 +236,7 @@ export function createMockBridge(options = {}) {
         if (loaded.error) {
           recovery = { ...entry, ok: false, status: loaded.error, message: loaded.message };
         } else {
+          if (Array.isArray(entry.presets)) presets.splice(0,presets.length,...entry.presets);
           profiles = loaded.saved;
           appliedProfiles = loaded.running;
           savedRev = entry.savedRev;
@@ -265,7 +266,7 @@ export function createMockBridge(options = {}) {
     try {
       storage.setItem(storageKey, JSON.stringify({
         ok: true, status: 'ok', schemaVersion: SCHEMA_VERSION, profiles, appliedProfiles, savedRev, appliedRev, runtimeState,
-        mainMode, proxyIpv6, runningContext,
+        mainMode, proxyIpv6, runningContext, presets,
       }));
     } catch {
       // Private browsing or quota limits may make storage unavailable.
@@ -397,6 +398,32 @@ export function createMockBridge(options = {}) {
     getSlots: () => options.slots,
     getOccupiedPorts: () => options.occupiedPorts,
     getPresets: () => presets,
+    async readPreset(baseRev,id) {
+      const preset = presets.find(p=>p.id===id && (p.custom || p.customPreset));
+      return {ok:!!preset && baseRev===savedRev,preset:preset && snapshot(preset)};
+    },
+    async savePreset(baseRev,item) {
+      if (baseRev!==savedRev) return {ok:false,message:'档案已变化，请重新载入。'};
+      const idx=presets.findIndex(p=>p.id===item.id);
+      if (idx>=0 && !presets[idx].custom && !presets[idx].customPreset) return {ok:false};
+      const row={...snapshot(item),name:item.label,custom:true,group:'定制规则'};
+      if (idx<0) presets.push(row); else presets.splice(idx,1,row);
+      profiles.rev=++savedRev;
+      runtimeState='draft_pending';
+      plans.clear(); persist();
+      return {ok:true,status:'saved',savedRev,appliedRev};
+    },
+    async deletePreset(baseRev,id) {
+      if (baseRev!==savedRev) return {ok:false};
+      const idx=presets.findIndex(p=>p.id===id && (p.custom || p.customPreset));
+      if (idx<0 || [profiles,appliedProfiles].some(doc=>[...doc.devices,doc.remaining_xray].some(
+        card=>card.rules.some(r=>r.match_type==='preset' && r.preset_id===id)))) return {ok:false,message:'仍有规则引用此集合。'};
+      presets.splice(idx,1);
+      profiles.rev=++savedRev;
+      runtimeState='draft_pending';
+      plans.clear();persist();
+      return {ok:true,status:'saved',savedRev,appliedRev};
+    },
     getRulesetRev: () => rulesetRev,
     getCatalogRev: () => catalogRev,
     getLanDevices: () => lanDevices,
@@ -473,6 +500,7 @@ export function createMockBridge(options = {}) {
       savedRev += 1;
       appliedRev = savedRev;
       profiles = { ...snapshot(appliedProfiles), rev: savedRev };
+      presets.splice(0,presets.length,...snapshot(runningContext.presets));
       appliedProfiles = snapshot(profiles);
       runtimeState = 'applied';
       persist();
@@ -571,14 +599,8 @@ export function createMockBridge(options = {}) {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
-    openCustomPresetManager() {
-      alert('在路由器端将打开自定义规则合集管理器');
-    },
     openNodeEditor(nodeId) {
       alert(`在路由器端将跳转编辑节点 #${nodeId}`);
-    },
-    openLegacyAcl() {
-      alert('在路由器端将跳转打开旧版访问控制入口');
     },
   };
 }

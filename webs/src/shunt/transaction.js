@@ -38,7 +38,7 @@ export function readLoadedProfiles(res) {
     return { error: 'corrupted', message: '档案内容与声明的版本不一致。' };
   }
   if (!isRevision(savedRev) || !isRevision(appliedRev) || savedRev < appliedRev ||
-      !['applied', 'draft_pending', 'rolled_back', 'rollback_failed'].includes(runtimeState) ||
+      !['applied', 'draft_pending', 'rolled_back', 'rollback_failed', 'disabled'].includes(runtimeState) ||
       (runtimeState === 'applied' && savedRev !== appliedRev)) {
     return { error: 'error', message: '无法核实配置修订号或运行状态，请稍后重试。' };
   }
@@ -69,7 +69,8 @@ export { planContextKey } from './planContext.js';
 export function runningContextReady(ctx) {
   return Boolean(ctx && ctx.ok !== false && ctx.routingCompiled !== false &&
     [1, 2, 3, 5, 6, 7].includes(ctx.mainMode) && typeof ctx.proxyIpv6 === 'boolean' &&
-    Array.isArray(ctx.nodes) && ctx.currentNode?.id && ctx.nodes.some(n => n?.id === ctx.currentNode.id) &&
+    Array.isArray(ctx.nodes) && ((ctx.awaitingNode === true && !ctx.nodes.length && ctx.currentNode === null) ||
+      (ctx.currentNode?.id && ctx.nodes.some(n => n?.id === ctx.currentNode.id))) &&
     Array.isArray(ctx.presets) && ctx.capabilities && typeof ctx.capabilities === 'object' && !Array.isArray(ctx.capabilities));
 }
 
