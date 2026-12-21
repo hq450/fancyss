@@ -3026,7 +3026,9 @@ domain:bdsmtubexxx.com
 domain:bdsmtv.cc
 domain:bearteach.com
 domain:beascoremodel.com
+domain:beastgames.com
 domain:beastiegals.com
+domain:beastphilanthropy.org
 domain:beastysexlinks.com
 domain:beastythumbs.com
 domain:beatbd.com
@@ -8560,6 +8562,7 @@ domain:feacbook.com
 domain:feacbooke.com
 domain:feacebook.com
 domain:feanonlinear.com
+domain:feastables.com
 domain:featurecam.com
 domain:fecbbok.com
 domain:fecbooc.com
@@ -13490,6 +13493,7 @@ domain:kktix.com
 domain:kktv.com.tw
 domain:kktv.me
 domain:klik.me
+domain:kling.ai
 domain:kmdhyy.com
 domain:kmeleonbrowser.org
 domain:kmff17.com
@@ -14068,6 +14072,7 @@ domain:luckymobile.ca
 domain:luckysrv.de
 domain:ludepress.com
 domain:lululu.one
+domain:lunchly.com
 domain:lunchwithpype.com
 domain:luoli.info
 domain:luotihg-tv.buzz
@@ -15590,6 +15595,9 @@ domain:mr-tireman.jp
 domain:mradx.net
 domain:mray.club
 domain:mrbdsm.com
+domain:mrbeast.store
+domain:mrbeastburger.com
+domain:mrbeastjobs.com
 domain:mrchewsasianbeaver.com
 domain:mrcong.com
 domain:mrdeepfakes.com
@@ -21616,6 +21624,7 @@ domain:themeforest.net
 domain:themercury.com.au
 domain:themessengeradelaide.com.au
 domain:themilfmovies.com
+domain:themostdangerousgames.com
 domain:themoviedb.org
 domain:thenationalpulse.com
 domain:thenewgirlspooping.com

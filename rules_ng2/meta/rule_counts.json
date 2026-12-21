@@ -1,20 +1,20 @@
 {
-  "generated_at": 1797799126,
-  "date": "2026-12-21",
+  "generated_at": 1797885381,
+  "date": "2026-12-22",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "a243287255058825f8e1a1739167f7d5",
-      "size": 2804363
+      "md5": "5402636014060965a98b71bb06cd036c",
+      "size": 2805056
     },
     "geoip.dat": {
-      "md5": "48204a9bfed8bf6004ae735b2b300dfb",
-      "size": 83098
+      "md5": "7c37c392773f284da007bafb10a3a0f5",
+      "size": 83264
     }
   },
   "site": {
     "ai": {
-      "total": 252
+      "total": 253
     },
     "apple": {
       "total": 1668
@@ -62,7 +62,7 @@
       "total": 223
     },
     "games": {
-      "total": 891
+      "total": 913
     },
     "games-cn": {
       "total": 37
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25915
+      "total": 25924
     },
     "pubg": {
       "total": 15
@@ -153,10 +153,10 @@
       "ipv6": 80
     },
     "cn": {
-      "total": 5412,
-      "ipv4": 4110,
-      "ipv6": 1302,
-      "ipv4_ips": 285097727
+      "total": 5419,
+      "ipv4": 4109,
+      "ipv6": 1310,
+      "ipv4_ips": 285100031
     },
     "discord": {
       "total": 13,
@@ -190,9 +190,9 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 252,
+      "site_count": 253,
       "ip_count": 0,
-      "total": 252
+      "total": 253
     },
     "openai": {
       "site_assets": [
@@ -387,9 +387,9 @@
         "games"
       ],
       "ip_assets": [],
-      "site_count": 891,
+      "site_count": 913,
       "ip_count": 0,
-      "total": 891
+      "total": 913
     },
     "pubg": {
       "site_assets": [
@@ -537,17 +537,17 @@
         "private"
       ],
       "site_count": 107989,
-      "ip_count": 5440,
-      "total": 113429
+      "ip_count": 5447,
+      "total": 113436
     },
     "proxy": {
       "site_assets": [
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25915,
+      "site_count": 25924,
       "ip_count": 0,
-      "total": 25915
+      "total": 25924
     },
     "gfw": {
       "site_assets": [

@@ -114,6 +114,7 @@ domain:jules.google
 domain:jules.google.com
 domain:kimi.ai
 domain:kiro.dev
+domain:kling.ai
 domain:labs.google
 domain:labs.google.com
 domain:labstailwind.pa.googleapis.com
