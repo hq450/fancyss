@@ -8,7 +8,7 @@ if [ -d "$ledger" ] && [ ! -L "$ledger" ]; then
 fi
 
 bridge_host_call() (
-	exec 6</var/lock/fancyss.lock 7</var/lock/fancyss-online-update.lock 8</var/lock/koolss.lock 9</var/lock/fss_shunt_hot_reload.lock || exit 1
+	exec 6>>/var/lock/fancyss.lock 7>>/var/lock/fancyss-online-update.lock 8>>/var/lock/koolss.lock 9>>/var/lock/fss_shunt_hot_reload.lock || exit 1
 	flock -x 6 && flock -x 7 && flock -x 8 && flock -x 9 || exit 1
 	bridge_locked
 )
@@ -64,12 +64,14 @@ bridge_refresh() {
 # on the worker never holds a form/rule/runtime lock. The runtime must repeat
 # the revision, key and tier checks under those locks.
 bridge_runtime_ready() {
+	if [ -s "$ledger/ingress" ]; then host_attached && [ "$(dbus get ss_basic_enable)" = 1 ]; return; fi
 	local pid start
 	read -r pid start <"$profile_root/runtime" || return 1
 	fss_admin_uint "$pid" && [ "$pid" -gt 1 ] &&
 		[ "$(awk '$3!="Z"{print $22}' "/proc/$pid/stat" 2>/dev/null)" = "$start" ]
 }
 bridge_runtime_apply() {
+	if [ -s "$ledger/ingress" ]; then host_apply; return; fi
 	local n=0
 	echo '{"op":"state"}' | bridge_store |
 		jq -ce --arg id "$rid" --slurpfile plan preview '{requestId:$id,key:.saved.key,rev:.saved.rev,tier:$plan[0].tier}' >target || return 1

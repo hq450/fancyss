@@ -29,7 +29,7 @@ interrupt_config_workers() {
 		esac
 	done
 }
-if [ "$action" = stop ]; then
+if [ "$action" = stop ] && [ ! -s /koolshare/configs/fancyss/shunt-ledger/ingress ]; then
 	if ! (exec 9>/var/lock/fancyss.lock; flock -n 9) || ! (exec 9>/var/lock/koolss.lock; flock -n 9); then
 		interrupt_config_workers
 		# A killed worker may have left its lock FD in a detached daemon.

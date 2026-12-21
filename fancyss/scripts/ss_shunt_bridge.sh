@@ -8,6 +8,9 @@ set -f
 . /koolshare/scripts/ss_admin_profile.sh || exit 1
 . /koolshare/scripts/ss_shunt_archive.sh || exit 1
 . /koolshare/scripts/ss_shunt_bridge_host.sh || exit 1
+if [ -f /koolshare/scripts/ss_shunt_host.sh ]; then
+	. /koolshare/scripts/ss_shunt_host.sh || exit 1
+fi
 
 bridge_store() {
 	"$profile_tool" shunt-journal --output-dir "$ledger" --stdin
@@ -66,6 +69,11 @@ bridge_plan() {
 		fss_profile_hash "$external" || return 1
 	external="sha256:$external"
 	if [ "$method" = planChanges ]; then
+		if [ -s "$ledger/ingress" ]; then
+			jq -ce 'if .ok and (.hasAnyDiff or .baseRev!=.confirmation.appliedRev) then
+				.tier=4 | .needsRestart=true | .mayInterruptConnections=true | .tierLabel="需重启所选网桥的代理与 DNS" else . end' preview >host.preview &&
+			mv host.preview preview || return 1
+		fi
 		jq -ce --arg external "$external" --slurpfile req body '
 			{ok,status,baseRev,planId:(if .planId then $external else null end),candidateDigest,catalogRev,rulesetRev,tier,tierLabel,needsRestart,
 			 mayInterruptConnections,affectedDevices,changedServices,changedRuleCount,errors,warnings,risks,hasAnyDiff,
@@ -101,9 +109,10 @@ bridge_locked() {
 		return $?
 	fi
 	if ! jq -e '.appliedRev!=null' archive >/dev/null || [ ! -s "$ledger/state.json" ]; then
-		bridge_unattached
+		if type host_onboard >/dev/null 2>&1; then host_onboard; else bridge_unattached; fi
 		return $?
 	fi
+	if [ "$method" = confirmMigration ]; then bridge_error conflict "其他页面已完成迁移，请刷新。";return; fi
 	echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
 		echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
 	bridge_refresh || { bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。";return; }
@@ -187,7 +196,8 @@ rid=$(jq -er .requestId meta) && method=$(jq -er .method meta) &&
 receipt=$profile_root/r-$rid
 bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执行未完成。" >result || exit 1
 # Only the response and a bounded, session-bound receipt survive execution.
-rm -f catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats \
+rm -f source lists adoption initial candidate initial.plan initial.preview bridges caps dns.settings white_domain white_ip black_domain black_ip seed first head \
+	old next restore host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time
 : >done
 i=0

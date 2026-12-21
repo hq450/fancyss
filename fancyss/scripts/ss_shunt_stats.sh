@@ -9,6 +9,10 @@ ss_basic_mode="$(dbus get ss_basic_mode 2>/dev/null)"
 
 OUTPUT_FILE="/tmp/upload/ss_shunt_stats.json"
 XRAY_CONFIG_FILE="/koolshare/ss/xray.json"
+if [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] && [ -f /tmp/fancyss-host/active ]; then
+	read -r host_slot </tmp/fancyss-host/active
+	case "$host_slot" in a|b) XRAY_CONFIG_FILE="/tmp/fancyss-host/$host_slot/xray.json" ;; esac
+fi
 XRAY_API_SERVER="127.0.0.1:10085"
 OUTPUT_MODE="${1:-api}"
 FOLLOW_WS_STATE_FILE="/var/run/fancyss-shunt-stats-follow.state"
@@ -262,12 +266,14 @@ get_main_xray_pid() {
 		[ -r "/proc/${pid}/cmdline" ] || continue
 		cmdline="$(tr '\000' ' ' < "/proc/${pid}/cmdline" 2>/dev/null)"
 		case "${cmdline}" in
-		*"/koolshare/bin/xray run -c /koolshare/ss/xray.json"*)
+		*"/koolshare/bin/xray run -c $XRAY_CONFIG_FILE "*)
+			[ "/proc/$pid/exe" -ef /koolshare/bin/xray ] || continue
 			printf '%s\n' "${pid}"
 			return 0
 			;;
 		esac
 	done
+	[ "$XRAY_CONFIG_FILE" = /koolshare/ss/xray.json ] || return 1
 	ps w 2>/dev/null | awk '
 		$0 ~ /\/koolshare\/bin\/xray run -c \/koolshare\/ss\/xray\.json/ {
 			print $1

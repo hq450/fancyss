@@ -262,7 +262,7 @@ backup_tar_do(){
 		ss_parse_ip_geoip.sh ss_partial_apply.sh ss_pkg_meta.sh ss_posix_cksum.awk \
 		ss_proc_status.sh ss_reboot_job.sh ss_rule_update.sh ss_shunt_archive.sh \
 		ss_shunt_backup.sh ss_shunt_bridge.sh ss_shunt_bridge_host.sh ss_shunt_catalog.sh \
-		ss_shunt_dispatch.sh ss_shunt_hot_reload.sh ss_shunt_managed.sh ss_shunt_stats.sh \
+		ss_shunt_dispatch.sh ss_shunt_host.sh ss_shunt_hot_reload.sh ss_shunt_managed.sh ss_shunt_stats.sh \
 		ss_shunt_transaction.sh ss_smartdns_cache.sh ss_status.sh ss_status_daemon.sh \
 		ss_status_main.sh ss_status_reset.sh ss_status_ws.sh ss_subscribe_profile.sh \
 		ss_subscribe_profile_lib.sh ss_update.sh ss_update_common.sh ss_wan.sh \
@@ -318,7 +318,7 @@ backup_tar_do(){
 	backup_tar_copy_file /koolshare/ss/ssconfig.sh "${target_dir}/ss/" || return 1
 	backup_tar_copy_file /koolshare/ss/version "${target_dir}/ss/" || return 1
 	backup_tar_copy_file /koolshare/ss/websocket "${target_dir}/ss/" || return 1
-	for _item in ss_shunt_chinadns.sh ss_shunt_cold.sh ss_shunt_dual.sh ss_shunt_helpers.sh \
+	for _item in ss_shunt_chinadns.sh ss_shunt_cold.sh ss_shunt_dual.sh ss_shunt_engine.sh ss_shunt_helpers.sh \
 		ss_shunt_launch.sh ss_shunt_ondemand.sh ss_shunt_slots.sh ss_shunt_smartdns.sh \
 		ss_shunt_tcp4.sh ss_shunt_tiers.sh ss_shunt_trial.sh ss_shunt_txn_lab.sh \
 		ss_shunt_udp4.sh

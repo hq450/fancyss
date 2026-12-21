@@ -2,7 +2,7 @@
 // owns the draft, the immutable preview and its eventual receipt.
 (function (w, d) {
 	'use strict';
-	var revision = 'b28.1', owner = 'checking', editor, bridge, loading;
+	var revision = 'b32.2', owner = 'checking', editor, bridge, loading;
 	var active = false, visible = false, timer, generation = 0, polling = false;
 	var queued = false;
 	var touched = {}, initial = {}, oldView = false, requested = false;
@@ -115,7 +115,9 @@
 			}
 			bridge=app.createFssBridge({
 				skin:function () {return d.body.getAttribute('skin')||'ASUSWRT';},
-				pageScope:check, bindEditor:function (api) { editor=api; },
+				pageScope:check,
+				onMigrated:function () { owner='managed'; navigation(); notice(''); mount(); },
+				bindEditor:function (api) { editor=api; },
 				onReady:function () { if(queued){ queued=false; save(); } },
 				openLegacyAcl:legacy, openNodeEditor:function(id){if(w.open_node_card_editor)w.open_node_card_editor(id);},
 				openCustomPresetManager:function(){notice('定制规则集请在完成分流预览后管理。');}

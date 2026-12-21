@@ -40,6 +40,11 @@ def serve():
                         reply=("proxy"+i).encode()
                 if s.getsockname()[1]==38080:
                     request=conn.recv(4096)
+                    # Opt-in fault in the isolated WAN working directory.
+                    if request.startswith(b"GET /b16 ") and os.path.isfile("reject-once"):
+                        os.unlink("reject-once")
+                        conn.sendall(b"HTTP/1.1 503 Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+                        continue
                     if request.startswith(b"GET /hold "):
                         threading.Thread(target=hold,args=(conn.dup(),reply),daemon=True).start()
                         continue

@@ -31,6 +31,14 @@ if [ "$1" = apply ]; then . /koolshare/scripts/base.sh; fi
 . /koolshare/scripts/ss_log.sh
 . /koolshare/scripts/ss_partial_apply.sh
 . /koolshare/scripts/ss_shunt_archive.sh || exit 1
+case "$SERVICE_ACTION" in
+start|start_nat|restart|apply|stop|failover)
+	if [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress.next ]; then
+		. /koolshare/scripts/ss_shunt_host.sh || exit 1
+		host_service "$SERVICE_ACTION"
+		exit $?
+	fi ;;
+esac
 . /koolshare/scripts/ss_cron.sh
 WAN_STATE=/var/run/fancyss-wan.context
 if [ "$1" = apply ]; then

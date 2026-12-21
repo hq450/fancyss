@@ -73,6 +73,27 @@ const savedRev = ref(0);
 const appliedRev = ref(0);
 const runtimeState = ref('loading');
 const loadState = ref('loading');
+const migration = ref(null);
+const ingress = ref('');
+const accepted = ref(false);
+
+async function confirmMigration() {
+  const m = migration.value;
+  if (!m?.canActivate || !m.bridges.includes(ingress.value) || !accepted.value || saving.value) return;
+  saving.value = true;
+  let reload = false;
+  try {
+    const r = await props.bridge.confirmMigration({baseRev:m.savedRev, planId:m.planId, bridge:ingress.value});
+    reload = r.ok;
+    if (!reload) loadErrorMsg.value = r.message || '迁移未生效，请重新加载后核对。';
+  } catch {
+    loadErrorMsg.value = '没有收到确认结果，请重新加载以核对运行版本。';
+  } finally {
+    saving.value = false;
+    accepted.value = false;
+  }
+  if (reload) await reloadFromBridge();
+}
 const loadErrorMsg = ref('');
 const diagnosticRaw = ref(null);
 const editGen = ref(0);
@@ -336,6 +357,15 @@ async function reloadFromBridge() {
     }
     const res = await props.bridge.loadProfiles();
     if (seq !== loadSeq) return;
+    if (res?.status === 'migration_pending' && !res.ok && Array.isArray(res.bridges) && props.bridge.confirmMigration) {
+      migration.value = res;
+      ingress.value = '';
+      accepted.value = false;
+      loadErrorMsg.value = res.message || '';
+      loadState.value = 'migration';
+      return;
+    }
+    migration.value = null;
     diagnosticRaw.value = res?.profiles ?? res ?? null;
     const result = readLoadedProfiles(res);
     if (result.error) {
@@ -1031,7 +1061,29 @@ function downloadDiagnosticJson() {
     </header>
 
     <!-- Read-Only Recovery Screen (Load Failure / Corrupted JSON / Future Schema / Missing Production Bridge) -->
-    <section v-if="isReadOnlyBlocked" class="fss-recovery-panel" role="alert">
+    <section v-if="migration && loadState==='migration'" class="fss-recovery-panel fss-migration" aria-label="确认高级分流迁移">
+      <strong>确认迁移到高级分流</strong>
+      <p>检测到 {{ migration.devices }} 台设备、{{ migration.rules }} 条规则。当前主节点为「{{ migration.mainName || '未选择' }}」。</p>
+      <p>仅接管所选网桥的流量。首次启用将验证代理出口和 DNS，成功后保存运行版。原 ACL 保留，后续草稿须单独应用。</p>
+      <ul v-if="migration.issues?.length">
+        <li v-for="(issue,i) in migration.issues" :key="i">{{ issue.message || issue.code }}</li>
+      </ul>
+      <p v-if="loadErrorMsg" class="fss-recovery-msg">{{ loadErrorMsg }}</p>
+      <template v-if="migration.canActivate">
+        <label>接管入口
+          <select class="fss-select" v-model="ingress" :disabled="saving" aria-label="接管入口">
+            <option disabled value="">请选择网桥</option>
+            <option v-for="port in migration.bridges" :key="port" :value="port">{{ port }}</option>
+          </select>
+        </label>
+        <label><input type="checkbox" v-model="accepted" :disabled="!ingress || saving"> 我已核对迁移提示，确认接管 {{ ingress || '所选网桥' }} 并启用新配置</label>
+      </template>
+      <div class="fss-recovery-actions">
+        <button v-if="migration.canActivate" class="fss-btn fss-btn--primary" type="button" :disabled="saving || !ingress || !accepted" @click="confirmMigration">{{ saving ? '正在验证并启用…' : '确认迁移并启用' }}</button>
+        <button class="fss-btn fss-btn--ghost" type="button" :disabled="saving" @click="reloadFromBridge">重新核对</button>
+      </div>
+    </section>
+    <section v-else-if="isReadOnlyBlocked" class="fss-recovery-panel" role="alert">
       <div class="fss-recovery-head">
         <span>🛡️</span>
         <strong>
@@ -1380,6 +1432,11 @@ function downloadDiagnosticJson() {
 </template>
 
 <style scoped>
+.fss-migration { color:var(--fss-text); display:grid; gap:14px; overflow-wrap:anywhere; }
+.fss-migration p { margin:0; line-height:1.65; }
+.fss-migration label { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.fss-migration select { max-width:100%; min-width:150px; }
+
 .fss-execution { margin:8px 0; border-left:3px solid var(--fss-proxy); padding:10px 14px; color:var(--fss-text-2); background:var(--fss-surface); line-height:1.75; }
 .fss-execution summary { cursor:pointer; color:var(--fss-text); font-weight:600; }
 .fss-adv-shunt {

@@ -1,0 +1,333 @@
+#!/bin/sh
+# Service adapter for a single explicitly approved downstream LAN bridge.
+# No public RPC. The caller owns the service and firewall writer locks.
+umask 077
+export LC_ALL=C
+PATH=/koolshare/bin:/koolshare/scripts:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+bins=/koolshare/bin
+tool=$bins/node-tool
+proc=$bins/proc-tool
+dat=/koolshare/ss/rules_ng2/dat
+root=/tmp/fancyss-host
+iface=$2
+source_file=$3
+private_dir() {
+	[ -d "$1" ] && [ ! -L "$1" ] && ls -nd "$1" | awk '$1=="drwx------" && $3==0{ok=1}END{exit !ok}'
+}
+regular() {
+	[ -f "$1" ] && { [ ! -L "$1" ] || { [ "$1" = "$tool" ] && [ "$(readlink "$1")" = /data/node-tool ]; }; }
+}
+fail() { echo "shunt: $1" >&2; exit "$2"; }
+. /koolshare/ss/ss_shunt_helpers.sh || exit 1
+. /koolshare/ss/ss_shunt_dual.sh || exit 1
+. /koolshare/ss/ss_shunt_ondemand.sh || exit 1
+. /koolshare/scripts/ss_dns_chinadns.sh || exit 1
+. /koolshare/scripts/ss_wan.sh || exit 1
+. /koolshare/scripts/ss_dns_joint.sh || exit 1
+printf '%s\n' "$iface" | grep -Eq '^br[0-9]{1,4}$' || exit 1
+[ -d "$root" ] || mkdir "$root" || exit 1
+private_dir "$root" && cd "$root" || exit 1
+if [ ! -s owner ]; then
+	set -C
+	awk -F- '{print $1 substr($2,1,4)}' /proc/sys/kernel/random/uuid >owner || exit 1
+	set +C
+fi
+regular owner && read -r id <owner && printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{12}$' || exit 1
+active=""
+if [ -e active ]; then
+	regular active && read -r active <active || exit 1
+	case "$active" in a|b) ;; *) exit 1 ;; esac
+fi
+
+owned() {
+	local pid ticks binary="$2" cfg="$3"
+	regular "$1" && read -r pid ticks <"$1" || return 1
+	case "$pid:$ticks" in *[!0-9:]*|:*|*:) return 1 ;; esac
+	[ "$pid" -gt 1 ] && [ "$(h_start "$pid")" = "$ticks" ] &&
+		[ "/proc/$pid/exe" -ef "$binary" ] &&
+		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$cfg"
+}
+stop_worker() {
+	local pid ticks n=0
+	[ -e "$1" ] || return 0
+	regular "$1" && read -r pid ticks <"$1" || return 1
+	case "$pid:$ticks" in *[!0-9:]*|:*|*:) return 1 ;; esac
+	if [ "$(h_start "$pid")" = "$ticks" ]; then
+		owned "$@" && kill -TERM "$pid" || return 1
+		while [ "$(h_start "$pid")" = "$ticks" ]; do
+			n=$((n+1));[ "$n" -lt 40 ] || return 1
+			busybox usleep 100000 2>/dev/null || sleep 1
+		done
+	fi
+	rm "$1"
+}
+
+select_family() {
+	family="$1"
+	case "$family" in 4) xt=iptables;addrtype=inet;all=0.0.0.0/0 ;; 6) xt=ip6tables;addrtype=inet6;all=::/0 ;; *) return 1 ;; esac
+	prefix="FSH${family}_$key"
+}
+host_routes() {
+	local marker="v$family" prior
+	if [ "$1" = del ]; then
+		if [ -f "$marker.rule" ]; then
+			ip "-$family" rule del iif "$iface" fwmark 0x07 pref 10146 table 346 || return 1
+			rm "$marker.rule"
+		fi
+		if [ -f "$marker.route" ]; then
+			ip "-$family" route del local "$all" dev lo table 346 || return 1
+			rm "$marker.route"
+		fi
+		return 0
+	fi
+	jq -e ".v$family.udpRoute" dual/dual.json >/dev/null || return 0
+	prior=$(ip "-$family" rule show) || return 1
+	printf '%s\n' "$prior" | grep -Eq '^10146:|(lookup|table) 346( |$)' && return 1
+	[ -z "$(ip "-$family" route show table 346 2>/dev/null)" ] || return 1
+	ip "-$family" route add local "$all" dev lo table 346 && : >"$marker.route" &&
+		ip "-$family" rule add iif "$iface" fwmark 0x07 pref 10146 table 346 && : >"$marker.rule"
+}
+
+# All names come from the verified dual projection. Never populate the
+# legacy ipsets or flush a set for which this generation has no marker.
+make_sets() {
+	local logical name type f v="$1"
+	select_family "$v" || return 1
+	jq -r ".v$v.sets | to_entries[] | [.key,.value]|@tsv" dual/dual.json >"v$v.sets" || return 1
+	while read -r logical name; do
+		case "$name" in "$prefix"_s[0-9]*) ;; *) return 1 ;; esac
+		type=hash:net expiry=""
+		case "$logical" in
+		shunt_od_dyn*) type=hash:ip; expiry="timeout 600" ;;
+		esac
+		ipset create "$name" "$type" family "$addrtype" hashsize 128 maxelem 131072 $expiry || return 1
+		: >"$name.owned" || { ipset destroy "$name"; return 1; }
+		case "$logical" in
+		ignlist*)
+			ip "-$v" addr show | awk '$1=="inet"||$1=="inet6"{split($2,b,"/");print b[1]}' >bypass
+			ip "-$v" route show dev "$iface" | awk '$1~/^[a-f0-9:.]+\/[0-9]+$/{print $1}' >>bypass
+			if [ "$v" = 4 ];then printf '%s\n' 127.0.0.0/8 169.254.0.0/16 224.0.0.0/4 255.255.255.255 >>bypass
+			else printf '%s\n' ::1 fe80::/10 ff00::/8 >>bypass;fi
+			f=bypass ;;
+		chnroute)
+			"$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv"$v" -o "cn$v" >/dev/null || return 1
+			f="cn$v" ;;
+		shunt_od_static*) f="ondemand/$logical.txt" ;;
+		white_list|black_list)
+			jq -r --arg k "${logical%_list}Cidrs" --arg v "$v" '.xrayLists[$k][]|select(contains(":")==($v=="6"))' snapshot >cidrs || return 1
+			f=cidrs ;;
+		*) continue ;;
+		esac
+		awk -v s="$name" 'NF && $1 !~ /^#/ {if(NF!=1||$1!~/^[0-9a-fA-F:.\/]+$/)exit 1;print "add",s,$1}' "$f" >entries || return 1
+		if [ -s entries ];then ipset -! restore <entries || return 1; fi
+	done <"v$v.sets"
+}
+
+cleanup_slot() (
+	local dir="$1" key family xt prefix addrtype all item dns_bin
+	case "$dir" in a|b) ;; *) exit 1 ;; esac
+	[ -d "$dir" ] || exit 0
+	private_dir "$dir" && cd "$dir" && regular owner && read -r key <owner &&
+		[ "$key" = "${id%?}$dir" ] || exit 1
+	for family in 6 4;do
+		select_family "$family" &&
+		dual_table nat del && dual_table mangle del && dual_table filter del && host_routes del || exit 1
+	done
+	dns_bin=chinadns-ng
+	[ ! -f smart ] || dns_bin=smartdns
+	stop_worker dns.worker "$bins/$dns_bin" "$PWD/dns.conf" &&
+		stop_worker core.worker "$bins/xray" "$PWD/xray.json" || exit 1
+	for family in 6 4;do
+		select_family "$family" && dual_table guard del || exit 1
+		for item in "$prefix"_s*.owned; do
+			[ -f "$item" ] || continue
+			regular "$item" && ipset destroy "${item%.owned}" && rm "$item" || exit 1
+		done
+	done
+	cd .. && rm -rf "$dir"
+)
+
+upstreams() {
+	local role="$1" i net opt entry result=""
+	for i in 1 2 3; do
+		[ "$(dbus get ss_basic_chng_${role}_dns_${i}_chk)" = 1 ] || continue
+		net=$(dbus get ss_basic_chng_${role}_net_${i}_typ)
+		case "$net" in udp|tcp|dot) ;; *) continue ;; esac
+		opt=$(dbus get ss_basic_chng_${role}_${net}_${i}_opt)
+		if [ "$opt" = 99 ];then opt=$(dbus get ss_basic_chng_${role}_${net}_${i}_usr);fi
+		case "$opt" in isp_udp_*) opt=$(fss_wan_dns_upstream "${opt#isp_udp_}") || return 1 ;; esac
+		[ "$net" != dot ] || net=tls
+		printf '%s\n' "$opt" | grep -Eq '^[A-Za-z0-9.:_@#%/-]+$' || return 1
+		case "$opt" in *:*) case "$opt" in *:*:*) : ;; *) opt="${opt%:*}#${opt##*:}" ;; esac ;; esac
+		result="$result${result:+,}$net://$opt"
+	done
+	if [ -z "$result" ]; then
+		if [ "$role" = china ]; then result=udp://127.0.0.1#53; else result=tcp://8.8.8.8;fi
+	fi
+	printf '%s\n' "$result"
+}
+
+# Use the installed resolver and the same private set map as the firewall.
+render_dns() {
+	local china trust v6=0 k sets black=""
+	china=$(upstreams china) && trust=$(upstreams trust) || return 1
+	[ "$(jq -r .capabilities.dnsPlan snapshot)" = chinadns-ng ] || return 1
+	[ ! -e v6.sets ] || v6=1
+	printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan &&
+		"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan || return 1
+	jq -e '.xrayLists.blackDomains|length>0' snapshot >/dev/null && black=",black"
+	{
+		echo "bind-addr $addr"
+		echo "bind-port 1053"
+		echo "proxy-server socks5://127.0.0.1:23456"
+		echo "proxy-group gfw$black"
+		echo "proxy-protocol tcp,tls,udp"
+		echo "china-dns $china"
+		echo "trust-dns $trust"
+		echo "default-tag chn"
+		echo "chnlist-file $PWD/chn"
+		echo "gfwlist-file $PWD/gfw"
+		for k in white black;do
+			jq -r --arg k "${k}Domains" '.xrayLists[$k][]' snapshot >"$k.list" || return 1
+			[ -s "$k.list" ] || continue
+			sets=$(jq -er --arg k "${k}_list" '[.v4.sets[$k],.v6.sets[$k]]|map(select(.!=null))|join(",")' dual/dual.json) || return 1
+			echo "group $k"
+			echo "group-dnl $PWD/$k.list"
+			echo "group-ipset $sets"
+			if [ "$k" = white ];then echo "group-upstream $china";else echo "group-upstream $trust";fi
+		done
+		[ "$v6" = 1 ] || echo "no-ipv6 tag:gfw${black:+,tag:black}"
+		echo 'cache 256'
+		echo 'verdict-cache 0'
+	} >dns.conf || return 1
+	chinadns_attach_ondemand "$PWD/dns.conf" "$trust" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/chinadns-ng" "$v6"
+}
+
+prepare_slot() (
+	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t
+	mkdir "$slot" && cd "$slot" && echo "$key" >owner && echo "$iface $addr" >ingress || exit 1
+	cp ../request.json snapshot && jq -ce --arg ip "$addr" '
+		(.inbounds[]|select(.listen=="0.0.0.0")|.listen)=$ip' "../$gen/cold/xray.json" >xray.json || exit 1
+	jq -ce --arg i "$iface" --arg key "$key" '{snapshot,plan,ingress:{bridge:$i,id:$key}}' "$material/xray-request.json" |
+		"$tool" shunt-dual --stdin --output-dir "$PWD/dual" >/dev/null || exit 1
+	jq -e --slurpfile d dual/dual.json '.ok and .planDigest==$d[0].planDigest' "../$gen/cold/receipt.json" >/dev/null || exit 1
+	od_render "$material/xray-request.json" "$PWD" "$bins" || exit 1
+	jq -er '.inbounds[]|. as $i|
+		(if .tag=="socks-in" or .tag=="api-in" then ["tcp"]
+		else (.settings.network|split(",")) end)[] as $proto |
+		[$i.port,$proto,(if $i.listen=="::" then "6" else "4" end)]|@tsv' xray.json >ports || exit 1
+	for family in 4 6;do
+		jq -e ".v$family!=null" dual/dual.json >/dev/null || continue
+		make_sets "$family" || exit 1
+		for t in guard filter mangle nat;do dual_table "$t" check || exit 1;done
+	done
+	render_dns && md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* >files.md5
+)
+
+worker() {
+	local out="$1" pid ticks
+	shift
+	(trap '' HUP; exec "$@") </dev/null >/dev/null 2>&1 &
+	pid=$!
+	ticks=$(h_start "$pid")
+	[ -n "$ticks" ] && echo "$pid $ticks" >"$out"
+}
+listeners() {
+	local pid ticks port proto af
+	owned core.worker "$bins/xray" "$PWD/xray.json" && read -r pid ticks <core.worker || return 1
+	while read -r port proto af; do
+		"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 3500 >/dev/null || return 1
+	done <ports
+	owned dns.worker "$bins/chinadns-ng" "$PWD/dns.conf" && read -r pid ticks <dns.worker || return 1
+	for proto in tcp4 udp4;do
+		"$proc" wait --pid "$pid" --proto "$proto" --port 1053 --timeout-ms 3500 >/dev/null || return 1
+	done
+}
+
+launch() (
+	local key="${id%?}$slot" family xt prefix addrtype all t port proto af
+	cd "$slot" || exit 1
+	while read -r port proto af; do
+		[ -z "$("$proc" inodes --proto "$proto" --ports "$port")" ] || exit 1
+	done <ports
+	for family in 4 6;do
+		[ ! -f "v$family.sets" ] || { select_family "$family" && dual_table guard add; } || exit 1
+	done
+	worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
+		worker dns.worker "$bins/chinadns-ng" -C "$PWD/dns.conf" || exit 1
+	# Give exec a chance to replace the spawning shell before checking inode.
+	read -r pid ticks <core.worker && "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null &&
+		listeners || exit 1
+	for family in 4 6;do
+		[ -f "v$family.sets" ] || continue
+		select_family "$family" && host_routes add &&
+			dual_table filter add && dual_table mangle add && dual_table nat add || exit 1
+	done
+)
+
+probe() {
+	local domain url code
+	domain=$(dbus get ss_basic_curl)
+	domain=${domain#*://}; domain=${domain%%/*}; domain=${domain%%:*}
+	printf '%s\n' "$domain" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9.-]*$' || domain=www.baidu.com
+	"$bins/dnsclient" -q -4 -p 1053 -t 2 -i 1 "@$addr" "$domain" 2>/dev/null |
+		grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || return 1
+	url=$(dbus get ss_basic_furl)
+	case "$url" in http://*|https://*) ;; *) url=https://www.google.com/generate_204 ;; esac
+	code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
+		--connect-timeout 4 --max-time 8 --proto '=http,https' -o /dev/null -w '%{http_code}' -- "$url") || return 1
+	case "$code" in 2??|3??) return 0 ;; *) return 1 ;; esac
+}
+
+verify() (
+	local key="${id%?}$active" family xt prefix addrtype all n item t
+	private_dir "$active" && cd "$active" && [ "$(cat owner)" = "$key" ] &&
+		[ "$(cat ingress)" = "$iface $addr" ] &&
+		jq -e --slurpfile current snapshot '.snapshot==$current[0]' "$source_file" >/dev/null &&
+		md5sum -c files.md5 >/dev/null && listeners || exit 1
+	for family in 4 6;do
+		jq -e ".v$family!=null" dual/dual.json >/dev/null || continue
+		select_family "$family" || exit 1
+		dual_list "$xt" nat PREROUTING | grep -Fq "${prefix}_N" || exit 1
+		dual_list "$xt" mangle PREROUTING | grep -Fq "${prefix}_M" || exit 1
+		dual_list "$xt" filter INPUT | grep -Fq "${prefix}_I" || exit 1
+		dual_list "$xt" filter "${prefix}_F" >/dev/null || exit 1
+		ipset list -n >live || exit 1
+		while read -r n item; do
+			regular "$item.owned" && grep -Fxq "$item" live || exit 1
+		done <"v$family.sets"
+		if jq -e ".v$family.udpRoute" dual/dual.json >/dev/null;then
+			ip "-$family" rule show | grep '^10146:' | grep -F "$iface" | grep -q '346' &&
+				ip "-$family" route show table 346 | grep -q 'local .*dev lo' || exit 1
+		fi
+	done
+	probe
+)
+
+case "$1" in
+stop)
+	cleanup_slot a && cleanup_slot b && fss_shunt_helpers helpers-clear cold &&
+		rm -f active active.next request.json && exit 0
+	exit 1 ;;
+verify|replace)
+	[ -d "/sys/class/net/$iface/bridge" ] && regular "$source_file" || exit 1
+	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+	[ -n "$addr" ] || exit 1
+	if [ "$1" = verify ];then verify;exit $?;fi
+	;;
+*) exit 1 ;;
+esac
+
+slot=a
+[ "$active" != a ] || slot=b
+cleanup_slot "$slot" && fss_shunt_helpers helpers-abort cold || exit 1
+jq -ce .snapshot "$source_file" >request.json &&
+	fss_shunt_helpers helpers-stage cold && read -r gen <helpers.pending || exit 1
+if prepare_slot && { [ -z "$active" ] || cleanup_slot "$active"; } &&
+	launch && echo "$slot" >active.next && mv active.next active &&
+	fss_shunt_helpers helpers-commit cold;then
+	exit 0
+fi
+cleanup_slot "$slot" && fss_shunt_helpers helpers-abort cold
+exit 1

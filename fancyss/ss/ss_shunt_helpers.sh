@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sourced only by the locked, opt-in trial entry. An immutable generation
+# Shared by locked service and isolated test adapters. An immutable generation
 # owns its credentials; the small manifest is the only publication point.
 # No global PID files, restart, port cleanup or generated shell scripts.
 h_now() { awk '{print int($1)}' /proc/uptime; }
@@ -218,7 +218,7 @@ h_reap() {
 		mv -f "reap.$$.tmp" helpers.json && h_gc
 }
 
-trial_helpers() (
+fss_shunt_helpers() (
 	launcher="$root/trial.sh"
 	[ -e "$launcher" ] || launcher=/koolshare/ss/ss_shunt_trial.sh
 	bins=/koolshare/bin
@@ -260,3 +260,5 @@ trial_helpers() (
 		echo 'helpers: cleared' ;;
 	esac
 )
+
+trial_helpers() { fss_shunt_helpers "$@"; }

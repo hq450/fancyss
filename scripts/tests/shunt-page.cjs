@@ -20,11 +20,11 @@ const document={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementB
 const window={document,console,fssAdminRead:(view,opts)=>{
  if(view==="shunt-host"){
   if(page.failed)return opts.error();
-  return opts.success(JSON.stringify({mode:page.legacy?"legacy":"managed",revision:"b28.1",bridgeVersion:2,profileSchemaVersion:2}));
+  return opts.success(JSON.stringify({mode:page.legacy?"legacy":"managed",revision:"b32.2",bridgeVersion:2,profileSchemaVersion:2}));
  }
  if(view.startsWith("shunt-node-refs ")||view.startsWith("shunt-preset-refs "))return opts.success(JSON.stringify(page.answer));
  assert.equal(view,"shunt-monitor");page.reads++;opts.success('{"enabled":1}');
-},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"b28.1",
+},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"b32.2",
  createFssBridge(options){page.options=options;return {profileSchemaVersion:2,bridgeVersion:2}},
  mount(){page.options.bindEditor({pending:()=>false,preview(){page.previews++;},stats(){}})}},
  jQuery(){return {trigger(){window.fssShuntPage.tab(6)}}},layer:{msg(){}}};

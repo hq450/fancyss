@@ -38,7 +38,7 @@ export function unmount(container) {
 
 export const version = '3.6.12';
 export const bridgeCompatibility = 2;
-export const pageRevision = 'b28.1';
+export const pageRevision = 'b32.2';
 
 export { createFssBridge };
 // The legacy page owns the decision to load this bundle. Never replace a
