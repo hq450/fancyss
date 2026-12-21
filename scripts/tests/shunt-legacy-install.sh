@@ -66,3 +66,35 @@ EOF
 	[ "$(cat "$KSROOT/configs/fancyss/shunt-ledger/state.json")" = saved ]
 	echo "legacy package $test passed"
 done
+
+# ks_tar_install drops the version before exec, and removes the installation
+# flag on exit 1. Fail after the new service has attached, with no old
+# executable capable of detaching that service.
+(
+	. "$KSROOT/scripts/ss_lifecycle.sh"
+	DIR="$d/pkg/shadowsocks"
+	echo_date(){ echo "$*" >>"$d/log"; }
+	echo 3.6.11 >"$KSROOT/ss/version"
+	dbus set ss_basic_version_local=3.6.11
+	dbus set softcenter_module_shadowsocks_install=4
+	dbus remove softcenter_module_shadowsocks_version
+	fss_recover_center
+	[ "$fss_restored_install" = 1 ]
+	[ "$(dbus get softcenter_module_shadowsocks_version)" = 3.6.11 ]
+	fss_restored_install=0
+	dbus remove softcenter_module_shadowsocks_version
+	printf 'test "$1" = restart && test ! -e "%s/attached" && echo old >>"%s/order"\n' "$d" "$d" >"$KSROOT/ss/ssconfig.sh"
+	fss_checkpoint_begin
+	fss_stopped=1
+	fss_activating=1
+	dbus set softcenter_module_shadowsocks_version=3.6.12
+	echo 3.6.12 >"$KSROOT/ss/version"
+	touch "$d/attached"
+	printf 'test "$1" = stop && rm "%s/attached" && echo new >>"%s/order"\n' "$d" "$d" >"$KSROOT/ss/ssconfig.sh"
+	fss_checkpoint_end 1
+	[ "$(xargs <"$d/order")" = "new old" ]
+	[ "$fss_restored_install" = 1 ]
+	[ "$(dbus get softcenter_module_shadowsocks_version)" = 3.6.11 ]
+	[ "$(dbus get softcenter_module_shadowsocks_install)" = 4 ]
+	echo "post-activation rollback and center registration passed"
+)

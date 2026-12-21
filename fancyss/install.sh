@@ -18,6 +18,8 @@ FSS_INSTALL_SCRIPTS="$DIR/scripts"
 . "$DIR/scripts/ss_lifecycle.sh" || exit 1
 fss_checkpoint=""
 fss_stopped=0
+fss_activating=0
+fss_restored_install=0
 unset FSS_INSTALL_SCRIPTS
 module=${DIR##*/}
 LINUX_VER=$(uname -r|awk -F"." '{print $1$2}')
@@ -1091,9 +1093,12 @@ platform_test(){
 
 exit_install(){
 	local state="${1:-0}"
-	if [ -n "${fss_checkpoint:-}" ]; then fss_checkpoint_end "$state" || state=1; fi
+	if [ -n "${fss_checkpoint:-}" ]; then
+		fss_checkpoint_end "$state" || state=1
+	elif [ "$state" = 1 ]; then
+		fss_recover_center
+	fi
 	local PKG_ARCH=$(cat ${DIR}/.valid)
-	cleanup_install_tmp
 	case $state in
 		1)
 			if [ -d /tmp/ss_backup ] && [ -n "$(ls /tmp/ss_backup/P*.sh 2>/dev/null)" ];then
@@ -1109,11 +1114,16 @@ exit_install(){
 			rm -rf "/tmp/fss_install_plan.$$" >/dev/null 2>&1 || true
 			echo_date "fancyss项目地址：https://github.com/hq450/fancyss"
 			echo_date "退出安装！"
+			cleanup_install_tmp
+			# The software center clears the install flag on exit 1.
+			# A verified rollback is still an installation error.
+			[ "$fss_restored_install" != 1 ] || exit 2
 			exit 1
 			;;
 		0|*)
 			rm -f /tmp/fancyss_websocketd_changed >/dev/null 2>&1 || true
 			rm -rf "/tmp/fss_install_plan.$$" >/dev/null 2>&1 || true
+			cleanup_install_tmp
 			exit 0
 			;;
 	esac
@@ -3052,9 +3062,10 @@ install_now(){
 	# restart
 	if [ "${ENABLE}" = "1" ] && [ -f "/koolshare/ss/ssconfig.sh" ];then
 		echo_date "重启科学上网插件..."
+		fss_activating=1
 		if sh /koolshare/ss/ssconfig.sh restart 5>&- &&
 			{ [ -z "${fss_checkpoint:-}" ] || [ "$(dbus get ss_basic_status)" = 1 ]; }; then
-			fss_retire_old_routing || exit_install 1
+			fss_retire_old_routing || { echo_date "高级分流档案核验或旧配置清理失败，正在回滚。"; exit_install 1; }
 			restart_status_runtime_async
 			handle_websocketd_after_install
 			echo_date "更新完毕，请等待网页自动刷新！"
@@ -3068,7 +3079,7 @@ install_now(){
 		fi
 	else
 		handle_websocketd_after_install
-		fss_retire_old_routing || exit_install 1
+		fss_retire_old_routing || { echo_date "高级分流档案核验或旧配置清理失败，正在回滚。"; exit_install 1; }
 		echo_date "更新完毕（插件原为关闭状态，保持停用），请等待网页自动刷新！"
 		exit_install
 	fi

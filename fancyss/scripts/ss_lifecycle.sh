@@ -86,6 +86,22 @@ fss_checkpoint_paths() (
 	for name in naive tuic-client haveged; do echo "$root/bin/$name"; echo "$data/$name"; done
 )
 
+# Manual installation drops the version before exec, even on preflight
+# rejection. Recover only a verified previous installation after a failure.
+fss_recover_center() {
+	local version current
+	case "$(dbus get softcenter_module_shadowsocks_install 2>/dev/null)" in 1|4) ;; *) return 0 ;; esac
+	version=$(cat "${KSROOT:-/koolshare}/ss/version" 2>/dev/null) || return 0
+	printf '%s\n' "$version" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$' &&
+		[ "$(dbus get ss_basic_version_local)" = "$version" ] || return 0
+	current=$(dbus get softcenter_module_shadowsocks_version 2>/dev/null || :)
+	if [ -z "$current" ]; then
+		dbus set "softcenter_module_shadowsocks_version=$version" &&
+			current=$(dbus get softcenter_module_shadowsocks_version)
+	fi
+	[ "$current" != "$version" ] || fss_restored_install=1
+}
+
 fss_checkpoint_begin() {
 	local base p n=0 need free
 	[ -z "${fss_checkpoint:-}" ] || return 1
@@ -117,6 +133,13 @@ fss_checkpoint_end() {
 	[ -n "$base" ] || return 0
 	fss_checkpoint=""
 	if [ "$state" != 0 ]; then
+		# Only the candidate knows how to detach its own chains and workers.
+		# Do this while its journal, executables and ownership proofs still exist.
+		if [ "${fss_activating:-0}" = 1 ] &&
+			! sh "${KSROOT:-/koolshare}/ss/ssconfig.sh" stop 5>&-; then
+			echo_date "新服务未能安全停止，保留现场和本机私有恢复目录 $base，请勿分享。"
+			return 1
+		fi
 		while IFS= read -r p; do
 			n=$((n+1))
 			if [ -L "$base/$n" ] || [ -e "$base/$n" ]; then
@@ -128,12 +151,14 @@ fss_checkpoint_end() {
 		done <"$base/list"
 		fss_settings_replace "$base/db" "$base" || rc=1
 		if [ "$rc" = 0 ] && [ "${fss_stopped:-0}" = 1 ] && grep -qx ss_basic_enable=1 "$base/db"; then
-			sh "${KSROOT:-/koolshare}/ss/ssconfig.sh" restart >/dev/null 2>&1 || rc=1
+			sh "${KSROOT:-/koolshare}/ss/ssconfig.sh" restart 5>&- >/dev/null 2>&1 &&
+				[ "$(dbus get ss_basic_status)" = 1 ] || rc=1
 		fi
 		if [ "$rc" != 0 ]; then
 			echo_date "自动恢复不完整，已保留本机私有恢复目录 $base，请勿分享。"
 			return 1
 		fi
+		fss_recover_center
 		echo_date "安装未完成，已恢复安装前的配置和文件。"
 	fi
 	rm -rf "$base"

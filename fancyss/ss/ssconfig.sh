@@ -35,6 +35,15 @@ case "$SERVICE_ACTION" in
 start|start_nat|restart|apply|stop|failover)
 	if [ -s /koolshare/configs/fancyss/shunt-ledger/archive.json ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress.next ]; then
 		. /koolshare/scripts/ss_shunt_host.sh || exit 1
+		# This shortcut skips the legacy apply dispatcher. Tell ss_config.sh
+		# which postcondition to check, including the first web activation.
+		if [ "$SERVICE_ACTION" = apply ]; then
+			if [ "$(dbus get ss_basic_enable)" = 1 ]; then
+				apply_progress full || exit 1
+			else
+				apply_progress off || exit 1
+			fi
+		fi
 		host_service "$SERVICE_ACTION"
 		exit $?
 	fi ;;
@@ -1289,6 +1298,14 @@ refresh_node_direct_dns() {
 	local orig_airport="${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}"
 	local orig_airport_dns="${FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE}"
 	local retry_file="${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}"
+
+	# Page latency tests and subscription updates still refresh the node
+	# domain files. Only the active shunt generation owns the DNS workers.
+	if [ -s /koolshare/configs/fancyss/shunt-ledger/archive.json ]; then
+		refresh_node_direct_domain_file || return $?
+		rm -f "$retry_file"
+		return $?
+	fi
 
 	# Stage candidate domain/policy buckets in an isolated temp dir before precheck so a failed
 	# upstream preflight never mutates live runtime files or masks subsequent retries.

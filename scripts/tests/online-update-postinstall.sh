@@ -18,6 +18,11 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# The firmware also checks comments in the top-level installer.
+if grep -Eq 'detect_package|ks_tar_install' "$INSTALL_SH"; then
+    fail "the software center would reject this installer before execution"
+fi
+
 # Extract tail of install_now() starting at "# dbus value" through end of install_now()
 awk '
 	/# dbus value/ { on = 1 }
@@ -45,6 +50,7 @@ run_tail_case() {
 		ENABLE="$enable"
 		FSS_NODE_TOOL_CLEAN_ENV=0
 		echo_date() { printf '%s\n' "$*" >> "$cdir/log"; }
+		fss_retire_old_routing() { echo RETIRE >> "$cdir/events"; [ "$name" != retire_fail ]; }
 		restart_status_runtime_async() { echo "STATUS_ASYNC" >> "$cdir/events"; }
 		handle_websocketd_after_install() { echo "WS_HANDLED" >> "$cdir/events"; }
 		exit_install() { exit "${1:-0}"; }
@@ -85,12 +91,20 @@ grep -q "WS_HANDLED" "$TMP/tail_restart_fail/events" || fail "T2 skipped websock
 run_tail_case disabled_ok 0 0 1
 [ "$(cat "$TMP/tail_disabled_ok/rc")" = "0" ] || fail "T3 expected rc=0"
 grep -q "保持停用" "$TMP/tail_disabled_ok/log" || fail "T3 missing disabled note"
+grep -qx RETIRE "$TMP/tail_disabled_ok/events" || fail "T3 missed migration check"
 
 # T4: Enabled device, restart succeeds -> rc=0, runs status async, reports 更新完毕
 run_tail_case enabled_ok 1 0 0
 [ "$(cat "$TMP/tail_enabled_ok/rc")" = "0" ] || fail "T4 expected rc=0"
 grep -q "STATUS_ASYNC" "$TMP/tail_enabled_ok/events" || fail "T4 missed status async"
 grep -q "更新完毕" "$TMP/tail_enabled_ok/log" || fail "T4 missing completion log"
+grep -qx RETIRE "$TMP/tail_enabled_ok/events" || fail "T4 missed migration check"
+
+for enabled in 0 1; do
+	run_tail_case retire_fail "$enabled" 0 0
+	[ "$(cat "$TMP/tail_retire_fail/rc")" = 1 ] || fail "migration failure reported as success"
+	! grep -q "更新完毕" "$TMP/tail_retire_fail/log" || fail "migration failure completion log"
+done
 
 # T5: Outer install_verified_package checks softcenter version & post-install ss_basic_status!
 run_outer_case() {
@@ -154,4 +168,4 @@ grep -q "软件中心版本号登记失败" "$TMP/outer_sc_unwritable/log" || fa
 run_outer_case all_ok 1 0 "3.6.10" "1"
 [ "$(cat "$TMP/outer_all_ok/rc")" = "0" ] || fail "O4 expected rc=0"
 
-echo "online-update-postinstall.sh passed all 8 B2 install-tail & outer verification cases."
+echo "online-update-postinstall.sh passed all 10 B2 install-tail & outer verification cases."

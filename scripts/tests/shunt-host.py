@@ -57,6 +57,8 @@ def stage(tmp, node, bins, auth, v6=False, legacy=None):
         for f in (SS.parent/sub).glob("ss*.sh"):
             body = f.read_text().replace("/koolshare", str(tmp)).replace("/tmp/fancyss-host", str(tmp/"host"))
             body = body.replace("/bin/sh ", "/usr/bin/busybox sh ")
+            for prefix in ("fss-upgrade", "fss-owner"):
+                body = body.replace("/tmp/" + prefix, str(tmp / prefix))
             if f.name == "ss_shunt_bridge.sh":
                 body = body.split('[ "$#" = 1 ] && fss_admin_token')[0] + """
 rid=$(jq -er .requestId body)

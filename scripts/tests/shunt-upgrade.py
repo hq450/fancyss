@@ -26,6 +26,7 @@ legacy = dict(ss_acl_ip_1="192.0.2.88",ss_acl_mode_1="0",ss_acl_name_1="NAS",
 
 def exercise(tmp, dual):
     S["prepare"](tmp,dual)
+    assert not list(tmp.glob("fss-upgrade.*"))
     (tmp/"bin/ipset").unlink()
     ledger=tmp/"configs/fancyss/shunt-ledger"
     node=tmp/"bin/node-tool"
@@ -45,7 +46,17 @@ def exercise(tmp, dual):
     assert all(r["match_type"]=="preset" and not r["custom_domains"] and not r["custom_ips"] for r in tree["rules"])
     assert {r["preset_id"] for r in tree["rules"]}=={r["id"] for r in a["customPresets"]}
     assert all("extra" in x for x in a["customPresets"])
-    command("fss_retire_old_routing")
+    # ASUS presents the package root through a symlink. The private ledger
+    # must still be a real directory when the final check retires DBus keys.
+    (tmp/"koolshare").symlink_to(tmp, target_is_directory=True)
+    ledger.rename(ledger.with_name("actual"))
+    ledger.symlink_to("actual",target_is_directory=True)
+    command('KSROOT="$PWD/koolshare"; ! fss_retire_old_routing')
+    assert all((tmp/"db"/key).exists() for key in legacy)
+    ledger.unlink()
+    ledger.with_name("actual").rename(ledger)
+    (tmp/"db/ss_acl_port_user_1").touch()
+    command('KSROOT="$PWD/koolshare"; fss_retire_old_routing')
     assert all(not (tmp/"db"/key).exists() for key in legacy)
     assert not list((tmp/"db").glob("ss_acl_*"))
     before={p:p.stat().st_mtime_ns for p in ledger.rglob("*") if p.is_file()}
@@ -61,7 +72,35 @@ def exercise(tmp, dual):
     empty=call("loadProfiles")
     assert empty["ok"] and empty["runningContext"]["awaitingNode"] and empty["runtimeState"]=="disabled"
     (tmp/"db/fss_node_current").write_text("1")
-    H["automatic_start"](tmp, call)
+    # Ordinary ASP Save & Apply uses "apply" even on the first enable.
+    # A successful service exit with a "checking" receipt is an error.
+    assert call("loadProfiles")["ok"]
+    (tmp/"scripts/base.sh").write_text("# firmware helpers are supplied by the fixture PATH\n")
+    for flag, scope in (("0","off"),("1","full")):
+        (tmp/"db/ss_basic_enable").write_text(flag)
+        progress=tmp/"apply-result"
+        progress.write_text("running checking - - - -\n")
+        run("env","FSS_APPLY_RESULT="+str(progress),"FSS_GLOBAL_APPLY=1",
+            "busybox","sh",tmp/"ss/ssconfig.sh","apply")
+        assert progress.read_text().split()[:2]==["running",scope]
+        assert (tmp/"host/active").exists()==(flag=="1")
+    assert (tmp/"db/ss_basic_status").read_text()=="1"
+    assert call("loadProfiles")["ok"]
+    assert not list(tmp.glob("fss-owner.*"))
+    # Reproduce the latency-test callback on a live profile. The legacy
+    # resolver must not start or restart dnsmasq on the host's behalf.
+    source=(tmp/"ss/ssconfig.sh").read_text()
+    start=source.index("refresh_node_direct_dns() {")
+    body=source[start:source.index("\n}",start)+2]
+    command(body + """
+ss_basic_enable=1
+ss_basic_dns_plan=1
+FSS_NODE_DIRECT_RETRY_FILE="$PWD/test.pending"
+touch test.pending
+refresh_node_direct_domain_file() { touch refreshed; }
+fss_require_base_dns() { exit 71; }
+refresh_node_direct_dns && test -f refreshed && test ! -f test.pending
+""")
     def control(op):
         run("busybox","sh",tmp/"ss/ssconfig.sh",op)
     assert C["tcp"](C["TV"],39230,22)=="proxy3"

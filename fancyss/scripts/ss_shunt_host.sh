@@ -156,7 +156,8 @@ host_recover_locked() (
 	local txn_dir="$ledger" txn_tool="$profile_tool" txn_id="" txn_work ingress
 	host_attached && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 1
 	txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
-	trap 'case "$txn_work" in /tmp/fss-owner.*) rm -rf "$txn_work" ;; esac' EXIT
+	cleanup_host=$txn_work
+	trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 	cd "$txn_work" && txn_recover || exit 1
 	[ "$(dbus get ss_basic_status)" = 1 ] || dbus set ss_basic_status=1
 )
@@ -238,7 +239,8 @@ host_service() (
 		[ "$action" != stop ] && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 		txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
 		cd "$txn_work" || exit 1
-		trap 'case "$txn_work" in /tmp/fss-owner.*) rm -rf "$txn_work" ;; esac' EXIT
+		cleanup_host=$txn_work
+		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_first_start || { echo_date "高级分流启动未通过核验，原档案已保留。"; exit 1; }
 		echo_date "已自动载入高级分流配置。"
 		exit 0

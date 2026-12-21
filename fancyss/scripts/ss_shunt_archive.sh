@@ -90,7 +90,9 @@ fss_archive_install() (
 		mkdir "$work" 2>/dev/null && break
 		i=$((i+1)); [ "$i" -lt 16 ] || exit 1
 	done
-	trap 'rm -rf "$work"' EXIT
+	# BusyBox ash can pop function locals before the subshell EXIT trap.
+	upgrade_cleanup=$work
+	trap 'case "$upgrade_cleanup" in /tmp/fss-upgrade.*) rm -rf "$upgrade_cleanup" ;; esac' EXIT
 	lib="${node%/bin/node-tool}/scripts/ss_shunt_presets.sh"
 	[ -f "$lib" ] || exit 1
 	. "$lib" || exit 1
@@ -143,14 +145,19 @@ fss_archive_start() {
 
 # Only after the install checkpoint can still undo a failed activation.
 fss_retire_old_routing() (
-	local root="${KSROOT:-/koolshare}" key
-	echo '{"op":"archive-info"}' | "$root/bin/node-tool" shunt-journal --output-dir "$root/configs/fancyss/shunt-ledger" --stdin |
+	local root="${KSROOT:-/koolshare}" key ledger
+	# /koolshare is a firmware symlink. Resolve the trusted base only.
+	# Never follow links in the private tree or create a missing archive here.
+	ledger=$(cd -P "$root/configs" && pwd -P) || exit 1
+	ledger="$ledger/fancyss/shunt-ledger"
+	[ ! -L "${ledger%/*}" ] && [ ! -L "$ledger" ] && [ -f "$ledger/archive.json" ] || exit 1
+	echo '{"op":"archive-info"}' | "$root/bin/node-tool" shunt-journal --output-dir "$ledger" --stdin |
 		jq -e '.ok and .origin=="native" and .appliedRev!=null' >/dev/null || exit 1
 	dbus list ss_acl_ | cut -d= -f1 |
 		while read -r key;do
 			case "$key" in
 			ss_acl_default_mode|ss_acl_default_mode_format|ss_acl_default_port|ss_acl_default_ports|ss_acl_default_udp|ss_acl_default_quic) ;;
-			ss_acl_*) printf '%s\n' "$key" | grep -Eq '^ss_acl_(ip|mac|name|match|mode|port|udp|quic)_[0-9]+$' || continue ;;
+			ss_acl_*) printf '%s\n' "$key" | grep -Eq '^ss_acl_(ip|mac|name|match|mode|port|port_user|udp|quic)_[0-9]+$' || continue ;;
 			*) continue ;;
 			esac
 			dbus remove "$key" || exit 1
