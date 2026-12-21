@@ -281,7 +281,8 @@ gen_folder(){
 	sed -i "s|shunt_manifest\.json\.js\(?v=[^\"']*\)\?|shunt_manifest.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
 	sed -i "s|dns_servers\.json\.js\(?v=[^\"']*\)\?|dns_servers.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
 	sed -Ei "s@(ss-(admin|shunt-page)\.js)(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/webs/Module_shadowsocks.asp
-	sed -Ei "s@(shunt-v2\.(js|css))(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/res/ss-shunt-page.js
+	# ASUS httpd returns 404 for CSS query strings. The loader checks the in-sheet revision.
+	sed -Ei "s@(shunt-v2\.js)(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/res/ss-shunt-page.js
 
 	if [ "${release_type}" == "release" ];then
 		# 移除注释

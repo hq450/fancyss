@@ -110,10 +110,11 @@ def runtime_assets(repo, version):
         data = path.read_bytes()
         require(data and not path.is_symlink(), f"missing regular production asset {rel}")
         if rel == "res/ss-shunt-page.js":
-            data = re.sub(rb"""(shunt-v2\.(?:js|css))(?:\?v=[^"']*)?""",
+            data = re.sub(rb"""(shunt-v2\.js)(?:\?v=[^"']*)?""",
                           lambda m: m[1] + b"?v=" + version.encode(), data)
-            for ext in ("js", "css"):
-                require(f"/res/app/shunt-v2.{ext}?v={version}".encode() in data, f"loader URL: {ext}")
+            require(f"/res/app/shunt-v2.js?v={version}".encode() in data, "loader URL: js")
+            require(b"'/res/app/shunt-v2.css'" in data and b"shunt-v2.css?" not in data and
+                    b"--fss-page-revision" in data, "CSS must use a plain URL and a revision marker")
             require(b"createFssBridge" in data and b"fssAdminProfileGrant" in data, "loader bridge binding")
         if rel == "res/app/shunt-v2.js":
             for token in (b"FssShuntV2", b"createFssBridge", b"fssAdminProfileGrant", b"loadProfiles",

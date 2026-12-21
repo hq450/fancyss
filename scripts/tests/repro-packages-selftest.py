@@ -114,7 +114,7 @@ def build_package_tree(stage_root: Path, arch: str, abi: str, variant: str, vers
         origin = REPO / "webs/dist" / dst.name if rel.startswith("res/app/") else source / rel
         data = origin.read_bytes()
         if rel == "res/ss-shunt-page.js":
-            data = re.sub(rb"""(shunt-v2\.(?:js|css))(?:\?v=[^"']*)?""",
+            data = re.sub(rb"""(shunt-v2\.js)(?:\?v=[^"']*)?""",
                           lambda m: m[1] + b"?v=" + version.encode(), data)
         dst.write_bytes(data)
         dst.chmod(0o755 if rel.endswith(".sh") or rel == "ss/websocket" else 0o644)
@@ -296,6 +296,12 @@ Path("versions_count").write_text(f"{{len(zig_tools)}}\\n", encoding="utf-8")
                              post_hook=mutate("scripts/ss_shunt_bridge.sh", Path.unlink))
         test_mutated_archive("wrong_vue", "arm", "lite", "advanced asset",
                              post_hook=mutate("res/app/shunt-v2.js", lambda p: p.write_bytes(b"old demo")))
+        def css_query(path):
+            data = path.read_bytes()
+            assert b"shunt-v2.css'" in data
+            path.write_bytes(data.replace(b"shunt-v2.css'", b"shunt-v2.css?v=3.6.12'"))
+        test_mutated_archive("asp_css_query", "qca", "lite", "advanced asset",
+                             post_hook=mutate("res/ss-shunt-page.js", css_query))
         test_mutated_archive("non_executable", "arm", "full", "not executable",
                              post_hook=mutate("scripts/ss_admin_profile.sh", lambda p: p.chmod(0o644)))
         def full_binary(path):
