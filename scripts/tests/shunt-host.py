@@ -39,8 +39,8 @@ def fixture(auth, v6=False):
     return data, nodes
 
 
-def stage(tmp, node, bins, auth):
-    data, nodes = fixture(auth)
+def stage(tmp, node, bins, auth, v6=False):
+    data, nodes = fixture(auth, v6)
     data.update(ss_basic_pkg_arch="qca", ss_basic_pkg_type="full")
     for item in ("bin", "ss", "scripts", "configs", "db", "jobs"):
         (tmp/item).mkdir()
@@ -84,7 +84,7 @@ esac
         f"{tmp}/ss/rules_ng2/meta/presets.json {tmp}/configs")
 
 
-def exercise(tmp):
+def bridge_caller(tmp):
     idx = 0
 
     def call(method, **fields):
@@ -98,6 +98,12 @@ def exercise(tmp):
         res = json.loads(out)
         print(method, res.get("status"), res.get("message"), res.get("issues"), res.get("savedRev"), res.get("appliedRev"))
         return res
+
+    return call
+
+
+def exercise(tmp):
+    call = bridge_caller(tmp)
 
     def control(op):
         run("busybox", "sh", tmp/"ss/ssconfig.sh", op)

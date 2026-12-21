@@ -2097,6 +2097,32 @@ function listenerSlots(profiles, cards, slots, occupied) {
   return assigned;
 }
 
+// The host numbers private ipsets in first-use order, then reserves DNS
+// dependencies. Mirror shunt_dual.managedLayout for each effective family.
+function managedSetLayout(cards, remainingMode, defaultGate) {
+  const names = new Set();
+  function include(mode, gate) {
+    if (mode === 0) return;
+    names.add('white_list');
+    if (mode === 5 || (mode === 7 && gate.ingress_mode === 'all')) return;
+    if (mode === 6) names.add('gfwlist');
+    names.add('black_list');
+    if (mode === 1) {
+      names.add('gfwlist');
+      names.add('router');
+    } else if (mode === 7 && gate.ingress_mode === 'on_demand') {
+      names.add('shunt_od_static');
+      names.add('shunt_od_dyn');
+    } else if (mode !== 6) {
+      names.add('chnroute');
+    }
+  }
+  for (const card of cards) include(card.mode, card.gate);
+  include(remainingMode, defaultGate);
+  for (const key of ['gfwlist', 'white_list', 'black_list']) names.add(key);
+  return [...names];
+}
+
 // Preview only. Compare separate running and candidate snapshots, ignoring
 // telemetry and UI metadata. The router owns the final compiled plan.
 function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, currentNode, catalog, rulesetRev, sourceNodes, slots, occupiedPorts }) {
@@ -2106,7 +2132,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const remainingMode = resolveDefaultKernelMode(profiles, mainMode);
   const v6 = Boolean(proxyIpv6 && capabilities?.ipv6Ready !== false && !capabilities?.ipv6Deferred &&
     capabilities?.ipsetV6 !== false && capabilities?.ip6tables !== false &&
-    capabilities?.policyRoutingV6 !== false && capabilities?.tproxyV6 !== false);
+    capabilities?.policyRoutingV6 !== false && capabilities?.redirectV6 !== false && capabilities?.tproxyV6 !== false);
   const dual = c => v6 && c.ipv6_mode === 'mac' && capabilities?.xtMacV6 !== false;
   const pins = active.filter(c => c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'pin_main');
   const shared = active.filter(followsRemaining);
@@ -2208,6 +2234,10 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const dns = [resolver, v6, [...ordinary].sort(), dat(ordinary), [...regular].sort(), dynamicSets];
   const staticSets = [[...fixed].sort(), dat(fixed), fixed.size > 0 && Boolean(pool6)];
   return {
+    setLayout: JSON.stringify([
+      managedSetLayout(active.filter(c => c.match_mode === 'ip' || capabilities?.xtMacV4 !== false), remainingMode, profiles.default_gate),
+      v6 && managedSetLayout(active.filter(dual), remainingMode, profiles.default_gate),
+    ]),
     inbound: JSON.stringify(inbound), firewall: JSON.stringify(firewall),
     dns: JSON.stringify(dns), resolver, assigned, dynamicSets: JSON.stringify(dynamicSets),
     staticSets: JSON.stringify(staticSets), endpoints,
@@ -2429,8 +2459,9 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     }
   }
   const inboundChanged = old.inbound !== planned.inbound;
-  const dnsChanged = old.dns !== planned.dns;
-  const fwChanged = old.firewall !== planned.firewall || old.staticSets !== planned.staticSets || old.dynamicSets !== planned.dynamicSets;
+  const layoutChanged = old.setLayout !== planned.setLayout;
+  const dnsChanged = layoutChanged || old.dns !== planned.dns;
+  const fwChanged = layoutChanged || old.firewall !== planned.firewall || old.staticSets !== planned.staticSets || old.dynamicSets !== planned.dynamicSets;
   const routeChanged = old.routing !== planned.routing;
   const added = [...planned.endpoints].filter(([id]) => !old.endpoints.has(id));
   const removed = [...old.endpoints].filter(([id]) => !planned.endpoints.has(id));
@@ -2454,11 +2485,11 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     });
   }
 
-  const tier = inboundChanged || sidecarChanged || chainChanged || replaced ? 4 :
+  const tier = inboundChanged || layoutChanged || sidecarChanged || chainChanged || replaced ? 4 :
     dnsChanged ? 3 : fwChanged || endpointsChanged ? 2 : routeChanged ? 1 : 0;
   const tierLabel = [
     hasAnyDiff ? '仅保存档案或展示设置' : '配置无实质变更',
-    '调整 Xray 路由', '调整防火墙、集合或出站', '调整 DNS 与规则投射', '监听或出站变化，预计重启核心',
+    '调整 Xray 路由', '调整防火墙、集合或出站', '调整 DNS 与规则投射', layoutChanged ? '地址集合布局变化，需重启核心' : '监听或出站变化，预计重启核心',
   ][tier] + '（预计 Tier ' + tier + '）';
   const changedServices = [];
   if (dnsChanged) {
@@ -2466,7 +2497,7 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     changedServices.push(planned.resolver);
   }
   if (fwChanged) changedServices.push('防火墙与地址集合');
-  if (routeChanged || endpointsChanged || replaced || inboundChanged) changedServices.push('代理核心');
+  if (routeChanged || endpointsChanged || replaced || inboundChanged || layoutChanged) changedServices.push('代理核心');
   if (sidecarChanged) changedServices.push('旁路进程');
 
   return {
@@ -2827,7 +2858,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
     if (capabilities?.ipv6Deferred || capabilities?.ipv6Ready === false) return direct('IPv6 代理尚未就绪');
     if (capabilities?.ipsetV6 === false) return direct('固件缺少 IPv6 地址集合支持');
     if (capabilities?.ip6tables === false || capabilities?.policyRoutingV6 === false ||
-        capabilities?.tproxyV6 === false) return direct('固件不具备 IPv6 透明代理所需能力');
+        capabilities?.redirectV6 === false || capabilities?.tproxyV6 === false) return direct('固件不具备 IPv6 透明代理所需能力');
     if (!proxyIpv6) return direct('IPv6 未代理');
     if (capabilities?.xtMacV6 === false) notes.push('固件无法按 MAC 接管 IPv6，使用默认主机策略。');
   }

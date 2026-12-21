@@ -151,7 +151,24 @@ def tiers(s):
     s.tier("udp-coupled", base, lambda x: tv(x)["gate"].update(legacy_udp_port_coupling=True), 2)
     s.tier("udp-off", base, lambda x: tv(x)["gate"].update(udp=False), 2)
     od = sample({"profile": "ondemand"})
-    s.tier("static-cidr", od, lambda x: tv(x)["rules"][1].update(custom_ips=["203.0.113.0/24"]), 2)
+    static = s.tier("static-cidr", od, lambda x: tv(x)["rules"][1].update(custom_ips=["203.0.113.0/24"]), 2)
+    expect("stable CIDR slots", static["actions"]["setLayout"], False)
+    for capability in (None, "policyRoutingV6", "redirectV6"):
+        dual = deepcopy(od)
+        tv(dual).update(match_mode="mac", mac="02:00:00:00:00:65", mac_hint="02:00:00:00:00:65",
+                        ip="", ipv6_mode="mac")
+        if capability:
+            dual["capabilities"][capability] = False
+        change = s.tier("cidr6-" + (capability or "dual"), dual,
+                        lambda x: tv(x)["rules"][1]["custom_ips"].append("2001:db8:15:2::/124"),
+                        1 if capability else 2)
+        expect("IPv6 membership", change["actions"]["staticSets"], not capability)
+    ordinary = deepcopy(od)
+    tv(ordinary)["gate"].update(ingress_mode="chnroute")
+    for name, initial, mode in (("first-demand", ordinary, "on_demand"), ("last-demand", od, "chnroute")):
+        change = s.tier(name, initial, lambda x: tv(x)["gate"].update(ingress_mode=mode), 4)
+        expect(name + "/layout", change["actions"]["setLayout"], True)
+        expect(name + "/stable-listeners", change["actions"]["listeners"], False)
     s.tier("nonprojectable", od, lambda x: tv(x)["rules"][1].update(custom_domains=["keyword:abc"]), 1)
     s.tier("ordinary-domain", base, lambda x: x["presets"][0].update(site=["changed"]), 3)
     s.tier("dat-revision", base, lambda x: x.update(rulesetRev="next"), 3)
