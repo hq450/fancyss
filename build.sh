@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+set -eo pipefail
+CURR_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$CURR_PATH"
 
 # The source tree can also be built outside a Git checkout.
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
@@ -12,7 +15,6 @@ VERSION=$(cat ./fancyss/ss/version|sed -n 1p)
 TITLE="科学上网"
 DESCRIPTION="科学上网"
 HOME_URL=Module_shadowsocks.asp
-CURR_PATH="$( cd "$( dirname "$BASH_SOURCE[0]" )" && pwd )"
 
 cp_rules_ng2(){
 	local src=${CURR_PATH}/rules_ng2
@@ -90,74 +92,11 @@ sync_binary(){
 	cp -rf ${CURR_PATH}/binaries/tuic-client/${TUIC_VERSION}/tuic-client_armv7 ${CURR_PATH}/fancyss/bin-qca/tuic-client
 	cp -rf ${CURR_PATH}/binaries/tuic-client/${TUIC_VERSION}/tuic-client_armv7 ${CURR_PATH}/fancyss/bin-arm/tuic-client
 
-	local upx=".upx"
-	
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto$upx ${CURR_PATH}/fancyss/bin-mtk/chinadns-ng
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto$upx ${CURR_PATH}/fancyss/bin-hnd_v8/chinadns-ng
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto$upx ${CURR_PATH}/fancyss/bin-ipq64/chinadns-ng
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto$upx ${CURR_PATH}/fancyss/bin-ipq32/chinadns-ng
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto$upx ${CURR_PATH}/fancyss/bin-hnd/chinadns-ng
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto$upx ${CURR_PATH}/fancyss/bin-qca/chinadns-ng
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@arm-linux-musleabi@generic+v5te+soft_float@fast+lto$upx ${CURR_PATH}/fancyss/bin-arm/chinadns-ng
-
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@aarch64-linux-musl ${CURR_PATH}/fancyss/bin-mtk/dns_cache_mgr
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@aarch64-linux-musl ${CURR_PATH}/fancyss/bin-hnd_v8/dns_cache_mgr
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@aarch64-linux-musl ${CURR_PATH}/fancyss/bin-ipq64/dns_cache_mgr
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@arm-linux-musleabi@v7a ${CURR_PATH}/fancyss/bin-ipq32/dns_cache_mgr
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@arm-linux-musleabi@v7a ${CURR_PATH}/fancyss/bin-hnd/dns_cache_mgr
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@arm-linux-musleabi@v7a ${CURR_PATH}/fancyss/bin-qca/dns_cache_mgr
-	cp -rf ${CURR_PATH}/binaries/chinadns-ng/dns_cache_mgr@arm-linux-musleabi@v5te ${CURR_PATH}/fancyss/bin-arm/dns_cache_mgr
-
-	# Sync all Zig tools from shared scripts/release_manifest.json across all platforms
-	python3 - "${CURR_PATH}" <<'PY' || return 1
-import json, shutil, sys
-from pathlib import Path
-repo = Path(sys.argv[1])
-manifest = json.loads((repo / "scripts/release_manifest.json").read_text(encoding="utf-8"))
-for tool in manifest["zig_tools"]:
-    ver = "v" + (repo / "tool" / tool["module"] / "VERSION").read_text(encoding="utf-8").strip()
-    for plat, abi in manifest["abis"].items():
-        src = repo / "binaries" / tool["dist"] / f'{tool["exe"]}-{ver}-linux-{abi}'
-        dst = repo / "fancyss" / f"bin-{plat}" / tool["exe"]
-        shutil.copy2(src, dst)
-PY
+	python3 -B "$CURR_PATH/scripts/release_tools.py" --sync
 }
 
 verify_zig_tool_binaries(){
-	python3 - "${CURR_PATH}" <<'PY'
-import filecmp, json, os, platform, subprocess, sys
-from pathlib import Path
-repo = Path(sys.argv[1])
-manifest = json.loads((repo / "scripts/release_manifest.json").read_text(encoding="utf-8"))
-host_arch = platform.machine()
-missing = 0
-for tool in manifest["zig_tools"]:
-    ver_num = (repo / "tool" / tool["module"] / "VERSION").read_text(encoding="utf-8").strip()
-    ver = "v" + ver_num
-    for plat, abi in manifest["abis"].items():
-        src = repo / "binaries" / tool["dist"] / f'{tool["exe"]}-{ver}-linux-{abi}'
-        dst = repo / "fancyss" / f"bin-{plat}" / tool["exe"]
-        if not dst.is_file() or not os.access(dst, os.X_OK):
-            print(f"!!! missing Zig tool binary: {dst.relative_to(repo)}", file=sys.stderr)
-            missing = 1
-            continue
-        if not src.is_file() or not filecmp.cmp(src, dst, shallow=False):
-            print(f"!!! stale Zig tool binary: {dst.relative_to(repo)} != {src.relative_to(repo)}", file=sys.stderr)
-            missing = 1
-    if host_arch == "x86_64":
-        host_bin = repo / "binaries" / tool["dist"] / f'{tool["exe"]}-{ver}-linux-x86_64'
-        if host_bin.is_file() and os.access(host_bin, os.X_OK):
-            out = subprocess.check_output([str(host_bin), tool["version_arg"]], stderr=subprocess.STDOUT, text=True).splitlines()[0].strip()
-            if out != ver_num:
-                print(f"!!! Zig tool version string mismatch: {host_bin.relative_to(repo)} printed {out!r} != {ver_num!r}", file=sys.stderr)
-                missing = 1
-    dist_dir = repo / "binaries" / tool["dist"]
-    stale_sums = sorted(p.name for p in dist_dir.glob("SHA256SUMS-v*") if p.name != f"SHA256SUMS-{ver}")
-    if stale_sums:
-        print(f"!!! stale historical checksums in {dist_dir.relative_to(repo)}: {stale_sums}", file=sys.stderr)
-        missing = 1
-sys.exit(missing)
-PY
+	python3 -B "$CURR_PATH/scripts/release_tools.py"
 }
 
 gen_folder(){
@@ -170,7 +109,7 @@ gen_folder(){
 	cp -rf fancyss shadowsocks
 	if [ -d "${CURR_PATH}/webs/dist" ];then
 		mkdir -p ./shadowsocks/res/app
-		cp -f "${CURR_PATH}/webs/dist/"* ./shadowsocks/res/app/
+		cp -f "$CURR_PATH"/webs/dist/shunt-v2.{js,css} ./shadowsocks/res/app/
 	fi
 	# ssLinks dedicated API is not ready yet; keep the UI/helper code in source,
 	# but do not ship the login backend in release packages for now.
@@ -341,8 +280,8 @@ gen_folder(){
 	# Auto-stamp cache-busting query version for static data scripts & compiled Vue3 bundles
 	sed -i "s|shunt_manifest\.json\.js\(?v=[^\"']*\)\?|shunt_manifest.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
 	sed -i "s|dns_servers\.json\.js\(?v=[^\"']*\)\?|dns_servers.json.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
-	sed -i "s|shunt-v2\.js\(?v=[^\"']*\)\?|shunt-v2.js?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
-	sed -i "s|shunt-v2\.css\(?v=[^\"']*\)\?|shunt-v2.css?v=${VERSION}|g" ./shadowsocks/webs/Module_shadowsocks.asp
+	sed -Ei "s@(ss-(admin|shunt-page)\.js)(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/webs/Module_shadowsocks.asp
+	sed -Ei "s@(shunt-v2\.(js|css))(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/res/ss-shunt-page.js
 
 	if [ "${release_type}" == "release" ];then
 		# 移除注释
@@ -373,6 +312,8 @@ gen_folder(){
 		mv -f ./shadowsocks/res/icon-shadowsocks_debug.png ./shadowsocks/res/icon-shadowsocks.png
 	fi
 
+	# Both full and incremental installs need executable shell entry points.
+	chmod 755 shadowsocks/{install,uninstall}.sh shadowsocks/scripts/*.sh shadowsocks/ss/*.sh shadowsocks/ss/websocket
 	# Generate precomputed per-file size/md5 manifest for fast incremental & atomic install.sh
 	python3 "${CURR_PATH}/scripts/generate_size_manifest.py" "${CURR_PATH}/shadowsocks" "${CURR_PATH}/shadowsocks/.size_manifest" || exit 1
 }
@@ -410,7 +351,7 @@ build_pkg() {
 }
 
 do_backup(){
-	if [ "${CURR_PATH}/../fancyss_history_package" ];then
+	if [ -d "${CURR_PATH}/../fancyss_history_package" ];then
 		local platform=$1
 		local pkgtype=$2
 		local release_type=$3
@@ -433,8 +374,9 @@ do_backup(){
 }
 
 build_webs_assets(){
-	if [ ! -f "${CURR_PATH}/webs/package.json" ];then
-		return 0
+	if [ ! -s "$CURR_PATH/webs/package-lock.json" ] || [ ! -s "$CURR_PATH/webs/package.json" ];then
+		echo "Missing locked frontend project" >&2
+		return 1
 	fi
 	if ! command -v npm >/dev/null 2>&1;then
 		echo "ERROR: npm not found; cannot build webs/ frontend assets!" >&2
@@ -443,7 +385,7 @@ build_webs_assets(){
 	echo ">>> build webs/ Vue3 frontend assets"
 	(
 		cd "${CURR_PATH}/webs" || exit 1
-		if [ ! -d node_modules ];then
+		if [ ! -d node_modules ] || [ "${FSS_CLEAN_BUILD:-0}" = 1 ];then
 			npm ci --no-audit --no-fund || exit 1
 		fi
 		npm run build || exit 1
@@ -460,7 +402,8 @@ papare(){
 	sync_binary
 	verify_zig_tool_binaries || exit 1
 	build_webs_assets || exit 1
-	rm -f ${CURR_PATH}/packages/*
+	mkdir -p "$CURR_PATH/packages"
+	rm -f "$CURR_PATH"/packages/{fancyss_*.tar.gz,version*.json.js}
 	cat >${CURR_PATH}/packages/version_tmp.json.js <<-EOF
 	{
 	"name":"fancyss"
@@ -481,7 +424,7 @@ pack(){
 	if [ "$3" == "release" ];then
 		do_backup  $1 $2 $3
 	fi
-	rm -rf ${CURR_PATH}/shadowsocks/
+	rm -rf "${CURR_PATH}/shadowsocks/"
 }
 
 make(){
@@ -514,4 +457,4 @@ make(){
 	finish
 }
 
-make
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then make; fi

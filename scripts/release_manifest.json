@@ -87,5 +87,27 @@
       "dist": "proc-tool",
       "version_arg": "--version"
     }
-  ]
+  ],
+  "platform_bin_source": {
+    "ipq64": "mtk"
+  },
+  "smartdns": {
+    "version": "v48.5-minimal",
+    "release": "Release48.5-fss3",
+    "targets": {
+      "armv5te": "armv5te",
+      "armv7a": "armv7a",
+      "armv7hf": "armv7hf",
+      "aarch64": "arm64"
+    }
+  },
+  "chinadns_ng": {
+    "version": "2026.12.21",
+    "targets": {
+      "armv5te": "arm-linux-musleabi@generic+v5te+soft_float",
+      "armv7a": "arm-linux-musleabi@generic+v7a",
+      "armv7hf": "arm-linux-musleabi@generic+v7a",
+      "aarch64": "aarch64-linux-musl@generic+v8a"
+    }
+  }
 }

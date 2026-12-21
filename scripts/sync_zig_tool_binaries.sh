@@ -12,7 +12,7 @@ Usage:
   scripts/sync_zig_tool_binaries.sh [options] [tool...]
 
 Tools:
-  geotool node-tool sub-tool anytls-zig xapi-tool ws-tool status-tool webtest-tool
+  Use module names from scripts/release_manifest.json. Omit to sync all packaged tools.
 
 Options:
   --build       Build tools before syncing into binaries/
@@ -22,7 +22,7 @@ Options:
   -h, --help    Show this help
 
 Environment:
-  ZIG, UPX_4_2_4, UPX_5_0_2, UPX, OUT_DIR and cache variables are forwarded
+  ZIG, UPX_4_2_4, UPX_5_0_2 and cache variables are forwarded
   to each tool's own scripts/build-release.sh.
 EOF
 }
@@ -56,90 +56,38 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
+# Keep the exact same executable and ABI matrix as build.sh. Standalone
+# projects (including sub-get and the separate ChinaDNS build) are outside it.
+CONFIG=$(python3 - "$ROOT_DIR/scripts/release_manifest.json" <<'PY'
+import json, sys
+manifest = json.load(open(sys.argv[1], encoding="utf-8"))
+targets = " ".join(["x86_64"] + sorted(set(manifest["abis"].values())))
+modules = {}
+for row in manifest["zig_tools"]:
+    folder, names = modules.setdefault(row["module"], (row["dist"], []))
+    if folder != row["dist"] or row["exe"] in names:
+        sys.exit("inconsistent tool distribution")
+    names.append(row["exe"])
+for module, (directory, names) in modules.items():
+    print(f"tool/{module}|binaries/{directory}|{' '.join(names)}|{targets}")
+PY
+)
+
 all_tools() {
-	printf '%s\n' \
-		geotool \
-		node-tool \
-		sub-tool \
-		anytls-zig \
-		xapi-tool \
-		ws-tool \
-		status-tool \
-		webtest-tool
+	printf '%s\n' "$CONFIG" | cut -d'|' -f1 | cut -d/ -f2
 }
 
 tool_selected() {
-	local tool="$1"
-	local requested=""
-
-	if [[ ${#REQUESTED_TOOLS[@]} -eq 0 ]]; then
-		return 0
-	fi
-	for requested in "${REQUESTED_TOOLS[@]}"; do
-		[[ "$requested" == "$tool" ]] && return 0
+	local name
+	[[ ${#REQUESTED_TOOLS[@]} -gt 0 ]] || return 0
+	for name in "${REQUESTED_TOOLS[@]}"; do
+		[[ "$1" == "$name" ]] && return 0
 	done
 	return 1
-}
-
-tool_configured() {
-	local tool="$1"
-	local configured=""
-
-	for configured in $(all_tools); do
-		[[ "$configured" == "$tool" ]] && return 0
-	done
-	return 1
-}
-
-assert_all_zig_tools_configured() {
-	local tool_dir=""
-	local tool=""
-	local missing=0
-
-	while IFS= read -r tool_dir; do
-		tool="$(basename "$tool_dir")"
-		if ! tool_configured "$tool"; then
-			echo "error: Zig tool has no sync config: tool/${tool}" >&2
-			missing=1
-		fi
-	done < <(find "${ROOT_DIR}/tool" -mindepth 2 -maxdepth 2 -name build.zig -printf '%h\n' | sort)
-
-	[[ "$missing" == "0" ]] || return 1
 }
 
 tool_config() {
-	local tool="$1"
-
-	case "$tool" in
-		geotool)
-			printf '%s|%s|%s|%s\n' "tool/geotool" "binaries/geotool" "geotool" "x86_64 aarch64 armv5te armv7a armv7hf"
-			;;
-		node-tool)
-			printf '%s|%s|%s|%s\n' "tool/node-tool" "binaries/node-tool" "node-tool" "x86_64 aarch64 armv5te armv7a armv7hf"
-			;;
-		sub-tool)
-			printf '%s|%s|%s|%s\n' "tool/sub-tool" "binaries/sub-tool" "sub-tool" "x86_64 aarch64 armv5te armv7a armv7hf"
-			;;
-		anytls-zig)
-			printf '%s|%s|%s|%s\n' "tool/anytls-zig" "binaries/anytls-zig" "anytls-zig" "x86_64 aarch64 armv5te armv7a armv7hf"
-			;;
-		xapi-tool)
-			printf '%s|%s|%s|%s\n' "tool/xapi-tool" "binaries/xapi-tool" "xapi-tool" "x86_64 aarch64 armv7a armv7hf"
-			;;
-		ws-tool)
-			printf '%s|%s|%s|%s\n' "tool/ws-tool" "binaries/websocketd" "websocketd" "x86_64 aarch64 armv5te armv7a armv7hf"
-			;;
-		status-tool)
-			printf '%s|%s|%s|%s\n' "tool/status-tool" "binaries/status-tool" "status-tool statusctl" "x86_64 aarch64 armv5te armv7a armv7hf"
-			;;
-		webtest-tool)
-			printf '%s|%s|%s|%s\n' "tool/webtest-tool" "binaries/webtest-tool" "webtest-tool webtestctl" "x86_64 aarch64 armv5te armv7a armv7hf"
-			;;
-		*)
-			echo "error: unsupported Zig tool '$tool'" >&2
-			return 1
-			;;
-	esac
+	printf '%s\n' "$CONFIG" | awk -F'|' -v key="tool/$1" '$1==key { print; ok=1 } END {exit !ok}'
 }
 
 read_tool_version() {
@@ -250,7 +198,7 @@ verify_checksums() {
 
 sync_tool() {
 	local tool="$1"
-	local config=""
+	local config="" prefix=""
 	local tool_dir=""
 	local binaries_dir=""
 	local prefixes=""
@@ -267,13 +215,25 @@ sync_tool() {
 	if [[ "$BUILD" == "1" ]]; then
 		(
 			cd "${ROOT_DIR}/${tool_dir}"
-			bash ./scripts/build-release.sh "${BUILD_UPX_ARG[@]}" $targets
+			local -a opts=()
+			case "$tool" in
+				proc-tool|dnsclient-zig|timeout-zig) ;;
+				*) opts=("${BUILD_UPX_ARG[@]}") ;;
+			esac
+			# UPX itself parses $UPX as options, never as a program name.
+			unset UPX
+			bash ./scripts/build-release.sh "${opts[@]}" $targets
 		)
 	fi
 
 	assert_artifacts "$dist_dir" "$version" "$prefixes" "$targets"
+	verify_checksums "$dist_dir" "$version" >/dev/null
 	copy_artifacts "$dist_dir" "${ROOT_DIR}/${binaries_dir}" "$version" "$prefixes"
 	verify_checksums "${ROOT_DIR}/${binaries_dir}" "$version" >/dev/null
+	for prefix in $prefixes; do
+		find "$ROOT_DIR/$binaries_dir" -maxdepth 1 -type f -name "$prefix-v*-linux-*" ! -name "$prefix-v$version-linux-*" -delete
+	done
+	find "$ROOT_DIR/$binaries_dir" -maxdepth 1 -type f -name 'SHA256SUMS-v*' ! -name "SHA256SUMS-v$version" -delete
 	echo ">>> synced ${tool} v${version} -> ${binaries_dir}"
 }
 
@@ -281,7 +241,9 @@ main() {
 	local tool=""
 	local selected=0
 
-	assert_all_zig_tools_configured
+	for tool in "${REQUESTED_TOOLS[@]}"; do
+		tool_config "$tool" >/dev/null || { echo "unknown release module: $tool" >&2; return 1; }
+	done
 
 	for tool in $(all_tools); do
 		tool_selected "$tool" || continue
