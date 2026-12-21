@@ -81,7 +81,7 @@ host_routes() {
 		fi
 		return 0
 	fi
-	jq -e ".v$family.udpRoute" dual/dual.json >/dev/null || return 0
+	jq -e ".v$family.udpRoute" "${2:-dual/dual.json}" >/dev/null || return 0
 	prior=$(ip "-$family" rule show) || return 1
 	printf '%s\n' "$prior" | grep -Eq '^10146:|(lookup|table) 346( |$)' && return 1
 	[ -z "$(ip "-$family" route show table 346 2>/dev/null)" ] || return 1
@@ -209,10 +209,10 @@ render_dns() {
 	chinadns_attach_ondemand "$PWD/dns.conf" "$trust" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/chinadns-ng" "$v6"
 }
 
-prepare_slot() (
-	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t
-	mkdir "$slot" && cd "$slot" && echo "$key" >owner && echo "$iface $addr" >ingress || exit 1
-	cp ../request.json snapshot && jq -ce --arg ip "$addr" '
+# Cold and hot candidates use the same projection and receipt checks.
+project_material() (
+	local material="$1" key="$2" next="$3"
+	cp "$next" snapshot && jq -ce --arg ip "$addr" '
 		(.inbounds[]|select(.listen=="0.0.0.0")|.listen)=$ip' "$material/xray.json" >xray.json || exit 1
 	mkdir dual ondemand &&
 		mv "$material"/dual.json "$material"/v[46].*.add "$material"/v[46].*.del dual/ &&
@@ -228,6 +228,12 @@ prepare_slot() (
 		(if .tag=="socks-in" or .tag=="api-in" then ["tcp"]
 		else (.settings.network|split(",")) end)[] as $proto |
 		[$i.port,$proto,(if $i.listen=="::" then "6" else "4" end)]|@tsv' xray.json >ports || exit 1
+)
+
+prepare_slot() (
+	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t
+	mkdir "$slot" && cd "$slot" && echo "$key" >owner && echo "$iface $addr" >ingress || exit 1
+	project_material "$material" "$key" "$root/request.json" || exit 1
 	for family in 4 6;do
 		jq -e ".v$family!=null" dual/dual.json >/dev/null || continue
 		make_sets "$family" || exit 1
@@ -308,7 +314,7 @@ verify() (
 		while read -r n item; do
 			regular "$item.owned" && grep -Fxq "$item" live || exit 1
 		done <"v$family.sets"
-		if jq -e ".v$family.udpRoute" dual/dual.json >/dev/null;then
+		if jq -e ".v$family.udpRoute" "${2:-dual/dual.json}" >/dev/null;then
 			ip "-$family" rule show | grep '^10146:' | grep -F "$iface" | grep -q '346' &&
 				ip "-$family" route show table 346 | grep -q 'local .*dev lo' || exit 1
 		fi
@@ -317,14 +323,30 @@ verify() (
 )
 
 case "$1" in
+inplace|undo|finish)
+	. /koolshare/ss/ss_shunt_live.sh || exit 1
+	live_command "$@"
+	exit $? ;;
 stop)
 	cleanup_slot a && cleanup_slot b && fss_shunt_helpers helpers-clear cold &&
 		rm -f active active.next request.json && exit 0
 	exit 1 ;;
-verify|replace)
+check|verify|replace)
 	[ -d "/sys/class/net/$iface/bridge" ] && regular "$source_file" || exit 1
 	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
 	[ -n "$addr" ] || exit 1
+	if [ "$1" = check ];then
+		# Read-only admission check under the writer locks. Publication
+		# repeats the PID, socket, snapshot and rule checks.
+		[ -n "$active" ] && private_dir "$active" && cd "$active" &&
+			[ "$(cat owner)" = "${id%?}$active" ] && [ "$(cat ingress)" = "$iface $addr" ] &&
+			owned core.worker "$bins/xray" "$PWD/xray.json" &&
+			owned dns.worker "$bins/chinadns-ng" "$PWD/dns.conf" || exit 1
+		read -r pid ticks <core.worker &&
+			[ "$("$proc" owners --proto tcp4 --ports 10085 --pids all)" = "10085 $pid" ] &&
+			"$bins/xapi-tool" routing-list-rule --server 127.0.0.1:10085 >/dev/null || exit 2
+		exit 0
+	fi
 	if [ "$1" = verify ];then verify;exit $?;fi
 	;;
 *) exit 1 ;;

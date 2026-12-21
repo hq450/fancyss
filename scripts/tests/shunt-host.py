@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import select
 import subprocess as sp
 import sys
 import tempfile
@@ -113,13 +114,19 @@ def exercise(tmp):
         print("verified", actual)
         return pid
 
-    def change(method, target):
+    def change(method, target, edit=None):
         view = call("loadProfiles")
         args = dict(baseRev=view["savedRev"], profiles=view["profiles"])
         args["profiles"]["remaining_xray"]["default_target"] = dict(kind="node", node_id=str(target), identity="test-"+str(target), label_snapshot="")
+        if edit:
+            edit(args["profiles"])
         plan = call("planChanges", **args)
         assert plan["ok"], plan["errors"]
-        return call(method, **args, planId=plan["planId"], candidateDigest=plan["candidateDigest"])
+        result = call(method, **args, planId=plan["planId"], candidateDigest=plan["candidateDigest"])
+        if method == "applyChanges":
+            assert result["status"] in ("failed_rolled_back","applied","noop") and plan["tier"] == result["tier"], (plan["tier"], result)
+            print("tier", result["tier"], result["affectedServices"], result["execution"])
+        return result
 
     view = call("loadProfiles")
     assert view["canActivate"] and view["bridges"] == ["br32"]
@@ -139,19 +146,115 @@ def exercise(tmp):
     for op in ("start", "start_nat"):
         control(op)
         assert check(2, 24602+int(op=="start_nat")) == current
+    slot = tmp/"host"/(tmp/"host/active").read_text().strip()
+    def resolver():
+        return (slot/"dns.worker").read_text()
+    def via(host):
+        return run(*C["CLIENT"], "curl", "-qsS", "--noproxy", "*", "--max-time", "4",
+                   "-H", "Host: "+host, "http://198.51.100.99:38080/probe").decode()
+
+    held = sp.Popen([*C["CLIENT"], "curl", "-qsSN", "--noproxy", "*", "--max-time", "80",
+                     "http://198.51.100.99:38080/hold"], stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0)
+    def tick():
+        assert held.poll() is None and select.select([held.stdout], [], [], 3)[0]
+        assert held.stdout.readline().startswith(b"proxy2 ")
+
+    def digest():
+        return [(slot/name).read_bytes() for name in ("snapshot", "xray.json", "dns.conf", "files.md5")]
+    tick()
+    dns0 = resolver()
     result = change("applyChanges", 3)
     assert result["ok"] and result["appliedRev"] == res["savedRev"]
-    check(3, 24604)
+    assert check(3, 24604) == current and resolver() == dns0 and result["tier"] == 2
+    tick()
     assert cache_status() == "hit"
     # Reject the next health check, then allow the previous generation.
     (tmp/"reject-once").touch()
     failed = change("applyChanges", 2)
     assert failed["status"] == "failed_rolled_back"
     assert failed["appliedRev"] == result["appliedRev"] < failed["savedRev"]
-    check(3, 24605)
+    assert check(3, 24605) == current and resolver() == dns0
+    tick()
     view = call("loadProfiles")
     assert view["profiles"]["remaining_xray"]["default_target"]["node_id"] == "2"
     assert view["appliedProfiles"]["remaining_xray"]["default_target"]["node_id"] == "3"
+    def rules(domain, target):
+        def edit(profiles):
+            profiles["remaining_xray"]["rules"] = [
+                dict(id="rule77", enabled=True, match_type="custom", custom_domains=["domain:"+domain],
+                     custom_ips=[], network="tcp,udp", port="", target=dict(kind="node",
+                     node_id=str(target), identity="test-"+str(target), label_snapshot=""))]
+        return edit
+
+    assert change("applyChanges", 3, rules("one.test", 1))["tier"] == 3
+    assert resolver() != dns0 and via("one.test") == "proxy1"
+    assert DNS["client"]("one.test", 1, "udp", 25120) == sorted(DNS["TARGETS"][1])
+    dns1 = resolver()
+    assert change("applyChanges", 3, rules("one.test", 3))["tier"] == 1
+    assert resolver() == dns1 and via("one.test") == "proxy3"
+    assert change("applyChanges", 1)["tier"] == 1 and via("fallback.test") == "proxy1"
+    assert change("applyChanges", 3)["tier"] == 1
+    tick()
+    previous = digest()
+    (tmp/"reject-once").touch()
+    rejected = change("applyChanges", 3, rules("new.test", 1))
+    assert rejected["status"] == "failed_rolled_back" and digest() == previous
+    assert DNS["client"]("new.test", 1, "udp", 25121) == DNS["DIRECT"][1]
+    assert DNS["client"]("one.test", 1, "tcp", 25122) == sorted(DNS["TARGETS"][1])
+    assert via("new.test") == "proxy3"
+    assert change("applyChanges", 3, rules("new.test", 1))["ok"]
+    assert via("new.test") == "proxy1" and via("one.test") == "proxy3"
+    assert DNS["client"]("one.test", 1, "tcp", 25123) == DNS["DIRECT"][1]
+    assert DNS["client"]("new.test", 1, "udp", 25124) == sorted(DNS["TARGETS"][1])
+    assert check(3, 24607) == current
+    tick()
+    clean = change("applyChanges", 3)
+    assert clean["status"] == "noop" and clean["tier"] == 0
+    def rename(doc):
+        doc["remaining_xray"]["rules"][0]["name"] = "edited title"
+    assert change("applyChanges", 3, rename)["tier"] == 0
+    assert check(3, 24608) == current
+    def ports(doc):
+        doc["default_gate"]["ports"] = "web"
+    assert change("applyChanges", 3, ports)["ok"]
+    assert C["tcp"](C["TV"], 24609, 22) == "direct"
+    def udp(doc):
+        doc["default_gate"].update(ports="all", udp=True, quic_block=False)
+    assert change("applyChanges", 3, udp)["ok"]
+    assert check(3, 24610) == current
+    assert b"10146:" in run("ip", "rule", "show")
+    def revert(doc):
+        doc["default_gate"].update(ports="all", udp=False, quic_block=True)
+    (tmp/"reject-once").touch()
+    assert change("applyChanges", 3, revert)["status"] == "failed_rolled_back"
+    assert b"10146:" in run("ip", "rule", "show")
+    assert change("applyChanges", 3, revert)["ok"]
+    assert b"10146:" not in run("ip", "rule", "show")
+    assert check(3, 24611) == current
+
+    # A disappearing control plane must not turn a confirmed Tier 1
+    # request into a disruptive Tier 4 restart.
+    view = call("loadProfiles")
+    args = dict(profiles=view["profiles"], baseRev=view["savedRev"])
+    args["profiles"]["remaining_xray"]["rules"][0]["target"] = dict(kind="node", node_id="3", identity="test-3", label_snapshot="")
+    approved = call("planChanges", **args)
+    assert approved["ok"] and approved["tier"] == 1
+    api = tmp/"bin/xapi-tool"
+    missing = tmp/"api-unavailable"
+    api.rename(missing)
+    try:
+        blocked = call("applyChanges", **args, planId=approved["planId"], candidateDigest=approved["candidateDigest"])
+        assert not blocked["ok"] and blocked["status"] == "conflict"
+    finally:
+        missing.rename(api)
+    view = call("loadProfiles")
+    assert view["appliedRev"] == args["baseRev"] < view["savedRev"]
+    assert check(3, 24612) == current
+    tick()
+    held.terminate()
+    held.wait(timeout=4)
+    assert not (tmp/"host/change").exists()
+    assert b"FL_" not in run("ipset", "list", "-n")
     control("stop")
     control("start")
     check(3, 24606)

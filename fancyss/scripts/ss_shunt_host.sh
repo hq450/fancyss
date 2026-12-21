@@ -2,6 +2,7 @@
 # Authenticated bridge jobs and ssconfig run this under the same writer
 # locks. There is no browser-supplied script, file name, PID or RPC target.
 . /koolshare/scripts/ss_shunt_transaction.sh || exit 1
+. /koolshare/scripts/ss_shunt_dispatch.sh || exit 1
 . /koolshare/scripts/ss_shunt_catalog.sh || exit 1
 . /koolshare/scripts/ss_shunt_backup.sh || exit 1
 . /koolshare/scripts/ss_pkg_meta.sh || exit 1
@@ -137,10 +138,38 @@ host_attached() {
 
 txn_host_verify() { host_engine verify "$ingress" "$1"; }
 txn_host_restore() {
-	txn_action load applied >"$txn_work/restore" && host_engine replace "$ingress" "$txn_work/restore"
+	txn_action load applied >"$txn_work/restore" || return 1
+	local pending
+	if [ -s "$txn_dir/txn.json" ];then
+		pending=$(txn_read pending) || return 1
+	else
+		pending='{}'
+	fi
+	if printf '%s' "$pending" | jq -e '.pending!=null and .pending.tier < 4 and (.committed|not)' >/dev/null; then
+		# Before the durable commit, revert in the running core. A reboot
+		# loses the entire private workspace and needs a normal cold boot.
+		if [ -f /tmp/fancyss-host/active ]; then
+			host_engine undo "$ingress" "$txn_work/restore" "$txn_id"
+			return $?
+		fi
+	fi
+	host_engine replace "$ingress" "$txn_work/restore"
 }
-txn_host_finish() { :; }
+txn_host_finish() {
+	[ ! -d /tmp/fancyss-host/change ] || host_engine finish "$ingress" - "$txn_id"
+}
 txn_catalog_launch() { host_engine replace "$ingress" "$1"; }
+
+host_run_plan() {
+	local phase
+	if jq -e '.tier==4' confirmed.host >/dev/null; then
+		phase=$(tier_clock)
+		host_engine replace "$ingress" "$PWD/next" && txn_mark restart || return 1
+		printf 'restart %s\n' "$(( $(tier_clock)-phase ))" >execution
+	else
+		host_engine inplace "$ingress" "$PWD/next" "$txn_id" "$txn_dir"
+	fi
+}
 
 # One firmware job owns the transaction until it has a verified receipt.
 # A browser disconnect cannot cancel it and no long-lived job FIFO is needed.
@@ -152,12 +181,27 @@ host_apply() (
 	jq -cen --slurpfile a old --slurpfile b next \
 		'{baseRev:$b[0].snapshot.profiles.rev,running:$a[0].snapshot,candidate:$b[0].snapshot}' |
 		"$profile_tool" shunt-preview --stdin >host.plan || exit 1
-	jq -ce --slurpfile b next 'select(.ok and .confirmation!=null) |
-		{confirmation,planId,policy:$b[0].options,tier:4,steps:["restart"]}' host.plan >confirmed.host || exit 1
+	# A loss of readiness must never silently turn an approved live edit
+	# into a restart. The engine checks the actual PIDs/API before mutation.
+	jq -ce .options old >old.options && jq -ce .options next >next.options || exit 1
+	local health=0
+	host_engine check "$ingress" "$PWD/old" || health=$?
+	jq -cn --argjson rc "$health" '{healthy:($rc==0 or $rc==2),api:($rc==0)}' >host.facts || exit 1
+	tier_plan host.plan old.options next.options host.facts >confirmed.host || exit 1
+	# A missing API or worker cannot raise the confirmed impact ceiling.
+	# Keep the draft and require an explicit restart in that case.
+	local ceiling=host.plan
+	[ ! -f preview ] || ceiling=preview
+	if ! jq -e --slurpfile approved "$ceiling" '.tier <= $approved[0].tier' confirmed.host >/dev/null;then
+		jq -cn --arg id "$rid" '{ok:false,requestId:$id,done:true,status:"conflict",
+			message:"运行环境已变化，已保留草稿。请重新预览或手动重启。"}' >runtime.result
+		exit $?
+	fi
+	: >execution
 	txn_backup confirmed.host || rc=$?
 	case "$rc" in
 	0)
-		if host_engine replace "$ingress" "$PWD/next" && txn_mark restart && txn_mark published &&
+		if host_run_plan && txn_mark published &&
 			txn_verify candidate &&
 			jq -c --arg id "$txn_id" '{op:"mark",phase:"verified",requestId:$id,verified:.}' proof |
 				txn_store | jq -e '.ok and .stage=="verified"' >/dev/null &&
@@ -169,8 +213,8 @@ host_apply() (
 	2) ;;
 	*) exit 1 ;;
 	esac
-	jq -ce --arg id "$rid" --argjson t "$(awk -v s="$start" '{printf "%.0f",$1*1000-s}' /proc/uptime)" 'select(.requestId==$id and .done==true) |
-		. + {execution:[{step:"restart",ms:$t}]}' \
+	jq -ce --arg id "$rid" --rawfile log execution --argjson t "$(( $(tier_clock)-start ))" 'select(.requestId==$id and .done==true) |
+		. + {elapsedMs:$t,execution:($log|split("\n")|map(select(length>0)|split(" ")|{step:.[0],ms:(.[1]|tonumber)}))}' \
 		result >runtime.result
 )
 

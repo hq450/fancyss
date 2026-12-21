@@ -138,7 +138,13 @@ hot_managed_prepare() {
 		jq -r '.missing[].tag|ltrimstr("proxy")' "$HOT_WORK/graph" >"$HOT_WORK/missing" || return 1
 	hot_write_candidate_config "" || return 2
 	hot_managed_plan_retirement "$candidate" || return 2
-	hot_managed_witnesses "$witnesses" || return 2
+	if [ "${3:-}" = host ]; then
+		# The host derives its probes from the two compiled rule sets.
+		host_route_checks "$HOT_WORK/old.json" >"$HOT_WORK/pre" &&
+			host_route_checks "$HOT_WORK/final.json" >"$HOT_WORK/post" || return 2
+	else
+		hot_managed_witnesses "$witnesses" || return 2
+	fi
 	# Force B21 validation for both forward and restore paths BEFORE any RPC
 	# mutates the running instance. Unsupported typed rules require cold apply.
 	local file
@@ -242,7 +248,10 @@ hot_managed_restore() {
 
 hot_managed_switch() {
 	local tag
-	hot_ensure_ignlist_ips && hot_managed_core && hot_add_outbounds managed || return 1
+	# The bridge-only host has no OUTPUT hook. Adding endpoint addresses
+	# to its bypass set would also exempt client traffic to those addresses.
+	[ "${1:-}" = bridge ] || hot_ensure_ignlist_ips || return 1
+	hot_managed_core && hot_add_outbounds managed || return 1
 	hot_probe_added "$HOT_WORK/pre" || return 1
 	hot_managed_core && touch "$HOT_WORK/routing" &&
 		hot_replace_rules "$HOT_WORK/next.json" "$HOT_WORK/post" || return 1
@@ -250,7 +259,8 @@ hot_managed_switch() {
 		hot_managed_core && echo "$tag" >>"$HOT_WORK/removing" && hot_remove_outbound_confirmed "$tag" "$HOT_WORK/final.json" || return 1
 	done <"$HOT_WORK/retire"
 	hot_managed_core && hot_check_live_rules "$HOT_WORK/final.json" "$HOT_WORK/post" &&
-		hot_managed_handlers "$HOT_WORK/final.json" && hot_managed_exemptions &&
+		hot_managed_handlers "$HOT_WORK/final.json" &&
+		{ [ "${1:-}" = bridge ] || hot_managed_exemptions; } &&
 		hot_copy "$HOT_WORK/final.json" "$XRAY_CONFIG" &&
 		hot_copy "$HOT_WORK/next.owned" "$HOT_STATE_DIR/managed.tags"
 }

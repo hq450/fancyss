@@ -1,20 +1,24 @@
 #!/bin/sh
 
-FSS_BASE_EAGER_NODE_ENV=0
-FSS_BASE_SKIP_ACL_INIT=1
-source /koolshare/scripts/ss_base.sh
-fss_require_shunt_lib >/dev/null 2>&1 || source /koolshare/scripts/ss_node_shunt.sh
-. /koolshare/scripts/ss_partial_apply.sh
-. /koolshare/scripts/ss_shunt_managed.sh || exit 1
+# The native host supplies its own paths and holds the service locks.
+# Sourcing the RPC functions must not initialize the legacy DBus context.
+if [ "${FSS_HOST_RPC_LIBRARY:-0}" != 1 ]; then
+	FSS_BASE_EAGER_NODE_ENV=0
+	FSS_BASE_SKIP_ACL_INIT=1
+	source /koolshare/scripts/ss_base.sh
+	fss_require_shunt_lib >/dev/null 2>&1 || source /koolshare/scripts/ss_node_shunt.sh
+	. /koolshare/scripts/ss_partial_apply.sh
+	. /koolshare/scripts/ss_shunt_managed.sh || exit 1
 
-XRAY_API_SERVER="127.0.0.1:10085"
-XAPI_TOOL_BIN="/koolshare/bin/xapi-tool"
-HOT_STATE_DIR=/var/run/fancyss-shunt-hot
-XRAY_BIN=/koolshare/bin/xray
-XRAY_CONFIG=/koolshare/ss/xray.json
-HOT_LOCK_FILE=/var/lock/fss_shunt_hot_reload.lock
-HOT_FIELDS="ss_basic_mode fss_node_current fss_node_current_identity ssconf_basic_node ss_basic_shunt_rules ss_basic_shunt_custom_presets ss_basic_shunt_default_node ss_basic_shunt_default_node_identity ss_basic_shunt_ingress_mode ss_basic_shunt_rule_ts"
-HOT_WORK="$HOT_STATE_DIR/pending"
+	XRAY_API_SERVER="127.0.0.1:10085"
+	XAPI_TOOL_BIN="/koolshare/bin/xapi-tool"
+	HOT_STATE_DIR=/var/run/fancyss-shunt-hot
+	XRAY_BIN=/koolshare/bin/xray
+	XRAY_CONFIG=/koolshare/ss/xray.json
+	HOT_LOCK_FILE=/var/lock/fss_shunt_hot_reload.lock
+	HOT_FIELDS="ss_basic_mode fss_node_current fss_node_current_identity ssconf_basic_node ss_basic_shunt_rules ss_basic_shunt_custom_presets ss_basic_shunt_default_node ss_basic_shunt_default_node_identity ss_basic_shunt_ingress_mode ss_basic_shunt_rule_ts"
+	HOT_WORK="$HOT_STATE_DIR/pending"
+fi
 
 hot_log() {
 	echo_date "[hot-reload] $*"
@@ -1036,6 +1040,7 @@ hot_seed_stamps() {
 	done <"$tags_file" >"$out_file"
 }
 
+[ "${FSS_HOST_RPC_LIBRARY:-0}" != 1 ] || return 0
 umask 077
 exec 8>"$HOT_LOCK_FILE"
 if [ "$1" = clear ]; then flock -x 8; else flock -n 8; fi || { hot_log "另一项热重载正在执行。"; exit 1; }

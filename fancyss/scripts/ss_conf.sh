@@ -319,7 +319,7 @@ backup_tar_do(){
 	backup_tar_copy_file /koolshare/ss/version "${target_dir}/ss/" || return 1
 	backup_tar_copy_file /koolshare/ss/websocket "${target_dir}/ss/" || return 1
 	for _item in ss_shunt_chinadns.sh ss_shunt_cold.sh ss_shunt_dual.sh ss_shunt_engine.sh ss_shunt_helpers.sh \
-		ss_shunt_launch.sh ss_shunt_ondemand.sh ss_shunt_slots.sh ss_shunt_smartdns.sh \
+		ss_shunt_launch.sh ss_shunt_live.sh ss_shunt_ondemand.sh ss_shunt_slots.sh ss_shunt_smartdns.sh \
 		ss_shunt_tcp4.sh ss_shunt_tiers.sh ss_shunt_trial.sh ss_shunt_txn_lab.sh \
 		ss_shunt_udp4.sh
 	do
