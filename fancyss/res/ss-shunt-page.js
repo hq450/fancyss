@@ -107,6 +107,18 @@
 			d.head.appendChild(item);
 		});
 	}
+	function pushLatencies() {
+		if (!editor || typeof editor.latencies !== 'function') return;
+		var map = w.nodeLatencyStateMap;
+		if (!map || typeof map !== 'object') return;
+		var copy = {};
+		for (var k in map) {
+			if (Object.prototype.hasOwnProperty.call(map, k) && map[k] !== '' && map[k] != null) {
+				copy[k] = String(map[k]);
+			}
+		}
+		editor.latencies(copy);
+	}
 	function stopMonitorWs() {
 		if (!monitorWs) return;
 		var s = monitorWs;
@@ -132,6 +144,7 @@
 			try {
 				var data = JSON.parse(String(ev.data || ''));
 				editor.stats(visible && !d.hidden ? data : {paused:true});
+				pushLatencies();
 			} catch (_) {
 				editor.stats({error:true});
 			}
@@ -153,6 +166,7 @@
 		polling = true;
 		read('shunt-monitor').then(function(data) {
 			editor.stats(visible && !d.hidden ? data : {paused:true});
+			pushLatencies();
 		},function(){ editor.stats({error:true}); }).then(function(){
 			polling=false;
 			if(visible && !d.hidden) timer=setTimeout(poll,5000);
@@ -162,7 +176,7 @@
 		clearTimeout(timer);
 		if (!visible || d.hidden) { stopMonitorWs(); if(editor)editor.stats({paused:true}); return; }
 		if (monitorWs) return;
-		if (typeof delayMs === 'number' && delayMs > 0) { timer = setTimeout(poll, delayMs); return; }
+		if (typeof delayMs === 'number' && delayMs >= 0) { timer = setTimeout(poll, delayMs); return; }
 		poll();
 	}
 	function mount() {
@@ -183,11 +197,12 @@
 			bridge=app.createFssBridge({
 				skin:function () {return d.body.getAttribute('skin')||'ASUSWRT';},
 				pageScope:check,
-
+				getLatencies:function () {return (w.nodeLatencyStateMap && typeof w.nodeLatencyStateMap === 'object') ? w.nodeLatencyStateMap : {};},
 				bindEditor:function (api) { editor=api; },
 				onReady:function () {
+					pushLatencies();
 					if(queued){ queued=false; save(); }
-					if(!wsReadyOnce && canUseWsMonitor()){ wsReadyOnce=true; activity(5000); }
+					if(!wsReadyOnce && canUseWsMonitor()){ wsReadyOnce=true; activity(0); }
 				},
 				openNodeEditor:function(id){if(w.open_node_card_editor)w.open_node_card_editor(id);}
 			});
@@ -212,10 +227,8 @@
 	}
 	function tab(index) {
 		visible=index===6;
-
-
-
 		if(!visible){activity();return;}
+		if(active) pushLatencies();
 		if(owner==='protected')inspect();else mount();
 	}
 	function save() {
@@ -288,7 +301,6 @@
 		d.addEventListener('change',track,true);
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
-		el('fss_shunt_retry').onclick=function(){ if(active)w.location.reload();else inspect(); };
 		var tries = 0;
 		function startInspect() {
 			if (w.ws_probe_pending && tries < 15) {

@@ -35,6 +35,7 @@ const props = defineProps({
   blacklistPolicy: { type: String, default: 'after_user_rules' },
   conflict: { type: Object, default: null },
   isModified: { type: Boolean, default: false },
+  expanded: { type: Boolean, default: null },
   defaultOpen: { type: Boolean, default: false },
   expandAllTick: { type: Number, default: 0 },
   collapseAllTick: { type: Number, default: 0 },
@@ -44,6 +45,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
+  'toggle-expand',
   'add-rule',
   'edit-rule',
   'duplicate-rule',
@@ -70,7 +72,15 @@ const emit = defineEmits([
 ]);
 
 const noRules = Object.freeze([]);
-const expanded = ref(props.defaultOpen);
+const localExpanded = ref(props.defaultOpen);
+const isExpanded = computed(() => (props.expanded !== null ? props.expanded : localExpanded.value));
+function toggleExpand() {
+  if (props.expanded !== null) {
+    emit('toggle-expand', props.card.id);
+  } else {
+    localExpanded.value = !localExpanded.value;
+  }
+}
 const gateRef = ref(null);
 const dormant = computed(() => props.card.mode === 7 && props.mainMode !== 7);
 const fine = computed(() => (props.card.mode === 7 && props.mainMode === 7) || props.sharedOnly);
@@ -79,9 +89,9 @@ const portLabel = computed(() => {
   return { common: '常用端口', all: '全端口', web: '80 / 443', 443: '仅 443', custom: '自定义' }[props.card.gate.ports];
 });
 
-watch(() => props.expandAllTick, (v) => { if (v > 0) expanded.value = true; });
-watch(() => props.collapseAllTick, (v) => { if (v > 0) expanded.value = false; });
-watch(() => props.focusCardTick, (v) => { if (v > 0) expanded.value = true; });
+watch(() => props.expandAllTick, (v) => { if (v > 0 && props.expanded === null) localExpanded.value = true; });
+watch(() => props.collapseAllTick, (v) => { if (v > 0 && props.expanded === null) localExpanded.value = false; });
+watch(() => props.focusCardTick, (v) => { if (v > 0 && props.expanded === null) localExpanded.value = true; });
 
 const cardIngressMode = computed(() => normalizeIngressMode(props.card.gate?.ingress_mode));
 const ingressInfo = computed(() => getIngressModeInfo(cardIngressMode.value));
@@ -230,7 +240,7 @@ function updateGate(patch) {
     :class="{
       'is-remaining': isRemaining,
       'is-paused': !isRemaining && card.enabled === false,
-      'is-expanded': expanded,
+      'is-expanded': isExpanded,
       'is-highlighted': highlightedCard,
       'is-modified': isModified,
     }"
@@ -241,7 +251,7 @@ function updateGate(patch) {
       :index="index"
       :total="total"
       :pinned="isRemaining"
-      :expanded="expanded"
+      :expanded="isExpanded"
       :modified="isModified"
       :name="cardTitle"
       :address="card.name ? cardAddrDisplay : ''"
@@ -253,7 +263,7 @@ function updateGate(patch) {
       :summary="compactRuleSummary"
       :warning="warning"
       :warning-tip="dormant ? helpTooltipText : conflict?.summary || (isGlobalPureProxyUnacked ? '全局引流缺少国内直连保护' : ipStack.tip)"
-      @expand="expanded = !expanded"
+      @expand="toggleExpand"
       @edit="emit('edit-device', card)"
       @duplicate="emit('duplicate-device', card)"
       @toggle="emit('toggle-device', card.id)"
@@ -262,7 +272,7 @@ function updateGate(patch) {
     />
 
     <!-- Expanded Body -->
-    <div v-if="expanded" :id="`fss-body-${card.id}`" class="fss-device-card-body">
+    <div v-if="isExpanded" :id="`fss-body-${card.id}`" class="fss-device-card-body">
       <DeviceGate
         ref="gateRef"
         :card="card"

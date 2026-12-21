@@ -55,7 +55,7 @@ async function check(){
  api.tab(1);api.tab(6);
  assert.equal(page.assets.length,2);
  assert(page.reads>=1);
- assert(!/id="(?:show_btn5|show_btn8|tablet_5|tablet_8|fss_shunt_legacy)"/.test(asp));
+ assert(!/id="(?:show_btn5|show_btn8|tablet_5|tablet_8|fss_shunt_legacy|fss_shunt_retry)"/.test(asp));
  assert(!/function (?:save_acl_editor_rule|open_acl_rule_editor|save_shunt_rule_editor_state|persist_shunt_local_fields|delTr)\(/.test(asp));
  assert(!/ss_acl_|ss_basic_shunt_/.test(body('save')));
  assert.equal(vm.runInContext('('+body('save')+')()',env),false);
@@ -98,14 +98,14 @@ async function check(){
  for(fault of ["numeric","nonce","id","phase"])await assert.rejects(grant());
  // Verify WS shunt-monitor path avoids /_api/ polling when WS is available.
  {
-  const wsPage={nodes:{},assets:[],handlers:{},reads:0,wsSends:[],wsClosed:0,statsSeen:[]};
+  const wsPage={nodes:{},assets:[],handlers:{},reads:0,wsSends:[],wsClosed:0,statsSeen:[],latSeen:[]};
   const wsEl=id=>wsPage.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){}};
   const wsDoc={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:wsEl,
    querySelectorAll:()=>[wsEl("ss_basic_mode")],createElement:()=>({remove(){}}),
    addEventListener:(name,fn)=>{wsPage.handlers[name]=fn},
    head:{appendChild:item=>{wsPage.assets.push(item);queueMicrotask(item.onload)}}};
   let scheduled=null, socks=[];
-  const wsWin={document:wsDoc,console,is_ws_available:()=>true,
+  const wsWin={document:wsDoc,console,is_ws_available:()=>true,nodeLatencyStateMap:{"1":"58","2":"failed"},
    fssAdminSocket:()=>{
     const sock={send:v=>{
       wsPage.wsSends.push(v);
@@ -121,7 +121,7 @@ async function check(){
     wsPage.reads++;opts.success('{"enabled":1}');
    },fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
     createFssBridge(options){wsPage.options=options;return {profileSchemaVersion:2,bridgeVersion:2}},
-    mount(){wsPage.options.bindEditor({pending:()=>false,preview(){},stats(d){wsPage.statsSeen.push(d);}});wsPage.options.onReady();}},
+    mount(){wsPage.options.bindEditor({pending:()=>false,preview(){},stats(d){wsPage.statsSeen.push(d);},latencies(m){wsPage.latSeen.push(m);}});wsPage.options.onReady();}},
    layer:{msg(){}}};
   const wsEnv=vm.createContext({window:wsWin,document:wsDoc,console,Promise,setTimeout:fn=>{scheduled=fn;return 1;},clearTimeout(){},fssApplyPending:false});
   vm.runInContext(host,wsEnv);
@@ -131,6 +131,7 @@ async function check(){
   wsWin.fssShuntPage.tab(6);
   await new Promise(setImmediate);
   assert.equal(wsPage.reads,0);
+  assert.equal(wsPage.latSeen[0]["1"],"58");
   assert(typeof scheduled==="function");
   scheduled();
   await new Promise(setImmediate);

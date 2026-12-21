@@ -198,4 +198,61 @@ await assert.rejects(fake(valid).applyChanges({...request,profiles:{junk:'x'.rep
   assert.deepEqual(loaded.runningContext.presets, loaded.context.presets);
 }
 
-console.log('10 digest lengths, pure WS, gzip+dedup, HTTP fallback and 16 error paths passed');
+// Two-stage fast loadProfiles + background loadCatalog over pure WS + host latencies.
+{
+  const cmds = [];
+  const connect = () => {
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    const socket = {
+      close() {},
+      send(packet) {
+        if (!packet.startsWith('READ ')) return;
+        cmds.push(packet);
+        const parts = packet.split(' ');
+        const reqId = parts[1];
+        const stage = parts[5] || '';
+        emit('PROFILE-ACCEPTED ' + reqId);
+        const payload = stage === 'catalog'
+          ? {
+              ok: true, status: 'ok', method: 'loadProfiles', requestId: reqId,
+              catalogOnly: true, catalogRev: 'cat-1', rulesetRev: 'rs-1',
+              nodes: [{ id: '1', name: 'Main' }, { id: '2', name: 'Unused' }],
+              lanDevices: [{ ip: '192.168.7.10', mac: 'aa:bb:cc:dd:ee:ff', name: '192.168.7.10' }],
+              runningNodes: null,
+            }
+          : {
+              ok: true, status: 'ok', method: 'loadProfiles', requestId: reqId,
+              schemaVersion: 2, savedRev: 5, appliedRev: 5, runtimeState: 'applied',
+              partialCatalog: true, catalogRev: 'cat-1', rulesetRev: 'rs-1',
+              profiles: { version: 2, rev: 5, devices: [] }, $appliedSame: true,
+              context: { mainMode: 7, currentNode: { id: '1', name: 'Main' }, nodes: [{ id: '1', name: 'Main' }], presets: [] },
+              $runningSame: true,
+            };
+        const gz = new Uint8Array(gzipSync(Buffer.from(JSON.stringify(payload), 'utf8')));
+        emit(['PROFILE-RESULT-GZ', reqId, gz.length, profileDigest(gz)].join(' '));
+        emit('DATA 0 ' + Buffer.from(gz).toString('base64'));
+        emit('PROFILE-END ' + reqId);
+      },
+    };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  const bridge = createFssBridge({
+    connect,
+    client: nonce,
+    grant: async () => { throw new Error('unexpected grant'); },
+    getLatencies: () => ({ '1': '42', '2': 'timeout' }),
+  });
+  const stage1 = await bridge.loadProfiles({ stage: 'fast' });
+  assert.equal(stage1.partialCatalog, true);
+  assert.equal(bridge.getNodes().length, 1);
+  assert.equal(bridge.getLatencies()['1'], '42');
+  const stage2 = await bridge.loadCatalog();
+  assert.equal(stage2.catalogOnly, true);
+  assert.equal(bridge.getNodes().length, 2);
+  assert.equal(bridge.getLanDevices().length, 1);
+  assert(cmds[0].endsWith(' ' + nonce + ' gz fast'));
+  assert(cmds[1].endsWith(' ' + nonce + ' gz catalog'));
+}
+
+console.log('10 digest lengths, pure WS, two-stage fast+catalog, gzip+dedup, HTTP fallback and 16 error paths passed');

@@ -113,7 +113,7 @@ fss_profile_wait_sleep() {
 
 fss_profile_upload() {
 	local profile_method="$1" profile_id profile_digest size count extra nonce job header
-	local f3 f4 f5 f6 f7 client="" want_gz=0 direct_session=0 owner=""
+	local f3 f4 f5 f6 f7 client="" want_gz=0 read_stage="" direct_session=0 owner=""
 	local part i=0 encoded want session line now_wait=0
 	if [ -n "${ws_session:-}" ] && fss_profile_hash "$ws_session"; then
 		session=$ws_session
@@ -127,16 +127,36 @@ fss_profile_upload() {
 	IFS=' ' read -r -t 10 header profile_id f3 f4 f5 f6 f7 extra || return 1
 	if [ "$header" = READ ]; then
 		profile_digest=$f3
-		[ "$profile_method" = loadProfiles ] && [ -z "$f6" ] && [ -z "$f7" ] && [ -z "$extra" ] &&
+		[ "$profile_method" = loadProfiles ] && [ -z "$f7" ] && [ -z "$extra" ] &&
 			fss_profile_id "$profile_id" && fss_profile_hash "$profile_digest" || return 1
 		if [ -n "$f4" ]; then
-			if [ "$f4" = gz ] && [ -z "$f5" ]; then
+			case "$f4" in
+			gz)
 				want_gz=1
-			else
+				if [ -n "$f5" ]; then
+					case "$f5" in fast|catalog) read_stage=$f5 ;; *) return 1 ;; esac
+					[ -z "$f6" ] || return 1
+				fi ;;
+			fast|catalog)
+				read_stage=$f4
+				[ -z "$f5" ] && [ -z "$f6" ] || return 1 ;;
+			*)
 				fss_admin_token "$f4" || return 1
 				client=$f4
-				if [ -n "$f5" ]; then [ "$f5" = gz ] || return 1; want_gz=1; fi
-			fi
+				if [ -n "$f5" ]; then
+					case "$f5" in
+					gz)
+						want_gz=1
+						if [ -n "$f6" ]; then
+							case "$f6" in fast|catalog) read_stage=$f6 ;; *) return 1 ;; esac
+						fi ;;
+					fast|catalog)
+						read_stage=$f5
+						[ -z "$f6" ] || return 1 ;;
+					*) return 1 ;;
+					esac
+				fi ;;
+			esac
 		fi
 		nonce=$(fss_admin_random) && fss_admin_token "$nonce" || return 1
 		local target="$profile_root/t-$nonce"
@@ -145,6 +165,8 @@ fss_profile_upload() {
 		echo "$session" >"$target/session" || return 1
 		[ -z "$remote" ] || printf '%s\n' "$remote" >"$target/addr" || return 1
 		if [ "$want_gz" = 1 ]; then : >"$target/compact" || return 1; fi
+		if [ "$read_stage" = fast ]; then : >"$target/fast" || return 1
+		elif [ "$read_stage" = catalog ]; then : >"$target/catalog_only" || return 1; fi
 		printf '{"requestId":"%s","method":"loadProfiles"}' "$profile_id" >"$target/body" &&
 			"$profile_tool" shunt-request --stdin <"$target/body" >"$target/meta" &&
 			jq -e --arg id "$profile_id" --arg sum "$profile_digest" \
@@ -283,10 +305,18 @@ fss_profile_http_wait() {
 
 fss_profile_http_exec() (
 	[ "$#" = 7 ] || exit 1
-	local rpc="$1" method="$2" id="$3" digest="$4" client="$5" want_gz="$6" b64="$7"
-	local nonce target job owner
+	local rpc="$1" method="$2" id="$3" digest="$4" client="$5" mode_flag="$6" b64="$7"
+	local nonce target job owner want_gz=0 read_stage=""
 	fss_profile_method "$method" && fss_profile_id "$id" && fss_profile_hash "$digest" && fss_admin_token "$client" || exit 1
-	case "$want_gz" in 0|1) ;; *) exit 1 ;; esac
+	case "$mode_flag" in
+	0) want_gz=0 ;;
+	1) want_gz=1 ;;
+	2) [ "$method" = loadProfiles ] || exit 1; want_gz=1; read_stage=fast ;;
+	3) [ "$method" = loadProfiles ] || exit 1; want_gz=1; read_stage=catalog ;;
+	4) [ "$method" = loadProfiles ] || exit 1; want_gz=0; read_stage=fast ;;
+	5) [ "$method" = loadProfiles ] || exit 1; want_gz=0; read_stage=catalog ;;
+	*) exit 1 ;;
+	esac
 	fss_admin_private_root "$profile_root" || exit 1
 	nonce=$(fss_admin_random) && fss_admin_token "$nonce" || exit 1
 	target="$profile_root/h-$nonce"
@@ -305,6 +335,8 @@ fss_profile_http_exec() (
 	owner=$(printf '%s' "http/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$owner" || exit 1
 	echo "$owner" >"$target/owner" && echo "$owner" >"$target/http.owner" && : >"$target/checked" || exit 1
 	if [ "$want_gz" = 1 ]; then : >"$target/compact" || exit 1; fi
+	if [ "$read_stage" = fast ]; then : >"$target/fast" || exit 1
+	elif [ "$read_stage" = catalog ]; then : >"$target/catalog_only" || exit 1; fi
 	job="$profile_root/job-$nonce"
 	[ ! -e "$job" ] && mv "$target" "$job" || exit 1
 	trap - EXIT

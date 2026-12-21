@@ -48,6 +48,23 @@ const mainMode = ref(7);
 const ipv6Requested = ref(false);
 const currentNode = ref(null);
 const nodes = ref([]);
+const nodeLatencies = ref({});
+const catalogReady = ref(true);
+let catalogPromise = null;
+const displayNodes = computed(() => {
+  const lat = nodeLatencies.value;
+  if (!lat || !Object.keys(lat).length) return nodes.value;
+  return nodes.value.map(n => {
+    const v = lat[String(n.id)];
+    return v != null && v !== '' ? { ...n, latency: v } : n;
+  });
+});
+const displayCurrentNode = computed(() => {
+  const cur = currentNode.value;
+  if (!cur) return null;
+  const v = nodeLatencies.value?.[String(cur.id)];
+  return v != null && v !== '' ? { ...cur, latency: v } : cur;
+});
 const presets = ref([]);
 const libraryOpen = ref(false);
 function openLibrary() {
@@ -112,10 +129,18 @@ const showTracer = ref(false);
 const searchQuery = ref('');
 const filterOnlyModified = ref(false);
 const filterOnlyIssues = ref(false);
-const expandAllTick = ref(0);
-const collapseAllTick = ref(0);
-const focusCardId = ref('');
-const focusCardTick = ref(0);
+const expandedCardId = ref('');
+const openCardStorageKey = `fancyss:shunt:openCard:${typeof location !== 'undefined' && location.host ? location.host : 'local'}`;
+function readStoredOpenCard() {
+  try {
+    return typeof localStorage !== 'undefined' ? (localStorage.getItem(openCardStorageKey) || '') : '';
+  } catch { return ''; }
+}
+function writeStoredOpenCard(id) {
+  try {
+    if (typeof localStorage !== 'undefined' && id) localStorage.setItem(openCardStorageKey, id);
+  } catch {}
+}
 
 const traceHighlight = ref(null);
 const locateHighlight = ref(null);
@@ -257,10 +282,34 @@ function cardMatchesFilter(card) {
 }
 
 const firstOpenId = computed(() => {
-  if (!isShuntMode.value) return '';
-  return profiles.value.devices.find(c => c.enabled && c.mode === 7)?.id ||
-    (profiles.value.devices.length ? '' : remainingCard.value.id);
+  if (!profiles.value.devices.length) return remainingCard.value.id;
+  if (isShuntMode.value) {
+    return profiles.value.devices.find(c => c.enabled && c.mode === 7)?.id ||
+      profiles.value.devices.find(c => c.enabled)?.id ||
+      remainingCard.value.id;
+  }
+  return profiles.value.devices.find(c => c.enabled)?.id || remainingCard.value.id;
 });
+function pickInitialOpenCard() {
+  const saved = readStoredOpenCard();
+  if (saved) {
+    if (saved === remainingCard.value.id || profiles.value.devices.some(c => c.id === saved)) {
+      return saved;
+    }
+  }
+  return firstOpenId.value;
+}
+function setExpandedCard(id, persist = true) {
+  expandedCardId.value = id || '';
+  if (persist && id) writeStoredOpenCard(id);
+}
+function toggleExpandCard(id) {
+  if (expandedCardId.value === id) {
+    expandedCardId.value = '';
+  } else {
+    setExpandedCard(id, true);
+  }
+}
 const displayedCards = computed(() => {
   const rows = profiles.value.devices
     .map((card, index) => ({ card, index, key: card.id, pinned: false }))
@@ -338,12 +387,44 @@ function syncFromBridge() {
   if (previewModal.value.open && !saving.value && !previewCurrent()) invalidatePreview();
 }
 
+async function hydrateCatalogInBackground(seq, expectedCatalogRev) {
+  if (typeof props.bridge?.loadCatalog !== 'function') {
+    catalogReady.value = true;
+    return;
+  }
+  try {
+    const cat = await props.bridge.loadCatalog();
+    if (seq !== loadSeq) return;
+    if (expectedCatalogRev && cat.catalogRev && cat.catalogRev !== expectedCatalogRev) {
+      catalogReady.value = true;
+      await reloadFromBridge();
+      return;
+    }
+    if (Array.isArray(cat.nodes)) nodes.value = cat.nodes;
+    if (Array.isArray(cat.lanDevices)) lanDevices.value = cat.lanDevices;
+    if (runningContext.value && typeof runningContext.value === 'object') {
+      const rNodes = Array.isArray(cat.runningNodes) ? cat.runningNodes : cat.nodes;
+      if (Array.isArray(rNodes)) runningContext.value = { ...runningContext.value, nodes: snapshot(rNodes) };
+    }
+    catalogReady.value = true;
+  } catch {
+    if (seq === loadSeq) catalogReady.value = true;
+  }
+}
+
+async function ensureCatalogReady() {
+  if (catalogReady.value || !catalogPromise) return;
+  try { await catalogPromise; } catch {}
+}
+
 async function reloadFromBridge() {
   if (saving.value) return;
   const seq = ++loadSeq;
   previewSeq++;
   previewModal.value.open = false;
   planning.value = false;
+  catalogPromise = null;
+  catalogReady.value = true;
   loadState.value = 'loading';
   loadErrorMsg.value = '';
   diagnosticRaw.value = null;
@@ -357,7 +438,8 @@ async function reloadFromBridge() {
     if (!unsub && typeof props.bridge.onUpdate === 'function') {
       unsub = props.bridge.onUpdate(syncFromBridge);
     }
-    const res = await props.bridge.loadProfiles();
+    const useFast = typeof props.bridge.loadCatalog === 'function';
+    const res = await props.bridge.loadProfiles(useFast ? { stage: 'fast' } : undefined);
     if (seq !== loadSeq) return;
     diagnosticRaw.value = res?.profiles ?? res ?? null;
     const result = readLoadedProfiles(res);
@@ -381,12 +463,21 @@ async function reloadFromBridge() {
     savedRev.value = res.savedRev;
     appliedRev.value = res.appliedRev;
     runtimeState.value = res.runtimeState;
+    const initLat = props.bridge.getLatencies?.();
+    if (initLat && typeof initLat === 'object' && Object.keys(initLat).length) {
+      nodeLatencies.value = { ...initLat };
+    }
+    setExpandedCard(pickInitialOpenCard(), false);
     undoState.value = null;
     statusBanner.value = null;
     unresolved.value = null;
     editGen.value++;
     loadState.value = 'ok';
     props.bridge.onReady?.();
+    if (res.partialCatalog && typeof props.bridge.loadCatalog === 'function') {
+      catalogReady.value = false;
+      catalogPromise = hydrateCatalogInBackground(seq, res.catalogRev);
+    }
   } catch (err) {
     if (seq !== loadSeq) return;
     loadState.value = 'error';
@@ -401,6 +492,7 @@ onMounted(async () => {
     unsaved: () => unsaved.value,
     pending: () => !!(saving.value || planning.value || unresolved.value),
     stats: data => { rawTrafficStats.value = data; },
+    latencies: map => { if (map && typeof map === 'object') nodeLatencies.value = { ...map }; },
     preview() {
       if (unresolved.value) return checkApplyStatus();
       if (isReadOnlyBlocked.value) return;
@@ -453,8 +545,7 @@ async function locateTarget({ cardId, ruleId = '' }) {
   if (hasActiveFilters.value) clearFilters();
   // Mount newly created or previously filtered rows before signaling expansion.
   await nextTick();
-  focusCardId.value = cardId;
-  focusCardTick.value += 1;
+  setExpandedCard(cardId, true);
   locateHighlight.value = { cardId, ruleId };
   if (locateTimer) clearTimeout(locateTimer);
   locateTimer = setTimeout(() => {
@@ -467,18 +558,17 @@ async function locateTarget({ cardId, ruleId = '' }) {
   }
 }
 
-function expandAllCards() {
-  expandAllTick.value += 1;
-}
-function collapseAllCards() {
-  collapseAllTick.value += 1;
+function collapseCurrentCard() {
+  expandedCardId.value = '';
 }
 
 // Each identity owns one position, one gate and one rule set, including while dormant.
-function openAddDevice() {
+async function openAddDevice() {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   deviceModal.value = { open: true, copy: false, card: null };
 }
-function openEditDevice(card) {
+async function openEditDevice(card) {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   deviceModal.value = { open: true, copy: false, card };
 }
 function saveDevice(card) {
@@ -497,6 +587,7 @@ function deleteDevice(id) {
   const target = list[index];
   pushUndo(`设备【${target.name || target.ip || target.mac}】`, 'devices', target, index);
   list.splice(index, 1);
+  if (expandedCardId.value === id) setExpandedCard(firstOpenId.value, true);
   markDirty();
 }
 function duplicateDevice(card) {
@@ -575,7 +666,8 @@ function getXrayContainer(cardKey) {
   };
 }
 
-function openAddRule(cardKey) {
+async function openAddRule(cardKey) {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   const box = getXrayContainer(cardKey);
   if (!box) return;
   ruleModal.value = {
@@ -588,7 +680,8 @@ function openAddRule(cardKey) {
     inboundTag: box.inboundTag,
   };
 }
-function openEditRule(cardKey, rule) {
+async function openEditRule(cardKey, rule) {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   const box = getXrayContainer(cardKey);
   if (!box) return;
   ruleModal.value = {
@@ -601,7 +694,8 @@ function openEditRule(cardKey, rule) {
     inboundTag: box.inboundTag,
   };
 }
-function openEditDefault(cardKey) {
+async function openEditDefault(cardKey) {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   const box = getXrayContainer(cardKey);
   if (!box) return;
   ruleModal.value = {
@@ -686,8 +780,13 @@ function handleUpdateGate(cardKey, gate) {
 function openIngressGuide(tab = 'overview') {
   guideModal.value = { open: true, tab: tab || 'overview' };
 }
-function openDiagnostics(tab = 'issues') {
+async function openDiagnostics(tab = 'issues') {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   diagModal.value = { open: true, tab };
+}
+async function toggleTracer() {
+  if (!showTracer.value && !catalogReady.value && catalogPromise) await ensureCatalogReady();
+  showTracer.value = !showTracer.value;
 }
 const refRunning = ref(false);
 const refSource = computed(() => refRunning.value ? {
@@ -712,7 +811,8 @@ const refHits = computed(() => {
   const c = refSource.value;
   return query ? queryEntityReferences(c.profiles, query, c.nodes, c.currentNode, c.mainMode, c.sourceNodes) : [];
 });
-function handleQueryRef(key = '') {
+async function handleQueryRef(key = '') {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   if (!refModal.value.open) refRunning.value = false;
   refModal.value = { open: true, key };
   if (!key) refModal.value.key = refChoices.value[0]?.key || '';
@@ -798,6 +898,7 @@ function previewCurrent(p = previewModal.value) {
 
 async function openApplyPreview() {
   if (isReadOnlyBlocked.value || unresolved.value || saving.value) return;
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
   syncFromBridge();
   const seq = ++previewSeq;
   // An unfinished inline edit can still open the diagnostics, but the
@@ -1037,7 +1138,7 @@ function downloadDiagnosticJson() {
         <button v-if="isShuntMode" type="button" class="fss-btn fss-btn--sm" @click="openIngressGuide('overview')">
           引流说明
         </button>
-        <button type="button" class="fss-btn fss-btn--sm" :class="{ 'is-active-btn': showTracer }" @click="showTracer = !showTracer">
+        <button type="button" class="fss-btn fss-btn--sm" :class="{ 'is-active-btn': showTracer }" @click="toggleTracer">
           {{ showTracer ? '收起试算' : '试算路径' }}
         </button>
         <button
@@ -1122,8 +1223,7 @@ function downloadDiagnosticJson() {
           <button v-if="hasActiveFilters" type="button" class="fss-util-pill" @click="clearFilters">清除筛选</button>
         </div>
         <div class="fss-util-right">
-          <button type="button" class="fss-btn fss-btn--xs" @click="expandAllCards">全部展开</button>
-          <button type="button" class="fss-btn fss-btn--xs" @click="collapseAllCards">全部折叠</button>
+          <button v-if="expandedCardId" type="button" class="fss-btn fss-btn--xs" @click="collapseCurrentCard">收起当前</button>
           <button type="button" class="fss-btn fss-btn--xs" @click="openDiagnostics('quota')">配额与能力</button>
           <button type="button" class="fss-btn fss-btn--xs" @click="handleQueryRef()">引用反查</button>
         </div>
@@ -1143,8 +1243,8 @@ function downloadDiagnosticJson() {
         :proxy-ipv6="proxyIpv6"
         :lan-devices="lanDevices"
         :presets="presets"
-        :nodes="nodes"
-        :current-node="currentNode"
+        :nodes="displayNodes"
+        :current-node="displayCurrentNode"
         @trace-result="traceHighlight = $event"
         @clear="traceHighlight = null"
         @locate="locateTarget"
@@ -1174,8 +1274,8 @@ function downloadDiagnosticJson() {
             :default-mode="profiles.default_acl_mode"
             :shared-only="item.pinned && remainingDirect && sharesRemainingTree"
             :main-mode="mainMode"
-            :nodes="nodes"
-            :current-node="currentNode"
+            :nodes="displayNodes"
+            :current-node="displayCurrentNode"
             :presets="presets"
             :traffic-stats="rawTrafficStats"
             :proxy-ipv6="item.pinned ? proxyIpv6 : deviceIpv6"
@@ -1183,12 +1283,10 @@ function downloadDiagnosticJson() {
             :global-confirmed="globalAcknowledged(profiles, item.card, item.card.gate, context)"
             :conflict="conflictMap.get(item.card.id) || null"
             :is-modified="modifiedCardIds.has(item.card.id)"
-            :default-open="item.card.id === firstOpenId"
+            :expanded="expandedCardId === item.card.id"
             :highlighted-card="activeHighlight?.cardId === item.card.id"
             :highlighted-rule-id="activeHighlight?.cardId === item.card.id ? (activeHighlight?.ruleId || '') : ''"
-            :expand-all-tick="expandAllTick"
-            :collapse-all-tick="collapseAllTick"
-            :focus-card-tick="focusCardId === item.card.id ? focusCardTick : 0"
+            @toggle-expand="toggleExpandCard"
             @add-rule="openAddRule(item.key)"
             @edit-rule="openEditRule(item.key, $event)"
             @duplicate-rule="handleDuplicateRule(item.key, $event)"
@@ -1285,8 +1383,8 @@ function downloadDiagnosticJson() {
           :proxy-ipv6="proxyIpv6"
           :lan-devices="lanDevices"
           :devices="profiles.devices"
-          :nodes="nodes"
-          :current-node="currentNode"
+          :nodes="displayNodes"
+          :current-node="displayCurrentNode"
           @close="deviceModal.open = false"
           @save="saveDevice"
           @open-guide="openIngressGuide($event)"
@@ -1301,8 +1399,8 @@ function downloadDiagnosticJson() {
           :default-target="ruleModal.defaultTarget"
           :card-title="ruleModal.cardTitle"
           :inbound-tag="ruleModal.inboundTag"
-          :nodes="nodes"
-          :current-node="currentNode"
+          :nodes="displayNodes"
+          :current-node="displayCurrentNode"
           :presets="presets"
           @close="ruleModal.open = false"
           @save-rule="handleSaveRule"

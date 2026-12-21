@@ -70,7 +70,7 @@ const compactViewMode = computed({
   set: value => { chosenView.value = value; },
 });
 const showKernelZone = computed({
-  get: () => hasKernel.value && (!hasXray.value || (kernelOpen.value ?? !narrow.value)),
+  get: () => hasKernel.value && (!hasXray.value || (kernelOpen.value ?? false)),
   set: value => { kernelOpen.value = value; },
 });
 const showBlackHint = ref(false);

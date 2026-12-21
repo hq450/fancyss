@@ -121,8 +121,13 @@ function fssAdminProfileGrant(nonce, phase, method, requestId, digest, client) {
 }
 
 // HTTP /_api/ fallback for profile transactions when WS (:803) is unavailable.
-function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantGz) {
+function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantGz, stage) {
 	var gzFlag = wantGz ? "1" : "0";
+	var execFlag = gzFlag;
+	if (method === "loadProfiles") {
+		if (stage === "fast") execFlag = wantGz ? "2" : "4";
+		else if (stage === "catalog") execFlag = wantGz ? "3" : "5";
+	}
 	function rpcCall(params, timeoutMs) {
 		return new Promise(function(resolve, reject) {
 			var id = 100 + Math.floor(Math.random() * 99999900);
@@ -174,15 +179,15 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 		return Promise.resolve({compressed: m[1] === "FSS-PROFILE-GZ", bytes: bytes, length: Number(m[3]), hash: m[4]});
 	}
 	var deadline = Date.now() + 300000;
-	var fastRead = method === "loadProfiles" && bodyBytes.length <= 64 &&
+	var fastRead = method === "loadProfiles" && bodyBytes.length <= 128 &&
 		new TextDecoder("utf-8").decode(bodyBytes) === '{"requestId":"' + requestId + '","method":"loadProfiles"}';
 	if (fastRead) {
-		return rpcCall(["profile-http", method, requestId, digest, client, gzFlag, "-"], 35000)
+		return rpcCall(["profile-http", method, requestId, digest, client, execFlag, "-"], 35000)
 			.then(function(r) { return parseResponse(r.result, deadline); });
 	}
 	var b64 = encodeBytes(bodyBytes);
 	if (b64.length <= 512) {
-		return rpcCall(["profile-http", method, requestId, digest, client, gzFlag, b64], 35000)
+		return rpcCall(["profile-http", method, requestId, digest, client, execFlag, b64], 35000)
 			.then(function(r) { return parseResponse(r.result, deadline); });
 	}
 	var partSize = 512;

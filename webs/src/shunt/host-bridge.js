@@ -119,24 +119,25 @@ export function profileTransport({
     }
     return data;
   }
-  async function exchangeHttp(method, id, body, digest, wantGz) {
+  async function exchangeHttp(method, id, body, digest, wantGz, stage) {
     const http = getHttp();
     if (!http) throw new Error('WebSocket 不可用且未找到 HTTP 回退接口。');
-    const res = await http(method, id, body, digest, client, wantGz);
+    const res = await http(method, id, body, digest, client, wantGz, stage);
     return verifyAndDecode(method, id, res.bytes, res.length, res.hash, !!res.compressed);
   }
-  return async function exchange(method, params) {
+  return async function exchange(method, params, opts = {}) {
     const id = params.requestId || token();
     if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || /[\r\n]/.test(id)) throw new Error('请求编号无效。');
     const body = new TextEncoder().encode(JSON.stringify({...params,requestId:id,method}));
     if (body.length > 1048576) throw new Error('高级分流请求超过 1 MiB。');
     const digest = profileDigest(body);
     const fastRead = method === 'loadProfiles' && (!params || Object.keys(params).length === 0);
+    const readStage = fastRead && (opts.stage === 'fast' || opts.stage === 'catalog') ? opts.stage : '';
     const wantGz = !!gzip && typeof DecompressionStream === 'function';
     const count = Math.ceil(body.length / 1536);
     if (!customConnect) await waitWsProbe();
     if (!checkWsAvailable()) {
-      return exchangeHttp(method, id, body, digest, wantGz);
+      return exchangeHttp(method, id, body, digest, wantGz, readStage);
     }
     try {
       return await new Promise((resolve,reject) => {
@@ -170,7 +171,7 @@ export function profileTransport({
           opened = true;
           socket.send('profile ' + method);
           const cmd = fastRead
-            ? ['READ', id, digest, client, ...(wantGz ? ['gz'] : [])]
+            ? ['READ', id, digest, client, ...(wantGz ? ['gz'] : []), ...(readStage ? [readStage] : [])]
             : ['BEGIN', id, body.length, count, digest, client, ...(wantGz ? ['gz'] : [])];
           socket.send(cmd.join(' '));
         };
@@ -213,7 +214,7 @@ export function profileTransport({
     } catch (err) {
       // Only fall back to HTTP if the WS handshake never even opened (no side effects sent).
       if (err && err._wsOpenFailed && !customConnect && getHttp()) {
-        return exchangeHttp(method, id, body, digest, wantGz);
+        return exchangeHttp(method, id, body, digest, wantGz, readStage);
       }
       throw err;
     }
@@ -245,6 +246,7 @@ export function createFssBridge(options={}) {
     getTrafficStats:()=>copy(host.trafficStats||{}),getSlots:()=>copy(host.slots||{}),
     getOccupiedPorts:()=>copy(host.occupiedPorts||[]),
     getCatalogRev:()=>host.catalogRev,getRulesetRev:()=>host.rulesetRev,
+    getLatencies:()=>copy(options.getLatencies?.()||{}),
     bindEditor:controller=>options.bindEditor?.(controller),
     onReady:()=>options.onReady?.(),
     onUpdate(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
@@ -252,10 +254,19 @@ export function createFssBridge(options={}) {
     readPreset:(baseRev,id)=>send('readPreset',{baseRev,preset:{id}}),
     savePreset:(baseRev,preset)=>send('savePreset',{baseRev,preset}),
     deletePreset:(baseRev,id)=>send('deletePreset',{baseRev,preset:{id}}),
-    async loadProfiles() {
-      const data=await send('loadProfiles',{});
+    async loadProfiles(opts) {
+      const stage = opts?.stage === 'fast' ? 'fast' : '';
+      const data=await send('loadProfiles',{},stage ? {stage} : undefined);
       if(data.ok && (data.status!=='ok' || !data.context || !data.profiles || data.schemaVersion!==2 || data.profiles.version!==2 || data.profiles.rev!==data.savedRev || data.appliedProfiles?.rev!==data.appliedRev || !Number.isSafeInteger(data.appliedRev) || data.appliedRev>data.savedRev)) throw new Error('档案响应不完整。');
       host=data.context||{};
+      for(const fn of listeners) fn();
+      return data;
+    },
+    async loadCatalog() {
+      const data=await send('loadProfiles',{},{stage:'catalog'});
+      if(!data.ok || data.status!=='ok' || !data.catalogOnly || !Array.isArray(data.nodes)) throw new Error('节点目录响应不完整。');
+      host={...host,nodes:data.nodes,lanDevices:Array.isArray(data.lanDevices)?data.lanDevices:(host.lanDevices||[]),
+        catalogRev:data.catalogRev??host.catalogRev,rulesetRev:data.rulesetRev??host.rulesetRev};
       for(const fn of listeners) fn();
       return data;
     },

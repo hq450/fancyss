@@ -52,26 +52,51 @@ bridge_runtime_state() {
 	fi
 }
 
-bridge_try_view_cache() {
-	local cache="$profile_root/view.cache" asig rstate compact=0
-	[ ! -f compact ] || compact=1
-	bridge_cache_usable && [ -f "$cache" ] && [ ! -L "$cache" ] || return 1
-	[ -s "$ledger/state.json" ] && [ ! -L "$ledger/state.json" ] && [ -f "$ledger/archive.json" ] && [ ! -L "$ledger/archive.json" ] || return 1
-	[ ! -e "$profile_root/catalog.event" ] && [ ! -e "$profile_root/catalog.processing" ] || return 1
-	asig=$(fss_file_sig "$ledger/archive.json") && [ -n "$asig" ] || return 1
-	bridge_live_source >catalog 2>/dev/null && [ -s catalog ] || { rm -f catalog; return 1; }
-	bridge_catalog_fresh=1
-	jq -e --arg ledger "$ledger" --arg asig "$asig" --slurpfile st "$ledger/state.json" --slurpfile cat catalog '
-		.version==1 and .ledger==$ledger and .archiveSig==$asig and .state==$st[0] and .catalog==$cat[0] and (.payload|type=="object")
-	' "$cache" >/dev/null 2>&1 || return 1
-	bridge_telemetry || return 1
-	rstate=$(bridge_runtime_state)
-	jq -ce --arg rstate "$rstate" --argjson compact "$compact" --slurpfile req body --slurpfile lan lan --slurpfile stats stats '
-		.payload |
+bridge_lan_only() {
+	awk 'NR>1 && $3=="0x2" && $4!="00:00:00:00:00:00" && $6~/^br[0-9]+$/ {print $1,$4}' /proc/net/arp |
+		jq -Rsc 'split("\n") | map(select(length>0)|split(" ")|{ip:.[0],mac:.[1],name:.[0]})' >lan || echo '[]' >lan
+}
+
+bridge_project_view() {
+	local src="$1" compact="$2" fast="$3" catalog_only="$4" rstate="$5"
+	if [ "$catalog_only" = 1 ]; then
+		jq -ce --slurpfile req body --slurpfile lan lan '
+			(.payload // .) |
+			{ok:true,status:"ok",method:$req[0].method,requestId:$req[0].requestId,
+			 catalogOnly:true,catalogRev:.catalogRev,rulesetRev:.rulesetRev,
+			 nodes:(.context.nodes // []),
+			 lanDevices:($lan[0] // []),
+			 runningNodes:(if (.runningContext.nodes // []) == (.context.nodes // []) then null else (.runningContext.nodes // []) end)}' "$src"
+		return $?
+	fi
+	jq -ce --arg rstate "$rstate" --argjson compact "$compact" --argjson fast "$fast" --slurpfile req body --slurpfile lan lan --slurpfile stats stats '
+		def used_ids($p; $ap; $cur; $nodes):
+			([($cur.id?),
+			  ($p.remaining_xray.default_target.node_id?), ($p.remaining_xray.rules[]?.target.node_id?),
+			  ($p.devices[]?.default_target.node_id?), ($p.devices[]?.rules[]?.target.node_id?),
+			  ($ap.remaining_xray.default_target.node_id?), ($ap.remaining_xray.rules[]?.target.node_id?),
+			  ($ap.devices[]?.default_target.node_id?), ($ap.devices[]?.rules[]?.target.node_id?)]
+			 | map(select(type=="string" and length>0)) | unique) as $direct |
+			([($p.remaining_xray.default_target.identity?), ($p.remaining_xray.rules[]?.target.identity?),
+			  ($p.devices[]?.default_target.identity?), ($p.devices[]?.rules[]?.target.identity?),
+			  ($ap.remaining_xray.default_target.identity?), ($ap.remaining_xray.rules[]?.target.identity?),
+			  ($ap.devices[]?.default_target.identity?), ($ap.devices[]?.rules[]?.target.identity?)]
+			 | map(select(type=="string" and length>0)) | unique) as $idents |
+			(($nodes // []) | map(select((.id as $id | $direct | index($id) != null) or (.identity as $k | $idents | index($k) != null)))) as $matched |
+			($direct + [$matched[] | .id?, .chain_relay_id?, .chain_landing_id?, .chainNodeId?]
+			 | map(select(type=="string" and length>0)) | unique);
+		(.payload // .) |
 		.runtimeState=(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end) |
 		.runningContext.lanDevices=($lan[0]//[]) | .runningContext.trafficStats=($stats[0]//{}) |
 		.context.lanDevices=($lan[0]//[]) | .context.trafficStats=($stats[0]//{}) |
-		(if $compact == 1 then
+		(if $fast == 1 then
+			used_ids(.profiles; .appliedProfiles; .context.currentNode; .context.nodes) as $ids |
+			used_ids(.profiles; .appliedProfiles; .runningContext.currentNode; .runningContext.nodes) as $rids |
+			.context.nodes |= map(select(.id as $id | $ids | index($id) != null)) |
+			.runningContext.nodes |= map(select(.id as $id | $rids | index($id) != null)) |
+			. + {partialCatalog:true}
+		 else . end) |
+		(if $compact == 1 or $fast == 1 then
 			(if .appliedProfiles == .profiles then del(.appliedProfiles) + {"$appliedSame": true} else . end) |
 			.context as $ctx |
 			(if .runningContext == $ctx then del(.runningContext) + {"$runningSame": true}
@@ -82,13 +107,49 @@ bridge_try_view_cache() {
 				)
 			 else . end)
 		 else . end) |
-		. + ($req[0]|{method,requestId})' "$cache"
+		. + ($req[0]|{method,requestId})' "$src"
+}
+
+bridge_try_view_cache() {
+	local cache="$profile_root/view.cache" asig rstate compact=0 fast=0 catalog_only=0
+	[ ! -f compact ] || compact=1
+	[ ! -f fast ] || fast=1
+	[ ! -f catalog_only ] || catalog_only=1
+	bridge_cache_usable && [ -f "$cache" ] && [ ! -L "$cache" ] || return 1
+	[ -s "$ledger/state.json" ] && [ ! -L "$ledger/state.json" ] && [ -f "$ledger/archive.json" ] && [ ! -L "$ledger/archive.json" ] || return 1
+	[ ! -e "$profile_root/catalog.event" ] && [ ! -e "$profile_root/catalog.processing" ] || return 1
+	asig=$(fss_file_sig "$ledger/archive.json") && [ -n "$asig" ] || return 1
+	bridge_live_source >catalog 2>/dev/null && [ -s catalog ] || { rm -f catalog; return 1; }
+	bridge_catalog_fresh=1
+	jq -e --arg ledger "$ledger" --arg asig "$asig" --slurpfile st "$ledger/state.json" --slurpfile cat catalog '
+		.version==1 and .ledger==$ledger and .archiveSig==$asig and .state==$st[0] and .catalog==$cat[0] and (.payload|type=="object")
+	' "$cache" >/dev/null 2>&1 || return 1
+	if [ "$catalog_only" = 1 ]; then
+		bridge_lan_only
+		bridge_project_view "$cache" "$compact" 0 1 ""
+		return $?
+	elif [ "$fast" = 1 ]; then
+		echo '[]' >lan && echo '{}' >stats
+	else
+		bridge_telemetry || return 1
+	fi
+	rstate=$(bridge_runtime_state)
+	bridge_project_view "$cache" "$compact" "$fast" 0 "$rstate"
 }
 
 bridge_load() {
-	local same_rev=0 rstate asig cache="$profile_root/view.cache" compact=0
+	local same_rev=0 rstate asig cache="$profile_root/view.cache" compact=0 fast=0 catalog_only=0
 	[ ! -f compact ] || compact=1
-	bridge_telemetry || return 1
+	[ ! -f fast ] || fast=1
+	[ ! -f catalog_only ] || catalog_only=1
+	if [ "$fast" = 1 ]; then
+		echo '[]' >lan && echo '{}' >stats
+	elif [ "$catalog_only" = 1 ]; then
+		bridge_lan_only
+		echo '{}' >stats
+	else
+		bridge_telemetry || return 1
+	fi
 	if jq -e '.appliedRev==.savedRev' archive >/dev/null 2>&1; then same_rev=1; fi
 	if [ "$same_rev" = 1 ]; then
 		jq -ce .snapshot applied | "$profile_tool" shunt-plan --stdin >applied.plan || return 1
@@ -120,17 +181,8 @@ bridge_load() {
 			' >"$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null || rm -f "$cache.tmp.$$" 2>/dev/null
 		fi
 	fi
-	if [ "$compact" = 1 ]; then
-		jq -ce '
-			(if .appliedProfiles == .profiles then del(.appliedProfiles) + {"$appliedSame": true} else . end) |
-			.context as $ctx |
-			(if .runningContext == $ctx then del(.runningContext) + {"$runningSame": true}
-			 elif (.runningContext|type=="object") and ($ctx|type=="object") then
-				.runningContext |= (
-					(if .nodes == $ctx.nodes then del(.nodes) + {"$nodesSame": true} else . end) |
-					(if .presets == $ctx.presets then del(.presets) + {"$presetsSame": true} else . end)
-				)
-			 else . end)' view.raw
+	if [ "$compact" = 1 ] || [ "$fast" = 1 ] || [ "$catalog_only" = 1 ]; then
+		bridge_project_view view.raw "$compact" "$fast" "$catalog_only" "$rstate"
 	else
 		cat view.raw
 	fi
@@ -324,7 +376,7 @@ bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "æ‰§è¡
 # Only the response and a bounded, session-bound receipt survive execution.
 rm -f source lists adoption initial candidate initial.plan initial.preview bridges caps dns.settings white_domain white_ip black_domain black_ip seed first head \
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats view.raw \
-	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact
+	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only
 rm -rf compiled decoded
 rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes
 : >done

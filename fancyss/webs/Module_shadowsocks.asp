@@ -2076,8 +2076,6 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 #tablet_6 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2 {width:100%;min-width:0;isolation:isolate}
 #fss_shunt_message {padding:10px 12px;background:rgba(154,115,20,.18);color:#ffe199;line-height:1.6;border-left:3px solid #e8bc57}
-.fss-host-links {display:flex;gap:16px;justify-content:flex-end;align-items:center;margin:8px 0}
-.fss-host-links button {font:inherit;background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;padding:5px 0}
 </style>
 <script src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.8"></script>
@@ -21290,9 +21288,6 @@ function toggleKeyMask(o, show){
 												</div>
 											</div>
 											<div id="tablet_6" style="display:none">
-												<div class="fss-host-links">
-													<button type="button" id="fss_shunt_retry">重新加载</button>
-												</div>
 												<div id="fss_shunt_message" role="status">正在核对路由器上的配置版本…</div>
 												<div id="fss_shunt_v2"></div>
 											</div>
