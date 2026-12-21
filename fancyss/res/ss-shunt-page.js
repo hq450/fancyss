@@ -2,8 +2,8 @@
 // owns the draft, the immutable preview and its eventual receipt.
 (function (w, d) {
 	'use strict';
-	var revision = 's06.1', owner = 'checking', editor, bridge, loading;
-	var active = false, visible = false, timer, generation = 0, polling = false;
+	var revision = 's06.1', owner = 'checking', editor, bridge, loading, assetLoading, assetsReady = false;
+	var active = false, visible = false, timer, idleTimer = null, generation = 0, polling = false;
 	var monitorWs = null, wsReadyOnce = false;
 	var queued = false;
 	var touched = {}, initial = {}, requested = false;
@@ -70,16 +70,34 @@
 			return !el(id) || initial[id] !== value(el(id));
 		});
 	}
+	function invalidatePrefetch() {
+		if (bridge && typeof bridge.clearPrefetch === 'function') bridge.clearPrefetch();
+	}
 	function track(event) {
 		var field = event.target;
 		if (!watched(field) || !event.isTrusted) return;
 		touched[field.id] = true;
 		generation++;
+		invalidatePrefetch();
 	}
 	function scope() {
 		return JSON.stringify(['ss_basic_mode','ssconf_basic_node','ss_basic_proxy_ipv6','ss_basic_enable'].map(function (id) {
 			return el(id) ? value(el(id)) : null;
 		}).concat([generation]));
+	}
+	function prefetchKey() {
+		var db = w.db_ss || {};
+		var nlen = Array.isArray(w.ss_nodes) ? w.ss_nodes.length : -1;
+		return JSON.stringify([
+			scope(),
+			db.ss_basic_mode || '',
+			db.ssconf_basic_node || '',
+			db.fss_node_current || '',
+			db.ss_basic_proxy_ipv6 || '',
+			db.ss_basic_enable || '',
+			db.ss_basic_shunt_rule_ts || '',
+			nlen
+		]);
 	}
 	function check() {
 		if (owner !== 'managed') throw Error('高级分流尚未接管，请检查档案和运行状态。');
@@ -179,40 +197,83 @@
 		if (typeof delayMs === 'number' && delayMs >= 0) { timer = setTimeout(poll, delayMs); return; }
 		poll();
 	}
-	function mount() {
-		if (active) { activity(); return; }
-		if (loading || owner==='checking') return;
-		notice('正在加载高级分流…');
-		loading=Promise.all([asset('link','/res/app/shunt-v2.css'),
-			asset('script','/res/app/shunt-v2.js?v=3.6.12-s06.1')]).then(function() {
+	function ensureAssets() {
+		if (assetsReady) return Promise.resolve();
+		if (assetLoading) return assetLoading;
+		assetLoading = Promise.all([
+			asset('link', '/res/app/shunt-v2.css'),
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.1')
+		]).then(function () {
 			// ASUS httpd can return 404 for a CSS path with a query.
 			// Verify an in-sheet marker even when the cache key is stable.
 			if (w.getComputedStyle && w.getComputedStyle(el('fss_shunt_v2')).getPropertyValue('--fss-page-revision').trim() !== revision)
 				throw Error('高级分流样式版本不匹配，请强制刷新。');
-			var app=w.FssShuntV2;
-			if (!app || app.bridgeCompatibility!==2 || app.pageRevision!==revision ||
-				typeof app.createFssBridge!=='function' || typeof w.fssAdminProfileGrant!=='function') {
+			var app = w.FssShuntV2;
+			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
+				typeof app.createFssBridge !== 'function' || typeof w.fssAdminProfileGrant !== 'function') {
 				throw Error('高级分流资源版本过旧，已进入只读保护，请强制刷新。');
 			}
-			bridge=app.createFssBridge({
-				skin:function () {return d.body.getAttribute('skin')||'ASUSWRT';},
-				pageScope:check,
-				getLatencies:function () {return (w.nodeLatencyStateMap && typeof w.nodeLatencyStateMap === 'object') ? w.nodeLatencyStateMap : {};},
-				bindEditor:function (api) { editor=api; },
-				onReady:function () {
-					pushLatencies();
-					if(queued){ queued=false; save(); }
-					if(!wsReadyOnce && canUseWsMonitor()){ wsReadyOnce=true; activity(0); }
-				},
-				openNodeEditor:function(id){if(w.open_node_card_editor)w.open_node_card_editor(id);}
-			});
-			if(bridge.bridgeVersion!==2 || bridge.profileSchemaVersion!==2 || bridge.isMock)throw Error('配置桥版本不兼容。');
-			w.FssBridge=bridge;
-			app.mount(el('fss_shunt_v2'),bridge);
-			active=true;
+			assetsReady = true;
+		}).catch(function (err) {
+			assetLoading = null;
+			throw err;
+		});
+		return assetLoading;
+	}
+	function ensureBridge() {
+		if (bridge) return bridge;
+		var app = w.FssShuntV2;
+		var created = app.createFssBridge({
+			skin: function () { return d.body.getAttribute('skin') || 'ASUSWRT'; },
+			pageScope: check,
+			prefetchKey: prefetchKey,
+			getLatencies: function () { return (w.nodeLatencyStateMap && typeof w.nodeLatencyStateMap === 'object') ? w.nodeLatencyStateMap : {}; },
+			bindEditor: function (api) { editor = api; },
+			onReady: function () {
+				pushLatencies();
+				if (queued) { queued = false; save(); }
+				if (!wsReadyOnce && canUseWsMonitor()) { wsReadyOnce = true; activity(0); }
+			},
+			openNodeEditor: function (id) { if (w.open_node_card_editor) w.open_node_card_editor(id); }
+		});
+		if (created.bridgeVersion !== 2 || created.profileSchemaVersion !== 2 || created.isMock) throw Error('配置桥版本不兼容。');
+		bridge = created;
+		w.FssBridge = bridge;
+		return bridge;
+	}
+	function warmPrefetch() {
+		if (active || visible || d.hidden || owner !== 'managed') return;
+		ensureAssets().then(function () {
+			if (active || visible || d.hidden || owner !== 'managed') return;
+			// Only prefetch profile data over pure WS; never add background /_api/ load on httpd.
+			if (!canUseWsMonitor() || changed()) return;
+			var b = ensureBridge();
+			if (typeof b.prefetchFast === 'function') b.prefetchFast(prefetchKey());
+		}).catch(function () {});
+	}
+	function scheduleIdlePreload() {
+		if (active || visible || owner !== 'managed' || idleTimer !== null) return;
+		var run = function () {
+			idleTimer = null;
+			warmPrefetch();
+		};
+		if (typeof w.requestIdleCallback === 'function') {
+			idleTimer = w.requestIdleCallback(run, { timeout: 1500 });
+		} else {
+			idleTimer = setTimeout(run, 700);
+		}
+	}
+	function mount() {
+		if (active) { activity(); return; }
+		if (loading || owner === 'checking') return;
+		if (!assetsReady) notice('正在加载高级分流…');
+		loading = ensureAssets().then(function () {
+			var b = ensureBridge();
+			w.FssShuntV2.mount(el('fss_shunt_v2'), b);
+			active = true;
 			notice('');
 			if (!canUseWsMonitor()) activity();
-		}).catch(function(error){notice(error.message);}).then(function(){loading=null;});
+		}).catch(function (error) { notice(error.message); }).then(function () { loading = null; });
 	}
 	function inspect() {
 		owner='checking';
@@ -223,6 +284,7 @@
 			owner=result.mode;
 
 			if(visible)mount();
+			else scheduleIdlePreload();
 		}).catch(function(error){owner='protected';notice(error.message);});
 	}
 	function tab(index) {
@@ -287,6 +349,7 @@
 			w.fssAdminControl(rpc,['shunt-delete',id,key],{},function (reply) {
 				if (String(reply.result) !== String(rpc)) return failed();
 				removing = false;
+				invalidatePrefetch();
 				done();
 			},failed);
 		}).catch(function (err) { failed(err.message); });
@@ -301,6 +364,13 @@
 		d.addEventListener('change',track,true);
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
+		var tabBtn = el('show_btn6');
+		if (tabBtn && typeof tabBtn.addEventListener === 'function') {
+			var onIntent = function () { warmPrefetch(); };
+			tabBtn.addEventListener('mouseenter', onIntent);
+			tabBtn.addEventListener('pointerdown', onIntent);
+			tabBtn.addEventListener('touchstart', onIntent, { passive: true });
+		}
 		var tries = 0;
 		function startInspect() {
 			if (w.ws_probe_pending && tries < 15) {
@@ -312,5 +382,5 @@
 		}
 		startInspect();
 	}
-	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready};
+	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,invalidate:invalidatePrefetch};
 })(window,document);

@@ -224,9 +224,40 @@ export function profileTransport({
 export function createFssBridge(options={}) {
   const send = profileTransport(options);
   let host={}, previewScope;
+  const PREFETCH_TTL_MS = 30000;
+  let prefetched = null;
   function pageScope() { return options.pageScope?.() ?? ''; }
+  function currentPrefetchKey() { return options.prefetchKey?.() ?? ''; }
+  function clearPrefetch() { prefetched = null; }
+  function hasFreshPrefetch(key = currentPrefetchKey()) {
+    if (!prefetched || prefetched.key !== key) return false;
+    if (prefetched.promise) return true;
+    return !!prefetched.data && (Date.now() - prefetched.at) < PREFETCH_TTL_MS;
+  }
+  function prefetchFast(key = currentPrefetchKey()) {
+    if (hasFreshPrefetch(key)) return prefetched.promise || Promise.resolve(prefetched.data);
+    const entry = { key, at: Date.now(), promise: null, data: null };
+    prefetched = entry;
+    entry.promise = send('loadProfiles', {}, { stage: 'fast' }).then(data => {
+      if (prefetched === entry) {
+        entry.promise = null;
+        if (data?.ok && data.status === 'ok' && data.context && data.profiles) {
+          entry.data = data;
+          entry.at = Date.now();
+        } else {
+          prefetched = null;
+        }
+      }
+      return data;
+    }).catch(() => {
+      if (prefetched === entry) prefetched = null;
+      return null;
+    });
+    return entry.promise;
+  }
   const listeners=new Set();
   async function commit(method,req) {
+    clearPrefetch();
     if(!req?.requestId || !req.planId || !req.candidateDigest) throw new Error('缺少预览凭据。');
     if (options.pageScope && previewScope!==pageScope()) return {...req,ok:false,conflict:true,status:'conflict',message:'页面设置已变化，请重新预览。'};
     const res=await send(method,req);
@@ -251,12 +282,33 @@ export function createFssBridge(options={}) {
     onReady:()=>options.onReady?.(),
     onUpdate(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     openNodeEditor:id=>options.openNodeEditor?.(id),
+    prefetchFast,
+    clearPrefetch,
+    hasFreshPrefetch,
     readPreset:(baseRev,id)=>send('readPreset',{baseRev,preset:{id}}),
-    savePreset:(baseRev,preset)=>send('savePreset',{baseRev,preset}),
-    deletePreset:(baseRev,id)=>send('deletePreset',{baseRev,preset:{id}}),
+    savePreset:(baseRev,preset)=>{ clearPrefetch(); return send('savePreset',{baseRev,preset}); },
+    deletePreset:(baseRev,id)=>{ clearPrefetch(); return send('deletePreset',{baseRev,preset:{id}}); },
     async loadProfiles(opts) {
       const stage = opts?.stage === 'fast' ? 'fast' : '';
-      const data=await send('loadProfiles',{},stage ? {stage} : undefined);
+      let data = null;
+      if (stage === 'fast' && opts?.usePrefetch !== false && prefetched) {
+        const key = currentPrefetchKey();
+        const entry = prefetched;
+        prefetched = null;
+        if (entry.key === key) {
+          if (entry.data && (Date.now() - entry.at) < PREFETCH_TTL_MS) {
+            data = entry.data;
+          } else if (entry.promise) {
+            const awaited = await entry.promise;
+            if (awaited?.ok && awaited.status === 'ok' && awaited.context && awaited.profiles) {
+              data = awaited;
+            }
+          }
+        }
+      } else if (stage !== 'fast') {
+        clearPrefetch();
+      }
+      if (!data) data = await send('loadProfiles',{},stage ? {stage} : undefined);
       if(data.ok && (data.status!=='ok' || !data.context || !data.profiles || data.schemaVersion!==2 || data.profiles.version!==2 || data.profiles.rev!==data.savedRev || data.appliedProfiles?.rev!==data.appliedRev || !Number.isSafeInteger(data.appliedRev) || data.appliedRev>data.savedRev)) throw new Error('档案响应不完整。');
       host=data.context||{};
       for(const fn of listeners) fn();
@@ -281,6 +333,7 @@ export function createFssBridge(options={}) {
     },
     saveProfiles:req=>commit('saveProfiles',req),
     async discardDraft(req) {
+      clearPrefetch();
       const r=await send('discardDraft',req);
       if(r.ok && (!['discarded','noop'].includes(r.status) || !Number.isSafeInteger(r.savedRev) ||
         r.savedRev!==r.appliedRev || r.savedRev<req.baseRev)) throw new Error('无法核对草稿修订。');

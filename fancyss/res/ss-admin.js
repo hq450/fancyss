@@ -454,6 +454,9 @@ function fssApplySettings(action, fields, requestedTarget) {
 			var title = {shunt:mode === "7" ? "分流规则已热更新" : "Xray 节点已热更新", cron:"定时任务已更新", acl:"访问控制防火墙已更新", dns:"DNS 服务已热重载", "acl-cron":"访问控制和定时任务已更新", "acl-dns":"访问控制和 DNS 已热更新", "cron-dns":"定时任务和 DNS 已热更新", "acl-cron-dns":"局部配置已热更新"}[scope];
 			notice(title || "配置已应用", false, "", "", pid);
 		}
+		if (typeof window !== "undefined" && window.fssShuntPage && typeof window.fssShuntPage.invalidate === "function") {
+			window.fssShuntPage.invalidate();
+		}
 		get_dbus_data();
 	}
 	function poll() {

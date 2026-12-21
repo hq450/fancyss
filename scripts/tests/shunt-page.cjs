@@ -141,6 +141,43 @@ async function check(){
   wsWin.fssShuntPage.tab(1);
   assert(wsPage.wsClosed>=2);
  }
- console.log("ASP guards, lazy loading, WS monitor, settings conflicts, recovery, retired editor guards and grant binding passed");
+  // Verify idle preload + pure-WS prefetchFast + invalidation before tab 6 is clicked.
+  {
+   const pre={nodes:{},assets:[],handlers:{},prefetchCalls:0,cleared:0,mounted:0};
+   const pEl=id=>pre.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(n,fn){(pre.handlers[id+":"+n]??=[]).push(fn);}};
+   const pDoc={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:pEl,hidden:false,
+    querySelectorAll:()=>[pEl("ss_basic_mode")],createElement:()=>({remove(){}}),
+    addEventListener:(name,fn)=>{pre.handlers["doc:"+name]=fn},
+    head:{appendChild:item=>{pre.assets.push(item);queueMicrotask(item.onload)}}};
+   let idleFn=null;
+   const pWin={document:pDoc,console,is_ws_available:()=>true,requestIdleCallback:fn=>{idleFn=fn;return 1;},
+    fssAdminSocket:()=>{
+     const sock={send:v=>{if(v==="shunt-host")queueMicrotask(()=>sock.onmessage&&sock.onmessage({data:JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2})}));},close(){}};
+     queueMicrotask(()=>sock.onopen&&sock.onopen());
+     return sock;
+    },
+    fssAdminRead:(v,o)=>o.error(),fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
+     createFssBridge(opts){pre.opts=opts;return {profileSchemaVersion:2,bridgeVersion:2,prefetchFast(){pre.prefetchCalls++;},clearPrefetch(){pre.cleared++;}};},
+     mount(){pre.mounted++;}},
+    layer:{msg(){}}};
+   const pEnv=vm.createContext({window:pWin,document:pDoc,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
+   vm.runInContext(host,pEnv);
+   pWin.fssShuntPage.init();
+   await new Promise(setImmediate);await new Promise(setImmediate);
+   assert.equal(pre.assets.length,0);
+   assert.equal(typeof idleFn,"function");
+   idleFn();
+   await new Promise(setImmediate);await new Promise(setImmediate);
+   assert.equal(pre.assets.length,2);
+   assert.equal(pre.prefetchCalls,1);
+   assert.equal(pre.mounted,0); // must NOT mount Vue into hidden tab!
+   pWin.fssShuntPage.invalidate();
+   assert.equal(pre.cleared,1);
+   // Hover on #show_btn6 triggers re-warm before click
+   pre.handlers["show_btn6:mouseenter"][0]();
+   await new Promise(setImmediate);
+   assert.equal(pre.prefetchCalls,2);
+  }
+  console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, settings conflicts, recovery, retired editor guards and grant binding passed");
 }
 check().catch(e=>{console.error(e);process.exitCode=1});

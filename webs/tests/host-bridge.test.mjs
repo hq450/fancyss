@@ -255,4 +255,72 @@ await assert.rejects(fake(valid).applyChanges({...request,profiles:{junk:'x'.rep
   assert(cmds[1].endsWith(' ' + nonce + ' gz catalog'));
 }
 
-console.log('10 digest lengths, pure WS, two-stage fast+catalog, gzip+dedup, HTTP fallback and 16 error paths passed');
+// One-shot prefetch cache: instant hit, in-flight coalescing, key mismatch invalidation.
+{
+  let wsOpens = 0, keyState = 'k1', releasePending = null;
+  const connect = () => {
+    wsOpens++;
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    const socket = {
+      close() {},
+      send(packet) {
+        if (!packet.startsWith('READ ')) return;
+        const reqId = packet.split(' ')[1];
+        const finish = () => {
+          emit('PROFILE-ACCEPTED ' + reqId);
+          const payload = {
+            ok: true, status: 'ok', method: 'loadProfiles', requestId: reqId,
+            schemaVersion: 2, savedRev: 5, appliedRev: 5, runtimeState: 'applied',
+            partialCatalog: true, catalogRev: 'cat-1', rulesetRev: 'rs-1',
+            profiles: { version: 2, rev: 5, devices: [] }, $appliedSame: true,
+            context: { mainMode: 7, currentNode: { id: '1', name: 'Main' }, nodes: [{ id: '1', name: 'Main' }], presets: [] },
+            $runningSame: true,
+          };
+          const raw = new TextEncoder().encode(JSON.stringify(payload));
+          emit(['PROFILE-RESULT', reqId, raw.length, profileDigest(raw)].join(' '));
+          emit('DATA 0 ' + Buffer.from(raw).toString('base64'));
+          emit('PROFILE-END ' + reqId);
+        };
+        if (wsOpens === 2) { releasePending = finish; }
+        else finish();
+      },
+    };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  const bridge = createFssBridge({
+    connect,
+    client: nonce,
+    prefetchKey: () => keyState,
+    grant: async () => { throw new Error('unexpected grant'); },
+  });
+  // 1. Prefetch completes -> loadProfiles consumes it with 0 extra WS opens.
+  await bridge.prefetchFast('k1');
+  assert.equal(wsOpens, 1);
+  assert.equal(bridge.hasFreshPrefetch('k1'), true);
+  const hit = await bridge.loadProfiles({ stage: 'fast' });
+  assert.equal(hit.ok, true);
+  assert.equal(wsOpens, 1);
+  assert.equal(bridge.hasFreshPrefetch('k1'), false);
+
+  // 2. In-flight prefetch coalesces with concurrent loadProfiles (still 1 WS open!).
+  const inflight = bridge.prefetchFast('k1');
+  const joined = bridge.loadProfiles({ stage: 'fast' });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(wsOpens, 2);
+  releasePending();
+  await inflight;
+  const joinedRes = await joined;
+  assert.equal(joinedRes.ok, true);
+  assert.equal(wsOpens, 2);
+
+  // 3. Stale key discards prefetch and triggers a fresh fetch.
+  await bridge.prefetchFast('k1');
+  assert.equal(wsOpens, 3);
+  keyState = 'k2';
+  const fresh = await bridge.loadProfiles({ stage: 'fast' });
+  assert.equal(fresh.ok, true);
+  assert.equal(wsOpens, 4);
+}
+
+console.log('10 digest lengths, pure WS, two-stage fast+catalog, prefetch cache, gzip+dedup, HTTP fallback and 16 error paths passed');
