@@ -5,6 +5,8 @@ import hashlib
 import io
 import json
 import os
+import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -22,6 +24,7 @@ ZIG_TOOLS = MANIFEST["zig_tools"]
 
 sys.path.insert(0, str(REPO / "scripts"))
 import generate_size_manifest as gsm  # noqa: E402
+check = runpy.run_path(str(REPRO_SCRIPT))
 
 
 def write_repro_tar_gz(src_root: Path, out_path: Path):
@@ -83,7 +86,9 @@ def build_package_tree(stage_root: Path, arch: str, abi: str, variant: str, vers
     (ss / "ss/version").write_text(f"{version}\n", encoding="utf-8")
     edition = "lite" if variant == "lite" else "full"
     (ss / "webs/Module_shadowsocks.asp").write_text(
-        f'var PKG_NAME="fancyss"\nvar PKG_ARCH="{arch}"\nvar PKG_TYPE="{edition}"\nvar PKG_EXTA=""\n',
+        f'var PKG_NAME="fancyss"\nvar PKG_ARCH="{arch}"\nvar PKG_TYPE="{edition}"\nvar PKG_EXTA=""\n'
+        f'/res/ss-admin.js?v={version} /res/ss-shunt-page.js?v={version} id="fss_shunt_v2" '
+        'fssShuntPage.init() fssShuntPage.save()',
         encoding="utf-8",
     )
     (ss / "scripts/ss_base.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
@@ -96,16 +101,23 @@ def build_package_tree(stage_root: Path, arch: str, abi: str, variant: str, vers
         shutil.copy2(REPO / "rules_ng2" / rel, ss / "ss/rules_ng2" / rel)
         os.chmod(ss / "ss/rules_ng2" / rel, 0o644)
 
-    # All 13 Zig tools (from binaries/<dist>)
-    for tool in ZIG_TOOLS:
-        exe = tool["exe"]
-        if exe == omit_tool:
-            continue
-        ver = (REPO / "tool" / tool["module"] / "VERSION").read_text(encoding="utf-8").strip()
-        src = REPO / "binaries" / tool["dist"] / f"{exe}-v{ver}-linux-{abi}"
-        dst = ss / "bin" / exe
-        shutil.copy2(src, dst)
-        os.chmod(dst, 0o755)
+    # Exercise both the effective IPQ64 donor and real bridge assets.
+    source = REPO / "fancyss"
+    donor = MANIFEST["platform_bin_source"].get(arch, arch)
+    for exe in check["platform_files"](REPO, arch, variant, MANIFEST):
+        if exe != omit_tool:
+            shutil.copy2(source / ("bin-" + donor) / exe, ss / "bin" / exe)
+    for name in check["runtime_assets"](REPO, version):
+        rel = name.split("/", 1)[1]
+        dst = ss / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        origin = REPO / "webs/dist" / dst.name if rel.startswith("res/app/") else source / rel
+        data = origin.read_bytes()
+        if rel == "res/ss-shunt-page.js":
+            data = re.sub(rb"""(shunt-v2\.(?:js|css))(?:\?v=[^"']*)?""",
+                          lambda m: m[1] + b"?v=" + version.encode(), data)
+        dst.write_bytes(data)
+        dst.chmod(0o755 if rel.endswith(".sh") or rel == "ss/websocket" else 0o644)
 
     gsm.generate_manifest(str(ss), str(ss / ".size_manifest"))
     os.chmod(ss / ".size_manifest", 0o644)
@@ -144,9 +156,10 @@ def assert_fails(dir_a: Path, dir_b: Path, label: str, expected_substr: str):
 
 
 def main():
+    subprocess.run(["npm", "run", "build"], cwd=REPO / "webs", check=True)
     # 0. Verify build.sh verify_zig_tool_binaries passes with current repo
     res = subprocess.run(
-        ["bash", "-c", f'source <(sed "/^main\\b/d; /^do_build/d; s/^sync_binary$/:/" "{REPO}/build.sh" | head -n 190); CURR_PATH="{REPO}"; verify_zig_tool_binaries'],
+        ["bash", "-c", 'source "$1/build.sh"; verify_zig_tool_binaries', "verify", str(REPO)],
         capture_output=True,
         text=True,
     )
@@ -273,6 +286,33 @@ Path("versions_count").write_text(f"{{len(zig_tools)}}\\n", encoding="utf-8")
             (ss / ".size_manifest").unlink()
         test_mutated_archive("missing_size_manifest", "ipq64", "lite", "missing package metadata", post_hook=delete_manifest)
 
+        # Regenerate the manifest. These must fail even if both outputs agree.
+        def mutate(rel, operation):
+            def edit(ss):
+                operation(ss / rel)
+                gsm.generate_manifest(str(ss), str(ss / ".size_manifest"))
+            return edit
+        test_mutated_archive("missing_bridge", "arm", "full", "advanced asset",
+                             post_hook=mutate("scripts/ss_shunt_bridge.sh", Path.unlink))
+        test_mutated_archive("wrong_vue", "arm", "lite", "advanced asset",
+                             post_hook=mutate("res/app/shunt-v2.js", lambda p: p.write_bytes(b"old demo")))
+        test_mutated_archive("non_executable", "arm", "full", "not executable",
+                             post_hook=mutate("scripts/ss_admin_profile.sh", lambda p: p.chmod(0o644)))
+        def full_binary(path):
+            path.write_bytes(b"full")
+            path.chmod(0o755)
+        test_mutated_archive("lite_leak", "arm", "lite", "full-only binary in lite",
+                             post_hook=mutate("bin/tuic-client", full_binary))
+        test_mutated_archive("ipq64_wrong_donor", "ipq64", "lite", "platform binary: xray",
+                             post_hook=mutate("bin/xray", full_binary))
+        def bad_space(ss):
+            path = ss / ".size_manifest"
+            rows = path.read_text().splitlines()
+            cols = rows[2].split("\t")
+            cols[5] = "99999999"
+            rows[2] = "\t".join(cols)
+            path.write_text("\n".join(rows)+"\n")
+        test_mutated_archive("wrong_flash_usage", "arm", "full", "flash usage mismatch", post_hook=bad_space)
         # 6. Negative: pair mismatch between first and second
         mut_diff_b = tmp / "mut_diff_b"
         shutil.copytree(dir_b, mut_diff_b)
