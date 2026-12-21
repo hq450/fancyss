@@ -171,6 +171,11 @@ upstreams() {
 # Use the installed resolver and the same private set map as the firewall.
 render_dns() {
 	local china trust v6=0 k sets black=""
+	local fss_joint_owner=1 fss_joint_previous=""
+	if [ -n "$active" ] && private_dir "$root/$active" && regular "$root/$active/owner" &&
+		[ "$(cat "$root/$active/owner")" = "${id%?}$active" ]; then
+		fss_joint_previous="$root/$active"
+	fi
 	china=$(upstreams china) && trust=$(upstreams trust) || return 1
 	[ "$(jq -r .capabilities.dnsPlan snapshot)" = chinadns-ng ] || return 1
 	[ ! -e v6.sets ] || v6=1
@@ -208,11 +213,17 @@ prepare_slot() (
 	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t
 	mkdir "$slot" && cd "$slot" && echo "$key" >owner && echo "$iface $addr" >ingress || exit 1
 	cp ../request.json snapshot && jq -ce --arg ip "$addr" '
-		(.inbounds[]|select(.listen=="0.0.0.0")|.listen)=$ip' "../$gen/cold/xray.json" >xray.json || exit 1
-	jq -ce --arg i "$iface" --arg key "$key" '{snapshot,plan,ingress:{bridge:$i,id:$key}}' "$material/xray-request.json" |
-		"$tool" shunt-dual --stdin --output-dir "$PWD/dual" >/dev/null || exit 1
-	jq -e --slurpfile d dual/dual.json '.ok and .planDigest==$d[0].planDigest' "../$gen/cold/receipt.json" >/dev/null || exit 1
-	od_render "$material/xray-request.json" "$PWD" "$bins" || exit 1
+		(.inbounds[]|select(.listen=="0.0.0.0")|.listen)=$ip' "$material/xray.json" >xray.json || exit 1
+	mkdir dual ondemand &&
+		mv "$material"/dual.json "$material"/v[46].*.add "$material"/v[46].*.del dual/ &&
+		mv "$material"/regular.tokens "$material"/ordinary.tokens "$material"/shunt_od_static*.txt "$material"/shunt_ondemand_*.txt "$material"/sources.json ondemand/ &&
+		mv "$material/ondemand.receipt" ondemand/receipt.json || exit 1
+	jq -e --slurpfile d dual/dual.json --slurpfile od ondemand/receipt.json \
+		--arg i "$iface" --arg id "$key" '
+		$d[0] as $m | $od[0] as $o | .ok and $m.ok and $o.ok and
+		$m.ingress=={bridge:$i,id:$id} and .planDigest==$m.planDigest and .planDigest==$o.planDigest and
+		([$o.sets[].name]|sort)==([$m.v4.sets,$m.v6.sets|objects|keys[]|select(startswith("shunt_od_"))]|sort)
+	' "$material/cold.receipt" >/dev/null || exit 1
 	jq -er '.inbounds[]|. as $i|
 		(if .tag=="socks-in" or .tag=="api-in" then ["tcp"]
 		else (.settings.network|split(",")) end)[] as $proto |
@@ -323,7 +334,7 @@ slot=a
 [ "$active" != a ] || slot=b
 cleanup_slot "$slot" && fss_shunt_helpers helpers-abort cold || exit 1
 jq -ce .snapshot "$source_file" >request.json &&
-	fss_shunt_helpers helpers-stage cold && read -r gen <helpers.pending || exit 1
+	fss_shunt_helpers helpers-stage cold "$iface" "${id%?}$slot" && read -r gen <helpers.pending || exit 1
 if prepare_slot && { [ -z "$active" ] || cleanup_slot "$active"; } &&
 	launch && echo "$slot" >active.next && mv active.next active &&
 	fss_shunt_helpers helpers-commit cold;then

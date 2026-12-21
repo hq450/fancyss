@@ -1,41 +1,62 @@
 #!/bin/sh
 # B20. Classify DNS names before either resolver starts. No live set edits.
 # Output files belong to the candidate, never to the user's lists.
-fss_dns_joint() (
-	local engine="$1" conf="$2" od="$3" map="$4" core="$5" allow6="$6" upstream="$7"
-	local dir="${od%/*}" tmp sig dest file tag groups="" gf4=gfwlist gf6=gfwlist6
-	local w4=white_list w6=white_list6 ig4=ignlist ig6=ignlist6
-	local od4=shunt_od_dyn od6=shunt_od_dyn6 gfw="" chn="" sets="" flags="" cache="" feature=""
-	[ "$dir" != "$od" ] && [ "$dir" != /tmp ] && [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "$od" ] || return 1
-	[ -s "$conf" ] && [ -f "$od/regular.tokens" ] && [ -x "$core" ] || return 1
-	jq -e '.ok and (.sets|type=="array")' "$od/receipt.json" >/dev/null || return 1
-	umask 077
-	tmp="$dir/.joint.$$"
-	mkdir "$tmp" || return 1
-	# BusyBox ash drops locals before a subshell EXIT trap runs.
-	joint_work="$tmp"
-	trap 'test -n "$joint_work" && rm -rf "$joint_work"' EXIT
+# B33. Only the service owner can name an immediately preceding private
+# generation. Keep classified names, never carry a config, cache-db or ipset.
+# Do not use the plan digest as the classification key: changing a slot or
+# a proxy endpoint need not change the DNS classification.
+fss_joint_key() (
+	local src digest
+	{
+		printf '%s\n' 'joint-lists-v1' "$engine" "$allow6" "$upstream"
+		jq -ce '[.rulesetRev,.filterOnDemandAAAA,.sets]' "$od/receipt.json" || exit 1
+		# Include effective upstream policy, without physical set names.
+		awk '$1~/^(proxy-server|proxy-group|proxy-protocol|china-dns|trust-dns|default-tag|group|group-upstream|no-ipv6|server|server-tcp|server-tls|server-https|server-quic|force-AAAA-SOA)$/ {print}' "$tmp/base" || exit 1
+		for src in "$tmp/protected" "$gfw" "$chn" "$od/regular.tokens" \
+			"$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt"; do
+			[ -f "$src" ] && digest=$(md5sum <"$src") || exit 1
+			echo "${digest%% *}"
+		done
+	} >"$tmp/inputs" || exit 1
+	digest=$(md5sum <"$tmp/inputs") || exit 1
+	echo "${digest%% *}"
+)
 
-	# Recover only our own commented source entries on a SmartDNS refresh.
-	awk '
-		/^# FSS_OD_BEGIN$/ {if (skip) exit 1; skip=1; next}
-		/^# FSS_OD_END$/ {skip=0; next}
-		!skip {sub(/^# FSS_BASE /,""); print}
-		END {if (skip) exit 1}
-	' "$conf" >"$tmp/base" || return 1
-	awk '
-		$1=="group" {g=$2}
-		$1=="group-dnl" && g~/^(white|node|airport_.+|null)$/ {n=split($2,a,","); for(i=1;i<=n;i++)print a[i]}
-		$1=="domain-set" && $3~/^(white_list|node_direct|airport_.+|block_list)$/ {print $5}
-	' "$tmp/base" >"$tmp/guards" || return 1
-	: >"$tmp/protected"
-	while IFS= read -r file; do
-		[ -f "$file" ] && cat "$file" >>"$tmp/protected" && echo >>"$tmp/protected" || return 1
-	done <"$tmp/guards"
-	gfw=$(awk '$1=="gfwlist-file"{print $2;exit} $1=="domain-set"&&$3=="gfwlist"{print $5;exit}' "$tmp/base")
-	chn=$(awk '$1=="chnlist-file"{print $2;exit} $1=="domain-set"&&$3=="chnlist"{print $5;exit}' "$tmp/base")
-	[ -f "$gfw" ] && [ -f "$chn" ] || return 1
-	mkdir "$tmp/lists" || return 1
+# Cache files are data, not a shell or an md5sum command file. Check the
+# fixed set of filenames and verify the bytes *after* making an independent
+# copy, so a later failure or cleanup cannot damage the current generation.
+fss_joint_manifest() (
+	local name sum
+	cd "$1" || exit 1
+	for name in regular.list regular.full joint.list joint.full ondemand.list ondemand.full skip.list; do
+		[ ! -L "$name" ] || exit 1
+		[ -e "$name" ] || continue
+		[ -s "$name" ] && [ -f "$name" ] && sum=$(md5sum "$name") || exit 1
+		echo "$sum"
+	done
+)
+
+fss_joint_reuse() (
+	local source="$1" index="$1/joint.index" key generation name
+	[ -n "$source" ] && [ -d "$source" ] && [ ! -L "$source" ] &&
+		[ -f "$index" ] && [ ! -L "$index" ] || exit 1
+	read -r key generation <"$index" && [ "$key" = "$class_key" ] || exit 1
+	case "$generation" in *[!0-9a-f]*) exit 1 ;; esac
+	[ "${#generation}" = 32 ] || exit 1
+	source="$source/joint-$generation"
+	[ -d "$source" ] && [ ! -L "$source" ] || exit 1
+	for name in regular.list regular.full joint.list joint.full ondemand.list ondemand.full skip.list; do
+		[ ! -L "$source/$name" ] || exit 1
+		[ -e "$source/$name" ] || continue
+		[ -f "$source/$name" ] && cp "$source/$name" "$tmp/lists/$name" || exit 1
+	done
+	fss_joint_manifest "$tmp/lists" >"$tmp/manifest" &&
+		{ echo "$key $generation"; cat "$tmp/manifest"; } >"$tmp/check" &&
+		cmp -s "$index" "$tmp/check"
+)
+
+fss_joint_classify() (
+	local file
 	# Longest suffix wins. A protected parent excludes the whole branch.
 	# A full match only contributes to that name. A domestic child cancels
 	# inherited proxy sets until another explicit proxy selector is met.
@@ -73,6 +94,57 @@ fss_dns_joint() (
 		[ -f "$file" ] || continue
 		LC_ALL=C sort -u "$file" >"$tmp/sorted" && mv "$tmp/sorted" "$file" || return 1
 	done
+)
+
+fss_dns_joint() (
+	local engine="$1" conf="$2" od="$3" map="$4" core="$5" allow6="$6" upstream="$7"
+	local dir="${od%/*}" tmp sig dest file tag groups="" gf4=gfwlist gf6=gfwlist6
+	local w4=white_list w6=white_list6 ig4=ignlist ig6=ignlist6
+	local od4=shunt_od_dyn od6=shunt_od_dyn6 gfw="" chn="" sets="" flags="" cache="" feature=""
+	[ "$dir" != "$od" ] && [ "$dir" != /tmp ] && [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "$od" ] || return 1
+	[ -s "$conf" ] && [ -f "$od/regular.tokens" ] && [ -x "$core" ] || return 1
+	jq -e '.ok and (.sets|type=="array")' "$od/receipt.json" >/dev/null || return 1
+	umask 077
+	tmp="$dir/.joint.$$"
+	mkdir "$tmp" || return 1
+	# BusyBox ash drops locals before a subshell EXIT trap runs.
+	joint_work="$tmp"
+	trap 'test -n "$joint_work" && rm -rf "$joint_work"' EXIT
+
+	# Recover only our own commented source entries on a SmartDNS refresh.
+	awk '
+		/^# FSS_OD_BEGIN$/ {if (skip) exit 1; skip=1; next}
+		/^# FSS_OD_END$/ {skip=0; next}
+		!skip {sub(/^# FSS_BASE /,""); print}
+		END {if (skip) exit 1}
+	' "$conf" >"$tmp/base" || return 1
+	awk '
+		$1=="group" {g=$2}
+		$1=="group-dnl" && g~/^(white|node|airport_.+|null)$/ {n=split($2,a,","); for(i=1;i<=n;i++)print a[i]}
+		$1=="domain-set" && $3~/^(white_list|node_direct|airport_.+|block_list)$/ {print $5}
+	' "$tmp/base" >"$tmp/guards" || return 1
+	: >"$tmp/protected"
+	while IFS= read -r file; do
+		[ -f "$file" ] && cat "$file" >>"$tmp/protected" && echo >>"$tmp/protected" || return 1
+	done <"$tmp/guards"
+	gfw=$(awk '$1=="gfwlist-file"{print $2;exit} $1=="domain-set"&&$3=="gfwlist"{print $5;exit}' "$tmp/base")
+	chn=$(awk '$1=="chnlist-file"{print $2;exit} $1=="domain-set"&&$3=="chnlist"{print $5;exit}' "$tmp/base")
+	[ -f "$gfw" ] && [ -f "$chn" ] || return 1
+	mkdir "$tmp/lists" || return 1
+	local class_key="" reuse=miss
+	if [ "${fss_joint_owner:-0}" = 1 ]; then
+		class_key=$(fss_joint_key) || return 1
+		if fss_joint_reuse "${fss_joint_previous:-}"; then
+			reuse=hit
+		else
+			# A damaged previous entry is only a miss. Discard partial copies.
+			rm -rf "$tmp/lists" && mkdir "$tmp/lists" || return 1
+		fi
+	fi
+	if [ "$reuse" = miss ]; then
+		fss_joint_classify || return 1
+		[ -z "$class_key" ] || fss_joint_manifest "$tmp/lists" >"$tmp/manifest" || return 1
+	fi
 	if [ -n "$map" ]; then
 		w4=$(jq -er '.v4.sets.white_list' "$map") || return 1
 		w6=$(jq -r '.v6.sets.white_list // empty' "$map") || return 1
@@ -181,6 +253,10 @@ fss_dns_joint() (
 			fi
 			echo '# FSS_OD_END'
 		} >>"$tmp/conf" || return 1
+	fi
+	if [ -n "$class_key" ]; then
+		{ echo "$class_key $sig"; cat "$tmp/manifest"; } >"$tmp/index" &&
+			mv -f "$tmp/index" "$dir/joint.index" && echo "$reuse" >"$dir/joint.status" || return 1
 	fi
 	mv -f "$tmp/conf" "$conf"
 )

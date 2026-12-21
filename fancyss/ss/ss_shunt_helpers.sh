@@ -67,12 +67,18 @@ h_clean_dir() {
 		[ -d "$dir/$file" ] || continue
 		private_dir "$dir/$file" || return 1
 		case "$file" in
-		material) rm -f "$dir/material/runtime.json" "$dir/material/xray-request.json" "$dir"/material/helper-[0-9]*.json ;;
+		material)
+			# A failed host prepare may leave all or part of the private bundle.
+			rm -f "$dir/material/runtime.json" "$dir/material/xray-request.json" "$dir"/material/helper-[0-9]*.json \
+				"$dir/material/xray.json" "$dir/material/rules.json" "$dir/material/cold.receipt" \
+				"$dir/material/dual.json" "$dir"/material/v[46].*.add "$dir"/material/v[46].*.del \
+				"$dir/material/ondemand.receipt" "$dir/material/sources.json" "$dir"/material/shunt_od_static*.txt "$dir"/material/shunt_ondemand_*.txt \
+				"$dir/material/regular.tokens" "$dir/material/ordinary.tokens" ;;
 		cold) rm -f "$dir/cold/xray.json" "$dir/cold/rules.json" "$dir/cold/receipt.json" ;;
 		esac
 		rmdir "$dir/$file" || return 1
 	done
-	rm -f "$dir"/new "$dir"/rows "$dir"/request "$dir"/prior "$dir"/leases "$dir"/stage "$dir"/next || return 1
+	rm -f "$dir"/new "$dir"/rows "$dir"/request "$dir"/envelope "$dir"/prior "$dir"/leases "$dir"/stage "$dir"/next || return 1
 	rm -f "$dir/owner" && rmdir "$dir"
 }
 
@@ -100,12 +106,16 @@ h_cancel() {
 
 h_stage() {
 	local gen="$1" entry proto file cfg port bin pid ticks ports r prior previous
+	local bridge="$2" instance="$3" candidate
 	regular ./request.json && regular "$tool" && regular "$proc" || fail missing_tool 64
-	# Strict first pass before jq can collapse duplicate JSON keys.
-	prior=$("$tool" shunt-plan --stdin <./request.json) || {
-		printf '%s\n' "$prior" | jq -c '{ok,errors:[.errors[]|{code,field,used,limit}]}' >&2
-		fail invalid_plan 65
-	}
+	# The host passes the original snapshot bytes directly to the strict
+	# bundle reader. The independent commands still need their own preflight.
+	if [ -z "$bridge" ]; then
+		prior=$("$tool" shunt-plan --stdin <./request.json) || {
+			printf '%s\n' "$prior" | jq -c '{ok,errors:[.errors[]|{code,field,used,limit}]}' >&2
+			fail invalid_plan 65
+		}
+	fi
 	mkdir "$gen" && echo "$id" >"$gen/owner" || fail generation 70
 	echo "$gen" >helpers.pending || fail journal 70
 	# ash unwinds function locals before its EXIT trap.
@@ -118,13 +128,26 @@ h_stage() {
 		if h_check ready "$entry"; then printf '%s\n' "$entry" >>"$gen/leases" || exit 70; fi
 	done <"$gen/rows"
 	ports=$("$proc" avail-ports --count 16 --min 12000 --max 31999) || fail no_ports 65
-	printf '%s\n' "$ports" | jq -es --slurpfile leases "$gen/leases" --slurpfile req ./request.json '
-		{snapshot:$req[0], leases:$leases, availablePorts:map(select(.!=23456))}' >"$gen/request" || exit 70
-	"$tool" shunt-runtime --bin-dir "$bins" --stdin --output-dir "$root/$gen/material" <"$gen/request" ||
-		fail material_rejected 65
-	"$tool" "$compiler" --stdin --output-dir "$root/$gen/cold" <"$gen/material/xray-request.json" >/dev/null ||
-		fail candidate_rejected 65
-	env -i PATH="$PATH" "xray.location.asset=/koolshare/ss/rules_ng2/dat" "$bins/xray" run -test -c "$root/$gen/cold/xray.json" </dev/null >/dev/null 2>&1 ||
+	if [ -n "$bridge" ]; then
+		[ "$compiler" = shunt-cold ] || fail invalid_scope 65
+		printf '%s\n' "$ports" | jq -ecs --slurpfile leases "$gen/leases" --arg i "$bridge" --arg id "$instance" '
+			{leases:$leases, availablePorts:map(select(.!=23456)), ingress:{bridge:$i,id:$id}}' >"$gen/envelope" || exit 70
+		# Join two independently delimited objects without a jq round trip
+		# through a potentially large profile or user-supplied node material.
+		{ printf '{"snapshot":' && cat request.json && sed 's/^{/,/' "$gen/envelope"; } >"$gen/request" || exit 70
+		"$tool" shunt-bundle --bin-dir "$bins" --dat-dir "$dat" --stdin \
+			--output-dir "$root/$gen/material" <"$gen/request" || fail material_rejected 65
+		candidate="$root/$gen/material/xray.json"
+	else
+		printf '%s\n' "$ports" | jq -es --slurpfile leases "$gen/leases" --slurpfile req ./request.json '
+			{snapshot:$req[0], leases:$leases, availablePorts:map(select(.!=23456))}' >"$gen/request" || exit 70
+		"$tool" shunt-runtime --bin-dir "$bins" --stdin --output-dir "$root/$gen/material" <"$gen/request" ||
+			fail material_rejected 65
+		"$tool" "$compiler" --stdin --output-dir "$root/$gen/cold" <"$gen/material/xray-request.json" >/dev/null ||
+			fail candidate_rejected 65
+		candidate="$root/$gen/cold/xray.json"
+	fi
+	env -i PATH="$PATH" "xray.location.asset=/koolshare/ss/rules_ng2/dat" "$bins/xray" run -test -c "$candidate" </dev/null >/dev/null 2>&1 ||
 		fail xray_rejected 65
 	# Never evict an old outlet to make space. Include retiring processes
 	# in the peak count. A lease returning within the grace period is reused.
@@ -243,7 +266,7 @@ fss_shunt_helpers() (
 		local seq
 		seq=$(h_now) || exit 70
 		while [ -e "h-$seq-$$" ]; do seq=$((seq + 1)); done
-		h_stage "h-$seq-$$" ;;
+		h_stage "h-$seq-$$" "${3:-}" "${4:-}" ;;
 	helpers-commit)
 		[ -n "$gen" ] || fail no_candidate 64
 		h_commit "$gen" ;;

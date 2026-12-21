@@ -22,7 +22,8 @@ ROOT = HERE.parents[1]
 KIT = HERE / "fixtures/shunt-v2-b11"
 BASE = runpy.run_path(str(HERE / "fixtures/shunt-v2-b06/matrix.py"))["request"]
 ASSETS = ROOT / "fancyss/ss/rules_ng2"
-API = ROOT / "binaries/xapi-tool/xapi-tool-v0.3.0-linux-x86_64"
+API_VERSION = (ROOT / "tool/xapi-tool/VERSION").read_text().strip()
+API = ROOT / f"binaries/xapi-tool/xapi-tool-v{API_VERSION}-linux-x86_64"
 EMPTY = dict(whiteDomains=[], whiteCidrs=[], blackDomains=[], blackCidrs=[])
 LISTS = dict(whiteDomains=["white.test", "full:exact.test", "white-black.test"],
              whiteCidrs=["198.51.100.128/25", "2001:db8:20::/64"],

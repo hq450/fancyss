@@ -101,6 +101,10 @@ def exercise(tmp):
     def control(op):
         run("busybox", "sh", tmp/"ss/ssconfig.sh", op)
 
+    def cache_status():
+        slot = tmp/"host"/(tmp/"host/active").read_text().strip()
+        return (slot/"joint.status").read_text().strip()
+
     def check(n, sport):
         pid = ((tmp/"host"/(tmp/"host/active").read_text().strip())/"core.worker").read_text()
         actual = C["tcp"](C["TV"], sport, 22)
@@ -126,17 +130,19 @@ def exercise(tmp):
     (tmp/"db/ss_basic_block_quic").write_text("0")
     assert call("confirmMigration", bridge="br32", **args)["ok"]
     old = check(2, 24600)
+    assert cache_status() == "miss"
     res = change("saveProfiles", 3)
     assert res["ok"] and res["savedRev"] > res["appliedRev"]
     control("restart")
     current = check(2, 24601)
-    assert current != old
+    assert current != old and cache_status() == "hit"
     for op in ("start", "start_nat"):
         control(op)
         assert check(2, 24602+int(op=="start_nat")) == current
     result = change("applyChanges", 3)
     assert result["ok"] and result["appliedRev"] == res["savedRev"]
     check(3, 24604)
+    assert cache_status() == "hit"
     # Reject the next health check, then allow the previous generation.
     (tmp/"reject-once").touch()
     failed = change("applyChanges", 2)
@@ -149,6 +155,7 @@ def exercise(tmp):
     control("stop")
     control("start")
     check(3, 24606)
+    assert cache_status() == "miss"
     control("stop")
     assert not (tmp/"host/active").exists()
     for table in ("nat", "mangle", "filter"):
