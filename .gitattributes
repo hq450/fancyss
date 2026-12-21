@@ -1,1 +1,4 @@
 **/rules_ng2/dat/*.dat binary
+
+# Unified diff context must keep original indentation.
+binaries/smartdns/patches/*.patch -whitespace

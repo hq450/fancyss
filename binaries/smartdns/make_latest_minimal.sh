@@ -5,7 +5,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SMARTDNS_TAG="${SMARTDNS_TAG:-Release48.5}"
-SMARTDNS_VER_STR="${SMARTDNS_VER_STR:-1.2026.11.20-0147 (Release48.5-fss1)}"
+SMARTDNS_VER_STR="${SMARTDNS_VER_STR:-1.2026.11.20-0147 (Release48.5-fss3)}"
 PATCH_DIR="${SCRIPT_DIR}/patches"
 OPENSSL_VER="${OPENSSL_VER:-3.5.10}"
 ZLIB_VER="${ZLIB_VER:-1.3.1}"
@@ -48,6 +48,13 @@ else
 	fetch_if_missing "https://github.com/madler/zlib/releases/download/v${ZLIB_VER}/zlib-${ZLIB_VER}.tar.gz" "${ZLIB_TAR}"
 fi
 
+# Pin the archives used to reproduce the bundled patch set. A custom
+# upstream version requires an explicit change of the source lock.
+(
+	cd "$CACHE_DIR"
+	sha256sum -c "$SCRIPT_DIR/sources.sha256"
+)
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
 build_target() {
 	local name="$1" zig_target="$2" cpu="$3" ossl_target="$4" ossl_extra="$5" upx_bin="$6"
 	local tdir="${WORK_DIR}/${name}"
@@ -69,7 +76,7 @@ exec "${ZIG_BIN}" ranlib "\$@"
 EOF
 	chmod +x "${wrap}/cc" "${wrap}/ar" "${wrap}/ranlib"
 
-	local common_cflags="-Os -ffunction-sections -fdata-sections -fomit-frame-pointer -fno-unwind-tables -fno-asynchronous-unwind-tables -DNDEBUG"
+	local common_cflags="-ffile-prefix-map=${tdir}=. -Os -ffunction-sections -fdata-sections -fomit-frame-pointer -fno-unwind-tables -fno-asynchronous-unwind-tables -DNDEBUG"
 
 	echo "=========================================="
 	echo "==> Building smartdns ${name} (${zig_target}, cpu=${cpu})"

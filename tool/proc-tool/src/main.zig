@@ -230,7 +230,7 @@ fn readProcCmdline(pid: i32, buf: []u8) ?[]const u8 {
     return readFileSmallZ(path_z.ptr, buf);
 }
 
-fn statPathZ(path: [*:0]const u8) ?linux.Stat {
+pub fn statPathZ(path: [*:0]const u8) ?linux.Stat {
     var st: linux.Stat = undefined;
     // Direct fstatat syscall (fstatat64 on 32-bit ARM, newfstatat on 64-bit) — avoids statx for Linux 2.6.36+.
     const rc = linux.fstatat(linux.AT.FDCWD, path, &st, 0);
@@ -272,7 +272,7 @@ fn parseProcStatInfo(stat_data: []const u8) ?ProcStatInfo {
     };
 }
 
-fn readProcStatInfo(pid: i32) ?ProcStatInfo {
+pub fn readProcStatInfo(pid: i32) ?ProcStatInfo {
     var path_buf: [64]u8 = undefined;
     var stat_buf: [512]u8 = undefined;
     const path_z = std.fmt.bufPrintZ(&path_buf, "/proc/{d}/stat", .{pid}) catch return null;
@@ -1400,12 +1400,17 @@ fn cmdAvailPorts(args: []const []const u8) u8 {
     return if (found == need) 0 else 1;
 }
 
+test {
+    _ = @import("slot_scan.zig");
+}
+
 fn printUsage() void {
     writeAllFd(
         1,
         "Usage: proc-tool <command> [options]\n" ++
             "Commands:\n" ++
             "  inodes          List listening socket port+inode pairs\n" ++
+            "  slot-scan       Inspect shunt sockets [--owner PID START_TICKS EXE]\n" ++
             "  owners          List listening socket port+pid pairs\n" ++
             "  named-listener  Find PID of named binary listening on port(s)\n" ++
             "  wait            Wait for process/port readiness with fail-fast\n" ++
@@ -1442,6 +1447,13 @@ pub fn main() u8 {
         return 0;
     }
     const rest = args[2..];
+    if (mem.eql(u8, sub, "slot-scan")) {
+        @import("slot_scan.zig").run(rest) catch {
+            writeAllFd(2, "slot-scan: invalid arguments or incomplete socket inventory\n");
+            return 1;
+        };
+        return 0;
+    }
     if (mem.eql(u8, sub, "inodes")) return cmdInodes(rest);
     if (mem.eql(u8, sub, "owners")) return cmdOwners(rest);
     if (mem.eql(u8, sub, "named-listener")) return cmdNamedListener(rest);

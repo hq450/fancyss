@@ -1,0 +1,141 @@
+--- a/src/dns_conf/dns_conf.c
++++ b/src/dns_conf/dns_conf.c
+@@ -203,6 +203,8 @@
+ 	CONF_CUSTOM("proxy-server", _config_proxy_server, NULL),
+ 	CONF_YESNO_FUNC("ipset-timeout", _dns_conf_group_yesno, group_member(ipset_nftset.ipset_timeout_enable)),
+ 	CONF_CUSTOM("ipset", _config_ipset, NULL),
++	CONF_STRING("ipset-on-hit4", dns_conf.ipset_on_hit4, sizeof(dns_conf.ipset_on_hit4)),
++	CONF_STRING("ipset-on-hit6", dns_conf.ipset_on_hit6, sizeof(dns_conf.ipset_on_hit6)),
+ 	CONF_CUSTOM("ipset-no-speed", _config_ipset_no_speed, NULL),
+ 	CONF_YESNO_FUNC("nftset-timeout", _dns_conf_group_yesno, group_member(ipset_nftset.nftset_timeout_enable)),
+ 	CONF_YESNO("nftset-debug", &dns_conf.nftset_debug_enable),
+--- a/src/dns_server/context.c
++++ b/src/dns_server/context.c
+@@ -588,8 +588,23 @@
+ 		return 0;
+ 	}
+ 
++	/* Cache hits normally skip ipset. A rebuilt on-demand set may be
++	 * empty even when the DNS answer is still fresh. Only replay a
++	 * configured destination, never unrelated sets or cached hints. */
++	const char *on_hit = NULL;
++	struct dns_ipset_rule selected;
+ 	if (context->do_ipset == 0) {
+-		return 0;
++		if (!context->is_cache_reply) {
++			return 0;
++		}
++		if (context->qtype == DNS_T_A) {
++			on_hit = dns_conf.ipset_on_hit4;
++		} else if (context->qtype == DNS_T_AAAA) {
++			on_hit = dns_conf.ipset_on_hit6;
++		}
++		if (!on_hit || !on_hit[0]) {
++			return 0;
++		}
+ 	}
+ 
+ 	if (context->ip_num <= 0) {
+@@ -660,6 +675,24 @@
+ 		}
+ 	}
+ 
++	if (on_hit) {
++		const struct dns_ipset_rule *cur = context->qtype == DNS_T_A ? ipset_rule_v4 : ipset_rule_v6;
++		if (!cur) {
++			cur = ipset_rule;
++		}
++		while (cur && strcmp(cur->ipsetname, on_hit)) {
++			cur = cur->next;
++		}
++		if (!cur) {
++			return 0;
++		}
++		selected = *cur;
++		selected.next = NULL;
++		ipset_rule = &selected;
++		ipset_rule_v4 = ipset_rule_v6 = NULL;
++		nftset_ip = nftset_ip6 = NULL;
++	}
++
+ 	if (!(ipset_rule || ipset_rule_v4 || ipset_rule_v6 || nftset_ip || nftset_ip6)) {
+ 		return 0;
+ 	}
+--- a/src/dns_server/rules.c
++++ b/src/dns_server/rules.c
+@@ -134,6 +134,15 @@
+ 			continue;
+ 		}
+ 
++		/* The ART walks the exact key (-.host) before the ordinary
++		 * suffix (host.). Do not let a same-name suffix replace an
++		 * exact match. Children still see the ordinary suffix. */
++		if ((dns_conf.ipset_on_hit4[0] || dns_conf.ipset_on_hit6[0]) &&
++			is_effective_sub == 0 && request_domain_rule->rules[i] &&
++			request_domain_rule->rules[i]->root_only) {
++			continue;
++		}
++
+ 		if (i == DOMAIN_RULE_FLAGS) {
+ 			struct dns_rule_flags *rule_flags = (struct dns_rule_flags *)domain_rule->rules[i];
+ 			if (rule_flags->head.sub_only == 1 && is_effective_sub == 0) {
+@@ -144,7 +153,16 @@
+ 				continue;
+ 			}
+ 
+-			request_domain_rule->flags |= ((struct dns_rule_flags *)domain_rule->rules[i])->flags;
++			/* A more specific AAAA policy supersedes the inherited exemption.
++			 * Keep the upstream semantics for configurations without replay. */
++			if (dns_conf.ipset_on_hit4[0] || dns_conf.ipset_on_hit6[0]) {
++				if (rule_flags->flags & DOMAIN_FLAG_ADDR_IPV6_SOA) {
++					request_domain_rule->flags &= ~DOMAIN_FLAG_ADDR_IPV6_IGN;
++				} else if (rule_flags->flags & DOMAIN_FLAG_ADDR_IPV6_IGN) {
++					request_domain_rule->flags &= ~DOMAIN_FLAG_ADDR_IPV6_SOA;
++				}
++			}
++			request_domain_rule->flags |= rule_flags->flags;
+ 		}
+ 
+ 		if (domain_rule->rules[i]->sub_only == 1 && is_effective_sub == 0) {
+@@ -155,6 +173,20 @@
+ 			continue;
+ 		}
+ 
++		if (dns_conf.ipset_on_hit4[0] || dns_conf.ipset_on_hit6[0]) {
++			/* A local set overrides a parent suppression, not a local one. */
++			unsigned int ignore = i == DOMAIN_RULE_IPSET_IPV4 ? DOMAIN_FLAG_IPSET_IPV4_IGN :
++								  i == DOMAIN_RULE_IPSET_IPV6 ? DOMAIN_FLAG_IPSET_IPV6_IGN : 0;
++			if (ignore) {
++				struct dns_rule_flags *local = (struct dns_rule_flags *)domain_rule->rules[DOMAIN_RULE_FLAGS];
++				if (!local || !(local->flags & ignore)) {
++					request_domain_rule->flags &= ~ignore;
++				}
++				if (!dns_conf.ipset_on_hit6[0] && local && (local->flags & DOMAIN_FLAG_ADDR_IPV6_SOA)) {
++					request_domain_rule->flags &= ~DOMAIN_FLAG_ADDR_IPV6_IGN;
++				}
++			}
++		}
+ 		request_domain_rule->rules[i] = domain_rule->rules[i];
+ 		request_domain_rule->is_sub_rule[i] = is_subkey;
+ 		walk_args->key[i] = key;
+--- a/src/include/smartdns/dns_conf.h
++++ b/src/include/smartdns/dns_conf.h
+@@ -778,6 +778,8 @@
+ 	int dns_save_fail_packet;
+ 	char dns_save_fail_packet_dir[DNS_MAX_PATH];
+ 	char dns_resolv_file[DNS_MAX_PATH];
++	char ipset_on_hit4[DNS_MAX_IPSET_NAMELEN];
++	char ipset_on_hit6[DNS_MAX_IPSET_NAMELEN];
+ 
+ 	int dns_no_pidfile;
+ 	int dns_no_daemon;
+--- a/src/smartdns.c
++++ b/src/smartdns.c
+@@ -77,6 +77,7 @@
+ 		"  -v            display version.\n"
+ 		"  -h            show this help message.\n"
+ 		""
++		"  Config: ipset-on-hit4 / ipset-on-hit6 <set>  reapply the named set on cached answers.\n"
+ 		"Debug options:\n"
+ #ifdef DEBUG
+ 		"  -N [file]     dump dns packet to file.\n"

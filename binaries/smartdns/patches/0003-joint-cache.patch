@@ -1,0 +1,95 @@
+--- a/src/dns_conf/dns_conf.c
++++ b/src/dns_conf/dns_conf.c
+@@ -204,7 +204,9 @@
+ 	CONF_YESNO_FUNC("ipset-timeout", _dns_conf_group_yesno, group_member(ipset_nftset.ipset_timeout_enable)),
+ 	CONF_CUSTOM("ipset", _config_ipset, NULL),
+ 	CONF_STRING("ipset-on-hit4", dns_conf.ipset_on_hit4, sizeof(dns_conf.ipset_on_hit4)),
++	CONF_STRING("ipset-on-hit-extra4", dns_conf.ipset_on_hit_extra4, sizeof(dns_conf.ipset_on_hit_extra4)),
+ 	CONF_STRING("ipset-on-hit6", dns_conf.ipset_on_hit6, sizeof(dns_conf.ipset_on_hit6)),
++	CONF_STRING("ipset-on-hit-extra6", dns_conf.ipset_on_hit_extra6, sizeof(dns_conf.ipset_on_hit_extra6)),
+ 	CONF_CUSTOM("ipset-no-speed", _config_ipset_no_speed, NULL),
+ 	CONF_YESNO_FUNC("nftset-timeout", _dns_conf_group_yesno, group_member(ipset_nftset.nftset_timeout_enable)),
+ 	CONF_YESNO("nftset-debug", &dns_conf.nftset_debug_enable),
+--- a/src/dns_server/context.c
++++ b/src/dns_server/context.c
+@@ -592,7 +592,7 @@
+ 	 * empty even when the DNS answer is still fresh. Only replay a
+ 	 * configured destination, never unrelated sets or cached hints. */
+ 	const char *on_hit = NULL;
+-	struct dns_ipset_rule selected;
++	struct dns_ipset_rule selected[4];
+ 	if (context->do_ipset == 0) {
+ 		if (!context->is_cache_reply) {
+ 			return 0;
+@@ -680,15 +680,44 @@
+ 		if (!cur) {
+ 			cur = ipset_rule;
+ 		}
+-		while (cur && strcmp(cur->ipsetname, on_hit)) {
+-			cur = cur->next;
++		const char *extra = context->qtype == DNS_T_A ? dns_conf.ipset_on_hit_extra4 : dns_conf.ipset_on_hit_extra6;
++		ipset_rule = NULL;
++		/* Cache replay must also preserve explicitly named direct and
++		 * bootstrap exemptions when CDN addresses are shared. */
++		unsigned int used = 0;
++		for (; cur && used < 4; cur = cur->next) {
++			if (strcmp(cur->ipsetname, on_hit) != 0) {
++				const char *pos = extra;
++				int match = 0;
++				for (int field = 0; field < 3 && *pos; field++) {
++					size_t n = strcspn(pos, ",");
++					if (strlen(cur->ipsetname) == n && !strncmp(cur->ipsetname, pos, n)) {
++						match = 1;
++						break;
++					}
++					pos += n;
++					if (*pos) {
++						pos++;
++					}
++				}
++				if (!match) {
++					continue;
++				}
++			}
++			unsigned int idx = 0;
++			while (idx < used && strcmp(selected[idx].ipsetname, cur->ipsetname)) {
++				idx++;
++			}
++			if (idx < used) {
++				continue;
++			}
++			selected[used] = *cur;
++			selected[used].next = ipset_rule;
++			ipset_rule = &selected[used++];
+ 		}
+-		if (!cur) {
++		if (!ipset_rule) {
+ 			return 0;
+ 		}
+-		selected = *cur;
+-		selected.next = NULL;
+-		ipset_rule = &selected;
+ 		ipset_rule_v4 = ipset_rule_v6 = NULL;
+ 		nftset_ip = nftset_ip6 = NULL;
+ 	}
+--- a/src/include/smartdns/dns_conf.h
++++ b/src/include/smartdns/dns_conf.h
+@@ -780,6 +780,8 @@
+ 	char dns_resolv_file[DNS_MAX_PATH];
+ 	char ipset_on_hit4[DNS_MAX_IPSET_NAMELEN];
+ 	char ipset_on_hit6[DNS_MAX_IPSET_NAMELEN];
++	char ipset_on_hit_extra4[3 * DNS_MAX_IPSET_NAMELEN];
++	char ipset_on_hit_extra6[3 * DNS_MAX_IPSET_NAMELEN];
+ 
+ 	int dns_no_pidfile;
+ 	int dns_no_daemon;
+--- a/src/smartdns.c
++++ b/src/smartdns.c
+@@ -78,6 +78,7 @@
+ 		"  -h            show this help message.\n"
+ 		""
+ 		"  Config: ipset-on-hit4 / ipset-on-hit6 <set>  reapply the named set on cached answers.\n"
++		"          ipset-on-hit-extra4 / ipset-on-hit-extra6 <sets>  up to three additional sets, comma separated.\n"
+ 		"Debug options:\n"
+ #ifdef DEBUG
+ 		"  -N [file]     dump dns packet to file.\n"
