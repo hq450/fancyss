@@ -23,6 +23,20 @@ perpare(){
 }
 
 fancyss_mod(){
+	local host_up=""
+	if [ -s /tmp/fancyss-host/dns.upstream ]; then
+		read -r host_up </tmp/fancyss-host/dns.upstream 2>/dev/null || host_up=""
+	fi
+	if [ -n "${host_up}" ]; then
+		if grep -q '^cache-size=' "${CONFIG}"; then
+			sed -i 's/^cache-size=.*/cache-size=0/' "${CONFIG}"
+		else
+			pc_insert "no-poll" "cache-size=0" "${CONFIG}"
+		fi
+		pc_insert "no-poll" "server=${host_up}" "${CONFIG}"
+		pc_insert "no-poll" "no-resolv" "${CONFIG}"
+		return 0
+	fi
 	if [ "$(dbus get ss_basic_dns_serverx)" == "1" ];then
 		sed -i '1i\port=0' ${CONFIG}
 		pc_insert "dhcp-option" "dhcp-option=option:dns-server,0.0.0.0" ${CONFIG}

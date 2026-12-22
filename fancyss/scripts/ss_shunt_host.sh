@@ -32,13 +32,15 @@ host_lan() (
 )
 
 host_lists() (
-	local k data
+	local k data newb=""
 	for k in white_domain white_ip black_domain black_ip; do
 		data=$(dbus get "ss_wan_$k") || exit 1
 		printf '%s' "$data" | base64 -d >"$k" || exit 1
 	done
+	newb=$(dbus get ss_basic_proxy_newb 2>/dev/null)
+	[ "$newb" != 1 ] || printf '\nbing.com\n' >>black_domain
 	jq -cn --rawfile wd white_domain --rawfile wi white_ip --rawfile bd black_domain --rawfile bi black_ip '
-		def lines: split("\n")|map(sub("#.*$";"")|gsub("^\\s+|\\s+$";"")|select(length>0));
+		def lines: split("\n")|map(sub("#.*$";"")|gsub("^\\s+|\\s+$";"")|select(length>0))|reduce .[] as $x ([]; if index($x) then . else . + [$x] end);
 		{whiteDomains:($wd|lines),whiteCidrs:($wi|lines),blackDomains:($bd|lines),blackCidrs:($bi|lines)}'
 )
 
@@ -54,7 +56,7 @@ host_settings_sig() (
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_basic_(status|wait|webtest_ts|webtest_ts_epoch|latency_val|latency_batch|action|tablet))$/ {next}
 		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
-		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_wan_(white|black)_(domain|ip)|ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts))$/ {print > (d "/catalog"); next}
+		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip)|ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts))$/ {print > (d "/catalog"); next}
 		{print > (d "/runtime")}
 		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
 	for group in main catalog runtime; do
@@ -179,6 +181,10 @@ host_first_start() {
 }
 
 host_engine() {
+	if [ "${1:-}" = dns-cache ]; then
+		/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null
+		return $?
+	fi
 	if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 		case "${1:-}" in
 		replace|stop|verify)
@@ -243,6 +249,113 @@ host_post_start_hooks() {
 			echo_date "----------------- 触发脚本: $i 运行完毕 -----------------"
 		done
 	) || :
+}
+
+host_sync_dnsmasq() {
+	local mode="${1:-start}" lan_ip="" upstream="" custom_b64="" sig="" saved_sig="" dm_pids="" vlan_nu=0 w=0
+	local sig_file="/tmp/.fss_dnsmasq_applied.sig" postconf="/koolshare/ss/rules/dnsmasq.postconf"
+	type nvram >/dev/null 2>&1 && type service >/dev/null 2>&1 || return 0
+	if [ "$mode" = stop ]; then
+		local need_restart=0
+		[ -e /tmp/fancyss-host/dns.upstream ] && { rm -f /tmp/fancyss-host/dns.upstream; need_restart=1; }
+		[ -L /jffs/scripts/dnsmasq.postconf ] && { rm -f /jffs/scripts/dnsmasq.postconf; need_restart=1; }
+		[ -L /jffs/scripts/dnsmasq-sdn.postconf ] && { rm -f /jffs/scripts/dnsmasq-sdn.postconf; need_restart=1; }
+		[ -e /jffs/configs/dnsmasq.d/custom.conf ] && { rm -f /jffs/configs/dnsmasq.d/custom.conf; need_restart=1; }
+		rm -f /tmp/custom.conf "$sig_file" 2>/dev/null || :
+		if [ "$need_restart" = 1 ]; then
+			echo_date "恢复dnsmasq配置并重启dnsmasq服务..."
+			service restart_dnsmasq >/dev/null 2>&1 || :
+		fi
+		return 0
+	fi
+	[ -r "$postconf" ] && [ -s /tmp/fancyss-host/active ] || return 0
+	lan_ip=$(awk '{print $2; exit}' "/tmp/fancyss-host/$(cat /tmp/fancyss-host/active)/ingress" 2>/dev/null)
+	[ -n "$lan_ip" ] || return 0
+	upstream="${lan_ip}#1053"
+	printf '%s\n' "$upstream" >/tmp/fancyss-host/dns.upstream.tmp && mv -f /tmp/fancyss-host/dns.upstream.tmp /tmp/fancyss-host/dns.upstream || return 0
+	custom_b64=$(dbus get ss_dnsmasq 2>/dev/null || true)
+	vlan_nu=$(ifconfig 2>/dev/null | grep -E '^br' | grep -vc '^br0' || echo 0)
+	sig=$(
+		{
+			printf 'upstream=%s\nvlan=%s\ncustom=%s\n' "$upstream" "$vlan_nu" "$custom_b64"
+			md5sum "$postconf" 2>/dev/null
+		} | md5sum | awk '{print $1}'
+	)
+	[ -r "$sig_file" ] && read -r saved_sig <"$sig_file" 2>/dev/null || saved_sig=""
+	if [ -n "$sig" ] && [ "$sig" = "$saved_sig" ] &&
+		pidof dnsmasq >/dev/null 2>&1 &&
+		[ -L /jffs/scripts/dnsmasq.postconf ] &&
+		{ [ -z "$custom_b64" ] || [ -L /jffs/configs/dnsmasq.d/custom.conf ]; } &&
+		grep -Fq "server=${upstream}" /etc/dnsmasq.conf 2>/dev/null; then
+		dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+		[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
+		echo_date "dnsmasq配置未变化，跳过重启（已发送HUP刷新）..."
+		return 0
+	fi
+	rm -f /tmp/custom.conf /jffs/configs/dnsmasq.d/custom.conf /jffs/scripts/dnsmasq.postconf /jffs/scripts/dnsmasq-sdn.postconf 2>/dev/null || :
+	mkdir -p /jffs/configs/dnsmasq.d /jffs/scripts 2>/dev/null || :
+	if [ -n "$custom_b64" ]; then
+		echo_date "添加自定义dnsmasq设置到/tmp/custom.conf..."
+		printf '%s' "$custom_b64" | base64 -d 2>/dev/null | sort -u >/tmp/custom.conf
+		[ -s /tmp/custom.conf ] && ln -sf /tmp/custom.conf /jffs/configs/dnsmasq.d/custom.conf 2>/dev/null || :
+	fi
+	ln -sf "$postconf" /jffs/scripts/dnsmasq.postconf 2>/dev/null || :
+	[ "${vlan_nu:-0}" -ge 1 ] 2>/dev/null && ln -sf "$postconf" /jffs/scripts/dnsmasq-sdn.postconf 2>/dev/null || :
+	echo_date "重启dnsmasq服务（上游 ${upstream}）..."
+	service restart_dnsmasq >/dev/null 2>&1 || :
+	while [ "$w" -lt 40 ]; do
+		if pidof dnsmasq >/dev/null 2>&1 && grep -Fq "server=${upstream}" /etc/dnsmasq.conf 2>/dev/null; then
+			break
+		fi
+		usleep 100000 2>/dev/null || sleep 1
+		w=$((w + 1))
+	done
+	printf '%s\n' "$sig" >"$sig_file" 2>/dev/null || :
+}
+
+host_stop_ipv6_defer_watcher() {
+	local wf="/tmp/fancyss-host/ipv6_defer.pid" wpid=""
+	[ -r "$wf" ] || return 0
+	read -r wpid <"$wf" 2>/dev/null || wpid=""
+	case "$wpid" in ''|*[!0-9]*) ;; *) kill "$wpid" >/dev/null 2>&1 || : ;; esac
+	rm -f "$wf" 2>/dev/null || :
+}
+
+host_check_ipv6_defer_watcher() {
+	local slot="" dual_json="" wf="/tmp/fancyss-host/ipv6_defer.pid"
+	host_stop_ipv6_defer_watcher
+	type nvram >/dev/null 2>&1 || return 0
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || return 0
+	[ "$(dbus get ss_basic_proxy_ipv6 2>/dev/null)" = 1 ] || return 0
+	[ "$(nvram get ipv6_service 2>/dev/null)" != disabled ] || return 0
+	[ -s /tmp/fancyss-host/active ] || return 0
+	read -r slot </tmp/fancyss-host/active 2>/dev/null || return 0
+	dual_json="/tmp/fancyss-host/$slot/dual/dual.json"
+	[ -s "$dual_json" ] || return 0
+	# Only watch if IPv6 proxy was requested, not active yet, and WAN IPv6 is transiently absent.
+	jq -e '.requested == true and .v6 == null' "$dual_json" >/dev/null 2>&1 || return 0
+	. /koolshare/scripts/ss_wan.sh 2>/dev/null || return 0
+	fss_wan_refresh >/dev/null 2>&1 || :
+	[ -z "${FSS_WAN6_ADDR:-}" ] || return 0
+	echo_date "ℹ️检测到已开启IPv6代理但WAN IPv6暂未就绪，已启动后台监测（就绪后自动拉起双栈）..."
+	(
+		local i=0
+		while [ "$i" -lt 24 ]; do
+			sleep 5
+			[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || exit 0
+			[ "$(dbus get ss_basic_proxy_ipv6 2>/dev/null)" = 1 ] || exit 0
+			fss_wan_refresh >/dev/null 2>&1 || :
+			if [ -n "${FSS_WAN6_ADDR:-}" ] && fss_wan_probe 6 >/dev/null 2>&1; then
+				sleep 2
+				[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || exit 0
+				/bin/sh /koolshare/ss/ssconfig.sh restart >/dev/null 2>&1 || :
+				exit 0
+			fi
+			i=$((i + 1))
+		done
+		rm -f "$wf" 2>/dev/null || :
+	) </dev/null >/dev/null 2>&1 8>&- 9>&- &
+	printf '%s\n' "$!" >"$wf" 2>/dev/null || :
 }
 
 host_sync_autostart() {
@@ -646,6 +759,24 @@ host_failover_action() {
 	return 1
 }
 
+host_dns_cache_reload() {
+	local kind="$1" op="${2:-apply}" target="${3:-}" rc=0
+	if [ "$(dbus get ss_basic_enable 2>/dev/null)" != 1 ] || [ ! -s /tmp/fancyss-host/active ]; then
+		if [ "$op" = flush ]; then
+			rm -f /tmp/fancyss-host/chinadns_cache.db* /tmp/fancyss-host/chinadns_verdict_cache.db* \
+				/tmp/fancyss-host/smartdns_*.cache* /tmp/smartdns_audit.txt /tmp/smartdns_snapshot.cache 2>/dev/null || :
+		fi
+		if [ "$kind" = smartdns ]; then echo "SMARTDNS_SAVED_IDLE"; else echo "CHINADNS_SAVED_IDLE"; fi
+		return 0
+	fi
+	( FSS_HOST_VERBOSE_LOG=0; host_engine dns-cache "$ingress" "$kind" "$op" "$target" )
+	rc=$?
+	if [ "$rc" = 0 ] && [ "$op" = apply ]; then
+		host_save_sig
+	fi
+	return "$rc"
+}
+
 host_attached() {
 	[ -s "$ledger/state.json" ] && [ -s "$ledger/ingress" ] && [ ! -L "$ledger/ingress" ] &&
 		read -r ingress <"$ledger/ingress" && printf '%s\n' "$ingress" | grep -Eq '^br[0-9]{1,4}$'
@@ -1026,7 +1157,7 @@ host_service() (
 	umask 077
 	local settings_applied=0 catalog_hot=0 catalog_tier=4 catalog_verify_mode=full host_banner_shown=0 ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
 	local FSS_HOST_VERBOSE_LOG=1
-	[ "$action" != catalog_sync ] || FSS_HOST_VERBOSE_LOG=0
+	case "$action" in catalog_sync|reload_chinadns_cache|reload_smartdns_cache|failover) FSS_HOST_VERBOSE_LOG=0 ;; esac
 	export FSS_HOST_VERBOSE_LOG
 	ledger=$(cd -P /koolshare/configs/fancyss/shunt-ledger && pwd -P) || exit 1
 	txn_dir=$ledger
@@ -1034,14 +1165,18 @@ host_service() (
 	flock -x 8 && flock -x 9 || exit 1
 	if [ ! -s "$ledger/state.json" ];then
 		if [ "$action" = catalog_sync ]; then exit 0; fi
+		if [ "$action" = reload_chinadns_cache ]; then host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"; exit $?; fi
+		if [ "$action" = reload_smartdns_cache ]; then host_dns_cache_reload smartdns "${2:-apply}"; exit $?; fi
 		if [ "$action" = stop ]; then
 			host_banner stop
 			host_pre_stop_hooks
+			host_stop_ipv6_defer_watcher
 			host_stop_aux 1
 			if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
 				read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
 				host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
 			fi
+			host_sync_dnsmasq stop
 			host_sync_cron stop
 			dbus set ss_basic_status=0 >/dev/null 2>&1 || :
 			host_footer stop
@@ -1058,9 +1193,11 @@ host_service() (
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_banner start
 		host_prepare_system || { echo_date "【科学上网】启动前准备检测未通过，已终止启动。"; exit 1; }
-		host_first_start || { echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
+		host_first_start || { host_sync_dnsmasq stop; echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
+		host_sync_dnsmasq start
 		host_save_sig
 		host_check_frn_ip
+		host_check_ipv6_defer_watcher
 		host_sync_cron start
 		host_post_start_hooks
 		echo_date "启动状态检测与WebSocket服务..."
@@ -1069,12 +1206,22 @@ host_service() (
 		exit 0
 	fi
 	host_attached || { echo_date "运行配置记录不完整，无法操作插件服务。";exit 1; }
+	if [ "$action" = reload_chinadns_cache ]; then
+		host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"
+		exit $?
+	fi
+	if [ "$action" = reload_smartdns_cache ]; then
+		host_dns_cache_reload smartdns "${2:-apply}"
+		exit $?
+	fi
 	if [ "$action" = stop ]; then
 		host_banner stop
 		host_pre_stop_hooks
+		host_stop_ipv6_defer_watcher
 		host_stop_aux 1
 		rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
+		host_sync_dnsmasq stop
 		host_sync_cron stop
 		host_footer stop
 		exit 0
@@ -1151,7 +1298,9 @@ host_service() (
 				host_start_aux 0
 				echo_date "已通过 Xray 热重载更新运行配置（Tier ${catalog_tier}，Xray 进程未中断）。"
 			else
+				host_sync_dnsmasq start
 				host_check_frn_ip
+				host_check_ipv6_defer_watcher
 				host_sync_cron start
 				host_post_start_hooks
 				echo_date "启动状态检测与WebSocket服务..."
@@ -1196,16 +1345,20 @@ host_service() (
 		exit 1
 	fi
 	if txn_host_restore && txn_verify applied; then
+		host_sync_dnsmasq start
 		host_save_sig
 		dbus set ss_basic_status=1 || exit 1
 		host_check_frn_ip
+		host_check_ipv6_defer_watcher
 		host_sync_cron start
 		host_post_start_hooks
 		echo_date "启动状态检测与WebSocket服务..."
 		host_start_aux 1
 		host_footer start
 	else
+		host_stop_ipv6_defer_watcher
 		host_stop_aux 1
+		host_sync_dnsmasq stop
 		dbus set ss_basic_status=0
 		echo_date "【科学上网】启动未通过核验，请检查节点配置或网络状态。"
 		exit 1

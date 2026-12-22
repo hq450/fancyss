@@ -298,19 +298,29 @@ live_dns_files() (
 		[ -d "$item" ] || continue
 		private_dir "$item" && cp -R "$item" . || exit 1
 	done
+	if [ -d "$live/airport" ]; then private_dir "$live/airport" && rm -r "$live/airport" || exit 1; fi
+	if [ -d "$dir/airport" ]; then cp -R "$dir/airport" "$live/airport" || exit 1; fi
 	for item in chn gfw white.list black.list joint.index joint.status dns.conf;do
 		hot_copy "$dir/$item" "$live/$item" || exit 1
 	done
+	for item in smart block_list fss_hosts nocache.txt whitelist_ip.txt;do
+		if [ -f "$dir/$item" ]; then
+			hot_copy "$dir/$item" "$live/$item" || exit 1
+		else
+			rm -f "$live/$item"
+		fi
+	done
 )
 live_dns_start() (
-	local pid ticks
+	local pid ticks wait_ms=3500
 	cd "$live" &&
 		host_dns_start &&
 		read -r pid ticks <dns.worker &&
-		"$proc" wait --pid "$pid" --proto udp4 --port 1053 --timeout-ms 3500 >/dev/null &&
+		{ [ ! -f smart ] || wait_ms=8000; } &&
+		"$proc" wait --pid "$pid" --proto udp4 --port 1053 --timeout-ms "$wait_ms" >/dev/null &&
 		listeners
 )
-live_dns_stop() { stop_worker "$live/dns.worker" "$(host_dns_bin "$live")" "$live/dns.conf"; }
+live_dns_stop() { stop_worker "$live/dns.worker" "$(host_dns_bin "$live")" "$live/dns.conf" && host_stop_airport_sidecars "$live"; }
 tier_dns() {
 	: >"$tier_work/dns.started" && live_dns_stop && live_dns_files "$stage" &&
 		live_swap regular && live_swap dyn && live_dns_start
@@ -347,10 +357,13 @@ live_prepare() {
 			all(.outbounds[]; . as $b | any($old[0].outbounds[];.==$b))' "$stage/xray.json" >/dev/null || return 1
 	fi
 	if live_has dns; then
-		for file in "$live"/joint-* "$live"/joint.index "$live"/joint.status;do
+		for file in "$live"/joint-* "$live"/joint.index "$live"/joint.status "$live"/airport;do
 			[ ! -e "$file" ] || cp -R "$file" "$backup/" || return 1
 		done
 		cp "$live/chn" "$live/gfw" "$live/white.list" "$live/black.list" "$live/dns.conf" "$backup/" || return 1
+		for file in smart block_list fss_hosts nocache.txt whitelist_ip.txt;do
+			[ ! -f "$live/$file" ] || cp "$live/$file" "$backup/" || return 1
+		done
 		(
 			cd "$stage" || exit 1
 			[ ! -f "$live/v6.sets" ] || : >v6.sets

@@ -27,8 +27,20 @@ chinadns_is_running() {
 	pidof chinadns-ng >/dev/null 2>&1
 }
 
+chinadns_active_conf() {
+	local slot=""
+	if [ -s /tmp/fancyss-host/active ]; then
+		read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
+		if [ -n "${slot}" ] && [ ! -f "/tmp/fancyss-host/${slot}/smart" ] && [ -r "/tmp/fancyss-host/${slot}/dns.conf" ]; then
+			printf '%s\n' "/tmp/fancyss-host/${slot}/dns.conf"
+			return 0
+		fi
+	fi
+	printf '%s\n' "/tmp/chinadns_ng.conf"
+}
+
 chinadns_find_cache_db() {
-	local conf="/tmp/chinadns_ng.conf" f=""
+	local conf="$(chinadns_active_conf)" f=""
 	if [ -r "${conf}" ]; then
 		f=$(awk '$1=="cache-db"{print $2; exit}' "${conf}" 2>/dev/null)
 	fi
@@ -49,7 +61,7 @@ chinadns_find_cache_db() {
 }
 
 chinadns_find_verdict_db() {
-	local conf="/tmp/chinadns_ng.conf" f=""
+	local conf="$(chinadns_active_conf)" f=""
 	if [ -r "${conf}" ]; then
 		f=$(awk '$1=="verdict-cache-db"{print $2; exit}' "${conf}" 2>/dev/null)
 	fi
