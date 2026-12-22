@@ -75,7 +75,7 @@ function selectIngress(value) {
           拦截 UDP 443
         </label>
       </div>
-      <button v-if="!remaining && !editor" type="button" class="fss-btn fss-btn--sm fss-gate-edit" @click="emit('edit')">编辑设备</button>
+      <button v-if="!remaining && !editor" type="button" class="fss-btn fss-btn--sm fss-gate-edit" @click="emit('edit')">策略设置</button>
     </div>
     <label v-if="custom && (!inactive || !validation.ok || editingPorts)" class="fss-custom-row">
       {{ inactive ? '修复保留的 TCP 端口' : '自定义 TCP 端口' }}

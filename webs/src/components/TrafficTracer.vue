@@ -13,6 +13,7 @@ const props = defineProps({
   proxyIpv6: { type: Boolean, default: false },
   capabilities: { type: Object, default: null },
   lanDevices: { type: Array, default: () => [] },
+  tailscalePeers: { type: Array, default: () => [] },
   presets: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
   currentNode: { type: Object, default: null },
@@ -66,10 +67,16 @@ const deviceChoices = computed(() => {
     });
   };
   for (const card of props.profiles.devices || []) {
-    add(card.name, card.ip, card.mac, '设备卡');
+    const cardName = card.name || '策略卡';
+    for (const member of card.members || []) {
+      add(member.label || cardName, member.ip, member.mac, cardName);
+    }
   }
   for (const d of props.lanDevices || []) {
     add(d.name, d.ip, d.mac, '在线设备');
+  }
+  for (const p of props.tailscalePeers || []) {
+    add(p.name, p.ip, '', 'Tailscale');
   }
   return list;
 });

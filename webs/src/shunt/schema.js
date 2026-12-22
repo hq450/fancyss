@@ -476,18 +476,45 @@ export function createDefaultGate(overrides = {}) {
   };
 }
 
+export function isCardStandby(card) {
+  return card?.enabled === true && !(card.members || []).some((m) => m?.enabled !== false);
+}
+
 export function isDeviceActive(card, mainMode = 7) {
   void mainMode;
-  return card?.enabled === true;
+  return card?.enabled === true && (card.members || []).some((m) => m?.enabled !== false);
 }
 
 function followsRemaining(card) {
-  return card.enabled && card.mode !== 0 && card.mode !== 7 && card.outbound_policy === 'follow_shunt';
+  return isDeviceActive(card) && card.mode !== 0 && card.mode !== 7 && card.outbound_policy === 'follow_shunt';
 }
 
-// One identity and one gate survive every change of forwarding mode.
-export function createDevice(overrides = {}) {
-  const mode = Number(overrides.mode ?? 2);
+export function formatMemberTarget(member) {
+  if (!member) return '';
+  const mm = member.match_mode || 'ip';
+  if (mm === 'mac') return member.mac || '';
+  if (mm === 'ip_mac') return member.ip || member.mac || '';
+  return member.ip || '';
+}
+
+export function cardDisplayName(card) {
+  if (!card) return '未命名策略';
+  if (card.name && String(card.name).trim()) return String(card.name).trim();
+  const first = (card.members || [])[0];
+  if (first) return first.label || formatMemberTarget(first) || '未命名策略';
+  return '未命名策略';
+}
+
+export function formatCardMembersSummary(card) {
+  const members = Array.isArray(card?.members) ? card.members : [];
+  if (!members.length) return '待命模板';
+  const active = members.filter((m) => m.enabled !== false);
+  if (!active.length) return `${members.length} 台已暂停`;
+  if (members.length === 1) return formatMemberTarget(members[0]) || '未设地址';
+  return active.length === members.length ? `${members.length} 台设备` : `${active.length}/${members.length} 台设备`;
+}
+
+export function createMember(overrides = {}) {
   const mac = String(overrides?.mac || '').trim().toUpperCase();
   const ip = String(overrides?.ip || '').trim();
   const rawMatch = overrides?.match_mode;
@@ -501,6 +528,38 @@ export function createDevice(overrides = {}) {
       : match_mode === 'ip'
         ? 'skip'
         : 'mac';
+  return {
+    id: overrides?.id ?? uid('m'),
+    label: String(overrides?.label || '').trim(),
+    enabled: overrides?.enabled !== false,
+    match_mode,
+    ip: match_mode === 'mac' ? '' : ip,
+    mac: match_mode === 'ip' ? '' : mac,
+    mac_hint: String(overrides?.mac_hint || '').trim().toUpperCase(),
+    ipv6_mode,
+  };
+}
+
+// One policy card holds 0..N device members sharing one gate, one firewall subchain, and one Xray inbound.
+export function createDevice(overrides = {}) {
+  const mode = Number(overrides.mode ?? 2);
+  let members;
+  if (Array.isArray(overrides.members)) {
+    members = overrides.members.map((m) => createMember(m));
+  } else if (overrides.ip || overrides.mac || overrides.match_mode) {
+    members = [createMember({
+      id: 'm_1',
+      label: overrides.name || '',
+      enabled: true,
+      match_mode: overrides.match_mode,
+      ip: overrides.ip,
+      mac: overrides.mac,
+      mac_hint: overrides.mac_hint,
+      ipv6_mode: overrides.ipv6_mode,
+    })];
+  } else {
+    members = [];
+  }
   const device = {
     enabled: true,
     name: '',
@@ -515,14 +574,10 @@ export function createDevice(overrides = {}) {
     ...overrides,
     id: overrides.id ?? uid('device'),
     mode,
+    members,
     gate: createDefaultGate({ ports: mode === 7 ? 'all' : 'common', ...overrides.gate }),
-    match_mode,
-    ip,
-    mac,
-    mac_hint: overrides.mac_hint ?? '',
-    ipv6_mode,
   };
-  for (const field of LEGACY_DEVICE_FIELDS) delete device[field];
+  for (const field of [...LEGACY_DEVICE_FIELDS, 'match_mode', 'ip', 'mac', 'mac_hint', 'ipv6_mode']) delete device[field];
   return device;
 }
 
@@ -532,9 +587,7 @@ export function cloneDevice(card) {
     ...copy,
     id: uid('device'),
     name: copy.name ? `${copy.name} (副本)` : '',
-    ip: '',
-    mac: '',
-    mac_hint: '',
+    members: [],
     port_slot: null,
     global_ack: false,
     global_ack_digest: '',
@@ -858,6 +911,10 @@ const gateKeys = ['ingress_mode', 'ports', 'custom_ports', 'udp', 'quic_block', 
 const treeKeys = ['rules', 'default_target', 'outbound_order', 'global_ack', 'global_ack_digest'];
 const deviceKeys = ['id', 'enabled', 'match_mode', 'ipv6_mode'];
 const deviceText = ['name', 'icon', 'ip', 'mac', 'mac_hint'];
+const v2DeviceRequired = ['id', 'enabled', 'mode', 'outbound_policy', 'members', 'port_slot', 'gate', ...treeKeys];
+const v2DeviceOptional = ['name', 'icon'];
+const v2MemberRequired = ['id', 'enabled', 'match_mode', 'ipv6_mode'];
+const v2MemberOptional = ['label', 'ip', 'mac', 'mac_hint'];
 const positiveId = /^[1-9][0-9]*$/;
 const isText = value => typeof value === 'string' && !/[\0\r\n\uD800-\uDFFF]/u.test(value);
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
@@ -972,8 +1029,47 @@ function profileValidator(legacy) {
       if (!v.ok) fail(path + '.custom_ports', 'invalid_port', v.reason, ctx);
     }
   }
+  function checkMember(m, path, ctx, seenMembers) {
+    if (!fields(m, path, ctx, v2MemberRequired, v2MemberOptional)) return;
+    const mid = m.id;
+    if (typeof mid !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(mid)) {
+      fail(path + '.id', 'invalid_id', '成员 ID 必须由 1–64 个英文字母、数字、下划线或连字符组成', ctx);
+    } else if (seenMembers.has(mid)) {
+      fail(path + '.id', 'duplicate_id', '同一策略卡内的成员 ID 不能重复', ctx);
+    } else seenMembers.add(mid);
+    check(m, path, ctx, 'enabled', boolean);
+    for (const key of ['label', 'mac_hint']) check(m, path, ctx, key, isText);
+    choice(m, path, ctx, 'match_mode', ['ip', 'mac', 'ip_mac']);
+    choice(m, path, ctx, 'ipv6_mode', m.match_mode === 'ip' ? ['skip'] : m.match_mode === 'mac' ? ['mac'] : ['mac', 'skip']);
+    if (m.match_mode !== 'mac' && !own(m, 'ip')) fail(path + '.ip', 'required', '缺少匹配 IP', ctx);
+    if (m.match_mode !== 'ip' && !own(m, 'mac')) fail(path + '.mac', 'required', '缺少匹配 MAC', ctx);
+    check(m, path, ctx, 'ip', value => isText(value) &&
+      ((m.match_mode === 'mac' && value === '') || (m.match_mode === 'ip_mac' ? isValidIpv4(value) : isValidIpv4OrCidr(value))),
+      'invalid_ip', m.match_mode === 'ip_mac' ? '联合匹配需要单个 IPv4 地址' : 'IPv4 地址或网段无效');
+    check(m, path, ctx, 'mac', value => isText(value) &&
+      ((m.match_mode === 'ip' && value === '') || isValidMac(value)), 'invalid_mac', '需要有效的单播 MAC 地址');
+  }
   function device(c, path, group) {
     const ctx = typeof c?.id === 'string' ? { device_id: c.id } : {};
+    if (!legacy) {
+      if (!fields(c, path, ctx, v2DeviceRequired, v2DeviceOptional)) return;
+      checkId(c, path, ctx);
+      check(c, path, ctx, 'enabled', boolean);
+      for (const key of ['name', 'icon']) check(c, path, ctx, key, isText);
+      choice(c, path, ctx, 'mode', DEVICE_MODES.map(m => m.value));
+      choice(c, path, ctx, 'outbound_policy', ['pin_main', 'follow_shunt']);
+      const seenMembers = new Set();
+      array(c, path, ctx, 'members', (member, at) => checkMember(member, at, ctx, seenMembers));
+      if (own(c, 'port_slot') && c.port_slot !== null) {
+        if (!Number.isInteger(c.port_slot) || c.port_slot < 3341 || c.port_slot > 3399) {
+          fail(path + '.port_slot', 'invalid_slot', '槽位必须为空或 3341–3399 的整数', ctx);
+        } else if (slots.has(c.port_slot)) fail(path + '.port_slot', 'duplicate_slot', '入口槽位重复', ctx);
+        else slots.add(c.port_slot);
+      }
+      if (own(c, 'gate')) gate(c.gate, path + '.gate', ctx);
+      tree(c, path, ctx);
+      return;
+    }
     const flat = group === 'kernel_cards';
     const required = [...deviceKeys];
     if (group !== 'xray_cards') required.push('mode', 'outbound_policy');
@@ -1120,6 +1216,13 @@ export function normalizeProfiles(raw) {
 
 // ==================== IP Stack Status & 4D Conflict Analysis ====================
 
+export function isMemberIpv6Enabled(member) {
+  const mm = member?.match_mode || 'ip';
+  const mac = String(member?.mac || '').trim();
+  const ipv6Mode = member?.ipv6_mode || (mm === 'ip' ? 'skip' : 'mac');
+  return Boolean((mm === 'mac' || (mm === 'ip_mac' && ipv6Mode === 'mac')) && isValidMac(mac));
+}
+
 export function getDeviceIpStackStatus(card, { isRemaining = false, proxyIpv6 = false } = {}) {
   if (!proxyIpv6) {
     return {
@@ -1141,19 +1244,38 @@ export function getDeviceIpStackStatus(card, { isRemaining = false, proxyIpv6 = 
       tip: '已开启 IPv6 代理：下方规则同时对 IPv4 与 IPv6 流量生效',
     };
   }
-  const mm = card?.match_mode || 'ip';
-  const mac = String(card?.mac || '').trim();
-  const ipv6Mode = card?.ipv6_mode || (mm === 'ip' ? 'skip' : 'mac');
-  if ((mm === 'mac' || (mm === 'ip_mac' && ipv6Mode === 'mac')) && isValidMac(mac)) {
+  const activeMembers = (card?.members || []).filter((m) => m.enabled !== false);
+  if (!activeMembers.length) {
+    return {
+      code: 'standby',
+      label: '待命',
+      shortLabel: '待命模板',
+      dualStack: false,
+      warn: false,
+      tip: '当前策略未启用任何适用设备，处于待命模板状态，不占用防火墙和 Xray 入站资源。',
+    };
+  }
+  const v6Count = activeMembers.filter(isMemberIpv6Enabled).length;
+  if (v6Count === activeMembers.length) {
     return {
       code: 'v4v6',
       label: 'IPv4 + IPv6',
       shortLabel: '双栈',
       dualStack: true,
       warn: false,
-      tip: mm === 'ip_mac'
+      tip: activeMembers.length === 1 && activeMembers[0].match_mode === 'ip_mac'
         ? 'IPv4 同时校验 IP 和 MAC，IPv6 仅按 MAC 匹配。'
-        : '按 MAC 匹配该设备的 IPv4 和 IPv6 流量。',
+        : '所有适用设备均按 MAC 覆盖 IPv4 与 IPv6 流量。',
+    };
+  }
+  if (v6Count > 0) {
+    return {
+      code: 'v4v6_partial',
+      label: '部分双栈',
+      shortLabel: '部分仅 IPv4',
+      dualStack: true,
+      warn: true,
+      tip: `共 ${activeMembers.length} 台适用设备，其中 ${activeMembers.length - v6Count} 台采用纯 IP/CIDR 或跳过 IPv6，其 IPv6 流量将继续匹配后续策略。`,
     };
   }
   return {
@@ -1162,23 +1284,23 @@ export function getDeviceIpStackStatus(card, { isRemaining = false, proxyIpv6 = 
     shortLabel: '仅匹配 IPv4',
     dualStack: false,
     warn: true,
-    tip: mm === 'ip_mac' && ipv6Mode === 'skip'
-      ? '此设备仅匹配 IPv4，IPv6 继续匹配后续设备。'
-      : 'IP / CIDR 仅匹配 IPv4，IPv6 继续匹配后续设备。请选择 IP + MAC 或仅 MAC 接管双栈。',
+    tip: '当前适用设备仅匹配 IPv4，IPv6 流量将继续匹配后续策略或剩余主机。需要接管双栈请改用 IP + MAC 或仅 MAC。',
   };
 }
 
-function cardScope(card, cardType, proxyIpv6) {
-  const mm = card.match_mode || 'ip';
-  const ip = String(card.ip || '').trim();
-  const mac = String(card.mac || '').trim().toUpperCase();
-  const ipv6Mode = card.ipv6_mode || (mm === 'ip' ? 'skip' : 'mac');
+function memberScope(card, member, cardType, proxyIpv6) {
+  const mm = member.match_mode || 'ip';
+  const ip = String(member.ip || '').trim();
+  const mac = String(member.mac || '').trim().toUpperCase();
+  const ipv6Mode = member.ipv6_mode || (mm === 'ip' ? 'skip' : 'mac');
   const v4Range = mm !== 'mac' ? parseIpv4Range(ip) : null;
   const v4Active = mm === 'mac' ? isValidMac(mac) : Boolean(v4Range) && (mm !== 'ip_mac' || isValidMac(mac));
   const v6Active = Boolean(proxyIpv6 && (mm === 'mac' || (mm === 'ip_mac' && ipv6Mode === 'mac')) && isValidMac(mac));
   return {
     id: card.id,
-    name: card.name || ip || mac || '未命名设备',
+    memberId: member.id,
+    memberLabel: member.label || formatMemberTarget(member) || '未命名设备',
+    name: cardDisplayName(card),
     cardType,
     match_mode: mm,
     ip,
@@ -1198,7 +1320,6 @@ function compareScopes(upper, lower) {
       if (lower.match_mode === 'mac' || lower.match_mode === 'ip_mac') {
         if (upper.mac === lower.mac) v4 = 'full';
       } else {
-        // Upper is MAC-only, lower is IP-only: overlap depends on ARP neighbor binding
         v4 = 'neighbor';
       }
     } else if (upper.match_mode === 'ip') {
@@ -1215,7 +1336,6 @@ function compareScopes(upper, lower) {
       if (lower.match_mode === 'ip_mac' && upper.v4Range && lower.v4Range) {
         const ipSame = upper.v4Range.start <= lower.v4Range.start && upper.v4Range.end >= lower.v4Range.end;
         if (ipSame && upper.mac === lower.mac) v4 = 'full';
-        // Same IP + different MAC -> disjoint! (fixes Codex review false-positive bug)
       } else if (lower.match_mode === 'ip' && upper.v4Range && lower.v4Range) {
         if (upper.v4Range.start <= lower.v4Range.end && upper.v4Range.end >= lower.v4Range.start) {
           v4 = 'partial';
@@ -1233,109 +1353,157 @@ function compareScopes(upper, lower) {
   return { v4, v6 };
 }
 
-// A single priority order drives address-family coverage and traffic matching.
+function probeMemberAgainstPrior(s, priorScopes) {
+  const upperHits = [];
+  let v4Covered = false;
+  let v4Partial = false;
+  let v4Neighbor = false;
+  let v6Covered = false;
+  let fullBlocker = null;
+  const ranges = [];
+
+  for (const up of priorScopes) {
+    const cmp = compareScopes(up, s);
+    if (cmp.v4 === 'none' && cmp.v6 === 'none') continue;
+    if (cmp.v4 === 'neighbor' && cmp.v6 === 'none') {
+      const sameName = up.memberLabel && s.memberLabel && up.memberLabel === s.memberLabel;
+      if (!sameName) continue;
+      v4Neighbor = true;
+    }
+    if (cmp.v4 === 'full') v4Covered = true;
+    if (cmp.v4 === 'partial') v4Partial = true;
+    if (cmp.v4 === 'partial' && up.match_mode === 'ip' && s.v4Range) {
+      ranges.push(up.v4Range);
+    }
+    if (cmp.v6 === 'full') v6Covered = true;
+    if ((cmp.v4 === 'full' || !s.v4Active) && (cmp.v6 === 'full' || !s.v6Active)) {
+      if (!fullBlocker) fullBlocker = up;
+    }
+    upperHits.push({
+      id: up.id,
+      memberId: up.memberId,
+      name: up.name,
+      cardType: up.cardType,
+      isCidr: up.isCidr,
+      v4: cmp.v4,
+      v6: cmp.v6,
+    });
+  }
+
+  if (!upperHits.length) return null;
+  if (!v4Covered && ranges.length) {
+    let next = s.v4Range.start;
+    for (const range of ranges.sort((a, b) => a.start - b.start)) {
+      if (range.start > next) break;
+      next = Math.max(next, range.end + 1);
+    }
+    v4Covered = next > s.v4Range.end;
+  }
+
+  let level = 'partial_overlap';
+  let badge = '⚠ 部分重叠';
+  let summary = '';
+  const primary = fullBlocker || upperHits[0];
+  const v4FullyShadowed = !s.v4Active || v4Covered;
+  const v6FullyShadowed = !s.v6Active || v6Covered;
+
+  if (v4FullyShadowed && v6FullyShadowed && (v4Covered || v6Covered)) {
+    level = 'full_shadow';
+    badge = '⚠ 已被遮蔽';
+    summary = `上方策略【${primary.name}】优先级更高并已完全覆盖设备「${s.memberLabel}」，此成员不会收到流量。`;
+  } else if (v4Covered && s.v6Active && !v6Covered) {
+    level = 'v4_only_shadow';
+    badge = '⚠ IPv4 被接管';
+    summary = `上方策略【${primary.name}】已优先接管「${s.memberLabel}」的 IPv4 流量；此处仅对 IPv6 生效。`;
+  } else if (v6Covered && s.v4Active && !v4Covered) {
+    level = 'v6_only_shadow';
+    badge = '⚠ IPv6 被接管';
+    summary = `上方策略【${primary.name}】已按相同 MAC 优先接管「${s.memberLabel}」的 IPv6 流量；此处仅对 IPv4 生效。`;
+  } else if (v4Neighbor && !v4Partial) {
+    level = 'neighbor_dependent';
+    badge = 'ℹ 可能重叠';
+    summary = `上方策略【${primary.name}】与「${s.memberLabel}」可能指向同一终端（取决于路由器当前 ARP 邻居绑定）。`;
+  } else {
+    level = 'partial_overlap';
+    badge = '⚠ 部分地址重叠';
+    summary = `「${s.memberLabel}」与上方策略【${primary.name}】存在部分网段或条件重叠，重叠部分优先命中上方策略。`;
+  }
+
+  if (v4Covered && !fullBlocker && upperHits.length > 1) {
+    const names = [...new Set(upperHits.filter(h => h.v4 !== 'neighbor' || h.v6 === 'full').map(h => h.name))];
+    summary = '上方多张策略【' + names.join('、') + '】共同覆盖「' + s.memberLabel + '」' +
+      (v6FullyShadowed ? '的全部匹配范围。' : '的 IPv4 范围，IPv6 仍可命中。');
+  }
+  return {
+    memberId: s.memberId,
+    memberLabel: s.memberLabel,
+    level,
+    badge,
+    summary,
+    primaryUpstream: primary,
+    fullBlocker,
+    upstreams: upperHits,
+  };
+}
+
+// Two-phase per-card analysis: siblings in the same policy card share one subchain and never conflict with each other.
 export function analyzeCardConflicts(profiles, { proxyIpv6 = false, mainMode = 7 } = {}) {
-  const result = new Map(); // cardId -> ConflictReport
-  const ordered = (unifiedProfile(profiles)?.devices || [])
-    .filter(c => isDeviceActive(c, mainMode))
-    .map(c => ({ scope: cardScope(c, 'device', proxyIpv6) }));
+  const result = new Map(); // cardId -> ConflictReport (with memberConflicts map)
+  const activeCards = (unifiedProfile(profiles)?.devices || []).filter(c => isDeviceActive(c, mainMode));
+  const priorScopes = [];
 
-  for (let i = 0; i < ordered.length; i++) {
-    const cur = ordered[i];
-    const s = cur.scope;
-    const upperHits = [];
-    let v4Covered = false;
-    let v4Partial = false;
-    let v4Neighbor = false;
-    let v6Covered = false;
-    let fullBlocker = null;
-    const ranges = [];
+  for (const card of activeCards) {
+    const curScopes = (card.members || [])
+      .filter(m => m.enabled !== false)
+      .map(m => memberScope(card, m, 'device', proxyIpv6));
+    const memberConflicts = {};
+    const hitList = [];
 
-    for (let u = 0; u < i; u++) {
-      const up = ordered[u];
-      const cmp = compareScopes(up.scope, s);
-      if (cmp.v4 === 'none' && cmp.v6 === 'none') continue;
-      // A historical MAC hint is not evidence of a current address binding.
-      if (cmp.v4 === 'neighbor' && cmp.v6 === 'none') {
-        const sameName = up.scope.name && s.name && up.scope.name === s.name;
-        if (!sameName) continue;
-        v4Neighbor = true;
+    for (const s of curScopes) {
+      const hit = probeMemberAgainstPrior(s, priorScopes);
+      if (hit) {
+        memberConflicts[s.memberId] = hit;
+        hitList.push(hit);
       }
-      if (cmp.v4 === 'full') v4Covered = true;
-      if (cmp.v4 === 'partial') v4Partial = true;
-      if (cmp.v4 === 'partial' && up.scope.match_mode === 'ip' && s.v4Range) {
-        ranges.push(up.scope.v4Range);
-      }
-      if (cmp.v6 === 'full') v6Covered = true;
-      if ((cmp.v4 === 'full' || !s.v4Active) && (cmp.v6 === 'full' || !s.v6Active)) {
-        if (!fullBlocker) fullBlocker = up;
-      }
-      upperHits.push({
-        id: up.scope.id,
-        name: up.scope.name,
-        cardType: up.scope.cardType,
-        isCidr: up.scope.isCidr,
-        v4: cmp.v4,
-        v6: cmp.v6,
-      });
     }
 
-    if (!upperHits.length) continue;
-    // A MAC-qualified rule cannot cover an entire IP subnet on its own.
-    if (!v4Covered && ranges.length) {
-      let next = s.v4Range.start;
-      for (const range of ranges.sort((a, b) => a.start - b.start)) {
-        if (range.start > next) break;
-        next = Math.max(next, range.end + 1);
-      }
-      v4Covered = next > s.v4Range.end;
-    }
+    // Commit current card's members to priorScopes AFTER probing all siblings
+    for (const s of curScopes) priorScopes.push(s);
 
-    let level = 'partial_overlap';
-    let badge = '⚠ 部分重叠';
-    let summary = '';
-    const primary = fullBlocker ? fullBlocker.scope : upperHits[0];
+    if (!hitList.length) continue;
+    const allFull = curScopes.length > 0 && hitList.length === curScopes.length && hitList.every(h => h.level === 'full_shadow');
+    const someFull = hitList.some(h => h.level === 'full_shadow');
+    const first = hitList.find(h => h.level === 'full_shadow') || hitList[0];
+    const allUpstreams = hitList.flatMap(h => h.upstreams);
+    const uniqueUpstreamIds = [...new Set(allUpstreams.map(u => u.id))];
 
-    const v4FullyShadowed = !s.v4Active || v4Covered;
-    const v6FullyShadowed = !s.v6Active || v6Covered;
+    let level = first.level;
+    let badge = first.badge;
+    let summary = first.summary;
 
-    if (v4FullyShadowed && v6FullyShadowed && (v4Covered || v6Covered)) {
+    if (allFull) {
       level = 'full_shadow';
-      badge = '⚠ 已被上方卡遮蔽';
-      summary = `上方设备卡【${primary.name}】优先级更高并已完全覆盖本卡匹配范围，本卡不会收到流量。`;
-    } else if (v4Covered && s.v6Active && !v6Covered) {
-      level = 'v4_only_shadow';
-      badge = '⚠ IPv4 被接管';
-      summary = `上方【${primary.name}】已优先接管本设备的 IPv4 流量；当前本卡仅对 IPv6 生效。`;
-    } else if (v6Covered && s.v4Active && !v4Covered) {
-      level = 'v6_only_shadow';
-      badge = '⚠ IPv6 被接管';
-      summary = `上方【${primary.name}】已按相同 MAC 优先接管本设备的 IPv6 流量；本卡仅对 IPv4 生效。`;
-    } else if (v4Neighbor && !v4Partial) {
-      level = 'neighbor_dependent';
-      badge = 'ℹ 可能重叠';
-      summary = `上方【${primary.name}】与本卡可能指向同一终端（取决于路由器当前 ARP 邻居绑定）。`;
-    } else {
+      badge = '⚠ 已被上方策略遮蔽';
+      summary = curScopes.length === 1
+        ? `上方策略【${first.primaryUpstream.name}】优先级更高并已完全覆盖本策略匹配范围，本策略不会收到流量。`
+        : `本策略内全部 ${curScopes.length} 台启用设备均已被上方策略覆盖，本策略不会收到流量。`;
+    } else if (someFull && curScopes.length > 1) {
+      const shadowedNames = hitList.filter(h => h.level === 'full_shadow').map(h => h.memberLabel);
       level = 'partial_overlap';
-      badge = '⚠ 部分地址重叠';
-      summary = `与上方【${primary.name}】存在部分网段或条件重叠，重叠部分将优先命中上方卡片。`;
+      badge = `⚠ ${shadowedNames.length} 台设备被遮蔽`;
+      summary = `本策略内设备【${shadowedNames.join('、')}】已被上方策略完全覆盖，其余设备仍正常工作。`;
     }
 
-    if (v4Covered && !fullBlocker && upperHits.length > 1) {
-      const names = upperHits.filter(h => h.v4 !== 'neighbor' || h.v6 === 'full').map(h => h.name);
-      summary = '上方多张卡片【' + names.join('、') + '】共同覆盖' +
-        (v6FullyShadowed ? '本卡全部匹配范围。' : '本卡 IPv4 范围，IPv6 仍可命中。');
-    }
-    result.set(s.id, {
-      cardId: s.id,
-      cardType: s.cardType,
+    result.set(card.id, {
+      cardId: card.id,
+      cardType: 'device',
       level,
       badge,
       summary,
-      primaryUpstream: primary,
-      // Only allow 1-click pausing an upstream single-device card on confirmed full shadow (never a whole /24 CIDR!)
-      canSafePauseUpstream: level === 'full_shadow' && upperHits.length === 1 && Boolean(fullBlocker) && !fullBlocker.scope.isCidr,
-      upstreams: upperHits,
+      primaryUpstream: first.primaryUpstream,
+      canSafePauseUpstream: allFull && uniqueUpstreamIds.length === 1 && Boolean(first.fullBlocker) && !first.fullBlocker.isCidr,
+      upstreams: allUpstreams,
+      memberConflicts,
     });
   }
   return result;
@@ -1387,8 +1555,10 @@ export function globalRiskKey(profiles, card, gate, ctx) {
   const scope = [];
   for (const c of profiles.devices) {
     if (!isDeviceActive(c, ctx.mainMode ?? 7)) continue;
-    scope.push([c.id, c.mode, c.match_mode, c.match_mode === 'mac' ? '' : c.ip,
-      c.match_mode === 'ip' ? '' : c.mac, c.ipv6_mode]);
+    const members = (c.members || [])
+      .filter(m => m.enabled !== false)
+      .map(m => [m.match_mode, m.match_mode === 'mac' ? '' : m.ip, m.match_mode === 'ip' ? '' : m.mac, m.ipv6_mode]);
+    scope.push([c.id, c.mode, members]);
     if (c.id === id) break;
   }
   const rules = card.rules.filter(r => r.enabled).map(r => [
@@ -1784,9 +1954,9 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
     });
   }
 
-  // Validate the device and its active gate once, independent of its mode.
+  // Validate each active policy card and its enabled members once, independent of its mode.
   for (const card of active) {
-    const name = card.name || card.ip || card.mac || '未命名设备';
+    const name = cardDisplayName(card);
     const scope = { cardType: 'device', cardId: card.id };
     const invalid = (title, detail) => push({
       ...scope, severity: 'error', category: 'validation', title: '【' + name + '】' + title, detail,
@@ -1796,19 +1966,22 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
       push({ ...scope, severity: hit.level.endsWith('_shadow') ? 'warn' : 'info', category: 'conflict',
         title: '【' + name + '】' + hit.badge.replace(/^⚠\s*|^ℹ\s*/, ''), detail: hit.summary });
     }
-    if (card.match_mode === 'ip' && !isValidIpv4OrCidr(card.ip)) invalid('IP/CIDR 无效', '请输入合法 IPv4 地址或 CIDR。');
-    if (card.match_mode === 'ip_mac' && !isValidIpv4(card.ip)) invalid('IP+MAC 仅支持单 IPv4', '请输入单个 IPv4 地址。');
-    if (card.match_mode !== 'ip') {
-      const mv = validateMac(card.mac);
-      if (!mv.ok) invalid('MAC 地址无效', mv.reason);
+    for (const member of (card.members || []).filter(m => m.enabled !== false)) {
+      if (member.match_mode === 'ip' && !isValidIpv4OrCidr(member.ip)) invalid('成员 IP/CIDR 无效', '请输入合法 IPv4 地址或 CIDR。');
+      if (member.match_mode === 'ip_mac' && !isValidIpv4(member.ip)) invalid('IP+MAC 仅支持单 IPv4', '请输入单个 IPv4 地址。');
+      if (member.match_mode !== 'ip') {
+        const mv = validateMac(member.mac);
+        if (!mv.ok) invalid('成员 MAC 地址无效', mv.reason);
+      }
     }
     if (card.mode !== 0 && card.gate.ports === 'custom') {
       const pv = validatePortExpr(card.gate.custom_ports, { required: true, maxSlots: 15 });
       if (!pv.ok) invalid('自定义端口非法', pv.reason);
     }
-    if (proxyIpv6 && getDeviceIpStackStatus(card, { proxyIpv6 }).code === 'v4_only') {
-      push({ ...scope, severity: 'info', category: 'ipv6', title: '【' + name + '】仅匹配 IPv4',
-        detail: '该设备的 IPv6 流量继续匹配下一张生效设备卡或默认策略。' });
+    const stackStatus = getDeviceIpStackStatus(card, { proxyIpv6 });
+    if (proxyIpv6 && (stackStatus.code === 'v4_only' || stackStatus.code === 'v4v6_partial')) {
+      push({ ...scope, severity: 'info', category: 'ipv6', title: '【' + name + '】' + stackStatus.shortLabel,
+        detail: stackStatus.tip });
     }
   }
 
@@ -2130,7 +2303,9 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const v6 = Boolean(proxyIpv6 && capabilities?.ipv6Ready !== false && !capabilities?.ipv6Deferred &&
     capabilities?.ipsetV6 !== false && capabilities?.ip6tables !== false &&
     capabilities?.policyRoutingV6 !== false && capabilities?.redirectV6 !== false && capabilities?.tproxyV6 !== false);
-  const dual = c => v6 && c.ipv6_mode === 'mac' && capabilities?.xtMacV6 !== false;
+  const dual = c => v6 && capabilities?.xtMacV6 !== false &&
+    (c.members || []).some(m => m.enabled !== false && m.ipv6_mode === 'mac' && isValidMac(m.mac));
+  const v4Capable = c => (c.members || []).some(m => m.enabled !== false && (m.match_mode === 'ip' || capabilities?.xtMacV4 !== false));
   const pins = active.filter(c => c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'pin_main');
   const shared = active.filter(followsRemaining);
   const shared6 = v6 && (!!remainingMode || shared.some(dual));
@@ -2157,8 +2332,10 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const route = [];
   let needsDat = false;
   const gate = g => [getGatePortsExpr(g), g.udp, g.quic_block, Boolean(g.legacy_udp_port_coupling)];
-  const match = c => [c.id, c.match_mode, c.match_mode === 'mac' ? '' : c.ip,
-    c.match_mode === 'ip' ? '' : c.mac, dual(c)];
+  const match = c => [c.id, (c.members || []).filter(m => m.enabled !== false).map(m => [
+    m.match_mode, m.match_mode === 'mac' ? '' : m.ip, m.match_mode === 'ip' ? '' : m.mac,
+    Boolean(v6 && capabilities?.xtMacV6 !== false && m.ipv6_mode === 'mac' && isValidMac(m.mac)),
+  ])];
   const firewall = [
     v6, v6 && capabilities?.xtMacV6 !== false, capabilities?.xtMacV4 === false,
     active.map(c => [
@@ -2238,7 +2415,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   return {
     usesXray,
     setLayout: JSON.stringify([
-      managedSetLayout(active.filter(c => c.match_mode === 'ip' || capabilities?.xtMacV4 !== false), remainingMode, profiles.default_gate),
+      managedSetLayout(active.filter(v4Capable), remainingMode, profiles.default_gate),
       v6 && managedSetLayout(active.filter(dual), remainingMode, profiles.default_gate),
     ]),
     inbound: JSON.stringify(inbound), firewall: JSON.stringify(firewall),
@@ -2363,15 +2540,16 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     const old = oldDevices.get(card.id);
     const prev = old?.card;
     const changes = [], ruleIds = [];
-    const name = card.name || card.ip || card.mac || '未命名设备';
+    const name = cardDisplayName(card);
     if (!prev) {
       changedRuleCount += card.rules.length;
-      changes.push('新增设备（' + modeSummary(card, mainMode) + '），顺位第 ' + (index + 1) + ' 位');
+      const mCount = (card.members || []).filter(m => m.enabled !== false).length;
+      changes.push(`新增策略（${modeSummary(card, mainMode)}${mCount ? ` · ${mCount} 台设备` : ' · 待命模板'}），顺位第 ${index + 1} 位`);
     } else {
       if (oldOrder.indexOf(card.id) !== newOrder.indexOf(card.id)) {
-        changes.push('设备顺位由第 ' + (old.index + 1) + ' 位改为第 ' + (index + 1) + ' 位');
+        changes.push('策略顺位由第 ' + (old.index + 1) + ' 位改为第 ' + (index + 1) + ' 位');
       }
-      if (prev.enabled !== card.enabled) changes.push(card.enabled ? '启用设备卡' : '暂停设备卡');
+      if (prev.enabled !== card.enabled) changes.push(card.enabled ? '启用策略卡' : '暂停策略卡');
       if (modeSummary(prev, runningMode) !== modeSummary(card, mainMode)) {
         changes.push('模式由「' + modeSummary(prev, runningMode) + '」改为「' + modeSummary(card, mainMode) + '」');
       }
@@ -2392,15 +2570,19 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
       }
       changes.push(...diffRuleList(card.id, prev.rules, card.rules, ruleIds));
       if (JSON.stringify(prev.outbound_order) !== JSON.stringify(card.outbound_order)) changes.push('调整出口展示顺序');
-      if (['match_mode', 'ip', 'mac', 'ipv6_mode'].some(k => prev[k] !== card[k])) changes.push('更新设备匹配条件');
-      if (!changes.length && JSON.stringify(prev) !== JSON.stringify(card)) changes.push('更新设备显示或确认设置');
+      if (stable(prev.members || []) !== stable(card.members || [])) {
+        const pCnt = (prev.members || []).filter(m => m.enabled !== false).length;
+        const nCnt = (card.members || []).filter(m => m.enabled !== false).length;
+        changes.push(pCnt !== nCnt ? `调整适用设备（${pCnt} 台 → ${nCnt} 台）` : '更新适用设备匹配条件');
+      }
+      if (!changes.length && JSON.stringify(prev) !== JSON.stringify(card)) changes.push('更新策略名称或确认设置');
     }
     if (changes.length) affectedDevices.push({ id: card.id, cardType: 'device', name, changes, ruleIds });
   }
   for (const card of base.devices) {
     if (newIds.has(card.id)) continue;
     changedRuleCount += card.rules.length;
-    affectedDevices.push({ id: card.id, cardType: 'device', name: card.name || card.ip || card.mac, changes: ['删除设备卡'] });
+    affectedDevices.push({ id: card.id, cardType: 'device', name: cardDisplayName(card), changes: ['删除策略卡'] });
   }
 
   // Diff Remaining / Default host
@@ -2454,7 +2636,7 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
       const card = next.devices.find(c => c.id === id);
       let item = affectedDevices.find(d => d.id === id);
       if (!item) {
-        item = { id, cardType: 'device', name: card.name || card.ip || card.mac, changes: [] };
+        item = { id, cardType: 'device', name: cardDisplayName(card), changes: [] };
         affectedDevices.push(item);
       }
       item.changes.push(`监听端口预计从 ${before} 调整到 ${port}`);
@@ -2577,7 +2759,7 @@ function referenceTrees(profiles, mainMode) {
     (resolveDefaultKernelMode(profiles, mainMode) !== 0 || profiles.devices.some(followsRemaining));
   return [
     ...profiles.devices.map(card => ({
-      cardId: card.id, cardName: card.name || card.ip || card.mac, cardType: 'device', card,
+      cardId: card.id, cardName: cardDisplayName(card), cardType: 'device', card,
       active: isDeviceActive(card, mainMode) && card.mode === 7, gate: card.gate,
     })),
     {
@@ -2927,33 +3109,44 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
   }
 
   // A missing source field must not fall through to a lower priority card.
+  // Layer-3 VPN/Tailscale packets (100.64.0.0/10) carry no Ethernet MAC header, so MAC-requiring rules never match them.
+  const isL3TunnelIp = family === 'ipv4' && srcIp && !srcMac && ipMatchesCidr(srcIp, '100.64.0.0/10');
   function selectCard(cards) {
     for (const card of cards || []) {
       if (!isDeviceActive(card, mainMode)) continue;
-      const mode = card.match_mode || 'ip';
-      const mac = String(card.mac || '').trim().toUpperCase();
-      if (family === 'ipv6' && (mode === 'ip' || (mode === 'ip_mac' && card.ipv6_mode === 'skip'))) continue;
-      const needIp = family === 'ipv4' && mode !== 'mac';
-      const needMac = mode !== 'ip';
-      if (needMac && !isValidMac(mac)) continue;
-      if (needIp && srcIp && !ipMatchesCidr(srcIp, card.ip)) continue;
-      if (needMac && srcMac && mac !== srcMac) continue;
-      if (needIp && !srcIp) return { missing: '来源 IPv4' };
-      if (needMac && !srcMac) return { missing: '来源 MAC' };
-      return card;
+      for (const member of card.members || []) {
+        if (member.enabled === false) continue;
+        const mode = member.match_mode || 'ip';
+        const mac = String(member.mac || '').trim().toUpperCase();
+        if (family === 'ipv6' && (mode === 'ip' || (mode === 'ip_mac' && member.ipv6_mode === 'skip'))) continue;
+        const needIp = family === 'ipv4' && mode !== 'mac';
+        const needMac = mode !== 'ip';
+        if (needMac && isL3TunnelIp) continue;
+        if (needMac && !isValidMac(mac)) continue;
+        if (needIp && srcIp && !ipMatchesCidr(srcIp, member.ip)) continue;
+        if (needMac && srcMac && mac !== srcMac) continue;
+        if (needIp && !srcIp) return { missing: '来源 IPv4' };
+        if (needMac && !srcMac) return { missing: '来源 MAC' };
+        return { card, member };
+      }
     }
     return null;
   }
 
   const skipDevices = query.skipDeviceMatch || (family === 'ipv6' && capabilities?.xtMacV6 === false);
   if (skipDevices) step('跳过设备匹配，仅查默认策略');
-  const selected = !skipDevices && selectCard(profiles.devices);
-  if (selected?.missing) return unknown('缺少' + selected.missing + '，无法确认优先设备卡');
+  const matchHit = !skipDevices && selectCard(profiles.devices);
+  if (matchHit?.missing) return unknown('缺少' + matchHit.missing + '，无法确认优先策略卡');
+  const selected = matchHit?.card || null;
+  const selectedMember = matchHit?.member || null;
   const mode = selected ? selected.mode : resolveDefaultKernelMode(profiles, mainMode);
   const gate = selected?.gate || profiles.default_gate;
   cardType = selected ? 'device' : mainMode !== 7 ? 'kernel' : 'xray';
   cardId = selected?.id || (mainMode !== 7 ? 'default_kernel' : 'remaining_xray');
-  if (selected) step('命中设备卡【' + (selected.name || selected.ip || selected.mac) + '】');
+  if (selected) {
+    const mHint = selectedMember ? (selectedMember.label || formatMemberTarget(selectedMember)) : '';
+    step('命中策略卡【' + cardDisplayName(selected) + '】' + (mHint && mHint !== cardDisplayName(selected) ? `（${mHint}）` : ''));
+  }
   if (mode === 0) return direct(selected ? 'Mode 0 不代理' : '默认主机不代理');
 
   const quic = network === 'udp' && port === 443 && gate.quic_block;
@@ -3092,4 +3285,134 @@ export function compareTraceResults(runningRes, draftRes) {
     runningOutbound: runningRes.outboundLabel,
     draftOutbound: draftRes.outboundLabel,
   };
+}
+
+// ==================== Privacy-Free Policy Template Export / Import ====================
+
+export const TEMPLATE_FORMAT = 'fancyss-shunt-template';
+export const TEMPLATE_VERSION = 1;
+
+// Strips all device IPs/MACs and abstracts concrete node references into reusable named slots.
+export function exportPolicyTemplate(card, nodes = [], presets = []) {
+  const slotByNodeKey = new Map();
+  const slots = [];
+  const customPresetIds = new Set();
+  const customSet = new Set(presets.filter(p => p.custom || p.customPreset).map(p => p.id));
+
+  const abstractTarget = (rawTarget) => {
+    const t = normalizeTarget(rawTarget);
+    if (t.kind === 'direct' || t.kind === 'block' || t.kind === 'main') return { kind: t.kind };
+    if (t.kind === 'node') {
+      const key = targetToKey(t);
+      if (!slotByNodeKey.has(key)) {
+        const slotId = `slot_${slots.length + 1}`;
+        const resolved = resolveNodeTarget(t, nodes);
+        const hintName = resolved.node?.name || t.label_snapshot || `节点槽位 ${slots.length + 1}`;
+        const cleanLabel = String(hintName).replace(/^[\u{1F1E6}-\u{1F1FF}\u{1F6E1}\u{FE0F}\s]+/gu, '').trim() || `出口槽位 ${slots.length + 1}`;
+        slotByNodeKey.set(key, slotId);
+        slots.push({ id: slotId, label: cleanLabel, hint: hintName });
+      }
+      return { kind: 'slot', slot_id: slotByNodeKey.get(key) };
+    }
+    return { kind: 'main' };
+  };
+
+  const exportedRules = (card.rules || []).map((r) => {
+    if (r.match_type === 'preset' && r.preset_id && customSet.has(r.preset_id)) {
+      customPresetIds.add(r.preset_id);
+    }
+    return {
+      name: String(r.name || ''),
+      enabled: r.enabled !== false,
+      match_type: r.match_type || 'preset',
+      preset_id: r.preset_id || '',
+      custom_domains: Array.isArray(r.custom_domains) ? [...r.custom_domains] : [],
+      custom_ips: Array.isArray(r.custom_ips) ? [...r.custom_ips] : [],
+      protocol: Array.isArray(r.protocol) ? [...r.protocol] : [],
+      network: r.network || 'tcp,udp',
+      port: String(r.port || ''),
+      target: abstractTarget(r.target),
+    };
+  });
+
+  const exportedDefault = abstractTarget(card.default_target || { kind: 'main' });
+
+  return {
+    format: TEMPLATE_FORMAT,
+    version: TEMPLATE_VERSION,
+    exported_at: Math.floor(Date.now() / 1000),
+    strategy: {
+      name: String(card.name || '共享分流策略').trim() || '共享分流策略',
+      icon: String(card.icon || 'device'),
+      mode: Number(card.mode ?? 7),
+      gate: createDefaultGate(card.gate),
+      rules: exportedRules,
+      default_target: exportedDefault,
+    },
+    slots,
+    required_custom_presets: [...customPresetIds],
+  };
+}
+
+export function parsePolicyTemplate(rawText) {
+  let obj;
+  try {
+    obj = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
+  } catch {
+    return { ok: false, error: '模板 JSON 语法错误，请检查是否粘贴完整。' };
+  }
+  if (!record(obj) || obj.format !== TEMPLATE_FORMAT || obj.version !== TEMPLATE_VERSION) {
+    return { ok: false, error: '不是有效的 fancyss 策略模板（缺少 format 或版本不受支持）。' };
+  }
+  const s = obj.strategy;
+  if (!record(s) || !DEVICE_MODES.some(m => m.value === Number(s.mode))) {
+    return { ok: false, error: '模板缺少有效的策略模式定义。' };
+  }
+  const slots = Array.isArray(obj.slots) ? obj.slots.filter(sl => record(sl) && nonEmpty(sl.id)) : [];
+  const rules = Array.isArray(s.rules) ? s.rules : [];
+  return {
+    ok: true,
+    template: {
+      ...obj,
+      strategy: {
+        name: String(s.name || '导入的分流策略').trim() || '导入的分流策略',
+        icon: String(s.icon || 'device'),
+        mode: Number(s.mode),
+        gate: createDefaultGate(s.gate),
+        rules,
+        default_target: record(s.default_target) ? s.default_target : { kind: 'main' },
+      },
+      slots,
+      required_custom_presets: Array.isArray(obj.required_custom_presets) ? obj.required_custom_presets : [],
+    },
+  };
+}
+
+export function instantiatePolicyTemplate(template, { slotBindings = {}, members = [], name = '', nodes = [] } = {}) {
+  const s = template.strategy;
+  const resolveSlot = (t) => {
+    if (!record(t)) return { kind: 'main' };
+    if (t.kind === 'slot') {
+      const bound = slotBindings[t.slot_id] || 'main';
+      return keyToTarget(bound, nodes);
+    }
+    return normalizeTarget(t);
+  };
+  const rules = (s.rules || []).map((r) => createRule({
+    ...r,
+    id: uid('r'),
+    target: resolveSlot(r.target),
+  }));
+  const default_target = resolveSlot(s.default_target);
+  return createDevice({
+    id: uid('device'),
+    name: String(name || s.name || '导入的分流策略').trim(),
+    icon: s.icon || 'device',
+    mode: Number(s.mode ?? 7),
+    members: (members || []).map(createMember),
+    gate: createDefaultGate(s.gate),
+    rules,
+    default_target,
+    outbound_order: ['direct', 'block', 'main'],
+  });
 }

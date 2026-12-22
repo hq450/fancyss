@@ -197,23 +197,55 @@
 		if (typeof delayMs === 'number' && delayMs >= 0) { timer = setTimeout(poll, delayMs); return; }
 		poll();
 	}
+	function cssMatches(app) {
+		if (!w.getComputedStyle) return true;
+		var root = el('fss_shunt_v2');
+		if (!root) return true;
+		var cs = w.getComputedStyle(root);
+		if (cs.getPropertyValue('--fss-page-revision').trim() !== revision) return false;
+		var fp = app && typeof app.cssFingerprint === 'string' ? app.cssFingerprint.trim() : '';
+		if (fp && fp !== '__FSS_CSS_FINGERPRINT__' && cs.getPropertyValue('--fss-css-fingerprint').trim() !== fp) return false;
+		return true;
+	}
+	function reloadFreshCss() {
+		if (typeof w.fetch !== 'function') return Promise.reject(Error('高级分流样式版本不匹配，请强制刷新。'));
+		return w.fetch('/res/app/shunt-v2.css', { cache: 'reload', credentials: 'same-origin' })
+			.then(function (resp) {
+				if (!resp.ok) throw Error('高级分流样式刷新失败，请强制刷新。');
+				return resp.text();
+			})
+			.then(function (cssText) {
+				var oldLink = d.querySelector('link[href="/res/app/shunt-v2.css"]');
+				var style = el('fss_shunt_v2_css_fresh') || d.createElement('style');
+				style.id = 'fss_shunt_v2_css_fresh';
+				style.textContent = cssText;
+				d.head.appendChild(style);
+				if (oldLink) oldLink.remove();
+			});
+	}
 	function ensureAssets() {
 		if (assetsReady) return Promise.resolve();
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.2')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.4')
 		]).then(function () {
-			// ASUS httpd can return 404 for a CSS path with a query.
-			// Verify an in-sheet marker even when the cache key is stable.
-			if (w.getComputedStyle && w.getComputedStyle(el('fss_shunt_v2')).getPropertyValue('--fss-page-revision').trim() !== revision)
-				throw Error('高级分流样式版本不匹配，请强制刷新。');
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
 				typeof app.createFssBridge !== 'function' || typeof w.fssAdminProfileGrant !== 'function') {
 				throw Error('高级分流资源版本过旧，已进入只读保护，请强制刷新。');
 			}
-			assetsReady = true;
+			// ASUS httpd can return 404 for a CSS path with a query.
+			// Verify both --fss-page-revision and build-stamped --fss-css-fingerprint;
+			// auto-reload stale cached CSS after upgrade so users never need Ctrl+F5.
+			if (cssMatches(app)) {
+				assetsReady = true;
+				return;
+			}
+			return reloadFreshCss().then(function () {
+				if (!cssMatches(app)) throw Error('高级分流样式版本不匹配，请强制刷新。');
+				assetsReady = true;
+			});
 		}).catch(function (err) {
 			assetLoading = null;
 			throw err;

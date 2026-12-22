@@ -28,7 +28,9 @@ bridge_receipt() {
 # A stored generation includes credentials. It never crosses the view
 # boundary. Project only the fields used by the profile editor.
 bridge_context() {
-	jq -ce --slurpfile plan "$2" --slurpfile lan lan --slurpfile stats stats '
+	[ -s ts_peers ] || echo '[]' >ts_peers
+	[ -s pmeta ] || echo '{}' >pmeta
+	jq -ce --slurpfile plan "$2" --slurpfile lan lan --slurpfile ts ts_peers --slurpfile pmeta pmeta --slurpfile stats stats '
 		.snapshot as $s | $plan[0] as $p |
 		($s.nodes|map({id,identity,type,name:(.name // ("节点 "+.id)),typeName,shuntSupported,cfgErr,
 			ss_obfs,chainNodeId,chain_relay_id,chain_landing_id,chain_relay_identity,chain_landing_identity} | with_entries(select(.value!=null)))) as $nodes |
@@ -36,7 +38,8 @@ bridge_context() {
 		nodes:$nodes,currentNode:([$nodes[]|select(.id==$s.mainId)][0]),
 		presets:(($s.presets//[])+($s.customPresets//[])),rulesetRev:$s.rulesetRev,
 		catalogRev:($s.catalogRev//$p.catalogRev),capabilities:$p.capabilities,limits:$p.resources.limits,
-		slots:($p.slots|map(select(.port!=null)|{key:.deviceId,value:.port})|from_entries),occupiedPorts:($s.occupiedPorts//[]),lanDevices:($lan[0]//[]),trafficStats:($stats[0]//{})}' "$1"
+		slots:($p.slots|map(select(.port!=null)|{key:.deviceId,value:.port})|from_entries),occupiedPorts:($s.occupiedPorts//[]),
+		lanDevices:($lan[0]//[]),tailscalePeers:($ts[0]//[]),presetMeta:($pmeta[0]//{}),trafficStats:($stats[0]//{})} ' "$1"
 }
 
 bridge_cache_usable() {
@@ -53,23 +56,28 @@ bridge_runtime_state() {
 }
 
 bridge_lan_only() {
-	awk 'NR>1 && $3=="0x2" && $4!="00:00:00:00:00:00" && $6~/^br[0-9]+$/ {print $1,$4}' /proc/net/arp |
-		jq -Rsc 'split("\n") | map(select(length>0)|split(" ")|{ip:.[0],mac:.[1],name:.[0]})' >lan || echo '[]' >lan
+	bridge_collect_lan
+	bridge_collect_tailscale
+	bridge_collect_preset_meta
 }
 
 bridge_project_view() {
 	local src="$1" compact="$2" fast="$3" catalog_only="$4" rstate="$5"
+	[ -s ts_peers ] || echo '[]' >ts_peers
+	[ -s pmeta ] || echo '{}' >pmeta
 	if [ "$catalog_only" = 1 ]; then
-		jq -ce --slurpfile req body --slurpfile lan lan '
+		jq -ce --slurpfile req body --slurpfile lan lan --slurpfile ts ts_peers --slurpfile pmeta pmeta '
 			(.payload // .) |
 			{ok:true,status:"ok",method:$req[0].method,requestId:$req[0].requestId,
 			 catalogOnly:true,catalogRev:.catalogRev,rulesetRev:.rulesetRev,
 			 nodes:(.context.nodes // []),
 			 lanDevices:($lan[0] // []),
+			 tailscalePeers:($ts[0] // []),
+			 presetMeta:($pmeta[0] // {}),
 			 runningNodes:(if (.runningContext.nodes // []) == (.context.nodes // []) then null else (.runningContext.nodes // []) end)}' "$src"
 		return $?
 	fi
-	jq -ce --arg rstate "$rstate" --argjson compact "$compact" --argjson fast "$fast" --slurpfile req body --slurpfile lan lan --slurpfile stats stats '
+	jq -ce --arg rstate "$rstate" --argjson compact "$compact" --argjson fast "$fast" --slurpfile req body --slurpfile lan lan --slurpfile ts ts_peers --slurpfile pmeta pmeta --slurpfile stats stats '
 		def used_ids($p; $ap; $cur; $nodes):
 			([($cur.id?),
 			  ($p.remaining_xray.default_target.node_id?), ($p.remaining_xray.rules[]?.target.node_id?),
@@ -87,8 +95,8 @@ bridge_project_view() {
 			 | map(select(type=="string" and length>0)) | unique);
 		(.payload // .) |
 		.runtimeState=(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end) |
-		.runningContext.lanDevices=($lan[0]//[]) | .runningContext.trafficStats=($stats[0]//{}) |
-		.context.lanDevices=($lan[0]//[]) | .context.trafficStats=($stats[0]//{}) |
+		.runningContext.lanDevices=($lan[0]//[]) | .runningContext.tailscalePeers=($ts[0]//[]) | .runningContext.presetMeta=($pmeta[0]//{}) | .runningContext.trafficStats=($stats[0]//{}) |
+		.context.lanDevices=($lan[0]//[]) | .context.tailscalePeers=($ts[0]//[]) | .context.presetMeta=($pmeta[0]//{}) | .context.trafficStats=($stats[0]//{}) |
 		(if $fast == 1 then
 			used_ids(.profiles; .appliedProfiles; .context.currentNode; .context.nodes) as $ids |
 			used_ids(.profiles; .appliedProfiles; .runningContext.currentNode; .runningContext.nodes) as $rids |
@@ -103,7 +111,8 @@ bridge_project_view() {
 			 elif (.runningContext|type=="object") and ($ctx|type=="object") then
 				.runningContext |= (
 					(if .nodes == $ctx.nodes then del(.nodes) + {"$nodesSame": true} else . end) |
-					(if .presets == $ctx.presets then del(.presets) + {"$presetsSame": true} else . end)
+					(if .presets == $ctx.presets then del(.presets) + {"$presetsSame": true} else . end) |
+					(if .presetMeta == $ctx.presetMeta then del(.presetMeta) + {"$presetMetaSame": true} else . end)
 				)
 			 else . end)
 		 else . end) |
@@ -129,7 +138,7 @@ bridge_try_view_cache() {
 		bridge_project_view "$cache" "$compact" 0 1 ""
 		return $?
 	elif [ "$fast" = 1 ]; then
-		echo '[]' >lan && echo '{}' >stats
+		echo '[]' >lan && echo '[]' >ts_peers && echo '{}' >pmeta && echo '{}' >stats
 	else
 		bridge_telemetry || return 1
 	fi
@@ -143,7 +152,7 @@ bridge_load() {
 	[ ! -f fast ] || fast=1
 	[ ! -f catalog_only ] || catalog_only=1
 	if [ "$fast" = 1 ]; then
-		echo '[]' >lan && echo '{}' >stats
+		echo '[]' >lan && echo '[]' >ts_peers && echo '{}' >pmeta && echo '{}' >stats
 	elif [ "$catalog_only" = 1 ]; then
 		bridge_lan_only
 		echo '{}' >stats
@@ -177,8 +186,8 @@ bridge_load() {
 			jq -cn --arg ledger "$ledger" --arg asig "$asig" --slurpfile st "$ledger/state.json" --slurpfile cat catalog --slurpfile p view.raw '
 				{version:1,ledger:$ledger,archiveSig:$asig,state:$st[0],catalog:$cat[0],
 				 payload:($p[0] | del(.method,.requestId,.runtimeState) |
-				   .runningContext.lanDevices=[] | .runningContext.trafficStats={} |
-				   .context.lanDevices=[] | .context.trafficStats={})}
+				   .runningContext.lanDevices=[] | .runningContext.tailscalePeers=[] | .runningContext.presetMeta={} | .runningContext.trafficStats={} |
+				   .context.lanDevices=[] | .context.tailscalePeers=[] | .context.presetMeta={} | .context.trafficStats={})}
 			' >"$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null || rm -f "$cache.tmp.$$" 2>/dev/null
 		fi
 	fi

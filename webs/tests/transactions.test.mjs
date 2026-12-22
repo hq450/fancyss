@@ -79,7 +79,7 @@ function change(app) {
   assert.equal(loaded.appliedProfiles.version, 2);
   assert.deepEqual(loaded.profiles.devices.map(c => [c.id, c.mode, c.enabled]), [['old-acl', 2, true], ['old-pc', 7, false]]);
   const [acl, pc] = loaded.profiles.devices;
-  assert.equal(acl.ipv6_mode, 'skip');
+  assert.equal(acl.members[0].ipv6_mode, 'skip');
   assert.equal(acl.outbound_policy, 'follow_shunt');
   assert.equal(acl.gate.custom_ports, '443,8080-8081');
   assert.equal(acl.gate.legacy_udp_port_coupling, true);
@@ -282,8 +282,9 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
   const b = createMockBridge();
   const a = await mount(b);
   const pc = p => p.devices.find(c => c.id === 'xc_pc');
+  const pcIdx = a.profiles.value.devices.findIndex(c => c.id === 'xc_pc');
   const original = transaction.snapshot(pc(a.runningProfiles.value));
-  a.moveDevice({ from: 2, to: 0 });
+  a.moveDevice({ from: pcIdx, to: 0 });
   assert.equal(a.profiles.value.devices[0].id, original.id);
   a.updateDeviceMode(original.id, 2);
   a.handleUpdateGate(original.id, { ...original.gate, ports: 'web', udp: false });
@@ -299,7 +300,7 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
   assert.deepEqual(transaction.snapshot(current.default_target), original.default_target);
   assert.deepEqual(transaction.snapshot(current.outbound_order), original.outbound_order);
   assert.equal(pc(resumed.runningProfiles.value).mode, 7);
-  assert.equal(resumed.runningProfiles.value.devices[2].id, original.id);
+  assert.equal(resumed.runningProfiles.value.devices[pcIdx].id, original.id);
   await resumed.handleDirectApply();
   const ref = async () => (await b.queryReferences({ kind: 'node', id: '3', identity: 'us01' }))
     .find(h => h.ruleId === 'r_pc_ai');
@@ -400,7 +401,7 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
   const stress = await mount(stressBridge);
   change(stress);
   await stress.handleSaveDraft();
-  assert.equal((await mount(createMockBridge({ session }))).profiles.value.devices.length, 5);
+  assert.equal((await mount(createMockBridge({ session }))).profiles.value.devices.length, 6);
   await first.handleDirectApply();
   const refreshed = await mount(createMockBridge({ session }));
   assert.equal(refreshed.savedRev.value, 2);

@@ -4,11 +4,13 @@ import PresetManager from './PresetManager.vue';
 import DeviceCard from './DeviceCard.vue';
 import RuleEditorModal from './RuleEditorModal.vue';
 import DeviceEditorModal from './DeviceEditorModal.vue';
+import TemplateModal from './TemplateModal.vue';
 import TrafficTracer from './TrafficTracer.vue';
 import IngressGuideModal from './IngressGuideModal.vue';
 import {
   DEFAULT_LIMITS,
   MODE_LABELS,
+  cardDisplayName,
   cloneDevice,
   cloneRule,
   computeApplyPlan,
@@ -18,6 +20,7 @@ import {
   hasCnDirectProtection,
   globalRiskKey,
   globalAcknowledged,
+  isDeviceActive,
   normalizeDefaultAclMode,
   normalizeIngressMode,
   normalizeTarget,
@@ -77,6 +80,8 @@ async function libraryUpdated(status) {
 const catalogRev = ref('');
 const rulesetRev = ref('');
 const lanDevices = ref([]);
+const tailscalePeers = ref([]);
+const presetMeta = ref({});
 const rawTrafficStats = ref({});
 const capabilities = ref(null);
 const limits = ref({ ...DEFAULT_LIMITS });
@@ -137,7 +142,8 @@ function writeStoredOpenCard(id) {
 const traceHighlight = ref(null);
 const locateHighlight = ref(null);
 // Modals
-const deviceModal = ref({ open: false, copy: false, card: null });
+const deviceModal = ref({ open: false, mode: 'create', copy: false, card: null });
+const templateModal = ref({ open: false, mode: 'export', card: null });
 const guideModal = ref({ open: false, tab: 'overview' });
 const applyFeedback = ref({ open: false, kind: 'toast', running: false, title: '', detail: '', lines: [] });
 const globalConfirmModal = ref({
@@ -160,10 +166,11 @@ const ruleModal = ref({
   defaultTarget: null,
   cardTitle: '',
   inboundTag: '',
+  cardGate: null,
 });
 
 const isShuntMode = computed(() => mainMode.value === 7);
-const usesXray = computed(() => isShuntMode.value || profiles.value.devices.some(c => c.enabled && c.mode === 7));
+const usesXray = computed(() => isShuntMode.value || profiles.value.devices.some(c => isDeviceActive(c, mainMode.value) && c.mode === 7));
 const isReadOnlyBlocked = computed(() => loadState.value !== 'ok' || Boolean(profiles.value?.__futureSchema));
 
 const statsNorm = computed(() => normalizeTrafficStats(rawTrafficStats.value));
@@ -196,7 +203,7 @@ const activeHighlight = computed(() => traceHighlight.value || locateHighlight.v
 
 const remainingDirect = computed(() => resolveDefaultKernelMode(profiles.value, mainMode.value) === 0);
 const sharesRemainingTree = computed(() => isShuntMode.value && profiles.value.devices.some(c =>
-  c.enabled && c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'follow_shunt'
+  isDeviceActive(c, mainMode.value) && c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'follow_shunt'
 ));
 const usesRemainingTree = computed(() => isShuntMode.value && (!remainingDirect.value || sharesRemainingTree.value));
 const remainingCard = computed(() => ({
@@ -325,6 +332,8 @@ function syncFromBridge() {
   catalogRev.value = b.getCatalogRev?.() ?? catalogRev.value;
   rulesetRev.value = b.getRulesetRev?.() ?? rulesetRev.value;
   lanDevices.value = b.getLanDevices?.() || [];
+  tailscalePeers.value = b.getTailscalePeers?.() || [];
+  presetMeta.value = b.getPresetMeta?.() || {};
   if (loadState.value !== 'ok' || !b.bindEditor) rawTrafficStats.value = b.getTrafficStats?.() || {};
   capabilities.value = b.getCapabilities?.() || null;
   limits.value = b.getLimits?.() || { ...DEFAULT_LIMITS };
@@ -346,6 +355,8 @@ async function hydrateCatalogInBackground(seq, expectedCatalogRev) {
     }
     if (Array.isArray(cat.nodes)) nodes.value = cat.nodes;
     if (Array.isArray(cat.lanDevices)) lanDevices.value = cat.lanDevices;
+    if (Array.isArray(cat.tailscalePeers)) tailscalePeers.value = cat.tailscalePeers;
+    if (cat.presetMeta && typeof cat.presetMeta === 'object') presetMeta.value = cat.presetMeta;
     if (runningContext.value && typeof runningContext.value === 'object') {
       const rNodes = Array.isArray(cat.runningNodes) ? cat.runningNodes : cat.nodes;
       if (Array.isArray(rNodes)) runningContext.value = { ...runningContext.value, nodes: snapshot(rNodes) };
@@ -503,14 +514,49 @@ async function locateTarget({ cardId, ruleId = '' }) {
   }
 }
 
-// Each identity owns one position, one gate and one rule set, including while dormant.
+// Each policy card owns one position, one gate, 0..N device members and one rule set.
 async function openAddDevice() {
   if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
-  deviceModal.value = { open: true, copy: false, card: null };
+  deviceModal.value = { open: true, mode: 'create', copy: false, card: null };
 }
 async function openEditDevice(card) {
   if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
-  deviceModal.value = { open: true, copy: false, card };
+  deviceModal.value = { open: true, mode: 'edit', copy: false, card };
+}
+async function openManageMembers(card) {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  deviceModal.value = { open: true, mode: 'members', copy: false, card };
+}
+function handleToggleMember({ cardId, memberId }) {
+  const card = profiles.value.devices.find(c => c.id === cardId);
+  const member = card?.members?.find(m => m.id === memberId);
+  if (!member) return;
+  member.enabled = member.enabled === false;
+  markDirty();
+}
+function handleRemoveMember({ cardId, memberId }) {
+  const card = profiles.value.devices.find(c => c.id === cardId);
+  if (!card?.members) return;
+  const idx = card.members.findIndex(m => m.id === memberId);
+  if (idx < 0) return;
+  const removed = card.members.splice(idx, 1)[0];
+  markDirty();
+  showBanner('info', `已从【${cardDisplayName(card)}】移出设备「${removed.label || removed.ip || removed.mac}」`);
+}
+async function openExportTemplate(card) {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  templateModal.value = { open: true, mode: 'export', card };
+}
+async function openImportTemplate() {
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  templateModal.value = { open: true, mode: 'import', card: null };
+}
+function handleImportCard(card) {
+  profiles.value.devices.push(card);
+  templateModal.value.open = false;
+  markDirty();
+  showBanner('success', `已导入策略【${cardDisplayName(card)}】`);
+  if (typeof document !== 'undefined') locateTarget({ cardId: card.id });
 }
 function saveDevice(card) {
   const list = profiles.value.devices;
@@ -526,13 +572,13 @@ function deleteDevice(id) {
   const index = list.findIndex(c => c.id === id);
   if (index < 0) return;
   const target = list[index];
-  pushUndo(`设备【${target.name || target.ip || target.mac}】`, 'devices', target, index);
+  pushUndo(`策略【${cardDisplayName(target)}】`, 'devices', target, index);
   list.splice(index, 1);
   if (expandedCardId.value === id) setExpandedCard(firstOpenId.value, true);
   markDirty();
 }
 function duplicateDevice(card) {
-  deviceModal.value = { open: true, copy: true, card: cloneDevice(card) };
+  deviceModal.value = { open: true, mode: 'create', copy: true, card: cloneDevice(card) };
 }
 function toggleDevice(id) {
   const card = profiles.value.devices.find(c => c.id === id);
@@ -565,7 +611,7 @@ function pauseConflictCard({ id }) {
   const card = profiles.value.devices.find(c => c.id === id);
   if (!card?.enabled) return;
   toggleDevice(id);
-  showBanner('info', `已暂停上方设备【${card.name || card.ip || card.mac}】，请核对新的匹配顺序。`);
+  showBanner('info', `已暂停上方策略【${cardDisplayName(card)}】，请核对新的匹配顺序。`);
 }
 function updateDefaultKernel(patch) {
   if ('mode' in patch) profiles.value.default_acl_mode = normalizeDefaultAclMode(patch.mode);
@@ -601,7 +647,7 @@ function getXrayContainer(cardKey) {
     getGate: () => c.gate,
     setGlobalAck: (v) => setGlobalAck(c, c.gate, v),
     defaultTarget: c.default_target,
-    title: c.name || c.ip || c.mac || '设备卡片',
+    title: cardDisplayName(c),
     inboundTag: `in_${c.id}`,
     isRemaining: false,
   };
@@ -619,6 +665,7 @@ async function openAddRule(cardKey) {
     defaultTarget: null,
     cardTitle: box.title,
     inboundTag: box.inboundTag,
+    cardGate: box.getGate(),
   };
 }
 async function openEditRule(cardKey, rule) {
@@ -633,6 +680,7 @@ async function openEditRule(cardKey, rule) {
     defaultTarget: null,
     cardTitle: box.title,
     inboundTag: box.inboundTag,
+    cardGate: box.getGate(),
   };
 }
 async function openEditDefault(cardKey) {
@@ -647,6 +695,7 @@ async function openEditDefault(cardKey) {
     defaultTarget: box.defaultTarget,
     cardTitle: box.title,
     inboundTag: box.inboundTag,
+    cardGate: box.getGate(),
   };
 }
 function handleSaveRule(rule) {
@@ -1083,8 +1132,11 @@ function downloadDiagnosticJson() {
         <button type="button" class="fss-btn fss-btn--sm" :class="{ 'is-active-btn': showTracer }" @click="toggleTracer">
           {{ showTracer ? '收起试算' : '试算路径' }}
         </button>
+        <button type="button" class="fss-btn fss-btn--sm" @click="openImportTemplate()">
+          导入模板
+        </button>
         <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddDevice()">
-          + 添加设备
+          + 新建分流策略
         </button>
       </div>
     </header>
@@ -1135,6 +1187,7 @@ function downloadDiagnosticJson() {
         :main-mode="mainMode"
         :proxy-ipv6="proxyIpv6"
         :lan-devices="lanDevices"
+        :tailscale-peers="tailscalePeers"
         :presets="presets"
         :nodes="displayNodes"
         :current-node="displayCurrentNode"
@@ -1147,11 +1200,11 @@ function downloadDiagnosticJson() {
         <div class="fss-section-head">
           <div class="fss-section-title">
             <span class="fss-sec-dot" />
-            <span>设备分流</span>
-            <span class="fss-badge fss-badge--muted">{{ profiles.devices.length }} 台</span>
+            <span>分流策略</span>
+            <span class="fss-badge fss-badge--muted">{{ profiles.devices.length }} 组</span>
           </div>
           <div class="fss-section-right">
-            <span class="fss-section-sub">从上到下首次匹配 · 拖动设备调整顺序</span>
+            <span class="fss-section-sub">从上到下首次匹配 · 拖动策略调整顺序</span>
           </div>
         </div>
         <div class="fss-card-stack">
@@ -1194,6 +1247,10 @@ function downloadDiagnosticJson() {
             @ack-global="handleAckGlobal(item.key)"
             @open-guide="openIngressGuide($event)"
             @edit-device="openEditDevice"
+            @manage-members="openManageMembers"
+            @toggle-member="handleToggleMember"
+            @remove-member="handleRemoveMember"
+            @export-template="openExportTemplate"
             @duplicate-device="duplicateDevice"
             @delete-device="deleteDevice"
             @toggle-device="toggleDevice"
@@ -1276,18 +1333,37 @@ function downloadDiagnosticJson() {
       <div class="fss-modal-portal" :data-fss-skin="skin">
         <DeviceEditorModal
           :open="deviceModal.open"
+          :mode="deviceModal.mode"
           :copy="deviceModal.copy"
           :edit-card="deviceModal.card"
           :main-mode="mainMode"
           :proxy-ipv6="proxyIpv6"
           :lan-devices="lanDevices"
+          :tailscale-peers="tailscalePeers"
           :devices="profiles.devices"
           :nodes="displayNodes"
           :current-node="displayCurrentNode"
+          :presets="presets"
+          :preset-meta="presetMeta"
           @close="deviceModal.open = false"
           @save="saveDevice"
           @open-guide="openIngressGuide($event)"
-          @switch-edit="openEditDevice"
+          @open-import="openImportTemplate()"
+        />
+
+        <TemplateModal
+          :open="templateModal.open"
+          :mode="templateModal.mode"
+          :card="templateModal.card"
+          :nodes="displayNodes"
+          :current-node="displayCurrentNode"
+          :presets="presets"
+          :lan-devices="lanDevices"
+          :tailscale-peers="tailscalePeers"
+          :other-devices="profiles.devices"
+          :proxy-ipv6="proxyIpv6"
+          @close="templateModal.open = false"
+          @import-card="handleImportCard"
         />
 
         <RuleEditorModal
@@ -1298,9 +1374,11 @@ function downloadDiagnosticJson() {
           :default-target="ruleModal.defaultTarget"
           :card-title="ruleModal.cardTitle"
           :inbound-tag="ruleModal.inboundTag"
+          :card-gate="ruleModal.cardGate"
           :nodes="displayNodes"
           :current-node="displayCurrentNode"
           :presets="presets"
+          :preset-meta="presetMeta"
           @close="ruleModal.open = false"
           @save-rule="handleSaveRule"
           @save-default="handleSaveDefault"

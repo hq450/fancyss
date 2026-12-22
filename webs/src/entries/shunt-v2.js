@@ -39,6 +39,7 @@ export function unmount(container) {
 export const version = '3.6.12';
 export const bridgeCompatibility = 2;
 export const pageRevision = 's06.1';
+export const cssFingerprint = '__FSS_CSS_FINGERPRINT__';
 
 export { createFssBridge };
 // The legacy page owns the decision to load this bundle. Never replace a

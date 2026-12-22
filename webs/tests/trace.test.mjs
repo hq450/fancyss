@@ -150,16 +150,16 @@ for (const mainMode of [2, 7]) {
 }
 profiles.devices[0].mode = 0;
 assert.equal(trace(profiles, udp).cardId, 'kernel');
-profiles.devices[0].match_mode = 'ip_mac';
-profiles.devices[0].ip = host;
-profiles.devices[0].mac = mac;
+profiles.devices[0].members[0].match_mode = 'ip_mac';
+profiles.devices[0].members[0].ip = host;
+profiles.devices[0].members[0].mac = mac;
 assert.equal(trace(profiles, { ...ip, mac: '' }).certainty, 'insufficient');
 const v6 = { family: 'ipv6', ip: '2001:db8::2', targetType: 'ip', destIp: '2606:4700:4700::1111' };
-profiles.devices[0].ipv6_mode = 'mac';
+profiles.devices[0].members[0].ipv6_mode = 'mac';
 assert.equal(trace(profiles, v6).cardId, 'kernel');
 assert.equal(trace(profiles, v6, { capabilities: { xtMacV6: false } }).cardId, 'remaining_xray');
 assert.equal(trace(profiles, v6, { capabilities: { ipv6Deferred: true } }).cardType, 'system');
-profiles.devices[0].ipv6_mode = 'skip';
+profiles.devices[0].members[0].ipv6_mode = 'skip';
 assert.equal(trace(profiles, v6).cardId, 'remaining_xray');
 assert.equal(trace(profiles, v6, { mainMode: 2 }).cardId, 'default_kernel');
 

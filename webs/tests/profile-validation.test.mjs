@@ -24,7 +24,7 @@ const read = profiles => readLoadedProfiles({ ok: true, schemaVersion: 2, status
   profiles, appliedRev: 0, savedRev: 0, runtimeState: 'applied' });
 const normalized = schema.normalizeProfiles(profile);
 assert.equal(normalized.updated_at, 0);
-assert.equal(normalized.devices[0].mac_hint, hint);
+assert.equal(normalized.devices[0].members[0].mac_hint, hint);
 assert(!Object.hasOwn(normalized.devices[0].rules[0].target, 'node_id'));
 assert.deepEqual(schema.normalizeProfiles(normalized), normalized);
 assert.deepEqual(read(profile).saved, normalized);
@@ -72,10 +72,10 @@ function reject(change, path) {
   assert.deepEqual(raw, original);
 }
 
-reject(c => { c.mac = ''; }, 'devices[0].mac');
-reject(c => { delete c.mac; }, 'devices[0].mac');
-reject(c => { c.mac = '01:00:00:00:00:09'; }, 'devices[0].mac');
-reject(c => { c.ip = '192.168.3.0/24'; }, 'devices[0].ip');
+reject(c => { c.members[0].mac = ''; }, 'devices[0].members[0].mac');
+reject(c => { delete c.members[0].mac; }, 'devices[0].members[0].mac');
+reject(c => { c.members[0].mac = '01:00:00:00:00:09'; }, 'devices[0].members[0].mac');
+reject(c => { c.members[0].ip = '192.168.3.0/24'; }, 'devices[0].members[0].ip');
 reject(c => { c.enabled = '0'; }, 'devices[0].enabled');
 reject(c => { delete c.port_slot; }, 'devices[0].port_slot');
 reject(c => { c.mode = 0; c.gate.ports = 'custom'; }, 'devices[0].gate.custom_ports');
@@ -93,20 +93,26 @@ reject((c, r, p) => { p.extra = true; }, 'extra');
 
 // Reproduce V38 before normalization and in a temporarily invalid edit. A
 // hint-only address must not become a source, dual-stack match or conflict.
-const missing = schema.createDevice({ ...tv, mac: '' });
-assert.equal(missing.mac, '');
-assert.equal(missing.mac_hint, hint);
+const missing = structuredClone(tv);
+missing.members[0].mac = '';
+assert.equal(missing.members[0].mac, '');
+assert.equal(missing.members[0].mac_hint, hint);
 assert.equal(schema.getDeviceIpStackStatus(missing, { proxyIpv6: true }).dualStack, false);
 const q = { family: 'ipv6', ip: '2001:db8:3::22', mac: hint, destIp: '2001:db8:4::2', network: 'tcp', port: 443 };
 const trace = card => schema.traceTraffic({ ...profile, devices: [card] }, q, { mainMode: 7, proxyIpv6: true });
 assert.notEqual(trace(missing).cardId, tv.id);
 assert.notEqual(trace(tv).cardId, tv.id);
-assert.equal(trace({ ...tv, mac: hint }).cardId, tv.id);
-assert.notEqual(trace({ ...tv, mac: hint, ipv6_mode: 'skip' }).cardId, tv.id);
-const ipOnly = { ...tv, mac: '', match_mode: 'ip', ipv6_mode: 'skip' };
+const withHintMac = structuredClone(tv);
+withHintMac.members[0].mac = hint;
+assert.equal(trace(withHintMac).cardId, tv.id);
+const withHintSkip = structuredClone(withHintMac);
+withHintSkip.members[0].ipv6_mode = 'skip';
+assert.notEqual(trace(withHintSkip).cardId, tv.id);
+const ipOnly = structuredClone(tv);
+ipOnly.members[0] = { ...ipOnly.members[0], mac: '', match_mode: 'ip', ipv6_mode: 'skip' };
 const ipDoc = schema.normalizeProfiles({ ...profile, devices: [ipOnly] });
-assert.equal(ipDoc.devices[0].mac, '');
-assert.equal(ipDoc.devices[0].mac_hint, hint);
+assert.equal(ipDoc.devices[0].members[0].mac, '');
+assert.equal(ipDoc.devices[0].members[0].mac_hint, hint);
 const lower = schema.createDevice({ id: 'lower', match_mode: 'mac', mac: hint });
 const conflicts = schema.analyzeCardConflicts({ ...profile, devices: [missing, lower] }, { proxyIpv6: true });
 assert.equal(conflicts.has('lower'), false);
@@ -120,22 +126,23 @@ function component(name, props, expose, emit = () => {}) {
     useModalA11y() {}, onMounted() {}, onBeforeUnmount() {},
   });
 }
-const props = { open: true, mainMode: 7, editCard: missing, nodes: [], lanDevices: [], devices: [missing] };
+const props = { open: true, mode: 'edit', mainMode: 7, editCard: missing, nodes: [], lanDevices: [], tailscalePeers: [], devices: [missing], presets: [], presetMeta: {} };
 const events = [];
-const editor = component('DeviceEditorModal', props, 'form,submit,errorMsg,findExistingCardForDevice', (...args) => events.push(args));
-assert.equal(editor.form.value.mac, '');
+const editor = component('DeviceEditorModal', props, 'form,submit,errorMsg', (...args) => events.push(args));
+assert.equal(editor.form.value.members[0].mac, '');
 editor.submit();
 assert.equal(events.length, 0);
 assert.match(editor.errorMsg.value, /MAC/);
-const renamed = component('DeviceEditorModal', { ...props, editCard: { ...tv, mode: 2, ipv6_mode: 'skip' } },
+const skipCard = structuredClone(tv);
+skipCard.mode = 2;
+skipCard.members[0].ipv6_mode = 'skip';
+const renamed = component('DeviceEditorModal', { ...props, editCard: skipCard },
   'form,submit', (...args) => events.push(args));
 renamed.form.value.name = '新名称';
 renamed.submit();
-assert.equal(events[0][1].ipv6_mode, 'skip');
-assert.equal(events[0][1].mac_hint, hint);
-const finder = component('DeviceEditorModal', { ...props, editCard: null }, 'findExistingCardForDevice');
-assert.equal(finder.findExistingCardForDevice('', hint), undefined);
-const tracer = component('TrafficTracer', { profiles: ipDoc, nodes: [], lanDevices: [] }, 'deviceChoices');
+assert.equal(events[0][1].members[0].ipv6_mode, 'skip');
+assert.equal(events[0][1].members[0].mac_hint, hint);
+const tracer = component('TrafficTracer', { profiles: ipDoc, nodes: [], lanDevices: [], tailscalePeers: [] }, 'deviceChoices');
 assert.equal(tracer.deviceChoices.value[0].mac, '');
 
 // The preview may show blocking errors but cannot mint a usable commit token.

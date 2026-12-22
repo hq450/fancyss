@@ -37,7 +37,7 @@ def exercise(tmp, dual):
         return run("busybox","sh","-c",f"cd {tmp};. ./scripts/ss_shunt_archive.sh; . ./scripts/ss_shunt_presets.sh; "+text)
     a=store("load")
     assert a["origin"]=="native" and a["profiles"]==a["appliedProfiles"]
-    assert a["profiles"]["devices"][0]["ip"]=="192.0.2.88"
+    assert a["profiles"]["devices"][0]["members"][0]["ip"]=="192.0.2.88"
     tree=a["profiles"]["remaining_xray"]
     assert tree["default_target"]["node_id"]=="2"
     assert [r["id"] for r in tree["rules"]]==["shared","old_inline"]

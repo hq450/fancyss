@@ -70,7 +70,7 @@ assert.equal(shadow.level, 'full_shadow');
 assert.equal(shadow.canSafePauseUpstream, false);
 assert.deepEqual(shadow.upstreams.map(u => u.id), ['k1', 'k2']);
 const gap = structuredClone(base);
-gap.devices[1].ip = '192.0.2.128/26';
+gap.devices[1].members[0].ip = '192.0.2.128/26';
 assert.equal(analyzeCardConflicts(gap).get('a').level, 'partial_overlap');
 
 // v1 migration preserves the original order and resolves the old dormant 0
@@ -106,7 +106,7 @@ assert.deepEqual(copy.rules[0].target, migrated.devices[1].rules[0].target);
 assert.equal(copy.port_slot, null);
 assert.equal(copy.global_ack, false);
 assert.equal(copy.global_ack_digest, '');
-assert.equal(copy.ip, '');
+assert.deepEqual(copy.members, []);
 assert.equal(createDevice().mode, 2);
 assert.equal(createDevice().outbound_policy, 'pin_main');
 assert.equal(kernelModeOptions(2, { remaining: true }).find(m => m.value === 0).disabled, false);
@@ -155,7 +155,7 @@ assert.equal(analyzeCardConflicts(mixed, { mainMode: 2 }).get('k1').primaryUpstr
 assert.equal(computeApplyPlan(base, mixed, { ...ctx, mainMode: 2 }).tier, 2);
 const paused = structuredClone(base);
 paused.devices[0].enabled = false;
-assert.equal(plan(paused, p => { p.devices[0].ip = '192.0.2.1'; }).tier, 0);
+assert.equal(plan(paused, p => { p.devices[0].members[0].ip = '192.0.2.1'; }).tier, 0);
 for (const mainMode of [1, 2, 3, 5, 6]) {
   assert.equal(isDeviceActive(migrated.devices[1], mainMode), true);
   // Editing a rule on an active Mode-7 device card under non-7 mainMode triggers Tier 1 hot reload.

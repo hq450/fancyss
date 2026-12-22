@@ -7,11 +7,15 @@ import FlowBoard from './FlowBoard.vue';
 import {
   MODE_LABELS,
   MATCH_MODE_LABELS,
+  cardDisplayName,
   describeGateShort,
+  formatCardMembersSummary,
+  formatMemberTarget,
   getIngressModeInfo,
   getDeviceIpStackStatus,
   hasActiveProxyOrBlockRule,
   hasCnDirectProtection,
+  isCardStandby,
   normalizeIngressMode,
   normalizeTarget,
   resolveNodeTarget,
@@ -62,6 +66,10 @@ const emit = defineEmits([
   'ack-global',
   'open-guide',
   'edit-device',
+  'manage-members',
+  'toggle-member',
+  'remove-member',
+  'export-template',
   'duplicate-device',
   'delete-device',
   'toggle-device',
@@ -82,6 +90,8 @@ function toggleExpand() {
 }
 const gateRef = ref(null);
 const dormant = computed(() => false);
+const standby = computed(() => !props.isRemaining && isCardStandby(props.card));
+const cardMembers = computed(() => (Array.isArray(props.card.members) ? props.card.members : []));
 const fine = computed(() => props.card.mode === 7 || props.sharedOnly);
 const portLabel = computed(() => {
   if (props.card.mode === 0 || dormant.value) return '';
@@ -101,30 +111,25 @@ const ipStack = computed(() =>
 
 const cardAddrDisplay = computed(() => {
   if (props.isRemaining) return '';
-  const mm = props.card.match_mode || 'ip';
-  const ip = props.card.ip || '';
-  const mac = props.card.mac || '';
-  if (mm === 'mac') return mac || '未设 MAC';
-  if (mm === 'ip_mac') return ip || mac || '未设地址';
-  return ip || '未设 IP';
+  return formatCardMembersSummary(props.card);
 });
 
 const cardAddrTooltip = computed(() => {
   if (props.isRemaining) return '';
-  const mm = props.card.match_mode || 'ip';
-  const label = MATCH_MODE_LABELS[mm] || '仅 IP';
-  const ip = props.card.ip || '-';
-  const mac = props.card.mac || '-';
-  if (mm === 'mac') return `匹配方式：${label}（${mac}）`;
-  if (mm === 'ip_mac') return `匹配方式：${label}（${ip} · ${mac}）`;
-  return `匹配方式：${label}（${ip}）`;
+  if (!cardMembers.value.length) return '待命模板（0 台设备）';
+  return cardMembers.value.map((m) => {
+    const label = MATCH_MODE_LABELS[m.match_mode] || '仅 IP';
+    const target = m.match_mode === 'ip_mac' ? `${m.ip} · ${m.mac}` : formatMemberTarget(m);
+    const state = m.enabled === false ? ' [已暂停]' : '';
+    return `${m.label || target}（${label}: ${target}）${state}`;
+  }).join('；');
 });
 
-const cardTitle = computed(() => props.card.name || cardAddrDisplay.value || '未命名设备');
+const cardTitle = computed(() => props.isRemaining ? (props.card.name || '剩余主机') : cardDisplayName(props.card));
 const helpTooltipText = computed(() => {
-  if (props.isRemaining) return '仅接管未匹配上方启用设备的流量。';
-  if (dormant.value) return '主模式未开启 Xray 分流，当前跳过此设备。';
-  return [cardAddrTooltip.value, ipStack.value.tip, '匹配后即停止，不再尝试下方设备。'].join(' · ');
+  if (props.isRemaining) return '仅接管未匹配上方启用策略的流量。';
+  if (standby.value) return '当前未启用任何适用设备，处于待命模板状态，不占用防火墙和 Xray 端口。';
+  return [`适用设备：${cardAddrTooltip.value}`, ipStack.value.tip, '匹配后即停止，不再尝试下方策略。'].join(' · ');
 });
 
 const canDrag = computed(() => !props.filtered && !props.isRemaining && props.total > 1);
@@ -146,7 +151,7 @@ const fallbackShortLabel = computed(() => {
 });
 
 const warning = computed(() => {
-  if (dormant.value) return '已保留';
+  if (standby.value) return '待命模板';
   if (props.conflict) return props.conflict.badge;
   if (isGlobalPureProxyUnacked.value) return '纯全局';
   return ipStack.value.warn ? ipStack.value.shortLabel : '';
@@ -163,7 +168,7 @@ const hasGenuineCnDirect = computed(() => hasCnDirectProtection(props.card.rules
 
 const isGlobalPureProxyUnacked = computed(
   () =>
-    fine.value && !props.sharedOnly && cardIngressMode.value === 'all' &&
+    fine.value && !props.sharedOnly && !standby.value && cardIngressMode.value === 'all' &&
     defaultTargetKind.value !== 'direct' &&
     !hasGenuineCnDirect.value &&
     props.card.enabled && !props.globalConfirmed
@@ -171,7 +176,7 @@ const isGlobalPureProxyUnacked = computed(
 
 const isGlobalPureProxyAcked = computed(
   () =>
-    fine.value && !props.sharedOnly && cardIngressMode.value === 'all' &&
+    fine.value && !props.sharedOnly && !standby.value && cardIngressMode.value === 'all' &&
     defaultTargetKind.value !== 'direct' &&
     !hasGenuineCnDirect.value &&
     props.card.enabled && props.globalConfirmed
@@ -239,6 +244,7 @@ function updateGate(patch) {
     :class="{
       'is-remaining': isRemaining,
       'is-paused': !isRemaining && card.enabled === false,
+      'is-standby': standby,
       'is-expanded': isExpanded,
       'is-highlighted': highlightedCard,
       'is-modified': isModified,
@@ -253,7 +259,7 @@ function updateGate(patch) {
       :expanded="isExpanded"
       :modified="isModified"
       :name="cardTitle"
-      :address="card.name ? cardAddrDisplay : ''"
+      :address="isRemaining ? '' : cardAddrDisplay"
       :description="helpTooltipText"
       :mode="MODE_LABELS[card.mode]"
       :metric="fine && !sharedOnly ? (pausedRuleCount ? '启用 ' + activeRuleCount + ' 条' : activeRuleCount + ' 条规则') : portLabel"
@@ -261,9 +267,11 @@ function updateGate(patch) {
       :route="card.mode === 0 ? '' : fallbackShortLabel"
       :summary="compactRuleSummary"
       :warning="warning"
-      :warning-tip="dormant ? helpTooltipText : conflict?.summary || (isGlobalPureProxyUnacked ? '全局引流缺少国内直连保护' : ipStack.tip)"
+      :warning-tip="standby ? helpTooltipText : conflict?.summary || (isGlobalPureProxyUnacked ? '全局引流缺少国内直连保护' : ipStack.tip)"
       @expand="toggleExpand"
       @edit="emit('edit-device', card)"
+      @manage-members="emit('manage-members', card)"
+      @export-template="emit('export-template', card)"
       @duplicate="emit('duplicate-device', card)"
       @toggle="emit('toggle-device', card.id)"
       @delete="emit('delete-device', card.id)"
@@ -285,6 +293,52 @@ function updateGate(patch) {
         @request-global="emit('request-switch-global')"
         @use-main="emit('use-main')"
       />
+
+      <!-- Policy Card Members Bar (0..N devices sharing one firewall chain & Xray inbound) -->
+      <div v-if="!isRemaining" class="fss-member-bar">
+        <div class="fss-member-head">
+          <span class="fss-member-title">
+            适用设备
+            <span class="fss-member-cnt">{{ cardMembers.filter(m => m.enabled !== false).length }}/{{ cardMembers.length }}</span>
+          </span>
+          <div class="fss-member-ops">
+            <button type="button" class="fss-btn fss-btn--xs" @click="emit('export-template', card)">导出模板</button>
+            <button type="button" class="fss-btn fss-btn--xs fss-btn--primary" @click="emit('manage-members', card)">+ 添加/管理设备</button>
+          </div>
+        </div>
+        <div v-if="cardMembers.length" class="fss-member-chips">
+          <div
+            v-for="m in cardMembers"
+            :key="m.id"
+            class="fss-member-chip"
+            :class="{
+              'is-paused': m.enabled === false,
+              'is-conflict': Boolean(conflict?.memberConflicts?.[m.id]),
+            }"
+            :title="conflict?.memberConflicts?.[m.id]?.summary || `${m.label || formatMemberTarget(m)} · ${MATCH_MODE_LABELS[m.match_mode]}`"
+          >
+            <span class="fss-mc-name">{{ m.label || formatMemberTarget(m) }}</span>
+            <span v-if="m.label && m.label !== formatMemberTarget(m)" class="fss-mc-addr fss-mono">{{ formatMemberTarget(m) }}</span>
+            <span class="fss-mc-mode">{{ m.match_mode === 'ip_mac' ? 'IP+MAC' : m.match_mode === 'mac' ? 'MAC' : 'IP' }}</span>
+            <span v-if="conflict?.memberConflicts?.[m.id]" class="fss-mc-warn">{{ conflict.memberConflicts[m.id].badge }}</span>
+            <button
+              type="button"
+              class="fss-mc-btn"
+              :title="m.enabled === false ? '启用此设备' : '暂停此设备'"
+              @click="emit('toggle-member', { cardId: card.id, memberId: m.id })"
+            >{{ m.enabled === false ? '▶' : '⏸' }}</button>
+            <button
+              type="button"
+              class="fss-mc-btn is-del"
+              title="从策略中移出"
+              @click="emit('remove-member', { cardId: card.id, memberId: m.id })"
+            >×</button>
+          </div>
+        </div>
+        <div v-else class="fss-member-empty">
+          当前策略未绑定设备，处于<strong>待命模板</strong>状态（不占用防火墙与 Xray 入站）；点击右上角「+ 添加/管理设备」后立即生效。
+        </div>
+      </div>
       <div v-if="sharedOnly" class="fss-health-banner is-info">
         未匹配设备直连。以下规则仅供沿用旧设置、跟随剩余主机分流的设备使用。
       </div>
@@ -368,6 +422,121 @@ function updateGate(patch) {
   opacity: 0.58;
   border-style: dashed;
   border-left-style: solid;
+}
+.fss-device-card.is-standby {
+  border-left-color: var(--fss-text-3);
+}
+.fss-member-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+}
+.fss-member-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fss-member-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fss-text-2);
+}
+.fss-member-cnt {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 10px;
+  font-weight: 500;
+}
+.fss-member-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.fss-member-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.fss-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+  font-size: 11px;
+  color: var(--fss-text);
+  max-width: 100%;
+}
+.fss-member-chip.is-paused {
+  opacity: 0.52;
+  border-style: dashed;
+}
+.fss-member-chip.is-conflict {
+  border-color: var(--fss-warn-border);
+  background: var(--fss-warn-soft);
+}
+.fss-mc-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+.fss-mc-addr {
+  font-size: 10.5px;
+  color: var(--fss-proxy-text);
+}
+.fss-mc-mode {
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--fss-text-3);
+}
+.fss-mc-warn {
+  font-size: 9.5px;
+  color: var(--fss-warn-text);
+  font-weight: 600;
+}
+.fss-mc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fss-text-3);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.fss-mc-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--fss-text);
+}
+.fss-mc-btn.is-del:hover {
+  background: var(--fss-block-soft);
+  color: var(--fss-block-text);
+}
+.fss-member-empty {
+  font-size: 11px;
+  color: var(--fss-text-3);
+  line-height: 1.45;
 }
 .fss-device-card.is-expanded {
   border-color: var(--fss-border-strong);

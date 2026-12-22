@@ -21,7 +21,7 @@ const props = defineProps({
   warning: String,
   warningTip: String,
 });
-const emit = defineEmits(['expand', 'toggle', 'move', 'edit', 'duplicate', 'delete']);
+const emit = defineEmits(['expand', 'toggle', 'move', 'edit', 'manage-members', 'export-template', 'duplicate', 'delete']);
 const canDrag = computed(() => !props.filtered && !props.pinned && props.total > 1);
 const paused = computed(() => !props.pinned && props.card.enabled === false);
 const menu = ref(false);
@@ -81,7 +81,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
     <div v-if="!pinned" ref="actions" class="fss-card-ops" @keydown.esc.stop="dismiss"
       @focusout="!actions?.contains($event.relatedTarget) && (menu = false)">
       <button type="button" class="fss-bar-btn fss-bar-btn--desk-only" :class="{ 'is-paused-btn': paused }"
-        :title="paused ? '恢复设备卡' : '暂停设备卡'" @click="menu = false; emit('toggle')">
+        :title="paused ? '恢复策略' : '暂停策略'" @click="menu = false; emit('toggle')">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
           <path v-if="paused" d="M4 3l9 5-9 5Z" />
           <path v-else d="M4 3h3v10H4zm5 0h3v10H9z" />
@@ -91,16 +91,18 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
         <button ref="menuButton" type="button" class="fss-bar-btn fss-bar-btn--more" aria-haspopup="menu"
           :aria-expanded="menu" :aria-label="name + '的更多操作'" title="更多操作" @click="menu = !menu">⋯</button>
         <div v-if="menu" class="fss-more-menu" role="menu">
-          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('edit')">编辑设备</button>
-          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('toggle')">{{ paused ? '恢复设备卡' : '暂停设备卡' }}</button>
-          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('duplicate')">复制设备卡</button>
+          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('manage-members')">管理适用设备</button>
+          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('edit')">编辑策略设置</button>
+          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('toggle')">{{ paused ? '恢复策略' : '暂停策略' }}</button>
+          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('duplicate')">复制为新策略</button>
+          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('export-template')">导出共享模板</button>
           <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); showInfo = !showInfo">{{ showInfo ? '隐藏' : '查看' }}匹配说明</button>
           <div class="fss-more-sep" />
           <button type="button" class="fss-more-item" role="menuitem" :disabled="filtered || index === 0" @click="move(index - 1)">上移一位</button>
           <button type="button" class="fss-more-item" role="menuitem" :disabled="filtered || index >= total - 1" @click="move(index + 1)">下移一位</button>
           <button type="button" class="fss-more-item" role="menuitem" :disabled="filtered || index === 0" @click="move(0)">移至首位</button>
           <div class="fss-more-sep" />
-          <button type="button" class="fss-more-item is-danger" role="menuitem" @click="dismiss(); emit('delete')">删除设备卡</button>
+          <button type="button" class="fss-more-item is-danger" role="menuitem" @click="dismiss(); emit('delete')">删除策略</button>
         </div>
       </div>
     </div>

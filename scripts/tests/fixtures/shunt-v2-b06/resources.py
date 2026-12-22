@@ -41,8 +41,10 @@ def rule(num, dest=0, *, pair=False, enabled=True):
 
 
 def device(num, mode, *rules, enabled=True, default=0):
-    return dict(id="dev" + str(num), mode=mode, enabled=enabled, match_mode="ip", ipv6_mode="skip",
-                ip="192.0.2." + str(num), gate=deepcopy(BASE["default_gate"]), port_slot=None,
+    return dict(id="dev" + str(num), mode=mode, enabled=enabled,
+                members=[dict(id="m_" + str(num), label="dev" + str(num), enabled=True,
+                              match_mode="ip", ipv6_mode="skip", ip="192.0.2." + str(num), mac="", mac_hint="")],
+                gate=deepcopy(BASE["default_gate"]), port_slot=None,
                 outbound_policy="pin_main", rules=list(rules), default_target=target(default),
                 outbound_order=[], global_ack=False, global_ack_digest="")
 

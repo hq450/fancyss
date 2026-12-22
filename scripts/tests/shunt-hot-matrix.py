@@ -511,7 +511,10 @@ def main():
                 doc_m2["default_acl_mode"] = "follow"
                 doc_m2["devices"] = [dict(
                     id="tv_m2", name="TV Mode2 Xray", icon="tv", enabled=True,
-                    match_mode="ip", ip=C["TV"], mac="", mac_hint="", ipv6_mode="skip",
+                    members=[dict(
+                        id="m_tv_m2", label="TV", enabled=True,
+                        match_mode="ip", ip=C["TV"], mac="", mac_hint="", ipv6_mode="skip",
+                    )],
                     mode=7, outbound_policy="pin_main", port_slot=None,
                     gate=dict(ports="all", ingress_mode="chnroute", udp=False, quic_block=True,
                               custom_ports="", legacy_udp_port_coupling=False),
@@ -549,6 +552,25 @@ def main():
                 assert C["tcp"](C["TV"], 26022, 22) == "proxy3", "Mode 2 Xray device card hot-reloaded rule did not take effect!"
                 assert C["tcp"](C["OTHER"], 26023, 22) == "proxy1"
                 print("14. Mode 2 + active Xray Shunt device card + Tier 2 hot reload PASS (same Xray PID!)")
+
+                # 14b. Multi-member policy card: add OTHER as 2nd member -> Tier 2 firewall-only hot reload, SAME Xray PID & port!
+                view_mm = call("loadProfiles")
+                doc_mm = view_mm["profiles"]
+                doc_mm["devices"][0]["members"].append(dict(
+                    id="m_other_m2", label="Other Client", enabled=True,
+                    match_mode="ip", ip=C["OTHER"], mac="", mac_hint="", ipv6_mode="skip",
+                ))
+                plan_mm = call("planChanges", profiles=doc_mm, baseRev=view_mm["savedRev"])
+                assert plan_mm["ok"] and plan_mm["tier"] == 2, plan_mm
+                res_mm = call("applyChanges", profiles=doc_mm, baseRev=view_mm["savedRev"],
+                              planId=plan_mm["planId"], candidateDigest=plan_mm["candidateDigest"])
+                assert res_mm["ok"] and res_mm["status"] == "applied", res_mm
+                assert core_worker() == pid_mixed, "Adding 2nd member to active policy card restarted Xray!"
+                acl_rules = run("iptables", "-t", "nat", "-S", "SHADOWSOCKS_ACL").decode()
+                assert f"-s {C['TV']}/32 -g SHADOWSOCKS_N0" in acl_rules and f"-s {C['OTHER']}/32 -g SHADOWSOCKS_N0" in acl_rules, acl_rules
+                assert C["tcp"](C["TV"], 26090, 22) == "proxy3", "1st member failed after multi-member hot-add!"
+                assert C["tcp"](C["OTHER"], 26091, 22) == "proxy3", "2nd member did not share policy card outbound!"
+                print("14b. Multi-member policy card (2 IPs -> 1 chain + 1 Xray port) + Tier 2 hot-add PASS (same Xray PID!)")
 
                 # 15. Stage 3 Standalone AnyTLS pure-kernel (ZERO xray) <-> mixed Mode 2 Xray+AnyTLS sidecar!
                 # Use default_acl_mode=0 (redirPort=0) so Ubuntu netns tests standalone anytls-zig without needing x86_64 ipt2socks.

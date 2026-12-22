@@ -112,12 +112,12 @@ last.global_ack_digest = S.globalRiskKey(protectedScope, last, last.gate, ctx);
 const globalIds = p => S.runRuleDiagnostics(p, ctx).errors.filter(e => e.category === 'global_risk').map(e => e.cardId);
 assert.deepEqual(globalIds(protectedScope), []);
 for (const change of [
-  p => { p.devices[0].ip = '192.0.3.0/24'; },
-  p => { p.devices[1].mac = '02:00:00:00:00:02'; },
+  p => { p.devices[0].members[0].ip = '192.0.3.0/24'; },
+  p => { p.devices[1].members[0].mac = '02:00:00:00:00:02'; },
   p => { p.devices[0].enabled = false; },
   p => { p.devices.reverse(); },
 ]) assert.deepEqual(globalIds(edit(protectedScope, change)), ['global', 'remaining_xray']);
-assert.deepEqual(globalIds(edit(protectedScope, p => { p.devices[0].mac_hint = 'updated'; })), []);
+assert.deepEqual(globalIds(edit(protectedScope, p => { p.devices[0].members[0].mac_hint = 'updated'; })), []);
 
 const tcpOnly = S.createDefaultProfiles();
 tcpOnly.default_gate.udp = false;

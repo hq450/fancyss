@@ -13,14 +13,20 @@ import {
   createCnDirectRule,
   createDefaultProfiles,
   createDevice,
+  createMember,
   cloneDevice,
   createRule,
+  exportPolicyTemplate,
   formatBytes,
+  formatCardMembersSummary,
   formatLatency,
   getProxyCoreLabel,
   getDeviceIpStackStatus,
   hasCnDirectProtection,
+  instantiatePolicyTemplate,
   ipMatchesCidr,
+  isCardStandby,
+  isDeviceActive,
   isOnDemandProtocolUnsupported,
   isValidIpv4,
   isValidIpv4OrCidr,
@@ -32,6 +38,7 @@ import {
   normalizeProfiles,
   normalizeTrafficStats,
   parseCustomDomainsLines,
+  parsePolicyTemplate,
   queryEntityReferences,
   resolveDefaultKernelMode,
   resolveNodeTarget,
@@ -61,7 +68,7 @@ const device = (p, id) => p.devices.find(d => d.id === id);
 assert.equal(SCHEMA_VERSION, 2);
 assert.equal(bridge.profileSchemaVersion, SCHEMA_VERSION);
 assert.deepEqual(profiles.devices.map(d => [d.id, d.mode]), [
-  ['kc_iot', 0], ['kc_switch', 3], ['xc_pc', 7], ['xc_tv', 7], ['xc_nas', 7],
+  ['kc_iot', 0], ['kc_switch', 3], ['xc_phone', 7], ['xc_pc', 7], ['xc_tv', 7], ['xc_nas', 7],
 ]);
 const stress = createMockBridge().loadStressDataset();
 assert.deepEqual(stress.devices.map(d => d.id), [
@@ -332,7 +339,7 @@ assert.equal(tRealAi.ruleId, 'r_pc_ai');
   const dedicated = structuredClone(device(profiles, 'xc_pc'));
   const bypass = createDevice({ id: 'lan', mode: 0, ip: '192.168.3.0/24', match_mode: 'ip' });
   const data = { ...profiles, devices: [dedicated, bypass] };
-  const query = { family: 'ipv4', ip: dedicated.ip, mac: dedicated.mac, targetType: 'domain', domain: 'chatgpt.com', network: 'tcp', port: 443 };
+  const query = { family: 'ipv4', ip: dedicated.members[0].ip, mac: dedicated.members[0].mac, targetType: 'domain', domain: 'chatgpt.com', network: 'tcp', port: 443 };
   const trace = mainMode => traceTraffic(data, query, { mainMode, proxyIpv6: true, presets, nodes, currentNode: cur });
   const hit = mainMode => queryEntityReferences(data, { kind: 'node', id: '3', identity: 'us01' }, nodes, cur, mainMode)
     .find(h => h.ruleId === 'r_pc_ai');
@@ -388,8 +395,8 @@ assert.equal(getDeviceIpStackStatus(device(profiles, 'xc_pc'), { proxyIpv6: true
 // The NAS is the same device for both families, including temporary IPv6 addresses.
 {
   const nas = device(profiles, 'xc_nas');
-  const lan = bridge.getLanDevices().find(d => d.ip === nas.ip);
-  assert.equal(nas.mac, lan.mac);
+  const lan = bridge.getLanDevices().find(d => d.ip === nas.members[0].ip);
+  assert.equal(nas.members[0].mac, lan.mac);
   assert.equal(getDeviceIpStackStatus(nas, { proxyIpv6: true }).dualStack, true);
   const query = (ip, mac = lan.mac, options = {}) => traceTraffic(profiles, {
     family: ip.includes(':') ? 'ipv6' : 'ipv4', ip, mac, targetType: 'domain', domain: 'github.com',
@@ -408,9 +415,75 @@ assert.equal(getDeviceIpStackStatus(device(profiles, 'xc_pc'), { proxyIpv6: true
   assert.equal(query('2001:db8::88', lan.mac, { proxyIpv6: false }).cardType, 'system');
   assert.equal(query('2001:db8::88', lan.mac, { capabilities: { xtMacV6: false } }).cardId, 'remaining_xray');
   for (const match_mode of ['ip', 'ip_mac']) {
-    const old = { ...nas, match_mode, ipv6_mode: 'skip' };
+    const old = structuredClone(nas);
+    old.members[0].match_mode = match_mode;
+    old.members[0].ipv6_mode = 'skip';
     assert.equal(getDeviceIpStackStatus(old, { proxyIpv6: true }).shortLabel, '仅匹配 IPv4');
   }
+}
+
+// 16b. Multi-member policy cards (LAN + Tailscale), standby 0-member templates, Tier 2 member hot-reload, & privacy-free template sharing
+{
+  const phoneCard = device(profiles, 'xc_phone');
+  assert.equal(phoneCard.members.length, 2);
+  assert.equal(formatCardMembersSummary(phoneCard), '2 台设备');
+  // Both home LAN IP+MAC and remote Tailscale 100.70.172.84 hit xc_phone -> r_ph_ai
+  const tHome = traceTraffic(profiles, { family: 'ipv4', ip: '192.168.3.131', mac: 'A4:C3:F0:77:11:22', targetType: 'domain', domain: 'chatgpt.com', network: 'tcp', port: 443 }, { mainMode: 7, proxyIpv6: true, nodes, presets, currentNode: cur });
+  const tTs = traceTraffic(profiles, { family: 'ipv4', ip: '100.70.172.84', mac: '', targetType: 'domain', domain: 'chatgpt.com', network: 'tcp', port: 443 }, { mainMode: 7, proxyIpv6: true, nodes, presets, currentNode: cur });
+  assert.equal(tHome.cardId, 'xc_phone');
+  assert.equal(tHome.ruleId, 'r_ph_ai');
+  assert.equal(tTs.cardId, 'xc_phone');
+  assert.equal(tTs.ruleId, 'r_ph_ai');
+  // Adding a 3rd member to an already-active card triggers Tier 2 firewall-only hot reload (NO Xray restart!)
+  const addedMember = structuredClone(profiles);
+  device(addedMember, 'xc_phone').members.push(createMember({ id: 'm_ph_ipad', label: 'iPad Tailscale', match_mode: 'ip', ip: '100.70.172.105' }));
+  const memberPlan = computeApplyPlan(profiles, addedMember, { mainMode: 7, proxyIpv6: true, nodes, presets, currentNode: cur });
+  assert.equal(memberPlan.tier, 2);
+  assert.equal(memberPlan.needsRestart, false);
+  // Siblings in same card NEVER self-conflict; cross-card member shadow reports exact memberId!
+  const multiConflicts = analyzeCardConflicts({
+    ...createDefaultProfiles(),
+    devices: [
+      createDevice({ id: 'top_grp', mode: 7, members: [
+        createMember({ id: 'm_a', match_mode: 'ip', ip: '192.168.3.0/24' }),
+        createMember({ id: 'm_b', match_mode: 'ip', ip: '192.168.3.10' }),
+      ] }),
+      createDevice({ id: 'bot_grp', mode: 7, members: [
+        createMember({ id: 'm_c', match_mode: 'ip', ip: '192.168.3.20' }),
+        createMember({ id: 'm_d', match_mode: 'ip', ip: '100.70.172.84' }),
+      ] }),
+    ],
+  }, { proxyIpv6: false });
+  assert.equal(multiConflicts.has('top_grp'), false, 'Siblings inside same policy card must not self-conflict');
+  assert.equal(multiConflicts.get('bot_grp')?.level, 'partial_overlap');
+  assert.equal(multiConflicts.get('bot_grp')?.memberConflicts?.m_c?.level, 'full_shadow');
+  assert.equal(multiConflicts.get('bot_grp')?.memberConflicts?.m_d, undefined);
+  // 0-member standby template is valid, dormant, and does not consume Xray quota
+  const standby = createDevice({ id: 'tpl_only', name: '待命流媒体策略', mode: 7, members: [] });
+  assert.equal(isCardStandby(standby), true);
+  assert.equal(isDeviceActive(standby, 7), false);
+  assert.equal(formatCardMembersSummary(standby), '待命模板');
+  assert.equal(validateProfileStructure({ ...createDefaultProfiles(), devices: [standby] }).ok, true);
+  // Privacy-free template export strips all device IPs/MACs and concrete node IDs/identities
+  const exported = exportPolicyTemplate(phoneCard, nodes, presets);
+  const jsonText = JSON.stringify(exported);
+  assert.ok(!jsonText.includes('192.168.3.131'), 'Template must strip LAN IPs');
+  assert.ok(!jsonText.includes('100.70.172.84'), 'Template must strip Tailscale IPs');
+  assert.ok(!jsonText.includes('A4:C3:F0:77:11:22'), 'Template must strip MACs');
+  assert.ok(!jsonText.includes('us01'), 'Template must strip node identities');
+  assert.equal(exported.slots.length, 2);
+  const parsed = parsePolicyTemplate(jsonText);
+  assert.equal(parsed.ok, true);
+  const imported = instantiatePolicyTemplate(parsed.template, {
+    slotBindings: { slot_1: 'node:4@jp02', slot_2: 'direct' },
+    members: [createMember({ label: '测试机', match_mode: 'ip', ip: '192.168.9.9' })],
+    name: '导入后的手机策略',
+    nodes,
+  });
+  assert.equal(validateProfileStructure({ ...createDefaultProfiles(), devices: [imported] }).ok, true);
+  assert.equal(imported.rules[0].target.identity, 'jp02');
+  assert.equal(imported.rules[1].target.kind, 'direct');
+  assert.equal(imported.members.length, 1);
 }
 assert.equal(getDeviceIpStackStatus(device(profiles, 'kc_switch'), { proxyIpv6: true }).label, 'IPv4 + IPv6');
 assert.equal(getProxyCoreLabel({ type: 9, typeName: 'AnyTLS' }, 2), 'AnyTLS 代理');

@@ -75,6 +75,10 @@ function hydrateProfileReply(data) {
       data.runningContext.presets = copy(data.context.presets || []);
       delete data.runningContext.$presetsSame;
     }
+    if (data.runningContext.$presetMetaSame) {
+      data.runningContext.presetMeta = copy(data.context.presetMeta || {});
+      delete data.runningContext.$presetMetaSame;
+    }
   }
   return data;
 }
@@ -274,6 +278,7 @@ export function createFssBridge(options={}) {
     getCurrentNode:()=>copy(host.currentNode||null),getNodes:()=>copy(host.nodes||[]),
     getCapabilities:()=>copy(host.capabilities||null),getLimits:()=>copy(host.limits||null),
     getPresets:()=>copy(host.presets||[]),getLanDevices:()=>copy(host.lanDevices||[]),
+    getTailscalePeers:()=>copy(host.tailscalePeers||[]),getPresetMeta:()=>copy(host.presetMeta||{}),
     getTrafficStats:()=>copy(host.trafficStats||{}),getSlots:()=>copy(host.slots||{}),
     getOccupiedPorts:()=>copy(host.occupiedPorts||[]),
     getCatalogRev:()=>host.catalogRev,getRulesetRev:()=>host.rulesetRev,
@@ -319,6 +324,8 @@ export function createFssBridge(options={}) {
       const data=await send('loadProfiles',{},{stage:'catalog'});
       if(!data.ok || data.status!=='ok' || !data.catalogOnly || !Array.isArray(data.nodes)) throw new Error('节点目录响应不完整。');
       host={...host,nodes:data.nodes,lanDevices:Array.isArray(data.lanDevices)?data.lanDevices:(host.lanDevices||[]),
+        tailscalePeers:Array.isArray(data.tailscalePeers)?data.tailscalePeers:(host.tailscalePeers||[]),
+        presetMeta:(data.presetMeta && typeof data.presetMeta==='object')?data.presetMeta:(host.presetMeta||{}),
         catalogRev:data.catalogRev??host.catalogRev,rulesetRev:data.rulesetRev??host.rulesetRev};
       for(const fn of listeners) fn();
       return data;
