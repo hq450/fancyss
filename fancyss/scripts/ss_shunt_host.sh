@@ -42,9 +42,53 @@ host_lists() (
 		{whiteDomains:($wd|lines),whiteCidrs:($wi|lines),blackDomains:($bd|lines),blackCidrs:($bi|lines)}'
 )
 
-# The same input is used for the stopped editor and first service start.
-# The initial generation is published only after checking the actual service.
-host_prepare() {
+host_settings_sig() (
+	local dir="$txn_work/sig.$$" group digest
+	mkdir -p "$dir" || exit 1
+	trap 'rm -rf "$dir"' EXIT
+	export LC_ALL=C
+	for group in main catalog runtime; do : >"$dir/$group" || exit 1; done
+	dbus list ss >"$dir/settings" && dbus list fss_ >>"$dir/settings" || exit 1
+	awk -F= -v d="$dir" '
+		$1 == "ss_basic_enable" {has_enable=1}
+		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
+		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_basic_(status|wait|webtest_ts|webtest_ts_epoch|latency_val|latency_batch|action|tablet))$/ {next}
+		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
+		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_wan_(white|black)_(domain|ip)|ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts))$/ {print > (d "/catalog"); next}
+		{print > (d "/runtime")}
+		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
+	for group in main catalog runtime; do
+		sort "$dir/$group" -o "$dir/$group" || exit 1
+		digest=$(md5sum "$dir/$group") || exit 1
+		printf '%s\n' "${digest%% *}"
+	done
+)
+
+host_save_sig() {
+	local sig="${1:-}"
+	[ -d /tmp/fancyss-host ] || return 0
+	[ -n "$sig" ] || sig=$(host_settings_sig 2>/dev/null) || return 0
+	printf '%s\n' "$sig" >/tmp/fancyss-host/apply.state.tmp && mv -f /tmp/fancyss-host/apply.state.tmp /tmp/fancyss-host/apply.state || :
+}
+
+host_save_catalog_sig() {
+	local sig main_hash cat_hash old_run
+	[ -d /tmp/fancyss-host ] || return 0
+	sig=$(host_settings_sig 2>/dev/null) || return 0
+	if [ -s /tmp/fancyss-host/apply.state ]; then
+		main_hash=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null)
+		cat_hash=$(printf '%s\n' "$sig" | sed -n '2p')
+		old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null)
+		if [ -n "$main_hash" ] && [ -n "$cat_hash" ] && [ -n "$old_run" ]; then
+			printf '%s\n%s\n%s\n' "$main_hash" "$cat_hash" "$old_run" >/tmp/fancyss-host/apply.state.tmp && mv -f /tmp/fancyss-host/apply.state.tmp /tmp/fancyss-host/apply.state || :
+			return 0
+		fi
+	fi
+	host_save_sig "$sig"
+}
+
+# Collect current DBus/catalog/capabilities environment without reading the archive.
+host_prepare_env() {
 	local dns main mode ipv6
 	fss_catalog_input >catalog && host_lists >lists || return 1
 	dns=$(dbus get ss_basic_dns_plan)
@@ -54,33 +98,62 @@ host_prepare() {
 	ipv6=$(dbus get ss_basic_proxy_ipv6)
 	jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
 		fss_restore_host dns.settings >caps || return 1
-	jq -cen --slurpfile a archive --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists \
+	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists \
 		--arg main "$main" --arg mode "${mode:-2}" --arg ipv6 "$ipv6" '
-		$a[0] as $r | $cat[0].catalog + $caps[0] + {
-			profiles:($r.appliedProfiles//$r.profiles),customPresets:($r.appliedCustomPresets//$r.customPresets//[]),
-			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >initial
+		$cat[0].catalog + $caps[0] + {
+			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current
+}
+
+# The same input is used for the stopped editor and first service start.
+# The initial generation is published only after checking the actual service.
+host_prepare() {
+	host_prepare_env || return 1
+	jq -cen --slurpfile a archive --slurpfile env env.current '
+		$a[0] as $r | $env[0] + {
+			profiles:($r.appliedProfiles//$r.profiles),customPresets:($r.appliedCustomPresets//$r.customPresets//[])}' >initial
 }
 
 # Account, DNS and mode controls still live outside the profile editor.
 # Project them onto both heads, never promote a saved draft on restart.
 host_refresh_settings() {
-	local action="$1" result lan
+	local action="$1" result lan main_only="${2:-0}" main main_ident fast_ok=0
 	lan=$(host_lan) || return 1
 	if [ "$lan" != "$ingress" ] && [ ! -e /tmp/fancyss-host/active ];then
 		printf '%s\n' "$lan" >"$ledger/ingress.next" &&
 			mv "$ledger/ingress.next" "$ledger/ingress" || return 1
 		ingress=$lan
 	fi
-	txn_action archive-load >archive && host_prepare && txn_action load applied >prior || return 1
-	jq -cen --slurpfile from prior --slurpfile to initial '
-		$from[0].snapshot as $a | $to[0] as $b |
-		{op:"catalog-check",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
-		if $a.mainId==$b.mainId then . else
-			.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
-				toId:$b.mainId,toIdentity:([$b.nodes[]|select(.id==$b.mainId)][0].identity)}
-		end' >settings || return 1
+	txn_action load applied >prior || return 1
+	cp prior settings.prior || return 1
+	if [ "$main_only" = 1 ]; then
+		main=$(dbus get fss_node_current)
+		[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
+		main_ident=$(dbus get fss_node_current_identity)
+		if [ -n "$main" ] && jq -cen --slurpfile from prior --arg to "$main" --arg ident "$main_ident" '
+			$from[0].snapshot as $a |
+			([$a.nodes[] | select(.id == $to)][0] // null) as $tn |
+			select($tn != null and ($ident == "" or ($tn.identity // "") == $ident)) |
+			{op:"catalog-check",catalog:($a|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
+			if $a.mainId == $to then . else
+				.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
+					toId:$to,toIdentity:$tn.identity}
+			end' >settings 2>/dev/null; then
+			fast_ok=1
+		fi
+	fi
+	if [ "$fast_ok" != 1 ]; then
+		host_prepare_env || { rm -f settings.prior; return 1; }
+		jq -cen --slurpfile from prior --slurpfile to env.current '
+			$from[0].snapshot as $a | $to[0] as $b |
+			{op:"catalog-check",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
+			if $a.mainId==$b.mainId then . else
+				.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
+					toId:$b.mainId,toIdentity:([$b.nodes[]|select(.id==$b.mainId)][0].identity)}
+			end' >settings || { rm -f settings.prior; return 1; }
+	fi
 	fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" &&
-		result=$(jq -er 'select(.ok)|.status' settings.reply) || return 1
+		result=$(jq -er 'select(.ok)|.status' settings.reply) || { rm -f settings.prior; return 1; }
+	rm -f settings.prior
 	if [ "$result" = applied ];then settings_applied=1;fi
 }
 
@@ -147,7 +220,7 @@ txn_catalog_launch() {
 	catalog_tier=4
 	catalog_verify_mode=full
 	if [ "${FSS_FORCE_RESTART:-0}" != 1 ] && [ -s /tmp/fancyss-host/active ] && [ ! -d /tmp/fancyss-host/change ] &&
-		txn_action load applied >"$txn_work/old"; then
+		{ { [ -s "$txn_work/settings.prior" ] && mv "$txn_work/settings.prior" "$txn_work/old"; } || txn_action load applied >"$txn_work/old"; }; then
 		host_engine check "$ingress" "$txn_work/old" || health=$?
 		if [ "$health" = 0 ] &&
 			jq -cen --slurpfile a "$txn_work/old" --slurpfile b "$candidate" \
@@ -160,6 +233,7 @@ txn_catalog_launch() {
 			catalog_tier=$(jq -r .tier "$txn_work/confirmed.host")
 			case "$catalog_tier" in
 			0|1|2|3)
+				! type apply_progress >/dev/null 2>&1 || apply_progress shunt "正在准备 Xray 热重载" || :
 				txn_id="cat-${catalog_ticket:-$(tier_clock)}"
 				if host_engine inplace "$ingress" "$candidate" "$txn_id" "$txn_dir"; then
 					catalog_hot=1
@@ -167,14 +241,18 @@ txn_catalog_launch() {
 					0|1|2) catalog_verify_mode=local ;;
 					3) catalog_verify_mode=dns ;;
 					esac
+					! type apply_progress >/dev/null 2>&1 || apply_progress shunt "正在核验运行状态" || :
 					return 0
 				fi
 				host_engine undo "$ingress" "$txn_work/old" "$txn_id" || :
 				host_engine finish "$ingress" - "$txn_id" || :
+				! type apply_progress >/dev/null 2>&1 || apply_progress restored "热重载未通过核验，已保留原运行配置" || :
 				return 1 ;;
 			esac
 		fi
 	fi
+	! type apply_progress >/dev/null 2>&1 || apply_progress full "正在重建代理与运行环境" || :
+	echo_date "当前变更涉及运行拓扑或强制重启，正在重建代理与运行环境..."
 	host_engine replace "$ingress" "$candidate"
 }
 
@@ -444,6 +522,7 @@ host_catalog_sync() {
 		fi
 		if fss_catalog_apply "$req" "$reply" && jq -e '.ok and (.status=="applied" or .status=="noop")' "$reply" >/dev/null 2>&1; then
 			rm -f "$dir/catalog.processing" "$dir/view.cache" 2>/dev/null || :
+			host_save_catalog_sig
 			if [ -s /tmp/fancyss-host/active ]; then
 				read -r pid _ <"/tmp/fancyss-host/$(cat /tmp/fancyss-host/active)/core.worker" 2>/dev/null || pid=""
 			fi
@@ -487,6 +566,7 @@ host_service() (
 		cleanup_host=$txn_work
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_first_start || { echo_date "高级分流启动未通过核验，原档案已保留。"; exit 1; }
+		host_save_sig
 		host_start_aux 1
 		echo_date "已自动载入高级分流配置。"
 		exit 0
@@ -494,6 +574,7 @@ host_service() (
 	host_attached || { echo_date "高级分流运行记录不完整。";exit 1; }
 	if [ "$action" = stop ]; then
 		host_stop_aux
+		rm -f /tmp/fancyss-host/apply.state 2>/dev/null || :
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
 		echo_date "高级分流已停止，保留已应用版和草稿。"
 		exit 0
@@ -509,6 +590,38 @@ host_service() (
 		host_catalog_sync
 		exit $?
 	fi
+	local cur_sig="" cur_main="" cur_cat="" cur_run="" old_main="" old_cat="" old_run="" has_sig_state=0 runtime_changed=0 main_only=0
+	[ ! -s /tmp/fancyss-host/apply.state ] || has_sig_state=1
+	if [ "$action" = apply ] && [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] && [ "${FSS_FORCE_RESTART:-0}" != 1 ] &&
+		[ -s /tmp/fancyss-host/active ] && [ ! -e /tmp/fancyss-host/change ]; then
+		cur_sig=$(host_settings_sig 2>/dev/null) || cur_sig=""
+		if [ "$has_sig_state" = 1 ] && [ -n "$cur_sig" ]; then
+			cur_main=$(printf '%s\n' "$cur_sig" | sed -n '1p')
+			cur_cat=$(printf '%s\n' "$cur_sig" | sed -n '2p')
+			cur_run=$(printf '%s\n' "$cur_sig" | sed -n '3p')
+			old_main=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
+			old_cat=$(sed -n '2p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
+			old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
+			if [ -n "$old_run" ] && [ -n "$cur_run" ] && [ "$cur_run" != "$old_run" ]; then
+				runtime_changed=1
+			fi
+			if [ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.event" ] &&
+				[ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.processing" ]; then
+				if [ -n "$old_run" ] && [ "$cur_main" = "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ]; then
+					if txn_verify applied local; then
+						! type apply_progress >/dev/null 2>&1 || apply_progress unchanged || :
+						dbus set ss_basic_status=1 || exit 1
+						host_start_aux 0
+						echo_date "没有检测到配置更改，已跳过插件重启。"
+						exit 0
+					fi
+				elif [ -n "$old_run" ] && [ "$cur_main" != "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ]; then
+					main_only=1
+					! type apply_progress >/dev/null 2>&1 || apply_progress shunt "正在核对主节点配置" || :
+				fi
+			fi
+		fi
+	fi
 	if fss_catalog_drain; then
 		rm -f "${profile_root:-/var/run/fancyss-profile}/view.cache" 2>/dev/null || :
 	else
@@ -522,11 +635,15 @@ host_service() (
 		fi
 	fi
 	if [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ];then
-		host_refresh_settings "$action" || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
+		if [ "$runtime_changed" = 1 ]; then
+			FSS_FORCE_RESTART=1 host_refresh_settings "$action" 0 || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
+		else
+			host_refresh_settings "$action" "$main_only" || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
+		fi
 		if [ "$settings_applied" = 1 ];then
 			dbus set ss_basic_status=1
+			host_save_sig "$cur_sig"
 			if [ "$catalog_hot" = 1 ]; then
-				! type apply_progress >/dev/null 2>&1 || apply_progress shunt || :
 				host_start_aux 0
 				echo_date "已通过 Xray 热重载更新主节点和运行环境（Tier ${catalog_tier}），保留独立草稿。"
 			else
@@ -536,18 +653,32 @@ host_service() (
 			exit 0
 		fi
 	fi
-	[ "${FSS_GLOBAL_APPLY:-0}" != 1 ] || action=restart
+	if [ "$action" = apply ] && [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] && [ "${FSS_FORCE_RESTART:-0}" != 1 ]; then
+		if [ -s /tmp/fancyss-host/active ] && [ "$runtime_changed" = 0 ] && txn_verify applied local; then
+			host_save_sig "$cur_sig"
+			! type apply_progress >/dev/null 2>&1 || apply_progress unchanged || :
+			dbus set ss_basic_status=1 || exit 1
+			host_start_aux 0
+			echo_date "没有检测到配置更改，已跳过插件重启。"
+			exit 0
+		fi
+		action=restart
+	fi
 	case "$action" in
 	failover) exit 1 ;;
 	start|start_nat|apply)
 		if txn_verify applied; then
+			host_save_sig
 			echo_date "高级分流运行核验通过，保留当前出口和未应用草稿。"
 			dbus set ss_basic_status=1 || exit 1
 			host_start_aux 0
 			exit 0
 		fi ;;
 	esac
+	! type apply_progress >/dev/null 2>&1 || apply_progress full "正在重建代理与运行环境" || :
+	echo_date "正在重新应用高级分流运行环境..."
 	if txn_host_restore && txn_verify applied; then
+		host_save_sig
 		dbus set ss_basic_status=1 || exit 1
 		host_start_aux 1
 		echo_date "高级分流已恢复运行版 #$(jq -r .snapshot.profiles.rev expected)，暂存版保持不变。"

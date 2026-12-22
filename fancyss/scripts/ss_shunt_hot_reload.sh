@@ -577,6 +577,36 @@ hot_write_candidate_config() {
 
 hot_add_outbounds() {
 	local id tag artifact="$HOT_WORK/artifacts" port pid started dependency
+	if [ "${1:-}" = managed ]; then
+		[ -s "$HOT_WORK/missing" ] || return 0
+		: >"$HOT_WORK/add.batch.tags" || return 1
+		while IFS= read -r id; do
+			tag="proxy$id"
+			jq -e --arg t "$tag" '.outbounds[]|select(.tag==$t)' "$HOT_WORK/next.json" >"$HOT_WORK/add.one.json" || return 1
+			jq -r '(.proxySettings.tag, .streamSettings.sockopt.dialerProxy) | strings | select(length>0)' "$HOT_WORK/add.one.json" >"$HOT_WORK/deps" || return 1
+			while IFS= read -r dependency; do
+				grep -Fxq "$dependency" "$HOT_WORK/before.tags" || grep -Fxq "$dependency" "$HOT_WORK/add.batch.tags" || return 1
+			done <"$HOT_WORK/deps"
+			echo "$tag" >>"$HOT_WORK/add.batch.tags" || return 1
+		done <"$HOT_WORK/missing"
+		jq -es '{outbounds:.}' "$HOT_WORK/additions" >"$HOT_WORK/add.json" || return 1
+		# Record intent before RPC for every tag in the batch: a partial failure
+		# may still have registered earlier outbounds in the batch.
+		cat "$HOT_WORK/add.batch.tags" >>"$HOT_WORK/added" || return 1
+		hot_log "动态批量添加 Xray 出站（$(wc -l <"$HOT_WORK/add.batch.tags" | tr -d ' ') 个）。"
+		if ! run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado --server="$XRAY_API_SERVER" "$HOT_WORK/add.json" >"$HOT_WORK/ado.log" 2>&1; then
+			while IFS= read -r tag; do
+				if grep -Fq "existing tag found: $tag" "$HOT_WORK/ado.log"; then
+					grep -Fxv "$tag" "$HOT_WORK/added" >"$HOT_WORK/added.tmp" && mv -f "$HOT_WORK/added.tmp" "$HOT_WORK/added"
+				fi
+			done <"$HOT_WORK/add.batch.tags"
+			hot_log "Xray 未能批量添加出站。"
+			return 1
+		fi
+		hot_list_outbounds "$HOT_WORK/after.tags" || return 1
+		while IFS= read -r id; do grep -Fxq "proxy$id" "$HOT_WORK/after.tags" || return 1; done <"$HOT_WORK/missing"
+		return 0
+	fi
 	while IFS= read -r id; do
 		tag="proxy$id"
 		local stamp

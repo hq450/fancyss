@@ -9,7 +9,10 @@ FSS_HOST_RPC_LIBRARY=1
 
 run() { "$@"; }
 hot_log() { printf '%s\n' "$*" >>"$tier_work/log"; }
-apply_progress() { :; }
+apply_progress() {
+	[ -n "${FSS_APPLY_RESULT:-}" ] || return 0
+	printf 'running %s %s - %s -%s\n' "$1" "${FSS_APPLY_OLD_PID:--}" "${FSS_APPLY_OLD_TAG:--}" "${2:+ $2}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
+}
 fss_shunt_xray_asset_dir() { echo "$dat"; }
 hot_core_id() (
 	local pid ticks
@@ -54,40 +57,62 @@ live_helpers() {
 
 live_material() {
 	local m="$tier_work/material" file previous gen err_code err_msg need_helpers=0
+	# Pre-check whether the referenced sidecar node set differs from active
+	# helpers. Avoids a doomed availablePorts:[] shunt-bundle pass (~270ms).
+	if ! jq -e --slurpfile h helpers.json '
+		.snapshot as $sn | ($sn.nodes // [] | INDEX(.id)) as $nodes |
+		([ $sn.mainId,
+		   ($sn.profiles.remaining_xray.default_target.node_id // empty),
+		   ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty),
+		   ($sn.profiles.devices[]? | select(.enabled != false) |
+		     (.default_target.node_id // empty),
+		     (.rules[]? | select(.enabled != false) | .target.node_id // empty)) ] |
+		 map(select(type=="string" and length>0)) | unique) as $direct |
+		($direct + [ $direct[] | $nodes[.]? | select(.type == 10) | .chain_relay_id?, .chain_landing_id? ] |
+		 map(select(type=="string" and length>0)) | unique) as $all |
+		([ $all[] | select(($nodes[.]?.type // -1) | IN(1, 7, 9)) ] | sort) as $want |
+		([ ($h[0].active // [])[].nodes[]?.nodeId ] | unique | sort) as $have |
+		$want == $have
+	' "$source_file" >/dev/null 2>&1; then
+		need_helpers=1
+	fi
 	# Fast path: reuse existing helpers without allocating ports or spawning
 	# new sidecars when the sidecar set is completely unchanged.
-	if jq -ce --slurpfile leases "$tier_work/current" --arg id "$key" --arg bridge "$iface" '
-		{snapshot:.snapshot,availablePorts:[],leases:$leases[0],ingress:{id:$id,bridge:$bridge}}
-	' "$source_file" | "$tool" shunt-bundle --bin-dir "$bins" --dat-dir "$dat" \
-		--stdin --output-dir "$m" >"$tier_work/summary" 2>"$tier_work/bundle.err"; then
-		if jq -er --slurpfile new "$m/runtime.json" '
-			. as $old | ($new[0].groups|INDEX(.key)) as $rows |
-			select(($rows|length)==($old.active|length)) |
-			.active |= map(. as $h|$rows[$h.key] as $n |
-				if $n.reused and $n.digest==$h.digest and
-					($n.nodes|map(del(.refs)))==($h.nodes|map(del(.refs)))
-				then .nodes=$n.nodes else error("helper lease changed") end)
-		' helpers.json >"$stage/helpers.json" 2>/dev/null; then
-			jq -r --slurpfile h "$stage/helpers.json" '
-				($h[0].active|INDEX(.key)) as $old | .groups[] |
-				[.config,($old[.key]|.gen+"/material/"+.config)]|@tsv' "$m/runtime.json" >"$tier_work/cmp" || return 1
-			while read -r file previous;do
-				cmp -s "$m/$file" "$previous" || { need_helpers=1; break; }
-			done <"$tier_work/cmp"
+	if [ "$need_helpers" = 0 ]; then
+		if jq -ce --slurpfile leases "$tier_work/current" --arg id "$key" --arg bridge "$iface" '
+			{snapshot:.snapshot,availablePorts:[],leases:$leases[0],ingress:{id:$id,bridge:$bridge}}
+		' "$source_file" | "$tool" shunt-bundle --bin-dir "$bins" --dat-dir "$dat" \
+			--stdin --output-dir "$m" >"$tier_work/summary" 2>"$tier_work/bundle.err"; then
+			if jq -er --slurpfile new "$m/runtime.json" '
+				. as $old | ($new[0].groups|INDEX(.key)) as $rows |
+				select(($rows|length)==($old.active|length)) |
+				.active |= map(. as $h|$rows[$h.key] as $n |
+					if $n.reused and $n.digest==$h.digest and
+						($n.nodes|map(del(.refs)))==($h.nodes|map(del(.refs)))
+					then .nodes=$n.nodes else error("helper lease changed") end)
+			' helpers.json >"$stage/helpers.json" 2>/dev/null; then
+				jq -r --slurpfile h "$stage/helpers.json" '
+					($h[0].active|INDEX(.key)) as $old | .groups[] |
+					[.config,($old[.key]|.gen+"/material/"+.config)]|@tsv' "$m/runtime.json" >"$tier_work/cmp" || return 1
+				while read -r file previous;do
+					cmp -s "$m/$file" "$previous" || { need_helpers=1; break; }
+				done <"$tier_work/cmp"
+			else
+				need_helpers=1
+			fi
 		else
-			need_helpers=1
-		fi
-	else
-		err_code=$(jq -r '.errors[0].code // empty' "$tier_work/summary" 2>/dev/null)
-		if [ "$err_code" = invalid_port ]; then
-			need_helpers=1
-		else
-			err_msg=$(jq -r '.errors[0].message // .errors[0].code // empty' "$tier_work/summary" 2>/dev/null)
-			[ -n "$err_msg" ] && echo "shunt: material_rejected: $err_msg" >&2 || echo "shunt: material_rejected" >&2
-			return 1
+			err_code=$(jq -r '.errors[0].code // empty' "$tier_work/summary" 2>/dev/null)
+			if [ "$err_code" = invalid_port ]; then
+				need_helpers=1
+			else
+				err_msg=$(jq -r '.errors[0].message // .errors[0].code // empty' "$tier_work/summary" 2>/dev/null)
+				[ -n "$err_msg" ] && echo "shunt: material_rejected: $err_msg" >&2 || echo "shunt: material_rejected" >&2
+				return 1
+			fi
 		fi
 	fi
 	if [ "$need_helpers" = 1 ]; then
+		apply_progress shunt "正在准备辅助代理与运行配置" || :
 		rm -rf "$m" "$stage/helpers.json"
 		mkdir "$m" || return 1
 		fss_shunt_helpers helpers-stage live "$iface" "$key" &&

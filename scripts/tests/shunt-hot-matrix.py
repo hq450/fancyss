@@ -265,14 +265,20 @@ def main():
                     p = tmp / "host/helpers.json"
                     return json.loads(p.read_text()) if p.is_file() else {"active": [], "retiring": []}
 
-                def switch_main(nid, expect_ok=True):
+                def switch_main(nid, expect_ok=True, expect_scope="shunt"):
                     (tmp / "db/fss_node_current").write_text(str(nid))
                     (tmp / "db/fss_node_current_identity").write_text("test-" + str(nid))
-                    env = dict(os.environ, FSS_GLOBAL_APPLY="1")
+                    res_file = tmp / "apply.result"
+                    res_file.write_text("running checking 1 - proxy1 -\n")
+                    env = dict(os.environ, FSS_GLOBAL_APPLY="1", FSS_APPLY_RESULT=str(res_file),
+                               FSS_APPLY_OLD_PID="1", FSS_APPLY_OLD_TAG="proxy1")
                     p = sp.run(["busybox", "sh", tmp / "ss/ssconfig.sh", "apply"],
                                capture_output=True, text=True, env=env, timeout=45)
                     if expect_ok:
                         assert p.returncode == 0, f"switch_main({nid}) failed rc={p.returncode}\nout={p.stdout}\nerr={p.stderr}"
+                        if expect_scope is not None:
+                            got_scope = res_file.read_text().strip().split()[1]
+                            assert got_scope == expect_scope, f"expected scope {expect_scope}, got {res_file.read_text()!r}"
                     else:
                         assert p.returncode != 0, f"switch_main({nid}) unexpectedly succeeded"
                     return p.stdout, p.stderr
@@ -466,12 +472,19 @@ def main():
                         os.environ["profile_root"] = orig_profile_env
                 print("11. Deleted node -> blocked notice -> deadlock-free live overlay repair PASS (same Xray PID!)")
 
+                # 12. No-op Save & Apply -> fast "unchanged" receipt (never restarts Xray!)
+                out_noop, err_noop = switch_main(1, expect_ok=True, expect_scope="unchanged")
+                assert "没有检测到配置更改" in out_noop, (out_noop, err_noop)
+                assert core_worker() == pid0, "No-op Save & Apply restarted Xray!"
+                tick()
+                print("12. Mode 7 no-op Save & Apply -> unchanged receipt PASS (Xray PID untouched)")
+
                 held.terminate()
                 held.wait(timeout=4)
 
                 # 9. Mode 2 Single-Node Xray Main-Node Hot Switch (1 -> 2 -> 3 -> Chain 7 -> 1)
                 (tmp / "db/ss_basic_mode").write_text("2")
-                switch_main(1, expect_ok=True)
+                switch_main(1, expect_ok=True, expect_scope=None)
                 pid_m2 = core_worker()
                 assert C["tcp"](C["TV"], 26010, 22) == "proxy1"
                 out, err = switch_main(2, expect_ok=True)
@@ -485,8 +498,14 @@ def main():
                 assert C["tcp"](C["TV"], 26013, 22) == "proxy1"
                 print("9. Mode 2 single-node Xray main-node hot switch 1->2->Chain7->1 PASS (same Xray PID!)")
 
+                # 13. Non-catalog setting change (ss_basic_curl) -> detected via apply.state, rebuilds cleanly!
+                (tmp / "db/ss_basic_curl").write_text("http://health.test/v2")
+                out_cfg, err_cfg = switch_main(1, expect_ok=True, expect_scope="full")
+                assert core_worker() != pid_m2, "Non-catalog setting change should trigger rebuild!"
+                print("13. Non-catalog DBus setting change detected via apply.state -> rebuild PASS")
+
                 run("busybox", "sh", tmp / "ss/ssconfig.sh", "stop")
-                print("ALL 11 HOT-RELOAD MATRIX END-TO-END CASES PASSED!")
+                print("ALL 13 HOT-RELOAD MATRIX END-TO-END CASES PASSED!")
             finally:
                 chain_proc.terminate()
                 chain_proc.wait(timeout=4)

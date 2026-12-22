@@ -435,7 +435,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 		var switching = scope === "shunt" && from && requestedTarget && from !== requestedTarget;
 		if (phase === "running") {
 			var step = s.slice(6).join(" ") || "准备应用配置";
-			if (switching) notice(mode === "7" ? "正在切换兜底出站" : "正在热切换 Xray 节点", true, from, requestedTarget, "", step);
+			if (switching) notice(mode === "7" ? "正在热切换主节点" : "正在热切换 Xray 节点", true, from, requestedTarget, "", step);
 			else if (labels[scope]) notice(labels[scope], true, "", "", "", step);
 			if (!fromWs) retry();
 			return;
@@ -449,7 +449,7 @@ function fssApplySettings(action, fields, requestedTarget) {
 		}
 		var pid = scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3] ? s[3] : "";
 		if (scope === "shunt" && from && to && from !== to) {
-			notice(mode === "7" ? "兜底出站已切换" : "Xray 节点已热切换", false, from, to, pid);
+			notice(mode === "7" ? "主节点已热切换" : "Xray 节点已热切换", false, from, to, pid);
 		} else {
 			var title = {shunt:mode === "7" ? "分流规则已热更新" : "Xray 节点已热更新", cron:"定时任务已更新", acl:"访问控制防火墙已更新", dns:"DNS 服务已热重载", "acl-cron":"访问控制和定时任务已更新", "acl-dns":"访问控制和 DNS 已热更新", "cron-dns":"定时任务和 DNS 已热更新", "acl-cron-dns":"局部配置已热更新"}[scope];
 			notice(title || "配置已应用", false, "", "", pid);

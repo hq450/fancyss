@@ -113,7 +113,7 @@ hot_probe_added() {
 }
 
 hot_replace_outbounds() {
-	local restore_checks="${1:-}" tag line main_tag=""
+	local restore_checks="${1:-}" tag main_tag=""
 	[ -s "$HOT_WORK/replacements" ] || return 0
 	awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replace.tags" >"$HOT_WORK/replace.rev" || return 1
 	while IFS= read -r tag; do
@@ -122,16 +122,12 @@ hot_replace_outbounds() {
 		run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >"$HOT_WORK/rep.rm.log" 2>&1 || return 1
 		echo "$tag" >>"$HOT_WORK/replaced.removed" || return 1
 	done <"$HOT_WORK/replace.rev"
-	while IFS= read -r line; do
-		[ -n "$line" ] || continue
-		hot_managed_core || return 1
-		tag=$(printf '%s\n' "$line" | jq -er '.tag') || return 1
-		printf '{"outbounds":[%s]}\n' "$line" >"$HOT_WORK/rep.add.json" || return 1
-		run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
-			--server="$XRAY_API_SERVER" "$HOT_WORK/rep.add.json" >"$HOT_WORK/rep.add.log" 2>&1 || return 1
-		echo "$tag" >>"$HOT_WORK/replaced.added" || return 1
-		hot_log "已热更新出站 $tag。"
-	done <"$HOT_WORK/replacements"
+	hot_managed_core || return 1
+	jq -es '{outbounds:.}' "$HOT_WORK/replacements" >"$HOT_WORK/rep.add.json" || return 1
+	cat "$HOT_WORK/replace.tags" >>"$HOT_WORK/replaced.added" || return 1
+	run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
+		--server="$XRAY_API_SERVER" "$HOT_WORK/rep.add.json" >"$HOT_WORK/rep.add.log" 2>&1 || return 1
+	hot_log "已批量热更新出站（$(wc -l <"$HOT_WORK/replace.tags" | tr -d ' ') 个）。"
 	main_tag=$(jq -r '[.routing.rules[] | select((.ruleTag//"") | IN("fss_socks_in","fss_current_main")) | .outboundTag][0] // empty' "$HOT_WORK/next.json" 2>/dev/null || true)
 	if [ -n "$main_tag" ] && grep -Fxq "$main_tag" "$HOT_WORK/replace.tags" 2>/dev/null; then
 		hot_probe_tag "$main_tag" "$restore_checks" 99 || return 1
@@ -307,9 +303,11 @@ hot_managed_restore() {
 	fi
 	# A failed replace may have removed old handlers or inserted new ones.
 	if [ -s "$HOT_WORK/replaced.added" ]; then
+		hot_list_outbounds "$HOT_WORK/rep.live" || return 1
 		awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replaced.added" >"$HOT_WORK/rep.undo.rm" || return 1
 		while IFS= read -r tag; do
 			[ -n "$tag" ] || continue
+			grep -Fxq "$tag" "$HOT_WORK/rep.live" || continue
 			run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || return 1
 		done <"$HOT_WORK/rep.undo.rm"
 	fi

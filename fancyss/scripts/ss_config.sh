@@ -196,7 +196,7 @@ if fss_admin_uint "$1"; then
 	tag=$(apply_default_tag)
 	if [ "$scope" = shunt ] && [ "$rc" = 0 ] && [ -n "$tag" ] && [ "$tag" != "$FSS_APPLY_OLD_TAG" ]; then
 		if [ "$(dbus get ss_basic_mode)" = 7 ]; then
-			note="兜底出站已切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"
+			note="主节点已热切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"
 		else
 			note="Xray 节点已热切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"
 		fi

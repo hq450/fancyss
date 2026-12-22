@@ -11569,7 +11569,8 @@ function save(_chainValidated, _socksConfirmed) {
 	}
 	var post_dbus = compfilter(get_compare_store(), dbus);
 	attach_schema2_postsave_marker(post_dbus);
-	fssApplySettings(dbus["ss_basic_enable"] == "1" ? "start" : "stop", post_dbus, "");
+	var targetNodeName = (dbus["ss_basic_enable"] == "1" && node_sel && typeof confs != "undefined" && confs && confs[node_sel]) ? String(confs[node_sel].name || "") : "";
+	fssApplySettings(dbus["ss_basic_enable"] == "1" ? "start" : "stop", post_dbus, targetNodeName);
 }
 function is_xray_client_node(nodeId){
 	var sid = String(nodeId || "");

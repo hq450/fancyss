@@ -153,9 +153,14 @@ h_stage() {
 			fail candidate_rejected 65
 		candidate="$root/$gen/cold/xray.json"
 	fi
-	if ! env -i PATH="$PATH" "xray.location.asset=${dat:-/koolshare/ss/rules_ng2/dat}" "$bins/xray" run -test -c "$candidate" </dev/null >"$gen/xray.err" 2>&1; then
-		err_msg=$(grep -m1 -E 'Failed to|Error|error' "$gen/xray.err" 2>/dev/null || true)
-		[ -n "$err_msg" ] && fail "xray_rejected: $err_msg" 65 || fail xray_rejected 65
+	# Live hot-reload validates rules via xapi-tool --dump-hex and outbounds via
+	# xray api ado with atomic rollback. Skipping a redundant UPX xray -test
+	# saves ~1s on router hot reloads while keeping cold-start/standalone checks.
+	if [ "$compiler" != shunt-live ]; then
+		if ! env -i PATH="$PATH" "xray.location.asset=${dat:-/koolshare/ss/rules_ng2/dat}" "$bins/xray" run -test -c "$candidate" </dev/null >"$gen/xray.err" 2>&1; then
+			err_msg=$(grep -m1 -E 'Failed to|Error|error' "$gen/xray.err" 2>/dev/null || true)
+			[ -n "$err_msg" ] && fail "xray_rejected: $err_msg" 65 || fail xray_rejected 65
+		fi
 	fi
 	# Never evict an old outlet to make space. Include retiring processes
 	# in the peak count. A lease returning within the grace period is reused.

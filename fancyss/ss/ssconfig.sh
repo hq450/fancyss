@@ -35,13 +35,15 @@ case "$SERVICE_ACTION" in
 start|start_nat|restart|apply|stop|failover)
 	if [ -s /koolshare/configs/fancyss/shunt-ledger/archive.json ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] || [ -s /koolshare/configs/fancyss/shunt-ledger/ingress.next ]; then
 		. /koolshare/scripts/ss_shunt_host.sh || exit 1
-		# This shortcut skips the legacy apply dispatcher. Tell ss_config.sh
-		# which postcondition to check, including the first web activation.
+		# This shortcut skips the legacy apply dispatcher. Keep "checking"
+		# while an active host decides whether the save is unchanged,
+		# hot-reloadable (shunt) or requires a full rebuild. Only mark "full"
+		# upfront on first enable, stopped host or explicit force restart.
 		if [ "$SERVICE_ACTION" = apply ]; then
-			if [ "$(dbus get ss_basic_enable)" = 1 ]; then
-				apply_progress full || exit 1
-			else
+			if [ "$(dbus get ss_basic_enable)" != 1 ]; then
 				apply_progress off || exit 1
+			elif [ "${FSS_FORCE_RESTART:-0}" = 1 ] || [ ! -s /koolshare/configs/fancyss/shunt-ledger/state.json ] || [ ! -s /tmp/fancyss-host/active ]; then
+				apply_progress full || exit 1
 			fi
 		fi
 		host_service "$SERVICE_ACTION"

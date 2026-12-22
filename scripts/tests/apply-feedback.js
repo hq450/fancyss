@@ -6,7 +6,7 @@ const path = require("path");
 const vm = require("vm");
 const source = fs.readFileSync(path.join(__dirname, "../../fancyss/res/ss-admin.js"), "utf8");
 
-function save({hot, action = "start", states = [], rejected, expiredLog = false, mode = "7", savedMode = mode, names = ["A","B"]}) {
+function save({hot, action = "start", states = [], rejected, expiredLog = false, mode = "7", savedMode = mode, names = ["A","B"], requestedTarget}) {
 	const fields = {}, messages = [], confirms = [], displayed = [];
 	const layers = [], ticks = new Set();
 	let opened = 0, id, scheduled, now = 0;
@@ -62,7 +62,7 @@ function save({hot, action = "start", states = [], rejected, expiredLog = false,
 			opts.success(states.shift());
 		}
 	};
-	page.fssApplySettings(action, {}, action === "start_shunt_hot" ? names[1] : "");
+	page.fssApplySettings(action, {}, requestedTarget !== undefined ? requestedTarget : (action === "start_shunt_hot" ? names[1] : ""));
 	while (scheduled) { now += 1000; for (const tick of ticks) tick(); const next = scheduled; scheduled = null; next(); }
 	assert.strictEqual(page.fssApplyPending, false);
 	assert(displayed.every(text => !/配置请求 #|XU6J03M6/.test(text)));
@@ -116,6 +116,16 @@ assert.strictEqual(rolledBack.messages.length, 1);
 assert.strictEqual(rolledBack.opened, 1);
 assert(rolledBack.log.includes("已保留原运行配置"));
 assert.strictEqual(save({hot:true, states:["ok unchanged 123 123 proxy1 proxy1"]}).confirms.length,1);
+// Regular Save & Apply ("start") on a live v2 host must show the hot-reload toast card
+// (never the full log modal) when backend transitions checking -> running shunt -> ok shunt.
+const regularHot = save({
+	hot:true, action:"start", mode:"7", requestedTarget:"B",
+	states:[checking, "running shunt 123 - proxy1 - 正在准备 Xray 热重载", "running shunt 123 - proxy1 - 更新受管规则与出站", "ok shunt 123 123 proxy1 proxy2"]
+});
+assert.strictEqual(regularHot.opened, 0);
+assert.strictEqual(regularHot.messages.length, 2);
+assert(regularHot.messages.every(m => textOnly(m).includes("A → B")));
+assert(textOnly(regularHot.messages[1]).includes("Xray PID 123 保持不变"));
 
 // The normal log tab uses HTTP snapshots or one WebSocket frame per line.
 const http = {$:{extend:Object.assign}};
@@ -273,72 +283,10 @@ assert.strictEqual(acceptedUpdate.logStarted, 1);
 assert.deepStrictEqual(acceptedUpdate.toasts, []);
 console.log("Concurrent online update busy handling passed");
 
-// Default-on Xray hot-reload eligibility across Mode 7 (shunt) and single-node Xray modes (1/2/3/5/6).
-const hotSnippet = [
-	'var SHUNT_DIRECT_TARGET = "DIRECT";',
-	extractAspFn("is_shunt_direct_target"),
-	extractAspFn("is_xray_client_node"),
-	extractAspFn("should_use_shunt_hot_reload")
-].join("\n");
-const hotConfs = {
-	"2": {type: "4"},
-	"481": {type: "8"},
-	"500": {type: "0", ss_obfs: "tls"},
-	"510": {type: "10", chain_relay_id: "520", chain_landing_id: "2"},
-	"520": {type: "9"},
-	"530": {type: "7"},
-	"540": {type: "6"},
-	"550": {type: "1"}
-};
-function makeHotCtx(mode, prevNode, nextNode) {
-	const ctx = {
-		db_ss: {ss_basic_status: "1", ss_basic_mode: String(mode)},
-		confs: hotConfs,
-		ChainHelper: {resolveChainPair: c => ({valid: !!(c && c.chain_relay_id && c.chain_landing_id)})},
-		E: key => ({
-			ss_basic_enable: {checked: true},
-			ss_basic_mode: {value: String(mode)},
-			ssconf_basic_node: {value: String(nextNode || prevNode)}
-		}[key] || null),
-		resolve_node_id: v => String(v || ""),
-		get_current_node_id: () => String(prevNode),
-		is_shunt_supported_node: id => !!hotConfs[String(id)] && String(hotConfs[String(id)].type) !== "6" && String(hotConfs[String(id)].ss_obfs || "") !== "tls"
-	};
-	vm.runInNewContext(hotSnippet, ctx);
-	return ctx;
-}
-// Mode 7 (shunt): default-on without any checkbox, supports AnyTLS/TUIC/SSR/Chain sidecars
-const hot7 = makeHotCtx("7", "2", "481");
-assert.strictEqual(hot7.should_use_shunt_hot_reload({
-	fss_node_current: "481",
-	fss_node_current_identity: "id-481",
-	ss_basic_shunt_default_node: "481",
-	ss_basic_shunt_default_node_identity: "id-481",
-	ss_basic_shunt_rule_ts: "1796658331002"
-}), true);
-assert.strictEqual(hot7.should_use_shunt_hot_reload({
-	fss_node_current: "520",
-	ss_basic_shunt_default_node: "520"
-}), true);
-assert.strictEqual(hot7.should_use_shunt_hot_reload({
-	fss_node_current: "999",
-	ss_basic_shunt_default_node: "481"
-}), false);
-assert.strictEqual(hot7.should_use_shunt_hot_reload({
-	fss_node_current: "481",
-	ss_basic_shunt_default_node: "481",
-	fss_node_481: "edited"
-}), false);
-// Mode 2 (single-node): hot-reload for Xray clients (VLESS/HY2/SS-TLS/Chain-with-AnyTLS), NOT pure AnyTLS/TUIC/Naive/SSR
-const hot2 = makeHotCtx("2", "2", "481");
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "481", ssconf_basic_node: "481"}), true);
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "500", ssconf_basic_node: "500"}), true);
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "510", ssconf_basic_node: "510"}), true);
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "520", ssconf_basic_node: "520"}), false);
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "530", ssconf_basic_node: "530"}), false);
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "540", ssconf_basic_node: "540"}), false);
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "550", ssconf_basic_node: "550"}), false);
-assert.strictEqual(hot2.should_use_shunt_hot_reload({fss_node_current: "481", fss_node_481: "edited"}), false);
-const hot2FromAnytls = makeHotCtx("2", "520", "2");
-assert.strictEqual(hot2FromAnytls.should_use_shunt_hot_reload({fss_node_current: "2", ssconf_basic_node: "2"}), false);
-console.log("Xray hot-reload eligibility (Mode 7 + single-node Xray) passed");
+// V2 host decides hot-reload tier server-side; save() always passes the selected
+// node display name as requestedTarget so the busy toast renders "from → to".
+assert(
+	/var targetNodeName\s*=.*confs\[node_sel\]\.name[\s\S]*?fssApplySettings\(dbus\["ss_basic_enable"\] == "1" \? "start" : "stop", post_dbus, targetNodeName\);/.test(aspSource),
+	"Module_shadowsocks.asp save() must forward targetNodeName to fssApplySettings"
+);
+console.log("ASP Save & Apply targetNodeName forwarding check passed");
