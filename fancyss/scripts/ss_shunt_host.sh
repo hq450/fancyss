@@ -114,19 +114,22 @@ host_attached() {
 		read -r ingress <"$ledger/ingress" && printf '%s\n' "$ingress" | grep -Eq '^br[0-9]{1,4}$'
 }
 
+txn_host_dirty() {
+	[ -e /tmp/fancyss-host/change ] || [ -e /tmp/fancyss-host/helpers.pending ]
+}
 txn_host_verify() { host_engine verify "$ingress" "$1" "${2:-full}"; }
 txn_host_restore() {
-	local pending
+	local pending rid_undo=""
 	if [ -s "$txn_dir/txn.json" ];then
 		pending=$(txn_read pending) || return 1
 	else
 		pending='{}'
 	fi
-	if printf '%s' "$pending" | jq -e '.pending!=null and .pending.tier < 4 and (.committed|not)' >/dev/null; then
-		# Before the durable commit, revert in the running core. A reboot
-		# loses the entire private workspace and needs a normal cold boot.
-		if [ -f /tmp/fancyss-host/active ]; then
-			host_engine undo "$ingress" "$txn_work/restore" "$txn_id"
+	if [ -f /tmp/fancyss-host/active ] && [ -d /tmp/fancyss-host/change ]; then
+		rid_undo="${txn_id:-}"
+		[ -n "$rid_undo" ] || rid_undo=$(cat /tmp/fancyss-host/change/request.id 2>/dev/null || true)
+		if [ -n "$rid_undo" ] && { [ ! -s "$txn_dir/txn.json" ] || printf '%s' "$pending" | jq -e '.pending!=null and .pending.tier < 4 and (.committed|not)' >/dev/null; }; then
+			host_engine undo "$ingress" "$txn_work/restore" "$rid_undo"
 			return $?
 		fi
 	fi
@@ -134,9 +137,46 @@ txn_host_restore() {
 	host_engine replace "$ingress" "$txn_work/restore"
 }
 txn_host_finish() {
-	{ [ ! -d /tmp/fancyss-host/change ] && [ ! -d /tmp/fancyss-host/finished ]; } || host_engine finish "$ingress" - "$txn_id"
+	local rid_fin="${txn_id:-}"
+	[ -n "$rid_fin" ] || rid_fin=$(cat /tmp/fancyss-host/change/request.id 2>/dev/null || true)
+	{ [ ! -d /tmp/fancyss-host/change ] && [ ! -d /tmp/fancyss-host/finished ]; } || host_engine finish "$ingress" - "$rid_fin"
 }
-txn_catalog_launch() { host_engine replace "$ingress" "$1"; }
+txn_catalog_launch() {
+	local candidate="$1" tool="${txn_tool:-/koolshare/bin/node-tool}" health=0
+	catalog_hot=0
+	catalog_tier=4
+	catalog_verify_mode=full
+	if [ "${FSS_FORCE_RESTART:-0}" != 1 ] && [ -s /tmp/fancyss-host/active ] && [ ! -d /tmp/fancyss-host/change ] &&
+		txn_action load applied >"$txn_work/old"; then
+		host_engine check "$ingress" "$txn_work/old" || health=$?
+		if [ "$health" = 0 ] &&
+			jq -cen --slurpfile a "$txn_work/old" --slurpfile b "$candidate" \
+				'{baseRev:$b[0].snapshot.profiles.rev,running:$a[0].snapshot,candidate:$b[0].snapshot}' |
+				"$tool" shunt-preview --stdin >"$txn_work/host.plan" &&
+			jq -ce .options "$txn_work/old" >"$txn_work/old.options" &&
+			jq -ce .options "$candidate" >"$txn_work/next.options" &&
+			printf '{"healthy":true,"api":true}\n' >"$txn_work/host.facts" &&
+			tier_plan "$txn_work/host.plan" "$txn_work/old.options" "$txn_work/next.options" "$txn_work/host.facts" >"$txn_work/confirmed.host"; then
+			catalog_tier=$(jq -r .tier "$txn_work/confirmed.host")
+			case "$catalog_tier" in
+			0|1|2|3)
+				txn_id="cat-${catalog_ticket:-$(tier_clock)}"
+				if host_engine inplace "$ingress" "$candidate" "$txn_id" "$txn_dir"; then
+					catalog_hot=1
+					case "$catalog_tier" in
+					0|1|2) catalog_verify_mode=local ;;
+					3) catalog_verify_mode=dns ;;
+					esac
+					return 0
+				fi
+				host_engine undo "$ingress" "$txn_work/old" "$txn_id" || :
+				host_engine finish "$ingress" - "$txn_id" || :
+				return 1 ;;
+			esac
+		fi
+	fi
+	host_engine replace "$ingress" "$candidate"
+}
 
 host_run_plan() {
 	local phase
@@ -307,7 +347,7 @@ host_stop_aux() {
 # from the prior boot or mutable request from an editor.
 host_service() (
 	umask 077
-	local settings_applied=0 ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
+	local settings_applied=0 catalog_hot=0 catalog_tier=4 catalog_verify_mode=full ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
 	ledger=$(cd -P /koolshare/configs/fancyss/shunt-ledger && pwd -P) || exit 1
 	txn_dir=$ledger
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock
@@ -347,8 +387,14 @@ host_service() (
 		host_refresh_settings "$action" || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
 		if [ "$settings_applied" = 1 ];then
 			dbus set ss_basic_status=1
-			host_start_aux 1
-			echo_date "已更新高级分流的主节点和运行环境，保留独立草稿。"
+			if [ "$catalog_hot" = 1 ]; then
+				! type apply_progress >/dev/null 2>&1 || apply_progress shunt || :
+				host_start_aux 0
+				echo_date "已通过 Xray 热重载更新主节点和运行环境（Tier ${catalog_tier}），保留独立草稿。"
+			else
+				host_start_aux 1
+				echo_date "已更新高级分流的主节点和运行环境，保留独立草稿。"
+			fi
 			exit 0
 		fi
 	fi

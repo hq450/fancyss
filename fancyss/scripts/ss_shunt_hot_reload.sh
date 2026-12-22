@@ -368,11 +368,15 @@ hot_render_rules() (
 	# managed entry to an inbound. Do not reconstruct it from legacy DBus.
 	if [ -n "${1:-}" ]; then
 		jq -e '
-			.routing.rules | arrays | map(select((.ruleTag // "")|startswith("fss_m_"))) |
-			select(length > 0 and all(.[];
-				(.inboundTag | type=="array" and length>0 and all(.[];type=="string" and length>0)) and
-				(.outboundTag|type=="string" and length>0))) |
-			select((map(.ruleTag)|unique|length)==length)
+			.routing.rules | arrays as $all |
+			($all | map(select((.ruleTag // "")|startswith("fss_m_")))) as $m |
+			select(
+				(($m | length) > 0 or any($all[]; .ruleTag == "fss_current_main" and (.outboundTag|type=="string" and length>0))) and
+				all($m[];
+					(.inboundTag | type=="array" and length>0 and all(.[];type=="string" and length>0)) and
+					(.outboundTag|type=="string" and length>0)) and
+				(($m | map(.ruleTag) | unique | length) == ($m | length))
+			) | $m
 		' "$1" >"$HOT_WORK/rules.json" || return 2
 		return 0
 	fi

@@ -25,6 +25,14 @@ fail() { echo "shunt: $1" >&2; exit "$2"; }
 . /koolshare/scripts/ss_dns_chinadns.sh || exit 1
 . /koolshare/scripts/ss_wan.sh || exit 1
 . /koolshare/scripts/ss_dns_joint.sh || exit 1
+if [ "$1" = reap ]; then
+	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock || exit 1
+	flock -n 8 && flock -n 9 || exit 75
+	[ -d "$root" ] && private_dir "$root" && cd "$root" || exit 0
+	regular owner && read -r id <owner && printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{12}$' || exit 1
+	fss_shunt_helpers helpers-reap live
+	exit $?
+fi
 printf '%s\n' "$iface" | grep -Eq '^br[0-9]{1,4}$' || exit 1
 [ -d "$root" ] || mkdir "$root" || exit 1
 private_dir "$root" && cd "$root" || exit 1

@@ -186,9 +186,10 @@ assert.deepEqual(resolver.changedServices, ['ChinaDNS-NG','SmartDNS']);
 const replace = compare(both, {
   runningNodes: [nodes[0], { ...nodes[1], type: 9 }],
 });
-assert.equal(replace.tier, 4);
+assert.equal(replace.tier, 3);
 assert.deepEqual(replace.changedServices, ['SmartDNS', '防火墙与地址集合', '代理核心', '旁路进程']);
 const helper = compare(live, { runningNodes: nodes, nodes: [nodes[0], { ...nodes[1], type: 9 }] });
+assert.equal(helper.tier, 4);
 assert.deepEqual(helper.changedServices, ['代理核心', '旁路进程']);
 
 const request = (p, plan, id = 'test') => ({ requestId: id, profiles: p, baseRev: plan.baseRev,

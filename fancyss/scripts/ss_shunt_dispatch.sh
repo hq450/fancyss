@@ -17,13 +17,13 @@ tier_plan() {
 		.actions as $a | $facts[0] as $f | $new[0] as $n | $old[0] as $o |
 		select(($n.operation|IN("apply","restart","cold_restart")) and ($n.hot|type=="boolean") and
 			($f.healthy|type=="boolean") and ($f.api|type=="boolean")) |
-		($a.routing or $a.endpoints or $f.routing==true) as $routing |
+		($a.routing or $a.endpoints or $a.main or $a.sidecars or $a.chains or $f.routing==true) as $routing |
 		($a.firewall or $f.firewall==true) as $fw |
 		($a.staticSets or $f.staticSets==true) as $static |
 		($a.dns or $a.dnsPolicy or $f.dns==true or $o.dns!=$n.dns) as $dns |
 		($n.operation!="apply" or .tier==4 or ($f.healthy|not) or $f.topology==true or
 			($routing and (($n.hot|not) or ($f.api|not)))) as $cold |
-		(if $cold then 4 elif $dns then 3 elif $fw or $static or $a.endpoints then 2
+		(if $cold then 4 elif $dns then 3 elif $fw or $static or $a.endpoints or $a.main or $a.sidecars or $a.chains then 2
 		 elif $routing then 1 else 0 end) as $t |
 		{tier:$t,planId,confirmation,
 		 policy:{cron:$n.cron,dns:$n.dns,operation:$n.operation,hot:$n.hot},

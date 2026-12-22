@@ -69,7 +69,7 @@ hot_probe_port() {
 }
 
 hot_probe_added() {
-	local tag socks port status url="${ss_basic_furl:-}" n=0 answer
+	local tag socks port status url="${ss_basic_furl:-}" n=0 answer mode="${2:-}"
 	[ -s "$HOT_WORK/added" ] || return 0
 	[ -n "$url" ] || url=$(get_fancyss_default_furl) || return 1
 	case "$url" in http://*|https://*) ;; *) return 1 ;; esac
@@ -77,6 +77,15 @@ hot_probe_added() {
 		select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
 	while IFS= read -r tag; do
 		case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
+		if [ "$mode" = bridge ] && jq -e --arg t "$tag" --rawfile added "$HOT_WORK/added" '
+			($added|split("\n")|map(select(length>0))) as $a |
+			all(.routing.rules[]; .outboundTag != $t) and
+			any(.outbounds[]; (.tag as $ct | ($a|index($ct)!=null)) and
+				(.streamSettings.sockopt.dialerProxy == $t or .proxySettings.tag == $t))
+		' "$HOT_WORK/next.json" >/dev/null 2>&1; then
+			hot_log "跳过仅作中继的出站 $tag 直连探测（将通过链式落地端到端验证）。"
+			continue
+		fi
 		n=$((n+1))
 		port=$(hot_probe_port "$n") || return 1
 		jq -e --arg tag "$tag" --argjson p "$port" '
@@ -87,7 +96,7 @@ hot_probe_added() {
 		answer=$(run "$XAPI_TOOL_BIN" routing-test-route --server "$XRAY_API_SERVER" \
 			--inbound-tag socks-in --source-ip 127.0.0.1 --source-port "$port" --port 80 --network tcp) || return 1
 		[ "$answer" = "{\"outbound_tag\":\"$tag\"}" ] || return 1
-		status=$(run curl --noproxy '' --socks5-hostname "127.0.0.1:$socks" --local-port "$port" \
+		status=$(run "${HOT_CURL_BIN:-curl}" --noproxy '' --socks5-hostname "127.0.0.1:$socks" --local-port "$port" \
 			--connect-timeout 4 --max-time 7 -s -o /dev/null -w '%{http_code}:%{local_port}' "$url") || {
 			hot_log "出站 $tag 连接检查失败，curl 返回 $?。"
 			return 1
@@ -109,14 +118,19 @@ hot_managed_prepare() {
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
 	# No changes to listeners, global policy or an existing handler under
 	# a reused tag. Resolve both chain encodings in dependency-first order.
-	jq -e --slurpfile old "$HOT_WORK/old.json" --rawfile live "$HOT_WORK/before.tags" '
+	jq -e --slurpfile old "$HOT_WORK/old.json" --rawfile live "$HOT_WORK/before.tags" --arg mode "${3:-}" '
 		def indexUnique: select((map(.tag)|unique|length)==length) | INDEX(.tag);
 		def fixed: del(.routing.rules,.outbounds);
 		def edges: [.proxySettings.tag,.streamSettings.sockopt.dialerProxy] | map(select(.!=null and .!=""));
 		$old[0] as $base | . as $want |
+		def main_rule_match($r):
+			$mode=="host" and
+			(($r.ruleTag // "") | IN("fss_socks_in","fss_current_main")) and
+			($r.outboundTag | type=="string" and test("^proxy[1-9][0-9]*$")) and
+			any($base.routing.rules[]; .ruleTag==$r.ruleTag and del(.outboundTag)==($r|del(.outboundTag)));
 		select(fixed==($base|fixed)) |
 		select(all(.routing.rules[]; . as $r |
-			((.ruleTag//"")|startswith("fss_m_")) or (($base.routing.rules|index($r))!=null))) |
+			((.ruleTag//"")|startswith("fss_m_")) or (($base.routing.rules|index($r))!=null) or main_rule_match($r))) |
 		($base.outbounds|indexUnique) as $prev |
 		(.outbounds|indexUnique) as $new |
 		($live|split("\n")|map(select(length>0))) as $tags |
@@ -136,8 +150,26 @@ hot_managed_prepare() {
 	' "$candidate" >"$HOT_WORK/graph" || return 2
 	jq -c '.missing[]' "$HOT_WORK/graph" >"$HOT_WORK/additions" &&
 		jq -r '.missing[].tag|ltrimstr("proxy")' "$HOT_WORK/graph" >"$HOT_WORK/missing" || return 1
-	hot_write_candidate_config "" || return 2
-	hot_managed_plan_retirement "$candidate" || return 2
+	if jq -e 'length > 0' "$HOT_WORK/rules.json" >/dev/null; then
+		hot_write_candidate_config "" || return 2
+		if [ "${3:-}" = host ]; then
+			jq -e --slurpfile want "$candidate" '
+				($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
+				.routing.rules |= map(if $m[.ruleTag // ""] then .outboundTag = $m[.ruleTag].outboundTag else . end)
+			' "$HOT_WORK/next.json" >"$HOT_WORK/next.main.json" && mv "$HOT_WORK/next.main.json" "$HOT_WORK/next.json" || return 2
+		fi
+	elif [ "${3:-}" = host ]; then
+		jq -e --slurpfile want "$candidate" --slurpfile add "$HOT_WORK/additions" '
+			($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
+			select(($m|length)>0) |
+			.routing.rules |= map(if $m[.ruleTag // ""] then .outboundTag = $m[.ruleTag].outboundTag else . end) |
+			.outbounds += $add |
+			select(([.outbounds[].tag]|unique|length)==(.outbounds|length))
+		' "$XRAY_CONFIG" >"$HOT_WORK/next.json" || return 2
+	else
+		return 2
+	fi
+	hot_managed_plan_retirement "$candidate" "${3:-}" || return 2
 	if [ "${3:-}" = host ]; then
 		# The host derives its probes from the two compiled rule sets.
 		host_route_checks "$HOT_WORK/old.json" >"$HOT_WORK/pre" &&
@@ -157,13 +189,17 @@ hot_managed_prepare() {
 # Own only additions recorded for this exact core. Never retire cold, external
 # or default handlers. Start at all retained roots, including foreign rules.
 hot_managed_plan_retirement() {
-	local owned="$HOT_STATE_DIR/managed.tags"
+	local owned="$HOT_STATE_DIR/managed.tags" mode="${2:-}"
 	[ -f "$owned" ] || owned=/dev/null
-	jq -e --arg core "$managed_core" --rawfile owned "$owned" --slurpfile want "$1" --slurpfile graph "$HOT_WORK/graph" '
+	jq -e --arg core "$managed_core" --arg mode "$mode" --rawfile owned "$owned" --slurpfile want "$1" --slurpfile graph "$HOT_WORK/graph" '
 		($owned|split("\n")) as $prior |
 		(if $prior[0]==$core then $prior[1:]|map(select(length>0)) else [] end) as $known |
-		($known + [$graph[0].missing[].tag] | unique) as $ours |
 		.outbounds as $out | ($out|INDEX(.tag)) as $all |
+		(if $mode=="host" then
+			[$out[].tag | select(test("^proxy[1-9][0-9]*$"))]
+		 else
+			($known + [$graph[0].missing[].tag] | unique)
+		 end) as $ours |
 		def visit($t):
 			if .seen[$t] then .
 			elif .stack[$t] or $all[$t]==null then error("missing or cyclic dependency")
@@ -171,7 +207,7 @@ hot_managed_plan_retirement() {
 				reduce ($all[$t] | (.proxySettings.tag,.streamSettings.sockopt.dialerProxy)|strings|select(length>0)) as $d
 					(.;visit($d)) | .stack[$t]=false | .seen[$t]=true | .order+=[$t] end;
 		([.routing.rules[].outboundTag | select(.!=null)] - [(.api.tag//"api")]) as $targets |
-		([$out[].tag] - $ours + [$out[0].tag] + $targets + [$want[0].outbounds[].tag]) as $roots |
+		(([$out[].tag] - $ours) + (if $mode=="host" then [] else [$out[0].tag] end) + $targets + [$want[0].outbounds[].tag]) as $roots |
 		(reduce $roots[] as $t ({stack:{},seen:{},order:[]};visit($t))) as $live |
 		(reduce $out[].tag as $t ($live;visit($t))) as $sorted |
 		select(all($graph[0].missing[];.tag as $t|($targets|index($t))!=null or
@@ -252,7 +288,7 @@ hot_managed_switch() {
 	# to its bypass set would also exempt client traffic to those addresses.
 	[ "${1:-}" = bridge ] || hot_ensure_ignlist_ips || return 1
 	hot_managed_core && hot_add_outbounds managed || return 1
-	hot_probe_added "$HOT_WORK/pre" || return 1
+	hot_probe_added "$HOT_WORK/pre" "${1:-}" || return 1
 	hot_managed_core && touch "$HOT_WORK/routing" &&
 		hot_replace_rules "$HOT_WORK/next.json" "$HOT_WORK/post" || return 1
 	while IFS= read -r tag; do

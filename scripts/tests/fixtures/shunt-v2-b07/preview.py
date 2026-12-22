@@ -188,7 +188,7 @@ def tiers(s):
         expected = lambda side: [t["token"] for t in joint[side]["routing"]["dns"][group]]
         expect("stable union " + group, expected("runningPlan"), expected("candidatePlan"))
     s.tier("main-mode", base, lambda x: x.update(mainMode=2), 4, ["tv"])
-    s.tier("main-id", base, lambda x: x.update(mainId="2"), 4)
+    s.tier("main-id", base, lambda x: x.update(mainId="2"), 2)
     s.tier("same-id-config", base, lambda x: x["nodes"][1].update(configDigest="cfg2"), 4, ["tv"])
     s.tier("same-id-rev", base, lambda x: x["nodes"][1].update(_rev=2), 4)
     s.tier("same-id-endpoint", base, lambda x: x["nodes"][1].update(server="new.example.org"), 4)

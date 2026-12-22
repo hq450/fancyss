@@ -58,7 +58,10 @@ fss_catalog_recover() {
 	printf '%s\n' "$status" | jq -e '.pending' >/dev/null || return 0
 	catalog_ticket=$(printf '%s\n' "$status" | jq -er .ticket) || return 1
 	key_before=$(txn_read state | jq -er .applied.key) || return 1
-	txn_host_restore && txn_verify applied || return 1
+	if { type txn_host_dirty >/dev/null 2>&1 && txn_host_dirty; } || ! txn_verify applied local; then
+		txn_host_restore && txn_verify applied || return 1
+		! type txn_host_finish >/dev/null 2>&1 || txn_host_finish || return 1
+	fi
 	if printf '%s\n' "$status" | jq -e .committed >/dev/null; then
 		fss_catalog_finish commit "$key_before"
 	else
@@ -92,7 +95,7 @@ fss_catalog_apply() {
 	candidate_key=$(jq -ce --arg ticket "$catalog_ticket" '.op="catalog-stage"|.ticket=$ticket' "$request" |
 		txn_store | jq -er 'select(.status=="staged")|.key') || return 1
 	if jq -cn --arg ticket "$catalog_ticket" '{op:"catalog-candidate",ticket:$ticket}' | txn_store >"$file" &&
-		txn_catalog_launch "$file" && txn_host_verify "$file" &&
+		txn_catalog_launch "$file" && txn_host_verify "$file" "${catalog_verify_mode:-full}" &&
 		fss_catalog_finish commit "$candidate_key"; then
 		txn_host_finish || return 1
 	else

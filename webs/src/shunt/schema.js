@@ -2465,7 +2465,8 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
   const routeChanged = old.routing !== planned.routing;
   const added = [...planned.endpoints].filter(([id]) => !old.endpoints.has(id));
   const removed = [...old.endpoints].filter(([id]) => !planned.endpoints.has(id));
-  const replaced = old.mainTag !== planned.mainTag || [...planned.endpoints].some(([id, info]) =>
+  const mainTagChanged = old.mainTag !== planned.mainTag;
+  const replaced = [...planned.endpoints].some(([id, info]) =>
     old.endpoints.has(id) && info.stamp !== old.endpoints.get(id).stamp);
   const helpers = (plan, mode) => new Map([...plan.endpoints].filter(([, info]) =>
     mode === 7 && [1, 7, 9].includes(info.type)));
@@ -2474,8 +2475,54 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     [...nextHelpers].some(([id, info]) => previousHelpers.get(id)?.stamp !== info.stamp);
   const chainChanged = [...added, ...removed].some(([, info]) => info.type === 10);
   const endpointsChanged = Boolean(added.length || removed.length);
+  const mainNodeType = (plan) => {
+    const id = String(plan.mainTag || '').replace(/^proxy/, '');
+    return plan.endpoints.get(id)?.type;
+  };
+  const nonXrayMain = runningMode === mainMode && mainMode !== 7 && mainTagChanged &&
+    (![0, 3, 4, 5, 8, 10].includes(mainNodeType(old)) || ![0, 3, 4, 5, 8, 10].includes(mainNodeType(planned)));
+  let sidecarCold = false;
+  if (sidecarChanged) {
+    const prevAny = [...previousHelpers].filter(([, info]) => info.type === 9);
+    const nextAny = [...nextHelpers].filter(([, info]) => info.type === 9);
+    let anyOverlap = 0;
+    let anySameAll = true;
+    for (const [id, info] of prevAny) {
+      if (nextHelpers.has(id)) {
+        anyOverlap += 1;
+        if (nextHelpers.get(id).stamp !== info.stamp) anySameAll = false;
+      }
+    }
+    const anyReused = prevAny.length > 0 && prevAny.length === nextAny.length && anyOverlap === prevAny.length && anySameAll;
+    if (anyOverlap > 0 && !anyReused) sidecarCold = true;
+    if (!sidecarCold) {
+      let prevSsr = 0, prevTuic = 0, newSsr = 0, newTuic = 0;
+      for (const [, info] of previousHelpers) {
+        if (info.type === 1) prevSsr += 1;
+        else if (info.type === 7) prevTuic += 1;
+      }
+      for (const [id, info] of nextHelpers) {
+        const reused = previousHelpers.has(id) && previousHelpers.get(id).stamp === info.stamp;
+        if (reused) continue;
+        if (info.type === 1) newSsr += 1;
+        else if (info.type === 7) newTuic += 1;
+      }
+      const prevProcs = prevSsr + prevTuic + (prevAny.length > 0 ? 1 : 0);
+      const newAnyProc = nextAny.length > 0 && !anyReused ? 1 : 0;
+      const peakSsr = prevSsr + newSsr;
+      const peakTuic = prevTuic + newTuic;
+      const peakProcs = prevProcs + newSsr + newTuic + newAnyProc;
+      const arch = String(capabilities?.arch || '').toLowerCase();
+      const is64 = ['aarch64', 'arm64', 'hnd_v8', 'ipq64', 'mtk', 'x86_64', 'amd64'].includes(arch);
+      const maxSsr = limits?.maxSsr ?? (is64 ? 3 : 2);
+      const maxTuic = limits?.maxTuic ?? (is64 ? 2 : 1);
+      if (peakSsr > maxSsr || peakTuic > maxTuic || (limits?.maxSidecarProcesses != null && peakProcs > limits.maxSidecarProcesses)) {
+        sidecarCold = true;
+      }
+    }
+  }
   const hasAnyDiff = profileData(base) !== profileData(next) || inboundChanged || dnsChanged ||
-    fwChanged || routeChanged || replaced || endpointsChanged;
+    fwChanged || routeChanged || replaced || endpointsChanged || mainTagChanged;
   if (hasAnyDiff && !affectedDevices.length) {
     affectedDevices.push({
       id: mainMode === 7 ? 'remaining_xray' : 'default_kernel',
@@ -2485,8 +2532,8 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     });
   }
 
-  const tier = inboundChanged || layoutChanged || sidecarChanged || chainChanged || replaced ? 4 :
-    dnsChanged ? 3 : fwChanged || endpointsChanged ? 2 : routeChanged ? 1 : 0;
+  const tier = inboundChanged || layoutChanged || nonXrayMain || sidecarCold || replaced ? 4 :
+    dnsChanged ? 3 : fwChanged || endpointsChanged || mainTagChanged || sidecarChanged || chainChanged ? 2 : routeChanged ? 1 : 0;
   const tierLabel = [
     hasAnyDiff ? '仅保存档案或展示设置' : '配置无实质变更',
     '调整 Xray 路由', '调整防火墙、集合或出站', '调整 DNS 与规则投射', layoutChanged ? '地址集合布局变化，需重启核心' : '监听或出站变化，预计重启核心',
@@ -2497,7 +2544,7 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     changedServices.push(planned.resolver);
   }
   if (fwChanged) changedServices.push('防火墙与地址集合');
-  if (routeChanged || endpointsChanged || replaced || inboundChanged || layoutChanged) changedServices.push('代理核心');
+  if (routeChanged || endpointsChanged || mainTagChanged || replaced || inboundChanged || layoutChanged) changedServices.push('代理核心');
   if (sidecarChanged) changedServices.push('旁路进程');
 
   return {

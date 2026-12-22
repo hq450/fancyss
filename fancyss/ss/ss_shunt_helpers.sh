@@ -78,7 +78,7 @@ h_clean_dir() {
 		esac
 		rmdir "$dir/$file" || return 1
 	done
-	rm -f "$dir"/new "$dir"/rows "$dir"/request "$dir"/envelope "$dir"/prior "$dir"/leases "$dir"/stage "$dir"/next || return 1
+	rm -f "$dir"/new "$dir"/rows "$dir"/request "$dir"/envelope "$dir"/prior "$dir"/leases "$dir"/stage "$dir"/next "$dir"/bundle.out "$dir"/bundle.err "$dir"/xray.err || return 1
 	rm -f "$dir/owner" && rmdir "$dir"
 }
 
@@ -106,12 +106,13 @@ h_cancel() {
 
 h_stage() {
 	local gen="$1" entry proto file cfg port bin pid ticks ports r prior previous
-	local bridge="$2" instance="$3" candidate wait_ms
-	regular ./request.json && regular "$tool" && regular "$proc" || fail missing_tool 64
+	local bridge="$2" instance="$3" candidate wait_ms req_file="./request.json" err_msg
+	[ "$compiler" != shunt-live ] || req_file="./change/request"
+	regular "$req_file" && regular "$tool" && regular "$proc" || fail missing_tool 64
 	# The host passes the original snapshot bytes directly to the strict
 	# bundle reader. The independent commands still need their own preflight.
 	if [ -z "$bridge" ]; then
-		prior=$("$tool" shunt-plan --stdin <./request.json) || {
+		prior=$("$tool" shunt-plan --stdin <"$req_file") || {
 			printf '%s\n' "$prior" | jq -c '{ok,errors:[.errors[]|{code,field,used,limit}]}' >&2
 			fail invalid_plan 65
 		}
@@ -129,26 +130,33 @@ h_stage() {
 	done <"$gen/rows"
 	ports=$("$proc" avail-ports --count 16 --min 12000 --max 31999) || fail no_ports 65
 	if [ -n "$bridge" ]; then
-		[ "$compiler" = shunt-cold ] || fail invalid_scope 65
+		case "$compiler" in shunt-cold|shunt-live) ;; *) fail invalid_scope 65 ;; esac
 		printf '%s\n' "$ports" | jq -ecs --slurpfile leases "$gen/leases" --arg i "$bridge" --arg id "$instance" '
 			{leases:$leases, availablePorts:map(select(.!=23456)), ingress:{bridge:$i,id:$id}}' >"$gen/envelope" || exit 70
 		# Join two independently delimited objects without a jq round trip
 		# through a potentially large profile or user-supplied node material.
-		{ printf '{"snapshot":' && cat request.json && sed 's/^{/,/' "$gen/envelope"; } >"$gen/request" || exit 70
-		"$tool" shunt-bundle --bin-dir "$bins" --dat-dir "$dat" --stdin \
-			--output-dir "$root/$gen/material" <"$gen/request" || fail material_rejected 65
+		{ printf '{"snapshot":' && cat "$req_file" && sed 's/^{/,/' "$gen/envelope"; } >"$gen/request" || exit 70
+		if ! "$tool" shunt-bundle --bin-dir "$bins" --dat-dir "$dat" --stdin \
+			--output-dir "$root/$gen/material" <"$gen/request" >"$gen/bundle.out" 2>"$gen/bundle.err"; then
+			err_msg=$(jq -r '.errors[0] | select(.!=null) | [(.code//empty), (.message//empty)] | join(" ")' "$gen/bundle.out" 2>/dev/null)
+			[ -n "$err_msg" ] && fail "material_rejected: $err_msg" 65 || fail material_rejected 65
+		fi
 		candidate="$root/$gen/material/xray.json"
 	else
-		printf '%s\n' "$ports" | jq -es --slurpfile leases "$gen/leases" --slurpfile req ./request.json '
+		printf '%s\n' "$ports" | jq -es --slurpfile leases "$gen/leases" --slurpfile req "$req_file" '
 			{snapshot:$req[0], leases:$leases, availablePorts:map(select(.!=23456))}' >"$gen/request" || exit 70
-		"$tool" shunt-runtime --bin-dir "$bins" --stdin --output-dir "$root/$gen/material" <"$gen/request" ||
-			fail material_rejected 65
+		if ! "$tool" shunt-runtime --bin-dir "$bins" --stdin --output-dir "$root/$gen/material" <"$gen/request" >"$gen/bundle.out" 2>"$gen/bundle.err"; then
+			err_msg=$(jq -r '.errors[0] | select(.!=null) | [(.code//empty), (.message//empty)] | join(" ")' "$gen/bundle.out" 2>/dev/null)
+			[ -n "$err_msg" ] && fail "material_rejected: $err_msg" 65 || fail material_rejected 65
+		fi
 		"$tool" "$compiler" --stdin --output-dir "$root/$gen/cold" <"$gen/material/xray-request.json" >/dev/null ||
 			fail candidate_rejected 65
 		candidate="$root/$gen/cold/xray.json"
 	fi
-	env -i PATH="$PATH" "xray.location.asset=${dat:-/koolshare/ss/rules_ng2/dat}" "$bins/xray" run -test -c "$candidate" </dev/null >/dev/null 2>&1 ||
-		fail xray_rejected 65
+	if ! env -i PATH="$PATH" "xray.location.asset=${dat:-/koolshare/ss/rules_ng2/dat}" "$bins/xray" run -test -c "$candidate" </dev/null >"$gen/xray.err" 2>&1; then
+		err_msg=$(grep -m1 -E 'Failed to|Error|error' "$gen/xray.err" 2>/dev/null || true)
+		[ -n "$err_msg" ] && fail "xray_rejected: $err_msg" 65 || fail xray_rejected 65
+	fi
 	# Never evict an old outlet to make space. Include retiring processes
 	# in the peak count. A lease returning within the grace period is reused.
 	jq -e --slurpfile known "$gen/leases" '
@@ -198,10 +206,11 @@ h_stage() {
 }
 
 h_commit() {
-	local gen="$1" row now grace=15
+	local gen="$1" row now grace=15 req_file="./request.json"
+	[ "$compiler" != shunt-live ] || req_file="./change/request"
 	regular "$gen/stage" && regular "$gen/prior" || fail incomplete 70
-	regular ./request.json && [ "$(cat "$gen/prior")" = "$state" ] &&
-		jq -e --slurpfile req ./request.json '($req|length)==1 and .snapshot==$req[0]' "$gen/request" >/dev/null || fail stale 75
+	regular "$req_file" && [ "$(cat "$gen/prior")" = "$state" ] &&
+		jq -e --slurpfile req "$req_file" '($req|length)==1 and .snapshot==$req[0]' "$gen/request" >/dev/null || fail stale 75
 	while IFS= read -r row; do h_check ready "$row" || fail not_ready 69; done <"$gen/stage"
 	now=$(h_now) || exit 70
 	# A cold replacement already drained the previous Xray process.
@@ -221,6 +230,7 @@ h_commit() {
 # the same lock order and re-read the ledger; another commit can cancel GC.
 h_schedule() {
 	[ -f helpers.json ] && jq -e '.retiring|length>0' helpers.json >/dev/null || return 0
+	local mode="$compiler"
 	(
 		trap - EXIT
 		trap '' HUP
@@ -229,8 +239,14 @@ h_schedule() {
 		# A separate shell must own its own /proc/$$/fd checks. ash keeps
 		# the initial shell's $$ in subshells, even after that shell exits.
 		for attempt in 1 2 3 4; do
-			[ . -ef "$root" ] && private_dir . && regular ./helpers.json && regular "$launcher" || exit 0
-			FSS_SHUNT_TRIAL=1 /bin/sh "$launcher" helpers-reap "$root" && exit 0
+			[ . -ef "$root" ] && private_dir . && regular ./helpers.json || exit 0
+			if [ "$mode" = shunt-live ]; then
+				[ -f /koolshare/ss/ss_shunt_engine.sh ] || exit 0
+				/bin/sh /koolshare/ss/ss_shunt_engine.sh reap && exit 0
+			else
+				regular "$launcher" || exit 0
+				FSS_SHUNT_TRIAL=1 /bin/sh "$launcher" helpers-reap "$root" && exit 0
+			fi
 			[ "$?" = 75 ] || exit 1
 			sleep 1
 		done
@@ -253,7 +269,10 @@ fss_shunt_helpers() (
 	proc=/koolshare/bin/proc-tool
 	local compiler=shunt-xray gen="" state='{"version":1,"gen":"","active":[],"retiring":[]}'
 	trap 'exit 1' INT HUP TERM
-	[ "${2:-}" != cold ] || compiler=shunt-cold
+	case "${2:-}" in
+	cold) compiler=shunt-cold ;;
+	live) compiler=shunt-live ;;
+	esac
 	if [ -e helpers.json ] || [ -L helpers.json ]; then
 		regular helpers.json && jq -e '.version==1 and (.active|type=="array") and (.retiring|type=="array")' helpers.json >/dev/null || fail invalid_state 70
 		state=$(cat helpers.json) || exit 70

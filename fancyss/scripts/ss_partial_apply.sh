@@ -10,11 +10,25 @@ apply_progress() {
 }
 
 apply_xray_pid() {
+	local slot pid ticks
+	if [ -s /tmp/fancyss-host/active ]; then
+		read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
+		case "$slot" in
+		a|b)
+			if [ -s "/tmp/fancyss-host/$slot/core.worker" ]; then
+				read -r pid ticks <"/tmp/fancyss-host/$slot/core.worker" 2>/dev/null || pid=""
+				if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] &&
+					tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fxq "/tmp/fancyss-host/$slot/xray.json"; then
+					echo "$pid"
+					return 0
+				fi
+			fi ;;
+		esac
+	fi
 	if [ -x /koolshare/bin/proc-tool ]; then
 		/koolshare/bin/proc-tool wait --bin xray --match /koolshare/ss/xray.json --timeout-ms 0 2>/dev/null
 		return $?
 	fi
-	local pid
 	for pid in $(pidof xray); do
 		[ -r "/proc/$pid/cmdline" ] || continue
 		if tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq /koolshare/ss/xray.json; then
@@ -25,6 +39,17 @@ apply_xray_pid() {
 }
 
 apply_default_tag() {
+	local slot cfg=""
+	if [ -s /tmp/fancyss-host/active ]; then
+		read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
+		case "$slot" in
+		a|b) [ -s "/tmp/fancyss-host/$slot/xray.json" ] && cfg="/tmp/fancyss-host/$slot/xray.json" ;;
+		esac
+	fi
+	if [ -n "$cfg" ]; then
+		jq -r 'first(.routing.rules[]? | select(.ruleTag=="fss_socks_in" or .ruleTag=="fss_current_main") | .outboundTag) // empty' "$cfg" 2>/dev/null
+		return 0
+	fi
 	[ -s /koolshare/ss/xray.json ] || return 0
 	jq -r 'first(.routing.rules[]? | select(.ruleTag=="fss_default") | .outboundTag) // empty' /koolshare/ss/xray.json 2>/dev/null
 }
