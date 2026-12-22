@@ -248,6 +248,7 @@ function createShuntStore(bridge, productionGuard = false) {
   const saving = ref(false);
   const planning = ref(false);
   const probing = ref(false);
+  const lastProbedAt = ref(0);
   const overridingGroupId = ref('');
   const unresolved = ref(null);
   const lastAffectedServices = ref([]);
@@ -475,7 +476,7 @@ function createShuntStore(bridge, productionGuard = false) {
 
   function pushStats(data) {
     rawTrafficStats.value = data || {};
-    if (data && typeof data === 'object' && data.observatory && typeof data.observatory === 'object') {
+    if (!probing.value && data && typeof data === 'object' && data.observatory && typeof data.observatory === 'object') {
       liveObservatory.value = data.observatory;
     }
   }
@@ -840,6 +841,7 @@ function createShuntStore(bridge, productionGuard = false) {
       const res = await bridge.probeGroups();
       if (res?.ok && res.observatory) {
         liveObservatory.value = res.observatory;
+        lastProbedAt.value = Date.now();
         showBanner('success', '已完成全组并行探活并更新最新延迟');
       } else {
         showBanner('warn', res?.message || '当前没有已生效的探活分组，请先应用配置。');
@@ -962,6 +964,7 @@ function createShuntStore(bridge, productionGuard = false) {
     saving,
     planning,
     probing,
+    lastProbedAt,
     overridingGroupId,
     unresolved,
     lastAffectedServices,

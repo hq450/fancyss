@@ -43,6 +43,7 @@ const {
   saving,
   planning,
   probing,
+  lastProbedAt,
   overridingGroupId,
   unresolved,
   isShuntMode,
@@ -77,6 +78,18 @@ provide('fssOpenHint', openHintModal);
 const groupModal = ref({ open: false, group: null });
 const clashModal = ref({ open: false, raw: '', parsed: null, selected: new Set(), error: '' });
 const showToolsFooter = ref(false);
+const recentlyRefreshed = ref(false);
+let refreshFlashTimer = 0;
+
+watch(lastProbedAt, (v) => {
+  if (!v) return;
+  recentlyRefreshed.value = true;
+  if (refreshFlashTimer) clearTimeout(refreshFlashTimer);
+  refreshFlashTimer = setTimeout(() => {
+    recentlyRefreshed.value = false;
+    refreshFlashTimer = 0;
+  }, 750);
+});
 const statusInterval = ref(props.bridge?.getStatusInterval?.() || '2');
 const INTERVAL_OPTIONS = [
   { value: '1', label: '2s - 3s' },
@@ -92,6 +105,7 @@ onMounted(() => {
   if (!catalogReady.value) ensureCatalogReady();
 });
 onBeforeUnmount(() => {
+  if (refreshFlashTimer) { clearTimeout(refreshFlashTimer); refreshFlashTimer = 0; }
   if (detach) detach();
 });
 
@@ -188,7 +202,7 @@ function formatObsTooltip(obs) {
   const fail = obs.fail ?? 0;
   const all = obs.all ?? 0;
   const statLine = `均值 ${avg}ms · 最低 ${min}ms · 最高 ${max}ms · 抖动 ±${dev}ms` + (all > 0 ? `（失败 ${fail}/${all}）` : '');
-  return `Xray 独立冷建连观测（含建连握手）\n${statLine}\n提示：节点列表为热连接最低 RTT，通常比此处低约 1 个建连 RTT`;
+  return `Xray 热连接观测（1次预热 + 2次热测取最低，对齐节点列表）\n${statLine}`;
 }
 
 const mainTargetMode = computed(() => (mainTarget.value.kind === 'group' ? 'group' : 'main'));
@@ -623,9 +637,19 @@ function handleUndo() {
                   >恢复自动调度</button>
                 </template>
                 <template v-else-if="item.activeMember">
-                  <span class="fss-el-pill is-auto" :title="formatObsTooltip(item.activeMember.obs)">
+                  <span
+                    class="fss-el-pill is-auto"
+                    :title="probing && item.activeInRuntime ? '正在并行复测最新延迟...' : formatObsTooltip(item.activeMember.obs)"
+                  >
                     ⚡ 当前出站：{{ item.activeMember.label }}
-                    <em v-if="item.activeMember.lat.text" class="fss-mono">{{ item.activeMember.lat.text }}</em>
+                    <em
+                      v-if="item.activeMember.lat.text"
+                      class="fss-mono fss-el-lat"
+                      :class="{
+                        'is-probing': probing && item.activeInRuntime,
+                        'is-refreshed': !probing && recentlyRefreshed && item.activeInRuntime,
+                      }"
+                    >{{ item.activeMember.lat.text }}</em>
                   </span>
                 </template>
                 <template v-else-if="item.activeInRuntime">
@@ -675,10 +699,11 @@ function handleUndo() {
                   class="fss-nm-dot"
                   :class="
                     !m.tag ? 'is-err'
+                    : (probing && item.activeInRuntime) ? 'is-probing'
                     : m.obs ? (m.obs.alive ? 'is-alive' : 'is-dead')
                     : 'is-wait'
                   "
-                  :title="m.obs ? (m.obs.alive ? `健康 · 均值 ${m.obs.avg_ms}ms · 最低 ${m.obs.min_ms}ms · 最高 ${m.obs.max_ms}ms · 失败 ${m.obs.fail}/${m.obs.all}` : `离线 · ${m.obs.last_error || '探测超时'}`) : '等待探活数据'"
+                  :title="probing && item.activeInRuntime ? '正在并行复测...' : (m.obs ? (m.obs.alive ? `健康 · 均值 ${m.obs.avg_ms}ms · 最低 ${m.obs.min_ms}ms · 最高 ${m.obs.max_ms}ms · 失败 ${m.obs.fail}/${m.obs.all}` : `离线 · ${m.obs.last_error || '探测超时'}`) : '等待探活数据')"
                 />
                 <span class="fss-nm-name" :title="m.label">{{ m.label }}</span>
                 <span v-if="m.node?.typeName" class="fss-nm-proto">{{ m.node.typeName }}</span>
@@ -686,13 +711,23 @@ function handleUndo() {
                 <span
                   v-else-if="m.obs && !m.obs.alive"
                   class="fss-nm-lat is-bad fss-mono"
-                  :title="m.obs.last_error || '探测失败'"
+                  :class="{
+                    'is-probing': probing && item.activeInRuntime,
+                    'is-refreshed': !probing && recentlyRefreshed && item.activeInRuntime,
+                  }"
+                  :title="probing && item.activeInRuntime ? '正在并行复测最新延迟...' : (m.obs.last_error || '探测失败')"
                 >离线</span>
                 <span
                   v-else-if="m.lat.text"
                   class="fss-nm-lat fss-mono"
-                  :class="`is-${m.lat.level}`"
-                  :title="formatObsTooltip(m.obs)"
+                  :class="[
+                    `is-${m.lat.level}`,
+                    {
+                      'is-probing': probing && item.activeInRuntime,
+                      'is-refreshed': !probing && recentlyRefreshed && item.activeInRuntime,
+                    },
+                  ]"
+                  :title="probing && item.activeInRuntime ? '正在并行复测最新延迟...' : formatObsTooltip(m.obs)"
                 >{{ m.lat.text }}</span>
 
                 <span v-if="m.isOverride" class="fss-nm-tag is-lock">已锁定</span>
@@ -1213,6 +1248,7 @@ function handleUndo() {
 .fss-nm-dot.is-alive { background: var(--fss-direct); }
 .fss-nm-dot.is-dead, .fss-nm-dot.is-err { background: var(--fss-block); }
 .fss-nm-dot.is-wait { background: var(--fss-text-3); }
+.fss-nm-dot.is-probing { background: var(--fss-text-3); opacity: 0.55; animation: fssProbePulse 1.1s ease-in-out infinite; }
 .fss-nm-name {
   flex: 1;
   min-width: 0;
@@ -1235,6 +1271,33 @@ function handleUndo() {
 .fss-nm-lat.is-good { color: var(--fss-proxy-text); }
 .fss-nm-lat.is-mid { color: var(--fss-warn-text); }
 .fss-nm-lat.is-bad { color: var(--fss-block-text); }
+.fss-nm-lat.is-probing,
+.fss-el-lat.is-probing {
+  color: var(--fss-text-3) !important;
+  opacity: 0.55;
+  animation: fssProbePulse 1.1s ease-in-out infinite;
+}
+.fss-nm-lat.is-refreshed,
+.fss-el-lat.is-refreshed {
+  animation: fssLatRefresh 0.72s ease-out;
+}
+@keyframes fssProbePulse {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.78; }
+}
+@keyframes fssLatRefresh {
+  0% { filter: brightness(1.45); transform: scale(1.06); }
+  100% { filter: brightness(1); transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fss-nm-dot.is-probing,
+  .fss-nm-lat.is-probing,
+  .fss-el-lat.is-probing,
+  .fss-nm-lat.is-refreshed,
+  .fss-el-lat.is-refreshed {
+    animation: none;
+  }
+}
 .fss-nm-tag {
   font-size: 10px;
   padding: 1px 5px;

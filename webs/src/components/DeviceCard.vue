@@ -34,6 +34,7 @@ const props = defineProps({
   nodes: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
   observatory: { type: Object, default: null },
+  probing: { type: Boolean, default: false },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   trafficStats: { type: Object, default: () => ({}) },
@@ -388,6 +389,7 @@ function updateGate(patch) {
         :nodes="nodes"
         :node-groups="nodeGroups"
         :observatory="observatory"
+        :probing="probing"
         :current-node="currentNode"
         :presets="presets"
         :traffic-stats="trafficStats"

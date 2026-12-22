@@ -487,6 +487,332 @@ must_replace(
 )
 
 # Patch burstobserver.go: populate LastSeenTime/LastTryTime, 2-strike consecutive-failure liveness, and ProbeAll()
+# Patch ping.go & healthping.go: webtest-tool-equivalent warm keep-alive probe (1 warmup + 2 measured min RTT) & atomic CheckFresh()
+must_replace(
+    "app/observatory/burst/ping.go",
+    """type pingClient struct {
+\tdestination string
+\thttpClient  *http.Client
+}
+
+func newPingClient(ctx context.Context, dispatcher routing.Dispatcher, destination string, timeout time.Duration, handler string) *pingClient {
+\treturn &pingClient{
+\t\tdestination: destination,
+\t\thttpClient:  newHTTPClient(ctx, dispatcher, handler, timeout),
+\t}
+}
+
+func newDirectPingClient(destination string, timeout time.Duration) *pingClient {
+\treturn &pingClient{
+\t\tdestination: destination,
+\t\thttpClient:  &http.Client{Timeout: timeout},
+\t}
+}
+
+func newHTTPClient(ctxv context.Context, dispatcher routing.Dispatcher, handler string, timeout time.Duration) *http.Client {
+\ttr := &http.Transport{
+\t\tDisableKeepAlives: true,
+\t\tDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+\t\t\tdest, err := net.ParseDestination(network + ":" + addr)
+\t\t\tif err != nil {
+\t\t\t\treturn nil, err
+\t\t\t}
+\t\t\treturn tagged.Dialer(ctxv, dispatcher, dest, handler)
+\t\t},
+\t}
+\treturn &http.Client{
+\t\tTransport: tr,
+\t\tTimeout:   timeout,
+\t\t// don't follow redirect
+\t\tCheckRedirect: func(req *http.Request, via []*http.Request) error {
+\t\t\treturn http.ErrUseLastResponse
+\t\t},
+\t}
+}
+
+// MeasureDelay returns the delay time of the request to dest
+func (s *pingClient) MeasureDelay(httpMethod string) (time.Duration, error) {
+\tif s.httpClient == nil {
+\t\tpanic("pingClient not initialized")
+\t}
+
+\treq, err := http.NewRequest(httpMethod, s.destination, nil)
+\tif err != nil {
+\t\treturn rttFailed, err
+\t}
+\tutils.TryDefaultHeadersWith(req.Header, "nav")
+
+\tstart := time.Now()
+\tresp, err := s.httpClient.Do(req)
+\tif err != nil {
+\t\treturn rttFailed, err
+\t}
+\tif httpMethod == http.MethodGet {
+\t\t_, err = io.Copy(io.Discard, resp.Body)
+\t\tif err != nil {
+\t\t\treturn rttFailed, err
+\t\t}
+\t}
+\tresp.Body.Close()
+
+\treturn time.Since(start), nil
+}""",
+    """type pingClient struct {
+\tctx         context.Context
+\tdispatcher  routing.Dispatcher
+\thandler     string
+\ttimeout     time.Duration
+\tdestination string
+\thttpClient  *http.Client
+}
+
+func newPingClient(ctx context.Context, dispatcher routing.Dispatcher, destination string, timeout time.Duration, handler string) *pingClient {
+\treturn &pingClient{
+\t\tctx:         ctx,
+\t\tdispatcher:  dispatcher,
+\t\thandler:     handler,
+\t\ttimeout:     timeout,
+\t\tdestination: destination,
+\t\thttpClient:  newHTTPClient(ctx, dispatcher, handler, timeout),
+\t}
+}
+
+func newDirectPingClient(destination string, timeout time.Duration) *pingClient {
+\treturn &pingClient{
+\t\tdestination: destination,
+\t\ttimeout:     timeout,
+\t\thttpClient:  &http.Client{Timeout: timeout},
+\t}
+}
+
+func newHTTPClient(ctxv context.Context, dispatcher routing.Dispatcher, handler string, timeout time.Duration) *http.Client {
+\ttr := &http.Transport{
+\t\tDisableKeepAlives: true,
+\t\tDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+\t\t\tdest, err := net.ParseDestination(network + ":" + addr)
+\t\t\tif err != nil {
+\t\t\t\treturn nil, err
+\t\t\t}
+\t\t\treturn tagged.Dialer(ctxv, dispatcher, dest, handler)
+\t\t},
+\t}
+\treturn &http.Client{
+\t\tTransport: tr,
+\t\tTimeout:   timeout,
+\t\t// don't follow redirect
+\t\tCheckRedirect: func(req *http.Request, via []*http.Request) error {
+\t\t\treturn http.ErrUseLastResponse
+\t\t},
+\t}
+}
+
+func (s *pingClient) newWarmClient() (*http.Client, *http.Transport) {
+\tctxv := s.ctx
+\tif ctxv == nil {
+\t\tctxv = context.Background()
+\t}
+\ttr := &http.Transport{
+\t\tDisableKeepAlives:   false,
+\t\tMaxIdleConns:        1,
+\t\tMaxIdleConnsPerHost: 1,
+\t\tIdleConnTimeout:     5 * time.Second,
+\t\tDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+\t\t\tdest, err := net.ParseDestination(network + ":" + addr)
+\t\t\tif err != nil {
+\t\t\t\treturn nil, err
+\t\t\t}
+\t\t\treturn tagged.Dialer(ctxv, s.dispatcher, dest, s.handler)
+\t\t},
+\t}
+\tcli := &http.Client{
+\t\tTransport: tr,
+\t\tTimeout:   s.timeout,
+\t\tCheckRedirect: func(req *http.Request, via []*http.Request) error {
+\t\t\treturn http.ErrUseLastResponse
+\t\t},
+\t}
+\treturn cli, tr
+}
+
+// MeasureDelay uses an ephemeral keep-alive connection (1 warmup discarded + 2 warm
+// attempts taking min RTT, matching webtest-tool) for proxy outbounds, closing idle
+// connections immediately upon return. Direct connectivity checks stay single-shot.
+func (s *pingClient) MeasureDelay(httpMethod string) (time.Duration, error) {
+\tif s.dispatcher == nil {
+\t\tif s.httpClient == nil {
+\t\t\tpanic("pingClient not initialized")
+\t\t}
+\t\treq, err := http.NewRequest(httpMethod, s.destination, nil)
+\t\tif err != nil {
+\t\t\treturn rttFailed, err
+\t\t}
+\t\tutils.TryDefaultHeadersWith(req.Header, "nav")
+
+\t\tstart := time.Now()
+\t\tresp, err := s.httpClient.Do(req)
+\t\tif err != nil {
+\t\t\treturn rttFailed, err
+\t\t}
+\t\tif httpMethod == http.MethodGet {
+\t\t\t_, err = io.Copy(io.Discard, resp.Body)
+\t\t\tif err != nil {
+\t\t\t\tresp.Body.Close()
+\t\t\t\treturn rttFailed, err
+\t\t\t}
+\t\t}
+\t\tresp.Body.Close()
+\t\treturn time.Since(start), nil
+\t}
+
+\tcli, tr := s.newWarmClient()
+\tdefer tr.CloseIdleConnections()
+
+\treqCtx := s.ctx
+\tif reqCtx == nil {
+\t\treqCtx = context.Background()
+\t}
+
+\t// Stage 1: Warmup cold connection (failure still fails fast for failover accuracy).
+\twarmReq, err := http.NewRequestWithContext(reqCtx, httpMethod, s.destination, nil)
+\tif err != nil {
+\t\treturn rttFailed, err
+\t}
+\tutils.TryDefaultHeadersWith(warmReq.Header, "nav")
+\twarmStart := time.Now()
+\twarmResp, err := cli.Do(warmReq)
+\tif err != nil {
+\t\treturn rttFailed, err
+\t}
+\t_, copyErr := io.Copy(io.Discard, warmResp.Body)
+\twarmResp.Body.Close()
+\twarmFallback := time.Since(warmStart)
+\tif copyErr != nil {
+\t\treturn rttFailed, copyErr
+\t}
+\tif warmResp.Close {
+\t\treturn warmFallback, nil
+\t}
+
+\t// Stage 2: 2 warm attempts on the kept-alive connection, taking minimum RTT.
+\tconst warmAttempts = 2
+\tvar best time.Duration
+\tfor i := 0; i < warmAttempts; i++ {
+\t\treq, err := http.NewRequestWithContext(reqCtx, httpMethod, s.destination, nil)
+\t\tif err != nil {
+\t\t\tbreak
+\t\t}
+\t\tutils.TryDefaultHeadersWith(req.Header, "nav")
+\t\tif i == warmAttempts-1 {
+\t\t\treq.Close = true
+\t\t}
+\t\tstart := time.Now()
+\t\tresp, err := cli.Do(req)
+\t\tif err != nil {
+\t\t\tbreak
+\t\t}
+\t\t_, cErr := io.Copy(io.Discard, resp.Body)
+\t\tresp.Body.Close()
+\t\telapsed := time.Since(start)
+\t\tif cErr == nil && elapsed > 0 && (best == 0 || elapsed < best) {
+\t\t\tbest = elapsed
+\t\t}
+\t\tif resp.Close {
+\t\t\tbreak
+\t\t}
+\t}
+\tif best > 0 {
+\t\treturn best, nil
+\t}
+\treturn warmFallback, nil
+}""",
+)
+
+must_replace(
+    "app/observatory/burst/healthping.go",
+    """// Check implements the HealthChecker
+func (h *HealthPing) Check(tags []string) error {
+\tif len(tags) == 0 {
+\t\treturn nil
+\t}
+\terrors.LogInfo(h.ctx, "perform one-time health check for tags ", tags)
+\th.doCheck(h.ctx, tags, 0, 1)
+\treturn nil
+}""",
+    """// Check implements the HealthChecker
+func (h *HealthPing) Check(tags []string) error {
+\tif len(tags) == 0 {
+\t\treturn nil
+\t}
+\terrors.LogInfo(h.ctx, "perform one-time health check for tags ", tags)
+\th.doCheck(h.ctx, tags, 0, 1)
+\treturn nil
+}
+
+// CheckFresh runs an immediate parallel probe for all tags and atomically replaces
+// each tag's window with the fresh sample so manual re-probing never shows stale averages.
+func (h *HealthPing) CheckFresh(tags []string) error {
+\tif len(tags) == 0 {
+\t\treturn nil
+\t}
+\terrors.LogInfo(h.ctx, "perform fresh one-time health check for tags ", tags)
+\tch := make(chan *rtt, len(tags))
+\tfor _, tag := range tags {
+\t\thandler := tag
+\t\tclient := newPingClient(
+\t\t\th.ctx,
+\t\t\th.dispatcher,
+\t\t\th.Settings.Destination,
+\t\t\th.Settings.Timeout,
+\t\t\thandler,
+\t\t)
+\t\tgo func() {
+\t\t\terrors.LogDebug(h.ctx, "fresh checking ", handler)
+\t\t\tdelay, err := client.MeasureDelay(h.Settings.HttpMethod)
+\t\t\tif err == nil {
+\t\t\t\tch <- &rtt{handler: handler, value: delay}
+\t\t\t\treturn
+\t\t\t}
+\t\t\tif !h.checkConnectivity() {
+\t\t\t\terrors.LogWarning(h.ctx, "network is down")
+\t\t\t\tch <- &rtt{handler: handler, value: 0}
+\t\t\t\treturn
+\t\t\t}
+\t\t\terrors.LogWarning(h.ctx, fmt.Sprintf(
+\t\t\t\t"error ping %s with %s: %s",
+\t\t\t\th.Settings.Destination,
+\t\t\t\thandler,
+\t\t\t\terr,
+\t\t\t))
+\t\t\tch <- &rtt{handler: handler, value: rttFailed}
+\t\t}()
+\t}
+\tfor i := 0; i < len(tags); i++ {
+\t\tselect {
+\t\tcase r := <-ch:
+\t\t\tif r.value > 0 {
+\t\t\t\th.ResetAndPutResult(r.handler, r.value)
+\t\t\t}
+\t\tcase <-h.ctx.Done():
+\t\t\treturn nil
+\t\t}
+\t}
+\treturn nil
+}
+
+// ResetAndPutResult atomically replaces a tag's sample window with a single fresh measurement.
+func (h *HealthPing) ResetAndPutResult(tag string, rtt time.Duration) {
+\th.access.Lock()
+\tdefer h.access.Unlock()
+\tif h.Results == nil {
+\t\th.Results = make(map[string]*HealthPingRTTS)
+\t}
+\tvalidity := h.Settings.Interval * time.Duration(h.Settings.SamplingCount) * 2
+\tr := NewHealthPingResult(h.Settings.SamplingCount, validity)
+\tr.Put(rtt)
+\th.Results[tag] = r
+}""",
+)
+
 burst_obs = read_text("app/observatory/burst/burstobserver.go")
 must_replace(
     "app/observatory/burst/burstobserver.go",
@@ -537,7 +863,7 @@ func (o *Observer) ProbeAll() error {
 \t\treturn errors.New("outbound.Manager is not a HandlerSelector")
 \t}
 \ttags := hs.Select(o.config.SubjectSelector)
-\to.hp.Check(tags)
+\to.hp.CheckFresh(tags)
 \treturn nil
 }
 

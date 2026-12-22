@@ -47,6 +47,7 @@ const {
   presetMeta,
   rawTrafficStats,
   observatory,
+  probing,
   capabilities,
   proxyIpv6,
   deviceIpv6,
@@ -719,6 +720,7 @@ function handleAckGlobal(cardKey) {
             :nodes="displayNodes"
             :node-groups="nodeGroups"
             :observatory="observatory"
+            :probing="probing"
             :current-node="displayCurrentNode"
             :presets="presets"
             :traffic-stats="rawTrafficStats"

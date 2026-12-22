@@ -178,8 +178,11 @@ assert.equal(storeB.observatory.value.balancers.bal_grp_us_ai.override_target, '
 await storeA.overrideGroup('grp_us_ai', '');
 assert.equal(storeB.observatory.value.balancers.bal_grp_us_ai.override_target, '');
 
-// Live probeGroups updates observatory reactively
+// Live probeGroups updates observatory reactively, sets probing=true while in-flight, and bumps lastProbedAt
+const prevProbedAt = storeA.lastProbedAt.value;
 await storeA.probeGroups();
+assert.equal(storeA.probing.value, false);
+assert.ok(storeA.lastProbedAt.value > prevProbedAt, 'lastProbedAt must bump after probeGroups completes');
 assert.ok(storeB.observatory.value.byTag.get('proxy3')?.alive === true);
 
 // 8. Default probe URL uses plaintext HTTP 204 (avoiding TLS handshake overhead) & observatory hint exists
