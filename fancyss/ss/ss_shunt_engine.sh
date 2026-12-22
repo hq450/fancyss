@@ -19,6 +19,25 @@ regular() {
 	[ -f "$1" ] && { [ ! -L "$1" ] || { [ "$1" = "$tool" ] && [ "$(readlink "$1")" = /data/node-tool ]; }; }
 }
 fail() { echo "shunt: $1" >&2; exit "$2"; }
+eng_log() {
+	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] || return 0
+	if [ -x "$proc" ]; then
+		"$proc" log "$@"
+	else
+		printf '【%s】: %s\n' "$(TZ=UTC-8 date '+%Y%m%d %H:%M:%S')" "$*"
+	fi
+}
+eng_mode_label() {
+	case "$1" in
+	1) echo "GFW列表模式" ;;
+	2) echo "大陆白名单模式" ;;
+	3) echo "游戏模式" ;;
+	5) echo "全局模式" ;;
+	6) echo "回国模式" ;;
+	7) echo "Xray分流模式" ;;
+	*) echo "模式 $1" ;;
+	esac
+}
 . /koolshare/ss/ss_shunt_helpers.sh || exit 1
 . /koolshare/ss/ss_shunt_dual.sh || exit 1
 . /koolshare/ss/ss_shunt_ondemand.sh || exit 1
@@ -67,11 +86,14 @@ owned() {
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$cfg"
 }
 stop_worker() {
-	local pid ticks n=0
+	local pid ticks n=0 label=""
 	[ -e "$1" ] || return 0
 	regular "$1" && read -r pid ticks <"$1" || return 1
 	case "$pid:$ticks" in *[!0-9:]*|:*|*:) return 1 ;; esac
 	if [ "$(h_start "$pid")" = "$ticks" ]; then
+		label="${2##*/}"
+		if [ "$label" = xray ]; then label="Xray 主"; else label="${label} "; fi
+		eng_log "关闭 ${label}进程（PID ${pid}）..."
 		owned "$@" && kill -TERM "$pid" || return 1
 		while [ "$(h_start "$pid")" = "$ticks" ]; do
 			n=$((n+1));[ "$n" -lt 40 ] || return 1
@@ -110,9 +132,11 @@ host_routes() {
 # All names come from the verified dual projection. Never populate the
 # legacy ipsets or flush a set for which this generation has no marker.
 make_sets() {
-	local logical name type f v="$1"
+	local logical name type f v="$1" names=""
 	select_family "$v" || return 1
 	jq -r ".v$v.sets | to_entries[] | [.key,.value]|@tsv" dual/dual.json >"v$v.sets" || return 1
+	names=$(awk '{printf "%s%s", (NR>1?"|":""), $1}' "v$v.sets")
+	eng_log "创建并加载 IPv${v} ipset 规则集合（${names}）..."
 	while read -r logical name; do
 		case "$name" in "$prefix"_s[0-9]*) ;; *) return 1 ;; esac
 		type=hash:net expiry=""
@@ -143,11 +167,15 @@ make_sets() {
 }
 
 cleanup_slot() (
-	local dir="$1" key family xt prefix addrtype all item dns_bin
+	local dir="$1" key family xt prefix addrtype all item dns_bin set_cnt=0 fam_list=""
 	case "$dir" in a|b) ;; *) exit 1 ;; esac
 	[ -d "$dir" ] || exit 0
 	private_dir "$dir" && cd "$dir" && regular owner && read -r key <owner &&
 		[ "$key" = "${id%?}$dir" ] || exit 1
+	for family in 6 4;do
+		[ ! -f "v$family.sets" ] || fam_list="${fam_list:+${fam_list}/}IPv${family}"
+	done
+	eng_log "清理 ${fam_list:-IPv4} 防火墙规则（nat / mangle / filter）及策略路由（网桥 ${iface}）..."
 	for family in 6 4;do
 		select_family "$family" &&
 		dual_table nat del && dual_table mangle del && dual_table filter del && host_routes del || exit 1
@@ -161,8 +189,10 @@ cleanup_slot() (
 		for item in "$prefix"_s*.owned; do
 			[ -f "$item" ] || continue
 			regular "$item" && ipset destroy "${item%.owned}" && rm "$item" || exit 1
+			set_cnt=$((set_cnt+1))
 		done
 	done
+	eng_log "清理防护链并销毁 ipset 规则集合（${set_cnt} 个）..."
 	cd .. && rm -rf "$dir"
 )
 
@@ -192,7 +222,7 @@ host_smartdns() (
 	. /koolshare/scripts/ss_dns_smartdns.sh || exit 1
 	base64_decode() { base64 -d; }
 	run() { "$@"; }
-	echo_date() { echo "$*" >&2; }
+	echo_date() { eng_log "$*"; }
 	proxy_core_supports_udp() { jq -e '.capabilities.tproxyV4!=false' snapshot >/dev/null; }
 	ss_basic_smrt_chn_dns=$(dbus get ss_basic_smrt_chn_dns)
 	ss_basic_smrt_gfw_dns=$(dbus get ss_basic_smrt_gfw_dns)
@@ -228,7 +258,7 @@ host_smartdns() (
 			if [ "$v6" != 1 ] && [ "$group" = gfw ];then echo 'address /domain-set:black_list/#6';fi
 		done
 	} >dns.conf || exit 1
-	smartdns_attach_ondemand "$PWD/dns.conf" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/smartdns" "$v6"
+	smartdns_attach_ondemand "$PWD/dns.conf" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/smartdns" "$v6" >/dev/null
 )
 
 host_dns_bin() {
@@ -255,14 +285,18 @@ render_dns() {
 		[ -s "$fss_joint_previous/snapshot" ] &&
 		jq -e --slurpfile prev "$fss_joint_previous/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev' snapshot >/dev/null 2>&1; then
 		cp "$fss_joint_previous/chn" "$PWD/chn" && cp "$fss_joint_previous/gfw" "$PWD/gfw" || return 1
+		eng_log "复用基础域名规则缓存（chnlist|gfwlist）..."
 	else
+		eng_log "通过 geotool 导出基础域名规则（chnlist|gfwlist）..."
 		printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan &&
-			"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan || return 1
+			"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
 	fi
 	if [ "$(jq -r .capabilities.dnsPlan snapshot)" = smartdns ];then
+		eng_log "生成 smartdns 运行配置（监听 ${addr}:1053）..."
 		host_smartdns "$v6"
 		return $?
 	fi
+	eng_log "生成 chinadns-ng 运行配置（监听 ${addr}:1053）..."
 	china=$(upstreams china) && trust=$(upstreams trust) || return 1
 	jq -e '.xrayLists.blackDomains|length>0' snapshot >/dev/null && black=",black"
 	{
@@ -289,7 +323,7 @@ render_dns() {
 		echo 'cache 256'
 		echo 'verdict-cache 0'
 	} >dns.conf || return 1
-	chinadns_attach_ondemand "$PWD/dns.conf" "$trust" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/chinadns-ng" "$v6"
+	chinadns_attach_ondemand "$PWD/dns.conf" "$trust" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/chinadns-ng" "$v6" >/dev/null
 }
 
 # Cold and hot candidates use the same projection and receipt checks.
@@ -346,7 +380,7 @@ listeners() {
 }
 
 launch() (
-	local key="${id%?}$slot" family xt prefix addrtype all t port proto af
+	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid fam_list=""
 	cd "$slot" || exit 1
 	while read -r port proto af; do
 		[ -z "$("$proc" inodes --proto "$proto" --ports "$port")" ] || exit 1
@@ -354,16 +388,23 @@ launch() (
 	for family in 4 6;do
 		[ ! -f "v$family.sets" ] || { select_family "$family" && dual_table guard add; } || exit 1
 	done
+	dns_name=chinadns-ng
+	[ ! -f smart ] || dns_name=smartdns
 	worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
 		host_dns_start || exit 1
+	read -r pid ticks <core.worker
+	read -r dns_pid _ <dns.worker
+	eng_log "开启 Xray 主进程（PID ${pid}）与 ${dns_name} 进程（PID ${dns_pid}），等待监听端口就绪..."
 	# Give exec a chance to replace the spawning shell before checking inode.
-	read -r pid ticks <core.worker && "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null &&
+	"$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null &&
 		listeners || exit 1
 	for family in 4 6;do
 		[ -f "v$family.sets" ] || continue
+		fam_list="${fam_list:+${fam_list}/}IPv${family}"
 		select_family "$family" && host_routes add &&
 			dual_table filter add && dual_table mangle add && dual_table nat add || exit 1
 	done
+	eng_log "已加载 ${fam_list:-IPv4} 防火墙规则（filter / mangle / nat）与策略路由，开启 DNS 劫持（${iface} -> ${addr}:1053）..."
 )
 
 probe_dns() {
@@ -385,7 +426,10 @@ probe_http() {
 }
 
 probe() {
-	probe_dns && probe_http
+	eng_log "检测 DNS 解析与代理通道连通性..."
+	probe_dns || { eng_log "DNS 解析检测失败，请检查 DNS 上游设置！"; return 1; }
+	probe_http || { eng_log "代理通道连通性检测失败，请检查当前节点是否可用！"; return 1; }
+	eng_log "DNS 解析与代理通道连通性检测通过！"
 }
 
 verify() (
@@ -452,8 +496,18 @@ esac
 slot=a
 [ "$active" != a ] || slot=b
 cleanup_slot "$slot" && fss_shunt_helpers helpers-abort cold || exit 1
-jq -ce .snapshot "$source_file" >request.json &&
-	fss_shunt_helpers helpers-stage cold "$iface" "${id%?}$slot" && read -r gen <helpers.pending || exit 1
+jq -ce .snapshot "$source_file" >request.json || exit 1
+if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
+	eng_mode=$(jq -r '.mainMode // 2' request.json 2>/dev/null || echo 2)
+	eng_main=$(jq -r '.mainId as $m | (([.nodes[]? | select(.id==$m)][0].name) // ("节点#" + ($m // "")))' request.json 2>/dev/null || echo "未知")
+	eng_v6=$(jq -r 'if .proxyIpv6 then "开启" else "关闭" end' request.json 2>/dev/null || echo "关闭")
+	eng_devs=$(jq -r '[.profiles.devices[]? | select(.enabled != false)] | length' request.json 2>/dev/null || echo 0)
+	eng_dev_note=""
+	[ "${eng_devs:-0}" -le 0 ] 2>/dev/null || eng_dev_note="，专属设备分流：${eng_devs} 台"
+	eng_log "当前代理模式：$(eng_mode_label "$eng_mode")，主节点：${eng_main}（网桥 ${iface}，IPv6 代理：${eng_v6}${eng_dev_note}）"
+	eng_log "生成并校验 Xray、防火墙与分流运行配置..."
+fi
+fss_shunt_helpers helpers-stage cold "$iface" "${id%?}$slot" && read -r gen <helpers.pending || exit 1
 if prepare_slot && { [ -z "$active" ] || cleanup_slot "$active"; } &&
 	launch && echo "$slot" >active.next && mv active.next active &&
 	fss_shunt_helpers helpers-commit cold;then

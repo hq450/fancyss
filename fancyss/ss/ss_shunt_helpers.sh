@@ -33,6 +33,7 @@ h_check() {
 		tr '\000' '\n' <"/proc/$pid/cmdline" | awk -v f="$cfg" 'prev=="-c" && $0==f {yes=1} {prev=$0} END {exit !yes}' || return 1
 	if [ "$op" = stop ]; then
 		[ "$(h_start "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef "$bin" ] || return 1
+		if type eng_log >/dev/null 2>&1; then eng_log "关闭辅助代理进程 ${proto}（PID ${pid}）..."; fi
 		kill -TERM "$pid" 2>/dev/null || [ ! -d "/proc/$pid" ] || return 1
 		for n in 1 2 3 4 5 6 7 8 9 10; do
 			[ "$(h_start "$pid")" = "$ticks" ] || return 0
@@ -193,6 +194,7 @@ h_stage() {
 			pid=$!
 			ticks=$(h_start "$pid")
 			[ -n "$ticks" ] || fail start_failed 69
+			if type eng_log >/dev/null 2>&1; then eng_log "启动辅助代理进程 ${proto}（本地 127.0.0.1:${port}，PID ${pid}）..."; fi
 			entry=$(echo "$entry"|jq -ce --arg gen "$gen" --arg ticks "$ticks" --argjson pid "$pid" \
 				'.+{gen:$gen,ticks:$ticks,pid:$pid}') || exit 70
 			printf '%s\n' "$entry" >>"$gen/new" || exit 70
@@ -207,7 +209,7 @@ h_stage() {
 		printf '%s\n' "$entry" >>"$gen/stage" || exit 70
 	done <"$gen/rows"
 	trap - EXIT
-	echo 'helpers: staged'
+	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] || echo 'helpers: staged'
 }
 
 h_commit() {
@@ -228,7 +230,7 @@ h_commit() {
 	rm -f helpers.pending
 	h_gc || fail cleanup_required 70
 	if [ "$compiler" = shunt-cold ]; then h_reap || fail cleanup_required 70; else h_schedule; fi
-	echo 'helpers: committed'
+	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] || echo 'helpers: committed'
 }
 
 # Do not inherit any writer lock during the grace period. Re-enter through
@@ -309,7 +311,7 @@ fss_shunt_helpers() (
 		[ -z "$gen" ] || h_cancel "$gen" || fail cleanup_required 70
 		printf '%s\n' "$state" | jq -c '.active[],.retiring[]' | h_stop_rows || fail cleanup_required 70
 		rm -f helpers.json && h_gc || fail cleanup_required 70
-		echo 'helpers: cleared' ;;
+		[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] || echo 'helpers: cleared' ;;
 	esac
 )
 

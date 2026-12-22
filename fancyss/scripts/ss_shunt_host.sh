@@ -179,7 +179,101 @@ host_first_start() {
 }
 
 host_engine() {
+	if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
+		case "${1:-}" in
+		replace|stop|verify)
+			/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null
+			return $? ;;
+		esac
+	fi
 	/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null
+}
+
+host_banner() {
+	echo_date "======================= 梅林固件 - 【科学上网】 ========================"
+	echo_date ""
+	case "${1:-}" in
+	start) echo_date "------------------------- 启动【科学上网】 -----------------------------" ;;
+	restart) echo_date "------------------------- 重启【科学上网】 -----------------------------" ;;
+	stop) echo_date "------------------------- 关闭【科学上网】 -----------------------------" ;;
+	esac
+}
+
+host_footer() {
+	case "${1:-}" in
+	start)
+		echo_date "------------------------ 【科学上网】 启动完毕 ------------------------"
+		echo_date ""
+		echo_date "Across the Great Wall we can reach every corner in the world!"
+		echo_date ""
+		echo_date "======================= 梅林固件 - 【科学上网】 ========================"
+		;;
+	stop)
+		echo_date "------------------------ 【科学上网】已关闭 ----------------------------"
+		echo_date ""
+		echo_date "你已经成功关闭科学上网服务~"
+		echo_date "See you again!"
+		echo_date ""
+		echo_date "======================= 梅林固件 - 【科学上网】 ========================"
+		;;
+	esac
+}
+
+host_pre_stop_hooks() {
+	[ -d /koolshare/ss/postscripts ] || return 0
+	(
+		cd /koolshare/ss/postscripts || exit 0
+		for i in $(find ./ -maxdepth 1 -name 'P*' 2>/dev/null | sort -r); do
+			[ -r "$i" ] || continue
+			echo_date "------------- 【科学上网】 关闭前触发脚本: $i ------------"
+			"$i" stop
+			echo_date "----------------- 触发脚本: $i 运行完毕 -----------------"
+		done
+	) || :
+}
+
+host_post_start_hooks() {
+	[ -d /koolshare/ss/postscripts ] || return 0
+	(
+		cd /koolshare/ss/postscripts || exit 0
+		for i in $(find ./ -maxdepth 1 -name 'P*' 2>/dev/null | sort); do
+			[ -r "$i" ] || continue
+			echo_date "------------- 【科学上网】 启动后触发脚本: $i -------------"
+			"$i" start
+			echo_date "----------------- 触发脚本: $i 运行完毕 -----------------"
+		done
+	) || :
+}
+
+host_sync_autostart() {
+	[ -d /koolshare/init.d ] && [ -f /koolshare/ss/ssconfig.sh ] || return 0
+	[ -L /koolshare/init.d/S99shadowsocks.sh ] || ln -sf /koolshare/ss/ssconfig.sh /koolshare/init.d/S99shadowsocks.sh 2>/dev/null || :
+	[ -L /koolshare/init.d/N99shadowsocks.sh ] || ln -sf /koolshare/ss/ssconfig.sh /koolshare/init.d/N99shadowsocks.sh 2>/dev/null || :
+}
+
+host_sync_cron() {
+	local mode="${1:-start}"
+	type cru >/dev/null 2>&1 && [ -f /koolshare/scripts/ss_cron.sh ] || return 0
+	if [ "$mode" = stop ]; then
+		echo_date "清理插件定时任务..."
+		(
+			. /koolshare/scripts/ss_cron.sh
+			kill_cron_job >/dev/null 2>&1 || :
+			remove_ss_reboot_job >/dev/null 2>&1 || :
+			if cru l 2>/dev/null | grep -q ss_tri_check; then
+				sed -i '/ss_tri_check/d' /var/spool/cron/crontabs/* >/dev/null 2>&1 || :
+			fi
+		) || :
+	else
+		echo_date "同步开机自启与定时任务..."
+		host_sync_autostart
+		(
+			. /koolshare/scripts/ss_cron.sh
+			read_cron_settings >/dev/null 2>&1 || exit 0
+			write_cron_job >/dev/null 2>&1 || :
+			set_ss_reboot_job >/dev/null 2>&1 || :
+		) || :
+	fi
 }
 
 host_attached() {
@@ -252,7 +346,16 @@ txn_catalog_launch() {
 		fi
 	fi
 	! type apply_progress >/dev/null 2>&1 || apply_progress full "正在重建代理与运行环境" || :
-	echo_date "当前变更涉及运行拓扑或强制重启，正在重建代理与运行环境..."
+	if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
+		if [ -s /tmp/fancyss-host/active ]; then
+			host_banner restart
+			host_pre_stop_hooks
+			host_stop_aux 1
+		else
+			host_banner start
+		fi
+		host_banner_shown=1
+	fi
 	host_engine replace "$ingress" "$candidate"
 }
 
@@ -415,7 +518,9 @@ host_start_aux() {
 }
 
 host_stop_aux() {
+	local verbose="${1:-0}"
 	[ -x /koolshare/bin/status-tool ] && [ -f /koolshare/scripts/ss_status_daemon.sh ] || return 0
+	[ "$verbose" != 1 ] || echo_date "关闭状态检测与故障转移进程..."
 	host_kill_status_main
 	/bin/sh /koolshare/scripts/ss_status_daemon.sh stop 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 || :
 	rm -f /tmp/upload/ss_status.txt >/dev/null 2>&1 || :
@@ -548,35 +653,57 @@ host_catalog_sync() {
 # from the prior boot or mutable request from an editor.
 host_service() (
 	umask 077
-	local settings_applied=0 catalog_hot=0 catalog_tier=4 catalog_verify_mode=full ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
+	local settings_applied=0 catalog_hot=0 catalog_tier=4 catalog_verify_mode=full host_banner_shown=0 ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
+	local FSS_HOST_VERBOSE_LOG=1
+	[ "$action" != catalog_sync ] || FSS_HOST_VERBOSE_LOG=0
+	export FSS_HOST_VERBOSE_LOG
 	ledger=$(cd -P /koolshare/configs/fancyss/shunt-ledger && pwd -P) || exit 1
 	txn_dir=$ledger
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock
 	flock -x 8 && flock -x 9 || exit 1
 	if [ ! -s "$ledger/state.json" ];then
 		if [ "$action" = catalog_sync ]; then exit 0; fi
+		if [ "$action" = stop ]; then
+			host_banner stop
+			host_pre_stop_hooks
+			host_stop_aux 1
+			if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
+				read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
+				host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
+			fi
+			host_sync_cron stop
+			dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+			host_footer stop
+			exit 0
+		fi
 		if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
 			read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
-			host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
+			FSS_HOST_VERBOSE_LOG=0 host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
 		fi
-		if [ "$action" = stop ]; then host_stop_aux; exit 0; fi
 		[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 		txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
 		cd "$txn_work" || exit 1
 		cleanup_host=$txn_work
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
-		host_first_start || { echo_date "高级分流启动未通过核验，原档案已保留。"; exit 1; }
+		host_banner start
+		host_first_start || { echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
 		host_save_sig
+		host_sync_cron start
+		host_post_start_hooks
+		echo_date "启动状态检测与 WebSocket 服务..."
 		host_start_aux 1
-		echo_date "已自动载入高级分流配置。"
+		host_footer start
 		exit 0
 	fi
-	host_attached || { echo_date "高级分流运行记录不完整。";exit 1; }
+	host_attached || { echo_date "运行配置记录不完整，无法操作插件服务。";exit 1; }
 	if [ "$action" = stop ]; then
-		host_stop_aux
+		host_banner stop
+		host_pre_stop_hooks
+		host_stop_aux 1
 		rm -f /tmp/fancyss-host/apply.state 2>/dev/null || :
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
-		echo_date "高级分流已停止，保留已应用版和草稿。"
+		host_sync_cron stop
+		host_footer stop
 		exit 0
 	fi
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
@@ -584,8 +711,8 @@ host_service() (
 	cd "$txn_work" || exit 1
 	cleanup_host=$txn_work
 	trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
-	if [ -s "$ledger/txn.json" ]; then txn_recover || exit 1; fi
-	if [ -s "$ledger/catalog.pending" ]; then fss_catalog_recover || exit 1; fi
+	if [ -s "$ledger/txn.json" ]; then FSS_HOST_VERBOSE_LOG=0 txn_recover || exit 1; fi
+	if [ -s "$ledger/catalog.pending" ]; then FSS_HOST_VERBOSE_LOG=0 fss_catalog_recover || exit 1; fi
 	if [ "$action" = catalog_sync ]; then
 		host_catalog_sync
 		exit $?
@@ -608,7 +735,7 @@ host_service() (
 			if [ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.event" ] &&
 				[ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.processing" ]; then
 				if [ -n "$old_run" ] && [ "$cur_main" = "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ]; then
-					if txn_verify applied local; then
+					if FSS_HOST_VERBOSE_LOG=0 txn_verify applied local; then
 						! type apply_progress >/dev/null 2>&1 || apply_progress unchanged || :
 						dbus set ss_basic_status=1 || exit 1
 						host_start_aux 0
@@ -636,25 +763,28 @@ host_service() (
 	fi
 	if [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ];then
 		if [ "$runtime_changed" = 1 ]; then
-			FSS_FORCE_RESTART=1 host_refresh_settings "$action" 0 || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
+			FSS_FORCE_RESTART=1 host_refresh_settings "$action" 0 || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
 		else
-			host_refresh_settings "$action" "$main_only" || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
+			host_refresh_settings "$action" "$main_only" || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
 		fi
 		if [ "$settings_applied" = 1 ];then
 			dbus set ss_basic_status=1
 			host_save_sig "$cur_sig"
 			if [ "$catalog_hot" = 1 ]; then
 				host_start_aux 0
-				echo_date "已通过 Xray 热重载更新主节点和运行环境（Tier ${catalog_tier}），保留独立草稿。"
+				echo_date "已通过 Xray 热重载更新运行配置（Tier ${catalog_tier}，Xray 进程未中断）。"
 			else
+				host_sync_cron start
+				host_post_start_hooks
+				echo_date "启动状态检测与 WebSocket 服务..."
 				host_start_aux 1
-				echo_date "已更新高级分流的主节点和运行环境，保留独立草稿。"
+				[ "$host_banner_shown" != 1 ] || host_footer start
 			fi
 			exit 0
 		fi
 	fi
 	if [ "$action" = apply ] && [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] && [ "${FSS_FORCE_RESTART:-0}" != 1 ]; then
-		if [ -s /tmp/fancyss-host/active ] && [ "$runtime_changed" = 0 ] && txn_verify applied local; then
+		if [ -s /tmp/fancyss-host/active ] && [ "$runtime_changed" = 0 ] && FSS_HOST_VERBOSE_LOG=0 txn_verify applied local; then
 			host_save_sig "$cur_sig"
 			! type apply_progress >/dev/null 2>&1 || apply_progress unchanged || :
 			dbus set ss_basic_status=1 || exit 1
@@ -667,25 +797,34 @@ host_service() (
 	case "$action" in
 	failover) exit 1 ;;
 	start|start_nat|apply)
-		if txn_verify applied; then
+		if FSS_HOST_VERBOSE_LOG=0 txn_verify applied; then
 			host_save_sig
-			echo_date "高级分流运行核验通过，保留当前出口和未应用草稿。"
+			echo_date "【科学上网】运行状态核验通过，继续保持当前服务运行。"
 			dbus set ss_basic_status=1 || exit 1
 			host_start_aux 0
 			exit 0
 		fi ;;
 	esac
-	! type apply_progress >/dev/null 2>&1 || apply_progress full "正在重建代理与运行环境" || :
-	echo_date "正在重新应用高级分流运行环境..."
+	! type apply_progress >/dev/null 2>&1 || apply_progress full "正在重启科学上网服务" || :
+	if [ -s /tmp/fancyss-host/active ]; then
+		host_banner restart
+		host_pre_stop_hooks
+		host_stop_aux 1
+	else
+		host_banner start
+	fi
 	if txn_host_restore && txn_verify applied; then
 		host_save_sig
 		dbus set ss_basic_status=1 || exit 1
+		host_sync_cron start
+		host_post_start_hooks
+		echo_date "启动状态检测与 WebSocket 服务..."
 		host_start_aux 1
-		echo_date "高级分流已恢复运行版 #$(jq -r .snapshot.profiles.rev expected)，暂存版保持不变。"
+		host_footer start
 	else
-		host_stop_aux
+		host_stop_aux 1
 		dbus set ss_basic_status=0
-		echo_date "高级分流恢复失败，保留已应用版，未切换到暂存版。"
+		echo_date "【科学上网】启动未通过核验，请检查节点配置或网络状态。"
 		exit 1
 	fi
 )
