@@ -74,6 +74,7 @@ function createShuntStore(bridge, productionGuard = false) {
   const nodesHostSnapshot = ref(null);
   const accountHostSnapshot = ref(null);
   const nodeEditorState = ref({ open: false, mode: 'add', nodeId: '' });
+  const qrModalState = ref({ open: false, nodeId: '' });
   const pendingGroupDraft = ref(null);
 
   const nodeReferenceMap = computed(() => {
@@ -167,6 +168,16 @@ function createShuntStore(bridge, productionGuard = false) {
 
   function closeNodeEditorModal() {
     nodeEditorState.value = { open: false, mode: 'add', nodeId: '' };
+  }
+
+  function openQrModal(nodeId) {
+    const id = String(nodeId || '').trim();
+    if (!id) return;
+    qrModalState.value = { open: true, nodeId: id };
+  }
+
+  function closeQrModal() {
+    qrModalState.value = { open: false, nodeId: '' };
   }
 
   function openGroupCreatorWithDraft(draft) {
@@ -830,6 +841,7 @@ function createShuntStore(bridge, productionGuard = false) {
         latencies: pushLatencies,
         syncNodes: syncNodesHost,
         openNodeModal: (id) => (id ? openEditNodeModal(id) : openAddNodeModal()),
+        openQrModal: (id) => openQrModal(id),
         apply: triggerEditorApply,
         preview: triggerEditorApply,
       });
@@ -882,12 +894,15 @@ function createShuntStore(bridge, productionGuard = false) {
     nodesHostSnapshot,
     accountHostSnapshot,
     nodeEditorState,
+    qrModalState,
     nodeReferenceMap,
     pendingGroupDraft,
     syncNodesHost,
     openAddNodeModal,
     openEditNodeModal,
     closeNodeEditorModal,
+    openQrModal,
+    closeQrModal,
     openGroupCreatorWithDraft,
     consumePendingGroupDraft,
     proxyIpv6,

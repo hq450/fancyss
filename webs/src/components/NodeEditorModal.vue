@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import NodeProtocolForm from './NodeProtocolForm.vue';
+import QrCodeModal from './QrCodeModal.vue';
 import {
   MAIN_MODE_OPTIONS,
   PROTOCOL_TABS,
@@ -342,6 +343,7 @@ async function handleSubmit() {
       </div>
     </div>
   </Teleport>
+  <QrCodeModal :bridge="bridge" :production-guard="productionGuard" />
 </template>
 
 <style scoped>

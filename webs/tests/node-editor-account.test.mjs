@@ -23,6 +23,7 @@ import {
   validateNodeForm,
 } from '../src/shunt/node-form-schema.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
+import { encodeQrMatrix } from '../src/shunt/qr-encoder.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const websDir = path.resolve(__dirname, '..');
@@ -420,10 +421,57 @@ test('Static wiring invariants across Vue SFCs, entries, tokens, ss-shunt-page.j
   assert.match(asp, /window\.fssGetNodeEditorData\s*=/);
   assert.match(asp, /window\.fssSaveNodeFromVue\s*=/);
 
-  for (const sfc of ['NodeProtocolForm.vue', 'NodeEditorModal.vue', 'AccountSettingsApp.vue']) {
+  for (const sfc of ['NodeProtocolForm.vue', 'NodeEditorModal.vue', 'AccountSettingsApp.vue', 'QrCodeModal.vue']) {
     const src = fs.readFileSync(path.join(websDir, 'src/components', sfc), 'utf8');
     assert(!src.includes('--fss-brand-ink'), `${sfc} must not use undefined --fss-brand-ink token`);
   }
+  assert.match(tokens, /--fss-qr-dark-bg/);
+  const qrSrc = fs.readFileSync(path.join(websDir, 'src/components/QrCodeModal.vue'), 'utf8');
+  assert.match(qrSrc, /useModalA11y\(\(\) => isOpen\.value,\s*modalRef,/);
+  assert.match(hostJs, /openQrModal/);
+  assert.match(hostJs, /getNodeQrData/);
+  assert.match(asp, /window\.fssGetNodeQrData\s*=/);
+  assert.match(asp, /fssShuntPage\.openQrModal/);
+});
+
+// 9. QR encoder bit-exact matrix, UTF-8, M->L fallback & mockNodesHost.getNodeQrData
+test('encodeQrMatrix produces valid QR matrices across protocols, UTF-8, and capacity fallback', () => {
+  const vless = 'vless://11111111-2222-3333-4444-555555555555@edge.example.com:443?encryption=none&security=reality&sni=www.microsoft.com&fp=chrome#香港专线';
+  const qr = encodeQrMatrix(vless, 'M');
+  assert.equal(qr.level, 'M');
+  assert.equal(qr.size, qr.version * 4 + 17);
+  assert.equal(qr.modules.length, qr.size);
+  assert.ok(qr.path.startsWith('M') && qr.path.endsWith('z'));
+  // Verify 7x7 finder pattern at top-left, bottom-left, top-right
+  for (const [r0, c0] of [[0, 0], [qr.size - 7, 0], [0, qr.size - 7]]) {
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 7; c++) {
+        const expected = r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4);
+        assert.equal(qr.modules[r0 + r][c0 + c], expected);
+      }
+    }
+  }
+  // Long payload (>2331 bytes) auto-falls back from M to L cleanly
+  const huge = encodeQrMatrix('vless://uuid@example.com:443?' + 'a'.repeat(2400), 'M');
+  assert.equal(huge.level, 'L');
+  assert.ok(huge.version >= 35 && huge.version <= 40);
+  // Empty payload throws
+  assert.throws(() => encodeQrMatrix(''), /Empty/);
+});
+
+test('mockNodesHost.getNodeQrData returns standard URI, missing error, and encodes cleanly', () => {
+  const b = createMockBridge();
+  const snap = b.nodesHost.getSnapshot();
+  const firstId = snap.sections[0].nodes[0].id;
+  const qrInfo = b.nodesHost.getNodeQrData(firstId);
+  assert.equal(qrInfo.ok, true);
+  assert.equal(qrInfo.kind, 'uri');
+  assert.ok(qrInfo.uri.includes('://'));
+  const encoded = encodeQrMatrix(qrInfo.uri, 'M');
+  assert.ok(encoded.size >= 21 && encoded.path.length > 50);
+
+  const missing = b.nodesHost.getNodeQrData('99999');
+  assert.equal(missing.ok, false);
 });
 
 console.log(`node-editor-account.test.mjs: ${passed} tests passed!`);

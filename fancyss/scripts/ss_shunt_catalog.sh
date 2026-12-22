@@ -5,6 +5,10 @@ fss_catalog_bound() {
 	local dir="${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger"
 	[ -e "$dir/state.json" ] || [ -L "$dir/state.json" ] || [ -L "$dir" ] || [ -e "$dir/catalog.pending" ]
 }
+fss_catalog_archived() {
+	local dir="${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger"
+	[ ! -L "$dir" ] && [ -f "$dir/archive.json" ] && [ ! -L "$dir/archive.json" ]
+}
 fss_catalog_notify() (
 	fss_catalog_bound || exit 0
 	case "$1" in nodes|presets|rules|compact) ;; *) exit 1 ;; esac
@@ -17,13 +21,58 @@ fss_catalog_notify() (
 
 fss_catalog_usage() (
 	local dir tool
-	fss_catalog_bound || { echo '{"ok":true,"inUse":false,"legacy":true}';exit; }
-	dir=$(cd -P "${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger" && pwd -P) || exit 1
-	tool="${KSROOT:-/koolshare}/bin/node-tool"
 	case "$1" in node|preset) ;; *) exit 1 ;; esac
-	jq -cn --arg kind "$1" --arg id "$2" --arg identity "${3:-}" \
-		'{op:"catalog-usage",query:{kind:$kind,id:$id,identity:$identity}}' |
-		"$tool" shunt-journal --output-dir "$dir" --stdin
+	if fss_catalog_bound; then
+		dir=$(cd -P "${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger" && pwd -P) || exit 1
+		tool="${KSROOT:-/koolshare}/bin/node-tool"
+		jq -cn --arg kind "$1" --arg id "$2" --arg identity "${3:-}" \
+			'{op:"catalog-usage",query:{kind:$kind,id:$id,identity:$identity}}' |
+			"$tool" shunt-journal --output-dir "$dir" --stdin
+		exit $?
+	fi
+	if fss_catalog_archived; then
+		dir=$(cd -P "${KSROOT:-/koolshare}/configs/fancyss/shunt-ledger" && pwd -P) || exit 1
+		tool="${KSROOT:-/koolshare}/bin/node-tool"
+		printf '{"op":"archive-load"}\n' | "$tool" shunt-journal --output-dir "$dir" --stdin |
+			jq -ce --arg kind "$1" --arg id "$2" --arg identity "${3:-}" '
+			select(.ok == true) |
+			def match_node: ((.node_id? // "") | tostring) == $id or ($identity != "" and (.identity? // "") == $identity);
+			def side_hits($side; $p):
+				if ($p | type) != "object" then []
+				elif $kind == "node" then
+					[($p.devices // [])[] as $d |
+					 ($d.enabled != false) as $don |
+					 (if ($d.default_target? | type) == "object" and ($d.default_target | match_node)
+					  then {side:$side, cardId:($d.id // ""), field:"default_target", active:$don} else empty end),
+					 (($d.rules // [])[] | select((.target? | type) == "object" and (.target | match_node)) |
+					  {side:$side, cardId:($d.id // ""), ruleId:(.id // ""), field:"rule_target", active:($don and .enabled != false)})] +
+					[($p.remaining_xray // {}) as $r |
+					 (if ($r.default_target? | type) == "object" and ($r.default_target | match_node)
+					  then {side:$side, cardId:"remaining_xray", field:"default_target", active:true} else empty end),
+					 (($r.rules // [])[] | select((.target? | type) == "object" and (.target | match_node)) |
+					  {side:$side, cardId:"remaining_xray", ruleId:(.id // ""), field:"rule_target", active:(.enabled != false)})] +
+					[($p.node_groups // [])[] as $g |
+					 ($g.enabled != false) as $gon |
+					 (($g.members // [])[] | select(match_node) |
+					  {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_member", active:$gon}),
+					 (($g.pinned_members // [])[] | select(match_node) |
+					  {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_pin", active:$gon}),
+					 (if ($g.fallback_target? | type) == "object" and ($g.fallback_target | match_node)
+					  then {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_fallback", active:$gon} else empty end)]
+				else
+					[($p.devices // [])[] as $d |
+					 ($d.enabled != false) as $don |
+					 (($d.rules // [])[] | select(.match_type == "preset" and .preset_id == $id) |
+					  {side:$side, cardId:($d.id // ""), ruleId:(.id // ""), field:"rule_preset", active:($don and .enabled != false)})] +
+					[(($p.remaining_xray.rules // [])[] | select(.match_type == "preset" and .preset_id == $id) |
+					  {side:$side, cardId:"remaining_xray", ruleId:(.id // ""), field:"rule_preset", active:(.enabled != false)})]
+				end;
+			(.appliedRev != .savedRev) as $sep |
+			(side_hits("applied"; .appliedProfiles) + (if $sep then side_hits("saved"; .profiles) else [] end)) as $hits |
+			{ok:true, inUse:($hits | length > 0), report:{hits:$hits, separate:$sep}}'
+		exit $?
+	fi
+	echo '{"ok":true,"inUse":false,"legacy":true,"report":{"hits":[],"separate":false}}'
 )
 
 # This pipe is private. The unredacted catalog must never reach an admin
@@ -145,10 +194,11 @@ fss_catalog_check_rules() (
 # Verify again inside the writer critical section. Never let a stale page
 # submit an unqualified DBus removal ahead of the reference check.
 fss_catalog_delete() (
-	local id="$1" identity="$2" tool="${KSROOT:-/koolshare}/bin/node-tool" out
+	local id="$1" identity="$2" tool="${KSROOT:-/koolshare}/bin/node-tool" out cur_node
 	exec 6>/var/lock/fancyss.lock 7>/var/lock/fancyss-online-update.lock 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock || exit 1
-	flock -n 6 && flock -n 7 && flock -n 8 && flock -n 9 && fss_catalog_bound || exit 1
-	[ -n "$identity" ] && [ "$id" != "$(dbus get fss_node_current)" ] &&
+	flock -n 6 && flock -n 7 && flock -n 8 && flock -n 9 && { fss_catalog_bound || fss_catalog_archived; } || exit 1
+	cur_node=$(dbus get ssconf_basic_node 2>/dev/null || true)
+	[ -n "$identity" ] && [ "$id" != "$(dbus get fss_node_current)" ] && [ "$id" != "$cur_node" ] &&
 		[ "$id" != "$(dbus get fss_node_failover_backup)" ] &&
 		[ "$identity" != "$(dbus get fss_node_failover_identity)" ] || exit 1
 	fss_catalog_usage node "$id" "$identity" | jq -es 'length==1 and .[0].ok and (.[0].inUse==false)' >/dev/null || exit 1
@@ -159,5 +209,8 @@ fss_catalog_delete() (
 			((.chain_relay_id|tostring)!=$id and (.chain_landing_id|tostring)!=$id and
 			.chain_relay_identity!=$key and .chain_landing_identity!=$key)))' >/dev/null || exit 1
 	out=$("$tool" delete-node --ids "$id" --identity "$identity") &&
-		printf '%s\n' "$out" | grep -qx 'removed: 1' && fss_catalog_notify nodes
+		printf '%s\n' "$out" | grep -qx 'removed: 1' && {
+			rm -f "${profile_root:-/var/run/fancyss-profile}/view.cache" 2>/dev/null || :
+			fss_catalog_notify nodes
+		}
 )

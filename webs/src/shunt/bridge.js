@@ -697,6 +697,71 @@ export function createMockBridge(options = {}) {
         chainCandidates: buildMockChainCandidates(sid),
       };
     },
+    getNodeQrData(nodeId) {
+      const sid = String(nodeId || '').trim();
+      const target = sid ? nodes.find((x) => String(x.id) === sid) : null;
+      if (!target) return { ok: false, error: '未找到该节点，请刷新页面后重试。' };
+      const t = Number(target.type);
+      const name = String(target.name || `节点 #${sid}`);
+      const typeLabel = target.typeName || PROTOCOL_TABS.find((p) => p.type === t)?.short || `类型 ${t}`;
+      const hostStr = target.server || target.hy2_server || target.anytls_server || target.tuic_server || `node-${sid}.demo.example`;
+      const portStr = target.port || target.hy2_port || target.anytls_port || target.tuic_port || '443';
+      const remark = encodeURIComponent(name);
+      if (t === 10) {
+        const r = nodes.find((x) => String(x.id) === String(target.chain_relay_id || ''));
+        const l = nodes.find((x) => String(x.id) === String(target.chain_landing_id || ''));
+        const summary = r && l ? `${r.name} → ${l.name}` : '中转节点 → 落地节点';
+        return {
+          ok: true,
+          id: sid,
+          name,
+          typeLabel,
+          serverSummary: summary,
+          kind: 'chain',
+          noticeTitle: '链式代理节点',
+          noticeDesc: `${summary}\n链式节点引用本机已有节点，不支持单条二维码分享。`,
+        };
+      }
+      if (t === 4 && target.xray_use_json === '1') {
+        const rawText = target.xray_json || JSON.stringify({ protocol: target.xray_prot || 'vless', remark: name }, null, 2);
+        return {
+          ok: true,
+          id: sid,
+          name,
+          typeLabel,
+          serverSummary: `${hostStr}:${portStr}`,
+          kind: 'raw_json',
+          noticeTitle: '原始 JSON 分享',
+          noticeDesc: '此节点包含高级自定义 JSON 配置，暂不支持标准二维码，请复制或导出原始 JSON 分享。',
+          rawJsonText: rawText,
+          rawJsonFilename: name,
+        };
+      }
+      let uri = '';
+      if (t === 8) {
+        uri = `hysteria2://demo-auth-token@${hostStr}:${portStr}/?sni=${hostStr}&alpn=h3#${remark}`;
+      } else if (t === 9) {
+        uri = `anytls://demo-anytls-pass@${hostStr}:${portStr}/?sni=${hostStr}#${remark}`;
+      } else if (t === 7) {
+        uri = `tuic://11111111-2222-3333-4444-555555555555:demo-pass@${hostStr}:${portStr}/?congestion_control=bbr&alpn=h3&sni=${hostStr}#${remark}`;
+      } else if (t === 5) {
+        uri = `trojan://demo-trojan-pass@${hostStr}:${portStr}?sni=${hostStr}&type=tcp#${remark}`;
+      } else if (t === 0) {
+        const b64 = typeof btoa === 'function' ? btoa(`aes-256-gcm:demo-ss-pass@${hostStr}:${portStr}`) : Buffer.from(`aes-256-gcm:demo-ss-pass@${hostStr}:${portStr}`).toString('base64');
+        uri = `ss://${b64}#${remark}`;
+      } else {
+        uri = `vless://11111111-2222-3333-4444-555555555555@${hostStr}:${portStr}?encryption=none&security=reality&sni=www.microsoft.com&fp=chrome&pbk=DemoPublicKey1234567890ABCDEF&sid=6ba85179e30d4fc2&type=tcp&flow=xtls-rprx-vision#${remark}`;
+      }
+      return {
+        ok: true,
+        id: sid,
+        name,
+        typeLabel,
+        serverSummary: `${hostStr}:${portStr}`,
+        kind: 'uri',
+        uri,
+      };
+    },
     async saveNode(payload) {
       await delay(80);
       const form = snapshot(payload?.form || {});

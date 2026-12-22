@@ -17,6 +17,7 @@
   --fss-panel-border: transparent;
   --fss-bg: #263238;
   --fss-modal-bg: #263238;
+  --fss-qr-dark-bg: #141e24;
   --fss-modal-border: rgba(76, 181, 255, 0.42);
   --fss-surface: rgba(0, 0, 0, 0.22);
   --fss-surface-2: rgba(0, 0, 0, 0.28);
@@ -119,6 +120,7 @@
   --fss-panel-border: rgba(255, 255, 255, 0.08);
   --fss-bg: #18181c;
   --fss-modal-bg: #18181c;
+  --fss-qr-dark-bg: #0c0c10;
   --fss-modal-border: transparent;
   --fss-surface: rgba(255, 255, 255, 0.055);
   --fss-surface-2: rgba(0, 0, 0, 0.36);
@@ -170,6 +172,7 @@
   --fss-panel-border: rgba(255, 158, 27, 0.22);
   --fss-bg: #1c1c1d;
   --fss-modal-bg: #1c1c1d;
+  --fss-qr-dark-bg: #101012;
   --fss-modal-border: #ff9e1b;
   --fss-surface: rgba(84, 86, 90, 0.22);
   --fss-surface-2: rgba(28, 28, 29, 0.86);
@@ -222,6 +225,7 @@
   --fss-panel-border: rgba(46, 217, 195, 0.24);
   --fss-bg: #131a20;
   --fss-modal-bg: #131a20;
+  --fss-qr-dark-bg: #091217;
   --fss-modal-border: #2ed9c3;
   --fss-surface: rgba(0, 0, 0, 0.32);
   --fss-surface-2: rgba(0, 0, 0, 0.44);
@@ -301,6 +305,7 @@
   border: 1px solid var(--fss-modal-border);
   border-radius: var(--fss-radius);
   box-shadow: var(--fss-modal-shadow);
+  outline: none;
 }
 
 :is(.fss-adv-shunt, .fss-modal-portal)[data-fss-skin="ROG"] :is(.fss-ne-modal, .fss-submodal, .fss-modal, .fss-confirm-modal, .fss-guide-modal, .fss-lib) {
@@ -315,6 +320,25 @@
 :is(.fss-adv-shunt, .fss-modal-portal)[data-fss-skin="TS"] :is(.fss-ne-modal, .fss-submodal, .fss-modal, .fss-confirm-modal, .fss-guide-modal, .fss-lib),
 :is(.fss-adv-shunt, .fss-modal-portal)[data-fss-skin="TX"] :is(.fss-ne-modal, .fss-submodal, .fss-modal, .fss-confirm-modal, .fss-guide-modal, .fss-lib) {
   border: 1px solid #2ed9c3;
+}
+
+.fss-modal-portal[data-fss-skin="ROG"] .fss-qr-frame.is-white-qr,
+.fss-modal-portal[data-fss-skin="TUF"] .fss-qr-frame.is-white-qr {
+  --fss-qr-reticle: linear-gradient(var(--fss-corner-hero), var(--fss-corner-hero));
+  background-image:
+    var(--fss-qr-reticle), var(--fss-qr-reticle), var(--fss-qr-reticle), var(--fss-qr-reticle),
+    var(--fss-qr-reticle), var(--fss-qr-reticle), var(--fss-qr-reticle), var(--fss-qr-reticle);
+  background-position:
+    left top, left top, right top, right top,
+    left bottom, left bottom, right bottom, right bottom;
+  background-size: 2px 9px, 9px 2px;
+  background-repeat: no-repeat;
+  background-origin: border-box;
+}
+
+.fss-modal-portal[data-fss-skin="TS"] .fss-qr-frame.is-white-qr,
+.fss-modal-portal[data-fss-skin="TX"] .fss-qr-frame.is-white-qr {
+  box-shadow: inset 0 0 0 1px rgba(46, 217, 195, 0.16), 0 6px 20px rgba(0, 0, 0, 0.42);
 }
 
 :is(.fss-adv-shunt, .fss-modal-portal) :is(.fss-ne-head, .fss-ne-foot, .fss-modal-head, .fss-modal-foot, .fss-subhead, .fss-subfoot, .fss-confirm-head, .fss-confirm-foot, .fss-clash-foot, .fss-guide-head, .fss-guide-foot) {

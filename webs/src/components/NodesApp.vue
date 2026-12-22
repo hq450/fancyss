@@ -31,6 +31,7 @@ const {
   syncNodesHost,
   openAddNodeModal,
   openEditNodeModal,
+  openQrModal,
   openGroupCreatorWithDraft,
 } = store;
 
@@ -74,6 +75,11 @@ function handleAddNode() {
 function handleEditNode(id) {
   if (host.value?.getNodeEditorData) openEditNodeModal(id);
   else host.value?.editNode?.(id);
+}
+
+function handleOpenQr(id) {
+  if (host.value?.getNodeQrData) openQrModal(id);
+  else host.value?.openQr?.(id);
 }
 
 // Build unified sections from host snapshot (instant, zero extra network calls)
@@ -813,7 +819,7 @@ const finishTimeText = computed(() => {
                   class="fss-nc-tool"
                   title="分享链接 / 二维码"
                   aria-label="二维码"
-                  @click="host?.openQr?.(n.id)"
+                  @click="handleOpenQr(n.id)"
                 >⌗</button>
                 <button
                   type="button"
@@ -893,7 +899,7 @@ const finishTimeText = computed(() => {
                   >{{ formatNodeLatency(n).text || '测速' }}</button>
                 </td>
                 <td class="col-ops" @click.stop>
-                  <button type="button" class="fss-nc-tool" title="二维码" @click="host?.openQr?.(n.id)">⌗</button>
+                  <button type="button" class="fss-nc-tool" title="二维码" @click="handleOpenQr(n.id)">⌗</button>
                   <button type="button" class="fss-nc-tool" title="编辑" @click="handleEditNode(n.id)">✎</button>
                   <button type="button" class="fss-nc-tool is-del" :disabled="testBusy || deletingSet.has(n.id)" title="删除" @click="deleteSingleNode(n)">×</button>
                 </td>

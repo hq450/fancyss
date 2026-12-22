@@ -2071,7 +2071,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=13"></script>
-<script src="/res/ss-shunt-page.js?v=s06.8"></script>
+<script src="/res/ss-shunt-page.js?v=s06.9"></script>
 <style>
 #tablet_6, #tablet_2 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2, #fss_groups_v2 {width:100%;min-width:0;isolation:isolate}
@@ -15243,6 +15243,9 @@ function open_node_card_qrcode(nodeId) {
 	if (!nodeId) {
 		return false;
 	}
+	if (window.fssShuntPage && fssShuntPage.ready() && typeof fssShuntPage.openQrModal === "function" && fssShuntPage.openQrModal(nodeId)) {
+		return false;
+	}
 	makeQRcode({id: "server_" + nodeId});
 	return false;
 }
@@ -15630,6 +15633,135 @@ window.fssGetNodeEditorData = function(nodeId) {
 		cfgErr: cfgErr ? { tip: cfgErr.tip, zhReason: cfgErr.zhReason || "" } : null,
 		chainCandidates: window.fssGetChainCandidatesForVue(sid)
 	};
+};
+window.fssGetNodeQrData = function(nodeId) {
+	var sid = nodeId ? resolve_node_id(String(nodeId), true) : "";
+	var c = (sid && confs) ? confs[sid] : null;
+	if (!c) {
+		return { ok: false, error: "未找到该节点，请刷新页面后重试。" };
+	}
+	var name = String(c["name"] || ("节点 #" + sid));
+	var typeLabel = (typeof get_node_type_title_tag === "function") ? get_node_type_title_tag(c) : "";
+	var t = String(c["type"] || "");
+	var serverSummary = "";
+	if (t === "10") {
+		serverSummary = (typeof ChainHelper !== "undefined" && ChainHelper.getChainSummaryText) ? ChainHelper.getChainSummaryText(c) : "";
+	} else {
+		var h = t === "6" ? c["naive_server"] : t === "7" ? c["tuic_server"] : t === "8" ? c["hy2_server"] : t === "9" ? c["anytls_server"] : c["server"];
+		var pt = t === "6" ? c["naive_port"] : t === "7" ? c["tuic_port"] : t === "8" ? c["hy2_port"] : t === "9" ? c["anytls_port"] : c["port"];
+		if (h) serverSummary = String(h) + (pt ? (":" + String(pt)) : "");
+	}
+	var base = { ok: true, id: sid, name: name, typeLabel: typeLabel, serverSummary: serverSummary };
+	var migration = (typeof savedXrayMigration === "function") ? savedXrayMigration(c) : "";
+	if (migration) {
+		return Object.assign(base, { kind: "notice", noticeTitle: "节点需迁移", noticeDesc: migration });
+	}
+	var code;
+	if (t === "0") {
+		var ssUserInfo = Base64.encode((c["method"] || "") + ":" + Base64.decode(c["password"] || "") + "@" + format_share_remote_host(c["server"] || "") + ":" + (c["port"] || ""));
+		if (c["ss_obfs"] == "http" || c["ss_obfs"] == "tls") {
+			code = "ss://" + ssUserInfo + "/?plugin=obfs-local%3Bobfs%3D" + c["ss_obfs"] + "%3Bobfs-host%3D" + encodeURIComponent(c["ss_obfs_host"] || "");
+		} else {
+			code = "ss://" + ssUserInfo;
+		}
+		if (c["name"]) code += "#" + encodeURIComponent(c["name"]);
+	} else if (t === "1") {
+		var base64pass = String(c["password"] || "").replace(/=+/, "");
+		var base64obfsparm = Base64.encode(c["rss_obfs_param"] || "").replace(/=+/, "");
+		var base64protoparam = Base64.encode(c["rss_protocol_param"] || "").replace(/=+/, "");
+		var base64remark = Base64.encode(c["name"] || "").replace(/=+/, "");
+		var base64group = Base64.encode(c["group"] || "").replace(/=+/, "");
+		var config_ssr = (c["server"] || "") + ":" + (c["port"] || "") + ":" + (c["rss_protocol"] || "") + ":" + (c["method"] || "") + ":" + (c["rss_obfs"] || "") + ":" + base64pass + "/?obfsparam=" + base64obfsparm + "&protoparam=" + base64protoparam + "&remarks=" + base64remark + "&group=" + base64group;
+		code = "ssr://" + Base64.encode(config_ssr).replace(/=+/, "").replace(/\+/g, "-").replace(/\//g, "_");
+	} else if (t === "3") {
+		if (c["v2ray_use_json"] == "1") {
+			code = 1;
+		} else {
+			var vm = {
+				ps: c["name"], v: "2", add: c["server"], port: c["port"], id: c["v2ray_uuid"],
+				aid: c["v2ray_alterid"], net: c["v2ray_network"], host: c["v2ray_network_host"],
+				path: c["v2ray_network_path"], tls: c["v2ray_network_security"]
+			};
+			if (c["v2ray_network_security"] == "tls") {
+				if (c["v2ray_network_security_sni"]) vm.sni = c["v2ray_network_security_sni"];
+				var vmAlpn = [];
+				if (is_truthy_share_value(c["v2ray_network_security_alpn_h3"])) vmAlpn.push("h3");
+				if (is_truthy_share_value(c["v2ray_network_security_alpn_h2"])) vmAlpn.push("h2");
+				if (is_truthy_share_value(c["v2ray_network_security_alpn_http"])) vmAlpn.push("http/1.1");
+				if (vmAlpn.length) vm.alpn = vmAlpn.join(",");
+			}
+			if (c["v2ray_network"] == "tcp") vm.type = c["v2ray_headtype_tcp"];
+			else if (c["v2ray_network"] == "kcp") vm.type = c["v2ray_headtype_kcp"];
+			else if (c["v2ray_network"] == "quic") vm.type = c["v2ray_headtype_quic"];
+			code = "vmess://" + Base64.encode(JSON.stringify(vm));
+		}
+	} else if (t === "4") {
+		code = build_xray_standard_link(c);
+	} else if (t === "5") {
+		code = build_trojan_standard_link(sid, c);
+	} else if (t === "6") {
+		code = build_naive_standard_link(c);
+	} else if (t === "7") {
+		code = build_tuic_standard_link(c);
+	} else if (t === "8") {
+		code = build_hy2_standard_link(c);
+	} else if (t === "9") {
+		code = build_anytls_standard_link(c);
+	} else if (t === "10") {
+		code = "chain-no-qr";
+	} else {
+		code = 4;
+	}
+	if (c.xray_transport == "xdrive" && c.xray_use_json == "1") {
+		return Object.assign(base, {
+			kind: "raw_json",
+			noticeTitle: "原始 JSON 分享",
+			noticeDesc: "XDRIVE 节点暂无标准二维码规范，请复制或导出原始 JSON 分享或导入。",
+			rawJsonText: format_node_json(Base64.decode(c.xray_json || "")),
+			rawJsonFilename: c.name || "XDRIVE"
+		});
+	}
+	if (code === "socks5-raw-json") {
+		return Object.assign(base, {
+			kind: "raw_json",
+			noticeTitle: "原始 JSON 分享",
+			noticeDesc: "此 SOCKS5 节点包含高级自定义配置，暂不支持标准二维码，请复制或导出原始 JSON 分享。",
+			rawJsonText: format_node_json(Base64.decode(c.xray_json || "")),
+			rawJsonFilename: c.name || "SOCKS5"
+		});
+	}
+	if (code === "tuic-raw-json") {
+		return Object.assign(base, {
+			kind: "raw_json",
+			noticeTitle: "原始 JSON 分享",
+			noticeDesc: "此 TUIC 节点包含高级配置，暂不支持标准二维码，请复制或导出原始 JSON 分享。",
+			rawJsonText: format_node_json(Base64.decode(c.tuic_json || "")),
+			rawJsonFilename: c.name || "TUIC"
+		});
+	}
+	if (code === "chain-no-qr") {
+		return Object.assign(base, {
+			kind: "chain",
+			noticeTitle: "链式代理节点",
+			noticeDesc: (serverSummary ? (serverSummary + "\n") : "") + "链式节点引用本机已有节点，不支持单条二维码分享。"
+		});
+	}
+	var noticeMap = {
+		1: ["暂不支持二维码", "暂不支持 V2Ray JSON 配置的标准二维码生成，请改用原始配置分享。"],
+		2: ["暂不支持二维码", "JSON 配置、旧版 VMess (alterId)、TCP+HTTP 伪装、QUIC 等场景请改用原始配置分享。"],
+		3: ["配置信息不完整", "当前 Trojan 节点缺少生成标准二维码所需的基础信息，请检查服务器、端口与密码。"],
+		4: ["未知节点类型", "无法识别当前节点类型，请检查节点配置是否完整。"],
+		5: ["配置信息不完整", "当前 Hysteria2 节点缺少生成标准二维码所需的基础信息，请检查服务器与认证密码。"],
+		6: ["配置信息不完整", "当前 TUIC 节点缺少基础信息，请检查 JSON 中的 relay.server / uuid / password。"],
+		7: ["配置信息不完整", "当前 Naïve 节点缺少生成标准二维码所需的基础信息，请检查协议、服务器、账户与密码。"]
+	};
+	if (typeof code === "number" && noticeMap[code]) {
+		return Object.assign(base, { kind: "notice", noticeTitle: noticeMap[code][0], noticeDesc: noticeMap[code][1] });
+	}
+	if (typeof code === "string" && code.indexOf("://") > 0) {
+		return Object.assign(base, { kind: "uri", uri: code });
+	}
+	return Object.assign(base, { kind: "notice", noticeTitle: "暂不支持二维码", noticeDesc: "当前节点暂不支持生成标准分享二维码。" });
 };
 window.fssSaveNodeFromVue = function(payload) {
 	return new Promise(function(resolve) {

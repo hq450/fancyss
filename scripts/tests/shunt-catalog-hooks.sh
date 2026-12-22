@@ -26,7 +26,14 @@ cat >bin/node-tool <<'SH'
 #!/bin/sh
 case "$1" in
     shunt-journal)
-        jq -ce 'select(.op=="catalog-usage") | {ok:true,inUse:(.query.identity=="saved" or .query.identity=="paused")}' ;;
+        jq -ce '
+            if .op == "catalog-usage" then
+                {ok:true,inUse:(.query.identity=="saved" or .query.identity=="paused"),report:{hits:[],separate:false}}
+            elif .op == "archive-load" then
+                {ok:true,appliedRev:1,savedRev:1,
+                 appliedProfiles:{devices:[{id:"d1",enabled:true,default_target:{kind:"node",node_id:"3",identity:"saved"},rules:[]}],remaining_xray:{rules:[]},node_groups:[]},
+                 profiles:{devices:[{id:"d1",enabled:true,default_target:{kind:"node",node_id:"3",identity:"saved"},rules:[]}],remaining_xray:{rules:[]},node_groups:[]}}
+            else error("unexpected op") end' ;;
     node2json)
         echo '[{"_id":1,"_identity":"main"},{"_id":2,"_identity":"backup"},{"_id":3,"_identity":"saved"},
         {"_id":4,"_identity":"paused"},{"_id":5,"_identity":"relay"},{"_id":6,"_identity":"free"},
@@ -48,6 +55,18 @@ fss_catalog_delete 6 free
 [[ $(cat mutations) = 'delete-node --ids 6 --identity free' ]]
 [[ $(cat events/catalog.event) = nodes ]]
 rm events/catalog.event
+# Archive-only (upgraded while disabled, no state.json yet): must still inspect archive.json refs and allow deleting unreferenced nodes.
+rm -f configs/fancyss/shunt-ledger/state.json
+echo '{}' >configs/fancyss/shunt-ledger/archive.json
+rm -f mutations
+fss_catalog_usage node 3 saved | jq -e '.ok and .inUse==true and (.report.hits|length)==1 and .report.hits[0].cardId=="d1"' >/dev/null
+fss_catalog_usage node 6 free | jq -e '.ok and .inUse==false and (.report.hits|length)==0' >/dev/null
+if fss_catalog_delete 3 saved; then exit 1; fi
+test ! -e mutations
+fss_catalog_delete 6 free
+[[ $(cat mutations) = 'delete-node --ids 6 --identity free' ]]
+test ! -e events/catalog.event
+touch configs/fancyss/shunt-ledger/state.json
 source <(sed -n '/^sub_sync_chain_shadows_from_plan() {/,/^}/p' "$src/ss_node_subscribe.sh")
 fss_chain_sync_identity_shadows() { :; }
 printf 'summary\t0\t0\t0\t0\t310\t0\n' >plan

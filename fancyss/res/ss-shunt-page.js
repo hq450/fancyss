@@ -269,7 +269,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.8')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.9')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
@@ -541,6 +541,12 @@
 			getNodeEditorData: function (nodeId) {
 				return typeof w.fssGetNodeEditorData === 'function' ? w.fssGetNodeEditorData(nodeId) : null;
 			},
+			getNodeQrData: function (nodeId) {
+				return typeof w.fssGetNodeQrData === 'function' ? w.fssGetNodeQrData(nodeId) : null;
+			},
+			downloadNodeJson: function (raw, name) {
+				if (typeof w.downloadNodeJson === 'function') w.downloadNodeJson(raw, name);
+			},
 			saveNode: function (payload) {
 				if (typeof w.fssSaveNodeFromVue === 'function') return w.fssSaveNodeFromVue(payload);
 				return Promise.resolve({ ok: false, error: '当前宿主未提供节点保存接口。' });
@@ -701,6 +707,19 @@
 			if (editor && typeof editor.syncNodes === 'function') editor.syncNodes();
 			if (editor && typeof editor.openNodeModal === 'function') {
 				editor.openNodeModal(nodeId ? String(nodeId) : '');
+			}
+		}).catch(function (error) {
+			notice(error.message);
+		});
+		return true;
+	}
+	function openQrModal(nodeId) {
+		if (owner === 'protected' || !nodeId) return false;
+		ensureAssets().then(function () {
+			var b = ensureBridge();
+			ensureNodeModalMounted(b);
+			if (editor && typeof editor.openQrModal === 'function') {
+				editor.openQrModal(String(nodeId));
 			}
 		}).catch(function (error) {
 			notice(error.message);
@@ -892,5 +911,5 @@
 		}
 		startInspect();
 	}
-	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,invalidate:invalidatePrefetch,syncNodes:syncNodes,openNodeModal:openNodeModal,isNodesMounted:function(){return nodesMounted;},isAccountMounted:function(){return accountMounted;}};
+	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,invalidate:invalidatePrefetch,syncNodes:syncNodes,openNodeModal:openNodeModal,openQrModal:openQrModal,isNodesMounted:function(){return nodesMounted;},isAccountMounted:function(){return accountMounted;}};
 })(window,document);

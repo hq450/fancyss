@@ -219,7 +219,7 @@ async function check(){
    }
    // Verify Tab 0 AccountSettingsApp mount, legacy fallback hiding, shared NodeEditorModal mount & openNodeModal.
    {
-    const ap={nodes:{},assets:[],handlers:{},accMounted:0,modalMounted:0,openedModalIds:[],syncs:0,reads:0};
+    const ap={nodes:{},assets:[],handlers:{},accMounted:0,modalMounted:0,openedModalIds:[],openedQrIds:[],syncs:0,reads:0};
     const aEl=id=>ap.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
     const aDoc={body:{classList:{toggle(){}},getAttribute:()=>"ASUSWRT"},getElementById:aEl,hidden:false,
      querySelectorAll:()=>[aEl("ss_basic_mode")],createElement:()=>({remove(){}}),
@@ -228,6 +228,7 @@ async function check(){
     const aWin={document:aDoc,console,is_ws_available:()=>true,
      fssGetAccountHostSnapshot:()=>({enabled:true,runningId:"1",selectedId:"1",mode:"2",savedMode:"2",node:{id:"1",type:"4"}}),
      fssGetNodeEditorData:(id)=>({pkgType:"full",node:id?{id,type:"4"}:null,chainCandidates:{relays:[],landings:[]}}),
+     fssGetNodeQrData:(id)=>({ok:true,id:String(id),name:"Node",kind:"uri",uri:"vless://test@example.com:443#Node"}),
      fssAdminSocket:()=>{
       const sock={send:v=>{if(v==="shunt-host")queueMicrotask(()=>sock.onmessage&&sock.onmessage({data:JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2})}));},close(){}};
       queueMicrotask(()=>sock.onopen&&sock.onopen());
@@ -235,7 +236,7 @@ async function check(){
      },
      fssAdminRead:(v,o)=>{ap.reads++;o.error();},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
       createFssBridge(opts){ap.opts=opts;return {profileSchemaVersion:2,bridgeVersion:2,nodesHost:opts.nodesHost};},
-      mountAccount(el){ap.accMounted++;ap.mountedEl=el;ap.opts.bindEditor({pending:()=>false,stats(){},syncNodes(){ap.syncs++;},latencies(){},openNodeModal(id){ap.openedModalIds.push(id);}});},
+      mountAccount(el){ap.accMounted++;ap.mountedEl=el;ap.opts.bindEditor({pending:()=>false,stats(){},syncNodes(){ap.syncs++;},latencies(){},openNodeModal(id){ap.openedModalIds.push(id);},openQrModal(id){ap.openedQrIds.push(id);}});},
       mountNodeModal(){ap.modalMounted++;}},
      layer:{msg(){}}};
     const aEnv=vm.createContext({window:aWin,document:aDoc,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
@@ -254,8 +255,11 @@ async function check(){
     assert.equal(ap.opts.nodesHost.getAccountSnapshot().selectedId,"1");
     assert.equal(aWin.fssShuntPage.save(),false);
     assert.equal(aWin.fssShuntPage.openNodeModal("42"),true);
+    assert.equal(aWin.fssShuntPage.openQrModal("42"),true);
+    assert.equal(ap.opts.nodesHost.getNodeQrData("42").uri,"vless://test@example.com:443#Node");
     await new Promise(setImmediate);
     assert.deepEqual(ap.openedModalIds,["42"]);
+    assert.deepEqual(ap.openedQrIds,["42"]);
    }
   console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, Tab 0 account + node modal, Tab 1 nodes mount, settings conflicts, recovery, retired editor guards and grant binding passed");
 }

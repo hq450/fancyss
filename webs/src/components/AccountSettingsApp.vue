@@ -27,9 +27,15 @@ const {
   syncNodesHost,
   openAddNodeModal,
   openEditNodeModal,
+  openQrModal,
 } = store;
 
 const host = computed(() => props.bridge?.nodesHost || null);
+
+function handleOpenQr(id) {
+  if (host.value?.getNodeQrData) openQrModal(id);
+  else host.value?.openQr?.(id);
+}
 
 const selectedNodeId = ref('');
 const selectedMode = ref('7');
@@ -282,7 +288,7 @@ function formatNodeOptLabel(n) {
                 type="button"
                 class="fss-btn fss-btn--xs"
                 title="分享链接 / 二维码"
-                @click="host?.openQr?.(selectedNodeId)"
+                @click="handleOpenQr(selectedNodeId)"
               >⌗</button>
               <button
                 type="button"
