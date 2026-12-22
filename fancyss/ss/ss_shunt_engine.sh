@@ -118,6 +118,32 @@ slot_md5_manifest() {
 	fi
 }
 
+sync_rev_from() (
+	local src="$1" slot_dir="${2:-$active}" key="${id%?}${2:-$active}"
+	[ -n "$slot_dir" ] && private_dir "$root/$slot_dir" && cd "$root/$slot_dir" || exit 1
+	[ "$(cat owner)" = "$key" ] && [ "$(cat ingress)" = "$iface $addr" ] &&
+		md5sum -c files.md5 >/dev/null || exit 1
+	if jq -e --slurpfile current snapshot '.snapshot==$current[0]' "$src" >/dev/null; then
+		exit 0
+	fi
+	jq -e --slurpfile current snapshot '
+		(.snapshot.profiles.rev | type == "number") and
+		($current[0].profiles.rev | type == "number") and
+		(.snapshot.profiles.rev > $current[0].profiles.rev) and
+		((.snapshot | .profiles.rev = $current[0].profiles.rev) == $current[0])
+	' "$src" >/dev/null || exit 1
+	if jq -ce .snapshot "$src" >snapshot.next &&
+		mv snapshot.next snapshot &&
+		slot_md5_manifest >files.next &&
+		mv files.next files.md5 &&
+		cp snapshot "$root/request.json.next" &&
+		mv "$root/request.json.next" "$root/request.json"; then
+		exit 0
+	fi
+	rm -f snapshot.next files.next "$root/request.json.next"
+	exit 1
+)
+
 owned() {
 	local pid ticks binary="$2" cfg="$3"
 	regular "$1" && read -r pid ticks <"$1" || return 1
@@ -1387,9 +1413,15 @@ host_dns_cache_action() (
 )
 
 case "$1" in
-inplace|undo|finish)
+inplace|undo|finish|abort)
 	. /koolshare/ss/ss_shunt_live.sh || exit 1
 	live_command "$@"
+	exit $? ;;
+sync-rev)
+	[ -d "/sys/class/net/$iface/bridge" ] && regular "$source_file" || exit 1
+	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+	[ -n "$addr" ] && [ -n "$active" ] && [ ! -f "$root/change/prepared" ] || exit 1
+	sync_rev_from "$source_file" "$active"
 	exit $? ;;
 dns-cache)
 	[ -d "/sys/class/net/$iface/bridge" ] || exit 1

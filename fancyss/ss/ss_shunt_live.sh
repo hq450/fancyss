@@ -343,9 +343,11 @@ live_prepare() {
 		jq -r '.steps[]' "$txn_work/confirmed.host" >"$tier_work/actions" || return 1
 	cmp -s "$live/owner" "$tier_work/owner" || return 1
 	(cd "$live" && md5sum -c files.md5 >/dev/null && listeners) &&
-		[ "$(cat "$live/ingress")" = "$iface $addr" ] &&
-		jq -e --slurpfile prev "$live/snapshot" '.snapshot==$prev[0]' "$txn_work/old" >/dev/null &&
-		live_helpers || return 1
+		[ "$(cat "$live/ingress")" = "$iface $addr" ] || return 1
+	if ! jq -e --slurpfile prev "$live/snapshot" '.snapshot==$prev[0]' "$txn_work/old" >/dev/null; then
+		sync_rev_from "$txn_work/old" "$active" || return 1
+	fi
+	live_helpers || return 1
 	cp "$live/snapshot" "$live/files.md5" "$root/helpers.json" "$backup/" || return 1
 	[ -s "$tier_work/actions" ] || return 0
 	if slot_is_standalone "$live"; then
@@ -477,6 +479,25 @@ live_finish() {
 	mv "$tier_work" "$root/finished" && rm -r "$root/finished"
 }
 
+live_abort() {
+	local set_id name owner_key=""
+	live_reclaim || :
+	if [ -f "$tier_work/helpers.gen" ]; then
+		fss_shunt_helpers helpers-abort live || :
+		rm -f "$tier_work/helpers.gen"
+	fi
+	owner_key=$(cat "$tier_work/owner" 2>/dev/null || true)
+	if [ -n "$owner_key" ] && ipset list -n >"$tier_work/remaining" 2>/dev/null; then
+		for set_id in static4 static6 regular4 regular6 dyn4 dyn6;do
+			[ -f "$tier_work/$set_id.claim" ] || continue
+			name="FL_${owner_key}_$set_id"
+			grep -Fxq "$name" "$tier_work/remaining" || continue
+			ipset destroy "$name" 2>/dev/null || :
+		done
+	fi
+	mv "$tier_work" "$root/finished" && rm -rf "$root/finished"
+}
+
 live_command() (
 	local txn_id="$4" txn_dir="$5" txn_tool="$tool" txn_work="${3%/*}"
 	local tier_work="$root/change" live="$root/$active" key="${id%?}$active"
@@ -486,13 +507,18 @@ live_command() (
 	local HOT_CURL_BIN="$bins/curl-fancyss"
 	local FSS_SHUNT_RUNTIME_ACTIVE_FILE=/dev/null ss_basic_furl
 	case "$1" in
-	undo|finish)
-		if [ "$1" = finish ] && [ -d "$root/finished" ];then
+	undo|finish|abort)
+		if [ "$1" != undo ] && [ -d "$root/finished" ];then
 			private_dir "$root/finished" && rm -r "$root/finished" || exit 1
 		fi
 		[ -e "$tier_work" ] || exit 0
-		private_dir "$tier_work" && [ "$(cat "$tier_work/request.id")" = "$txn_id" ] &&
-			[ "$(cat "$tier_work/owner")" = "$key" ] || exit 1
+		private_dir "$tier_work" && [ "$(cat "$tier_work/request.id")" = "$txn_id" ] || exit 1
+		if [ "$1" = abort ];then
+			case "$(cat "$tier_work/owner" 2>/dev/null)" in "${id%?}"[ab]) ;; *) exit 1 ;; esac
+			live_abort
+			exit $?
+		fi
+		[ "$(cat "$tier_work/owner")" = "$key" ] || exit 1
 		if [ "$1" = finish ];then live_finish;else live_undo;fi
 		exit $? ;;
 	esac

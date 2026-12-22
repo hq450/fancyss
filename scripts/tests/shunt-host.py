@@ -282,10 +282,88 @@ def exercise(tmp):
     assert view["appliedRev"] == args["baseRev"] < view["savedRev"]
     assert check(3, 24612) == current
     tick()
+    # Discarding a draft advances appliedRev monotonically; the live slot
+    # snapshot must follow so subsequent Tier 0/1/2/3 edits stay in-place.
+    discarded = call("discardDraft", baseRev=view["savedRev"])
+    assert discarded["ok"] and discarded["status"] == "discarded"
+    assert discarded["savedRev"] == discarded["appliedRev"] == view["savedRev"] + 1
+    assert json.loads((slot/"snapshot").read_bytes())["profiles"]["rev"] == discarded["appliedRev"]
+    run("sh", "-c", f'cd "{slot}" && md5sum -c files.md5 >/dev/null')
+    def rename_after_discard(doc):
+        doc["remaining_xray"]["rules"][0]["name"] = "after discard"
+    t0 = change("applyChanges", 3, rename_after_discard)
+    assert t0["ok"] and t0["tier"] == 0 and t0["appliedRev"] == discarded["appliedRev"] + 1
+    assert check(3, 24613) == current
+    tick()
+    # Simulate crash between archive-discard and host sync-rev: live slot
+    # keeps the older rev while ledger applied has the bumped rev.
+    res_d2 = change("saveProfiles", 2)
+    assert res_d2["ok"] and res_d2["savedRev"] > res_d2["appliedRev"]
+    disc2 = call("discardDraft", baseRev=res_d2["savedRev"])
+    assert disc2["ok"] and disc2["savedRev"] == disc2["appliedRev"]
+    stale_snap = json.loads((slot/"snapshot").read_bytes())
+    stale_snap["profiles"]["rev"] = t0["appliedRev"]
+    (slot/"snapshot").write_text(json.dumps(stale_snap, separators=(",", ":")))
+    run("sh", "-c", f'cd "{slot}" && md5sum snapshot ingress core.json xray.json dns.conf ports dual/* ondemand/* >files.md5')
+    def rename_crash_window(doc):
+        doc["remaining_xray"]["rules"][0]["name"] = "after crash window"
+    t0_cw = change("applyChanges", 3, rename_crash_window)
+    assert t0_cw["ok"] and t0_cw["tier"] == 0 and t0_cw["appliedRev"] == disc2["appliedRev"] + 1
+    assert json.loads((slot/"snapshot").read_bytes())["profiles"]["rev"] == t0_cw["appliedRev"]
+    assert check(3, 24614) == current
+    tick()
     held.terminate()
     held.wait(timeout=4)
+    # Simulate an interrupted Tier 0/1/2/3 apply where the live core died so
+    # in-place undo cannot pass verify: recovery must abort change/ and replace.
+    res_fail = change("saveProfiles", 2)
+    assert res_fail["ok"] and res_fail["savedRev"] > res_fail["appliedRev"]
+    view_f = call("loadProfiles")
+    args_f = dict(baseRev=view_f["savedRev"], profiles=view_f["profiles"])
+    plan_f = call("planChanges", **args_f)
+    assert plan_f["ok"] and plan_f["tier"] in (1, 2), plan_f
+    core_pid = int((slot/"core.worker").read_text().split()[0])
+    os.kill(core_pid, 9)
+    # Wait briefly for kernel to reap killed xray before submitting applyChanges.
+    import time
+    for _ in range(30):
+        try:
+            os.kill(core_pid, 0)
+            time.sleep(0.05)
+        except ProcessLookupError:
+            break
+    # Manually stage an in-flight Tier <4 txn + change/ to verify loadProfiles
+    # self-heals via abort + replace instead of deadlocking permanently.
+    ledger = tmp/"configs/fancyss/shunt-ledger"
+    live_key = (slot/"owner").read_text().strip()
+    begin_req = dict(op="begin", requestId="req_dead_core_heal",
+                     confirmation=dict(baseRev=view_f["savedRev"], appliedRev=view_f["appliedRev"],
+                                       editGeneration=0, planId="", runningDigest="", candidateDigest=""),
+                     tier=plan_f["tier"], steps=["routing"], policy=dict(dns=0, cron=0, hot=True, operation="apply"))
+    # Use real shunt-preview confirmation from ledger generations so shunt-journal accepts begin.
+    st_applied = json.loads(run(tmp/"bin/node-tool", "shunt-journal", "--output-dir", ledger, "--stdin",
+                                input=b'{"op":"load","side":"applied"}'))
+    st_saved = json.loads(run(tmp/"bin/node-tool", "shunt-journal", "--output-dir", ledger, "--stdin",
+                              input=b'{"op":"load","side":"saved"}'))
+    pv = json.loads(run(tmp/"bin/node-tool", "shunt-preview", "--stdin",
+                        input=json.dumps(dict(baseRev=view_f["savedRev"], running=st_applied["snapshot"],
+                                              candidate=st_saved["snapshot"])).encode()))
+    begin_req["confirmation"] = pv["confirmation"]
+    begin_req["policy"] = st_saved["options"]
+    beg = json.loads(run(tmp/"bin/node-tool", "shunt-journal", "--output-dir", ledger, "--stdin",
+                         input=json.dumps(begin_req).encode()))
+    assert beg.get("stage") == "prepared", beg
+    (tmp/"host/change").mkdir(mode=0o700)
+    (tmp/"host/change/request.id").write_text("req_dead_core_heal\n")
+    (tmp/"host/change/owner").write_text(live_key + "\n")
+    (tmp/"db/ss_basic_status").write_text("0")
+    healed = call("loadProfiles")
+    assert healed["ok"] and healed["appliedRev"] == view_f["appliedRev"] and healed["savedRev"] == view_f["savedRev"], healed
+    assert (tmp/"db/ss_basic_status").read_text().strip() == "1"
+    assert not (ledger/"txn.json").exists()
     assert not (tmp/"host/change").exists()
     assert b"FL_" not in run("ipset", "list", "-n")
+    check(3, 24615)
     control("stop")
     control("start")
     check(3, 24606)

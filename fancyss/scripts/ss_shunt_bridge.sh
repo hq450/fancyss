@@ -219,6 +219,7 @@ bridge_locked() {
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
 		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
+		! bridge_cache_usable || rm -f "$profile_root/view.cache" 2>/dev/null || :
 		# Never let a mutation submitted against a partially switched runtime
 		# also apply or discard the recovered draft in this request.
 		case "$method" in
@@ -252,8 +253,11 @@ bridge_locked() {
 		return ;;
 	esac
 	if [ "$method" = discardDraft ]; then
-		jq -ce '{op:"archive-discard",baseRev}' body | bridge_store |
-			jq -ce '{ok,status,savedRev,appliedRev,conflict:(.status=="conflict")}' | bridge_receipt
+		jq -ce '{op:"archive-discard",baseRev}' body | bridge_store >discard.result || return 1
+		if jq -e '.ok and .status=="discarded"' discard.result >/dev/null 2>&1 && type host_sync_applied_rev >/dev/null 2>&1; then
+			host_sync_applied_rev >/dev/null 2>&1 || :
+		fi
+		jq -ce '{ok,status,savedRev,appliedRev,conflict:(.status=="conflict")}' discard.result | bridge_receipt
 		return $?
 	fi
 	if [ ! -s "$ledger/state.json" ];then
@@ -397,7 +401,7 @@ receipt=$profile_root/r-$rid
 bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执行未完成。" >result || exit 1
 # Only the response and a bounded, session-bound receipt survive execution.
 rm -f source lists adoption initial candidate initial.plan initial.preview bridges caps dns.settings white_domain white_ip black_domain black_ip seed first head \
-	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats view.raw \
+	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result discard.result runtime.result lan stats view.raw \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only overlay saved.live load.preview
 rm -rf compiled decoded
 rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes

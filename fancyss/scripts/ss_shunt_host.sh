@@ -824,22 +824,42 @@ txn_host_dirty() {
 	[ -e /tmp/fancyss-host/change ] || [ -e /tmp/fancyss-host/helpers.pending ]
 }
 txn_host_verify() { host_engine verify "$ingress" "$1" "${2:-full}"; }
+host_sync_applied_rev() (
+	local txn_dir="$ledger" txn_tool="$profile_tool" ingress="" tmp_sync=""
+	host_attached && [ -s /tmp/fancyss-host/active ] && [ ! -f /tmp/fancyss-host/change/prepared ] || exit 0
+	tmp_sync=$(fss_private_dir /tmp/fss-owner) || exit 1
+	trap 'case "$tmp_sync" in /tmp/fss-owner.*) rm -rf "$tmp_sync" ;; esac' EXIT
+	txn_action load applied >"$tmp_sync/applied" || exit 1
+	host_engine sync-rev "$ingress" "$tmp_sync/applied"
+)
 txn_host_restore() {
-	local pending rid_undo=""
+	local pending rid_undo="" rc=0
 	if [ -s "$txn_dir/txn.json" ];then
 		pending=$(txn_read pending) || return 1
 	else
 		pending='{}'
 	fi
+	txn_action load applied >"$txn_work/restore" || return 1
 	if [ -f /tmp/fancyss-host/active ] && [ -d /tmp/fancyss-host/change ]; then
 		rid_undo="${txn_id:-}"
 		[ -n "$rid_undo" ] || rid_undo=$(cat /tmp/fancyss-host/change/request.id 2>/dev/null || true)
 		if [ -n "$rid_undo" ] && { [ ! -s "$txn_dir/txn.json" ] || printf '%s' "$pending" | jq -e '.pending!=null and .pending.tier < 4 and (.committed|not)' >/dev/null; }; then
-			host_engine undo "$ingress" "$txn_work/restore" "$rid_undo"
-			return $?
+			host_engine undo "$ingress" "$txn_work/restore" "$rid_undo" || rc=$?
+			if [ "$rc" -ge 128 ]; then
+				return "$rc"
+			fi
+			if [ "$rc" = 0 ]; then
+				if host_engine verify "$ingress" "$txn_work/restore" local >/dev/null 2>&1; then
+					return 0
+				fi
+				if host_engine sync-rev "$ingress" "$txn_work/restore" >/dev/null 2>&1 &&
+					host_engine verify "$ingress" "$txn_work/restore" local >/dev/null 2>&1; then
+					return 0
+				fi
+			fi
+			host_engine abort "$ingress" - "$rid_undo" || return 1
 		fi
 	fi
-	txn_action load applied >"$txn_work/restore" || return 1
 	host_engine replace "$ingress" "$txn_work/restore"
 }
 txn_host_finish() {
