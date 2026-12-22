@@ -217,6 +217,46 @@ async function check(){
     // save() on Tab 1 must return false so ASP save() handles main node switching
     assert.equal(nWin.fssShuntPage.save(),false);
    }
-  console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, Tab 1 nodes mount, settings conflicts, recovery, retired editor guards and grant binding passed");
+   // Verify Tab 0 AccountSettingsApp mount, legacy fallback hiding, shared NodeEditorModal mount & openNodeModal.
+   {
+    const ap={nodes:{},assets:[],handlers:{},accMounted:0,modalMounted:0,openedModalIds:[],syncs:0,reads:0};
+    const aEl=id=>ap.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const aDoc={body:{classList:{toggle(){}},getAttribute:()=>"ASUSWRT"},getElementById:aEl,hidden:false,
+     querySelectorAll:()=>[aEl("ss_basic_mode")],createElement:()=>({remove(){}}),
+     addEventListener:(name,fn)=>{ap.handlers[name]=fn},
+     head:{appendChild:item=>{ap.assets.push(item);queueMicrotask(item.onload)}}};
+    const aWin={document:aDoc,console,is_ws_available:()=>true,
+     fssGetAccountHostSnapshot:()=>({enabled:true,runningId:"1",selectedId:"1",mode:"2",savedMode:"2",node:{id:"1",type:"4"}}),
+     fssGetNodeEditorData:(id)=>({pkgType:"full",node:id?{id,type:"4"}:null,chainCandidates:{relays:[],landings:[]}}),
+     fssAdminSocket:()=>{
+      const sock={send:v=>{if(v==="shunt-host")queueMicrotask(()=>sock.onmessage&&sock.onmessage({data:JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2})}));},close(){}};
+      queueMicrotask(()=>sock.onopen&&sock.onopen());
+      return sock;
+     },
+     fssAdminRead:(v,o)=>{ap.reads++;o.error();},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
+      createFssBridge(opts){ap.opts=opts;return {profileSchemaVersion:2,bridgeVersion:2,nodesHost:opts.nodesHost};},
+      mountAccount(el){ap.accMounted++;ap.mountedEl=el;ap.opts.bindEditor({pending:()=>false,stats(){},syncNodes(){ap.syncs++;},latencies(){},openNodeModal(id){ap.openedModalIds.push(id);}});},
+      mountNodeModal(){ap.modalMounted++;}},
+     layer:{msg(){}}};
+    const aEnv=vm.createContext({window:aWin,document:aDoc,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
+    vm.runInContext(host,aEnv);
+    aWin.fssShuntPage.init();
+    await new Promise(setImmediate);await new Promise(setImmediate);
+    aWin.fssShuntPage.tab(0);
+    await new Promise(setImmediate);await new Promise(setImmediate);
+    assert.equal(ap.reads,0);
+    assert.equal(ap.accMounted,1);
+    assert.equal(ap.modalMounted,1);
+    assert.equal(aWin.fssShuntPage.isAccountMounted(),true);
+    assert.equal(aEl("fss_legacy_account_wrap").style.display,"none");
+    assert.equal(aEl("apply_button").style.display,"none");
+    assert.equal(typeof ap.opts.nodesHost.getAccountSnapshot,"function");
+    assert.equal(ap.opts.nodesHost.getAccountSnapshot().selectedId,"1");
+    assert.equal(aWin.fssShuntPage.save(),false);
+    assert.equal(aWin.fssShuntPage.openNodeModal("42"),true);
+    await new Promise(setImmediate);
+    assert.deepEqual(ap.openedModalIds,["42"]);
+   }
+  console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, Tab 0 account + node modal, Tab 1 nodes mount, settings conflicts, recovery, retired editor guards and grant binding passed");
 }
 check().catch(e=>{console.error(e);process.exitCode=1});

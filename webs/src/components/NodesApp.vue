@@ -29,6 +29,8 @@ const {
   statusBanner,
   showBanner,
   syncNodesHost,
+  openAddNodeModal,
+  openEditNodeModal,
   openGroupCreatorWithDraft,
 } = store;
 
@@ -63,6 +65,16 @@ function handleDocClick(e) {
 }
 
 const host = computed(() => props.bridge?.nodesHost || null);
+
+function handleAddNode() {
+  if (host.value?.getNodeEditorData) openAddNodeModal();
+  else host.value?.addNode?.();
+}
+
+function handleEditNode(id) {
+  if (host.value?.getNodeEditorData) openEditNodeModal(id);
+  else host.value?.editNode?.(id);
+}
 
 // Build unified sections from host snapshot (instant, zero extra network calls)
 // with graceful fallback to store.displayNodes if nodesHostSnapshot is absent.
@@ -570,7 +582,7 @@ const finishTimeText = computed(() => {
           {{ batchMode ? '退出批量' : '☑ 批量操作' }}
         </button>
 
-        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="host?.addNode?.()">
+        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="handleAddNode">
           + 添加节点
         </button>
 
@@ -663,7 +675,7 @@ const finishTimeText = computed(() => {
       <div class="fss-empty-title">当前还没有可用节点</div>
       <p class="fss-empty-desc">你可以手动添加单节点 / 导入节点分享链接，或前往「更新管理」配置机场订阅自动同步节点。</p>
       <div class="fss-empty-actions">
-        <button type="button" class="fss-btn fss-btn--primary" @click="host?.addNode?.()">+ 添加节点 / 导入链接</button>
+        <button type="button" class="fss-btn fss-btn--primary" @click="handleAddNode">+ 添加节点 / 导入链接</button>
         <button type="button" class="fss-btn" @click="host?.openSubscribeTab?.()">📡 配置机场订阅</button>
       </div>
     </section>
@@ -808,7 +820,7 @@ const finishTimeText = computed(() => {
                   class="fss-nc-tool"
                   title="编辑节点配置"
                   aria-label="编辑"
-                  @click="host?.editNode?.(n.id)"
+                  @click="handleEditNode(n.id)"
                 >✎</button>
               </div>
             </div>
@@ -882,7 +894,7 @@ const finishTimeText = computed(() => {
                 </td>
                 <td class="col-ops" @click.stop>
                   <button type="button" class="fss-nc-tool" title="二维码" @click="host?.openQr?.(n.id)">⌗</button>
-                  <button type="button" class="fss-nc-tool" title="编辑" @click="host?.editNode?.(n.id)">✎</button>
+                  <button type="button" class="fss-nc-tool" title="编辑" @click="handleEditNode(n.id)">✎</button>
                   <button type="button" class="fss-nc-tool is-del" :disabled="testBusy || deletingSet.has(n.id)" title="删除" @click="deleteSingleNode(n)">×</button>
                 </td>
               </tr>

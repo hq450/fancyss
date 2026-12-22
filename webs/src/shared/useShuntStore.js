@@ -72,6 +72,8 @@ function createShuntStore(bridge, productionGuard = false) {
   const occupiedPorts = ref();
   const legacyFailover = ref(null);
   const nodesHostSnapshot = ref(null);
+  const accountHostSnapshot = ref(null);
+  const nodeEditorState = ref({ open: false, mode: 'add', nodeId: '' });
   const pendingGroupDraft = ref(null);
 
   const nodeReferenceMap = computed(() => {
@@ -130,6 +132,7 @@ function createShuntStore(bridge, productionGuard = false) {
   function syncNodesHost() {
     const snap = bridge?.nodesHost?.getSnapshot?.() || null;
     nodesHostSnapshot.value = snap;
+    accountHostSnapshot.value = bridge?.nodesHost?.getAccountSnapshot?.() || null;
     if (snap && Array.isArray(snap.sections)) {
       const nextLat = { ...nodeLatencies.value };
       let changed = false;
@@ -150,6 +153,20 @@ function createShuntStore(bridge, productionGuard = false) {
       if (changed) nodeLatencies.value = nextLat;
     }
     return snap;
+  }
+
+  function openAddNodeModal() {
+    nodeEditorState.value = { open: true, mode: 'add', nodeId: '' };
+  }
+
+  function openEditNodeModal(nodeId) {
+    const id = String(nodeId || '').trim();
+    if (!id) return;
+    nodeEditorState.value = { open: true, mode: 'edit', nodeId: id };
+  }
+
+  function closeNodeEditorModal() {
+    nodeEditorState.value = { open: false, mode: 'add', nodeId: '' };
   }
 
   function openGroupCreatorWithDraft(draft) {
@@ -812,6 +829,7 @@ function createShuntStore(bridge, productionGuard = false) {
         stats: pushStats,
         latencies: pushLatencies,
         syncNodes: syncNodesHost,
+        openNodeModal: (id) => (id ? openEditNodeModal(id) : openAddNodeModal()),
         apply: triggerEditorApply,
         preview: triggerEditorApply,
       });
@@ -862,9 +880,14 @@ function createShuntStore(bridge, productionGuard = false) {
     occupiedPorts,
     legacyFailover,
     nodesHostSnapshot,
+    accountHostSnapshot,
+    nodeEditorState,
     nodeReferenceMap,
     pendingGroupDraft,
     syncNodesHost,
+    openAddNodeModal,
+    openEditNodeModal,
+    closeNodeEditorModal,
     openGroupCreatorWithDraft,
     consumePendingGroupDraft,
     proxyIpv6,

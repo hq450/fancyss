@@ -1,4 +1,15 @@
-import { mount, unmount, mountGroups, unmountGroups, mountNodes, unmountNodes } from '../entries/shunt-v2.js';
+import {
+  mount,
+  unmount,
+  mountGroups,
+  unmountGroups,
+  mountNodes,
+  unmountNodes,
+  mountAccount,
+  unmountAccount,
+  mountNodeModal,
+  unmountNodeModal,
+} from '../entries/shunt-v2.js';
 import { createMockBridge } from '../shunt/bridge.js';
 
 function sessionBridge() {
@@ -12,27 +23,37 @@ function sessionBridge() {
 const ordinary = sessionBridge();
 let bridge = ordinary;
 let activeTab = 'shunt';
+let accountMounted = false;
 let groupsMounted = false;
 let nodesMounted = false;
 
+const appAccount = document.getElementById('appAccount');
 const appNodes = document.getElementById('appNodes');
 const appShunt = document.getElementById('app');
 const appGroups = document.getElementById('appGroups');
+const tabAccountBtn = document.getElementById('tabAccount');
 const tabNodesBtn = document.getElementById('tabNodes');
 const tabShuntBtn = document.getElementById('tabShunt');
 const tabGroupsBtn = document.getElementById('tabGroups');
 
 function switchTab(next) {
-  activeTab = next === 'groups' ? 'groups' : next === 'nodes' ? 'nodes' : 'shunt';
+  activeTab = next === 'account' ? 'account' : next === 'groups' ? 'groups' : next === 'nodes' ? 'nodes' : 'shunt';
+  appAccount.style.display = activeTab === 'account' ? '' : 'none';
   appNodes.style.display = activeTab === 'nodes' ? '' : 'none';
   appShunt.style.display = activeTab === 'shunt' ? '' : 'none';
   appGroups.style.display = activeTab === 'groups' ? '' : 'none';
+  tabAccountBtn?.classList.toggle('active', activeTab === 'account');
   tabNodesBtn?.classList.toggle('active', activeTab === 'nodes');
   tabShuntBtn?.classList.toggle('active', activeTab === 'shunt');
   tabGroupsBtn?.classList.toggle('active', activeTab === 'groups');
+  tabAccountBtn?.setAttribute('aria-selected', String(activeTab === 'account'));
   tabNodesBtn?.setAttribute('aria-selected', String(activeTab === 'nodes'));
   tabShuntBtn?.setAttribute('aria-selected', String(activeTab === 'shunt'));
   tabGroupsBtn?.setAttribute('aria-selected', String(activeTab === 'groups'));
+  if (activeTab === 'account' && !accountMounted) {
+    mountAccount('#appAccount', bridge);
+    accountMounted = true;
+  }
   if (activeTab === 'nodes' && !nodesMounted) {
     mountNodes('#appNodes', bridge);
     nodesMounted = true;
@@ -43,6 +64,7 @@ function switchTab(next) {
   }
 }
 
+tabAccountBtn?.addEventListener('click', () => switchTab('account'));
 tabNodesBtn?.addEventListener('click', () => switchTab('nodes'));
 tabShuntBtn?.addEventListener('click', () => switchTab('shunt'));
 tabGroupsBtn?.addEventListener('click', () => switchTab('groups'));
@@ -55,6 +77,11 @@ window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
     window.__FSS_PREVIEW_BRIDGE__ = bridge;
   }
   unmount('#app');
+  unmountNodeModal('#appNodeModal');
+  if (accountMounted) {
+    unmountAccount('#appAccount');
+    accountMounted = false;
+  }
   if (nodesMounted) {
     unmountNodes('#appNodes');
     nodesMounted = false;
@@ -64,6 +91,11 @@ window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
     groupsMounted = false;
   }
   mount('#app', bridge);
+  mountNodeModal('#appNodeModal', bridge);
+  if (activeTab === 'account') {
+    mountAccount('#appAccount', bridge);
+    accountMounted = true;
+  }
   if (activeTab === 'nodes') {
     mountNodes('#appNodes', bridge);
     nodesMounted = true;
@@ -75,6 +107,7 @@ window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
 };
 
 mount('#app', bridge);
+mountNodeModal('#appNodeModal', bridge);
 
 const skinSel = document.getElementById('skinSel');
 const modeSel = document.getElementById('modeSel');

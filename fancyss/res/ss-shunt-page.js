@@ -3,11 +3,21 @@
 (function (w, d) {
 	'use strict';
 	var revision = 's06.1', owner = 'checking', editor, bridge, loading, assetLoading, assetsReady = false;
-	var active = false, shuntMounted = false, groupsMounted = false, nodesMounted = false, visible = false, currentTab = 0, timer, idleTimer = null, nodesSyncTimer = null, generation = 0, polling = false;
+	var active = false, accountMounted = false, shuntMounted = false, groupsMounted = false, nodesMounted = false, nodeModalMounted = false, visible = false, currentTab = -1, timer, idleTimer = null, nodesSyncTimer = null, generation = 0, polling = false;
 	var monitorWs = null, wsReadyOnce = false;
 	var queued = false;
 	var touched = {}, initial = {}, requested = false;
 	function el(id) { return d.getElementById(id); }
+	function showLegacyAccountFallback() {
+		var wrap = el('fss_legacy_account_wrap');
+		if (wrap && wrap.style.display === 'none') {
+			wrap.style.display = '';
+		}
+		if (currentTab === 0) {
+			var ab = el('apply_button');
+			if (ab) ab.style.display = '';
+		}
+	}
 	function showLegacyNodesFallback() {
 		var wrap = el('fss_legacy_nodes_wrap');
 		if (wrap && wrap.style.display === 'none') {
@@ -18,13 +28,15 @@
 		}
 	}
 	function notice(text) {
+		var abox = el('fss_account_message');
+		if (abox) { abox.textContent = text; abox.style.display = text ? '' : 'none'; }
 		var box = el('fss_shunt_message');
 		if (box) { box.textContent = text; box.style.display = text ? '' : 'none'; }
 		var gbox = el('fss_groups_message');
 		if (gbox) { gbox.textContent = text; gbox.style.display = text ? '' : 'none'; }
 		var nbox = el('fss_nodes_message');
 		if (nbox) { nbox.textContent = text; nbox.style.display = text ? '' : 'none'; }
-		if (text && !visible && currentTab !== 1 && w.layer) w.layer.msg(text);
+		if (text && !visible && currentTab !== 0 && currentTab !== 1 && w.layer) w.layer.msg(text);
 	}
 	function readHttp(view) {
 		return new Promise(function (resolve, reject) {
@@ -76,7 +88,7 @@
 	}
 	function watched(input) {
 		return input && /^(ss_basic_|ssconf_basic_node$|ss_wan_|ss_failover_|ss_reboot_)/.test(input.id) &&
-			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6') && !input.closest('#fss_groups_v2') && !input.closest('#fss_nodes_v2');
+			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6') && !input.closest('#fss_groups_v2') && !input.closest('#fss_nodes_v2') && !input.closest('#fss_account_v2') && !input.closest('.fss-modal-portal');
 	}
 	function changed() {
 		return Object.keys(touched).some(function (id) {
@@ -228,7 +240,7 @@
 	}
 	function cssMatches(app) {
 		if (!w.getComputedStyle) return true;
-		var root = el('fss_shunt_v2') || el('fss_groups_v2') || el('fss_nodes_v2');
+		var root = el('fss_shunt_v2') || el('fss_groups_v2') || el('fss_nodes_v2') || el('fss_account_v2');
 		if (!root) return true;
 		var cs = w.getComputedStyle(root);
 		if (cs.getPropertyValue('--fss-page-revision').trim() !== revision) return false;
@@ -257,7 +269,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.6')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.7')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
@@ -523,6 +535,30 @@
 			getSnapshot: function () {
 				return typeof w.fssGetNodesHostSnapshot === 'function' ? w.fssGetNodesHostSnapshot() : null;
 			},
+			getAccountSnapshot: function () {
+				return typeof w.fssGetAccountHostSnapshot === 'function' ? w.fssGetAccountHostSnapshot() : null;
+			},
+			getNodeEditorData: function (nodeId) {
+				return typeof w.fssGetNodeEditorData === 'function' ? w.fssGetNodeEditorData(nodeId) : null;
+			},
+			saveNode: function (payload) {
+				if (typeof w.fssSaveNodeFromVue === 'function') return w.fssSaveNodeFromVue(payload);
+				return Promise.resolve({ ok: false, error: '当前宿主未提供节点保存接口。' });
+			},
+			selectAccountNode: function (id) {
+				if (typeof w.fssSelectAccountNodeFromVue === 'function') w.fssSelectAccountNodeFromVue(String(id || ''));
+			},
+			selectAccountMode: function (mode) {
+				if (typeof w.fssSelectAccountModeFromVue === 'function') w.fssSelectAccountModeFromVue(String(mode || '7'));
+			},
+			applyAccountForm: function (payload) {
+				if (typeof w.fssApplyAccountFromVue === 'function') return w.fssApplyAccountFromVue(payload);
+				return Promise.resolve({ ok: false, error: '当前宿主未提供帐号保存接口。' });
+			},
+			updateXrayBinary: function () {
+				if (typeof w.xray_binary_update === 'function') w.xray_binary_update(2);
+				else if (w.jQuery) w.jQuery('.show-btn7').trigger('click');
+			},
 			selectNode: function (id) {
 				if (typeof w.select_node_card === 'function') w.select_node_card(String(id));
 			},
@@ -581,6 +617,9 @@
 			openSubscribeTab: function () {
 				if (w.jQuery) w.jQuery('.show-btn7').trigger('click');
 			},
+			switchToNodesTab: function () {
+				if (w.jQuery) w.jQuery('.show-btn1').trigger('click');
+			},
 			switchToGroupsTab: function () {
 				if (w.jQuery) w.jQuery('.show-btn2').trigger('click');
 			},
@@ -609,7 +648,9 @@
 				if (queued) { queued = false; save(); }
 				if (!wsReadyOnce && visible && canUseWsMonitor()) { wsReadyOnce = true; activity(0); }
 			},
-			openNodeEditor: function (id) { if (w.open_node_card_editor) w.open_node_card_editor(id); },
+			openNodeEditor: function (id) {
+				if (!openNodeModal(id) && w.open_node_card_editor) w.open_node_card_editor(id);
+			},
 			ui: {
 				showHotToast: showHotToast,
 				hideHotToast: hideHotToast,
@@ -644,19 +685,60 @@
 			idleTimer = setTimeout(run, 700);
 		}
 	}
+	function ensureNodeModalMounted(b) {
+		if (nodeModalMounted) return;
+		var targetM = el('fss_node_modal_v2');
+		if (targetM && w.FssShuntV2 && typeof w.FssShuntV2.mountNodeModal === 'function') {
+			w.FssShuntV2.mountNodeModal(targetM, b);
+			nodeModalMounted = true;
+		}
+	}
+	function openNodeModal(nodeId) {
+		if (owner === 'protected') return false;
+		ensureAssets().then(function () {
+			var b = ensureBridge();
+			ensureNodeModalMounted(b);
+			if (editor && typeof editor.syncNodes === 'function') editor.syncNodes();
+			if (editor && typeof editor.openNodeModal === 'function') {
+				editor.openNodeModal(nodeId ? String(nodeId) : '');
+			}
+		}).catch(function (error) {
+			notice(error.message);
+		});
+		return true;
+	}
 	function mountForTab(tabIdx) {
+		var wantAccount = tabIdx === 0;
 		var wantNodes = tabIdx === 1;
 		var wantGroups = tabIdx === 2;
-		if (wantNodes ? nodesMounted : wantGroups ? groupsMounted : shuntMounted) {
-			if (wantNodes) syncNodes(true);
+		if (wantAccount ? accountMounted : wantNodes ? nodesMounted : wantGroups ? groupsMounted : shuntMounted) {
+			if (wantAccount || wantNodes) syncNodes(true);
+			if (wantAccount) {
+				var ab = el('apply_button');
+				if (ab) ab.style.display = 'none';
+			}
 			activity();
 			return;
 		}
 		if (loading || owner === 'checking') return;
-		if (!assetsReady) notice(wantNodes ? '正在加载节点管理…' : wantGroups ? '正在加载节点分组…' : '正在加载高级分流…');
+		if (!assetsReady) notice(wantAccount ? '正在加载帐号设置…' : wantNodes ? '正在加载节点管理…' : wantGroups ? '正在加载节点分组…' : '正在加载高级分流…');
 		loading = ensureAssets().then(function () {
 			var b = ensureBridge();
-			if (wantNodes) {
+			ensureNodeModalMounted(b);
+			if (wantAccount) {
+				var targetA = el('fss_account_v2');
+				if (targetA && typeof w.FssShuntV2.mountAccount === 'function') {
+					var legacyAcc = el('fss_legacy_account_wrap');
+					if (legacyAcc) legacyAcc.style.display = 'none';
+					var ab0 = el('apply_button');
+					if (ab0) ab0.style.display = 'none';
+					w.FssShuntV2.mountAccount(targetA, b);
+					accountMounted = true;
+					syncNodes(true);
+				} else {
+					showLegacyAccountFallback();
+				}
+			} else if (wantNodes) {
 				var targetN = el('fss_nodes_v2');
 				if (targetN && typeof w.FssShuntV2.mountNodes === 'function') {
 					var legacyWrap = el('fss_legacy_nodes_wrap');
@@ -678,15 +760,16 @@
 					shuntMounted = true;
 				}
 			}
-			active = shuntMounted || groupsMounted || nodesMounted;
+			active = accountMounted || shuntMounted || groupsMounted || nodesMounted;
 			notice('');
 			if (visible && !canUseWsMonitor()) activity();
 		}).catch(function (error) {
+			if (wantAccount) showLegacyAccountFallback();
 			if (wantNodes) showLegacyNodesFallback();
 			notice(error.message);
 		}).then(function () { loading = null; });
 	}
-	function mount() { mountForTab(currentTab === 1 ? 1 : currentTab === 2 ? 2 : 6); }
+	function mount() { mountForTab(currentTab === 0 ? 0 : currentTab === 1 ? 1 : currentTab === 2 ? 2 : 6); }
 	function inspect() {
 		owner='checking';
 
@@ -695,10 +778,11 @@
 				result.mode!=='managed') throw Error('分流档案或接口版本无法核实，当前只读。请检查插件版本。');
 			owner=result.mode;
 
-			if (visible || currentTab === 1) mountForTab(currentTab);
+			if (visible || currentTab === 0 || currentTab === 1) mountForTab(currentTab);
 			else scheduleIdlePreload();
 		}).catch(function(error){
 			owner='protected';
+			if (currentTab === 0) showLegacyAccountFallback();
 			if (currentTab === 1) showLegacyNodesFallback();
 			notice(error.message);
 		});
@@ -708,9 +792,9 @@
 		visible = (index === 6 || index === 2);
 		if (!visible) {
 			activity();
-			if (index === 1) {
+			if (index === 0 || index === 1) {
 				if (owner === 'protected') inspect();
-				else mountForTab(1);
+				else mountForTab(index);
 			}
 			return;
 		}
@@ -788,7 +872,7 @@
 		d.addEventListener('change',track,true);
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
-		['show_btn1', 'show_btn2', 'show_btn6'].forEach(function (btnId) {
+		['show_btn0', 'show_btn1', 'show_btn2', 'show_btn6'].forEach(function (btnId) {
 			var tabBtn = el(btnId);
 			if (tabBtn && typeof tabBtn.addEventListener === 'function') {
 				var onIntent = function () { warmPrefetch(); };
@@ -808,5 +892,5 @@
 		}
 		startInspect();
 	}
-	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,invalidate:invalidatePrefetch,syncNodes:syncNodes,isNodesMounted:function(){return nodesMounted;}};
+	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,invalidate:invalidatePrefetch,syncNodes:syncNodes,openNodeModal:openNodeModal,isNodesMounted:function(){return nodesMounted;},isAccountMounted:function(){return accountMounted;}};
 })(window,document);

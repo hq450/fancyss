@@ -1,4 +1,4 @@
-#fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
+#fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
 /* Scoped 4-theme design tokens for fancyss Advanced Shunting (ASUSWRT / ROG / TUF / TS).
  * 100% scoped under .fss-adv-shunt and .fss-modal-portal so zero CSS rules leak into legacy Module_shadowsocks.asp.
  *

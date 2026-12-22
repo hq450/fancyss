@@ -4,6 +4,8 @@ import '../styles/tokens.css';
 import AdvancedShuntApp from '../components/AdvancedShuntApp.vue';
 import NodeGroupsApp from '../components/NodeGroupsApp.vue';
 import NodesApp from '../components/NodesApp.vue';
+import AccountSettingsApp from '../components/AccountSettingsApp.vue';
+import NodeEditorModal from '../components/NodeEditorModal.vue';
 
 const mountedApps = new WeakMap();
 
@@ -66,6 +68,43 @@ export function mountNodes(container, customBridge) {
   return app;
 }
 
+/**
+ * Production mount entry for Module_shadowsocks.asp (#tablet_0 帐号设置).
+ * Shares the exact same 11-protocol NodeProtocolForm and reactive useShuntStore.
+ */
+export function mountAccount(container, customBridge) {
+  const el = typeof container === 'string' ? document.querySelector(container) : container;
+  if (!el) throw new Error('FssShuntV2.mountAccount: target container not found');
+  unmount(el);
+
+  const hostBridge = customBridge ?? (typeof window !== 'undefined' ? window.FssBridge : null);
+  const app = createApp(AccountSettingsApp, {
+    bridge: hostBridge || null,
+    productionGuard: import.meta.env.PROD || !customBridge,
+  });
+  app.mount(el);
+  mountedApps.set(el, app);
+  return app;
+}
+
+/**
+ * Shared teleported Add/Edit Node modal mounted once per page host.
+ */
+export function mountNodeModal(container, customBridge) {
+  const el = typeof container === 'string' ? document.querySelector(container) : container;
+  if (!el) throw new Error('FssShuntV2.mountNodeModal: target container not found');
+  unmount(el);
+
+  const hostBridge = customBridge ?? (typeof window !== 'undefined' ? window.FssBridge : null);
+  const app = createApp(NodeEditorModal, {
+    bridge: hostBridge || null,
+    productionGuard: import.meta.env.PROD || !customBridge,
+  });
+  app.mount(el);
+  mountedApps.set(el, app);
+  return app;
+}
+
 export function unmount(container) {
   const el = typeof container === 'string' ? document.querySelector(container) : container;
   if (!el) return;
@@ -78,6 +117,8 @@ export function unmount(container) {
 
 export const unmountGroups = unmount;
 export const unmountNodes = unmount;
+export const unmountAccount = unmount;
+export const unmountNodeModal = unmount;
 
 export const version = '3.6.12';
 export const bridgeCompatibility = 2;

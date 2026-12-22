@@ -1,0 +1,429 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  PROTOCOL_TABS,
+  buildHy2BaseFinalmask,
+  buildSampleJson,
+  buildSocks5XrayJson,
+  buildXdriveXrayJson,
+  computeProtocolVisibility,
+  computeProtocolWarnings,
+  createEmptyNodeForm,
+  isProtocolShuntSupported,
+  normalizeHy2Ports,
+  normalizeNodeForEditor,
+  parseShareUriToNodeForm,
+  parseSocks5QuickString,
+  parseSocks5XrayJson,
+  parseXdriveFromXrayJson,
+  protocolFlagToType,
+  typeToProtocolFlag,
+  validateNodeForm,
+} from '../src/shunt/node-form-schema.js';
+import { createMockBridge } from '../src/shunt/bridge.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const websDir = path.resolve(__dirname, '..');
+const repoDir = path.resolve(websDir, '..');
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+}
+async function testAsync(name, fn) {
+  await fn();
+  passed++;
+}
+
+// 1. Protocol tab mapping & lite package filtering
+test('PROTOCOL_TABS maps all 11 protocols and preserves fullOnly flags', () => {
+  assert.equal(PROTOCOL_TABS.length, 11);
+  assert.equal(protocolFlagToType('shadowsocks'), '0');
+  assert.equal(protocolFlagToType('shadowsocksR'), '1');
+  assert.equal(protocolFlagToType('v2ray'), '3');
+  assert.equal(protocolFlagToType('xray'), '4');
+  assert.equal(protocolFlagToType('socks5'), '4');
+  assert.equal(protocolFlagToType('trojan'), '5');
+  assert.equal(protocolFlagToType('naive'), '6');
+  assert.equal(protocolFlagToType('tuic'), '7');
+  assert.equal(protocolFlagToType('hysteria2'), '8');
+  assert.equal(protocolFlagToType('anytls'), '9');
+  assert.equal(protocolFlagToType('chain'), '10');
+
+  assert.equal(typeToProtocolFlag('4', { xray_prot: 'socks' }), 'socks5');
+  assert.equal(typeToProtocolFlag('4', { isSocks5: true }), 'socks5');
+  assert.equal(typeToProtocolFlag('4', { xray_network: 'xhttp' }), 'xray');
+
+  const liteTabs = PROTOCOL_TABS.filter((p) => !p.fullOnly);
+  assert.equal(liteTabs.length, 9);
+  assert(!liteTabs.some((p) => p.flag === 'naive' || p.flag === 'tuic'));
+});
+
+// 2. Unified visibility engine across modal & account contexts
+test('computeProtocolVisibility mirrors SS obfs modal vs account context parity', () => {
+  const f = createEmptyNodeForm('shadowsocks');
+  f.mode = '3';
+  f.ss_obfs = 'http';
+  const visModal = computeProtocolVisibility(f, { context: 'modal' });
+  const visAccount = computeProtocolVisibility(f, { context: 'account' });
+  assert.equal(visModal.ss_on, true);
+  assert.equal(visModal.ss_obfs_allowed, false); // hidden in modal when mode=3
+  assert.equal(visAccount.ss_obfs_allowed, true); // shown in Tab 0 account panel
+  assert.equal(visAccount.ss_obfs_host_on, true);
+});
+
+test('computeProtocolVisibility handles VLESS REALITY, XHTTP, XDRIVE, and JSON modes', () => {
+  const f = createEmptyNodeForm('xray');
+  f.xray_network = 'tcp';
+  f.xray_network_security = 'reality';
+  let vis = computeProtocolVisibility(f, { context: 'modal' });
+  assert.equal(vis.xray_on, true);
+  assert.equal(vis.x_json_off, true);
+  assert.equal(vis.x_real_on, true);
+  assert.equal(vis.x_tls_on, false);
+  assert.equal(vis.x_flow_on, true);
+
+  f.xray_network = 'xhttp';
+  f.xray_network_security = 'tls';
+  vis = computeProtocolVisibility(f, { context: 'modal' });
+  assert.equal(vis.x_xhttp_on, true);
+  assert.equal(vis.x_flow_on, false);
+  assert.equal(vis.x_tls_on, true);
+  assert.equal(vis.x_host_on, true);
+  assert.equal(vis.x_path_on, true);
+
+  f.xray_network = 'xdrive';
+  f.xray_network_security = 'tls';
+  vis = computeProtocolVisibility(f, { context: 'modal' });
+  assert.equal(vis.x_drive_on, true);
+
+  f.xray_use_json = true;
+  vis = computeProtocolVisibility(f, { context: 'modal' });
+  assert.equal(vis.x_json_on, true);
+  assert.equal(vis.x_json_off, false);
+  assert.equal(vis.basic_server_on, false);
+});
+
+test('computeProtocolVisibility handles Trojan, Hy2, AnyTLS, Naïve, TUIC, SOCKS5, Chain', () => {
+  const tj = createEmptyNodeForm('trojan');
+  assert.equal(computeProtocolVisibility(tj).trojan_on, true);
+  assert.equal(computeProtocolVisibility(tj).trojan_ai_off, true);
+  tj.trojan_ai = '1';
+  assert.equal(computeProtocolVisibility(tj).trojan_ai_off, false);
+
+  const hy2 = createEmptyNodeForm('hysteria2');
+  hy2.hy2_obfs = '1';
+  hy2.hy2_ai = '1';
+  const vHy2 = computeProtocolVisibility(hy2);
+  assert.equal(vHy2.hy2_on, true);
+  assert.equal(vHy2.hy2_obfs_on, true);
+  assert.equal(vHy2.hy2_ai_off, false);
+
+  assert.equal(computeProtocolVisibility(createEmptyNodeForm('anytls')).anytls_on, true);
+  assert.equal(computeProtocolVisibility(createEmptyNodeForm('naive')).naive_on, true);
+  assert.equal(computeProtocolVisibility(createEmptyNodeForm('tuic')).tuic_on, true);
+  assert.equal(computeProtocolVisibility(createEmptyNodeForm('socks5')).socks5_on, true);
+  assert.equal(computeProtocolVisibility(createEmptyNodeForm('chain')).chain_on, true);
+});
+
+// 3. A1 mode preservation & normalization
+test('normalizeNodeForEditor preserves existing node mode (A1 rule) and decodes SOCKS5/XDRIVE', () => {
+  const normalized = normalizeNodeForEditor({
+    id: '12',
+    name: 'My Mode 2 Node',
+    type: '4',
+    mode: '2',
+    server: 'edge.example.com',
+    port: '443',
+    xray_uuid: '11111111-2222-3333-4444-555555555555',
+    xray_network: 'ws',
+    xray_network_security: 'tls',
+  });
+  assert.equal(normalized.mode, '2');
+  assert.equal(normalized.flag, 'xray');
+  assert.equal(normalized.xray_encryption, 'none');
+
+  const rawSocks = buildSocks5XrayJson('10.0.0.2', '1080', 'alice', 'secret');
+  assert.equal(rawSocks.ok, true);
+  const sockForm = normalizeNodeForEditor({ id: '13', type: '4', mode: '7', xray_use_json: '1', xray_json: rawSocks.json });
+  assert.equal(sockForm.flag, 'socks5');
+  assert.equal(sockForm.socks_server, '10.0.0.2');
+  assert.equal(sockForm.socks_port, '1080');
+  assert.equal(sockForm.socks_user, 'alice');
+  assert.equal(sockForm.socks_pass, 'secret');
+});
+
+// 4. Shunt support & validation guards
+test('isProtocolShuntSupported enforces Naïve, SS tls obfs, and lite TUIC guards', () => {
+  assert.equal(isProtocolShuntSupported('xray', '0', 'full'), true);
+  assert.equal(isProtocolShuntSupported('naive', '0', 'full'), false);
+  assert.equal(isProtocolShuntSupported('shadowsocks', 'tls', 'full'), false);
+  assert.equal(isProtocolShuntSupported('shadowsocks', 'http', 'full'), true);
+  assert.equal(isProtocolShuntSupported('tuic', '0', 'full'), true);
+  assert.equal(isProtocolShuntSupported('tuic', '0', 'lite'), false);
+});
+
+test('validateNodeForm blocks invalid allowInsecure, retired transports, bad Hy2 ports, and invalid JSON', () => {
+  // allowInsecure blocked
+  const badTls = createEmptyNodeForm('xray');
+  badTls.name = 'Insecure Node';
+  badTls.server = 'a.example.com';
+  badTls.port = '443';
+  badTls.xray_uuid = '11111111-2222-3333-4444-555555555555';
+  badTls.xray_network = 'ws';
+  badTls.xray_network_security = 'tls';
+  badTls.xray_network_security_ai = true;
+  let res = validateNodeForm(badTls, { context: 'modal', forEnable: true });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /allowInsecure/);
+
+  // retired transport blocked
+  const retired = createEmptyNodeForm('xray');
+  retired.name = 'Old H2';
+  retired.server = 'a.example.com';
+  retired.port = '443';
+  retired.xray_network = 'h2';
+  res = validateNodeForm(retired, { context: 'modal' });
+  assert.equal(res.ok, false);
+
+  // Hy2 valid port hopping normalization
+  const hy2 = createEmptyNodeForm('hysteria2');
+  hy2.name = 'Hy2 Hop';
+  hy2.hy2_server = 'hy2.example.com';
+  hy2.hy2_port = '8443, 20000-20099';
+  hy2.hy2_hop_interval = '30';
+  hy2.hy2_pass = 'pass';
+  res = validateNodeForm(hy2, { context: 'modal' });
+  assert.equal(res.ok, true);
+  assert.equal(res.normalizedHy2.port, '8443,20000-20099');
+
+  // Hy2 invalid port rejected
+  hy2.hy2_port = '99999';
+  assert.equal(validateNodeForm(hy2, { context: 'modal' }).ok, false);
+
+  // TUIC JSON validation
+  const tuic = createEmptyNodeForm('tuic');
+  tuic.name = 'TUIC Sample';
+  tuic.tuic_json = buildSampleJson('tuic-v2');
+  assert.equal(validateNodeForm(tuic, { context: 'modal' }).ok, true);
+  tuic.tuic_json = '{bad json';
+  assert.equal(validateNodeForm(tuic, { context: 'modal' }).ok, false);
+
+  // Warnings engine surfaces allowInsecure notice live
+  const warns = computeProtocolWarnings(badTls);
+  assert(warns.some((w) => w.includes('allowInsecure')));
+});
+
+// 5. SOCKS5 / XDRIVE / Hy2 FinalMask helpers
+test('SOCKS5 quick string, XDRIVE JSON round-trip, and Hy2 FinalMask base generator work', () => {
+  const parsed = parseSocks5QuickString('192.168.1.2:1080:bob:p@ss');
+  assert.equal(parsed.address, '192.168.1.2');
+  assert.equal(parsed.port, '1080');
+  assert.equal(parsed.user, 'bob');
+  assert.equal(parsed.pass, 'p@ss');
+  const raw = buildSocks5XrayJson(parsed.address, parsed.port, parsed.user, parsed.pass);
+  assert.equal(raw.ok, true);
+  const back = parseSocks5XrayJson(raw.json);
+  assert.equal(back.isSimple, true);
+  assert.equal(back.address, '192.168.1.2');
+  assert.equal(back.port, '1080');
+  assert.equal(back.user, 'bob');
+
+  const xd = createEmptyNodeForm('xray');
+  xd.xray_network = 'xdrive';
+  xd.server = 'xdrive.example.com';
+  xd.port = '443';
+  xd.xray_uuid = '11111111-2222-3333-4444-555555555555';
+  xd.xdrive.service = 's3';
+  xd.xdrive.remoteFolder = 'xray-folder';
+  xd.xdrive.secrets = ['AKIA123', 'SECRET456', ''];
+  xd.xdrive.s3.endpoint = 'https://s3.example.com';
+  xd.xdrive.s3.region = 'auto';
+  xd.xdrive.s3.bucket = 'my-bucket';
+  const builtXd = buildXdriveXrayJson(xd);
+  assert.equal(typeof builtXd, 'string');
+  const parsedXd = parseXdriveFromXrayJson(builtXd);
+  assert.ok(parsedXd);
+  assert.equal(parsedXd.xdrive.service, 's3');
+  assert.equal(parsedXd.xdrive.s3.bucket, 'my-bucket');
+
+  const normPorts = normalizeHy2Ports('443, 20000-20010');
+  assert.equal(normPorts.ok, true);
+  const fm = buildHy2BaseFinalmask({ hy2_obfs: '1', hy2_obfs_pass: 'salam' });
+  assert.equal(fm.udp[0].type, 'salamander');
+});
+
+// 6. All 9 Share URI parsers
+test('parseShareUriToNodeForm parses all 9 supported URI formats accurately', () => {
+  // SS SIP002 + obfs
+  const ssCred = Buffer.from('aes-256-gcm:my-ss-pass').toString('base64');
+  let r = parseShareUriToNodeForm(`ss://${ssCred}@ss.example.com:8388?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dbing.com#HK-SS`);
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'shadowsocks');
+  assert.equal(r.form.server, 'ss.example.com');
+  assert.equal(r.form.port, '8388');
+  assert.equal(r.form.method, 'aes-256-gcm');
+  assert.equal(r.form.password, 'my-ss-pass');
+  assert.equal(r.form.ss_obfs, 'http');
+  assert.equal(r.form.ss_obfs_host, 'bing.com');
+  assert.equal(r.form.name, 'HK-SS');
+
+  // SSR
+  const ssrPass = Buffer.from('ssr-pw').toString('base64url');
+  const ssrRemark = Buffer.from('JP-SSR').toString('base64url');
+  const ssrBody = Buffer.from(`ssr.example.com:443:auth_aes128_md5:aes-256-cfb:tls1.2_ticket_auth:${ssrPass}/?remarks=${ssrRemark}`).toString('base64url');
+  r = parseShareUriToNodeForm(`ssr://${ssrBody}`);
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'shadowsocksR');
+  assert.equal(r.form.password, 'ssr-pw');
+  assert.equal(r.form.name, 'JP-SSR');
+
+  // VMess
+  const vmessPayload = Buffer.from(JSON.stringify({
+    ps: 'SG-VMess', add: 'vm.example.com', port: 443, id: '11111111-2222-3333-4444-555555555555',
+    aid: 0, net: 'ws', path: '/vm', host: 'cdn.example.com', tls: 'tls', sni: 'vm.example.com',
+  })).toString('base64');
+  r = parseShareUriToNodeForm(`vmess://${vmessPayload}`);
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'v2ray');
+  assert.equal(r.form.v2ray_network, 'ws');
+  assert.equal(r.form.v2ray_network_security, 'tls');
+
+  // VLESS REALITY
+  r = parseShareUriToNodeForm('vless://11111111-2222-3333-4444-555555555555@vless.example.com:443?type=tcp&security=reality&flow=xtls-rprx-vision&fp=chrome&sni=www.microsoft.com&pbk=PUBKEY123&sid=ab12#US-REALITY');
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'xray');
+  assert.equal(r.form.xray_network_security, 'reality');
+  assert.equal(r.form.xray_flow, 'xtls-rprx-vision');
+  assert.equal(r.form.xray_publickey, 'PUBKEY123');
+  assert.equal(r.form.xray_shortid, 'ab12');
+
+  // Trojan
+  r = parseShareUriToNodeForm('trojan://tj-secret@tj.example.com:443?sni=tj.example.com&alpn=h2,http/1.1#TW-Trojan');
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'trojan');
+  assert.equal(r.form.trojan_uuid, 'tj-secret');
+  assert.equal(r.form.trojan_alpn_h2, true);
+
+  // Hysteria2
+  r = parseShareUriToNodeForm('hy2://hy2-secret@hy2.example.com:8443?mport=20000-20099&sni=hy2.example.com&obfs=salamander&obfs-password=salpw#JP-Hy2');
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'hysteria2');
+  assert.equal(r.form.hy2_port, '20000-20099');
+  assert.equal(r.form.hy2_obfs, '1');
+  assert.equal(r.form.hy2_obfs_pass, 'salpw');
+
+  // AnyTLS
+  r = parseShareUriToNodeForm('anytls://at-secret@at.example.com:8443?sni=at.example.com#KR-AnyTLS');
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'anytls');
+  assert.equal(r.form.anytls_pass, 'at-secret');
+
+  // TUIC
+  r = parseShareUriToNodeForm('tuic://11111111-2222-3333-4444-555555555555:tuic-pw@tuic.example.com:443?sni=tuic.example.com#DE-TUIC');
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'tuic');
+  assert.ok(JSON.parse(r.form.tuic_json).server.includes('tuic.example.com:443'));
+
+  // SOCKS5
+  r = parseShareUriToNodeForm('socks5://alice:bob@10.10.0.5:1080#LAN-SOCKS');
+  assert.equal(r.ok, true);
+  assert.equal(r.form.flag, 'socks5');
+  assert.equal(r.form.socks_server, '10.10.0.5');
+  assert.equal(r.form.socks_user, 'alice');
+});
+
+// 7. Mock Bridge account & node editor round-trip
+await testAsync('MockBridge supports full AccountSettings & NodeEditorModal lifecycle', async () => {
+  const b = createMockBridge();
+  const snap0 = b.nodesHost.getAccountSnapshot();
+  assert.equal(snap0.selectedId, '1');
+  assert.equal(snap0.node.xray_network, 'xhttp');
+  assert.ok(snap0.chainCandidates.relays.length >= 5);
+
+  const editData = b.nodesHost.getNodeEditorData('5');
+  assert.equal(editData.node.xray_network_security, 'reality');
+  assert.equal(editData.node.xray_flow, 'xtls-rprx-vision');
+
+  // Add a new Hy2 node
+  const addForm = createEmptyNodeForm('hysteria2');
+  addForm.name = '单元测试 Hy2';
+  addForm.hy2_server = 'unit.example.com';
+  addForm.hy2_port = '8443';
+  addForm.hy2_pass = 'unit-pass';
+  const addRes = await b.nodesHost.saveNode({
+    isEdit: false,
+    flag: 'hysteria2',
+    type: '8',
+    form: addForm,
+    normalizedHy2: { port: '8443', hopInterval: '' },
+  });
+  assert.equal(addRes.ok, true);
+  assert.ok(addRes.nodeId);
+
+  // Edit the newly added node
+  addForm.name = '单元测试 Hy2 (已编辑)';
+  const editRes = await b.nodesHost.saveNode({
+    isEdit: true,
+    nodeId: addRes.nodeId,
+    flag: 'hysteria2',
+    type: '8',
+    form: addForm,
+    normalizedHy2: { port: '8443', hopInterval: '' },
+  });
+  assert.equal(editRes.ok, true);
+  assert.equal(b.nodesHost.getNodeEditorData(addRes.nodeId).node.name, '单元测试 Hy2 (已编辑)');
+
+  // Account Settings switch node + mode + inline edit apply
+  b.nodesHost.selectAccountNode(addRes.nodeId);
+  b.nodesHost.selectAccountMode('2');
+  const applyRes = await b.nodesHost.applyAccountForm({
+    nodeId: addRes.nodeId,
+    mode: '2',
+    flag: 'hysteria2',
+    type: '8',
+    form: { ...addForm, hy2_sni: 'edited.example.com' },
+    formDirty: true,
+  });
+  assert.equal(applyRes.ok, true);
+  const snap1 = b.nodesHost.getAccountSnapshot();
+  assert.equal(snap1.runningId, addRes.nodeId);
+  assert.equal(snap1.savedMode, '2');
+  assert.equal(snap1.node.hy2_sni, 'edited.example.com');
+});
+
+// 8. Static wiring & token invariants across Vue + ASP + host JS
+test('Static wiring invariants across Vue SFCs, entries, tokens, ss-shunt-page.js, and ASP', () => {
+  const entries = fs.readFileSync(path.join(websDir, 'src/entries/shunt-v2.js'), 'utf8');
+  assert.match(entries, /export function mountAccount/);
+  assert.match(entries, /export function mountNodeModal/);
+
+  const tokens = fs.readFileSync(path.join(websDir, 'src/styles/tokens.css'), 'utf8');
+  assert.match(tokens, /#fss_account_v2/);
+
+  const hostJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
+  assert.match(hostJs, /mountAccount/);
+  assert.match(hostJs, /mountNodeModal/);
+  assert.match(hostJs, /isAccountMounted/);
+  assert.match(hostJs, /openNodeModal/);
+  assert.match(hostJs, /currentTab = -1/);
+
+  const asp = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
+  assert.match(asp, /id="fss_account_v2"/);
+  assert.match(asp, /id="fss_legacy_account_wrap"/);
+  assert.match(asp, /id="fss_node_modal_v2"/);
+  assert.match(asp, /window\.fssGetAccountHostSnapshot\s*=/);
+  assert.match(asp, /window\.fssApplyAccountFromVue\s*=/);
+  assert.match(asp, /window\.fssGetNodeEditorData\s*=/);
+  assert.match(asp, /window\.fssSaveNodeFromVue\s*=/);
+
+  for (const sfc of ['NodeProtocolForm.vue', 'NodeEditorModal.vue', 'AccountSettingsApp.vue']) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', sfc), 'utf8');
+    assert(!src.includes('--fss-brand-ink'), `${sfc} must not use undefined --fss-brand-ink token`);
+  }
+});
+
+console.log(`node-editor-account.test.mjs: ${passed} tests passed!`);

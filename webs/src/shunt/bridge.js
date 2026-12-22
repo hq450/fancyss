@@ -13,6 +13,7 @@ import {
 } from './schema.js';
 import { planContextKey, profileContent, readLoadedProfiles, runningContextReady, snapshot } from './transaction.js';
 import { previewToken } from './planContext.js';
+import { PROTOCOL_TABS, protocolFlagToType, typeToProtocolFlag } from './node-form-schema.js';
 
 // Real preset catalog aligned with rules_ng2/meta/presets.json + sample custom preset
 export const REAL_PRESET_CATALOG = [
@@ -61,13 +62,44 @@ export function createMockBridge(options = {}) {
   };
 
   const nodes = [
-    { id: '1', name: '🇭🇰 香港 BGP 01', identity: 'hk01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '42', cfgErr: '', shuntSupported: true },
-    { id: '2', name: '🇸🇬 新加坡 流媒体', identity: 'sg01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '68', cfgErr: '', shuntSupported: true },
-    { id: '3', name: '🇺🇸 美国 AI 专线', identity: 'us01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '142', cfgErr: '', shuntSupported: true },
-    { id: '4', name: '🇯🇵 日本 东京 02', identity: 'jp02', group: '备用机场', type: 8, typeName: 'Hysteria2', latency: '89', cfgErr: '', shuntSupported: true },
-    { id: '5', name: '🛡️ 自建 VPS (洛杉矶)', identity: 'vps1', group: '手动节点', type: 4, typeName: 'VLESS-REALITY', latency: '218', cfgErr: '', shuntSupported: true },
-    { id: '6', name: '🇹🇼 台湾 动画疯', identity: 'tw01', group: '备用机场', type: 9, typeName: 'AnyTLS', latency: '56', cfgErr: '', shuntSupported: true },
-    { id: '7', name: '🧪 仅单节点 Naïve', identity: 'nv01', group: '手动节点', type: 6, typeName: 'NaïveProxy', latency: '180', cfgErr: '', shuntSupported: false, unsupportedReason: 'NaïveProxy 不支持作为 Xray 分流出站' },
+    {
+      id: '1', name: '🇭🇰 香港 BGP 01', identity: 'hk01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '42', cfgErr: '', shuntSupported: true,
+      mode: '7', server: 'hk01.demo.example', port: '443', xray_uuid: '11111111-2222-3333-4444-555555555551',
+      xray_encryption: 'none', xray_network: 'xhttp', xray_network_security: 'tls', xray_network_security_sni: 'hk01.demo.example',
+      xray_network_host: 'hk01.demo.example', xray_network_path: '/xhttp', xray_xhttp_mode: 'auto', xray_fingerprint: 'chrome',
+    },
+    {
+      id: '2', name: '🇸🇬 新加坡 流媒体', identity: 'sg01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '68', cfgErr: '', shuntSupported: true,
+      mode: '7', server: 'sg01.demo.example', port: '443', xray_uuid: '11111111-2222-3333-4444-555555555552',
+      xray_encryption: 'none', xray_network: 'ws', xray_network_security: 'tls', xray_network_security_sni: 'sg01.demo.example',
+      xray_network_host: 'sg01.demo.example', xray_network_path: '/media',
+    },
+    {
+      id: '3', name: '🇺🇸 美国 AI 专线', identity: 'us01', group: '极速机场', type: 4, typeName: 'VLESS', latency: '142', cfgErr: '', shuntSupported: true,
+      mode: '7', server: 'us01.demo.example', port: '443', xray_uuid: '11111111-2222-3333-4444-555555555553',
+      xray_encryption: 'none', xray_network: 'grpc', xray_network_security: 'tls', xray_network_security_sni: 'us01.demo.example',
+      xray_grpc_mode: 'gun', xray_network_path: 'ai-grpc',
+    },
+    {
+      id: '4', name: '🇯🇵 日本 东京 02', identity: 'jp02', group: '备用机场', type: 8, typeName: 'Hysteria2', latency: '89', cfgErr: '', shuntSupported: true,
+      mode: '7', server: 'jp02.demo.example', port: '8443', hy2_server: 'jp02.demo.example', hy2_port: '8443,20000-20099',
+      hy2_hop_interval: '30', hy2_pass: 'demo-hy2-pass', hy2_up: '100', hy2_dl: '500', hy2_sni: 'jp02.demo.example', hy2_cg: 'brutal',
+    },
+    {
+      id: '5', name: '🛡️ 自建 VPS (洛杉矶)', identity: 'vps1', group: '手动节点', type: 4, typeName: 'VLESS-REALITY', latency: '218', cfgErr: '', shuntSupported: true,
+      mode: '7', server: 'vps-la.demo.example', port: '443', xray_uuid: '11111111-2222-3333-4444-555555555555',
+      xray_encryption: 'none', xray_network: 'tcp', xray_network_security: 'reality', xray_flow: 'xtls-rprx-vision',
+      xray_fingerprint: 'chrome', xray_network_security_sni: 'www.microsoft.com', xray_publickey: 'DemoRealityPublicKey1234567890abcdefghijk', xray_shortid: 'a1b2c3d4',
+    },
+    {
+      id: '6', name: '🇹🇼 台湾 动画疯', identity: 'tw01', group: '备用机场', type: 9, typeName: 'AnyTLS', latency: '56', cfgErr: '', shuntSupported: true,
+      mode: '7', server: 'tw01.demo.example', port: '8443', anytls_server: 'tw01.demo.example', anytls_port: '8443',
+      anytls_pass: 'demo-anytls-pass', anytls_sni: 'tw01.demo.example',
+    },
+    {
+      id: '7', name: '🧪 仅单节点 Naïve', identity: 'nv01', group: '手动节点', type: 6, typeName: 'NaïveProxy', latency: '180', cfgErr: '', shuntSupported: false, unsupportedReason: 'NaïveProxy 不支持作为 Xray 分流出站',
+      mode: '2', server: 'nv01.demo.example', port: '443', naive_prot: 'https', naive_server: 'nv01.demo.example', naive_port: '443', naive_user: 'demo', naive_pass: 'demo-naive-pass',
+    },
   ];
 
   const presets = snapshot(REAL_PRESET_CATALOG);
@@ -486,6 +518,7 @@ export function createMockBridge(options = {}) {
   let statusInterval = '2';
   let mockRunningId = String(nodes[0]?.id || '1');
   let mockSelectedId = mockRunningId;
+  let mockSelectedMode = String(mainMode);
   let mockEnabled = true;
   let mockLatencyEnabled = true;
   let mockNodeOrder = nodes.map((n) => String(n.id));
@@ -520,8 +553,14 @@ export function createMockBridge(options = {}) {
         group: grp,
         server: String(n.server || `node-${id}.demo.example`),
         port: String(n.port || '443'),
-        isPureSocks: false,
-        chainSummary: t === 10 ? '香港中转 → 美国落地' : '',
+        isPureSocks: Boolean(t === 4 && n.xray_prot === 'socks'),
+        chainSummary: t === 10
+          ? (() => {
+              const r = nodes.find((x) => String(x.id) === String(n.chain_relay_id || ''));
+              const l = nodes.find((x) => String(x.id) === String(n.chain_landing_id || ''));
+              return r && l ? `${r.name} → ${l.name}` : '链式节点';
+            })()
+          : '',
         chainBroken: null,
         cfgErr: null,
         latency: String(n.latency || ''),
@@ -578,8 +617,208 @@ export function createMockBridge(options = {}) {
     }, 320);
   }
 
+  function buildMockChainCandidates(excludeId = '') {
+    const relays = [];
+    const landings = [];
+    for (const n of nodes) {
+      const sid = String(n.id);
+      if (excludeId && sid === String(excludeId)) continue;
+      const t = Number(n.type);
+      if (t === 10 || t === 6) continue;
+      const entry = {
+        id: sid,
+        name: n.name || `节点 #${sid}`,
+        type: t,
+        typeLabel: n.typeName || PROTOCOL_TABS.find((p) => p.type === t)?.short || `类型 ${t}`,
+        group: n.group || '本地节点',
+        host: n.server || n.hy2_server || n.anytls_server || n.tuic_server || '',
+        airportKey: n.group && n.group !== '手动节点' && n.group !== '本地节点' ? `sub:${n.group}` : '',
+        airportName: n.group || '',
+        isQuicUdp: t === 8 || t === 7,
+      };
+      if (!(t === 4 && n.xray_prot === 'socks')) relays.push(entry);
+      landings.push(entry);
+    }
+    return { relays, landings };
+  }
+
+  function extractMockHostAndPort(form, type) {
+    if (type === 6) return { server: form.naive_server || '', port: form.naive_port || '' };
+    if (type === 7) return { server: form.tuic_server || '', port: form.tuic_port || '' };
+    if (type === 8) return { server: form.hy2_server || '', port: form.hy2_port || '' };
+    if (type === 9) return { server: form.anytls_server || '', port: form.anytls_port || '' };
+    if (type === 10) return { server: '', port: '' };
+    return { server: form.server || '', port: form.port || '' };
+  }
+
+  function deriveMockTypeLabel(form, type) {
+    if (type === 4) {
+      if (form.xray_prot === 'socks' || form.flag === 'socks5') return 'SOCKS5';
+      if (form.xray_use_json === '1') return 'Xray-JSON';
+      if (form.xray_network_security === 'reality') return 'VLESS-REALITY';
+      return 'VLESS';
+    }
+    if (type === 3) return form.v2ray_use_json === '1' ? 'V2Ray-JSON' : 'VMess';
+    return PROTOCOL_TABS.find((p) => p.type === type)?.short || 'Node';
+  }
+
+  function buildMockAccountSnapshot() {
+    const selId = String(mockSelectedId || mockRunningId || nodes[0]?.id || '');
+    const target = nodes.find((x) => String(x.id) === selId) || nodes[0] || null;
+    return {
+      enabled: mockEnabled,
+      runningId: mockRunningId,
+      selectedId: selId,
+      mode: String(mockSelectedMode || mainMode),
+      savedMode: String(mainMode),
+      pkgType: capabilities.isLite ? 'lite' : 'full',
+      node: target ? snapshot({ ...target, flag: target.flag || typeToProtocolFlag(target.type, target) }) : null,
+      cfgErr: null,
+      chainCandidates: buildMockChainCandidates(selId),
+      nodeDigest: target ? JSON.stringify([target.id, target.name, target.type, target.server, target.port, target.mode]) : '',
+    };
+  }
+
   const mockNodesHost = {
     getSnapshot: buildMockNodesHostSnapshot,
+    getAccountSnapshot: buildMockAccountSnapshot,
+    getNodeEditorData(nodeId) {
+      const sid = String(nodeId || '').trim();
+      const target = sid ? nodes.find((x) => String(x.id) === sid) : null;
+      const isChainRef = sid
+        ? nodes.some((x) => Number(x.type) === 10 && (String(x.chain_relay_id || '') === sid || String(x.chain_landing_id || '') === sid))
+        : false;
+      return {
+        pkgType: capabilities.isLite ? 'lite' : 'full',
+        isRunning: Boolean(sid && mockEnabled && sid === mockRunningId),
+        isChainReferenced: isChainRef,
+        node: target ? snapshot({ ...target, flag: target.flag || typeToProtocolFlag(target.type, target) }) : null,
+        cfgErr: null,
+        chainCandidates: buildMockChainCandidates(sid),
+      };
+    },
+    async saveNode(payload) {
+      await delay(80);
+      const form = snapshot(payload?.form || {});
+      if (payload?.socksJson) {
+        form.xray_use_json = '1';
+        form.xray_prot = 'socks';
+        form.xray_json = payload.socksJson;
+      } else if (payload?.xdriveJson) {
+        form.xray_use_json = '1';
+        form.xray_json = payload.xdriveJson;
+      }
+      if (payload?.normalizedHy2) {
+        form.hy2_port = payload.normalizedHy2.port;
+        form.hy2_hop_interval = payload.normalizedHy2.hopInterval;
+      }
+      const type = Number.isInteger(Number(payload?.type)) ? Number(payload.type) : Number(protocolFlagToType(form.flag));
+      const { server, port } = extractMockHostAndPort(form, type);
+      const typeName = deriveMockTypeLabel(form, type);
+      const shuntSupported = type !== 6 && !(type === 0 && form.ss_obfs === 'tls');
+      const isEdit = Boolean(payload?.isEdit || payload?.mode === 'edit');
+      if (isEdit && payload?.nodeId) {
+        const sid = String(payload.nodeId);
+        const idx = nodes.findIndex((x) => String(x.id) === sid);
+        if (idx < 0) return { ok: false, error: `未找到节点 #${sid}` };
+        const prev = nodes[idx];
+        nodes[idx] = {
+          ...prev,
+          ...form,
+          id: sid,
+          type,
+          typeName,
+          server,
+          port,
+          shuntSupported,
+        };
+        emit();
+        return { ok: true, nodeId: sid, message: `节点「${form.name || prev.name}」已保存（预览模拟）` };
+      }
+      const nextNum = nodes.reduce((m, n) => Math.max(m, Number(n.id) || 0), 0) + 1;
+      const id = String(nextNum);
+      let finalName = String(form.name || '').trim();
+      if (!finalName && type === 10) {
+        const r = nodes.find((x) => String(x.id) === String(form.chain_relay_id || ''));
+        const l = nodes.find((x) => String(x.id) === String(form.chain_landing_id || ''));
+        finalName = r && l ? `${r.name} → ${l.name}`.slice(0, 64) : `链式节点 #${id}`;
+      }
+      nodes.push({
+        ...form,
+        id,
+        identity: `mock_${id}`,
+        name: finalName || `新建节点 #${id}`,
+        group: form.group || '手动节点',
+        type,
+        typeName,
+        server,
+        port,
+        latency: '',
+        cfgErr: '',
+        shuntSupported,
+      });
+      mockNodeOrder.push(id);
+      emit();
+      return { ok: true, nodeId: id, message: `已添加节点「${finalName || `新建节点 #${id}`}」（预览模拟）` };
+    },
+    selectAccountNode(id) {
+      mockSelectedId = String(id || '');
+      emit();
+    },
+    selectAccountMode(mode) {
+      mockSelectedMode = String(mode || '7');
+      emit();
+    },
+    async applyAccountForm(payload) {
+      await delay(100);
+      const sid = String(payload?.nodeId || mockSelectedId || '');
+      if (sid) {
+        mockSelectedId = sid;
+        mockRunningId = sid;
+      }
+      if (payload?.mode) {
+        mockSelectedMode = String(payload.mode);
+        mainMode = Number(payload.mode);
+      }
+      if (payload?.formDirty && payload?.form && sid) {
+        const idx = nodes.findIndex((x) => String(x.id) === sid);
+        if (idx >= 0) {
+          const form = snapshot(payload.form);
+          if (payload?.socksJson) {
+            form.xray_use_json = '1';
+            form.xray_prot = 'socks';
+            form.xray_json = payload.socksJson;
+          } else if (payload?.xdriveJson) {
+            form.xray_use_json = '1';
+            form.xray_json = payload.xdriveJson;
+          }
+          if (payload?.normalizedHy2) {
+            form.hy2_port = payload.normalizedHy2.port;
+            form.hy2_hop_interval = payload.normalizedHy2.hopInterval;
+          }
+          const type = Number.isInteger(Number(payload.type)) ? Number(payload.type) : Number(protocolFlagToType(form.flag));
+          const { server, port } = extractMockHostAndPort(form, type);
+          nodes[idx] = {
+            ...nodes[idx],
+            ...form,
+            id: sid,
+            type,
+            typeName: deriveMockTypeLabel(form, type),
+            server,
+            port,
+          };
+        }
+      }
+      mockEnabled = true;
+      plans.clear();
+      emit();
+      return { ok: true, message: '帐号设置已保存并应用（预览模拟）' };
+    },
+    updateXrayBinary() {
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert('在路由器端将触发 Xray 核心更新流程');
+      }
+    },
     selectNode(id) {
       mockSelectedId = String(id || '');
       emit();
@@ -681,6 +920,11 @@ export function createMockBridge(options = {}) {
         window.alert('在路由器端将跳转至「更新管理 → 节点订阅设置」');
       }
     },
+    switchToNodesTab() {
+      if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
+        window.__FSS_PREVIEW_SWITCH_TAB__('nodes');
+      }
+    },
     switchToGroupsTab() {
       if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
         window.__FSS_PREVIEW_SWITCH_TAB__('groups');
@@ -707,6 +951,7 @@ export function createMockBridge(options = {}) {
     setMainMode(next) {
       if (mainMode !== Number(next)) plans.clear();
       mainMode = Number(next);
+      mockSelectedMode = String(mainMode);
       emit();
     },
     getProxyIpv6: () => proxyIpv6,

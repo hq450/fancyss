@@ -2071,7 +2071,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=13"></script>
-<script src="/res/ss-shunt-page.js?v=s06.6"></script>
+<script src="/res/ss-shunt-page.js?v=s06.7"></script>
 <style>
 #tablet_6, #tablet_2 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2, #fss_groups_v2 {width:100%;min-width:0;isolation:isolate}
@@ -10938,6 +10938,9 @@ function ss_node_sel() {
 		$("#ss_basic_mode").data("prev-mode", String(E("ss_basic_mode").value || ""));
 
 	}
+	if (typeof notify_vue_nodes_sync === "function") {
+		notify_vue_nodes_sync(true);
+	}
 }
 function refresh_options() {
 	if (node_max == 0) return false;
@@ -12714,6 +12717,9 @@ function update_visibility() {
 }
 
 function Add_profile() { //点击节点页面内添加节点动作
+	if (window.fssShuntPage && fssShuntPage.ready() && typeof fssShuntPage.openNodeModal === "function" && fssShuntPage.openNodeModal("")) {
+		return false;
+	}
 	$('body').prepend(tableApi.genFullScreen());
 	$('.fullScreen').show();
 	reset_node_form();
@@ -15245,6 +15251,9 @@ function open_node_card_editor(nodeId) {
 	if (!nodeId) {
 		return false;
 	}
+	if (window.fssShuntPage && fssShuntPage.ready() && typeof fssShuntPage.openNodeModal === "function" && fssShuntPage.openNodeModal(nodeId)) {
+		return false;
+	}
 	edit_conf_table(nodeId);
 	return false;
 }
@@ -15381,11 +15390,466 @@ function is_vue_nodes_active() {
 	var wrap = E("fss_legacy_nodes_wrap");
 	return !!(wrap && wrap.style.display === "none" && E("fss_nodes_v2") && window.fssShuntPage);
 }
+function is_vue_account_active() {
+	if (window.fssShuntPage && typeof fssShuntPage.isAccountMounted === "function" && fssShuntPage.isAccountMounted()) {
+		return true;
+	}
+	var wrap = E("fss_legacy_account_wrap");
+	return !!(wrap && wrap.style.display === "none" && E("fss_account_v2") && window.fssShuntPage);
+}
 function notify_vue_nodes_sync(immediate) {
 	if (window.fssShuntPage && typeof fssShuntPage.syncNodes === "function") {
 		fssShuntPage.syncNodes(!!immediate);
 	}
 }
+function fssDecodeNodeConfForVue(nodeId) {
+	var sid = String(nodeId || "");
+	var c = (typeof confs !== "undefined" && confs && sid) ? confs[sid] : null;
+	if (!c) return null;
+	var out = { id: sid };
+	for (var k in c) {
+		if (!Object.prototype.hasOwnProperty.call(c, k) || k === "node" || k === "protoc" || k.indexOf("_") === 0) continue;
+		out[k] = c[k] == null ? "" : String(c[k]);
+	}
+	if (out.password) {
+		try { out.password = Base64.decode(out.password); } catch (_) {}
+	}
+	if (out.naive_pass) {
+		try { out.naive_pass = Base64.decode(out.naive_pass); } catch (_) {}
+	}
+	if (out.anytls_pass && typeof decode_legacy_anytls_pass_if_needed === "function") {
+		out.anytls_pass = decode_legacy_anytls_pass_if_needed(out.anytls_pass);
+	}
+	if (out.v2ray_json) {
+		try {
+			var vj = Base64.decode(out.v2ray_json);
+			out.v2ray_json = typeof do_js_beautify === "function" ? do_js_beautify(vj) : vj;
+		} catch (_) {}
+	}
+	if (out.xray_json) {
+		try {
+			var xj = Base64.decode(out.xray_json);
+			out.xray_json = typeof format_node_json === "function" ? format_node_json(xj) : xj;
+		} catch (_) {}
+	}
+	if (out.tuic_json) {
+		try {
+			var tj = Base64.decode(out.tuic_json);
+			out.tuic_json = typeof format_node_json === "function" ? format_node_json(tj) : tj;
+		} catch (_) {}
+	}
+	if (String(out.type || "") === "10" && typeof ChainHelper !== "undefined" && ChainHelper.resolveChainPair) {
+		var pair = ChainHelper.resolveChainPair(c);
+		if (pair.relayId) out.chain_relay_id = String(pair.relayId);
+		if (pair.landingId) out.chain_landing_id = String(pair.landingId);
+	}
+	return out;
+}
+window.fssGetChainCandidatesForVue = function(excludeId) {
+	var relays = [];
+	var landings = [];
+	var ex = String(excludeId || "");
+	var ordered = typeof get_ordered_node_ids === "function" ? get_ordered_node_ids() : Object.keys(confs || {});
+	for (var i = 0; i < ordered.length; i++) {
+		var nid = String(ordered[i]);
+		if (ex && nid === ex) continue;
+		var c = confs && confs[nid];
+		if (!c || String(c["type"] || "") === "10") continue;
+		var okR = typeof ChainHelper !== "undefined" && ChainHelper.isRelaySupported ? ChainHelper.isRelaySupported(nid) : false;
+		var okL = typeof ChainHelper !== "undefined" && ChainHelper.isLandingSupported ? ChainHelper.isLandingSupported(nid) : false;
+		if (!okR && !okL) continue;
+		var meta = (typeof ChainHelper !== "undefined" && ChainHelper.getAirportMeta) ? ChainHelper.getAirportMeta(nid) : {};
+		var airportKey = meta.isSubscribe
+			? String(meta.profileId || meta.airportIdentity || meta.sourceScope || meta.urlHash || meta.group || "")
+			: "";
+		var entry = {
+			id: nid,
+			name: String(c["name"] || ("节点 " + nid)),
+			type: Number(c["type"] || 0),
+			typeLabel: typeof get_node_display_type_label === "function" ? String(get_node_display_type_label(c, { includeMigration: false }) || "") : "",
+			group: typeof get_node_display_source_label === "function" ? String(get_node_display_source_label(c) || "本地节点") : "本地节点",
+			host: (typeof ChainHelper !== "undefined" && ChainHelper.getNodeHost) ? String(ChainHelper.getNodeHost(nid) || "") : "",
+			identity: String(meta.identity || ""),
+			airportKey: airportKey,
+			airportName: String(meta.group || ""),
+			isQuicUdp: (typeof ChainHelper !== "undefined" && ChainHelper.isLandingQuicUdp) ? !!ChainHelper.isLandingQuicUdp(nid) : false,
+			latency: (nodeLatencyStateMap && nodeLatencyStateMap[nid] != null) ? String(nodeLatencyStateMap[nid]) : ""
+		};
+		if (okR) relays.push(entry);
+		if (okL) landings.push(entry);
+	}
+	return { relays: relays, landings: landings };
+};
+window.fssGetAccountHostSnapshot = function() {
+	var runningId = String(get_saved_current_node_id() || "");
+	var selectedId = String(resolve_node_id(E("ssconf_basic_node") ? E("ssconf_basic_node").value : "", true) || runningId || "");
+	var node = selectedId ? fssDecodeNodeConfForVue(selectedId) : null;
+	var c = (selectedId && confs) ? confs[selectedId] : null;
+	var cfgErr = (selectedId && c && typeof get_node_cfg_err_info === "function") ? get_node_cfg_err_info(selectedId, c) : null;
+	var curMode = E("ss_basic_mode") ? String(E("ss_basic_mode").value || "7") : String((db_ss && db_ss["ss_basic_mode"]) || "7");
+	var savedMode = String((db_ss && db_ss["ss_basic_mode"]) || curMode || "7");
+	var pkg = String((typeof PKG_TYPE !== "undefined" && PKG_TYPE) || (db_ss && db_ss["ss_basic_pkg_type"]) || "full").toLowerCase();
+	var digest = node ? [
+		node.id, node.name, node.type, node.mode, node.server, node.port,
+		node.hy2_server, node.hy2_port, node.anytls_server, node.anytls_port,
+		node.naive_server, node.xray_use_json, node.v2ray_use_json,
+		node.chain_relay_id, node.chain_landing_id,
+		(node.xray_json || "").length, (node.v2ray_json || "").length, (node.tuic_json || "").length
+	].join("|") : "";
+	return {
+		enabled: !!(E("ss_basic_enable") && E("ss_basic_enable").checked),
+		runningId: runningId,
+		selectedId: selectedId,
+		mode: curMode,
+		savedMode: savedMode,
+		pkgType: pkg,
+		node: node,
+		cfgErr: cfgErr ? { tip: cfgErr.tip, zhReason: cfgErr.zhReason || "" } : null,
+		chainCandidates: window.fssGetChainCandidatesForVue(selectedId),
+		nodeDigest: digest
+	};
+};
+window.fssSelectAccountNodeFromVue = function(nodeId) {
+	var sid = resolve_node_id(String(nodeId || ""), true);
+	if (!sid || !E("ssconf_basic_node")) return;
+	E("ssconf_basic_node").value = sid;
+	ss_node_sel();
+	if (typeof select_default_node === "function") {
+		select_default_node(2, { scroll: false });
+	}
+	notify_vue_nodes_sync(true);
+};
+window.fssSelectAccountModeFromVue = function(mode) {
+	var m = String(mode || "7");
+	if (E("ss_basic_mode")) {
+		E("ss_basic_mode").value = m;
+		$("#ss_basic_mode").data("prev-mode", m);
+	}
+	if (typeof verifyFields === "function") verifyFields();
+	notify_vue_nodes_sync(true);
+};
+window.fssApplyAccountFromVue = function(payload) {
+	return new Promise(function(resolve) {
+		try {
+			var nodeId = resolve_node_id(String((payload && payload.nodeId) || (E("ssconf_basic_node") ? E("ssconf_basic_node").value : "") || ""), true);
+			if (nodeId && E("ssconf_basic_node")) {
+				if (String(E("ssconf_basic_node").value || "") !== nodeId || String(mainPanelNodeId || "") !== nodeId) {
+					E("ssconf_basic_node").value = nodeId;
+					ss_node_sel();
+				}
+			}
+			if (payload && payload.mode && E("ss_basic_mode")) {
+				E("ss_basic_mode").value = String(payload.mode);
+				$("#ss_basic_mode").data("prev-mode", String(payload.mode));
+			}
+			if (payload && payload.formDirty && payload.form && nodeId) {
+				var f = payload.form;
+				var isTruthyFlag = function(v) { return v === true || v === 1 || String(v || "") === "1"; };
+				var boolKeys = [
+					"v2ray_use_json", "v2ray_mux_enable", "v2ray_network_security_ai",
+					"v2ray_network_security_alpn_h3", "v2ray_network_security_alpn_h2", "v2ray_network_security_alpn_http",
+					"xray_use_json", "xray_network_security_ai", "xray_network_security_alpn_h3",
+					"xray_network_security_alpn_h2", "xray_network_security_alpn_http", "xray_show",
+					"trojan_ai", "trojan_alpn_h3", "trojan_alpn_h2", "trojan_alpn_http", "trojan_tfo",
+					"hy2_ai", "hy2_tfo", "anytls_ai"
+				];
+				var valKeys = [
+					"server", "port", "password", "method", "ss_obfs", "ss_obfs_host",
+					"rss_protocol", "rss_protocol_param", "rss_obfs", "rss_obfs_param",
+					"v2ray_uuid", "v2ray_alterid", "v2ray_security", "v2ray_network",
+					"v2ray_headtype_tcp", "v2ray_headtype_kcp", "v2ray_kcp_seed", "v2ray_headtype_quic",
+					"v2ray_grpc_mode", "v2ray_grpc_authority", "v2ray_network_path", "v2ray_network_host",
+					"v2ray_network_security", "v2ray_network_security_sni", "v2ray_mux_concurrency", "v2ray_json",
+					"xray_uuid", "xray_encryption", "xray_flow", "xray_network",
+					"xray_headtype_tcp", "xray_headtype_kcp", "xray_kcp_seed", "xray_headtype_quic",
+					"xray_grpc_mode", "xray_grpc_authority", "xray_xhttp_mode", "xray_xhttp_extra", "xray_fm",
+					"xray_network_path", "xray_network_host", "xray_network_security", "xray_network_security_sni",
+					"xray_pcs", "xray_vcn", "xray_fingerprint", "xray_publickey", "xray_shortid", "xray_spiderx", "xray_json",
+					"trojan_uuid", "trojan_sni", "trojan_pcs", "trojan_vcn",
+					"naive_prot", "naive_server", "naive_port", "naive_user", "naive_pass",
+					"tuic_json",
+					"hy2_server", "hy2_port", "hy2_hop_interval", "hy2_pass", "hy2_up", "hy2_dl",
+					"hy2_obfs", "hy2_obfs_pass", "hy2_sni", "hy2_pcs", "hy2_vcn", "hy2_cg", "hy2_fm",
+					"anytls_server", "anytls_port", "anytls_pass", "anytls_sni"
+				];
+				for (var bi = 0; bi < boolKeys.length; bi++) {
+					var bk = boolKeys[bi];
+					var bel = E("ss_basic_" + bk);
+					if (bel) bel.checked = isTruthyFlag(f[bk]);
+				}
+				for (var vi = 0; vi < valKeys.length; vi++) {
+					var vk = valKeys[vi];
+					var vel = E("ss_basic_" + vk);
+					if (vel && Object.prototype.hasOwnProperty.call(f, vk)) {
+						vel.value = f[vk] == null ? "" : String(f[vk]);
+					}
+				}
+				if (payload.normalizedHy2) {
+					if (E("ss_basic_hy2_port")) E("ss_basic_hy2_port").value = payload.normalizedHy2.port;
+					if (E("ss_basic_hy2_hop_interval")) E("ss_basic_hy2_hop_interval").value = payload.normalizedHy2.hopInterval;
+				}
+				if (payload.flag === "socks5" && payload.socksJson) {
+					if (E("ss_basic_xray_use_json")) E("ss_basic_xray_use_json").checked = true;
+					if (E("ss_basic_xray_json")) E("ss_basic_xray_json").value = payload.socksJson;
+					if (typeof XdriveForm !== "undefined" && XdriveForm.reset) XdriveForm.reset("ss_basic");
+					if (typeof Socks5Form !== "undefined" && Socks5Form.load) Socks5Form.load("ss_basic");
+				} else if (payload.flag === "xray" && payload.xdriveJson) {
+					if (E("ss_basic_xray_use_json")) E("ss_basic_xray_use_json").checked = true;
+					if (E("ss_basic_xray_json")) E("ss_basic_xray_json").value = payload.xdriveJson;
+					if (typeof Socks5Form !== "undefined" && Socks5Form.reset) Socks5Form.reset("ss_basic");
+					if (typeof XdriveForm !== "undefined" && XdriveForm.load) XdriveForm.load("ss_basic");
+				} else if (payload.flag === "xray") {
+					if (typeof Socks5Form !== "undefined" && Socks5Form.reset) Socks5Form.reset("ss_basic");
+					if (typeof XdriveForm !== "undefined" && XdriveForm.reset && !isTruthyFlag(f.xray_use_json)) XdriveForm.reset("ss_basic");
+				}
+				if (payload.flag === "chain" && typeof ChainHelper !== "undefined" && ChainHelper.refreshForm) {
+					ChainHelper.refreshForm("ss_basic", String(f.chain_relay_id || ""), String(f.chain_landing_id || ""));
+					if (E("ss_basic_chain_relay_id")) E("ss_basic_chain_relay_id").value = String(f.chain_relay_id || "");
+					if (E("ss_basic_chain_landing_id")) E("ss_basic_chain_landing_id").value = String(f.chain_landing_id || "");
+				}
+				mainPanelNodeId = nodeId;
+				if (typeof verifyFields === "function") verifyFields();
+			}
+			save();
+			resolve({ ok: true });
+		} catch (e) {
+			resolve({ ok: false, error: (e && e.message) ? e.message : "保存帐号设置失败" });
+		}
+	});
+};
+window.fssGetNodeEditorData = function(nodeId) {
+	var sid = nodeId ? resolve_node_id(String(nodeId), true) : "";
+	var pkg = String((typeof PKG_TYPE !== "undefined" && PKG_TYPE) || (db_ss && db_ss["ss_basic_pkg_type"]) || "full").toLowerCase();
+	var c = (sid && confs) ? confs[sid] : null;
+	var cfgErr = (sid && c && typeof get_node_cfg_err_info === "function") ? get_node_cfg_err_info(sid, c) : null;
+	return {
+		pkgType: pkg,
+		isRunning: Boolean(sid && String(get_saved_current_node_id() || "") === sid && db_ss && db_ss["ss_basic_enable"] == "1"),
+		isChainReferenced: Boolean(sid && typeof is_node_referenced_by_running_chain === "function" && is_node_referenced_by_running_chain(sid)),
+		node: sid ? fssDecodeNodeConfForVue(sid) : null,
+		cfgErr: cfgErr ? { tip: cfgErr.tip, zhReason: cfgErr.zhReason || "" } : null,
+		chainCandidates: window.fssGetChainCandidatesForVue(sid)
+	};
+};
+window.fssSaveNodeFromVue = function(payload) {
+	return new Promise(function(resolve) {
+		if (!payload || !payload.form) {
+			resolve({ ok: false, error: "节点表单数据为空。" });
+			return;
+		}
+		var isEdit = !!payload.isEdit;
+		var flag = String(payload.flag || "shadowsocks");
+		var f = payload.form;
+		var targetId = isEdit ? resolve_node_id(String(payload.nodeId || ""), true) : String(get_next_node_id());
+		if (!targetId) {
+			resolve({ ok: false, error: "节点编号无效，请刷新页面后重试。" });
+			return;
+		}
+		function doCommit() {
+			var ns = {};
+			var p = "ssconf_basic";
+			var nameVal = $.trim(String(f.name || ""));
+			var modeVal = $.trim(String(f.mode || "7"));
+			if (flag === "chain" && !nameVal) {
+				var rC = confs[String(f.chain_relay_id || "")];
+				var lC = confs[String(f.chain_landing_id || "")];
+				if (rC && lC) nameVal = ((rC.name || "") + " → " + (lC.name || "")).slice(0, 64);
+			}
+			if (!nameVal) {
+				resolve({ ok: false, error: "节点名不能为空！" });
+				return;
+			}
+			var isTruthyFlag = function(v) { return v === true || v === 1 || String(v || "") === "1"; };
+			var setF = function(k, v) { ns[p + "_" + k + "_" + targetId] = v == null ? "" : String(v); };
+			var trimF = function(k) { return $.trim(String(f[k] == null ? "" : f[k])); };
+			var boolF = function(k) { return isTruthyFlag(f[k]) ? "1" : ""; };
+			setF("mode", modeVal);
+			setF("name", nameVal);
+
+			if (flag === "shadowsocks") {
+				["server", "port", "method", "ss_obfs", "ss_obfs_host"].forEach(function(k) { setF(k, trimF(k)); });
+				setF("password", Base64.encode(trimF("password")));
+				setF("type", "0");
+			} else if (flag === "shadowsocksR") {
+				["server", "port", "method", "rss_protocol", "rss_protocol_param", "rss_obfs", "rss_obfs_param"].forEach(function(k) { setF(k, trimF(k)); });
+				setF("password", Base64.encode(trimF("password")));
+				setF("type", "1");
+			} else if (flag === "v2ray") {
+				if (isTruthyFlag(f.v2ray_use_json)) {
+					setF("v2ray_use_json", "1");
+					var rawVj = String(f.v2ray_json || "");
+					setF("v2ray_json", Base64.encode(typeof pack_js === "function" ? pack_js(rawVj) : compact_node_json(rawVj)));
+				} else {
+					["server", "port", "v2ray_uuid", "v2ray_alterid", "v2ray_security", "v2ray_network",
+					 "v2ray_headtype_tcp", "v2ray_headtype_kcp", "v2ray_kcp_seed", "v2ray_headtype_quic",
+					 "v2ray_grpc_mode", "v2ray_grpc_authority", "v2ray_network_path", "v2ray_network_host",
+					 "v2ray_network_security", "v2ray_network_security_sni", "v2ray_mux_concurrency"].forEach(function(k) { setF(k, trimF(k)); });
+					["v2ray_use_json", "v2ray_mux_enable", "v2ray_network_security_ai",
+					 "v2ray_network_security_alpn_h3", "v2ray_network_security_alpn_h2", "v2ray_network_security_alpn_http"].forEach(function(k) { setF(k, boolF(k)); });
+				}
+				setF("type", "3");
+			} else if (flag === "xray") {
+				var xJson = payload.xdriveJson || (isTruthyFlag(f.xray_use_json) ? String(f.xray_json || "") : null);
+				if (xJson !== null) {
+					var xErr = typeof validate_xray_node_json === "function" ? validate_xray_node_json(xJson) : "";
+					if (xErr) {
+						resolve({ ok: false, error: xErr });
+						return;
+					}
+					setF("xray_use_json", "1");
+					setF("xray_json", Base64.encode(compact_node_json(xJson)));
+				} else {
+					["server", "port", "xray_uuid", "xray_encryption", "xray_flow", "xray_network",
+					 "xray_headtype_tcp", "xray_headtype_kcp", "xray_kcp_seed", "xray_headtype_quic",
+					 "xray_grpc_mode", "xray_grpc_authority", "xray_xhttp_mode", "xray_xhttp_extra", "xray_fm",
+					 "xray_network_path", "xray_network_host", "xray_network_security", "xray_network_security_sni",
+					 "xray_pcs", "xray_vcn", "xray_fingerprint", "xray_publickey", "xray_shortid", "xray_spiderx"].forEach(function(k) { setF(k, trimF(k)); });
+					["xray_use_json", "xray_network_security_ai",
+					 "xray_network_security_alpn_h3", "xray_network_security_alpn_h2", "xray_network_security_alpn_http", "xray_show"].forEach(function(k) { setF(k, boolF(k)); });
+					var xProt = String(f.xray_prot || "vless") || "vless";
+					if (typeof should_show_xray_flow === "function" && !should_show_xray_flow(trimF("xray_network"), trimF("xray_network_security"), xProt, trimF("xray_encryption"))) {
+						setF("xray_flow", "");
+					}
+					setF("xray_prot", xProt);
+				}
+				setF("type", "4");
+			} else if (flag === "trojan") {
+				["server", "port", "trojan_uuid", "trojan_sni", "trojan_pcs", "trojan_vcn"].forEach(function(k) { setF(k, trimF(k)); });
+				["trojan_ai", "trojan_alpn_h3", "trojan_alpn_h2", "trojan_alpn_http", "trojan_tfo"].forEach(function(k) { setF(k, boolF(k)); });
+				setF("type", "5");
+			} else if (flag === "naive") {
+				["naive_prot", "naive_server", "naive_port"].forEach(function(k) { setF(k, trimF(k)); });
+				setF("naive_user", String(f.naive_user || ""));
+				setF("naive_pass", Base64.encode(String(f.naive_pass || "")));
+				setF("type", "6");
+			} else if (flag === "tuic") {
+				setF("tuic_json", Base64.encode(compact_node_json(String(f.tuic_json || ""))));
+				setF("type", "7");
+			} else if (flag === "hysteria2") {
+				["hy2_server", "hy2_port", "hy2_hop_interval", "hy2_up", "hy2_dl", "hy2_obfs", "hy2_obfs_pass", "hy2_pass", "hy2_sni", "hy2_pcs", "hy2_vcn", "hy2_cg", "hy2_fm"].forEach(function(k) { setF(k, trimF(k)); });
+				if (payload.normalizedHy2) {
+					setF("hy2_port", payload.normalizedHy2.port);
+					setF("hy2_hop_interval", payload.normalizedHy2.hopInterval);
+				}
+				setF("hy2_ai", boolF("hy2_ai"));
+				setF("hy2_tfo", boolF("hy2_tfo"));
+				setF("type", "8");
+			} else if (flag === "anytls") {
+				["anytls_server", "anytls_port", "anytls_sni", "anytls_pass"].forEach(function(k) { setF(k, trimF(k)); });
+				setF("anytls_ai", boolF("anytls_ai"));
+				setF("type", "9");
+			} else if (flag === "socks5") {
+				var sJson = payload.socksJson || String(f.xray_json || "");
+				if (!sJson) {
+					resolve({ ok: false, error: "SOCKS5 配置构建失败。" });
+					return;
+				}
+				setF("xray_use_json", "1");
+				setF("xray_prot", "socks");
+				setF("xray_json", Base64.encode(compact_node_json(sJson)));
+				setF("type", "4");
+			} else if (flag === "chain") {
+				var rId = trimF("chain_relay_id");
+				var lId = trimF("chain_landing_id");
+				setF("chain_relay_id", rId);
+				setF("chain_relay_identity", get_node_identity(rId) || "");
+				setF("chain_landing_id", lId);
+				setF("chain_landing_identity", get_node_identity(lId) || "");
+				setF("type", "10");
+			} else {
+				resolve({ ok: false, error: "不支持的协议类型：" + flag });
+				return;
+			}
+
+			if (get_node_storage_schema() == 2) {
+				if (!isEdit) {
+					var order = get_fss_node_ids();
+					order.push(targetId);
+					ns = $.extend(ns, build_schema2_upsert_fields(ns, targetId, "manual"));
+					ns["fss_node_order"] = order.join(",");
+					ns["fss_node_next_id"] = String(parseInt(targetId, 10) + 1);
+					if (!get_saved_current_node_id()) {
+						ns["fss_node_current"] = targetId;
+						ns["fss_node_current_identity"] = "";
+					}
+				} else {
+					ns = $.extend(ns, build_schema2_upsert_fields(ns, targetId, "manual", true));
+				}
+				strip_legacy_node_fields(ns, targetId);
+			} else if (!isEdit) {
+				node_max = parseInt(targetId, 10);
+			}
+
+			var cfgErrClearFields = isEdit ? build_cfg_err_map_clear_fields(targetId) : null;
+			if (cfgErrClearFields) {
+				ns = $.extend(ns, cfgErrClearFields);
+			}
+			var filtered_ns = compfilter(get_compare_store(), ns);
+			if (cfgErrClearFields && Object.prototype.hasOwnProperty.call(cfgErrClearFields, "fss_data_cfg_err_map")) {
+				filtered_ns["fss_data_cfg_err_map"] = cfgErrClearFields["fss_data_cfg_err_map"];
+			}
+			var reqId = parseInt(Math.random() * 100000000);
+			var postData = build_schema2_postsave_request(reqId, filtered_ns) || { "id": reqId, "method": "dummy_script.sh", "params": [], "fields": filtered_ns };
+
+			if (cfgErrClearFields && Object.prototype.hasOwnProperty.call(cfgErrClearFields, "fss_data_cfg_err_map")) {
+				if (cfgErrClearFields["fss_data_cfg_err_map"]) db_fss["fss_data_cfg_err_map"] = cfgErrClearFields["fss_data_cfg_err_map"];
+				else delete db_fss["fss_data_cfg_err_map"];
+				_cfgErrMapCacheRaw = null;
+				if (nodeLatencyStateMap[targetId] == "config_err") delete nodeLatencyStateMap[targetId];
+			}
+			if (get_node_storage_schema() == 2 && filtered_ns["fss_node_" + targetId]) {
+				db_fss["fss_node_" + targetId] = filtered_ns["fss_node_" + targetId];
+				if (filtered_ns["fss_node_order"]) db_fss["fss_node_order"] = filtered_ns["fss_node_order"];
+				if (filtered_ns["fss_node_next_id"]) db_fss["fss_node_next_id"] = filtered_ns["fss_node_next_id"];
+				delete fss_nodes_raw[targetId];
+				generate_node_info();
+				refresh_options();
+				notify_vue_nodes_sync(true);
+			}
+
+			$.ajax({
+				type: "POST",
+				cache: false,
+				url: "/_api/",
+				data: JSON.stringify(postData),
+				dataType: "json",
+				success: function() {
+					schedule_schema2_node_direct_refresh();
+					schedule_schema2_webtest_warm();
+					if (window.fssShuntPage && typeof fssShuntPage.invalidate === "function") {
+						fssShuntPage.invalidate();
+					}
+					refresh_table(function() {
+						if (isEdit && String(resolve_node_id(E("ssconf_basic_node") ? E("ssconf_basic_node").value : "", true)) === targetId) {
+							ss_node_sel();
+						}
+						notify_vue_nodes_sync(true);
+					});
+					var msg = "节点「" + nameVal + "」" + (isEdit ? "已保存！" : "添加成功！");
+					if (typeof layer !== "undefined" && layer.msg) {
+						layer.msg(htmlEscape(msg), { icon: 1, time: 1800 });
+					}
+					resolve({ ok: true, nodeId: targetId, message: msg });
+				},
+				error: function() {
+					resolve({ ok: false, error: (isEdit ? "保存" : "添加") + "节点失败，请检查网络连接后重试。" });
+				}
+			});
+		}
+
+		if (flag === "chain" && typeof ChainHelper !== "undefined" && ChainHelper.validateRemote) {
+			ChainHelper.validateRemote($.trim(String(f.chain_relay_id || "")), $.trim(String(f.chain_landing_id || "")), function(ok, msg) {
+				if (!ok) {
+					resolve({ ok: false, error: msg || "链式节点校验未通过。" });
+					return;
+				}
+				doCommit();
+			});
+		} else {
+			doCommit();
+		}
+	});
+};
 window.fssGetNodesHostSnapshot = function() {
 	var sections = [];
 	var rawSections = (typeof get_node_card_sections === "function") ? get_node_card_sections() : [];
@@ -19473,8 +19937,13 @@ function tabSelect(w) {
 
 var tab_actions = {
 	0: function() {
-		$('#apply_button').show();
 		$('#ss_failover_save').hide();
+		if (is_vue_account_active()) {
+			$('#apply_button').hide();
+			notify_vue_nodes_sync(true);
+			return;
+		}
+		$('#apply_button').show();
 		showhide("table_basic", (node_max != 0));
 		change_select_width('#ssconf_basic_node');
 		refresh_basic_method_width();
@@ -21493,7 +21962,11 @@ function toggleKeyMask(o, show){
 												<div id="fss_shunt_message" role="status">正在核对路由器上的配置版本…</div>
 												<div id="fss_shunt_v2"></div>
 											</div>
+											<div id="fss_node_modal_v2"></div>
 											<div id="tablet_0" style="display: none;">
+												<div id="fss_account_message" role="alert"></div>
+												<div id="fss_account_v2"></div>
+												<div id="fss_legacy_account_wrap" style="display: none;">
 												<table id="table_basic" width="100%" border="0" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable">
 													<script type="text/javascript">
 														$('#table_basic').forms([
@@ -21625,6 +22098,7 @@ function toggleKeyMask(o, show){
 													</script>
 												</table>
 												<div id="basic_node_cfg_err_notice" class="node-editor-cfg-err-notice" style="margin:8px 0 4px;"></div>
+												</div>
 											</div>
 											<div id="tablet_1" style="display: none;">
 												<div id="fss_nodes_message" role="alert"></div>
