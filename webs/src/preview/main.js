@@ -9,6 +9,14 @@ import {
   unmountAccount,
   mountNodeModal,
   unmountNodeModal,
+  mountDns,
+  unmountDns,
+  mountWblist,
+  unmountWblist,
+  mountUpdate,
+  unmountUpdate,
+  mountLogs,
+  unmountLogs,
 } from '../entries/shunt-v2.js';
 import { createMockBridge } from '../shunt/bridge.js';
 
@@ -23,51 +31,36 @@ function sessionBridge() {
 const ordinary = sessionBridge();
 let bridge = ordinary;
 let activeTab = 'shunt';
-let accountMounted = false;
-let groupsMounted = false;
-let nodesMounted = false;
 
-const appAccount = document.getElementById('appAccount');
-const appNodes = document.getElementById('appNodes');
-const appShunt = document.getElementById('app');
-const appGroups = document.getElementById('appGroups');
-const tabAccountBtn = document.getElementById('tabAccount');
-const tabNodesBtn = document.getElementById('tabNodes');
-const tabShuntBtn = document.getElementById('tabShunt');
-const tabGroupsBtn = document.getElementById('tabGroups');
+const TABS = [
+  { key: 'account', el: document.getElementById('appAccount'), btn: document.getElementById('tabAccount'), mount: mountAccount, unmount: unmountAccount, mounted: false },
+  { key: 'nodes', el: document.getElementById('appNodes'), btn: document.getElementById('tabNodes'), mount: mountNodes, unmount: unmountNodes, mounted: false },
+  { key: 'shunt', el: document.getElementById('app'), btn: document.getElementById('tabShunt'), mount, unmount, mounted: false },
+  { key: 'groups', el: document.getElementById('appGroups'), btn: document.getElementById('tabGroups'), mount: mountGroups, unmount: unmountGroups, mounted: false },
+  { key: 'dns', el: document.getElementById('appDns'), btn: document.getElementById('tabDns'), mount: mountDns, unmount: unmountDns, mounted: false },
+  { key: 'wblist', el: document.getElementById('appWblist'), btn: document.getElementById('tabWblist'), mount: mountWblist, unmount: unmountWblist, mounted: false },
+  { key: 'update', el: document.getElementById('appUpdate'), btn: document.getElementById('tabUpdate'), mount: mountUpdate, unmount: unmountUpdate, mounted: false },
+  { key: 'logs', el: document.getElementById('appLogs'), btn: document.getElementById('tabLogs'), mount: mountLogs, unmount: unmountLogs, mounted: false },
+];
 
 function switchTab(next) {
-  activeTab = next === 'account' ? 'account' : next === 'groups' ? 'groups' : next === 'nodes' ? 'nodes' : 'shunt';
-  appAccount.style.display = activeTab === 'account' ? '' : 'none';
-  appNodes.style.display = activeTab === 'nodes' ? '' : 'none';
-  appShunt.style.display = activeTab === 'shunt' ? '' : 'none';
-  appGroups.style.display = activeTab === 'groups' ? '' : 'none';
-  tabAccountBtn?.classList.toggle('active', activeTab === 'account');
-  tabNodesBtn?.classList.toggle('active', activeTab === 'nodes');
-  tabShuntBtn?.classList.toggle('active', activeTab === 'shunt');
-  tabGroupsBtn?.classList.toggle('active', activeTab === 'groups');
-  tabAccountBtn?.setAttribute('aria-selected', String(activeTab === 'account'));
-  tabNodesBtn?.setAttribute('aria-selected', String(activeTab === 'nodes'));
-  tabShuntBtn?.setAttribute('aria-selected', String(activeTab === 'shunt'));
-  tabGroupsBtn?.setAttribute('aria-selected', String(activeTab === 'groups'));
-  if (activeTab === 'account' && !accountMounted) {
-    mountAccount('#appAccount', bridge);
-    accountMounted = true;
-  }
-  if (activeTab === 'nodes' && !nodesMounted) {
-    mountNodes('#appNodes', bridge);
-    nodesMounted = true;
-  }
-  if (activeTab === 'groups' && !groupsMounted) {
-    mountGroups('#appGroups', bridge);
-    groupsMounted = true;
+  const valid = TABS.some((t) => t.key === next);
+  activeTab = valid ? next : 'shunt';
+  for (const t of TABS) {
+    const isAct = t.key === activeTab;
+    if (t.el) t.el.style.display = isAct ? '' : 'none';
+    t.btn?.classList.toggle('active', isAct);
+    t.btn?.setAttribute('aria-selected', String(isAct));
+    if (isAct && !t.mounted && t.el) {
+      t.mount(t.el, bridge);
+      t.mounted = true;
+    }
   }
 }
 
-tabAccountBtn?.addEventListener('click', () => switchTab('account'));
-tabNodesBtn?.addEventListener('click', () => switchTab('nodes'));
-tabShuntBtn?.addEventListener('click', () => switchTab('shunt'));
-tabGroupsBtn?.addEventListener('click', () => switchTab('groups'));
+for (const t of TABS) {
+  t.btn?.addEventListener('click', () => switchTab(t.key));
+}
 
 window.__FSS_PREVIEW_BRIDGE__ = bridge;
 window.__FSS_PREVIEW_SWITCH_TAB__ = switchTab;
@@ -76,38 +69,19 @@ window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
     bridge = nextBridge;
     window.__FSS_PREVIEW_BRIDGE__ = bridge;
   }
-  unmount('#app');
   unmountNodeModal('#appNodeModal');
-  if (accountMounted) {
-    unmountAccount('#appAccount');
-    accountMounted = false;
+  for (const t of TABS) {
+    if (t.mounted && t.el) {
+      t.unmount(t.el);
+      t.mounted = false;
+    }
   }
-  if (nodesMounted) {
-    unmountNodes('#appNodes');
-    nodesMounted = false;
-  }
-  if (groupsMounted) {
-    unmountGroups('#appGroups');
-    groupsMounted = false;
-  }
-  mount('#app', bridge);
   mountNodeModal('#appNodeModal', bridge);
-  if (activeTab === 'account') {
-    mountAccount('#appAccount', bridge);
-    accountMounted = true;
-  }
-  if (activeTab === 'nodes') {
-    mountNodes('#appNodes', bridge);
-    nodesMounted = true;
-  }
-  if (activeTab === 'groups') {
-    mountGroups('#appGroups', bridge);
-    groupsMounted = true;
-  }
+  switchTab(activeTab);
 };
 
-mount('#app', bridge);
 mountNodeModal('#appNodeModal', bridge);
+switchTab('shunt');
 
 const skinSel = document.getElementById('skinSel');
 const modeSel = document.getElementById('modeSel');
@@ -151,7 +125,6 @@ simSel.addEventListener('change', () => {
       mainMode: Number(modeSel.value),
       proxyIpv6: ipv6Sel.value === '1',
     });
-    // A reset is an isolated demonstration. F5 restores the ordinary session.
     window.__FSS_PREVIEW_REMOUNT__(fresh);
     return;
   }

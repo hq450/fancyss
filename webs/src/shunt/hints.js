@@ -237,6 +237,144 @@ export const HINTS = {
       { label: '查看详细波动', text: '将鼠标悬停在延迟数值上，可查看该节点窗口内的均值、最低、最高与抖动（±dev）。' },
     ],
   },
+
+  dns_plan: {
+    title: 'DNS 主方案对比',
+    badge: '防污染分流核心',
+    lead: '决定路由器的分流 DNS 解析引擎，同时承接国内外域名分流、ipset 联动和防 DNS 污染职责。',
+    table: {
+      headers: ['方案', '核心特点', '适用建议'],
+      rows: [
+        ['ChinaDNS-NG（推荐）', '极低内存占用、支持 UDP/TCP/DoT、内置响应缓存与分流判决缓存，支持单域名精准移出缓存', '适合绝大多数路由器与日常稳定使用。'],
+        ['SmartDNS', '多上游并发测速选优、支持 DoH/DoT/DoQ/H3 与高度自定义上游池', '适合追求多协议加密上游或精细 TTL 调优的进阶用户。'],
+      ],
+    },
+  },
+
+  dns_strategy: {
+    title: '国内外分流解析策略',
+    badge: 'ChinaDNS-NG / SmartDNS',
+    lead: '决定未明确命中 gfwlist / chnlist 的未知域名如何判别归属：',
+    points: [
+      { label: '1：国内优先', text: '优先查询国内 DNS，若返回大陆 IP 直接采用，否则自动回退海外可信 DNS；国内站点解析最快。' },
+      { label: '2：国外优先', text: '优先走海外可信 DNS 解析，最大程度防止未知海外域名被运营商污染。' },
+      { label: '3：智能判断（推荐）', text: '结合规则集与双路结果自动判断并写入判决缓存，兼顾国内 CDN 速度与海外防污染准确性。' },
+    ],
+  },
+
+  dns_china_upstream: {
+    title: '中国 DNS（直连上游）',
+    badge: '国内 CDN 精准解析',
+    lead: '用于解析国内域名（chnlist）及国内直连站点，全程直连不走代理节点。',
+    points: [
+      { label: '运营商 WAN DNS', text: '推荐将「中国 DNS-1」保持为活动 WAN 主用 DNS，可获得最贴合本省本运营商的国内 CDN 节点。' },
+      { label: '多路并发防单点故障', text: '可同时勾选 2–3 个不同协议（UDP / TCP / DoT）的国内公共 DNS 互为冗余。' },
+    ],
+  },
+
+  dns_trust_upstream: {
+    title: '可信 DNS（代理上游）',
+    badge: '防污染海外解析',
+    lead: '用于解析被墙域名（gfwlist）及海外代理站点，查询流量默认经代理通道送往海外公共 DNS。',
+    points: [
+      { label: '推荐 TCP / DoT', text: '代理节点对 TCP 转发兼容性最佳；若选择 UDP，请确认当前主节点支持稳定的 UDP 转发。' },
+      { label: '自定义格式', text: 'UDP/TCP 自定义需带端口（如 8.8.8.8:53）；DoT 格式为 域名@IP（如 one.one.one.one@1.1.1.1）。' },
+    ],
+  },
+
+  dns_no_ipv6: {
+    title: '过滤 AAAA 记录（--no-ipv6）',
+    badge: 'IPv6 解析控制',
+    lead: '按直连/代理域名分别控制是否拦截 IPv6（AAAA）解析结果，强制客户端回退 IPv4。',
+    points: [
+      { label: '过滤直连', text: '关闭时保留国内 IPv6 直连访问；仅在运营商 IPv6 链路异常卡顿时勾选。' },
+      { label: '过滤代理（默认推荐）', text: '未开启「IPv6 代理」时建议保持勾选，防止海外站点解析出 IPv6 后绕过 IPv4 透明代理导致超时。' },
+    ],
+  },
+
+  dns_smrt_groups: {
+    title: 'SmartDNS 上游分组（chn / gfw）',
+    badge: '多协议上游池',
+    lead: 'SmartDNS 将上游划分为国内直连组（chn）与海外代理组（gfw），每组最多选择 12 个服务器并发择优。',
+    points: [
+      { label: '国内 chn 组', text: '建议保留运营商 WAN DNS + 2~4 个低延迟公共 DNS（如阿里/DNSPod/114），不宜过多以免增加并发查询开销。' },
+      { label: '海外 gfw 组', text: '走代理通道查询，推荐优先使用 TCP / DoT / DoH；如添加自定义 DoQ/H3/UDP 请确保节点支持 UDP。' },
+    ],
+  },
+
+  dns_other: {
+    title: '屏蔽解析 / 替换 dnsmasq / DNS 重定向',
+    badge: '局域网接管选项',
+    lead: '控制路由器侧 DNS 流量拦截、广告屏蔽及本地 dnsmasq 协作方式：',
+    points: [
+      { label: '屏蔽 BlockList 域名解析', text: '直接对内置拦截名单返回空记录，减少无效广告与追踪请求。' },
+      { label: '替换 dnsmasq（实验特性）', text: '让分流 DNS 直接接管局域网主解析端口；常规环境保持关闭，交由 dnsmasq 转发更稳妥。' },
+      { label: 'DNS 重定向（推荐开启）', text: '通过防火墙强制将局域网设备发往外部 53 端口的明文 DNS 请求劫持到路由器本机，防止设备写死 DNS 绕过分流。' },
+    ],
+  },
+
+  dns_custom_dnsmasq: {
+    title: '自定义 dnsmasq 附加配置',
+    badge: '高级配置',
+    lead: '逐行写入原生 dnsmasq 指令，插件启动时自动合并加载。',
+    points: [
+      { label: '自定义静态解析', text: '例如：address=/nas.home/192.168.50.10' },
+      { label: '过滤劫持 IP', text: '例如：bogus-nxdomain=220.250.64.18' },
+      { label: '语法注意', text: '错误指令会导致 dnsmasq 启动失败，修改后建议结合「重启 dnsmasq」验证生效。' },
+    ],
+  },
+
+  wblist_white: {
+    title: 'IP / 域名白名单（强制直连）',
+    badge: '不走代理',
+    lead: '填入白名单的 IP / CIDR 与域名在所有分流模式下都会优先走内核直连，不经代理节点转发。',
+    points: [
+      { label: 'IP / CIDR 格式', text: '每行一个 IPv4 或 IPv6 地址/网段（如 2.2.2.2、4.4.4.4/24、2400:3200::1/64），不支持端口与 /0。' },
+      { label: '域名格式', text: '每行一个纯根域名（如 google.com，自动覆盖其全部子域名），不要带 http://、路径或通配符 *。' },
+      { label: '生效提示', text: '修改并保存应用后，建议刷新终端 DNS 缓存以立即生效。' },
+    ],
+  },
+
+  wblist_black: {
+    title: 'IP / 域名黑名单（强制代理）',
+    badge: '强制走代理',
+    lead: '填入黑名单的 IP / CIDR 与域名会跳过大陆白名单（chnroute）直连判定，强制引入代理通道。',
+    points: [
+      { label: '典型用途', text: '当某个海外站点被误判为国内 IP、或位于 GFWList 未收录域名时，加入此处即可强制走代理。' },
+      { label: '在高级分流中的位置', text: '内核层将黑名单流量引入 Xray 入口后，仍可继续命中下方设备分流规则（若未命中则走兜底节点）。' },
+    ],
+  },
+
+  rule_schedule: {
+    title: '规则库与定时更新说明',
+    badge: 'rules_ng2',
+    lead: 'fancyss 3.6.12 统一使用编译后的 geosite.dat 与 geoip.dat 规则库，同时服务于内核 ipset、分流 DNS 与 Xray 路由树。',
+    points: [
+      { label: '热更新同步', text: '定时或手动更新规则后，后台会自动校验文件完整性并刷新生效，无需手工重启路由器。' },
+      { label: '自定义小时格式', text: '填写 0–23 之间的整数，多个时间点用英文逗号分隔（例如 5,17 表示每天 05 点与 17 点更新）。' },
+    ],
+  },
+
+  sub_filter: {
+    title: '订阅关键词过滤与正则规则',
+    badge: 'POSIX 正则兼容',
+    lead: '按节点名称过滤要排除或保留的节点，多项之间使用英文逗号 "," 分隔，支持标准 POSIX 扩展正则。',
+    points: [
+      { label: '排除关键词', text: '命中任意一项的节点不会被导入，如：官网,流量,到期,倍率[3-9]|x[3-9]。' },
+      { label: '包含关键词', text: '留空表示不限制；填写后仅导入命中其中至少一项的节点，如：香港,新加坡,日本,^(HK|SG|JP)。' },
+      { label: '路由器正则注意', text: '路由器采用 POSIX 正则，不支持 (?=...) / (?:...) / \\d / \\w，请改用 (...) 与 [0-9]。' },
+    ],
+  },
+
+  sub_security: {
+    title: '订阅节点安全标志（允许不安全 / 强制安全）',
+    badge: '证书校验策略',
+    lead: '两项互斥：仅可在「允许不安全」「强制安全」或「遵循机场原始配置（均不勾选）」中三选一。',
+    points: [
+      { label: '允许不安全', text: '仅对 AnyTLS / TUIC 协议生效；新版 Xray-core 已移除 allowInsecure，对 VLESS / VMess / Trojan / Hysteria2 不再生效。' },
+      { label: '强制安全', text: '强制清除订阅节点中的跳过证书校验标记，确保 TLS 严格验签（若机场使用自签证书可能导致该节点不可用）。' },
+    ],
+  },
 };
 
 export function getHintContent(key) {

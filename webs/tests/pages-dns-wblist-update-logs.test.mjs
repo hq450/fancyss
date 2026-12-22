@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  CHINADNS_CACHE_DEFAULTS,
+  CHINADNS_CACHE_PRESETS,
+  SMARTDNS_CACHE_DEFAULTS,
+  SMARTDNS_CACHE_PRESETS,
+  buildRuleSchedulePreview,
+  buildSmartDnsPayload,
+  cleanWblistText,
+  createSubscriptionProfileDraft,
+  detectCachePreset,
+  formatCacheSummary,
+  formatCacheTtl,
+  formatSmartDnsBatchLine,
+  formatSubscriptionSchedule,
+  normalizeRuleCustomHours,
+  parseLogLines,
+  parseNocacheDomains,
+  parseSmartDnsCustomLine,
+  validateSubscriptionCustomHours,
+  validateSubscriptionKeywordFilter,
+  validateWblistDomainLine,
+  validateWblistIpLine,
+  validateWblistText,
+} from '../src/shunt/pages-utils.js';
+import { createMockBridge } from '../src/shunt/bridge.js';
+import { getHintContent } from '../src/shunt/hints.js';
+import { useShuntStore } from '../src/shared/useShuntStore.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const websDir = path.resolve(__dirname, '..');
+const repoDir = path.resolve(websDir, '..');
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+}
+async function testAsync(name, fn) {
+  await fn();
+  passed++;
+}
+
+// 1. Wblist IP & Domain validation parity
+test('validateWblistIpLine accepts valid IPv4/IPv6/CIDR and rejects /0, ports, URLs, domains', () => {
+  assert.equal(validateWblistIpLine('').ok, true);
+  assert.equal(validateWblistIpLine('# comment line').ok, true);
+  assert.equal(validateWblistIpLine('2.2.2.2').ok, true);
+  assert.equal(validateWblistIpLine('4.4.4.4/24').ok, true);
+  assert.equal(validateWblistIpLine('2400:3200::1').ok, true);
+  assert.equal(validateWblistIpLine('2001:db8::/32').ok, true);
+  const bracketed = validateWblistIpLine('[2400:3200::1]/64');
+  assert.equal(bracketed.ok, true);
+  assert.equal(bracketed.normalized, '2400:3200::1/64');
+
+  assert.equal(validateWblistIpLine('0.0.0.0/0').ok, false);
+  assert.equal(validateWblistIpLine('::/0').ok, false);
+  assert.equal(validateWblistIpLine('8.8.8.8:53').ok, false);
+  assert.equal(validateWblistIpLine('https://1.1.1.1').ok, false);
+  assert.equal(validateWblistIpLine('google.com').ok, false);
+  assert.equal(validateWblistIpLine('1.1.1.1,2.2.2.2').ok, false);
+});
+
+test('validateWblistDomainLine accepts valid domains and rejects IPs, wildcards, schemes, paths, ports', () => {
+  assert.equal(validateWblistDomainLine('google.com').ok, true);
+  assert.equal(validateWblistDomainLine('sub.openai.com # AI').ok, true);
+  assert.equal(validateWblistDomainLine('xn--fiqs8s.cn').ok, true);
+
+  assert.equal(validateWblistDomainLine('8.8.8.8').ok, false);
+  assert.equal(validateWblistDomainLine('2001:db8::1').ok, false);
+  assert.equal(validateWblistDomainLine('*.google.com').ok, false);
+  assert.equal(validateWblistDomainLine('.google.com').ok, false);
+  assert.equal(validateWblistDomainLine('https://google.com').ok, false);
+  assert.equal(validateWblistDomainLine('google.com/path').ok, false);
+  assert.equal(validateWblistDomainLine('google.com:443').ok, false);
+  assert.equal(validateWblistDomainLine('百度.com').ok, false);
+});
+
+test('validateWblistText and cleanWblistText deduplicate while preserving comments', () => {
+  const txt = '# header\n2.2.2.2\n[2400:3200::1]\n2.2.2.2\n\n';
+  const v = validateWblistText(txt, 'ip');
+  assert.equal(v.ok, true);
+  assert.equal(v.entryCount, 3);
+  assert.equal(v.commentCount, 1);
+
+  const cleaned = cleanWblistText(txt, 'ip');
+  assert.equal(cleaned.removedDupes, 1);
+  assert.equal(cleaned.text, '# header\n2.2.2.2\n2400:3200::1');
+});
+
+// 2. SmartDNS & ChinaDNS-NG cache helpers
+test('DNS cache preset detection, TTL formatting, and summary badges work for both engines', () => {
+  assert.equal(detectCachePreset('smartdns', SMARTDNS_CACHE_DEFAULTS), 'default');
+  assert.equal(detectCachePreset('smartdns', SMARTDNS_CACHE_PRESETS.ddns.cfg), 'ddns');
+  assert.equal(detectCachePreset('smartdns', SMARTDNS_CACHE_PRESETS.off.cfg), 'off');
+  assert.equal(detectCachePreset('chinadns', CHINADNS_CACHE_DEFAULTS), 'default');
+  assert.equal(detectCachePreset('chinadns', CHINADNS_CACHE_PRESETS.perf.cfg), 'perf');
+  assert.equal(detectCachePreset('chinadns', { ...CHINADNS_CACHE_DEFAULTS, size: 1234 }), '');
+
+  assert.equal(formatCacheTtl(45, false), '45s');
+  assert.equal(formatCacheTtl(125, false), '2m 5s');
+  assert.equal(formatCacheTtl(-90, true), '陈旧 -1m');
+  assert.equal(formatCacheTtl(0, false), '已过期');
+
+  const domains = parseNocacheDomains('*.asuscomm.com\n.DDNS.NET.\n# comment\nASUSCOMM.COM\ninvalid');
+  assert.deepEqual(domains, ['asuscomm.com', 'ddns.net']);
+
+  const sumOn = formatCacheSummary('chinadns', CHINADNS_CACHE_DEFAULTS, 'asuscomm.com');
+  assert.equal(sumOn.off, false);
+  assert(sumOn.text.includes('4096'));
+  assert(sumOn.text.includes('不缓存 1 项'));
+
+  const sumOff = formatCacheSummary('smartdns', SMARTDNS_CACHE_PRESETS.off.cfg, '');
+  assert.equal(sumOff.off, true);
+});
+
+test('SmartDNS custom server parser handles UDP/TCP/DoT/DoH/H3/DoQ and warns when gfw uses UDP', () => {
+  const r1 = parseSmartDnsCustomLine('https://dns.alidns.com/dns-query -host-ip 223.5.5.5 # 阿里 DoH', '', '', '', 'chn');
+  assert.equal(r1.ok, true);
+  assert.equal(r1.item.proto, 'doh');
+  assert.equal(r1.item.host_ip, '223.5.5.5');
+  assert.equal(r1.item.provider, '阿里 DoH');
+  assert(formatSmartDnsBatchLine(r1.item).includes('-host-ip 223.5.5.5'));
+
+  const r2 = parseSmartDnsCustomLine('quic://dns.adguard-dns.com:853', 'doq', '94.140.14.14', 'AdGuard', 'gfw');
+  assert.equal(r2.ok, true);
+  assert.equal(r2.item.proto, 'doq');
+  assert(r2.warn.includes('UDP'));
+
+  const r3 = parseSmartDnsCustomLine('not-an-ip', 'udp', '', '', 'chn');
+  assert.equal(r3.ok, false);
+
+  const payload = buildSmartDnsPayload([r1.item, r1.item, r2.item], 12);
+  assert.equal(payload.items.length, 2);
+});
+
+// 3. Rule schedule & subscription validators
+test('Rule schedule preview builds accurate cron expressions and rejects invalid custom hours', () => {
+  assert.equal(normalizeRuleCustomHours('5, 17，5'), '5,17');
+  assert.equal(normalizeRuleCustomHours('25'), null);
+
+  const p1 = buildRuleSchedulePreview({ mode: '1', hour: '4', min: '15' });
+  assert.equal(p1.valid, true);
+  assert.equal(p1.cronExpr, '15 4 * * *');
+
+  const p2 = buildRuleSchedulePreview({ mode: '2', week: '7', hour: '3', min: '0' });
+  assert.equal(p2.cronExpr, '0 3 * * 0');
+
+  const p5bad = buildRuleSchedulePreview({ mode: '5', custom: '99', min: '0' });
+  assert.equal(p5bad.valid, false);
+});
+
+test('Subscription keyword filter enforces POSIX regex compatibility and custom hours bounds', () => {
+  assert.equal(validateSubscriptionKeywordFilter('香港,日本,^(HK|JP),倍率[3-9]{1,2}', '包含').ok, true);
+  assert.equal(validateSubscriptionKeywordFilter('香港，日本', '包含').ok, false);
+  assert.equal(validateSubscriptionKeywordFilter('(?:HK)', '包含').ok, false);
+  assert.equal(validateSubscriptionKeywordFilter('\\d+倍', '排除').ok, false);
+  assert.equal(validateSubscriptionKeywordFilter('HK||JP', '包含').ok, false);
+
+  assert.equal(validateSubscriptionCustomHours('3,8,12').ok, true);
+  assert.equal(validateSubscriptionCustomHours('3,24').ok, false);
+  assert.equal(validateSubscriptionCustomHours(',3').ok, false);
+
+  const d = createSubscriptionProfileDraft({ allow_insecure: true, force_secure: true });
+  assert.equal(d.force_secure, true);
+  assert.equal(d.allow_insecure, false);
+  assert(formatSubscriptionSchedule({ schedule_enabled: true, schedule_type: '1', schedule_hour: '3', schedule_minute: '5' }).includes('03:05'));
+});
+
+// 4. Logs parser
+test('parseLogLines strips XU6J03M6 sentinel and classifies severity', () => {
+  const lines = parseLogLines('===== 重启【科学上网】 =====\n正常日志\n⚠️ 警告提示\n❌ 启动失败\n✅ 连通性检测通过！\nXU6J03M6');
+  assert.equal(lines.length, 5);
+  assert.equal(lines[0].level, 'section');
+  assert.equal(lines[1].level, 'info');
+  assert.equal(lines[2].level, 'warn');
+  assert.equal(lines[3].level, 'error');
+  assert.equal(lines[4].level, 'success');
+});
+
+// 5. Mock bridge pagesHost & store modal controls
+await testAsync('Mock bridge pagesHost & useShuntStore support all 4 tabs and global modals', async () => {
+  const bridge = createMockBridge();
+  assert(bridge.pagesHost, 'mock bridge exposes pagesHost');
+  const dnsSnap = bridge.pagesHost.getDnsSnapshot();
+  assert.equal(dnsSnap.chinaSlots.length, 3);
+  assert.equal(dnsSnap.trustSlots.length, 3);
+
+  const wbSnap = bridge.pagesHost.getWblistSnapshot();
+  assert(typeof wbSnap.whiteDomain === 'string');
+
+  const updSnap = bridge.pagesHost.getUpdateSnapshot();
+  assert(updSnap.profiles.length >= 1);
+  assert(updSnap.ruleSummary.site.gfw.total > 0);
+
+  const cacheView = await bridge.pagesHost.readDnsCache('chinadns');
+  assert.equal(cacheView.running, true);
+  assert(cacheView.cache_entries.length > 0);
+
+  const store = useShuntStore(bridge, false);
+  store.openXrayUpdateModal();
+  assert.equal(store.xrayUpdateModalOpen.value, true);
+  store.closeXrayUpdateModal();
+  assert.equal(store.xrayUpdateModalOpen.value, false);
+
+  store.openDnsCacheModal('smartdns');
+  assert.equal(store.dnsCacheModalState.value.open, true);
+  assert.equal(store.dnsCacheModalState.value.mode, 'smartdns');
+  store.closeDnsCacheModal();
+
+  store.openRulesDetailModal('ip', updSnap.ruleSummary);
+  assert.equal(store.rulesDetailModalState.value.open, true);
+  assert.equal(store.rulesDetailModalState.value.initialTab, 'ip');
+  store.closeRulesDetailModal();
+
+  store.openSubLogModal({ title: '测试日志', running: true });
+  assert.equal(store.subLogModalState.value.open, true);
+  store.patchSubLogModal({ text: 'line1', done: true, running: false });
+  assert.equal(store.subLogModalState.value.done, true);
+  store.closeSubLogModal();
+  assert.equal(store.subLogModalState.value.open, false);
+});
+
+// 6. All new Vue SFCs compile cleanly, have zero `.active` class leakage, and have required hints
+test('All new Vue 3 components avoid legacy .active class and reference valid hints', () => {
+  const files = [
+    'DnsSettingsApp.vue',
+    'DnsCacheModal.vue',
+    'SmartDnsCustomModal.vue',
+    'DnsTestModal.vue',
+    'WblistApp.vue',
+    'UpdateManagerApp.vue',
+    'RulesDetailModal.vue',
+    'SubscriptionEditorModal.vue',
+    'XrayUpdateModal.vue',
+    'SubscriptionLogModal.vue',
+    'LogsApp.vue',
+  ];
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', f), 'utf8');
+    // Ensure zero legacy .active selector (must use .is-active to avoid fancyss.css ROG override)
+    assert(!/(^|[^a-zA-Z0-9_-])\.active\b/.test(src), `${f} must use .is-active instead of .active`);
+    assert(!/['"]active['"]\s*:/.test(src), `${f} must not bind class 'active'`);
+    // Verify all hint-key attributes exist in HINTS catalog
+    const hintMatches = [...src.matchAll(/hint-key="([^"]+)"/g)];
+    for (const m of hintMatches) {
+      assert(getHintContent(m[1]), `${f} references missing hint key "${m[1]}"`);
+    }
+  }
+});
+
+test('Module_shadowsocks.asp and ss-shunt-page.js wire mount containers for Tabs 3, 4, 7, 10', () => {
+  const asp = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
+  const pageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
+  for (const id of ['fss_dns_v2', 'fss_wblist_v2', 'fss_update_v2', 'fss_logs_v2', 'fss_legacy_dns_wrap', 'fss_legacy_wblist_wrap', 'fss_legacy_update_wrap', 'fss_legacy_logs_wrap']) {
+    assert(asp.includes(`id="${id}"`), `Module_shadowsocks.asp missing #${id}`);
+  }
+  for (const fn of ['mountDns', 'mountWblist', 'mountUpdate', 'mountLogs']) {
+    assert(pageJs.includes(fn), `ss-shunt-page.js missing ${fn}`);
+  }
+});
+
+console.log(`pages-dns-wblist-update-logs.test.mjs: ${passed} passed`);

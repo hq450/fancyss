@@ -261,6 +261,120 @@ async function check(){
     assert.deepEqual(ap.openedModalIds,["42"]);
     assert.deepEqual(ap.openedQrIds,["42"]);
    }
-  console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, Tab 0 account + node modal, Tab 1 nodes mount, settings conflicts, recovery, retired editor guards and grant binding passed");
+   // Verify Tabs 3 (DNS), 4 (Wblist), 7 (Update), 10 (Logs) mounts, legacy fallback hiding, pagesHost & global modals.
+   {
+    const pp={nodes:{},assets:[],handlers:{},mounts:{},modals:[],refreshes:0,reads:0,logPanelHidden:0};
+    const pEl=id=>pp.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const pDoc={body:{classList:{toggle(){}},getAttribute:()=>"TUF"},getElementById:pEl,hidden:false,
+     querySelectorAll:()=>[pEl("ss_basic_mode")],createElement:()=>({remove(){}}),
+     addEventListener:(name,fn)=>{pp.handlers[name]=fn},
+     head:{appendChild:item=>{pp.assets.push(item);queueMicrotask(item.onload)}}};
+    const pWin={document:pDoc,console,is_ws_available:()=>true,
+     hide_log_switch_panel:()=>{pp.logPanelHidden++;},
+     fssPagesHostBridge:{
+      getDnsSnapshot:()=>({dnsPlan:"1",chinaSlots:[],trustSlots:[]}),
+      getWblistSnapshot:()=>({whiteIp:"",whiteDomain:"",blackIp:"",blackDomain:""}),
+      getUpdateSnapshot:()=>({profiles:[]}),
+      loadLog:()=>()=>{}
+     },
+     fssAdminSocket:()=>{
+      const sock={send:v=>{if(v==="shunt-host")queueMicrotask(()=>sock.onmessage&&sock.onmessage({data:JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2})}));},close(){}};
+      queueMicrotask(()=>sock.onopen&&sock.onopen());
+      return sock;
+     },
+     fssAdminRead:(v,o)=>{pp.reads++;o.error();},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
+      createFssBridge(opts){pp.opts=opts;return {profileSchemaVersion:2,bridgeVersion:2,pagesHost:opts.pagesHost};},
+      mountNodeModal(){pp.mounts.modal=(pp.mounts.modal||0)+1;pp.opts.bindEditor({
+       pending:()=>false,stats(){},syncNodes(){},latencies(){},
+       openXrayUpdateModal(){pp.modals.push("xray");},
+       openDnsCacheModal(m){pp.modals.push("cache:"+m);},
+       openRulesDetailModal(k){pp.modals.push("rules:"+k);},
+       openSubLogModal(o){pp.modals.push("sublog:"+(o&&o.title||""));},
+       bumpPagesRefresh(){pp.refreshes++;}
+      });},
+      mountDns(){pp.mounts.dns=(pp.mounts.dns||0)+1;},
+      mountWblist(){pp.mounts.wblist=(pp.mounts.wblist||0)+1;},
+      mountUpdate(){pp.mounts.update=(pp.mounts.update||0)+1;},
+      mountLogs(){pp.mounts.logs=(pp.mounts.logs||0)+1;}},
+     layer:{msg(){}}};
+    const pEnv=vm.createContext({window:pWin,document:pDoc,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
+    vm.runInContext(host,pEnv);
+    pWin.fssShuntPage.init();
+    await new Promise(setImmediate);await new Promise(setImmediate);
+    for(const t of [3,4,7,10]){pWin.fssShuntPage.tab(t);await new Promise(setImmediate);await new Promise(setImmediate);}
+    assert.equal(pp.reads,0);
+    assert.deepEqual(pp.mounts,{modal:1,dns:1,wblist:1,update:1,logs:1});
+    assert.equal(pWin.fssShuntPage.isDnsMounted(),true);
+    assert.equal(pWin.fssShuntPage.isWblistMounted(),true);
+    assert.equal(pWin.fssShuntPage.isUpdateMounted(),true);
+    assert.equal(pWin.fssShuntPage.isLogsMounted(),true);
+    assert.equal(pEl("fss_legacy_dns_wrap").style.display,"none");
+    assert.equal(pEl("fss_legacy_wblist_wrap").style.display,"none");
+    assert.equal(pEl("fss_legacy_update_wrap").style.display,"none");
+    assert.equal(pEl("fss_legacy_logs_wrap").style.display,"none");
+    assert.equal(pEl("apply_button").style.display,"none");
+    assert.ok(pp.logPanelHidden>=1);
+    assert.equal(pWin.fssShuntPage.openXrayUpdateModal(),true);
+    assert.equal(pWin.fssShuntPage.openDnsCacheModal("smartdns"),true);
+    assert.equal(pWin.fssShuntPage.openRulesDetailModal("ip"),true);
+    assert.equal(pWin.fssShuntPage.openSubLogModal({title:"同步测试"}),true);
+    await new Promise(setImmediate);
+    assert.deepEqual(pp.modals,["xray","cache:smartdns","rules:ip","sublog:同步测试"]);
+    pWin.fssShuntPage.tab(10);
+    assert.ok(pp.refreshes>=1);
+   }
+   // Verify multi-chunk WS JSON assembly (split mid-string + onend) and tab-switch race during asset load.
+   {
+    const rp={nodes:{},assets:[],handlers:{},mounts:{},reads:0};
+    let releaseAssets=null;
+    const rEl=id=>rp.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const rDoc={body:{classList:{toggle(){}},getAttribute:()=>"TS"},getElementById:rEl,hidden:false,
+     querySelectorAll:()=>[rEl("ss_basic_mode")],createElement:()=>({remove(){}}),
+     addEventListener:(name,fn)=>{rp.handlers[name]=fn},
+     head:{appendChild:item=>{rp.assets.push(item);}}};
+    const rWin={document:rDoc,console,is_ws_available:()=>true,
+     fssAdminSocket:()=>{
+      const sock={send:v=>{
+       if(v==="shunt-host"){
+        queueMicrotask(()=>sock.onmessage&&sock.onmessage({data:JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2})}));
+       }else if(v==="rule-summary"){
+        // Simulate websocketd splitting a single JSON line mid-string across 3 frames + onend
+        queueMicrotask(()=>{
+         sock.onmessage&&sock.onmessage({data:'{"date":"2026-12-18","site":{"red'});
+         sock.onmessage&&sock.onmessage({data:'dit":{"total":15},"gfw":{"total":5120}},"ip":{"cn":{"ipv4":83'});
+         sock.onmessage&&sock.onmessage({data:'00}}}'});
+         sock.onend&&sock.onend("rule-summary");
+        });
+       }
+      },close(){}};
+      queueMicrotask(()=>sock.onopen&&sock.onopen());
+      return sock;
+     },
+     fssAdminRead:(v,o)=>{rp.reads++;o.error();},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
+      createFssBridge(opts){rp.opts=opts;return {profileSchemaVersion:2,bridgeVersion:2,pagesHost:opts.pagesHost};},
+      mountNodeModal(){},
+      mountNodes(){rp.mounts.nodes=(rp.mounts.nodes||0)+1;},
+      mountDns(){rp.mounts.dns=(rp.mounts.dns||0)+1;}},
+     layer:{msg(){}}};
+    const rEnv=vm.createContext({window:rWin,document:rDoc,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
+    vm.runInContext(host,rEnv);
+    rWin.fssShuntPage.init();
+    await new Promise(setImmediate);await new Promise(setImmediate);
+    // Test multi-chunk WS JSON view
+    const summary=await rWin.fssShuntPage.readJsonView("rule-summary");
+    assert.equal(rp.reads,0);
+    assert.equal(summary.date,"2026-12-18");
+    assert.equal(summary.site.reddit.total,15);
+    assert.equal(summary.ip.cn.ipv4,8300);
+    // Test tab-switch race: click Tab 1 (assets pending), immediately click Tab 3 before assets finish loading
+    rWin.fssShuntPage.tab(1);
+    rWin.fssShuntPage.tab(3);
+    assert.equal(rp.assets.length,2);
+    rp.assets.forEach(a=>a.onload());
+    await new Promise(setImmediate);await new Promise(setImmediate);await new Promise(setImmediate);
+    assert.equal(rWin.fssShuntPage.isNodesMounted(),true);
+    assert.equal(rWin.fssShuntPage.isDnsMounted(),true);
+   }
+  console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, Tabs 0/1/2/3/4/6/7/10 mounts, modals, multi-chunk WS JSON, tab race, settings conflicts, recovery, retired editor guards and grant binding passed");
 }
 check().catch(e=>{console.error(e);process.exitCode=1});

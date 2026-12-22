@@ -1,4 +1,4 @@
-#fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
+#fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2, #fss_dns_v2, #fss_wblist_v2, #fss_update_v2, #fss_logs_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
 /* Scoped 4-theme design tokens for fancyss Vue 3 UI (ASUSWRT / ROG / TUF / TS·TX).
  * Strictly aligned with Module_tailscale.asp, Module_iconhub.asp, and ASUS SDN.asp (sdn_ROG.css / sdn_TUF.css).
  * 100% scoped under .fss-adv-shunt and .fss-modal-portal so zero CSS rules leak into legacy Module_shadowsocks.asp.
@@ -265,8 +265,8 @@
  * Native Theme Card Signatures (ROG & TUF HUD 4-corner reticles, TS top stripe)
  * Purely visual background-image & border accents — ZERO layout / spacing shift.
  * ============================================================================ */
-.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
-.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
+.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
+.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
   --fss-reticle: linear-gradient(var(--fss-corner), var(--fss-corner));
   background-image:
     var(--fss-reticle), var(--fss-reticle), var(--fss-reticle), var(--fss-reticle),
@@ -619,6 +619,89 @@
   background: var(--fss-surface-2);
   border-color: var(--fss-border);
   color: var(--fss-text-3);
+}
+
+/* ============================================================================
+ * Shared Page Topbar & Status Pills (Unified across all Vue 3 tabs)
+ * ============================================================================ */
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--fss-radius);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-topbar-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-title-text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--fss-text);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-topbar-meta {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fss-text-3);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--fss-radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  color: var(--fss-text-3);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-status-pill.is-direct {
+  border-color: var(--fss-direct-border);
+  background: var(--fss-direct-soft);
+  color: var(--fss-direct-text);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-status-pill.is-warn {
+  border-color: var(--fss-warn-border);
+  background: var(--fss-warn-soft);
+  color: var(--fss-warn-text);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-status-pill.is-block {
+  border-color: var(--fss-block-border);
+  background: var(--fss-block-soft);
+  color: var(--fss-block-text);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
 }
 
 /* ============================================================================

@@ -5,6 +5,10 @@ import HintLabel from './HintLabel.vue';
 import HintModal from './HintModal.vue';
 import NodeProtocolForm from './NodeProtocolForm.vue';
 import QrCodeModal from './QrCodeModal.vue';
+import DnsCacheModal from './DnsCacheModal.vue';
+import RulesDetailModal from './RulesDetailModal.vue';
+import XrayUpdateModal from './XrayUpdateModal.vue';
+import SubscriptionLogModal from './SubscriptionLogModal.vue';
 import {
   MAIN_MODE_OPTIONS,
   PROTOCOL_TABS,
@@ -363,6 +367,10 @@ async function handleSubmit() {
   </Teleport>
   <QrCodeModal :bridge="bridge" :production-guard="productionGuard" />
   <HintModal :bridge="bridge" :production-guard="productionGuard" />
+  <DnsCacheModal :bridge="bridge" :production-guard="productionGuard" />
+  <RulesDetailModal :bridge="bridge" :production-guard="productionGuard" />
+  <XrayUpdateModal :bridge="bridge" :production-guard="productionGuard" />
+  <SubscriptionLogModal :bridge="bridge" :production-guard="productionGuard" />
 </template>
 
 <style scoped>

@@ -2071,7 +2071,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=13"></script>
-<script src="/res/ss-shunt-page.js?v=s06.12"></script>
+<script src="/res/ss-shunt-page.js?v=s06.14"></script>
 <style>
 #tablet_6, #tablet_2 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2, #fss_groups_v2 {width:100%;min-width:0;isolation:isolate}
@@ -2764,6 +2764,10 @@ function refresh_wan_dns_options() {
 			}
 			render_smartdns_dns_chips("chn");
 		}
+	}
+	if (window.fssShuntPage && typeof fssShuntPage.readJsonView === "function") {
+		fssShuntPage.readJsonView("wan-dns-slots").then(update, function() { update(null); });
+		return;
 	}
 	fssAdminRead("wan-dns-slots", {success: function(text) {
 		var dns;
@@ -4822,6 +4826,10 @@ function render_smartdns_cache_modal() {
 	adjust_smartdns_cache_layer_height(false);
 }
 function open_smartdns_cache_manager() {
+	if (window.fssShuntPage && typeof fssShuntPage.ready === "function" && fssShuntPage.ready() && typeof fssShuntPage.openDnsCacheModal === "function") {
+		fssShuntPage.openDnsCacheModal("smartdns");
+		return;
+	}
 	if (smartdnsCacheLayerIndex !== null && typeof layer != "undefined" && layer.close) {
 		layer.close(smartdnsCacheLayerIndex);
 		smartdnsCacheLayerIndex = null;
@@ -5534,6 +5542,10 @@ function render_chinadns_cache_modal() {
 	adjust_chinadns_cache_layer_height(false);
 }
 function open_chinadns_cache_manager() {
+	if (window.fssShuntPage && typeof fssShuntPage.ready === "function" && fssShuntPage.ready() && typeof fssShuntPage.openDnsCacheModal === "function") {
+		fssShuntPage.openDnsCacheModal("chinadns");
+		return;
+	}
 	if (chinadnsCacheLayerIndex !== null && typeof layer != "undefined" && layer.close) {
 		layer.close(chinadnsCacheLayerIndex);
 		chinadnsCacheLayerIndex = null;
@@ -11964,6 +11976,28 @@ function start_subscription_log_http() {
 	poll_subscription_log(true);
 }
 function push_subscription_data(action, obj, title, profileId, affectsNodeList) {
+	if (window.fssShuntPage && typeof fssShuntPage.ready === "function" && fssShuntPage.ready() && typeof fssShuntPage.openSubLogModal === "function" && window.fssPagesHostBridge && typeof fssPagesHostBridge._runSubscriptionTaskRaw === "function") {
+		fssShuntPage.openSubLogModal({
+			title: title || "订阅更新日志",
+			status: "正在启动任务…",
+			text: "",
+			running: true,
+			done: false,
+			autoCloseSec: 0,
+			onClose: function() {
+				if (typeof fssShuntPage.bumpPagesRefresh === "function") fssShuntPage.bumpPagesRefresh();
+				notify_vue_nodes_sync(true);
+			}
+		});
+		fssPagesHostBridge._runSubscriptionTaskRaw(action, obj || {}, title || "订阅更新日志", profileId || "", !!affectsNodeList, function(text, status) {
+			fssShuntPage.patchSubLogModal({ text: text, status: status || "任务运行中…" });
+		}, function(ok, finalStatus) {
+			fssShuntPage.patchSubLogModal({ running: false, done: true, status: finalStatus || (ok ? "订阅任务已完成" : "任务结束"), autoCloseSec: ok ? 5 : 0 });
+			if (typeof fssShuntPage.bumpPagesRefresh === "function") fssShuntPage.bumpPagesRefresh();
+			notify_vue_nodes_sync(true);
+		});
+		return;
+	}
 	var id = 100 + Math.floor(Math.random()*99999900);
 	action = String(action);
 	var params = ["subscribe", action];
@@ -15406,6 +15440,657 @@ function is_vue_account_active() {
 	var wrap = E("fss_legacy_account_wrap");
 	return !!(wrap && wrap.style.display === "none" && E("fss_account_v2") && window.fssShuntPage);
 }
+function is_vue_dns_active() {
+	if (window.fssShuntPage && typeof fssShuntPage.isDnsMounted === "function" && fssShuntPage.isDnsMounted()) return true;
+	var wrap = E("fss_legacy_dns_wrap");
+	return !!(wrap && wrap.style.display === "none" && E("fss_dns_v2") && window.fssShuntPage);
+}
+function is_vue_wblist_active() {
+	if (window.fssShuntPage && typeof fssShuntPage.isWblistMounted === "function" && fssShuntPage.isWblistMounted()) return true;
+	var wrap = E("fss_legacy_wblist_wrap");
+	return !!(wrap && wrap.style.display === "none" && E("fss_wblist_v2") && window.fssShuntPage);
+}
+function is_vue_update_active() {
+	if (window.fssShuntPage && typeof fssShuntPage.isUpdateMounted === "function" && fssShuntPage.isUpdateMounted()) return true;
+	var wrap = E("fss_legacy_update_wrap");
+	return !!(wrap && wrap.style.display === "none" && E("fss_update_v2") && window.fssShuntPage);
+}
+function is_vue_logs_active() {
+	if (window.fssShuntPage && typeof fssShuntPage.isLogsMounted === "function" && fssShuntPage.isLogsMounted()) return true;
+	var wrap = E("fss_legacy_logs_wrap");
+	return !!(wrap && wrap.style.display === "none" && E("fss_logs_v2") && window.fssShuntPage);
+}
+window.fssPagesHostBridge = {
+	getDnsSnapshot: function() {
+		var readSlot = function(prefix, idx) {
+			var p = "ss_basic_chng_" + prefix;
+			return {
+				chk: !!(E(p + "_dns_" + idx + "_chk") && E(p + "_dns_" + idx + "_chk").checked),
+				typ: E(p + "_net_" + idx + "_typ") ? String(E(p + "_net_" + idx + "_typ").value || "udp") : "udp",
+				udpOpt: E(p + "_udp_" + idx + "_opt") ? String(E(p + "_udp_" + idx + "_opt").value || "") : "",
+				udpUsr: E(p + "_udp_" + idx + "_usr") ? String(E(p + "_udp_" + idx + "_usr").value || "") : "",
+				tcpOpt: E(p + "_tcp_" + idx + "_opt") ? String(E(p + "_tcp_" + idx + "_opt").value || "") : "",
+				tcpUsr: E(p + "_tcp_" + idx + "_usr") ? String(E(p + "_tcp_" + idx + "_usr").value || "") : "",
+				dotOpt: E(p + "_dot_" + idx + "_opt") ? String(E(p + "_dot_" + idx + "_opt").value || "") : "",
+				dotUsr: E(p + "_dot_" + idx + "_usr") ? String(E(p + "_dot_" + idx + "_usr").value || "") : ""
+			};
+		};
+		return {
+			enabled: !!(E("ss_basic_enable") && E("ss_basic_enable").checked),
+			ipv6ServiceEnabled: typeof smartdnsIpv6ServiceEnabled !== "undefined" ? !!smartdnsIpv6ServiceEnabled : false,
+			dnsPlan: E("ss_basic_dns_plan") ? String(E("ss_basic_dns_plan").value || "1") : "1",
+			chngStrategy: E("ss_basic_chng") ? String(E("ss_basic_chng").value || "3") : "3",
+			smrtStrategy: E("ss_basic_smrt") ? String(E("ss_basic_smrt").value || "3") : "3",
+			chinaSlots: [readSlot("china", 1), readSlot("china", 2), readSlot("china", 3)],
+			trustSlots: [readSlot("trust", 1), readSlot("trust", 2), readSlot("trust", 3)],
+			ipv6DropDirect: !!(E("ss_basic_chng_ipv6_drop_direc") && E("ss_basic_chng_ipv6_drop_direc").checked),
+			ipv6DropProxy: !!(E("ss_basic_chng_ipv6_drop_proxy") && E("ss_basic_chng_ipv6_drop_proxy").checked),
+			blockResov: !!(E("ss_basic_block_resov") && E("ss_basic_block_resov").checked),
+			dnsServerx: !!(E("ss_basic_dns_serverx") && E("ss_basic_dns_serverx").checked),
+			dnsHijack: !!(E("ss_basic_dns_hijack") && E("ss_basic_dns_hijack").checked),
+			digOpt: E("ss_basic_dig_opt") ? String(E("ss_basic_dig_opt").value || "www.google.com") : "www.google.com",
+			digUsr: E("ss_basic_dig_opt_usr") ? String(E("ss_basic_dig_opt_usr").value || "") : "",
+			customDnsmasq: E("ss_dnsmasq") ? String(E("ss_dnsmasq").value || "") : "",
+			wanDns: typeof wanDnsAddresses === "object" && wanDnsAddresses ? $.extend({}, wanDnsAddresses) : {},
+			chinaDnsData: typeof china_dnsData !== "undefined" ? china_dnsData : {},
+			trustDnsData: typeof trust_dnsData !== "undefined" ? trust_dnsData : {},
+			smrtChnSelected: (smartdnsDnsGroups && smartdnsDnsGroups.chn && smartdnsDnsGroups.chn.items) ? smartdnsDnsGroups.chn.items.slice() : [],
+			smrtGfwSelected: (smartdnsDnsGroups && smartdnsDnsGroups.gfw && smartdnsDnsGroups.gfw.items) ? smartdnsDnsGroups.gfw.items.slice() : [],
+			smrtCustomChn: (smartdnsCustomPools && smartdnsCustomPools.chn) ? smartdnsCustomPools.chn.slice() : [],
+			smrtCustomGfw: (smartdnsCustomPools && smartdnsCustomPools.gfw) ? smartdnsCustomPools.gfw.slice() : [],
+			chngCacheCfg: typeof chinadns_decode_cache_cfg === "function" ? chinadns_decode_cache_cfg() : null,
+			chngNocache: typeof chinadns_decode_nocache_text === "function" ? chinadns_decode_nocache_text() : "",
+			smrtCacheCfg: typeof smartdns_decode_cache_cfg === "function" ? smartdns_decode_cache_cfg() : null,
+			smrtNocache: typeof smartdns_decode_nocache_text === "function" ? smartdns_decode_nocache_text() : "",
+			airportConflicts: typeof get_airport_dns_conflicts_payload === "function" ? get_airport_dns_conflicts_payload() : null
+		};
+	},
+	refreshWanDns: function(readView) {
+		var req = typeof readView === "function"
+			? readView("wan-dns-slots")
+			: new Promise(function(resolve) {
+				fssAdminRead("wan-dns-slots", {
+					success: function(text) { try { resolve(JSON.parse(text)); } catch (_) { resolve({}); } },
+					error: function() { resolve({}); }
+				});
+			});
+		return req.then(function(dns) {
+			var obj = (dns && typeof dns === "object" && !Array.isArray(dns)) ? dns : {};
+			wanDnsAddresses = obj;
+			if (typeof ispDnsSelectors !== "undefined" && typeof render_china_wan_dns === "function") {
+				ispDnsSelectors.forEach(function(id) {
+					var sel = E(id);
+					if (sel) render_china_wan_dns(sel, sel.value);
+				});
+			}
+			return obj;
+		}).catch(function() { return wanDnsAddresses || {}; });
+	},
+	applyDns: function(payload) {
+		return new Promise(function(resolve) {
+			try {
+				if (E("ss_basic_dns_plan")) E("ss_basic_dns_plan").value = String(payload.dnsPlan || "1");
+				if (E("ss_basic_chng")) E("ss_basic_chng").value = String(payload.chngStrategy || "3");
+				if (E("ss_basic_smrt")) E("ss_basic_smrt").value = String(payload.smrtStrategy || "3");
+				var writeSlots = function(prefix, arr) {
+					for (var i = 0; i < 3; i++) {
+						var s = arr && arr[i];
+						if (!s) continue;
+						var idx = i + 1;
+						var p = "ss_basic_chng_" + prefix;
+						if (E(p + "_dns_" + idx + "_chk")) E(p + "_dns_" + idx + "_chk").checked = !!s.chk;
+						if (E(p + "_net_" + idx + "_typ")) E(p + "_net_" + idx + "_typ").value = String(s.typ || "udp");
+						var uOpt = E(p + "_udp_" + idx + "_opt");
+						if (uOpt) {
+							var uVal = String(s.udpOpt || "");
+							if (prefix === "china" && typeof render_china_wan_dns === "function") render_china_wan_dns(uOpt, uVal);
+							if (uVal && !Array.from(uOpt.options).some(function(o) { return o.value === uVal; })) {
+								uOpt.add(new Option(uVal + "（已保存）", uVal));
+							}
+							uOpt.value = uVal;
+						}
+						if (E(p + "_udp_" + idx + "_usr")) E(p + "_udp_" + idx + "_usr").value = String(s.udpUsr || "");
+						if (E(p + "_tcp_" + idx + "_opt")) E(p + "_tcp_" + idx + "_opt").value = String(s.tcpOpt || "");
+						if (E(p + "_tcp_" + idx + "_usr")) E(p + "_tcp_" + idx + "_usr").value = String(s.tcpUsr || "");
+						if (E(p + "_dot_" + idx + "_opt")) E(p + "_dot_" + idx + "_opt").value = String(s.dotOpt || "");
+						if (E(p + "_dot_" + idx + "_usr")) E(p + "_dot_" + idx + "_usr").value = String(s.dotUsr || "");
+					}
+				};
+				writeSlots("china", payload.chinaSlots);
+				writeSlots("trust", payload.trustSlots);
+				if (E("ss_basic_chng_ipv6_drop_direc")) E("ss_basic_chng_ipv6_drop_direc").checked = !!payload.ipv6DropDirect;
+				if (E("ss_basic_chng_ipv6_drop_proxy")) E("ss_basic_chng_ipv6_drop_proxy").checked = !!payload.ipv6DropProxy;
+				if (E("ss_basic_block_resov")) E("ss_basic_block_resov").checked = !!payload.blockResov;
+				if (E("ss_basic_dns_serverx")) E("ss_basic_dns_serverx").checked = !!payload.dnsServerx;
+				if (E("ss_basic_dns_hijack")) E("ss_basic_dns_hijack").checked = !!payload.dnsHijack;
+				if (E("ss_basic_dig_opt")) E("ss_basic_dig_opt").value = String(payload.digOpt || "www.google.com");
+				if (E("ss_basic_dig_opt_usr")) E("ss_basic_dig_opt_usr").value = String(payload.digUsr || "");
+				if (E("ss_dnsmasq")) E("ss_dnsmasq").value = String(payload.customDnsmasq || "");
+				if (Array.isArray(payload.smrtChnSelected) && typeof build_smartdns_dns_payload === "function") {
+					smartdnsDnsGroups.chn = build_smartdns_dns_payload(payload.smrtChnSelected, SMARTDNS_GROUP_LIMIT);
+				}
+				if (Array.isArray(payload.smrtGfwSelected) && typeof build_smartdns_dns_payload === "function") {
+					smartdnsDnsGroups.gfw = build_smartdns_dns_payload(payload.smrtGfwSelected, SMARTDNS_GROUP_LIMIT);
+				}
+				if (Array.isArray(payload.smrtCustomChn) && typeof build_smartdns_dns_payload === "function") {
+					smartdnsCustomPools.chn = build_smartdns_dns_payload(payload.smrtCustomChn, SMARTDNS_CUSTOM_LIMIT).items;
+				}
+				if (Array.isArray(payload.smrtCustomGfw) && typeof build_smartdns_dns_payload === "function") {
+					smartdnsCustomPools.gfw = build_smartdns_dns_payload(payload.smrtCustomGfw, SMARTDNS_CUSTOM_LIMIT).items;
+				}
+				if (typeof window.save === "function") {
+					var r = window.save();
+					if (r === false) { resolve({ ok: false, message: "配置校验未通过，请检查后重试。" }); return; }
+				}
+				resolve({ ok: true });
+			} catch (e) {
+				resolve({ ok: false, message: (e && e.message) ? e.message : "保存 DNS 配置失败" });
+			}
+		});
+	},
+	saveSmartDnsCustomPools: function(chnPool, gfwPool, chnSel, gfwSel) {
+		return new Promise(function(resolve) {
+			if (typeof build_smartdns_dns_payload === "function") {
+				smartdnsCustomPools.chn = build_smartdns_dns_payload(chnPool || [], SMARTDNS_CUSTOM_LIMIT).items;
+				smartdnsCustomPools.gfw = build_smartdns_dns_payload(gfwPool || [], SMARTDNS_CUSTOM_LIMIT).items;
+				if (Array.isArray(chnSel) && chnSel.length) smartdnsDnsGroups.chn = build_smartdns_dns_payload(chnSel, SMARTDNS_GROUP_LIMIT);
+				if (Array.isArray(gfwSel) && gfwSel.length) smartdnsDnsGroups.gfw = build_smartdns_dns_payload(gfwSel, SMARTDNS_GROUP_LIMIT);
+			}
+			if (typeof smartdns_persist_custom_pools === "function") {
+				smartdns_persist_custom_pools(function(ok) { resolve({ ok: !!ok }); });
+			} else {
+				resolve({ ok: true });
+			}
+		});
+	},
+	restartDnsmasq: function() {
+		if (typeof restart_dnsmaq === "function") restart_dnsmaq();
+		return Promise.resolve({ ok: true });
+	},
+	startDnsTest: function(s, digOpt, digUsr, onChunk) {
+		var files = { 1: "/_temp/dns_cdn.txt", 2: "/_temp/dns_cdn_apple.txt", 3: "/_temp/dns_cdn_google.txt", 4: "/_temp/dns_gfwlist.txt", 5: "/_temp/dns_cdn_china.txt", 6: "/_temp/dns_dig_result.txt" };
+		var names = { 1: "dns_cdn", 2: "dns_cdn_apple", 3: "dns_cdn_google", 4: "dns_gfwlist", 5: "dns_cdn_china", 6: "dns_dig_result" };
+		var dbusCommit = {};
+		if (typeof dns_log !== "undefined") dns_log["ss_basic_logname"] = names[s] || "dns_cdn";
+		if (s === 6) {
+			if (E("ss_basic_dig_opt")) E("ss_basic_dig_opt").value = String(digOpt || "www.google.com");
+			if (E("ss_basic_dig_opt_usr")) E("ss_basic_dig_opt_usr").value = String(digUsr || "");
+			dbusCommit["ss_basic_dig_opt"] = String(digOpt || "www.google.com");
+			dbusCommit["ss_basic_dig_opt_usr"] = String(digUsr || "");
+		}
+		var cancelled = false;
+		var pollKey = "vue_dns_log_" + String(s) + "_" + String(Date.now());
+		var id = parseInt(Math.random() * 100000000, 10);
+		$.ajax({
+			type: "POST",
+			cache: false,
+			url: "/_api/",
+			data: JSON.stringify({ id: id, method: "ss_dns_test.sh", params: [s], fields: dbusCommit }),
+			dataType: "json",
+			success: function() {
+				if (cancelled) return;
+				poll_text_file({
+					key: pollKey,
+					reset: true,
+					url: files[s] || "/_temp/dns_cdn.txt",
+					dataType: "text",
+					onSuccess: function(resp, state) {
+						if (cancelled) return { done: true };
+						var done = resp.indexOf("XU6J03M6") !== -1;
+						var clean = String(resp || "").replace(/XU6J03M6/g, "").trim();
+						if (typeof onChunk === "function") onChunk(clean, done);
+						if (done) return { done: true };
+						note_text_file_poll_progress(state, resp);
+						if (state.noChange > 24) {
+							if (typeof onChunk === "function") onChunk(clean, true);
+							return { done: true };
+						}
+						return { done: false, delay: 450 };
+					},
+					onError: function() {
+						if (!cancelled && typeof onChunk === "function") onChunk("暂无日志输出或获取日志失败！", true);
+						return { done: true };
+					}
+				});
+			},
+			error: function() {
+				if (!cancelled && typeof onChunk === "function") onChunk("发起 DNS 解析测试请求失败，请检查登录状态。", true);
+			}
+		});
+		return {
+			cancel: function() {
+				cancelled = true;
+				if (typeof clear_text_file_poll_state === "function") clear_text_file_poll_state(pollKey);
+			},
+			download: function() {
+				if (typeof download_route_file === "function") download_route_file(s === 6 ? 11 : 10);
+			}
+		};
+	},
+	readDnsCache: function(mode, readView) {
+		var view = mode === "smartdns" ? "smartdns-cache" : "chinadns-cache";
+		if (typeof readView === "function") {
+			return readView(view).catch(function() { return { running: false, error: true }; });
+		}
+		return new Promise(function(resolve) {
+			fssAdminRead(view, {
+				success: function(text) { try { resolve(JSON.parse(text || "{}")); } catch (_) { resolve({ running: false }); } },
+				error: function() { resolve({ running: false, error: true }); }
+			});
+		});
+	},
+	saveDnsCache: function(mode, cfg, nocacheText) {
+		return new Promise(function(resolve) {
+			var isSmart = mode === "smartdns";
+			var cfgB64 = base64_encode_utf8(JSON.stringify(cfg || {}));
+			var ncB64 = nocacheText ? base64_encode_utf8(String(nocacheText)) : "";
+			var id = 1 + Math.floor(Math.random() * 99999999);
+			var action = isSmart ? "smartdns-cache-save" : "chinadns-cache-save";
+			var fields = isSmart
+				? { ss_basic_smrt_cache_cfg: cfgB64, ss_basic_smrt_nocache: ncB64 }
+				: { ss_basic_chng_cache_cfg: cfgB64, ss_basic_chng_nocache: ncB64 };
+			fssAdminControl(id, [action], fields, function(resp) {
+				var r = String(resp && resp.result || "");
+				if (r.indexOf("ok:") === 0) {
+					if (isSmart) {
+						db_ss["ss_basic_smrt_cache_cfg"] = cfgB64;
+						db_ss["ss_basic_smrt_nocache"] = ncB64;
+						if (typeof update_smartdns_cache_summary_badge === "function") update_smartdns_cache_summary_badge();
+					} else {
+						db_ss["ss_basic_chng_cache_cfg"] = cfgB64;
+						db_ss["ss_basic_chng_nocache"] = ncB64;
+						if (typeof update_chinadns_cache_summary_badge === "function") update_chinadns_cache_summary_badge();
+					}
+					var msg = r === "ok:reloaded"
+						? ("配置已保存，" + (isSmart ? "SmartDNS" : "ChinaDNS-NG") + " 已短暂重启生效")
+						: ("配置已保存，将在启动 " + (isSmart ? "SmartDNS" : "ChinaDNS-NG") + " 时生效");
+					resolve({ ok: true, result: r, message: msg });
+				} else {
+					resolve({ ok: false, message: "保存失败：" + (r || "请检查运行状态") });
+				}
+			}, function() {
+				resolve({ ok: false, message: "保存请求失败，请检查网络连接" });
+				return true;
+			});
+		});
+	},
+	actionDnsCache: function(mode, action, arg) {
+		return new Promise(function(resolve) {
+			var isSmart = mode === "smartdns";
+			var params = [];
+			if (isSmart) {
+				params = [action === "snapshot" ? "smartdns-cache-snapshot" : "smartdns-cache-flush"];
+			} else if (action === "remove" && arg) {
+				params = ["chinadns-cache-remove", String(arg)];
+			} else {
+				params = ["chinadns-cache-flush"];
+			}
+			var id = 1 + Math.floor(Math.random() * 99999999);
+			fssAdminControl(id, params, {}, function(resp) {
+				var r = String(resp && resp.result || "");
+				if (r.indexOf("ok:") === 0) {
+					var okMsg = r === "ok:saved"
+						? "操作已完成（服务当前未运行）"
+						: (action === "snapshot" ? "SmartDNS 缓存快照导出完成"
+							: action === "remove" ? ("已精准移除 " + arg + " 的缓存")
+							: ((isSmart ? "SmartDNS" : "ChinaDNS-NG") + " 缓存已全部清空"));
+					resolve({ ok: true, result: r, message: okMsg });
+				} else {
+					resolve({ ok: false, message: "操作失败：" + (r || "请检查服务状态") });
+				}
+			}, function() {
+				resolve({ ok: false, message: "请求失败，请检查登录状态" });
+				return true;
+			});
+		});
+	},
+	getWblistSnapshot: function() {
+		return {
+			enabled: !!(E("ss_basic_enable") && E("ss_basic_enable").checked),
+			whiteIp: E("ss_wan_white_ip") ? String(E("ss_wan_white_ip").value || "") : "",
+			whiteDomain: E("ss_wan_white_domain") ? String(E("ss_wan_white_domain").value || "") : "",
+			blackIp: E("ss_wan_black_ip") ? String(E("ss_wan_black_ip").value || "") : "",
+			blackDomain: E("ss_wan_black_domain") ? String(E("ss_wan_black_domain").value || "") : ""
+		};
+	},
+	applyWblist: function(payload) {
+		return new Promise(function(resolve) {
+			try {
+				if (E("ss_wan_white_ip")) E("ss_wan_white_ip").value = String(payload.whiteIp || "");
+				if (E("ss_wan_white_domain")) E("ss_wan_white_domain").value = String(payload.whiteDomain || "");
+				if (E("ss_wan_black_ip")) E("ss_wan_black_ip").value = String(payload.blackIp || "");
+				if (E("ss_wan_black_domain")) E("ss_wan_black_domain").value = String(payload.blackDomain || "");
+				if (typeof window.save === "function") {
+					var r = window.save();
+					if (r === false) { resolve({ ok: false, message: "黑白名单格式校验未通过" }); return; }
+				}
+				resolve({ ok: true });
+			} catch (e) {
+				resolve({ ok: false, message: (e && e.message) ? e.message : "保存黑白名单失败" });
+			}
+		});
+	},
+	getUpdateSnapshot: function() {
+		var fallbackSummary = RULE_SUMMARY_CACHE || {
+			date: E("rule_date_geosite") ? String(E("rule_date_geosite").textContent || "") : "",
+			gfwlist: { date: E("rule_date_geosite") ? E("rule_date_geosite").textContent : "", count: parseInt(String(E("rule_count_gfwlist") ? E("rule_count_gfwlist").textContent : "0").replace(/,/g, ""), 10) || 0 },
+			chnlist: { count: parseInt(String(E("rule_count_chnlist") ? E("rule_count_chnlist").textContent : "0").replace(/,/g, ""), 10) || 0 },
+			chnroute: { date: E("rule_date_geoip") ? E("rule_date_geoip").textContent : "", count: parseInt(String(E("rule_count_chnroute") ? E("rule_count_chnroute").textContent : "0").replace(/,/g, ""), 10) || 0, count_ip: parseInt(String(E("rule_chnroute_ips") ? E("rule_chnroute_ips").textContent : "0").replace(/,/g, ""), 10) || 0 }
+		};
+		return {
+			enabled: !!(E("ss_basic_enable") && E("ss_basic_enable").checked),
+			pkgType: String((typeof PKG_TYPE !== "undefined" && PKG_TYPE) || "full").toLowerCase(),
+			ruleSummary: fallbackSummary,
+			ruleSchedule: {
+				mode: E("ss_basic_rule_update") ? String(E("ss_basic_rule_update").value || "0") : "0",
+				hour: E("ss_basic_rule_update_time") ? String(E("ss_basic_rule_update_time").value || "4") : "4",
+				min: E("ss_basic_rule_update_min") ? String(E("ss_basic_rule_update_min").value || "0") : "0",
+				week: E("ss_basic_rule_update_week") ? String(E("ss_basic_rule_update_week").value || "1") : "1",
+				day: E("ss_basic_rule_update_day") ? String(E("ss_basic_rule_update_day").value || "1") : "1",
+				interPre: E("ss_basic_rule_update_inter_pre") ? String(E("ss_basic_rule_update_inter_pre").value || "3") : "3",
+				interHour: E("ss_basic_rule_update_inter_hour") ? String(E("ss_basic_rule_update_inter_hour").value || "12") : "12",
+				interDay: E("ss_basic_rule_update_inter_day") ? String(E("ss_basic_rule_update_inter_day").value || "3") : "3",
+				custom: E("ss_basic_rule_update_custom") ? String(E("ss_basic_rule_update_custom").value || "") : ""
+			},
+			profiles: Array.isArray(subscribeProfilesState) ? subscribeProfilesState.slice() : []
+		};
+	},
+	refreshRuleSummary: function(readView) {
+		var req = typeof readView === "function"
+			? readView("rule-summary")
+			: new Promise(function(resolve, reject) {
+				fssAdminRead("rule-summary", {
+					success: function(text) { try { resolve(JSON.parse(text)); } catch (e) { reject(e); } },
+					error: function() { reject(new Error("read_failed")); }
+				});
+			});
+		return req.then(function(rules) {
+			if (rules && typeof rules === "object") {
+				RULE_SUMMARY_CACHE = rules;
+				if (typeof render_rule_summary_rows === "function") render_rule_summary_rows(rules);
+			}
+			return rules;
+		}).catch(function() { return RULE_SUMMARY_CACHE; });
+	},
+	saveRuleSchedule: function(sched) {
+		if (E("ss_basic_rule_update")) E("ss_basic_rule_update").value = String(sched.mode || "0");
+		if (E("ss_basic_rule_update_time")) E("ss_basic_rule_update_time").value = String(sched.hour || "4");
+		if (E("ss_basic_rule_update_min")) E("ss_basic_rule_update_min").value = String(sched.min || "0");
+		if (E("ss_basic_rule_update_week")) E("ss_basic_rule_update_week").value = String(sched.week || "1");
+		if (E("ss_basic_rule_update_day")) E("ss_basic_rule_update_day").value = String(sched.day || "1");
+		if (E("ss_basic_rule_update_inter_pre")) E("ss_basic_rule_update_inter_pre").value = String(sched.interPre || "3");
+		if (E("ss_basic_rule_update_inter_hour")) E("ss_basic_rule_update_inter_hour").value = String(sched.interHour || "12");
+		if (E("ss_basic_rule_update_inter_day")) E("ss_basic_rule_update_inter_day").value = String(sched.interDay || "3");
+		if (E("ss_basic_rule_update_custom")) E("ss_basic_rule_update_custom").value = String(sched.custom || "");
+		if (typeof updatelist === "function") {
+			var r = updatelist(1);
+			if (r === false) return Promise.resolve({ ok: false, message: "自定义小时格式不正确" });
+		}
+		return Promise.resolve({ ok: true });
+	},
+	updateRulesNow: function() {
+		if (typeof updatelist === "function") updatelist(2);
+		return Promise.resolve({ ok: true });
+	},
+	startXrayUpdate: function() {
+		db_ss["ss_basic_action"] = "15";
+		if (typeof push_data === "function") push_data("ss_xray.sh", 2, {});
+		return Promise.resolve({ ok: true });
+	},
+	loadSubscriptionProfiles: function() {
+		return new Promise(function(resolve) {
+			subscribeProfilesLoading = false;
+			if (typeof load_subscription_profiles === "function") {
+				load_subscription_profiles(function(_ok, items) {
+					resolve(Array.isArray(items) ? items.slice() : []);
+				});
+			} else {
+				resolve([]);
+			}
+		});
+	},
+	saveSubscriptionProfile: function(payload) {
+		return new Promise(function(resolve) {
+			var p = $.extend({}, payload || {});
+			if (!p.id && typeof generate_subscription_profile_id === "function") {
+				p.id = generate_subscription_profile_id();
+			}
+			var orig = p.id && subscribeProfileMap ? subscribeProfileMap[p.id] : null;
+			var needRefreshNodes = !!orig && subscription_profile_is_enabled(orig) !== !!p.enabled;
+			call_subscription_profile_api("save", { ss_subscribe_profile_payload: base64_encode_utf8(JSON.stringify(p)) }, function(ok, _unused, err) {
+				if (!ok) {
+					var msg = err === "FSS_PROFILE_JQ_UNAVAILABLE" ? "缺少可用的 jq，请覆盖安装当前平台 fancyss 后重试。"
+						: err === "timeout" ? "等待保存结果超时，请重试。"
+						: "保存订阅配置失败，请检查别名和链接后重试。";
+					resolve({ ok: false, message: msg });
+					return;
+				}
+				var merged = $.extend({}, orig || {}, p, {
+					id: p.id,
+					node_count: parseInt((orig || {}).node_count || 0, 10) || 0,
+					last_ok_ts: (orig || {}).last_ok_ts || 0,
+					last_error_ts: (orig || {}).last_error_ts || 0,
+					last_error: (orig || {}).last_error || ""
+				});
+				if (typeof upsert_subscription_profile_state === "function") upsert_subscription_profile_state(merged);
+				if (needRefreshNodes && typeof refresh_table === "function") refresh_table();
+				resolve({ ok: true, item: merged, items: subscribeProfilesState.slice() });
+			});
+		});
+	},
+	deleteSubscriptionProfile: function(profileId) {
+		return new Promise(function(resolve) {
+			call_subscription_profile_api("delete", { ss_subscribe_profile_id: profileId }, function(ok) {
+				if (!ok) { resolve({ ok: false, message: "删除订阅配置失败" }); return; }
+				var finish = function() {
+					if (typeof refresh_table === "function") refresh_table();
+					resolve({ ok: true, items: subscribeProfilesState.slice() });
+				};
+				if (typeof wait_subscription_profiles_until === "function") {
+					wait_subscription_profiles_until(function(items) {
+						for (var i = 0; i < items.length; i++) {
+							if (String((items[i] || {}).id || "") === String(profileId || "")) return false;
+						}
+						return true;
+					}, finish);
+				} else {
+					finish();
+				}
+			});
+		});
+	},
+	_runSubscriptionTaskRaw: function(action, fields, title, profileId, affectsNodeList, onLog, onDone) {
+		var id = 100 + Math.floor(Math.random() * 99999900);
+		action = String(action);
+		var params = ["subscribe", action];
+		if (profileId) params.push(String(profileId));
+		var logUrl = "/_temp/ss_subscribe_log.txt";
+		if (action === "5") {
+			if (!/^[a-f0-9]{32}$/.test(profileId)) {
+				if (typeof onDone === "function") onDone(false, "导入标识无效");
+				return;
+			}
+			logUrl = "/_temp/ss_import_" + profileId + ".log";
+		}
+		var pollKey = "vue_sub_log_" + String(Date.now());
+		function finishRefresh() {
+			if (affectsNodeList) {
+				fetch_subscription_profiles_dbus(function() {}, { silent: true });
+				refresh_table(function() {
+					fetch_subscription_profiles_dbus(function() {
+						if (typeof maybe_start_node_latency_auto_refresh === "function") maybe_start_node_latency_auto_refresh();
+						notify_vue_nodes_sync(true);
+					}, { silent: true });
+				});
+			}
+		}
+		function startPoll() {
+			poll_text_file({
+				key: pollKey,
+				reset: true,
+				url: logUrl,
+				dataType: "text",
+				onSuccess: function(resp, state) {
+					if (resp.indexOf("XU6J03M6") !== -1) {
+						var cleanDone = resp.replace(/XU6J03M6/g, "").trim();
+						if (typeof onLog === "function") onLog(cleanDone, "订阅任务已完成");
+						finishRefresh();
+						if (typeof onDone === "function") onDone(true, "订阅任务已完成");
+						return { done: true };
+					}
+					note_text_file_poll_progress(state, resp);
+					if (typeof onLog === "function") onLog(resp || "", state.attempt > 1 ? "订阅任务运行中…" : "正在获取日志…");
+					if (state.noChange > 1000) {
+						if (typeof onDone === "function") onDone(false, "日志长时间无更新");
+						return { done: true };
+					}
+					return { done: false, delay: 180 };
+				},
+				onError: function(_xhr, state) {
+					if (typeof onLog === "function") onLog(state.attempt > 8 ? "暂无订阅日志输出，请稍后重试。" : "", "等待日志文件生成…");
+					return { done: false, delay: 300 };
+				}
+			});
+		}
+		function failed() {
+			if (typeof onLog === "function") onLog("订阅任务启动未确认，请检查登录状态或稍后重试。", "任务未确认");
+			if (typeof onDone === "function") onDone(false, "任务未确认");
+		}
+		fssAdminControl(id, params, fields || {}, function(resp) {
+			if (String(resp && resp.result) !== String(id)) { failed(); return; }
+			if (typeof onLog === "function") onLog("", "订阅任务已开始，正在获取日志…");
+			startPoll();
+		}, failed);
+	},
+	runSubscriptionTask: function(opts) {
+		var action = String(opts.action || "3");
+		var title = opts.title || "订阅更新日志";
+		var self = this;
+		db_ss["ss_basic_action"] = "13";
+		if (action === "4") {
+			var fields = { ss_base64_links: Base64.encode(encodeURIComponent(String(opts.uriText || ""))) };
+			self._runSubscriptionTaskRaw("4", fields, title, "", true, opts.onLog, opts.onDone);
+			return Promise.resolve({ ok: true });
+		}
+		if (action === "5" && opts.file) {
+			var bytes = new Uint8Array(16);
+			window.crypto.getRandomValues(bytes);
+			var token = Array.prototype.map.call(bytes, function(b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+			var name = "fss_import_" + token + ".yaml";
+			var form = new FormData();
+			form.append(name, opts.file, name);
+			if (typeof opts.onLog === "function") opts.onLog("正在上传本地节点文件到路由器…", "上传中…");
+			$.ajax({
+				url: "/_upload",
+				type: "POST",
+				data: form,
+				processData: false,
+				contentType: false,
+				success: function() {
+					self._runSubscriptionTaskRaw("5", {}, title, token, true, opts.onLog, opts.onDone);
+				},
+				error: function() {
+					if (typeof opts.onLog === "function") opts.onLog("文件上传失败，请重新选择文件后重试。", "上传失败");
+					if (typeof opts.onDone === "function") opts.onDone(false, "上传失败");
+				}
+			});
+			return Promise.resolve({ ok: true });
+		}
+		self._runSubscriptionTaskRaw(action, {}, title, opts.profileId || "", true, opts.onLog, opts.onDone);
+		return Promise.resolve({ ok: true });
+	},
+	loadLog: function(view, cbs) {
+		var isSub = view === "subscribe";
+		var wsCmd = isSub ? "log-subscribe" : "log-plugin";
+		var httpUrl = isSub ? "/_temp/ss_subscribe_log.txt" : "/_temp/ss_log.txt";
+		var emptyMsg = isSub ? "暂无任何订阅日志，获取日志失败！" : "获取日志失败！";
+		var cancelled = false;
+		var sock = null;
+		var pollKey = "vue_log_" + wsCmd + "_" + String(Date.now());
+		function loadHttpFallback() {
+			if (cancelled) return;
+			poll_text_file({
+				key: pollKey,
+				reset: true,
+				url: httpUrl,
+				dataType: "text",
+				onSuccess: function(resp, state) {
+					if (cancelled) return { done: true };
+					if (resp.indexOf("XU6J03M6") !== -1) {
+						if (cbs && cbs.onReplace) cbs.onReplace(resp.replace(/XU6J03M6/g, ""));
+						if (cbs && cbs.onDone) cbs.onDone(true);
+						return { done: true };
+					}
+					note_text_file_poll_progress(state, resp);
+					if (cbs && cbs.onReplace) cbs.onReplace(resp);
+					if (state.noChange > 5) {
+						if (cbs && cbs.onDone) cbs.onDone(true);
+						return { done: true };
+					}
+					return { done: false, delay: 120 };
+				},
+				onError: function() {
+					if (!cancelled && cbs && cbs.onError) cbs.onError(emptyMsg);
+					return { done: true };
+				}
+			});
+		}
+		if (typeof is_ws_available === "function" && is_ws_available() && typeof fssAdminSocket === "function") {
+			var lines = [];
+			var done = false;
+			try {
+				sock = fssAdminSocket();
+				sock.onopen = function() {
+					if (cancelled) { try { sock.close(); } catch (_) {} return; }
+					sock.send(wsCmd);
+				};
+				sock.onmessage = function(ev) {
+					if (cancelled || done) return;
+					if (ev.data === "XU6J03M6") {
+						done = true;
+						if (cbs && cbs.onReplace) cbs.onReplace(lines.join("\n"));
+						if (cbs && cbs.onDone) cbs.onDone(true);
+						try { sock.close(); } catch (_) {}
+					} else {
+						lines.push(String(ev.data || ""));
+						if (lines.length % 40 === 0 && cbs && cbs.onReplace) {
+							cbs.onReplace(lines.join("\n"));
+						}
+					}
+				};
+				sock.onerror = function() {
+					if (cancelled || done) return;
+					done = true;
+					try { sock.close(); } catch (_) {}
+					loadHttpFallback();
+				};
+				sock.onclose = function() {
+					if (cancelled || done) return;
+					done = true;
+					if (lines.length) {
+						if (cbs && cbs.onReplace) cbs.onReplace(lines.join("\n"));
+						if (cbs && cbs.onDone) cbs.onDone(true);
+					} else {
+						loadHttpFallback();
+					}
+				};
+			} catch (_) {
+				loadHttpFallback();
+			}
+		} else {
+			loadHttpFallback();
+		}
+		return function cancel() {
+			cancelled = true;
+			if (typeof clear_text_file_poll_state === "function") clear_text_file_poll_state(pollKey);
+			if (sock) {
+				sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null;
+				try { sock.close(); } catch (_) {}
+				sock = null;
+			}
+		};
+	}
+};
 function notify_vue_nodes_sync(immediate) {
 	if (window.fssShuntPage && typeof fssShuntPage.syncNodes === "function") {
 		fssShuntPage.syncNodes(!!immediate);
@@ -19706,6 +20391,15 @@ function render_rule_summary_rows(rules) {
 }
 function refresh_rule_counts(doneCallback) {
 	if (!E("rule_date_geosite") && !doneCallback) return;
+	if (window.fssShuntPage && typeof fssShuntPage.readJsonView === "function") {
+		fssShuntPage.readJsonView("rule-summary").then(function(rules) {
+			if (!rules || typeof rules !== "object") return;
+			RULE_SUMMARY_CACHE = rules;
+			render_rule_summary_rows(rules);
+			if (typeof doneCallback === "function") doneCallback(rules);
+		}, function() {});
+		return;
+	}
 	fssAdminRead("rule-summary", {success: function(text) {
 		var rules;
 		try { rules = JSON.parse(text); } catch (e) { return; }
@@ -19927,6 +20621,10 @@ function open_rules_detail_layer(rules, initialTab) {
 	}
 }
 function show_rules_detail_modal(kind) {
+	if (window.fssShuntPage && typeof fssShuntPage.ready === "function" && fssShuntPage.ready() && typeof fssShuntPage.openRulesDetailModal === "function") {
+		fssShuntPage.openRulesDetailModal(kind, RULE_SUMMARY_CACHE);
+		return;
+	}
 	if (RULE_SUMMARY_CACHE && RULE_SUMMARY_CACHE.site && RULE_SUMMARY_CACHE.ip) {
 		open_rules_detail_layer(RULE_SUMMARY_CACHE, kind);
 		return;
@@ -20118,6 +20816,10 @@ var tab_actions = {
 		$('#apply_button,#ss_failover_save').hide();
 	},
 	3: function() {
+		if (is_vue_dns_active()) {
+			$('#apply_button,#ss_failover_save').hide();
+			return;
+		}
 		refresh_wan_dns_options();
 		var selects = [
 			'#ss_basic_chng_china_udp_1_opt',
@@ -20149,6 +20851,10 @@ var tab_actions = {
 		autoTextarea(E("ss_dnsmasq"), 0, 500);
 	},
 	4: function() {
+		if (is_vue_wblist_active()) {
+			$('#apply_button,#ss_failover_save').hide();
+			return;
+		}
 		var fields = [
 			"ss_wan_white_ip",
 			"ss_wan_white_domain",
@@ -20165,6 +20871,10 @@ var tab_actions = {
 		$('#apply_button,#ss_failover_save').hide();
 	},
 	7: function() {
+		if (is_vue_update_active()) {
+			$('#apply_button,#ss_failover_save').hide();
+			return;
+		}
 		refresh_rule_counts();
 		$('#apply_button').hide();
 		$('#ss_failover_save').hide();
@@ -20181,6 +20891,10 @@ var tab_actions = {
 	10: function() {
 		$('#apply_button').hide();
 		$('#ss_failover_save').hide();
+		if (is_vue_logs_active()) {
+			hide_log_switch_panel();
+			return;
+		}
 		show_log_switch_panel();
 		get_log();
 	}
@@ -21571,6 +22285,10 @@ function save_online_nodes(action) {
 	push_subscription_data(action, dbus_post, action == "4" ? "分享链接导入日志" : "订阅更新日志", "", true);
 }
 function xray_binary_update(){
+	if (window.fssShuntPage && typeof fssShuntPage.ready === "function" && fssShuntPage.ready() && typeof fssShuntPage.openXrayUpdateModal === "function") {
+		fssShuntPage.openXrayUpdateModal();
+		return;
+	}
 	var dbus_post = {};
 	db_ss["ss_basic_action"] = "15";
 	note = "<li style='line-height:32px'>xray二进制来自于fancyss项目编译压缩：<a style='color:#22ab39;' href='https://github.com/hq450/fancyss/tree/3.0/binaries/xray' target='_blank'>https://github.com/hq450/fancyss/tree/3.0/binaries/xray</a></li>";
@@ -22324,6 +23042,9 @@ function toggleKeyMask(o, show){
 												</div>
 											</div>
 											<div id="tablet_3" style="display: none;">
+												<div id="fss_dns_message" role="alert"></div>
+												<div id="fss_dns_v2"></div>
+												<div id="fss_legacy_dns_wrap" style="display: none;">
 												<div id="airport_dns_conflict_notice" class="node-editor-cfg-err-notice" style="margin:0 0 8px;"></div>
 												<div id="ss_dns_table"></div>
 												<table id="table_dns" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable">
@@ -22641,8 +23362,12 @@ function toggleKeyMask(o, show){
 														setSelectDefault('ss_basic_chng_trust_dot_3_opt', 'dns.google.com@8.8.4.4');
 													</script>
 												</table>
+												</div>
 											</div>
 											<div id="tablet_4" style="display: none;">
+												<div id="fss_wblist_message" role="alert"></div>
+												<div id="fss_wblist_v2"></div>
+												<div id="fss_legacy_wblist_wrap" style="display: none;">
 												<table id="table_wblist" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable">
 													<script type="text/javascript">
 														var ph1 = "# 填入不需要走代理的外网 IP/CIDR（支持 IPv4 与 IPv6），一行一个，格式如下：&#10;2.2.2.2&#10;4.4.4.4/24&#10;2400:3200::1&#10;2001:db8::/32";
@@ -22657,9 +23382,13 @@ function toggleKeyMask(o, show){
 														]);
 													</script>
 												</table>
+												</div>
 											</div>
 											<!--fancyss_full_2-->
 											<div id="tablet_7" style="display: none;">
+												<div id="fss_update_message" role="alert"></div>
+												<div id="fss_update_v2"></div>
+												<div id="fss_legacy_update_wrap" style="display: none;">
 												<table id="table_rules" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable" >
 													<script type="text/javascript">
 														var option_ruleu = [];
@@ -22807,6 +23536,7 @@ function toggleKeyMask(o, show){
 														]);
 													</script>
 												</table>
+												</div>
 											</div>
 											<div id="tablet_9" style="display: none;">
 												<table id="table_addons" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable" >
@@ -22894,8 +23624,12 @@ function toggleKeyMask(o, show){
 												</table>
 											</div>
 											<div id="tablet_10" style="display: none;">
+												<div id="fss_logs_message" role="alert"></div>
+												<div id="fss_logs_v2"></div>
+												<div id="fss_legacy_logs_wrap" style="display: none;">
 												<div id="log_content" style="overflow:hidden;">
 													<textarea cols="63" rows="36" wrap="on" readonly="readonly" id="log_content1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+												</div>
 												</div>
 											</div>
 											<div class="apply_gen" id="log_switch_panel" style="display:none;padding-top:10px;">

@@ -76,6 +76,20 @@ function createShuntStore(bridge, productionGuard = false) {
   const nodeEditorState = ref({ open: false, mode: 'add', nodeId: '' });
   const qrModalState = ref({ open: false, nodeId: '' });
   const hintModalState = ref({ open: false, key: '' });
+  const xrayUpdateModalOpen = ref(false);
+  const subLogModalState = ref({
+    open: false,
+    title: '订阅更新日志',
+    status: '等待日志输出...',
+    text: '',
+    running: false,
+    done: false,
+    autoCloseSec: 0,
+    onClose: null,
+  });
+  const dnsCacheModalState = ref({ open: false, mode: 'chinadns' });
+  const rulesDetailModalState = ref({ open: false, initialTab: 'site', summary: null });
+  const pagesRefreshTick = ref(0);
   const pendingGroupDraft = ref(null);
 
   // Continuous user-facing display index (1..N) in exact logical display order.
@@ -212,6 +226,72 @@ function createShuntStore(bridge, productionGuard = false) {
 
   function closeHintModal() {
     hintModalState.value = { open: false, key: '' };
+  }
+
+  function openXrayUpdateModal() {
+    xrayUpdateModalOpen.value = true;
+  }
+
+  function closeXrayUpdateModal() {
+    xrayUpdateModalOpen.value = false;
+  }
+
+  function openSubLogModal(opts = {}) {
+    subLogModalState.value = {
+      open: true,
+      title: String(opts.title || '订阅更新日志'),
+      status: String(opts.status || '等待日志输出...'),
+      text: String(opts.text || ''),
+      running: opts.running !== false,
+      done: Boolean(opts.done),
+      autoCloseSec: Number(opts.autoCloseSec || 0),
+      onClose: typeof opts.onClose === 'function' ? opts.onClose : null,
+    };
+  }
+
+  function patchSubLogModal(patch = {}) {
+    subLogModalState.value = { ...subLogModalState.value, ...patch };
+  }
+
+  function closeSubLogModal() {
+    const cb = subLogModalState.value.onClose;
+    subLogModalState.value = {
+      open: false,
+      title: '订阅更新日志',
+      status: '',
+      text: '',
+      running: false,
+      done: false,
+      autoCloseSec: 0,
+      onClose: null,
+    };
+    if (typeof cb === 'function') {
+      try { cb(); } catch { /* ignore */ }
+    }
+  }
+
+  function openDnsCacheModal(mode = 'chinadns') {
+    dnsCacheModalState.value = { open: true, mode: mode === 'smartdns' ? 'smartdns' : 'chinadns' };
+  }
+
+  function closeDnsCacheModal() {
+    dnsCacheModalState.value = { ...dnsCacheModalState.value, open: false };
+  }
+
+  function openRulesDetailModal(initialTab = 'site', summary = null) {
+    rulesDetailModalState.value = {
+      open: true,
+      initialTab: initialTab === 'ip' ? 'ip' : 'site',
+      summary: summary || rulesDetailModalState.value.summary || null,
+    };
+  }
+
+  function closeRulesDetailModal() {
+    rulesDetailModalState.value = { ...rulesDetailModalState.value, open: false };
+  }
+
+  function bumpPagesRefresh() {
+    pagesRefreshTick.value += 1;
   }
 
   function openGroupCreatorWithDraft(draft) {
@@ -878,6 +958,13 @@ function createShuntStore(bridge, productionGuard = false) {
         syncNodes: syncNodesHost,
         openNodeModal: (id) => (id ? openEditNodeModal(id) : openAddNodeModal()),
         openQrModal: (id) => openQrModal(id),
+        openXrayUpdateModal,
+        openSubLogModal,
+        patchSubLogModal,
+        closeSubLogModal,
+        openDnsCacheModal,
+        openRulesDetailModal,
+        bumpPagesRefresh,
         apply: triggerEditorApply,
         preview: triggerEditorApply,
       });
@@ -932,6 +1019,11 @@ function createShuntStore(bridge, productionGuard = false) {
     nodeEditorState,
     qrModalState,
     hintModalState,
+    xrayUpdateModalOpen,
+    subLogModalState,
+    dnsCacheModalState,
+    rulesDetailModalState,
+    pagesRefreshTick,
     nodeDisplayIndexMap,
     nodeReferenceMap,
     pendingGroupDraft,
@@ -943,6 +1035,16 @@ function createShuntStore(bridge, productionGuard = false) {
     closeQrModal,
     openHintModal,
     closeHintModal,
+    openXrayUpdateModal,
+    closeXrayUpdateModal,
+    openSubLogModal,
+    patchSubLogModal,
+    closeSubLogModal,
+    openDnsCacheModal,
+    closeDnsCacheModal,
+    openRulesDetailModal,
+    closeRulesDetailModal,
+    bumpPagesRefresh,
     openGroupCreatorWithDraft,
     consumePendingGroupDraft,
     proxyIpv6,

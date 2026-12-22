@@ -1,0 +1,154 @@
+<script setup>
+import { computed, provide, ref } from 'vue';
+import FssIcon from './FssIcon.vue';
+import { useModalA11y } from '../shunt/useModalA11y.js';
+import { useShuntStore } from '../shared/useShuntStore.js';
+
+const props = defineProps({
+  bridge: { type: Object, default: null },
+  productionGuard: { type: Boolean, default: false },
+});
+
+const store = useShuntStore(props.bridge, props.productionGuard);
+const { skin, xrayUpdateModalOpen, closeXrayUpdateModal } = store;
+provide('fssSkin', skin);
+
+const modalRef = ref(null);
+const busy = ref(false);
+const pagesHost = computed(() => props.bridge?.pagesHost || null);
+
+useModalA11y(() => xrayUpdateModalOpen.value, modalRef, () => {
+  if (!busy.value) closeXrayUpdateModal();
+});
+
+async function handleStartUpdate() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    closeXrayUpdateModal();
+    await pagesHost.value?.startXrayUpdate?.();
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+
+<template>
+  <Teleport to="body">
+    <div v-if="xrayUpdateModalOpen" class="fss-modal-portal" :data-fss-skin="skin">
+      <div class="fss-modal-mask" @click.self="!busy && closeXrayUpdateModal()">
+        <div
+          ref="modalRef"
+          class="fss-modal fss-xray-upd-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xray 程序更新确认"
+          tabindex="-1"
+        >
+          <header class="fss-modal-head">
+            <div class="fss-head-row">
+              <FssIcon name="download" size="md" />
+              <strong>更新 Xray 核心程序</strong>
+            </div>
+            <button type="button" class="fss-icon-btn" aria-label="关闭" @click="closeXrayUpdateModal">
+              <FssIcon name="x" size="sm" />
+            </button>
+          </header>
+
+          <div class="fss-xray-body">
+            <ul class="fss-xray-list">
+              <li>
+                Xray 二进制来自 fancyss 项目预编译压缩包：
+                <a href="https://github.com/hq450/fancyss/tree/3.0/binaries/xray" target="_blank" rel="noopener">
+                  github.com/hq450/fancyss/tree/3.0/binaries/xray
+                </a>
+              </li>
+              <li>
+                也可以自行下载 Xray-core 官方
+                <a href="https://github.com/XTLS/Xray-core/releases" target="_blank" rel="noopener">Releases</a>
+                对应架构二进制文件，替换路由器内的 <code>/koolshare/bin/xray</code>。
+              </li>
+              <li>
+                若因核心版本升级导致个别旧节点不兼容（例如已移除的 <code>allowInsecure</code>），请编辑节点检查配置。
+              </li>
+            </ul>
+          </div>
+
+          <footer class="fss-modal-foot">
+            <button type="button" class="fss-btn fss-btn--sm" @click="closeXrayUpdateModal">取消</button>
+            <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="busy" @click="handleStartUpdate">
+              <FssIcon name="download" size="xs" />
+              <span>开始更新</span>
+            </button>
+          </footer>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.fss-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 100030;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background: var(--fss-mask);
+  backdrop-filter: blur(4px);
+}
+.fss-xray-upd-modal {
+  width: min(580px, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.fss-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--fss-border);
+}
+.fss-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.fss-xray-body {
+  padding: 14px 16px;
+}
+.fss-xray-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 12.5px;
+  color: var(--fss-text-2);
+  line-height: 1.55;
+}
+.fss-xray-list a {
+  color: var(--fss-brand-text);
+  text-decoration: underline;
+  word-break: break-all;
+}
+.fss-xray-list code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--fss-surface-2);
+  color: var(--fss-text);
+  font-family: var(--fss-mono);
+  font-size: 11.5px;
+}
+.fss-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fss-border);
+}
+</style>

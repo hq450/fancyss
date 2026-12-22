@@ -6,6 +6,10 @@ import NodeGroupsApp from '../components/NodeGroupsApp.vue';
 import NodesApp from '../components/NodesApp.vue';
 import AccountSettingsApp from '../components/AccountSettingsApp.vue';
 import NodeEditorModal from '../components/NodeEditorModal.vue';
+import DnsSettingsApp from '../components/DnsSettingsApp.vue';
+import WblistApp from '../components/WblistApp.vue';
+import UpdateManagerApp from '../components/UpdateManagerApp.vue';
+import LogsApp from '../components/LogsApp.vue';
 
 const mountedApps = new WeakMap();
 
@@ -105,6 +109,25 @@ export function mountNodeModal(container, customBridge) {
   return app;
 }
 
+function mountPageComponent(Component, name, container, customBridge) {
+  const el = typeof container === 'string' ? document.querySelector(container) : container;
+  if (!el) throw new Error(`FssShuntV2.${name}: target container not found`);
+  unmount(el);
+  const hostBridge = customBridge ?? (typeof window !== 'undefined' ? window.FssBridge : null);
+  const app = createApp(Component, {
+    bridge: hostBridge || null,
+    productionGuard: import.meta.env.PROD || !customBridge,
+  });
+  app.mount(el);
+  mountedApps.set(el, app);
+  return app;
+}
+
+export const mountDns = (container, customBridge) => mountPageComponent(DnsSettingsApp, 'mountDns', container, customBridge);
+export const mountWblist = (container, customBridge) => mountPageComponent(WblistApp, 'mountWblist', container, customBridge);
+export const mountUpdate = (container, customBridge) => mountPageComponent(UpdateManagerApp, 'mountUpdate', container, customBridge);
+export const mountLogs = (container, customBridge) => mountPageComponent(LogsApp, 'mountLogs', container, customBridge);
+
 export function unmount(container) {
   const el = typeof container === 'string' ? document.querySelector(container) : container;
   if (!el) return;
@@ -119,6 +142,10 @@ export const unmountGroups = unmount;
 export const unmountNodes = unmount;
 export const unmountAccount = unmount;
 export const unmountNodeModal = unmount;
+export const unmountDns = unmount;
+export const unmountWblist = unmount;
+export const unmountUpdate = unmount;
+export const unmountLogs = unmount;
 
 export const version = '3.6.12';
 export const bridgeCompatibility = 2;

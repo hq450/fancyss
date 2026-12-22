@@ -1314,5 +1314,348 @@ export function createMockBridge(options = {}) {
     openNodeEditor(nodeId) {
       alert(`在路由器端将跳转编辑节点 #${nodeId}`);
     },
+
+    pagesHost: (() => {
+      const mockWanDns = { '1': '202.96.134.133', '2': '202.96.128.86', v6_1: '240e:1f:1::1', v6_2: '' };
+      const mockChinaDnsData = {
+        '阿里公共DNS': [
+          { addr: '223.5.5.5', net: 'ipv4', type: 3 },
+          { addr: '223.6.6.6', net: 'ipv4', type: 3 },
+          { addr: 'dns.alidns.com@223.5.5.5', net: 'ipv4', type: 4 },
+        ],
+        'DNSPod DNS': [
+          { addr: '119.29.29.29', net: 'ipv4', type: 1 },
+          { addr: '119.28.28.28', net: 'ipv4', type: 3 },
+          { addr: 'dot.pub@120.53.53.53', net: 'ipv4', type: 4 },
+        ],
+        '114 DNS': [
+          { addr: '114.114.114.114', net: 'ipv4', type: 3, description: '纯净版' },
+        ],
+        '字节跳动DNS': [
+          { addr: '180.184.1.1', net: 'ipv4', type: 3 },
+        ],
+      };
+      const mockTrustDnsData = {
+        'Google DNS': [
+          { addr: '8.8.8.8', net: 'ipv4', type: 3 },
+          { addr: '8.8.4.4', net: 'ipv4', type: 3 },
+          { addr: 'dns.google.com@8.8.8.8', net: 'ipv4', type: 4 },
+          { addr: 'dns.google.com@8.8.4.4', net: 'ipv4', type: 4 },
+        ],
+        'Cloudflare DNS': [
+          { addr: '1.1.1.1', net: 'ipv4', type: 3 },
+          { addr: '1.0.0.1', net: 'ipv4', type: 3 },
+          { addr: 'one.one.one.one@1.1.1.1', net: 'ipv4', type: 4 },
+        ],
+        Quad9: [
+          { addr: '9.9.9.9', net: 'ipv4', type: 3 },
+          { addr: 'dns.quad9.net@9.9.9.9', net: 'ipv4', type: 4 },
+        ],
+      };
+      let mockDnsState = {
+        enabled: true,
+        ipv6ServiceEnabled: true,
+        dnsPlan: '1',
+        chngStrategy: '3',
+        smrtStrategy: '3',
+        chinaSlots: [
+          { chk: true, typ: 'udp', udpOpt: 'isp_udp_1', udpUsr: '114.114.114.114', tcpOpt: '119.28.28.28', tcpUsr: '114.114.114.114', dotOpt: 'dns.alidns.com@223.5.5.5', dotUsr: 'dot.pub@1.12.12.21' },
+          { chk: true, typ: 'tcp', udpOpt: '223.5.5.5', udpUsr: '114.114.115.115', tcpOpt: '223.5.5.5', tcpUsr: '114.114.115.115', dotOpt: 'dns.alidns.com@223.5.5.5', dotUsr: 'dot.pub@1.12.12.21' },
+          { chk: true, typ: 'dot', udpOpt: '119.29.29.29', udpUsr: '114.114.115.115', tcpOpt: '119.28.28.28', tcpUsr: '114.114.115.115', dotOpt: 'dns.alidns.com@223.5.5.5', dotUsr: 'dot.pub@1.12.12.21' },
+        ],
+        trustSlots: [
+          { chk: true, typ: 'tcp', udpOpt: '1.1.1.1', udpUsr: '8.8.8.8:53', tcpOpt: '8.8.8.8', tcpUsr: '8.8.8.8:53', dotOpt: 'dns.google.com@8.8.4.4', dotUsr: 'one.one.one.one@1.1.1.1' },
+          { chk: true, typ: 'tcp', udpOpt: '1.1.1.1', udpUsr: '8.8.8.8:53', tcpOpt: '1.1.1.1', tcpUsr: '8.8.8.8:53', dotOpt: 'dns.google.com@8.8.4.4', dotUsr: 'one.one.one.one@1.1.1.1' },
+          { chk: true, typ: 'dot', udpOpt: '1.1.1.1', udpUsr: '8.8.8.8:53', tcpOpt: '8.8.8.8', tcpUsr: '8.8.8.8:53', dotOpt: 'dns.google.com@8.8.4.4', dotUsr: 'one.one.one.one@1.1.1.1' },
+        ],
+        ipv6DropDirect: false,
+        ipv6DropProxy: true,
+        blockResov: false,
+        dnsServerx: false,
+        dnsHijack: true,
+        digOpt: 'www.google.com',
+        digUsr: '',
+        customDnsmasq: '# address=/nas.home/192.168.3.88\n',
+        smrtChnSelected: [
+          { id: 'isp_udp_1', proto: 'udp', provider: '活动 WAN 主用 DNS', kind: 'isp', slot: '1', isp: 1, net: 'ipv4' },
+          { id: 'udp_223.5.5.5_53', proto: 'udp', provider: '阿里公共DNS', kind: 'preset', addr: '223.5.5.5', port: 53, net: 'ipv4' },
+          { id: 'udp_119.29.29.29_53', proto: 'udp', provider: 'DNSPod DNS', kind: 'preset', addr: '119.29.29.29', port: 53, net: 'ipv4' },
+        ],
+        smrtGfwSelected: [
+          { id: 'tcp_8.8.8.8_53', proto: 'tcp', provider: 'Google DNS', kind: 'preset', addr: '8.8.8.8', port: 53, net: 'ipv4' },
+          { id: 'tcp_1.1.1.1_53', proto: 'tcp', provider: 'Cloudflare DNS', kind: 'preset', addr: '1.1.1.1', port: 53, net: 'ipv4' },
+        ],
+        smrtCustomChn: [
+          { id: 'cus_doh_demo1', proto: 'doh', provider: '阿里 DoH', kind: 'custom', url: 'https://dns.alidns.com/dns-query', host: 'dns.alidns.com', host_ip: '223.5.5.5', port: 443, net: 'ipv4' },
+        ],
+        smrtCustomGfw: [],
+        chngCacheCfg: { enable: 1, size: 4096, ttl_min: 0, ttl_max: 600, nodata_ttl: 60, stale: 3600, refresh: 20, persist: 0, verdict_enable: 1, verdict_size: 4096, verdict_persist: 0 },
+        chngNocache: 'asuscomm.com',
+        smrtCacheCfg: { enable: 1, size: 4096, ttl_min: 0, ttl_max: 600, ttl_reply_max: 60, prefetch: 1, serve_expired: 1, serve_expired_ttl: 3600, serve_expired_reply_ttl: 3, persist: 0, checkpoint: 3600 },
+        smrtNocache: 'asuscomm.com',
+        airportConflicts: null,
+      };
+      let mockWblistState = {
+        whiteIp: '# 公司内网出口\n114.114.114.114\n',
+        whiteDomain: '# 强制直连域名\napple.com\n',
+        blackIp: '8.8.8.8\n',
+        blackDomain: 'openai.com\nclaude.ai\n',
+      };
+      const mockRuleSummary = {
+        date: '2026-12-22',
+        dat: {
+          'geosite.dat': { size: 3251480, md5: '8a91ef20c31b4501aa22' },
+          'geoip.dat': { size: 412890, md5: '3d0f991a7741b2c0ee11' },
+        },
+        site: {
+          gfw: { total: 6428 }, cn: { total: 58412 }, proxy: { total: 11240 }, ai: { total: 186 },
+          openai: { total: 54 }, claude: { total: 22 }, gemini: { total: 38 }, google: { total: 612 },
+          youtube: { total: 128 }, netflix: { total: 84 }, disney: { total: 49 }, github: { total: 72 },
+          telegram: { total: 36 }, twitter: { total: 42 }, 'apple-cn': { total: 96 }, 'google-cn': { total: 68 },
+          'block-list': { total: 415 }, private: { total: 28 }, 'cdn-test': { total: 145 },
+        },
+        ip: {
+          cn: { ipv4: 8620, ipv4_ips: 342891008, ipv6: 2140, total: 10760 },
+          private: { ipv4: 18, ipv6: 8, total: 26 },
+          cloudflare: { ipv4: 15, ipv6: 7, total: 22 },
+          telegram: { ipv4: 11, ipv6: 6, total: 17 },
+          netflix: { ipv4: 68, ipv6: 24, total: 92 },
+        },
+      };
+      let mockRuleSchedule = { mode: '1', hour: '4', min: '15', week: '1', day: '1', interPre: '3', interHour: '12', interDay: '3', custom: '5,17' };
+      let mockSubProfiles = [
+        {
+          id: 'mock_sub_1',
+          name: 'Nexitally 主订阅',
+          url: 'https://sub.example.invalid/api/v1/client/subscribe?token=demo1',
+          enabled: true,
+          subscribe_mode: '7',
+          download_policy: 'auto',
+          ua_mode: 'auto',
+          ua_preset: 'default',
+          ua_custom: '',
+          exclude: '官网,流量,到期',
+          include: '香港,日本,台湾,新加坡,美国',
+          allow_insecure: false,
+          force_secure: false,
+          hy2_up: '',
+          hy2_dl: '',
+          hy2_tfo_switch: '2',
+          hy2_cg_opt: 'bbr',
+          schedule_enabled: true,
+          schedule_type: '1',
+          schedule_hour: '3',
+          schedule_minute: '15',
+          node_count: 142,
+          last_ok_ts: Math.floor(Date.now() / 1000) - 5400,
+          last_error: '',
+          last_download_path: 'proxy',
+          last_ua_preset: 'mihomo',
+        },
+        {
+          id: 'mock_sub_2',
+          name: 'ssLinks 备用机场',
+          url: 'https://sub2.example.invalid/link/demo2',
+          enabled: true,
+          subscribe_mode: '7',
+          download_policy: 'direct',
+          ua_mode: 'fixed',
+          ua_preset: 'v2rayn',
+          ua_custom: '',
+          exclude: '倍率[3-9]',
+          include: '',
+          allow_insecure: false,
+          force_secure: true,
+          hy2_up: '50',
+          hy2_dl: '300',
+          hy2_tfo_switch: '2',
+          hy2_cg_opt: 'bbr',
+          schedule_enabled: false,
+          schedule_type: '2',
+          schedule_week: '6',
+          schedule_hour: '4',
+          schedule_minute: '0',
+          node_count: 68,
+          last_ok_ts: Math.floor(Date.now() / 1000) - 86400,
+          last_error: '',
+          last_download_path: 'direct',
+          last_ua_preset: 'v2rayn',
+        },
+      ];
+      let mockCacheEntries = [
+        { domain: 'www.baidu.com', qtype: 'A', result: '180.101.50.242', ttl: 412, rcode: 0 },
+        { domain: 'www.google.com', qtype: 'A', result: '142.250.196.196', ttl: 265, rcode: 0 },
+        { domain: 'api.openai.com', qtype: 'A', result: '104.18.32.47', ttl: 188, rcode: 0 },
+        { domain: 'nas.asuscomm.com', qtype: 'A', result: '113.87.160.22', ttl: 24, rcode: 0 },
+      ];
+      const mockPluginLog = [
+        '【20261223 00:15:10】: ======================= 梅林固件 - 【科学上网】 ========================',
+        '【20261223 00:15:10】: ------------------------- 重启【科学上网】 -----------------------------',
+        '【20261223 00:15:10】: 🟠重启节点：【🇺🇸 USA Los Angeles 02 → hy2_la_self】',
+        '【20261223 00:15:10】: 代理模式：Xray分流模式，IPv6代理：关闭，网桥：br0',
+        '【20261223 00:15:11】: 生成并校验Xray、防火墙与分流运行配置...',
+        '【20261223 00:15:12】: 开启Xray主进程（PID 16873）与chinadns-ng进程（PID 16903）...',
+        '【20261223 00:15:13】: 写入iptables规则到nat/mangle/filter表中（IPv4，网桥 br0）...',
+        '【20261223 00:15:14】: ✅ DNS解析与代理通道连通性检测通过！',
+        '【20261223 00:15:14】: ------------------------ 【科学上网】 启动完毕 ------------------------',
+        '【20261223 00:15:14】: Across the Great Wall we can reach every corner in the world!',
+      ].join('\n');
+      const mockSubLog = [
+        '【20261223 00:08:01】: 开始同步订阅配置【Nexitally 主订阅】...',
+        '【20261223 00:08:02】: 使用代理通道下载订阅成功（UA: mihomo，大小 84.2 KB）',
+        '【20261223 00:08:03】: 解析到 156 个节点，关键词过滤排除 14 个，入库 142 个节点',
+        '【20261223 00:08:03】: 检测到高级分流引用 4 个节点，身份指纹保持一致，无需重启服务',
+        '【20261223 00:08:04】: ✅ 订阅同步完成！',
+      ].join('\n');
+
+      return {
+        getDnsSnapshot: () => snapshot({
+          ...mockDnsState,
+          wanDns: { ...mockWanDns },
+          chinaDnsData: mockChinaDnsData,
+          trustDnsData: mockTrustDnsData,
+        }),
+        refreshWanDns: async () => snapshot(mockWanDns),
+        applyDns: async (payload) => {
+          mockDnsState = { ...mockDnsState, ...snapshot(payload) };
+          await delay(250);
+          return { ok: true, message: 'DNS 设置已保存并应用（预览模拟）' };
+        },
+        saveSmartDnsCustomPools: async (chnPool, gfwPool, chnSel, gfwSel) => {
+          mockDnsState.smrtCustomChn = snapshot(chnPool);
+          mockDnsState.smrtCustomGfw = snapshot(gfwPool);
+          mockDnsState.smrtChnSelected = snapshot(chnSel);
+          mockDnsState.smrtGfwSelected = snapshot(gfwSel);
+          return { ok: true };
+        },
+        restartDnsmasq: async () => ({ ok: true, message: '已触发重启 dnsmasq（预览模拟）' }),
+        startDnsTest: (type, digOpt, digUsr, onChunk) => {
+          const target = digOpt === '99' ? (digUsr || 'example.com') : digOpt;
+          const lines = type === 6
+            ? [
+                `; <<>> DiG 9.18 <<>> @127.0.0.1 ${target}`,
+                ';; ANSWER SECTION:',
+                `${target}.\t\t245\tIN\tA\t142.250.196.196`,
+                ';; Query time: 18 msec',
+                ';; SERVER: 127.0.0.1#53(127.0.0.1)',
+              ]
+            : [
+                '1\t180.101.50.242\tmainland_ip!\twww.baidu.com',
+                '2\t110.242.68.66\tmainland_ip!\twww.taobao.com',
+                '3\t142.250.196.196\toverseas_ip!\twww.google.com',
+                '------------------------------------------------------------------------',
+                '解析总共耗时：\t1秒',
+                '总共解析域名：\t3个\t成功：3个\t大陆：2个\t海外：1个',
+              ];
+          let idx = 0;
+          const timer = setInterval(() => {
+            idx++;
+            onChunk(lines.slice(0, idx).join('\n'), idx >= lines.length);
+            if (idx >= lines.length) clearInterval(timer);
+          }, 180);
+          return { cancel: () => clearInterval(timer), download: () => alert('预览模式下不下载路由器临时文件') };
+        },
+        readDnsCache: async (mode) => {
+          await delay(180);
+          if (mode === 'smartdns') {
+            return {
+              running: true,
+              ip_geo: { '180.101.50.242': 'cn', '142.250.196.196': 'overseas', '104.18.32.47': 'overseas', '113.87.160.22': 'cn' },
+              audit_entries: [
+                { domain: 'www.baidu.com', qtype: 'A', result: '180.101.50.242', group: 'chn', time_ms: 0, ts: '00:14:22' },
+                { domain: 'api.openai.com', qtype: 'A', result: '104.18.32.47', group: 'gfw', time_ms: 28, ts: '00:14:25' },
+              ],
+              snapshot_entries: [
+                { domain: 'www.baidu.com', qtype: 'A', result: '180.101.50.242', ttl: 410, speed: '11.2ms' },
+                { domain: 'api.openai.com', qtype: 'A', result: '104.18.32.47', ttl: 195, speed: '42.0ms' },
+              ],
+            };
+          }
+          return {
+            running: true,
+            has_mgr: true,
+            ip_geo: { '180.101.50.242': 'cn', '142.250.196.196': 'overseas', '104.18.32.47': 'overseas', '113.87.160.22': 'cn' },
+            cache_entries: snapshot(mockCacheEntries),
+            verdict_entries: [
+              { domain: 'cdn.jsdelivr.net', is_china: false },
+              { domain: 'mirrors.tuna.tsinghua.edu.cn', is_china: true },
+            ],
+          };
+        },
+        saveDnsCache: async (mode, cfg, nocacheText) => {
+          if (mode === 'smartdns') {
+            mockDnsState.smrtCacheCfg = snapshot(cfg);
+            mockDnsState.smrtNocache = String(nocacheText || '');
+          } else {
+            mockDnsState.chngCacheCfg = snapshot(cfg);
+            mockDnsState.chngNocache = String(nocacheText || '');
+          }
+          await delay(200);
+          return { ok: true, result: 'ok:reloaded', message: '配置已保存并热生效（预览模拟）' };
+        },
+        actionDnsCache: async (mode, action, arg) => {
+          await delay(200);
+          if (action === 'flush') mockCacheEntries = [];
+          if (action === 'remove' && arg) mockCacheEntries = mockCacheEntries.filter((x) => x.domain !== arg);
+          return { ok: true, result: 'ok:reloaded', message: '缓存操作已完成（预览模拟）' };
+        },
+        getWblistSnapshot: () => snapshot({ enabled: mockEnabled, ...mockWblistState }),
+        applyWblist: async (payload) => {
+          mockWblistState = snapshot(payload);
+          await delay(220);
+          return { ok: true, message: '黑白名单已保存并应用（预览模拟）' };
+        },
+        getUpdateSnapshot: () => snapshot({
+          enabled: mockEnabled,
+          pkgType: 'full',
+          ruleSummary: mockRuleSummary,
+          ruleSchedule: mockRuleSchedule,
+          profiles: mockSubProfiles,
+        }),
+        refreshRuleSummary: async () => snapshot(mockRuleSummary),
+        saveRuleSchedule: async (sched) => {
+          mockRuleSchedule = snapshot(sched);
+          await delay(180);
+          return { ok: true, message: '规则定时更新已保存（预览模拟）' };
+        },
+        updateRulesNow: async () => ({ ok: true, message: '已触发规则手动更新（预览模拟）' }),
+        startXrayUpdate: async () => ({ ok: true, message: '已开始更新 Xray 程序（预览模拟）' }),
+        loadSubscriptionProfiles: async () => snapshot(mockSubProfiles),
+        saveSubscriptionProfile: async (profile) => {
+          const item = { ...snapshot(profile), id: profile.id || `mock_sub_${Date.now().toString(16).slice(-6)}`, node_count: profile.node_count || 0 };
+          const idx = mockSubProfiles.findIndex((p) => p.id === item.id);
+          if (idx >= 0) mockSubProfiles[idx] = { ...mockSubProfiles[idx], ...item };
+          else mockSubProfiles.push(item);
+          await delay(180);
+          return { ok: true, item: snapshot(item), items: snapshot(mockSubProfiles) };
+        },
+        deleteSubscriptionProfile: async (id) => {
+          mockSubProfiles = mockSubProfiles.filter((p) => p.id !== id);
+          await delay(180);
+          return { ok: true, items: snapshot(mockSubProfiles) };
+        },
+        runSubscriptionTask: async ({ action, profileId, title, onLog, onDone }) => {
+          const lines = [
+            `正在执行：${title || `订阅操作 #${action}`}${profileId ? ` (${profileId})` : ''}`,
+            '正在拉取并解析节点列表…',
+            '正在校验高级分流与节点分组引用…',
+            '✅ 任务已完成（预览模拟）',
+          ];
+          for (let i = 0; i < lines.length; i++) {
+            await delay(220);
+            onLog?.(lines.slice(0, i + 1).join('\n'), i === lines.length - 1 ? '任务已完成' : '任务运行中...');
+          }
+          onDone?.(true);
+          return { ok: true };
+        },
+        loadLog: (view, { onReplace, onDone }) => {
+          const timer = setTimeout(() => {
+            onReplace?.(view === 'subscribe' ? mockSubLog : mockPluginLog);
+            onDone?.(true);
+          }, 120);
+          return () => clearTimeout(timer);
+        },
+      };
+    })(),
   };
 }
