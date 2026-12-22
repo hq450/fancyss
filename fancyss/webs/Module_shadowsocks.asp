@@ -2071,11 +2071,11 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=13"></script>
-<script src="/res/ss-shunt-page.js?v=s06.4"></script>
+<script src="/res/ss-shunt-page.js?v=s06.5"></script>
 <style>
-#tablet_6 {width:100%;min-width:0;box-sizing:border-box}
-#fss_shunt_v2 {width:100%;min-width:0;isolation:isolate}
-#fss_shunt_message {padding:10px 12px;background:rgba(154,115,20,.18);color:#ffe199;line-height:1.6;border-left:3px solid #e8bc57}
+#tablet_6, #tablet_2 {width:100%;min-width:0;box-sizing:border-box}
+#fss_shunt_v2, #fss_groups_v2 {width:100%;min-width:0;isolation:isolate}
+#fss_shunt_message, #fss_groups_message {display:none;padding:10px 12px;background:rgba(154,115,20,.18);color:#ffe199;line-height:1.6;border-left:3px solid #e8bc57}
 </style>
 <script src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.8"></script>
@@ -19295,9 +19295,7 @@ var tab_actions = {
 		});
 	},
 	2: function() {
-		$('#apply_button').show();
-		$('#ss_failover_save').show();
-		verifyFields();
+		$('#apply_button,#ss_failover_save').hide();
 	},
 	3: function() {
 		refresh_wan_dns_options();
@@ -21105,7 +21103,7 @@ function toggleKeyMask(o, show){
 															<input id="show_btn0" class="show-btn0" style="cursor:pointer" type="button" value="帐号设置" />
 															<input id="show_btn1" class="show-btn1" style="cursor:pointer" type="button" value="节点管理" />
 															<input id="show_btn6" class="show-btn6" style="cursor:pointer" type="button" value="高级分流" />
-															<input id="show_btn2" class="show-btn2" style="cursor:pointer" type="button" value="故障转移" />
+															<input id="show_btn2" class="show-btn2" style="cursor:pointer" type="button" value="节点分组" />
 															<input id="show_btn3" class="show-btn3" style="cursor:pointer" type="button" value="DNS设定" />
 															<input id="show_btn4" class="show-btn4" style="cursor:pointer" type="button" value="黑白名单" />
 															<input id="show_btn7" class="show-btn7" style="cursor:pointer" type="button" value="更新管理" />
@@ -21429,6 +21427,9 @@ function toggleKeyMask(o, show){
 												<div id="ss_list_table"></div>
 											</div>
 											<div id="tablet_2" style="display: none;">
+												<div id="fss_groups_message" role="alert"></div>
+												<div id="fss_groups_v2"></div>
+												<div id="fss_legacy_failover_wrap" style="display: none;">
 												<table id="table_failover" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable" >
 													<script type="text/javascript">
 														var fa1 = ["2", "3", "4", "5"];
@@ -21490,6 +21491,7 @@ function toggleKeyMask(o, show){
 														]);
 													</script>
 												</table>
+												</div>
 											</div>
 											<div id="tablet_3" style="display: none;">
 												<div id="airport_dns_conflict_notice" class="node-editor-cfg-err-notice" style="margin:0 0 8px;"></div>

@@ -32,6 +32,8 @@ const props = defineProps({
   index: { type: Number, default: 0 },
   total: { type: Number, default: 1 },
   nodes: { type: Array, default: () => [] },
+  nodeGroups: { type: Array, default: () => [] },
+  observatory: { type: Object, default: null },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   trafficStats: { type: Object, default: () => ({}) },
@@ -142,10 +144,11 @@ const fallbackShortLabel = computed(() => {
   if (props.card.mode === 0) return '直连';
   if (!fine.value) return props.mainMode === 7 && props.card.outbound_policy === 'follow_shunt' ? '跟随剩余主机' : '主节点';
   if (isOnDemand.value) return '直连';
-  const r = resolveNodeTarget(props.card.default_target, props.nodes, props.currentNode);
+  const r = resolveNodeTarget(props.card.default_target, props.nodes, props.currentNode, [], props.nodeGroups);
   if (r.kind === 'direct') return '直连';
   if (r.kind === 'block') return '屏蔽';
   if (r.kind === 'main') return '主节点';
+  if (r.kind === 'group') return `⚡ ${r.label}`;
   const clean = String(r.label || '').replace(/^[\u{1F1E6}-\u{1F1FF}\u{1F6E1}\u{FE0F}\s]+/gu, '').trim();
   return clean || '节点';
 });
@@ -383,6 +386,8 @@ function updateGate(patch) {
         :default-target="card.default_target"
         :outbound-order="card.outbound_order"
         :nodes="nodes"
+        :node-groups="nodeGroups"
+        :observatory="observatory"
         :current-node="currentNode"
         :presets="presets"
         :traffic-stats="trafficStats"

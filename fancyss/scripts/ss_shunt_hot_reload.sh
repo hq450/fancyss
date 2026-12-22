@@ -345,7 +345,7 @@ hot_check_live_rules() {
 	local live
 	live=$(run "$XAPI_TOOL_BIN" routing-list-rule --server "$XRAY_API_SERVER") || return 1
 	printf '%s' "$live" | jq -e --slurpfile config "$1" '
-		.rules == ($config[0].routing.rules | map({rule_tag:(.ruleTag // ""),tag:.outboundTag}))' >/dev/null || return 1
+		.rules == ($config[0].routing.rules | map({rule_tag:(.ruleTag // ""),tag:(.outboundTag // "")}))' >/dev/null || return 1
 	[ -z "${2:-}" ] || hot_check_witnesses "$2"
 }
 
@@ -371,10 +371,10 @@ hot_render_rules() (
 			.routing.rules | arrays as $all |
 			($all | map(select((.ruleTag // "")|startswith("fss_m_")))) as $m |
 			select(
-				(($m | length) > 0 or any($all[]; .ruleTag == "fss_current_main" and (.outboundTag|type=="string" and length>0))) and
+				(($m | length) > 0 or any($all[]; .ruleTag == "fss_current_main" and ((.outboundTag // .balancerTag)|type=="string" and length>0))) and
 				all($m[];
 					(.inboundTag | type=="array" and length>0 and all(.[];type=="string" and length>0)) and
-					(.outboundTag|type=="string" and length>0)) and
+					((.outboundTag // .balancerTag)|type=="string" and length>0)) and
 				(($m | map(.ruleTag) | unique | length) == ($m | length))
 			) | $m
 		' "$1" >"$HOT_WORK/rules.json" || return 2
@@ -749,6 +749,8 @@ hot_remove_outbound_confirmed() {
 	# (or release its helper) until all surviving dependants are gone.
 	jq -e --arg t "$tag" '
 		all(.routing.rules[]?;.outboundTag!=$t) and
+		all(.routing.balancers[]?; (.fallbackTag != $t) and all(.selector[]?; . != $t and . != ("=" + $t))) and
+		all(.burstObservatory.subjectSelector[]?; . != $t and . != ("=" + $t)) and
 		all(.outbounds[]?;.proxySettings.tag!=$t and .streamSettings.sockopt.dialerProxy!=$t)
 	' "$config" >/dev/null || return 1
 	if [ -n "${XAPI_TOOL_BIN:-}" ]; then

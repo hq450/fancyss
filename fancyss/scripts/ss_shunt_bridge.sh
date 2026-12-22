@@ -32,7 +32,7 @@ bridge_context() {
 	[ -s pmeta ] || echo '{}' >pmeta
 	jq -ce --slurpfile plan "$2" --slurpfile lan lan --slurpfile ts ts_peers --slurpfile pmeta pmeta --slurpfile stats stats '
 		.snapshot as $s | $plan[0] as $p |
-		($s.nodes|map({id,identity,type,name:(.name // ("节点 "+.id)),typeName,shuntSupported,cfgErr,
+		($s.nodes|map({id,identity,type,name:(.name // ("节点 "+.id)),typeName,group,shuntSupported,cfgErr,
 			ss_obfs,chainNodeId,chain_relay_id,chain_landing_id,chain_relay_identity,chain_landing_identity} | with_entries(select(.value!=null)))) as $nodes |
 		{ok:$p.ok,routingCompiled:$p.routingCompiled,mainMode:$s.mainMode,proxyIpv6:$s.proxyIpv6,
 		nodes:$nodes,currentNode:([$nodes[]|select(.id==$s.mainId)][0]),
@@ -82,13 +82,17 @@ bridge_project_view() {
 			([($cur.id?),
 			  ($p.remaining_xray.default_target.node_id?), ($p.remaining_xray.rules[]?.target.node_id?),
 			  ($p.devices[]?.default_target.node_id?), ($p.devices[]?.rules[]?.target.node_id?),
+			  ($p.node_groups[]?.members[]?.node_id?), ($p.node_groups[]?.pinned_members[]?.node_id?), ($p.node_groups[]?.fallback_target?.node_id?),
 			  ($ap.remaining_xray.default_target.node_id?), ($ap.remaining_xray.rules[]?.target.node_id?),
-			  ($ap.devices[]?.default_target.node_id?), ($ap.devices[]?.rules[]?.target.node_id?)]
+			  ($ap.devices[]?.default_target.node_id?), ($ap.devices[]?.rules[]?.target.node_id?),
+			  ($ap.node_groups[]?.members[]?.node_id?), ($ap.node_groups[]?.pinned_members[]?.node_id?), ($ap.node_groups[]?.fallback_target?.node_id?)]
 			 | map(select(type=="string" and length>0)) | unique) as $direct |
 			([($p.remaining_xray.default_target.identity?), ($p.remaining_xray.rules[]?.target.identity?),
 			  ($p.devices[]?.default_target.identity?), ($p.devices[]?.rules[]?.target.identity?),
+			  ($p.node_groups[]?.members[]?.identity?), ($p.node_groups[]?.pinned_members[]?.identity?), ($p.node_groups[]?.fallback_target?.identity?),
 			  ($ap.remaining_xray.default_target.identity?), ($ap.remaining_xray.rules[]?.target.identity?),
-			  ($ap.devices[]?.default_target.identity?), ($ap.devices[]?.rules[]?.target.identity?)]
+			  ($ap.devices[]?.default_target.identity?), ($ap.devices[]?.rules[]?.target.identity?),
+			  ($ap.node_groups[]?.members[]?.identity?), ($ap.node_groups[]?.pinned_members[]?.identity?), ($ap.node_groups[]?.fallback_target?.identity?)]
 			 | map(select(type=="string" and length>0)) | unique) as $idents |
 			(($nodes // []) | map(select((.id as $id | $direct | index($id) != null) or (.identity as $k | $idents | index($k) != null)))) as $matched |
 			($direct + [$matched[] | .id?, .chain_relay_id?, .chain_landing_id?, .chainNodeId?]
@@ -224,6 +228,7 @@ bridge_plan() {
 }
 
 bridge_locked() {
+	if [ "$method" = overrideGroup ] || [ "$method" = probeGroups ]; then bridge_group_live_op; return; fi
 	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
@@ -367,9 +372,53 @@ bridge_status() {
 	fi
 }
 
+bridge_group_live_op() {
+	local xapi=/koolshare/bin/xapi-tool slot="" core="" bal_csv="" gid="" tgt="" obs=""
+	[ -x "$xapi" ] || { bridge_error failed "xapi-tool 不可用。"; return; }
+	if [ -f /tmp/fancyss-host/active ]; then
+		read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
+		case "$slot" in a|b) core="/tmp/fancyss-host/$slot/core.json" ;; esac
+	fi
+	if [ -s "$core" ]; then
+		bal_csv=$(jq -r '(.balancers // []) | join(",")' "$core" 2>/dev/null || true)
+	fi
+	if [ "$method" = overrideGroup ]; then
+		read -r gid tgt <<-EOF
+		$(jq -r '[(.groupId // ""), (.targetTag // "")] | @tsv' body 2>/dev/null)
+		EOF
+		fss_profile_id "$gid" || { bridge_error failed "节点分组 ID 无效。"; return; }
+		case "$tgt" in
+		""|proxy[0-9]*) ;;
+		*) bridge_error failed "目标出站标签无效。"; return ;;
+		esac
+		if ! "$xapi" routing-override-balancer-target --balancer-tag "bal_$gid" --target "$tgt" --server 127.0.0.1:10085 >/dev/null 2>&1; then
+			bridge_error failed "无法锁定出站，请确认该分组已应用且 Xray 正在运行。"; return
+		fi
+		obs=$("$xapi" observatory-status --server 127.0.0.1:10085 --balancers "${bal_csv:-bal_$gid}" 2>/dev/null || echo '{"outbounds":[],"balancers":{}}')
+		jq -cn --arg id "$rid" --arg gid "$gid" --arg tgt "$tgt" --argjson obs "$obs" \
+			'{ok:true,status:"ok",method:"overrideGroup",requestId:$id,groupId:$gid,targetTag:$tgt,observatory:$obs}'
+		return
+	fi
+	if [ "$method" = probeGroups ]; then
+		if [ -n "$bal_csv" ]; then
+			obs=$("$xapi" observatory-probe --server 127.0.0.1:10085 --balancers "$bal_csv" 2>/dev/null) || {
+				bridge_error failed "立即复测失败，请确认存在已生效的节点分组。"; return
+			}
+		else
+			obs=$("$xapi" observatory-probe --server 127.0.0.1:10085 2>/dev/null) || {
+				bridge_error failed "立即复测失败，请确认 Xray 探活服务已启用。"; return
+			}
+		fi
+		jq -cn --arg id "$rid" --argjson obs "$obs" \
+			'{ok:true,status:"ok",method:"probeGroups",requestId:$id,observatory:$obs}'
+		return
+	fi
+}
+
 bridge_execute() (
 	local prior signature
 	if [ "$method" = getApplyStatus ]; then bridge_status;return;fi
+	if [ "$method" = overrideGroup ] || [ "$method" = probeGroups ]; then bridge_group_live_op;return;fi
 	case "$method" in
 	planChanges|saveProfiles|applyChanges)
 		if [ -s "$ledger/archive.json" ] && jq -e '.data.origin=="native"' "$ledger/archive.json" >/dev/null &&

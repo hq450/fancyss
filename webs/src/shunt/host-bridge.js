@@ -283,6 +283,10 @@ export function createFssBridge(options={}) {
     getOccupiedPorts:()=>copy(host.occupiedPorts||[]),
     getCatalogRev:()=>host.catalogRev,getRulesetRev:()=>host.rulesetRev,
     getLatencies:()=>copy(options.getLatencies?.()||{}),
+    getLegacyFailover:()=>copy(options.getLegacyFailover?.()||null),
+    getStatusInterval:()=>options.getStatusInterval?.()||'',
+    setStatusInterval:val=>options.setStatusInterval?.(val),
+    openStatusLog:kind=>options.openStatusLog?.(kind),
     bindEditor:controller=>options.bindEditor?.(controller),
     onReady:()=>options.onReady?.(),
     onUpdate(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
@@ -294,6 +298,8 @@ export function createFssBridge(options={}) {
     readPreset:(baseRev,id)=>send('readPreset',{baseRev,preset:{id}}),
     savePreset:(baseRev,preset)=>{ clearPrefetch(); return send('savePreset',{baseRev,preset}); },
     deletePreset:(baseRev,id)=>{ clearPrefetch(); return send('deletePreset',{baseRev,preset:{id}}); },
+    overrideGroup:(groupId,targetTag='')=>send('overrideGroup',{groupId,targetTag}),
+    probeGroups:()=>send('probeGroups',{}),
     async loadProfiles(opts) {
       const stage = opts?.stage === 'fast' ? 'fast' : '';
       let data = null;

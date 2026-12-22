@@ -96,7 +96,7 @@ bridge_telemetry() {
 	bridge_collect_tailscale
 	bridge_collect_preset_meta
 	/bin/sh /koolshare/scripts/ss_shunt_stats.sh monitor 2>/dev/null | jq -ces 'select(length==1)|.[0]|
-		{ok,enabled,summary,stats}' >stats || echo '{}' >stats
+		{ok,enabled,summary,stats,observatory}' >stats || echo '{}' >stats
 }
 
 bridge_live_source() {

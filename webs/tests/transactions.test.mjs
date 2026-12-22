@@ -8,6 +8,7 @@ import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc';
 import * as schema from '../src/shunt/schema.js';
 import * as transaction from '../src/shunt/transaction.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
+import { useShuntStore } from '../src/shared/useShuntStore.js';
 
 function readComponent(name) {
   const filename = name + '.vue';
@@ -22,7 +23,7 @@ const noop = () => {};
 async function mount(bridge = createMockBridge(), productionGuard = false) {
   let init;
   const env = {
-    ...vue, ...schema, ...transaction, useModalA11y: noop, onMounted: fn => { init = fn; }, onBeforeUnmount: noop,
+    ...vue, ...schema, ...transaction, useShuntStore, useModalA11y: noop, onMounted: fn => { init = fn; }, onBeforeUnmount: noop,
     document: { getElementById: () => null },
     defineProps: () => ({ bridge, productionGuard }), clearTimeout: noop, setTimeout: noop, window: { confirm: () => true },
   };

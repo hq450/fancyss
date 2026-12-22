@@ -1,4 +1,4 @@
-import { mount, unmount } from '../entries/shunt-v2.js';
+import { mount, unmount, mountGroups, unmountGroups } from '../entries/shunt-v2.js';
 import { createMockBridge } from '../shunt/bridge.js';
 
 function sessionBridge() {
@@ -11,14 +11,48 @@ function sessionBridge() {
 
 const ordinary = sessionBridge();
 let bridge = ordinary;
+let activeTab = 'shunt';
+let groupsMounted = false;
+
+const appShunt = document.getElementById('app');
+const appGroups = document.getElementById('appGroups');
+const tabShuntBtn = document.getElementById('tabShunt');
+const tabGroupsBtn = document.getElementById('tabGroups');
+
+function switchTab(next) {
+  activeTab = next === 'groups' ? 'groups' : 'shunt';
+  appShunt.style.display = activeTab === 'shunt' ? '' : 'none';
+  appGroups.style.display = activeTab === 'groups' ? '' : 'none';
+  tabShuntBtn?.classList.toggle('active', activeTab === 'shunt');
+  tabGroupsBtn?.classList.toggle('active', activeTab === 'groups');
+  tabShuntBtn?.setAttribute('aria-selected', String(activeTab === 'shunt'));
+  tabGroupsBtn?.setAttribute('aria-selected', String(activeTab === 'groups'));
+  if (activeTab === 'groups' && !groupsMounted) {
+    mountGroups('#appGroups', bridge);
+    groupsMounted = true;
+  }
+}
+
+tabShuntBtn?.addEventListener('click', () => switchTab('shunt'));
+tabGroupsBtn?.addEventListener('click', () => switchTab('groups'));
+
 window.__FSS_PREVIEW_BRIDGE__ = bridge;
+window.__FSS_PREVIEW_SWITCH_TAB__ = switchTab;
 window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
   if (nextBridge) {
     bridge = nextBridge;
     window.__FSS_PREVIEW_BRIDGE__ = bridge;
   }
   unmount('#app');
+  if (groupsMounted) {
+    unmountGroups('#appGroups');
+    groupsMounted = false;
+  }
   mount('#app', bridge);
+  if (activeTab === 'groups') {
+    mountGroups('#appGroups', bridge);
+    groupsMounted = true;
+  }
 };
 
 mount('#app', bridge);

@@ -7,8 +7,9 @@
 #                SOCKS, HTTP, Freedom, Blackhole, DNS.
 #   - Transports: TCP/RAW, UDP, WebSocket, HTTPUpgrade, gRPC, XHTTP (splithttp),
 #                 XDRIVE (S3/WebDAV/etc.), mKCP, Hysteria2, TLS, REALITY, FinalMask.
-#   - Built-in app/dns & proxy/dns, geodata, stats, commander/API (ado/rmo/lso/
-#     adrules/rmrules/lsrules/statsquery/stats).
+#   - Built-in app/dns & proxy/dns, geodata, stats, observatory/burstObservatory
+#     (+ strict-order failover & exact "=" selector), commander/API (ado/rmo/lso/
+#     adrules/rmrules/lsrules/statsquery/stats/observatoryservice).
 #
 # Trimmed (unused on fancyss routers):
 #   - Kernel TUN & vishvananda/netlink (proxy/tun inbound & linux kernel-tun)
@@ -16,7 +17,7 @@
 #   - UPnP / NAT-PMP port mapping (libp2p/go-nat, goupnp, ssdp, nat-pmp)
 #   - TOML / YAML config loaders (JSON kept)
 #   - Server-only inbounds (vless/inbound, vmess/inbound)
-#   - Unused apps (reverse, metrics, observatory, fakedns, log/command, loopback)
+#   - Unused apps (reverse, metrics, fakedns, log/command, loopback)
 #   - Unused CLI & API subcommands (base64, convert, tls, uuid, x25519, wg, etc.)
 
 set -euo pipefail
@@ -37,7 +38,7 @@ case "${1-}" in
 		BUILD_REF="main"
 		shift
 		;;
-	v*)
+	v*|676eaf6*)
 		BUILD_TAG="$1"
 		shift
 		;;
@@ -158,15 +159,13 @@ def must_replace(rel, old, new):
         raise RuntimeError("Pattern not found in %s:\n%s" % (rel, old))
     write_text(rel, s.replace(old, new, 1))
 
-# 1. main/distro/all/all.go: keep app/dns, proxy/dns, proxy/http, wireguard, masque
+# 1. main/distro/all/all.go: keep app/dns, proxy/dns, proxy/http, wireguard, masque, observatory (+ burst)
 all_go = read_text("main/distro/all/all.go")
 drop_imports = [
     '"github.com/xtls/xray-core/app/log/command"',
-    '"github.com/xtls/xray-core/app/observatory/command"',
     '"github.com/xtls/xray-core/app/dns/fakedns"',
     '"github.com/xtls/xray-core/app/metrics"',
     '"github.com/xtls/xray-core/app/reverse"',
-    '"github.com/xtls/xray-core/app/observatory"',
     '"github.com/xtls/xray-core/proxy/loopback"',
     '"github.com/xtls/xray-core/proxy/vless/inbound"',
     '"github.com/xtls/xray-core/proxy/vmess/inbound"',
@@ -181,17 +180,20 @@ for ln in lines:
         removed_count += 1
         continue
     new_lines.append(ln)
+    if '"github.com/xtls/xray-core/app/observatory"' in ln:
+        new_lines.append('\t_ "github.com/xtls/xray-core/app/observatory/burst"\n')
 if removed_count != len(drop_imports):
     raise RuntimeError("Expected %d drops in all.go, got %d" % (len(drop_imports), removed_count))
 write_text("main/distro/all/all.go", "".join(new_lines))
 
-# 2. infra/conf/api.go: drop loggerservice and observatoryservice
+# 2. infra/conf/api.go: keep handlerservice, statsservice, routingservice, observatoryservice
 write_text("infra/conf/api.go", """package conf
 
 import (
 \t"strings"
 
 \t"github.com/xtls/xray-core/app/commander"
+\tobservatoryservice "github.com/xtls/xray-core/app/observatory/command"
 \thandlerservice "github.com/xtls/xray-core/app/proxyman/command"
 \trouterservice "github.com/xtls/xray-core/app/router/command"
 \tstatsservice "github.com/xtls/xray-core/app/stats/command"
@@ -221,6 +223,8 @@ func (c *APIConfig) Build() (*commander.Config, error) {
 \t\t\tservices = append(services, serial.ToTypedMessage(&statsservice.Config{}))
 \t\tcase "routingservice":
 \t\t\tservices = append(services, serial.ToTypedMessage(&routerservice.Config{}))
+\t\tcase "observatoryservice":
+\t\t\tservices = append(services, serial.ToTypedMessage(&observatoryservice.Config{}))
 \t\t}
 \t}
 
@@ -313,49 +317,38 @@ func (c *MetricsConfig) Build() (proto.Message, error) {
 }
 """)
 
-write_text("infra/conf/observatory.go", """package conf
-
-import (
-\t"github.com/xtls/xray-core/common/errors"
-\t"github.com/xtls/xray-core/infra/conf/cfgcommon/duration"
-\t"google.golang.org/protobuf/proto"
+# 3b. Native Node Group enhancements:
+#     - Exact outbound selector syntax ("=tag") preventing prefix collision (proxy1 vs proxy14)
+#     - Native strict-order "failover" balancing strategy (picks first alive in selector order)
+#     - BurstObservatory real timestamps, 2-strike consecutive-fail liveness & ProbeNow RPC
+must_replace(
+    "app/proxyman/outbound/outbound.go",
+    """\tfor tag := range m.taggedHandler {
+\t\tfor _, selector := range selectors {
+\t\t\tif strings.HasPrefix(tag, selector) {
+\t\t\t\ttags = append(tags, tag)
+\t\t\t\tbreak
+\t\t\t}
+\t\t}
+\t}""",
+    """\tfor tag := range m.taggedHandler {
+\t\tfor _, selector := range selectors {
+\t\t\tif strings.HasPrefix(selector, "=") {
+\t\t\t\tif tag == selector[1:] {
+\t\t\t\t\ttags = append(tags, tag)
+\t\t\t\t\tbreak
+\t\t\t\t}
+\t\t\t} else if strings.HasPrefix(tag, selector) {
+\t\t\t\ttags = append(tags, tag)
+\t\t\t\tbreak
+\t\t\t}
+\t\t}
+\t}""",
 )
 
-type ObservatoryConfig struct {
-\tSubjectSelector   []string          `json:"subjectSelector"`
-\tProbeURL          string            `json:"probeURL"`
-\tProbeInterval     duration.Duration `json:"probeInterval"`
-\tEnableConcurrency bool              `json:"enableConcurrency"`
-}
-
-func (o *ObservatoryConfig) Build() (proto.Message, error) {
-\treturn nil, errors.New("observatory is disabled in this build")
-}
-
-type BurstObservatoryConfig struct {
-\tSubjectSelector []string             `json:"subjectSelector"`
-\tHealthCheck     *HealthCheckSettings `json:"pingConfig,omitempty"`
-}
-
-func (b BurstObservatoryConfig) Build() (proto.Message, error) {
-\treturn nil, errors.New("burstObservatory is disabled in this build")
-}
-""")
-
-write_text("infra/conf/router_strategy.go", """package conf
-
-import (
-\t"google.golang.org/protobuf/proto"
-
-\t"github.com/xtls/xray-core/app/router"
-\t"github.com/xtls/xray-core/common/errors"
-\t"github.com/xtls/xray-core/infra/conf/cfgcommon/duration"
-)
-
-const (
-\tstrategyRandom     string = "random"
-\tstrategyLeastPing  string = "leastping"
-\tstrategyRoundRobin string = "roundrobin"
+must_replace(
+    "infra/conf/router_strategy.go",
+    """\tstrategyRoundRobin string = "roundrobin"
 \tstrategyLeastLoad  string = "leastload"
 )
 
@@ -364,63 +357,317 @@ var strategyConfigLoader = NewJSONConfigLoader(ConfigCreatorCache{
 \tstrategyLeastPing:  func() interface{} { return new(strategyEmptyConfig) },
 \tstrategyRoundRobin: func() interface{} { return new(strategyEmptyConfig) },
 \tstrategyLeastLoad:  func() interface{} { return new(strategyLeastLoadConfig) },
-}, "type", "settings")
+}, "type", "settings")""",
+    """\tstrategyRoundRobin string = "roundrobin"
+\tstrategyLeastLoad  string = "leastload"
+\tstrategyFailover   string = "failover"
+)
 
-type strategyEmptyConfig struct{}
+var strategyConfigLoader = NewJSONConfigLoader(ConfigCreatorCache{
+\tstrategyRandom:     func() interface{} { return new(strategyEmptyConfig) },
+\tstrategyLeastPing:  func() interface{} { return new(strategyEmptyConfig) },
+\tstrategyRoundRobin: func() interface{} { return new(strategyEmptyConfig) },
+\tstrategyLeastLoad:  func() interface{} { return new(strategyLeastLoadConfig) },
+\tstrategyFailover:   func() interface{} { return new(strategyEmptyConfig) },
+}, "type", "settings")""",
+)
 
-func (v *strategyEmptyConfig) Build() (proto.Message, error) {
-\treturn nil, nil
+must_replace(
+    "infra/conf/router.go",
+    "\tcase strategyRandom, strategyLeastLoad, strategyLeastPing, strategyRoundRobin:",
+    "\tcase strategyRandom, strategyLeastLoad, strategyLeastPing, strategyRoundRobin, strategyFailover:",
+)
+
+write_text("app/router/strategy_failover.go", """package router
+
+import (
+\t"context"
+\t"strings"
+
+\t"github.com/xtls/xray-core/app/observatory"
+\t"github.com/xtls/xray-core/common"
+\t"github.com/xtls/xray-core/core"
+\t"github.com/xtls/xray-core/features/extension"
+)
+
+// FailoverStrategy selects the first alive outbound strictly following OrderedSelectors priority.
+type FailoverStrategy struct {
+\tOrderedSelectors []string
+\tFallbackTag      string
+
+\tctx         context.Context
+\tobservatory extension.Observatory
 }
 
-type strategyLeastLoadConfig struct {
-\tCosts     []*router.StrategyWeight `json:"costs,omitempty"`
-\tBaselines []duration.Duration      `json:"baselines,omitempty"`
-\tExpected  int32                    `json:"expected,omitempty"`
-\tMaxRTT    duration.Duration        `json:"maxRTT,omitempty"`
-\tTolerance float64                  `json:"tolerance,omitempty"`
+func (s *FailoverStrategy) InjectContext(ctx context.Context) {
+\ts.ctx = ctx
+\tcommon.Must(core.RequireFeatures(s.ctx, func(obs extension.Observatory) error {
+\t\ts.observatory = obs
+\t\treturn nil
+\t}))
 }
 
-type HealthCheckSettings struct {
-\tDestination   string            `json:"destination"`
-\tConnectivity  string            `json:"connectivity"`
-\tInterval      duration.Duration `json:"interval"`
-\tSamplingCount int               `json:"sampling"`
-\tTimeout       duration.Duration `json:"timeout"`
-\tHttpMethod    string            `json:"httpMethod"`
-}
-
-func (h HealthCheckSettings) Build() (proto.Message, error) {
-\treturn nil, errors.New("burstObservatory health check is disabled in this build")
-}
-
-func (v *strategyLeastLoadConfig) Build() (proto.Message, error) {
-\tconfig := &router.StrategyLeastLoadConfig{}
-\tconfig.Costs = v.Costs
-\tconfig.Tolerance = float32(v.Tolerance)
-\tif config.Tolerance < 0 {
-\t\tconfig.Tolerance = 0
-\t}
-\tif config.Tolerance > 1 {
-\t\tconfig.Tolerance = 1
-\t}
-\tconfig.Expected = v.Expected
-\tif config.Expected < 0 {
-\t\tconfig.Expected = 0
-\t}
-\tconfig.MaxRTT = int64(v.MaxRTT)
-\tif config.MaxRTT < 0 {
-\t\tconfig.MaxRTT = 0
-\t}
-\tconfig.Baselines = make([]int64, 0)
-\tfor _, b := range v.Baselines {
-\t\tif b <= 0 {
-\t\t\tcontinue
+func (s *FailoverStrategy) GetPrincipleTarget(candidates []string) []string {
+\tpick := s.PickOutbound(candidates)
+\tif pick == "" {
+\t\tif s.FallbackTag != "" {
+\t\t\treturn []string{s.FallbackTag}
 \t\t}
-\t\tconfig.Baselines = append(config.Baselines, int64(b))
+\t\treturn nil
 \t}
-\treturn config, nil
+\treturn []string{pick}
+}
+
+func (s *FailoverStrategy) PickOutbound(candidates []string) string {
+\tif len(candidates) == 0 {
+\t\treturn ""
+\t}
+\tstatusMap := make(map[string]*observatory.OutboundStatus)
+\tif s.observatory != nil {
+\t\tif report, err := s.observatory.GetObservation(s.ctx); err == nil {
+\t\t\tif res, ok := report.(*observatory.ObservationResult); ok {
+\t\t\t\tfor _, st := range res.Status {
+\t\t\t\t\tstatusMap[st.OutboundTag] = st
+\t\t\t\t}
+\t\t\t}
+\t\t}
+\t}
+\tisAlive := func(tag string) bool {
+\t\tif st, found := statusMap[tag]; found {
+\t\t\treturn st.Alive
+\t\t}
+\t\t// Before first probe completes, treat candidate as alive to prevent boot blackhole.
+\t\treturn true
+\t}
+\tcandSet := make(map[string]bool, len(candidates))
+\tfor _, c := range candidates {
+\t\tcandSet[c] = true
+\t}
+\tfor _, sel := range s.OrderedSelectors {
+\t\tif strings.HasPrefix(sel, "=") {
+\t\t\texact := sel[1:]
+\t\t\tif candSet[exact] && isAlive(exact) {
+\t\t\t\treturn exact
+\t\t\t}
+\t\t} else {
+\t\t\tfor _, c := range candidates {
+\t\t\t\tif strings.HasPrefix(c, sel) && isAlive(c) {
+\t\t\t\t\treturn c
+\t\t\t\t}
+\t\t\t}
+\t\t}
+\t}
+\treturn ""
 }
 """)
+
+must_replace(
+    "app/router/config.go",
+    """\tcase "leastping":
+\t\treturn &Balancer{
+\t\t\tselectors:   br.OutboundSelector,
+\t\t\tstrategy:    &LeastPingStrategy{},
+\t\t\tfallbackTag: br.FallbackTag,
+\t\t\tohm:         ohm,
+\t\t}, nil""",
+    """\tcase "failover":
+\t\treturn &Balancer{
+\t\t\tselectors:   br.OutboundSelector,
+\t\t\tstrategy:    &FailoverStrategy{OrderedSelectors: br.OutboundSelector, FallbackTag: br.FallbackTag},
+\t\t\tfallbackTag: br.FallbackTag,
+\t\t\tohm:         ohm,
+\t\t}, nil
+\tcase "leastping":
+\t\treturn &Balancer{
+\t\t\tselectors:   br.OutboundSelector,
+\t\t\tstrategy:    &LeastPingStrategy{},
+\t\t\tfallbackTag: br.FallbackTag,
+\t\t\tohm:         ohm,
+\t\t}, nil""",
+)
+
+# Patch burstobserver.go: populate LastSeenTime/LastTryTime, 2-strike consecutive-failure liveness, and ProbeAll()
+burst_obs = read_text("app/observatory/burst/burstobserver.go")
+must_replace(
+    "app/observatory/burst/burstobserver.go",
+    '\t"sync"\n',
+    '\t"sync"\n\t"time"\n',
+)
+must_replace(
+    "app/observatory/burst/burstobserver.go",
+    """func (o *Observer) Check(tag []string) {
+\to.hp.Check(tag)
+}
+
+func (o *Observer) createResult() []*observatory.OutboundStatus {
+\tvar result []*observatory.OutboundStatus
+\to.hp.access.Lock()
+\tdefer o.hp.access.Unlock()
+\tfor name, value := range o.hp.Results {
+\t\tstatus := observatory.OutboundStatus{
+\t\t\tAlive:           value.getStatistics().All != value.getStatistics().Fail,
+\t\t\tDelay:           value.getStatistics().Average.Milliseconds(),
+\t\t\tLastErrorReason: "",
+\t\t\tOutboundTag:     name,
+\t\t\tLastSeenTime:    0,
+\t\t\tLastTryTime:     0,
+\t\t\tHealthPing: &observatory.HealthPingMeasurementResult{
+\t\t\t\tAll:       int64(value.getStatistics().All),
+\t\t\t\tFail:      int64(value.getStatistics().Fail),
+\t\t\t\tDeviation: int64(value.getStatistics().Deviation),
+\t\t\t\tAverage:   int64(value.getStatistics().Average),
+\t\t\t\tMax:       int64(value.getStatistics().Max),
+\t\t\t\tMin:       int64(value.getStatistics().Min),
+\t\t\t},
+\t\t}
+\t\tresult = append(result, &status)
+\t}
+\treturn result
+}""",
+    """func (o *Observer) Check(tag []string) {
+\to.hp.Check(tag)
+}
+
+func (o *Observer) ProbeAll() error {
+\tif o.config == nil || len(o.config.SubjectSelector) == 0 {
+\t\treturn nil
+\t}
+\ths, ok := o.ohm.(outbound.HandlerSelector)
+\tif !ok {
+\t\treturn errors.New("outbound.Manager is not a HandlerSelector")
+\t}
+\ttags := hs.Select(o.config.SubjectSelector)
+\to.hp.Check(tags)
+\treturn nil
+}
+
+func (o *Observer) createResult() []*observatory.OutboundStatus {
+\tvar result []*observatory.OutboundStatus
+\to.hp.access.Lock()
+\tdefer o.hp.access.Unlock()
+\tnow := time.Now()
+\tfor name, value := range o.hp.Results {
+\t\tst := value.getStatistics()
+\t\tvar lastTry, lastSeen int64
+\t\ttrailingFails := 0
+\t\tcountingFails := true
+\t\tif len(value.rtts) > 0 && value.idx >= 0 {
+\t\t\tfor step := 0; step < value.cap; step++ {
+\t\t\t\tpos := (value.idx - step + value.cap*2) % value.cap
+\t\t\t\tr := value.rtts[pos]
+\t\t\t\tif r == nil || r.value == rttUntested || now.Sub(r.time) > value.validity {
+\t\t\t\t\tcontinue
+\t\t\t\t}
+\t\t\t\tts := r.time.Unix()
+\t\t\t\tif lastTry == 0 || ts > lastTry {
+\t\t\t\t\tlastTry = ts
+\t\t\t\t}
+\t\t\t\tif r.value == rttFailed {
+\t\t\t\t\tif countingFails {
+\t\t\t\t\t\ttrailingFails++
+\t\t\t\t\t}
+\t\t\t\t} else {
+\t\t\t\t\tcountingFails = false
+\t\t\t\t\tif lastSeen == 0 || ts > lastSeen {
+\t\t\t\t\t\tlastSeen = ts
+\t\t\t\t\t}
+\t\t\t\t}
+\t\t\t}
+\t\t}
+\t\talive := st.All > 0 && st.All != st.Fail && trailingFails < 2
+\t\tif value.cap <= 1 && trailingFails >= 1 {
+\t\t\talive = false
+\t\t}
+\t\tstatus := observatory.OutboundStatus{
+\t\t\tAlive:           alive,
+\t\t\tDelay:           st.Average.Milliseconds(),
+\t\t\tLastErrorReason: "",
+\t\t\tOutboundTag:     name,
+\t\t\tLastSeenTime:    lastSeen,
+\t\t\tLastTryTime:     lastTry,
+\t\t\tHealthPing: &observatory.HealthPingMeasurementResult{
+\t\t\t\tAll:       int64(st.All),
+\t\t\t\tFail:      int64(st.Fail),
+\t\t\t\tDeviation: int64(st.Deviation),
+\t\t\t\tAverage:   int64(st.Average),
+\t\t\t\tMax:       int64(st.Max),
+\t\t\t\tMin:       int64(st.Min),
+\t\t\t},
+\t\t}
+\t\tresult = append(result, &status)
+\t}
+\treturn result
+}""",
+)
+
+# Patch ObservatoryService: nil-safe GetOutboundStatus + additive ProbeNow RPC
+must_replace(
+    "app/observatory/command/command.go",
+    """func (s *service) GetOutboundStatus(ctx context.Context, request *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error) {
+\tresp, err := s.observatory.GetObservation(ctx)
+\tif err != nil {
+\t\treturn nil, err
+\t}
+\tretdata := resp.(*observatory.ObservationResult)
+\treturn &GetOutboundStatusResponse{
+\t\tStatus: retdata,
+\t}, nil
+}""",
+    """func (s *service) GetOutboundStatus(ctx context.Context, request *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error) {
+\tif s.observatory == nil {
+\t\treturn &GetOutboundStatusResponse{Status: &observatory.ObservationResult{}}, nil
+\t}
+\tresp, err := s.observatory.GetObservation(ctx)
+\tif err != nil {
+\t\treturn nil, err
+\t}
+\tretdata := resp.(*observatory.ObservationResult)
+\treturn &GetOutboundStatusResponse{
+\t\tStatus: retdata,
+\t}, nil
+}
+
+func (s *service) ProbeNow(ctx context.Context, request *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error) {
+\tif s.observatory != nil {
+\t\tif prober, ok := s.observatory.(interface{ ProbeAll() error }); ok {
+\t\t\t_ = prober.ProbeAll()
+\t\t}
+\t}
+\treturn s.GetOutboundStatus(ctx, request)
+}""",
+)
+
+must_replace(
+    "app/observatory/command/command_grpc.pb.go",
+    """\tMethods: []grpc.MethodDesc{
+\t\t{
+\t\t\tMethodName: "GetOutboundStatus",
+\t\t\tHandler:    _ObservatoryService_GetOutboundStatus_Handler,
+\t\t},
+\t},""",
+    """\tMethods: []grpc.MethodDesc{
+\t\t{
+\t\t\tMethodName: "GetOutboundStatus",
+\t\t\tHandler:    _ObservatoryService_GetOutboundStatus_Handler,
+\t\t},
+\t\t{
+\t\t\tMethodName: "ProbeNow",
+\t\t\tHandler: func(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+\t\t\t\tin := new(GetOutboundStatusRequest)
+\t\t\t\tif err := dec(in); err != nil {
+\t\t\t\t\treturn nil, err
+\t\t\t\t}
+\t\t\t\tprober, ok := srv.(interface {
+\t\t\t\t\tProbeNow(context.Context, *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error)
+\t\t\t\t})
+\t\t\t\tif !ok {
+\t\t\t\t\treturn srv.(ObservatoryServiceServer).GetOutboundStatus(ctx, in)
+\t\t\t\t}
+\t\t\t\treturn prober.ProbeNow(ctx, in)
+\t\t\t},
+\t\t},
+\t},""",
+)
 
 write_text("infra/conf/loopback.go", """package conf
 
@@ -911,6 +1158,10 @@ build_one() {
 			GOARM=""
 			GOARCH=arm64
 			;;
+		amd64)
+			GOARM=""
+			GOARCH=amd64
+			;;
 		*)
 			echo "Unknown arch: ${arch}" >&2
 			exit 1
@@ -929,6 +1180,13 @@ build_one() {
 build_one armv5
 build_one armv7
 build_one arm64
+if [ "${BUILD_AMD64:-0}" = "1" ]; then
+	build_one amd64
+	if [ -n "${AMD64_OUT:-}" ]; then
+		cp -f "${WORK_DIR}/out/xray_amd64" "${AMD64_OUT}"
+	fi
+	rm -f "${WORK_DIR}/out/xray_amd64"
+fi
 
 echo "-----------------------------------------------------------------"
 echo "RAW sizes (Option B / Lite):"
@@ -949,7 +1207,11 @@ if ! grep -a -q "xray-core/app/dns" "${WORK_DIR}/out/xray_arm64"; then
 	echo "ERROR: Built-in app/dns missing from xray_arm64!" >&2
 	exit 1
 fi
-echo "Dependency audit OK: netlink, gopher-lua, toml, yaml, go-nat/goupnp eliminated; app/dns preserved."
+if ! grep -a -q "xray-core/app/observatory/burst" "${WORK_DIR}/out/xray_arm64"; then
+	echo "ERROR: Built-in app/observatory/burst missing from xray_arm64!" >&2
+	exit 1
+fi
+echo "Dependency audit OK: netlink, gopher-lua, toml, yaml, go-nat/goupnp eliminated; app/dns & app/observatory/burst preserved."
 
 # Keep existing UPX policy:
 # - arm64/armv7: upx-5.0.2

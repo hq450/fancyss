@@ -7,6 +7,7 @@ import {
   buildXrayPhysicalRules,
   createRule,
   fixedNodeProblem,
+  getGroupStrategyInfo,
   keyToTarget,
   presetChoices,
   preservedNodeOption,
@@ -28,6 +29,7 @@ const props = defineProps({
   inboundTag: { type: String, default: '' },
   cardGate: { type: Object, default: null },
   nodes: { type: Array, default: () => [] },
+  nodeGroups: { type: Array, default: () => [] },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   presetMeta: { type: Object, default: () => ({}) },
@@ -136,7 +138,7 @@ function shortUrl(url) {
 }
 
 const preservedTargetOption = computed(() =>
-  preservedNodeOption(targetKey.value, origTarget.value, props.nodes)
+  preservedNodeOption(targetKey.value, origTarget.value, props.nodes, props.nodeGroups)
 );
 
 watch(
@@ -224,7 +226,7 @@ function buildDraftRule() {
     ...form.value,
     name: String(form.value.name || '').trim(),
     port: String(form.value.port || '').trim(),
-    target: keyToTarget(targetKey.value, props.nodes, origTarget.value),
+    target: keyToTarget(targetKey.value, props.nodes, origTarget.value, props.nodeGroups),
   };
 }
 
@@ -241,20 +243,21 @@ const flowSummary = computed(() => {
   } else if (draft.match_type === 'any') {
     matchLabel = '任意目标流量';
   }
-  const resolved = resolveNodeTarget(draft.target, props.nodes, props.currentNode);
-  const outLabel = resolved.kind === 'main' ? `主节点（${resolved.label}）` : resolved.label;
+  const resolved = resolveNodeTarget(draft.target, props.nodes, props.currentNode, [], props.nodeGroups);
+  const outLabel = resolved.kind === 'main' ? `主节点（${resolved.label}）` : resolved.kind === 'group' ? `⚡ ${resolved.label}` : resolved.label;
   return { matchLabel, scope: `${netLabel} · ${portLabel}`, outLabel };
 });
 
 const physicalPreviewRules = computed(() => {
   if (props.mode === 'default') {
-    const t = keyToTarget(targetKey.value, props.nodes, origTarget.value);
-    const resolved = resolveNodeTarget(t, props.nodes, props.currentNode);
+    const t = keyToTarget(targetKey.value, props.nodes, origTarget.value, props.nodeGroups);
+    const resolved = resolveNodeTarget(t, props.nodes, props.currentNode, [], props.nodeGroups);
     const out = { type: 'field' };
     if (props.inboundTag) out.inboundTag = [props.inboundTag];
     out.network = 'tcp,udp';
     if (!validResolution(resolved)) return [];
-    out.outboundTag = resolved.outboundTag;
+    if (resolved.kind === 'group') out.balancerTag = resolved.balancerTag;
+    else out.outboundTag = resolved.outboundTag;
     return [out];
   }
   const draft = buildDraftRule();
@@ -263,6 +266,7 @@ const physicalPreviewRules = computed(() => {
     presets: props.presets,
     nodes: props.nodes,
     currentNode: props.currentNode,
+    nodeGroups: props.nodeGroups,
   });
 });
 
@@ -318,11 +322,11 @@ function goStep(target) {
 
 function submit() {
   errorMsg.value = '';
-  const target = keyToTarget(targetKey.value, props.nodes, origTarget.value);
+  const target = keyToTarget(targetKey.value, props.nodes, origTarget.value, props.nodeGroups);
   if (props.treeActive !== false && (props.mode === 'default' || form.value.enabled !== false)) {
-    const resolved = resolveNodeTarget(target, props.nodes, props.currentNode);
+    const resolved = resolveNodeTarget(target, props.nodes, props.currentNode, [], props.nodeGroups);
     if (!validResolution(resolved)) {
-      errorMsg.value = resolved.reason || resolved.node?.cfgErr || '出站节点已变化，请重新选择';
+      errorMsg.value = resolved.reason || resolved.node?.cfgErr || '出站节点或分组不可用，请重新选择';
       return;
     }
   }
@@ -392,6 +396,16 @@ function submit() {
                 <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">⭐ 当前主节点 ({{ currentNode?.name || '跟随主节点' }})</option>
                 <option value="direct">🟢 Xray直连 (DIRECT)</option>
                 <option value="block">🔴 Xray屏蔽 (REJECT)</option>
+              </optgroup>
+              <optgroup v-if="nodeGroups.length" label="⚡ 节点分组（自动容灾 / 优选）">
+                <option
+                  v-for="g in nodeGroups"
+                  :key="g.id"
+                  :value="`group:${g.id}`"
+                  :disabled="g.enabled === false"
+                >
+                  ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]{{ g.enabled === false ? ' · 已暂停' : '' }}
+                </option>
               </optgroup>
               <optgroup label="指定代理节点">
                 <option
@@ -608,6 +622,16 @@ function submit() {
                 <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">⭐ 当前主节点 ({{ currentNode?.name || '跟随主节点' }})</option>
                 <option value="direct">🟢 Xray直连 (DIRECT)</option>
                 <option value="block">🔴 Xray屏蔽 (REJECT)</option>
+              </optgroup>
+              <optgroup v-if="nodeGroups.length" label="⚡ 节点分组（自动容灾 / 优选）">
+                <option
+                  v-for="g in nodeGroups"
+                  :key="g.id"
+                  :value="`group:${g.id}`"
+                  :disabled="g.enabled === false"
+                >
+                  ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]{{ g.enabled === false ? ' · 已暂停' : '' }}
+                </option>
               </optgroup>
               <optgroup label="指定代理节点">
                 <option

@@ -38,6 +38,17 @@ failover_record_failure() {
 }
 
 failover_selection_matches() {
+	if [ -f /tmp/fancyss-host/active ]; then
+		local _slot=""
+		read -r _slot </tmp/fancyss-host/active 2>/dev/null || _slot=""
+		case "$_slot" in
+		a|b)
+			if [ -s "/tmp/fancyss-host/$_slot/xray.json" ] &&
+				grep -q '"ruleTag":"fss_socks_in","inboundTag":\["socks-in"\],"balancerTag":' "/tmp/fancyss-host/$_slot/xray.json" 2>/dev/null; then
+				return 1
+			fi ;;
+		esac
+	fi
 	[ "$(dbus get ss_basic_enable)" = 1 ] && [ "$(dbus get ss_basic_status)" = 1 ] &&
 		[ "$(dbus get ss_failover_enable)" = 1 ] &&
 		[ "$(dbus get ss_failover_s4_1)" = 2 ] && [ "$(dbus get ss_failover_s4_2)" = "$strategy" ] &&

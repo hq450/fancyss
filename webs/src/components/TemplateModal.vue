@@ -4,6 +4,7 @@ import {
   MODE_LABELS,
   exportPolicyTemplate,
   fixedNodeProblem,
+  getGroupStrategyInfo,
   instantiatePolicyTemplate,
   parsePolicyTemplate,
   shuntNodeProblem,
@@ -16,6 +17,7 @@ const props = defineProps({
   mode: { type: String, default: 'export' }, // 'export' | 'import'
   card: { type: Object, default: null },
   nodes: { type: Array, default: () => [] },
+  nodeGroups: { type: Array, default: () => [] },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   lanDevices: { type: Array, default: () => [] },
@@ -122,6 +124,7 @@ function confirmImport() {
     members: importMembers.value,
     name: importName.value,
     nodes: props.nodes,
+    nodeGroups: props.nodeGroups,
   });
   emit('import-card', card);
 }
@@ -210,14 +213,26 @@ function confirmImport() {
                 <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">⭐ 当前主节点 ({{ currentNode?.name || '主节点' }})</option>
                 <option value="direct">🟢 Xray直连 (DIRECT)</option>
                 <option value="block">🔴 Xray屏蔽 (REJECT)</option>
-                <option
-                  v-for="n in nodes"
-                  :key="n.id"
-                  :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
-                  :disabled="Boolean(fixedNodeProblem(n))"
-                >
-                  {{ n.name }} [{{ n.typeName }}]
-                </option>
+                <optgroup v-if="nodeGroups.length" label="⚡ 节点分组">
+                  <option
+                    v-for="g in nodeGroups"
+                    :key="g.id"
+                    :value="`group:${g.id}`"
+                    :disabled="g.enabled === false"
+                  >
+                    ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
+                  </option>
+                </optgroup>
+                <optgroup label="指定代理节点">
+                  <option
+                    v-for="n in nodes"
+                    :key="n.id"
+                    :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
+                    :disabled="Boolean(fixedNodeProblem(n))"
+                  >
+                    {{ n.name }} [{{ n.typeName }}]
+                  </option>
+                </optgroup>
               </select>
             </div>
           </div>

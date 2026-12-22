@@ -2,11 +2,12 @@ import { createApp } from 'vue';
 import { createFssBridge } from '../shunt/host-bridge.js';
 import '../styles/tokens.css';
 import AdvancedShuntApp from '../components/AdvancedShuntApp.vue';
+import NodeGroupsApp from '../components/NodeGroupsApp.vue';
 
 const mountedApps = new WeakMap();
 
 /**
- * Production mount entry for Module_shadowsocks.asp.
+ * Production mount entry for Module_shadowsocks.asp (#tablet_6 高级分流).
  * NEVER falls back to MockBridge when window.FssBridge is missing or invalid;
  * instead passes null so the UI enters a safe read-only recovery view.
  */
@@ -16,8 +17,26 @@ export function mount(container, customBridge) {
   unmount(el);
 
   const hostBridge = customBridge ?? (typeof window !== 'undefined' ? window.FssBridge : null);
-  // Only the standalone development entry explicitly injects a test bridge.
   const app = createApp(AdvancedShuntApp, {
+    bridge: hostBridge || null,
+    productionGuard: import.meta.env.PROD || !customBridge,
+  });
+  app.mount(el);
+  mountedApps.set(el, app);
+  return app;
+}
+
+/**
+ * Production mount entry for Module_shadowsocks.asp (#tablet_2 节点分组).
+ * Shares the exact same Vue runtime & reactive useShuntStore as AdvancedShuntApp.
+ */
+export function mountGroups(container, customBridge) {
+  const el = typeof container === 'string' ? document.querySelector(container) : container;
+  if (!el) throw new Error('FssShuntV2.mountGroups: target container not found');
+  unmount(el);
+
+  const hostBridge = customBridge ?? (typeof window !== 'undefined' ? window.FssBridge : null);
+  const app = createApp(NodeGroupsApp, {
     bridge: hostBridge || null,
     productionGuard: import.meta.env.PROD || !customBridge,
   });
@@ -35,6 +54,8 @@ export function unmount(container) {
     mountedApps.delete(el);
   }
 }
+
+export const unmountGroups = unmount;
 
 export const version = '3.6.12';
 export const bridgeCompatibility = 2;

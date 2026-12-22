@@ -10,6 +10,7 @@ import {
   describeGateShort,
   fixedNodeProblem,
   formatMemberTarget,
+  getGroupStrategyInfo,
   getIngressModeInfo,
   isValidIpv4,
   isValidIpv4OrCidr,
@@ -37,6 +38,7 @@ const props = defineProps({
   tailscalePeers: { type: Array, default: () => [] },
   devices: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
+  nodeGroups: { type: Array, default: () => [] },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   presetMeta: { type: Object, default: () => ({}) },
@@ -76,7 +78,7 @@ const otherDevices = computed(() =>
 );
 
 const preservedDefaultOption = computed(() =>
-  preservedNodeOption(xDefaultKey.value, origDefaultTarget.value, props.nodes)
+  preservedNodeOption(xDefaultKey.value, origDefaultTarget.value, props.nodes, props.nodeGroups)
 );
 
 const customPortCheck = computed(() =>
@@ -240,8 +242,8 @@ function submit() {
   }
   autoNameIfBlank();
   const keepDefault = xDefaultKey.value === targetToKey(origDefaultTarget.value) &&
-    resolveNodeTarget(origDefaultTarget.value, props.nodes, props.currentNode).status !== 'rebound';
-  const nextDefault = keepDefault ? form.value.default_target : keyToTarget(xDefaultKey.value, props.nodes, origDefaultTarget.value);
+    resolveNodeTarget(origDefaultTarget.value, props.nodes, props.currentNode, [], props.nodeGroups).status !== 'rebound';
+  const nextDefault = keepDefault ? form.value.default_target : keyToTarget(xDefaultKey.value, props.nodes, origDefaultTarget.value, props.nodeGroups);
 
   if (form.value.mode !== 0 && form.value.gate?.ports === 'custom' && !customPortCheck.value.ok) {
     showAdvancedGate.value = true;
@@ -250,9 +252,9 @@ function submit() {
   }
   const hasActiveMember = (form.value.members || []).some((m) => m.enabled !== false);
   if (fine.value && form.value.enabled !== false && hasActiveMember && form.value.gate?.ingress_mode !== 'on_demand') {
-    const resolved = resolveNodeTarget(nextDefault, props.nodes, props.currentNode);
+    const resolved = resolveNodeTarget(nextDefault, props.nodes, props.currentNode, [], props.nodeGroups);
     if (!validResolution(resolved)) {
-      errorMsg.value = resolved.reason || resolved.node?.cfgErr || '兜底节点不可用，请重新选择';
+      errorMsg.value = resolved.reason || resolved.node?.cfgErr || '兜底出站不可用，请重新选择';
       return;
     }
   }
@@ -267,7 +269,7 @@ function submit() {
         preset_id: s.id,
         network: 'tcp,udp',
         port: '',
-        target: keyToTarget(s.targetKey, props.nodes),
+        target: keyToTarget(s.targetKey, props.nodes, null, props.nodeGroups),
       }));
     }
   }
@@ -490,14 +492,26 @@ function submit() {
                   </option>
                   <option value="direct">🟢 Xray 直连 (DIRECT)</option>
                   <option value="block">🔴 Xray 屏蔽 (REJECT)</option>
-                  <option
-                    v-for="n in nodes"
-                    :key="n.id"
-                    :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
-                    :disabled="Boolean(fixedNodeProblem(n))"
-                  >
-                    {{ n.name }} [{{ n.typeName }}]{{ fixedNodeProblem(n) ? ' · ' + fixedNodeProblem(n) : '' }}
-                  </option>
+                  <optgroup v-if="nodeGroups.length" label="⚡ 节点分组">
+                    <option
+                      v-for="g in nodeGroups"
+                      :key="g.id"
+                      :value="`group:${g.id}`"
+                      :disabled="g.enabled === false"
+                    >
+                      ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
+                    </option>
+                  </optgroup>
+                  <optgroup label="指定代理节点">
+                    <option
+                      v-for="n in nodes"
+                      :key="n.id"
+                      :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
+                      :disabled="Boolean(fixedNodeProblem(n))"
+                    >
+                      {{ n.name }} [{{ n.typeName }}]{{ fixedNodeProblem(n) ? ' · ' + fixedNodeProblem(n) : '' }}
+                    </option>
+                  </optgroup>
                 </select>
               </div>
             </template>
@@ -601,12 +615,22 @@ function submit() {
                   <option value="main">⭐ 当前主节点</option>
                   <option value="direct">🟢 Xray 直连</option>
                   <option value="block">🔴 Xray 屏蔽</option>
-                  <option
-                    v-for="n in nodes"
-                    :key="n.id"
-                    :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
-                    :disabled="Boolean(fixedNodeProblem(n))"
-                  >{{ n.name }}</option>
+                  <optgroup v-if="nodeGroups.length" label="⚡ 节点分组">
+                    <option
+                      v-for="g in nodeGroups"
+                      :key="g.id"
+                      :value="`group:${g.id}`"
+                      :disabled="g.enabled === false"
+                    >⚡ {{ g.name || g.id }}</option>
+                  </optgroup>
+                  <optgroup label="指定节点">
+                    <option
+                      v-for="n in nodes"
+                      :key="n.id"
+                      :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
+                      :disabled="Boolean(fixedNodeProblem(n))"
+                    >{{ n.name }}</option>
+                  </optgroup>
                 </select>
               </div>
             </div>

@@ -1051,7 +1051,9 @@ host_apply() (
 	2) ;;
 	*) exit 1 ;;
 	esac
-	jq -ce --arg id "$rid" --rawfile log execution --argjson t "$(( $(tier_clock)-start ))" 'select(.requestId==$id and .done==true) |
+	jq -ce --arg id "$rid" --rawfile log execution --argjson t "$(( $(tier_clock)-start ))" '
+		(if .status=="conflict" and (.done!=true) then . + {requestId:$id,done:true} else . end) |
+		select(.requestId==$id and .done==true) |
 		. + {elapsedMs:$t,execution:($log|split("\n")|map(select(length>0)|split(" ")|{step:.[0],ms:(.[1]|tonumber)}))}' \
 		result >runtime.result
 )

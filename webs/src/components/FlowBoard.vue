@@ -26,6 +26,8 @@ const props = defineProps({
   defaultTarget: { type: Object, default: () => ({ kind: 'main' }) },
   outboundOrder: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
+  nodeGroups: { type: Array, default: () => [] },
+  observatory: { type: Object, default: null },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   trafficStats: { type: Object, default: () => ({}) },
@@ -53,7 +55,7 @@ const emit = defineEmits([
   'open-node-editor',
 ]);
 
-const outboundKey = target => resolveOutboundKey(target, props.nodes, props.currentNode);
+const outboundKey = target => resolveOutboundKey(target, props.nodes, props.currentNode, props.nodeGroups);
 const boardRef = ref(null);
 const effectiveMode = computed(() => props.mode);
 const hasXray = computed(() => props.sharedOnly || effectiveMode.value === 7);
@@ -253,7 +255,7 @@ const xrayOutbounds = computed(() => {
     props.outboundOrder,
     props.nodes,
     props.currentNode,
-    { includeDefault: !isOnDemand.value }
+    { includeDefault: !isOnDemand.value, nodeGroups: props.nodeGroups }
   );
 });
 
@@ -264,10 +266,39 @@ const xrayOutboundByKey = computed(() => {
 });
 
 const defaultOutboundLabel = computed(() => {
-  const r = resolveNodeTarget(props.defaultTarget, props.nodes, props.currentNode);
+  const r = resolveNodeTarget(props.defaultTarget, props.nodes, props.currentNode, [], props.nodeGroups);
   if (r.kind === 'main') return `主节点 · ${r.label}`;
+  if (r.kind === 'group') return `⚡ ${r.label}`;
   return r.label;
 });
+
+function getGroupLiveSummary(ob) {
+  if (ob.kind !== 'group') return null;
+  const bal = props.observatory?.balancers?.[ob.balancerTag];
+  const obsByTag = props.observatory?.byTag;
+  const activeTag = bal?.override_target || bal?.principle_targets?.[0] || '';
+  const activeId = activeTag.startsWith('proxy') ? activeTag.slice(5) : '';
+  const activeNode = activeId ? props.nodes.find((n) => String(n.id) === activeId) : null;
+  const activeObs = activeTag && obsByTag ? obsByTag.get(activeTag) : null;
+  const tags = ob.groupMemberTags || [];
+  let alive = 0;
+  let probed = 0;
+  if (obsByTag) {
+    for (const t of tags) {
+      const s = obsByTag.get(t);
+      if (s) { probed++; if (s.alive) alive++; }
+    }
+  }
+  const rtt = activeObs ? (activeObs.alive ? `${activeObs.delay_ms}ms` : '离线') : '';
+  return {
+    activeName: activeNode?.name || (activeTag ? activeTag : ''),
+    locked: Boolean(bal?.override_target),
+    rtt,
+    alive,
+    probed,
+    total: tags.length,
+  };
+}
 
 function getOutboundStat(ob) {
   if (!ob.statsTag || ob.cfgErr) return { ready: false, status: 'unavailable' };
@@ -285,8 +316,9 @@ function getOutboundStat(ob) {
 }
 
 function getRuleOutboundLabel(rule) {
-  const r = resolveNodeTarget(rule.target, props.nodes, props.currentNode);
+  const r = resolveNodeTarget(rule.target, props.nodes, props.currentNode, [], props.nodeGroups);
   if (r.kind === 'main') return `主 · ${r.label}`;
+  if (r.kind === 'group') return `⚡ ${r.label}`;
   return r.label;
 }
 
@@ -1502,12 +1534,25 @@ watch(
               <div class="fss-out-head" data-fss-grip>
                 <span class="fss-out-dot" :style="{ background: ob.color.stroke }" />
                 <span v-if="ob.kind === 'main'" class="fss-out-main-tag" title="动态跟随当前主节点">主</span>
+                <span v-else-if="ob.kind === 'group'" class="fss-out-group-tag" :title="`节点分组 · ${ob.subLabel}`">组</span>
                 <span class="fss-out-name" :title="ob.label">{{ ob.label }}</span>
                 <span v-if="ob.pausedOnly" class="fss-out-paused-tag" title="当前仅被已暂停规则引用">暂停引用</span>
               </div>
 
               <div v-if="ob.kind === 'block'" class="fss-out-desc">
                 ⊘ 经 Xray 核心直接阻断并丢弃
+              </div>
+              <div v-else-if="ob.kind === 'group'" class="fss-out-subrow fss-out-group-meta">
+                <span class="fss-group-chip">{{ ob.subLabel }}</span>
+                <template v-if="getGroupLiveSummary(ob)?.activeName">
+                  <span class="fss-group-active" :title="`${getGroupLiveSummary(ob).locked ? '手动锁定' : '当前自动选择'}：${getGroupLiveSummary(ob).activeName}`">
+                    {{ getGroupLiveSummary(ob).locked ? '📌' : '→' }} {{ getGroupLiveSummary(ob).activeName }}
+                  </span>
+                  <span v-if="getGroupLiveSummary(ob).rtt" class="fss-out-lat is-fast fss-mono">{{ getGroupLiveSummary(ob).rtt }}</span>
+                </template>
+                <span v-else class="fss-traffic-muted">
+                  {{ getGroupLiveSummary(ob)?.probed ? `${getGroupLiveSummary(ob).alive}/${getGroupLiveSummary(ob).total} 可用` : `${getGroupLiveSummary(ob)?.total || 0} 成员节点` }}
+                </span>
               </div>
               <div v-else class="fss-out-subrow">
                 <div
@@ -2226,6 +2271,41 @@ watch(
   height: 6px;
   border-radius: 50%;
   flex: none;
+}
+.fss-out-main-tag,
+.fss-out-group-tag {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.fss-out-group-tag {
+  background: var(--fss-purple-soft);
+  color: var(--fss-purple);
+  border: 1px solid var(--fss-purple-border);
+}
+.fss-out-group-meta {
+  gap: 5px;
+  min-width: 0;
+}
+.fss-group-chip {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--fss-purple-soft);
+  color: var(--fss-purple);
+  font-size: 10px;
+}
+.fss-group-active {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--fss-text-2);
 }
 .fss-out-main-tag {
   display: inline-flex;

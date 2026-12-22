@@ -32,9 +32,19 @@ host_route_checks() {
 		def selects($name):
 			if startswith("full:") then .[5:]==$name
 			else .[7:] as $s | $s==$name or ($name|endswith("."+$s)) end;
+		(.routing.balancers // [] | INDEX(.tag)) as $bals |
+		def target_spec($r):
+			if ($r.outboundTag | type=="string" and length>0) then $r.outboundTag
+			elif ($r.balancerTag | type=="string" and length>0) and ($bals[$r.balancerTag] != null) then
+				"@" + $r.balancerTag + ":" + (
+					([($bals[$r.balancerTag].selector // [])[] | ltrimstr("=")] +
+					 (if ($bals[$r.balancerTag].fallbackTag | type=="string" and length>0) then [$bals[$r.balancerTag].fallbackTag] else [] end))
+					| unique | join(",")
+				)
+			else empty end;
 		.routing.rules as $rules |
-		($rules[]|select(.ruleTag=="fss_socks_in")|["socks-in","tcp","80","","","",.outboundTag]|join("|")),
-		($rules[]|select(.ruleTag=="fss_current_main")|["redir-in","tcp","443","","","",.outboundTag]|join("|")),
+		($rules[]|select(.ruleTag=="fss_socks_in")|target_spec(.) as $t|["socks-in","tcp","80","","","",$t]|join("|")),
+		($rules[]|select(.ruleTag=="fss_current_main")|target_spec(.) as $t|["redir-in","tcp","443","","","",$t]|join("|")),
 		([ $rules[] | select(.ruleTag|startswith("fss_m_")) |
 			.inboundTag[] as $i | [$i, "probe.fss.invalid"],
 			(.domain[0]? | strings | select(ordinary) | [$i,sub("^(domain:|full:)";"")])
@@ -43,8 +53,9 @@ host_route_checks() {
 				select((.network//"tcp,udp")|split(",")|index("tcp")!=null) |
 				select(.ip==null and .protocol==null) |
 				select(.domain==null or any(.domain[]; (ordinary|not) or selects($name)))) |
-			select(.port==null and (.domain==null or all(.domain[];ordinary))) |
-			[$in,"tcp","443",$name,"","",.outboundTag]|join("|"))
+			select(.port==null and (.outboundTag!=null or .balancerTag!=null) and (.domain==null or all(.domain[];ordinary))) |
+			target_spec(.) as $t |
+			[$in,"tcp","443",$name,"","",$t]|join("|"))
 	' "$1"
 }
 
@@ -62,7 +73,8 @@ live_material() {
 	# helpers. Avoids a doomed availablePorts:[] shunt-bundle pass (~270ms).
 	if ! jq -e --slurpfile h helpers.json '
 		.snapshot as $sn | ($sn.nodes // [] | INDEX(.id)) as $nodes |
-		(($sn.mainMode == 7) or any($sn.profiles.devices[]?; .enabled != false and .mode == 7)) as $uses_xray |
+		(($sn.profiles.node_groups // []) | length == 0) and
+		((($sn.mainMode == 7) or any($sn.profiles.devices[]?; .enabled != false and .mode == 7)) as $uses_xray |
 		([ (if $uses_xray or ($nodes[$sn.mainId]?.type == 10) then $sn.mainId else empty end),
 		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.default_target.node_id // empty) else empty end),
 		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty) else empty end),
@@ -74,7 +86,7 @@ live_material() {
 		 map(select(type=="string" and length>0)) | unique) as $all |
 		([ $all[] | select(($nodes[.]?.type // -1) | IN(1, 7, 9)) ] | sort) as $want |
 		([ ($h[0].active // [])[].nodes[]?.nodeId ] | unique | sort) as $have |
-		$want == $have
+		$want == $have)
 	' "$source_file" >/dev/null 2>&1; then
 		need_helpers=1
 	fi
@@ -131,7 +143,8 @@ live_material() {
 		slot_is_standalone "$stage" && cmp -s "$live/core.json" "$stage/core.json" && cmp -s "$live/standalone.json" "$stage/standalone.json" || return 1
 	else
 		! slot_is_standalone "$stage" && jq -e --slurpfile old "$live/xray.json" '
-			(.inbounds|sort_by(.tag))==($old[0].inbounds|sort_by(.tag))' "$stage/xray.json" >/dev/null || return 1
+			(.inbounds|sort_by(.tag))==($old[0].inbounds|sort_by(.tag)) and
+			(.burstObservatory // null)==($old[0].burstObservatory // null)' "$stage/xray.json" >/dev/null || return 1
 	fi
 	if ! live_has dns; then
 		for file in regular.tokens shunt_ondemand_domains.txt shunt_ondemand_full.txt; do
@@ -382,6 +395,7 @@ live_prepare() {
 			hot_check_live_rules "$XRAY_CONFIG" && hot_managed_handlers "$XRAY_CONFIG" || return 1
 			jq -e --slurpfile old "$XRAY_CONFIG" '
 				.routing.rules==$old[0].routing.rules and
+				(.routing.balancers // [])==($old[0].routing.balancers // []) and
 				all(.outbounds[]; . as $b | any($old[0].outbounds[];.==$b))' "$stage/xray.json" >/dev/null || return 1
 		fi
 	fi

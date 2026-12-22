@@ -3,7 +3,7 @@
 (function (w, d) {
 	'use strict';
 	var revision = 's06.1', owner = 'checking', editor, bridge, loading, assetLoading, assetsReady = false;
-	var active = false, visible = false, timer, idleTimer = null, generation = 0, polling = false;
+	var active = false, shuntMounted = false, groupsMounted = false, visible = false, currentTab = 0, timer, idleTimer = null, generation = 0, polling = false;
 	var monitorWs = null, wsReadyOnce = false;
 	var queued = false;
 	var touched = {}, initial = {}, requested = false;
@@ -11,6 +11,8 @@
 	function notice(text) {
 		var box = el('fss_shunt_message');
 		if (box) { box.textContent = text; box.style.display = text ? '' : 'none'; }
+		var gbox = el('fss_groups_message');
+		if (gbox) { gbox.textContent = text; gbox.style.display = text ? '' : 'none'; }
 		if (text && !visible && w.layer) w.layer.msg(text);
 	}
 	function readHttp(view) {
@@ -63,7 +65,7 @@
 	}
 	function watched(input) {
 		return input && /^(ss_basic_|ssconf_basic_node$|ss_wan_|ss_failover_|ss_reboot_)/.test(input.id) &&
-			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6');
+			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6') && !input.closest('#fss_groups_v2');
 	}
 	function changed() {
 		return Object.keys(touched).some(function (id) {
@@ -199,7 +201,7 @@
 	}
 	function cssMatches(app) {
 		if (!w.getComputedStyle) return true;
-		var root = el('fss_shunt_v2');
+		var root = el('fss_shunt_v2') || el('fss_groups_v2');
 		if (!root) return true;
 		var cs = w.getComputedStyle(root);
 		if (cs.getPropertyValue('--fss-page-revision').trim() !== revision) return false;
@@ -228,7 +230,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.4')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.5')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
@@ -463,6 +465,32 @@
 			}
 		});
 	}
+	function getLegacyFailover() {
+		var db = w.db_ss || {};
+		if (String(db.ss_failover_enable || '') !== '1') return null;
+		var sub = String(db.ss_failover_s4_2 || '1');
+		return {
+			enabled: true,
+			backupId: String(db.ss_failover_s4_3 || ''),
+			strategy: sub === '3' ? 'lowest_ping' : 'failover'
+		};
+	}
+	function getStatusInterval() {
+		var field = el('ss_basic_interval');
+		if (field && field.value) return String(field.value);
+		return String((w.db_ss && w.db_ss.ss_basic_interval) || '2');
+	}
+	function setStatusInterval(val) {
+		var field = el('ss_basic_interval');
+		if (field) field.value = String(val || '2');
+		if (w.db_ss) w.db_ss.ss_basic_interval = String(val || '2');
+		if (typeof w.save_failover === 'function') {
+			try { w.save_failover(); } catch (_) {}
+		}
+	}
+	function openStatusLog(kind) {
+		if (typeof w.lookup_status_log === 'function') w.lookup_status_log(kind === 2 ? 2 : 1);
+	}
 	function ensureBridge() {
 		if (bridge) return bridge;
 		var app = w.FssShuntV2;
@@ -471,6 +499,10 @@
 			pageScope: check,
 			prefetchKey: prefetchKey,
 			getLatencies: function () { return (w.nodeLatencyStateMap && typeof w.nodeLatencyStateMap === 'object') ? w.nodeLatencyStateMap : {}; },
+			getLegacyFailover: getLegacyFailover,
+			getStatusInterval: getStatusInterval,
+			setStatusInterval: setStatusInterval,
+			openStatusLog: openStatusLog,
 			bindEditor: function (api) { editor = api; },
 			onReady: function () {
 				pushLatencies();
@@ -512,18 +544,32 @@
 			idleTimer = setTimeout(run, 700);
 		}
 	}
-	function mount() {
-		if (active) { activity(); return; }
+	function mountForTab(tabIdx) {
+		var wantGroups = tabIdx === 2;
+		if (wantGroups ? groupsMounted : shuntMounted) { activity(); return; }
 		if (loading || owner === 'checking') return;
-		if (!assetsReady) notice('正在加载高级分流…');
+		if (!assetsReady) notice(wantGroups ? '正在加载节点分组…' : '正在加载高级分流…');
 		loading = ensureAssets().then(function () {
 			var b = ensureBridge();
-			w.FssShuntV2.mount(el('fss_shunt_v2'), b);
-			active = true;
+			if (wantGroups) {
+				var targetG = el('fss_groups_v2');
+				if (targetG && typeof w.FssShuntV2.mountGroups === 'function') {
+					w.FssShuntV2.mountGroups(targetG, b);
+					groupsMounted = true;
+				}
+			} else {
+				var targetS = el('fss_shunt_v2');
+				if (targetS) {
+					w.FssShuntV2.mount(targetS, b);
+					shuntMounted = true;
+				}
+			}
+			active = shuntMounted || groupsMounted;
 			notice('');
 			if (!canUseWsMonitor()) activity();
 		}).catch(function (error) { notice(error.message); }).then(function () { loading = null; });
 	}
+	function mount() { mountForTab(currentTab === 2 ? 2 : 6); }
 	function inspect() {
 		owner='checking';
 
@@ -537,10 +583,11 @@
 		}).catch(function(error){owner='protected';notice(error.message);});
 	}
 	function tab(index) {
-		visible=index===6;
+		currentTab = index;
+		visible = (index === 6 || index === 2);
 		if(!visible){activity();return;}
 		if(active) pushLatencies();
-		if(owner==='protected')inspect();else mount();
+		if(owner==='protected')inspect();else mountForTab(index);
 	}
 	function save() {
 		if(!ready()) return refuse();
@@ -613,13 +660,15 @@
 		d.addEventListener('change',track,true);
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
-		var tabBtn = el('show_btn6');
-		if (tabBtn && typeof tabBtn.addEventListener === 'function') {
-			var onIntent = function () { warmPrefetch(); };
-			tabBtn.addEventListener('mouseenter', onIntent);
-			tabBtn.addEventListener('pointerdown', onIntent);
-			tabBtn.addEventListener('touchstart', onIntent, { passive: true });
-		}
+		['show_btn6', 'show_btn2'].forEach(function (btnId) {
+			var tabBtn = el(btnId);
+			if (tabBtn && typeof tabBtn.addEventListener === 'function') {
+				var onIntent = function () { warmPrefetch(); };
+				tabBtn.addEventListener('mouseenter', onIntent);
+				tabBtn.addEventListener('pointerdown', onIntent);
+				tabBtn.addEventListener('touchstart', onIntent, { passive: true });
+			}
+		});
 		var tries = 0;
 		function startInspect() {
 			if (w.ws_probe_pending && tries < 15) {

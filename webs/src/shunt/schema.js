@@ -153,9 +153,310 @@ export const DEFAULT_LIMITS = {
   maxXrayCards: 24,
   maxRules: 64,
   maxTargets: 16,
+  maxGroups: 16,
+  maxGroupMembers: 12,
   maxSidecars: 4,
   isLite: false,
 };
+
+export const GROUP_STRATEGIES = [
+  {
+    value: 'failover',
+    label: '自动容灾',
+    shortLabel: '主备容灾',
+    badge: '严格顺序',
+    desc: '按列表顺序优先走主节点；连续 2 次探活失败后秒级切到备用，主节点恢复后自动切回。',
+  },
+  {
+    value: 'least_ping',
+    label: '最低延迟',
+    shortLabel: '最低延迟',
+    badge: '速度优先',
+    desc: '持续检测成员延迟，自动选择当前 RTT 最低的健康节点。',
+  },
+  {
+    value: 'least_load',
+    label: '综合优选',
+    shortLabel: '综合优选',
+    badge: '稳定低抖动',
+    desc: '综合平均延迟、波动抖动与丢包率动态挑出最稳节点（Xray leastLoad）。',
+  },
+  {
+    value: 'round_robin',
+    label: '负载均衡',
+    shortLabel: '轮询均衡',
+    badge: '并发分摊',
+    desc: '在全部健康节点之间轮询分配连接，自动跳过离线节点。',
+  },
+];
+
+export const GROUP_FALLBACK_MODES = [
+  { value: 'first_member', label: '回退首个成员节点' },
+  { value: 'main', label: '回退系统主节点' },
+  { value: 'direct', label: '回退 Xray 直连 (DIRECT)' },
+  { value: 'block', label: '回退 Xray 屏蔽 (REJECT)' },
+  { value: 'node', label: '回退指定备用节点' },
+];
+
+export const GROUP_PROTOCOL_OPTIONS = [
+  { value: 'xray', label: 'Xray / VLESS / VMess' },
+  { value: 'hysteria2', label: 'Hysteria2' },
+  { value: 'anytls', label: 'AnyTLS' },
+  { value: 'trojan', label: 'Trojan' },
+  { value: 'ss', label: 'Shadowsocks' },
+  { value: 'tuic', label: 'TUIC' },
+  { value: 'v2ray', label: 'V2Ray' },
+  { value: 'ssr', label: 'SSR' },
+  { value: 'chain', label: '链式代理' },
+];
+
+export const DEFAULT_GROUP_PROBE = {
+  url: 'https://www.gstatic.com/generate_204',
+  interval_sec: 60,
+  timeout_ms: 3000,
+  sampling: 3,
+};
+
+export function getGroupStrategyInfo(strategy) {
+  return GROUP_STRATEGIES.find((s) => s.value === strategy) || GROUP_STRATEGIES[0];
+}
+
+export function nodeProtocolKey(node) {
+  const n = Number(node?.type);
+  switch (n) {
+    case 0: return 'ss';
+    case 1: return 'ssr';
+    case 3: return 'v2ray';
+    case 4: return 'xray';
+    case 5: return 'trojan';
+    case 6: return 'naive';
+    case 7: return 'tuic';
+    case 8: return 'hysteria2';
+    case 9: return 'anytls';
+    case 10: return 'chain';
+    default: return 'unknown';
+  }
+}
+
+export function isNodeEligibleForGroup(node, capabilities = null) {
+  if (!node || !node.id) return false;
+  const proto = nodeProtocolKey(node);
+  if (proto === 'unknown' || proto === 'naive') return false;
+  if (capabilities?.unsupportedProtocols?.some((p) => String(p).toLowerCase() === proto)) return false;
+  if (node.retired === true) return false;
+  if (node.shuntSupported === false) return false;
+  if (node.cfgErr) return false;
+  if (proto === 'ss') {
+    const obfs = String(node.ss_obfs || '').trim().toLowerCase();
+    if (obfs && obfs !== '0' && obfs !== 'http') return false;
+  }
+  return true;
+}
+
+export function createNodeGroup(overrides = {}) {
+  const strategy = GROUP_STRATEGIES.some((s) => s.value === overrides.strategy) ? overrides.strategy : 'failover';
+  const source_mode = overrides.source_mode === 'dynamic' ? 'dynamic' : 'manual';
+  const rawSel = overrides.selector || {};
+  const rawProbe = overrides.probe || {};
+  const fallback_mode = GROUP_FALLBACK_MODES.some((f) => f.value === overrides.fallback_mode) ? overrides.fallback_mode : 'first_member';
+  const normMember = (m) => ({
+    ...(m?.node_id ? { node_id: String(m.node_id) } : {}),
+    identity: String(m?.identity || ''),
+    label_snapshot: String(m?.label_snapshot || ''),
+  });
+  return {
+    id: overrides.id ?? uid('grp'),
+    name: String(overrides.name || '').trim(),
+    enabled: overrides.enabled !== false,
+    strategy,
+    source_mode,
+    members: Array.isArray(overrides.members) ? overrides.members.map(normMember) : [],
+    pinned_members: Array.isArray(overrides.pinned_members) ? overrides.pinned_members.map(normMember) : [],
+    selector: {
+      groups: Array.isArray(rawSel.groups) ? rawSel.groups.map((g) => String(g)).filter(Boolean) : [],
+      include_regex: String(rawSel.include_regex || ''),
+      exclude_regex: String(rawSel.exclude_regex || ''),
+      protocols: Array.isArray(rawSel.protocols) ? rawSel.protocols.map((p) => String(p)).filter(Boolean) : [],
+      max_members: Math.max(1, Math.min(64, Number(rawSel.max_members || 12) || 12)),
+    },
+    probe: {
+      url: String(rawProbe.url || DEFAULT_GROUP_PROBE.url).trim() || DEFAULT_GROUP_PROBE.url,
+      interval_sec: Math.max(15, Math.min(600, Number(rawProbe.interval_sec || DEFAULT_GROUP_PROBE.interval_sec) || DEFAULT_GROUP_PROBE.interval_sec)),
+      timeout_ms: Math.max(500, Math.min(15000, Number(rawProbe.timeout_ms || DEFAULT_GROUP_PROBE.timeout_ms) || DEFAULT_GROUP_PROBE.timeout_ms)),
+      sampling: Math.max(1, Math.min(10, Number(rawProbe.sampling || DEFAULT_GROUP_PROBE.sampling) || DEFAULT_GROUP_PROBE.sampling)),
+    },
+    fallback_mode,
+    fallback_target: fallback_mode === 'node' && overrides.fallback_target ? normalizeTarget(overrides.fallback_target) : null,
+  };
+}
+
+export function cloneNodeGroup(group) {
+  const copy = JSON.parse(JSON.stringify(group));
+  return createNodeGroup({
+    ...copy,
+    id: uid('grp'),
+    name: copy.name ? `${copy.name} (副本)` : '',
+  });
+}
+
+export function getNodeGroups(profiles) {
+  return Array.isArray(profiles?.node_groups) ? profiles.node_groups : [];
+}
+
+export function getMainTarget(profiles) {
+  const mt = profiles?.main_target;
+  if (mt && mt.kind === 'group' && mt.group_id) {
+    return { kind: 'group', group_id: String(mt.group_id), label_snapshot: String(mt.label_snapshot || '') };
+  }
+  return { kind: 'main' };
+}
+
+export function evaluateGroupMembers(group, nodes = [], { capabilities = null, limits = DEFAULT_LIMITS, sourceNodes = [] } = {}) {
+  const hardCap = Math.max(1, Number(limits?.maxGroupMembers || 12));
+  const seen = new Set();
+  const members = [];
+  let unresolvedCount = 0;
+  let regexError = '';
+
+  const addRef = (m, pinned = false) => {
+    const resolved = resolveNodeTarget({ kind: 'node', node_id: m?.node_id, identity: m?.identity, label_snapshot: m?.label_snapshot }, nodes, null, sourceNodes);
+    if (!validResolution(resolved) || !resolved.node) {
+      unresolvedCount++;
+      members.push({
+        node: null,
+        nodeId: String(m?.node_id || ''),
+        identity: String(m?.identity || ''),
+        tag: '',
+        label: m?.label_snapshot || (m?.node_id ? `节点 #${m.node_id}` : '未知节点'),
+        status: resolved.status || 'missing',
+        reason: resolved.reason || '节点不存在',
+        pinned,
+      });
+      return;
+    }
+    const n = resolved.node;
+    if (!isNodeEligibleForGroup(n, capabilities)) {
+      unresolvedCount++;
+      members.push({
+        node: n,
+        nodeId: String(n.id),
+        identity: String(n.identity || ''),
+        tag: '',
+        label: n.name || `节点 #${n.id}`,
+        status: 'unsupported',
+        reason: shuntNodeProblem(n) || '该协议不支持加入节点分组',
+        pinned,
+      });
+      return;
+    }
+    if (seen.has(String(n.id))) return;
+    seen.add(String(n.id));
+    members.push({
+      node: n,
+      nodeId: String(n.id),
+      identity: String(n.identity || ''),
+      tag: 'proxy' + n.id,
+      label: n.name || `节点 #${n.id}`,
+      status: resolved.status,
+      reason: resolved.reason || '',
+      pinned,
+    });
+  };
+
+  if (group?.source_mode === 'dynamic') {
+    const sel = group.selector || {};
+    const maxMembers = Math.min(Math.max(1, Number(sel.max_members || hardCap)), hardCap);
+    for (const pm of group.pinned_members || []) {
+      if (members.filter((x) => x.tag).length >= maxMembers) break;
+      addRef(pm, true);
+    }
+    let incRe = null;
+    let excRe = null;
+    if (sel.include_regex) {
+      try {
+        incRe = new RegExp(sel.include_regex, 'i');
+      } catch (e) {
+        regexError = `包含正则语法错误：${e.message}`;
+      }
+    }
+    if (!regexError && sel.exclude_regex) {
+      try {
+        excRe = new RegExp(sel.exclude_regex, 'i');
+      } catch (e) {
+        regexError = `排除正则语法错误：${e.message}`;
+      }
+    }
+    if (!regexError) {
+      const grpSet = Array.isArray(sel.groups) && sel.groups.length ? new Set(sel.groups) : null;
+      const protoSet = Array.isArray(sel.protocols) && sel.protocols.length
+        ? new Set(sel.protocols.map((p) => String(p).toLowerCase()))
+        : null;
+      for (const n of Array.isArray(nodes) ? nodes : []) {
+        if (members.filter((x) => x.tag).length >= maxMembers) break;
+        const nid = String(n.id);
+        if (seen.has(nid)) continue;
+        if (!isNodeEligibleForGroup(n, capabilities)) continue;
+        if (grpSet && !grpSet.has(n.group || '')) continue;
+        if (protoSet && !protoSet.has(nodeProtocolKey(n))) continue;
+        const nname = String(n.name || '');
+        if (incRe && !incRe.test(nname)) continue;
+        if (excRe && excRe.test(nname)) continue;
+        seen.add(nid);
+        members.push({
+          node: n,
+          nodeId: nid,
+          identity: String(n.identity || ''),
+          tag: 'proxy' + nid,
+          label: nname || `节点 #${nid}`,
+          status: 'exact',
+          reason: '',
+          pinned: false,
+        });
+      }
+    }
+  } else {
+    for (const m of group?.members || []) {
+      if (members.filter((x) => x.tag).length >= hardCap) break;
+      addRef(m, false);
+    }
+  }
+
+  const validMembers = members.filter((m) => Boolean(m.tag));
+  return { members, validMembers, unresolvedCount, regexError };
+}
+
+export function groupUsageReferences(profiles, groupId, mainMode = 7) {
+  const hits = [];
+  if (!profiles || !groupId) return hits;
+  if (profiles.main_target?.kind === 'group' && profiles.main_target.group_id === groupId) {
+    hits.push({ scope: 'main_target', label: '全局主出口', active: true });
+  }
+  const p = unifiedProfile(profiles);
+  for (const tree of referenceTrees(p, mainMode)) {
+    for (const r of tree.card.rules || []) {
+      if (r.target?.kind === 'group' && r.target.group_id === groupId) {
+        hits.push({
+          scope: 'rule',
+          cardId: tree.cardId,
+          ruleId: r.id,
+          label: `${tree.cardName} · ${r.name || '规则'}`,
+          active: tree.active && r.enabled !== false,
+        });
+      }
+    }
+    if (tree.card.default_target?.kind === 'group' && tree.card.default_target.group_id === groupId) {
+      const onDemand = normalizeIngressMode(tree.gate?.ingress_mode) === 'on_demand';
+      hits.push({
+        scope: 'default',
+        cardId: tree.cardId,
+        ruleId: '__default__',
+        label: `${tree.cardName} · 兜底出站`,
+        active: tree.active && !onDemand,
+      });
+    }
+  }
+  return hits;
+}
 
 export function uid(prefix = 'id') {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -641,6 +942,13 @@ export function normalizeTarget(t) {
   if (t.kind === 'direct' || t.kind === 'block' || t.kind === 'main') {
     return { kind: t.kind };
   }
+  if (t.kind === 'group' && t.group_id) {
+    return {
+      kind: 'group',
+      group_id: String(t.group_id),
+      label_snapshot: String(t.label_snapshot || ''),
+    };
+  }
   if (t.kind === 'node' && (t.node_id || t.identity)) {
     return {
       kind: 'node',
@@ -658,6 +966,7 @@ export function normalizeTarget(t) {
 
 export function targetToKey(target) {
   const t = normalizeTarget(target);
+  if (t.kind === 'group') return `group:${t.group_id}`;
   if (t.kind === 'node') {
     return t.identity ? `node:${t.node_id || ''}@${t.identity}` : `node:${t.node_id}`;
   }
@@ -667,6 +976,7 @@ export function targetToKey(target) {
 
 export function targetToShortKey(target) {
   const t = normalizeTarget(target);
+  if (t.kind === 'group') return `group:${t.group_id}`;
   if (t.kind === 'node') return `node:${t.node_id}`;
   return t.kind;
 }
@@ -674,8 +984,12 @@ export function targetToShortKey(target) {
 // Use the current physical ID for graph connections. Unresolved references
 // stay separate from whoever now owns that ID. "main" remains a distinct
 // logical choice even when its traffic comes from the same proxyN counter.
-export function resolveOutboundKey(target, nodes = [], currentNode = null) {
+export function resolveOutboundKey(target, nodes = [], currentNode = null, nodeGroups = []) {
   const t = normalizeTarget(target);
+  if (t.kind === 'group') {
+    const found = (nodeGroups || []).find((g) => g.id === t.group_id);
+    return found ? `group:${found.id}` : `unresolved:group:${t.group_id}`;
+  }
   if (t.kind !== 'node') return t.kind;
   const resolved = resolveNodeTarget(t, nodes, currentNode);
   return resolved.node ? 'node:' + resolved.node.id : 'unresolved:' + targetToKey(t);
@@ -738,7 +1052,14 @@ export function fixedNodeProblem(node) {
 
 // Preserve the selected key while the catalog changes under an open editor.
 // If that key disappears, show the original intent rather than the first row.
-export function preservedNodeOption(key, previous, nodes) {
+export function preservedNodeOption(key, previous, nodes, nodeGroups = []) {
+  if (key?.startsWith('group:')) {
+    const gid = key.slice(6);
+    const grp = (nodeGroups || []).find((g) => g.id === gid);
+    if (grp && grp.enabled !== false) return null;
+    const label = grp?.name || previous?.label_snapshot || gid;
+    return { key, label: `${label}（${grp ? '分组已暂停' : '分组已删除'}）` };
+  }
   if (!key?.startsWith('node:')) return null;
   const saved = keyToTarget(key, [], previous);
   const resolved = resolveNodeTarget(saved, nodes);
@@ -765,13 +1086,83 @@ function proxyResolution(node, kind, status, sourceId = '') {
 
 // A legacy ID is evidence only in the immutable source catalog supplied by
 // migration. Looking it up in today's catalog can redirect to a different user.
-export function resolveNodeTarget(target, nodes, currentNode = null, sourceNodes = []) {
+export function resolveNodeTarget(target, nodes, currentNode = null, sourceNodes = [], nodeGroups = []) {
   const nt = normalizeTarget(target);
   if (nt.kind === 'direct') {
     return { status: 'exact', kind: 'direct', label: 'Xray直连', statsTag: 'direct', outboundTag: 'direct' };
   }
   if (nt.kind === 'block') {
     return { status: 'exact', kind: 'block', label: 'Xray屏蔽', statsTag: 'block', outboundTag: 'reject' };
+  }
+  if (nt.kind === 'group') {
+    const group = (nodeGroups || []).find((g) => g.id === nt.group_id) || null;
+    if (!group) {
+      return {
+        status: 'missing',
+        kind: 'group',
+        groupId: nt.group_id,
+        label: (nt.label_snapshot || `分组 ${nt.group_id}`) + '（已删除）',
+        statsTag: '',
+        outboundTag: '',
+        balancerTag: '',
+        reason: `节点分组「${nt.label_snapshot || nt.group_id}」不存在或已删除，请重新选择`,
+      };
+    }
+    const label = group.name || group.id;
+    if (group.enabled === false) {
+      return {
+        status: 'disabled',
+        kind: 'group',
+        group,
+        groupId: group.id,
+        label: `${label}（已暂停）`,
+        statsTag: '',
+        outboundTag: '',
+        balancerTag: 'bal_' + group.id,
+        reason: `节点分组「${label}」当前已暂停，请恢复启用或改选其他出站`,
+      };
+    }
+    const list = Array.isArray(nodes) ? nodes : [...(nodes?.byId?.values?.() || [])];
+    const evalRes = evaluateGroupMembers(group, list, { sourceNodes });
+    if (evalRes.regexError) {
+      return {
+        status: 'missing',
+        kind: 'group',
+        group,
+        groupId: group.id,
+        label,
+        statsTag: '',
+        outboundTag: '',
+        balancerTag: 'bal_' + group.id,
+        reason: evalRes.regexError,
+      };
+    }
+    if (!evalRes.validMembers.length) {
+      return {
+        status: 'missing',
+        kind: 'group',
+        group,
+        groupId: group.id,
+        label: `${label}（无可用节点）`,
+        statsTag: '',
+        outboundTag: '',
+        balancerTag: 'bal_' + group.id,
+        reason: `节点分组「${label}」当前没有可用的成员节点`,
+      };
+    }
+    return {
+      status: 'exact',
+      kind: 'group',
+      group,
+      groupId: group.id,
+      label,
+      statsTag: '',
+      outboundTag: 'bal_' + group.id,
+      balancerTag: 'bal_' + group.id,
+      strategy: group.strategy,
+      memberCount: evalRes.validMembers.length,
+      memberTags: evalRes.validMembers.map((m) => m.tag),
+    };
   }
   if (nt.kind === 'main') {
     // getCurrentNode() can lag a subscription refresh. A supplied list,
@@ -825,12 +1216,21 @@ export function resolveNodeTarget(target, nodes, currentNode = null, sourceNodes
   return { ...missing, reason: `原节点身份 ${identity} 不存在${reused}，请重新选择` };
 }
 
-export function keyToTarget(key, nodes = [], prevTarget = null) {
+export function keyToTarget(key, nodes = [], prevTarget = null, nodeGroups = []) {
   if (key === 'direct' || key === 'block' || key === 'main') {
     return { kind: key };
   }
   if (key === '__preserve__' && prevTarget) {
     return normalizeTarget(prevTarget);
+  }
+  if (key && key.startsWith('group:')) {
+    const group_id = key.slice(6);
+    const found = (nodeGroups || []).find((g) => g.id === group_id);
+    return {
+      kind: 'group',
+      group_id,
+      label_snapshot: found?.name || (prevTarget?.kind === 'group' && prevTarget.group_id === group_id ? prevTarget.label_snapshot || '' : ''),
+    };
   }
   if (key && key.startsWith('node:')) {
     const rest = key.slice(5);
@@ -906,7 +1306,7 @@ export function resolveDefaultKernelMode(profiles, mainMode = 7) {
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const LEGACY_DEVICE_FIELDS = ['type', 'engine', 'cardType', 'kind', 'ports', 'udp', 'custom_ports', 'quic_block', 'legacy_udp_port_coupling', 'ingress_mode'];
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
-const systemIds = ['remaining', 'remaining_xray', 'default_kernel', '__default__', '__main__', '__blacklist__', '__ondemand_direct__'];
+const systemIds = ['remaining', 'remaining_xray', 'default_kernel', '__default__', '__main__', '__blacklist__', '__ondemand_direct__', '__group__'];
 const gateKeys = ['ingress_mode', 'ports', 'custom_ports', 'udp', 'quic_block', 'legacy_udp_port_coupling'];
 const treeKeys = ['rules', 'default_target', 'outbound_order', 'global_ack', 'global_ack_digest'];
 const deviceKeys = ['id', 'enabled', 'match_mode', 'ipv6_mode'];
@@ -967,14 +1367,62 @@ function profileValidator(legacy) {
   }
   function target(t, path, ctx) {
     const node = t?.kind === 'node';
-    if (!fields(t, path, ctx, ['kind'], node ? ['node_id', 'identity', 'label_snapshot'] : [])) return;
-    choice(t, path, ctx, 'kind', ['direct', 'block', 'main', 'node']);
+    const grp = t?.kind === 'group';
+    if (!fields(t, path, ctx, grp ? ['kind', 'group_id'] : ['kind'], node ? ['node_id', 'identity', 'label_snapshot'] : grp ? ['label_snapshot'] : [])) return;
+    choice(t, path, ctx, 'kind', ['direct', 'block', 'main', 'node', 'group']);
+    if (grp) {
+      check(t, path, ctx, 'group_id', v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v), 'invalid_id', '节点分组 ID 无效');
+      check(t, path, ctx, 'label_snapshot', isText);
+      return;
+    }
     if (!node) return;
     check(t, path, ctx, 'node_id', id => (legacy && id === '' && nonEmpty(t.identity)) ||
       (isText(id) && positiveId.test(id)), 'invalid_target', '节点编号必须为无前导零的正整数字符串');
     check(t, path, ctx, 'identity', isText);
     check(t, path, ctx, 'label_snapshot', isText);
     if (!own(t, 'node_id') && !nonEmpty(t.identity)) fail(path, 'invalid_target', '缺少节点编号或稳定身份', ctx);
+  }
+  function checkGroupMember(m, path, ctx) {
+    if (!fields(m, path, ctx, [], ['node_id', 'identity', 'label_snapshot'])) return;
+    check(m, path, ctx, 'node_id', id => id === '' || (isText(id) && positiveId.test(id)), 'invalid_target', '节点编号须为正整数字符串');
+    check(m, path, ctx, 'identity', isText);
+    check(m, path, ctx, 'label_snapshot', isText);
+    if (!nonEmpty(m.node_id || '') && !nonEmpty(m.identity || '')) fail(path, 'invalid_target', '缺少节点编号或稳定身份', ctx);
+  }
+  function checkNodeGroup(g, path) {
+    const ctx = typeof g?.id === 'string' ? { group_id: g.id } : {};
+    if (!fields(g, path, ctx, ['id', 'enabled', 'strategy', 'source_mode'],
+      ['name', 'members', 'pinned_members', 'selector', 'probe', 'fallback_mode', 'fallback_target'])) return;
+    checkId(g, path, ctx);
+    check(g, path, ctx, 'enabled', boolean);
+    check(g, path, ctx, 'name', isText);
+    choice(g, path, ctx, 'strategy', GROUP_STRATEGIES.map(s => s.value));
+    choice(g, path, ctx, 'source_mode', ['manual', 'dynamic']);
+    array(g, path, ctx, 'members', (m, at) => checkGroupMember(m, at, ctx));
+    array(g, path, ctx, 'pinned_members', (m, at) => checkGroupMember(m, at, ctx));
+    if (own(g, 'selector') && g.selector !== null) {
+      const sp = path + '.selector';
+      if (fields(g.selector, sp, ctx, [], ['groups', 'include_regex', 'exclude_regex', 'protocols', 'max_members'])) {
+        array(g.selector, sp, ctx, 'groups', (v, at) => { if (!isText(v)) fail(at, 'type', '需要单行字符串', ctx); });
+        array(g.selector, sp, ctx, 'protocols', (v, at) => { if (!isText(v)) fail(at, 'type', '需要单行字符串', ctx); });
+        check(g.selector, sp, ctx, 'include_regex', isText);
+        check(g.selector, sp, ctx, 'exclude_regex', isText);
+        check(g.selector, sp, ctx, 'max_members', v => Number.isSafeInteger(v) && v >= 1 && v <= 64, 'invalid_range', '成员上限须在 1–64 之间');
+      }
+    }
+    if (own(g, 'probe') && g.probe !== null) {
+      const pp = path + '.probe';
+      if (fields(g.probe, pp, ctx, [], ['url', 'interval_sec', 'timeout_ms', 'sampling'])) {
+        check(g.probe, pp, ctx, 'url', isText);
+        check(g.probe, pp, ctx, 'interval_sec', v => Number.isSafeInteger(v) && v >= 15 && v <= 600, 'invalid_range', '探测间隔须在 15–600 秒之间');
+        check(g.probe, pp, ctx, 'timeout_ms', v => Number.isSafeInteger(v) && v >= 500 && v <= 15000, 'invalid_range', '探测超时须在 500–15000 毫秒之间');
+        check(g.probe, pp, ctx, 'sampling', v => Number.isSafeInteger(v) && v >= 1 && v <= 10, 'invalid_range', '采样窗口须在 1–10 之间');
+      }
+    }
+    choice(g, path, ctx, 'fallback_mode', GROUP_FALLBACK_MODES.map(f => f.value));
+    if (own(g, 'fallback_target') && g.fallback_target !== null) {
+      target(g.fallback_target, path + '.fallback_target', ctx);
+    }
   }
   function checkRule(r, path, parent = {}) {
     const ctx = typeof r?.id === 'string' ? { ...parent, rule_id: r.id } : parent;
@@ -1011,7 +1459,7 @@ function profileValidator(legacy) {
     check(obj, path, ctx, 'global_ack_digest', isText);
     const seen = new Set();
     array(obj, path, ctx, 'outbound_order', (key, at) => {
-      if (!isText(key) || !/^(?:main|direct|block|node:[1-9][0-9]*(?:@(?=.*\S).+)?)$/.test(key)) {
+      if (!isText(key) || !/^(?:main|direct|block|group:[A-Za-z0-9_-]{1,64}|node:[1-9][0-9]*(?:@(?=.*\S).+)?)$/.test(key)) {
         fail(at, 'invalid_target', '出站排序键无效', ctx);
       } else if (seen.has(key)) fail(at, 'duplicate_target', '出站排序键重复', ctx);
       else seen.add(key);
@@ -1105,9 +1553,21 @@ function profileValidator(legacy) {
     const groups = legacy ? ['kernel_cards', 'xray_cards'] : ['devices'];
     const required = ['version', 'blacklist_policy', 'default_acl_mode', 'default_gate', ...groups, 'remaining_xray'];
     if (!legacy) required.push('rev', 'updated_at');
-    if (!fields(raw, '', {}, required, ['rev', 'updated_at', 'migration_meta', ...(legacy ? ['ingress_mode'] : [])])) return;
+    if (!fields(raw, '', {}, required, ['rev', 'updated_at', 'migration_meta', ...(legacy ? ['ingress_mode'] : ['node_groups', 'main_target'])])) return;
     check(raw, '', {}, 'version', v => v === (legacy ? 1 : SCHEMA_VERSION), 'unsupported_version', '不支持的配置版本');
     for (const key of ['rev', 'updated_at']) check(raw, '', {}, key, natural, 'type', '必须为非负安全整数');
+    if (!legacy && own(raw, 'main_target') && raw.main_target !== null) {
+      const mt = raw.main_target;
+      const isGrp = mt?.kind === 'group';
+      if (fields(mt, 'main_target', {}, isGrp ? ['kind', 'group_id'] : ['kind'], isGrp ? ['label_snapshot'] : [])) {
+        choice(mt, 'main_target', {}, 'kind', ['main', 'group']);
+        if (isGrp) {
+          check(mt, 'main_target', {}, 'group_id', v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v), 'invalid_id', '主出口节点分组 ID 无效');
+          check(mt, 'main_target', {}, 'label_snapshot', isText);
+        }
+      }
+    }
+    if (!legacy) array(raw, '', {}, 'node_groups', (g, path) => checkNodeGroup(g, path));
     choice(raw, '', {}, 'default_acl_mode', legacy ? [0, '0', 'follow'] : [0, 'follow']);
     choice(raw, '', {}, 'blacklist_policy', ['after_user_rules', 'legacy_before_user_rules']);
     // Retired v1 hint. Required nested gates remain authoritative.
@@ -1211,6 +1671,8 @@ export function normalizeProfiles(raw) {
     default_acl_mode: resolveDefaultKernelMode(raw) === 0 ? 0 : 'follow',
     devices,
     remaining_xray: normalizeRuleTree(raw.remaining_xray),
+    ...(Array.isArray(raw.node_groups) ? { node_groups: raw.node_groups.map(createNodeGroup) } : {}),
+    ...(raw.main_target && raw.main_target.kind === 'group' ? { main_target: normalizeTarget(raw.main_target) } : {}),
   });
 }
 
@@ -1579,7 +2041,7 @@ export function hasActiveProxyOrBlockRule(rules = []) {
   return rules.some((r) => {
     if (r.enabled === false) return false;
     const k = normalizeTarget(r.target).kind;
-    return k === 'main' || k === 'node' || k === 'block';
+    return k === 'main' || k === 'node' || k === 'group' || k === 'block';
   });
 }
 
@@ -1592,10 +2054,11 @@ export function buildOrderedOutbounds(
   options = {}
 ) {
   const includeDefault = options.includeDefault !== false;
+  const nodeGroups = options.nodeGroups || [];
   const referenced = new Map();
   const ensure = (target) => {
     const t = normalizeTarget(target);
-    const key = resolveOutboundKey(t, nodes, currentNode);
+    const key = resolveOutboundKey(t, nodes, currentNode, nodeGroups);
     if (!referenced.has(key)) {
       referenced.set(key, {
         key,
@@ -1656,7 +2119,7 @@ export function buildOrderedOutbounds(
   const shownStats = new Set();
   return ordered.map((key) => {
     const info = referenced.get(key);
-    const resolved = resolveNodeTarget(info.target, nodes, currentNode);
+    const resolved = resolveNodeTarget(info.target, nodes, currentNode, [], nodeGroups);
     const kind = info.target.kind;
     let label = resolved.label || '未知出站';
     let subLabel = '';
@@ -1675,6 +2138,11 @@ export function buildOrderedOutbounds(
       subLabel = 'REJECT';
       statsTag = 'block';
       color = { stroke: '#fb7185', soft: 'rgba(251,113,133,0.14)', border: 'rgba(251,113,133,0.44)', text: '#fda4af' };
+    } else if (kind === 'group') {
+      label = resolved.label;
+      subLabel = resolved.group ? getGroupStrategyInfo(resolved.group.strategy).shortLabel : '节点分组';
+      cfgErr = resolved.status !== 'exact' ? (resolved.reason || '节点分组不可用') : '';
+      color = { stroke: '#a78bfa', soft: 'rgba(167,139,250,0.14)', border: 'rgba(167,139,250,0.44)', text: '#c4b5fd' };
     } else if (kind === 'main') {
       label = resolved.label;
       subLabel = '主节点';
@@ -1726,6 +2194,10 @@ export function buildOrderedOutbounds(
       referenceKey: referenceChoiceKey(info.target, resolved.node),
       resolveStatus: resolved.status,
       reboundFromId: resolved.reboundFromId || '',
+      balancerTag: resolved.balancerTag || '',
+      groupId: resolved.groupId || '',
+      groupStrategy: resolved.strategy || '',
+      groupMemberTags: resolved.memberTags || [],
       pausedOnly,
     };
   });
@@ -1860,12 +2332,12 @@ export function presetMessage(id, status) {
 }
 
 export function buildXrayPhysicalRules(rule, {
-  inboundTag = '', presets = [], customPresets = [], nodes, currentNode = null, sourceNodes = [], catalog,
+  inboundTag = '', presets = [], customPresets = [], nodes, currentNode = null, sourceNodes = [], catalog, nodeGroups = [],
 } = {}) {
   if (ruleShapeError(rule) || rule.enabled === false) return [];
-  const resolved = resolveNodeTarget(rule.target, nodes, currentNode, sourceNodes);
+  const resolved = resolveNodeTarget(rule.target, nodes, currentNode, sourceNodes, nodeGroups);
   if (!validResolution(resolved)) return [];
-  const outboundTag = resolved.outboundTag;
+  const targetField = resolved.kind === 'group' ? { balancerTag: resolved.balancerTag } : { outboundTag: resolved.outboundTag };
   const base = { type: 'field' };
   if (inboundTag) base.inboundTag = [inboundTag];
   if (rule.network && rule.network !== 'tcp,udp') base.network = rule.network;
@@ -1875,23 +2347,23 @@ export function buildXrayPhysicalRules(rule, {
   if (rule.match_type === 'preset' && rule.preset_id) {
     const preset = (catalog || createPresetCatalog(presets, customPresets)).resolve(rule.preset_id);
     if (preset.status !== 'exact') return [];
-    if (preset.domains.length) out.push({ ...base, domain: [...preset.domains], outboundTag });
-    if (preset.ips.length) out.push({ ...base, ip: [...preset.ips], outboundTag });
+    if (preset.domains.length) out.push({ ...base, domain: [...preset.domains], ...targetField });
+    if (preset.ips.length) out.push({ ...base, ip: [...preset.ips], ...targetField });
   } else if (rule.match_type === 'protocol' && rule.protocol?.length) {
-    out.push({ ...base, protocol: [...rule.protocol], outboundTag });
+    out.push({ ...base, protocol: [...rule.protocol], ...targetField });
   } else if (rule.match_type === 'custom') {
     // CRITICAL: Separate domain and IP into 2 physical rules because fields within one Xray rule are logical AND!
-    if (rule.custom_domains?.length) out.push({ ...base, domain: [...rule.custom_domains], outboundTag });
-    if (rule.custom_ips?.length) out.push({ ...base, ip: [...rule.custom_ips], outboundTag });
+    if (rule.custom_domains?.length) out.push({ ...base, domain: [...rule.custom_domains], ...targetField });
+    if (rule.custom_ips?.length) out.push({ ...base, ip: [...rule.custom_ips], ...targetField });
   } else if (rule.match_type === 'any') {
-    out.push({ ...base, network: rule.network || 'tcp,udp', outboundTag });
+    out.push({ ...base, network: rule.network || 'tcp,udp', ...targetField });
   }
   return out;
 }
 
-export function buildXrayRulePreview(rule, scope = '', currentNode = null, presets = [], nodes) {
+export function buildXrayRulePreview(rule, scope = '', currentNode = null, presets = [], nodes, nodeGroups = []) {
   const inboundTag = typeof scope === 'object' ? scope?.inboundTag || '' : scope || '';
-  const list = buildXrayPhysicalRules(rule, { inboundTag, presets, nodes, currentNode });
+  const list = buildXrayPhysicalRules(rule, { inboundTag, presets, nodes, currentNode, nodeGroups });
   return list.length === 1 ? list[0] : list;
 }
 
@@ -2032,6 +2504,16 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
 
   // Include inactive records in diagnostics, but never load a sidecar or
   // consume a quota slot for them. The same traversal drives reverse lookups.
+  const nodeGroups = getNodeGroups(profiles);
+  const activeGroupIds = new Set();
+  if (profiles.main_target?.kind === 'group' && profiles.main_target.group_id) {
+    const mr = resolveNodeTarget(profiles.main_target, live, currentNode, source, nodeGroups);
+    if (!validResolution(mr)) {
+      push({ severity: 'error', category: 'group', title: '全局主出口分组不可用', detail: mr.reason || '所选节点分组不可用' });
+    } else {
+      activeGroupIds.add(mr.groupId);
+    }
+  }
   visitReferences(profiles, mainMode, (target, scope, presetId) => {
     const { cardType, cardId, cardName, ruleId, ruleName, active } = scope;
     const issue = (category, reason) => push({
@@ -2043,19 +2525,52 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
       const { status } = catalog.resolve(presetId);
       if (status !== 'exact') issue('preset', presetMessage(presetId, status));
     }
-    const resolved = resolveNodeTarget(target, live, currentNode, source);
+    const resolved = resolveNodeTarget(target, live, currentNode, source, nodeGroups);
     if (!validResolution(resolved)) {
-      if (active || resolved.kind !== 'main') issue('node', resolved.reason);
-    } else if (active && resolved.node) {
-      countTarget(resolved.node);
+      if (active || resolved.kind !== 'main') issue(resolved.kind === 'group' ? 'group' : 'node', resolved.reason);
+    } else if (active) {
+      if (resolved.kind === 'group') activeGroupIds.add(resolved.groupId);
+      else if (resolved.node) countTarget(resolved.node);
     }
   });
 
-  const usesXray = mainMode === 7 || xCards.length > 0;
+  // Validate active & inactive node groups and register active group members into target/sidecar quotas.
+  const allLiveNodes = [...live.byId.values()];
+  if (activeGroupIds.size > (lim.maxGroups ?? 16)) {
+    push({
+      severity: 'error',
+      category: 'quota',
+      title: `启用中的节点分组数量超限（${activeGroupIds.size} / ${lim.maxGroups ?? 16}）`,
+      detail: `当前有 ${activeGroupIds.size} 个被规则或主出口引用的节点分组，超出上限 ${lim.maxGroups ?? 16}。`,
+    });
+  }
+  for (const grp of nodeGroups) {
+    const isRef = activeGroupIds.has(grp.id);
+    const evalRes = evaluateGroupMembers(grp, allLiveNodes, { capabilities, limits: lim, sourceNodes: source });
+    if (evalRes.regexError) {
+      push({
+        severity: isRef && grp.enabled !== false ? 'error' : 'warn',
+        category: 'group',
+        title: `节点分组【${grp.name || grp.id}】正则无效`,
+        detail: evalRes.regexError,
+      });
+    }
+    if (isRef && grp.enabled !== false) {
+      for (const m of evalRes.validMembers) countTarget(m.node);
+      if (grp.fallback_mode === 'node' && grp.fallback_target) {
+        const fb = resolveNodeTarget(grp.fallback_target, live, currentNode, source, nodeGroups);
+        if (validResolution(fb) && fb.node) countTarget(fb.node);
+      }
+    }
+  }
+
+  const usesXray = mainMode === 7 || xCards.length > 0 || activeGroupIds.size > 0;
   if (usesXray) {
-    const main = resolveNodeTarget({ kind: 'main' }, live, currentNode);
-    if (validResolution(main)) countTarget(main.node);
-    else push({ severity: 'error', category: 'node', title: '系统主节点不可用', detail: main.reason });
+    if (profiles.main_target?.kind !== 'group') {
+      const main = resolveNodeTarget({ kind: 'main' }, live, currentNode);
+      if (validResolution(main)) countTarget(main.node);
+      else push({ severity: 'error', category: 'node', title: '系统主节点不可用', detail: main.reason });
+    }
 
     for (const tree of referenceTrees(profiles, mainMode)) {
       if (!tree.active) continue;
@@ -2089,7 +2604,7 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
         activeRuleCount++;
         const phys = buildXrayPhysicalRules(r, {
           inboundTag: blk.isRemaining ? 'tproxy-in' : `in_${blk.id}`,
-          catalog, nodes: live, currentNode, sourceNodes: source,
+          catalog, nodes: live, currentNode, sourceNodes: source, nodeGroups,
         });
         physicalRuleCount += phys.length;
 
@@ -2236,9 +2751,10 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
 
 // ==================== Tier 0-4 Artifact-Diff Pre-Apply Planner ====================
 
-function targetLabelShort(target, { nodes, currentNode, sourceNodes }) {
-  const r = resolveNodeTarget(target, nodes, currentNode, sourceNodes);
+function targetLabelShort(target, { nodes, currentNode, sourceNodes, nodeGroups = [] }) {
+  const r = resolveNodeTarget(target, nodes, currentNode, sourceNodes, nodeGroups);
   if (r.kind === 'main') return `主节点 (${r.label})`;
+  if (r.kind === 'group') return `分组 (${r.label})`;
   return r.label;
 }
 
@@ -2294,12 +2810,52 @@ function managedSetLayout(cards, remainingMode, defaultGate) {
 
 // Preview only. Compare separate running and candidate snapshots, ignoring
 // telemetry and UI metadata. The router owns the final compiled plan.
-function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, currentNode, catalog, rulesetRev, sourceNodes, slots, occupiedPorts }) {
+function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, currentNode, catalog, rulesetRev, sourceNodes, slots, occupiedPorts, limits = DEFAULT_LIMITS }) {
   const shunt = mainMode === 7;
   const active = profiles.devices.filter(c => isDeviceActive(c, mainMode));
   const cards = active.filter(c => c.mode === 7);
-  const usesXray = shunt || cards.length > 0;
-  const remainingMode = resolveDefaultKernelMode(profiles, mainMode);
+  const nodeGroups = getNodeGroups(profiles);
+  const allLiveNodes = Array.isArray(nodes) ? nodes : [...(nodes?.byId?.values?.() || [])];
+  const referencedGroupIds = new Set();
+  if (profiles.main_target?.kind === 'group' && profiles.main_target.group_id) {
+    referencedGroupIds.add(profiles.main_target.group_id);
+  }
+  const activeGroups = [];
+  const obsSelectors = new Set();
+  let obsUrl = DEFAULT_GROUP_PROBE.url;
+  let obsUrlSet = false;
+  let obsInterval = DEFAULT_GROUP_PROBE.interval_sec;
+  let obsIntervalSet = false;
+  let obsTimeout = DEFAULT_GROUP_PROBE.timeout_ms;
+  let obsSampling = DEFAULT_GROUP_PROBE.sampling;
+
+  const collectTreeGroups = (rules, def, ingress) => {
+    for (const r of rules || []) if (r.enabled !== false && r.target?.kind === 'group' && r.target.group_id) referencedGroupIds.add(r.target.group_id);
+    if (normalizeIngressMode(ingress) !== 'on_demand' && def?.kind === 'group' && def.group_id) referencedGroupIds.add(def.group_id);
+  };
+  for (const c of cards) collectTreeGroups(c.rules, c.default_target, c.gate?.ingress_mode);
+  const remainingModePre = resolveDefaultKernelMode(profiles, mainMode);
+  if (shunt && (remainingModePre !== 0 || active.some(followsRemaining))) {
+    collectTreeGroups(profiles.remaining_xray.rules, profiles.remaining_xray.default_target, profiles.default_gate?.ingress_mode);
+  }
+
+  for (const g of nodeGroups) {
+    if (g.enabled === false || !referencedGroupIds.has(g.id)) continue;
+    const ev = evaluateGroupMembers(g, allLiveNodes, { capabilities, limits, sourceNodes });
+    if (!ev.validMembers.length) continue;
+    const tags = ev.validMembers.map(m => m.tag);
+    for (const t of tags) obsSelectors.add('=' + t);
+    const p = g.probe || DEFAULT_GROUP_PROBE;
+    if (!obsUrlSet && p.url) { obsUrl = p.url; obsUrlSet = true; }
+    const iv = Number(p.interval_sec || DEFAULT_GROUP_PROBE.interval_sec);
+    if (!obsIntervalSet || iv < obsInterval) { obsInterval = iv; obsIntervalSet = true; }
+    obsTimeout = Math.max(obsTimeout, Number(p.timeout_ms || DEFAULT_GROUP_PROBE.timeout_ms));
+    obsSampling = Math.max(obsSampling, Number(p.sampling || DEFAULT_GROUP_PROBE.sampling));
+    activeGroups.push({ group: g, ev, tags, balancerTag: 'bal_' + g.id });
+  }
+
+  const usesXray = shunt || cards.length > 0 || activeGroups.length > 0;
+  const remainingMode = remainingModePre;
   const v6 = Boolean(proxyIpv6 && capabilities?.ipv6Ready !== false && !capabilities?.ipv6Deferred &&
     capabilities?.ipsetV6 !== false && capabilities?.ip6tables !== false &&
     capabilities?.policyRoutingV6 !== false && capabilities?.redirectV6 !== false && capabilities?.tproxyV6 !== false);
@@ -2344,24 +2900,44 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     ]),
     remainingMode, remainingMode && gate(profiles.default_gate), shunt && remainingMode && profiles.default_gate.ingress_mode,
   ];
+  const registerNode = node => {
+    if (!node || endpoints.has(String(node.id))) return;
+    const links = Number(node.type) === 10 ? ['relay', 'landing'].map(part => {
+      const dependency = resolveNodeTarget({ kind: 'node', node_id: node['chain_' + part + '_id'],
+        identity: node['chain_' + part + '_identity'] }, nodes, currentNode, sourceNodes);
+      return [dependency.status, nodeEvidence(dependency.node)];
+    }) : [];
+    endpoints.set(String(node.id), { type: Number(node.type), stamp: stable([nodeEvidence(node), links]) });
+  };
   const register = target => {
-    const resolved = resolveNodeTarget(target, nodes, currentNode, sourceNodes);
+    const resolved = resolveNodeTarget(target, nodes, currentNode, sourceNodes, nodeGroups);
     if (!validResolution(resolved)) return '';
+    if (resolved.kind === 'group') {
+      const ag = activeGroups.find(x => x.group.id === resolved.groupId);
+      if (ag) for (const m of ag.ev.validMembers) registerNode(m.node);
+      return resolved.balancerTag;
+    }
     const { node, outboundTag } = resolved;
     // Main is registered first. A fixed alias of the same endpoint must
     // not erase the detailed revision when the directory is compact.
-    if (node && !endpoints.has(String(node.id))) {
-      const links = Number(node.type) === 10 ? ['relay', 'landing'].map(part => {
-        const dependency = resolveNodeTarget({ kind: 'node', node_id: node['chain_' + part + '_id'],
-          identity: node['chain_' + part + '_identity'] }, nodes, currentNode, sourceNodes);
-        return [dependency.status, nodeEvidence(dependency.node)];
-      }) : [];
-      endpoints.set(String(node.id), { type: Number(node.type), stamp: stable([nodeEvidence(node), links]) });
-    }
+    if (node) registerNode(node);
     return outboundTag;
   };
   // Even outside shunt mode a same-ID change can replace the active core.
-  const mainTag = register({ kind: 'main' });
+  const mainTag = profiles.main_target?.kind === 'group'
+    ? register(profiles.main_target)
+    : register({ kind: 'main' });
+  for (const ag of activeGroups) {
+    for (const m of ag.ev.validMembers) registerNode(m.node);
+    if (ag.group.fallback_mode === 'node' && ag.group.fallback_target) register(ag.group.fallback_target);
+  }
+  const balancersSig = JSON.stringify(activeGroups.map(ag => [
+    ag.balancerTag, ag.group.strategy, ag.tags.map(t => '=' + t), ag.group.fallback_mode || 'first_member',
+    ag.group.fallback_mode === 'node' ? targetToKey(ag.group.fallback_target) : '',
+  ]));
+  const observatorySig = JSON.stringify(activeGroups.length > 0
+    ? [[...obsSelectors].sort(), obsUrl, obsInterval, obsTimeout, obsSampling]
+    : null);
   const pool6 = (shunt && remainingMode && profiles.default_gate.ingress_mode === 'on_demand' && v6) ||
     cards.some(c => c.gate.ingress_mode === 'on_demand' && dual(c));
   if (usesXray) {
@@ -2372,7 +2948,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
       for (const r of rules) {
         if (!r.enabled) continue;
         register(r.target);
-        const entries = buildXrayPhysicalRules(r, { inboundTag: id, nodes, currentNode, catalog, sourceNodes });
+        const entries = buildXrayPhysicalRules(r, { inboundTag: id, nodes, currentNode, catalog, sourceNodes, nodeGroups });
         physical.push([r.id, entries]);
         if (entries.some(e => e.domain?.some(d => d.startsWith('geosite:')) || e.ip?.some(ip => ip.startsWith('geoip:')))) needsDat = true;
         if (r.target.kind === 'direct') continue;
@@ -2421,7 +2997,8 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     inbound: JSON.stringify(inbound), firewall: JSON.stringify(firewall),
     dns: JSON.stringify(dns), resolver, assigned, dynamicSets: JSON.stringify(dynamicSets),
     staticSets: JSON.stringify(staticSets), endpoints,
-    routing: JSON.stringify([route, needsDat ? rulesetRev : null]), mainTag,
+    routing: JSON.stringify([route, balancersSig, needsDat ? rulesetRev : null]), mainTag,
+    balancersSig, observatorySig,
   };
 }
 
@@ -2462,6 +3039,28 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
 
   const affectedDevices = [];
   let changedRuleCount = 0;
+
+  const baseGroups = getNodeGroups(base);
+  const nextGroups = getNodeGroups(next);
+  draft.nodeGroups = nextGroups;
+  running.nodeGroups = baseGroups;
+  const oldGroupsMap = new Map(baseGroups.map(g => [g.id, g]));
+  const newGroupIds = new Set(nextGroups.map(g => g.id));
+  const groupChanges = [];
+  if (targetToKey(getMainTarget(base)) !== targetToKey(getMainTarget(next))) {
+    groupChanges.push('全局主出口改为 ' + targetLabelShort(getMainTarget(next), draft));
+  }
+  for (const g of nextGroups) {
+    const prev = oldGroupsMap.get(g.id);
+    if (!prev) groupChanges.push(`新增节点分组「${g.name || g.id}」`);
+    else if (stable(prev) !== stable(g)) groupChanges.push(`修改节点分组「${g.name || g.id}」`);
+  }
+  for (const g of baseGroups) {
+    if (!newGroupIds.has(g.id)) groupChanges.push(`删除节点分组「${g.name || g.id}」`);
+  }
+  if (groupChanges.length) {
+    affectedDevices.push({ id: '__node_groups__', cardType: 'group', name: '节点分组', changes: groupChanges, ruleIds: [] });
+  }
 
   const runningMode = ctx.runningMainMode ?? mainMode;
   const modeSummary = (card) => MODE_LABELS[card.mode];
@@ -2643,6 +3242,7 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     }
   }
   const inboundChanged = old.inbound !== planned.inbound;
+  const observatoryChanged = old.observatorySig !== planned.observatorySig;
   const layoutChanged = old.setLayout !== planned.setLayout;
   const dnsChanged = layoutChanged || old.dns !== planned.dns;
   const fwChanged = layoutChanged || old.firewall !== planned.firewall || old.staticSets !== planned.staticSets || old.dynamicSets !== planned.dynamicSets;
@@ -2718,11 +3318,12 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     });
   }
 
-  const tier = inboundChanged || layoutChanged || coreKindChanged || nonXrayMain || sidecarCold ? 4 :
+  const tier = inboundChanged || layoutChanged || coreKindChanged || nonXrayMain || sidecarCold || observatoryChanged ? 4 :
     dnsChanged ? 3 : fwChanged || endpointsChanged || replaced || mainTagChanged || sidecarChanged || chainChanged ? 2 : routeChanged ? 1 : 0;
   const tierLabel = [
     hasAnyDiff ? '仅保存档案或展示设置' : '配置无实质变更',
-    '调整 Xray 路由', '调整防火墙、集合或出站', '调整 DNS 与规则投射', layoutChanged ? '地址集合布局变化，需重启核心' : '监听或出站变化，预计重启核心',
+    '调整 Xray 路由 / 节点分组策略', '调整防火墙、集合或出站', '调整 DNS 与规则投射',
+    layoutChanged ? '地址集合布局变化，需重启核心' : observatoryChanged ? '探活节点池变化，需重启核心' : '监听或出站变化，预计重启核心',
   ][tier] + '（预计 Tier ' + tier + '）';
   const changedServices = [];
   if (dnsChanged) {
@@ -2873,9 +3474,40 @@ export function referenceChoices(profiles, nodes, currentNode, presets, mainMode
 export function queryEntityReferences(profiles, { kind, id, identity = '', unresolved = false, missingMain = false }, nodes, currentNode = null, mainMode = 7, sourceNodes = []) {
   if (!profiles) return [];
   const hits = [];
-  visitReferences(unifiedProfile(profiles), mainMode, (target, scope, presetId) => {
+  const p = unifiedProfile(profiles);
+  const nodeGroups = getNodeGroups(p);
+  const nodeMatches = (targetObj, resolvedObj) => {
+    const node = resolvedObj.node;
+    if (node) {
+      return !missingMain && !unresolved && (id || identity) && (!id || String(node.id) === String(id)) && (!identity || node.identity === identity);
+    }
+    return !missingMain && unresolved && String(targetObj.node_id || '') === String(id || '') && (resolvedObj.identity || '') === identity;
+  };
+  visitReferences(p, mainMode, (target, scope, presetId) => {
     if (kind === 'preset' && presetId && presetId === id) {
       hits.push({ ...scope, bindingType: 'preset', note: scope.active ? '生效规则引用' : '已暂停或休眠规则引用' });
+      return;
+    }
+    if (kind === 'group' && target.kind === 'group' && target.group_id === id) {
+      hits.push({ ...scope, bindingType: 'group', note: scope.active ? '生效规则引用' : '已暂停或休眠规则引用' });
+      return;
+    }
+    if (kind === 'node' && target.kind === 'group') {
+      const grp = nodeGroups.find((g) => g.id === target.group_id);
+      if (!grp) return;
+      const ev = evaluateGroupMembers(grp, Array.isArray(nodes) ? nodes : [], { sourceNodes });
+      for (const m of ev.members) {
+        const res = m.node ? { node: m.node, status: m.status, identity: m.identity } : { node: null, status: m.status, identity: m.identity };
+        if (nodeMatches({ node_id: m.nodeId, identity: m.identity }, res)) {
+          hits.push({
+            ...scope,
+            bindingType: 'group_member',
+            status: m.status,
+            note: `经由节点分组【${grp.name || grp.id}】引用`,
+          });
+          break;
+        }
+      }
       return;
     }
     if (kind !== 'node' || !['node', 'main'].includes(target.kind)) return;
@@ -3072,8 +3704,10 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
     step(reason);
     return finish('内核直连（' + reason + '）');
   };
+  const nodeGroups = getNodeGroups(profiles);
   const labelFor = (target) => {
-    const resolved = resolveNodeTarget(target, nodes, currentNode, sourceNodes);
+    const effTarget = target?.kind === 'main' && profiles.main_target?.kind === 'group' ? profiles.main_target : target;
+    const resolved = resolveNodeTarget(effTarget, nodes, currentNode, sourceNodes, nodeGroups);
     if (!validResolution(resolved)) {
       certainty = 'insufficient';
       notes.push(resolved.reason || '无法确定所选出站。');
@@ -3081,6 +3715,11 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
     }
     if (resolved.kind === 'direct') return 'Xray直连 (direct)';
     if (resolved.kind === 'block') return 'Xray屏蔽 (reject)';
+    if (resolved.kind === 'group') {
+      const strat = getGroupStrategyInfo(resolved.strategy).shortLabel;
+      const prefix = target?.kind === 'main' ? '主出口分组 · ' : '节点分组 · ';
+      return `${prefix}${resolved.label}（${strat} · ${resolved.memberCount} 节点）`;
+    }
     return resolved.kind === 'main' ? '主节点 · ' + resolved.label : resolved.label;
   };
 
@@ -3302,12 +3941,12 @@ export function exportPolicyTemplate(card, nodes = [], presets = []) {
   const abstractTarget = (rawTarget) => {
     const t = normalizeTarget(rawTarget);
     if (t.kind === 'direct' || t.kind === 'block' || t.kind === 'main') return { kind: t.kind };
-    if (t.kind === 'node') {
+    if (t.kind === 'node' || t.kind === 'group') {
       const key = targetToKey(t);
       if (!slotByNodeKey.has(key)) {
         const slotId = `slot_${slots.length + 1}`;
-        const resolved = resolveNodeTarget(t, nodes);
-        const hintName = resolved.node?.name || t.label_snapshot || `节点槽位 ${slots.length + 1}`;
+        const resolved = t.kind === 'node' ? resolveNodeTarget(t, nodes) : null;
+        const hintName = t.kind === 'group' ? (t.label_snapshot || `节点分组 ${slots.length + 1}`) : (resolved.node?.name || t.label_snapshot || `节点槽位 ${slots.length + 1}`);
         const cleanLabel = String(hintName).replace(/^[\u{1F1E6}-\u{1F1FF}\u{1F6E1}\u{FE0F}\s]+/gu, '').trim() || `出口槽位 ${slots.length + 1}`;
         slotByNodeKey.set(key, slotId);
         slots.push({ id: slotId, label: cleanLabel, hint: hintName });
@@ -3388,13 +4027,13 @@ export function parsePolicyTemplate(rawText) {
   };
 }
 
-export function instantiatePolicyTemplate(template, { slotBindings = {}, members = [], name = '', nodes = [] } = {}) {
+export function instantiatePolicyTemplate(template, { slotBindings = {}, members = [], name = '', nodes = [], nodeGroups = [] } = {}) {
   const s = template.strategy;
   const resolveSlot = (t) => {
     if (!record(t)) return { kind: 'main' };
     if (t.kind === 'slot') {
       const bound = slotBindings[t.slot_id] || 'main';
-      return keyToTarget(bound, nodes);
+      return keyToTarget(bound, nodes, null, nodeGroups);
     }
     return normalizeTarget(t);
   };

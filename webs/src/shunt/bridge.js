@@ -142,8 +142,57 @@ export function createMockBridge(options = {}) {
   // Only hard-coded demo templates use form defaults. Never fill missing
   // fields on a loaded document or a proposed transaction before validation.
   const defaults = createDefaultProfiles();
+  const demoGroups = options.includeDemoGroups === false ? undefined : [
+    {
+      id: 'grp_us_ai',
+      name: '🇺🇸 美国 AI 主备组',
+      enabled: true,
+      strategy: 'failover',
+      source_mode: 'manual',
+      members: [
+        { node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' },
+        { node_id: '5', identity: 'vps1', label_snapshot: '🛡️ 自建 VPS (洛杉矶)' },
+      ],
+      pinned_members: [],
+      selector: { groups: [], include_regex: '', exclude_regex: '', protocols: [], max_members: 12 },
+      probe: { url: 'https://www.gstatic.com/generate_204', interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+      fallback_mode: 'first_member',
+      fallback_target: null,
+    },
+    {
+      id: 'grp_hk_auto',
+      name: '🇭🇰 港台自动优选',
+      enabled: true,
+      strategy: 'least_load',
+      source_mode: 'dynamic',
+      members: [],
+      pinned_members: [],
+      selector: { groups: [], include_regex: '香港|台湾', exclude_regex: '剩余|到期|测试', protocols: [], max_members: 12 },
+      probe: { url: 'https://www.gstatic.com/generate_204', interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+      fallback_mode: 'first_member',
+      fallback_target: null,
+    },
+    {
+      id: 'grp_asia_lb',
+      name: '🌏 亚太负载均衡',
+      enabled: true,
+      strategy: 'round_robin',
+      source_mode: 'manual',
+      members: [
+        { node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01' },
+        { node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' },
+        { node_id: '4', identity: 'jp02', label_snapshot: '🇯🇵 日本 东京 02' },
+      ],
+      pinned_members: [],
+      selector: { groups: [], include_regex: '', exclude_regex: '', protocols: [], max_members: 12 },
+      probe: { url: 'https://www.gstatic.com/generate_204', interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+      fallback_mode: 'first_member',
+      fallback_target: null,
+    },
+  ];
   let profiles = normalizeProfiles({
     ...defaults,
+    ...(demoGroups ? { node_groups: demoGroups } : {}),
     blacklist_policy: 'after_user_rules',
     default_acl_mode: 'follow',
     devices: [
@@ -185,11 +234,11 @@ export function createMockBridge(options = {}) {
         port_slot: 3341,
         gate: { ingress_mode: 'chnroute', ports: 'all', custom_ports: '', udp: true, quic_block: true },
         rules: [
-          { id: 'r_ph_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'ai', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' } },
+          { id: 'r_ph_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'ai', network: 'tcp,udp', port: '', target: demoGroups ? { kind: 'group', group_id: 'grp_us_ai', label_snapshot: '🇺🇸 美国 AI 主备组' } : { kind: 'node', node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' } },
           { id: 'r_ph_yt', enabled: true, name: 'YouTube', match_type: 'preset', preset_id: 'youtube', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01' } },
         ],
         default_target: { kind: 'main' },
-        outbound_order: ['direct', 'block', 'main', 'node:3', 'node:1'],
+        outbound_order: demoGroups ? ['direct', 'block', 'main', 'group:grp_us_ai', 'node:1'] : ['direct', 'block', 'main', 'node:3', 'node:1'],
       },
       {
         id: 'xc_pc',
@@ -204,13 +253,13 @@ export function createMockBridge(options = {}) {
         gate: { ingress_mode: 'chnroute', ports: 'all', custom_ports: '', udp: true, quic_block: true },
         rules: [
           { id: 'r_pc_ads', enabled: true, name: '广告拦截', match_type: 'preset', preset_id: 'custom_ads', network: 'tcp,udp', port: '', target: { kind: 'block' } },
-          { id: 'r_pc_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'ai', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' } },
+          { id: 'r_pc_ai', enabled: true, name: 'AI 服务', match_type: 'preset', preset_id: 'ai', network: 'tcp,udp', port: '', target: demoGroups ? { kind: 'group', group_id: 'grp_us_ai', label_snapshot: '🇺🇸 美国 AI 主备组' } : { kind: 'node', node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' } },
           { id: 'r_pc_crypto', enabled: true, name: '加密货币', match_type: 'preset', preset_id: 'cryptocurrency', network: 'tcp', port: '443', target: { kind: 'node', node_id: '4', identity: 'jp02', label_snapshot: '🇯🇵 日本 东京 02' } },
-          { id: 'r_pc_yt', enabled: true, name: 'YouTube', match_type: 'preset', preset_id: 'youtube', network: 'tcp,udp', port: '', target: { kind: 'node', node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01' } },
+          { id: 'r_pc_yt', enabled: true, name: 'YouTube', match_type: 'preset', preset_id: 'youtube', network: 'tcp,udp', port: '', target: demoGroups ? { kind: 'group', group_id: 'grp_hk_auto', label_snapshot: '🇭🇰 港台自动优选' } : { kind: 'node', node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01' } },
           { id: 'r_pc_bt', enabled: false, name: 'P2P 下载', match_type: 'protocol', protocol: ['bittorrent'], network: 'tcp,udp', port: '', target: { kind: 'direct' } },
         ],
         default_target: { kind: 'node', node_id: '5', identity: 'vps1', label_snapshot: '🛡️ 自建 VPS (洛杉矶)' },
-        outbound_order: ['direct', 'block', 'node:3', 'node:4', 'node:1', 'node:5'],
+        outbound_order: demoGroups ? ['direct', 'block', 'group:grp_us_ai', 'node:4', 'group:grp_hk_auto', 'node:5'] : ['direct', 'block', 'node:3', 'node:4', 'node:1', 'node:5'],
       },
       {
         id: 'xc_tv',
@@ -397,6 +446,7 @@ export function createMockBridge(options = {}) {
   }
 
   // Matches real ss_shunt_stats.sh shape (traffic_ready inside summary)
+  const nowSec = Math.floor(Date.now() / 1000);
   const stats = {
     ok: 1,
     enabled: 1,
@@ -418,7 +468,22 @@ export function createMockBridge(options = {}) {
       proxy5: { uplink: 970000000, downlink: 4920000000, total: 5890000000 },
       proxy6: { uplink: 140000000, downlink: 1850000000, total: 1990000000 },
     },
+    observatory: {
+      outbounds: [
+        { tag: 'proxy1', alive: true, delay_ms: 42, avg_ms: 44, min_ms: 39, max_ms: 51, dev_ms: 4, all: 3, fail: 0, last_seen: nowSec - 8, last_try: nowSec - 8, last_error: '' },
+        { tag: 'proxy2', alive: true, delay_ms: 68, avg_ms: 71, min_ms: 64, max_ms: 82, dev_ms: 6, all: 3, fail: 0, last_seen: nowSec - 8, last_try: nowSec - 8, last_error: '' },
+        { tag: 'proxy3', alive: true, delay_ms: 142, avg_ms: 146, min_ms: 138, max_ms: 158, dev_ms: 7, all: 3, fail: 0, last_seen: nowSec - 8, last_try: nowSec - 8, last_error: '' },
+        { tag: 'proxy4', alive: true, delay_ms: 89, avg_ms: 93, min_ms: 84, max_ms: 106, dev_ms: 8, all: 3, fail: 0, last_seen: nowSec - 8, last_try: nowSec - 8, last_error: '' },
+        { tag: 'proxy5', alive: true, delay_ms: 218, avg_ms: 222, min_ms: 205, max_ms: 244, dev_ms: 14, all: 3, fail: 0, last_seen: nowSec - 8, last_try: nowSec - 8, last_error: '' },
+        { tag: 'proxy6', alive: true, delay_ms: 56, avg_ms: 59, min_ms: 52, max_ms: 68, dev_ms: 5, all: 3, fail: 0, last_seen: nowSec - 8, last_try: nowSec - 8, last_error: '' },
+      ],
+      balancers: {
+        bal_grp_us_ai: { override_target: '', principle_targets: ['proxy3'] },
+        bal_grp_hk_auto: { override_target: '', principle_targets: ['proxy1'] },
+      },
+    },
   };
+  let statusInterval = '2';
 
   const emit = () => listeners.forEach((fn) => fn());
   const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
@@ -484,6 +549,36 @@ export function createMockBridge(options = {}) {
     getTailscalePeers: () => tailscalePeers,
     getPresetMeta: () => presetMeta,
     getTrafficStats: () => stats,
+    getLegacyFailover: () => options.legacyFailover || null,
+    getStatusInterval: () => statusInterval,
+    setStatusInterval(val) { statusInterval = String(val || '2'); },
+    openStatusLog(kind) {
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert(`在路由器端将打开${kind === 2 ? '国内' : '国外'}状态历史日志弹窗`);
+      }
+    },
+    async overrideGroup(groupId, targetTag = '') {
+      await delay(sim.applyDelayMs ? Math.min(300, sim.applyDelayMs) : 60);
+      const btag = `bal_${groupId}`;
+      const existing = stats.observatory.balancers[btag] || { override_target: '', principle_targets: [] };
+      stats.observatory.balancers[btag] = {
+        ...existing,
+        override_target: targetTag || '',
+        principle_targets: targetTag ? [targetTag] : (existing.principle_targets?.length ? existing.principle_targets : ['proxy1']),
+      };
+      return { ok: true, status: 'ok', method: 'overrideGroup', groupId, targetTag, observatory: snapshot(stats.observatory) };
+    },
+    async probeGroups() {
+      await delay(sim.applyDelayMs ? Math.min(400, sim.applyDelayMs) : 180);
+      const now = Math.floor(Date.now() / 1000);
+      stats.observatory.outbounds = stats.observatory.outbounds.map((o) => {
+        if (!o.alive) return { ...o, last_try: now };
+        const jitter = Math.floor(Math.random() * 11) - 5;
+        const nextDelay = Math.max(12, o.delay_ms + jitter);
+        return { ...o, delay_ms: nextDelay, avg_ms: Math.round((o.avg_ms + nextDelay) / 2), last_seen: now, last_try: now };
+      });
+      return { ok: true, status: 'ok', method: 'probeGroups', observatory: snapshot(stats.observatory) };
+    },
 
     async loadProfiles() {
       if (recovery) return snapshot(recovery);

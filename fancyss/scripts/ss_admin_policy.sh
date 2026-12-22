@@ -106,7 +106,7 @@ fss_admin_known_node() {
 # independent, same-origin firmware grants, even on a previously used socket.
 fss_profile_method() {
 	case "$1" in
-	loadProfiles|planChanges|saveProfiles|discardDraft|applyChanges|getApplyStatus|readPreset|savePreset|deletePreset) return 0 ;;
+	loadProfiles|planChanges|saveProfiles|discardDraft|applyChanges|getApplyStatus|readPreset|savePreset|deletePreset|overrideGroup|probeGroups) return 0 ;;
 	*) return 1 ;;
 	esac
 }

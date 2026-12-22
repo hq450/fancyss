@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import PresetManager from './PresetManager.vue';
 import DeviceCard from './DeviceCard.vue';
 import RuleEditorModal from './RuleEditorModal.vue';
@@ -8,66 +8,98 @@ import TemplateModal from './TemplateModal.vue';
 import TrafficTracer from './TrafficTracer.vue';
 import IngressGuideModal from './IngressGuideModal.vue';
 import {
-  DEFAULT_LIMITS,
   MODE_LABELS,
   cardDisplayName,
   cloneDevice,
   cloneRule,
-  computeApplyPlan,
   createCnDirectRule,
-  createDefaultProfiles,
   formatBytes,
   hasCnDirectProtection,
-  globalRiskKey,
   globalAcknowledged,
   isDeviceActive,
   normalizeDefaultAclMode,
   normalizeIngressMode,
   normalizeTarget,
-  normalizeTrafficStats,
   resolveDefaultKernelMode,
-  resolveNodeTarget,
-  runRuleDiagnostics,
-  validateProfileStructure,
-  uid,
 } from '../shunt/schema.js';
-import {
-  bridgeReady, isRevision, planContextKey, planMatches, profileContent, readLoadedProfiles, runningContextReady, snapshot, validReceipt,
-} from '../shunt/transaction.js';
+import { planContextKey } from '../shunt/transaction.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { useShuntStore } from '../shared/useShuntStore.js';
 
 const props = defineProps({
   bridge: { type: Object, default: null },
   productionGuard: { type: Boolean, default: false },
 });
 
-const skin = ref('ASUSWRT');
-const mainMode = ref(7);
-const ipv6Requested = ref(false);
-const currentNode = ref(null);
-const nodes = ref([]);
-const nodeLatencies = ref({});
-const catalogReady = ref(true);
-let catalogPromise = null;
-const displayNodes = computed(() => {
-  const lat = nodeLatencies.value;
-  if (!lat || !Object.keys(lat).length) return nodes.value;
-  return nodes.value.map(n => {
-    const v = lat[String(n.id)];
-    return v != null && v !== '' ? { ...n, latency: v } : n;
-  });
-});
-const displayCurrentNode = computed(() => {
-  const cur = currentNode.value;
-  if (!cur) return null;
-  const v = nodeLatencies.value?.[String(cur.id)];
-  return v != null && v !== '' ? { ...cur, latency: v } : cur;
-});
-const presets = ref([]);
+const store = useShuntStore(props.bridge, props.productionGuard);
+const {
+  skin,
+  mainMode,
+  ipv6Requested,
+  displayNodes,
+  displayCurrentNode,
+  catalogReady,
+  presets,
+  catalogRev,
+  rulesetRev,
+  lanDevices,
+  tailscalePeers,
+  presetMeta,
+  rawTrafficStats,
+  observatory,
+  capabilities,
+  proxyIpv6,
+  deviceIpv6,
+  ipv6Label,
+  profiles,
+  nodeGroups,
+  savedProfiles,
+  runningProfiles,
+  runningContext,
+  savedRev,
+  appliedRev,
+  runtimeState,
+  loadState,
+  loadErrorMsg,
+  diagnosticRaw,
+  editGen,
+  saving,
+  planning,
+  unresolved,
+  context,
+  statusBanner,
+  undoState,
+  isShuntMode,
+  usesXray,
+  isReadOnlyBlocked,
+  statsNorm,
+  conflictMap,
+  livePlan,
+  modifiedCardIds,
+  unsaved,
+  draftPending,
+  dirty,
+  headerStatusChip,
+  applyFeedback,
+  showBanner,
+  pushUndo,
+  ensureCatalogReady,
+  syncFromBridge,
+  reloadFromBridge,
+  setGlobalAck,
+  markDirty,
+  prepareTransaction,
+  handleDirectApply,
+  handleSaveDraft,
+  discardDraft,
+  checkApplyStatus,
+  downloadDiagnosticJson,
+} = store;
+
 const libraryOpen = ref(false);
 function openLibrary() {
   if (unsaved.value || saving.value || unresolved.value) {
-    showBanner('warn','请先暂存当前页面的修改或核对上次应用结果。');
+    showBanner('warn', '请先暂存当前页面的修改或核对上次应用结果。');
     return;
   }
   libraryOpen.value = true;
@@ -77,52 +109,6 @@ async function libraryUpdated(status) {
   await reloadFromBridge();
   if (!isReadOnlyBlocked.value) showBanner('info', status === 'noop' ? '规则内容没有改变。' : '定制规则已暂存，请点击应用生效。');
 }
-const catalogRev = ref('');
-const rulesetRev = ref('');
-const lanDevices = ref([]);
-const tailscalePeers = ref([]);
-const presetMeta = ref({});
-const rawTrafficStats = ref({});
-const capabilities = ref(null);
-const limits = ref({ ...DEFAULT_LIMITS });
-const slots = ref();
-const occupiedPorts = ref();
-const proxyIpv6 = computed(() => ipv6Requested.value && capabilities.value?.ipv6Ready === true &&
-  !capabilities.value?.ipv6Deferred && capabilities.value?.ipsetV6 !== false &&
-  capabilities.value?.ip6tables !== false && capabilities.value?.redirectV6 !== false && capabilities.value?.tproxyV6 !== false &&
-  capabilities.value?.policyRoutingV6 !== false);
-const deviceIpv6 = computed(() => proxyIpv6.value && capabilities.value?.xtMacV6 !== false);
-const ipv6Label = computed(() => proxyIpv6.value
-  ? (capabilities.value?.xtMacV6 === false ? 'IPv6 已启用 · 无 MAC 匹配' : 'IPv6 代理已就绪')
-  : capabilities.value?.ipv6Deferred ? 'IPv6 等待线路就绪' : 'IPv6 暂不可用');
-
-const profiles = ref(createDefaultProfiles());
-const savedProfiles = ref(null);
-const runningProfiles = ref(null);
-const runningContext = ref({});
-const savedRev = ref(0);
-const appliedRev = ref(0);
-const runtimeState = ref('loading');
-const loadState = ref('loading');
-const loadErrorMsg = ref('');
-const diagnosticRaw = ref(null);
-const editGen = ref(0);
-const saving = ref(false);
-const planning = ref(false);
-const unresolved = ref(null);
-let loadSeq = 0;
-let previewSeq = 0;
-const lastAffectedServices = ref([]);
-const context = computed(() => ({
-  mainMode: mainMode.value, proxyIpv6: proxyIpv6.value, currentNode: currentNode.value,
-  nodes: nodes.value, presets: presets.value, limits: limits.value, capabilities: capabilities.value,
-  catalogRev: catalogRev.value, rulesetRev: rulesetRev.value,
-  slots: slots.value, occupiedPorts: occupiedPorts.value,
-}));
-
-// Typed status banner + Delete Undo toast
-const statusBanner = ref(null); // { tone: 'success'|'warn'|'error'|'info', text, detail?, retryable? }
-const undoState = ref(null);
 
 // UI utility states
 const showTracer = ref(false);
@@ -145,7 +131,6 @@ const locateHighlight = ref(null);
 const deviceModal = ref({ open: false, mode: 'create', copy: false, card: null });
 const templateModal = ref({ open: false, mode: 'export', card: null });
 const guideModal = ref({ open: false, tab: 'overview' });
-const applyFeedback = ref({ open: false, kind: 'toast', running: false, title: '', detail: '', lines: [] });
 const globalConfirmModal = ref({
   open: false,
   cardKey: '',
@@ -169,40 +154,16 @@ const ruleModal = ref({
   cardGate: null,
 });
 
-const isShuntMode = computed(() => mainMode.value === 7);
-const usesXray = computed(() => isShuntMode.value || profiles.value.devices.some(c => isDeviceActive(c, mainMode.value) && c.mode === 7));
-const isReadOnlyBlocked = computed(() => loadState.value !== 'ok' || Boolean(profiles.value?.__futureSchema));
-
-const statsNorm = computed(() => normalizeTrafficStats(rawTrafficStats.value));
-
-const diagnostics = computed(() => runRuleDiagnostics(profiles.value, context.value));
-
-const conflictMap = computed(() => diagnostics.value.conflicts || new Map());
-
-const livePlan = computed(() => computeApplyPlan(runningProfiles.value || profiles.value, profiles.value, {
-  ...context.value, runningMainMode: runningContext.value.mainMode, runningProxyIpv6: runningContext.value.proxyIpv6,
-  runningNodes: runningContext.value.nodes, runningCurrentNode: runningContext.value.currentNode,
-  runningPresets: runningContext.value.presets, runningCapabilities: runningContext.value.capabilities,
-  runningRulesetRev: runningContext.value.rulesetRev,
-  runningSlots: runningContext.value.slots, runningOccupiedPorts: runningContext.value.occupiedPorts,
-}));
-
-const modifiedCardIds = computed(() => new Set(livePlan.value.affectedDevices.map((d) => d.id)));
-
-const unsaved = computed(() => !isReadOnlyBlocked.value && profileContent(profiles.value) !== profileContent(savedProfiles.value));
-const draftPending = computed(() => !isReadOnlyBlocked.value && savedRev.value !== appliedRev.value);
-const dirty = computed(() => unsaved.value || draftPending.value);
-
 const editorTreeActive = computed(() => {
   const key = ruleModal.value.cardTarget;
   if (key === 'remaining') return usesRemainingTree.value;
-  return profiles.value.devices.some(card => card.id === key && card.enabled && card.mode === 7);
+  return profiles.value.devices.some((card) => card.id === key && card.enabled && card.mode === 7);
 });
 
 const activeHighlight = computed(() => traceHighlight.value || locateHighlight.value);
 
 const remainingDirect = computed(() => resolveDefaultKernelMode(profiles.value, mainMode.value) === 0);
-const sharesRemainingTree = computed(() => isShuntMode.value && profiles.value.devices.some(c =>
+const sharesRemainingTree = computed(() => isShuntMode.value && profiles.value.devices.some((c) =>
   isDeviceActive(c, mainMode.value) && c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'follow_shunt'
 ));
 const usesRemainingTree = computed(() => isShuntMode.value && (!remainingDirect.value || sharesRemainingTree.value));
@@ -215,47 +176,19 @@ const remainingCard = computed(() => ({
   gate: profiles.value.default_gate,
 }));
 
-// Topbar live status chip
-const headerStatusChip = computed(() => {
-  if (loadState.value === 'loading') return { tone: 'muted', text: '正在加载...' };
-  if (isReadOnlyBlocked.value) return { tone: 'error', text: '只读保护' };
-  if (runningContext.value?.awaitingNode) return { tone: 'muted', text: '请先选择主节点' };
-  if (saving.value || runtimeState.value === 'applying') return { tone: 'proxy', text: '正在应用...' };
-  if (unresolved.value) return { tone: 'warn', text: '应用结果待确认' };
-  if (runtimeState.value === 'rollback_failed') return { tone: 'error', text: '回滚异常' };
-  if (runtimeState.value === 'failed') return { tone: 'error', text: '应用失败' };
-  if (runtimeState.value === 'rolled_back') return { tone: 'error', text: '应用失败·已回滚' };
-  if (runtimeState.value === 'conflict') return { tone: 'warn', text: '存在并发冲突' };
-  if (runtimeState.value === 'disabled') {
-    if (unsaved.value) {
-      const cnt = livePlan.value.affectedDevices.length || 1;
-      return { tone: 'warn', text: `插件已停用 · ${cnt} 项未暂存` };
-    }
-    if (draftPending.value) return { tone: 'warn', text: '插件已停用 · 有暂存草稿' };
-    return { tone: 'muted', text: '插件已停用' };
-  }
-  if (draftPending.value && !unsaved.value) return { tone: 'warn', text: '有暂存草稿' };
-  if (dirty.value) {
-    const cnt = livePlan.value.affectedDevices.length || 1;
-    return { tone: 'warn', text: `${cnt} 项待应用` };
-  }
-  if (runtimeState.value === 'draft_pending') return { tone: 'warn', text: '有暂存草稿' };
-  return { tone: 'direct', text: `已应用 #${appliedRev.value}` };
-});
-
 const firstOpenId = computed(() => {
   if (!profiles.value.devices.length) return remainingCard.value.id;
   if (usesXray.value) {
-    return profiles.value.devices.find(c => c.enabled && c.mode === 7)?.id ||
-      profiles.value.devices.find(c => c.enabled)?.id ||
+    return profiles.value.devices.find((c) => c.enabled && c.mode === 7)?.id ||
+      profiles.value.devices.find((c) => c.enabled)?.id ||
       remainingCard.value.id;
   }
-  return profiles.value.devices.find(c => c.enabled)?.id || remainingCard.value.id;
+  return profiles.value.devices.find((c) => c.enabled)?.id || remainingCard.value.id;
 });
 function pickInitialOpenCard() {
   const saved = readStoredOpenCard();
   if (saved) {
-    if (saved === remainingCard.value.id || profiles.value.devices.some(c => c.id === saved)) {
+    if (saved === remainingCard.value.id || profiles.value.devices.some((c) => c.id === saved)) {
       return saved;
     }
   }
@@ -278,219 +211,31 @@ const displayedCards = computed(() => {
   return rows;
 });
 
-// Timers & banners
-let bannerTimer = 0;
-let undoTimer = 0;
 let locateTimer = 0;
 
-function showBanner(tone, text, opts = {}) {
-  statusBanner.value = { tone, text, detail: opts.detail || '', retryable: Boolean(opts.retryable) };
-  if (bannerTimer) clearTimeout(bannerTimer);
-  if (!opts.sticky && tone !== 'error') {
-    bannerTimer = setTimeout(() => {
-      statusBanner.value = null;
-    }, opts.duration || 3600);
-  }
-}
-
-function pushUndo(label, kind, item, index, cardKey = '') {
-  undoState.value = { label, kind, item: snapshot(item), index, cardKey };
-  if (undoTimer) clearTimeout(undoTimer);
-  undoTimer = setTimeout(() => { undoState.value = null; }, 6000);
-}
-
 function performUndo() {
-  if (!undoState.value || isReadOnlyBlocked.value) return;
-  const { label, kind, item, index, cardKey } = undoState.value;
-  const list = kind === 'rules' ? getXrayContainer(cardKey)?.rules : profiles.value[kind];
-  if (!list || list.some(c => c.id === item.id)) {
-    showBanner('warn', '原位置已不存在或编号已被使用，无法撤销删除。');
-    return;
-  }
-  list.splice(Math.min(index, list.length), 0, item);
-  undoState.value = null;
-  clearTimeout(undoTimer);
-  markDirty();
-  showBanner('info', `已撤销删除：${label}`);
+  store.performUndo(getXrayContainer);
 }
 
-function syncFromBridge() {
-  const b = props.bridge;
-  skin.value = b.getSkin?.() || 'ASUSWRT';
-  const rawMode = b.getMainMode?.();
-  if (rawMode !== undefined && rawMode !== null && rawMode !== '') {
-    const parsedMode = Number(rawMode);
-    if (Number.isFinite(parsedMode)) mainMode.value = parsedMode;
-  }
-  ipv6Requested.value = Boolean(b.getProxyIpv6?.());
-  const current = b.getCurrentNode?.();
-  nodes.value = b.getNodes();
-  currentNode.value = resolveNodeTarget({ kind: 'main' }, nodes.value, current).node || null;
-  presets.value = b.getPresets();
-  slots.value = b.getSlots?.();
-  occupiedPorts.value = b.getOccupiedPorts?.();
-  catalogRev.value = b.getCatalogRev?.() ?? catalogRev.value;
-  rulesetRev.value = b.getRulesetRev?.() ?? rulesetRev.value;
-  lanDevices.value = b.getLanDevices?.() || [];
-  tailscalePeers.value = b.getTailscalePeers?.() || [];
-  presetMeta.value = b.getPresetMeta?.() || {};
-  if (loadState.value !== 'ok' || !b.bindEditor) rawTrafficStats.value = b.getTrafficStats?.() || {};
-  capabilities.value = b.getCapabilities?.() || null;
-  limits.value = b.getLimits?.() || { ...DEFAULT_LIMITS };
-  if (loadState.value === 'ok') invalidateAcknowledgements();
-}
-
-async function hydrateCatalogInBackground(seq, expectedCatalogRev) {
-  if (typeof props.bridge?.loadCatalog !== 'function') {
-    catalogReady.value = true;
-    return;
-  }
-  try {
-    const cat = await props.bridge.loadCatalog();
-    if (seq !== loadSeq) return;
-    if (expectedCatalogRev && cat.catalogRev && cat.catalogRev !== expectedCatalogRev) {
-      catalogReady.value = true;
-      await reloadFromBridge();
-      return;
-    }
-    if (Array.isArray(cat.nodes)) nodes.value = cat.nodes;
-    if (Array.isArray(cat.lanDevices)) lanDevices.value = cat.lanDevices;
-    if (Array.isArray(cat.tailscalePeers)) tailscalePeers.value = cat.tailscalePeers;
-    if (cat.presetMeta && typeof cat.presetMeta === 'object') presetMeta.value = cat.presetMeta;
-    if (runningContext.value && typeof runningContext.value === 'object') {
-      const rNodes = Array.isArray(cat.runningNodes) ? cat.runningNodes : cat.nodes;
-      if (Array.isArray(rNodes)) runningContext.value = { ...runningContext.value, nodes: snapshot(rNodes) };
-    }
-    catalogReady.value = true;
-  } catch {
-    if (seq === loadSeq) catalogReady.value = true;
-  }
-}
-
-async function ensureCatalogReady() {
-  if (catalogReady.value || !catalogPromise) return;
-  try { await catalogPromise; } catch {}
-}
-
-async function reloadFromBridge() {
-  if (saving.value) return;
-  const seq = ++loadSeq;
-  previewSeq++;
-  planning.value = false;
-  catalogPromise = null;
-  catalogReady.value = true;
-  loadState.value = 'loading';
-  loadErrorMsg.value = '';
-  diagnosticRaw.value = null;
-  if (!bridgeReady(props.bridge, props.productionGuard)) {
-    loadState.value = 'no_bridge';
-    loadErrorMsg.value = '当前宿主不支持统一设备配置，请升级插件后刷新页面。';
-    return;
-  }
-  try {
-    syncFromBridge();
-    if (!unsub && typeof props.bridge.onUpdate === 'function') {
-      unsub = props.bridge.onUpdate(syncFromBridge);
-    }
-    const useFast = typeof props.bridge.loadCatalog === 'function';
-    const res = await props.bridge.loadProfiles(useFast ? { stage: 'fast' } : undefined);
-    if (seq !== loadSeq) return;
-    diagnosticRaw.value = res?.profiles ?? res ?? null;
-    const result = readLoadedProfiles(res);
-    if (result.error) {
-      loadState.value = result.error;
-      loadErrorMsg.value = result.message;
-      return;
-    }
-    if (!runningContextReady(res.runningContext)) {
-      loadState.value = 'error';
-      loadErrorMsg.value = '缺少有效的运行上下文，无法核对变更，请刷新后重试。';
-      return;
-    }
-    diagnosticRaw.value = null;
-    profiles.value = snapshot(result.saved);
-    catalogRev.value = res.catalogRev ?? catalogRev.value;
-    rulesetRev.value = res.rulesetRev ?? rulesetRev.value;
-    savedProfiles.value = result.saved;
-    runningProfiles.value = result.running;
-    runningContext.value = snapshot(res.runningContext);
-    savedRev.value = res.savedRev;
-    appliedRev.value = res.appliedRev;
-    runtimeState.value = res.runtimeState;
-    const initLat = props.bridge.getLatencies?.();
-    if (initLat && typeof initLat === 'object' && Object.keys(initLat).length) {
-      nodeLatencies.value = { ...initLat };
-    }
-    setExpandedCard(pickInitialOpenCard(), false);
-    undoState.value = null;
-    statusBanner.value = null;
-    unresolved.value = null;
-    editGen.value++;
-    loadState.value = 'ok';
-    props.bridge.onReady?.();
-    if (res.partialCatalog && typeof props.bridge.loadCatalog === 'function') {
-      catalogReady.value = false;
-      catalogPromise = hydrateCatalogInBackground(seq, res.catalogRev);
-    }
-  } catch (err) {
-    if (seq !== loadSeq) return;
-    loadState.value = 'error';
-    loadErrorMsg.value = `加载配置异常：${err?.message || String(err)}`;
-  }
-}
-
-function triggerEditorApply() {
-  if (unresolved.value) return checkApplyStatus();
-  if (isReadOnlyBlocked.value) return;
-  if (!dirty.value) return showBanner('info', '未检测到分流更改，已跳过重载。');
-  if (runtimeState.value === 'disabled') return handleSaveDraft();
-  return handleDirectApply();
-}
-
-let unsub = null;
+let detachStore = null;
 onMounted(async () => {
-  props.bridge?.bindEditor?.({
-    locate: locateTarget,
-    unsaved: () => unsaved.value,
-    pending: () => !!(saving.value || planning.value || unresolved.value),
-    stats: data => { rawTrafficStats.value = data; },
-    latencies: map => { if (map && typeof map === 'object') nodeLatencies.value = { ...map }; },
-    apply: triggerEditorApply,
-    preview: triggerEditorApply,
-  });
-  return reloadFromBridge();
+  detachStore = store.attach(locateTarget);
+  await detachStore.ready;
+  if (loadState.value === 'ok' && !expandedCardId.value) {
+    setExpandedCard(pickInitialOpenCard(), false);
+  }
+});
+
+watch(loadState, (val) => {
+  if (val === 'ok' && !expandedCardId.value) {
+    setExpandedCard(pickInitialOpenCard(), false);
+  }
 });
 
 onBeforeUnmount(() => {
-  loadSeq++;
-  previewSeq++;
-  if (unsub) unsub();
-  if (bannerTimer) clearTimeout(bannerTimer);
-  if (undoTimer) clearTimeout(undoTimer);
+  if (detachStore) detachStore();
   if (locateTimer) clearTimeout(locateTimer);
-  if (feedbackTimer) clearTimeout(feedbackTimer);
 });
-
-function setGlobalAck(card, gate, enabled) {
-  card.global_ack = enabled;
-  card.global_ack_digest = enabled ? globalRiskKey(profiles.value, card, gate, context.value) : '';
-}
-
-function invalidateAcknowledgements() {
-  const check = (card, gate) => {
-    if (!card.global_ack) return;
-    if (!globalAcknowledged(profiles.value, card, gate, context.value) ||
-        hasCnDirectProtection(card.rules, presets.value)) setGlobalAck(card, gate, false);
-  };
-  for (const card of profiles.value.devices) check(card, card.gate);
-  check(profiles.value.remaining_xray, profiles.value.default_gate);
-}
-
-function markDirty() {
-  invalidateAcknowledgements();
-  editGen.value += 1;
-  profiles.value.updated_at = Math.floor(Date.now() / 1000);
-}
 
 // ==================== Locate & Expand Helper ====================
 async function locateTarget({ cardId, ruleId = '' }) {
@@ -516,15 +261,15 @@ async function locateTarget({ cardId, ruleId = '' }) {
 
 // Each policy card owns one position, one gate, 0..N device members and one rule set.
 async function openAddDevice() {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'create', copy: false, card: null };
 }
 async function openEditDevice(card) {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'edit', copy: false, card };
 }
 async function openManageMembers(card) {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'members', copy: false, card };
 }
 function handleToggleMember({ cardId, memberId }) {
@@ -544,11 +289,11 @@ function handleRemoveMember({ cardId, memberId }) {
   showBanner('info', `已从【${cardDisplayName(card)}】移出设备「${removed.label || removed.ip || removed.mac}」`);
 }
 async function openExportTemplate(card) {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   templateModal.value = { open: true, mode: 'export', card };
 }
 async function openImportTemplate() {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   templateModal.value = { open: true, mode: 'import', card: null };
 }
 function handleImportCard(card) {
@@ -654,7 +399,7 @@ function getXrayContainer(cardKey) {
 }
 
 async function openAddRule(cardKey) {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   const box = getXrayContainer(cardKey);
   if (!box) return;
   ruleModal.value = {
@@ -669,7 +414,7 @@ async function openAddRule(cardKey) {
   };
 }
 async function openEditRule(cardKey, rule) {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   const box = getXrayContainer(cardKey);
   if (!box) return;
   ruleModal.value = {
@@ -684,7 +429,7 @@ async function openEditRule(cardKey, rule) {
   };
 }
 async function openEditDefault(cardKey) {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!catalogReady.value) await ensureCatalogReady();
   const box = getXrayContainer(cardKey);
   if (!box) return;
   ruleModal.value = {
@@ -771,7 +516,7 @@ function openIngressGuide(tab = 'overview') {
   guideModal.value = { open: true, tab: tab || 'overview' };
 }
 async function toggleTracer() {
-  if (!showTracer.value && !catalogReady.value && catalogPromise) await ensureCatalogReady();
+  if (!showTracer.value && !catalogReady.value) await ensureCatalogReady();
   showTracer.value = !showTracer.value;
 }
 
@@ -840,253 +585,6 @@ function handleAckGlobal(cardKey) {
   box.setGlobalAck(true);
   markDirty();
   showBanner('info', `已确认【${box.title}】采用纯全局代理`);
-}
-
-// ==================== Direct Apply & Draft Save ====================
-function snapshotCurrent(tx) {
-  return tx.gen === editGen.value && tx.baseRev === savedRev.value && tx.appliedRev === appliedRev.value &&
-    tx.contextKey === planContextKey(context.value) && JSON.stringify(tx.profiles) === JSON.stringify(profiles.value);
-}
-
-function toRequest(tx) {
-  const { requestId, baseRev, planId, candidateDigest, profiles } = tx;
-  return { requestId, baseRev, planId, candidateDigest, profiles: snapshot(profiles) };
-}
-
-let feedbackTimer = 0;
-function showFallbackFeedback(next) {
-  if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = 0; }
-  applyFeedback.value = next;
-  if (next.open && next.kind === 'toast' && !next.running) {
-    feedbackTimer = setTimeout(() => { applyFeedback.value.open = false; }, 3800);
-  }
-}
-
-function tierTitles(tier) {
-  if (tier === 0) return { busy: '正在更新高级分流配置', done: '高级分流配置已更新' };
-  if (tier === 1) return { busy: '正在热更新分流规则', done: '分流规则已热更新' };
-  if (tier === 2) return { busy: '正在热更新分流与防火墙', done: '分流配置已热更新' };
-  return { busy: '正在热重载分流与 DNS', done: '分流与 DNS 已热更新' };
-}
-
-async function prepareTransaction(draft = false) {
-  if (isReadOnlyBlocked.value || unresolved.value || saving.value) return null;
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
-  syncFromBridge();
-  const struct = validateProfileStructure(profiles.value);
-  if (!struct.ok) {
-    const first = struct.errors?.[0];
-    showBanner('error', first?.message || '配置存在无效字段，请检查后重试。', { sticky: true });
-    if (first?.cardId) locateTarget({ cardId: first.cardId, ruleId: first.ruleId || '' });
-    return null;
-  }
-  const seq = ++previewSeq;
-  planning.value = true;
-  const tx = {
-    gen: editGen.value, profiles: snapshot(profiles.value), contextKey: planContextKey(context.value),
-    baseRev: savedRev.value, appliedRev: appliedRev.value, context: snapshot(context.value),
-  };
-  try {
-    const plan = await props.bridge.planChanges({ baseRev: tx.baseRev, profiles: snapshot(tx.profiles) });
-    if (seq !== previewSeq) return null;
-    if (!snapshotCurrent(tx)) {
-      showBanner('warn', '配置或节点目录已变化，请重新操作。', { sticky: true });
-      return null;
-    }
-    if (plan?.conflict) {
-      runtimeState.value = 'conflict';
-      showBanner('warn', plan.message || '配置已更新，请重新载入后核对。', { sticky: true });
-      return null;
-    }
-    if (!planMatches(plan, tx)) throw new Error('未收到有效的执行计划，请核对宿主版本。');
-    if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true)) {
-      const first = plan.errors?.[0];
-      showBanner('error', first?.message || '配置校验未通过，未应用更改。', { sticky: true });
-      if (first?.cardId) locateTarget({ cardId: first.cardId, ruleId: first.ruleId || '' });
-      return null;
-    }
-    return {
-      requestId: uid('req'), gen: tx.gen, context: tx.context,
-      profiles: tx.profiles, baseRev: tx.baseRev, appliedRev: tx.appliedRev,
-      candidateDigest: plan.candidateDigest, planId: plan.planId,
-      tier: plan.tier, needsRestart: Boolean(plan.needsRestart || plan.tier === 4),
-    };
-  } catch (err) {
-    if (seq === previewSeq) showBanner('error', `校验失败，未提交。 ${err.message || err}`);
-    return null;
-  } finally {
-    if (seq === previewSeq) planning.value = false;
-  }
-}
-
-async function handleSaveDraft() {
-  const tx = await prepareTransaction(true);
-  if (!tx) return;
-  saving.value = true;
-  try {
-    const res = await props.bridge.saveProfiles(toRequest(tx));
-    if (res?.conflict) {
-      runtimeState.value = 'conflict';
-      showBanner('warn', res.message || '检测到并发编辑冲突，您的本地修改已保留。', { sticky: true });
-    } else if (res?.ok === true && isRevision(res.savedRev) && res.savedRev > tx.baseRev &&
-      (!res.requestId || res.requestId === tx.requestId) &&
-      res.baseRev === tx.baseRev && res.candidateDigest === tx.candidateDigest && res.planId === tx.planId) {
-      savedRev.value = res.savedRev;
-      savedProfiles.value = { ...tx.profiles, rev: res.savedRev };
-      profiles.value.rev = res.savedRev;
-      if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
-      showBanner('info', editGen.value === tx.gen ? res.message || '草稿已暂存' : '已暂存提交前版本，后续编辑尚未保存。');
-    } else {
-      showBanner('error', res?.ok === false && res.message || '未确认草稿保存结果，请核对配置版本。');
-    }
-  } catch (err) {
-    showBanner('error', `暂存未确认，已保留本地修改。 ${err.message || err}`);
-  } finally {
-    saving.value = false;
-  }
-}
-
-async function discardDraft() {
-  if (isReadOnlyBlocked.value || saving.value || unresolved.value || !draftPending.value) return;
-  if (!window.confirm('放弃暂存草稿以及尚未保存的本地修改，恢复当前运行版？')) return;
-  const gen = editGen.value;
-  const baseRev = savedRev.value;
-  saving.value = true;
-  try {
-    const res = await props.bridge.discardDraft({ baseRev });
-    if (res?.ok !== true || !isRevision(res.savedRev) || res.savedRev <= baseRev || res.savedRev !== res.appliedRev) {
-      throw new Error(res?.message || '未确认放弃草稿，请检查修订号。');
-    }
-    savedRev.value = appliedRev.value = res.savedRev;
-    runningProfiles.value.rev = res.savedRev;
-    savedProfiles.value = snapshot(runningProfiles.value);
-    if (gen === editGen.value) profiles.value = snapshot(runningProfiles.value);
-    profiles.value.rev = res.savedRev;
-    undoState.value = null;
-    if (runtimeState.value !== 'disabled') runtimeState.value = 'applied';
-    showBanner('info', gen === editGen.value ? '已放弃草稿，继续使用当前运行版。' : '已放弃暂存草稿，后续编辑仍保留在本地。');
-  } catch (err) {
-    showBanner('error', err.message || '放弃草稿失败。');
-  } finally {
-    saving.value = false;
-  }
-}
-
-function acceptReceipt(tx, res) {
-  if (!validReceipt(res, tx)) return false;
-  unresolved.value = null;
-  if (res.ok) {
-    savedRev.value = res.savedRev;
-    appliedRev.value = res.appliedRev;
-    savedProfiles.value = { ...snapshot(tx.profiles), rev: res.savedRev };
-    runningProfiles.value = snapshot(savedProfiles.value);
-    runningContext.value = snapshot(tx.context);
-    profiles.value.rev = res.savedRev;
-    runtimeState.value = 'applied';
-    if (editGen.value === tx.gen) showBanner('success', res.message || '配置已保存并生效',
-      { detail: res.tier === 4 ? '已完成受控重启，运行修订 #' + res.appliedRev :
-        res.tier > 0 ? '已热重载，运行修订 #' + res.appliedRev : '运行修订 #' + res.appliedRev });
-    else showBanner('warn', '已生效本次提交，应用期间的后续编辑仍待应用。', { sticky: true });
-  } else if (res.status === 'conflict') {
-    runtimeState.value = 'conflict';
-    showBanner('warn', res.message || '检测到并发编辑冲突，您的本地草稿已保留。', { sticky: true, retryable: true });
-  } else if (res.status === 'failed_rollback_error') {
-    runtimeState.value = 'rollback_failed';
-    lastAffectedServices.value = res.affectedServices || [];
-    showBanner('error', res.message || '回滚异常，请检查路由器日志。', {
-      sticky: true, retryable: true,
-      detail: lastAffectedServices.value.length ? `受影响服务：${lastAffectedServices.value.join('、')}` : '',
-    });
-  } else {
-    const restored = res.status === 'failed_rolled_back';
-    runtimeState.value = restored ? 'rolled_back' : 'failed';
-    showBanner('error', res.message || (restored ? '应用失败，已恢复上一版配置。' : '应用失败，已保留本地修改。'), {
-      sticky: true, retryable: true,
-    });
-  }
-  return true;
-}
-
-async function checkApplyStatus() {
-  const tx = unresolved.value;
-  if (!tx || saving.value) return;
-  saving.value = true;
-  try {
-    const status = await props.bridge.getApplyStatus?.(tx.requestId);
-    if (status?.done === true && acceptReceipt(tx, status.result)) return;
-  } catch {
-    // A failed status read cannot prove that the router rolled back.
-  } finally {
-    saving.value = false;
-  }
-  showBanner('warn', '应用结果仍未确认，请查询原请求状态，暂勿重复提交。', { sticky: true, detail: tx.requestId });
-}
-
-async function handleDirectApply() {
-  const tx = await prepareTransaction(false);
-  if (!tx) return;
-  const ui = props.bridge?.ui;
-  const useLogWindow = tx.needsRestart || tx.tier === 4;
-  const titles = tierTitles(tx.tier);
-  saving.value = true;
-  runtimeState.value = 'applying';
-  lastAffectedServices.value = [];
-  if (useLogWindow) {
-    if (ui?.openRestartLog) ui.openRestartLog(mainMode.value);
-    else showFallbackFeedback({ open: true, kind: 'log', running: true, title: '正在受控重启服务', detail: '', lines: ['正在生成并应用高级分流运行配置，服务将短时重启…'] });
-  } else {
-    if (ui?.showHotToast) ui.showHotToast({ running: true, tier: tx.tier, title: titles.busy, step: '正在应用候选配置并核验运行状态' });
-    else showFallbackFeedback({ open: true, kind: 'toast', running: true, title: titles.busy, detail: '正在应用候选配置并核验运行状态', lines: [] });
-  }
-  try {
-    const res = await props.bridge.applyChanges(toRequest(tx));
-    if (acceptReceipt(tx, res)) {
-      if (useLogWindow) {
-        const note = res.ok ? '' : (res.message || '应用失败，请检查上方日志。');
-        if (ui?.finishRestartLog) ui.finishRestartLog(Boolean(res.ok), note);
-        else showFallbackFeedback({
-          open: true, kind: 'log', running: false,
-          title: res.ok ? '受控重启已完成' : '受控重启未成功',
-          detail: note,
-          lines: res.ok
-            ? ['生成并校验 Xray、防火墙与分流运行配置…', '已重启核心与防火墙并完成连通性核验。', `运行修订 #${res.appliedRev} 已生效。`]
-            : ['生成或校验运行配置未通过，已执行回滚。', note || '请检查配置后重试。'],
-        });
-      } else if (res.ok) {
-        const detail = res.tier > 0 ? `Xray 进程保持不变 · 运行修订 #${res.appliedRev}` : `运行修订 #${res.appliedRev}`;
-        if (ui?.showHotToast) ui.showHotToast({ running: false, tier: tx.tier, title: titles.done, detail });
-        else showFallbackFeedback({ open: true, kind: 'toast', running: false, title: titles.done, detail, lines: [] });
-      } else {
-        if (ui?.hideHotToast) ui.hideHotToast();
-        else applyFeedback.value.open = false;
-      }
-      return;
-    }
-  } catch {
-    // A request can time out after the backend already committed it.
-  } finally {
-    saving.value = false;
-  }
-  if (useLogWindow) {
-    if (ui?.finishRestartLog) ui.finishRestartLog(false, '连接中断或未收到回执，正在查询原请求结果…');
-    else applyFeedback.value.open = false;
-  } else {
-    if (ui?.hideHotToast) ui.hideHotToast();
-    else applyFeedback.value.open = false;
-  }
-  unresolved.value = tx;
-  runtimeState.value = 'unknown';
-  await checkApplyStatus();
-}
-
-function downloadDiagnosticJson() {
-  const blob = new Blob([JSON.stringify(diagnosticRaw.value, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `shunt_profiles_diag_${Date.now()}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 </script>
 
@@ -1219,6 +717,8 @@ function downloadDiagnosticJson() {
             :shared-only="item.pinned && remainingDirect && sharesRemainingTree"
             :main-mode="mainMode"
             :nodes="displayNodes"
+            :node-groups="nodeGroups"
+            :observatory="observatory"
             :current-node="displayCurrentNode"
             :presets="presets"
             :traffic-stats="rawTrafficStats"
@@ -1342,6 +842,7 @@ function downloadDiagnosticJson() {
           :tailscale-peers="tailscalePeers"
           :devices="profiles.devices"
           :nodes="displayNodes"
+          :node-groups="nodeGroups"
           :current-node="displayCurrentNode"
           :presets="presets"
           :preset-meta="presetMeta"
@@ -1356,6 +857,7 @@ function downloadDiagnosticJson() {
           :mode="templateModal.mode"
           :card="templateModal.card"
           :nodes="displayNodes"
+          :node-groups="nodeGroups"
           :current-node="displayCurrentNode"
           :presets="presets"
           :lan-devices="lanDevices"
@@ -1376,6 +878,7 @@ function downloadDiagnosticJson() {
           :inbound-tag="ruleModal.inboundTag"
           :card-gate="ruleModal.cardGate"
           :nodes="displayNodes"
+          :node-groups="nodeGroups"
           :current-node="displayCurrentNode"
           :presets="presets"
           :preset-meta="presetMeta"

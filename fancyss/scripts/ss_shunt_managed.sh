@@ -4,7 +4,7 @@
 # never executable text, a DBus draft, or a list reconstructed from ListRule.
 
 hot_check_witnesses() {
-	local inbound network port domain ip protocol target result
+	local inbound network port domain ip protocol target result allowed got
 	[ -s "$1" ] || return 1
 	while IFS='|' read -r inbound network port domain ip protocol target; do
 		set -- routing-test-route --server "$XRAY_API_SERVER" --inbound-tag "$inbound" --network "$network" --port "$port"
@@ -12,10 +12,25 @@ hot_check_witnesses() {
 		[ -z "$ip" ] || set -- "$@" --ip "$ip"
 		[ -z "$protocol" ] || set -- "$@" --protocol "$protocol"
 		result=$(run "$XAPI_TOOL_BIN" "$@") || return 1
-		[ "$result" = "{\"outbound_tag\":\"$target\"}" ] || {
-			hot_log "试路由与预期不符，入口 $inbound，$network/$port。"
-			return 1
-		}
+		case "$target" in
+		@*:*)
+			allowed="${target#*:}"
+			got=$(printf '%s' "$result" | jq -er '.outbound_tag | strings | select(length>0)' 2>/dev/null) || {
+				hot_log "试路由均衡组结果异常，入口 $inbound，$network/$port。"
+				return 1
+			}
+			case ",$allowed," in
+			*",$got,"*) ;;
+			*)
+				hot_log "试路由均衡组出口 $got 不在预期成员集合内，入口 $inbound，$network/$port。"
+				return 1 ;;
+			esac ;;
+		*)
+			[ "$result" = "{\"outbound_tag\":\"$target\"}" ] || {
+				hot_log "试路由与预期不符，入口 $inbound，$network/$port。"
+				return 1
+			} ;;
+		esac
 	done <"$1"
 }
 
@@ -106,6 +121,7 @@ hot_probe_added() {
 			($added|split("\n")|map(select(length>0))) as $a |
 			($a | map(. as $t | select(
 				all($root.routing.rules[]; .outboundTag != $t) and
+				all($root.routing.balancers[]?; (.fallbackTag != $t) and all(.selector[]?; . != $t and . != ("=" + $t))) and
 				any($root.outbounds[]; (.tag as $ct | ($a|index($ct)!=null)) and
 					(.streamSettings.sockopt.dialerProxy == $t or .proxySettings.tag == $t))
 			))) | join(" ")
@@ -159,14 +175,14 @@ hot_managed_prepare() {
 	# a reused tag. Resolve both chain encodings in dependency-first order.
 	jq -e --slurpfile old "$HOT_WORK/old.json" --rawfile live "$HOT_WORK/before.tags" --arg mode "${3:-}" '
 		def indexUnique: select((map(.tag)|unique|length)==length) | INDEX(.tag);
-		def fixed: del(.routing.rules,.outbounds);
+		def fixed: if $mode=="host" then del(.routing.rules,.routing.balancers,.outbounds) else del(.routing.rules,.outbounds) end;
 		def edges: [.proxySettings.tag,.streamSettings.sockopt.dialerProxy] | map(select(.!=null and .!=""));
 		$old[0] as $base | . as $want |
 		def main_rule_match($r):
 			$mode=="host" and
 			(($r.ruleTag // "") | IN("fss_socks_in","fss_current_main")) and
-			($r.outboundTag | type=="string" and test("^proxy[1-9][0-9]*$")) and
-			any($base.routing.rules[]; .ruleTag==$r.ruleTag and del(.outboundTag)==($r|del(.outboundTag)));
+			((($r.outboundTag // "") | test("^proxy[1-9][0-9]*$")) or (($r.balancerTag // "") | test("^bal_[a-zA-Z0-9_-]+$"))) and
+			any($base.routing.rules[]; .ruleTag==$r.ruleTag and del(.outboundTag,.balancerTag)==($r|del(.outboundTag,.balancerTag)));
 		select(fixed==($base|fixed)) |
 		select(all(.routing.rules[]; . as $r |
 			((.ruleTag//"")|startswith("fss_m_")) or (($base.routing.rules|index($r))!=null) or main_rule_match($r))) |
@@ -204,7 +220,8 @@ hot_managed_prepare() {
 			jq -e --slurpfile want "$candidate" --slurpfile rep "$HOT_WORK/replacements" '
 				($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
 				($rep | INDEX(.tag)) as $r |
-				.routing.rules |= map(if $m[.ruleTag // ""] then .outboundTag = $m[.ruleTag].outboundTag else . end) |
+				.routing.rules |= map(if $m[.ruleTag // ""] then $m[.ruleTag] else . end) |
+				(if ($want[0].routing | has("balancers")) then .routing.balancers = $want[0].routing.balancers else del(.routing.balancers) end) |
 				.outbounds |= map(if $r[.tag] then $r[.tag] else . end)
 			' "$HOT_WORK/next.json" >"$HOT_WORK/next.main.json" && mv "$HOT_WORK/next.main.json" "$HOT_WORK/next.json" || return 2
 		fi
@@ -212,8 +229,9 @@ hot_managed_prepare() {
 		jq -e --slurpfile want "$candidate" --slurpfile add "$HOT_WORK/additions" --slurpfile rep "$HOT_WORK/replacements" '
 			($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
 			($rep | INDEX(.tag)) as $r |
-			select(($m|length)>0) |
-			.routing.rules |= map(if $m[.ruleTag // ""] then .outboundTag = $m[.ruleTag].outboundTag else . end) |
+			select(($m|length)>0 or (($want[0].routing.balancers // null) != (.routing.balancers // null))) |
+			.routing.rules |= map(if $m[.ruleTag // ""] then $m[.ruleTag] else . end) |
+			(if ($want[0].routing | has("balancers")) then .routing.balancers = $want[0].routing.balancers else del(.routing.balancers) end) |
 			.outbounds |= (map(if $r[.tag] then $r[.tag] else . end) + $add) |
 			select(([.outbounds[].tag]|unique|length)==(.outbounds|length))
 		' "$XRAY_CONFIG" >"$HOT_WORK/next.json" || return 2
@@ -257,7 +275,11 @@ hot_managed_plan_retirement() {
 			else .stack[$t]=true |
 				reduce ($all[$t] | (.proxySettings.tag,.streamSettings.sockopt.dialerProxy)|strings|select(length>0)) as $d
 					(.;visit($d)) | .stack[$t]=false | .seen[$t]=true | .order+=[$t] end;
-		([.routing.rules[].outboundTag | select(.!=null)] - [(.api.tag//"api")]) as $targets |
+		(.api.tag // "api") as $api_tag |
+		(([.routing.rules[].outboundTag | select(.!=null)] +
+		  [.routing.balancers[]? | (.fallbackTag // empty), (.selector[]? | ltrimstr("="))] +
+		  [.burstObservatory.subjectSelector[]? | ltrimstr("=")]) |
+		 map(select(type=="string" and length>0)) | unique - [$api_tag]) as $targets |
 		(([$out[].tag] - $ours) + (if $mode=="host" then [] else [$out[0].tag] end) + $targets + [$want[0].outbounds[].tag]) as $roots |
 		(reduce $roots[] as $t ({stack:{},seen:{},order:[]};visit($t))) as $live |
 		(reduce $out[].tag as $t ($live;visit($t))) as $sorted |

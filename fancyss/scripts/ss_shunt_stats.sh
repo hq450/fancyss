@@ -9,9 +9,14 @@ ss_basic_mode="$(dbus get ss_basic_mode 2>/dev/null)"
 
 OUTPUT_FILE="/tmp/upload/ss_shunt_stats.json"
 XRAY_CONFIG_FILE="/koolshare/ss/xray.json"
+HOST_CORE_FILE=""
 if [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] && [ -f /tmp/fancyss-host/active ]; then
 	read -r host_slot </tmp/fancyss-host/active
-	case "$host_slot" in a|b) XRAY_CONFIG_FILE="/tmp/fancyss-host/$host_slot/xray.json" ;; esac
+	case "$host_slot" in a|b)
+		XRAY_CONFIG_FILE="/tmp/fancyss-host/$host_slot/xray.json"
+		HOST_CORE_FILE="/tmp/fancyss-host/$host_slot/core.json"
+		;;
+	esac
 fi
 XRAY_API_SERVER="127.0.0.1:10085"
 OUTPUT_MODE="${1:-api}"
@@ -176,19 +181,40 @@ is_xray_api_ready() {
 	fss_named_listener tcp 10085 xray local4 >/dev/null
 }
 
+collect_observatory_payload() {
+	local xapi_tool="$1" bal_csv=""
+	[ -n "${xapi_tool}" ] || return 0
+	if [ -s "${HOST_CORE_FILE}" ]; then
+		grep -q '"observatory":true' "${HOST_CORE_FILE}" 2>/dev/null || return 0
+		bal_csv="$(jq -r '(.balancers // []) | join(",")' "${HOST_CORE_FILE}" 2>/dev/null || true)"
+	elif grep -q '"ObservatoryService"' "${XRAY_CONFIG_FILE}" 2>/dev/null; then
+		bal_csv="$(jq -r '(.routing.balancers // []) | map(.tag) | join(",")' "${XRAY_CONFIG_FILE}" 2>/dev/null || true)"
+	else
+		return 0
+	fi
+	if [ -n "${bal_csv}" ]; then
+		run "${xapi_tool}" observatory-status --server "${XRAY_API_SERVER}" --balancers "${bal_csv}" 2>/dev/null || true
+	else
+		run "${xapi_tool}" observatory-status --server "${XRAY_API_SERVER}" 2>/dev/null || true
+	fi
+}
+
 collect_stats_payload() {
-	local xapi_tool=""
+	local xapi_tool="" obs_json=""
 	local xray_bin="$1"
 	if xapi_tool="$(pick_xapi_tool 2>/dev/null)"; then
+		obs_json="$(collect_observatory_payload "${xapi_tool}")"
+		[ -n "${obs_json}" ] || obs_json="null"
 		# xapi-tool totals include direct, block and API outbounds.
 		# Count each physical proxy tag once, even if several cards share it.
 		run "${xapi_tool}" stats-query --server "${XRAY_API_SERVER}" --pattern "outbound>>>" 2>/dev/null |
-			jq -ces 'select(length==1)|.[0]|select(.summary.traffic_ready==1 and (.stats|type=="object"))|
+			jq -ces --argjson obs "${obs_json}" 'select(length==1)|.[0]|select(.summary.traffic_ready==1 and (.stats|type=="object"))|
 			[.stats|to_entries[]|select(.key|test("^proxy[0-9]+$"))|.value] as $p |
 			.summary.total_uplink=([$p[].uplink]|add//0) |
 			.summary.total_downlink=([$p[].downlink]|add//0) |
 			.summary.total_traffic=(.summary.total_uplink+.summary.total_downlink) |
-			.summary.proxy_count=($p|length) | .ok=1 | .enabled=1 | .updated_at=(now|floor)'
+			.summary.proxy_count=($p|length) | .ok=1 | .enabled=1 | .updated_at=(now|floor) |
+			(if $obs != null then .observatory = $obs else . end)'
 		return $?
 	fi
 	run "${xray_bin}" api statsquery --server="${XRAY_API_SERVER}" 2>/dev/null | awk '
@@ -380,11 +406,13 @@ main() {
 	local uptime_secs="-1"
 	local uptime_text=""
 
-	[ "${ss_basic_mode}" = "7" ] || {
-		write_empty_payload 0 1
-		emit_response "ok"
-		return 0
-	}
+	if [ "${ss_basic_mode}" != "7" ]; then
+		if [ ! -s "${XRAY_CONFIG_FILE}" ] || ! grep -q '"StatsService"' "${XRAY_CONFIG_FILE}" 2>/dev/null; then
+			write_empty_payload 0 1
+			emit_response "ok"
+			return 0
+		fi
+	fi
 	pid="$(get_main_xray_pid)"
 	if [ -z "${pid}" ]; then
 		write_process_state_payload 1 1 0 "" -1 "xray not running!"
