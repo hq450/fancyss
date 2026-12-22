@@ -1,5 +1,7 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, provide, onMounted, onBeforeUnmount } from 'vue';
+import FssIcon from './FssIcon.vue';
+import HintLabel from './HintLabel.vue';
 import NodeProtocolForm from './NodeProtocolForm.vue';
 import {
   MAIN_MODE_OPTIONS,
@@ -24,11 +26,21 @@ const {
   mainTarget,
   nodesHostSnapshot,
   accountHostSnapshot,
+  nodeDisplayIndexMap,
   syncNodesHost,
   openAddNodeModal,
   openEditNodeModal,
   openQrModal,
+  openHintModal,
 } = store;
+
+provide('fssSkin', skin);
+provide('fssOpenHint', openHintModal);
+provide('fssDisplayIndexMap', nodeDisplayIndexMap);
+
+function displayIdx(id) {
+  return nodeDisplayIndexMap.value.get(String(id || '')) || String(id || '');
+}
 
 const host = computed(() => props.bridge?.nodesHost || null);
 
@@ -214,8 +226,9 @@ async function handleSaveApply() {
 }
 
 function formatNodeOptLabel(n) {
+  const idx = displayIdx(n.id);
   const lat = n.latency && /^\d+$/.test(String(n.latency)) ? ` · ${n.latency}ms` : '';
-  return `【${n.typeLabel || '节点'}】${n.name}${lat}`;
+  return `${idx}. 【${n.typeLabel || '节点'}】${n.name}${lat}`;
 }
 </script>
 
@@ -238,8 +251,14 @@ function formatNodeOptLabel(n) {
       </div>
 
       <div class="fss-topbar-actions">
-        <button type="button" class="fss-btn fss-btn--sm" @click="host?.switchToNodesTab?.()">📋 节点管理</button>
-        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddNodeModal()">+ 添加节点</button>
+        <button type="button" class="fss-btn fss-btn--sm" @click="host?.switchToNodesTab?.()">
+          <FssIcon name="list" size="sm" />
+          <span>节点管理</span>
+        </button>
+        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddNodeModal()">
+          <FssIcon name="plus" size="sm" />
+          <span>添加节点</span>
+        </button>
       </div>
     </header>
 
@@ -275,6 +294,9 @@ function formatNodeOptLabel(n) {
                 type="text"
                 class="fss-input fss-acc-filter"
                 placeholder="快速过滤下拉列表..."
+                autocomplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
                 aria-label="过滤节点"
               />
             </div>
@@ -288,19 +310,21 @@ function formatNodeOptLabel(n) {
                 type="button"
                 class="fss-btn fss-btn--xs"
                 title="分享链接 / 二维码"
+                aria-label="分享二维码"
                 @click="handleOpenQr(selectedNodeId)"
-              >⌗</button>
+              ><FssIcon name="qr" size="xs" /></button>
               <button
                 type="button"
                 class="fss-btn fss-btn--xs"
                 title="在弹窗中编辑（含别名）"
+                aria-label="编辑节点"
                 @click="openEditNodeModal(selectedNodeId)"
-              >✎</button>
+              ><FssIcon name="edit" size="xs" /></button>
             </div>
           </div>
 
           <div class="fss-acc-field">
-            <span class="fss-acc-lbl">代理模式</span>
+            <span class="fss-acc-lbl"><HintLabel text="代理模式" hint-key="mode" /></span>
             <select v-model="selectedMode" class="fss-select" aria-label="选择代理模式" @change="onModeDropdownChange">
               <option
                 v-for="opt in MAIN_MODE_OPTIONS"
@@ -320,8 +344,8 @@ function formatNodeOptLabel(n) {
         <div class="fss-acc-card-head">
           <div class="fss-acc-card-title">
             <span class="fss-acc-dot" />
-            <strong>{{ form.name || `节点 #${selectedNodeId}` }}</strong>
-            <span class="fss-badge fss-badge--muted fss-mono">#{{ selectedNodeId }}</span>
+            <strong>{{ form.name || `节点 #${displayIdx(selectedNodeId)}` }}</strong>
+            <span class="fss-badge fss-badge--muted fss-mono" :title="`序号 ${displayIdx(selectedNodeId)} (内部 ID #${selectedNodeId})`">#{{ displayIdx(selectedNodeId) }}</span>
             <span v-if="formDirty" class="fss-badge fss-badge--warn">参数已改动</span>
           </div>
         </div>

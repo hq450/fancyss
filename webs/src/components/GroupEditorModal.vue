@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
+import HintLabel from './HintLabel.vue';
 import {
   DEFAULT_GROUP_PROBE,
   GROUP_FALLBACK_MODES,
@@ -334,7 +335,7 @@ function submit() {
           </div>
 
           <div class="fss-sub-block">
-            <div class="fss-sub-title">选择调度策略</div>
+            <div class="fss-sub-title"><HintLabel text="选择调度策略" hint-key="node_group_strategy" /></div>
             <div class="fss-strat-grid">
               <button
                 v-for="s in GROUP_STRATEGIES"

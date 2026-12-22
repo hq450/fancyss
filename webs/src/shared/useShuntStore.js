@@ -75,7 +75,31 @@ function createShuntStore(bridge, productionGuard = false) {
   const accountHostSnapshot = ref(null);
   const nodeEditorState = ref({ open: false, mode: 'add', nodeId: '' });
   const qrModalState = ref({ open: false, nodeId: '' });
+  const hintModalState = ref({ open: false, key: '' });
   const pendingGroupDraft = ref(null);
+
+  // Continuous user-facing display index (1..N) in exact logical display order.
+  // Keeps internal DBus IDs stable (zero cache flush / shunt rebind churn) while
+  // always showing contiguous 1, 2, 3, ..., N across add/delete/subscribe/reorder.
+  const nodeDisplayIndexMap = computed(() => {
+    const map = new Map();
+    let seq = 0;
+    const snap = nodesHostSnapshot.value;
+    if (snap && Array.isArray(snap.sections) && snap.sections.length) {
+      for (const sec of snap.sections) {
+        for (const n of sec.nodes || []) {
+          const id = String(n.id || '');
+          if (id && !map.has(id)) map.set(id, ++seq);
+        }
+      }
+      return map;
+    }
+    for (const n of displayNodes.value || []) {
+      const id = String(n.id || '');
+      if (id && !map.has(id)) map.set(id, ++seq);
+    }
+    return map;
+  });
 
   const nodeReferenceMap = computed(() => {
     const map = new Map();
@@ -178,6 +202,16 @@ function createShuntStore(bridge, productionGuard = false) {
 
   function closeQrModal() {
     qrModalState.value = { open: false, nodeId: '' };
+  }
+
+  function openHintModal(key) {
+    const k = String(key || '').trim();
+    if (!k) return;
+    hintModalState.value = { open: true, key: k };
+  }
+
+  function closeHintModal() {
+    hintModalState.value = { open: false, key: '' };
   }
 
   function openGroupCreatorWithDraft(draft) {
@@ -895,6 +929,8 @@ function createShuntStore(bridge, productionGuard = false) {
     accountHostSnapshot,
     nodeEditorState,
     qrModalState,
+    hintModalState,
+    nodeDisplayIndexMap,
     nodeReferenceMap,
     pendingGroupDraft,
     syncNodesHost,
@@ -903,6 +939,8 @@ function createShuntStore(bridge, productionGuard = false) {
     closeNodeEditorModal,
     openQrModal,
     closeQrModal,
+    openHintModal,
+    closeHintModal,
     openGroupCreatorWithDraft,
     consumePendingGroupDraft,
     proxyIpv6,

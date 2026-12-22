@@ -2071,7 +2071,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=13"></script>
-<script src="/res/ss-shunt-page.js?v=s06.9"></script>
+<script src="/res/ss-shunt-page.js?v=s06.10"></script>
 <style>
 #tablet_6, #tablet_2 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2, #fss_groups_v2 {width:100%;min-width:0;isolation:isolate}
@@ -14638,6 +14638,8 @@ function get_node_card_section_meta(c) {
 	var nodeId = c && c["node"] ? String(c["node"]) : "";
 	var raw = nodeId ? get_fss_raw_node(nodeId) : null;
 	var isSubscribe = raw && String(raw["_source"] || "") == "subscribe";
+	var subProf = isSubscribe && typeof get_subscription_profile_for_node === "function" ? get_subscription_profile_for_node(raw) : null;
+	var profileId = isSubscribe ? String((subProf && subProf.id) || (raw && raw["_profile_id"]) || "") : "";
 	var label = get_node_display_source_label(c);
 	var identity = (isSubscribe ? "subscribe:" : "local:") + label;
 	return {
@@ -14645,6 +14647,7 @@ function get_node_card_section_meta(c) {
 		displayLabel: get_node_card_section_display_label(label),
 		identity: identity,
 		key: get_node_card_section_key(identity),
+		profileId: profileId,
 		priority: isSubscribe ? 1 : 0
 	};
 }
@@ -14706,11 +14709,14 @@ function get_node_card_sections() {
 			sectionMap[meta.identity] = {
 				label: meta.displayLabel,
 				key: meta.key,
+				profileId: meta.profileId || "",
 				priority: meta.priority,
 				firstOrder: i,
 				nodes: []
 			};
 			sections.push(sectionMap[meta.identity]);
+		} else if (!sectionMap[meta.identity].profileId && meta.profileId) {
+			sectionMap[meta.identity].profileId = meta.profileId;
 		}
 		sectionMap[meta.identity].nodes.push({
 			conf: conf,
@@ -16035,6 +16041,7 @@ window.fssGetNodesHostSnapshot = function() {
 			key: String(sec.key || ""),
 			label: String(sec.label || ""),
 			isSubscribe: Number(sec.priority) === 1,
+			profileId: String(sec.profileId || ""),
 			nodes: list
 		});
 	}
@@ -16109,6 +16116,16 @@ window.fssSaveNodeOrder = function(order) {
 };
 window.fssDeleteNodeById = function(nodeId) {
 	return enqueue_schema2_node_delete(String(nodeId || ""));
+};
+window.fssSyncSubscribeSection = function(profileId) {
+	var pid = $.trim(String(profileId || ""));
+	if (pid && typeof sync_subscription_profiles === "function") {
+		sync_subscription_profiles(pid);
+		return;
+	}
+	if (typeof get_online_nodes === "function") {
+		get_online_nodes(3);
+	}
 };
 window.fssBatchDeleteNodes = function(nodeIds) {
 	if (!Array.isArray(nodeIds) || !nodeIds.length) return;

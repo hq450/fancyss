@@ -1,5 +1,8 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, inject } from 'vue';
+import FssIcon from './FssIcon.vue';
+import HintLabel from './HintLabel.vue';
+import JsonCodeEditor from './JsonCodeEditor.vue';
 import {
   FINGERPRINT_OPTIONS,
   GRPC_MODE_OPTIONS,
@@ -45,6 +48,19 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['dirty', 'update-xray', 'autofill-name']);
+
+const displayIndexMap = inject('fssDisplayIndexMap', ref(new Map()));
+
+const noAutofillAttrs = {
+  autocomplete: 'off',
+  autocorrect: 'off',
+  autocapitalize: 'off',
+  spellcheck: 'false',
+  'data-1p-ignore': 'true',
+  'data-lpignore': 'true',
+  'data-bwignore': 'true',
+  'data-form-type': 'other',
+};
 
 const peekMap = ref({});
 function togglePeek(key) {
@@ -203,6 +219,24 @@ function formatJsonField(field) {
   touch();
 }
 
+function formatChainOptionLabel(n) {
+  const idx = displayIndexMap?.value?.get?.(String(n.id)) || n.displayIndex || '';
+  const idxPart = idx ? `${idx}. ` : '';
+  const protoPart = n.typeLabel ? `【${n.typeLabel}】` : '';
+  const lat = n.latency && /^\d+$/.test(String(n.latency)) ? ` · ${n.latency}ms` : '';
+  return `${idxPart}${protoPart}${n.name || `节点 ${n.id}`}${lat}`;
+}
+
+function groupChainOptions(list) {
+  const map = new Map();
+  for (const item of list) {
+    const grp = String(item.group || '').trim() || '本地节点';
+    if (!map.has(grp)) map.set(grp, []);
+    map.get(grp).push(item);
+  }
+  return [...map.entries()].map(([label, items]) => ({ label, items }));
+}
+
 // Chain candidates with live mutual-exclusion disable reasons
 const relayOptions = computed(() => {
   const list = props.chainCandidates?.relays || [];
@@ -213,7 +247,7 @@ const relayOptions = computed(() => {
     if (otherId && String(n.id) === otherId) reason = '不可选自身';
     else if (other && n.airportKey && other.airportKey && n.airportKey === other.airportKey) reason = '同机场不可互链';
     else if (other && n.host && other.host && n.host === other.host) reason = '同服务器不可互链';
-    return { ...n, disabledReason: reason };
+    return { ...n, label: formatChainOptionLabel(n), disabledReason: reason };
   });
 });
 
@@ -226,9 +260,12 @@ const landingOptions = computed(() => {
     if (otherId && String(n.id) === otherId) reason = '不可选自身';
     else if (other && n.airportKey && other.airportKey && n.airportKey === other.airportKey) reason = '同机场不可互链';
     else if (other && n.host && other.host && n.host === other.host) reason = '同服务器不可互链';
-    return { ...n, disabledReason: reason };
+    return { ...n, label: formatChainOptionLabel(n), disabledReason: reason };
   });
 });
+
+const relayOptionGroups = computed(() => groupChainOptions(relayOptions.value));
+const landingOptionGroups = computed(() => groupChainOptions(landingOptions.value));
 
 const selectedRelay = computed(() => relayOptions.value.find((n) => String(n.id) === String(props.form.chain_relay_id || '')) || null);
 const selectedLanding = computed(() => landingOptions.value.find((n) => String(n.id) === String(props.form.chain_landing_id || '')) || null);
@@ -250,11 +287,11 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <div v-if="vis.v2ray_on || vis.xray_json_toggle_on" class="fss-npf-toggles">
       <label v-if="vis.v2ray_on" class="fss-npf-check">
         <input v-model="form.v2ray_use_json" type="checkbox" @change="touch" />
-        <span>使用自定义 V2Ray JSON 配置</span>
+        <HintLabel text="使用自定义 V2Ray JSON 配置" hint-key="use_json" />
       </label>
       <label v-if="vis.xray_json_toggle_on" class="fss-npf-check">
         <input v-model="form.xray_use_json" type="checkbox" @change="onXrayUseJsonToggle" />
-        <span>使用自定义 Xray JSON 配置</span>
+        <HintLabel text="使用自定义 Xray JSON 配置" hint-key="use_json" />
       </label>
       <button
         v-if="canUpdateXray && vis.xray_json_toggle_on"
@@ -270,11 +307,11 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <div v-if="vis.basic_server_on" class="fss-npf-grid">
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">服务器地址</span>
-        <input v-model="form.server" type="text" maxlength="253" class="fss-input" placeholder="域名或 IP" @input="touch" />
+        <input v-model="form.server" type="text" maxlength="253" class="fss-input" placeholder="域名或 IP" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">服务器端口</span>
-        <input v-model="form.port" type="text" maxlength="100" class="fss-input fss-mono" placeholder="443" @input="touch" />
+        <input v-model="form.port" type="text" maxlength="100" class="fss-input fss-mono" placeholder="443" v-bind="noAutofillAttrs" @input="touch" />
       </label>
 
       <template v-if="vis.basic_pass_on">
@@ -283,14 +320,15 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           <div class="fss-npf-secret">
             <input
               v-model="form.password"
-              :type="peekMap.password ? 'text' : 'password'"
+              type="text"
               maxlength="128"
               class="fss-input"
-              autocomplete="off"
+              :class="{ 'fss-secret-masked': !peekMap.password }"
+              v-bind="noAutofillAttrs"
               @input="touch"
             />
             <button type="button" class="fss-npf-eye" :title="peekMap.password ? '隐藏' : '显示'" @click="togglePeek('password')">
-              {{ peekMap.password ? '🙈' : '👁' }}
+              <FssIcon :name="peekMap.password ? 'eye-off' : 'eye'" size="sm" />
             </button>
           </div>
         </label>
@@ -305,21 +343,21 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       <!-- SS obfs -->
       <template v-if="vis.ss_obfs_allowed">
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">混淆 (obfs)</span>
+          <span class="fss-npf-lbl"><HintLabel text="混淆 (obfs)" hint-key="ss_obfs" /></span>
           <select v-model="form.ss_obfs" class="fss-select" @change="touch">
             <option v-for="o in SS_OBFS_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
         </label>
         <label v-if="vis.ss_obfs_host_on" class="fss-npf-field">
           <span class="fss-npf-lbl">混淆主机名 (obfs-host)</span>
-          <input v-model="form.ss_obfs_host" type="text" maxlength="300" class="fss-input" placeholder="bing.com" @input="touch" />
+          <input v-model="form.ss_obfs_host" type="text" maxlength="300" class="fss-input" placeholder="bing.com" v-bind="noAutofillAttrs" @input="touch" />
         </label>
       </template>
 
       <!-- SSR -->
       <template v-if="vis.ssr_on">
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">协议 (protocol)</span>
+          <span class="fss-npf-lbl"><HintLabel text="协议 (protocol)" hint-key="ssr_param" /></span>
           <select v-model="form.rss_protocol" class="fss-select" @change="touch">
             <option v-for="p in SSR_PROTOCOLS" :key="p" :value="p">{{ p }}</option>
           </select>
@@ -329,13 +367,17 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           <div class="fss-npf-secret">
             <input
               v-model="form.rss_protocol_param"
-              :type="peekMap.rss_pp ? 'text' : 'password'"
+              type="text"
               maxlength="300"
               class="fss-input"
+              :class="{ 'fss-secret-masked': !peekMap.rss_pp }"
               placeholder="id:password"
+              v-bind="noAutofillAttrs"
               @input="touch"
             />
-            <button type="button" class="fss-npf-eye" @click="togglePeek('rss_pp')">{{ peekMap.rss_pp ? '🙈' : '👁' }}</button>
+            <button type="button" class="fss-npf-eye" :title="peekMap.rss_pp ? '隐藏' : '显示'" @click="togglePeek('rss_pp')">
+              <FssIcon :name="peekMap.rss_pp ? 'eye-off' : 'eye'" size="sm" />
+            </button>
           </div>
         </label>
         <label class="fss-npf-field">
@@ -345,8 +387,8 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           </select>
         </label>
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">混淆参数 (obfs_param)</span>
-          <input v-model="form.rss_obfs_param" type="text" maxlength="300" class="fss-input" placeholder="cloudflare.com;bing.com" @input="touch" />
+          <span class="fss-npf-lbl"><HintLabel text="混淆参数 (obfs_param)" hint-key="ssr_param" /></span>
+          <input v-model="form.rss_obfs_param" type="text" maxlength="300" class="fss-input" placeholder="cloudflare.com;bing.com" v-bind="noAutofillAttrs" @input="touch" />
         </label>
       </template>
 
@@ -354,21 +396,25 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       <template v-if="vis.v_json_off">
         <div class="fss-npf-divider">VMess 协议与底层传输</div>
         <label class="fss-npf-field fss-npf-span2">
-          <span class="fss-npf-lbl">用户 ID (UUID)</span>
+          <span class="fss-npf-lbl"><HintLabel text="用户 ID (UUID)" hint-key="uuid" /></span>
           <div class="fss-npf-secret">
             <input
               v-model="form.v2ray_uuid"
-              :type="peekMap.v_uuid ? 'text' : 'password'"
+              type="text"
               maxlength="300"
               class="fss-input fss-mono"
+              :class="{ 'fss-secret-masked': !peekMap.v_uuid }"
+              v-bind="noAutofillAttrs"
               @input="touch"
             />
-            <button type="button" class="fss-npf-eye" @click="togglePeek('v_uuid')">{{ peekMap.v_uuid ? '🙈' : '👁' }}</button>
+            <button type="button" class="fss-npf-eye" :title="peekMap.v_uuid ? '隐藏' : '显示'" @click="togglePeek('v_uuid')">
+              <FssIcon :name="peekMap.v_uuid ? 'eye-off' : 'eye'" size="sm" />
+            </button>
           </div>
         </label>
         <label class="fss-npf-field">
           <span class="fss-npf-lbl">额外 ID (AlterId)</span>
-          <input v-model="form.v2ray_alterid" type="text" maxlength="50" class="fss-input fss-mono" placeholder="0" @input="touch" />
+          <input v-model="form.v2ray_alterid" type="text" maxlength="50" class="fss-input fss-mono" placeholder="0" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <label class="fss-npf-field">
           <span class="fss-npf-lbl">加密方式 (security)</span>
@@ -377,7 +423,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           </select>
         </label>
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">传输协议 (network)</span>
+          <span class="fss-npf-lbl"><HintLabel text="传输协议 (network)" hint-key="network" /></span>
           <select v-model="form.v2ray_network" class="fss-select" @change="touch">
             <option v-for="o in v2rayNetOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
@@ -415,24 +461,24 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           <input v-model="form.v2ray_grpc_authority" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
         </label>
         <label v-if="vis.v_host_on" class="fss-npf-field">
-          <span class="fss-npf-lbl">伪装域名 (host)</span>
-          <input v-model="form.v2ray_network_host" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
+          <span class="fss-npf-lbl"><HintLabel text="伪装域名 (host)" hint-key="path_host" /></span>
+          <input v-model="form.v2ray_network_host" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <label v-if="vis.v_path_on" class="fss-npf-field">
-          <span class="fss-npf-lbl">{{ vis.v_path_label }}</span>
-          <input v-model="form.v2ray_network_path" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
+          <span class="fss-npf-lbl"><HintLabel :text="vis.v_path_label" hint-key="path_host" /></span>
+          <input v-model="form.v2ray_network_path" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
         </label>
 
         <div class="fss-npf-divider">TLS 与多路复用</div>
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">底层传输安全</span>
+          <span class="fss-npf-lbl"><HintLabel text="底层传输安全" hint-key="tls_sni_alpn" /></span>
           <select v-model="form.v2ray_network_security" class="fss-select" @change="touch">
             <option v-for="o in V2RAY_TLS_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
         </label>
         <label v-if="vis.v_tls_on" class="fss-npf-field">
           <span class="fss-npf-lbl">SNI</span>
-          <input v-model="form.v2ray_network_security_sni" type="text" maxlength="300" class="fss-input" placeholder="留空默认跟随服务器" @input="touch" />
+          <input v-model="form.v2ray_network_security_sni" type="text" maxlength="300" class="fss-input" placeholder="留空默认跟随服务器" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <div v-if="vis.v_tls_on" class="fss-npf-field">
           <span class="fss-npf-lbl">ALPN</span>
@@ -445,18 +491,18 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
         <div v-if="vis.v_tls_on" class="fss-npf-field fss-npf-checkrow">
           <label class="fss-npf-check">
             <input v-model="form.v2ray_network_security_ai" type="checkbox" @change="touch" />
-            <span>跳过证书验证 (AllowInsecure)</span>
+            <HintLabel text="跳过证书验证 (AllowInsecure)" hint-key="allow_insecure" />
           </label>
         </div>
         <div class="fss-npf-field fss-npf-checkrow">
           <label class="fss-npf-check">
             <input v-model="form.v2ray_mux_enable" type="checkbox" @change="touch" />
-            <span>启用多路复用 (Mux)</span>
+            <HintLabel text="启用多路复用 (Mux)" hint-key="mux" />
           </label>
         </div>
         <label v-if="vis.v_mux_on" class="fss-npf-field">
           <span class="fss-npf-lbl">Mux 并发连接数</span>
-          <input v-model="form.v2ray_mux_concurrency" type="text" maxlength="16" class="fss-input fss-mono" placeholder="8" @input="touch" />
+          <input v-model="form.v2ray_mux_concurrency" type="text" maxlength="16" class="fss-input fss-mono" placeholder="8" v-bind="noAutofillAttrs" @input="touch" />
         </label>
       </template>
 
@@ -464,31 +510,35 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       <template v-if="vis.x_json_off">
         <div class="fss-npf-divider">VLESS 认证与传输方式</div>
         <label class="fss-npf-field fss-npf-span2">
-          <span class="fss-npf-lbl">用户 ID (UUID)</span>
+          <span class="fss-npf-lbl"><HintLabel text="用户 ID (UUID)" hint-key="uuid" /></span>
           <div class="fss-npf-secret">
             <input
               v-model="form.xray_uuid"
-              :type="peekMap.x_uuid ? 'text' : 'password'"
+              type="text"
               maxlength="300"
               class="fss-input fss-mono"
+              :class="{ 'fss-secret-masked': !peekMap.x_uuid }"
+              v-bind="noAutofillAttrs"
               @input="touch"
             />
-            <button type="button" class="fss-npf-eye" @click="togglePeek('x_uuid')">{{ peekMap.x_uuid ? '🙈' : '👁' }}</button>
+            <button type="button" class="fss-npf-eye" :title="peekMap.x_uuid ? '隐藏' : '显示'" @click="togglePeek('x_uuid')">
+              <FssIcon :name="peekMap.x_uuid ? 'eye-off' : 'eye'" size="sm" />
+            </button>
           </div>
         </label>
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">加密 (encryption)</span>
-          <input v-model="form.xray_encryption" type="text" maxlength="300" class="fss-input fss-mono" placeholder="none" @input="touch" />
+          <span class="fss-npf-lbl"><HintLabel text="加密 (encryption)" hint-key="vless_encryption" /></span>
+          <input v-model="form.xray_encryption" type="text" maxlength="300" class="fss-input fss-mono" placeholder="none" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <label v-if="vis.x_flow_on" class="fss-npf-field">
-          <span class="fss-npf-lbl">流控模式 (flow)</span>
+          <span class="fss-npf-lbl"><HintLabel text="流控模式 (flow)" hint-key="vless_flow" /></span>
           <select v-model="form.xray_flow" class="fss-select" @change="touch">
             <option v-for="o in xrayFlowOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
         </label>
 
         <div class="fss-npf-field">
-          <span class="fss-npf-lbl">传输协议 (network)</span>
+          <span class="fss-npf-lbl"><HintLabel text="传输协议 (network)" hint-key="network" /></span>
           <div class="fss-npf-inline">
             <select v-model="form.xray_network" class="fss-select" @change="touch">
               <option v-for="o in xrayNetOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -545,7 +595,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
         </label>
 
         <div class="fss-npf-field">
-          <span class="fss-npf-lbl">FinalMask fm（选填）</span>
+          <span class="fss-npf-lbl"><HintLabel text="FinalMask fm（选填）" hint-key="finalmask" /></span>
           <button
             type="button"
             class="fss-btn fss-btn--xs"
@@ -557,12 +607,12 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
         </div>
 
         <label v-if="vis.x_host_on" class="fss-npf-field">
-          <span class="fss-npf-lbl">伪装域名 (host)</span>
-          <input v-model="form.xray_network_host" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
+          <span class="fss-npf-lbl"><HintLabel text="伪装域名 (host)" hint-key="path_host" /></span>
+          <input v-model="form.xray_network_host" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <label v-if="vis.x_path_on" class="fss-npf-field">
-          <span class="fss-npf-lbl">{{ vis.x_path_label }}</span>
-          <input v-model="form.xray_network_path" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
+          <span class="fss-npf-lbl"><HintLabel :text="vis.x_path_label" hint-key="path_host" /></span>
+          <input v-model="form.xray_network_path" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
         </label>
 
         <!-- Structured XDRIVE Storage Settings -->
@@ -607,8 +657,10 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
             <label class="fss-npf-field">
               <span class="fss-npf-lbl">Secret Access Key</span>
               <div class="fss-npf-secret">
-                <input v-model="form.xdrive.secrets[1]" :type="peekMap.xd_s1 ? 'text' : 'password'" class="fss-input fss-mono" @input="touch" />
-                <button type="button" class="fss-npf-eye" @click="togglePeek('xd_s1')">{{ peekMap.xd_s1 ? '🙈' : '👁' }}</button>
+                <input v-model="form.xdrive.secrets[1]" type="text" class="fss-input fss-mono" :class="{ 'fss-secret-masked': !peekMap.xd_s1 }" v-bind="noAutofillAttrs" @input="touch" />
+                <button type="button" class="fss-npf-eye" :title="peekMap.xd_s1 ? '隐藏' : '显示'" @click="togglePeek('xd_s1')">
+                  <FssIcon :name="peekMap.xd_s1 ? 'eye-off' : 'eye'" size="sm" />
+                </button>
               </div>
             </label>
           </template>
@@ -616,15 +668,25 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           <template v-else-if="form.xdrive.service === 'Google Drive'">
             <label class="fss-npf-field">
               <span class="fss-npf-lbl">Client ID</span>
-              <input v-model="form.xdrive.secrets[0]" type="text" class="fss-input fss-mono" @input="touch" />
+              <input v-model="form.xdrive.secrets[0]" type="text" class="fss-input fss-mono" v-bind="noAutofillAttrs" @input="touch" />
             </label>
             <label class="fss-npf-field">
               <span class="fss-npf-lbl">Client Secret</span>
-              <input v-model="form.xdrive.secrets[1]" type="password" class="fss-input fss-mono" @input="touch" />
+              <div class="fss-npf-secret">
+                <input v-model="form.xdrive.secrets[1]" type="text" class="fss-input fss-mono" :class="{ 'fss-secret-masked': !peekMap.gd_s1 }" v-bind="noAutofillAttrs" @input="touch" />
+                <button type="button" class="fss-npf-eye" :title="peekMap.gd_s1 ? '隐藏' : '显示'" @click="togglePeek('gd_s1')">
+                  <FssIcon :name="peekMap.gd_s1 ? 'eye-off' : 'eye'" size="sm" />
+                </button>
+              </div>
             </label>
             <label class="fss-npf-field fss-npf-span2">
               <span class="fss-npf-lbl">Refresh Token</span>
-              <input v-model="form.xdrive.secrets[2]" type="password" class="fss-input fss-mono" @input="touch" />
+              <div class="fss-npf-secret">
+                <input v-model="form.xdrive.secrets[2]" type="text" class="fss-input fss-mono" :class="{ 'fss-secret-masked': !peekMap.gd_s2 }" v-bind="noAutofillAttrs" @input="touch" />
+                <button type="button" class="fss-npf-eye" :title="peekMap.gd_s2 ? '隐藏' : '显示'" @click="togglePeek('gd_s2')">
+                  <FssIcon :name="peekMap.gd_s2 ? 'eye-off' : 'eye'" size="sm" />
+                </button>
+              </div>
             </label>
           </template>
 
@@ -663,7 +725,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
 
         <div class="fss-npf-divider">底层传输安全 (TLS / REALITY)</div>
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">传输安全</span>
+          <span class="fss-npf-lbl"><HintLabel text="传输安全" hint-key="tls_sni_alpn" /></span>
           <select v-model="form.xray_network_security" class="fss-select" @change="touch">
             <option v-for="o in xrayTlsOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
           </select>
@@ -672,7 +734,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
 
         <label v-if="vis.x_tls_on || vis.x_real_on" class="fss-npf-field">
           <span class="fss-npf-lbl">SNI / serverName</span>
-          <input v-model="form.xray_network_security_sni" type="text" maxlength="300" class="fss-input" placeholder="TLS SNI 或 reality serverName" @input="touch" />
+          <input v-model="form.xray_network_security_sni" type="text" maxlength="300" class="fss-input" placeholder="TLS SNI 或 reality serverName" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <label v-if="vis.x_tls_on || vis.x_real_on" class="fss-npf-field">
           <span class="fss-npf-lbl">fingerprint</span>
@@ -693,41 +755,45 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           <div v-if="!vis.x_drive_on" class="fss-npf-field fss-npf-checkrow">
             <label class="fss-npf-check">
               <input v-model="form.xray_network_security_ai" type="checkbox" @change="touch" />
-              <span>跳过证书验证 (AllowInsecure)</span>
+              <HintLabel text="跳过证书验证 (AllowInsecure)" hint-key="allow_insecure" />
             </label>
           </div>
           <label v-if="vis.x_ai_off" class="fss-npf-field">
-            <span class="fss-npf-lbl">pinnedPeerCertSha256</span>
-            <input v-model="form.xray_pcs" type="text" maxlength="300" class="fss-input fss-mono" placeholder="没有请留空" @input="touch" />
+            <span class="fss-npf-lbl"><HintLabel text="pinnedPeerCertSha256" hint-key="allow_insecure" /></span>
+            <input v-model="form.xray_pcs" type="text" maxlength="300" class="fss-input fss-mono" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
           </label>
           <label v-if="vis.x_ai_off" class="fss-npf-field">
             <span class="fss-npf-lbl">verifyPeerCertByName</span>
-            <input v-model="form.xray_vcn" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
+            <input v-model="form.xray_vcn" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
           </label>
         </template>
 
         <template v-if="vis.x_real_on">
           <label class="fss-npf-field fss-npf-span2">
-            <span class="fss-npf-lbl">publicKey</span>
+            <span class="fss-npf-lbl"><HintLabel text="publicKey" hint-key="reality" /></span>
             <div class="fss-npf-secret">
               <input
                 v-model="form.xray_publickey"
-                :type="peekMap.x_pbk ? 'text' : 'password'"
+                type="text"
                 maxlength="300"
                 class="fss-input fss-mono"
+                :class="{ 'fss-secret-masked': !peekMap.x_pbk }"
                 placeholder="填写 REALITY 公钥"
+                v-bind="noAutofillAttrs"
                 @input="touch"
               />
-              <button type="button" class="fss-npf-eye" @click="togglePeek('x_pbk')">{{ peekMap.x_pbk ? '🙈' : '👁' }}</button>
+              <button type="button" class="fss-npf-eye" :title="peekMap.x_pbk ? '隐藏' : '显示'" @click="togglePeek('x_pbk')">
+                <FssIcon :name="peekMap.x_pbk ? 'eye-off' : 'eye'" size="sm" />
+              </button>
             </div>
           </label>
           <label class="fss-npf-field">
             <span class="fss-npf-lbl">shortId</span>
-            <input v-model="form.xray_shortid" type="text" maxlength="100" class="fss-input fss-mono" placeholder="没有请留空" @input="touch" />
+            <input v-model="form.xray_shortid" type="text" maxlength="100" class="fss-input fss-mono" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
           </label>
           <label class="fss-npf-field">
             <span class="fss-npf-lbl">spiderX</span>
-            <input v-model="form.xray_spiderx" type="text" maxlength="200" class="fss-input fss-mono" placeholder="没有请留空" @input="touch" />
+            <input v-model="form.xray_spiderx" type="text" maxlength="200" class="fss-input fss-mono" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
           </label>
           <div class="fss-npf-field fss-npf-checkrow">
             <label class="fss-npf-check">
@@ -745,17 +811,21 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           <div class="fss-npf-secret">
             <input
               v-model="form.trojan_uuid"
-              :type="peekMap.tj_pass ? 'text' : 'password'"
+              type="text"
               maxlength="300"
               class="fss-input fss-mono"
+              :class="{ 'fss-secret-masked': !peekMap.tj_pass }"
+              v-bind="noAutofillAttrs"
               @input="touch"
             />
-            <button type="button" class="fss-npf-eye" @click="togglePeek('tj_pass')">{{ peekMap.tj_pass ? '🙈' : '👁' }}</button>
+            <button type="button" class="fss-npf-eye" :title="peekMap.tj_pass ? '隐藏' : '显示'" @click="togglePeek('tj_pass')">
+              <FssIcon :name="peekMap.tj_pass ? 'eye-off' : 'eye'" size="sm" />
+            </button>
           </div>
         </label>
         <label class="fss-npf-field">
-          <span class="fss-npf-lbl">SNI</span>
-          <input v-model="form.trojan_sni" type="text" maxlength="300" class="fss-input" @input="touch" />
+          <span class="fss-npf-lbl"><HintLabel text="SNI" hint-key="tls_sni_alpn" /></span>
+          <input v-model="form.trojan_sni" type="text" maxlength="300" class="fss-input" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <div class="fss-npf-field">
           <span class="fss-npf-lbl">ALPN</span>
@@ -768,7 +838,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
         <div class="fss-npf-field fss-npf-checkrow">
           <label class="fss-npf-check">
             <input v-model="form.trojan_ai" type="checkbox" @change="touch" />
-            <span>跳过证书验证 (AllowInsecure)</span>
+            <HintLabel text="跳过证书验证 (AllowInsecure)" hint-key="allow_insecure" />
           </label>
         </div>
         <div class="fss-npf-field fss-npf-checkrow">
@@ -779,11 +849,11 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
         </div>
         <label v-if="vis.trojan_ai_off" class="fss-npf-field">
           <span class="fss-npf-lbl">pinnedPeerCertSha256</span>
-          <input v-model="form.trojan_pcs" type="text" maxlength="300" class="fss-input fss-mono" placeholder="没有请留空" @input="touch" />
+          <input v-model="form.trojan_pcs" type="text" maxlength="300" class="fss-input fss-mono" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
         </label>
         <label v-if="vis.trojan_ai_off" class="fss-npf-field">
           <span class="fss-npf-lbl">verifyPeerCertByName</span>
-          <input v-model="form.trojan_vcn" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
+          <input v-model="form.trojan_vcn" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
         </label>
       </template>
     </div>
@@ -791,15 +861,15 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <!-- V2Ray Custom JSON -->
     <div v-if="vis.v_json_on" class="fss-npf-json-block">
       <div class="fss-npf-json-head">
-        <span class="fss-npf-lbl">V2Ray JSON 配置</span>
+        <span class="fss-npf-lbl"><HintLabel text="V2Ray JSON 配置" hint-key="use_json" /></span>
         <button type="button" class="fss-btn fss-btn--xs" @click="formatJsonField('v2ray_json')">格式化</button>
       </div>
-      <textarea
+      <JsonCodeEditor
         v-model="form.v2ray_json"
-        class="fss-textarea fss-npf-ta"
-        rows="12"
-        spellcheck="false"
+        :rows="12"
+        :allow-empty="false"
         placeholder="填入标准或压缩的 V2Ray JSON 配置（需包含 outbound / outbounds）"
+        aria-label="V2Ray JSON 配置"
         @input="touch"
       />
     </div>
@@ -807,19 +877,19 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <!-- Xray Custom JSON -->
     <div v-if="vis.x_json_on" class="fss-npf-json-block">
       <div class="fss-npf-json-head">
-        <span class="fss-npf-lbl">Xray JSON 配置</span>
+        <span class="fss-npf-lbl"><HintLabel text="Xray JSON 配置" hint-key="use_json" /></span>
         <div class="fss-npf-json-acts">
           <button type="button" class="fss-btn fss-btn--xs" @click="insertSample('xray_json', 'xdrive')">XDRIVE 示例</button>
           <button type="button" class="fss-btn fss-btn--xs" @click="insertSample('xray_json', 'socks5')">SOCKS5 示例</button>
           <button type="button" class="fss-btn fss-btn--xs" @click="formatJsonField('xray_json')">格式化</button>
         </div>
       </div>
-      <textarea
+      <JsonCodeEditor
         v-model="form.xray_json"
-        class="fss-textarea fss-npf-ta"
-        rows="12"
-        spellcheck="false"
+        :rows="12"
+        :allow-empty="false"
         placeholder="填入标准或压缩的 Xray JSON 配置（需包含 outbound / outbounds）"
+        aria-label="Xray JSON 配置"
         @input="touch"
       />
     </div>
@@ -834,21 +904,23 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">服务器</span>
-        <input v-model="form.naive_server" type="text" maxlength="300" class="fss-input" @input="touch" />
+        <input v-model="form.naive_server" type="text" maxlength="300" class="fss-input" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">端口</span>
-        <input v-model="form.naive_port" type="text" maxlength="20" class="fss-input fss-mono" placeholder="443" @input="touch" />
+        <input v-model="form.naive_port" type="text" maxlength="20" class="fss-input fss-mono" placeholder="443" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">账户</span>
-        <input v-model="form.naive_user" type="text" maxlength="300" class="fss-input" placeholder="原文填写，不含冒号" @input="touch" />
+        <input v-model="form.naive_user" type="text" maxlength="300" class="fss-input" placeholder="原文填写，不含冒号" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field fss-npf-span2">
         <span class="fss-npf-lbl">密码</span>
         <div class="fss-npf-secret">
-          <input v-model="form.naive_pass" :type="peekMap.naive_p ? 'text' : 'password'" maxlength="300" class="fss-input" @input="touch" />
-          <button type="button" class="fss-npf-eye" @click="togglePeek('naive_p')">{{ peekMap.naive_p ? '🙈' : '👁' }}</button>
+          <input v-model="form.naive_pass" type="text" maxlength="300" class="fss-input" :class="{ 'fss-secret-masked': !peekMap.naive_p }" v-bind="noAutofillAttrs" @input="touch" />
+          <button type="button" class="fss-npf-eye" :title="peekMap.naive_p ? '隐藏' : '显示'" @click="togglePeek('naive_p')">
+            <FssIcon :name="peekMap.naive_p ? 'eye-off' : 'eye'" size="sm" />
+          </button>
         </div>
       </label>
     </div>
@@ -856,7 +928,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <!-- TUIC -->
     <div v-if="vis.tuic_on" class="fss-npf-json-block">
       <div class="fss-npf-json-head">
-        <span class="fss-npf-lbl">TUIC 客户端 JSON</span>
+        <span class="fss-npf-lbl"><HintLabel text="TUIC 客户端 JSON" hint-key="tuic_json" /></span>
         <div class="fss-npf-json-acts">
           <button type="button" class="fss-btn fss-btn--xs" @click="insertSample('tuic_json', 'tuic-relay')">relay 示例</button>
           <button type="button" class="fss-btn fss-btn--xs" @click="insertSample('tuic_json', 'tuic-v2')">2.x 示例</button>
@@ -864,12 +936,12 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
           <button type="button" class="fss-btn fss-btn--xs" @click="formatJsonField('tuic_json')">格式化</button>
         </div>
       </div>
-      <textarea
+      <JsonCodeEditor
         v-model="form.tuic_json"
-        class="fss-textarea fss-npf-ta"
-        rows="11"
-        spellcheck="false"
+        :rows="11"
+        :allow-empty="false"
         placeholder="兼容 relay 和 2.x 顶层 server / tls / backend；ECHConfigList 建议使用路由器绝对路径。"
+        aria-label="TUIC 客户端 JSON"
         @input="touch"
       />
     </div>
@@ -878,30 +950,32 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <div v-if="vis.hy2_on" class="fss-npf-grid">
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">服务器</span>
-        <input v-model="form.hy2_server" type="text" maxlength="300" class="fss-input" @input="touch" />
+        <input v-model="form.hy2_server" type="text" maxlength="300" class="fss-input" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
-        <span class="fss-npf-lbl">端口（支持跳跃如 443,5000-5010）</span>
-        <input v-model="form.hy2_port" type="text" maxlength="300" class="fss-input fss-mono" placeholder="443" @input="touch" />
+        <span class="fss-npf-lbl"><HintLabel text="端口（支持跳跃如 443,5000-5010）" hint-key="hy2_ports" /></span>
+        <input v-model="form.hy2_port" type="text" maxlength="300" class="fss-input fss-mono" placeholder="443" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">认证密码</span>
         <div class="fss-npf-secret">
-          <input v-model="form.hy2_pass" :type="peekMap.hy2_p ? 'text' : 'password'" maxlength="300" class="fss-input" @input="touch" />
-          <button type="button" class="fss-npf-eye" @click="togglePeek('hy2_p')">{{ peekMap.hy2_p ? '🙈' : '👁' }}</button>
+          <input v-model="form.hy2_pass" type="text" maxlength="300" class="fss-input" :class="{ 'fss-secret-masked': !peekMap.hy2_p }" v-bind="noAutofillAttrs" @input="touch" />
+          <button type="button" class="fss-npf-eye" :title="peekMap.hy2_p ? '隐藏' : '显示'" @click="togglePeek('hy2_p')">
+            <FssIcon :name="peekMap.hy2_p ? 'eye-off' : 'eye'" size="sm" />
+          </button>
         </div>
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">跳转间隔（秒）</span>
-        <input v-model="form.hy2_hop_interval" type="text" maxlength="10" class="fss-input fss-mono" placeholder="默认 30，最小 5" @input="touch" />
+        <input v-model="form.hy2_hop_interval" type="text" maxlength="10" class="fss-input fss-mono" placeholder="默认 30，最小 5" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">最大上行 (Mbps)</span>
-        <input v-model="form.hy2_up" type="text" maxlength="64" class="fss-input fss-mono" placeholder="留空按 BBR/默认" @input="touch" />
+        <input v-model="form.hy2_up" type="text" maxlength="64" class="fss-input fss-mono" placeholder="留空按 BBR/默认" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">最大下行 (Mbps)</span>
-        <input v-model="form.hy2_dl" type="text" maxlength="64" class="fss-input fss-mono" placeholder="留空按 BBR/默认" @input="touch" />
+        <input v-model="form.hy2_dl" type="text" maxlength="64" class="fss-input fss-mono" placeholder="留空按 BBR/默认" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">拥塞控制 (congestion)</span>
@@ -911,7 +985,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">SNI（域名）</span>
-        <input v-model="form.hy2_sni" type="text" maxlength="300" class="fss-input" @input="touch" />
+        <input v-model="form.hy2_sni" type="text" maxlength="300" class="fss-input" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">混淆类型</span>
@@ -921,10 +995,15 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       </label>
       <label v-if="vis.hy2_obfs_on" class="fss-npf-field">
         <span class="fss-npf-lbl">混淆密码</span>
-        <input v-model="form.hy2_obfs_pass" type="text" maxlength="300" class="fss-input" @input="touch" />
+        <div class="fss-npf-secret">
+          <input v-model="form.hy2_obfs_pass" type="text" maxlength="300" class="fss-input" :class="{ 'fss-secret-masked': !peekMap.hy2_op }" v-bind="noAutofillAttrs" @input="touch" />
+          <button type="button" class="fss-npf-eye" :title="peekMap.hy2_op ? '隐藏' : '显示'" @click="togglePeek('hy2_op')">
+            <FssIcon :name="peekMap.hy2_op ? 'eye-off' : 'eye'" size="sm" />
+          </button>
+        </div>
       </label>
       <div class="fss-npf-field">
-        <span class="fss-npf-lbl">FinalMask（选填）</span>
+        <span class="fss-npf-lbl"><HintLabel text="FinalMask（选填）" hint-key="finalmask" /></span>
         <button
           type="button"
           class="fss-btn fss-btn--xs"
@@ -936,15 +1015,15 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       </div>
       <div class="fss-npf-field fss-npf-checkrow">
         <label class="fss-npf-check"><input v-model="form.hy2_tfo" type="checkbox" @change="touch" /> <span>TCP Fast Open</span></label>
-        <label class="fss-npf-check"><input v-model="form.hy2_ai" type="checkbox" @change="touch" /> <span>允许不安全</span></label>
+        <label class="fss-npf-check"><input v-model="form.hy2_ai" type="checkbox" @change="touch" /> <HintLabel text="允许不安全" hint-key="allow_insecure" /></label>
       </div>
       <label v-if="vis.hy2_ai_off" class="fss-npf-field">
         <span class="fss-npf-lbl">pinnedPeerCertSha256</span>
-        <input v-model="form.hy2_pcs" type="text" maxlength="300" class="fss-input fss-mono" placeholder="没有请留空" @input="touch" />
+        <input v-model="form.hy2_pcs" type="text" maxlength="300" class="fss-input fss-mono" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label v-if="vis.hy2_ai_off" class="fss-npf-field">
         <span class="fss-npf-lbl">verifyPeerCertByName</span>
-        <input v-model="form.hy2_vcn" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" @input="touch" />
+        <input v-model="form.hy2_vcn" type="text" maxlength="300" class="fss-input" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
       </label>
     </div>
 
@@ -952,27 +1031,29 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <div v-if="vis.anytls_on" class="fss-npf-grid">
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">服务器</span>
-        <input v-model="form.anytls_server" type="text" maxlength="300" class="fss-input" @input="touch" />
+        <input v-model="form.anytls_server" type="text" maxlength="300" class="fss-input" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">端口</span>
-        <input v-model="form.anytls_port" type="text" maxlength="30" class="fss-input fss-mono" placeholder="443" @input="touch" />
+        <input v-model="form.anytls_port" type="text" maxlength="30" class="fss-input fss-mono" placeholder="443" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">认证密码</span>
         <div class="fss-npf-secret">
-          <input v-model="form.anytls_pass" :type="peekMap.any_p ? 'text' : 'password'" maxlength="300" class="fss-input" @input="touch" />
-          <button type="button" class="fss-npf-eye" @click="togglePeek('any_p')">{{ peekMap.any_p ? '🙈' : '👁' }}</button>
+          <input v-model="form.anytls_pass" type="text" maxlength="300" class="fss-input" :class="{ 'fss-secret-masked': !peekMap.any_p }" v-bind="noAutofillAttrs" @input="touch" />
+          <button type="button" class="fss-npf-eye" :title="peekMap.any_p ? '隐藏' : '显示'" @click="togglePeek('any_p')">
+            <FssIcon :name="peekMap.any_p ? 'eye-off' : 'eye'" size="sm" />
+          </button>
         </div>
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">SNI（域名）</span>
-        <input v-model="form.anytls_sni" type="text" maxlength="300" class="fss-input" @input="touch" />
+        <input v-model="form.anytls_sni" type="text" maxlength="300" class="fss-input" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <div class="fss-npf-field fss-npf-checkrow">
         <label class="fss-npf-check">
           <input v-model="form.anytls_ai" type="checkbox" @change="touch" />
-          <span>允许不安全（跳过证书验证）</span>
+          <HintLabel text="允许不安全（跳过证书验证）" hint-key="allow_insecure" />
         </label>
       </div>
     </div>
@@ -980,29 +1061,32 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <!-- SOCKS5 -->
     <div v-if="vis.socks5_form_on" class="fss-npf-grid">
       <label class="fss-npf-field fss-npf-span2">
-        <span class="fss-npf-lbl">服务器地址（支持粘贴 ip:port:user:pass 或 socks5://... 自动拆填）</span>
+        <span class="fss-npf-lbl"><HintLabel text="服务器地址（支持粘贴 ip:port:user:pass 或 socks5://...）" hint-key="socks5_chain" /></span>
         <input
           v-model="form.socks_server"
           type="text"
           maxlength="253"
           class="fss-input"
           placeholder="IP 或域名，支持粘贴 ip:port:user:pass 或 socks5://..."
+          v-bind="noAutofillAttrs"
           @input="onSocksQuickPaste"
         />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">服务器端口</span>
-        <input v-model="form.socks_port" type="text" maxlength="10" class="fss-input fss-mono" placeholder="1080" @input="touch" />
+        <input v-model="form.socks_port" type="text" maxlength="10" class="fss-input fss-mono" placeholder="1080" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field">
         <span class="fss-npf-lbl">用户名（选填）</span>
-        <input v-model="form.socks_user" type="text" maxlength="256" class="fss-input" placeholder="无认证请留空" @input="touch" />
+        <input v-model="form.socks_user" type="text" maxlength="256" class="fss-input" placeholder="无认证请留空" v-bind="noAutofillAttrs" @input="touch" />
       </label>
       <label class="fss-npf-field fss-npf-span2">
         <span class="fss-npf-lbl">密码（选填）</span>
         <div class="fss-npf-secret">
-          <input v-model="form.socks_pass" :type="peekMap.s5_p ? 'text' : 'password'" maxlength="256" class="fss-input" placeholder="无认证请留空" @input="touch" />
-          <button type="button" class="fss-npf-eye" @click="togglePeek('s5_p')">{{ peekMap.s5_p ? '🙈' : '👁' }}</button>
+          <input v-model="form.socks_pass" type="text" maxlength="256" class="fss-input" :class="{ 'fss-secret-masked': !peekMap.s5_p }" placeholder="无认证请留空" v-bind="noAutofillAttrs" @input="touch" />
+          <button type="button" class="fss-npf-eye" :title="peekMap.s5_p ? '隐藏' : '显示'" @click="togglePeek('s5_p')">
+            <FssIcon :name="peekMap.s5_p ? 'eye-off' : 'eye'" size="sm" />
+          </button>
         </div>
         <span class="fss-npf-hint">建议作为「链式代理」落地节点配合前置加密节点使用；UDP 连通性取决于服务端是否开启 UDP Associate。</span>
       </label>
@@ -1011,21 +1095,25 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
     <!-- Chain Proxy -->
     <div v-if="vis.chain_on" class="fss-npf-grid">
       <label class="fss-npf-field fss-npf-span2">
-        <span class="fss-npf-lbl">前置节点（中转 / 入口）</span>
+        <span class="fss-npf-lbl"><HintLabel text="前置节点（中转 / 入口）" hint-key="chain_proxy" /></span>
         <select v-model="form.chain_relay_id" class="fss-select" @change="touch">
           <option value="">— 请选择前置中转节点 —</option>
-          <option v-for="n in relayOptions" :key="n.id" :value="n.id" :disabled="Boolean(n.disabledReason)">
-            {{ n.label }}{{ n.disabledReason ? ` (${n.disabledReason})` : '' }}
-          </option>
+          <optgroup v-for="grp in relayOptionGroups" :key="grp.label" :label="`${grp.label} (${grp.items.length})`">
+            <option v-for="n in grp.items" :key="n.id" :value="n.id" :disabled="Boolean(n.disabledReason)">
+              {{ n.label }}{{ n.disabledReason ? ` (${n.disabledReason})` : '' }}
+            </option>
+          </optgroup>
         </select>
       </label>
       <label class="fss-npf-field fss-npf-span2">
-        <span class="fss-npf-lbl">落地节点（出口 / 目标）</span>
+        <span class="fss-npf-lbl"><HintLabel text="落地节点（出口 / 目标）" hint-key="chain_proxy" /></span>
         <select v-model="form.chain_landing_id" class="fss-select" @change="touch">
           <option value="">— 请选择落地出口节点 —</option>
-          <option v-for="n in landingOptions" :key="n.id" :value="n.id" :disabled="Boolean(n.disabledReason)">
-            {{ n.label }}{{ n.disabledReason ? ` (${n.disabledReason})` : '' }}
-          </option>
+          <optgroup v-for="grp in landingOptionGroups" :key="grp.label" :label="`${grp.label} (${grp.items.length})`">
+            <option v-for="n in grp.items" :key="n.id" :value="n.id" :disabled="Boolean(n.disabledReason)">
+              {{ n.label }}{{ n.disabledReason ? ` (${n.disabledReason})` : '' }}
+            </option>
+          </optgroup>
         </select>
       </label>
       <div class="fss-npf-span2 fss-chain-preview">
@@ -1051,11 +1139,19 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
       <div class="fss-submodal" role="dialog" aria-modal="true" :aria-label="jsonSubModal.title">
         <div class="fss-subhead">
           <strong>{{ jsonSubModal.title }}</strong>
-          <button type="button" class="fss-icon-btn" aria-label="关闭" @click="jsonSubModal.open = false">×</button>
+          <button type="button" class="fss-icon-btn" aria-label="关闭" @click="jsonSubModal.open = false">
+            <FssIcon name="x" size="sm" />
+          </button>
         </div>
         <div class="fss-subbody">
           <p v-if="jsonSubModal.help" class="fss-subhelp">{{ jsonSubModal.help }}</p>
-          <textarea v-model="jsonSubModal.text" class="fss-textarea fss-subta" rows="10" spellcheck="false" placeholder="{}" @input="jsonSubModal.error = ''" />
+          <JsonCodeEditor
+            v-model="jsonSubModal.text"
+            :rows="10"
+            placeholder="{}"
+            :aria-label="jsonSubModal.title"
+            @input="jsonSubModal.error = ''"
+          />
           <div v-if="jsonSubModal.error" class="fss-suberr" role="alert">{{ jsonSubModal.error }}</div>
         </div>
         <div class="fss-subfoot">
@@ -1127,19 +1223,23 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
 .fss-npf-secret .fss-input { padding-right: 30px; }
 .fss-npf-eye {
   position: absolute;
-  right: 4px;
+  right: 3px;
   top: 50%;
   transform: translateY(-50%);
   width: 24px;
   height: 24px;
   border: 0;
+  border-radius: var(--fss-radius-sm);
   background: transparent;
   color: var(--fss-text-3);
   cursor: pointer;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
+  transition: color 0.14s ease, background 0.14s ease;
 }
-.fss-npf-eye:hover { color: var(--fss-text); }
+.fss-npf-eye:hover { color: var(--fss-brand-text); background: var(--fss-brand-soft); }
 
 .fss-npf-checkrow {
   flex-direction: row;

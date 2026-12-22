@@ -1,5 +1,6 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, provide, ref, watch } from 'vue';
+import FssIcon from './FssIcon.vue';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
 import { encodeQrMatrix } from '../shunt/qr-encoder.js';
@@ -12,7 +13,12 @@ const props = defineProps({
 });
 
 const store = useShuntStore(props.bridge, props.productionGuard);
-const { skin, qrModalState, closeQrModal } = store;
+const { skin, qrModalState, nodeDisplayIndexMap, closeQrModal } = store;
+provide('fssSkin', skin);
+
+function displayIdx(id) {
+  return nodeDisplayIndexMap.value.get(String(id || '')) || String(id || '');
+}
 
 const modalRef = ref(null);
 const qrData = ref(null);
@@ -177,9 +183,11 @@ const qrViewBox = computed(() => {
               <span v-if="qrData?.typeLabel" class="fss-qr-proto" :class="protoToneClass(qrData.typeLabel)">
                 {{ qrData.typeLabel }}
               </span>
-              <span v-if="qrData?.id" class="fss-badge fss-badge--muted fss-mono">#{{ qrData.id }}</span>
+              <span v-if="qrData?.id" class="fss-badge fss-badge--muted fss-mono" :title="`序号 ${displayIdx(qrData.id)} (内部 ID #${qrData.id})`">#{{ displayIdx(qrData.id) }}</span>
             </div>
-            <button type="button" class="fss-icon-btn" aria-label="关闭" @click="closeQrModal">×</button>
+            <button type="button" class="fss-icon-btn" aria-label="关闭" @click="closeQrModal">
+              <FssIcon name="x" size="sm" />
+            </button>
           </header>
 
           <!-- Body -->
@@ -290,7 +298,8 @@ const qrViewBox = computed(() => {
               class="fss-btn fss-btn--primary fss-btn--sm"
               @click="handleCopyUri"
             >
-              {{ copiedTip && copiedTip.includes('链接') ? '✓ 已复制链接' : '复制节点链接' }}
+              <FssIcon :name="copiedTip && copiedTip.includes('链接') ? 'check' : 'copy'" size="xs" />
+              <span>{{ copiedTip && copiedTip.includes('链接') ? '已复制链接' : '复制节点链接' }}</span>
             </button>
           </footer>
         </div>

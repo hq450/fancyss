@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, provide, onMounted, onBeforeUnmount } from 'vue';
 import GroupEditorModal from './GroupEditorModal.vue';
 import {
   DEFAULT_GROUP_PROBE,
@@ -67,7 +67,11 @@ const {
   downloadDiagnosticJson,
   pendingGroupDraft,
   consumePendingGroupDraft,
+  openHintModal,
 } = store;
+
+provide('fssSkin', skin);
+provide('fssOpenHint', openHintModal);
 
 const groupModal = ref({ open: false, group: null });
 const clashModal = ref({ open: false, raw: '', parsed: null, selected: new Set(), error: '' });

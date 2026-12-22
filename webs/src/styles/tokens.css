@@ -490,6 +490,12 @@
   padding: 0 8px;
 }
 
+/* Mask secret text inputs visually without type="password" to defeat 1Password / LastPass / Bitwarden overlay injection */
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-secret-masked {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
+
 :is(.fss-adv-shunt, .fss-modal-portal) select.fss-select {
   appearance: none;
   -webkit-appearance: none;

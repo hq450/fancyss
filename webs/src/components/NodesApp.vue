@@ -1,5 +1,6 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, provide, onMounted, onBeforeUnmount } from 'vue';
+import FssIcon from './FssIcon.vue';
 import { vReorder } from '../shunt/reorder.js';
 import {
   DEFAULT_GROUP_PROBE,
@@ -25,6 +26,7 @@ const {
   limits,
   capabilities,
   nodesHostSnapshot,
+  nodeDisplayIndexMap,
   nodeReferenceMap,
   statusBanner,
   showBanner,
@@ -32,8 +34,12 @@ const {
   openAddNodeModal,
   openEditNodeModal,
   openQrModal,
+  openHintModal,
   openGroupCreatorWithDraft,
 } = store;
+
+provide('fssSkin', skin);
+provide('fssOpenHint', openHintModal);
 
 const search = ref('');
 const protoFilter = ref('');
@@ -46,16 +52,98 @@ const selectedBatchIds = ref(new Set());
 const collapsedSections = ref({});
 const expandedLimits = ref({});
 const showLatencyMenu = ref(false);
-const SECTION_PAGE_SIZE = 60;
+const SECTION_PAGE_SIZE = 120;
+const CARD_VIEW_TARGET_ROWS = 9;
+const TABLE_VIEW_TARGET_ROWS = 16;
+
+const scrollBoxRef = ref(null);
+const scrollBoxMaxHeight = ref('');
+let scrollRo = null;
+let scrollRaf = 0;
+
+function displayIdx(id) {
+  return nodeDisplayIndexMap.value.get(String(id || '')) || String(id || '');
+}
+
+function measureScrollBox() {
+  const wrap = scrollBoxRef.value;
+  if (!wrap) {
+    scrollBoxMaxHeight.value = '';
+    return;
+  }
+  const wrapRect = wrap.getBoundingClientRect();
+  if (wrapRect.width < 40) return;
+
+  if (viewMode.value === 'cards') {
+    const cards = Array.from(wrap.querySelectorAll('.fss-nc-card'));
+    if (!cards.length) {
+      scrollBoxMaxHeight.value = '';
+      return;
+    }
+    // Group cards into exact visual rows by rounded top coordinate (supports 1/2/3+ columns)
+    const rows = [];
+    for (const el of cards) {
+      const r = el.getBoundingClientRect();
+      if (r.height < 10) continue;
+      const topKey = Math.round((r.top - wrapRect.top + wrap.scrollTop) / 6);
+      let row = rows.find((item) => Math.abs(item.topKey - topKey) <= 1);
+      if (!row) {
+        row = { topKey, maxBottom: r.bottom, sec: el.closest('.fss-node-sec') };
+        rows.push(row);
+      } else {
+        row.maxBottom = Math.max(row.maxBottom, r.bottom);
+      }
+    }
+    rows.sort((a, b) => a.topKey - b.topKey);
+    if (rows.length <= CARD_VIEW_TARGET_ROWS) {
+      scrollBoxMaxHeight.value = '';
+      return;
+    }
+    const targetRow = rows[CARD_VIEW_TARGET_ROWS - 1];
+    const nextRow = rows[CARD_VIEW_TARGET_ROWS];
+    const sameSec = Boolean(nextRow && targetRow.sec && nextRow.sec === targetRow.sec);
+    const bottomPad = sameSec ? 3 : 11;
+    const exactPx = Math.ceil(targetRow.maxBottom - wrapRect.top + wrap.scrollTop + bottomPad);
+    if (exactPx > 120) scrollBoxMaxHeight.value = `${exactPx}px`;
+    return;
+  }
+
+  // Table view: exact 16 complete rows
+  const trs = Array.from(wrap.querySelectorAll('tr.fss-nt-row'));
+  if (trs.length <= TABLE_VIEW_TARGET_ROWS) {
+    scrollBoxMaxHeight.value = '';
+    return;
+  }
+  const r16 = trs[TABLE_VIEW_TARGET_ROWS - 1].getBoundingClientRect();
+  const sameSec = trs[TABLE_VIEW_TARGET_ROWS - 1].closest('.fss-node-sec') === trs[TABLE_VIEW_TARGET_ROWS]?.closest('.fss-node-sec');
+  const exactPx = Math.ceil(r16.bottom - wrapRect.top + wrap.scrollTop + (sameSec ? 1 : 2));
+  if (exactPx > 120) scrollBoxMaxHeight.value = `${exactPx}px`;
+}
+
+function scheduleMeasureScrollBox() {
+  if (typeof window === 'undefined') return;
+  if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0;
+    measureScrollBox();
+  });
+}
 
 let detach = null;
 onMounted(() => {
   detach = store.attach();
   syncNodesHost();
   document.addEventListener('click', handleDocClick);
+  if (typeof ResizeObserver !== 'undefined') {
+    scrollRo = new ResizeObserver(() => scheduleMeasureScrollBox());
+    if (scrollBoxRef.value) scrollRo.observe(scrollBoxRef.value);
+  }
+  nextTick(() => scheduleMeasureScrollBox());
 });
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocClick);
+  if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  if (scrollRo) { scrollRo.disconnect(); scrollRo = null; }
   if (detach) detach();
 });
 
@@ -218,7 +306,8 @@ const filteredSections = computed(() => {
     let list = (sec.nodes || []).filter((n) => {
       if (pf && n.typeLabel !== pf) return false;
       if (q) {
-        const hay = `${n.name} ${n.server} ${n.port} ${n.typeLabel} ${n.group} #${n.id}`.toLowerCase();
+        const vIdx = displayIdx(n.id);
+        const hay = `${n.name} ${n.server} ${n.port} ${n.typeLabel} ${n.group} #${vIdx} ${vIdx} #${n.id}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (sf === 'fast') {
@@ -248,7 +337,7 @@ const filteredSections = computed(() => {
           return a.name.localeCompare(b.name, 'zh-Hans-CN');
         }
         if (sort === 'name') return a.name.localeCompare(b.name, 'zh-Hans-CN');
-        if (sort === 'id') return (Number(a.id) || 0) - (Number(b.id) || 0);
+        if (sort === 'id') return (Number(displayIdx(a.id)) || 0) - (Number(displayIdx(b.id)) || 0);
         return 0;
       });
     }
@@ -364,46 +453,26 @@ function createGroupFromBatch() {
   openGroupCreatorWithDraft(draft);
 }
 
-function createGroupFromSection(sec) {
-  if (!sec?.nodes?.length) return;
-  if (sec.isSubscribe) {
-    const draft = createNodeGroup({
-      id: '',
-      name: `${sec.label.slice(0, 20)} 自动优选`,
-      strategy: 'least_load',
-      source_mode: 'dynamic',
-      selector: {
-        groups: [sec.label],
-        include_regex: '',
-        exclude_regex: '剩余|到期|官网|测试|重置',
-        protocols: [],
-        max_members: limits.value?.maxGroupMembers || 12,
-      },
-      probe: { ...DEFAULT_GROUP_PROBE },
-    });
-    openGroupCreatorWithDraft(draft);
-    return;
+function handleSyncSectionSubscribe(sec) {
+  if (host.value?.syncSectionSubscribe) {
+    host.value.syncSectionSubscribe(sec?.profileId || '');
+  } else if (host.value?.runSubscribe) {
+    host.value.runSubscribe();
   }
-  const eligible = sec.nodes.filter((n) => isNodeEligibleForGroup(n, capabilities.value));
-  if (!eligible.length) {
-    showBanner('warn', `「${sec.label}」暂无可加入节点分组的可用节点。`);
-    return;
-  }
-  const cap = limits.value?.maxGroupMembers || 12;
-  const draft = createNodeGroup({
-    id: '',
-    name: `${sec.label.slice(0, 20)} 容灾组`,
-    strategy: 'failover',
-    source_mode: 'manual',
-    members: eligible.slice(0, cap).map((n) => ({
-      node_id: n.id,
-      identity: n.identity || '',
-      label_snapshot: n.name || '',
-    })),
-    probe: { ...DEFAULT_GROUP_PROBE },
-  });
-  openGroupCreatorWithDraft(draft);
 }
+
+watch(
+  [viewMode, filteredSections, collapsedSections, expandedLimits, scrollBoxRef],
+  async () => {
+    if (scrollRo && scrollBoxRef.value) {
+      scrollRo.disconnect();
+      scrollRo.observe(scrollBoxRef.value);
+    }
+    await nextTick();
+    scheduleMeasureScrollBox();
+  },
+  { flush: 'post' },
+);
 
 function deleteSingleNode(n) {
   if (testBusy.value || deletingSet.value.has(n.id)) return;
@@ -528,7 +597,8 @@ const finishTimeText = computed(() => {
             :disabled="webtest.batchStopPending"
             @click="host?.stopTest?.()"
           >
-            {{ webtest.batchStopPending ? '停止中...' : '⏹ 停止测速' }}
+            <FssIcon name="stop" size="xs" />
+            <span>{{ webtest.batchStopPending ? '停止中...' : '停止测速' }}</span>
           </button>
           <button
             v-else-if="totalNodeCount > 0 && rawState.latencyEnabled"
@@ -538,7 +608,8 @@ const finishTimeText = computed(() => {
             title="对全部节点执行并行 Web 落地延迟测速"
             @click="host?.testAll?.()"
           >
-            ⚡ 全部测速
+            <FssIcon name="speed" size="sm" />
+            <span>全部测速</span>
           </button>
           <button
             v-if="totalNodeCount > 0"
@@ -575,7 +646,8 @@ const finishTimeText = computed(() => {
           :title="rawState.subscribeLinkCount > 0 ? `已配置 ${rawState.subscribeLinkCount} 条订阅，点击立即更新` : '前往配置机场订阅'"
           @click="rawState.subscribeLinkCount > 0 ? host?.runSubscribe?.() : host?.openSubscribeTab?.()"
         >
-          📡 {{ rawState.subscribeLinkCount > 0 ? '更新订阅' : '订阅设置' }}
+          <FssIcon name="sync" size="sm" />
+          <span>{{ rawState.subscribeLinkCount > 0 ? '更新订阅' : '订阅设置' }}</span>
         </button>
 
         <button
@@ -585,11 +657,13 @@ const finishTimeText = computed(() => {
           :class="{ 'is-active-toggle': batchMode }"
           @click="toggleBatchMode"
         >
-          {{ batchMode ? '退出批量' : '☑ 批量操作' }}
+          <FssIcon name="batch" size="sm" />
+          <span>{{ batchMode ? '退出批量' : '批量操作' }}</span>
         </button>
 
         <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="handleAddNode">
-          + 添加节点
+          <FssIcon name="plus" size="sm" />
+          <span>添加节点</span>
         </button>
 
         <button
@@ -653,8 +727,12 @@ const finishTimeText = computed(() => {
 
       <div class="fss-view-tools">
         <div class="fss-seg-mini" role="group" aria-label="节点视图模式">
-          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'cards' }" @click="viewMode = 'cards'">卡片</button>
-          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'table' }" @click="viewMode = 'table'">列表</button>
+          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'cards' }" @click="viewMode = 'cards'">
+            <FssIcon name="grid" size="xs" /><span>卡片</span>
+          </button>
+          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'table' }" @click="viewMode = 'table'">
+            <FssIcon name="list" size="xs" /><span>列表</span>
+          </button>
         </div>
         <button
           v-if="viewMode === 'table'"
@@ -693,13 +771,19 @@ const finishTimeText = computed(() => {
       <button type="button" class="fss-btn fss-btn--sm" @click="search = ''; protoFilter = ''; statusFilter = 'all'">重置筛选</button>
     </section>
 
-    <!-- Collapsible Node Sections -->
-    <div v-else class="fss-sections-wrap">
+    <!-- Collapsible Node Sections (Exact 9-row card / 16-row table scroll viewport) -->
+    <template v-else>
       <div v-if="visibleTotalCount !== totalNodeCount" class="fss-filter-summary">
         显示 <strong>{{ visibleTotalCount }}</strong> / {{ totalNodeCount }} 个节点
         <button type="button" class="fss-link-btn" @click="search = ''; protoFilter = ''; statusFilter = 'all'">清除筛选</button>
       </div>
 
+      <div
+        ref="scrollBoxRef"
+        class="fss-sections-wrap"
+        :class="{ 'is-scrollable': Boolean(scrollBoxMaxHeight) }"
+        :style="scrollBoxMaxHeight ? { maxHeight: scrollBoxMaxHeight } : undefined"
+      >
       <section
         v-for="sec in filteredSections"
         :key="sec.key"
@@ -709,7 +793,9 @@ const finishTimeText = computed(() => {
         <!-- Section Header -->
         <div class="fss-sec-head" @click="toggleSection(sec.key)">
           <div class="fss-sec-left">
-            <span class="fss-sec-chevron">{{ collapsedSections[sec.key] ? '▸' : '▾' }}</span>
+            <span class="fss-sec-chevron">
+              <FssIcon :name="collapsedSections[sec.key] ? 'chevron-right' : 'chevron-down'" size="xs" />
+            </span>
             <strong class="fss-sec-name">{{ sec.label }}</strong>
             <span class="fss-sec-cnt fss-mono">{{ sec.nodes.length }}</span>
             <span v-if="sec.aliveCount > 0" class="fss-sec-stat fss-mono">
@@ -725,20 +811,26 @@ const finishTimeText = computed(() => {
               @click="toggleSectionBatch(sec)"
             >{{ sec.allBatchSelected ? '取消本组' : '全选本组' }}</button>
             <button
+              v-if="sec.isSubscribe"
               type="button"
-              class="fss-btn fss-btn--xs fss-btn--purple"
-              title="将本组节点一键生成为可自动容灾/优选的「节点分组」"
-              @click="createGroupFromSection(sec)"
-            >⚡ 整组建组</button>
+              class="fss-btn fss-btn--xs"
+              :disabled="testBusy"
+              :title="sec.profileId ? `仅更新「${sec.label}」订阅节点` : '更新全部机场订阅'"
+              @click="handleSyncSectionSubscribe(sec)"
+            >
+              <FssIcon name="sync" size="xs" />
+              <span>更新订阅</span>
+            </button>
             <button
               v-if="rawState.latencyEnabled"
               type="button"
               class="fss-btn fss-btn--xs"
               :disabled="testBusy"
-              :title="`仅测试「${sec.label}」本组节点延迟`"
+              :title="`测试「${sec.label}」本组节点延迟`"
               @click="host?.testGroup?.(sec.key)"
             >
-              {{ webtest.batchRunning && webtest.batchGroupKey === sec.key ? '测速中...' : '⚡ 测本组' }}
+              <FssIcon name="speed" size="xs" />
+              <span>{{ webtest.batchRunning && webtest.batchGroupKey === sec.key ? '测速中...' : '测试延迟' }}</span>
             </button>
           </div>
         </div>
@@ -748,9 +840,11 @@ const finishTimeText = computed(() => {
           <article
             v-for="(n, idx) in sec.visibleNodes"
             :key="n.id"
-            v-reorder="{ group: `node-${sec.key}`, index: idx, disabled: !canDragReorder || sec.visibleNodes.length < 2, move: (f, t) => moveNodeInSection(sec.key, f, t) }"
+            v-reorder="{ group: `node-${sec.key}`, index: idx, disabled: !canDragReorder || sec.visibleNodes.length < 2, move: ({ from, to }) => moveNodeInSection(sec.key, from, to) }"
+            :data-fss-touch-drag="canDragReorder && sec.visibleNodes.length >= 2 ? '' : undefined"
             class="fss-nc-card"
             :class="{
+              'is-draggable': canDragReorder && sec.visibleNodes.length >= 2,
               'is-running': rawState.enabled && n.id === runningId,
               'is-selected': n.id === selectedId && (!rawState.enabled || n.id !== runningId),
               'is-batch-picked': batchMode && selectedBatchIds.has(n.id),
@@ -769,11 +863,11 @@ const finishTimeText = computed(() => {
                   aria-label="勾选节点"
                   @click.stop="toggleBatchNode(n.id)"
                 />
-                <span v-else-if="canDragReorder" class="fss-nc-grip" data-fss-grip title="按住拖动调整顺序" aria-hidden="true">⋮⋮</span>
                 <span class="fss-nc-dot" />
+                <span class="fss-nc-seq fss-mono" :title="`序号 ${displayIdx(n.id)} (内部 ID #${n.id})`">{{ displayIdx(n.id) }}</span>
                 <span
                   class="fss-nc-name"
-                  :title="`${sec.label}\n${n.name}${n.chainSummary ? '\n' + n.chainSummary : (n.server ? '\n' + n.server + (n.port ? ':' + n.port : '') : '')}${n.cfgErr ? '\n⚠ ' + n.cfgErr.tip : ''}`"
+                  :title="`${sec.label} · 序号 ${displayIdx(n.id)}\n${n.name}${n.chainSummary ? '\n' + n.chainSummary : (n.server ? '\n' + n.server + (n.port ? ':' + n.port : '') : '')}${n.cfgErr ? '\n⚠ ' + n.cfgErr.tip : ''}${canDragReorder && sec.visibleNodes.length >= 2 ? '\n提示：按住卡片直接拖动可调整顺序' : ''}`"
                 >{{ n.name }}</span>
               </div>
               <button
@@ -784,7 +878,7 @@ const finishTimeText = computed(() => {
                 title="删除节点"
                 aria-label="删除节点"
                 @click.stop="deleteSingleNode(n)"
-              >×</button>
+              ><FssIcon name="trash" size="xs" /></button>
             </div>
 
             <div class="fss-nc-bottom">
@@ -820,14 +914,14 @@ const finishTimeText = computed(() => {
                   title="分享链接 / 二维码"
                   aria-label="二维码"
                   @click="handleOpenQr(n.id)"
-                >⌗</button>
+                ><FssIcon name="qr" size="xs" /></button>
                 <button
                   type="button"
                   class="fss-nc-tool"
                   title="编辑节点配置"
                   aria-label="编辑"
                   @click="handleEditNode(n.id)"
-                >✎</button>
+                ><FssIcon name="edit" size="xs" /></button>
               </div>
             </div>
           </article>
@@ -858,14 +952,14 @@ const finishTimeText = computed(() => {
                 }"
                 @click="onCardClick(n)"
               >
-                <td class="col-idx fss-mono">
+                <td class="col-idx fss-mono" :title="`序号 ${displayIdx(n.id)} (内部 ID #${n.id})`">
                   <input
                     v-if="batchMode"
                     type="checkbox"
                     :checked="selectedBatchIds.has(n.id)"
                     @click.stop="toggleBatchNode(n.id)"
                   />
-                  <span v-else>{{ n.id }}</span>
+                  <span v-else>{{ displayIdx(n.id) }}</span>
                 </td>
                 <td class="col-name">
                   <div class="fss-nt-namecell">
@@ -899,9 +993,9 @@ const finishTimeText = computed(() => {
                   >{{ formatNodeLatency(n).text || '测速' }}</button>
                 </td>
                 <td class="col-ops" @click.stop>
-                  <button type="button" class="fss-nc-tool" title="二维码" @click="handleOpenQr(n.id)">⌗</button>
-                  <button type="button" class="fss-nc-tool" title="编辑" @click="handleEditNode(n.id)">✎</button>
-                  <button type="button" class="fss-nc-tool is-del" :disabled="testBusy || deletingSet.has(n.id)" title="删除" @click="deleteSingleNode(n)">×</button>
+                  <button type="button" class="fss-nc-tool" title="二维码" aria-label="二维码" @click="handleOpenQr(n.id)"><FssIcon name="qr" size="xs" /></button>
+                  <button type="button" class="fss-nc-tool" title="编辑" aria-label="编辑" @click="handleEditNode(n.id)"><FssIcon name="edit" size="xs" /></button>
+                  <button type="button" class="fss-nc-tool is-del" :disabled="testBusy || deletingSet.has(n.id)" title="删除" aria-label="删除" @click="deleteSingleNode(n)"><FssIcon name="trash" size="xs" /></button>
                 </td>
               </tr>
             </tbody>
@@ -915,7 +1009,8 @@ const finishTimeText = computed(() => {
           </button>
         </div>
       </section>
-    </div>
+      </div>
+    </template>
 
     <!-- Sticky Batch Action Bar -->
     <div v-if="batchMode && selectedBatchIds.size > 0" class="fss-batch-bar">
@@ -925,10 +1020,10 @@ const finishTimeText = computed(() => {
       <div class="fss-batch-ops">
         <button type="button" class="fss-btn fss-btn--xs" @click="selectedBatchIds = new Set()">清空</button>
         <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" :disabled="testBusy" @click="batchDeleteSelected">
-          🗑 批量删除
+          <FssIcon name="trash" size="xs" /><span>批量删除</span>
         </button>
         <button type="button" class="fss-btn fss-btn--sm fss-btn--primary" @click="createGroupFromBatch">
-          ⚡ 生成节点分组
+          <FssIcon name="zap" size="xs" /><span>生成节点分组</span>
         </button>
       </div>
     </div>
@@ -1061,6 +1156,7 @@ const finishTimeText = computed(() => {
   border: 1px solid var(--fss-border); background: var(--fss-input-bg);
 }
 .fss-seg-mbtn {
+  display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border: 1px solid transparent; border-radius: var(--fss-radius-sm); background: transparent;
   color: var(--fss-text-2); font: inherit; font-size: 11px; cursor: pointer;
 }
@@ -1084,22 +1180,40 @@ const finishTimeText = computed(() => {
 .fss-empty-desc { margin: 0; max-width: 480px; font-size: 12px; color: var(--fss-text-2); }
 .fss-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
 
-.fss-sections-wrap { display: flex; flex-direction: column; gap: 9px; }
+.fss-sections-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.fss-sections-wrap.is-scrollable {
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 3px;
+  scrollbar-gutter: stable;
+}
 .fss-filter-summary { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fss-text-2); padding: 0 2px; }
 .fss-link-btn { border: 0; background: transparent; color: var(--fss-brand-text); text-decoration: underline; cursor: pointer; font: inherit; font-size: 11.5px; padding: 0; }
 
 .fss-node-sec {
   border-radius: var(--fss-radius); border: 1px solid var(--fss-border);
-  background: var(--fss-surface); overflow: hidden;
+  background: var(--fss-surface);
+  flex: none;
 }
 .fss-sec-head {
+  position: sticky; top: 0; z-index: 4;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  padding: 8px 11px; background: var(--fss-surface-2); cursor: pointer; user-select: none;
+  padding: 7px 11px; background: var(--fss-modal-bg); cursor: pointer; user-select: none;
   border-bottom: 1px solid var(--fss-border);
+  border-top-left-radius: var(--fss-radius);
+  border-top-right-radius: var(--fss-radius);
 }
-.fss-node-sec.is-collapsed .fss-sec-head { border-bottom: 0; }
+.fss-node-sec.is-collapsed .fss-sec-head {
+  border-bottom: 0;
+  border-bottom-left-radius: var(--fss-radius);
+  border-bottom-right-radius: var(--fss-radius);
+}
 .fss-sec-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
-.fss-sec-chevron { color: var(--fss-text-3); font-size: 12px; width: 12px; text-align: center; }
+.fss-sec-chevron { color: var(--fss-text-3); display: inline-flex; align-items: center; justify-content: center; width: 14px; }
 .fss-sec-name { font-size: 13px; font-weight: 600; color: var(--fss-text); }
 .fss-sec-cnt {
   padding: 1px 6px; border-radius: var(--fss-radius-pill); font-size: 10.5px;
@@ -1122,11 +1236,24 @@ const finishTimeText = computed(() => {
 }
 
 .fss-nc-card {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 8px 9px; border-radius: var(--fss-radius-sm);
+  display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+  height: 60px;
+  padding: 7px 9px; border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border); background: var(--fss-surface-2);
   cursor: pointer; min-width: 0; position: relative;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  user-select: none;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+.fss-nc-card.is-draggable { cursor: grab; }
+.fss-nc-card.is-draggable:active { cursor: grabbing; }
+.fss-nc-card.fss-sort-source { opacity: 0.32; border-style: dashed; }
+.fss-nc-card.fss-insert-before {
+  border-color: var(--fss-brand);
+  box-shadow: -3px 0 0 0 var(--fss-brand);
+}
+.fss-nc-card.fss-insert-after {
+  border-color: var(--fss-brand);
+  box-shadow: 3px 0 0 0 var(--fss-brand);
 }
 .fss-nc-card:hover { border-color: var(--fss-border-strong); background: var(--fss-surface-hover); }
 .fss-nc-card.is-running {
@@ -1149,9 +1276,8 @@ const finishTimeText = computed(() => {
 .fss-nc-top { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-width: 0; }
 .fss-nc-idrow { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
 .fss-nc-chk { margin: 0; cursor: pointer; flex: none; }
-.fss-nc-grip { color: var(--fss-text-3); font-size: 11px; cursor: grab; opacity: 0.55; flex: none; user-select: none; }
-.fss-nc-card:hover .fss-nc-grip { opacity: 1; }
 .fss-nc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fss-text-3); opacity: 0.55; }
+.fss-nc-seq { font-size: 10.5px; color: var(--fss-text-3); flex: none; min-width: 14px; }
 .fss-nc-card.is-running .fss-nc-dot, .fss-nt-row.is-running .fss-nc-dot { background: var(--fss-direct); opacity: 1; }
 .fss-nc-card.is-selected .fss-nc-dot, .fss-nt-row.is-selected .fss-nc-dot { background: var(--fss-brand); opacity: 1; }
 .fss-nc-card.is-error .fss-nc-dot { background: var(--fss-block); opacity: 1; }
@@ -1160,10 +1286,18 @@ const finishTimeText = computed(() => {
   font-size: 12px; font-weight: 500; color: var(--fss-text);
 }
 .fss-nc-del {
-  border: 0; background: transparent; color: var(--fss-text-3);
-  font-size: 14px; line-height: 1; padding: 0 3px; cursor: pointer; opacity: 0.55; flex: none;
+  width: 20px; height: 20px; border: 1px solid transparent; border-radius: var(--fss-radius-sm);
+  background: transparent; color: var(--fss-text-3);
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; cursor: pointer; opacity: 0.65; flex: none;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
 }
-.fss-nc-del:hover:not(:disabled) { color: var(--fss-block-text); opacity: 1; }
+.fss-nc-del:hover:not(:disabled) {
+  color: var(--fss-block-text);
+  border-color: var(--fss-block-border);
+  background: var(--fss-block-soft);
+  opacity: 1;
+}
 
 .fss-nc-bottom { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
 .fss-nc-tags { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; }
@@ -1202,35 +1336,37 @@ const finishTimeText = computed(() => {
 .fss-nc-lat.is-muted { color: var(--fss-text-3); }
 
 .fss-nc-tool {
-  width: 19px; height: 19px; padding: 0; border-radius: 4px;
+  width: 21px; height: 21px; padding: 0; border-radius: var(--fss-radius-sm);
   border: 1px solid transparent; background: transparent; color: var(--fss-text-2);
-  font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
-.fss-nc-tool:hover:not(:disabled) { border-color: var(--fss-border); background: var(--fss-surface); color: var(--fss-text); }
-.fss-nc-tool.is-del:hover:not(:disabled) { color: var(--fss-block-text); border-color: var(--fss-block-border); }
+.fss-nc-tool:hover:not(:disabled) { border-color: var(--fss-brand-border); background: var(--fss-brand-soft); color: var(--fss-brand-text); }
+.fss-nc-tool.is-del:hover:not(:disabled) { color: var(--fss-block-text); border-color: var(--fss-block-border); background: var(--fss-block-soft); }
 
 /* Compact Table View */
-.fss-nt-wrap { width: 100%; overflow-x: auto; }
-.fss-nt-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.fss-nt-wrap { width: 100%; }
+.fss-nt-table { width: 100%; border-collapse: collapse; font-size: 11.5px; table-layout: fixed; }
 .fss-nt-table th {
+  position: sticky; top: 37px; z-index: 3;
   text-align: left; padding: 6px 8px; font-weight: 600; color: var(--fss-text-3);
-  border-bottom: 1px solid var(--fss-border); background: rgba(0, 0, 0, 0.14); white-space: nowrap;
+  border-bottom: 1px solid var(--fss-border); background: var(--fss-bg); white-space: nowrap;
 }
-.fss-nt-row { cursor: pointer; border-bottom: 1px solid var(--fss-border); }
+.fss-nt-row { cursor: pointer; border-bottom: 1px solid var(--fss-border); height: 33px; }
 .fss-nt-row:last-child { border-bottom: 0; }
 .fss-nt-row:hover { background: var(--fss-surface-hover); }
 .fss-nt-row.is-running { background: rgba(52, 211, 153, 0.08); }
 .fss-nt-row.is-selected { background: var(--fss-brand-soft); }
 .fss-nt-row.is-batch-picked { background: var(--fss-purple-soft); }
-.fss-nt-table td { padding: 6px 8px; vertical-align: middle; }
-.col-idx { width: 38px; text-align: center; color: var(--fss-text-3); }
-.col-name { min-width: 140px; max-width: 240px; }
+.fss-nt-table td { padding: 5px 8px; vertical-align: middle; }
+.col-idx { width: 42px; text-align: center; color: var(--fss-text-3); }
+.col-name { width: auto; }
 .fss-nt-namecell { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .fss-nt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.col-srv { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fss-text-2); }
-.col-proto { width: 72px; white-space: nowrap; }
-.col-lat { width: 72px; white-space: nowrap; }
-.col-ops { width: 76px; white-space: nowrap; text-align: right; }
+.col-srv { width: 26%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fss-text-2); }
+.col-proto { width: 76px; white-space: nowrap; }
+.col-lat { width: 70px; white-space: nowrap; }
+.col-ops { width: 82px; white-space: nowrap; text-align: right; }
 
 .fss-sec-more { padding: 8px; text-align: center; border-top: 1px solid var(--fss-border); }
 

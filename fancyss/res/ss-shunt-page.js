@@ -269,7 +269,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.9')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.10')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
@@ -619,6 +619,10 @@
 			},
 			runSubscribe: function () {
 				if (typeof w.get_online_nodes === 'function') w.get_online_nodes(3);
+			},
+			syncSectionSubscribe: function (profileId) {
+				if (typeof w.fssSyncSubscribeSection === 'function') w.fssSyncSubscribeSection(profileId ? String(profileId) : '');
+				else if (typeof w.get_online_nodes === 'function') w.get_online_nodes(3);
 			},
 			openSubscribeTab: function () {
 				if (w.jQuery) w.jQuery('.show-btn7').trigger('click');

@@ -1,0 +1,226 @@
+// Curated, modernized 3.6.12 hint catalog distilled from legacy ss-menu.js.
+// Keeps only high-value operational hints with up-to-date Xray/fancyss 3.6.12 semantics.
+
+export const HINTS = {
+  mode: {
+    title: '代理模式说明',
+    badge: '核心路由机制',
+    lead: '决定未单独配置高级分流策略的设备（以及各内核直控设备卡）的默认分流方式。',
+    table: {
+      headers: ['模式', '核心机制', '特点与适用场景'],
+      rows: [
+        ['Xray 分流模式（推荐）', '内核预筛 + Xray 路由树', '支持按设备组/域名/IP/端口/协议精细分流到多节点或节点分组，兼顾性能与自由度。'],
+        ['大陆白名单模式', 'chnroute 区分国内外（TCP）', '国内 IP 走内核直连，海外网站自动走代理，省心均衡；需配合防污染 DNS 使用。'],
+        ['GFWList 模式', '仅命中黑名单/GFW 走代理', '最省流量、避免 PT/BT 误走代理；未收录的海外站点需手动加入域名黑名单。'],
+        ['游戏模式', '大陆白名单 + 全量 UDP 代理', '支持 TCP + UDP 代理与主机 NAT2；海外 P2P/BT 的 UDP 流量也会走代理。'],
+        ['全局模式', '除局域网/白名单外全走代理', '不做国内外区分、转发路径最直接；国内站点与下载均会消耗代理流量。'],
+        ['回国模式', '海外访问国内服务', '仅适合身处海外的用户经中转访问国内音视频；海外 DNS 需保持直连。'],
+      ],
+    },
+    tip: '提示：无论主节点选择哪种模式，在「高级分流」中都可以为任意指定设备单独配置 Xray 精细分流或内核直控规则。',
+  },
+
+  use_json: {
+    title: '自定义 JSON 配置说明',
+    badge: '高级接管',
+    lead: '在标准表单之外，直接提供原始 outbound JSON 以解锁更多协议特性。',
+    points: [
+      { label: '不勾选（表单自动生成）', text: '按当前表单字段自动生成对应的 V2Ray / Xray outbound 配置，省心且自动适配防回环与路由。' },
+      { label: '勾选（自定义 JSON）', text: '插件会自动提取 JSON 中的 outbound / outbounds（含 XDRIVE / SOCKS5 / 实验性参数），同时由 fancyss 自动托管透明代理入口、DNS 与路由分流。' },
+      { label: '安全校验', text: '提交前会自动检查 JSON 语法与 Xray 兼容项，建议先点击「格式化」核对结构。' },
+    ],
+  },
+
+  uuid: {
+    title: '用户 ID（UUID）',
+    badge: '身份认证',
+    lead: '对应客户端 JSON 中的 outbounds → settings → vnext → users → id，用于向服务端证明合法身份。',
+    points: [
+      { label: '标准格式', text: '通常为 36 位 UUID（如 11111111-2222-3333-4444-555555555555）；Xray 也支持将任意短字符串自动映射为 UUIDv5。' },
+      { label: '严格匹配', text: '必须与服务端配置完全一致，首尾不要多粘贴空格或换行。' },
+    ],
+  },
+
+  vless_encryption: {
+    title: 'VLESS 加密（encryption）',
+    badge: 'VLESS 专属',
+    lead: '对应 outbounds → settings → vnext → users → encryption。',
+    points: [
+      { label: '常规场景填 none', text: 'VLESS 协议默认依赖外层 TLS / REALITY 提供加密保护，常规节点直接保持 none 即可。' },
+      { label: 'VLESS 原生加密', text: '仅当服务端显式启用了 Xray 新版 VLESS Encryption（mlkem768x25519plus 等后量子加密串）时，再完整粘贴服务端给出的加密参数。' },
+    ],
+  },
+
+  vless_flow: {
+    title: '流控模式（flow）',
+    badge: 'XTLS Vision',
+    lead: '对应 outbounds → settings → vnext → users → flow，控制 XTLS 流量特征消除与零拷贝加速。',
+    points: [
+      { label: '生效条件', text: '仅在传输协议为 raw (tcp) 且开启 TLS 或 REALITY 时生效；使用 ws / xhttp / grpc 等传输时请留空。' },
+      { label: '推荐选项', text: '现代节点通常选择 xtls-rprx-vision（若服务端开启 UDP443 选项则选 xtls-rprx-vision-udp443），需与服务端一致。' },
+    ],
+  },
+
+  network: {
+    title: '传输协议（network）',
+    badge: '底层承载',
+    lead: '对应 outbounds → streamSettings → network，决定代理流量在网络上伪装为何种传输层形态。',
+    points: [
+      { label: 'raw (tcp)', text: 'Xray-core 上游已将 tcp 更名为 raw，后端会自动输出 raw；搭配 REALITY + Vision 是目前延迟最低、吞吐最高的直连组合。' },
+      { label: 'xhttp / ws / httpupgrade / grpc', text: '适合配合 CDN、反向代理（Nginx/Caddy）或多路复用穿越复杂网络环境；其中 xhttp 为 Xray 主推的新一代分裂流传输。' },
+      { label: 'xdrive', text: '将流量封装为网盘（S3 / Google Drive 等）接口请求，需完整配置存储凭证与远端目录。' },
+    ],
+  },
+
+  path_host: {
+    title: '伪装域名（host）与路径（path）',
+    badge: 'HTTP / WS / XHTTP',
+    lead: '对应 streamSettings 中各传输层（wsSettings / xhttpSettings / httpupgradeSettings / rawSettings）的 host 与 path 字段。',
+    points: [
+      { label: '路径（path）', text: '通常以 / 开头（例如 /ray 或 /ws）；未配置请留空。若 URL 中带有 ?ed=2048 等早期数据参数可原样填写。' },
+      { label: '伪装域名（host）', text: '套 CDN 或反代分流时填写服务端绑定域名；未配置请留空。' },
+    ],
+  },
+
+  xhttp_extra: {
+    title: 'XHTTP extra 扩展参数',
+    badge: 'XHTTP 进阶',
+    lead: '对应 xhttpSettings → extra 的 JSON 对象，用于定制上下行分离（downloadSettings）、padding、多路复用等高级行为。',
+    points: [
+      { label: '留空即默认', text: '普通 XHTTP 节点无需填写；如服务商提供了 extra JSON，点击按钮打开带行号的编辑器粘贴即可。' },
+      { label: '上下行分离域名', text: '若 extra 中配置了独立下载域名，fancyss 启动时会自动纳入节点直连 DNS 列表防回环。' },
+    ],
+  },
+
+  finalmask: {
+    title: 'FinalMask 底层伪装',
+    badge: '抗干扰 / 混淆',
+    lead: '对应 streamSettings → finalmask 的 JSON 对象，用于在底层 TCP/UDP 报文外层叠加协议伪装或混淆插件。',
+    points: [
+      { label: 'Hysteria2 场景', text: '留空时 fancyss 会根据端口/混淆自动生成标准 Hysteria2 FinalMask；仅在需要自定义底层 UDP 伪装链时手动修改，可随时一键恢复自动生成。' },
+      { label: 'Xray 通用场景', text: '必须为合法 JSON 对象，服务端与客户端 FinalMask 链必须严格对称匹配。' },
+    ],
+  },
+
+  tls_sni_alpn: {
+    title: 'TLS / SNI / 指纹与 ALPN',
+    badge: '传输安全',
+    lead: '控制 TLS 握手阶段向服务器与中间网络呈现的域名、客户端指纹和协商协议。',
+    points: [
+      { label: 'SNI（serverName）', text: 'TLS 握手目标域名，通常与服务端证书域名一致；套 CDN 或中转时与服务器 IP 分离填写。' },
+      { label: 'uTLS 指纹（fingerprint）', text: '模拟真实浏览器（如 chrome / firefox / safari / randomized）的 TLS 握手特征，降低被特征识别风险。' },
+      { label: 'ALPN', text: '应用层协议协商（h3 / h2 / http/1.1），一般留空自动协商，除非服务端明确要求指定。' },
+    ],
+  },
+
+  reality: {
+    title: 'REALITY 核心安全参数',
+    badge: '免证书抗探测',
+    lead: 'REALITY 借用真实外部站点的 TLS 证书完成加密握手，消除自签证书与中间人特征。',
+    points: [
+      { label: 'PublicKey（pbk）', text: '服务端私钥对应的公钥（必填），须与服务端严格配对。' },
+      { label: 'ShortId（sid）', text: '1–16 位十六进制短标识（选填，视服务端是否限制白名单而定）。' },
+      { label: 'SpiderX（spx）', text: '爬虫初始路径，常规填写 / 或留空即可。' },
+      { label: 'Mldsa65Verify（pqv）', text: '仅当服务端开启了后量子签名验证时填写，否则留空。' },
+    ],
+  },
+
+  allow_insecure: {
+    title: '跳过证书校验与证书钉扎',
+    badge: '安全警示',
+    lead: '对应 tlsSettings → allowInsecure 以及替代它的 pinnedPeerCertSha256 / verifyPeerCertByName。',
+    points: [
+      { label: 'allowInsecure 已被 Xray 移除', text: 'Xray-core 已于 2026-06 正式移除 allowInsecure 字段；开启不安全跳过会导致新版 Xray 拒绝启动或暴露于中间人攻击。' },
+      { label: '推荐替代方案', text: '自签证书节点请取消勾选「允许不安全」，改填服务端证书的 SHA-256 指纹（pinnedPeerCertSha256）或校验域名（verifyPeerCertByName）。' },
+    ],
+  },
+
+  mux: {
+    title: '多路复用（Mux）',
+    badge: '连接复用',
+    lead: '将多条逻辑 TCP 连接复用到单条代理隧道中，减少高频短连接握手开销。',
+    points: [
+      { label: '并发数（concurrency）', text: '单条物理隧道承载的最大子连接数，常规默认 8；不了解请保持关闭或留空。' },
+      { label: '注意兼容场景', text: '使用 XTLS Vision（flow）、REALITY 或高吞吐视频下载时，通常建议关闭 Mux 以避免队头阻塞与协议冲突。' },
+    ],
+  },
+
+  ss_obfs: {
+    title: 'Shadowsocks 混淆插件（obfs-local）',
+    badge: '兼容边界',
+    lead: '为传统 Shadowsocks 节点叠加简易 HTTP / TLS 流量混淆。',
+    points: [
+      { label: '模式兼容说明', text: 'obfs=tls 需借助独立插件运行，暂不支持作为 Xray 分流模式（Mode 7）主节点；纯无混淆 SS 或 obfs=http 可正常进入 Xray 分流。' },
+      { label: 'obfs-host', text: '开启混淆时填写用于伪装的常见域名（如 bing.com），留空使用默认值。' },
+    ],
+  },
+
+  ssr_param: {
+    title: 'SSR 协议与混淆参数',
+    badge: 'ShadowsocksR',
+    lead: '对应 SSR 客户端的 protocol / protocol_param / obfs / obfs_param 字段。',
+    points: [
+      { label: '未知请留空', text: '如果机场或服务端未提供 protocol_param 或 obfs_param，请保持留空，乱填会导致握手失败。' },
+      { label: '多域名混淆', text: 'obfs_param 支持用英文分号分隔多个伪装域名（例如 cloudflare.com;bing.com）。' },
+    ],
+  },
+
+  hy2_ports: {
+    title: 'Hysteria2 端口跳跃与带宽设置',
+    badge: 'QUIC 加速',
+    lead: 'Hysteria2 基于 QUIC（UDP）传输，支持多端口动态跳跃以规避单端口 UDP QoS 限速。',
+    points: [
+      { label: '端口格式', text: '支持单端口（443）、范围（20000-20099）或逗号混合写法（443,5000-5010），跳转间隔默认 30 秒（最小 5 秒）。' },
+      { label: '最大上下行（Mbps）', text: '留空使用服务端协商或 BBR 拥塞控制；填写本地真实宽带上下行上限可激活 Brutal 发包速率控制。' },
+    ],
+  },
+
+  tuic_json: {
+    title: 'TUIC 客户端 JSON',
+    badge: '独立旁路 / Xray 接入',
+    lead: '支持 TUIC v5（relay 结构）与 2.x 顶层 server / tls / backend JSON 格式。',
+    points: [
+      { label: '示例一键套用', text: '点击右上角「relay 示例 / 2.x 示例 / 2.x ECH 示例」可快速生成模板再按需修改服务器、UUID 与密码。' },
+      { label: 'ECH 证书路径', text: '若使用 ECHConfigList，建议填写路由器本地绝对路径并确保文件可读。' },
+    ],
+  },
+
+  socks5_chain: {
+    title: 'SOCKS5 节点使用说明',
+    badge: '推荐作落地节点',
+    lead: '支持粘贴 ip:port:user:pass 或 socks5://... 快速拆填，也支持切换自定义 JSON。',
+    points: [
+      { label: '不建议裸连出国', text: '纯 SOCKS5 协议无传输加密，强烈建议作为「链式代理」的落地节点，配合加密前置节点组合使用。' },
+      { label: 'UDP 能力', text: 'UDP 转发与测速是否可用取决于远端 SOCKS5 服务端是否开启 UDP Associate。' },
+    ],
+  },
+
+  chain_proxy: {
+    title: '链式代理（前置中转 → 落地出口）',
+    badge: '双跳链路',
+    lead: '流量由路由器经加密「前置节点」转发，再通过「落地节点」访问目标站点，常用于中转加速或家宽/纯净 IP 落地。',
+    points: [
+      { label: '互斥保护', text: '系统会自动禁止选择自身、同机场或同服务器节点互链，防止路由死循环或无效套娃。' },
+      { label: 'UDP / QUIC 落地提示', text: '若落地节点为 Hysteria2 / TUIC 等基于 UDP 的协议，请确认前置节点支持稳定的 UDP 转发，否则建议改用 TCP 类协议落地。' },
+    ],
+  },
+
+  node_group_strategy: {
+    title: '节点分组调度策略',
+    badge: '自动优选与容灾',
+    lead: '通过 Xray Observatory 后台探活实时维护组内健康状态，可在高级分流规则或全局主出口中直接引用。',
+    table: {
+      headers: ['策略', '调度逻辑', '适用场景'],
+      rows: [
+        ['严格故障转移', '按顺序优先首节点，探活失效才切下一个', '主用专线 + 备用节点，平时稳定不乱跳 IP。'],
+        ['最低延迟', '持续选择实测延迟最低的健康节点', '多条低延迟机场线路自动择优。'],
+        ['最低负载', '综合延迟与抖动/稳定性自动优选', '日常综合上网，减少偶发高抖动节点影响。'],
+        ['轮询负载', '在全部健康节点间依次轮转分配连接', '多落地均摊带宽或并发请求场景。'],
+      ],
+    },
+  },
+};
+
+export function getHintContent(key) {
+  return HINTS[String(key || '')] || null;
+}

@@ -1,5 +1,8 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, provide, onMounted, onBeforeUnmount } from 'vue';
+import FssIcon from './FssIcon.vue';
+import HintLabel from './HintLabel.vue';
+import HintModal from './HintModal.vue';
 import NodeProtocolForm from './NodeProtocolForm.vue';
 import QrCodeModal from './QrCodeModal.vue';
 import {
@@ -21,7 +24,15 @@ const props = defineProps({
 });
 
 const store = useShuntStore(props.bridge, props.productionGuard);
-const { skin, nodeEditorState, closeNodeEditorModal, syncNodesHost } = store;
+const { skin, nodeEditorState, nodeDisplayIndexMap, closeNodeEditorModal, openHintModal, syncNodesHost } = store;
+
+provide('fssSkin', skin);
+provide('fssOpenHint', openHintModal);
+provide('fssDisplayIndexMap', nodeDisplayIndexMap);
+
+function displayIdx(id) {
+  return nodeDisplayIndexMap.value.get(String(id || '')) || String(id || '');
+}
 
 const modalRef = ref(null);
 const form = ref(createEmptyNodeForm('shadowsocks'));
@@ -232,7 +243,7 @@ async function handleSubmit() {
           <header class="fss-ne-head">
             <div class="fss-ne-head-left">
               <strong class="fss-ne-title">{{ isEdit ? `编辑 ${currentProtocolMeta.fullLabel} 节点` : '添加节点' }}</strong>
-              <span v-if="isEdit && form.id" class="fss-badge fss-badge--muted fss-mono">#{{ form.id }}</span>
+              <span v-if="isEdit && form.id" class="fss-badge fss-badge--muted fss-mono" :title="`序号 ${displayIdx(form.id)} (内部 ID #${form.id})`">#{{ displayIdx(form.id) }}</span>
             </div>
             <div class="fss-ne-head-right">
               <button
@@ -241,9 +252,12 @@ async function handleSubmit() {
                 class="fss-btn fss-btn--xs"
                 @click="showUriImport = !showUriImport"
               >
-                🔗 {{ showUriImport ? '收起链接解析' : '粘贴链接填入' }}
+                <FssIcon name="code" size="xs" />
+                <span>{{ showUriImport ? '收起链接解析' : '粘贴链接填入' }}</span>
               </button>
-              <button type="button" class="fss-icon-btn" :disabled="submitting" aria-label="关闭" @click="closeNodeEditorModal">×</button>
+              <button type="button" class="fss-icon-btn" :disabled="submitting" aria-label="关闭" @click="closeNodeEditorModal">
+                <FssIcon name="x" size="sm" />
+              </button>
             </div>
           </header>
 
@@ -293,12 +307,16 @@ async function handleSubmit() {
                   type="text"
                   maxlength="64"
                   class="fss-input"
+                  autocomplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
                   :placeholder="namePlaceholder"
                   @input="errorMsg = ''"
                 />
               </label>
               <label class="fss-ne-field">
-                <span class="fss-ne-lbl">使用模式</span>
+                <span class="fss-ne-lbl"><HintLabel text="使用模式" hint-key="mode" /></span>
                 <select v-model="form.mode" class="fss-select" @change="onModeChange">
                   <option
                     v-for="opt in MAIN_MODE_OPTIONS"
@@ -344,6 +362,7 @@ async function handleSubmit() {
     </div>
   </Teleport>
   <QrCodeModal :bridge="bridge" :production-guard="productionGuard" />
+  <HintModal :bridge="bridge" :production-guard="productionGuard" />
 </template>
 
 <style scoped>

@@ -24,6 +24,8 @@ import {
 } from '../src/shunt/node-form-schema.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
 import { encodeQrMatrix } from '../src/shunt/qr-encoder.js';
+import { HINTS, getHintContent } from '../src/shunt/hints.js';
+import { useShuntStore } from '../src/shared/useShuntStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const websDir = path.resolve(__dirname, '..');
@@ -472,6 +474,70 @@ test('mockNodesHost.getNodeQrData returns standard URI, missing error, and encod
 
   const missing = b.nodesHost.getNodeQrData('99999');
   assert.equal(missing.ok, false);
+});
+
+// 10. Curated Hints, Anti-Autofill, Chain Labels, Card Drag-Reorder, Virtual Sequence & Section Actions
+test('Hints catalog, Scheme D FssIcon, JsonCodeEditor, anti-autofill, chain options, drag-reorder and virtual 1..N invariants', () => {
+  for (const key of ['mode', 'use_json', 'uuid', 'vless_encryption', 'vless_flow', 'network', 'path_host', 'finalmask', 'tls_sni_alpn', 'reality', 'allow_insecure', 'mux', 'hy2_ports', 'tuic_json', 'socks5_chain', 'chain_proxy', 'node_group_strategy']) {
+    const h = getHintContent(key);
+    assert.ok(h && h.title && (h.points?.length || h.table?.rows?.length), `Missing hint for ${key}`);
+  }
+  assert.equal(getHintContent('nonexistent_key'), null);
+
+  const npfSrc = fs.readFileSync(path.join(websDir, 'src/components/NodeProtocolForm.vue'), 'utf8');
+  assert(!/type="password"|:type="[^"]*password/.test(npfSrc), 'NodeProtocolForm must not use native type=password (defeats 1Password/LastPass injection)');
+  assert.match(npfSrc, /fss-secret-masked/);
+  assert.match(npfSrc, /data-1p-ignore/);
+  assert.match(npfSrc, /<JsonCodeEditor/);
+  assert.match(npfSrc, /formatChainOptionLabel/);
+  assert.match(npfSrc, /relayOptionGroups/);
+  assert.match(npfSrc, /landingOptionGroups/);
+
+  const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  assert.match(nodesSrc, /move:\s*\(\{\s*from,\s*to\s*\}\)\s*=>\s*moveNodeInSection/);
+  assert(!nodesSrc.includes('fss-nc-grip'), 'Card drag grip icon must be removed');
+  assert(!nodesSrc.includes('整组建组'), 'Section header 整组建组 button must be removed');
+  assert.match(nodesSrc, /更新订阅/);
+  assert.match(nodesSrc, /测试延迟/);
+  assert.match(nodesSrc, /CARD_VIEW_TARGET_ROWS\s*=\s*9/);
+  assert.match(nodesSrc, /TABLE_VIEW_TARGET_ROWS\s*=\s*16/);
+
+  const iconSrc = fs.readFileSync(path.join(websDir, 'src/components/FssIcon.vue'), 'utf8');
+  assert.match(iconSrc, /CYBER_PATHS/);
+  assert.match(iconSrc, /DUOTONE_PATHS/);
+
+  const hintModalSrc = fs.readFileSync(path.join(websDir, 'src/components/HintModal.vue'), 'utf8');
+  assert.match(hintModalSrc, /findPluginBodyRect/);
+
+  const aspSrc = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
+  assert.match(aspSrc, /window\.fssSyncSubscribeSection\s*=/);
+  assert.match(aspSrc, /profileId:\s*String\(sec\.profileId/);
+
+  // Virtual continuous 1..N sequence stays contiguous even after deletions create sparse DBus IDs
+  const b = createMockBridge();
+  const st = useShuntStore(b, false);
+  st.syncNodesHost();
+  const initIds = b.nodesHost.getSnapshot().sections.flatMap((s) => s.nodes.map((n) => n.id));
+  assert.ok(initIds.length >= 4);
+  const delTarget = initIds[1];
+  assert.equal(b.nodesHost.deleteNode(delTarget), true);
+  st.syncNodesHost();
+  const afterIds = b.nodesHost.getSnapshot().sections.flatMap((s) => s.nodes.map((n) => n.id));
+  assert.equal(afterIds.length, initIds.length - 1);
+  // Every remaining node has strictly contiguous 1..N virtual sequence regardless of ID gap
+  afterIds.forEach((id, i) => {
+    assert.equal(st.nodeDisplayIndexMap.value.get(id), i + 1);
+  });
+
+  // Drag reorder updates virtual sequence continuously 1..N
+  const swapped = [...afterIds];
+  [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+  b.nodesHost.saveOrder(swapped);
+  st.syncNodesHost();
+  const reorderedIds = b.nodesHost.getSnapshot().sections.flatMap((s) => s.nodes.map((n) => n.id));
+  reorderedIds.forEach((id, i) => {
+    assert.equal(st.nodeDisplayIndexMap.value.get(id), i + 1);
+  });
 });
 
 console.log(`node-editor-account.test.mjs: ${passed} tests passed!`);

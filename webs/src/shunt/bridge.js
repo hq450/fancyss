@@ -538,7 +538,7 @@ export function createMockBridge(options = {}) {
       const identity = (isSubscribe ? 'subscribe:' : 'local:') + label;
       const key = encodeURIComponent(identity);
       if (!secMap.has(key)) {
-        secMap.set(key, { key, label, isSubscribe, priority: isSubscribe ? 1 : 0, nodes: [] });
+        secMap.set(key, { key, label, isSubscribe, profileId: isSubscribe ? `mock_sub_${label}` : '', priority: isSubscribe ? 1 : 0, nodes: [] });
       }
       const id = String(n.id);
       const t = Number(n.type);
@@ -978,6 +978,11 @@ export function createMockBridge(options = {}) {
     runSubscribe() {
       if (typeof window !== 'undefined' && typeof window.alert === 'function') {
         window.alert('在路由器端将触发订阅更新（并自动同步动态节点分组与联动热重载）');
+      }
+    },
+    syncSectionSubscribe(profileId) {
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert(profileId ? `在路由器端将仅更新本机场订阅（${profileId}）` : '在路由器端将触发全部订阅更新');
       }
     },
     openSubscribeTab() {
