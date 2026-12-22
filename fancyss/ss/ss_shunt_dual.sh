@@ -88,21 +88,30 @@ dual_select() {
 }
 
 dual_table() {
-	local file="./dual/v$family.$1" marker="./v$family.$1.intent" tag table="$1"
+	local file="./dual/v$family.$1" marker="./v$family.$1.intent" tag table="$1" prev_del="${3:-}" root="" chains_re=""
 	case "$1" in guard) tag=I; table=filter ;; nat) tag=N ;; mangle) tag=M ;; filter) tag=F ;; *) return 1 ;; esac
 	case "$2" in
-	check) "$xt-restore" -n -t <"$file.add" ;;
+	check)
+		if [ -n "$prev_del" ] && [ -f "$prev_del" ]; then
+			{ sed '/^COMMIT$/d' "$prev_del" && sed '1d' "$file.add"; } | "$xt-restore" -n -t
+		else
+			"$xt-restore" -n -t <"$file.add"
+		fi ;;
 	add)
 		[ ! -e "$marker" ] && : >"$marker" && "$xt-restore" -n <"$file.add" ;;
 	del)
 		[ -f "$marker" ] || return 0
-		if dual_list "$xt" "$table" "${prefix}_$tag" >/dev/null; then
+		root=$(awk 'NR==2 && $1=="-N" && $2!="" {print $2; exit}' "$file.add" 2>/dev/null)
+		[ -n "$root" ] || root="${prefix}_$tag"
+		if dual_list "$xt" "$table" "$root" >/dev/null; then
 			"$xt-restore" -n <"$file.del" || return 1
 		fi
 		# A failed dump must not be mistaken for a successful removal.
 		local dump
 		dump=$(dual_list "$xt" "$table") || return 1
-		printf '%s\n' "$dump" | grep -Fq "${prefix}_$tag" && return 1
+		chains_re=$(awk '$1=="-N" && $2!="" {printf "%s%s", (n++?"|":""), $2}' "$file.add" 2>/dev/null)
+		[ -n "$chains_re" ] || chains_re="${prefix}_$tag"
+		printf '%s\n' "$dump" | grep -Eq "(^| )(${chains_re})( |$)" && return 1
 		rm "$marker" ;;
 	esac
 }

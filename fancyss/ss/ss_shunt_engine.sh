@@ -1054,7 +1054,13 @@ prepare_slot() (
 		if [ "$family" = 4 ]; then f_ok=$v4_ok; else f_ok=$v6_ok; fi
 		[ "$f_ok" = true ] || continue
 		make_sets "$family" || exit 1
-		for t in guard filter mangle nat;do dual_table "$t" check || exit 1;done
+		for t in guard filter mangle nat;do
+			if [ -n "$active" ] && [ -f "../$active/v$family.$t.intent" ] && [ -f "../$active/dual/v$family.$t.del" ]; then
+				dual_table "$t" check "../$active/dual/v$family.$t.del" || exit 1
+			else
+				dual_table "$t" check || exit 1
+			fi
+		done
 	done
 	render_dns && slot_md5_manifest >files.md5
 )
@@ -1220,14 +1226,19 @@ verify() (
 		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; else f_ok=$v6_ok; f_udp=$v6_udp; fi
 		[ "$f_ok" = true ] || continue
 		select_family "$family" || exit 1
-		dual_list "$xt" nat PREROUTING | grep -Fq "${prefix}_N" || exit 1
-		dual_list "$xt" mangle PREROUTING | grep -Fq "${prefix}_M" || exit 1
+		local c_nat c_mangle c_filter c_guard
+		read -r c_nat c_mangle c_filter c_guard <<-EOF
+		$(awk 'FNR==2 && $1=="-N" {printf "%s ", $2}' "dual/v$family.nat.add" "dual/v$family.mangle.add" "dual/v$family.filter.add" "dual/v$family.guard.add")
+		EOF
+		[ -n "$c_nat" ] && [ -n "$c_mangle" ] && [ -n "$c_filter" ] && [ -n "$c_guard" ] || exit 1
+		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${c_nat}( |$)" || exit 1
+		dual_list "$xt" mangle PREROUTING | grep -Eq "(^| )${c_mangle}( |$)" || exit 1
 		if [ "$has_listeners" = true ]; then
-			dual_list "$xt" filter INPUT | grep -Fq "${prefix}_I" || exit 1
+			dual_list "$xt" filter INPUT | grep -Eq "(^| )${c_guard}( |$)" || exit 1
 		else
-			dual_list "$xt" filter "${prefix}_I" >/dev/null || exit 1
+			dual_list "$xt" filter "$c_guard" >/dev/null || exit 1
 		fi
-		dual_list "$xt" filter "${prefix}_F" >/dev/null || exit 1
+		dual_list "$xt" filter "$c_filter" >/dev/null || exit 1
 		ipset list -n >live || exit 1
 		while read -r n item; do
 			regular "$item.owned" && grep -Fxq "$item" live || exit 1
