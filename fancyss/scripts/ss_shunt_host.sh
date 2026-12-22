@@ -116,7 +116,7 @@ host_prepare() {
 # Account, DNS and mode controls still live outside the profile editor.
 # Project them onto both heads, never promote a saved draft on restart.
 host_refresh_settings() {
-	local action="$1" result lan main_only="${2:-0}" main main_ident fast_ok=0
+	local action="$1" result lan main_only="${2:-0}" host_force_restart="${3:-0}" main main_ident fast_ok=0
 	lan=$(host_lan) || return 1
 	if [ "$lan" != "$ingress" ] && [ ! -e /tmp/fancyss-host/active ];then
 		printf '%s\n' "$lan" >"$ledger/ingress.next" &&
@@ -265,8 +265,9 @@ host_sync_cron() {
 			fi
 		) || :
 	else
-		echo_date "同步开机自启与定时任务..."
+		echo_date "同步开机自启、定时任务与规则计数..."
 		host_sync_autostart
+		host_write_numbers
 		(
 			. /koolshare/scripts/ss_cron.sh
 			read_cron_settings >/dev/null 2>&1 || exit 0
@@ -274,6 +275,375 @@ host_sync_cron() {
 			set_ss_reboot_job >/dev/null 2>&1 || :
 		) || :
 	fi
+}
+
+host_write_numbers() {
+	local tsv d1 d2 d3 c_gfw c_cn c_cnip c_cnl
+	type nvram >/dev/null 2>&1 && [ -f /koolshare/ss/rules_ng2/meta/rule_counts.json ] || return 0
+	tsv=$(jq -r '
+		def t($v): if $v == null then "" else ($v|tostring) end;
+		t(.date) as $d | [$d,$d,$d,t(.site.gfw.total),t(.ip.cn.ipv4),t(.ip.cn.ipv4_ips),t(.site.cn.total)] | join("\u001f")
+	' /koolshare/ss/rules_ng2/meta/rule_counts.json 2>/dev/null) || return 0
+	IFS="$(printf '\037')" read -r d1 d2 d3 c_gfw c_cn c_cnip c_cnl <<-EOF
+	$tsv
+	EOF
+	[ -n "$d1" ] || return 0
+	nvram set update_gfwlist="$d1" update_chnlist="$d2" update_chnroute="$d3" \
+		gfwlist_numbers="$c_gfw" chnroute_numbers="$c_cn" chnroute_ips="$c_cnip" chnlist_numbers="$c_cnl" >/dev/null 2>&1 || :
+}
+
+host_valid_ip46() {
+	case "$1" in
+	*.*)
+		printf '%s\n' "$1" | awk -F. 'NR!=1 || NF!=4 {exit 1}
+			{for(i=1;i<=4;i++) if($i!~/^[0-9]+$/ || length($i)>3 || $i+0>255) exit 1}' && return 0 ;;
+	*:*)
+		printf '%s\n' "$1" | grep -Eq '^[0-9a-fA-F:]+$' && return 1 ;;
+	esac
+	return 2
+}
+
+host_ip_is_chn() {
+	local ip="$1" slot="" setname="" cn_file=""
+	host_valid_ip46 "$ip"
+	case $? in
+	0)
+		if [ -s /tmp/fancyss-host/active ]; then
+			read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
+			if [ -n "$slot" ] && [ -s "/tmp/fancyss-host/$slot/dual/dual.json" ]; then
+				setname=$(jq -r '.v4.sets.chnroute // empty' "/tmp/fancyss-host/$slot/dual/dual.json" 2>/dev/null || true)
+			fi
+		fi
+		if [ -n "$setname" ] && ipset test "$setname" "$ip" >/dev/null 2>&1; then
+			return 0
+		elif [ -n "$setname" ]; then
+			return 1
+		fi
+		if ipset list -t chnroute >/dev/null 2>&1; then
+			ipset test chnroute "$ip" >/dev/null 2>&1
+			return $?
+		fi
+		if [ -x /koolshare/bin/geotool ] && [ -f /koolshare/ss/rules_ng2/dat/geoip.dat ]; then
+			cn_file="${txn_work:-/tmp}/cn4_check.$$"
+			if /koolshare/bin/geotool geoip-export -i /koolshare/ss/rules_ng2/dat/geoip.dat -c cn --ipv4 -o "$cn_file" >/dev/null 2>&1; then
+				awk -F'[./]' -v ip="$ip" '
+					BEGIN { split(ip, A, "."); target = ((A[1]*256+A[2])*256+A[3])*256+A[4] }
+					NF==5 {
+						net = (($1*256+$2)*256+$3)*256+$4
+						bits = 32 - $5
+						span = (bits >= 32) ? 4294967296 : (2 ^ bits)
+						if (target >= net && target < net + span) { found=1; exit }
+					}
+					END { exit !found }
+				' "$cn_file"
+				local rc=$?
+				rm -f "$cn_file"
+				return "$rc"
+			fi
+			rm -f "$cn_file"
+		fi
+		return 1 ;;
+	1)
+		if [ -s /tmp/fancyss-host/active ]; then
+			read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
+			if [ -n "$slot" ] && [ -s "/tmp/fancyss-host/$slot/dual/dual.json" ]; then
+				setname=$(jq -r '.v6.sets.chnroute // empty' "/tmp/fancyss-host/$slot/dual/dual.json" 2>/dev/null || true)
+			fi
+		fi
+		[ -n "$setname" ] && ipset test "$setname" "$ip" >/dev/null 2>&1 && return 0
+		return 1 ;;
+	*) return 1 ;;
+	esac
+}
+
+host_race_chn_ip() {
+	local family="$1" race_dir="${txn_work:-/tmp}/fss_chn_ip.$$" pids="" idx=0 url _w=0 _f _p _cpid _alive _raw _ip
+	shift
+	REMOTE_IP_OUT=""; REMOTE_IP_OUT_SRC=""
+	rm -rf "$race_dir" >/dev/null 2>&1
+	mkdir -p "$race_dir" >/dev/null 2>&1 || return 1
+	for url in "$@"; do
+		idx=$((idx + 1))
+		(
+			exec >/dev/null 2>&1
+			fss_wan_curl "$family" -sk --connect-timeout 2 --max-time 3 "$url" >"$race_dir/$idx.out" 2>/dev/null &
+			_cpid=$!
+			printf '%s\n' "$_cpid" >"$race_dir/$idx.pid"
+			wait "$_cpid" 2>/dev/null || exit 1
+			_raw=$(tr -d '\r\n \t' <"$race_dir/$idx.out" 2>/dev/null)
+			fss_wan_ipv4 "$_raw" || exit 1
+			printf '%s|%s\n' "$url" "$_raw" >"$race_dir/$idx.tmp"
+			mv -f "$race_dir/$idx.tmp" "$race_dir/$idx.ok"
+		) 8>&- 9>&- &
+		pids="$pids $!"
+	done
+	while [ "$_w" -lt 60 ]; do
+		for _f in "$race_dir"/*.ok; do
+			if [ -s "$_f" ]; then
+				IFS='|' read -r REMOTE_IP_OUT_SRC REMOTE_IP_OUT <"$_f"
+				break 2
+			fi
+		done
+		_alive=0
+		for _p in $pids; do
+			kill -0 "$_p" 2>/dev/null && { _alive=1; break; }
+		done
+		if [ "$_alive" = 0 ]; then
+			for _f in "$race_dir"/*.ok; do
+				[ -s "$_f" ] && { IFS='|' read -r REMOTE_IP_OUT_SRC REMOTE_IP_OUT <"$_f"; break; }
+			done
+			break
+		fi
+		usleep 50000 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
+	for _f in "$race_dir"/*.pid; do
+		[ -s "$_f" ] && { read -r _cpid <"$_f"; [ -n "$_cpid" ] && kill "$_cpid" >/dev/null 2>&1 || :; }
+	done
+	for _p in $pids; do kill "$_p" >/dev/null 2>&1 || :; done
+	for _p in $pids; do wait "$_p" >/dev/null 2>&1 || :; done
+	rm -rf "$race_dir" >/dev/null 2>&1
+	[ -n "$REMOTE_IP_OUT" ]
+}
+
+host_check_internet() {
+	local nonet result v6_ready=0
+	nonet=$(dbus get ss_basic_nonetcheck 2>/dev/null)
+	[ "$nonet" != 1 ] || return 0
+	echo_date "准备工作：检测基础网络连通性..."
+	if result=$(fss_wan_probe 4); then
+		echo_date "✅ IPv4 连通性检测通过：$result"
+	else
+		echo_date "⚠️ 活动 WAN${FSS_WAN_UNIT:-0} 的 IPv4 ICMP 和 HTTP 探测均未通过，请检查路由器外网连接！"
+		return 1
+	fi
+	if [ "$(nvram get ipv6_service 2>/dev/null)" != disabled ] && [ -n "${FSS_WAN6_IF:-}" ] &&
+		ip -6 addr show dev "$FSS_WAN6_IF" scope global 2>/dev/null | awk '$1=="inet6" && $0 !~ /tentative|dadfailed/ {found=1} END{exit !found}'; then
+		v6_ready=1
+	fi
+	if [ "$v6_ready" = 1 ]; then
+		if result=$(fss_wan_probe 6); then
+			echo_date "✅ IPv6 连通性检测通过：$result"
+		fi
+	fi
+	return 0
+}
+
+host_check_chn_ip() {
+	local nochn state ROUTER_IP_WAN REMOTE_IP_OUT="" REMOTE_IP_OUT_SRC="" is_chn=0 mode
+	nochn=$(dbus get ss_basic_nochnipcheck 2>/dev/null)
+	[ "$nochn" != 1 ] || return 0
+	echo_date "准备工作：检查公网出口与WAN口地址..."
+	echo_date "检测[公网出口IPV4地址]和[路由器WAN口IPV4地址]..."
+	state=$(nvram get "wan${FSS_WAN_UNIT:-0}_realip_state" 2>/dev/null)
+	REMOTE_IP_OUT=$(nvram get "wan${FSS_WAN_UNIT:-0}_realip_ip" 2>/dev/null)
+	if { [ -n "$state" ] && [ "$state" != 2 ]; } || ! fss_wan_ipv4 "$REMOTE_IP_OUT"; then
+		REMOTE_IP_OUT=""
+	else
+		REMOTE_IP_OUT_SRC="nvram: wan${FSS_WAN_UNIT:-0}_realip_ip"
+	fi
+	if [ -z "$REMOTE_IP_OUT" ]; then
+		echo_date "↪ 本地未获取到公网出口IPV4，并发在线检测中..."
+		host_race_chn_ip 4 \
+			"https://cdid.c-ctrip.com/model-poc2/h" \
+			"https://ip.3322.net" \
+			"https://myip.ipip.net/s" \
+			"https://ip.clang.cn" \
+			"http://whatismyip.akamai.com" || :
+	fi
+	ROUTER_IP_WAN="${FSS_WAN_ADDR:-}"
+	if [ -z "$REMOTE_IP_OUT" ]; then
+		echo_date "⚠️ 暂未检测到本机国内公网出口IPV4地址（WAN口地址：${ROUTER_IP_WAN:-未知}），不影响插件继续启动..."
+		return 0
+	fi
+	if host_ip_is_chn "$REMOTE_IP_OUT"; then
+		is_chn=1
+		echo_date "公网出口IPV4地址：${REMOTE_IP_OUT}，属地：大陆，来源：${REMOTE_IP_OUT_SRC}"
+	else
+		echo_date "公网出口IPV4地址：${REMOTE_IP_OUT}，属地：海外，来源：${REMOTE_IP_OUT_SRC}"
+	fi
+	mode=$(dbus get ss_basic_mode 2>/dev/null)
+	if [ -n "$ROUTER_IP_WAN" ] && [ "$ROUTER_IP_WAN" = "$REMOTE_IP_OUT" ]; then
+		if [ "$is_chn" = 1 ]; then
+			echo_date "路由WAN IPV4地址：${ROUTER_IP_WAN}，和公网出口地址相同，为大陆公网IPV4地址！"
+		else
+			echo_date "路由WAN IPV4地址：${ROUTER_IP_WAN}，和公网出口地址相同，为海外公网IPV4地址！"
+			[ "$mode" = 6 ] || echo_date "提示：若身处海外建议使用回国模式；若在大陆可将该IP加入黑白名单。"
+		fi
+	elif [ -n "$ROUTER_IP_WAN" ]; then
+		echo_date "路由WAN IPV4地址：${ROUTER_IP_WAN}，和公网出口地址不同，为私网（局域网）IPV4地址"
+	fi
+}
+
+host_check_frn_ip() {
+	local nofrn ipv6 _ip_flag="-4" _curl_bin="/koolshare/bin/curl-fancyss"
+	local race_dir="${txn_work:-/tmp}/fss_frn_ip.$$" pids="" idx=0 url _w=0 _f _p _cpid _alive _raw
+	local REMOTE_IP_FRN="" REMOTE_IP_FRN_SRC="" _rc=2
+	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && type nvram >/dev/null 2>&1 || return 0
+	nofrn=$(dbus get ss_basic_nofrnipcheck 2>/dev/null)
+	[ "$nofrn" != 1 ] || return 0
+	echo_date "---------------------------------------------------------"
+	echo_date "所有服务和规则加载完毕，运行一些检测..."
+	echo_date "开始代理出口ip检测..."
+	echo_date "检测方式1：socks5"
+	[ -x "$_curl_bin" ] || _curl_bin="curl"
+	ipv6=$(dbus get ss_basic_proxy_ipv6 2>/dev/null)
+	[ "$ipv6" != 1 ] || _ip_flag=""
+	rm -rf "$race_dir" >/dev/null 2>&1
+	mkdir -p "$race_dir" >/dev/null 2>&1 || return 0
+	for url in "http://ip.sb" "https://icanhazip.com/" "https://ipecho.net/plain"; do
+		idx=$((idx + 1))
+		(
+			exec >/dev/null 2>&1
+			env -i PATH="$PATH" "$_curl_bin" $_ip_flag -s -x socks5h://127.0.0.1:23456 --noproxy '' -m 4 "$url" >"$race_dir/$idx.out" 2>/dev/null &
+			_cpid=$!
+			printf '%s\n' "$_cpid" >"$race_dir/$idx.pid"
+			wait "$_cpid" 2>/dev/null || exit 1
+			_raw=$(tr -d '\r\n \t' <"$race_dir/$idx.out" 2>/dev/null)
+			host_valid_ip46 "$_raw"
+			[ $? -le 1 ] || exit 1
+			printf '%s|%s\n' "$url" "$_raw" >"$race_dir/$idx.tmp"
+			mv -f "$race_dir/$idx.tmp" "$race_dir/$idx.ok"
+		) 8>&- 9>&- &
+		pids="$pids $!"
+	done
+	while [ "$_w" -lt 90 ]; do
+		for _f in "$race_dir"/*.ok; do
+			if [ -s "$_f" ]; then
+				IFS='|' read -r REMOTE_IP_FRN_SRC REMOTE_IP_FRN <"$_f"
+				break 2
+			fi
+		done
+		_alive=0
+		for _p in $pids; do
+			kill -0 "$_p" 2>/dev/null && { _alive=1; break; }
+		done
+		if [ "$_alive" = 0 ]; then
+			for _f in "$race_dir"/*.ok; do
+				[ -s "$_f" ] && { IFS='|' read -r REMOTE_IP_FRN_SRC REMOTE_IP_FRN <"$_f"; break; }
+			done
+			break
+		fi
+		usleep 50000 2>/dev/null || sleep 1
+		_w=$((_w + 1))
+	done
+	for _f in "$race_dir"/*.pid; do
+		[ -s "$_f" ] && { read -r _cpid <"$_f"; [ -n "$_cpid" ] && kill "$_cpid" >/dev/null 2>&1 || :; }
+	done
+	for _p in $pids; do kill "$_p" >/dev/null 2>&1 || :; done
+	for _p in $pids; do wait "$_p" >/dev/null 2>&1 || :; done
+	rm -rf "$race_dir" >/dev/null 2>&1
+	if [ -n "$REMOTE_IP_FRN" ]; then
+		host_valid_ip46 "$REMOTE_IP_FRN"; _rc=$?
+		if [ "$_rc" = 0 ]; then
+			if host_ip_is_chn "$REMOTE_IP_FRN"; then
+				echo_date "代理服务器出口地址：${REMOTE_IP_FRN}，属地：大陆，来源：${REMOTE_IP_FRN_SRC}"
+			else
+				echo_date "代理服务器出口地址：${REMOTE_IP_FRN}，属地：海外，来源：${REMOTE_IP_FRN_SRC}"
+			fi
+		else
+			echo_date "代理服务器出口地址：${REMOTE_IP_FRN}，来源：${REMOTE_IP_FRN_SRC}"
+		fi
+	else
+		echo_date "代理服务器出口地址检测失败！可能是节点延迟较高或探测接口超时，插件将继续运行。"
+	fi
+}
+
+host_prepare_system() {
+	local sw_mode="" _nv_dirty=0 _nv_k="" main_id="" main_name="" last_name="" last_idx="" cur_hash="" is_restart=0
+	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && type nvram >/dev/null 2>&1 || return 0
+	[ ! -s /tmp/fancyss-host/active ] || is_restart=1
+	echo_date "🛠️ 一些准备工作，请稍后..."
+	! type set_skin >/dev/null 2>&1 || set_skin >/dev/null 2>&1 || :
+	sw_mode=$(nvram get sw_mode 2>/dev/null || true)
+	if [ -n "$sw_mode" ] && [ "$sw_mode" != 1 ]; then
+		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+		echo_date "+ 无法启用插件：当前路由器工作在非无线路由器模式（sw_mode=${sw_mode}） +"
+		echo_date "+ 请前往【系统管理】-【系统设置】切换为无线路由器模式后重试！ +"
+		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+		return 1
+	fi
+	if [ -n "$sw_mode" ] && [ -z "$(nvram get extendno 2>/dev/null | grep koolshare)" ]; then
+		if [ "$(nvram get jffs2_scripts 2>/dev/null)" != 1 ]; then
+			echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+			echo_date "+ 发现未开启 Enable JFFS custom scripts and configs 选项！ +"
+			echo_date "+ 请前往【系统管理】-【系统设置】开启并重启路由器后重试！ +"
+			echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+			return 1
+		fi
+	fi
+	ulimit -n 16384 2>/dev/null || :
+	echo 1 >/proc/sys/vm/overcommit_memory 2>/dev/null || :
+	if [ -z "$(pidof jitterentropy-rngd 2>/dev/null)" ] && [ -z "$(pidof haveged 2>/dev/null)" ] && [ -x /koolshare/bin/haveged ]; then
+		echo_date "启动haveged，为系统提供更多的可用熵！"
+		/koolshare/bin/haveged -w 1024 >/dev/null 2>&1 || :
+	fi
+	for _nv_k in dhcp_dns1_x dhcp_dns2_x; do
+		if [ -n "$(nvram get "$_nv_k" 2>/dev/null)" ]; then
+			nvram unset "$_nv_k" >/dev/null 2>&1 && _nv_dirty=1 || :
+		fi
+	done
+	for _nv_k in dns_fwd_local dns_norebind dnssec_enable dnspriv_enable; do
+		if [ "$(nvram get "$_nv_k" 2>/dev/null)" = 1 ]; then
+			nvram set "$_nv_k=0" >/dev/null 2>&1 && _nv_dirty=1 || :
+		fi
+	done
+	[ "$_nv_dirty" != 1 ] || nvram commit >/dev/null 2>&1 || :
+	if [ -f /koolshare/scripts/ss_wan.sh ]; then
+		. /koolshare/scripts/ss_wan.sh
+		fss_wan_refresh
+		host_check_internet || return 1
+		host_check_chn_ip || :
+	fi
+	main_id=$(dbus get fss_node_current 2>/dev/null)
+	[ -n "$main_id" ] || main_id=$(dbus get ssconf_basic_node 2>/dev/null)
+	if [ -n "$main_id" ] && [ -x /koolshare/bin/node-tool ]; then
+		main_name=$(/koolshare/bin/node-tool node2json --ids "$main_id" --format json 2>/dev/null | jq -r '.[0].name // empty' 2>/dev/null | tr -d '\r')
+	fi
+	[ -n "$main_name" ] || main_name="节点#${main_id:-未知}"
+	if [ -f /tmp/upload/fancyss_node_name.txt ]; then
+		last_name=$(sed -n '1p' /tmp/upload/fancyss_node_name.txt 2>/dev/null | base64 -d 2>/dev/null | tr -d '\r')
+		last_idx=$(sed -n '4p' /tmp/upload/fancyss_node_name.txt 2>/dev/null)
+	fi
+	if [ -n "$last_idx" ] && [ "$last_idx" = "$main_id" ]; then
+		if [ "$is_restart" = 1 ]; then
+			echo_date "🟠重启节点：【${main_name}】"
+		else
+			echo_date "🟠继续使用节点：【${main_name}】"
+		fi
+	elif [ -n "$last_name" ]; then
+		echo_date "🟠切换节点：【${last_name}】 ---→ 【${main_name}】"
+	else
+		echo_date "🟠启用节点：【${main_name}】"
+	fi
+	if [ -d /tmp/upload ]; then
+		cur_hash=$(printf '%s' "$main_name" | md5sum | awk '{print $1}')
+		{
+			printf '%s' "$main_name" | base64 | tr -d '\n'; printf '\n'
+			printf '%s\n\n%s\n' "$cur_hash" "$main_id"
+		} >/tmp/upload/fancyss_node_name.txt 2>/dev/null || :
+	fi
+	return 0
+}
+
+host_failover_action() {
+	local prev="${1:-}" target="${2:-}" strategy="${3:-}"
+	[ -f /koolshare/scripts/ss_failover.sh ] || return 1
+	[ -f /koolshare/scripts/ss_node_common.sh ] && . /koolshare/scripts/ss_node_common.sh || return 1
+	. /koolshare/scripts/ss_failover.sh || return 1
+	local ss_basic_mode
+	ss_basic_mode=$(dbus get ss_basic_mode 2>/dev/null)
+	if [ -n "$(dbus get ss_failover_pending 2>/dev/null)" ]; then
+		failover_commit_pending recovery || return 1
+		host_save_sig
+		return 0
+	fi
+	if failover_switch "$prev" "$target" "$strategy"; then
+		host_save_sig
+		host_start_aux 0
+		return 0
+	fi
+	return 1
 }
 
 host_attached() {
@@ -313,7 +683,7 @@ txn_catalog_launch() {
 	catalog_hot=0
 	catalog_tier=4
 	catalog_verify_mode=full
-	if [ "${FSS_FORCE_RESTART:-0}" != 1 ] && [ -s /tmp/fancyss-host/active ] && [ ! -d /tmp/fancyss-host/change ] &&
+	if [ "${FSS_FORCE_RESTART:-0}" != 1 ] && [ "${host_force_restart:-0}" != 1 ] && [ -s /tmp/fancyss-host/active ] && [ ! -d /tmp/fancyss-host/change ] &&
 		{ { [ -s "$txn_work/settings.prior" ] && mv "$txn_work/settings.prior" "$txn_work/old"; } || txn_action load applied >"$txn_work/old"; }; then
 		host_engine check "$ingress" "$txn_work/old" || health=$?
 		if [ "$health" = 0 ] &&
@@ -355,6 +725,7 @@ txn_catalog_launch() {
 			host_banner start
 		fi
 		host_banner_shown=1
+		host_prepare_system || return 1
 	fi
 	host_engine replace "$ingress" "$candidate"
 }
@@ -678,7 +1049,7 @@ host_service() (
 		fi
 		if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
 			read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
-			FSS_HOST_VERBOSE_LOG=0 host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
+			( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ingress" ) && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
 		fi
 		[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 		txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
@@ -686,11 +1057,13 @@ host_service() (
 		cleanup_host=$txn_work
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_banner start
+		host_prepare_system || { echo_date "【科学上网】启动前准备检测未通过，已终止启动。"; exit 1; }
 		host_first_start || { echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
 		host_save_sig
+		host_check_frn_ip
 		host_sync_cron start
 		host_post_start_hooks
-		echo_date "启动状态检测与 WebSocket 服务..."
+		echo_date "启动状态检测与WebSocket服务..."
 		host_start_aux 1
 		host_footer start
 		exit 0
@@ -700,7 +1073,7 @@ host_service() (
 		host_banner stop
 		host_pre_stop_hooks
 		host_stop_aux 1
-		rm -f /tmp/fancyss-host/apply.state 2>/dev/null || :
+		rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
 		host_sync_cron stop
 		host_footer stop
@@ -711,10 +1084,14 @@ host_service() (
 	cd "$txn_work" || exit 1
 	cleanup_host=$txn_work
 	trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
-	if [ -s "$ledger/txn.json" ]; then FSS_HOST_VERBOSE_LOG=0 txn_recover || exit 1; fi
-	if [ -s "$ledger/catalog.pending" ]; then FSS_HOST_VERBOSE_LOG=0 fss_catalog_recover || exit 1; fi
+	if [ -s "$ledger/txn.json" ]; then ( FSS_HOST_VERBOSE_LOG=0; txn_recover ) || exit 1; fi
+	if [ -s "$ledger/catalog.pending" ]; then ( FSS_HOST_VERBOSE_LOG=0; fss_catalog_recover ) || exit 1; fi
 	if [ "$action" = catalog_sync ]; then
 		host_catalog_sync
+		exit $?
+	fi
+	if [ "$action" = failover ]; then
+		FSS_HOST_VERBOSE_LOG=0 host_failover_action "${2:-}" "${3:-}" "${4:-}"
 		exit $?
 	fi
 	local cur_sig="" cur_main="" cur_cat="" cur_run="" old_main="" old_cat="" old_run="" has_sig_state=0 runtime_changed=0 main_only=0
@@ -735,7 +1112,7 @@ host_service() (
 			if [ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.event" ] &&
 				[ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.processing" ]; then
 				if [ -n "$old_run" ] && [ "$cur_main" = "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ]; then
-					if FSS_HOST_VERBOSE_LOG=0 txn_verify applied local; then
+					if ( FSS_HOST_VERBOSE_LOG=0; txn_verify applied local ); then
 						! type apply_progress >/dev/null 2>&1 || apply_progress unchanged || :
 						dbus set ss_basic_status=1 || exit 1
 						host_start_aux 0
@@ -763,9 +1140,9 @@ host_service() (
 	fi
 	if [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ];then
 		if [ "$runtime_changed" = 1 ]; then
-			FSS_FORCE_RESTART=1 host_refresh_settings "$action" 0 || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
+			host_refresh_settings "$action" 0 1 || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
 		else
-			host_refresh_settings "$action" "$main_only" || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
+			host_refresh_settings "$action" "$main_only" 0 || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
 		fi
 		if [ "$settings_applied" = 1 ];then
 			dbus set ss_basic_status=1
@@ -774,9 +1151,10 @@ host_service() (
 				host_start_aux 0
 				echo_date "已通过 Xray 热重载更新运行配置（Tier ${catalog_tier}，Xray 进程未中断）。"
 			else
+				host_check_frn_ip
 				host_sync_cron start
 				host_post_start_hooks
-				echo_date "启动状态检测与 WebSocket 服务..."
+				echo_date "启动状态检测与WebSocket服务..."
 				host_start_aux 1
 				[ "$host_banner_shown" != 1 ] || host_footer start
 			fi
@@ -784,7 +1162,7 @@ host_service() (
 		fi
 	fi
 	if [ "$action" = apply ] && [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] && [ "${FSS_FORCE_RESTART:-0}" != 1 ]; then
-		if [ -s /tmp/fancyss-host/active ] && [ "$runtime_changed" = 0 ] && FSS_HOST_VERBOSE_LOG=0 txn_verify applied local; then
+		if [ -s /tmp/fancyss-host/active ] && [ "$runtime_changed" = 0 ] && ( FSS_HOST_VERBOSE_LOG=0; txn_verify applied local ); then
 			host_save_sig "$cur_sig"
 			! type apply_progress >/dev/null 2>&1 || apply_progress unchanged || :
 			dbus set ss_basic_status=1 || exit 1
@@ -795,9 +1173,8 @@ host_service() (
 		action=restart
 	fi
 	case "$action" in
-	failover) exit 1 ;;
 	start|start_nat|apply)
-		if FSS_HOST_VERBOSE_LOG=0 txn_verify applied; then
+		if ( FSS_HOST_VERBOSE_LOG=0; txn_verify applied ); then
 			host_save_sig
 			echo_date "【科学上网】运行状态核验通过，继续保持当前服务运行。"
 			dbus set ss_basic_status=1 || exit 1
@@ -813,12 +1190,18 @@ host_service() (
 	else
 		host_banner start
 	fi
+	if ! host_prepare_system; then
+		[ ! -s /tmp/fancyss-host/active ] || host_start_aux 1
+		echo_date "【科学上网】启动前准备检测未通过，已保留原运行状态。"
+		exit 1
+	fi
 	if txn_host_restore && txn_verify applied; then
 		host_save_sig
 		dbus set ss_basic_status=1 || exit 1
+		host_check_frn_ip
 		host_sync_cron start
 		host_post_start_hooks
-		echo_date "启动状态检测与 WebSocket 服务..."
+		echo_date "启动状态检测与WebSocket服务..."
 		host_start_aux 1
 		host_footer start
 	else

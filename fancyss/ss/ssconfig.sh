@@ -46,7 +46,7 @@ start|start_nat|restart|apply|stop|failover)
 				apply_progress full || exit 1
 			fi
 		fi
-		host_service "$SERVICE_ACTION"
+		host_service "$@"
 		exit $?
 	fi ;;
 esac
