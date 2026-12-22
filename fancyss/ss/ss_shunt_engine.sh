@@ -86,14 +86,14 @@ owned() {
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$cfg"
 }
 stop_worker() {
-	local pid ticks n=0 label=""
+	local pid ticks n=0 label="" tag="${4:-}"
 	[ -e "$1" ] || return 0
 	regular "$1" && read -r pid ticks <"$1" || return 1
 	case "$pid:$ticks" in *[!0-9:]*|:*|*:) return 1 ;; esac
 	if [ "$(h_start "$pid")" = "$ticks" ]; then
 		label="${2##*/}"
-		eng_log "关闭${label}进程（PID ${pid}）..."
-		owned "$@" && kill -TERM "$pid" || return 1
+		eng_log "关闭${tag}${label}进程（PID ${pid}）..."
+		owned "$1" "$2" "$3" && kill -TERM "$pid" || return 1
 		while [ "$(h_start "$pid")" = "$ticks" ]; do
 			n=$((n+1));[ "$n" -lt 40 ] || return 1
 			busybox usleep 100000 2>/dev/null || sleep 1
@@ -131,11 +131,12 @@ host_routes() {
 # All names come from the verified dual projection. Never populate the
 # legacy ipsets or flush a set for which this generation has no marker.
 make_sets() {
-	local logical name type f v="$1" names=""
+	local logical name type f v="$1" names="" verb="创建"
 	select_family "$v" || return 1
 	jq -r ".v$v.sets | to_entries[] | [.key,.value]|@tsv" dual/dual.json >"v$v.sets" || return 1
 	names=$(awk '{printf "%s%s", (NR>1?"|":""), $1}' "v$v.sets")
-	eng_log "创建ipset名单：IPv${v}（${names}）"
+	[ -z "$active" ] || verb="预创建"
+	eng_log "${verb}ipset名单：IPv${v}（${names}）"
 	while read -r logical name; do
 		case "$name" in "$prefix"_s[0-9]*) ;; *) return 1 ;; esac
 		type=hash:net expiry=""
@@ -166,7 +167,7 @@ make_sets() {
 }
 
 cleanup_slot() (
-	local dir="$1" key family xt prefix addrtype all item dns_bin set_cnt=0 fam_list=""
+	local dir="$1" tag="${2:-}" key family xt prefix addrtype all item dns_bin set_cnt=0 fam_list=""
 	case "$dir" in a|b) ;; *) exit 1 ;; esac
 	[ -d "$dir" ] || exit 0
 	private_dir "$dir" && cd "$dir" && regular owner && read -r key <owner &&
@@ -174,15 +175,15 @@ cleanup_slot() (
 	for family in 6 4;do
 		[ ! -f "v$family.sets" ] || fam_list="${fam_list:+${fam_list}/}IPv${family}"
 	done
-	eng_log "清除iptables规则（${fam_list:-IPv4} nat/mangle/filter 及策略路由，网桥 ${iface}）..."
+	eng_log "清除${tag}iptables规则（${fam_list:-IPv4} nat/mangle/filter 及策略路由，网桥 ${iface}）..."
 	for family in 6 4;do
 		select_family "$family" &&
 		dual_table nat del && dual_table mangle del && dual_table filter del && host_routes del || exit 1
 	done
 	dns_bin=chinadns-ng
 	[ ! -f smart ] || dns_bin=smartdns
-	stop_worker dns.worker "$bins/$dns_bin" "$PWD/dns.conf" &&
-		stop_worker core.worker "$bins/xray" "$PWD/xray.json" || exit 1
+	stop_worker dns.worker "$bins/$dns_bin" "$PWD/dns.conf" "$tag" &&
+		stop_worker core.worker "$bins/xray" "$PWD/xray.json" "$tag" || exit 1
 	for family in 6 4;do
 		select_family "$family" && dual_table guard del || exit 1
 		for item in "$prefix"_s*.owned; do
@@ -191,7 +192,7 @@ cleanup_slot() (
 			set_cnt=$((set_cnt+1))
 		done
 	done
-	eng_log "清除ipset规则集（销毁 ${set_cnt} 个集合）..."
+	eng_log "清除${tag}ipset规则集（销毁 ${set_cnt} 个集合）..."
 	cd .. && rm -rf "$dir"
 )
 
@@ -508,7 +509,7 @@ if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 	eng_log "生成并校验Xray、防火墙与分流运行配置..."
 fi
 fss_shunt_helpers helpers-stage cold "$iface" "${id%?}$slot" && read -r gen <helpers.pending || exit 1
-if prepare_slot && { [ -z "$active" ] || { eng_log "------------------------- 关闭旧运行服务 -----------------------------"; cleanup_slot "$active"; }; } &&
+if prepare_slot && { [ -z "$active" ] || cleanup_slot "$active" "旧"; } &&
 	launch && echo "$slot" >active.next && mv active.next active &&
 	fss_shunt_helpers helpers-commit cold;then
 	exit 0
