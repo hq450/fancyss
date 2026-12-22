@@ -176,7 +176,8 @@ def exercise(tmp, dual):
     assert not (tmp/"host/change").exists() and not (ledger/"txn.json").exists()
     assert b"FL_" not in run("ipset", "list", "-n")
     control("stop")
-    assert b"FSH" not in run("ipset", "list", "-n")
+    stopped_sets = run("ipset", "list", "-n")
+    assert b"fss_" not in stopped_sets and b"FSH" not in stopped_sets
     print("passed", dual, len(steps)+3)
 
 

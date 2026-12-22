@@ -368,18 +368,22 @@ def exercise(tmp):
     control("start")
     check(3, 24606)
     assert cache_status() == "miss"
-    # Verify classic SHADOWSOCKS chain names are exposed in nat/mangle/filter while active.
+    # Verify classic SHADOWSOCKS chain names and readable fss_* ipset names while active.
     assert b"SHADOWSOCKS" in run("iptables", "-t", "nat", "-S", "PREROUTING")
     assert b"SHADOWSOCKS_DNS" in run("iptables", "-t", "nat", "-S", "PREROUTING")
     assert b"SHADOWSOCKS" in run("iptables", "-t", "mangle", "-S", "PREROUTING")
     assert b"SHADOWSOCKS_IN" in run("iptables", "-t", "filter", "-S", "INPUT")
     assert b"Chain SHADOWSOCKS " in run("iptables", "-t", "filter", "-nL", "SHADOWSOCKS")
+    live_sets = run("ipset", "list", "-n")
+    for prefix in (b"fss_ignlist_", b"fss_white_list_", b"fss_black_list_", b"fss_chnroute_", b"fss_gfwlist_"):
+        assert prefix in live_sets, (prefix, live_sets)
     control("stop")
     assert not (tmp/"host/active").exists()
     for table in ("nat", "mangle", "filter"):
         dump = run("iptables", "-t", table, "-nL")
         assert b"SHADOWSOCKS" not in dump and b"FSH4_" not in dump
-    assert b"FSH4_" not in run("ipset", "list", "-n")
+    stopped_sets = run("ipset", "list", "-n")
+    assert b"fss_" not in stopped_sets and b"FSH4_" not in stopped_sets
     print("cleanup ok")
 
 
@@ -427,7 +431,7 @@ def joint_cache(tmp, auth, events):
                 port = 27000+40*index+4*case
                 for step, proto in enumerate(("udp","tcp")):
                     for name in names.values():
-                        assert name.startswith("FSH4_") and (slot/(name+".owned")).is_file()
+                        assert name.startswith("fss_") and (slot/(name+".owned")).is_file()
                         run("ipset", "flush", name)
                     before = len(events.read_text().splitlines())
                     ips = DNS["client"](host, 1, proto, port+step)

@@ -221,7 +221,7 @@ live_set_image() {
 }
 
 live_swap() {
-	local kind="$1" family logical set name type addrtype input lease state k4 k6 set4 set6
+	local kind="$1" family logical set name type addrtype input lease state k4 k6 set4 set6 slot_tag="${key#"${key%?}"}"
 	case "$kind" in
 	static) k4=shunt_od_static; k6=shunt_od_static6 ;;
 	dyn) k4=shunt_od_dyn; k6=shunt_od_dyn6 ;;
@@ -233,7 +233,10 @@ live_swap() {
 	for family in 4 6;do
 		if [ "$family" = 4 ]; then logical=$k4; set=$set4; else logical=$k6; set=$set6; fi
 		[ -n "$set" ] && [ "$set" != "-" ] || continue
-		case "$set" in "FSH${family}_${key}_s"[0-9]*) ;; *) return 1 ;; esac
+		case "$family:$set" in
+		4:fss_[a-z_]*_"$slot_tag"|6:fss_[a-z_]*6_"$slot_tag"|4:FSH4_"${key}_s"[0-9]*|6:FSH6_"${key}_s"[0-9]*) ;;
+		*) return 1 ;;
+		esac
 		regular "$live/$set.owned" || return 1
 		addrtype=inet; [ "$family" = 4 ] || addrtype=inet6
 		name="FL_${key}_${kind}${family}"
@@ -288,7 +291,11 @@ live_sets_undo() {
 			[ ! -s "$tier_work/entries" ] || ipset restore <"$tier_work/entries" || return 1
 		fi
 		regular "$state.intent" && read -r set <"$state.intent" || return 1
-		case "$set" in "FSH${id#${id%?}}_${key}_s"[0-9]*) ;; *) return 1 ;; esac
+		local slot_tag="${key#"${key%?}"}" fam="${id#${id%?}}"
+		case "$fam:$set" in
+		4:fss_[a-z_]*_"$slot_tag"|6:fss_[a-z_]*6_"$slot_tag"|4:FSH4_"${key}_s"[0-9]*|6:FSH6_"${key}_s"[0-9]*) ;;
+		*) return 1 ;;
+		esac
 		regular "$live/$set.owned" && ipset swap "$name" "$set" || return 1
 		case "$id" in
 		static*)

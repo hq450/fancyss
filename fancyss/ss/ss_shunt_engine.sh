@@ -198,14 +198,18 @@ host_routes() {
 # All names come from the verified dual projection. Never populate the
 # legacy ipsets or flush a set for which this generation has no marker.
 make_sets() {
-	local logical name type f v="$1" names="" verb="创建"
+	local logical name type f v="$1" names="" verb="创建" slot_tag="${key#"${key%?}"}"
 	select_family "$v" || return 1
 	jq -r ".v$v.sets | to_entries[] | [.key,.value]|@tsv" dual/dual.json >"v$v.sets" || return 1
 	names=$(awk '{printf "%s%s", (NR>1?"|":""), $1}' "v$v.sets")
 	[ -z "$active" ] || verb="预创建"
 	eng_log "${verb}ipset名单：IPv${v}（${names}）"
 	while read -r logical name; do
-		case "$name" in "$prefix"_s[0-9]*) ;; *) return 1 ;; esac
+		if [ "$v" = 4 ]; then
+			case "$name" in fss_[a-z_]*_"$slot_tag") ;; *) return 1 ;; esac
+		else
+			case "$name" in fss_[a-z_]*6_"$slot_tag") ;; *) return 1 ;; esac
+		fi
 		type=hash:net expiry=""
 		case "$logical" in
 		shunt_od_dyn*) type=hash:ip; expiry="timeout 600" ;;
@@ -260,13 +264,14 @@ cleanup_slot() (
 	core_cfg=$(slot_core_cfg "$PWD")
 	stop_worker core.worker "$core_bin" "$core_cfg" "$tag" || exit 1
 	host_stop_airport_sidecars "$PWD" "$tag"
+	local slot_tag="${key#"${key%?}"}"
 	for family in 6 4;do
 		select_family "$family" && dual_table guard del || exit 1
-		for item in "$prefix"_s*.owned; do
-			[ -f "$item" ] || continue
-			regular "$item" && ipset destroy "${item%.owned}" && rm "$item" || exit 1
-			set_cnt=$((set_cnt+1))
-		done
+	done
+	for item in "FSH4_${key}_s"*.owned "FSH6_${key}_s"*.owned "fss_"*"_${slot_tag}.owned"; do
+		[ -f "$item" ] || continue
+		regular "$item" && ipset destroy "${item%.owned}" && rm "$item" || exit 1
+		set_cnt=$((set_cnt+1))
 	done
 	eng_log "清除${tag}ipset规则集（销毁 ${set_cnt} 个集合）..."
 	cd .. && rm -rf "$dir"

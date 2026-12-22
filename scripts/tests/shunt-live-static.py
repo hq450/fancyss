@@ -134,7 +134,8 @@ def exercise(tmp, dual):
             last, rev = nets, reply["appliedRev"]
         check(i, last)
     run("busybox", "sh", tmp/"ss/ssconfig.sh", "stop")
-    assert b"FSH" not in run("ipset", "list", "-n")
+    stopped_sets = run("ipset", "list", "-n")
+    assert b"fss_" not in stopped_sets and b"FSH" not in stopped_sets
 
 
 def main(suite=exercise, legacy=None):
