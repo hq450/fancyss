@@ -369,17 +369,17 @@ function submit() {
 
       <!-- 3-Step Indicator for Rule Mode -->
       <div v-if="mode === 'rule'" class="fss-stepper" role="tablist" aria-label="分流规则配置步骤">
-        <button type="button" class="fss-step-tab" :class="{ active: step === 1, done: step > 1 }" @click="goStep(1)">
+        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 1, done: step > 1 }" @click="goStep(1)">
           <span class="fss-step-num">1</span>
           <span>选择匹配目标</span>
         </button>
         <span class="fss-step-arr">›</span>
-        <button type="button" class="fss-step-tab" :class="{ active: step === 2, done: step > 2 }" @click="goStep(2)">
+        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 2, done: step > 2 }" @click="goStep(2)">
           <span class="fss-step-num">2</span>
           <span>协议与端口</span>
         </button>
         <span class="fss-step-arr">›</span>
-        <button type="button" class="fss-step-tab" :class="{ active: step === 3 }" @click="goStep(3)">
+        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 3 }" @click="goStep(3)">
           <span class="fss-step-num">3</span>
           <span>目标出口与预览</span>
         </button>
@@ -434,13 +434,13 @@ function submit() {
         <!-- Rule Step 1: Match Target + Dual-Pane Rule Encyclopedia -->
         <template v-else-if="step === 1">
           <div class="fss-source-tabs">
-            <button type="button" class="fss-seg-btn" :class="{ active: sourceTab === 'builtin' }" @click="switchSourceTab('builtin')">
+            <button type="button" class="fss-seg-btn" :class="{ 'is-active': sourceTab === 'builtin' }" @click="switchSourceTab('builtin')">
               内置规则集 ({{ builtinPresets.length }})
             </button>
-            <button type="button" class="fss-seg-btn" :class="{ active: sourceTab === 'custom' }" @click="switchSourceTab('custom')">
+            <button type="button" class="fss-seg-btn" :class="{ 'is-active': sourceTab === 'custom' }" @click="switchSourceTab('custom')">
               定制规则集 ({{ customPresets.length }})
             </button>
-            <button type="button" class="fss-seg-btn" :class="{ active: sourceTab === 'proto' }" @click="switchSourceTab('proto')">
+            <button type="button" class="fss-seg-btn" :class="{ 'is-active': sourceTab === 'proto' }" @click="switchSourceTab('proto')">
               协议嗅探 / 任意流量
             </button>
           </div>
@@ -461,7 +461,7 @@ function submit() {
                   type="button"
                   role="option"
                   class="fss-ency-item"
-                  :class="{ active: form.match_type === 'preset' && form.preset_id === p.id, disabled: Boolean(p.problem) }"
+                  :class="{ 'is-active': form.match_type === 'preset' && form.preset_id === p.id, disabled: Boolean(p.problem) }"
                   :aria-selected="form.match_type === 'preset' && form.preset_id === p.id"
                   :disabled="Boolean(p.problem)"
                   @click="selectPreset(p)"
@@ -527,10 +527,10 @@ function submit() {
           <!-- Protocol Sniff / Any Traffic Tab -->
           <div v-else class="fss-proto-pane">
             <div class="fss-seg">
-              <button type="button" class="fss-seg-btn" :class="{ active: form.match_type === 'protocol' }" @click="form.match_type = 'protocol'">
+              <button type="button" class="fss-seg-btn" :class="{ 'is-active': form.match_type === 'protocol' }" @click="form.match_type = 'protocol'">
                 按 Xray 嗅探协议匹配
               </button>
-              <button type="button" class="fss-seg-btn" :class="{ active: form.match_type === 'any' }" @click="form.match_type = 'any'">
+              <button type="button" class="fss-seg-btn" :class="{ 'is-active': form.match_type === 'any' }" @click="form.match_type = 'any'">
                 任意目标（配合端口/TCP·UDP 使用）
               </button>
             </div>
@@ -570,7 +570,7 @@ function submit() {
                 :key="no.value"
                 type="button"
                 class="fss-net-card"
-                :class="{ active: form.network === no.value }"
+                :class="{ 'is-active': form.network === no.value }"
                 @click="form.network = no.value"
               >
                 <strong>{{ no.label }}</strong>
@@ -696,9 +696,9 @@ function submit() {
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
   color: var(--fss-text);
 }
@@ -711,7 +711,7 @@ function submit() {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   font-size: 13px;
   font-weight: 600;
 }
@@ -731,7 +731,7 @@ function submit() {
   align-items: center;
   gap: 6px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--fss-text-3);
@@ -740,7 +740,7 @@ function submit() {
   cursor: pointer;
   white-space: nowrap;
 }
-.fss-step-tab.active {
+.fss-step-tab.is-active {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
@@ -758,7 +758,7 @@ function submit() {
   font-size: 10.5px;
   font-weight: 700;
 }
-.fss-step-tab.active .fss-step-num { background: var(--fss-primary-bg); color: var(--fss-primary-fg); }
+.fss-step-tab.is-active .fss-step-num { background: var(--fss-primary-bg); color: var(--fss-primary-fg); }
 .fss-step-tab.done .fss-step-num { background: var(--fss-direct-soft); color: var(--fss-direct-text); }
 .fss-step-arr { color: var(--fss-text-3); font-size: 13px; }
 
@@ -786,7 +786,7 @@ function submit() {
   font-size: 11.5px;
   cursor: pointer;
 }
-.fss-seg-btn.active {
+.fss-seg-btn.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
@@ -833,7 +833,7 @@ function submit() {
   gap: 2px;
 }
 .fss-ency-item:hover:not(:disabled) { background: var(--fss-surface-hover); }
-.fss-ency-item.active {
+.fss-ency-item.is-active {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
 }
@@ -851,7 +851,7 @@ function submit() {
   flex: none;
   font-size: 9.5px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
 }
 .fss-policy-dot.is-direct { background: var(--fss-direct-soft); color: var(--fss-direct-text); }
 .fss-policy-dot.is-proxy { background: var(--fss-proxy-soft); color: var(--fss-proxy-text); }
@@ -1001,7 +1001,7 @@ function submit() {
   font-size: 11.5px;
 }
 .fss-net-card span { font-size: 10.5px; color: var(--fss-text-3); line-height: 1.38; }
-.fss-net-card.active {
+.fss-net-card.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
 }
@@ -1104,7 +1104,7 @@ function submit() {
   gap: 8px;
   padding: 9px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 .fss-foot-spacer { flex: 1; }
 

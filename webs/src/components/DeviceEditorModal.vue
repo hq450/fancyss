@@ -305,7 +305,7 @@ function submit() {
         <button
           type="button"
           class="fss-step-tab"
-          :class="{ active: step === 1, done: step > 1 }"
+          :class="{ 'is-active': step === 1, done: step > 1 }"
           @click="goStep(1)"
         >
           <span class="fss-step-num">1</span>
@@ -315,7 +315,7 @@ function submit() {
         <button
           type="button"
           class="fss-step-tab"
-          :class="{ active: step === 2, done: step > 2 }"
+          :class="{ 'is-active': step === 2, done: step > 2 }"
           @click="goStep(2)"
         >
           <span class="fss-step-num">2</span>
@@ -325,7 +325,7 @@ function submit() {
         <button
           type="button"
           class="fss-step-tab"
-          :class="{ active: step === 3 }"
+          :class="{ 'is-active': step === 3 }"
           @click="goStep(3)"
         >
           <span class="fss-step-num">3</span>
@@ -380,7 +380,7 @@ function submit() {
                 :key="name"
                 type="button"
                 class="fss-seg-btn"
-                :class="{ active: form.icon === name }"
+                :class="{ 'is-active': form.icon === name }"
                 :aria-pressed="form.icon === name"
                 @click="form.icon = name"
               >
@@ -405,7 +405,7 @@ function submit() {
             <button
               type="button"
               class="fss-engine-card"
-              :class="{ active: !fine }"
+              :class="{ 'is-active': !fine }"
               @click="chooseEngine('kernel')"
             >
               <div class="fss-engine-head">
@@ -417,7 +417,7 @@ function submit() {
             <button
               type="button"
               class="fss-engine-card"
-              :class="{ active: fine }"
+              :class="{ 'is-active': fine }"
               @click="chooseEngine('xray')"
             >
               <div class="fss-engine-head">
@@ -437,7 +437,7 @@ function submit() {
                 :key="m.value"
                 type="button"
                 class="fss-mode-opt"
-                :class="{ active: form.mode === m.value }"
+                :class="{ 'is-active': form.mode === m.value }"
                 @click="chooseKernelMode(m.value)"
               >
                 <div class="fss-mode-opt-top">
@@ -463,7 +463,7 @@ function submit() {
                 :key="im.value"
                 type="button"
                 class="fss-mode-opt"
-                :class="{ active: form.gate.ingress_mode === im.value }"
+                :class="{ 'is-active': form.gate.ingress_mode === im.value }"
                 @click="chooseIngress(im.value)"
               >
                 <div class="fss-mode-opt-top">
@@ -682,9 +682,9 @@ function submit() {
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
   color: var(--fss-text);
 }
@@ -697,7 +697,7 @@ function submit() {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   font-size: 13px;
   font-weight: 600;
 }
@@ -717,7 +717,7 @@ function submit() {
   align-items: center;
   gap: 6px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--fss-text-3);
@@ -726,7 +726,7 @@ function submit() {
   cursor: pointer;
   white-space: nowrap;
 }
-.fss-step-tab.active {
+.fss-step-tab.is-active {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
@@ -746,7 +746,7 @@ function submit() {
   font-size: 10.5px;
   font-weight: 700;
 }
-.fss-step-tab.active .fss-step-num {
+.fss-step-tab.is-active .fss-step-num {
   background: var(--fss-primary-bg);
   color: var(--fss-primary-fg);
 }
@@ -805,7 +805,7 @@ function submit() {
   font-size: 11px;
   cursor: pointer;
 }
-.fss-seg-btn.active {
+.fss-seg-btn.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
@@ -832,7 +832,7 @@ function submit() {
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 .fss-engine-card:hover { border-color: var(--fss-border-strong); }
-.fss-engine-card.active {
+.fss-engine-card.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
 }
@@ -886,7 +886,7 @@ function submit() {
   font-size: 11px;
 }
 .fss-mode-opt:hover { border-color: var(--fss-border-strong); }
-.fss-mode-opt.active {
+.fss-mode-opt.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
 }
@@ -905,7 +905,7 @@ function submit() {
 .fss-mini-tag {
   font-size: 9.5px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   background: rgba(255, 255, 255, 0.08);
   color: var(--fss-text-2);
   white-space: nowrap;
@@ -1061,7 +1061,7 @@ function submit() {
   gap: 8px;
   padding: 9px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 .fss-foot-spacer { flex: 1; }
 

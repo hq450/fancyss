@@ -363,8 +363,8 @@ function formatNodeOptLabel(n) {
   gap: 10px;
   padding: 10px;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-bg);
+  border: 1px solid var(--fss-panel-border);
+  background: var(--fss-panel-bg);
 }
 
 .fss-topbar {
@@ -389,7 +389,7 @@ function formatNodeOptLabel(n) {
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   font-size: 11px;
   font-weight: 600;
   border: 1px solid var(--fss-border);
@@ -484,8 +484,8 @@ function formatNodeOptLabel(n) {
   flex-wrap: wrap;
   padding: 9px 12px;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  border: 1px solid var(--fss-border-strong);
+  background: var(--fss-modal-bg);
   box-shadow: var(--fss-shadow);
 }
 .fss-acc-savebar.is-dirty { border-color: var(--fss-warn-border); }

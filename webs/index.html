@@ -9,10 +9,28 @@
       body {
         margin: 0;
         padding: 12px;
-        background: #0d1318;
+        background: #2f3a3e;
         color: #e2e8f0;
         font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+        transition: background 0.18s ease;
       }
+      body[data-preview-skin="ASUSWRT"] { background: #3b464a; }
+      body[data-preview-skin="ROG"] { background: #0b070e; }
+      body[data-preview-skin="TUF"] { background: #0e0e10; }
+      body[data-preview-skin="TS"],
+      body[data-preview-skin="TX"] { background: #060c10; }
+      .preview-stage {
+        margin: 0 auto;
+        max-width: 100%;
+        padding: 8px;
+        border-radius: 6px;
+        transition: width 0.18s ease, background 0.18s ease;
+      }
+      body[data-preview-skin="ASUSWRT"] .preview-stage { background: #4d595d; }
+      body[data-preview-skin="ROG"] .preview-stage { background: rgba(0, 0, 0, 0.35); border-radius: 0; }
+      body[data-preview-skin="TUF"] .preview-stage { background: rgba(14, 14, 16, 0.72); border-radius: 0; }
+      body[data-preview-skin="TS"] .preview-stage,
+      body[data-preview-skin="TX"] .preview-stage { background: rgba(6, 12, 16, 0.75); }
       .preview-bar {
         max-width: 960px;
         margin: 0 auto 12px;
@@ -49,11 +67,6 @@
         border: 1px solid rgba(56, 189, 248, 0.36);
         color: #7dd3fc;
         font-size: 10.5px;
-      }
-      .preview-stage {
-        margin: 0 auto;
-        max-width: 100%;
-        transition: width 0.18s ease;
       }
       .preview-tabs {
         display: flex;

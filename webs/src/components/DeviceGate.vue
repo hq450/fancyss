@@ -138,8 +138,11 @@ function selectIngress(value) {
   height: 26px;
   min-width: 0;
   max-width: 100%;
-  padding: 0 5px;
+  padding: 0 6px;
   font-size: inherit;
+}
+.fss-device-gate select.fss-select {
+  padding: 0 22px 0 6px;
 }
 .fss-gate-mode { grid-area: mode; width: 110px; }
 .fss-gate-ingress { grid-area: ingress; width: 104px; }
@@ -168,7 +171,7 @@ function selectIngress(value) {
   .fss-gate-row .fss-gate-edit { padding: 0 5px; }
   .fss-gate-checks { gap: 5px; }
   .fss-gate-checks label { gap: 3px; }
-  .fss-gate-row .fss-select { padding: 0 3px; }
+  .fss-gate-row .fss-select { padding: 0 20px 0 5px; }
   .fss-gate-mode { width: 101px; }
   .fss-gate-ingress { width: 101px; }
   .fss-gate-ports { width: 125px; }

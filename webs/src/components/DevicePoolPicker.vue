@@ -222,7 +222,7 @@ function removeMember(idx) {
         type="button"
         role="tab"
         class="fss-pool-tab"
-        :class="{ active: tab === 'lan' }"
+        :class="{ 'is-active': tab === 'lan' }"
         :aria-selected="tab === 'lan'"
         @click="tab = 'lan'; search = ''"
       >
@@ -232,7 +232,7 @@ function removeMember(idx) {
         type="button"
         role="tab"
         class="fss-pool-tab"
-        :class="{ active: tab === 'tailscale' }"
+        :class="{ 'is-active': tab === 'tailscale' }"
         :aria-selected="tab === 'tailscale'"
         @click="tab = 'tailscale'; search = ''"
       >
@@ -242,7 +242,7 @@ function removeMember(idx) {
         type="button"
         role="tab"
         class="fss-pool-tab"
-        :class="{ active: tab === 'manual' }"
+        :class="{ 'is-active': tab === 'manual' }"
         :aria-selected="tab === 'manual'"
         @click="tab = 'manual'; manualErr = ''"
       >
@@ -316,9 +316,9 @@ function removeMember(idx) {
     <!-- Manual Entry Tab -->
     <div v-else class="fss-pool-pane fss-pool-manual">
       <div class="fss-manual-modes">
-        <button type="button" class="fss-seg-btn" :class="{ active: manualMode === 'ip_mac' }" @click="manualMode = 'ip_mac'; manualErr = ''">IP + MAC</button>
-        <button type="button" class="fss-seg-btn" :class="{ active: manualMode === 'mac' }" @click="manualMode = 'mac'; manualErr = ''">仅 MAC</button>
-        <button type="button" class="fss-seg-btn" :class="{ active: manualMode === 'ip' }" @click="manualMode = 'ip'; manualErr = ''">IPv4 / CIDR</button>
+        <button type="button" class="fss-seg-btn" :class="{ 'is-active': manualMode === 'ip_mac' }" @click="manualMode = 'ip_mac'; manualErr = ''">IP + MAC</button>
+        <button type="button" class="fss-seg-btn" :class="{ 'is-active': manualMode === 'mac' }" @click="manualMode = 'mac'; manualErr = ''">仅 MAC</button>
+        <button type="button" class="fss-seg-btn" :class="{ 'is-active': manualMode === 'ip' }" @click="manualMode = 'ip'; manualErr = ''">IPv4 / CIDR</button>
       </div>
       <div class="fss-manual-grid">
         <input v-model="manualLabel" class="fss-input" placeholder="设备备注（可选，如：手机 Tailscale）" />
@@ -374,7 +374,7 @@ function removeMember(idx) {
                 :key="mm"
                 type="button"
                 class="fss-mini-mode"
-                :class="{ active: m.match_mode === mm }"
+                :class="{ 'is-active': m.match_mode === mm }"
                 :disabled="m.match_mode !== mm && !canSwitchMemberMode(m, mm)"
                 :title="MATCH_MODE_LABELS[mm]"
                 @click="updateMemberMode(idx, mm)"
@@ -429,7 +429,7 @@ function removeMember(idx) {
   font-size: 11.5px;
   cursor: pointer;
 }
-.fss-pool-tab.active {
+.fss-pool-tab.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
@@ -437,7 +437,7 @@ function removeMember(idx) {
 }
 .fss-pool-cnt {
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   background: rgba(255, 255, 255, 0.08);
   font-size: 10px;
 }
@@ -568,7 +568,7 @@ function removeMember(idx) {
   font-size: 11px;
   cursor: pointer;
 }
-.fss-seg-btn.active {
+.fss-seg-btn.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
@@ -684,7 +684,7 @@ function removeMember(idx) {
   font-size: 9.5px;
   cursor: pointer;
 }
-.fss-mini-mode.active {
+.fss-mini-mode.is-active {
   border-color: var(--fss-brand);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);

@@ -120,7 +120,7 @@ async function openModes(trigger, expected, touch = false) {
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   const choices = await evaluate(`[...document.querySelectorAll('${item}')].map(el=>{
     const sub = el.querySelector('.fss-ingress-item-sub');
-    return {value:el.dataset.value,active:el.classList.contains('active'),
+    return {value:el.dataset.value,active:el.classList.contains('is-active') || el.classList.contains('active'),
       description:sub?.getBoundingClientRect().height > 0 ? sub.innerText.trim() : ''};
   })`);
   assert.deepEqual(choices.map(c=>c.value).sort(), [...expected].sort(), trigger+' options');

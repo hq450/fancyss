@@ -158,22 +158,24 @@ async function submit(remove) {
 </template>
 <style scoped>
 .fss-lib-mask{position:fixed;inset:0;background:var(--fss-mask);backdrop-filter:blur(5px);display:grid;place-items:center;z-index:100010}
-.fss-lib{width:min(760px,94vw);max-height:90vh;overflow:auto;padding:22px;border-radius:16px;background:var(--fss-bg);color:var(--fss-text);box-shadow:0 16px 64px #0007;box-sizing:border-box}
+.fss-lib{width:min(760px,94vw);max-height:90vh;overflow:auto;padding:22px;border-radius:var(--fss-radius);border:1px solid var(--fss-modal-border, var(--fss-brand-border));background:var(--fss-modal-bg);color:var(--fss-text);box-shadow:var(--fss-modal-shadow);box-sizing:border-box}
 .fss-lib header,.fss-lib footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .fss-lib strong{font-size:19px}.fss-lib p{color:var(--fss-text-2);overflow-wrap:anywhere;line-height:1.65}
 .fss-lib fieldset{border:0;margin:0;padding:0;min-width:0}
 .fss-lib-row{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:14px}
 .fss-lib label{display:grid;gap:6px;min-width:0}
-.fss-lib :is(input,select,textarea){width:100%;box-sizing:border-box;border:1px solid var(--fss-border,#64748b);border-radius:8px;background:var(--fss-surface-2);color:var(--fss-text);padding:9px;height:auto}
-.fss-lib textarea{min-height:170px;resize:vertical;font:13px/1.6 monospace}
+.fss-lib :is(input,select,textarea){width:100%;box-sizing:border-box;border:1px solid var(--fss-input-border);border-radius:var(--fss-radius-sm);background-color:var(--fss-input-bg);color:var(--fss-input-text);padding:8px 10px;height:auto;outline:none;transition:border-color .15s ease,box-shadow .15s ease}
+.fss-lib :is(input,select,textarea):focus{border-color:var(--fss-brand);box-shadow:0 0 0 2px var(--fss-brand-soft)}
+.fss-lib select{appearance:none;-webkit-appearance:none;padding-right:26px;background-image:var(--fss-select-arrow);background-repeat:no-repeat;background-position:right 8px center;background-size:12px 12px;cursor:pointer}
+.fss-lib textarea{min-height:170px;resize:vertical;font:13px/1.6 var(--fss-mono)}
 .fss-lib :focus-visible{outline:2px solid var(--fss-brand)}
-.fss-lib [role=alert]{color:var(--fss-danger,#ed794e)}
+.fss-lib [role=alert]{color:var(--fss-block-text)}
 .fss-lib footer button:last-child{margin-left:auto}
 .fss-lib-clash-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
-.fss-lib-clash-ok{font-size:12px;color:var(--fss-direct-text,#6ee7b7)}
-.fss-lib-clash-box{margin-top:8px;padding:10px 12px;border-radius:10px;border:1px dashed var(--fss-brand-border,#5cc8ff);background:var(--fss-surface-2);display:flex;flex-direction:column;gap:8px}
+.fss-lib-clash-ok{font-size:12px;color:var(--fss-direct-text)}
+.fss-lib-clash-box{margin-top:8px;padding:10px 12px;border-radius:var(--fss-radius-sm);border:1px dashed var(--fss-brand-border);background:var(--fss-surface-2);display:flex;flex-direction:column;gap:8px}
 .fss-lib-clash-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--fss-text-2)}
-.fss-lib-clash-mode{width:auto !important;min-width:130px;padding:4px 8px !important;font-size:11.5px}
+.fss-lib-clash-mode{width:auto !important;min-width:130px;padding:4px 26px 4px 8px !important;font-size:11.5px}
 .fss-lib-clash-input{min-height:92px !important}
 .fss-lib-clash-actions{display:flex;align-items:center;gap:8px}
 .fss-lib-clash-skip{font-size:11px;color:var(--fss-warn-text,#fcd34d);line-height:1.45}

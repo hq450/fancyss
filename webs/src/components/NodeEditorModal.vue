@@ -362,10 +362,10 @@ async function handleSubmit() {
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
   color: var(--fss-text);
-  box-shadow: var(--fss-shadow);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
 }
 .fss-ne-head {
@@ -375,7 +375,7 @@ async function handleSubmit() {
   gap: 8px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   flex: none;
 }
 .fss-ne-head-left, .fss-ne-head-right { display: flex; align-items: center; gap: 8px; }
@@ -393,9 +393,9 @@ async function handleSubmit() {
 }
 .fss-ne-proto-tab {
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-input-bg);
   color: var(--fss-text-2);
   font: inherit;
   font-size: 11.5px;
@@ -403,10 +403,10 @@ async function handleSubmit() {
   cursor: pointer;
   transition: all 0.14s ease;
 }
-.fss-ne-proto-tab:hover { border-color: var(--fss-border-strong); color: var(--fss-text); }
+.fss-ne-proto-tab:hover { border-color: var(--fss-brand-border); background: var(--fss-brand-soft); color: var(--fss-brand-text); }
 .fss-ne-proto-tab.is-active {
   background: var(--fss-primary-bg);
-  border-color: transparent;
+  border-color: var(--fss-primary-border);
   color: var(--fss-primary-fg);
   font-weight: 600;
 }
@@ -475,7 +475,7 @@ async function handleSubmit() {
   gap: 10px;
   padding: 10px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   flex: none;
 }
 .fss-ne-cont {

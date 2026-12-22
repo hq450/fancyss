@@ -511,10 +511,10 @@ function handleUndo() {
         </div>
         <div class="fss-me-controls">
           <div class="fss-me-seg" role="group" aria-label="全局主出口方式">
-            <button type="button" class="fss-me-seg-btn" :class="{ active: mainTargetMode === 'main' }" @click="setMainTargetMode('main')">
+            <button type="button" class="fss-me-seg-btn" :class="{ 'is-active': mainTargetMode === 'main' }" @click="setMainTargetMode('main')">
               单节点
             </button>
-            <button type="button" class="fss-me-seg-btn" :class="{ active: mainTargetMode === 'group' }" @click="setMainTargetMode('group')">
+            <button type="button" class="fss-me-seg-btn" :class="{ 'is-active': mainTargetMode === 'group' }" @click="setMainTargetMode('group')">
               ⚡ 节点分组
             </button>
           </div>
@@ -898,8 +898,8 @@ function handleUndo() {
   gap: 10px;
   padding: 10px;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-bg);
+  border: 1px solid var(--fss-panel-border);
+  background: var(--fss-panel-bg);
 }
 
 .fss-topbar {
@@ -924,7 +924,7 @@ function handleUndo() {
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   font-size: 11px;
   font-weight: 600;
   border: 1px solid var(--fss-border);
@@ -998,7 +998,7 @@ function handleUndo() {
   font-size: 11.5px;
   cursor: pointer;
 }
-.fss-me-seg-btn.active {
+.fss-me-seg-btn.is-active {
   background: var(--fss-purple-soft);
   color: var(--fss-purple);
   font-weight: 600;
@@ -1104,7 +1104,7 @@ function handleUndo() {
   align-items: center;
   gap: 6px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   font-size: 11.5px;
   font-weight: 500;
 }
@@ -1298,7 +1298,7 @@ function handleUndo() {
   padding: 9px 12px;
   border-radius: var(--fss-radius);
   border: 1px solid var(--fss-warn-border);
-  background: var(--fss-surface);
+  background: var(--fss-modal-bg);
   box-shadow: var(--fss-shadow);
 }
 .fss-savebar.is-success { border-color: var(--fss-direct-border); }
@@ -1323,9 +1323,9 @@ function handleUndo() {
   width: 100%;
   max-width: 480px;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
 }
 .fss-confirm-head {
@@ -1334,7 +1334,7 @@ function handleUndo() {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   font-weight: 600;
 }
 .fss-confirm-body { padding: 12px 14px; font-size: 12px; }
@@ -1382,7 +1382,7 @@ function handleUndo() {
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 
 @container fss-root (max-width: 560px) {

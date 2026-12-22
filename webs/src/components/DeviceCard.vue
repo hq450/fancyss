@@ -457,7 +457,7 @@ function updateGate(patch) {
 }
 .fss-member-cnt {
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   background: rgba(255, 255, 255, 0.08);
   font-size: 10px;
   font-weight: 500;

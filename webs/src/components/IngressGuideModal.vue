@@ -63,7 +63,7 @@ const tabs = [
           role="tab"
           :aria-selected="activeTab === t.id"
           class="fss-guide-tab"
-          :class="{ active: activeTab === t.id }"
+          :class="{ 'is-active': activeTab === t.id }"
           @click="activeTab = t.id"
         >
           {{ t.label }}
@@ -242,9 +242,9 @@ const tabs = [
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
   color: var(--fss-text);
 }
@@ -257,7 +257,7 @@ const tabs = [
   gap: 10px;
   padding: 11px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 .fss-guide-title-wrap {
   display: flex;
@@ -301,7 +301,7 @@ const tabs = [
   background: rgba(255, 255, 255, 0.05);
   color: var(--fss-text);
 }
-.fss-guide-tab.active {
+.fss-guide-tab.is-active {
   background: var(--fss-brand-soft);
   border-color: var(--fss-brand);
   color: var(--fss-brand-text);
@@ -342,7 +342,7 @@ const tabs = [
 }
 .fss-pipe-node {
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid var(--fss-border);
   background: var(--fss-surface-2);
   font-size: 10.5px;
@@ -458,7 +458,7 @@ const tabs = [
 .fss-detail-badge {
   display: inline-block;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   font-size: 10px;
   margin-bottom: 5px;
   background: var(--fss-surface-2);
@@ -536,7 +536,7 @@ const tabs = [
   gap: 10px;
   padding: 9px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   flex-wrap: wrap;
 }
 .fss-guide-foot-tip {

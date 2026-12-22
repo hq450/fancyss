@@ -1189,7 +1189,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
 }
 .fss-chain-hop {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid var(--fss-border);
   background: var(--fss-surface);
   color: var(--fss-text-2);
@@ -1219,9 +1219,9 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
 .fss-submodal {
   width: min(560px, 95vw);
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
 }
 .fss-subhead {
@@ -1230,7 +1230,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   font-size: 13px;
 }
 .fss-subbody { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
@@ -1244,7 +1244,7 @@ const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicU
   gap: 6px;
   padding: 9px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 
 @container (max-width: 540px) {

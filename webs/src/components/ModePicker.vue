@@ -97,7 +97,7 @@ watch(open, async visible => {
   await nextTick();
   if (!menu.value) return;
   position();
-  if (open.value) focusItem(menu.value.querySelector('.active:not(:disabled)') || menu.value.querySelector('button:not(:disabled)'));
+  if (open.value) focusItem(menu.value.querySelector('.is-active:not(:disabled)') || menu.value.querySelector('button:not(:disabled)'));
 });
 onBeforeUnmount(() => listen(false));
 </script>
@@ -132,7 +132,7 @@ onBeforeUnmount(() => listen(false));
           v-for="item in options"
           :key="item.value"
           class="fss-ingress-item"
-          :class="['is-' + item.tone, { active: item.value === modelValue }]"
+          :class="['is-' + item.tone, { 'is-active': item.value === modelValue }]"
           type="button"
           role="menuitemradio"
           :aria-checked="item.value === modelValue"
@@ -209,13 +209,13 @@ onBeforeUnmount(() => listen(false));
   z-index: 10030;
   padding: 6px;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-brand-border);
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: var(--fss-border-strong) transparent;
+  scrollbar-color: var(--fss-thumb) transparent;
 }
 .fss-mode-heading {
   padding: 2px 8px 6px;
@@ -236,7 +236,7 @@ onBeforeUnmount(() => listen(false));
 }
 .fss-ingress-item { text-align: left; line-height: 1.45; }
 .fss-ingress-item + .fss-ingress-item { margin-top: 4px; }
-.fss-ingress-item.active {
+.fss-ingress-item.is-active {
   border-color: var(--mode-border);
   background: var(--mode-bg);
   color: var(--mode-color);
@@ -253,7 +253,7 @@ onBeforeUnmount(() => listen(false));
 .fss-ingress-item-badge {
   margin-left: auto;
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--fss-radius-pill);
   background: rgba(255,255,255,.06);
   font-size: 10px;
   font-weight: 400;

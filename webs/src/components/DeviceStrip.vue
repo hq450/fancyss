@@ -200,9 +200,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
   min-width: 148px;
   padding: 5px;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-brand-border);
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   display: flex;
   flex-direction: column;
   gap: 2px;

@@ -647,8 +647,8 @@ const finishTimeText = computed(() => {
 
       <div class="fss-view-tools">
         <div class="fss-seg-mini" role="group" aria-label="节点视图模式">
-          <button type="button" class="fss-seg-mbtn" :class="{ active: viewMode === 'cards' }" @click="viewMode = 'cards'">卡片</button>
-          <button type="button" class="fss-seg-mbtn" :class="{ active: viewMode === 'table' }" @click="viewMode = 'table'">列表</button>
+          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'cards' }" @click="viewMode = 'cards'">卡片</button>
+          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'table' }" @click="viewMode = 'table'">列表</button>
         </div>
         <button
           v-if="viewMode === 'table'"
@@ -935,11 +935,11 @@ const finishTimeText = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
-  background: var(--fss-bg);
+  padding: 10px;
+  background: var(--fss-panel-bg);
   color: var(--fss-text);
-  border-radius: var(--fss-radius-lg);
-  border: 1px solid var(--fss-border);
+  border-radius: var(--fss-radius);
+  border: 1px solid var(--fss-panel-border);
   font-family: var(--fss-font);
   font-size: 12.5px;
   line-height: 1.45;
@@ -968,14 +968,14 @@ const finishTimeText = computed(() => {
 
 .fss-badge {
   display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 7px; border-radius: 999px; font-size: 11px; line-height: 1.3;
+  padding: 2px 7px; border-radius: var(--fss-radius-pill); font-size: 11px; line-height: 1.3;
   border: 1px solid transparent; white-space: nowrap;
 }
 .fss-badge--muted { background: var(--fss-surface-2); color: var(--fss-text-2); border-color: var(--fss-border); }
 
 .fss-status-pill {
   display: inline-flex; align-items: center; gap: 5px; max-width: 240px;
-  padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 500;
+  padding: 2px 8px; border-radius: var(--fss-radius-pill); font-size: 11px; font-weight: 500;
   border: 1px solid var(--fss-border); background: var(--fss-surface-2); color: var(--fss-text-2);
 }
 .fss-pill-btn { cursor: pointer; font: inherit; font-size: 11px; }
@@ -988,30 +988,30 @@ const finishTimeText = computed(() => {
 .fss-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   padding: 6px 11px; border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border-strong); background: var(--fss-surface-2); color: var(--fss-text);
+  border: 1px solid var(--fss-border); background: var(--fss-btn-bg); color: var(--fss-text);
   font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
-.fss-btn:hover:not(:disabled) { background: var(--fss-surface-hover); border-color: var(--fss-brand-border); }
+.fss-btn:hover:not(:disabled) { background: var(--fss-brand-soft); border-color: var(--fss-brand-border); color: var(--fss-brand-text); }
 .fss-btn:disabled { opacity: 0.48; cursor: not-allowed; }
 .fss-btn--sm { padding: 5px 9px; font-size: 11.5px; }
 .fss-btn--xs { padding: 3px 7px; font-size: 11px; }
 .fss-btn--icon { padding: 5px 7px; }
-.fss-btn--primary { background: var(--fss-primary-bg); border-color: transparent; color: var(--fss-primary-fg); font-weight: 600; }
-.fss-btn--primary:hover:not(:disabled) { background: var(--fss-primary-bg-hover); border-color: transparent; }
+.fss-btn--primary { background: var(--fss-primary-bg); border-color: var(--fss-primary-border); color: var(--fss-primary-fg); font-weight: 600; }
+.fss-btn--primary:hover:not(:disabled) { background: var(--fss-primary-bg-hover); border-color: var(--fss-brand); color: var(--fss-primary-fg); }
 .fss-btn--accent { border-color: var(--fss-direct-border); background: var(--fss-direct-soft); color: var(--fss-direct-text); }
 .fss-btn--apply-pulse { background: var(--fss-direct); border-color: var(--fss-direct); color: #052e16; font-weight: 700; }
 .fss-btn--purple { border-color: var(--fss-purple-border); background: var(--fss-purple-soft); color: var(--fss-purple); }
-.fss-btn--purple:hover:not(:disabled) { filter: brightness(1.12); }
+.fss-btn--purple:hover:not(:disabled) { filter: brightness(1.12); color: var(--fss-purple); }
 .fss-btn--danger { border-color: var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text); }
-.fss-btn.is-active-toggle { border-color: var(--fss-brand); background: var(--fss-brand-soft); color: var(--fss-brand-text); }
+.fss-btn.is-active-toggle { border-color: var(--fss-primary-border); background: var(--fss-primary-bg); color: var(--fss-primary-fg); font-weight: 600; }
 
 .fss-lat-menu-wrap { position: relative; display: inline-flex; align-items: center; gap: 3px; }
 .fss-dropdown-menu {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; min-width: 148px;
   padding: 4px; border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border-strong); background: var(--fss-surface);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--fss-border-strong); background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   display: flex; flex-direction: column; gap: 2px;
 }
 .fss-dd-item {
@@ -1037,11 +1037,12 @@ const finishTimeText = computed(() => {
 }
 .fss-search-box { position: relative; flex: 1 1 150px; min-width: 130px; }
 .fss-input, .fss-select {
-  height: 29px; padding: 0 7px; border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border-strong); background: var(--fss-surface-2); color: var(--fss-text);
+  height: 28px; padding: 0 8px; border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-input-border); background-color: var(--fss-input-bg); color: var(--fss-input-text);
   font: inherit; font-size: 11.5px; outline: none;
 }
-.fss-input:focus, .fss-select:focus { border-color: var(--fss-brand); }
+.fss-select { padding-right: 24px; }
+.fss-input:focus, .fss-select:focus { border-color: var(--fss-brand); box-shadow: 0 0 0 2px var(--fss-brand-soft); }
 .fss-search-input { width: 100%; padding-right: 22px; }
 .fss-search-clear {
   position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
@@ -1051,13 +1052,13 @@ const finishTimeText = computed(() => {
 .fss-view-tools { display: flex; align-items: center; gap: 5px; margin-left: auto; }
 .fss-seg-mini {
   display: inline-flex; padding: 2px; border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border); background: var(--fss-surface-2);
+  border: 1px solid var(--fss-border); background: var(--fss-input-bg);
 }
 .fss-seg-mbtn {
-  padding: 2px 8px; border: 0; border-radius: 4px; background: transparent;
+  padding: 2px 8px; border: 1px solid transparent; border-radius: var(--fss-radius-sm); background: transparent;
   color: var(--fss-text-2); font: inherit; font-size: 11px; cursor: pointer;
 }
-.fss-seg-mbtn.active { background: var(--fss-brand-soft); color: var(--fss-brand-text); font-weight: 600; }
+.fss-seg-mbtn.is-active { background: var(--fss-primary-bg); border-color: var(--fss-primary-border); color: var(--fss-primary-fg); font-weight: 600; }
 
 .fss-banner {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -1095,7 +1096,7 @@ const finishTimeText = computed(() => {
 .fss-sec-chevron { color: var(--fss-text-3); font-size: 12px; width: 12px; text-align: center; }
 .fss-sec-name { font-size: 13px; font-weight: 600; color: var(--fss-text); }
 .fss-sec-cnt {
-  padding: 1px 6px; border-radius: 999px; font-size: 10.5px;
+  padding: 1px 6px; border-radius: var(--fss-radius-pill); font-size: 10.5px;
   background: rgba(255, 255, 255, 0.06); color: var(--fss-text-2); border: 1px solid var(--fss-border);
 }
 .fss-sec-stat { font-size: 11px; color: var(--fss-direct-text); }
@@ -1231,7 +1232,7 @@ const finishTimeText = computed(() => {
   position: sticky; bottom: 8px; z-index: 25;
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   padding: 9px 12px; border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-purple-border); background: var(--fss-surface);
+  border: 1px solid var(--fss-purple-border); background: var(--fss-modal-bg);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
 }
 .fss-batch-info { font-size: 12.5px; }

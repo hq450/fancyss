@@ -950,7 +950,7 @@ watch(
                   v-if="kr.hasBlackHint"
                   type="button"
                   class="fss-hint-q"
-                  :class="{ active: showBlackHint }"
+                  :class="{ 'is-active': showBlackHint }"
                   :title="blackHint"
                   @click.stop="showBlackHint = !showBlackHint"
                 >?</button>
@@ -1175,13 +1175,13 @@ watch(
             <button
               type="button"
               class="fss-vsw-btn"
-              :class="{ active: compactViewMode === 'flow' }"
+              :class="{ 'is-active': compactViewMode === 'flow' }"
               @click="compactViewMode = 'flow'"
             >流向</button>
             <button
               type="button"
               class="fss-vsw-btn"
-              :class="{ active: compactViewMode === 'list' }"
+              :class="{ 'is-active': compactViewMode === 'list' }"
               @click="compactViewMode = 'list'"
             >列表</button>
           </div>
@@ -1713,7 +1713,7 @@ watch(
   padding: 2px 7px;
   cursor: pointer;
 }
-.fss-vsw-btn.active {
+.fss-vsw-btn.is-active {
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
   font-weight: 600;
@@ -1721,7 +1721,7 @@ watch(
 
 .fss-zone-toggle {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid var(--fss-border);
   background: rgba(255, 255, 255, 0.04);
   color: var(--fss-text-2);
@@ -1761,9 +1761,9 @@ watch(
   align-items: center;
   gap: 6px;
   padding: 2px 10px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid rgba(56, 189, 248, 0.4);
-  background: var(--fss-bg);
+  background: var(--fss-modal-bg);
   color: var(--fss-proxy-text);
   font-size: 11px;
   transition: border-color 0.16s ease;
@@ -1892,9 +1892,9 @@ watch(
   min-width: 200px;
   max-width: 280px;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
+  background: var(--fss-modal-bg);
   color: var(--fss-text-2);
   font-size: 11px;
   line-height: 1.45;
@@ -2053,16 +2053,16 @@ watch(
   cursor: pointer;
 }
 .fss-hint-q:hover,
-.fss-hint-q.active {
+.fss-hint-q.is-active {
   background: var(--fss-proxy);
   color: #081822;
 }
 .fss-black-hint-box {
   margin-top: 3px;
   padding: 5px 7px;
-  border-radius: 4px;
+  border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
+  background: var(--fss-modal-bg);
   color: var(--fss-text-2);
   font-size: 11px;
   line-height: 1.48;
@@ -2225,7 +2225,7 @@ watch(
   gap: 4px;
   min-height: 46px;
   padding: 6px 8px 6px 9px;
-  border-radius: 10px;
+  border-radius: var(--fss-radius);
   border: 1px solid var(--ob-border, rgba(74, 108, 138, 0.28));
   background: linear-gradient(180deg, var(--ob-soft, rgba(56, 189, 248, 0.08)), var(--fss-surface-2) 74%);
   transition: border-color 0.16s ease, opacity 0.15s ease;
@@ -2399,7 +2399,7 @@ watch(
   justify-content: center;
   gap: 2px;
   padding: 5px 6px;
-  border-radius: 10px;
+  border-radius: var(--fss-radius);
   border: 1px solid rgba(251, 146, 60, 0.54);
   background: linear-gradient(180deg, rgba(251, 146, 60, 0.14), var(--fss-surface-2) 76%);
   text-align: center;
@@ -2462,9 +2462,9 @@ watch(
   transform: translateX(-50%) translateY(3px);
   width: 248px;
   padding: 7px 9px;
-  border-radius: 6px;
+  border-radius: var(--fss-radius-sm);
   border: 1px solid rgba(251, 146, 60, 0.55);
-  background: var(--fss-bg);
+  background: var(--fss-modal-bg);
   color: var(--fss-text-2);
   font-size: 11px;
   line-height: 1.48;
@@ -2523,7 +2523,7 @@ watch(
   padding: 0 5px;
   height: 17px;
   line-height: 17px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   font-size: 10px;
   border: 1px solid transparent;
   white-space: nowrap;
@@ -2555,7 +2555,7 @@ watch(
 
 .fss-out-empty {
   padding: 14px 10px;
-  border-radius: 10px;
+  border-radius: var(--fss-radius);
   border: 1px dashed var(--fss-border);
   color: var(--fss-text-3);
   font-size: 11.5px;

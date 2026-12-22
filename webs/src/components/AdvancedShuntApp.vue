@@ -966,8 +966,8 @@ function handleAckGlobal(cardKey) {
   gap: 10px;
   padding: 10px;
   border-radius: var(--fss-radius);
-  background: var(--fss-bg);
-  border: 1px solid var(--fss-border);
+  background: var(--fss-panel-bg);
+  border: 1px solid var(--fss-panel-border);
 }
 
 .fss-topbar {
@@ -1006,7 +1006,7 @@ function handleAckGlobal(cardKey) {
   align-items: center;
   gap: 5px;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   font-size: 10.5px;
   border: 1px solid var(--fss-border);
   background: var(--fss-surface-2);
@@ -1166,7 +1166,7 @@ function handleAckGlobal(cardKey) {
   padding: 8px 12px;
   border-radius: var(--fss-radius);
   border: 1px solid var(--fss-border-strong);
-  background: var(--fss-surface);
+  background: var(--fss-modal-bg);
   box-shadow: var(--fss-shadow);
 }
 .fss-savebar.is-success {
@@ -1174,7 +1174,7 @@ function handleAckGlobal(cardKey) {
 }
 .fss-savebar.is-error {
   border-color: var(--fss-block-border);
-  background: var(--fss-surface);
+  background: var(--fss-modal-bg);
 }
 .fss-savebar.is-warn,
 .fss-savebar.is-dirty {
@@ -1223,9 +1223,9 @@ function handleAckGlobal(cardKey) {
   width: 100%;
   max-width: 490px;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-warn-border);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-warn-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
   color: var(--fss-text);
 }
@@ -1277,15 +1277,15 @@ function handleAckGlobal(cardKey) {
   gap: 6px;
   padding: 9px 13px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   flex-wrap: wrap;
 }
 
 .fss-feedback-modal {
-  border-color: var(--fss-border-strong);
+  border-color: var(--fss-modal-border, var(--fss-border-strong));
 }
 .fss-feedback-modal .fss-confirm-head {
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 .fss-feedback-log {
   margin: 0;

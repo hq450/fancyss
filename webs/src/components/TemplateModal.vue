@@ -289,9 +289,9 @@ function confirmImport() {
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
   color: var(--fss-text);
 }
@@ -302,7 +302,7 @@ function confirmImport() {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   font-size: 13px;
   font-weight: 600;
 }
@@ -406,6 +406,6 @@ function confirmImport() {
   gap: 8px;
   padding: 9px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 </style>

@@ -119,7 +119,15 @@ const stage = document.getElementById('stage');
 modeSel.value = String(bridge.getMainMode());
 ipv6Sel.value = bridge.getProxyIpv6() ? '1' : '0';
 
-skinSel.addEventListener('change', () => bridge.setSkin(skinSel.value));
+function syncPreviewSkin(nextSkin) {
+  document.body.dataset.previewSkin = nextSkin || 'ASUSWRT';
+}
+syncPreviewSkin(skinSel.value);
+
+skinSel.addEventListener('change', () => {
+  syncPreviewSkin(skinSel.value);
+  bridge.setSkin(skinSel.value);
+});
 modeSel.addEventListener('change', () => bridge.setMainMode(Number(modeSel.value)));
 ipv6Sel.addEventListener('change', () => bridge.setProxyIpv6(ipv6Sel.value === '1'));
 widthSel.addEventListener('change', () => {

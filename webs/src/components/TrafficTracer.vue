@@ -233,8 +233,8 @@ function locateResult(res) {
       </select>
 
       <div class="fss-t-seg" role="group" aria-label="地址族">
-        <button type="button" class="fss-t-seg-btn" :class="{ active: family === 'ipv4' }" @click="family = 'ipv4'">IPv4</button>
-        <button type="button" class="fss-t-seg-btn" :class="{ active: family === 'ipv6' }" @click="family = 'ipv6'">IPv6</button>
+        <button type="button" class="fss-t-seg-btn" :class="{ 'is-active': family === 'ipv4' }" @click="family = 'ipv4'">IPv4</button>
+        <button type="button" class="fss-t-seg-btn" :class="{ 'is-active': family === 'ipv6' }" @click="family = 'ipv6'">IPv6</button>
       </div>
 
       <input
@@ -255,8 +255,8 @@ function locateResult(res) {
 
     <div class="fss-tracer-grid">
       <div class="fss-t-seg" role="group" aria-label="目标类型">
-        <button type="button" class="fss-t-seg-btn" :class="{ active: targetType === 'domain' }" @click="targetType = 'domain'">域名</button>
-        <button type="button" class="fss-t-seg-btn" :class="{ active: targetType === 'ip' }" @click="targetType = 'ip'">目标 IP</button>
+        <button type="button" class="fss-t-seg-btn" :class="{ 'is-active': targetType === 'domain' }" @click="targetType = 'domain'">域名</button>
+        <button type="button" class="fss-t-seg-btn" :class="{ 'is-active': targetType === 'ip' }" @click="targetType = 'ip'">目标 IP</button>
       </div>
 
       <input
@@ -500,7 +500,7 @@ function locateResult(res) {
   font-size: 10.5px;
   cursor: pointer;
 }
-.fss-t-seg-btn.active {
+.fss-t-seg-btn.is-active {
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
   font-weight: 600;
@@ -596,7 +596,7 @@ function locateResult(res) {
 
 .fss-cert-pill {
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   font-size: 9.5px;
   border: 1px solid transparent;
 }

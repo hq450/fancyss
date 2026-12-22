@@ -300,17 +300,17 @@ function submit() {
       </div>
 
       <div class="fss-stepper" role="tablist" aria-label="节点分组配置步骤">
-        <button type="button" class="fss-step-tab" :class="{ active: step === 1, done: step > 1 }" @click="goStep(1)">
+        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 1, done: step > 1 }" @click="goStep(1)">
           <span class="fss-step-num">1</span>
           <span>名称与调度策略</span>
         </button>
         <span class="fss-step-arr">›</span>
-        <button type="button" class="fss-step-tab" :class="{ active: step === 2, done: step > 2 }" @click="goStep(2)">
+        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 2, done: step > 2 }" @click="goStep(2)">
           <span class="fss-step-num">2</span>
           <span>成员选择与筛选</span>
         </button>
         <span class="fss-step-arr">›</span>
-        <button type="button" class="fss-step-tab" :class="{ active: step === 3 }" @click="goStep(3)">
+        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 3 }" @click="goStep(3)">
           <span class="fss-step-num">3</span>
           <span>探活与全挂兜底</span>
         </button>
@@ -341,7 +341,7 @@ function submit() {
                 :key="s.value"
                 type="button"
                 class="fss-strat-card"
-                :class="{ active: form.strategy === s.value }"
+                :class="{ 'is-active': form.strategy === s.value }"
                 @click="form.strategy = s.value"
               >
                 <div class="fss-strat-top">
@@ -360,7 +360,7 @@ function submit() {
             <button
               type="button"
               class="fss-seg-btn"
-              :class="{ active: form.source_mode === 'manual' }"
+              :class="{ 'is-active': form.source_mode === 'manual' }"
               @click="form.source_mode = 'manual'"
             >
               手动挑选节点（固定顺序）
@@ -368,7 +368,7 @@ function submit() {
             <button
               type="button"
               class="fss-seg-btn"
-              :class="{ active: form.source_mode === 'dynamic' }"
+              :class="{ 'is-active': form.source_mode === 'dynamic' }"
               @click="form.source_mode = 'dynamic'"
             >
               正则动态筛选（订阅更新自动同步）
@@ -439,7 +439,7 @@ function submit() {
                   :key="g"
                   type="button"
                   class="fss-chip-btn"
-                  :class="{ active: form.selector.groups.includes(g) }"
+                  :class="{ 'is-active': form.selector.groups.includes(g) }"
                   @click="toggleSelectorGroup(g)"
                 >{{ g }}</button>
               </div>
@@ -491,7 +491,7 @@ function submit() {
                     :key="po.value"
                     type="button"
                     class="fss-chip-btn"
-                    :class="{ active: form.selector.protocols.includes(po.value) }"
+                    :class="{ 'is-active': form.selector.protocols.includes(po.value) }"
                     @click="toggleSelectorProto(po.value)"
                   >{{ po.label }}</button>
                 </div>
@@ -525,7 +525,7 @@ function submit() {
                     :key="n.id"
                     type="button"
                     class="fss-chip-btn"
-                    :class="{ active: selectedPinIds.has(String(n.id)) }"
+                    :class="{ 'is-active': selectedPinIds.has(String(n.id)) }"
                     @click="togglePinNode(n)"
                   >
                     {{ selectedPinIds.has(String(n.id)) ? '📌 ' : '+ ' }}{{ n.name }}
@@ -658,9 +658,9 @@ function submit() {
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-bg);
-  box-shadow: var(--fss-shadow);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
   color: var(--fss-text);
 }
@@ -671,7 +671,7 @@ function submit() {
   justify-content: space-between;
   padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   font-size: 13px;
   font-weight: 600;
 }
@@ -690,7 +690,7 @@ function submit() {
   align-items: center;
   gap: 6px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--fss-text-3);
@@ -699,7 +699,7 @@ function submit() {
   cursor: pointer;
   white-space: nowrap;
 }
-.fss-step-tab.active {
+.fss-step-tab.is-active {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
@@ -717,7 +717,7 @@ function submit() {
   font-size: 10.5px;
   font-weight: 700;
 }
-.fss-step-tab.active .fss-step-num { background: var(--fss-primary-bg); color: var(--fss-primary-fg); }
+.fss-step-tab.is-active .fss-step-num { background: var(--fss-primary-bg); color: var(--fss-primary-fg); }
 .fss-step-tab.done .fss-step-num { background: var(--fss-direct-soft); color: var(--fss-direct-text); }
 .fss-step-arr { color: var(--fss-text-3); font-size: 13px; }
 
@@ -781,7 +781,7 @@ function submit() {
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 .fss-strat-card:hover { border-color: var(--fss-border-strong); background: var(--fss-surface-hover); }
-.fss-strat-card.active {
+.fss-strat-card.is-active {
   border-color: var(--fss-purple);
   background: var(--fss-purple-soft);
 }
@@ -817,7 +817,7 @@ function submit() {
   font-size: 12px;
   cursor: pointer;
 }
-.fss-seg-btn.active {
+.fss-seg-btn.is-active {
   background: var(--fss-brand-soft);
   border-color: var(--fss-brand-border);
   color: var(--fss-brand-text);
@@ -999,7 +999,7 @@ function submit() {
 }
 .fss-chip-btn {
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--fss-radius-pill);
   border: 1px solid var(--fss-border);
   background: var(--fss-surface);
   color: var(--fss-text-2);
@@ -1008,7 +1008,7 @@ function submit() {
   cursor: pointer;
 }
 .fss-chip-btn:hover { border-color: var(--fss-border-strong); color: var(--fss-text); }
-.fss-chip-btn.active {
+.fss-chip-btn.is-active {
   border-color: var(--fss-purple-border);
   background: var(--fss-purple-soft);
   color: var(--fss-purple);
@@ -1128,7 +1128,7 @@ function submit() {
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
 }
 .fss-foot-spacer { flex: 1; }
 
