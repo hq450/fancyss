@@ -219,6 +219,25 @@ export const HINTS = {
       ],
     },
   },
+
+  node_group_probe: {
+    title: '节点分组探活与观测延迟说明',
+    badge: 'Xray Observatory',
+    lead: '节点分组延迟由 Xray 内置连接观测器实时采集，与「节点管理」列表的 webtest-tool 测速口径不同。',
+    table: {
+      headers: ['对比项', '节点列表 (webtest-tool)', '节点分组 (Xray Observatory)'],
+      rows: [
+        ['连接方式', '先预热建连并复用 Keep-Alive 热连接', '每次强制独立冷建连（含 TCP / 协议握手）'],
+        ['统计口径', '热连接连测 2–3 次取最低值 (min)', '滑动窗口内多次采样的算术平均值 (avg)'],
+        ['数值特征', '仅反映单次应用层往返，数值偏低', '包含完整建连开销，通常高约 1 个建连 RTT'],
+      ],
+    },
+    points: [
+      { label: '推荐明文 HTTP 204', text: '默认使用 http://www.gstatic.com/generate_204；若填写 https:// 地址会额外叠加 1–2 个 RTT 的端到端 TLS 握手与路由器软解 CPU 开销。' },
+      { label: '不影响择优准确度', text: '同组所有节点均按同一冷建连口径横向比较，最低延迟与最低负载排序完全公平，且更贴近新开网页的首包响应体验。' },
+      { label: '查看详细波动', text: '将鼠标悬停在节点分组的延迟数值上，即可查看该节点窗口内的均值、最低、最高与抖动（±dev）。' },
+    ],
+  },
 };
 
 export function getHintContent(key) {

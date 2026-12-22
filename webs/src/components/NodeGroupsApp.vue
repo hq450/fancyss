@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, provide, onMounted, onBeforeUnmount } from 'vue';
 import GroupEditorModal from './GroupEditorModal.vue';
+import HintLabel from './HintLabel.vue';
 import {
   DEFAULT_GROUP_PROBE,
   MODE_LABELS,
@@ -176,6 +177,19 @@ function confirmClashImport() {
 }
 
 const enabledGroups = computed(() => nodeGroups.value.filter((g) => g.enabled !== false));
+
+function formatObsTooltip(obs) {
+  if (!obs) return '节点列表缓存延迟（待 Xray 首次连接观测）';
+  if (!obs.alive) return `离线 · ${obs.last_error || '探测失败'}`;
+  const avg = obs.avg_ms ?? obs.delay_ms ?? 0;
+  const min = obs.min_ms ?? avg;
+  const max = obs.max_ms ?? avg;
+  const dev = obs.dev_ms ?? 0;
+  const fail = obs.fail ?? 0;
+  const all = obs.all ?? 0;
+  const statLine = `均值 ${avg}ms · 最低 ${min}ms · 最高 ${max}ms · 抖动 ±${dev}ms` + (all > 0 ? `（失败 ${fail}/${all}）` : '');
+  return `Xray 独立冷建连观测（含建连握手）\n${statLine}\n提示：节点列表为热连接最低 RTT，通常比此处低约 1 个建连 RTT`;
+}
 
 const mainTargetMode = computed(() => (mainTarget.value.kind === 'group' ? 'group' : 'main'));
 const mainTargetGroupId = computed(() => (mainTarget.value.kind === 'group' ? mainTarget.value.group_id : ''));
@@ -544,7 +558,10 @@ function handleUndo() {
             <span>已配置的节点分组</span>
             <span class="fss-badge fss-badge--muted">{{ nodeGroups.length }} 组</span>
           </div>
-          <span class="fss-section-sub">创建后可在上方绑定全局主出口，或在「高级分流」中直接作为规则出站</span>
+          <span class="fss-section-sub fss-section-sub-row">
+            <span>创建后可在上方绑定全局主出口，或在「高级分流」中直接作为规则出站</span>
+            <HintLabel text="观测延迟说明" hint-key="node_group_probe" />
+          </span>
         </div>
 
         <!-- Empty Quick-Start State -->
@@ -606,7 +623,7 @@ function handleUndo() {
                   >恢复自动调度</button>
                 </template>
                 <template v-else-if="item.activeMember">
-                  <span class="fss-el-pill is-auto">
+                  <span class="fss-el-pill is-auto" :title="formatObsTooltip(item.activeMember.obs)">
                     ⚡ 当前出站：{{ item.activeMember.label }}
                     <em v-if="item.activeMember.lat.text" class="fss-mono">{{ item.activeMember.lat.text }}</em>
                   </span>
@@ -661,7 +678,7 @@ function handleUndo() {
                     : m.obs ? (m.obs.alive ? 'is-alive' : 'is-dead')
                     : 'is-wait'
                   "
-                  :title="m.obs ? (m.obs.alive ? `健康 · 平均 ${m.obs.avg_ms}ms · 失败 ${m.obs.fail}/${m.obs.all}` : `离线 · ${m.obs.last_error || '探测超时'}`) : '等待探活数据'"
+                  :title="m.obs ? (m.obs.alive ? `健康 · 均值 ${m.obs.avg_ms}ms · 最低 ${m.obs.min_ms}ms · 最高 ${m.obs.max_ms}ms · 失败 ${m.obs.fail}/${m.obs.all}` : `离线 · ${m.obs.last_error || '探测超时'}`) : '等待探活数据'"
                 />
                 <span class="fss-nm-name" :title="m.label">{{ m.label }}</span>
                 <span v-if="m.node?.typeName" class="fss-nm-proto">{{ m.node.typeName }}</span>
@@ -675,7 +692,7 @@ function handleUndo() {
                   v-else-if="m.lat.text"
                   class="fss-nm-lat fss-mono"
                   :class="`is-${m.lat.level}`"
-                  :title="m.obs ? `最新 ${m.obs.delay_ms}ms · 均 ${m.obs.avg_ms}ms · 抖动 ${m.obs.dev_ms}ms` : '节点列表缓存延迟'"
+                  :title="formatObsTooltip(m.obs)"
                 >{{ m.lat.text }}</span>
 
                 <span v-if="m.isOverride" class="fss-nm-tag is-lock">已锁定</span>
@@ -1021,6 +1038,7 @@ function handleUndo() {
 .fss-section-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; }
 .fss-sec-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fss-brand); }
 .fss-section-sub { font-size: 11.5px; color: var(--fss-text-3); }
+.fss-section-sub-row { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 .fss-empty-stage {
   padding: 18px 14px;

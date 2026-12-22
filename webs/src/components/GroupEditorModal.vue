@@ -58,9 +58,10 @@ const EXCLUDE_PRESETS = [
 ];
 
 const PROBE_URL_PRESETS = [
-  { label: 'Google 204 (默认)', url: 'https://www.gstatic.com/generate_204' },
-  { label: 'Cloudflare 204', url: 'https://cp.cloudflare.com/generate_204' },
-  { label: 'Apple Captive', url: 'http://captive.apple.com/hotspot-detect.html' },
+  { label: 'Google Gstatic 204 (默认·明文)', url: 'http://www.gstatic.com/generate_204' },
+  { label: 'Google 204 (明文)', url: 'http://www.google.com/generate_204' },
+  { label: 'Cloudflare 204 (明文)', url: 'http://cp.cloudflare.com/generate_204' },
+  { label: 'Google 204 (HTTPS)', url: 'https://www.gstatic.com/generate_204' },
 ];
 
 const subscriptionGroups = computed(() => {
@@ -560,8 +561,8 @@ function submit() {
         <!-- STEP 3 -->
         <template v-else>
           <div class="fss-sub-block">
-            <div class="fss-sub-title">健康探活 URL</div>
-            <input v-model="form.probe.url" class="fss-input fss-mono" placeholder="https://www.gstatic.com/generate_204" />
+            <div class="fss-sub-title"><HintLabel text="健康探活 URL" hint-key="node_group_probe" /></div>
+            <input v-model="form.probe.url" class="fss-input fss-mono" placeholder="http://www.gstatic.com/generate_204" />
             <div class="fss-chip-pool">
               <button
                 v-for="pu in PROBE_URL_PRESETS"
@@ -572,6 +573,7 @@ function submit() {
                 @click="form.probe.url = pu.url"
               >{{ pu.label }}</button>
             </div>
+            <small class="fss-probe-note">推荐使用明文 HTTP 204，可免去后台探活多余的端到端 TLS 握手耗时与路由器 CPU 消耗。</small>
           </div>
 
           <div class="fss-probe-grid">
@@ -1094,6 +1096,7 @@ function submit() {
   color: var(--fss-text-2);
 }
 .fss-probe-field small { font-size: 10.5px; color: var(--fss-text-3); }
+.fss-probe-note { font-size: 11px; color: var(--fss-text-3); line-height: 1.45; }
 .fss-is-active-chip,
 .fss-btn.is-active-chip {
   border-color: var(--fss-brand-border);

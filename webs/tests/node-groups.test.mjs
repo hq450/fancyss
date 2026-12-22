@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc';
 import {
+  DEFAULT_GROUP_PROBE,
   buildOrderedOutbounds,
   buildXrayPhysicalRules,
   computeApplyPlan,
@@ -23,6 +24,7 @@ import {
   validateProfileStructure,
 } from '../src/shunt/schema.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
+import { getHintContent } from '../src/shunt/hints.js';
 import { useShuntStore } from '../src/shared/useShuntStore.js';
 
 // 1. Verify NodeGroupsApp.vue and GroupEditorModal.vue SFC compile cleanly with 0 template errors
@@ -179,6 +181,11 @@ assert.equal(storeB.observatory.value.balancers.bal_grp_us_ai.override_target, '
 // Live probeGroups updates observatory reactively
 await storeA.probeGroups();
 assert.ok(storeB.observatory.value.byTag.get('proxy3')?.alive === true);
+
+// 8. Default probe URL uses plaintext HTTP 204 (avoiding TLS handshake overhead) & observatory hint exists
+assert.equal(DEFAULT_GROUP_PROBE.url, 'http://www.gstatic.com/generate_204');
+const probeHint = getHintContent('node_group_probe');
+assert.ok(probeHint && probeHint.title && probeHint.table?.rows?.length >= 3, 'node_group_probe hint must exist');
 
 detachA();
 detachB();

@@ -211,7 +211,7 @@ export const GROUP_PROTOCOL_OPTIONS = [
 ];
 
 export const DEFAULT_GROUP_PROBE = {
-  url: 'https://www.gstatic.com/generate_204',
+  url: 'http://www.gstatic.com/generate_204',
   interval_sec: 60,
   timeout_ms: 3000,
   sampling: 3,

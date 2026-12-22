@@ -290,10 +290,16 @@ function getGroupLiveSummary(ob) {
     }
   }
   const rtt = activeObs ? (activeObs.alive ? `${activeObs.delay_ms}ms` : '离线') : '';
+  const rttTitle = activeObs
+    ? (activeObs.alive
+        ? `Xray 独立冷建连观测（含握手）\n均值 ${activeObs.avg_ms ?? activeObs.delay_ms}ms · 最低 ${activeObs.min_ms ?? activeObs.delay_ms}ms · 最高 ${activeObs.max_ms ?? activeObs.delay_ms}ms · 抖动 ±${activeObs.dev_ms ?? 0}ms\n提示：节点列表为热连接最低 RTT，通常比此处低约 1 个建连 RTT`
+        : `离线 · ${activeObs.last_error || '探测失败'}`)
+    : '';
   return {
     activeName: activeNode?.name || (activeTag ? activeTag : ''),
     locked: Boolean(bal?.override_target),
     rtt,
+    rttTitle,
     alive,
     probed,
     total: tags.length,
@@ -1548,7 +1554,7 @@ watch(
                   <span class="fss-group-active" :title="`${getGroupLiveSummary(ob).locked ? '手动锁定' : '当前自动选择'}：${getGroupLiveSummary(ob).activeName}`">
                     {{ getGroupLiveSummary(ob).locked ? '📌' : '→' }} {{ getGroupLiveSummary(ob).activeName }}
                   </span>
-                  <span v-if="getGroupLiveSummary(ob).rtt" class="fss-out-lat is-fast fss-mono">{{ getGroupLiveSummary(ob).rtt }}</span>
+                  <span v-if="getGroupLiveSummary(ob).rtt" class="fss-out-lat is-fast fss-mono" :title="getGroupLiveSummary(ob).rttTitle">{{ getGroupLiveSummary(ob).rtt }}</span>
                 </template>
                 <span v-else class="fss-traffic-muted">
                   {{ getGroupLiveSummary(ob)?.probed ? `${getGroupLiveSummary(ob).alive}/${getGroupLiveSummary(ob).total} 可用` : `${getGroupLiveSummary(ob)?.total || 0} 成员节点` }}
