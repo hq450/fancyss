@@ -484,9 +484,214 @@ export function createMockBridge(options = {}) {
     },
   };
   let statusInterval = '2';
+  let mockRunningId = String(nodes[0]?.id || '1');
+  let mockSelectedId = mockRunningId;
+  let mockEnabled = true;
+  let mockLatencyEnabled = true;
+  let mockNodeOrder = nodes.map((n) => String(n.id));
+  let mockWebtest = { batchRunning: false, batchStopPending: false, batchGroupKey: '', batchGroupLabel: '', singleRunning: false, singleNodeId: '', finishTs: String(Math.floor(Date.now() / 1000) - 95) };
+  let mockWebtestTimer = null;
 
   const emit = () => listeners.forEach((fn) => fn());
   const delay = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
+
+  function buildMockNodesHostSnapshot() {
+    const orderRank = new Map(mockNodeOrder.map((id, idx) => [String(id), idx]));
+    const secMap = new Map();
+    for (const n of nodes) {
+      const grp = String(n.group || '').trim();
+      const isSubscribe = Boolean(grp && grp !== '本地节点' && grp !== '手动节点');
+      const label = isSubscribe ? grp : '本地节点';
+      const identity = (isSubscribe ? 'subscribe:' : 'local:') + label;
+      const key = encodeURIComponent(identity);
+      if (!secMap.has(key)) {
+        secMap.set(key, { key, label, isSubscribe, priority: isSubscribe ? 1 : 0, nodes: [] });
+      }
+      const id = String(n.id);
+      const t = Number(n.type);
+      const typeLabel = n.typeName || (t === 8 ? 'HY2' : t === 9 ? 'AnyTLS' : t === 6 ? 'Naïve' : t === 7 ? 'TUIC' : t === 10 ? 'Chain' : 'VLESS');
+      secMap.get(key).nodes.push({
+        id,
+        identity: String(n.identity || ''),
+        name: String(n.name || `节点 #${id}`),
+        type: t,
+        typeLabel,
+        protoClass: `proto-${String(typeLabel).toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+        group: grp,
+        server: String(n.server || `node-${id}.demo.example`),
+        port: String(n.port || '443'),
+        isPureSocks: false,
+        chainSummary: t === 10 ? '香港中转 → 美国落地' : '',
+        chainBroken: null,
+        cfgErr: null,
+        latency: String(n.latency || ''),
+      });
+    }
+    const sections = [...secMap.values()];
+    for (const sec of sections) {
+      sec.nodes.sort((a, b) => (orderRank.get(a.id) ?? 9999) - (orderRank.get(b.id) ?? 9999));
+    }
+    sections.sort((a, b) => a.priority - b.priority);
+    return {
+      enabled: mockEnabled,
+      runningId: mockRunningId,
+      selectedId: mockSelectedId,
+      latencyEnabled: mockLatencyEnabled,
+      webtest: { ...mockWebtest },
+      deletingIds: [],
+      deleteBusy: false,
+      subscribeLinkCount: 2,
+      sections,
+    };
+  }
+
+  function runMockLatencyBatch(targetIds, groupKey = '', groupLabel = '') {
+    if (mockWebtestTimer) { clearTimeout(mockWebtestTimer); mockWebtestTimer = null; }
+    mockWebtest = {
+      ...mockWebtest,
+      batchRunning: true,
+      batchStopPending: false,
+      batchGroupKey: groupKey,
+      batchGroupLabel: groupLabel,
+    };
+    const idSet = new Set(targetIds.map(String));
+    for (const n of nodes) {
+      if (idSet.has(String(n.id))) n.latency = 'testing';
+    }
+    emit();
+    mockWebtestTimer = setTimeout(() => {
+      for (const n of nodes) {
+        if (!idSet.has(String(n.id))) continue;
+        const base = n.id === '1' ? 41 : n.id === '2' ? 66 : n.id === '3' ? 139 : n.id === '4' ? 86 : n.id === '5' ? 214 : 58;
+        n.latency = String(Math.max(18, base + Math.floor(Math.random() * 19) - 9));
+      }
+      mockWebtest = {
+        ...mockWebtest,
+        batchRunning: false,
+        batchStopPending: false,
+        batchGroupKey: '',
+        batchGroupLabel: '',
+        finishTs: String(Math.floor(Date.now() / 1000)),
+      };
+      mockWebtestTimer = null;
+      emit();
+    }, 320);
+  }
+
+  const mockNodesHost = {
+    getSnapshot: buildMockNodesHostSnapshot,
+    selectNode(id) {
+      mockSelectedId = String(id || '');
+      emit();
+    },
+    applySelected() {
+      if (mockSelectedId) mockRunningId = mockSelectedId;
+      mockEnabled = true;
+      emit();
+    },
+    cancelSelection() {
+      mockSelectedId = mockRunningId;
+      emit();
+    },
+    addNode() {
+      const nextNum = nodes.reduce((m, n) => Math.max(m, Number(n.id) || 0), 0) + 1;
+      const id = String(nextNum);
+      nodes.push({ id, identity: `mock_${id}`, name: `✨ 新建测试节点 #${id}`, type: 4, typeName: 'VLESS', group: '手动节点', server: `new-${id}.demo.example`, port: '443', latency: '64' });
+      mockNodeOrder.push(id);
+      emit();
+    },
+    editNode(id) {
+      const n = nodes.find((x) => String(x.id) === String(id));
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert(`在路由器端将打开协议编辑弹窗：${n?.name || id}`);
+      }
+    },
+    openQr(id) {
+      const n = nodes.find((x) => String(x.id) === String(id));
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert(`在路由器端将弹出分享二维码：${n?.name || id}`);
+      }
+    },
+    deleteNode(id) {
+      const sid = String(id || '');
+      if (sid === mockRunningId && mockEnabled) return false;
+      const idx = nodes.findIndex((x) => String(x.id) === sid);
+      if (idx < 0) return false;
+      nodes.splice(idx, 1);
+      mockNodeOrder = mockNodeOrder.filter((x) => x !== sid);
+      if (mockSelectedId === sid) mockSelectedId = mockRunningId;
+      emit();
+      return true;
+    },
+    batchDeleteNodes(ids) {
+      for (const id of ids || []) mockNodesHost.deleteNode(id);
+    },
+    saveOrder(order) {
+      if (Array.isArray(order) && order.length) mockNodeOrder = order.map(String);
+      emit();
+    },
+    testSingle(id) {
+      const sid = String(id || '');
+      const n = nodes.find((x) => String(x.id) === sid);
+      if (!n) return;
+      mockWebtest = { ...mockWebtest, singleRunning: true, singleNodeId: sid };
+      n.latency = 'testing';
+      emit();
+      setTimeout(() => {
+        n.latency = String(35 + Math.floor(Math.random() * 140));
+        mockWebtest = { ...mockWebtest, singleRunning: false, singleNodeId: '' };
+        emit();
+      }, 240);
+    },
+    testGroup(sectionKey) {
+      const snap = buildMockNodesHostSnapshot();
+      const sec = snap.sections.find((s) => s.key === sectionKey);
+      if (!sec) return;
+      runMockLatencyBatch(sec.nodes.map((n) => n.id), sec.key, sec.label);
+    },
+    testAll() {
+      runMockLatencyBatch(nodes.map((n) => n.id));
+    },
+    stopTest() {
+      if (mockWebtestTimer) { clearTimeout(mockWebtestTimer); mockWebtestTimer = null; }
+      mockWebtest = { ...mockWebtest, batchRunning: false, batchStopPending: false, batchGroupKey: '', batchGroupLabel: '' };
+      emit();
+    },
+    clearLatency() {
+      for (const n of nodes) n.latency = '';
+      mockWebtest = { ...mockWebtest, finishTs: '' };
+      emit();
+    },
+    openLatencySettings() {
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert('在路由器端将打开测速参数设置弹窗');
+      }
+    },
+    toggleLatencyFeature(enable) {
+      mockLatencyEnabled = Boolean(enable);
+      emit();
+    },
+    runSubscribe() {
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert('在路由器端将触发订阅更新（并自动同步动态节点分组与联动热重载）');
+      }
+    },
+    openSubscribeTab() {
+      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
+        window.alert('在路由器端将跳转至「更新管理 → 节点订阅设置」');
+      }
+    },
+    switchToGroupsTab() {
+      if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
+        window.__FSS_PREVIEW_SWITCH_TAB__('groups');
+      }
+    },
+    switchToShuntTab() {
+      if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
+        window.__FSS_PREVIEW_SWITCH_TAB__('shunt');
+      }
+    },
+  };
 
   return {
     bridgeVersion: 2,
@@ -512,8 +717,9 @@ export function createMockBridge(options = {}) {
     },
     getCapabilities: () => ({ ...capabilities, ipv6Ready: proxyIpv6 }),
     getLimits: () => ({ ...DEFAULT_LIMITS }),
-    getCurrentNode: () => nodes[0],
+    getCurrentNode: () => nodes.find((n) => String(n.id) === mockRunningId) || nodes[0],
     getNodes: () => nodes,
+    nodesHost: mockNodesHost,
     getSlots: () => options.slots,
     getOccupiedPorts: () => options.occupiedPorts,
     getPresets: () => presets,
@@ -685,10 +891,40 @@ export function createMockBridge(options = {}) {
       return queryEntityReferences(profiles, q, nodes, nodes[0], mainMode);
     },
 
-    // Stress dataset helper for Chrome & QA pressure testing (long names, many devices, many rules)
+    // Stress dataset helper for Chrome & QA pressure testing (long names, many devices, many rules, 120+ nodes)
     loadStressDataset() {
       storage = null;
       recovery = null;
+      if (nodes.length < 100) {
+        const subNames = ['机场 A · 极速专线', '机场 B · 全球中转', '机场 C · 影音流媒体'];
+        const regions = ['🇭🇰 香港', '🇸🇬 新加坡', '🇯🇵 东京', '🇺🇸 洛杉矶', '🇹🇼 台北', '🇬🇧 伦敦'];
+        const protos = [
+          { type: 4, typeName: 'VLESS' },
+          { type: 5, typeName: 'Trojan' },
+          { type: 8, typeName: 'Hysteria2' },
+          { type: 9, typeName: 'AnyTLS' },
+          { type: 0, typeName: 'SS' },
+        ];
+        let nextId = nodes.reduce((m, n) => Math.max(m, Number(n.id) || 0), 0) + 1;
+        for (let k = 0; k < 120; k++) {
+          const id = String(nextId++);
+          const p = protos[k % protos.length];
+          const grp = subNames[k % subNames.length];
+          const reg = regions[k % regions.length];
+          nodes.push({
+            id,
+            identity: `stress_${id}`,
+            name: k === 0 ? `${reg} 超长节点名称压力测试 IEPL-BGP-IPLC-Pro-Max-01` : `${reg} 专线 ${String((k % 40) + 1).padStart(2, '0')}`,
+            type: p.type,
+            typeName: p.typeName,
+            group: grp,
+            server: `s${id}.stress.example`,
+            port: String(443 + (k % 10)),
+            latency: k % 11 === 0 ? 'timeout' : String(28 + ((k * 17) % 240)),
+          });
+          mockNodeOrder.push(id);
+        }
+      }
       const devices = [];
       for (let i = 1; i <= 12; i++) {
         devices.push({

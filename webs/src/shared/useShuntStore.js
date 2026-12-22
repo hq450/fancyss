@@ -71,6 +71,97 @@ function createShuntStore(bridge, productionGuard = false) {
   const slots = ref();
   const occupiedPorts = ref();
   const legacyFailover = ref(null);
+  const nodesHostSnapshot = ref(null);
+  const pendingGroupDraft = ref(null);
+
+  const nodeReferenceMap = computed(() => {
+    const map = new Map();
+    const ensure = (id) => {
+      const k = String(id || '');
+      if (!k) return null;
+      if (!map.has(k)) map.set(k, { groups: [], rules: [], isMain: false });
+      return map.get(k);
+    };
+    const pushUnique = (arr, label) => { if (label && !arr.includes(label)) arr.push(label); };
+    const doc = profiles.value || {};
+    const nodeList = displayNodes.value || [];
+    const resolveId = (refObj) => {
+      if (!refObj) return '';
+      if (refObj.node_id) return String(refObj.node_id);
+      if (refObj.identity) {
+        const hit = nodeList.find((n) => n.identity && n.identity === refObj.identity);
+        if (hit) return String(hit.id);
+      }
+      return '';
+    };
+    if (currentNode.value?.id) {
+      const e = ensure(currentNode.value.id);
+      if (e) e.isMain = true;
+    }
+    for (const g of doc.node_groups || []) {
+      const gLabel = g.name || g.id;
+      for (const m of [...(g.members || []), ...(g.pinned_members || [])]) {
+        const e = ensure(resolveId(m));
+        if (e) pushUnique(e.groups, gLabel);
+      }
+      if (g.fallback_mode === 'node' && g.fallback_target) {
+        const e = ensure(resolveId(g.fallback_target));
+        if (e) pushUnique(e.groups, `${gLabel} (兜底)`);
+      }
+    }
+    const scanTree = (cardLabel, tree) => {
+      if (!tree) return;
+      if (tree.default_target?.kind === 'node') {
+        const e = ensure(resolveId(tree.default_target));
+        if (e) pushUnique(e.rules, `${cardLabel} · 兜底`);
+      }
+      for (const r of tree.rules || []) {
+        if (r.target?.kind === 'node') {
+          const e = ensure(resolveId(r.target));
+          if (e) pushUnique(e.rules, `${cardLabel} · ${r.name || r.id}`);
+        }
+      }
+    };
+    for (const d of doc.devices || []) scanTree(d.name || d.id, d);
+    scanTree('剩余主机', doc.remaining_xray);
+    return map;
+  });
+
+  function syncNodesHost() {
+    const snap = bridge?.nodesHost?.getSnapshot?.() || null;
+    nodesHostSnapshot.value = snap;
+    if (snap && Array.isArray(snap.sections)) {
+      const nextLat = { ...nodeLatencies.value };
+      let changed = false;
+      for (const sec of snap.sections) {
+        for (const n of sec.nodes || []) {
+          const k = String(n.id || '');
+          if (!k) continue;
+          const v = n.latency != null ? String(n.latency) : '';
+          if (v && nextLat[k] !== v) {
+            nextLat[k] = v;
+            changed = true;
+          } else if (!v && nextLat[k]) {
+            delete nextLat[k];
+            changed = true;
+          }
+        }
+      }
+      if (changed) nodeLatencies.value = nextLat;
+    }
+    return snap;
+  }
+
+  function openGroupCreatorWithDraft(draft) {
+    pendingGroupDraft.value = draft ? snapshot(draft) : null;
+    bridge?.nodesHost?.switchToGroupsTab?.();
+  }
+
+  function consumePendingGroupDraft() {
+    const d = pendingGroupDraft.value;
+    pendingGroupDraft.value = null;
+    return d;
+  }
 
   const proxyIpv6 = computed(() => ipv6Requested.value && capabilities.value?.ipv6Ready === true &&
     !capabilities.value?.ipv6Deferred && capabilities.value?.ipsetV6 !== false &&
@@ -285,6 +376,7 @@ function createShuntStore(bridge, productionGuard = false) {
     capabilities.value = bridge.getCapabilities?.() || null;
     limits.value = bridge.getLimits?.() || { ...DEFAULT_LIMITS };
     if (loadState.value === 'ok') invalidateAcknowledgements();
+    syncNodesHost();
   }
 
   async function hydrateCatalogInBackground(seq, expectedCatalogRev) {
@@ -719,9 +811,11 @@ function createShuntStore(bridge, productionGuard = false) {
         pending: () => !!(saving.value || planning.value || unresolved.value),
         stats: pushStats,
         latencies: pushLatencies,
+        syncNodes: syncNodesHost,
         apply: triggerEditorApply,
         preview: triggerEditorApply,
       });
+      syncNodesHost();
       initialLoadPromise = reloadFromBridge();
     }
     const detach = () => {
@@ -767,6 +861,12 @@ function createShuntStore(bridge, productionGuard = false) {
     slots,
     occupiedPorts,
     legacyFailover,
+    nodesHostSnapshot,
+    nodeReferenceMap,
+    pendingGroupDraft,
+    syncNodesHost,
+    openGroupCreatorWithDraft,
+    consumePendingGroupDraft,
     proxyIpv6,
     deviceIpv6,
     ipv6Label,

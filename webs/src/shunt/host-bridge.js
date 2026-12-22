@@ -291,6 +291,7 @@ export function createFssBridge(options={}) {
     onReady:()=>options.onReady?.(),
     onUpdate(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     openNodeEditor:id=>options.openNodeEditor?.(id),
+    nodesHost:options.nodesHost||null,
     ui:options.ui||null,
     prefetchFast,
     clearPrefetch,

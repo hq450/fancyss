@@ -2071,7 +2071,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=13"></script>
-<script src="/res/ss-shunt-page.js?v=s06.5"></script>
+<script src="/res/ss-shunt-page.js?v=s06.6"></script>
 <style>
 #tablet_6, #tablet_2 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2, #fss_groups_v2 {width:100%;min-width:0;isolation:isolate}
@@ -15374,7 +15374,191 @@ function render_node_cards_html(nodeH, noserver, hasLatency) {
 	html += render_node_list_footer_html();
 	return html;
 }
+function is_vue_nodes_active() {
+	if (window.fssShuntPage && typeof fssShuntPage.isNodesMounted === "function" && fssShuntPage.isNodesMounted()) {
+		return true;
+	}
+	var wrap = E("fss_legacy_nodes_wrap");
+	return !!(wrap && wrap.style.display === "none" && E("fss_nodes_v2") && window.fssShuntPage);
+}
+function notify_vue_nodes_sync(immediate) {
+	if (window.fssShuntPage && typeof fssShuntPage.syncNodes === "function") {
+		fssShuntPage.syncNodes(!!immediate);
+	}
+}
+window.fssGetNodesHostSnapshot = function() {
+	var sections = [];
+	var rawSections = (typeof get_node_card_sections === "function") ? get_node_card_sections() : [];
+	for (var s = 0; s < rawSections.length; s++) {
+		var sec = rawSections[s];
+		var list = [];
+		for (var i = 0; i < (sec.nodes || []).length; i++) {
+			var c = sec.nodes[i].conf;
+			if (!c || !c["node"]) continue;
+			var nid = String(c["node"]);
+			var t = Number(c["type"]);
+			var srv = "";
+			var port = "";
+			if (t === 8) {
+				srv = String(c["hy2_server"] || "");
+				port = String(c["hy2_port"] || "");
+			} else if (t === 6) {
+				srv = String(c["naive_server"] || "");
+				port = String(c["naive_port"] || "");
+			} else if (t === 9) {
+				srv = String(c["anytls_server"] || "");
+				port = String(c["anytls_port"] || "");
+			} else if (t === 10) {
+				srv = (typeof ChainHelper !== "undefined" && ChainHelper.getChainSummaryText) ? String(ChainHelper.getChainSummaryText(c) || "") : "";
+				port = "";
+			} else {
+				srv = String(c["server"] || "");
+				port = String(c["port"] || "");
+			}
+			var chainBroken = (typeof get_chain_broken_badge_info === "function") ? get_chain_broken_badge_info(c) : null;
+			var cfgErr = (typeof get_node_cfg_err_info === "function") ? get_node_cfg_err_info(nid, c) : null;
+			list.push({
+				id: nid,
+				identity: (typeof get_node_identity === "function") ? String(get_node_identity(nid) || "") : "",
+				name: String(c["name"] || ""),
+				type: t,
+				typeLabel: (typeof get_node_display_type_label === "function") ? String(get_node_display_type_label(c) || "") : "",
+				protoClass: (typeof get_node_card_protocol_class === "function") ? String(get_node_card_protocol_class(c) || "") : "",
+				group: (typeof get_node_display_group_label === "function") ? String(get_node_display_group_label(nid, c) || c["group"] || "") : String(c["group"] || ""),
+				server: srv,
+				port: port,
+				ss_obfs: String(c["ss_obfs"] || ""),
+				isPureSocks: (typeof is_pure_socks_node_conf === "function") ? !!is_pure_socks_node_conf(c) : false,
+				chainSummary: (t === 10 && typeof ChainHelper !== "undefined" && ChainHelper.getChainSummaryText) ? String(ChainHelper.getChainSummaryText(c) || "") : "",
+				chainBroken: chainBroken ? { state: chainBroken.state, shortText: chainBroken.shortText, tip: chainBroken.tip } : null,
+				cfgErr: cfgErr ? { tip: cfgErr.tip, zhReason: cfgErr.zhReason || "" } : null,
+				latency: (nodeLatencyStateMap && nodeLatencyStateMap[nid] !== undefined && nodeLatencyStateMap[nid] !== null) ? String(nodeLatencyStateMap[nid]) : ""
+			});
+		}
+		sections.push({
+			key: String(sec.key || ""),
+			label: String(sec.label || ""),
+			isSubscribe: Number(sec.priority) === 1,
+			nodes: list
+		});
+	}
+	var deletingIds = [];
+	if (typeof schema2NodeDeletePendingMap === "object" && schema2NodeDeletePendingMap) {
+		for (var dk in schema2NodeDeletePendingMap) {
+			if (schema2NodeDeletePendingMap.hasOwnProperty(dk) && schema2NodeDeletePendingMap[dk]) {
+				deletingIds.push(String(dk));
+			}
+		}
+	}
+	var subCount = 0;
+	if (typeof subscribeProfilesState !== "undefined" && Array.isArray(subscribeProfilesState) && subscribeProfilesState.length) {
+		for (var pi = 0; pi < subscribeProfilesState.length; pi++) {
+			if (subscribeProfilesState[pi] && subscribeProfilesState[pi].enabled !== false && subscribeProfilesState[pi].url) subCount++;
+		}
+	} else if (E("ss_online_links") && E("ss_online_links").value) {
+		var lines = String(E("ss_online_links").value).split(/\r?\n/);
+		for (var li = 0; li < lines.length; li++) {
+			if (/^https?:\/\//i.test($.trim(lines[li]))) subCount++;
+		}
+	}
+	return {
+		enabled: !!(E("ss_basic_enable") && E("ss_basic_enable").checked),
+		runningId: String(get_saved_current_node_id() || ""),
+		selectedId: String(resolve_node_id(E("ssconf_basic_node") ? E("ssconf_basic_node").value : "", true) || ""),
+		latencyEnabled: (typeof is_latency_feature_enabled === "function") ? !!is_latency_feature_enabled() : true,
+		webtest: {
+			batchRunning: !!batch_test_running,
+			batchStopPending: !!batch_stop_pending,
+			batchGroupKey: String(batch_test_group_key || ""),
+			batchGroupLabel: String(batch_test_group_label || ""),
+			singleRunning: !!single_test_running,
+			singleNodeId: String(single_test_node || ""),
+			finishTs: String((db_ss && db_ss["ss_basic_webtest_ts"]) || "")
+		},
+		deletingIds: deletingIds,
+		deleteBusy: !!(schema2NodeDeleteInFlight || (Array.isArray(schema2NodeDeleteQueue) && schema2NodeDeleteQueue.length > 0)),
+		subscribeLinkCount: subCount,
+		sections: sections
+	};
+};
+window.fssSaveNodeOrder = function(order) {
+	if (get_node_storage_schema() != 2 || !Array.isArray(order) || !order.length) {
+		return;
+	}
+	var clean = order.map(function(x) { return String(x || ""); }).filter(Boolean);
+	var fields = {"ss_basic_node_card_order": clean.join(",")};
+	fields = compfilter(db_ss, fields);
+	db_ss["ss_basic_node_card_order"] = clean.join(",");
+	var prevBasicSel = E("ssconf_basic_node") ? E("ssconf_basic_node").value : "";
+	var prevFailoverSel = E("ss_failover_s4_3") ? E("ss_failover_s4_3").value : "";
+	refresh_options();
+	if (prevBasicSel && E("ssconf_basic_node")) E("ssconf_basic_node").value = prevBasicSel;
+	if (prevFailoverSel && E("ss_failover_s4_3")) E("ss_failover_s4_3").value = prevFailoverSel;
+	notify_vue_nodes_sync(true);
+	if (!Object.keys(fields).length) return;
+	var id = parseInt(Math.random() * 100000000);
+	var postData = {"id": id, "method": "dummy_script.sh", "params": [], "fields": fields};
+	$.ajax({
+		type: "POST",
+		cache: false,
+		url: "/_api/",
+		data: JSON.stringify(postData),
+		dataType: "json",
+		error: function() {
+			if (typeof layer != "undefined" && layer.msg) {
+				layer.msg("卡片顺序保存失败，请刷新后重试");
+			}
+		}
+	});
+};
+window.fssDeleteNodeById = function(nodeId) {
+	return enqueue_schema2_node_delete(String(nodeId || ""));
+};
+window.fssBatchDeleteNodes = function(nodeIds) {
+	if (!Array.isArray(nodeIds) || !nodeIds.length) return;
+	if (batch_test_running || single_test_running || batch_stop_pending) return;
+	if (!window.fssShuntPage || !fssShuntPage.remove) return;
+	var queue = nodeIds.map(function(id) { return String(id || ""); }).filter(Boolean);
+	var deletedAny = false;
+	function next() {
+		if (!queue.length) {
+			if (deletedAny) schedule_schema2_node_delete_refresh(0);
+			return;
+		}
+		var id = queue.shift();
+		var identity = get_node_identity(id);
+		if (!identity) { next(); return; }
+		var doneCalled = false;
+		var started = fssShuntPage.remove("node", id, identity, function() {
+			doneCalled = true;
+			deletedAny = true;
+			schedule_schema2_node_cache_prune(id);
+			setTimeout(next, 20);
+		});
+		if (!started && !doneCalled && deletedAny) {
+			schedule_schema2_node_delete_refresh(0);
+		}
+	}
+	next();
+};
 function refresh_html() {
+	if (is_vue_nodes_active()) {
+		update_latency_action_links();
+		if (is_latency_feature_enabled() && !batch_test_running) {
+			if (suppressLatencyCacheReloadOnce) {
+				suppressLatencyCacheReloadOnce = false;
+			} else {
+				load_latency_cache();
+			}
+			if (single_test_running && single_test_node) {
+				write_webtest([[String(single_test_node), "testing"]], {forceTransient: true});
+				disable_latency_buttons(single_test_node);
+			}
+		}
+		select_default_node(2, {scroll: false});
+		notify_vue_nodes_sync(true);
+		return;
+	}
 	var pageH = parseInt(E("FormTitle").style.height.split("px")[0]);
 	if(db_ss["ss_basic_row"]){
 		nodeN = parseInt(db_ss["ss_basic_row"]);
@@ -15897,12 +16081,12 @@ function select_default_node(o, opts){
 	$(".activate_icon").addClass("deactivate_icon");
 	$(".activate_icon").removeClass("activate_icon");
 	if (sel_node != get_saved_current_node_id()){
-		E("reset_select").style.display = "";
+		if (E("reset_select")) E("reset_select").style.display = "";
 	}else{
-		E("reset_select").style.display = "none";
+		if (E("reset_select")) E("reset_select").style.display = "none";
 	}
 	if(node_max == 0){
-		E("reset_select").style.display = "none";
+		if (E("reset_select")) E("reset_select").style.display = "none";
 	}
 		if(o == 1){
 			//定义取消按钮点击行为
@@ -15915,7 +16099,7 @@ function select_default_node(o, opts){
 			var savedDispIdx = $.inArray(String(get_saved_current_node_id() || ""), get_ordered_node_ids()) + 1;
 			if(allowScroll && !scroll_current_node_into_view(get_saved_current_node_id()) && savedDispIdx && node_nu > nodeN){
 				var rows2scroll = parseInt(((savedDispIdx*trsH - nodeH*0.5)/trsH));
-				E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
+				if (E("ss_node_list_table_main")) E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
 			}
 		}else{
 			//关闭开关，则清除节点的勾选
@@ -15931,7 +16115,7 @@ function select_default_node(o, opts){
 			var selDispIdx = $.inArray(String(sel_node || ""), get_ordered_node_ids()) + 1;
 			if(allowScroll && !scroll_current_node_into_view(sel_node) && selDispIdx && node_nu > nodeN){
 				var rows2scroll = parseInt(((selDispIdx*trsH - nodeH*0.5)/trsH));
-				E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
+				if (E("ss_node_list_table_main")) E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
 			}
 		}
 	}else if(o == 3){
@@ -15942,11 +16126,14 @@ function select_default_node(o, opts){
 			node_idx_1 = $.inArray(String(E("ssconf_basic_node").value || ""), get_ordered_node_ids()) + 1;
 			if(allowScroll && !scroll_current_node_into_view(sel_node) && node_idx_1 && node_nu > nodeN){
 				var rows2scroll = parseInt(((node_idx_1*trsH - nodeH*0.5)/trsH));
-				E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
+				if (E("ss_node_list_table_main")) E("ss_node_list_table_main").scrollTop = rows2scroll*trsH;
 			}
 		}
 	}
 	sync_node_card_current_state(E("ss_basic_enable").checked ? sel_node : "");
+	if (typeof window !== "undefined" && window.fssShuntPage && typeof window.fssShuntPage.syncNodes === "function") {
+		window.fssShuntPage.syncNodes(true);
+	}
 }
 function apply_this_ss_node(rowdata) {
 	cancel_add_node();
@@ -15970,7 +16157,7 @@ function apply_this_ss_node(rowdata) {
 	if(flag == "disconnect") {
 		$activateItem.addClass("deactivate_icon");
 		$activateItem.removeClass("activate_icon");
-		E("reset_select").style.display = ""
+		if (E("reset_select")) E("reset_select").style.display = ""
 		E("ss_basic_enable").checked = false;
 	}else {
 		$activateItem.addClass("activate_icon");
@@ -15985,15 +16172,16 @@ function apply_this_ss_node(rowdata) {
 			dbus["ssconf_basic_node"] = enable_id;
 		}
 		if(get_saved_current_node_id() != enable_id){
-			E("reset_select").style.display = ""
+			if (E("reset_select")) E("reset_select").style.display = ""
 		}else{
-			E("reset_select").style.display = "none"
+			if (E("reset_select")) E("reset_select").style.display = "none"
 		}
 		E("ss_basic_enable").checked = true;
 	}
 	E("ssconf_basic_node").value = enable_id;
 	ss_node_sel();
 	sync_node_card_current_state(E("ss_basic_enable").checked ? enable_id : "");
+	notify_vue_nodes_sync(true);
 }
 function render_allow_insecure_notice(showExpr) {
 	return '&nbsp;&nbsp;<span data-show="' + showExpr + '" style="font-size:11px;color:#FFB300;line-height:1.8;">' + ALLOW_INSECURE_NOTICE + '</span>';
@@ -16918,11 +17106,14 @@ function render_latency_finish_time_ui(ts) {
 	}
 	reposition_latency_dropdown_if_open();
 }
-function update_latency_finish_time() {
+function update_latency_finish_time(forceRemote) {
 	if (!is_latency_feature_enabled() || batch_test_running || batch_stop_pending) {
 		return;
 	}
 	render_latency_finish_time_ui();
+	if (!forceRemote && typeof is_ws_available === "function" && is_ws_available()) {
+		return;
+	}
 	$.ajax({
 		type: "GET",
 		url: "/_api/ss_basic_webtest_ts",
@@ -17465,6 +17656,9 @@ function update_latency_action_links() {
 	}
 	update_group_latency_buttons();
 	update_node_delete_buttons_state();
+	if (typeof window !== "undefined" && window.fssShuntPage && typeof window.fssShuntPage.syncNodes === "function") {
+		window.fssShuntPage.syncNodes(false);
+	}
 }
 function parse_webtest_lines(res){
 	const array = [];
@@ -17960,6 +18154,7 @@ function clear_latency_cache() {
 		$("#dropdown").width(150);
 		update_latency_action_links();
 		sync_all_node_select_latencies();
+		notify_vue_nodes_sync(true);
 	});
 }
 	function enable_latency_feature() {
@@ -18509,6 +18704,9 @@ function write_webtest(ps, opts){
 	}
 
 	sync_all_node_select_latencies(changedLatencyIds);
+	if (typeof window !== "undefined" && window.fssShuntPage && typeof window.fssShuntPage.syncNodes === "function") {
+		window.fssShuntPage.syncNodes(false);
+	}
 }
 function save_row(action) {
 	var dbus_post = {};
@@ -19284,11 +19482,15 @@ var tab_actions = {
 	},
 	1: function() {
 		$('#apply_button').hide();
-		$(".nodeTable").show();
-		select_default_node(3);
-		if (get_node_view_prefers_cards()) {
-			schedule_node_card_view_height_adjust(8);
-			schedule_current_node_card_scroll(30);
+		if (!is_vue_nodes_active()) {
+			$(".nodeTable").show();
+			select_default_node(3);
+			if (get_node_view_prefers_cards()) {
+				schedule_node_card_view_height_adjust(8);
+				schedule_current_node_card_scroll(30);
+			}
+		} else {
+			notify_vue_nodes_sync(true);
 		}
 		resume_node_latency_live_runtime({
 			noAutoStart: true
@@ -19400,10 +19602,11 @@ function toggle_func() {
 				alert("你还没有任何节点，无法开启！");
 				return false;
 			}
-			E("reset_select").style.display = db_ss["ss_basic_enable"] == "1" ? "none":"";
+			if (E("reset_select")) E("reset_select").style.display = db_ss["ss_basic_enable"] == "1" ? "none":"";
 		}else{
-			E("reset_select").style.display = db_ss["ss_basic_enable"] == "1" ? "":"none";
+			if (E("reset_select")) E("reset_select").style.display = db_ss["ss_basic_enable"] == "1" ? "":"none";
 		}
+		notify_vue_nodes_sync(true);
 	});
 	bind_tab_handlers();
 	bind_shunt_mode_sync();
@@ -21424,7 +21627,11 @@ function toggleKeyMask(o, show){
 												<div id="basic_node_cfg_err_notice" class="node-editor-cfg-err-notice" style="margin:8px 0 4px;"></div>
 											</div>
 											<div id="tablet_1" style="display: none;">
-												<div id="ss_list_table"></div>
+												<div id="fss_nodes_message" role="alert"></div>
+												<div id="fss_nodes_v2"></div>
+												<div id="fss_legacy_nodes_wrap" style="display: none;">
+													<div id="ss_list_table"></div>
+												</div>
 											</div>
 											<div id="tablet_2" style="display: none;">
 												<div id="fss_groups_message" role="alert"></div>

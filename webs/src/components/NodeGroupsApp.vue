@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import GroupEditorModal from './GroupEditorModal.vue';
 import {
   DEFAULT_GROUP_PROBE,
@@ -13,6 +13,7 @@ import {
   groupUsageReferences,
   uid,
 } from '../shunt/schema.js';
+import { parseClashProxyGroups } from '../shunt/clash-import.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 
 const props = defineProps({
@@ -64,9 +65,12 @@ const {
   overrideGroup,
   probeGroups,
   downloadDiagnosticJson,
+  pendingGroupDraft,
+  consumePendingGroupDraft,
 } = store;
 
 const groupModal = ref({ open: false, group: null });
+const clashModal = ref({ open: false, raw: '', parsed: null, selected: new Set(), error: '' });
 const showToolsFooter = ref(false);
 const statusInterval = ref(props.bridge?.getStatusInterval?.() || '2');
 const INTERVAL_OPTIONS = [
@@ -85,6 +89,87 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (detach) detach();
 });
+
+watch(
+  pendingGroupDraft,
+  async (draft) => {
+    if (!draft) return;
+    const consumed = consumePendingGroupDraft();
+    if (!consumed) return;
+    if (!catalogReady.value) await ensureCatalogReady();
+    groupModal.value = { open: true, group: consumed };
+  },
+  { immediate: true }
+);
+
+async function openClashImportModal() {
+  if (!catalogReady.value) await ensureCatalogReady();
+  clashModal.value = { open: true, raw: '', parsed: null, selected: new Set(), error: '' };
+}
+
+function parseClashImportText() {
+  clashModal.value.error = '';
+  const raw = clashModal.value.raw || '';
+  if (!raw.trim()) {
+    clashModal.value.parsed = null;
+    clashModal.value.error = '请粘贴 Clash YAML 中的 proxy-groups: 片段。';
+    return;
+  }
+  const res = parseClashProxyGroups(raw, displayNodes.value, {
+    capabilities: capabilities.value,
+    limits: limits.value,
+  });
+  clashModal.value.parsed = res;
+  const sel = new Set();
+  res.groups.forEach((item, idx) => {
+    if (!item.regexError) sel.add(idx);
+  });
+  clashModal.value.selected = sel;
+  if (!res.groups.length) {
+    clashModal.value.error = res.skipped.length
+      ? `未找到可导入的 Clash 分组（跳过 ${res.skipped.length} 项）。`
+      : '未能解析出 proxy-groups 条目，请确认粘贴格式。';
+  }
+}
+
+function toggleClashImportRow(idx) {
+  const next = new Set(clashModal.value.selected);
+  if (next.has(idx)) next.delete(idx);
+  else next.add(idx);
+  clashModal.value.selected = next;
+}
+
+function confirmClashImport() {
+  const res = clashModal.value.parsed;
+  if (!res || !clashModal.value.selected.size) return;
+  const list = ensureGroupList();
+  const maxGroups = Number(limits.value?.maxGroups || 16);
+  const remaining = Math.max(0, maxGroups - list.length);
+  if (remaining <= 0) {
+    clashModal.value.error = `节点分组数量已达上限（${maxGroups} 组），请先删除不需要的分组。`;
+    return;
+  }
+  const picked = [];
+  res.groups.forEach((item, idx) => {
+    if (clashModal.value.selected.has(idx)) picked.push(item.group);
+  });
+  const toAdd = picked.slice(0, remaining);
+  const existingNames = new Set(list.map((g) => g.name));
+  for (const g of toAdd) {
+    const baseName = g.name || '导入分组';
+    let finalName = baseName;
+    let suffix = 2;
+    while (existingNames.has(finalName)) {
+      finalName = `${baseName.slice(0, 42)} (${suffix++})`;
+    }
+    existingNames.add(finalName);
+    list.push({ ...g, id: uid('grp'), name: finalName });
+  }
+  clashModal.value.open = false;
+  markDirty();
+  const cappedMsg = picked.length > toAdd.length ? `（受上限限制已截取前 ${toAdd.length} 组）` : '';
+  showBanner('success', `已导入 ${toAdd.length} 个 Clash 节点分组${cappedMsg}，点击底部「应用」生效。`);
+}
 
 const enabledGroups = computed(() => nodeGroups.value.filter((g) => g.enabled !== false));
 
@@ -363,6 +448,9 @@ function handleUndo() {
           @click="probeGroups"
         >
           {{ probing ? '探活中...' : '⚡ 立即复测' }}
+        </button>
+        <button type="button" class="fss-btn fss-btn--sm" title="粘贴 Clash proxy-groups YAML 片段批量导入节点分组" @click="openClashImportModal">
+          📥 导入 Clash 分组
         </button>
         <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openCreateGroup()">
           + 新建节点分组
@@ -709,6 +797,81 @@ function handleUndo() {
           @close="groupModal.open = false"
           @save="handleSaveGroup"
         />
+
+        <!-- Clash Proxy-Groups Importer Modal -->
+        <div v-if="clashModal.open" class="fss-confirm-mask" @click.self="clashModal.open = false">
+          <div class="fss-confirm-modal fss-clash-modal" role="dialog" aria-modal="true" aria-label="导入 Clash 节点分组">
+            <div class="fss-confirm-head">
+              <span>📥 导入 Clash 节点分组 (proxy-groups)</span>
+              <button type="button" class="fss-icon-btn" aria-label="关闭" @click="clashModal.open = false">×</button>
+            </div>
+            <div class="fss-confirm-body fss-clash-body">
+              <p class="fss-clash-tip">
+                粘贴 Clash YAML 中的 <code>proxy-groups:</code> 片段，自动映射 <code>url-test</code> / <code>fallback</code> / <code>load-balance</code> / <code>select</code> 与正则 <code>filter</code> / <code>exclude-filter</code> 并预览本机匹配节点数。
+              </p>
+              <textarea
+                v-model="clashModal.raw"
+                class="fss-textarea fss-clash-ta"
+                rows="6"
+                spellcheck="false"
+                placeholder="proxy-groups:&#10;  - name: 香港自动&#10;    type: url-test&#10;    include-all: true&#10;    filter: '(?i)香港|HK'&#10;    exclude-filter: '倍率|到期'&#10;    interval: 120"
+              />
+              <div class="fss-clash-act-row">
+                <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="parseClashImportText">解析并预览匹配</button>
+                <span v-if="clashModal.parsed" class="fss-clash-stat">
+                  解析出 {{ clashModal.parsed.groups.length }} 个分组{{ clashModal.parsed.skipped.length ? ` · 跳过 ${clashModal.parsed.skipped.length} 项` : '' }}
+                </span>
+              </div>
+              <p v-if="clashModal.error" class="fss-clash-err" role="alert">{{ clashModal.error }}</p>
+
+              <div v-if="clashModal.parsed?.groups?.length" class="fss-clash-preview-list">
+                <label
+                  v-for="(item, idx) in clashModal.parsed.groups"
+                  :key="idx"
+                  class="fss-clash-preview-row"
+                  :class="{ 'is-selected': clashModal.selected.has(idx) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="clashModal.selected.has(idx)"
+                    @change="toggleClashImportRow(idx)"
+                  />
+                  <div class="fss-clash-row-main">
+                    <div class="fss-clash-row-head">
+                      <strong>{{ item.group.name }}</strong>
+                      <span class="fss-badge fss-badge--purple">{{ getGroupStrategyInfo(item.group.strategy).shortLabel }}</span>
+                      <span class="fss-badge fss-badge--muted">{{ item.group.source_mode === 'dynamic' ? '正则动态' : '手动列表' }}</span>
+                      <span class="fss-badge" :class="item.matchedCount > 0 ? 'fss-badge--direct' : 'fss-badge--warn'">
+                        命中 {{ item.matchedCount }} 节点
+                      </span>
+                    </div>
+                    <div v-if="item.group.selector?.include_regex || item.group.selector?.exclude_regex" class="fss-clash-row-rx fss-mono">
+                      <span v-if="item.group.selector.include_regex">包含: {{ item.group.selector.include_regex }}</span>
+                      <span v-if="item.group.selector.exclude_regex">排除: {{ item.group.selector.exclude_regex }}</span>
+                    </div>
+                    <div v-if="item.regexError" class="fss-clash-row-err">正则异常: {{ item.regexError }}</div>
+                    <div v-if="item.notes.length" class="fss-clash-row-note">{{ item.notes.join('；') }}</div>
+                  </div>
+                </label>
+              </div>
+
+              <div v-if="clashModal.parsed?.skipped?.length" class="fss-clash-skipped">
+                已跳过：{{ clashModal.parsed.skipped.map((s) => `${s.name}(${s.reason})`).join('；') }}
+              </div>
+            </div>
+            <div class="fss-clash-foot">
+              <button type="button" class="fss-btn fss-btn--sm" @click="clashModal.open = false">取消</button>
+              <button
+                type="button"
+                class="fss-btn fss-btn--primary fss-btn--sm"
+                :disabled="!clashModal.selected.size"
+                @click="confirmClashImport"
+              >
+                导入已选 ({{ clashModal.selected.size }})
+              </button>
+            </div>
+          </div>
+        </div>
 
         <!-- Standalone Apply Feedback Overlay (when host bridge.ui is absent) -->
         <div v-if="applyFeedback.open && !bridge?.ui" class="fss-confirm-mask" @click.self="!applyFeedback.running && (applyFeedback.open = false)">
@@ -1184,6 +1347,42 @@ function handleUndo() {
   max-height: 220px;
   overflow: auto;
   font-size: 11px;
+}
+
+.fss-clash-modal { max-width: 620px; max-height: 88vh; display: flex; flex-direction: column; }
+.fss-clash-body { display: flex; flex-direction: column; gap: 9px; overflow-y: auto; }
+.fss-clash-tip { margin: 0; font-size: 11.5px; color: var(--fss-text-2); line-height: 1.5; }
+.fss-clash-ta { min-height: 118px; }
+.fss-clash-act-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fss-clash-stat { font-size: 11.5px; color: var(--fss-text-2); }
+.fss-clash-err { margin: 0; font-size: 11.5px; color: var(--fss-block-text); }
+.fss-clash-preview-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.fss-clash-preview-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  cursor: pointer;
+}
+.fss-clash-preview-row.is-selected { border-color: var(--fss-purple-border); background: rgba(167, 139, 250, 0.08); }
+.fss-clash-preview-row input { margin-top: 3px; accent-color: var(--fss-brand); }
+.fss-clash-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fss-clash-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.fss-clash-row-rx { display: flex; gap: 10px; flex-wrap: wrap; font-size: 10.5px; color: var(--fss-text-3); }
+.fss-clash-row-err { font-size: 11px; color: var(--fss-block-text); }
+.fss-clash-row-note { font-size: 11px; color: var(--fss-warn-text); }
+.fss-clash-skipped { font-size: 11px; color: var(--fss-text-3); padding: 6px 8px; border-radius: 5px; background: var(--fss-surface-2); }
+.fss-clash-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fss-border);
+  background: var(--fss-surface);
 }
 
 @container fss-root (max-width: 560px) {

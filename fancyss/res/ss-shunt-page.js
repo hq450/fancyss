@@ -3,17 +3,28 @@
 (function (w, d) {
 	'use strict';
 	var revision = 's06.1', owner = 'checking', editor, bridge, loading, assetLoading, assetsReady = false;
-	var active = false, shuntMounted = false, groupsMounted = false, visible = false, currentTab = 0, timer, idleTimer = null, generation = 0, polling = false;
+	var active = false, shuntMounted = false, groupsMounted = false, nodesMounted = false, visible = false, currentTab = 0, timer, idleTimer = null, nodesSyncTimer = null, generation = 0, polling = false;
 	var monitorWs = null, wsReadyOnce = false;
 	var queued = false;
 	var touched = {}, initial = {}, requested = false;
 	function el(id) { return d.getElementById(id); }
+	function showLegacyNodesFallback() {
+		var wrap = el('fss_legacy_nodes_wrap');
+		if (wrap && wrap.style.display === 'none') {
+			wrap.style.display = '';
+			if (typeof w.refresh_html === 'function') {
+				try { w.refresh_html(); } catch (_) {}
+			}
+		}
+	}
 	function notice(text) {
 		var box = el('fss_shunt_message');
 		if (box) { box.textContent = text; box.style.display = text ? '' : 'none'; }
 		var gbox = el('fss_groups_message');
 		if (gbox) { gbox.textContent = text; gbox.style.display = text ? '' : 'none'; }
-		if (text && !visible && w.layer) w.layer.msg(text);
+		var nbox = el('fss_nodes_message');
+		if (nbox) { nbox.textContent = text; nbox.style.display = text ? '' : 'none'; }
+		if (text && !visible && currentTab !== 1 && w.layer) w.layer.msg(text);
 	}
 	function readHttp(view) {
 		return new Promise(function (resolve, reject) {
@@ -65,7 +76,7 @@
 	}
 	function watched(input) {
 		return input && /^(ss_basic_|ssconf_basic_node$|ss_wan_|ss_failover_|ss_reboot_)/.test(input.id) &&
-			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6') && !input.closest('#fss_groups_v2');
+			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6') && !input.closest('#fss_groups_v2') && !input.closest('#fss_nodes_v2');
 	}
 	function changed() {
 		return Object.keys(touched).some(function (id) {
@@ -139,6 +150,22 @@
 		}
 		editor.latencies(copy);
 	}
+	function syncNodes(immediate) {
+		if (!editor) return;
+		function run() {
+			nodesSyncTimer = null;
+			if (!editor) return;
+			if (typeof editor.syncNodes === 'function') editor.syncNodes();
+			pushLatencies();
+		}
+		if (immediate) {
+			if (nodesSyncTimer) { clearTimeout(nodesSyncTimer); nodesSyncTimer = null; }
+			run();
+			return;
+		}
+		if (nodesSyncTimer) return;
+		nodesSyncTimer = setTimeout(run, 40);
+	}
 	function stopMonitorWs() {
 		if (!monitorWs) return;
 		var s = monitorWs;
@@ -201,7 +228,7 @@
 	}
 	function cssMatches(app) {
 		if (!w.getComputedStyle) return true;
-		var root = el('fss_shunt_v2') || el('fss_groups_v2');
+		var root = el('fss_shunt_v2') || el('fss_groups_v2') || el('fss_nodes_v2');
 		if (!root) return true;
 		var cs = w.getComputedStyle(root);
 		if (cs.getPropertyValue('--fss-page-revision').trim() !== revision) return false;
@@ -230,7 +257,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.5')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.6')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
@@ -491,6 +518,77 @@
 	function openStatusLog(kind) {
 		if (typeof w.lookup_status_log === 'function') w.lookup_status_log(kind === 2 ? 2 : 1);
 	}
+	function buildNodesHost() {
+		return {
+			getSnapshot: function () {
+				return typeof w.fssGetNodesHostSnapshot === 'function' ? w.fssGetNodesHostSnapshot() : null;
+			},
+			selectNode: function (id) {
+				if (typeof w.select_node_card === 'function') w.select_node_card(String(id));
+			},
+			applySelected: function () {
+				if (typeof w.save === 'function') w.save();
+			},
+			cancelSelection: function () {
+				if (typeof w.select_default_node === 'function') w.select_default_node(1, { scroll: false });
+			},
+			addNode: function () {
+				if (typeof w.Add_profile === 'function') w.Add_profile();
+			},
+			editNode: function (id) {
+				if (typeof w.open_node_card_editor === 'function') w.open_node_card_editor(String(id));
+			},
+			openQr: function (id) {
+				if (typeof w.open_node_card_qrcode === 'function') w.open_node_card_qrcode(String(id));
+			},
+			deleteNode: function (id) {
+				if (typeof w.fssDeleteNodeById === 'function') w.fssDeleteNodeById(String(id));
+			},
+			batchDeleteNodes: function (ids) {
+				if (typeof w.fssBatchDeleteNodes === 'function') w.fssBatchDeleteNodes(ids);
+			},
+			saveOrder: function (ids) {
+				if (typeof w.fssSaveNodeOrder === 'function') w.fssSaveNodeOrder(ids);
+			},
+			testSingle: function (id) {
+				if (typeof w.test_latency_single === 'function') w.test_latency_single(Number(id) || id);
+			},
+			testGroup: function (key) {
+				if (typeof w.test_latency_group === 'function') w.test_latency_group(String(key));
+			},
+			testAll: function () {
+				if (typeof w.test_latency_now === 'function') w.test_latency_now(2);
+			},
+			stopTest: function () {
+				if (typeof w.stop_latency_batch === 'function') w.stop_latency_batch();
+			},
+			clearLatency: function () {
+				if (typeof w.clear_latency_cache === 'function') w.clear_latency_cache();
+			},
+			openLatencySettings: function () {
+				if (typeof w.open_latency_sett === 'function') w.open_latency_sett();
+			},
+			toggleLatencyFeature: function (on) {
+				if (on) {
+					if (typeof w.enable_latency_feature === 'function') w.enable_latency_feature();
+				} else if (typeof w.test_latency_now === 'function') {
+					w.test_latency_now(0);
+				}
+			},
+			runSubscribe: function () {
+				if (typeof w.get_online_nodes === 'function') w.get_online_nodes(3);
+			},
+			openSubscribeTab: function () {
+				if (w.jQuery) w.jQuery('.show-btn7').trigger('click');
+			},
+			switchToGroupsTab: function () {
+				if (w.jQuery) w.jQuery('.show-btn2').trigger('click');
+			},
+			switchToShuntTab: function () {
+				if (w.jQuery) w.jQuery('.show-btn6').trigger('click');
+			}
+		};
+	}
 	function ensureBridge() {
 		if (bridge) return bridge;
 		var app = w.FssShuntV2;
@@ -503,11 +601,13 @@
 			getStatusInterval: getStatusInterval,
 			setStatusInterval: setStatusInterval,
 			openStatusLog: openStatusLog,
+			nodesHost: buildNodesHost(),
 			bindEditor: function (api) { editor = api; },
 			onReady: function () {
 				pushLatencies();
+				if (editor && typeof editor.syncNodes === 'function') editor.syncNodes();
 				if (queued) { queued = false; save(); }
-				if (!wsReadyOnce && canUseWsMonitor()) { wsReadyOnce = true; activity(0); }
+				if (!wsReadyOnce && visible && canUseWsMonitor()) { wsReadyOnce = true; activity(0); }
 			},
 			openNodeEditor: function (id) { if (w.open_node_card_editor) w.open_node_card_editor(id); },
 			ui: {
@@ -545,13 +645,27 @@
 		}
 	}
 	function mountForTab(tabIdx) {
+		var wantNodes = tabIdx === 1;
 		var wantGroups = tabIdx === 2;
-		if (wantGroups ? groupsMounted : shuntMounted) { activity(); return; }
+		if (wantNodes ? nodesMounted : wantGroups ? groupsMounted : shuntMounted) {
+			if (wantNodes) syncNodes(true);
+			activity();
+			return;
+		}
 		if (loading || owner === 'checking') return;
-		if (!assetsReady) notice(wantGroups ? '正在加载节点分组…' : '正在加载高级分流…');
+		if (!assetsReady) notice(wantNodes ? '正在加载节点管理…' : wantGroups ? '正在加载节点分组…' : '正在加载高级分流…');
 		loading = ensureAssets().then(function () {
 			var b = ensureBridge();
-			if (wantGroups) {
+			if (wantNodes) {
+				var targetN = el('fss_nodes_v2');
+				if (targetN && typeof w.FssShuntV2.mountNodes === 'function') {
+					var legacyWrap = el('fss_legacy_nodes_wrap');
+					if (legacyWrap) legacyWrap.style.display = 'none';
+					w.FssShuntV2.mountNodes(targetN, b);
+					nodesMounted = true;
+					syncNodes(true);
+				}
+			} else if (wantGroups) {
 				var targetG = el('fss_groups_v2');
 				if (targetG && typeof w.FssShuntV2.mountGroups === 'function') {
 					w.FssShuntV2.mountGroups(targetG, b);
@@ -564,12 +678,15 @@
 					shuntMounted = true;
 				}
 			}
-			active = shuntMounted || groupsMounted;
+			active = shuntMounted || groupsMounted || nodesMounted;
 			notice('');
-			if (!canUseWsMonitor()) activity();
-		}).catch(function (error) { notice(error.message); }).then(function () { loading = null; });
+			if (visible && !canUseWsMonitor()) activity();
+		}).catch(function (error) {
+			if (wantNodes) showLegacyNodesFallback();
+			notice(error.message);
+		}).then(function () { loading = null; });
 	}
-	function mount() { mountForTab(currentTab === 2 ? 2 : 6); }
+	function mount() { mountForTab(currentTab === 1 ? 1 : currentTab === 2 ? 2 : 6); }
 	function inspect() {
 		owner='checking';
 
@@ -578,16 +695,27 @@
 				result.mode!=='managed') throw Error('分流档案或接口版本无法核实，当前只读。请检查插件版本。');
 			owner=result.mode;
 
-			if(visible)mount();
+			if (visible || currentTab === 1) mountForTab(currentTab);
 			else scheduleIdlePreload();
-		}).catch(function(error){owner='protected';notice(error.message);});
+		}).catch(function(error){
+			owner='protected';
+			if (currentTab === 1) showLegacyNodesFallback();
+			notice(error.message);
+		});
 	}
 	function tab(index) {
 		currentTab = index;
 		visible = (index === 6 || index === 2);
-		if(!visible){activity();return;}
-		if(active) pushLatencies();
-		if(owner==='protected')inspect();else mountForTab(index);
+		if (!visible) {
+			activity();
+			if (index === 1) {
+				if (owner === 'protected') inspect();
+				else mountForTab(1);
+			}
+			return;
+		}
+		if (active) pushLatencies();
+		if (owner === 'protected') inspect(); else mountForTab(index);
 	}
 	function save() {
 		if(!ready()) return refuse();
@@ -660,7 +788,7 @@
 		d.addEventListener('change',track,true);
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
-		['show_btn6', 'show_btn2'].forEach(function (btnId) {
+		['show_btn1', 'show_btn2', 'show_btn6'].forEach(function (btnId) {
 			var tabBtn = el(btnId);
 			if (tabBtn && typeof tabBtn.addEventListener === 'function') {
 				var onIntent = function () { warmPrefetch(); };
@@ -680,5 +808,5 @@
 		}
 		startInspect();
 	}
-	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,invalidate:invalidatePrefetch};
+	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,invalidate:invalidatePrefetch,syncNodes:syncNodes,isNodesMounted:function(){return nodesMounted;}};
 })(window,document);

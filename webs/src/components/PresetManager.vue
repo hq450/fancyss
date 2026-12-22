@@ -1,11 +1,14 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { uid, validateCustomDomainLines, validateCustomIpLines } from '../shunt/schema.js';
+import { parseClashRuleSnippet } from '../shunt/clash-import.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
 const props = defineProps({bridge:Object, rev:Number, presets:Array, saved:Object, running:Object});
 const emit = defineEmits(['close','updated']);
 const panel = ref(null), busy = ref(false), error = ref(''), current = ref('');
 const label = ref(''), description = ref(''), policy = ref('proxy'), names = ref(''), nets = ref('');
+const showClashBox = ref(false), clashRaw = ref(''), clashMode = ref('append'), clashSummary = ref('');
+const clashSkipped = ref([]);
 const groups = computed(() => props.presets.filter(p => p.custom || p.customPreset));
 const references = computed(() => {
   const uses = new Set();
@@ -36,6 +39,38 @@ async function load(id) {
     nets.value=(p.ips||[]).join('\n');
   } catch(e) { error.value=e.message; }
   finally { busy.value=false; }
+}
+function applyClashImport() {
+  error.value = '';
+  clashSummary.value = '';
+  clashSkipped.value = [];
+  if (!clashRaw.value.trim()) {
+    error.value = '请先粘贴 Clash 规则片段（支持 payload:、rules:、DOMAIN-SUFFIX / IP-CIDR 或 +.domain）';
+    return;
+  }
+  const parsed = parseClashRuleSnippet(clashRaw.value);
+  if (!parsed.domains.length && !parsed.ips.length) {
+    clashSkipped.value = parsed.skipped.slice(0, 8);
+    error.value = parsed.skipped.length
+      ? `未识别出可导入的域名或网段（跳过 ${parsed.skipped.length} 条）。`
+      : '未解析到有效规则。';
+    return;
+  }
+  const mergeUnique = (existingText, incoming) => {
+    const base = clashMode.value === 'append' ? parse(existingText) : [];
+    const seen = new Set(base);
+    for (const item of incoming) {
+      if (!seen.has(item)) {
+        seen.add(item);
+        base.push(item);
+      }
+    }
+    return base.join('\n');
+  };
+  if (parsed.domains.length || clashMode.value === 'replace') names.value = mergeUnique(names.value, parsed.domains);
+  if (parsed.ips.length || clashMode.value === 'replace') nets.value = mergeUnique(nets.value, parsed.ips);
+  clashSkipped.value = parsed.skipped.slice(0, 8);
+  clashSummary.value = `已${clashMode.value === 'append' ? '追加' : '替换填入'} ${parsed.domains.length} 条域名、${parsed.ips.length} 条 IP/CIDR${parsed.skipped.length ? `（跳过 ${parsed.skipped.length} 条不支持或无效指令）` : ''}。`;
 }
 async function submit(remove) {
   error.value='';
@@ -76,6 +111,34 @@ async function submit(remove) {
           <label>名称<input v-model="label" maxlength="128" placeholder="例如 公司业务"></label>
           <label>说明（选填）<input v-model="description" maxlength="1024"></label>
         </div>
+        <div class="fss-lib-clash-bar">
+          <button type="button" class="fss-btn fss-btn--sm" @click="showClashBox = !showClashBox">
+            📥 {{ showClashBox ? '收起 Clash 规则导入' : '导入 Clash 规则片段' }}
+          </button>
+          <span v-if="clashSummary" class="fss-lib-clash-ok">{{ clashSummary }}</span>
+        </div>
+        <div v-if="showClashBox" class="fss-lib-clash-box">
+          <div class="fss-lib-clash-head">
+            <span>粘贴 Clash <code>payload:</code> / <code>rules:</code> 片段（支持 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、DOMAIN-REGEX、IP-CIDR、+.domain）</span>
+            <select v-model="clashMode" class="fss-lib-clash-mode" aria-label="导入方式">
+              <option value="append">追加到当前列表</option>
+              <option value="replace">替换当前列表</option>
+            </select>
+          </div>
+          <textarea
+            v-model="clashRaw"
+            class="fss-lib-clash-input"
+            spellcheck="false"
+            placeholder="payload:&#10;  - DOMAIN-SUFFIX,openai.com&#10;  - DOMAIN-KEYWORD,anthropic&#10;  - '+.claude.ai'&#10;  - IP-CIDR,104.18.0.0/16,no-resolve"
+          ></textarea>
+          <div class="fss-lib-clash-actions">
+            <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="applyClashImport">解析并填入下方</button>
+            <button type="button" class="fss-btn fss-btn--sm" @click="clashRaw = ''; clashSummary = ''; clashSkipped = []">清空</button>
+          </div>
+          <div v-if="clashSkipped.length" class="fss-lib-clash-skip">
+            已跳过示例：{{ clashSkipped.map(s => `第${s.line}行(${s.reason})`).join('；') }}
+          </div>
+        </div>
         <div class="fss-lib-row">
           <label>域名 · {{ parse(names).length }} 项
             <textarea v-model="names" spellcheck="false" placeholder="每行一条&#10;domain:example.org&#10;full:api.example.org"></textarea></label>
@@ -106,5 +169,13 @@ async function submit(remove) {
 .fss-lib :focus-visible{outline:2px solid var(--fss-brand)}
 .fss-lib [role=alert]{color:var(--fss-danger,#ed794e)}
 .fss-lib footer button:last-child{margin-left:auto}
+.fss-lib-clash-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.fss-lib-clash-ok{font-size:12px;color:var(--fss-direct-text,#6ee7b7)}
+.fss-lib-clash-box{margin-top:8px;padding:10px 12px;border-radius:10px;border:1px dashed var(--fss-brand-border,#5cc8ff);background:var(--fss-surface-2);display:flex;flex-direction:column;gap:8px}
+.fss-lib-clash-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--fss-text-2)}
+.fss-lib-clash-mode{width:auto !important;min-width:130px;padding:4px 8px !important;font-size:11.5px}
+.fss-lib-clash-input{min-height:92px !important}
+.fss-lib-clash-actions{display:flex;align-items:center;gap:8px}
+.fss-lib-clash-skip{font-size:11px;color:var(--fss-warn-text,#fcd34d);line-height:1.45}
 @media(max-width:560px){.fss-lib-row{grid-template-columns:1fr}.fss-lib textarea{min-height:100px}}
 </style>

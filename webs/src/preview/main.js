@@ -1,4 +1,4 @@
-import { mount, unmount, mountGroups, unmountGroups } from '../entries/shunt-v2.js';
+import { mount, unmount, mountGroups, unmountGroups, mountNodes, unmountNodes } from '../entries/shunt-v2.js';
 import { createMockBridge } from '../shunt/bridge.js';
 
 function sessionBridge() {
@@ -13,26 +13,37 @@ const ordinary = sessionBridge();
 let bridge = ordinary;
 let activeTab = 'shunt';
 let groupsMounted = false;
+let nodesMounted = false;
 
+const appNodes = document.getElementById('appNodes');
 const appShunt = document.getElementById('app');
 const appGroups = document.getElementById('appGroups');
+const tabNodesBtn = document.getElementById('tabNodes');
 const tabShuntBtn = document.getElementById('tabShunt');
 const tabGroupsBtn = document.getElementById('tabGroups');
 
 function switchTab(next) {
-  activeTab = next === 'groups' ? 'groups' : 'shunt';
+  activeTab = next === 'groups' ? 'groups' : next === 'nodes' ? 'nodes' : 'shunt';
+  appNodes.style.display = activeTab === 'nodes' ? '' : 'none';
   appShunt.style.display = activeTab === 'shunt' ? '' : 'none';
   appGroups.style.display = activeTab === 'groups' ? '' : 'none';
+  tabNodesBtn?.classList.toggle('active', activeTab === 'nodes');
   tabShuntBtn?.classList.toggle('active', activeTab === 'shunt');
   tabGroupsBtn?.classList.toggle('active', activeTab === 'groups');
+  tabNodesBtn?.setAttribute('aria-selected', String(activeTab === 'nodes'));
   tabShuntBtn?.setAttribute('aria-selected', String(activeTab === 'shunt'));
   tabGroupsBtn?.setAttribute('aria-selected', String(activeTab === 'groups'));
+  if (activeTab === 'nodes' && !nodesMounted) {
+    mountNodes('#appNodes', bridge);
+    nodesMounted = true;
+  }
   if (activeTab === 'groups' && !groupsMounted) {
     mountGroups('#appGroups', bridge);
     groupsMounted = true;
   }
 }
 
+tabNodesBtn?.addEventListener('click', () => switchTab('nodes'));
 tabShuntBtn?.addEventListener('click', () => switchTab('shunt'));
 tabGroupsBtn?.addEventListener('click', () => switchTab('groups'));
 
@@ -44,11 +55,19 @@ window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
     window.__FSS_PREVIEW_BRIDGE__ = bridge;
   }
   unmount('#app');
+  if (nodesMounted) {
+    unmountNodes('#appNodes');
+    nodesMounted = false;
+  }
   if (groupsMounted) {
     unmountGroups('#appGroups');
     groupsMounted = false;
   }
   mount('#app', bridge);
+  if (activeTab === 'nodes') {
+    mountNodes('#appNodes', bridge);
+    nodesMounted = true;
+  }
   if (activeTab === 'groups') {
     mountGroups('#appGroups', bridge);
     groupsMounted = true;

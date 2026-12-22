@@ -173,11 +173,50 @@ async function check(){
    assert.equal(pre.mounted,0); // must NOT mount Vue into hidden tab!
    pWin.fssShuntPage.invalidate();
    assert.equal(pre.cleared,1);
-   // Hover on #show_btn6 triggers re-warm before click
-   pre.handlers["show_btn6:mouseenter"][0]();
-   await new Promise(setImmediate);
-   assert.equal(pre.prefetchCalls,2);
-  }
-  console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, settings conflicts, recovery, retired editor guards and grant binding passed");
+    // Hover on #show_btn6 triggers re-warm before click
+    pre.handlers["show_btn6:mouseenter"][0]();
+    await new Promise(setImmediate);
+    assert.equal(pre.prefetchCalls,2);
+    // Hover on #show_btn1 also triggers re-warm
+    assert.equal(typeof pre.handlers["show_btn1:mouseenter"][0], "function");
+   }
+   // Verify Tab 1 NodesApp mount, legacy fallback hiding, nodesHost bridge, and syncNodes.
+   {
+    const np={nodes:{},assets:[],handlers:{},nodesMounted:0,syncs:0,reads:0};
+    const nEl=id=>np.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const nDoc={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:nEl,hidden:false,
+     querySelectorAll:()=>[nEl("ss_basic_mode")],createElement:()=>({remove(){}}),
+     addEventListener:(name,fn)=>{np.handlers[name]=fn},
+     head:{appendChild:item=>{np.assets.push(item);queueMicrotask(item.onload)}}};
+    const nWin={document:nDoc,console,is_ws_available:()=>true,
+     fssGetNodesHostSnapshot:()=>({enabled:true,runningId:"1",selectedId:"1",sections:[]}),
+     fssAdminSocket:()=>{
+      const sock={send:v=>{if(v==="shunt-host")queueMicrotask(()=>sock.onmessage&&sock.onmessage({data:JSON.stringify({mode:"managed",revision:"s06.1",bridgeVersion:2,profileSchemaVersion:2})}));},close(){}};
+      queueMicrotask(()=>sock.onopen&&sock.onopen());
+      return sock;
+     },
+     fssAdminRead:(v,o)=>{np.reads++;o.error();},fssAdminProfileGrant(){},FssShuntV2:{bridgeCompatibility:2,pageRevision:"s06.1",
+      createFssBridge(opts){np.opts=opts;return {profileSchemaVersion:2,bridgeVersion:2,nodesHost:opts.nodesHost};},
+      mountNodes(el,b){np.nodesMounted++;np.mountedEl=el;np.opts.bindEditor({pending:()=>false,stats(){},syncNodes(){np.syncs++;},latencies(){}});}},
+     layer:{msg(){}}};
+    const nEnv=vm.createContext({window:nWin,document:nDoc,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
+    vm.runInContext(host,nEnv);
+    nWin.fssShuntPage.init();
+    await new Promise(setImmediate);await new Promise(setImmediate);
+    nWin.fssShuntPage.tab(1);
+    await new Promise(setImmediate);await new Promise(setImmediate);
+    assert.equal(np.reads,0);
+    assert.equal(np.nodesMounted,1);
+    assert.equal(nWin.fssShuntPage.isNodesMounted(),true);
+    assert.equal(nEl("fss_legacy_nodes_wrap").style.display,"none");
+    assert.equal(typeof np.opts.nodesHost.getSnapshot,"function");
+    assert.equal(np.opts.nodesHost.getSnapshot().runningId,"1");
+    assert.ok(np.syncs>=1);
+    nWin.fssShuntPage.syncNodes(true);
+    assert.ok(np.syncs>=2);
+    // save() on Tab 1 must return false so ASP save() handles main node switching
+    assert.equal(nWin.fssShuntPage.save(),false);
+   }
+  console.log("ASP guards, lazy loading, idle preload/prefetch, WS monitor, Tab 1 nodes mount, settings conflicts, recovery, retired editor guards and grant binding passed");
 }
 check().catch(e=>{console.error(e);process.exitCode=1});

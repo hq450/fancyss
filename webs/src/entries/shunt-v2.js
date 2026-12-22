@@ -3,6 +3,7 @@ import { createFssBridge } from '../shunt/host-bridge.js';
 import '../styles/tokens.css';
 import AdvancedShuntApp from '../components/AdvancedShuntApp.vue';
 import NodeGroupsApp from '../components/NodeGroupsApp.vue';
+import NodesApp from '../components/NodesApp.vue';
 
 const mountedApps = new WeakMap();
 
@@ -45,6 +46,26 @@ export function mountGroups(container, customBridge) {
   return app;
 }
 
+/**
+ * Production mount entry for Module_shadowsocks.asp (#tablet_1 节点管理).
+ * Shares the exact same Vue runtime, bridge & reactive useShuntStore as
+ * AdvancedShuntApp and NodeGroupsApp.
+ */
+export function mountNodes(container, customBridge) {
+  const el = typeof container === 'string' ? document.querySelector(container) : container;
+  if (!el) throw new Error('FssShuntV2.mountNodes: target container not found');
+  unmount(el);
+
+  const hostBridge = customBridge ?? (typeof window !== 'undefined' ? window.FssBridge : null);
+  const app = createApp(NodesApp, {
+    bridge: hostBridge || null,
+    productionGuard: import.meta.env.PROD || !customBridge,
+  });
+  app.mount(el);
+  mountedApps.set(el, app);
+  return app;
+}
+
 export function unmount(container) {
   const el = typeof container === 'string' ? document.querySelector(container) : container;
   if (!el) return;
@@ -56,6 +77,7 @@ export function unmount(container) {
 }
 
 export const unmountGroups = unmount;
+export const unmountNodes = unmount;
 
 export const version = '3.6.12';
 export const bridgeCompatibility = 2;
