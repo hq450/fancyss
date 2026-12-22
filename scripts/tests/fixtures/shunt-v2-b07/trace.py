@@ -123,7 +123,8 @@ def selection(s):
             (dict(TV6, sets=["chnroute6"]), want("tv")),
             (dict(TV, sets=["black_domain"], xrayLists=dict(whiteDomains=[], whiteCidrs=[])), media),
             (dict(TV, dat=[]), want("tv", "direct", "in_tv", "__default__")))
-    s.check("non7", dict(base, mainMode=2), (TV, want("lan")), (TV6, want(DEFAULT)))
+    # Under Mode 2, active Mode-7 device cards still match on both IPv4 and IPv6.
+    s.check("non7", dict(base, mainMode=2), (TV, media), (TV6, media))
     reverse = deepcopy(base)
     reverse["profiles"]["devices"][:2] = reversed(reverse["profiles"]["devices"][:2])
     s.check("reverse", reverse, (TV, want("lan")), (TV6, media))
@@ -334,7 +335,9 @@ def comparison(s):
         (("", "insufficient"), ("proxy2", "certain")),
         (("proxy2", "certain"), ("direct", "certain")),
         (("proxy2", "conditional"), ("proxy2", "certain"))])
-    changed = s.run("separate_modes", before, [TV], running=dict(before, mainMode=2))
+    running_off = deepcopy(before)
+    running_off["profiles"]["devices"][0]["enabled"] = False
+    changed = s.run("separate_modes", before, [TV], running=running_off)
     expect("different plan, same packet", [changed[0][k]["deviceId"] for k in ("running", "candidate")], ["lan", "tv"])
     for pair in pairs + changed:
         s.counts.update(t["certainty"] for t in pair.values())

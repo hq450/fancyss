@@ -61,10 +61,11 @@ live_material() {
 	# helpers. Avoids a doomed availablePorts:[] shunt-bundle pass (~270ms).
 	if ! jq -e --slurpfile h helpers.json '
 		.snapshot as $sn | ($sn.nodes // [] | INDEX(.id)) as $nodes |
-		([ $sn.mainId,
-		   ($sn.profiles.remaining_xray.default_target.node_id // empty),
-		   ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty),
-		   ($sn.profiles.devices[]? | select(.enabled != false) |
+		(($sn.mainMode == 7) or any($sn.profiles.devices[]?; .enabled != false and .mode == 7)) as $uses_xray |
+		([ (if $uses_xray or ($nodes[$sn.mainId]?.type == 10) then $sn.mainId else empty end),
+		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.default_target.node_id // empty) else empty end),
+		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty) else empty end),
+		   ($sn.profiles.devices[]? | select(.enabled != false and .mode == 7) |
 		     (.default_target.node_id // empty),
 		     (.rules[]? | select(.enabled != false) | .target.node_id // empty)) ] |
 		 map(select(type=="string" and length>0)) | unique) as $direct |
@@ -124,8 +125,12 @@ live_material() {
 	jq -e --slurpfile old "$live/dual/dual.json" '
 		def layout: [.ingress,(.listeners|sort),.v4.sets,.v6.sets,.filterAAAA];
 		layout==($old[0]|layout)' "$stage/dual/dual.json" >/dev/null || return 1
-	jq -e --slurpfile old "$live/xray.json" '
-		(.inbounds|sort_by(.tag))==($old[0].inbounds|sort_by(.tag))' "$stage/xray.json" >/dev/null || return 1
+	if slot_is_standalone "$live"; then
+		slot_is_standalone "$stage" && cmp -s "$live/core.json" "$stage/core.json" && cmp -s "$live/standalone.json" "$stage/standalone.json" || return 1
+	else
+		! slot_is_standalone "$stage" && jq -e --slurpfile old "$live/xray.json" '
+			(.inbounds|sort_by(.tag))==($old[0].inbounds|sort_by(.tag))' "$stage/xray.json" >/dev/null || return 1
+	fi
 	if ! live_has dns; then
 		for file in regular.tokens shunt_ondemand_domains.txt shunt_ondemand_full.txt; do
 			cmp -s "$stage/ondemand/$file" "$live/ondemand/$file" || return 1
@@ -343,18 +348,24 @@ live_prepare() {
 		live_helpers || return 1
 	cp "$live/snapshot" "$live/files.md5" "$root/helpers.json" "$backup/" || return 1
 	[ -s "$tier_work/actions" ] || return 0
-	managed_core=$(hot_core_id) && [ -n "$managed_core" ] && echo "$managed_core" >"$tier_work/core" || return 1
+	if slot_is_standalone "$live"; then
+		! live_has routing || return 1
+	else
+		managed_core=$(hot_core_id) && [ -n "$managed_core" ] && echo "$managed_core" >"$tier_work/core" || return 1
+	fi
 	live_material && live_tables_prepare || return 1
 	cp -R "$live/dual" "$live/ondemand" "$backup/" || return 1
-	mkdir "$HOT_WORK" || return 1
-	if live_has routing;then
-		[ ! -s "$live/managed.tags" ] || cp "$live/managed.tags" "$HOT_WORK/old.owned" || return 1
-		hot_managed_prepare "$stage/xray.json" "" host || return 1
-	else
-		hot_check_live_rules "$XRAY_CONFIG" && hot_managed_handlers "$XRAY_CONFIG" || return 1
-		jq -e --slurpfile old "$XRAY_CONFIG" '
-			.routing.rules==$old[0].routing.rules and
-			all(.outbounds[]; . as $b | any($old[0].outbounds[];.==$b))' "$stage/xray.json" >/dev/null || return 1
+	if ! slot_is_standalone "$live"; then
+		mkdir "$HOT_WORK" || return 1
+		if live_has routing;then
+			[ ! -s "$live/managed.tags" ] || cp "$live/managed.tags" "$HOT_WORK/old.owned" || return 1
+			hot_managed_prepare "$stage/xray.json" "" host || return 1
+		else
+			hot_check_live_rules "$XRAY_CONFIG" && hot_managed_handlers "$XRAY_CONFIG" || return 1
+			jq -e --slurpfile old "$XRAY_CONFIG" '
+				.routing.rules==$old[0].routing.rules and
+				all(.outbounds[]; . as $b | any($old[0].outbounds[];.==$b))' "$stage/xray.json" >/dev/null || return 1
+		fi
 	fi
 	if live_has dns; then
 		for file in "$live"/joint-* "$live"/joint.index "$live"/joint.status "$live"/airport;do
@@ -370,7 +381,7 @@ live_prepare() {
 			render_dns && sed "s|$stage/|$live/|g" dns.conf >next && mv next dns.conf
 		) || return 1
 	fi
-	hot_managed_core
+	slot_is_standalone "$live" || hot_managed_core
 }
 
 # Rollback may need the old config, the old DNS files and scratch space
@@ -422,7 +433,7 @@ live_publish() (
 		hot_copy "$backup/snapshot" "$live/snapshot" && hot_copy "$backup/files.md5" "$live/files.md5" || exit 1
 	else
 		hot_copy "$tier_work/request" "$live/snapshot" &&
-			md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* >files.next &&
+			slot_md5_manifest >files.next &&
 			mv files.next files.md5 || exit 1
 	fi
 	hot_copy "$live/snapshot" "$root/request.json"

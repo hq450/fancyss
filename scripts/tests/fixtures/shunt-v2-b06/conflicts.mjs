@@ -107,7 +107,8 @@ export function makeCases() {
     add(id, cards, id === 'V01' ? original : reversed);
   }
   const swapped = tests[1].input.profiles.devices;
-  add('main-2', swapped, [], { mainMode: 2 });
+  // Mode-7 device cards are active in Mode 2 as well, so conflict detection matches Mode 7.
+  add('main-2', swapped, reversed, { mainMode: 2 });
   add('main-7-restored', swapped, reversed);
   add('ipv6-disabled', swapped, v4Only, { proxyIpv6: false });
   add('ipv6-pending', swapped, v4Only, { capabilities: pending });

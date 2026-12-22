@@ -77,6 +77,47 @@ if [ -e active ]; then
 	case "$active" in a|b) ;; *) exit 1 ;; esac
 fi
 
+slot_is_standalone() {
+	[ -f "${1:-.}/core.json" ] && jq -e '.mode == "standalone"' "${1:-.}/core.json" >/dev/null 2>&1
+}
+slot_core_bin() {
+	local dir="${1:-.}" b=""
+	if slot_is_standalone "$dir"; then
+		b=$(jq -er '.binary' "$dir/core.json" 2>/dev/null) || return 1
+		case "$b" in rss-local|tuic-client|anytls-zig|naive) echo "$bins/$b" ;; *) return 1 ;; esac
+	else
+		echo "$bins/xray"
+	fi
+}
+slot_core_cfg() {
+	local dir="${1:-.}"
+	if slot_is_standalone "$dir"; then echo "$dir/standalone.json"; else echo "$dir/xray.json"; fi
+}
+slot_core_label() {
+	local dir="${1:-.}" p=""
+	if slot_is_standalone "$dir"; then
+		p=$(jq -r '.protocol // .binary // "standalone"' "$dir/core.json" 2>/dev/null)
+		case "$p" in
+		ssr) echo "SSR(rss-local)" ;;
+		tuic) echo "TUIC(tuic-client)" ;;
+		anytls) echo "AnyTLS(anytls-zig)" ;;
+		naive) echo "NaïveProxy(naive)" ;;
+		*) echo "$p" ;;
+		esac
+	else
+		echo "Xray"
+	fi
+}
+slot_md5_manifest() {
+	if slot_is_standalone .; then
+		md5sum snapshot ingress core.json standalone.json dns.conf ports dual/* ondemand/*
+	elif [ -f core.json ]; then
+		md5sum snapshot ingress core.json xray.json dns.conf ports dual/* ondemand/*
+	else
+		md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/*
+	fi
+}
+
 owned() {
 	local pid ticks binary="$2" cfg="$3"
 	regular "$1" && read -r pid ticks <"$1" || return 1
@@ -182,8 +223,16 @@ cleanup_slot() (
 	done
 	dns_bin=chinadns-ng
 	[ ! -f smart ] || dns_bin=smartdns
-	stop_worker dns.worker "$bins/$dns_bin" "$PWD/dns.conf" "$tag" &&
-		stop_worker core.worker "$bins/xray" "$PWD/xray.json" "$tag" || exit 1
+	stop_worker dns.worker "$bins/$dns_bin" "$PWD/dns.conf" "$tag" || exit 1
+	if [ -f ipt2socks.worker ]; then
+		local redir_port=""
+		redir_port=$(jq -r '.redirPort // 3333' core.json 2>/dev/null || echo 3333)
+		stop_worker ipt2socks.worker "$bins/ipt2socks" "$redir_port" "$tag" || exit 1
+	fi
+	local core_bin="" core_cfg=""
+	core_bin=$(slot_core_bin "$PWD") || core_bin="$bins/xray"
+	core_cfg=$(slot_core_cfg "$PWD")
+	stop_worker core.worker "$core_bin" "$core_cfg" "$tag" || exit 1
 	host_stop_airport_sidecars "$PWD" "$tag"
 	for family in 6 4;do
 		select_family "$family" && dual_table guard del || exit 1
@@ -924,8 +973,18 @@ render_dns() {
 # Cold and hot candidates use the same projection and receipt checks.
 project_material() (
 	local material="$1" key="$2" next="$3"
-	cp "$next" snapshot && jq -ce --arg ip "$addr" '
-		(.inbounds[]|select(.listen=="0.0.0.0")|.listen)=$ip' "$material/xray.json" >xray.json || exit 1
+	cp "$next" snapshot || exit 1
+	if [ -f "$material/core.json" ]; then
+		cp "$material/core.json" core.json || exit 1
+	else
+		printf '{"mode":"xray"}\n' >core.json || exit 1
+	fi
+	if slot_is_standalone .; then
+		cp "$material/standalone.json" standalone.json || exit 1
+	else
+		jq -ce --arg ip "$addr" '
+			(.inbounds[]|select(.listen=="0.0.0.0")|.listen)=$ip' "$material/xray.json" >xray.json || exit 1
+	fi
 	mkdir dual ondemand &&
 		mv "$material"/dual.json "$material"/v[46].*.add "$material"/v[46].*.del dual/ &&
 		mv "$material"/regular.tokens "$material"/ordinary.tokens "$material"/shunt_od_static*.txt "$material"/shunt_ondemand_*.txt "$material"/sources.json ondemand/ &&
@@ -936,10 +995,26 @@ project_material() (
 		$m.ingress=={bridge:$i,id:$id} and .planDigest==$m.planDigest and .planDigest==$o.planDigest and
 		([$o.sets[].name]|sort)==([$m.v4.sets,$m.v6.sets|objects|keys[]|select(startswith("shunt_od_"))]|sort)
 	' "$material/cold.receipt" >/dev/null || exit 1
-	jq -er '.inbounds[]|. as $i|
-		(if .tag=="socks-in" or .tag=="api-in" then ["tcp"]
-		else (.settings.network|split(",")) end)[] as $proto |
-		[$i.port,$proto,(if $i.listen=="::" then "6" else "4" end)]|@tsv' xray.json >ports || exit 1
+	if slot_is_standalone .; then
+		jq -er '
+			[(.socksPort // 23456), "tcp", "4"],
+			(if (.redirPort // 0) > 0 then
+				(if .ipv6 then
+					[.redirPort, "tcp", "4"],
+					[.redirPort, "tcp", "6"],
+					(if .udp then [.redirPort, "udp", "4"], [.redirPort, "udp", "6"] else empty end)
+				else
+					[.redirPort, "tcp", "4"],
+					(if .udp then [.redirPort, "udp", "4"] else empty end)
+				end)
+			else empty end) | @tsv
+		' core.json >ports || exit 1
+	else
+		jq -er '.inbounds[]|. as $i|
+			(if .tag=="socks-in" or .tag=="api-in" then ["tcp"]
+			else (.settings.network|split(",")) end)[] as $proto |
+			[$i.port,$proto,(if $i.listen=="::" then "6" else "4" end)]|@tsv' xray.json >ports || exit 1
+	fi
 )
 
 prepare_slot() (
@@ -951,7 +1026,7 @@ prepare_slot() (
 		make_sets "$family" || exit 1
 		for t in guard filter mangle nat;do dual_table "$t" check || exit 1;done
 	done
-	render_dns && md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* >files.md5
+	render_dns && slot_md5_manifest >files.md5
 )
 
 worker() {
@@ -963,11 +1038,28 @@ worker() {
 	[ -n "$ticks" ] && echo "$pid $ticks" >"$out"
 }
 listeners() {
-	local pid ticks port proto af dns_wait=3500
-	owned core.worker "$bins/xray" "$PWD/xray.json" && read -r pid ticks <core.worker || return 1
-	while read -r port proto af; do
-		"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 3500 >/dev/null || return 1
-	done <ports
+	local pid ticks port proto af dns_wait=3500 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=3500
+	if slot_is_standalone .; then
+		core_bin=$(slot_core_bin .) || return 1
+		core_proto=$(jq -r '.protocol // ""' core.json 2>/dev/null)
+		socks_port=$(jq -r '.socksPort // 23456' core.json 2>/dev/null)
+		redir_port=$(jq -r '.redirPort // 0' core.json 2>/dev/null)
+		[ "$core_proto" != tuic ] || core_wait=10000
+		owned core.worker "$core_bin" "$PWD/standalone.json" && read -r pid ticks <core.worker || return 1
+		"$proc" wait --pid "$pid" --proto tcp4 --port "$socks_port" --timeout-ms "$core_wait" >/dev/null || return 1
+		if [ "${redir_port:-0}" -gt 0 ]; then
+			owned ipt2socks.worker "$bins/ipt2socks" "$redir_port" && read -r pid ticks <ipt2socks.worker || return 1
+			while read -r port proto af; do
+				[ "$port" != "$socks_port" ] || continue
+				"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 3500 >/dev/null || return 1
+			done <ports
+		fi
+	else
+		owned core.worker "$bins/xray" "$PWD/xray.json" && read -r pid ticks <core.worker || return 1
+		while read -r port proto af; do
+			"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 3500 >/dev/null || return 1
+		done <ports
+	fi
 	owned dns.worker "$(host_dns_bin "$PWD")" "$PWD/dns.conf" && read -r pid ticks <dns.worker || return 1
 	[ ! -f smart ] || dns_wait=8000
 	for proto in tcp4 udp4;do
@@ -976,7 +1068,8 @@ listeners() {
 }
 
 launch() (
-	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid fam_list=""
+	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid ipt_pid="" fam_list=""
+	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=3500 core_lbl=""
 	cd "$slot" || exit 1
 	while read -r port proto af; do
 		[ -z "$("$proc" inodes --proto "$proto" --ports "$port")" ] || exit 1
@@ -986,19 +1079,67 @@ launch() (
 	done
 	dns_name=chinadns-ng
 	[ ! -f smart ] || dns_name=smartdns
-	worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
-		host_dns_start || exit 1
-	read -r pid ticks <core.worker
-	read -r dns_pid _ <dns.worker
-	eng_log "开启Xray主进程（PID ${pid}）与${dns_name}进程（PID ${dns_pid}）..."
-	# Give exec a chance to replace the spawning shell before checking inode.
-	if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null && listeners; }; then
-		if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
-			local _xerr=""
-			_xerr=$(env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -test -c "$PWD/xray.json" </dev/null 2>&1 | grep -m1 -E 'Failed to|Error|error|invalid|unknown' || true)
-			[ -z "$_xerr" ] || eng_log "⚠️ Xray启动失败诊断：${_xerr}"
+	if slot_is_standalone .; then
+		core_proto=$(jq -er '.protocol' core.json) || exit 1
+		socks_port=$(jq -r '.socksPort // 23456' core.json)
+		redir_port=$(jq -r '.redirPort // 0' core.json)
+		core_udp=$(jq -r '.udp // false' core.json)
+		core_v6=$(jq -r '.ipv6 // false' core.json)
+		core_lbl=$(slot_core_label .)
+		[ "$core_proto" != tuic ] || core_wait=10000
+		case "$core_proto" in
+		ssr)
+			worker core.worker "$bins/rss-local" -b 127.0.0.1 -l "$socks_port" -c "$PWD/standalone.json" -u || exit 1 ;;
+		tuic)
+			if jq -e '.backend.mode == "quiche"' "$PWD/standalone.json" >/dev/null 2>&1 && [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+				worker core.worker env -i "PATH=$PATH" "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt" "$bins/tuic-client" -c "$PWD/standalone.json" || exit 1
+			else
+				worker core.worker env -i "PATH=$PATH" "$bins/tuic-client" -c "$PWD/standalone.json" || exit 1
+			fi ;;
+		anytls)
+			worker core.worker "$bins/anytls-zig" -c "$PWD/standalone.json" || exit 1 ;;
+		naive)
+			worker core.worker env -i "PATH=$PATH" "$bins/naive" "$PWD/standalone.json" || exit 1 ;;
+		*) exit 1 ;;
+		esac
+		if [ "${redir_port:-0}" -gt 0 ]; then
+			set -- -s 127.0.0.1 -p "$socks_port" -l "$redir_port" -b 0.0.0.0 -n 10000 -R
+			if [ "$core_v6" = true ]; then set -- "$@" -B ::; else set -- "$@" -4; fi
+			[ "$core_udp" = true ] || set -- "$@" -T
+			worker ipt2socks.worker "$bins/ipt2socks" "$@" || exit 1
+			read -r ipt_pid _ <ipt2socks.worker
 		fi
-		exit 1
+		host_dns_start || exit 1
+		read -r pid ticks <core.worker
+		read -r dns_pid _ <dns.worker
+		if [ -n "$ipt_pid" ]; then
+			eng_log "开启${core_lbl}主进程（PID ${pid}）、ipt2socks进程（PID ${ipt_pid}）与${dns_name}进程（PID ${dns_pid}）..."
+		else
+			eng_log "开启${core_lbl}主进程（PID ${pid}）与${dns_name}进程（PID ${dns_pid}）..."
+		fi
+		if ! {
+			"$proc" wait --pid "$pid" --proto tcp4 --port "$socks_port" --timeout-ms "$core_wait" >/dev/null &&
+			{ [ -z "$ipt_pid" ] || "$proc" wait --pid "$ipt_pid" --proto tcp4 --port "$redir_port" --timeout-ms 3500 >/dev/null; } &&
+			listeners
+		}; then
+			eng_log "⚠️ ${core_lbl}独立核心启动或端口就绪检测失败！"
+			exit 1
+		fi
+	else
+		worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
+			host_dns_start || exit 1
+		read -r pid ticks <core.worker
+		read -r dns_pid _ <dns.worker
+		eng_log "开启Xray主进程（PID ${pid}）与${dns_name}进程（PID ${dns_pid}）..."
+		# Give exec a chance to replace the spawning shell before checking inode.
+		if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null && listeners; }; then
+			if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
+				local _xerr=""
+				_xerr=$(env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -test -c "$PWD/xray.json" </dev/null 2>&1 | grep -m1 -E 'Failed to|Error|error|invalid|unknown' || true)
+				[ -z "$_xerr" ] || eng_log "⚠️ Xray启动失败诊断：${_xerr}"
+			fi
+			exit 1
+		fi
 	fi
 	for family in 4 6;do
 		[ -f "v$family.sets" ] || continue
@@ -1046,7 +1187,11 @@ verify() (
 		select_family "$family" || exit 1
 		dual_list "$xt" nat PREROUTING | grep -Fq "${prefix}_N" || exit 1
 		dual_list "$xt" mangle PREROUTING | grep -Fq "${prefix}_M" || exit 1
-		dual_list "$xt" filter INPUT | grep -Fq "${prefix}_I" || exit 1
+		if jq -e '(.listeners // []) | length > 0' dual/dual.json >/dev/null; then
+			dual_list "$xt" filter INPUT | grep -Fq "${prefix}_I" || exit 1
+		else
+			dual_list "$xt" filter "${prefix}_I" >/dev/null || exit 1
+		fi
 		dual_list "$xt" filter "${prefix}_F" >/dev/null || exit 1
 		ipset list -n >live || exit 1
 		while read -r n item; do
@@ -1145,7 +1290,7 @@ host_dns_cache_action() (
 			mv -f "$new_conf" dns.conf || op_err="替换 chinadns-ng 配置文件失败"
 		fi
 		if [ -z "$op_err" ] && host_dns_start 1 && listeners; then
-			md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* >files.next && mv -f files.next files.md5
+			slot_md5_manifest >files.next && mv -f files.next files.md5
 			rm -rf "$bak_conf" "$new_conf" "$bak_dir"
 			dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 			[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
@@ -1160,7 +1305,7 @@ host_dns_cache_action() (
 		done
 		rm -rf "$bak_dir"
 		if [ -s "$bak_conf" ] && mv -f "$bak_conf" dns.conf && host_dns_start 1 && listeners; then
-			md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* >files.next && mv -f files.next files.md5
+			slot_md5_manifest >files.next && mv -f files.next files.md5
 			echo "${op_err}，已自动回滚并恢复原 chinadns-ng 服务" >&2
 			exit 1
 		fi
@@ -1217,7 +1362,7 @@ host_dns_cache_action() (
 		local keep_flag=0
 		[ "$op" = flush ] || keep_flag=0
 		if mv -f "$new_conf" dns.conf && host_dns_start "$keep_flag" && listeners; then
-			md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* >files.next && mv -f files.next files.md5
+			slot_md5_manifest >files.next && mv -f files.next files.md5
 			rm -rf "$bak_conf" "$bak_dir" "nocache.txt.bak.$$"
 			dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 			[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
@@ -1230,7 +1375,7 @@ host_dns_cache_action() (
 		[ -e "nocache.txt.bak.$$" ] && mv -f "nocache.txt.bak.$$" nocache.txt 2>/dev/null || :
 		rm -rf "$bak_dir"
 		if [ -s "$bak_conf" ] && mv -f "$bak_conf" dns.conf && host_dns_start 1 && listeners; then
-			md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* >files.next && mv -f files.next files.md5
+			slot_md5_manifest >files.next && mv -f files.next files.md5
 			echo "smartdns 重载失败，已自动回滚并恢复原服务" >&2
 			exit 1
 		fi
@@ -1265,8 +1410,17 @@ check|verify|replace)
 		# repeats the PID, socket, snapshot and rule checks.
 		[ -n "$active" ] && private_dir "$active" && cd "$active" &&
 			[ "$(cat owner)" = "${id%?}$active" ] && [ "$(cat ingress)" = "$iface $addr" ] &&
-			owned core.worker "$bins/xray" "$PWD/xray.json" &&
 			owned dns.worker "$(host_dns_bin "$PWD")" "$PWD/dns.conf" || exit 1
+		if slot_is_standalone "$PWD"; then
+			core_bin=$(slot_core_bin "$PWD") || exit 1
+			owned core.worker "$core_bin" "$PWD/standalone.json" || exit 1
+			redir_port=$(jq -r '.redirPort // 0' core.json 2>/dev/null || echo 0)
+			if [ "${redir_port:-0}" -gt 0 ]; then
+				owned ipt2socks.worker "$bins/ipt2socks" "$redir_port" || exit 1
+			fi
+			exit 2
+		fi
+		owned core.worker "$bins/xray" "$PWD/xray.json" || exit 1
 		read -r pid ticks <core.worker &&
 			[ "$("$proc" owners --proto tcp4 --ports 10085 --pids all)" = "10085 $pid" ] &&
 			"$bins/xapi-tool" routing-list-rule --server 127.0.0.1:10085 >/dev/null || exit 2
@@ -1289,7 +1443,7 @@ if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 	eng_dev_note=""
 	[ "${eng_devs:-0}" -le 0 ] 2>/dev/null || eng_dev_note="，专属设备分流：${eng_devs}台"
 	eng_log "代理模式：$(eng_mode_label "$eng_mode")，IPv6代理：${eng_v6}${eng_dev_note}，网桥：${iface}"
-	eng_log "生成并校验Xray、防火墙与分流运行配置..."
+	eng_log "生成并校验代理核心、防火墙与分流运行配置..."
 fi
 fss_shunt_helpers helpers-stage cold "$iface" "${id%?}$slot" && read -r gen <helpers.pending || exit 1
 if prepare_slot && { [ -z "$active" ] || cleanup_slot "$active" "旧"; } &&

@@ -72,9 +72,9 @@ static void handle(int c) {
         if (read_full(c, &len, 1) < 0) { close(c); return; }
         unsigned char host[258];
         if (read_full(c, host, (size_t)len + 2) < 0) { close(c); return; }
+        memcpy(&dst.sin_port, host + len, 2);
         host[len] = 0;
         if (inet_pton(AF_INET, (char *)host, &dst.sin_addr) != 1) { close(c); return; }
-        memcpy(&dst.sin_port, host + len, 2);
     } else {
         close(c); return;
     }
@@ -504,8 +504,100 @@ def main():
                 assert core_worker() != pid_m2, "Non-catalog setting change should trigger rebuild!"
                 print("13. Non-catalog DBus setting change detected via apply.state -> rebuild PASS")
 
+                # 14. Mode 2 + active Mode-7 Xray Shunt device card (mixed mode) + Tier 1 hot reload!
+                view_m2 = call("loadProfiles")
+                assert view_m2["ok"], view_m2
+                doc_m2 = view_m2["profiles"]
+                doc_m2["default_acl_mode"] = "follow"
+                doc_m2["devices"] = [dict(
+                    id="tv_m2", name="TV Mode2 Xray", icon="tv", enabled=True,
+                    match_mode="ip", ip=C["TV"], mac="", mac_hint="", ipv6_mode="skip",
+                    mode=7, outbound_policy="pin_main", port_slot=None,
+                    gate=dict(ports="all", ingress_mode="chnroute", udp=False, quic_block=True,
+                              custom_ports="", legacy_udp_port_coupling=False),
+                    rules=[dict(
+                        id="r_tv_m2", name="TV port22", enabled=True, match_type="custom",
+                        preset_id="", custom_domains=[], custom_ips=["198.51.100.99/32"],
+                        protocol=[], network="tcp", port="22",
+                        target=dict(kind="node", node_id="2", identity="test-2", label_snapshot=""),
+                    )],
+                    default_target=dict(kind="main"),
+                    outbound_order=["direct", "block", "main"],
+                    global_ack=False, global_ack_digest="",
+                )]
+                plan_m2 = call("planChanges", profiles=doc_m2, baseRev=view_m2["savedRev"])
+                assert plan_m2["ok"] and plan_m2["tier"] == 4, plan_m2
+                res_m2 = call("applyChanges", profiles=doc_m2, baseRev=view_m2["savedRev"],
+                              planId=plan_m2["planId"], candidateDigest=plan_m2["candidateDigest"])
+                assert res_m2["ok"] and res_m2["status"] == "applied", res_m2
+                pid_mixed = core_worker()
+                cli_if = [line.split()[1] for line in run(*C["CLIENT"], "ip", "-4", "-o", "addr", "show").decode().splitlines() if C["TV"] in line][0]
+                sp.run([*C["CLIENT"], "ip", "addr", "replace", C["OTHER"] + "/24", "dev", cli_if], check=True)
+                assert C["tcp"](C["TV"], 26020, 22) == "proxy2", "Mode 2 Xray device card did not route TV to proxy2!"
+                assert C["tcp"](C["OTHER"], 26021, 22) == "proxy1", "Mode 2 remaining host did not route via redir-in to proxy1!"
+                # Edit TV rule under Mode 2 from proxy2 -> proxy3: must hot reload (same Xray PID)!
+                view_m2b = call("loadProfiles")
+                doc_m2b = view_m2b["profiles"]
+                doc_m2b["devices"][0]["rules"][0]["target"] = dict(
+                    kind="node", node_id="3", identity="test-3", label_snapshot="")
+                plan_m2b = call("planChanges", profiles=doc_m2b, baseRev=view_m2b["savedRev"])
+                assert plan_m2b["ok"] and plan_m2b["tier"] <= 2, plan_m2b
+                res_m2b = call("applyChanges", profiles=doc_m2b, baseRev=view_m2b["savedRev"],
+                               planId=plan_m2b["planId"], candidateDigest=plan_m2b["candidateDigest"])
+                assert res_m2b["ok"] and res_m2b["status"] == "applied", res_m2b
+                assert core_worker() == pid_mixed, "Mode 2 Xray device card rule edit restarted Xray!"
+                assert C["tcp"](C["TV"], 26022, 22) == "proxy3", "Mode 2 Xray device card hot-reloaded rule did not take effect!"
+                assert C["tcp"](C["OTHER"], 26023, 22) == "proxy1"
+                print("14. Mode 2 + active Xray Shunt device card + Tier 2 hot reload PASS (same Xray PID!)")
+
+                # 15. Stage 3 Standalone AnyTLS pure-kernel (ZERO xray) <-> mixed Mode 2 Xray+AnyTLS sidecar!
+                # Use default_acl_mode=0 (redirPort=0) so Ubuntu netns tests standalone anytls-zig without needing x86_64 ipt2socks.
+                view_st = call("loadProfiles")
+                doc_st = view_st["profiles"]
+                doc_st["devices"] = []
+                doc_st["default_acl_mode"] = 0
+                plan_st = call("planChanges", profiles=doc_st, baseRev=view_st["savedRev"])
+                assert plan_st["ok"], plan_st
+                res_st = call("applyChanges", profiles=doc_st, baseRev=view_st["savedRev"],
+                              planId=plan_st["planId"], candidateDigest=plan_st["candidateDigest"])
+                assert res_st["ok"] and res_st["status"] == "applied", res_st
+                # Switch main node to TUIC (node 4) under Mode 2 with 0 Xray cards -> standalone tuic-client, NO xray!
+                switch_main(4, expect_ok=True, expect_scope="full")
+                core_meta = json.loads((active_slot() / "core.json").read_text())
+                assert core_meta["mode"] == "standalone" and core_meta["binary"] == "tuic-client", core_meta
+                assert not (active_slot() / "xray.json").exists(), "Standalone slot should not have xray.json!"
+                assert helpers_state()["active"] == [], "Standalone TUIC should have 0 sidecars!"
+                core_pid = int(core_worker().split()[0])
+                assert Path(f"/proc/{core_pid}/exe").resolve().name == "tuic-client"
+                # Add a Mode-7 Xray card -> Tier 4 switches cleanly to Xray + tuic-client sidecar!
+                view_st2 = call("loadProfiles")
+                doc_st2 = view_st2["profiles"]
+                doc_st2["devices"] = doc_m2b["devices"]
+                plan_st2 = call("planChanges", profiles=doc_st2, baseRev=view_st2["savedRev"])
+                assert plan_st2["ok"] and plan_st2["tier"] == 4, plan_st2
+                res_st2 = call("applyChanges", profiles=doc_st2, baseRev=view_st2["savedRev"],
+                               planId=plan_st2["planId"], candidateDigest=plan_st2["candidateDigest"])
+                assert res_st2["ok"] and res_st2["status"] == "applied", res_st2
+                core_meta2 = json.loads((active_slot() / "core.json").read_text())
+                assert core_meta2["mode"] == "xray", core_meta2
+                assert len(helpers_state()["active"]) == 1 and helpers_state()["active"][0]["protocol"] == "tuic"
+                assert C["tcp"](C["TV"], 26024, 22) == "proxy3"
+                # Remove the Mode-7 Xray card -> Tier 4 switches cleanly back to standalone tuic-client (ZERO xray)!
+                view_st3 = call("loadProfiles")
+                doc_st3 = view_st3["profiles"]
+                doc_st3["devices"] = []
+                plan_st3 = call("planChanges", profiles=doc_st3, baseRev=view_st3["savedRev"])
+                assert plan_st3["ok"] and plan_st3["tier"] == 4, plan_st3
+                res_st3 = call("applyChanges", profiles=doc_st3, baseRev=view_st3["savedRev"],
+                               planId=plan_st3["planId"], candidateDigest=plan_st3["candidateDigest"])
+                assert res_st3["ok"] and res_st3["status"] == "applied", res_st3
+                core_meta3 = json.loads((active_slot() / "core.json").read_text())
+                assert core_meta3["mode"] == "standalone" and core_meta3["binary"] == "tuic-client", core_meta3
+                assert helpers_state()["active"] == []
+                print("15. Stage 3 Standalone TUIC (zero Xray) <-> Mode 2 Xray+TUIC sidecar Tier 4 round-trip PASS!")
+
                 run("busybox", "sh", tmp / "ss/ssconfig.sh", "stop")
-                print("ALL 13 HOT-RELOAD MATRIX END-TO-END CASES PASSED!")
+                print("ALL 15 HOT-RELOAD MATRIX END-TO-END CASES PASSED!")
             finally:
                 chain_proc.terminate()
                 chain_proc.wait(timeout=4)

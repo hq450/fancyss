@@ -339,8 +339,10 @@ assert.equal(tRealAi.ruleId, 'r_pc_ai');
   assert.equal(trace(7).cardType, 'device');
   assert.equal(trace(7).ruleId, 'r_pc_ai');
   assert.equal(hit(7).active, true);
-  assert.equal(trace(2).cardId, 'lan');
-  assert.equal(hit(2).active, false);
+  // Mode-7 device card remains active under Mode 2 as well.
+  assert.equal(trace(2).cardId, 'xc_pc');
+  assert.equal(trace(2).ruleId, 'r_pc_ai');
+  assert.equal(hit(2).active, true);
   assert.equal(trace(7).cardId, 'xc_pc');
   data.devices.reverse();
   assert.equal(trace(7).cardId, 'lan');

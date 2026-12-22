@@ -18,8 +18,8 @@ const gate = computed(() => props.card.gate);
 const options = computed(() => kernelModeOptions(props.mainMode, {
   remaining: props.remaining, storedXray: props.card.mode === 7,
 }));
-const fine = computed(() => props.card.mode === 7 && props.mainMode === 7);
-const inactive = computed(() => props.card.mode === 0 || (props.card.mode === 7 && !fine.value));
+const fine = computed(() => props.card.mode === 7);
+const inactive = computed(() => props.card.mode === 0);
 const custom = computed(() => gate.value.ports === 'custom');
 // A retained invalid value can be fixed without re-enabling the device.
 // Keep the input mounted while typing after the first valid digit.
@@ -95,10 +95,7 @@ function selectIngress(value) {
     <small v-if="!inactive && gate.legacy_udp_port_coupling && gate.udp && gate.ports !== 'all'" class="fss-gate-note">
       沿用旧设置，UDP 与 TCP 共用端口范围
     </small>
-    <small v-if="card.mode === 7 && !fine" class="fss-gate-note">
-      当前主模式未启用 Xray 分流，匹配时跳过此设备。切回后恢复原规则。
-    </small>
-    <small v-else-if="!remaining && !fine && card.rules.length" class="fss-gate-hint">
+    <small v-if="!remaining && !fine && card.rules.length" class="fss-gate-hint">
       已保留 {{ card.rules.length }} 条规则，切回 Xray 分流后恢复。
     </small>
     <div v-if="!remaining && mainMode === 7 && !inactive && !fine && card.outbound_policy === 'follow_shunt'" class="fss-gate-note">

@@ -201,7 +201,13 @@ def mixed_checks(run):
     swapped = deepcopy(doc)
     swapped["profiles"]["devices"].reverse()
     check("stable tags after reordering", tags(run("reverse_order", swapped)), baseline)
-    no_shunt = run("main_2", dict(doc, mainMode=2))
+    # Mode 2 with no active Mode-7 cards (all paused) has empty trees and DNS.
+    pure_m2 = deepcopy(doc)
+    pure_m2["mainMode"] = 2
+    for c in pure_m2["profiles"]["devices"]:
+        if c["mode"] == 7:
+            c["enabled"] = False
+    no_shunt = run("main_2_pure", pure_m2)
     check("suspended", no_shunt["routing"]["trees"], [])
     check("suspended DNS", no_shunt["routing"]["dns"], empty_dns())
     check("same plan on return to 7", run("main_7_again", doc), base)

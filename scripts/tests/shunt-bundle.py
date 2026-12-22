@@ -68,6 +68,7 @@ def compare(root, tool, bins, reference, doc):
                 continue
             name = kind+".receipt" if f.name == "receipt.json" else f.name
             expected[name] = f.read_bytes()
+    expected["core.json"] = b'{"mode":"xray"}'
     assert set(expected) == {p.name for p in target.iterdir()}
     for name, content in expected.items():
         assert (target/name).read_bytes() == content, name

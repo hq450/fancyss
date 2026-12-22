@@ -103,7 +103,9 @@ assert.equal(trace(mixed, ip).cardId, 'device');
 assert.equal(trace(mixed, ip).cardType, 'device');
 assert.match(trace(mixed, ip).outboundLabel, /reject/);
 assert.match(trace(mixed, { ...ip, port: 22 }).outboundLabel, /端口未纳入/);
-assert.equal(trace(mixed, ip, { mainMode: 2 }).cardId, 'ordinary');
+// Under Mode 2, an active Mode-7 device card still matches ahead of lower cards.
+assert.equal(trace(mixed, ip, { mainMode: 2 }).cardId, 'device');
+assert.match(trace(mixed, ip, { mainMode: 2 }).outboundLabel, /reject/);
 assert.equal(trace(mixed, ip).cardId, 'device');
 mixed.devices.reverse();
 assert.equal(trace(mixed, ip).cardId, 'ordinary');

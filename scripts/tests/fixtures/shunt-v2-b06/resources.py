@@ -236,10 +236,19 @@ def sharing(run):
            if not r["active"] and r["kind"] == "node"],
           [("dev2", "r4"), ("dev3", "r5"), ("dev4", "r6")])
     equal("shared AnyTLS process", [s["processKey"] for s in active["sidecars"]], ["anytls", "anytls"])
-    normal = run("shared-dormant", dict(doc, mainMode=2), targets=1, sidecars=0, sidecarProcesses=0,
-                 logicalRules=0, physicalRules=0, devices=4, kernelCards=1, xrayCards=0)
-    equal("ordinary main handled by current core", [o["tag"] for o in normal["outbounds"]], ["proxy1"])
-    equal("no active references", any(r["active"] for r in normal["references"]["references"]), False)
+    # Mode-7 device cards remain active under Mode 2 (only remaining_xray sleeps).
+    normal = run("shared-mixed-mode2", dict(doc, mainMode=2), targets=2, sidecars=2, anytls=2, sidecarProcesses=1,
+                 logicalRules=3, physicalRules=3, devices=4, kernelCards=1, xrayCards=2)
+    equal("mixed mode2 keeps active mode-7 outbounds", [o["tag"] for o in normal["outbounds"]], ["proxy1", "proxy2"])
+    # When all mode-7 cards are paused/non-7 in Mode 2, pure kernel mode uses 0 sidecars.
+    pure_doc = deepcopy(doc)
+    pure_doc["mainMode"] = 2
+    pure_doc["profiles"]["devices"][0]["enabled"] = False
+    pure_doc["profiles"]["devices"][1]["enabled"] = False
+    pure = run("shared-pure-kernel", pure_doc, targets=1, sidecars=0, sidecarProcesses=0,
+               logicalRules=0, physicalRules=0, devices=4, kernelCards=1, xrayCards=0)
+    equal("ordinary main handled by current core", [o["tag"] for o in pure["outbounds"]], ["proxy1"])
+    equal("no active references", any(r["active"] for r in pure["references"]["references"]), False)
     resumed = run("shared-resume", doc, targets=2, sidecars=2, anytls=2, sidecarProcesses=1)
     equal("resume identical", resumed, active)
     enabled = deepcopy(doc)

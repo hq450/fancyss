@@ -71,6 +71,7 @@ h_clean_dir() {
 		material)
 			# A failed host prepare may leave all or part of the private bundle.
 			rm -f "$dir/material/runtime.json" "$dir/material/xray-request.json" "$dir"/material/helper-[0-9]*.json \
+				"$dir/material/core.json" "$dir/material/standalone.json" \
 				"$dir/material/xray.json" "$dir/material/rules.json" "$dir/material/cold.receipt" \
 				"$dir/material/dual.json" "$dir"/material/v[46].*.add "$dir"/material/v[46].*.del \
 				"$dir/material/ondemand.receipt" "$dir/material/sources.json" "$dir"/material/shunt_od_static*.txt "$dir"/material/shunt_ondemand_*.txt \
@@ -150,14 +151,18 @@ h_stage() {
 			err_msg=$(jq -r '.errors[0] | select(.!=null) | [(.code//empty), (.message//empty)] | join(" ")' "$gen/bundle.out" 2>/dev/null)
 			[ -n "$err_msg" ] && fail "material_rejected: $err_msg" 65 || fail material_rejected 65
 		fi
-		"$tool" "$compiler" --stdin --output-dir "$root/$gen/cold" <"$gen/material/xray-request.json" >/dev/null ||
-			fail candidate_rejected 65
-		candidate="$root/$gen/cold/xray.json"
+		if [ "$(jq -r '.standalone // false' "$gen/material/runtime.json" 2>/dev/null)" != true ]; then
+			"$tool" "$compiler" --stdin --output-dir "$root/$gen/cold" <"$gen/material/xray-request.json" >/dev/null ||
+				fail candidate_rejected 65
+			candidate="$root/$gen/cold/xray.json"
+		else
+			candidate=""
+		fi
 	fi
 	# Bridge cold-start and live hot-reload validate config directly during
 	# xray startup / xray api ado with atomic rollback. Skipping a redundant
 	# UPX xray -test saves ~1s on every router start, restart and hot reload.
-	if [ -z "$bridge" ] && [ "$compiler" != shunt-live ]; then
+	if [ -z "$bridge" ] && [ "$compiler" != shunt-live ] && [ -n "$candidate" ]; then
 		if ! env -i PATH="$PATH" "xray.location.asset=${dat:-/koolshare/ss/rules_ng2/dat}" "$bins/xray" run -test -c "$candidate" </dev/null >"$gen/xray.err" 2>&1; then
 			err_msg=$(grep -m1 -E 'Failed to|Error|error' "$gen/xray.err" 2>/dev/null || true)
 			[ -n "$err_msg" ] && fail "xray_rejected: $err_msg" 65 || fail xray_rejected 65

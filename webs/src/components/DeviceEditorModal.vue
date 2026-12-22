@@ -44,7 +44,7 @@ const form = ref(createDevice());
 const xDefaultKey = ref('main');
 const origDefaultTarget = ref(null);
 const isEdit = computed(() => Boolean(props.editCard) && !props.copy);
-const fine = computed(() => form.value.mode === 7 && props.mainMode === 7);
+const fine = computed(() => form.value.mode === 7);
 
 const filteredLan = computed(() => {
   const q = lanSearch.value.trim().toLowerCase();
@@ -289,7 +289,7 @@ function submit() {
             @use-main="form.outbound_policy = 'pin_main'"
             @guide="emit('open-guide', $event)"
           />
-          <div v-if="mainMode === 7" class="fss-editor-hint">
+          <div class="fss-editor-hint">
             <span>{{ fine ? '保存后可在设备卡中编排分流规则。' : '选择 Xray 分流后，可为此设备设置专属规则。' }}</span>
             <button type="button" class="fss-link-mini" @click="emit('open-guide', fine ? form.gate.ingress_mode : 'overview')">引流说明</button>
           </div>

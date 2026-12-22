@@ -298,7 +298,8 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
   assert.deepEqual(pc(final.appliedProfiles).rules, original.rules);
   assert.equal((await ref()).active, true);
   b.setMainMode(2);
-  assert.equal((await ref()).active, false);
+  // Mode-7 device cards remain active under Mode 2 (only remaining_xray sleeps).
+  assert.equal((await ref()).active, true);
   b.setMainMode(7);
   assert.equal((await ref()).active, true);
 }

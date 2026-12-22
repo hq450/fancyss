@@ -82,8 +82,8 @@ function toggleExpand() {
   }
 }
 const gateRef = ref(null);
-const dormant = computed(() => props.card.mode === 7 && props.mainMode !== 7);
-const fine = computed(() => (props.card.mode === 7 && props.mainMode === 7) || props.sharedOnly);
+const dormant = computed(() => false);
+const fine = computed(() => props.card.mode === 7 || props.sharedOnly);
 const portLabel = computed(() => {
   if (props.card.mode === 0 || dormant.value) return '';
   return { common: '常用端口', all: '全端口', web: '80 / 443', 443: '仅 443', custom: '自定义' }[props.card.gate.ports];

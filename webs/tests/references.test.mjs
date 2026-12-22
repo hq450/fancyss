@@ -98,7 +98,11 @@ for (const [object, key, disabled] of [[device.rules[0], 'enabled', false], [dev
   assert.equal(check().ok, false);
   assert.equal(result({ presets: [] }).ok, false);
 }
+// Mode-7 device card stays active under Mode 2; only pausing or switching mode disables its preset check.
+assert.equal(result({ mainMode: 2, presets: [] }).ok, false);
+device.enabled = false;
 assert.equal(result({ mainMode: 2, presets: [] }).ok, true);
+device.enabled = true;
 assert.equal(result({ presets: [...presets, ...presets] }).presets[0].status, 'ambiguous');
 const customPresets = [{ id: 'mix', domain_b64: btoa('DOMAIN-SUFFIX,Example.org') }];
 assert.deepEqual(result({ presets: [], customPresets }).presets[0].domains, ['domain:example.org']);

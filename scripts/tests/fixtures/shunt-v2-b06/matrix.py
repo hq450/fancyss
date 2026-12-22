@@ -182,12 +182,20 @@ def frozen_cases(call):
                 # Exercise the conditional forwarding branch with explicit set evidence.
                 got = path(stage, src["query"], ("gfwlist",) if mode == 1 else ())
                 want = tuple(None if v == "-" else v for v in (device, inbound, rule)) + (frozen_tag(label),)
-                expect(key, got, want)
-                if mode != 7:
-                    expect("no sleeping tree", any(t["cardId"] == "tv" for t in stage["routing"]["trees"]), False)
-                    expect("no sleeping outbound", "proxy2" in [t["tag"] for t in stage["outbounds"]], False)
+                if "deviceId" in src:
+                    expect(key, got, want)
+                    if mode != 7:
+                        expect("no sleeping tree", any(t["cardId"] == "tv" for t in stage["routing"]["trees"]), False)
+                        expect("no sleeping outbound", "proxy2" in [t["tag"] for t in stage["outbounds"]], False)
+                    else:
+                        expect("restored plan", stage, p)
                 else:
-                    expect("restored plan", stage, p)
+                    # Changing mainMode keeps Mode-7 device cards active; only remaining_xray changes.
+                    expect(key, got, ("tv", "in_tv", "tv_media", "proxy2"))
+                    expect("active device tree", any(t["cardId"] == "tv" for t in stage["routing"]["trees"]), True)
+                    expect("active device outbound", "proxy2" in [t["tag"] for t in stage["outbounds"]], True)
+                    if mode == 7:
+                        expect("restored plan", stage, p)
                 observed.append(got)
             expect(key + " states", len(observed), len(src["modes"]))
             expect(key + " original", doc, original)
@@ -325,7 +333,8 @@ def decision_table(call):
     expect("no unused shared tree", [l["port"] for l in pin_plan["listeners"]], [3335])
     check("R5/main5", call("normal-core", dict(pinned, mainMode=5)), old, ("follow", "redir-in", None, "proxy1"))
     check("R6/active", p, TV, ("tv", "in_tv", "tv_media", "proxy2"))
-    check("R6/dormant", call("dormant", dict(base, mainMode=2)), TV, ("lan", None, None, "bypass"))
+    # Under all-mode Xray cards, TV remains active under Mode 2!
+    check("R6/active-mode2", call("mode2-active", dict(base, mainMode=2)), TV, ("tv", "in_tv", "tv_media", "proxy2"))
     check("R6/reordered-v6", first_direct, dict(TV, family="ipv6", ip="2001:db8::1"),
           ("tv", "in_tv", "tv_media", "proxy2"))
 
@@ -364,7 +373,7 @@ def decision_table(call):
     active = call("wake", sleeping)
     expect("active helper", [s["nodeId"] for s in active["sidecars"]], ["2"])
     expect("active token", active["routing"]["dns"]["dynamic"][0]["token"], "geosite:media")
-    for what in ("mode", "device", "rule", "main"):
+    for what in ("mode", "device", "rule"):
         item = deepcopy(sleeping)
         card = item["profiles"]["devices"][0]
         if what == "mode":
@@ -373,8 +382,6 @@ def decision_table(call):
             card["enabled"] = False
         if what == "rule":
             card["rules"][0]["enabled"] = False
-        if what == "main":
-            item["mainMode"] = 2
         hidden = call("sleep-" + what, item)
         expect("sleeping helpers", hidden["sidecars"], [])
         expect("sleeping candidates", hidden["routing"]["dns"]["dynamic"], [])

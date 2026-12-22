@@ -173,6 +173,7 @@ const ruleModal = ref({
 });
 
 const isShuntMode = computed(() => mainMode.value === 7);
+const usesXray = computed(() => isShuntMode.value || profiles.value.devices.some(c => c.enabled && c.mode === 7));
 const isReadOnlyBlocked = computed(() => loadState.value !== 'ok' || Boolean(profiles.value?.__futureSchema));
 
 const lastExecution = ref([]);
@@ -206,7 +207,7 @@ const dirty = computed(() => unsaved.value || draftPending.value);
 const editorTreeActive = computed(() => {
   const key = ruleModal.value.cardTarget;
   if (key === 'remaining') return usesRemainingTree.value;
-  return isShuntMode.value && profiles.value.devices.some(card => card.id === key && card.enabled && card.mode === 7);
+  return profiles.value.devices.some(card => card.id === key && card.enabled && card.mode === 7);
 });
 
 const activeHighlight = computed(() => traceHighlight.value || locateHighlight.value);
@@ -283,7 +284,7 @@ function cardMatchesFilter(card) {
 
 const firstOpenId = computed(() => {
   if (!profiles.value.devices.length) return remainingCard.value.id;
-  if (isShuntMode.value) {
+  if (usesXray.value) {
     return profiles.value.devices.find(c => c.enabled && c.mode === 7)?.id ||
       profiles.value.devices.find(c => c.enabled)?.id ||
       remainingCard.value.id;
@@ -612,7 +613,7 @@ function moveDevice({ from, to }) {
 function updateDeviceMode(id, mode) {
   if (id === 'remaining') return updateDefaultKernel({ mode });
   const card = profiles.value.devices.find(c => c.id === id);
-  if (!card || mode === card.mode || (mode === 7 && !isShuntMode.value)) return;
+  if (!card || mode === card.mode) return;
   // Never replace the card or reconstruct its Xray fields when switching modes.
   card.mode = mode;
   card.outbound_policy = 'pin_main';
@@ -1119,7 +1120,7 @@ function downloadDiagnosticJson() {
           </span>
         </div>
 
-        <div v-if="isShuntMode && !isReadOnlyBlocked" class="fss-topbar-meta">
+        <div v-if="usesXray && !isReadOnlyBlocked" class="fss-topbar-meta">
           <span v-if="statsNorm.ready && Number.isFinite(statsNorm.summary.total_traffic)" class="fss-meta-stat fss-mono" title="按实际代理出站归总，共享节点只计一次，不含直连、拒绝和管理流量">
             节点总计 {{ formatBytes(statsNorm.summary.total_traffic) }}
           </span>
@@ -1130,8 +1131,8 @@ function downloadDiagnosticJson() {
           </span>
           <span v-if="ipv6Requested" class="fss-meta-stat">{{ ipv6Label }}</span>
         </div>
-        <div v-else-if="!isShuntMode && !isReadOnlyBlocked" class="fss-nonshunt-tip">
-          当前主模式为 <strong>{{ MODE_LABELS[mainMode] || `模式 ${mainMode}` }}</strong>，暂时跳过选择 Xray 分流的设备，切回后恢复原顺序和规则。
+        <div v-else-if="!usesXray && !isReadOnlyBlocked" class="fss-nonshunt-tip">
+          当前主模式为 <strong>{{ MODE_LABELS[mainMode] || `模式 ${mainMode}` }}</strong>（纯内核直控），可为任意设备单独切换为「Xray 分流」启用精细规则。
         </div>
       </div>
 
@@ -1139,7 +1140,7 @@ function downloadDiagnosticJson() {
         :saved="savedProfiles" :running="runningProfiles" @close="libraryOpen=false" @updated="libraryUpdated" />
       <div v-if="!isReadOnlyBlocked" class="fss-topbar-actions">
         <button v-if="bridge?.savePreset" type="button" class="fss-btn fss-btn--sm" @click="openLibrary">定制规则</button>
-        <button v-if="isShuntMode" type="button" class="fss-btn fss-btn--sm" @click="openIngressGuide('overview')">
+        <button type="button" class="fss-btn fss-btn--sm" @click="openIngressGuide('overview')">
           引流说明
         </button>
         <button type="button" class="fss-btn fss-btn--sm" :class="{ 'is-active-btn': showTracer }" @click="toggleTracer">

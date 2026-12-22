@@ -41,13 +41,7 @@ export function kernelModeOptions(mainMode, { remaining, storedXray } = {}) {
       subtitle: '未匹配的设备全部直连，代理设置暂不生效。',
     },
   ];
-  if (Number(mainMode) === 7) return DEVICE_MODES;
-  const modes = DEVICE_MODES.filter(m => m.value !== 7);
-  if (storedXray) modes.push({
-    ...DEVICE_MODES.find(m => m.value === 7), disabled: true, badge: '已暂停',
-    subtitle: '当前主模式下跳过本设备卡，切回 Xray 分流后恢复。',
-  });
-  return modes;
+  return DEVICE_MODES;
 }
 
 export function getProxyCoreLabel(node, mainMode = 7) {
@@ -483,7 +477,8 @@ export function createDefaultGate(overrides = {}) {
 }
 
 export function isDeviceActive(card, mainMode = 7) {
-  return card?.enabled === true && (card.mode !== 7 || Number(mainMode) === 7);
+  void mainMode;
+  return card?.enabled === true;
 }
 
 function followsRemaining(card) {
@@ -1780,7 +1775,7 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
       detail: '请合并网段或暂停部分设备。',
     });
   }
-  if (mainMode === 7 && xCards.length > lim.maxXrayCards) {
+  if (xCards.length > lim.maxXrayCards) {
     push({
       severity: 'error',
       category: 'quota',
@@ -1883,7 +1878,8 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
     }
   });
 
-  if (mainMode === 7) {
+  const usesXray = mainMode === 7 || xCards.length > 0;
+  if (usesXray) {
     const main = resolveNodeTarget({ kind: 'main' }, live, currentNode);
     if (validResolution(main)) countTarget(main.node);
     else push({ severity: 'error', category: 'node', title: '系统主节点不可用', detail: main.reason });
@@ -2129,6 +2125,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const shunt = mainMode === 7;
   const active = profiles.devices.filter(c => isDeviceActive(c, mainMode));
   const cards = active.filter(c => c.mode === 7);
+  const usesXray = shunt || cards.length > 0;
   const remainingMode = resolveDefaultKernelMode(profiles, mainMode);
   const v6 = Boolean(proxyIpv6 && capabilities?.ipv6Ready !== false && !capabilities?.ipv6Deferred &&
     capabilities?.ipsetV6 !== false && capabilities?.ip6tables !== false &&
@@ -2140,10 +2137,12 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const hasShared = shunt && Boolean(remainingMode || shared.length);
   // B06 ordinary cores open UDP only when an effective forwarding gate
   // needs it. Shunt listeners already serve both protocols independently.
-  const forwarded = active.filter(c => c.mode !== 0);
+  const forwarded = active.filter(c => c.mode !== 0 && c.mode !== 7);
+  const hasRedir = !shunt && Boolean(remainingMode || forwarded.length);
   const ordinaryListener = shunt ? null : [
-    Boolean(remainingMode || forwarded.length),
-    Boolean((remainingMode && profiles.default_gate.udp) || forwarded.some(c => c.gate.udp)),
+    usesXray,
+    hasRedir,
+    usesXray ? hasRedir : Boolean((remainingMode && profiles.default_gate.udp) || forwarded.some(c => c.gate.udp)),
     v6 && Boolean(remainingMode || forwarded.some(dual)),
   ];
   const assigned = listenerSlots(profiles, cards, slots, occupiedPorts);
@@ -2186,9 +2185,9 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   };
   // Even outside shunt mode a same-ID change can replace the active core.
   const mainTag = register({ kind: 'main' });
-  const pool6 = shunt && ((remainingMode && profiles.default_gate.ingress_mode === 'on_demand' && v6) ||
-    cards.some(c => c.gate.ingress_mode === 'on_demand' && dual(c)));
-  if (shunt) {
+  const pool6 = (shunt && remainingMode && profiles.default_gate.ingress_mode === 'on_demand' && v6) ||
+    cards.some(c => c.gate.ingress_mode === 'on_demand' && dual(c));
+  if (usesXray) {
     route.push(profiles.blacklist_policy, mainTag);
     const compile = (id, rules, def, ingress, hasGate, tree6) => {
       const ondemand = ingress === 'on_demand';
@@ -2227,6 +2226,9 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
       compile('tproxy-in', profiles.remaining_xray.rules, profiles.remaining_xray.default_target,
         profiles.default_gate.ingress_mode, remainingMode !== 0, shared6);
     }
+    if (hasRedir) {
+      route.push(['redir-in', [], mainTag]);
+    }
   }
   const dat = values => Array.from(values).some(v => /^(geosite|geoip|ext):/.test(v)) ? rulesetRev : null;
   const resolver = capabilities?.dnsPlan === 'smartdns' ? 'SmartDNS' : 'ChinaDNS-NG';
@@ -2234,6 +2236,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const dns = [resolver, v6, [...ordinary].sort(), dat(ordinary), [...regular].sort(), dynamicSets];
   const staticSets = [[...fixed].sort(), dat(fixed), fixed.size > 0 && Boolean(pool6)];
   return {
+    usesXray,
     setLayout: JSON.stringify([
       managedSetLayout(active.filter(c => c.match_mode === 'ip' || capabilities?.xtMacV4 !== false), remainingMode, profiles.default_gate),
       v6 && managedSetLayout(active.filter(dual), remainingMode, profiles.default_gate),
@@ -2284,8 +2287,7 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
   let changedRuleCount = 0;
 
   const runningMode = ctx.runningMainMode ?? mainMode;
-  const modeSummary = (card, mode) =>
-    card.mode === 7 && mode !== 7 ? 'Xray 分流（当前主模式下暂停）' : MODE_LABELS[card.mode];
+  const modeSummary = (card) => MODE_LABELS[card.mode];
 
   const activeTrees = (p, mode) => new Set(referenceTrees(p, mode).filter(t => t.active).map(t => t.cardId));
   const oldTrees = activeTrees(base, runningMode), newTrees = activeTrees(next, mainMode);
@@ -2468,9 +2470,9 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
   const mainTagChanged = old.mainTag !== planned.mainTag;
   const replaced = [...planned.endpoints].some(([id, info]) =>
     old.endpoints.has(id) && info.stamp !== old.endpoints.get(id).stamp);
-  const helpers = (plan, mode) => new Map([...plan.endpoints].filter(([, info]) =>
-    mode === 7 && [1, 7, 9].includes(info.type)));
-  const previousHelpers = helpers(old, runningMode), nextHelpers = helpers(planned, mainMode);
+  const helpers = (plan) => new Map([...plan.endpoints].filter(([, info]) =>
+    plan.usesXray && [1, 7, 9].includes(info.type)));
+  const previousHelpers = helpers(old), nextHelpers = helpers(planned);
   const sidecarChanged = previousHelpers.size !== nextHelpers.size ||
     [...nextHelpers].some(([id, info]) => previousHelpers.get(id)?.stamp !== info.stamp);
   const chainChanged = [...added, ...removed].some(([, info]) => info.type === 10);
@@ -2479,7 +2481,9 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     const id = String(plan.mainTag || '').replace(/^proxy/, '');
     return plan.endpoints.get(id)?.type;
   };
-  const nonXrayMain = runningMode === mainMode && mainMode !== 7 && mainTagChanged &&
+  const coreKindChanged = old.usesXray !== planned.usesXray &&
+    (![0, 3, 4, 5, 8, 10].includes(mainNodeType(old)) || ![0, 3, 4, 5, 8, 10].includes(mainNodeType(planned)));
+  const nonXrayMain = runningMode === mainMode && !planned.usesXray && (mainTagChanged || replaced) &&
     (![0, 3, 4, 5, 8, 10].includes(mainNodeType(old)) || ![0, 3, 4, 5, 8, 10].includes(mainNodeType(planned)));
   let sidecarCold = false;
   if (sidecarChanged) {
@@ -2532,7 +2536,7 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     });
   }
 
-  const tier = inboundChanged || layoutChanged || nonXrayMain || sidecarCold ? 4 :
+  const tier = inboundChanged || layoutChanged || coreKindChanged || nonXrayMain || sidecarCold ? 4 :
     dnsChanged ? 3 : fwChanged || endpointsChanged || replaced || mainTagChanged || sidecarChanged || chainChanged ? 2 : routeChanged ? 1 : 0;
   const tierLabel = [
     hasAnyDiff ? '仅保存档案或展示设置' : '配置无实质变更',
@@ -2619,10 +2623,11 @@ export function resolveProfileReferences(input) {
   const currentNode = live.byId.get(mainId);
   const catalog = createPresetCatalog(presets, customPresets);
   const main = resolveNodeTarget({ kind: 'main' }, live, currentNode);
-  const mainStatus = mainMode === 7 ? main.status : 'inactive';
+  const usesXray = mainMode === 7 || profiles.devices.some(c => isDeviceActive(c, mainMode) && c.mode === 7);
+  const mainStatus = usesXray ? main.status : 'inactive';
   const tags = new Set(), references = [], presetRefs = new Map();
-  let ok = mainMode !== 7 || validResolution(main);
-  if (mainMode === 7 && ok) tags.add(main.outboundTag);
+  let ok = !usesXray || validResolution(main);
+  if (usesXray && ok) tags.add(main.outboundTag);
   let candidateCount = 0, outputBytes = 0;
   const encoder = new TextEncoder();
   function account(value) {
@@ -2764,9 +2769,9 @@ const CONNECTIVITY_HOSTS = new Set([
 
 // DNS and static address projection happens before checking any rule's
 // transport or port. A candidate may have come from a different device.
-function sharedCandidate(profiles, domain, destIp, presets) {
-  const sources = profiles.devices.filter(c => c.mode === 7 && isDeviceActive(c, 7));
-  if (resolveDefaultKernelMode(profiles, 7) !== 0) {
+function sharedCandidate(profiles, domain, destIp, presets, mainMode = 7) {
+  const sources = profiles.devices.filter(c => c.mode === 7 && isDeviceActive(c, mainMode));
+  if (mainMode === 7 && resolveDefaultKernelMode(profiles, 7) !== 0) {
     sources.push({ ...profiles.remaining_xray, id: 'remaining_xray', gate: profiles.default_gate });
   }
   let possible = null;
@@ -2964,7 +2969,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
   } catch (err) {
     return unknown(err.message);
   }
-  const candidate = ingress === 'on_demand' ? sharedCandidate(profiles, domain, destIp, presets) : null;
+  const candidate = ingress === 'on_demand' ? sharedCandidate(profiles, domain, destIp, presets, mainMode) : null;
   const candidateKnown = candidate?.staticHit || member('shunt_od_dyn') || member('shunt_od_static') || member('black_list');
   const assume = (note) => {
     if (certainty === 'certain') certainty = 'conditional';
@@ -2999,7 +3004,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
     if (query.sets && destIp) return finish('内核屏蔽 QUIC (REJECT)');
     return finish('待代理目标屏蔽 QUIC (REJECT)，其余直连');
   }
-  if (mainMode !== 7) {
+  if (mainMode !== 7 && mode !== 7) {
     // Ordinary mode has no Xray rule tree to verify the main exit against.
     certainty = 'conditional';
     return finish('若通过入口筛选，走' + ((nodes === undefined ? currentNode : catalogById(nodes, String(currentNode?.id)))?.name || '主节点'));

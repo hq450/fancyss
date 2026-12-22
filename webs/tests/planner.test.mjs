@@ -149,14 +149,17 @@ assert.equal(reorder.tier, 2);
 assert.equal(reorder.affectedDevices.length, 3);
 assert.ok(reorder.affectedDevices.every(d => d.cardType === 'device'));
 assert.equal(analyzeCardConflicts(mixed).get('k1').primaryUpstream.id, 'a');
-assert.equal(analyzeCardConflicts(mixed, { mainMode: 2 }).has('k1'), false);
-assert.equal(computeApplyPlan(base, mixed, { ...ctx, mainMode: 2 }).tier, 0);
+// Mode-7 device cards are active under all main modes now, so conflict and
+// priority reordering take effect in Mode 2 too.
+assert.equal(analyzeCardConflicts(mixed, { mainMode: 2 }).get('k1').primaryUpstream.id, 'a');
+assert.equal(computeApplyPlan(base, mixed, { ...ctx, mainMode: 2 }).tier, 2);
 const paused = structuredClone(base);
 paused.devices[0].enabled = false;
 assert.equal(plan(paused, p => { p.devices[0].ip = '192.0.2.1'; }).tier, 0);
 for (const mainMode of [1, 2, 3, 5, 6]) {
-  assert.equal(isDeviceActive(migrated.devices[1], mainMode), false);
-  assert.equal(plan(migrated, p => p.devices[1].rules.pop(), { mainMode }).tier, 0);
+  assert.equal(isDeviceActive(migrated.devices[1], mainMode), true);
+  // Editing a rule on an active Mode-7 device card under non-7 mainMode triggers Tier 1 hot reload.
+  assert.equal(plan(migrated, p => p.devices[1].rules.pop(), { mainMode }).tier, 1);
 }
 const refs = p => queryEntityReferences(p, { kind: 'node', id: '7', identity: 'old' }, nodes, nodes[0]);
 assert.equal(refs(migrated)[0].active, true);
@@ -180,8 +183,19 @@ assert.equal(runRuleDiagnostics(base, { ...ctx, limits: { maxDevices: 3 } }).err
 const outsideShunt = runRuleDiagnostics(base, { ...ctx, mainMode: 2, limits: { maxXrayCards: 0 } });
 assert.equal(outsideShunt.quota.devices, 4);
 assert.equal(outsideShunt.quota.kernelCards, 2);
-assert.equal(outsideShunt.quota.xrayCards, 0);
-assert.equal(outsideShunt.errors.length, 0);
+assert.equal(outsideShunt.quota.xrayCards, 2);
+assert.equal(outsideShunt.errors[0].category, 'quota');
+
+// Pure kernel TUIC <-> adding/removing 1st Xray card under Mode 2 must be Tier 4.
+{
+  const tuicNodes = [node('1', 'tuic1', 7), node('2', 'vl2', 4)];
+  const tctx = { ...ctx, mainMode: 2, nodes: tuicNodes, currentNode: tuicNodes[0] };
+  const pure = createDefaultProfiles();
+  const withXray = createDefaultProfiles();
+  withXray.devices = [createDevice({ id: 'pc', mode: 7, ip: '192.168.7.10', match_mode: 'ip' })];
+  assert.equal(computeApplyPlan(pure, withXray, tctx).tier, 4);
+  assert.equal(computeApplyPlan(withXray, pure, tctx).tier, 4);
+}
 
 const od = structuredClone(base);
 od.default_gate.ingress_mode = 'on_demand';

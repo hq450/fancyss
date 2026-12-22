@@ -56,8 +56,8 @@ const emit = defineEmits([
 
 const outboundKey = target => resolveOutboundKey(target, props.nodes, props.currentNode);
 const boardRef = ref(null);
-const effectiveMode = computed(() => props.mode === 7 ? props.mainMode : props.mode);
-const hasXray = computed(() => props.mainMode === 7 && (props.sharedOnly || effectiveMode.value === 7));
+const effectiveMode = computed(() => props.mode);
+const hasXray = computed(() => props.sharedOnly || effectiveMode.value === 7);
 const hasKernel = computed(() => !(hasXray.value && props.sharedOnly));
 const quicEnabled = computed(() => hasKernel.value && effectiveMode.value !== 0 && Boolean(props.gate?.quic_block));
 // A firmware column may be narrow inside a wide window. Follow its width
@@ -121,8 +121,11 @@ const followRemaining = computed(() => props.mainMode === 7 && !hasXray.value &&
 const legacyBlacklist = computed(() => props.blacklistPolicy === 'legacy_before_user_rules');
 
 const blackHint = computed(() => {
-  if (props.mainMode !== 7) return '命中黑名单的流量交给当前代理核心。系统豁免、白名单和设备端口限制仍然有效。';
-  if (!hasXray.value && !followRemaining.value) return '黑名单目标通过设备入口筛选后，固定走当前主节点。';
+  if (!hasXray.value && !followRemaining.value) {
+    return props.mainMode === 7
+      ? '黑名单目标通过设备入口筛选后，固定走当前主节点。'
+      : '命中黑名单的流量交给当前代理核心。系统豁免、白名单和设备端口限制仍然有效。';
+  }
   const owner = followRemaining.value ? '剩余主机' : '本卡';
   return legacyBlacklist.value
     ? '保留旧版优先级。黑名单目标进入 Xray 后优先走主节点，再处理其他目标的自定义规则。'
