@@ -234,7 +234,7 @@ live_swap() {
 		if [ "$family" = 4 ]; then logical=$k4; set=$set4; else logical=$k6; set=$set6; fi
 		[ -n "$set" ] && [ "$set" != "-" ] || continue
 		case "$family:$set" in
-		4:fss_[a-z_]*_"$slot_tag"|6:fss_[a-z_]*6_"$slot_tag"|4:FSH4_"${key}_s"[0-9]*|6:FSH6_"${key}_s"[0-9]*) ;;
+		4:fss_[a-z_]*_"$slot_tag"|6:fss_[a-z_]*6_"$slot_tag") ;;
 		*) return 1 ;;
 		esac
 		regular "$live/$set.owned" || return 1
@@ -293,7 +293,7 @@ live_sets_undo() {
 		regular "$state.intent" && read -r set <"$state.intent" || return 1
 		local slot_tag="${key#"${key%?}"}" fam="${id#${id%?}}"
 		case "$fam:$set" in
-		4:fss_[a-z_]*_"$slot_tag"|6:fss_[a-z_]*6_"$slot_tag"|4:FSH4_"${key}_s"[0-9]*|6:FSH6_"${key}_s"[0-9]*) ;;
+		4:fss_[a-z_]*_"$slot_tag"|6:fss_[a-z_]*6_"$slot_tag") ;;
 		*) return 1 ;;
 		esac
 		regular "$live/$set.owned" && ipset swap "$name" "$set" || return 1

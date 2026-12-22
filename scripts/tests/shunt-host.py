@@ -381,9 +381,8 @@ def exercise(tmp):
     assert not (tmp/"host/active").exists()
     for table in ("nat", "mangle", "filter"):
         dump = run("iptables", "-t", table, "-nL")
-        assert b"SHADOWSOCKS" not in dump and b"FSH4_" not in dump
-    stopped_sets = run("ipset", "list", "-n")
-    assert b"fss_" not in stopped_sets and b"FSH4_" not in stopped_sets
+        assert b"SHADOWSOCKS" not in dump
+    assert b"fss_" not in run("ipset", "list", "-n")
     print("cleanup ok")
 
 

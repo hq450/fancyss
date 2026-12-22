@@ -171,14 +171,14 @@ stop_worker() {
 
 select_family() {
 	family="$1"
-	case "$family" in 4) xt=iptables;addrtype=inet;all=0.0.0.0/0 ;; 6) xt=ip6tables;addrtype=inet6;all=::/0 ;; *) return 1 ;; esac
-	prefix="FSH${family}_$key"
+	case "$family" in 4) xt=iptables;addrtype=inet;all=0.0.0.0/0;prefix=SHADOWSOCKS ;; 6) xt=ip6tables;addrtype=inet6;all=::/0;prefix=SHADOWSOCKS6 ;; *) return 1 ;; esac
 }
 host_routes() {
 	local marker="v$family" prior
 	if [ "$1" = del ]; then
 		if [ -f "$marker.rule" ]; then
-			ip "-$family" rule del iif "$iface" fwmark 0x07 pref 10146 table 346 || return 1
+			ip "-$family" rule del fwmark 0x07 pref 10146 table 346 2>/dev/null ||
+				ip "-$family" rule del iif "$iface" fwmark 0x07 pref 10146 table 346 || return 1
 			rm "$marker.rule"
 		fi
 		if [ -f "$marker.route" ]; then
@@ -192,7 +192,7 @@ host_routes() {
 	printf '%s\n' "$prior" | grep -Eq '^10146:|(lookup|table) 346( |$)' && return 1
 	[ -z "$(ip "-$family" route show table 346 2>/dev/null)" ] || return 1
 	ip "-$family" route add local "$all" dev lo table 346 && : >"$marker.route" &&
-		ip "-$family" rule add iif "$iface" fwmark 0x07 pref 10146 table 346 && : >"$marker.rule"
+		ip "-$family" rule add fwmark 0x07 pref 10146 table 346 && : >"$marker.rule"
 }
 
 # All names come from the verified dual projection. Never populate the
@@ -220,8 +220,8 @@ make_sets() {
 		ignlist*)
 			ip "-$v" addr show | awk '$1=="inet"||$1=="inet6"{split($2,b,"/");print b[1]}' >bypass
 			ip "-$v" route show dev "$iface" | awk '$1~/^[a-f0-9:.]+\/[0-9]+$/{print $1}' >>bypass
-			if [ "$v" = 4 ];then printf '%s\n' 127.0.0.0/8 169.254.0.0/16 224.0.0.0/4 255.255.255.255 >>bypass
-			else printf '%s\n' ::1 fe80::/10 ff00::/8 >>bypass;fi
+			if [ "$v" = 4 ];then printf '%s\n' 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 192.18.0.0/15 224.0.0.0/4 240.0.0.0/4 255.255.255.255 >>bypass
+			else printf '%s\n' ::1 fc00::/7 fe80::/10 ff00::/8 >>bypass;fi
 			f=bypass ;;
 		chnroute)
 			"$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv"$v" -o "cn$v" >/dev/null || return 1
@@ -268,7 +268,7 @@ cleanup_slot() (
 	for family in 6 4;do
 		select_family "$family" && dual_table guard del || exit 1
 	done
-	for item in "FSH4_${key}_s"*.owned "FSH6_${key}_s"*.owned "fss_"*"_${slot_tag}.owned"; do
+	for item in "fss_"*"_${slot_tag}.owned"; do
 		[ -f "$item" ] || continue
 		regular "$item" && ipset destroy "${item%.owned}" && rm "$item" || exit 1
 		set_cnt=$((set_cnt+1))
@@ -637,8 +637,8 @@ host_smartdns() (
 	smartdns_write_nocache_domains "$PWD/nocache.txt"
 	cache_base="${root}/smartdns_${smrt_mode}.cache"
 	{
-		echo "bind $addr:1053"
-		echo "bind-tcp $addr:1053"
+		echo "bind 0.0.0.0:1053"
+		echo "bind-tcp 0.0.0.0:1053"
 		echo "log-file $PWD/smart.log"
 		echo 'log-level error'
 		[ -s "$PWD/fss_hosts" ] && echo "hosts-file $PWD/fss_hosts"
@@ -822,11 +822,11 @@ render_dns() {
 	host_generate_hosts
 	host_prepare_airport_dns || return 1
 	if [ "$(jq -r .capabilities.dnsPlan snapshot)" = smartdns ];then
-		eng_log "生成smartdns运行时配置（监听 ${addr}:1053）..."
+		eng_log "生成smartdns运行时配置（监听 0.0.0.0:1053）..."
 		host_smartdns "$v6"
 		return $?
 	fi
-	eng_log "生成chinadns-ng运行时配置（监听 ${addr}:1053）..."
+	eng_log "生成chinadns-ng运行时配置（监听 0.0.0.0:1053）..."
 	china=$(upstreams china) && trust=$(upstreams trust) || return 1
 	jq -e '.xrayLists.blackDomains|length>0' snapshot >/dev/null && black=",black"
 	chng_mode=$(dbus get ss_basic_chng 2>/dev/null)
@@ -931,7 +931,7 @@ render_dns() {
 		[ -n "$node_dnl" ] && has_node=1
 	fi
 	{
-		echo "bind-addr $addr"
+		echo "bind-addr 0.0.0.0"
 		echo "bind-port 1053"
 		echo "proxy-server socks5://127.0.0.1:23456"
 		echo "proxy-group gfw$black"
@@ -1013,8 +1013,7 @@ project_material() (
 	if slot_is_standalone .; then
 		cp "$material/standalone.json" standalone.json || exit 1
 	else
-		jq -ce --arg ip "$addr" '
-			(.inbounds[]|select(.listen=="0.0.0.0")|.listen)=$ip' "$material/xray.json" >xray.json || exit 1
+		cp "$material/xray.json" xray.json || exit 1
 	fi
 	mkdir dual ondemand &&
 		mv "$material"/dual.json "$material"/v[46].*.add "$material"/v[46].*.del dual/ &&
@@ -1044,7 +1043,7 @@ project_material() (
 		jq -er '.inbounds[]|. as $i|
 			(if .tag=="socks-in" or .tag=="api-in" then ["tcp"]
 			else (.settings.network|split(",")) end)[] as $proto |
-			[$i.port,$proto,(if $i.listen=="::" then "6" else "4" end)]|@tsv' xray.json >ports || exit 1
+			[$i.port,$proto,(if $i.listen=="::" then "6" elif $i.listen=="0.0.0.0" then "" else "4" end)]|@tsv' xray.json >ports || exit 1
 	fi
 )
 
@@ -1189,7 +1188,7 @@ launch() (
 			dual_table filter add && dual_table mangle add && dual_table nat add || exit 1
 	done
 	eng_log "写入iptables规则到nat/mangle/filter表中（${fam_list:-IPv4}，网桥 ${iface}）..."
-	eng_log "开启DNS劫持功能，防止DNS污染（${iface} -> ${addr}:1053）..."
+	eng_log "开启DNS劫持功能，防止DNS污染（LAN/VPN -> 0.0.0.0:1053）..."
 )
 
 probe_dns() {
@@ -1249,7 +1248,7 @@ verify() (
 			regular "$item.owned" && grep -Fxq "$item" live || exit 1
 		done <"v$family.sets"
 		if [ "$f_udp" = true ];then
-			ip "-$family" rule show | grep '^10146:' | grep -F "$iface" | grep -q '346' &&
+			ip "-$family" rule show | grep '^10146:' | grep -q '346' &&
 				ip "-$family" route show table 346 | grep -q 'local .*dev lo' || exit 1
 		fi
 	done
