@@ -2070,8 +2070,8 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/client_function.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
-<script src="/res/ss-admin.js?v=12"></script>
-<script src="/res/ss-shunt-page.js?v=s06.1"></script>
+<script src="/res/ss-admin.js?v=13"></script>
+<script src="/res/ss-shunt-page.js?v=s06.2"></script>
 <style>
 #tablet_6 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2 {width:100%;min-width:0;isolation:isolate}

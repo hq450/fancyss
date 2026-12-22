@@ -87,19 +87,22 @@ def exercise(tmp, dual):
     assert (tmp/"db/ss_basic_status").read_text()=="1"
     assert call("loadProfiles")["ok"]
     assert not list(tmp.glob("fss-owner.*"))
-    # Reproduce the latency-test callback on a live profile. The legacy
-    # resolver must not start or restart dnsmasq on the host's behalf.
-    source=(tmp/"ss/ssconfig.sh").read_text()
-    start=source.index("refresh_node_direct_dns() {")
-    body=source[start:source.index("\n}",start)+2]
+    # Reproduce the latency-test callback on a live profile. The refreshed
+    # node direct DNS helper must not start or restart dnsmasq on the host's behalf.
+    source=(tmp/"scripts/ss_shunt_host.sh").read_text()
+    start=source.index("host_refresh_node_direct_dns() (")
+    body=source[start:source.index("\n)",start)+2]
     command(body + """
-ss_basic_enable=1
-ss_basic_dns_plan=1
 FSS_NODE_DIRECT_RETRY_FILE="$PWD/test.pending"
+FSS_NODE_DIRECT_RUNTIME_FILE="$PWD/runtime.txt"
+FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE="$PWD/airport.txt"
+FSS_NODE_DIRECT_RUNTIME_OTHER_FILE="$PWD/other.txt"
+FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE="$PWD/airport_dns.txt"
 touch test.pending
-refresh_node_direct_domain_file() { touch refreshed; }
+fss_refresh_node_direct_cache() { touch refreshed; }
+fss_sync_node_direct_runtime() { touch synced; }
 fss_require_base_dns() { exit 71; }
-refresh_node_direct_dns && test -f refreshed && test ! -f test.pending
+host_refresh_node_direct_dns && test -f refreshed && test -f synced && test ! -f test.pending
 """)
     def control(op):
         run("busybox","sh",tmp/"ss/ssconfig.sh",op)

@@ -579,16 +579,19 @@ hot_add_outbounds() {
 	local id tag artifact="$HOT_WORK/artifacts" port pid started dependency
 	if [ "${1:-}" = managed ]; then
 		[ -s "$HOT_WORK/missing" ] || return 0
-		: >"$HOT_WORK/add.batch.tags" || return 1
-		while IFS= read -r id; do
-			tag="proxy$id"
-			jq -e --arg t "$tag" '.outbounds[]|select(.tag==$t)' "$HOT_WORK/next.json" >"$HOT_WORK/add.one.json" || return 1
-			jq -r '(.proxySettings.tag, .streamSettings.sockopt.dialerProxy) | strings | select(length>0)' "$HOT_WORK/add.one.json" >"$HOT_WORK/deps" || return 1
-			while IFS= read -r dependency; do
-				grep -Fxq "$dependency" "$HOT_WORK/before.tags" || grep -Fxq "$dependency" "$HOT_WORK/add.batch.tags" || return 1
-			done <"$HOT_WORK/deps"
-			echo "$tag" >>"$HOT_WORK/add.batch.tags" || return 1
-		done <"$HOT_WORK/missing"
+		jq -er --rawfile missing "$HOT_WORK/missing" --rawfile before "$HOT_WORK/before.tags" '
+			($before | split("\n") | map(select(length>0))) as $base |
+			($missing | split("\n") | map(select(length>0) | "proxy"+.)) as $tags |
+			(.outbounds | INDEX(.tag)) as $map |
+			reduce $tags[] as $t ({seen:$base, out:[]};
+				.seen as $seen |
+				($map[$t] // error("missing_outbound")) as $ob |
+				([$ob.proxySettings.tag, $ob.streamSettings.sockopt.dialerProxy] | map(strings | select(length>0))) as $deps |
+				if all($deps[]; . as $d | ($seen | index($d) != null)) then
+					{seen: ($seen + [$t]), out: (.out + [$t])}
+				else error("missing_dependency") end) |
+			.out[]
+		' "$HOT_WORK/next.json" >"$HOT_WORK/add.batch.tags" || return 1
 		jq -es '{outbounds:.}' "$HOT_WORK/additions" >"$HOT_WORK/add.json" || return 1
 		# Record intent before RPC for every tag in the batch: a partial failure
 		# may still have registered earlier outbounds in the batch.
@@ -766,20 +769,25 @@ hot_prune_single_mode_old_outbounds() {
 	local tag="" old_id="" want_anytls=0 want_obfs=0 ntype="" obfs_mode="" pid=""
 	[ -s "$HOT_WORK/wanted.ids" ] || return 0
 	cp -f "$HOT_WORK/wanted.ids" "$HOT_WORK/keep.ids" 2>/dev/null || return 0
+	: >"$HOT_WORK/pruned.tags" 2>/dev/null || true
 	while IFS= read -r tag; do
 		case "$tag" in proxy[0-9]*) ;; *) continue ;; esac
 		old_id="${tag#proxy}"
 		grep -Fxq "$old_id" "$HOT_WORK/wanted.ids" 2>/dev/null && continue
 		if hot_remove_outbound_confirmed "$tag"; then
 			sed -i "/^${tag} /d" "$HOT_WORK/new.stamps" 2>/dev/null || true
-			if jq --arg t "$tag" '.outbounds = [.outbounds[] | select(.tag != $t)]' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
-				hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
-			fi
+			printf '%s\n' "$tag" >>"$HOT_WORK/pruned.tags"
 		else
 			hot_log "移除旧出站 $tag 未获确认，保留其磁盘记录与辅助进程待下次重试。"
 			grep -Fxq "$old_id" "$HOT_WORK/keep.ids" 2>/dev/null || printf '%s\n' "$old_id" >>"$HOT_WORK/keep.ids"
 		fi
 	done <"$HOT_WORK/before.tags"
+	if [ -s "$HOT_WORK/pruned.tags" ] && jq --rawfile rm "$HOT_WORK/pruned.tags" '
+		($rm | split("\n") | map(select(length>0))) as $drop |
+		.outbounds = [.outbounds[] | select((.tag as $t | $drop | index($t)) == null)]
+	' "$XRAY_CONFIG" >"$HOT_WORK/pruned.json" 2>/dev/null; then
+		hot_copy "$HOT_WORK/pruned.json" "$XRAY_CONFIG" || true
+	fi
 
 	# Determine if any kept outbound (wanted or failed-to-remove) still needs anytls or obfs-local.
 	while IFS= read -r old_id; do

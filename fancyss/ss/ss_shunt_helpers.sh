@@ -18,9 +18,9 @@ h_binary() {
 
 # A missing PID is harmless on removal. An unproved owner is not.
 h_check() {
-	local op="$1" entry="$2" proto gen file pid ticks bin cfg port n
-	read -r proto gen file pid ticks <<-EOF
-	$(printf '%s\n' "$entry" | jq -er '[.protocol,.gen,.config,.pid,.ticks]|@tsv')
+	local op="$1" entry="$2" proto gen file pid ticks ports_csv bin cfg port n old_ifs
+	read -r proto gen file pid ticks ports_csv <<-EOF
+	$(printf '%s\n' "$entry" | jq -er '[.protocol,.gen,.config,.pid,.ticks,([.nodes[].port|tostring]|join(","))]|@tsv')
 	EOF
 	case "$pid:$ticks" in :*|*:|*[!0-9:]*) return 1 ;; esac
 	[ "$pid" -gt 1 ] && [ "$ticks" -gt 0 ] || return 1
@@ -42,7 +42,12 @@ h_check() {
 		return 1
 	fi
 	regular "$cfg" || return 1
-	for port in $(printf '%s\n' "$entry" | jq -er '.nodes[].port'); do
+	[ -n "$ports_csv" ] || return 1
+	old_ifs=$IFS
+	IFS=,
+	set -- $ports_csv
+	IFS=$old_ifs
+	for port in "$@"; do
 		[ "$("$proc" owners --proto tcp4 --ports "$port" --pids all --bind local4)" = "$port $pid" ] || return 1
 		# --bind local4 also accepts wildcards. A sidecar must be loopback-only.
 		awk -v p="$(printf '%04X' "$port")" '
@@ -85,12 +90,13 @@ h_clean_dir() {
 }
 
 h_gc() {
-	local dir
+	local dir keep_dirs=""
+	if [ -f helpers.json ]; then
+		keep_dirs=$(jq -r '[.gen, .active[].gen, .retiring[].gen] | map(select(type=="string" and length>0)) | unique | join(" ")' helpers.json 2>/dev/null) || return 1
+	fi
 	for dir in h-[0-9]*; do
 		[ -d "$dir" ] && private_dir "$dir" && regular "$dir/owner" && [ "$(cat "$dir/owner")" = "$id" ] || continue
-		if [ -f helpers.json ]; then
-			jq -e --arg d "$dir" '([.gen,.active[].gen,.retiring[].gen] | index($d))==null' helpers.json >/dev/null || continue
-		fi
+		case " $keep_dirs " in *" $dir "*) continue ;; esac
 		h_clean_dir "$dir" || return 1
 	done
 }
@@ -177,19 +183,25 @@ h_stage() {
 		($l.maxSidecarProcesses==null or ($peak|length)<=$l.maxSidecarProcesses)
 	' "$gen/material/runtime.json" >/dev/null || fail peak_quota 65
 	: >"$gen/new" && : >"$gen/stage" || exit 70
-	jq -c '.groups[]' "$gen/material/runtime.json" >"$gen/rows" || exit 70
-	while IFS= read -r entry; do
-		if [ "$(echo "$entry" | jq -r .reused)" = true ]; then
-			file=$(echo "$entry" | jq -er .config) || fail invalid_reuse 70
-			entry=$(echo "$entry" | jq -ce --slurpfile prev "$gen/leases" '
-				. as $new | $prev[] | select(.key==$new.key and .digest==$new.digest) |
-				.nodes=$new.nodes | .reused=true | del(.after)') || fail invalid_reuse 70
-			previous=$(echo "$entry" | jq -er '.gen+"/material/"+.config') || fail invalid_reuse 70
+	local reused tab
+	tab=$(printf '\t')
+	jq -r --slurpfile prev "$gen/leases" '
+		.groups[] |
+		if .reused then
+			. as $new |
+			([ $prev[] | select(.key==$new.key and .digest==$new.digest) ] |
+				if length != 1 then error("invalid_reuse") else .[0] end) as $old |
+			($old | .nodes=$new.nodes | .reused=true | del(.after)) as $resolved |
+			["true", ($new.protocol//""), $new.config, (($new.nodes[0].port//0)|tostring), ($resolved.gen+"/material/"+$resolved.config), ($resolved|tojson)] | @tsv
+		else
+			["false", .protocol, .config, (.nodes[0].port|tostring), "-", (.|tojson)] | @tsv
+		end
+	' "$gen/material/runtime.json" >"$gen/rows" || fail invalid_reuse 70
+	while IFS="$tab" read -r reused proto file port previous entry; do
+		[ -n "$reused" ] || continue
+		if [ "$reused" = true ]; then
 			cmp -s "$gen/material/$file" "$previous" || fail helper_config_changed 75
 		else
-			read -r proto file port <<-EOF
-			$(echo "$entry"|jq -er '[.protocol,.config,.nodes[0].port]|@tsv')
-			EOF
 			bin=$(h_binary "$proto") || fail unknown_process 70
 			cfg="$root/$gen/material/$file"
 			regular "$cfg" || fail bad_material 70
@@ -200,7 +212,7 @@ h_stage() {
 			ticks=$(h_start "$pid")
 			[ -n "$ticks" ] || fail start_failed 69
 			if type eng_log >/dev/null 2>&1; then eng_log "启动辅助代理进程 ${proto}（本地 127.0.0.1:${port}，PID ${pid}）..."; fi
-			entry=$(echo "$entry"|jq -ce --arg gen "$gen" --arg ticks "$ticks" --argjson pid "$pid" \
+			entry=$(printf '%s\n' "$entry" | jq -ce --arg gen "$gen" --arg ticks "$ticks" --argjson pid "$pid" \
 				'.+{gen:$gen,ticks:$ticks,pid:$pid}') || exit 70
 			printf '%s\n' "$entry" >>"$gen/new" || exit 70
 			# TUIC connects before opening its listener. Give only newly

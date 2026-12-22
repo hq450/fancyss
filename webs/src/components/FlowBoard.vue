@@ -51,7 +51,6 @@ const emit = defineEmits([
   'edit-default',
   'move-outbound',
   'open-node-editor',
-  'query-ref',
 ]);
 
 const outboundKey = target => resolveOutboundKey(target, props.nodes, props.currentNode);
@@ -1505,13 +1504,6 @@ watch(
                 <span v-if="ob.kind === 'main'" class="fss-out-main-tag" title="动态跟随当前主节点">主</span>
                 <span class="fss-out-name" :title="ob.label">{{ ob.label }}</span>
                 <span v-if="ob.pausedOnly" class="fss-out-paused-tag" title="当前仅被已暂停规则引用">暂停引用</span>
-                <button
-                  v-if="ob.kind === 'node' || ob.kind === 'main'"
-                  type="button"
-                  class="fss-out-ref-btn"
-                  title="查看全屋哪些设备与规则引用了此节点"
-                  @click.stop="emit('query-ref', ob.referenceKey)"
-                >引用</button>
               </div>
 
               <div v-if="ob.kind === 'block'" class="fss-out-desc">
@@ -2256,25 +2248,6 @@ watch(
   color: var(--fss-text-3);
   font-size: 9.5px;
 }
-.fss-out-ref-btn {
-  opacity: 0;
-  margin-left: auto;
-  flex: none;
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
-  color: var(--fss-text-2);
-  border-radius: 4px;
-  padding: 0 5px;
-  height: 16px;
-  font-size: 9.5px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: opacity 0.14s ease;
-}
-.fss-out-card:hover .fss-out-ref-btn,
-.fss-out-ref-btn:focus-visible {
-  opacity: 1;
-}
 .fss-ktag {
   margin-left: auto;
   padding: 0 4px;
@@ -2667,9 +2640,6 @@ watch(
   .fss-out-subrow {
     flex-wrap: wrap;
     gap: 3px;
-  }
-  .fss-out-ref-btn {
-    display: none;
   }
 }
 @container (max-width: 330px) {

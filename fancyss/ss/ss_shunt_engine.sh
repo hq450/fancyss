@@ -1044,11 +1044,15 @@ project_material() (
 )
 
 prepare_slot() (
-	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t
+	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t v4_ok v6_ok f_ok
 	mkdir "$slot" && cd "$slot" && echo "$key" >owner && echo "$iface $addr" >ingress || exit 1
 	project_material "$material" "$key" "$root/request.json" || exit 1
+	read -r v4_ok v6_ok <<-EOF
+	$(jq -r '[(.v4!=null),(.v6!=null)]|@tsv' dual/dual.json)
+	EOF
 	for family in 4 6;do
-		jq -e ".v$family!=null" dual/dual.json >/dev/null || continue
+		if [ "$family" = 4 ]; then f_ok=$v4_ok; else f_ok=$v6_ok; fi
+		[ "$f_ok" = true ] || continue
 		make_sets "$family" || exit 1
 		for t in guard filter mangle nat;do dual_table "$t" check || exit 1;done
 	done
@@ -1067,9 +1071,10 @@ listeners() {
 	local pid ticks port proto af dns_wait=3500 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=3500
 	if slot_is_standalone .; then
 		core_bin=$(slot_core_bin .) || return 1
-		core_proto=$(jq -r '.protocol // ""' core.json 2>/dev/null)
-		socks_port=$(jq -r '.socksPort // 23456' core.json 2>/dev/null)
-		redir_port=$(jq -r '.redirPort // 0' core.json 2>/dev/null)
+		read -r core_proto socks_port redir_port <<-EOF
+		$(jq -r '[(.protocol // "-"), (.socksPort // 23456), (.redirPort // 0)] | @tsv' core.json 2>/dev/null)
+		EOF
+		[ "$core_proto" != "-" ] || core_proto=""
 		[ "$core_proto" != tuic ] || core_wait=10000
 		owned core.worker "$core_bin" "$PWD/standalone.json" && read -r pid ticks <core.worker || return 1
 		"$proc" wait --pid "$pid" --proto tcp4 --port "$socks_port" --timeout-ms "$core_wait" >/dev/null || return 1
@@ -1106,11 +1111,10 @@ launch() (
 	dns_name=chinadns-ng
 	[ ! -f smart ] || dns_name=smartdns
 	if slot_is_standalone .; then
-		core_proto=$(jq -er '.protocol' core.json) || exit 1
-		socks_port=$(jq -r '.socksPort // 23456' core.json)
-		redir_port=$(jq -r '.redirPort // 0' core.json)
-		core_udp=$(jq -r '.udp // false' core.json)
-		core_v6=$(jq -r '.ipv6 // false' core.json)
+		read -r core_proto socks_port redir_port core_udp core_v6 <<-EOF
+		$(jq -er '[.protocol, (.socksPort // 23456), (.redirPort // 0), (.udp // false), (.ipv6 // false)] | @tsv' core.json)
+		EOF
+		[ -n "$core_proto" ] || exit 1
 		core_lbl=$(slot_core_label .)
 		[ "$core_proto" != tuic ] || core_wait=10000
 		case "$core_proto" in
@@ -1204,16 +1208,21 @@ probe() {
 
 verify() (
 	local probe_mode="${1:-full}" key="${id%?}$active" family xt prefix addrtype all n item t
+	local v4_ok v6_ok has_listeners v4_udp v6_udp f_ok f_udp
 	private_dir "$active" && cd "$active" && [ "$(cat owner)" = "$key" ] &&
 		[ "$(cat ingress)" = "$iface $addr" ] &&
 		jq -e --slurpfile current snapshot '.snapshot==$current[0]' "$source_file" >/dev/null &&
 		md5sum -c files.md5 >/dev/null && listeners || exit 1
+	read -r v4_ok v6_ok has_listeners v4_udp v6_udp <<-EOF
+	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true)] | @tsv' dual/dual.json)
+	EOF
 	for family in 4 6;do
-		jq -e ".v$family!=null" dual/dual.json >/dev/null || continue
+		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; else f_ok=$v6_ok; f_udp=$v6_udp; fi
+		[ "$f_ok" = true ] || continue
 		select_family "$family" || exit 1
 		dual_list "$xt" nat PREROUTING | grep -Fq "${prefix}_N" || exit 1
 		dual_list "$xt" mangle PREROUTING | grep -Fq "${prefix}_M" || exit 1
-		if jq -e '(.listeners // []) | length > 0' dual/dual.json >/dev/null; then
+		if [ "$has_listeners" = true ]; then
 			dual_list "$xt" filter INPUT | grep -Fq "${prefix}_I" || exit 1
 		else
 			dual_list "$xt" filter "${prefix}_I" >/dev/null || exit 1
@@ -1223,7 +1232,7 @@ verify() (
 		while read -r n item; do
 			regular "$item.owned" && grep -Fxq "$item" live || exit 1
 		done <"v$family.sets"
-		if jq -e ".v$family.udpRoute" dual/dual.json >/dev/null;then
+		if [ "$f_udp" = true ];then
 			ip "-$family" rule show | grep '^10146:' | grep -F "$iface" | grep -q '346' &&
 				ip "-$family" route show table 346 | grep -q 'local .*dev lo' || exit 1
 		fi
@@ -1468,10 +1477,12 @@ slot=a
 cleanup_slot "$slot" && fss_shunt_helpers helpers-abort cold || exit 1
 jq -ce .snapshot "$source_file" >request.json || exit 1
 if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
-	eng_mode=$(jq -r '.mainMode // 2' request.json 2>/dev/null || echo 2)
-	eng_main=$(jq -r '.mainId as $m | (([.nodes[]? | select(.id==$m)][0].name) // ("节点#" + ($m // "")))' request.json 2>/dev/null || echo "未知")
-	eng_v6=$(jq -r 'if .proxyIpv6 then "开启" else "关闭" end' request.json 2>/dev/null || echo "关闭")
-	eng_devs=$(jq -r '[.profiles.devices[]? | select(.enabled != false)] | length' request.json 2>/dev/null || echo 0)
+	read -r eng_mode eng_v6 eng_devs <<-EOF
+	$(jq -r '[(.mainMode // 2), (if .proxyIpv6 then "开启" else "关闭" end), ([.profiles.devices[]? | select(.enabled != false)] | length)] | @tsv' request.json 2>/dev/null)
+	EOF
+	[ -n "$eng_mode" ] || eng_mode=2
+	[ -n "$eng_v6" ] || eng_v6="关闭"
+	[ -n "$eng_devs" ] || eng_devs=0
 	eng_dev_note=""
 	[ "${eng_devs:-0}" -le 0 ] 2>/dev/null || eng_dev_note="，专属设备分流：${eng_devs}台"
 	eng_log "代理模式：$(eng_mode_label "$eng_mode")，IPv6代理：${eng_v6}${eng_dev_note}，网桥：${iface}"

@@ -68,7 +68,6 @@ const emit = defineEmits([
   'move-device',
   'pause-conflict-card',
   'open-node-editor',
-  'query-ref',
 ]);
 
 const noRules = Object.freeze([]);
@@ -349,7 +348,6 @@ function updateGate(patch) {
         @edit-default="emit('edit-default')"
         @move-outbound="emit('move-outbound', $event)"
         @open-node-editor="emit('open-node-editor', $event)"
-        @query-ref="emit('query-ref', $event)"
       />
     </div>
   </div>

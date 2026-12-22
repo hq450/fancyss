@@ -202,7 +202,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.1')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.2')
 		]).then(function () {
 			// ASUS httpd can return 404 for a CSS path with a query.
 			// Verify an in-sheet marker even when the cache key is stable.
@@ -220,6 +220,217 @@
 		});
 		return assetLoading;
 	}
+	function escHtml(s) {
+		if (typeof w.htmlEscape === 'function') return w.htmlEscape(s);
+		return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+			return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+		});
+	}
+	var hotToast = null, hotToastStartedAt = 0, hotToastHtml = '', hotToastStepEl = null;
+	function hideHotToast() {
+		if (hotToast != null && w.layer) { try { w.layer.close(hotToast); } catch (_) {} }
+		hotToast = null; hotToastHtml = ''; hotToastStepEl = null;
+	}
+	function showHotToast(opts) {
+		if (!w.layer || !opts) return;
+		var running = !!opts.running;
+		var title = String(opts.title || (running ? '正在热更新高级分流' : '高级分流已热更新'));
+		var step = String(opts.step || '');
+		var detail = String(opts.detail || '');
+		if (running && hotToast == null) hotToastStartedAt = (w.performance && w.performance.now) ? w.performance.now() : Date.now();
+		if (!hotToastStartedAt) hotToastStartedAt = (w.performance && w.performance.now) ? w.performance.now() : Date.now();
+		var html = '<div class="fss-notice" role="status"><span class="fss-notice-icon ' +
+			(running ? 'is-busy' : 'is-done') + '" aria-hidden="true"></span><div class="fss-notice-body">' +
+			'<div class="fss-notice-heading"><div class="fss-notice-title">' + escHtml(title) +
+			'</div><span class="fss-notice-elapsed" role="timer" aria-live="off" title="本次操作用时">0 秒</span></div>';
+		if (running) html += '<div class="fss-notice-detail fss-notice-step"></div>';
+		else if (detail) html += '<div class="fss-notice-detail">' + escHtml(detail) + '</div>';
+		html += '</div></div>';
+		if (html === hotToastHtml && hotToast != null) {
+			if (hotToastStepEl && hotToastStepEl.textContent !== step) hotToastStepEl.textContent = step;
+			return;
+		}
+		hotToastHtml = html;
+		if (hotToast != null) { try { w.layer.close(hotToast); } catch (_) {} hotToast = null; }
+		var clockTimer = null;
+		hotToast = w.layer.msg(html, {
+			skin: 'fss-apply-toast', icon: -1, maxWidth: 0, time: running ? 0 : 4000,
+			shade: [1, running ? 'rgba(11,18,25,.22)' : 'rgba(11,18,25,.10)'],
+			success: function (layero, index) {
+				var shade = el('layui-layer-shade' + index);
+				if (shade) shade.classList.add(running ? 'fss-notice-shade-busy' : 'fss-notice-shade-done');
+				var clock = layero[0] && layero[0].querySelector('.fss-notice-elapsed');
+				function updateClock() {
+					if (!clock) return;
+					var now = (w.performance && w.performance.now) ? w.performance.now() : Date.now();
+					var seconds = Math.max(0, Math.floor((now - hotToastStartedAt) / 1000));
+					clock.textContent = !running && seconds === 0 ? '<1 秒' : seconds + ' 秒';
+				}
+				updateClock();
+				hotToastStepEl = layero[0] && layero[0].querySelector('.fss-notice-step');
+				if (hotToastStepEl) hotToastStepEl.textContent = step;
+				if (running) clockTimer = setInterval(updateClock, 1000);
+			},
+			end: function () {
+				if (clockTimer != null) clearInterval(clockTimer);
+				if (!running) { hotToast = null; hotToastHtml = ''; hotToastStepEl = null; hotToastStartedAt = 0; }
+			}
+		});
+	}
+	var logWs = null, logTimer = null, logCloseTimer = null, logActive = false, logStale = null, logSawFresh = false, logOpenedAt = 0;
+	function readLogOnce() {
+		return new Promise(function (resolve) {
+			if (canUseWsMonitor()) {
+				var s, lines = [], done = false;
+				var t = setTimeout(function () { end(null); }, 4000);
+				function end(text) {
+					if (done) return;
+					done = true; clearTimeout(t);
+					if (s) { s.onopen = s.onmessage = s.onend = s.onerror = s.onclose = null; try { s.close(); } catch (_) {} }
+					if (text !== null) resolve(text);
+					else w.fssAdminRead('log-plugin', { timeout: 5000, silentAuth: true, success: resolve, error: function () { resolve(''); } });
+				}
+				try { s = w.fssAdminSocket(); } catch (_) { end(null); return; }
+				s.onopen = function () { try { s.send('log-plugin'); } catch (_) { end(null); } };
+				s.onmessage = function (ev) { lines.push(String(ev.data || '')); };
+				s.onend = function () { end(lines.join('\n')); };
+				s.onerror = s.onclose = function () { end(lines.length ? lines.join('\n') : null); };
+				return;
+			}
+			w.fssAdminRead('log-plugin', { timeout: 5000, silentAuth: true, success: resolve, error: function () { resolve(''); } });
+		});
+	}
+	function applyRestartLogText(raw) {
+		var area = el('log_content3');
+		if (!area || !raw) return false;
+		if (!logSawFresh) {
+			if (logStale === null && raw.indexOf('XU6J03M6') !== -1 && (Date.now() - logOpenedAt) < 1500) {
+				logStale = raw;
+				return false;
+			}
+			if (logStale !== null && raw === logStale) return false;
+			logSawFresh = true;
+			logStale = null;
+		}
+		var clean = raw.replace(/^XU6J03M6$/gm, '').trim();
+		if (clean) {
+			area.value = clean;
+			area.scrollTop = area.scrollHeight;
+		}
+		return true;
+	}
+	function stopRestartLogPoll() {
+		logActive = false;
+		if (logTimer != null) { clearTimeout(logTimer); logTimer = null; }
+		if (logCloseTimer != null) { clearTimeout(logCloseTimer); logCloseTimer = null; }
+		if (logWs) {
+			var s = logWs; logWs = null;
+			s.onopen = s.onmessage = s.onend = s.onerror = s.onclose = null;
+			try { s.close(); } catch (_) {}
+		}
+	}
+	function closeRestartLogOverlay() {
+		if (logCloseTimer != null) { clearTimeout(logCloseTimer); logCloseTimer = null; }
+		var bar = el('LoadingBar');
+		if (bar) bar.style.visibility = 'hidden';
+		var html = d.getElementsByTagName('html')[0];
+		if (html) html.style.overflow = '';
+		var okInput = el('ok_button1');
+		if (okInput && typeof w.hideSSLoadingBar === 'function') okInput.onclick = w.hideSSLoadingBar;
+	}
+	function openRestartLog(mode) {
+		hideHotToast();
+		stopRestartLogPoll();
+		if (typeof w.showSSLoadingBar !== 'function' || !el('log_content3')) return false;
+		logActive = true; logStale = null; logSawFresh = false; logOpenedAt = Date.now();
+		if (w.db_ss) w.db_ss.ss_basic_action = String(mode) === '7' ? '28' : String(mode || '2');
+		w.showSSLoadingBar();
+		var okBtn = el('ok_button'), restartBtn = el('ss_apply_restart'), area = el('log_content3');
+		if (okBtn) okBtn.style.display = 'none';
+		if (restartBtn) restartBtn.style.display = 'none';
+		area.value = '正在应用高级分流配置（需要受控重启服务）…';
+		function pollHttp() {
+			if (!logActive) return;
+			w.fssAdminRead('log-plugin', {
+				timeout: 5000, silentAuth: true,
+				success: function (raw) {
+					if (!logActive) return;
+					applyRestartLogText(raw);
+					logTimer = setTimeout(pollHttp, 300);
+				},
+				error: function () { if (logActive) logTimer = setTimeout(pollHttp, 500); }
+			});
+		}
+		if (canUseWsMonitor()) {
+			var buf = [];
+			try {
+				logWs = w.fssAdminSocket();
+				logWs.onopen = function () {
+					if (!logActive || !logWs) return;
+					buf = [];
+					try { logWs.send('log-plugin'); } catch (_) { stopRestartLogPoll(); logActive = true; pollHttp(); }
+				};
+				logWs.onmessage = function (ev) { if (logActive) buf.push(String(ev.data || '')); };
+				logWs.onend = function () {
+					if (!logActive || !logWs) return;
+					applyRestartLogText(buf.join('\n'));
+					buf = [];
+					logTimer = setTimeout(function () {
+						if (!logActive || !logWs) return;
+						try { logWs.send('log-plugin'); } catch (_) { pollHttp(); }
+					}, 250);
+				};
+				logWs.onerror = logWs.onclose = function () {
+					if (!logActive) return;
+					logWs = null;
+					logTimer = setTimeout(pollHttp, 300);
+				};
+			} catch (_) {
+				logWs = null;
+				pollHttp();
+			}
+		} else {
+			pollHttp();
+		}
+		return true;
+	}
+	function finishRestartLog(ok, note) {
+		var wasOpen = logActive || (el('LoadingBar') && el('LoadingBar').style.visibility === 'visible');
+		stopRestartLogPoll();
+		if (!wasOpen || !el('log_content3')) return;
+		readLogOnce().then(function (raw) {
+			var area = el('log_content3');
+			if (area) {
+				if (raw && (logSawFresh || raw !== logStale)) {
+					var clean = raw.replace(/^XU6J03M6$/gm, '').trim();
+					if (clean) area.value = clean;
+				}
+				if (note) area.value = (area.value ? area.value + '\n' : '') + note;
+				area.scrollTop = area.scrollHeight;
+			}
+			var okBtn = el('ok_button'), okInput = el('ok_button1'), restartBtn = el('ss_apply_restart');
+			if (restartBtn) restartBtn.style.display = 'none';
+			if (okBtn) okBtn.style.display = '';
+			if (okInput) {
+				okInput.onclick = closeRestartLogOverlay;
+				if (ok) {
+					var left = 5;
+					(function tick() {
+						if (!el('LoadingBar') || el('LoadingBar').style.visibility !== 'visible') {
+							closeRestartLogOverlay();
+							return;
+						}
+						if (left <= 0) { closeRestartLogOverlay(); return; }
+						okInput.value = '自动关闭（' + left + '）';
+						left--;
+						logCloseTimer = setTimeout(tick, 1000);
+					})();
+				} else {
+					okInput.value = '关闭';
+				}
+			}
+		});
+	}
 	function ensureBridge() {
 		if (bridge) return bridge;
 		var app = w.FssShuntV2;
@@ -234,7 +445,13 @@
 				if (queued) { queued = false; save(); }
 				if (!wsReadyOnce && canUseWsMonitor()) { wsReadyOnce = true; activity(0); }
 			},
-			openNodeEditor: function (id) { if (w.open_node_card_editor) w.open_node_card_editor(id); }
+			openNodeEditor: function (id) { if (w.open_node_card_editor) w.open_node_card_editor(id); },
+			ui: {
+				showHotToast: showHotToast,
+				hideHotToast: hideHotToast,
+				openRestartLog: openRestartLog,
+				finishRestartLog: finishRestartLog
+			}
 		});
 		if (created.bridgeVersion !== 2 || created.profileSchemaVersion !== 2 || created.isMock) throw Error('配置桥版本不兼容。');
 		bridge = created;
@@ -302,8 +519,8 @@
 			}
 			return false;
 		}
-		if(!editor){queued=true; notice('正在加载高级分流，完成后将预览更改。');return true;}
-		try { check(); notice(''); editor.preview(); } catch(e){notice(e.message);}
+		if(!editor){queued=true; notice('正在加载高级分流，完成后将应用更改。');return true;}
+		try { check(); notice(''); if (editor.apply) editor.apply(); else editor.preview(); } catch(e){notice(e.message);}
 		return true;
 	}
 	var removing = false;

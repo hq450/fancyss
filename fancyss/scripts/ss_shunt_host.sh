@@ -920,10 +920,19 @@ txn_catalog_launch() {
 }
 
 host_run_plan() {
-	local phase
-	if jq -e '.tier==4' confirmed.host >/dev/null; then
+	local tier="${1:-4}" phase
+	if [ "$tier" = 4 ]; then
 		phase=$(tier_clock)
-		host_engine replace "$ingress" "$PWD/next" && txn_mark restart || return 1
+		if [ "${host_apply_log:-0}" = 1 ]; then
+			(
+				FSS_HOST_VERBOSE_LOG=1
+				export FSS_HOST_VERBOSE_LOG
+				host_banner restart
+				host_engine replace "$ingress" "$PWD/next"
+			) >>/tmp/upload/ss_log.txt 2>&1 && txn_mark restart || return 1
+		else
+			host_engine replace "$ingress" "$PWD/next" && txn_mark restart || return 1
+		fi
 		printf 'restart %s\n' "$(( $(tier_clock)-phase ))" >execution
 	else
 		host_engine inplace "$ingress" "$PWD/next" "$txn_id" "$txn_dir"
@@ -972,16 +981,19 @@ host_apply() (
 	tier_plan host.plan old.options next.options host.facts >confirmed.host || exit 1
 	# A missing API or worker cannot raise the confirmed impact ceiling.
 	# Keep the draft and require an explicit restart in that case.
-	local ceiling=host.plan
+	local ceiling=host.plan ceil_ok=false apply_tier=4 steps_len=0
 	[ ! -f preview ] || ceiling=preview
-	if ! jq -e --slurpfile approved "$ceiling" '.tier <= $approved[0].tier' confirmed.host >/dev/null;then
+	read -r ceil_ok apply_tier steps_len <<-EOF
+	$(jq -r --slurpfile approved "$ceiling" '[(.tier <= $approved[0].tier), .tier, (.steps|length)] | @tsv' confirmed.host)
+	EOF
+	if [ "$ceil_ok" != true ];then
 		jq -cn --arg id "$rid" '{ok:false,requestId:$id,done:true,status:"conflict",
 			message:"运行环境已变化，已保留草稿。请重新预览或手动重启。"}' >runtime.result
 		exit $?
 	fi
 	# Keep enough room for transaction metadata. Large candidates also
 	# reserve rollback space in the engine before the first live mutation.
-	if jq -e '.tier<4 and (.steps|length)>0' confirmed.host >/dev/null;then
+	if [ "$apply_tier" -lt 4 ] && [ "$steps_len" -gt 0 ];then
 		local free
 		free=$(fss_free_kb /tmp/fancyss-host) || exit 1
 		if [ "$free" -lt 512 ];then
@@ -994,22 +1006,47 @@ host_apply() (
 	fi
 	: >execution
 	txn_backup confirmed.host || rc=$?
-	apply_tier=$(jq -r .tier confirmed.host)
 	case "$apply_tier" in
 	0|1|2) verify_mode=local ;;
 	3) verify_mode=dns ;;
 	*) verify_mode=full ;;
 	esac
+	local host_apply_log=0
+	if [ "$apply_tier" = 4 ] && [ -d /tmp/upload ] && type nvram >/dev/null 2>&1; then
+		host_apply_log=1
+		if ! type echo_date >/dev/null 2>&1; then
+			if [ -r /koolshare/scripts/ss_log.sh ]; then
+				. /koolshare/scripts/ss_log.sh
+			else
+				echo_date() { printf '【%s】: %s\n' "$(date '+%Y%m%d %H:%M:%S')" "$*"; }
+			fi
+		fi
+		: >/tmp/upload/ss_log.txt 2>/dev/null || host_apply_log=0
+	fi
 	case "$rc" in
 	0)
-		if host_run_plan && txn_mark published &&
-			txn_verify candidate "$verify_mode" &&
+		local verify_ok=0
+		if host_run_plan "$apply_tier" && txn_mark published; then
+			if [ "$host_apply_log" = 1 ]; then
+				( FSS_HOST_VERBOSE_LOG=1; export FSS_HOST_VERBOSE_LOG; txn_verify candidate "$verify_mode" ) >>/tmp/upload/ss_log.txt 2>&1 && verify_ok=1
+			else
+				txn_verify candidate "$verify_mode" && verify_ok=1
+			fi
+		fi
+		if [ "$verify_ok" = 1 ] &&
 			jq -c --arg id "$txn_id" '{op:"mark",phase:"verified",requestId:$id,verified:.}' proof |
 				txn_store | jq -e '.ok and .stage=="verified"' >/dev/null &&
 			txn_proven commit >/dev/null && txn_proven ack >/dev/null; then
+			if [ "$host_apply_log" = 1 ]; then
+				( FSS_HOST_VERBOSE_LOG=1; export FSS_HOST_VERBOSE_LOG; host_footer start; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
+			fi
 			txn_finish || exit 1
 		else
-			txn_recover || { dbus set ss_basic_status=0;exit 1; }
+			if [ "$host_apply_log" = 1 ]; then
+				( echo_date "⚠️受控重启未通过核验，正在回滚至原运行配置..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
+			fi
+			txn_recover || { dbus set ss_basic_status=0; [ "$host_apply_log" != 1 ] || ( echo_date "❌回滚未完成，请检查运行状态。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :; exit 1; }
+			[ "$host_apply_log" != 1 ] || ( echo_date "已回滚并恢复原运行配置，草稿已保留。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
 		fi ;;
 	2) ;;
 	*) exit 1 ;;
@@ -1209,18 +1246,59 @@ host_catalog_sync() {
 	esac
 }
 
+host_refresh_node_direct_dns() (
+	local retry_file="${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}"
+	type fss_refresh_node_direct_cache >/dev/null 2>&1 || { [ -r /koolshare/scripts/ss_node_common.sh ] && . /koolshare/scripts/ss_node_common.sh; } || exit 1
+	type fss_sync_node_direct_runtime >/dev/null 2>&1 || { [ -r /koolshare/scripts/ss_base_dns.sh ] && . /koolshare/scripts/ss_base_dns.sh; } || :
+	fss_refresh_node_direct_cache || exit 1
+	if type fss_airport_dns_override_load >/dev/null 2>&1; then
+		fss_airport_dns_override_load >/dev/null 2>&1 || :
+	fi
+	if [ "${AIRPORT_DNS_ACTIVE:-0}" = "1" ]; then
+		if [ -s "${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}" ]; then
+			cp -f "${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}" "${FSS_NODE_DIRECT_RUNTIME_FILE}"
+		else
+			rm -f "${FSS_NODE_DIRECT_RUNTIME_FILE}"
+		fi
+	else
+		rm -f "${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}" "${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}" "${FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE}" >/dev/null 2>&1
+		fss_sync_node_direct_runtime
+	fi
+	rm -f "$retry_file" >/dev/null 2>&1 || :
+)
+
 # Recovery is callable directly at boot, without any browser, PID file
 # from the prior boot or mutable request from an editor.
 host_service() (
 	umask 077
 	local settings_applied=0 catalog_hot=0 catalog_tier=4 catalog_verify_mode=full host_banner_shown=0 ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
 	local FSS_HOST_VERBOSE_LOG=1
-	case "$action" in catalog_sync|reload_chinadns_cache|reload_smartdns_cache|failover) FSS_HOST_VERBOSE_LOG=0 ;; esac
+	case "$action" in catalog_sync|reload_chinadns_cache|reload_smartdns_cache|failover|refresh_node_direct_dns) FSS_HOST_VERBOSE_LOG=0 ;; esac
 	export FSS_HOST_VERBOSE_LOG
-	ledger=$(cd -P /koolshare/configs/fancyss/shunt-ledger && pwd -P) || exit 1
-	txn_dir=$ledger
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock
 	flock -x 8 && flock -x 9 || exit 1
+	if [ "$action" = refresh_node_direct_dns ]; then
+		host_refresh_node_direct_dns
+		exit $?
+	fi
+	if [ ! -d /koolshare/configs/fancyss/shunt-ledger ]; then
+		if [ "$action" = stop ]; then
+			host_banner stop
+			host_pre_stop_hooks
+			host_stop_ipv6_defer_watcher
+			host_stop_aux 1
+			rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
+			host_sync_dnsmasq stop
+			host_sync_cron stop
+			dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+			host_footer stop
+			exit 0
+		fi
+		echo_date "高级分流配置档案未初始化，请重新安装或恢复配置。"
+		exit 1
+	fi
+	ledger=$(cd -P /koolshare/configs/fancyss/shunt-ledger && pwd -P) || exit 1
+	txn_dir=$ledger
 	if [ ! -s "$ledger/state.json" ];then
 		if [ "$action" = catalog_sync ]; then exit 0; fi
 		if [ "$action" = reload_chinadns_cache ]; then host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"; exit $?; fi

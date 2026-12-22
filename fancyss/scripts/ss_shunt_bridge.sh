@@ -235,15 +235,19 @@ bridge_locked() {
 		! bridge_cache_usable || rm -f "$profile_root/view.cache" 2>/dev/null || : ;;
 	esac
 	echo '{"op":"archive-load"}' | bridge_store >archive || return 1
-	if ! jq -e '.ok' archive >/dev/null; then
-		case "$(jq -r .status archive)" in
+	local ar_ok ar_status ar_base_ok ar_same_rev
+	read -r ar_ok ar_status ar_base_ok ar_same_rev <<-EOF
+	$(jq -r --slurpfile r body '[(.ok==true), (.status//""), (.savedRev==$r[0].baseRev), (.appliedRev==.savedRev)] | @tsv' archive)
+	EOF
+	if [ "$ar_ok" != true ]; then
+		case "$ar_status" in
 		missing) bridge_error not_initialized "等待初始化。" ;;
-		corrupted|future_schema) bridge_error "$(jq -r .status archive)" "档案受保护，请检查原件。" ;;
+		corrupted|future_schema) bridge_error "$ar_status" "档案受保护，请检查原件。" ;;
 		*) bridge_error error "档案不可用或存在待恢复事务。" ;;
 		esac
 		return
 	fi
-	if [ "$method" != loadProfiles ] && ! jq -e --slurpfile r body '.savedRev==$r[0].baseRev' archive >/dev/null; then
+	if [ "$method" != loadProfiles ] && [ "$ar_base_ok" != true ]; then
 		bridge_error conflict "另一页面已更新档案，请重新读取。";return
 	fi
 	case "$method" in
@@ -277,7 +281,7 @@ bridge_locked() {
 			return
 		fi
 	else
-		if jq -e '.appliedRev==.savedRev' archive >/dev/null 2>&1; then
+		if [ "$ar_same_rev" = true ]; then
 			echo '{"op":"load","side":"applied"}' | bridge_store >applied && cp applied saved || return 1
 		else
 			echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
@@ -395,8 +399,10 @@ bridge_execute() (
 [ "$#" = 1 ] && fss_admin_token "$1" || exit 1
 job=$profile_root/job-$1
 cd "$job" && [ ! -L "$job" ] && read -r actor <owner && fss_profile_hash "$actor" || exit 1
-rid=$(jq -er .requestId meta) && method=$(jq -er .method meta) &&
-	fss_profile_id "$rid" && fss_profile_method "$method" || exit 1
+read -r rid method <<-EOF
+$(jq -er '[.requestId, .method] | @tsv' meta)
+EOF
+[ -n "$rid" ] && [ -n "$method" ] && fss_profile_id "$rid" && fss_profile_method "$method" || exit 1
 receipt=$profile_root/r-$rid
 bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执行未完成。" >result || exit 1
 # Only the response and a bounded, session-bound receipt survive execution.

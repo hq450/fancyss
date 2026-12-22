@@ -69,12 +69,14 @@ hot_probe_port() {
 }
 
 hot_probe_tag() {
-	local tag="$1" restore_checks="${2:-}" n="${3:-1}" socks port status url="${ss_basic_furl:-}" answer
+	local tag="$1" restore_checks="${2:-}" n="${3:-1}" socks="${4:-}" port status url="${ss_basic_furl:-}" answer
 	case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
 	[ -n "$url" ] || url=$(get_fancyss_default_furl) || return 1
 	case "$url" in http://*|https://*) ;; *) return 1 ;; esac
-	socks=$(jq -er '[.inbounds[]|select(.tag=="socks-in" and .protocol=="socks")|.port] |
-		select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
+	if [ -z "$socks" ]; then
+		socks=$(jq -er '[.inbounds[]|select(.tag=="socks-in" and .protocol=="socks")|.port] |
+			select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
+	fi
 	port=$(hot_probe_port "$n") || return 1
 	jq -e --arg tag "$tag" --argjson p "$port" '
 		.routing.rules = ([{type:"field",ruleTag:"fss_m__stage_probe",inboundTag:["socks-in"],
@@ -94,21 +96,30 @@ hot_probe_tag() {
 }
 
 hot_probe_added() {
-	local tag n=0 mode="${2:-}"
+	local tag n=0 mode="${2:-}" socks="" skip_tags=""
 	[ -s "$HOT_WORK/added" ] || return 0
+	socks=$(jq -er '[.inbounds[]|select(.tag=="socks-in" and .protocol=="socks")|.port] |
+		select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
+	if [ "$mode" = bridge ]; then
+		skip_tags=$(jq -r --rawfile added "$HOT_WORK/added" '
+			. as $root |
+			($added|split("\n")|map(select(length>0))) as $a |
+			($a | map(. as $t | select(
+				all($root.routing.rules[]; .outboundTag != $t) and
+				any($root.outbounds[]; (.tag as $ct | ($a|index($ct)!=null)) and
+					(.streamSettings.sockopt.dialerProxy == $t or .proxySettings.tag == $t))
+			))) | join(" ")
+		' "$HOT_WORK/next.json" 2>/dev/null || true)
+	fi
 	while IFS= read -r tag; do
 		case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
-		if [ "$mode" = bridge ] && jq -e --arg t "$tag" --rawfile added "$HOT_WORK/added" '
-			($added|split("\n")|map(select(length>0))) as $a |
-			all(.routing.rules[]; .outboundTag != $t) and
-			any(.outbounds[]; (.tag as $ct | ($a|index($ct)!=null)) and
-				(.streamSettings.sockopt.dialerProxy == $t or .proxySettings.tag == $t))
-		' "$HOT_WORK/next.json" >/dev/null 2>&1; then
+		case " $skip_tags " in
+		*" $tag "*)
 			hot_log "跳过仅作中继的出站 $tag 直连探测（将通过链式落地端到端验证）。"
-			continue
-		fi
+			continue ;;
+		esac
 		n=$((n+1))
-		hot_probe_tag "$tag" "${1:-}" "$n" || return 1
+		hot_probe_tag "$tag" "${1:-}" "$n" "$socks" || return 1
 	done <"$HOT_WORK/added"
 }
 
@@ -314,26 +325,38 @@ hot_managed_restore() {
 	if [ -s "$HOT_WORK/replaced.removed" ]; then
 		hot_list_outbounds "$HOT_WORK/remain" || return 1
 		awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replaced.removed" >"$HOT_WORK/rep.recreate" || return 1
-		while IFS= read -r tag; do
-			grep -Fxq "$tag" "$HOT_WORK/remain" && continue
-			jq -e --arg t "$tag" '{outbounds:[.outbounds[]|select(.tag==$t)]}|select(.outbounds|length==1)' \
-				"$HOT_WORK/old.json" >"$HOT_WORK/restore.json" &&
+		if jq -e --rawfile want "$HOT_WORK/rep.recreate" --rawfile have "$HOT_WORK/remain" '
+			($have|split("\n")|map(select(length>0))) as $h |
+			($want|split("\n")|map(select(length>0) | select(. as $t | ($h|index($t))==null))) as $need |
+			(.outbounds|INDEX(.tag)) as $m |
+			{outbounds: [$need[] | ($m[.] // error("missing_old_outbound"))]}
+		' "$HOT_WORK/old.json" >"$HOT_WORK/restore.json"; then
+			if jq -e '(.outbounds|length)>0' "$HOT_WORK/restore.json" >/dev/null; then
 				run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
 					--server="$XRAY_API_SERVER" "$HOT_WORK/restore.json" >"$HOT_WORK/restore.log" 2>&1 || return 1
-		done <"$HOT_WORK/rep.recreate"
+			fi
+		else
+			return 1
+		fi
 	fi
 	# A failed remove may have reached the API. Recreate only recorded old
 	# handlers, in dependency order, before restoring any of their rules.
 	if [ -s "$HOT_WORK/removing" ]; then
 		hot_list_outbounds "$HOT_WORK/remain" || return 1
 		awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/removing" >"$HOT_WORK/recreate" || return 1
-		while IFS= read -r tag; do
-			grep -Fxq "$tag" "$HOT_WORK/remain" && continue
-			jq -e --arg t "$tag" '{outbounds:[.outbounds[]|select(.tag==$t)]}|select(.outbounds|length==1)' \
-				"$HOT_WORK/old.json" >"$HOT_WORK/restore.json" &&
+		if jq -e --rawfile want "$HOT_WORK/recreate" --rawfile have "$HOT_WORK/remain" '
+			($have|split("\n")|map(select(length>0))) as $h |
+			($want|split("\n")|map(select(length>0) | select(. as $t | ($h|index($t))==null))) as $need |
+			(.outbounds|INDEX(.tag)) as $m |
+			{outbounds: [$need[] | ($m[.] // error("missing_old_outbound"))]}
+		' "$HOT_WORK/old.json" >"$HOT_WORK/restore.json"; then
+			if jq -e '(.outbounds|length)>0' "$HOT_WORK/restore.json" >/dev/null; then
 				run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
 					--server="$XRAY_API_SERVER" "$HOT_WORK/restore.json" >"$HOT_WORK/restore.log" 2>&1 || return 1
-		done <"$HOT_WORK/recreate"
+			fi
+		else
+			return 1
+		fi
 	fi
 	if [ -f "$HOT_WORK/routing" ]; then
 		hot_replace_rules "$HOT_WORK/old.json" "$HOT_WORK/pre" || return 1

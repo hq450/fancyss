@@ -259,7 +259,7 @@ export function createFssBridge(options={}) {
   async function commit(method,req) {
     clearPrefetch();
     if(!req?.requestId || !req.planId || !req.candidateDigest) throw new Error('缺少预览凭据。');
-    if (options.pageScope && previewScope!==pageScope()) return {...req,ok:false,conflict:true,status:'conflict',message:'页面设置已变化，请重新预览。'};
+    if (options.pageScope && previewScope!==pageScope()) return {...req,ok:false,conflict:true,status:'conflict',message:'页面设置已变化，请重试。'};
     const res=await send(method,req);
     if (res.baseRev!==req.baseRev || res.planId!==req.planId || res.candidateDigest!==req.candidateDigest ||
         (res.ok && (!Number.isSafeInteger(res.savedRev) ||
@@ -282,6 +282,7 @@ export function createFssBridge(options={}) {
     onReady:()=>options.onReady?.(),
     onUpdate(fn) {listeners.add(fn);return ()=>listeners.delete(fn);},
     openNodeEditor:id=>options.openNodeEditor?.(id),
+    ui:options.ui||null,
     prefetchFast,
     clearPrefetch,
     hasFreshPrefetch,
@@ -325,7 +326,7 @@ export function createFssBridge(options={}) {
     async planChanges({baseRev,profiles}) {
       const before=pageScope();
       const r=await send('planChanges',{baseRev,profiles});
-      if(before!==pageScope())throw new Error('页面设置已变化，请重新预览。');
+      if(before!==pageScope())throw new Error('页面设置已变化，请重试。');
       previewScope=before;
       if(r.ok && (r.baseRev!==baseRev || !r.planId || !r.candidateDigest || !Number.isInteger(r.tier) ||
         r.tier<0 || r.tier>4 || !Array.isArray(r.errors) || !Array.isArray(r.affectedDevices))) throw new Error('预览结果不完整。');

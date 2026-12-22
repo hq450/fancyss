@@ -62,6 +62,7 @@ function fssAdminSocket() {
 		if (message === "FSS-END " + nonce) {
 			var view = active;
 			active = ""; nonce = ""; granted = false;
+			if (socket.onend) socket.onend(view);
 			var delay = repeat[view] || (view.indexOf("test-node ") === 0 ? 400 : 0);
 			if (delay) timer = setTimeout(function() {
 				if (socket.readyState === 1) socket.send(view);

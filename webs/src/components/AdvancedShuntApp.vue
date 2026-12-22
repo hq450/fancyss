@@ -6,9 +6,6 @@ import RuleEditorModal from './RuleEditorModal.vue';
 import DeviceEditorModal from './DeviceEditorModal.vue';
 import TrafficTracer from './TrafficTracer.vue';
 import IngressGuideModal from './IngressGuideModal.vue';
-import ApplyPreviewModal from './ApplyPreviewModal.vue';
-import DiagnosticsModal from './DiagnosticsModal.vue';
-import ReferenceModal from './ReferenceModal.vue';
 import {
   DEFAULT_LIMITS,
   MODE_LABELS,
@@ -25,8 +22,6 @@ import {
   normalizeIngressMode,
   normalizeTarget,
   normalizeTrafficStats,
-  queryEntityReferences,
-  referenceChoices,
   resolveDefaultKernelMode,
   resolveNodeTarget,
   runRuleDiagnostics,
@@ -77,7 +72,7 @@ function openLibrary() {
 async function libraryUpdated(status) {
   libraryOpen.value = false;
   await reloadFromBridge();
-  if (!isReadOnlyBlocked.value) showBanner('info', status === 'noop' ? '规则内容没有改变。' : '定制规则已暂存，请预览并应用。');
+  if (!isReadOnlyBlocked.value) showBanner('info', status === 'noop' ? '规则内容没有改变。' : '定制规则已暂存，请点击应用生效。');
 }
 const catalogRev = ref('');
 const rulesetRev = ref('');
@@ -124,11 +119,8 @@ const context = computed(() => ({
 const statusBanner = ref(null); // { tone: 'success'|'warn'|'error'|'info', text, detail?, retryable? }
 const undoState = ref(null);
 
-// UI utility & filter states
+// UI utility states
 const showTracer = ref(false);
-const searchQuery = ref('');
-const filterOnlyModified = ref(false);
-const filterOnlyIssues = ref(false);
 const expandedCardId = ref('');
 const openCardStorageKey = `fancyss:shunt:openCard:${typeof location !== 'undefined' && location.host ? location.host : 'local'}`;
 function readStoredOpenCard() {
@@ -147,9 +139,7 @@ const locateHighlight = ref(null);
 // Modals
 const deviceModal = ref({ open: false, copy: false, card: null });
 const guideModal = ref({ open: false, tab: 'overview' });
-const previewModal = ref({ open: false, plan: null });
-const diagModal = ref({ open: false, tab: 'issues' });
-const refModal = ref({ open: false, key: '' });
+const applyFeedback = ref({ open: false, kind: 'toast', running: false, title: '', detail: '', lines: [] });
 const globalConfirmModal = ref({
   open: false,
   cardKey: '',
@@ -176,7 +166,6 @@ const isShuntMode = computed(() => mainMode.value === 7);
 const usesXray = computed(() => isShuntMode.value || profiles.value.devices.some(c => c.enabled && c.mode === 7));
 const isReadOnlyBlocked = computed(() => loadState.value !== 'ok' || Boolean(profiles.value?.__futureSchema));
 
-const lastExecution = ref([]);
 const statsNorm = computed(() => normalizeTrafficStats(rawTrafficStats.value));
 
 const diagnostics = computed(() => runRuleDiagnostics(profiles.value, context.value));
@@ -192,13 +181,6 @@ const livePlan = computed(() => computeApplyPlan(runningProfiles.value || profil
 }));
 
 const modifiedCardIds = computed(() => new Set(livePlan.value.affectedDevices.map((d) => d.id)));
-const issueCardIds = computed(() => {
-  const s = new Set();
-  for (const iss of diagnostics.value.issues) {
-    if ((iss.severity === 'error' || iss.severity === 'warn') && iss.cardId) s.add(iss.cardId);
-  }
-  return s;
-});
 
 const unsaved = computed(() => !isReadOnlyBlocked.value && profileContent(profiles.value) !== profileContent(savedProfiles.value));
 const draftPending = computed(() => !isReadOnlyBlocked.value && savedRev.value !== appliedRev.value);
@@ -225,15 +207,6 @@ const remainingCard = computed(() => ({
   mode: resolveDefaultKernelMode(profiles.value, mainMode.value),
   gate: profiles.value.default_gate,
 }));
-
-const hasRemainingGlobalRisk = computed(() => {
-  if (!isShuntMode.value || remainingDirect.value) return false;
-  const rem = profiles.value.remaining_xray;
-  const ingress = normalizeIngressMode(profiles.value.default_gate?.ingress_mode);
-  const defKind = normalizeTarget(rem.default_target).kind;
-  return ingress === 'all' && defKind !== 'direct' && !hasCnDirectProtection(rem.rules, presets.value) &&
-    !globalAcknowledged(profiles.value, rem, profiles.value.default_gate, context.value);
-});
 
 // Topbar live status chip
 const headerStatusChip = computed(() => {
@@ -262,25 +235,6 @@ const headerStatusChip = computed(() => {
   if (runtimeState.value === 'draft_pending') return { tone: 'warn', text: '有暂存草稿' };
   return { tone: 'direct', text: `已应用 #${appliedRev.value}` };
 });
-
-// Search / filter matching helpers
-function cardMatchesFilter(card) {
-  if (filterOnlyModified.value && !modifiedCardIds.value.has(card.id)) return false;
-  if (filterOnlyIssues.value && !issueCardIds.value.has(card.id)) return false;
-  const q = searchQuery.value.trim().toLowerCase();
-  if (!q) return true;
-  const hay = [card.name, card.ip, card.mac, card.mac_hint];
-  if (card.mode === 7) {
-    for (const r of card.rules || []) {
-      hay.push(r.name, r.preset_id);
-      const tRes = resolveNodeTarget(r.target, nodes.value, currentNode.value);
-      hay.push(tRes.label);
-    }
-    const defRes = resolveNodeTarget(card.default_target, nodes.value, currentNode.value);
-    hay.push(defRes.label);
-  }
-  return hay.some((s) => String(s || '').toLowerCase().includes(q));
-}
 
 const firstOpenId = computed(() => {
   if (!profiles.value.devices.length) return remainingCard.value.id;
@@ -312,24 +266,10 @@ function toggleExpandCard(id) {
   }
 }
 const displayedCards = computed(() => {
-  const rows = profiles.value.devices
-    .map((card, index) => ({ card, index, key: card.id, pinned: false }))
-    .filter(({ card }) => cardMatchesFilter(card));
-  if (!hasActiveFilters.value || cardMatchesFilter(remainingCard.value)) {
-    rows.push({ card: remainingCard.value, index: profiles.value.devices.length, key: 'remaining', pinned: true });
-  }
+  const rows = profiles.value.devices.map((card, index) => ({ card, index, key: card.id, pinned: false }));
+  rows.push({ card: remainingCard.value, index: profiles.value.devices.length, key: 'remaining', pinned: true });
   return rows;
 });
-
-const hasActiveFilters = computed(
-  () => Boolean(searchQuery.value.trim()) || filterOnlyModified.value || filterOnlyIssues.value
-);
-
-function clearFilters() {
-  searchQuery.value = '';
-  filterOnlyModified.value = false;
-  filterOnlyIssues.value = false;
-}
 
 // Timers & banners
 let bannerTimer = 0;
@@ -389,7 +329,6 @@ function syncFromBridge() {
   capabilities.value = b.getCapabilities?.() || null;
   limits.value = b.getLimits?.() || { ...DEFAULT_LIMITS };
   if (loadState.value === 'ok') invalidateAcknowledgements();
-  if (previewModal.value.open && !saving.value && !previewCurrent()) invalidatePreview();
 }
 
 async function hydrateCatalogInBackground(seq, expectedCatalogRev) {
@@ -426,7 +365,6 @@ async function reloadFromBridge() {
   if (saving.value) return;
   const seq = ++loadSeq;
   previewSeq++;
-  previewModal.value.open = false;
   planning.value = false;
   catalogPromise = null;
   catalogReady.value = true;
@@ -490,6 +428,14 @@ async function reloadFromBridge() {
   }
 }
 
+function triggerEditorApply() {
+  if (unresolved.value) return checkApplyStatus();
+  if (isReadOnlyBlocked.value) return;
+  if (!dirty.value) return showBanner('info', '未检测到分流更改，已跳过重载。');
+  if (runtimeState.value === 'disabled') return handleSaveDraft();
+  return handleDirectApply();
+}
+
 let unsub = null;
 onMounted(async () => {
   props.bridge?.bindEditor?.({
@@ -498,12 +444,8 @@ onMounted(async () => {
     pending: () => !!(saving.value || planning.value || unresolved.value),
     stats: data => { rawTrafficStats.value = data; },
     latencies: map => { if (map && typeof map === 'object') nodeLatencies.value = { ...map }; },
-    preview() {
-      if (unresolved.value) return checkApplyStatus();
-      if (isReadOnlyBlocked.value) return;
-      if (!dirty.value) return showBanner('info', '未检测到分流更改，已跳过重载。');
-      return openApplyPreview();
-    },
+    apply: triggerEditorApply,
+    preview: triggerEditorApply,
   });
   return reloadFromBridge();
 });
@@ -515,6 +457,7 @@ onBeforeUnmount(() => {
   if (bannerTimer) clearTimeout(bannerTimer);
   if (undoTimer) clearTimeout(undoTimer);
   if (locateTimer) clearTimeout(locateTimer);
+  if (feedbackTimer) clearTimeout(feedbackTimer);
 });
 
 function setGlobalAck(card, gate, enabled) {
@@ -536,7 +479,6 @@ function markDirty() {
   invalidateAcknowledgements();
   editGen.value += 1;
   profiles.value.updated_at = Math.floor(Date.now() / 1000);
-  if (previewModal.value.open && !saving.value) invalidatePreview();
 }
 
 // ==================== Locate & Expand Helper ====================
@@ -547,8 +489,6 @@ async function locateTarget({ cardId, ruleId = '' }) {
     showBanner('warn', '该设备仅存在于运行版，当前草稿中无法定位。');
     return;
   }
-  if (hasActiveFilters.value) clearFilters();
-  // Mount newly created or previously filtered rows before signaling expansion.
   await nextTick();
   setExpandedCard(cardId, true);
   locateHighlight.value = { cardId, ruleId };
@@ -561,10 +501,6 @@ async function locateTarget({ cardId, ruleId = '' }) {
   if (el && typeof el.scrollIntoView === 'function') {
     el.scrollIntoView({ behavior: 'smooth', block: el.offsetHeight > window.innerHeight * .8 ? 'start' : 'center' });
   }
-}
-
-function collapseCurrentCard() {
-  expandedCardId.value = '';
 }
 
 // Each identity owns one position, one gate and one rule set, including while dormant.
@@ -606,7 +542,7 @@ function toggleDevice(id) {
 }
 function moveDevice({ from, to }) {
   const list = profiles.value.devices;
-  if (hasActiveFilters.value || from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return;
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return;
   list.splice(to, 0, list.splice(from, 1)[0]);
   markDirty();
 }
@@ -785,42 +721,9 @@ function handleUpdateGate(cardKey, gate) {
 function openIngressGuide(tab = 'overview') {
   guideModal.value = { open: true, tab: tab || 'overview' };
 }
-async function openDiagnostics(tab = 'issues') {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
-  diagModal.value = { open: true, tab };
-}
 async function toggleTracer() {
   if (!showTracer.value && !catalogReady.value && catalogPromise) await ensureCatalogReady();
   showTracer.value = !showTracer.value;
-}
-const refRunning = ref(false);
-const refSource = computed(() => refRunning.value ? {
-  profiles:runningProfiles.value, ...runningContext.value,
-} : {profiles:profiles.value,nodes:nodes.value,currentNode:currentNode.value,presets:presets.value,mainMode:mainMode.value});
-const refChoices = computed(() => {
-  if (!refModal.value.open) return [];
-  // Preserve the selected identity across both snapshots, including a
-  // newly introduced or completely removed reference.
-  const selected = refSource.value;
-  const items = referenceChoices(selected.profiles, selected.nodes, selected.currentNode, selected.presets, selected.mainMode);
-  const other = refRunning.value ? {profiles:profiles.value,nodes:nodes.value,currentNode:currentNode.value,presets:presets.value,mainMode:mainMode.value} :
-    {profiles:runningProfiles.value,...runningContext.value};
-  const choices = new Map(items.map(item => [item.key,item]));
-  for (const row of referenceChoices(other.profiles, other.nodes, other.currentNode, other.presets, other.mainMode)) {
-    if (!choices.has(row.key)) choices.set(row.key,row);
-  }
-  return [...choices.values()];
-});
-const refHits = computed(() => {
-  const query = refChoices.value.find(c => c.key === refModal.value.key);
-  const c = refSource.value;
-  return query ? queryEntityReferences(c.profiles, query, c.nodes, c.currentNode, c.mainMode, c.sourceNodes) : [];
-});
-async function handleQueryRef(key = '') {
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
-  if (!refModal.value.open) refRunning.value = false;
-  refModal.value = { open: true, key };
-  if (!key) refModal.value.key = refChoices.value[0]?.key || '';
 }
 
 function requestSwitchGlobal(cardKey) {
@@ -890,74 +793,10 @@ function handleAckGlobal(cardKey) {
   showBanner('info', `已确认【${box.title}】采用纯全局代理`);
 }
 
-// ==================== Pre-Apply Preview, Draft Save & Apply ====================
-function invalidatePreview() {
-  previewModal.value = { open: false, plan: null };
-  showBanner('warn', '配置或节点目录已变化，请重新预览。', { sticky: true });
-}
-
-function previewCurrent(p = previewModal.value) {
-  return p.gen === editGen.value && p.baseRev === savedRev.value && p.appliedRev === appliedRev.value &&
-    p.contextKey === planContextKey(context.value) && JSON.stringify(p.profiles) === JSON.stringify(profiles.value);
-}
-
-async function openApplyPreview() {
-  if (isReadOnlyBlocked.value || unresolved.value || saving.value) return;
-  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
-  syncFromBridge();
-  const seq = ++previewSeq;
-  // An unfinished inline edit can still open the diagnostics, but the
-  // invalid candidate must never reach the host or authorize a transaction.
-  if (!validateProfileStructure(profiles.value).ok) {
-    planning.value = false;
-    previewModal.value = { open: true, plan: livePlan.value };
-    return;
-  }
-  planning.value = true;
-  const tx = {
-    gen: editGen.value, profiles: snapshot(profiles.value), contextKey: planContextKey(context.value),
-    baseRev: savedRev.value, appliedRev: appliedRev.value, context: snapshot(context.value),
-  };
-  try {
-    const plan = await props.bridge.planChanges({ baseRev: tx.baseRev, profiles: snapshot(tx.profiles) });
-    if (seq !== previewSeq) return;
-    if (!previewCurrent(tx)) return invalidatePreview();
-    if (plan?.conflict) {
-      runtimeState.value = 'conflict';
-      showBanner('warn', plan.message || '配置已更新，请重新载入后核对。', { sticky: true });
-      return;
-    }
-    if (!planMatches(plan, tx)) throw new Error('未收到有效的预览计划，请核对宿主版本。');
-    previewModal.value = { ...tx, open: true, plan: snapshot(plan) };
-  } catch (err) {
-    if (seq === previewSeq) showBanner('error', `预览失败，未提交。 ${err.message || err}`);
-  } finally {
-    if (seq === previewSeq) planning.value = false;
-  }
-}
-
-async function handleInsertCnInPreview() {
-  if (saving.value) return;
-  previewModal.value.open = false;
-  if (insertCnDirectRule('remaining', true)) await openApplyPreview();
-}
-
-function takePreview(draft = false) {
-  if (!saving.value) syncFromBridge();
-  const p = previewModal.value;
-  if (!p.open || saving.value || unresolved.value || isReadOnlyBlocked.value) return null;
-  if (!validateProfileStructure(p.profiles).ok || !validateProfileStructure(profiles.value).ok) return null;
-  if (!previewCurrent(p)) {
-    invalidatePreview();
-    return null;
-  }
-  if (!planMatches(p.plan, p)) return null;
-  if ((p.plan.ok !== true || p.plan.errors.length) && !(draft && p.plan.canSaveDraft === true)) return null;
-  return {
-    requestId: uid('req'), gen: p.gen, context: snapshot(p.context),
-    profiles: snapshot(p.profiles), baseRev: p.baseRev, appliedRev: p.appliedRev,
-    candidateDigest: p.plan.candidateDigest, planId: p.plan.planId,
-  };
+// ==================== Direct Apply & Draft Save ====================
+function snapshotCurrent(tx) {
+  return tx.gen === editGen.value && tx.baseRev === savedRev.value && tx.appliedRev === appliedRev.value &&
+    tx.contextKey === planContextKey(context.value) && JSON.stringify(tx.profiles) === JSON.stringify(profiles.value);
 }
 
 function toRequest(tx) {
@@ -965,8 +804,74 @@ function toRequest(tx) {
   return { requestId, baseRev, planId, candidateDigest, profiles: snapshot(profiles) };
 }
 
+let feedbackTimer = 0;
+function showFallbackFeedback(next) {
+  if (feedbackTimer) { clearTimeout(feedbackTimer); feedbackTimer = 0; }
+  applyFeedback.value = next;
+  if (next.open && next.kind === 'toast' && !next.running) {
+    feedbackTimer = setTimeout(() => { applyFeedback.value.open = false; }, 3800);
+  }
+}
+
+function tierTitles(tier) {
+  if (tier === 0) return { busy: '正在更新高级分流配置', done: '高级分流配置已更新' };
+  if (tier === 1) return { busy: '正在热更新分流规则', done: '分流规则已热更新' };
+  if (tier === 2) return { busy: '正在热更新分流与防火墙', done: '分流配置已热更新' };
+  return { busy: '正在热重载分流与 DNS', done: '分流与 DNS 已热更新' };
+}
+
+async function prepareTransaction(draft = false) {
+  if (isReadOnlyBlocked.value || unresolved.value || saving.value) return null;
+  if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
+  syncFromBridge();
+  const struct = validateProfileStructure(profiles.value);
+  if (!struct.ok) {
+    const first = struct.errors?.[0];
+    showBanner('error', first?.message || '配置存在无效字段，请检查后重试。', { sticky: true });
+    if (first?.cardId) locateTarget({ cardId: first.cardId, ruleId: first.ruleId || '' });
+    return null;
+  }
+  const seq = ++previewSeq;
+  planning.value = true;
+  const tx = {
+    gen: editGen.value, profiles: snapshot(profiles.value), contextKey: planContextKey(context.value),
+    baseRev: savedRev.value, appliedRev: appliedRev.value, context: snapshot(context.value),
+  };
+  try {
+    const plan = await props.bridge.planChanges({ baseRev: tx.baseRev, profiles: snapshot(tx.profiles) });
+    if (seq !== previewSeq) return null;
+    if (!snapshotCurrent(tx)) {
+      showBanner('warn', '配置或节点目录已变化，请重新操作。', { sticky: true });
+      return null;
+    }
+    if (plan?.conflict) {
+      runtimeState.value = 'conflict';
+      showBanner('warn', plan.message || '配置已更新，请重新载入后核对。', { sticky: true });
+      return null;
+    }
+    if (!planMatches(plan, tx)) throw new Error('未收到有效的执行计划，请核对宿主版本。');
+    if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true)) {
+      const first = plan.errors?.[0];
+      showBanner('error', first?.message || '配置校验未通过，未应用更改。', { sticky: true });
+      if (first?.cardId) locateTarget({ cardId: first.cardId, ruleId: first.ruleId || '' });
+      return null;
+    }
+    return {
+      requestId: uid('req'), gen: tx.gen, context: tx.context,
+      profiles: tx.profiles, baseRev: tx.baseRev, appliedRev: tx.appliedRev,
+      candidateDigest: plan.candidateDigest, planId: plan.planId,
+      tier: plan.tier, needsRestart: Boolean(plan.needsRestart || plan.tier === 4),
+    };
+  } catch (err) {
+    if (seq === previewSeq) showBanner('error', `校验失败，未提交。 ${err.message || err}`);
+    return null;
+  } finally {
+    if (seq === previewSeq) planning.value = false;
+  }
+}
+
 async function handleSaveDraft() {
-  const tx = takePreview(true);
+  const tx = await prepareTransaction(true);
   if (!tx) return;
   saving.value = true;
   try {
@@ -981,14 +886,13 @@ async function handleSaveDraft() {
       savedProfiles.value = { ...tx.profiles, rev: res.savedRev };
       profiles.value.rev = res.savedRev;
       if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
-      showBanner('info', editGen.value === tx.gen ? res.message || '草稿已暂存' : '已暂存预览版本，后续编辑尚未保存。');
+      showBanner('info', editGen.value === tx.gen ? res.message || '草稿已暂存' : '已暂存提交前版本，后续编辑尚未保存。');
     } else {
       showBanner('error', res?.ok === false && res.message || '未确认草稿保存结果，请核对配置版本。');
     }
   } catch (err) {
     showBanner('error', `暂存未确认，已保留本地修改。 ${err.message || err}`);
   } finally {
-    previewModal.value.open = false;
     saving.value = false;
   }
 }
@@ -1030,14 +934,10 @@ function acceptReceipt(tx, res) {
     runningContext.value = snapshot(tx.context);
     profiles.value.rev = res.savedRev;
     runtimeState.value = 'applied';
-    lastExecution.value = Array.isArray(res.execution) ? res.execution.map(({step, ms}) => ({
-      name: ({prepare:'准备候选', cron:'更新定时任务', static:'切换地址集合', firewall:'更新设备入口', dns:'重载 DNS', routing:'载入 Xray 规则', restart:'受控重启 Xray、DNS 和防火墙'})[step],
-      ms,
-    })).filter(r => r.name && Number.isFinite(r.ms)) : [];
     if (editGen.value === tx.gen) showBanner('success', res.message || '配置已保存并生效',
-      { detail: res.tier === 4 ? '已完成受控重启，请在运行日志中核对。' :
+      { detail: res.tier === 4 ? '已完成受控重启，运行修订 #' + res.appliedRev :
         res.tier > 0 ? '已热重载，运行修订 #' + res.appliedRev : '运行修订 #' + res.appliedRev });
-    else showBanner('warn', '预览版本已生效，提交期间的编辑仍待应用。', { sticky: true });
+    else showBanner('warn', '已生效本次提交，应用期间的后续编辑仍待应用。', { sticky: true });
   } else if (res.status === 'conflict') {
     runtimeState.value = 'conflict';
     showBanner('warn', res.message || '检测到并发编辑冲突，您的本地草稿已保留。', { sticky: true, retryable: true });
@@ -1073,20 +973,57 @@ async function checkApplyStatus() {
   showBanner('warn', '应用结果仍未确认，请查询原请求状态，暂勿重复提交。', { sticky: true, detail: tx.requestId });
 }
 
-async function handleConfirmApply() {
-  const tx = takePreview();
+async function handleDirectApply() {
+  const tx = await prepareTransaction(false);
   if (!tx) return;
+  const ui = props.bridge?.ui;
+  const useLogWindow = tx.needsRestart || tx.tier === 4;
+  const titles = tierTitles(tx.tier);
   saving.value = true;
   runtimeState.value = 'applying';
   lastAffectedServices.value = [];
+  if (useLogWindow) {
+    if (ui?.openRestartLog) ui.openRestartLog(mainMode.value);
+    else showFallbackFeedback({ open: true, kind: 'log', running: true, title: '正在受控重启服务', detail: '', lines: ['正在生成并应用高级分流运行配置，服务将短时重启…'] });
+  } else {
+    if (ui?.showHotToast) ui.showHotToast({ running: true, tier: tx.tier, title: titles.busy, step: '正在应用候选配置并核验运行状态' });
+    else showFallbackFeedback({ open: true, kind: 'toast', running: true, title: titles.busy, detail: '正在应用候选配置并核验运行状态', lines: [] });
+  }
   try {
     const res = await props.bridge.applyChanges(toRequest(tx));
-    if (acceptReceipt(tx, res)) return;
+    if (acceptReceipt(tx, res)) {
+      if (useLogWindow) {
+        const note = res.ok ? '' : (res.message || '应用失败，请检查上方日志。');
+        if (ui?.finishRestartLog) ui.finishRestartLog(Boolean(res.ok), note);
+        else showFallbackFeedback({
+          open: true, kind: 'log', running: false,
+          title: res.ok ? '受控重启已完成' : '受控重启未成功',
+          detail: note,
+          lines: res.ok
+            ? ['生成并校验 Xray、防火墙与分流运行配置…', '已重启核心与防火墙并完成连通性核验。', `运行修订 #${res.appliedRev} 已生效。`]
+            : ['生成或校验运行配置未通过，已执行回滚。', note || '请检查配置后重试。'],
+        });
+      } else if (res.ok) {
+        const detail = res.tier > 0 ? `Xray 进程保持不变 · 运行修订 #${res.appliedRev}` : `运行修订 #${res.appliedRev}`;
+        if (ui?.showHotToast) ui.showHotToast({ running: false, tier: tx.tier, title: titles.done, detail });
+        else showFallbackFeedback({ open: true, kind: 'toast', running: false, title: titles.done, detail, lines: [] });
+      } else {
+        if (ui?.hideHotToast) ui.hideHotToast();
+        else applyFeedback.value.open = false;
+      }
+      return;
+    }
   } catch {
     // A request can time out after the backend already committed it.
   } finally {
-    previewModal.value.open = false;
     saving.value = false;
+  }
+  if (useLogWindow) {
+    if (ui?.finishRestartLog) ui.finishRestartLog(false, '连接中断或未收到回执，正在查询原请求结果…');
+    else applyFeedback.value.open = false;
+  } else {
+    if (ui?.hideHotToast) ui.hideHotToast();
+    else applyFeedback.value.open = false;
   }
   unresolved.value = tx;
   runtimeState.value = 'unknown';
@@ -1146,16 +1083,6 @@ function downloadDiagnosticJson() {
         <button type="button" class="fss-btn fss-btn--sm" :class="{ 'is-active-btn': showTracer }" @click="toggleTracer">
           {{ showTracer ? '收起试算' : '试算路径' }}
         </button>
-        <button
-          type="button"
-          class="fss-btn fss-btn--sm"
-          :class="{ 'is-err-btn': diagnostics.errors.length, 'is-warn-btn': !diagnostics.errors.length && diagnostics.warnings.length }"
-          @click="openDiagnostics('issues')"
-        >
-          体检
-          <span v-if="diagnostics.errors.length" class="fss-btn-cnt is-err">{{ diagnostics.errors.length }}</span>
-          <span v-else-if="diagnostics.warnings.length" class="fss-btn-cnt is-warn">{{ diagnostics.warnings.length }}</span>
-        </button>
         <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddDevice()">
           + 添加设备
         </button>
@@ -1195,45 +1122,6 @@ function downloadDiagnosticJson() {
     </section>
 
     <template v-else>
-      <details v-if="lastExecution.length" class="fss-execution" :open="lastExecution.some(r=>r.name.startsWith('受控重启'))">
-        <summary>应用记录 · 修订 #{{ appliedRev }}</summary>
-        <div v-for="r in lastExecution" :key="r.name">{{ r.name }} · {{ r.ms }} ms</div>
-        <div>运行核验通过，已更新应用版本。</div>
-      </details>
-      <!-- Compact Search, Filter & Batch Collapse Utility Strip -->
-      <div class="fss-util-bar">
-        <input
-          v-model="searchQuery"
-          class="fss-input fss-util-search"
-          placeholder="搜索设备名 / IP / MAC / 节点..."
-          aria-label="搜索分流卡片"
-        />
-        <div class="fss-util-pills">
-          <button
-            type="button"
-            class="fss-util-pill"
-            :class="{ active: filterOnlyModified }"
-            @click="filterOnlyModified = !filterOnlyModified"
-          >
-            仅改动<template v-if="modifiedCardIds.size"> ({{ modifiedCardIds.size }})</template>
-          </button>
-          <button
-            type="button"
-            class="fss-util-pill"
-            :class="{ active: filterOnlyIssues }"
-            @click="filterOnlyIssues = !filterOnlyIssues"
-          >
-            仅异常<template v-if="issueCardIds.size"> ({{ issueCardIds.size }})</template>
-          </button>
-          <button v-if="hasActiveFilters" type="button" class="fss-util-pill" @click="clearFilters">清除筛选</button>
-        </div>
-        <div class="fss-util-right">
-          <button v-if="expandedCardId" type="button" class="fss-btn fss-btn--xs" @click="collapseCurrentCard">收起当前</button>
-          <button type="button" class="fss-btn fss-btn--xs" @click="openDiagnostics('quota')">配额与能力</button>
-          <button type="button" class="fss-btn fss-btn--xs" @click="handleQueryRef()">引用反查</button>
-        </div>
-      </div>
-
       <!-- Optional Upgraded Traffic Tracer -->
       <TrafficTracer
         v-if="showTracer"
@@ -1263,18 +1151,16 @@ function downloadDiagnosticJson() {
             <span class="fss-badge fss-badge--muted">{{ profiles.devices.length }} 台</span>
           </div>
           <div class="fss-section-right">
-            <span class="fss-section-sub">{{ hasActiveFilters ? '清除筛选后可调整顺序' : '从上到下首次匹配 · 拖动设备调整顺序' }}</span>
+            <span class="fss-section-sub">从上到下首次匹配 · 拖动设备调整顺序</span>
           </div>
         </div>
         <div class="fss-card-stack">
-          <div v-if="!displayedCards.length" class="fss-empty-hint">当前筛选条件下没有匹配的设备。</div>
           <DeviceCard
             v-for="item in displayedCards"
             :key="item.key"
             :card="item.card"
             :index="item.index"
             :total="profiles.devices.length"
-            :filtered="hasActiveFilters"
             :is-remaining="item.pinned"
             :default-mode="profiles.default_acl_mode"
             :shared-only="item.pinned && remainingDirect && sharesRemainingTree"
@@ -1314,7 +1200,6 @@ function downloadDiagnosticJson() {
             @move-device="moveDevice"
             @pause-conflict-card="pauseConflictCard"
             @open-node-editor="bridge?.openNodeEditor?.($event)"
-            @query-ref="handleQueryRef"
           />
         </div>
       </section>
@@ -1365,13 +1250,22 @@ function downloadDiagnosticJson() {
           >放弃草稿</button>
           <button v-if="unresolved" type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="checkApplyStatus">查询结果</button>
           <button
+            v-else-if="dirty && runtimeState === 'disabled'"
+            type="button"
+            class="fss-btn fss-btn--primary fss-btn--sm"
+            :disabled="saving || planning"
+            @click="handleSaveDraft"
+          >
+            {{ planning ? '正在校验...' : saving ? '正在暂存...' : '暂存草稿' }}
+          </button>
+          <button
             v-else-if="dirty"
             type="button"
             class="fss-btn fss-btn--primary fss-btn--sm"
             :disabled="saving || planning"
-            @click="openApplyPreview"
+            @click="handleDirectApply"
           >
-            {{ planning ? '正在预览...' : saving ? '正在提交...' : (statusBanner?.retryable ? '重试预览应用' : '预览并应用') }}
+            {{ planning ? '正在校验...' : saving ? '正在应用...' : (statusBanner?.retryable ? '重试应用' : '应用') }}
           </button>
         </div>
       </div>
@@ -1418,38 +1312,22 @@ function downloadDiagnosticJson() {
           @close="guideModal.open = false"
         />
 
-        <ApplyPreviewModal
-          :open="previewModal.open"
-          :plan="previewModal.plan"
-          :saving="saving"
-          :has-remaining-global-risk="hasRemainingGlobalRisk"
-          @close="previewModal.open = false"
-          @confirm-apply="handleConfirmApply"
-          @save-draft="handleSaveDraft"
-          @insert-cn-remaining="handleInsertCnInPreview"
-          @locate="(loc) => { previewModal.open = false; locateTarget(loc); }"
-        />
-
-        <DiagnosticsModal
-          :open="diagModal.open"
-          :initial-tab="diagModal.tab"
-          :diagnostics="diagnostics"
-          :capabilities="capabilities"
-          @close="diagModal.open = false"
-          @locate="locateTarget"
-        />
-
-        <ReferenceModal
-          :open="refModal.open"
-          :choices="refChoices"
-          :selected="refModal.key"
-          :hits="refHits"
-          :running="refRunning"
-          @source="refRunning = $event; handleQueryRef(refChoices.some(c => c.key === refModal.key) ? refModal.key : '')"
-          @select="handleQueryRef"
-          @close="refModal.open = false"
-          @locate="locateTarget"
-        />
+        <!-- Standalone Apply Feedback Overlay (used only when host bridge.ui is absent) -->
+        <div v-if="applyFeedback.open && !bridge?.ui" class="fss-confirm-mask" @click.self="!applyFeedback.running && (applyFeedback.open = false)">
+          <div class="fss-confirm-modal fss-feedback-modal" role="status" aria-live="polite">
+            <div class="fss-confirm-head">
+              <span>{{ applyFeedback.running ? '⏳' : '✅' }} {{ applyFeedback.title }}</span>
+              <button v-if="!applyFeedback.running" type="button" class="fss-icon-btn" aria-label="关闭" @click="applyFeedback.open = false">×</button>
+            </div>
+            <div class="fss-confirm-body">
+              <p v-if="applyFeedback.detail">{{ applyFeedback.detail }}</p>
+              <pre v-if="applyFeedback.kind === 'log' && applyFeedback.lines.length" class="fss-feedback-log">{{ applyFeedback.lines.join('\n') }}</pre>
+            </div>
+            <div v-if="!applyFeedback.running && applyFeedback.kind === 'log'" class="fss-confirm-foot">
+              <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="applyFeedback.open = false">关闭</button>
+            </div>
+          </div>
+        </div>
 
         <!-- Global Ingress Switch Confirmation Modal -->
         <div v-if="globalConfirmModal.open" class="fss-confirm-mask" @click.self="globalConfirmModal.open = false">
@@ -1501,9 +1379,6 @@ function downloadDiagnosticJson() {
 </template>
 
 <style scoped>
-
-.fss-execution { margin:8px 0; border-left:3px solid var(--fss-proxy); padding:10px 14px; color:var(--fss-text-2); background:var(--fss-surface); line-height:1.75; }
-.fss-execution summary { cursor:pointer; color:var(--fss-text); font-weight:600; }
 .fss-adv-shunt {
   display: flex;
   flex-direction: column;
@@ -1611,28 +1486,6 @@ function downloadDiagnosticJson() {
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
 }
-.is-err-btn {
-  border-color: var(--fss-block-border);
-  color: var(--fss-block-text);
-}
-.is-warn-btn {
-  border-color: var(--fss-warn-border);
-  color: var(--fss-warn-text);
-}
-.fss-btn-cnt {
-  padding: 0 5px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-}
-.fss-btn-cnt.is-err {
-  background: var(--fss-block);
-  color: #fff;
-}
-.fss-btn-cnt.is-warn {
-  background: var(--fss-warn);
-  color: #181308;
-}
 
 /* Recovery Panel */
 .fss-recovery-panel {
@@ -1661,52 +1514,6 @@ function downloadDiagnosticJson() {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-/* Compact Utility Bar */
-.fss-util-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-.fss-util-search {
-  height: 26px;
-  font-size: 11px;
-  width: 210px;
-  flex: 1 1 160px;
-  max-width: 280px;
-}
-.fss-util-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-.fss-util-pill {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface-2);
-  color: var(--fss-text-2);
-  font-family: inherit;
-  font-size: 10.5px;
-  cursor: pointer;
-}
-.fss-util-pill.active {
-  border-color: var(--fss-brand);
-  background: var(--fss-brand-soft);
-  color: var(--fss-brand-text);
-  font-weight: 600;
-}
-.fss-util-right {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  margin-left: auto;
 }
 
 .fss-section {
@@ -1893,6 +1700,26 @@ function downloadDiagnosticJson() {
   flex-wrap: wrap;
 }
 
+.fss-feedback-modal {
+  border-color: var(--fss-border-strong);
+}
+.fss-feedback-modal .fss-confirm-head {
+  background: var(--fss-surface);
+}
+.fss-feedback-log {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--fss-radius-sm);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--fss-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow: auto;
+}
+
 @container fss-root (max-width: 560px) {
   .fss-adv-shunt {
     padding: 7px;
@@ -1900,13 +1727,6 @@ function downloadDiagnosticJson() {
   }
   .fss-section-sub {
     display: none;
-  }
-  .fss-util-search {
-    max-width: none;
-    flex-basis: 100%;
-  }
-  .fss-util-right {
-    margin-left: 0;
   }
 }
 </style>

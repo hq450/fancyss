@@ -49,8 +49,9 @@ host_route_checks() {
 }
 
 live_helpers() {
-	local entry cfg
+	local entry
 	jq -ce '.active|arrays' helpers.json >"$tier_work/current" || return 1
+	[ "$(cat "$tier_work/current")" != "[]" ] || return 0
 	jq -c '.[]' "$tier_work/current" >"$tier_work/rows" || return 1
 	while IFS= read -r entry; do h_check ready "$entry" || return 1;done <"$tier_work/rows"
 }
@@ -102,11 +103,12 @@ live_material() {
 				need_helpers=1
 			fi
 		else
-			err_code=$(jq -r '.errors[0].code // empty' "$tier_work/summary" 2>/dev/null)
+			read -r err_code err_msg <<-EOF
+			$(jq -r '.errors[0] // {} | [(.code // "-"), (.message // .code // "")] | @tsv' "$tier_work/summary" 2>/dev/null)
+			EOF
 			if [ "$err_code" = invalid_port ]; then
 				need_helpers=1
 			else
-				err_msg=$(jq -r '.errors[0].message // .errors[0].code // empty' "$tier_work/summary" 2>/dev/null)
 				[ -n "$err_msg" ] && echo "shunt: material_rejected: $err_msg" >&2 || echo "shunt: material_rejected" >&2
 				return 1
 			fi
@@ -163,13 +165,17 @@ live_tables_prepare() {
 }
 
 live_policy() (
-	local direction="$1" family data
+	local direction="$1" family data udp4 udp6 f_udp
 	cd "$live" || exit 1
 	if [ "$direction" = new ];then data=$stage;else data=$backup;fi
+	read -r udp4 udp6 <<-EOF
+	$(jq -r '[(.v4.udpRoute==true), (.v6.udpRoute==true)] | @tsv' "$data/dual/dual.json")
+	EOF
 	for family in 4 6;do
 		[ -f "$data/dual/v$family.nat.add" ] || continue
 		select_family "$family" || exit 1
-		if jq -e ".v$family.udpRoute" "$data/dual/dual.json" >/dev/null;then
+		if [ "$family" = 4 ]; then f_udp=$udp4; else f_udp=$udp6; fi
+		if [ "$f_udp" = true ];then
 			if [ "$2" = before ] && [ ! -f "v$family.rule" ];then
 				host_routes add "$data/dual/dual.json" || exit 1
 			fi
@@ -215,15 +221,18 @@ live_set_image() {
 }
 
 live_swap() {
-	local kind="$1" family logical set name type addrtype input lease state
+	local kind="$1" family logical set name type addrtype input lease state k4 k6 set4 set6
+	case "$kind" in
+	static) k4=shunt_od_static; k6=shunt_od_static6 ;;
+	dyn) k4=shunt_od_dyn; k6=shunt_od_dyn6 ;;
+	regular) k4=gfwlist; k6=gfwlist ;;
+	esac
+	read -r set4 set6 <<-EOF
+	$(jq -r --arg k4 "$k4" --arg k6 "$k6" '[(.v4.sets[$k4] // "-"), (.v6.sets[$k6] // "-")] | @tsv' "$live/dual/dual.json")
+	EOF
 	for family in 4 6;do
-		case "$kind" in
-		static) logical=shunt_od_static; [ "$family" = 4 ] || logical=shunt_od_static6 ;;
-		dyn) logical=shunt_od_dyn; [ "$family" = 4 ] || logical=shunt_od_dyn6 ;;
-		regular) logical=gfwlist ;;
-		esac
-		set=$(jq -r --arg k "$logical" ".v$family.sets[\$k] // empty" "$live/dual/dual.json") || return 1
-		[ -n "$set" ] || continue
+		if [ "$family" = 4 ]; then logical=$k4; set=$set4; else logical=$k6; set=$set6; fi
+		[ -n "$set" ] && [ "$set" != "-" ] || continue
 		case "$set" in "FSH${family}_${key}_s"[0-9]*) ;; *) return 1 ;; esac
 		regular "$live/$set.owned" || return 1
 		addrtype=inet; [ "$family" = 4 ] || addrtype=inet6
