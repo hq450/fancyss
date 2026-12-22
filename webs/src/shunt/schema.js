@@ -2532,8 +2532,8 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     });
   }
 
-  const tier = inboundChanged || layoutChanged || nonXrayMain || sidecarCold || replaced ? 4 :
-    dnsChanged ? 3 : fwChanged || endpointsChanged || mainTagChanged || sidecarChanged || chainChanged ? 2 : routeChanged ? 1 : 0;
+  const tier = inboundChanged || layoutChanged || nonXrayMain || sidecarCold ? 4 :
+    dnsChanged ? 3 : fwChanged || endpointsChanged || replaced || mainTagChanged || sidecarChanged || chainChanged ? 2 : routeChanged ? 1 : 0;
   const tierLabel = [
     hasAnyDiff ? '仅保存档案或展示设置' : '配置无实质变更',
     '调整 Xray 路由', '调整防火墙、集合或出站', '调整 DNS 与规则投射', layoutChanged ? '地址集合布局变化，需重启核心' : '监听或出站变化，预计重启核心',

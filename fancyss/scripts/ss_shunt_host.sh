@@ -343,6 +343,128 @@ host_stop_aux() {
 	rm -f /tmp/upload/ss_status.txt >/dev/null 2>&1 || :
 }
 
+host_report_blocked() {
+	local plan="$1" snap="$2"
+	jq -r --slurpfile s "$snap" '
+		($s[0].snapshot // $s[0]) as $sn |
+		($sn.nodes // [] | INDEX(.id)) as $nodes |
+		def card_name($cid):
+			if $cid == "__main__" then "主节点"
+			elif $cid == "remaining_xray" then "剩余/全部主机"
+			else (($sn.profiles.devices // [] | map(select(.id==$cid)) | .[0].name) // $cid) end;
+		def rule_label($cid; $rid):
+			if $cid == "__main__" then "当前主节点"
+			else
+				(if $cid == "remaining_xray" then $sn.profiles.remaining_xray
+				 else ($sn.profiles.devices // [] | map(select(.id==$cid)) | .[0]) end) as $tree |
+				if $rid == "__default__" then (card_name($cid) + "·兜底出站")
+				else
+					(($tree.rules // [] | map(select(.id==$rid)) | .[0]) // null) as $r |
+					if $r == null then (card_name($cid) + "·" + $rid)
+					else
+						($r.target.node_id // "") as $nid |
+						(($nodes[$nid].name) // (if $nid != "" then ("节点#" + $nid) else "" end)) as $nname |
+						($r.name // $r.preset_id // $rid) + (if $nname != "" then ("(原:" + $nname + ")") else "" end)
+					end
+				end
+			end;
+		((.report.hits // []) | map(select(.side=="applied" and .status!="exact" and .status!="rebound"))) as $app |
+		(if ($app|length) > 0 then $app else ((.report.hits // []) | map(select(.status!="exact" and .status!="rebound"))) end) |
+		map(rule_label(.cardId; .ruleId)) | unique |
+		if length == 0 then "存在未解析引用"
+		elif length <= 5 then join("、")
+		else (.[0:5] | join("、")) + " 等 " + (length|tostring) + " 项" end
+	' "$plan" 2>/dev/null || echo "存在未解析引用"
+}
+
+host_changed_active_nodes() {
+	local snap="$1" req="$2"
+	jq -r --slurpfile r "$req" '
+		(.snapshot // .) as $sn |
+		($sn.nodes // [] | INDEX(.id)) as $old |
+		($r[0].catalog.nodes // []) as $new_list |
+		($new_list | INDEX(.id)) as $new_by_id |
+		def sub_key:
+			if ._source == "subscribe" and ((._profile_id // ._source_scope // "") != "") and ((._identity_primary // "") != "")
+			then (._profile_id // ._source_scope) + "\u001f" + ._identity_primary
+			else "" end;
+		($new_list | map(select(sub_key != "") | {key: sub_key, value: .}) | from_entries) as $new_by_prim |
+		def strip_meta: del(._rev, ._updated_at, ._created_at, .server_ip, .latency, .ping);
+		def ref_ids:
+			([ $sn.mainId ] +
+			 [ ($sn.profiles.remaining_xray.default_target.node_id // empty),
+			   ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty),
+			   ($sn.profiles.devices[]? | select(.enabled != false) |
+			     (.default_target.node_id // empty),
+			     (.rules[]? | select(.enabled != false) | .target.node_id // empty)) ]) |
+			map(select(type=="string" and length>0)) | unique;
+		ref_ids as $direct |
+		($direct + [ $direct[] | $old[.]? | select(.type == 10) | .chain_relay_id?, .chain_landing_id? ] |
+			map(select(type=="string" and length>0)) | unique) as $active |
+		[ $active[] | . as $id | $old[$id]? | select(. != null) | . as $o |
+			($new_by_id[$id] // (if ($o|sub_key) != "" then $new_by_prim[$o|sub_key] else null end)) as $n |
+			select($n == null or (($o|strip_meta) != ($n|strip_meta))) |
+			($o.name // ("节点#" + $id))
+		] | unique |
+		if length == 0 then "0\t"
+		elif length <= 5 then (length|tostring) + "\t" + join("、")
+		else (length|tostring) + "\t" + (.[0:5]|join("、")) + " 等" end
+	' "$snap" 2>/dev/null || printf '0\t\n'
+}
+
+host_catalog_sync() {
+	local dir="${profile_root:-/var/run/fancyss-profile}" req="$txn_work/catalog.sync.req"
+	local plan="$txn_work/catalog.sync.plan" reply="$txn_work/catalog.sync.reply" prior="$txn_work/catalog.sync.prior"
+	local st detail active_info active_cnt active_names pid=""
+	if [ -f "$dir/catalog.event" ]; then
+		mv "$dir/catalog.event" "$dir/catalog.processing" || return 1
+	fi
+	[ -f "$dir/catalog.processing" ] || return 0
+	txn_action load applied >"$prior" || return 1
+	fss_catalog_input >"$req" || return 1
+	txn_store <"$req" >"$plan" || return 1
+	st=$(jq -er .status "$plan" 2>/dev/null) || return 1
+	case "$st" in
+	noop)
+		rm -f "$dir/catalog.processing" "$dir/view.cache" 2>/dev/null || :
+		echo_date "🧭分流联动检测：本次订阅未引起运行节点库变化，无需重载代理核心。"
+		return 0 ;;
+	blocked)
+		detail=$(host_report_blocked "$plan" "$prior")
+		echo_date "⚠️分流联动检测：订阅更新后仍有引用节点已删除或失效（${detail}），已保持当前已核验运行版，请前往【高级分流】重新指定出站！"
+		return 1 ;;
+	changed)
+		active_info=$(host_changed_active_nodes "$prior" "$req")
+		active_cnt=$(printf '%s\n' "$active_info" | cut -f1)
+		active_names=$(printf '%s\n' "$active_info" | cut -f2-)
+		if [ "${active_cnt:-0}" -gt 0 ]; then
+			echo_date "🔍分流联动检测：发现 ${active_cnt} 个当前主节点/分流规则引用的节点已更新（${active_names}），正在重新生成配置并触发热重载..."
+		else
+			echo_date "🧭分流联动检测：本次订阅变更未命中当前主节点或生效中的分流规则，正在同步节点库快照..."
+		fi
+		if fss_catalog_apply "$req" "$reply" && jq -e '.ok and (.status=="applied" or .status=="noop")' "$reply" >/dev/null 2>&1; then
+			rm -f "$dir/catalog.processing" "$dir/view.cache" 2>/dev/null || :
+			if [ -s /tmp/fancyss-host/active ]; then
+				read -r pid _ <"/tmp/fancyss-host/$(cat /tmp/fancyss-host/active)/core.worker" 2>/dev/null || pid=""
+			fi
+			if [ "${catalog_tier:-4}" = "0" ]; then
+				echo_date "✅节点库快照已同步，当前运行节点与分流规则未受影响，跳过代理核心重载。"
+			elif [ "${catalog_hot:-0}" = "1" ]; then
+				host_start_aux 0
+				echo_date "✅已通过 Xray 热重载应用订阅更新（Tier ${catalog_tier}${pid:+，Xray PID ${pid} 未中断}），受影响的分流节点已立即生效！"
+			else
+				host_start_aux 1
+				echo_date "✅已完成受控重载（Tier ${catalog_tier:-4}），订阅更新的节点配置已生效！"
+			fi
+			return 0
+		fi
+		echo_date "⚠️分流联动热重载未通过核验，已安全保留原运行配置，请检查节点连通性或前往【高级分流】查看。"
+		return 1 ;;
+	*)
+		return 1 ;;
+	esac
+}
+
 # Recovery is callable directly at boot, without any browser, PID file
 # from the prior boot or mutable request from an editor.
 host_service() (
@@ -353,6 +475,7 @@ host_service() (
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock
 	flock -x 8 && flock -x 9 || exit 1
 	if [ ! -s "$ledger/state.json" ];then
+		if [ "$action" = catalog_sync ]; then exit 0; fi
 		if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
 			read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
 			host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
@@ -382,7 +505,22 @@ host_service() (
 	trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 	if [ -s "$ledger/txn.json" ]; then txn_recover || exit 1; fi
 	if [ -s "$ledger/catalog.pending" ]; then fss_catalog_recover || exit 1; fi
-	fss_catalog_drain || echo_date "节点或规则库有冲突，继续使用已核验的运行版。"
+	if [ "$action" = catalog_sync ]; then
+		host_catalog_sync
+		exit $?
+	fi
+	if fss_catalog_drain; then
+		rm -f "${profile_root:-/var/run/fancyss-profile}/view.cache" 2>/dev/null || :
+	else
+		local blocked_detail=""
+		if [ -s "$txn_work/catalog.reply" ] && jq -e '.status=="blocked"' "$txn_work/catalog.reply" >/dev/null 2>&1 &&
+			txn_action load applied >"$txn_work/drain.prior" 2>/dev/null; then
+			blocked_detail=$(host_report_blocked "$txn_work/catalog.reply" "$txn_work/drain.prior")
+			echo_date "节点或规则库有冲突（${blocked_detail}），继续使用已核验的运行版，请前往【高级分流】修复失效引用。"
+		else
+			echo_date "节点或规则库有冲突，继续使用已核验的运行版。"
+		fi
+	fi
 	if [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ];then
 		host_refresh_settings "$action" || { echo_date "无法核验主节点或当前策略，未发布修改。";exit 1; }
 		if [ "$settings_applied" = 1 ];then

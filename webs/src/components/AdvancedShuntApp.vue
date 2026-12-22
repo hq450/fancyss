@@ -369,7 +369,11 @@ function performUndo() {
 function syncFromBridge() {
   const b = props.bridge;
   skin.value = b.getSkin?.() || 'ASUSWRT';
-  mainMode.value = Number(b.getMainMode());
+  const rawMode = b.getMainMode?.();
+  if (rawMode !== undefined && rawMode !== null && rawMode !== '') {
+    const parsedMode = Number(rawMode);
+    if (Number.isFinite(parsedMode)) mainMode.value = parsedMode;
+  }
   ipv6Requested.value = Boolean(b.getProxyIpv6?.());
   const current = b.getCurrentNode?.();
   nodes.value = b.getNodes();
@@ -1106,8 +1110,8 @@ function downloadDiagnosticJson() {
       <div class="fss-topbar-left">
         <div class="fss-topbar-title">
           <h2 class="fss-title-text">高级分流</h2>
-          <span class="fss-badge" :class="isShuntMode ? 'fss-badge--proxy' : 'fss-badge--kernel'">
-            {{ MODE_LABELS[mainMode] || `模式 ${mainMode}` }}
+          <span v-if="!isReadOnlyBlocked || Number.isFinite(mainMode)" class="fss-badge" :class="isShuntMode ? 'fss-badge--proxy' : 'fss-badge--kernel'">
+            {{ MODE_LABELS[mainMode] || (Number.isFinite(mainMode) ? `模式 ${mainMode}` : '未知模式') }}
           </span>
           <span class="fss-status-pill" :class="`is-${headerStatusChip.tone}`">
             <span class="fss-status-dot" />

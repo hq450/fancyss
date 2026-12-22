@@ -189,9 +189,9 @@ def tiers(s):
         expect("stable union " + group, expected("runningPlan"), expected("candidatePlan"))
     s.tier("main-mode", base, lambda x: x.update(mainMode=2), 4, ["tv"])
     s.tier("main-id", base, lambda x: x.update(mainId="2"), 2)
-    s.tier("same-id-config", base, lambda x: x["nodes"][1].update(configDigest="cfg2"), 4, ["tv"])
-    s.tier("same-id-rev", base, lambda x: x["nodes"][1].update(_rev=2), 4)
-    s.tier("same-id-endpoint", base, lambda x: x["nodes"][1].update(server="new.example.org"), 4)
+    s.tier("same-id-config", base, lambda x: x["nodes"][1].update(configDigest="cfg2"), 2, ["tv"])
+    s.tier("same-id-rev", base, lambda x: x["nodes"][1].update(_rev=2), 2)
+    s.tier("same-id-endpoint", base, lambda x: x["nodes"][1].update(server="new.example.org"), 2)
     s.tier("disable-dedicated", base, lambda x: tv(x).update(enabled=False), 4)
     s.tier("change-slot", base, lambda x: tv(x).update(port_slot=3348), 4)
     s.tier("trial-slot-busy", base, lambda x: x.update(occupiedPorts=[3341]), 4)
@@ -204,7 +204,7 @@ def tiers(s):
         x["nodes"][1]["type"] = 9
         x["presets"][0]["site"] = ["new"]
         tv(x)["gate"]["quic_block"] = False
-    s.tier("multiple-highest", base, several, 4, ["tv"], ["ChinaDNS-NG", "防火墙与地址集合", "代理核心", "旁路进程"])
+    s.tier("multiple-highest", base, several, 3, ["tv"], ["ChinaDNS-NG", "防火墙与地址集合", "代理核心", "旁路进程"])
 
 
 def confirmations(s):

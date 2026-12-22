@@ -202,7 +202,7 @@ def chain_scope(run):
         changed = deepcopy(doc)
         changed["nodes"][2]["server"] = "new-relay.example"
         result = run(label + "-relay-only", doc, changed)
-        _changed(result, 4, ["dev1", "dev2"])
+        _changed(result, 4 if helper else 2, ["dev1", "dev2"])
         equal("replaced relay", (result["actions"]["replaced"], result["actions"]["sidecars"]), (True, helper))
         run(label + "-relay-stale", doc, changed, confirmation=receipt, error="stale_confirmation")
 

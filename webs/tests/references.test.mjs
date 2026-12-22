@@ -48,7 +48,7 @@ const fixedLast = structuredClone(profiles);
 fixedLast.devices[0].default_target = fixed('1', 'one');
 assert.equal(S.computeApplyPlan(fixedLast, fixedLast, {
   ...ctx, runningCurrentNode: { ...nodes[0], rev: 3 }, currentNode: { ...nodes[0], rev: 4 },
-}).tier, 4);
+}).tier, 2);
 for (const invalid of [
   { runningNodes: [...nodes, nodes[0]] }, { runningNodes: null }, { runningSourceNodes: [{}] },
   { runningPresets: [{}] }, { runningCustomPresets: {} },

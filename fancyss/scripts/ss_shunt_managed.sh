@@ -68,13 +68,34 @@ hot_probe_port() {
 		}exit 1}' /proc/uptime /proc/net/tcp /proc/net/tcp6
 }
 
-hot_probe_added() {
-	local tag socks port status url="${ss_basic_furl:-}" n=0 answer mode="${2:-}"
-	[ -s "$HOT_WORK/added" ] || return 0
+hot_probe_tag() {
+	local tag="$1" restore_checks="${2:-}" n="${3:-1}" socks port status url="${ss_basic_furl:-}" answer
+	case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
 	[ -n "$url" ] || url=$(get_fancyss_default_furl) || return 1
 	case "$url" in http://*|https://*) ;; *) return 1 ;; esac
 	socks=$(jq -er '[.inbounds[]|select(.tag=="socks-in" and .protocol=="socks")|.port] |
 		select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
+	port=$(hot_probe_port "$n") || return 1
+	jq -e --arg tag "$tag" --argjson p "$port" '
+		.routing.rules = ([{type:"field",ruleTag:"fss_m__stage_probe",inboundTag:["socks-in"],
+		sourceIP:["127.0.0.1/32"],sourcePort:$p,network:"tcp",outboundTag:$tag}] + .routing.rules)
+	' "$HOT_WORK/old.json" >"$HOT_WORK/probe.json" || return 1
+	touch "$HOT_WORK/routing" && hot_replace_rules "$HOT_WORK/probe.json" "$restore_checks" || return 1
+	answer=$(run "$XAPI_TOOL_BIN" routing-test-route --server "$XRAY_API_SERVER" \
+		--inbound-tag socks-in --source-ip 127.0.0.1 --source-port "$port" --port 80 --network tcp) || return 1
+	[ "$answer" = "{\"outbound_tag\":\"$tag\"}" ] || return 1
+	status=$(run "${HOT_CURL_BIN:-curl}" --noproxy '' --socks5-hostname "127.0.0.1:$socks" --local-port "$port" \
+		--connect-timeout 4 --max-time 7 -s -o /dev/null -w '%{http_code}:%{local_port}' "$url") || {
+		hot_log "出站 $tag 连接检查失败，curl 返回 $?。"
+		return 1
+	}
+	case "$status" in 2[0-9][0-9]:"$port"|3[0-9][0-9]:"$port") ;; *) return 1 ;; esac
+	hot_log "出站 $tag 已通过连接检查。"
+}
+
+hot_probe_added() {
+	local tag n=0 mode="${2:-}"
+	[ -s "$HOT_WORK/added" ] || return 0
 	while IFS= read -r tag; do
 		case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
 		if [ "$mode" = bridge ] && jq -e --arg t "$tag" --rawfile added "$HOT_WORK/added" '
@@ -87,23 +108,34 @@ hot_probe_added() {
 			continue
 		fi
 		n=$((n+1))
-		port=$(hot_probe_port "$n") || return 1
-		jq -e --arg tag "$tag" --argjson p "$port" '
-			.routing.rules = ([{type:"field",ruleTag:"fss_m__stage_probe",inboundTag:["socks-in"],
-			sourceIP:["127.0.0.1/32"],sourcePort:$p,network:"tcp",outboundTag:$tag}] + .routing.rules)
-		' "$HOT_WORK/old.json" >"$HOT_WORK/probe.json" || return 1
-		touch "$HOT_WORK/routing" && hot_replace_rules "$HOT_WORK/probe.json" "${1:-}" || return 1
-		answer=$(run "$XAPI_TOOL_BIN" routing-test-route --server "$XRAY_API_SERVER" \
-			--inbound-tag socks-in --source-ip 127.0.0.1 --source-port "$port" --port 80 --network tcp) || return 1
-		[ "$answer" = "{\"outbound_tag\":\"$tag\"}" ] || return 1
-		status=$(run "${HOT_CURL_BIN:-curl}" --noproxy '' --socks5-hostname "127.0.0.1:$socks" --local-port "$port" \
-			--connect-timeout 4 --max-time 7 -s -o /dev/null -w '%{http_code}:%{local_port}' "$url") || {
-			hot_log "出站 $tag 连接检查失败，curl 返回 $?。"
-			return 1
-		}
-		case "$status" in 2[0-9][0-9]:"$port"|3[0-9][0-9]:"$port") ;; *) return 1 ;; esac
-		hot_log "出站 $tag 已通过连接检查。"
+		hot_probe_tag "$tag" "${1:-}" "$n" || return 1
 	done <"$HOT_WORK/added"
+}
+
+hot_replace_outbounds() {
+	local restore_checks="${1:-}" tag line main_tag=""
+	[ -s "$HOT_WORK/replacements" ] || return 0
+	awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replace.tags" >"$HOT_WORK/replace.rev" || return 1
+	while IFS= read -r tag; do
+		[ -n "$tag" ] || continue
+		hot_managed_core || return 1
+		run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >"$HOT_WORK/rep.rm.log" 2>&1 || return 1
+		echo "$tag" >>"$HOT_WORK/replaced.removed" || return 1
+	done <"$HOT_WORK/replace.rev"
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		hot_managed_core || return 1
+		tag=$(printf '%s\n' "$line" | jq -er '.tag') || return 1
+		printf '{"outbounds":[%s]}\n' "$line" >"$HOT_WORK/rep.add.json" || return 1
+		run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
+			--server="$XRAY_API_SERVER" "$HOT_WORK/rep.add.json" >"$HOT_WORK/rep.add.log" 2>&1 || return 1
+		echo "$tag" >>"$HOT_WORK/replaced.added" || return 1
+		hot_log "已热更新出站 $tag。"
+	done <"$HOT_WORK/replacements"
+	main_tag=$(jq -r '[.routing.rules[] | select((.ruleTag//"") | IN("fss_socks_in","fss_current_main")) | .outboundTag][0] // empty' "$HOT_WORK/next.json" 2>/dev/null || true)
+	if [ -n "$main_tag" ] && grep -Fxq "$main_tag" "$HOT_WORK/replace.tags" 2>/dev/null; then
+		hot_probe_tag "$main_tag" "$restore_checks" 99 || return 1
+	fi
 }
 
 hot_managed_core() {
@@ -136,7 +168,8 @@ hot_managed_prepare() {
 		($live|split("\n")|map(select(length>0))) as $tags |
 		select((($prev|keys) - $tags | length)==0 and ($tags|unique|length)==($tags|length)
 			and (($tags-($prev|keys)-[($base.api.tag//"api")])|length)==0) |
-		select(all($new|keys[];. as $t | if $prev[$t] then $prev[$t]==$new[$t]
+		select(all($new|keys[];. as $t | if $prev[$t] then
+				($prev[$t]==$new[$t]) or ($mode=="host" and ($t|test("^proxy[1-9][0-9]*$")) and ($new[$t]|has("proxySettings")|not))
 			else ($t|test("^proxy[1-9][0-9]*$")) and ($tags|index($t)==null)
 				and ($new[$t]|has("proxySettings")|not) end)) |
 		($prev+$new) as $all |
@@ -146,24 +179,35 @@ hot_managed_prepare() {
 			else .stack[$t]=true | reduce ($all[$t]|edges[]) as $d (.;visit($d)) |
 				.done[$t]=true | .stack[$t]=false | .order+=[$t] end;
 		(reduce ($want.outbounds[].tag) as $t ({order:[],stack:{},done:{}};visit($t))) as $sorted |
-		{missing:[$sorted.order[] | select($prev[.]==null) | $all[.]]}
+		(reduce ($sorted.order[]) as $t ({};
+			. as $acc |
+			if ($prev[$t]!=null and $new[$t]!=null) and
+				(($prev[$t]!=$new[$t]) or any($new[$t]|edges[]; . as $d | $acc[$d]==true))
+			then .[$t]=true else . end)) as $rep |
+		{missing:[$sorted.order[] | select($prev[.]==null) | $all[.]],
+		 replaced:[$sorted.order[] | select($rep[.]==true) | $new[.]]}
 	' "$candidate" >"$HOT_WORK/graph" || return 2
 	jq -c '.missing[]' "$HOT_WORK/graph" >"$HOT_WORK/additions" &&
-		jq -r '.missing[].tag|ltrimstr("proxy")' "$HOT_WORK/graph" >"$HOT_WORK/missing" || return 1
+		jq -r '.missing[].tag|ltrimstr("proxy")' "$HOT_WORK/graph" >"$HOT_WORK/missing" &&
+		jq -c '.replaced[]' "$HOT_WORK/graph" >"$HOT_WORK/replacements" &&
+		jq -r '.replaced[].tag' "$HOT_WORK/graph" >"$HOT_WORK/replace.tags" || return 1
 	if jq -e 'length > 0' "$HOT_WORK/rules.json" >/dev/null; then
 		hot_write_candidate_config "" || return 2
 		if [ "${3:-}" = host ]; then
-			jq -e --slurpfile want "$candidate" '
+			jq -e --slurpfile want "$candidate" --slurpfile rep "$HOT_WORK/replacements" '
 				($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
-				.routing.rules |= map(if $m[.ruleTag // ""] then .outboundTag = $m[.ruleTag].outboundTag else . end)
+				($rep | INDEX(.tag)) as $r |
+				.routing.rules |= map(if $m[.ruleTag // ""] then .outboundTag = $m[.ruleTag].outboundTag else . end) |
+				.outbounds |= map(if $r[.tag] then $r[.tag] else . end)
 			' "$HOT_WORK/next.json" >"$HOT_WORK/next.main.json" && mv "$HOT_WORK/next.main.json" "$HOT_WORK/next.json" || return 2
 		fi
 	elif [ "${3:-}" = host ]; then
-		jq -e --slurpfile want "$candidate" --slurpfile add "$HOT_WORK/additions" '
+		jq -e --slurpfile want "$candidate" --slurpfile add "$HOT_WORK/additions" --slurpfile rep "$HOT_WORK/replacements" '
 			($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
+			($rep | INDEX(.tag)) as $r |
 			select(($m|length)>0) |
 			.routing.rules |= map(if $m[.ruleTag // ""] then .outboundTag = $m[.ruleTag].outboundTag else . end) |
-			.outbounds += $add |
+			.outbounds |= (map(if $r[.tag] then $r[.tag] else . end) + $add) |
 			select(([.outbounds[].tag]|unique|length)==(.outbounds|length))
 		' "$XRAY_CONFIG" >"$HOT_WORK/next.json" || return 2
 	else
@@ -261,6 +305,25 @@ hot_managed_restore() {
 			ipset -! add "$setname" "$addr" >/dev/null 2>&1 || return 1
 		done <"$HOT_WORK/released.ign"
 	fi
+	# A failed replace may have removed old handlers or inserted new ones.
+	if [ -s "$HOT_WORK/replaced.added" ]; then
+		awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replaced.added" >"$HOT_WORK/rep.undo.rm" || return 1
+		while IFS= read -r tag; do
+			[ -n "$tag" ] || continue
+			run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >/dev/null 2>&1 || return 1
+		done <"$HOT_WORK/rep.undo.rm"
+	fi
+	if [ -s "$HOT_WORK/replaced.removed" ]; then
+		hot_list_outbounds "$HOT_WORK/remain" || return 1
+		awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replaced.removed" >"$HOT_WORK/rep.recreate" || return 1
+		while IFS= read -r tag; do
+			grep -Fxq "$tag" "$HOT_WORK/remain" && continue
+			jq -e --arg t "$tag" '{outbounds:[.outbounds[]|select(.tag==$t)]}|select(.outbounds|length==1)' \
+				"$HOT_WORK/old.json" >"$HOT_WORK/restore.json" &&
+				run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
+					--server="$XRAY_API_SERVER" "$HOT_WORK/restore.json" >"$HOT_WORK/restore.log" 2>&1 || return 1
+		done <"$HOT_WORK/rep.recreate"
+	fi
 	# A failed remove may have reached the API. Recreate only recorded old
 	# handlers, in dependency order, before restoring any of their rules.
 	if [ -s "$HOT_WORK/removing" ]; then
@@ -289,6 +352,7 @@ hot_managed_switch() {
 	[ "${1:-}" = bridge ] || hot_ensure_ignlist_ips || return 1
 	hot_managed_core && hot_add_outbounds managed || return 1
 	hot_probe_added "$HOT_WORK/pre" "${1:-}" || return 1
+	hot_managed_core && hot_replace_outbounds "$HOT_WORK/pre" || return 1
 	hot_managed_core && touch "$HOT_WORK/routing" &&
 		hot_replace_rules "$HOT_WORK/next.json" "$HOT_WORK/post" || return 1
 	while IFS= read -r tag; do
@@ -316,7 +380,7 @@ hot_managed_apply() (
 	fi
 	hot_managed_prepare "$1" "$2" || rc=$?
 	if [ "$rc" = 0 ]; then
-		if [ ! -s "$HOT_WORK/retire" ] && [ ! -s "$HOT_WORK/missing" ] &&
+		if [ ! -s "$HOT_WORK/retire" ] && [ ! -s "$HOT_WORK/missing" ] && [ ! -s "$HOT_WORK/replace.tags" ] &&
 			jq -e --slurpfile old "$HOT_WORK/old.json" '.==$old[0]' "$HOT_WORK/final.json" >/dev/null; then
 			hot_log "受管规则与已验证的运行配置一致。"
 		else

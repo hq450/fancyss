@@ -2287,10 +2287,24 @@ sub_run_cache_postwrite_steps(){
 	fi
 }
 
+sub_sync_running_shunt_after_write(){
+	local profile_dir="${profile_root:-/var/run/fancyss-profile}"
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+	type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound || return 0
+	[ -f "${profile_dir}/catalog.event" ] || [ -f "${profile_dir}/catalog.processing" ] || return 0
+	[ -f /koolshare/scripts/ss_shunt_host.sh ] || return 0
+	echo_date "🔄检测到订阅节点变化，正在比对当前主节点与高级分流规则引用..."
+	(
+		exec 233<&-
+		. /koolshare/scripts/ss_shunt_host.sh && host_service catalog_sync
+	) || echo_date "⚠️订阅后分流联动同步未完成，已保持原运行配置。"
+}
+
 sub_after_nodes_written(){
 	local input_file="$1"
 	sub_run_reference_postwrite_steps "${input_file}"
 	sub_run_cache_postwrite_steps
+	sub_sync_running_shunt_after_write
 }
 
 sub_refresh_runtime_dns_after_airport_special_change(){

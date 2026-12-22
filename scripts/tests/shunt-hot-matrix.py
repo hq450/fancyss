@@ -163,6 +163,12 @@ def main():
         with DNS["authorities"](tmp), C["services"](tmp, bins, peer, dns=True, joint=True) as auth:
             HOST["stage"](tmp, node, bins, auth)
             (tmp / "scripts/base.sh").write_text("#!/bin/sh\n")
+            profile_dir = tmp / "profile-events"
+            profile_dir.mkdir(mode=0o700, exist_ok=True)
+            for p_sh in (tmp / "scripts").glob("ss_*.sh"):
+                txt = p_sh.read_text()
+                if "/var/run/fancyss-profile" in txt:
+                    p_sh.write_text(txt.replace("/var/run/fancyss-profile", str(profile_dir)))
             # Compile loopback SOCKS5 tuic-client sidecar double into tmp/bin/tuic-client
             src_c = tmp / "tuic_double.c"
             src_c.write_text(SOCKS5_SIDECAR_C)
@@ -239,6 +245,11 @@ def main():
                     dict(_id="9", _identity="test-9", type="0", name="Dead 9",
                          server=D["DEST"], method="aes-128-gcm", port="38799", password=auth[0],
                          _source="local", _schema=2, _source_scope="local", _airport_identity="local"),
+                    dict(_id="11", _identity="aabbccdd_11111111", _identity_primary="aabbccdd",
+                         _identity_secondary="11111111", type="0", name="SubNode 11",
+                         server=D["DEST"], method="aes-128-gcm", port="38732", password=auth[1],
+                         _source="subscribe", _profile_id="prof_sub1", _schema=2,
+                         _source_scope="profile_prof_sub1", _airport_identity="air_sub1"),
                 ])
                 (tmp / "nodes").write_text(json.dumps(nodes))
 
@@ -266,12 +277,12 @@ def main():
                         assert p.returncode != 0, f"switch_main({nid}) unexpectedly succeeded"
                     return p.stdout, p.stderr
 
-                def apply_default(target_id):
+                def apply_default(target_id, ident=None):
                     view = call("loadProfiles")
                     assert view["ok"], view
                     args = dict(baseRev=view["savedRev"], profiles=view["profiles"])
                     args["profiles"]["remaining_xray"]["default_target"] = dict(
-                        kind="node", node_id=str(target_id), identity="test-" + str(target_id), label_snapshot="")
+                        kind="node", node_id=str(target_id), identity=ident or ("test-" + str(target_id)), label_snapshot="")
                     plan = call("planChanges", **args)
                     assert plan["ok"], plan
                     res = call("applyChanges", **args, planId=plan["planId"], candidateDigest=plan["candidateDigest"])
@@ -393,6 +404,68 @@ def main():
                        env=env_x, check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
                 print("8. Hy2-landing (hy2_server without server) chain plan + bundle + xray -test PASS")
 
+                # 10. Airport subscription endpoint rotation -> host_service catalog_sync Tier 2 in-place outbound replacement!
+                plan_sub, res_sub = apply_default(11, ident="aabbccdd_11111111")
+                assert res_sub["ok"] and core_worker() == pid0
+                assert C["tcp"](C["TV"], 26006, 22) == "proxy2"
+                nodes_rot = json.loads((tmp / "nodes").read_text())
+                for row in nodes_rot:
+                    if row["_id"] == "11":
+                        row["port"] = "38733"
+                        row["password"] = auth[2]
+                        row["_identity_secondary"] = "22222222"
+                        row["_identity"] = "aabbccdd_22222222"
+                (tmp / "nodes").write_text(json.dumps(nodes_rot))
+                profile_dir = tmp / "profile-events"
+                profile_dir.mkdir(mode=0o700, exist_ok=True)
+                (profile_dir / "catalog.event").write_text("nodes\n")
+                sync_env = dict(os.environ, profile_root=str(profile_dir), KSROOT=str(tmp))
+                sync_p = sp.run(
+                    ["busybox", "sh", "-c",
+                     f"echo_date() {{ echo \"$*\"; }}; . {tmp}/scripts/ss_shunt_host.sh && host_service catalog_sync"],
+                    env=sync_env, capture_output=True, text=True, timeout=60)
+                assert sync_p.returncode == 0, (sync_p.stdout, sync_p.stderr)
+                assert "热重载" in sync_p.stdout and "SubNode 11" in sync_p.stdout, (sync_p.stdout, sync_p.stderr)
+                assert core_worker() == pid0, "Airport domain/port rotation restarted Xray!"
+                assert not (profile_dir / "catalog.processing").exists()
+                assert C["tcp"](C["TV"], 26007, 22) == "proxy3", "In-place replaced outbound did not switch to new port!"
+                print("10. Airport subscription rotation -> catalog_sync Tier 2 in-place outbound replace PASS (same Xray PID!)")
+
+                # 11. Deleted referenced node -> catalog_sync blocked with rule detail -> Editor opens & repairs without deadlock!
+                nodes_del = [row for row in nodes_rot if row["_id"] != "11"]
+                (tmp / "nodes").write_text(json.dumps(nodes_del))
+                (profile_dir / "catalog.event").write_text("nodes\n")
+                blk_p = sp.run(
+                    ["busybox", "sh", "-c",
+                     f"echo_date() {{ echo \"$*\"; }}; . {tmp}/scripts/ss_shunt_host.sh && host_service catalog_sync"],
+                    env=sync_env, capture_output=True, text=True, timeout=60)
+                assert blk_p.returncode != 0 and "失效" in blk_p.stdout and "兜底出站" in blk_p.stdout, (blk_p.stdout, blk_p.stderr)
+                assert (profile_dir / "catalog.processing").is_file()
+                assert core_worker() == pid0, "Blocked catalog_sync disturbed healthy Xray!"
+                orig_profile_env = os.environ.get("profile_root")
+                os.environ["profile_root"] = str(profile_dir)
+                try:
+                    view_broken = call("loadProfiles")
+                    assert view_broken["ok"], view_broken
+                    assert all(n["id"] != "11" for n in view_broken["context"]["nodes"]), "Live catalog overlay missing!"
+                    doc_fix = view_broken["profiles"]
+                    doc_fix["remaining_xray"]["default_target"] = dict(
+                        kind="node", node_id="2", identity="test-2", label_snapshot="")
+                    plan_fix = call("planChanges", profiles=doc_fix, baseRev=view_broken["savedRev"])
+                    assert plan_fix["ok"], plan_fix
+                    res_fix = call("applyChanges", profiles=doc_fix, baseRev=view_broken["savedRev"],
+                                   planId=plan_fix["planId"], candidateDigest=plan_fix["candidateDigest"])
+                    assert res_fix["ok"] and res_fix["status"] == "applied", res_fix
+                    assert core_worker() == pid0, "Repairing deleted node via overlay restarted Xray!"
+                    assert not (profile_dir / "catalog.processing").exists()
+                    assert C["tcp"](C["TV"], 26008, 22) == "proxy2"
+                finally:
+                    if orig_profile_env is None:
+                        os.environ.pop("profile_root", None)
+                    else:
+                        os.environ["profile_root"] = orig_profile_env
+                print("11. Deleted node -> blocked notice -> deadlock-free live overlay repair PASS (same Xray PID!)")
+
                 held.terminate()
                 held.wait(timeout=4)
 
@@ -413,7 +486,7 @@ def main():
                 print("9. Mode 2 single-node Xray main-node hot switch 1->2->Chain7->1 PASS (same Xray PID!)")
 
                 run("busybox", "sh", tmp / "ss/ssconfig.sh", "stop")
-                print("ALL 9 HOT-RELOAD MATRIX END-TO-END CASES PASSED!")
+                print("ALL 11 HOT-RELOAD MATRIX END-TO-END CASES PASSED!")
             finally:
                 chain_proc.terminate()
                 chain_proc.wait(timeout=4)

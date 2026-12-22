@@ -150,27 +150,28 @@ bridge_load() {
 	else
 		bridge_telemetry || return 1
 	fi
-	if jq -e '.appliedRev==.savedRev' archive >/dev/null 2>&1; then same_rev=1; fi
+	if [ "${bridge_catalog_overlay:-0}" = 0 ] && jq -e '.appliedRev==.savedRev' archive >/dev/null 2>&1; then same_rev=1; fi
 	if [ "$same_rev" = 1 ]; then
-		jq -ce .snapshot applied | "$profile_tool" shunt-plan --stdin >applied.plan || return 1
+		jq -ce .snapshot applied | "$profile_tool" shunt-plan --stdin >applied.plan || [ -s applied.plan ] || return 1
 		bridge_context applied applied.plan >applied.context || return 1
 		cp applied.context saved.context || return 1
 	else
 		for side in applied saved; do
-			jq -ce .snapshot "$side" | "$profile_tool" shunt-plan --stdin >"$side.plan" || return 1
+			jq -ce .snapshot "$side" | "$profile_tool" shunt-plan --stdin >"$side.plan" || [ -s "$side.plan" ] || return 1
 			bridge_context "$side" "$side.plan" >"$side.context" || return 1
 		done
 	fi
 	jq -cn --slurpfile a applied --slurpfile b saved \
 		'{running:$a[0].snapshot,candidate:$b[0].snapshot,baseRev:$b[0].snapshot.profiles.rev}' |
-		"$profile_tool" shunt-preview --stdin | jq -er .catalogRev >catalog.rev || return 1
+		"$profile_tool" shunt-preview --stdin >load.preview || [ -s load.preview ] || return 1
+	jq -er .catalogRev load.preview >catalog.rev || return 1
 	rstate=$(bridge_runtime_state)
 	jq -ce --arg catalog "$(cat catalog.rev)" --arg rstate "$rstate" --slurpfile req body --slurpfile saved saved.context --slurpfile live applied.context '
 		{ok:true,status:"ok",schemaVersion:2,profiles,appliedProfiles,savedRev,appliedRev,
 		 runtimeState:(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end),
 		 runningContext:$live[0],context:($saved[0]+{catalogRev:$catalog}),catalogRev:$catalog,rulesetRev:$saved[0].rulesetRev}
 		 + ($req[0]|{method,requestId})' archive >view.raw || return 1
-	if [ -s "$ledger/state.json" ] && [ -s catalog ] && bridge_cache_usable; then
+	if [ "${bridge_catalog_overlay:-0}" = 0 ] && [ -s "$ledger/state.json" ] && [ -s catalog ] && bridge_cache_usable; then
 		asig=$(fss_file_sig "$ledger/archive.json" 2>/dev/null) || asig=""
 		if [ -n "$asig" ]; then
 			jq -cn --arg ledger "$ledger" --arg asig "$asig" --slurpfile st "$ledger/state.json" --slurpfile cat catalog --slurpfile p view.raw '
@@ -214,7 +215,7 @@ bridge_plan() {
 }
 
 bridge_locked() {
-	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0
+	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
 		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
@@ -279,7 +280,21 @@ bridge_locked() {
 				echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
 		fi
 		bridge_applied_loaded=1
-		bridge_refresh || { bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。";return; }
+		if ! bridge_refresh; then
+			if type host_prepare >/dev/null 2>&1 && host_prepare &&
+				jq -ce --slurpfile cur saved '
+					($cur[0].snapshot.mainId // "") as $oldMain |
+					([.nodes[]? | select(.id == $oldMain)] | length > 0) as $keepMain |
+					{nodes,presets,rulesetRev,mainMode,proxyIpv6,capabilities,xrayLists} +
+					(if $keepMain then {} else {mainId} end)
+				' initial >overlay &&
+				jq -ce --slurpfile ov overlay '.snapshot = ((.snapshot | del(.catalogRev)) + $ov[0])' saved >saved.live &&
+				mv saved.live saved; then
+				bridge_catalog_overlay=1
+			else
+				bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。"; return
+			fi
+		fi
 	fi
 	if [ "$method" = loadProfiles ]; then bridge_load;return $?;fi
 	bridge_plan || rc=$?
@@ -292,8 +307,12 @@ bridge_locked() {
 	if [ "$method" = applyChanges ] && ! bridge_runtime_ready; then
 		bridge_error failed "插件未运行，请先暂存分流配置，启用后再应用。";return
 	fi
-	if [ "$method" = saveProfiles ] || ! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
-		jq -ce '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1)}' body | bridge_store >saved.result || return 1
+	if [ "$method" = saveProfiles ] || [ "$bridge_catalog_overlay" = 1 ] || ! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
+		if [ "$bridge_catalog_overlay" = 1 ] && [ -s overlay ]; then
+			jq -ce --slurpfile ov overlay '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),catalog:$ov[0]}' body | bridge_store >saved.result || return 1
+		else
+			jq -ce '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1)}' body | bridge_store >saved.result || return 1
+		fi
 		if ! jq -e '.ok and .status=="saved"' saved.result >/dev/null;then
 			bridge_error conflict "保存版本冲突或候选不可用。";return
 		fi
@@ -307,6 +326,9 @@ bridge_locked() {
 	# B24 rechecks the new internal revision. Preserve the browser's
 	# original pre-save confirmation separately in the external receipt.
 	bridge_runtime_apply || return 1
+	if [ "$bridge_catalog_overlay" = 1 ] && jq -e '.ok and .done and (.status=="applied" or .status=="noop")' runtime.result >/dev/null 2>&1; then
+		rm -f "$profile_root/catalog.event" "$profile_root/catalog.processing" "$profile_root/view.cache" 2>/dev/null || :
+	fi
 	if [ -d "$ledger/extra" ] && jq -e '.ok and .done' runtime.result >/dev/null;then
 		. /koolshare/scripts/ss_shunt_presets.sh && extra_gc "$ledger" || :
 	fi
@@ -376,7 +398,7 @@ bridge_execute >out && [ -s out ] && mv out result || bridge_error failed "执�
 # Only the response and a bounded, session-bound receipt survive execution.
 rm -f source lists adoption initial candidate initial.plan initial.preview bridges caps dns.settings white_domain white_ip black_domain black_ip seed first head \
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result runtime.result lan stats view.raw \
-	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only
+	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only overlay saved.live load.preview
 rm -rf compiled decoded
 rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes
 : >done

@@ -137,10 +137,10 @@ assert.equal(plan(migrated, p => { p.devices[0].outbound_policy = 'pin_main'; })
 assert.equal(plan(base, p => { p.devices[2].port_slot = 3350; }).tier, 4);
 assert.equal(plan(base, p => p.devices.pop()).tier, 4);
 assert.equal(plan(base, () => {}, { runningMainMode: 2 }).tier, 4);
-assert.equal(plan(base, () => {}, { runningCurrentNode: { ...nodes[0], rev: 3 }, currentNode: { ...nodes[0], rev: 4 } }).tier, 4);
+assert.equal(plan(base, () => {}, { runningCurrentNode: { ...nodes[0], rev: 3 }, currentNode: { ...nodes[0], rev: 4 } }).tier, 2);
 assert.equal(plan(base, () => {}, {
   runningNodes: [{ ...nodes[0], rev: 3 }, ...nodes.slice(1)], nodes: [{ ...nodes[0], rev: 4 }, ...nodes.slice(1)],
-}).tier, 4);
+}).tier, 2);
 assert.equal(plan(base, () => {}, { runningCurrentNode: { ...nodes[0], latency: '3' } }).hasAnyDiff, false);
 const mixed = structuredClone(base);
 mixed.devices.unshift(mixed.devices.splice(2, 1)[0]);

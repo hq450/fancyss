@@ -79,9 +79,9 @@ assert.equal(risk(direct, ctx), false);
 const live = S.createDefaultProfiles();
 live.remaining_xray.rules = [S.createRule({ id: 'media', preset_id: 'media', target: fixed })];
 const compare = (next, extra = {}) => S.computeApplyPlan(live, next, { ...ctx, ...extra });
-assert.equal(compare(live, { runningNodes: [{ ...nodes[0], configDigest: 'last' }, nodes[1]] }).tier, 4);
-assert.equal(compare(live, { runningNodes: [nodes[0], { ...nodes[1], server: 'last.example' }] }).tier, 4);
-assert.equal(compare(live, { mainMode: 2, runningNodes: [{ ...nodes[0], configDigest: 'last' }, nodes[1]] }).tier, 4);
+assert.equal(compare(live, { runningNodes: [{ ...nodes[0], configDigest: 'last' }, nodes[1]] }).tier, 2);
+assert.equal(compare(live, { runningNodes: [nodes[0], { ...nodes[1], server: 'last.example' }] }).tier, 2);
+assert.equal(compare(live, { mainMode: 2, runningNodes: [{ ...nodes[0], configDigest: 'last' }, nodes[1]] }).tier, 2);
 assert.equal(compare(live, { runningMainMode: 2 }).tier, 4);
 assert.equal(compare(live, { runningPresets: [cn, { id: 'media', site: ['before'] }] }).tier, 3);
 assert.equal(compare(live, { runningRulesetRev: 'A' }).tier, 3);
@@ -189,8 +189,13 @@ const replace = compare(both, {
 assert.equal(replace.tier, 3);
 assert.deepEqual(replace.changedServices, ['SmartDNS', '防火墙与地址集合', '代理核心', '旁路进程']);
 const helper = compare(live, { runningNodes: nodes, nodes: [nodes[0], { ...nodes[1], type: 9 }] });
-assert.equal(helper.tier, 4);
+assert.equal(helper.tier, 2);
 assert.deepEqual(helper.changedServices, ['代理核心', '旁路进程']);
+const sharedAnyOverlap = compare(live, {
+  runningNodes: [{ ...nodes[0], type: 9 }, { ...nodes[1], type: 9 }],
+  nodes: [{ ...nodes[0], type: 9 }, { ...nodes[1], type: 9, server: 'any2.example' }],
+});
+assert.equal(sharedAnyOverlap.tier, 4);
 
 const request = (p, plan, id = 'test') => ({ requestId: id, profiles: p, baseRev: plan.baseRev,
   planId: plan.planId, candidateDigest: plan.candidateDigest });
