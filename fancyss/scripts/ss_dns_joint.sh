@@ -10,8 +10,18 @@ fss_joint_key() (
 	{
 		printf '%s\n' 'joint-lists-v1' "$engine" "$allow6" "$upstream"
 		jq -ce '[.rulesetRev,.filterOnDemandAAAA,.sets]' "$od/receipt.json" || exit 1
-		# Include effective upstream policy, without physical set names.
-		awk '$1~/^(proxy-server|proxy-group|proxy-protocol|china-dns|trust-dns|default-tag|group|group-upstream|no-ipv6|server|server-tcp|server-tls|server-https|server-quic|force-AAAA-SOA)$/ {print}' "$tmp/base" || exit 1
+		# Include effective upstream policy, without physical set names or
+		# ephemeral airport bootstrap CDN IPs that rotate on every DNS query.
+		awk '
+			$1=="group" {cur_g=$2}
+			$1=="group-upstream" && cur_g~/^airport_/ {
+				line=$0; gsub(/@[0-9a-fA-F.:]+#/, "@<ip>#", line); print line; next
+			}
+			$1~/^(server-tls|server-https|server-quic)$/ && index($0, "-group airport_") > 0 {
+				line=$0; sub(/[[:space:]]+-host-ip[[:space:]]+[^[:space:]]+/, " -host-ip <ip>", line); print line; next
+			}
+			$1~/^(proxy-server|proxy-group|proxy-protocol|china-dns|trust-dns|default-tag|group|group-upstream|no-ipv6|server|server-tcp|server-tls|server-https|server-quic|force-AAAA-SOA)$/ {print}
+		' "$tmp/base" || exit 1
 		for src in "$tmp/protected" "$gfw" "$chn" "$od/regular.tokens" \
 			"$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt"; do
 			[ -f "$src" ] && digest=$(md5sum <"$src") || exit 1
@@ -78,14 +88,22 @@ fss_joint_classify() (
 			d=tolower($1); sub(/\.$/,"",d); if(d==""||substr(d,1,1)=="#")next
 			if(FILENAME==ARGV[1]) {guard[d]=1;next}
 			if(FILENAME==ARGV[6]) {
-				if(!(d in suffix) && (covered(d,od)||covered(d,proxy)) && !covered(d,guard)) print d > (out "skip.list")
+				if(!(d in suffix) && !(d in guard)) {
+					t=d; p=0; g=0
+					while(t!=""){
+						if(t in guard){g=1;break}
+						if(t in any_p)p=1
+						i=index(t,"."); if(!i)break; t=substr(t,i+1)
+					}
+					if(p && !g) print d > (out "skip.list")
+				}
 				next
 			}
 			full=(FILENAME==ARGV[5] || (FILENAME==ARGV[3] && d~/^full:/))
 			if(FILENAME==ARGV[3])sub(/^(domain|full):/,"",d)
 			if(d!~/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/ || length(d)>253)exit 1
 			if(full){exact[d]=1;if(FILENAME==ARGV[5])of[d]=1;else pf[d]=1}
-			else{suffix[d]=1;if(FILENAME==ARGV[4])od[d]=1;else proxy[d]=1}
+			else{suffix[d]=1;any_p[d]=1;if(FILENAME==ARGV[4])od[d]=1;else proxy[d]=1}
 		}
 		END {for (d in suffix)emit(d,0);for (d in exact)emit(d,1)}
 	' "$tmp/protected" "$gfw" "$od/regular.tokens" "$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt" "$chn" || return 1

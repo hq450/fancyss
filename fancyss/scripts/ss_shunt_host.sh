@@ -662,11 +662,49 @@ host_check_frn_ip() {
 	fi
 }
 
+host_load_modules() {
+	local os="" mod="" loaded=""
+	type nvram >/dev/null 2>&1 && type lsmod >/dev/null 2>&1 || return 0
+	loaded=$(lsmod 2>/dev/null || true)
+	os=$(uname -r 2>/dev/null || true)
+	for mod in xt_set xt_TPROXY xt_socket xt_comment; do
+		printf '%s\n' "$loaded" | grep -Eq "^${mod}[[:space:]]" && continue
+		if [ -f "/lib/modules/${os}/kernel/net/netfilter/${mod}.ko" ]; then
+			if type modprobe >/dev/null 2>&1 && modprobe "$mod" >/dev/null 2>&1; then
+				continue
+			fi
+			insmod "/lib/modules/${os}/kernel/net/netfilter/${mod}.ko" >/dev/null 2>&1 || :
+		fi
+	done
+}
+
+host_check_time() {
+	local notime="" now_ts="" srv_date="" srv_ts="" diff=""
+	notime=$(dbus get ss_basic_notimecheck 2>/dev/null)
+	[ "$notime" != 1 ] || return 0
+	now_ts=$(date +%s 2>/dev/null || echo 0)
+	if [ "${now_ts:-0}" -lt 1700000000 ] 2>/dev/null; then
+		echo_date "⚠️ 检测到路由器系统时间异常（尚未 NTP 同步），可能影响 TLS/VMess 握手，请检查 NTP 设置。"
+		return 0
+	fi
+	srv_date=$(curl -skI --connect-timeout 2 --max-time 3 http://www.baidu.com 2>/dev/null | awk -F': ' 'tolower($1)=="date"{gsub(/\r/,"",$2);print $2;exit}')
+	[ -n "$srv_date" ] || return 0
+	srv_ts=$(date -u -D '%a, %d %b %Y %H:%M:%S' -d "$srv_date" +%s 2>/dev/null || true)
+	case "$srv_ts" in ''|*[!0-9]*) return 0 ;; esac
+	diff=$((srv_ts - now_ts))
+	[ "$diff" -ge 0 ] || diff=$((-diff))
+	if [ "$diff" -gt 60 ]; then
+		echo_date "⚠️ 检测到路由器系统时间与网络时间相差 ${diff} 秒（>60s），可能影响 VMess/TLS 连接，请校准系统时间！"
+	fi
+}
+
 host_prepare_system() {
 	local sw_mode="" _nv_dirty=0 _nv_k="" main_id="" main_name="" last_name="" last_idx="" cur_hash="" is_restart=0
 	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && type nvram >/dev/null 2>&1 || return 0
 	[ ! -s /tmp/fancyss-host/active ] || is_restart=1
 	echo_date "🛠️ 一些准备工作，请稍后..."
+	host_load_modules
+	host_check_time
 	! type set_skin >/dev/null 2>&1 || set_skin >/dev/null 2>&1 || :
 	sw_mode=$(nvram get sw_mode 2>/dev/null || true)
 	if [ -n "$sw_mode" ] && [ "$sw_mode" != 1 ]; then

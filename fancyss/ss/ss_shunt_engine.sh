@@ -992,8 +992,14 @@ launch() (
 	read -r dns_pid _ <dns.worker
 	eng_log "开启Xray主进程（PID ${pid}）与${dns_name}进程（PID ${dns_pid}）..."
 	# Give exec a chance to replace the spawning shell before checking inode.
-	"$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null &&
-		listeners || exit 1
+	if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null && listeners; }; then
+		if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
+			local _xerr=""
+			_xerr=$(env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -test -c "$PWD/xray.json" </dev/null 2>&1 | grep -m1 -E 'Failed to|Error|error|invalid|unknown' || true)
+			[ -z "$_xerr" ] || eng_log "⚠️ Xray启动失败诊断：${_xerr}"
+		fi
+		exit 1
+	fi
 	for family in 4 6;do
 		[ -f "v$family.sets" ] || continue
 		fam_list="${fam_list:+${fam_list}/}IPv${family}"
