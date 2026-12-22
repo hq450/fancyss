@@ -117,10 +117,13 @@ dual_table() {
 		[ ! -e "$marker" ] && : >"$marker" && "$xt-restore" -n <"$file.add" ;;
 	del)
 		[ -f "$marker" ] || return 0
-		root=$(awk 'NR==2 && $1=="-N" && $2!="" {print $2; exit}' "$file.add" 2>/dev/null)
-		[ -n "$root" ] || root="${prefix}_$tag"
+		case "$prefix:$1" in
+		SHADOWSOCKS*:guard) root="${prefix}_IN" ;;
+		SHADOWSOCKS*:*) root="$prefix" ;;
+		*) root="${prefix}_$tag" ;;
+		esac
 		chains_re=$(awk '$1=="-N" && $2!="" {printf "%s%s", (n++?"|":""), $2}' "$file.add" 2>/dev/null)
-		[ -n "$chains_re" ] || chains_re="${prefix}_$tag"
+		[ -n "$chains_re" ] || chains_re="$root"
 		if dual_list "$xt" "$table" "$root" >/dev/null; then
 			if ! "$xt-restore" -n <"$file.del" 2>/dev/null; then
 				# Third-party plugins (e.g. Tailscale) may add FORWARD jumps to SHADOWSOCKS(6).

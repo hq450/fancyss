@@ -177,8 +177,7 @@ host_routes() {
 	local marker="v$family" prior
 	if [ "$1" = del ]; then
 		if [ -f "$marker.rule" ]; then
-			ip "-$family" rule del fwmark 0x07 pref 10146 table 346 2>/dev/null ||
-				ip "-$family" rule del iif "$iface" fwmark 0x07 pref 10146 table 346 || return 1
+			ip "-$family" rule del fwmark 0x07 pref 10146 table 346 || return 1
 			rm "$marker.rule"
 		fi
 		if [ -f "$marker.route" ]; then
@@ -1230,19 +1229,14 @@ verify() (
 		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; else f_ok=$v6_ok; f_udp=$v6_udp; fi
 		[ "$f_ok" = true ] || continue
 		select_family "$family" || exit 1
-		local c_nat c_mangle c_filter c_guard
-		read -r c_nat c_mangle c_filter c_guard <<-EOF
-		$(awk 'FNR==2 && $1=="-N" {printf "%s ", $2}' "dual/v$family.nat.add" "dual/v$family.mangle.add" "dual/v$family.filter.add" "dual/v$family.guard.add")
-		EOF
-		[ -n "$c_nat" ] && [ -n "$c_mangle" ] && [ -n "$c_filter" ] && [ -n "$c_guard" ] || exit 1
-		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${c_nat}( |$)" || exit 1
-		dual_list "$xt" mangle PREROUTING | grep -Eq "(^| )${c_mangle}( |$)" || exit 1
+		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}( |$)" || exit 1
+		dual_list "$xt" mangle PREROUTING | grep -Eq "(^| )${prefix}( |$)" || exit 1
 		if [ "$has_listeners" = true ]; then
-			dual_list "$xt" filter INPUT | grep -Eq "(^| )${c_guard}( |$)" || exit 1
+			dual_list "$xt" filter INPUT | grep -Eq "(^| )${prefix}_IN( |$)" || exit 1
 		else
-			dual_list "$xt" filter "$c_guard" >/dev/null || exit 1
+			dual_list "$xt" filter "${prefix}_IN" >/dev/null || exit 1
 		fi
-		dual_list "$xt" filter "$c_filter" >/dev/null || exit 1
+		dual_list "$xt" filter "$prefix" >/dev/null || exit 1
 		ipset list -n >live || exit 1
 		while read -r n item; do
 			regular "$item.owned" && grep -Fxq "$item" live || exit 1
