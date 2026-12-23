@@ -966,10 +966,9 @@ function handleAckGlobal(cardKey) {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px;
-  border-radius: var(--fss-radius);
-  background: var(--fss-panel-bg);
-  border: 1px solid var(--fss-panel-border);
+  padding: 0;
+  background: transparent;
+  border: none;
 }
 
 .fss-topbar {
@@ -1305,7 +1304,7 @@ function handleAckGlobal(cardKey) {
 
 @container fss-root (max-width: 560px) {
   .fss-adv-shunt {
-    padding: 7px;
+    padding: 0;
     gap: 8px;
   }
   .fss-section-sub {

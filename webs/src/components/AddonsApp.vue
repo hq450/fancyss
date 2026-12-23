@@ -719,10 +719,9 @@ async function handleApplyBehavior() {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-panel-border);
-  background: var(--fss-panel-bg);
+  padding: 0;
+  border: none;
+  background: transparent;
 }
 .fss-page-card {
   padding: 12px 14px;

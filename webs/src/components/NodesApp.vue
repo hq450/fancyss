@@ -1053,11 +1053,10 @@ const finishTimeText = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px;
-  background: var(--fss-panel-bg);
+  padding: 0;
+  background: transparent;
   color: var(--fss-text);
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-panel-border);
+  border: none;
   font-family: var(--fss-font);
   font-size: 12.5px;
   line-height: 1.45;
@@ -1404,7 +1403,6 @@ const finishTimeText = computed(() => {
 .fss-batch-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 @container (max-width: 480px) {
-  .fss-nodes-page { padding: 8px; }
   .fss-topbar { padding: 8px 9px; }
   .fss-filter-sel { flex: 1 1 115px; max-width: none; }
   .fss-view-tools { margin-left: 0; width: 100%; justify-content: space-between; }
