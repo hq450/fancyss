@@ -47,11 +47,11 @@
 <script language="JavaScript" type="text/javascript" src="/help.js"></script>
 <script language="JavaScript" type="text/javascript" src="/validator.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
-<script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.6.12"></script>
-<script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.6.12"></script>
+<script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.7.0"></script>
+<script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.7.0"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-xdrive.js?v=8"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-admin.js?v=3.6.12"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-shunt-page.js?v=3.6.12"></script>
+<script language="JavaScript" type="text/javascript" src="/res/ss-admin.js?v=3.7.0"></script>
+<script language="JavaScript" type="text/javascript" src="/res/ss-shunt-page.js?v=3.7.0"></script>
 <script type="text/javascript">
 var PKG_NAME="fancyss"
 var PKG_ARCH="unknown"

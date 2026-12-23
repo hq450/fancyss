@@ -60,10 +60,10 @@ test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/
 
   // Required packaging & nvram tokens (repro-packages.py + install.sh + ss_pkg_meta.sh)
   for (const token of [
-    '/res/ss-shunt-page.js?v=3.6.12',
-    '/res/ss-admin.js?v=3.6.12',
-    '/res/dns_servers.json.js?v=3.6.12',
-    '/res/shunt_manifest.json.js?v=3.6.12',
+    '/res/ss-shunt-page.js?v=3.7.0',
+    '/res/ss-admin.js?v=3.7.0',
+    '/res/dns_servers.json.js?v=3.7.0',
+    '/res/shunt_manifest.json.js?v=3.7.0',
     '/res/ss-xdrive.js?v=8',
     'id="fss_app_v2"',
     'id="fss_shunt_v2"',
@@ -100,7 +100,7 @@ test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/
 test('Built dist/shunt-v2.js & dist/shunt-v2.css satisfy production guards and export AppShell', () => {
   const js = fs.readFileSync(path.join(websDir, 'dist/shunt-v2.js'), 'utf8');
   const css = fs.readFileSync(path.join(websDir, 'dist/shunt-v2.css'), 'utf8');
-  for (const token of ['FssShuntV2', 'createFssBridge', 'fssAdminProfileGrant', 'loadProfiles', 'preview', 'pageRevision', 'mountAppShell', 'initRuntime', '3.6.12']) {
+  for (const token of ['FssShuntV2', 'createFssBridge', 'fssAdminProfileGrant', 'loadProfiles', 'preview', 'pageRevision', 'mountAppShell', 'initRuntime', '3.7.0']) {
     assert(js.includes(token), `Production JS bundle missing ${token}`);
   }
   for (const forbidden of ['createMockBridge', 'A4:83:E7:11:22:33', 'mockDevices', 'localhost:5179']) {
@@ -226,7 +226,7 @@ test('Proc status diagnostic parser, sharing sanitizer and static HTML board exp
 
   const html = buildProcStatusHtmlReport(parsed, {
     sanitized: true,
-    meta: { model: 'GS7', version: '3.6.12' },
+    meta: { model: 'GS7', version: '3.7.0' },
   });
   assert(html.startsWith('<!doctype html>') || html.startsWith('<!DOCTYPE html>'));
   assert(html.includes('GS7'));

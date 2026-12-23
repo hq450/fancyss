@@ -306,7 +306,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s07.0')
+			asset('script', '/res/app/shunt-v2.js?v=3.7.0')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||

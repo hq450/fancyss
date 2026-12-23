@@ -1,5 +1,5 @@
-// Curated, modernized 3.6.12 hint catalog distilled from legacy ss-menu.js.
-// Keeps only high-value operational hints with up-to-date Xray/fancyss 3.6.12 semantics.
+// Curated, modernized 3.7.0 hint catalog distilled from legacy ss-menu.js.
+// Keeps only high-value operational hints with up-to-date Xray/fancyss 3.7.0 semantics.
 
 export const HINTS = {
   mode: {
@@ -348,7 +348,7 @@ export const HINTS = {
   rule_schedule: {
     title: '规则库与定时更新说明',
     badge: 'rules_ng2',
-    lead: 'fancyss 3.6.12 统一使用编译后的 geosite.dat 与 geoip.dat 规则库，同时服务于内核 ipset、分流 DNS 与 Xray 路由树。',
+    lead: 'fancyss 3.7.0 统一使用编译后的 geosite.dat 与 geoip.dat 规则库，同时服务于内核 ipset、分流 DNS 与 Xray 路由树。',
     points: [
       { label: '热更新同步', text: '定时或手动更新规则后，后台会自动校验文件完整性并刷新生效，无需手工重启路由器。' },
       { label: '自定义小时格式', text: '填写 0–23 之间的整数，多个时间点用英文逗号分隔（例如 5,17 表示每天 05 点与 17 点更新）。' },
@@ -383,7 +383,7 @@ export const HINTS = {
     table: {
       headers: ['格式 / 操作', '用途说明'],
       rows: [
-        ['新版本 JSON 配置（推荐）', '包含 3.6.12+ 原生节点、高级分流、节点分组及完整设置，恢复时无损还原。'],
+        ['新版本 JSON 配置（推荐）', '包含 3.7.0+ 原生节点、高级分流、节点分组及完整设置，恢复时无损还原。'],
         ['旧版兼容配置（.sh）', '兼容旧版本 fancyss 的脚本格式备份，适用于需回退旧版本时恢复。'],
         ['打包插件（.tar.gz）', '将路由器当前安装的插件本体打包为离线安装包，不包含私人节点与分流档案，可安全分享。'],
       ],

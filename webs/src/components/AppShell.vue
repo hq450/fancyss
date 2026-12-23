@@ -263,7 +263,7 @@ onBeforeUnmount(() => {
           :title="shellState.pkg.hasUpdate ? `点击升级至 ${shellState.pkg.versionRemote}` : '点击查看更新日志'"
           @click="shellState.pkg.hasUpdate ? update_ss() : openChangelog()"
         >
-          <span>v{{ shellState.pkg.versionLocal || '3.6.12' }}</span>
+          <span>v{{ shellState.pkg.versionLocal || '3.7.0' }}</span>
           <span v-if="shellState.pkg.hasUpdate" class="fss-shell-upg-tag">→ {{ shellState.pkg.versionRemote }}</span>
         </button>
       </div>

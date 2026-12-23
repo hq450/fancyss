@@ -374,7 +374,7 @@ async function handleApplyBehavior() {
             <strong>导出新版本 JSON 配置</strong>
             <span class="fss-badge fss-badge--proxy">推荐</span>
           </div>
-          <p>原生完整导出 3.6.12+ 节点、高级分流、节点分组、DNS 与黑白名单设置。</p>
+          <p>原生完整导出 3.7.0+ 节点、高级分流、节点分组、DNS 与黑白名单设置。</p>
         </button>
 
         <button

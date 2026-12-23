@@ -1,4 +1,4 @@
-// Headless Vue 3 host runtime for fancyss 3.6.12.
+// Headless Vue 3 host runtime for fancyss 3.7.0.
 // Owns all router DBus state, WS-first transport, live status, webtest latency,
 // subscriptions, SmartDNS/ChinaDNS settings, backup/pack/restore, and save/apply
 // orchestration — with ZERO legacy hidden-DOM inputs and ZERO layer.js calls.
@@ -987,7 +987,7 @@ function sync_pkg_runtime_meta() {
   shellState.pkg.exta = nextExta;
   shellState.pkg.fullName = fullName;
   shellState.pkg.model = env.model || env.odmpid || env.productid || w.MODEL || 'Router';
-  shellState.pkg.versionLocal = db_ss.ss_basic_version_local || '3.6.12';
+  shellState.pkg.versionLocal = db_ss.ss_basic_version_local || '3.7.0';
   const v6Svc = env.ipv6_service || env.ipv6Service || '';
   shellState.ipv6ServiceEnabled = Boolean(v6Svc && v6Svc !== 'disabled');
   shellState.skin = (typeof document !== 'undefined' && document.body && document.body.getAttribute('skin')) || env.sc_skin || env.skin || 'ASUSWRT';

@@ -157,7 +157,7 @@ export const unmountAppShell = unmount;
 export const initRuntime = initFssRuntime;
 export { shellState, fssUi };
 
-export const version = '3.6.12';
+export const version = '3.7.0';
 export const bridgeCompatibility = 2;
 export const pageRevision = 's06.1';
 export const cssFingerprint = '__FSS_CSS_FINGERPRINT__';
