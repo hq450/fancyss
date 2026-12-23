@@ -4075,6 +4075,10 @@ function getNodesHostSnapshot() {
     subscribeLinkCount: subCount,
     preferCards: db_ss.ss_basic_node_cards !== '0',
     hideServer: db_ss.ss_basic_noserver === '1',
+    maxRows: (() => {
+      const n = Number(db_ss.ss_basic_row);
+      return Number.isFinite(n) && n >= 1 && n <= 50 ? Math.round(n) : 16;
+    })(),
     sections,
   };
 }
@@ -4922,7 +4926,7 @@ function buildPagesHostBridge() {
           min: String(db_ss.ss_basic_time_min || '0'),
         },
         uiPrefs: {
-          row: String(db_ss.ss_basic_row || '15'),
+          row: String(db_ss.ss_basic_row || '16'),
           nodeCards: db_ss.ss_basic_node_cards !== '0',
           defaultNodesTab: db_ss.ss_basic_tablet === '1',
           hideServer: db_ss.ss_basic_noserver === '1',

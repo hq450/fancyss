@@ -54,10 +54,8 @@ const rebootSaving = ref(false);
 
 // Card 3: Node List & UI Preferences (instant DBus save)
 const uiPrefs = ref({
-  row: '15',
-  nodeCards: true,
+  row: '16',
   defaultNodesTab: false,
-  hideServer: false,
 });
 const prefSavedTag = ref('');
 let prefTagTimer = null;
@@ -129,10 +127,8 @@ function hydrateFromHost(force = false) {
   enabled.value = Boolean(snap.enabled);
   if (snap.uiPrefs) {
     uiPrefs.value = {
-      row: String(snap.uiPrefs.row || '15'),
-      nodeCards: snap.uiPrefs.nodeCards !== false,
+      row: String(snap.uiPrefs.row || '16'),
       defaultNodesTab: Boolean(snap.uiPrefs.defaultNodesTab),
-      hideServer: Boolean(snap.uiPrefs.hideServer),
     };
   }
   if (snap.reboot && (force || !rebootSaving.value)) {
@@ -285,10 +281,8 @@ async function handleSaveRebootCron() {
 // ---------- Instant UI Preferences ----------
 async function handleUiPrefChange(key, value) {
   const dbusMap = {
-    row: ['ss_basic_row', String(value || '15')],
-    nodeCards: ['ss_basic_node_cards', value ? '1' : '0'],
+    row: ['ss_basic_row', String(value || '16')],
     defaultNodesTab: ['ss_basic_tablet', value ? '1' : '0'],
-    hideServer: ['ss_basic_noserver', value ? '1' : '0'],
   };
   const pair = dbusMap[key];
   if (!pair) return;
@@ -298,6 +292,9 @@ async function handleUiPrefChange(key, value) {
       flashNotice('error', res.message || '保存界面偏好失败');
     } else {
       flashPrefSaved('已即时保存');
+      if (key === 'row') {
+        props.bridge?.nodesHost?.switchToNodesTab?.();
+      }
     }
   } catch (e) {
     flashNotice('error', e?.message || '保存界面偏好异常');
@@ -577,18 +574,6 @@ async function handleApplyBehavior() {
       <div class="fss-pref-grid">
         <label class="fss-toggle-tile">
           <input
-            v-model="uiPrefs.nodeCards"
-            type="checkbox"
-            @change="handleUiPrefChange('nodeCards', uiPrefs.nodeCards)"
-          />
-          <div>
-            <strong>节点管理使用卡片视图</strong>
-            <span>默认以多列卡片网格展示节点；关闭则默认切换为紧凑表格视图</span>
-          </div>
-        </label>
-
-        <label class="fss-toggle-tile">
-          <input
             v-model="uiPrefs.defaultNodesTab"
             type="checkbox"
             @change="handleUiPrefChange('defaultNodesTab', uiPrefs.defaultNodesTab)"
@@ -599,22 +584,10 @@ async function handleApplyBehavior() {
           </div>
         </label>
 
-        <label class="fss-toggle-tile">
-          <input
-            v-model="uiPrefs.hideServer"
-            type="checkbox"
-            @change="handleUiPrefChange('hideServer', uiPrefs.hideServer)"
-          />
-          <div>
-            <strong>节点管理隐藏服务器地址</strong>
-            <span>在节点列表视图中隐藏节点域名与端口，适合截图或公共演示防泄露</span>
-          </div>
-        </label>
-
         <div class="fss-pref-row-box">
           <div>
             <strong>节点列表最大显示行数</strong>
-            <span>用于兼容旧版节点表高度偏好（1–50 行）</span>
+            <span>控制「节点管理」列表视图的最大显示行数（1–50 行），修改后自动跳转至节点管理</span>
           </div>
           <select
             v-model="uiPrefs.row"

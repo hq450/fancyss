@@ -318,4 +318,21 @@ test('Runtime pure helpers match backend invariants for wblist, webtest, cfg_err
   assert.equal(conflicts.items[0].domain, 'a.test');
 });
 
+// 7. AddonsApp & NodesApp UI preference deduplication and live row-count binding
+test('AddonsApp omits redundant card/noserver toggles, jumps to Nodes on row change, and NodesApp persists view prefs', () => {
+  const addonsSrc = fs.readFileSync(path.join(websDir, 'src/components/AddonsApp.vue'), 'utf8');
+  assert(!addonsSrc.includes('节点管理使用卡片视图'), 'AddonsApp must not duplicate card view toggle');
+  assert(!addonsSrc.includes('节点管理隐藏服务器地址'), 'AddonsApp must not duplicate hideServer toggle');
+  assert(addonsSrc.includes('节点列表最大显示行数'), 'AddonsApp must keep max row setting');
+  assert(addonsSrc.includes('switchToNodesTab'), 'AddonsApp must jump to Nodes tab after changing row count');
+
+  const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  assert(nodesSrc.includes('tableTargetRows'), 'NodesApp must bind table height to ss_basic_row maxRows');
+  assert(nodesSrc.includes("saveAddonsUiPref?.('ss_basic_node_cards'"), 'NodesApp must persist card/table toggle');
+  assert(nodesSrc.includes("saveAddonsUiPref?.('ss_basic_noserver'"), 'NodesApp must persist hideServer toggle');
+
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes('maxRows:'), 'host.js getNodesState must expose maxRows from ss_basic_row');
+});
+
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

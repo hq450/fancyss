@@ -522,6 +522,12 @@ export function createMockBridge(options = {}) {
   let mockEnabled = true;
   let mockLatencyEnabled = true;
   let mockNodeOrder = nodes.map((n) => String(n.id));
+  const mockUiPrefs = {
+    row: '16',
+    nodeCards: true,
+    defaultNodesTab: false,
+    hideServer: false,
+  };
   let mockWebtest = { batchRunning: false, batchStopPending: false, batchGroupKey: '', batchGroupLabel: '', singleRunning: false, singleNodeId: '', finishTs: String(Math.floor(Date.now() / 1000) - 95) };
   let mockWebtestTimer = null;
 
@@ -580,6 +586,9 @@ export function createMockBridge(options = {}) {
       deletingIds: [],
       deleteBusy: false,
       subscribeLinkCount: 2,
+      preferCards: mockUiPrefs.nodeCards,
+      hideServer: mockUiPrefs.hideServer,
+      maxRows: Number(mockUiPrefs.row) || 16,
       sections,
     };
   }
@@ -1513,12 +1522,7 @@ export function createMockBridge(options = {}) {
           hour: '4',
           min: '30',
         },
-        uiPrefs: {
-          row: '15',
-          nodeCards: true,
-          defaultNodesTab: false,
-          hideServer: false,
-        },
+        uiPrefs: mockUiPrefs,
         behavior: {
           proxyIpv6: false,
           nodeIpv4Only: false,
@@ -1711,11 +1715,12 @@ export function createMockBridge(options = {}) {
           return { ok: true, message: '插件定时重启设置已保存（预览模拟）' };
         },
         saveAddonsUiPref: async (dbusKey, val) => {
-          if (dbusKey === 'ss_basic_row') mockAddonsState.uiPrefs.row = String(val || '15');
-          if (dbusKey === 'ss_basic_node_cards') mockAddonsState.uiPrefs.nodeCards = String(val) === '1';
-          if (dbusKey === 'ss_basic_tablet') mockAddonsState.uiPrefs.defaultNodesTab = String(val) === '1';
-          if (dbusKey === 'ss_basic_noserver') mockAddonsState.uiPrefs.hideServer = String(val) === '1';
+          if (dbusKey === 'ss_basic_row') mockUiPrefs.row = String(val || '16');
+          if (dbusKey === 'ss_basic_node_cards') mockUiPrefs.nodeCards = String(val) === '1';
+          if (dbusKey === 'ss_basic_tablet') mockUiPrefs.defaultNodesTab = String(val) === '1';
+          if (dbusKey === 'ss_basic_noserver') mockUiPrefs.hideServer = String(val) === '1';
           await delay(80);
+          emit();
           return { ok: true };
         },
         applyAddons: async (beh) => {

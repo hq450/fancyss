@@ -54,7 +54,7 @@ const expandedLimits = ref({});
 const showLatencyMenu = ref(false);
 const SECTION_PAGE_SIZE = 120;
 const CARD_VIEW_TARGET_ROWS = 9;
-const TABLE_VIEW_TARGET_ROWS = 16;
+const DEFAULT_TABLE_VIEW_TARGET_ROWS = 16;
 
 const scrollBoxRef = ref(null);
 const scrollBoxMaxHeight = ref('');
@@ -108,16 +108,17 @@ function measureScrollBox() {
     return;
   }
 
-  // Table view: exact 16 complete rows
+  // Table view: exact N complete rows (from ss_basic_row, default 16)
+  const targetRows = tableTargetRows.value;
   const trs = Array.from(wrap.querySelectorAll('tr.fss-nt-row'));
-  if (trs.length <= TABLE_VIEW_TARGET_ROWS) {
+  if (trs.length <= targetRows) {
     scrollBoxMaxHeight.value = '';
     return;
   }
-  const r16 = trs[TABLE_VIEW_TARGET_ROWS - 1].getBoundingClientRect();
-  const sameSec = trs[TABLE_VIEW_TARGET_ROWS - 1].closest('.fss-node-sec') === trs[TABLE_VIEW_TARGET_ROWS]?.closest('.fss-node-sec');
-  const exactPx = Math.ceil(r16.bottom - wrapRect.top + wrap.scrollTop + (sameSec ? 1 : 2));
-  if (exactPx > 120) scrollBoxMaxHeight.value = `${exactPx}px`;
+  const targetRect = trs[targetRows - 1].getBoundingClientRect();
+  const sameSec = trs[targetRows - 1].closest('.fss-node-sec') === trs[targetRows]?.closest('.fss-node-sec');
+  const exactPx = Math.ceil(targetRect.bottom - wrapRect.top + wrap.scrollTop + (sameSec ? 1 : 2));
+  if (exactPx > 40) scrollBoxMaxHeight.value = `${exactPx}px`;
 }
 
 function scheduleMeasureScrollBox() {
@@ -212,6 +213,11 @@ const rawState = computed(() => {
     subscribeLinkCount: 0,
     sections: [...byGroup.values()],
   };
+});
+
+const tableTargetRows = computed(() => {
+  const n = Number(rawState.value?.maxRows);
+  return Number.isFinite(n) && n >= 1 && n <= 50 ? Math.round(n) : DEFAULT_TABLE_VIEW_TARGET_ROWS;
 });
 
 const allNodesFlat = computed(() => {
@@ -478,8 +484,21 @@ watch(
   { immediate: true },
 );
 
+function setViewMode(mode) {
+  const next = mode === 'table' ? 'table' : 'cards';
+  if (viewMode.value === next) return;
+  viewMode.value = next;
+  props.bridge?.pagesHost?.saveAddonsUiPref?.('ss_basic_node_cards', next === 'cards' ? '1' : '0');
+}
+
+function toggleHideServer() {
+  const next = !hideServer.value;
+  hideServer.value = next;
+  props.bridge?.pagesHost?.saveAddonsUiPref?.('ss_basic_noserver', next ? '1' : '0');
+}
+
 watch(
-  [viewMode, filteredSections, collapsedSections, expandedLimits, scrollBoxRef],
+  [viewMode, tableTargetRows, filteredSections, collapsedSections, expandedLimits, scrollBoxRef],
   async () => {
     if (scrollRo && scrollBoxRef.value) {
       scrollRo.disconnect();
@@ -744,10 +763,10 @@ const finishTimeText = computed(() => {
 
       <div class="fss-view-tools">
         <div class="fss-seg-mini" role="group" aria-label="节点视图模式">
-          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'cards' }" @click="viewMode = 'cards'">
+          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'cards' }" @click="setViewMode('cards')">
             <FssIcon name="grid" size="xs" /><span>卡片</span>
           </button>
-          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'table' }" @click="viewMode = 'table'">
+          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'table' }" @click="setViewMode('table')">
             <FssIcon name="list" size="xs" /><span>列表</span>
           </button>
         </div>
@@ -757,7 +776,7 @@ const finishTimeText = computed(() => {
           class="fss-btn fss-btn--xs"
           :class="{ 'is-active-toggle': hideServer }"
           title="隐藏或显示服务器地址列（方便截图）"
-          @click="hideServer = !hideServer"
+          @click="toggleHideServer"
         >{{ hideServer ? '显址' : '隐址' }}</button>
         <button type="button" class="fss-btn fss-btn--xs" @click="toggleCollapseAll">
           {{ allCollapsed ? '全展' : '全收' }}
