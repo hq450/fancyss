@@ -40,6 +40,9 @@ function seedPreviewShellState(b) {
   shellState.status.foreignText = '国外连接 - 【2026-12-23 10:00:00】 ✓ 68 ms';
   shellState.status.foreignIpv6Text = '国外IPv6 - 【2026-12-23 10:00:00】 ✓ 74 ms';
   shellState.status.chinaText = '国内连接 - 【2026-12-23 10:00:00】 ✓ 14 ms';
+  shellState.uptime.baseSeconds = 3 * 86400 + 14 * 3600 + 22 * 60 + 15;
+  shellState.uptime.syncedAtMs = Date.now();
+  shellState.uptime.heroTheme = (document.getElementById('heroBgSel')?.value) || 'globe';
   shellState.notices.enabled = true;
   shellState.notices.fixedItems = [];
   shellState.notices.scrollLines = 2;
@@ -80,6 +83,7 @@ const skinSel = document.getElementById('skinSel');
 const modeSel = document.getElementById('modeSel');
 const ipv6Sel = document.getElementById('ipv6Sel');
 const widthSel = document.getElementById('widthSel');
+const heroBgSel = document.getElementById('heroBgSel');
 const simSel = document.getElementById('simSel');
 const stage = document.getElementById('stage');
 
@@ -109,6 +113,11 @@ ipv6Sel.addEventListener('change', () => {
 widthSel.addEventListener('change', () => {
   stage.style.width = widthSel.value;
 });
+if (heroBgSel) {
+  heroBgSel.addEventListener('change', () => {
+    shellState.uptime.heroTheme = heroBgSel.value || 'globe';
+  });
+}
 simSel.addEventListener('change', () => {
   const v = simSel.value;
   if (v === 'normal' && bridge !== ordinary) {

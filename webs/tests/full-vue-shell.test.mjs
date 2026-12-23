@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url';
 import {
   Base64,
   buildProcStatusHtmlReport,
+  formatPluginUptime,
   fss_validate_wblist_domain_line,
   fss_validate_wblist_ip_line,
   getActionProgressMeta,
+  parseProbeDisplay,
   parseProcStatusOutput,
   sanitizeProcStatusText,
   validateWblistFields,
@@ -123,6 +125,7 @@ test('ROG & TUF use transparent card surfaces while keeping modals opaque, and a
 
   for (const sfc of [
     'AppShell.vue',
+    'HeroBackdrop.vue',
     'GlobalOverlays.vue',
     'RealtimeLogModal.vue',
     'LatencySettingsModal.vue',
@@ -140,13 +143,43 @@ test('ROG & TUF use transparent card surfaces while keeping modals opaque, and a
     assert.ok(getHintContent(hk)?.title, `Missing hint ${hk}`);
   }
 
-  // Scheme B promo bar tokens exist across all 4 skins + SOCKS5 / 链式代理 + scroll_line threshold
+  // Scheme B promo bar & D3-D Hero Command Center invariants
   assert.equal((tokens.match(/--fss-promo-gold:/g) || []).length, 4, 'All 4 skins must define --fss-promo-gold');
   assert.equal((tokens.match(/--fss-promo-link:/g) || []).length, 4, 'All 4 skins must define --fss-promo-link');
+  assert.equal((tokens.match(/--fss-hero-halo-rgb:/g) || []).length, 4, 'All 4 skins must define --fss-hero-halo-rgb');
+  assert(!/\[data-fss-skin="ASUSWRT"\]\s+\.fss-shell-hero::after/.test(tokens), 'ASUSWRT Hero must stay rounded without corner brackets');
   const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
-  for (const token of ['SOCKS5', '链式代理', 'visibleScrollLines', 'shouldScrollAds', 'scrollPaused']) {
-    assert(shellSrc.includes(token), `AppShell.vue missing Scheme B promo token: ${token}`);
+  for (const token of ['SOCKS5', '链式代理', 'visibleScrollLines', 'shouldScrollAds', 'scrollPaused', 'HeroBackdrop', 'restartPlugin', 'liveUptimeText']) {
+    assert(shellSrc.includes(token), `AppShell.vue missing required token: ${token}`);
   }
+  const backdropSrc = fs.readFileSync(path.join(websDir, 'src/components/HeroBackdrop.vue'), 'utf8');
+  assert(backdropSrc.includes("theme === 'globe'") && backdropSrc.includes("theme === 'radar'"), 'HeroBackdrop must support globe default and preserve radar variant');
+
+  // Plugin uptime & probe metric parsers
+  assert.equal(formatPluginUptime(42), '42秒');
+  assert.equal(formatPluginUptime(12 * 60 + 8), '12分 08秒');
+  assert.equal(formatPluginUptime(2 * 3600 + 18 * 60 + 4), '2时 18分 04秒');
+  assert.equal(formatPluginUptime(3 * 86400 + 14 * 3600 + 22 * 60 + 15), '3天 14时 22分');
+  assert.equal(formatPluginUptime(-1), '');
+
+  const okProbe = parseProbeDisplay('国外链接 【2026-12-23 11:09:04】 ✓ 206 ms', 'foreign', true);
+  assert.equal(okProbe.label, '国外');
+  assert.equal(okProbe.value, '206');
+  assert.equal(okProbe.unit, 'ms');
+  assert.equal(okProbe.time, '11:09:04');
+  assert.equal(okProbe.tone, 'ok');
+  const errProbe = parseProbeDisplay('国外IPv6 【2026-12-23 11:09:04】 ✗ Problem detected', 'ipv6', true);
+  assert.equal(errProbe.tone, 'err');
+  assert.equal(errProbe.value, '异常');
+  const offProbe = parseProbeDisplay('国外链接 - 插件未开启', 'foreign', false);
+  assert.equal(offProbe.tone, 'off');
+  assert.equal(offProbe.value, '--');
+
+  // Backend uptime hooks stay intact
+  const viewsSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_admin_views.sh'), 'utf8');
+  const hostSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_host.sh'), 'utf8');
+  assert(viewsSh.includes('fss_plugin_uptime_seconds') && viewsSh.includes('"uptimeSeconds":'), 'ss_admin_views.sh must expose uptimeSeconds in shunt-host');
+  assert(hostSh.includes('host_mark_runtime_start') && hostSh.includes('host_clear_runtime_start'), 'ss_shunt_host.sh must track runtime start/clear');
 });
 
 // 4. Diagnostic Dashboard parser, sharing sanitizer & standalone HTML exporter

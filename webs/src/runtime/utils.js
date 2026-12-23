@@ -579,3 +579,42 @@ export function buildProcStatusHtmlReport(input, opts = {}) {
 </body>
 </html>`;
 }
+
+// Format plugin continuous uptime seconds into concise readable duration
+export function formatPluginUptime(totalSeconds) {
+  const sec = Math.floor(Number(totalSeconds));
+  if (!Number.isFinite(sec) || sec < 0) return '';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  if (d > 0) return `${d}天 ${h}时 ${m}分`;
+  if (h > 0) return `${h}时 ${m}分 ${pad(s)}秒`;
+  if (m > 0) return `${m}分 ${pad(s)}秒`;
+  return `${s}秒`;
+}
+
+// Parse legacy status text ("国外链接 【2026-12-23 11:09:04】 ✓ 206 ms") into structured D3 metric
+export function parseProbeDisplay(rawText, kind, enabled) {
+  const label = kind === 'ipv6' ? 'IPv6' : kind === 'china' ? '国内' : '国外';
+  const text = String(rawText || '').trim();
+  if (!enabled) {
+    return { label, value: '--', unit: '', time: '', tone: 'off', raw: text || `${label}未开启` };
+  }
+  const timeMatch = text.match(/【(?:\d{4}-\d{2}-\d{2}\s+)?(\d{2}:\d{2}:\d{2})】/);
+  const time = timeMatch ? timeMatch[1] : '';
+  const msMatch = text.match(/(\d+(?:\.\d+)?)\s*ms/i);
+  const isErr = /[×✗]|(?:\bX\b)|失败|异常|Problem|超时|timeout/i.test(text);
+  const isOk = text.includes('✓') || (!!msMatch && !isErr);
+  if (isOk && msMatch) {
+    return { label, value: String(Math.round(Number(msMatch[1]))), unit: 'ms', time, tone: 'ok', raw: text };
+  }
+  if (isOk) {
+    return { label, value: '正常', unit: '', time, tone: 'ok', raw: text };
+  }
+  if (isErr) {
+    return { label, value: '异常', unit: '', time, tone: 'err', raw: text };
+  }
+  return { label, value: 'Waiting', unit: '', time, tone: 'wait', raw: text || `${label}等待探测...` };
+}

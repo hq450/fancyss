@@ -48,6 +48,9 @@
   --fss-accent-text: var(--fss-brand-text);
   --fss-promo-gold: #ffcc00;
   --fss-promo-link: #00ffe4;
+  --fss-hero-halo-rgb: 76, 181, 255;
+  --fss-hero-bg-tint: rgba(24, 42, 54, 0.74);
+  --fss-hero-accent: #4cb5ff;
 
   /* 2. Stable Network Action Semantics */
   --fss-proxy: #4cb5ff;
@@ -157,6 +160,9 @@
   --fss-direct-text: #52dfae;
   --fss-promo-gold: #ffcc00;
   --fss-promo-link: #00ffe4;
+  --fss-hero-halo-rgb: 255, 53, 53;
+  --fss-hero-bg-tint: rgba(24, 12, 20, 0.52);
+  --fss-hero-accent: #ff3535;
 
   --fss-radius: 0px;
   --fss-radius-sm: 2px;
@@ -212,6 +218,9 @@
   --fss-direct-text: #6edfc2;
   --fss-promo-gold: #ffbf47;
   --fss-promo-link: #00e5ff;
+  --fss-hero-halo-rgb: 255, 158, 27;
+  --fss-hero-bg-tint: rgba(26, 20, 12, 0.50);
+  --fss-hero-accent: #ff9e1b;
 
   --fss-radius: 0px;
   --fss-radius-sm: 2px;
@@ -262,6 +271,9 @@
   --fss-direct-text: #56e4b4;
   --fss-promo-gold: #ffd452;
   --fss-promo-link: #56f0db;
+  --fss-hero-halo-rgb: 46, 217, 195;
+  --fss-hero-bg-tint: rgba(10, 32, 36, 0.66);
+  --fss-hero-accent: #2ed9c3;
 
   --fss-radius: 4px;
   --fss-radius-sm: 3px;
@@ -274,8 +286,8 @@
  * Native Theme Card Signatures (ROG & TUF HUD 4-corner reticles, TS top stripe)
  * Purely visual background-image & border accents — ZERO layout / spacing shift.
  * ============================================================================ */
-.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-hero, .fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
-.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-hero, .fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
+.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
+.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
   --fss-reticle: linear-gradient(var(--fss-corner), var(--fss-corner));
   background-image:
     var(--fss-reticle), var(--fss-reticle), var(--fss-reticle), var(--fss-reticle),
@@ -289,20 +301,70 @@
   box-shadow: var(--fss-shadow);
 }
 
-.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-hero, .fss-topbar) {
+.fss-adv-shunt[data-fss-skin="ROG"] .fss-topbar {
   --fss-reticle: linear-gradient(var(--fss-corner-hero), var(--fss-corner-hero));
   background-size: 1px 7px, 7px 1px;
   border-color: rgba(255, 53, 53, 0.30);
 }
 
-.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-hero, .fss-topbar) {
+.fss-adv-shunt[data-fss-skin="TUF"] .fss-topbar {
   border-color: rgba(255, 158, 27, 0.38);
 }
 
-.fss-adv-shunt[data-fss-skin="TS"] :is(.fss-shell-hero, .fss-topbar),
-.fss-adv-shunt[data-fss-skin="TX"] :is(.fss-shell-hero, .fss-topbar) {
+.fss-adv-shunt[data-fss-skin="TS"] .fss-topbar,
+.fss-adv-shunt[data-fss-skin="TX"] .fss-topbar {
   border-color: rgba(46, 217, 195, 0.42);
   box-shadow: inset 0 2px 0 0 #2ed9c3, var(--fss-shadow);
+}
+
+/* Dedicated D3-D Command Center Hero Card Elevation (distinct from ordinary cards) */
+.fss-adv-shunt .fss-shell-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: var(--fss-radius);
+  border: 1px solid rgba(var(--fss-hero-halo-rgb), 0.48);
+  background:
+    radial-gradient(circle, rgba(var(--fss-hero-halo-rgb), 0.10) 1px, transparent 1px) 0 0 / 12px 12px,
+    radial-gradient(ellipse 72% 110% at 72% 10%, rgba(var(--fss-hero-halo-rgb), 0.14), transparent 66%),
+    var(--fss-hero-bg-tint);
+  box-shadow:
+    0 0 0 1px rgba(var(--fss-hero-halo-rgb), 0.12),
+    0 6px 20px rgba(0, 0, 0, 0.24);
+}
+.fss-adv-shunt .fss-shell-hero.is-off {
+  border-color: var(--fss-border-strong);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.16);
+}
+/* ROG & TUF only: vibrant 11px 4-corner HUD brackets */
+.fss-adv-shunt[data-fss-skin="ROG"] .fss-shell-hero::after,
+.fss-adv-shunt[data-fss-skin="TUF"] .fss-shell-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    linear-gradient(to right, var(--fss-hero-accent) 11px, transparent 11px) 0 0 / 100% 2px no-repeat,
+    linear-gradient(to bottom, var(--fss-hero-accent) 11px, transparent 11px) 0 0 / 2px 100% no-repeat,
+    linear-gradient(to left, var(--fss-hero-accent) 11px, transparent 11px) 100% 0 / 100% 2px no-repeat,
+    linear-gradient(to bottom, var(--fss-hero-accent) 11px, transparent 11px) 100% 0 / 2px 100% no-repeat,
+    linear-gradient(to right, var(--fss-hero-accent) 11px, transparent 11px) 0 100% / 100% 2px no-repeat,
+    linear-gradient(to top, var(--fss-hero-accent) 11px, transparent 11px) 0 100% / 2px 100% no-repeat,
+    linear-gradient(to left, var(--fss-hero-accent) 11px, transparent 11px) 100% 100% / 100% 2px no-repeat,
+    linear-gradient(to top, var(--fss-hero-accent) 11px, transparent 11px) 100% 100% / 2px 100% no-repeat;
+}
+/* TS / TX: crisp top 2px mint-teal energy stripe (no corner brackets) */
+.fss-adv-shunt[data-fss-skin="TS"] .fss-shell-hero,
+.fss-adv-shunt[data-fss-skin="TX"] .fss-shell-hero {
+  box-shadow: inset 0 2px 0 0 var(--fss-hero-accent), 0 6px 22px rgba(0, 0, 0, 0.28);
+}
+/* ASUSWRT: clean rounded 10px card with subtle blue sheen (NO corner brackets) */
+.fss-adv-shunt[data-fss-skin="ASUSWRT"] .fss-shell-hero {
+  border-radius: 10px;
+  border-color: rgba(76, 181, 255, 0.52);
+  box-shadow: inset 0 1px 0 rgba(134, 208, 255, 0.28), 0 6px 20px rgba(0, 0, 0, 0.24);
 }
 
 /* ============================================================================

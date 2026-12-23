@@ -1023,6 +1023,12 @@
 		owner='checking';
 
 		return read('shunt-host').then(function (result) {
+			if (typeof result.uptimeSeconds === 'number') {
+				w.__FSS_HOST_UPTIME__ = { seconds: result.uptimeSeconds, at: Date.now() };
+				if (w.FssRuntime && typeof w.FssRuntime.syncUptimeSeconds === 'function') {
+					w.FssRuntime.syncUptimeSeconds(result.uptimeSeconds);
+				}
+			}
 			if (result.bridgeVersion!==2 || result.profileSchemaVersion!==2 || result.revision!==revision ||
 				result.mode!=='managed') throw Error('分流档案或接口版本无法核实，当前只读。请检查插件版本。');
 			owner=result.mode;

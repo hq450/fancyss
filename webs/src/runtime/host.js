@@ -132,6 +132,11 @@ export const shellState = reactive({
     tip: '',
     hasValidPayload: false,
   },
+  uptime: {
+    baseSeconds: -1,
+    syncedAtMs: 0,
+    heroTheme: 'globe',
+  },
   notices: {
     enabled: true,
     fixedItems: [],
@@ -1096,7 +1101,56 @@ function syncShellFromDb() {
   if (!shellState.userSwitchedTab && !shellState.ready) {
     shellState.activeTab = db_ss.ss_basic_tablet === '1' ? 1 : 0;
   }
+  syncUptimeFromSources();
   shellState.revisionTick++;
+}
+
+export function syncUptimeSeconds(seconds, atMs) {
+  const n = Number(seconds);
+  if (!shellState.enabled) {
+    shellState.uptime.baseSeconds = -1;
+    shellState.uptime.syncedAtMs = 0;
+    return;
+  }
+  if (Number.isFinite(n) && n >= 0) {
+    shellState.uptime.baseSeconds = Math.floor(n);
+    shellState.uptime.syncedAtMs = Number(atMs) || Date.now();
+  }
+}
+
+function syncUptimeFromSources() {
+  if (!shellState.enabled) {
+    shellState.uptime.baseSeconds = -1;
+    shellState.uptime.syncedAtMs = 0;
+    return;
+  }
+  const nowMs = Date.now();
+  const startTs = Number(db_ss.ss_basic_start_ts || 0);
+  if (Number.isFinite(startTs) && startTs >= 1577836800) {
+    const nowSec = Math.floor(nowMs / 1000);
+    if (nowSec >= startTs) {
+      const dbElapsed = nowSec - startTs;
+      const hostHint = w.__FSS_HOST_UPTIME__;
+      // Prefer authoritative host monotonic uptime on first load when close, otherwise trust fresh db start_ts (e.g. post-restart)
+      if (hostHint && typeof hostHint.seconds === 'number' && hostHint.seconds >= 0 && shellState.uptime.baseSeconds < 0) {
+        const hintElapsed = hostHint.seconds + Math.max(0, Math.floor((nowMs - (hostHint.at || nowMs)) / 1000));
+        if (Math.abs(hintElapsed - dbElapsed) < 120) {
+          shellState.uptime.baseSeconds = hintElapsed;
+          shellState.uptime.syncedAtMs = nowMs;
+          return;
+        }
+      }
+      shellState.uptime.baseSeconds = dbElapsed;
+      shellState.uptime.syncedAtMs = nowMs;
+      return;
+    }
+  }
+  const hostHint = w.__FSS_HOST_UPTIME__;
+  if (hostHint && typeof hostHint.seconds === 'number' && hostHint.seconds >= 0) {
+    const elapsed = hostHint.seconds + Math.max(0, Math.floor((nowMs - (hostHint.at || nowMs)) / 1000));
+    shellState.uptime.baseSeconds = elapsed;
+    shellState.uptime.syncedAtMs = nowMs;
+  }
 }
 
 function notify_vue_nodes_sync(immediate = false) {
@@ -1882,6 +1936,18 @@ export function save(opts = {}) {
 
 export function toggleMasterEnable(nextEnabled) {
   const wantOn = Boolean(nextEnabled);
+  if (typeof w.fssApplySettings !== 'function') {
+    // Preview / Mock mode without live router backend
+    shellState.enabled = wantOn;
+    if (wantOn) {
+      shellState.uptime.baseSeconds = 0;
+      shellState.uptime.syncedAtMs = Date.now();
+    } else {
+      shellState.uptime.baseSeconds = -1;
+      shellState.uptime.syncedAtMs = 0;
+    }
+    return true;
+  }
   if (wantOn && ss_nodes.length === 0) {
     showEmptyNodeDialog();
     return false;
@@ -1891,6 +1957,20 @@ export function toggleMasterEnable(nextEnabled) {
     bypassShuntSave: true,
     overlay: { ss_basic_enable: wantOn ? '1' : '0' },
   });
+}
+
+export function restartPlugin() {
+  if (!shellState.enabled) return false;
+  if (typeof w.fssApplySettings === 'function') {
+    set_ss_status_waiting('Waiting....');
+    w.fssApplySettings('restart', {});
+    return true;
+  }
+  // Preview / Mock mode feedback
+  shellState.uptime.baseSeconds = 0;
+  shellState.uptime.syncedAtMs = Date.now();
+  fssUi.msg('模拟重启插件完成（运行时长已重置）', { tone: 'success' });
+  return true;
 }
 
 // ============================================================================
@@ -5075,6 +5155,8 @@ export function initFssRuntime() {
     shellState,
     switchTab,
     toggleMasterEnable,
+    restartPlugin,
+    syncUptimeSeconds,
     save,
     get_dbus_data,
     refresh_dbss,

@@ -34,6 +34,59 @@ follow_updates() {
 	previous_inode=$inode; previous_lines=$lines
 }
 
+fss_plugin_uptime_seconds() {
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || { printf '%s' "-1"; return 0; }
+	local now_up="" start_up="" proc="" pid="" ticks="" hz="" start_ts="" now_ts="" diff=""
+	read -r now_up _ </proc/uptime 2>/dev/null || now_up=""
+	now_up=${now_up%%.*}
+	if [ -n "$now_up" ] && [ -s /tmp/fancyss-host/start_uptime ]; then
+		read -r start_up </tmp/fancyss-host/start_uptime 2>/dev/null || start_up=""
+		start_up=${start_up%%.*}
+		case "$start_up" in
+		''|*[!0-9]*) ;;
+		*)
+			if [ "$now_up" -ge "$start_up" ] 2>/dev/null; then
+				printf '%s' "$((now_up - start_up))"
+				return 0
+			fi
+			;;
+		esac
+	fi
+	if [ -n "$now_up" ]; then
+		for proc in xray v2ray ss-redir ssr-redir trojan hysteria2 tuic-client naive anytls-client; do
+			pid=$(pidof "$proc" 2>/dev/null | awk '{print $1}')
+			[ -n "$pid" ] && [ -r "/proc/$pid/stat" ] && break
+			pid=""
+		done
+		if [ -n "$pid" ]; then
+			ticks=$(awk -F ') ' '{split($2,a," "); print a[20]; exit}' "/proc/$pid/stat" 2>/dev/null)
+			hz=$(getconf CLK_TCK 2>/dev/null | sed -n '1p')
+			[ -n "$hz" ] || hz=100
+			case "$ticks" in
+			''|*[!0-9]*) ;;
+			*)
+				diff=$((now_up - ticks / hz))
+				[ "$diff" -ge 0 ] 2>/dev/null || diff=0
+				printf '%s' "$diff"
+				return 0
+				;;
+			esac
+		fi
+	fi
+	start_ts=$(dbus get ss_basic_start_ts 2>/dev/null)
+	now_ts=$(date +%s 2>/dev/null)
+	case "$start_ts:$now_ts" in
+	''*|*:[!0-9]*|*[!0-9]*:*) ;;
+	*)
+		if [ "$start_ts" -ge 1577836800 ] && [ "$now_ts" -ge "$start_ts" ] 2>/dev/null; then
+			printf '%s' "$((now_ts - start_ts))"
+			return 0
+		fi
+		;;
+	esac
+	printf '%s' "-1"
+}
+
 fss_admin_show_view() {
 	local data=/tmp/upload
 	case "$1" in
@@ -49,11 +102,12 @@ fss_admin_show_view() {
 			fss_catalog_usage preset "$2"
 		fi ;;
 	shunt-host)
-		local store=/koolshare/configs/fancyss/shunt-ledger mode=protected
+		local store=/koolshare/configs/fancyss/shunt-ledger mode=protected up_sec=-1
 		if [ -f "$store/archive.json" ] && [ ! -L "$store" ] && [ ! -L "$store/archive.json" ];then
 			mode=managed
 		fi
-		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"s06.1","mode":"%s"}\n' "$mode" ;;
+		up_sec=$(fss_plugin_uptime_seconds)
+		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"s06.1","mode":"%s","uptimeSeconds":%s}\n' "$mode" "${up_sec:--1}" ;;
 	shunt-monitor) /bin/sh /koolshare/scripts/ss_shunt_stats.sh monitor ;;
 	wan-dns)
 		. /koolshare/scripts/ss_wan.sh

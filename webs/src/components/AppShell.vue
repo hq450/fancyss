@@ -1,6 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch, nextTick, provide, onMounted, onBeforeUnmount } from 'vue';
 import FssIcon from './FssIcon.vue';
+import HeroBackdrop from './HeroBackdrop.vue';
 import AccountSettingsApp from './AccountSettingsApp.vue';
 import NodesApp from './NodesApp.vue';
 import AdvancedShuntApp from './AdvancedShuntApp.vue';
@@ -15,10 +16,12 @@ import {
   shellState,
   switchTab,
   toggleMasterEnable,
+  restartPlugin,
   update_ss,
   get_proc_status,
   lookup_status_log,
 } from '../runtime/host.js';
+import { formatPluginUptime, parseProbeDisplay } from '../runtime/utils.js';
 import { fssUi } from '../runtime/ui-state.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 
@@ -76,25 +79,42 @@ watch(
 const isLite = computed(() => String(shellState.pkg.type || 'full').toLowerCase() === 'lite');
 const modeLabel = computed(() => MODE_NAMES[String(shellState.mode || '7')] || `模式 ${shellState.mode}`);
 
-const foreignStatusClass = computed(() => {
-  const t = shellState.status.foreignText || '';
-  if (t.includes('✓')) return 'is-ok';
-  if (t.includes('X') || t.includes('×') || t.includes('失败') || t.includes('Problem')) return 'is-err';
-  return 'is-wait';
+// Live 1s uptime clock synced from router monotonic /proc/uptime or ss_basic_start_ts
+const uptimeNowMs = ref(Date.now());
+let uptimeTimer = null;
+
+const liveUptimeText = computed(() => {
+  if (!shellState.enabled) return '';
+  const base = Number(shellState.uptime?.baseSeconds);
+  if (!Number.isFinite(base) || base < 0) return '';
+  const syncedAt = Number(shellState.uptime?.syncedAtMs) || uptimeNowMs.value;
+  const delta = Math.max(0, Math.floor((uptimeNowMs.value - syncedAt) / 1000));
+  return formatPluginUptime(base + delta);
 });
 
-const foreignV6StatusClass = computed(() => {
-  const t = shellState.status.foreignIpv6Text || '';
-  if (t.includes('✓')) return 'is-ok';
-  if (t.includes('X') || t.includes('×') || t.includes('失败') || t.includes('Problem')) return 'is-err';
-  return 'is-wait';
+const heroTheme = computed(() => shellState.uptime?.heroTheme || 'globe');
+
+const probeMetrics = computed(() => {
+  const on = shellState.enabled;
+  const list = [parseProbeDisplay(shellState.status.foreignText, 'foreign', on)];
+  if (shellState.status.ipv6Mode) {
+    list.push(parseProbeDisplay(shellState.status.foreignIpv6Text, 'ipv6', on));
+  }
+  list.push(parseProbeDisplay(shellState.status.chinaText, 'china', on));
+  return list;
 });
 
-const chinaStatusClass = computed(() => {
-  const t = shellState.status.chinaText || '';
-  if (t.includes('✓')) return 'is-ok';
-  if (t.includes('X') || t.includes('×') || t.includes('失败') || t.includes('Problem')) return 'is-err';
-  return 'is-wait';
+const latestProbeTime = computed(() => {
+  if (!shellState.enabled) return '';
+  for (let i = 0; i < probeMetrics.value.length; i++) {
+    if (probeMetrics.value[i].time) return probeMetrics.value[i].time;
+  }
+  return '';
+});
+
+const isForeignAlert = computed(() => {
+  if (!shellState.enabled) return false;
+  return probeMetrics.value.some((p) => p.label !== '国内' && p.tone === 'err');
 });
 
 // Scheme B: Protocol links + smooth vertical promo ticker (scroll whenever matched > scroll_line)
@@ -194,6 +214,10 @@ function onToggleMaster() {
   toggleMasterEnable(!shellState.enabled);
 }
 
+function onRestartPlugin() {
+  restartPlugin();
+}
+
 function returnToSoftCenter() {
   if (typeof location !== 'undefined') location.href = '/Module_Softcenter.asp';
 }
@@ -210,9 +234,15 @@ let detachStore = null;
 onMounted(() => {
   detachStore = store.attach();
   startPromoTicker();
+  uptimeTimer = setInterval(() => {
+    if (shellState.enabled && shellState.uptime.baseSeconds >= 0) {
+      uptimeNowMs.value = Date.now();
+    }
+  }, 1000);
 });
 onBeforeUnmount(() => {
   stopPromoTicker();
+  if (uptimeTimer) { clearInterval(uptimeTimer); uptimeTimer = null; }
   if (detachStore) detachStore();
 });
 </script>
@@ -303,45 +333,84 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 3. Hero Master Switch & Live Status Card (Left-Right Split inspired by Module_tailscale.asp) -->
-    <section class="fss-shell-hero">
-      <div class="fss-hero-left">
-        <div class="fss-hero-status-row">
-          <span class="fss-hero-dot" :class="shellState.enabled ? 'is-on' : 'is-off'"></span>
-          <span class="fss-hero-state-label">
-            科学上网服务 · <strong>{{ shellState.enabled ? '运行中' : '已关闭' }}</strong>
-          </span>
-          <span class="fss-hero-mode-chip">{{ modeLabel }}</span>
-          <span v-if="shellState.proxyIpv6" class="fss-hero-v6-chip">IPv6</span>
-        </div>
+    <!-- 3. D3-D Command Center Hero: Live Latency Metrics, Uptime, Tilted 3D Globe Backdrop & Master Switch -->
+    <section class="fss-shell-hero" :class="shellState.enabled ? 'is-on' : 'is-off'">
+      <HeroBackdrop
+        :theme="heroTheme"
+        :skin="effectiveSkin"
+        :enabled="shellState.enabled"
+        :alert="isForeignAlert"
+      />
 
-        <div class="fss-hero-node-line">
-          <template v-if="shellState.nodeCount > 0">
-            <span class="fss-hero-node-lbl">主节点</span>
-            <span v-if="shellState.runningNodeTypeLabel" class="fss-hero-proto-tag">{{ shellState.runningNodeTypeLabel }}</span>
-            <span class="fss-hero-node-name" :title="shellState.runningNodeName">
-              {{ shellState.runningNodeName || '未选择' }}
+      <div class="fss-hero-main">
+        <div class="fss-hero-left">
+          <div class="fss-hero-eyebrow">
+            <span class="fss-hero-state-pill" :class="{ 'is-on': shellState.enabled }">
+              <span class="fss-hero-dot" :class="shellState.enabled ? 'is-on' : 'is-off'"></span>
+              <span>{{ shellState.enabled ? '运行中' : '已关闭' }}</span>
             </span>
-            <span class="fss-hero-node-cnt">共 {{ shellState.nodeCount }} 节点</span>
-          </template>
-          <template v-else>
-            <span class="fss-hero-node-empty">暂无节点，请先前往「节点管理」添加或导入订阅</span>
-          </template>
+            <span class="fss-hero-mode-chip">{{ modeLabel }}</span>
+            <span v-if="shellState.proxyIpv6" class="fss-hero-v6-chip">IPv6</span>
+            <span class="fss-hero-uptime" :title="shellState.enabled ? '本次插件持续运行时长' : '服务未运行'">
+              <FssIcon name="clock" :size="12" />
+              <template v-if="shellState.enabled && liveUptimeText">
+                <span>已运行</span>
+                <b>{{ liveUptimeText }}</b>
+              </template>
+              <template v-else-if="shellState.enabled">
+                <span>运行中</span>
+              </template>
+              <template v-else>
+                <span>未运行</span>
+              </template>
+            </span>
+          </div>
+
+          <div class="fss-hero-metrics">
+            <div
+              v-for="m in probeMetrics"
+              :key="m.label"
+              class="fss-hero-metric"
+              :class="`is-${m.tone}`"
+              :title="m.raw"
+              @click="openHintModal('status_check')"
+            >
+              <span class="fss-metric-k">
+                <span class="fss-probe-dot"></span>
+                <span>{{ m.label }}</span>
+              </span>
+              <span class="fss-metric-v">
+                {{ m.value }}<small v-if="m.unit">{{ m.unit }}</small>
+              </span>
+            </div>
+          </div>
+
+          <div v-if="shellState.status.tip" class="fss-probe-tip">
+            <FssIcon name="warn" :size="12" />
+            <span>{{ shellState.status.tip }}</span>
+          </div>
         </div>
 
-        <div class="fss-hero-switch-row">
+        <div class="fss-hero-sw-col">
           <button
             type="button"
-            class="fss-master-toggle"
+            class="fss-master-switch"
             :class="{ 'is-on': shellState.enabled }"
             role="switch"
             :aria-checked="shellState.enabled"
+            aria-label="科学上网总开关"
             @click="onToggleMaster"
           >
             <span class="fss-master-track"><span class="fss-master-thumb"></span></span>
-            <span class="fss-master-txt">{{ shellState.enabled ? '已开启' : '已关闭' }}</span>
           </button>
+          <span class="fss-hero-sw-cap" :class="{ 'is-on': shellState.enabled }">
+            {{ shellState.enabled ? '已开启' : '已关闭' }}
+          </span>
+        </div>
+      </div>
 
+      <div class="fss-hero-bottom">
+        <div class="fss-hero-acts">
           <button type="button" class="fss-btn fss-btn--sm" @click="get_proc_status">
             <FssIcon name="cpu" :size="13" />
             详细状态
@@ -350,42 +419,25 @@ onBeforeUnmount(() => {
             <FssIcon name="globe" :size="13" />
             分流检测
           </button>
-          <button type="button" class="fss-btn fss-btn--sm" @click="update_ss">
-            <FssIcon name="refresh" :size="13" />
-            检查更新
-          </button>
-        </div>
-      </div>
-
-      <div class="fss-hero-right">
-        <div class="fss-hero-probe-head">
-          <button type="button" class="fss-hero-probe-title" title="点击查看状态检测说明" @click="openHintModal('status_check')">
-            <FssIcon name="activity" :size="13" />
-            <span>实时连通性状态</span>
-            <span class="fss-hero-hint-q">?</span>
-          </button>
-          <button type="button" class="fss-hero-hist-btn" @click="lookup_status_log(1)">
+          <button type="button" class="fss-btn fss-btn--sm fss-btn--ghost" @click="lookup_status_log(1)">
+            <FssIcon name="clock" :size="13" />
             历史记录
           </button>
+          <button type="button" class="fss-btn fss-btn--sm fss-btn--ghost" @click="update_ss">
+            <FssIcon name="download" :size="13" />
+            检查更新
+          </button>
+          <button type="button" class="fss-hero-q-btn" title="点击查看状态检测说明" @click="openHintModal('status_check')">
+            ?
+          </button>
         </div>
 
-        <div class="fss-hero-probe-list">
-          <div class="fss-probe-row" :class="foreignStatusClass" @click="openHintModal('status_check')">
-            <span class="fss-probe-dot"></span>
-            <span class="fss-probe-text">{{ shellState.status.foreignText }}</span>
-          </div>
-          <div v-if="shellState.status.ipv6Mode" class="fss-probe-row" :class="foreignV6StatusClass" @click="openHintModal('status_check')">
-            <span class="fss-probe-dot"></span>
-            <span class="fss-probe-text">{{ shellState.status.foreignIpv6Text }}</span>
-          </div>
-          <div class="fss-probe-row" :class="chinaStatusClass" @click="openHintModal('status_check')">
-            <span class="fss-probe-dot"></span>
-            <span class="fss-probe-text">{{ shellState.status.chinaText }}</span>
-          </div>
-          <div v-if="shellState.status.tip" class="fss-probe-tip">
-            <FssIcon name="warn" :size="12" />
-            <span>{{ shellState.status.tip }}</span>
-          </div>
+        <div class="fss-hero-acts fss-hero-acts--right">
+          <span v-if="latestProbeTime" class="fss-hero-probe-ts" title="最近连通性探测时间">{{ latestProbeTime }}</span>
+          <button v-if="shellState.enabled" type="button" class="fss-btn fss-btn--sm fss-hero-restart-btn" @click="onRestartPlugin">
+            <FssIcon name="refresh" :size="13" />
+            重启插件
+          </button>
         </div>
       </div>
     </section>
@@ -660,277 +712,194 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 
-/* 3. Hero Master Switch & Live Status Card */
+/* 3. D3-D Command Center Hero Card */
 .fss-shell-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.12fr);
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-panel-bg);
+  padding: 13px 16px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  transition: border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.fss-hero-main {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
 }
 
 .fss-hero-left {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
+  flex: 1;
 }
 
-.fss-hero-status-row {
+.fss-hero-eyebrow {
   display: flex;
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
 }
 
+.fss-hero-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  color: var(--fss-text-2);
+  white-space: nowrap;
+}
+
+.fss-hero-state-pill.is-on {
+  border-color: var(--fss-direct-border);
+  background: var(--fss-direct-soft);
+  color: var(--fss-direct-text);
+}
+
 .fss-hero-dot {
-  width: 9px;
-  height: 9px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   flex-shrink: 0;
 }
 
 .fss-hero-dot.is-on {
   background: var(--fss-direct);
-  box-shadow: 0 0 8px var(--fss-direct);
+  box-shadow: 0 0 6px var(--fss-direct);
 }
 
 .fss-hero-dot.is-off {
   background: var(--fss-text-3);
 }
 
-.fss-hero-state-label {
-  font-size: 13px;
-  color: var(--fss-text-2);
-}
-
-.fss-hero-state-label strong {
-  color: var(--fss-text);
-}
-
 .fss-hero-mode-chip,
 .fss-hero-v6-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
   font-size: 11px;
-  padding: 1px 7px;
+  font-weight: 600;
+  padding: 0 8px;
   border-radius: var(--fss-radius-pill);
   border: 1px solid var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
+  white-space: nowrap;
 }
 
 .fss-hero-v6-chip {
-  border-color: var(--fss-direct-border);
-  background: var(--fss-direct-soft);
-  color: var(--fss-direct-text);
-}
-
-.fss-hero-node-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.fss-hero-node-lbl {
-  color: var(--fss-text-3);
-  flex-shrink: 0;
-}
-
-.fss-hero-proto-tag {
+  padding: 0 6px;
   font-family: var(--fss-mono);
   font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-proxy-border);
-  background: var(--fss-proxy-soft);
-  color: var(--fss-proxy-text);
-  flex-shrink: 0;
-}
-
-.fss-hero-node-name {
-  color: var(--fss-text);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 240px;
-}
-
-.fss-hero-node-cnt {
-  color: var(--fss-text-3);
-  font-size: 11.5px;
-  flex-shrink: 0;
-}
-
-.fss-hero-node-empty {
-  color: var(--fss-warn-text);
-}
-
-.fss-hero-switch-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-
-.fss-master-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 28px;
-  padding: 0 10px 0 5px;
-  border-radius: var(--fss-radius-pill);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-surface-2);
-  color: var(--fss-text-2);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-  transition: border-color 0.16s ease, background 0.16s ease;
-}
-
-.fss-master-toggle.is-on {
   border-color: var(--fss-direct-border);
   background: var(--fss-direct-soft);
   color: var(--fss-direct-text);
 }
 
-.fss-master-track {
-  position: relative;
-  width: 30px;
-  height: 16px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
-  transition: background 0.16s ease;
-}
-
-.fss-master-toggle.is-on .fss-master-track {
-  background: var(--fss-direct);
-}
-
-.fss-master-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #ffffff;
-  transition: transform 0.16s ease;
-}
-
-.fss-master-toggle.is-on .fss-master-thumb {
-  transform: translateX(14px);
-}
-
-/* Right Half: Live Connectivity Probes */
-.fss-hero-right {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-left: 12px;
-  border-left: 1px solid var(--fss-border);
-  min-width: 0;
-}
-
-.fss-hero-probe-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.fss-hero-probe-title {
+.fss-hero-uptime {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--fss-text-2);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.fss-hero-probe-title:hover {
-  color: var(--fss-brand-text);
-}
-
-.fss-hero-hint-q {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1px solid var(--fss-border-strong);
-  font-size: 10px;
+  gap: 4px;
+  font-size: 11.5px;
   color: var(--fss-text-3);
+  font-family: var(--fss-mono);
+  padding-left: 3px;
+  white-space: nowrap;
 }
 
-.fss-hero-hist-btn {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--fss-brand-text);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.fss-hero-hist-btn:hover {
-  text-decoration: underline;
-}
-
-.fss-hero-probe-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.fss-probe-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 7px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface-2);
-  font-size: 11.5px;
+.fss-hero-uptime b {
   color: var(--fss-text-2);
+  font-weight: 600;
+}
+
+.fss-hero-metrics {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 0;
+}
+
+.fss-hero-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-right: 16px;
   cursor: pointer;
-  min-width: 0;
+}
+
+.fss-hero-metric + .fss-hero-metric {
+  padding-left: 16px;
+  border-left: 1px solid var(--fss-border);
+}
+
+.fss-metric-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--fss-text-3);
+  white-space: nowrap;
 }
 
 .fss-probe-dot {
-  width: 7px;
-  height: 7px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   flex-shrink: 0;
   background: var(--fss-text-3);
 }
 
-.fss-probe-row.is-ok {
-  border-color: var(--fss-direct-border);
+.fss-metric-v {
+  font-family: var(--fss-mono);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.08;
+  color: var(--fss-text);
+  white-space: nowrap;
+}
+
+.fss-metric-v small {
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: 2px;
+  opacity: 0.75;
+}
+
+.fss-hero-metric.is-ok .fss-probe-dot {
+  background: var(--fss-direct);
+  box-shadow: 0 0 6px var(--fss-direct);
+}
+.fss-hero-metric.is-ok .fss-metric-v {
   color: var(--fss-direct-text);
 }
-.fss-probe-row.is-ok .fss-probe-dot { background: var(--fss-direct); }
 
-.fss-probe-row.is-err {
-  border-color: var(--fss-block-border);
-  color: var(--fss-block-text);
+.fss-hero-metric.is-err .fss-probe-dot {
+  background: var(--fss-block);
+  box-shadow: 0 0 6px var(--fss-block);
 }
-.fss-probe-row.is-err .fss-probe-dot { background: var(--fss-block); }
+.fss-hero-metric.is-err .fss-metric-v {
+  color: var(--fss-block-text);
+  font-size: 15px;
+}
 
-.fss-probe-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.fss-hero-metric.is-wait .fss-probe-dot {
+  background: var(--fss-warn);
+}
+.fss-hero-metric.is-wait .fss-metric-v,
+.fss-hero-metric.is-off .fss-metric-v {
+  color: var(--fss-text-3);
+  font-size: 15px;
+  font-weight: 500;
 }
 
 .fss-probe-tip {
@@ -939,6 +908,137 @@ onBeforeUnmount(() => {
   gap: 5px;
   font-size: 11px;
   color: var(--fss-warn-text);
+}
+
+/* Right Independent Master Switch Column */
+.fss-hero-sw-col {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-left: 16px;
+  border-left: 1px solid var(--fss-border);
+  flex-shrink: 0;
+}
+
+.fss-master-switch {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.fss-master-track {
+  position: relative;
+  width: 52px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.22);
+  border: 1px solid var(--fss-border-strong);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.fss-master-switch.is-on .fss-master-track {
+  background: var(--fss-direct-soft);
+  border-color: var(--fss-direct);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--fss-direct) 40%, transparent);
+}
+
+.fss-master-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  transition: transform 0.2s cubic-bezier(0.22, 0.85, 0.36, 1), background 0.2s ease;
+}
+
+.fss-master-switch.is-on .fss-master-thumb {
+  transform: translateX(24px);
+  background: var(--fss-direct);
+}
+
+.fss-hero-sw-cap {
+  font-size: 11px;
+  color: var(--fss-text-3);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fss-hero-sw-cap.is-on {
+  color: var(--fss-direct-text);
+}
+
+/* Bottom Action Toolbar */
+.fss-hero-bottom {
+  position: relative;
+  z-index: 2;
+  padding-top: 10px;
+  border-top: 1px solid var(--fss-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fss-hero-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fss-hero-acts--right {
+  margin-left: auto;
+}
+
+.fss-hero-q-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1px solid var(--fss-border-strong);
+  background: transparent;
+  color: var(--fss-text-3);
+  font-size: 10.5px;
+  cursor: pointer;
+  flex: none;
+  padding: 0;
+}
+
+.fss-hero-q-btn:hover {
+  color: var(--fss-brand-text);
+  border-color: var(--fss-brand-border);
+}
+
+.fss-hero-probe-ts {
+  font-family: var(--fss-mono);
+  font-size: 10.5px;
+  color: var(--fss-text-3);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.fss-hero-restart-btn {
+  border-color: var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+  color: var(--fss-brand-text);
+  font-weight: 600;
+}
+
+.fss-hero-restart-btn:hover {
+  filter: brightness(1.12);
 }
 
 /* 4. 9-Tab Navigation Bar */
@@ -1005,15 +1105,25 @@ onBeforeUnmount(() => {
 }
 
 /* Responsive (Mobile & Narrow Containers) */
-@container fss-root (max-width: 640px) {
+@container fss-root (max-width: 560px) {
   .fss-shell-hero {
-    grid-template-columns: 1fr;
+    padding: 11px 12px 10px;
   }
-  .fss-hero-right {
-    padding-left: 0;
-    padding-top: 10px;
-    border-left: none;
-    border-top: 1px solid var(--fss-border);
+  .fss-hero-main {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .fss-hero-sw-col {
+    padding-left: 10px;
+  }
+  .fss-hero-metric {
+    padding-right: 11px;
+  }
+  .fss-hero-metric + .fss-hero-metric {
+    padding-left: 11px;
+  }
+  .fss-metric-v {
+    font-size: 18px;
   }
   .fss-shell-tab {
     flex: 0 1 auto;
@@ -1022,15 +1132,9 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 640px) {
-  .fss-shell-hero {
-    grid-template-columns: 1fr;
-  }
-  .fss-hero-right {
-    padding-left: 0;
-    padding-top: 10px;
-    border-left: none;
-    border-top: 1px solid var(--fss-border);
+@media (max-width: 560px) {
+  .fss-hero-sw-col {
+    padding-left: 10px;
   }
 }
 </style>

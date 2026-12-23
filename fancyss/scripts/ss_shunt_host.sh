@@ -205,9 +205,31 @@ host_banner() {
 	esac
 }
 
+host_mark_runtime_start() {
+	local up_now="" ts_now=""
+	mkdir -p /tmp/fancyss-host 2>/dev/null || :
+	read -r up_now _ </proc/uptime 2>/dev/null || up_now=""
+	up_now=${up_now%%.*}
+	if [ -n "$up_now" ]; then
+		printf '%s\n' "$up_now" >/tmp/fancyss-host/start_uptime.tmp 2>/dev/null &&
+			mv -f /tmp/fancyss-host/start_uptime.tmp /tmp/fancyss-host/start_uptime 2>/dev/null || :
+	fi
+	ts_now=$(date +%s 2>/dev/null || echo "")
+	case "$ts_now" in
+	''|*[!0-9]*) ;;
+	*) dbus set ss_basic_start_ts="$ts_now" >/dev/null 2>&1 || : ;;
+	esac
+}
+
+host_clear_runtime_start() {
+	rm -f /tmp/fancyss-host/start_uptime /tmp/fancyss-host/start_uptime.tmp 2>/dev/null || :
+	dbus remove ss_basic_start_ts >/dev/null 2>&1 || :
+}
+
 host_footer() {
 	case "${1:-}" in
 	start)
+		host_mark_runtime_start
 		echo_date "------------------------ 【科学上网】 启动完毕 ------------------------"
 		echo_date ""
 		echo_date "Across the Great Wall we can reach every corner in the world!"
@@ -215,6 +237,7 @@ host_footer() {
 		echo_date "======================= 梅林固件 - 【科学上网】 ========================"
 		;;
 	stop)
+		host_clear_runtime_start
 		echo_date "------------------------ 【科学上网】已关闭 ----------------------------"
 		echo_date ""
 		echo_date "你已经成功关闭科学上网服务~"
