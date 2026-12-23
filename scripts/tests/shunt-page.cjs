@@ -4,15 +4,16 @@ const fs=require("node:fs");
 const vm=require("node:vm");
 const read=f=>fs.readFileSync(__dirname+"/../../fancyss/"+f,"utf8");
 const asp=read("webs/Module_shadowsocks.asp");
+const runtimeHost=fs.readFileSync(__dirname+"/../../webs/src/runtime/host.js","utf8");
 const admin=read("res/ss-admin.js");
 const host=read("res/ss-shunt-page.js");
 function body(name) {
- const start=asp.indexOf("function "+name+"(");
- assert(start>0,name);
- return asp.slice(start,asp.indexOf("\n}",start)+2);
+ const m=runtimeHost.match(new RegExp("(?:export\\s+)?function\\s+"+name+"\\s*\\([\\s\\S]*?\\n\\}"));
+ assert(m,name);
+ return m[0].replace(/^export\s+/,"");
 }
 const page={nodes:{},assets:[],handlers:{},reads:0,previews:0,legacy:false};
-function el(id){return page.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){}}}
+function el(id){if(id==="fss_app_v2")return null;return page.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){}}}
 const document={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:el,
  querySelectorAll:()=>[el("ss_basic_mode")],createElement:()=>({remove(){}}),
  addEventListener:(name,fn)=>{page.handlers[name]=fn},
@@ -28,7 +29,7 @@ const window={document,console,fssAdminRead:(view,opts)=>{
  createFssBridge(options){page.options=options;return {profileSchemaVersion:2,bridgeVersion:2}},
  mount(){page.options.bindEditor({pending:()=>false,preview(){page.previews++;},stats(){}})}},
  jQuery(){return {trigger(){window.fssShuntPage.tab(6)}}},layer:{msg(){}}};
-const env=vm.createContext({window,document,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
+const env=vm.createContext({window,w:window,document,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
 async function init(){
  vm.runInContext(host,env);
  const api=env.fssShuntPage=window.fssShuntPage;
@@ -99,7 +100,7 @@ async function check(){
  // Verify WS shunt-monitor path avoids /_api/ polling when WS is available.
  {
   const wsPage={nodes:{},assets:[],handlers:{},reads:0,wsSends:[],wsClosed:0,statsSeen:[],latSeen:[]};
-  const wsEl=id=>wsPage.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){}};
+  const wsEl=id=>id==="fss_app_v2"?null:(wsPage.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){}});
   const wsDoc={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:wsEl,
    querySelectorAll:()=>[wsEl("ss_basic_mode")],createElement:()=>({remove(){}}),
    addEventListener:(name,fn)=>{wsPage.handlers[name]=fn},
@@ -144,7 +145,7 @@ async function check(){
   // Verify idle preload + pure-WS prefetchFast + invalidation before tab 6 is clicked.
   {
    const pre={nodes:{},assets:[],handlers:{},prefetchCalls:0,cleared:0,mounted:0};
-   const pEl=id=>pre.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(n,fn){(pre.handlers[id+":"+n]??=[]).push(fn);}};
+   const pEl=id=>id==="fss_app_v2"?null:(pre.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(n,fn){(pre.handlers[id+":"+n]??=[]).push(fn);}});
    const pDoc={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:pEl,hidden:false,
     querySelectorAll:()=>[pEl("ss_basic_mode")],createElement:()=>({remove(){}}),
     addEventListener:(name,fn)=>{pre.handlers["doc:"+name]=fn},
@@ -183,7 +184,7 @@ async function check(){
    // Verify Tab 1 NodesApp mount, legacy fallback hiding, nodesHost bridge, and syncNodes.
    {
     const np={nodes:{},assets:[],handlers:{},nodesMounted:0,syncs:0,reads:0};
-    const nEl=id=>np.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const nEl=id=>id==="fss_app_v2"?null:(np.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}});
     const nDoc={body:{classList:{toggle(){}},getAttribute:()=>"ROG"},getElementById:nEl,hidden:false,
      querySelectorAll:()=>[nEl("ss_basic_mode")],createElement:()=>({remove(){}}),
      addEventListener:(name,fn)=>{np.handlers[name]=fn},
@@ -220,7 +221,7 @@ async function check(){
    // Verify Tab 0 AccountSettingsApp mount, legacy fallback hiding, shared NodeEditorModal mount & openNodeModal.
    {
     const ap={nodes:{},assets:[],handlers:{},accMounted:0,modalMounted:0,openedModalIds:[],openedQrIds:[],syncs:0,reads:0};
-    const aEl=id=>ap.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const aEl=id=>id==="fss_app_v2"?null:(ap.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}});
     const aDoc={body:{classList:{toggle(){}},getAttribute:()=>"ASUSWRT"},getElementById:aEl,hidden:false,
      querySelectorAll:()=>[aEl("ss_basic_mode")],createElement:()=>({remove(){}}),
      addEventListener:(name,fn)=>{ap.handlers[name]=fn},
@@ -264,7 +265,7 @@ async function check(){
    // Verify Tabs 3 (DNS), 4 (Wblist), 7 (Update), 10 (Logs) mounts, legacy fallback hiding, pagesHost & global modals.
    {
     const pp={nodes:{},assets:[],handlers:{},mounts:{},modals:[],refreshes:0,reads:0,logPanelHidden:0};
-    const pEl=id=>pp.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const pEl=id=>id==="fss_app_v2"?null:(pp.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}});
     const pDoc={body:{classList:{toggle(){}},getAttribute:()=>"TUF"},getElementById:pEl,hidden:false,
      querySelectorAll:()=>[pEl("ss_basic_mode")],createElement:()=>({remove(){}}),
      addEventListener:(name,fn)=>{pp.handlers[name]=fn},
@@ -330,7 +331,7 @@ async function check(){
    {
     const rp={nodes:{},assets:[],handlers:{},mounts:{},reads:0};
     let releaseAssets=null;
-    const rEl=id=>rp.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}};
+    const rEl=id=>id==="fss_app_v2"?null:(rp.nodes[id]??={id,style:{},value:"original",closest:()=>null,setAttribute(){},removeAttribute(){},addEventListener(){}});
     const rDoc={body:{classList:{toggle(){}},getAttribute:()=>"TS"},getElementById:rEl,hidden:false,
      querySelectorAll:()=>[rEl("ss_basic_mode")],createElement:()=>({remove(){}}),
      addEventListener:(name,fn)=>{rp.handlers[name]=fn},

@@ -7,43 +7,56 @@ const vm = require("vm");
 const {spawnSync} = require("child_process");
 const src = process.argv[2] || path.join(__dirname, "../../fancyss");
 const runner = process.argv[3];
-const asp = fs.readFileSync(path.join(src,"webs/Module_shadowsocks.asp"), "utf8");
-const admin = fs.readFileSync(path.join(src,"res/ss-admin.js"), "utf8");
-const functions = [
-    "encode_node_id_spec", "test_latency_group", "reset_latency_reads", "reconcile_latency_nodes",
-    "latency_results_incomplete", "finish_latency_batch", "is_latency_transient_state",
-    "is_latency_terminal_state", "is_pure_socks_node_conf", "get_chain_broken_badge_info",
-    "filter_latency_list_for_cache", "load_latency_cache", "parse_webtest_complete",
-    "replay_cached_latencies_to_dom", "write_webtest", "read_webtest_file_ws"
+const repoRoot = path.join(__dirname, "../..");
+const runtimeNodes = fs.readFileSync(path.join(repoRoot, "webs/src/runtime/nodes.js"), "utf8");
+const runtimeHost = fs.readFileSync(path.join(repoRoot, "webs/src/runtime/host.js"), "utf8");
+const admin = fs.readFileSync(path.join(src, "res/ss-admin.js"), "utf8");
+const nodeFunctions = [
+    "encode_node_id_spec", "is_latency_transient_state", "is_latency_terminal_state",
+    "is_pure_socks_node_conf", "parse_webtest_complete", "parse_webtest_lines"
+];
+const hostFunctions = [
+    "reset_latency_reads", "reconcile_latency_nodes", "latency_results_incomplete",
+    "write_webtest", "read_webtest_file_ws", "load_latency_cache", "finish_latency_batch",
+    "test_latency_group"
 ];
 function extract(text, name) {
-    const match = text.match(new RegExp("^(\\t?)function " + name + "\\([\\s\\S]*?^\\1\\}", "m"));
+    const match = text.match(new RegExp("^(?:export\\s+)?(\\t?)function " + name + "\\([\\s\\S]*?^\\1\\}", "m"));
     assert(match, name);
-    return match[0];
+    return match[0].replace(/^export\s+/, "");
 }
-const code = functions.map(name => extract(asp, name))
-    .concat(["fssAdminControl","fssAdminRequest"].map(name => extract(admin,name))).join("\n");
+const code = nodeFunctions.map(name => extract(runtimeNodes, name))
+    .concat(hostFunctions.map(name => extract(runtimeHost, name)))
+    .concat(["fssAdminControl", "fssAdminRequest"].map(name => extract(admin, name))).join("\n");
 const noop = () => {};
 const $ = () => ({length:0, html:noop, width:noop, text:noop});
 $.isNumeric = s => /^\d+$/.test(s);
 const reads = [], messages = [], calls = [];
 const page = {
-    $, document:{getElementById:()=>null}, layer:{msg:msg => messages.push(msg)},
+    $, jq: () => $, w: null,
+    document:{getElementById:()=>null},
+    fssUi:{msg:msg => messages.push(msg)},
+    layer:{msg:msg => messages.push(msg)},
     is_latency_feature_enabled:()=>true, should_run_node_latency_live:()=>true, is_ws_available:()=>false,
-    close_latency_ws:noop, cancel_schema2_postchange_jobs:noop, update_latency_action_links:noop,
-    update_latency_finish_time:noop, update_shunt_latency_chips:noop, sync_all_node_select_latencies:noop,
-    refresh_cfg_err_map_from_server:noop, get_node_cfg_err_info:()=>null,
-    start_latency_ws:()=>true, fssAdminFile:req=>reads.push(req), base64_encode_utf8:s=>Buffer.from(s).toString("base64"),
+    close_latency_ws:noop, cancel_schema2_postchange_jobs:noop,
+    notify_vue_nodes_sync:noop, syncGlobalsToWindow:noop, get_fss_data:noop,
+    get_node_cfg_err_info:()=>null, get_chain_broken_badge_info:()=>null,
+    start_latency_ws:()=>true, fssAdminFile:req=>reads.push(req),
+    base64_encode_utf8:s=>Buffer.from(s).toString("base64"),
+    trimStr:s=>String(s == null ? "" : s).trim(),
+    compare:(a, b)=>Number(a) - Number(b),
     batch_test_running:false, batch_stop_pending:false, single_test_running:false,
+    batch_test_group_key:"", batch_test_group_label:"", batchLatencyPollSeq:0,
     schema2NodeDeleteInFlight:false, schema2NodeDeleteQueue:[], nodeLatencyStateMap:{}, db_ss:{},
     latencyReadEpoch:0, invalidLatencyIds:{}, webtestFileWsCache:{}, webtestFileWsPending:{},
     confs:{}, ss_nodes:[]
 };
-vm.runInNewContext(code,page);
+page.w = page;
+vm.runInNewContext(code, page);
 function setNodes(ids) {
     const prev = page.confs;
     page.confs = {};
-    for (const id of ids) page.confs[id] = {node:String(id),server:"same"};
+    for (const id of ids) page.confs[id] = {node:String(id), server:"same"};
     page.ss_nodes = Object.keys(page.confs);
     page.reconcile_latency_nodes(prev);
 }
@@ -72,7 +85,7 @@ page.finish_latency_batch();
 reads.shift().success("1>51\n3>14\nstop>stop");
 reads.shift().success("3>14\nstop>stop");
 assert.deepStrictEqual(states(),{1:"12",4:"failed"});
-page.get_node_card_sections = () => [{key:"g", nodes:page.ss_nodes.map(id=>({conf:page.confs[id]}))}];
+page.get_node_card_sections = () => [{key:"g", label:"Group", nodes:page.ss_nodes.map(id=>({conf:page.confs[id]}))}];
 $.ajax = opts => opts.success({result:"busy"});
 page.test_latency_group("g");
 assert.deepStrictEqual(states(),{1:"12",4:"failed"});

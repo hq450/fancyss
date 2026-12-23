@@ -3,7 +3,7 @@
 (function (w, d) {
 	'use strict';
 	var revision = 's06.1', owner = 'checking', editor, bridge, loading, assetLoading, assetsReady = false;
-	var active = false, accountMounted = false, shuntMounted = false, groupsMounted = false, nodesMounted = false, dnsMounted = false, wblistMounted = false, updateMounted = false, addonsMounted = false, logsMounted = false, nodeModalMounted = false, visible = false, currentTab = -1, timer, idleTimer = null, nodesSyncTimer = null, generation = 0, polling = false;
+	var active = false, appShellMounted = false, accountMounted = false, shuntMounted = false, groupsMounted = false, nodesMounted = false, dnsMounted = false, wblistMounted = false, updateMounted = false, addonsMounted = false, logsMounted = false, nodeModalMounted = false, visible = false, currentTab = -1, timer, idleTimer = null, nodesSyncTimer = null, generation = 0, polling = false;
 	var monitorWs = null, wsReadyOnce = false;
 	var queued = false;
 	var touched = {}, initial = {}, requested = false;
@@ -39,11 +39,18 @@
 		}
 	}
 	function notice(text) {
+		var shownInDom = false;
 		['fss_account_message', 'fss_shunt_message', 'fss_groups_message', 'fss_nodes_message', 'fss_dns_message', 'fss_wblist_message', 'fss_update_message', 'fss_addons_message', 'fss_logs_message'].forEach(function (id) {
 			var box = el(id);
-			if (box) { box.textContent = text; box.style.display = text ? '' : 'none'; }
+			if (box) { box.textContent = text; box.style.display = text ? '' : 'none'; shownInDom = true; }
 		});
-		if (text && !visible && currentTab !== 0 && currentTab !== 1 && currentTab !== 3 && currentTab !== 4 && currentTab !== 7 && currentTab !== 9 && currentTab !== 10 && w.layer) w.layer.msg(text);
+		if (text) {
+			if (w.FssUi && typeof w.FssUi.msg === 'function') {
+				w.FssUi.msg(text, { tone: 'warn', duration: 4200 });
+			} else if (!shownInDom && !visible && currentTab !== 0 && currentTab !== 1 && currentTab !== 3 && currentTab !== 4 && currentTab !== 7 && currentTab !== 9 && currentTab !== 10 && w.layer) {
+				w.layer.msg(text);
+			}
+		}
 	}
 	function readHttp(view) {
 		return new Promise(function (resolve, reject) {
@@ -128,8 +135,16 @@
 		invalidatePrefetch();
 	}
 	function scope() {
+		var rt = w.FssRuntime && w.FssRuntime.shellState ? w.FssRuntime.shellState : null;
+		var db = w.db_ss || {};
+		var fallback = {
+			ss_basic_mode: rt ? String(rt.mode || '') : (db.ss_basic_mode != null ? String(db.ss_basic_mode) : null),
+			ssconf_basic_node: rt ? String(rt.selectedNodeId || '') : (db.ssconf_basic_node != null ? String(db.ssconf_basic_node) : null),
+			ss_basic_proxy_ipv6: rt ? !!rt.proxyIpv6 : (db.ss_basic_proxy_ipv6 != null ? db.ss_basic_proxy_ipv6 === '1' : null),
+			ss_basic_enable: rt ? !!rt.enabled : (db.ss_basic_enable != null ? db.ss_basic_enable === '1' : null)
+		};
 		return JSON.stringify(['ss_basic_mode','ssconf_basic_node','ss_basic_proxy_ipv6','ss_basic_enable'].map(function (id) {
-			return el(id) ? value(el(id)) : null;
+			return el(id) ? value(el(id)) : fallback[id];
 		}).concat([generation]));
 	}
 	function prefetchKey() {
@@ -262,7 +277,7 @@
 	}
 	function cssMatches(app) {
 		if (!w.getComputedStyle) return true;
-		var root = el('fss_shunt_v2') || el('fss_groups_v2') || el('fss_nodes_v2') || el('fss_account_v2') || el('fss_dns_v2') || el('fss_wblist_v2') || el('fss_update_v2') || el('fss_addons_v2') || el('fss_logs_v2');
+		var root = el('fss_app_v2') || el('fss_shunt_v2') || el('fss_groups_v2') || el('fss_nodes_v2') || el('fss_account_v2') || el('fss_dns_v2') || el('fss_wblist_v2') || el('fss_update_v2') || el('fss_addons_v2') || el('fss_logs_v2');
 		if (!root) return true;
 		var cs = w.getComputedStyle(root);
 		if (cs.getPropertyValue('--fss-page-revision').trim() !== revision) return false;
@@ -291,7 +306,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.16')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s07.0')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
@@ -322,12 +337,26 @@
 		});
 	}
 	var hotToast = null, hotToastStartedAt = 0, hotToastHtml = '', hotToastStepEl = null;
+	function hasVueUi() {
+		return !!(w.FssUi && typeof w.FssUi.showHotToast === 'function');
+	}
 	function hideHotToast() {
+		if (hasVueUi()) { try { w.FssUi.hideHotToast(); } catch (_) {} }
 		if (hotToast != null && w.layer) { try { w.layer.close(hotToast); } catch (_) {} }
 		hotToast = null; hotToastHtml = ''; hotToastStepEl = null;
 	}
 	function showHotToast(opts) {
-		if (!w.layer || !opts) return;
+		if (!opts) return;
+		if (hasVueUi()) {
+			w.FssUi.showHotToast({
+				running: !!opts.running,
+				title: String(opts.title || (opts.running ? '正在热更新高级分流' : '高级分流已热更新')),
+				step: String(opts.step || ''),
+				detail: String(opts.detail || '')
+			});
+			return;
+		}
+		if (!w.layer) return;
 		var running = !!opts.running;
 		var title = String(opts.title || (running ? '正在热更新高级分流' : '高级分流已热更新'));
 		var step = String(opts.step || '');
@@ -396,8 +425,10 @@
 		});
 	}
 	function applyRestartLogText(raw) {
-		var area = el('log_content3');
-		if (!area || !raw) return false;
+		if (!raw) return false;
+		var useVue = hasVueUi();
+		var area = useVue ? null : el('log_content3');
+		if (!useVue && !area) return false;
 		if (!logSawFresh) {
 			if (logStale === null && raw.indexOf('XU6J03M6') !== -1 && (Date.now() - logOpenedAt) < 1500) {
 				logStale = raw;
@@ -409,8 +440,12 @@
 		}
 		var clean = raw.replace(/^XU6J03M6$/gm, '').trim();
 		if (clean) {
-			area.value = clean;
-			area.scrollTop = area.scrollHeight;
+			if (useVue) {
+				w.FssUi.setLogText(clean);
+			} else {
+				area.value = clean;
+				area.scrollTop = area.scrollHeight;
+			}
 		}
 		return true;
 	}
@@ -426,6 +461,10 @@
 	}
 	function closeRestartLogOverlay() {
 		if (logCloseTimer != null) { clearTimeout(logCloseTimer); logCloseTimer = null; }
+		if (hasVueUi() && typeof w.FssUi.closeLogModal === 'function') {
+			w.FssUi.closeLogModal();
+			return;
+		}
 		var bar = el('LoadingBar');
 		if (bar) bar.style.visibility = 'hidden';
 		var html = d.getElementsByTagName('html')[0];
@@ -436,14 +475,25 @@
 	function openRestartLog(mode) {
 		hideHotToast();
 		stopRestartLogPoll();
-		if (typeof w.showSSLoadingBar !== 'function' || !el('log_content3')) return false;
+		var useVue = hasVueUi();
+		if (!useVue && (typeof w.showSSLoadingBar !== 'function' || !el('log_content3'))) return false;
 		logActive = true; logStale = null; logSawFresh = false; logOpenedAt = Date.now();
 		if (w.db_ss) w.db_ss.ss_basic_action = String(mode) === '7' ? '28' : String(mode || '2');
-		w.showSSLoadingBar();
-		var okBtn = el('ok_button'), restartBtn = el('ss_apply_restart'), area = el('log_content3');
-		if (okBtn) okBtn.style.display = 'none';
-		if (restartBtn) restartBtn.style.display = 'none';
-		area.value = '正在应用高级分流配置（需要受控重启服务）…';
+		if (useVue) {
+			w.FssUi.openLogModal({
+				title: '应用高级分流配置',
+				subtitle: '需要受控重启服务，请耐心等待执行完成…',
+				text: '正在应用高级分流配置（需要受控重启服务）…',
+				running: true,
+				canRestart: false
+			});
+		} else {
+			w.showSSLoadingBar();
+			var okBtn = el('ok_button'), restartBtn = el('ss_apply_restart'), area = el('log_content3');
+			if (okBtn) okBtn.style.display = 'none';
+			if (restartBtn) restartBtn.style.display = 'none';
+			area.value = '正在应用高级分流配置（需要受控重启服务）…';
+		}
 		function pollHttp() {
 			if (!logActive) return;
 			w.fssAdminRead('log-plugin', {
@@ -490,10 +540,21 @@
 		return true;
 	}
 	function finishRestartLog(ok, note) {
-		var wasOpen = logActive || (el('LoadingBar') && el('LoadingBar').style.visibility === 'visible');
+		var useVue = hasVueUi();
+		var wasOpen = logActive || (useVue ? w.FssUi.isLogOpen() : (el('LoadingBar') && el('LoadingBar').style.visibility === 'visible'));
 		stopRestartLogPoll();
-		if (!wasOpen || !el('log_content3')) return;
+		if (!wasOpen || (!useVue && !el('log_content3'))) return;
 		readLogOnce().then(function (raw) {
+			if (useVue) {
+				if (raw && (logSawFresh || raw !== logStale)) {
+					var clean = raw.replace(/^XU6J03M6$/gm, '').trim();
+					if (clean) w.FssUi.setLogText(clean);
+				}
+				if (note) w.FssUi.appendLogText(note);
+				w.FssUi.finishLogModal({ unchanged: false, closeLabel: '关闭' });
+				if (ok) w.FssUi.startLogCountdown(5);
+				return;
+			}
 			var area = el('log_content3');
 			if (area) {
 				if (raw && (logSawFresh || raw !== logStale)) {
@@ -646,16 +707,20 @@
 				else if (typeof w.get_online_nodes === 'function') w.get_online_nodes(3);
 			},
 			openSubscribeTab: function () {
-				if (w.jQuery) w.jQuery('.show-btn7').trigger('click');
+				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(7);
+				else if (w.jQuery) w.jQuery('.show-btn7').trigger('click');
 			},
 			switchToNodesTab: function () {
-				if (w.jQuery) w.jQuery('.show-btn1').trigger('click');
+				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(1);
+				else if (w.jQuery) w.jQuery('.show-btn1').trigger('click');
 			},
 			switchToGroupsTab: function () {
-				if (w.jQuery) w.jQuery('.show-btn2').trigger('click');
+				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(2);
+				else if (w.jQuery) w.jQuery('.show-btn2').trigger('click');
 			},
 			switchToShuntTab: function () {
-				if (w.jQuery) w.jQuery('.show-btn6').trigger('click');
+				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(6);
+				else if (w.jQuery) w.jQuery('.show-btn6').trigger('click');
 			}
 		};
 	}
@@ -979,6 +1044,16 @@
 	function tab(index) {
 		currentTab = index;
 		visible = (index === 6 || index === 2);
+		if (appShellMounted) {
+			if (index === 0 || index === 1) syncNodes(true);
+			if (index === 3 || index === 4 || index === 7 || index === 9 || index === 10) bumpPagesRefresh();
+			if (visible) {
+				pushLatencies();
+				if (owner === 'protected') inspect();
+			}
+			activity();
+			return;
+		}
 		if (!visible) {
 			activity();
 			if (index === 0 || index === 1 || index === 3 || index === 4 || index === 7 || index === 9 || index === 10) {
@@ -1017,30 +1092,36 @@
 		if (asleep) desc += '，其中暂停或休眠 ' + asleep + ' 处';
 		if (chain) desc += '，链式引用 ' + chain + ' 处';
 		if (first && first.cardId !== '__main__') {
-			if (!visible) w.jQuery('#show_btn6').trigger('click');
+			if (!visible) {
+				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(6);
+				else if (w.jQuery) w.jQuery('#show_btn6').trigger('click');
+			}
 			if (editor && editor.locate) editor.locate(first);
 		}
 		notice(desc + '。请先调整相应规则。');
 		return true;
 	}
-	function remove(kind,id,key,done) {
-
-		if (owner !== 'managed' || removing) { refuse(); return true; }
+	function remove(kind,id,key,done,onFail) {
+		function abort(reason) {
+			removing = false;
+			if (reason) notice(reason);
+			if (typeof onFail === 'function') { try { onFail(reason || ''); } catch (_) {} }
+			return true;
+		}
+		if (owner !== 'managed' || removing) { refuse(); return abort(''); }
 		if (editor && (editor.pending() || (editor.unsaved && editor.unsaved()))) {
-			notice('请先暂存或放弃编辑中的更改。'); return true;
+			return abort('请先暂存或放弃编辑中的更改。');
 		}
 		if (!/^[A-Za-z0-9_.-]{1,128}$/.test(id) || (kind === 'node' && !/^[1-9]\d*$/.test(id))) {
-			notice('编号无效，请刷新页面。'); return true;
+			return abort('编号无效，请刷新页面。');
 		}
 		removing = true;
 		function failed(reason) {
-			removing = false;
-			notice(reason || '删除未确认。请检查节点身份、主备和链式引用并刷新。');
-			return true;
+			return abort(reason || '删除未确认。请检查节点身份、主备和链式引用并刷新。');
 		}
 		read('shunt-'+kind+'-refs '+id).then(function (result) {
-			if (showReferences(result)) { removing = false; return; }
-			if (kind !== 'node') { removing = false; refuse(); return; }
+			if (showReferences(result)) { abort(''); return; }
+			if (kind !== 'node') { refuse(); abort(''); return; }
 			if (!key || !/^[A-Za-z0-9_.-]{1,128}$/.test(key)) throw Error('节点身份缺失，请刷新后核实。');
 			var rpc = 1+Math.floor(Math.random()*99999999);
 			w.fssAdminControl(rpc,['shunt-delete',id,key],{},function (reply) {
@@ -1055,21 +1136,7 @@
 	function init() {
 		if(requested)return;
 		requested=true;
-		d.querySelectorAll('input,textarea,select').forEach(function(field){
-			if(watched(field))initial[field.id]=value(field);
-		});
-		d.addEventListener('change',track,true);
-		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
-		['show_btn0', 'show_btn1', 'show_btn2', 'show_btn3', 'show_btn4', 'show_btn6', 'show_btn7', 'show_btn9', 'show_btn10'].forEach(function (btnId) {
-			var tabBtn = el(btnId);
-			if (tabBtn && typeof tabBtn.addEventListener === 'function') {
-				var onIntent = function () { warmPrefetch(); };
-				tabBtn.addEventListener('mouseenter', onIntent);
-				tabBtn.addEventListener('pointerdown', onIntent);
-				tabBtn.addEventListener('touchstart', onIntent, { passive: true });
-			}
-		});
 		var tries = 0;
 		function startInspect() {
 			if (w.ws_probe_pending && tries < 15) {
@@ -1079,6 +1146,41 @@
 			}
 			inspect();
 		}
+		var appRoot = el('fss_app_v2');
+		if (appRoot) {
+			ensureAssets().then(function () {
+				if (w.FssShuntV2 && typeof w.FssShuntV2.initRuntime === 'function') {
+					w.FssShuntV2.initRuntime();
+				}
+				var b = ensureBridge();
+				if (w.FssShuntV2 && typeof w.FssShuntV2.mountAppShell === 'function') {
+					w.FssShuntV2.mountAppShell(appRoot, b);
+					appShellMounted = true;
+					active = true;
+					nodeModalMounted = true;
+					accountMounted = nodesMounted = shuntMounted = groupsMounted = dnsMounted = wblistMounted = updateMounted = addonsMounted = logsMounted = true;
+				}
+				startInspect();
+			}).catch(function (err) {
+				appRoot.innerHTML = '<div style="padding:18px;margin:12px;border:1px solid #ef4444;border-radius:6px;background:rgba(239,68,68,.12);color:#fecaca;font-size:13px;line-height:1.6;">'
+					+ '<strong>fancyss 界面资源加载失败</strong><br>' + escHtml((err && err.message) || '请刷新浏览器缓存或重新安装插件。') + '</div>';
+			});
+			return;
+		}
+		d.querySelectorAll('input,textarea,select').forEach(function(field){
+			if(watched(field))initial[field.id]=value(field);
+		});
+		d.addEventListener('change',track,true);
+		d.addEventListener('input',track,true);
+		['show_btn0', 'show_btn1', 'show_btn2', 'show_btn3', 'show_btn4', 'show_btn6', 'show_btn7', 'show_btn9', 'show_btn10'].forEach(function (btnId) {
+			var tabBtn = el(btnId);
+			if (tabBtn && typeof tabBtn.addEventListener === 'function') {
+				var onIntent = function () { warmPrefetch(); };
+				tabBtn.addEventListener('mouseenter', onIntent);
+				tabBtn.addEventListener('pointerdown', onIntent);
+				tabBtn.addEventListener('touchstart', onIntent, { passive: true });
+			}
+		});
 		startInspect();
 	}
 	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,readJsonView:read,invalidate:invalidatePrefetch,syncNodes:syncNodes,openNodeModal:openNodeModal,openQrModal:openQrModal,openXrayUpdateModal:openXrayUpdateModal,openDnsCacheModal:openDnsCacheModal,openRulesDetailModal:openRulesDetailModal,openSubLogModal:openSubLogModal,patchSubLogModal:patchSubLogModal,bumpPagesRefresh:bumpPagesRefresh,isNodesMounted:function(){return nodesMounted;},isAccountMounted:function(){return accountMounted;},isDnsMounted:function(){return dnsMounted;},isWblistMounted:function(){return wblistMounted;},isUpdateMounted:function(){return updateMounted;},isAddonsMounted:function(){return addonsMounted;},isLogsMounted:function(){return logsMounted;}};

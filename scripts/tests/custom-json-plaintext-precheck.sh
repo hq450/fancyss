@@ -87,23 +87,13 @@ fss_json_field_has_allow_insecure "$B64_BAD" || fail "helper missed base64 bad J
 )
 
 # 4. UI sanitize_node_payload_value preserves plaintext JSON without double-decoding
-node - "$ASP" "$RAW_BAD" "$B64_BAD" <<'NODE'
-const assert = require("assert");
-const fs = require("fs");
-const vm = require("vm");
-const [aspPath, rawBad, b64Bad] = process.argv.slice(2);
-const asp = fs.readFileSync(aspPath, "utf8");
-const m = /^function sanitize_node_payload_value\([\s\S]*?\n\}/m.exec(asp);
-if (!m) throw new Error("Missing sanitize_node_payload_value");
-const ctx = {
-	is_node_raw_secret_field: () => false,
-	is_node_b64_field: f => ["password", "naive_pass", "v2ray_json", "xray_json", "tuic_json"].includes(f),
-	is_node_bool_field: () => false,
-	Base64: { decode: s => Buffer.from(s, "base64").toString("utf8") }
-};
-vm.runInNewContext(m[0], ctx);
-assert.strictEqual(ctx.sanitize_node_payload_value("xray_json", rawBad), rawBad);
-assert.strictEqual(ctx.sanitize_node_payload_value("xray_json", b64Bad), rawBad);
+node --input-type=module - "$REPO_ROOT/webs/src/runtime/nodes.js" "$RAW_BAD" "$B64_BAD" <<'NODE'
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+const [modPath, rawBad, b64Bad] = process.argv.slice(2);
+const { sanitize_node_payload_value } = await import(pathToFileURL(modPath).href);
+assert.strictEqual(sanitize_node_payload_value("xray_json", rawBad), rawBad);
+assert.strictEqual(sanitize_node_payload_value("xray_json", b64Bad), rawBad);
 NODE
 
 echo "custom-json-plaintext-precheck.sh passed all B8 plaintext & base64 precheck tests."

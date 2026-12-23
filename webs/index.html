@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>fancyss 3.6.12 高级分流 · 本地预览与验收台</title>
+    <title>fancyss 3.6.12 全站 Vue 3 · 本地预览与验收台</title>
     <style>
       * { box-sizing: border-box; }
       body {
@@ -15,22 +15,21 @@
         transition: background 0.18s ease;
       }
       body[data-preview-skin="ASUSWRT"] { background: #3b464a; }
-      body[data-preview-skin="ROG"] { background: #0b070e; }
-      body[data-preview-skin="TUF"] { background: #0e0e10; }
+      body[data-preview-skin="ROG"] { background: radial-gradient(circle at 20% 0%, #240914 0%, #0b070e 65%); }
+      body[data-preview-skin="TUF"] { background: radial-gradient(circle at 20% 0%, #201a11 0%, #0e0e10 65%); }
       body[data-preview-skin="TS"],
       body[data-preview-skin="TX"] { background: #060c10; }
       .preview-stage {
         margin: 0 auto;
         max-width: 100%;
-        padding: 8px;
         border-radius: 6px;
         transition: width 0.18s ease, background 0.18s ease;
       }
       body[data-preview-skin="ASUSWRT"] .preview-stage { background: #4d595d; }
-      body[data-preview-skin="ROG"] .preview-stage { background: rgba(0, 0, 0, 0.35); border-radius: 0; }
-      body[data-preview-skin="TUF"] .preview-stage { background: rgba(14, 14, 16, 0.72); border-radius: 0; }
+      body[data-preview-skin="ROG"] .preview-stage { background: transparent; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 0; }
+      body[data-preview-skin="TUF"] .preview-stage { background: transparent; border: 1px solid rgba(255, 158, 27, 0.20); border-radius: 0; }
       body[data-preview-skin="TS"] .preview-stage,
-      body[data-preview-skin="TX"] .preview-stage { background: rgba(6, 12, 16, 0.75); }
+      body[data-preview-skin="TX"] .preview-stage { background: rgba(11, 17, 20, 0.91); border: 1px solid rgba(46, 217, 195, 0.24); }
       .preview-bar {
         max-width: 960px;
         margin: 0 auto 12px;
@@ -49,8 +48,7 @@
         align-items: center;
         gap: 5px;
       }
-      .preview-bar select,
-      .preview-bar button {
+      .preview-bar select {
         height: 26px;
         padding: 0 7px;
         border-radius: 5px;
@@ -68,33 +66,11 @@
         color: #7dd3fc;
         font-size: 10.5px;
       }
-      .preview-tabs {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-bottom: 8px;
-      }
-      .preview-tab {
-        padding: 6px 12px;
-        border-radius: 7px;
-        border: 1px solid rgba(148, 184, 206, 0.28);
-        background: #17212b;
-        color: #94a3b8;
-        font-size: 12.5px;
-        font-weight: 600;
-        white-space: nowrap;
-        cursor: pointer;
-      }
-      .preview-tab.active {
-        background: rgba(92, 200, 255, 0.18);
-        border-color: rgba(92, 200, 255, 0.56);
-        color: #eef5f9;
-      }
     </style>
   </head>
   <body>
     <div class="preview-bar">
-      <strong>fancyss 3.6.12 高级分流</strong>
+      <strong>fancyss 3.6.12 全站 Vue 3</strong>
       <span class="preview-badge">Mock 预览台</span>
       <label>
         皮肤
@@ -155,27 +131,7 @@
       </label>
     </div>
     <div id="stage" class="preview-stage" style="width: 760px">
-      <div class="preview-tabs" role="tablist">
-        <button id="tabAccount" type="button" class="preview-tab" role="tab" aria-selected="false">帐号设置</button>
-        <button id="tabNodes" type="button" class="preview-tab" role="tab" aria-selected="false">节点管理</button>
-        <button id="tabShunt" type="button" class="preview-tab active" role="tab" aria-selected="true">高级分流</button>
-        <button id="tabGroups" type="button" class="preview-tab" role="tab" aria-selected="false">节点分组</button>
-        <button id="tabDns" type="button" class="preview-tab" role="tab" aria-selected="false">DNS设定</button>
-        <button id="tabWblist" type="button" class="preview-tab" role="tab" aria-selected="false">黑白名单</button>
-        <button id="tabUpdate" type="button" class="preview-tab" role="tab" aria-selected="false">更新管理</button>
-        <button id="tabAddons" type="button" class="preview-tab" role="tab" aria-selected="false">附加功能</button>
-        <button id="tabLogs" type="button" class="preview-tab" role="tab" aria-selected="false">查看日志</button>
-      </div>
-      <div id="appAccount" style="display: none;"></div>
-      <div id="appNodes" style="display: none;"></div>
-      <div id="app"></div>
-      <div id="appGroups" style="display: none;"></div>
-      <div id="appDns" style="display: none;"></div>
-      <div id="appWblist" style="display: none;"></div>
-      <div id="appUpdate" style="display: none;"></div>
-      <div id="appAddons" style="display: none;"></div>
-      <div id="appLogs" style="display: none;"></div>
-      <div id="appNodeModal"></div>
+      <div id="fss_app_v2"></div>
     </div>
     <script type="module" src="/src/preview/main.js"></script>
   </body>

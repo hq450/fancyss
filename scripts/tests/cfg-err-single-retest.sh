@@ -13,21 +13,22 @@ fail() {
 	exit 1
 }
 
-# 1. Frontend JS check via Node VM on real Module_shadowsocks.asp functions
-node - "$repo/fancyss/webs/Module_shadowsocks.asp" <<'EOF'
+# 1. Frontend JS check via Node VM on real webs/src/runtime/{nodes,host}.js functions
+node - "$repo/webs/src/runtime/nodes.js" "$repo/webs/src/runtime/host.js" <<'EOF'
 const fs = require("fs");
 const vm = require("vm");
 const assert = require("assert");
 
-const src = fs.readFileSync(process.argv[2], "utf8");
-function extractFn(name) {
-	const start = src.indexOf(`function ${name}(`);
-	assert(start !== -1, `Missing function ${name}`);
-	let depth = 0, inBody = false, i = start;
+const nodesSrc = fs.readFileSync(process.argv[2], "utf8");
+const hostSrc = fs.readFileSync(process.argv[3], "utf8");
+function extractFn(src, name) {
+	const m = new RegExp(`(?:export\\s+)?function ${name}\\(`).exec(src);
+	assert(m, `Missing function ${name}`);
+	let depth = 0, inBody = false, i = m.index;
 	for (; i < src.length; i++) {
 		const ch = src[i];
 		if (ch === "{") { depth++; inBody = true; }
-		else if (ch === "}") { depth--; if (inBody && depth === 0) return src.slice(start, i + 1); }
+		else if (ch === "}") { depth--; if (inBody && depth === 0) return src.slice(m.index, i + 1).replace(/^export\s+/, ""); }
 	}
 	throw new Error(`Unterminated function ${name}`);
 }
@@ -42,6 +43,7 @@ const ctx = {
 		decode: (s) => Buffer.from(s, "base64").toString("utf8"),
 		encode: (s) => Buffer.from(s, "utf8").toString("base64")
 	},
+	ALLOW_INSECURE_NOTICE: "allowInsecure removed",
 	db_fss: {
 		fss_data_xray_ver: "26.6.1",
 		fss_data_cfg_err_map: Buffer.from(JSON.stringify(mapObj)).toString("base64")
@@ -50,8 +52,8 @@ const ctx = {
 		"1": { node: "1", type: "4", name: "StaticBad" },
 		"2": { node: "2", type: "4", name: "RuntimeErr" }
 	},
-	_cfgErrMapCacheRaw: null,
-	_cfgErrMapCacheObj: null,
+	_cfgErrCacheRaw: null,
+	_cfgErrCacheObj: {},
 	get_node_storage_schema: () => 2,
 	get_fss_raw_node: (id) => (id === "2" ? { _rev: 5 } : { _rev: 1 }),
 	savedXrayMigration: (c) => (c.node === "1" ? "已移除 allowInsecure" : ""),
@@ -68,22 +70,24 @@ const ctx = {
 	singleLatencyPollingNode: null,
 	single_test_wait: {},
 	write_webtest: () => {},
-	disable_latency_buttons: () => {},
-	enable_latency_buttons: () => {},
-	layer: { msg: (m) => msgs.push(m) },
-	$: Object.assign(() => ({ length: 0 }), { trim: (s) => String(s || "").trim() }),
-	fssAdminControl: (id, params) => calls.push({ id, params }),
+	notify_vue_nodes_sync: () => {},
+	start_single_latency_ws: () => false,
+	poll_single_latency_result: () => {},
+	trimStr: (s) => String(s == null ? "" : s).trim(),
+	fssUi: { msg: (m) => msgs.push(m) },
+	w: { fssAdminControl: (id, params) => calls.push({ id, params }) },
 	console
 };
 vm.createContext(ctx);
-for (const fn of [
-	"get_cfg_err_map",
-	"translate_xray_cfg_err",
-	"get_static_node_cfg_err",
-	"get_node_cfg_err_info",
-	"test_latency_single"
+for (const [src, fn] of [
+	[nodesSrc, "parse_cfg_err_map"],
+	[nodesSrc, "translate_xray_cfg_err"],
+	[nodesSrc, "get_static_node_cfg_err"],
+	[hostSrc, "get_cfg_err_map"],
+	[hostSrc, "get_node_cfg_err_info"],
+	[hostSrc, "test_latency_single"]
 ]) {
-	vm.runInContext(extractFn(fn), ctx);
+	vm.runInContext(extractFn(src, fn), ctx);
 }
 
 const staticInfo = ctx.get_node_cfg_err_info("1", ctx.confs["1"]);
@@ -97,7 +101,7 @@ assert(rtInfo.tip.includes("点击单测可复验"), "Runtime tip should adverti
 // Static error MUST be blocked by test_latency_single
 ctx.test_latency_single("1");
 assert.strictEqual(calls.length, 0, "Static cfg_err must not invoke fssAdminControl");
-assert.strictEqual(msgs.length, 1, "Static cfg_err should show blocking layer.msg");
+assert.strictEqual(msgs.length, 1, "Static cfg_err should show blocking toast");
 
 // Runtime error MUST be allowed through for single-test re-verification
 ctx.test_latency_single("2");

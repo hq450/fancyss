@@ -56,15 +56,22 @@ if rpc "$new_profile"; then exit 1; fi
 echo 'Subscription profile dependency errors, explicit replies and retry passed'
 
 # Firmware puts worker error codes in result. Keep other RPCs' original timeout.
-for fn in call_subscription_profile_api call_script_api; do
-	sed -n "/^function $fn(/,/^}/p" "$repo/fancyss/webs/Module_shadowsocks.asp"
-done >"$tmp/rpc.js"
-cat >>"$tmp/rpc.js" <<'JS'
+node - "$repo/webs/src/runtime/host.js" <<'JS'
 const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const src = fs.readFileSync(process.argv[2], "utf8");
+function extract(name) {
+	const m = src.match(new RegExp(`(?:export\\s+)?function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n\\}`, "m"));
+	if (!m) throw new Error("Missing " + name);
+	return m[0].replace(/^export\s+/, "");
+}
 let request, response;
-const $ = {ajax(options) { request = options; }};
+const $ = { ajax(options) { request = options; } };
+const ctx = { jq: () => $ };
+vm.runInNewContext([extract("call_script_api"), extract("call_subscription_profile_api")].join("\n"), ctx);
 const callback = (...args) => { response = args; };
-call_subscription_profile_api("save", {}, callback);
+ctx.call_subscription_profile_api("save", {}, callback);
 assert(request.timeout > 0 && request.timeout <= 30000);
 request.success({result:"FSS_PROFILE_JQ_UNAVAILABLE"});
 assert.deepStrictEqual(response, [false, null, "FSS_PROFILE_JQ_UNAVAILABLE"]);
@@ -72,7 +79,6 @@ request.error({}, "timeout");
 assert.deepStrictEqual(response, [false, null, "timeout"]);
 request.success({result:JSON.parse(request.data).id});
 assert.deepStrictEqual(response, [true, null, null]);
-call_script_api("sslinks_login.sh", ["status"], {}, callback);
+ctx.call_script_api("sslinks_login.sh", ["status"], {}, callback);
 assert.strictEqual(request.timeout, undefined);
 JS
-node "$tmp/rpc.js"

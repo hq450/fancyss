@@ -1,25 +1,4 @@
-import {
-  mount,
-  unmount,
-  mountGroups,
-  unmountGroups,
-  mountNodes,
-  unmountNodes,
-  mountAccount,
-  unmountAccount,
-  mountNodeModal,
-  unmountNodeModal,
-  mountDns,
-  unmountDns,
-  mountWblist,
-  unmountWblist,
-  mountUpdate,
-  unmountUpdate,
-  mountAddons,
-  unmountAddons,
-  mountLogs,
-  unmountLogs,
-} from '../entries/shunt-v2.js';
+import { mountAppShell, unmountAppShell, shellState, fssUi } from '../entries/shunt-v2.js';
 import { createMockBridge } from '../shunt/bridge.js';
 
 function sessionBridge() {
@@ -32,59 +11,62 @@ function sessionBridge() {
 
 const ordinary = sessionBridge();
 let bridge = ordinary;
-let activeTab = 'shunt';
+const appRoot = document.getElementById('fss_app_v2');
 
-const TABS = [
-  { key: 'account', el: document.getElementById('appAccount'), btn: document.getElementById('tabAccount'), mount: mountAccount, unmount: unmountAccount, mounted: false },
-  { key: 'nodes', el: document.getElementById('appNodes'), btn: document.getElementById('tabNodes'), mount: mountNodes, unmount: unmountNodes, mounted: false },
-  { key: 'shunt', el: document.getElementById('app'), btn: document.getElementById('tabShunt'), mount, unmount, mounted: false },
-  { key: 'groups', el: document.getElementById('appGroups'), btn: document.getElementById('tabGroups'), mount: mountGroups, unmount: unmountGroups, mounted: false },
-  { key: 'dns', el: document.getElementById('appDns'), btn: document.getElementById('tabDns'), mount: mountDns, unmount: unmountDns, mounted: false },
-  { key: 'wblist', el: document.getElementById('appWblist'), btn: document.getElementById('tabWblist'), mount: mountWblist, unmount: unmountWblist, mounted: false },
-  { key: 'update', el: document.getElementById('appUpdate'), btn: document.getElementById('tabUpdate'), mount: mountUpdate, unmount: unmountUpdate, mounted: false },
-  { key: 'addons', el: document.getElementById('appAddons'), btn: document.getElementById('tabAddons'), mount: mountAddons, unmount: unmountAddons, mounted: false },
-  { key: 'logs', el: document.getElementById('appLogs'), btn: document.getElementById('tabLogs'), mount: mountLogs, unmount: unmountLogs, mounted: false },
-];
-
-function switchTab(next) {
-  const valid = TABS.some((t) => t.key === next);
-  activeTab = valid ? next : 'shunt';
-  for (const t of TABS) {
-    const isAct = t.key === activeTab;
-    if (t.el) t.el.style.display = isAct ? '' : 'none';
-    t.btn?.classList.toggle('active', isAct);
-    t.btn?.setAttribute('aria-selected', String(isAct));
-    if (isAct && !t.mounted && t.el) {
-      t.mount(t.el, bridge);
-      t.mounted = true;
-    }
-  }
+function seedPreviewShellState(b) {
+  shellState.ready = true;
+  shellState.loading = false;
+  shellState.loadError = '';
+  shellState.skin = b.getSkin() || 'ASUSWRT';
+  shellState.pkg.model = 'GS7';
+  shellState.pkg.name = 'fancyss';
+  shellState.pkg.arch = 'mtk';
+  shellState.pkg.type = 'full';
+  shellState.pkg.fullName = 'fancyss_mtk_full';
+  shellState.pkg.versionLocal = '3.6.12';
+  shellState.pkg.versionRemote = '3.6.12';
+  shellState.pkg.hasUpdate = false;
+  shellState.enabled = true;
+  shellState.mode = String(b.getMainMode() || 7);
+  const cur = b.getCurrentNode();
+  const nodes = b.getNodes() || [];
+  shellState.nodeCount = nodes.length;
+  shellState.runningNodeId = cur ? String(cur.id) : '';
+  shellState.selectedNodeId = cur ? String(cur.id) : '';
+  shellState.runningNodeName = cur ? cur.name : '';
+  shellState.runningNodeTypeLabel = cur ? (cur.typeLabel || 'Xray') : '';
+  shellState.proxyIpv6 = !!b.getProxyIpv6();
+  shellState.status.ipv6Mode = !!b.getProxyIpv6();
+  shellState.status.foreignText = '国外连接 - 【2026-12-23 10:00:00】 ✓ 68 ms';
+  shellState.status.foreignIpv6Text = '国外IPv6 - 【2026-12-23 10:00:00】 ✓ 74 ms';
+  shellState.status.chinaText = '国内连接 - 【2026-12-23 10:00:00】 ✓ 14 ms';
+  shellState.notices.enabled = true;
+  if (!shellState.userSwitchedTab) shellState.activeTab = 6;
 }
 
-for (const t of TABS) {
-  t.btn?.addEventListener('click', () => switchTab(t.key));
-}
-
+window.FssUi = fssUi;
+window.fssSwitchTab = (idx) => {
+  shellState.userSwitchedTab = true;
+  shellState.activeTab = Number(idx);
+};
 window.__FSS_PREVIEW_BRIDGE__ = bridge;
-window.__FSS_PREVIEW_SWITCH_TAB__ = switchTab;
+window.__FSS_PREVIEW_SWITCH_TAB__ = (next) => {
+  const map = { account: 0, nodes: 1, shunt: 6, groups: 2, dns: 3, wblist: 4, update: 7, addons: 9, logs: 10 };
+  const idx = typeof next === 'number' ? next : (map[next] ?? 6);
+  window.fssSwitchTab(idx);
+};
 window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
   if (nextBridge) {
     bridge = nextBridge;
     window.__FSS_PREVIEW_BRIDGE__ = bridge;
   }
-  unmountNodeModal('#appNodeModal');
-  for (const t of TABS) {
-    if (t.mounted && t.el) {
-      t.unmount(t.el);
-      t.mounted = false;
-    }
-  }
-  mountNodeModal('#appNodeModal', bridge);
-  switchTab(activeTab);
+  unmountAppShell(appRoot);
+  seedPreviewShellState(bridge);
+  mountAppShell(appRoot, bridge);
 };
 
-mountNodeModal('#appNodeModal', bridge);
-switchTab('shunt');
+seedPreviewShellState(bridge);
+mountAppShell(appRoot, bridge);
 
 const skinSel = document.getElementById('skinSel');
 const modeSel = document.getElementById('modeSel');
@@ -98,6 +80,7 @@ ipv6Sel.value = bridge.getProxyIpv6() ? '1' : '0';
 
 function syncPreviewSkin(nextSkin) {
   document.body.dataset.previewSkin = nextSkin || 'ASUSWRT';
+  shellState.skin = nextSkin || 'ASUSWRT';
 }
 syncPreviewSkin(skinSel.value);
 
@@ -105,8 +88,16 @@ skinSel.addEventListener('change', () => {
   syncPreviewSkin(skinSel.value);
   bridge.setSkin(skinSel.value);
 });
-modeSel.addEventListener('change', () => bridge.setMainMode(Number(modeSel.value)));
-ipv6Sel.addEventListener('change', () => bridge.setProxyIpv6(ipv6Sel.value === '1'));
+modeSel.addEventListener('change', () => {
+  shellState.mode = String(modeSel.value);
+  bridge.setMainMode(Number(modeSel.value));
+});
+ipv6Sel.addEventListener('change', () => {
+  const on = ipv6Sel.value === '1';
+  shellState.proxyIpv6 = on;
+  shellState.status.ipv6Mode = on;
+  bridge.setProxyIpv6(on);
+});
 widthSel.addEventListener('change', () => {
   stage.style.width = widthSel.value;
 });

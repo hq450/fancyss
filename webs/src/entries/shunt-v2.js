@@ -11,6 +11,9 @@ import WblistApp from '../components/WblistApp.vue';
 import UpdateManagerApp from '../components/UpdateManagerApp.vue';
 import AddonsApp from '../components/AddonsApp.vue';
 import LogsApp from '../components/LogsApp.vue';
+import AppShell from '../components/AppShell.vue';
+import { initFssRuntime, shellState } from '../runtime/host.js';
+import { fssUi } from '../runtime/ui-state.js';
 
 const mountedApps = new WeakMap();
 
@@ -129,6 +132,7 @@ export const mountWblist = (container, customBridge) => mountPageComponent(Wblis
 export const mountUpdate = (container, customBridge) => mountPageComponent(UpdateManagerApp, 'mountUpdate', container, customBridge);
 export const mountAddons = (container, customBridge) => mountPageComponent(AddonsApp, 'mountAddons', container, customBridge);
 export const mountLogs = (container, customBridge) => mountPageComponent(LogsApp, 'mountLogs', container, customBridge);
+export const mountAppShell = (container, customBridge) => mountPageComponent(AppShell, 'mountAppShell', container, customBridge);
 
 export function unmount(container) {
   const el = typeof container === 'string' ? document.querySelector(container) : container;
@@ -149,6 +153,9 @@ export const unmountWblist = unmount;
 export const unmountUpdate = unmount;
 export const unmountAddons = unmount;
 export const unmountLogs = unmount;
+export const unmountAppShell = unmount;
+export const initRuntime = initFssRuntime;
+export { shellState, fssUi };
 
 export const version = '3.6.12';
 export const bridgeCompatibility = 2;

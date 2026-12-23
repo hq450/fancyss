@@ -224,7 +224,9 @@ function fssAdminControl(id, operation, fields, success, onError) {
 	function failed(reason) {
 		var message = reason === "FSS_JQ_UNAVAILABLE" ? "缺少可运行的 jq，请在软件中心覆盖安装当前平台的 fancyss 后重试。" : "";
 		if (typeof onError === "function" && onError(message) === true) return;
-		if (typeof layer !== "undefined") layer.msg(message || "操作未确认，请检查管理会话、参数和任务状态。");
+		var text = message || "操作未确认，请检查管理会话、参数和任务状态。";
+		if (typeof window !== "undefined" && window.FssUi && typeof window.FssUi.msg === "function") window.FssUi.msg(text, { tone: "danger" });
+		else if (typeof layer !== "undefined") layer.msg(text);
 	}
 	var payload;
 	try {
@@ -285,7 +287,8 @@ var fssAdminLastHint = 0;
 function fssAdminSessionHint() {
 	if (Date.now()-fssAdminLastHint < 10000) return;
 	fssAdminLastHint = Date.now();
-	if (typeof layer !== "undefined") layer.msg("管理请求未获授权，请确认已登录。");
+	if (typeof window !== "undefined" && window.FssUi && typeof window.FssUi.msg === "function") window.FssUi.msg("管理请求未获授权，请确认已登录。", { tone: "warn" });
+	else if (typeof layer !== "undefined") layer.msg("管理请求未获授权，请确认已登录。");
 }
 
 // The initial RPC acknowledges admission. Only the matching worker can report completion.
@@ -297,9 +300,15 @@ function fssApplySettings(action, fields, requestedTarget) {
 	submit_flag = "1";
 	var id = 1 + Math.floor(Math.random() * 99999999), toast, previousText, fullLog = false;
 	var startedAt = performance.now(), stepElement, latestStep;
-	var mode = action === "restart" ? db_ss.ss_basic_mode : E("ss_basic_mode").value;
+	var mode = action === "restart"
+		? db_ss.ss_basic_mode
+		: ((typeof window !== "undefined" && window.FssRuntime && window.FssRuntime.shellState && window.FssRuntime.shellState.mode)
+			|| (typeof E === "function" && E("ss_basic_mode") ? E("ss_basic_mode").value : db_ss.ss_basic_mode));
 	var logOnly = action === "restart" || action === "stop";
 	var labels = {shunt:mode === "7" ? "正在热更新分流规则" : "正在热切换 Xray 节点", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", dns:"正在热重载 DNS 服务", "acl-cron":"正在更新访问控制和定时任务", "acl-dns":"正在更新访问控制和 DNS", "cron-dns":"正在更新定时任务和 DNS", "acl-cron-dns":"正在局部更新配置"};
+	function hasVueUi() {
+		return typeof window !== "undefined" && window.FssUi && typeof window.FssUi.showHotToast === "function";
+	}
 	function target(tag) {
 		if (tag === "direct") return "DIRECT（直连）";
 		var match = /^proxy([0-9]+)$/.exec(tag);
@@ -307,6 +316,19 @@ function fssApplySettings(action, fields, requestedTarget) {
 	}
 	function notice(title, running, from, to, pid, step) {
 		latestStep = step || "";
+		if (hasVueUi()) {
+			window.FssUi.showHotToast({
+				running: !!running,
+				title: title,
+				from: from || "",
+				to: to || "",
+				pid: pid || "",
+				step: latestStep,
+				detail: pid ? ("Xray PID " + pid + " 保持不变") : ""
+			});
+			return;
+		}
+		if (typeof layer === "undefined") return;
 		var html = '<div class="fss-notice" role="status"><span class="fss-notice-icon ' +
 			(running ? 'is-busy' : 'is-done') + '" aria-hidden="true"></span><div class="fss-notice-body">' +
 			'<div class="fss-notice-heading"><div class="fss-notice-title">' + htmlEscape(title) +
@@ -359,21 +381,33 @@ function fssApplySettings(action, fields, requestedTarget) {
 		closeApplyWs();
 		fssApplyPending = false;
 		submit_flag = "0";
-		if (toast != null) { layer.close(toast); toast = null; }
+		if (hasVueUi()) window.FssUi.hideHotToast();
+		if (toast != null && typeof layer !== "undefined") { layer.close(toast); toast = null; }
 	}
 	function showLog() {
 		if (fullLog) return;
 		fullLog = true;
-		if (toast != null) { layer.close(toast); toast = null; }
+		if (hasVueUi()) window.FssUi.hideHotToast();
+		if (toast != null && typeof layer !== "undefined") { layer.close(toast); toast = null; }
 		db_ss.ss_basic_action = action === "stop" ? "0" : (mode === "7" ? "28" : mode);
+		var text = wsLogs.join("\n").trim();
+		if (hasVueUi()) {
+			showSSLoadingBar();
+			window.FssUi.setLogText(text || "正在读取本次操作日志…");
+			return;
+		}
 		showSSLoadingBar();
 		E("ok_button").style.display = "none";
 		E("ss_apply_restart").style.display = "none";
-		var text = wsLogs.join("\n").trim();
 		E("log_content3").value = text || "正在读取本次操作日志…";
 	}
 	function finishLog(note, unchanged) {
 		finish();
+		if (hasVueUi()) {
+			if (note) window.FssUi.appendLogText(note);
+			window.FssUi.finishLogModal({ unchanged: !!unchanged, closeLabel: unchanged ? "取消" : "关闭" });
+			return;
+		}
 		var area = E("log_content3");
 		if (note) area.value += "\n" + note;
 		area.scrollTop = area.scrollHeight;
@@ -382,10 +416,16 @@ function fssApplySettings(action, fields, requestedTarget) {
 		E("ok_button").style.display = "";
 	}
 	function applyLogText(text, phase, scope, fromWs) {
-		var area = E("log_content3");
-		if (text) area.value = text.replace(/^XU6J03M6$/gm, "").trim();
-		else if (phase !== "running") area.value = "本次操作的详细日志已不可用。";
-		area.scrollTop = area.scrollHeight;
+		var clean = text ? text.replace(/^XU6J03M6$/gm, "").trim() : "";
+		if (hasVueUi()) {
+			if (clean) window.FssUi.setLogText(clean);
+			else if (phase !== "running") window.FssUi.setLogText("本次操作的详细日志已不可用。");
+		} else {
+			var area = E("log_content3");
+			if (clean) area.value = clean;
+			else if (phase !== "running") area.value = "本次操作的详细日志已不可用。";
+			area.scrollTop = area.scrollHeight;
+		}
 		if (phase === "running") { if (!fromWs) retry(); return; }
 		if (phase === "error") {
 			var failure = text ? "应用失败，请检查上方日志。" : "本次配置应用失败。";
@@ -443,9 +483,19 @@ function fssApplySettings(action, fields, requestedTarget) {
 		}
 		finish();
 		if (scope === "unchanged") {
-			layer.confirm("没有检测到配置更改，已跳过插件重启。<br>如需重新启动服务，请点击“重启插件”。", {title:"配置未更改", btn:["重启插件","取消"]}, function(i){
-				layer.close(i); fssApplySettings("restart", {});
-			});
+			if (hasVueUi() && typeof window.FssUi.confirm === "function") {
+				window.FssUi.confirm("配置未更改", "没有检测到配置更改，已跳过插件重启。\n如需重新启动服务，请点击“重启插件”。", {
+					tone: "info",
+					confirmText: "重启插件",
+					cancelText: "取消"
+				}).then(function(ok) {
+					if (ok) fssApplySettings("restart", {});
+				});
+			} else if (typeof layer !== "undefined") {
+				layer.confirm("没有检测到配置更改，已跳过插件重启。<br>如需重新启动服务，请点击“重启插件”。", {title:"配置未更改", btn:["重启插件","取消"]}, function(i){
+					layer.close(i); fssApplySettings("restart", {});
+				});
+			}
 			return;
 		}
 		var pid = scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3] ? s[3] : "";
@@ -471,7 +521,8 @@ function fssApplySettings(action, fields, requestedTarget) {
 		if (completed) return;
 		if (Date.now() >= deadline) unavailable();
 		else {
-			var waitFirstLog = fullLog && (!E("log_content3") || !E("log_content3").value || E("log_content3").value === "正在读取本次操作日志…");
+			var curLog = hasVueUi() ? window.FssUi.getLogText() : (E("log_content3") ? E("log_content3").value : "");
+			var waitFirstLog = fullLog && (!curLog || curLog === "正在读取本次操作日志…");
 			setTimeout(poll, fullLog ? (waitFirstLog ? 350 : 1000) : 250);
 		}
 	}
@@ -510,9 +561,16 @@ function fssApplySettings(action, fields, requestedTarget) {
 				if (line !== "XU6J03M6") {
 					wsLogs.push(line);
 					if (fullLog) {
-						var area = E("log_content3");
-						area.value = wsLogs.join("\n").trim();
-						area.scrollTop = area.scrollHeight;
+						var joined = wsLogs.join("\n").trim();
+						if (hasVueUi()) {
+							window.FssUi.setLogText(joined);
+						} else {
+							var area = E("log_content3");
+							if (area) {
+								area.value = joined;
+								area.scrollTop = area.scrollHeight;
+							}
+						}
 					}
 				}
 			} else if (msg.indexOf("__FSS_APPLY_STATE__ ") === 0) {

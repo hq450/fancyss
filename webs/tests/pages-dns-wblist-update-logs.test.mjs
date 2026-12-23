@@ -275,12 +275,15 @@ test('All new Vue 3 components avoid legacy .active class and reference valid hi
   }
 });
 
-test('Module_shadowsocks.asp, ss-shunt-page.js and NodesApp.vue wire Tabs 3/4/7/9/10 and hide scrollbars', () => {
+test('AppShell.vue, Module_shadowsocks.asp, ss-shunt-page.js and NodesApp.vue wire Tabs 3/4/7/9/10 and hide scrollbars', () => {
   const asp = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
+  const appShell = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
   const pageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
   const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
-  for (const id of ['fss_dns_v2', 'fss_wblist_v2', 'fss_update_v2', 'fss_addons_v2', 'fss_logs_v2', 'fss_legacy_dns_wrap', 'fss_legacy_wblist_wrap', 'fss_legacy_update_wrap', 'fss_legacy_addons_wrap', 'fss_legacy_logs_wrap']) {
-    assert(asp.includes(`id="${id}"`), `Module_shadowsocks.asp missing #${id}`);
+  assert(asp.includes('id="fss_app_v2"'), 'Module_shadowsocks.asp missing #fss_app_v2');
+  assert(!asp.includes('/res/layer/layer.js'), 'Module_shadowsocks.asp must not load layer.js');
+  for (const id of ['fss_dns_v2', 'fss_wblist_v2', 'fss_update_v2', 'fss_addons_v2', 'fss_logs_v2']) {
+    assert(appShell.includes(`id="${id}"`), `AppShell.vue missing #${id}`);
   }
   for (const fn of ['mountDns', 'mountWblist', 'mountUpdate', 'mountAddons', 'mountLogs']) {
     assert(pageJs.includes(fn), `ss-shunt-page.js missing ${fn}`);

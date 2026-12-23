@@ -69,6 +69,19 @@ const DUOTONE_PATHS = {
   'external-link': `<path d="M14 4h6v6"/><line x1="20" y1="4" x2="11" y2="13"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>`,
   wrap: `<path d="M4 6h16"/><path d="M4 12h12a3 3 0 0 1 0 6h-3"/><polyline points="15,15.5 12.5,18 15,20.5"/><path d="M4 18h4"/>`,
   package: `<path d="M12 2.8L20.2 7.2v9.6L12 21.2 3.8 16.8V7.2Z" fill="currentColor" fill-opacity="0.14"/><polyline points="3.8,7.2 12,11.8 20.2,7.2"/><line x1="12" y1="11.8" x2="12" y2="21.2"/><line x1="7.8" y1="5.1" x2="16.2" y2="9.6"/>`,
+  power: `<path d="M12 3.5v7.5"/><path d="M6.8 6.4a8 8 0 1 0 10.4 0"/>`,
+  activity: `<polyline points="2.5,12 6.5,12 9.5,5 14.5,19 17.5,12 21.5,12"/>`,
+  'arrow-left': `<line x1="19" y1="12" x2="5" y2="12"/><polyline points="11,6 5,12 11,18"/>`,
+  info: `<circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity="0.14"/><line x1="12" y1="11" x2="12" y2="16.5"/><circle cx="12" cy="7.6" r=".95" fill="currentColor" stroke="none"/>`,
+  bell: `<path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 15 18 9Z" fill="currentColor" fill-opacity="0.14"/><path d="M10.2 19.5a2 2 0 0 0 3.6 0"/>`,
+  layers: `<polygon points="12,3 21,7.8 12,12.6 3,7.8" fill="currentColor" fill-opacity="0.18"/><polyline points="3,12.3 12,17.1 21,12.3"/><polyline points="3,16.5 12,21.3 21,16.5"/>`,
+  refresh: `<path d="M20.5 11.5a8.5 8.5 0 1 1-2.2-5.7L20.5 8"/><polyline points="20.5,3.5 20.5,8 16,8"/>`,
+  cpu: `<rect x="6.5" y="6.5" width="11" height="11" rx="1.8" fill="currentColor" fill-opacity="0.16"/><rect x="10" y="10" width="4" height="4" rx=".6" fill="currentColor" fill-opacity="0.28"/><path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"/>`,
+  pause: `<rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" fill-opacity="0.22"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" fill-opacity="0.22"/>`,
+  play: `<polygon points="7,4.5 19.5,12 7,19.5" fill="currentColor" fill-opacity="0.22"/>`,
+  globe: `<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.13"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><line x1="3.5" y1="9" x2="20.5" y2="9"/><line x1="3.5" y1="15" x2="20.5" y2="15"/>`,
+  close: `<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>`,
+  warn: `<path d="M12 3.5L21 19.5H3Z" fill="currentColor" fill-opacity="0.16"/><line x1="12" y1="9.5" x2="12" y2="13.8"/><circle cx="12" cy="16.7" r=".85" fill="currentColor" stroke="none"/>`,
 };
 
 const CYBER_PATHS = {
@@ -110,6 +123,19 @@ const CYBER_PATHS = {
   'external-link': `<polyline points="14,4 20,4 20,10"/><line x1="20" y1="4" x2="11" y2="13"/><polyline points="18,13 18,20 4,20 4,6 11,6"/>`,
   wrap: `<line x1="4" y1="6" x2="20" y2="6"/><polyline points="4,12 19,12 19,18 12.5,18"/><polyline points="15,15.5 12.5,18 15,20.5"/><line x1="4" y1="18" x2="8.5" y2="18"/>`,
   package: `<polygon points="12,2.8 20.2,7.2 20.2,16.8 12,21.2 3.8,16.8 3.8,7.2" fill="currentColor" fill-opacity="0.12"/><polyline points="3.8,7.2 12,11.8 20.2,7.2"/><line x1="12" y1="11.8" x2="12" y2="21.2"/><line x1="7.8" y1="5.1" x2="16.2" y2="9.6"/>`,
+  power: `<line x1="12" y1="3.5" x2="12" y2="11"/><polyline points="7.2,6.2 4,9.5 4,15.5 8.5,20 15.5,20 20,15.5 20,9.5 16.8,6.2"/>`,
+  activity: `<polyline points="2.5,12 6.5,12 9.5,5 14.5,19 17.5,12 21.5,12"/>`,
+  'arrow-left': `<line x1="19" y1="12" x2="5" y2="12"/><polyline points="11,6 5,12 11,18"/>`,
+  info: `<polygon points="7.5,2.5 16.5,2.5 21.5,7.5 21.5,16.5 16.5,21.5 7.5,21.5 2.5,16.5 2.5,7.5" fill="currentColor" fill-opacity="0.12"/><line x1="12" y1="11" x2="12" y2="16.5"/><rect x="11.1" y="7" width="1.8" height="1.8" fill="currentColor" stroke="none"/>`,
+  bell: `<polygon points="6,10 9,4.5 15,4.5 18,10 19.5,16.5 4.5,16.5" fill="currentColor" fill-opacity="0.12"/><line x1="9.5" y1="19.5" x2="14.5" y2="19.5"/>`,
+  layers: `<polygon points="12,3 21,7.8 12,12.6 3,7.8" fill="currentColor" fill-opacity="0.16"/><polyline points="3,12.3 12,17.1 21,12.3"/><polyline points="3,16.5 12,21.3 21,16.5"/>`,
+  refresh: `<polyline points="20.5,3.5 20.5,8.5 15.5,8.5"/><polyline points="20.5,8.5 16.5,4.5 8,4.5 4,8.5 4,15.5 8,19.5 16,19.5 20,15.5"/>`,
+  cpu: `<polygon points="6.5,6.5 17.5,6.5 17.5,17.5 6.5,17.5" fill="currentColor" fill-opacity="0.14"/><polygon points="10,10 14,10 14,14 10,14" fill="currentColor" fill-opacity="0.28"/><path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"/>`,
+  pause: `<polygon points="6,5 10,5 10,19 6,19" fill="currentColor" fill-opacity="0.20"/><polygon points="14,5 18,5 18,19 14,19" fill="currentColor" fill-opacity="0.20"/>`,
+  play: `<polygon points="7,4.5 19.5,12 7,19.5" fill="currentColor" fill-opacity="0.20"/>`,
+  globe: `<polygon points="7.5,3 16.5,3 21,7.5 21,16.5 16.5,21 7.5,21 3,16.5 3,7.5" fill="currentColor" fill-opacity="0.11"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="3.5" y1="14.5" x2="20.5" y2="14.5"/><line x1="12" y1="3" x2="12" y2="21"/>`,
+  close: `<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>`,
+  warn: `<polygon points="12,3.5 21,19.5 3,19.5" fill="currentColor" fill-opacity="0.14"/><line x1="12" y1="9.5" x2="12" y2="14"/><rect x="11.1" y="16" width="1.8" height="1.8" fill="currentColor" stroke="none"/>`,
 };
 
 const markup = computed(() => {

@@ -222,55 +222,60 @@ assert.deepStrictEqual(received, frames);
 console.log("Hot reload, full/forced restart, request isolation and log-only failures passed");
 
 // Concurrent update requests (ss_update.sh, ss_xray.sh, ss_rule_update.sh) must clear log timers,
-// hide LoadingBar without refreshing, and show the busy toast when backend returns "busy".
-const aspSource = fs.readFileSync(path.join(__dirname, "../../fancyss/webs/Module_shadowsocks.asp"), "utf8");
-function extractAspFn(name) {
-	const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n\\}`, "m");
-	const m = aspSource.match(re);
-	assert(m, `missing function ${name} in Module_shadowsocks.asp`);
-	return m[0];
+// hide log modal without refreshing, and show the busy toast when backend returns "busy".
+const runtimeHostSource = fs.readFileSync(path.join(__dirname, "../../webs/src/runtime/host.js"), "utf8");
+function extractHostFn(name) {
+	const re = new RegExp(`(?:export\\s+)?function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n\\}`, "m");
+	const m = runtimeHostSource.match(re);
+	assert(m, `missing function ${name} in webs/src/runtime/host.js`);
+	return m[0].replace(/^export\s+/, "");
 }
 const pushSnippet = [
 	"var realtimeLogStartTimer = null;",
 	"var x = 0, checkss = 0;",
-	extractAspFn("get_backend_action_profile"),
-	extractAspFn("schedule_realtime_log_start"),
-	extractAspFn("clear_realtime_log_start"),
-	extractAspFn("dismiss_loading_bar_without_refresh"),
-	extractAspFn("push_data")
+	extractHostFn("get_backend_action_profile"),
+	extractHostFn("schedule_realtime_log_start"),
+	extractHostFn("clear_realtime_log_start"),
+	extractHostFn("dismiss_loading_bar_without_refresh"),
+	extractHostFn("push_data")
 ].join("\n");
 
 function runUpdatePush(script, busy) {
-	const loadingBar = {style:{visibility:"hidden"}}, logBox = {value:"old"}, htmlEl = {style:{overflow:""}};
 	const toasts = [], timers = new Map();
-	let nextTimerId = 1, refreshed = 0, logStarted = 0, loadingShown = 0;
+	let nextTimerId = 1, refreshed = 0, logStarted = 0, loadingShown = 0, logOpen = false, logText = "old";
+	const $ = {
+		ajax(opts) {
+			const req = JSON.parse(opts.data);
+			opts.success({result: busy ? "busy" : req.id});
+		}
+	};
 	const ctx = {
-		E: key => key === "LoadingBar" ? loadingBar : (key === "log_content3" ? logBox : null),
-		document: {getElementsByTagName: tag => tag === "html" ? [htmlEl] : []},
-		layer: {msg: m => toasts.push(m)},
-		showSSLoadingBar() { loadingShown++; loadingBar.style.visibility = "visible"; htmlEl.style.overflow = "hidden"; },
-		refreshpage() { refreshed++; },
+		w: {},
+		jq: () => $,
+		fssUi: {
+			msg: m => toasts.push(m),
+			setLogText: t => { logText = t; },
+			closeLogModal: () => { logOpen = false; }
+		},
+		clear_text_file_poll_state: () => {},
+		attach_schema2_postsave_marker: () => {},
+		build_schema2_postsave_request: () => null,
+		showSSLoadingBar() { loadingShown++; logOpen = true; },
+		location: { reload() { refreshed++; } },
 		get_realtime_log() { logStarted++; },
 		setTimeout(fn) { const id = nextTimerId++; timers.set(id, fn); return id; },
 		clearTimeout(id) { timers.delete(id); },
-		$: {
-			ajax(opts) {
-				const req = JSON.parse(opts.data);
-				opts.success({result: busy ? "busy" : req.id});
-			}
-		}
 	};
 	vm.runInNewContext(pushSnippet, ctx);
 	ctx.push_data(script, "update", {ss_basic_action: "7"});
 	for (const fn of Array.from(timers.values())) fn();
-	return {loadingShown, loadingBar, htmlEl, toasts, refreshed, logStarted, timerCount: timers.size, timerVar: ctx.realtimeLogStartTimer};
+	return {loadingShown, logOpen, logText, toasts, refreshed, logStarted, timerCount: timers.size, timerVar: ctx.realtimeLogStartTimer};
 }
 
 for (const script of ["ss_update.sh", "ss_xray.sh", "ss_rule_update.sh"]) {
 	const r = runUpdatePush(script, true);
 	assert.strictEqual(r.loadingShown, 1);
-	assert.strictEqual(r.loadingBar.style.visibility, "hidden");
-	assert.strictEqual(r.htmlEl.style.overflow, "");
+	assert.strictEqual(r.logOpen, false);
 	assert.strictEqual(r.refreshed, 0);
 	assert.strictEqual(r.logStarted, 0);
 	assert.strictEqual(r.timerCount, 0);
@@ -278,7 +283,7 @@ for (const script of ["ss_update.sh", "ss_xray.sh", "ss_rule_update.sh"]) {
 	assert.deepStrictEqual(r.toasts, ["已有更新任务正在执行，请稍后重试。"]);
 }
 const acceptedUpdate = runUpdatePush("ss_update.sh", false);
-assert.strictEqual(acceptedUpdate.loadingBar.style.visibility, "visible");
+assert.strictEqual(acceptedUpdate.logOpen, true);
 assert.strictEqual(acceptedUpdate.logStarted, 1);
 assert.deepStrictEqual(acceptedUpdate.toasts, []);
 console.log("Concurrent online update busy handling passed");
@@ -286,7 +291,7 @@ console.log("Concurrent online update busy handling passed");
 // V2 host decides hot-reload tier server-side; save() always passes the selected
 // node display name as requestedTarget so the busy toast renders "from → to".
 assert(
-	/var targetNodeName\s*=.*confs\[node_sel\]\.name[\s\S]*?fssApplySettings\(dbus\["ss_basic_enable"\] == "1" \? "start" : "stop", post_dbus, targetNodeName\);/.test(aspSource),
-	"Module_shadowsocks.asp save() must forward targetNodeName to fssApplySettings"
+	/const targetNodeName\s*=.*confs\[node_sel\]\.name[\s\S]*?w\.fssApplySettings\(action,\s*post_dbus,\s*targetNodeName\);/.test(runtimeHostSource),
+	"webs/src/runtime/host.js save() must forward targetNodeName to fssApplySettings"
 );
-console.log("ASP Save & Apply targetNodeName forwarding check passed");
+console.log("Runtime Save & Apply targetNodeName forwarding check passed");

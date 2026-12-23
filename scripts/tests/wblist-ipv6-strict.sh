@@ -92,36 +92,15 @@ example.com
 )
 
 # 3. Verify frontend UI validator matches exact same accepted/rejected matrix
-node - "$ASP" <<'NODE'
-const assert = require("assert");
-const fs = require("fs");
-const vm = require("vm");
-const asp = fs.readFileSync(process.argv[2], "utf8");
-function extract(re) {
-	const m = re.exec(asp);
-	if (!m) throw new Error("Missing " + re);
-	let d = 0, seen = false, s = null, esc = false;
-	for (let i = m.index; i < asp.length; i++) {
-		const c = asp[i];
-		if (s) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === s) s = null; continue; }
-		if (c === "'" || c === '"' || c === "`") { s = c; continue; }
-		if (c === "{") { d++; seen = true; } else if (c === "}") { d--; if (seen && d === 0) return asp.slice(m.index, i + 1); }
-	}
-	throw new Error("Unterminated " + re);
-}
-const ctx = { $: { trim: s => String(s || "").trim() } };
-vm.runInNewContext([
-	extract(/function fss_is_valid_ipv4_addr\s*\(/),
-	extract(/function fss_is_valid_ipv6_addr\s*\(/),
-	extract(/function fss_is_valid_wblist_domain\s*\(/),
-	extract(/function fss_validate_wblist_ip_line\s*\(/),
-].join("\n"), ctx);
-
+node --input-type=module - "$REPO_ROOT/webs/src/runtime/utils.js" <<'NODE'
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+const { fss_validate_wblist_ip_line } = await import(pathToFileURL(process.argv[2]).href);
 for (const bad of ["2001:db8:1", "12345::1", "::1/0", "0.0.0.0/0", "1:2:3:4:5:6:7::8", "2001:db8::192.0.2.1:1", "2001:db8:192.0.2.1::1", "01.2.3.4", "example.com"]) {
-	assert.strictEqual(ctx.fss_validate_wblist_ip_line(bad).ok, false, "UI should reject " + bad);
+	assert.strictEqual(fss_validate_wblist_ip_line(bad).ok, false, "UI should reject " + bad);
 }
 for (const good of ["2001:db8::10", "[2001:db8::9]/64", "::ffff:192.0.2.1", "1:2:3:4:5:6:192.0.2.1", "1.2.3.4/24", "8.8.8.8"]) {
-	assert.strictEqual(ctx.fss_validate_wblist_ip_line(good).ok, true, "UI should accept " + good);
+	assert.strictEqual(fss_validate_wblist_ip_line(good).ok, true, "UI should accept " + good);
 }
 NODE
 

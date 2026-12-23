@@ -415,13 +415,16 @@ test('Static wiring invariants across Vue SFCs, entries, tokens, ss-shunt-page.j
   assert.match(hostJs, /currentTab = -1/);
 
   const asp = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
-  assert.match(asp, /id="fss_account_v2"/);
-  assert.match(asp, /id="fss_legacy_account_wrap"/);
-  assert.match(asp, /id="fss_node_modal_v2"/);
-  assert.match(asp, /window\.fssGetAccountHostSnapshot\s*=/);
-  assert.match(asp, /window\.fssApplyAccountFromVue\s*=/);
-  assert.match(asp, /window\.fssGetNodeEditorData\s*=/);
-  assert.match(asp, /window\.fssSaveNodeFromVue\s*=/);
+  const appShell = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
+  const runtimeHost = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert.match(asp, /id="fss_app_v2"/);
+  assert(!asp.includes('/res/layer/layer.js'), 'Module_shadowsocks.asp must not load layer.js');
+  assert.match(appShell, /id="fss_account_v2"/);
+  assert.match(appShell, /<GlobalOverlays/);
+  assert.match(runtimeHost, /w\.fssGetAccountHostSnapshot\s*=/);
+  assert.match(runtimeHost, /w\.fssApplyAccountFromVue\s*=/);
+  assert.match(runtimeHost, /w\.fssGetNodeEditorData\s*=/);
+  assert.match(runtimeHost, /w\.fssSaveNodeFromVue\s*=/);
 
   for (const sfc of ['NodeProtocolForm.vue', 'NodeEditorModal.vue', 'AccountSettingsApp.vue', 'QrCodeModal.vue']) {
     const src = fs.readFileSync(path.join(websDir, 'src/components', sfc), 'utf8');
@@ -432,8 +435,8 @@ test('Static wiring invariants across Vue SFCs, entries, tokens, ss-shunt-page.j
   assert.match(qrSrc, /useModalA11y\(\(\) => isOpen\.value,\s*modalRef,/);
   assert.match(hostJs, /openQrModal/);
   assert.match(hostJs, /getNodeQrData/);
-  assert.match(asp, /window\.fssGetNodeQrData\s*=/);
-  assert.match(asp, /fssShuntPage\.openQrModal/);
+  assert.match(runtimeHost, /w\.fssGetNodeQrData\s*=/);
+  assert.match(runtimeHost, /fssShuntPage\.openQrModal/);
 });
 
 // 9. QR encoder bit-exact matrix, UTF-8, M->L fallback & mockNodesHost.getNodeQrData
@@ -509,9 +512,9 @@ test('Hints catalog, Scheme D FssIcon, JsonCodeEditor, anti-autofill, chain opti
   const hintModalSrc = fs.readFileSync(path.join(websDir, 'src/components/HintModal.vue'), 'utf8');
   assert.match(hintModalSrc, /findPluginBodyRect/);
 
-  const aspSrc = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
-  assert.match(aspSrc, /window\.fssSyncSubscribeSection\s*=/);
-  assert.match(aspSrc, /profileId:\s*String\(sec\.profileId/);
+  const runtimeHostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert.match(runtimeHostSrc, /w\.fssSyncSubscribeSection\s*=/);
+  assert.match(runtimeHostSrc, /profileId:\s*String\(sec\.profileId/);
 
   // Virtual continuous 1..N sequence stays contiguous even after deletions create sparse DBus IDs
   const b = createMockBridge();

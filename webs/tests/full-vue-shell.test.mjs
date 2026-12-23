@@ -1,0 +1,273 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  Base64,
+  buildProcStatusHtmlReport,
+  fss_validate_wblist_domain_line,
+  fss_validate_wblist_ip_line,
+  getActionProgressMeta,
+  parseProcStatusOutput,
+  sanitizeProcStatusText,
+  validateWblistFields,
+} from '../src/runtime/utils.js';
+import { createFssUi, uiState } from '../src/runtime/ui-state.js';
+import {
+  encode_node_id_spec,
+  get_node_empty_default,
+  get_static_node_cfg_err,
+  parse_airport_dns_conflicts,
+  parse_cfg_err_map,
+  parse_webtest_complete,
+  parse_webtest_lines,
+  sanitize_node_payload_value,
+  translate_xray_cfg_err,
+} from '../src/runtime/nodes.js';
+import { getHintContent } from '../src/shunt/hints.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const websDir = path.resolve(__dirname, '..');
+const repoDir = path.resolve(websDir, '..');
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+}
+async function testAsync(name, fn) {
+  await fn();
+  passed++;
+}
+
+// 1. Slim Module_shadowsocks.asp invariants & zero layer.js dependency
+test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/nvram invariants', () => {
+  const aspPath = path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp');
+  const asp = fs.readFileSync(aspPath, 'utf8');
+  const bytes = Buffer.byteLength(asp, 'utf8');
+  assert(bytes < 12000, `Expected slim ASP < 12 KB, got ${bytes} bytes`);
+
+  // Zero legacy layer / menu / fancyss.css dependencies
+  for (const forbidden of ['/res/layer/layer.js', '/res/layer/theme/default/layer.css', '/res/ss-menu.js', '/res/fancyss.css', '/res/tablednd.js', '/client_function.js']) {
+    assert(!asp.includes(forbidden), `Slim ASP must not load legacy ${forbidden}`);
+  }
+  // Zero lite/arm sed markers
+  for (const marker of ['fancyss-full', 'fancyss-dns', 'fancyss-hnd', 'fancyss_full_1', 'fancyss_naive_1', 'fancyss_tuic_1']) {
+    assert(!asp.includes(marker), `Slim ASP must not contain build.sh sed marker ${marker}`);
+  }
+
+  // Required packaging & nvram tokens (repro-packages.py + install.sh + ss_pkg_meta.sh)
+  for (const token of [
+    '/res/ss-shunt-page.js?v=3.6.12',
+    '/res/ss-admin.js?v=3.6.12',
+    '/res/dns_servers.json.js?v=3.6.12',
+    '/res/shunt_manifest.json.js?v=3.6.12',
+    '/res/ss-xdrive.js?v=8',
+    'id="fss_app_v2"',
+    'id="fss_shunt_v2"',
+    'fssShuntPage.init()',
+    'fssShuntPage.save()',
+    'function menu_hook()',
+    'show_menu(menu_hook)',
+    'id="FormTitle"',
+  ]) {
+    assert(asp.includes(token), `Slim ASP missing required token: ${token}`);
+  }
+
+  // Exact column-0 PKG_* metadata declarations
+  for (const line of [
+    /^var PKG_NAME="fancyss"$/m,
+    /^var PKG_ARCH="unknown"$/m,
+    /^var PKG_TYPE="full"$/m,
+    /^var PKG_EXTA="_debug"$/m,
+  ]) {
+    assert.match(asp, line);
+  }
+
+  // All 11 nvram_get tags preserved
+  for (const key of [
+    'sc_skin', 'odmpid', 'productid', 'lan_ipaddr', 'ipv6_service',
+    'update_gfwlist', 'update_chnroute', 'gfwlist_numbers',
+    'chnlist_numbers', 'chnroute_numbers', 'chnroute_ips',
+  ]) {
+    assert(asp.includes(`nvram_get("${key}")`), `Slim ASP missing nvram_get("${key}")`);
+  }
+});
+
+// 2. Production dist bundle invariants
+test('Built dist/shunt-v2.js & dist/shunt-v2.css satisfy production guards and export AppShell', () => {
+  const js = fs.readFileSync(path.join(websDir, 'dist/shunt-v2.js'), 'utf8');
+  const css = fs.readFileSync(path.join(websDir, 'dist/shunt-v2.css'), 'utf8');
+  for (const token of ['FssShuntV2', 'createFssBridge', 'fssAdminProfileGrant', 'loadProfiles', 'preview', 'pageRevision', 'mountAppShell', 'initRuntime', '3.6.12']) {
+    assert(js.includes(token), `Production JS bundle missing ${token}`);
+  }
+  for (const forbidden of ['createMockBridge', 'A4:83:E7:11:22:33', 'mockDevices', 'localhost:5179']) {
+    assert(!js.includes(forbidden), `Production JS bundle leaked mock symbol ${forbidden}`);
+  }
+  assert(css.includes('#fss_app_v2') && css.includes('#fss_shunt_v2'), 'Production CSS missing #fss_app_v2 / #fss_shunt_v2');
+  assert(css.includes('--fss-page-revision:s06.1') || css.includes('--fss-page-revision: s06.1'), 'Production CSS missing page revision');
+  assert(!css.includes('__FSS_CSS_FINGERPRINT__'), 'Production CSS fingerprint placeholder was not stamped');
+});
+
+// 3. Four-theme ROG/TUF transparent surface tokens & zero .active leakage across all new SFCs
+test('ROG & TUF use transparent card surfaces while keeping modals opaque, and all new SFCs avoid .active', () => {
+  const tokens = fs.readFileSync(path.join(websDir, 'src/styles/tokens.css'), 'utf8');
+  const rogBlock = tokens.slice(tokens.indexOf('[data-fss-skin="ROG"]'), tokens.indexOf('[data-fss-skin="TUF"]'));
+  const tufBlock = tokens.slice(tokens.indexOf('[data-fss-skin="TUF"]'), tokens.indexOf('[data-fss-skin="TS"]'));
+  assert.match(rogBlock, /--fss-panel-bg:\s*transparent/);
+  assert.match(rogBlock, /--fss-surface:\s*transparent/);
+  assert.match(rogBlock, /--fss-modal-bg:\s*#18181c/);
+  assert.match(tufBlock, /--fss-panel-bg:\s*transparent/);
+  assert.match(tufBlock, /--fss-surface:\s*transparent/);
+  assert.match(tufBlock, /--fss-modal-bg:\s*#1c1c1d/);
+
+  for (const sfc of [
+    'AppShell.vue',
+    'GlobalOverlays.vue',
+    'RealtimeLogModal.vue',
+    'LatencySettingsModal.vue',
+    'StatusHistoryModal.vue',
+    'ProcStatusDashboardModal.vue',
+    'HelpAboutModal.vue',
+  ]) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', sfc), 'utf8');
+    assert(!/(^|[^a-zA-Z0-9_-])\.active\b/.test(src), `${sfc} must use .is-active instead of .active`);
+    assert(!/['"]active['"]\s*:/.test(src), `${sfc} must not bind legacy active class`);
+  }
+
+  // New hints exist
+  for (const hk of ['status_check', 'latency_furl', 'latency_curl', 'latency_auto']) {
+    assert.ok(getHintContent(hk)?.title, `Missing hint ${hk}`);
+  }
+});
+
+// 4. Diagnostic Dashboard parser, sharing sanitizer & standalone HTML exporter
+test('Proc status diagnostic parser, sharing sanitizer and static HTML board exporter work accurately', () => {
+  const sampleRaw = [
+    '🟠 当前模式：Xray分流模式',
+    '🟠 当前节点：Private-Airport-Node-01',
+    '1️⃣ 检测当前相关进程工作状态：',
+    '--------------------------------------------------------------------------------------------------------',
+    '程序\t状态\t作用\tPID',
+    'xray\t🟢运行中\t透明代理核心\t12345\t22.4 MB\t12m',
+    'chinadns-ng\t🟢运行中\tDNS分流解析\t12346\t3.1 MB\t12m',
+    'haveged\t🔴未运行\t熵池补充\t-\t-\t-',
+    '',
+    '2️⃣ 插件主要二进制程序版本：',
+    'xray 26.6.1 Xray-core',
+    'chinadns-ng 2026.01.10 DNS resolver',
+    '',
+    '3️⃣ 检测iptables工作状态：',
+    '--- nat表 SHADOWSOCKS 链 ---',
+    'RETURN     all  --  192.168.7.10         203.0.113.45 /* node_ip */',
+    'uuid: 12345678-1234-4abc-9def-1234567890ab mac: AA:BB:CC:DD:EE:FF',
+    'ipv6: 2001:db8:85a3::8a2e:370:7334',
+  ].join('\n');
+
+  const parsed = parseProcStatusOutput(sampleRaw);
+  assert.equal(parsed.notRunning, false);
+  assert.equal(parsed.overview.length, 2);
+  assert.equal(parsed.processes.length, 3);
+  assert.equal(parsed.processes.filter((p) => p.running).length, 2);
+  assert.equal(parsed.binaries.length, 2);
+  assert.equal(parsed.binaries[0].name, 'xray');
+  assert.equal(parsed.binaries[0].version, '26.6.1');
+  assert.equal(parsed.iptablesV4.length, 1);
+
+  const sanitized = sanitizeProcStatusText(sampleRaw);
+  // Private node name, public IP, UUID, MAC, and global IPv6 must be masked; RFC1918 LAN IP stays readable
+  assert(sanitized.includes('192.168.7.10'), 'LAN IP should remain readable');
+  assert(!sanitized.includes('Private-Airport-Node-01'), 'Private node name must be masked');
+  assert(!sanitized.includes('203.0.113.45'), 'Public IPv4 must be masked');
+  assert(!sanitized.includes('12345678-1234-4abc-9def-1234567890ab'), 'UUID must be masked');
+  assert(!sanitized.includes('AA:BB:CC:DD:EE:FF'), 'MAC address must be masked');
+  assert(!sanitized.includes('2001:db8:85a3::8a2e:370:7334'), 'Public IPv6 must be masked');
+
+  const html = buildProcStatusHtmlReport(parsed, {
+    sanitized: true,
+    meta: { model: 'GS7', version: '3.6.12' },
+  });
+  assert(html.startsWith('<!doctype html>') || html.startsWith('<!DOCTYPE html>'));
+  assert(html.includes('GS7'));
+  assert(!html.includes('Private-Airport-Node-01'), 'Sanitized HTML export must not leak private node name');
+  assert(!html.includes('203.0.113.45'), 'Sanitized HTML export must not leak public IP');
+  assert(!html.includes('12345678-1234-4abc-9def-1234567890ab'), 'Sanitized HTML export must not leak UUID');
+});
+
+// 5. Headless FssUi state machine
+await testAsync('createFssUi manages toasts, hot-reload progress, confirm dialogs, log modal and diagnostic panels', async () => {
+  const api = createFssUi();
+  const tid = api.msg('测试消息', { tone: 'success', duration: 0 });
+  assert.equal(uiState.toasts.length, 1);
+  assert.equal(uiState.toasts[0].text, '测试消息');
+  api.dismissToast(tid);
+  assert.equal(uiState.toasts.length, 0);
+
+  api.showHotToast({ running: true, title: '正在热切换主节点', from: 'A', to: 'B', step: '准备中' });
+  assert.equal(uiState.hotToast.open, true);
+  assert.equal(uiState.hotToast.from, 'A');
+  api.updateHotToastStep('热重载完成');
+  assert.equal(uiState.hotToast.step, '热重载完成');
+  api.hideHotToast();
+  assert.equal(uiState.hotToast.open, false);
+
+  const p = api.confirm('确认重启', '是否继续？');
+  assert.equal(uiState.dialog.open, true);
+  api.closeDialog(true);
+  assert.equal(await p, true);
+
+  api.openLogModal({ title: '重启插件', text: 'line1', running: true });
+  assert.equal(api.isLogOpen(), true);
+  api.appendLogText('line2');
+  assert.equal(api.getLogText(), 'line1\nline2');
+  api.finishLogModal({ unchanged: true });
+  assert.equal(uiState.logModal.running, false);
+  assert.equal(uiState.logModal.unchanged, true);
+  api.closeLogModal();
+  assert.equal(api.isLogOpen(), false);
+
+  api.openProcStatus();
+  api.setProcStatusText('ok');
+  assert.equal(uiState.procStatus.open, true);
+  assert.equal(uiState.procStatus.rawText, 'ok');
+  api.closeProcStatus();
+  assert.equal(uiState.procStatus.open, false);
+
+  assert.ok(getActionProgressMeta('28').title.includes('分流'));
+});
+
+// 6. Runtime pure helpers (wblist, webtest, cfg_err, sanitizer, airport DNS conflicts)
+test('Runtime pure helpers match backend invariants for wblist, webtest, cfg_err and conflicts', () => {
+  assert.equal(validateWblistFields({ whiteIp: '1.2.3.4/24\n2001:db8::/64', whiteDomain: 'example.com' }), '');
+  assert.match(validateWblistFields({ blackIp: '0.0.0.0/0' }), /\/0/);
+  assert.equal(fss_validate_wblist_ip_line('[2001:db8::9]/64').ok, true);
+  assert.equal(fss_validate_wblist_ip_line('1:2:3:4:5:6:7::8').ok, false);
+  assert.equal(fss_validate_wblist_domain_line('google.com').ok, true);
+  assert.equal(fss_validate_wblist_domain_line('https://google.com').ok, false);
+
+  assert.equal(encode_node_id_spec([1, 2, 3, 7, 9, 10]), '1-3.7.9-10');
+  const wtLines = parse_webtest_lines('1>23\n2>timeout\nstop>stop');
+  assert.equal(wtLines.length, 3);
+  assert.deepEqual(wtLines[0], ['1', '23']);
+  const wtComp = parse_webtest_complete('1>23\n2>timeout\nstop>stop');
+  assert.equal(wtComp.complete, true);
+  assert.equal(wtComp.list.length, 2);
+  assert.deepEqual(wtComp.list[0], ['1', '23']);
+
+  const rawJson = '{"outbounds":[{"streamSettings":{"tlsSettings":{"allowInsecure":true}}}]}';
+  const b64Json = Base64.encode(rawJson);
+  assert.equal(sanitize_node_payload_value('xray_json', rawJson), rawJson);
+  assert.equal(sanitize_node_payload_value('xray_json', b64Json), rawJson);
+
+  const cfgMap = parse_cfg_err_map(Base64.encode(JSON.stringify({ '2': { err: 'allowInsecure removed', xver: '26.6.1', rev: 5 } })));
+  assert.equal(cfgMap['2'].rev, 5);
+  assert.ok(translate_xray_cfg_err('allowInsecure').includes('allowInsecure'));
+  assert.equal(get_static_node_cfg_err({ type: '4', xray_use_json: '1', xray_json: rawJson })?.isStatic, true);
+  assert.equal(get_node_empty_default('4', 'xray_encryption'), 'none');
+
+  const conflicts = parse_airport_dns_conflicts(Base64.encode(JSON.stringify({ count: 1, items: [{ domain: 'a.test', sources: ['Alpha', 'Beta'] }] })));
+  assert.equal(conflicts.count, 1);
+  assert.equal(conflicts.items[0].domain, 'a.test');
+});
+
+console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

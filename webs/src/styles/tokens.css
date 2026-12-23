@@ -1,4 +1,4 @@
-#fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2, #fss_dns_v2, #fss_wblist_v2, #fss_update_v2, #fss_addons_v2, #fss_logs_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
+#fss_app_v2, #fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2, #fss_dns_v2, #fss_wblist_v2, #fss_update_v2, #fss_addons_v2, #fss_logs_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
 /* Scoped 4-theme design tokens for fancyss Vue 3 UI (ASUSWRT / ROG / TUF / TS·TX).
  * Strictly aligned with Module_tailscale.asp, Module_iconhub.asp, and ASUS SDN.asp (sdn_ROG.css / sdn_TUF.css).
  * 100% scoped under .fss-adv-shunt and .fss-modal-portal so zero CSS rules leak into legacy Module_shadowsocks.asp.
@@ -112,25 +112,25 @@
 
 /* ============================================================================
  * ROG Skin — Aligned with sdn_ROG.css & Module_tailscale.asp
- * Neutral graphite surfaces (NO maroon/red background wash); red reserved for
- * primary actions, active states, hero corners, and blue→red modal framing.
+ * Transparent card surfaces letting native ROG backdrop breathe; crisp borders,
+ * sharp HUD corners, and red primary/active accents. Modals/popovers stay solid dark.
  * ============================================================================ */
 :is(.fss-adv-shunt, .fss-modal-portal)[data-fss-skin="ROG"] {
-  --fss-panel-bg: rgba(18, 18, 22, 0.90);
-  --fss-panel-border: rgba(255, 255, 255, 0.08);
+  --fss-panel-bg: transparent;
+  --fss-panel-border: rgba(255, 255, 255, 0.14);
   --fss-bg: #18181c;
   --fss-modal-bg: #18181c;
   --fss-qr-dark-bg: #0c0c10;
   --fss-modal-border: transparent;
-  --fss-surface: rgba(255, 255, 255, 0.055);
-  --fss-surface-2: rgba(0, 0, 0, 0.36);
-  --fss-surface-hover: rgba(255, 255, 255, 0.095);
-  --fss-btn-bg: rgba(255, 255, 255, 0.07);
-  --fss-input-bg: rgba(12, 12, 15, 0.85);
-  --fss-input-border: rgba(255, 255, 255, 0.18);
+  --fss-surface: transparent;
+  --fss-surface-2: rgba(0, 0, 0, 0.24);
+  --fss-surface-hover: rgba(255, 255, 255, 0.075);
+  --fss-btn-bg: rgba(255, 255, 255, 0.06);
+  --fss-input-bg: rgba(12, 12, 15, 0.72);
+  --fss-input-border: rgba(255, 255, 255, 0.20);
   --fss-input-text: #ffffff;
-  --fss-border: rgba(255, 255, 255, 0.12);
-  --fss-border-strong: rgba(255, 255, 255, 0.22);
+  --fss-border: rgba(255, 255, 255, 0.16);
+  --fss-border-strong: rgba(255, 255, 255, 0.26);
   --fss-text: #f2f2f2;
   --fss-text-2: #c1c1c9;
   --fss-text-3: #a1a2ae;
@@ -165,24 +165,25 @@
 
 /* ============================================================================
  * TUF Skin — Aligned with sdn_TUF.css & Module_tailscale.asp
- * Tactical neutral carbon (#1C1C1D) + #FF9E1B orange-gold HUD corners & #00D5FF tech highlight.
+ * Transparent card surfaces over native TUF backdrop + #FF9E1B orange-gold HUD
+ * corners & #00D5FF tech highlight. Modals/popovers stay solid dark (#1c1c1d).
  * ============================================================================ */
 :is(.fss-adv-shunt, .fss-modal-portal)[data-fss-skin="TUF"] {
-  --fss-panel-bg: rgba(22, 22, 24, 0.92);
-  --fss-panel-border: rgba(255, 158, 27, 0.22);
+  --fss-panel-bg: transparent;
+  --fss-panel-border: rgba(255, 158, 27, 0.28);
   --fss-bg: #1c1c1d;
   --fss-modal-bg: #1c1c1d;
   --fss-qr-dark-bg: #101012;
   --fss-modal-border: #ff9e1b;
-  --fss-surface: rgba(84, 86, 90, 0.22);
-  --fss-surface-2: rgba(28, 28, 29, 0.86);
-  --fss-surface-hover: rgba(255, 255, 255, 0.085);
-  --fss-btn-bg: rgba(255, 255, 255, 0.07);
-  --fss-input-bg: rgba(18, 18, 20, 0.90);
-  --fss-input-border: rgba(255, 255, 255, 0.18);
+  --fss-surface: transparent;
+  --fss-surface-2: rgba(0, 0, 0, 0.26);
+  --fss-surface-hover: rgba(255, 255, 255, 0.075);
+  --fss-btn-bg: rgba(255, 255, 255, 0.06);
+  --fss-input-bg: rgba(18, 18, 20, 0.74);
+  --fss-input-border: rgba(255, 255, 255, 0.20);
   --fss-input-text: #ffffff;
-  --fss-border: rgba(255, 255, 255, 0.12);
-  --fss-border-strong: rgba(255, 255, 255, 0.22);
+  --fss-border: rgba(255, 255, 255, 0.16);
+  --fss-border-strong: rgba(255, 255, 255, 0.26);
   --fss-text: #ebebeb;
   --fss-text-2: #c6c6cb;
   --fss-text-3: #aaa9ad;
@@ -265,8 +266,8 @@
  * Native Theme Card Signatures (ROG & TUF HUD 4-corner reticles, TS top stripe)
  * Purely visual background-image & border accents — ZERO layout / spacing shift.
  * ============================================================================ */
-.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
-.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
+.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-hero, .fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
+.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-hero, .fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
   --fss-reticle: linear-gradient(var(--fss-corner), var(--fss-corner));
   background-image:
     var(--fss-reticle), var(--fss-reticle), var(--fss-reticle), var(--fss-reticle),
@@ -280,18 +281,18 @@
   box-shadow: var(--fss-shadow);
 }
 
-.fss-adv-shunt[data-fss-skin="ROG"] .fss-topbar {
+.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-hero, .fss-topbar) {
   --fss-reticle: linear-gradient(var(--fss-corner-hero), var(--fss-corner-hero));
   background-size: 1px 7px, 7px 1px;
-  border-color: rgba(255, 53, 53, 0.28);
+  border-color: rgba(255, 53, 53, 0.30);
 }
 
-.fss-adv-shunt[data-fss-skin="TUF"] .fss-topbar {
-  border-color: rgba(255, 158, 27, 0.36);
+.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-hero, .fss-topbar) {
+  border-color: rgba(255, 158, 27, 0.38);
 }
 
-.fss-adv-shunt[data-fss-skin="TS"] .fss-topbar,
-.fss-adv-shunt[data-fss-skin="TX"] .fss-topbar {
+.fss-adv-shunt[data-fss-skin="TS"] :is(.fss-shell-hero, .fss-topbar),
+.fss-adv-shunt[data-fss-skin="TX"] :is(.fss-shell-hero, .fss-topbar) {
   border-color: rgba(46, 217, 195, 0.42);
   box-shadow: inset 0 2px 0 0 #2ed9c3, var(--fss-shadow);
 }
