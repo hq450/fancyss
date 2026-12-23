@@ -77,7 +77,7 @@ function handleClose() {
         <div class="fss-lat-body">
           <div class="fss-lat-row">
             <label class="fss-lat-label">
-              <HintLabel hint-key="latency_furl">Web 延迟测试网址（国外）</HintLabel>
+              <HintLabel text="Web 延迟测试网址（国外）" hint-key="latency_furl" />
             </label>
             <select v-model="draft.furl" class="fss-select">
               <option v-for="u in foreignOptions" :key="u" :value="u">{{ u }}</option>
@@ -86,7 +86,7 @@ function handleClose() {
 
           <div class="fss-lat-row">
             <label class="fss-lat-label">
-              <HintLabel hint-key="latency_curl">Web 延迟测试网址（国内）</HintLabel>
+              <HintLabel text="Web 延迟测试网址（国内）" hint-key="latency_curl" />
             </label>
             <select v-model="draft.curl" class="fss-select">
               <option v-for="u in chinaOptions" :key="u" :value="u">{{ u }}</option>
@@ -95,7 +95,7 @@ function handleClose() {
 
           <div class="fss-lat-row">
             <label class="fss-lat-label">
-              <HintLabel hint-key="latency_auto">定时测试节点延迟</HintLabel>
+              <HintLabel text="定时测试节点延迟" hint-key="latency_auto" />
             </label>
             <div class="fss-lat-inline">
               <select v-model="draft.cruOpts" class="fss-select">
@@ -113,7 +113,7 @@ function handleClose() {
 
           <div v-if="draft.cruOpts !== '1'" class="fss-lat-row">
             <label class="fss-lat-label">
-              <HintLabel hint-key="latency_auto">测速结果自动刷新</HintLabel>
+              <HintLabel text="测速结果自动刷新" hint-key="latency_auto" />
             </label>
             <select v-model="draft.webTime" class="fss-select">
               <option value="0">关闭自动刷新</option>

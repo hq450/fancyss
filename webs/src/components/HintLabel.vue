@@ -3,7 +3,7 @@ import FssIcon from './FssIcon.vue';
 import { inject } from 'vue';
 
 const props = defineProps({
-  text: { type: String, required: true },
+  text: { type: String, default: '' },
   hintKey: { type: String, required: true },
 });
 
@@ -20,12 +20,13 @@ function onClick(e) {
 
 <template>
   <span class="fss-hint-lbl">
-    <span>{{ text }}</span>
+    <span v-if="text">{{ text }}</span>
+    <span v-else><slot /></span>
     <button
       type="button"
       class="fss-hint-trigger"
-      :title="`查看「${text}」说明`"
-      :aria-label="`查看${text}说明`"
+      :title="text ? `查看「${text}」说明` : '查看说明'"
+      :aria-label="text ? `查看${text}说明` : '查看说明'"
       @click="onClick"
     >
       <FssIcon name="hint" size="xs" />
