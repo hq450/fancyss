@@ -22,14 +22,14 @@
       .preview-stage {
         margin: 0 auto;
         max-width: 100%;
-        border-radius: 12px;
+        border-radius: 0;
         transition: width 0.18s ease, background 0.18s ease;
       }
-      body[data-preview-skin="ASUSWRT"] .preview-stage { background: #4d595d; }
-      body[data-preview-skin="ROG"] .preview-stage { background: transparent; border: 1px solid rgba(255, 255, 255, 0.08); }
-      body[data-preview-skin="TUF"] .preview-stage { background: transparent; border: 1px solid rgba(255, 158, 27, 0.20); }
+      body[data-preview-skin="ASUSWRT"] .preview-stage { background: #4d595d; border-radius: 12px; }
+      body[data-preview-skin="ROG"] .preview-stage { background: transparent; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 0; }
+      body[data-preview-skin="TUF"] .preview-stage { background: transparent; border: 1px solid rgba(255, 158, 27, 0.20); border-radius: 0; }
       body[data-preview-skin="TS"] .preview-stage,
-      body[data-preview-skin="TX"] .preview-stage { background: rgba(11, 17, 20, 0.91); border: 1px solid rgba(46, 217, 195, 0.24); }
+      body[data-preview-skin="TX"] .preview-stage { background: rgba(11, 17, 20, 0.91); border: 1px solid rgba(46, 217, 195, 0.24); border-radius: 0; }
       .preview-bar {
         max-width: 960px;
         margin: 0 auto 12px;

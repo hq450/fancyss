@@ -31,15 +31,23 @@
 #app[skin="ROG"] { background-color: #0b070e; }
 #app[skin="TUF"] { background-color: #0e0e10; }
 #app[skin="TS"], #app[skin="TX"] { background-color: #060c10; }
+#app[skin="ROG"] #FormTitle,
+#app[skin="TUF"] #FormTitle,
+#app[skin="TS"] #FormTitle,
+#app[skin="TX"] #FormTitle {
+	border-radius: 0 !important;
+}
 #app[skin="ROG"] #FormTitle > tbody > tr > td,
 #app[skin="ROG"] #FormTitle > tr > td {
 	background: transparent !important;
 	border: 1px solid rgba(255, 255, 255, 0.08);
+	border-radius: 0;
 }
 #app[skin="TUF"] #FormTitle > tbody > tr > td,
 #app[skin="TUF"] #FormTitle > tr > td {
 	background: transparent !important;
 	border: 1px solid rgba(255, 158, 27, 0.20);
+	border-radius: 0;
 }
 #app[skin="TS"] #FormTitle > tbody > tr > td,
 #app[skin="TS"] #FormTitle > tr > td,
@@ -47,6 +55,7 @@
 #app[skin="TX"] #FormTitle > tr > td {
 	background: rgba(11, 17, 20, 0.91) !important;
 	border: 1px solid rgba(46, 217, 195, 0.24);
+	border-radius: 0;
 }
 #fss_app_v2, #fss_shunt_v2 { width: 100%; min-width: 0; isolation: isolate; }
 #fss_boot_loading { padding: 36px 16px; text-align: center; color: #9cb0bc; font-size: 13px; }
