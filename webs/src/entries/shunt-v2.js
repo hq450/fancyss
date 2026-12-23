@@ -9,6 +9,7 @@ import NodeEditorModal from '../components/NodeEditorModal.vue';
 import DnsSettingsApp from '../components/DnsSettingsApp.vue';
 import WblistApp from '../components/WblistApp.vue';
 import UpdateManagerApp from '../components/UpdateManagerApp.vue';
+import AddonsApp from '../components/AddonsApp.vue';
 import LogsApp from '../components/LogsApp.vue';
 
 const mountedApps = new WeakMap();
@@ -126,6 +127,7 @@ function mountPageComponent(Component, name, container, customBridge) {
 export const mountDns = (container, customBridge) => mountPageComponent(DnsSettingsApp, 'mountDns', container, customBridge);
 export const mountWblist = (container, customBridge) => mountPageComponent(WblistApp, 'mountWblist', container, customBridge);
 export const mountUpdate = (container, customBridge) => mountPageComponent(UpdateManagerApp, 'mountUpdate', container, customBridge);
+export const mountAddons = (container, customBridge) => mountPageComponent(AddonsApp, 'mountAddons', container, customBridge);
 export const mountLogs = (container, customBridge) => mountPageComponent(LogsApp, 'mountLogs', container, customBridge);
 
 export function unmount(container) {
@@ -145,6 +147,7 @@ export const unmountNodeModal = unmount;
 export const unmountDns = unmount;
 export const unmountWblist = unmount;
 export const unmountUpdate = unmount;
+export const unmountAddons = unmount;
 export const unmountLogs = unmount;
 
 export const version = '3.6.12';

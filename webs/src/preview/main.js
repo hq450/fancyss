@@ -15,6 +15,8 @@ import {
   unmountWblist,
   mountUpdate,
   unmountUpdate,
+  mountAddons,
+  unmountAddons,
   mountLogs,
   unmountLogs,
 } from '../entries/shunt-v2.js';
@@ -40,6 +42,7 @@ const TABS = [
   { key: 'dns', el: document.getElementById('appDns'), btn: document.getElementById('tabDns'), mount: mountDns, unmount: unmountDns, mounted: false },
   { key: 'wblist', el: document.getElementById('appWblist'), btn: document.getElementById('tabWblist'), mount: mountWblist, unmount: unmountWblist, mounted: false },
   { key: 'update', el: document.getElementById('appUpdate'), btn: document.getElementById('tabUpdate'), mount: mountUpdate, unmount: unmountUpdate, mounted: false },
+  { key: 'addons', el: document.getElementById('appAddons'), btn: document.getElementById('tabAddons'), mount: mountAddons, unmount: unmountAddons, mounted: false },
   { key: 'logs', el: document.getElementById('appLogs'), btn: document.getElementById('tabLogs'), mount: mountLogs, unmount: unmountLogs, mounted: false },
 ];
 

@@ -7,6 +7,7 @@ import {
   CHINADNS_CACHE_PRESETS,
   SMARTDNS_CACHE_DEFAULTS,
   SMARTDNS_CACHE_PRESETS,
+  buildRebootSchedulePreview,
   buildRuleSchedulePreview,
   buildSmartDnsPayload,
   cleanWblistText,
@@ -20,6 +21,7 @@ import {
   parseLogLines,
   parseNocacheDomains,
   parseSmartDnsCustomLine,
+  validateBackupFileName,
   validateSubscriptionCustomHours,
   validateSubscriptionKeywordFilter,
   validateWblistDomainLine,
@@ -170,7 +172,7 @@ test('Subscription keyword filter enforces POSIX regex compatibility and custom 
   assert(formatSubscriptionSchedule({ schedule_enabled: true, schedule_type: '1', schedule_hour: '3', schedule_minute: '5' }).includes('03:05'));
 });
 
-// 4. Logs parser
+// 4. Logs parser & Addons helpers
 test('parseLogLines strips XU6J03M6 sentinel and classifies severity', () => {
   const lines = parseLogLines('===== 重启【科学上网】 =====\n正常日志\n⚠️ 警告提示\n❌ 启动失败\n✅ 连通性检测通过！\nXU6J03M6');
   assert.equal(lines.length, 5);
@@ -179,6 +181,26 @@ test('parseLogLines strips XU6J03M6 sentinel and classifies severity', () => {
   assert.equal(lines[2].level, 'warn');
   assert.equal(lines[3].level, 'error');
   assert.equal(lines[4].level, 'success');
+});
+
+test('Addons reboot schedule preview & backup file validation match ss_cron.sh / upload rules', () => {
+  assert.equal(buildRebootSchedulePreview({ mode: '0' }).cron, '');
+  assert.equal(buildRebootSchedulePreview({ mode: '1', hour: '4', min: '30' }).cron, '30 4 * * *');
+  assert.equal(buildRebootSchedulePreview({ mode: '2', week: '7', hour: '3', min: '0' }).cron, '0 3 * * 7');
+  assert.equal(buildRebootSchedulePreview({ mode: '3', day: '15', hour: '2', min: '5' }).cron, '5 2 15 * *');
+  assert.equal(buildRebootSchedulePreview({ mode: '4', interPre: '1', interMin: '15' }).cron, '*/15 * * * *');
+  assert.equal(buildRebootSchedulePreview({ mode: '4', interPre: '2', interHour: '6' }).cron, '0 */6 * * *');
+  assert.equal(buildRebootSchedulePreview({ mode: '4', interPre: '3', interDay: '3', hour: '5', min: '10' }).cron, '10 5 */3 * *');
+  const p5 = buildRebootSchedulePreview({ mode: '5', custom: '8，10, 15', min: '20' });
+  assert.equal(p5.valid, true);
+  assert.equal(p5.normalizedCustom, '8,10,15');
+  assert.equal(p5.cron, '20 8,10,15 * * *');
+  assert.equal(buildRebootSchedulePreview({ mode: '5', custom: '25', min: '0' }).valid, false);
+
+  assert.equal(validateBackupFileName('ssconf_backup.json').kind, 'json');
+  assert.equal(validateBackupFileName('C:\\fakepath\\ssconf_backup.sh').kind, 'sh');
+  assert.equal(validateBackupFileName('config.yaml').ok, false);
+  assert.equal(validateBackupFileName('').ok, false);
 });
 
 // 5. Mock bridge pagesHost & store modal controls
@@ -237,6 +259,7 @@ test('All new Vue 3 components avoid legacy .active class and reference valid hi
     'SubscriptionEditorModal.vue',
     'XrayUpdateModal.vue',
     'SubscriptionLogModal.vue',
+    'AddonsApp.vue',
     'LogsApp.vue',
   ];
   for (const f of files) {
@@ -252,15 +275,19 @@ test('All new Vue 3 components avoid legacy .active class and reference valid hi
   }
 });
 
-test('Module_shadowsocks.asp and ss-shunt-page.js wire mount containers for Tabs 3, 4, 7, 10', () => {
+test('Module_shadowsocks.asp, ss-shunt-page.js and NodesApp.vue wire Tabs 3/4/7/9/10 and hide scrollbars', () => {
   const asp = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
   const pageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
-  for (const id of ['fss_dns_v2', 'fss_wblist_v2', 'fss_update_v2', 'fss_logs_v2', 'fss_legacy_dns_wrap', 'fss_legacy_wblist_wrap', 'fss_legacy_update_wrap', 'fss_legacy_logs_wrap']) {
+  const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  for (const id of ['fss_dns_v2', 'fss_wblist_v2', 'fss_update_v2', 'fss_addons_v2', 'fss_logs_v2', 'fss_legacy_dns_wrap', 'fss_legacy_wblist_wrap', 'fss_legacy_update_wrap', 'fss_legacy_addons_wrap', 'fss_legacy_logs_wrap']) {
     assert(asp.includes(`id="${id}"`), `Module_shadowsocks.asp missing #${id}`);
   }
-  for (const fn of ['mountDns', 'mountWblist', 'mountUpdate', 'mountLogs']) {
+  for (const fn of ['mountDns', 'mountWblist', 'mountUpdate', 'mountAddons', 'mountLogs']) {
     assert(pageJs.includes(fn), `ss-shunt-page.js missing ${fn}`);
   }
+  assert(nodesSrc.includes('scrollbar-width: none'), 'NodesApp scroll viewport should hide Firefox scrollbar');
+  assert(nodesSrc.includes('::-webkit-scrollbar'), 'NodesApp scroll viewport should hide WebKit scrollbar');
+  assert(!nodesSrc.includes('scrollbar-gutter: stable'), 'NodesApp scroll viewport should not reserve scrollbar gutter');
 });
 
 console.log(`pages-dns-wblist-update-logs.test.mjs: ${passed} passed`);

@@ -1500,6 +1500,34 @@ export function createMockBridge(options = {}) {
         '【20261223 00:15:14】: ------------------------ 【科学上网】 启动完毕 ------------------------',
         '【20261223 00:15:14】: Across the Great Wall we can reach every corner in the world!',
       ].join('\n');
+      const mockAddonsState = {
+        reboot: {
+          mode: '1',
+          week: '1',
+          day: '1',
+          interPre: '1',
+          interMin: '10',
+          interHour: '1',
+          interDay: '1',
+          custom: '',
+          hour: '4',
+          min: '30',
+        },
+        uiPrefs: {
+          row: '15',
+          nodeCards: true,
+          defaultNodesTab: false,
+          hideServer: false,
+        },
+        behavior: {
+          proxyIpv6: false,
+          nodeIpv4Only: false,
+          proxyNewb: true,
+          noNetCheck: true,
+          noChnIpCheck: true,
+          noFrnIpCheck: false,
+        },
+      };
       const mockSubLog = [
         '【20261223 00:08:01】: 开始同步订阅配置【Nexitally 主订阅】...',
         '【20261223 00:08:02】: 使用代理通道下载订阅成功（UA: mihomo，大小 84.2 KB）',
@@ -1654,6 +1682,48 @@ export function createMockBridge(options = {}) {
             onDone?.(true);
           }, 120);
           return () => clearTimeout(timer);
+        },
+        getAddonsSnapshot: () => snapshot({
+          enabled: mockEnabled,
+          reboot: mockAddonsState.reboot,
+          uiPrefs: mockAddonsState.uiPrefs,
+          behavior: { ...mockAddonsState.behavior, proxyIpv6 },
+        }),
+        exportBackup: async (kind) => {
+          await delay(140);
+          return { ok: true, message: kind === 'legacy' ? '已触发旧版兼容配置 (.sh) 导出（预览模拟）' : '已触发新版本 JSON 配置导出（预览模拟）' };
+        },
+        packPlugin: async () => {
+          await delay(140);
+          return { ok: true, message: '已触发插件离线打包（预览模拟）' };
+        },
+        restoreBackupFile: async (file, kind) => {
+          await delay(200);
+          return { ok: true, message: `已上传 ${file?.name || 'backup'}（${kind === 'sh' ? '旧版 SH' : '新版 JSON'}）并触发恢复（预览模拟）` };
+        },
+        resetAllConfig: async () => {
+          await delay(160);
+          return { ok: true, message: '已触发清空配置任务（预览模拟，未破坏演示数据）' };
+        },
+        saveRebootCron: async (sched) => {
+          mockAddonsState.reboot = snapshot(sched);
+          await delay(160);
+          return { ok: true, message: '插件定时重启设置已保存（预览模拟）' };
+        },
+        saveAddonsUiPref: async (dbusKey, val) => {
+          if (dbusKey === 'ss_basic_row') mockAddonsState.uiPrefs.row = String(val || '15');
+          if (dbusKey === 'ss_basic_node_cards') mockAddonsState.uiPrefs.nodeCards = String(val) === '1';
+          if (dbusKey === 'ss_basic_tablet') mockAddonsState.uiPrefs.defaultNodesTab = String(val) === '1';
+          if (dbusKey === 'ss_basic_noserver') mockAddonsState.uiPrefs.hideServer = String(val) === '1';
+          await delay(80);
+          return { ok: true };
+        },
+        applyAddons: async (beh) => {
+          mockAddonsState.behavior = snapshot(beh);
+          proxyIpv6 = Boolean(beh?.proxyIpv6);
+          await delay(220);
+          emit();
+          return { ok: true, message: '附加功能配置已保存并应用（预览模拟）' };
         },
       };
     })(),

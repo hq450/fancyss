@@ -295,22 +295,25 @@ async function check(){
       mountDns(){pp.mounts.dns=(pp.mounts.dns||0)+1;},
       mountWblist(){pp.mounts.wblist=(pp.mounts.wblist||0)+1;},
       mountUpdate(){pp.mounts.update=(pp.mounts.update||0)+1;},
+      mountAddons(){pp.mounts.addons=(pp.mounts.addons||0)+1;},
       mountLogs(){pp.mounts.logs=(pp.mounts.logs||0)+1;}},
      layer:{msg(){}}};
     const pEnv=vm.createContext({window:pWin,document:pDoc,console,Promise,setTimeout:()=>1,clearTimeout(){},fssApplyPending:false});
     vm.runInContext(host,pEnv);
     pWin.fssShuntPage.init();
     await new Promise(setImmediate);await new Promise(setImmediate);
-    for(const t of [3,4,7,10]){pWin.fssShuntPage.tab(t);await new Promise(setImmediate);await new Promise(setImmediate);}
+    for(const t of [3,4,7,9,10]){pWin.fssShuntPage.tab(t);await new Promise(setImmediate);await new Promise(setImmediate);}
     assert.equal(pp.reads,0);
-    assert.deepEqual(pp.mounts,{modal:1,dns:1,wblist:1,update:1,logs:1});
+    assert.deepEqual(pp.mounts,{modal:1,dns:1,wblist:1,update:1,addons:1,logs:1});
     assert.equal(pWin.fssShuntPage.isDnsMounted(),true);
     assert.equal(pWin.fssShuntPage.isWblistMounted(),true);
     assert.equal(pWin.fssShuntPage.isUpdateMounted(),true);
+    assert.equal(pWin.fssShuntPage.isAddonsMounted(),true);
     assert.equal(pWin.fssShuntPage.isLogsMounted(),true);
     assert.equal(pEl("fss_legacy_dns_wrap").style.display,"none");
     assert.equal(pEl("fss_legacy_wblist_wrap").style.display,"none");
     assert.equal(pEl("fss_legacy_update_wrap").style.display,"none");
+    assert.equal(pEl("fss_legacy_addons_wrap").style.display,"none");
     assert.equal(pEl("fss_legacy_logs_wrap").style.display,"none");
     assert.equal(pEl("apply_button").style.display,"none");
     assert.ok(pp.logPanelHidden>=1);

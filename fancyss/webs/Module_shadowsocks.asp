@@ -2071,7 +2071,7 @@ body .layui-layer-shade.fss-notice-shade-done {-webkit-backdrop-filter:blur(2px)
 <script language="JavaScript" type="text/javascript" src="/js/table/table.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-menu.js?v=6"></script>
 <script src="/res/ss-admin.js?v=13"></script>
-<script src="/res/ss-shunt-page.js?v=s06.14"></script>
+<script src="/res/ss-shunt-page.js?v=s06.16"></script>
 <style>
 #tablet_6, #tablet_2 {width:100%;min-width:0;box-sizing:border-box}
 #fss_shunt_v2, #fss_groups_v2 {width:100%;min-width:0;isolation:isolate}
@@ -15455,6 +15455,11 @@ function is_vue_update_active() {
 	var wrap = E("fss_legacy_update_wrap");
 	return !!(wrap && wrap.style.display === "none" && E("fss_update_v2") && window.fssShuntPage);
 }
+function is_vue_addons_active() {
+	if (window.fssShuntPage && typeof fssShuntPage.isAddonsMounted === "function" && fssShuntPage.isAddonsMounted()) return true;
+	var wrap = E("fss_legacy_addons_wrap");
+	return !!(wrap && wrap.style.display === "none" && E("fss_addons_v2") && window.fssShuntPage);
+}
 function is_vue_logs_active() {
 	if (window.fssShuntPage && typeof fssShuntPage.isLogsMounted === "function" && fssShuntPage.isLogsMounted()) return true;
 	var wrap = E("fss_legacy_logs_wrap");
@@ -16089,6 +16094,149 @@ window.fssPagesHostBridge = {
 				sock = null;
 			}
 		};
+	},
+	getAddonsSnapshot: function() {
+		return {
+			enabled: !!(E("ss_basic_enable") && E("ss_basic_enable").checked),
+			reboot: {
+				mode: E("ss_reboot_check") ? String(E("ss_reboot_check").value || "0") : "0",
+				week: E("ss_basic_week") ? String(E("ss_basic_week").value || "1") : "1",
+				day: E("ss_basic_day") ? String(E("ss_basic_day").value || "1") : "1",
+				interPre: E("ss_basic_inter_pre") ? String(E("ss_basic_inter_pre").value || "1") : "1",
+				interMin: E("ss_basic_inter_min") ? String(E("ss_basic_inter_min").value || "10") : "10",
+				interHour: E("ss_basic_inter_hour") ? String(E("ss_basic_inter_hour").value || "1") : "1",
+				interDay: E("ss_basic_inter_day") ? String(E("ss_basic_inter_day").value || "1") : "1",
+				custom: E("ss_basic_custom") ? String(E("ss_basic_custom").value || "") : "",
+				hour: E("ss_basic_time_hour") ? String(E("ss_basic_time_hour").value || "0") : "0",
+				min: E("ss_basic_time_min") ? String(E("ss_basic_time_min").value || "0") : "0"
+			},
+			uiPrefs: {
+				row: E("ss_basic_row") ? String(E("ss_basic_row").value || "15") : String((db_ss && db_ss["ss_basic_row"]) || "15"),
+				nodeCards: E("ss_basic_node_cards") ? !!E("ss_basic_node_cards").checked : ((db_ss && db_ss["ss_basic_node_cards"]) !== "0"),
+				defaultNodesTab: !!(E("ss_basic_tablet") && E("ss_basic_tablet").checked),
+				hideServer: !!(E("ss_basic_noserver") && E("ss_basic_noserver").checked)
+			},
+			behavior: {
+				proxyIpv6: !!(E("ss_basic_proxy_ipv6") && E("ss_basic_proxy_ipv6").checked),
+				nodeIpv4Only: !!(E("ss_basic_node_ipv4_only") && E("ss_basic_node_ipv4_only").checked),
+				proxyNewb: E("ss_basic_proxy_newb") ? !!E("ss_basic_proxy_newb").checked : true,
+				noNetCheck: E("ss_basic_nonetcheck") ? !!E("ss_basic_nonetcheck").checked : true,
+				noChnIpCheck: E("ss_basic_nochnipcheck") ? !!E("ss_basic_nochnipcheck").checked : true,
+				noFrnIpCheck: !!(E("ss_basic_nofrnipcheck") && E("ss_basic_nofrnipcheck").checked)
+			}
+		};
+	},
+	exportBackup: function(kind) {
+		return new Promise(function(resolve) {
+			var arg = kind === "legacy" ? 1 : 12;
+			if (typeof download_route_file === "function") {
+				download_route_file(arg, function(ok) { resolve({ ok: ok !== false }); });
+			} else {
+				resolve({ ok: false, message: "当前页面不支持配置导出" });
+			}
+		});
+	},
+	packPlugin: function() {
+		return new Promise(function(resolve) {
+			if (typeof download_route_file === "function") {
+				download_route_file(2, function(ok) { resolve({ ok: ok !== false }); });
+			} else {
+				resolve({ ok: false, message: "当前页面不支持离线打包" });
+			}
+		});
+	},
+	restoreBackupFile: function(file, kind) {
+		return new Promise(function(resolve) {
+			if (!file) { resolve({ ok: false, message: "未选择备份文件" }); return; }
+			var key = kind === "sh" ? "ssconf_backup.sh" : "ssconf_backup.json";
+			db_ss["ss_basic_action"] = "9";
+			var formData = new FormData();
+			formData.append(key, file);
+			$.ajax({
+				url: "/_upload",
+				type: "POST",
+				cache: false,
+				data: formData,
+				processData: false,
+				contentType: false,
+				complete: function(res) {
+					if (res && res.status === 200) {
+						if (typeof restore_ss_conf === "function") restore_ss_conf();
+						resolve({ ok: true, message: "备份文件上传完成，正在执行配置恢复" });
+					} else {
+						resolve({ ok: false, message: "备份文件上传失败，请检查连接后重试" });
+					}
+				}
+			});
+		});
+	},
+	resetAllConfig: function() {
+		if (typeof remove_SS_node === "function") remove_SS_node();
+		return Promise.resolve({ ok: true });
+	},
+	saveRebootCron: function(sched) {
+		if (E("ss_reboot_check")) E("ss_reboot_check").value = String(sched.mode || "0");
+		if (E("ss_basic_week")) E("ss_basic_week").value = String(sched.week || "1");
+		if (E("ss_basic_day")) E("ss_basic_day").value = String(sched.day || "1");
+		if (E("ss_basic_inter_pre")) E("ss_basic_inter_pre").value = String(sched.interPre || "1");
+		if (E("ss_basic_inter_min")) E("ss_basic_inter_min").value = String(sched.interMin || "10");
+		if (E("ss_basic_inter_hour")) E("ss_basic_inter_hour").value = String(sched.interHour || "1");
+		if (E("ss_basic_inter_day")) E("ss_basic_inter_day").value = String(sched.interDay || "1");
+		if (E("ss_basic_custom")) E("ss_basic_custom").value = String(sched.custom || "");
+		if (E("ss_basic_time_hour")) E("ss_basic_time_hour").value = String(sched.hour || "0");
+		if (E("ss_basic_time_min")) E("ss_basic_time_min").value = String(sched.min || "0");
+		if (typeof set_cron === "function") set_cron(1);
+		return Promise.resolve({ ok: true });
+	},
+	saveAddonsUiPref: function(dbusKey, val) {
+		return new Promise(function(resolve) {
+			var allowed = { ss_basic_row: 1, ss_basic_node_cards: 1, ss_basic_tablet: 1, ss_basic_noserver: 1 };
+			if (!allowed[dbusKey]) { resolve({ ok: false, message: "不支持的配置项" }); return; }
+			var strVal = String(val == null ? "" : val);
+			var el = E(dbusKey);
+			if (el) {
+				if (el.type === "checkbox") el.checked = (strVal === "1");
+				else el.value = strVal;
+			}
+			if (typeof db_ss === "object" && db_ss) db_ss[dbusKey] = strVal;
+			var dbus_post = {};
+			dbus_post[dbusKey] = strVal;
+			var id = parseInt(Math.random() * 100000000, 10);
+			$.ajax({
+				type: "POST",
+				cache: false,
+				url: "/_api/",
+				data: JSON.stringify({ id: id, method: "dummy_script.sh", params: [], fields: dbus_post }),
+				dataType: "json",
+				success: function() {
+					if (typeof notify_vue_nodes_sync === "function") notify_vue_nodes_sync(true);
+					resolve({ ok: true });
+				},
+				error: function() {
+					resolve({ ok: false, message: "保存界面偏好失败，请检查登录状态" });
+				}
+			});
+		});
+	},
+	applyAddons: function(beh) {
+		return new Promise(function(resolve) {
+			try {
+				if (E("ss_basic_proxy_ipv6")) E("ss_basic_proxy_ipv6").checked = !!beh.proxyIpv6;
+				if (E("ss_basic_node_ipv4_only")) E("ss_basic_node_ipv4_only").checked = !!beh.nodeIpv4Only;
+				if (E("ss_basic_proxy_newb")) E("ss_basic_proxy_newb").checked = !!beh.proxyNewb;
+				if (E("ss_basic_nonetcheck")) E("ss_basic_nonetcheck").checked = !!beh.noNetCheck;
+				if (E("ss_basic_nochnipcheck")) E("ss_basic_nochnipcheck").checked = !!beh.noChnIpCheck;
+				if (E("ss_basic_nofrnipcheck")) E("ss_basic_nofrnipcheck").checked = !!beh.noFrnIpCheck;
+				if (typeof sync_chinadns_ipv6_drop_proxy_ui === "function") sync_chinadns_ipv6_drop_proxy_ui();
+				if (typeof window.save === "function") {
+					var r = window.save();
+					if (r === false) { resolve({ ok: false, message: "配置校验未通过，请检查后重试" }); return; }
+				}
+				resolve({ ok: true });
+			} catch (e) {
+				resolve({ ok: false, message: (e && e.message) ? e.message : "应用附加功能失败" });
+			}
+		});
 	}
 };
 function notify_vue_nodes_sync(immediate) {
@@ -16766,6 +16914,8 @@ window.fssGetNodesHostSnapshot = function() {
 		deletingIds: deletingIds,
 		deleteBusy: !!(schema2NodeDeleteInFlight || (Array.isArray(schema2NodeDeleteQueue) && schema2NodeDeleteQueue.length > 0)),
 		subscribeLinkCount: subCount,
+		preferCards: E("ss_basic_node_cards") ? !!E("ss_basic_node_cards").checked : ((db_ss && db_ss["ss_basic_node_cards"]) !== "0"),
+		hideServer: !!(E("ss_basic_noserver") && E("ss_basic_noserver").checked),
 		sections: sections
 	};
 };
@@ -20883,6 +21033,10 @@ var tab_actions = {
 		init_subscription_manager_entry();
 	},
 	9: function() {
+		if (is_vue_addons_active()) {
+			$('#apply_button,#ss_failover_save').hide();
+			return;
+		}
 		$('#apply_button').show();
 		$('#ss_failover_save').hide();
 		verifyFields();
@@ -23539,6 +23693,9 @@ function toggleKeyMask(o, show){
 												</div>
 											</div>
 											<div id="tablet_9" style="display: none;">
+												<div id="fss_addons_message" role="alert"></div>
+												<div id="fss_addons_v2"></div>
+												<div id="fss_legacy_addons_wrap" style="display: none;">
 												<table id="table_addons" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable" >
 													<script type="text/javascript">
 														var title1 = "填写说明：&#13;此处填写1-23之间任意小时&#13;小时间用逗号间隔，如：&#13;当天的8点、10点、15点则填入：8,10,15"
@@ -23622,6 +23779,7 @@ function toggleKeyMask(o, show){
 														]);
 													</script>
 												</table>
+												</div>
 											</div>
 											<div id="tablet_10" style="display: none;">
 												<div id="fss_logs_message" role="alert"></div>

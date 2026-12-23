@@ -122,6 +122,7 @@ function measureScrollBox() {
 
 function scheduleMeasureScrollBox() {
   if (typeof window === 'undefined') return;
+  measureScrollBox();
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
   scrollRaf = requestAnimationFrame(() => {
     scrollRaf = 0;
@@ -460,6 +461,22 @@ function handleSyncSectionSubscribe(sec) {
     host.value.runSubscribe();
   }
 }
+
+watch(
+  () => rawState.value.preferCards,
+  (val) => {
+    if (typeof val === 'boolean') viewMode.value = val ? 'cards' : 'table';
+  },
+  { immediate: true },
+);
+
+watch(
+  () => rawState.value.hideServer,
+  (val) => {
+    if (typeof val === 'boolean') hideServer.value = val;
+  },
+  { immediate: true },
+);
 
 watch(
   [viewMode, filteredSections, collapsedSections, expandedLimits, scrollBoxRef],
@@ -1188,8 +1205,14 @@ const finishTimeText = computed(() => {
 .fss-sections-wrap.is-scrollable {
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 3px;
-  scrollbar-gutter: stable;
+  padding-right: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.fss-sections-wrap.is-scrollable::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none;
 }
 .fss-filter-summary { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fss-text-2); padding: 0 2px; }
 .fss-link-btn { border: 0; background: transparent; color: var(--fss-brand-text); text-decoration: underline; cursor: pointer; font: inherit; font-size: 11.5px; padding: 0; }

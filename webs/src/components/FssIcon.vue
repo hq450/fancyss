@@ -68,6 +68,7 @@ const DUOTONE_PATHS = {
   server: `<rect x="3.5" y="4" width="17" height="6.5" rx="1.5" fill="currentColor" fill-opacity="0.15"/><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5" fill="currentColor" fill-opacity="0.15"/><circle cx="7" cy="7.2" r="1" fill="currentColor" stroke="none"/><circle cx="7" cy="16.8" r="1" fill="currentColor" stroke="none"/>`,
   'external-link': `<path d="M14 4h6v6"/><line x1="20" y1="4" x2="11" y2="13"/><path d="M18 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h6"/>`,
   wrap: `<path d="M4 6h16"/><path d="M4 12h12a3 3 0 0 1 0 6h-3"/><polyline points="15,15.5 12.5,18 15,20.5"/><path d="M4 18h4"/>`,
+  package: `<path d="M12 2.8L20.2 7.2v9.6L12 21.2 3.8 16.8V7.2Z" fill="currentColor" fill-opacity="0.14"/><polyline points="3.8,7.2 12,11.8 20.2,7.2"/><line x1="12" y1="11.8" x2="12" y2="21.2"/><line x1="7.8" y1="5.1" x2="16.2" y2="9.6"/>`,
 };
 
 const CYBER_PATHS = {
@@ -108,6 +109,7 @@ const CYBER_PATHS = {
   server: `<polygon points="3.5,4 20.5,4 20.5,10.5 3.5,10.5" fill="currentColor" fill-opacity="0.13"/><polygon points="3.5,13.5 20.5,13.5 20.5,20 3.5,20" fill="currentColor" fill-opacity="0.13"/><rect x="6" y="6.3" width="2" height="2" fill="currentColor" stroke="none"/><rect x="6" y="15.8" width="2" height="2" fill="currentColor" stroke="none"/>`,
   'external-link': `<polyline points="14,4 20,4 20,10"/><line x1="20" y1="4" x2="11" y2="13"/><polyline points="18,13 18,20 4,20 4,6 11,6"/>`,
   wrap: `<line x1="4" y1="6" x2="20" y2="6"/><polyline points="4,12 19,12 19,18 12.5,18"/><polyline points="15,15.5 12.5,18 15,20.5"/><line x1="4" y1="18" x2="8.5" y2="18"/>`,
+  package: `<polygon points="12,2.8 20.2,7.2 20.2,16.8 12,21.2 3.8,16.8 3.8,7.2" fill="currentColor" fill-opacity="0.12"/><polyline points="3.8,7.2 12,11.8 20.2,7.2"/><line x1="12" y1="11.8" x2="12" y2="21.2"/><line x1="7.8" y1="5.1" x2="16.2" y2="9.6"/>`,
 };
 
 const markup = computed(() => {

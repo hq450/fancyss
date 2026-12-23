@@ -1164,3 +1164,105 @@ export function parseLogLines(rawText) {
     return { num: idx + 1, text: line, level };
   });
 }
+
+// ---------- Addons: Reboot Schedule & Backup Validation ----------
+export const REBOOT_MODE_OPTIONS = [
+  { value: '0', label: '关闭' },
+  { value: '1', label: '每天' },
+  { value: '2', label: '每周' },
+  { value: '3', label: '每月' },
+  { value: '4', label: '每隔' },
+  { value: '5', label: '自定义小时' },
+];
+
+export const REBOOT_WEEK_OPTIONS = [
+  { value: '1', label: '周一' },
+  { value: '2', label: '周二' },
+  { value: '3', label: '周三' },
+  { value: '4', label: '周四' },
+  { value: '5', label: '周五' },
+  { value: '6', label: '周六' },
+  { value: '7', label: '周日' },
+];
+
+export const REBOOT_INTER_PRE_OPTIONS = [
+  { value: '1', label: '分钟' },
+  { value: '2', label: '小时' },
+  { value: '3', label: '天' },
+];
+
+export const REBOOT_INTER_MIN_OPTIONS = ['1', '5', '10', '15', '20', '25', '30'];
+
+export function buildRebootSchedulePreview(cfg) {
+  const mode = String(cfg?.mode ?? '0');
+  const min = parseInt(cfg?.min ?? '0', 10);
+  const hour = parseInt(cfg?.hour ?? '0', 10);
+  const week = String(cfg?.week ?? '1');
+  const day = parseInt(cfg?.day ?? '1', 10);
+  const interPre = String(cfg?.interPre ?? '1');
+  const interMin = parseInt(cfg?.interMin ?? '10', 10);
+  const interHour = parseInt(cfg?.interHour ?? '1', 10);
+  const interDay = parseInt(cfg?.interDay ?? '1', 10);
+  const pad2 = (v) => String(Math.max(0, Number.isNaN(v) ? 0 : v)).padStart(2, '0');
+  const m = Number.isNaN(min) || min < 0 || min > 59 ? 0 : min;
+  const h = Number.isNaN(hour) || hour < 0 || hour > 23 ? 0 : hour;
+  const hh = pad2(h);
+  const mm = pad2(m);
+
+  if (mode === '0') {
+    return { valid: true, text: '当前未启用定时重启，插件保持持续运行。', cron: '', error: '' };
+  }
+  if (mode === '1') {
+    return { valid: true, text: `每天 ${hh}:${mm} 自动重启插件`, cron: `${m} ${h} * * *`, error: '' };
+  }
+  if (mode === '2') {
+    const wObj = REBOOT_WEEK_OPTIONS.find((x) => x.value === week) || REBOOT_WEEK_OPTIONS[0];
+    return { valid: true, text: `每${wObj.label} ${hh}:${mm} 自动重启插件`, cron: `${m} ${h} * * ${wObj.value}`, error: '' };
+  }
+  if (mode === '3') {
+    const d = Number.isNaN(day) || day < 1 || day > 31 ? 1 : day;
+    return { valid: true, text: `每月 ${d} 日 ${hh}:${mm} 自动重启插件`, cron: `${m} ${h} ${d} * *`, error: '' };
+  }
+  if (mode === '4') {
+    if (interPre === '1') {
+      const iv = Number.isNaN(interMin) || interMin < 1 || interMin > 59 ? 10 : interMin;
+      return { valid: true, text: `每隔 ${iv} 分钟自动重启插件`, cron: `*/${iv} * * * *`, error: '' };
+    }
+    if (interPre === '2') {
+      const iv = Number.isNaN(interHour) || interHour < 1 || interHour > 23 ? 1 : interHour;
+      return { valid: true, text: `每隔 ${iv} 小时（整点）自动重启插件`, cron: `0 */${iv} * * *`, error: '' };
+    }
+    const iv = Number.isNaN(interDay) || interDay < 1 || interDay > 30 ? 1 : interDay;
+    return { valid: true, text: `每隔 ${iv} 天 ${hh}:${mm} 自动重启插件`, cron: `${m} ${h} */${iv} * *`, error: '' };
+  }
+  if (mode === '5') {
+    const normalized = normalizeRuleCustomHours(cfg?.custom || '');
+    if (!normalized) {
+      return {
+        valid: false,
+        text: '',
+        cron: '',
+        error: '自定义小时格式不正确：请填写 0–23 之间的整数，多时间点用英文逗号分隔（如 8,10,15）。',
+      };
+    }
+    return {
+      valid: true,
+      normalizedCustom: normalized,
+      text: `每天 ${normalized} 点 ${mm} 分自动重启插件`,
+      cron: `${m} ${normalized} * * *`,
+      error: '',
+    };
+  }
+  return { valid: true, text: '已关闭', cron: '', error: '' };
+}
+
+export function validateBackupFileName(fileName) {
+  const raw = String(fileName || '').trim();
+  if (!raw) return { ok: false, kind: '', error: '请先选择备份文件（支持 .json 或 .sh 格式）' };
+  const base = raw.split(/[\\/]/).pop() || '';
+  const dotIdx = base.lastIndexOf('.');
+  const ext = dotIdx > 0 ? base.slice(dotIdx + 1).toLowerCase() : '';
+  if (ext === 'json') return { ok: true, kind: 'json', label: '新版本 JSON 配置', uploadKey: 'ssconf_backup.json', error: '' };
+  if (ext === 'sh') return { ok: true, kind: 'sh', label: '旧版兼容配置 (.sh)', uploadKey: 'ssconf_backup.sh', error: '' };
+  return { ok: false, kind: '', error: `不支持的文件格式（.${ext || '未知'}），请选择 fancyss 导出的 .json 或 .sh 备份文件。` };
+}

@@ -1,4 +1,4 @@
-#fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2, #fss_dns_v2, #fss_wblist_v2, #fss_update_v2, #fss_logs_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
+#fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2, #fss_dns_v2, #fss_wblist_v2, #fss_update_v2, #fss_addons_v2, #fss_logs_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
 /* Scoped 4-theme design tokens for fancyss Vue 3 UI (ASUSWRT / ROG / TUF / TS·TX).
  * Strictly aligned with Module_tailscale.asp, Module_iconhub.asp, and ASUS SDN.asp (sdn_ROG.css / sdn_TUF.css).
  * 100% scoped under .fss-adv-shunt and .fss-modal-portal so zero CSS rules leak into legacy Module_shadowsocks.asp.

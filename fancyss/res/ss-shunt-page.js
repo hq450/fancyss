@@ -3,7 +3,7 @@
 (function (w, d) {
 	'use strict';
 	var revision = 's06.1', owner = 'checking', editor, bridge, loading, assetLoading, assetsReady = false;
-	var active = false, accountMounted = false, shuntMounted = false, groupsMounted = false, nodesMounted = false, dnsMounted = false, wblistMounted = false, updateMounted = false, logsMounted = false, nodeModalMounted = false, visible = false, currentTab = -1, timer, idleTimer = null, nodesSyncTimer = null, generation = 0, polling = false;
+	var active = false, accountMounted = false, shuntMounted = false, groupsMounted = false, nodesMounted = false, dnsMounted = false, wblistMounted = false, updateMounted = false, addonsMounted = false, logsMounted = false, nodeModalMounted = false, visible = false, currentTab = -1, timer, idleTimer = null, nodesSyncTimer = null, generation = 0, polling = false;
 	var monitorWs = null, wsReadyOnce = false;
 	var queued = false;
 	var touched = {}, initial = {}, requested = false;
@@ -39,11 +39,11 @@
 		}
 	}
 	function notice(text) {
-		['fss_account_message', 'fss_shunt_message', 'fss_groups_message', 'fss_nodes_message', 'fss_dns_message', 'fss_wblist_message', 'fss_update_message', 'fss_logs_message'].forEach(function (id) {
+		['fss_account_message', 'fss_shunt_message', 'fss_groups_message', 'fss_nodes_message', 'fss_dns_message', 'fss_wblist_message', 'fss_update_message', 'fss_addons_message', 'fss_logs_message'].forEach(function (id) {
 			var box = el(id);
 			if (box) { box.textContent = text; box.style.display = text ? '' : 'none'; }
 		});
-		if (text && !visible && currentTab !== 0 && currentTab !== 1 && currentTab !== 3 && currentTab !== 4 && currentTab !== 7 && currentTab !== 10 && w.layer) w.layer.msg(text);
+		if (text && !visible && currentTab !== 0 && currentTab !== 1 && currentTab !== 3 && currentTab !== 4 && currentTab !== 7 && currentTab !== 9 && currentTab !== 10 && w.layer) w.layer.msg(text);
 	}
 	function readHttp(view) {
 		return new Promise(function (resolve, reject) {
@@ -110,7 +110,7 @@
 	}
 	function watched(input) {
 		return input && /^(ss_basic_|ssconf_basic_node$|ss_wan_|ss_failover_|ss_reboot_)/.test(input.id) &&
-			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6') && !input.closest('#fss_groups_v2') && !input.closest('#fss_nodes_v2') && !input.closest('#fss_account_v2') && !input.closest('#fss_dns_v2') && !input.closest('#fss_wblist_v2') && !input.closest('#fss_update_v2') && !input.closest('#fss_logs_v2') && !input.closest('.fss-modal-portal');
+			!/^(button|submit|reset)$/.test(input.type) && !input.closest('#tablet_6') && !input.closest('#fss_groups_v2') && !input.closest('#fss_nodes_v2') && !input.closest('#fss_account_v2') && !input.closest('#fss_dns_v2') && !input.closest('#fss_wblist_v2') && !input.closest('#fss_update_v2') && !input.closest('#fss_addons_v2') && !input.closest('#fss_logs_v2') && !input.closest('.fss-modal-portal');
 	}
 	function changed() {
 		return Object.keys(touched).some(function (id) {
@@ -262,7 +262,7 @@
 	}
 	function cssMatches(app) {
 		if (!w.getComputedStyle) return true;
-		var root = el('fss_shunt_v2') || el('fss_groups_v2') || el('fss_nodes_v2') || el('fss_account_v2') || el('fss_dns_v2') || el('fss_wblist_v2') || el('fss_update_v2') || el('fss_logs_v2');
+		var root = el('fss_shunt_v2') || el('fss_groups_v2') || el('fss_nodes_v2') || el('fss_account_v2') || el('fss_dns_v2') || el('fss_wblist_v2') || el('fss_update_v2') || el('fss_addons_v2') || el('fss_logs_v2');
 		if (!root) return true;
 		var cs = w.getComputedStyle(root);
 		if (cs.getPropertyValue('--fss-page-revision').trim() !== revision) return false;
@@ -291,7 +291,7 @@
 		if (assetLoading) return assetLoading;
 		assetLoading = Promise.all([
 			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.14')
+			asset('script', '/res/app/shunt-v2.js?v=3.6.12-s06.16')
 		]).then(function () {
 			var app = w.FssShuntV2;
 			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
@@ -683,7 +683,15 @@
 			saveSubscriptionProfile: function (p) { return h().saveSubscriptionProfile ? h().saveSubscriptionProfile(p) : Promise.resolve({ ok: false }); },
 			deleteSubscriptionProfile: function (id) { return h().deleteSubscriptionProfile ? h().deleteSubscriptionProfile(id) : Promise.resolve({ ok: false }); },
 			runSubscriptionTask: function (opts) { return h().runSubscriptionTask ? h().runSubscriptionTask(opts) : Promise.resolve({ ok: false }); },
-			loadLog: function (view, cbs) { return h().loadLog ? h().loadLog(view, cbs) : function () {}; }
+			loadLog: function (view, cbs) { return h().loadLog ? h().loadLog(view, cbs) : function () {}; },
+			getAddonsSnapshot: function () { return h().getAddonsSnapshot ? h().getAddonsSnapshot() : null; },
+			exportBackup: function (kind) { return h().exportBackup ? h().exportBackup(kind) : Promise.resolve({ ok: false }); },
+			packPlugin: function () { return h().packPlugin ? h().packPlugin() : Promise.resolve({ ok: false }); },
+			restoreBackupFile: function (file, kind) { return h().restoreBackupFile ? h().restoreBackupFile(file, kind) : Promise.resolve({ ok: false }); },
+			resetAllConfig: function () { return h().resetAllConfig ? h().resetAllConfig() : Promise.resolve({ ok: false }); },
+			saveRebootCron: function (sched) { return h().saveRebootCron ? h().saveRebootCron(sched) : Promise.resolve({ ok: false }); },
+			saveAddonsUiPref: function (key, val) { return h().saveAddonsUiPref ? h().saveAddonsUiPref(key, val) : Promise.resolve({ ok: false }); },
+			applyAddons: function (beh) { return h().applyAddons ? h().applyAddons(beh) : Promise.resolve({ ok: false }); }
 		};
 	}
 	function ensureBridge() {
@@ -805,23 +813,24 @@
 			: tabIdx === 3 ? dnsMounted
 			: tabIdx === 4 ? wblistMounted
 			: tabIdx === 7 ? updateMounted
+			: tabIdx === 9 ? addonsMounted
 			: tabIdx === 10 ? logsMounted
 			: shuntMounted;
 	}
 	function mountForTab(tabIdx) {
 		if (isTabMounted(tabIdx)) {
 			if (tabIdx === 0 || tabIdx === 1) syncNodes(true);
-			if (tabIdx === 0 || tabIdx === 3 || tabIdx === 4 || tabIdx === 7 || tabIdx === 10) {
+			if (tabIdx === 0 || tabIdx === 3 || tabIdx === 4 || tabIdx === 7 || tabIdx === 9 || tabIdx === 10) {
 				var ab = el('apply_button');
 				if (ab) ab.style.display = 'none';
 			}
 			if (tabIdx === 10 && typeof w.hide_log_switch_panel === 'function') w.hide_log_switch_panel();
-			if (tabIdx === 3 || tabIdx === 4 || tabIdx === 7 || tabIdx === 10) bumpPagesRefresh();
+			if (tabIdx === 3 || tabIdx === 4 || tabIdx === 7 || tabIdx === 9 || tabIdx === 10) bumpPagesRefresh();
 			activity();
 			return;
 		}
 		if (loading || owner === 'checking') return;
-		var loadLabels = { 0: '正在加载帐号设置…', 1: '正在加载节点管理…', 2: '正在加载节点分组…', 3: '正在加载 DNS 设定…', 4: '正在加载黑白名单…', 6: '正在加载高级分流…', 7: '正在加载更新管理…', 10: '正在加载日志查看器…' };
+		var loadLabels = { 0: '正在加载帐号设置…', 1: '正在加载节点管理…', 2: '正在加载节点分组…', 3: '正在加载 DNS 设定…', 4: '正在加载黑白名单…', 6: '正在加载高级分流…', 7: '正在加载更新管理…', 9: '正在加载附加功能…', 10: '正在加载日志查看器…' };
 		if (!assetsReady) notice(loadLabels[tabIdx] || '正在加载页面…');
 		loading = ensureAssets().then(function () {
 			var b = ensureBridge();
@@ -890,6 +899,18 @@
 				} else {
 					showLegacyTabFallback('fss_legacy_update_wrap', false, false);
 				}
+			} else if (tabIdx === 9) {
+				var targetAd = el('fss_addons_v2');
+				if (targetAd && typeof w.FssShuntV2.mountAddons === 'function') {
+					var legacyAd = el('fss_legacy_addons_wrap');
+					if (legacyAd) legacyAd.style.display = 'none';
+					var ab9 = el('apply_button');
+					if (ab9) ab9.style.display = 'none';
+					w.FssShuntV2.mountAddons(targetAd, b);
+					addonsMounted = true;
+				} else {
+					showLegacyTabFallback('fss_legacy_addons_wrap', true, false);
+				}
 			} else if (tabIdx === 10) {
 				var targetL = el('fss_logs_v2');
 				if (targetL && typeof w.FssShuntV2.mountLogs === 'function') {
@@ -910,7 +931,7 @@
 					shuntMounted = true;
 				}
 			}
-			active = accountMounted || shuntMounted || groupsMounted || nodesMounted || dnsMounted || wblistMounted || updateMounted || logsMounted;
+			active = accountMounted || shuntMounted || groupsMounted || nodesMounted || dnsMounted || wblistMounted || updateMounted || addonsMounted || logsMounted;
 			notice('');
 			if (visible && !canUseWsMonitor()) activity();
 		}).catch(function (error) {
@@ -919,6 +940,7 @@
 			if (tabIdx === 3) showLegacyTabFallback('fss_legacy_dns_wrap', true, false);
 			if (tabIdx === 4) showLegacyTabFallback('fss_legacy_wblist_wrap', true, false);
 			if (tabIdx === 7) showLegacyTabFallback('fss_legacy_update_wrap', false, false);
+			if (tabIdx === 9) showLegacyTabFallback('fss_legacy_addons_wrap', true, false);
 			if (tabIdx === 10) showLegacyTabFallback('fss_legacy_logs_wrap', false, true);
 			notice(error.message);
 		}).then(function () {
@@ -928,9 +950,9 @@
 			}
 		});
 	}
-	function mount() { mountForTab([0, 1, 2, 3, 4, 7, 10].indexOf(currentTab) !== -1 ? currentTab : 6); }
+	function mount() { mountForTab([0, 1, 2, 3, 4, 7, 9, 10].indexOf(currentTab) !== -1 ? currentTab : 6); }
 	function isVueTab(idx) {
-		return idx === 0 || idx === 1 || idx === 2 || idx === 3 || idx === 4 || idx === 6 || idx === 7 || idx === 10;
+		return idx === 0 || idx === 1 || idx === 2 || idx === 3 || idx === 4 || idx === 6 || idx === 7 || idx === 9 || idx === 10;
 	}
 	function inspect() {
 		owner='checking';
@@ -949,6 +971,7 @@
 			if (currentTab === 3) showLegacyTabFallback('fss_legacy_dns_wrap', true, false);
 			if (currentTab === 4) showLegacyTabFallback('fss_legacy_wblist_wrap', true, false);
 			if (currentTab === 7) showLegacyTabFallback('fss_legacy_update_wrap', false, false);
+			if (currentTab === 9) showLegacyTabFallback('fss_legacy_addons_wrap', true, false);
 			if (currentTab === 10) showLegacyTabFallback('fss_legacy_logs_wrap', false, true);
 			notice(error.message);
 		});
@@ -958,7 +981,7 @@
 		visible = (index === 6 || index === 2);
 		if (!visible) {
 			activity();
-			if (index === 0 || index === 1 || index === 3 || index === 4 || index === 7 || index === 10) {
+			if (index === 0 || index === 1 || index === 3 || index === 4 || index === 7 || index === 9 || index === 10) {
 				if (owner === 'protected') inspect();
 				else mountForTab(index);
 			}
@@ -1038,7 +1061,7 @@
 		d.addEventListener('change',track,true);
 		d.addEventListener('input',track,true);
 		d.addEventListener('visibilitychange',activity);
-		['show_btn0', 'show_btn1', 'show_btn2', 'show_btn3', 'show_btn4', 'show_btn6', 'show_btn7', 'show_btn10'].forEach(function (btnId) {
+		['show_btn0', 'show_btn1', 'show_btn2', 'show_btn3', 'show_btn4', 'show_btn6', 'show_btn7', 'show_btn9', 'show_btn10'].forEach(function (btnId) {
 			var tabBtn = el(btnId);
 			if (tabBtn && typeof tabBtn.addEventListener === 'function') {
 				var onIntent = function () { warmPrefetch(); };
@@ -1058,5 +1081,5 @@
 		}
 		startInspect();
 	}
-	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,readJsonView:read,invalidate:invalidatePrefetch,syncNodes:syncNodes,openNodeModal:openNodeModal,openQrModal:openQrModal,openXrayUpdateModal:openXrayUpdateModal,openDnsCacheModal:openDnsCacheModal,openRulesDetailModal:openRulesDetailModal,openSubLogModal:openSubLogModal,patchSubLogModal:patchSubLogModal,bumpPagesRefresh:bumpPagesRefresh,isNodesMounted:function(){return nodesMounted;},isAccountMounted:function(){return accountMounted;},isDnsMounted:function(){return dnsMounted;},isWblistMounted:function(){return wblistMounted;},isUpdateMounted:function(){return updateMounted;},isLogsMounted:function(){return logsMounted;}};
+	w.fssShuntPage={init:init,tab:tab,save:save,remove:remove,refuse:refuse,ready:ready,readJsonView:read,invalidate:invalidatePrefetch,syncNodes:syncNodes,openNodeModal:openNodeModal,openQrModal:openQrModal,openXrayUpdateModal:openXrayUpdateModal,openDnsCacheModal:openDnsCacheModal,openRulesDetailModal:openRulesDetailModal,openSubLogModal:openSubLogModal,patchSubLogModal:patchSubLogModal,bumpPagesRefresh:bumpPagesRefresh,isNodesMounted:function(){return nodesMounted;},isAccountMounted:function(){return accountMounted;},isDnsMounted:function(){return dnsMounted;},isWblistMounted:function(){return wblistMounted;},isUpdateMounted:function(){return updateMounted;},isAddonsMounted:function(){return addonsMounted;},isLogsMounted:function(){return logsMounted;}};
 })(window,document);
