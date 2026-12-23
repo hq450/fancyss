@@ -139,6 +139,14 @@ test('ROG & TUF use transparent card surfaces while keeping modals opaque, and a
   for (const hk of ['status_check', 'latency_furl', 'latency_curl', 'latency_auto']) {
     assert.ok(getHintContent(hk)?.title, `Missing hint ${hk}`);
   }
+
+  // Scheme B promo bar tokens exist across all 4 skins + SOCKS5 / 链式代理 + scroll_line threshold
+  assert.equal((tokens.match(/--fss-promo-gold:/g) || []).length, 4, 'All 4 skins must define --fss-promo-gold');
+  assert.equal((tokens.match(/--fss-promo-link:/g) || []).length, 4, 'All 4 skins must define --fss-promo-link');
+  const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
+  for (const token of ['SOCKS5', '链式代理', 'visibleScrollLines', 'shouldScrollAds', 'scrollPaused']) {
+    assert(shellSrc.includes(token), `AppShell.vue missing Scheme B promo token: ${token}`);
+  }
 });
 
 // 4. Diagnostic Dashboard parser, sharing sanitizer & standalone HTML exporter

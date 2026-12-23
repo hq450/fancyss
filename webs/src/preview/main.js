@@ -41,6 +41,14 @@ function seedPreviewShellState(b) {
   shellState.status.foreignIpv6Text = '国外IPv6 - 【2026-12-23 10:00:00】 ✓ 74 ms';
   shellState.status.chinaText = '国内连接 - 【2026-12-23 10:00:00】 ✓ 14 ms';
   shellState.notices.enabled = true;
+  shellState.notices.fixedItems = [];
+  shellState.notices.scrollLines = 2;
+  shellState.notices.scrollMs = 4000;
+  shellState.notices.scrollItems = [
+    { id: 'msg_3', html: "📺 广告：ChatGPT Plus、Netflix、Disney+、Spotify、YouTube等会员账号合租，输入优惠码: <i>fancyss</i> 享95折优惠，<a href='https://nf.video/9QQkT' target='_blank'>🛒<em>点此购买</em>🛒</a>" },
+    { id: 'msg_4', html: "✈️ 广告：fancyss高速机场推荐：<a href='https://123s.co/#/register?code=yf6ozeEO' target='_blank'><i>ssLinks</i></a> | 性价比全中转机场 / 90+多国线路 / udp支持 / 流媒体解锁。<a href='https://123s.co/#/register?code=yf6ozeEO' target='_blank'>🛒<em>点此购买，9折优惠码: <i>fancyss</i></em>🛒</a>" },
+    { id: 'msg_5', html: "🚀 广告：fancyss合作top机场：<i>Nexitally/奶昔</i> | 全中转机场 / 优质线路资源 / 支持udp / 解锁流媒体，ChatGPT。<a href='https://nexitally.com/?PartnerCode=af8f126dd490446e80737444dd0064f6' target='_blank'>🛒<em>点此注册购买</em>🛒</a>" },
+  ];
   if (!shellState.userSwitchedTab) shellState.activeTab = 6;
 }
 

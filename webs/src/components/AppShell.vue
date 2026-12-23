@@ -97,37 +97,94 @@ const chinaStatusClass = computed(() => {
   return 'is-wait';
 });
 
-// Scrolling promo ticker with hover pause
-const scrollIdx = ref(0);
+// Scheme B: Protocol links + smooth vertical promo ticker (scroll whenever matched > scroll_line)
+const PROMO_ROW_HEIGHT = 23;
+const introProtocols = computed(() => {
+  const list = [
+    { name: 'SS', url: 'https://github.com/shadowsocks/shadowsocks-libev' },
+    { name: 'SSR', url: 'https://github.com/shadowsocksrr/shadowsocksr-libev' },
+    { name: 'V2ray', url: 'https://github.com/v2fly/v2ray-core' },
+    { name: 'Xray', url: 'https://github.com/XTLS/xray-core' },
+    { name: 'Trojan', url: 'https://github.com/trojan-gfw/trojan' },
+  ];
+  if (!isLite.value) {
+    list.push(
+      { name: 'Naïve', url: 'https://github.com/klzgrad/naiveproxy' },
+      { name: 'TUIC', url: 'https://github.com/EAimTY/tuic' }
+    );
+  }
+  list.push(
+    { name: 'Hysteria2', url: 'https://v2.hysteria.network/' },
+    { name: 'AnyTLS', url: 'https://github.com/anytls/anytls-go' },
+    { name: 'SOCKS5', url: '' },
+    { name: '链式代理', url: '' }
+  );
+  return list;
+});
+
+const scrollQueue = ref([]);
+const scrollStepIdx = ref(0);
+const scrollAnimating = ref(false);
 const scrollPaused = ref(false);
 let scrollTimer = null;
+let scrollAnimTimer = null;
 
-function startPromoTicker() {
-  if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; }
+const visibleScrollLines = computed(() => {
   const items = shellState.notices.scrollItems || [];
-  if (items.length <= 2) return;
-  scrollTimer = setInterval(() => {
-    if (scrollPaused.value) return;
-    const len = (shellState.notices.scrollItems || []).length;
-    if (len > 2) scrollIdx.value = (scrollIdx.value + 1) % len;
-  }, shellState.notices.scrollMs || 5000);
+  if (!items.length) return 0;
+  const cfg = Math.max(1, Number(shellState.notices.scrollLines) || 1);
+  return Math.min(items.length, cfg);
+});
+
+const shouldScrollAds = computed(() => {
+  const items = shellState.notices.scrollItems || [];
+  return items.length > visibleScrollLines.value && visibleScrollLines.value > 0;
+});
+
+const hasNoticeAds = computed(() =>
+  shellState.notices.enabled &&
+  ((shellState.notices.fixedItems && shellState.notices.fixedItems.length > 0) ||
+    (shellState.notices.scrollItems && shellState.notices.scrollItems.length > 0))
+);
+
+function stopPromoTicker() {
+  if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; }
+  if (scrollAnimTimer) { clearTimeout(scrollAnimTimer); scrollAnimTimer = null; }
+  scrollAnimating.value = false;
 }
 
-watch(() => shellState.notices.scrollItems.length, () => {
-  scrollIdx.value = 0;
-  startPromoTicker();
-});
-
-const visibleScrollItems = computed(() => {
+function startPromoTicker() {
+  stopPromoTicker();
   const items = shellState.notices.scrollItems || [];
-  if (items.length <= 2) return items;
-  const count = Math.min(items.length, Math.max(1, shellState.notices.scrollLines || 1));
-  const out = [];
-  for (let i = 0; i < count; i++) {
-    out.push(items[(scrollIdx.value + i) % items.length]);
-  }
-  return out;
-});
+  scrollQueue.value = items.slice();
+  scrollStepIdx.value = 0;
+  if (!shouldScrollAds.value) return;
+  const interval = Math.max(1500, Number(shellState.notices.scrollMs) || 5000);
+  scrollTimer = setInterval(() => {
+    if (scrollPaused.value || scrollQueue.value.length <= visibleScrollLines.value) return;
+    scrollAnimating.value = true;
+    scrollAnimTimer = setTimeout(() => {
+      scrollAnimTimer = null;
+      if (scrollQueue.value.length > 1) {
+        scrollQueue.value = [...scrollQueue.value.slice(1), scrollQueue.value[0]];
+        scrollStepIdx.value = (scrollStepIdx.value + 1) % scrollQueue.value.length;
+      }
+      scrollAnimating.value = false;
+    }, 500);
+  }, interval);
+}
+
+watch(
+  () => [
+    (shellState.notices.scrollItems || []).map((x) => x.id).join(','),
+    shellState.notices.scrollLines,
+    shellState.notices.scrollMs,
+  ],
+  () => {
+    startPromoTicker();
+  },
+  { immediate: true }
+);
 
 function onSelectTab(id) {
   switchTab(id);
@@ -155,7 +212,7 @@ onMounted(() => {
   startPromoTicker();
 });
 onBeforeUnmount(() => {
-  if (scrollTimer) clearInterval(scrollTimer);
+  stopPromoTicker();
   if (detachStore) detachStore();
 });
 </script>
@@ -195,33 +252,54 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <!-- 2. Notice & Announcement Strip -->
-    <section v-if="shellState.notices.enabled" class="fss-shell-promo">
-      <div class="fss-shell-promo-line">
-        <FssIcon name="bell" :size="13" class="fss-shell-promo-ic" />
-        <span class="fss-shell-promo-text">
-          支持协议：SS / SSR / VMess / VLESS / Trojan<template v-if="!isLite"> / Naïve / TUIC</template> / Hysteria2 / AnyTLS / SOCKS5 / 链式代理 ·
-          <a href="https://t.me/xbchat" target="_blank" rel="noopener noreferrer">Telegram 交流群 ↗</a>
-        </span>
+    <!-- 2. Scheme B: Dual-Layer Compact Protocol Intro & Smooth-Scrolling Notice/Promo Bar -->
+    <section class="fss-shell-promo">
+      <div class="fss-promo-top">
+        <div class="fss-promo-protos" :title="'支持协议：' + introProtocols.map((p) => p.name).join(' / ')">
+          <span class="fss-promo-lbl">📌 支持协议：</span>
+          <template v-for="(p, idx) in introProtocols" :key="p.name">
+            <span v-if="idx > 0" class="fss-promo-sep">/</span>
+            <a v-if="p.url" :href="p.url" target="_blank" rel="noopener noreferrer" class="fss-promo-plink">{{ p.name }}</a>
+            <span v-else class="fss-promo-ptext">{{ p.name }}</span>
+          </template>
+        </div>
+        <div class="fss-promo-right">
+          <span v-if="shouldScrollAds && shellState.notices.enabled" class="fss-promo-ind">
+            {{ scrollPaused ? '暂停' : `${scrollStepIdx + 1}/${scrollQueue.length}` }}
+          </span>
+          <a href="https://t.me/xbchat" target="_blank" rel="noopener noreferrer" class="fss-promo-tg">
+            Telegram 交流群 ↗
+          </a>
+        </div>
       </div>
-      <div
-        v-for="item in shellState.notices.fixedItems"
-        :key="item.id"
-        class="fss-shell-promo-remote"
-        v-html="item.html"
-      ></div>
-      <div
-        v-if="visibleScrollItems.length"
-        class="fss-shell-promo-scroll"
-        @mouseenter="scrollPaused = true"
-        @mouseleave="scrollPaused = false"
-      >
+
+      <div v-if="hasNoticeAds" class="fss-promo-ads">
         <div
-          v-for="item in visibleScrollItems"
+          v-for="item in shellState.notices.fixedItems"
           :key="item.id"
-          class="fss-shell-promo-remote"
+          class="fss-promo-row fss-promo-html"
           v-html="item.html"
         ></div>
+        <div
+          v-if="scrollQueue.length"
+          class="fss-promo-viewport"
+          :style="{ height: `${visibleScrollLines * PROMO_ROW_HEIGHT}px` }"
+          @mouseenter="scrollPaused = true"
+          @mouseleave="scrollPaused = false"
+        >
+          <div
+            class="fss-promo-track"
+            :class="{ 'is-animating': scrollAnimating }"
+            :style="{ transform: scrollAnimating ? `translateY(-${PROMO_ROW_HEIGHT}px)` : 'translateY(0)' }"
+          >
+            <div
+              v-for="item in scrollQueue"
+              :key="item.id"
+              class="fss-promo-row fss-promo-html"
+              v-html="item.html"
+            ></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -442,45 +520,144 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 
-/* 2. Notice & Promo Strip */
+/* 2. Scheme B: Dual-Layer Compact Protocol Intro & Smooth-Scrolling Promo Bar */
 .fss-shell-promo {
-  padding: 7px 11px;
+  padding: 5px 9px;
   border-radius: var(--fss-radius);
   border: 1px solid var(--fss-border);
   background: var(--fss-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--fss-text-2);
 }
 
-.fss-shell-promo-line {
+.fss-promo-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  line-height: 1.45;
+  height: 23px;
+  line-height: 23px;
+  white-space: nowrap;
 }
 
-.fss-shell-promo-ic {
-  color: var(--fss-brand-text);
-  flex-shrink: 0;
+.fss-promo-protos {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.8px;
 }
 
-.fss-shell-promo a,
-.fss-shell-promo :deep(a) {
-  color: var(--fss-brand-text);
+.fss-promo-lbl {
+  color: var(--fss-text-3);
+  margin-right: 2px;
+}
+
+.fss-promo-plink {
+  color: var(--fss-text);
   text-decoration: none;
 }
 
-.fss-shell-promo a:hover,
-.fss-shell-promo :deep(a:hover) {
+.fss-promo-plink:hover {
+  color: var(--fss-promo-link);
   text-decoration: underline;
 }
 
-.fss-shell-promo-remote {
-  line-height: 1.5;
-  padding-left: 19px;
+.fss-promo-ptext {
+  color: var(--fss-text);
+}
+
+.fss-promo-sep {
+  color: var(--fss-text-3);
+  opacity: 0.45;
+  margin: 0 2px;
+}
+
+.fss-promo-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.fss-promo-ind {
+  font-size: 10px;
+  font-family: var(--fss-mono);
+  color: var(--fss-text-3);
+  padding: 0 5px;
+  line-height: 16px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+}
+
+.fss-promo-tg {
+  color: var(--fss-brand-text);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 10.8px;
+  flex: none;
+}
+
+.fss-promo-tg:hover {
+  text-decoration: underline;
+}
+
+.fss-promo-ads {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--fss-border);
+}
+
+.fss-promo-viewport {
+  overflow: hidden;
+  position: relative;
+}
+
+.fss-promo-track {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+}
+
+.fss-promo-track.is-animating {
+  transition: transform 0.48s cubic-bezier(0.22, 0.85, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fss-promo-track.is-animating {
+    transition: none;
+  }
+}
+
+.fss-promo-row {
+  flex: none;
+  height: 23px;
+  line-height: 23px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fss-promo-html :deep(i) {
+  color: var(--fss-promo-gold);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.fss-promo-html :deep(em) {
+  color: var(--fss-promo-link);
+  font-style: normal;
+}
+
+.fss-promo-html :deep(a) {
+  color: var(--fss-promo-link);
+  text-decoration: none;
+}
+
+.fss-promo-html :deep(a:hover) {
+  text-decoration: underline;
 }
 
 /* 3. Hero Master Switch & Live Status Card */

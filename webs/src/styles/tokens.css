@@ -46,6 +46,8 @@
   --fss-accent-2: #2279c9;
   --fss-accent-soft: var(--fss-brand-soft);
   --fss-accent-text: var(--fss-brand-text);
+  --fss-promo-gold: #ffcc00;
+  --fss-promo-link: #00ffe4;
 
   /* 2. Stable Network Action Semantics */
   --fss-proxy: #4cb5ff;
@@ -153,6 +155,8 @@
   --fss-direct-soft: rgba(0, 214, 143, 0.15);
   --fss-direct-border: rgba(0, 214, 143, 0.40);
   --fss-direct-text: #52dfae;
+  --fss-promo-gold: #ffcc00;
+  --fss-promo-link: #00ffe4;
 
   --fss-radius: 0px;
   --fss-radius-sm: 2px;
@@ -206,6 +210,8 @@
   --fss-direct-soft: rgba(52, 211, 153, 0.15);
   --fss-direct-border: rgba(110, 223, 194, 0.40);
   --fss-direct-text: #6edfc2;
+  --fss-promo-gold: #ffbf47;
+  --fss-promo-link: #00e5ff;
 
   --fss-radius: 0px;
   --fss-radius-sm: 2px;
@@ -254,6 +260,8 @@
   --fss-direct-soft: rgba(46, 217, 195, 0.16);
   --fss-direct-border: rgba(46, 217, 195, 0.44);
   --fss-direct-text: #56e4b4;
+  --fss-promo-gold: #ffd452;
+  --fss-promo-link: #56f0db;
 
   --fss-radius: 4px;
   --fss-radius-sm: 3px;
