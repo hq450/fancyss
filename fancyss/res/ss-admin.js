@@ -293,8 +293,9 @@ function fssAdminSessionHint() {
 
 // The initial RPC acknowledges admission. Only the matching worker can report completion.
 var fssApplyPending = false;
-function fssApplySettings(action, fields, requestedTarget) {
-	if (typeof window !== "undefined" && window.fssShuntPage && (action === "start" || action === "start_shunt_hot") && window.fssShuntPage.save()) return;
+function fssApplySettings(action, fields, requestedTarget, opts) {
+	var bypassShunt = opts && opts.bypassShuntSave === true;
+	if (!bypassShunt && typeof window !== "undefined" && window.fssShuntPage && (action === "start" || action === "start_shunt_hot") && window.fssShuntPage.save()) return;
 	if (fssApplyPending) return;
 	fssApplyPending = true;
 	submit_flag = "1";

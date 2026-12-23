@@ -1936,7 +1936,7 @@ export function save(opts = {}) {
   const action = enableVal === '1' ? 'start' : 'stop';
 
   if (typeof w.fssApplySettings === 'function') {
-    w.fssApplySettings(action, post_dbus, targetNodeName);
+    w.fssApplySettings(action, post_dbus, targetNodeName, options.bypassShuntSave ? { bypassShuntSave: true } : undefined);
   }
   return true;
 }
