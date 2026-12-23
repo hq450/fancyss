@@ -15,7 +15,19 @@
 <link rel="stylesheet" type="text/css" href="/res/softcenter.css">
 <link rel="stylesheet" type="text/css" href="/res/flag-emoji.css">
 <style type="text/css">
-#FormTitle { table-layout: fixed; }
+#FormTitle {
+	table-layout: fixed;
+	border: 0 !important;
+	border-collapse: separate;
+	border-spacing: 0;
+	background: transparent !important;
+	border-radius: 12px !important;
+}
+#FormTitle > tbody > tr > td,
+#FormTitle > tr > td {
+	border-radius: 12px;
+	background-clip: padding-box;
+}
 #app[skin="ROG"] { background-color: #0b070e; }
 #app[skin="TUF"] { background-color: #0e0e10; }
 #app[skin="TS"], #app[skin="TX"] { background-color: #060c10; }
