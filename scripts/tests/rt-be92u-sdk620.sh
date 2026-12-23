@@ -265,4 +265,33 @@ if [ -s "$lm_dir/modprobe.log" ]; then
 	exit 1
 fi
 
-echo "rt-be92u-sdk620.sh passed all 30 platform_test, fss_restore_host, and host_load_modules checks."
+# 6. Verify ss_shunt_engine.sh upstreams() never falls back to 127.0.0.1#53 (dnsmasq loop on clean install)
+up_dir="$tmp/up"
+mkdir -p "$up_dir"
+sed -n '/^upstreams() {/,/^}/p' "$repo/fancyss/ss/ss_shunt_engine.sh" >"$up_dir/fn.sh"
+up_wan=$($shell_bin -c "
+	dbus() { return 0; }
+	fss_wan_refresh() { return 0; }
+	fss_wan_dns_upstream() { echo 192.168.3.1; }
+	. '$up_dir/fn.sh'
+	upstreams china
+")
+[ "$up_wan" = "udp://192.168.3.1,udp://223.5.5.5" ] || { echo "FAIL upstreams wan: $up_wan" >&2; exit 1; }
+up_loop=$($shell_bin -c "
+	dbus() { return 0; }
+	fss_wan_refresh() { return 0; }
+	fss_wan_dns_upstream() { echo 127.0.0.1; }
+	. '$up_dir/fn.sh'
+	upstreams china
+")
+[ "$up_loop" = "udp://223.5.5.5" ] || { echo "FAIL upstreams loopback guard: $up_loop" >&2; exit 1; }
+
+# 7. Verify install.sh async background helpers close FD 5 (fss-lifecycle.lock)
+for fn in restart_websocketd_async schedule_websocketd_after_self_update restart_status_runtime_async; do
+	sed -n "/^${fn}() {/,/^}/p" "$repo/fancyss/install.sh" | grep -Fq '5>&-' || {
+		echo "FAIL install.sh ${fn} missing 5>&- close" >&2
+		exit 1
+	}
+done
+
+echo "rt-be92u-sdk620.sh passed all 35 platform_test, fss_restore_host, host_load_modules, upstreams, and FD5 checks."

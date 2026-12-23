@@ -19,7 +19,7 @@ fancyss Changelog
    - add	订阅更新接入高级分流联动：同步机场订阅后自动比对变更节点与分流引用，存在受影响规则时在订阅日志中无缝接续重新编译配置并原地热重载生效，消除订阅换域名/换节点后的手动重启与配置锁死问题。
 
   核心性能、网络兼容与稳定性修复
-   - add	新增对 RT-BE92U 最新固件（102.10+ / Broadcom SDK 6.2.0 / Linux 5.15 / AArch64 / `iptables 1.8.11 legacy`）的兼容支持：`install.sh` 开放 RT-BE92U 5.15 内核安装 `fancyss_hnd_v8`（full/lite）并拒绝不兼容的 32 位 `hnd` 及其他架构包，同时兼容新版共享 `libxt_REDIRECT.so` 的 IPv6 REDIRECT 能力检测并前置模块化 `xt_TPROXY`/`xt_socket`/`xt_comment` 加载顺序，避免 5.15 固件误关 IPv6 透明代理。
+   - add	新增对 RT-BE92U 最新固件（102.10+ / Broadcom SDK 6.2.0 / Linux 5.15 / AArch64 / `iptables 1.8.11 legacy`）的兼容支持：`install.sh` 开放 RT-BE92U 5.15 内核安装 `fancyss_hnd_v8`（full/lite）并拒绝不兼容的 32 位 `hnd` 及其他架构包，同时兼容新版共享 `libxt_REDIRECT.so` 的 IPv6 REDIRECT 能力检测并前置模块化 `xt_TPROXY`/`xt_socket`/`xt_comment` 加载顺序，避免 5.15 固件误关 IPv6 透明代理；同步修复全新安装未保存 DNS 设定时 ChinaDNS-NG 缺省 `china-dns` 回落 `127.0.0.1#53` 导致与 `dnsmasq` 形成回环，以及首次安装后台拉起 `websocketd` / `status-tool` 继承 FD 5 锁句柄导致后续重复/增量升级误报「无法保存安装前的恢复副本」的问题。
    - perf	升级 `node-tool` 至 `v0.1.66`（引入 musl 标准 SHA-256 与轻量化路径，大幅压缩配置暂存与分流应用耗时），深度精简 `ssconfig.sh` 与热路径 `jq` 子进程开销；前端高级分流与节点通信全面切换为纯 WebSocket 鉴权（WS 不可用时自动回退 HTTP）、两阶段首帧极速传输、gzip 去重压缩及空闲预加载缓存，显著提升首屏渲染与切换响应速度。
    - fix	恢复经典 `SHADOWSOCKS` / `SHADOWSOCKS6` iptables 链名与可读性更高的 `fss_*` ipset 集合命名（便于第三方插件识别插入顺序），修复 Tailscale 移动客户端经路由器出口节点访问海外流量无法命中代理的问题，并支持对经 `tailscale0` 接入的终端单独配置高级分流策略。
    - fix	修复通过顶部主开关关闭插件再重新开启（或重启插件）后，不刷新页面状态下国内外连通性探测一直停留在 `Waiting` 的问题，统一状态探测生命周期随 DBus 状态刷新自动重建与回收。

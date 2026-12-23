@@ -219,7 +219,7 @@ restart_websocketd_async() {
 		rm -f "$0" >/dev/null 2>&1
 	EOF
 	chmod +x "${helper}" >/dev/null 2>&1
-	sh "${helper}" >/dev/null 2>&1 &
+	sh "${helper}" </dev/null >/dev/null 2>&1 5>&- &
 }
 
 schedule_websocketd_after_self_update() {
@@ -283,7 +283,7 @@ schedule_websocketd_after_self_update() {
 	EOF
 	chmod +x "${helper}" >/dev/null 2>&1
 	date +%s 2>/dev/null > /tmp/fancyss_pending_websocketd_restart
-	sh "${helper}" >/dev/null 2>&1 &
+	sh "${helper}" </dev/null >/dev/null 2>&1 5>&- &
 }
 
 handle_websocketd_after_install() {
@@ -391,7 +391,7 @@ restart_status_runtime_async() {
 		rm -f "$0" >/dev/null 2>&1
 	EOF
 	chmod +x "${helper}" >/dev/null 2>&1
-	sh "${helper}" >/dev/null 2>&1 &
+	sh "${helper}" </dev/null >/dev/null 2>&1 5>&- &
 }
 
 report_install_migration_progress() {

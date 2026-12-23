@@ -301,7 +301,16 @@ upstreams() {
 		result="$result${result:+,}$entry"
 	done
 	if [ -z "$result" ]; then
-		if [ "$role" = china ]; then result=udp://127.0.0.1#53; else result=tcp://8.8.8.8;fi
+		if [ "$role" = china ]; then
+			fss_wan_refresh >/dev/null 2>&1 || :
+			opt=$(fss_wan_dns_upstream 1 2>/dev/null) || opt=""
+			case "$opt" in ""|127.*|::1) opt=223.5.5.5 ;; esac
+			case "$opt" in *:*) case "$opt" in *:*:*) : ;; *) opt="${opt%:*}#${opt##*:}" ;; esac ;; esac
+			result="udp://$opt"
+			[ "$opt" = "223.5.5.5" ] || result="$result,udp://223.5.5.5"
+		else
+			result="tcp://8.8.8.8,tcp://1.1.1.1"
+		fi
 	fi
 	printf '%s\n' "$result"
 }
