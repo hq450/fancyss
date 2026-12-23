@@ -257,15 +257,22 @@ await testAsync('createFssUi manages toasts, hot-reload progress, confirm dialog
   api.closeDialog(true);
   assert.equal(await p, true);
 
-  api.openLogModal({ title: '重启插件', text: 'line1', running: true });
+  let finishCalled = 0;
+  api.openLogModal({ title: '重启插件', text: 'line1', running: true, onFinish() { finishCalled++; } });
   assert.equal(api.isLogOpen(), true);
   api.appendLogText('line2');
   assert.equal(api.getLogText(), 'line1\nline2');
   api.finishLogModal({ unchanged: true });
+  assert.equal(finishCalled, 1);
   assert.equal(uiState.logModal.running, false);
   assert.equal(uiState.logModal.unchanged, true);
   api.closeLogModal();
   assert.equal(api.isLogOpen(), false);
+
+  // Status engine auto-resumes polling on DBus refresh after stop -> start / restart
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes('sync_status_polling_after_dbus_refresh'), 'host.js must re-sync live status polling on DBus refresh');
+  assert(hostSrc.includes('clear_back_status_poll_timer'), 'host.js must track and clear failover status poll timers');
 
   api.openProcStatus();
   api.setProcStatusText('ok');

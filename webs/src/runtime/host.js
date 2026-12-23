@@ -188,8 +188,10 @@ let statusFrontPending = false;
 let statusFrontHttpPending = false;
 let statusFrontHasValidPayload = false;
 let statusFrontPollTimer = null;
+let statusBackPollTimer = null;
 let statusFrontWsWatchdog = null;
 let statusHeartbeatAckPending = false;
+let statusEngineModeKey = '';
 
 let wswt = null;
 let batch_test_running = false;
@@ -1439,6 +1441,7 @@ export function refresh_dbss(cb) {
       refresh_fss_bundle(() => {
         generate_node_info();
         notify_vue_nodes_sync(true);
+        sync_status_polling_after_dbus_refresh();
         if (typeof cb === 'function') cb(true);
       });
     },
@@ -1500,6 +1503,7 @@ export function get_dbus_data(cb) {
         if (!versionFetched) { versionFetched = true; version_show(); }
         if (!messageFetched) { messageFetched = true; message_show(); }
         notify_vue_nodes_sync(true);
+        sync_status_polling_after_dbus_refresh();
         if (typeof cb === 'function') cb(true);
       }
     },
@@ -1921,6 +1925,9 @@ export function save(opts = {}) {
     if (clearFields) Object.assign(dbus, clearFields);
   }
 
+  stop_front_status_runtime();
+  statusFrontHasValidPayload = false;
+  shellState.status.hasValidPayload = false;
   set_ss_status_waiting('Waiting....');
 
   const post_dbus = compfilter(get_compare_store(), dbus);
@@ -1962,6 +1969,9 @@ export function toggleMasterEnable(nextEnabled) {
 export function restartPlugin() {
   if (!shellState.enabled) return false;
   if (typeof w.fssApplySettings === 'function') {
+    stop_front_status_runtime();
+    statusFrontHasValidPayload = false;
+    shellState.status.hasValidPayload = false;
     set_ss_status_waiting('Waiting....');
     w.fssApplySettings('restart', {});
     return true;
@@ -2067,15 +2077,24 @@ function poll_text_file(opts) {
 
 export function showSSLoadingBar(metaOverride = null) {
   const meta = metaOverride || getActionProgressMeta(db_ss.ss_basic_action);
+  let refreshedAfterFinish = false;
   fssUi.openLogModal({
     title: meta.title,
     subtitle: meta.subtitle,
     text: '',
     running: true,
+    onFinish() {
+      refreshedAfterFinish = true;
+      get_dbus_data();
+    },
     onClose() {
       clear_text_file_poll_state('realtime_log');
       clear_realtime_log_start();
-      get_dbus_data();
+      if (!refreshedAfterFinish) {
+        get_dbus_data();
+      } else {
+        sync_status_polling_after_dbus_refresh();
+      }
     },
     onRestart() {
       if (typeof w.fssApplySettings === 'function') w.fssApplySettings('restart', {});
@@ -2195,6 +2214,10 @@ function clear_front_status_poll_timer() {
   if (statusFrontPollTimer) { clearTimeout(statusFrontPollTimer); statusFrontPollTimer = null; }
 }
 
+function clear_back_status_poll_timer() {
+  if (statusBackPollTimer) { clearTimeout(statusBackPollTimer); statusBackPollTimer = null; }
+}
+
 function clear_front_status_ws_watchdog() {
   if (statusFrontWsWatchdog) { clearTimeout(statusFrontWsWatchdog); statusFrontWsWatchdog = null; }
 }
@@ -2211,6 +2234,7 @@ function close_front_status_socket() {
 
 export function stop_front_status_runtime() {
   clear_front_status_poll_timer();
+  clear_back_status_poll_timer();
   clear_front_status_ws_watchdog();
   statusFrontPending = false;
   statusFrontHttpPending = false;
@@ -2238,7 +2262,8 @@ function finish_front_status_poll() {
   statusFrontHttpPending = false;
   status_front_ws_direct = false;
   clear_front_status_ws_watchdog();
-  schedule_next_front_status_poll(get_status_refresh_delay_ms());
+  const nextDelay = statusFrontHasValidPayload ? get_status_refresh_delay_ms() : 1500;
+  schedule_next_front_status_poll(nextDelay);
 }
 
 function handle_ss_status_heartbeat(showRefreshPrompt) {
@@ -2421,15 +2446,17 @@ function get_ss_status_front_websocket() {
 }
 
 function get_ss_status_back_websocket() {
+  clear_back_status_poll_timer();
   if (db_ss.ss_basic_enable !== '1') return;
   try {
     if (!wss || wss.readyState !== 1) { wss_open = 0; return; }
     wss.send('status-cache');
   } catch {}
-  if (wss_open === 1) setTimeout(get_ss_status_back_websocket, 1000);
+  if (wss_open === 1) statusBackPollTimer = setTimeout(get_ss_status_back_websocket, 1000);
 }
 
 function get_ss_status_back_httpd() {
+  clear_back_status_poll_timer();
   if (db_ss.ss_basic_enable !== '1') { set_ss_status_waiting('插件未开启'); return; }
   w.fssAdminFile({
     url: `/_temp/ss_status.txt?_=${Date.now()}`,
@@ -2441,7 +2468,7 @@ function get_ss_status_back_httpd() {
     success(res) { apply_ss_status(trimStr(res), true, true); },
     error() { set_ss_status_waiting('Waiting....'); },
   });
-  setTimeout(get_ss_status_back_httpd, 1500);
+  statusBackPollTimer = setTimeout(get_ss_status_back_httpd, 1500);
 }
 
 export function get_ss_status(useWs) {
@@ -2467,6 +2494,9 @@ export function get_ss_status(useWs) {
 
 function wait_ws_probe_then_start_status(retry = 0) {
   if (db_ss.ss_basic_enable !== '1') {
+    stop_front_status_runtime();
+    statusFrontHasValidPayload = false;
+    shellState.status.hasValidPayload = false;
     set_ss_status_waiting('插件未开启');
     return;
   }
@@ -2475,6 +2505,36 @@ function wait_ws_probe_then_start_status(retry = 0) {
     return;
   }
   get_ss_status(is_ws_available());
+}
+
+function sync_status_polling_after_dbus_refresh() {
+  if (db_ss.ss_basic_enable !== '1') {
+    stop_front_status_runtime();
+    statusFrontHasValidPayload = false;
+    shellState.status.hasValidPayload = false;
+    statusEngineModeKey = '0';
+    set_ss_status_waiting('插件未开启');
+    return;
+  }
+  const failoverOn = db_ss.ss_failover_enable === '1';
+  const nextKey = `1:${failoverOn ? '1' : '0'}:${status_ipv6_enabled() ? '1' : '0'}`;
+  const hasActiveLoop =
+    statusFrontPending ||
+    statusFrontHttpPending ||
+    Boolean(statusFrontPollTimer) ||
+    Boolean(statusBackPollTimer) ||
+    (failoverOn && wss_open === 1);
+
+  if (!hasActiveLoop || !statusFrontHasValidPayload || statusEngineModeKey !== nextKey) {
+    statusEngineModeKey = nextKey;
+    stop_front_status_runtime();
+    statusFrontHasValidPayload = false;
+    shellState.status.hasValidPayload = false;
+    if (!is_ws_available() && ws_enable === 1 && !ws_probe_pending) {
+      try_ws_connect(true);
+    }
+    wait_ws_probe_then_start_status(0);
+  }
 }
 
 // ============================================================================
@@ -5185,12 +5245,11 @@ export function initFssRuntime() {
     w.addEventListener('beforeunload', stopAllLiveSockets);
   }
 
-  // Kick off WS probe + DBus load in parallel (identical timing to legacy init())
+  // Kick off WS probe + DBus load in parallel (sync_status_polling_after_dbus_refresh starts status automatically)
   try_ws_connect(true);
   get_dbus_data((ok) => {
     if (ok) {
       check_node_migration_notice();
-      wait_ws_probe_then_start_status(0);
     }
   });
 }

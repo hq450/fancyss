@@ -255,6 +255,7 @@ export function createFssUi() {
       lm.unchanged = Boolean(opts.unchanged);
       lm.paused = false;
       lm.onClose = typeof opts.onClose === 'function' ? opts.onClose : null;
+      lm.onFinish = typeof opts.onFinish === 'function' ? opts.onFinish : null;
       lm.onRestart = typeof opts.onRestart === 'function' ? opts.onRestart : null;
       lm.open = true;
     },
@@ -286,7 +287,13 @@ export function createFssUi() {
       lm.running = false;
       lm.unchanged = Boolean(opts.unchanged || opts.showRestart);
       if (typeof opts.onClose === 'function') lm.onClose = opts.onClose;
+      if (typeof opts.onFinish === 'function') lm.onFinish = opts.onFinish;
       if (typeof opts.onRestart === 'function') lm.onRestart = opts.onRestart;
+      const finishCb = lm.onFinish;
+      lm.onFinish = null;
+      if (typeof finishCb === 'function') {
+        try { finishCb(opts); } catch {}
+      }
       if (opts.autoCloseSec && opts.autoCloseSec > 0) {
         api.startLogCountdown(opts.autoCloseSec);
       }
