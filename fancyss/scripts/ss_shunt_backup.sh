@@ -94,7 +94,7 @@ fss_capture_legacy_backup_sh() {
 # router's network probes, old port assignments, PIDs or quotas.
 fss_restore_host() (
 	local arch lite=false v6=false mac=false policy=false redir=false ip6=false sets=false tproxy=false dns=chinadns-ng
-	local port files="" f
+	local port files="" f mod_dir=""
 	arch=$(get_pkg_arch) || exit 1
 	case "$(get_pkg_type)" in lite) lite=true ;; full) ;; *) exit 1 ;; esac
 	for f in /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6; do
@@ -107,7 +107,26 @@ fss_restore_host() (
 	ip -6 rule show >/dev/null 2>&1 && policy=true
 	ip6tables -t nat -nL PREROUTING >/dev/null 2>&1 && ip6=true
 	grep -q '^mac$' /proc/net/ip_tables_matches 2>/dev/null && mac=true
-	grep -q '^REDIRECT$' /proc/net/ip6_tables_targets 2>/dev/null && redir=true
+	if [ "$tproxy" != true ] && ! grep -q '^TPROXY$' /proc/net/ip6_tables_targets 2>/dev/null; then
+		mod_dir="/lib/modules/$(uname -r 2>/dev/null)/kernel/net/netfilter"
+		if [ -f "$mod_dir/xt_TPROXY.ko" ] && type modprobe >/dev/null 2>&1; then
+			modprobe xt_TPROXY >/dev/null 2>&1 || modprobe xt_TPROXY.ko >/dev/null 2>&1 || :
+		fi
+	fi
+	if [ "$redir" != true ]; then
+		if grep -q '^REDIRECT$' /proc/net/ip6_tables_targets 2>/dev/null; then
+			if [ -f /usr/lib/xtables/libip6t_REDIRECT.so ] || [ -f /usr/lib/xtables/libxt_REDIRECT.so ] ||
+				ip6tables -t nat -j REDIRECT -h 2>/dev/null | grep -q -e '--to-ports'; then
+				redir=true
+			fi
+		elif [ "$ip6" = true ] && ip6tables -t nat -j REDIRECT -h 2>/dev/null | grep -q -e '--to-ports'; then
+			if [ ! -r /proc/net/ip6_tables_targets ] ||
+				printf '*nat\n-N FSS_PROBE_R6\n-A FSS_PROBE_R6 -p tcp -j REDIRECT --to-ports 3341\nCOMMIT\n' |
+					ip6tables-restore -n -t >/dev/null 2>&1; then
+				redir=true
+			fi
+		fi
+	fi
 	grep -q '^TPROXY$' /proc/net/ip6_tables_targets 2>/dev/null && tproxy=true
 	grep -q '^set$' /proc/net/ip6_tables_matches 2>/dev/null && sets=true
 	[ "$(jq -r '.global.ss_basic_dns_plan // ""' "$1")" != 2 ] || dns=smartdns

@@ -722,6 +722,14 @@ platform_test(){
 						;;
 				esac
 				;;
+			"515")
+				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
+				if [ "${MODEL}" = "RT-BE92U" ] && [ "${ROT_ARCH}" = "aarch64" ]; then
+					echo_date "建议使用fancyss_hnd_v8_full或者fancyss_hnd_v8_lite！"
+					echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_hnd_v8"
+				fi
+				exit_install 1
+				;;
 			*)
 				echo_date "内核：${KEL_VERS}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
 				exit_install 1
@@ -786,6 +794,14 @@ platform_test(){
 						;;
 				esac
 				;;
+			"515")
+				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
+				if [ "${MODEL}" = "RT-BE92U" ] && [ "${ROT_ARCH}" = "aarch64" ]; then
+					echo_date "建议使用fancyss_hnd_v8_full或者fancyss_hnd_v8_lite！"
+					echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_hnd_v8"
+				fi
+				exit_install 1
+				;;
 			*)
 				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
 				exit_install 1
@@ -808,6 +824,14 @@ platform_test(){
 					echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，安装fancyss_${PKG_ARCH}_${PKG_TYPE}！"
 				else
 					echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该架构！退出！"
+					exit_install 1
+				fi
+				;;
+			"515")
+				if [ "${MODEL}" = "RT-BE92U" ] && [ "${ROT_ARCH}" = "aarch64" ]; then
+					echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，安装fancyss_${PKG_ARCH}_${PKG_TYPE}！"
+				else
+					echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，机型：${MODEL}，fancyss_${PKG_ARCH}_${PKG_TYPE}暂不支持该机型及架构组合！"
 					exit_install 1
 				fi
 				;;
@@ -906,6 +930,14 @@ platform_test(){
 						;;
 				esac
 				;;
+			"515")
+				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
+				if [ "${MODEL}" = "RT-BE92U" ] && [ "${ROT_ARCH}" = "aarch64" ]; then
+					echo_date "建议使用fancyss_hnd_v8_full或者fancyss_hnd_v8_lite！"
+					echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_hnd_v8"
+				fi
+				exit_install 1
+				;;
 			*)
 				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
 				exit_install 1
@@ -963,6 +995,14 @@ platform_test(){
 				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_hnd_${PKG_TYPE}不适用于该内核版本！"
 				echo_date "建议使用fancyss_qca_full或者fancyss_qca_lite！"
 				echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_qca"
+				exit_install 1
+				;;
+			"515")
+				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
+				if [ "${MODEL}" = "RT-BE92U" ] && [ "${ROT_ARCH}" = "aarch64" ]; then
+					echo_date "建议使用fancyss_hnd_v8_full或者fancyss_hnd_v8_lite！"
+					echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_hnd_v8"
+				fi
 				exit_install 1
 				;;
 			*)
@@ -1024,6 +1064,14 @@ platform_test(){
 				echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_qca"
 				exit_install 1
 				;;
+			"515")
+				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
+				if [ "${MODEL}" = "RT-BE92U" ] && [ "${ROT_ARCH}" = "aarch64" ]; then
+					echo_date "建议使用fancyss_hnd_v8_full或者fancyss_hnd_v8_lite！"
+					echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_hnd_v8"
+				fi
+				exit_install 1
+				;;
 			*)
 				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
 				exit_install 1
@@ -1081,6 +1129,14 @@ platform_test(){
 				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_hnd_${PKG_TYPE}不适用于该内核版本！"
 				echo_date "建议使用fancyss_qca_full或者fancyss_qca_lite！"
 				echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_qca"
+				exit_install 1
+				;;
+			"515")
+				echo_date "内核：${KEL_VERS}，架构：${ROT_ARCH}，fancyss_${PKG_ARCH}_${PKG_TYPE}不适用于该内核版本！"
+				if [ "${MODEL}" = "RT-BE92U" ] && [ "${ROT_ARCH}" = "aarch64" ]; then
+					echo_date "建议使用fancyss_hnd_v8_full或者fancyss_hnd_v8_lite！"
+					echo_date "下载地址：https://github.com/hq450/fancyss_history_package/tree/master/fancyss_hnd_v8"
+				fi
 				exit_install 1
 				;;
 			*)

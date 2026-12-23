@@ -92,6 +92,7 @@ host_save_catalog_sig() {
 # Collect current DBus/catalog/capabilities environment without reading the archive.
 host_prepare_env() {
 	local dns main mode ipv6
+	host_load_modules
 	fss_catalog_input >catalog && host_lists >lists || return 1
 	dns=$(dbus get ss_basic_dns_plan)
 	main=$(dbus get fss_node_current)
@@ -688,12 +689,16 @@ host_check_frn_ip() {
 host_load_modules() {
 	local os="" mod="" loaded=""
 	type nvram >/dev/null 2>&1 && type lsmod >/dev/null 2>&1 || return 0
-	loaded=$(lsmod 2>/dev/null || true)
+	if [ -r /proc/modules ]; then
+		loaded=$(cat /proc/modules 2>/dev/null || true)
+	else
+		loaded=$(lsmod 2>/dev/null || true)
+	fi
 	os=$(uname -r 2>/dev/null || true)
 	for mod in xt_set xt_TPROXY xt_socket xt_comment; do
 		printf '%s\n' "$loaded" | grep -Eq "^${mod}[[:space:]]" && continue
 		if [ -f "/lib/modules/${os}/kernel/net/netfilter/${mod}.ko" ]; then
-			if type modprobe >/dev/null 2>&1 && modprobe "$mod" >/dev/null 2>&1; then
+			if type modprobe >/dev/null 2>&1 && { modprobe "$mod" >/dev/null 2>&1 || modprobe "${mod}.ko" >/dev/null 2>&1; }; then
 				continue
 			fi
 			insmod "/lib/modules/${os}/kernel/net/netfilter/${mod}.ko" >/dev/null 2>&1 || :
@@ -938,12 +943,15 @@ txn_catalog_launch() {
 		fi
 		host_banner_shown=1
 		host_prepare_system || return 1
+	else
+		host_load_modules
 	fi
 	host_engine replace "$ingress" "$candidate"
 }
 
 host_run_plan() {
 	local tier="${1:-4}" phase
+	host_load_modules
 	if [ "$tier" = 4 ]; then
 		phase=$(tier_clock)
 		if [ "${host_apply_log:-0}" = 1 ]; then
