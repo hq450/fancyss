@@ -94,13 +94,51 @@ fss_archive_source() (
 		  elif ($k=="ss_basic_shunt_rule_ts" or $k=="ss_basic_shunt_hot_reload") then .
 		  else .[$k]=$line[$n+1:] end)' "$spool/legacy.rows" >"$spool/legacy.db" || exit 1
 	if "$parser" -e 'length==0' "$spool/legacy.db" >/dev/null; then
-		[ ! -f /koolshare/ss/version ] || return 1
-		echo '{"source":"new"}'
-		return
+		if [ ! -f /koolshare/ss/version ]; then
+			echo '{"source":"new"}'
+			return
+		fi
 	fi
 	main=$(dbus get fss_node_current)
 	[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 	case "$main" in *[!0-9]*) return 1 ;; esac
+	# Pre-v2 installs that were never configured or have no active node may
+	# lack ss_basic_mode while holding either no routing keys or only factory
+	# defaults. Confirm DBus and node-tool are healthy before initializing a
+	# fresh native archive so a broken DBus still fails closed.
+	if [ -z "$main" ] && "$parser" -e '
+		((.ss_basic_mode // "") == "") and
+		(keys | all(
+			. == "ss_acl_default_mode" or
+			. == "ss_acl_default_mode_format" or
+			. == "ss_acl_default_port" or
+			. == "ss_acl_default_ports" or
+			. == "ss_acl_default_udp" or
+			. == "ss_acl_default_quic" or
+			. == "ss_basic_type" or
+			. == "ss_basic_ss_obfs" or
+			. == "ss_basic_block_quic" or
+			. == "ss_basic_udpall" or
+			. == "ss_basic_proxy_ipv6"
+		)) and
+		((.ss_acl_default_mode // "follow") | . == "" or . == "follow") and
+		((.ss_acl_default_ports // .ss_acl_default_port // "22,80,443,8080,8443") | . == "" or . == "22,80,443,8080,8443") and
+		((.ss_acl_default_udp // "0") | . == "" or . == "0") and
+		((.ss_acl_default_quic // "1") | . == "" or . == "1") and
+		((.ss_basic_udpall // "0") | . == "" or . == "0") and
+		((.ss_basic_block_quic // "1") | . == "" or . == "1")
+	' "$spool/legacy.db" >/dev/null; then
+		[ -n "$(dbus get ss_basic_version_local 2>/dev/null)" ] || return 1
+		if [ "$(dbus get fss_data_schema 2>/dev/null)" = "2" ]; then
+			"$node" node2json --canonical --format json >"$spool/legacy.raw" &&
+				"$parser" -es 'length==1 and (.[0]|type=="array")' "$spool/legacy.raw" >/dev/null || return 1
+		fi
+		echo '{"source":"new"}'
+		return
+	fi
+	if "$parser" -e 'length==0' "$spool/legacy.db" >/dev/null; then
+		return 1
+	fi
 	# Older installations without nodes still have no activated advanced
 	# profile. Never turn a failed DBus or node read into an empty catalog.
 	if [ -n "$main" ]; then
@@ -118,7 +156,9 @@ fss_archive_source() (
 		 sourceNodes:(.[1]|map({id,identity})),presets:($presets[0]|map({id,site,ip})),rulesetRev:$rev} |
 		if (.dbus.ss_basic_type//"")=="" then
 			([.nodes[]|select(.id==$current)][0].type) as $t |
-			if $t!=null then .udp_capable=($t!=6 and ($t!=0 or .dbus.ss_basic_ss_obfs!="tls")) else . end
+			if $t!=null then .udp_capable=($t!=6 and ($t!=0 or .dbus.ss_basic_ss_obfs!="tls"))
+			elif $current=="" and (.nodes|length)==0 then .udp_capable=true
+			else . end
 		else . end' "$spool/legacy.db" "$spool/legacy.nodes"
 )
 

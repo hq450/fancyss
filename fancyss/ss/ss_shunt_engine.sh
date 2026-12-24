@@ -455,11 +455,89 @@ host_airport_resolve_ip() {
 	return 1
 }
 
+host_append_active_node_domains() {
+	local out="$1" raw_tmp="$PWD/airport/.active_nodes.raw" ap_tmp="$PWD/airport/.airport_claimed.txt" dom=""
+	: >"$raw_tmp"
+	if [ -s "$PWD/standalone.json" ]; then
+		jq -r '
+			[
+				(.server // empty),
+				(.server_addr // empty),
+				(.relay.server // empty),
+				(.endpoints[]? | (.server // empty), (.server_addr // empty)),
+				(.proxy // empty)
+			][] | select(type=="string" and length>0)
+		' "$PWD/standalone.json" 2>/dev/null >>"$raw_tmp" || :
+	fi
+	if [ -s "$PWD/xray.json" ]; then
+		jq -r '
+			[
+				(.outbounds[]? | select((.tag // "") | startswith("proxy")) |
+					(.settings.vnext[]?.address // empty),
+					(.settings.servers[]?.address // empty),
+					(.settings.address // empty))
+			][] | select(type=="string" and length>0)
+		' "$PWD/xray.json" 2>/dev/null >>"$raw_tmp" || :
+	fi
+	if [ -s "$PWD/snapshot" ]; then
+		jq -r '
+			(.mainId // "") as $m |
+			[ (.nodes // [])[] | select(.id == $m) |
+				(.server // empty), (.anytls_server // empty), (.hy2_server // empty),
+				(.naive_server // empty),
+				((.tuic_json // "") | if type=="string" and length>0 then (fromjson? | (.relay.server // .server // empty)) else empty end)
+			][] | select(type=="string" and length>0)
+		' "$PWD/snapshot" 2>/dev/null >>"$raw_tmp" || :
+	fi
+	[ -s "$raw_tmp" ] || { rm -f "$raw_tmp"; return 0; }
+	: >"$ap_tmp"
+	if [ -s "$PWD/airport/ss_node_domains_airport_targets.tsv" ]; then
+		awk -F '\t' '{print $4}' "$PWD/airport/ss_node_domains_airport_targets.tsv" 2>/dev/null | while read -r dom; do
+			[ -s "$dom" ] && cat "$dom"
+		done | tr 'A-Z' 'a-z' >"$ap_tmp" 2>/dev/null || :
+	fi
+	awk -v apf="$ap_tmp" '
+		BEGIN {
+			while ((getline line < apf) > 0) {
+				gsub(/^[ \t\r]+|[ \t\r]+$/, "", line)
+				if (line != "") ap[tolower(line)] = 1
+			}
+			close(apf)
+		}
+		{
+			s = tolower($0)
+			gsub(/^[ \t\r]+|[ \t\r]+$/, "", s)
+			sub(/^[a-z0-9+.-]+:\/\//, "", s)
+			sub(/^.*@/, "", s)
+			sub(/[\/?#].*$/, "", s)
+			if (s ~ /^\[/) next
+			sub(/:[0-9]+$/, "", s)
+			sub(/\.+$/, "", s)
+			if (s == "" || s == "localhost" || index(s, ".") == 0) next
+			if (s ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) next
+			if (s ~ /:/) next
+			if (s !~ /^[a-z0-9.-]+$/) next
+			if (s in ap) next
+			if (!seen[s]++) print s
+		}
+	' "$raw_tmp" >"$raw_tmp.norm" 2>/dev/null || :
+	if [ -s "$raw_tmp.norm" ]; then
+		if [ -s "$out" ]; then
+			awk '
+				NR==FNR { gsub(/\r/,""); if ($0!="") have[tolower($0)]=1; next }
+				{ if (!have[$0]) print $0 }
+			' "$out" "$raw_tmp.norm" >>"$out" 2>/dev/null || :
+		else
+			mv -f "$raw_tmp.norm" "$out" 2>/dev/null || :
+		fi
+	fi
+	rm -f "$raw_tmp" "$raw_tmp.norm" "$ap_tmp"
+}
+
 host_prepare_airport_dns() {
 	local conf_dir="/koolshare/configs/fancyss" nt_out=""
 	rm -rf "$PWD/airport"
 	type nvram >/dev/null 2>&1 && [ -d "$conf_dir" ] || return 0
-	[ -s "$conf_dir/node_direct_domains.txt" ] || [ -s "$conf_dir/node_airport_domains.txt" ] || return 0
 	mkdir -p "$PWD/airport" || return 1
 	if [ -s "$conf_dir/airport_special.list" ] && [ -s "$conf_dir/node_airport_domains.txt" ]; then
 		nt_out=$("$tool" airport-dns-runtime \
@@ -472,6 +550,8 @@ host_prepare_airport_dns() {
 	elif [ ! -s "$PWD/airport/ss_node_domains_airport_targets.tsv" ] && [ -s "$conf_dir/node_direct_domains.txt" ]; then
 		cp -f "$conf_dir/node_direct_domains.txt" "$PWD/airport/node_direct.txt"
 	fi
+	host_append_active_node_domains "$PWD/airport/node_direct.txt"
+	[ -n "$(ls -A "$PWD/airport" 2>/dev/null)" ] || rmdir "$PWD/airport" 2>/dev/null || :
 	return 0
 }
 
@@ -1278,7 +1358,7 @@ probe_dns() {
 }
 
 probe_http() {
-	local url code tries=1 i=0 ct=4 mt=8 has_bal=0 probed_obs=0
+	local url code tries=2 i=0 ct=4 mt=8 has_bal=0 probed_obs=0
 	url=$(dbus get ss_basic_furl)
 	case "$url" in http://*|https://*) ;; *) url=https://www.google.com/generate_204 ;; esac
 	if [ -s "$PWD/xray.json" ] && jq -e '(.routing.balancers // []) | length > 0' "$PWD/xray.json" >/dev/null 2>&1; then
@@ -1586,6 +1666,8 @@ host_dns_reload() (
 	[ -d airport ] && cp -R airport "$bak_ap" || :
 	mkdir -p "$stg" || { rm -rf "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
 	cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	[ -f standalone.json ] && cp -f standalone.json "$stg/"
+	[ -f xray.json ] && cp -f xray.json "$stg/"
 	[ -f block_list ] && cp -f block_list "$stg/"
 	[ -f fss_hosts ] && cp -f fss_hosts "$stg/"
 	[ -f cn4 ] && cp -f cn4 "$stg/"

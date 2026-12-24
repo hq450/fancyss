@@ -25,6 +25,7 @@ fancyss Changelog
    - fix	升级内置 `proc-tool` 至 `v0.1.6` 并在 12 处运行态脚本中补齐 Linux 2.6.36（RT-AC88U 等老旧 `arm` 机型）UPX 加壳二进制悬空 `/proc/<pid>/exe` 兼容校验（仅在 `lstat` 证实悬空软链时回退校验 `argv[0]` inode，4.x/5.x 内核零放宽），同时将 Xray 核心就绪等待超时由 `3500ms` 放宽至 `10000ms`，修复老机型冷启动与大虚拟节点下偶发就绪超时问题。
    - perf	升级 `node-tool` 至 `v0.1.71`，新增原生 Zig 命令 `dns-joint-classify` 取代 10.8 万行 `chn` 域名的慢速 BusyBox `awk` 嵌套分类（保留自动降级），并为 SmartDNS 缓存热重载引入标记块就地替换与高精度耗时遮罩：四机型（GS7 / RT-BE92U / TUF-AX3000 / RT-AC88U）实测冷启动提速 **21%–34%**、SmartDNS 启动最高提速 **50.7%**、SmartDNS 缓存热重载提速 **1.6×–3.0×**；前端高级分流与节点通信全面切换为纯 WebSocket 鉴权（自动回退 HTTP）、两阶段首帧极速传输与 gzip 去重压缩。
    - fix	修复含 DoQ 机场专属 DNS 旁路 `smartdns` 时执行 ChinaDNS-NG 缓存热重载因重复拉起旁路撞端口（`7914`）导致重载与回滚双双失败的问题（改为幂等复用存活旁路进程）；修复大虚拟节点或 `round_robin` 启用瞬间因 #1 成员失效导致 `probe_http` 误判回滚的问题（首探失败时自动触发一次 `xapi-tool observatory-probe` 立即选优再复检）；同步修复前端对 `manual` 虚拟节点重复统计未选成员配额的偏差。
+   - fix	修复全平台实机升级与热切换中暴露的 3 处边界缺陷：兼容 `0 节点` 旧版（`3.6.9`/`3.6.11` 仅含默认 `ss_acl_default_*` 或未升 `schema=2` 的空库）升级初始化新分流档案（`TUF-BE6500`、`RT-AX68U`）；在未 attach 首次启动与停止时自动清理 `3.6.x` 遗留孤儿核心进程及旧 `SHADOWSOCKS` 规则，杜绝端口占用触发 `InvalidCandidate` 死锁（`ZenWiFi BD4`）；将当前即将启动的独立核心与 Xray 主节点服务器域名实时并入 `node_direct.txt` 并在探活失败时自动重试一次，彻底消除热切换 Mode 2 独立 `anytls-zig` / `tuic-client` 时的 DNS 环路死锁。
    - fix	恢复经典 `SHADOWSOCKS` / `SHADOWSOCKS6` iptables 链名与 `fss_*` ipset 集合命名，修复 Tailscale 移动客户端经路由器出口节点无法命中代理及支持对 `tailscale0` 终端独立分流；修复全新安装 ChinaDNS-NG 回环与 `install.sh` FD 5 锁句柄泄漏、开关重启后状态栏停留在 `Waiting`、停留在「高级分流」页开启主开关无响应、恢复 v3 JSON 备份缺少 `ingress` 绑定、以及规则在线更新/空节点/删除节点等多项边界问题。
 
 3.6.11（20261218）

@@ -180,8 +180,50 @@ host_refresh_settings() {
 	if [ "$result" = applied ];then settings_applied=1;fi
 }
 
+host_cleanup_legacy_runtime() {
+	type nvram >/dev/null 2>&1 || return 0
+	[ ! -s /tmp/fancyss-host/active ] || return 0
+	local pids="" p="" found=0 t="" chain="" rule=""
+	pids=$(ps w 2>/dev/null | awk '
+		/\/tmp\/fancyss-host\// { next }
+		/(\/koolshare\/bin\/xray|(^| )xray)([[:space:]]|.*[[:space:]])(-c|--config)[[:space:]]+(\/koolshare\/ss\/xray\.json|\/tmp\/xray\.json)/ { print $1; next }
+		/chinadns-ng[[:space:]].*(\/tmp\/chinadns_ng\.conf|\/koolshare\/ss\/)/ { print $1; next }
+		/smartdns[[:space:]].*(\/tmp\/smartdns|\/koolshare\/ss\/)/ { print $1; next }
+		/ipt2socks[[:space:]].*(-p[[:space:]]*3333|-l[[:space:]]*3333)/ { print $1; next }
+		/(tuic-client|anytls-zig|rss-local|naive)[[:space:]].*(\/koolshare\/ss\/|\/tmp\/(tuic|anytls|ssr|naive))/ { print $1; next }
+	')
+	if [ -n "$pids" ]; then
+		found=1
+		echo_date "清理旧版残留代理与DNS进程..."
+		for p in $pids; do kill "$p" >/dev/null 2>&1 || :; done
+		sleep 1
+		for p in $pids; do kill -9 "$p" >/dev/null 2>&1 || :; done
+	fi
+	if [ "$found" = 1 ] || iptables -t nat -S SHADOWSOCKS >/dev/null 2>&1 || iptables -t mangle -S SHADOWSOCKS >/dev/null 2>&1; then
+		for t in nat mangle filter; do
+			for chain in PREROUTING OUTPUT FORWARD; do
+				iptables -t "$t" -S "$chain" 2>/dev/null | awk '/-j SHADOWSOCKS/{sub(/^-A /,""); print}' | while read -r rule; do
+					[ -n "$rule" ] || continue
+					# shellcheck disable=SC2086
+					iptables -t "$t" -D $rule >/dev/null 2>&1 || :
+				done
+			done
+			for chain in $(iptables -t "$t" -S 2>/dev/null | awk '$1=="-N" && $2 ~ /^SHADOWSOCKS/ {print $2}'); do
+				iptables -t "$t" -F "$chain" >/dev/null 2>&1 || :
+			done
+			for chain in $(iptables -t "$t" -S 2>/dev/null | awk '$1=="-N" && $2 ~ /^SHADOWSOCKS/ {print $2}'); do
+				iptables -t "$t" -X "$chain" >/dev/null 2>&1 || :
+			done
+		done
+		for chain in ignlist ignlist6 white_list white_list6 black_list black_list6 gfwlist gfwlist6 router router6 chnroute chnroute6; do
+			ipset destroy "$chain" >/dev/null 2>&1 || :
+		done
+	fi
+}
+
 host_first_start() {
 	local key
+	host_cleanup_legacy_runtime
 	txn_action archive-load >archive && host_prepare || return 1
 	jq -ce 'select(.mainId!="")|{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed &&
 		key=$(txn_store <seed|jq -er .key) &&
@@ -1395,6 +1437,7 @@ host_service() (
 			host_pre_stop_hooks
 			host_stop_ipv6_defer_watcher
 			host_stop_aux 1
+			host_cleanup_legacy_runtime
 			rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
 			host_sync_dnsmasq stop
 			host_sync_cron stop
@@ -1424,6 +1467,7 @@ host_service() (
 				fi
 				host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
 			fi
+			host_cleanup_legacy_runtime
 			host_sync_dnsmasq stop
 			host_sync_cron stop
 			dbus set ss_basic_status=0 >/dev/null 2>&1 || :
@@ -1466,6 +1510,7 @@ host_service() (
 			host_pre_stop_hooks
 			host_stop_ipv6_defer_watcher
 			host_stop_aux 1
+			host_cleanup_legacy_runtime
 			rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
 			host_sync_dnsmasq stop
 			host_sync_cron stop
