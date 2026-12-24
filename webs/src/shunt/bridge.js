@@ -977,6 +977,10 @@ export function createMockBridge(options = {}) {
       emit();
     },
     openLatencySettings() {
+      if (typeof window !== 'undefined' && typeof window.FssUi?.openLatencySettings === 'function') {
+        window.FssUi.openLatencySettings();
+        return;
+      }
       if (typeof window !== 'undefined' && typeof window.alert === 'function') {
         window.alert('在路由器端将打开测速参数设置弹窗');
       }
@@ -996,6 +1000,10 @@ export function createMockBridge(options = {}) {
       }
     },
     openSubscribeTab() {
+      if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
+        window.__FSS_PREVIEW_SWITCH_TAB__('update');
+        return;
+      }
       if (typeof window !== 'undefined' && typeof window.alert === 'function') {
         window.alert('在路由器端将跳转至「更新管理 → 节点订阅设置」');
       }
@@ -1313,6 +1321,16 @@ export function createMockBridge(options = {}) {
       profiles = normalizeProfiles({ ...profiles, rev: savedRev, devices: devices.map(createDevice) });
       appliedProfiles = snapshot(profiles);
       runningContext = snapshot(context());
+      emit();
+      return snapshot(profiles);
+    },
+
+    loadEmptyDataset() {
+      nodes.length = 0;
+      mockNodeOrder = [];
+      mockRunningId = '';
+      mockSelectedId = '';
+      mockEnabled = false;
       emit();
       return snapshot(profiles);
     },

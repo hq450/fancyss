@@ -258,6 +258,27 @@ fss_airport_special_conf_path() {
 	printf '%s/%s.conf\n' "/koolshare/configs/fancyss" "${airport_identity}"
 }
 
+fss_sync_airport_special_dbus() {
+	local index_file="${FSS_AIRPORT_SPECIAL_INDEX_FILE}"
+	local aid="" conf_path="" joined="" cur=""
+	type dbus >/dev/null 2>&1 || return 0
+	if [ -s "${index_file}" ];then
+		joined="$(while IFS= read -r aid
+		do
+			[ -n "${aid}" ] || continue
+			conf_path="$(fss_airport_special_conf_path "${aid}" 2>/dev/null)" || continue
+			[ -s "${conf_path}" ] || continue
+			printf '%s\n' "${aid}"
+		done < "${index_file}" | tr 'A-Z' 'a-z' | sort -u | awk 'NF { out = (out ? out "," $0 : $0) } END { print out }')"
+	fi
+	cur="$(dbus get fss_data_airport_special_ids 2>/dev/null)"
+	if [ -n "${joined}" ];then
+		[ "${cur}" = "${joined}" ] || dbus set fss_data_airport_special_ids="${joined}" >/dev/null 2>&1 || true
+	else
+		[ -z "${cur}" ] || dbus remove fss_data_airport_special_ids >/dev/null 2>&1 || true
+	fi
+}
+
 fss_airport_special_conf_register() {
 	local airport_identity="$1"
 	local index_file="${FSS_AIRPORT_SPECIAL_INDEX_FILE}"
@@ -273,6 +294,7 @@ fss_airport_special_conf_register() {
 		return 1
 	}
 	mv -f "${tmp_file}" "${index_file}"
+	fss_sync_airport_special_dbus >/dev/null 2>&1 || true
 }
 
 fss_airport_special_conf_unregister() {
@@ -280,13 +302,17 @@ fss_airport_special_conf_unregister() {
 	local index_file="${FSS_AIRPORT_SPECIAL_INDEX_FILE}"
 	local tmp_file="${index_file}.tmp.$$"
 	[ -n "${airport_identity}" ] || return 1
-	[ -f "${index_file}" ] || return 0
+	[ -f "${index_file}" ] || {
+		fss_sync_airport_special_dbus >/dev/null 2>&1 || true
+		return 0
+	}
 	grep -Fvx "${airport_identity}" "${index_file}" > "${tmp_file}" 2>/dev/null || true
 	if [ -s "${tmp_file}" ];then
 		mv -f "${tmp_file}" "${index_file}"
 	else
 		rm -f "${tmp_file}" "${index_file}"
 	fi
+	fss_sync_airport_special_dbus >/dev/null 2>&1 || true
 }
 
 fss_remove_airport_special_conf() {
@@ -329,6 +355,7 @@ fss_clear_airport_special_confs() {
 		done < "${index_file}"
 	fi
 	rm -f "${index_file}" >/dev/null 2>&1
+	fss_sync_airport_special_dbus >/dev/null 2>&1 || true
 }
 
 # Hysteria and Xray both use whole seconds, with a five-second minimum.
@@ -2470,6 +2497,7 @@ fss_refresh_node_direct_cache() {
 	local catalog_ts="0"
 	local node_tool=""
 
+	fss_sync_airport_special_dbus >/dev/null 2>&1 || true
 	if [ "$(fss_detect_storage_schema)" = "2" ] && fss_node_direct_cache_is_fresh; then
 		return 0
 	fi

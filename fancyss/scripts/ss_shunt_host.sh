@@ -117,11 +117,12 @@ host_prepare_env() {
 	main=$(dbus get fss_node_current)
 	[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 	mode=$(dbus get ss_basic_mode)
+	case "$mode" in 1|2|3|5|6|7) ;; *) mode="7" ;; esac
 	ipv6=$(dbus get ss_basic_proxy_ipv6)
 	jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
 		fss_restore_host dns.settings >caps || return 1
 	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists \
-		--arg main "$main" --arg mode "${mode:-2}" --arg ipv6 "$ipv6" '
+		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" '
 		$cat[0].catalog + $caps[0] + {
 			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current
 }
@@ -324,12 +325,23 @@ host_sync_dnsmasq() {
 			md5sum "$postconf" 2>/dev/null
 		} | md5sum | awk '{print $1}'
 	)
+	# Ensure router-local resolver (Xray, AnyTLS, curl, webtest) uses 127.0.0.1
+	# (dnsmasq -> 1053 chinadns-ng/smartdns) instead of bypassing directly to WAN ISP DNS.
+	local dlc=""
+	dlc=$(nvram get dns_local_cache 2>/dev/null || true)
+	if [ "$dlc" = "0" ]; then
+		nvram set dns_local_cache=1
+		nvram commit
+	fi
 	[ -r "$sig_file" ] && read -r saved_sig <"$sig_file" 2>/dev/null || saved_sig=""
 	if [ -n "$sig" ] && [ "$sig" = "$saved_sig" ] &&
 		pidof dnsmasq >/dev/null 2>&1 &&
 		[ -L /jffs/scripts/dnsmasq.postconf ] &&
 		{ [ -z "$custom_b64" ] || [ -L /jffs/configs/dnsmasq.d/custom.conf ]; } &&
 		grep -Fq "server=${upstream}" /etc/dnsmasq.conf 2>/dev/null; then
+		if ! grep -q "127\.0\.0\.1" /etc/resolv.conf 2>/dev/null; then
+			printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf 2>/dev/null || :
+		fi
 		dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 		[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
 		echo_date "dnsmasq配置未变化，跳过重启（已发送HUP刷新）..."
@@ -353,6 +365,9 @@ host_sync_dnsmasq() {
 		usleep 100000 2>/dev/null || sleep 1
 		w=$((w + 1))
 	done
+	if ! grep -q "127\.0\.0\.1" /etc/resolv.conf 2>/dev/null; then
+		printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf 2>/dev/null || :
+	fi
 	printf '%s\n' "$sig" >"$sig_file" 2>/dev/null || :
 }
 
@@ -1328,9 +1343,11 @@ host_catalog_sync() {
 
 host_refresh_node_direct_dns() (
 	local retry_file="${FSS_NODE_DIRECT_RETRY_FILE:-/tmp/.fss_node_direct_dns.pending}"
+	local active_dir="" ingress=""
 	type fss_refresh_node_direct_cache >/dev/null 2>&1 || { [ -r /koolshare/scripts/ss_node_common.sh ] && . /koolshare/scripts/ss_node_common.sh; } || exit 1
 	type fss_sync_node_direct_runtime >/dev/null 2>&1 || { [ -r /koolshare/scripts/ss_base_dns.sh ] && . /koolshare/scripts/ss_base_dns.sh; } || :
 	fss_refresh_node_direct_cache || exit 1
+	type fss_sync_airport_special_dbus >/dev/null 2>&1 && fss_sync_airport_special_dbus >/dev/null 2>&1 || :
 	if type fss_airport_dns_override_load >/dev/null 2>&1; then
 		fss_airport_dns_override_load >/dev/null 2>&1 || :
 	fi
@@ -1343,6 +1360,17 @@ host_refresh_node_direct_dns() (
 	else
 		rm -f "${FSS_NODE_DIRECT_RUNTIME_AIRPORT_FILE}" "${FSS_NODE_DIRECT_RUNTIME_OTHER_FILE}" "${FSS_NODE_DIRECT_RUNTIME_AIRPORT_DNS_FILE}" >/dev/null 2>&1
 		fss_sync_node_direct_runtime
+	fi
+	if [ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] && [ -s /tmp/fancyss-host/active ]; then
+		active_dir=$(cat /tmp/fancyss-host/active 2>/dev/null || true)
+		case "$active_dir" in
+		/*) ;;
+		?*) active_dir="/tmp/fancyss-host/$active_dir" ;;
+		esac
+		[ -n "$active_dir" ] && [ -s "$active_dir/ingress" ] && ingress=$(awk 'NR==1 { print $1; exit }' "$active_dir/ingress" 2>/dev/null || true)
+		if [ -n "$ingress" ]; then
+			( FSS_HOST_VERBOSE_LOG=0; host_engine dns-reload "$ingress" ) >/dev/null 2>&1 || exit 1
+		fi
 	fi
 	rm -f "$retry_file" >/dev/null 2>&1 || :
 )

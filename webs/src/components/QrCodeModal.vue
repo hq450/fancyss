@@ -3,6 +3,7 @@ import { computed, nextTick, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import { encodeQrMatrix } from '../shunt/qr-encoder.js';
 
 const QR_STYLE_KEY = 'fss_qr_style';
@@ -46,6 +47,13 @@ function setQrStyle(next) {
 const isOpen = computed(() => Boolean(qrModalState.value?.open));
 
 useModalA11y(() => isOpen.value, modalRef, () => closeQrModal());
+
+const { modalStyle } = usePluginModalPosition(() => isOpen.value, modalRef, {
+  fallbackWidth: 400,
+  matchViewportWidth: false,
+  maxHeightRatio: 0.90,
+  watchSources: [() => showUri.value, () => Boolean(qrData.value)],
+});
 
 function protoToneClass(label) {
   const s = String(label || '').toLowerCase();
@@ -171,6 +179,7 @@ const qrViewBox = computed(() => {
         <div
           ref="modalRef"
           class="fss-modal fss-qr-modal"
+          :style="modalStyle"
           role="dialog"
           aria-modal="true"
           aria-label="节点分享二维码"
@@ -315,15 +324,16 @@ const qrViewBox = computed(() => {
   z-index: 100025;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
+  -webkit-backdrop-filter: blur(4px);
 }
 
 .fss-qr-modal {
-  width: min(400px, 94vw);
-  max-height: min(92dvh, 720px);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(90vh, 720px);
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);

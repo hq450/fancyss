@@ -2244,6 +2244,9 @@ export function formatLatency(raw) {
   const s = String(raw).trim();
   if (!s) return { text: '', level: 'na' };
   const lower = s.toLowerCase();
+  if (lower === 'need_enable') {
+    return { text: '需启用', level: 'na' };
+  }
   if (lower === 'failed' || lower === 'failed!' || lower === 'timeout' || lower === 'timeout!' || lower === 'config_err') {
     return { text: lower.startsWith('timeout') ? '超时' : '失败', level: 'bad' };
   }

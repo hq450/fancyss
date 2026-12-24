@@ -13,6 +13,7 @@ import AddonsApp from './AddonsApp.vue';
 import LogsApp from './LogsApp.vue';
 import GlobalOverlays from './GlobalOverlays.vue';
 import {
+  EMPTY_NODE_ALLOWED_TABS,
   shellState,
   switchTab,
   toggleMasterEnable,
@@ -62,6 +63,21 @@ const MODE_NAMES = {
 
 const visited = reactive({ 0: false, 1: false, 2: false, 3: false, 4: false, 6: false, 7: false, 9: false, 10: false });
 const activeTab = computed(() => shellState.activeTab);
+const isEmptyNodeMode = computed(() => Boolean(shellState.ready && Number(shellState.nodeCount || 0) === 0));
+
+function isTabDisabled(id) {
+  return isEmptyNodeMode.value && !EMPTY_NODE_ALLOWED_TABS.has(Number(id));
+}
+
+watch(
+  [isEmptyNodeMode, activeTab],
+  ([empty, tab]) => {
+    if (empty && !EMPTY_NODE_ALLOWED_TABS.has(Number(tab))) {
+      shellState.activeTab = 0;
+    }
+  },
+  { immediate: true }
+);
 
 // Keep initial tab visited and mark subsequent tabs on demand (instant cached switching)
 watch(
@@ -207,6 +223,7 @@ watch(
 );
 
 function onSelectTab(id) {
+  if (isTabDisabled(id)) return;
   switchTab(id);
 }
 
@@ -349,8 +366,8 @@ onBeforeUnmount(() => {
               <span class="fss-hero-dot" :class="shellState.enabled ? 'is-on' : 'is-off'"></span>
               <span>{{ shellState.enabled ? '运行中' : '已关闭' }}</span>
             </span>
-            <span class="fss-hero-mode-chip">{{ modeLabel }}</span>
-            <span v-if="shellState.proxyIpv6" class="fss-hero-v6-chip">IPv6</span>
+            <span v-if="!isEmptyNodeMode" class="fss-hero-mode-chip">{{ modeLabel }}</span>
+            <span v-if="!isEmptyNodeMode && shellState.proxyIpv6" class="fss-hero-v6-chip">IPv6</span>
             <span class="fss-hero-uptime" :title="shellState.enabled ? '本次插件持续运行时长' : '服务未运行'">
               <FssIcon name="clock" :size="12" />
               <template v-if="shellState.enabled && liveUptimeText">
@@ -411,19 +428,43 @@ onBeforeUnmount(() => {
 
       <div class="fss-hero-bottom">
         <div class="fss-hero-acts">
-          <button type="button" class="fss-btn fss-btn--sm" @click="get_proc_status">
+          <button
+            type="button"
+            class="fss-btn fss-btn--sm"
+            :disabled="isEmptyNodeMode"
+            :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
+            @click="!isEmptyNodeMode && get_proc_status()"
+          >
             <FssIcon name="cpu" :size="13" />
             详细状态
           </button>
-          <button type="button" class="fss-btn fss-btn--sm" @click="openShuntCheck">
+          <button
+            type="button"
+            class="fss-btn fss-btn--sm"
+            :disabled="isEmptyNodeMode"
+            :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
+            @click="!isEmptyNodeMode && openShuntCheck()"
+          >
             <FssIcon name="globe" :size="13" />
             分流检测
           </button>
-          <button type="button" class="fss-btn fss-btn--sm fss-btn--ghost" @click="lookup_status_log(1)">
+          <button
+            type="button"
+            class="fss-btn fss-btn--sm fss-btn--ghost"
+            :disabled="isEmptyNodeMode"
+            :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
+            @click="!isEmptyNodeMode && lookup_status_log(1)"
+          >
             <FssIcon name="clock" :size="13" />
             历史记录
           </button>
-          <button type="button" class="fss-btn fss-btn--sm fss-btn--ghost" @click="update_ss">
+          <button
+            type="button"
+            class="fss-btn fss-btn--sm fss-btn--ghost"
+            :disabled="isEmptyNodeMode"
+            :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
+            @click="!isEmptyNodeMode && update_ss()"
+          >
             <FssIcon name="download" :size="13" />
             检查更新
           </button>
@@ -450,8 +491,11 @@ onBeforeUnmount(() => {
         type="button"
         role="tab"
         class="fss-shell-tab"
-        :class="{ 'is-active': activeTab === t.id }"
+        :class="{ 'is-active': activeTab === t.id, 'is-disabled': isTabDisabled(t.id) }"
+        :disabled="isTabDisabled(t.id)"
         :aria-selected="activeTab === t.id"
+        :aria-disabled="isTabDisabled(t.id)"
+        :title="isTabDisabled(t.id) ? '请先配置机场订阅或手动添加节点后再使用此功能' : undefined"
         @click="onSelectTab(t.id)"
       >
         {{ t.label }}
@@ -1078,9 +1122,16 @@ onBeforeUnmount(() => {
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.fss-shell-tab:hover {
+.fss-shell-tab:hover:not(:disabled) {
   background: radial-gradient(ellipse 70% 80% at 50% 100%, rgba(255, 255, 255, 0.06), transparent 72%);
   color: var(--fss-text);
+}
+
+.fss-shell-tab:disabled,
+.fss-shell-tab.is-disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+  color: var(--fss-text-3);
 }
 
 .fss-shell-tab.is-active {

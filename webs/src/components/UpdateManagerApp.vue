@@ -74,12 +74,37 @@ function flashNotice(tone, text) {
   if (text) noticeTimer = setTimeout(() => { notice.value = { tone: '', text: '' }; }, 4200);
 }
 
+const noNodes = computed(() => Boolean(shellState.ready && Number(shellState.nodeCount || 0) === 0));
+
 const subPromoAd = computed(() => {
   if (!shellState.notices?.enabled) return null;
   const url = String(shellState.notices?.adsUrl1 || '').trim();
-  const text = String(shellState.notices?.adsDes1 || '').trim();
-  if (!url || !text) return null;
-  return { url, text };
+  const raw = String(shellState.notices?.adsDes1 || '').trim();
+  if (!url || !raw) return null;
+
+  // Enrich copy with UDP & ChatGPT keywords if upstream ads_des_1 omits them, filling single-line banner width cleanly
+  let text = raw.replace(/^🚀\s*/, '🚀 ').replace(/\s*\/\s*/g, '/');
+  if (!/udp/i.test(text) && !/chatgpt/i.test(text)) {
+    if (text.includes('流媒体解锁')) {
+      text = text.replace('流媒体解锁', 'UDP/流媒体/ChatGPT解锁');
+    } else if (text.includes('，优惠码')) {
+      text = text.replace('，优惠码', '/UDP/ChatGPT解锁，优惠码');
+    } else {
+      text = `${text}/UDP/ChatGPT解锁`;
+    }
+  }
+
+  // Safely split brand highlight ("试试 ssLinks 机场") into parts without v-html
+  const m = text.match(/^(.*?试试)\s*([A-Za-z0-9._-]{2,24})\s*(机场.*)$/);
+  const parts = m
+    ? [
+        { text: `${m[1]} `, brand: false },
+        { text: m[2], brand: true },
+        { text: ` ${m[3]}`, brand: false },
+      ]
+    : [{ text, brand: false }];
+
+  return { url, text, parts };
 });
 
 const ruleSchedulePreview = computed(() => buildRuleSchedulePreview(ruleSched.value));
@@ -362,8 +387,9 @@ function executeDangerDelete(action) {
       {{ notice.text }}
     </div>
 
-    <!-- Unified Single Card: Rules Update + Subscription Update -->
+    <!-- Unified Single Card: Rules Update (hidden when no nodes) + Subscription Update -->
     <section class="fss-kv-card">
+      <template v-if="!noNodes">
       <!-- Band 1: Rules Update -->
       <div class="fss-kv-band">
         <span class="fss-kv-band-left">
@@ -505,6 +531,7 @@ function executeDangerDelete(action) {
           </div>
         </div>
       </div>
+      </template>
 
       <!-- Band 2: Subscription Update (preserving existing airport subscription experience + restored 3.5.11 promo) -->
       <div class="fss-kv-band">
@@ -552,6 +579,22 @@ function executeDangerDelete(action) {
             <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddProfile">
               <FssIcon name="plus" size="xs" /><span>新增第一个订阅</span>
             </button>
+            <!-- Restored 3.5.11 Subscription Promotion Banner (shown only inside empty-subscription slot; disappears once any subscription is added) -->
+            <a
+              v-if="subPromoAd"
+              :href="subPromoAd.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="fss-sub-promo"
+              :title="subPromoAd.text"
+            >
+              <span class="fss-sub-promo-txt">
+                <template v-for="(seg, idx) in subPromoAd.parts" :key="idx">
+                  <strong v-if="seg.brand" class="fss-sub-promo-brand">{{ seg.text }}</strong>
+                  <template v-else>{{ seg.text }}</template>
+                </template>
+              </span>
+            </a>
           </div>
           <div v-else class="fss-prof-list">
             <div v-for="prof in profiles" :key="prof.id" class="fss-prof-card" :class="{ 'is-disabled': prof.enabled === false }">
@@ -592,14 +635,6 @@ function executeDangerDelete(action) {
                 </template>
               </div>
             </div>
-          </div>
-
-          <!-- Restored 3.5.11 Subscription Promotion Ad (from fancyss_msg.json ads_url_1 / ads_des_1) -->
-          <div v-if="subPromoAd" class="fss-sub-promo">
-            <a :href="subPromoAd.url" target="_blank" rel="noopener noreferrer" class="fss-sub-promo-link">
-              <span class="fss-sub-promo-txt">{{ subPromoAd.text }}</span>
-              <FssIcon name="external-link" size="xs" />
-            </a>
           </div>
         </template>
 
@@ -659,8 +694,8 @@ function executeDangerDelete(action) {
           </div>
         </template>
 
-        <!-- Danger Maintenance Strip -->
-        <div class="fss-danger-strip">
+        <!-- Danger Maintenance Strip (hidden when no nodes exist) -->
+        <div v-if="!noNodes" class="fss-danger-strip">
           <span class="fss-danger-lbl">批量清理：</span>
           <template v-if="pendingDangerAction !== null">
             <span class="fss-del-tip">
@@ -891,31 +926,57 @@ function executeDangerDelete(action) {
   font-weight: 500;
 }
 
-/* Restored 3.5.11 Subscription Promo Strip (matches Scheme B promo palette) */
+/* Restored 3.5.11 Subscription Promo Banner (full-container clickable, warm amber-to-crimson gradient) */
 .fss-sub-promo {
-  padding: 7px 11px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px dashed var(--fss-warn-border);
-  background: var(--fss-warn-soft);
-}
-.fss-sub-promo-link {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--fss-promo-gold, var(--fss-warn-text));
+  justify-content: center;
+  width: 100%;
+  min-height: 50px;
+  padding: 13px 12px;
+  border-radius: var(--fss-radius);
+  border: 1px solid rgba(217, 132, 24, 0.56);
+  background: linear-gradient(
+    90deg,
+    rgba(168, 104, 16, 0.30) 0%,
+    rgba(134, 66, 24, 0.28) 52%,
+    rgba(128, 30, 34, 0.34) 100%
+  );
+  color: #ffd166;
   text-decoration: none;
-  transition: opacity 0.14s ease;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
 }
-.fss-sub-promo-link:hover {
-  text-decoration: underline;
-  opacity: 0.92;
+.fss-sub-promo:hover {
+  border-color: rgba(255, 184, 64, 0.84);
+  background: linear-gradient(
+    90deg,
+    rgba(192, 120, 20, 0.40) 0%,
+    rgba(154, 78, 28, 0.38) 52%,
+    rgba(150, 36, 40, 0.44) 100%
+  );
+  box-shadow: 0 4px 16px rgba(217, 132, 24, 0.16);
+}
+.fss-sub-promo:active {
+  transform: translateY(1px);
+}
+.fss-sub-empty .fss-sub-promo {
+  margin-top: 8px;
 }
 .fss-sub-promo-txt {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.1px;
+  color: #ffd166;
+}
+.fss-sub-promo-brand {
+  color: #ff8c1a;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.15px;
 }
 
 .fss-import-box {

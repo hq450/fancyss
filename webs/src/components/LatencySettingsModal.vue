@@ -4,11 +4,14 @@ import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import { uiState, fssUi } from '../runtime/ui-state.js';
 import { shellState, save_latency_sett, LATENCY_FOREIGN_URLS, LATENCY_CHINA_URLS } from '../runtime/host.js';
+import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   skin: { type: String, default: 'ASUSWRT' },
 });
 
+const modalRef = ref(null);
 const saving = ref(false);
 const draft = reactive({
   furl: LATENCY_FOREIGN_URLS[0],
@@ -19,6 +22,15 @@ const draft = reactive({
 });
 
 const open = computed(() => uiState.latencySettings.open);
+
+useModalA11y(() => open.value, modalRef, handleClose);
+
+const { modalStyle } = usePluginModalPosition(() => open.value, modalRef, {
+  fallbackWidth: 740,
+  matchViewportWidth: true,
+  maxHeightRatio: 0.88,
+  watchSources: [() => draft.cruOpts],
+});
 
 const foreignOptions = computed(() => {
   const list = LATENCY_FOREIGN_URLS.slice();
@@ -62,79 +74,109 @@ function handleClose() {
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="fss-modal-portal fss-lat-mask" :data-fss-skin="skin" @click.self="handleClose">
-      <div class="fss-modal fss-lat-modal" role="dialog" aria-modal="true" aria-label="节点延迟测试设置">
-        <div class="fss-modal-head fss-lat-head">
-          <div class="fss-lat-title-wrap">
-            <FssIcon name="speed" :size="16" />
-            <h3>节点延迟测试设置</h3>
-          </div>
-          <button type="button" class="fss-icon-btn" aria-label="关闭" @click="handleClose">
-            <FssIcon name="close" :size="15" />
-          </button>
-        </div>
+    <div v-if="open" class="fss-modal-portal" :data-fss-skin="skin">
+      <div class="fss-lat-mask" @click.self="handleClose">
+        <div
+          ref="modalRef"
+          class="fss-modal fss-lat-modal"
+          :style="modalStyle"
+          role="dialog"
+          aria-modal="true"
+          aria-label="节点延迟测试设置"
+          tabindex="-1"
+        >
+          <header class="fss-modal-head">
+            <div class="fss-head-row">
+              <FssIcon name="speed" size="md" />
+              <strong>节点延迟测试设置</strong>
+            </div>
+            <button type="button" class="fss-icon-btn" :disabled="saving" aria-label="关闭" @click="handleClose">
+              <FssIcon name="x" size="sm" />
+            </button>
+          </header>
 
-        <div class="fss-lat-body">
-          <div class="fss-lat-row">
-            <label class="fss-lat-label">
-              <HintLabel text="Web 延迟测试网址（国外）" hint-key="latency_furl" />
-            </label>
-            <select v-model="draft.furl" class="fss-select">
-              <option v-for="u in foreignOptions" :key="u" :value="u">{{ u }}</option>
-            </select>
-          </div>
+          <div class="fss-lat-body">
+            <!-- Band 1: Probe Endpoints -->
+            <div class="fss-kv-band">
+              <span class="fss-kv-band-left">测速目标地址</span>
+            </div>
 
-          <div class="fss-lat-row">
-            <label class="fss-lat-label">
-              <HintLabel text="Web 延迟测试网址（国内）" hint-key="latency_curl" />
-            </label>
-            <select v-model="draft.curl" class="fss-select">
-              <option v-for="u in chinaOptions" :key="u" :value="u">{{ u }}</option>
-            </select>
-          </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">
+                <HintLabel text="国外测速网址" hint-key="latency_furl" />
+              </div>
+              <div class="fss-kv-val">
+                <select v-model="draft.furl" class="fss-select fss-ctrl-full" aria-label="国外测速网址">
+                  <option v-for="u in foreignOptions" :key="u" :value="u">{{ u }}</option>
+                </select>
+              </div>
+            </div>
 
-          <div class="fss-lat-row">
-            <label class="fss-lat-label">
-              <HintLabel text="定时测试节点延迟" hint-key="latency_auto" />
-            </label>
-            <div class="fss-lat-inline">
-              <select v-model="draft.cruOpts" class="fss-select">
-                <option value="0">关闭定时测试</option>
-                <option value="1">定时测试 Web 延迟</option>
-              </select>
-              <select v-if="draft.cruOpts === '1'" v-model="draft.cruTime" class="fss-select">
-                <option value="15">每隔 15 分钟</option>
-                <option value="20">每隔 20 分钟</option>
-                <option value="30">每隔 30 分钟</option>
-                <option value="60">每隔 60 分钟</option>
-              </select>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">
+                <HintLabel text="国内测速网址" hint-key="latency_curl" />
+              </div>
+              <div class="fss-kv-val">
+                <select v-model="draft.curl" class="fss-select fss-ctrl-full" aria-label="国内测速网址">
+                  <option v-for="u in chinaOptions" :key="u" :value="u">{{ u }}</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Band 2: Schedule & Auto Refresh -->
+            <div class="fss-kv-band">
+              <span class="fss-kv-band-left">定时测速与自动刷新</span>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">
+                <HintLabel text="定时测试节点延迟" hint-key="latency_auto" />
+              </div>
+              <div class="fss-kv-val">
+                <div class="fss-lat-pair" :class="{ 'is-split': draft.cruOpts === '1' }">
+                  <select v-model="draft.cruOpts" class="fss-select fss-ctrl-full" aria-label="定时测试节点延迟">
+                    <option value="0">关闭定时测试</option>
+                    <option value="1">定时测试 Web 延迟</option>
+                  </select>
+                  <select v-if="draft.cruOpts === '1'" v-model="draft.cruTime" class="fss-select fss-ctrl-full" aria-label="定时测试间隔">
+                    <option value="15">每隔 15 分钟</option>
+                    <option value="20">每隔 20 分钟</option>
+                    <option value="30">每隔 30 分钟</option>
+                    <option value="60">每隔 60 分钟</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="draft.cruOpts !== '1'" class="fss-kv-row">
+              <div class="fss-kv-key">
+                <HintLabel text="测速结果自动刷新" hint-key="latency_auto" />
+              </div>
+              <div class="fss-kv-val">
+                <select v-model="draft.webTime" class="fss-select fss-ctrl-full" aria-label="测速结果自动刷新">
+                  <option value="0">关闭自动刷新</option>
+                  <option value="15">15 分钟</option>
+                  <option value="20">20 分钟</option>
+                  <option value="30">30 分钟</option>
+                  <option value="60">60 分钟</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="fss-lat-note-wrap">
+              <div class="fss-lat-note">
+                <FssIcon name="info" size="xs" />
+                <span>设置的「国外测速网址」同时用于顶部状态卡片的国外连接延迟检测。</span>
+              </div>
             </div>
           </div>
 
-          <div v-if="draft.cruOpts !== '1'" class="fss-lat-row">
-            <label class="fss-lat-label">
-              <HintLabel text="测速结果自动刷新" hint-key="latency_auto" />
-            </label>
-            <select v-model="draft.webTime" class="fss-select">
-              <option value="0">关闭自动刷新</option>
-              <option value="15">15 分钟</option>
-              <option value="20">20 分钟</option>
-              <option value="30">30 分钟</option>
-              <option value="60">60 分钟</option>
-            </select>
-          </div>
-
-          <div class="fss-lat-note">
-            <FssIcon name="info" :size="14" />
-            <span>设置的「国外测试网址」同时用于顶部状态卡片的国外连接延迟检测。</span>
-          </div>
-        </div>
-
-        <div class="fss-modal-foot fss-lat-foot">
-          <button type="button" class="fss-btn" :disabled="saving" @click="handleClose">取消</button>
-          <button type="button" class="fss-btn fss-btn--primary" :disabled="saving" @click="handleSave">
-            {{ saving ? '保存中…' : '保存设置' }}
-          </button>
+          <footer class="fss-modal-foot">
+            <button type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="handleClose">取消</button>
+            <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="saving" @click="handleSave">
+              {{ saving ? '保存中…' : '保存设置' }}
+            </button>
+          </footer>
         </div>
       </div>
     </div>
@@ -145,88 +187,102 @@ function handleClose() {
 .fss-lat-mask {
   position: fixed;
   inset: 0;
-  z-index: 9520;
+  z-index: 100028;
   background: var(--fss-mask);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 .fss-lat-modal {
-  width: min(560px, 95vw);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(740px, calc(100vw - 24px));
+  max-height: min(88vh, calc(100vh - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  outline: none;
 }
 
-.fss-lat-head {
+.fss-modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 16px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  flex: none;
 }
 
-.fss-lat-title-wrap {
+.fss-head-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--fss-brand-text);
-}
-
-.fss-lat-title-wrap h3 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13.5px;
   color: var(--fss-text);
 }
 
 .fss-lat-body {
-  padding: 16px;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 0;
 }
 
-.fss-lat-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.fss-lat-modal .fss-ctrl-full {
+  field-sizing: fixed;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.fss-lat-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fss-text-2);
-}
-
-.fss-lat-inline {
+.fss-lat-pair {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  width: 100%;
+}
+
+.fss-lat-pair.is-split {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fss-lat-note-wrap {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--fss-kv-hline);
 }
 
 .fss-lat-note {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 11px;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-text-2);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
-.fss-lat-foot {
+.fss-modal-foot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding: 11px 16px;
+  padding: 10px 14px;
   border-top: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  flex: none;
+}
+
+@media (max-width: 580px) {
+  .fss-lat-pair.is-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

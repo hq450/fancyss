@@ -10,6 +10,7 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
   const {
     fallbackWidth = 740,
     matchViewportWidth = true,
+    applyWidth = true,
     maxWidth = 0,
     maxHeightRatio = 0.90,
     verticalAnchor = 'center', // 'center' | 'top' (fixed top anchor prevents vertical jump across tabs)
@@ -65,20 +66,22 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
     const maxH = Math.max(240, Math.min(Math.round(vh * maxHeightRatio), vh - 24));
     const mh = modalEl ? Math.min(modalEl.offsetHeight || 500, maxH) : Math.min(500, maxH);
 
+    const sizeStyle = applyWidth ? { width: `${mw}px` } : { maxWidth: `${mw}px` };
+
     if (!bodyRect) {
       if (verticalAnchor === 'top') {
         const topPx = Math.round(Math.max(20, Math.min(48, vh * maxTopRatio)));
         modalStyle.value = {
-          width: `${mw}px`,
+          ...sizeStyle,
           left: '50%',
           top: `${topPx}px`,
-          maxHeight: `${Math.max(240, vh - topPx - 20)}px`,
+          ...(applyWidth ? { maxHeight: `${Math.max(240, vh - topPx - 20)}px` } : {}),
           transform: 'translateX(-50%)',
         };
         return;
       }
       modalStyle.value = {
-        width: `${mw}px`,
+        ...sizeStyle,
         left: '50%',
         top: '50%',
         transform: 'translate(-50%, -50%)',
@@ -89,19 +92,20 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
     const hRef = widthRect || bodyRect;
     const visTop = Math.max(bodyRect.top, 12);
     const visBottom = Math.min(bodyRect.bottom, vh - 12);
+    const actualW = !applyWidth && modalEl && modalEl.offsetWidth > 0 ? Math.min(modalEl.offsetWidth, mw) : mw;
 
     let cx = hRef.left + hRef.width / 2;
-    cx = Math.max(mw / 2 + 12, Math.min(vw - mw / 2 - 12, cx));
+    cx = Math.max(actualW / 2 + 12, Math.min(vw - actualW / 2 - 12, cx));
 
     if (verticalAnchor === 'top') {
       // Anchor top edge cleanly inside visible plugin body; independent of modal height so tab switches never jump
       const topPx = Math.round(Math.max(20, Math.min(visTop + topOffset, vh * maxTopRatio)));
       const availH = Math.max(240, vh - topPx - 20);
       modalStyle.value = {
-        width: `${mw}px`,
+        ...sizeStyle,
         left: `${Math.round(cx)}px`,
         top: `${topPx}px`,
-        maxHeight: `${Math.min(maxH, availH)}px`,
+        ...(applyWidth ? { maxHeight: `${Math.min(maxH, availH)}px` } : {}),
         transform: 'translateX(-50%)',
       };
       return;
@@ -111,7 +115,7 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
     cy = Math.max(mh / 2 + 12, Math.min(vh - mh / 2 - 12, cy));
 
     modalStyle.value = {
-      width: `${mw}px`,
+      ...sizeStyle,
       left: `${Math.round(cx)}px`,
       top: `${Math.round(cy)}px`,
       transform: 'translate(-50%, -50%)',

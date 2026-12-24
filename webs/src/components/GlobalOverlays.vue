@@ -20,11 +20,21 @@ const dlg = computed(() => uiState.dialog);
 const hot = computed(() => uiState.hotToast);
 const toasts = computed(() => uiState.toasts);
 const hotCardRef = ref(null);
+const toastStackRef = ref(null);
 
 const { modalStyle: hotCardStyle } = usePluginModalPosition(() => hot.value.open, hotCardRef, {
   fallbackWidth: 440,
   matchViewportWidth: false,
   verticalAnchor: 'center',
+});
+
+const { modalStyle: toastStackStyle } = usePluginModalPosition(() => toasts.value.length > 0, toastStackRef, {
+  fallbackWidth: 540,
+  matchViewportWidth: true,
+  applyWidth: false,
+  maxWidth: 560,
+  verticalAnchor: 'center',
+  watchSources: () => toasts.value.length,
 });
 
 const elapsedText = computed(() => {
@@ -50,8 +60,6 @@ function onKeydown(e) {
     onDialogCancel();
   } else if (uiState.helpModal.open) {
     fssUi.closeHelp();
-  } else if (uiState.latencySettings.open) {
-    fssUi.closeLatencySettings();
   } else if (uiState.statusHistory.open) {
     if (typeof window !== 'undefined' && typeof window.close_status_history === 'function') window.close_status_history();
     else fssUi.closeStatusHistory();
@@ -159,9 +167,16 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
 
-  <!-- Lightweight Toast Stack (Replaces layer.msg) -->
+  <!-- Lightweight Toast Stack (Replaces layer.msg, centered in plugin viewport) -->
   <Teleport to="body">
-    <div v-if="toasts.length" class="fss-modal-portal fss-toast-stack" :data-fss-skin="skin" aria-live="polite">
+    <div
+      v-if="toasts.length"
+      ref="toastStackRef"
+      class="fss-modal-portal fss-toast-stack"
+      :style="toastStackStyle"
+      :data-fss-skin="skin"
+      aria-live="polite"
+    >
       <div
         v-for="t in toasts"
         :key="t.id"
@@ -169,7 +184,7 @@ onBeforeUnmount(() => {
         :class="`is-${t.tone || 'info'}`"
         @click="fssUi.dismissToast(t.id)"
       >
-        <FssIcon :name="t.tone === 'success' ? 'check' : (t.tone === 'danger' || t.tone === 'warn' ? 'warn' : 'info')" :size="14" />
+        <FssIcon :name="t.tone === 'success' ? 'check' : (t.tone === 'danger' || t.tone === 'warn' ? 'warn' : 'info')" :size="15" />
         <span>{{ t.text }}</span>
       </div>
     </div>
@@ -422,19 +437,19 @@ onBeforeUnmount(() => {
   color: var(--fss-brand-text);
 }
 
-/* Lightweight Toast Stack */
+/* Lightweight Toast Stack (Centered inside visible fancyss plugin body) */
 .fss-toast-stack {
   position: fixed;
-  top: 22px;
+  top: 50%;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, -50%);
   z-index: 9800;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
   pointer-events: none;
-  max-width: 92vw;
+  max-width: min(560px, 92vw);
 }
 
 .fss-toast-pill {
@@ -442,15 +457,22 @@ onBeforeUnmount(() => {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
+  gap: 9px;
+  padding: 11px 18px;
   border-radius: var(--fss-radius);
   background: var(--fss-modal-bg);
   border: 1px solid var(--fss-brand-border);
-  box-shadow: var(--fss-modal-shadow);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.3);
   color: var(--fss-text);
-  font-size: 12.5px;
-  line-height: 1.4;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  animation: fss-toast-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes fss-toast-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .fss-toast-pill.is-success { border-color: var(--fss-direct-border); color: var(--fss-direct-text); }

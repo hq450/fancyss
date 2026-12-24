@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, provide, onMounted, onBeforeUnmount } from 'vue';
 import FssIcon from './FssIcon.vue';
+import { shellState } from '../runtime/host.js';
 import { vReorder } from '../shunt/reorder.js';
 import {
   DEFAULT_GROUP_PROBE,
@@ -278,8 +279,9 @@ function formatNodeLatency(n) {
   if (n.chainBroken) return { text: '链式断链', cls: 'is-err', tip: n.chainBroken.tip || '链式节点引用已失效' };
   if (n.cfgErr) return { text: '配置异常', cls: 'is-err', tip: n.cfgErr.tip || n.cfgErr.zhReason || '配置不被 Xray 核心支持' };
   if (n.isPureSocks) return { text: '不直测', cls: 'is-muted', tip: '纯 SOCKS5 节点请作为链式代理落地节点测速' };
+  if (n.needsEnableForTest) return { text: '需启用', cls: 'is-muted is-need-enable', tip: '该节点所属机场依赖专属节点 DNS，请先启用插件后再测速' };
   const raw = String(n.latency || '').trim();
-  if (!raw) return { text: '', cls: '', tip: '点击测试此节点延迟' };
+  if (!raw || raw.toLowerCase() === 'need_enable') return { text: '', cls: '', tip: '点击测试此节点延迟' };
   if (isTransientLat(raw)) return { text: raw === 'testing' ? '测速中' : raw, cls: 'is-busy', tip: '测速进行中...' };
   const fmt = formatLatency(raw);
   const clsMap = { fast: 'is-fast', good: 'is-good', mid: 'is-mid', bad: 'is-err', na: 'is-muted' };
@@ -574,6 +576,12 @@ function moveNodeInSection(secKey, fromIdx, toIdx) {
   host.value?.saveOrder?.(nextOrder);
 }
 
+const recommendAirportUrl = computed(() => {
+  if (!shellState.notices?.enabled) return '';
+  return String(shellState.notices?.adsUrl1 || '').trim();
+});
+const recommendAirportDesc = computed(() => String(shellState.notices?.adsDes1 || '').trim());
+
 const finishTimeText = computed(() => {
   const raw = String(webtest.value.finishTs || '').trim();
   if (!raw) return '';
@@ -590,11 +598,10 @@ const finishTimeText = computed(() => {
 
 <template>
   <div class="fss-adv-shunt fss-nodes-page" :data-fss-skin="skin">
-    <!-- Top Header -->
-    <header class="fss-topbar">
-      <div class="fss-topbar-left">
-        <div class="fss-topbar-title">
-          <h2 class="fss-title-text">节点管理</h2>
+    <!-- Unified Control Deck (Hidden in empty-node onboarding mode) -->
+    <section v-if="totalNodeCount > 0" class="fss-kv-card fss-nodes-deck">
+      <div class="fss-kv-band fss-nodes-band">
+        <div class="fss-kv-band-left fss-nodes-band-left">
           <span class="fss-badge fss-badge--muted fss-mono">{{ totalNodeCount }} 节点 · {{ (rawState.sections || []).length }} 组</span>
           <button
             v-if="activeMainGroup"
@@ -604,9 +611,9 @@ const finishTimeText = computed(() => {
             @click="host?.switchToGroupsTab?.()"
           >
             <span class="fss-status-dot" />
-            <span>⚡ 主出口分组：{{ activeMainGroup.name }}</span>
+            <span class="fss-pill-truncate">主出口分组：{{ activeMainGroup.name }}</span>
           </button>
-          <span v-else-if="rawState.enabled && runningNodeObj" class="fss-status-pill is-direct" :title="runningNodeObj.name">
+          <span v-else-if="rawState.enabled && runningNodeObj" class="fss-status-pill is-direct" :title="`当前主节点：${runningNodeObj.name}（${MODE_LABELS[mainMode] || `模式 ${mainMode}`}）`">
             <span class="fss-status-dot" />
             <span class="fss-pill-truncate">当前：{{ runningNodeObj.name }}</span>
           </span>
@@ -614,106 +621,169 @@ const finishTimeText = computed(() => {
             <span class="fss-status-dot" />
             <span>插件已停用</span>
           </span>
-        </div>
-        <div class="fss-topbar-meta">
-          <span class="fss-meta-stat">{{ MODE_LABELS[mainMode] || `模式 ${mainMode}` }}</span>
-          <span v-if="finishTimeText" class="fss-meta-stat fss-mono">上次测速 {{ finishTimeText }}</span>
-          <span v-if="webtest.batchRunning" class="fss-meta-stat fss-meta-busy">
-            ● {{ webtest.batchStopPending ? '正在停止测速...' : (webtest.batchGroupLabel ? `测速中：${webtest.batchGroupLabel}` : '批量测速中...') }}
+          <span
+            v-if="webtest.batchRunning"
+            class="fss-status-pill is-warn"
+            :title="webtest.batchGroupLabel ? `测速中：${webtest.batchGroupLabel}` : '批量测速中'"
+          >
+            <span class="fss-status-dot" />
+            <span>{{ webtest.batchStopPending ? '停止中...' : '测速中...' }}</span>
           </span>
         </div>
-      </div>
 
-      <div class="fss-topbar-actions">
-        <div class="fss-lat-menu-wrap">
+        <div class="fss-kv-band-right fss-nodes-actions">
+          <div class="fss-lat-menu-wrap">
+            <button
+              v-if="webtest.batchRunning"
+              type="button"
+              class="fss-btn fss-btn--sm fss-btn--danger"
+              :disabled="webtest.batchStopPending"
+              @click="host?.stopTest?.()"
+            >
+              <FssIcon name="stop" size="xs" />
+              <span>{{ webtest.batchStopPending ? '停止中...' : '停止测速' }}</span>
+            </button>
+            <button
+              v-else-if="totalNodeCount > 0 && rawState.latencyEnabled"
+              type="button"
+              class="fss-btn fss-btn--sm"
+              :class="{ 'is-need-enable-btn': rawState.allNeedEnableForTest }"
+              :disabled="testBusy"
+              :title="rawState.allNeedEnableForTest ? '当前节点均依赖机场专属节点 DNS，请先启用插件后再测速' : (finishTimeText ? `对全部节点执行并行 Web 落地延迟测速（上次测速 ${finishTimeText}）` : '对全部节点执行并行 Web 落地延迟测速')"
+              @click="host?.testAll?.()"
+            >
+              <FssIcon name="speed" size="sm" />
+              <span>全部测速</span>
+            </button>
+            <button
+              v-if="totalNodeCount > 0"
+              type="button"
+              class="fss-btn fss-btn--sm fss-btn--icon"
+              title="测速更多选项（清空结果 / 测速设置）"
+              aria-label="测速选项"
+              @click.stop="showLatencyMenu = !showLatencyMenu"
+            >▾</button>
+            <div v-if="showLatencyMenu" class="fss-dropdown-menu" @click.stop>
+              <div v-if="finishTimeText" class="fss-dd-meta fss-mono">上次测速 {{ finishTimeText }}</div>
+              <button
+                v-if="rawState.latencyEnabled"
+                type="button"
+                class="fss-dd-item"
+                :disabled="testBusy"
+                @click="showLatencyMenu = false; host?.clearLatency?.()"
+              >清空延迟测试结果</button>
+              <button
+                type="button"
+                class="fss-dd-item"
+                @click="showLatencyMenu = false; host?.openLatencySettings?.()"
+              >测速参数设置</button>
+              <button
+                type="button"
+                class="fss-dd-item"
+                @click="showLatencyMenu = false; host?.toggleLatencyFeature?.(!rawState.latencyEnabled)"
+              >{{ rawState.latencyEnabled ? '关闭延迟测试列' : '开启批量延迟测试' }}</button>
+            </div>
+          </div>
+
           <button
-            v-if="webtest.batchRunning"
-            type="button"
-            class="fss-btn fss-btn--sm fss-btn--danger"
-            :disabled="webtest.batchStopPending"
-            @click="host?.stopTest?.()"
-          >
-            <FssIcon name="stop" size="xs" />
-            <span>{{ webtest.batchStopPending ? '停止中...' : '停止测速' }}</span>
-          </button>
-          <button
-            v-else-if="totalNodeCount > 0 && rawState.latencyEnabled"
             type="button"
             class="fss-btn fss-btn--sm"
-            :disabled="testBusy"
-            title="对全部节点执行并行 Web 落地延迟测速"
-            @click="host?.testAll?.()"
+            :title="rawState.subscribeLinkCount > 0 ? `已配置 ${rawState.subscribeLinkCount} 条订阅，点击立即更新` : '前往配置机场订阅'"
+            @click="rawState.subscribeLinkCount > 0 ? host?.runSubscribe?.() : host?.openSubscribeTab?.()"
           >
-            <FssIcon name="speed" size="sm" />
-            <span>全部测速</span>
+            <FssIcon name="sync" size="sm" />
+            <span>{{ rawState.subscribeLinkCount > 0 ? '更新订阅' : '订阅设置' }}</span>
           </button>
+
           <button
             v-if="totalNodeCount > 0"
             type="button"
-            class="fss-btn fss-btn--sm fss-btn--icon"
-            title="测速更多选项（清空结果 / 测速设置）"
-            aria-label="测速选项"
-            @click.stop="showLatencyMenu = !showLatencyMenu"
-          >▾</button>
-          <div v-if="showLatencyMenu" class="fss-dropdown-menu" @click.stop>
-            <button
-              v-if="rawState.latencyEnabled"
-              type="button"
-              class="fss-dd-item"
-              :disabled="testBusy"
-              @click="showLatencyMenu = false; host?.clearLatency?.()"
-            >清空延迟测试结果</button>
-            <button
-              type="button"
-              class="fss-dd-item"
-              @click="showLatencyMenu = false; host?.openLatencySettings?.()"
-            >测速参数设置</button>
-            <button
-              type="button"
-              class="fss-dd-item"
-              @click="showLatencyMenu = false; host?.toggleLatencyFeature?.(!rawState.latencyEnabled)"
-            >{{ rawState.latencyEnabled ? '关闭延迟测试列' : '开启批量延迟测试' }}</button>
-          </div>
+            class="fss-btn fss-btn--sm"
+            :class="{ 'is-active-toggle': batchMode }"
+            @click="toggleBatchMode"
+          >
+            <FssIcon name="batch" size="sm" />
+            <span>{{ batchMode ? '退出批量' : '批量操作' }}</span>
+          </button>
+
+          <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="handleAddNode">
+            <FssIcon name="plus" size="sm" />
+            <span>添加节点</span>
+          </button>
+
+          <button
+            v-if="totalNodeCount > 0"
+            type="button"
+            class="fss-btn fss-btn--sm"
+            :class="hasPendingSwitch ? 'fss-btn--apply-pulse' : 'fss-btn--accent'"
+            title="应用当前选中的主节点（支持秒级零重启热切）"
+            @click="host?.applySelected?.()"
+          >
+            保存&amp;应用
+          </button>
+        </div>
+      </div>
+
+      <!-- Integrated Filter / Search / Sort Row -->
+      <div v-if="totalNodeCount > 0" class="fss-nodes-filter-row">
+        <div class="fss-search-box">
+          <input
+            v-model="search"
+            type="text"
+            class="fss-input fss-search-input"
+            placeholder="搜索节点名 / 服务器 / 协议 / 订阅 / 编号..."
+            aria-label="搜索节点"
+            autocomplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+          />
+          <button v-if="search" type="button" class="fss-search-clear" aria-label="清空搜索" @click="search = ''">×</button>
         </div>
 
-        <button
-          type="button"
-          class="fss-btn fss-btn--sm"
-          :title="rawState.subscribeLinkCount > 0 ? `已配置 ${rawState.subscribeLinkCount} 条订阅，点击立即更新` : '前往配置机场订阅'"
-          @click="rawState.subscribeLinkCount > 0 ? host?.runSubscribe?.() : host?.openSubscribeTab?.()"
-        >
-          <FssIcon name="sync" size="sm" />
-          <span>{{ rawState.subscribeLinkCount > 0 ? '更新订阅' : '订阅设置' }}</span>
-        </button>
+        <select v-model="protoFilter" class="fss-select fss-filter-sel" aria-label="按协议筛选">
+          <option value="">全部协议</option>
+          <option v-for="p in availableProtos" :key="p" :value="p">{{ p }}</option>
+        </select>
 
-        <button
-          v-if="totalNodeCount > 0"
-          type="button"
-          class="fss-btn fss-btn--sm"
-          :class="{ 'is-active-toggle': batchMode }"
-          @click="toggleBatchMode"
-        >
-          <FssIcon name="batch" size="sm" />
-          <span>{{ batchMode ? '退出批量' : '批量操作' }}</span>
-        </button>
+        <select v-model="statusFilter" class="fss-select fss-filter-sel" aria-label="按状态筛选">
+          <option value="all">全部状态</option>
+          <option value="fast">低延迟 (&lt;500ms)</option>
+          <option value="tested">已测速可用</option>
+          <option value="referenced">已被分组/分流引用</option>
+          <option value="problem">异常 / 超时 / 断链</option>
+        </select>
 
-        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="handleAddNode">
-          <FssIcon name="plus" size="sm" />
-          <span>添加节点</span>
-        </button>
+        <select v-model="sortMode" class="fss-select fss-filter-sel" aria-label="排序方式">
+          <option value="default">默认顺序</option>
+          <option value="latency">延迟由低到高</option>
+          <option value="name">名称 A → Z</option>
+          <option value="id">编号升序</option>
+        </select>
 
-        <button
-          v-if="totalNodeCount > 0"
-          type="button"
-          class="fss-btn fss-btn--sm"
-          :class="hasPendingSwitch ? 'fss-btn--apply-pulse' : 'fss-btn--accent'"
-          title="应用当前选中的主节点（支持秒级零重启热切）"
-          @click="host?.applySelected?.()"
-        >
-          保存&amp;应用
-        </button>
+        <div class="fss-view-tools">
+          <div class="fss-seg-mini" role="group" aria-label="节点视图模式">
+            <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'cards' }" @click="setViewMode('cards')">
+              <FssIcon name="grid" size="xs" /><span>卡片</span>
+            </button>
+            <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'table' }" @click="setViewMode('table')">
+              <FssIcon name="list" size="xs" /><span>列表</span>
+            </button>
+          </div>
+          <button
+            v-if="viewMode === 'table'"
+            type="button"
+            class="fss-btn fss-btn--xs"
+            :class="{ 'is-active-toggle': hideServer }"
+            title="隐藏或显示服务器地址列（方便截图）"
+            @click="toggleHideServer"
+          >{{ hideServer ? '显址' : '隐址' }}</button>
+          <button type="button" class="fss-btn fss-btn--xs" @click="toggleCollapseAll">
+            {{ allCollapsed ? '全展' : '全收' }}
+          </button>
+        </div>
       </div>
-    </header>
+    </section>
 
     <!-- Pending Main-Node Switch Banner -->
     <div v-if="hasPendingSwitch && selectedNodeObj" class="fss-switch-bar" role="status">
@@ -728,62 +798,6 @@ const finishTimeText = computed(() => {
       </div>
     </div>
 
-    <!-- Filter / Search / Sort Toolbar -->
-    <section v-if="totalNodeCount > 0" class="fss-filter-bar">
-      <div class="fss-search-box">
-        <input
-          v-model="search"
-          type="text"
-          class="fss-input fss-search-input"
-          placeholder="搜索节点名 / 服务器 / 协议 / 订阅 / 编号..."
-          aria-label="搜索节点"
-        />
-        <button v-if="search" type="button" class="fss-search-clear" aria-label="清空搜索" @click="search = ''">×</button>
-      </div>
-
-      <select v-model="protoFilter" class="fss-select fss-filter-sel" aria-label="按协议筛选">
-        <option value="">全部协议</option>
-        <option v-for="p in availableProtos" :key="p" :value="p">{{ p }}</option>
-      </select>
-
-      <select v-model="statusFilter" class="fss-select fss-filter-sel" aria-label="按状态筛选">
-        <option value="all">全部状态</option>
-        <option value="fast">低延迟 (&lt;500ms)</option>
-        <option value="tested">已测速可用</option>
-        <option value="referenced">已被分组/分流引用</option>
-        <option value="problem">异常 / 超时 / 断链</option>
-      </select>
-
-      <select v-model="sortMode" class="fss-select fss-filter-sel" aria-label="排序方式">
-        <option value="default">默认顺序</option>
-        <option value="latency">延迟由低到高</option>
-        <option value="name">名称 A → Z</option>
-        <option value="id">编号升序</option>
-      </select>
-
-      <div class="fss-view-tools">
-        <div class="fss-seg-mini" role="group" aria-label="节点视图模式">
-          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'cards' }" @click="setViewMode('cards')">
-            <FssIcon name="grid" size="xs" /><span>卡片</span>
-          </button>
-          <button type="button" class="fss-seg-mbtn" :class="{ 'is-active': viewMode === 'table' }" @click="setViewMode('table')">
-            <FssIcon name="list" size="xs" /><span>列表</span>
-          </button>
-        </div>
-        <button
-          v-if="viewMode === 'table'"
-          type="button"
-          class="fss-btn fss-btn--xs"
-          :class="{ 'is-active-toggle': hideServer }"
-          title="隐藏或显示服务器地址列（方便截图）"
-          @click="toggleHideServer"
-        >{{ hideServer ? '显址' : '隐址' }}</button>
-        <button type="button" class="fss-btn fss-btn--xs" @click="toggleCollapseAll">
-          {{ allCollapsed ? '全展' : '全收' }}
-        </button>
-      </div>
-    </section>
-
     <!-- Status Banner -->
     <div v-if="statusBanner" class="fss-banner" :class="`is-${statusBanner.tone}`" role="status">
       <span>{{ statusBanner.text }}</span>
@@ -793,10 +807,28 @@ const finishTimeText = computed(() => {
     <!-- Empty State -->
     <section v-if="totalNodeCount === 0" class="fss-empty-nodes">
       <div class="fss-empty-title">当前还没有可用节点</div>
-      <p class="fss-empty-desc">你可以手动添加单节点 / 导入节点分享链接，或前往「更新管理」配置机场订阅自动同步节点。</p>
+      <p class="fss-empty-desc">推荐先配置机场订阅（支持 Clash YAML / 通用订阅 / 分享链接与本地文件导入），也可以手动添加单个节点。</p>
       <div class="fss-empty-actions">
-        <button type="button" class="fss-btn fss-btn--primary" @click="handleAddNode">+ 添加节点 / 导入链接</button>
-        <button type="button" class="fss-btn" @click="host?.openSubscribeTab?.()">📡 配置机场订阅</button>
+        <button type="button" class="fss-btn fss-btn--primary" @click="host?.openSubscribeTab?.()">
+          <FssIcon name="sync" size="xs" />
+          <span>配置机场订阅</span>
+        </button>
+        <button type="button" class="fss-btn" @click="handleAddNode">
+          <FssIcon name="plus" size="xs" />
+          <span>手动添加节点</span>
+        </button>
+        <a
+          v-if="recommendAirportUrl"
+          :href="recommendAirportUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="fss-btn fss-btn--promo"
+          :title="recommendAirportDesc || '查看 fancyss 推荐的高速稳定机场'"
+        >
+          <FssIcon name="zap" size="xs" />
+          <span>高速机场推荐</span>
+          <FssIcon name="external-link" size="xs" />
+        </a>
       </div>
     </section>
 
@@ -861,8 +893,9 @@ const finishTimeText = computed(() => {
               v-if="rawState.latencyEnabled"
               type="button"
               class="fss-btn fss-btn--xs"
+              :class="{ 'is-need-enable-btn': sec.allNeedEnableForTest }"
               :disabled="testBusy"
-              :title="`测试「${sec.label}」本组节点延迟`"
+              :title="sec.allNeedEnableForTest ? `「${sec.label}」依赖机场专属节点 DNS，请先启用插件后再测速` : `测试「${sec.label}」本组节点延迟`"
               @click="host?.testGroup?.(sec.key)"
             >
               <FssIcon name="speed" size="xs" />
@@ -1084,33 +1117,56 @@ const finishTimeText = computed(() => {
 .fss-nodes-page *, .fss-nodes-page *::before, .fss-nodes-page *::after { box-sizing: border-box; }
 .fss-mono { font-family: var(--fss-mono); font-variant-numeric: tabular-nums; }
 
-.fss-topbar {
+/* Unified single-card control deck (Form-B frame family, overflow visible for dropdown) */
+.fss-nodes-deck {
+  overflow: visible;
+}
+.fss-nodes-band {
+  padding: 7px 10px;
+  gap: 6px;
+  flex-wrap: nowrap;
+  border-top-left-radius: var(--fss-radius);
+  border-top-right-radius: var(--fss-radius);
+}
+.fss-nodes-band:only-child {
+  border-bottom: 0;
+  border-radius: var(--fss-radius);
+}
+.fss-nodes-band-left {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
-.fss-topbar-left { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.fss-topbar-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
-.fss-title-text { margin: 0; font-size: 15px; font-weight: 700; color: var(--fss-text); }
-.fss-topbar-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--fss-text-3); }
-.fss-meta-busy { color: var(--fss-warn-text); font-weight: 500; }
-.fss-topbar-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fss-nodes-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  flex: none;
+  margin-left: auto;
+}
+.fss-nodes-actions .fss-btn--sm {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.fss-nodes-actions .fss-btn--icon {
+  padding: 0 6px;
+}
 
 .fss-badge {
-  display: inline-flex; align-items: center; gap: 4px;
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
   padding: 2px 7px; border-radius: var(--fss-radius-pill); font-size: 11px; line-height: 1.3;
   border: 1px solid transparent; white-space: nowrap;
 }
 .fss-badge--muted { background: var(--fss-surface-2); color: var(--fss-text-2); border-color: var(--fss-border); }
 
 .fss-status-pill {
-  display: inline-flex; align-items: center; gap: 5px; max-width: 240px;
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; flex: 0 1 auto;
   padding: 2px 8px; border-radius: var(--fss-radius-pill); font-size: 11px; font-weight: 500;
   border: 1px solid var(--fss-border); background: var(--fss-surface-2); color: var(--fss-text-2);
 }
@@ -1119,6 +1175,7 @@ const finishTimeText = computed(() => {
 .fss-status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .fss-status-pill.is-direct { background: var(--fss-direct-soft); color: var(--fss-direct-text); border-color: var(--fss-direct-border); }
 .fss-status-pill.is-purple { background: var(--fss-purple-soft); color: var(--fss-purple); border-color: var(--fss-purple-border); }
+.fss-status-pill.is-warn { background: var(--fss-warn-soft); color: var(--fss-warn-text); border-color: var(--fss-warn-border); }
 .fss-status-pill.is-muted { color: var(--fss-text-3); }
 
 .fss-btn {
@@ -1140,18 +1197,38 @@ const finishTimeText = computed(() => {
 .fss-btn--purple { border-color: var(--fss-purple-border); background: var(--fss-purple-soft); color: var(--fss-purple); }
 .fss-btn--purple:hover:not(:disabled) { filter: brightness(1.12); color: var(--fss-purple); }
 .fss-btn--danger { border-color: var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text); }
+.fss-btn--promo {
+  border-color: color-mix(in srgb, var(--fss-promo-gold) 44%, transparent);
+  background: color-mix(in srgb, var(--fss-promo-gold) 12%, transparent);
+  color: var(--fss-promo-gold);
+  text-decoration: none;
+}
+.fss-btn--promo:hover:not(:disabled) {
+  border-color: var(--fss-promo-gold);
+  background: color-mix(in srgb, var(--fss-promo-gold) 22%, transparent);
+  color: var(--fss-promo-gold);
+}
 .fss-btn.is-active-toggle { border-color: var(--fss-primary-border); background: var(--fss-primary-bg); color: var(--fss-primary-fg); font-weight: 600; }
 
 .fss-lat-menu-wrap { position: relative; display: inline-flex; align-items: center; gap: 3px; }
 .fss-dropdown-menu {
-  position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; min-width: 148px;
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 40; min-width: 176px;
   padding: 4px; border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border-strong); background: var(--fss-modal-bg);
   box-shadow: var(--fss-modal-shadow);
   display: flex; flex-direction: column; gap: 2px;
 }
+.fss-dd-meta {
+  padding: 4px 9px 6px;
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--fss-text-3);
+  border-bottom: 1px solid var(--fss-border);
+  white-space: nowrap;
+}
 .fss-dd-item {
-  width: 100%; text-align: left; padding: 6px 9px; border: 0; border-radius: 5px;
+  width: 100%; text-align: left; padding: 6px 9px; border: 0; border-radius: var(--fss-radius-sm);
   background: transparent; color: var(--fss-text); font: inherit; font-size: 11.5px; cursor: pointer;
 }
 .fss-dd-item:hover:not(:disabled) { background: var(--fss-surface-hover); }
@@ -1166,10 +1243,9 @@ const finishTimeText = computed(() => {
 .fss-switch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fss-brand); }
 .fss-switch-ops { display: flex; align-items: center; gap: 6px; }
 
-.fss-filter-bar {
+.fss-nodes-filter-row {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  padding: 8px 10px; border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border); background: var(--fss-surface);
+  padding: 8px 10px;
 }
 .fss-search-box { position: relative; flex: 1 1 150px; min-width: 130px; }
 .fss-input, .fss-select {
@@ -1243,7 +1319,9 @@ const finishTimeText = computed(() => {
 .fss-sec-head {
   position: sticky; top: 0; z-index: 4;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  padding: 7px 11px; background: var(--fss-modal-bg); cursor: pointer; user-select: none;
+  padding: 7px 11px;
+  background: linear-gradient(var(--fss-brand-soft), var(--fss-brand-soft)), var(--fss-modal-bg);
+  cursor: pointer; user-select: none;
   border-bottom: 1px solid var(--fss-border);
   border-top-left-radius: var(--fss-radius);
   border-top-right-radius: var(--fss-radius);
@@ -1254,7 +1332,7 @@ const finishTimeText = computed(() => {
   border-bottom-right-radius: var(--fss-radius);
 }
 .fss-sec-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
-.fss-sec-chevron { color: var(--fss-text-3); display: inline-flex; align-items: center; justify-content: center; width: 14px; }
+.fss-sec-chevron { color: var(--fss-brand-text); display: inline-flex; align-items: center; justify-content: center; width: 14px; }
 .fss-sec-name { font-size: 13px; font-weight: 600; color: var(--fss-text); }
 .fss-sec-cnt {
   padding: 1px 6px; border-radius: var(--fss-radius-pill); font-size: 10.5px;
@@ -1375,6 +1453,16 @@ const finishTimeText = computed(() => {
 .fss-nc-lat.is-err { color: var(--fss-block-text); }
 .fss-nc-lat.is-busy { color: var(--fss-brand-text); }
 .fss-nc-lat.is-muted { color: var(--fss-text-3); }
+.fss-nc-lat.is-need-enable {
+  color: var(--fss-text-3);
+  border-color: var(--fss-border);
+  border-style: dashed;
+  opacity: 0.82;
+}
+.fss-btn.is-need-enable-btn {
+  opacity: 0.62;
+  border-style: dashed;
+}
 
 .fss-nc-tool {
   width: 21px; height: 21px; padding: 0; border-radius: var(--fss-radius-sm);
@@ -1421,8 +1509,11 @@ const finishTimeText = computed(() => {
 .fss-batch-info { font-size: 12.5px; }
 .fss-batch-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
+@container (max-width: 660px) {
+  .fss-nodes-band, .fss-nodes-band-left, .fss-nodes-actions { flex-wrap: wrap; }
+}
 @container (max-width: 480px) {
-  .fss-topbar { padding: 8px 9px; }
+  .fss-nodes-band, .fss-nodes-filter-row { padding: 8px 9px; }
   .fss-filter-sel { flex: 1 1 115px; max-width: none; }
   .fss-view-tools { margin-left: 0; width: 100%; justify-content: space-between; }
   .col-srv { display: none; }

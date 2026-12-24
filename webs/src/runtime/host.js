@@ -154,6 +154,7 @@ export const shellState = reactive({
     webTime: '30',
   },
   airportConflicts: null,
+  airportSpecialIds: [],
   revisionTick: 0,
 });
 
@@ -167,6 +168,7 @@ let node_max = 0;
 let node_nu = 0;
 let nodeLatencyStateMap = {};
 let invalidLatencyIds = {};
+let airportSpecialIdSet = new Set();
 let subscribeProfilesState = [];
 let subscribeProfileMap = {};
 let subscribeProfileScopeMap = {};
@@ -1088,9 +1090,85 @@ function generate_node_info() {
   syncGlobalsToWindow();
 }
 
+export const EMPTY_NODE_ALLOWED_TABS = new Set([0, 1, 7, 9]);
+
+function parse_airport_special_ids(raw) {
+  const out = [];
+  const seen = new Set();
+  String(raw || '').split(',').forEach((part) => {
+    const k = trimStr(part).toLowerCase();
+    if (!k || k === 'local' || seen.has(k)) return;
+    seen.add(k);
+    out.push(k);
+  });
+  return out;
+}
+
+function sync_airport_special_ids(raw) {
+  const list = parse_airport_special_ids(raw);
+  airportSpecialIdSet = new Set(list);
+  shellState.airportSpecialIds = list;
+}
+
+function is_node_airport_special_dns(nodeId, conf) {
+  if (!airportSpecialIdSet.size) return false;
+  const sid = String(nodeId || '');
+  const c = conf || (sid ? confs[sid] : null);
+  if (!c) return false;
+  const meta = ChainHelper.getAirportMeta(sid);
+  const aid = trimStr(meta.airportIdentity || c._airport_identity).toLowerCase();
+  if (aid && aid !== 'local' && airportSpecialIdSet.has(aid)) return true;
+  if (String(c.type || '') === '10') {
+    const pair = ChainHelper.resolveChainPair(c);
+    if (pair.relayId && pair.relayId !== sid) {
+      const rAid = trimStr(ChainHelper.getAirportMeta(pair.relayId).airportIdentity).toLowerCase();
+      if (rAid && rAid !== 'local' && airportSpecialIdSet.has(rAid)) return true;
+    }
+    if (pair.landingId && pair.landingId !== sid) {
+      const lAid = trimStr(ChainHelper.getAirportMeta(pair.landingId).airportIdentity).toLowerCase();
+      if (lAid && lAid !== 'local' && airportSpecialIdSet.has(lAid)) return true;
+    }
+  }
+  return false;
+}
+
+function is_plugin_service_enabled() {
+  if (typeof w.fssApplySettings !== 'function') return !!shellState.enabled;
+  return db_ss.ss_basic_enable === '1';
+}
+
+function node_needs_plugin_enable_for_test(nodeId, conf) {
+  if (is_plugin_service_enabled()) return false;
+  return is_node_airport_special_dns(nodeId, conf);
+}
+
+function all_testable_nodes_need_enable() {
+  if (is_plugin_service_enabled() || !airportSpecialIdSet.size || !ss_nodes.length) return false;
+  let needCount = 0;
+  let testableCount = 0;
+  for (let i = 0; i < ss_nodes.length; i++) {
+    const nid = String(ss_nodes[i]);
+    const c = confs[nid];
+    if (!c) continue;
+    if (is_pure_socks_node_conf(c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) continue;
+    if (node_needs_plugin_enable_for_test(nid, c)) needCount++;
+    else testableCount++;
+  }
+  return needCount > 0 && testableCount === 0;
+}
+
+function clear_stale_need_enable_latency() {
+  Object.keys(nodeLatencyStateMap).forEach((id) => {
+    if (String(nodeLatencyStateMap[id] || '').trim().toLowerCase() === 'need_enable') {
+      delete nodeLatencyStateMap[id];
+    }
+  });
+}
+
 function syncShellFromDb() {
   const savedCur = get_saved_current_node_id();
   shellState.enabled = db_ss.ss_basic_enable === '1';
+  if (shellState.enabled) clear_stale_need_enable_latency();
   shellState.mode = String(db_ss.ss_basic_mode || '7');
   shellState.runningNodeId = savedCur;
   if (!shellState.selectedNodeId || !confs[shellState.selectedNodeId]) {
@@ -1110,7 +1188,10 @@ function syncShellFromDb() {
   shellState.latencySettings.webTime = String(db_ss.ss_basic_lt_web_time || '30');
   shellState.uptime.heroTheme = normalizeHeroTheme(db_ss.ss_basic_hero_theme);
   shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
+  sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
   if (!shellState.userSwitchedTab && !shellState.ready) {
+    shellState.activeTab = db_ss.ss_basic_tablet === '1' ? 1 : 0;
+  } else if (ss_nodes.length === 0 && !EMPTY_NODE_ALLOWED_TABS.has(Number(shellState.activeTab))) {
     shellState.activeTab = db_ss.ss_basic_tablet === '1' ? 1 : 0;
   }
   syncUptimeFromSources();
@@ -1348,8 +1429,12 @@ function get_fss_data(cb) {
       if (!Object.prototype.hasOwnProperty.call(result, 'fss_data_airport_dns_conflicts') || !result.fss_data_airport_dns_conflicts) {
         delete db_fss.fss_data_airport_dns_conflicts;
       }
+      if (!Object.prototype.hasOwnProperty.call(result, 'fss_data_airport_special_ids') || !result.fss_data_airport_special_ids) {
+        delete db_fss.fss_data_airport_special_ids;
+      }
       _cfgErrCacheRaw = null;
       shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
+      sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
       syncGlobalsToWindow();
       if (typeof cb === 'function') cb(db_fss);
     },
@@ -1636,19 +1721,14 @@ function showEmptyNodeDialog() {
   fssUi.openDialog({
     tone: 'info',
     title: '尚未添加代理节点',
-    lead: '当前还没有配置任何代理节点',
+    lead: '当前还没有配置任何代理节点，无法启动服务',
     message: hasAds
-      ? `请先前往「节点管理」手动添加节点，或到「更新管理」导入订阅链接。\n推荐参考：${shellState.notices.adsDes1}`
-      : '请先前往「节点管理」手动添加节点，或到「更新管理」导入订阅链接。',
-    confirmText: '前往添加节点',
+      ? `请先前往「更新管理」配置机场订阅（支持链接/文件导入），或在「节点管理」手动添加节点。\n推荐参考：${shellState.notices.adsDes1}`
+      : '请先前往「更新管理」配置机场订阅（支持链接/文件导入），或在「节点管理」手动添加节点。',
+    confirmText: '配置机场订阅',
     cancelText: '稍后再说',
     onConfirm() {
-      switchTab(1);
-      setTimeout(() => {
-        if (w.fssShuntPage && typeof w.fssShuntPage.openNodeModal === 'function') {
-          w.fssShuntPage.openNodeModal('');
-        }
-      }, 120);
+      switchTab(7);
     },
   });
 }
@@ -2779,7 +2859,14 @@ function reconcile_latency_nodes(previous) {
 function latency_results_incomplete() {
   return ss_nodes.some((id) => {
     const c = confs[id];
-    return c && !is_latency_terminal_state(nodeLatencyStateMap[id]) && !is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c) && !get_node_cfg_err_info(id, c);
+    return (
+      c &&
+      !is_latency_terminal_state(nodeLatencyStateMap[id]) &&
+      !is_pure_socks_node_conf(c) &&
+      !get_chain_broken_badge_info(c) &&
+      !get_node_cfg_err_info(id, c) &&
+      !node_needs_plugin_enable_for_test(id, c)
+    );
   });
 }
 
@@ -2800,6 +2887,12 @@ function write_webtest(ps, opts = {}) {
     const liveBroken = get_chain_broken_badge_info(confs[nuKey]);
     if (liveBroken) {
       nodeLatencyStateMap[nuKey] = liveBroken.state;
+      continue;
+    }
+    if (is_plugin_service_enabled() && String(lag || '').trim().toLowerCase() === 'need_enable') {
+      if (String(nodeLatencyStateMap[nuKey] || '').trim().toLowerCase() === 'need_enable') {
+        delete nodeLatencyStateMap[nuKey];
+      }
       continue;
     }
     if (typeof lag === 'string' && is_latency_transient_state(lag)) {
@@ -3125,6 +3218,10 @@ function start_single_latency_ws(node) {
 
 export function latency_test(action) {
   if (action == '0' || !is_latency_feature_enabled()) return;
+  if (all_testable_nodes_need_enable()) {
+    notify_vue_nodes_sync(false);
+    return;
+  }
   const $ = jq();
   if (!$) return;
   if (action == '2') {
@@ -3175,6 +3272,10 @@ export function latency_test(action) {
 export function test_latency_now(testFlag) {
   if (testFlag == 2) {
     if (batch_test_running || single_test_running || batch_stop_pending) return;
+    if (all_testable_nodes_need_enable()) {
+      fssUi.msg('当前节点均依赖机场专属节点 DNS，请先启用插件后再测速', { tone: 'warn', time: 3800 });
+      return;
+    }
     cancel_schema2_postchange_jobs();
   }
   const id = Math.floor(Math.random() * 100000000);
@@ -3207,12 +3308,20 @@ export function test_latency_now(testFlag) {
       reset_latency_reads();
       invalidLatencyIds = {};
       nodeLatencyStateMap = {};
+      let skippedNeedEnable = 0;
       ss_nodes.forEach((nid) => {
         const c = confs[nid];
-        if (c && !is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c) && !get_node_cfg_err_info(nid, c)) {
+        if (!c || is_pure_socks_node_conf(c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) return;
+        if (node_needs_plugin_enable_for_test(nid, c)) {
+          nodeLatencyStateMap[nid] = 'need_enable';
+          skippedNeedEnable++;
+        } else {
           nodeLatencyStateMap[nid] = 'waiting';
         }
       });
+      if (skippedNeedEnable > 0) {
+        fssUi.msg(`已跳过 ${skippedNeedEnable} 个依赖机场专属 DNS 的节点（请先启用插件），正在测试其余节点`, { tone: 'info', time: 3600 });
+      }
       notify_vue_nodes_sync(true);
       if (!start_latency_ws(2)) {
         batchLatencyPollSeq += 1;
@@ -3229,15 +3338,22 @@ export function test_latency_group(sectionKey) {
   if (!targetSection || !targetSection.nodes || !targetSection.nodes.length) return false;
   const nodeIds = [];
   const testableIds = [];
+  const needEnableIds = [];
   targetSection.nodes.forEach((item) => {
     const c = item && item.conf;
     if (!c || !c.node) return;
     const nid = String(c.node);
     nodeIds.push(nid);
-    if (!is_pure_socks_node_conf(c) && !get_chain_broken_badge_info(c) && !get_node_cfg_err_info(nid, c)) testableIds.push(nid);
+    if (is_pure_socks_node_conf(c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) return;
+    if (node_needs_plugin_enable_for_test(nid, c)) needEnableIds.push(nid);
+    else testableIds.push(nid);
   });
   if (!testableIds.length) {
-    fssUi.msg('本组无可测速节点（纯 SOCKS5、失效链式或配置异常节点已跳过）', { tone: 'warn' });
+    if (needEnableIds.length > 0) {
+      fssUi.msg(`「${targetSection.label}」依赖机场专属节点 DNS，请先启用插件后再测速`, { tone: 'warn', time: 3800 });
+    } else {
+      fssUi.msg('本组无可测速节点（纯 SOCKS5、失效链式或配置异常节点已跳过）', { tone: 'warn' });
+    }
     return false;
   }
   const spec = encode_node_id_spec(nodeIds);
@@ -3275,7 +3391,12 @@ export function test_latency_group(sectionKey) {
       db_ss.ss_basic_latency_val = '2';
       reset_latency_reads();
       testableIds.forEach((nid) => { delete invalidLatencyIds[nid]; });
-      write_webtest(testableIds.map((nid) => [nid, 'waiting']), { forceTransient: true });
+      const initialPairs = testableIds.map((nid) => [nid, 'waiting']);
+      needEnableIds.forEach((nid) => initialPairs.push([nid, 'need_enable']));
+      write_webtest(initialPairs, { forceTransient: true });
+      if (needEnableIds.length > 0) {
+        fssUi.msg(`本组已跳过 ${needEnableIds.length} 个依赖机场专属 DNS 的节点（请先启用插件）`, { tone: 'info', time: 3600 });
+      }
       if (!start_latency_ws(2)) {
         batchLatencyPollSeq += 1;
         get_latency_data(2, batchLatencyPollSeq);
@@ -3299,6 +3420,10 @@ export function test_latency_single(node) {
   const cfgErr = c ? get_node_cfg_err_info(sid, c) : null;
   if (cfgErr && cfgErr.isStatic) {
     fssUi.msg(`该节点配置异常，不允许测速：${cfgErr.zhReason || cfgErr.tip}`, { tone: 'warn', time: 4000 });
+    return;
+  }
+  if (c && node_needs_plugin_enable_for_test(sid, c)) {
+    fssUi.msg('该节点所属机场依赖专属节点 DNS，请先启用插件后再测速', { tone: 'warn', time: 3800 });
     return;
   }
   cancel_schema2_postchange_jobs();
@@ -3702,11 +3827,12 @@ export function message_show() {
     timeout: 6000,
     success(res) {
       if (!res || typeof res !== 'object') return;
-      if (res.ads_url_1 && res.ads_des_1) {
-        shellState.notices.adsUrl1 = String(res.ads_url_1);
-        shellState.notices.adsDes1 = String(res.ads_des_1);
+      if (res.ads_url_1) {
+        shellState.notices.adsUrl1 = String(res.ads_url_1).trim();
       }
-      if (node_nu === 0 && !emptyNodePopped) showEmptyNodeDialog();
+      if (res.ads_des_1) {
+        shellState.notices.adsDes1 = String(res.ads_des_1).trim();
+      }
 
       const rand1 = Math.floor(Math.random() * 100);
       const fixed = [];
@@ -3729,9 +3855,7 @@ export function message_show() {
       shellState.notices.scrollLines = Number(res.scroll_line) || 1;
       shellState.notices.scrollMs = Number(res.ads_time) || 5000;
     },
-    error() {
-      if (node_nu === 0 && !emptyNodePopped) showEmptyNodeDialog();
-    },
+    error() {},
   });
 }
 
@@ -3817,6 +3941,9 @@ function enqueue_schema2_node_delete(nodeId) {
 
 export function switchTab(tabIdx) {
   const idx = Number(tabIdx);
+  if (shellState.ready && Number(shellState.nodeCount || 0) === 0 && !EMPTY_NODE_ALLOWED_TABS.has(idx)) {
+    return false;
+  }
   shellState.userSwitchedTab = true;
   shellState.activeTab = idx;
   if (idx === 1 && is_latency_feature_enabled() && !batch_test_running && !single_test_running) {
@@ -3825,6 +3952,7 @@ export function switchTab(tabIdx) {
   if (w.fssShuntPage && typeof w.fssShuntPage.tab === 'function') {
     w.fssShuntPage.tab(idx);
   }
+  return true;
 }
 
 // ============================================================================
@@ -4026,8 +4154,11 @@ function getAccountHostSnapshot() {
 }
 
 function getNodesHostSnapshot() {
+  let totalNeedEnableCount = 0;
   const sections = get_node_card_sections().map((sec) => {
     const list = [];
+    let secNeedEnable = 0;
+    let secTestableWithoutEnable = 0;
     (sec.nodes || []).forEach((item) => {
       const c = item.conf;
       if (!c || !c.node) return;
@@ -4039,8 +4170,19 @@ function getNodesHostSnapshot() {
       else if (t === 6) { srv = String(c.naive_server || ''); port = String(c.naive_port || ''); }
       else if (t === 9) { srv = String(c.anytls_server || ''); port = String(c.anytls_port || ''); }
       else if (t === 10) { srv = String(ChainHelper.getChainSummaryText(c) || ''); port = ''; }
+      const isPureSocks = is_pure_socks_node_conf(c);
       const chainBroken = get_chain_broken_badge_info(c);
       const cfgErr = get_node_cfg_err_info(nid, c);
+      const airportSpecialDns = is_node_airport_special_dns(nid, c);
+      const needsEnableForTest = !is_plugin_service_enabled() && airportSpecialDns;
+      if (!isPureSocks && !chainBroken && !cfgErr) {
+        if (needsEnableForTest) {
+          secNeedEnable++;
+          totalNeedEnableCount++;
+        } else {
+          secTestableWithoutEnable++;
+        }
+      }
       list.push({
         id: nid,
         identity: String(get_node_identity(nid) || ''),
@@ -4052,7 +4194,9 @@ function getNodesHostSnapshot() {
         server: srv,
         port,
         ss_obfs: String(c.ss_obfs || ''),
-        isPureSocks: is_pure_socks_node_conf(c),
+        isPureSocks,
+        airportSpecialDns,
+        needsEnableForTest,
         chainSummary: t === 10 ? String(ChainHelper.getChainSummaryText(c) || '') : '',
         chainBroken: chainBroken ? { state: chainBroken.state, shortText: chainBroken.shortText, tip: chainBroken.tip } : null,
         cfgErr: cfgErr ? { tip: cfgErr.tip, zhReason: cfgErr.zhReason || '' } : null,
@@ -4064,6 +4208,8 @@ function getNodesHostSnapshot() {
       label: String(sec.label || ''),
       isSubscribe: Number(sec.priority) === 1,
       profileId: String(sec.profileId || ''),
+      needEnableCount: secNeedEnable,
+      allNeedEnableForTest: secNeedEnable > 0 && secTestableWithoutEnable === 0,
       nodes: list,
     };
   });
@@ -4074,6 +4220,8 @@ function getNodesHostSnapshot() {
     runningId: String(get_saved_current_node_id() || ''),
     selectedId: String(resolve_node_id(shellState.selectedNodeId, true) || ''),
     latencyEnabled: is_latency_feature_enabled(),
+    allNeedEnableForTest: all_testable_nodes_need_enable(),
+    needEnableCount: totalNeedEnableCount,
     webtest: {
       batchRunning: !!batch_test_running,
       batchStopPending: !!batch_stop_pending,
@@ -5186,7 +5334,6 @@ export function initFssRuntime() {
     if (cfgErr) { show_cfg_err_block_dialog(sid, cfgErr); return; }
     if (shellState.mode === '7' && !is_shunt_supported_node(sid)) { show_shunt_node_block_dialog(sid); return; }
     shellState.selectedNodeId = sid;
-    shellState.enabled = true;
     notify_vue_nodes_sync(true);
   };
   w.select_default_node = (o) => {

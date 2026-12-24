@@ -432,6 +432,7 @@ remove_now(){
 	eval $(dbus export ss)
 	local PKG_TYPE=$(get_pkg_type)
 
+	[ -z "${ss_basic_mode}" ] && dbus set ss_basic_mode=7
 	[ -z "${ss_basic_proxy_newb}" ] && dbus set ss_basic_proxy_newb=1
 	[ -z "${ss_basic_proxy_ipv6}" ] && dbus set ss_basic_proxy_ipv6=0
 	[ -z "${ss_basic_udpoff}" ] && dbus set ss_basic_udpoff=0
@@ -459,6 +460,15 @@ remove_now(){
 	dbus set ss_basic_latency_batch=1
 	dbus remove ss_basic_vcore >/dev/null 2>&1
 	dbus remove ss_basic_tcore >/dev/null 2>&1
+
+	# 重新初始化空白原生高级分流档案，避免清空配置后刷新页面报“分流档案或接口版本无法核实”
+	if [ -f /koolshare/scripts/ss_shunt_archive.sh ]; then
+		. /koolshare/scripts/ss_shunt_archive.sh
+		fss_archive_init_empty /koolshare/bin/node-tool /koolshare/bin/jq /koolshare/configs || {
+			echo_date "⚠️重新初始化高级分流空白档案失败。"
+			return 1
+		}
+	fi
 
 	echo_date "设置完毕"
 }

@@ -30,6 +30,7 @@ function seedPreviewShellState(b) {
   shellState.mode = String(b.getMainMode() || 7);
   const cur = b.getCurrentNode();
   const nodes = b.getNodes() || [];
+  shellState.enabled = nodes.length > 0;
   shellState.nodeCount = nodes.length;
   shellState.runningNodeId = cur ? String(cur.id) : '';
   shellState.selectedNodeId = cur ? String(cur.id) : '';
@@ -37,11 +38,11 @@ function seedPreviewShellState(b) {
   shellState.runningNodeTypeLabel = cur ? (cur.typeLabel || 'Xray') : '';
   shellState.proxyIpv6 = !!b.getProxyIpv6();
   shellState.status.ipv6Mode = !!b.getProxyIpv6();
-  shellState.status.foreignText = '国外连接 - 【2026-12-23 10:00:00】 ✓ 68 ms';
-  shellState.status.foreignIpv6Text = '国外IPv6 - 【2026-12-23 10:00:00】 ✓ 74 ms';
-  shellState.status.chinaText = '国内连接 - 【2026-12-23 10:00:00】 ✓ 14 ms';
-  shellState.uptime.baseSeconds = 3 * 86400 + 14 * 3600 + 22 * 60 + 15;
-  shellState.uptime.syncedAtMs = Date.now();
+  shellState.status.foreignText = nodes.length > 0 ? '国外连接 - 【2026-12-23 10:00:00】 ✓ 68 ms' : '国外连接 - Waiting...';
+  shellState.status.foreignIpv6Text = nodes.length > 0 ? '国外IPv6 - 【2026-12-23 10:00:00】 ✓ 74 ms' : '国外IPv6 - Waiting...';
+  shellState.status.chinaText = nodes.length > 0 ? '国内连接 - 【2026-12-23 10:00:00】 ✓ 14 ms' : '国内连接 - Waiting...';
+  shellState.uptime.baseSeconds = nodes.length > 0 ? (3 * 86400 + 14 * 3600 + 22 * 60 + 15) : -1;
+  shellState.uptime.syncedAtMs = nodes.length > 0 ? Date.now() : 0;
   shellState.uptime.heroTheme = (document.getElementById('heroBgSel')?.value) || 'globe';
   shellState.notices.enabled = true;
   shellState.notices.fixedItems = [];
@@ -54,13 +55,27 @@ function seedPreviewShellState(b) {
     { id: 'msg_4', html: "✈️ 广告：fancyss高速机场推荐：<a href='https://123s.co/#/register?code=yf6ozeEO' target='_blank'><i>ssLinks</i></a> | 性价比全中转机场 / 90+多国线路 / udp支持 / 流媒体解锁。<a href='https://123s.co/#/register?code=yf6ozeEO' target='_blank'>🛒<em>点此购买，9折优惠码: <i>fancyss</i></em>🛒</a>" },
     { id: 'msg_5', html: "🚀 广告：fancyss合作top机场：<i>Nexitally/奶昔</i> | 全中转机场 / 优质线路资源 / 支持udp / 解锁流媒体，ChatGPT。<a href='https://nexitally.com/?PartnerCode=af8f126dd490446e80737444dd0064f6' target='_blank'>🛒<em>点此注册购买</em>🛒</a>" },
   ];
-  if (!shellState.userSwitchedTab) shellState.activeTab = 6;
+  if (!shellState.userSwitchedTab) shellState.activeTab = nodes.length > 0 ? 6 : 0;
+  else if (nodes.length === 0 && ![0, 1, 7, 9].includes(Number(shellState.activeTab))) shellState.activeTab = 0;
+}
+
+let unbindBridgeSync = null;
+function bindBridgeNodeCountSync(b) {
+  if (unbindBridgeSync) { unbindBridgeSync(); unbindBridgeSync = null; }
+  if (b && typeof b.onUpdate === 'function') {
+    unbindBridgeSync = b.onUpdate(() => {
+      const list = b.getNodes?.() || [];
+      shellState.nodeCount = list.length;
+    });
+  }
 }
 
 window.FssUi = fssUi;
 window.fssSwitchTab = (idx) => {
+  const n = Number(idx);
+  if (shellState.ready && Number(shellState.nodeCount || 0) === 0 && ![0, 1, 7, 9].includes(n)) return;
   shellState.userSwitchedTab = true;
-  shellState.activeTab = Number(idx);
+  shellState.activeTab = n;
 };
 window.__FSS_PREVIEW_BRIDGE__ = bridge;
 window.__FSS_PREVIEW_SWITCH_TAB__ = (next) => {
@@ -75,10 +90,12 @@ window.__FSS_PREVIEW_REMOUNT__ = (nextBridge) => {
   }
   unmountAppShell(appRoot);
   seedPreviewShellState(bridge);
+  bindBridgeNodeCountSync(bridge);
   mountAppShell(appRoot, bridge);
 };
 
 seedPreviewShellState(bridge);
+bindBridgeNodeCountSync(bridge);
 mountAppShell(appRoot, bridge);
 
 const skinSel = document.getElementById('skinSel');
@@ -150,6 +167,13 @@ simSel.addEventListener('change', () => {
   bridge.sim.applyDelayMs = v === 'delay' ? 1200 : 0;
   bridge.sim.applyBehavior =
     v === 'fail_rollback' || v === 'fail_rollback_error' || v === 'conflict' ? v : 'ok';
+  if (v === 'empty') {
+    const emptyBridge = createMockBridge({ skin: skinSel.value, mainMode: Number(modeSel.value), proxyIpv6: ipv6Sel.value === '1' });
+    emptyBridge.loadEmptyDataset();
+    shellState.userSwitchedTab = false;
+    window.__FSS_PREVIEW_REMOUNT__(emptyBridge);
+    return;
+  }
   if (v === 'stress') {
     const stress = createMockBridge({ skin: skinSel.value, mainMode: Number(modeSel.value), proxyIpv6: ipv6Sel.value === '1' });
     stress.loadStressDataset();

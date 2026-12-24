@@ -27,6 +27,7 @@ import {
   translate_xray_cfg_err,
 } from '../src/runtime/nodes.js';
 import { getHintContent } from '../src/shunt/hints.js';
+import { formatLatency } from '../src/shunt/schema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const websDir = path.resolve(__dirname, '..');
@@ -506,6 +507,97 @@ test('TODO-5 removes UpdateManager topbar/Xray button, restores 3.5.11 sub promo
   const hostSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_host.sh'), 'utf8');
   assert(hostSh.includes('if [ "$event_kind" = rules ]; then') && hostSh.includes('host_write_numbers'), 'ss_shunt_host.sh host_catalog_sync must handle rules events and sync nvram rule counts');
   assert(hostSh.includes('[ ! -e "$ledger/ingress" ] && [ ! -L "$ledger/ingress" ] && [ ! -e /tmp/fancyss-host/active ]'), 'ss_shunt_host.sh must auto-attach local LAN ingress when starting a restored v3 backup ledger');
+});
+
+// 13. TODO-6: Unified Form-B deck for NodesApp + Form-B LatencySettingsModal + plugin-centered QrCodeModal
+test('TODO-6 unifies NodesApp top deck into a single Form-B card and aligns LatencySettingsModal & QrCodeModal', () => {
+  const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  assert(!nodesSrc.includes('class="fss-topbar"'), 'NodesApp must omit redundant fss-topbar');
+  assert(!nodesSrc.includes('class="fss-filter-bar"'), 'NodesApp must fold filter bar into unified fss-nodes-deck card');
+  assert(nodesSrc.includes('class="fss-kv-card fss-nodes-deck"') && nodesSrc.includes('fss-kv-band fss-nodes-band') && nodesSrc.includes('fss-nodes-filter-row'), 'NodesApp must use single fss-kv-card deck with band + integrated filter row');
+  assert(nodesSrc.includes('linear-gradient(var(--fss-brand-soft), var(--fss-brand-soft)), var(--fss-modal-bg)'), 'NodesApp sticky section header must use opaque brand-tinted surface');
+
+  const latSrc = fs.readFileSync(path.join(websDir, 'src/components/LatencySettingsModal.vue'), 'utf8');
+  assert(!latSrc.includes('fss-lat-row'), 'LatencySettingsModal must replace stacked rows with Form-B KV rows');
+  assert(latSrc.includes('usePluginModalPosition') && latSrc.includes('useModalA11y') && latSrc.includes('fss-kv-band') && latSrc.includes('fss-kv-row') && latSrc.includes('fss-ctrl-full'), 'LatencySettingsModal must use Form-B KV layout, full-width selects, plugin positioning, and modal a11y');
+  for (const hk of ['latency_furl', 'latency_curl', 'latency_auto']) {
+    assert(latSrc.includes(`hint-key="${hk}"`), `LatencySettingsModal must keep hint-key="${hk}"`);
+    assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
+  }
+
+  const qrSrc = fs.readFileSync(path.join(websDir, 'src/components/QrCodeModal.vue'), 'utf8');
+  assert(qrSrc.includes('usePluginModalPosition') && qrSrc.includes(':style="modalStyle"'), 'QrCodeModal must align vertically & horizontally within the plugin body');
+
+  const overlaySrc = fs.readFileSync(path.join(websDir, 'src/components/GlobalOverlays.vue'), 'utf8');
+  assert(!overlaySrc.includes('uiState.latencySettings.open'), 'GlobalOverlays must defer LatencySettingsModal Escape handling to useModalA11y stack');
+  assert(overlaySrc.includes('toastStackStyle') && overlaySrc.includes('applyWidth: false') && !overlaySrc.includes('top: 22px;'), 'GlobalOverlays toast stack must center within visible fancyss plugin body instead of top browser edge');
+});
+
+// 14. Empty-node guided onboarding restrictions & unified 3-button CTA (Account / Nodes / Update / Addons / AppShell)
+test('Empty-node mode restricts non-onboarding tabs, disables 4 status buttons, trims Update/Addons/Nodes, and unifies 3 CTA buttons', () => {
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes('export const EMPTY_NODE_ALLOWED_TABS = new Set([0, 1, 7, 9])'), 'host.js must export EMPTY_NODE_ALLOWED_TABS for Account/Nodes/Update/Addons');
+  assert(hostSrc.includes('!EMPTY_NODE_ALLOWED_TABS.has(idx)'), 'host.js switchTab must block restricted tabs when nodeCount === 0');
+  assert(!hostSrc.includes('if (node_nu === 0 && !emptyNodePopped) showEmptyNodeDialog()'), 'host.js message_show must not auto-pop redundant empty-node modal on page load');
+
+  const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
+  assert(shellSrc.includes('isEmptyNodeMode') && shellSrc.includes('EMPTY_NODE_ALLOWED_TABS') && shellSrc.includes(':disabled="isTabDisabled(t.id)"'), 'AppShell must lock non-onboarding tabs when nodeCount === 0');
+  assert(shellSrc.includes('v-if="!isEmptyNodeMode" class="fss-hero-mode-chip"'), 'AppShell must hide proxy mode chip when nodeCount === 0');
+  for (const act of ['get_proc_status()', 'openShuntCheck()', 'lookup_status_log(1)', 'update_ss()']) {
+    assert(shellSrc.includes(`!isEmptyNodeMode && ${act}`), `AppShell must disable hero button for ${act} in empty-node mode`);
+  }
+
+  const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
+  const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  assert(nodesSrc.includes('v-if="totalNodeCount > 0" class="fss-kv-card fss-nodes-deck"'), 'NodesApp must hide fss-nodes-deck when totalNodeCount === 0');
+  for (const [name, src] of [['AccountSettingsApp', accSrc], ['NodesApp', nodesSrc]]) {
+    const idxSub = src.indexOf('<span>配置机场订阅</span>');
+    const idxMan = src.indexOf('<span>手动添加节点</span>');
+    const idxRec = src.indexOf('<span>高速机场推荐</span>');
+    assert(idxSub > 0 && idxMan > idxSub && idxRec > idxMan, `${name} empty state must order CTA buttons: 配置机场订阅 -> 手动添加节点 -> 高速机场推荐`);
+    assert(src.includes('shellState.notices?.adsUrl1'), `${name} must bind 高速机场推荐 to 3.5.11 fancyss_msg.json adsUrl1`);
+  }
+
+  const updSrc = fs.readFileSync(path.join(websDir, 'src/components/UpdateManagerApp.vue'), 'utf8');
+  assert(updSrc.includes('const noNodes = computed(') && updSrc.includes('<template v-if="!noNodes">\n      <!-- Band 1: Rules Update -->'), 'UpdateManagerApp must hide Rules Update section when noNodes');
+  assert(updSrc.includes('<div v-if="!noNodes" class="fss-danger-strip">'), 'UpdateManagerApp must hide bulk cleanup row when noNodes');
+  const emptySubStart = updSrc.indexOf('<div v-else-if="!profiles.length" class="fss-sub-empty">');
+  const profListStart = updSrc.indexOf('<div v-else class="fss-prof-list">');
+  const promoPos = updSrc.indexOf('class="fss-sub-promo"');
+  assert(emptySubStart > 0 && promoPos > emptySubStart && promoPos < profListStart, 'UpdateManagerApp must place promo banner inside empty-subscription container so it hides once any subscription exists');
+
+  const confSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_conf.sh'), 'utf8');
+  const archSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_archive.sh'), 'utf8');
+  assert(archSh.includes('fss_archive_init_empty()') && confSh.includes('fss_archive_init_empty /koolshare/bin/node-tool /koolshare/bin/jq /koolshare/configs'), 'ss_conf.sh remove_now must re-initialize clean native empty archive to avoid protected-mode warning after reset');
+
+  const addonsSrc = fs.readFileSync(path.join(websDir, 'src/components/AddonsApp.vue'), 'utf8');
+  assert(addonsSrc.includes('const noNodes = computed(') && addonsSrc.includes('<div v-if="!noNodes" class="fss-kv-row">\n        <div class="fss-kv-key"><HintLabel text="导出与离线打包"') && addonsSrc.includes('<template v-if="!noNodes">\n      <!-- Band 2: Reboot Cron Schedule -->'), 'AddonsApp must expose only Restore and Reset rows when noNodes');
+});
+
+// 15. Plan A: Airport special-DNS latency gate when plugin is stopped & removal of ephemeral wt-xray-dns stack
+test('Plan A gates airport special-DNS node tests while plugin is stopped, removes ephemeral wt-xray-dns, and hot-reloads DNS on airport change', () => {
+  assert.deepEqual(formatLatency('need_enable'), { text: '需启用', level: 'na' });
+
+  const webtestSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_webtest.sh'), 'utf8');
+  assert(!webtestSh.includes('wt-xray-dns') && !webtestSh.includes('wt_prepare_airport_dns_hosts'), 'ss_webtest.sh must remove complex ephemeral wt-xray-dns stack');
+  assert(webtestSh.includes('wt_service_is_running()') && webtestSh.includes('wt_get_need_enable_airports_json()') && webtestSh.includes('wt_node_needs_enable_for_airport_dns()'), 'ss_webtest.sh must implement Plan A gate helpers');
+  assert(webtestSh.includes('wt_skip_need_enable.txt') && webtestSh.includes('NEED_ENABLE\\t') && webtestSh.includes('v == "need_enable"'), 'ss_webtest.sh must skip special-DNS airport nodes in batch/group/single when stopped and mark need_enable');
+
+  const commonSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_node_common.sh'), 'utf8');
+  assert(commonSh.includes('fss_sync_airport_special_dbus()') && commonSh.includes('fss_data_airport_special_ids'), 'ss_node_common.sh must mirror active airport_special.list to fss_data_airport_special_ids');
+
+  const hostSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_host.sh'), 'utf8');
+  const engineSh = fs.readFileSync(path.join(repoDir, 'fancyss/ss/ss_shunt_engine.sh'), 'utf8');
+  assert(hostSh.includes('host_engine dns-reload "$ingress"'), 'ss_shunt_host.sh host_refresh_node_direct_dns must hot-reload DNS when plugin is running');
+  assert(engineSh.includes('( cd "$stg" && host_prepare_airport_dns )') && engineSh.includes('bak_ap="airport.reloadbak.$$"'), 'ss_shunt_engine.sh host_dns_reload must regenerate airport DNS directory atomically');
+
+  const hostJs = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostJs.includes('fss_data_airport_special_ids') && hostJs.includes('node_needs_plugin_enable_for_test') && hostJs.includes('all_testable_nodes_need_enable') && hostJs.includes('clear_stale_need_enable_latency'), 'host.js must parse fss_data_airport_special_ids, gate single/group/all/auto webtests when stopped, and clear stale need_enable on enable');
+  const selectCardBlock = hostJs.slice(hostJs.indexOf('w.select_node_card ='), hostJs.indexOf('w.select_default_node ='));
+  assert(!selectCardBlock.includes('shellState.enabled = true'), 'select_node_card must not flip shellState.enabled to true while plugin is stopped');
+
+  const nodesVue = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  assert(nodesVue.includes("if (n.needsEnableForTest) return { text: '需启用'") && nodesVue.includes('is-need-enable-btn'), 'NodesApp must display 需启用 badge and muted button hint for airport special-DNS nodes when stopped');
 });
 
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

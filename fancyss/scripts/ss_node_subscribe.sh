@@ -2300,9 +2300,28 @@ sub_sync_running_shunt_after_write(){
 	) || echo_date "⚠️订阅后分流联动同步未完成，已保持原运行配置。"
 }
 
+sub_ensure_default_basic_mode(){
+	local cur_mode="" cur_id="" node_mode=""
+	cur_mode="$(dbus get ss_basic_mode 2>/dev/null)"
+	case "${cur_mode}" in
+	1|2|3|5|6|7) return 0 ;;
+	esac
+	cur_id="$(dbus get fss_node_current 2>/dev/null)"
+	[ -n "${cur_id}" ] || cur_id="$(dbus get ssconf_basic_node 2>/dev/null)"
+	if [ -n "${cur_id}" ] && type fss_get_node_field_plain >/dev/null 2>&1; then
+		node_mode="$(fss_get_node_field_plain "${cur_id}" "mode" 2>/dev/null)"
+	fi
+	case "${node_mode}" in
+	1|2|3|5|6|7) ;;
+	*) node_mode="7" ;;
+	esac
+	dbus set ss_basic_mode="${node_mode}" >/dev/null 2>&1 || true
+}
+
 sub_after_nodes_written(){
 	local input_file="$1"
 	sub_run_reference_postwrite_steps "${input_file}"
+	sub_ensure_default_basic_mode
 	sub_run_cache_postwrite_steps
 	sub_sync_running_shunt_after_write
 }

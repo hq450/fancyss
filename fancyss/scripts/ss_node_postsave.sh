@@ -60,6 +60,14 @@ $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 		fss_chain_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_touch_node_config_ts >/dev/null 2>&1 || true
 		fss_touch_node_catalog_ts >/dev/null 2>&1 || true
+		# Ensure empty ss_basic_mode initializes from the newly saved node (default 7: Xray shunt)
+		if [ -z "$(dbus get ss_basic_mode 2>/dev/null)" ]; then
+			local _first_id="" _first_mode=""
+			_first_id="$(printf '%s' "${saved_ids}" | awk '{print $1}')"
+			[ -n "${_first_id}" ] && _first_mode="$(fss_get_node_field_plain "${_first_id}" "mode" 2>/dev/null)"
+			case "${_first_mode}" in 1|2|3|5|6|7) ;; *) _first_mode="7" ;; esac
+			dbus set ss_basic_mode="${_first_mode}" >/dev/null 2>&1 || true
+		fi
 		# A changed transport or credential can keep the same node identity.
 		fss_prune_webtest_runtime_nodes "${saved_ids}" >/dev/null 2>&1 || true
 	fi

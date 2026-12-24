@@ -399,18 +399,105 @@ wt_cfg_err_map_clear_node() {
 	wt_cfg_err_map_write_json "${new_map}"
 }
 
+wt_service_is_running() {
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] && [ -s /tmp/fancyss-host/active ]
+}
+
+wt_get_need_enable_airports_json() {
+	local index_file="${FSS_AIRPORT_SPECIAL_INDEX_FILE}"
+	local aid="" conf_path=""
+	if wt_service_is_running || [ ! -s "${index_file}" ]; then
+		printf '{}'
+		return 0
+	fi
+	while IFS= read -r aid
+	do
+		[ -n "${aid}" ] || continue
+		conf_path="$(fss_airport_special_conf_path "${aid}" 2>/dev/null)" || continue
+		[ -s "${conf_path}" ] || continue
+		printf '%s\n' "${aid}"
+	done < "${index_file}" | tr 'A-Z' 'a-z' | sort -u | awk '
+		NF {
+			gsub(/\\/, "\\\\"); gsub(/"/, "\\\"")
+			out = (out ? out "," : "") "\"" $0 "\":true"
+		}
+		END { printf "{%s}", out }
+	'
+}
+
+wt_node_needs_enable_for_airport_dns() {
+	local node_id="$1"
+	local ap_map="" jq_bin="" node_file="" ntype="" aid="" rid="" lid="" r_aid="" l_aid=""
+	[ -n "${node_id}" ] || return 1
+	wt_service_is_running && return 1
+	[ -s "${FSS_AIRPORT_SPECIAL_INDEX_FILE}" ] || return 1
+	ap_map="$(wt_get_need_enable_airports_json)"
+	[ "${ap_map}" != "{}" ] || return 1
+	jq_bin="$(wt_pick_jq 2>/dev/null)" || jq_bin="jq"
+	node_file="${WT_NODE_CACHE_DIR}/${node_id}.json"
+	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -s "${node_file}" ]; then
+		if "${jq_bin}" -e --argjson ap "${ap_map}" '((._airport_identity // "") | ascii_downcase) as $a | ($a != "" and ($ap[$a] == true))' "${node_file}" >/dev/null 2>&1; then
+			return 0
+		fi
+		ntype="$("${jq_bin}" -r '(.type // "") | tostring' "${node_file}" 2>/dev/null)"
+		if [ "${ntype}" = "10" ]; then
+			local json_files=""
+			json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
+			if [ -n "${json_files}" ] && "${jq_bin}" -se --arg id "${node_id}" --argjson ap "${ap_map}" '
+				(reduce .[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
+				| (reduce .[] as $n ({}; (($n._identity // $n.identity // "") | tostring) as $idn | if $idn != "" then .[$idn] = (($n._id // "") | tostring) else . end)) as $by_ident
+				| def resolve($tid; $tident):
+				    ($tid // "" | tostring) as $i
+				    | ($tident // "" | tostring) as $idn
+				    | if ($i != "" and ($by_id[$i] != null) and ($idn == "" or (($by_id[$i]._identity // $by_id[$i].identity // "") | tostring) == "" or (($by_id[$i]._identity // $by_id[$i].identity // "") | tostring) == $idn)) then $i
+				      elif ($idn != "" and ($by_ident[$idn] != null)) then $by_ident[$idn]
+				      else "" end;
+				def ap_hit($cid):
+				    if $cid == "" or $by_id[$cid] == null then false
+				    else ((($by_id[$cid]._airport_identity // "") | ascii_downcase) as $a | ($a != "" and ($ap[$a] == true))) end;
+				($by_id[$id] // {}) as $cur
+				| (resolve($cur.chain_relay_id; $cur.chain_relay_identity)) as $r
+				| (resolve($cur.chain_landing_id; $cur.chain_landing_identity)) as $l
+				| (ap_hit($r) or ap_hit($l))
+			' ${json_files} >/dev/null 2>&1; then
+				return 0
+			fi
+		fi
+		return 1
+	fi
+	aid="$(wt_node_get _airport_identity "${node_id}" 2>/dev/null | tr 'A-Z' 'a-z')"
+	if [ -n "${aid}" ] && printf '%s\n' "${ap_map}" | grep -Fq "\"${aid}\":true"; then
+		return 0
+	fi
+	ntype="$(wt_node_get type "${node_id}" 2>/dev/null)"
+	if [ "${ntype}" = "10" ]; then
+		rid="$(wt_node_get chain_relay_id "${node_id}" 2>/dev/null)"
+		lid="$(wt_node_get chain_landing_id "${node_id}" 2>/dev/null)"
+		r_aid="$( [ -n "${rid}" ] && wt_node_get _airport_identity "${rid}" 2>/dev/null | tr 'A-Z' 'a-z' )"
+		l_aid="$( [ -n "${lid}" ] && wt_node_get _airport_identity "${lid}" 2>/dev/null | tr 'A-Z' 'a-z' )"
+		if { [ -n "${r_aid}" ] && printf '%s\n' "${ap_map}" | grep -Fq "\"${r_aid}\":true"; } ||
+		   { [ -n "${l_aid}" ] && printf '%s\n' "${ap_map}" | grep -Fq "\"${l_aid}\":true"; }; then
+			return 0
+		fi
+	fi
+	return 1
+}
+
 wt_exclude_untestable_nodes_from_groups() {
 	local skip_socks="${TMP2}/wt_skip_socks.txt"
 	local skip_chains="${TMP2}/wt_skip_chains.txt"
 	local skip_cfg_err="${TMP2}/wt_skip_cfg_err.txt"
+	local skip_need_enable="${TMP2}/wt_skip_need_enable.txt"
 	local skip_all="${TMP2}/wt_skip_all_ids.txt"
 	local eval_out="${TMP2}/wt_exclude_eval.$$.out"
 	local jq_bin="" json_files="" raw_b64="" cur_map="{}" has_err_map=0 xver="" pruned_map=""
+	local ap_need_map="{}"
 	local retired_def="${FSS_XRAY_RETIRED_JQ:-def retired_transport: false;}"
 	local gf="" tmp_f="" cand_id="" cstate=""
 
-	rm -f "${skip_socks}" "${skip_chains}" "${skip_cfg_err}" "${skip_all}" "${eval_out}" >/dev/null 2>&1
+	rm -f "${skip_socks}" "${skip_chains}" "${skip_cfg_err}" "${skip_need_enable}" "${skip_all}" "${eval_out}" >/dev/null 2>&1
 	[ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ] || wt_prepare_node_cache >/dev/null 2>&1 || true
+	ap_need_map="$(wt_get_need_enable_airports_json)"
 
 	if [ -n "${WT_NODE_CACHE_DIR}" ] && [ -d "${WT_NODE_CACHE_DIR}" ]; then
 		json_files="$(find "${WT_NODE_CACHE_DIR}" -maxdepth 1 -type f -name '*.json' 2>/dev/null)"
@@ -427,8 +514,8 @@ wt_exclude_untestable_nodes_from_groups() {
 		fi
 		[ "${has_err_map}" = "1" ] && xver="$(wt_get_xray_version)"
 
-		# Single full-cache jq pass: pure SOCKS + broken chains + runtime cfg_err_map (+ pruning) + static retired (+ chain cascade).
-		"${jq_bin}" -rs --arg xver "${xver}" --argjson err_map "${cur_map}" --argjson has_err "${has_err_map}" "${retired_def}"'
+		# Single full-cache jq pass: pure SOCKS + broken chains + runtime cfg_err_map (+ pruning) + static retired (+ chain cascade) + airport special-DNS need_enable.
+		"${jq_bin}" -rs --arg xver "${xver}" --argjson err_map "${cur_map}" --argjson has_err "${has_err_map}" --argjson ap_need "${ap_need_map}" "${retired_def}"'
 			(reduce .[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
 			| (reduce .[] as $n ({}; (($n._identity // $n.identity // "") | tostring) as $idn | if $idn != "" then .[$idn] = (($n._id // "") | tostring) else . end)) as $by_ident
 			| def resolve($tid; $tident):
@@ -451,6 +538,14 @@ wt_exclude_untestable_nodes_from_groups() {
 					.[(($n._id // "") | tostring)] = true
 				  else . end
 			)) as $static_bad
+			| (if ($ap_need | length) > 0 then
+				(reduce .[] as $n ({};
+					((($n._airport_identity // "") | ascii_downcase)) as $a
+					| if ($a != "" and ($ap_need[$a] == true)) then
+						.[(($n._id // "") | tostring)] = true
+					  else . end
+				))
+			 else {} end) as $ap_direct
 			| "PRUNED\t" + ($valid_map | tojson),
 			  (
 				.[]
@@ -493,11 +588,22 @@ wt_exclude_untestable_nodes_from_groups() {
 					or ($rl != "" and ($static_bad[$rl] == true))
 				  )
 				| "CFGERR\t" + ((._id // "") | tostring)
+			  ),
+			  ($ap_direct | keys[] | "NEED_ENABLE\t" + .),
+			  (
+				if ($ap_direct | length) > 0 then
+					.[]
+					| select(((.type // "") | tostring) == "10")
+					| resolve(.chain_relay_id; .chain_relay_identity) as $r
+					| resolve(.chain_landing_id; .chain_landing_identity) as $l
+					| select(($r != "" and ($ap_direct[$r] == true)) or ($l != "" and ($ap_direct[$l] == true)))
+					| "NEED_ENABLE\t" + ((._id // "") | tostring)
+				else empty end
 			  )
 		' ${json_files} 2>/dev/null > "${eval_out}" || : > "${eval_out}"
 
 		if [ -s "${eval_out}" ]; then
-			pruned_map="$(awk -F '\t' -v fs="${skip_socks}" -v fc="${skip_chains}" -v fe="${skip_cfg_err}" -v fa="${skip_all}" '
+			pruned_map="$(awk -F '\t' -v fs="${skip_socks}" -v fc="${skip_chains}" -v fe="${skip_cfg_err}" -v fn="${skip_need_enable}" -v fa="${skip_all}" '
 				$1 == "PRUNED" { pruned = substr($0, 8); next }
 				$1 == "SOCKS" && $2 != "" {
 					if (!ss[$2]++) print $2 > fs
@@ -514,12 +620,18 @@ wt_exclude_untestable_nodes_from_groups() {
 					if (!sa[$2]++) print $2 > fa
 					next
 				}
+				$1 == "NEED_ENABLE" && $2 != "" {
+					if (!sn[$2]++) print $2 > fn
+					if (!sa[$2]++) print $2 > fa
+					next
+				}
 				END { print (pruned != "" ? pruned : "{}") }
 			' "${eval_out}" 2>/dev/null)"
 			[ -n "${pruned_map}" ] || pruned_map="{}"
 			[ -s "${skip_socks}" ] && sort -un "${skip_socks}" -o "${skip_socks}" 2>/dev/null || rm -f "${skip_socks}" >/dev/null 2>&1
 			[ -s "${skip_chains}" ] && sort -u "${skip_chains}" -o "${skip_chains}" 2>/dev/null || rm -f "${skip_chains}" >/dev/null 2>&1
 			[ -s "${skip_cfg_err}" ] && sort -u "${skip_cfg_err}" -o "${skip_cfg_err}" 2>/dev/null || rm -f "${skip_cfg_err}" >/dev/null 2>&1
+			[ -s "${skip_need_enable}" ] && sort -un "${skip_need_enable}" -o "${skip_need_enable}" 2>/dev/null || rm -f "${skip_need_enable}" >/dev/null 2>&1
 		else
 			pruned_map="{}"
 		fi
@@ -543,6 +655,15 @@ wt_exclude_untestable_nodes_from_groups() {
 				printf '%s\n' "${cand_id}" >> "${skip_all}"
 			}
 		done
+		if [ "${ap_need_map}" != "{}" ]; then
+			awk -F '|' '$1 != "" { print $1 }' "${TMP2}/nodes_index.txt" | while read -r cand_id; do
+				[ -n "${cand_id}" ] || continue
+				wt_node_needs_enable_for_airport_dns "${cand_id}" && {
+					printf '%s\n' "${cand_id}" >> "${skip_need_enable}"
+					printf '%s\n' "${cand_id}" >> "${skip_all}"
+				}
+			done
+		fi
 	fi
 
 	[ -s "${skip_all}" ] || {
@@ -1893,6 +2014,7 @@ wt_filter_groups_by_target_ids() {
 	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_socks.txt" "|"
 	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_chains.txt" "$(printf '\t')"
 	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_cfg_err.txt" "$(printf '\t')"
+	wt_filter_file_by_target_ids "${target_ids_file}" "${TMP2}/wt_skip_need_enable.txt" "|"
 	if [ -f "${TMP2}/nodes_file_name.txt" ]; then
 		: > "${manifest_tmp}"
 		while IFS= read -r group_file
@@ -2261,7 +2383,7 @@ wt_sync_state_from_webtest_file() {
 	tmp_sync="${state_file}.sync.$$"
 	awk -F '>' '
 		function terminal(v) {
-			return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+			return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 		}
 		NR == FNR {
 			if ($1 != "" && $1 != "stop" && NF >= 2) {
@@ -2298,7 +2420,7 @@ wt_abort_batch_run() {
 		cp -f "${WT_WEBTEST_STATE_FILE}" "${old_state}"
 		awk -F '>' -v reason="${reason}" '
 			function terminal(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			{
 				val = $2
@@ -2358,7 +2480,7 @@ wt_request_stop_batch() {
 		cp -f "${WT_WEBTEST_STATE_FILE}" "${old_state}"
 		awk -F '>' '
 			function terminal(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			{
 				val = $2
@@ -3762,11 +3884,13 @@ webtest_web(){
 		TS_LST=$(/bin/date -r "${WT_WEBTEST_FILE}" "+%s" 2>/dev/null)
 	fi
 	if [ -s "${WT_WEBTEST_FILE}" ] && [ -n "${TS_LST}" ]; then
-		local TS_DUR=$((TS_NOW - TS_LST))
-		local web_refresh_secs=$((ss_basic_lt_web_time * 60))
-		if [ "${TS_DUR}" -lt "${web_refresh_secs}" ];then
-			wt_http_response "ok2, webtest result in ${ss_basic_lt_web_time}min, do not refresh!"
-			return 0
+		if ! ( wt_service_is_running && grep -Fq '>need_enable' "${WT_WEBTEST_FILE}" 2>/dev/null ); then
+			local TS_DUR=$((TS_NOW - TS_LST))
+			local web_refresh_secs=$((ss_basic_lt_web_time * 60))
+			if [ "${TS_DUR}" -lt "${web_refresh_secs}" ];then
+				wt_http_response "ok2, webtest result in ${ss_basic_lt_web_time}min, do not refresh!"
+				return 0
+			fi
 		fi
 	fi
 
@@ -3914,6 +4038,12 @@ test_nodes(){
 	local PREVIEW_TYPE=""
 
 	if [ ! -s "${TMP2}/nodes_file_name.txt" ]; then
+		if [ "${WT_PREVIEW_READY}" != "1" ]; then
+			wt_http_response "ok4, webtest.txt generating..."
+		fi
+		if [ -s "${TMP2}/wt_skip_need_enable.txt" ]; then
+			wt_set_batch_state_from_file "${TMP2}/wt_skip_need_enable.txt" "need_enable" ""
+		fi
 		if [ -s "${TMP2}/wt_skip_socks.txt" ]; then
 			wt_set_batch_state_from_file "${TMP2}/wt_skip_socks.txt" "skip" ""
 		fi
@@ -3963,6 +4093,9 @@ test_nodes(){
 		wt_show_current_group_preview "${PREVIEW_FILE}" "${PREVIEW_TYPE}"
 	fi
 	
+	if [ -s "${TMP2}/wt_skip_need_enable.txt" ]; then
+		wt_set_batch_state_from_file "${TMP2}/wt_skip_need_enable.txt" "need_enable" ""
+	fi
 	if [ -s "${TMP2}/wt_skip_socks.txt" ]; then
 		wt_set_batch_state_from_file "${TMP2}/wt_skip_socks.txt" "skip" ""
 	fi
@@ -5159,6 +5292,14 @@ single_test_node(){
 		return 0
 	fi
 	case "$node_type" in 3|4|5|8) wt_retired_form "$test_node" "$node_type" && node_type=retired ;; esac
+	if [ "${node_type}" != "retired" ] && wt_node_needs_enable_for_airport_dns "${test_node}"; then
+		wt_append_webtest_line "${test_node}>need_enable"
+		WT_SINGLE_FINALIZED=1
+		wt_finalize_single_result "${test_node}" "need_enable"
+		wt_single_lock_clear
+		trap - INT TERM EXIT
+		return 0
+	fi
 	case ${node_type} in
 	retired)
 		wt_mark_cfg_err_result "${test_node}"
@@ -5269,7 +5410,7 @@ wt_finalize_single_result(){
 	if [ -f "${WT_WEBTEST_FILE}" ]; then
 		final_val=$(awk -F '>' -v id="${nu}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			$1 == id && NF >= 2 {
 				v = substr($0, length($1) + 2)
@@ -5283,7 +5424,7 @@ wt_finalize_single_result(){
 	if [ -z "${final_val}" ] && [ -n "${WT_WEBTEST_STATE_FILE}" ] && [ -f "${WT_WEBTEST_STATE_FILE}" ]; then
 		final_val=$(awk -F '>' -v id="${nu}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			$1 == id && NF >= 2 {
 				v = substr($0, length($1) + 2)
@@ -5301,7 +5442,7 @@ wt_finalize_single_result(){
 	if [ -s "${WT_WEBTEST_BACKUP}" ] && [ -s "${WT_WEBTEST_FILE}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1
@@ -5327,7 +5468,7 @@ wt_finalize_single_result(){
 	elif [ -s "${WT_WEBTEST_BACKUP}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1
@@ -5353,7 +5494,7 @@ wt_finalize_single_result(){
 	elif [ -s "${WT_WEBTEST_FILE}" ]; then
 		awk -F '>' -v id="${nu}" -v fval="${final_val}" '
 			function is_term(v) {
-				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
+				return (v ~ /^[0-9]+$/ || v == "failed" || v == "timeout" || v == "ns" || v == "skip" || v == "need_enable" || v == "config_err" || v == "broken_relay" || v == "broken_landing" || v == "broken_both" || v == "broken_chain" || v == "stopped" || v == "canceled")
 			}
 			NF >= 2 {
 				k = $1

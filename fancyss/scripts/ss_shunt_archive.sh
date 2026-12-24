@@ -156,6 +156,30 @@ fss_archive_install() (
 	extra_normalize "$node" "$ledger" "$work"
 )
 
+# Initialize a fresh normalized native empty archive after a full configuration reset.
+fss_archive_init_empty() (
+	umask 077
+	local node="$1" parser="$2" base="$3" ledger work lib
+	ledger=$(fss_archive_prepare "$base") || exit 1
+	[ ! -s "$ledger/archive.json" ] || exit 0
+	local i=0
+	while :; do
+		work=/tmp/fss-reset-arch.$$.${RANDOM:-0}.$i
+		mkdir "$work" 2>/dev/null && break
+		i=$((i+1)); [ "$i" -lt 16 ] || exit 1
+	done
+	upgrade_cleanup=$work
+	trap 'case "$upgrade_cleanup" in /tmp/fss-reset-arch.*) rm -rf "$upgrade_cleanup" ;; esac' EXIT
+	lib="${node%/bin/node-tool}/scripts/ss_shunt_presets.sh"
+	[ -f "$lib" ] || exit 1
+	. "$lib" || exit 1
+	printf '{"op":"archive-install","source":{"source":"new"}}\n' |
+		"$node" shunt-journal --output-dir "$ledger" --stdin >"$work/response" &&
+		"$parser" -e '.ok' "$work/response" >/dev/null || exit 1
+	PATH="${parser%/*}:$PATH"
+	extra_normalize "$node" "$ledger" "$work" >/dev/null
+)
+
 # Boot material is private. No saved profile is ever used as a fallback.
 fss_archive_boot() {
 	local enabled

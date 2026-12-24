@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
+import { shellState } from '../runtime/host.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import {
   REBOOT_INTER_MIN_OPTIONS,
@@ -24,6 +25,7 @@ provide('fssSkin', skin);
 provide('fssOpenHint', openHintModal);
 
 const pagesHost = computed(() => props.bridge?.pagesHost || null);
+const noNodes = computed(() => Boolean(shellState.ready && Number(shellState.nodeCount || 0) === 0));
 
 const notice = ref({ tone: '', text: '' });
 let noticeTimer = null;
@@ -344,14 +346,14 @@ async function handleApplyBehavior() {
       <!-- Band 1: Backup, Restore & Offline Pack -->
       <div class="fss-kv-band">
         <span class="fss-kv-band-left">
-          <span>配置备份、恢复与离线打包</span>
+          <span>{{ noNodes ? '配置恢复与重置' : '配置备份、恢复与离线打包' }}</span>
         </span>
         <span class="fss-kv-band-right">
           <span class="fss-badge fss-badge--muted">支持新版 JSON &amp; 旧版 .sh</span>
         </span>
       </div>
 
-      <div class="fss-kv-row">
+      <div v-if="!noNodes" class="fss-kv-row">
         <div class="fss-kv-key"><HintLabel text="导出与离线打包" hint-key="addons_backup" /></div>
         <div class="fss-kv-val">
           <div class="fss-kv-ctrl">
@@ -462,6 +464,7 @@ async function handleApplyBehavior() {
         </div>
       </div>
 
+      <template v-if="!noNodes">
       <!-- Band 2: Reboot Cron Schedule -->
       <div class="fss-kv-band">
         <span class="fss-kv-band-left">
@@ -710,6 +713,7 @@ async function handleApplyBehavior() {
           </button>
         </div>
       </footer>
+      </template>
     </section>
   </div>
 </template>

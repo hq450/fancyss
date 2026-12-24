@@ -3,6 +3,7 @@ import { ref, computed, watch, provide, onMounted, onBeforeUnmount } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import NodeProtocolForm from './NodeProtocolForm.vue';
+import { shellState } from '../runtime/host.js';
 import {
   MAIN_MODE_OPTIONS,
   PROTOCOL_TABS,
@@ -104,6 +105,12 @@ const selectedNodeLatency = computed(() => {
 const totalNodeCount = computed(() =>
   (nodesHostSnapshot.value?.sections || []).reduce((acc, s) => acc + (s.nodes?.length || 0), 0)
 );
+
+const recommendAirportUrl = computed(() => {
+  if (!shellState.notices?.enabled) return '';
+  return String(shellState.notices?.adsUrl1 || '').trim();
+});
+const recommendAirportDesc = computed(() => String(shellState.notices?.adsDes1 || '').trim());
 
 const currentProtocolMeta = computed(() =>
   PROTOCOL_TABS.find((p) => p.flag === form.value.flag) || PROTOCOL_TABS[0]
@@ -250,11 +257,29 @@ function formatNodeOptLabel(n) {
 
     <!-- Empty State -->
     <section v-if="totalNodeCount === 0" class="fss-acc-empty">
-      <div class="fss-acc-empty-title">还没有配置任何节点</div>
-      <p>点击下方按钮添加一个节点（支持粘贴分享链接自动解析），或前往「更新管理」导入机场订阅。</p>
+      <div class="fss-acc-empty-title">还没有配置任何代理节点</div>
+      <p>推荐先配置机场订阅（支持 Clash YAML / 通用订阅 / 分享链接与本地文件导入），也可以手动添加单个节点。</p>
       <div class="fss-acc-empty-ops">
-        <button type="button" class="fss-btn fss-btn--primary" @click="openAddNodeModal()">+ 添加第一个节点</button>
-        <button type="button" class="fss-btn" @click="host?.openSubscribeTab?.()">📡 配置机场订阅</button>
+        <button type="button" class="fss-btn fss-btn--primary" @click="host?.openSubscribeTab?.()">
+          <FssIcon name="sync" size="xs" />
+          <span>配置机场订阅</span>
+        </button>
+        <button type="button" class="fss-btn" @click="openAddNodeModal()">
+          <FssIcon name="plus" size="xs" />
+          <span>手动添加节点</span>
+        </button>
+        <a
+          v-if="recommendAirportUrl"
+          :href="recommendAirportUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="fss-btn fss-btn--promo"
+          :title="recommendAirportDesc || '查看 fancyss 推荐的高速稳定机场'"
+        >
+          <FssIcon name="zap" size="xs" />
+          <span>高速机场推荐</span>
+          <FssIcon name="external-link" size="xs" />
+        </a>
       </div>
     </section>
 

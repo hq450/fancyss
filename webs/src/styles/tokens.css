@@ -514,6 +514,19 @@
   color: #ffb7b7;
 }
 
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-btn--promo {
+  border-color: color-mix(in srgb, var(--fss-promo-gold) 44%, transparent);
+  background: color-mix(in srgb, var(--fss-promo-gold) 12%, transparent);
+  color: var(--fss-promo-gold);
+  text-decoration: none;
+}
+
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-btn--promo:hover:not(:disabled) {
+  border-color: var(--fss-promo-gold);
+  background: color-mix(in srgb, var(--fss-promo-gold) 22%, transparent);
+  color: var(--fss-promo-gold);
+}
+
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-btn--sm {
   height: 26px;
   padding: 0 9px;
@@ -941,7 +954,8 @@
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-ne-body > .fss-kv-band:first-child,
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-cache-body > .fss-kv-band:first-child,
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-cus-body > .fss-kv-band:first-child,
-:is(.fss-adv-shunt, .fss-modal-portal) .fss-subed-body > .fss-kv-band:first-child {
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-subed-body > .fss-kv-band:first-child,
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-lat-body > .fss-kv-band:first-child {
   border-top: 0;
 }
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-band-left,

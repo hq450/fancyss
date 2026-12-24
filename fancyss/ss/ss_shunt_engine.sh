@@ -881,7 +881,17 @@ host_chinadns() {
 				done <<-EOF_AU
 				$(fss_airport_runtime_iter_dns_items_tsv_from_file "$aurls" 2>/dev/null)
 				EOF_AU
-				if [ -n "$native_list" ]; then
+				if [ -n "$native_list" ] && [ "$sc_has" = 1 ] && [ -s "$sc_cfg" ]; then
+					{
+						echo "group airport_${ap_idx}"
+						echo "group-dnl $adom"
+						echo "group-upstream ${native_list},udp://127.0.0.1#${sc_port}"
+						echo "group-ipset $ign_sets"
+					} >>"$ap_blocks"
+					ap_tags="${ap_tags:+${ap_tags},}tag:airport_${ap_idx}"
+					sc_port=$((sc_port + 1))
+					eng_log "ℹ️检测到机场【${albl:-$aid}】专属节点 DNS，已由 chinadns-ng 原生接管并启用 DoQ 旁路 smartdns。"
+				elif [ -n "$native_list" ]; then
 					rm -f "$sc_cfg"
 					{
 						echo "group airport_${ap_idx}"
@@ -1468,7 +1478,7 @@ host_dns_cache_action() (
 # Hot-reload only the active DNS resolver (smartdns or chinadns-ng) in-place,
 # keeping Xray/standalone core, iptables, and ipset completely untouched.
 host_dns_reload() (
-	local v6=0 is_smart=0 live_dir="" stg="" bak_conf="" new_conf="" bak_nc="" bak_wl="" bak_bl=""
+	local v6=0 is_smart=0 live_dir="" stg="" bak_conf="" new_conf="" bak_nc="" bak_wl="" bak_bl="" bak_ap=""
 	local block_resov="" _f="" dm_pids="" dns_bin=""
 	[ -n "$active" ] && private_dir "$active" && cd "$active" || exit 1
 	[ -s dns.conf ] && [ -s snapshot ] && [ -s chn ] && [ -s gfw ] || exit 1
@@ -1483,25 +1493,28 @@ host_dns_reload() (
 	bak_nc="nocache.txt.reloadbak.$$"
 	bak_wl="whitelist_ip.txt.reloadbak.$$"
 	bak_bl="block_list.reloadbak.$$"
+	bak_ap="airport.reloadbak.$$"
 
 	cp -f dns.conf "$bak_conf" || exit 1
 	[ -f nocache.txt ] && cp -f nocache.txt "$bak_nc" || :
 	[ -f whitelist_ip.txt ] && cp -f whitelist_ip.txt "$bak_wl" || :
 	[ -f block_list ] && cp -f block_list "$bak_bl" || :
-	mkdir -p "$stg" || { rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
-	cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	[ -d airport ] && cp -R airport "$bak_ap" || :
+	mkdir -p "$stg" || { rm -rf "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
 	[ -f block_list ] && cp -f block_list "$stg/"
 	[ -f fss_hosts ] && cp -f fss_hosts "$stg/"
 	[ -f cn4 ] && cp -f cn4 "$stg/"
 	[ -f cn6 ] && cp -f cn6 "$stg/"
-	[ -d airport ] && cp -R airport "$stg/"
-	cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	( cd "$stg" && host_prepare_airport_dns ) || { [ -d airport ] && cp -R airport "$stg/"; } || :
+	cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
 
 	block_resov=$(dbus get ss_basic_block_resov 2>/dev/null)
 	if [ "$block_resov" = 1 ] && [ ! -s "$stg/block_list" ]; then
 		printf 'site|domain|block-list|%s/block_list\n' "$stg" >"$stg/geo.plan"
 		if ! "$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan "$stg/geo.plan" >/dev/null 2>&1; then
-			rm -rf "$stg" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			rm -rf "$stg" "$bak_ap"
+			rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
 			echo "导出 block_list 失败，已保留原 DNS 状态" >&2
 			exit 1
 		fi
@@ -1509,26 +1522,32 @@ host_dns_reload() (
 
 	if [ "$is_smart" = 1 ]; then
 		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_smartdns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
-			rm -rf "$stg" "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			rm -rf "$stg" "$bak_ap"
+			rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
 			echo "生成 smartdns 运行配置失败，已保留原运行状态" >&2
 			exit 1
 		fi
 	else
 		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_chinadns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
-			rm -rf "$stg" "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			rm -rf "$stg" "$bak_ap"
+			rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
 			echo "生成 chinadns-ng 运行配置失败，已保留原运行状态" >&2
 			exit 1
 		fi
 	fi
-	[ -s "$live_dir/$new_conf" ] || { rm -rf "$stg" "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	[ -s "$live_dir/$new_conf" ] || { rm -rf "$stg" "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
 
 	if [ "$is_smart" = 1 ]; then
 		[ -f "$stg/nocache.txt" ] && cp -f "$stg/nocache.txt" "$live_dir/nocache.txt" || rm -f "$live_dir/nocache.txt"
 		[ -f "$stg/whitelist_ip.txt" ] && cp -f "$stg/whitelist_ip.txt" "$live_dir/whitelist_ip.txt" || :
-	elif [ -d "$stg/airport" ]; then
-		for _f in "$stg"/airport/sidecar_*.conf; do
-			[ -f "$_f" ] && cp -f "$_f" "$live_dir/airport/" || :
-		done
+	fi
+	rm -rf "$live_dir/airport"
+	if [ -d "$stg/airport" ]; then
+		cp -R "$stg/airport" "$live_dir/airport"
+		if [ -f "$live_dir/airport/ss_node_domains_airport_targets.tsv" ]; then
+			sed "s|$stg/|$live_dir/|g" "$live_dir/airport/ss_node_domains_airport_targets.tsv" >"$live_dir/airport/ss_node_domains_airport_targets.tsv.tmp.$$" &&
+				mv -f "$live_dir/airport/ss_node_domains_airport_targets.tsv.tmp.$$" "$live_dir/airport/ss_node_domains_airport_targets.tsv" || rm -f "$live_dir/airport/ss_node_domains_airport_targets.tsv.tmp.$$"
+		fi
 	fi
 	[ -s "$stg/block_list" ] && cp -f "$stg/block_list" "$live_dir/block_list" || :
 	for _f in "$stg"/joint-*; do
@@ -1538,11 +1557,12 @@ host_dns_reload() (
 	[ -f "$stg/joint.status" ] && cp -f "$stg/joint.status" "$live_dir/joint.status" || :
 	rm -rf "$stg"
 
-	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || { rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || { rm -rf "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
 	[ "$is_smart" = 1 ] || host_stop_airport_sidecars "$live_dir"
 
 	if mv -f "$new_conf" dns.conf && host_dns_start 0 && listeners && probe_dns; then
 		slot_md5_manifest >files.next && mv -f files.next files.md5
+		rm -rf "$bak_ap"
 		rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
 		for _f in "$live_dir"/joint-*; do
 			[ -d "$_f" ] || continue
@@ -1559,6 +1579,8 @@ host_dns_reload() (
 	[ -f "$bak_nc" ] && mv -f "$bak_nc" nocache.txt || rm -f "$bak_nc"
 	[ -f "$bak_wl" ] && mv -f "$bak_wl" whitelist_ip.txt || rm -f "$bak_wl"
 	[ -f "$bak_bl" ] && mv -f "$bak_bl" block_list || rm -f "$bak_bl"
+	rm -rf "$live_dir/airport"
+	[ -d "$bak_ap" ] && mv -f "$bak_ap" "$live_dir/airport" || :
 	if [ -s "$bak_conf" ] && mv -f "$bak_conf" dns.conf && host_dns_start 1 && listeners; then
 		slot_md5_manifest >files.next && mv -f files.next files.md5
 		echo "DNS 热重载核验失败，已自动回滚并恢复原 DNS 服务" >&2
