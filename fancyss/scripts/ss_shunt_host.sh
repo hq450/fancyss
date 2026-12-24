@@ -45,21 +45,22 @@ host_lists() (
 )
 
 host_settings_sig() (
-	local dir="$txn_work/sig.$$" group digest
+	local dir="${txn_work:-/tmp/fancyss-host}/sig.$$" group digest
 	mkdir -p "$dir" || exit 1
 	trap 'rm -rf "$dir"' EXIT
 	export LC_ALL=C
-	for group in main catalog runtime; do : >"$dir/$group" || exit 1; done
+	for group in main catalog runtime dns; do : >"$dir/$group" || exit 1; done
 	dbus list ss >"$dir/settings" && dbus list fss_ >>"$dir/settings" || exit 1
 	awk -F= -v d="$dir" '
 		$1 == "ss_basic_enable" {has_enable=1}
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
-		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_basic_(status|wait|webtest_ts|webtest_ts_epoch|latency_val|latency_batch|action|tablet))$/ {next}
+		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|version_web|internet6_flag))$/ {next}
 		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
 		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip)|ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts))$/ {print > (d "/catalog"); next}
+		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$)/ {print > (d "/dns"); next}
 		{print > (d "/runtime")}
 		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
-	for group in main catalog runtime; do
+	for group in main catalog runtime dns; do
 		sort "$dir/$group" -o "$dir/$group" || exit 1
 		digest=$(md5sum "$dir/$group") || exit 1
 		printf '%s\n' "${digest%% *}"
@@ -74,15 +75,33 @@ host_save_sig() {
 }
 
 host_save_catalog_sig() {
-	local sig main_hash cat_hash old_run
+	local sig main_hash cat_hash old_run old_dns
 	[ -d /tmp/fancyss-host ] || return 0
 	sig=$(host_settings_sig 2>/dev/null) || return 0
 	if [ -s /tmp/fancyss-host/apply.state ]; then
 		main_hash=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null)
 		cat_hash=$(printf '%s\n' "$sig" | sed -n '2p')
 		old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null)
-		if [ -n "$main_hash" ] && [ -n "$cat_hash" ] && [ -n "$old_run" ]; then
-			printf '%s\n%s\n%s\n' "$main_hash" "$cat_hash" "$old_run" >/tmp/fancyss-host/apply.state.tmp && mv -f /tmp/fancyss-host/apply.state.tmp /tmp/fancyss-host/apply.state || :
+		old_dns=$(sed -n '4p' /tmp/fancyss-host/apply.state 2>/dev/null)
+		if [ -n "$main_hash" ] && [ -n "$cat_hash" ] && [ -n "$old_run" ] && [ -n "$old_dns" ]; then
+			printf '%s\n%s\n%s\n%s\n' "$main_hash" "$cat_hash" "$old_run" "$old_dns" >/tmp/fancyss-host/apply.state.tmp && mv -f /tmp/fancyss-host/apply.state.tmp /tmp/fancyss-host/apply.state || :
+			return 0
+		fi
+	fi
+	host_save_sig "$sig"
+}
+
+host_save_dns_sig() {
+	local sig old_main old_cat old_run dns_hash
+	[ -d /tmp/fancyss-host ] || return 0
+	sig=$(host_settings_sig 2>/dev/null) || return 0
+	if [ -s /tmp/fancyss-host/apply.state ]; then
+		old_main=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null)
+		old_cat=$(sed -n '2p' /tmp/fancyss-host/apply.state 2>/dev/null)
+		old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null)
+		dns_hash=$(printf '%s\n' "$sig" | sed -n '4p')
+		if [ -n "$old_main" ] && [ -n "$old_cat" ] && [ -n "$old_run" ] && [ -n "$dns_hash" ]; then
+			printf '%s\n%s\n%s\n%s\n' "$old_main" "$old_cat" "$old_run" "$dns_hash" >/tmp/fancyss-host/apply.state.tmp && mv -f /tmp/fancyss-host/apply.state.tmp /tmp/fancyss-host/apply.state || :
 			return 0
 		fi
 	fi
@@ -182,7 +201,7 @@ host_first_start() {
 }
 
 host_engine() {
-	if [ "${1:-}" = dns-cache ]; then
+	if [ "${1:-}" = dns-cache ] || [ "${1:-}" = dns-reload ]; then
 		/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null
 		return $?
 	fi
@@ -838,7 +857,7 @@ host_dns_cache_reload() {
 	( FSS_HOST_VERBOSE_LOG=0; host_engine dns-cache "$ingress" "$kind" "$op" "$target" )
 	rc=$?
 	if [ "$rc" = 0 ] && [ "$op" = apply ]; then
-		host_save_sig
+		host_save_dns_sig
 	fi
 	return "$rc"
 }
@@ -1410,7 +1429,7 @@ host_service() (
 		FSS_HOST_VERBOSE_LOG=0 host_failover_action "${2:-}" "${3:-}" "${4:-}"
 		exit $?
 	fi
-	local cur_sig="" cur_main="" cur_cat="" cur_run="" old_main="" old_cat="" old_run="" has_sig_state=0 runtime_changed=0 main_only=0
+	local cur_sig="" cur_main="" cur_cat="" cur_run="" cur_dns="" old_main="" old_cat="" old_run="" old_dns="" has_sig_state=0 runtime_changed=0 main_only=0
 	[ ! -s /tmp/fancyss-host/apply.state ] || has_sig_state=1
 	if [ "$action" = apply ] && [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] && [ "${FSS_FORCE_RESTART:-0}" != 1 ] &&
 		[ -s /tmp/fancyss-host/active ] && [ ! -e /tmp/fancyss-host/change ]; then
@@ -1419,15 +1438,18 @@ host_service() (
 			cur_main=$(printf '%s\n' "$cur_sig" | sed -n '1p')
 			cur_cat=$(printf '%s\n' "$cur_sig" | sed -n '2p')
 			cur_run=$(printf '%s\n' "$cur_sig" | sed -n '3p')
+			cur_dns=$(printf '%s\n' "$cur_sig" | sed -n '4p')
 			old_main=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
 			old_cat=$(sed -n '2p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
 			old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
-			if [ -n "$old_run" ] && [ -n "$cur_run" ] && [ "$cur_run" != "$old_run" ]; then
+			old_dns=$(sed -n '4p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
+			if [ -z "$old_dns" ] || { [ -n "$old_run" ] && [ -n "$cur_run" ] && [ "$cur_run" != "$old_run" ]; } ||
+				{ [ -n "$cur_dns" ] && [ "$cur_dns" != "$old_dns" ]; }; then
 				runtime_changed=1
 			fi
 			if [ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.event" ] &&
 				[ ! -f "${profile_root:-/var/run/fancyss-profile}/catalog.processing" ]; then
-				if [ -n "$old_run" ] && [ "$cur_main" = "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ]; then
+				if [ -n "$old_run" ] && [ -n "$old_dns" ] && [ "$cur_main" = "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ] && [ "$cur_dns" = "$old_dns" ]; then
 					if ( FSS_HOST_VERBOSE_LOG=0; txn_verify applied local ); then
 						! type apply_progress >/dev/null 2>&1 || apply_progress unchanged || :
 						dbus set ss_basic_status=1 || exit 1
@@ -1435,7 +1457,20 @@ host_service() (
 						echo_date "没有检测到配置更改，已跳过插件重启。"
 						exit 0
 					fi
-				elif [ -n "$old_run" ] && [ "$cur_main" != "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ]; then
+				elif [ -n "$old_run" ] && [ -n "$old_dns" ] && [ "$cur_main" = "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ] && [ "$cur_dns" != "$old_dns" ]; then
+					if ( FSS_HOST_VERBOSE_LOG=0; txn_verify applied local ); then
+						! type apply_progress >/dev/null 2>&1 || apply_progress dns "正在生成并热重载 DNS 服务" || :
+						if ( FSS_HOST_VERBOSE_LOG=0; host_engine dns-reload "$ingress" ); then
+							host_save_sig "$cur_sig"
+							dbus set ss_basic_status=1 || exit 1
+							host_start_aux 0
+							echo_date "✅ DNS 配置已热重载（代理核心与防火墙规则未中断）。"
+							exit 0
+						fi
+						echo_date "⚠️ DNS 热重载未通过核验，已保留原 DNS 运行状态，请检查 DNS 上游设置。"
+						exit 1
+					fi
+				elif [ -n "$old_run" ] && [ -n "$old_dns" ] && [ "$cur_main" != "$old_main" ] && [ "$cur_cat" = "$old_cat" ] && [ "$cur_run" = "$old_run" ] && [ "$cur_dns" = "$old_dns" ]; then
 					main_only=1
 					! type apply_progress >/dev/null 2>&1 || apply_progress shunt "正在核对主节点配置" || :
 				fi

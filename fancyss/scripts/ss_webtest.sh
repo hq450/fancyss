@@ -3261,6 +3261,7 @@ wt_ensure_node_direct_dns_ready() {
 		return 0
 	}
 	dns_plan=$(dbus get ss_basic_dns_plan)
+	[ -n "${dns_plan}" ] || dns_plan="1"
 	case "${dns_plan}" in
 	1|2)
 		sh /koolshare/ss/ssconfig.sh refresh_node_direct_dns >/dev/null 2>&1
@@ -3285,6 +3286,7 @@ refresh_node_direct_after_schema2_change() {
 		return 0
 	}
 	dns_plan=$(dbus get ss_basic_dns_plan)
+	[ -n "${dns_plan}" ] || dns_plan="1"
 	case "${dns_plan}" in
 	1|2)
 		sh /koolshare/ss/ssconfig.sh refresh_node_direct_dns >/dev/null 2>&1

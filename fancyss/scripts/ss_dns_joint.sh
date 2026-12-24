@@ -10,17 +10,11 @@ fss_joint_key() (
 	{
 		printf '%s\n' 'joint-lists-v1' "$engine" "$allow6" "$upstream"
 		jq -ce '[.rulesetRev,.filterOnDemandAAAA,.sets]' "$od/receipt.json" || exit 1
-		# Include effective upstream policy, without physical set names or
-		# ephemeral airport bootstrap CDN IPs that rotate on every DNS query.
+		# Classification only depends on domain lists and effective engine/ipv6/policy
+		# structure, never on DNS upstream servers, default-tag strategy, or AAAA drop flags
+		# (those are hashed into the per-config cache-file/cache-db sig below).
 		awk '
-			$1=="group" {cur_g=$2}
-			$1=="group-upstream" && cur_g~/^airport_/ {
-				line=$0; gsub(/@[0-9a-fA-F.:]+#/, "@<ip>#", line); print line; next
-			}
-			$1~/^(server-tls|server-https|server-quic)$/ && index($0, "-group airport_") > 0 {
-				line=$0; sub(/[[:space:]]+-host-ip[[:space:]]+[^[:space:]]+/, " -host-ip <ip>", line); print line; next
-			}
-			$1~/^(proxy-server|proxy-group|proxy-protocol|china-dns|trust-dns|default-tag|group|group-upstream|no-ipv6|server|server-tcp|server-tls|server-https|server-quic|force-AAAA-SOA)$/ {print}
+			$1~/^(proxy-server|proxy-group|proxy-protocol|group)$/ {print}
 		' "$tmp/base" || exit 1
 		for src in "$tmp/protected" "$gfw" "$chn" "$od/regular.tokens" \
 			"$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt"; do
@@ -185,7 +179,7 @@ fss_dns_joint() (
 	fi
 	{
 		printf '%s\n' "$engine" "$gf4,$gf6" "$od4,$od6" "$upstream"
-		awk '$1~/^(server|server-tcp|server-tls|server-https|server-quic|address|force-AAAA-SOA|domain-rules|group-upstream|no-ipv6)$/ {print}' "$tmp/base"
+		awk '$1~/^(server|server-tcp|server-tls|server-https|server-quic|china-dns|trust-dns|default-tag|address|force-AAAA-SOA|domain-rules|group-upstream|no-ipv6)$/ {print}' "$tmp/base"
 		md5sum "$tmp/protected" "$chn" "$od/receipt.json" | awk '{print $1}'
 		(cd "$tmp/lists" && for file in *;do [ ! -f "$file" ] || md5sum "$file";done)
 	} >"$tmp/key" || return 1

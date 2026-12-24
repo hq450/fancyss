@@ -1,9 +1,9 @@
 // Pure, DOM-free helpers & validators shared across DNS, Wblist, Update Manager, and Logs Vue tabs.
 // 100% aligned with fancyss 3.6.12 backend scripts & legacy Module_shadowsocks.asp rules.
 
-export const SMARTDNS_STORAGE_PREFIX = 'b64:';
-export const SMARTDNS_GROUP_LIMIT = 12;
-export const SMARTDNS_CUSTOM_LIMIT = 24;
+export const SMARTDNS_STORAGE_PREFIX = 'j1:';
+export const SMARTDNS_GROUP_LIMIT = 16;
+export const SMARTDNS_CUSTOM_LIMIT = 32;
 export const SMARTDNS_PROTO_LIST = ['udp', 'tcp', 'dot', 'doh', 'h3', 'doq'];
 
 export const SMARTDNS_PROTO_META = {

@@ -315,8 +315,9 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 		var match = /^proxy([0-9]+)$/.exec(tag);
 		return match ? String((confs[match[1]] || {}).name || ("节点 " + match[1])) : "";
 	}
-	function notice(title, running, from, to, pid, step) {
+	function notice(title, running, from, to, pid, step, detail) {
 		latestStep = step || "";
+		var elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
 		if (hasVueUi()) {
 			window.FssUi.showHotToast({
 				running: !!running,
@@ -325,7 +326,8 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 				to: to || "",
 				pid: pid || "",
 				step: latestStep,
-				detail: pid ? ("Xray PID " + pid + " 保持不变") : ""
+				detail: detail || (pid ? ("Xray PID " + pid + " 保持不变") : ""),
+				elapsedMs: elapsedMs
 			});
 			return;
 		}
@@ -377,12 +379,12 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 			try { s.close(); } catch (e) {}
 		}
 	}
-	function finish() {
+	function finish(keepHotToast) {
 		completed = true;
 		closeApplyWs();
 		fssApplyPending = false;
 		submit_flag = "0";
-		if (hasVueUi()) window.FssUi.hideHotToast();
+		if (!keepHotToast && hasVueUi()) window.FssUi.hideHotToast();
 		if (toast != null && typeof layer !== "undefined") { layer.close(toast); toast = null; }
 	}
 	function showLog() {
@@ -482,8 +484,8 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 			if (!fromWs) retry();
 			return;
 		}
-		finish();
 		if (scope === "unchanged") {
+			finish(false);
 			if (hasVueUi() && typeof window.FssUi.confirm === "function") {
 				window.FssUi.confirm("配置未更改", "没有检测到配置更改，已跳过插件重启。\n如需重新启动服务，请点击“重启插件”。", {
 					tone: "info",
@@ -499,12 +501,15 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 			}
 			return;
 		}
-		var pid = scope === "shunt" && /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3] ? s[3] : "";
+		finish(true);
+		var samePid = /^[1-9][0-9]*$/.test(s[2]) && s[2] === s[3] ? s[3] : "";
+		var pid = scope === "shunt" ? samePid : "";
 		if (scope === "shunt" && from && to && from !== to) {
 			notice(mode === "7" ? "主节点已热切换" : "Xray 节点已热切换", false, from, to, pid);
 		} else {
 			var title = {shunt:mode === "7" ? "分流规则已热更新" : "Xray 节点已热更新", cron:"定时任务已更新", acl:"访问控制防火墙已更新", dns:"DNS 服务已热重载", "acl-cron":"访问控制和定时任务已更新", "acl-dns":"访问控制和 DNS 已热更新", "cron-dns":"定时任务和 DNS 已热更新", "acl-cron-dns":"局部配置已热更新"}[scope];
-			notice(title || "配置已应用", false, "", "", pid);
+			var doneDetail = scope === "dns" ? (samePid ? ("Xray PID " + samePid + " 与防火墙规则未中断") : "代理核心与防火墙规则未中断") : "";
+			notice(title || "配置已应用", false, "", "", pid, "", doneDetail);
 		}
 		if (typeof window !== "undefined" && window.fssShuntPage && typeof window.fssShuntPage.invalidate === "function") {
 			window.fssShuntPage.invalidate();

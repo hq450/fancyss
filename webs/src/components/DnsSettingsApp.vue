@@ -68,6 +68,26 @@ const restartingDnsmasq = ref(false);
 const statusNotice = ref({ tone: '', text: '' });
 let baselineJson = '';
 let noticeTimer = null;
+const savedSmrtChnIds = ref(new Set());
+const savedSmrtGfwIds = ref(new Set());
+
+// Instant floating tooltip for SmartDNS chips (replaces slow native title delay, mirrors 3.6.11)
+const chipTip = ref({ visible: false, text: '', x: 0, y: 0 });
+function showChipTip(ev, text) {
+  if (!text) return;
+  const rect = ev.currentTarget?.getBoundingClientRect?.();
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const x = rect ? Math.min(vw - 20, Math.max(20, rect.left + rect.width / 2)) : (ev.clientX || 0);
+  const y = rect ? rect.top - 8 : (ev.clientY || 0) - 12;
+  chipTip.value = { visible: true, text, x: Math.round(x), y: Math.round(y) };
+}
+function hideChipTip() {
+  chipTip.value.visible = false;
+}
+function isDraftNewChip(groupKey, itemId) {
+  const set = groupKey === 'gfw' ? savedSmrtGfwIds.value : savedSmrtChnIds.value;
+  return set.size > 0 && !set.has(itemId);
+}
 
 // SmartDNS inline picker state
 const openPickerGroup = ref(''); // '' | 'chn' | 'gfw'
@@ -149,6 +169,8 @@ function hydrateFromHost(force = false) {
   smrtGfwSelected.value = (snap.smrtGfwSelected || []).map((x) => ({ ...x }));
   smrtCustomChn.value = (snap.smrtCustomChn || []).map((x) => ({ ...x }));
   smrtCustomGfw.value = (snap.smrtCustomGfw || []).map((x) => ({ ...x }));
+  savedSmrtChnIds.value = new Set(smrtChnSelected.value.map((x) => x.id));
+  savedSmrtGfwIds.value = new Set(smrtGfwSelected.value.map((x) => x.id));
 
   baselineJson = JSON.stringify(captureSnapshotPayload());
   dirty.value = false;
@@ -158,10 +180,29 @@ let detachStore = null;
 onMounted(async () => {
   detachStore = store.attach();
   hydrateFromHost(true);
+  const initialAutoChnJson = JSON.stringify(smrtChnSelected.value);
   if (pagesHost.value?.refreshWanDns) {
     try {
       const freshWan = await pagesHost.value.refreshWanDns();
-      if (freshWan && typeof freshWan === 'object') wanDns.value = { ...freshWan };
+      if (freshWan && typeof freshWan === 'object') {
+        wanDns.value = { ...freshWan };
+        const snap = pagesHost.value?.getDnsSnapshot?.();
+        if (snap && !snap.smrtChnSaved && JSON.stringify(smrtChnSelected.value) === initialAutoChnJson) {
+          const nextChn = (snap.smrtChnSelected || []).map((x) => ({ ...x }));
+          smrtChnSelected.value = nextChn;
+          savedSmrtChnIds.value = new Set(nextChn.map((x) => x.id));
+          if (!dirty.value) {
+            baselineJson = JSON.stringify(captureSnapshotPayload());
+          } else {
+            try {
+              const baseObj = JSON.parse(baselineJson);
+              baseObj.smrtChnSelected = nextChn.map((x) => ({ ...x }));
+              baselineJson = JSON.stringify(baseObj);
+              recomputeDirty();
+            } catch { /* ignore */ }
+          }
+        }
+      }
     } catch { /* ignore */ }
   }
 });
@@ -459,6 +500,8 @@ async function handleSaveApply() {
       return;
     }
     baselineJson = JSON.stringify(payload);
+    savedSmrtChnIds.value = new Set(smrtChnSelected.value.map((x) => x.id));
+    savedSmrtGfwIds.value = new Set(smrtGfwSelected.value.map((x) => x.id));
     dirty.value = false;
     if (res?.message) flashNotice('success', res.message);
   } catch (e) {
@@ -471,35 +514,7 @@ async function handleSaveApply() {
 
 <template>
   <div class="fss-adv-shunt fss-dns-page" :data-fss-skin="skin">
-    <!-- Top Header -->
-    <header class="fss-topbar">
-      <div class="fss-topbar-left">
-        <div class="fss-topbar-title">
-          <h2 class="fss-title-text">DNS 设定</h2>
-          <span class="fss-badge fss-badge--proxy">{{ dnsPlan === '2' ? 'SmartDNS' : 'ChinaDNS-NG' }}</span>
-          <span class="fss-status-pill" :class="enabled ? 'is-direct' : 'is-muted'">
-            <span class="fss-status-dot" />
-            <span>{{ enabled ? '服务已开启' : '插件已停用' }}</span>
-          </span>
-        </div>
-        <div class="fss-topbar-meta">
-          <span>配置防污染国内外分流 DNS 引擎、缓存策略与本地解析诊断工具</span>
-        </div>
-      </div>
-
-      <div class="fss-topbar-actions">
-        <button type="button" class="fss-btn fss-btn--sm" @click="openDnsCacheModal(dnsPlan === '2' ? 'smartdns' : 'chinadns')">
-          <FssIcon name="database" size="sm" />
-          <span>缓存管理</span>
-        </button>
-        <button type="button" class="fss-btn fss-btn--sm" :disabled="restartingDnsmasq" @click="handleRestartDnsmasq">
-          <FssIcon name="sync" size="sm" />
-          <span>{{ restartingDnsmasq ? '重启中…' : '重启 dnsmasq' }}</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- Airport DNS Conflict Warning -->
+    <!-- Airport DNS Conflict Warning (only when present) -->
     <div v-if="airportConflicts?.count" class="fss-dns-conflict">
       <div class="fss-dns-conflict-head">
         <FssIcon name="alert" size="sm" />
@@ -517,293 +532,335 @@ async function handleSaveApply() {
       {{ statusNotice.text }}
     </div>
 
-    <!-- Card 1: Engine & Strategy -->
-    <section class="fss-page-card">
-      <div class="fss-card-head">
-        <div class="fss-card-title">
-          <FssIcon name="dns" size="sm" />
-          <strong><HintLabel text="DNS 主方案与分流策略" hint-key="dns_plan" /></strong>
-        </div>
-        <span class="fss-badge" :class="(dnsPlan === '2' ? smrtCacheSummary.off : chngCacheSummary.off) ? 'fss-badge--muted' : 'fss-badge--direct'">
-          {{ dnsPlan === '2' ? smrtCacheSummary.text : chngCacheSummary.text }}
+    <!-- Unified Form-B Single Card -->
+    <section class="fss-kv-card">
+      <!-- Band 1: DNS Engine, Strategy & Upstreams -->
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">
+          <span>DNS 引擎与上游设定</span>
+          <span class="fss-badge fss-badge--proxy">{{ dnsPlan === '2' ? 'SmartDNS' : 'ChinaDNS-NG' }}</span>
+        </span>
+        <span class="fss-kv-band-right">
+          <span class="fss-badge" :class="(dnsPlan === '2' ? smrtCacheSummary.off : chngCacheSummary.off) ? 'fss-badge--muted' : 'fss-badge--direct'">
+            {{ dnsPlan === '2' ? smrtCacheSummary.text : chngCacheSummary.text }}
+          </span>
         </span>
       </div>
 
-      <div class="fss-plan-grid">
-        <button
-          v-for="opt in DNS_PLAN_OPTIONS"
-          :key="opt.value"
-          type="button"
-          class="fss-plan-tile"
-          :class="{ 'is-active': dnsPlan === opt.value }"
-          @click="dnsPlan = opt.value; openPickerGroup = ''; recomputeDirty()"
-        >
-          <div class="fss-plan-tile-top">
-            <strong>{{ opt.label }}</strong>
-            <span v-if="dnsPlan === opt.value" class="fss-badge fss-badge--proxy">当前选用</span>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="DNS 主方案" hint-key="dns_plan" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select
+              v-model="dnsPlan"
+              class="fss-select fss-ctrl-auto"
+              aria-label="选择 DNS 主方案"
+              @change="openPickerGroup = ''; recomputeDirty()"
+            >
+              <option v-for="opt in DNS_PLAN_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
           </div>
-          <p>{{ opt.desc }}</p>
-        </button>
-      </div>
-
-      <div class="fss-strategy-row">
-        <div class="fss-strategy-field">
-          <span class="fss-lbl"><HintLabel :text="dnsPlan === '2' ? 'SmartDNS 分流策略' : 'ChinaDNS-NG 分流策略'" hint-key="dns_strategy" /></span>
-          <select
-            v-if="dnsPlan === '1'"
-            v-model="chngStrategy"
-            class="fss-select"
-            @change="recomputeDirty"
-          >
-            <option v-for="s in DNS_STRATEGY_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</option>
-          </select>
-          <select
-            v-else
-            v-model="smrtStrategy"
-            class="fss-select"
-            @change="recomputeDirty"
-          >
-            <option v-for="s in DNS_STRATEGY_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</option>
-          </select>
-        </div>
-        <div class="fss-strategy-cache-box">
-          <button type="button" class="fss-btn fss-btn--sm" @click="openDnsCacheModal(dnsPlan === '2' ? 'smartdns' : 'chinadns')">
-            <FssIcon name="database" size="sm" />
-            <span>打开{{ dnsPlan === '2' ? ' SmartDNS ' : ' ChinaDNS-NG ' }}缓存管理</span>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- Card 2A: ChinaDNS-NG Upstreams -->
-    <section v-if="dnsPlan === '1'" class="fss-page-card">
-      <div class="fss-card-head">
-        <div class="fss-card-title">
-          <FssIcon name="server" size="sm" />
-          <strong>ChinaDNS-NG 上游服务器</strong>
-        </div>
-        <span class="fss-badge fss-badge--muted">国内直连 + 海外代理双路</span>
-      </div>
-
-      <div class="fss-upstream-block">
-        <div class="fss-subhead-lbl is-direct">
-          <HintLabel text="中国 DNS（直连 · 国内 CDN）" hint-key="dns_china_upstream" />
-        </div>
-        <div v-for="(slot, idx) in chinaSlots" :key="`ch_${idx}`" class="fss-slot-row" :class="{ 'is-off': !slot.chk }">
-          <label class="fss-slot-chk">
-            <input v-model="slot.chk" type="checkbox" @change="recomputeDirty" />
-            <span>中国 DNS-{{ idx + 1 }}</span>
-          </label>
-          <select v-model="slot.typ" class="fss-select fss-slot-proto" :disabled="!slot.chk" @change="recomputeDirty">
-            <option value="udp">UDP</option>
-            <option value="tcp">TCP</option>
-            <option value="dot">DoT</option>
-          </select>
-          <select
-            :value="getSlotOptVal(slot)"
-            class="fss-select fss-slot-opt"
-            :disabled="!slot.chk"
-            @change="setSlotOptVal(slot, $event.target.value)"
-          >
-            <optgroup v-for="grp in buildChinaDnsOptGroups(true, slot.typ, getSlotOptVal(slot))" :key="grp.label" :label="grp.label">
-              <option v-for="o in grp.options" :key="o.value" :value="o.value">{{ o.label }}</option>
-            </optgroup>
-          </select>
-          <input
-            v-if="slot.chk && getSlotOptVal(slot) === '99'"
-            :value="getSlotUsrVal(slot)"
-            type="text"
-            class="fss-input fss-mono fss-slot-usr"
-            :placeholder="slot.typ === 'dot' ? 'dot.pub@1.12.12.21' : '114.114.114.114'"
-            autocomplete="off"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            @input="setSlotUsrVal(slot, $event.target.value)"
-          />
         </div>
       </div>
 
-      <div class="fss-upstream-block" style="margin-top: 12px;">
-        <div class="fss-subhead-lbl is-proxy">
-          <HintLabel text="可信 DNS（代理 · 海外防污染）" hint-key="dns_trust_upstream" />
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">
+          <HintLabel :text="dnsPlan === '2' ? 'SmartDNS 分流策略' : 'ChinaDNS-NG 分流策略'" hint-key="dns_strategy" />
         </div>
-        <div v-for="(slot, idx) in trustSlots" :key="`tr_${idx}`" class="fss-slot-row" :class="{ 'is-off': !slot.chk }">
-          <label class="fss-slot-chk">
-            <input v-model="slot.chk" type="checkbox" @change="recomputeDirty" />
-            <span>可信 DNS-{{ idx + 1 }}</span>
-          </label>
-          <select v-model="slot.typ" class="fss-select fss-slot-proto" :disabled="!slot.chk" @change="recomputeDirty">
-            <option value="udp">UDP</option>
-            <option value="tcp">TCP</option>
-            <option value="dot">DoT</option>
-          </select>
-          <select
-            :value="getSlotOptVal(slot)"
-            class="fss-select fss-slot-opt"
-            :disabled="!slot.chk"
-            @change="setSlotOptVal(slot, $event.target.value)"
-          >
-            <optgroup v-for="grp in buildChinaDnsOptGroups(false, slot.typ, getSlotOptVal(slot))" :key="grp.label" :label="grp.label">
-              <option v-for="o in grp.options" :key="o.value" :value="o.value">{{ o.label }}</option>
-            </optgroup>
-          </select>
-          <input
-            v-if="slot.chk && getSlotOptVal(slot) === '99'"
-            :value="getSlotUsrVal(slot)"
-            type="text"
-            class="fss-input fss-mono fss-slot-usr"
-            :placeholder="slot.typ === 'dot' ? 'one.one.one.one@1.1.1.1' : '8.8.8.8:53'"
-            autocomplete="off"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            @input="setSlotUsrVal(slot, $event.target.value)"
-          />
-        </div>
-      </div>
-
-      <div class="fss-aaaa-row">
-        <span class="fss-lbl"><HintLabel text="过滤 AAAA 记录（--no-ipv6）" hint-key="dns_no_ipv6" /></span>
-        <div class="fss-check-group">
-          <label class="fss-chk-card">
-            <input v-model="ipv6DropDirect" type="checkbox" @change="recomputeDirty" />
-            <span>过滤直连 AAAA</span>
-          </label>
-          <label class="fss-chk-card">
-            <input v-model="ipv6DropProxy" type="checkbox" @change="recomputeDirty" />
-            <span>过滤代理 AAAA（推荐）</span>
-          </label>
-        </div>
-      </div>
-    </section>
-
-    <!-- Card 2B: SmartDNS Upstreams -->
-    <section v-else class="fss-page-card">
-      <div class="fss-card-head">
-        <div class="fss-card-title">
-          <FssIcon name="server" size="sm" />
-          <strong><HintLabel text="SmartDNS 上游分组" hint-key="dns_smrt_groups" /></strong>
-        </div>
-        <span class="fss-badge fss-badge--muted">每组上限 {{ SMARTDNS_GROUP_LIMIT }} 个</span>
-      </div>
-
-      <div v-for="grp in [{ key: 'chn', title: '国内 chn 组（直连上游）', items: smrtChnSelected, tone: 'is-direct' }, { key: 'gfw', title: '海外 gfw 组（代理上游）', items: smrtGfwSelected, tone: 'is-proxy' }]" :key="grp.key" class="fss-smrt-group">
-        <div class="fss-smrt-group-head">
-          <div class="fss-smrt-group-title" :class="grp.tone">
-            <span>{{ grp.title }}</span>
-            <span class="fss-badge fss-badge--muted">{{ grp.items.length }} / {{ SMARTDNS_GROUP_LIMIT }}</span>
-          </div>
-          <div class="fss-smrt-group-ops">
-            <button type="button" class="fss-btn fss-btn--xs" :class="{ 'fss-btn--primary': openPickerGroup === grp.key }" @click="togglePicker(grp.key)">
-              <FssIcon :name="openPickerGroup === grp.key ? 'check' : 'plus'" size="xs" />
-              <span>{{ openPickerGroup === grp.key ? '收起列表' : '选择上游' }}</span>
-            </button>
-            <button type="button" class="fss-btn fss-btn--xs" @click="openCustomModal(grp.key)">
-              <FssIcon name="sliders" size="xs" />
-              <span>自定义 ({{ (grp.key === 'gfw' ? smrtCustomGfw : smrtCustomChn).length }})</span>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select
+              v-if="dnsPlan === '1'"
+              v-model="chngStrategy"
+              class="fss-select fss-ctrl-auto"
+              aria-label="选择 ChinaDNS-NG 分流策略"
+              @change="recomputeDirty"
+            >
+              <option v-for="s in DNS_STRATEGY_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</option>
+            </select>
+            <select
+              v-else
+              v-model="smrtStrategy"
+              class="fss-select fss-ctrl-auto"
+              aria-label="选择 SmartDNS 分流策略"
+              @change="recomputeDirty"
+            >
+              <option v-for="s in DNS_STRATEGY_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</option>
+            </select>
+            <button type="button" class="fss-form-btn" @click="openDnsCacheModal(dnsPlan === '2' ? 'smartdns' : 'chinadns')">
+              <FssIcon name="database" size="xs" />
+              <span>缓存管理</span>
             </button>
           </div>
         </div>
+      </div>
 
-        <!-- Selected Chips -->
-        <div class="fss-smrt-chips">
-          <span
-            v-for="item in grp.items"
-            :key="item.id"
-            class="fss-dns-chip"
-            :title="formatSmartDnsChipTip(item, wanDns)"
-          >
-            <span class="fss-dns-chip-proto">{{ SMARTDNS_PROTO_META[item.proto]?.label || item.proto }}</span>
-            <span class="fss-dns-chip-lbl">{{ formatSmartDnsChipLabel(item, wanDns) }}</span>
-            <button type="button" class="fss-dns-chip-x" aria-label="移除" @click="removeSmartDnsChip(grp.key, item.id)">×</button>
-          </span>
-          <span v-if="!grp.items.length" class="fss-empty-hint">未选择上游 DNS，请点击右上角「选择上游」添加。</span>
-        </div>
-
-        <!-- Inline Searchable Multi-Select Drawer -->
-        <div v-if="openPickerGroup === grp.key" class="fss-smrt-picker">
-          <div class="fss-smrt-picker-bar">
-            <input
-              v-model="pickerSearch"
-              type="text"
-              class="fss-input fss-picker-search"
-              placeholder="搜索服务商、IP 或协议…"
-              autocomplete="off"
-              data-1p-ignore="true"
-              data-lpignore="true"
-            />
-            <div class="fss-picker-protos">
-              <button type="button" class="fss-qchip" :class="{ 'is-active': pickerProto === 'all' }" @click="pickerProto = 'all'">全部</button>
-              <button v-for="p in SMARTDNS_PROTO_LIST" :key="p" type="button" class="fss-qchip" :class="{ 'is-active': pickerProto === p }" @click="pickerProto = p">
-                {{ SMARTDNS_PROTO_META[p].label }}
-              </button>
+      <!-- ChinaDNS-NG Upstreams -->
+      <template v-if="dnsPlan === '1'">
+        <div v-for="(slot, idx) in chinaSlots" :key="`ch_${idx}`" class="fss-kv-row">
+          <div class="fss-kv-key">
+            <span class="fss-dns-key">
+              <span class="fss-dns-dot is-direct" aria-hidden="true" />
+              <HintLabel v-if="idx === 0" :text="`中国 DNS-${idx + 1}（直连）`" hint-key="dns_china_upstream" />
+              <span v-else>中国 DNS-{{ idx + 1 }}（直连）</span>
+            </span>
+          </div>
+          <div class="fss-kv-val">
+            <div class="fss-kv-ctrl fss-dns-slot" :class="{ 'is-off': !slot.chk }">
+              <input
+                v-model="slot.chk"
+                type="checkbox"
+                class="fss-dns-chk"
+                :aria-label="`启用中国 DNS-${idx + 1}`"
+                @change="recomputeDirty"
+              />
+              <select v-model="slot.typ" class="fss-select fss-dns-proto" :disabled="!slot.chk" @change="recomputeDirty">
+                <option value="udp">UDP</option>
+                <option value="tcp">TCP</option>
+                <option value="dot">DoT</option>
+              </select>
+              <select
+                :value="getSlotOptVal(slot)"
+                class="fss-select fss-ctrl-auto fss-dns-opt"
+                :disabled="!slot.chk"
+                @change="setSlotOptVal(slot, $event.target.value)"
+              >
+                <optgroup v-for="grp in buildChinaDnsOptGroups(true, slot.typ, getSlotOptVal(slot))" :key="grp.label" :label="grp.label">
+                  <option v-for="o in grp.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+                </optgroup>
+              </select>
+              <input
+                v-if="slot.chk && getSlotOptVal(slot) === '99'"
+                :value="getSlotUsrVal(slot)"
+                type="text"
+                class="fss-input fss-mono fss-ctrl-auto fss-dns-usr"
+                :placeholder="slot.typ === 'dot' ? 'dot.pub@1.12.12.21' : '114.114.114.114'"
+                autocomplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                @input="setSlotUsrVal(slot, $event.target.value)"
+              />
             </div>
           </div>
-          <div class="fss-smrt-picker-list">
-            <label
-              v-for="item in pickerCatalog"
-              :key="item.id"
-              class="fss-picker-item"
-              :class="{ 'is-selected': grp.items.some((x) => x.id === item.id) }"
-            >
+        </div>
+
+        <div v-for="(slot, idx) in trustSlots" :key="`tr_${idx}`" class="fss-kv-row">
+          <div class="fss-kv-key">
+            <span class="fss-dns-key">
+              <span class="fss-dns-dot is-proxy" aria-hidden="true" />
+              <HintLabel v-if="idx === 0" :text="`可信 DNS-${idx + 1}（代理）`" hint-key="dns_trust_upstream" />
+              <span v-else>可信 DNS-{{ idx + 1 }}（代理）</span>
+            </span>
+          </div>
+          <div class="fss-kv-val">
+            <div class="fss-kv-ctrl fss-dns-slot" :class="{ 'is-off': !slot.chk }">
               <input
+                v-model="slot.chk"
                 type="checkbox"
-                :checked="grp.items.some((x) => x.id === item.id)"
-                @change="toggleSmartDnsItem(grp.key, item)"
+                class="fss-dns-chk"
+                :aria-label="`启用可信 DNS-${idx + 1}`"
+                @change="recomputeDirty"
               />
-              <span class="fss-badge fss-badge--proxy">{{ SMARTDNS_PROTO_META[item.proto]?.label || item.proto }}</span>
-              <span class="fss-picker-name">{{ item.provider }}</span>
-              <span class="fss-picker-addr fss-mono">{{ formatSmartDnsDisplayAddr(item, wanDns) }}</span>
-              <span v-if="item.kind === 'custom'" class="fss-badge fss-badge--warn">自定义</span>
-              <span v-else-if="item.kind === 'isp'" class="fss-badge fss-badge--direct">WAN</span>
-            </label>
-            <div v-if="!pickerCatalog.length" class="fss-picker-empty">没有匹配的上游 DNS 服务器</div>
+              <select v-model="slot.typ" class="fss-select fss-dns-proto" :disabled="!slot.chk" @change="recomputeDirty">
+                <option value="udp">UDP</option>
+                <option value="tcp">TCP</option>
+                <option value="dot">DoT</option>
+              </select>
+              <select
+                :value="getSlotOptVal(slot)"
+                class="fss-select fss-ctrl-auto fss-dns-opt"
+                :disabled="!slot.chk"
+                @change="setSlotOptVal(slot, $event.target.value)"
+              >
+                <optgroup v-for="grp in buildChinaDnsOptGroups(false, slot.typ, getSlotOptVal(slot))" :key="grp.label" :label="grp.label">
+                  <option v-for="o in grp.options" :key="o.value" :value="o.value">{{ o.label }}</option>
+                </optgroup>
+              </select>
+              <input
+                v-if="slot.chk && getSlotOptVal(slot) === '99'"
+                :value="getSlotUsrVal(slot)"
+                type="text"
+                class="fss-input fss-mono fss-ctrl-auto fss-dns-usr"
+                :placeholder="slot.typ === 'dot' ? 'one.one.one.one@1.1.1.1' : '8.8.8.8:53'"
+                autocomplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                @input="setSlotUsrVal(slot, $event.target.value)"
+              />
+            </div>
           </div>
         </div>
-      </div>
-    </section>
 
-    <!-- Card 3: Other DNS Options & Diagnostics -->
-    <section class="fss-page-card">
-      <div class="fss-card-head">
-        <div class="fss-card-title">
-          <FssIcon name="sliders" size="sm" />
-          <strong><HintLabel text="局域网接管与解析诊断" hint-key="dns_other" /></strong>
+        <div class="fss-kv-row">
+          <div class="fss-kv-key"><HintLabel text="过滤 AAAA 记录" hint-key="dns_no_ipv6" /></div>
+          <div class="fss-kv-val">
+            <div class="fss-dns-inline-checks">
+              <label class="fss-kv-check">
+                <input v-model="ipv6DropDirect" type="checkbox" @change="recomputeDirty" />
+                <span>过滤直连</span>
+              </label>
+              <label class="fss-kv-check">
+                <input v-model="ipv6DropProxy" type="checkbox" @change="recomputeDirty" />
+                <span>过滤代理（推荐）</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- SmartDNS Upstreams -->
+      <template v-else>
+        <div
+          v-for="(grp, gIdx) in [
+            { key: 'chn', title: '国内 chn 组（直连）', items: smrtChnSelected, dot: 'is-direct' },
+            { key: 'gfw', title: '海外 gfw 组（代理）', items: smrtGfwSelected, dot: 'is-proxy' },
+          ]"
+          :key="grp.key"
+          class="fss-kv-row"
+        >
+          <div class="fss-kv-key">
+            <span class="fss-dns-key">
+              <span class="fss-dns-dot" :class="grp.dot" aria-hidden="true" />
+              <HintLabel v-if="gIdx === 0" :text="grp.title" hint-key="dns_smrt_groups" />
+              <span v-else>{{ grp.title }}</span>
+            </span>
+          </div>
+          <div class="fss-kv-val fss-smrt-val">
+            <div class="fss-kv-ctrl">
+              <button
+                type="button"
+                class="fss-form-btn"
+                :class="{ 'is-has-val': openPickerGroup === grp.key }"
+                @click="togglePicker(grp.key)"
+              >
+                <FssIcon :name="openPickerGroup === grp.key ? 'check' : 'plus'" size="xs" />
+                <span>{{ openPickerGroup === grp.key ? '收起上游列表' : '选择上游' }}</span>
+              </button>
+              <button type="button" class="fss-form-btn" @click="openCustomModal(grp.key)">
+                <FssIcon name="sliders" size="xs" />
+                <span>自定义 ({{ (grp.key === 'gfw' ? smrtCustomGfw : smrtCustomChn).length }})</span>
+              </button>
+              <span class="fss-badge fss-badge--muted">{{ grp.items.length }} / {{ SMARTDNS_GROUP_LIMIT }}</span>
+            </div>
+
+            <!-- Selected Chips (3.6.11 classic badge style + 4-theme adaptation + instant hover tooltip) -->
+            <div class="fss-smrt-chips">
+              <span
+                v-for="item in grp.items"
+                :key="item.id"
+                class="fss-dns-chip"
+                :class="{
+                  'is-isp': item.isp === 1 || item.kind === 'isp',
+                  'is-custom': item.kind === 'custom',
+                  'is-draft-new': isDraftNewChip(grp.key, item.id),
+                }"
+                @mouseenter="showChipTip($event, formatSmartDnsChipTip(item, wanDns))"
+                @mouseleave="hideChipTip"
+              >
+                <span class="fss-dns-chip-proto" :class="`is-${item.proto || 'udp'}`">{{ SMARTDNS_PROTO_META[item.proto]?.label || item.proto }}</span>
+                <span v-if="item.kind === 'custom'" class="fss-dns-chip-star" title="自定义 DNS">★</span>
+                <span class="fss-dns-chip-lbl">{{ formatSmartDnsChipLabel(item, wanDns) }}</span>
+                <button
+                  type="button"
+                  class="fss-dns-chip-x"
+                  aria-label="移除"
+                  @click.stop="hideChipTip(); removeSmartDnsChip(grp.key, item.id)"
+                >×</button>
+              </span>
+              <span v-if="!grp.items.length" class="fss-empty-hint">尚未选择上游 DNS，请点击上方「选择上游」添加。</span>
+            </div>
+
+            <!-- Inline Searchable Multi-Select Drawer -->
+            <div v-if="openPickerGroup === grp.key" class="fss-smrt-picker">
+              <div class="fss-smrt-picker-bar">
+                <input
+                  v-model="pickerSearch"
+                  type="text"
+                  class="fss-input fss-picker-search"
+                  placeholder="搜索服务商、IP 或协议…"
+                  autocomplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
+                />
+                <div class="fss-picker-protos">
+                  <button type="button" class="fss-qchip" :class="{ 'is-active': pickerProto === 'all' }" @click="pickerProto = 'all'">全部</button>
+                  <button v-for="p in SMARTDNS_PROTO_LIST" :key="p" type="button" class="fss-qchip" :class="{ 'is-active': pickerProto === p }" @click="pickerProto = p">
+                    {{ SMARTDNS_PROTO_META[p].label }}
+                  </button>
+                </div>
+              </div>
+              <div class="fss-smrt-picker-list">
+                <label
+                  v-for="item in pickerCatalog"
+                  :key="item.id"
+                  class="fss-picker-item"
+                  :class="{ 'is-selected': grp.items.some((x) => x.id === item.id) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="grp.items.some((x) => x.id === item.id)"
+                    @change="toggleSmartDnsItem(grp.key, item)"
+                  />
+                  <span class="fss-smrt-ptag" :class="`is-${item.proto || 'udp'}`">{{ SMARTDNS_PROTO_META[item.proto]?.label || item.proto }}</span>
+                  <span class="fss-picker-name">{{ item.provider }}</span>
+                  <span class="fss-picker-addr fss-mono">{{ formatSmartDnsDisplayAddr(item, wanDns) }}</span>
+                  <span v-if="item.kind === 'custom'" class="fss-badge fss-badge--warn">自定义</span>
+                  <span v-else-if="item.kind === 'isp'" class="fss-badge fss-badge--direct">WAN</span>
+                </label>
+                <div v-if="!pickerCatalog.length" class="fss-picker-empty">没有匹配的上游 DNS 服务器</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="屏蔽 BlockList 解析" hint-key="dns_block_resov" /></div>
+        <div class="fss-kv-val">
+          <label class="fss-kv-check">
+            <input v-model="blockResov" type="checkbox" @change="recomputeDirty" />
+            <span>屏蔽内置 BlockList 拦截名单域名解析</span>
+          </label>
         </div>
       </div>
 
-      <div class="fss-toggles-grid">
-        <label class="fss-toggle-tile">
-          <input v-model="dnsHijack" type="checkbox" @change="recomputeDirty" />
-          <div>
-            <strong>DNS 重定向（推荐）</strong>
-            <span>劫持局域网发往外部 53 端口的明文 DNS，防止客户端写死 DNS 绕过分流</span>
-          </div>
-        </label>
-        <label class="fss-toggle-tile">
-          <input v-model="blockResov" type="checkbox" @change="recomputeDirty" />
-          <div>
-            <strong>屏蔽 BlockList 域名解析</strong>
-            <span>对内置拦截名单直接返回空记录，减少无效广告与追踪请求</span>
-          </div>
-        </label>
-        <label class="fss-toggle-tile">
-          <input v-model="dnsServerx" type="checkbox" @change="recomputeDirty" />
-          <div>
-            <strong>替换 dnsmasq（实验特性）</strong>
-            <span>由分流 DNS 直接监听接管主端口，常规场景建议保持关闭</span>
-          </div>
-        </label>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="替换 dnsmasq（实验）" hint-key="dns_serverx" /></div>
+        <div class="fss-kv-val">
+          <label class="fss-kv-check">
+            <input v-model="dnsServerx" type="checkbox" @change="recomputeDirty" />
+            <span>由分流 DNS 直接接管主解析端口</span>
+          </label>
+        </div>
       </div>
 
-      <div class="fss-diag-section">
-        <div class="fss-diag-row">
-          <span class="fss-diag-lbl">批量解析测试</span>
-          <div class="fss-diag-btns">
+      <!-- Band 2: Other DNS Options & Diagnostics -->
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">其它 DNS 设置与解析诊断</span>
+      </div>
+
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="DNS 重定向" hint-key="dns_hijack" /></div>
+        <div class="fss-kv-val">
+          <label class="fss-kv-check">
+            <input v-model="dnsHijack" type="checkbox" @change="recomputeDirty" />
+            <span>劫持局域网发往外部 53 端口的 DNS 请求（推荐）</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">批量解析测试</div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl fss-dns-test-btns">
             <button
               v-for="act in DNS_TEST_ACTIONS.slice(0, 5)"
               :key="act.id"
               type="button"
-              class="fss-btn fss-btn--xs"
+              class="fss-form-btn fss-dns-test-btn"
               @click="runDnsTest(act.id)"
             >
               <FssIcon name="speed" size="xs" />
@@ -811,11 +868,13 @@ async function handleSaveApply() {
             </button>
           </div>
         </div>
+      </div>
 
-        <div class="fss-diag-row">
-          <span class="fss-diag-lbl">Dig 实时诊断</span>
-          <div class="fss-dig-bar">
-            <select v-model="digOpt" class="fss-select fss-dig-sel" @change="recomputeDirty">
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">Dig 实时诊断</div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select v-model="digOpt" class="fss-select fss-ctrl-auto" aria-label="选择 Dig 测试域名" @change="recomputeDirty">
               <optgroup v-for="g in DIG_DOMAIN_GROUPS" :key="g.label" :label="g.label">
                 <option
                   v-for="it in g.items"
@@ -830,60 +889,74 @@ async function handleSaveApply() {
               v-if="digOpt === '99'"
               v-model="digUsr"
               type="text"
-              class="fss-input fss-mono fss-dig-usr"
+              class="fss-input fss-mono fss-ctrl-auto"
               placeholder="输入域名，如 openai.com"
               autocomplete="off"
               data-1p-ignore="true"
               data-lpignore="true"
+              data-bwignore="true"
               @input="recomputeDirty"
             />
-            <button type="button" class="fss-btn fss-btn--xs fss-btn--primary" @click="runDnsTest(6)">
+            <button type="button" class="fss-form-btn" @click="runDnsTest(6)">
               <FssIcon name="terminal" size="xs" />
               <span>执行 Dig</span>
             </button>
           </div>
         </div>
       </div>
-    </section>
 
-    <!-- Card 4: Custom dnsmasq -->
-    <section class="fss-page-card">
-      <div class="fss-card-head">
-        <div class="fss-card-title">
-          <FssIcon name="code" size="sm" />
-          <strong><HintLabel text="自定义 dnsmasq 附加配置" hint-key="dns_custom_dnsmasq" /></strong>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">重启 dnsmasq</div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <button type="button" class="fss-form-btn" :disabled="restartingDnsmasq" @click="handleRestartDnsmasq">
+              <FssIcon name="sync" size="xs" />
+              <span>{{ restartingDnsmasq ? '重启中…' : '重启 dnsmasq' }}</span>
+            </button>
+          </div>
         </div>
-        <span class="fss-badge fss-badge--muted">
-          {{ customDnsmasq.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')).length }} 条有效指令
-        </span>
       </div>
-      <textarea
-        v-model="customDnsmasq"
-        class="fss-textarea fss-mono fss-dnsmasq-ta"
-        rows="6"
-        spellcheck="false"
-        autocomplete="off"
-        data-1p-ignore="true"
-        data-lpignore="true"
-        placeholder="# 填入自定义的 dnsmasq 设置，一行一个&#10;# 例如静态 hosts：address=/nas.home/192.168.50.10&#10;# 例如防劫持：bogus-nxdomain=220.250.64.18"
-        @input="recomputeDirty"
-      />
-    </section>
 
-    <!-- Sticky Save Bar -->
-    <footer class="fss-acc-savebar">
-      <div class="fss-savebar-left">
-        <span v-if="dirty" class="fss-badge fss-badge--warn">有未保存的 DNS 修改</span>
-        <span v-else class="fss-savebar-hint">保存后将按当前 DNS 方案重新应用配置</span>
-      </div>
-      <div class="fss-savebar-right">
-        <button v-if="dirty" type="button" class="fss-btn fss-btn--sm" :disabled="applying" @click="resetForm">还原修改</button>
-        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="applying" @click="handleSaveApply">
-          <FssIcon name="check" size="xs" />
-          <span>{{ applying ? '应用中…' : '保存&应用' }}</span>
-        </button>
-      </div>
-    </footer>
+      <!-- Band 3: Custom dnsmasq (hidden when 替换 dnsmasq is enabled, matching 3.6.11) -->
+      <template v-if="!dnsServerx">
+        <div class="fss-kv-band">
+          <span class="fss-kv-band-left"><HintLabel text="自定义 dnsmasq 附加配置" hint-key="dns_custom_dnsmasq" /></span>
+          <span class="fss-kv-band-right">
+            <span class="fss-badge fss-badge--muted">
+              {{ customDnsmasq.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')).length }} 条有效指令
+            </span>
+          </span>
+        </div>
+        <div class="fss-kv-block">
+          <textarea
+            v-model="customDnsmasq"
+            class="fss-textarea fss-mono fss-dnsmasq-ta"
+            rows="8"
+            spellcheck="false"
+            autocomplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            placeholder="# 填入自定义的 dnsmasq 设置，一行一个&#10;# 例如静态 hosts：address=/nas.home/192.168.50.10&#10;# 例如防劫持：bogus-nxdomain=220.250.64.18"
+            @input="recomputeDirty"
+          />
+        </div>
+      </template>
+
+      <!-- Integrated Save Footer (consistent with AccountSettingsApp) -->
+      <footer class="fss-kv-foot" :class="{ 'is-dirty': dirty }">
+        <div class="fss-dns-save-info">
+          <span v-if="dirty" class="fss-badge fss-badge--warn">有未保存的 DNS 修改</span>
+          <span v-else>保存后将按当前 DNS 方案重新应用配置。</span>
+        </div>
+        <div class="fss-dns-save-ops">
+          <button v-if="dirty" type="button" class="fss-btn fss-btn--sm" :disabled="applying" @click="resetForm">还原修改</button>
+          <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="applying" @click="handleSaveApply">
+            {{ applying ? '应用中…' : '保存&应用' }}
+          </button>
+        </div>
+      </footer>
+    </section>
 
     <!-- Local Tab Modals -->
     <SmartDnsCustomModal
@@ -904,6 +977,19 @@ async function handleSaveApply() {
       @close="closeDnsTestModal"
       @download="downloadDnsTestLog"
     />
+
+    <!-- Instant Floating Tooltip for SmartDNS Chips -->
+    <Teleport to="body">
+      <div
+        v-if="chipTip.visible"
+        class="fss-modal-portal fss-dns-chiptip"
+        :data-fss-skin="skin"
+        :style="{ left: `${chipTip.x}px`, top: `${chipTip.y}px` }"
+        role="tooltip"
+      >
+        {{ chipTip.text }}
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -915,29 +1001,6 @@ async function handleSaveApply() {
   padding: 0;
   border: none;
   background: transparent;
-}
-.fss-page-card {
-  padding: 12px 14px;
-  border-radius: var(--fss-radius);
-  background: var(--fss-surface);
-  border: 1px solid var(--fss-border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.fss-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.fss-card-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13.5px;
-  color: var(--fss-text);
 }
 
 .fss-dns-conflict {
@@ -951,11 +1014,7 @@ async function handleSaveApply() {
   gap: 4px;
   font-size: 12px;
 }
-.fss-dns-conflict-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
+.fss-dns-conflict-head { display: flex; align-items: center; gap: 6px; }
 .fss-dns-conflict-desc { color: var(--fss-text-2); font-size: 11.5px; }
 .fss-dns-conflict-list { font-size: 11px; color: var(--fss-text); opacity: 0.92; word-break: break-all; }
 
@@ -970,192 +1029,241 @@ async function handleSaveApply() {
 .fss-inline-notice.is-error { background: var(--fss-block-soft); border-color: var(--fss-block-border); color: var(--fss-block-text); }
 .fss-inline-notice.is-info { background: var(--fss-proxy-soft); border-color: var(--fss-proxy-border); color: var(--fss-proxy-text); }
 
-.fss-plan-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+.fss-dns-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
-@container fss-root (max-width: 540px) {
-  .fss-plan-grid { grid-template-columns: 1fr; }
+.fss-dns-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
 }
-.fss-plan-tile {
-  text-align: left;
-  padding: 10px 12px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface-2);
+.fss-dns-dot.is-direct { background: var(--fss-direct); }
+.fss-dns-dot.is-proxy { background: var(--fss-proxy); }
+
+.fss-dns-slot {
+  flex-wrap: nowrap;
+}
+.fss-dns-slot.is-off .fss-select,
+.fss-dns-slot.is-off .fss-input {
+  opacity: 0.48;
+}
+.fss-dns-chk {
+  margin: 0;
+  flex: none;
+  cursor: pointer;
+}
+.fss-dns-proto {
+  width: 70px;
+  flex: none;
+}
+.fss-dns-opt {
+  min-width: 140px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fss-dns-usr {
+  min-width: 150px;
+  flex: 0 1 auto;
+}
+
+.fss-dns-inline-checks {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  min-height: 28px;
+}
+.fss-kv-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  font-size: 12.5px;
   color: var(--fss-text);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  user-select: none;
 }
-.fss-plan-tile:hover { border-color: var(--fss-brand-border); }
-.fss-plan-tile.is-active {
-  border-color: var(--fss-brand-border);
-  background: var(--fss-brand-soft);
-}
-.fss-plan-tile-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 13px;
-}
-.fss-plan-tile p {
-  margin: 4px 0 0;
-  font-size: 11.5px;
-  color: var(--fss-text-3);
-  line-height: 1.45;
+.fss-kv-check input {
+  margin: 0;
+  flex: none;
 }
 
-.fss-strategy-row {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.fss-strategy-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 210px;
-  flex: 1 1 220px;
-}
-.fss-lbl {
-  font-size: 12px;
-  color: var(--fss-text-2);
-  font-weight: 500;
-}
-
-/* ChinaDNS-NG slots */
-.fss-upstream-block {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.fss-subhead-lbl {
-  font-size: 12px;
-  font-weight: 600;
-  padding-left: 8px;
-  border-left: 3px solid var(--fss-brand);
-}
-.fss-subhead-lbl.is-direct { border-left-color: var(--fss-direct); color: var(--fss-direct-text); }
-.fss-subhead-lbl.is-proxy { border-left-color: var(--fss-proxy); color: var(--fss-proxy-text); }
-
-.fss-slot-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  padding: 7px 10px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-}
-.fss-slot-row.is-off { opacity: 0.56; }
-.fss-slot-chk {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 96px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.fss-slot-proto { width: 72px; flex: none; }
-.fss-slot-opt { flex: 1 1 200px; min-width: 150px; }
-.fss-slot-usr { flex: 0 1 180px; min-width: 140px; }
-
-.fss-aaaa-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--fss-border);
-}
-.fss-check-group {
-  display: flex;
-  flex-wrap: wrap;
+/* SmartDNS Chips (Restored 3.6.11 classic soft-square glass chips + 4-theme adaptation) */
+.fss-smrt-val {
   gap: 8px;
 }
-.fss-chk-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-/* SmartDNS groups */
-.fss-smrt-group {
-  padding: 10px 12px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.fss-smrt-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.fss-smrt-group-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  font-weight: 600;
-}
-.fss-smrt-group-title.is-direct { color: var(--fss-direct-text); }
-.fss-smrt-group-title.is-proxy { color: var(--fss-proxy-text); }
-.fss-smrt-group-ops { display: flex; gap: 6px; }
 .fss-smrt-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 4px 2px 0;
 }
 .fss-dns-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 6px 3px 7px;
-  border-radius: var(--fss-radius-pill);
-  background: var(--fss-surface);
-  border: 1px solid var(--fss-border-strong);
-  font-size: 11.5px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid rgba(92, 132, 197, 0.44);
+  background: linear-gradient(135deg, rgba(48, 66, 93, 0.92) 0%, rgba(28, 39, 55, 0.96) 100%);
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18);
+  cursor: default;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
 }
+.fss-dns-chip:hover {
+  border-color: rgba(var(--fss-brand-rgb), 0.72);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+/* 4-theme surface alignment for standard preset chips */
+.fss-dns-page[data-fss-skin="ROG"] .fss-dns-chip {
+  border-color: rgba(255, 53, 53, 0.36);
+  background: linear-gradient(135deg, rgba(46, 23, 29, 0.92) 0%, rgba(20, 14, 18, 0.96) 100%);
+}
+.fss-dns-page[data-fss-skin="TUF"] .fss-dns-chip {
+  border-color: rgba(255, 158, 27, 0.38);
+  background: linear-gradient(135deg, rgba(48, 37, 20, 0.92) 0%, rgba(24, 20, 15, 0.96) 100%);
+}
+.fss-dns-page[data-fss-skin="TS"] .fss-dns-chip,
+.fss-dns-page[data-fss-skin="TX"] .fss-dns-chip {
+  border-color: rgba(46, 217, 195, 0.42);
+  background: linear-gradient(135deg, rgba(17, 52, 54, 0.92) 0%, rgba(9, 26, 30, 0.96) 100%);
+}
+
+/* ISP / WAN DNS warm gold chip (consistent across all 4 skins) */
+.fss-dns-page .fss-dns-chip.is-isp {
+  border-color: rgba(255, 196, 70, 0.50);
+  background: linear-gradient(135deg, rgba(96, 74, 20, 0.94) 0%, rgba(58, 43, 9, 0.98) 100%);
+}
+.fss-dns-page .fss-dns-chip.is-isp:hover {
+  border-color: rgba(255, 214, 102, 0.80);
+}
+
+/* Custom DNS chip star & subtle warm accent */
+.fss-dns-chip.is-custom {
+  border-color: rgba(251, 191, 36, 0.46);
+}
+.fss-dns-chip.is-draft-new {
+  border-style: dashed;
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.30), 0 3px 8px rgba(0, 0, 0, 0.20);
+}
+.fss-dns-chip-star {
+  color: #fcd34d;
+  font-size: 11px;
+  line-height: 1;
+  flex: none;
+}
+
+/* Protocol inline color text inside chip (no inner box, mirrors 3.6.11) */
 .fss-dns-chip-proto {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  line-height: 1.35;
+  text-transform: uppercase;
+  flex: none;
+  color: #7dd3fc;
+}
+.fss-dns-chip-proto.is-udp { color: #7dd3fc; }
+.fss-dns-chip-proto.is-tcp { color: #a5b4fc; }
+.fss-dns-chip-proto.is-dot { color: #6ee7b7; }
+.fss-dns-chip-proto.is-doh { color: #fde68a; }
+.fss-dns-chip-proto.is-h3 { color: #f9a8d4; }
+.fss-dns-chip-proto.is-doq { color: #ddd6fe; }
+
+.fss-dns-chip-lbl {
+  color: #ffffff;
+  word-break: break-all;
+}
+
+/* Hover floating crimson corner remove button (exact 3.6.11 behavior) */
+.fss-dns-chip-x {
+  position: absolute;
+  right: -7px;
+  top: -7px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.30);
+  background: linear-gradient(135deg, rgba(244, 86, 120, 0.98) 0%, rgba(202, 54, 86, 1) 100%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+.fss-dns-chip:hover .fss-dns-chip-x,
+.fss-dns-chip:focus-within .fss-dns-chip-x {
+  display: inline-flex;
+}
+.fss-dns-chip-x:hover {
+  transform: scale(1.08);
+  filter: brightness(1.08);
+}
+@media (hover: none) {
+  .fss-dns-chip-x { display: inline-flex; }
+}
+
+/* Picker protocol pill tags matching chip protocol palette */
+.fss-smrt-ptag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  border-radius: 3px;
   font-size: 10px;
   font-weight: 700;
-  color: var(--fss-brand-text);
-  padding: 0 4px;
+  letter-spacing: 0.2px;
+  line-height: 1.35;
+  flex: none;
+  text-transform: uppercase;
+}
+.fss-smrt-ptag.is-udp { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.38); }
+.fss-smrt-ptag.is-tcp { background: rgba(129, 140, 248, 0.18); color: #a5b4fc; border: 1px solid rgba(129, 140, 248, 0.38); }
+.fss-smrt-ptag.is-dot { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.38); }
+.fss-smrt-ptag.is-doh { background: rgba(251, 191, 36, 0.18); color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.38); }
+.fss-smrt-ptag.is-h3 { background: rgba(244, 114, 182, 0.18); color: #f9a8d4; border: 1px solid rgba(244, 114, 182, 0.38); }
+.fss-smrt-ptag.is-doq { background: rgba(167, 139, 250, 0.20); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.38); }
+
+.fss-dns-chiptip {
+  position: fixed;
+  z-index: 100050;
+  transform: translate(-50%, -100%);
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 5px 9px;
   border-radius: var(--fss-radius-sm);
-  background: var(--fss-brand-soft);
+  border: 1px solid var(--fss-brand-border);
+  background: var(--fss-modal-bg);
+  color: var(--fss-text);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-all;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
 }
-.fss-dns-chip-lbl { color: var(--fss-text); }
-.fss-dns-chip-x {
-  border: none;
-  background: transparent;
-  color: var(--fss-text-3);
-  font-size: 14px;
-  line-height: 1;
-  padding: 0 2px;
-  cursor: pointer;
-}
-.fss-dns-chip-x:hover { color: var(--fss-block-text); }
+
 .fss-empty-hint { font-size: 12px; color: var(--fss-text-3); }
 
 .fss-smrt-picker {
+  width: 100%;
   border: 1px solid var(--fss-brand-border);
   border-radius: var(--fss-radius-sm);
   background: var(--fss-modal-bg);
@@ -1170,7 +1278,7 @@ async function handleSaveApply() {
   align-items: center;
   gap: 6px;
 }
-.fss-picker-search { flex: 1 1 170px; height: 28px; }
+.fss-picker-search { flex: 1 1 170px; height: 28px; min-width: 0; }
 .fss-picker-protos { display: flex; flex-wrap: wrap; gap: 4px; }
 .fss-qchip {
   height: 24px;
@@ -1182,6 +1290,7 @@ async function handleSaveApply() {
   font-size: 11px;
   cursor: pointer;
 }
+.fss-qchip:hover,
 .fss-qchip.is-active {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
@@ -1209,80 +1318,28 @@ async function handleSaveApply() {
 .fss-picker-addr { color: var(--fss-text-3); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .fss-picker-empty { padding: 14px; text-align: center; font-size: 12px; color: var(--fss-text-3); }
 
-/* Other DNS toggles & Diagnostics */
-.fss-toggles-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+.fss-dns-test-btns {
+  gap: 5px;
 }
-@container fss-root (max-width: 620px) {
-  .fss-toggles-grid { grid-template-columns: 1fr; }
+.fss-dns-test-btn {
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 11.5px;
 }
-.fss-toggle-tile {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 10px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-  cursor: pointer;
-}
-.fss-toggle-tile input { margin-top: 2px; flex: none; }
-.fss-toggle-tile strong { display: block; font-size: 12px; color: var(--fss-text); }
-.fss-toggle-tile span { display: block; font-size: 11px; color: var(--fss-text-3); margin-top: 2px; line-height: 1.4; }
-
-.fss-diag-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--fss-border);
-}
-.fss-diag-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.fss-diag-lbl {
-  min-width: 84px;
-  font-size: 12px;
-  color: var(--fss-text-2);
-  font-weight: 500;
-}
-.fss-diag-btns,
-.fss-dig-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-}
-.fss-dig-sel { min-width: 190px; max-width: 240px; }
-.fss-dig-usr { width: 170px; }
 
 .fss-dnsmasq-ta {
   font-size: 12px;
   line-height: 1.5;
-  min-height: 120px;
+  min-height: 150px;
 }
 
-.fss-acc-savebar {
-  position: sticky;
-  bottom: 8px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-modal-bg);
-  box-shadow: var(--fss-shadow);
+.fss-dns-save-info { font-size: 12px; color: var(--fss-text-2); }
+.fss-dns-save-ops { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+
+@container fss-root (max-width: 620px) {
+  .fss-dns-slot { flex-wrap: wrap; }
 }
-.fss-savebar-hint { font-size: 12px; color: var(--fss-text-3); }
-.fss-savebar-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+@media (max-width: 620px) {
+  .fss-dns-slot { flex-wrap: wrap; }
+}
 </style>

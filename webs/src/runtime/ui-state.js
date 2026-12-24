@@ -125,11 +125,16 @@ export function createFssUi() {
     showHotToast(opts = {}) {
       const running = Boolean(opts.running);
       const ht = uiState.hotToast;
-      if (running && !ht.open) {
-        ht.startedAt = nowMs();
+      const now = nowMs();
+      const prevSec = ht.open ? Math.max(0, Number(ht.elapsedSec || 0)) : 0;
+      const hasExplicitMs = typeof opts.elapsedMs === 'number' && Number.isFinite(opts.elapsedMs) && opts.elapsedMs >= 0;
+      if (hasExplicitMs) {
+        ht.startedAt = now - opts.elapsedMs;
+      } else if (running && !ht.open) {
+        ht.startedAt = now;
         ht.elapsedSec = 0;
       } else if (!ht.startedAt) {
-        ht.startedAt = nowMs();
+        ht.startedAt = now;
         ht.elapsedSec = 0;
       }
       clearHotTimers();
@@ -140,7 +145,10 @@ export function createFssUi() {
       ht.pid = String(opts.pid || '');
       ht.step = String(opts.step || '');
       ht.detail = String(opts.detail || '');
-      ht.elapsedSec = Math.max(0, Math.floor((nowMs() - ht.startedAt) / 1000));
+      const computedSec = hasExplicitMs
+        ? Math.max(0, Math.floor(opts.elapsedMs / 1000))
+        : Math.max(0, Math.floor((now - ht.startedAt) / 1000));
+      ht.elapsedSec = running ? computedSec : Math.max(prevSec, computedSec);
       ht.open = true;
 
       if (running) {

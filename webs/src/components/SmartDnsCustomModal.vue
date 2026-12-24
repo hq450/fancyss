@@ -2,6 +2,7 @@
 import { computed, inject, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import {
   SMARTDNS_CUSTOM_LIMIT,
   SMARTDNS_GROUP_LIMIT,
@@ -36,6 +37,13 @@ const batchText = ref('');
 const batchAutoEnable = ref(true);
 const errMsg = ref('');
 const warnMsg = ref('');
+
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: 740,
+  matchViewportWidth: true,
+  maxHeightRatio: 0.86,
+  verticalAnchor: 'top',
+});
 
 const isChn = computed(() => props.groupKey !== 'gfw');
 const protoMeta = computed(() => SMARTDNS_PROTO_META[proto.value] || SMARTDNS_PROTO_META.doh);
@@ -243,6 +251,7 @@ function applyBatch() {
         <div
           ref="modalRef"
           class="fss-modal fss-smrt-cus-modal"
+          :style="modalStyle"
           role="dialog"
           aria-modal="true"
           :aria-label="isChn ? '自定义 SmartDNS 国内 chn 组上游' : '自定义 SmartDNS 海外 gfw 组上游'"
@@ -273,123 +282,154 @@ function applyBatch() {
             <div v-if="warnMsg" class="fss-msg is-warn">{{ warnMsg }}</div>
 
             <template v-if="tab === 'form'">
-              <div class="fss-cus-form">
-                <div class="fss-proto-row">
-                  <button
-                    v-for="p in SMARTDNS_PROTO_LIST"
-                    :key="p"
-                    type="button"
-                    class="fss-proto-pill"
-                    :class="{ 'is-active': proto === p }"
-                    @click="setProto(p)"
-                  >
-                    {{ SMARTDNS_PROTO_META[p].label }}
-                  </button>
-                  <button type="button" class="fss-btn fss-btn--xs" style="margin-left: auto;" @click="fillExample">
-                    <FssIcon name="sparkles" size="xs" /><span>填入示例</span>
-                  </button>
-                </div>
+              <div class="fss-proto-row">
+                <button
+                  v-for="p in SMARTDNS_PROTO_LIST"
+                  :key="p"
+                  type="button"
+                  class="fss-proto-pill"
+                  :class="{ 'is-active': proto === p }"
+                  @click="setProto(p)"
+                >
+                  {{ SMARTDNS_PROTO_META[p].label }}
+                </button>
+                <button type="button" class="fss-form-btn fss-form-btn--sm" style="margin-left: auto;" @click="fillExample">
+                  <FssIcon name="sparkles" size="xs" /><span>填入示例</span>
+                </button>
+              </div>
 
-                <div class="fss-field-grid">
-                  <div class="fss-field fss-col-2">
-                    <label>服务器地址</label>
+              <div class="fss-kv-band">
+                <span class="fss-kv-band-left">{{ editingId ? '编辑自定义上游' : '添加自定义上游' }}</span>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">服务器地址</div>
+                <div class="fss-kv-val">
+                  <div class="fss-kv-ctrl">
                     <input
                       v-model="addr"
                       type="text"
-                      class="fss-input fss-mono"
+                      class="fss-input fss-mono fss-ctrl-full"
                       :placeholder="isChn ? protoMeta.phChn : protoMeta.phGfw"
                       autocomplete="off"
                       data-1p-ignore="true"
                       data-lpignore="true"
+                      data-bwignore="true"
                     />
                   </div>
-                  <div v-if="protoMeta.needHostIp" class="fss-field">
-                    <label>Bootstrap IP (-host-ip，推荐)</label>
+                </div>
+              </div>
+
+              <div v-if="protoMeta.needHostIp" class="fss-kv-row">
+                <div class="fss-kv-key">Bootstrap IP (-host-ip)</div>
+                <div class="fss-kv-val">
+                  <div class="fss-kv-ctrl">
                     <input
                       v-model="hostIp"
                       type="text"
-                      class="fss-input fss-mono"
-                      :placeholder="isChn ? '例如 223.5.5.5' : '例如 8.8.8.8'"
+                      class="fss-input fss-mono fss-ctrl-full"
+                      :placeholder="isChn ? '推荐填写，例如 223.5.5.5' : '推荐填写，例如 8.8.8.8'"
                       autocomplete="off"
                       data-1p-ignore="true"
                       data-lpignore="true"
+                      data-bwignore="true"
                     />
                   </div>
-                  <div class="fss-field" :class="{ 'fss-col-2': !protoMeta.needHostIp }">
-                    <label>备注名称（选填）</label>
+                </div>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">备注名称（选填）</div>
+                <div class="fss-kv-val">
+                  <div class="fss-kv-ctrl">
                     <input
                       v-model="name"
                       type="text"
-                      class="fss-input"
+                      class="fss-input fss-ctrl-full"
                       placeholder="例如：自建 AdGuard / 阿里 DoH"
                       autocomplete="off"
                       data-1p-ignore="true"
                       data-lpignore="true"
+                      data-bwignore="true"
                     />
                   </div>
                 </div>
+              </div>
 
-                <div class="fss-cus-submit-row">
-                  <label v-if="!editingId" class="fss-chk-inline">
-                    <input v-model="autoEnable" type="checkbox" />
-                    <span>添加后自动启用并加入当前分组</span>
-                  </label>
-                  <div class="fss-submit-btns">
-                    <button v-if="editingId" type="button" class="fss-btn fss-btn--xs" @click="cancelEdit">取消编辑</button>
-                    <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="submitSingle">
-                      <FssIcon :name="editingId ? 'check' : 'plus'" size="xs" />
-                      <span>{{ editingId ? '保存修改' : '添加到自定义库' }}</span>
-                    </button>
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">{{ editingId ? '保存编辑' : '启用与添加' }}</div>
+                <div class="fss-kv-val">
+                  <div class="fss-cus-submit-row">
+                    <label v-if="!editingId" class="fss-chk-inline">
+                      <input v-model="autoEnable" type="checkbox" />
+                      <span>添加后自动启用并加入当前分组</span>
+                    </label>
+                    <div class="fss-submit-btns">
+                      <button v-if="editingId" type="button" class="fss-btn fss-btn--xs" @click="cancelEdit">取消编辑</button>
+                      <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="submitSingle">
+                        <FssIcon :name="editingId ? 'check' : 'plus'" size="xs" />
+                        <span>{{ editingId ? '保存修改' : '添加到自定义库' }}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <!-- Existing custom list -->
-              <div class="fss-cus-list-box">
-                <div class="fss-cus-list-head">已保存的自定义上游 ({{ customPool.length }})</div>
-                <div v-if="!customPool.length" class="fss-cus-empty">暂无自定义 DNS，可在上方添加 DoH / DoT / DoQ / H3 / UDP / TCP 服务器。</div>
-                <div v-else class="fss-cus-items">
-                  <div v-for="item in customPool" :key="item.id" class="fss-cus-item" :class="{ 'is-editing': editingId === item.id }">
-                    <label class="fss-cus-item-main">
-                      <input type="checkbox" :checked="selectedIdSet.has(item.id)" @change="toggleSelectCustom(item)" />
-                      <span class="fss-badge fss-badge--proxy">{{ SMARTDNS_PROTO_META[item.proto]?.label || item.proto }}</span>
-                      <div class="fss-cus-item-info">
-                        <strong>{{ item.provider || item.id }}</strong>
-                        <span class="fss-mono">{{ formatSmartDnsDisplayAddr(item) }}</span>
-                      </div>
-                    </label>
-                    <div class="fss-cus-item-ops">
-                      <button type="button" class="fss-icon-btn" title="编辑" @click="startEdit(item)"><FssIcon name="edit" size="xs" /></button>
-                      <button type="button" class="fss-icon-btn fss-icon-btn--danger" title="删除" @click="deleteCustom(item)"><FssIcon name="trash" size="xs" /></button>
+              <div class="fss-kv-band">
+                <span class="fss-kv-band-left">已保存的自定义上游</span>
+                <span class="fss-kv-band-right">
+                  <span class="fss-badge fss-badge--muted">{{ customPool.length }} / {{ SMARTDNS_CUSTOM_LIMIT }}</span>
+                </span>
+              </div>
+              <div v-if="!customPool.length" class="fss-cus-empty">暂无自定义 DNS，可在上方添加 DoH / DoT / DoQ / H3 / UDP / TCP 服务器。</div>
+              <div v-else class="fss-cus-items">
+                <div v-for="item in customPool" :key="item.id" class="fss-cus-item" :class="{ 'is-editing': editingId === item.id }">
+                  <label class="fss-cus-item-main">
+                    <input type="checkbox" :checked="selectedIdSet.has(item.id)" @change="toggleSelectCustom(item)" />
+                    <span class="fss-badge fss-badge--proxy">{{ SMARTDNS_PROTO_META[item.proto]?.label || item.proto }}</span>
+                    <div class="fss-cus-item-info">
+                      <strong>{{ item.provider || item.id }}</strong>
+                      <span class="fss-mono">{{ formatSmartDnsDisplayAddr(item) }}</span>
                     </div>
+                  </label>
+                  <div class="fss-cus-item-ops">
+                    <button type="button" class="fss-icon-btn" title="编辑" @click="startEdit(item)"><FssIcon name="edit" size="xs" /></button>
+                    <button type="button" class="fss-icon-btn fss-icon-btn--danger" title="删除" @click="deleteCustom(item)"><FssIcon name="trash" size="xs" /></button>
                   </div>
                 </div>
               </div>
             </template>
 
             <template v-else>
-              <div class="fss-batch-tip">
-                每行一条，支持直接粘贴 SmartDNS 指令或地址，支持 <code>-host-ip</code> 与 <code># 备注</code>：
-                如 <code>https://dns.alidns.com/dns-query -host-ip 223.5.5.5 # 阿里 DoH</code>
+              <div class="fss-kv-band">
+                <span class="fss-kv-band-left">批量编辑 SmartDNS 自定义上游指令</span>
               </div>
-              <textarea
-                v-model="batchText"
-                class="fss-textarea fss-mono"
-                rows="11"
-                spellcheck="false"
-                autocomplete="off"
-                data-1p-ignore="true"
-                data-lpignore="true"
-                placeholder="# 示例：&#10;https://dns.alidns.com/dns-query -host-ip 223.5.5.5 # 阿里 DoH&#10;tls://dot.pub:853 -host-ip 1.12.12.21 # DNSPod DoT"
-              />
-              <div class="fss-cus-submit-row">
-                <label class="fss-chk-inline">
-                  <input v-model="batchAutoEnable" type="checkbox" />
-                  <span>保存后自动启用全部自定义项（不超过 12 个上限）</span>
-                </label>
-                <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="applyBatch">
-                  <FssIcon name="check" size="xs" /><span>保存批量配置</span>
-                </button>
+              <div class="fss-kv-block">
+                <div class="fss-batch-tip">
+                  每行一条，支持直接粘贴 SmartDNS 指令或地址，支持 <code>-host-ip</code> 与 <code># 备注</code>：
+                  如 <code>https://dns.alidns.com/dns-query -host-ip 223.5.5.5 # 阿里 DoH</code>
+                </div>
+                <textarea
+                  v-model="batchText"
+                  class="fss-textarea fss-mono"
+                  rows="11"
+                  spellcheck="false"
+                  autocomplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
+                  placeholder="# 示例：&#10;https://dns.alidns.com/dns-query -host-ip 223.5.5.5 # 阿里 DoH&#10;tls://dot.pub:853 -host-ip 1.12.12.21 # DNSPod DoT"
+                />
+                <div class="fss-cus-submit-row">
+                  <label class="fss-chk-inline">
+                    <input v-model="batchAutoEnable" type="checkbox" />
+                    <span>保存后自动启用全部自定义项（不超过 12 个上限）</span>
+                  </label>
+                  <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="applyBatch">
+                    <FssIcon name="check" size="xs" /><span>保存批量配置</span>
+                  </button>
+                </div>
               </div>
             </template>
           </div>
@@ -409,19 +449,20 @@ function applyBatch() {
   position: fixed;
   inset: 0;
   z-index: 100025;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
 }
 .fss-smrt-cus-modal {
-  width: min(680px, 100%);
-  max-height: min(86vh, 640px);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(740px, calc(100vw - 24px));
+  max-height: min(88vh, calc(100vh - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  outline: none;
 }
 .fss-modal-head {
   display: flex;
@@ -462,12 +503,13 @@ function applyBatch() {
 .fss-cus-body {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 12px 14px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
 }
 .fss-msg {
+  margin: 10px 14px 0;
   padding: 8px 10px;
   border-radius: var(--fss-radius-sm);
   font-size: 12px;
@@ -475,20 +517,13 @@ function applyBatch() {
 .fss-msg.is-err { background: var(--fss-block-soft); border: 1px solid var(--fss-block-border); color: var(--fss-block-text); }
 .fss-msg.is-warn { background: var(--fss-warn-soft); border: 1px solid var(--fss-warn-border); color: var(--fss-warn-text); }
 
-.fss-cus-form {
-  padding: 10px 12px;
-  border-radius: var(--fss-radius);
-  background: var(--fss-surface);
-  border: 1px solid var(--fss-border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 .fss-proto-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  padding: 9px 14px;
+  background: var(--fss-surface);
 }
 .fss-proto-pill {
   height: 25px;
@@ -506,22 +541,8 @@ function applyBatch() {
   border-color: var(--fss-brand-border);
   color: var(--fss-brand-text);
 }
-.fss-field-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 10px;
-}
-.fss-col-2 { grid-column: span 2; }
-.fss-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.fss-field label {
-  font-size: 11.5px;
-  color: var(--fss-text-2);
-}
 .fss-cus-submit-row {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -538,21 +559,8 @@ function applyBatch() {
 }
 .fss-submit-btns { display: flex; gap: 6px; margin-left: auto; }
 
-.fss-cus-list-box {
-  border: 1px solid var(--fss-border);
-  border-radius: var(--fss-radius);
-  overflow: hidden;
-}
-.fss-cus-list-head {
-  padding: 7px 12px;
-  background: var(--fss-surface-2);
-  border-bottom: 1px solid var(--fss-border);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fss-text-2);
-}
 .fss-cus-empty {
-  padding: 18px 12px;
+  padding: 18px 14px;
   text-align: center;
   font-size: 12px;
   color: var(--fss-text-3);

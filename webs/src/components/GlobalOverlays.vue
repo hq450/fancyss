@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import FssIcon from './FssIcon.vue';
 import NodeEditorModal from './NodeEditorModal.vue';
 import RealtimeLogModal from './RealtimeLogModal.vue';
@@ -8,6 +8,7 @@ import StatusHistoryModal from './StatusHistoryModal.vue';
 import ProcStatusDashboardModal from './ProcStatusDashboardModal.vue';
 import HelpAboutModal from './HelpAboutModal.vue';
 import { uiState, fssUi } from '../runtime/ui-state.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   skin: { type: String, default: 'ASUSWRT' },
@@ -18,6 +19,13 @@ const props = defineProps({
 const dlg = computed(() => uiState.dialog);
 const hot = computed(() => uiState.hotToast);
 const toasts = computed(() => uiState.toasts);
+const hotCardRef = ref(null);
+
+const { modalStyle: hotCardStyle } = usePluginModalPosition(() => hot.value.open, hotCardRef, {
+  fallbackWidth: 440,
+  matchViewportWidth: false,
+  verticalAnchor: 'center',
+});
 
 const elapsedText = computed(() => {
   const sec = hot.value.elapsedSec || 0;
@@ -121,7 +129,15 @@ onBeforeUnmount(() => {
   <!-- Live Hot-Reload Progress Toast Card (Replaces layer.msg fss-apply-toast) -->
   <Teleport to="body">
     <div v-if="hot.open" class="fss-modal-portal fss-hot-backdrop" :class="hot.running ? 'is-busy' : 'is-done'" :data-fss-skin="skin">
-      <div class="fss-modal fss-hot-card" role="status" aria-live="polite">
+      <div
+        ref="hotCardRef"
+        class="fss-modal fss-hot-card"
+        :class="{ 'is-dismissible': !hot.running }"
+        :style="hotCardStyle"
+        role="status"
+        aria-live="polite"
+        @click="!hot.running && fssUi.hideHotToast()"
+      >
         <span class="fss-hot-icon" :class="hot.running ? 'is-busy' : 'is-done'">
           <FssIcon v-if="!hot.running" name="check" :size="15" />
         </span>
@@ -136,7 +152,7 @@ onBeforeUnmount(() => {
             <bdi class="fss-hot-to">{{ hot.to }}</bdi>
           </div>
           <div v-if="hot.running && hot.step" class="fss-hot-detail">{{ hot.step }}</div>
-          <div v-else-if="!hot.running && hot.detail" class="fss-hot-detail">{{ hot.detail }}</div>
+          <div v-else-if="!hot.running && hot.detail && !hot.pid" class="fss-hot-detail">{{ hot.detail }}</div>
           <div v-if="hot.pid" class="fss-hot-detail">Xray PID <code>{{ hot.pid }}</code> 保持不变</div>
         </div>
       </div>
@@ -291,25 +307,38 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   z-index: 9650;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
   pointer-events: none;
 }
 
 .fss-hot-backdrop.is-busy {
-  background: rgba(8, 12, 18, 0.34);
+  background: var(--fss-mask);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
   pointer-events: auto;
 }
 
+.fss-hot-backdrop.is-done {
+  background: rgba(8, 12, 18, 0.34);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
 .fss-hot-card {
-  width: min(440px, 92vw);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(440px, calc(100vw - 24px));
   padding: 14px 16px;
   display: flex;
   align-items: flex-start;
   gap: 12px;
   pointer-events: auto;
+}
+
+.fss-hot-card.is-dismissible {
+  cursor: pointer;
 }
 
 .fss-hot-icon {

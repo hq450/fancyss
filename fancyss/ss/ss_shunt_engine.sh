@@ -504,7 +504,7 @@ host_emit_chng_cache_block() {
 }
 
 host_smartdns() (
-	local v6="$1" k group sets smrt_mode="" direct_chn="chn" is_router=0 block_resov="" node_v4_only=""
+	local v6="$1" k group sets smrt_mode="" direct_chn="chn" is_router=0 block_resov="" node_v4_only="" _udp_ok=0
 	local ign4="" ign6="" ign_flags="" _pref="no" _exp="no" _ckpt="86400" cache_base=""
 	local sep target_id aid albl aplan adom aurls proto raw saddr sport shost shost_ip tip grp grp_srv
 	local ap_server_file="$PWD/airport/smart_servers.conf" ap_rules_file="$PWD/airport/smart_rules.conf"
@@ -515,7 +515,9 @@ host_smartdns() (
 	base64_decode() { base64 -d; }
 	run() { "$@"; }
 	echo_date() { eng_log "$*"; }
-	proxy_core_supports_udp() { jq -e '.capabilities.tproxyV4!=false' snapshot >/dev/null; }
+	fss_wan_refresh >/dev/null 2>&1 || :
+	jq -e '.capabilities.tproxyV4!=false' snapshot >/dev/null && _udp_ok=1
+	proxy_core_supports_udp() { [ "$_udp_ok" = 1 ]; }
 	ss_basic_smrt_chn_dns=$(dbus get ss_basic_smrt_chn_dns)
 	ss_basic_smrt_gfw_dns=$(dbus get ss_basic_smrt_gfw_dns)
 	ss_basic_add_ispdns=$(dbus get ss_basic_add_ispdns)
@@ -525,6 +527,14 @@ host_smartdns() (
 	node_v4_only=$(dbus get ss_basic_node_ipv4_only 2>/dev/null)
 	[ "$node_v4_only" = 1 ] && node_v6_act="#6"
 	[ "$smrt_mode" = 3 ] && direct_chn="chn0"
+	smartdns_group_items_tsv chn >.smrt_items_chn.tsv || :
+	smartdns_group_items_tsv gfw >.smrt_items_gfw.tsv || :
+	smartdns_group_items_tsv() {
+		case "$1" in
+		chn) cat .smrt_items_chn.tsv ;;
+		gfw) cat .smrt_items_gfw.tsv ;;
+		esac
+	}
 	: >smart && : >upstreams || exit 1
 	if [ "$smrt_mode" = 3 ]; then
 		smartdns_append_group_servers ./upstreams 3 chn chn0_group &&
@@ -550,6 +560,7 @@ host_smartdns() (
 		smartdns_append_group_servers ./upstreams "$smrt_mode" chn chn_group &&
 			smartdns_append_group_servers ./upstreams "$smrt_mode" gfw gfw_group || exit 1
 	fi
+	rm -f .smrt_items_chn.tsv .smrt_items_gfw.tsv
 	grep -q -- '-group chn' upstreams && grep -q -- '-group gfw' upstreams || exit 1
 	ign4=$(jq -er '.v4.sets.ignlist' dual/dual.json) || exit 1
 	ign6=$(jq -r '.v6.sets.ignlist6 // empty' dual/dual.json)
@@ -746,8 +757,12 @@ host_smartdns() (
 				echo 'force-AAAA-SOA no' ;;
 			esac
 		fi
-		[ -s "$PWD/airport/node_direct.txt" ] && echo "address /domain-set:node_direct/$node_v6_act"
-		[ -s "$ap_v6_file" ] && cat "$ap_v6_file"
+		if [ -s "$PWD/airport/node_direct.txt" ]; then
+			echo "address /domain-set:node_direct/$node_v6_act"
+		fi
+		if [ -s "$ap_v6_file" ]; then
+			cat "$ap_v6_file"
+		fi
 	} >dns.conf || exit 1
 	smartdns_attach_ondemand "$PWD/dns.conf" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/smartdns" "$v6" >/dev/null
 )
@@ -788,53 +803,13 @@ host_dns_start() {
 	fi
 }
 
-# Use the installed resolver and the same private set map as the firewall.
-render_dns() {
-	local china trust v6=0 k sets black="" white_has=0 block_resov="" chng_mode="" cn4_set="" cn6_set=""
+# Render chinadns-ng runtime config in $PWD (shared by cold render_dns and hot dns-reload).
+host_chinadns() {
+	local v6="$1" china trust k sets black="" white_has=0 block_resov="" chng_mode="" cn4_set="" cn6_set=""
 	local ign_sets="" node_dnl="" has_node=0 qtimes="" drop_direc="" drop_proxy="" node_v4_only="" no_v6_rules=""
 	local use_verdict=0 ap_idx=0 sc_port=7914 ap_blocks="" ap_tags="" sep="" target_id aid albl aplan adom aurls
 	local proto raw saddr sport shost shost_ip tip entry req_path no_scheme native_list sc_cfg sc_has
-	local fss_joint_owner=1 fss_joint_previous=""
-	if [ -n "$active" ] && private_dir "$root/$active" && regular "$root/$active/owner" &&
-		[ "$(cat "$root/$active/owner")" = "${id%?}$active" ]; then
-		fss_joint_previous="$root/$active"
-	fi
-	[ ! -e v6.sets ] || v6=1
 	block_resov=$(dbus get ss_basic_block_resov 2>/dev/null)
-	if [ -n "$fss_joint_previous" ] && [ -s "$fss_joint_previous/chn" ] && [ -s "$fss_joint_previous/gfw" ] &&
-		[ -s "$fss_joint_previous/snapshot" ] &&
-		jq -e --slurpfile prev "$fss_joint_previous/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev' snapshot >/dev/null 2>&1; then
-		cp "$fss_joint_previous/chn" "$PWD/chn" && cp "$fss_joint_previous/gfw" "$PWD/gfw" || return 1
-		if [ "$block_resov" = 1 ]; then
-			if [ -s "$fss_joint_previous/block_list" ]; then
-				cp "$fss_joint_previous/block_list" "$PWD/block_list" || return 1
-				eng_log "复用基础域名规则缓存：chnlist|gfwlist|block_list"
-			else
-				printf 'site|domain|block-list|%s/block_list\n' "$PWD" >geo.plan &&
-					"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
-				eng_log "复用基础域名规则缓存：chnlist|gfwlist（已导出 block_list）"
-			fi
-		else
-			eng_log "复用基础域名规则缓存：chnlist|gfwlist"
-		fi
-	else
-		if [ "$block_resov" = 1 ]; then
-			eng_log "通过geotool批量导出基础规则：chnlist|gfwlist|block_list"
-			printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\nsite|domain|block-list|%s/block_list\n' "$PWD" "$PWD" "$PWD" >geo.plan
-		else
-			eng_log "通过geotool批量导出基础规则：chnlist|gfwlist"
-			printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan
-		fi
-		"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
-	fi
-	host_generate_hosts
-	host_prepare_airport_dns || return 1
-	if [ "$(jq -r .capabilities.dnsPlan snapshot)" = smartdns ];then
-		eng_log "生成smartdns运行时配置（监听 0.0.0.0:1053）..."
-		host_smartdns "$v6"
-		return $?
-	fi
-	eng_log "生成chinadns-ng运行时配置（监听 0.0.0.0:1053）..."
 	china=$(upstreams china) && trust=$(upstreams trust) || return 1
 	jq -e '.xrayLists.blackDomains|length>0' snapshot >/dev/null && black=",black"
 	chng_mode=$(dbus get ss_basic_chng 2>/dev/null)
@@ -1007,6 +982,53 @@ render_dns() {
 		host_emit_chng_cache_block
 	} >dns.conf || return 1
 	chinadns_attach_ondemand "$PWD/dns.conf" "$trust" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/chinadns-ng" "$v6" >/dev/null
+}
+
+# Use the installed resolver and the same private set map as the firewall.
+render_dns() {
+	local v6=0 block_resov=""
+	local fss_joint_owner=1 fss_joint_previous=""
+	if [ -n "$active" ] && private_dir "$root/$active" && regular "$root/$active/owner" &&
+		[ "$(cat "$root/$active/owner")" = "${id%?}$active" ]; then
+		fss_joint_previous="$root/$active"
+	fi
+	[ ! -e v6.sets ] || v6=1
+	block_resov=$(dbus get ss_basic_block_resov 2>/dev/null)
+	if [ -n "$fss_joint_previous" ] && [ -s "$fss_joint_previous/chn" ] && [ -s "$fss_joint_previous/gfw" ] &&
+		[ -s "$fss_joint_previous/snapshot" ] &&
+		jq -e --slurpfile prev "$fss_joint_previous/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev' snapshot >/dev/null 2>&1; then
+		cp "$fss_joint_previous/chn" "$PWD/chn" && cp "$fss_joint_previous/gfw" "$PWD/gfw" || return 1
+		if [ "$block_resov" = 1 ]; then
+			if [ -s "$fss_joint_previous/block_list" ]; then
+				cp "$fss_joint_previous/block_list" "$PWD/block_list" || return 1
+				eng_log "复用基础域名规则缓存：chnlist|gfwlist|block_list"
+			else
+				printf 'site|domain|block-list|%s/block_list\n' "$PWD" >geo.plan &&
+					"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
+				eng_log "复用基础域名规则缓存：chnlist|gfwlist（已导出 block_list）"
+			fi
+		else
+			eng_log "复用基础域名规则缓存：chnlist|gfwlist"
+		fi
+	else
+		if [ "$block_resov" = 1 ]; then
+			eng_log "通过geotool批量导出基础规则：chnlist|gfwlist|block_list"
+			printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\nsite|domain|block-list|%s/block_list\n' "$PWD" "$PWD" "$PWD" >geo.plan
+		else
+			eng_log "通过geotool批量导出基础规则：chnlist|gfwlist"
+			printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan
+		fi
+		"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
+	fi
+	host_generate_hosts
+	host_prepare_airport_dns || return 1
+	if [ "$(jq -r .capabilities.dnsPlan snapshot)" = smartdns ];then
+		eng_log "生成smartdns运行时配置（监听 0.0.0.0:1053）..."
+		host_smartdns "$v6"
+		return $?
+	fi
+	eng_log "生成chinadns-ng运行时配置（监听 0.0.0.0:1053）..."
+	host_chinadns "$v6"
 }
 
 # Cold and hot candidates use the same projection and receipt checks.
@@ -1392,7 +1414,7 @@ host_dns_cache_action() (
 		[ -f cn6 ] && cp -f cn6 "$stg/"
 		[ -d airport ] && cp -R airport "$stg/"
 		cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_conf"; exit 1; }
-		if ! ( cd "$stg" && host_smartdns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
+		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_smartdns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
 			rm -rf "$stg" "$new_conf" "$bak_conf" "nocache.txt.bak.$$"
 			echo "生成 smartdns 配置失败，已保留原运行状态" >&2
 			exit 1
@@ -1417,6 +1439,10 @@ host_dns_cache_action() (
 		if mv -f "$new_conf" dns.conf && host_dns_start "$keep_flag" && listeners; then
 			slot_md5_manifest >files.next && mv -f files.next files.md5
 			rm -rf "$bak_conf" "$bak_dir" "nocache.txt.bak.$$"
+			for _f in "$live_dir"/joint-*; do
+				[ -d "$_f" ] || continue
+				grep -Fq "${_f##*/}" dns.conf || rm -rf "$_f"
+			done
 			dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 			[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
 			echo "SMARTDNS_RELOADED"
@@ -1439,6 +1465,110 @@ host_dns_cache_action() (
 	exit 1
 )
 
+# Hot-reload only the active DNS resolver (smartdns or chinadns-ng) in-place,
+# keeping Xray/standalone core, iptables, and ipset completely untouched.
+host_dns_reload() (
+	local v6=0 is_smart=0 live_dir="" stg="" bak_conf="" new_conf="" bak_nc="" bak_wl="" bak_bl=""
+	local block_resov="" _f="" dm_pids="" dns_bin=""
+	[ -n "$active" ] && private_dir "$active" && cd "$active" || exit 1
+	[ -s dns.conf ] && [ -s snapshot ] && [ -s chn ] && [ -s gfw ] || exit 1
+	[ "$(cat owner)" = "${id%?}$active" ] && [ "$(cat ingress)" = "$iface $addr" ] || exit 1
+	live_dir="$PWD"
+	[ ! -e v6.sets ] || v6=1
+	[ ! -f smart ] || is_smart=1
+	dns_bin=$(host_dns_bin "$live_dir")
+	stg="$live_dir/.dns_reload.$$"
+	bak_conf="dns.conf.reloadbak.$$"
+	new_conf="dns.conf.reloadnext.$$"
+	bak_nc="nocache.txt.reloadbak.$$"
+	bak_wl="whitelist_ip.txt.reloadbak.$$"
+	bak_bl="block_list.reloadbak.$$"
+
+	cp -f dns.conf "$bak_conf" || exit 1
+	[ -f nocache.txt ] && cp -f nocache.txt "$bak_nc" || :
+	[ -f whitelist_ip.txt ] && cp -f whitelist_ip.txt "$bak_wl" || :
+	[ -f block_list ] && cp -f block_list "$bak_bl" || :
+	mkdir -p "$stg" || { rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	[ -f block_list ] && cp -f block_list "$stg/"
+	[ -f fss_hosts ] && cp -f fss_hosts "$stg/"
+	[ -f cn4 ] && cp -f cn4 "$stg/"
+	[ -f cn6 ] && cp -f cn6 "$stg/"
+	[ -d airport ] && cp -R airport "$stg/"
+	cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+
+	block_resov=$(dbus get ss_basic_block_resov 2>/dev/null)
+	if [ "$block_resov" = 1 ] && [ ! -s "$stg/block_list" ]; then
+		printf 'site|domain|block-list|%s/block_list\n' "$stg" >"$stg/geo.plan"
+		if ! "$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan "$stg/geo.plan" >/dev/null 2>&1; then
+			rm -rf "$stg" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			echo "导出 block_list 失败，已保留原 DNS 状态" >&2
+			exit 1
+		fi
+	fi
+
+	if [ "$is_smart" = 1 ]; then
+		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_smartdns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
+			rm -rf "$stg" "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			echo "生成 smartdns 运行配置失败，已保留原运行状态" >&2
+			exit 1
+		fi
+	else
+		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_chinadns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
+			rm -rf "$stg" "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			echo "生成 chinadns-ng 运行配置失败，已保留原运行状态" >&2
+			exit 1
+		fi
+	fi
+	[ -s "$live_dir/$new_conf" ] || { rm -rf "$stg" "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+
+	if [ "$is_smart" = 1 ]; then
+		[ -f "$stg/nocache.txt" ] && cp -f "$stg/nocache.txt" "$live_dir/nocache.txt" || rm -f "$live_dir/nocache.txt"
+		[ -f "$stg/whitelist_ip.txt" ] && cp -f "$stg/whitelist_ip.txt" "$live_dir/whitelist_ip.txt" || :
+	elif [ -d "$stg/airport" ]; then
+		for _f in "$stg"/airport/sidecar_*.conf; do
+			[ -f "$_f" ] && cp -f "$_f" "$live_dir/airport/" || :
+		done
+	fi
+	[ -s "$stg/block_list" ] && cp -f "$stg/block_list" "$live_dir/block_list" || :
+	for _f in "$stg"/joint-*; do
+		[ -d "$_f" ] && { rm -rf "$live_dir/$(basename "$_f")"; cp -R "$_f" "$live_dir/"; } || :
+	done
+	[ -f "$stg/joint.index" ] && cp -f "$stg/joint.index" "$live_dir/joint.index" || :
+	[ -f "$stg/joint.status" ] && cp -f "$stg/joint.status" "$live_dir/joint.status" || :
+	rm -rf "$stg"
+
+	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || { rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	[ "$is_smart" = 1 ] || host_stop_airport_sidecars "$live_dir"
+
+	if mv -f "$new_conf" dns.conf && host_dns_start 0 && listeners && probe_dns; then
+		slot_md5_manifest >files.next && mv -f files.next files.md5
+		rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+		for _f in "$live_dir"/joint-*; do
+			[ -d "$_f" ] || continue
+			grep -Fq "${_f##*/}" dns.conf || rm -rf "$_f"
+		done
+		dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+		[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
+		exit 0
+	fi
+
+	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || :
+	[ "$is_smart" = 1 ] || host_stop_airport_sidecars "$live_dir"
+	rm -f "$new_conf"
+	[ -f "$bak_nc" ] && mv -f "$bak_nc" nocache.txt || rm -f "$bak_nc"
+	[ -f "$bak_wl" ] && mv -f "$bak_wl" whitelist_ip.txt || rm -f "$bak_wl"
+	[ -f "$bak_bl" ] && mv -f "$bak_bl" block_list || rm -f "$bak_bl"
+	if [ -s "$bak_conf" ] && mv -f "$bak_conf" dns.conf && host_dns_start 1 && listeners; then
+		slot_md5_manifest >files.next && mv -f files.next files.md5
+		echo "DNS 热重载核验失败，已自动回滚并恢复原 DNS 服务" >&2
+		exit 1
+	fi
+	rm -f "$bak_conf"
+	echo "DNS 热重载失败且回滚恢复失败，请重启插件" >&2
+	exit 2
+)
+
 case "$1" in
 inplace|undo|finish|abort)
 	. /koolshare/ss/ss_shunt_live.sh || exit 1
@@ -1455,6 +1585,12 @@ dns-cache)
 	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
 	[ -n "$addr" ] || exit 1
 	host_dns_cache_action "$3" "$4" "$5"
+	exit $? ;;
+dns-reload)
+	[ -d "/sys/class/net/$iface/bridge" ] || exit 1
+	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+	[ -n "$addr" ] || exit 1
+	host_dns_reload
 	exit $? ;;
 stop)
 	cleanup_slot a && cleanup_slot b && fss_shunt_helpers helpers-clear cold &&

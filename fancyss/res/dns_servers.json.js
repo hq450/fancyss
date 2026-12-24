@@ -195,3 +195,7 @@ const dns_servers_data = [{
 
 const china_dnsData = dns_servers_data[0];
 const trust_dnsData = dns_servers_data[1];
+if (typeof window !== 'undefined') {
+	window.china_dnsData = china_dnsData;
+	window.trust_dnsData = trust_dnsData;
+}

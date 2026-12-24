@@ -2,6 +2,7 @@
 import { inject, nextTick, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -19,6 +20,11 @@ const outRef = ref(null);
 const copied = ref(false);
 
 useModalA11y(() => props.open, modalRef, () => emit('close'));
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: 740,
+  matchViewportWidth: true,
+  maxHeightRatio: 0.88,
+});
 
 watch(
   () => props.output,
@@ -46,6 +52,7 @@ async function copyOutput() {
         <div
           ref="modalRef"
           class="fss-modal fss-dnstest-modal"
+          :style="modalStyle"
           role="dialog"
           aria-modal="true"
           :aria-label="title"
@@ -101,16 +108,16 @@ async function copyOutput() {
   position: fixed;
   inset: 0;
   z-index: 100025;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
 }
 .fss-dnstest-modal {
-  width: min(740px, 100%);
-  max-height: min(86vh, 660px);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(740px, calc(100vw - 24px));
+  max-height: min(88vh, calc(100vh - 24px));
   display: flex;
   flex-direction: column;
   overflow: hidden;

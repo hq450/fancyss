@@ -928,7 +928,9 @@
   border-bottom: 1px solid var(--fss-border);
 }
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-card > .fss-kv-band:first-child,
-:is(.fss-adv-shunt, .fss-modal-portal) .fss-ne-body > .fss-kv-band:first-child {
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ne-body > .fss-kv-band:first-child,
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-cache-body > .fss-kv-band:first-child,
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-cus-body > .fss-kv-band:first-child {
   border-top: 0;
 }
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-band-left,

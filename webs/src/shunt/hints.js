@@ -327,6 +327,214 @@ export const HINTS = {
     ],
   },
 
+  dns_block_resov: {
+    title: '屏蔽 BlockList 域名解析',
+    badge: '广告与追踪拦截',
+    lead: '在分流 DNS 层面直接对内置 BlockList 拦截名单返回空记录（NXDOMAIN / NODATA）。',
+    points: [
+      { label: '减少无效请求', text: '在 DNS 解析阶段提前阻断常见广告与统计域名，降低无效连接开销。' },
+      { label: '误杀排查', text: '如发现个别 App 或网页功能异常，可关闭此项或通过 Dig / 缓存查看器确认是否命中拦截名单。' },
+    ],
+  },
+
+  dns_serverx: {
+    title: '替换 dnsmasq（实验特性）',
+    badge: '实验功能',
+    lead: '由当前选用的分流 DNS（ChinaDNS-NG / SmartDNS）直接监听并接管局域网主 DNS 端口，绕过系统 dnsmasq 转发层。',
+    points: [
+      { label: '常规建议保持关闭', text: '保持默认关闭时由系统 dnsmasq 负责本地域名、DHCP 主机名解析与转发，兼容性与稳定性最佳。' },
+      { label: '注意事项', text: '开启后部分依赖 dnsmasq 自定义指令或局域网主机名解析的功能可能受影响，仅建议熟悉路由器 DNS 架构的进阶用户测试。' },
+    ],
+  },
+
+  dns_hijack: {
+    title: 'DNS 重定向（端口 53 劫持）',
+    badge: '防绕过 · 推荐开启',
+    lead: '通过防火墙规则将局域网设备发往外部 53 端口的明文 DNS 查询强制重定向至路由器本机分流 DNS。',
+    points: [
+      { label: '防止写死 DNS 绕过分流', text: '部分智能电视、IoT 设备或手动指定了 8.8.8.8 / 114.114.114.114 的终端，开启后仍可正常受控分流并防 DNS 污染。' },
+      { label: '加密 DNS 说明', text: '仅拦截标准 UDP/TCP 53 端口；若终端浏览器启用了私有 DoH / DoT，建议在终端侧关闭以保证完整分流。' },
+    ],
+  },
+
+  dns_cache_enable_chng: {
+    title: '启用 ChinaDNS-NG 响应缓存',
+    badge: 'cache',
+    lead: '开启后在内存中缓存上游 DNS 解析结果，重复访问同域名直接 0ms 响应，大幅降低解析延迟与上游查询压力。',
+    points: [
+      { label: '零中断查看与移除', text: '开启缓存后，支持通过 SIGUSR1 实时查看缓存表，并可在「缓存查看器」中精准移除单个域名缓存而不影响其它记录。' },
+      { label: '关闭缓存（cache 0）', text: '关闭后每次解析均实时请求上游 DNS，仅在深度排障或内存极度紧张的路由器上建议关闭。' },
+    ],
+  },
+
+  dns_cache_enable_smart: {
+    title: '启用 SmartDNS 内存缓存',
+    badge: 'cache-size',
+    lead: '开启后 SmartDNS 会在内存中保留最优测速解析结果，避免每次查询都重新并发测速上游。',
+    points: [
+      { label: '显著提速', text: '开启缓存配合预取/乐观过期，高频域名解析几乎无感知延迟。' },
+      { label: '关闭缓存（cache-size 0）', text: '关闭后每次查询都会重新向上游并发请求并测速，会增加上游查询量与首次解析等待时间。' },
+    ],
+  },
+
+  dns_cache_size: {
+    title: '缓存条数上限',
+    badge: 'cache / cache-size',
+    lead: '内存中最多保留的 DNS 记录条目数（允许范围 0–65536），超出后按淘汰策略覆盖较旧记录。',
+    points: [
+      { label: '家庭常规推荐', text: '一般家庭路由器建议设为 4096（约占数 MB 内存），可覆盖绝大多数日常高频域名。' },
+      { label: '大内存 / 多终端', text: '设备较多或大内存机型（如 512MB/1GB 以上）可调至 8192；低内存旧机型建议 1024–2048。' },
+    ],
+  },
+
+  dns_cache_ttl_reply_max: {
+    title: '客户端最大返回 TTL（秒）',
+    badge: 'rr-ttl-reply-max',
+    lead: '限制 SmartDNS 返回给局域网终端（手机/电脑）的 DNS 记录最大 TTL，不影响 SmartDNS 自身内部缓存时长。',
+    points: [
+      { label: '为何建议设小（30–60s）', text: '设小后终端会更频繁地向路由器本机确认（毫秒级走 SmartDNS 内存缓存），一旦切换分流策略、节点或 DDNS 变更，终端能更快拿到新结果。' },
+      { label: '填 0', text: '填 0 表示不限制，直接透传内部缓存剩余 TTL 给客户端。' },
+    ],
+  },
+
+  dns_cache_nodata_ttl: {
+    title: 'NODATA 缓存时长（秒）',
+    badge: 'cache-nodata-ttl',
+    lead: '当上游 DNS 返回空记录（NODATA，例如域名没有 IPv6 AAAA 记录）时，在 ChinaDNS-NG 缓存中保留该空应答的时长。',
+    points: [
+      { label: '减少重复空查', text: '双栈环境下大量仅支持 IPv4 的站点会不断触发 AAAA 查询；设为 60 秒可有效过滤无意义的重复空查。' },
+      { label: '填 0（关闭）', text: '填 0 表示不缓存 NODATA 结果，每次均实时向上游确认。' },
+    ],
+  },
+
+  dns_cache_ttl_min: {
+    title: '最小 TTL（秒）',
+    badge: 'cache-min-ttl / rr-ttl-min',
+    lead: '强制拉高上游返回过短 TTL 的下限值；若上游返回的 TTL 小于此值，将按该下限缓存。',
+    points: [
+      { label: '填 0（推荐 · 跟随上游）', text: '完全尊重上游 DNS 原始 TTL，避免 DDNS 动态域名或短 TTL 负载均衡 IP 被强行缓存过久。' },
+      { label: '何时调大（如 60s）', text: '仅在追求极致命中率且已把个人 DDNS 加入「不缓存域名」时，可适度设为 60 秒。' },
+    ],
+  },
+
+  dns_cache_ttl_max: {
+    title: '最大 TTL（秒）',
+    badge: 'cache-max-ttl / rr-ttl-max',
+    lead: '对缓存记录的生存时间封顶；即使上游返回数小时或数天的超长 TTL，缓存中最多也只保留此时长。',
+    points: [
+      { label: '推荐 600 秒（10 分钟）', text: '既能保证高命中率，又能防止 CDN 节点切换或线路变更后长时间停留在旧 IP 上。' },
+      { label: 'DDNS / 高速切换场景', text: '对 IP 时效敏感可调低至 120 秒；填 0 表示不设上限（完全跟随上游）。' },
+    ],
+  },
+
+  dns_cache_stale: {
+    title: '陈旧过期保留（秒）',
+    badge: 'cache-stale',
+    lead: 'ChinaDNS-NG 在记录正常 TTL 到期后，继续在内存中保留陈旧记录的宽限时长（类似 RFC 8767 乐观缓存）。',
+    points: [
+      { label: '零等待体验', text: '宽限期内再次查询该域名时，先秒回旧 IP 给客户端，同时后台静默向上游刷新缓存。' },
+      { label: '填 0 关闭', text: '若网络中有严格实时生效要求的 DDNS 且未加入不缓存名单，可设为 0 关闭陈旧复用。' },
+    ],
+  },
+
+  dns_cache_refresh: {
+    title: '后台预刷新阈值（%）',
+    badge: 'cache-refresh',
+    lead: '当缓存记录的剩余 TTL 降至初始 TTL 的指定百分比以下，且期间有终端查询命中该域名时，自动在后台提前刷新。',
+    points: [
+      { label: '默认 20% 推荐', text: '热点域名在即将到期前即完成续期，既不会像无差别轮询那样浪费流量，又能维持高频域名持续秒回。' },
+      { label: '填 0 关闭', text: '填 0 表示不做提前预刷新，等待记录自然过期后再查上游。' },
+    ],
+  },
+
+  dns_cache_prefetch: {
+    title: '域名预取 (prefetch-domain)',
+    badge: 'SmartDNS',
+    lead: '开启后，SmartDNS 会在高频访问域名的 TTL 即将到期前主动向各上游重新发起查询与测速并刷新缓存。',
+    points: [
+      { label: '优点', text: '常用站点（网页、流媒体、游戏）几乎每次都命中热缓存，解析耗时维持 0ms。' },
+      { label: '代价', text: '会略微增加路由器的后台 DNS 查询频率与少量 CPU 开销；极低配设备或按量计费链路可关闭。' },
+    ],
+  },
+
+  dns_cache_serve_expired: {
+    title: '乐观过期缓存 (serve-expired)',
+    badge: 'RFC 8767',
+    lead: '当缓存中的域名 TTL 归零过期后，先立即返回旧缓存结果给客户端，同时在后台异步向上游拉取最新记录。',
+    points: [
+      { label: '消除偶发卡顿', text: '特别适合海外上游链路抖动或高延迟节点场景，客户端打开网页不再干等 DNS 超时。' },
+      { label: 'DDNS 注意', text: '对个人 DDNS 变动极度敏感时，建议将 DDNS 域名加入「不缓存域名」，或直接关闭本项。' },
+    ],
+  },
+
+  dns_cache_serve_expired_ttl: {
+    title: '过期保留时间（秒）',
+    badge: 'serve-expired-ttl',
+    lead: '开启乐观过期缓存后，允许已过期记录继续作为兜底应答返回的最长宽限时间。',
+    points: [
+      { label: '推荐 3600 秒（1 小时）', text: '超过此时长仍未刷新成功的过期记录将彻底失效，强制客户端等待上游返回全新结果。' },
+      { label: '保守 / 激进档', text: 'DDNS 敏感可选 600 秒；追求弱网容灾可选 86400 秒（1 天）。' },
+    ],
+  },
+
+  dns_cache_serve_expired_reply_ttl: {
+    title: '过期应答 TTL（秒）',
+    badge: 'serve-expired-reply-ttl',
+    lead: '当 SmartDNS 返回一条「已过期但仍在宽限期内」的兜底缓存时，附带下发给客户端的极短 TTL。',
+    points: [
+      { label: '推荐 3 秒', text: '告诉客户端先用旧 IP 建连，但 3 秒后重新向路由器查询——届时后台异步刷新已完成，客户端立刻拿到最新 IP。' },
+      { label: '不要设过大', text: '若设得太大，客户端会长时间缓存旧 IP 而错过刚刚刷新回来的新地址。' },
+    ],
+  },
+
+  dns_cache_persist: {
+    title: '跨重启保留缓存',
+    badge: 'cache-db / cache-persist',
+    lead: '开启后会将内存缓存持久化保存到 /tmp 目录，服务热重载或短时重启插件后自动回载热点缓存。',
+    points: [
+      { label: '默认关闭原因', text: '避免切换节点、变更分流规则或重启服务后意外复用旧节点/旧 DDNS 对应的过期解析结果。' },
+      { label: '存放位置', text: '写入 /tmp（内存文件系统），不损耗路由器闪存寿命，路由器整机断电重启后会自动清空。' },
+    ],
+  },
+
+  dns_cache_verdict: {
+    title: '分流判决缓存 (verdict-cache)',
+    badge: 'ChinaDNS-NG',
+    lead: '专用于策略 3（智能判断）下未命中内置名单的未知域名，缓存其「大陆直连 / 海外代理」的分流归属判决。',
+    points: [
+      { label: '降低重复双查开销', text: '同一未知域名首次判别完成后直接复用归属判决，后续查询无需再次并发探测双路上游。' },
+      { label: '与响应缓存区别', text: '响应缓存存的是「域名 → IP」，判决缓存存的是「未知域名 → 走国内组还是可信组」。' },
+    ],
+  },
+
+  dns_cache_verdict_size: {
+    title: '判决缓存容量',
+    badge: 'verdict-cache',
+    lead: 'ChinaDNS-NG 内存中最多记录的未知域名归属判决条数（0–65536）。',
+    points: [
+      { label: '推荐 4096 条', text: '与响应缓存容量保持同量级即可，足以覆盖日常访问的各类长尾未知域名。' },
+    ],
+  },
+
+  dns_cache_verdict_persist: {
+    title: '跨重启保留判决缓存',
+    badge: 'verdict-cache-db',
+    lead: '将未知域名的「大陆 / 海外」分流判决表保存到 /tmp/chinadns_verdict_cache.db，重启 ChinaDNS-NG 后无需重新学习。',
+    points: [
+      { label: '何时关闭', text: '如果你刚大幅调整过国内外分流策略或遇到未知域名归属误判，建议关闭或点击「清空缓存」重新判别。' },
+    ],
+  },
+
+  dns_cache_nocache: {
+    title: '不缓存域名列表',
+    badge: 'DDNS / 动态 IP',
+    lead: '加入此列表的域名仍严格遵循原有国内直连 / 海外代理分流规则，但每次解析都会跳过 DNS 缓存直查上游。',
+    points: [
+      { label: '根域名自动覆盖子域名', text: '填写 asuscomm.com 会自动匹配 myrouter.asuscomm.com 等所有子域名（支持 # 行注释）。' },
+      { label: '典型适用场景', text: '个人 DDNS 域名、内网动态解析域名、以及需要秒级切换最新解析记录的服务域名。' },
+    ],
+  },
+
   dns_custom_dnsmasq: {
     title: '自定义 dnsmasq 附加配置',
     badge: '高级配置',

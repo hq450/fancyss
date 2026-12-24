@@ -244,11 +244,15 @@ await testAsync('createFssUi manages toasts, hot-reload progress, confirm dialog
   api.dismissToast(tid);
   assert.equal(uiState.toasts.length, 0);
 
-  api.showHotToast({ running: true, title: '正在热切换主节点', from: 'A', to: 'B', step: '准备中' });
+  api.showHotToast({ running: true, title: '正在热切换主节点', from: 'A', to: 'B', step: '准备中', elapsedMs: 1200 });
   assert.equal(uiState.hotToast.open, true);
   assert.equal(uiState.hotToast.from, 'A');
+  assert.equal(uiState.hotToast.elapsedSec, 1);
   api.updateHotToastStep('热重载完成');
   assert.equal(uiState.hotToast.step, '热重载完成');
+  api.showHotToast({ running: false, title: 'DNS 服务已热重载', elapsedMs: 3200, time: 0 });
+  assert.equal(uiState.hotToast.running, false);
+  assert.equal(uiState.hotToast.elapsedSec, 3, 'showHotToast completion must preserve real elapsed seconds instead of resetting to <1s');
   api.hideHotToast();
   assert.equal(uiState.hotToast.open, false);
 
@@ -370,6 +374,61 @@ test('TODO-1 applies A2 underline tabs and unified Form-B KV layout to AccountSe
   assert(!neSrc.includes('fss-ne-common-grid'), 'NodeEditorModal must replace 2-col common grid with vertical KV rows');
   assert(!neSrc.includes('--fss-kv-label-w: 168px'), 'NodeEditorModal must inherit unified --fss-kv-label-w split from AccountSettings');
   assert(neSrc.includes('fss-kv-row') && neSrc.includes('updateModalPosition') && neSrc.includes('.fss-shell-viewport') && neSrc.includes('field-sizing: fixed'), 'NodeEditorModal must align width/position with plugin viewport and stretch modal form controls full-width');
+});
+
+// 9. TODO-2: Unified Form-B KV layout for DnsSettingsApp and plugin-centered DNS modals
+test('TODO-2 unifies DnsSettingsApp into a single Form-B KV card and aligns all 3 DNS modals to plugin body', () => {
+  const dnsSrc = fs.readFileSync(path.join(websDir, 'src/components/DnsSettingsApp.vue'), 'utf8');
+  assert(!dnsSrc.includes('class="fss-topbar"'), 'DnsSettingsApp must omit redundant fss-topbar');
+  assert(!dnsSrc.includes('fss-plan-grid') && !dnsSrc.includes('fss-toggles-grid'), 'DnsSettingsApp must replace multi-column card grids with vertical KV rows');
+  assert(dnsSrc.includes('class="fss-kv-card"') && dnsSrc.includes('class="fss-kv-band"') && dnsSrc.includes('class="fss-kv-row"') && dnsSrc.includes('class="fss-kv-foot"') && dnsSrc.includes('fss-form-btn') && dnsSrc.includes('fss-ctrl-auto'), 'DnsSettingsApp must use unified Form-B KV layout, Scheme 3 form buttons, and adaptive selects');
+  assert(dnsSrc.includes('fss-dns-chip-star') && dnsSrc.includes('fss-dns-chiptip') && dnsSrc.includes('is-draft-new') && dnsSrc.includes('is-isp'), 'DnsSettingsApp must restore classic 3.6.11 soft-square SmartDNS chip styling with ISP/custom/draft states and instant tooltip');
+  assert(dnsSrc.includes('<template v-if="!dnsServerx">'), 'DnsSettingsApp must hide custom dnsmasq section when 替换 dnsmasq is enabled');
+  for (const hk of ['dns_plan', 'dns_strategy', 'dns_china_upstream', 'dns_trust_upstream', 'dns_no_ipv6', 'dns_smrt_groups', 'dns_block_resov', 'dns_serverx', 'dns_hijack', 'dns_custom_dnsmasq', 'dns_cache_verdict']) {
+    assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
+  }
+
+  for (const modalFile of ['DnsCacheModal.vue', 'SmartDnsCustomModal.vue', 'DnsTestModal.vue']) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', modalFile), 'utf8');
+    assert(src.includes('usePluginModalPosition'), `${modalFile} must use usePluginModalPosition for plugin-body centering & viewport width alignment`);
+  }
+  const cacheSrc = fs.readFileSync(path.join(websDir, 'src/components/DnsCacheModal.vue'), 'utf8');
+  assert(!cacheSrc.includes('fss-cache-grid') && cacheSrc.includes('fss-kv-row'), 'DnsCacheModal must use vertical KV rows instead of 2-col cache grid');
+  assert(cacheSrc.includes("verticalAnchor: 'top'"), 'DnsCacheModal must anchor top edge to prevent vertical jump when switching sub-tabs');
+  assert(cacheSrc.includes('fss-cache-overlay') && cacheSrc.includes('backdrop-filter: blur(') && cacheSrc.includes('已保存，已重启'), 'DnsCacheModal must render Gaussian-blur save/reload overlay with restart confirmation');
+  assert(cacheSrc.includes('https://pymumu.github.io/smartdns/config/cache/'), 'SmartDNS cache modal header must link to official SmartDNS cache docs');
+  for (const ck of [
+    'dns_cache_enable_chng', 'dns_cache_enable_smart', 'dns_cache_size',
+    'dns_cache_ttl_reply_max', 'dns_cache_nodata_ttl', 'dns_cache_ttl_min',
+    'dns_cache_ttl_max', 'dns_cache_stale', 'dns_cache_refresh',
+    'dns_cache_prefetch', 'dns_cache_serve_expired', 'dns_cache_serve_expired_ttl',
+    'dns_cache_serve_expired_reply_ttl', 'dns_cache_persist',
+    'dns_cache_verdict', 'dns_cache_verdict_size', 'dns_cache_verdict_persist',
+    'dns_cache_nocache',
+  ]) {
+    assert(cacheSrc.includes(ck), `DnsCacheModal missing hint-key ${ck}`);
+    assert.ok(getHintContent(ck)?.title, `hints.js missing ${ck}`);
+  }
+  const customSrc = fs.readFileSync(path.join(websDir, 'src/components/SmartDnsCustomModal.vue'), 'utf8');
+  assert(!customSrc.includes('fss-field-grid') && customSrc.includes('fss-kv-row') && customSrc.includes('fss-ctrl-full'), 'SmartDnsCustomModal must use vertical KV rows with full-width inputs');
+
+  // Fresh-install defaults & global const dns_servers.json.js lookup
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes('hasSavedRole') && hostSrc.includes("udpOpt: 'isp_udp_1'") && hostSrc.includes("tcpOpt: '8.8.8.8'") && hostSrc.includes('typeof china_dnsData !=='), 'host.js getDnsSnapshot must expose active ChinaDNS-NG defaults on fresh install and read lexical global china_dnsData/trust_dnsData');
+  assert(hostSrc.includes("const hasIsp2 = Boolean(wanDnsAddresses['2'])") && hostSrc.includes('smrtChnSaved:') && !hostSrc.includes('db_ss.ss_basic_smrt = normalize_smartdns_mode_value'), 'host.js must only seed isp_udp_2 when WAN DNS slot 2 exists and avoid mutating db_ss.ss_basic_smrt before compfilter');
+  const procSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_proc_status.sh'), 'utf8');
+  assert(!procSh.includes('[ "${ss_basic_dns_plan}" = "1" ]') && !procSh.includes('[ "${ss_basic_dns_plan}" == "1" ]') && procSh.includes('${ss_basic_dns_hijack:-1}'), 'ss_proc_status.sh must treat unset ss_basic_dns_plan as chinadns-ng and unset ss_basic_dns_hijack as enabled');
+  const engSh = fs.readFileSync(path.join(repoDir, 'fancyss/ss/ss_shunt_engine.sh'), 'utf8');
+  assert(!engSh.includes('[ -s "$ap_v6_file" ] && cat "$ap_v6_file"\n\t} >dns.conf'), 'ss_shunt_engine.sh host_smartdns must not end { ... } >dns.conf with a failing [ -s "$ap_v6_file" ] && test');
+  assert(engSh.includes('host_dns_reload()') && engSh.includes('dns-reload)') && engSh.includes('fss_joint_owner=1 fss_joint_previous="$live_dir"'), 'ss_shunt_engine.sh must provide hot dns-reload and reuse joint domain classification cache');
+  const hostSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_host.sh'), 'utf8');
+  assert(hostSh.includes('host_save_dns_sig()') && hostSh.includes('host_engine dns-reload') && hostSh.includes('apply_progress dns') && hostSh.includes('start_ts') && hostSh.includes('dig_opt') && hostSh.includes('node_cards'), 'ss_shunt_host.sh must classify DNS-only changes into hot dns-reload and ignore transient/UI-only keys like ss_basic_start_ts, dig_opt, node_cards');
+  const jointSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_dns_joint.sh'), 'utf8');
+  assert(!jointSh.includes('no-ipv6|server|server-tcp|server-tls') && jointSh.includes('china-dns|trust-dns|default-tag'), 'ss_dns_joint.sh must reuse domain-list classification across upstream/strategy edits while rotating cache-file sig');
+  const overlaySrc = fs.readFileSync(path.join(websDir, 'src/components/GlobalOverlays.vue'), 'utf8');
+  assert(overlaySrc.includes('usePluginModalPosition') && overlaySrc.includes('hotCardStyle') && overlaySrc.includes('.fss-hot-backdrop.is-busy') && overlaySrc.includes('backdrop-filter: blur('), 'GlobalOverlays hot-reload card must center within plugin body and apply Gaussian blur backdrop');
+  const adminJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-admin.js'), 'utf8');
+  assert(adminJs.includes('elapsedMs: elapsedMs') && adminJs.includes('finish(true)'), 'ss-admin.js must pass real elapsedMs and preserve hot toast transition without resetting timer to <1s');
 });
 
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

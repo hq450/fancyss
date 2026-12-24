@@ -359,10 +359,10 @@ GET_CURRENT_NODE_NAME(){
 }
 
 GET_DNS_PLAN_NAME(){
-	if [ "${ss_basic_dns_plan}" == "1" ];then
-		echo "chinadns-ng"
-	else
+	if [ "${ss_basic_dns_plan}" = "2" ];then
 		echo "smartdns"
+	else
+		echo "chinadns-ng"
 	fi
 }
 
@@ -668,11 +668,11 @@ GET_PROG_STAT(){
 		print_proc_row "ipt2socks" "ipt2socks" "透明代理"
 	fi
 
-	# DNS program
-	if [ "${ss_basic_dns_plan}" = "1" ];then
-		print_proc_row "chinadns-ng" "chinadns-ng" "DNS分流"
-	else
+	# DNS program (empty/unset ss_basic_dns_plan defaults to chinadns-ng, matching ss_shunt_engine.sh)
+	if [ "${ss_basic_dns_plan}" = "2" ];then
 		print_proc_row "smartdns" "smartdns" "DNS分流"
+	else
+		print_proc_row "chinadns-ng" "chinadns-ng" "DNS分流"
 	fi
 	if [ "${ss_basic_dns_serverx}" != "1" ];then
 		print_proc_row "dnsmasq	" "dnsmasq" "DNS解析"
@@ -838,7 +838,7 @@ check_status() {
 	echo "🟠 节点类型：$(GET_CURRENT_NODE_TYPE)"
 	echo "🟠 程序核心：$(GET_PROXY_TOOL)"
 	echo "🟠 DNS方案：$(GET_DNS_PLAN_NAME)"
-	echo "🟠 DNS劫持：$(GET_SWITCH_NAME "${ss_basic_dns_hijack}")"
+	echo "🟠 DNS劫持：$(GET_SWITCH_NAME "${ss_basic_dns_hijack:-1}")"
 	echo "🟠 UDP透明代理：$(GET_SWITCH_NAME "${mangle}")"
 	if [ "${ss_basic_proxy_ipv6}" = "1" ] && [ -f /tmp/.fss_ipv6_proxy_deferred ]; then
 		echo "🟠 IPv6代理：已开启（等待路由器IPv6就绪，当前以纯IPv4模式运行）"

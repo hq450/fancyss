@@ -171,6 +171,7 @@ let subscribeProfilesState = [];
 let subscribeProfileMap = {};
 let subscribeProfileScopeMap = {};
 let wanDnsAddresses = {};
+let wanDnsLoaded = false;
 let RULE_SUMMARY_CACHE = null;
 let smartdnsDnsGroups = { chn: { version: 1, items: [] }, gfw: { version: 1, items: [] } };
 let smartdnsCustomPools = { chn: [], gfw: [] };
@@ -1002,10 +1003,18 @@ function hydrateSmartdnsFromDb() {
     smartdnsDnsGroups.chn = { version: 1, items: chnRaw };
   } else {
     const useIsp = db_ss.ss_basic_add_ispdns !== '0';
+    const hasIsp1 = wanDnsLoaded ? Boolean(wanDnsAddresses['1']) : true;
+    const hasIsp2 = Boolean(wanDnsAddresses['2']);
     const defaults = [];
-    if (useIsp) {
+    if (useIsp && hasIsp1) {
       defaults.push({ id: 'isp_udp_1', proto: 'udp', provider: '活动 WAN 主用 DNS', kind: 'isp', slot: '1', isp: 1, net: 'ipv4' });
+    } else {
+      defaults.push({ id: 'udp_117.50.10.10_53', proto: 'udp', provider: 'OneDNS', description: '纯净版', kind: 'preset', addr: '117.50.10.10', port: 53, net: 'ipv4' });
+    }
+    if (useIsp && hasIsp2) {
       defaults.push({ id: 'isp_udp_2', proto: 'udp', provider: '活动 WAN 备用 DNS', kind: 'isp', slot: '2', isp: 1, net: 'ipv4' });
+    } else {
+      defaults.push({ id: 'udp_117.50.60.30_53', proto: 'udp', provider: 'OneDNS', description: '家庭版', kind: 'preset', addr: '117.50.60.30', port: 53, net: 'ipv4' });
     }
     ['223.5.5.5', '119.29.29.29', '114.114.114.114', '180.184.1.1', '1.2.4.8', '180.76.76.76'].forEach((addr) => {
       defaults.push({ id: `udp_${addr}_53`, proto: 'udp', provider: addr, kind: 'preset', addr, port: 53, net: 'ipv4' });
@@ -1436,7 +1445,6 @@ export function refresh_dbss(cb) {
       db_ss = (data && data.result && data.result[0]) ? data.result[0] : {};
       sync_pkg_runtime_meta();
       normalize_latency_val();
-      db_ss.ss_basic_smrt = normalize_smartdns_mode_value(db_ss.ss_basic_smrt);
       hydrateSmartdnsFromDb();
       refresh_fss_bundle(() => {
         generate_node_info();
@@ -1487,7 +1495,6 @@ export function get_dbus_data(cb) {
         finishHydrate();
       });
       function finishHydrate() {
-        db_ss.ss_basic_smrt = normalize_smartdns_mode_value(db_ss.ss_basic_smrt);
         hydrateSmartdnsFromDb();
         generate_node_info();
         shellState.ready = true;
@@ -4398,18 +4405,47 @@ function saveNodeFromVue(payload) {
 function buildPagesHostBridge() {
   return {
     getDnsSnapshot() {
-      const readSlot = (prefix, idx) => {
+      // Fresh-install defaults match ss_shunt_engine.sh upstreams() fallback:
+      // china: udp://WAN1 + udp://223.5.5.5; trust: tcp://8.8.8.8 + tcp://1.1.1.1.
+      const slotDefaults = {
+        china: [
+          { chk: true, typ: 'udp', udpOpt: 'isp_udp_1', udpUsr: '114.114.114.114', tcpOpt: '223.5.5.5', tcpUsr: '114.114.114.114', dotOpt: 'dns.alidns.com@223.5.5.5', dotUsr: 'dot.pub@1.12.12.21' },
+          { chk: true, typ: 'udp', udpOpt: '223.5.5.5', udpUsr: '114.114.115.115', tcpOpt: '119.28.28.28', tcpUsr: '114.114.115.115', dotOpt: 'dns.alidns.com@223.5.5.5', dotUsr: 'dot.pub@1.12.12.21' },
+          { chk: false, typ: 'dot', udpOpt: '119.29.29.29', udpUsr: '114.114.115.115', tcpOpt: '119.28.28.28', tcpUsr: '114.114.115.115', dotOpt: 'dns.alidns.com@223.5.5.5', dotUsr: 'dot.pub@1.12.12.21' },
+        ],
+        trust: [
+          { chk: true, typ: 'tcp', udpOpt: '8.8.8.8', udpUsr: '8.8.8.8:53', tcpOpt: '8.8.8.8', tcpUsr: '8.8.8.8:53', dotOpt: 'dns.google.com@8.8.8.8', dotUsr: 'one.one.one.one@1.1.1.1' },
+          { chk: true, typ: 'tcp', udpOpt: '1.1.1.1', udpUsr: '8.8.8.8:53', tcpOpt: '1.1.1.1', tcpUsr: '8.8.8.8:53', dotOpt: 'one.one.one.one@1.1.1.1', dotUsr: 'one.one.one.one@1.1.1.1' },
+          { chk: false, typ: 'dot', udpOpt: '9.9.9.9', udpUsr: '8.8.8.8:53', tcpOpt: '9.9.9.9', tcpUsr: '8.8.8.8:53', dotOpt: 'dns.google.com@8.8.4.4', dotUsr: 'one.one.one.one@1.1.1.1' },
+        ],
+      };
+      const hasSavedRole = (prefix) => [1, 2, 3].some((i) => {
+        const v = db_ss[`ss_basic_chng_${prefix}_dns_${i}_chk`];
+        return v === '0' || v === '1';
+      });
+      const chinaHasSaved = hasSavedRole('china');
+      const trustHasSaved = hasSavedRole('trust');
+      const readSlot = (prefix, idx, hasSaved) => {
         const p = `ss_basic_chng_${prefix}`;
+        const def = slotDefaults[prefix][idx - 1];
         return {
-          chk: db_ss[`${p}_dns_${idx}_chk`] === '1',
-          typ: String(db_ss[`${p}_net_${idx}_typ`] || 'udp'),
-          udpOpt: String(db_ss[`${p}_udp_${idx}_opt`] || ''),
-          udpUsr: String(db_ss[`${p}_udp_${idx}_usr`] || ''),
-          tcpOpt: String(db_ss[`${p}_tcp_${idx}_opt`] || ''),
-          tcpUsr: String(db_ss[`${p}_tcp_${idx}_usr`] || ''),
-          dotOpt: String(db_ss[`${p}_dot_${idx}_opt`] || ''),
-          dotUsr: String(db_ss[`${p}_dot_${idx}_usr`] || ''),
+          chk: hasSaved ? (db_ss[`${p}_dns_${idx}_chk`] === '1') : def.chk,
+          typ: String(db_ss[`${p}_net_${idx}_typ`] || def.typ),
+          udpOpt: String(db_ss[`${p}_udp_${idx}_opt`] || def.udpOpt),
+          udpUsr: String(db_ss[`${p}_udp_${idx}_usr`] || def.udpUsr),
+          tcpOpt: String(db_ss[`${p}_tcp_${idx}_opt`] || def.tcpOpt),
+          tcpUsr: String(db_ss[`${p}_tcp_${idx}_usr`] || def.tcpUsr),
+          dotOpt: String(db_ss[`${p}_dot_${idx}_opt`] || def.dotOpt),
+          dotUsr: String(db_ss[`${p}_dot_${idx}_usr`] || def.dotUsr),
         };
+      };
+      const readGlobalDnsData = (key) => {
+        if (w && typeof w[key] !== 'undefined' && w[key]) return w[key];
+        try {
+          if (key === 'china_dnsData' && typeof china_dnsData !== 'undefined') return china_dnsData;
+          if (key === 'trust_dnsData' && typeof trust_dnsData !== 'undefined') return trust_dnsData;
+        } catch { /* ignore */ }
+        return {};
       };
       return {
         enabled: shellState.enabled,
@@ -4417,8 +4453,8 @@ function buildPagesHostBridge() {
         dnsPlan: String(db_ss.ss_basic_dns_plan || '1'),
         chngStrategy: String(db_ss.ss_basic_chng || '3'),
         smrtStrategy: normalize_smartdns_mode_value(db_ss.ss_basic_smrt || '3'),
-        chinaSlots: [readSlot('china', 1), readSlot('china', 2), readSlot('china', 3)],
-        trustSlots: [readSlot('trust', 1), readSlot('trust', 2), readSlot('trust', 3)],
+        chinaSlots: [readSlot('china', 1, chinaHasSaved), readSlot('china', 2, chinaHasSaved), readSlot('china', 3, chinaHasSaved)],
+        trustSlots: [readSlot('trust', 1, trustHasSaved), readSlot('trust', 2, trustHasSaved), readSlot('trust', 3, trustHasSaved)],
         ipv6DropDirect: db_ss.ss_basic_chng_ipv6_drop_direc === '1',
         ipv6DropProxy: db_ss.ss_basic_chng_ipv6_drop_proxy !== '0',
         blockResov: db_ss.ss_basic_block_resov === '1',
@@ -4428,8 +4464,9 @@ function buildPagesHostBridge() {
         digUsr: String(db_ss.ss_basic_dig_opt_usr || ''),
         customDnsmasq: db_ss.ss_dnsmasq ? Base64.decode(db_ss.ss_dnsmasq) : '',
         wanDns: Object.assign({}, wanDnsAddresses),
-        chinaDnsData: typeof w.china_dnsData !== 'undefined' ? w.china_dnsData : {},
-        trustDnsData: typeof w.trust_dnsData !== 'undefined' ? w.trust_dnsData : {},
+        chinaDnsData: readGlobalDnsData('china_dnsData'),
+        trustDnsData: readGlobalDnsData('trust_dnsData'),
+        smrtChnSaved: Boolean(db_ss.ss_basic_smrt_chn_dns),
         smrtChnSelected: (smartdnsDnsGroups.chn && smartdnsDnsGroups.chn.items) ? smartdnsDnsGroups.chn.items.slice() : [],
         smrtGfwSelected: (smartdnsDnsGroups.gfw && smartdnsDnsGroups.gfw.items) ? smartdnsDnsGroups.gfw.items.slice() : [],
         smrtCustomChn: (smartdnsCustomPools.chn || []).slice(),
@@ -4452,6 +4489,8 @@ function buildPagesHostBridge() {
           });
       return req.then((dns) => {
         wanDnsAddresses = dns && typeof dns === 'object' && !Array.isArray(dns) ? dns : {};
+        wanDnsLoaded = true;
+        if (!db_ss.ss_basic_smrt_chn_dns) hydrateSmartdnsFromDb();
         return wanDnsAddresses;
       }).catch(() => wanDnsAddresses || {});
     },
