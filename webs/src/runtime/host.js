@@ -1805,7 +1805,7 @@ function collectAccountNodeFieldsIntoDbus(dbus, nodeSel, payload) {
     setF('hy2_ai', boolF('hy2_ai'));
     setF('hy2_tfo', boolF('hy2_tfo'));
   } else if (flag === 'anytls') {
-    ['anytls_server', 'anytls_port', 'anytls_sni', 'anytls_pass'].forEach((k) => setF(k, trimF(k)));
+    ['anytls_server', 'anytls_port', 'anytls_sni', 'anytls_pcs', 'anytls_pass'].forEach((k) => setF(k, trimF(k)));
     setF('anytls_ai', isTruthy(f.anytls_ai) ? '1' : '0');
   } else if (flag === 'chain') {
     const rId = trimF('chain_relay_id');
@@ -4310,7 +4310,7 @@ function saveNodeFromVue(payload) {
         setF('hy2_tfo', boolF('hy2_tfo'));
         setF('type', '8');
       } else if (flag === 'anytls') {
-        ['anytls_server', 'anytls_port', 'anytls_sni', 'anytls_pass'].forEach((k) => setF(k, trimF(k)));
+        ['anytls_server', 'anytls_port', 'anytls_sni', 'anytls_pcs', 'anytls_pass'].forEach((k) => setF(k, trimF(k)));
         setF('anytls_ai', boolF('anytls_ai'));
         setF('type', '9');
       } else if (flag === 'socks5') {

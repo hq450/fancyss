@@ -3203,9 +3203,18 @@ sub_probe_payload_score(){
 	if [ -n "${sub_tool_bin}" ]; then
 		summary="$("${sub_tool_bin}" summary --input "${body_file}" 2>/dev/null || true)"
 		if [ -n "${summary}" ]; then
+			local real_count="" payload_kind="" kind_bonus=0
 			node_count="$(printf '%s' "${summary}" | sed -n 's/.*"node_count":\([0-9][0-9]*\).*/\1/p')"
+			real_count="$(printf '%s' "${summary}" | sed -n 's/.*"real_node_count":\([0-9][0-9]*\).*/\1/p')"
+			payload_kind="$(printf '%s' "${summary}" | sed -n 's/.*"kind":"\([^"]*\)".*/\1/p')"
+			[ -n "${real_count}" ] || real_count="${node_count}"
+			[ "${payload_kind}" = "clash-yaml" ] && kind_bonus=5
+			if [ -n "${real_count}" ] && [ "${real_count}" -gt 0 ]; then
+				echo $((100 + real_count * 10 + kind_bonus))
+				return 0
+			fi
 			if [ -n "${node_count}" ] && [ "${node_count}" -gt 0 ]; then
-				echo $((100 + node_count))
+				echo $((10 + node_count))
 				return 0
 			fi
 			echo 0

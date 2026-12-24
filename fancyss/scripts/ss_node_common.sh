@@ -8,8 +8,8 @@ type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 . "${FSS_INSTALL_SCRIPTS:-$KSROOT/scripts}/ss_log.sh"
 
 [ ! -f "${KSROOT}/scripts/ss_shunt_catalog.sh" ] || . "${KSROOT}/scripts/ss_shunt_catalog.sh"
-FSS_WEBTEST_CACHE_GEN_REV="20261216_no_global_tfo"
-FSS_SHUNT_CACHE_GEN_REV="20261221_tuic_eager"
+FSS_WEBTEST_CACHE_GEN_REV="20261224_anytls_pcs"
+FSS_SHUNT_CACHE_GEN_REV="20261224_anytls_pcs"
 
 # simple-obfs HTTP requires an Upgrade request even though the payload is a
 # Shadowsocks TCP stream. This is Xray's HTTP header, not a WebSocket transport.
@@ -1193,7 +1193,7 @@ fss_prune_node_json() {
 				$k == "anytls_server"
 				or $k == "anytls_port"
 				or $k == "anytls_pass"
-				or $k == "anytls_sni" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle"
+				or $k == "anytls_sni" or $k == "anytls_pcs" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle"
 				or $k == "anytls_ai"
 			elif $type == "10" then
 				$k == "chain_relay_id"

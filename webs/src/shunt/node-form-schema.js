@@ -333,6 +333,7 @@ export function createEmptyNodeForm(flag = 'shadowsocks', opts = {}) {
     anytls_port: '443',
     anytls_pass: '',
     anytls_sni: '',
+    anytls_pcs: '',
     anytls_ai: false,
     // Chain
     chain_relay_id: '',
@@ -438,6 +439,7 @@ export function computeProtocolVisibility(form, opts = {}) {
 
   const trojan_ai_off = !form.trojan_ai;
   const hy2_ai_off = !form.hy2_ai;
+  const anytls_ai_off = !form.anytls_ai;
   const hy2_obfs_on = hy2_on && String(form.hy2_obfs || '0') !== '0';
 
   const basic_server_on = ss_on || ssr_on || v_json_off || x_json_off || trojan_on;
@@ -452,7 +454,7 @@ export function computeProtocolVisibility(form, opts = {}) {
     xray_json_toggle_on, x_json_on, x_json_off, x_drive_on,
     x_net_tcp, x_net_kcp, x_net_quic, x_net_grpc, x_xhttp_on, x_host_on, x_path_on,
     x_tls_on, x_real_on, x_ai_on, x_ai_off, x_flow_on,
-    trojan_ai_off, hy2_ai_off, hy2_obfs_on,
+    trojan_ai_off, hy2_ai_off, anytls_ai_off, hy2_obfs_on,
     v_path_label: v_net_grpc ? 'serviceName' : '路径 (path)',
     x_path_label: x_net_grpc ? 'serviceName' : '路径 (path)',
   };
@@ -1207,6 +1209,20 @@ export function validateNodeForm(form, opts = {}) {
     return { ok: true, normalizedHy2: norm };
   }
 
+  if (flag === 'anytls') {
+    const rawPcs = String(form.anytls_pcs || '').trim();
+    if (rawPcs) {
+      const parts = rawPcs.split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+      const bad = parts.find((p) => {
+        const cleaned = p.replace(/^sha256[:/]/i, '').replace(/[:\-\s]/g, '');
+        return !/^[0-9a-fA-F]{64}$/.test(cleaned);
+      });
+      if (bad) {
+        return { ok: false, error: 'AnyTLS pinnedPeerCertSha256 格式无效，需为 64 位十六进制 SHA-256 指纹（支持冒号分隔或逗号多指纹）。' };
+      }
+    }
+  }
+
   if (flag === 'chain') {
     if (!String(form.chain_relay_id || '').trim() || !String(form.chain_landing_id || '').trim()) {
       return { ok: false, error: '请选择前置（中转）节点和落地（出口）节点！' };
@@ -1415,8 +1431,10 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     f.anytls_server = hp.address;
     f.anytls_port = hp.port;
     f.anytls_pass = pass;
-    f.anytls_sni = q.sni || '';
-    f.anytls_ai = q.insecure === '1' || q.allowinsecure === '1';
+    f.anytls_sni = q.sni || q.peer || '';
+    const pcsCandidate = q.pcs || q.hpkp || q.pinsha256 || (q.fingerprint && /^[0-9a-fA-F:\-\s]{64,}$/.test(q.fingerprint) ? q.fingerprint : '');
+    f.anytls_pcs = pcsCandidate || '';
+    f.anytls_ai = q.insecure === '1' || q.allowinsecure === '1' || q.allow_insecure === '1' || q['skip-cert-verify'] === '1' || q.skip_cert_verify === '1';
     return { ok: true, form: f, summary: `AnyTLS · ${hp.address}:${hp.port}` };
   }
 

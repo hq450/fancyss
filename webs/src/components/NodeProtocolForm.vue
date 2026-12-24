@@ -1434,6 +1434,10 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
           </label>
         </div>
       </div>
+      <div v-if="vis.anytls_ai_off" class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="pinnedPeerCertSha256" hint-key="allow_insecure" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.anytls_pcs" type="text" maxlength="300" class="fss-input fss-mono fss-ctrl-auto" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
     </template>
 
     <!-- SOCKS5 -->

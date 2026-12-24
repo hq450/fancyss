@@ -319,11 +319,17 @@ test('parseShareUriToNodeForm parses all 9 supported URI formats accurately', ()
   assert.equal(r.form.hy2_obfs, '1');
   assert.equal(r.form.hy2_obfs_pass, 'salpw');
 
-  // AnyTLS
-  r = parseShareUriToNodeForm('anytls://at-secret@at.example.com:8443?sni=at.example.com#KR-AnyTLS');
+  // AnyTLS (including Shadowrocket peer + hpkp cert pin & validation)
+  r = parseShareUriToNodeForm('anytls://at-secret@at.example.com:8443?peer=cdn.example.net&insecure=0&hpkp=33%3A28%3A5C%3A58%3A23%3A56%3A16%3A6C%3A64%3A58%3A39%3A21%3AF9%3ACF%3A98%3A17%3AB1%3A3F%3A3D%3A85%3A12%3A70%3ACB%3AE2%3A01%3AA9%3A42%3AED%3A83%3AAF%3A08%3A87#KR-AnyTLS');
   assert.equal(r.ok, true);
   assert.equal(r.form.flag, 'anytls');
   assert.equal(r.form.anytls_pass, 'at-secret');
+  assert.equal(r.form.anytls_sni, 'cdn.example.net');
+  assert.equal(r.form.anytls_pcs, '33:28:5C:58:23:56:16:6C:64:58:39:21:F9:CF:98:17:B1:3F:3D:85:12:70:CB:E2:01:A9:42:ED:83:AF:08:87');
+  assert.equal(r.form.anytls_ai, false);
+  assert.equal(validateNodeForm(r.form, { context: 'modal' }).ok, true);
+  r.form.anytls_pcs = 'invalid-pin';
+  assert.equal(validateNodeForm(r.form, { context: 'modal' }).ok, false);
 
   // TUIC
   r = parseShareUriToNodeForm('tuic://11111111-2222-3333-4444-555555555555:tuic-pw@tuic.example.com:443?sni=tuic.example.com#DE-TUIC');

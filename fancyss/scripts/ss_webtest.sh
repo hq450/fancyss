@@ -4614,7 +4614,7 @@ wt_prepare_anytls_batch_runtime() {
 	local last_port=""
 	local jq_bin=""
 	local sep="$(printf '\037')"
-	local socks5_port="" server_addr="" anytls_server="" anytls_port="" anytls_pass="" anytls_sni=""
+	local socks5_port="" server_addr="" anytls_server="" anytls_port="" anytls_pass="" anytls_sni="" anytls_pcs=""
 	local anytls_ai="" extra_args="" insecure_flag="0"
 	local node_count=0 fast_ok=0 nu=""
 
@@ -4691,6 +4691,7 @@ wt_prepare_anytls_batch_runtime() {
 						(($n.anytls_port // "") | tostring | if . == "" then "443" else . end) as $sport |
 						(($n.anytls_pass // "") | tostring) as $pass |
 						(($n.anytls_sni // "") | tostring) as $sni |
+						(($n.anytls_pcs // "") | tostring) as $pcs |
 						(($n.anytls_ai // "") | tostring) as $ai |
 						(($n.anytls_no_reuse // "") | tostring) as $nr |
 						if ($srv == "" or $pass == "")
@@ -4707,6 +4708,7 @@ wt_prepare_anytls_batch_runtime() {
 								server: hostport($srv; $sport),
 								password: $pass,
 								sni: $sni,
+								pcs: $pcs,
 								insecure: ($ai == "1"),
 								reuse: ($nr != "1"),
 								dial_timeout: 3
@@ -4758,6 +4760,7 @@ wt_prepare_anytls_batch_runtime() {
 			anytls_port=$(wt_node_get_plain anytls_port "${nu}")
 			anytls_pass=$(wt_node_get_plain anytls_pass "${nu}")
 			anytls_sni=$(wt_node_get_plain anytls_sni "${nu}")
+			anytls_pcs=$(wt_node_get_plain anytls_pcs "${nu}")
 			extra_args=$(wt_anytls_extra_args "${nu}") || { wt_mark_failed_result "${nu}"; continue; }
 			anytls_ai=$(wt_node_get_plain anytls_ai "${nu}")
 			[ -n "${anytls_server}" -a -n "${anytls_pass}" ] || {
@@ -4776,12 +4779,13 @@ wt_prepare_anytls_batch_runtime() {
 			else
 				insecure_flag="0"
 			fi
-			printf '127.0.0.1:%s%s%s%s%s%s%s%s%s\n' \
+			printf '127.0.0.1:%s%s%s%s%s%s%s%s%s%s%s\n' \
 				"${socks5_port}" "${sep}" \
 				"${server_addr}" "${sep}" \
 				"${anytls_pass}" "${sep}" \
 				"${anytls_sni}" "${sep}" \
-				"${insecure_flag}" >> "${batch_tsv}"
+				"${insecure_flag}" "${sep}" \
+				"${anytls_pcs}" >> "${batch_tsv}"
 			last_port="${socks5_port}"
 			wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "" "" "" "" || continue
 		done < "${file_path}"
@@ -4795,6 +4799,7 @@ wt_prepare_anytls_batch_runtime() {
 				server: .[1],
 				password: .[2],
 				sni: .[3],
+				pcs: (.[5] // ""),
 				insecure: (.[4] == "1"),
 				reuse: true,
 				dial_timeout: 3

@@ -164,7 +164,7 @@ export const NODE_STORAGE_FIELDS_BY_TYPE = {
     'hy2_obfs', 'hy2_obfs_pass', 'hy2_sni', 'hy2_pcs', 'hy2_vcn', 'hy2_ai', 'hy2_tfo', 'hy2_cg', 'hy2_fm',
   ],
   '9': [
-    'anytls_server', 'anytls_port', 'anytls_pass', 'anytls_sni',
+    'anytls_server', 'anytls_port', 'anytls_pass', 'anytls_sni', 'anytls_pcs',
     'anytls_no_reuse', 'anytls_dial_timeout', 'anytls_idle_check', 'anytls_idle_timeout', 'anytls_min_idle', 'anytls_ai',
   ],
   '10': ['chain_relay_id', 'chain_relay_identity', 'chain_landing_id', 'chain_landing_identity'],
@@ -188,7 +188,7 @@ export const NODE_FIELD_REWRITE_LIST = [
   'trojan_pcs', 'trojan_vcn', 'trojan_tfo', 'naive_prot', 'naive_server', 'naive_port', 'naive_user', 'naive_pass',
   'hy2_server', 'hy2_port', 'hy2_hop_interval', 'hy2_pass', 'hy2_up', 'hy2_dl', 'hy2_obfs', 'hy2_obfs_pass',
   'hy2_sni', 'hy2_pcs', 'hy2_vcn', 'hy2_ai', 'hy2_tfo', 'hy2_cg', 'hy2_fm',
-  'anytls_server', 'anytls_port', 'anytls_pass', 'anytls_sni', 'anytls_no_reuse', 'anytls_dial_timeout',
+  'anytls_server', 'anytls_port', 'anytls_pass', 'anytls_sni', 'anytls_pcs', 'anytls_no_reuse', 'anytls_dial_timeout',
   'anytls_idle_check', 'anytls_idle_timeout', 'anytls_min_idle', 'anytls_ai',
   'chain_relay_id', 'chain_relay_identity', 'chain_landing_id', 'chain_landing_identity',
 ];
@@ -1180,6 +1180,7 @@ export function build_anytls_standard_link(c) {
   append_share_query_param(params, 'idle-session-timeout', c.anytls_idle_timeout);
   append_share_query_param(params, 'min-idle-session', c.anytls_min_idle);
   append_share_query_param(params, 'sni', c.anytls_sni);
+  append_share_query_param(params, 'pcs', c.anytls_pcs);
   if (is_truthy_share_value(c.anytls_ai)) append_share_query_param(params, 'insecure', '1');
   let uri = `anytls://${encodeURIComponent(password)}@${format_share_remote_host(c.anytls_server)}`;
   if (c.anytls_port) uri += `:${c.anytls_port}`;
