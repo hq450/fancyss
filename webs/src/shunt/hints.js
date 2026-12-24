@@ -577,6 +577,45 @@ export const HINTS = {
     ],
   },
 
+  sub_url: {
+    title: '机场订阅链接格式说明',
+    badge: '多格式自动识别',
+    lead: '填写机场提供的 http:// 或 https:// 订阅地址，后台会自动识别常见订阅格式并增量同步。',
+    points: [
+      { label: '支持格式', text: '兼容 Base64（V2rayN / Shadowrocket）、Clash / Mihomo YAML、明文节点列表以及 XDRIVE JSON 订阅。' },
+      { label: '联动热重载', text: '若订阅更新后影响了当前运行节点、节点分组或高级分流引用的节点，后台会自动重新生成配置并触发热重载。' },
+    ],
+  },
+
+  sub_mode: {
+    title: '订阅默认节点模式',
+    badge: '导入默认模式',
+    lead: '为该订阅新导入的节点设置默认代理模式（如 Xray 分流模式 / 大陆白名单模式）。',
+    points: [
+      { label: '推荐配置', text: '日常推荐保持「Xray 分流模式」，以便直接接入高级分流与节点分组。' },
+    ],
+  },
+
+  sub_download_policy: {
+    title: '订阅下载网络策略',
+    badge: '直连 / 代理拉取',
+    lead: '控制路由器拉取订阅链接时使用的网络通道。',
+    points: [
+      { label: '自动判断（推荐）', text: '优先直连获取，失败时自动尝试通过当前代理通道重试。' },
+      { label: '走代理 / 不走代理', text: '若订阅域名被墙可固定选择「走代理」；若国内中转订阅地址禁止海外 IP 访问可选择「不走代理」。' },
+    ],
+  },
+
+  sub_ua: {
+    title: '订阅 User-Agent 策略',
+    badge: '客户端伪装',
+    lead: '部分机场会根据请求头中的 User-Agent 返回不同格式的节点列表（如 Clash YAML、V2rayN 或 Shadowrocket）。',
+    points: [
+      { label: '智能自适应（推荐）', text: '优先使用 fancyss 默认标识，按机场响应内容自动兼容解析。' },
+      { label: '固定预设 / 自定义', text: '当特定机场要求指定 UA（如 clash.meta / mihomo / Shadowrocket）才能下发完整协议节点时使用。' },
+    ],
+  },
+
   sub_filter: {
     title: '订阅关键词过滤与正则规则',
     badge: 'POSIX 正则兼容',
@@ -595,6 +634,16 @@ export const HINTS = {
     points: [
       { label: '允许不安全', text: '仅对 AnyTLS / TUIC 协议生效；新版 Xray-core 已移除 allowInsecure，对 VLESS / VMess / Trojan / Hysteria2 不再生效。' },
       { label: '强制安全', text: '强制清除订阅节点中的跳过证书校验标记，确保 TLS 严格验签（若机场使用自签证书可能导致该节点不可用）。' },
+    ],
+  },
+
+  sub_hy2: {
+    title: 'Hysteria2 订阅默认参数',
+    badge: '批量覆写默认项',
+    lead: '为该订阅导入的 Hysteria2 节点统一补充带宽上限、TFO 与拥塞控制参数。',
+    points: [
+      { label: '上行 / 下行（Mbps）', text: '留空则保留订阅源自带值或自动协商；按宽带实际签约速率填写可获得更稳定的 Brutal 发包表现。' },
+      { label: 'TFO 与拥塞控制', text: '默认保持「根据订阅」与 Brutal 即可，遇到极端丢包链路时可改选 BBR。' },
     ],
   },
 

@@ -47,6 +47,8 @@ function seedPreviewShellState(b) {
   shellState.notices.fixedItems = [];
   shellState.notices.scrollLines = 2;
   shellState.notices.scrollMs = 4000;
+  shellState.notices.adsUrl1 = 'https://123s.co/#/register?code=yf6ozeEO';
+  shellState.notices.adsDes1 = '🚀没有订阅地址？试试ssLinks机场，全中转 / 多国线路 / 流媒体解锁，优惠码: fancyss';
   shellState.notices.scrollItems = [
     { id: 'msg_3', html: "📺 广告：ChatGPT Plus、Netflix、Disney+、Spotify、YouTube等会员账号合租，输入优惠码: <i>fancyss</i> 享95折优惠，<a href='https://nf.video/9QQkT' target='_blank'>🛒<em>点此购买</em>🛒</a>" },
     { id: 'msg_4', html: "✈️ 广告：fancyss高速机场推荐：<a href='https://123s.co/#/register?code=yf6ozeEO' target='_blank'><i>ssLinks</i></a> | 性价比全中转机场 / 90+多国线路 / udp支持 / 流媒体解锁。<a href='https://123s.co/#/register?code=yf6ozeEO' target='_blank'>🛒<em>点此购买，9折优惠码: <i>fancyss</i></em>🛒</a>" },

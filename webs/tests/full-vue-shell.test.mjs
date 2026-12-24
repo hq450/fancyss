@@ -479,4 +479,33 @@ test('TODO-4 unifies WblistApp into a single fss-kv-card frame with integrated f
   }
 });
 
+// 12. TODO-5: UpdateManagerApp (Rules + Subscriptions only, restored 3.5.11 ad) & Form-B SubscriptionEditorModal
+test('TODO-5 removes UpdateManager topbar/Xray button, restores 3.5.11 sub promo, and aligns SubscriptionEditor/RulesDetail/SubLog modals', () => {
+  const updSrc = fs.readFileSync(path.join(websDir, 'src/components/UpdateManagerApp.vue'), 'utf8');
+  assert(!updSrc.includes('class="fss-topbar"'), 'UpdateManagerApp must omit redundant fss-topbar');
+  assert(!updSrc.includes('openXrayUpdateModal') && !updSrc.includes('更新 Xray'), 'UpdateManagerApp must omit 更新 Xray button for now');
+  assert(!updSrc.includes('fss-page-card') && !updSrc.includes('fss-rules-grid'), 'UpdateManagerApp must unify into single fss-kv-card with vertical Form-B rule rows');
+  assert(updSrc.includes('class="fss-kv-card"') && updSrc.includes('class="fss-kv-band"') && updSrc.includes('class="fss-kv-row"') && updSrc.includes('fss-form-btn') && updSrc.includes('fss-sub-promo') && updSrc.includes('adsUrl1') && updSrc.includes('adsDes1'), 'UpdateManagerApp must keep 2 sections (rules + subscriptions), Scheme 3 form buttons, and restored 3.5.11 promo ad');
+
+  const subEdSrc = fs.readFileSync(path.join(websDir, 'src/components/SubscriptionEditorModal.vue'), 'utf8');
+  assert(!subEdSrc.includes('fss-subed-grid') && !subEdSrc.includes('fss-sec-flags') && !subEdSrc.includes('fss-hy2-row'), 'SubscriptionEditorModal must replace multi-column grids with vertical Form-B KV rows');
+  assert(subEdSrc.includes('usePluginModalPosition') && subEdSrc.includes('fss-kv-band') && subEdSrc.includes('fss-kv-row') && subEdSrc.includes('fss-ctrl-full') && subEdSrc.includes('最大上行（Mbps）'), 'SubscriptionEditorModal must align to plugin body with Form-B KV layout, full-width inputs, and left-label units');
+  for (const hk of ['sub_url', 'sub_mode', 'sub_download_policy', 'sub_ua', 'sub_filter', 'sub_security', 'sub_hy2']) {
+    assert(subEdSrc.includes(`hint-key="${hk}"`), `SubscriptionEditorModal must attach hint-key="${hk}"`);
+    assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
+  }
+
+  const rdSrc = fs.readFileSync(path.join(websDir, 'src/components/RulesDetailModal.vue'), 'utf8');
+  assert(rdSrc.includes('usePluginModalPosition') && rdSrc.includes("verticalAnchor: 'top'"), 'RulesDetailModal must align to plugin body with fixed top anchor across tabs');
+  const slSrc = fs.readFileSync(path.join(websDir, 'src/components/SubscriptionLogModal.vue'), 'utf8');
+  assert(slSrc.includes('usePluginModalPosition'), 'SubscriptionLogModal must align to plugin body');
+
+  // Online rule update must reload managed catalog via ssconfig.sh catalog_sync (not fail on unset txn_work)
+  const ruleSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_rule_update.sh'), 'utf8');
+  assert(ruleSh.includes('FSS_RULE_APPLY=1 FSS_FORCE_RESTART=1 sh /koolshare/ss/ssconfig.sh catalog_sync 9>&-'), 'ss_rule_update.sh apply_rules must invoke catalog_sync cleanly when standalone');
+  const hostSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_host.sh'), 'utf8');
+  assert(hostSh.includes('if [ "$event_kind" = rules ]; then') && hostSh.includes('host_write_numbers'), 'ss_shunt_host.sh host_catalog_sync must handle rules events and sync nvram rule counts');
+  assert(hostSh.includes('[ ! -e "$ledger/ingress" ] && [ ! -L "$ledger/ingress" ] && [ ! -e /tmp/fancyss-host/active ]'), 'ss_shunt_host.sh must auto-attach local LAN ingress when starting a restored v3 backup ledger');
+});
+
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

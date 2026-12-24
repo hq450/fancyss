@@ -1247,11 +1247,12 @@ host_changed_active_nodes() {
 host_catalog_sync() {
 	local dir="${profile_root:-/var/run/fancyss-profile}" req="$txn_work/catalog.sync.req"
 	local plan="$txn_work/catalog.sync.plan" reply="$txn_work/catalog.sync.reply" prior="$txn_work/catalog.sync.prior"
-	local st detail active_info active_cnt active_names pid=""
+	local st detail active_info active_cnt active_names pid="" event_kind=""
 	if [ -f "$dir/catalog.event" ]; then
 		mv "$dir/catalog.event" "$dir/catalog.processing" || return 1
 	fi
 	[ -f "$dir/catalog.processing" ] || return 0
+	read -r event_kind <"$dir/catalog.processing" 2>/dev/null || event_kind=""
 	txn_action load applied >"$prior" || return 1
 	fss_catalog_input >"$req" || return 1
 	txn_store <"$req" >"$plan" || return 1
@@ -1259,28 +1260,51 @@ host_catalog_sync() {
 	case "$st" in
 	noop)
 		rm -f "$dir/catalog.processing" "$dir/view.cache" 2>/dev/null || :
-		echo_date "🧭分流联动检测：本次订阅未引起运行节点库变化，无需重载代理核心。"
+		if [ "$event_kind" = rules ]; then
+			host_write_numbers
+			echo_date "🧭规则库联动检测：当前规则版本未变化，无需重载代理服务。"
+		else
+			echo_date "🧭分流联动检测：本次订阅未引起运行节点库变化，无需重载代理核心。"
+		fi
 		return 0 ;;
 	blocked)
 		detail=$(host_report_blocked "$plan" "$prior")
-		echo_date "⚠️分流联动检测：订阅更新后仍有引用节点已删除或失效（${detail}），已保持当前已核验运行版，请前往【高级分流】重新指定出站！"
+		if [ "$event_kind" = rules ]; then
+			echo_date "⚠️规则库联动检测：新规则库与高级分流引用存在冲突（${detail}），已保持当前运行版！"
+		else
+			echo_date "⚠️分流联动检测：订阅更新后仍有引用节点已删除或失效（${detail}），已保持当前已核验运行版，请前往【高级分流】重新指定出站！"
+		fi
 		return 1 ;;
 	changed)
-		active_info=$(host_changed_active_nodes "$prior" "$req")
-		active_cnt=$(printf '%s\n' "$active_info" | cut -f1)
-		active_names=$(printf '%s\n' "$active_info" | cut -f2-)
-		if [ "${active_cnt:-0}" -gt 0 ]; then
-			echo_date "🔍分流联动检测：发现 ${active_cnt} 个当前主节点/分流规则引用的节点已更新（${active_names}），正在重新生成配置并触发热重载..."
+		if [ "$event_kind" = rules ]; then
+			echo_date "🔄检测到规则库更新，正在重新导出规则并重载代理核心、防火墙集合与分流 DNS..."
 		else
-			echo_date "🧭分流联动检测：本次订阅变更未命中当前主节点或生效中的分流规则，正在同步节点库快照..."
+			active_info=$(host_changed_active_nodes "$prior" "$req")
+			active_cnt=$(printf '%s\n' "$active_info" | cut -f1)
+			active_names=$(printf '%s\n' "$active_info" | cut -f2-)
+			if [ "${active_cnt:-0}" -gt 0 ]; then
+				echo_date "🔍分流联动检测：发现 ${active_cnt} 个当前主节点/分流规则引用的节点已更新（${active_names}），正在重新生成配置并触发热重载..."
+			else
+				echo_date "🧭分流联动检测：本次订阅变更未命中当前主节点或生效中的分流规则，正在同步节点库快照..."
+			fi
 		fi
 		if fss_catalog_apply "$req" "$reply" && jq -e '.ok and (.status=="applied" or .status=="noop")' "$reply" >/dev/null 2>&1; then
 			rm -f "$dir/catalog.processing" "$dir/view.cache" 2>/dev/null || :
 			host_save_catalog_sig
+			dbus set ss_basic_status=1 >/dev/null 2>&1 || :
 			if [ -s /tmp/fancyss-host/active ]; then
 				read -r pid _ <"/tmp/fancyss-host/$(cat /tmp/fancyss-host/active)/core.worker" 2>/dev/null || pid=""
 			fi
-			if [ "${catalog_tier:-4}" = "0" ]; then
+			if [ "$event_kind" = rules ]; then
+				host_write_numbers
+				if [ "${catalog_hot:-0}" = "1" ]; then
+					host_start_aux 0
+					echo_date "✅已通过热重载应用新规则库（Tier ${catalog_tier}${pid:+，Xray PID ${pid} 未中断}）！"
+				else
+					host_start_aux 1
+					echo_date "✅已重载 Xray、ipset 与分流 DNS，新规则库已生效！"
+				fi
+			elif [ "${catalog_tier:-4}" = "0" ]; then
 				echo_date "✅节点库快照已同步，当前运行节点与分流规则未受影响，跳过代理核心重载。"
 			elif [ "${catalog_hot:-0}" = "1" ]; then
 				host_start_aux 0
@@ -1291,7 +1315,11 @@ host_catalog_sync() {
 			fi
 			return 0
 		fi
-		echo_date "⚠️分流联动热重载未通过核验，已安全保留原运行配置，请检查节点连通性或前往【高级分流】查看。"
+		if [ "$event_kind" = rules ]; then
+			echo_date "⚠️规则库重载未通过核验，已安全保留原运行配置。"
+		else
+			echo_date "⚠️分流联动热重载未通过核验，已安全保留原运行配置，请检查节点连通性或前往【高级分流】查看。"
+		fi
 		return 1 ;;
 	*)
 		return 1 ;;
@@ -1392,6 +1420,32 @@ host_service() (
 		host_start_aux 1
 		host_footer start
 		exit 0
+	fi
+	# A restored v3 JSON backup preserves state.json (applied & saved revisions)
+	# without binding the source router's LAN bridge. When cleanly stopped with no
+	# active runtime slot, attach this host's local LAN bridge before startup.
+	if [ ! -e "$ledger/ingress" ] && [ ! -L "$ledger/ingress" ] && [ ! -e /tmp/fancyss-host/active ]; then
+		if [ "$action" = stop ]; then
+			host_banner stop
+			host_pre_stop_hooks
+			host_stop_ipv6_defer_watcher
+			host_stop_aux 1
+			rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
+			host_sync_dnsmasq stop
+			host_sync_cron stop
+			dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+			host_footer stop
+			exit 0
+		fi
+		if [ "$action" = catalog_sync ]; then exit 0; fi
+		if [ "$action" = reload_chinadns_cache ]; then host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"; exit $?; fi
+		if [ "$action" = reload_smartdns_cache ]; then host_dns_cache_reload smartdns "${2:-apply}"; exit $?; fi
+		[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+		ingress=$(host_lan) && printf '%s\n' "$ingress" >"$ledger/ingress.next" &&
+			mv "$ledger/ingress.next" "$ledger/ingress" || {
+			echo_date "无法识别本机 LAN 网桥接口，无法操作插件服务。"
+			exit 1
+		}
 	fi
 	host_attached || { echo_date "运行配置记录不完整，无法操作插件服务。";exit 1; }
 	if [ "$action" = reload_chinadns_cache ]; then

@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 
 const props = defineProps({
@@ -22,6 +23,11 @@ let countdownTimer = null;
 
 const isOpen = computed(() => Boolean(subLogModalState.value?.open));
 const canClose = computed(() => !subLogModalState.value?.running || subLogModalState.value?.done);
+const { modalStyle } = usePluginModalPosition(() => isOpen.value, modalRef, {
+  fallbackWidth: 740,
+  matchViewportWidth: true,
+  maxHeightRatio: 0.86,
+});
 
 function clearCountdown() {
   if (countdownTimer) {
@@ -109,6 +115,7 @@ function handleClose() {
         <div
           ref="modalRef"
           class="fss-modal fss-sublog-modal"
+          :style="modalStyle"
           role="dialog"
           aria-modal="true"
           :aria-label="subLogModalState.title"
@@ -162,15 +169,15 @@ function handleClose() {
   position: fixed;
   inset: 0;
   z-index: 100035;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
 }
 .fss-sublog-modal {
-  width: min(780px, 100%);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(740px, calc(100vw - 24px));
   max-height: min(86vh, 640px);
   display: flex;
   flex-direction: column;

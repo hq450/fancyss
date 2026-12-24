@@ -2,6 +2,7 @@
 import { computed, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import {
   RULE_IP_LABELS,
@@ -31,6 +32,15 @@ const pagesHost = computed(() => props.bridge?.pagesHost || null);
 useModalA11y(() => isOpen.value, modalRef, () => closeRulesDetailModal());
 
 const activeTab = ref('site'); // 'site' | 'ip'
+const { modalStyle } = usePluginModalPosition(() => isOpen.value, modalRef, {
+  fallbackWidth: 740,
+  matchViewportWidth: true,
+  verticalAnchor: 'top',
+  topOffset: 24,
+  maxTopRatio: 0.12,
+  maxHeightRatio: 0.86,
+  watchSources: [activeTab],
+});
 const keyword = ref('');
 const summary = ref(null);
 const loading = ref(false);
@@ -143,6 +153,7 @@ const ipRows = computed(() => {
         <div
           ref="modalRef"
           class="fss-modal fss-rd-modal"
+          :style="modalStyle"
           role="dialog"
           aria-modal="true"
           aria-label="规则库分类明细"
@@ -262,15 +273,15 @@ const ipRows = computed(() => {
   position: fixed;
   inset: 0;
   z-index: 100025;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
 }
 .fss-rd-modal {
-  width: min(760px, 100%);
+  position: fixed;
+  left: 50%;
+  top: 24px;
+  transform: translateX(-50%);
+  width: min(740px, calc(100vw - 24px));
   max-height: min(86vh, 660px);
   display: flex;
   flex-direction: column;

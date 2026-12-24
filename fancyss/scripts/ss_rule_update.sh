@@ -146,7 +146,13 @@ stage_rules() {
 apply_rules() {
 	if type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound; then
 		# Never bootstrap legacy settings over a managed snapshot.
-		[ -n "${txn_work:-}" ] && fss_catalog_notify rules && fss_catalog_drain
+		if [ -n "${txn_work:-}" ] && type fss_catalog_drain >/dev/null 2>&1; then
+			fss_catalog_notify rules && fss_catalog_drain
+			return $?
+		fi
+		fss_catalog_notify rules || return 1
+		env -i PATH="$PATH" FSS_RULE_APPLY=1 FSS_FORCE_RESTART=1 sh /koolshare/ss/ssconfig.sh catalog_sync 9>&- &&
+			[ "$(dbus get ss_basic_status)" = 1 ]
 		return $?
 	fi
 	env -i PATH="$PATH" FSS_RULE_APPLY=1 sh /koolshare/ss/ssconfig.sh restart 9>&- &&

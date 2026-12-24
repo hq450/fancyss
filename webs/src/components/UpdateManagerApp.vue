@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import SubscriptionEditorModal from './SubscriptionEditorModal.vue';
+import { shellState } from '../runtime/host.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import {
   buildRuleSchedulePreview,
@@ -22,7 +23,6 @@ const store = useShuntStore(props.bridge, props.productionGuard);
 const {
   skin,
   openHintModal,
-  openXrayUpdateModal,
   openRulesDetailModal,
   openSubLogModal,
   patchSubLogModal,
@@ -34,7 +34,6 @@ provide('fssOpenHint', openHintModal);
 
 const pagesHost = computed(() => props.bridge?.pagesHost || null);
 
-const enabled = ref(false);
 const ruleSummary = ref(null);
 const ruleSummaryLoading = ref(false);
 const ruleSched = ref({
@@ -74,6 +73,14 @@ function flashNotice(tone, text) {
   notice.value = { tone, text };
   if (text) noticeTimer = setTimeout(() => { notice.value = { tone: '', text: '' }; }, 4200);
 }
+
+const subPromoAd = computed(() => {
+  if (!shellState.notices?.enabled) return null;
+  const url = String(shellState.notices?.adsUrl1 || '').trim();
+  const text = String(shellState.notices?.adsDes1 || '').trim();
+  if (!url || !text) return null;
+  return { url, text };
+});
 
 const ruleSchedulePreview = computed(() => buildRuleSchedulePreview(ruleSched.value));
 const showRuleWeek = computed(() => ruleSched.value.mode === '2');
@@ -115,7 +122,6 @@ const geoipStats = computed(() => {
 async function refreshAll() {
   const snap = pagesHost.value?.getUpdateSnapshot?.();
   if (snap) {
-    enabled.value = Boolean(snap.enabled);
     if (snap.ruleSummary) ruleSummary.value = snap.ruleSummary;
     if (snap.ruleSchedule) ruleSched.value = { ...ruleSched.value, ...snap.ruleSchedule };
     if (Array.isArray(snap.profiles)) profiles.value = snap.profiles;
@@ -303,7 +309,7 @@ function onPickJsonFile(ev) {
   const reader = new FileReader();
   reader.onload = () => {
     uriInput.value = String(reader.result || '');
-    flashNotice('info', `已载入 ${f.name}，点击「导入节点」开始解析`);
+    flashNotice('info', `已载入 ${f.name}，点击「解析并导入节点」开始解析`);
   };
   reader.readAsText(f, 'utf-8');
   ev.target.value = '';
@@ -352,306 +358,326 @@ function executeDangerDelete(action) {
 
 <template>
   <div class="fss-adv-shunt fss-upd-page" :data-fss-skin="skin">
-    <!-- Top Header -->
-    <header class="fss-topbar">
-      <div class="fss-topbar-left">
-        <div class="fss-topbar-title">
-          <h2 class="fss-title-text">更新管理</h2>
-          <span class="fss-badge fss-badge--proxy">规则 {{ geositeStats.date }}</span>
-          <span class="fss-badge fss-badge--muted">{{ profiles.length }} 个订阅源</span>
-        </div>
-        <div class="fss-topbar-meta">
-          <span>管理 rules_ng2 规则库定时同步、Xray 核心更新与机场订阅 / 本地节点导入</span>
-        </div>
-      </div>
-
-      <div class="fss-topbar-actions">
-        <button type="button" class="fss-btn fss-btn--sm" @click="handleUpdateRulesNow">
-          <FssIcon name="sync" size="sm" />
-          <span>立即更新规则</span>
-        </button>
-        <button type="button" class="fss-btn fss-btn--sm" @click="openXrayUpdateModal()">
-          <FssIcon name="download" size="sm" />
-          <span>更新 Xray</span>
-        </button>
-      </div>
-    </header>
-
-    <div v-if="notice.text" class="fss-inline-notice" :class="`is-${notice.tone || 'info'}`">
+    <div v-if="notice.text" class="fss-inline-notice" :class="`is-${notice.tone || 'info'}`" role="status">
       {{ notice.text }}
     </div>
 
-    <!-- Card 1: Rules & Binary Summary -->
-    <section class="fss-page-card">
-      <div class="fss-card-head">
-        <div class="fss-card-title">
-          <FssIcon name="file" size="sm" />
-          <strong><HintLabel text="规则库概览与定时更新" hint-key="rule_schedule" /></strong>
-        </div>
-        <button type="button" class="fss-btn fss-btn--xs" :disabled="ruleSummaryLoading" @click="refreshAll">
-          <FssIcon name="sync" size="xs" />
-          <span>{{ ruleSummaryLoading ? '刷新中…' : '刷新统计' }}</span>
-        </button>
+    <!-- Unified Single Card: Rules Update + Subscription Update -->
+    <section class="fss-kv-card">
+      <!-- Band 1: Rules Update -->
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">
+          <span>规则更新</span>
+          <span class="fss-badge fss-badge--proxy">{{ geositeStats.date }}</span>
+        </span>
+        <span class="fss-kv-band-right">
+          <span class="fss-badge" :class="ruleSched.mode === '0' ? 'fss-badge--muted' : 'fss-badge--direct'">
+            {{ ruleSched.mode === '0' ? '定时关闭' : '定时开启' }}
+          </span>
+        </span>
       </div>
 
-      <div class="fss-rules-grid">
-        <!-- geosite.dat -->
-        <div class="fss-rule-tile">
-          <div class="fss-rule-tile-top">
-            <div class="fss-rule-tile-name">
-              <strong>geosite.dat</strong>
-              <span class="fss-badge fss-badge--proxy">域名规则</span>
-            </div>
-            <button type="button" class="fss-btn fss-btn--xs" @click="openRulesDetailModal('site', ruleSummary)">
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">geosite.dat 域名规则</div>
+        <div class="fss-kv-val">
+          <div class="fss-rule-line-main">
+            <span>版本：<a href="https://github.com/hq450/fancyss/tree/3.0/rules_ng2/site" target="_blank" rel="noopener">{{ geositeStats.date }}</a></span>
+            <span class="fss-rule-sep">｜</span>
+            <span>共 <strong>{{ geositeStats.cats }}</strong> 分类</span>
+            <span class="fss-rule-sep">｜</span>
+            <span>{{ geositeStats.size }}</span>
+            <button type="button" class="fss-form-btn fss-form-btn--sm" @click="openRulesDetailModal('site', ruleSummary)">
               查看明细
             </button>
           </div>
-          <div class="fss-rule-tile-meta">
-            <span>版本：<a href="https://github.com/hq450/fancyss/tree/3.0/rules_ng2/site" target="_blank" rel="noopener">{{ geositeStats.date }}</a></span>
-            <span>共 <strong>{{ geositeStats.cats }}</strong> 分类</span>
-            <span>{{ geositeStats.size }}</span>
-          </div>
-          <div class="fss-rule-tile-sub">
+          <div class="fss-rule-line-sub">
             gfwlist <strong>{{ geositeStats.gfw }}</strong> · chnlist <strong>{{ geositeStats.cn }}</strong> · proxy <strong>{{ geositeStats.proxy }}</strong>
           </div>
         </div>
+      </div>
 
-        <!-- geoip.dat -->
-        <div class="fss-rule-tile">
-          <div class="fss-rule-tile-top">
-            <div class="fss-rule-tile-name">
-              <strong>geoip.dat</strong>
-              <span class="fss-badge fss-badge--direct">IP 段规则</span>
-            </div>
-            <button type="button" class="fss-btn fss-btn--xs" @click="openRulesDetailModal('ip', ruleSummary)">
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">geoip.dat IP 规则</div>
+        <div class="fss-kv-val">
+          <div class="fss-rule-line-main">
+            <span>版本：<a href="https://github.com/hq450/fancyss/tree/3.0/rules_ng2/ip" target="_blank" rel="noopener">{{ geoipStats.date }}</a></span>
+            <span class="fss-rule-sep">｜</span>
+            <span>共 <strong>{{ geoipStats.cats }}</strong> 分类</span>
+            <span class="fss-rule-sep">｜</span>
+            <span>{{ geoipStats.size }}</span>
+            <button type="button" class="fss-form-btn fss-form-btn--sm" @click="openRulesDetailModal('ip', ruleSummary)">
               查看明细
             </button>
           </div>
-          <div class="fss-rule-tile-meta">
-            <span>版本：<a href="https://github.com/hq450/fancyss/tree/3.0/rules_ng2/ip" target="_blank" rel="noopener">{{ geoipStats.date }}</a></span>
-            <span>共 <strong>{{ geoipStats.cats }}</strong> 分类</span>
-            <span>{{ geoipStats.size }}</span>
-          </div>
-          <div class="fss-rule-tile-sub">
+          <div class="fss-rule-line-sub">
             大陆 IPv4 <strong>{{ geoipStats.v4 }}</strong> 段（{{ geoipStats.v4Ips }} IP）· IPv6 <strong>{{ geoipStats.v6 }}</strong> 段
           </div>
         </div>
       </div>
 
-      <!-- Rule Schedule -->
-      <div class="fss-sched-box">
-        <div class="fss-sched-controls">
-          <span class="fss-sched-lbl"><FssIcon name="clock" size="xs" /> 定时更新</span>
-          <select v-model="ruleSched.mode" class="fss-select fss-w-auto">
-            <option value="0">禁用</option>
-            <option value="1">每天</option>
-            <option value="2">每周</option>
-            <option value="3">每月</option>
-            <option value="4">每隔</option>
-            <option value="5">自定义小时</option>
-          </select>
-          <select v-if="showRuleWeek" v-model="ruleSched.week" class="fss-select fss-w-auto">
-            <option v-for="w in [['1','周一'],['2','周二'],['3','周三'],['4','周四'],['5','周五'],['6','周六'],['7','周日']]" :key="w[0]" :value="w[0]">{{ w[1] }}</option>
-          </select>
-          <select v-if="showRuleDay" v-model="ruleSched.day" class="fss-select fss-w-auto">
-            <option v-for="d in 31" :key="d" :value="String(d)">{{ d }} 日</option>
-          </select>
-          <select v-if="showRuleInterHour" v-model="ruleSched.interHour" class="fss-select fss-w-auto">
-            <option v-for="h in ['1','2','3','4','6','8','12']" :key="h" :value="h">{{ h }}</option>
-          </select>
-          <select v-if="showRuleInterDay" v-model="ruleSched.interDay" class="fss-select fss-w-auto">
-            <option v-for="d in 30" :key="d" :value="String(d)">{{ d }}</option>
-          </select>
-          <select v-if="showRuleInter" v-model="ruleSched.interPre" class="fss-select fss-w-auto">
-            <option value="2">小时</option>
-            <option value="3">天</option>
-          </select>
-          <input
-            v-if="showRuleCustom"
-            v-model="ruleSched.custom"
-            type="text"
-            class="fss-input fss-mono"
-            style="width: 112px;"
-            placeholder="5,17"
-            autocomplete="off"
-            data-1p-ignore="true"
-          />
-          <select v-if="showRuleHour" v-model="ruleSched.hour" class="fss-select fss-w-auto">
-            <option v-for="h in 24" :key="h - 1" :value="String(h - 1)">{{ String(h - 1).padStart(2, '0') }} 时</option>
-          </select>
-          <select v-if="showRuleMin" v-model="ruleSched.min" class="fss-select fss-w-auto">
-            <option v-for="m in 60" :key="m - 1" :value="String(m - 1)">{{ String(m - 1).padStart(2, '0') }} 分</option>
-          </select>
-          <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" :disabled="ruleSchedSaving" @click="handleSaveRuleSchedule">
-            <FssIcon name="check" size="xs" />
-            <span>{{ ruleSchedSaving ? '保存中…' : '保存定时设置' }}</span>
-          </button>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="规则定时更新" hint-key="rule_schedule" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl fss-sched-controls">
+            <select
+              v-model="ruleSched.mode"
+              class="fss-select"
+              :class="ruleSched.mode === '0' ? 'fss-ctrl-auto' : 'fss-sched-sel'"
+              aria-label="选择规则定时更新模式"
+            >
+              <option value="0">禁用</option>
+              <option value="1">每天</option>
+              <option value="2">每周</option>
+              <option value="3">每月</option>
+              <option value="4">每隔</option>
+              <option value="5">自定义小时</option>
+            </select>
+            <select v-if="showRuleWeek" v-model="ruleSched.week" class="fss-select fss-sched-sel" aria-label="选择星期">
+              <option v-for="w in [['1','周一'],['2','周二'],['3','周三'],['4','周四'],['5','周五'],['6','周六'],['7','周日']]" :key="w[0]" :value="w[0]">{{ w[1] }}</option>
+            </select>
+            <select v-if="showRuleDay" v-model="ruleSched.day" class="fss-select fss-sched-sel" aria-label="选择日期">
+              <option v-for="d in 31" :key="d" :value="String(d)">{{ d }} 日</option>
+            </select>
+            <select v-if="showRuleInterHour" v-model="ruleSched.interHour" class="fss-select fss-sched-sel" aria-label="间隔小时">
+              <option v-for="h in ['1','2','3','4','6','8','12']" :key="h" :value="h">{{ h }}</option>
+            </select>
+            <select v-if="showRuleInterDay" v-model="ruleSched.interDay" class="fss-select fss-sched-sel" aria-label="间隔天数">
+              <option v-for="d in 30" :key="d" :value="String(d)">{{ d }}</option>
+            </select>
+            <select v-if="showRuleInter" v-model="ruleSched.interPre" class="fss-select fss-sched-sel" aria-label="间隔单位">
+              <option value="2">小时</option>
+              <option value="3">天</option>
+            </select>
+            <input
+              v-if="showRuleCustom"
+              v-model="ruleSched.custom"
+              type="text"
+              class="fss-input fss-mono fss-sched-custom"
+              placeholder="5,17"
+              aria-label="自定义更新小时"
+              autocomplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+            />
+            <select v-if="showRuleHour" v-model="ruleSched.hour" class="fss-select fss-sched-sel" aria-label="选择小时">
+              <option v-for="h in 24" :key="h - 1" :value="String(h - 1)">{{ String(h - 1).padStart(2, '0') }} 时</option>
+            </select>
+            <select v-if="showRuleMin" v-model="ruleSched.min" class="fss-select fss-sched-sel" aria-label="选择分钟">
+              <option v-for="m in 60" :key="m - 1" :value="String(m - 1)">{{ String(m - 1).padStart(2, '0') }} 分</option>
+            </select>
+            <button
+              type="button"
+              class="fss-form-btn"
+              :disabled="ruleSchedSaving || !ruleSchedulePreview.valid"
+              @click="handleSaveRuleSchedule"
+            >
+              <FssIcon name="check" size="xs" />
+              <span>{{ ruleSchedSaving ? '保存中…' : '保存定时设置' }}</span>
+            </button>
+          </div>
+          <div
+            v-if="ruleSched.mode !== '0' || !ruleSchedulePreview.valid"
+            class="fss-sched-preview"
+            :class="{ 'is-err': !ruleSchedulePreview.valid }"
+          >
+            <template v-if="!ruleSchedulePreview.valid">⚠️ {{ ruleSchedulePreview.error }}</template>
+            <template v-else>
+              <span>{{ ruleSchedulePreview.text }}</span>
+              <code v-if="ruleSchedulePreview.cronExpr" class="fss-mono">{{ ruleSchedulePreview.cronExpr }}</code>
+            </template>
+          </div>
         </div>
-        <div class="fss-sched-preview" :class="{ 'is-err': !ruleSchedulePreview.valid }">
-          <template v-if="!ruleSchedulePreview.valid">{{ ruleSchedulePreview.error }}</template>
+      </div>
+
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">规则手动更新</div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <button type="button" class="fss-form-btn" @click="handleUpdateRulesNow">
+              <FssIcon name="sync" size="xs" />
+              <span>立即更新规则</span>
+            </button>
+            <button type="button" class="fss-form-btn" :disabled="ruleSummaryLoading" @click="refreshAll">
+              <FssIcon name="file" size="xs" />
+              <span>{{ ruleSummaryLoading ? '刷新中…' : '刷新统计' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Band 2: Subscription Update (preserving existing airport subscription experience + restored 3.5.11 promo) -->
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">
+          <span>订阅更新</span>
+          <span class="fss-badge fss-badge--muted">{{ profiles.length }} 个订阅源</span>
+        </span>
+      </div>
+
+      <div class="fss-kv-block fss-sub-block">
+        <div class="fss-card-head">
+          <div class="fss-sub-tabs" role="tablist">
+            <button type="button" class="fss-tab-btn" :class="{ 'is-active': subTab === 'profiles' }" role="tab" @click="subTab = 'profiles'">
+              <FssIcon name="link" size="xs" />
+              <span>机场订阅 ({{ profiles.length }})</span>
+            </button>
+            <button type="button" class="fss-tab-btn" :class="{ 'is-active': subTab === 'uri' }" role="tab" @click="subTab = 'uri'">
+              <FssIcon name="code" size="xs" />
+              <span>链接 / JSON 导入</span>
+            </button>
+            <button type="button" class="fss-tab-btn" :class="{ 'is-active': subTab === 'file' }" role="tab" @click="subTab = 'file'">
+              <FssIcon name="upload" size="xs" />
+              <span>本地文件导入</span>
+            </button>
+          </div>
+
+          <div v-if="subTab === 'profiles'" class="fss-sub-ops">
+            <button type="button" class="fss-btn fss-btn--xs" :disabled="!profiles.length" @click="handleSyncAll">
+              <FssIcon name="sync" size="xs" />
+              <span>同步全部</span>
+            </button>
+            <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="openAddProfile">
+              <FssIcon name="plus" size="xs" />
+              <span>新增订阅</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Sub-tab A: Profiles -->
+        <template v-if="subTab === 'profiles'">
+          <div v-if="profilesLoading && !profiles.length" class="fss-sub-empty">正在读取订阅配置…</div>
+          <div v-else-if="!profiles.length" class="fss-sub-empty">
+            <strong>暂无机场订阅配置</strong>
+            <p>点击右上角「新增订阅」添加机场链接，支持 Clash YAML、Base64 通用订阅、独立 UA 与定时更新策略。</p>
+            <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddProfile">
+              <FssIcon name="plus" size="xs" /><span>新增第一个订阅</span>
+            </button>
+          </div>
+          <div v-else class="fss-prof-list">
+            <div v-for="prof in profiles" :key="prof.id" class="fss-prof-card" :class="{ 'is-disabled': prof.enabled === false }">
+              <div class="fss-prof-main">
+                <div class="fss-prof-top">
+                  <span class="fss-prof-dot" :class="prof.enabled === false ? 'is-off' : prof.last_error ? 'is-err' : 'is-ok'" />
+                  <strong class="fss-prof-name">{{ prof.name || prof.id }}</strong>
+                  <span class="fss-badge fss-badge--proxy">{{ prof.node_count || 0 }} 节点</span>
+                  <span v-if="prof.enabled === false" class="fss-badge fss-badge--muted">已停用</span>
+                  <span v-else class="fss-badge fss-badge--muted">{{ formatSubscriptionSchedule(prof) }}</span>
+                </div>
+                <div class="fss-prof-meta">
+                  <span v-if="getSubscriptionHost(prof.url)" class="fss-mono">{{ getSubscriptionHost(prof.url) }}</span>
+                  <span>最近同步：{{ formatSubscriptionTime(prof.last_ok_ts) }}</span>
+                  <span v-if="prof.last_ua_preset">UA: {{ prof.last_ua_preset }}</span>
+                  <span v-if="prof.exclude">排除: {{ prof.exclude }}</span>
+                  <span v-if="prof.include">包含: {{ prof.include }}</span>
+                </div>
+                <div v-if="prof.last_error" class="fss-prof-err">最近错误：{{ prof.last_error }}</div>
+              </div>
+
+              <div class="fss-prof-actions">
+                <template v-if="pendingDeleteId === prof.id">
+                  <span class="fss-del-tip">确认连同节点一起删除？</span>
+                  <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="confirmDeleteProfile(prof.id)">确认删除</button>
+                  <button type="button" class="fss-btn fss-btn--xs" @click="pendingDeleteId = ''">取消</button>
+                </template>
+                <template v-else>
+                  <button type="button" class="fss-btn fss-btn--xs" :disabled="prof.enabled === false" title="同步该订阅" @click="handleSyncOne(prof)">
+                    <FssIcon name="sync" size="xs" /><span>同步</span>
+                  </button>
+                  <button type="button" class="fss-btn fss-btn--xs" title="编辑订阅配置" @click="openEditProfile(prof)">
+                    <FssIcon name="edit" size="xs" /><span>编辑</span>
+                  </button>
+                  <button type="button" class="fss-icon-btn fss-icon-btn--danger" title="删除订阅" @click="pendingDeleteId = prof.id">
+                    <FssIcon name="trash" size="xs" />
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <!-- Restored 3.5.11 Subscription Promotion Ad (from fancyss_msg.json ads_url_1 / ads_des_1) -->
+          <div v-if="subPromoAd" class="fss-sub-promo">
+            <a :href="subPromoAd.url" target="_blank" rel="noopener noreferrer" class="fss-sub-promo-link">
+              <span class="fss-sub-promo-txt">{{ subPromoAd.text }}</span>
+              <FssIcon name="external-link" size="xs" />
+            </a>
+          </div>
+        </template>
+
+        <!-- Sub-tab B: URI / JSON Import -->
+        <template v-else-if="subTab === 'uri'">
+          <div class="fss-import-box">
+            <div class="fss-import-desc">
+              支持逐行粘贴节点分享链接（<code>ss://</code>、<code>ssr://</code>、<code>vmess://</code>、<code>vless://</code>、<code>trojan://</code>、<code>hysteria2://</code>、<code>anytls://</code>、<code>tuic://</code>），或直接粘贴完整的 XDRIVE JSON 配置。
+            </div>
+            <textarea
+              v-model="uriInput"
+              class="fss-textarea fss-mono"
+              rows="9"
+              spellcheck="false"
+              autocomplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              placeholder="vless://...&#10;hysteria2://...&#10;# 或粘贴完整 XDRIVE JSON"
+            />
+            <div class="fss-import-actions">
+              <input ref="uriFileRef" type="file" accept=".json,.txt" style="display:none" @change="onPickJsonFile" />
+              <button type="button" class="fss-btn fss-btn--xs" @click="uriFileRef?.click()">
+                <FssIcon name="file" size="xs" /><span>读取本地 JSON / TXT</span>
+              </button>
+              <button type="button" class="fss-btn fss-btn--xs" :disabled="!uriInput" @click="uriInput = ''">清空</button>
+              <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" style="margin-left:auto;" @click="handleImportUri">
+                <FssIcon name="download" size="xs" /><span>解析并导入节点</span>
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <!-- Sub-tab C: Local File Upload -->
+        <template v-else>
+          <div class="fss-import-box">
+            <input ref="importFileRef" type="file" accept=".yaml,.yml,.txt" style="display:none" @change="acceptImportFile($event.target.files)" />
+            <div
+              class="fss-dropzone"
+              :class="{ 'is-dragging': importDragging, 'is-selected': Boolean(importFile) }"
+              @click="importFileRef?.click()"
+              @dragover.prevent="importDragging = true"
+              @dragleave.prevent="importDragging = false"
+              @drop.prevent="onFileDrop"
+            >
+              <FssIcon name="upload" size="lg" />
+              <strong v-if="importFile">{{ importFile.name }}（{{ formatRuleBytes(importFile.size) }}）</strong>
+              <strong v-else>点击选择或拖拽本地节点文件到此处</strong>
+              <span>支持 Clash / Mihomo YAML（.yaml / .yml）或明文 / Base64 节点列表（.txt），单个文件 ≤ 4 MiB</span>
+            </div>
+            <div class="fss-import-actions">
+              <button v-if="importFile" type="button" class="fss-btn fss-btn--xs" @click="importFile = null">清除选择</button>
+              <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" style="margin-left:auto;" :disabled="!importFile || importBusy" @click="handleSubmitFile">
+                <FssIcon name="upload" size="xs" /><span>{{ importBusy ? '上传中…' : '上传并导入' }}</span>
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <!-- Danger Maintenance Strip -->
+        <div class="fss-danger-strip">
+          <span class="fss-danger-lbl">批量清理：</span>
+          <template v-if="pendingDangerAction !== null">
+            <span class="fss-del-tip">
+              {{ pendingDangerAction === 0 ? '确定删除路由器内全部节点吗（含手动节点，不可恢复）？' : '确定删除全部由订阅导入的节点吗（不可恢复）？' }}
+            </span>
+            <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="executeDangerDelete(pendingDangerAction)">确认删除</button>
+            <button type="button" class="fss-btn fss-btn--xs" @click="pendingDangerAction = null">取消</button>
+          </template>
           <template v-else>
-            <span>{{ ruleSchedulePreview.text }}</span>
-            <code v-if="ruleSchedulePreview.cronExpr" class="fss-mono">{{ ruleSchedulePreview.cronExpr }}</code>
+            <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="pendingDangerAction = 1">
+              <FssIcon name="trash" size="xs" /><span>删除全部订阅节点</span>
+            </button>
+            <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="pendingDangerAction = 0">
+              <FssIcon name="trash" size="xs" /><span>删除全部节点</span>
+            </button>
           </template>
         </div>
-      </div>
-    </section>
-
-    <!-- Card 2: Subscription Manager & Importers -->
-    <section class="fss-page-card">
-      <div class="fss-card-head">
-        <div class="fss-sub-tabs" role="tablist">
-          <button type="button" class="fss-tab-btn" :class="{ 'is-active': subTab === 'profiles' }" role="tab" @click="subTab = 'profiles'">
-            <FssIcon name="link" size="xs" />
-            <span>机场订阅 ({{ profiles.length }})</span>
-          </button>
-          <button type="button" class="fss-tab-btn" :class="{ 'is-active': subTab === 'uri' }" role="tab" @click="subTab = 'uri'">
-            <FssIcon name="code" size="xs" />
-            <span>链接 / JSON 导入</span>
-          </button>
-          <button type="button" class="fss-tab-btn" :class="{ 'is-active': subTab === 'file' }" role="tab" @click="subTab = 'file'">
-            <FssIcon name="upload" size="xs" />
-            <span>本地文件导入</span>
-          </button>
-        </div>
-
-        <div v-if="subTab === 'profiles'" class="fss-sub-ops">
-          <button type="button" class="fss-btn fss-btn--xs" :disabled="!profiles.length" @click="handleSyncAll">
-            <FssIcon name="sync" size="xs" />
-            <span>同步全部</span>
-          </button>
-          <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="openAddProfile">
-            <FssIcon name="plus" size="xs" />
-            <span>新增订阅</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Sub-tab A: Profiles -->
-      <template v-if="subTab === 'profiles'">
-        <div v-if="profilesLoading && !profiles.length" class="fss-sub-empty">正在读取订阅配置…</div>
-        <div v-else-if="!profiles.length" class="fss-sub-empty">
-          <strong>暂无机场订阅配置</strong>
-          <p>点击右上角「新增订阅」添加机场链接，支持 Clash YAML、Base64 通用订阅、独立 UA 与定时更新策略。</p>
-          <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddProfile">
-            <FssIcon name="plus" size="xs" /><span>新增第一个订阅</span>
-          </button>
-        </div>
-        <div v-else class="fss-prof-list">
-          <div v-for="prof in profiles" :key="prof.id" class="fss-prof-card" :class="{ 'is-disabled': prof.enabled === false }">
-            <div class="fss-prof-main">
-              <div class="fss-prof-top">
-                <span class="fss-prof-dot" :class="prof.enabled === false ? 'is-off' : prof.last_error ? 'is-err' : 'is-ok'" />
-                <strong class="fss-prof-name">{{ prof.name || prof.id }}</strong>
-                <span class="fss-badge fss-badge--proxy">{{ prof.node_count || 0 }} 节点</span>
-                <span v-if="prof.enabled === false" class="fss-badge fss-badge--muted">已停用</span>
-                <span v-else class="fss-badge fss-badge--muted">{{ formatSubscriptionSchedule(prof) }}</span>
-              </div>
-              <div class="fss-prof-meta">
-                <span v-if="getSubscriptionHost(prof.url)" class="fss-mono">{{ getSubscriptionHost(prof.url) }}</span>
-                <span>最近同步：{{ formatSubscriptionTime(prof.last_ok_ts) }}</span>
-                <span v-if="prof.last_ua_preset">UA: {{ prof.last_ua_preset }}</span>
-                <span v-if="prof.exclude">排除: {{ prof.exclude }}</span>
-                <span v-if="prof.include">包含: {{ prof.include }}</span>
-              </div>
-              <div v-if="prof.last_error" class="fss-prof-err">最近错误：{{ prof.last_error }}</div>
-            </div>
-
-            <div class="fss-prof-actions">
-              <template v-if="pendingDeleteId === prof.id">
-                <span class="fss-del-tip">确认连同节点一起删除？</span>
-                <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="confirmDeleteProfile(prof.id)">确认删除</button>
-                <button type="button" class="fss-btn fss-btn--xs" @click="pendingDeleteId = ''">取消</button>
-              </template>
-              <template v-else>
-                <button type="button" class="fss-btn fss-btn--xs" :disabled="prof.enabled === false" title="同步该订阅" @click="handleSyncOne(prof)">
-                  <FssIcon name="sync" size="xs" /><span>同步</span>
-                </button>
-                <button type="button" class="fss-btn fss-btn--xs" title="编辑订阅配置" @click="openEditProfile(prof)">
-                  <FssIcon name="edit" size="xs" /><span>编辑</span>
-                </button>
-                <button type="button" class="fss-icon-btn fss-icon-btn--danger" title="删除订阅" @click="pendingDeleteId = prof.id">
-                  <FssIcon name="trash" size="xs" />
-                </button>
-              </template>
-            </div>
-          </div>
-        </div>
-      </template>
-
-      <!-- Sub-tab B: URI / JSON Import -->
-      <template v-else-if="subTab === 'uri'">
-        <div class="fss-import-box">
-          <div class="fss-import-desc">
-            支持逐行粘贴节点分享链接（<code>ss://</code>、<code>ssr://</code>、<code>vmess://</code>、<code>vless://</code>、<code>trojan://</code>、<code>hysteria2://</code>、<code>anytls://</code>、<code>tuic://</code>），或直接粘贴完整的 XDRIVE JSON 配置。
-          </div>
-          <textarea
-            v-model="uriInput"
-            class="fss-textarea fss-mono"
-            rows="9"
-            spellcheck="false"
-            autocomplete="off"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            placeholder="vless://...&#10;hysteria2://...&#10;# 或粘贴完整 XDRIVE JSON"
-          />
-          <div class="fss-import-actions">
-            <input ref="uriFileRef" type="file" accept=".json,.txt" style="display:none" @change="onPickJsonFile" />
-            <button type="button" class="fss-btn fss-btn--xs" @click="uriFileRef?.click()">
-              <FssIcon name="file" size="xs" /><span>读取本地 JSON / TXT</span>
-            </button>
-            <button type="button" class="fss-btn fss-btn--xs" :disabled="!uriInput" @click="uriInput = ''">清空</button>
-            <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" style="margin-left:auto;" @click="handleImportUri">
-              <FssIcon name="download" size="xs" /><span>解析并导入节点</span>
-            </button>
-          </div>
-        </div>
-      </template>
-
-      <!-- Sub-tab C: Local File Upload -->
-      <template v-else>
-        <div class="fss-import-box">
-          <input ref="importFileRef" type="file" accept=".yaml,.yml,.txt" style="display:none" @change="acceptImportFile($event.target.files)" />
-          <div
-            class="fss-dropzone"
-            :class="{ 'is-dragging': importDragging, 'is-selected': Boolean(importFile) }"
-            @click="importFileRef?.click()"
-            @dragover.prevent="importDragging = true"
-            @dragleave.prevent="importDragging = false"
-            @drop.prevent="onFileDrop"
-          >
-            <FssIcon name="upload" size="lg" />
-            <strong v-if="importFile">{{ importFile.name }}（{{ formatRuleBytes(importFile.size) }}）</strong>
-            <strong v-else>点击选择或拖拽本地节点文件到此处</strong>
-            <span>支持 Clash / Mihomo YAML（.yaml / .yml）或明文 / Base64 节点列表（.txt），单个文件 ≤ 4 MiB</span>
-          </div>
-          <div class="fss-import-actions">
-            <button v-if="importFile" type="button" class="fss-btn fss-btn--xs" @click="importFile = null">清除选择</button>
-            <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" style="margin-left:auto;" :disabled="!importFile || importBusy" @click="handleSubmitFile">
-              <FssIcon name="upload" size="xs" /><span>{{ importBusy ? '上传中…' : '上传并导入' }}</span>
-            </button>
-          </div>
-        </div>
-      </template>
-
-      <!-- Danger Maintenance Strip -->
-      <div class="fss-danger-strip">
-        <span class="fss-danger-lbl">批量清理：</span>
-        <template v-if="pendingDangerAction !== null">
-          <span class="fss-del-tip">
-            {{ pendingDangerAction === 0 ? '确定删除路由器内全部节点吗（含手动节点，不可恢复）？' : '确定删除全部由订阅导入的节点吗（不可恢复）？' }}
-          </span>
-          <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="executeDangerDelete(pendingDangerAction)">确认删除</button>
-          <button type="button" class="fss-btn fss-btn--xs" @click="pendingDangerAction = null">取消</button>
-        </template>
-        <template v-else>
-          <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="pendingDangerAction = 1">
-            <FssIcon name="trash" size="xs" /><span>删除全部订阅节点</span>
-          </button>
-          <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" @click="pendingDangerAction = 0">
-            <FssIcon name="trash" size="xs" /><span>删除全部节点</span>
-          </button>
-        </template>
       </div>
     </section>
 
@@ -675,28 +701,7 @@ function executeDangerDelete(action) {
   border: none;
   background: transparent;
 }
-.fss-page-card {
-  padding: 12px 14px;
-  border-radius: var(--fss-radius);
-  background: var(--fss-surface);
-  border: 1px solid var(--fss-border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.fss-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.fss-card-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13.5px;
-}
+
 .fss-inline-notice {
   padding: 8px 12px;
   border-radius: var(--fss-radius-sm);
@@ -708,80 +713,56 @@ function executeDangerDelete(action) {
 .fss-inline-notice.is-error { background: var(--fss-block-soft); border-color: var(--fss-block-border); color: var(--fss-block-text); }
 .fss-inline-notice.is-info { background: var(--fss-proxy-soft); border-color: var(--fss-proxy-border); color: var(--fss-proxy-text); }
 
-.fss-rules-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-@container fss-root (max-width: 580px) {
-  .fss-rules-grid { grid-template-columns: 1fr; }
-}
-.fss-rule-tile {
-  padding: 10px 12px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.fss-rule-tile-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.fss-rule-tile-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-}
-.fss-rule-tile-meta {
+/* Rules KV Rows */
+.fss-rule-line-main {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
-  font-size: 12px;
-  color: var(--fss-text-2);
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--fss-text);
 }
-.fss-rule-tile-meta a { color: var(--fss-brand-text); text-decoration: none; }
-.fss-rule-tile-meta a:hover { text-decoration: underline; }
-.fss-rule-tile-sub {
+.fss-rule-line-main a {
+  color: var(--fss-brand-text);
+  text-decoration: none;
+}
+.fss-rule-line-main a:hover {
+  text-decoration: underline;
+}
+.fss-rule-sep {
+  color: var(--fss-text-3);
+  opacity: 0.6;
+}
+.fss-rule-line-sub {
   font-size: 11.5px;
   color: var(--fss-text-3);
 }
-.fss-rule-tile-sub strong { color: var(--fss-text-2); font-weight: 600; }
-
-.fss-sched-box {
-  padding: 9px 11px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
+.fss-rule-line-sub strong {
+  color: var(--fss-text-2);
+  font-weight: 600;
 }
+
+/* Rule Schedule Controls (matches AddonsApp compact single-row schedule) */
 .fss-sched-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 6px;
 }
-.fss-sched-lbl {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fss-text-2);
-  margin-right: 4px;
+.fss-sched-sel {
+  width: auto;
+  field-sizing: content;
+  min-width: 64px;
+  max-width: 100%;
+  padding-right: 26px;
 }
-.fss-w-auto { width: auto; min-width: 74px; }
+.fss-sched-custom {
+  width: 120px;
+  max-width: 100%;
+}
 .fss-sched-preview {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  margin-top: 2px;
   font-size: 11.5px;
   color: var(--fss-text-3);
 }
@@ -789,12 +770,22 @@ function executeDangerDelete(action) {
 .fss-sched-preview code {
   padding: 1px 6px;
   border-radius: 3px;
-  background: var(--fss-surface);
+  background: var(--fss-surface-2);
   border: 1px solid var(--fss-border);
   color: var(--fss-brand-text);
 }
 
-/* Subscriptions */
+/* Subscriptions Block */
+.fss-sub-block {
+  gap: 10px;
+}
+.fss-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .fss-sub-tabs,
 .fss-sub-ops {
   display: flex;
@@ -823,7 +814,7 @@ function executeDangerDelete(action) {
 }
 
 .fss-sub-empty {
-  padding: 26px 14px;
+  padding: 24px 14px;
   text-align: center;
   border-radius: var(--fss-radius-sm);
   background: var(--fss-surface-2);
@@ -898,6 +889,33 @@ function executeDangerDelete(action) {
   font-size: 11.5px;
   color: var(--fss-block-text);
   font-weight: 500;
+}
+
+/* Restored 3.5.11 Subscription Promo Strip (matches Scheme B promo palette) */
+.fss-sub-promo {
+  padding: 7px 11px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px dashed var(--fss-warn-border);
+  background: var(--fss-warn-soft);
+}
+.fss-sub-promo-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fss-promo-gold, var(--fss-warn-text));
+  text-decoration: none;
+  transition: opacity 0.14s ease;
+}
+.fss-sub-promo-link:hover {
+  text-decoration: underline;
+  opacity: 0.92;
+}
+.fss-sub-promo-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fss-import-box {

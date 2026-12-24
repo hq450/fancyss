@@ -3,6 +3,7 @@ import { computed, inject, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import { MAIN_MODE_OPTIONS } from '../shunt/node-form-schema.js';
 import {
   SUBSCRIPTION_DOWNLOAD_POLICIES,
@@ -32,6 +33,17 @@ useModalA11y(() => props.open, modalRef, () => {
 
 const form = ref(createSubscriptionProfileDraft(null));
 const errorMsg = ref('');
+
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: 740,
+  matchViewportWidth: true,
+  maxHeightRatio: 0.90,
+  watchSources: [
+    () => form.value.ua_mode,
+    () => form.value.schedule_enabled,
+    () => form.value.schedule_type,
+  ],
+});
 
 watch(
   () => [props.open, props.profile],
@@ -79,7 +91,7 @@ function submit(syncAfter) {
     schedule_custom_hours: form.value.schedule_custom_hours.trim(),
   };
   if (!p.name) {
-    errorMsg.value = '请填写订阅别名（例如：主用机场）。';
+    errorMsg.value = '请填写订阅别名（例如：主用专线机场）。';
     return;
   }
   if (!p.url || !/^https?:\/\//i.test(p.url)) {
@@ -109,10 +121,11 @@ function submit(syncAfter) {
 <template>
   <Teleport to="body">
     <div v-if="open" class="fss-modal-portal" :data-fss-skin="skin">
-      <div class="fss-modal-mask" @click.self="!saving && emit('close')">
+      <div class="fss-subed-mask" @click.self="!saving && emit('close')">
         <div
           ref="modalRef"
-          class="fss-modal fss-subed-modal"
+          class="fss-subed-modal"
+          :style="modalStyle"
           role="dialog"
           aria-modal="true"
           :aria-label="isEdit ? '编辑订阅配置' : '新增订阅配置'"
@@ -131,184 +144,258 @@ function submit(syncAfter) {
           <div class="fss-subed-body">
             <div v-if="errorMsg" class="fss-err-banner">{{ errorMsg }}</div>
 
-            <div class="fss-subed-grid">
-              <div class="fss-field">
-                <label>订阅别名 *</label>
+            <!-- Band 1: Basic Info & Fetch Policy -->
+            <div class="fss-kv-band">
+              <span class="fss-kv-band-left">基础信息与拉取策略</span>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">订阅别名 *</div>
+              <div class="fss-kv-val">
                 <input
                   v-model="form.name"
                   type="text"
                   maxlength="64"
-                  class="fss-input"
+                  class="fss-input fss-ctrl-full"
                   placeholder="例如：主用专线机场"
                   autocomplete="off"
                   data-1p-ignore="true"
                   data-lpignore="true"
+                  data-bwignore="true"
                 />
               </div>
+            </div>
 
-              <div class="fss-field">
-                <label>状态与默认节点模式</label>
-                <div class="fss-inline-pair">
-                  <label class="fss-chk-pill">
-                    <input v-model="form.enabled" type="checkbox" />
-                    <span>启用订阅</span>
-                  </label>
-                  <select v-model="form.subscribe_mode" class="fss-select" style="flex: 1;">
-                    <option v-for="m in MAIN_MODE_OPTIONS" :key="m.value" :value="m.value">{{ m.label }}</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="fss-field fss-col-2">
-                <label>订阅链接 *</label>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="订阅链接 *" hint-key="sub_url" /></div>
+              <div class="fss-kv-val">
                 <textarea
                   :value="form.url"
                   rows="2"
-                  class="fss-textarea fss-mono"
+                  class="fss-textarea fss-mono fss-ctrl-full"
                   spellcheck="false"
                   autocomplete="off"
                   data-1p-ignore="true"
                   data-lpignore="true"
+                  data-bwignore="true"
                   placeholder="https://example.com/api/v1/client/subscribe?token=..."
                   @input="onUrlInput"
                   @keydown.enter.prevent
                 />
-                <span class="fss-field-hint">支持 Base64（V2rayN / Shadowrocket）、Clash / Mihomo YAML、明文节点列表与 XDRIVE JSON 订阅。</span>
               </div>
+            </div>
 
-              <div class="fss-field">
-                <label>下载策略</label>
-                <select v-model="form.download_policy" class="fss-select">
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">启用状态</div>
+              <div class="fss-kv-val">
+                <label class="fss-kv-check">
+                  <input v-model="form.enabled" type="checkbox" />
+                  <span>启用该订阅（参与「同步全部」与定时更新）</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="默认节点模式" hint-key="sub_mode" /></div>
+              <div class="fss-kv-val">
+                <select v-model="form.subscribe_mode" class="fss-select fss-ctrl-full" aria-label="默认节点模式">
+                  <option v-for="m in MAIN_MODE_OPTIONS" :key="m.value" :value="m.value">{{ m.label }}</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="下载策略" hint-key="sub_download_policy" /></div>
+              <div class="fss-kv-val">
+                <select v-model="form.download_policy" class="fss-select fss-ctrl-full" aria-label="下载策略">
                   <option v-for="o in SUBSCRIPTION_DOWNLOAD_POLICIES" :key="o.value" :value="o.value">{{ o.label }}</option>
                 </select>
               </div>
+            </div>
 
-              <div class="fss-field">
-                <label>User-Agent 模式</label>
-                <select v-model="form.ua_mode" class="fss-select">
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="User-Agent 模式" hint-key="sub_ua" /></div>
+              <div class="fss-kv-val">
+                <select v-model="form.ua_mode" class="fss-select fss-ctrl-full" aria-label="User-Agent 模式">
                   <option v-for="o in SUBSCRIPTION_UA_MODES" :key="o.value" :value="o.value">{{ o.label }}</option>
                 </select>
               </div>
+            </div>
 
-              <div v-if="form.ua_mode === 'fixed'" class="fss-field fss-col-2">
-                <label>UA 固定预设</label>
-                <select v-model="form.ua_preset" class="fss-select">
+            <div v-if="form.ua_mode === 'fixed'" class="fss-kv-row">
+              <div class="fss-kv-key">UA 固定预设</div>
+              <div class="fss-kv-val">
+                <select v-model="form.ua_preset" class="fss-select fss-ctrl-full" aria-label="UA 固定预设">
                   <option v-for="o in SUBSCRIPTION_UA_PRESETS" :key="o.value" :value="o.value">{{ o.label }}</option>
                 </select>
               </div>
+            </div>
 
-              <div v-if="form.ua_mode === 'custom'" class="fss-field fss-col-2">
-                <label>自定义 User-Agent 字符串</label>
+            <div v-if="form.ua_mode === 'custom'" class="fss-kv-row">
+              <div class="fss-kv-key">自定义 User-Agent</div>
+              <div class="fss-kv-val">
                 <input
                   v-model="form.ua_custom"
                   type="text"
-                  class="fss-input fss-mono"
+                  class="fss-input fss-mono fss-ctrl-full"
                   placeholder="例如：clash.meta / mihomo"
                   autocomplete="off"
                   data-1p-ignore="true"
                   data-lpignore="true"
+                  data-bwignore="true"
                 />
               </div>
+            </div>
 
-              <div class="fss-field fss-col-2">
-                <label><HintLabel text="排除关键词（英文逗号分隔，支持 POSIX 正则）" hint-key="sub_filter" /></label>
+            <!-- Band 2: Node Filtering & TLS Security -->
+            <div class="fss-kv-band">
+              <span class="fss-kv-band-left">节点筛选与 TLS 安全</span>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="排除关键词" hint-key="sub_filter" /></div>
+              <div class="fss-kv-val">
                 <input
                   v-model="form.exclude"
                   type="text"
-                  class="fss-input"
-                  placeholder="如：官网,流量,到期,倍率[3-9]|x[3-9]"
+                  class="fss-input fss-ctrl-full"
+                  placeholder="英文逗号分隔，如：官网,流量,到期,倍率[3-9]|x[3-9]"
                   autocomplete="off"
                   data-1p-ignore="true"
                   data-lpignore="true"
+                  data-bwignore="true"
                 />
               </div>
+            </div>
 
-              <div class="fss-field fss-col-2">
-                <label>包含关键词（留空不过滤）</label>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="包含关键词" hint-key="sub_filter" /></div>
+              <div class="fss-kv-val">
                 <input
                   v-model="form.include"
                   type="text"
-                  class="fss-input"
-                  placeholder="如：香港,新加坡,日本,^(HK|SG|JP)"
+                  class="fss-input fss-ctrl-full"
+                  placeholder="留空不过滤，如：香港,新加坡,日本,^(HK|SG|JP)"
                   autocomplete="off"
                   data-1p-ignore="true"
                   data-lpignore="true"
+                  data-bwignore="true"
                 />
               </div>
+            </div>
 
-              <!-- Security Flags -->
-              <div class="fss-field fss-col-2">
-                <label><HintLabel text="TLS 安全标志（二选一互斥）" hint-key="sub_security" /></label>
-                <div class="fss-sec-flags">
-                  <label class="fss-sec-flag-card">
-                    <input v-model="form.allow_insecure" type="checkbox" @change="toggleSecurityFlag('allow_insecure')" />
-                    <div>
-                      <strong>允许不安全</strong>
-                      <span>仅对 AnyTLS / TUIC 生效；新版 Xray-core 已移除 allowInsecure。</span>
-                    </div>
-                  </label>
-                  <label class="fss-sec-flag-card">
-                    <input v-model="form.force_secure" type="checkbox" @change="toggleSecurityFlag('force_secure')" />
-                    <div>
-                      <strong>强制安全</strong>
-                      <span>强制覆盖关闭跳过证书校验标记，即使订阅源开启了该选项。</span>
-                    </div>
-                  </label>
-                </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="允许不安全" hint-key="sub_security" /></div>
+              <div class="fss-kv-val">
+                <label class="fss-kv-check">
+                  <input v-model="form.allow_insecure" type="checkbox" @change="toggleSecurityFlag('allow_insecure')" />
+                  <span>允许跳过证书校验（仅 AnyTLS / TUIC 生效，与强制安全互斥）</span>
+                </label>
               </div>
+            </div>
 
-              <!-- Hy2 Defaults -->
-              <div class="fss-field fss-col-2">
-                <label>Hysteria2 订阅默认参数</label>
-                <div class="fss-hy2-row">
-                  <label class="fss-mini-field">
-                    <span>上行 (Mbps)</span>
-                    <input v-model="form.hy2_up" type="text" class="fss-input fss-num-sm" placeholder="自动" autocomplete="off" data-1p-ignore="true" />
-                  </label>
-                  <label class="fss-mini-field">
-                    <span>下行 (Mbps)</span>
-                    <input v-model="form.hy2_dl" type="text" class="fss-input fss-num-sm" placeholder="自动" autocomplete="off" data-1p-ignore="true" />
-                  </label>
-                  <label class="fss-mini-field">
-                    <span>TFO</span>
-                    <select v-model="form.hy2_tfo_switch" class="fss-select">
-                      <option v-for="o in SUBSCRIPTION_HY2_TFO_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-                    </select>
-                  </label>
-                  <label class="fss-mini-field">
-                    <span>拥塞控制</span>
-                    <select v-model="form.hy2_cg_opt" class="fss-select">
-                      <option v-for="o in SUBSCRIPTION_HY2_CG_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-                    </select>
-                  </label>
-                </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="强制安全" hint-key="sub_security" /></div>
+              <div class="fss-kv-val">
+                <label class="fss-kv-check">
+                  <input v-model="form.force_secure" type="checkbox" @change="toggleSecurityFlag('force_secure')" />
+                  <span>强制清除订阅源中的跳过证书校验标记，严格验签</span>
+                </label>
               </div>
+            </div>
 
-              <!-- Per-profile Schedule -->
-              <div class="fss-field fss-col-2">
-                <label class="fss-chk-inline-head">
+            <!-- Band 3: Hysteria2 Defaults -->
+            <div class="fss-kv-band">
+              <span class="fss-kv-band-left">Hysteria2 订阅默认参数</span>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="最大上行（Mbps）" hint-key="sub_hy2" /></div>
+              <div class="fss-kv-val">
+                <input
+                  v-model="form.hy2_up"
+                  type="text"
+                  class="fss-input fss-mono fss-ctrl-full"
+                  placeholder="留空表示自动 / 遵循订阅"
+                  autocomplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
+                />
+              </div>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">最大下行（Mbps）</div>
+              <div class="fss-kv-val">
+                <input
+                  v-model="form.hy2_dl"
+                  type="text"
+                  class="fss-input fss-mono fss-ctrl-full"
+                  placeholder="留空表示自动 / 遵循订阅"
+                  autocomplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
+                />
+              </div>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">TCP Fast Open (TFO)</div>
+              <div class="fss-kv-val">
+                <select v-model="form.hy2_tfo_switch" class="fss-select fss-ctrl-full" aria-label="Hysteria2 TFO">
+                  <option v-for="o in SUBSCRIPTION_HY2_TFO_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">拥塞控制算法</div>
+              <div class="fss-kv-val">
+                <select v-model="form.hy2_cg_opt" class="fss-select fss-ctrl-full" aria-label="Hysteria2 拥塞控制">
+                  <option v-for="o in SUBSCRIPTION_HY2_CG_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Band 4: Per-profile Schedule -->
+            <div class="fss-kv-band">
+              <span class="fss-kv-band-left">独立定时更新</span>
+            </div>
+
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">定时同步开关</div>
+              <div class="fss-kv-val">
+                <label class="fss-kv-check">
                   <input v-model="form.schedule_enabled" type="checkbox" />
                   <span>启用该订阅独立定时更新</span>
                 </label>
-                <div v-if="form.schedule_enabled" class="fss-sched-row">
-                  <select v-model="form.schedule_type" class="fss-select fss-w-auto">
+              </div>
+            </div>
+
+            <div v-if="form.schedule_enabled" class="fss-kv-row">
+              <div class="fss-kv-key">定时更新周期</div>
+              <div class="fss-kv-val">
+                <div class="fss-kv-ctrl fss-subed-sched">
+                  <select v-model="form.schedule_type" class="fss-select fss-sched-sel" aria-label="定时周期类型">
                     <option value="1">每天</option>
                     <option value="2">每周</option>
                     <option value="3">每月</option>
                     <option value="4">每隔</option>
                     <option value="5">自定义小时</option>
                   </select>
-                  <select v-if="showSchedWeek" v-model="form.schedule_week" class="fss-select fss-w-auto">
+                  <select v-if="showSchedWeek" v-model="form.schedule_week" class="fss-select fss-sched-sel" aria-label="星期">
                     <option v-for="w in [['1','周一'],['2','周二'],['3','周三'],['4','周四'],['5','周五'],['6','周六'],['7','周日']]" :key="w[0]" :value="w[0]">{{ w[1] }}</option>
                   </select>
-                  <select v-if="showSchedDay" v-model="form.schedule_day" class="fss-select fss-w-auto">
+                  <select v-if="showSchedDay" v-model="form.schedule_day" class="fss-select fss-sched-sel" aria-label="日期">
                     <option v-for="d in 31" :key="d" :value="String(d)">{{ d }} 日</option>
                   </select>
                   <template v-if="showSchedInterval">
-                    <select v-model="form.schedule_interval_value" class="fss-select fss-w-auto">
+                    <select v-model="form.schedule_interval_value" class="fss-select fss-sched-sel" aria-label="间隔数值">
                       <option v-for="v in 30" :key="v" :value="String(v)">{{ v }}</option>
                     </select>
-                    <select v-model="form.schedule_interval_unit" class="fss-select fss-w-auto">
+                    <select v-model="form.schedule_interval_unit" class="fss-select fss-sched-sel" aria-label="间隔单位">
                       <option value="1">分钟</option>
                       <option value="2">小时</option>
                       <option value="3">天</option>
@@ -318,16 +405,18 @@ function submit(syncAfter) {
                     v-if="showSchedCustom"
                     v-model="form.schedule_custom_hours"
                     type="text"
-                    class="fss-input fss-mono"
-                    style="width: 110px;"
+                    class="fss-input fss-mono fss-sched-custom"
                     placeholder="3,8,12"
+                    aria-label="自定义小时"
                     autocomplete="off"
                     data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
                   />
-                  <select v-if="showSchedHour" v-model="form.schedule_hour" class="fss-select fss-w-auto">
+                  <select v-if="showSchedHour" v-model="form.schedule_hour" class="fss-select fss-sched-sel" aria-label="小时">
                     <option v-for="h in 24" :key="h - 1" :value="String(h - 1)">{{ String(h - 1).padStart(2, '0') }} 时</option>
                   </select>
-                  <select v-if="showSchedMin" v-model="form.schedule_minute" class="fss-select fss-w-auto">
+                  <select v-if="showSchedMin" v-model="form.schedule_minute" class="fss-select fss-sched-sel" aria-label="分钟">
                     <option v-for="m in 60" :key="m - 1" :value="String(m - 1)">{{ String(m - 1).padStart(2, '0') }} 分</option>
                   </select>
                 </div>
@@ -354,30 +443,38 @@ function submit(syncAfter) {
 </template>
 
 <style scoped>
-.fss-modal-mask {
+.fss-subed-mask {
   position: fixed;
   inset: 0;
   z-index: 100028;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
 }
 .fss-subed-modal {
-  width: min(680px, 100%);
-  max-height: min(88vh, 690px);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(740px, calc(100vw - 24px));
+  max-height: min(90vh, calc(100vh - 24px));
   display: flex;
   flex-direction: column;
+  border-radius: var(--fss-radius);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  color: var(--fss-text);
+  box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
+  outline: none;
 }
 .fss-modal-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 11px 14px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  flex: none;
 }
 .fss-head-row {
   display: flex;
@@ -388,12 +485,13 @@ function submit(syncAfter) {
 .fss-subed-body {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 12px 14px;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 0;
 }
 .fss-err-banner {
+  margin: 10px 14px;
   padding: 8px 10px;
   border-radius: var(--fss-radius-sm);
   background: var(--fss-block-soft);
@@ -401,104 +499,44 @@ function submit(syncAfter) {
   color: var(--fss-block-text);
   font-size: 12px;
 }
-.fss-subed-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-}
-@media (max-width: 580px) {
-  .fss-subed-grid { grid-template-columns: 1fr; }
-  .fss-col-2 { grid-column: auto !important; }
-}
-.fss-col-2 { grid-column: span 2; }
-.fss-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.fss-field > label {
-  font-size: 12px;
-  color: var(--fss-text-2);
-  font-weight: 500;
-}
-.fss-field-hint {
-  font-size: 11px;
-  color: var(--fss-text-3);
-}
-.fss-inline-pair {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.fss-chk-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.fss-sec-flags {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-@media (max-width: 540px) {
-  .fss-sec-flags { grid-template-columns: 1fr; }
-}
-.fss-sec-flag-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 8px 10px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
-  cursor: pointer;
-}
-.fss-sec-flag-card input { margin-top: 2px; flex: none; }
-.fss-sec-flag-card strong { display: block; font-size: 12px; color: var(--fss-text); }
-.fss-sec-flag-card span { display: block; font-size: 11px; color: var(--fss-text-3); line-height: 1.4; margin-top: 2px; }
 
-.fss-hy2-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+/* Modal form controls stretch full-width inside right column (matching NodeEditorModal) */
+.fss-subed-modal .fss-ctrl-full {
+  field-sizing: fixed;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
-@media (max-width: 580px) {
-  .fss-hy2-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-.fss-mini-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 11px;
-  color: var(--fss-text-3);
-}
-.fss-num-sm { width: 100%; }
 
-.fss-chk-inline-head {
+.fss-kv-check {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 26px;
+  font-size: 12.5px;
+  color: var(--fss-text);
   cursor: pointer;
+  user-select: none;
 }
-.fss-sched-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.fss-kv-check input {
+  margin: 0;
+  flex: none;
+}
+
+.fss-subed-sched {
   gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
 }
-.fss-w-auto { width: auto; min-width: 78px; }
+.fss-sched-sel {
+  width: auto;
+  field-sizing: content;
+  min-width: 64px;
+  max-width: 100%;
+  padding-right: 26px;
+}
+.fss-sched-custom {
+  width: 120px;
+  max-width: 100%;
+}
 
 .fss-modal-foot {
   display: flex;
@@ -507,6 +545,11 @@ function submit(syncAfter) {
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  flex: none;
 }
-.fss-foot-right { display: flex; gap: 8px; }
+.fss-foot-right {
+  display: flex;
+  gap: 8px;
+}
 </style>
