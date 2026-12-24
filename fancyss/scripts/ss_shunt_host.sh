@@ -54,7 +54,7 @@ host_settings_sig() (
 	awk -F= -v d="$dir" '
 		$1 == "ss_basic_enable" {has_enable=1}
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
-		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|version_web|internet6_flag))$/ {next}
+		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
 		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
 		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip)|ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts))$/ {print > (d "/catalog"); next}
 		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$)/ {print > (d "/dns"); next}

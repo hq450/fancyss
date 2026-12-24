@@ -114,6 +114,11 @@ widthSel.addEventListener('change', () => {
   stage.style.width = widthSel.value;
 });
 if (heroBgSel) {
+  window.__FSS_PREVIEW_SET_HERO_THEME__ = (next) => {
+    const val = next === 'radar' || next === 'none' ? next : 'globe';
+    shellState.uptime.heroTheme = val;
+    heroBgSel.value = val;
+  };
   heroBgSel.addEventListener('change', () => {
     shellState.uptime.heroTheme = heroBgSel.value || 'globe';
   });

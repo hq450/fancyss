@@ -567,6 +567,16 @@
   border-color: var(--fss-direct);
   color: #ffffff;
 }
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn--danger {
+  background: var(--fss-block-soft);
+  border-color: var(--fss-block-border);
+  color: var(--fss-block-text);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn--danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: var(--fss-block);
+  color: #ffffff;
+}
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn--sm {
   height: 23px;
   padding: 0 8px;

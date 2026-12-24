@@ -328,7 +328,7 @@ test('AddonsApp omits redundant card/noserver toggles, jumps to Nodes on row cha
   assert(!addonsSrc.includes('节点管理使用卡片视图'), 'AddonsApp must not duplicate card view toggle');
   assert(!addonsSrc.includes('节点管理隐藏服务器地址'), 'AddonsApp must not duplicate hideServer toggle');
   assert(addonsSrc.includes('节点列表最大显示行数'), 'AddonsApp must keep max row setting');
-  assert(addonsSrc.includes('switchToNodesTab'), 'AddonsApp must jump to Nodes tab after changing row count');
+  assert(addonsSrc.includes("if (key === 'row' || (key === 'defaultNodesTab' && value))") && addonsSrc.includes('switchToNodesTab'), 'AddonsApp must jump to Nodes tab after changing row count or enabling defaultNodesTab');
 
   const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
   assert(nodesSrc.includes('tableTargetRows'), 'NodesApp must bind table height to ss_basic_row maxRows');
@@ -429,6 +429,42 @@ test('TODO-2 unifies DnsSettingsApp into a single Form-B KV card and aligns all 
   assert(overlaySrc.includes('usePluginModalPosition') && overlaySrc.includes('hotCardStyle') && overlaySrc.includes('.fss-hot-backdrop.is-busy') && overlaySrc.includes('backdrop-filter: blur('), 'GlobalOverlays hot-reload card must center within plugin body and apply Gaussian blur backdrop');
   const adminJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-admin.js'), 'utf8');
   assert(adminJs.includes('elapsedMs: elapsedMs') && adminJs.includes('finish(true)'), 'ss-admin.js must pass real elapsedMs and preserve hot toast transition without resetting timer to <1s');
+});
+
+// 10. TODO-3: Unified Form-B KV layout for AddonsApp
+test('TODO-3 unifies AddonsApp into a single Form-B KV card with Scheme 3 buttons and complete hints', () => {
+  const addonsSrc = fs.readFileSync(path.join(websDir, 'src/components/AddonsApp.vue'), 'utf8');
+  assert(!addonsSrc.includes('class="fss-topbar"'), 'AddonsApp must omit redundant fss-topbar');
+  assert(!addonsSrc.includes('fss-page-card') && !addonsSrc.includes('fss-export-grid') && !addonsSrc.includes('fss-pref-grid') && !addonsSrc.includes('fss-toggles-grid') && !addonsSrc.includes('fss-acc-savebar'), 'AddonsApp must replace fragmented cards and multi-column grids with a single Form-B KV card');
+  assert(addonsSrc.includes('class="fss-kv-card"') && addonsSrc.includes('class="fss-kv-band"') && addonsSrc.includes('class="fss-kv-row"') && addonsSrc.includes('class="fss-kv-foot"') && addonsSrc.includes('fss-form-btn') && addonsSrc.includes('fss-form-btn--danger') && addonsSrc.includes('fss-ctrl-auto'), 'AddonsApp must use Form-B KV primitives, Scheme 3 form buttons, and adaptive selects');
+
+  const tokens = fs.readFileSync(path.join(websDir, 'src/styles/tokens.css'), 'utf8');
+  assert(tokens.includes('.fss-form-btn--danger'), 'tokens.css must define .fss-form-btn--danger');
+
+  for (const hk of [
+    'addons_backup',
+    'addons_restore',
+    'addons_reset',
+    'addons_reboot',
+    'addons_node_rows',
+    'addons_default_nodes_tab',
+    'addons_hero_theme',
+    'addons_proxy_ipv6',
+    'addons_node_ipv4_only',
+    'addons_proxy_newb',
+    'addons_nonetcheck',
+    'addons_nochnipcheck',
+    'addons_nofrnipcheck',
+  ]) {
+    assert(addonsSrc.includes(`hint-key="${hk}"`), `AddonsApp must attach hint-key="${hk}"`);
+    assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
+  }
+  assert(addonsSrc.includes('ss_basic_hero_theme') && addonsSrc.includes('旋转星球') && addonsSrc.includes('战术雷达'), 'AddonsApp must expose live hero backdrop theme selector');
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes('ss_basic_hero_theme') && hostSrc.includes('normalizeHeroTheme'), 'host.js must hydrate and instantly apply ss_basic_hero_theme');
+  const hostSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_host.sh'), 'utf8');
+  const partialSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_partial_apply.sh'), 'utf8');
+  assert(hostSh.includes('|hero_theme|') && partialSh.includes('|hero_theme|'), 'Backend signature filters must exclude UI-only ss_basic_hero_theme');
 });
 
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

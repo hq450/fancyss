@@ -248,7 +248,7 @@ let _cfgErrCacheObj = {};
 const ALL_SS_INPUT_KEYS = [
   'ss_basic_mode', 'ss_failover_s1', 'ss_failover_s2_1', 'ss_failover_s2_2', 'ss_failover_s3_1',
   'ss_failover_s3_2', 'ss_failover_s4_1', 'ss_failover_s4_2', 'ss_failover_s4_3', 'ss_failover_s5',
-  'ss_basic_interval', 'ss_basic_row', 'ss_basic_dns_plan',
+  'ss_basic_interval', 'ss_basic_row', 'ss_basic_hero_theme', 'ss_basic_dns_plan',
   'ss_basic_chng_china_net_1_typ', 'ss_basic_chng_china_udp_1_opt', 'ss_basic_chng_china_udp_1_usr',
   'ss_basic_chng_china_tcp_1_opt', 'ss_basic_chng_china_tcp_1_usr', 'ss_basic_chng_china_dot_1_opt', 'ss_basic_chng_china_dot_1_usr',
   'ss_basic_chng_china_net_2_typ', 'ss_basic_chng_china_udp_2_opt', 'ss_basic_chng_china_udp_2_usr',
@@ -1108,6 +1108,7 @@ function syncShellFromDb() {
   shellState.latencySettings.cruOpts = String(db_ss.ss_basic_lt_cru_opts || '0');
   shellState.latencySettings.cruTime = String(db_ss.ss_basic_lt_cru_time || '15');
   shellState.latencySettings.webTime = String(db_ss.ss_basic_lt_web_time || '30');
+  shellState.uptime.heroTheme = normalizeHeroTheme(db_ss.ss_basic_hero_theme);
   shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
   if (!shellState.userSwitchedTab && !shellState.ready) {
     shellState.activeTab = db_ss.ss_basic_tablet === '1' ? 1 : 0;
@@ -1127,6 +1128,11 @@ export function syncUptimeSeconds(seconds, atMs) {
     shellState.uptime.baseSeconds = Math.floor(n);
     shellState.uptime.syncedAtMs = Number(atMs) || Date.now();
   }
+}
+
+function normalizeHeroTheme(val) {
+  const s = String(val || 'globe').trim();
+  return s === 'radar' || s === 'none' ? s : 'globe';
 }
 
 function syncUptimeFromSources() {
@@ -4969,6 +4975,7 @@ function buildPagesHostBridge() {
           nodeCards: db_ss.ss_basic_node_cards !== '0',
           defaultNodesTab: db_ss.ss_basic_tablet === '1',
           hideServer: db_ss.ss_basic_noserver === '1',
+          heroTheme: normalizeHeroTheme(db_ss.ss_basic_hero_theme),
         },
         behavior: {
           proxyIpv6: db_ss.ss_basic_proxy_ipv6 === '1',
@@ -5042,10 +5049,13 @@ function buildPagesHostBridge() {
     },
     saveAddonsUiPref(dbusKey, val) {
       return new Promise((resolve) => {
-        const allowed = { ss_basic_row: 1, ss_basic_node_cards: 1, ss_basic_tablet: 1, ss_basic_noserver: 1 };
+        const allowed = { ss_basic_row: 1, ss_basic_node_cards: 1, ss_basic_tablet: 1, ss_basic_noserver: 1, ss_basic_hero_theme: 1 };
         if (!allowed[dbusKey]) return resolve({ ok: false, message: '不支持的配置项' });
-        const strVal = String(val == null ? '' : val);
+        const strVal = dbusKey === 'ss_basic_hero_theme' ? normalizeHeroTheme(val) : String(val == null ? '' : val);
         db_ss[dbusKey] = strVal;
+        if (dbusKey === 'ss_basic_hero_theme') {
+          shellState.uptime.heroTheme = strVal;
+        }
         const $ = jq();
         const id = Math.floor(Math.random() * 100000000);
         $.ajax({

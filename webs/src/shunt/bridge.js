@@ -527,6 +527,7 @@ export function createMockBridge(options = {}) {
     nodeCards: true,
     defaultNodesTab: false,
     hideServer: false,
+    heroTheme: 'globe',
   };
   let mockWebtest = { batchRunning: false, batchStopPending: false, batchGroupKey: '', batchGroupLabel: '', singleRunning: false, singleNodeId: '', finishTs: String(Math.floor(Date.now() / 1000) - 95) };
   let mockWebtestTimer = null;
@@ -1719,6 +1720,13 @@ export function createMockBridge(options = {}) {
           if (dbusKey === 'ss_basic_node_cards') mockUiPrefs.nodeCards = String(val) === '1';
           if (dbusKey === 'ss_basic_tablet') mockUiPrefs.defaultNodesTab = String(val) === '1';
           if (dbusKey === 'ss_basic_noserver') mockUiPrefs.hideServer = String(val) === '1';
+          if (dbusKey === 'ss_basic_hero_theme') {
+            const nextTheme = val === 'radar' || val === 'none' ? val : 'globe';
+            mockUiPrefs.heroTheme = nextTheme;
+            if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SET_HERO_THEME__ === 'function') {
+              window.__FSS_PREVIEW_SET_HERO_THEME__(nextTheme);
+            }
+          }
           await delay(80);
           emit();
           return { ok: true };
