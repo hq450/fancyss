@@ -2,6 +2,19 @@
 // Keeps only high-value operational hints with up-to-date Xray/fancyss 3.7.0 semantics.
 
 export const HINTS = {
+  main_node: {
+    title: '当前主节点说明',
+    badge: '全局核心出口',
+    lead: '主节点是插件默认的「主代理通道」，在不同工作模式下承担以下核心职责：',
+    points: [
+      { label: '非 Xray 分流模式', text: '在 GFWList / 大陆白名单 / 游戏 / 全局 / 回国模式下，主节点就是唯一的代理出口，所有需代理的流量均经此节点转发。' },
+      { label: 'Xray 分流模式默认兜底', text: '在「大陆白名单引流」或「全局引流」下，未命中自定义精细分流规则的海外流量，会默认交由主节点兜底出站。' },
+      { label: '全局黑名单隐式转发', text: '列入全局域名/IP 黑名单的流量，以及需要隐式接管的海外目标，优先经由主节点通道出口。' },
+      { label: '可信 DNS 代理通道', text: '插件防 DNS 污染时向海外可信 DNS 发起的解析查询，固定通过主节点隧道发出，保障域名解析不泄露、不被污染。' },
+    ],
+    tip: '新手建议：优先挑选稳定、低延迟的节点作为主节点；若在「节点分组」中开启了全局主出口接管，主节点将自动由该分组执行容灾与优选。',
+  },
+
   mode: {
     title: '代理模式说明',
     badge: '核心路由机制',
@@ -17,7 +30,7 @@ export const HINTS = {
         ['回国模式', '海外访问国内服务', '仅适合身处海外的用户经中转访问国内音视频；海外 DNS 需保持直连。'],
       ],
     },
-    tip: '提示：无论主节点选择哪种模式，在「高级分流」中都可以为任意指定设备单独配置 Xray 精细分流或内核直控规则。',
+    tip: '提示：切换主节点或代理模式支持秒级零重启热切；无论主节点选择哪种模式，在「高级分流」中都可以为任意指定设备单独配置 Xray 精细分流或内核直控规则。',
   },
 
   use_json: {
@@ -110,6 +123,7 @@ export const HINTS = {
       { label: 'SNI（serverName）', text: 'TLS 握手目标域名，通常与服务端证书域名一致；套 CDN 或中转时与服务器 IP 分离填写。' },
       { label: 'uTLS 指纹（fingerprint）', text: '模拟真实浏览器（如 chrome / firefox / safari / randomized）的 TLS 握手特征，降低被特征识别风险。' },
       { label: 'ALPN', text: '应用层协议协商（h3 / h2 / http/1.1），一般留空自动协商，除非服务端明确要求指定。' },
+      { label: 'XDRIVE 说明', text: '使用 xdrive 对象存储传输时，底层传输安全固定关闭或由存储服务 HTTPS 自行承载。' },
     ],
   },
 

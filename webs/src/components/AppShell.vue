@@ -1041,45 +1041,64 @@ onBeforeUnmount(() => {
   filter: brightness(1.12);
 }
 
-/* 4. 9-Tab Navigation Bar */
+/* 4. 9-Tab Navigation Bar — Scheme A2: Card-Free Radial Spotlight Underline */
 .fss-shell-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  padding: 5px 6px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
+  gap: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0;
+  margin-top: 2px;
+  border: 0;
+  border-bottom: 1px solid var(--fss-border-strong);
+  border-radius: 0;
+  background: transparent;
+}
+.fss-shell-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .fss-shell-tab {
-  flex: 1 1 auto;
-  min-width: 68px;
-  height: 31px;
-  padding: 0 10px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid transparent;
+  position: relative;
+  flex: 1 0 auto;
+  min-width: 64px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 0;
+  border: 0;
   background: transparent;
-  color: var(--fss-text-2);
+  color: var(--fss-text-3);
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 
 .fss-shell-tab:hover {
-  background: var(--fss-brand-soft);
+  background: radial-gradient(ellipse 70% 80% at 50% 100%, rgba(255, 255, 255, 0.06), transparent 72%);
   color: var(--fss-text);
 }
 
 .fss-shell-tab.is-active {
-  background: var(--fss-primary-bg);
-  border-color: var(--fss-primary-border);
-  color: var(--fss-primary-fg);
-  font-weight: 600;
+  background: radial-gradient(ellipse 80% 95% at 50% 100%, rgba(var(--fss-brand-rgb), 0.24), transparent 72%);
+  color: var(--fss-brand-text);
+  font-weight: 700;
+}
+
+.fss-shell-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, var(--fss-brand) 22%, var(--fss-brand) 78%, transparent 100%);
+  box-shadow: 0 -1px 10px rgba(var(--fss-brand-rgb), 0.70);
+  pointer-events: none;
 }
 
 /* 5. Tab Viewport */
@@ -1126,9 +1145,10 @@ onBeforeUnmount(() => {
     font-size: 18px;
   }
   .fss-shell-tab {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
+    height: 34px;
     font-size: 12px;
-    padding: 0 9px;
+    padding: 0 10px;
   }
 }
 

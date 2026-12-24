@@ -335,4 +335,41 @@ test('AddonsApp omits redundant card/noserver toggles, jumps to Nodes on row cha
   assert(hostSrc.includes('maxRows:'), 'host.js getNodesState must expose maxRows from ss_basic_row');
 });
 
+// 8. TODO-1: A2 spotlight underline tabs + unified left-aligned KV form baseline
+test('TODO-1 applies A2 underline tabs and unified Form-B KV layout to AccountSettings, NodeProtocolForm, and NodeEditorModal', () => {
+  const tokens = fs.readFileSync(path.join(websDir, 'src/styles/tokens.css'), 'utf8');
+  assert.equal((tokens.match(/--fss-brand-rgb:/g) || []).length, 4, 'All 4 skins must define --fss-brand-rgb');
+  assert(tokens.includes('background: rgba(var(--fss-brand-rgb), 0.13)') && tokens.includes('border: 1px solid rgba(var(--fss-brand-rgb), 0.34)'), 'tokens.css must apply Scheme 3 soft-tinted brand button styling to .fss-form-btn');
+  assert(tokens.includes('.fss-kv-card') && tokens.includes('.fss-kv-band') && tokens.includes('.fss-kv-row') && tokens.includes('.fss-ctrl-auto') && tokens.includes('.fss-form-btn') && tokens.includes('min-width: 164px') && tokens.includes('field-sizing: content'), 'tokens.css must define shared Form-B KV primitives, 164px adaptive sizing, and themed form buttons');
+  assert(!/\[data-fss-skin="ROG"\][^\n]*\.fss-shell-tabs/.test(tokens), 'ROG reticle rule must not box .fss-shell-tabs');
+
+  const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
+  assert(shellSrc.includes('radial-gradient(ellipse 80% 95% at 50% 100%'), 'AppShell tabs must use Scheme A2 radial spotlight');
+
+  const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
+  assert(!accSrc.includes('class="fss-topbar"'), 'AccountSettingsApp must remove redundant fss-topbar');
+  assert(!accSrc.includes('<span>添加节点</span>'), 'AccountSettingsApp band must omit + 添加节点 button');
+  assert(!accSrc.includes('fss-acc-filter'), 'AccountSettingsApp must remove quick filter input next to main node select');
+  assert(!accSrc.includes('fss-acc-mode-note'), 'AccountSettingsApp must not render right-side mode helper text');
+  assert(accSrc.includes('hint-key="main_node"'), 'AccountSettingsApp must attach main_node hint to 当前主节点');
+  assert.ok(getHintContent('main_node')?.title, 'hints.js must define main_node hint');
+  assert(accSrc.includes('fss-kv-card') && accSrc.includes('fss-kv-band') && accSrc.includes('fss-kv-row') && accSrc.includes('fss-ctrl-auto'), 'AccountSettingsApp must use unified Form-B KV card with adaptive auto controls');
+
+  const npfSrc = fs.readFileSync(path.join(websDir, 'src/components/NodeProtocolForm.vue'), 'utf8');
+  assert(!npfSrc.includes('fss-npf-grid'), 'NodeProtocolForm must replace 2-col grid with vertical KV rows');
+  assert(!npfSrc.includes('fss-npf-hint'), 'NodeProtocolForm must keep explanations in hints rather than right of inputs');
+  assert(!npfSrc.includes('更新 Xray 核心'), 'NodeProtocolForm must remove 更新 Xray 核心 button');
+  assert(!npfSrc.includes('连接与证书选项'), 'NodeProtocolForm must keep TFO and AllowInsecure in separate rows');
+  assert(npfSrc.includes('v-model="form.tuic_json"') && npfSrc.includes(':rows="tuicJsonRows"') && npfSrc.includes('Math.min(20, Math.max(16,'), 'TUIC JSON editor must default to 16 rows and grow up to 20 rows dynamically');
+  const jceSrc = fs.readFileSync(path.join(websDir, 'src/components/JsonCodeEditor.vue'), 'utf8');
+  assert(jceSrc.includes('max-height: 520px'), 'JsonCodeEditor max-height must accommodate 20 visible lines without clipping');
+  assert(npfSrc.includes('fss-form-btn') && npfSrc.includes('fss-chain-topo') && npfSrc.includes('fss-ctrl-auto') && npfSrc.includes('最大上行（Mbps）'), 'NodeProtocolForm must use themed form buttons, vertical 4-hop chain topology, 164px auto controls, and left-label units');
+  assert(npfSrc.indexOf('class="fss-npf-warn"') > npfSrc.indexOf('class="fss-chain-topo"'), 'Bad-config warning panel must sit below all form rows');
+
+  const neSrc = fs.readFileSync(path.join(websDir, 'src/components/NodeEditorModal.vue'), 'utf8');
+  assert(!neSrc.includes('fss-ne-common-grid'), 'NodeEditorModal must replace 2-col common grid with vertical KV rows');
+  assert(!neSrc.includes('--fss-kv-label-w: 168px'), 'NodeEditorModal must inherit unified --fss-kv-label-w split from AccountSettings');
+  assert(neSrc.includes('fss-kv-row') && neSrc.includes('updateModalPosition') && neSrc.includes('.fss-shell-viewport') && neSrc.includes('field-sizing: fixed'), 'NodeEditorModal must align width/position with plugin viewport and stretch modal form controls full-width');
+});
+
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

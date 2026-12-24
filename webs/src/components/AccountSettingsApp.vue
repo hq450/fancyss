@@ -53,7 +53,6 @@ const selectedNodeId = ref('');
 const selectedMode = ref('7');
 const form = ref(createEmptyNodeForm('shadowsocks'));
 const formDirty = ref(false);
-const nodeFilter = ref('');
 const errorMsg = ref('');
 const applying = ref(false);
 let baselineSignature = '';
@@ -84,16 +83,22 @@ const activeMainGroup = computed(() => {
 // Grouped node options built from live nodesHostSnapshot (0 extra requests)
 const nodeOptionGroups = computed(() => {
   const sections = nodesHostSnapshot.value?.sections || [];
-  const q = nodeFilter.value.trim().toLowerCase();
   const out = [];
   for (const sec of sections) {
-    const items = (sec.nodes || []).filter((n) => {
-      if (!q) return true;
-      return `${n.name} ${n.typeLabel} ${sec.label} #${n.id}`.toLowerCase().includes(q);
-    });
+    const items = sec.nodes || [];
     if (items.length) out.push({ label: sec.label, items });
   }
   return out;
+});
+
+const selectedNodeLatency = computed(() => {
+  const sid = String(selectedNodeId.value || '');
+  if (!sid) return '';
+  for (const sec of nodesHostSnapshot.value?.sections || []) {
+    const found = (sec.nodes || []).find((n) => String(n.id) === sid);
+    if (found) return String(found.latency || '');
+  }
+  return '';
 });
 
 const totalNodeCount = computed(() =>
@@ -234,34 +239,6 @@ function formatNodeOptLabel(n) {
 
 <template>
   <div class="fss-adv-shunt fss-acc-page" :data-fss-skin="skin">
-    <!-- Top Header -->
-    <header class="fss-topbar">
-      <div class="fss-topbar-left">
-        <div class="fss-topbar-title">
-          <h2 class="fss-title-text">帐号设置</h2>
-          <span v-if="totalNodeCount > 0" class="fss-badge fss-badge--proxy">{{ currentProtocolMeta.fullLabel }}</span>
-          <span class="fss-status-pill" :class="pluginEnabled ? 'is-direct' : 'is-muted'">
-            <span class="fss-status-dot" />
-            <span>{{ pluginEnabled ? '服务已开启' : '插件已停用' }}</span>
-          </span>
-        </div>
-        <div class="fss-topbar-meta">
-          <span>快捷切换主节点与代理模式，并在下方直接微调当前节点参数</span>
-        </div>
-      </div>
-
-      <div class="fss-topbar-actions">
-        <button type="button" class="fss-btn fss-btn--sm" @click="host?.switchToNodesTab?.()">
-          <FssIcon name="list" size="sm" />
-          <span>节点管理</span>
-        </button>
-        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddNodeModal()">
-          <FssIcon name="plus" size="sm" />
-          <span>添加节点</span>
-        </button>
-      </div>
-    </header>
-
     <!-- Node Group Main-Exit Takeover Banner -->
     <div v-if="activeMainGroup" class="fss-acc-grp-banner">
       <div>
@@ -281,51 +258,60 @@ function formatNodeOptLabel(n) {
       </div>
     </section>
 
-    <template v-else>
-      <!-- Core Node & Mode Selection Card -->
-      <section class="fss-acc-card">
-        <div class="fss-acc-core-grid">
-          <div class="fss-acc-field">
-            <div class="fss-acc-lbl-row">
-              <span class="fss-acc-lbl">当前主节点</span>
-              <input
-                v-if="totalNodeCount > 12"
-                v-model="nodeFilter"
-                type="text"
-                class="fss-input fss-acc-filter"
-                placeholder="快速过滤下拉列表..."
-                autocomplete="off"
-                data-1p-ignore="true"
-                data-lpignore="true"
-                aria-label="过滤节点"
-              />
-            </div>
-            <div class="fss-acc-node-row">
-              <select v-model="selectedNodeId" class="fss-select fss-acc-node-sel" aria-label="选择当前主节点" @change="onNodeDropdownChange">
-                <optgroup v-for="grp in nodeOptionGroups" :key="grp.label" :label="`${grp.label} (${grp.items.length})`">
-                  <option v-for="n in grp.items" :key="n.id" :value="n.id">{{ formatNodeOptLabel(n) }}</option>
-                </optgroup>
-              </select>
-              <button
-                type="button"
-                class="fss-btn fss-btn--xs"
-                title="分享链接 / 二维码"
-                aria-label="分享二维码"
-                @click="handleOpenQr(selectedNodeId)"
-              ><FssIcon name="qr" size="xs" /></button>
-              <button
-                type="button"
-                class="fss-btn fss-btn--xs"
-                title="在弹窗中编辑（含别名）"
-                aria-label="编辑节点"
-                @click="openEditNodeModal(selectedNodeId)"
-              ><FssIcon name="edit" size="xs" /></button>
-            </div>
-          </div>
+    <!-- Unified Single Account + Protocol Settings Card (Scheme B: Left-aligned, Hairline V-Line, Subtle Dark Left Tint, Brand Section Bands) -->
+    <section v-else class="fss-kv-card fss-acc-card">
+      <div class="fss-kv-band">
+        <div class="fss-kv-band-left">
+          <span>主节点与代理模式</span>
+          <span class="fss-badge fss-badge--proxy">{{ currentProtocolMeta.fullLabel }}</span>
+          <span class="fss-badge fss-badge--muted fss-mono" :title="`序号 ${displayIdx(selectedNodeId)} (内部 ID #${selectedNodeId})`">#{{ displayIdx(selectedNodeId) }}</span>
+          <span v-if="formDirty" class="fss-badge fss-badge--warn">参数已改动</span>
+        </div>
+        <div class="fss-kv-band-right">
+          <button type="button" class="fss-btn fss-btn--xs fss-btn--ghost" @click="host?.switchToNodesTab?.()">
+            <FssIcon name="list" size="xs" />
+            <span>节点管理</span>
+          </button>
+        </div>
+      </div>
 
-          <div class="fss-acc-field">
-            <span class="fss-acc-lbl"><HintLabel text="代理模式" hint-key="mode" /></span>
-            <select v-model="selectedMode" class="fss-select" aria-label="选择代理模式" @change="onModeDropdownChange">
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="当前主节点" hint-key="main_node" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-acc-node-line">
+            <select
+              v-model="selectedNodeId"
+              class="fss-select fss-ctrl-auto fss-acc-node-sel"
+              aria-label="选择当前主节点"
+              @change="onNodeDropdownChange"
+            >
+              <optgroup v-for="grp in nodeOptionGroups" :key="grp.label" :label="`${grp.label} (${grp.items.length})`">
+                <option v-for="n in grp.items" :key="n.id" :value="n.id">{{ formatNodeOptLabel(n) }}</option>
+              </optgroup>
+            </select>
+            <button
+              type="button"
+              class="fss-btn fss-btn--xs fss-acc-act-btn"
+              title="分享链接 / 二维码"
+              aria-label="分享二维码"
+              @click="handleOpenQr(selectedNodeId)"
+            ><FssIcon name="qr" size="xs" /></button>
+            <button
+              type="button"
+              class="fss-btn fss-btn--xs fss-acc-act-btn"
+              title="在弹窗中编辑（含别名）"
+              aria-label="编辑节点"
+              @click="openEditNodeModal(selectedNodeId)"
+            ><FssIcon name="edit" size="xs" /></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="代理模式" hint-key="mode" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select v-model="selectedMode" class="fss-select fss-ctrl-auto" aria-label="选择代理模式" @change="onModeDropdownChange">
               <option
                 v-for="opt in MAIN_MODE_OPTIONS"
                 :key="opt.value"
@@ -337,34 +323,22 @@ function formatNodeOptLabel(n) {
             </select>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- Shared Protocol Form Card -->
-      <section class="fss-acc-card">
-        <div class="fss-acc-card-head">
-          <div class="fss-acc-card-title">
-            <span class="fss-acc-dot" />
-            <strong>{{ form.name || `节点 #${displayIdx(selectedNodeId)}` }}</strong>
-            <span class="fss-badge fss-badge--muted fss-mono" :title="`序号 ${displayIdx(selectedNodeId)} (内部 ID #${selectedNodeId})`">#{{ displayIdx(selectedNodeId) }}</span>
-            <span v-if="formDirty" class="fss-badge fss-badge--warn">参数已改动</span>
-          </div>
-        </div>
-
-        <NodeProtocolForm
-          :form="form"
-          context="account"
-          :chain-candidates="chainCandidates"
-          :cfg-err="cfgErr"
-          :can-update-xray="Boolean(host?.updateXrayBinary)"
-          @dirty="onFormDirty"
-          @update-xray="host?.updateXrayBinary?.()"
-        />
-      </section>
+      <!-- Shared 11-Protocol Parameter Form (seamlessly shares vertical key-value rail) -->
+      <NodeProtocolForm
+        :form="form"
+        context="account"
+        :chain-candidates="chainCandidates"
+        :chain-latency="selectedNodeLatency"
+        :cfg-err="cfgErr"
+        @dirty="onFormDirty"
+      />
 
       <div v-if="errorMsg" class="fss-acc-err" role="alert">❌ {{ errorMsg }}</div>
 
-      <!-- Sticky Apply Footer -->
-      <div class="fss-acc-savebar" :class="{ 'is-dirty': hasAnyEdit }">
+      <!-- Integrated Card Footer Savebar (sticks when dirty) -->
+      <footer class="fss-kv-foot" :class="{ 'is-dirty': hasAnyEdit }">
         <div class="fss-acc-save-info">
           <template v-if="hasAnyEdit">
             <span>⚠️ 检测到{{ formDirty ? '节点参数' : '主节点/模式' }}已变更，点击右侧按钮保存并应用（支持秒级零重启热切）。</span>
@@ -381,8 +355,8 @@ function formatNodeOptLabel(n) {
             {{ applying ? '正在应用...' : '保存&amp;应用' }}
           </button>
         </div>
-      </div>
-    </template>
+      </footer>
+    </section>
   </div>
 </template>
 
@@ -395,38 +369,6 @@ function formatNodeOptLabel(n) {
   border: none;
   background: transparent;
 }
-
-.fss-topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
-}
-.fss-topbar-left { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.fss-topbar-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fss-title-text { margin: 0; font-size: 15px; font-weight: 700; color: var(--fss-text); }
-.fss-topbar-meta { font-size: 11.5px; color: var(--fss-text-3); }
-.fss-topbar-actions { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-
-.fss-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: var(--fss-radius-pill);
-  font-size: 11px;
-  font-weight: 600;
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface-2);
-  color: var(--fss-text-3);
-}
-.fss-status-pill.is-direct { border-color: var(--fss-direct-border); background: var(--fss-direct-soft); color: var(--fss-direct-text); }
-.fss-status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 .fss-acc-grp-banner {
   display: flex;
@@ -459,41 +401,25 @@ function formatNodeOptLabel(n) {
 .fss-acc-empty p { margin: 0; font-size: 12px; color: var(--fss-text-2); max-width: 460px; }
 .fss-acc-empty-ops { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 
-.fss-acc-card {
-  padding: 12px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.fss-acc-core-grid {
-  display: grid;
-  grid-template-columns: 1.6fr 1fr;
-  gap: 10px 14px;
-  align-items: end;
-}
-.fss-acc-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.fss-acc-field .fss-select { width: 100%; }
-.fss-acc-lbl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.fss-acc-lbl { font-size: 11.5px; font-weight: 600; color: var(--fss-text-2); }
-.fss-acc-filter { height: 24px !important; max-width: 170px; font-size: 11px !important; }
-.fss-acc-node-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.fss-acc-node-sel { flex: 1; min-width: 0; }
-
-.fss-acc-card-head {
+.fss-acc-node-line {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--fss-border);
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  flex-wrap: nowrap;
 }
-.fss-acc-card-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 13px; }
-.fss-acc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fss-brand); }
+.fss-acc-node-sel {
+  flex: 0 1 auto;
+  min-width: 164px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fss-acc-act-btn { flex: none; }
 
 .fss-acc-err {
+  margin: 10px 14px;
   padding: 8px 11px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-block-border);
@@ -502,26 +428,15 @@ function formatNodeOptLabel(n) {
   font-size: 12px;
 }
 
-.fss-acc-savebar {
-  position: sticky;
-  bottom: 8px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 9px 12px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-modal-bg);
-  box-shadow: var(--fss-shadow);
-}
-.fss-acc-savebar.is-dirty { border-color: var(--fss-warn-border); }
 .fss-acc-save-info { font-size: 12px; color: var(--fss-text-2); }
 .fss-acc-save-ops { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 
-@container fss-root (max-width: 560px) {
-  .fss-acc-core-grid { grid-template-columns: minmax(0, 1fr); }
+@container fss-root (max-width: 580px) {
+  .fss-acc-node-line { flex-wrap: wrap; }
+  .fss-acc-node-sel { flex: 1 1 100%; width: 100%; min-width: 0; }
+}
+@media (max-width: 580px) {
+  .fss-acc-node-line { flex-wrap: wrap; }
+  .fss-acc-node-sel { flex: 1 1 100%; width: 100%; min-width: 0; }
 }
 </style>

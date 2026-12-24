@@ -151,7 +151,7 @@ const minHeightPx = computed(() => `${Math.max(5, props.rows) * 18 + 16}px`);
 .fss-jce-main {
   display: flex;
   min-height: 110px;
-  max-height: 360px;
+  max-height: 520px;
   resize: vertical;
   overflow: hidden;
   position: relative;

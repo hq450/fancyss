@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, provide, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, provide, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import HintModal from './HintModal.vue';
@@ -57,10 +57,110 @@ const uriInput = ref('');
 const uriNote = ref('');
 
 let detach = null;
+const modalStyle = ref({});
+let posListening = false;
+let modalResizeObs = null;
+
+function findViewportAndBodyRects() {
+  if (typeof document === 'undefined') return { widthRect: null, bodyRect: null };
+  const pickVisible = (els) => {
+    for (const el of els) {
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 120 && r.height > 80) return r;
+    }
+    return null;
+  };
+  const widthRect = pickVisible([
+    document.querySelector('.fss-shell-viewport'),
+    document.querySelector('.fss-acc-page .fss-kv-card'),
+    document.querySelector('.fss-shell-root'),
+    ...document.querySelectorAll('.fss-adv-shunt'),
+    document.getElementById('FormTitle'),
+    document.querySelector('table.FormTitle'),
+  ]);
+  const bodyRect = pickVisible([
+    document.querySelector('.fss-shell-root'),
+    document.querySelector('.fss-shell-viewport'),
+    ...document.querySelectorAll('.fss-adv-shunt'),
+    document.getElementById('FormTitle'),
+    document.querySelector('table.FormTitle'),
+  ]) || widthRect;
+  return { widthRect, bodyRect };
+}
+
+function updateModalPosition() {
+  if (typeof window === 'undefined' || !isOpen.value) return;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const { widthRect, bodyRect } = findViewportAndBodyRects();
+  const modalEl = modalRef.value;
+
+  const targetW = widthRect
+    ? Math.min(Math.round(widthRect.width), vw - 24)
+    : Math.min(740, vw - 24);
+  const mw = Math.max(280, targetW);
+  const maxH = Math.max(240, Math.min(Math.round(vh * 0.92), vh - 24));
+  const mh = modalEl ? Math.min(modalEl.offsetHeight || 520, maxH) : Math.min(520, maxH);
+
+  if (!bodyRect) {
+    modalStyle.value = {
+      width: `${mw}px`,
+      left: '50%',
+      top: '50%',
+      transform: 'translate(-50%, -50%)',
+    };
+    return;
+  }
+
+  const hRef = widthRect || bodyRect;
+  const visTop = Math.max(bodyRect.top, 12);
+  const visBottom = Math.min(bodyRect.bottom, vh - 12);
+
+  let cx = hRef.left + hRef.width / 2;
+  let cy = visBottom > visTop ? (visTop + visBottom) / 2 : vh / 2;
+
+  cx = Math.max(mw / 2 + 12, Math.min(vw - mw / 2 - 12, cx));
+  cy = Math.max(mh / 2 + 12, Math.min(vh - mh / 2 - 12, cy));
+
+  modalStyle.value = {
+    width: `${mw}px`,
+    left: `${Math.round(cx)}px`,
+    top: `${Math.round(cy)}px`,
+    transform: 'translate(-50%, -50%)',
+  };
+}
+
+function bindPosListeners() {
+  if (typeof window === 'undefined') return;
+  if (!posListening) {
+    window.addEventListener('resize', updateModalPosition);
+    window.addEventListener('scroll', updateModalPosition, true);
+    posListening = true;
+  }
+  if (!modalResizeObs && typeof ResizeObserver !== 'undefined' && modalRef.value) {
+    modalResizeObs = new ResizeObserver(() => updateModalPosition());
+    modalResizeObs.observe(modalRef.value);
+  }
+}
+
+function unbindPosListeners() {
+  if (posListening && typeof window !== 'undefined') {
+    window.removeEventListener('resize', updateModalPosition);
+    window.removeEventListener('scroll', updateModalPosition, true);
+    posListening = false;
+  }
+  if (modalResizeObs) {
+    modalResizeObs.disconnect();
+    modalResizeObs = null;
+  }
+}
+
 onMounted(() => {
   detach = store.attach();
 });
 onBeforeUnmount(() => {
+  unbindPosListeners();
   if (detach) detach();
 });
 
@@ -119,10 +219,27 @@ function loadEditorPayload() {
 
 watch(
   () => [nodeEditorState.value?.open, nodeEditorState.value?.mode, nodeEditorState.value?.nodeId],
-  ([open]) => {
-    if (open) loadEditorPayload();
+  async ([open]) => {
+    if (open) {
+      loadEditorPayload();
+      updateModalPosition();
+      await nextTick();
+      bindPosListeners();
+      updateModalPosition();
+    } else {
+      unbindPosListeners();
+    }
   },
   { immediate: true }
+);
+
+watch(
+  () => [form.value.flag, showUriImport.value, Boolean(errorMsg.value), Boolean(successMsg.value)],
+  async () => {
+    if (!isOpen.value) return;
+    await nextTick();
+    updateModalPosition();
+  }
 );
 
 // Auto-fallback Mode 7 when protocol or SS tls obfs doesn't support Xray shunt
@@ -242,7 +359,7 @@ async function handleSubmit() {
   <Teleport to="body">
     <div v-if="isOpen" class="fss-modal-portal" :data-fss-skin="skin">
       <div class="fss-ne-mask" @click.self="!submitting && closeNodeEditorModal()">
-        <div ref="modalRef" class="fss-ne-modal" role="dialog" aria-modal="true" :aria-label="isEdit ? '编辑节点' : '添加节点'" tabindex="-1">
+        <div ref="modalRef" class="fss-ne-modal" :style="modalStyle" role="dialog" aria-modal="true" :aria-label="isEdit ? '编辑节点' : '添加节点'" tabindex="-1">
           <!-- Header -->
           <header class="fss-ne-head">
             <div class="fss-ne-head-left">
@@ -302,36 +419,45 @@ async function handleSubmit() {
             </div>
             <div v-if="uriNote" class="fss-ne-ok">{{ uriNote }}</div>
 
-            <!-- Alias & Proxy Mode Row -->
-            <div class="fss-ne-common-grid">
-              <label class="fss-ne-field">
-                <span class="fss-ne-lbl">节点别名</span>
-                <input
-                  v-model="form.name"
-                  type="text"
-                  maxlength="64"
-                  class="fss-input"
-                  autocomplete="off"
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  data-bwignore="true"
-                  :placeholder="namePlaceholder"
-                  @input="errorMsg = ''"
-                />
-              </label>
-              <label class="fss-ne-field">
-                <span class="fss-ne-lbl"><HintLabel text="使用模式" hint-key="mode" /></span>
-                <select v-model="form.mode" class="fss-select" @change="onModeChange">
-                  <option
-                    v-for="opt in MAIN_MODE_OPTIONS"
-                    :key="opt.value"
-                    :value="opt.value"
-                    :disabled="opt.value === '7' && !shuntSupported"
-                  >
-                    {{ opt.label }}{{ opt.value === '7' && !shuntSupported ? '（当前协议不支持）' : '' }}
-                  </option>
-                </select>
-              </label>
+            <!-- Basic Identification & Mode (Unified Vertical Form) -->
+            <div class="fss-kv-band">
+              <span class="fss-kv-band-left">基本标识与模式</span>
+            </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">节点别名</div>
+              <div class="fss-kv-val">
+                <div class="fss-kv-ctrl">
+                  <input
+                    v-model="form.name"
+                    type="text"
+                    maxlength="64"
+                    class="fss-input fss-ctrl-auto"
+                    autocomplete="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    :placeholder="namePlaceholder"
+                    @input="errorMsg = ''"
+                  />
+                </div>
+              </div>
+            </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key"><HintLabel text="使用模式" hint-key="mode" /></div>
+              <div class="fss-kv-val">
+                <div class="fss-kv-ctrl">
+                  <select v-model="form.mode" class="fss-select fss-ctrl-auto" @change="onModeChange">
+                    <option
+                      v-for="opt in MAIN_MODE_OPTIONS"
+                      :key="opt.value"
+                      :value="opt.value"
+                      :disabled="opt.value === '7' && !shuntSupported"
+                    >
+                      {{ opt.label }}{{ opt.value === '7' && !shuntSupported ? '（当前协议不支持）' : '' }}
+                    </option>
+                  </select>
+                </div>
+              </div>
             </div>
 
             <!-- Shared 11-Protocol Parameter Form -->
@@ -380,14 +506,14 @@ async function handleSubmit() {
   z-index: 100020;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
 }
 .fss-ne-modal {
-  width: min(740px, 96vw);
-  max-height: 90vh;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(740px, calc(100vw - 24px));
+  max-height: min(92vh, calc(100vh - 24px));
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
@@ -396,6 +522,38 @@ async function handleSubmit() {
   color: var(--fss-text);
   box-shadow: var(--fss-modal-shadow);
   overflow: hidden;
+  outline: none;
+}
+/* Modal controls stretch full-width inside the right column while keeping action buttons compact */
+.fss-ne-modal :deep(.fss-kv-ctrl) {
+  flex-wrap: nowrap;
+}
+.fss-ne-modal :deep(input.fss-input),
+.fss-ne-modal :deep(select.fss-select),
+.fss-ne-modal :deep(input.fss-input.fss-ctrl-auto),
+.fss-ne-modal :deep(select.fss-select.fss-ctrl-auto) {
+  field-sizing: fixed;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.fss-ne-modal :deep(.fss-npf-secret) {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.fss-ne-modal :deep(.fss-npf-secret .fss-input) {
+  field-sizing: fixed;
+  width: 100%;
+  min-width: 0;
+}
+.fss-ne-modal :deep(.fss-form-btn) {
+  flex: none;
+}
+.fss-ne-modal :deep(.fss-chain-box) {
+  max-width: 100%;
 }
 .fss-ne-head {
   display: flex;
@@ -441,14 +599,15 @@ async function handleSubmit() {
 }
 
 .fss-ne-body {
-  padding: 12px 14px;
+  padding: 0;
   overflow-y: auto;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 0;
 }
 .fss-ne-notice {
+  margin: 10px 14px;
   padding: 7px 10px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-warn-border);
@@ -457,6 +616,7 @@ async function handleSubmit() {
   font-size: 11.5px;
 }
 .fss-ne-uri-box {
+  margin: 10px 14px;
   padding: 9px 11px;
   border-radius: var(--fss-radius-sm);
   border: 1px dashed var(--fss-brand-border);
@@ -469,18 +629,8 @@ async function handleSubmit() {
 .fss-ne-uri-row { display: flex; gap: 6px; }
 .fss-ne-uri-row .fss-input { flex: 1; min-width: 0; }
 
-.fss-ne-common-grid {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  gap: 9px 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--fss-border);
-}
-.fss-ne-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.fss-ne-field :is(.fss-input, .fss-select) { width: 100%; }
-.fss-ne-lbl { font-size: 11.5px; color: var(--fss-text-2); }
-
 .fss-ne-err {
+  margin: 10px 14px;
   padding: 8px 10px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-block-border);
@@ -489,6 +639,7 @@ async function handleSubmit() {
   font-size: 12px;
 }
 .fss-ne-ok {
+  margin: 10px 14px;
   padding: 7px 10px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-direct-border);
@@ -519,7 +670,7 @@ async function handleSubmit() {
 .fss-ne-foot-btns { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 
 @media (max-width: 560px) {
-  .fss-ne-common-grid { grid-template-columns: minmax(0, 1fr); }
   .fss-ne-uri-row { flex-direction: column; }
+  .fss-ne-modal :deep(.fss-kv-ctrl) { flex-wrap: wrap; }
 }
 </style>

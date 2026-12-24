@@ -33,9 +33,13 @@
   --fss-text-3: #9cb0bc;
 
   --fss-brand: #4cb5ff;
+  --fss-brand-rgb: 76, 181, 255;
   --fss-brand-soft: rgba(37, 128, 232, 0.18);
   --fss-brand-border: rgba(76, 181, 255, 0.45);
   --fss-brand-text: #86d0ff;
+  --fss-kv-left-bg: rgba(0, 0, 0, 0.16);
+  --fss-kv-vline: rgba(255, 255, 255, 0.085);
+  --fss-kv-hline: rgba(255, 255, 255, 0.06);
   --fss-primary-bg: #1b6f8a;
   --fss-primary-border: #2992b3;
   --fss-primary-bg-hover: #2383a1;
@@ -141,9 +145,13 @@
   --fss-text-3: #a1a2ae;
 
   --fss-brand: #ff3535;
+  --fss-brand-rgb: 255, 53, 53;
   --fss-brand-soft: rgba(255, 53, 53, 0.12);
   --fss-brand-border: rgba(255, 53, 53, 0.48);
   --fss-brand-text: #ff959f;
+  --fss-kv-left-bg: rgba(0, 0, 0, 0.20);
+  --fss-kv-vline: rgba(255, 255, 255, 0.09);
+  --fss-kv-hline: rgba(255, 255, 255, 0.065);
   --fss-primary-bg: #9e1b24;
   --fss-primary-border: #cf2a36;
   --fss-primary-bg-hover: #b9202b;
@@ -199,9 +207,13 @@
   --fss-text-3: #aaa9ad;
 
   --fss-brand: #ff9e1b;
+  --fss-brand-rgb: 255, 158, 27;
   --fss-brand-soft: rgba(255, 158, 27, 0.14);
   --fss-brand-border: rgba(255, 158, 27, 0.50);
   --fss-brand-text: #ffbf64;
+  --fss-kv-left-bg: rgba(0, 0, 0, 0.20);
+  --fss-kv-vline: rgba(255, 255, 255, 0.09);
+  --fss-kv-hline: rgba(255, 255, 255, 0.065);
   --fss-primary-bg: #90600e;
   --fss-primary-border: #ff9e1b;
   --fss-primary-bg-hover: #a87616;
@@ -257,9 +269,13 @@
   --fss-text-3: #9aafaf;
 
   --fss-brand: #2ed9c3;
+  --fss-brand-rgb: 46, 217, 195;
   --fss-brand-soft: rgba(46, 217, 195, 0.14);
   --fss-brand-border: rgba(46, 217, 195, 0.45);
   --fss-brand-text: #62e4d5;
+  --fss-kv-left-bg: rgba(0, 0, 0, 0.22);
+  --fss-kv-vline: rgba(46, 217, 195, 0.14);
+  --fss-kv-hline: rgba(46, 217, 195, 0.08);
   --fss-primary-bg: #158f80;
   --fss-primary-border: #2ed9c3;
   --fss-primary-bg-hover: #1ba897;
@@ -286,8 +302,8 @@
  * Native Theme Card Signatures (ROG & TUF HUD 4-corner reticles, TS top stripe)
  * Purely visual background-image & border accents — ZERO layout / spacing shift.
  * ============================================================================ */
-.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
-.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-promo, .fss-shell-tabs, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
+.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-promo, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-kv-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
+.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-promo, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-kv-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
   --fss-reticle: linear-gradient(var(--fss-corner), var(--fss-corner));
   background-image:
     var(--fss-reticle), var(--fss-reticle), var(--fss-reticle), var(--fss-reticle),
@@ -507,6 +523,53 @@
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-btn--xs {
   height: 23px;
   padding: 0 7px;
+  font-size: 11px;
+}
+
+/* Themed In-Form Action Button — Scheme 3: Soft Tinted Brand Pill (matches 28px form control height) */
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid rgba(var(--fss-brand-rgb), 0.34);
+  background: rgba(var(--fss-brand-rgb), 0.13);
+  color: var(--fss-brand-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn:hover:not(:disabled) {
+  background: rgba(var(--fss-brand-rgb), 0.25);
+  border-color: var(--fss-brand);
+  color: #ffffff;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn.is-has-val {
+  background: var(--fss-direct-soft);
+  border-color: var(--fss-direct-border);
+  color: var(--fss-direct-text);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn.is-has-val:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fss-direct) 24%, transparent);
+  border-color: var(--fss-direct);
+  color: #ffffff;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-form-btn--sm {
+  height: 23px;
+  padding: 0 8px;
   font-size: 11px;
 }
 
@@ -836,6 +899,164 @@
 .fss-sort-float * { pointer-events: none !important; }
 .fss-adv-shunt .fss-device-card.is-paused svg path {
   animation-play-state: paused;
+}
+
+/* ============================================================================
+ * Unified Vertical Key-Value Form System (TODO-1+ Global Form Baseline)
+ * Spec: Left-aligned labels, subtle dark left tint, hairline vertical divider,
+ * subtle horizontal row dividers, tinted brand section bands, capped widths.
+ * ============================================================================ */
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-card {
+  border-radius: var(--fss-radius);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+  overflow: clip;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 14px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.25px;
+  color: var(--fss-brand-text);
+  background: var(--fss-brand-soft);
+  border-top: 1px solid var(--fss-border);
+  border-bottom: 1px solid var(--fss-border);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-card > .fss-kv-band:first-child,
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ne-body > .fss-kv-band:first-child {
+  border-top: 0;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-band-left,
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-band-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-row {
+  display: grid;
+  grid-template-columns: var(--fss-kv-label-w, 196px) minmax(0, 1fr);
+  align-items: center;
+  border-bottom: 1px solid var(--fss-kv-hline);
+  transition: background 0.12s ease;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-row:last-child {
+  border-bottom: 0;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-row:hover {
+  background: var(--fss-surface-hover);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-key {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 8px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fss-text-2);
+  background: var(--fss-kv-left-bg);
+  border-right: 1px solid var(--fss-kv-vline);
+  line-height: 1.38;
+  min-width: 0;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-val {
+  padding: 7px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  width: 100%;
+  min-width: 0;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-block {
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-top: 1px solid var(--fss-border-strong);
+  background: rgba(0, 0, 0, 0.20);
+}
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-foot.is-dirty {
+  position: sticky;
+  bottom: 0;
+  z-index: 25;
+  background: var(--fss-modal-bg);
+  border-top-color: var(--fss-warn-border);
+  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.28);
+}
+
+/* Adaptive control sizing: 164px baseline minimum, auto-grows to content up to right edge */
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ctrl-auto {
+  width: auto;
+  min-width: 164px;
+  max-width: 100%;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) input.fss-input.fss-ctrl-auto {
+  field-sizing: content;
+  padding-right: 12px;
+}
+:is(.fss-adv-shunt, .fss-modal-portal) select.fss-select.fss-ctrl-auto {
+  field-sizing: content;
+  flex: 0 1 auto;
+  padding-right: 28px;
+}
+@supports not (field-sizing: content) {
+  :is(.fss-adv-shunt, .fss-modal-portal) input.fss-input.fss-ctrl-auto {
+    width: 240px;
+  }
+}
+
+/* Optional fixed semantic width helpers (for non-auto contexts) */
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ctrl-xs { width: 164px; max-width: 100%; }
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ctrl-sm { width: 170px; max-width: 100%; }
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ctrl-md { width: 255px; max-width: 100%; }
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ctrl-lg { width: 355px; max-width: 100%; }
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ctrl-xl { width: 420px; max-width: 100%; }
+:is(.fss-adv-shunt, .fss-modal-portal) .fss-ctrl-full { width: 100%; }
+
+@container fss-root (max-width: 580px) {
+  .fss-kv-row { grid-template-columns: minmax(0, 1fr); }
+  .fss-kv-key {
+    border-right: 0;
+    background: transparent;
+    padding: 8px 12px 2px;
+    font-size: 11.5px;
+  }
+  .fss-kv-val { padding: 2px 12px 9px; }
+  :is(.fss-ctrl-auto, .fss-ctrl-xs, .fss-ctrl-sm, .fss-ctrl-md, .fss-ctrl-lg, .fss-ctrl-xl) { width: 100%; min-width: 0; }
+}
+@media (max-width: 580px) {
+  :is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-row { grid-template-columns: minmax(0, 1fr); }
+  :is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-key {
+    border-right: 0;
+    background: transparent;
+    padding: 8px 12px 2px;
+    font-size: 11.5px;
+  }
+  :is(.fss-adv-shunt, .fss-modal-portal) .fss-kv-val { padding: 2px 12px 9px; }
+  :is(.fss-adv-shunt, .fss-modal-portal) :is(.fss-ctrl-auto, .fss-ctrl-xs, .fss-ctrl-sm, .fss-ctrl-md, .fss-ctrl-lg, .fss-ctrl-xl) { width: 100%; min-width: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
