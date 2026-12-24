@@ -1,6 +1,5 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
-import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import { cleanWblistText, validateWblistText } from '../shunt/pages-utils.js';
@@ -17,7 +16,6 @@ provide('fssOpenHint', openHintModal);
 
 const pagesHost = computed(() => props.bridge?.pagesHost || null);
 
-const enabled = ref(false);
 const fields = ref({
   whiteIp: '',
   whiteDomain: '',
@@ -44,7 +42,6 @@ function recomputeDirty() {
 function hydrateFromHost(force = false) {
   const snap = pagesHost.value?.getWblistSnapshot?.();
   if (!snap) return;
-  enabled.value = Boolean(snap.enabled);
   if (!force && dirty.value) return;
   fields.value = {
     whiteIp: String(snap.whiteIp || ''),
@@ -195,165 +192,153 @@ async function handleSaveApply() {
 
 <template>
   <div class="fss-adv-shunt fss-wb-page" :data-fss-skin="skin">
-    <!-- Top Header -->
-    <header class="fss-topbar">
-      <div class="fss-topbar-left">
-        <div class="fss-topbar-title">
-          <h2 class="fss-title-text">黑白名单</h2>
-          <span class="fss-badge fss-badge--direct">白名单 {{ whiteTotal }} 条</span>
-          <span class="fss-badge fss-badge--proxy">黑名单 {{ blackTotal }} 条</span>
-          <span v-if="totalErrorCount > 0" class="fss-badge fss-badge--block">{{ totalErrorCount }} 处格式错误</span>
-        </div>
-        <div class="fss-topbar-meta">
-          <span>全局内核级直连白名单与强制代理黑名单，支持 IPv4 / IPv6 / CIDR 与纯域名实时校验</span>
-        </div>
-      </div>
-
-      <div class="fss-topbar-actions">
-        <span class="fss-status-pill" :class="enabled ? 'is-direct' : 'is-muted'">
-          <span class="fss-status-dot" />
-          <span>{{ enabled ? '服务已开启' : '插件已停用' }}</span>
-        </span>
-      </div>
-    </header>
-
-    <div v-if="notice.text" class="fss-inline-notice" :class="`is-${notice.tone || 'info'}`">
+    <div v-if="notice.text" class="fss-inline-notice" :class="`is-${notice.tone || 'info'}`" role="status">
       {{ notice.text }}
     </div>
 
-    <!-- Section 1: Whitelist (Direct) -->
-    <section class="fss-page-card">
-      <div class="fss-sec-head is-direct">
-        <div class="fss-sec-title">
-          <FssIcon name="shield" size="sm" />
-          <strong><HintLabel text="直连白名单（不走代理）" hint-key="wblist_white" /></strong>
-        </div>
-        <span class="fss-sec-sub">命中后优先走内核直连，不进入代理通道</span>
+    <!-- Unified Single Card Frame (preserving 2x2 Whitelist / Blacklist textarea layout) -->
+    <section class="fss-kv-card">
+      <!-- Band 1: Whitelist (Direct) -->
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">
+          <span class="fss-wb-dot is-direct" aria-hidden="true" />
+          <HintLabel text="直连白名单（不走代理）" hint-key="wblist_white" />
+          <span class="fss-badge fss-badge--direct">{{ whiteTotal }} 条</span>
+        </span>
+        <span class="fss-kv-band-right">
+          <span class="fss-wb-band-sub">命中后优先走内核直连，不进入代理通道</span>
+        </span>
       </div>
 
-      <div class="fss-wb-grid">
-        <div v-for="spec in SPECS.filter((s) => s.section === 'white')" :key="spec.key" class="fss-wb-box">
-          <div class="fss-wb-box-head">
-            <div class="fss-wb-box-title">
-              <strong>{{ spec.title }}</strong>
-              <span class="fss-badge fss-badge--muted">{{ validations[spec.key].entryCount }} 条</span>
-              <span v-if="!validations[spec.key].ok" class="fss-badge fss-badge--block">
-                {{ validations[spec.key].errors.length }} 处错误
-              </span>
+      <div class="fss-kv-block">
+        <div class="fss-wb-grid">
+          <div v-for="spec in SPECS.filter((s) => s.section === 'white')" :key="spec.key" class="fss-wb-box">
+            <div class="fss-wb-box-head">
+              <div class="fss-wb-box-title">
+                <strong>{{ spec.title }}</strong>
+                <span class="fss-badge fss-badge--muted">{{ validations[spec.key].entryCount }} 条</span>
+                <span v-if="!validations[spec.key].ok" class="fss-badge fss-badge--block">
+                  {{ validations[spec.key].errors.length }} 处错误
+                </span>
+              </div>
+              <div class="fss-wb-box-ops">
+                <button type="button" class="fss-btn fss-btn--xs" title="去除空行与重复条目" @click="handleClean(spec)">整理去重</button>
+                <button type="button" class="fss-btn fss-btn--xs" :disabled="!fields[spec.key].trim()" @click="handleClear(spec)">清空</button>
+              </div>
             </div>
-            <div class="fss-wb-box-ops">
-              <button type="button" class="fss-btn fss-btn--xs" title="去除空行与重复条目" @click="handleClean(spec)">整理去重</button>
-              <button type="button" class="fss-btn fss-btn--xs" :disabled="!fields[spec.key].trim()" @click="handleClear(spec)">清空</button>
-            </div>
-          </div>
-          <div class="fss-wb-box-sub">{{ spec.sub }}</div>
-          <textarea
-            :ref="(el) => setTaRef(spec.key, el)"
-            v-model="fields[spec.key]"
-            class="fss-textarea fss-mono fss-wb-ta"
-            :class="{ 'is-invalid': !validations[spec.key].ok }"
-            rows="8"
-            spellcheck="false"
-            autocomplete="off"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            :placeholder="spec.placeholder"
-            @input="recomputeDirty"
-          />
-          <div v-if="!validations[spec.key].ok" class="fss-wb-err-list">
-            <button
-              v-for="err in validations[spec.key].errors.slice(0, 5)"
-              :key="`${spec.key}_${err.line}`"
-              type="button"
-              class="fss-wb-err-row"
-              @click="focusLine(spec.key, err.line)"
-            >
-              <span class="fss-wb-err-ln">第 {{ err.line }} 行</span>
-              <code class="fss-mono">{{ err.text }}</code>
-              <span>{{ err.reason }}</span>
-            </button>
-            <div v-if="validations[spec.key].errors.length > 5" class="fss-wb-err-more">
-              … 另有 {{ validations[spec.key].errors.length - 5 }} 处格式问题
+            <div class="fss-wb-box-sub">{{ spec.sub }}</div>
+            <textarea
+              :ref="(el) => setTaRef(spec.key, el)"
+              v-model="fields[spec.key]"
+              class="fss-textarea fss-mono fss-wb-ta"
+              :class="{ 'is-invalid': !validations[spec.key].ok }"
+              rows="8"
+              spellcheck="false"
+              autocomplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              :placeholder="spec.placeholder"
+              @input="recomputeDirty"
+            />
+            <div v-if="!validations[spec.key].ok" class="fss-wb-err-list">
+              <button
+                v-for="err in validations[spec.key].errors.slice(0, 5)"
+                :key="`${spec.key}_${err.line}`"
+                type="button"
+                class="fss-wb-err-row"
+                @click="focusLine(spec.key, err.line)"
+              >
+                <span class="fss-wb-err-ln">第 {{ err.line }} 行</span>
+                <code class="fss-mono">{{ err.text }}</code>
+                <span>{{ err.reason }}</span>
+              </button>
+              <div v-if="validations[spec.key].errors.length > 5" class="fss-wb-err-more">
+                … 另有 {{ validations[spec.key].errors.length - 5 }} 处格式问题
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      <!-- Band 2: Blacklist (Force Proxy) -->
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">
+          <span class="fss-wb-dot is-proxy" aria-hidden="true" />
+          <HintLabel text="代理黑名单（强制走代理）" hint-key="wblist_black" />
+          <span class="fss-badge fss-badge--proxy">{{ blackTotal }} 条</span>
+        </span>
+        <span class="fss-kv-band-right">
+          <span class="fss-wb-band-sub">跳过大陆直连判定，强制导入代理通道</span>
+        </span>
+      </div>
+
+      <div class="fss-kv-block">
+        <div class="fss-wb-grid">
+          <div v-for="spec in SPECS.filter((s) => s.section === 'black')" :key="spec.key" class="fss-wb-box">
+            <div class="fss-wb-box-head">
+              <div class="fss-wb-box-title">
+                <strong>{{ spec.title }}</strong>
+                <span class="fss-badge fss-badge--muted">{{ validations[spec.key].entryCount }} 条</span>
+                <span v-if="!validations[spec.key].ok" class="fss-badge fss-badge--block">
+                  {{ validations[spec.key].errors.length }} 处错误
+                </span>
+              </div>
+              <div class="fss-wb-box-ops">
+                <button type="button" class="fss-btn fss-btn--xs" title="去除空行与重复条目" @click="handleClean(spec)">整理去重</button>
+                <button type="button" class="fss-btn fss-btn--xs" :disabled="!fields[spec.key].trim()" @click="handleClear(spec)">清空</button>
+              </div>
+            </div>
+            <div class="fss-wb-box-sub">{{ spec.sub }}</div>
+            <textarea
+              :ref="(el) => setTaRef(spec.key, el)"
+              v-model="fields[spec.key]"
+              class="fss-textarea fss-mono fss-wb-ta"
+              :class="{ 'is-invalid': !validations[spec.key].ok }"
+              rows="8"
+              spellcheck="false"
+              autocomplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+              :placeholder="spec.placeholder"
+              @input="recomputeDirty"
+            />
+            <div v-if="!validations[spec.key].ok" class="fss-wb-err-list">
+              <button
+                v-for="err in validations[spec.key].errors.slice(0, 5)"
+                :key="`${spec.key}_${err.line}`"
+                type="button"
+                class="fss-wb-err-row"
+                @click="focusLine(spec.key, err.line)"
+              >
+                <span class="fss-wb-err-ln">第 {{ err.line }} 行</span>
+                <code class="fss-mono">{{ err.text }}</code>
+                <span>{{ err.reason }}</span>
+              </button>
+              <div v-if="validations[spec.key].errors.length > 5" class="fss-wb-err-more">
+                … 另有 {{ validations[spec.key].errors.length - 5 }} 处格式问题
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Integrated Save Footer (consistent with AccountSettingsApp, DnsSettingsApp & AddonsApp) -->
+      <footer class="fss-kv-foot" :class="{ 'is-dirty': dirty || totalErrorCount > 0 }">
+        <div class="fss-wb-save-info">
+          <span v-if="totalErrorCount > 0" class="fss-badge fss-badge--block">请先修正 {{ totalErrorCount }} 处格式错误</span>
+          <span v-else-if="dirty" class="fss-badge fss-badge--warn">有未保存的名单修改</span>
+          <span v-else>支持 # 开头注释行；每行仅填一个 IP/CIDR 或纯域名。</span>
+        </div>
+        <div class="fss-wb-save-ops">
+          <button v-if="dirty" type="button" class="fss-btn fss-btn--sm" :disabled="applying" @click="resetAll">还原修改</button>
+          <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="applying || totalErrorCount > 0" @click="handleSaveApply">
+            {{ applying ? '应用中…' : '保存&应用' }}
+          </button>
+        </div>
+      </footer>
     </section>
-
-    <!-- Section 2: Blacklist (Force Proxy) -->
-    <section class="fss-page-card">
-      <div class="fss-sec-head is-proxy">
-        <div class="fss-sec-title">
-          <FssIcon name="zap" size="sm" />
-          <strong><HintLabel text="代理黑名单（强制走代理）" hint-key="wblist_black" /></strong>
-        </div>
-        <span class="fss-sec-sub">跳过大陆直连判定，强制导入代理通道（在 Xray 分流中可继续命中规则）</span>
-      </div>
-
-      <div class="fss-wb-grid">
-        <div v-for="spec in SPECS.filter((s) => s.section === 'black')" :key="spec.key" class="fss-wb-box">
-          <div class="fss-wb-box-head">
-            <div class="fss-wb-box-title">
-              <strong>{{ spec.title }}</strong>
-              <span class="fss-badge fss-badge--muted">{{ validations[spec.key].entryCount }} 条</span>
-              <span v-if="!validations[spec.key].ok" class="fss-badge fss-badge--block">
-                {{ validations[spec.key].errors.length }} 处错误
-              </span>
-            </div>
-            <div class="fss-wb-box-ops">
-              <button type="button" class="fss-btn fss-btn--xs" title="去除空行与重复条目" @click="handleClean(spec)">整理去重</button>
-              <button type="button" class="fss-btn fss-btn--xs" :disabled="!fields[spec.key].trim()" @click="handleClear(spec)">清空</button>
-            </div>
-          </div>
-          <div class="fss-wb-box-sub">{{ spec.sub }}</div>
-          <textarea
-            :ref="(el) => setTaRef(spec.key, el)"
-            v-model="fields[spec.key]"
-            class="fss-textarea fss-mono fss-wb-ta"
-            :class="{ 'is-invalid': !validations[spec.key].ok }"
-            rows="8"
-            spellcheck="false"
-            autocomplete="off"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            :placeholder="spec.placeholder"
-            @input="recomputeDirty"
-          />
-          <div v-if="!validations[spec.key].ok" class="fss-wb-err-list">
-            <button
-              v-for="err in validations[spec.key].errors.slice(0, 5)"
-              :key="`${spec.key}_${err.line}`"
-              type="button"
-              class="fss-wb-err-row"
-              @click="focusLine(spec.key, err.line)"
-            >
-              <span class="fss-wb-err-ln">第 {{ err.line }} 行</span>
-              <code class="fss-mono">{{ err.text }}</code>
-              <span>{{ err.reason }}</span>
-            </button>
-            <div v-if="validations[spec.key].errors.length > 5" class="fss-wb-err-more">
-              … 另有 {{ validations[spec.key].errors.length - 5 }} 处格式问题
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Sticky Save Bar -->
-    <footer class="fss-acc-savebar">
-      <div class="fss-savebar-left">
-        <span v-if="totalErrorCount > 0" class="fss-badge fss-badge--block">请先修正 {{ totalErrorCount }} 处格式错误</span>
-        <span v-else-if="dirty" class="fss-badge fss-badge--warn">有未保存的名单修改</span>
-        <span v-else class="fss-savebar-hint">支持 # 开头注释行；每行仅填一个 IP/CIDR 或纯域名</span>
-      </div>
-      <div class="fss-savebar-right">
-        <button v-if="dirty" type="button" class="fss-btn fss-btn--sm" :disabled="applying" @click="resetAll">还原修改</button>
-        <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="applying || totalErrorCount > 0" @click="handleSaveApply">
-          <FssIcon name="check" size="xs" />
-          <span>{{ applying ? '应用中…' : '保存&应用' }}</span>
-        </button>
-      </div>
-    </footer>
   </div>
 </template>
 
@@ -366,15 +351,6 @@ async function handleSaveApply() {
   border: none;
   background: transparent;
 }
-.fss-page-card {
-  padding: 12px 14px;
-  border-radius: var(--fss-radius);
-  background: var(--fss-surface);
-  border: 1px solid var(--fss-border);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 .fss-inline-notice {
   padding: 8px 12px;
   border-radius: var(--fss-radius-sm);
@@ -385,27 +361,18 @@ async function handleSaveApply() {
 .fss-inline-notice.is-error { background: var(--fss-block-soft); border-color: var(--fss-block-border); color: var(--fss-block-text); }
 .fss-inline-notice.is-info { background: var(--fss-proxy-soft); border-color: var(--fss-proxy-border); color: var(--fss-proxy-text); }
 
-.fss-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-left: 9px;
-  border-left: 3px solid var(--fss-brand);
+.fss-wb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
 }
-.fss-sec-head.is-direct { border-left-color: var(--fss-direct); }
-.fss-sec-head.is-proxy { border-left-color: var(--fss-proxy); }
-.fss-sec-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13.5px;
-}
-.fss-sec-head.is-direct .fss-sec-title { color: var(--fss-direct-text); }
-.fss-sec-head.is-proxy .fss-sec-title { color: var(--fss-proxy-text); }
-.fss-sec-sub {
-  font-size: 11.5px;
+.fss-wb-dot.is-direct { background: var(--fss-direct); }
+.fss-wb-dot.is-proxy { background: var(--fss-proxy); }
+
+.fss-wb-band-sub {
+  font-size: 11px;
+  font-weight: 400;
   color: var(--fss-text-3);
 }
 
@@ -415,6 +382,9 @@ async function handleSaveApply() {
   gap: 10px;
 }
 @container fss-root (max-width: 600px) {
+  .fss-wb-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
   .fss-wb-grid { grid-template-columns: 1fr; }
 }
 .fss-wb-box {
@@ -494,21 +464,14 @@ async function handleSaveApply() {
   padding-left: 3px;
 }
 
-.fss-acc-savebar {
-  position: sticky;
-  bottom: 8px;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: var(--fss-radius);
-  border: 1px solid var(--fss-border-strong);
-  background: var(--fss-modal-bg);
-  box-shadow: var(--fss-shadow);
+.fss-wb-save-info {
+  font-size: 12px;
+  color: var(--fss-text-2);
 }
-.fss-savebar-hint { font-size: 12px; color: var(--fss-text-3); }
-.fss-savebar-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.fss-wb-save-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
 </style>

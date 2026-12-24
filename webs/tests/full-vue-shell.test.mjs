@@ -467,4 +467,16 @@ test('TODO-3 unifies AddonsApp into a single Form-B KV card with Scheme 3 button
   assert(hostSh.includes('|hero_theme|') && partialSh.includes('|hero_theme|'), 'Backend signature filters must exclude UI-only ss_basic_hero_theme');
 });
 
+// 11. TODO-4: Light frame unification for WblistApp (single fss-kv-card + preserved 2x2 grid)
+test('TODO-4 unifies WblistApp into a single fss-kv-card frame with integrated footer while keeping 2x2 textarea grid', () => {
+  const wbSrc = fs.readFileSync(path.join(websDir, 'src/components/WblistApp.vue'), 'utf8');
+  assert(!wbSrc.includes('class="fss-topbar"'), 'WblistApp must omit redundant fss-topbar');
+  assert(!wbSrc.includes('fss-page-card') && !wbSrc.includes('fss-acc-savebar'), 'WblistApp must replace split cards and floating savebar with unified fss-kv-card + fss-kv-foot');
+  assert(wbSrc.includes('class="fss-kv-card"') && wbSrc.includes('class="fss-kv-band"') && wbSrc.includes('class="fss-kv-block"') && wbSrc.includes('class="fss-kv-foot"') && wbSrc.includes('fss-wb-grid'), 'WblistApp must wrap the 2x2 textarea grid inside fss-kv-card / fss-kv-band / fss-kv-foot');
+  for (const hk of ['wblist_white', 'wblist_black']) {
+    assert(wbSrc.includes(`hint-key="${hk}"`), `WblistApp must keep hint-key="${hk}"`);
+    assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
+  }
+});
+
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);
