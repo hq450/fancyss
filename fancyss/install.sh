@@ -340,7 +340,7 @@ restart_status_runtime_async() {
 			done
 			rm -f /tmp/status-tool.sock /var/run/status-tool-serve.pid >/dev/null 2>&1
 			log_status_runtime "starting status-tool serve"
-			env -i PATH="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin" /koolshare/bin/status-tool serve \
+			env -i PATH="/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin" /koolshare/bin/status-tool serve \
 				--socket-path /tmp/status-tool.sock \
 				--china-url "${chn}" \
 				--foreign-url "${frn}" \
@@ -2462,10 +2462,23 @@ install_now(){
 	trap 'fss_checkpoint_end 1' EXIT
 	trap 'exit_install 1' HUP INT TERM
 
+	# Capture legacy webtest latency snapshot before stop/cache cleanup if legacy failover was enabled
+	local fss_failover_wt_bak="" fss_failover_mig_msg=""
+	if [ "$(dbus get ss_failover_enable 2>/dev/null)" = "1" ] && [ "$(dbus get fss_failover_migrated 2>/dev/null)" != "1" ]; then
+		if [ -s /tmp/upload/webtest_bakcup.txt ]; then
+			fss_failover_wt_bak="/tmp/fss_upgrade_webtest.$$.txt"
+			cp -f /tmp/upload/webtest_bakcup.txt "$fss_failover_wt_bak" 2>/dev/null || fss_failover_wt_bak=""
+		elif [ -s /tmp/upload/webtest.txt ]; then
+			fss_failover_wt_bak="/tmp/fss_upgrade_webtest.$$.txt"
+			cp -f /tmp/upload/webtest.txt "$fss_failover_wt_bak" 2>/dev/null || fss_failover_wt_bak=""
+		fi
+	fi
+
 	# Capture ACL and the old shared tree before stop or any defaults.
 	local archive_init archive_status
 	. "$DIR/scripts/ss_shunt_archive.sh" || exit_install 1
 	archive_init=$(fss_archive_install "$DIR/bin/node-tool" "$jq_source" "$DIR/ss/rules_ng2/meta/presets.json" /koolshare/configs) || {
+		[ -n "$fss_failover_wt_bak" ] && rm -f "$fss_failover_wt_bak" 2>/dev/null || true
 		echo_date "高级分流档案转换失败，已停止安装并保留原配置。"
 		exit_install 1
 	}
@@ -2473,8 +2486,13 @@ install_now(){
 	case "$archive_status" in
 	normalized) echo_date "已自动导入设备策略、分流规则与定制规则。" ;;
 	existing) echo_date "沿用高级分流档案，保留未应用的草稿。" ;;
-	*) echo_date "无法核实分流档案，已停止安装。"; exit_install 1 ;;
+	*) [ -n "$fss_failover_wt_bak" ] && rm -f "$fss_failover_wt_bak" 2>/dev/null || true; echo_date "无法核实分流档案，已停止安装。"; exit_install 1 ;;
 	esac
+
+	# Migrate legacy failover to a Virtual Node only when user explicitly enabled failover before upgrade
+	fss_failover_mig_msg=$(fss_archive_migrate_legacy_failover "$DIR/bin/node-tool" "$jq_source" /koolshare/configs "$fss_failover_wt_bak" 2>/dev/null || true)
+	[ -n "$fss_failover_wt_bak" ] && rm -f "$fss_failover_wt_bak" 2>/dev/null || true
+	[ -n "$fss_failover_mig_msg" ] && echo_date "$fss_failover_mig_msg"
 
 	# stop first
 	local ENABLE=$(dbus get ss_basic_enable)
@@ -2980,7 +2998,7 @@ install_now(){
 		NODE_TOOL_VERSION_OUTPUT="$("${FSS_NODE_TOOL_PICKED}" version 2>&1)"
 		local NODE_TOOL_VERSION_RC="$?"
 		if [ "${NODE_TOOL_VERSION_RC}" != "0" ];then
-			NODE_TOOL_VERSION_OUTPUT="$(env -i PATH="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin" "${FSS_NODE_TOOL_PICKED}" version 2>&1)"
+			NODE_TOOL_VERSION_OUTPUT="$(env -i PATH="/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin" "${FSS_NODE_TOOL_PICKED}" version 2>&1)"
 			NODE_TOOL_VERSION_RC="$?"
 			if [ "${NODE_TOOL_VERSION_RC}" = "0" ];then
 				FSS_NODE_TOOL_CLEAN_ENV=1
@@ -3091,7 +3109,7 @@ install_now(){
 
 	# dbus value
 	echo_date "设置插件安装参数..."
-	local _dbus_prefix="" _clean_path="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	local _dbus_prefix="" _clean_path="/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin"
 	[ "${FSS_NODE_TOOL_CLEAN_ENV:-0}" = "1" ] && _dbus_prefix="env -i PATH=${_clean_path}"
 	_install_dbus_set() {
 		${_dbus_prefix} dbus set "$1=$2" >/dev/null 2>&1 || env -i PATH="${_clean_path}" dbus set "$1=$2" >/dev/null 2>&1

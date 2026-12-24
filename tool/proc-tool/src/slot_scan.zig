@@ -16,9 +16,7 @@ const Identity = struct {
 
     fn live(pid: i32) ?Identity {
         const before = proc.readProcStatInfo(pid) orelse return null;
-        var path: [64]u8 = undefined;
-        const name = std.fmt.bufPrintZ(&path, "/proc/{d}/exe", .{pid}) catch return null;
-        const stat = proc.statPathZ(name.ptr) orelse return null;
+        const stat = proc.statProcExe(pid) orelse return null;
         const after = proc.readProcStatInfo(pid) orelse return null;
         if (before.start_time != after.start_time or after.state == 'Z') return null;
         return .{ .pid = pid, .start = after.start_time, .dev = stat.dev, .ino = stat.ino };

@@ -4,6 +4,7 @@ import FssIcon from './FssIcon.vue';
 import NodeEditorModal from './NodeEditorModal.vue';
 import RealtimeLogModal from './RealtimeLogModal.vue';
 import LatencySettingsModal from './LatencySettingsModal.vue';
+import StatusMonitorModal from './StatusMonitorModal.vue';
 import StatusHistoryModal from './StatusHistoryModal.vue';
 import ProcStatusDashboardModal from './ProcStatusDashboardModal.vue';
 import HelpAboutModal from './HelpAboutModal.vue';
@@ -84,6 +85,7 @@ onBeforeUnmount(() => {
   <!-- New Vue 3 Global Modals replacing legacy overlays & layer.js -->
   <RealtimeLogModal :skin="skin" />
   <LatencySettingsModal :skin="skin" />
+  <StatusMonitorModal :skin="skin" :bridge="bridge" />
   <StatusHistoryModal :skin="skin" />
   <ProcStatusDashboardModal :skin="skin" />
   <HelpAboutModal :skin="skin" />

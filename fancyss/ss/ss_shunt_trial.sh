@@ -6,7 +6,7 @@
 # stage deliberately leaves an unattached set for a separate recovery process.
 umask 077
 export LC_ALL=C
-PATH=/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PATH=/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
 fail() { echo "trial: $1" >&2; exit "${2:-1}"; }

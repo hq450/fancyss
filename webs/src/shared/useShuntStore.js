@@ -141,7 +141,7 @@ function createShuntStore(bridge, productionGuard = false) {
     }
     for (const g of doc.node_groups || []) {
       const gLabel = g.name || g.id;
-      for (const m of [...(g.members || []), ...(g.pinned_members || [])]) {
+      for (const m of [...(g.members || []), ...(g.pinned_members || []), ...(g.selected_member ? [g.selected_member] : [])]) {
         const e = ensure(resolveId(m));
         if (e) pushUnique(e.groups, gLabel);
       }
@@ -296,7 +296,7 @@ function createShuntStore(bridge, productionGuard = false) {
 
   function openGroupCreatorWithDraft(draft) {
     pendingGroupDraft.value = draft ? snapshot(draft) : null;
-    bridge?.nodesHost?.switchToGroupsTab?.();
+    bridge?.nodesHost?.switchToNodesTab?.();
   }
 
   function consumePendingGroupDraft() {
@@ -660,6 +660,35 @@ function createShuntStore(bridge, productionGuard = false) {
     return { busy: '正在热重载分流与 DNS', done: '分流与 DNS 已热更新' };
   }
 
+  const QUOTA_FIELD_LABELS = {
+    maxDevices: '设备卡数量',
+    maxKernelCards: '内核设备卡数量',
+    maxXrayCards: 'Xray 分流卡数量',
+    maxRules: '启用规则总数',
+    maxPhysicalRules: '物理规则总数',
+    maxTargets: '并发引用出站节点数',
+    maxGroups: '虚拟节点数量',
+    maxGroupMembers: '单个虚拟节点成员数',
+    maxRoundRobinMembers: '负载均衡虚拟节点成员数',
+    maxSidecars: '旁路协议节点数（AnyTLS/TUIC/SSR）',
+    maxSidecarProcesses: '旁路进程数',
+    maxTuic: 'TUIC 旁路节点数',
+    maxSsr: 'SSR 旁路节点数',
+    maxAnytls: 'AnyTLS 旁路节点数',
+    maxListenerFds: '监听端口描述符数',
+    dnsGroupsMax: 'DNS 自定义组配额',
+  };
+
+  function formatPlanError(err) {
+    if (!err) return '配置校验未通过，未应用更改。';
+    if (typeof err === 'string') return err;
+    if (err.code === 'quota_exceeded' && err.field && err.used != null && err.limit != null) {
+      const label = QUOTA_FIELD_LABELS[err.field] || err.field;
+      return `${label}超限（已用 ${err.used} / 上限 ${err.limit}）：${err.message || '请精简虚拟节点成员或规则引用后重试。'}`;
+    }
+    return err.message || '配置校验未通过，未应用更改。';
+  }
+
   async function prepareTransaction(draft = false) {
     if (isReadOnlyBlocked.value || unresolved.value || saving.value) return null;
     if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
@@ -696,7 +725,7 @@ function createShuntStore(bridge, productionGuard = false) {
       if (!planMatches(plan, tx)) throw new Error('未收到有效的执行计划，请核对宿主版本。');
       if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true)) {
         const first = plan.errors?.[0];
-        showBanner('error', first?.message || '配置校验未通过，未应用更改。', { sticky: true });
+        showBanner('error', formatPlanError(first), { sticky: true });
         if (first?.cardId) emitLocate({ cardId: first.cardId, ruleId: first.ruleId || '' });
         return null;
       }
@@ -722,13 +751,14 @@ function createShuntStore(bridge, productionGuard = false) {
 
   async function handleSaveDraft() {
     const tx = await prepareTransaction(true);
-    if (!tx) return;
+    if (!tx) return false;
     saving.value = true;
     try {
       const res = await bridge.saveProfiles(toRequest(tx));
       if (res?.conflict) {
         runtimeState.value = 'conflict';
         showBanner('warn', res.message || '检测到并发编辑冲突，您的本地修改已保留。', { sticky: true });
+        return false;
       } else if (res?.ok === true && isRevision(res.savedRev) && res.savedRev > tx.baseRev &&
         (!res.requestId || res.requestId === tx.requestId) &&
         res.baseRev === tx.baseRev && res.candidateDigest === tx.candidateDigest && res.planId === tx.planId) {
@@ -737,11 +767,14 @@ function createShuntStore(bridge, productionGuard = false) {
         profiles.value.rev = res.savedRev;
         if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
         showBanner('info', editGen.value === tx.gen ? res.message || '草稿已暂存' : '已暂存提交前版本，后续编辑尚未保存。');
+        return true;
       } else {
         showBanner('error', res?.ok === false && res.message || '未确认草稿保存结果，请核对配置版本。');
+        return false;
       }
     } catch (err) {
       showBanner('error', `暂存未确认，已保留本地修改。 ${err.message || err}`);
+      return false;
     } finally {
       saving.value = false;
     }
@@ -805,6 +838,12 @@ function createShuntStore(bridge, productionGuard = false) {
       });
     } else {
       const restored = res.status === 'failed_rolled_back';
+      if (isRevision(res.savedRev) && res.savedRev > savedRev.value) {
+        savedRev.value = res.savedRev;
+        savedProfiles.value = { ...snapshot(tx.profiles), rev: res.savedRev };
+        profiles.value.rev = res.savedRev;
+      }
+      if (isRevision(res.appliedRev)) appliedRev.value = res.appliedRev;
       runtimeState.value = restored ? 'rolled_back' : 'failed';
       showBanner('error', res.message || (restored ? '应用失败，已恢复上一版配置。' : '应用失败，已保留本地修改。'), {
         sticky: true,
@@ -831,7 +870,7 @@ function createShuntStore(bridge, productionGuard = false) {
 
   async function handleDirectApply() {
     const tx = await prepareTransaction(false);
-    if (!tx) return;
+    if (!tx) return false;
     const ui = bridge?.ui;
     const useLogWindow = tx.needsRestart || tx.tier === 4;
     const titles = tierTitles(tx.tier);
@@ -869,7 +908,7 @@ function createShuntStore(bridge, productionGuard = false) {
           if (ui?.hideHotToast) ui.hideHotToast();
           else applyFeedback.value.open = false;
         }
-        return;
+        return Boolean(res.ok);
       }
     } catch {
       // fall through to unresolved check
@@ -886,6 +925,23 @@ function createShuntStore(bridge, productionGuard = false) {
     unresolved.value = tx;
     runtimeState.value = 'unknown';
     await checkApplyStatus();
+    return runtimeState.value === 'applied' && !unresolved.value;
+  }
+
+  async function commitProfilesImmediate() {
+    if (unresolved.value) {
+      await checkApplyStatus();
+      return runtimeState.value === 'applied' && !unresolved.value;
+    }
+    if (isReadOnlyBlocked.value) {
+      showBanner('warn', '当前分流档案处于只读状态，无法保存虚拟节点。');
+      return false;
+    }
+    markDirty();
+    if (runtimeState.value === 'disabled') {
+      return await handleSaveDraft();
+    }
+    return await handleDirectApply();
   }
 
   function triggerEditorApply() {
@@ -1098,6 +1154,7 @@ function createShuntStore(bridge, productionGuard = false) {
     prepareTransaction,
     handleDirectApply,
     handleSaveDraft,
+    commitProfilesImmediate,
     discardDraft,
     checkApplyStatus,
     triggerEditorApply,

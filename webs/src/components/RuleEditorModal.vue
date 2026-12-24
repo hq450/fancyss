@@ -11,6 +11,7 @@ import {
   keyToTarget,
   presetChoices,
   preservedNodeOption,
+  resolveMainTargetInfo,
   resolveNodeTarget,
   shuntNodeProblem,
   targetToKey,
@@ -30,6 +31,7 @@ const props = defineProps({
   cardGate: { type: Object, default: null },
   nodes: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
+  mainTarget: { type: Object, default: null },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   presetMeta: { type: Object, default: () => ({}) },
@@ -49,6 +51,10 @@ const origTarget = ref(null);
 const errorMsg = ref('');
 const showJsonPreview = ref(false);
 const copied = ref(false);
+
+const mainInfo = computed(() =>
+  resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
+);
 
 const isEditRule = computed(() => props.mode === 'rule' && Boolean(props.rule));
 const choices = computed(() => presetChoices(props.presets));
@@ -243,20 +249,22 @@ const flowSummary = computed(() => {
   } else if (draft.match_type === 'any') {
     matchLabel = '任意目标流量';
   }
-  const resolved = resolveNodeTarget(draft.target, props.nodes, props.currentNode, [], props.nodeGroups);
-  const outLabel = resolved.kind === 'main' ? `主节点（${resolved.label}）` : resolved.kind === 'group' ? `⚡ ${resolved.label}` : resolved.label;
+  const resolved = resolveNodeTarget(draft.target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
+  const outLabel = resolved.kind === 'main'
+    ? (resolved.isVirtualMain ? `主节点（⚡ ${resolved.label}）` : `主节点（${resolved.label}）`)
+    : resolved.kind === 'group' ? `⚡ ${resolved.label}` : resolved.label;
   return { matchLabel, scope: `${netLabel} · ${portLabel}`, outLabel };
 });
 
 const physicalPreviewRules = computed(() => {
   if (props.mode === 'default') {
     const t = keyToTarget(targetKey.value, props.nodes, origTarget.value, props.nodeGroups);
-    const resolved = resolveNodeTarget(t, props.nodes, props.currentNode, [], props.nodeGroups);
+    const resolved = resolveNodeTarget(t, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
     const out = { type: 'field' };
     if (props.inboundTag) out.inboundTag = [props.inboundTag];
     out.network = 'tcp,udp';
     if (!validResolution(resolved)) return [];
-    if (resolved.kind === 'group') out.balancerTag = resolved.balancerTag;
+    if (resolved.balancerTag) out.balancerTag = resolved.balancerTag;
     else out.outboundTag = resolved.outboundTag;
     return [out];
   }
@@ -267,6 +275,7 @@ const physicalPreviewRules = computed(() => {
     nodes: props.nodes,
     currentNode: props.currentNode,
     nodeGroups: props.nodeGroups,
+    mainTarget: props.mainTarget,
   });
 });
 
@@ -324,7 +333,7 @@ function submit() {
   errorMsg.value = '';
   const target = keyToTarget(targetKey.value, props.nodes, origTarget.value, props.nodeGroups);
   if (props.treeActive !== false && (props.mode === 'default' || form.value.enabled !== false)) {
-    const resolved = resolveNodeTarget(target, props.nodes, props.currentNode, [], props.nodeGroups);
+    const resolved = resolveNodeTarget(target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
     if (!validResolution(resolved)) {
       errorMsg.value = resolved.reason || resolved.node?.cfgErr || '出站节点或分组不可用，请重新选择';
       return;
@@ -393,11 +402,11 @@ function submit() {
             <select v-model="targetKey" class="fss-select fss-flex-1">
               <option v-if="preservedTargetOption" :value="preservedTargetOption.key">{{ preservedTargetOption.label }}</option>
               <optgroup label="基础策略">
-                <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">⭐ 当前主节点 ({{ currentNode?.name || '跟随主节点' }})</option>
+                <option value="main" :disabled="Boolean(mainInfo.problem)">⭐ 当前主节点 ({{ mainInfo.optionLabel }})</option>
                 <option value="direct">🟢 Xray直连 (DIRECT)</option>
                 <option value="block">🔴 Xray屏蔽 (REJECT)</option>
               </optgroup>
-              <optgroup v-if="nodeGroups.length" label="⚡ 节点分组（自动容灾 / 优选）">
+              <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点（自动容灾 / 优选 / 手动选择）">
                 <option
                   v-for="g in nodeGroups"
                   :key="g.id"
@@ -619,11 +628,11 @@ function submit() {
             <select v-model="targetKey" class="fss-select fss-flex-1">
               <option v-if="preservedTargetOption" :value="preservedTargetOption.key">{{ preservedTargetOption.label }}</option>
               <optgroup label="基础策略">
-                <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">⭐ 当前主节点 ({{ currentNode?.name || '跟随主节点' }})</option>
+                <option value="main" :disabled="Boolean(mainInfo.problem)">⭐ 当前主节点 ({{ mainInfo.optionLabel }})</option>
                 <option value="direct">🟢 Xray直连 (DIRECT)</option>
                 <option value="block">🔴 Xray屏蔽 (REJECT)</option>
               </optgroup>
-              <optgroup v-if="nodeGroups.length" label="⚡ 节点分组（自动容灾 / 优选）">
+              <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点（自动容灾 / 优选 / 手动选择）">
                 <option
                   v-for="g in nodeGroups"
                   :key="g.id"

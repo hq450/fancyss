@@ -13,6 +13,7 @@ import {
   normalizeIngressMode,
   normalizeTarget,
   normalizeTrafficStats,
+  resolveMainTargetInfo,
   resolveNodeTarget,
   resolveOutboundKey,
 } from '../shunt/schema.js';
@@ -27,6 +28,7 @@ const props = defineProps({
   outboundOrder: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
+  mainTarget: { type: Object, default: null },
   observatory: { type: Object, default: null },
   probing: { type: Boolean, default: false },
   currentNode: { type: Object, default: null },
@@ -114,7 +116,12 @@ const hoverXrayOutKey = ref('');
 const normIngress = computed(() => normalizeIngressMode(props.ingressMode || props.gate?.ingress_mode));
 const isOnDemand = computed(() => hasXray.value && normIngress.value === 'on_demand');
 const normStats = computed(() => normalizeTrafficStats(props.trafficStats));
-const mainNodeLabel = computed(() => props.currentNode?.name || '当前主节点');
+const mainInfo = computed(() =>
+  resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
+);
+const mainNodeLabel = computed(() =>
+  mainInfo.value.isVirtual ? `⚡ ${mainInfo.value.label}` : (props.currentNode?.name || '当前主节点')
+);
 const emptyRulesText = computed(() => {
   if (isOnDemand.value && hasKernel.value) return '尚未添加按需规则 · 可添加需要代理或屏蔽的域名/IP';
   return '尚未添加精细规则 · 已进入 Xray 的流量按下面的默认路径处理';
@@ -202,9 +209,14 @@ const proxyDestination = computed(() => {
   if (followRemaining.value) {
     return { label: 'Xray 入口 (:3333)', sub: '跟随「剩余主机」分流', desc: '仅执行共享规则，不再匹配设备' };
   }
-  const sub = props.currentNode?.name ? '主节点 · ' + props.currentNode.name : '当前主节点';
+  const sub = mainInfo.value.isVirtual
+    ? `主节点 · ⚡ ${mainInfo.value.label}`
+    : (props.currentNode?.name ? '主节点 · ' + props.currentNode.name : '当前主节点');
   if (props.mainMode === 7) {
     return { label: '固定主节点 (:3335)', sub, desc: '跳过设备分流规则' };
+  }
+  if (mainInfo.value.isVirtual) {
+    return { label: 'Xray 代理（虚拟节点）', sub, desc: '由 Xray 核心经虚拟节点转发' };
   }
   return { label: getProxyCoreLabel(props.currentNode, props.mainMode), sub, desc: '由当前代理核心转发' };
 });
@@ -256,7 +268,7 @@ const xrayOutbounds = computed(() => {
     props.outboundOrder,
     props.nodes,
     props.currentNode,
-    { includeDefault: !isOnDemand.value, nodeGroups: props.nodeGroups }
+    { includeDefault: !isOnDemand.value, nodeGroups: props.nodeGroups, mainTarget: props.mainTarget }
   );
 });
 
@@ -267,21 +279,35 @@ const xrayOutboundByKey = computed(() => {
 });
 
 const defaultOutboundLabel = computed(() => {
-  const r = resolveNodeTarget(props.defaultTarget, props.nodes, props.currentNode, [], props.nodeGroups);
-  if (r.kind === 'main') return `主节点 · ${r.label}`;
+  const r = resolveNodeTarget(props.defaultTarget, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
+  if (r.kind === 'main') return r.isVirtualMain ? `主节点 · ⚡ ${r.label}` : `主节点 · ${r.label}`;
   if (r.kind === 'group') return `⚡ ${r.label}`;
   return r.label;
 });
 
 function getGroupLiveSummary(ob) {
-  if (ob.kind !== 'group') return null;
+  if (ob.kind !== 'group' && !ob.isVirtualMain) return null;
+  const tags = ob.groupMemberTags || [];
+  if (ob.groupStrategy === 'manual') {
+    const sel = ob.selectedMember;
+    const selNode = sel?.nodeId ? props.nodes.find((n) => String(n.id) === String(sel.nodeId)) : null;
+    const lat = formatLatency(selNode?.latency ?? sel?.node?.latency ?? '');
+    return {
+      activeName: selNode?.name || sel?.label || '',
+      locked: false,
+      rtt: lat.text && lat.level !== 'na' ? lat.text : '',
+      rttTitle: '手动指定成员的最近测速延迟',
+      alive: sel ? 1 : 0,
+      probed: sel ? 1 : 0,
+      total: tags.length,
+    };
+  }
   const bal = props.observatory?.balancers?.[ob.balancerTag];
   const obsByTag = props.observatory?.byTag;
   const activeTag = bal?.override_target || bal?.principle_targets?.[0] || '';
   const activeId = activeTag.startsWith('proxy') ? activeTag.slice(5) : '';
   const activeNode = activeId ? props.nodes.find((n) => String(n.id) === activeId) : null;
   const activeObs = activeTag && obsByTag ? obsByTag.get(activeTag) : null;
-  const tags = ob.groupMemberTags || [];
   let alive = 0;
   let probed = 0;
   if (obsByTag) {
@@ -323,8 +349,8 @@ function getOutboundStat(ob) {
 }
 
 function getRuleOutboundLabel(rule) {
-  const r = resolveNodeTarget(rule.target, props.nodes, props.currentNode, [], props.nodeGroups);
-  if (r.kind === 'main') return `主 · ${r.label}`;
+  const r = resolveNodeTarget(rule.target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
+  if (r.kind === 'main') return r.isVirtualMain ? `主 · ⚡ ${r.label}` : `主 · ${r.label}`;
   if (r.kind === 'group') return `⚡ ${r.label}`;
   return r.label;
 }
@@ -1541,7 +1567,7 @@ watch(
               <div class="fss-out-head" data-fss-grip>
                 <span class="fss-out-dot" :style="{ background: ob.color.stroke }" />
                 <span v-if="ob.kind === 'main'" class="fss-out-main-tag" title="动态跟随当前主节点">主</span>
-                <span v-else-if="ob.kind === 'group'" class="fss-out-group-tag" :title="`节点分组 · ${ob.subLabel}`">组</span>
+                <span v-if="ob.kind === 'group' || ob.isVirtualMain" class="fss-out-group-tag" :title="`虚拟节点 · ${ob.subLabel}`">虚</span>
                 <span class="fss-out-name" :title="ob.label">{{ ob.label }}</span>
                 <span v-if="ob.pausedOnly" class="fss-out-paused-tag" title="当前仅被已暂停规则引用">暂停引用</span>
               </div>
@@ -1549,7 +1575,7 @@ watch(
               <div v-if="ob.kind === 'block'" class="fss-out-desc">
                 ⊘ 经 Xray 核心直接阻断并丢弃
               </div>
-              <div v-else-if="ob.kind === 'group'" class="fss-out-subrow fss-out-group-meta">
+              <div v-else-if="ob.kind === 'group' || ob.isVirtualMain" class="fss-out-subrow fss-out-group-meta">
                 <span class="fss-group-chip">{{ ob.subLabel }}</span>
                 <template v-if="getGroupLiveSummary(ob)?.activeName">
                   <span class="fss-group-active" :title="`${getGroupLiveSummary(ob).locked ? '手动锁定' : '当前自动选择'}：${getGroupLiveSummary(ob).activeName}`">

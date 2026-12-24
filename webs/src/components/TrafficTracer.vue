@@ -106,7 +106,8 @@ watch([selectedDeviceKey, family, srcIp, srcMac, targetType, targetValue, protoc
 watch(() => [props.profiles, props.runningProfiles], invalidateTrace, { deep: true });
 watch(() => JSON.stringify([
   props.runningContext && planContextKey(props.runningContext), planContextKey(props),
-  props.currentNode?.name, props.nodes.map(n => n.name),
+  props.currentNode?.name, props.profiles?.main_target?.group_id || '', props.runningProfiles?.main_target?.group_id || '',
+  props.nodes.map(n => n.name),
 ]), invalidateTrace);
 
 watch(

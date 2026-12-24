@@ -16,6 +16,7 @@ import {
   isValidIpv4OrCidr,
   keyToTarget,
   preservedNodeOption,
+  resolveMainTargetInfo,
   resolveNodeTarget,
   shuntNodeProblem,
   targetToKey,
@@ -39,6 +40,7 @@ const props = defineProps({
   devices: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
+  mainTarget: { type: Object, default: null },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   presetMeta: { type: Object, default: () => ({}) },
@@ -60,6 +62,10 @@ const KERNEL_MODES = [
 ];
 
 const QUICK_STARTER_IDS = ['chnlist', 'ai', 'youtube', 'media', 'telegram', 'github'];
+
+const mainInfo = computed(() =>
+  resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
+);
 
 const step = ref(1);
 const errorMsg = ref('');
@@ -242,7 +248,7 @@ function submit() {
   }
   autoNameIfBlank();
   const keepDefault = xDefaultKey.value === targetToKey(origDefaultTarget.value) &&
-    resolveNodeTarget(origDefaultTarget.value, props.nodes, props.currentNode, [], props.nodeGroups).status !== 'rebound';
+    resolveNodeTarget(origDefaultTarget.value, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget).status !== 'rebound';
   const nextDefault = keepDefault ? form.value.default_target : keyToTarget(xDefaultKey.value, props.nodes, origDefaultTarget.value, props.nodeGroups);
 
   if (form.value.mode !== 0 && form.value.gate?.ports === 'custom' && !customPortCheck.value.ok) {
@@ -252,7 +258,7 @@ function submit() {
   }
   const hasActiveMember = (form.value.members || []).some((m) => m.enabled !== false);
   if (fine.value && form.value.enabled !== false && hasActiveMember && form.value.gate?.ingress_mode !== 'on_demand') {
-    const resolved = resolveNodeTarget(nextDefault, props.nodes, props.currentNode, [], props.nodeGroups);
+    const resolved = resolveNodeTarget(nextDefault, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
     if (!validResolution(resolved)) {
       errorMsg.value = resolved.reason || resolved.node?.cfgErr || '兜底出站不可用，请重新选择';
       return;
@@ -487,12 +493,12 @@ function submit() {
                   <option v-if="preservedDefaultOption" :value="preservedDefaultOption.key">
                     {{ preservedDefaultOption.label }}
                   </option>
-                  <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">
-                    ⭐ 当前主节点 ({{ currentNode?.name || '主节点' }})
+                  <option value="main" :disabled="Boolean(mainInfo.problem)">
+                    ⭐ 当前主节点 ({{ mainInfo.optionLabel }})
                   </option>
                   <option value="direct">🟢 Xray 直连 (DIRECT)</option>
                   <option value="block">🔴 Xray 屏蔽 (REJECT)</option>
-                  <optgroup v-if="nodeGroups.length" label="⚡ 节点分组">
+                  <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点">
                     <option
                       v-for="g in nodeGroups"
                       :key="g.id"
@@ -612,10 +618,10 @@ function submit() {
                   </div>
                 </label>
                 <select v-if="s.checked" v-model="s.targetKey" class="fss-select fss-starter-sel">
-                  <option value="main">⭐ 当前主节点</option>
+                  <option value="main" :disabled="Boolean(mainInfo.problem)">⭐ 当前主节点 ({{ mainInfo.optionLabel }})</option>
                   <option value="direct">🟢 Xray 直连</option>
                   <option value="block">🔴 Xray 屏蔽</option>
-                  <optgroup v-if="nodeGroups.length" label="⚡ 节点分组">
+                  <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点">
                     <option
                       v-for="g in nodeGroups"
                       :key="g.id"

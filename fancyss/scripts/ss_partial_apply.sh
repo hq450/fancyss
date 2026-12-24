@@ -68,7 +68,7 @@ wan_ss_obfs_ready() {
 	if [ -x /koolshare/ss/start-obfs.sh ]; then
 		pid=$(cat /var/run/obfs_local.pid 2>/dev/null) || return 1
 		case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-		[ "/proc/$pid/exe" -ef /koolshare/bin/obfs-local ] || return 1
+		fss_pid_exe_match "$pid" /koolshare/bin/obfs-local || return 1
 		owner=$(fss_named_listener tcp "$port" obfs-local local4) && [ "$owner" = "$pid" ]
 		return $?
 	fi

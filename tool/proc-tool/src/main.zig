@@ -239,6 +239,52 @@ pub fn statPathZ(path: [*:0]const u8) ?linux.Stat {
     return st;
 }
 
+pub fn lstatPathZ(path: [*:0]const u8) ?linux.Stat {
+    var st: linux.Stat = undefined;
+    const rc = linux.fstatat(linux.AT.FDCWD, path, &st, linux.AT.SYMLINK_NOFOLLOW);
+    const signed: isize = @bitCast(rc);
+    if (signed < 0) return null;
+    return st;
+}
+
+fn readlinkZ(path: [*:0]const u8, buf: []u8) ?[]const u8 {
+    const rc = linux.readlinkat(linux.AT.FDCWD, path, buf.ptr, buf.len);
+    const signed: isize = @bitCast(rc);
+    if (signed <= 0) return null;
+    return buf[0..@intCast(signed)];
+}
+
+/// Stat `/proc/<pid>/exe`, falling back to `argv[0]` ONLY when `/proc/<pid>/exe`
+/// is a dangling symlink (Linux 2.6.36 UPX-unmapped C/Rust binaries).
+pub fn statProcExe(pid: i32) ?linux.Stat {
+    var exe_path: [64]u8 = undefined;
+    const exe_z = std.fmt.bufPrintZ(&exe_path, "/proc/{d}/exe", .{pid}) catch return null;
+    if (statPathZ(exe_z.ptr)) |st| return st;
+
+    // Only fall back when `/proc/<pid>/exe` itself exists as a broken symlink.
+    const lst = lstatPathZ(exe_z.ptr) orelse return null;
+    if ((lst.mode & linux.S.IFMT) != linux.S.IFLNK) return null;
+
+    var cmd_buf: [2048]u8 = undefined;
+    const cmdline = readProcCmdline(pid, &cmd_buf) orelse return null;
+    const argv0_end = mem.indexOfScalar(u8, cmdline, 0) orelse cmdline.len;
+    const argv0 = cmdline[0..argv0_end];
+    if (argv0.len == 0) return null;
+
+    var resolved_buf: [std.fs.max_path_bytes]u8 = undefined;
+    if (argv0[0] == '/') {
+        const z = std.fmt.bufPrintZ(&resolved_buf, "{s}", .{argv0}) catch return null;
+        return statPathZ(z.ptr);
+    }
+
+    var cwd_path: [64]u8 = undefined;
+    const cwd_z = std.fmt.bufPrintZ(&cwd_path, "/proc/{d}/cwd", .{pid}) catch return null;
+    var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const cwd = readlinkZ(cwd_z.ptr, &cwd_buf) orelse return null;
+    const z = std.fmt.bufPrintZ(&resolved_buf, "{s}/{s}", .{ cwd, argv0 }) catch return null;
+    return statPathZ(z.ptr);
+}
+
 const ProcStatInfo = struct {
     state: u8,
     ppid: i32,
@@ -739,12 +785,10 @@ fn isManagedFancyssProcess(pid: i32, comm: []const u8) bool {
     else
         return false;
 
-    // Verify /proc/<pid>/exe refers to the same inode+dev as /koolshare/bin/<comm>.
-    var exe_path: [64]u8 = undefined;
+    // Verify /proc/<pid>/exe (or Linux 2.6.36 UPX dangling-exe argv[0]) refers to /koolshare/bin/<comm>.
     var bin_path: [128]u8 = undefined;
-    const exe_z = std.fmt.bufPrintZ(&exe_path, "/proc/{d}/exe", .{pid}) catch return false;
     const bin_z = std.fmt.bufPrintZ(&bin_path, "/koolshare/bin/{s}", .{comm}) catch return false;
-    const st_exe = statPathZ(exe_z.ptr) orelse return false;
+    const st_exe = statProcExe(pid) orelse return false;
     const st_bin = statPathZ(bin_z.ptr) orelse return false;
     if (st_exe.dev != st_bin.dev or st_exe.ino != st_bin.ino) return false;
 

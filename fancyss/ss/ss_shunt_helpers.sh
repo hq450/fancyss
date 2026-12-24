@@ -16,6 +16,27 @@ h_binary() {
 	esac
 }
 
+h_exe_match() {
+	local pid="$1" bin="$2" argv0 cwd
+	if [ -e "/proc/$pid/exe" ]; then
+		[ "/proc/$pid/exe" -ef "$bin" ]
+		return $?
+	fi
+	# Linux 2.6.36 (arm): UPX-packed C/Rust binaries unmap the packed file after
+	# in-memory decompression, leaving /proc/$pid/exe as a dangling symlink.
+	[ -L "/proc/$pid/exe" ] || return 1
+	argv0=$(tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n '1p')
+	[ -n "$argv0" ] || return 1
+	case "$argv0" in
+	/*) [ "$argv0" -ef "$bin" ] ;;
+	*)
+		[ "$argv0" -ef "$bin" ] && return 0
+		cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || true)
+		[ -n "$cwd" ] && [ "$cwd/$argv0" -ef "$bin" ]
+		;;
+	esac
+}
+
 # A missing PID is harmless on removal. An unproved owner is not.
 h_check() {
 	local op="$1" entry="$2" proto gen file pid ticks ports_csv bin cfg port n old_ifs
@@ -29,10 +50,10 @@ h_check() {
 	cfg="$root/$gen/material/$file"
 	if [ ! -d "/proc/$pid" ] || grep -q '^State:.*Z' "/proc/$pid/status" 2>/dev/null; then [ "$op" = stop ]; return; fi
 	[ "$(h_start "$pid")" = "$ticks" ] &&
-		[ "/proc/$pid/exe" -ef "$bin" ] &&
+		h_exe_match "$pid" "$bin" &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | awk -v f="$cfg" 'prev=="-c" && $0==f {yes=1} {prev=$0} END {exit !yes}' || return 1
 	if [ "$op" = stop ]; then
-		[ "$(h_start "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef "$bin" ] || return 1
+		[ "$(h_start "$pid")" = "$ticks" ] && h_exe_match "$pid" "$bin" || return 1
 		if type eng_log >/dev/null 2>&1; then eng_log "关闭辅助代理进程 ${proto}（PID ${pid}）..."; fi
 		kill -TERM "$pid" 2>/dev/null || [ ! -d "/proc/$pid" ] || return 1
 		for n in 1 2 3 4 5 6 7 8 9 10; do
@@ -55,7 +76,7 @@ h_check() {
 			$2~(":"p"$") && $4=="0A" {n++}
 			END {exit !(ok==1 && n==1)}' /proc/net/tcp /proc/net/tcp6 || return 1
 	done
-	[ "$(h_start "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef "$bin" ]
+	[ "$(h_start "$pid")" = "$ticks" ] && h_exe_match "$pid" "$bin"
 }
 
 h_stop_rows() {
@@ -136,7 +157,7 @@ h_stage() {
 	while IFS= read -r entry; do
 		if h_check ready "$entry"; then printf '%s\n' "$entry" >>"$gen/leases" || exit 70; fi
 	done <"$gen/rows"
-	ports=$("$proc" avail-ports --count 16 --min 12000 --max 31999) || fail no_ports 65
+	ports=$("$proc" avail-ports --count 32 --min 12000 --max 31999) || fail no_ports 65
 	if [ -n "$bridge" ]; then
 		case "$compiler" in shunt-cold|shunt-live) ;; *) fail invalid_scope 65 ;; esac
 		printf '%s\n' "$ports" | jq -ecs --slurpfile leases "$gen/leases" --arg i "$bridge" --arg id "$instance" '

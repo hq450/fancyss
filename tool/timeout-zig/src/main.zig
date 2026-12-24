@@ -6,7 +6,7 @@ const posix = std.posix;
 const linux = std.os.linux;
 
 const version = build_options.version;
-const DEFAULT_PATH = "/koolshare/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+const DEFAULT_PATH = "/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin";
 
 const EXIT_TIMEOUT: u8 = 124;
 const EXIT_INTERNAL: u8 = 125;

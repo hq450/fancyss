@@ -82,17 +82,17 @@ bridge_project_view() {
 			([($cur.id?),
 			  ($p.remaining_xray.default_target.node_id?), ($p.remaining_xray.rules[]?.target.node_id?),
 			  ($p.devices[]?.default_target.node_id?), ($p.devices[]?.rules[]?.target.node_id?),
-			  ($p.node_groups[]?.members[]?.node_id?), ($p.node_groups[]?.pinned_members[]?.node_id?), ($p.node_groups[]?.fallback_target?.node_id?),
+			  ($p.node_groups[]?.members[]?.node_id?), ($p.node_groups[]?.pinned_members[]?.node_id?), ($p.node_groups[]?.selected_member?.node_id?), ($p.node_groups[]?.fallback_target?.node_id?),
 			  ($ap.remaining_xray.default_target.node_id?), ($ap.remaining_xray.rules[]?.target.node_id?),
 			  ($ap.devices[]?.default_target.node_id?), ($ap.devices[]?.rules[]?.target.node_id?),
-			  ($ap.node_groups[]?.members[]?.node_id?), ($ap.node_groups[]?.pinned_members[]?.node_id?), ($ap.node_groups[]?.fallback_target?.node_id?)]
+			  ($ap.node_groups[]?.members[]?.node_id?), ($ap.node_groups[]?.pinned_members[]?.node_id?), ($ap.node_groups[]?.selected_member?.node_id?), ($ap.node_groups[]?.fallback_target?.node_id?)]
 			 | map(select(type=="string" and length>0)) | unique) as $direct |
 			([($p.remaining_xray.default_target.identity?), ($p.remaining_xray.rules[]?.target.identity?),
 			  ($p.devices[]?.default_target.identity?), ($p.devices[]?.rules[]?.target.identity?),
-			  ($p.node_groups[]?.members[]?.identity?), ($p.node_groups[]?.pinned_members[]?.identity?), ($p.node_groups[]?.fallback_target?.identity?),
+			  ($p.node_groups[]?.members[]?.identity?), ($p.node_groups[]?.pinned_members[]?.identity?), ($p.node_groups[]?.selected_member?.identity?), ($p.node_groups[]?.fallback_target?.identity?),
 			  ($ap.remaining_xray.default_target.identity?), ($ap.remaining_xray.rules[]?.target.identity?),
 			  ($ap.devices[]?.default_target.identity?), ($ap.devices[]?.rules[]?.target.identity?),
-			  ($ap.node_groups[]?.members[]?.identity?), ($ap.node_groups[]?.pinned_members[]?.identity?), ($ap.node_groups[]?.fallback_target?.identity?)]
+			  ($ap.node_groups[]?.members[]?.identity?), ($ap.node_groups[]?.pinned_members[]?.identity?), ($ap.node_groups[]?.selected_member?.identity?), ($ap.node_groups[]?.fallback_target?.identity?)]
 			 | map(select(type=="string" and length>0)) | unique) as $idents |
 			(($nodes // []) | map(select((.id as $id | $direct | index($id) != null) or (.identity as $k | $idents | index($k) != null)))) as $matched |
 			($direct + [$matched[] | .id?, .chain_relay_id?, .chain_landing_id?, .chainNodeId?]
@@ -219,7 +219,7 @@ bridge_plan() {
 		jq -ce --arg external "$external" --slurpfile req body '
 			{ok,status,baseRev,planId:(if .planId then $external else null end),candidateDigest,catalogRev,rulesetRev,tier,tierLabel,needsRestart,
 			 mayInterruptConnections,affectedDevices,changedServices,changedRuleCount,errors,warnings,risks,hasAnyDiff,
-			 quota:(.quota|.rules=.logicalRules),appliedRev:.confirmation.appliedRev}
+			 quota:(.quota|.rules=.logicalRules),appliedRev:(.confirmation.appliedRev // .runningPlan.profileRev)}
 			 + ($req[0]|{method,requestId})' preview
 		return $?
 	fi

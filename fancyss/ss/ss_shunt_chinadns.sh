@@ -132,7 +132,7 @@ od_dns_configure() (
 )
 
 od_front_owned() {
-	[ "$(dual_ticks "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef ./front-core ] &&
+	[ "$(dual_ticks "$pid")" = "$ticks" ] && dual_exe_match "$pid" ./front-core &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$root/front.conf"
 }
 

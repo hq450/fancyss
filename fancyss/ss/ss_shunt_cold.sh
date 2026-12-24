@@ -99,7 +99,7 @@ cold_creat_shunt_json() {
 }
 
 cold_dns_owned() {
-	[ "$(dual_ticks "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef ./dns-core ] &&
+	[ "$(dual_ticks "$pid")" = "$ticks" ] && dual_exe_match "$pid" ./dns-core &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$root/dns.conf"
 }
 

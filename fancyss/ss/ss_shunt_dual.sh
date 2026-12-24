@@ -52,8 +52,27 @@ dual_ticks() {
 	awk '{sub(/^.*\) /,""); if ($1!="Z" && $1!="X") print $20}' "/proc/$1/stat" 2>/dev/null
 }
 
+dual_exe_match() {
+	local pid="$1" bin="$2" argv0 cwd
+	if [ -e "/proc/$pid/exe" ]; then
+		[ "/proc/$pid/exe" -ef "$bin" ]
+		return $?
+	fi
+	[ -L "/proc/$pid/exe" ] || return 1
+	argv0=$(tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n '1p')
+	[ -n "$argv0" ] || return 1
+	case "$argv0" in
+	/*) [ "$argv0" -ef "$bin" ] ;;
+	*)
+		[ "$argv0" -ef "$bin" ] && return 0
+		cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || true)
+		[ -n "$cwd" ] && [ "$cwd/$argv0" -ef "$bin" ]
+		;;
+	esac
+}
+
 dual_core_owned() {
-	[ "$(dual_ticks "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef ./dual-core ] &&
+	[ "$(dual_ticks "$pid")" = "$ticks" ] && dual_exe_match "$pid" ./dual-core &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$root/listeners.json"
 }
 

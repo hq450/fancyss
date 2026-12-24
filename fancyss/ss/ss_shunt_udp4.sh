@@ -10,7 +10,8 @@ udp4_ticks() {
 }
 
 udp4_owned() {
-	[ "$(udp4_ticks "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef ./udp4-core ] &&
+	[ "$(udp4_ticks "$pid")" = "$ticks" ] &&
+		{ [ "/proc/$pid/exe" -ef ./udp4-core ] || { [ -L "/proc/$pid/exe" ] && [ ! -e "/proc/$pid/exe" ] && [ "$(tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n '1p')" -ef ./udp4-core ]; }; } &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$root/listeners.json"
 }
 

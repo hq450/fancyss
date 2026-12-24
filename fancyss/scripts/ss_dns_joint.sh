@@ -60,7 +60,20 @@ fss_joint_reuse() (
 )
 
 fss_joint_classify() (
-	local file
+	local file nt=""
+	nt="${FSS_NODE_TOOL_BIN:-/koolshare/bin/node-tool}"
+	if [ -x "$nt" ] && "$nt" dns-joint-classify --help >/dev/null 2>&1; then
+		"$nt" dns-joint-classify \
+			--engine "$engine" \
+			--output-dir "$tmp/lists" \
+			--protected "$tmp/protected" \
+			--gfw "$gfw" \
+			--regular-tokens "$od/regular.tokens" \
+			--od-domains "$od/shunt_ondemand_domains.txt" \
+			--od-full "$od/shunt_ondemand_full.txt" \
+			--chn "$chn"
+		return $?
+	fi
 	# Longest suffix wins. A protected parent excludes the whole branch.
 	# A full match only contributes to that name. A domestic child cancels
 	# inherited proxy sets until another explicit proxy selector is met.

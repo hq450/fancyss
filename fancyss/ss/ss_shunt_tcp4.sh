@@ -10,7 +10,8 @@ tcp4_chain() {
 }
 
 tcp4_owned() {
-	[ "$(tcp4_ticks "$pid")" = "$ticks" ] && [ "/proc/$pid/exe" -ef ./tcp4-core ] &&
+	[ "$(tcp4_ticks "$pid")" = "$ticks" ] &&
+		{ [ "/proc/$pid/exe" -ef ./tcp4-core ] || { [ -L "/proc/$pid/exe" ] && [ ! -e "/proc/$pid/exe" ] && [ "$(tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n '1p')" -ef ./tcp4-core ]; }; } &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$root/listeners.json"
 }
 

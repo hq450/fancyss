@@ -75,11 +75,18 @@ export function runningContextReady(ctx) {
 }
 
 export function planMatches(plan, tx) {
-  return !!plan && (plan.ok !== true || plan.routingCompiled !== false) && plan.baseRev === tx.baseRev &&
-    (plan.appliedRev === undefined || plan.appliedRev === tx.appliedRev) &&
-    (plan.catalogRev === undefined || plan.catalogRev === tx.context?.catalogRev) &&
+  if (!plan || plan.baseRev !== tx.baseRev) return false;
+  if (plan.ok === true && plan.routingCompiled === false) return false;
+  const needsToken = plan.ok === true || plan.canSaveDraft === true;
+  if (needsToken) {
+    if (plan.appliedRev !== undefined && plan.appliedRev !== tx.appliedRev) return false;
+    if (typeof plan.planId !== 'string' || !plan.planId) return false;
+  } else {
+    if (plan.appliedRev !== undefined && plan.appliedRev !== null && plan.appliedRev !== tx.appliedRev) return false;
+    if (plan.planId !== undefined && plan.planId !== null && (typeof plan.planId !== 'string' || !plan.planId)) return false;
+  }
+  return (plan.catalogRev === undefined || plan.catalogRev === tx.context?.catalogRev) &&
     (plan.rulesetRev === undefined || plan.rulesetRev === tx.context?.rulesetRev) &&
-    typeof plan.planId === 'string' && !!plan.planId &&
     typeof plan.candidateDigest === 'string' && !!plan.candidateDigest &&
     Array.isArray(plan.errors) && Array.isArray(plan.warnings) && Array.isArray(plan.affectedDevices);
 }

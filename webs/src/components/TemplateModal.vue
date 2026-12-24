@@ -7,6 +7,7 @@ import {
   getGroupStrategyInfo,
   instantiatePolicyTemplate,
   parsePolicyTemplate,
+  resolveMainTargetInfo,
   shuntNodeProblem,
 } from '../shunt/schema.js';
 import DevicePoolPicker from './DevicePoolPicker.vue';
@@ -18,6 +19,7 @@ const props = defineProps({
   card: { type: Object, default: null },
   nodes: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
+  mainTarget: { type: Object, default: null },
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   lanDevices: { type: Array, default: () => [] },
@@ -30,6 +32,10 @@ const emit = defineEmits(['close', 'import-card']);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
+
+const mainInfo = computed(() =>
+  resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
+);
 
 const copied = ref(false);
 const importStep = ref(1);
@@ -210,10 +216,10 @@ function confirmImport() {
                 <span v-if="sl.hint" class="fss-slot-hint">原备注：{{ sl.hint }}</span>
               </div>
               <select v-model="slotBindings[sl.id]" class="fss-select fss-slot-sel">
-                <option value="main" :disabled="Boolean(shuntNodeProblem(currentNode))">⭐ 当前主节点 ({{ currentNode?.name || '主节点' }})</option>
+                <option value="main" :disabled="Boolean(mainInfo.problem)">⭐ 当前主节点 ({{ mainInfo.optionLabel }})</option>
                 <option value="direct">🟢 Xray直连 (DIRECT)</option>
                 <option value="block">🔴 Xray屏蔽 (REJECT)</option>
-                <optgroup v-if="nodeGroups.length" label="⚡ 节点分组">
+                <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点">
                   <option
                     v-for="g in nodeGroups"
                     :key="g.id"

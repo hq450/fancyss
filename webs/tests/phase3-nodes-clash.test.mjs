@@ -129,10 +129,11 @@ proxy-groups:
   assert.equal(g2.group.source_mode, 'dynamic');
   assert.equal(g2.matchedCount, 3);
 
-  // 4. select -> failover with mapping note
+  // 4. select -> native manual strategy with selected_member populated
   const g3 = res.groups[3];
-  assert.equal(g3.group.strategy, 'failover');
+  assert.equal(g3.group.strategy, 'manual');
   assert.equal(g3.group.source_mode, 'manual');
+  assert.equal(g3.group.selected_member?.node_id, '5');
   assert.equal(g3.matchedCount, 1);
   assert.ok(g3.notes.some((n) => n.includes('select')));
 });
@@ -170,17 +171,15 @@ test('useShuntStore syncs nodesHost snapshot, live latencies, reference badges, 
 
 test('Phase 3 SFCs and entries preserve static structural & host invariants', () => {
   const nodesSfc = fs.readFileSync(path.join(root, 'src/components/NodesApp.vue'), 'utf8');
-  const groupsSfc = fs.readFileSync(path.join(root, 'src/components/NodeGroupsApp.vue'), 'utf8');
   const presetSfc = fs.readFileSync(path.join(root, 'src/components/PresetManager.vue'), 'utf8');
   const entryJs = fs.readFileSync(path.join(root, 'src/entries/shunt-v2.js'), 'utf8');
   const tokensCss = fs.readFileSync(path.join(root, 'src/styles/tokens.css'), 'utf8');
 
-  assert.match(nodesSfc, /openGroupCreatorWithDraft/);
+  assert.match(nodesSfc, /pendingGroupDraft/);
+  assert.match(nodesSfc, /parseClashProxyGroups/);
   assert.match(nodesSfc, /isNodeEligibleForGroup\(n,\s*capabilities\.value\)/);
   assert.doesNotMatch(nodesSfc, /isNodeEligibleForGroup\([^)]+\)\.ok/);
   assert.match(nodesSfc, /fmt\.level/);
-  assert.match(groupsSfc, /pendingGroupDraft/);
-  assert.match(groupsSfc, /parseClashProxyGroups/);
   assert.match(presetSfc, /parseClashRuleSnippet/);
   assert.match(entryJs, /export function mountNodes/);
   assert.match(entryJs, /export const unmountNodes/);

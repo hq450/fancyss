@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc';
 import {
   DEFAULT_GROUP_PROBE,
+  GROUP_STRATEGIES,
   buildOrderedOutbounds,
   buildXrayPhysicalRules,
   computeApplyPlan,
@@ -17,6 +18,7 @@ import {
   groupUsageReferences,
   keyToTarget,
   normalizeProfiles,
+  resolveMainTargetInfo,
   resolveNodeTarget,
   runRuleDiagnostics,
   targetToKey,
@@ -27,8 +29,8 @@ import { createMockBridge } from '../src/shunt/bridge.js';
 import { getHintContent } from '../src/shunt/hints.js';
 import { useShuntStore } from '../src/shared/useShuntStore.js';
 
-// 1. Verify NodeGroupsApp.vue and GroupEditorModal.vue SFC compile cleanly with 0 template errors
-for (const name of ['NodeGroupsApp', 'GroupEditorModal', 'AdvancedShuntApp', 'FlowBoard', 'RuleEditorModal', 'DeviceEditorModal', 'DeviceCard']) {
+// 1. Verify NodesApp.vue, AccountSettingsApp.vue, GroupEditorModal.vue and shunt SFCs compile cleanly with 0 template errors
+for (const name of ['NodesApp', 'AccountSettingsApp', 'GroupEditorModal', 'AdvancedShuntApp', 'FlowBoard', 'RuleEditorModal', 'DeviceEditorModal', 'DeviceCard']) {
   const filename = name + '.vue';
   const { descriptor } = parse(readFileSync(new URL('../src/components/' + filename, import.meta.url), 'utf8'), { filename });
   compileScript(descriptor, { id: name });
@@ -62,6 +64,28 @@ const ev = evaluateGroupMembers(dynGrp, nodes);
 assert.equal(ev.regexError, '');
 assert.deepEqual(ev.validMembers.map((m) => m.nodeId), ['5', '1', '6'], 'Pinned VPS first, then HK & TW; NaïveProxy #7 excluded!');
 assert.equal(ev.validMembers[0].pinned, true);
+
+// 3b. Manual strategy validates selected_member, falls back to first member, and skips observatory
+const manualGrp = createNodeGroup({
+  id: 'grp_manual_sel',
+  name: '手动选择测试',
+  strategy: 'manual',
+  source_mode: 'manual',
+  members: [
+    { node_id: '1', identity: 'hk01', label_snapshot: 'HK' },
+    { node_id: '2', identity: 'sg01', label_snapshot: 'SG' },
+  ],
+  selected_member: { node_id: '2', identity: 'sg01', label_snapshot: 'SG' },
+});
+const evManual = evaluateGroupMembers(manualGrp, nodes);
+assert.equal(evManual.selectedMember?.nodeId, '2');
+assert.equal(evManual.selectedMember?.tag, 'proxy2');
+const manualDoc = normalizeProfiles({
+  ...createDefaultProfiles(),
+  node_groups: [manualGrp],
+  main_target: { kind: 'group', group_id: 'grp_manual_sel', label_snapshot: '手动选择测试' },
+});
+assert.equal(validateProfileStructure(manualDoc).ok, true);
 
 // Invalid regex reports clear error without throwing
 const badRegexGrp = createNodeGroup({
@@ -156,7 +180,59 @@ const traced = traceTraffic(
   { mainMode: 7, proxyIpv6: true, presets, nodes, currentNode: cur }
 );
 assert.equal(traced.ruleId, 'r_pc_ai');
-assert.match(traced.outboundLabel, /节点分组 · .*美国 AI 主备组/);
+assert.match(traced.outboundLabel, /虚拟节点 · ⚡ .*美国 AI 主备组/);
+
+// 6b. Virtual Node bound as main_target resolves cleanly across AdvancedShunt helpers (auto & manual)
+{
+  const mtAuto = { kind: 'group', group_id: 'grp_us_ai', label_snapshot: '🇺🇸 美国 AI 主备组' };
+  const infoAuto = resolveMainTargetInfo(mtAuto, nodes, cur, profiles.node_groups);
+  assert.equal(infoAuto.isVirtual, true);
+  assert.equal(infoAuto.problem, '');
+  assert.match(infoAuto.optionLabel, /⚡ .*美国 AI 主备组 \[主备容灾\]/);
+
+  const resMain = resolveNodeTarget({ kind: 'main' }, nodes, cur, [], profiles.node_groups, mtAuto);
+  assert.equal(resMain.kind, 'main');
+  assert.equal(resMain.isVirtualMain, true);
+  assert.equal(resMain.balancerTag, 'bal_grp_us_ai');
+  assert.match(resMain.label, /美国 AI 主备组/);
+
+  const obsList = buildOrderedOutbounds([], { kind: 'main' }, [], nodes, cur, {
+    includeDefault: true,
+    nodeGroups: profiles.node_groups,
+    mainTarget: mtAuto,
+  });
+  assert.equal(obsList.length, 1);
+  assert.equal(obsList[0].kind, 'main');
+  assert.equal(obsList[0].isVirtualMain, true);
+  assert.equal(obsList[0].balancerTag, 'bal_grp_us_ai');
+  assert.equal(obsList[0].subLabel, '主备容灾');
+
+  const physAuto = buildXrayPhysicalRules(
+    createRule({ name: 'TestMain', preset_id: 'openai', target: { kind: 'main' } }),
+    { inboundTag: 'tproxy-in', presets, nodes, currentNode: cur, nodeGroups: profiles.node_groups, mainTarget: mtAuto }
+  );
+  assert.equal(physAuto.length, 1);
+  assert.equal(physAuto[0].balancerTag, 'bal_grp_us_ai');
+  assert.equal(physAuto[0].outboundTag, undefined);
+
+  // Manual virtual node as main resolves directly to selected outboundTag without balancerTag
+  const manualGrp = createNodeGroup({
+    id: 'grp_manual_main',
+    name: '手动主出口',
+    strategy: 'manual',
+    source_mode: 'manual',
+    members: [{ node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' }],
+    selected_member: { node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' },
+  });
+  const mtManual = { kind: 'group', group_id: 'grp_manual_main', label_snapshot: '手动主出口' };
+  const physManual = buildXrayPhysicalRules(
+    createRule({ name: 'TestManualMain', preset_id: 'openai', target: { kind: 'main' } }),
+    { inboundTag: 'tproxy-in', presets, nodes, currentNode: cur, nodeGroups: [...profiles.node_groups, manualGrp], mainTarget: mtManual }
+  );
+  assert.equal(physManual.length, 1);
+  assert.equal(physManual[0].outboundTag, 'proxy2');
+  assert.equal(physManual[0].balancerTag, undefined);
+}
 
 // Usage back-query catches rules + main_target
 const usages = groupUsageReferences(profiles, 'grp_us_ai', 7);
@@ -185,10 +261,28 @@ assert.equal(storeA.probing.value, false);
 assert.ok(storeA.lastProbedAt.value > prevProbedAt, 'lastProbedAt must bump after probeGroups completes');
 assert.ok(storeB.observatory.value.byTag.get('proxy3')?.alive === true);
 
-// 8. Default probe URL uses plaintext HTTP 204 (avoiding TLS handshake overhead) & observatory hint exists
+// 8. Default probe URL uses plaintext HTTP 204 (avoiding TLS handshake overhead) & observatory + per-strategy hints exist
 assert.equal(DEFAULT_GROUP_PROBE.url, 'http://www.gstatic.com/generate_204');
 const probeHint = getHintContent('node_group_probe');
 assert.ok(probeHint && probeHint.title && probeHint.table?.rows?.length >= 3, 'node_group_probe hint must exist');
+
+const stratOverview = getHintContent('node_group_strategy');
+assert.ok(stratOverview?.table?.rows?.length === 5, 'node_group_strategy must cover all 5 strategies');
+assert.ok(stratOverview.points?.some((p) => p.label.includes('绿色') && p.text.includes('负载均衡')));
+
+for (const st of GROUP_STRATEGIES) {
+  const h = getHintContent(`vnode_strategy_${st.value}`);
+  assert.ok(h, `missing detailed hint for strategy ${st.value}`);
+  assert.ok(h.title.includes(st.label), `hint title for ${st.value} must include ${st.label}`);
+  assert.ok(h.badge && h.lead, `hint for ${st.value} must have badge and lead`);
+  assert.ok(h.table?.rows?.length >= 4, `hint for ${st.value} must include structured table`);
+  assert.ok(h.points?.length >= 3, `hint for ${st.value} must include detailed points`);
+  assert.ok(h.tip, `hint for ${st.value} must include bottom tip`);
+}
+const llStrat = GROUP_STRATEGIES.find((s) => s.value === 'least_load');
+assert.ok(llStrat?.desc.includes('1 个'), 'least_load description must reflect single-node selection');
+const llHint = getHintContent('vnode_strategy_least_load');
+assert.ok(llHint.table.rows.some((r) => r[1].includes('始终 1 个')), 'least_load hint must confirm single-winner mode');
 
 detachA();
 detachB();

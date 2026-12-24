@@ -33,6 +33,7 @@ const props = defineProps({
   total: { type: Number, default: 1 },
   nodes: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
+  mainTarget: { type: Object, default: null },
   observatory: { type: Object, default: null },
   probing: { type: Boolean, default: false },
   currentNode: { type: Object, default: null },
@@ -143,12 +144,19 @@ const defaultTargetKind = computed(() => normalizeTarget(props.card.default_targ
 const fallbackShortLabel = computed(() => {
   if (dormant.value) return '暂不匹配';
   if (props.card.mode === 0) return '直连';
-  if (!fine.value) return props.mainMode === 7 && props.card.outbound_policy === 'follow_shunt' ? '跟随剩余主机' : '主节点';
+  if (!fine.value) {
+    if (props.mainMode === 7 && props.card.outbound_policy === 'follow_shunt') return '跟随剩余主机';
+    if (props.mainTarget?.kind === 'group') {
+      const grp = (props.nodeGroups || []).find((g) => g.id === props.mainTarget.group_id);
+      return `主·⚡${grp?.name || props.mainTarget.label_snapshot || '虚拟节点'}`;
+    }
+    return '主节点';
+  }
   if (isOnDemand.value) return '直连';
-  const r = resolveNodeTarget(props.card.default_target, props.nodes, props.currentNode, [], props.nodeGroups);
+  const r = resolveNodeTarget(props.card.default_target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
   if (r.kind === 'direct') return '直连';
   if (r.kind === 'block') return '屏蔽';
-  if (r.kind === 'main') return '主节点';
+  if (r.kind === 'main') return r.isVirtualMain ? `主·⚡${r.label}` : '主节点';
   if (r.kind === 'group') return `⚡ ${r.label}`;
   const clean = String(r.label || '').replace(/^[\u{1F1E6}-\u{1F1FF}\u{1F6E1}\u{FE0F}\s]+/gu, '').trim();
   return clean || '节点';
@@ -388,6 +396,7 @@ function updateGate(patch) {
         :outbound-order="card.outbound_order"
         :nodes="nodes"
         :node-groups="nodeGroups"
+        :main-target="mainTarget"
         :observatory="observatory"
         :probing="probing"
         :current-node="currentNode"

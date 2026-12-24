@@ -2681,7 +2681,7 @@ fss_shunt_stop_protocol_sidecars() {
 fss_shunt_tuic_owned() {
 	local pid="$1" cfg="$2"
 	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-	[ "$pid" -gt 1 ] && [ "/proc/$pid/exe" -ef /koolshare/bin/tuic-client ] &&
+	[ "$pid" -gt 1 ] && { [ "/proc/$pid/exe" -ef /koolshare/bin/tuic-client ] || { [ -L "/proc/$pid/exe" ] && [ ! -e "/proc/$pid/exe" ] && [ "$(tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n '1p')" -ef /koolshare/bin/tuic-client ]; }; } &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | awk -v cfg="$cfg" 'prev=="-c" && $0==cfg{ok=1}{prev=$0}END{exit !ok}'
 }
 

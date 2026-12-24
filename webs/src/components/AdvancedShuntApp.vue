@@ -54,6 +54,7 @@ const {
   ipv6Label,
   profiles,
   nodeGroups,
+  mainTarget,
   savedProfiles,
   runningProfiles,
   runningContext,
@@ -159,6 +160,20 @@ const editorTreeActive = computed(() => {
   const key = ruleModal.value.cardTarget;
   if (key === 'remaining') return usesRemainingTree.value;
   return profiles.value.devices.some((card) => card.id === key && card.enabled && card.mode === 7);
+});
+
+const activeMainDisplay = computed(() => {
+  if (mainTarget.value?.kind === 'group' && mainTarget.value.group_id) {
+    const grp = (nodeGroups.value || []).find((g) => g.id === mainTarget.value.group_id);
+    return {
+      isVirtual: true,
+      label: grp?.name || mainTarget.value.label_snapshot || mainTarget.value.group_id,
+    };
+  }
+  if (displayCurrentNode.value?.name) {
+    return { isVirtual: false, label: displayCurrentNode.value.name };
+  }
+  return null;
 });
 
 const activeHighlight = computed(() => traceHighlight.value || locateHighlight.value);
@@ -606,6 +621,14 @@ function handleAckGlobal(cardKey) {
         </div>
 
         <div v-if="usesXray && !isReadOnlyBlocked" class="fss-topbar-meta">
+          <span
+            v-if="activeMainDisplay"
+            class="fss-meta-stat fss-meta-main"
+            :class="{ 'is-virtual': activeMainDisplay.isVirtual }"
+            :title="activeMainDisplay.isVirtual ? `当前主节点（虚拟节点）：${activeMainDisplay.label}` : `当前主节点：${activeMainDisplay.label}`"
+          >
+            {{ activeMainDisplay.isVirtual ? `主节点：⚡ ${activeMainDisplay.label}` : `主节点：${activeMainDisplay.label}` }}
+          </span>
           <span v-if="statsNorm.ready && Number.isFinite(statsNorm.summary.total_traffic)" class="fss-meta-stat fss-mono" title="按实际代理出站归总，共享节点只计一次，不含直连、拒绝和管理流量">
             节点总计 {{ formatBytes(statsNorm.summary.total_traffic) }}
           </span>
@@ -719,6 +742,7 @@ function handleAckGlobal(cardKey) {
             :main-mode="mainMode"
             :nodes="displayNodes"
             :node-groups="nodeGroups"
+            :main-target="mainTarget"
             :observatory="observatory"
             :probing="probing"
             :current-node="displayCurrentNode"
@@ -845,6 +869,7 @@ function handleAckGlobal(cardKey) {
           :devices="profiles.devices"
           :nodes="displayNodes"
           :node-groups="nodeGroups"
+          :main-target="mainTarget"
           :current-node="displayCurrentNode"
           :presets="presets"
           :preset-meta="presetMeta"
@@ -860,6 +885,7 @@ function handleAckGlobal(cardKey) {
           :card="templateModal.card"
           :nodes="displayNodes"
           :node-groups="nodeGroups"
+          :main-target="mainTarget"
           :current-node="displayCurrentNode"
           :presets="presets"
           :lan-devices="lanDevices"
@@ -881,6 +907,7 @@ function handleAckGlobal(cardKey) {
           :card-gate="ruleModal.cardGate"
           :nodes="displayNodes"
           :node-groups="nodeGroups"
+          :main-target="mainTarget"
           :current-node="displayCurrentNode"
           :presets="presets"
           :preset-meta="presetMeta"
@@ -1050,6 +1077,16 @@ function handleAckGlobal(cardKey) {
 }
 .fss-meta-stat {
   white-space: nowrap;
+}
+.fss-meta-main {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fss-text-2);
+}
+.fss-meta-main.is-virtual {
+  color: var(--fss-purple-text);
+  font-weight: 500;
 }
 .fss-nonshunt-tip {
   font-size: 11px;

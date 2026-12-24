@@ -650,7 +650,7 @@ hot_add_outbounds() {
 					chmod 700 "$artifact/launch-obfs" && mv -f "$artifact/launch-obfs" "$artifact/wt-obfs" || return 1
 				WT_RUNTIME_ROOT="$artifact" sh "$artifact/nodes/${id}_start.sh" 8>&- || return 1
 				pid=$(fss_listener_owners tcp "$port" all | awk 'NR==1{print $2}') || return 1
-				[ -n "$pid" ] && [ "/proc/$pid/exe" -ef "$HOT_STATE_DIR/shunt-obfs" ] || return 1
+				[ -n "$pid" ] && fss_pid_exe_match "$pid" "$HOT_STATE_DIR/shunt-obfs" || return 1
 				started=$(hot_proc_start_time "$pid") && [ -n "$started" ] &&
 					printf '%s %s obfs %s\n' "$pid" "$started" "$id" >>"$HOT_WORK/helpers" || { kill "$pid"; return 1; }
 			fi

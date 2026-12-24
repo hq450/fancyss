@@ -1,16 +1,27 @@
 <script setup>
 import { ref, computed, watch, nextTick, provide, onMounted, onBeforeUnmount } from 'vue';
 import FssIcon from './FssIcon.vue';
+import HintLabel from './HintLabel.vue';
+import GroupEditorModal from './GroupEditorModal.vue';
 import { shellState } from '../runtime/host.js';
 import { vReorder } from '../shunt/reorder.js';
 import {
   DEFAULT_GROUP_PROBE,
   MODE_LABELS,
+  cloneNodeGroup,
   createNodeGroup,
+  evaluateGroupMembers,
   formatLatency,
+  getGroupMemberCap,
+  getGroupStrategyInfo,
+  groupUsageReferences,
   isNodeEligibleForGroup,
+  uid,
 } from '../shunt/schema.js';
+import { parseClashProxyGroups } from '../shunt/clash-import.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
+import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   bridge: { type: Object, default: null },
@@ -22,21 +33,36 @@ const {
   skin,
   mainMode,
   displayNodes,
+  displayCurrentNode,
+  catalogReady,
+  profiles,
+  runningProfiles,
   nodeGroups,
   mainTarget,
+  observatory,
   limits,
   capabilities,
+  saving,
+  probing,
+  lastProbedAt,
+  overridingGroupId,
+  isReadOnlyBlocked,
   nodesHostSnapshot,
   nodeDisplayIndexMap,
   nodeReferenceMap,
   statusBanner,
+  pendingGroupDraft,
   showBanner,
   syncNodesHost,
+  ensureCatalogReady,
+  commitProfilesImmediate,
+  overrideGroup,
+  probeGroups,
+  consumePendingGroupDraft,
   openAddNodeModal,
   openEditNodeModal,
   openQrModal,
   openHintModal,
-  openGroupCreatorWithDraft,
 } = store;
 
 provide('fssSkin', skin);
@@ -56,6 +82,48 @@ const showLatencyMenu = ref(false);
 const SECTION_PAGE_SIZE = 120;
 const CARD_VIEW_TARGET_ROWS = 9;
 const DEFAULT_TABLE_VIEW_TARGET_ROWS = 16;
+
+// Virtual Node UI state
+const expandedVNodeId = ref('');
+const quickAddOpen = ref(false);
+const quickAddSearch = ref('');
+const quickAddGroupFilter = ref('');
+// null = no pending virtual/real switch; '' = pending switch back to real node; '<gid>' = pending switch to vnode
+const pendingMainGroupId = ref(null);
+const applyingMainExit = ref(false);
+const groupModal = ref({ open: false, group: null });
+const clashModal = ref({ open: false, raw: '', parsed: null, selected: new Set(), error: '' });
+const clashModalRef = ref(null);
+const recentlyRefreshed = ref(false);
+let refreshFlashTimer = 0;
+
+useModalA11y(
+  () => clashModal.value.open,
+  clashModalRef,
+  () => { clashModal.value.open = false; }
+);
+
+const { modalStyle: clashModalStyle } = usePluginModalPosition(
+  () => clashModal.value.open,
+  clashModalRef,
+  {
+    fallbackWidth: 680,
+    matchViewportWidth: true,
+    verticalAnchor: 'center',
+    maxHeightRatio: 0.88,
+    watchSources: () => clashModal.value.parsed?.groups?.length || 0,
+  }
+);
+
+watch(lastProbedAt, (v) => {
+  if (!v) return;
+  recentlyRefreshed.value = true;
+  if (refreshFlashTimer) clearTimeout(refreshFlashTimer);
+  refreshFlashTimer = setTimeout(() => {
+    recentlyRefreshed.value = false;
+    refreshFlashTimer = 0;
+  }, 750);
+});
 
 const scrollBoxRef = ref(null);
 const scrollBoxMaxHeight = ref('');
@@ -81,7 +149,6 @@ function measureScrollBox() {
       scrollBoxMaxHeight.value = '';
       return;
     }
-    // Group cards into exact visual rows by rounded top coordinate (supports 1/2/3+ columns)
     const rows = [];
     for (const el of cards) {
       const r = el.getBoundingClientRect();
@@ -109,7 +176,6 @@ function measureScrollBox() {
     return;
   }
 
-  // Table view: exact N complete rows (from ss_basic_row, default 16)
   const targetRows = tableTargetRows.value;
   const trs = Array.from(wrap.querySelectorAll('tr.fss-nt-row'));
   if (trs.length <= targetRows) {
@@ -146,9 +212,22 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocClick);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  if (refreshFlashTimer) { clearTimeout(refreshFlashTimer); refreshFlashTimer = 0; }
   if (scrollRo) { scrollRo.disconnect(); scrollRo = null; }
   if (detach) detach();
 });
+
+watch(
+  pendingGroupDraft,
+  async (draft) => {
+    if (!draft) return;
+    const consumed = consumePendingGroupDraft();
+    if (!consumed) return;
+    if (!catalogReady.value) await ensureCatalogReady();
+    groupModal.value = { open: true, group: consumed };
+  },
+  { immediate: true }
+);
 
 function handleDocClick(e) {
   if (showLatencyMenu.value && !e.target?.closest?.('.fss-lat-menu-wrap')) {
@@ -173,8 +252,6 @@ function handleOpenQr(id) {
   else host.value?.openQr?.(id);
 }
 
-// Build unified sections from host snapshot (instant, zero extra network calls)
-// with graceful fallback to store.displayNodes if nodesHostSnapshot is absent.
 const rawState = computed(() => {
   if (nodesHostSnapshot.value && Array.isArray(nodesHostSnapshot.value.sections)) {
     return nodesHostSnapshot.value;
@@ -232,15 +309,559 @@ const allNodesFlat = computed(() => {
 const totalNodeCount = computed(() => allNodesFlat.value.length);
 const runningId = computed(() => String(rawState.value.runningId || ''));
 const selectedId = computed(() => String(rawState.value.selectedId || ''));
-const hasPendingSwitch = computed(() => Boolean(selectedId.value && selectedId.value !== runningId.value));
 const runningNodeObj = computed(() => allNodesFlat.value.find((n) => n.id === runningId.value) || null);
 const selectedNodeObj = computed(() => allNodesFlat.value.find((n) => n.id === selectedId.value) || null);
 const deletingSet = computed(() => new Set((rawState.value.deletingIds || []).map(String)));
 
-const activeMainGroup = computed(() => {
-  if (mainTarget.value?.kind !== 'group') return null;
-  return nodeGroups.value.find((g) => g.id === mainTarget.value.group_id) || null;
+const appliedMainGroupId = computed(() => {
+  const mt = runningProfiles.value ? runningProfiles.value.main_target : mainTarget.value;
+  return mt?.kind === 'group' ? String(mt.group_id || '') : '';
 });
+
+const activeMainGroup = computed(() => {
+  if (!appliedMainGroupId.value) return null;
+  return nodeGroups.value.find((g) => g.id === appliedMainGroupId.value) || null;
+});
+
+// Effective pending exit selection (either a virtual node or a real node)
+const pendingMainGroupObj = computed(() => {
+  if (!pendingMainGroupId.value) return null;
+  return nodeGroups.value.find((g) => g.id === pendingMainGroupId.value) || null;
+});
+
+const hasPendingVNodeSwitch = computed(() =>
+  pendingMainGroupId.value !== null && pendingMainGroupId.value !== appliedMainGroupId.value
+);
+
+const hasPendingRealSwitch = computed(() =>
+  pendingMainGroupId.value === null && !appliedMainGroupId.value && Boolean(selectedId.value && selectedId.value !== runningId.value)
+);
+
+const hasPendingSwitch = computed(() => hasPendingVNodeSwitch.value || hasPendingRealSwitch.value);
+
+// Reset pendingMainGroupId if applied main_target changes externally
+watch(appliedMainGroupId, (gid) => {
+  if (pendingMainGroupId.value !== null && pendingMainGroupId.value === gid) {
+    pendingMainGroupId.value = null;
+  }
+});
+
+// ==================== Virtual Nodes Computed State ====================
+
+function formatObsTooltip(obs, isManual = false) {
+  if (isManual) return '手动选择模式（固定使用当前选中成员，延迟来自节点列表测速）';
+  if (!obs) return '节点列表缓存延迟（待 Xray 首次连接观测）';
+  if (!obs.alive) return `离线 · ${obs.last_error || '探测失败'}`;
+  const avg = obs.avg_ms ?? obs.delay_ms ?? 0;
+  const min = obs.min_ms ?? avg;
+  const max = obs.max_ms ?? avg;
+  const dev = obs.dev_ms ?? 0;
+  const fail = obs.fail ?? 0;
+  const all = obs.all ?? 0;
+  const statLine = `均值 ${avg}ms · 最低 ${min}ms · 最高 ${max}ms · 抖动 ±${dev}ms` + (all > 0 ? `（失败 ${fail}/${all}）` : '');
+  return `Xray 热连接观测（1次预热 + 2次热测取最低）\n${statLine}`;
+}
+
+const evaluatedVNodes = computed(() => {
+  const obsMap = observatory.value.byTag;
+  const balMap = observatory.value.balancers;
+  return (nodeGroups.value || []).map((group, idx) => {
+    const evalRes = evaluateGroupMembers(group, displayNodes.value, {
+      capabilities: capabilities.value,
+      limits: limits.value,
+    });
+    const effectiveProfiles = runningProfiles.value || profiles.value;
+    const usages = groupUsageReferences(effectiveProfiles, group.id, mainMode.value);
+    const activeUsages = usages.filter((u) => u.active);
+    const isManual = group.strategy === 'manual';
+    const balTag = `bal_${group.id}`;
+    const liveBalInfo = !isManual ? (balMap[balTag] || null) : null;
+    const isReferenced = group.enabled !== false && (activeUsages.length > 0 || Boolean(liveBalInfo));
+    const balInfo = liveBalInfo;
+    const overrideTag = balInfo?.override_target || '';
+    const principleTags = Array.isArray(balInfo?.principle_targets) ? balInfo.principle_targets : [];
+    const firstLivePrinciple = group.strategy === 'round_robin'
+      ? (principleTags.find((t) => { const o = obsMap.get(t); return !o || o.alive !== false; }) || principleTags[0] || '')
+      : (principleTags[0] || '');
+    const activeTag = isManual
+      ? (evalRes.selectedMember?.tag || '')
+      : (balInfo ? (overrideTag || firstLivePrinciple) : '');
+
+    let aliveCount = 0;
+    let probedCount = 0;
+    const memberRows = evalRes.members.map((m) => {
+      const obs = !isManual && m.tag ? obsMap.get(m.tag) : null;
+      if (obs) {
+        probedCount++;
+        if (obs.alive) aliveCount++;
+      }
+      const isOverride = Boolean(!isManual && m.tag && overrideTag && overrideTag === m.tag);
+      const isAliveInObs = !obs || obs.alive !== false;
+      const isActive = isManual
+        ? Boolean(evalRes.selectedMember && evalRes.selectedMember.nodeId === m.nodeId)
+        : Boolean(
+            m.tag && (
+              isOverride ||
+              (!overrideTag && principleTags.includes(m.tag) && (group.strategy !== 'round_robin' || isAliveInObs))
+            )
+          );
+      const rttRaw = obs ? (obs.alive ? String(obs.delay_ms) : 'failed') : (m.node?.latency || '');
+      return {
+        ...m,
+        obs,
+        isOverride,
+        isActive,
+        lat: formatLatency(rttRaw),
+      };
+    });
+
+    const activeMember = activeTag ? (memberRows.find((m) => m.tag === activeTag) || null) : null;
+    const activeInRuntime = Boolean(balInfo) && group.enabled !== false && !isManual && evalRes.validMembers.length > 1;
+    const strategy = getGroupStrategyInfo(group.strategy);
+
+    // Card summary RTT: prefer active member's RTT; fallback to lowest member RTT
+    let displayLat = activeMember ? activeMember.lat : formatLatency('');
+    let displayObs = activeMember?.obs || null;
+    if (displayLat.level === 'na') {
+      let bestMs = Infinity;
+      for (const m of memberRows) {
+        const ms = m.obs?.alive ? m.obs.delay_ms : parseNumericMs(m.node?.latency);
+        if (ms !== null && ms < bestMs) {
+          bestMs = ms;
+          displayLat = formatLatency(String(ms));
+          displayObs = m.obs || null;
+        }
+      }
+    }
+
+    return {
+      vSeq: idx + 1,
+      group,
+      strategy,
+      isManual,
+      evalRes,
+      memberRows,
+      usages,
+      activeUsages,
+      balTag,
+      balInfo,
+      overrideTag,
+      activeMember,
+      activeInRuntime,
+      aliveCount,
+      probedCount,
+      displayLat,
+      displayObs,
+    };
+  });
+});
+
+const filteredVNodes = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  if (!q) return evaluatedVNodes.value;
+  return evaluatedVNodes.value.filter((item) => {
+    const g = item.group;
+    const hay = `v${item.vSeq} ${g.name} ${item.strategy.label} ${item.memberRows.map((m) => m.label).join(' ')}`.toLowerCase();
+    return hay.includes(q);
+  });
+});
+
+const showVirtualSection = computed(() => {
+  if (totalNodeCount.value === 0) return false;
+  if (protoFilter.value || statusFilter.value !== 'all') return false;
+  if (search.value.trim() && filteredVNodes.value.length === 0) return false;
+  return true;
+});
+
+const hasActiveAutoVNodes = computed(() => evaluatedVNodes.value.some((x) => x.activeInRuntime));
+
+const expandedVNodeItem = computed(() => {
+  if (!expandedVNodeId.value) return null;
+  return evaluatedVNodes.value.find((x) => x.group.id === expandedVNodeId.value) || null;
+});
+
+watch(expandedVNodeItem, (item) => {
+  if (!item) quickAddOpen.value = false;
+});
+
+const subscriptionGroupNames = computed(() => {
+  const set = new Set();
+  for (const n of displayNodes.value || []) {
+    if (n.group) set.add(String(n.group));
+  }
+  return [...set];
+});
+
+const quickAddCandidates = computed(() => {
+  const item = expandedVNodeItem.value;
+  if (!item) return [];
+  const existingIds = new Set(
+    item.group.source_mode === 'dynamic'
+      ? (item.group.pinned_members || []).map((m) => String(m.node_id || ''))
+      : (item.group.members || []).map((m) => String(m.node_id || ''))
+  );
+  const q = quickAddSearch.value.trim().toLowerCase();
+  const gFilter = quickAddGroupFilter.value;
+  return (displayNodes.value || [])
+    .filter((n) => {
+      if (!isNodeEligibleForGroup(n, capabilities.value)) return false;
+      if (existingIds.has(String(n.id))) return false;
+      if (gFilter && (n.group || '') !== gFilter) return false;
+      if (!q) return true;
+      return `${n.name} ${n.group || ''} ${n.typeName || ''} #${displayIdx(n.id)}`.toLowerCase().includes(q);
+    })
+    .slice(0, 60);
+});
+
+// ==================== Virtual Node Actions (Immediate Save/Apply) ====================
+
+function ensureGroupList() {
+  if (!Array.isArray(profiles.value.node_groups)) profiles.value.node_groups = [];
+  return profiles.value.node_groups;
+}
+
+async function openCreateGroup(preset = null) {
+  if (!catalogReady.value) await ensureCatalogReady();
+  if (preset === 'failover') {
+    const cur = displayCurrentNode.value;
+    const g = createNodeGroup({
+      id: '',
+      name: '主备容灾',
+      strategy: 'failover',
+      source_mode: 'manual',
+      members: cur ? [{ node_id: String(cur.id), identity: String(cur.identity || ''), label_snapshot: String(cur.name || '') }] : [],
+    });
+    g.id = '';
+    groupModal.value = { open: true, group: g };
+  } else {
+    groupModal.value = { open: true, group: null };
+  }
+}
+
+async function openEditGroup(group) {
+  if (!catalogReady.value) await ensureCatalogReady();
+  groupModal.value = { open: true, group };
+}
+
+async function handleSaveGroup(saved) {
+  const list = ensureGroupList();
+  const next = { ...saved, id: saved.id || uid('grp') };
+  const idx = list.findIndex((g) => g.id === next.id);
+  if (idx >= 0) {
+    list.splice(idx, 1, next);
+    if (profiles.value.main_target?.kind === 'group' && profiles.value.main_target.group_id === next.id) {
+      profiles.value.main_target = { kind: 'group', group_id: next.id, label_snapshot: next.name };
+    }
+  } else {
+    list.push(next);
+  }
+  groupModal.value.open = false;
+  await commitProfilesImmediate();
+}
+
+function toggleVNodeExpand(gid) {
+  if (expandedVNodeId.value === gid) {
+    expandedVNodeId.value = '';
+    quickAddOpen.value = false;
+  } else {
+    expandedVNodeId.value = gid;
+    quickAddOpen.value = false;
+    quickAddSearch.value = '';
+    quickAddGroupFilter.value = '';
+  }
+}
+
+async function openQuickAddForVNode(gid) {
+  if (!catalogReady.value) await ensureCatalogReady();
+  if (collapsedSections.value['__vnodes__']) {
+    collapsedSections.value = { ...collapsedSections.value, __vnodes__: false };
+  }
+  expandedVNodeId.value = gid;
+  quickAddOpen.value = true;
+  quickAddSearch.value = '';
+  quickAddGroupFilter.value = '';
+}
+
+function focusVNode(gid) {
+  if (collapsedSections.value['__vnodes__']) {
+    collapsedSections.value = { ...collapsedSections.value, __vnodes__: false };
+  }
+  expandedVNodeId.value = gid;
+  quickAddOpen.value = false;
+  if (scrollBoxRef.value) scrollBoxRef.value.scrollTop = 0;
+}
+
+function onVNodeCardClick(item) {
+  if (batchMode.value) return;
+  if (item.group.enabled === false) {
+    showBanner('warn', `虚拟节点「${item.group.name}」已暂停，请先恢复启用再选为主出口。`);
+    return;
+  }
+  if (!item.evalRes.validMembers.length) {
+    showBanner('warn', `虚拟节点「${item.group.name}」暂无可用成员节点，请先添加成员。`);
+    return;
+  }
+  pendingMainGroupId.value = item.group.id;
+}
+
+async function quickAddMemberToVNode(item, node) {
+  if (saving.value || isReadOnlyBlocked.value) return;
+  const maxCap = getGroupMemberCap(item.group.strategy, limits.value);
+  const mObj = {
+    node_id: String(node.id),
+    identity: String(node.identity || ''),
+    label_snapshot: String(node.name || ''),
+  };
+  if (item.group.source_mode === 'dynamic') {
+    if (!Array.isArray(item.group.pinned_members)) item.group.pinned_members = [];
+    if (item.group.pinned_members.length >= maxCap) {
+      showBanner('warn', `单个虚拟节点最多包含 ${maxCap} 个成员。`);
+      return;
+    }
+    item.group.pinned_members.push(mObj);
+  } else {
+    if (!Array.isArray(item.group.members)) item.group.members = [];
+    if (item.group.members.length >= maxCap) {
+      showBanner('warn', `单个虚拟节点最多包含 ${maxCap} 个成员。`);
+      return;
+    }
+    item.group.members.push(mObj);
+    if (item.isManual && !item.group.selected_member) {
+      item.group.selected_member = { ...mObj };
+    }
+  }
+  await commitProfilesImmediate();
+}
+
+async function removeMemberFromVNode(item, nodeId) {
+  if (saving.value || isReadOnlyBlocked.value) return;
+  if (item.group.source_mode === 'dynamic') {
+    const arr = item.group.pinned_members || [];
+    const idx = arr.findIndex((m) => String(m.node_id) === String(nodeId));
+    if (idx < 0) return;
+    arr.splice(idx, 1);
+  } else {
+    const arr = item.group.members || [];
+    if (arr.length <= 1 && item.activeUsages.length > 0) {
+      showBanner('warn', '被活动规则或主出口引用的虚拟节点至少需要保留 1 个成员节点。');
+      return;
+    }
+    const idx = arr.findIndex((m) => String(m.node_id) === String(nodeId));
+    if (idx < 0) return;
+    arr.splice(idx, 1);
+    if (item.isManual && String(item.group.selected_member?.node_id || '') === String(nodeId)) {
+      item.group.selected_member = arr[0] ? { ...arr[0] } : null;
+    }
+  }
+  await commitProfilesImmediate();
+}
+
+async function moveVNodeMember(item, nodeId, delta) {
+  if (saving.value || isReadOnlyBlocked.value || item.group.source_mode === 'dynamic') return;
+  const arr = item.group.members || [];
+  const idx = arr.findIndex((m) => String(m.node_id) === String(nodeId));
+  const target = idx + delta;
+  if (idx < 0 || target < 0 || target >= arr.length) return;
+  const [moved] = arr.splice(idx, 1);
+  arr.splice(target, 0, moved);
+  await commitProfilesImmediate();
+}
+
+async function selectManualVNodeMember(item, member) {
+  if (!item.isManual || !member.tag || saving.value || isReadOnlyBlocked.value) return;
+  if (item.evalRes.selectedMember?.nodeId === member.nodeId) return;
+  item.group.selected_member = {
+    node_id: String(member.nodeId),
+    identity: String(member.identity || ''),
+    label_snapshot: String(member.label || ''),
+  };
+  await commitProfilesImmediate();
+}
+
+async function toggleVNodeEnabled(item) {
+  if (saving.value || isReadOnlyBlocked.value) return;
+  const nextEnabled = item.group.enabled === false;
+  if (!nextEnabled && item.activeUsages.length > 0) {
+    const names = item.activeUsages.slice(0, 3).map((u) => u.label).join('、');
+    showBanner('warn', `虚拟节点「${item.group.name}」正被引用（${names}），请先调整出口后再暂停。`);
+    return;
+  }
+  item.group.enabled = nextEnabled;
+  await commitProfilesImmediate();
+}
+
+async function duplicateVNode(item) {
+  if (saving.value || isReadOnlyBlocked.value) return;
+  const maxGroups = Number(limits.value?.maxGroups || 16);
+  const list = ensureGroupList();
+  if (list.length >= maxGroups) {
+    showBanner('warn', `虚拟节点数量已达上限（${maxGroups} 个）。`);
+    return;
+  }
+  const copy = cloneNodeGroup(item.group);
+  list.push(copy);
+  await commitProfilesImmediate();
+}
+
+async function deleteVNode(item) {
+  if (saving.value || isReadOnlyBlocked.value) return;
+  const usages = groupUsageReferences(profiles.value, item.group.id, mainMode.value);
+  if (usages.length) {
+    const names = usages.slice(0, 3).map((u) => u.label).join('、');
+    showBanner('warn', `虚拟节点「${item.group.name || item.group.id}」仍被 ${usages.length} 处引用（${names}），请先调整引用后再删除。`);
+    return;
+  }
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function' &&
+    !window.confirm(`确认删除虚拟节点「${item.group.name || item.group.id}」？（不会删除其成员真实节点）`)) {
+    return;
+  }
+  const list = ensureGroupList();
+  const idx = list.findIndex((g) => g.id === item.group.id);
+  if (idx < 0) return;
+  list.splice(idx, 1);
+  if (expandedVNodeId.value === item.group.id) expandedVNodeId.value = '';
+  if (pendingMainGroupId.value === item.group.id) pendingMainGroupId.value = null;
+  await commitProfilesImmediate();
+}
+
+// ==================== Clash proxy-groups Import ====================
+
+async function openClashImportModal() {
+  if (!catalogReady.value) await ensureCatalogReady();
+  clashModal.value = { open: true, raw: '', parsed: null, selected: new Set(), error: '' };
+}
+
+function parseClashImportText() {
+  clashModal.value.error = '';
+  const raw = clashModal.value.raw || '';
+  if (!raw.trim()) {
+    clashModal.value.parsed = null;
+    clashModal.value.error = '请粘贴 Clash YAML 中的 proxy-groups: 片段。';
+    return;
+  }
+  const res = parseClashProxyGroups(raw, displayNodes.value, {
+    capabilities: capabilities.value,
+    limits: limits.value,
+  });
+  clashModal.value.parsed = res;
+  const sel = new Set();
+  res.groups.forEach((item, idx) => {
+    if (!item.regexError) sel.add(idx);
+  });
+  clashModal.value.selected = sel;
+  if (!res.groups.length) {
+    clashModal.value.error = res.skipped.length
+      ? `未找到可导入的 Clash 分组（跳过 ${res.skipped.length} 项）。`
+      : '未能解析出 proxy-groups 条目，请确认粘贴格式。';
+  }
+}
+
+function toggleClashImportRow(idx) {
+  const next = new Set(clashModal.value.selected);
+  if (next.has(idx)) next.delete(idx);
+  else next.add(idx);
+  clashModal.value.selected = next;
+}
+
+async function confirmClashImport() {
+  const res = clashModal.value.parsed;
+  if (!res || !clashModal.value.selected.size || saving.value) return;
+  const list = ensureGroupList();
+  const maxGroups = Number(limits.value?.maxGroups || 16);
+  const remaining = Math.max(0, maxGroups - list.length);
+  if (remaining <= 0) {
+    clashModal.value.error = `虚拟节点数量已达上限（${maxGroups} 个），请先删除不需要的虚拟节点。`;
+    return;
+  }
+  const picked = [];
+  res.groups.forEach((item, idx) => {
+    if (clashModal.value.selected.has(idx)) picked.push(item.group);
+  });
+  const toAdd = picked.slice(0, remaining);
+  const existingNames = new Set(list.map((g) => g.name));
+  for (const g of toAdd) {
+    const baseName = g.name || '导入虚拟节点';
+    let finalName = baseName;
+    let suffix = 2;
+    while (existingNames.has(finalName)) {
+      finalName = `${baseName.slice(0, 42)} (${suffix++})`;
+    }
+    existingNames.add(finalName);
+    list.push({ ...g, id: uid('grp'), name: finalName });
+  }
+  clashModal.value.open = false;
+  await commitProfilesImmediate();
+}
+
+// ==================== Main Exit Apply (Virtual Node <-> Real Node) ====================
+
+function handleCancelMainSwitch() {
+  pendingMainGroupId.value = null;
+  host.value?.cancelSelection?.();
+}
+
+async function handleApplyMainExit() {
+  if (applyingMainExit.value || saving.value) return;
+  // Subcase 1: User selected a Virtual Node as the new main exit
+  if (pendingMainGroupId.value) {
+    const gid = pendingMainGroupId.value;
+    const grp = nodeGroups.value.find((g) => g.id === gid);
+    if (!grp) {
+      pendingMainGroupId.value = null;
+      return;
+    }
+    const prevMain = profiles.value.main_target
+      ? JSON.parse(JSON.stringify(profiles.value.main_target))
+      : null;
+    applyingMainExit.value = true;
+    try {
+      profiles.value.main_target = {
+        kind: 'group',
+        group_id: grp.id,
+        label_snapshot: grp.name || grp.id,
+      };
+      const ok = await commitProfilesImmediate();
+      if (ok !== false) {
+        pendingMainGroupId.value = null;
+      } else if (prevMain) {
+        profiles.value.main_target = prevMain;
+      } else {
+        delete profiles.value.main_target;
+      }
+    } finally {
+      applyingMainExit.value = false;
+    }
+    return;
+  }
+
+  // Subcase 2: User was on a Virtual Node and clicked a Real Node to switch back
+  if (pendingMainGroupId.value === '' && appliedMainGroupId.value) {
+    const prevMain = profiles.value.main_target
+      ? JSON.parse(JSON.stringify(profiles.value.main_target))
+      : null;
+    applyingMainExit.value = true;
+    try {
+      delete profiles.value.main_target;
+      const ok = await commitProfilesImmediate();
+      if (ok === false) {
+        if (prevMain) profiles.value.main_target = prevMain;
+        return;
+      }
+      pendingMainGroupId.value = null;
+      if (selectedId.value && selectedId.value !== runningId.value) {
+        host.value?.applySelected?.();
+      }
+    } finally {
+      applyingMainExit.value = false;
+    }
+    return;
+  }
+
+  // Subcase 3: Standard Real Node apply
+  host.value?.applySelected?.();
+}
+
+// ==================== Real Nodes Logic ====================
 
 const webtest = computed(() => rawState.value.webtest || {});
 const testBusy = computed(() =>
@@ -378,9 +999,11 @@ const filteredSections = computed(() => {
 
 const visibleTotalCount = computed(() => filteredSections.value.reduce((acc, s) => acc + s.nodes.length, 0));
 
-const allCollapsed = computed(() =>
-  filteredSections.value.length > 0 && filteredSections.value.every((s) => collapsedSections.value[s.key])
-);
+const allCollapsed = computed(() => {
+  const keys = filteredSections.value.map((s) => s.key);
+  if (showVirtualSection.value) keys.unshift('__vnodes__');
+  return keys.length > 0 && keys.every((k) => collapsedSections.value[k]);
+});
 
 function toggleSection(key) {
   collapsedSections.value = { ...collapsedSections.value, [key]: !collapsedSections.value[key] };
@@ -388,7 +1011,7 @@ function toggleSection(key) {
 
 function toggleCollapseAll() {
   const next = !allCollapsed.value;
-  const map = {};
+  const map = { __vnodes__: next };
   for (const s of rawState.value.sections || []) map[s.key] = next;
   collapsedSections.value = map;
 }
@@ -401,6 +1024,11 @@ function onCardClick(n) {
   if (batchMode.value) {
     toggleBatchNode(n.id);
     return;
+  }
+  if (appliedMainGroupId.value) {
+    pendingMainGroupId.value = '';
+  } else {
+    pendingMainGroupId.value = null;
   }
   host.value?.selectNode?.(n.id);
 }
@@ -427,7 +1055,7 @@ function toggleSectionBatch(sec) {
   selectedBatchIds.value = next;
 }
 
-function createGroupFromBatch() {
+async function createGroupFromBatch() {
   const picked = allNodesFlat.value.filter((n) => selectedBatchIds.value.has(n.id));
   if (!picked.length) return;
   const eligible = [];
@@ -437,14 +1065,14 @@ function createGroupFromBatch() {
     else skippedNaive++;
   }
   if (!eligible.length) {
-    showBanner('warn', '所选节点均不可加入节点分组（例如 NaïveProxy 暂不支持并发组）。');
+    showBanner('warn', '所选节点均不可加入虚拟节点（例如 NaïveProxy 暂不支持并发组）。');
     return;
   }
-  const cap = limits.value?.maxGroupMembers || 12;
+  const cap = getGroupMemberCap('failover', limits.value);
   const trimmed = eligible.slice(0, cap);
   const draft = createNodeGroup({
     id: '',
-    name: trimmed.length === 1 ? `${trimmed[0].name.slice(0, 20)} 容灾组` : `自定义节点组 (${trimmed.length} 节点)`,
+    name: trimmed.length === 1 ? `${trimmed[0].name.slice(0, 20)} 容灾` : `自定义虚拟节点 (${trimmed.length} 节点)`,
     strategy: 'failover',
     source_mode: 'manual',
     members: trimmed.map((n) => ({
@@ -454,12 +1082,14 @@ function createGroupFromBatch() {
     })),
     probe: { ...DEFAULT_GROUP_PROBE },
   });
+  draft.id = '';
   if (skippedNaive > 0) {
-    showBanner('info', `已自动排除 ${skippedNaive} 个不支持入组的节点，正在打开分组向导...`);
+    showBanner('info', `已自动排除 ${skippedNaive} 个不支持入组的节点，正在打开虚拟节点向导...`);
   }
   batchMode.value = false;
   selectedBatchIds.value = new Set();
-  openGroupCreatorWithDraft(draft);
+  if (!catalogReady.value) await ensureCatalogReady();
+  groupModal.value = { open: true, group: draft };
 }
 
 function handleSyncSectionSubscribe(sec) {
@@ -500,7 +1130,7 @@ function toggleHideServer() {
 }
 
 watch(
-  [viewMode, tableTargetRows, filteredSections, collapsedSections, expandedLimits, scrollBoxRef],
+  [viewMode, tableTargetRows, filteredSections, filteredVNodes, expandedVNodeId, quickAddOpen, collapsedSections, expandedLimits, scrollBoxRef],
   async () => {
     if (scrollRo && scrollBoxRef.value) {
       scrollRo.disconnect();
@@ -520,8 +1150,8 @@ function deleteSingleNode(n) {
   }
   const refs = nodeReferenceMap.value.get(n.id);
   if (refs && (refs.groups.length || refs.rules.length)) {
-    const where = [...refs.groups.map((g) => `节点分组:${g}`), ...refs.rules].slice(0, 3).join('、');
-    showBanner('warn', `节点【${n.name}】仍被引用（${where}），请先调整分流或分组后再删除。`);
+    const where = [...refs.groups.map((g) => `虚拟节点:${g}`), ...refs.rules].slice(0, 3).join('、');
+    showBanner('warn', `节点【${n.name}】仍被引用（${where}），请先调整分流或虚拟节点后再删除。`);
     return;
   }
   host.value?.deleteNode?.(n.id);
@@ -602,16 +1232,18 @@ const finishTimeText = computed(() => {
     <section v-if="totalNodeCount > 0" class="fss-kv-card fss-nodes-deck">
       <div class="fss-kv-band fss-nodes-band">
         <div class="fss-kv-band-left fss-nodes-band-left">
-          <span class="fss-badge fss-badge--muted fss-mono">{{ totalNodeCount }} 节点 · {{ (rawState.sections || []).length }} 组</span>
+          <span class="fss-badge fss-badge--muted fss-mono">
+            {{ totalNodeCount }} 节点<template v-if="evaluatedVNodes.length"> · {{ evaluatedVNodes.length }} 虚拟</template>
+          </span>
           <button
             v-if="activeMainGroup"
             type="button"
             class="fss-status-pill is-purple fss-pill-btn"
-            title="当前全局主出口已接入节点分组，点击前往管理"
-            @click="host?.switchToGroupsTab?.()"
+            title="当前全局主出口为虚拟节点，点击展开查看成员"
+            @click="focusVNode(activeMainGroup.id)"
           >
             <span class="fss-status-dot" />
-            <span class="fss-pill-truncate">主出口分组：{{ activeMainGroup.name }}</span>
+            <span class="fss-pill-truncate">虚拟主出口：{{ activeMainGroup.name }}</span>
           </button>
           <span v-else-if="rawState.enabled && runningNodeObj" class="fss-status-pill is-direct" :title="`当前主节点：${runningNodeObj.name}（${MODE_LABELS[mainMode] || `模式 ${mainMode}`}）`">
             <span class="fss-status-dot" />
@@ -716,10 +1348,11 @@ const finishTimeText = computed(() => {
             type="button"
             class="fss-btn fss-btn--sm"
             :class="hasPendingSwitch ? 'fss-btn--apply-pulse' : 'fss-btn--accent'"
-            title="应用当前选中的主节点（支持秒级零重启热切）"
-            @click="host?.applySelected?.()"
+            :disabled="applyingMainExit || saving"
+            title="应用当前选中的主节点或虚拟节点"
+            @click="handleApplyMainExit"
           >
-            保存&amp;应用
+            {{ applyingMainExit ? '应用中...' : '保存&amp;应用' }}
           </button>
         </div>
       </div>
@@ -731,7 +1364,7 @@ const finishTimeText = computed(() => {
             v-model="search"
             type="text"
             class="fss-input fss-search-input"
-            placeholder="搜索节点名 / 服务器 / 协议 / 订阅 / 编号..."
+            placeholder="搜索节点名 / 虚拟节点 / 服务器 / 协议 / 编号..."
             aria-label="搜索节点"
             autocomplete="off"
             data-1p-ignore="true"
@@ -750,7 +1383,7 @@ const finishTimeText = computed(() => {
           <option value="all">全部状态</option>
           <option value="fast">低延迟 (&lt;500ms)</option>
           <option value="tested">已测速可用</option>
-          <option value="referenced">已被分组/分流引用</option>
+          <option value="referenced">已被虚拟节点/分流引用</option>
           <option value="problem">异常 / 超时 / 断链</option>
         </select>
 
@@ -785,16 +1418,24 @@ const finishTimeText = computed(() => {
       </div>
     </section>
 
-    <!-- Pending Main-Node Switch Banner -->
-    <div v-if="hasPendingSwitch && selectedNodeObj" class="fss-switch-bar" role="status">
+    <!-- Pending Main-Exit Switch Banner (Virtual Node OR Real Node) -->
+    <div v-if="hasPendingSwitch && (pendingMainGroupObj || selectedNodeObj)" class="fss-switch-bar" role="status">
       <div class="fss-switch-txt">
-        <span class="fss-switch-dot" />
-        <span>已选中待切换主节点：<strong>{{ selectedNodeObj.name }}</strong></span>
-        <span class="fss-badge fss-badge--muted">{{ selectedNodeObj.typeLabel }}</span>
+        <span class="fss-switch-dot" :class="{ 'is-vnode': Boolean(pendingMainGroupObj) }" />
+        <template v-if="pendingMainGroupObj">
+          <span>已选中待切换主出口（虚拟节点）：<strong>{{ pendingMainGroupObj.name }}</strong></span>
+          <span class="fss-badge fss-badge--purple">{{ getGroupStrategyInfo(pendingMainGroupObj.strategy).label }}</span>
+        </template>
+        <template v-else-if="selectedNodeObj">
+          <span>已选中待切换主节点：<strong>{{ selectedNodeObj.name }}</strong></span>
+          <span class="fss-badge fss-badge--muted">{{ selectedNodeObj.typeLabel }}</span>
+        </template>
       </div>
       <div class="fss-switch-ops">
-        <button type="button" class="fss-btn fss-btn--xs" @click="host?.cancelSelection?.()">取消切换</button>
-        <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="host?.applySelected?.()">立即保存&amp;应用</button>
+        <button type="button" class="fss-btn fss-btn--xs" :disabled="applyingMainExit || saving" @click="handleCancelMainSwitch">取消切换</button>
+        <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" :disabled="applyingMainExit || saving" @click="handleApplyMainExit">
+          {{ applyingMainExit ? '应用中...' : '立即保存&amp;应用' }}
+        </button>
       </div>
     </div>
 
@@ -833,16 +1474,16 @@ const finishTimeText = computed(() => {
     </section>
 
     <!-- No Search Match -->
-    <section v-else-if="filteredSections.length === 0" class="fss-empty-nodes">
+    <section v-else-if="filteredSections.length === 0 && !showVirtualSection" class="fss-empty-nodes">
       <div class="fss-empty-title">没有符合筛选条件的节点</div>
       <p class="fss-empty-desc">当前共 {{ totalNodeCount }} 个节点，尝试放宽关键词或筛选条件。</p>
       <button type="button" class="fss-btn fss-btn--sm" @click="search = ''; protoFilter = ''; statusFilter = 'all'">重置筛选</button>
     </section>
 
-    <!-- Collapsible Node Sections (Exact 9-row card / 16-row table scroll viewport) -->
+    <!-- Collapsible Node Sections (Virtual Nodes FIRST, then Local & Subscriptions) -->
     <template v-else>
       <div v-if="visibleTotalCount !== totalNodeCount" class="fss-filter-summary">
-        显示 <strong>{{ visibleTotalCount }}</strong> / {{ totalNodeCount }} 个节点
+        显示 <strong>{{ visibleTotalCount }}</strong> / {{ totalNodeCount }} 个物理节点
         <button type="button" class="fss-link-btn" @click="search = ''; protoFilter = ''; statusFilter = 'all'">清除筛选</button>
       </div>
 
@@ -852,232 +1493,594 @@ const finishTimeText = computed(() => {
         :class="{ 'is-scrollable': Boolean(scrollBoxMaxHeight) }"
         :style="scrollBoxMaxHeight ? { maxHeight: scrollBoxMaxHeight } : undefined"
       >
-      <section
-        v-for="sec in filteredSections"
-        :key="sec.key"
-        class="fss-node-sec"
-        :class="{ 'is-collapsed': collapsedSections[sec.key] }"
-      >
-        <!-- Section Header -->
-        <div class="fss-sec-head" @click="toggleSection(sec.key)">
-          <div class="fss-sec-left">
-            <span class="fss-sec-chevron">
-              <FssIcon :name="collapsedSections[sec.key] ? 'chevron-right' : 'chevron-down'" size="xs" />
-            </span>
-            <strong class="fss-sec-name">{{ sec.label }}</strong>
-            <span class="fss-sec-cnt fss-mono">{{ sec.nodes.length }}</span>
-            <span v-if="sec.aliveCount > 0" class="fss-sec-stat fss-mono">
-              {{ sec.aliveCount }} 可用 · 最快 {{ sec.fastestMs }}ms
-            </span>
-          </div>
+        <!-- ==================== VIRTUAL NODES SECTION (TOP, BEFORE 本地节点) ==================== -->
+        <section
+          v-if="showVirtualSection"
+          class="fss-node-sec is-vnode-sec"
+          :class="{ 'is-collapsed': collapsedSections['__vnodes__'] }"
+        >
+          <div class="fss-sec-head is-vnode-head" @click="toggleSection('__vnodes__')">
+            <div class="fss-sec-left">
+              <span class="fss-sec-chevron is-vnode-chev">
+                <FssIcon :name="collapsedSections['__vnodes__'] ? 'chevron-right' : 'chevron-down'" size="xs" />
+              </span>
+              <strong class="fss-sec-name">虚拟节点</strong>
+              <span class="fss-sec-cnt fss-mono">{{ filteredVNodes.length }}</span>
+              <span class="fss-vnode-hint-wrap" @click.stop>
+                <HintLabel text="" hint-key="virtual_node_intro" />
+              </span>
+              <span v-if="evaluatedVNodes.length === 0" class="fss-vnode-subtip">
+                多节点组合 · 自动容灾 / 优选 / 手动选择
+              </span>
+            </div>
 
-          <div class="fss-sec-ops" @click.stop>
-            <button
-              v-if="batchMode"
-              type="button"
-              class="fss-btn fss-btn--xs"
-              @click="toggleSectionBatch(sec)"
-            >{{ sec.allBatchSelected ? '取消本组' : '全选本组' }}</button>
-            <button
-              v-if="sec.isSubscribe"
-              type="button"
-              class="fss-btn fss-btn--xs"
-              :disabled="testBusy"
-              :title="sec.profileId ? `仅更新「${sec.label}」订阅节点` : '更新全部机场订阅'"
-              @click="handleSyncSectionSubscribe(sec)"
-            >
-              <FssIcon name="sync" size="xs" />
-              <span>更新订阅</span>
-            </button>
-            <button
-              v-if="rawState.latencyEnabled"
-              type="button"
-              class="fss-btn fss-btn--xs"
-              :class="{ 'is-need-enable-btn': sec.allNeedEnableForTest }"
-              :disabled="testBusy"
-              :title="sec.allNeedEnableForTest ? `「${sec.label}」依赖机场专属节点 DNS，请先启用插件后再测速` : `测试「${sec.label}」本组节点延迟`"
-              @click="host?.testGroup?.(sec.key)"
-            >
-              <FssIcon name="speed" size="xs" />
-              <span>{{ webtest.batchRunning && webtest.batchGroupKey === sec.key ? '测速中...' : '测试延迟' }}</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Card Grid View -->
-        <div v-if="!collapsedSections[sec.key] && viewMode === 'cards'" class="fss-nc-grid">
-          <article
-            v-for="(n, idx) in sec.visibleNodes"
-            :key="n.id"
-            v-reorder="{ group: `node-${sec.key}`, index: idx, disabled: !canDragReorder || sec.visibleNodes.length < 2, move: ({ from, to }) => moveNodeInSection(sec.key, from, to) }"
-            :data-fss-touch-drag="canDragReorder && sec.visibleNodes.length >= 2 ? '' : undefined"
-            class="fss-nc-card"
-            :class="{
-              'is-draggable': canDragReorder && sec.visibleNodes.length >= 2,
-              'is-running': rawState.enabled && n.id === runningId,
-              'is-selected': n.id === selectedId && (!rawState.enabled || n.id !== runningId),
-              'is-batch-picked': batchMode && selectedBatchIds.has(n.id),
-              'is-error': Boolean(n.cfgErr || n.chainBroken),
-              'is-deleting': deletingSet.has(n.id),
-            }"
-            @click="onCardClick(n)"
-          >
-            <div class="fss-nc-top">
-              <div class="fss-nc-idrow">
-                <input
-                  v-if="batchMode"
-                  type="checkbox"
-                  class="fss-nc-chk"
-                  :checked="selectedBatchIds.has(n.id)"
-                  aria-label="勾选节点"
-                  @click.stop="toggleBatchNode(n.id)"
-                />
-                <span class="fss-nc-dot" />
-                <span class="fss-nc-seq fss-mono" :title="`序号 ${displayIdx(n.id)} (内部 ID #${n.id})`">{{ displayIdx(n.id) }}</span>
-                <span
-                  class="fss-nc-name"
-                  :title="`${sec.label} · 序号 ${displayIdx(n.id)}\n${n.name}${n.chainSummary ? '\n' + n.chainSummary : (n.server ? '\n' + n.server + (n.port ? ':' + n.port : '') : '')}${n.cfgErr ? '\n⚠ ' + n.cfgErr.tip : ''}${canDragReorder && sec.visibleNodes.length >= 2 ? '\n提示：按住卡片直接拖动可调整顺序' : ''}`"
-                >{{ n.name }}</span>
-              </div>
+            <div class="fss-sec-ops" @click.stop>
               <button
-                v-if="!batchMode"
+                v-if="hasActiveAutoVNodes"
                 type="button"
-                class="fss-nc-del"
-                :disabled="testBusy || deletingSet.has(n.id)"
-                title="删除节点"
-                aria-label="删除节点"
-                @click.stop="deleteSingleNode(n)"
-              ><FssIcon name="trash" size="xs" /></button>
-            </div>
-
-            <div class="fss-nc-bottom">
-              <div class="fss-nc-tags">
-                <span class="fss-proto-pill" :class="protoToneClass(n.typeLabel)">{{ n.typeLabel }}</span>
-                <span
-                  v-if="nodeReferenceMap.get(n.id)?.groups?.length"
-                  class="fss-ref-pill is-grp"
-                  :title="`已加入节点分组：${nodeReferenceMap.get(n.id).groups.join('、')}`"
-                >组</span>
-                <span
-                  v-if="nodeReferenceMap.get(n.id)?.rules?.length"
-                  class="fss-ref-pill is-rule"
-                  :title="`已被分流引用：${nodeReferenceMap.get(n.id).rules.join('、')}`"
-                >流</span>
-              </div>
-
-              <div class="fss-nc-right" @click.stop>
-                <button
-                  v-if="rawState.latencyEnabled"
-                  type="button"
-                  class="fss-nc-lat fss-mono"
-                  :class="formatNodeLatency(n).cls"
-                  :title="formatNodeLatency(n).tip"
-                  :disabled="testBusy && !isTransientLat(n.latency)"
-                  @click="host?.testSingle?.(n.id)"
-                >
-                  {{ formatNodeLatency(n).text || '测速' }}
-                </button>
-                <button
-                  type="button"
-                  class="fss-nc-tool"
-                  title="分享链接 / 二维码"
-                  aria-label="二维码"
-                  @click="handleOpenQr(n.id)"
-                ><FssIcon name="qr" size="xs" /></button>
-                <button
-                  type="button"
-                  class="fss-nc-tool"
-                  title="编辑节点配置"
-                  aria-label="编辑"
-                  @click="handleEditNode(n.id)"
-                ><FssIcon name="edit" size="xs" /></button>
-              </div>
-            </div>
-          </article>
-        </div>
-
-        <!-- Compact Table View -->
-        <div v-else-if="!collapsedSections[sec.key] && viewMode === 'table'" class="fss-nt-wrap">
-          <table class="fss-nt-table">
-            <thead>
-              <tr>
-                <th class="col-idx">{{ batchMode ? '选' : '#' }}</th>
-                <th class="col-name">节点名称</th>
-                <th v-if="!hideServer" class="col-srv">服务器 / 链路</th>
-                <th class="col-proto">协议</th>
-                <th v-if="rawState.latencyEnabled" class="col-lat">延迟</th>
-                <th class="col-ops">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="n in sec.visibleNodes"
-                :key="n.id"
-                class="fss-nt-row"
-                :class="{
-                  'is-running': rawState.enabled && n.id === runningId,
-                  'is-selected': n.id === selectedId && (!rawState.enabled || n.id !== runningId),
-                  'is-batch-picked': batchMode && selectedBatchIds.has(n.id),
-                }"
-                @click="onCardClick(n)"
+                class="fss-btn fss-btn--xs"
+                :disabled="probing"
+                title="立即并行复测全部活跃虚拟节点的实时连接延迟"
+                @click="probeGroups()"
               >
-                <td class="col-idx fss-mono" :title="`序号 ${displayIdx(n.id)} (内部 ID #${n.id})`">
+                <FssIcon name="speed" size="xs" />
+                <span>{{ probing ? '复测中...' : '立即复测' }}</span>
+              </button>
+              <button
+                type="button"
+                class="fss-btn fss-btn--xs"
+                title="粘贴 Clash YAML proxy-groups 片段批量导入虚拟节点"
+                @click="openClashImportModal"
+              >
+                <FssIcon name="download" size="xs" />
+                <span>导入 Clash</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Virtual Nodes Card View -->
+          <div v-if="!collapsedSections['__vnodes__'] && viewMode === 'cards'" class="fss-nc-grid">
+            <article
+              v-for="item in filteredVNodes"
+              :key="item.group.id"
+              class="fss-nc-card is-vnode"
+              :class="{
+                'is-running': rawState.enabled && appliedMainGroupId === item.group.id && pendingMainGroupId !== '',
+                'is-selected': pendingMainGroupId === item.group.id && (!rawState.enabled || appliedMainGroupId !== item.group.id),
+                'is-expanded': expandedVNodeId === item.group.id,
+                'is-paused': item.group.enabled === false,
+                'is-error': item.group.enabled !== false && item.evalRes.validMembers.length === 0,
+              }"
+              @click="onVNodeCardClick(item)"
+            >
+              <div class="fss-nc-top">
+                <div class="fss-nc-idrow">
+                  <span class="fss-nc-dot" />
+                  <span class="fss-nc-seq fss-vseq fss-mono">V{{ item.vSeq }}</span>
+                  <span
+                    class="fss-nc-name"
+                    :title="`虚拟节点 · ${item.group.name}\n策略：${item.strategy.label}（${item.group.source_mode === 'dynamic' ? '动态正则' : '手动列表'}）\n有效成员：${item.evalRes.validMembers.length} 个${item.activeMember ? '\n当前出站：' + item.activeMember.label : ''}`"
+                  >{{ item.group.name }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="fss-nc-del"
+                  :disabled="saving"
+                  title="删除虚拟节点"
+                  aria-label="删除虚拟节点"
+                  @click.stop="deleteVNode(item)"
+                ><FssIcon name="trash" size="xs" /></button>
+              </div>
+
+              <div class="fss-nc-bottom">
+                <div class="fss-nc-tags">
+                  <span class="fss-vnode-pill" :class="`is-st-${item.group.strategy}`">{{ item.strategy.label }}</span>
+                  <span class="fss-vnode-cnt fss-mono">
+                    {{ item.group.source_mode === 'dynamic' ? `动态·${item.evalRes.validMembers.length}` : `${item.evalRes.validMembers.length}节点` }}
+                  </span>
+                  <span v-if="item.group.enabled === false" class="fss-vnode-pause-tag">暂停</span>
+                </div>
+
+                <div class="fss-nc-right" @click.stop>
+                  <span
+                    v-if="item.displayLat.text && item.displayLat.level !== 'na'"
+                    class="fss-nc-lat fss-mono"
+                    :class="[
+                      `is-${item.displayLat.level === 'bad' ? 'err' : item.displayLat.level}`,
+                      { 'is-probing': probing && item.activeInRuntime, 'is-refreshed': recentlyRefreshed && item.activeInRuntime }
+                    ]"
+                    :title="formatObsTooltip(item.displayObs, item.isManual)"
+                  >{{ item.displayLat.text }}</span>
+                  <button
+                    type="button"
+                    class="fss-nc-tool is-vtool"
+                    title="快捷添加成员节点"
+                    aria-label="添加成员节点"
+                    @click="openQuickAddForVNode(item.group.id)"
+                  ><FssIcon name="plus" size="xs" /></button>
+                  <button
+                    type="button"
+                    class="fss-nc-tool is-vtool"
+                    :class="{ 'is-active': expandedVNodeId === item.group.id }"
+                    :title="expandedVNodeId === item.group.id ? '收起成员面板' : '展开查看与切换成员'"
+                    :aria-label="expandedVNodeId === item.group.id ? '收起成员' : '展开成员'"
+                    @click="toggleVNodeExpand(item.group.id)"
+                  ><FssIcon :name="expandedVNodeId === item.group.id ? 'chevron-up' : 'chevron-down'" size="xs" /></button>
+                  <button
+                    type="button"
+                    class="fss-nc-tool is-vtool"
+                    title="编辑虚拟节点策略与成员"
+                    aria-label="编辑虚拟节点"
+                    @click="openEditGroup(item.group)"
+                  ><FssIcon name="edit" size="xs" /></button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Trailing Ghost Card: + 新建虚拟节点 -->
+            <button
+              type="button"
+              class="fss-nc-card fss-vnode-ghost"
+              title="创建一个新的虚拟节点（支持自动容灾 / 综合优选 / 最低延迟 / 负载均衡 / 手动选择）"
+              @click="openCreateGroup()"
+            >
+              <FssIcon name="plus" size="sm" />
+              <span>新建虚拟节点</span>
+            </button>
+          </div>
+
+          <!-- Virtual Nodes Compact Table View -->
+          <div v-else-if="!collapsedSections['__vnodes__'] && viewMode === 'table'" class="fss-nt-wrap">
+            <table class="fss-nt-table">
+              <thead>
+                <tr>
+                  <th class="col-idx">V#</th>
+                  <th class="col-name">虚拟节点</th>
+                  <th v-if="!hideServer" class="col-srv">当前出口 / 成员</th>
+                  <th class="col-proto">策略</th>
+                  <th v-if="rawState.latencyEnabled" class="col-lat">延迟</th>
+                  <th class="col-ops">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="item in filteredVNodes"
+                  :key="item.group.id"
+                  class="fss-nt-row is-vnode-row"
+                  :class="{
+                    'is-running': rawState.enabled && appliedMainGroupId === item.group.id && pendingMainGroupId !== '',
+                    'is-selected': pendingMainGroupId === item.group.id && (!rawState.enabled || appliedMainGroupId !== item.group.id),
+                    'is-expanded': expandedVNodeId === item.group.id,
+                  }"
+                  @click="onVNodeCardClick(item)"
+                >
+                  <td class="col-idx fss-mono fss-vseq">V{{ item.vSeq }}</td>
+                  <td class="col-name">
+                    <div class="fss-nt-namecell">
+                      <span class="fss-nc-dot" />
+                      <span class="fss-nt-name" :title="item.group.name">{{ item.group.name }}</span>
+                      <span class="fss-vnode-cnt fss-mono">{{ item.evalRes.validMembers.length }}节点</span>
+                    </div>
+                  </td>
+                  <td v-if="!hideServer" class="col-srv" :title="item.activeMember ? item.activeMember.label : ''">
+                    {{ item.activeMember ? item.activeMember.label : (item.group.enabled === false ? '已暂停' : '暂无可用成员') }}
+                  </td>
+                  <td class="col-proto">
+                    <span class="fss-vnode-pill" :class="`is-st-${item.group.strategy}`">{{ item.strategy.label }}</span>
+                  </td>
+                  <td v-if="rawState.latencyEnabled" class="col-lat fss-mono">
+                    <span
+                      v-if="item.displayLat.text && item.displayLat.level !== 'na'"
+                      class="fss-nc-lat"
+                      :class="[`is-${item.displayLat.level === 'bad' ? 'err' : item.displayLat.level}`, { 'is-probing': probing && item.activeInRuntime }]"
+                    >{{ item.displayLat.text }}</span>
+                    <span v-else class="fss-text-muted">--</span>
+                  </td>
+                  <td class="col-ops" @click.stop>
+                    <button type="button" class="fss-nc-tool is-vtool" title="快捷添加成员" @click="openQuickAddForVNode(item.group.id)"><FssIcon name="plus" size="xs" /></button>
+                    <button type="button" class="fss-nc-tool is-vtool" title="展开成员" @click="toggleVNodeExpand(item.group.id)"><FssIcon :name="expandedVNodeId === item.group.id ? 'chevron-up' : 'chevron-down'" size="xs" /></button>
+                    <button type="button" class="fss-nc-tool is-vtool" title="编辑" @click="openEditGroup(item.group)"><FssIcon name="edit" size="xs" /></button>
+                    <button type="button" class="fss-nc-tool is-del" :disabled="saving" title="删除" @click="deleteVNode(item)"><FssIcon name="trash" size="xs" /></button>
+                  </td>
+                </tr>
+                <tr class="fss-nt-row fss-nt-vghost" @click="openCreateGroup()">
+                  <td :colspan="hideServer ? (rawState.latencyEnabled ? 5 : 4) : (rawState.latencyEnabled ? 6 : 5)">
+                    <span class="fss-nt-vghost-inner"><FssIcon name="plus" size="xs" /><span>新建虚拟节点（多节点自动容灾 / 优选 / 手动选择）</span></span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Inline Expandable Virtual Node Member Drawer -->
+          <div v-if="!collapsedSections['__vnodes__'] && expandedVNodeItem" class="fss-vnode-drawer">
+            <div class="fss-vd-head">
+              <div class="fss-vd-title">
+                <strong>{{ expandedVNodeItem.group.name }}</strong>
+                <span class="fss-vnode-pill" :class="`is-st-${expandedVNodeItem.group.strategy}`">{{ expandedVNodeItem.strategy.label }}</span>
+                <HintLabel
+                  text=""
+                  :hint-key="`vnode_strategy_${expandedVNodeItem.group.strategy}`"
+                  :title="`查看「${expandedVNodeItem.strategy.label}」策略详细说明`"
+                />
+                <span class="fss-badge fss-badge--muted">
+                  {{ expandedVNodeItem.group.source_mode === 'dynamic' ? '动态正则' : '手动顺序' }}
+                </span>
+                <span v-if="expandedVNodeItem.activeMember" class="fss-badge fss-badge--direct">
+                  {{ expandedVNodeItem.isManual ? '固定出口' : (expandedVNodeItem.overrideTag ? '手动锁定' : '当前出口') }}：{{ expandedVNodeItem.activeMember.label }}
+                </span>
+                <button
+                  v-if="expandedVNodeItem.overrideTag"
+                  type="button"
+                  class="fss-btn fss-btn--xs"
+                  :disabled="overridingGroupId === expandedVNodeItem.group.id"
+                  @click="overrideGroup(expandedVNodeItem.group.id, '')"
+                >
+                  <FssIcon name="unlock" size="xs" />
+                  <span>恢复自动调度</span>
+                </button>
+              </div>
+              <div class="fss-vd-ops">
+                <button
+                  type="button"
+                  class="fss-btn fss-btn--xs"
+                  :class="{ 'is-active-toggle': quickAddOpen }"
+                  @click="quickAddOpen = !quickAddOpen"
+                >
+                  <FssIcon name="plus" size="xs" />
+                  <span>{{ expandedVNodeItem.group.source_mode === 'dynamic' ? '置顶节点' : '添加节点' }}</span>
+                </button>
+                <button type="button" class="fss-btn fss-btn--xs" @click="openEditGroup(expandedVNodeItem.group)">
+                  <FssIcon name="edit" size="xs" />
+                  <span>策略设置</span>
+                </button>
+                <button type="button" class="fss-btn fss-btn--xs" :disabled="saving" @click="toggleVNodeEnabled(expandedVNodeItem)">
+                  {{ expandedVNodeItem.group.enabled === false ? '启用' : '暂停' }}
+                </button>
+                <button type="button" class="fss-btn fss-btn--xs" :disabled="saving" @click="duplicateVNode(expandedVNodeItem)">复制</button>
+                <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" :disabled="saving" @click="deleteVNode(expandedVNodeItem)">删除</button>
+                <button type="button" class="fss-btn fss-btn--xs" @click="expandedVNodeId = ''">收起</button>
+              </div>
+            </div>
+
+            <!-- Usage Reference Bar -->
+            <div v-if="expandedVNodeItem.usages.length" class="fss-vd-usages">
+              <span class="fss-vd-ulabel">已引用：</span>
+              <span v-for="(u, ui) in expandedVNodeItem.usages" :key="ui" class="fss-badge" :class="u.active ? 'fss-badge--purple' : 'fss-badge--muted'">
+                {{ u.label }}
+              </span>
+            </div>
+
+            <!-- Inline Quick-Add Member Picker -->
+            <div v-if="quickAddOpen" class="fss-vd-picker">
+              <div class="fss-vd-picker-bar">
+                <input
+                  v-model="quickAddSearch"
+                  type="text"
+                  class="fss-input fss-flex-1"
+                  placeholder="搜索可加入的真实节点..."
+                  autocomplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
+                />
+                <select v-if="subscriptionGroupNames.length" v-model="quickAddGroupFilter" class="fss-select">
+                  <option value="">全部订阅</option>
+                  <option v-for="gn in subscriptionGroupNames" :key="gn" :value="gn">{{ gn }}</option>
+                </select>
+                <button type="button" class="fss-btn fss-btn--xs" @click="quickAddOpen = false">完成</button>
+              </div>
+              <div v-if="quickAddCandidates.length" class="fss-vd-cand-pool">
+                <button
+                  v-for="cand in quickAddCandidates"
+                  :key="cand.id"
+                  type="button"
+                  class="fss-vd-cand-chip"
+                  :disabled="saving"
+                  @click="quickAddMemberToVNode(expandedVNodeItem, cand)"
+                >
+                  <span>+ {{ cand.name }}</span>
+                  <span v-if="cand.latency && /^\d+$/.test(String(cand.latency))" class="fss-mono fss-vd-cand-ms">{{ cand.latency }}ms</span>
+                </button>
+              </div>
+              <div v-else class="fss-vd-empty">没有更多可添加的节点</div>
+            </div>
+
+            <!-- Member Matrix -->
+            <div v-if="expandedVNodeItem.memberRows.length" class="fss-vd-members">
+              <div
+                v-for="(m, mi) in expandedVNodeItem.memberRows"
+                :key="`${m.nodeId}-${mi}`"
+                class="fss-vd-mrow"
+                :class="{
+                  'is-active': m.isActive,
+                  'is-invalid': !m.tag,
+                  'is-clickable': expandedVNodeItem.isManual && Boolean(m.tag),
+                }"
+                @click="expandedVNodeItem.isManual && m.tag && selectManualVNodeMember(expandedVNodeItem, m)"
+              >
+                <span class="fss-vd-midx fss-mono">
+                  <FssIcon v-if="m.pinned" name="pin" size="xs" />
+                  <template v-else>#{{ mi + 1 }}</template>
+                </span>
+                <span class="fss-vd-mname" :title="m.reason || m.label">{{ m.label }}</span>
+                <span v-if="m.isActive" class="fss-badge fss-badge--direct fss-vd-mtag">
+                  {{ expandedVNodeItem.isManual ? '已选中' : (m.isOverride ? '已锁定' : '生效中') }}
+                </span>
+                <span v-else-if="!m.tag" class="fss-badge fss-badge--warn fss-vd-mtag">{{ m.reason || '不可用' }}</span>
+                <span
+                  class="fss-vd-mlat fss-mono"
+                  :class="[
+                    `is-${m.lat.level}`,
+                    { 'is-probing': probing && expandedVNodeItem.activeInRuntime, 'is-refreshed': recentlyRefreshed && expandedVNodeItem.activeInRuntime }
+                  ]"
+                  :title="formatObsTooltip(m.obs, expandedVNodeItem.isManual)"
+                >{{ m.lat.text || '--' }}</span>
+                <div class="fss-vd-mops" @click.stop>
+                  <button
+                    v-if="expandedVNodeItem.isManual && m.tag && !m.isActive"
+                    type="button"
+                    class="fss-btn fss-btn--xs fss-btn--primary"
+                    :disabled="saving"
+                    @click="selectManualVNodeMember(expandedVNodeItem, m)"
+                  >切换</button>
+                  <button
+                    v-else-if="!expandedVNodeItem.isManual && expandedVNodeItem.activeInRuntime && m.tag"
+                    type="button"
+                    class="fss-btn fss-btn--xs"
+                    :disabled="overridingGroupId === expandedVNodeItem.group.id"
+                    :title="m.isOverride ? '解除锁定恢复自动调度' : '临时锁定该成员为活跃出口'"
+                    @click="overrideGroup(expandedVNodeItem.group.id, m.isOverride ? '' : m.tag)"
+                  >{{ m.isOverride ? '解锁' : '锁定' }}</button>
+                  <template v-if="expandedVNodeItem.group.source_mode === 'manual'">
+                    <button type="button" class="fss-mini-op" :disabled="mi === 0 || saving" title="上移" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, -1)">↑</button>
+                    <button type="button" class="fss-mini-op" :disabled="mi === expandedVNodeItem.memberRows.length - 1 || saving" title="下移" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, 1)">↓</button>
+                    <button type="button" class="fss-mini-op is-del" :disabled="saving" title="移出虚拟节点" @click="removeMemberFromVNode(expandedVNodeItem, m.nodeId)">×</button>
+                  </template>
+                  <button
+                    v-else-if="m.pinned"
+                    type="button"
+                    class="fss-mini-op is-del"
+                    :disabled="saving"
+                    title="取消置顶"
+                    @click="removeMemberFromVNode(expandedVNodeItem, m.nodeId)"
+                  >×</button>
+                </div>
+              </div>
+            </div>
+            <div v-else class="fss-vd-empty">
+              当前虚拟节点暂无可用成员，请点击上方「添加节点」或「策略设置」。
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== PHYSICAL NODE SECTIONS (本地节点 & 机场订阅) ==================== -->
+        <section
+          v-for="sec in filteredSections"
+          :key="sec.key"
+          class="fss-node-sec"
+          :class="{ 'is-collapsed': collapsedSections[sec.key] }"
+        >
+          <!-- Section Header -->
+          <div class="fss-sec-head" @click="toggleSection(sec.key)">
+            <div class="fss-sec-left">
+              <span class="fss-sec-chevron">
+                <FssIcon :name="collapsedSections[sec.key] ? 'chevron-right' : 'chevron-down'" size="xs" />
+              </span>
+              <strong class="fss-sec-name">{{ sec.label }}</strong>
+              <span class="fss-sec-cnt fss-mono">{{ sec.nodes.length }}</span>
+              <span v-if="sec.aliveCount > 0" class="fss-sec-stat fss-mono">
+                {{ sec.aliveCount }} 可用 · 最快 {{ sec.fastestMs }}ms
+              </span>
+            </div>
+
+            <div class="fss-sec-ops" @click.stop>
+              <button
+                v-if="batchMode"
+                type="button"
+                class="fss-btn fss-btn--xs"
+                @click="toggleSectionBatch(sec)"
+              >{{ sec.allBatchSelected ? '取消本组' : '全选本组' }}</button>
+              <button
+                v-if="sec.isSubscribe"
+                type="button"
+                class="fss-btn fss-btn--xs"
+                :disabled="testBusy"
+                :title="sec.profileId ? `仅更新「${sec.label}」订阅节点` : '更新全部机场订阅'"
+                @click="handleSyncSectionSubscribe(sec)"
+              >
+                <FssIcon name="sync" size="xs" />
+                <span>更新订阅</span>
+              </button>
+              <button
+                v-if="rawState.latencyEnabled"
+                type="button"
+                class="fss-btn fss-btn--xs"
+                :class="{ 'is-need-enable-btn': sec.allNeedEnableForTest }"
+                :disabled="testBusy"
+                :title="sec.allNeedEnableForTest ? `「${sec.label}」依赖机场专属节点 DNS，请先启用插件后再测速` : `测试「${sec.label}」本组节点延迟`"
+                @click="host?.testGroup?.(sec.key)"
+              >
+                <FssIcon name="speed" size="xs" />
+                <span>{{ webtest.batchRunning && webtest.batchGroupKey === sec.key ? '测速中...' : '测试延迟' }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Card Grid View -->
+          <div v-if="!collapsedSections[sec.key] && viewMode === 'cards'" class="fss-nc-grid">
+            <article
+              v-for="(n, idx) in sec.visibleNodes"
+              :key="n.id"
+              v-reorder="{ group: `node-${sec.key}`, index: idx, disabled: !canDragReorder || sec.visibleNodes.length < 2, move: ({ from, to }) => moveNodeInSection(sec.key, from, to) }"
+              :data-fss-touch-drag="canDragReorder && sec.visibleNodes.length >= 2 ? '' : undefined"
+              class="fss-nc-card"
+              :class="{
+                'is-draggable': canDragReorder && sec.visibleNodes.length >= 2,
+                'is-running': rawState.enabled && !appliedMainGroupId && n.id === runningId && !pendingMainGroupId,
+                'is-selected': !pendingMainGroupId && n.id === selectedId && (pendingMainGroupId === '' || !rawState.enabled || Boolean(appliedMainGroupId) || n.id !== runningId),
+                'is-batch-picked': batchMode && selectedBatchIds.has(n.id),
+                'is-error': Boolean(n.cfgErr || n.chainBroken),
+                'is-deleting': deletingSet.has(n.id),
+              }"
+              @click="onCardClick(n)"
+            >
+              <div class="fss-nc-top">
+                <div class="fss-nc-idrow">
                   <input
                     v-if="batchMode"
                     type="checkbox"
+                    class="fss-nc-chk"
                     :checked="selectedBatchIds.has(n.id)"
+                    aria-label="勾选节点"
                     @click.stop="toggleBatchNode(n.id)"
                   />
-                  <span v-else>{{ displayIdx(n.id) }}</span>
-                </td>
-                <td class="col-name">
-                  <div class="fss-nt-namecell">
-                    <span class="fss-nc-dot" />
-                    <span class="fss-nt-name" :title="n.name">{{ n.name }}</span>
-                    <span
-                      v-if="nodeReferenceMap.get(n.id)?.groups?.length"
-                      class="fss-ref-pill is-grp"
-                      :title="`已加入节点分组：${nodeReferenceMap.get(n.id).groups.join('、')}`"
-                    >组</span>
-                    <span
-                      v-if="nodeReferenceMap.get(n.id)?.rules?.length"
-                      class="fss-ref-pill is-rule"
-                      :title="`已被分流引用：${nodeReferenceMap.get(n.id).rules.join('、')}`"
-                    >流</span>
-                  </div>
-                </td>
-                <td v-if="!hideServer" class="col-srv fss-mono" :title="n.chainSummary || `${n.server}:${n.port}`">
-                  {{ n.chainSummary || (n.server ? `${n.server}${n.port ? ':' + n.port : ''}` : '-') }}
-                </td>
-                <td class="col-proto">
+                  <span class="fss-nc-dot" />
+                  <span class="fss-nc-seq fss-mono" :title="`序号 ${displayIdx(n.id)} (内部 ID #${n.id})`">{{ displayIdx(n.id) }}</span>
+                  <span
+                    class="fss-nc-name"
+                    :title="`${sec.label} · 序号 ${displayIdx(n.id)}\n${n.name}${n.chainSummary ? '\n' + n.chainSummary : (n.server ? '\n' + n.server + (n.port ? ':' + n.port : '') : '')}${n.cfgErr ? '\n⚠ ' + n.cfgErr.tip : ''}${canDragReorder && sec.visibleNodes.length >= 2 ? '\n提示：按住卡片直接拖动可调整顺序' : ''}`"
+                  >{{ n.name }}</span>
+                </div>
+                <button
+                  v-if="!batchMode"
+                  type="button"
+                  class="fss-nc-del"
+                  :disabled="testBusy || deletingSet.has(n.id)"
+                  title="删除节点"
+                  aria-label="删除节点"
+                  @click.stop="deleteSingleNode(n)"
+                ><FssIcon name="trash" size="xs" /></button>
+              </div>
+
+              <div class="fss-nc-bottom">
+                <div class="fss-nc-tags">
                   <span class="fss-proto-pill" :class="protoToneClass(n.typeLabel)">{{ n.typeLabel }}</span>
-                </td>
-                <td v-if="rawState.latencyEnabled" class="col-lat" @click.stop>
+                  <span
+                    v-if="nodeReferenceMap.get(n.id)?.groups?.length"
+                    class="fss-ref-pill is-grp"
+                    :title="`已加入虚拟节点：${nodeReferenceMap.get(n.id).groups.join('、')}`"
+                  >虚</span>
+                  <span
+                    v-if="nodeReferenceMap.get(n.id)?.rules?.length"
+                    class="fss-ref-pill is-rule"
+                    :title="`已被分流引用：${nodeReferenceMap.get(n.id).rules.join('、')}`"
+                  >流</span>
+                </div>
+
+                <div class="fss-nc-right" @click.stop>
                   <button
+                    v-if="rawState.latencyEnabled"
                     type="button"
                     class="fss-nc-lat fss-mono"
                     :class="formatNodeLatency(n).cls"
                     :title="formatNodeLatency(n).tip"
+                    :disabled="testBusy && !isTransientLat(n.latency)"
                     @click="host?.testSingle?.(n.id)"
-                  >{{ formatNodeLatency(n).text || '测速' }}</button>
-                </td>
-                <td class="col-ops" @click.stop>
-                  <button type="button" class="fss-nc-tool" title="二维码" aria-label="二维码" @click="handleOpenQr(n.id)"><FssIcon name="qr" size="xs" /></button>
-                  <button type="button" class="fss-nc-tool" title="编辑" aria-label="编辑" @click="handleEditNode(n.id)"><FssIcon name="edit" size="xs" /></button>
-                  <button type="button" class="fss-nc-tool is-del" :disabled="testBusy || deletingSet.has(n.id)" title="删除" aria-label="删除" @click="deleteSingleNode(n)"><FssIcon name="trash" size="xs" /></button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+                  >
+                    {{ formatNodeLatency(n).text || '测速' }}
+                  </button>
+                  <button
+                    type="button"
+                    class="fss-nc-tool"
+                    title="分享链接 / 二维码"
+                    aria-label="二维码"
+                    @click="handleOpenQr(n.id)"
+                  ><FssIcon name="qr" size="xs" /></button>
+                  <button
+                    type="button"
+                    class="fss-nc-tool"
+                    title="编辑节点配置"
+                    aria-label="编辑"
+                    @click="handleEditNode(n.id)"
+                  ><FssIcon name="edit" size="xs" /></button>
+                </div>
+              </div>
+            </article>
+          </div>
 
-        <!-- Progressive Expand Button for Very Large Sections -->
-        <div v-if="!collapsedSections[sec.key] && sec.hiddenCount > 0" class="fss-sec-more">
-          <button type="button" class="fss-btn fss-btn--xs" @click="showMoreInSection(sec.key, sec.nodes.length)">
-            展开剩余 {{ sec.hiddenCount }} 个节点（共 {{ sec.nodes.length }} 个）
-          </button>
-        </div>
-      </section>
+          <!-- Compact Table View -->
+          <div v-else-if="!collapsedSections[sec.key] && viewMode === 'table'" class="fss-nt-wrap">
+            <table class="fss-nt-table">
+              <thead>
+                <tr>
+                  <th class="col-idx">{{ batchMode ? '选' : '#' }}</th>
+                  <th class="col-name">节点名称</th>
+                  <th v-if="!hideServer" class="col-srv">服务器 / 链路</th>
+                  <th class="col-proto">协议</th>
+                  <th v-if="rawState.latencyEnabled" class="col-lat">延迟</th>
+                  <th class="col-ops">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="n in sec.visibleNodes"
+                  :key="n.id"
+                  class="fss-nt-row"
+                  :class="{
+                    'is-running': rawState.enabled && !appliedMainGroupId && n.id === runningId && !pendingMainGroupId,
+                    'is-selected': !pendingMainGroupId && n.id === selectedId && (pendingMainGroupId === '' || !rawState.enabled || Boolean(appliedMainGroupId) || n.id !== runningId),
+                    'is-batch-picked': batchMode && selectedBatchIds.has(n.id),
+                  }"
+                  @click="onCardClick(n)"
+                >
+                  <td class="col-idx fss-mono" :title="`序号 ${displayIdx(n.id)} (内部 ID #${n.id})`">
+                    <input
+                      v-if="batchMode"
+                      type="checkbox"
+                      :checked="selectedBatchIds.has(n.id)"
+                      @click.stop="toggleBatchNode(n.id)"
+                    />
+                    <span v-else>{{ displayIdx(n.id) }}</span>
+                  </td>
+                  <td class="col-name">
+                    <div class="fss-nt-namecell">
+                      <span class="fss-nc-dot" />
+                      <span class="fss-nt-name" :title="n.name">{{ n.name }}</span>
+                      <span
+                        v-if="nodeReferenceMap.get(n.id)?.groups?.length"
+                        class="fss-ref-pill is-grp"
+                        :title="`已加入虚拟节点：${nodeReferenceMap.get(n.id).groups.join('、')}`"
+                      >虚</span>
+                      <span
+                        v-if="nodeReferenceMap.get(n.id)?.rules?.length"
+                        class="fss-ref-pill is-rule"
+                        :title="`已被分流引用：${nodeReferenceMap.get(n.id).rules.join('、')}`"
+                      >流</span>
+                    </div>
+                  </td>
+                  <td v-if="!hideServer" class="col-srv fss-mono" :title="n.chainSummary || `${n.server}:${n.port}`">
+                    {{ n.chainSummary || (n.server ? `${n.server}${n.port ? ':' + n.port : ''}` : '-') }}
+                  </td>
+                  <td class="col-proto">
+                    <span class="fss-proto-pill" :class="protoToneClass(n.typeLabel)">{{ n.typeLabel }}</span>
+                  </td>
+                  <td v-if="rawState.latencyEnabled" class="col-lat" @click.stop>
+                    <button
+                      type="button"
+                      class="fss-nc-lat fss-mono"
+                      :class="formatNodeLatency(n).cls"
+                      :title="formatNodeLatency(n).tip"
+                      @click="host?.testSingle?.(n.id)"
+                    >{{ formatNodeLatency(n).text || '测速' }}</button>
+                  </td>
+                  <td class="col-ops" @click.stop>
+                    <button type="button" class="fss-nc-tool" title="二维码" aria-label="二维码" @click="handleOpenQr(n.id)"><FssIcon name="qr" size="xs" /></button>
+                    <button type="button" class="fss-nc-tool" title="编辑" aria-label="编辑" @click="handleEditNode(n.id)"><FssIcon name="edit" size="xs" /></button>
+                    <button type="button" class="fss-nc-tool is-del" :disabled="testBusy || deletingSet.has(n.id)" title="删除" aria-label="删除" @click="deleteSingleNode(n)"><FssIcon name="trash" size="xs" /></button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Progressive Expand Button for Very Large Sections -->
+          <div v-if="!collapsedSections[sec.key] && sec.hiddenCount > 0" class="fss-sec-more">
+            <button type="button" class="fss-btn fss-btn--xs" @click="showMoreInSection(sec.key, sec.nodes.length)">
+              展开剩余 {{ sec.hiddenCount }} 个节点（共 {{ sec.nodes.length }} 个）
+            </button>
+          </div>
+        </section>
       </div>
     </template>
 
@@ -1092,8 +2095,98 @@ const finishTimeText = computed(() => {
           <FssIcon name="trash" size="xs" /><span>批量删除</span>
         </button>
         <button type="button" class="fss-btn fss-btn--sm fss-btn--primary" @click="createGroupFromBatch">
-          <FssIcon name="zap" size="xs" /><span>生成节点分组</span>
+          <FssIcon name="zap" size="xs" /><span>生成虚拟节点</span>
         </button>
+      </div>
+    </div>
+
+    <!-- Virtual Node Creation / Editing Wizard -->
+    <GroupEditorModal
+      :open="groupModal.open"
+      :edit-group="groupModal.group"
+      :nodes="displayNodes"
+      :current-node="displayCurrentNode"
+      :capabilities="capabilities"
+      :limits="limits"
+      :saving="saving"
+      @close="groupModal.open = false"
+      @save="handleSaveGroup"
+    />
+
+    <!-- Clash proxy-groups Import Modal -->
+    <div v-if="clashModal.open" class="fss-modal-mask" @click.self="clashModal.open = false">
+      <div
+        ref="clashModalRef"
+        class="fss-clash-modal"
+        :style="clashModalStyle"
+        role="dialog"
+        aria-modal="true"
+        aria-label="导入 Clash 虚拟节点"
+        tabindex="-1"
+      >
+        <div class="fss-modal-head">
+          <span class="fss-inline-ico"><FssIcon name="download" size="sm" />导入 Clash 分组为虚拟节点 (proxy-groups)</span>
+          <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="clashModal.open = false">×</button>
+        </div>
+        <div class="fss-clash-body">
+          <p class="fss-clash-tip">
+            粘贴 Clash / Mihomo 配置中的 <code>proxy-groups:</code> 片段，自动识别 <code>select</code>（手动选择）、<code>url-test</code>（最低延迟）、<code>fallback</code>（自动容灾）、<code>load-balance</code>（负载均衡）及 <code>filter / exclude-filter</code> 正则。
+          </p>
+          <textarea
+            v-model="clashModal.raw"
+            class="fss-clash-textarea fss-mono"
+            rows="6"
+            placeholder="proxy-groups:&#10;  - name: 香港自动&#10;    type: url-test&#10;    filter: '(?i)香港|HK'&#10;    exclude-filter: '剩余|到期'&#10;  - name: AI 固定出口&#10;    type: select&#10;    filter: '美国|US|日本|JP'"
+            autocomplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+          />
+          <div class="fss-clash-act-row">
+            <button type="button" class="fss-btn fss-btn--sm" @click="parseClashImportText">解析并预览匹配结果</button>
+            <span v-if="clashModal.parsed" class="fss-clash-stat">
+              识别 {{ clashModal.parsed.groups.length }} 个可导入虚拟节点
+              <template v-if="clashModal.parsed.skipped.length"> · 跳过 {{ clashModal.parsed.skipped.length }} 项</template>
+            </span>
+          </div>
+          <div v-if="clashModal.error" class="fss-clash-err">{{ clashModal.error }}</div>
+          <div v-if="clashModal.parsed && clashModal.parsed.groups.length" class="fss-clash-list">
+            <label
+              v-for="(item, idx) in clashModal.parsed.groups"
+              :key="idx"
+              class="fss-clash-row"
+              :class="{ 'is-checked': clashModal.selected.has(idx) }"
+            >
+              <input
+                type="checkbox"
+                :checked="clashModal.selected.has(idx)"
+                @change="toggleClashImportRow(idx)"
+              />
+              <div class="fss-clash-row-main">
+                <div class="fss-clash-row-top">
+                  <strong>{{ item.group.name }}</strong>
+                  <span class="fss-vnode-pill" :class="`is-st-${item.group.strategy}`">{{ getGroupStrategyInfo(item.group.strategy).label }}</span>
+                  <span class="fss-badge fss-badge--muted fss-mono">Clash: {{ item.clashType }}</span>
+                  <span class="fss-badge" :class="item.matchedCount > 0 ? 'fss-badge--direct' : 'fss-badge--warn'">
+                    命中 {{ item.matchedCount }} 节点
+                  </span>
+                </div>
+                <div v-if="item.notes.length" class="fss-clash-notes">{{ item.notes.join(' · ') }}</div>
+              </div>
+            </label>
+          </div>
+        </div>
+        <div class="fss-clash-foot">
+          <button type="button" class="fss-btn fss-btn--sm" @click="clashModal.open = false">取消</button>
+          <button
+            type="button"
+            class="fss-btn fss-btn--primary fss-btn--sm"
+            :disabled="!clashModal.selected.size || saving"
+            @click="confirmClashImport"
+          >
+            {{ saving ? '导入中...' : `导入所选 (${clashModal.selected.size}) 并保存` }}
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -1116,11 +2209,11 @@ const finishTimeText = computed(() => {
 }
 .fss-nodes-page *, .fss-nodes-page *::before, .fss-nodes-page *::after { box-sizing: border-box; }
 .fss-mono { font-family: var(--fss-mono); font-variant-numeric: tabular-nums; }
+.fss-flex-1 { flex: 1; min-width: 120px; }
+.fss-text-muted { color: var(--fss-text-3); }
 
-/* Unified single-card control deck (Form-B frame family, overflow visible for dropdown) */
-.fss-nodes-deck {
-  overflow: visible;
-}
+/* Unified single-card control deck */
+.fss-nodes-deck { overflow: visible; }
 .fss-nodes-band {
   padding: 7px 10px;
   gap: 6px;
@@ -1133,30 +2226,15 @@ const finishTimeText = computed(() => {
   border-radius: var(--fss-radius);
 }
 .fss-nodes-band-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 0;
-  flex-wrap: nowrap;
-  overflow: hidden;
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  flex: 1 1 0; flex-wrap: nowrap; overflow: hidden;
 }
 .fss-nodes-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: nowrap;
-  flex: none;
-  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 5px;
+  flex-wrap: nowrap; flex: none; margin-left: auto;
 }
-.fss-nodes-actions .fss-btn--sm {
-  height: 26px;
-  padding: 0 8px;
-  font-size: 11.5px;
-}
-.fss-nodes-actions .fss-btn--icon {
-  padding: 0 6px;
-}
+.fss-nodes-actions .fss-btn--sm { height: 26px; padding: 0 8px; font-size: 11.5px; }
+.fss-nodes-actions .fss-btn--icon { padding: 0 6px; }
 
 .fss-badge {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
@@ -1164,6 +2242,9 @@ const finishTimeText = computed(() => {
   border: 1px solid transparent; white-space: nowrap;
 }
 .fss-badge--muted { background: var(--fss-surface-2); color: var(--fss-text-2); border-color: var(--fss-border); }
+.fss-badge--purple { background: var(--fss-purple-soft); color: var(--fss-purple); border-color: var(--fss-purple-border); }
+.fss-badge--direct { background: var(--fss-direct-soft); color: var(--fss-direct-text); border-color: var(--fss-direct-border); }
+.fss-badge--warn { background: var(--fss-warn-soft); color: var(--fss-warn-text); border-color: var(--fss-warn-border); }
 
 .fss-status-pill {
   display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; flex: 0 1 auto;
@@ -1194,8 +2275,6 @@ const finishTimeText = computed(() => {
 .fss-btn--primary:hover:not(:disabled) { background: var(--fss-primary-bg-hover); border-color: var(--fss-brand); color: var(--fss-primary-fg); }
 .fss-btn--accent { border-color: var(--fss-direct-border); background: var(--fss-direct-soft); color: var(--fss-direct-text); }
 .fss-btn--apply-pulse { background: var(--fss-direct); border-color: var(--fss-direct); color: #052e16; font-weight: 700; }
-.fss-btn--purple { border-color: var(--fss-purple-border); background: var(--fss-purple-soft); color: var(--fss-purple); }
-.fss-btn--purple:hover:not(:disabled) { filter: brightness(1.12); color: var(--fss-purple); }
 .fss-btn--danger { border-color: var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text); }
 .fss-btn--promo {
   border-color: color-mix(in srgb, var(--fss-promo-gold) 44%, transparent);
@@ -1219,13 +2298,8 @@ const finishTimeText = computed(() => {
   display: flex; flex-direction: column; gap: 2px;
 }
 .fss-dd-meta {
-  padding: 4px 9px 6px;
-  margin-bottom: 2px;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--fss-text-3);
-  border-bottom: 1px solid var(--fss-border);
-  white-space: nowrap;
+  padding: 4px 9px 6px; margin-bottom: 2px; font-size: 10.5px; font-weight: 500;
+  color: var(--fss-text-3); border-bottom: 1px solid var(--fss-border); white-space: nowrap;
 }
 .fss-dd-item {
   width: 100%; text-align: left; padding: 6px 9px; border: 0; border-radius: var(--fss-radius-sm);
@@ -1241,12 +2315,10 @@ const finishTimeText = computed(() => {
 }
 .fss-switch-txt { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
 .fss-switch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fss-brand); }
+.fss-switch-dot.is-vnode { background: var(--fss-purple); }
 .fss-switch-ops { display: flex; align-items: center; gap: 6px; }
 
-.fss-nodes-filter-row {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-  padding: 8px 10px;
-}
+.fss-nodes-filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; }
 .fss-search-box { position: relative; flex: 1 1 150px; min-width: 130px; }
 .fss-input, .fss-select {
   height: 28px; padding: 0 8px; border-radius: var(--fss-radius-sm);
@@ -1280,6 +2352,8 @@ const finishTimeText = computed(() => {
 }
 .fss-banner.is-warn { border-color: var(--fss-warn-border); background: var(--fss-warn-soft); color: var(--fss-warn-text); }
 .fss-banner.is-info { border-color: var(--fss-proxy-border); background: var(--fss-proxy-soft); color: var(--fss-proxy-text); }
+.fss-banner.is-success { border-color: var(--fss-direct-border); background: var(--fss-direct-soft); color: var(--fss-direct-text); }
+.fss-banner.is-error { border-color: var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text); }
 .fss-icon-btn { border: 0; background: transparent; color: inherit; font-size: 15px; cursor: pointer; padding: 0 4px; }
 
 .fss-empty-nodes {
@@ -1291,30 +2365,21 @@ const finishTimeText = computed(() => {
 .fss-empty-desc { margin: 0; max-width: 480px; font-size: 12px; color: var(--fss-text-2); }
 .fss-empty-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
 
-.fss-sections-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
+.fss-sections-wrap { display: flex; flex-direction: column; gap: 9px; }
 .fss-sections-wrap.is-scrollable {
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding-right: 0;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  overflow-y: auto; overflow-x: hidden; padding-right: 0;
+  scrollbar-width: none; -ms-overflow-style: none;
 }
-.fss-sections-wrap.is-scrollable::-webkit-scrollbar {
-  width: 0 !important;
-  height: 0 !important;
-  display: none;
-}
+.fss-sections-wrap.is-scrollable::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none; }
 .fss-filter-summary { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--fss-text-2); padding: 0 2px; }
 .fss-link-btn { border: 0; background: transparent; color: var(--fss-brand-text); text-decoration: underline; cursor: pointer; font: inherit; font-size: 11.5px; padding: 0; }
 
 .fss-node-sec {
   border-radius: var(--fss-radius); border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
-  flex: none;
+  background: var(--fss-surface); flex: none;
+}
+.fss-node-sec.is-vnode-sec {
+  border-color: color-mix(in srgb, var(--fss-purple) 34%, var(--fss-border));
 }
 .fss-sec-head {
   position: sticky; top: 0; z-index: 4;
@@ -1326,6 +2391,9 @@ const finishTimeText = computed(() => {
   border-top-left-radius: var(--fss-radius);
   border-top-right-radius: var(--fss-radius);
 }
+.fss-sec-head.is-vnode-head {
+  background: linear-gradient(var(--fss-purple-soft), var(--fss-purple-soft)), var(--fss-modal-bg);
+}
 .fss-node-sec.is-collapsed .fss-sec-head {
   border-bottom: 0;
   border-bottom-left-radius: var(--fss-radius);
@@ -1333,12 +2401,15 @@ const finishTimeText = computed(() => {
 }
 .fss-sec-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
 .fss-sec-chevron { color: var(--fss-brand-text); display: inline-flex; align-items: center; justify-content: center; width: 14px; }
+.fss-sec-chevron.is-vnode-chev { color: var(--fss-purple); }
 .fss-sec-name { font-size: 13px; font-weight: 600; color: var(--fss-text); }
 .fss-sec-cnt {
   padding: 1px 6px; border-radius: var(--fss-radius-pill); font-size: 10.5px;
   background: rgba(255, 255, 255, 0.06); color: var(--fss-text-2); border: 1px solid var(--fss-border);
 }
 .fss-sec-stat { font-size: 11px; color: var(--fss-direct-text); }
+.fss-vnode-hint-wrap { display: inline-flex; align-items: center; }
+.fss-vnode-subtip { font-size: 11px; color: var(--fss-text-3); }
 .fss-sec-ops { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 
 .fss-nc-grid {
@@ -1363,17 +2434,43 @@ const finishTimeText = computed(() => {
   user-select: none;
   transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
+.fss-nc-card.is-vnode {
+  border-color: color-mix(in srgb, var(--fss-purple) 34%, var(--fss-border));
+  background: color-mix(in srgb, var(--fss-purple-soft) 45%, var(--fss-surface-2));
+}
+.fss-nc-card.is-vnode:hover {
+  border-color: var(--fss-purple);
+  background: color-mix(in srgb, var(--fss-purple-soft) 72%, var(--fss-surface-hover));
+}
+.fss-nc-card.is-vnode.is-expanded {
+  border-color: var(--fss-purple);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fss-purple) 45%, transparent);
+}
+.fss-nc-card.is-vnode.is-paused { opacity: 0.62; }
+
+.fss-nc-card.fss-vnode-ghost {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--fss-purple) 45%, var(--fss-border));
+  background: color-mix(in srgb, var(--fss-purple-soft) 24%, transparent);
+  color: var(--fss-purple);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+}
+.fss-nc-card.fss-vnode-ghost:hover {
+  border-color: var(--fss-purple);
+  background: color-mix(in srgb, var(--fss-purple-soft) 65%, transparent);
+}
+
 .fss-nc-card.is-draggable { cursor: grab; }
 .fss-nc-card.is-draggable:active { cursor: grabbing; }
 .fss-nc-card.fss-sort-source { opacity: 0.32; border-style: dashed; }
-.fss-nc-card.fss-insert-before {
-  border-color: var(--fss-brand);
-  box-shadow: -3px 0 0 0 var(--fss-brand);
-}
-.fss-nc-card.fss-insert-after {
-  border-color: var(--fss-brand);
-  box-shadow: 3px 0 0 0 var(--fss-brand);
-}
+.fss-nc-card.fss-insert-before { border-color: var(--fss-brand); box-shadow: -3px 0 0 0 var(--fss-brand); }
+.fss-nc-card.fss-insert-after { border-color: var(--fss-brand); box-shadow: 3px 0 0 0 var(--fss-brand); }
 .fss-nc-card:hover { border-color: var(--fss-border-strong); background: var(--fss-surface-hover); }
 .fss-nc-card.is-running {
   border-color: var(--fss-direct-border);
@@ -1385,10 +2482,7 @@ const finishTimeText = computed(() => {
   background: var(--fss-brand-soft);
   box-shadow: inset 3px 0 0 var(--fss-brand);
 }
-.fss-nc-card.is-batch-picked {
-  border-color: var(--fss-purple);
-  background: var(--fss-purple-soft);
-}
+.fss-nc-card.is-batch-picked { border-color: var(--fss-purple); background: var(--fss-purple-soft); }
 .fss-nc-card.is-error { border-color: var(--fss-block-border); }
 .fss-nc-card.is-deleting { opacity: 0.45; pointer-events: none; }
 
@@ -1396,7 +2490,9 @@ const finishTimeText = computed(() => {
 .fss-nc-idrow { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
 .fss-nc-chk { margin: 0; cursor: pointer; flex: none; }
 .fss-nc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fss-text-3); opacity: 0.55; }
+.fss-nc-card.is-vnode .fss-nc-dot, .fss-nt-row.is-vnode-row .fss-nc-dot { background: var(--fss-purple); opacity: 0.85; }
 .fss-nc-seq { font-size: 10.5px; color: var(--fss-text-3); flex: none; min-width: 14px; }
+.fss-vseq { color: var(--fss-purple); font-weight: 600; }
 .fss-nc-card.is-running .fss-nc-dot, .fss-nt-row.is-running .fss-nc-dot { background: var(--fss-direct); opacity: 1; }
 .fss-nc-card.is-selected .fss-nc-dot, .fss-nt-row.is-selected .fss-nc-dot { background: var(--fss-brand); opacity: 1; }
 .fss-nc-card.is-error .fss-nc-dot { background: var(--fss-block); opacity: 1; }
@@ -1412,10 +2508,8 @@ const finishTimeText = computed(() => {
   transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
 }
 .fss-nc-del:hover:not(:disabled) {
-  color: var(--fss-block-text);
-  border-color: var(--fss-block-border);
-  background: var(--fss-block-soft);
-  opacity: 1;
+  color: var(--fss-block-text); border-color: var(--fss-block-border);
+  background: var(--fss-block-soft); opacity: 1;
 }
 
 .fss-nc-bottom { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
@@ -1435,9 +2529,23 @@ const finishTimeText = computed(() => {
 .fss-proto-pill.is-vmess { color: #c084fc; border-color: rgba(192, 132, 252, 0.32); background: rgba(192, 132, 252, 0.08); }
 .fss-proto-pill.is-naive { color: #94a3b8; }
 
-.fss-ref-pill {
-  padding: 0 4px; border-radius: 3px; font-size: 9.5px; font-weight: 700; line-height: 1.5; flex: none;
+.fss-vnode-pill {
+  padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 600; white-space: nowrap; flex: none;
+  border: 1px solid var(--fss-purple-border); background: var(--fss-purple-soft); color: var(--fss-purple);
 }
+.fss-vnode-pill.is-st-manual {
+  border-color: var(--fss-proxy-border); background: var(--fss-proxy-soft); color: var(--fss-proxy-text);
+}
+.fss-vnode-pill.is-st-least_ping {
+  border-color: var(--fss-direct-border); background: var(--fss-direct-soft); color: var(--fss-direct-text);
+}
+.fss-vnode-cnt { font-size: 10px; color: var(--fss-text-3); white-space: nowrap; flex: none; }
+.fss-vnode-pause-tag {
+  padding: 0 4px; border-radius: 3px; font-size: 9.5px;
+  border: 1px solid var(--fss-warn-border); background: var(--fss-warn-soft); color: var(--fss-warn-text);
+}
+
+.fss-ref-pill { padding: 0 4px; border-radius: 3px; font-size: 9.5px; font-weight: 700; line-height: 1.5; flex: none; }
 .fss-ref-pill.is-grp { background: var(--fss-purple-soft); color: var(--fss-purple); border: 1px solid var(--fss-purple-border); }
 .fss-ref-pill.is-rule { background: var(--fss-proxy-soft); color: var(--fss-proxy-text); border: 1px solid var(--fss-proxy-border); }
 
@@ -1453,16 +2561,14 @@ const finishTimeText = computed(() => {
 .fss-nc-lat.is-err { color: var(--fss-block-text); }
 .fss-nc-lat.is-busy { color: var(--fss-brand-text); }
 .fss-nc-lat.is-muted { color: var(--fss-text-3); }
-.fss-nc-lat.is-need-enable {
-  color: var(--fss-text-3);
-  border-color: var(--fss-border);
-  border-style: dashed;
-  opacity: 0.82;
+.fss-nc-lat.is-probing, .fss-vd-mlat.is-probing { color: var(--fss-text-3) !important; opacity: 0.45; }
+.fss-nc-lat.is-refreshed, .fss-vd-mlat.is-refreshed { animation: fssLatPulse 0.7s ease; }
+@keyframes fssLatPulse {
+  0% { background: var(--fss-direct-soft); }
+  100% { background: transparent; }
 }
-.fss-btn.is-need-enable-btn {
-  opacity: 0.62;
-  border-style: dashed;
-}
+.fss-nc-lat.is-need-enable { color: var(--fss-text-3); border-color: var(--fss-border); border-style: dashed; opacity: 0.82; }
+.fss-btn.is-need-enable-btn { opacity: 0.62; border-style: dashed; }
 
 .fss-nc-tool {
   width: 21px; height: 21px; padding: 0; border-radius: var(--fss-radius-sm);
@@ -1471,7 +2577,94 @@ const finishTimeText = computed(() => {
   transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 .fss-nc-tool:hover:not(:disabled) { border-color: var(--fss-brand-border); background: var(--fss-brand-soft); color: var(--fss-brand-text); }
+.fss-nc-tool.is-vtool:hover:not(:disabled), .fss-nc-tool.is-vtool.is-active {
+  border-color: var(--fss-purple-border); background: var(--fss-purple-soft); color: var(--fss-purple);
+}
 .fss-nc-tool.is-del:hover:not(:disabled) { color: var(--fss-block-text); border-color: var(--fss-block-border); background: var(--fss-block-soft); }
+
+/* ==================== Inline Virtual Node Member Drawer ==================== */
+.fss-vnode-drawer {
+  border-top: 1px solid color-mix(in srgb, var(--fss-purple) 30%, var(--fss-border));
+  background: color-mix(in srgb, var(--fss-purple-soft) 24%, var(--fss-surface-2));
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom-left-radius: var(--fss-radius);
+  border-bottom-right-radius: var(--fss-radius);
+}
+.fss-vd-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.fss-vd-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
+.fss-vd-ops { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.fss-vd-usages { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; }
+.fss-vd-ulabel { color: var(--fss-text-3); }
+
+.fss-vd-picker {
+  padding: 8px 9px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px dashed var(--fss-purple-border);
+  background: var(--fss-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.fss-vd-picker-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fss-vd-cand-pool {
+  display: flex; flex-wrap: wrap; gap: 5px; max-height: 132px; overflow-y: auto;
+}
+.fss-vd-cand-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: var(--fss-radius-pill);
+  border: 1px solid var(--fss-border); background: var(--fss-surface-2); color: var(--fss-text);
+  font: inherit; font-size: 11px; cursor: pointer;
+}
+.fss-vd-cand-chip:hover:not(:disabled) {
+  border-color: var(--fss-purple); background: var(--fss-purple-soft); color: var(--fss-purple);
+}
+.fss-vd-cand-ms { font-size: 10px; color: var(--fss-direct-text); }
+
+.fss-vd-members {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+@container (max-width: 560px) {
+  .fss-vd-members { grid-template-columns: minmax(0, 1fr); }
+}
+.fss-vd-mrow {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 8px; border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border); background: var(--fss-surface);
+  font-size: 11.5px; min-width: 0;
+}
+.fss-vd-mrow.is-clickable { cursor: pointer; }
+.fss-vd-mrow.is-clickable:hover { border-color: var(--fss-purple-border); background: var(--fss-purple-soft); }
+.fss-vd-mrow.is-active {
+  border-color: var(--fss-direct-border);
+  background: var(--fss-direct-soft);
+}
+.fss-vd-mrow.is-invalid { opacity: 0.6; border-style: dashed; }
+.fss-vd-midx { font-size: 10.5px; color: var(--fss-text-3); min-width: 22px; flex: none; display: inline-flex; align-items: center; }
+.fss-vd-mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.fss-vd-mtag { font-size: 10px; padding: 1px 5px; }
+.fss-vd-mlat { font-size: 11px; min-width: 40px; text-align: right; flex: none; }
+.fss-vd-mlat.is-fast { color: var(--fss-direct-text); }
+.fss-vd-mlat.is-good { color: var(--fss-proxy-text); }
+.fss-vd-mlat.is-mid { color: var(--fss-warn-text); }
+.fss-vd-mlat.is-bad { color: var(--fss-block-text); }
+.fss-vd-mlat.is-na { color: var(--fss-text-3); }
+.fss-vd-mops { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.fss-mini-op {
+  width: 20px; height: 20px; padding: 0; border-radius: 4px;
+  border: 1px solid var(--fss-border); background: var(--fss-btn-bg); color: var(--fss-text-2);
+  font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+}
+.fss-mini-op:hover:not(:disabled) { border-color: var(--fss-brand-border); color: var(--fss-brand-text); }
+.fss-mini-op.is-del:hover:not(:disabled) { border-color: var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text); }
+.fss-mini-op:disabled { opacity: 0.35; cursor: not-allowed; }
+.fss-vd-empty { padding: 10px; text-align: center; font-size: 11.5px; color: var(--fss-text-3); }
 
 /* Compact Table View */
 .fss-nt-wrap { width: 100%; }
@@ -1487,6 +2680,9 @@ const finishTimeText = computed(() => {
 .fss-nt-row.is-running { background: rgba(52, 211, 153, 0.08); }
 .fss-nt-row.is-selected { background: var(--fss-brand-soft); }
 .fss-nt-row.is-batch-picked { background: var(--fss-purple-soft); }
+.fss-nt-row.fss-nt-vghost { background: color-mix(in srgb, var(--fss-purple-soft) 18%, transparent); color: var(--fss-purple); }
+.fss-nt-row.fss-nt-vghost:hover { background: color-mix(in srgb, var(--fss-purple-soft) 48%, transparent); }
+.fss-nt-vghost-inner { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .fss-nt-table td { padding: 5px 8px; vertical-align: middle; }
 .col-idx { width: 42px; text-align: center; color: var(--fss-text-3); }
 .col-name { width: auto; }
@@ -1495,7 +2691,7 @@ const finishTimeText = computed(() => {
 .col-srv { width: 26%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fss-text-2); }
 .col-proto { width: 76px; white-space: nowrap; }
 .col-lat { width: 70px; white-space: nowrap; }
-.col-ops { width: 82px; white-space: nowrap; text-align: right; }
+.col-ops { width: 96px; white-space: nowrap; text-align: right; }
 
 .fss-sec-more { padding: 8px; text-align: center; border-top: 1px solid var(--fss-border); }
 
@@ -1508,6 +2704,64 @@ const finishTimeText = computed(() => {
 }
 .fss-batch-info { font-size: 12.5px; }
 .fss-batch-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* Clash Import Modal */
+.fss-modal-mask {
+  position: fixed; inset: 0; z-index: 9998;
+  background: var(--fss-mask);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+.fss-clash-modal {
+  position: fixed; display: flex; flex-direction: column;
+  border-radius: var(--fss-radius);
+  border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
+  background: var(--fss-modal-bg);
+  box-shadow: var(--fss-modal-shadow);
+  overflow: hidden;
+  color: var(--fss-text);
+}
+.fss-modal-head {
+  flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 14px; border-bottom: 1px solid var(--fss-border); background: var(--fss-surface-2);
+  font-size: 13px; font-weight: 600;
+}
+.fss-inline-ico { display: inline-flex; align-items: center; gap: 6px; }
+.fss-clash-body {
+  padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 9px;
+}
+.fss-clash-tip { margin: 0; font-size: 12px; color: var(--fss-text-2); line-height: 1.5; }
+.fss-clash-tip code {
+  padding: 1px 4px; border-radius: 3px; background: var(--fss-surface-2);
+  border: 1px solid var(--fss-border); font-family: var(--fss-mono); font-size: 11px;
+}
+.fss-clash-textarea {
+  width: 100%; padding: 8px 10px; border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-input-border); background: var(--fss-input-bg); color: var(--fss-input-text);
+  font-size: 11.5px; resize: vertical; outline: none;
+}
+.fss-clash-textarea:focus { border-color: var(--fss-brand); }
+.fss-clash-act-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fss-clash-stat { font-size: 11.5px; color: var(--fss-text-2); }
+.fss-clash-err {
+  padding: 7px 10px; border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text);
+  font-size: 12px;
+}
+.fss-clash-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.fss-clash-row {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 7px 9px; border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border); background: var(--fss-surface-2); cursor: pointer;
+}
+.fss-clash-row.is-checked { border-color: var(--fss-purple-border); background: var(--fss-purple-soft); }
+.fss-clash-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.fss-clash-row-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.fss-clash-notes { font-size: 11px; color: var(--fss-text-2); }
+.fss-clash-foot {
+  flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 9px 14px; border-top: 1px solid var(--fss-border); background: var(--fss-surface-2);
+}
 
 @container (max-width: 660px) {
   .fss-nodes-band, .fss-nodes-band-left, .fss-nodes-actions { flex-wrap: wrap; }

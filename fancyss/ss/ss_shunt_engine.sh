@@ -3,7 +3,7 @@
 # No public RPC. The caller owns the service and firewall writer locks.
 umask 077
 export LC_ALL=C
-PATH=/koolshare/bin:/koolshare/scripts:/usr/sbin:/usr/bin:/sbin:/bin
+PATH=/koolshare/bin:/koolshare/scripts:/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 bins=/koolshare/bin
 tool=$bins/node-tool
@@ -149,7 +149,7 @@ owned() {
 	regular "$1" && read -r pid ticks <"$1" || return 1
 	case "$pid:$ticks" in *[!0-9:]*|:*|*:) return 1 ;; esac
 	[ "$pid" -gt 1 ] && [ "$(h_start "$pid")" = "$ticks" ] &&
-		[ "/proc/$pid/exe" -ef "$binary" ] &&
+		h_exe_match "$pid" "$binary" &&
 		tr '\000' '\n' <"/proc/$pid/cmdline" | grep -Fxq "$cfg"
 }
 stop_worker() {
@@ -332,10 +332,12 @@ host_start_airport_sidecars() {
 		[ -s "$sc_cfg" ] || continue
 		wf="${sc_cfg%.conf}.worker"
 		sc_port=$(awk '$1=="bind"{split($2,a,":");print a[2];exit}' "$sc_cfg" 2>/dev/null)
-		worker "$wf" "$bins/smartdns" -f -p - -c "$sc_cfg" || return 1
+		if ! owned "$wf" "$bins/smartdns" "$sc_cfg" 2>/dev/null; then
+			worker "$wf" "$bins/smartdns" -f -p - -c "$sc_cfg" || return 1
+		fi
 		if [ -n "$sc_port" ] && [ -s "$wf" ]; then
 			read -r pid ticks <"$wf"
-			"$proc" wait --pid "$pid" --proto udp4 --port "$sc_port" --timeout-ms 3000 >/dev/null || return 1
+			"$proc" wait --pid "$pid" --proto udp4 --port "$sc_port" --timeout-ms 4000 >/dev/null || return 1
 		fi
 	done
 }
@@ -501,6 +503,65 @@ host_emit_chng_cache_block() {
 		echo "verdict-cache-db ${root}/chinadns_verdict_cache.db${chng_cache_suffix:-}"
 	fi
 	echo "# === FANCYSS_CHNG_CACHE_END ==="
+}
+
+host_emit_smrt_cache_block() {
+	local cache_file="$1" _pref="no" _exp="no" _ckpt="86400"
+	echo "# === FANCYSS_SMRT_CACHE_BEGIN ==="
+	if [ "${SMRT_CACHE_ENABLE}" = "0" ] || [ "${SMRT_CACHE_SIZE}" = "0" ]; then
+		echo 'cache-size 0'
+		echo 'cache-persist no'
+		echo "cache-file ${cache_file}"
+		echo 'prefetch-domain no'
+		echo 'serve-expired no'
+	else
+		[ "${SMRT_CACHE_PREFETCH}" = "1" ] && _pref="yes"
+		[ "${SMRT_CACHE_SERVE_EXPIRED}" = "1" ] && _exp="yes"
+		[ "${SMRT_CACHE_PERSIST}" = "1" ] && _ckpt="${SMRT_CACHE_CHECKPOINT}"
+		echo "cache-size ${SMRT_CACHE_SIZE}"
+		echo "cache-persist yes"
+		echo "cache-file ${cache_file}"
+		echo "prefetch-domain ${_pref}"
+		echo "serve-expired ${_exp}"
+		echo "serve-expired-ttl ${SMRT_CACHE_SERVE_EXPIRED_TTL}"
+		echo "serve-expired-reply-ttl ${SMRT_CACHE_SERVE_EXPIRED_REPLY_TTL}"
+		echo "cache-checkpoint-time ${_ckpt}"
+		[ "${SMRT_CACHE_TTL_MIN}" -gt 0 ] && echo "rr-ttl-min ${SMRT_CACHE_TTL_MIN}"
+		[ "${SMRT_CACHE_TTL_MAX}" -gt 0 ] && echo "rr-ttl-max ${SMRT_CACHE_TTL_MAX}"
+		[ "${SMRT_CACHE_TTL_REPLY_MAX}" -gt 0 ] && echo "rr-ttl-reply-max ${SMRT_CACHE_TTL_REPLY_MAX}"
+	fi
+	echo "# === FANCYSS_SMRT_CACHE_END ==="
+}
+
+host_emit_smrt_nocache_block() {
+	local nc_file="$1"
+	echo "# === FANCYSS_SMRT_NOCACHE_BEGIN ==="
+	if [ -s "$nc_file" ]; then
+		echo "domain-set -name nocache -file $nc_file"
+		echo 'domain-rules /domain-set:nocache/ -no-cache'
+	fi
+	echo "# === FANCYSS_SMRT_NOCACHE_END ==="
+}
+
+host_replace_marked_block() {
+	local src="$1" begin_m="$2" end_m="$3" repl="$4" dst="$5"
+	awk -v bm="$begin_m" -v em="$end_m" -v rf="$repl" '
+		$0 == bm {
+			if (!done) {
+				while ((getline line < rf) > 0) print line
+				close(rf)
+				done = 1
+			}
+			in_blk = 1
+			next
+		}
+		in_blk {
+			if ($0 == em) in_blk = 0
+			next
+		}
+		{ print }
+		END { if (!done || in_blk) exit 1 }
+	' "$src" >"$dst"
 }
 
 host_smartdns() (
@@ -682,28 +743,7 @@ host_smartdns() (
 			echo 'speed-check-mode none'
 			echo 'dualstack-ip-selection no'
 		fi
-		if [ "${SMRT_CACHE_ENABLE}" = "0" ] || [ "${SMRT_CACHE_SIZE}" = "0" ]; then
-			echo 'cache-size 0'
-			echo 'cache-persist no'
-			echo "cache-file $cache_base"
-			echo 'prefetch-domain no'
-			echo 'serve-expired no'
-		else
-			[ "${SMRT_CACHE_PREFETCH}" = "1" ] && _pref="yes"
-			[ "${SMRT_CACHE_SERVE_EXPIRED}" = "1" ] && _exp="yes"
-			[ "${SMRT_CACHE_PERSIST}" = "1" ] && _ckpt="${SMRT_CACHE_CHECKPOINT}"
-			echo "cache-size ${SMRT_CACHE_SIZE}"
-			echo "cache-persist yes"
-			echo "cache-file $cache_base"
-			echo "prefetch-domain ${_pref}"
-			echo "serve-expired ${_exp}"
-			echo "serve-expired-ttl ${SMRT_CACHE_SERVE_EXPIRED_TTL}"
-			echo "serve-expired-reply-ttl ${SMRT_CACHE_SERVE_EXPIRED_REPLY_TTL}"
-			echo "cache-checkpoint-time ${_ckpt}"
-			[ "${SMRT_CACHE_TTL_MIN}" -gt 0 ] && echo "rr-ttl-min ${SMRT_CACHE_TTL_MIN}"
-			[ "${SMRT_CACHE_TTL_MAX}" -gt 0 ] && echo "rr-ttl-max ${SMRT_CACHE_TTL_MAX}"
-			[ "${SMRT_CACHE_TTL_REPLY_MAX}" -gt 0 ] && echo "rr-ttl-reply-max ${SMRT_CACHE_TTL_REPLY_MAX}"
-		fi
+		host_emit_smrt_cache_block "$cache_base"
 		echo 'force-qtype-SOA 65'
 		[ -r /etc/ssl/certs/ca-certificates.crt ] && echo 'ca-file /etc/ssl/certs/ca-certificates.crt'
 		if [ "$is_router" = 1 ]; then
@@ -741,10 +781,7 @@ host_smartdns() (
 			echo "domain-rules /domain-set:${k}_list/ -c none -n $group -p $sets"
 			if [ "$v6" != 1 ] && [ "$group" = gfw ];then echo 'address /domain-set:black_list/#6';fi
 		done
-		if [ -s "$PWD/nocache.txt" ]; then
-			echo "domain-set -name nocache -file $PWD/nocache.txt"
-			echo 'domain-rules /domain-set:nocache/ -no-cache'
-		fi
+		host_emit_smrt_nocache_block "$PWD/nocache.txt"
 		if [ "$v6" = 1 ]; then
 			echo 'force-AAAA-SOA no'
 		else
@@ -1118,7 +1155,7 @@ worker() {
 	[ -n "$ticks" ] && echo "$pid $ticks" >"$out"
 }
 listeners() {
-	local pid ticks port proto af dns_wait=3500 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=3500
+	local pid ticks port proto af dns_wait=5000 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=6000
 	if slot_is_standalone .; then
 		core_bin=$(slot_core_bin .) || return 1
 		read -r core_proto socks_port redir_port <<-EOF
@@ -1132,13 +1169,13 @@ listeners() {
 			owned ipt2socks.worker "$bins/ipt2socks" "$redir_port" && read -r pid ticks <ipt2socks.worker || return 1
 			while read -r port proto af; do
 				[ "$port" != "$socks_port" ] || continue
-				"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 3500 >/dev/null || return 1
+				"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 6000 >/dev/null || return 1
 			done <ports
 		fi
 	else
 		owned core.worker "$bins/xray" "$PWD/xray.json" && read -r pid ticks <core.worker || return 1
 		while read -r port proto af; do
-			"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 3500 >/dev/null || return 1
+			"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 10000 >/dev/null || return 1
 		done <ports
 	fi
 	owned dns.worker "$(host_dns_bin "$PWD")" "$PWD/dns.conf" && read -r pid ticks <dns.worker || return 1
@@ -1150,7 +1187,7 @@ listeners() {
 
 launch() (
 	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid ipt_pid="" fam_list=""
-	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=3500 core_lbl=""
+	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=6000 core_lbl=""
 	cd "$slot" || exit 1
 	while read -r port proto af; do
 		[ -z "$("$proc" inodes --proto "$proto" --ports "$port")" ] || exit 1
@@ -1199,7 +1236,7 @@ launch() (
 		fi
 		if ! {
 			"$proc" wait --pid "$pid" --proto tcp4 --port "$socks_port" --timeout-ms "$core_wait" >/dev/null &&
-			{ [ -z "$ipt_pid" ] || "$proc" wait --pid "$ipt_pid" --proto tcp4 --port "$redir_port" --timeout-ms 3500 >/dev/null; } &&
+			{ [ -z "$ipt_pid" ] || "$proc" wait --pid "$ipt_pid" --proto tcp4 --port "$redir_port" --timeout-ms 6000 >/dev/null; } &&
 			listeners
 		}; then
 			eng_log "⚠️ ${core_lbl}独立核心启动或端口就绪检测失败！"
@@ -1212,7 +1249,7 @@ launch() (
 		read -r dns_pid _ <dns.worker
 		eng_log "开启Xray主进程（PID ${pid}）与${dns_name}进程（PID ${dns_pid}）..."
 		# Give exec a chance to replace the spawning shell before checking inode.
-		if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 3500 >/dev/null && listeners; }; then
+		if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 10000 >/dev/null && listeners; }; then
 			if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 				local _xerr=""
 				_xerr=$(env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -test -c "$PWD/xray.json" </dev/null 2>&1 | grep -m1 -E 'Failed to|Error|error|invalid|unknown' || true)
@@ -1241,12 +1278,34 @@ probe_dns() {
 }
 
 probe_http() {
-	local url code
+	local url code tries=1 i=0 ct=4 mt=8 has_bal=0 probed_obs=0
 	url=$(dbus get ss_basic_furl)
 	case "$url" in http://*|https://*) ;; *) url=https://www.google.com/generate_204 ;; esac
-	code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
-		--connect-timeout 4 --max-time 8 --proto '=http,https' -o /dev/null -w '%{http_code}' -- "$url") || return 1
-	case "$code" in 2??|3??) return 0 ;; *) return 1 ;; esac
+	if [ -s "$PWD/xray.json" ] && jq -e '(.routing.balancers // []) | length > 0' "$PWD/xray.json" >/dev/null 2>&1; then
+		has_bal=1
+		tries=3
+	fi
+	while [ "$i" -lt "$tries" ]; do
+		i=$((i + 1))
+		if [ "$i" -gt 1 ]; then
+			ct=3; mt=6
+			if [ "$has_bal" = 1 ] && [ "$probed_obs" = 0 ] && [ -x "$bins/xapi-tool" ] &&
+				jq -e '.burstObservatory != null' "$PWD/xray.json" >/dev/null 2>&1; then
+				probed_obs=1
+				if [ -x "$bins/timeout-zig" ]; then
+					"$bins/timeout-zig" 8 "$bins/xapi-tool" observatory-probe --server 127.0.0.1:10085 >/dev/null 2>&1 || :
+				else
+					"$bins/xapi-tool" observatory-probe --server 127.0.0.1:10085 >/dev/null 2>&1 || :
+				fi
+			else
+				sleep 1
+			fi
+		fi
+		code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
+			--connect-timeout "$ct" --max-time "$mt" --proto '=http,https' -o /dev/null -w '%{http_code}' -- "$url") || code=""
+		case "$code" in 2??|3??) return 0 ;; esac
+	done
+	return 1
 }
 
 probe() {
@@ -1412,31 +1471,56 @@ host_dns_cache_action() (
 			echo "smartdns 快照后重启失败" >&2
 			exit 1
 		fi
-		local v6=0 live_dir="$PWD" stg="$PWD/.smrt_cache.$$"
+		local v6=0 live_dir="$PWD" stg="$PWD/.smrt_cache.$$" fast_ok=0 smrt_mode=""
 		[ ! -e v6.sets ] || v6=1
 		cp -f dns.conf "$bak_conf" || exit 1
 		[ -f nocache.txt ] && cp -f nocache.txt "nocache.txt.bak.$$" || :
-		mkdir -p "$stg" || { rm -f "$bak_conf"; exit 1; }
-		cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_conf"; exit 1; }
-		[ -f block_list ] && cp -f block_list "$stg/"
-		[ -f fss_hosts ] && cp -f fss_hosts "$stg/"
-		[ -f cn4 ] && cp -f cn4 "$stg/"
-		[ -f cn6 ] && cp -f cn6 "$stg/"
-		[ -d airport ] && cp -R airport "$stg/"
-		cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_conf"; exit 1; }
-		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_smartdns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
-			rm -rf "$stg" "$new_conf" "$bak_conf" "nocache.txt.bak.$$"
-			echo "生成 smartdns 配置失败，已保留原运行状态" >&2
-			exit 1
+		if [ -n "$cdb" ] &&
+			grep -qx '# === FANCYSS_SMRT_CACHE_BEGIN ===' dns.conf &&
+			grep -qx '# === FANCYSS_SMRT_NOCACHE_BEGIN ===' dns.conf; then
+			if (
+				. /koolshare/scripts/ss_dns_smartdns.sh >/dev/null 2>&1 || exit 1
+				base64_decode() { base64 -d; }
+				smrt_mode=$(dbus get ss_basic_smrt 2>/dev/null)
+				case "$smrt_mode" in 1|2|3) ;; *) smrt_mode=1 ;; esac
+				smartdns_load_cache_cfg "$smrt_mode"
+				smartdns_write_nocache_domains "$live_dir/nocache.txt"
+				host_emit_smrt_cache_block "$cdb" >".smrt_cblk.$$" &&
+					host_emit_smrt_nocache_block "$live_dir/nocache.txt" >".smrt_nblk.$$" &&
+					host_replace_marked_block dns.conf '# === FANCYSS_SMRT_CACHE_BEGIN ===' '# === FANCYSS_SMRT_CACHE_END ===' ".smrt_cblk.$$" ".smrt_tmp1.$$" &&
+					host_replace_marked_block ".smrt_tmp1.$$" '# === FANCYSS_SMRT_NOCACHE_BEGIN ===' '# === FANCYSS_SMRT_NOCACHE_END ===' ".smrt_nblk.$$" "$new_conf"
+				rc=$?
+				rm -f ".smrt_cblk.$$" ".smrt_nblk.$$" ".smrt_tmp1.$$"
+				exit "$rc"
+			) && [ -s "$new_conf" ]; then
+				fast_ok=1
+			else
+				rm -f "$new_conf"
+			fi
 		fi
-		[ -f "$stg/nocache.txt" ] && cp -f "$stg/nocache.txt" "$live_dir/nocache.txt" || rm -f "$live_dir/nocache.txt"
-		[ -f "$stg/whitelist_ip.txt" ] && cp -f "$stg/whitelist_ip.txt" "$live_dir/whitelist_ip.txt" || :
-		for _f in "$stg"/joint-*; do
-			[ -d "$_f" ] && { rm -rf "$live_dir/$(basename "$_f")"; cp -R "$_f" "$live_dir/"; } || :
-		done
-		[ -f "$stg/joint.index" ] && cp -f "$stg/joint.index" "$live_dir/joint.index" || :
-		[ -f "$stg/joint.status" ] && cp -f "$stg/joint.status" "$live_dir/joint.status" || :
-		rm -rf "$stg"
+		if [ "$fast_ok" != 1 ]; then
+			mkdir -p "$stg" || { rm -f "$bak_conf"; exit 1; }
+			cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_conf"; exit 1; }
+			[ -f block_list ] && cp -f block_list "$stg/"
+			[ -f fss_hosts ] && cp -f fss_hosts "$stg/"
+			[ -f cn4 ] && cp -f cn4 "$stg/"
+			[ -f cn6 ] && cp -f cn6 "$stg/"
+			[ -d airport ] && cp -R airport "$stg/"
+			cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_conf"; exit 1; }
+			if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_smartdns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
+				rm -rf "$stg" "$new_conf" "$bak_conf" "nocache.txt.bak.$$"
+				echo "生成 smartdns 配置失败，已保留原运行状态" >&2
+				exit 1
+			fi
+			[ -f "$stg/nocache.txt" ] && cp -f "$stg/nocache.txt" "$live_dir/nocache.txt" || rm -f "$live_dir/nocache.txt"
+			[ -f "$stg/whitelist_ip.txt" ] && cp -f "$stg/whitelist_ip.txt" "$live_dir/whitelist_ip.txt" || :
+			for _f in "$stg"/joint-*; do
+				[ -d "$_f" ] && { rm -rf "$live_dir/$(basename "$_f")"; cp -R "$_f" "$live_dir/"; } || :
+			done
+			[ -f "$stg/joint.index" ] && cp -f "$stg/joint.index" "$live_dir/joint.index" || :
+			[ -f "$stg/joint.status" ] && cp -f "$stg/joint.status" "$live_dir/joint.status" || :
+			rm -rf "$stg"
+		fi
 		stop_worker dns.worker "$bins/smartdns" "$PWD/dns.conf" || { rm -f "$new_conf" "$bak_conf" "nocache.txt.bak.$$"; exit 1; }
 		mkdir -p "$bak_dir" 2>/dev/null || :
 		[ -n "$cdb" ] && [ -e "$cdb" ] && cp -f "$cdb" "$bak_dir/cache" 2>/dev/null || :

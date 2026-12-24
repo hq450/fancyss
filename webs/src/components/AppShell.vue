@@ -5,7 +5,6 @@ import HeroBackdrop from './HeroBackdrop.vue';
 import AccountSettingsApp from './AccountSettingsApp.vue';
 import NodesApp from './NodesApp.vue';
 import AdvancedShuntApp from './AdvancedShuntApp.vue';
-import NodeGroupsApp from './NodeGroupsApp.vue';
 import DnsSettingsApp from './DnsSettingsApp.vue';
 import WblistApp from './WblistApp.vue';
 import UpdateManagerApp from './UpdateManagerApp.vue';
@@ -44,7 +43,6 @@ const TABS = [
   { id: 0, label: '帐号设置' },
   { id: 1, label: '节点管理' },
   { id: 6, label: '高级分流' },
-  { id: 2, label: '节点分组' },
   { id: 3, label: 'DNS设定' },
   { id: 4, label: '黑白名单' },
   { id: 7, label: '更新管理' },
@@ -61,7 +59,7 @@ const MODE_NAMES = {
   '7': 'Xray 分流模式',
 };
 
-const visited = reactive({ 0: false, 1: false, 2: false, 3: false, 4: false, 6: false, 7: false, 9: false, 10: false });
+const visited = reactive({ 0: false, 1: false, 3: false, 4: false, 6: false, 7: false, 9: false, 10: false });
 const activeTab = computed(() => shellState.activeTab);
 const isEmptyNodeMode = computed(() => Boolean(shellState.ready && Number(shellState.nodeCount || 0) === 0));
 
@@ -468,8 +466,15 @@ onBeforeUnmount(() => {
             <FssIcon name="download" :size="13" />
             检查更新
           </button>
-          <button type="button" class="fss-hero-q-btn" title="点击查看状态检测说明" @click="openHintModal('status_check')">
-            ?
+          <button
+            type="button"
+            class="fss-hero-q-btn"
+            :disabled="isEmptyNodeMode"
+            :title="isEmptyNodeMode ? '请先添加代理节点' : '主节点状态检测设置与历史日志'"
+            aria-label="主节点状态检测设置与历史日志"
+            @click="!isEmptyNodeMode && fssUi.openStatusMonitor()"
+          >
+            <FssIcon name="settings" :size="13" />
           </button>
         </div>
 
@@ -517,9 +522,6 @@ onBeforeUnmount(() => {
       </div>
       <div v-show="activeTab === 6" id="fss_shunt_v2" class="fss-shell-pane">
         <AdvancedShuntApp v-if="visited[6]" :bridge="bridge" :production-guard="productionGuard" />
-      </div>
-      <div v-show="activeTab === 2" id="fss_groups_v2" class="fss-shell-pane">
-        <NodeGroupsApp v-if="visited[2]" :bridge="bridge" :production-guard="productionGuard" />
       </div>
       <div v-show="activeTab === 3" id="fss_dns_v2" class="fss-shell-pane">
         <DnsSettingsApp v-if="visited[3]" :bridge="bridge" :production-guard="productionGuard" />
@@ -1049,21 +1051,28 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border-strong);
   background: transparent;
-  color: var(--fss-text-3);
-  font-size: 10.5px;
+  color: var(--fss-text-2);
+  font-size: 11px;
   cursor: pointer;
   flex: none;
   padding: 0;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 
-.fss-hero-q-btn:hover {
+.fss-hero-q-btn:hover:not(:disabled) {
   color: var(--fss-brand-text);
   border-color: var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+}
+
+.fss-hero-q-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .fss-hero-probe-ts {

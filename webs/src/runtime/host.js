@@ -153,6 +153,7 @@ export const shellState = reactive({
     cruTime: '15',
     webTime: '30',
   },
+  statusInterval: '2',
   airportConflicts: null,
   airportSpecialIds: [],
   revisionTick: 0,
@@ -1186,6 +1187,9 @@ function syncShellFromDb() {
   shellState.latencySettings.cruOpts = String(db_ss.ss_basic_lt_cru_opts || '0');
   shellState.latencySettings.cruTime = String(db_ss.ss_basic_lt_cru_time || '15');
   shellState.latencySettings.webTime = String(db_ss.ss_basic_lt_web_time || '30');
+  shellState.statusInterval = ['1', '2', '3', '4', '5'].includes(String(db_ss.ss_basic_interval || ''))
+    ? String(db_ss.ss_basic_interval)
+    : '2';
   shellState.uptime.heroTheme = normalizeHeroTheme(db_ss.ss_basic_hero_theme);
   shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
   sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
@@ -3498,6 +3502,25 @@ export function clear_latency_cache() {
   });
 }
 
+export function save_status_interval(intervalVal) {
+  const val = ['1', '2', '3', '4', '5'].includes(String(intervalVal || '')) ? String(intervalVal) : '2';
+  shellState.statusInterval = val;
+  db_ss.ss_basic_interval = val;
+  if (typeof w.fssApplySettings !== 'function' && !jq()) {
+    fssUi.closeStatusMonitor();
+    fssUi.msg('状态检测时间间隔已更新（预览模拟）', { tone: 'success' });
+    return { ok: true };
+  }
+  fssUi.closeStatusMonitor();
+  if (typeof w.save_failover === 'function') {
+    w.save_failover();
+    return { ok: true };
+  }
+  db_ss.ss_basic_action = '19';
+  push_data('ss_status_reset.sh', '', { ss_basic_interval: val });
+  return { ok: true };
+}
+
 export function save_latency_sett(payload) {
   return new Promise((resolve) => {
     const p = payload || shellState.latencySettings;
@@ -3940,7 +3963,9 @@ function enqueue_schema2_node_delete(nodeId) {
 // ============================================================================
 
 export function switchTab(tabIdx) {
-  const idx = Number(tabIdx);
+  const rawIdx = Number(tabIdx);
+  // Virtual Nodes have been merged into Nodes Management (tab 1); redirect legacy tab 2 cleanly.
+  const idx = rawIdx === 2 ? 1 : rawIdx;
   if (shellState.ready && Number(shellState.nodeCount || 0) === 0 && !EMPTY_NODE_ALLOWED_TABS.has(idx)) {
     return false;
   }
@@ -5425,6 +5450,7 @@ export function initFssRuntime() {
     close_proc_status,
     lookup_status_log,
     close_status_history,
+    save_status_interval,
     save_latency_sett,
     download_route_file,
     openHelp: () => fssUi.openHelp(),

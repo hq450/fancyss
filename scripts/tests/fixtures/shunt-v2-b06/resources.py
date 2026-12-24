@@ -157,14 +157,14 @@ def boundaries(run):
                    for i, row in enumerate(rules, 1) for k in (["domain", "ip"] if row["custom_ips"] else ["domain"])])
 
         # The system main is a real outbound, even without a fixed reference.
-        n = 16 + extra
-        p = run("targets-" + str(n), with_targets([4] * (n - 1)), targets=n, logicalRules=n - 1,
-                errors=[quota("maxTargets", 17, 16)] if extra else [])
+        n = 256 + extra
+        p = run("targets-" + str(n), with_targets([4] * (n - 1), limits={"maxRules": 300}), targets=n, logicalRules=n - 1,
+                errors=[quota("maxTargets", 257, 256)] if extra else [])
         equal("all physical target records", [o["nodeId"] for o in p["outbounds"]], list(map(str, range(1, n + 1))))
 
-        n = 4 + extra
+        n = 16 + extra
         p = run("anytls-sidecars-" + str(n), with_targets([9] * n), sidecars=n, anytls=n,
-                sidecarProcesses=1, targets=n + 1, errors=[quota("maxSidecars", 5, 4)] if extra else [])
+                sidecarProcesses=1, targets=n + 1, errors=[quota("maxSidecars", 17, 16)] if extra else [])
         equal("one process with many AnyTLS owners",
               [(s["nodeId"], s["processKey"]) for s in p["sidecars"]],
               [(str(i), "anytls") for i in range(2, n + 2)])
@@ -288,6 +288,7 @@ def chains(run):
     # the real target cap. The embedded landing must not become target 18.
     extra = [node(i) for i in range(5, 19)]
     doc = pair(more=extra)
+    doc["limits"]["maxTargets"] = 16
     doc["profiles"]["remaining_xray"]["rules"].extend(rule(i, i) for i in range(5, 19))
     run("chain-relay-over-target-cap", doc, targets=17, sidecars=1, logicalRules=15,
         errors=[quota("maxTargets", 17, 16)])

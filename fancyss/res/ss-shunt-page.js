@@ -715,8 +715,8 @@
 				else if (w.jQuery) w.jQuery('.show-btn1').trigger('click');
 			},
 			switchToGroupsTab: function () {
-				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(2);
-				else if (w.jQuery) w.jQuery('.show-btn2').trigger('click');
+				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(1);
+				else if (w.jQuery) w.jQuery('.show-btn1').trigger('click');
 			},
 			switchToShuntTab: function () {
 				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(6);
@@ -1049,7 +1049,7 @@
 	}
 	function tab(index) {
 		currentTab = index;
-		visible = (index === 6 || index === 2);
+		visible = (index === 0 || index === 1 || index === 6);
 		if (appShellMounted) {
 			if (index === 0 || index === 1) syncNodes(true);
 			if (index === 3 || index === 4 || index === 7 || index === 9 || index === 10) bumpPagesRefresh();
@@ -1165,6 +1165,10 @@
 					active = true;
 					nodeModalMounted = true;
 					accountMounted = nodesMounted = shuntMounted = groupsMounted = dnsMounted = wblistMounted = updateMounted = addonsMounted = logsMounted = true;
+					var initTab = (w.FssShuntV2.shellState && typeof w.FssShuntV2.shellState.activeTab === 'number') ? w.FssShuntV2.shellState.activeTab : 0;
+					currentTab = initTab;
+					visible = (initTab === 0 || initTab === 1 || initTab === 6);
+					activity();
 				}
 				startInspect();
 			}).catch(function (err) {

@@ -233,7 +233,7 @@ fss_run_node_tool() {
 	local node_tool="$1"
 	shift
 	if [ "${FSS_NODE_TOOL_CLEAN_ENV:-}" = "1" ];then
-		env -i PATH="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin" "${node_tool}" "$@"
+		env -i PATH="/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin" "${node_tool}" "$@"
 		return "$?"
 	fi
 	"${node_tool}" "$@"
@@ -246,7 +246,7 @@ fss_run_node_tool_with_clean_retry() {
 	fss_run_node_tool "${node_tool}" "$@" > "${output_file}" 2>&1
 	local node_tool_rc="$?"
 	if [ "${node_tool_rc}" = "127" ];then
-		env -i PATH="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin" "${node_tool}" "$@" > "${output_file}" 2>&1
+		env -i PATH="/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin" "${node_tool}" "$@" > "${output_file}" 2>&1
 		node_tool_rc="$?"
 	fi
 	return "${node_tool_rc}"

@@ -1417,7 +1417,11 @@ host_service() (
 			host_stop_ipv6_defer_watcher
 			host_stop_aux 1
 			if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
-				read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
+				if [ -s "$ledger/ingress" ]; then
+					read -r ingress <"$ledger/ingress" || exit 1
+				else
+					read -r ingress <"$ledger/ingress.next" || exit 1
+				fi
 				host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
 			fi
 			host_sync_dnsmasq stop
@@ -1427,7 +1431,11 @@ host_service() (
 			exit 0
 		fi
 		if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
-			read -r ingress <"$ledger/ingress" 2>/dev/null || read -r ingress <"$ledger/ingress.next" || exit 1
+			if [ -s "$ledger/ingress" ]; then
+				read -r ingress <"$ledger/ingress" || exit 1
+			else
+				read -r ingress <"$ledger/ingress.next" || exit 1
+			fi
 			( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ingress" ) && rm -f "$ledger/ingress" "$ledger/ingress.next" || exit 1
 		fi
 		[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0

@@ -232,3 +232,228 @@ fss_retire_old_routing() (
 		dbus remove "ss_basic_shunt_$key" >/dev/null 2>&1 || [ -z "$(dbus get "ss_basic_shunt_$key")" ] || exit 1
 	done
 )
+
+# Conditional one-time migration from legacy failover (ss_failover_enable=1,
+# ss_failover_s4_1=2) to a Virtual Node bound as main_target.
+# Never creates any virtual node when legacy failover was disabled, or when
+# user already has virtual nodes configured.
+fss_archive_migrate_legacy_failover() (
+	umask 077
+	local node="$1" parser="$2" base="$3" wt_bak="${4:-}" ledger work
+	local fo_en fo_act fo_mode main_id backup_id card_order
+	fo_en=$(dbus get ss_failover_enable 2>/dev/null || true)
+	[ "$fo_en" = "1" ] || exit 0
+	[ "$(dbus get fss_failover_migrated 2>/dev/null || true)" != "1" ] || exit 0
+	fo_act=$(dbus get ss_failover_s4_1 2>/dev/null || true)
+	[ "$fo_act" = "2" ] || exit 0
+	fo_mode=$(dbus get ss_failover_s4_2 2>/dev/null || true)
+	case "$fo_mode" in 1|2|3) ;; *) fo_mode=2 ;; esac
+
+	main_id=$(dbus get fss_node_current 2>/dev/null || true)
+	[ -n "$main_id" ] || main_id=$(dbus get ssconf_basic_node 2>/dev/null || true)
+	case "$main_id" in ''|*[!0-9]*) exit 0 ;; esac
+
+	backup_id=$(dbus get fss_node_failover_backup 2>/dev/null || true)
+	[ -n "$backup_id" ] || backup_id=$(dbus get ss_failover_s4_3 2>/dev/null || true)
+	case "$backup_id" in *[!0-9]*) backup_id="" ;; esac
+	card_order=$(dbus get ss_basic_node_card_order 2>/dev/null || true)
+
+	ledger=$(fss_archive_prepare "$base") || exit 0
+	[ -s "$ledger/archive.json" ] || exit 0
+
+	local i=0
+	while :; do
+		work=/tmp/fss-fo-mig.$$.${RANDOM:-0}.$i
+		mkdir "$work" 2>/dev/null && break
+		i=$((i+1)); [ "$i" -lt 16 ] || exit 0
+	done
+	fo_mig_cleanup=$work
+	trap 'case "$fo_mig_cleanup" in /tmp/fss-fo-mig.*) rm -rf "$fo_mig_cleanup" ;; esac' EXIT
+
+	echo '{"op":"archive-load"}' | "$node" shunt-journal --output-dir "$ledger" --stdin >"$work/archive" || exit 0
+	"$parser" -e '.ok == true' "$work/archive" >/dev/null 2>&1 || exit 0
+	# Do not clobber existing virtual nodes or an already bound main group
+	if "$parser" -e '((.profiles.node_groups // []) | length) > 0 or ((.profiles.main_target.kind // "") == "group")' "$work/archive" >/dev/null 2>&1; then
+		dbus set fss_failover_migrated=1 >/dev/null 2>&1 || true
+		exit 0
+	fi
+
+	"$node" node2json --canonical --format json >"$work/nodes.raw" 2>/dev/null || exit 0
+	"$parser" -e 'type == "array" and length > 0' "$work/nodes.raw" >/dev/null 2>&1 || exit 0
+
+	# Collect optional cached latency rankings from pre-clean webtest snapshot
+	local wt_src=""
+	if [ -n "$wt_bak" ] && [ -s "$wt_bak" ]; then
+		wt_src="$wt_bak"
+	elif [ -s /tmp/upload/webtest_bakcup.txt ]; then
+		wt_src=/tmp/upload/webtest_bakcup.txt
+	elif [ -s /tmp/upload/webtest.txt ]; then
+		wt_src=/tmp/upload/webtest.txt
+	fi
+	if [ -n "$wt_src" ]; then
+		awk -F '>' '
+			$1 ~ /^[0-9]+$/ {
+				if (!seen[$1]) { order[++count] = $1; seen[$1] = 1 }
+				lat[$1] = $2
+			}
+			END {
+				for (i = 1; i <= count; i++) {
+					id = order[i]
+					if (lat[id] ~ /^[0-9]+$/ && (lat[id] + 0) > 0) printf "%d\t%s\n", lat[id], id
+				}
+			}
+		' "$wt_src" 2>/dev/null | sort -n -k1,1 -k2,2n | awk -F '\t' '{print $2}' |
+			"$parser" -Rsc 'split("\n") | map(select(length > 0))' >"$work/fastest.json" 2>/dev/null || echo '[]' >"$work/fastest.json"
+	else
+		echo '[]' >"$work/fastest.json"
+	fi
+
+	"$parser" -cn \
+		--slurpfile nodes "$work/nodes.raw" \
+		--slurpfile fastest "$work/fastest.json" \
+		--arg main_id "$main_id" \
+		--arg backup_id "$backup_id" \
+		--arg fo_mode "$fo_mode" \
+		--arg card_order "$card_order" '
+		def eligible:
+			((.type | tostring) as $t | ($t != "6") and ($t != "")) and
+			((.retired // false) | not) and
+			((.cfgErr // "") == "") and
+			(((.type | tostring) != "0") or (((.ss_obfs // "") | tostring) | IN("", "0", "http")));
+		def mref: { node_id: (.id | tostring), identity: (.identity // ""), label_snapshot: (.name // ("节点 " + (.id | tostring))) };
+		def regions: [
+			{ label: "香港", re: "(香港|HK|Hong\\s*Kong)" },
+			{ label: "台湾", re: "(台湾|台灣|TW|Taiwan|台北|新北)" },
+			{ label: "新加坡", re: "(新加坡|狮城|獅城|SG|Singapore)" },
+			{ label: "日本", re: "(日本|JP|Japan|东京|東京|大阪|埼玉)" },
+			{ label: "美国", re: "(美国|美國|US|USA|United\\s*States|洛杉矶|洛杉磯|硅谷|圣何塞|西雅图|纽约|芝加哥|达拉斯|凤凰城)" },
+			{ label: "韩国", re: "(韩国|韓國|KR|Korea|首尔|首爾|春川)" },
+			{ label: "英国", re: "(英国|英國|UK|GB|Britain|London|伦敦|倫敦)" }
+		];
+		def exc_re: "剩余|到期|过期|套餐|官网|网址|重置|测试|Traffic|Expire";
+		($nodes[0] | map(select(eligible))) as $elig |
+		($elig | map({key: (.id | tostring), value: .}) | from_entries) as $by_id |
+		($by_id[$main_id] // null) as $main |
+		if $main == null then null
+		else
+			# Build ordered eligible list respecting ss_basic_node_card_order when present
+			(($card_order | split(",") | map(select(length > 0))) as $ord |
+			 ($ord | map($by_id[.] | select(. != null))) as $ordered_head |
+			 ($ordered_head | map(.id | tostring) | INDEX(.)) as $seen_ord |
+			 ($ordered_head + ($elig | map(select($seen_ord[(.id | tostring)] == null)) | sort_by(.id | tonumber? // 0)))) as $ordered |
+			(($ordered | map(.id | tostring) | index($main_id)) // 0) as $main_idx |
+			(($ordered[$main_idx + 1:] + $ordered[:$main_idx]) | map(select((.id | tostring) != $main_id))) as $after_main |
+			if $fo_mode == "1" then
+				($by_id[$backup_id] // null) as $bak |
+				if $bak == null or (($bak.id | tostring) == $main_id) then null
+				else {
+					group: {
+						id: "grp_failover_legacy",
+						name: "故障转移",
+						enabled: true,
+						strategy: "failover",
+						source_mode: "manual",
+						members: [($main | mref), ($bak | mref)],
+						pinned_members: [],
+						probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						fallback_mode: "first_member"
+					},
+					summary: ("已将旧版【备用节点】故障转移迁移为虚拟节点「故障转移」（自动容灾，2 节点）并设为主出口。")
+				} end
+			elif $fo_mode == "2" then
+				([($main | mref)] + ($after_main[:5] | map(mref))) as $mems |
+				if ($mems | length) < 2 then null
+				else {
+					group: {
+						id: "grp_failover_legacy",
+						name: "故障转移",
+						enabled: true,
+						strategy: "failover",
+						source_mode: "manual",
+						members: $mems,
+						pinned_members: [],
+						probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						fallback_mode: "first_member"
+					},
+					summary: ("已将旧版【下个节点】故障转移迁移为虚拟节点「故障转移」（自动容灾，" + (($mems | length) | tostring) + " 节点）并设为主出口。")
+				} end
+			else
+				# Mode 3: lowest latency — prefer dynamic region least_load if main is an airport node matching a mainstream region
+				($main.group // "") as $mgrp |
+				((($main._source // "") == "subscribe") or ($mgrp != "" and $mgrp != "self")) as $is_airport |
+				(if $is_airport and ($mgrp != "") then
+					(regions | map(. as $r | select(($main.name // "") | test($r.re; "i"))) | .[0] // null)
+				 else null end) as $reg |
+				(if $reg != null then
+					($elig | map(select((.group // "") == $mgrp and ((.name // "") | test($reg.re; "i")) and (((.name // "") | test(exc_re; "i")) | not))))
+				 else [] end) as $reg_hits |
+				if ($reg != null) and (($reg_hits | length) >= 2) then {
+					group: {
+						id: "grp_failover_legacy",
+						name: ("故障转移（" + $reg.label + "）"),
+						enabled: true,
+						strategy: "least_load",
+						source_mode: "dynamic",
+						members: [],
+						pinned_members: [($main | mref)],
+						selector: {
+							groups: [$mgrp],
+							include_regex: $reg.re,
+							exclude_regex: exc_re,
+							protocols: [],
+							max_members: 12
+						},
+						probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						fallback_mode: "first_member"
+					},
+					summary: ("检测到机场【" + $reg.label + "】主节点，已将旧版【延迟最低】故障转移迁移为动态虚拟节点「故障转移（" + $reg.label + "）」（综合优选，匹配 " + (($reg_hits | length) | tostring) + " 节点）并设为主出口。")
+				} else
+					(($fastest[0] | map(select(. != $main_id) | $by_id[.] | select(. != null)))[:5]) as $fast_pick |
+					($fast_pick | map(.id | tostring) | INDEX(.)) as $fast_seen |
+					((5 - ($fast_pick | length)) as $need |
+					 if $need > 0 then ($after_main | map(select($fast_seen[(.id | tostring)] == null)))[:$need] else [] end) as $pad_pick |
+					([($main | mref)] + (($fast_pick + $pad_pick) | map(mref))) as $mems |
+					if ($mems | length) < 2 then null
+					else {
+						group: {
+							id: "grp_failover_legacy",
+							name: "故障转移",
+							enabled: true,
+							strategy: "least_ping",
+							source_mode: "manual",
+							members: $mems,
+							pinned_members: [],
+							probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+							fallback_mode: "first_member"
+						},
+						summary: ("已将旧版【延迟最低】故障转移迁移为虚拟节点「故障转移」（最低延迟，" + (($mems | length) | tostring) + " 节点）并设为主出口。")
+					} end
+				end
+			end
+		end
+	' >"$work/plan.json" 2>/dev/null || exit 0
+
+	"$parser" -e '. != null and (.group | type == "object")' "$work/plan.json" >/dev/null 2>&1 || exit 0
+
+	"$parser" -ce --slurpfile plan "$work/plan.json" '
+		($plan[0].group) as $g |
+		{ kind: "group", group_id: $g.id, label_snapshot: $g.name } as $mt |
+		(.profiles | .node_groups = [$g] | .main_target = $mt) as $p_saved |
+		((.appliedProfiles // .profiles) | .node_groups = [$g] | .main_target = $mt) as $p_applied |
+		{
+			op: "archive-normalize",
+			baseRev: .profiles.rev,
+			profiles: $p_saved,
+			customPresets: (.customPresets // []),
+			appliedProfiles: $p_applied,
+			appliedCustomPresets: (.appliedCustomPresets // .customPresets // [])
+		}
+	' "$work/archive" >"$work/req.json" 2>/dev/null || exit 0
+
+	"$node" shunt-journal --output-dir "$ledger" --stdin <"$work/req.json" >"$work/resp.json" 2>/dev/null || exit 0
+	if "$parser" -e '.ok == true and .status == "normalized"' "$work/resp.json" >/dev/null 2>&1; then
+		dbus set fss_failover_migrated=1 >/dev/null 2>&1 || true
+		dbus set ss_failover_enable=0 >/dev/null 2>&1 || true
+		"$parser" -r '.summary // empty' "$work/plan.json" 2>/dev/null || true
+	fi
+)

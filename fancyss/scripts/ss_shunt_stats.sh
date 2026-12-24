@@ -293,7 +293,7 @@ get_main_xray_pid() {
 		cmdline="$(tr '\000' ' ' < "/proc/${pid}/cmdline" 2>/dev/null)"
 		case "${cmdline}" in
 		*"/koolshare/bin/xray run -c $XRAY_CONFIG_FILE "*)
-			[ "/proc/$pid/exe" -ef /koolshare/bin/xray ] || continue
+			[ "/proc/$pid/exe" -ef /koolshare/bin/xray ] || { [ -L "/proc/$pid/exe" ] && [ ! -e "/proc/$pid/exe" ] && [ "$(tr '\000' '\n' <"/proc/$pid/cmdline" 2>/dev/null | sed -n '1p')" -ef /koolshare/bin/xray ]; } || continue
 			printf '%s\n' "${pid}"
 			return 0
 			;;

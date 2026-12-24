@@ -600,4 +600,36 @@ test('Plan A gates airport special-DNS node tests while plugin is stopped, remov
   assert(nodesVue.includes("if (n.needsEnableForTest) return { text: '需启用'") && nodesVue.includes('is-need-enable-btn'), 'NodesApp must display 需启用 badge and muted button hint for airport special-DNS nodes when stopped');
 });
 
+// 16. TODO-7 / Virtual Nodes Unified Integration: merged into NodesApp & AccountSettingsApp (8 tabs), Hero gear StatusMonitorModal
+test('TODO-7 integrates Virtual Nodes into NodesApp & AccountSettingsApp, retires standalone NodeGroupsApp tab, and moves status monitor to Hero gear modal', () => {
+  assert(!fs.existsSync(path.join(websDir, 'src/components/NodeGroupsApp.vue')), 'Standalone NodeGroupsApp.vue must be retired after merging into NodesApp');
+
+  const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  assert(nodesSrc.includes('is-vnode-sec') && nodesSrc.includes('fss-vnode-ghost') && nodesSrc.includes('fss-vnode-drawer'), 'NodesApp must render Virtual Nodes section, Ghost create card, and inline member drawer');
+  assert(nodesSrc.indexOf('is-vnode-sec') < nodesSrc.indexOf('v-for="sec in filteredSections"'), 'Virtual Nodes section must appear BEFORE local/subscription node sections');
+  assert(nodesSrc.includes('hint-key="virtual_node_intro"') && nodesSrc.includes('commitProfilesImmediate') && nodesSrc.includes('clashModalStyle') && nodesSrc.includes('useModalA11y'), 'NodesApp must include virtual_node_intro hint, immediate save/apply, and plugin-aligned Clash import modal');
+
+  const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
+  assert(!accSrc.includes('fss-acc-grp-banner'), 'AccountSettingsApp must remove legacy group takeover banner');
+  assert(accSrc.includes('enabledVirtualNodes') && accSrc.includes('VNODE_PREFIX') && accSrc.includes('selectManualVNodeMember') && accSrc.includes('<GroupEditorModal'), 'AccountSettingsApp must allow selecting Virtual Nodes directly in main exit dropdown with inline summary/member panel');
+
+  const editorSrc = fs.readFileSync(path.join(websDir, 'src/components/GroupEditorModal.vue'), 'utf8');
+  assert(!editorSrc.includes('fss-probe-grid'), 'GroupEditorModal Step 3 must replace 3-column probe grid with Form-B KV rows');
+  assert(editorSrc.includes('isManualStrategy') && editorSrc.includes('selectedMemberId') && editorSrc.includes('usePluginModalPosition') && editorSrc.includes("verticalAnchor: 'top'") && editorSrc.includes('backdrop-filter: blur(5px)') && editorSrc.includes('hint-key="node_group_fallback"') && editorSrc.includes('data-1p-ignore="true"'), 'GroupEditorModal must support manual strategy, anchor top inside plugin viewport with blur backdrop, Form-B KV rows, and autofill protection');
+
+  const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
+  assert(!shellSrc.includes('NodeGroupsApp') && !shellSrc.includes("label: '节点分组'"), 'AppShell must remove standalone 节点分组 tab (8 tabs total)');
+  assert(shellSrc.includes('<FssIcon name="settings"') && shellSrc.includes('fssUi.openStatusMonitor()'), 'AppShell hero bar must replace ? icon with gear icon opening StatusMonitorModal');
+
+  const smSrc = fs.readFileSync(path.join(websDir, 'src/components/StatusMonitorModal.vue'), 'utf8');
+  assert(smSrc.includes('usePluginModalPosition') && smSrc.includes('useModalA11y') && smSrc.includes('hint-key="status_interval"') && smSrc.includes('国外状态历史') && smSrc.includes('国内状态历史'), 'StatusMonitorModal must expose interval selector and foreign/china status history buttons in Form-B KV layout');
+
+  const ovSrc = fs.readFileSync(path.join(websDir, 'src/components/GlobalOverlays.vue'), 'utf8');
+  assert(ovSrc.includes('<StatusMonitorModal'), 'GlobalOverlays must mount StatusMonitorModal');
+
+  for (const hk of ['virtual_node_intro', 'node_group_main_exit', 'node_group_fallback', 'status_interval']) {
+    assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
+  }
+});
+
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

@@ -549,4 +549,59 @@ test('Hints catalog, Scheme D FssIcon, JsonCodeEditor, anti-autofill, chain opti
   });
 });
 
+// 11. AccountSettingsApp Virtual Node banner, committedMainTarget & blocked-plan quota surfacing
+await (async () => {
+  const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
+  assert.match(accSrc, /v-if="statusBanner" class="fss-banner"/);
+  assert.match(accSrc, /committedMainTarget/);
+  assert.match(accSrc, /restoreMainTarget/);
+
+  const b = createMockBridge();
+  const origPlan = b.planChanges.bind(b);
+  let blockNext = true;
+  b.planChanges = async (req) => {
+    const plan = await origPlan(req);
+    if (blockNext) {
+      return {
+        ...plan,
+        ok: false,
+        status: 'blocked',
+        planId: null,
+        appliedRev: null,
+        canSaveDraft: false,
+        errors: [{
+          code: 'quota_exceeded',
+          field: 'maxSidecars',
+          used: 17,
+          limit: 16,
+          message: '超过有效资源上限，计划保留全部需求，不能裁剪后应用。',
+        }],
+      };
+    }
+    return plan;
+  };
+  const st = useShuntStore(b, false);
+  const detach = st.attach();
+  await detach.ready;
+
+  const prevMain = st.profiles.value.main_target || null;
+  st.profiles.value.main_target = { kind: 'group', group_id: 'grp_hk_auto', label_snapshot: '🇭🇰 港台自动优选' };
+  const okBlocked = await st.commitProfilesImmediate();
+  assert.equal(okBlocked, false);
+  assert.ok(st.statusBanner.value && st.statusBanner.value.tone === 'error');
+  assert.match(st.statusBanner.value.text, /旁路协议节点数.*超限（已用 17 \/ 上限 16）/);
+  assert.doesNotMatch(st.statusBanner.value.text, /未收到有效的执行计划/);
+
+  // Restore & succeed when unblocked
+  if (prevMain) st.profiles.value.main_target = prevMain;
+  else delete st.profiles.value.main_target;
+  blockNext = false;
+  st.profiles.value.main_target = { kind: 'group', group_id: 'grp_hk_auto', label_snapshot: '🇭🇰 港台自动优选' };
+  const okApplied = await st.commitProfilesImmediate();
+  assert.equal(okApplied, true);
+  assert.equal(st.runningProfiles.value.main_target?.group_id, 'grp_hk_auto');
+  detach();
+  passed++;
+})();
+
 console.log(`node-editor-account.test.mjs: ${passed} tests passed!`);

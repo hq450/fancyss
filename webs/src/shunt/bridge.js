@@ -1015,7 +1015,7 @@ export function createMockBridge(options = {}) {
     },
     switchToGroupsTab() {
       if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
-        window.__FSS_PREVIEW_SWITCH_TAB__('groups');
+        window.__FSS_PREVIEW_SWITCH_TAB__('nodes');
       }
     },
     switchToShuntTab() {

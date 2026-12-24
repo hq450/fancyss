@@ -212,6 +212,18 @@ for (const mutate of [
   assert.equal(first.ok, true);
   assert.equal(planMatches(first, { baseRev, appliedRev: 1, context: first }), true);
   assert.equal(planMatches({ ...first, rulesetRev: 'wrong' }, { baseRev, appliedRev: 1, context: first }), false);
+  // Blocked plan from shunt-preview has ok:false, planId:null, appliedRev:null — must still match so errors[] surfaces!
+  assert.equal(planMatches({
+    ...first,
+    ok: false,
+    status: 'blocked',
+    planId: null,
+    appliedRev: null,
+    canSaveDraft: false,
+    errors: [{ code: 'quota_exceeded', field: 'maxSidecars', used: 17, limit: 16, message: '超限' }],
+  }, { baseRev, appliedRev: 1, context: first }), true);
+  // An ok:true plan without planId must still be rejected.
+  assert.equal(planMatches({ ...first, planId: null }, { baseRev, appliedRev: 1, context: first }), false);
   b.getNodes()[0].traffic = 50;
   b.getTrafficStats().summary.total_uplink++;
   b.setSkin('ROG');

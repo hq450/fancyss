@@ -40,7 +40,7 @@ install_verified_package() {
 		sh "$dir/install.sh" 9>&- || rc=$?
 	fi
 	local installed_ver="" dbus_ver="" sc_ver="" now_enabled="" post_status=""
-	local clean_path="/koolshare/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	local clean_path="/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin"
 	if [ ! -f /tmp/fancyss_pending_websocketd_restart ]; then rm -f /tmp/fancyss_self_update_installing; fi
 	installed_ver=$(cat /koolshare/ss/version 2>/dev/null || true)
 	if [ "$rc" != 0 ]; then

@@ -372,8 +372,8 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
     } else if (clashType === 'load-balance') {
       strategy = 'round_robin';
     } else if (clashType === 'select') {
-      strategy = 'failover';
-      notes.push('Clash select 组已映射为容灾组（支持随时手动锁定任意成员）');
+      strategy = 'manual';
+      notes.push('Clash select 组已原生映射为「手动选择」虚拟节点（展开卡片即可一键热切成员）');
     } else {
       skipped.push({ name, reason: `暂不支持的 Clash 分组类型: ${clashType || '未知'}` });
       continue;
@@ -426,6 +426,7 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
       source_mode: isDynamic ? 'dynamic' : 'manual',
       members: isDynamic ? [] : matchedMembers,
       pinned_members: isDynamic ? matchedMembers : [],
+      selected_member: strategy === 'manual' && matchedMembers.length ? matchedMembers[0] : null,
       selector: {
         groups: [],
         include_regex: includeRegex,

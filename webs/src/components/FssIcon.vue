@@ -50,6 +50,7 @@ const DUOTONE_PATHS = {
   zap: `<polygon points="13,2 4,13.5 11.5,13.5 10.5,22 20,10.5 12.5,10.5" fill="currentColor" fill-opacity="0.18"/>`,
   x: `<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>`,
   'chevron-down': `<polyline points="6,9 12,15 18,9"/>`,
+  'chevron-up': `<polyline points="6,15 12,9 18,15"/>`,
   'chevron-right': `<polyline points="9,6 15,12 9,18"/>`,
   book: `<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22Z" fill="currentColor" fill-opacity="0.15"/><path d="M4 5.5V20"/>`,
   dns: `<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.13"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><line x1="3.5" y1="9" x2="20.5" y2="9"/><line x1="3.5" y1="15" x2="20.5" y2="15"/>`,
@@ -82,6 +83,10 @@ const DUOTONE_PATHS = {
   globe: `<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.13"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><line x1="3.5" y1="9" x2="20.5" y2="9"/><line x1="3.5" y1="15" x2="20.5" y2="15"/>`,
   close: `<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>`,
   warn: `<path d="M12 3.5L21 19.5H3Z" fill="currentColor" fill-opacity="0.16"/><line x1="12" y1="9.5" x2="12" y2="13.8"/><circle cx="12" cy="16.7" r=".85" fill="currentColor" stroke="none"/>`,
+  settings: `<circle cx="12" cy="12" r="3" fill="currentColor" fill-opacity="0.22"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" fill="currentColor" fill-opacity="0.10"/>`,
+  lock: `<rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor" fill-opacity="0.18"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.1" fill="currentColor" stroke="none"/>`,
+  unlock: `<rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor" fill-opacity="0.16"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>`,
+  pin: `<path d="M12 17v5"/><path d="M9 10.8V5l-1.5-2h9L15 5v5.8l2.5 2.5V15h-11v-1.7Z" fill="currentColor" fill-opacity="0.18"/>`,
 };
 
 const CYBER_PATHS = {
@@ -104,6 +109,7 @@ const CYBER_PATHS = {
   zap: `<polygon points="13,2 4,13.5 11.5,13.5 10.5,22 20,10.5 12.5,10.5" fill="currentColor" fill-opacity="0.18"/>`,
   x: `<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>`,
   'chevron-down': `<polyline points="6,9 12,15 18,9"/>`,
+  'chevron-up': `<polyline points="6,15 12,9 18,15"/>`,
   'chevron-right': `<polyline points="9,6 15,12 9,18"/>`,
   book: `<polygon points="4,3.5 20,3.5 20,20.5 4,20.5" fill="currentColor" fill-opacity="0.14"/><line x1="8" y1="3.5" x2="8" y2="20.5"/>`,
   dns: `<polygon points="7.5,3 16.5,3 21,7.5 21,16.5 16.5,21 7.5,21 3,16.5 3,7.5" fill="currentColor" fill-opacity="0.11"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="3.5" y1="14.5" x2="20.5" y2="14.5"/><line x1="12" y1="3" x2="12" y2="21"/>`,
@@ -136,6 +142,10 @@ const CYBER_PATHS = {
   globe: `<polygon points="7.5,3 16.5,3 21,7.5 21,16.5 16.5,21 7.5,21 3,16.5 3,7.5" fill="currentColor" fill-opacity="0.11"/><line x1="3.5" y1="9.5" x2="20.5" y2="9.5"/><line x1="3.5" y1="14.5" x2="20.5" y2="14.5"/><line x1="12" y1="3" x2="12" y2="21"/>`,
   close: `<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>`,
   warn: `<polygon points="12,3.5 21,19.5 3,19.5" fill="currentColor" fill-opacity="0.14"/><line x1="12" y1="9.5" x2="12" y2="14"/><rect x="11.1" y="16" width="1.8" height="1.8" fill="currentColor" stroke="none"/>`,
+  settings: `<polygon points="9.5,2.5 14.5,2.5 15.3,5.2 17.6,6.4 20.1,5.2 21.8,8.5 19.8,10.5 19.8,13.5 21.8,15.5 20.1,18.8 17.6,17.6 15.3,18.8 14.5,21.5 9.5,21.5 8.7,18.8 6.4,17.6 3.9,18.8 2.2,15.5 4.2,13.5 4.2,10.5 2.2,8.5 3.9,5.2 6.4,6.4 8.7,5.2" fill="currentColor" fill-opacity="0.11"/><polygon points="10,8.5 14,8.5 15.5,12 14,15.5 10,15.5 8.5,12" fill="currentColor" fill-opacity="0.24"/>`,
+  lock: `<polygon points="5,11 19,11 19,21 5,21" fill="currentColor" fill-opacity="0.15"/><polyline points="8,11 8,6.5 10,4.5 14,4.5 16,6.5 16,11"/><rect x="11" y="15" width="2" height="2.4" fill="currentColor" stroke="none"/>`,
+  unlock: `<polygon points="5,11 19,11 19,21 5,21" fill="currentColor" fill-opacity="0.14"/><polyline points="8,11 8,6.5 10,4.5 14,4.5 15.5,6"/>`,
+  pin: `<line x1="12" y1="16.5" x2="12" y2="21.5"/><polygon points="7.5,3 16.5,3 15,6 15,10.5 18,13.5 18,16 6,16 6,13.5 9,10.5 9,6" fill="currentColor" fill-opacity="0.16"/>`,
 };
 
 const markup = computed(() => {

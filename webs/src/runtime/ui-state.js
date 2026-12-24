@@ -52,6 +52,9 @@ export const uiState = reactive({
   latencySettings: {
     open: false,
   },
+  statusMonitor: {
+    open: false,
+  },
   statusHistory: {
     open: false,
     kind: 'foreign', // 'foreign' | 'china'
@@ -353,6 +356,14 @@ export function createFssUi() {
     },
     closeLatencySettings() {
       uiState.latencySettings.open = false;
+    },
+
+    // Main Node Status Monitor Settings modal
+    openStatusMonitor() {
+      uiState.statusMonitor.open = true;
+    },
+    closeStatusMonitor() {
+      uiState.statusMonitor.open = false;
     },
 
     // Status History modal
