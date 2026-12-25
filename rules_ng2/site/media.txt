@@ -164,6 +164,7 @@ domain:daznfeeds.com
 domain:daznplayer.com
 domain:daznservices.com
 domain:deezer.com
+domain:delta-dubbing.online
 domain:denfaminicogamer.jp
 domain:dengekionline.com
 domain:detpress.com

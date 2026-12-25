@@ -1,20 +1,20 @@
 {
-  "generated_at": 1798058213,
-  "date": "2026-12-24",
+  "generated_at": 1798230979,
+  "date": "2026-12-26",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "663783412802d86454250850deb7a775",
-      "size": 2805086
+      "md5": "98fb35f2d91d90db271c7be4fe2a82e1",
+      "size": 2805373
     },
     "geoip.dat": {
-      "md5": "46690fa746cc28b18cda8abaf7ad46f0",
-      "size": 82910
+      "md5": "04229c0fe3e02393d10bd28652db6dc6",
+      "size": 90890
     }
   },
   "site": {
     "ai": {
-      "total": 253
+      "total": 256
     },
     "apple": {
       "total": 1668
@@ -65,10 +65,10 @@
       "total": 913
     },
     "games-cn": {
-      "total": 37
+      "total": 35
     },
     "gemini": {
-      "total": 58
+      "total": 61
     },
     "gfw": {
       "total": 6717
@@ -86,7 +86,7 @@
       "total": 65
     },
     "media": {
-      "total": 1278
+      "total": 1279
     },
     "microsoft": {
       "total": 713
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25925
+      "total": 25930
     },
     "pubg": {
       "total": 15
@@ -122,7 +122,7 @@
       "total": 28
     },
     "scholar": {
-      "total": 466
+      "total": 465
     },
     "social-media": {
       "total": 625
@@ -153,10 +153,10 @@
       "ipv6": 80
     },
     "cn": {
-      "total": 5404,
-      "ipv4": 4111,
-      "ipv6": 1293,
-      "ipv4_ips": 285107711
+      "total": 5764,
+      "ipv4": 4106,
+      "ipv6": 1658,
+      "ipv4_ips": 285235455
     },
     "discord": {
       "total": 13,
@@ -190,9 +190,9 @@
         "ai"
       ],
       "ip_assets": [],
-      "site_count": 253,
+      "site_count": 256,
       "ip_count": 0,
-      "total": 253
+      "total": 256
     },
     "openai": {
       "site_assets": [
@@ -217,9 +217,9 @@
         "gemini"
       ],
       "ip_assets": [],
-      "site_count": 58,
+      "site_count": 61,
       "ip_count": 0,
-      "total": 58
+      "total": 61
     },
     "telegram": {
       "site_assets": [
@@ -286,9 +286,9 @@
         "media"
       ],
       "ip_assets": [],
-      "site_count": 1278,
+      "site_count": 1279,
       "ip_count": 0,
-      "total": 1278
+      "total": 1279
     },
     "youtube": {
       "site_assets": [
@@ -452,9 +452,9 @@
         "scholar"
       ],
       "ip_assets": [],
-      "site_count": 466,
+      "site_count": 465,
       "ip_count": 0,
-      "total": 466
+      "total": 465
     },
     "trackerslist": {
       "site_assets": [
@@ -524,9 +524,9 @@
         "games-cn"
       ],
       "ip_assets": [],
-      "site_count": 37,
+      "site_count": 35,
       "ip_count": 0,
-      "total": 37
+      "total": 35
     },
     "chnlist": {
       "site_assets": [
@@ -537,17 +537,17 @@
         "private"
       ],
       "site_count": 107989,
-      "ip_count": 5432,
-      "total": 113421
+      "ip_count": 5792,
+      "total": 113781
     },
     "proxy": {
       "site_assets": [
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25925,
+      "site_count": 25930,
       "ip_count": 0,
-      "total": 25925
+      "total": 25930
     },
     "gfw": {
       "site_assets": [
