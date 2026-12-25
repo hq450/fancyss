@@ -679,6 +679,26 @@ function createShuntStore(bridge, productionGuard = false) {
     dnsGroupsMax: 'DNS 自定义组配额',
   };
 
+  function describeMissingLocation(err) {
+    if (!err || typeof err !== 'object') return '';
+    const cid = String(err.cardId || err.deviceId || '');
+    const rid = String(err.ruleId || '');
+    const doc = profiles.value || {};
+    const isRemaining = !cid || cid === 'remaining_xray' || cid === '__remaining__';
+    const card = isRemaining ? doc.remaining_xray : (doc.devices || []).find((d) => d.id === cid);
+    const cardLabel = isRemaining ? '其余设备' : (card?.name || cid);
+    let ruleLabel = '';
+    if (rid === '__default__') {
+      ruleLabel = '默认出口';
+    } else if (rid) {
+      const rule = (card?.rules || []).find((r) => r.id === rid);
+      ruleLabel = rule?.name || rule?.preset_id || rid;
+    }
+    const where = ruleLabel ? `${cardLabel} · ${ruleLabel}` : cardLabel;
+    const nodeHint = err.nodeId ? `（节点 #${err.nodeId}）` : '';
+    return `高级分流「${where}」${nodeHint}`;
+  }
+
   function formatPlanError(err) {
     if (!err) return '配置校验未通过，未应用更改。';
     if (typeof err === 'string') return err;
@@ -686,10 +706,13 @@ function createShuntStore(bridge, productionGuard = false) {
       const label = QUOTA_FIELD_LABELS[err.field] || err.field;
       return `${label}超限（已用 ${err.used} / 上限 ${err.limit}）：${err.message || '请精简虚拟节点成员或规则引用后重试。'}`;
     }
+    if (err.code === 'missing') {
+      return `${describeMissingLocation(err)}引用的节点已失效（可能已被删除），请先在「高级分流」中重新指定该出口后再保存。`;
+    }
     return err.message || '配置校验未通过，未应用更改。';
   }
 
-  async function prepareTransaction(draft = false) {
+  async function prepareTransaction(draft = false, opts = {}) {
     if (isReadOnlyBlocked.value || unresolved.value || saving.value) return null;
     if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
     syncFromBridge();
@@ -723,12 +746,15 @@ function createShuntStore(bridge, productionGuard = false) {
         return null;
       }
       if (!planMatches(plan, tx)) throw new Error('未收到有效的执行计划，请核对宿主版本。');
-      if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true)) {
+      const vnodeDraftAllowed = Boolean(plan.vnodeDraftOnly === true && plan.canSaveDraft === true && (draft || opts.allowVnodeDraftFallback));
+      if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true) && !vnodeDraftAllowed) {
         const first = plan.errors?.[0];
         showBanner('error', formatPlanError(first), { sticky: true });
-        if (first?.cardId) emitLocate({ cardId: first.cardId, ruleId: first.ruleId || '' });
+        const locCard = first?.cardId || first?.deviceId || '';
+        if (locCard) emitLocate({ cardId: locCard, ruleId: first.ruleId || '' });
         return null;
       }
+      const firstMissing = (plan.errors || []).find((e) => e?.code === 'missing');
       return {
         requestId: uid('req'),
         gen: tx.gen,
@@ -740,6 +766,8 @@ function createShuntStore(bridge, productionGuard = false) {
         planId: plan.planId,
         tier: plan.tier,
         needsRestart: Boolean(plan.needsRestart || plan.tier === 4),
+        vnodeDraftOnly: vnodeDraftAllowed,
+        vnodeBlockedHint: firstMissing ? describeMissingLocation(firstMissing) : '',
       };
     } catch (err) {
       if (seq === previewSeq) showBanner('error', `校验失败，未提交。 ${err.message || err}`);
@@ -749,8 +777,8 @@ function createShuntStore(bridge, productionGuard = false) {
     }
   }
 
-  async function handleSaveDraft() {
-    const tx = await prepareTransaction(true);
+  async function handleSaveDraft(preTx = null) {
+    const tx = preTx || await prepareTransaction(true);
     if (!tx) return false;
     saving.value = true;
     try {
@@ -765,7 +793,10 @@ function createShuntStore(bridge, productionGuard = false) {
         savedRev.value = res.savedRev;
         savedProfiles.value = { ...tx.profiles, rev: res.savedRev };
         profiles.value.rev = res.savedRev;
-        if (res.appliedMainSynced === true) {
+        if (res.appliedFullSynced === true) {
+          if (isRevision(res.appliedRev)) appliedRev.value = res.appliedRev;
+          runningProfiles.value = snapshot(savedProfiles.value);
+        } else if (res.appliedMainSynced === true) {
           if (isRevision(res.appliedRev)) appliedRev.value = res.appliedRev;
           if (runningProfiles.value) {
             const nextRunning = snapshot(runningProfiles.value);
@@ -791,7 +822,12 @@ function createShuntStore(bridge, productionGuard = false) {
           }
         }
         if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
-        showBanner('info', editGen.value === tx.gen ? res.message || (res.appliedMainSynced ? '主出口与虚拟节点设置已保存，启用插件后将直接生效。' : '草稿已暂存') : '已暂存提交前版本，后续编辑尚未保存。');
+        if (tx.vnodeDraftOnly || res.vnodeDraftOnly) {
+          const hint = tx.vnodeBlockedHint || '高级分流存在已失效节点';
+          showBanner('warn', `虚拟节点已保存！提示：${hint}引用的节点已失效，请前往「高级分流」重新指定该出口后再启用或应用。`, { sticky: true });
+        } else {
+          showBanner('info', editGen.value === tx.gen ? res.message || (res.appliedFullSynced ? '分流与虚拟节点配置已修复并保存，启用插件后将直接生效。' : (res.appliedMainSynced ? '主出口与虚拟节点设置已保存，启用插件后将直接生效。' : '草稿已暂存')) : '已暂存提交前版本，后续编辑尚未保存。');
+        }
         return true;
       } else {
         showBanner('error', res?.ok === false && res.message || '未确认草稿保存结果，请核对配置版本。');
@@ -893,8 +929,8 @@ function createShuntStore(bridge, productionGuard = false) {
     showBanner('warn', '应用结果仍未确认，请查询原请求状态，暂勿重复提交。', { sticky: true, detail: tx.requestId });
   }
 
-  async function handleDirectApply() {
-    const tx = await prepareTransaction(false);
+  async function handleDirectApply(preTx = null) {
+    const tx = preTx || await prepareTransaction(false);
     if (!tx) return false;
     const ui = bridge?.ui;
     const useLogWindow = tx.needsRestart || tx.tier === 4;
@@ -966,7 +1002,12 @@ function createShuntStore(bridge, productionGuard = false) {
     if (runtimeState.value === 'disabled') {
       return await handleSaveDraft();
     }
-    return await handleDirectApply();
+    const tx = await prepareTransaction(false, { allowVnodeDraftFallback: true });
+    if (!tx) return false;
+    if (tx.vnodeDraftOnly) {
+      return await handleSaveDraft(tx);
+    }
+    return await handleDirectApply(tx);
   }
 
   function triggerEditorApply() {

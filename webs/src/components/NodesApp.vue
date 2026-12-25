@@ -1734,8 +1734,14 @@ const finishTimeText = computed(() => {
                   <FssIcon name="edit" size="xs" />
                   <span>策略设置</span>
                 </button>
-                <button type="button" class="fss-btn fss-btn--xs" :disabled="saving" @click="toggleVNodeEnabled(expandedVNodeItem)">
-                  {{ expandedVNodeItem.group.enabled === false ? '启用' : '暂停' }}
+                <button
+                  v-if="expandedVNodeItem.group.enabled === false"
+                  type="button"
+                  class="fss-btn fss-btn--xs"
+                  :disabled="saving"
+                  @click="toggleVNodeEnabled(expandedVNodeItem)"
+                >
+                  恢复启用
                 </button>
                 <button type="button" class="fss-btn fss-btn--xs" :disabled="saving" @click="duplicateVNode(expandedVNodeItem)">复制</button>
                 <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" :disabled="saving" @click="deleteVNode(expandedVNodeItem)">删除</button>

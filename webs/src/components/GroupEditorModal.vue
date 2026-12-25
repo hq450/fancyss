@@ -321,6 +321,7 @@ function submit() {
   }
   const payload = createNodeGroup({
     ...form.value,
+    enabled: true,
     name: String(form.value.name || '').trim(),
     selected_member: selectedMember,
     fallback_target: form.value.fallback_mode === 'node' ? keyToTarget(fallbackTargetKey.value, props.nodes) : null,
@@ -387,16 +388,6 @@ function submit() {
                 data-lpignore="true"
                 data-bwignore="true"
               />
-            </div>
-          </div>
-
-          <div class="fss-kv-row">
-            <div class="fss-kv-key">启用状态</div>
-            <div class="fss-kv-val">
-              <label class="fss-pause-toggle">
-                <input v-model="form.enabled" type="checkbox" />
-                <span>启用此虚拟节点（暂停后不参与探活与出站调度）</span>
-              </label>
             </div>
           </div>
 
@@ -956,15 +947,6 @@ function submit() {
   width: 100%;
 }
 .fss-flex-1 { flex: 1; min-width: 120px; }
-.fss-pause-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--fss-text-2);
-  cursor: pointer;
-}
-.fss-pause-toggle input { accent-color: var(--fss-brand); }
 
 .fss-strat-grid {
   display: grid;

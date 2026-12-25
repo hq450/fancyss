@@ -108,16 +108,11 @@ bridge_live_source() {
 		mode=$(dbus get ss_basic_mode)
 		ipv6=$(dbus get ss_basic_proxy_ipv6)
 		rev=$(fss_ruleset_revision /koolshare/ss/rules_ng2/meta/presets.json) || return 1
-		if [ -n "$main" ]; then
-			"$profile_tool" node2json --canonical --format json |
-				jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rev "${rev%% *}" '
-					select(length==1 and (.[0]|type=="array")) |
-					{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6},mainId:$current,
-					 nodes:(.[0]|map({id,identity,type:(.type|tonumber)})|sort_by(.id)),rulesetRev:$rev}'
-		else
-			jq -cn --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rev "${rev%% *}" '
-				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6},mainId:$current,nodes:[],rulesetRev:$rev}'
-		fi
+		"$profile_tool" node2json --canonical --format json |
+			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rev "${rev%% *}" '
+				select(length==1 and (.[0]|type=="array")) |
+				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6},mainId:$current,
+				 nodes:(.[0]|map({id,identity,type:(.type|tonumber)})|sort_by(.id)),rulesetRev:$rev}'
 		return $?
 	fi
 	fss_archive_source "$profile_tool" jq /koolshare/ss/rules_ng2/meta/presets.json

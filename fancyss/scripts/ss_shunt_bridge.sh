@@ -150,6 +150,34 @@ bridge_try_view_cache() {
 	bridge_project_view "$cache" "$compact" "$fast" 0 "$rstate"
 }
 
+bridge_pick_fallback_main_id() {
+	jq -r '
+		(.nodes // []) as $ns |
+		if ($ns | length) == 0 then ""
+		else
+			([$ns[] | select(((.type // 0) | tostring) != "6" and ((.name // "") | test("剩余|到期|过期|套餐|官网|网址|重置|Traffic|Expire|Sync"; "i") | not))][0].id // $ns[0].id // "")
+		end
+	' "$1" 2>/dev/null || true
+}
+
+bridge_emit_empty_load() {
+	if [ -f catalog_only ]; then
+		jq -cn --slurpfile s initial --slurpfile r body '
+			{ok:true,status:"ok",method:"loadProfiles",requestId:$r[0].requestId,
+			 catalogOnly:true,catalogRev:"empty",rulesetRev:$s[0].rulesetRev,
+			 nodes:[],lanDevices:[],tailscalePeers:[],presetMeta:{},runningNodes:null}'
+	else
+		jq -cn --slurpfile s initial --slurpfile a archive --slurpfile r body '
+			$a[0] as $ar | $s[0] as $src |
+			{nodes:[],currentNode:null,presets:($src.presets+$ar.customPresets),
+			 mainMode:$src.mainMode,proxyIpv6:$src.proxyIpv6,capabilities:$src.capabilities,
+			 rulesetRev:$src.rulesetRev,catalogRev:"empty",slots:{},occupiedPorts:[],lanDevices:[]} as $ctx |
+			{method:"loadProfiles",requestId:$r[0].requestId,ok:true,status:"ok",schemaVersion:2,profiles:$ar.profiles,
+			 appliedProfiles:$src.profiles,savedRev:$ar.savedRev,appliedRev:$src.profiles.rev,
+			 runtimeState:"disabled",context:$ctx,runningContext:($ctx+{awaitingNode:true}),rulesetRev:$src.rulesetRev,catalogRev:"empty"}'
+	fi
+}
+
 bridge_load() {
 	local same_rev=0 rstate asig cache="$profile_root/view.cache" compact=0 fast=0 catalog_only=0
 	[ ! -f compact ] || compact=1
@@ -179,10 +207,15 @@ bridge_load() {
 		"$profile_tool" shunt-preview --stdin >load.preview || [ -s load.preview ] || return 1
 	jq -er .catalogRev load.preview >catalog.rev || return 1
 	rstate=$(bridge_runtime_state)
-	jq -ce --arg catalog "$(cat catalog.rev)" --arg rstate "$rstate" --slurpfile req body --slurpfile saved saved.context --slurpfile live applied.context '
+	jq -ce --arg catalog "$(cat catalog.rev)" --arg rstate "$rstate" --argjson awaiting "${bridge_awaiting_main:-0}" \
+		--slurpfile req body --slurpfile saved saved.context --slurpfile live applied.context '
+		($saved[0] + {catalogRev:$catalog} | if $awaiting == 1 then .currentNode = null else . end) as $sctx |
+		($live[0]
+			| if $rstate == "disabled" then .ok = true | .routingCompiled = true else . end
+			| if $awaiting == 1 then .nodes = [] | .currentNode = null | .awaitingNode = true else . end) as $lctx |
 		{ok:true,status:"ok",schemaVersion:2,profiles,appliedProfiles,savedRev,appliedRev,
 		 runtimeState:(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end),
-		 runningContext:$live[0],context:($saved[0]+{catalogRev:$catalog}),catalogRev:$catalog,rulesetRev:$saved[0].rulesetRev}
+		 runningContext:$lctx,context:$sctx,catalogRev:$catalog,rulesetRev:$saved[0].rulesetRev}
 		 + ($req[0]|{method,requestId})' archive >view.raw || return 1
 	if [ "${bridge_catalog_overlay:-0}" = 0 ] && [ -s "$ledger/state.json" ] && [ -s catalog ] && bridge_cache_usable; then
 		asig=$(fss_file_sig "$ledger/archive.json" 2>/dev/null) || asig=""
@@ -203,22 +236,122 @@ bridge_load() {
 }
 
 bridge_plan() {
+	bridge_stopped_running_blocked=0
+	bridge_vnode_draft_only=0
 	jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body '
 		{baseRev:$req[0].baseRev,running:$a[0].snapshot,
 		 candidate:($b[0].snapshot|.profiles=$req[0].profiles)}' >pair || return 1
 	"$profile_tool" shunt-preview --stdin <pair >preview || [ -s preview ] || return 1
+	# When the service is stopped, an outdated appliedProfiles (e.g. a node deleted
+	# by a subscription refresh) must not deadlock the user from saving a valid repaired
+	# candidate. Only recover when candidatePlan itself compiles cleanly with zero errors
+	# and running_blocked is the sole error.
+	if ! bridge_runtime_ready 2>/dev/null &&
+		jq -e '.ok != true and .conflict != true and .candidatePlan.ok == true and .candidatePlan.routingCompiled == true and ((.errors // []) | length > 0) and ([(.errors // [])[] | select(.code != "running_blocked")] | length == 0)' preview >/dev/null 2>&1; then
+		bridge_stopped_running_blocked=1
+		jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body '
+			($b[0].snapshot | .profiles = $req[0].profiles) as $cand |
+			($a[0].snapshot.profiles.rev // $req[0].baseRev) as $arev |
+			{baseRev:$req[0].baseRev,
+			 running:($cand | .profiles.rev = $arev),
+			 candidate:$cand}' >pair || return 1
+		"$profile_tool" shunt-preview --stdin <pair >preview || [ -s preview ] || return 1
+	elif [ "$method" != applyChanges ] &&
+		jq -e '
+			.ok != true and .conflict != true and
+			((.errors // []) | length > 0) and
+			any((.errors // [])[]; .code == "missing" and (.deviceId // "") != "" and .deviceId != "__main__" and ((.deviceId | startswith("grp_")) | not)) and
+			all((.errors // [])[];
+				(.code == "missing" and (.deviceId // "") != "" and .deviceId != "__main__" and ((.deviceId | startswith("grp_")) | not)) or
+				.code == "routing_unresolved" or
+				.code == "running_blocked"
+			)
+		' preview >/dev/null 2>&1 &&
+		jq -en --slurpfile ar archive --slurpfile req body '
+			($req[0].profiles | del(.rev, .updated_at, .node_groups, .main_target)) == ($ar[0].profiles | del(.rev, .updated_at, .node_groups, .main_target)) and
+			(
+				(($req[0].profiles.node_groups // []) != ($ar[0].profiles.node_groups // [])) or
+				(($req[0].profiles.main_target // null) != ($ar[0].profiles.main_target // null))
+			)
+		' >/dev/null 2>&1; then
+		# Allow saving pure Virtual Node (node_groups / main_target) changes as a draft
+		# even when unrelated devices/remaining_xray rules still reference a deleted node.
+		# Validate node_groups & main_target untouched via a shadow preview that only
+		# masks pre-existing missing node refs in unchanged devices/remaining_xray.
+		cp preview preview.orig || return 1
+		jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body --slurpfile orig preview.orig '
+			def sanitize_target($ids; $idents):
+				if type == "object" and .kind == "node" then
+					((.node_id // "") as $nid | (.identity // "") as $ident |
+					 if ($ident != "" and $idents[$ident] == true) or ($ident == "" and $nid != "" and $ids[$nid] == true) then .
+					 else {kind:"direct"} end)
+				else . end;
+			def sanitize_tree($ids; $idents):
+				if type == "object" then
+					(if has("default_target") then .default_target |= sanitize_target($ids; $idents) else . end) |
+					(if (.rules | type) == "array" then .rules |= map(if has("target") then .target |= sanitize_target($ids; $idents) else . end) else . end)
+				else . end;
+			(($b[0].snapshot.nodes // []) | map({key:(.id|tostring), value:true}) | from_entries) as $ids |
+			(($b[0].snapshot.nodes // []) | map(select((.identity // "") != "") | {key:.identity, value:true}) | from_entries) as $idents |
+			($req[0].profiles
+				| .remaining_xray |= sanitize_tree($ids; $idents)
+				| .devices |= ((. // []) | map(sanitize_tree($ids; $idents)))
+			) as $shadow_profiles |
+			($b[0].snapshot | .profiles = $shadow_profiles) as $cand |
+			($a[0].snapshot.profiles.rev // $req[0].baseRev) as $arev |
+			(($orig[0].runningPlan.ok == true) and ($orig[0].runningPlan.routingCompiled == true)) as $run_ok |
+			{
+				baseRev: $req[0].baseRev,
+				running: (if $run_ok then $a[0].snapshot else ($cand | .profiles.rev = $arev) end),
+				candidate: $cand
+			}
+		' >pair.shadow &&
+		"$profile_tool" shunt-preview --stdin <pair.shadow >preview.shadow || [ -s preview.shadow ] || :
+		if [ -s preview.shadow ] && jq -e '.ok == true and .confirmation != null' preview.shadow >/dev/null 2>&1; then
+			bridge_vnode_draft_only=1
+			mv preview.shadow preview
+		elif [ -s preview.shadow ] && jq -e '((.errors // []) | length) > 0' preview.shadow >/dev/null 2>&1; then
+			mv preview.shadow preview
+		else
+			rm -f preview.shadow preview.orig
+		fi
+	fi
 	# Keep B07's native confirmation private. Bind the external plan ID
 	# to all five groups of page settings, excluding telemetry.
-	local native external page
+	local native external page real_hash=""
 	native=$(jq -r '.planId//empty' preview) || return 1
 	page=$(bridge_page_signature) && fss_profile_hash "$page" || return 1
-	external=$(printf '%s\n%s' "$native" "$page" | "$profile_tool" shunt-digest --stdin) &&
-		fss_profile_hash "$external" || return 1
+	if [ "$bridge_vnode_draft_only" = 1 ]; then
+		real_hash=$(jq -ceS '.profiles' body | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$real_hash" || return 1
+		external=$(printf '%s\n%s\n%s' "$native" "$page" "$real_hash" | "$profile_tool" shunt-digest --stdin) &&
+			fss_profile_hash "$external" || return 1
+	else
+		external=$(printf '%s\n%s' "$native" "$page" | "$profile_tool" shunt-digest --stdin) &&
+			fss_profile_hash "$external" || return 1
+	fi
 	external="sha256:$external"
 	if [ "$method" = planChanges ]; then
-		jq -ce --arg external "$external" --slurpfile req body '
-			{ok,status,baseRev,planId:(if .planId then $external else null end),candidateDigest,catalogRev,rulesetRev,tier,tierLabel,needsRestart,
-			 mayInterruptConnections,affectedDevices,changedServices,changedRuleCount,errors,warnings,risks,hasAnyDiff,
+		if [ "$bridge_vnode_draft_only" = 1 ] && [ -s preview.orig ]; then
+			jq -ce --arg external "$external" --slurpfile req body --slurpfile orig preview.orig '
+				[($orig[0].errors // [])[] | select(.code == "missing")] as $miss |
+				{ok:false,status:"draft_only",canSaveDraft:true,vnodeDraftOnly:true,
+				 baseRev,planId:(if .planId then $external else null end),candidateDigest,catalogRev,rulesetRev,
+				 tier:4,tierLabel:"Tier 4 · 需先修复失效分流规则",needsRestart:true,mayInterruptConnections:true,
+				 affectedDevices:[],changedServices:[],changedRuleCount:0,
+				 errors:(if ($miss | length) > 0 then $miss else ($orig[0].errors // []) end),
+				 warnings,risks,hasAnyDiff:true,
+				 quota:(.quota|.rules=.logicalRules),appliedRev:(.confirmation.appliedRev // .runningPlan.profileRev)}
+				 + ($req[0]|{method,requestId})' preview
+			return $?
+		fi
+		jq -ce --arg external "$external" --argjson stopped_repaired "$bridge_stopped_running_blocked" --slurpfile req body '
+			{ok,status,baseRev,planId:(if .planId then $external else null end),candidateDigest,catalogRev,rulesetRev,
+			 tier:(if $stopped_repaired == 1 then 4 else .tier end),
+			 tierLabel:(if $stopped_repaired == 1 then "Tier 4 · 需受控重启代理核心" else .tierLabel end),
+			 needsRestart:(if $stopped_repaired == 1 then true else .needsRestart end),
+			 mayInterruptConnections:(if $stopped_repaired == 1 then true else .mayInterruptConnections end),
+			 affectedDevices,changedServices,changedRuleCount,errors,warnings,risks,
+			 hasAnyDiff:(if $stopped_repaired == 1 then true else .hasAnyDiff end),
 			 quota:(.quota|.rules=.logicalRules),appliedRev:(.confirmation.appliedRev // .runningPlan.profileRev)}
 			 + ($req[0]|{method,requestId})' preview
 		return $?
@@ -229,67 +362,78 @@ bridge_plan() {
 
 bridge_sync_stopped_main_exit() {
 	! bridge_runtime_ready || return 0
-	# Only project main_target / node_groups onto appliedProfiles when stopped AND
-	# this saveProfiles actually modified main_target/node_groups (or only those differ
-	# from appliedProfiles while devices/remaining_xray stayed unchanged).
-	jq -en --slurpfile prev archive --slurpfile req body '
-		($prev[0].profiles) as $ps |
-		($prev[0].appliedProfiles // null) as $pa |
-		($req[0].profiles) as $in |
-		$pa != null and (
-			(($in.main_target // null) != ($ps.main_target // null)) or
-			(($in.node_groups // []) != ($ps.node_groups // [])) or
-			(
-				(($in.devices // []) == ($ps.devices // [])) and
-				(($in.remaining_xray // {}) == ($ps.remaining_xray // {})) and
+	local full_repair="${bridge_stopped_running_blocked:-0}"
+	if [ "$full_repair" != 1 ]; then
+		# Only project main_target / node_groups onto appliedProfiles when stopped AND
+		# this saveProfiles actually modified main_target/node_groups (or only those differ
+		# from appliedProfiles while devices/remaining_xray stayed unchanged).
+		jq -en --slurpfile prev archive --slurpfile req body '
+			($prev[0].profiles) as $ps |
+			($prev[0].appliedProfiles // null) as $pa |
+			($req[0].profiles) as $in |
+			$pa != null and (
+				(($in.main_target // null) != ($ps.main_target // null)) or
+				(($in.node_groups // []) != ($ps.node_groups // [])) or
 				(
-					(($in.main_target // null) != ($pa.main_target // null)) or
-					(($in.node_groups // []) != ($pa.node_groups // []))
+					(($in.devices // []) == ($ps.devices // [])) and
+					(($in.remaining_xray // {}) == ($ps.remaining_xray // {})) and
+					(
+						(($in.main_target // null) != ($pa.main_target // null)) or
+						(($in.node_groups // []) != ($pa.node_groups // []))
+					)
 				)
 			)
-		)
-	' >/dev/null 2>&1 || return 0
+		' >/dev/null 2>&1 || return 0
+	fi
 
 	echo '{"op":"archive-load"}' | bridge_store >sync.archive || return 0
 	jq -e '.ok == true and .appliedProfiles != null' sync.archive >/dev/null 2>&1 || return 0
 
-	# Project ONLY main_target and node_groups onto appliedProfiles; preserve any old
-	# applied group still referenced by applied devices/remaining_xray rules, and never
-	# leak draft devices/remaining_xray/customPresets into appliedProfiles.
-	jq -ce '
-		(.appliedProfiles) as $ap |
-		(.profiles) as $sp |
-		([
-			($ap.remaining_xray.default_target? | select(type=="object" and .kind=="group") | .group_id?),
-			($ap.remaining_xray.rules[]?.target? | select(type=="object" and .kind=="group") | .group_id?),
-			($ap.devices[]?.default_target? | select(type=="object" and .kind=="group") | .group_id?),
-			($ap.devices[]?.rules[]?.target? | select(type=="object" and .kind=="group") | .group_id?)
-		] | map(select(type=="string" and length>0)) | unique) as $ref_ids |
-		($sp.node_groups // []) as $new_groups |
-		($new_groups | map({key:.id, value:true}) | from_entries) as $new_by_id |
-		(($ap.node_groups // []) | map(select(.id as $gid | (($ref_ids | index($gid)) != null) and ($new_by_id[$gid] != true)))) as $keep_old |
-		($ap
-			| .node_groups = ($new_groups + $keep_old)
-			| (if ($sp.main_target // null) != null then .main_target = $sp.main_target else del(.main_target) end)
-			| (if ($sp.updated_at // null) != null then .updated_at = $sp.updated_at else . end)
-		)
-	' sync.archive >sync.applied 2>/dev/null || return 0
+	if [ "$full_repair" = 1 ]; then
+		# The previous appliedProfiles was uncompilable against live nodes while the newly
+		# saved profiles compiled cleanly; promote it (preserving appliedRev for
+		# archive-normalize) so enabling the plugin can succeed.
+		jq -ce '(.appliedProfiles.rev // .appliedRev) as $arev | .profiles | .rev = $arev' sync.archive >sync.applied 2>/dev/null || return 0
+	else
+		# Project ONLY main_target and node_groups onto appliedProfiles; preserve any old
+		# applied group still referenced by applied devices/remaining_xray rules, and never
+		# leak draft devices/remaining_xray/customPresets into appliedProfiles.
+		jq -ce '
+			(.appliedProfiles) as $ap |
+			(.profiles) as $sp |
+			([
+				($ap.remaining_xray.default_target? | select(type=="object" and .kind=="group") | .group_id?),
+				($ap.remaining_xray.rules[]?.target? | select(type=="object" and .kind=="group") | .group_id?),
+				($ap.devices[]?.default_target? | select(type=="object" and .kind=="group") | .group_id?),
+				($ap.devices[]?.rules[]?.target? | select(type=="object" and .kind=="group") | .group_id?)
+			] | map(select(type=="string" and length>0)) | unique) as $ref_ids |
+			($sp.node_groups // []) as $new_groups |
+			($new_groups | map({key:.id, value:true}) | from_entries) as $new_by_id |
+			(($ap.node_groups // []) | map(select(.id as $gid | (($ref_ids | index($gid)) != null) and ($new_by_id[$gid] != true)))) as $keep_old |
+			($ap
+				| .node_groups = ($new_groups + $keep_old)
+				| (if ($sp.main_target // null) != null then .main_target = $sp.main_target else del(.main_target) end)
+				| (if ($sp.updated_at // null) != null then .updated_at = $sp.updated_at else . end)
+			)
+		' sync.archive >sync.applied 2>/dev/null || return 0
+	fi
 
 	# Validate the projected appliedProfiles against current catalog before persisting.
-	jq -cen --slurpfile base saved --slurpfile ap sync.applied --slurpfile ar sync.archive '
-		$base[0].snapshot | .profiles = $ap[0] | .customPresets = ($ar[0].appliedCustomPresets // $ar[0].customPresets // [])
+	jq -cen --argjson full "$full_repair" --slurpfile base saved --slurpfile ap sync.applied --slurpfile ar sync.archive '
+		$base[0].snapshot | .profiles = $ap[0] |
+		.customPresets = (if $full == 1 then ($ar[0].customPresets // []) else ($ar[0].appliedCustomPresets // $ar[0].customPresets // []) end)
 	' >sync.plan.in 2>/dev/null || return 0
 	"$profile_tool" shunt-plan --stdin <sync.plan.in >sync.plan.out 2>/dev/null || return 0
 	jq -e '.ok == true' sync.plan.out >/dev/null 2>&1 || return 0
 
-	jq -ce --slurpfile ap sync.applied '
+	jq -ce --argjson full "$full_repair" --slurpfile ap sync.applied '
 		{
 			op: "archive-normalize",
 			baseRev: .savedRev,
 			profiles: .profiles,
 			appliedProfiles: $ap[0],
 			customPresets: (.customPresets // []),
-			appliedCustomPresets: (.appliedCustomPresets // .customPresets // [])
+			appliedCustomPresets: (if $full == 1 then (.customPresets // []) else (.appliedCustomPresets // .customPresets // []) end)
 		}
 	' sync.archive >sync.norm.req 2>/dev/null || return 0
 	bridge_store <sync.norm.req >sync.norm.res 2>/dev/null || return 0
@@ -298,26 +442,31 @@ bridge_sync_stopped_main_exit() {
 	# If there is no unrelated pending Advanced Shunt draft (devices/remaining_xray/customPresets
 	# match), align appliedRev == savedRev via archive-discard so enabling the plugin later does
 	# not show a ghost draft_pending banner.
-	if jq -e --slurpfile ap sync.applied '
+	if [ "$full_repair" = 1 ] || jq -e --slurpfile ap sync.applied '
 		((.profiles | del(.rev, .updated_at)) == ($ap[0] | del(.rev, .updated_at))) and
 		((.customPresets // []) == (.appliedCustomPresets // .customPresets // []))
 	' sync.archive >/dev/null 2>&1; then
 		jq -ce '{op:"archive-discard", baseRev:.savedRev}' sync.archive | bridge_store >sync.disc.res 2>/dev/null || :
 		if jq -e '.ok == true and .status == "discarded"' sync.disc.res >/dev/null 2>&1; then
-			jq -ce '{ok:true, status:"saved", savedRev, appliedRev, appliedMainSynced:true}' sync.disc.res >saved.result.next 2>/dev/null &&
+			jq -ce --argjson full "$full_repair" '
+				{ok:true, status:"saved", savedRev, appliedRev, appliedMainSynced:true} +
+				(if $full == 1 then {appliedFullSynced:true} else {} end)
+			' sync.disc.res >saved.result.next 2>/dev/null &&
 				mv saved.result.next saved.result
 			return 0
 		fi
 	fi
 
-	jq -ce '. + {appliedMainSynced:true}' saved.result >saved.result.next 2>/dev/null &&
+	jq -ce --argjson full "$full_repair" '
+		. + {appliedMainSynced:true} + (if $full == 1 then {appliedFullSynced:true} else {} end)
+	' saved.result >saved.result.next 2>/dev/null &&
 		mv saved.result.next saved.result
 	return 0
 }
 
 bridge_locked() {
 	if [ "$method" = overrideGroup ] || [ "$method" = probeGroups ]; then bridge_group_live_op; return; fi
-	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0
+	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0 bridge_awaiting_main=0 bridge_stopped_running_blocked=0 bridge_vnode_draft_only=0 fb_main=""
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
 		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
@@ -368,20 +517,19 @@ bridge_locked() {
 	fi
 	if [ ! -s "$ledger/state.json" ];then
 		if ! type host_prepare >/dev/null 2>&1;then bridge_unattached;return;fi
-		host_prepare &&
-			jq -ce '{snapshot:.}' initial >applied &&
-			jq -ce --slurpfile a archive '{snapshot:(. + {profiles:$a[0].profiles,customPresets:$a[0].customPresets})}' initial >saved || return 1
-		if [ "$method" = loadProfiles ] && ! jq -e '.mainId!=""' initial >/dev/null;then
-			jq -cn --slurpfile s initial --slurpfile a archive --slurpfile r body '
-				$a[0] as $ar | $s[0] as $src |
-				{nodes:[],currentNode:null,presets:($src.presets+$ar.customPresets),
-				 mainMode:$src.mainMode,proxyIpv6:$src.proxyIpv6,capabilities:$src.capabilities,
-				 rulesetRev:$src.rulesetRev,catalogRev:"empty",slots:{},occupiedPorts:[],lanDevices:[]} as $ctx |
-				{method:"loadProfiles",requestId:$r[0].requestId,ok:true,status:"ok",schemaVersion:2,profiles:$ar.profiles,
-				 appliedProfiles:$src.profiles,savedRev:$ar.savedRev,appliedRev:$src.profiles.rev,
-				 runtimeState:"disabled",context:$ctx,runningContext:($ctx+{awaitingNode:true}),rulesetRev:$src.rulesetRev,catalogRev:"empty"}'
-			return
+		host_prepare || return 1
+		if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m)] | length > 0)' initial >/dev/null 2>&1; then
+			bridge_awaiting_main=1
+			fb_main=$(bridge_pick_fallback_main_id initial)
+			if [ -n "$fb_main" ]; then
+				jq -ce --arg m "$fb_main" '.mainId = $m' initial >initial.fb && mv initial.fb initial || return 1
+			elif [ "$method" = loadProfiles ]; then
+				bridge_emit_empty_load
+				return
+			fi
 		fi
+		jq -ce '{snapshot:.}' initial >applied &&
+			jq -ce --slurpfile a archive '{snapshot:(. + {profiles:$a[0].profiles,customPresets:$a[0].customPresets})}' initial >saved || return 1
 	else
 		if [ "$ar_same_rev" = true ]; then
 			echo '{"op":"load","side":"applied"}' | bridge_store >applied && cp applied saved || return 1
@@ -391,16 +539,29 @@ bridge_locked() {
 		fi
 		bridge_applied_loaded=1
 		if ! bridge_refresh; then
-			if type host_prepare >/dev/null 2>&1 && host_prepare &&
-				jq -ce --slurpfile cur saved '
+			if type host_prepare >/dev/null 2>&1 && host_prepare; then
+				if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m)] | length > 0)' initial >/dev/null 2>&1; then
+					! bridge_runtime_ready 2>/dev/null && bridge_awaiting_main=1 || :
+					fb_main=$(bridge_pick_fallback_main_id initial)
+					if [ -n "$fb_main" ]; then
+						jq -ce --arg m "$fb_main" '.mainId = $m' initial >initial.fb && mv initial.fb initial || :
+					elif [ "$method" = loadProfiles ] && [ "$bridge_awaiting_main" = 1 ]; then
+						bridge_emit_empty_load
+						return
+					fi
+				fi
+				if jq -ce --slurpfile cur saved '
 					($cur[0].snapshot.mainId // "") as $oldMain |
 					([.nodes[]? | select(.id == $oldMain)] | length > 0) as $keepMain |
 					{nodes,presets,rulesetRev,mainMode,proxyIpv6,capabilities,xrayLists} +
 					(if $keepMain then {} else {mainId} end)
 				' initial >overlay &&
-				jq -ce --slurpfile ov overlay '.snapshot = ((.snapshot | del(.catalogRev)) + $ov[0])' saved >saved.live &&
-				mv saved.live saved; then
-				bridge_catalog_overlay=1
+					jq -ce --slurpfile ov overlay '.snapshot = ((.snapshot | del(.catalogRev)) + $ov[0])' saved >saved.live &&
+					mv saved.live saved; then
+					bridge_catalog_overlay=1
+				else
+					bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。"; return
+				fi
 			else
 				bridge_error conflict "节点、规则库或运行环境已变更，请刷新后重试。"; return
 			fi
@@ -427,8 +588,13 @@ bridge_locked() {
 			bridge_error conflict "保存版本冲突或候选不可用。";return
 		fi
 		if [ "$method" = saveProfiles ]; then
-			bridge_sync_stopped_main_exit
-			jq -ce '{ok,status,savedRev,appliedRev} + (if .appliedMainSynced == true then {appliedMainSynced:true} else {} end)' saved.result | bridge_receipt
+			[ "$bridge_vnode_draft_only" = 1 ] || bridge_sync_stopped_main_exit
+			jq -ce --argjson vdo "$bridge_vnode_draft_only" '
+				{ok,status,savedRev,appliedRev} +
+				(if .appliedMainSynced == true then {appliedMainSynced:true} else {} end) +
+				(if .appliedFullSynced == true then {appliedFullSynced:true} else {} end) +
+				(if $vdo == 1 then {vnodeDraftOnly:true} else {} end)
+			' saved.result | bridge_receipt
 			return $?
 		fi
 	elif [ "$bridge_applied_loaded" = 1 ]; then
@@ -557,7 +723,7 @@ rm -f source lists adoption initial candidate initial.plan initial.preview bridg
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result discard.result runtime.result lan stats view.raw \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only overlay saved.live load.preview
 rm -rf compiled decoded
-rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next
+rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next initial.fb preview.orig preview.shadow pair.shadow
 : >done
 i=0
 while [ -d "$job" ] && [ "$i" -lt 30 ];do sleep 1;i=$((i+1));done

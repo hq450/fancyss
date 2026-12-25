@@ -69,7 +69,7 @@ export { planContextKey } from './planContext.js';
 export function runningContextReady(ctx) {
   return Boolean(ctx && ctx.ok !== false && ctx.routingCompiled !== false &&
     [1, 2, 3, 5, 6, 7].includes(ctx.mainMode) && typeof ctx.proxyIpv6 === 'boolean' &&
-    Array.isArray(ctx.nodes) && ((ctx.awaitingNode === true && !ctx.nodes.length && ctx.currentNode === null) ||
+    Array.isArray(ctx.nodes) && ((ctx.awaitingNode === true && ctx.currentNode === null) ||
       (ctx.currentNode?.id && ctx.nodes.some(n => n?.id === ctx.currentNode.id))) &&
     Array.isArray(ctx.presets) && ctx.capabilities && typeof ctx.capabilities === 'object' && !Array.isArray(ctx.capabilities));
 }

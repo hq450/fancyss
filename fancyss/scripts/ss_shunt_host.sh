@@ -225,6 +225,21 @@ host_first_start() {
 	local key
 	host_cleanup_legacy_runtime
 	txn_action archive-load >archive && host_prepare || return 1
+	# If DBus main node is unset/removed (e.g. dropped by subscription update) but a Virtual Node
+	# is bound as main_target, anchor mainId to its first valid member (or first available node)
+	# so enabling the plugin works directly with the Virtual Node.
+	if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m)] | length > 0)' initial >/dev/null 2>&1 &&
+		jq -e '(.profiles.main_target.kind // "") == "group" and ((.nodes // []) | length > 0)' initial >/dev/null 2>&1; then
+		jq -ce '
+			(.nodes // []) as $ns |
+			(.profiles.main_target.group_id // "") as $gid |
+			([(.profiles.node_groups // [])[] | select(.id == $gid)][0] // null) as $grp |
+			([($grp.members // [])[] | .node_id as $nid | $ns[] | select(.id == $nid)][0].id
+				// [$ns[] | select(((.type // 0) | tostring) != "6")][0].id
+				// $ns[0].id // "") as $anchor |
+			if $anchor != "" then .mainId = $anchor else . end
+		' initial >initial.anchor && mv initial.anchor initial || return 1
+	fi
 	jq -ce 'select(.mainId!="")|{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed &&
 		key=$(txn_store <seed|jq -er .key) &&
 		jq -ce '{snapshot:.snapshot,options:.options}' seed >first || return 1

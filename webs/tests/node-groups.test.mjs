@@ -335,4 +335,132 @@ detachB();
   detachS();
 }
 
+// 9. Stopped-state awaitingNode + missing-reference diagnostics + appliedFullSynced repair
+{
+  const { runningContextReady } = await import('../src/shunt/transaction.js');
+  const baseCtx = {
+    ok: true,
+    routingCompiled: true,
+    mainMode: 7,
+    proxyIpv6: false,
+    nodes: [{ id: '1', name: 'HK 01' }],
+    currentNode: null,
+    awaitingNode: true,
+    presets: [],
+    capabilities: { ipv6Ready: false },
+  };
+  assert.equal(runningContextReady(baseCtx), true, 'awaitingNode with non-empty node catalog must pass runningContextReady');
+  assert.equal(runningContextReady({ ...baseCtx, routingCompiled: false }), false, 'uncompiled runningContext must still fail');
+
+  const baseBridge = createMockBridge({ initialRuntimeState: 'disabled' });
+  const diagBridge = {
+    ...baseBridge,
+    async planChanges(req) {
+      return {
+        ok: false,
+        status: 'blocked',
+        baseRev: req.baseRev,
+        appliedRev: 1,
+        planId: null,
+        candidateDigest: 'sha256:' + 'a'.repeat(64),
+        catalogRev: baseBridge.getCatalogRev(),
+        rulesetRev: baseBridge.getRulesetRev(),
+        errors: [{ code: 'missing', deviceId: 'remaining_xray', ruleId: 'r_rem_ai', nodeId: '59', message: '活动引用不可用，不能改投主节点或直连。' }],
+        warnings: [],
+        affectedDevices: [],
+      };
+    },
+  };
+  const dStore = useShuntStore(diagBridge);
+  const detachD = dStore.attach();
+  await dStore.reloadFromBridge();
+  const okBlocked = await dStore.handleSaveDraft();
+  assert.equal(okBlocked, false);
+  assert.match(dStore.statusBanner.value?.text || '', /其余设备 · AI 服务/, 'missing error banner must pinpoint exact card and rule');
+  assert.match(dStore.statusBanner.value?.text || '', /#59/, 'missing error banner must mention deleted node id');
+  detachD();
+
+  const repairBridge = createMockBridge({ initialRuntimeState: 'disabled' });
+  const origSave = repairBridge.saveProfiles.bind(repairBridge);
+  repairBridge.saveProfiles = async (req) => {
+    const res = await origSave(req);
+    return { ...res, appliedRev: res.savedRev, appliedMainSynced: true, appliedFullSynced: true };
+  };
+  const rStore = useShuntStore(repairBridge);
+  const detachR = rStore.attach();
+  await rStore.reloadFromBridge();
+  rStore.profiles.value.remaining_xray.default_target = { kind: 'direct' };
+  rStore.markDirty();
+  const okRepair = await rStore.handleSaveDraft();
+  assert.equal(okRepair, true);
+  assert.equal(rStore.appliedRev.value, rStore.savedRev.value, 'appliedFullSynced must align appliedRev with savedRev');
+  assert.equal(rStore.runningProfiles.value.remaining_xray.default_target.kind, 'direct', 'appliedFullSynced must sync full runningProfiles');
+  detachR();
+
+  // Virtual Node isolated draft save while running with unrelated missing Advanced Shunt rule
+  const baseRun = createMockBridge({ initialRuntimeState: 'applied' });
+  let savedDraftCalled = false;
+  let applyCalled = false;
+  const vdoBridge = {
+    ...baseRun,
+    async planChanges(req) {
+      return {
+        ok: false,
+        status: 'draft_only',
+        canSaveDraft: true,
+        vnodeDraftOnly: true,
+        baseRev: req.baseRev,
+        appliedRev: 1,
+        planId: 'sha256:' + 'b'.repeat(64),
+        candidateDigest: 'sha256:' + 'c'.repeat(64),
+        catalogRev: baseRun.getCatalogRev(),
+        rulesetRev: baseRun.getRulesetRev(),
+        tier: 4,
+        needsRestart: true,
+        errors: [{ code: 'missing', deviceId: 'remaining_xray', ruleId: 'r_rem_ai', nodeId: '59', message: '活动引用不可用，不能改投主节点或直连。' }],
+        warnings: [],
+        affectedDevices: [],
+      };
+    },
+    async saveProfiles(req) {
+      savedDraftCalled = true;
+      return {
+        ok: true,
+        status: 'saved',
+        requestId: req.requestId,
+        baseRev: req.baseRev,
+        planId: req.planId,
+        candidateDigest: req.candidateDigest,
+        savedRev: req.baseRev + 1,
+        appliedRev: 1,
+        vnodeDraftOnly: true,
+      };
+    },
+    async applyChanges() {
+      applyCalled = true;
+      return { ok: false, status: 'failed' };
+    },
+  };
+  const vStore = useShuntStore(vdoBridge);
+  const detachV = vStore.attach();
+  await vStore.reloadFromBridge();
+  // Direct apply must still refuse vnodeDraftOnly
+  const directOk = await vStore.handleDirectApply();
+  assert.equal(directOk, false, 'direct apply must reject vnodeDraftOnly');
+  assert.equal(applyCalled, false, 'applyChanges must never be invoked for vnodeDraftOnly');
+  // Virtual Node commitProfilesImmediate must fall back to draft save and surface clear warning
+  const commitOk = await vStore.commitProfilesImmediate();
+  assert.equal(commitOk, true, 'commitProfilesImmediate must save vnodeDraftOnly as draft');
+  assert.equal(savedDraftCalled, true, 'saveProfiles must be invoked for vnodeDraftOnly');
+  assert.equal(applyCalled, false, 'applyChanges must remain uncalled');
+  assert.equal(vStore.statusBanner.value?.tone, 'warn');
+  assert.match(vStore.statusBanner.value?.text || '', /虚拟节点已保存/);
+  assert.match(vStore.statusBanner.value?.text || '', /其余设备 · AI 服务/);
+  detachV();
+
+  // GroupEditorModal Step 1 must not show the legacy 启用状态 checkbox
+  const groupModalSrc = readFileSync(new URL('../src/components/GroupEditorModal.vue', import.meta.url), 'utf8');
+  assert.doesNotMatch(groupModalSrc, /启用此虚拟节点/, 'GroupEditorModal Step 1 must not expose enable/disable toggle');
+}
+
 console.log('PASS: Phase 2 Node Groups schema, regex, balancer compilation, Tier 1/4 diff, tracer, SFCs and shared store verified');
