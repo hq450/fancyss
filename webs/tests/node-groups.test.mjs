@@ -286,4 +286,53 @@ assert.ok(llHint.table.rows.some((r) => r[1].includes('始终 1 个')), 'least_l
 
 detachA();
 detachB();
+
+// 9. Stopped-state main_target & node_groups immediate sync (prevents dead grp_failover_legacy deadlock)
+{
+  const stoppedBridge = createMockBridge({
+    initialMainMode: 7,
+    initialRuntimeState: 'disabled',
+    includeDemoGroups: true,
+    sim: { applyDelayMs: 0 },
+  });
+  const sStore = useShuntStore(stoppedBridge, false);
+  const detachS = sStore.attach();
+  await detachS.ready;
+  assert.equal(sStore.runtimeState.value, 'disabled');
+
+  // Bind grp_us_ai as main_target while stopped -> syncs runningProfiles.main_target & aligns rev!
+  sStore.profiles.value.main_target = { kind: 'group', group_id: 'grp_us_ai', label_snapshot: '🇺🇸 美国 AI 主备组' };
+  const okBind = await sStore.commitProfilesImmediate();
+  assert.equal(okBind, true);
+  assert.equal(sStore.runningProfiles.value.main_target?.group_id, 'grp_us_ai', 'stopped-state bind must sync runningProfiles.main_target');
+  assert.equal(sStore.savedRev.value, sStore.appliedRev.value, 'aligned rev when no pending Advanced Shunt draft');
+
+  // Unbind main_target back to single node while stopped -> clears runningProfiles.main_target & aligns rev!
+  delete sStore.profiles.value.main_target;
+  const okClear = await sStore.commitProfilesImmediate();
+  assert.equal(okClear, true);
+  assert.equal(sStore.runningProfiles.value.main_target, undefined, 'stopped-state unbind must clear runningProfiles.main_target');
+  assert.equal(sStore.savedRev.value, sStore.appliedRev.value, 'aligned rev after unbind when no pending draft');
+
+  // Pure Advanced Shunt remaining_xray edit while stopped -> remains draft only (does NOT touch runningProfiles!)
+  const prevAppliedRev = sStore.appliedRev.value;
+  const prevAppliedDefault = JSON.stringify(sStore.runningProfiles.value.remaining_xray.default_target);
+  sStore.profiles.value.remaining_xray.default_target = { kind: 'direct' };
+  sStore.markDirty();
+  const okDraft = await sStore.handleSaveDraft();
+  assert.equal(okDraft, true);
+  assert.equal(sStore.appliedRev.value, prevAppliedRev, 'pure Advanced Shunt draft while stopped must not bump appliedRev');
+  assert.equal(JSON.stringify(sStore.runningProfiles.value.remaining_xray.default_target), prevAppliedDefault, 'draft rule must not leak into runningProfiles');
+
+  // Switching main_target while stopped WITH a pending draft -> syncs main_target, preserves pending draft!
+  sStore.profiles.value.main_target = { kind: 'group', group_id: 'grp_us_ai', label_snapshot: '🇺🇸 美国 AI 主备组' };
+  const okRebind = await sStore.commitProfilesImmediate();
+  assert.equal(okRebind, true);
+  assert.equal(sStore.runningProfiles.value.main_target?.group_id, 'grp_us_ai', 'main_target must sync even with pending draft');
+  assert.equal(JSON.stringify(sStore.runningProfiles.value.remaining_xray.default_target), prevAppliedDefault, 'unrelated pending draft must stay isolated from runningProfiles');
+  assert.ok(sStore.savedRev.value > sStore.appliedRev.value, 'savedRev must remain > appliedRev when pending draft exists');
+
+  detachS();
+}
+
 console.log('PASS: Phase 2 Node Groups schema, regex, balancer compilation, Tier 1/4 diff, tracer, SFCs and shared store verified');

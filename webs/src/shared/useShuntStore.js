@@ -765,8 +765,33 @@ function createShuntStore(bridge, productionGuard = false) {
         savedRev.value = res.savedRev;
         savedProfiles.value = { ...tx.profiles, rev: res.savedRev };
         profiles.value.rev = res.savedRev;
+        if (res.appliedMainSynced === true) {
+          if (isRevision(res.appliedRev)) appliedRev.value = res.appliedRev;
+          if (runningProfiles.value) {
+            const nextRunning = snapshot(runningProfiles.value);
+            const newGroups = snapshot(tx.profiles.node_groups || []);
+            const newIds = new Set(newGroups.map((g) => g.id));
+            const apRefs = new Set();
+            const collectRef = (t) => { if (t?.kind === 'group' && t.group_id) apRefs.add(t.group_id); };
+            collectRef(nextRunning.remaining_xray?.default_target);
+            (nextRunning.remaining_xray?.rules || []).forEach((r) => collectRef(r?.target));
+            (nextRunning.devices || []).forEach((d) => {
+              collectRef(d?.default_target);
+              (d?.rules || []).forEach((r) => collectRef(r?.target));
+            });
+            const keptOld = (nextRunning.node_groups || []).filter((g) => apRefs.has(g.id) && !newIds.has(g.id));
+            nextRunning.node_groups = [...newGroups, ...keptOld];
+            if (tx.profiles.main_target?.kind === 'group') {
+              nextRunning.main_target = snapshot(tx.profiles.main_target);
+            } else {
+              delete nextRunning.main_target;
+            }
+            if (isRevision(res.appliedRev)) nextRunning.rev = res.appliedRev;
+            runningProfiles.value = nextRunning;
+          }
+        }
         if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
-        showBanner('info', editGen.value === tx.gen ? res.message || '草稿已暂存' : '已暂存提交前版本，后续编辑尚未保存。');
+        showBanner('info', editGen.value === tx.gen ? res.message || (res.appliedMainSynced ? '主出口与虚拟节点设置已保存，启用插件后将直接生效。' : '草稿已暂存') : '已暂存提交前版本，后续编辑尚未保存。');
         return true;
       } else {
         showBanner('error', res?.ok === false && res.message || '未确认草稿保存结果，请核对配置版本。');

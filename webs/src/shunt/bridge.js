@@ -169,7 +169,7 @@ export function createMockBridge(options = {}) {
 
   let savedRev = 1;
   let appliedRev = 1;
-  let runtimeState = 'applied';
+  let runtimeState = options.initialRuntimeState || 'applied';
 
   // Only hard-coded demo templates use form defaults. Never fill missing
   // fields on a loaded document or a proposed transaction before validation.
@@ -1174,12 +1174,60 @@ export function createMockBridge(options = {}) {
       const plan = planAgainstRunning(req.profiles);
       if (!plan.ok && !plan.canSaveDraft) return { ok: false, message: '配置存在校验错误，已阻止保存' };
       if (!Number.isSafeInteger(savedRev + 1)) throw new Error('配置修订号超出范围');
+      const prevSaved = snapshot(profiles);
       profiles = normalizeProfiles({ ...req.profiles, rev: savedRev + 1 });
       savedRev = profiles.rev;
-      runtimeState = 'draft_pending';
+      let appliedMainSynced = false;
+      if (runtimeState === 'disabled' && appliedProfiles) {
+        const mtChanged = JSON.stringify(profiles.main_target || null) !== JSON.stringify(prevSaved.main_target || null);
+        const ngChanged = JSON.stringify(profiles.node_groups || []) !== JSON.stringify(prevSaved.node_groups || []);
+        const rulesUnchanged =
+          JSON.stringify(profiles.devices || []) === JSON.stringify(prevSaved.devices || []) &&
+          JSON.stringify(profiles.remaining_xray || {}) === JSON.stringify(prevSaved.remaining_xray || {});
+        const differsApplied =
+          JSON.stringify(profiles.main_target || null) !== JSON.stringify(appliedProfiles.main_target || null) ||
+          JSON.stringify(profiles.node_groups || []) !== JSON.stringify(appliedProfiles.node_groups || []);
+        if (mtChanged || ngChanged || (rulesUnchanged && differsApplied)) {
+          const nextApplied = snapshot(appliedProfiles);
+          const newGroups = snapshot(profiles.node_groups || []);
+          const newIds = new Set(newGroups.map((g) => g.id));
+          const apRefs = new Set();
+          const collectRef = (t) => { if (t?.kind === 'group' && t.group_id) apRefs.add(t.group_id); };
+          collectRef(nextApplied.remaining_xray?.default_target);
+          (nextApplied.remaining_xray?.rules || []).forEach((r) => collectRef(r?.target));
+          (nextApplied.devices || []).forEach((d) => {
+            collectRef(d?.default_target);
+            (d?.rules || []).forEach((r) => collectRef(r?.target));
+          });
+          const keptOld = (nextApplied.node_groups || []).filter((g) => apRefs.has(g.id) && !newIds.has(g.id));
+          nextApplied.node_groups = [...newGroups, ...keptOld];
+          if (profiles.main_target?.kind === 'group') nextApplied.main_target = snapshot(profiles.main_target);
+          else delete nextApplied.main_target;
+          const apCheck = planAgainstRunning(nextApplied);
+          if (apCheck.ok) {
+            appliedProfiles = nextApplied;
+            appliedMainSynced = true;
+            const stripRev = (p) => { const c = snapshot(p); delete c.rev; delete c.updated_at; return JSON.stringify(c); };
+            if (stripRev(profiles) === stripRev(appliedProfiles)) {
+              savedRev += 1;
+              appliedRev = savedRev;
+              profiles.rev = savedRev;
+              appliedProfiles.rev = appliedRev;
+            }
+          }
+        }
+      } else {
+        runtimeState = 'draft_pending';
+      }
       persist();
-      return { ok: true, savedRev, requestId: req.requestId, candidateDigest: req.candidateDigest, planId: req.planId, baseRev: req.baseRev,
-        message: `草稿已暂存（修订 #${savedRev}，${storage ? '刷新本页可继续编辑' : '仅保留在本次预览内存中'}）` };
+      return {
+        ok: true, status: 'saved', savedRev, appliedRev,
+        ...(appliedMainSynced ? { appliedMainSynced: true } : {}),
+        requestId: req.requestId, candidateDigest: req.candidateDigest, planId: req.planId, baseRev: req.baseRev,
+        message: appliedMainSynced
+          ? '主出口与虚拟节点设置已保存，启用插件后将直接生效。'
+          : `草稿已暂存（修订 #${savedRev}，${storage ? '刷新本页可继续编辑' : '仅保留在本次预览内存中'}）`,
+      };
     },
 
     async discardDraft({ baseRev }) {

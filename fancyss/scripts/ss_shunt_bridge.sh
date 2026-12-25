@@ -227,6 +227,94 @@ bridge_plan() {
 		.candidateDigest==$req[0].candidateDigest and .baseRev==$req[0].baseRev' preview >/dev/null || return 2
 }
 
+bridge_sync_stopped_main_exit() {
+	! bridge_runtime_ready || return 0
+	# Only project main_target / node_groups onto appliedProfiles when stopped AND
+	# this saveProfiles actually modified main_target/node_groups (or only those differ
+	# from appliedProfiles while devices/remaining_xray stayed unchanged).
+	jq -en --slurpfile prev archive --slurpfile req body '
+		($prev[0].profiles) as $ps |
+		($prev[0].appliedProfiles // null) as $pa |
+		($req[0].profiles) as $in |
+		$pa != null and (
+			(($in.main_target // null) != ($ps.main_target // null)) or
+			(($in.node_groups // []) != ($ps.node_groups // [])) or
+			(
+				(($in.devices // []) == ($ps.devices // [])) and
+				(($in.remaining_xray // {}) == ($ps.remaining_xray // {})) and
+				(
+					(($in.main_target // null) != ($pa.main_target // null)) or
+					(($in.node_groups // []) != ($pa.node_groups // []))
+				)
+			)
+		)
+	' >/dev/null 2>&1 || return 0
+
+	echo '{"op":"archive-load"}' | bridge_store >sync.archive || return 0
+	jq -e '.ok == true and .appliedProfiles != null' sync.archive >/dev/null 2>&1 || return 0
+
+	# Project ONLY main_target and node_groups onto appliedProfiles; preserve any old
+	# applied group still referenced by applied devices/remaining_xray rules, and never
+	# leak draft devices/remaining_xray/customPresets into appliedProfiles.
+	jq -ce '
+		(.appliedProfiles) as $ap |
+		(.profiles) as $sp |
+		([
+			($ap.remaining_xray.default_target? | select(type=="object" and .kind=="group") | .group_id?),
+			($ap.remaining_xray.rules[]?.target? | select(type=="object" and .kind=="group") | .group_id?),
+			($ap.devices[]?.default_target? | select(type=="object" and .kind=="group") | .group_id?),
+			($ap.devices[]?.rules[]?.target? | select(type=="object" and .kind=="group") | .group_id?)
+		] | map(select(type=="string" and length>0)) | unique) as $ref_ids |
+		($sp.node_groups // []) as $new_groups |
+		($new_groups | map({key:.id, value:true}) | from_entries) as $new_by_id |
+		(($ap.node_groups // []) | map(select(.id as $gid | (($ref_ids | index($gid)) != null) and ($new_by_id[$gid] != true)))) as $keep_old |
+		($ap
+			| .node_groups = ($new_groups + $keep_old)
+			| (if ($sp.main_target // null) != null then .main_target = $sp.main_target else del(.main_target) end)
+			| (if ($sp.updated_at // null) != null then .updated_at = $sp.updated_at else . end)
+		)
+	' sync.archive >sync.applied 2>/dev/null || return 0
+
+	# Validate the projected appliedProfiles against current catalog before persisting.
+	jq -cen --slurpfile base saved --slurpfile ap sync.applied --slurpfile ar sync.archive '
+		$base[0].snapshot | .profiles = $ap[0] | .customPresets = ($ar[0].appliedCustomPresets // $ar[0].customPresets // [])
+	' >sync.plan.in 2>/dev/null || return 0
+	"$profile_tool" shunt-plan --stdin <sync.plan.in >sync.plan.out 2>/dev/null || return 0
+	jq -e '.ok == true' sync.plan.out >/dev/null 2>&1 || return 0
+
+	jq -ce --slurpfile ap sync.applied '
+		{
+			op: "archive-normalize",
+			baseRev: .savedRev,
+			profiles: .profiles,
+			appliedProfiles: $ap[0],
+			customPresets: (.customPresets // []),
+			appliedCustomPresets: (.appliedCustomPresets // .customPresets // [])
+		}
+	' sync.archive >sync.norm.req 2>/dev/null || return 0
+	bridge_store <sync.norm.req >sync.norm.res 2>/dev/null || return 0
+	jq -e '.ok == true and .status == "normalized"' sync.norm.res >/dev/null 2>&1 || return 0
+
+	# If there is no unrelated pending Advanced Shunt draft (devices/remaining_xray/customPresets
+	# match), align appliedRev == savedRev via archive-discard so enabling the plugin later does
+	# not show a ghost draft_pending banner.
+	if jq -e --slurpfile ap sync.applied '
+		((.profiles | del(.rev, .updated_at)) == ($ap[0] | del(.rev, .updated_at))) and
+		((.customPresets // []) == (.appliedCustomPresets // .customPresets // []))
+	' sync.archive >/dev/null 2>&1; then
+		jq -ce '{op:"archive-discard", baseRev:.savedRev}' sync.archive | bridge_store >sync.disc.res 2>/dev/null || :
+		if jq -e '.ok == true and .status == "discarded"' sync.disc.res >/dev/null 2>&1; then
+			jq -ce '{ok:true, status:"saved", savedRev, appliedRev, appliedMainSynced:true}' sync.disc.res >saved.result.next 2>/dev/null &&
+				mv saved.result.next saved.result
+			return 0
+		fi
+	fi
+
+	jq -ce '. + {appliedMainSynced:true}' saved.result >saved.result.next 2>/dev/null &&
+		mv saved.result.next saved.result
+	return 0
+}
+
 bridge_locked() {
 	if [ "$method" = overrideGroup ] || [ "$method" = probeGroups ]; then bridge_group_live_op; return; fi
 	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0
@@ -339,7 +427,8 @@ bridge_locked() {
 			bridge_error conflict "保存版本冲突或候选不可用。";return
 		fi
 		if [ "$method" = saveProfiles ]; then
-			jq -ce '{ok,status,savedRev,appliedRev}' saved.result | bridge_receipt
+			bridge_sync_stopped_main_exit
+			jq -ce '{ok,status,savedRev,appliedRev} + (if .appliedMainSynced == true then {appliedMainSynced:true} else {} end)' saved.result | bridge_receipt
 			return $?
 		fi
 	elif [ "$bridge_applied_loaded" = 1 ]; then
@@ -468,7 +557,7 @@ rm -f source lists adoption initial candidate initial.plan initial.preview bridg
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result discard.result runtime.result lan stats view.raw \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only overlay saved.live load.preview
 rm -rf compiled decoded
-rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes
+rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next
 : >done
 i=0
 while [ -d "$job" ] && [ "$i" -lt 30 ];do sleep 1;i=$((i+1));done

@@ -467,6 +467,7 @@ async function handleSaveApply() {
     // If previously bound to a Virtual Node, clear main_target first so real node takes over cleanly
     const wasVirtual =
       committedMainTarget.value?.kind === 'group' ||
+      runningProfiles.value?.main_target?.kind === 'group' ||
       profiles.value.main_target?.kind === 'group';
     if (wasVirtual) {
       const prevMain = profiles.value.main_target
