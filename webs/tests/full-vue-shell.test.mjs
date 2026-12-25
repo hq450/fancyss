@@ -700,4 +700,41 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
   assert(advSrc.indexOf('<PresetManager') > advSrc.indexOf('<Teleport to="body">'), 'PresetManager must be mounted inside AdvancedShuntApp Teleport portal');
 });
 
+// 18. Fast boot waterfall: <head> static preload, defer scripts, DOMContentLoaded sync mount, parallel DBus hydration
+test('Boot waterfall preloads Vue bundle in <head>, boots synchronously on DOMContentLoaded, and parallelizes DBus hydration', () => {
+  const asp = fs.readFileSync(path.join(repoDir, 'fancyss/webs/Module_shadowsocks.asp'), 'utf8');
+  const pageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
+  const hostJs = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  const buildSh = fs.readFileSync(path.join(repoDir, 'build.sh'), 'utf8');
+  const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
+
+  // Static <head> stylesheet + defer script for Vue bundle (no query string on CSS!)
+  assert(asp.includes('href="/res/app/shunt-v2.css"'), 'ASP must preload /res/app/shunt-v2.css directly in <head>');
+  assert(!asp.includes('shunt-v2.css?'), 'ASP must not append query string to /res/app/shunt-v2.css (ASUS httpd 404)');
+  assert(asp.includes('<script defer language="JavaScript" type="text/javascript" src="/res/app/shunt-v2.js?v=3.7.0"></script>'), 'ASP must defer-load /res/app/shunt-v2.js in <head>');
+
+  // Non-render-blocking flag-emoji font CSS & removal of unused blocking firmware scripts
+  assert(asp.includes('href="/res/flag-emoji.css" media="print" onload="this.media=\'all\'"'), 'flag-emoji.css must load non-render-blocking');
+  for (const unused of ['/help.js', '/validator.js', 'usp_style.css']) {
+    assert(!asp.includes(unused), `ASP must omit unused blocking firmware asset ${unused}`);
+  }
+
+  // DOMContentLoaded boot + delayed boot loading fade-in (no flash on normal load)
+  assert(asp.includes("document.addEventListener('DOMContentLoaded', init)"), 'ASP must boot on DOMContentLoaded');
+  assert(asp.includes('opacity: 0; animation: fssBootFade'), '#fss_boot_loading must delay opacity fade-in to prevent flash');
+
+  // ss-shunt-page.js synchronous fast path & zero duplicate injection
+  assert(pageJs.includes('function bundleApiValid(app)'), 'ss-shunt-page.js must validate preloaded bundle via bundleApiValid');
+  assert(pageJs.includes('if (bundleApiValid(w.FssShuntV2) && cssMatches(w.FssShuntV2))'), 'ss-shunt-page.js must short-circuit synchronously when <head> preloaded assets match');
+
+  // host.js parallelizes all 4 DBus reads
+  assert(hostJs.includes('function apply_fss_bundle_results(') && hostJs.includes("fetch_dbus_json($, '/_api/ss', { timeout: 0 })") && hostJs.includes("fetch_dbus_json($, '/_api/ss_subprof_')"), 'host.js must fetch /_api/ss, /_api/fss_data, /_api/fss_node, /_api/ss_subprof_ in parallel');
+
+  // AccountSettingsApp suppresses empty-node flash before initial DBus hydration finishes
+  assert(accSrc.includes('isBootHydrating') && accSrc.includes('fss-acc-hydrating'), 'AccountSettingsApp must render hydration placeholder while initial DBus fetch is in-flight');
+
+  // build.sh stamps ?v=${VERSION} onto both Module_shadowsocks.asp and ss-shunt-page.js
+  assert(buildSh.includes('./shadowsocks/webs/Module_shadowsocks.asp ./shadowsocks/res/ss-shunt-page.js'), 'build.sh must stamp shunt-v2.js?v=${VERSION} in both ASP and ss-shunt-page.js');
+});
+
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

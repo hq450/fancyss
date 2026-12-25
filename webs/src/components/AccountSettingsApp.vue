@@ -219,6 +219,9 @@ const selectedNodeLatency = computed(() => {
 const totalNodeCount = computed(() =>
   (nodesHostSnapshot.value?.sections || []).reduce((acc, s) => acc + (s.nodes?.length || 0), 0)
 );
+const isBootHydrating = computed(() =>
+  Boolean(props.productionGuard && !shellState.ready && totalNodeCount.value === 0)
+);
 
 const recommendAirportUrl = computed(() => {
   if (!shellState.notices?.enabled) return '';
@@ -533,8 +536,11 @@ function formatVNodeOptLabel(item) {
       <button type="button" class="fss-icon-btn" aria-label="关闭提示" @click="store.statusBanner.value = null">×</button>
     </div>
 
+    <!-- Initial DBus Hydration Placeholder (prevents empty-node flash during ~15ms parallel boot fetch) -->
+    <section v-if="isBootHydrating" class="fss-kv-card fss-acc-card fss-acc-hydrating" aria-busy="true"></section>
+
     <!-- Empty State -->
-    <section v-if="totalNodeCount === 0" class="fss-acc-empty">
+    <section v-else-if="totalNodeCount === 0" class="fss-acc-empty">
       <div class="fss-acc-empty-title">还没有配置任何代理节点</div>
       <p>推荐先配置机场订阅（支持 Clash YAML / 通用订阅 / 分享链接与本地文件导入），也可以手动添加单个节点。</p>
       <div class="fss-acc-empty-ops">
@@ -924,6 +930,9 @@ function formatVNodeOptLabel(item) {
 .fss-acc-vm-lat.is-na { color: var(--fss-text-3); }
 .fss-acc-vm-lat.is-probing { color: var(--fss-text-3) !important; opacity: 0.45; }
 
+.fss-acc-hydrating {
+  min-height: 240px;
+}
 .fss-acc-err {
   margin: 10px 14px;
   padding: 8px 11px;

@@ -1396,6 +1396,11 @@ function upsert_subscription_profile_state(item) {
   set_subscription_profiles_state({ version: 1, items });
 }
 
+function apply_subscription_profiles_result(result) {
+  const payload = build_subscription_profiles_payload_from_dbus(result || {}, count_subscription_profile_nodes);
+  set_subscription_profiles_state(payload);
+}
+
 function fetch_subscription_profiles_dbus(cb) {
   const $ = jq();
   if (!$) { if (typeof cb === 'function') cb(false, subscribeProfilesState); return; }
@@ -1406,14 +1411,31 @@ function fetch_subscription_profiles_dbus(cb) {
     cache: false,
     success(data) {
       const result = data && data.result && data.result[0] ? data.result[0] : {};
-      const payload = build_subscription_profiles_payload_from_dbus(result, count_subscription_profile_nodes);
-      set_subscription_profiles_state(payload);
+      apply_subscription_profiles_result(result);
       if (typeof cb === 'function') cb(true, subscribeProfilesState);
     },
     error() {
       if (typeof cb === 'function') cb(false, subscribeProfilesState);
     },
   });
+}
+
+function apply_fss_data_result(result) {
+  const obj = result && typeof result === 'object' ? result : {};
+  db_fss = Object.assign({}, db_fss, obj);
+  if (!Object.prototype.hasOwnProperty.call(obj, 'fss_data_cfg_err_map') || !obj.fss_data_cfg_err_map) {
+    delete db_fss.fss_data_cfg_err_map;
+  }
+  if (!Object.prototype.hasOwnProperty.call(obj, 'fss_data_airport_dns_conflicts') || !obj.fss_data_airport_dns_conflicts) {
+    delete db_fss.fss_data_airport_dns_conflicts;
+  }
+  if (!Object.prototype.hasOwnProperty.call(obj, 'fss_data_airport_special_ids') || !obj.fss_data_airport_special_ids) {
+    delete db_fss.fss_data_airport_special_ids;
+  }
+  _cfgErrCacheRaw = null;
+  shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
+  sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
+  syncGlobalsToWindow();
 }
 
 function get_fss_data(cb) {
@@ -1426,26 +1448,23 @@ function get_fss_data(cb) {
     cache: false,
     success(data) {
       const result = data && data.result && data.result[0] ? data.result[0] : {};
-      db_fss = Object.assign({}, db_fss, result);
-      if (!Object.prototype.hasOwnProperty.call(result, 'fss_data_cfg_err_map') || !result.fss_data_cfg_err_map) {
-        delete db_fss.fss_data_cfg_err_map;
-      }
-      if (!Object.prototype.hasOwnProperty.call(result, 'fss_data_airport_dns_conflicts') || !result.fss_data_airport_dns_conflicts) {
-        delete db_fss.fss_data_airport_dns_conflicts;
-      }
-      if (!Object.prototype.hasOwnProperty.call(result, 'fss_data_airport_special_ids') || !result.fss_data_airport_special_ids) {
-        delete db_fss.fss_data_airport_special_ids;
-      }
-      _cfgErrCacheRaw = null;
-      shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
-      sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
-      syncGlobalsToWindow();
+      apply_fss_data_result(result);
       if (typeof cb === 'function') cb(db_fss);
     },
     error() {
       if (typeof cb === 'function') cb(db_fss);
     },
   });
+}
+
+function apply_fss_node_result(result) {
+  const obj = result && typeof result === 'object' ? result : {};
+  // Remove stale fss_node_* keys deleted on router
+  Object.keys(db_fss).forEach((k) => {
+    if (k.indexOf('fss_node_') === 0 && !Object.prototype.hasOwnProperty.call(obj, k)) delete db_fss[k];
+  });
+  db_fss = Object.assign({}, db_fss, obj);
+  syncGlobalsToWindow();
 }
 
 function get_fss_node_data(cb) {
@@ -1458,12 +1477,7 @@ function get_fss_node_data(cb) {
     cache: false,
     success(data) {
       const result = data && data.result && data.result[0] ? data.result[0] : {};
-      // Remove stale fss_node_* keys deleted on router
-      Object.keys(db_fss).forEach((k) => {
-        if (k.indexOf('fss_node_') === 0 && !Object.prototype.hasOwnProperty.call(result, k)) delete db_fss[k];
-      });
-      db_fss = Object.assign({}, db_fss, result);
-      syncGlobalsToWindow();
+      apply_fss_node_result(result);
       if (typeof cb === 'function') cb(db_fss);
     },
     error() {
@@ -1472,13 +1486,40 @@ function get_fss_node_data(cb) {
   });
 }
 
+function fetch_dbus_json($, url, extraOpts) {
+  return new Promise((resolve) => {
+    $.ajax(Object.assign({
+      type: 'GET',
+      url,
+      dataType: 'json',
+      cache: false,
+      success(data) {
+        resolve({ ok: true, result: (data && data.result && data.result[0]) ? data.result[0] : {} });
+      },
+      error() {
+        resolve({ ok: false, result: null });
+      },
+    }, extraOpts || {}));
+  });
+}
+
+function apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes) {
+  // Apply in deterministic dependency order: meta -> nodes -> subscription profile counts
+  if (fssDataRes && fssDataRes.ok) apply_fss_data_result(fssDataRes.result);
+  if (fssNodeRes && fssNodeRes.ok) apply_fss_node_result(fssNodeRes.result);
+  if (subProfRes && subProfRes.ok) apply_subscription_profiles_result(subProfRes.result);
+}
+
 function refresh_fss_bundle(cb) {
-  get_fss_data(() => {
-    get_fss_node_data(() => {
-      fetch_subscription_profiles_dbus(() => {
-        if (typeof cb === 'function') cb(db_fss);
-      });
-    });
+  const $ = jq();
+  if (!$) { if (typeof cb === 'function') cb(db_fss); return; }
+  Promise.all([
+    fetch_dbus_json($, '/_api/fss_data'),
+    fetch_dbus_json($, '/_api/fss_node'),
+    fetch_dbus_json($, '/_api/ss_subprof_'),
+  ]).then(([fssDataRes, fssNodeRes, subProfRes]) => {
+    apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes);
+    if (typeof cb === 'function') cb(db_fss);
   });
 }
 
@@ -1531,26 +1572,25 @@ function auto_migrate_node_storage(cb) {
 export function refresh_dbss(cb) {
   const $ = jq();
   if (!$) { if (typeof cb === 'function') cb(); return; }
-  return $.ajax({
-    type: 'GET',
-    url: '/_api/ss',
-    dataType: 'json',
-    cache: false,
-    success(data) {
-      db_ss = (data && data.result && data.result[0]) ? data.result[0] : {};
-      sync_pkg_runtime_meta();
-      normalize_latency_val();
-      hydrateSmartdnsFromDb();
-      refresh_fss_bundle(() => {
-        generate_node_info();
-        notify_vue_nodes_sync(true);
-        sync_status_polling_after_dbus_refresh();
-        if (typeof cb === 'function') cb(true);
-      });
-    },
-    error() {
+  return Promise.all([
+    fetch_dbus_json($, '/_api/ss'),
+    fetch_dbus_json($, '/_api/fss_data'),
+    fetch_dbus_json($, '/_api/fss_node'),
+    fetch_dbus_json($, '/_api/ss_subprof_'),
+  ]).then(([ssRes, fssDataRes, fssNodeRes, subProfRes]) => {
+    if (!ssRes.ok) {
       if (typeof cb === 'function') cb(false);
-    },
+      return;
+    }
+    db_ss = ssRes.result || {};
+    sync_pkg_runtime_meta();
+    normalize_latency_val();
+    hydrateSmartdnsFromDb();
+    apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes);
+    generate_node_info();
+    notify_vue_nodes_sync(true);
+    sync_status_polling_after_dbus_refresh();
+    if (typeof cb === 'function') cb(true);
   });
 }
 
@@ -1569,52 +1609,52 @@ export function refresh_table(cb) {
 export function get_dbus_data(cb) {
   const $ = jq();
   if (!$) { if (typeof cb === 'function') cb(false); return; }
-  return $.ajax({
-    type: 'GET',
-    url: '/_api/ss',
-    dataType: 'json',
-    cache: false,
-    timeout: 0,
-    success(data) {
-      db_ss = (data && data.result && data.result[0]) ? data.result[0] : {};
-      sync_pkg_runtime_meta();
-      normalize_latency_val();
-      refresh_fss_bundle(() => {
-        if (need_auto_migrate_nodes()) {
-          auto_migrate_node_storage((done) => {
-            if (done) get_dbus_data(cb);
-            else finishHydrate();
-          });
-          return;
-        }
-        finishHydrate();
-      });
-      function finishHydrate() {
-        hydrateSmartdnsFromDb();
-        generate_node_info();
-        shellState.ready = true;
-        shellState.loading = false;
-        shellState.loadError = '';
-        if (is_latency_feature_enabled() && db_ss.ss_basic_lt_cru_opts !== '1' && db_ss.ss_basic_lt_web_time !== '0') {
-          if (shellState.activeTab === 1) latency_test(db_ss.ss_basic_latency_val);
-          else load_latency_cache();
-        } else if (is_latency_feature_enabled()) {
-          load_latency_cache();
-        }
-        check_reference_notice();
-        if (!versionFetched) { versionFetched = true; version_show(); }
-        if (!messageFetched) { messageFetched = true; message_show(); }
-        notify_vue_nodes_sync(true);
-        sync_status_polling_after_dbus_refresh();
-        if (typeof cb === 'function') cb(true);
-      }
-    },
-    error() {
+  return Promise.all([
+    fetch_dbus_json($, '/_api/ss', { timeout: 0 }),
+    fetch_dbus_json($, '/_api/fss_data'),
+    fetch_dbus_json($, '/_api/fss_node'),
+    fetch_dbus_json($, '/_api/ss_subprof_'),
+  ]).then(([ssRes, fssDataRes, fssNodeRes, subProfRes]) => {
+    if (!ssRes.ok) {
       shellState.loading = false;
       shellState.loadError = 'skipd 数据读取错误，请检查路由器连接或重新登录。';
       fssUi.alert('数据读取失败', 'skipd 数据读取错误，请检查管理会话或刷新后重试！', 'danger');
       if (typeof cb === 'function') cb(false);
-    },
+      return;
+    }
+    db_ss = ssRes.result || {};
+    sync_pkg_runtime_meta();
+    normalize_latency_val();
+    apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes);
+
+    function finishHydrate() {
+      hydrateSmartdnsFromDb();
+      generate_node_info();
+      shellState.ready = true;
+      shellState.loading = false;
+      shellState.loadError = '';
+      if (is_latency_feature_enabled() && db_ss.ss_basic_lt_cru_opts !== '1' && db_ss.ss_basic_lt_web_time !== '0') {
+        if (shellState.activeTab === 1) latency_test(db_ss.ss_basic_latency_val);
+        else load_latency_cache();
+      } else if (is_latency_feature_enabled()) {
+        load_latency_cache();
+      }
+      check_reference_notice();
+      if (!versionFetched) { versionFetched = true; version_show(); }
+      if (!messageFetched) { messageFetched = true; message_show(); }
+      notify_vue_nodes_sync(true);
+      sync_status_polling_after_dbus_refresh();
+      if (typeof cb === 'function') cb(true);
+    }
+
+    if (need_auto_migrate_nodes()) {
+      auto_migrate_node_storage((done) => {
+        if (done) get_dbus_data(cb);
+        else finishHydrate();
+      });
+      return;
+    }
+    finishHydrate();
   });
 }
 

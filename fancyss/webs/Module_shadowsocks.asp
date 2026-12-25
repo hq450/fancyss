@@ -10,10 +10,11 @@
 <title id="ss_title">【科学上网】</title>
 <link rel="stylesheet" type="text/css" href="index_style.css">
 <link rel="stylesheet" type="text/css" href="form_style.css">
-<link rel="stylesheet" type="text/css" href="usp_style.css">
 <link rel="stylesheet" type="text/css" href="css/element.css">
 <link rel="stylesheet" type="text/css" href="/res/softcenter.css">
-<link rel="stylesheet" type="text/css" href="/res/flag-emoji.css">
+<link rel="stylesheet" type="text/css" href="/res/app/shunt-v2.css">
+<link rel="stylesheet" type="text/css" href="/res/flag-emoji.css" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" type="text/css" href="/res/flag-emoji.css"></noscript>
 <style type="text/css">
 #FormTitle {
 	table-layout: fixed;
@@ -58,20 +59,20 @@
 	border-radius: 0;
 }
 #fss_app_v2 { width: 100%; min-width: 0; isolation: isolate; }
-#fss_boot_loading { padding: 36px 16px; text-align: center; color: #9cb0bc; font-size: 13px; }
+#fss_boot_loading { padding: 36px 16px; text-align: center; color: #9cb0bc; font-size: 13px; opacity: 0; animation: fssBootFade 0.16s ease 0.35s forwards; }
+@keyframes fssBootFade { to { opacity: 1; } }
 </style>
 <script language="JavaScript" type="text/javascript" src="/js/jquery.js"></script>
 <script language="JavaScript" type="text/javascript" src="/js/httpApi.js"></script>
 <script language="JavaScript" type="text/javascript" src="/state.js"></script>
 <script language="JavaScript" type="text/javascript" src="/general.js"></script>
 <script language="JavaScript" type="text/javascript" src="/popup.js"></script>
-<script language="JavaScript" type="text/javascript" src="/help.js"></script>
-<script language="JavaScript" type="text/javascript" src="/validator.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
-<script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.7.0"></script>
-<script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.7.0"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-admin.js?v=3.7.0"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-shunt-page.js?v=3.7.0"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.7.0"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.7.0"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/ss-admin.js?v=3.7.0"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/ss-shunt-page.js?v=3.7.0"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/app/shunt-v2.js?v=3.7.0"></script>
 <script type="text/javascript">
 var PKG_NAME="fancyss"
 var PKG_ARCH="unknown"
@@ -104,12 +105,16 @@ function menu_hook() {
 	tabtitle[tabtitle.length - 1] = new Array("", "fancyss科学上网", "__INHERIT__");
 	tablink[tablink.length - 1] = new Array("", "Module_shadowsocks.asp", "NULL");
 }
+var _fssInited = false;
 function init() {
+	if (_fssInited) return;
+	_fssInited = true;
 	var titleEl = document.getElementById('ss_title');
 	if (titleEl && MODEL) titleEl.textContent = MODEL + ' - fancyss';
-	if (typeof show_menu === 'function') show_menu(menu_hook);
 	if (window.fssShuntPage) fssShuntPage.init();
+	if (typeof show_menu === 'function') show_menu(menu_hook);
 }
+document.addEventListener('DOMContentLoaded', init);
 </script>
 </head>
 <body id="app" skin='<% nvram_get("sc_skin"); %>' onload="init();">

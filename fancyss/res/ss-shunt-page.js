@@ -208,6 +208,10 @@
 		if (typeof delayMs === 'number' && delayMs >= 0) { timer = setTimeout(poll, delayMs); return; }
 		poll();
 	}
+	function bundleApiValid(app) {
+		return !!(app && app.bridgeCompatibility === 2 && app.pageRevision === revision &&
+			typeof app.createFssBridge === 'function' && typeof w.fssAdminProfileGrant === 'function');
+	}
 	function cssMatches(app) {
 		if (!w.getComputedStyle) return true;
 		var root = el('fss_app_v2') || el('fss_shunt_v2');
@@ -236,14 +240,18 @@
 	}
 	function ensureAssets() {
 		if (assetsReady) return Promise.resolve();
+		if (bundleApiValid(w.FssShuntV2) && cssMatches(w.FssShuntV2)) {
+			assetsReady = true;
+			return Promise.resolve();
+		}
 		if (assetLoading) return assetLoading;
-		assetLoading = Promise.all([
-			asset('link', '/res/app/shunt-v2.css'),
-			asset('script', '/res/app/shunt-v2.js?v=3.7.0')
-		]).then(function () {
+		var tasks = [];
+		var hasCssLink = !!(d.querySelector('link[href="/res/app/shunt-v2.css"]') || el('fss_shunt_v2_css_fresh'));
+		if (!hasCssLink) tasks.push(asset('link', '/res/app/shunt-v2.css'));
+		if (!bundleApiValid(w.FssShuntV2)) tasks.push(asset('script', '/res/app/shunt-v2.js?v=3.7.0'));
+		assetLoading = (tasks.length ? Promise.all(tasks) : Promise.resolve()).then(function () {
 			var app = w.FssShuntV2;
-			if (!app || app.bridgeCompatibility !== 2 || app.pageRevision !== revision ||
-				typeof app.createFssBridge !== 'function' || typeof w.fssAdminProfileGrant !== 'function') {
+			if (!bundleApiValid(app)) {
 				throw Error('高级分流资源版本过旧，已进入只读保护，请强制刷新。');
 			}
 			// ASUS httpd can return 404 for a CSS path with a query.
@@ -732,7 +740,7 @@
 		}
 		var appRoot = el('fss_app_v2');
 		if (!appRoot) return;
-		ensureAssets().then(function () {
+		function mountNow() {
 			if (w.FssShuntV2 && typeof w.FssShuntV2.initRuntime === 'function') {
 				w.FssShuntV2.initRuntime();
 			}
@@ -747,10 +755,18 @@
 				activity();
 			}
 			startInspect();
-		}).catch(function (err) {
+		}
+		function showBootError(err) {
 			appRoot.innerHTML = '<div style="padding:18px;margin:12px;border:1px solid #ef4444;border-radius:6px;background:rgba(239,68,68,.12);color:#fecaca;font-size:13px;line-height:1.6;">'
 				+ '<strong>fancyss 界面资源加载失败</strong><br>' + escHtml((err && err.message) || '请刷新浏览器缓存或重新安装插件。') + '</div>';
-		});
+		}
+		// Synchronous fast path when <head> preloaded shunt-v2.css + shunt-v2.js?v=...
+		if (bundleApiValid(w.FssShuntV2) && cssMatches(w.FssShuntV2)) {
+			assetsReady = true;
+			try { mountNow(); } catch (err) { showBootError(err); }
+			return;
+		}
+		ensureAssets().then(mountNow).catch(showBootError);
 	}
 	w.fssShuntPage = {
 		init: init,
