@@ -26,16 +26,15 @@ smartdns_is_running() {
 }
 
 smartdns_active_cache_file() {
-	local conf="/tmp/smartdns_fancyss.conf" slot="" f=""
+	local conf="" slot="" f=""
 	if [ -s /tmp/fancyss-host/active ]; then
 		read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
 		if [ -n "${slot}" ] && [ -f "/tmp/fancyss-host/${slot}/smart" ] && [ -r "/tmp/fancyss-host/${slot}/dns.conf" ]; then
 			conf="/tmp/fancyss-host/${slot}/dns.conf"
 		fi
 	fi
-	if [ -r "${conf}" ]; then
-		f=$(awk '$1=="cache-file"{print $2; exit}' "${conf}" 2>/dev/null)
-	fi
+	[ -n "${conf}" ] && [ -r "${conf}" ] || return 1
+	f=$(awk '$1=="cache-file"{print $2; exit}' "${conf}" 2>/dev/null)
 	if [ -n "${f}" ]; then
 		printf '%s\n' "${f}"
 		return 0

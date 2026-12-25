@@ -29,7 +29,7 @@ const DEVICE_MODES = [
   { value: 7, tone: 'xray', badge: '专属规则', subtitle: '按本设备的专属规则选择出口。' },
 ].map(item => ({ ...item, label: MODE_LABELS[item.value] }));
 
-export function kernelModeOptions(mainMode, { remaining, storedXray } = {}) {
+export function kernelModeOptions(mainMode, { remaining } = {}) {
   const follow = {
     label: `跟随主模式（${MODE_LABELS[mainMode]}）`, shortLabel: '跟随主模式',
     tone: 'kernel', badge: '随主模式切换',
@@ -284,7 +284,6 @@ export function createNodeGroup(overrides = {}) {
   return {
     id: overrides.id ?? uid('grp'),
     name: String(overrides.name || '').trim(),
-    enabled: overrides.enabled !== false,
     strategy,
     source_mode,
     members: Array.isArray(overrides.members) ? overrides.members.map(normMember) : [],
@@ -460,8 +459,7 @@ export function groupUsageReferences(profiles, groupId, mainMode = 7) {
   if (profiles.main_target?.kind === 'group' && profiles.main_target.group_id === groupId) {
     hits.push({ scope: 'main_target', label: '全局主出口', active: true });
   }
-  const p = unifiedProfile(profiles);
-  for (const tree of referenceTrees(p, mainMode)) {
+  for (const tree of referenceTrees(profiles, mainMode)) {
     for (const r of tree.card.rules || []) {
       if (r.target?.kind === 'group' && r.target.group_id === groupId) {
         hits.push({
@@ -800,7 +798,6 @@ export function createDefaultGate(overrides = {}) {
     custom_ports: '',
     udp: true,
     quic_block: true,
-    legacy_udp_port_coupling: false,
     ...overrides,
     ingress_mode: normalizeIngressMode(overrides?.ingress_mode),
   };
@@ -813,10 +810,6 @@ export function isCardStandby(card) {
 export function isDeviceActive(card, mainMode = 7) {
   void mainMode;
   return card?.enabled === true && (card.members || []).some((m) => m?.enabled !== false);
-}
-
-function followsRemaining(card) {
-  return isDeviceActive(card) && card.mode !== 0 && card.mode !== 7 && card.outbound_policy === 'follow_shunt';
 }
 
 export function formatMemberTarget(member) {
@@ -873,23 +866,9 @@ export function createMember(overrides = {}) {
 // One policy card holds 0..N device members sharing one gate, one firewall subchain, and one Xray inbound.
 export function createDevice(overrides = {}) {
   const mode = Number(overrides.mode ?? 2);
-  let members;
-  if (Array.isArray(overrides.members)) {
-    members = overrides.members.map((m) => createMember(m));
-  } else if (overrides.ip || overrides.mac || overrides.match_mode) {
-    members = [createMember({
-      id: 'm_1',
-      label: overrides.name || '',
-      enabled: true,
-      match_mode: overrides.match_mode,
-      ip: overrides.ip,
-      mac: overrides.mac,
-      mac_hint: overrides.mac_hint,
-      ipv6_mode: overrides.ipv6_mode,
-    })];
-  } else {
-    members = [];
-  }
+  const members = Array.isArray(overrides.members)
+    ? overrides.members.map((m) => createMember(m))
+    : [];
   const device = {
     enabled: true,
     name: '',
@@ -900,14 +879,12 @@ export function createDevice(overrides = {}) {
     outbound_order: ['direct', 'block', 'main'],
     global_ack: false,
     global_ack_digest: '',
-    outbound_policy: 'pin_main',
     ...overrides,
     id: overrides.id ?? uid('device'),
     mode,
     members,
     gate: createDefaultGate({ ports: mode === 7 ? 'all' : 'common', ...overrides.gate }),
   };
-  for (const field of [...LEGACY_DEVICE_FIELDS, 'match_mode', 'ip', 'mac', 'mac_hint', 'ipv6_mode']) delete device[field];
   return device;
 }
 
@@ -1085,9 +1062,9 @@ export function preservedNodeOption(key, previous, nodes, nodeGroups = []) {
   if (key?.startsWith('group:')) {
     const gid = key.slice(6);
     const grp = (nodeGroups || []).find((g) => g.id === gid);
-    if (grp && grp.enabled !== false) return null;
-    const label = grp?.name || previous?.label_snapshot || gid;
-    return { key, label: `${label}（${grp ? '分组已暂停' : '分组已删除'}）` };
+    if (grp) return null;
+    const label = previous?.label_snapshot || gid;
+    return { key, label: `${label}（分组已删除）` };
   }
   if (!key?.startsWith('node:')) return null;
   const saved = keyToTarget(key, [], previous);
@@ -1138,19 +1115,6 @@ export function resolveNodeTarget(target, nodes, currentNode = null, sourceNodes
       };
     }
     const label = group.name || group.id;
-    if (group.enabled === false) {
-      return {
-        status: 'disabled',
-        kind: 'group',
-        group,
-        groupId: group.id,
-        label: `${label}（已暂停）`,
-        statsTag: '',
-        outboundTag: '',
-        balancerTag: group.strategy === 'manual' ? '' : 'bal_' + group.id,
-        reason: `虚拟节点「${label}」当前已暂停，请恢复启用或改选其他出站`,
-      };
-    }
     const list = Array.isArray(nodes) ? nodes : [...(nodes?.byId?.values?.() || [])];
     const evalRes = evaluateGroupMembers(group, list, { sourceNodes });
     if (evalRes.regexError) {
@@ -1316,8 +1280,6 @@ export function createDefaultProfiles() {
     version: SCHEMA_VERSION,
     rev: 1,
     updated_at: Math.floor(Date.now() / 1000),
-    blacklist_policy: 'after_user_rules',
-    migration_meta: null,
     default_gate: createDefaultGate({ ingress_mode: 'chnroute', ports: 'common', udp: true, quic_block: true }),
     default_acl_mode: 'follow',
     devices: [],
@@ -1332,26 +1294,21 @@ export function createDefaultProfiles() {
 }
 
 export function normalizeDefaultAclMode(val) {
-  if (val === 0 || val === '0') return 0;
+  if (val === 0) return 0;
   return 'follow';
 }
 
 export function resolveDefaultKernelMode(profiles, mainMode = 7) {
   const m = Number(mainMode || 7);
-  const raw = normalizeDefaultAclMode(profiles?.default_acl_mode);
-  if (raw === 0 && (!isLegacyProfile(profiles) || profiles.kernel_cards?.some(c => c.enabled !== false))) return 0;
-  return m;
+  return normalizeDefaultAclMode(profiles?.default_acl_mode) === 0 ? 0 : m;
 }
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-const LEGACY_DEVICE_FIELDS = ['type', 'engine', 'cardType', 'kind', 'ports', 'udp', 'custom_ports', 'quic_block', 'legacy_udp_port_coupling', 'ingress_mode'];
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
 const systemIds = ['remaining', 'remaining_xray', 'default_kernel', '__default__', '__main__', '__blacklist__', '__ondemand_direct__', '__group__'];
-const gateKeys = ['ingress_mode', 'ports', 'custom_ports', 'udp', 'quic_block', 'legacy_udp_port_coupling'];
+const gateKeys = ['ingress_mode', 'ports', 'custom_ports', 'udp', 'quic_block'];
 const treeKeys = ['rules', 'default_target', 'outbound_order', 'global_ack', 'global_ack_digest'];
-const deviceKeys = ['id', 'enabled', 'match_mode', 'ipv6_mode'];
-const deviceText = ['name', 'icon', 'ip', 'mac', 'mac_hint'];
-const v2DeviceRequired = ['id', 'enabled', 'mode', 'outbound_policy', 'members', 'port_slot', 'gate', ...treeKeys];
+const v2DeviceRequired = ['id', 'enabled', 'mode', 'members', 'port_slot', 'gate', ...treeKeys];
 const v2DeviceOptional = ['name', 'icon'];
 const v2MemberRequired = ['id', 'enabled', 'match_mode', 'ipv6_mode'];
 const v2MemberOptional = ['label', 'ip', 'mac', 'mac_hint'];
@@ -1364,7 +1321,7 @@ const natural = value => Number.isSafeInteger(value) && value >= 0;
 
 // Validate persisted shapes without calling any factory first. The same
 // condition/target checks protect physical-rule previews during editing.
-function profileValidator(legacy) {
+function profileValidator() {
   const issues = [];
   const ids = new Set();
   const slots = new Set();
@@ -1416,8 +1373,8 @@ function profileValidator(legacy) {
       return;
     }
     if (!node) return;
-    check(t, path, ctx, 'node_id', id => (legacy && id === '' && nonEmpty(t.identity)) ||
-      (isText(id) && positiveId.test(id)), 'invalid_target', '节点编号必须为无前导零的正整数字符串');
+    check(t, path, ctx, 'node_id', id => isText(id) && positiveId.test(id),
+      'invalid_target', '节点编号必须为无前导零的正整数字符串');
     check(t, path, ctx, 'identity', isText);
     check(t, path, ctx, 'label_snapshot', isText);
     if (!own(t, 'node_id') && !nonEmpty(t.identity)) fail(path, 'invalid_target', '缺少节点编号或稳定身份', ctx);
@@ -1431,10 +1388,9 @@ function profileValidator(legacy) {
   }
   function checkNodeGroup(g, path) {
     const ctx = typeof g?.id === 'string' ? { group_id: g.id } : {};
-    if (!fields(g, path, ctx, ['id', 'enabled', 'strategy', 'source_mode'],
+    if (!fields(g, path, ctx, ['id', 'strategy', 'source_mode'],
       ['name', 'members', 'pinned_members', 'selected_member', 'selector', 'probe', 'fallback_mode', 'fallback_target'])) return;
     checkId(g, path, ctx);
-    check(g, path, ctx, 'enabled', boolean);
     check(g, path, ctx, 'name', isText);
     choice(g, path, ctx, 'strategy', GROUP_STRATEGIES.map(s => s.value));
     choice(g, path, ctx, 'source_mode', ['manual', 'dynamic']);
@@ -1469,9 +1425,8 @@ function profileValidator(legacy) {
   }
   function checkRule(r, path, parent = {}) {
     const ctx = typeof r?.id === 'string' ? { ...parent, rule_id: r.id } : parent;
-    const required = ['id', 'enabled', 'match_type', 'network', 'target'];
-    if (!legacy) required.push('port');
-    if (!fields(r, path, ctx, required, ['name', 'preset_id', 'custom_domains', 'custom_ips', 'protocol', 'port'])) return;
+    const required = ['id', 'enabled', 'match_type', 'network', 'target', 'port'];
+    if (!fields(r, path, ctx, required, ['name', 'preset_id', 'custom_domains', 'custom_ips', 'protocol'])) return;
     checkId(r, path, ctx);
     check(r, path, ctx, 'enabled', boolean);
     check(r, path, ctx, 'name', isText);
@@ -1509,13 +1464,13 @@ function profileValidator(legacy) {
     });
     array(obj, path, ctx, 'rules', (rule, at) => checkRule(rule, at, ctx));
   }
-  function gate(g, path, ctx, flat = false) {
-    if (!flat && !fields(g, path, ctx, legacy ? ['ingress_mode', 'ports', 'udp', 'quic_block'] : gateKeys, gateKeys)) return;
-    if (!flat) choice(g, path, ctx, 'ingress_mode', INGRESS_MODES.map(m => m.value));
+  function gate(g, path, ctx) {
+    if (!fields(g, path, ctx, gateKeys, [])) return;
+    choice(g, path, ctx, 'ingress_mode', INGRESS_MODES.map(m => m.value));
     choice(g, path, ctx, 'ports', PORT_PRESETS.map(p => p.value));
-    for (const key of ['udp', 'quic_block', 'legacy_udp_port_coupling']) check(g, path, ctx, key, boolean);
+    for (const key of ['udp', 'quic_block']) check(g, path, ctx, key, boolean);
     check(g, path, ctx, 'custom_ports', isText);
-    if (g.ports === 'custom' && (legacy || own(g, 'custom_ports')) && (g.custom_ports == null || isText(g.custom_ports))) {
+    if (g.ports === 'custom' && own(g, 'custom_ports') && (g.custom_ports == null || isText(g.custom_ports))) {
       const v = validatePortExpr(g.custom_ports, { required: true, maxSlots: 15 });
       if (!v.ok) fail(path + '.custom_ports', 'invalid_port', v.reason, ctx);
     }
@@ -1540,49 +1495,15 @@ function profileValidator(legacy) {
     check(m, path, ctx, 'mac', value => isText(value) &&
       ((m.match_mode === 'ip' && value === '') || isValidMac(value)), 'invalid_mac', '需要有效的单播 MAC 地址');
   }
-  function device(c, path, group) {
+  function device(c, path) {
     const ctx = typeof c?.id === 'string' ? { device_id: c.id } : {};
-    if (!legacy) {
-      if (!fields(c, path, ctx, v2DeviceRequired, v2DeviceOptional)) return;
-      checkId(c, path, ctx);
-      check(c, path, ctx, 'enabled', boolean);
-      for (const key of ['name', 'icon']) check(c, path, ctx, key, isText);
-      choice(c, path, ctx, 'mode', DEVICE_MODES.map(m => m.value));
-      choice(c, path, ctx, 'outbound_policy', ['pin_main', 'follow_shunt']);
-      const seenMembers = new Set();
-      array(c, path, ctx, 'members', (member, at) => checkMember(member, at, ctx, seenMembers));
-      if (own(c, 'port_slot') && c.port_slot !== null) {
-        if (!Number.isInteger(c.port_slot) || c.port_slot < 3341 || c.port_slot > 3399) {
-          fail(path + '.port_slot', 'invalid_slot', '槽位必须为空或 3341–3399 的整数', ctx);
-        } else if (slots.has(c.port_slot)) fail(path + '.port_slot', 'duplicate_slot', '入口槽位重复', ctx);
-        else slots.add(c.port_slot);
-      }
-      if (own(c, 'gate')) gate(c.gate, path + '.gate', ctx);
-      tree(c, path, ctx);
-      return;
-    }
-    const flat = group === 'kernel_cards';
-    const required = [...deviceKeys];
-    if (group !== 'xray_cards') required.push('mode', 'outbound_policy');
-    if (flat) required.push('ports', 'udp', 'quic_block');
-    else required.push('gate', ...(legacy ? ['rules', 'default_target'] : ['port_slot', ...treeKeys]));
-    const extra = flat ? ['custom_ports', 'legacy_udp_port_coupling'] : ['port_slot', ...treeKeys];
-    if (!fields(c, path, ctx, required, [...deviceText, ...extra])) return;
+    if (!fields(c, path, ctx, v2DeviceRequired, v2DeviceOptional)) return;
     checkId(c, path, ctx);
     check(c, path, ctx, 'enabled', boolean);
-    for (const key of ['name', 'icon', 'mac_hint']) check(c, path, ctx, key, isText);
+    for (const key of ['name', 'icon']) check(c, path, ctx, key, isText);
     choice(c, path, ctx, 'mode', DEVICE_MODES.map(m => m.value));
-    choice(c, path, ctx, 'outbound_policy', ['pin_main', 'follow_shunt']);
-    choice(c, path, ctx, 'match_mode', ['ip', 'mac', 'ip_mac']);
-    choice(c, path, ctx, 'ipv6_mode', c.match_mode === 'ip' ? ['skip'] : c.match_mode === 'mac' ? ['mac'] : ['mac', 'skip']);
-    if (c.match_mode !== 'mac' && !own(c, 'ip')) fail(path + '.ip', 'required', '缺少匹配 IP', ctx);
-    if (c.match_mode !== 'ip' && !own(c, 'mac')) fail(path + '.mac', 'required', '缺少匹配 MAC', ctx);
-    check(c, path, ctx, 'ip', value => isText(value) &&
-      ((c.match_mode === 'mac' && value === '') || (c.match_mode === 'ip_mac' ? isValidIpv4(value) : isValidIpv4OrCidr(value))),
-      'invalid_ip', c.match_mode === 'ip_mac' ? '联合匹配需要单个 IPv4 地址' : 'IPv4 地址或网段无效');
-    check(c, path, ctx, 'mac', value => isText(value) &&
-      ((c.match_mode === 'ip' && value === '') || isValidMac(value)), 'invalid_mac', '需要有效的单播 MAC 地址');
-    if (flat) return gate(c, path, ctx, true);
+    const seenMembers = new Set();
+    array(c, path, ctx, 'members', (member, at) => checkMember(member, at, ctx, seenMembers));
     if (own(c, 'port_slot') && c.port_slot !== null) {
       if (!Number.isInteger(c.port_slot) || c.port_slot < 3341 || c.port_slot > 3399) {
         fail(path + '.port_slot', 'invalid_slot', '槽位必须为空或 3341–3399 的整数', ctx);
@@ -1593,13 +1514,11 @@ function profileValidator(legacy) {
     tree(c, path, ctx);
   }
   function document(raw) {
-    const groups = legacy ? ['kernel_cards', 'xray_cards'] : ['devices'];
-    const required = ['version', 'blacklist_policy', 'default_acl_mode', 'default_gate', ...groups, 'remaining_xray'];
-    if (!legacy) required.push('rev', 'updated_at');
-    if (!fields(raw, '', {}, required, ['rev', 'updated_at', 'migration_meta', ...(legacy ? ['ingress_mode'] : ['node_groups', 'main_target'])])) return;
-    check(raw, '', {}, 'version', v => v === (legacy ? 1 : SCHEMA_VERSION), 'unsupported_version', '不支持的配置版本');
+    const required = ['version', 'rev', 'updated_at', 'default_acl_mode', 'default_gate', 'devices', 'remaining_xray'];
+    if (!fields(raw, '', {}, required, ['node_groups', 'main_target'])) return;
+    check(raw, '', {}, 'version', v => v === SCHEMA_VERSION, 'unsupported_version', '不支持的配置版本');
     for (const key of ['rev', 'updated_at']) check(raw, '', {}, key, natural, 'type', '必须为非负安全整数');
-    if (!legacy && own(raw, 'main_target') && raw.main_target !== null) {
+    if (own(raw, 'main_target') && raw.main_target !== null) {
       const mt = raw.main_target;
       const isGrp = mt?.kind === 'group';
       if (fields(mt, 'main_target', {}, isGrp ? ['kind', 'group_id'] : ['kind'], isGrp ? ['label_snapshot'] : [])) {
@@ -1610,24 +1529,12 @@ function profileValidator(legacy) {
         }
       }
     }
-    if (!legacy) array(raw, '', {}, 'node_groups', (g, path) => checkNodeGroup(g, path));
-    choice(raw, '', {}, 'default_acl_mode', legacy ? [0, '0', 'follow'] : [0, 'follow']);
-    choice(raw, '', {}, 'blacklist_policy', ['after_user_rules', 'legacy_before_user_rules']);
-    // Retired v1 hint. Required nested gates remain authoritative.
-    if (legacy) choice(raw, '', {}, 'ingress_mode',
-      ['chnroute', 'on_demand', 'ondemand', 'gfwlist', 'all', 'global', '1', '2', '5', 1, 2, 5]);
-    const meta = raw.migration_meta;
-    if (own(raw, 'migration_meta') && meta !== null && fields(meta, 'migration_meta', {}, [], ['legacy_source_digest'])) {
-      check(meta, 'migration_meta', {}, 'legacy_source_digest', isText);
-      if (isText(meta.legacy_source_digest) && !nonEmpty(meta.legacy_source_digest)) {
-        fail('migration_meta.legacy_source_digest', 'required', '来源摘要不能为空');
-      }
-    }
+    array(raw, '', {}, 'node_groups', (g, path) => checkNodeGroup(g, path));
+    choice(raw, '', {}, 'default_acl_mode', [0, 'follow']);
     if (own(raw, 'default_gate')) gate(raw.default_gate, 'default_gate', {});
-    for (const group of groups) array(raw, '', {}, group, (card, path) => device(card, path, group));
+    array(raw, '', {}, 'devices', (card, path) => device(card, path));
     const rem = raw.remaining_xray;
-    if (own(raw, 'remaining_xray') &&
-        fields(rem, 'remaining_xray', {}, legacy ? ['rules', 'default_target'] : treeKeys, treeKeys)) {
+    if (own(raw, 'remaining_xray') && fields(rem, 'remaining_xray', {}, treeKeys, [])) {
       tree(rem, 'remaining_xray', {});
     }
   }
@@ -1635,21 +1542,13 @@ function profileValidator(legacy) {
 }
 
 function ruleShapeError(rule) {
-  const validator = profileValidator(false);
+  const validator = profileValidator();
   validator.checkRule(rule, 'rule');
   return validator.issues[0]?.message || '';
 }
 
-function isLegacyProfile(raw) {
-  return raw?.version === 1;
-}
-
-function unifiedProfile(raw) {
-  return isLegacyProfile(raw) ? normalizeProfiles(raw) : raw;
-}
-
 export function validateProfileStructure(raw) {
-  const { document, issues } = profileValidator(isLegacyProfile(raw));
+  const { document, issues } = profileValidator();
   document(raw);
   return { ok: issues.length === 0, issues, errors: issues.map(e => e.path + ' ' + e.message) };
 }
@@ -1676,41 +1575,17 @@ function normalizeRuleTree(card = {}) {
   };
 }
 
-function migrateKernelCard(raw) {
-  const { ports = 'common', custom_ports = '', udp = false, quic_block = true,
-    legacy_udp_port_coupling = false, mode = 0, outbound_policy = 'follow_shunt', ...device } = raw;
-  // v1's kernel mode 7 used the mainland bypass gate. It had no dedicated
-  // inbound or rule tree. Preserve its existing destination policy instead.
-  return createDevice({
-    ...device, mode: mode === 7 ? 2 : mode,
-    outbound_policy: mode === 0 ? 'pin_main' : outbound_policy,
-    gate: { ports, custom_ports, udp, quic_block, legacy_udp_port_coupling },
-  });
-}
-
 export function normalizeProfiles(raw) {
   if (Number.isSafeInteger(raw?.version) && raw.version > SCHEMA_VERSION) {
     return { ...JSON.parse(JSON.stringify(raw)), __futureSchema: true };
   }
   requireProfile(raw);
-  const legacy = isLegacyProfile(raw);
-  const ingress_mode = normalizeIngressMode(raw.ingress_mode);
-  const devices = legacy
-    ? [
-        ...(raw.kernel_cards || []).map(migrateKernelCard),
-        ...(raw.xray_cards || []).map(c => createDevice({
-          ...c, ...normalizeRuleTree(c), mode: 7, gate: { ingress_mode, ...c.gate },
-        })),
-      ]
-    : (raw.devices || []).map(c => createDevice({ ...c, ...normalizeRuleTree(c) }));
+  const devices = (raw.devices || []).map(c => createDevice({ ...c, ...normalizeRuleTree(c) }));
   return requireProfile({
     version: SCHEMA_VERSION,
     rev: raw.rev ?? 1,
     updated_at: raw.updated_at ?? 0,
-    blacklist_policy: raw.blacklist_policy === 'legacy_before_user_rules' ? 'legacy_before_user_rules' : 'after_user_rules',
-    migration_meta: raw.migration_meta ? { ...raw.migration_meta } : null,
-    default_gate: createDefaultGate({ ingress_mode, ...raw.default_gate }),
-    // Only v1 ignored a direct default when all kernel cards were absent or paused.
+    default_gate: createDefaultGate({ ...raw.default_gate }),
     default_acl_mode: resolveDefaultKernelMode(raw) === 0 ? 0 : 'follow',
     devices,
     remaining_xray: normalizeRuleTree(raw.remaining_xray),
@@ -1954,7 +1829,7 @@ function probeMemberAgainstPrior(s, priorScopes) {
 // Two-phase per-card analysis: siblings in the same policy card share one subchain and never conflict with each other.
 export function analyzeCardConflicts(profiles, { proxyIpv6 = false, mainMode = 7 } = {}) {
   const result = new Map(); // cardId -> ConflictReport (with memberConflicts map)
-  const activeCards = (unifiedProfile(profiles)?.devices || []).filter(c => isDeviceActive(c, mainMode));
+  const activeCards = (profiles?.devices || []).filter(c => isDeviceActive(c, mainMode));
   const priorScopes = [];
 
   for (const card of activeCards) {
@@ -2072,7 +1947,7 @@ export function globalRiskKey(profiles, card, gate, ctx) {
       r.match_type === 'custom' ? [r.custom_domains, r.custom_ips] : null,
   ]);
   return previewToken('global', [id, scope, rules, gate, targetToKey(card.default_target),
-    profiles.blacklist_policy, profiles.default_acl_mode, planContextKey(ctx)]);
+    profiles.default_acl_mode, planContextKey(ctx)]);
 }
 
 export function globalAcknowledged(profiles, card, gate, ctx) {
@@ -2486,7 +2361,6 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
     }
     return { issues, errors: issues, warnings: [], infos: [], quota: {}, conflicts: new Map() };
   }
-  profiles = unifiedProfile(profiles);
   const conflicts = analyzeCardConflicts(profiles, { proxyIpv6: proxyIpv6 && capabilities?.xtMacV6 !== false, mainMode });
   const active = profiles.devices.filter(c => isDeviceActive(c, mainMode));
   const kCards = active.filter(c => c.mode !== 7);
@@ -2637,13 +2511,13 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
     const evalRes = evaluateGroupMembers(grp, allLiveNodes, { capabilities, limits: lim, sourceNodes: source });
     if (evalRes.regexError) {
       push({
-        severity: isRef && grp.enabled !== false ? 'error' : 'warn',
+        severity: isRef ? 'error' : 'warn',
         category: 'group',
         title: `节点分组【${grp.name || grp.id}】正则无效`,
         detail: evalRes.regexError,
       });
     }
-    if (isRef && grp.enabled !== false) {
+    if (isRef) {
       if (grp.strategy === 'manual') {
         const picked = evalRes.selectedMember?.node || evalRes.validMembers[0]?.node;
         if (picked) countTarget(picked);
@@ -2928,12 +2802,12 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   };
   for (const c of cards) collectTreeGroups(c.rules, c.default_target, c.gate?.ingress_mode);
   const remainingModePre = resolveDefaultKernelMode(profiles, mainMode);
-  if (shunt && (remainingModePre !== 0 || active.some(followsRemaining))) {
+  if (shunt && remainingModePre !== 0) {
     collectTreeGroups(profiles.remaining_xray.rules, profiles.remaining_xray.default_target, profiles.default_gate?.ingress_mode);
   }
 
   for (const g of nodeGroups) {
-    if (g.enabled === false || !referencedGroupIds.has(g.id)) continue;
+    if (!referencedGroupIds.has(g.id)) continue;
     const ev = evaluateGroupMembers(g, allLiveNodes, { capabilities, limits, sourceNodes });
     if (!ev.validMembers.length) continue;
     const tags = ev.validMembers.map(m => m.tag);
@@ -2963,10 +2837,9 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const dual = c => v6 && capabilities?.xtMacV6 !== false &&
     (c.members || []).some(m => m.enabled !== false && m.ipv6_mode === 'mac' && isValidMac(m.mac));
   const v4Capable = c => (c.members || []).some(m => m.enabled !== false && (m.match_mode === 'ip' || capabilities?.xtMacV4 !== false));
-  const pins = active.filter(c => c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'pin_main');
-  const shared = active.filter(followsRemaining);
-  const shared6 = v6 && (!!remainingMode || shared.some(dual));
-  const hasShared = shunt && Boolean(remainingMode || shared.length);
+  const pins = active.filter(c => c.mode !== 0 && c.mode !== 7);
+  const shared6 = v6 && Boolean(remainingMode);
+  const hasShared = shunt && Boolean(remainingMode);
   // B06 ordinary cores open UDP only when an effective forwarding gate
   // needs it. Shunt listeners already serve both protocols independently.
   const forwarded = active.filter(c => c.mode !== 0 && c.mode !== 7);
@@ -2988,7 +2861,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const fixed = new Set();
   const route = [];
   let needsDat = false;
-  const gate = g => [getGatePortsExpr(g), g.udp, g.quic_block, Boolean(g.legacy_udp_port_coupling)];
+  const gate = g => [getGatePortsExpr(g), g.udp, g.quic_block];
   const match = c => [c.id, (c.members || []).filter(m => m.enabled !== false).map(m => [
     m.match_mode, m.match_mode === 'mac' ? '' : m.ip, m.match_mode === 'ip' ? '' : m.mac,
     Boolean(v6 && capabilities?.xtMacV6 !== false && m.ipv6_mode === 'mac' && isValidMac(m.mac)),
@@ -2997,7 +2870,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     v6, v6 && capabilities?.xtMacV6 !== false, capabilities?.xtMacV4 === false,
     active.map(c => [
       match(c), c.mode, assigned.get(c.id), c.mode !== 0 && gate(c.gate),
-      c.mode === 7 ? c.gate.ingress_mode : shunt && c.mode !== 0 && c.outbound_policy,
+      c.mode === 7 ? c.gate.ingress_mode : shunt && c.mode !== 0 && 'pin_main',
     ]),
     remainingMode, remainingMode && gate(profiles.default_gate), shunt && remainingMode && profiles.default_gate.ingress_mode,
   ];
@@ -3053,7 +2926,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const pool6 = (shunt && remainingMode && profiles.default_gate.ingress_mode === 'on_demand' && v6) ||
     cards.some(c => c.gate.ingress_mode === 'on_demand' && dual(c));
   if (usesXray) {
-    route.push(profiles.blacklist_policy, mainTag);
+    route.push(mainTag);
     const compile = (id, rules, def, ingress, hasGate, tree6) => {
       const ondemand = ingress === 'on_demand';
       const physical = [];
@@ -3146,8 +3019,8 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     return { ...diag, errors, ok: false, planId: uid('plan'), tier: 0, tierLabel: '无法生成应用计划',
       needsRestart: false, mayInterruptConnections: false, affectedDevices: [], changedRuleCount: 0, hasAnyDiff: false };
   }
-  const base = unifiedProfile(runningProfiles);
-  const next = unifiedProfile(draftProfiles);
+  const base = runningProfiles;
+  const next = draftProfiles;
 
   const affectedDevices = [];
   let changedRuleCount = 0;
@@ -3272,9 +3145,6 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
         } else {
           changes.push(active && card.mode !== 0 ? '更新端口 / UDP / QUIC 门闸' : '保留未启用的门闸设置');
         }
-      }
-      if (prev.outbound_policy !== card.outbound_policy) {
-        changes.push('普通模式出口改为' + (card.outbound_policy === 'pin_main' ? '固定主节点' : '跟随剩余主机'));
       }
       if (targetToKey(prev.default_target) !== targetToKey(card.default_target)) {
         changes.push('兜底出站改为 ' + targetLabelShort(card.default_target, draft));
@@ -3465,11 +3335,10 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
 
 // ==================== Reference Back-Query ====================
 
-// The device tree and its saved fallback can both be dormant. A kernel
-// follower still consumes remaining_xray even when the default gate is direct.
+// The device tree and remaining_xray can both be dormant. When default_acl_mode is 0 (direct),
+// remaining_xray is never active.
 function referenceTrees(profiles, mainMode) {
-  const remaining = mainMode === 7 &&
-    (resolveDefaultKernelMode(profiles, mainMode) !== 0 || profiles.devices.some(followsRemaining));
+  const remaining = mainMode === 7 && resolveDefaultKernelMode(profiles, mainMode) !== 0;
   return [
     ...profiles.devices.map(card => ({
       cardId: card.id, cardName: cardDisplayName(card), cardType: 'device', card,
@@ -3486,8 +3355,7 @@ function referenceTrees(profiles, mainMode) {
 function visitReferences(profiles, mainMode, visit, includeKernel = false) {
   for (const { card, cardId, cardName, cardType, active, gate } of referenceTrees(profiles, mainMode)) {
     const scope = { cardId, cardName, cardType };
-    if (includeKernel && cardType === 'device' && isDeviceActive(card, mainMode) && card.mode !== 0 &&
-        card.mode !== 7 && (mainMode !== 7 || !followsRemaining(card))) {
+    if (includeKernel && cardType === 'device' && isDeviceActive(card, mainMode) && card.mode !== 0 && card.mode !== 7) {
       visit({ kind: 'main' }, { ...scope, ruleId: '__main__', ruleName: '设备主节点', role: 'default', active: true });
     }
     for (const rule of card.rules) {
@@ -3586,7 +3454,7 @@ export function referenceChoices(profiles, nodes, currentNode, presets, mainMode
 export function queryEntityReferences(profiles, { kind, id, identity = '', unresolved = false, missingMain = false }, nodes, currentNode = null, mainMode = 7, sourceNodes = []) {
   if (!profiles) return [];
   const hits = [];
-  const p = unifiedProfile(profiles);
+  const p = profiles;
   const nodeGroups = getNodeGroups(p);
   const nodeMatches = (targetObj, resolvedObj) => {
     const node = resolvedObj.node;
@@ -3793,7 +3661,6 @@ function traceListEvidence(query, domain, destIp, family) {
 // The preview never invents DNS, DAT or ipset evidence. A hypothetical
 // branch is labelled conditional even if its Xray decision is unambiguous.
 export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false, capabilities, presets = [], customPresets = [], sourceNodes = [], nodes, currentNode = null } = {}) {
-  profiles = unifiedProfile(profiles);
   const family = query.family === 'ipv6' ? 'ipv6' : 'ipv4';
   const srcIp = String(query.ip || '').trim();
   const srcMac = String(query.mac || '').trim().toUpperCase();
@@ -3902,7 +3769,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
 
   const quic = network === 'udp' && port === 443 && gate.quic_block;
   if (network === 'udp' && !gate.udp && !quic) return direct('UDP 未代理');
-  if (!quic && (network === 'tcp' || gate.legacy_udp_port_coupling) && !portMatchesExpr(port, getGatePortsExpr(gate))) {
+  if (!quic && network === 'tcp' && !portMatchesExpr(port, getGatePortsExpr(gate))) {
     return direct(network.toUpperCase() + ' 端口未纳入');
   }
   if (!domain && !destIp && !protocol) return unknown('请提供目标域名、目标 IP 或嗅探协议');
@@ -3964,30 +3831,19 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
   }
   if (evidence.white === null) assume('Xray 用户白名单证据不完整，若命中则直连。');
   if (member('black_list')) step('内核黑名单集合可由 DNS 回填，Xray 仍需独立判断');
-  if (mode !== 7 && !followsRemaining(selected)) {
+  if (mode !== 7) {
     step('固定主节点，经 direct-main-in 绕过设备规则树');
     return finish(labelFor({ kind: 'main' }));
   }
 
-  const target = mode === 7 && selected ? selected : profiles.remaining_xray;
-  if (mode !== 7) {
-    cardType = 'xray';
-    cardId = 'remaining_xray';
-    step('跟随剩余主机，仅执行其规则树');
-  }
+  const target = selected || profiles.remaining_xray;
   const implicitDirect = normalizeIngressMode(target.gate?.ingress_mode || profiles.default_gate.ingress_mode) === 'on_demand';
-  const legacy = profiles.blacklist_policy === 'legacy_before_user_rules';
   const checkBlacklist = () => {
     if (evidence.black === null) assume('Xray 用户黑名单证据不完整，以下按未命中推演。若命中则走主节点。');
     if (!evidence.black) return null;
     step('命中 Xray 用户黑名单' + evidence.black + '，走主节点', '__blacklist__');
     return finish(labelFor({ kind: 'main' }), '__blacklist__');
   };
-  if (legacy) {
-    step('旧版黑名单优先，先检查 Xray 用户黑名单');
-    const forced = checkBlacklist();
-    if (forced) return forced;
-  }
 
   // Candidate membership does not alter rule order. A protocol or port-only
   // rule can win even when a different card or later rule admitted the packet.
@@ -4006,10 +3862,8 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
     step('若已进入 Xray，按顺序匹配【' + rule.name + '】→ ' + label, rule.id);
     return finish(label, rule.id);
   }
-  if (!legacy) {
-    const forced = checkBlacklist();
-    if (forced) return forced;
-  }
+  const forced = checkBlacklist();
+  if (forced) return forced;
   if (implicitDirect) {
     step('剩余流量由 Xray 隐式直连', '__ondemand_direct__');
     return finish(ingress === 'on_demand' && !candidateKnown ? '未引流则内核直连，进入 Xray 后兜底直连' : 'Xray 兜底直连', '__ondemand_direct__');

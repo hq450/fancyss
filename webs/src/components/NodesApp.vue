@@ -51,14 +51,12 @@ const {
   nodeDisplayIndexMap,
   nodeReferenceMap,
   statusBanner,
-  pendingGroupDraft,
   showBanner,
   syncNodesHost,
   ensureCatalogReady,
   commitProfilesImmediate,
   overrideGroup,
   probeGroups,
-  consumePendingGroupDraft,
   openAddNodeModal,
   openEditNodeModal,
   openQrModal,
@@ -217,18 +215,6 @@ onBeforeUnmount(() => {
   if (detach) detach();
 });
 
-watch(
-  pendingGroupDraft,
-  async (draft) => {
-    if (!draft) return;
-    const consumed = consumePendingGroupDraft();
-    if (!consumed) return;
-    if (!catalogReady.value) await ensureCatalogReady();
-    groupModal.value = { open: true, group: consumed };
-  },
-  { immediate: true }
-);
-
 function handleDocClick(e) {
   if (showLatencyMenu.value && !e.target?.closest?.('.fss-lat-menu-wrap')) {
     showLatencyMenu.value = false;
@@ -238,18 +224,15 @@ function handleDocClick(e) {
 const host = computed(() => props.bridge?.nodesHost || null);
 
 function handleAddNode() {
-  if (host.value?.getNodeEditorData) openAddNodeModal();
-  else host.value?.addNode?.();
+  openAddNodeModal();
 }
 
 function handleEditNode(id) {
-  if (host.value?.getNodeEditorData) openEditNodeModal(id);
-  else host.value?.editNode?.(id);
+  openEditNodeModal(id);
 }
 
 function handleOpenQr(id) {
-  if (host.value?.getNodeQrData) openQrModal(id);
-  else host.value?.openQr?.(id);
+  openQrModal(id);
 }
 
 const rawState = computed(() => {
@@ -376,7 +359,7 @@ const evaluatedVNodes = computed(() => {
     const isManual = group.strategy === 'manual';
     const balTag = `bal_${group.id}`;
     const liveBalInfo = !isManual ? (balMap[balTag] || null) : null;
-    const isReferenced = group.enabled !== false && (activeUsages.length > 0 || Boolean(liveBalInfo));
+    const isReferenced = activeUsages.length > 0 || Boolean(liveBalInfo);
     const balInfo = liveBalInfo;
     const overrideTag = balInfo?.override_target || '';
     const principleTags = Array.isArray(balInfo?.principle_targets) ? balInfo.principle_targets : [];
@@ -416,7 +399,7 @@ const evaluatedVNodes = computed(() => {
     });
 
     const activeMember = activeTag ? (memberRows.find((m) => m.tag === activeTag) || null) : null;
-    const activeInRuntime = Boolean(balInfo) && group.enabled !== false && !isManual && evalRes.validMembers.length > 1;
+    const activeInRuntime = Boolean(balInfo) && !isManual && evalRes.validMembers.length > 1;
     const strategy = getGroupStrategyInfo(group.strategy);
 
     // Card summary RTT: prefer active member's RTT; fallback to lowest member RTT
@@ -593,10 +576,6 @@ function focusVNode(gid) {
 
 function onVNodeCardClick(item) {
   if (batchMode.value) return;
-  if (item.group.enabled === false) {
-    showBanner('warn', `虚拟节点「${item.group.name}」已暂停，请先恢复启用再选为主出口。`);
-    return;
-  }
   if (!item.evalRes.validMembers.length) {
     showBanner('warn', `虚拟节点「${item.group.name}」暂无可用成员节点，请先添加成员。`);
     return;
@@ -675,18 +654,6 @@ async function selectManualVNodeMember(item, member) {
     identity: String(member.identity || ''),
     label_snapshot: String(member.label || ''),
   };
-  await commitProfilesImmediate();
-}
-
-async function toggleVNodeEnabled(item) {
-  if (saving.value || isReadOnlyBlocked.value) return;
-  const nextEnabled = item.group.enabled === false;
-  if (!nextEnabled && item.activeUsages.length > 0) {
-    const names = item.activeUsages.slice(0, 3).map((u) => u.label).join('、');
-    showBanner('warn', `虚拟节点「${item.group.name}」正被引用（${names}），请先调整出口后再暂停。`);
-    return;
-  }
-  item.group.enabled = nextEnabled;
   await commitProfilesImmediate();
 }
 
@@ -1548,8 +1515,7 @@ const finishTimeText = computed(() => {
                 'is-running': rawState.enabled && appliedMainGroupId === item.group.id && pendingMainGroupId !== '',
                 'is-selected': pendingMainGroupId === item.group.id && (!rawState.enabled || appliedMainGroupId !== item.group.id),
                 'is-expanded': expandedVNodeId === item.group.id,
-                'is-paused': item.group.enabled === false,
-                'is-error': item.group.enabled !== false && item.evalRes.validMembers.length === 0,
+                'is-error': item.evalRes.validMembers.length === 0,
               }"
               @click="onVNodeCardClick(item)"
             >
@@ -1578,7 +1544,6 @@ const finishTimeText = computed(() => {
                   <span class="fss-vnode-cnt fss-mono">
                     {{ item.group.source_mode === 'dynamic' ? `动态·${item.evalRes.validMembers.length}` : `${item.evalRes.validMembers.length}节点` }}
                   </span>
-                  <span v-if="item.group.enabled === false" class="fss-vnode-pause-tag">暂停</span>
                 </div>
 
                 <div class="fss-nc-right" @click.stop>
@@ -1663,7 +1628,7 @@ const finishTimeText = computed(() => {
                     </div>
                   </td>
                   <td v-if="!hideServer" class="col-srv" :title="item.activeMember ? item.activeMember.label : ''">
-                    {{ item.activeMember ? item.activeMember.label : (item.group.enabled === false ? '已暂停' : '暂无可用成员') }}
+                    {{ item.activeMember ? item.activeMember.label : '暂无可用成员' }}
                   </td>
                   <td class="col-proto">
                     <span class="fss-vnode-pill" :class="`is-st-${item.group.strategy}`">{{ item.strategy.label }}</span>
@@ -1733,15 +1698,6 @@ const finishTimeText = computed(() => {
                 <button type="button" class="fss-btn fss-btn--xs" @click="openEditGroup(expandedVNodeItem.group)">
                   <FssIcon name="edit" size="xs" />
                   <span>策略设置</span>
-                </button>
-                <button
-                  v-if="expandedVNodeItem.group.enabled === false"
-                  type="button"
-                  class="fss-btn fss-btn--xs"
-                  :disabled="saving"
-                  @click="toggleVNodeEnabled(expandedVNodeItem)"
-                >
-                  恢复启用
                 </button>
                 <button type="button" class="fss-btn fss-btn--xs" :disabled="saving" @click="duplicateVNode(expandedVNodeItem)">复制</button>
                 <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" :disabled="saving" @click="deleteVNode(expandedVNodeItem)">删除</button>
@@ -2452,7 +2408,6 @@ const finishTimeText = computed(() => {
   border-color: var(--fss-purple);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--fss-purple) 45%, transparent);
 }
-.fss-nc-card.is-vnode.is-paused { opacity: 0.62; }
 
 .fss-nc-card.fss-vnode-ghost {
   flex-direction: row;
@@ -2546,10 +2501,6 @@ const finishTimeText = computed(() => {
   border-color: var(--fss-direct-border); background: var(--fss-direct-soft); color: var(--fss-direct-text);
 }
 .fss-vnode-cnt { font-size: 10px; color: var(--fss-text-3); white-space: nowrap; flex: none; }
-.fss-vnode-pause-tag {
-  padding: 0 4px; border-radius: 3px; font-size: 9.5px;
-  border: 1px solid var(--fss-warn-border); background: var(--fss-warn-soft); color: var(--fss-warn-text);
-}
 
 .fss-ref-pill { padding: 0 4px; border-radius: 3px; font-size: 9.5px; font-weight: 700; line-height: 1.5; flex: none; }
 .fss-ref-pill.is-grp { background: var(--fss-purple-soft); color: var(--fss-purple); border: 1px solid var(--fss-purple-border); }

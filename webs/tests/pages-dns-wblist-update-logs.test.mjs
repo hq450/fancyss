@@ -285,9 +285,7 @@ test('AppShell.vue, Module_shadowsocks.asp, ss-shunt-page.js and NodesApp.vue wi
   for (const id of ['fss_dns_v2', 'fss_wblist_v2', 'fss_update_v2', 'fss_addons_v2', 'fss_logs_v2']) {
     assert(appShell.includes(`id="${id}"`), `AppShell.vue missing #${id}`);
   }
-  for (const fn of ['mountDns', 'mountWblist', 'mountUpdate', 'mountAddons', 'mountLogs']) {
-    assert(pageJs.includes(fn), `ss-shunt-page.js missing ${fn}`);
-  }
+  assert(pageJs.includes('mountAppShell'), 'ss-shunt-page.js missing mountAppShell');
   assert(nodesSrc.includes('scrollbar-width: none'), 'NodesApp scroll viewport should hide Firefox scrollbar');
   assert(nodesSrc.includes('::-webkit-scrollbar'), 'NodesApp scroll viewport should hide WebKit scrollbar');
   assert(!nodesSrc.includes('scrollbar-gutter: stable'), 'NodesApp scroll viewport should not reserve scrollbar gutter');

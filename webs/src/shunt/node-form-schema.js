@@ -544,6 +544,185 @@ export function computeProtocolWarnings(form, opts = {}) {
 // JSON & SOCKS5 / Hy2 FinalMask / XDRIVE helpers
 // ---------------------------------------------------------------------------
 
+const XRAY_JSON_TOKENS = /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+class NumericLiteral {
+  constructor(text) { this.text = text; }
+  toString() { return this.text; }
+}
+
+export function parseXrayJson(text) {
+  const parsed = JSON.parse(text);
+  const numbers = [];
+  const indexed = text.replace(XRAY_JSON_TOKENS, (token) => {
+    if (token[0] === '"') return token;
+    numbers.push(token);
+    return String(numbers.length - 1);
+  });
+  if (numbers.every((literal) => String(Number(literal)) === literal)) return parsed;
+  return JSON.parse(indexed, (_key, value) => {
+    if (typeof value !== 'number') return value;
+    const literal = numbers[value];
+    return String(Number(literal)) === literal ? Number(literal) : new NumericLiteral(literal);
+  });
+}
+
+export function formatXrayJson(value) {
+  const numbers = [];
+  let i = 0;
+  const encoded = JSON.stringify(value, (_key, item) => {
+    if (item instanceof NumericLiteral) { numbers.push(item.text); return 0; }
+    if (typeof item === 'number') numbers.push(String(item));
+    return item;
+  }, 2);
+  return encoded.replace(XRAY_JSON_TOKENS, (token) => (token[0] === '"' ? token : numbers[i++]));
+}
+
+function xdriveFilled(value) {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function xdriveValidHttpUrl(value) {
+  if (!xdriveFilled(value) || !/^https?:\/\/[^/?#\s]+/i.test(value) || /[\x00-\x1f\x7f]/.test(value)) return false;
+  try {
+    new URL(value.replace(/(\[[0-9a-f:.]+)%25[^\]]+\]/i, '$1]'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function xdriveValidConcurrency(value) {
+  return value == null || (typeof value === 'number' && Math.floor(value) === value && value >= 0 && value <= 32767);
+}
+
+function validateXdriveS3(storage) {
+  const s3 = storage.s3 || {};
+  const secrets = storage.secrets || [];
+  const endpoint = s3.endpoint;
+  if (!xdriveValidHttpUrl(endpoint) || /^https?:\/\/[^/?#]*@/i.test(endpoint) || /[?#\\]|%(?![\da-f]{2})/i.test(endpoint)) {
+    return 'S3 Endpoint 请填写 HTTP(S) 地址，去掉凭据、查询参数和片段。';
+  }
+  if (s3.region != null && (typeof s3.region !== 'string' || /[\x00-\x20\x7f/,]/.test(s3.region))) {
+    return 'S3 Region 不能含空格、逗号、斜杠或控制字符，可留空。';
+  }
+  if (!xdriveFilled(s3.bucket) || /^[.]{1,2}$|[\\/\x00-\x1f\x7f]/.test(s3.bucket)) {
+    return 'S3 Bucket 请填写桶名，不能包含路径分隔符。';
+  }
+  if (s3.pathStyle != null && typeof s3.pathStyle !== 'boolean') {
+    return 'S3 Path style 请选择 true、false 或默认值。';
+  }
+  if (s3.pathStyle === false) {
+    const host = endpoint.slice(endpoint.indexOf('//') + 2).split(/[/:]/)[0];
+    if (host.charAt(0) === '[' || (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split('.').every((n) => String(Number(n)) === n && Number(n) <= 255))) {
+      return 'S3 Endpoint 使用 IP 地址时，请将 Path style 设为 true 或默认值。';
+    }
+    if (/[^a-z0-9.-]|\.\.|^\.|\.$/.test(s3.bucket)) {
+      return 'Path style 为 false 时，Bucket 只能用小写字母、数字、短横线和点，点不能连续或位于首尾。';
+    }
+  }
+  const prefix = storage.remoteFolder;
+  if (!xdriveFilled(prefix) || /[\\\x00-\x1f\x7f]/.test(prefix) ||
+    prefix.replace(/\/$/, '').split('/').some((part) => !part || part === '.' || part === '..')) {
+    return 'S3 存储前缀请填写相对路径，如 fancyss/data，不能含空路径段、反斜杠、. 或 .. 段。';
+  }
+  if (!Array.isArray(secrets) || !xdriveFilled(secrets[0]) || /[ /,\t]/.test(secrets[0])) {
+    return '请填写 S3 Access Key ID，不能含空格、斜杠、逗号或制表符。';
+  }
+  if (!xdriveFilled(secrets[1])) return '请填写 S3 Secret Access Key。';
+  if (secrets.length > 3) return 'S3 凭据仅支持 Access Key ID、Secret Access Key 和选填的 Session Token。';
+  const labels = ['Access Key ID', 'Secret Access Key', 'Session Token'];
+  for (let i = 0; i < secrets.length; i++) {
+    if (typeof secrets[i] !== 'string' || /[\x00-\x08\x0a-\x1f\x7f]/.test(secrets[i])) {
+      return `S3 ${labels[i]} 必须是单行字符串，不能含非法控制字符。`;
+    }
+  }
+  return '';
+}
+
+function xdriveHasCaptureGroup(pattern) {
+  if (!xdriveFilled(pattern)) return false;
+  let depth = 0;
+  let capture = false;
+  const groups = pattern.replace(/\\Q[\s\S]*?(?:\\E|$)|\\[\s\S]|\[\^?\]?(?:\\[\s\S]|\[:\w+:\]|[^\]\\])*\]/g, '');
+  for (let i = 0; i < groups.length; i++) {
+    if (groups[i] === '(') {
+      depth++;
+      if (/^\(\?(?:[=!]|<[=!])/.test(groups.slice(i))) return false;
+      if (groups[i + 1] !== '?' || /^\(\?P?<\w+>/.test(groups.slice(i))) capture = true;
+    } else if (groups[i] === ')' && --depth < 0) {
+      return false;
+    }
+  }
+  return depth === 0 && capture;
+}
+
+function validateXdriveTemplate(storage) {
+  const tmpl = storage.template || {};
+  const auth = tmpl.auth || {};
+  const ops = ['put', 'get', 'delete', 'list'];
+  const secrets = storage.secrets == null ? [] : storage.secrets;
+  if (!Array.isArray(secrets) || secrets.some((v) => typeof v !== 'string')) return '模板 secrets 请使用字符串数组。';
+  for (let i = 0; i < ops.length; i++) {
+    const op = tmpl[ops[i]] || {};
+    const label = ops[i].toUpperCase();
+    const url = xdriveFilled(op.url) && op.url.replace(/\{(folder|secret(\d+)|name|prefix|data)\}/g, (_match, key, index) => {
+      if (index !== undefined) return secrets[index] || '';
+      return key === 'folder' ? storage.remoteFolder || '' : 'example';
+    });
+    if (!xdriveValidHttpUrl(url)) return `模板 ${label} URL 在替换变量后必须是完整的 HTTP(S) 地址。`;
+    if (op.method != null && (typeof op.method !== 'string' || /[^!#$%&'*+.^_`|~0-9A-Za-z-]/.test(op.method))) {
+      return `模板 ${label} 方法请填写 HTTP 方法名（如 PROPFIND），或留空使用 GET。`;
+    }
+  }
+  if (!xdriveHasCaptureGroup(tmpl.list?.namesRegex)) {
+    return '列表名称正则需要成对的括号和至少一个捕获组，第一个捕获组用于提取对象名。';
+  }
+  if (tmpl.flatten != null && typeof tmpl.flatten !== 'boolean') {
+    return '扁平化对象名请选择 true、false 或默认值。';
+  }
+  const header = (auth.header || {}).Authorization;
+  if ((auth.type === 'static' || auth.type === 'oauth2') && header != null &&
+    (typeof header !== 'string' || /[\x00-\x08\x0a-\x1f\x7f]/.test(header))) {
+    return 'Authorization 头请填写单行字符串。';
+  }
+  if (auth.type && !['none', 'basic', 'static', 'oauth2'].includes(auth.type)) {
+    return '模板认证方式请选择 none、static、basic 或 oauth2。';
+  }
+  if (auth.type === 'oauth2' && !xdriveValidHttpUrl(auth.tokenUrl)) {
+    return '使用 OAuth2 时请填写完整的 HTTP(S) Token URL。';
+  }
+  return '';
+}
+
+export function validateXdriveStorage(storage, mux) {
+  const m = mux || {};
+  const s = storage || {};
+  if (m.enabled !== true) return 'XDRIVE 的「启用 Mux」必须选择 true。';
+  if (!xdriveValidConcurrency(m.concurrency)) return 'Mux 并发请填写 0–32767 的整数，或留空。';
+  if (!xdriveValidConcurrency(m.xudpConcurrency)) return 'XUDP 并发请填写 0–32767 的整数，或留空。';
+  if (m.xudpProxyUDP443 === 'skip') return 'XDRIVE 的 xudpProxyUDP443 不支持 skip。';
+  if (s.remoteFolder != null && typeof s.remoteFolder !== 'string') return '存储目录 / 前缀必须是字符串。';
+  switch (s.service) {
+    case 's3': return validateXdriveS3(s);
+    case 'template': return validateXdriveTemplate(s);
+    case 'Google Drive':
+    case 'google-drive': {
+      if (!xdriveFilled(s.remoteFolder) || /[\s/]/.test(s.remoteFolder)) {
+        return 'Drive 目录 ID 请填写文件夹 ID，例如分享地址中 folders/ 后面的 ID。';
+      }
+      const names = ['Client ID', 'Client Secret', 'Refresh Token'];
+      for (let i = 0; i < names.length; i++) {
+        if (!Array.isArray(s.secrets) || !xdriveFilled(s.secrets[i])) return `请填写 Google Drive 的 ${names[i]}。`;
+      }
+      return s.secrets.length === 3 ? '' : 'Google Drive 只使用三项凭据。';
+    }
+    case 'local':
+      return xdriveFilled(s.remoteFolder) && !s.remoteFolder.includes('\0') ? '' : '请填写可读写的本地存储目录。';
+    default:
+      return '请选择 XDRIVE 存储后端。';
+  }
+}
+
 export function compactNodeJson(value) {
   return String(value || '').replace(/"(?:\\.|[^"\\])*"|[ \t\r\n]+/g, (token) => (token.charAt(0) === '"' ? token : ''));
 }
@@ -552,10 +731,7 @@ export function prettyNodeJson(value) {
   const s = String(value || '').trim();
   if (!s) return '';
   try {
-    if (typeof window !== 'undefined' && window.XrayJson?.parse && window.XrayJson?.format) {
-      return window.XrayJson.format(window.XrayJson.parse(s));
-    }
-    return JSON.stringify(JSON.parse(s), null, 2);
+    return formatXrayJson(parseXrayJson(s));
   } catch {
     return s;
   }
@@ -1119,14 +1295,12 @@ export function validateNodeForm(form, opts = {}) {
       if (!String(form.server || '').trim() || !String(form.port || '').trim() || !String(form.xray_uuid || '').trim() || !String(form.xray_encryption || '').trim() || form.xray_encryption === 'none' || String(form.xray_flow || '').trim()) {
         return { ok: false, error: 'XDRIVE 需要 VLESS 服务端地址、端口、UUID 及服务端配套的 encryption，flow 请留空。' };
       }
-      if (typeof window !== 'undefined' && window.XdriveForm?.validateStorage) {
-        try {
-          const parsed = JSON.parse(built);
-          const ob = parsed.outbounds[0];
-          const err = window.XdriveForm.validateStorage(ob.streamSettings.xdriveSettings, ob.mux);
-          if (err) return { ok: false, error: err };
-        } catch {}
-      }
+      try {
+        const parsed = JSON.parse(built);
+        const ob = parsed.outbounds[0];
+        const err = validateXdriveStorage(ob.streamSettings.xdriveSettings, ob.mux);
+        if (err) return { ok: false, error: err };
+      } catch {}
       return { ok: true, xdriveJson: built };
     }
     const warns = computeProtocolWarnings(form, { includeAi: forEnable });

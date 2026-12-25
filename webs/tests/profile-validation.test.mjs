@@ -12,8 +12,8 @@ import { readLoadedProfiles } from '../src/shunt/transaction.js';
 const hint = '02:00:00:00:03:22';
 const mac = '02:00:00:00:03:23';
 const tv = schema.createDevice({
-  id: 'tv', mode: 7, ip: '192.168.3.22', match_mode: 'ip_mac', ipv6_mode: 'mac',
-  mac, mac_hint: hint, port_slot: 3341,
+  id: 'tv', mode: 7, port_slot: 3341,
+  members: [{ ip: '192.168.3.22', match_mode: 'ip_mac', ipv6_mode: 'mac', mac, mac_hint: hint }],
   rules: [schema.createRule({
     id: 'tv_media', match_type: 'custom', target: { kind: 'node', identity: 'old' },
     custom_domains: ['regexp:^cdn[0-9]{1,3}\\.example\\.org$'], custom_ips: ['2001:db8::1/128'],
@@ -38,20 +38,10 @@ for (const status of ['not_initialized', 'empty', 'corrupted', 'future_schema'])
   assert.equal(result.saved, undefined);
 }
 
-// A retired v1 hint must be recognized even though nested gates win.
+// Retired v1 shape and top-level ingress_mode are rejected in strict v2.
 const legacy = { ...profile, version: 1, kernel_cards: [], xray_cards: [] };
 delete legacy.devices;
-const migrated = schema.normalizeProfiles(legacy);
-for (const ingress_mode of ['chnroute', 'on_demand', 'ondemand', 'gfwlist', 'all', 'global', '1', '2', '5', 1, 2, 5]) {
-  assert.deepEqual(schema.normalizeProfiles({ ...legacy, ingress_mode }), migrated);
-}
-for (const ingress_mode of [null, {}, [], ['all'], true, 6, '6', 'unknown', 'ALL', '']) {
-  const raw = { ...legacy, ingress_mode };
-  const result = schema.validateProfileStructure(raw);
-  assert.equal(result.issues[0].path, 'ingress_mode');
-  assert.equal(result.issues[0].code, 'invalid_enum');
-  assert.throws(() => schema.normalizeProfiles(raw));
-}
+assert.equal(schema.validateProfileStructure(legacy).ok, false);
 assert.equal(schema.validateProfileStructure({ ...profile, ingress_mode: 'all' }).issues[0].code, 'unknown_field');
 
 function reject(change, path) {
@@ -113,7 +103,7 @@ ipOnly.members[0] = { ...ipOnly.members[0], mac: '', match_mode: 'ip', ipv6_mode
 const ipDoc = schema.normalizeProfiles({ ...profile, devices: [ipOnly] });
 assert.equal(ipDoc.devices[0].members[0].mac, '');
 assert.equal(ipDoc.devices[0].members[0].mac_hint, hint);
-const lower = schema.createDevice({ id: 'lower', match_mode: 'mac', mac: hint });
+const lower = schema.createDevice({ id: 'lower', members: [{ match_mode: 'mac', mac: hint }] });
 const conflicts = schema.analyzeCardConflicts({ ...profile, devices: [missing, lower] }, { proxyIpv6: true });
 assert.equal(conflicts.has('lower'), false);
 

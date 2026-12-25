@@ -10,14 +10,12 @@ const props = defineProps({
   defaultMode: { type: [String, Number], default: 'follow' },
   editor: Boolean,
 });
-const emit = defineEmits(['mode', 'patch', 'edit', 'guide', 'request-global', 'use-main']);
+const emit = defineEmits(['mode', 'patch', 'edit', 'guide', 'request-global']);
 const gateLabel = ref(null);
 defineExpose({ gateLabel });
 
 const gate = computed(() => props.card.gate);
-const options = computed(() => kernelModeOptions(props.mainMode, {
-  remaining: props.remaining, storedXray: props.card.mode === 7,
-}));
+const options = computed(() => kernelModeOptions(props.mainMode, { remaining: props.remaining }));
 const fine = computed(() => props.card.mode === 7);
 const inactive = computed(() => props.card.mode === 0);
 const custom = computed(() => gate.value.ports === 'custom');
@@ -92,16 +90,9 @@ function selectIngress(value) {
       />
     </label>
     <div v-if="!validation.ok" class="fss-inline-err" role="alert">{{ validation.reason }}</div>
-    <small v-if="!inactive && gate.legacy_udp_port_coupling && gate.udp && gate.ports !== 'all'" class="fss-gate-note">
-      沿用旧设置，UDP 与 TCP 共用端口范围
-    </small>
     <small v-if="!remaining && !fine && card.rules.length" class="fss-gate-hint">
       已保留 {{ card.rules.length }} 条规则，切回 Xray 分流后恢复。
     </small>
-    <div v-if="!remaining && mainMode === 7 && !inactive && !fine && card.outbound_policy === 'follow_shunt'" class="fss-gate-note">
-      沿用旧设置，当前跟随剩余主机规则。切换模式后将改用新模式的出口。
-      <button type="button" class="fss-btn fss-btn--xs" @click="emit('use-main')">改为走主节点</button>
-    </div>
   </div>
 </template>
 
@@ -154,7 +145,6 @@ function selectIngress(value) {
 .fss-gate-checks.is-disabled label, .fss-gate-ports:disabled { cursor: not-allowed; }
 .fss-gate-edit { grid-area: edit; margin-left: auto; }
 .fss-custom-row .fss-input { flex: 1 1 150px; max-width: 320px; }
-.fss-gate-note { color: var(--fss-warn-text); font-size: inherit; }
 .fss-gate-hint { color: var(--fss-text-2); font-size: inherit; }
 .fss-inline-err {
   padding: 5px 8px;

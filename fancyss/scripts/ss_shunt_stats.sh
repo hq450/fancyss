@@ -8,7 +8,7 @@ export PATH
 ss_basic_mode="$(dbus get ss_basic_mode 2>/dev/null)"
 
 OUTPUT_FILE="/tmp/upload/ss_shunt_stats.json"
-XRAY_CONFIG_FILE="/koolshare/ss/xray.json"
+XRAY_CONFIG_FILE=""
 HOST_CORE_FILE=""
 if [ -s /koolshare/configs/fancyss/shunt-ledger/ingress ] && [ -f /tmp/fancyss-host/active ]; then
 	read -r host_slot </tmp/fancyss-host/active
@@ -153,18 +153,6 @@ emit_response() {
 	fi
 }
 
-pick_xray_bin() {
-	if command -v xray >/dev/null 2>&1; then
-		command -v xray
-		return 0
-	fi
-	if [ -x "/koolshare/bin/xray" ]; then
-		echo "/koolshare/bin/xray"
-		return 0
-	fi
-	return 1
-}
-
 pick_xapi_tool() {
 	if command -v xapi-tool >/dev/null 2>&1; then
 		command -v xapi-tool
@@ -183,15 +171,9 @@ is_xray_api_ready() {
 
 collect_observatory_payload() {
 	local xapi_tool="$1" bal_csv=""
-	[ -n "${xapi_tool}" ] || return 0
-	if [ -s "${HOST_CORE_FILE}" ]; then
-		grep -q '"observatory":true' "${HOST_CORE_FILE}" 2>/dev/null || return 0
-		bal_csv="$(jq -r '(.balancers // []) | join(",")' "${HOST_CORE_FILE}" 2>/dev/null || true)"
-	elif grep -q '"ObservatoryService"' "${XRAY_CONFIG_FILE}" 2>/dev/null; then
-		bal_csv="$(jq -r '(.routing.balancers // []) | map(.tag) | join(",")' "${XRAY_CONFIG_FILE}" 2>/dev/null || true)"
-	else
-		return 0
-	fi
+	[ -n "${xapi_tool}" ] && [ -s "${HOST_CORE_FILE}" ] || return 0
+	grep -q '"observatory":true' "${HOST_CORE_FILE}" 2>/dev/null || return 0
+	bal_csv="$(jq -r '(.balancers // []) | join(",")' "${HOST_CORE_FILE}" 2>/dev/null || true)"
 	if [ -n "${bal_csv}" ]; then
 		run "${xapi_tool}" observatory-status --server "${XRAY_API_SERVER}" --balancers "${bal_csv}" 2>/dev/null || true
 	else
@@ -201,92 +183,26 @@ collect_observatory_payload() {
 
 collect_stats_payload() {
 	local xapi_tool="" obs_json=""
-	local xray_bin="$1"
-	if xapi_tool="$(pick_xapi_tool 2>/dev/null)"; then
-		obs_json="$(collect_observatory_payload "${xapi_tool}")"
-		[ -n "${obs_json}" ] || obs_json="null"
-		# xapi-tool totals include direct, block and API outbounds.
-		# Count each physical proxy tag once, even if several cards share it.
-		run "${xapi_tool}" stats-query --server "${XRAY_API_SERVER}" --pattern "outbound>>>" 2>/dev/null |
-			jq -ces --argjson obs "${obs_json}" 'select(length==1)|.[0]|select(.summary.traffic_ready==1 and (.stats|type=="object"))|
-			[.stats|to_entries[]|select(.key|test("^proxy[0-9]+$"))|.value] as $p |
-			.summary.total_uplink=([$p[].uplink]|add//0) |
-			.summary.total_downlink=([$p[].downlink]|add//0) |
-			.summary.total_traffic=(.summary.total_uplink+.summary.total_downlink) |
-			.summary.proxy_count=($p|length) | .ok=1 | .enabled=1 | .updated_at=(now|floor) |
-			(if $obs != null then .observatory = $obs else . end)'
-		return $?
-	fi
-	run "${xray_bin}" api statsquery --server="${XRAY_API_SERVER}" 2>/dev/null | awk '
-	function flush_stat(tag, uplink, downlink, total, first_item) {
-		if (tag == "" || (tag !~ /^proxy[0-9]+$/ && tag != "direct")) {
-			return
-		}
-		uplink += 0
-		downlink += 0
-		total = uplink + downlink
-		if (first_json == 0) {
-			printf ","
-		}
-		first_json = 0
-		printf "\"%s\":{\"uplink\":%.0f,\"downlink\":%.0f,\"total\":%.0f}", tag, uplink, downlink, total
-	}
-	BEGIN {
-		first_json = 1
-		stat_name = ""
-	}
-	{
-		if ($0 ~ /"name"[[:space:]]*:/) {
-			stat_name = $0
-			sub(/^.*"name"[[:space:]]*:[[:space:]]*"/, "", stat_name)
-			sub(/".*$/, "", stat_name)
-			next
-		}
-		if ($0 ~ /"value"[[:space:]]*:/) {
-			stat_value = $0
-			sub(/^.*"value"[[:space:]]*:[[:space:]]*/, "", stat_value)
-			sub(/[^0-9].*$/, "", stat_value)
-			if (stat_name ~ /^outbound>>>/) {
-				split(stat_name, parts, ">>>")
-				tag = parts[2]
-				direction = parts[4]
-				if (direction == "uplink") {
-					uplink[tag] += stat_value + 0
-				} else if (direction == "downlink") {
-					downlink[tag] += stat_value + 0
-				}
-			}
-			stat_name = ""
-		}
-	}
-	END {
-		proxy_up = 0
-		proxy_down = 0
-		printf "{\"ok\":1,\"enabled\":1,\"updated_at\":%d,\"summary\":{\"total_uplink\":", systime()
-		for (tag in uplink) {
-			if (tag ~ /^proxy[0-9]+$/) proxy_up += uplink[tag]
-		}
-		for (tag in downlink) {
-			if (tag ~ /^proxy[0-9]+$/) proxy_down += downlink[tag]
-		}
-		printf "%.0f,\"total_downlink\":%.0f,\"total_traffic\":%.0f,\"traffic_ready\":1,\"connection_count\":\"\",\"connection_text\":\"\"},\"stats\":{", proxy_up, proxy_down, proxy_up + proxy_down
-		for (tag in uplink) {
-			seen[tag] = 1
-		}
-		for (tag in downlink) {
-			seen[tag] = 1
-		}
-		for (tag in seen) {
-			flush_stat(tag, uplink[tag], downlink[tag])
-		}
-		printf "}}"
-	}'
+	xapi_tool="$(pick_xapi_tool 2>/dev/null)" || return 1
+	obs_json="$(collect_observatory_payload "${xapi_tool}")"
+	[ -n "${obs_json}" ] || obs_json="null"
+	# xapi-tool totals include direct, block and API outbounds.
+	# Count each physical proxy tag once, even if several cards share it.
+	run "${xapi_tool}" stats-query --server "${XRAY_API_SERVER}" --pattern "outbound>>>" 2>/dev/null |
+		jq -ces --argjson obs "${obs_json}" 'select(length==1)|.[0]|select(.summary.traffic_ready==1 and (.stats|type=="object"))|
+		[.stats|to_entries[]|select(.key|test("^proxy[0-9]+$"))|.value] as $p |
+		.summary.total_uplink=([$p[].uplink]|add//0) |
+		.summary.total_downlink=([$p[].downlink]|add//0) |
+		.summary.total_traffic=(.summary.total_uplink+.summary.total_downlink) |
+		.summary.proxy_count=($p|length) | .ok=1 | .enabled=1 | .updated_at=(now|floor) |
+		(if $obs != null then .observatory = $obs else . end)'
 }
 
 get_main_xray_pid() {
 	local pid=""
 	local cmdline=""
 
+	[ -n "${XRAY_CONFIG_FILE}" ] || return 1
 	for pid in $(pidof xray 2>/dev/null)
 	do
 		[ -r "/proc/${pid}/cmdline" ] || continue
@@ -299,13 +215,7 @@ get_main_xray_pid() {
 			;;
 		esac
 	done
-	[ "$XRAY_CONFIG_FILE" = /koolshare/ss/xray.json ] || return 1
-	ps w 2>/dev/null | awk '
-		$0 ~ /\/koolshare\/bin\/xray run -c \/koolshare\/ss\/xray\.json/ {
-			print $1
-			exit
-		}
-	'
+	return 1
 }
 
 get_main_xray_rss_kb() {
@@ -398,7 +308,6 @@ append_process_summary() {
 }
 
 main() {
-	local xray_bin=""
 	local payload=""
 	local pid=""
 	local rss_kb="0"
@@ -447,12 +356,7 @@ main() {
 		emit_response "ok"
 		return 0
 	}
-	xray_bin="$(pick_xray_bin)" || {
-		write_process_state_payload 1 1 "${rss_kb}" "${memory_text}" "${uptime_secs}" "${uptime_text}"
-		emit_response "ok"
-		return 0
-	}
-	payload="$(collect_stats_payload "${xray_bin}")"
+	payload="$(collect_stats_payload)"
 	if [ -n "${payload}" ]; then
 		payload="$(append_process_summary "${payload}" "${rss_kb}" "${memory_text}" "${uptime_secs}" "${uptime_text}")"
 		printf '%s\n' "${payload}" > "${OUTPUT_FILE}"

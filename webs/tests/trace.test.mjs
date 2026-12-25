@@ -24,7 +24,7 @@ assert.match(hit.outboundLabel, /reject/);
 assert.ok(hit.steps.some((s) => s.label.includes('静态网段')));
 profiles.remaining_xray.rules = [first];
 profiles.devices = [createDevice({ mode: 7,
-  id: 'other', ip: '192.168.3.88', rules: [{ ...second, network: 'tcp', port: '80' }],
+  id: 'other', members: [{ ip: '192.168.3.88' }], rules: [{ ...second, network: 'tcp', port: '80' }],
   gate: { ingress_mode: 'on_demand', udp: true, ports: 'all' },
 })];
 const shared = trace(profiles, udp);
@@ -51,11 +51,6 @@ for (const expr of ['domain:example.org', 'full:example.org', 'example.org', 'ge
 profiles.remaining_xray.rules = [createRule({ match_type: 'custom', custom_domains: ['full:foo.example'], target: block })];
 assert.equal(trace(profiles, { domain: 'foo.example' }).certainty, 'conditional');
 assert.equal(trace(profiles, { domain: 'x.foo.example' }).ruleId, '__ondemand_direct__');
-const afterUser = trace(profiles, { domain: 'foo.example' });
-profiles.blacklist_policy = 'legacy_before_user_rules';
-const legacy = trace(profiles, { domain: 'foo.example' });
-assert.ok(legacy.steps.some((s) => s.label.includes('旧版黑名单优先')));
-assert.ok(compareTraceResults(legacy, afterUser).divergeIndex >= 0);
 
 // Same kernel address, independent Xray names, and real prefix boundaries.
 const listed = createDefaultProfiles();
@@ -67,13 +62,11 @@ for (const [family, suffix, destIp, cidr, outside] of [
   ['ipv4', '', '198.51.100.18', '198.51.100.0/25', '198.51.100.128'],
   ['ipv6', '6', '2001:db8:2::8', '2001:db8:2::/65', '2001:db8:2:0:8000::'],
 ]) {
-  listed.blacklist_policy = 'legacy_before_user_rules';
   const q = { family, ip: '', destIp, domain: 'video.example.test', sniffed: true,
     sets: ['gfwlist' + suffix, 'black_list' + suffix] };
   const check = (fields) => trace(listed, { ...q, ...fields });
   assert.equal(check({}).ruleId, 'video');
   assert.equal(check({}).certainty, 'conditional');
-  assert.equal(check({ sets: [...q.sets, 'black_domain'] }).ruleId, '__blacklist__');
   const names = { ...empty, blackDomains: ['domain:other.test'], whiteDomains: ['full:direct.test'] };
   assert.equal(check({ xrayLists: names }).ruleId, 'video');
   assert.equal(check({ xrayLists: names }).certainty, 'certain');
@@ -81,22 +74,19 @@ for (const [family, suffix, destIp, cidr, outside] of [
   assert.equal(check({ xrayLists: names, domain: 'notother.test' }).ruleId, '__default__');
   assert.match(check({ xrayLists: names, domain: 'direct.test' }).outboundLabel, /Xray直连/);
   const addresses = { ...empty, blackCidrs: [cidr] };
-  assert.equal(check({ xrayLists: addresses }).ruleId, '__blacklist__');
+  assert.equal(check({ xrayLists: addresses }).ruleId, 'video');
+  assert.equal(check({ xrayLists: addresses, domain: 'other.test' }).ruleId, '__blacklist__');
   assert.equal(check({ xrayLists: addresses, destIp: outside }).ruleId, 'video');
   assert.match(check({ xrayLists: { ...addresses, whiteCidrs: [cidr] } }).outboundLabel, /Xray直连/);
   assert.match(check({ sets: [...q.sets, 'white_list' + suffix] }).outboundLabel, /内核直连/);
-  assert.equal(check({ xrayLists: { blackCidrs: ['::/129'] } }).certainty, 'insufficient');
-  assert.equal(check({ xrayLists: empty, sets: [...q.sets, 'black_domain'] }).certainty, 'insufficient');
-  listed.blacklist_policy = 'after_user_rules';
-  assert.equal(check({ xrayLists: addresses }).ruleId, 'video');
-  assert.equal(check({ xrayLists: addresses, domain: 'other.test' }).ruleId, '__blacklist__');
+  assert.equal(check({ xrayLists: { blackCidrs: ['::/129'] }, domain: 'other.test' }).certainty, 'insufficient');
   assert.equal(check({ xrayLists: { whiteDomains: [], whiteCidrs: [] } }).certainty, 'certain');
 }
 
 // One ordered pass, including overlaps between ordinary and Xray modes.
-const xray = createDevice({ id: 'device', mode: 7, ip: host, default_target: block,
+const xray = createDevice({ id: 'device', mode: 7, members: [{ ip: host }], default_target: block,
   gate: { ports: '443', udp: true, quic_block: false } });
-const bypass = createDevice({ id: 'ordinary', ip: host, mode: 0 });
+const bypass = createDevice({ id: 'ordinary', members: [{ ip: host }], mode: 0 });
 const mixed = createDefaultProfiles();
 mixed.devices = [xray, bypass];
 assert.equal(trace(mixed, ip).cardId, 'device');
@@ -123,8 +113,8 @@ assert.match(trace(mixed, ip).outboundLabel, /reject/);
 // A v4-only device above a MAC match wins only for the address family it
 // owns. The same MAC-only bypass takes IPv4 too when moved to the top.
 const dual = createDefaultProfiles();
-dual.devices = [createDevice({ mode: 7, id: 'ipv4', ip: host, match_mode: 'ip', default_target: block }),
-  createDevice({ mode: 0, id: 'mac', match_mode: 'mac', mac })];
+dual.devices = [createDevice({ mode: 7, id: 'ipv4', members: [{ ip: host, match_mode: 'ip' }], default_target: block }),
+  createDevice({ mode: 0, id: 'mac', members: [{ match_mode: 'mac', mac }] })];
 const external6 = { family: 'ipv6', ip: '2001:db8::9', targetType: 'ip', destIp: '2606:4700:4700::1111' };
 assert.equal(trace(dual, ip).cardId, 'ipv4');
 assert.equal(trace(dual, external6).cardId, 'mac');
@@ -132,17 +122,13 @@ dual.devices.reverse();
 assert.equal(trace(dual, ip).cardId, 'mac');
 assert.equal(trace(dual, external6).cardId, 'mac');
 
-// Legacy follow_shunt enters the remaining tree without testing another gate.
-profiles.devices = [createDevice({ id: 'kernel', match_mode: 'ip', ip: '192.168.3.0/24', mode: 5,
-  gate: { ports: '443', udp: true, quic_block: false }, outbound_policy: 'follow_shunt' }), xray];
+// Non-Xray kernel cards always pin to main node (direct-main-in) and never enter remaining_xray.
+profiles.devices = [createDevice({ id: 'kernel', members: [{ match_mode: 'ip', ip: '192.168.3.0/24' }], mode: 5,
+  gate: { ports: '443', udp: true, quic_block: false } }), xray];
 profiles.default_gate.udp = false;
 profiles.remaining_xray.rules = [first];
-assert.equal(trace(profiles, udp).ruleId, 'first');
-assert.equal(trace(profiles, udp).cardId, 'remaining_xray');
-const uncoupled = structuredClone(profiles);
-profiles.devices[0].gate.legacy_udp_port_coupling = true;
-assert.equal(computeApplyPlan(uncoupled, profiles, ctx).tier, 2);
-assert.match(trace(profiles, udp).outboundLabel, /UDP 端口未纳入/);
+assert.equal(trace(profiles, udp).cardId, 'kernel');
+assert.match(trace(profiles, udp).steps.map(s => s.label).join(' '), /固定主节点/);
 assert.match(trace(profiles, { ...ip, port: 22 }).outboundLabel, /TCP 端口未纳入/);
 profiles.default_acl_mode = 0;
 for (const mainMode of [2, 7]) {

@@ -27,8 +27,7 @@ fss_admin_fields_commit() {
 	# preserves the storage semantics for legacy fields and schema2 blobs.
 	"$jq_bin" -ces --arg op "$op" --arg action "$action" --argjson id "$inner" '
 		def valid_key:
-			if test("^(ss_|ss_basic_|fss_)(shunt_profiles|shunt_applied|shunt_ledger|port_slots)(_|$)") then false
-			elif $op == "test-settings" then
+			if $op == "test-settings" then
 				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
 			elif $op == "smartdns-cache-save" then
 				IN("ss_basic_smrt_cache_cfg","ss_basic_smrt_nocache")

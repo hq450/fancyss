@@ -51,7 +51,7 @@ const edit = (p, change) => { const copy = structuredClone(p); change(copy); ret
 for (const change of [
   p => p.remaining_xray.rules.reverse(), p => { p.remaining_xray.rules[0].enabled = false; },
   p => { p.remaining_xray.rules[0].target.identity = 'different'; },
-  p => { p.default_gate.legacy_udp_port_coupling = true; }, p => { p.remaining_xray.default_target = fixed; },
+  p => { p.default_gate.udp = false; }, p => { p.remaining_xray.default_target = fixed; },
 ]) assert.equal(risk(edit(base, change), ctx), true);
 for (const changed of [
   { ...ctx, currentNode: nodes[1] }, { ...ctx, rulesetRev: 'B2' },
@@ -71,7 +71,7 @@ assert.equal(risk(cosmetic, stats), false);
 assert.equal(S.computeApplyPlan(base, cosmetic, ctx).tier, 0);
 const direct = edit(base, p => {
   p.default_acl_mode = 0;
-  p.devices = [S.createDevice({ id: 'follow', ip: '192.0.2.3', mode: 5, outbound_policy: 'follow_shunt' })];
+  p.devices = [S.createDevice({ id: 'follow', members: [{ ip: '192.0.2.3' }], mode: 5 })];
   p.remaining_xray.global_ack = false;
 });
 assert.equal(risk(direct, ctx), false);
@@ -92,7 +92,7 @@ assert.equal(multi.tier, 3);
 assert.deepEqual(multi.changedServices, ['SmartDNS', '防火墙与地址集合', '代理核心']);
 assert.ok(multi.mayInterruptConnections);
 assert.doesNotMatch(multi.tierLabel, /不重启|不中断/);
-const withDevice = edit(live, p => p.devices.push(S.createDevice({ id: 'slot', mode: 7, ip: '192.0.2.4' })));
+const withDevice = edit(live, p => p.devices.push(S.createDevice({ id: 'slot', mode: 7, members: [{ ip: '192.0.2.4' }] })));
 assert.equal(S.computeApplyPlan(withDevice, withDevice, { ...ctx, slots: { slot: 3341 }, runningSlots: { slot: 3342 } }).tier, 4);
 const onlyDirect = edit(live, p => { p.remaining_xray.rules[0].target = { kind: 'direct' }; });
 assert.equal(S.computeApplyPlan(onlyDirect, onlyDirect, {
@@ -101,9 +101,9 @@ assert.equal(S.computeApplyPlan(onlyDirect, onlyDirect, {
 // An earlier direct selector is part of the risk scope. Its real IPv4
 // subnet and projected IPv6 MAC matter, an icon or MAC hint does not.
 const protectedScope = edit(base, p => p.devices.unshift(
-  S.createDevice({ id: 'bypass', mode: 0, ip: '192.0.2.0/24' }),
-  S.createDevice({ id: 'bypass6', mode: 0, match_mode: 'mac', mac: '02:00:00:00:00:01' }),
-  S.createDevice({ id: 'global', mode: 7, ip: '192.0.2.9', gate: { ingress_mode: 'all' } }),
+  S.createDevice({ id: 'bypass', mode: 0, members: [{ ip: '192.0.2.0/24' }] }),
+  S.createDevice({ id: 'bypass6', mode: 0, members: [{ match_mode: 'mac', mac: '02:00:00:00:00:01' }] }),
+  S.createDevice({ id: 'global', mode: 7, members: [{ ip: '192.0.2.9' }], gate: { ingress_mode: 'all' } }),
 ));
 acknowledge(protectedScope, ctx);
 const last = protectedScope.devices.at(-1);
@@ -130,15 +130,15 @@ for (const [a,b] of [[tcpOnly, withUdp],[withUdp, tcpOnly]]) {
   assert.equal(shunt.tier, 2);
   assert.deepEqual(shunt.changedServices, ['防火墙与地址集合']);
 }
-const another = edit(tcpOnly, p => p.devices.push(S.createDevice({ id: 'udp', ip: '192.0.2.12', mode: 2 })));
+const another = edit(tcpOnly, p => p.devices.push(S.createDevice({ id: 'udp', members: [{ ip: '192.0.2.12' }], mode: 2 })));
 const toggle = edit(another, p => { p.default_gate.udp = true; });
 assert.equal(S.computeApplyPlan(another, toggle, { ...ctx, mainMode: 2 }).tier, 2);
 const byPreset = edit(live, p => {
-  p.devices.push(S.createDevice({ id: 'display', ip: '192.0.2.13', mode: 7, rules: [
+  p.devices.push(S.createDevice({ id: 'display', members: [{ ip: '192.0.2.13' }], mode: 7, rules: [
     S.createRule({ id: 'video', name: '视频', preset_id: 'media' }),
     S.createRule({ id: 'sleeping', enabled: false, preset_id: 'media' }),
   ] }));
-  p.devices.push(S.createDevice({ id: 'kernel', ip: '192.0.2.14', mode: 2, rules: [
+  p.devices.push(S.createDevice({ id: 'kernel', members: [{ ip: '192.0.2.14' }], mode: 2, rules: [
     S.createRule({ id: 'stored', preset_id: 'media' }),
   ] }));
 });

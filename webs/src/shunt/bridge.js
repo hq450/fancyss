@@ -178,7 +178,6 @@ export function createMockBridge(options = {}) {
     {
       id: 'grp_us_ai',
       name: '🇺🇸 美国 AI 主备组',
-      enabled: true,
       strategy: 'failover',
       source_mode: 'manual',
       members: [
@@ -194,7 +193,6 @@ export function createMockBridge(options = {}) {
     {
       id: 'grp_hk_auto',
       name: '🇭🇰 港台自动优选',
-      enabled: true,
       strategy: 'least_load',
       source_mode: 'dynamic',
       members: [],
@@ -207,7 +205,6 @@ export function createMockBridge(options = {}) {
     {
       id: 'grp_asia_lb',
       name: '🌏 亚太负载均衡',
-      enabled: true,
       strategy: 'round_robin',
       source_mode: 'manual',
       members: [
@@ -225,7 +222,6 @@ export function createMockBridge(options = {}) {
   let profiles = normalizeProfiles({
     ...defaults,
     ...(demoGroups ? { node_groups: demoGroups } : {}),
-    blacklist_policy: 'after_user_rules',
     default_acl_mode: 'follow',
     devices: [
       {
@@ -239,7 +235,6 @@ export function createMockBridge(options = {}) {
         ],
         mode: 0,
         gate: { ingress_mode: 'chnroute', ports: 'common', custom_ports: '', udp: false, quic_block: false },
-        outbound_policy: 'pin_main',
       },
       {
         id: 'kc_switch',
@@ -251,7 +246,6 @@ export function createMockBridge(options = {}) {
         ],
         mode: 3,
         gate: { ingress_mode: 'chnroute', ports: 'all', custom_ports: '', udp: true, quic_block: false },
-        outbound_policy: 'pin_main',
       },
       {
         id: 'xc_phone',
@@ -1013,11 +1007,6 @@ export function createMockBridge(options = {}) {
         window.__FSS_PREVIEW_SWITCH_TAB__('nodes');
       }
     },
-    switchToGroupsTab() {
-      if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
-        window.__FSS_PREVIEW_SWITCH_TAB__('nodes');
-      }
-    },
     switchToShuntTab() {
       if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
         window.__FSS_PREVIEW_SWITCH_TAB__('shunt');
@@ -1088,7 +1077,6 @@ export function createMockBridge(options = {}) {
     getTailscalePeers: () => tailscalePeers,
     getPresetMeta: () => presetMeta,
     getTrafficStats: () => stats,
-    getLegacyFailover: () => options.legacyFailover || null,
     getStatusInterval: () => statusInterval,
     setStatusInterval(val) { statusInterval = String(val || '2'); },
     openStatusLog(kind) {
@@ -1323,7 +1311,6 @@ export function createMockBridge(options = {}) {
           }],
           mode: i % 2 === 0 ? 0 : 3,
           gate: { ingress_mode: 'chnroute', ports: 'all', udp: i % 2 !== 0, quic_block: i % 2 !== 0 },
-          outbound_policy: 'pin_main',
         });
       }
       for (let i = 1; i <= 8; i++) {

@@ -36,11 +36,12 @@ chinadns_active_conf() {
 			return 0
 		fi
 	fi
-	printf '%s\n' "/tmp/chinadns_ng.conf"
+	return 1
 }
 
 chinadns_find_cache_db() {
-	local conf="$(chinadns_active_conf)" f=""
+	local conf="" f=""
+	conf=$(chinadns_active_conf 2>/dev/null) || return 1
 	if [ -r "${conf}" ]; then
 		f=$(awk '$1=="cache-db"{print $2; exit}' "${conf}" 2>/dev/null)
 	fi
@@ -48,34 +49,17 @@ chinadns_find_cache_db() {
 		printf '%s\n' "${f}"
 		return 0
 	fi
-	grep -q '^# FSS_JOINT ' "$conf" 2>/dev/null && return 1
-	if [ -s /tmp/chinadns_cache.db ]; then
-		printf '%s\n' "/tmp/chinadns_cache.db"
-		return 0
-	fi
-	if [ -s /tmp/chinadns@cache.db ]; then
-		printf '%s\n' "/tmp/chinadns@cache.db"
-		return 0
-	fi
 	return 1
 }
 
 chinadns_find_verdict_db() {
-	local conf="$(chinadns_active_conf)" f=""
+	local conf="" f=""
+	conf=$(chinadns_active_conf 2>/dev/null) || return 1
 	if [ -r "${conf}" ]; then
 		f=$(awk '$1=="verdict-cache-db"{print $2; exit}' "${conf}" 2>/dev/null)
 	fi
 	if [ -n "${f}" ] && [ -s "${f}" ]; then
 		printf '%s\n' "${f}"
-		return 0
-	fi
-	grep -q '^# FSS_JOINT ' "$conf" 2>/dev/null && return 1
-	if [ -s /tmp/chinadns_verdict_cache.db ]; then
-		printf '%s\n' "/tmp/chinadns_verdict_cache.db"
-		return 0
-	fi
-	if [ -s /tmp/chinadns@verdict-cache.db ]; then
-		printf '%s\n' "/tmp/chinadns@verdict-cache.db"
 		return 0
 	fi
 	return 1

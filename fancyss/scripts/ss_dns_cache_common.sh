@@ -10,7 +10,7 @@ fss_dns_cache_build_ip_geo_json() {
 	local uniq_ips="$1"
 	local jq_bin="${2:-jq}"
 	local has_ipset_v4=0 has_ipset_v6=0 ipset_names="" set_v4="chnroute" set_v6="chnroute6" slot=""
-	local lan_tsv="" ipset_cmds="" ipset_tsv="" fallback_v4_ips="" fallback_v4_tsv=""
+	local lan_tsv="" ipset_cmds="" ipset_tsv=""
 
 	if [ -z "${uniq_ips}" ]; then
 		echo "{}"
@@ -81,45 +81,9 @@ fss_dns_cache_build_ip_geo_json() {
 		fi
 	fi
 
-	if [ "${has_ipset_v4}" = "0" ] && [ -s /tmp/chnroute.txt ]; then
-		fallback_v4_ips=$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" '$1 == "PUB4" { print $2 }')
-		if [ -n "${fallback_v4_ips}" ]; then
-			fallback_v4_tsv=$(printf '%s\n' "${fallback_v4_ips}" | awk '
-				function ip2n(ip, a) {
-					if (split(ip, a, ".") != 4) return -1
-					return (((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4])
-				}
-				BEGIN {
-					p = 1
-					for (i = 0; i <= 32; i++) { pow2[i] = p; p *= 2 }
-					while ((getline line < "/tmp/chnroute.txt") > 0) {
-						if (split(line, c, "/") != 2) continue
-						pl = c[2] + 0
-						if (pl < 1 || pl > 32) continue
-						n = ip2n(c[1])
-						if (n < 0) continue
-						cidr[pl ":" int(n / pow2[32 - pl])] = 1
-						lens[pl] = 1
-					}
-					close("/tmp/chnroute.txt")
-				}
-				{
-					n = ip2n($0)
-					if (n < 0) next
-					hit = 0
-					for (pl in lens) {
-						if ((pl ":" int(n / pow2[32 - pl])) in cidr) { hit = 1; break }
-					}
-					printf "%s\037%s\n", $0, (hit ? "cn" : "overseas")
-				}
-			')
-		fi
-	fi
-
-	printf '%s\n%s\n%s\n' \
+	printf '%s\n%s\n' \
 		"$(printf '%s\n' "${lan_tsv}" | awk -F "$(printf '\037')" '$1 != "PUB4" && $1 != "PUB6" && NF == 2 { print }')" \
-		"${ipset_tsv}" \
-		"${fallback_v4_tsv}" | "${jq_bin}" -Rsc '
+		"${ipset_tsv}" | "${jq_bin}" -Rsc '
 		split("\n") | map(select(length > 0) | split("\u001f")) | map(select(length == 2) | {key: .[0], value: .[1]}) | from_entries
 	' 2>/dev/null || echo "{}"
 }

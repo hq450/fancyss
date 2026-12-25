@@ -149,6 +149,27 @@ export const HINTS = {
     ],
   },
 
+  anytls_cert_verify: {
+    title: 'AnyTLS 证书验证（anytls-zig）',
+    badge: 'TLS 安全',
+    lead: '控制内置 anytls-zig 客户端与服务端建立 TLS 握手时的证书校验方式（由 anytls-zig 原生处理，不依赖 Xray-core）。',
+    points: [
+      { label: '默认严格校验（--verify）', text: '未勾选「允许不安全」时，使用系统根证书（CA）与 SNI 域名校验服务端证书，适用于具备正规证书的节点。' },
+      { label: '跳过证书验证（--insecure）', text: '勾选后跳过 CA 与域名校验（anytls-zig 仍支持该参数），但连接会暴露于中间人劫持风险；若服务端为自签证书，更建议取消勾选并填写下方 pinnedPeerCertSha256 锁定证书指纹。' },
+    ],
+  },
+
+  anytls_pcs: {
+    title: 'AnyTLS 证书指纹钉扎（--pcs）',
+    badge: 'SHA-256 指纹',
+    lead: '对应内置 anytls-zig 客户端的 --pcs 参数，用于在保持 TLS 校验的前提下精准信任指定服务端证书（特别适合自签证书节点）。',
+    points: [
+      { label: '填写格式', text: '填入服务端证书的 64 位十六进制 SHA-256 指纹，多个指纹可用英文逗号（,）分隔；正规 CA 证书节点直接留空即可。' },
+      { label: '生效条件', text: '仅在未勾选「允许不安全」时生效；填写后 anytls-zig 会严格比对对端证书 SHA-256 指纹，既可正常连接自签证书服务端，又能防范中间人攻击。' },
+      { label: '与 Xray 参数区别', text: '字段名沿用 pinnedPeerCertSha256 以兼容订阅链接与通用配置格式，底层由 anytls-zig --pcs 原生校验，而非 Xray-core。' },
+    ],
+  },
+
   mux: {
     title: '多路复用（Mux）',
     badge: '连接复用',

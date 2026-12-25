@@ -145,37 +145,3 @@ fss_dbus_set_if_diff() {
 		dbus set "${key}=${val}"
 	fi
 }
-
-# Lightweight fingerprint for SmartDNS chnlist_noipset derived list.
-# Reuses .fss_base_rules.stamp (geosite/geoip md5) when available to avoid re-hashing
-# 1.5MB+ of chnlist/gfwlist/rotlist on every restart or shunt hot-reload.
-smartdns_chnlist_noipset_sig() {
-	local shunt_proxy_file="${1:-}"
-	local dns_dir="${FSS_DNS_TMP_DIR:-/tmp}"
-	local base_stamp="" out="" sum="" path="" sig=""
-	if [ -s "${dns_dir}/.fss_base_rules.stamp" ] && [ -s "${dns_dir}/chnlist.txt" ] && [ -s "${dns_dir}/gfwlist.txt" ] && [ -s "${dns_dir}/rotlist.txt" ]; then
-		read -r base_stamp < "${dns_dir}/.fss_base_rules.stamp" 2>/dev/null || base_stamp=""
-	fi
-	if [ -n "${base_stamp}" ]; then
-		out="$(md5sum "${dns_dir}/black_list.txt" "${dns_dir}/white_list.txt" ${shunt_proxy_file:+"${shunt_proxy_file}"} 2>/dev/null || true)"
-		sig="v2:${base_stamp}"
-	else
-		out="$(md5sum "${dns_dir}/chnlist.txt" "${dns_dir}/gfwlist.txt" "${dns_dir}/black_list.txt" "${dns_dir}/rotlist.txt" "${dns_dir}/white_list.txt" ${shunt_proxy_file:+"${shunt_proxy_file}"} 2>/dev/null || true)"
-		sig="v2:raw"
-	fi
-	while read -r sum path; do
-		[ -n "${sum}" ] && sig="${sig}|${path##*/}=${sum}"
-	done <<-EOF
-	${out}
-	EOF
-	if [ -n "${FSS_SMARTDNS_OD_DIR:-}" ]; then
-		local od="$FSS_SMARTDNS_OD_DIR" od_hash=""
-		od_hash=$(md5sum "$od/receipt.json" "$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt") || return 1
-		if [ -f "$od/regular.tokens" ]; then
-			od_hash="$od_hash $(md5sum "$od/regular.tokens")" || return 1
-		fi
-		sig="$sig|od=$(printf '%s' "$od_hash" | md5sum | awk '{print $1}')|v6=${ss_basic_proxy_ipv6:-0}"
-		[ ! -f /tmp/.fss_ipv6_proxy_deferred ] || sig="$sig|deferred"
-	fi
-	printf '%s\n' "${sig}"
-}

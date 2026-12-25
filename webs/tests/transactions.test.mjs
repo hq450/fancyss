@@ -42,33 +42,35 @@ function change(app) {
   app.updateDefaultKernel({ udp: !app.profiles.value.default_gate.udp });
 }
 
-// The previous preview stored a pair of v1 snapshots under this same session
-// key. They may differ in order, flags, node identities and revision.
+// Session-persisted v2 envelopes survive remount and reject corrupted/future snapshots.
 {
   const key = 'fancyss:shunt-preview:v2';
-  const legacy = {
-    version: 1, rev: 4, updated_at: 123, blacklist_policy: 'legacy_before_user_rules',
-    default_acl_mode: 0, default_gate: schema.createDefaultGate({ ports: 'web' }),
-    kernel_cards: [{
-      id: 'old-acl', name: 'Client', enabled: true, mode: 7, match_mode: 'ip_mac',
-      ip: '192.0.2.9', mac: '02:00:00:00:00:09', ipv6_mode: 'skip', outbound_policy: 'follow_shunt',
-      ports: 'custom', custom_ports: '443,8080-8081', udp: true, quic_block: false, legacy_udp_port_coupling: true,
-    }],
-    xray_cards: [{
-      id: 'old-pc', name: 'PC', enabled: true, match_mode: 'ip', ip: '192.0.2.7', ipv6_mode: 'skip',
-      gate: schema.createDefaultGate({ ports: 'all' }), port_slot: 3343,
-      rules: [schema.createRule({ id: 'old-ai', name: 'AI', preset_id: 'ai',
-        target: { kind: 'node', node_id: '3', identity: 'us01' } })],
-      default_target: { kind: 'direct' }, outbound_order: ['direct', 'node:3'],
-    }],
-    remaining_xray: { rules: [], default_target: { kind: 'main' } },
-  };
-  const draft = structuredClone(legacy);
+  const runningV2 = schema.normalizeProfiles({
+    ...schema.createDefaultProfiles(),
+    rev: 4, updated_at: 123, default_acl_mode: 0,
+    default_gate: schema.createDefaultGate({ ports: 'web' }),
+    devices: [
+      schema.createDevice({
+        id: 'old-acl', name: 'Client', enabled: true, mode: 2,
+        members: [{ id: 'm_1', label: 'Client', enabled: true, match_mode: 'ip_mac', ip: '192.0.2.9', mac: '02:00:00:00:00:09', ipv6_mode: 'skip' }],
+        gate: schema.createDefaultGate({ ports: 'custom', custom_ports: '443,8080-8081', udp: true, quic_block: false }),
+      }),
+      schema.createDevice({
+        id: 'old-pc', name: 'PC', enabled: true, mode: 7,
+        members: [{ id: 'm_1', label: 'PC', enabled: true, match_mode: 'ip', ip: '192.0.2.7', ipv6_mode: 'skip' }],
+        gate: schema.createDefaultGate({ ports: 'all' }), port_slot: 3343,
+        rules: [schema.createRule({ id: 'old-ai', name: 'AI', preset_id: 'ai',
+          target: { kind: 'node', node_id: '3', identity: 'us01' } })],
+        default_target: { kind: 'direct' }, outbound_order: ['direct', 'node:3'],
+      }),
+    ],
+  });
+  const draft = structuredClone(runningV2);
   draft.rev = 5;
-  draft.xray_cards[0].enabled = false;
+  draft.devices[1].enabled = false;
   const envelope = {
-    ok: true, status: 'ok', schemaVersion: 1, savedRev: 5, appliedRev: 4,
-    profiles: draft, appliedProfiles: legacy, runtimeState: 'draft_pending',
+    ok: true, status: 'ok', schemaVersion: 2, savedRev: 5, appliedRev: 4,
+    profiles: draft, appliedProfiles: runningV2, runtimeState: 'draft_pending',
     mainMode: 7, proxyIpv6: true, runningMainMode: 7, runningProxyIpv6: true,
   };
   const store = new Map([[key, JSON.stringify(envelope)]]);
@@ -81,17 +83,11 @@ function change(app) {
   assert.deepEqual(loaded.profiles.devices.map(c => [c.id, c.mode, c.enabled]), [['old-acl', 2, true], ['old-pc', 7, false]]);
   const [acl, pc] = loaded.profiles.devices;
   assert.equal(acl.members[0].ipv6_mode, 'skip');
-  assert.equal(acl.outbound_policy, 'follow_shunt');
   assert.equal(acl.gate.custom_ports, '443,8080-8081');
-  assert.equal(acl.gate.legacy_udp_port_coupling, true);
   assert.equal(pc.port_slot, 3343);
   assert.equal(pc.rules[0].target.identity, 'us01');
   assert.deepEqual(pc.outbound_order, ['direct', 'node:3']);
   assert.equal(loaded.appliedProfiles.devices[1].enabled, true);
-  assert.equal(store.get(key), JSON.stringify(envelope), 'read-only migration may not overwrite an old preview');
-  const migrated = transaction.readLoadedProfiles({ ...envelope, schemaVersion: 2, profiles: loaded.profiles });
-  assert.equal(migrated.running.devices[1].enabled, true);
-  assert.equal(migrated.saved.devices[1].enabled, false);
   const candidate = structuredClone(loaded.profiles);
   candidate.devices.reverse();
   const plan = await b.planChanges({ baseRev: 5, profiles: candidate });
@@ -107,8 +103,8 @@ function change(app) {
   assert.equal(JSON.parse(store.get(key)).schemaVersion, 2);
   for (const bad of [
     '{', JSON.stringify({ ...envelope, schemaVersion: 3 }),
-    JSON.stringify({ ...envelope, profiles: { ...draft, devices: [] } }),
-    JSON.stringify({ ...envelope, appliedProfiles: { ...legacy, version: 3 } }),
+    JSON.stringify({ ...envelope, schemaVersion: 1 }),
+    JSON.stringify({ ...envelope, appliedProfiles: { ...runningV2, version: 3 } }),
   ]) {
     store.set(key, bad);
     const broken = createMockBridge({ session });
@@ -417,18 +413,18 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
 {
   const b = createMockBridge({ mainMode: 2 });
   const a = await mount(b);
-  a.updateDefaultKernel({ mode: '0' });
+  a.updateDefaultKernel({ mode: 0 });
   assert.equal(a.remainingCard.value.mode, 0);
   b.setMainMode(7);
   assert.equal(a.remainingDirect.value, true);
   for (const card of [...a.profiles.value.devices]) a.deleteDevice(card.id);
   assert.equal(a.remainingDirect.value, true);
   assert.equal(a.usesRemainingTree.value, false);
-  a.saveDevice(schema.createDevice({ match_mode: 'ip', ip: '192.0.2.5', mode: 0 }));
+  a.saveDevice(schema.createDevice({ members: [{ match_mode: 'ip', ip: '192.0.2.5' }], mode: 0 }));
   assert.equal(a.remainingDirect.value, true);
   assert.equal(a.usesRemainingTree.value, false);
-  a.saveDevice(schema.createDevice({ match_mode: 'ip', ip: '192.0.2.6', mode: 2, outbound_policy: 'follow_shunt' }));
-  assert.equal(a.usesRemainingTree.value, true);
+  a.saveDevice(schema.createDevice({ members: [{ match_mode: 'ip', ip: '192.0.2.6' }], mode: 2 }));
+  assert.equal(a.usesRemainingTree.value, false, 'direct default must keep remaining_xray dormant');
   b.setMainMode(5);
   assert.equal(a.remainingCard.value.mode, 0);
 }

@@ -26,7 +26,6 @@ const props = defineProps({
   isRemaining: { type: Boolean, default: false },
   mainMode: { type: Number, required: true },
   defaultMode: { type: [String, Number], default: 'follow' },
-  sharedOnly: Boolean,
   globalConfirmed: Boolean,
   filtered: Boolean,
   index: { type: Number, default: 0 },
@@ -40,7 +39,6 @@ const props = defineProps({
   presets: { type: Array, default: () => [] },
   trafficStats: { type: Object, default: () => ({}) },
   proxyIpv6: { type: Boolean, default: false },
-  blacklistPolicy: { type: String, default: 'after_user_rules' },
   conflict: { type: Object, default: null },
   isModified: { type: Boolean, default: false },
   expanded: { type: Boolean, default: null },
@@ -62,9 +60,9 @@ const emit = defineEmits([
   'move-rule',
   'edit-default',
   'move-outbound',
+  'replace-outbound',
   'update-gate',
   'update-mode',
-  'use-main',
   'request-switch-global',
   'insert-cn-direct',
   'ack-global',
@@ -96,7 +94,7 @@ const gateRef = ref(null);
 const dormant = computed(() => false);
 const standby = computed(() => !props.isRemaining && isCardStandby(props.card));
 const cardMembers = computed(() => (Array.isArray(props.card.members) ? props.card.members : []));
-const fine = computed(() => props.card.mode === 7 || props.sharedOnly);
+const fine = computed(() => props.card.mode === 7);
 const portLabel = computed(() => {
   if (props.card.mode === 0 || dormant.value) return '';
   return { common: '常用端口', all: '全端口', web: '80 / 443', 443: '仅 443', custom: '自定义' }[props.card.gate.ports];
@@ -145,7 +143,6 @@ const fallbackShortLabel = computed(() => {
   if (dormant.value) return '暂不匹配';
   if (props.card.mode === 0) return '直连';
   if (!fine.value) {
-    if (props.mainMode === 7 && props.card.outbound_policy === 'follow_shunt') return '跟随剩余主机';
     if (props.mainTarget?.kind === 'group') {
       const grp = (props.nodeGroups || []).find((g) => g.id === props.mainTarget.group_id);
       return `主·⚡${grp?.name || props.mainTarget.label_snapshot || '虚拟节点'}`;
@@ -180,7 +177,7 @@ const hasGenuineCnDirect = computed(() => hasCnDirectProtection(props.card.rules
 
 const isGlobalPureProxyUnacked = computed(
   () =>
-    fine.value && !props.sharedOnly && !standby.value && cardIngressMode.value === 'all' &&
+    fine.value && !standby.value && cardIngressMode.value === 'all' &&
     defaultTargetKind.value !== 'direct' &&
     !hasGenuineCnDirect.value &&
     props.card.enabled && !props.globalConfirmed
@@ -188,7 +185,7 @@ const isGlobalPureProxyUnacked = computed(
 
 const isGlobalPureProxyAcked = computed(
   () =>
-    fine.value && !props.sharedOnly && !standby.value && cardIngressMode.value === 'all' &&
+    fine.value && !standby.value && cardIngressMode.value === 'all' &&
     defaultTargetKind.value !== 'direct' &&
     !hasGenuineCnDirect.value &&
     props.card.enabled && props.globalConfirmed
@@ -204,7 +201,7 @@ const healthBanner = computed(() => {
       text: props.conflict.summary,
     };
   }
-  if (!fine.value || props.sharedOnly) return null;
+  if (!fine.value) return null;
   if (cardIngressMode.value === 'on_demand' && activeRuleCount.value === 0) {
     return {
       tone: 'info',
@@ -224,7 +221,7 @@ const healthBanner = computed(() => {
     };
   }
   if (
-    fine.value && !props.sharedOnly && cardIngressMode.value === 'all' &&
+    fine.value && cardIngressMode.value === 'all' &&
     defaultTargetKind.value === 'direct' &&
     !hasActiveProxyOrBlockRule(props.card.rules)
   ) {
@@ -274,8 +271,8 @@ function updateGate(patch) {
       :address="isRemaining ? '' : cardAddrDisplay"
       :description="helpTooltipText"
       :mode="MODE_LABELS[card.mode]"
-      :metric="fine && !sharedOnly ? (pausedRuleCount ? '启用 ' + activeRuleCount + ' 条' : activeRuleCount + ' 条规则') : portLabel"
-      :route-label="fine && !sharedOnly ? (isOnDemand ? '其余' : '兜底') : ''"
+      :metric="fine ? (pausedRuleCount ? '启用 ' + activeRuleCount + ' 条' : activeRuleCount + ' 条规则') : portLabel"
+      :route-label="fine ? (isOnDemand ? '其余' : '兜底') : ''"
       :route="card.mode === 0 ? '' : fallbackShortLabel"
       :summary="compactRuleSummary"
       :warning="warning"
@@ -303,7 +300,6 @@ function updateGate(patch) {
         @edit="emit('edit-device', card)"
         @guide="emit('open-guide', $event)"
         @request-global="emit('request-switch-global')"
-        @use-main="emit('use-main')"
       />
 
       <!-- Policy Card Members Bar (0..N devices sharing one firewall chain & Xray inbound) -->
@@ -351,9 +347,6 @@ function updateGate(patch) {
           当前策略未绑定设备，处于<strong>待命模板</strong>状态（不占用防火墙与 Xray 入站）；点击右上角「+ 添加/管理设备」后立即生效。
         </div>
       </div>
-      <div v-if="sharedOnly" class="fss-health-banner is-info">
-        未匹配设备直连。以下规则仅供沿用旧设置、跟随剩余主机分流的设备使用。
-      </div>
       <div v-if="isGlobalPureProxyAcked" class="fss-health-banner is-warn">已确认全局引流，国内流量也可能经代理转发。</div>
       <div v-if="healthBanner" class="fss-health-banner" :class="`is-${healthBanner.tone}`">
         <div class="fss-health-text">
@@ -389,8 +382,6 @@ function updateGate(patch) {
         v-if="!dormant"
         :mode="card.mode"
         :main-mode="mainMode"
-        :shared-only="sharedOnly"
-        :outbound-policy="card.outbound_policy || 'pin_main'"
         :rules="fine ? card.rules : noRules"
         :default-target="card.default_target"
         :outbound-order="card.outbound_order"
@@ -403,7 +394,6 @@ function updateGate(patch) {
         :presets="presets"
         :traffic-stats="trafficStats"
         :ingress-mode="cardIngressMode"
-        :blacklist-policy="blacklistPolicy"
         :gate="card.gate"
         :ip-stack-label="ipStack.label"
         :inbound-tag="isRemaining ? 'tproxy-in' : `in_${card.id}`"
@@ -417,6 +407,7 @@ function updateGate(patch) {
         @move-rule="emit('move-rule', $event)"
         @edit-default="emit('edit-default')"
         @move-outbound="emit('move-outbound', $event)"
+        @replace-outbound="emit('replace-outbound', $event)"
         @open-node-editor="emit('open-node-editor', $event)"
       />
     </div>

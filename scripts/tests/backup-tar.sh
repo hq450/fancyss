@@ -76,11 +76,7 @@ run_case() {
 	for f in "$repo"/fancyss/res/*; do
 		r=$(basename "$f")
 		[ "$r" = "icon-shadowsocks_debug.png" ] && continue
-		if [ "$r" = "layer.js" ]; then
-			printf 'layerjs\n' >"$tmp/ks/res/layer/layer.js"
-		else
-			printf 'res-%s\n' "$r" >"$tmp/ks/res/$r"
-		fi
+		printf 'res-%s\n' "$r" >"$tmp/ks/res/$r"
 	done
 
 	cat >"$tmp/run-$pkg_type.sh" <<EOF
@@ -118,11 +114,9 @@ EOF
 		shadowsocks/webs/Module_shadowsocks.asp \
 		shadowsocks/res/app/shunt-v2.js shadowsocks/res/app/shunt-v2.css shadowsocks/res/ss-shunt-page.js \
 		shadowsocks/res/ss-admin.js \
-		shadowsocks/res/ss-xdrive.js \
 		shadowsocks/res/dns_servers.json.js \
 		shadowsocks/res/shunt_manifest.json.js \
 		shadowsocks/res/flag-emoji.css \
-		shadowsocks/res/layer.js \
 		shadowsocks/bin/geotool \
 		shadowsocks/bin/proc-tool \
 		shadowsocks/bin/dnsclient \

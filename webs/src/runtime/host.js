@@ -1903,8 +1903,7 @@ function collectAccountNodeFieldsIntoDbus(dbus, nodeSel, payload) {
 }
 
 export function save(opts = {}) {
-  // Legacy positional signature support: save(_chainValidated, _socksConfirmed)
-  const options = (opts && typeof opts === 'object') ? opts : { chainValidated: opts === true, socksConfirmed: arguments[1] === true };
+  const options = (opts && typeof opts === 'object') ? opts : {};
   if (w.fssApplyPending) return false;
   if (!options.bypassShuntSave && w.fssShuntPage && typeof w.fssShuntPage.save === 'function' && w.fssShuntPage.save()) {
     return false;
@@ -3963,9 +3962,7 @@ function enqueue_schema2_node_delete(nodeId) {
 // ============================================================================
 
 export function switchTab(tabIdx) {
-  const rawIdx = Number(tabIdx);
-  // Virtual Nodes have been merged into Nodes Management (tab 1); redirect legacy tab 2 cleanly.
-  const idx = rawIdx === 2 ? 1 : rawIdx;
+  const idx = Number(tabIdx);
   if (shellState.ready && Number(shellState.nodeCount || 0) === 0 && !EMPTY_NODE_ALLOWED_TABS.has(idx)) {
     return false;
   }
@@ -5367,15 +5364,6 @@ export function initFssRuntime() {
       shellState.enabled = db_ss.ss_basic_enable === '1';
       notify_vue_nodes_sync(true);
     }
-  };
-  w.Add_profile = () => {
-    if (w.fssShuntPage && typeof w.fssShuntPage.openNodeModal === 'function') w.fssShuntPage.openNodeModal('');
-  };
-  w.open_node_card_editor = (id) => {
-    if (w.fssShuntPage && typeof w.fssShuntPage.openNodeModal === 'function') w.fssShuntPage.openNodeModal(String(id || ''));
-  };
-  w.open_node_card_qrcode = (id) => {
-    if (w.fssShuntPage && typeof w.fssShuntPage.openQrModal === 'function') w.fssShuntPage.openQrModal(String(id || ''));
   };
   w.fssDeleteNodeById = (id) => enqueue_schema2_node_delete(String(id || ''));
   w.fssBatchDeleteNodes = (ids) => {

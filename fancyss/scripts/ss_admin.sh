@@ -14,7 +14,7 @@ deny() { ID=$rpc_id; http_response "FSS_DENIED" >/dev/null; exit 1; }
 form_allowed() {
 	case "$1" in
 	test-group) [ "$#" = 1 ] ;;
-	start|start_shunt_hot|stop|subscribe|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save) fss_admin_control_allowed "$@" ;;
+	start|stop|subscribe|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save) fss_admin_control_allowed "$@" ;;
 	*) return 1 ;;
 	esac
 }
@@ -138,12 +138,11 @@ apply|commit|run)
 		upload="/tmp/upload/fss_import_$3.yaml"
 		[ -f "/tmp/upload/ss_import_$3.log" ] || { [ -f "$upload" ] && [ ! -L "$upload" ]; } || deny
 	fi
-	case "$1" in start|start_shunt_hot|restart)
+	case "$1" in start|restart)
 		exec 8>/var/lock/fancyss.lock
 		flock -x 8 || deny
 		export FSS_CONFIG_FORM_LOCK=1 ;;
 	esac
-	if [ "$1" = start_shunt_hot ] && [ -e /koolshare/configs/fancyss/shunt-ledger/state.json ]; then deny; fi
 	if [ "$mode" != run ]; then
 		if [ "$mode" = apply ]; then
 			fss_admin_part_ok "$body" || deny
@@ -162,7 +161,7 @@ apply|commit|run)
 			done
 		fi
 	fi
-	case "$1" in start|restart|start_shunt_hot)
+	case "$1" in start|restart)
 		if ! fss_prepare_jq; then
 			[ "$mode" = run ] || rm -rf "$dir"
 			printf '%s\nXU6J03M6\n' "$FSS_JQ_HINT" >/tmp/upload/ss_log.txt
@@ -204,7 +203,7 @@ apply|commit|run)
 			fi
 		) || deny
 		http_response "$consumed" >/dev/null ;;
-	start|start_shunt_hot|restart|stop) exec /bin/sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1" ;;
+	start|restart|stop) exec /bin/sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1" ;;
 	subscribe) shift; exec /bin/sh /koolshare/scripts/ss_node_subscribe.sh "$rpc_id" "$@" ;;
 	test-single) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" single_test "$2" ;;
 	test-warm) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_warm ;;

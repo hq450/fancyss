@@ -21,6 +21,9 @@ import {
   normalizeIngressMode,
   normalizeTarget,
   resolveDefaultKernelMode,
+  resolveNodeTarget,
+  resolveOutboundKey,
+  targetToKey,
 } from '../shunt/schema.js';
 import { planContextKey } from '../shunt/transaction.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
@@ -151,6 +154,7 @@ const ruleModal = ref({
   cardTarget: '',
   rule: null,
   defaultTarget: null,
+  outboundMeta: null,
   cardTitle: '',
   inboundTag: '',
   cardGate: null,
@@ -179,10 +183,7 @@ const activeMainDisplay = computed(() => {
 const activeHighlight = computed(() => traceHighlight.value || locateHighlight.value);
 
 const remainingDirect = computed(() => resolveDefaultKernelMode(profiles.value, mainMode.value) === 0);
-const sharesRemainingTree = computed(() => isShuntMode.value && profiles.value.devices.some((c) =>
-  isDeviceActive(c, mainMode.value) && c.mode !== 0 && c.mode !== 7 && c.outbound_policy === 'follow_shunt'
-));
-const usesRemainingTree = computed(() => isShuntMode.value && (!remainingDirect.value || sharesRemainingTree.value));
+const usesRemainingTree = computed(() => isShuntMode.value && !remainingDirect.value);
 const remainingCard = computed(() => ({
   ...profiles.value.remaining_xray,
   id: isShuntMode.value ? 'remaining_xray' : 'default_kernel',
@@ -359,13 +360,6 @@ function updateDeviceMode(id, mode) {
   if (!card || mode === card.mode) return;
   // Never replace the card or reconstruct its Xray fields when switching modes.
   card.mode = mode;
-  card.outbound_policy = 'pin_main';
-  markDirty();
-}
-function useMain(id) {
-  const card = profiles.value.devices.find(c => c.id === id);
-  if (!card) return;
-  card.outbound_policy = 'pin_main';
   markDirty();
 }
 function pauseConflictCard({ id }) {
@@ -389,6 +383,7 @@ function getXrayContainer(cardKey) {
       rules: profiles.value.remaining_xray.rules,
       setDefault: (t) => { profiles.value.remaining_xray.default_target = t; },
       setOrder: (o) => { profiles.value.remaining_xray.outbound_order = o; },
+      getOrder: () => profiles.value.remaining_xray.outbound_order || [],
       setGate: (g) => { profiles.value.default_gate = g; },
       getGate: () => profiles.value.default_gate,
       setGlobalAck: (v) => setGlobalAck(profiles.value.remaining_xray, profiles.value.default_gate, v),
@@ -404,6 +399,7 @@ function getXrayContainer(cardKey) {
     rules: c.rules,
     setDefault: (t) => { c.default_target = t; },
     setOrder: (o) => { c.outbound_order = o; },
+    getOrder: () => c.outbound_order || [],
     setGate: (g) => { c.gate = g; },
     getGate: () => c.gate,
     setGlobalAck: (v) => setGlobalAck(c, c.gate, v),
@@ -424,6 +420,7 @@ async function openAddRule(cardKey) {
     cardTarget: cardKey,
     rule: null,
     defaultTarget: null,
+    outboundMeta: null,
     cardTitle: box.title,
     inboundTag: box.inboundTag,
     cardGate: box.getGate(),
@@ -439,6 +436,7 @@ async function openEditRule(cardKey, rule) {
     cardTarget: cardKey,
     rule,
     defaultTarget: null,
+    outboundMeta: null,
     cardTitle: box.title,
     inboundTag: box.inboundTag,
     cardGate: box.getGate(),
@@ -454,6 +452,42 @@ async function openEditDefault(cardKey) {
     cardTarget: cardKey,
     rule: null,
     defaultTarget: box.defaultTarget,
+    outboundMeta: null,
+    cardTitle: box.title,
+    inboundTag: box.inboundTag,
+    cardGate: box.getGate(),
+  };
+}
+async function openReplaceOutbound(cardKey, ob) {
+  if (!ob) return;
+  if (!catalogReady.value) await ensureCatalogReady();
+  const box = getXrayContainer(cardKey);
+  if (!box) return;
+  const affectedLabels = [];
+  for (const r of box.rules) {
+    if (resolveOutboundKey(r.target, displayNodes.value, displayCurrentNode.value, nodeGroups.value) === ob.key) {
+      const name = r.name || r.preset_id || '未命名规则';
+      affectedLabels.push(r.enabled === false ? `${name}（已暂停）` : name);
+    }
+  }
+  const isOnDemand = normalizeIngressMode(box.getGate()?.ingress_mode) === 'on_demand';
+  if (!isOnDemand && resolveOutboundKey(box.defaultTarget, displayNodes.value, displayCurrentNode.value, nodeGroups.value) === ob.key) {
+    affectedLabels.push('兜底出站（剩余流量）');
+  }
+  ruleModal.value = {
+    open: true,
+    mode: 'outbound',
+    cardTarget: cardKey,
+    rule: null,
+    defaultTarget: ob.target,
+    outboundMeta: {
+      key: ob.key,
+      orderKey: ob.orderKey || '',
+      label: ob.label || '未知出站',
+      cfgErr: ob.cfgErr || '',
+      affectedLabels,
+      count: affectedLabels.length,
+    },
     cardTitle: box.title,
     inboundTag: box.inboundTag,
     cardGate: box.getGate(),
@@ -474,6 +508,46 @@ function handleSaveDefault(target) {
   box.setDefault(target);
   ruleModal.value.open = false;
   markDirty();
+}
+function handleSaveOutbound({ oldKey, target }) {
+  const box = getXrayContainer(ruleModal.value.cardTarget);
+  const meta = ruleModal.value.outboundMeta;
+  ruleModal.value.open = false;
+  if (!box || !oldKey || !target) return;
+  const newKey = resolveOutboundKey(target, displayNodes.value, displayCurrentNode.value, nodeGroups.value);
+  if (newKey === oldKey) return;
+  const cloneTarget = () => JSON.parse(JSON.stringify(target));
+  let changed = 0;
+  for (const r of box.rules) {
+    if (resolveOutboundKey(r.target, displayNodes.value, displayCurrentNode.value, nodeGroups.value) === oldKey) {
+      r.target = cloneTarget();
+      changed++;
+    }
+  }
+  const isOnDemand = normalizeIngressMode(box.getGate()?.ingress_mode) === 'on_demand';
+  if (!isOnDemand && resolveOutboundKey(box.defaultTarget, displayNodes.value, displayCurrentNode.value, nodeGroups.value) === oldKey) {
+    box.setDefault(cloneTarget());
+    changed++;
+  }
+  const curOrder = Array.isArray(box.getOrder()) ? [...box.getOrder()] : [];
+  if (curOrder.length) {
+    const nextOrderKey = targetToKey(target);
+    const oldOrderKey = meta?.orderKey || oldKey;
+    const mapped = [];
+    for (const k of curOrder) {
+      const rep = (k === oldKey || k === oldOrderKey) ? nextOrderKey : k;
+      if (!mapped.includes(rep)) mapped.push(rep);
+    }
+    box.setOrder(mapped);
+  }
+  if (changed > 0) {
+    const resolved = resolveNodeTarget(target, displayNodes.value, displayCurrentNode.value, [], nodeGroups.value, mainTarget.value);
+    const newLabel = resolved.kind === 'main'
+      ? (resolved.isVirtualMain ? `主节点（⚡ ${resolved.label}）` : `主节点（${resolved.label}）`)
+      : resolved.kind === 'group' ? `⚡ ${resolved.label}` : (resolved.label || '新出站');
+    markDirty();
+    showBanner('info', `已将【${box.title}】内 ${changed} 处「${meta?.label || '原出站'}」统一更换为「${newLabel}」`);
+  }
 }
 function handleDeleteRule(cardKey, ruleId) {
   const box = getXrayContainer(cardKey);
@@ -738,7 +812,6 @@ function handleAckGlobal(cardKey) {
             :total="profiles.devices.length"
             :is-remaining="item.pinned"
             :default-mode="profiles.default_acl_mode"
-            :shared-only="item.pinned && remainingDirect && sharesRemainingTree"
             :main-mode="mainMode"
             :nodes="displayNodes"
             :node-groups="nodeGroups"
@@ -749,7 +822,6 @@ function handleAckGlobal(cardKey) {
             :presets="presets"
             :traffic-stats="rawTrafficStats"
             :proxy-ipv6="item.pinned ? proxyIpv6 : deviceIpv6"
-            :blacklist-policy="profiles.blacklist_policy"
             :global-confirmed="globalAcknowledged(profiles, item.card, item.card.gate, context)"
             :conflict="conflictMap.get(item.card.id) || null"
             :is-modified="modifiedCardIds.has(item.card.id)"
@@ -765,9 +837,9 @@ function handleAckGlobal(cardKey) {
             @move-rule="handleMoveRule(item.key, $event)"
             @edit-default="openEditDefault(item.key)"
             @move-outbound="handleMoveOutbound(item.key, $event)"
+            @replace-outbound="openReplaceOutbound(item.key, $event)"
             @update-gate="handleUpdateGate(item.key, $event)"
             @update-mode="updateDeviceMode(item.key, $event)"
-            @use-main="useMain(item.key)"
             @request-switch-global="requestSwitchGlobal(item.key)"
             @insert-cn-direct="insertCnDirectRule(item.key)"
             @ack-global="handleAckGlobal(item.key)"
@@ -812,7 +884,12 @@ function handleAckGlobal(cardKey) {
           <template v-else>
             <span class="fss-savebar-ico">⚠️</span>
             <div class="fss-savebar-txt">
-              有 <strong>{{ livePlan.affectedDevices.length || 1 }}</strong> 项未应用更改 · 预计执行：{{ livePlan.tierLabel }}
+              <template v-if="runtimeState === 'disabled'">
+                有 <strong>{{ livePlan.affectedDevices.length || 1 }}</strong> 项未保存更改 · 插件当前未启用，保存后开启插件生效
+              </template>
+              <template v-else>
+                有 <strong>{{ livePlan.affectedDevices.length || 1 }}</strong> 项未应用更改 · 预计执行：{{ livePlan.tierLabel }}
+              </template>
             </div>
           </template>
         </div>
@@ -837,16 +914,17 @@ function handleAckGlobal(cardKey) {
             type="button"
             class="fss-btn fss-btn--primary fss-btn--sm"
             :disabled="saving || planning"
-            @click="handleSaveDraft"
+            title="插件当前未启用，保存配置档案后开启插件开关即可生效"
+            @click="handleSaveDraft()"
           >
-            {{ planning ? '正在校验...' : saving ? '正在暂存...' : '暂存草稿' }}
+            {{ planning ? '正在校验...' : saving ? '正在保存...' : '保存配置' }}
           </button>
           <button
             v-else-if="dirty"
             type="button"
             class="fss-btn fss-btn--primary fss-btn--sm"
             :disabled="saving || planning"
-            @click="handleDirectApply"
+            @click="handleDirectApply()"
           >
             {{ planning ? '正在校验...' : saving ? '正在应用...' : (statusBanner?.retryable ? '重试应用' : '应用') }}
           </button>
@@ -902,6 +980,7 @@ function handleAckGlobal(cardKey) {
           :tree-active="editorTreeActive"
           :rule="ruleModal.rule"
           :default-target="ruleModal.defaultTarget"
+          :outbound-meta="ruleModal.outboundMeta"
           :card-title="ruleModal.cardTitle"
           :inbound-tag="ruleModal.inboundTag"
           :card-gate="ruleModal.cardGate"
@@ -914,6 +993,7 @@ function handleAckGlobal(cardKey) {
           @close="ruleModal.open = false"
           @save-rule="handleSaveRule"
           @save-default="handleSaveDefault"
+          @save-outbound="handleSaveOutbound"
         />
 
         <IngressGuideModal
@@ -1331,7 +1411,7 @@ function handleAckGlobal(cardKey) {
   border-radius: var(--fss-radius-sm);
   background: rgba(0, 0, 0, 0.35);
   color: var(--fss-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--fss-mono);
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;

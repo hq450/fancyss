@@ -1,4 +1,4 @@
-#fss_app_v2, #fss_shunt_v2, #fss_groups_v2, #fss_nodes_v2, #fss_account_v2, #fss_dns_v2, #fss_wblist_v2, #fss_update_v2, #fss_addons_v2, #fss_logs_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
+#fss_app_v2, #fss_shunt_v2 { --fss-page-revision: s06.1; --fss-css-fingerprint: __FSS_CSS_FINGERPRINT__; }
 /* Scoped 4-theme design tokens for fancyss Vue 3 UI (ASUSWRT / ROG / TUF / TS·TX).
  * Strictly aligned with Module_tailscale.asp, Module_iconhub.asp, and ASUS SDN.asp (sdn_ROG.css / sdn_TUF.css).
  * 100% scoped under .fss-adv-shunt and .fss-modal-portal so zero CSS rules leak into legacy Module_shadowsocks.asp.
@@ -45,11 +45,6 @@
   --fss-primary-bg-hover: #2383a1;
   --fss-primary-fg: #ffffff;
 
-  /* Backward-compatible accent aliases */
-  --fss-accent: var(--fss-brand);
-  --fss-accent-2: #2279c9;
-  --fss-accent-soft: var(--fss-brand-soft);
-  --fss-accent-text: var(--fss-brand-text);
   --fss-promo-gold: #ffcc00;
   --fss-promo-link: #00ffe4;
   --fss-hero-halo-rgb: 76, 181, 255;
@@ -95,8 +90,8 @@
   --fss-modal-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
   --fss-thumb: rgba(255, 255, 255, 0.24);
   --fss-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.25L6 7.75L9.5 4.25' stroke='%23c5d3da' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  --fss-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-  --fss-mono: Menlo, Monaco, Consolas, "Courier New", monospace;
+  --fss-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, "Apple Color Emoji", "Noto Color Emoji", "Twemoji Country Flags", "Segoe UI Emoji", sans-serif;
+  --fss-mono: Menlo, Monaco, Consolas, "Courier New", "Apple Color Emoji", "Noto Color Emoji", "Twemoji Country Flags", "Segoe UI Emoji", monospace;
 
   font-family: var(--fss-font);
   color: var(--fss-text);
@@ -668,6 +663,7 @@
 :is(.fss-adv-shunt, .fss-modal-portal) select optgroup {
   background: var(--fss-modal-bg);
   color: var(--fss-text);
+  font-family: var(--fss-font);
 }
 
 :is(.fss-adv-shunt, .fss-modal-portal) .fss-textarea {

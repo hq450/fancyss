@@ -166,7 +166,7 @@ const evaluatedVirtualNodes = computed(() => {
     });
 
     const activeMember = activeTag ? (memberRows.find((m) => m.tag === activeTag) || null) : null;
-    const activeInRuntime = Boolean(balInfo) && group.enabled !== false && !isManual;
+    const activeInRuntime = Boolean(balInfo) && !isManual;
     return {
       group,
       strategy,
@@ -181,7 +181,7 @@ const evaluatedVirtualNodes = computed(() => {
 });
 
 const enabledVirtualNodes = computed(() =>
-  evaluatedVirtualNodes.value.filter((item) => item.group.enabled !== false && item.evalRes.validMembers.length > 0)
+  evaluatedVirtualNodes.value.filter((item) => item.evalRes.validMembers.length > 0)
 );
 
 const isVirtualSelected = computed(() => selectedExitKey.value.startsWith(VNODE_PREFIX));
@@ -389,8 +389,8 @@ async function handleSaveApply() {
   // Case 1: Selected main exit is a Virtual Node
   if (isVirtualSelected.value) {
     const vItem = selectedVNodeItem.value;
-    if (!vItem || vItem.group.enabled === false || !vItem.evalRes.validMembers.length) {
-      errorMsg.value = '所选虚拟节点已暂停或没有可用成员节点，请先在编辑弹窗中调整。';
+    if (!vItem || !vItem.evalRes.validMembers.length) {
+      errorMsg.value = '所选虚拟节点没有可用成员节点，请先在编辑弹窗中调整。';
       return;
     }
     applying.value = true;

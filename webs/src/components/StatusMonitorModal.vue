@@ -40,11 +40,7 @@ watch(open, (val) => {
 });
 
 function handleSave() {
-  if (typeof window !== 'undefined' && typeof window.save_failover === 'function') {
-    save_status_interval(draftInterval.value);
-    return;
-  }
-  if (props.bridge?.setStatusInterval) {
+  if (props.bridge?.isMock && props.bridge.setStatusInterval) {
     props.bridge.setStatusInterval(draftInterval.value);
     shellState.statusInterval = draftInterval.value;
     fssUi.closeStatusMonitor();
@@ -56,11 +52,7 @@ function handleSave() {
 
 function handleOpenHistory(kind) {
   fssUi.closeStatusMonitor();
-  if (typeof window !== 'undefined' && typeof window.lookup_status_log === 'function') {
-    lookup_status_log(kind);
-    return;
-  }
-  if (props.bridge?.openStatusLog) {
+  if (props.bridge?.isMock && props.bridge.openStatusLog) {
     props.bridge.openStatusLog(kind);
     return;
   }

@@ -118,21 +118,6 @@ bridge_live_source() {
 	fss_archive_source "$profile_tool" jq /koolshare/ss/rules_ng2/meta/presets.json
 }
 
-bridge_unattached() {
-	# Initialization/migration review has no verified running v2 snapshot.
-	# It must never issue a ticket against the staged document as running.
-	if [ "$method" != loadProfiles ]; then bridge_error failed "尚未核验运行版，拒绝应用。";return;fi
-	bridge_live_source >catalog || return 1
-	bridge_telemetry || return 1
-	jq -cen --slurpfile req body --slurpfile a archive --slurpfile c catalog --slurpfile lan lan --slurpfile stats stats '
-		$c[0] as $s | {ok:false,status:"not_initialized",method:$req[0].method,requestId:$req[0].requestId,
-		message:"尚未核验高级分流运行快照，请先完成初始化或迁移确认。",
-		savedRev:$a[0].savedRev,appliedRev:null,context:{nodes:($s.nodes//[]),
-		currentNode:([$s.nodes[]?|select(.id==$s.mainId)][0]),presets:(($s.presets//[])+($a[0].customPresets//[])),
-		rulesetRev:$s.rulesetRev,mainMode:($s.dbus.ss_basic_mode|tonumber?),proxyIpv6:($s.dbus.ss_basic_proxy_ipv6=="1"),
-		lanDevices:$lan[0],trafficStats:$stats[0]}}'
-}
-
 bridge_refresh() {
 	# Reject even same-ID transport edits until the service owner has
 	# verified the rebased running snapshot.
@@ -148,53 +133,9 @@ bridge_refresh() {
 		$s.proxyIpv6==($live.dbus.ss_basic_proxy_ipv6=="1") and $s.rulesetRev==$live.rulesetRev' saved >/dev/null
 }
 
-# Registration is local to the owner of a verified service instance. Waiting
-# on the worker never holds a form/rule/runtime lock. The runtime must repeat
-# the revision, key and tier checks under those locks.
 bridge_runtime_ready() {
-	if [ -s "$ledger/ingress" ]; then host_attached && [ "$(dbus get ss_basic_enable)" = 1 ]; return; fi
-	local pid start
-	read -r pid start <"$profile_root/runtime" || return 1
-	fss_admin_uint "$pid" && [ "$pid" -gt 1 ] &&
-		[ "$(awk '$3!="Z"{print $22}' "/proc/$pid/stat" 2>/dev/null)" = "$start" ]
+	[ -s "$ledger/ingress" ] && host_attached && [ "$(dbus get ss_basic_enable)" = 1 ]
 }
 bridge_runtime_apply() {
-	if [ -s "$ledger/ingress" ]; then host_apply; return; fi
-	local n=0
-	echo '{"op":"state"}' | bridge_store |
-		jq -ce --arg id "$rid" --slurpfile plan preview '{requestId:$id,key:.saved.key,rev:.saved.rev,tier:$plan[0].tier}' >target || return 1
-	# The internal journal uses a separate, post-save confirmation.
-	printf '%s\n' "${job##*/job-}" >"$profile_root/pending.next" &&
-		mv "$profile_root/pending.next" "$profile_root/pending" || return 1
-	exec 9<&- 8<&- 7<&- 6<&-
-	while [ ! -s runtime.result ]; do
-		[ "$n" -lt 180 ] && bridge_runtime_ready || return 1
-		sleep 1
-		n=$((n+1))
-	done
-}
-
-bridge_register_runtime() {
-	local start
-	start=$(awk '{print $22}' "/proc/$$/stat") && [ -n "$start" ] &&
-		printf '%s %s\n' "$$" "$start" >"$profile_root/runtime.next" &&
-		mv "$profile_root/runtime.next" "$profile_root/runtime"
-}
-
-bridge_consume() {
-	local token job_dir bridge_id apply_ceiling current
-	read -r token <"$profile_root/pending" && fss_admin_token "$token" || return 1
-	job_dir="$profile_root/job-$token"
-	[ -s "$job_dir/target" ] && [ ! -e "$job_dir/runtime.result" ] || return 1
-	bridge_id=$(jq -er .requestId "$job_dir/target") && fss_profile_id "$bridge_id" || return 1
-	apply_ceiling=$(jq -er '.tier|select(.>=0 and .<=4)' "$job_dir/target") || return 1
-	rm "$profile_root/pending" || return 1
-	current=$(echo '{"op":"state"}' | txn_store) || return 1
-	if printf '%s\n' "$current" | jq -e --slurpfile t "$job_dir/target" \
-		'.saved.rev==$t[0].rev and .saved.key==$t[0].key' >/dev/null; then
-		bridge_apply_saved "$bridge_id" "$job_dir/runtime.next" || return 1
-	else
-		jq -cn --arg id "$bridge_id" '{ok:false,done:true,status:"conflict",requestId:$id}' >"$job_dir/runtime.next" || return 1
-	fi
-	mv "$job_dir/runtime.next" "$job_dir/runtime.result"
+	[ -s "$ledger/ingress" ] && host_apply
 }

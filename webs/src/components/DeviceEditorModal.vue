@@ -159,19 +159,16 @@ function chooseEngine(kind) {
     form.value.mode = 7;
     if (form.value.gate.ports === 'common') form.value.gate.ports = 'all';
     form.value.gate.udp = true;
-    form.value.outbound_policy = 'pin_main';
   } else {
     if (form.value.mode === 7) {
       form.value.mode = 2;
       form.value.gate.ports = 'common';
     }
-    form.value.outbound_policy = 'pin_main';
   }
 }
 
 function chooseKernelMode(val) {
   form.value.mode = val;
-  form.value.outbound_policy = 'pin_main';
   if (val === 3) {
     form.value.gate.ports = 'all';
     form.value.gate.udp = true;
@@ -503,7 +500,6 @@ function submit() {
                       v-for="g in nodeGroups"
                       :key="g.id"
                       :value="`group:${g.id}`"
-                      :disabled="g.enabled === false"
                     >
                       ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
                     </option>
@@ -626,7 +622,6 @@ function submit() {
                       v-for="g in nodeGroups"
                       :key="g.id"
                       :value="`group:${g.id}`"
-                      :disabled="g.enabled === false"
                     >⚡ {{ g.name || g.id }}</option>
                   </optgroup>
                   <optgroup label="指定节点">

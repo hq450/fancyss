@@ -50,8 +50,8 @@ test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/
   const bytes = Buffer.byteLength(asp, 'utf8');
   assert(bytes < 12000, `Expected slim ASP < 12 KB, got ${bytes} bytes`);
 
-  // Zero legacy layer / menu / fancyss.css dependencies
-  for (const forbidden of ['/res/layer/layer.js', '/res/layer/theme/default/layer.css', '/res/ss-menu.js', '/res/fancyss.css', '/res/tablednd.js', '/client_function.js']) {
+  // Zero legacy layer / menu / fancyss.css / ss-xdrive dependencies
+  for (const forbidden of ['/res/layer/layer.js', '/res/layer/theme/default/layer.css', '/res/ss-menu.js', '/res/fancyss.css', '/res/tablednd.js', '/res/ss-xdrive.js', '/client_function.js']) {
     assert(!asp.includes(forbidden), `Slim ASP must not load legacy ${forbidden}`);
   }
   // Zero lite/arm sed markers
@@ -65,11 +65,8 @@ test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/
     '/res/ss-admin.js?v=3.7.0',
     '/res/dns_servers.json.js?v=3.7.0',
     '/res/shunt_manifest.json.js?v=3.7.0',
-    '/res/ss-xdrive.js?v=8',
     'id="fss_app_v2"',
-    'id="fss_shunt_v2"',
     'fssShuntPage.init()',
-    'fssShuntPage.save()',
     'function menu_hook()',
     'show_menu(menu_hook)',
     'id="FormTitle"',

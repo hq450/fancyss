@@ -60,65 +60,17 @@ fss_joint_reuse() (
 )
 
 fss_joint_classify() (
-	local file nt=""
-	nt="${FSS_NODE_TOOL_BIN:-/koolshare/bin/node-tool}"
-	if [ -x "$nt" ] && "$nt" dns-joint-classify --help >/dev/null 2>&1; then
-		"$nt" dns-joint-classify \
-			--engine "$engine" \
-			--output-dir "$tmp/lists" \
-			--protected "$tmp/protected" \
-			--gfw "$gfw" \
-			--regular-tokens "$od/regular.tokens" \
-			--od-domains "$od/shunt_ondemand_domains.txt" \
-			--od-full "$od/shunt_ondemand_full.txt" \
-			--chn "$chn"
-		return $?
-	fi
-	# Longest suffix wins. A protected parent excludes the whole branch.
-	# A full match only contributes to that name. A domestic child cancels
-	# inherited proxy sets until another explicit proxy selector is met.
-	awk -v out="$tmp/lists/" -v engine="$engine" '
-		function covered(d,m,  i) {
-			while(d!=""){if(d in m)return 1; i=index(d,"."); if(!i)break; d=substr(d,i+1)}
-			return 0
-		}
-		function emit(d,full,  a,b,name) {
-			if(covered(d,guard))return
-			a=covered(d,proxy) || (full && (d in pf))
-			b=covered(d,od) || (full && (d in of))
-			name=(a && b ? "joint" : a ? "regular" : "ondemand")
-			if (engine=="china" && !full && split(d,p,".")>8) {print "ChinaDNS-NG 后缀超过八级，无法安全投射。" >"/dev/stderr"; exit 1}
-			if(engine=="smart") print (full?"-.":"") d > (out name ".list")
-			else {ext=full?".full":".list";print d > (out name ext)}
-		}
-		{
-			d=tolower($1); sub(/\.$/,"",d); if(d==""||substr(d,1,1)=="#")next
-			if(FILENAME==ARGV[1]) {guard[d]=1;next}
-			if(FILENAME==ARGV[6]) {
-				if(!(d in suffix) && !(d in guard)) {
-					t=d; p=0; g=0
-					while(t!=""){
-						if(t in guard){g=1;break}
-						if(t in any_p)p=1
-						i=index(t,"."); if(!i)break; t=substr(t,i+1)
-					}
-					if(p && !g) print d > (out "skip.list")
-				}
-				next
-			}
-			full=(FILENAME==ARGV[5] || (FILENAME==ARGV[3] && d~/^full:/))
-			if(FILENAME==ARGV[3])sub(/^(domain|full):/,"",d)
-			if(d!~/^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/ || length(d)>253)exit 1
-			if(full){exact[d]=1;if(FILENAME==ARGV[5])of[d]=1;else pf[d]=1}
-			else{suffix[d]=1;any_p[d]=1;if(FILENAME==ARGV[4])od[d]=1;else proxy[d]=1}
-		}
-		END {for (d in suffix)emit(d,0);for (d in exact)emit(d,1)}
-	' "$tmp/protected" "$gfw" "$od/regular.tokens" "$od/shunt_ondemand_domains.txt" "$od/shunt_ondemand_full.txt" "$chn" || return 1
-	# Stable iteration across awk implementations and input ordering.
-	for file in "$tmp/lists/"*; do
-		[ -f "$file" ] || continue
-		LC_ALL=C sort -u "$file" >"$tmp/sorted" && mv "$tmp/sorted" "$file" || return 1
-	done
+	local nt="${FSS_NODE_TOOL_BIN:-/koolshare/bin/node-tool}"
+	[ -x "$nt" ] || return 1
+	"$nt" dns-joint-classify \
+		--engine "$engine" \
+		--output-dir "$tmp/lists" \
+		--protected "$tmp/protected" \
+		--gfw "$gfw" \
+		--regular-tokens "$od/regular.tokens" \
+		--od-domains "$od/shunt_ondemand_domains.txt" \
+		--od-full "$od/shunt_ondemand_full.txt" \
+		--chn "$chn"
 )
 
 fss_dns_joint() (

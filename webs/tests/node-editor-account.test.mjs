@@ -407,16 +407,14 @@ await testAsync('MockBridge supports full AccountSettings & NodeEditorModal life
 // 8. Static wiring & token invariants across Vue + ASP + host JS
 test('Static wiring invariants across Vue SFCs, entries, tokens, ss-shunt-page.js, and ASP', () => {
   const entries = fs.readFileSync(path.join(websDir, 'src/entries/shunt-v2.js'), 'utf8');
-  assert.match(entries, /export function mountAccount/);
-  assert.match(entries, /export function mountNodeModal/);
+  assert.match(entries, /export function mountAppShell/);
+  assert.match(entries, /export function unmountAppShell/);
 
   const tokens = fs.readFileSync(path.join(websDir, 'src/styles/tokens.css'), 'utf8');
-  assert.match(tokens, /#fss_account_v2/);
+  assert.match(tokens, /#fss_app_v2/);
 
   const hostJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
-  assert.match(hostJs, /mountAccount/);
-  assert.match(hostJs, /mountNodeModal/);
-  assert.match(hostJs, /isAccountMounted/);
+  assert.match(hostJs, /mountAppShell/);
   assert.match(hostJs, /openNodeModal/);
   assert.match(hostJs, /currentTab = -1/);
 
@@ -442,7 +440,6 @@ test('Static wiring invariants across Vue SFCs, entries, tokens, ss-shunt-page.j
   assert.match(hostJs, /openQrModal/);
   assert.match(hostJs, /getNodeQrData/);
   assert.match(runtimeHost, /w\.fssGetNodeQrData\s*=/);
-  assert.match(runtimeHost, /fssShuntPage\.openQrModal/);
 });
 
 // 9. QR encoder bit-exact matrix, UTF-8, M->L fallback & mockNodesHost.getNodeQrData

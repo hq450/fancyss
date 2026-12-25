@@ -32,9 +32,6 @@ def map_dst_rel(rel_path: str):
         return "scripts/ss_install.sh"
     if rel_path == "uninstall.sh":
         return "scripts/uninstall_shadowsocks.sh"
-    if rel_path == "res/layer.js":
-        # Handled conditionally by install.sh legacy layer.js MD5 check.
-        return None
     if rel_path.startswith(("bin/", "ss/", "scripts/", "webs/", "res/")):
         return rel_path
     return None

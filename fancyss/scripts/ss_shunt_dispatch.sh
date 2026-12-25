@@ -1,5 +1,5 @@
 #!/bin/sh
-# B23. Run only under the apply lock with a backend-owned snapshot pair.
+# Run only under the apply lock with a backend-owned snapshot pair.
 # Neither HTTP parameters nor the browser select a tier or a command.
 # The host supplies the concrete firewall, resolver and restart functions.
 
@@ -43,14 +43,6 @@ tier_record() {
 	printf '%s %s\n' "$1" "$((end-$2))" >>"$tier_work/timing"
 }
 
-tier_recheck() {
-	# Include service inputs outside the profile confirmation, notably cron,
-	# DNS options and explicit restart intent. Recheck even a Tier 0 save.
-	jq -e --slurpfile prior "$1" '
-		$prior[0] as $p | .confirmation==$p.confirmation and .policy==$p.policy and
-		.tier<=$p.tier and ((.steps-$p.steps)|length==0)' "$2" >/dev/null
-}
-
 # Only these operations are dispatchable. A cold start owns the complete
 # network stack. Native routing commits last, after staged ancillary changes.
 tier_run() {
@@ -83,74 +75,4 @@ tier_run() {
 		fi
 		done_steps="$action $done_steps"
 	done
-}
-
-# The caller binds the host adapters. Preview and commit read different
-# live snapshots and never accept the action list returned by the client.
-tier_dispatch() {
-	local check="$tier_work/effective.json" started rc=0
-	started=$(tier_clock) || return 1
-	tier_live_facts >"$tier_work/live.json" || return 1
-	tier_plan "$tier_work/confirmed.json" "$tier_work/running.options" "$tier_work/candidate.options" "$tier_work/live.json" >"$check" || return 2
-	if [ -n "${apply_ceiling:-}" ]; then
-		jq -e --argjson ceiling "$apply_ceiling" '.tier<=$ceiling' "$check" >/dev/null || return 2
-	fi
-	tier_recheck "$tier_work/preview.json" "$check" || {
-		apply_progress preview "运行状态或中断等级已变化，请重新预览。"
-		return 2
-	}
-	tier_prepare "$check" || rc=$?
-	tier_record prepare "$started" || :
-	[ "$rc" = 0 ] || return "$rc"
-	if [ -n "${txn_id:-}" ]; then
-		type txn_execute >/dev/null 2>&1 || . /koolshare/scripts/ss_shunt_transaction.sh || return 1
-		hot_apply_transaction --v2 "$check"
-	else
-		tier_run "$check"
-	fi
-}
-
-# Feed the original bytes to the strict reader. jq must not silently
-# collapse duplicate keys in either profile.
-tier_compare() {
-	local phase="$1" tool_path="$2" previous="$3" pending="$4" rev
-	case "$phase" in shunt-preview|shunt-confirm) ;; *) return 1 ;; esac
-	rev=$(jq -er '.profiles.rev | numbers' "$pending") || return 1
-	{
-		printf '{"baseRev":%s,"running":' "$rev"
-		cat "$previous" || exit 1
-		printf ',"candidate":'
-		cat "$pending" || exit 1
-		if [ "$phase" = shunt-confirm ]; then
-			printf ',"confirmation":'
-			jq -ce '.confirmation' "$tier_work/preview.json" || exit 1
-		fi
-		printf '}\n'
-	} | "$tool_path" "$phase" --stdin >"$tier_work/confirmed.json"
-}
-
-# Keep preflight and commit under the same lock. Never accept prepared
-# handlers from a previous request or a different running instance.
-tier_stage_routes() {
-	local HOT_WORK="$tier_work/routing"
-	managed_core=$(hot_core_id) && [ -n "$managed_core" ] && mkdir "$HOT_WORK" || return 2
-	if [ -s "$HOT_STATE_DIR/managed.tags" ]; then cp "$HOT_STATE_DIR/managed.tags" "$HOT_WORK/old.owned" || return 1; fi
-	if [ -s "$HOT_STATE_DIR/managed.ign" ]; then cp "$HOT_STATE_DIR/managed.ign" "$HOT_WORK/old.ign" || return 1; fi
-	hot_managed_prepare "$1" "$tier_work/probes" || return 2
-}
-
-tier_routing() {
-	local HOT_WORK="$tier_work/routing"
-	hot_managed_core && cmp -s "$XRAY_CONFIG" "$HOT_WORK/old.json" || return 2
-	if [ ! -s "$HOT_WORK/missing" ] && [ ! -s "$HOT_WORK/retire" ]; then
-		# A routing-only operation changes no handler, lease or server set.
-		if hot_replace_rules "$HOT_WORK/next.json" "$HOT_WORK/post" &&
-			hot_managed_core && hot_copy "$HOT_WORK/next.json" "$XRAY_CONFIG"; then return 0; fi
-		hot_managed_core && hot_replace_rules "$HOT_WORK/old.json" "$HOT_WORK/pre" &&
-			hot_copy "$HOT_WORK/old.json" "$XRAY_CONFIG" || return 3
-		return 1
-	fi
-	hot_managed_switch && return 0
-	hot_managed_restore || return 3
-	return 1
 }

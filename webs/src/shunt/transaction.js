@@ -29,7 +29,7 @@ export function readLoadedProfiles(res) {
     };
     return { error: res.status, issues: res.errors || [], message: res.message || res.errors?.[0]?.message || fallback[res.status] };
   }
-  if (res?.ok !== true || res.status !== 'ok' || ![1, SCHEMA_VERSION].includes(res.schemaVersion)) {
+  if (res?.ok !== true || res.status !== 'ok' || res.schemaVersion !== SCHEMA_VERSION) {
     return { error: 'error', message: res?.message || '未取得有效的高级分流配置，请检查宿主版本与初始化状态。' };
   }
   const { savedRev, appliedRev, runtimeState } = res;
@@ -43,7 +43,7 @@ export function readLoadedProfiles(res) {
     return { error: 'error', message: '无法核实配置修订号或运行状态，请稍后重试。' };
   }
   for (const [profile, rev] of [[res.profiles, savedRev], [applied, appliedRev]]) {
-    if (!profile || ![1, SCHEMA_VERSION].includes(profile.version) || (profile.rev != null && profile.rev !== rev)) {
+    if (!profile || profile.version !== SCHEMA_VERSION || (profile.rev != null && profile.rev !== rev)) {
       return { error: 'corrupted', message: '已保存配置或运行快照缺失，或版本不符。' };
     }
     const result = validateProfileStructure(profile);
@@ -52,14 +52,12 @@ export function readLoadedProfiles(res) {
   if (savedRev === appliedRev && profileContent(res.profiles) !== profileContent(applied)) {
     return { error: 'corrupted', message: '同一修订的运行快照和已保存配置不一致。' };
   }
-  // Migrate each snapshot independently. A pending draft can already use
-  // schema 2 while the router is still running the last-good schema 1 plan.
   try {
     const saved = normalizeProfiles({ ...res.profiles, rev: savedRev });
     const running = savedRev === appliedRev ? snapshot(saved) : normalizeProfiles({ ...applied, rev: appliedRev });
     return { saved, running };
   } catch (err) {
-    return { error: 'corrupted', issues: err.issues || [], message: err.message || '设备配置迁移失败，原配置未改动。' };
+    return { error: 'corrupted', issues: err.issues || [], message: err.message || '设备配置解析失败，原配置未改动。' };
   }
 }
 

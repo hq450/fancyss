@@ -12,7 +12,7 @@ const nodes = [node('1', 'one'), node('2', 'two'), node('3', 'new'), node('7', '
 const fixed = (node_id, identity) => ({ kind: 'node', node_id, identity });
 const rule = (id, target) => S.createRule({ id, name: id, preset_id: 'mix', target });
 const profiles = S.createDefaultProfiles();
-const device = S.createDevice({ id: 'tv', ip: '192.0.2.11', mode: 7, port_slot: 3341 });
+const device = S.createDevice({ id: 'tv', members: [{ ip: '192.0.2.11' }], mode: 7, port_slot: 3341 });
 profiles.devices.push(device);
 const presets = [{ id: 'mix', site: ['cn'], ip: ['cn', 'private'] }];
 const input = { profiles, nodes, mainMode: 7, mainId: '1', rulesetRev: 'r1', presets };
@@ -150,7 +150,7 @@ console.log('PASS: identity, failover, preset validation, reverse references, ed
   const chain = { ...node('5','chain',10), chain_relay_id:'3', chain_relay_identity:'old',
     chain_landing_id:'1', chain_landing_identity:'one' };
   const d = S.createDefaultProfiles();
-  const c = S.createDevice({ id:'chain-card', ip:'192.0.2.20', mode:0 });
+  const c = S.createDevice({ id:'chain-card', members:[{ ip:'192.0.2.20' }], mode:0 });
   c.rules = [rule('asleep', fixed('5','chain'))];
   d.devices.push(c);
   const query = (id, identity) => S.queryEntityReferences(d, {kind:'node', id, identity}, [...nodes,chain],nodes[1]);

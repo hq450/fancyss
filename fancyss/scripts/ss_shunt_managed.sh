@@ -1,7 +1,6 @@
 #!/bin/sh
-# B22. Library only. The caller holds the same hot-reload lock as hot_change.
-# Inputs are a trusted compiled Xray candidate and paired TestRoute witnesses,
-# never executable text, a DBus draft, or a list reconstructed from ListRule.
+# Library only. Managed Xray outbound/routing live switch for ss_shunt_live.sh.
+# Inputs are a trusted compiled Xray candidate and host-derived TestRoute checks.
 
 hot_check_witnesses() {
 	local inbound network port domain ip protocol target result allowed got
@@ -32,40 +31,6 @@ hot_check_witnesses() {
 			} ;;
 		esac
 	done <"$1"
-}
-
-hot_managed_witnesses() {
-	local plan="$1"
-	# The two columns must be predictions for the SAME packets. Require
-	# observable evidence of each changed rule, including disappearing hits.
-	jq -er --slurpfile old "$HOT_WORK/old.json" --slurpfile next "$HOT_WORK/next.json" '
-		def token: type=="string" and test("^[a-zA-Z0-9_.:-]+$");
-		def valid: type=="object" and
-			((keys - ["inbound","network","port","domain","ip","protocol","before","after"])|length==0)
-			and (.inbound|token) and (.network|IN("udp","tcp"))
-			and (.port|type=="number" and floor==. and .>0 and .<=65535)
-			and ([.domain,.ip,.protocol]|all(.[];.==null or token))
-			and (.before|token) and (.after|token);
-		def managed: (.ruleTag // "")|startswith("fss_m_");
-		def covers($r;$k):
-			. as $q | .[$k]==$r.outboundTag and ($r.inboundTag|index($q.inbound)!=null)
-			and (($r.network // "tcp,udp") | if type=="array" then . else split(",") end | index($q.network)!=null)
-			and ($r.protocol==null or ($q.protocol!=null and any($r.protocol[]; . as $p|$q.protocol|startswith($p))))
-			and ($r.domain==null or $q.domain!=null)
-			and ($r.ip==null or $q.ip!=null)
-			and ($r.port==null or any(($r.port|tostring|split(","))[];
-				(split("-") | map(tonumber)) as $p | $p[0]<=$q.port and $q.port<=$p[-1]));
-		def covered($a;$b;$key):
-			. as $qs | all($a[]|select(managed); . as $r |
-				any($qs[];covers($r;$key) and (($b|index($r))!=null or .before!=.after)));
-		$old[0].routing.rules as $a | $next[0].routing.rules as $b |
-		select(type=="array" and length>0 and length<=1024 and all(.[];valid)) |
-		select(covered($a;$b;"before") and covered($b;$a;"after")) |
-		select($a==$b or any(.[];.before!=.after)) |
-		.[] | [.inbound,.network,.port,(.domain//""),(.ip//""),(.protocol//""),.before,.after] | join("|")
-	' "$plan" >"$HOT_WORK/checks" || return 2
-	cut -d'|' -f1-7 "$HOT_WORK/checks" >"$HOT_WORK/pre" &&
-		cut -d'|' -f1-6,8 "$HOT_WORK/checks" >"$HOT_WORK/post"
 }
 
 # AddRule is a complete replacement. Stage ONLY a local, source-port-limited
@@ -111,22 +76,20 @@ hot_probe_tag() {
 }
 
 hot_probe_added() {
-	local tag n=0 mode="${2:-}" socks="" skip_tags=""
+	local tag n=0 socks="" skip_tags=""
 	[ -s "$HOT_WORK/added" ] || return 0
 	socks=$(jq -er '[.inbounds[]|select(.tag=="socks-in" and .protocol=="socks")|.port] |
 		select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
-	if [ "$mode" = bridge ]; then
-		skip_tags=$(jq -r --rawfile added "$HOT_WORK/added" '
-			. as $root |
-			($added|split("\n")|map(select(length>0))) as $a |
-			($a | map(. as $t | select(
-				all($root.routing.rules[]; .outboundTag != $t) and
-				all($root.routing.balancers[]?; (.fallbackTag != $t) and all(.selector[]?; . != $t and . != ("=" + $t))) and
-				any($root.outbounds[]; (.tag as $ct | ($a|index($ct)!=null)) and
-					(.streamSettings.sockopt.dialerProxy == $t or .proxySettings.tag == $t))
-			))) | join(" ")
-		' "$HOT_WORK/next.json" 2>/dev/null || true)
-	fi
+	skip_tags=$(jq -r --rawfile added "$HOT_WORK/added" '
+		. as $root |
+		($added|split("\n")|map(select(length>0))) as $a |
+		($a | map(. as $t | select(
+			all($root.routing.rules[]; .outboundTag != $t) and
+			all($root.routing.balancers[]?; (.fallbackTag != $t) and all(.selector[]?; . != $t and . != ("=" + $t))) and
+			any($root.outbounds[]; (.tag as $ct | ($a|index($ct)!=null)) and
+				(.streamSettings.sockopt.dialerProxy == $t or .proxySettings.tag == $t))
+		))) | join(" ")
+	' "$HOT_WORK/next.json" 2>/dev/null || true)
 	while IFS= read -r tag; do
 		case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
 		case " $skip_tags " in
@@ -167,19 +130,17 @@ hot_managed_core() {
 }
 
 hot_managed_prepare() {
-	local candidate="$1" witnesses="$2"
+	local candidate="$1"
 	cp "$XRAY_CONFIG" "$HOT_WORK/old.json" || return 1
 	hot_render_rules "$candidate" || return 2
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
-	# No changes to listeners, global policy or an existing handler under
-	# a reused tag. Resolve both chain encodings in dependency-first order.
-	jq -e --slurpfile old "$HOT_WORK/old.json" --rawfile live "$HOT_WORK/before.tags" --arg mode "${3:-}" '
+	# No changes to listeners or global policy. Resolve chain encodings in dependency-first order.
+	jq -e --slurpfile old "$HOT_WORK/old.json" --rawfile live "$HOT_WORK/before.tags" '
 		def indexUnique: select((map(.tag)|unique|length)==length) | INDEX(.tag);
-		def fixed: if $mode=="host" then del(.routing.rules,.routing.balancers,.outbounds) else del(.routing.rules,.outbounds) end;
+		def fixed: del(.routing.rules,.routing.balancers,.outbounds);
 		def edges: [.proxySettings.tag,.streamSettings.sockopt.dialerProxy] | map(select(.!=null and .!=""));
 		$old[0] as $base | . as $want |
 		def main_rule_match($r):
-			$mode=="host" and
 			(($r.ruleTag // "") | IN("fss_socks_in","fss_current_main")) and
 			((($r.outboundTag // "") | test("^proxy[1-9][0-9]*$")) or (($r.balancerTag // "") | test("^bal_[a-zA-Z0-9_-]+$"))) and
 			any($base.routing.rules[]; .ruleTag==$r.ruleTag and del(.outboundTag,.balancerTag)==($r|del(.outboundTag,.balancerTag)));
@@ -192,7 +153,7 @@ hot_managed_prepare() {
 		select((($prev|keys) - $tags | length)==0 and ($tags|unique|length)==($tags|length)
 			and (($tags-($prev|keys)-[($base.api.tag//"api")])|length)==0) |
 		select(all($new|keys[];. as $t | if $prev[$t] then
-				($prev[$t]==$new[$t]) or ($mode=="host" and ($t|test("^proxy[1-9][0-9]*$")) and ($new[$t]|has("proxySettings")|not))
+				($prev[$t]==$new[$t]) or (($t|test("^proxy[1-9][0-9]*$")) and ($new[$t]|has("proxySettings")|not))
 			else ($t|test("^proxy[1-9][0-9]*$")) and ($tags|index($t)==null)
 				and ($new[$t]|has("proxySettings")|not) end)) |
 		($prev+$new) as $all |
@@ -215,17 +176,15 @@ hot_managed_prepare() {
 		jq -c '.replaced[]' "$HOT_WORK/graph" >"$HOT_WORK/replacements" &&
 		jq -r '.replaced[].tag' "$HOT_WORK/graph" >"$HOT_WORK/replace.tags" || return 1
 	if jq -e 'length > 0' "$HOT_WORK/rules.json" >/dev/null; then
-		hot_write_candidate_config "" || return 2
-		if [ "${3:-}" = host ]; then
-			jq -e --slurpfile want "$candidate" --slurpfile rep "$HOT_WORK/replacements" '
-				($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
-				($rep | INDEX(.tag)) as $r |
-				.routing.rules |= map(if $m[.ruleTag // ""] then $m[.ruleTag] else . end) |
-				(if ($want[0].routing | has("balancers")) then .routing.balancers = $want[0].routing.balancers else del(.routing.balancers) end) |
-				.outbounds |= map(if $r[.tag] then $r[.tag] else . end)
-			' "$HOT_WORK/next.json" >"$HOT_WORK/next.main.json" && mv "$HOT_WORK/next.main.json" "$HOT_WORK/next.json" || return 2
-		fi
-	elif [ "${3:-}" = host ]; then
+		hot_write_candidate_config || return 2
+		jq -e --slurpfile want "$candidate" --slurpfile rep "$HOT_WORK/replacements" '
+			($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
+			($rep | INDEX(.tag)) as $r |
+			.routing.rules |= map(if $m[.ruleTag // ""] then $m[.ruleTag] else . end) |
+			(if ($want[0].routing | has("balancers")) then .routing.balancers = $want[0].routing.balancers else del(.routing.balancers) end) |
+			.outbounds |= map(if $r[.tag] then $r[.tag] else . end)
+		' "$HOT_WORK/next.json" >"$HOT_WORK/next.main.json" && mv "$HOT_WORK/next.main.json" "$HOT_WORK/next.json" || return 2
+	else
 		jq -e --slurpfile want "$candidate" --slurpfile add "$HOT_WORK/additions" --slurpfile rep "$HOT_WORK/replacements" '
 			($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
 			($rep | INDEX(.tag)) as $r |
@@ -235,18 +194,12 @@ hot_managed_prepare() {
 			.outbounds |= (map(if $r[.tag] then $r[.tag] else . end) + $add) |
 			select(([.outbounds[].tag]|unique|length)==(.outbounds|length))
 		' "$XRAY_CONFIG" >"$HOT_WORK/next.json" || return 2
-	else
-		return 2
 	fi
-	hot_managed_plan_retirement "$candidate" "${3:-}" || return 2
-	if [ "${3:-}" = host ]; then
-		# The host derives its probes from the two compiled rule sets.
-		host_route_checks "$HOT_WORK/old.json" >"$HOT_WORK/pre" &&
-			host_route_checks "$HOT_WORK/final.json" >"$HOT_WORK/post" || return 2
-	else
-		hot_managed_witnesses "$witnesses" || return 2
-	fi
-	# Force B21 validation for both forward and restore paths BEFORE any RPC
+	hot_managed_plan_retirement "$candidate" || return 2
+	# Derive probes from the two compiled rule sets.
+	host_route_checks "$HOT_WORK/old.json" >"$HOT_WORK/pre" &&
+		host_route_checks "$HOT_WORK/final.json" >"$HOT_WORK/post" || return 2
+	# Force validation for both forward and restore paths BEFORE any RPC
 	# mutates the running instance. Unsupported typed rules require cold apply.
 	local file
 	for file in old next; do
@@ -255,20 +208,10 @@ hot_managed_prepare() {
 	hot_managed_core && hot_check_live_rules "$HOT_WORK/old.json" "$HOT_WORK/pre" || return 2
 }
 
-# Own only additions recorded for this exact core. Never retire cold, external
-# or default handlers. Start at all retained roots, including foreign rules.
 hot_managed_plan_retirement() {
-	local owned="$HOT_STATE_DIR/managed.tags" mode="${2:-}"
-	[ -f "$owned" ] || owned=/dev/null
-	jq -e --arg core "$managed_core" --arg mode "$mode" --rawfile owned "$owned" --slurpfile want "$1" --slurpfile graph "$HOT_WORK/graph" '
-		($owned|split("\n")) as $prior |
-		(if $prior[0]==$core then $prior[1:]|map(select(length>0)) else [] end) as $known |
+	jq -e --slurpfile want "$1" --slurpfile graph "$HOT_WORK/graph" '
 		.outbounds as $out | ($out|INDEX(.tag)) as $all |
-		(if $mode=="host" then
-			[$out[].tag | select(test("^proxy[1-9][0-9]*$"))]
-		 else
-			($known + [$graph[0].missing[].tag] | unique)
-		 end) as $ours |
+		[$out[].tag | select(test("^proxy[1-9][0-9]*$"))] as $ours |
 		def visit($t):
 			if .seen[$t] then .
 			elif .stack[$t] or $all[$t]==null then error("missing or cyclic dependency")
@@ -280,7 +223,7 @@ hot_managed_plan_retirement() {
 		  [.routing.balancers[]? | (.fallbackTag // empty), (.selector[]? | ltrimstr("="))] +
 		  [.burstObservatory.subjectSelector[]? | ltrimstr("=")]) |
 		 map(select(type=="string" and length>0)) | unique - [$api_tag]) as $targets |
-		(([$out[].tag] - $ours) + (if $mode=="host" then [] else [$out[0].tag] end) + $targets + [$want[0].outbounds[].tag]) as $roots |
+		(([$out[].tag] - $ours) + $targets + [$want[0].outbounds[].tag]) as $roots |
 		(reduce $roots[] as $t ({stack:{},seen:{},order:[]};visit($t))) as $live |
 		(reduce $out[].tag as $t ($live;visit($t))) as $sorted |
 		select(all($graph[0].missing[];.tag as $t|($targets|index($t))!=null or
@@ -294,30 +237,6 @@ hot_managed_plan_retirement() {
 			"$HOT_WORK/next.json" >"$HOT_WORK/final.json"
 }
 
-# Retain only exemptions actually inserted by this core. Never subtract a
-# pre-existing member, or one still needed through a chain or foreign rule.
-hot_managed_exemptions() {
-	local setname addr
-	{
-		if [ -s "$HOT_WORK/old.ign" ] && [ "$(head -1 "$HOT_WORK/old.ign")" = "$managed_core" ]; then
-			sed '1d' "$HOT_WORK/old.ign"
-		fi
-		if [ -f "$HOT_WORK/added.ignlist" ]; then cat "$HOT_WORK/added.ignlist"; fi
-	} >"$HOT_WORK/check.ign" || return 1
-	echo "$managed_core" >"$HOT_WORK/next.ign" || return 1
-	while read -r setname addr; do
-		case "$setname" in "${HOT_IGN4:-ignlist}"|"${HOT_IGN6:-ignlist6}") ;; *) return 1 ;; esac
-		if grep -Fxq "$setname $addr" "$HOT_WORK/wanted.ignlist"; then
-			grep -Fxq "$setname $addr" "$HOT_WORK/next.ign" ||
-				echo "$setname $addr" >>"$HOT_WORK/next.ign" || return 1
-		elif ipset test "$setname" "$addr" >/dev/null 2>&1; then
-			echo "$setname $addr" >>"$HOT_WORK/released.ign" || return 1
-			ipset del "$setname" "$addr" >/dev/null 2>&1 || return 1
-		fi
-	done <"$HOT_WORK/check.ign"
-	hot_copy "$HOT_WORK/next.ign" "$HOT_STATE_DIR/managed.ign"
-}
-
 hot_managed_handlers() {
 	hot_list_outbounds "$HOT_WORK/verified.tags" &&
 		jq -e --rawfile live "$HOT_WORK/verified.tags" '
@@ -327,13 +246,8 @@ hot_managed_handlers() {
 }
 
 hot_managed_restore() {
-	local tag setname addr
+	local tag
 	hot_managed_core || return 1
-	if [ -s "$HOT_WORK/released.ign" ]; then
-		while read -r setname addr; do
-			ipset -! add "$setname" "$addr" >/dev/null 2>&1 || return 1
-		done <"$HOT_WORK/released.ign"
-	fi
 	# A failed replace may have removed old handlers or inserted new ones.
 	if [ -s "$HOT_WORK/replaced.added" ]; then
 		hot_list_outbounds "$HOT_WORK/rep.live" || return 1
@@ -383,18 +297,14 @@ hot_managed_restore() {
 	if [ -f "$HOT_WORK/routing" ]; then
 		hot_replace_rules "$HOT_WORK/old.json" "$HOT_WORK/pre" || return 1
 	fi
-	hot_remove_added && hot_managed_handlers "$HOT_WORK/old.json" && hot_rollback_ignlist_ips || return 1
-	hot_copy "$HOT_WORK/old.ign" "$HOT_STATE_DIR/managed.ign" || return 1
+	hot_remove_added && hot_managed_handlers "$HOT_WORK/old.json" || return 1
 	hot_copy "$HOT_WORK/old.json" "$XRAY_CONFIG" && hot_copy "$HOT_WORK/old.owned" "$HOT_STATE_DIR/managed.tags"
 }
 
 hot_managed_switch() {
 	local tag
-	# The bridge-only host has no OUTPUT hook. Adding endpoint addresses
-	# to its bypass set would also exempt client traffic to those addresses.
-	[ "${1:-}" = bridge ] || hot_ensure_ignlist_ips || return 1
-	hot_managed_core && hot_add_outbounds managed || return 1
-	hot_probe_added "$HOT_WORK/pre" "${1:-}" || return 1
+	hot_managed_core && hot_add_outbounds || return 1
+	hot_probe_added "$HOT_WORK/pre" || return 1
 	hot_managed_core && hot_replace_outbounds "$HOT_WORK/pre" || return 1
 	hot_managed_core && touch "$HOT_WORK/routing" &&
 		hot_replace_rules "$HOT_WORK/next.json" "$HOT_WORK/post" || return 1
@@ -403,38 +313,6 @@ hot_managed_switch() {
 	done <"$HOT_WORK/retire"
 	hot_managed_core && hot_check_live_rules "$HOT_WORK/final.json" "$HOT_WORK/post" &&
 		hot_managed_handlers "$HOT_WORK/final.json" &&
-		{ [ "${1:-}" = bridge ] || hot_managed_exemptions; } &&
 		hot_copy "$HOT_WORK/final.json" "$XRAY_CONFIG" &&
 		hot_copy "$HOT_WORK/next.owned" "$HOT_STATE_DIR/managed.tags"
 }
-
-# Contract for the B23 dispatcher. The B12 caller owns sidecar leases until
-# this returns. No sidecar is killed here. 2 = preflight needs cold apply,
-# 1 = failed and rolled back, 3 = recovery incomplete, retain the journal.
-hot_managed_apply() (
-	local managed_core rc=0
-	local HOT_WORK="$HOT_STATE_DIR/managed.pending"
-	umask 077
-	managed_core=$(hot_core_id) && [ -n "$managed_core" ] || return 2
-	mkdir "$HOT_WORK" || return 3
-	if [ -f "$HOT_STATE_DIR/managed.ign" ]; then cp "$HOT_STATE_DIR/managed.ign" "$HOT_WORK/old.ign" || return 3; fi
-	if [ -e "$HOT_STATE_DIR/managed.tags" ]; then
-		cp "$HOT_STATE_DIR/managed.tags" "$HOT_WORK/old.owned" || return 3
-	fi
-	hot_managed_prepare "$1" "$2" || rc=$?
-	if [ "$rc" = 0 ]; then
-		if [ ! -s "$HOT_WORK/retire" ] && [ ! -s "$HOT_WORK/missing" ] && [ ! -s "$HOT_WORK/replace.tags" ] &&
-			jq -e --slurpfile old "$HOT_WORK/old.json" '.==$old[0]' "$HOT_WORK/final.json" >/dev/null; then
-			hot_log "受管规则与已验证的运行配置一致。"
-		else
-			hot_managed_switch || {
-				hot_managed_restore || return 3
-				rc=1
-			}
-		fi
-	else
-		rc=2
-	fi
-	rm -rf "$HOT_WORK" || return 3
-	return "$rc"
-)

@@ -225,56 +225,10 @@ gen_folder(){
 		sed -i 's/#@//g' ./shadowsocks/scripts/ss_proc_status.sh
 		sed -i 's/#@//g' ./shadowsocks/scripts/ss_conf.sh
 	elif [ "${pkgtype}" == "lite" ];then
-		# remove binaries
+		# remove full-only binaries
 		rm -rf ./shadowsocks/bin/naive
 		rm -rf ./shadowsocks/bin/tuic-client
 		rm -rf ./shadowsocks/bin/haveged
-
-		# remove scripts
-		rm -rf ./shadowsocks/scripts/ss_v2ray.sh
-		# remove rules
-		rm -rf ./shadowsocks/ss/rules/chn.acl
-		rm -rf ./shadowsocks/ss/rules/gfwlist.acl
-		# remove line
-		sed -i '/fancyss-full/d' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i '/fancyss-full/d' ./shadowsocks/res/ss-menu.js
-		sed -i '/fancyss-dns/d' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i '/naiveproxy/d' ./shadowsocks/res/ss-menu.js
-		sed -i '/naiveproxy/d' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/，比如NaïveProxy节点//g' ./shadowsocks/res/ss-menu.js
-		sed -i '/NaïveProxy由于自身特性/d' ./shadowsocks/res/ss-menu.js
-		sed -i '/tuic/d' ./shadowsocks/res/ss-menu.js
-		# remove lines bewteen matchs
-		sed -i '/fancyss_full_1/,/fancyss_full_2/d' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i '/fancyss_naive_1/,/fancyss_naive_2/d' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i '/fancyss_tuic_1/,/fancyss_tuic_2/d' ./shadowsocks/webs/Module_shadowsocks.asp
-		# remove strings from page
-		sed -i 's/,[[:space:]]*"naive_prot"[[:space:]]*:[[:space:]]*"[^"]*"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_server"[[:space:]]*:[[:space:]]*"[^"]*"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_port"[[:space:]]*:[[:space:]]*"[^"]*"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_user"[[:space:]]*:[[:space:]]*"[^"]*"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_pass"[[:space:]]*:[[:space:]]*"[^"]*"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_json"[[:space:]]*:[[:space:]]*"[^"]*"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"tuic_json"[[:space:]]*:[[:space:]]*"[^"]*"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_prot"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_server"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_port"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_user"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_pass"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"naive_json"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/,[[:space:]]*"tuic_json"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/\,\s\"ss_basic_vcore\"//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		# modify words
-		# trojan 用xray运行，所以trojan多核心功能删除
-		sed -i 's/ss\/ssr\/trojan/ss\/ssr/g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/的科学上网工具。/九种协议的科学上网工具。/g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/九种协议/七种协议/g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/科学上网工具/科学上网、游戏加速工具/g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/11\.111/14.2857/g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/\s\&\&\s\!\snaive_on//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/九种客户端/七种客户端/g' ./shadowsocks/res/ss-menu.js
-		sed -i 's/shadowsocks_2/shadowsocks_lite_2/g' ./shadowsocks/res/ss-menu.js
-		sed -i 's/config\.json\.js/config_lite\.json\.js/g' ./shadowsocks/res/ss-menu.js
 	fi
 
 	# Auto-stamp cache-busting query version for static data scripts & compiled Vue3 bundles
@@ -285,28 +239,6 @@ gen_folder(){
 	sed -Ei "s@(shunt-v2\.js)(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/res/ss-shunt-page.js
 
 	if [ "${release_type}" == "release" ];then
-		# 移除注释
-		# remove match words: //fancyss-full //fancyss-full_1 //fancyss-full_2
-		sed -i 's/[ \t]*\/\/fancyss-full//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/[ \t]*\/\/fancyss-full//g' ./shadowsocks/res/ss-menu.js
-
-		# remove match words: <!--fancyss-full-->
-		sed -i 's/[ \t]*<!--fancyss-full-->//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i 's/[ \t]*<!--fancyss-full-->//g' ./shadowsocks/res/ss-menu.js
-
-		# remove line contain: <!--fancyss_full_1--> <!--fancyss_full_1-->
-		sed -i 's/[ \t]*<!--fancyss_full_[1-2]-->//g' ./shadowsocks/webs/Module_shadowsocks.asp
-		
-		# remove line start of: //
-		sed -i '/^[ \t]*\/\//d' ./shadowsocks/webs/Module_shadowsocks.asp
-		sed -i '/^[ \t]*\/\//d' ./shadowsocks/res/ss-menu.js
-
-		# remove line <!-- ?? -->
-		sed -i 's/<!--.*-->//g' ./shadowsocks/webs/Module_shadowsocks.asp
-
-		# remove empty line
-		sed -i '/^[[:space:]]*$/d' ./shadowsocks/webs/Module_shadowsocks.asp
-
 		# icon
 		rm -rf ./shadowsocks/res/icon-shadowsocks_debug.png
 	else

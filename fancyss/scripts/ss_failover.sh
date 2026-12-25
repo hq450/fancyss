@@ -72,17 +72,19 @@ failover_probe() {
 	return 1
 }
 
-failover_shunt_default_is_direct() {
-	case "$1" in
-		[Dd][Ii][Rr][Ee][Cc][Tt]) return 0 ;;
-		*) return 1 ;;
-	esac
-}
-
-# A blank fallback follows the primary without a write. Numeric targets
-# (even one equal to the previous primary), DIRECT and REJECT are fixed.
-failover_sync_shunt_default() {
-	return 0
+failover_target_is_proxy_node() {
+	local target="$1" node_json="" node_type="" ss_obfs=""
+	case "$target" in ''|*[!0-9]*) return 1 ;; esac
+	node_json=$(fss_v2_get_node_json_by_id "$target" 2>/dev/null) || return 1
+	[ -n "$node_json" ] || return 1
+	printf '%s' "$node_json" | jq -e '
+		((.retired // false) | not) and
+		((.cfgErr // "") == "") and
+		((.type | tostring) as $t |
+			($t == "0" and (((.ss_obfs // "") | tostring) | IN("", "0", "http"))) or
+			($t == "1") or ($t == "3") or ($t == "4") or ($t == "5") or
+			($t == "7") or ($t == "8") or ($t == "9") or ($t == "10"))
+	' >/dev/null 2>&1
 }
 
 failover_refs_match() {
@@ -135,7 +137,7 @@ failover_commit_pending() {
 		expected_backup=$old
 		fss_set_failover_node_id "$old" || return 1
 	fi
-	fss_set_current_node_id "$new" && failover_sync_shunt_default "$new" &&
+	fss_set_current_node_id "$new" &&
 		failover_refs_match "$new" "$expected_backup" || return 1
 	dbus remove ss_failover_pending
 }
@@ -174,9 +176,9 @@ failover_switch() {
 	case "$strategy" in 1|2|3) ;; *) return 1 ;; esac
 	[ "$previous" != "$target" ] && failover_selection_matches && failover_retry_due "$key" || return 0
 	if [ "$ss_basic_mode" = 7 ]; then
-		fss_require_shunt_lib && fss_shunt_target_is_proxy_node "$target" || { failover_record_failure "$key"; return 1; }
+		failover_target_is_proxy_node "$target" || { failover_record_failure "$key"; return 1; }
 	fi
-	local previous_listener fss_trial_identity="" fss_previous_identity=""
+	local fss_trial_identity="" fss_previous_identity=""
 	if [ "$(fss_detect_storage_schema)" = 2 ]; then
 		fss_trial_identity=$(fss_get_node_identity_by_id "$target") || return 1
 		fss_previous_identity=$(fss_get_node_identity_by_id "$previous") || return 1
@@ -187,27 +189,7 @@ failover_switch() {
 			failover_save_verified
 			return $?
 		fi
-		failover_record_failure "$key"
-		return 1
 	fi
-	previous_listener=$(fss_socks_listener)
-	rm -f "$WAN_STATE"
-	echo_date "故障转移：开始验证节点 $target，当前节点 $previous。"
-	if (
-		fss_trial_node=$target
-		# A bad candidate must never turn off the user's enable switch or unlock the parent.
-		close_in_five() { exit 1; }
-		apply_ss
-	); then
-		return 0
-	fi
-	echo_date "故障转移：试运行结束，按已保存的选择恢复服务。"
 	failover_record_failure "$key"
-	if [ "$(dbus get ss_basic_enable)" = 1 ]; then
-		# Also clean up a candidate that failed halfway through startup.
-		( unset_lock() { :; }; ss_basic_status=1; apply_ss )
-	else
-		disable_ss
-	fi
 	return 1
 }

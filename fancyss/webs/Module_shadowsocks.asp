@@ -57,7 +57,7 @@
 	border: 1px solid rgba(46, 217, 195, 0.24);
 	border-radius: 0;
 }
-#fss_app_v2, #fss_shunt_v2 { width: 100%; min-width: 0; isolation: isolate; }
+#fss_app_v2 { width: 100%; min-width: 0; isolation: isolate; }
 #fss_boot_loading { padding: 36px 16px; text-align: center; color: #9cb0bc; font-size: 13px; }
 </style>
 <script language="JavaScript" type="text/javascript" src="/js/jquery.js"></script>
@@ -70,7 +70,6 @@
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.7.0"></script>
 <script language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.7.0"></script>
-<script language="JavaScript" type="text/javascript" src="/res/ss-xdrive.js?v=8"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-admin.js?v=3.7.0"></script>
 <script language="JavaScript" type="text/javascript" src="/res/ss-shunt-page.js?v=3.7.0"></script>
 <script type="text/javascript">
@@ -105,10 +104,6 @@ function menu_hook() {
 	tabtitle[tabtitle.length - 1] = new Array("", "fancyss科学上网", "__INHERIT__");
 	tablink[tablink.length - 1] = new Array("", "Module_shadowsocks.asp", "NULL");
 }
-function fssTriggerSave() {
-	if (window.fssShuntPage && fssShuntPage.save()) return;
-	if (typeof window.save === 'function') window.save();
-}
 function init() {
 	var titleEl = document.getElementById('ss_title');
 	if (titleEl && MODEL) titleEl.textContent = MODEL + ' - fancyss';
@@ -136,7 +131,6 @@ function init() {
 								<tr>
 									<td bgcolor="#4D595D" colspan="3" valign="top">
 										<div id="fss_app_v2">
-											<div id="fss_shunt_v2" style="display:none;"></div>
 											<div id="fss_boot_loading">正在加载 fancyss 界面…</div>
 										</div>
 									</td>

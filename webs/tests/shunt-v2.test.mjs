@@ -124,7 +124,7 @@ assert.deepEqual(customOut.map((o) => o.key), ['node:3', 'direct', 'main', 'bloc
 const mode2Profiles = normalizeProfiles({
   ...createDefaultProfiles(),
   default_acl_mode: 0,
-  devices: [createDevice({ id: 'k1', enabled: true, match_mode: 'ip', ip: '192.168.3.50', mode: 2 })],
+  devices: [createDevice({ id: 'k1', enabled: true, members: [{ match_mode: 'ip', ip: '192.168.3.50' }], mode: 2 })],
 });
 assert.equal(resolveDefaultKernelMode(mode2Profiles, 2), 0, 'With active kernel card, default_acl_mode=0 stays 0');
 const tMode2Direct = traceTraffic(
@@ -189,14 +189,14 @@ assert.equal(isValidMac('ZZ:BB:CC:DD:EE:FF'), false);
 const conflictProfiles = normalizeProfiles({
   ...createDefaultProfiles(),
   devices: [
-    createDevice({ id: 'k_cidr', match_mode: 'ip', ip: '192.168.3.0/28', mode: 0 }),
-    createDevice({ id: 'k_ipmac_a', match_mode: 'ip_mac', ip: '192.168.3.50', mac: 'AA:BB:CC:DD:EE:01', mode: 0 }),
+    createDevice({ id: 'k_cidr', members: [{ match_mode: 'ip', ip: '192.168.3.0/28' }], mode: 0 }),
+    createDevice({ id: 'k_ipmac_a', members: [{ match_mode: 'ip_mac', ip: '192.168.3.50', mac: 'AA:BB:CC:DD:EE:01' }], mode: 0 }),
     // Inside k_cidr (IPv4 covered, IPv6 NOT covered because k_cidr is ip-only!) -> v4_only_shadow
-    createDevice({ mode: 7, id: 'x_dual_in_cidr', match_mode: 'ip_mac', ip: '192.168.3.10', mac: 'AA:BB:CC:DD:EE:10', ipv6_mode: 'mac' }),
+    createDevice({ mode: 7, id: 'x_dual_in_cidr', members: [{ match_mode: 'ip_mac', ip: '192.168.3.10', mac: 'AA:BB:CC:DD:EE:10', ipv6_mode: 'mac' }] }),
     // Same IP as k_ipmac_a but DIFFERENT MAC -> MUST NOT report shadow!
-    createDevice({ mode: 7, id: 'x_diff_mac', match_mode: 'ip_mac', ip: '192.168.3.50', mac: 'AA:BB:CC:DD:EE:02', ipv6_mode: 'mac' }),
+    createDevice({ mode: 7, id: 'x_diff_mac', members: [{ match_mode: 'ip_mac', ip: '192.168.3.50', mac: 'AA:BB:CC:DD:EE:02', ipv6_mode: 'mac' }] }),
     // Duplicate Xray card under x_diff_mac -> full_shadow!
-    createDevice({ mode: 7, id: 'x_dup_under', match_mode: 'ip_mac', ip: '192.168.3.50', mac: 'AA:BB:CC:DD:EE:02', ipv6_mode: 'mac' }),
+    createDevice({ mode: 7, id: 'x_dup_under', members: [{ match_mode: 'ip_mac', ip: '192.168.3.50', mac: 'AA:BB:CC:DD:EE:02', ipv6_mode: 'mac' }] }),
   ],
 });
 const cMap = analyzeCardConflicts(conflictProfiles, { proxyIpv6: true, mainMode: 7 });
@@ -243,8 +243,7 @@ const overQuotaProfiles = normalizeProfiles({
     createDevice({
       mode: 7,
       id: 'xc_over',
-      match_mode: 'ip',
-      ip: '192.168.3.90',
+      members: [{ match_mode: 'ip', ip: '192.168.3.90' }],
       rules: Array.from({ length: 5 }, (_, i) => createRule({ id: `rq_${i}`, name: `R${i}`, preset_id: 'ai', target: { kind: 'main' } })),
     }),
   ],
@@ -309,7 +308,7 @@ assert.equal(plan3.tier, 3);
 
 // Tier 4: adding new Xray device card (new inbound port topology)
 const tier4P = JSON.parse(JSON.stringify(profiles));
-tier4P.devices.push(createDevice({ mode: 7, id: 'xc_new', name: 'NewDev', match_mode: 'ip', ip: '192.168.3.200' }));
+tier4P.devices.push(createDevice({ mode: 7, id: 'xc_new', name: 'NewDev', members: [{ match_mode: 'ip', ip: '192.168.3.200' }] }));
 const plan4 = computeApplyPlan(baseP, tier4P, { mainMode: 7, proxyIpv6: true, nodes, currentNode: cur, presets });
 assert.equal(plan4.tier, 4);
 assert.equal(plan4.needsRestart, true);
@@ -337,7 +336,7 @@ assert.equal(tRealAi.ruleId, 'r_pc_ai');
 // bypass depending on order. Switching the main mode only sleeps the former.
 {
   const dedicated = structuredClone(device(profiles, 'xc_pc'));
-  const bypass = createDevice({ id: 'lan', mode: 0, ip: '192.168.3.0/24', match_mode: 'ip' });
+  const bypass = createDevice({ id: 'lan', mode: 0, members: [{ ip: '192.168.3.0/24', match_mode: 'ip' }] });
   const data = { ...profiles, devices: [dedicated, bypass] };
   const query = { family: 'ipv4', ip: dedicated.members[0].ip, mac: dedicated.members[0].mac, targetType: 'domain', domain: 'chatgpt.com', network: 'tcp', port: 443 };
   const trace = mainMode => traceTraffic(data, query, { mainMode, proxyIpv6: true, presets, nodes, currentNode: cur });

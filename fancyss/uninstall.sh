@@ -123,8 +123,12 @@ rm -rf /koolshare/bin/timeout-zig
 rm -rf /koolshare/res/icon-shadowsocks.png
 rm -rf /koolshare/res/arrow-down.gif
 rm -rf /koolshare/res/arrow-up.gif
+rm -rf /koolshare/res/arrow-top.gif
+rm -rf /koolshare/res/accountadd.png /koolshare/res/accountdelete.png /koolshare/res/accountedit.png
+rm -rf /koolshare/res/edit.png /koolshare/res/qrcode.png /koolshare/res/speed.png /koolshare/res/speed_blue.png
 rm -rf /koolshare/res/ss-menu.js
-rm -f /koolshare/res/ss-admin.js /koolshare/res/ss-xdrive.js
+rm -f /koolshare/res/ss-admin.js /koolshare/res/ss-xdrive.js /koolshare/res/layer.js
+rm -f /koolshare/res/dns_servers.json.js /koolshare/res/shunt_manifest.json.js
 rm -rf /var/run/fancyss-admin /var/run/fancyss-ws
 rm -rf /koolshare/res/qrcode.js
 rm -rf /koolshare/res/tablednd.js

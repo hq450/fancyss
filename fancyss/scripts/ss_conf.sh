@@ -162,7 +162,6 @@ backup_tar_generate_manifest(){
 				NR==FNR { sz[$1] = $2 + 0; next }
 				{
 					rel = $1; md5 = $2
-					if (rel == "res/layer.js") next
 					if (rel == "install.sh") dst = "scripts/ss_install.sh"
 					else if (rel == "uninstall.sh") dst = "scripts/uninstall_shadowsocks.sh"
 					else dst = rel
@@ -255,16 +254,16 @@ backup_tar_do(){
 		ss_admin_views.sh ss_base.sh ss_base_dns.sh ss_chinadns_cache.sh \
 		ss_common_util.sh ss_conf.sh ss_config.sh ss_cron.sh \
 		ss_dns_cache_common.sh ss_dns_chinadns.sh ss_dns_joint.sh ss_dns_smartdns.sh \
-		ss_dns_test.sh ss_failover.sh ss_iptables.sh ss_jq.sh \
+		ss_dns_test.sh ss_failover.sh ss_jq.sh \
 		ss_lifecycle.sh ss_listeners.sh ss_local_import.sh ss_log.sh \
-		ss_node_backup.sh ss_node_cache.sh ss_node_common.sh ss_node_defaults.jq \
-		ss_node_migrate.sh ss_node_postsave.sh ss_node_shunt.sh ss_node_subscribe.sh \
+		ss_node_backup.sh ss_node_common.sh ss_node_defaults.jq \
+		ss_node_migrate.sh ss_node_postsave.sh ss_node_subscribe.sh \
 		ss_parse_ip_geoip.sh ss_partial_apply.sh ss_pkg_meta.sh ss_posix_cksum.awk \
 		ss_proc_status.sh ss_reboot_job.sh ss_rule_update.sh ss_shunt_archive.sh \
 		ss_shunt_backup.sh ss_shunt_bridge.sh ss_shunt_bridge_host.sh ss_shunt_catalog.sh \
 		ss_shunt_dispatch.sh ss_shunt_host.sh ss_shunt_presets.sh ss_shunt_hot_reload.sh ss_shunt_managed.sh ss_shunt_stats.sh \
 		ss_shunt_transaction.sh ss_smartdns_cache.sh ss_status.sh ss_status_daemon.sh \
-		ss_status_main.sh ss_status_reset.sh ss_status_ws.sh ss_subscribe_profile.sh \
+		ss_status_main.sh ss_status_reset.sh ss_subscribe_profile.sh \
 		ss_subscribe_profile_lib.sh ss_update.sh ss_update_common.sh ss_wan.sh \
 		ss_webtest.sh ss_xray.sh
 	do
@@ -301,27 +300,17 @@ backup_tar_do(){
 		backup_tar_write_ready_marker "ERR" "copy_webs_failed"
 		return 1
 	}
-	for _item in arrow-down.gif arrow-top.gif arrow-up.gif accountadd.png \
-		accountdelete.png accountedit.png edit.png icon-shadowsocks.png \
-		qrcode.png speed.png speed_blue.png ss-menu.js ss-admin.js ss-xdrive.js ss-shunt-page.js \
-		dns_servers.json.js shunt_manifest.json.js tablednd.js qrcode.js fancyss.css flag-emoji.css
+	for _item in icon-shadowsocks.png ss-admin.js ss-shunt-page.js \
+		dns_servers.json.js shunt_manifest.json.js flag-emoji.css
 	do
 		backup_tar_copy_file "/koolshare/res/${_item}" "${target_dir}/res/" || return 1
 	done
-	if [ -f "/koolshare/res/layer.js" ]; then
-		backup_tar_copy_file "/koolshare/res/layer.js" "${target_dir}/res/" || return 1
-	elif [ -f "/koolshare/res/layer/layer.js" ]; then
-		backup_tar_copy_file "/koolshare/res/layer/layer.js" "${target_dir}/res/" || return 1
-	fi
 
 	# 6. Clean /koolshare/ss assets only (explicitly exclude runtime configs, .installed_sizes & custom postscripts)
 	backup_tar_copy_file /koolshare/ss/ssconfig.sh "${target_dir}/ss/" || return 1
 	backup_tar_copy_file /koolshare/ss/version "${target_dir}/ss/" || return 1
 	backup_tar_copy_file /koolshare/ss/websocket "${target_dir}/ss/" || return 1
-	for _item in ss_shunt_chinadns.sh ss_shunt_cold.sh ss_shunt_dual.sh ss_shunt_engine.sh ss_shunt_helpers.sh \
-		ss_shunt_launch.sh ss_shunt_live.sh ss_shunt_ondemand.sh ss_shunt_slots.sh ss_shunt_smartdns.sh \
-		ss_shunt_tcp4.sh ss_shunt_tiers.sh ss_shunt_trial.sh ss_shunt_txn_lab.sh \
-		ss_shunt_udp4.sh
+	for _item in ss_shunt_dual.sh ss_shunt_engine.sh ss_shunt_helpers.sh ss_shunt_live.sh
 	do
 		backup_tar_copy_file "/koolshare/ss/$_item" "$target_dir/ss/" || return 1
 	done

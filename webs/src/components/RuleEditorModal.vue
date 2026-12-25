@@ -23,9 +23,10 @@ import { useModalA11y } from '../shunt/useModalA11y.js';
 const props = defineProps({
   open: { type: Boolean, default: false },
   treeActive: { type: Boolean, default: true },
-  mode: { type: String, default: 'rule' }, // 'rule' | 'default'
+  mode: { type: String, default: 'rule' }, // 'rule' | 'default' | 'outbound'
   rule: { type: Object, default: null },
   defaultTarget: { type: Object, default: null },
+  outboundMeta: { type: Object, default: null },
   cardTitle: { type: String, default: '' },
   inboundTag: { type: String, default: '' },
   cardGate: { type: Object, default: null },
@@ -37,7 +38,7 @@ const props = defineProps({
   presetMeta: { type: Object, default: () => ({}) },
 });
 
-const emit = defineEmits(['close', 'save-rule', 'save-default']);
+const emit = defineEmits(['close', 'save-rule', 'save-default', 'save-outbound']);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
@@ -148,7 +149,7 @@ const preservedTargetOption = computed(() =>
 );
 
 watch(
-  () => [props.open, props.rule, props.defaultTarget, props.mode],
+  () => [props.open, props.rule, props.defaultTarget, props.outboundMeta, props.mode],
   () => {
     if (!props.open) return;
     errorMsg.value = '';
@@ -156,7 +157,7 @@ watch(
     copied.value = false;
     presetSearch.value = '';
     step.value = 1;
-    if (props.mode === 'default') {
+    if (props.mode === 'default' || props.mode === 'outbound') {
       origTarget.value = JSON.parse(JSON.stringify(props.defaultTarget || { kind: 'main' }));
       targetKey.value = targetToKey(origTarget.value);
       return;
@@ -332,7 +333,7 @@ function goStep(target) {
 function submit() {
   errorMsg.value = '';
   const target = keyToTarget(targetKey.value, props.nodes, origTarget.value, props.nodeGroups);
-  if (props.treeActive !== false && (props.mode === 'default' || form.value.enabled !== false)) {
+  if (props.treeActive !== false && (props.mode === 'default' || props.mode === 'outbound' || form.value.enabled !== false)) {
     const resolved = resolveNodeTarget(target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
     if (!validResolution(resolved)) {
       errorMsg.value = resolved.reason || resolved.node?.cfgErr || '出站节点或分组不可用，请重新选择';
@@ -341,6 +342,10 @@ function submit() {
   }
   if (props.mode === 'default') {
     emit('save-default', target);
+    return;
+  }
+  if (props.mode === 'outbound') {
+    emit('save-outbound', { oldKey: props.outboundMeta?.key || '', target });
     return;
   }
   const s1Err = validateStep1();
@@ -366,12 +371,12 @@ function submit() {
       :class="{ 'is-wide': mode === 'rule' }"
       role="dialog"
       aria-modal="true"
-      :aria-label="mode === 'default' ? `修改 ${cardTitle} 兜底出站` : (rule ? '编辑分流规则' : '添加分流规则')"
+      :aria-label="mode === 'outbound' ? `更换 ${cardTitle} 出站节点` : (mode === 'default' ? `修改 ${cardTitle} 兜底出站` : (rule ? '编辑分流规则' : '添加分流规则'))"
       tabindex="-1"
     >
       <div class="fss-modal-head">
         <span>
-          {{ mode === 'default' ? `修改【${cardTitle}】兜底出站` : (rule ? `编辑规则 · ${cardTitle}` : `添加分流规则 · ${cardTitle}`) }}
+          {{ mode === 'outbound' ? `更换【${cardTitle}】出站节点` : (mode === 'default' ? `修改【${cardTitle}】兜底出站` : (rule ? `编辑规则 · ${cardTitle}` : `添加分流规则 · ${cardTitle}`)) }}
         </span>
         <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="emit('close')">×</button>
       </div>
@@ -395,10 +400,20 @@ function submit() {
       </div>
 
       <div class="fss-modal-body">
-        <!-- Fallback Default Target Mode -->
-        <template v-if="mode === 'default'">
+        <!-- Fallback Default Target / Batch Outbound Replacement Mode -->
+        <template v-if="mode === 'default' || mode === 'outbound'">
+          <div v-if="mode === 'outbound' && outboundMeta" class="fss-outbound-scope" :class="{ 'is-err': Boolean(outboundMeta.cfgErr) }">
+            <div class="fss-outbound-scope-title">
+              <span>{{ outboundMeta.cfgErr ? '⚠️' : '⇄' }}</span>
+              <span>原出站：<strong>{{ outboundMeta.label }}</strong></span>
+              <span v-if="outboundMeta.cfgErr" class="fss-outbound-scope-err">（{{ outboundMeta.cfgErr }}）</span>
+            </div>
+            <div class="fss-outbound-scope-desc">
+              将统一替换本策略卡内 <strong>{{ outboundMeta.count || 0 }}</strong> 处分流指向：{{ (outboundMeta.affectedLabels || []).join('、') || '无' }}
+            </div>
+          </div>
           <div class="fss-form-row">
-            <label class="fss-form-label">兜底出站</label>
+            <label class="fss-form-label">{{ mode === 'outbound' ? '新目标出站' : '兜底出站' }}</label>
             <select v-model="targetKey" class="fss-select fss-flex-1">
               <option v-if="preservedTargetOption" :value="preservedTargetOption.key">{{ preservedTargetOption.label }}</option>
               <optgroup label="基础策略">
@@ -411,9 +426,8 @@ function submit() {
                   v-for="g in nodeGroups"
                   :key="g.id"
                   :value="`group:${g.id}`"
-                  :disabled="g.enabled === false"
                 >
-                  ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]{{ g.enabled === false ? ' · 已暂停' : '' }}
+                  ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
                 </option>
               </optgroup>
               <optgroup label="指定代理节点">
@@ -428,7 +442,7 @@ function submit() {
               </optgroup>
             </select>
           </div>
-          <div class="fss-json-preview">
+          <div v-if="mode === 'default'" class="fss-json-preview">
             <div class="fss-json-head">
               <button type="button" class="fss-json-toggle" :aria-expanded="showJsonPreview" @click="showJsonPreview = !showJsonPreview">
                 <span>{{ showJsonPreview ? '▾' : '▸' }}</span>
@@ -637,9 +651,8 @@ function submit() {
                   v-for="g in nodeGroups"
                   :key="g.id"
                   :value="`group:${g.id}`"
-                  :disabled="g.enabled === false"
                 >
-                  ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]{{ g.enabled === false ? ' · 已暂停' : '' }}
+                  ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
                 </option>
               </optgroup>
               <optgroup label="指定代理节点">
@@ -681,7 +694,7 @@ function submit() {
             {{ isEditRule ? '保存修改' : '确定添加' }}
           </button>
         </template>
-        <button v-else type="button" class="fss-btn fss-btn--primary" @click="submit">确定保存</button>
+        <button v-else type="button" class="fss-btn fss-btn--primary" @click="submit">{{ mode === 'outbound' ? '统一更换' : '确定保存' }}</button>
       </div>
     </div>
   </div>
@@ -1105,6 +1118,36 @@ function submit() {
   background: var(--fss-block-soft);
   color: var(--fss-block-text);
   font-size: 11.5px;
+}
+.fss-outbound-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fss-text);
+}
+.fss-outbound-scope.is-err {
+  border-color: var(--fss-warn-border);
+  background: var(--fss-warn-soft);
+}
+.fss-outbound-scope-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.fss-outbound-scope-err {
+  color: var(--fss-warn-text);
+  font-size: 11px;
+}
+.fss-outbound-scope-desc {
+  color: var(--fss-text-2);
+  font-size: 11px;
 }
 .fss-modal-foot {
   flex-shrink: 0;

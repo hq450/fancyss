@@ -26,7 +26,7 @@ for view in apply-result apply-log apply-stream; do
     reject fss_admin_view_allowed "$view" 1 extra
 done
 reject fss_admin_control_allowed restart extra
-for action in start start_shunt_hot restart stop test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
+for action in start restart stop test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
     accept fss_admin_control_allowed "$action"
     reject fss_admin_view_allowed "$action"
     reject fss_admin_control_allowed "$action" extra

@@ -55,9 +55,7 @@ fss_export_native_backup() (
 			. "$root/scripts/ss_shunt_presets.sh" && extra_pack "$ledger" "$work/profile" "$work" || exit 1
 		fi
 	else
-		[ ! -e "$ledger/state.json" ] && [ ! -e "$root/configs/fancyss/shunt_profiles.json" ] &&
-			[ ! -e "$root/configs/fancyss/shunt_applied.json" ] || exit 1
-		[ ! -L "$ledger/archive.json" ] && [ ! -e "$root/configs/fancyss/port_slots.json" ] || exit 1
+		[ ! -e "$ledger/state.json" ] && [ ! -L "$ledger/archive.json" ] || exit 1
 		echo null >"$work/profile"
 	fi
 	jq -ce --slurpfile p "$work/profile" '

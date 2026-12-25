@@ -1426,7 +1426,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
         <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.anytls_sni" type="text" maxlength="300" class="fss-input fss-ctrl-auto" v-bind="noAutofillAttrs" @input="touch" /></div></div>
       </div>
       <div class="fss-kv-row">
-        <div class="fss-kv-key"><HintLabel text="证书验证" hint-key="allow_insecure" /></div>
+        <div class="fss-kv-key"><HintLabel text="证书验证" hint-key="anytls_cert_verify" /></div>
         <div class="fss-kv-val">
           <label class="fss-npf-check">
             <input v-model="form.anytls_ai" type="checkbox" @change="touch" />
@@ -1435,7 +1435,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
         </div>
       </div>
       <div v-if="vis.anytls_ai_off" class="fss-kv-row">
-        <div class="fss-kv-key"><HintLabel text="pinnedPeerCertSha256" hint-key="allow_insecure" /></div>
+        <div class="fss-kv-key"><HintLabel text="pinnedPeerCertSha256" hint-key="anytls_pcs" /></div>
         <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.anytls_pcs" type="text" maxlength="300" class="fss-input fss-mono fss-ctrl-auto" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" /></div></div>
       </div>
     </template>

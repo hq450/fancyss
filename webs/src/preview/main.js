@@ -79,7 +79,7 @@ window.fssSwitchTab = (idx) => {
 };
 window.__FSS_PREVIEW_BRIDGE__ = bridge;
 window.__FSS_PREVIEW_SWITCH_TAB__ = (next) => {
-  const map = { account: 0, nodes: 1, shunt: 6, groups: 2, dns: 3, wblist: 4, update: 7, addons: 9, logs: 10 };
+  const map = { account: 0, nodes: 1, shunt: 6, dns: 3, wblist: 4, update: 7, addons: 9, logs: 10 };
   const idx = typeof next === 'number' ? next : (map[next] ?? 6);
   window.fssSwitchTab(idx);
 };

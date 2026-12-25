@@ -12,6 +12,7 @@ import {
   isArray,
   trimStr,
 } from './utils.js';
+import { validateXdriveStorage } from '../shunt/node-form-schema.js';
 
 export const ALLOW_INSECURE_NOTICE =
   '开启了已移除的允许不安全 / 跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“允许不安全 / 跳过证书验证”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName。';
@@ -551,10 +552,7 @@ export function validate_xray_node_json(value) {
   if (outbound.protocol !== 'vless' || !server.address || !server.port || !account.id || !account.encryption || account.encryption === 'none' || account.flow) {
     return 'XDRIVE 需要 VLESS 服务端地址、UUID 及服务端配套的 encryption，flow 请留空。';
   }
-  if (typeof globalThis !== 'undefined' && globalThis.XdriveForm && typeof globalThis.XdriveForm.validateStorage === 'function') {
-    return globalThis.XdriveForm.validateStorage(storage, mux);
-  }
-  return '';
+  return validateXdriveStorage(storage, mux);
 }
 
 export function get_tuic_relay_server(value) {

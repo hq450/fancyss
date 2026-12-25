@@ -135,17 +135,11 @@ h_cancel() {
 
 h_stage() {
 	local gen="$1" entry proto file cfg port bin pid ticks ports r prior previous
-	local bridge="$2" instance="$3" candidate wait_ms req_file="./request.json" err_msg
+	local bridge="$2" instance="$3" wait_ms req_file="./request.json" err_msg
 	[ "$compiler" != shunt-live ] || req_file="./change/request"
 	regular "$req_file" && regular "$tool" && regular "$proc" || fail missing_tool 64
-	# The host passes the original snapshot bytes directly to the strict
-	# bundle reader. The independent commands still need their own preflight.
-	if [ -z "$bridge" ]; then
-		prior=$("$tool" shunt-plan --stdin <"$req_file") || {
-			printf '%s\n' "$prior" | jq -c '{ok,errors:[.errors[]|{code,field,used,limit}]}' >&2
-			fail invalid_plan 65
-		}
-	fi
+	[ -n "$bridge" ] || fail invalid_scope 65
+	case "$compiler" in shunt-cold|shunt-live) ;; *) fail invalid_scope 65 ;; esac
 	mkdir "$gen" && echo "$id" >"$gen/owner" || fail generation 70
 	echo "$gen" >helpers.pending || fail journal 70
 	# ash unwinds function locals before its EXIT trap.
@@ -158,42 +152,15 @@ h_stage() {
 		if h_check ready "$entry"; then printf '%s\n' "$entry" >>"$gen/leases" || exit 70; fi
 	done <"$gen/rows"
 	ports=$("$proc" avail-ports --count 32 --min 12000 --max 31999) || fail no_ports 65
-	if [ -n "$bridge" ]; then
-		case "$compiler" in shunt-cold|shunt-live) ;; *) fail invalid_scope 65 ;; esac
-		printf '%s\n' "$ports" | jq -ecs --slurpfile leases "$gen/leases" --arg i "$bridge" --arg id "$instance" '
-			{leases:$leases, availablePorts:map(select(.!=23456)), ingress:{bridge:$i,id:$id}}' >"$gen/envelope" || exit 70
-		# Join two independently delimited objects without a jq round trip
-		# through a potentially large profile or user-supplied node material.
-		{ printf '{"snapshot":' && cat "$req_file" && sed 's/^{/,/' "$gen/envelope"; } >"$gen/request" || exit 70
-		if ! "$tool" shunt-bundle --bin-dir "$bins" --dat-dir "$dat" --stdin \
-			--output-dir "$root/$gen/material" <"$gen/request" >"$gen/bundle.out" 2>"$gen/bundle.err"; then
-			err_msg=$(jq -r '.errors[0] | select(.!=null) | [(.code//empty), (.message//empty)] | join(" ")' "$gen/bundle.out" 2>/dev/null)
-			[ -n "$err_msg" ] && fail "material_rejected: $err_msg" 65 || fail material_rejected 65
-		fi
-		candidate="$root/$gen/material/xray.json"
-	else
-		printf '%s\n' "$ports" | jq -es --slurpfile leases "$gen/leases" --slurpfile req "$req_file" '
-			{snapshot:$req[0], leases:$leases, availablePorts:map(select(.!=23456))}' >"$gen/request" || exit 70
-		if ! "$tool" shunt-runtime --bin-dir "$bins" --stdin --output-dir "$root/$gen/material" <"$gen/request" >"$gen/bundle.out" 2>"$gen/bundle.err"; then
-			err_msg=$(jq -r '.errors[0] | select(.!=null) | [(.code//empty), (.message//empty)] | join(" ")' "$gen/bundle.out" 2>/dev/null)
-			[ -n "$err_msg" ] && fail "material_rejected: $err_msg" 65 || fail material_rejected 65
-		fi
-		if [ "$(jq -r '.standalone // false' "$gen/material/runtime.json" 2>/dev/null)" != true ]; then
-			"$tool" "$compiler" --stdin --output-dir "$root/$gen/cold" <"$gen/material/xray-request.json" >/dev/null ||
-				fail candidate_rejected 65
-			candidate="$root/$gen/cold/xray.json"
-		else
-			candidate=""
-		fi
-	fi
-	# Bridge cold-start and live hot-reload validate config directly during
-	# xray startup / xray api ado with atomic rollback. Skipping a redundant
-	# UPX xray -test saves ~1s on every router start, restart and hot reload.
-	if [ -z "$bridge" ] && [ "$compiler" != shunt-live ] && [ -n "$candidate" ]; then
-		if ! env -i PATH="$PATH" "xray.location.asset=${dat:-/koolshare/ss/rules_ng2/dat}" "$bins/xray" run -test -c "$candidate" </dev/null >"$gen/xray.err" 2>&1; then
-			err_msg=$(grep -m1 -E 'Failed to|Error|error' "$gen/xray.err" 2>/dev/null || true)
-			[ -n "$err_msg" ] && fail "xray_rejected: $err_msg" 65 || fail xray_rejected 65
-		fi
+	printf '%s\n' "$ports" | jq -ecs --slurpfile leases "$gen/leases" --arg i "$bridge" --arg id "$instance" '
+		{leases:$leases, availablePorts:map(select(.!=23456)), ingress:{bridge:$i,id:$id}}' >"$gen/envelope" || exit 70
+	# Join two independently delimited objects without a jq round trip
+	# through a potentially large profile or user-supplied node material.
+	{ printf '{"snapshot":' && cat "$req_file" && sed 's/^{/,/' "$gen/envelope"; } >"$gen/request" || exit 70
+	if ! "$tool" shunt-bundle --bin-dir "$bins" --dat-dir "$dat" --stdin \
+		--output-dir "$root/$gen/material" <"$gen/request" >"$gen/bundle.out" 2>"$gen/bundle.err"; then
+		err_msg=$(jq -r '.errors[0] | select(.!=null) | [(.code//empty), (.message//empty)] | join(" ")' "$gen/bundle.out" 2>/dev/null)
+		[ -n "$err_msg" ] && fail "material_rejected: $err_msg" 65 || fail material_rejected 65
 	fi
 	# Never evict an old outlet to make space. Include retiring processes
 	# in the peak count. A lease returning within the grace period is reused.
@@ -275,7 +242,6 @@ h_commit() {
 # the same lock order and re-read the ledger; another commit can cancel GC.
 h_schedule() {
 	[ -f helpers.json ] && jq -e '.retiring|length>0' helpers.json >/dev/null || return 0
-	local mode="$compiler"
 	(
 		trap - EXIT
 		trap '' HUP
@@ -285,13 +251,8 @@ h_schedule() {
 		# the initial shell's $$ in subshells, even after that shell exits.
 		for attempt in 1 2 3 4; do
 			[ . -ef "$root" ] && private_dir . && regular ./helpers.json || exit 0
-			if [ "$mode" = shunt-live ]; then
-				[ -f /koolshare/ss/ss_shunt_engine.sh ] || exit 0
-				/bin/sh /koolshare/ss/ss_shunt_engine.sh reap && exit 0
-			else
-				regular "$launcher" || exit 0
-				FSS_SHUNT_TRIAL=1 /bin/sh "$launcher" helpers-reap "$root" && exit 0
-			fi
+			[ -f /koolshare/ss/ss_shunt_engine.sh ] || exit 0
+			/bin/sh /koolshare/ss/ss_shunt_engine.sh reap && exit 0
 			[ "$?" = 75 ] || exit 1
 			sleep 1
 		done
@@ -308,11 +269,9 @@ h_reap() {
 }
 
 fss_shunt_helpers() (
-	launcher="$root/trial.sh"
-	[ -e "$launcher" ] || launcher=/koolshare/ss/ss_shunt_trial.sh
 	bins=/koolshare/bin
 	proc=/koolshare/bin/proc-tool
-	local compiler=shunt-xray gen="" state='{"version":1,"gen":"","active":[],"retiring":[]}'
+	local compiler=shunt-cold gen="" state='{"version":1,"gen":"","active":[],"retiring":[]}'
 	trap 'exit 1' INT HUP TERM
 	case "${2:-}" in
 	cold) compiler=shunt-cold ;;
@@ -352,5 +311,3 @@ fss_shunt_helpers() (
 		[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] || echo 'helpers: cleared' ;;
 	esac
 )
-
-trial_helpers() { fss_shunt_helpers "$@"; }

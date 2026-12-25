@@ -45,7 +45,7 @@ fss_settings_replace() (
 )
 
 fss_profile_files() {
-	printf '%s\n' shunt_profiles.json shunt_applied.json port_slots.json shunt-ledger
+	printf '%s\n' shunt-ledger
 }
 
 fss_profile_idle() {

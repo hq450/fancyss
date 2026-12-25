@@ -224,7 +224,6 @@ extra_compact_tree() (
 	      ._import={id:.preset_id,label:(if (.name//"")!="" then .name else ("导入规则 "+.id) end),
 	        domains:.custom_domains,ips:.custom_ips} |
 	      .match_type="preset" | .custom_domains=[] | .custom_ips=[] end);
-	  .doc.migration_meta=null |
 	  .doc.remaining_xray |= convert("default") |
 	  .doc.devices |= (to_entries|map(.key as $n|.value|convert("d"+($n|tostring)))) |
 	  .items += [.doc|(.remaining_xray,.devices[])|.rules[]|._import? // empty] |

@@ -4,9 +4,9 @@
 
 . /koolshare/scripts/ss_admin_policy.sh
 if fss_admin_uint "$1"; then
-	case "$#:$2" in 2:start|2:restart|2:start_shunt_hot|2:start_by_ws|2:stop) ;; *) fss_admin_reject_rpc "$1"; exit 1 ;; esac
+	case "$#:$2" in 2:start|2:restart|2:start_by_ws|2:stop) ;; *) fss_admin_reject_rpc "$1"; exit 1 ;; esac
 else
-	case "$#:$1" in 1:start|1:start_shunt_hot|1:start_by_ws|1:stop|1:test) ;; *) exit 1 ;; esac
+	case "$#:$1" in 1:start|1:start_by_ws|1:stop|1:test) ;; *) exit 1 ;; esac
 fi
 
 source /koolshare/scripts/base.sh
@@ -62,56 +62,6 @@ start_fancyss(){
 	/bin/sh /koolshare/ss/ssconfig.sh restart
 }
 
-start_fancyss_shunt_hot(){
-	local hot_rc=0
-	# Mixed saves must also consume already-saved cron, ACL and DNS changes.
-	if apply_has_pending_transaction || apply_v2_active; then
-		/bin/sh /koolshare/ss/ssconfig.sh apply
-		return $?
-	fi
-	apply_progress shunt "等待应用 Xray 热重载"
-	echo_date "[hot-reload] 尝试通过 Xray API 热更新出站/分流配置..."
-	(
-		exec 9>/var/lock/koolss.lock
-		flock -x 9 || exit 1
-		. /koolshare/scripts/ss_partial_apply.sh
-		# The owner may have crashed while this request waited on fd 9.
-		if apply_has_pending_transaction || apply_v2_active; then
-			exec 9>&-
-			/bin/sh /koolshare/ss/ssconfig.sh apply
-			exit $?
-		fi
-		apply_progress shunt "核对已保存的配置"
-		signature=$(apply_settings_signature) || exit 2
-		other=$(saved_apply_scope "$signature" shunt) || exit 2
-		[ "$other" != full ] || exit 2
-		/bin/sh /koolshare/scripts/ss_shunt_hot_reload.sh apply 9>&-
-		rc=$?
-		[ "$rc" = 0 ] || exit "$rc"
-		apply_progress shunt "记录已生效的配置"
-		acknowledge_shunt_settings "$signature" || {
-			rm -f "$FSS_APPLY_STATE"
-			echo_date "Xray 热重载已完成，下次保存将重新核对完整配置。"
-			exit 1
-		}
-		if [ "$other" != unchanged ]; then
-			# Release the runtime lock before the normal service entry retakes it.
-			exec 9>&-
-			/bin/sh /koolshare/ss/ssconfig.sh apply || exit 1
-		fi
-	) || hot_rc=$?
-	if [ "$hot_rc" = 0 ]; then
-		return 0
-	fi
-	if [ "$hot_rc" = 2 ]; then
-		echo_date "[hot-reload] 当前运行状态不满足热重载条件，自动回退为完整重启..."
-		start_fancyss
-		return $?
-	fi
-	echo_date "[hot-reload] 热更新未成功，请检查运行日志。"
-	return 1
-}
-
 # Keep per-request results in RAM so another tab's save cannot satisfy this one.
 . /koolshare/scripts/ss_partial_apply.sh
 if fss_admin_uint "$1"; then
@@ -142,7 +92,6 @@ run_config_action() (
 		export FSS_GLOBAL_APPLY=1
 		pre_start || exit 1
 		if fss_admin_uint "$1"; then /bin/sh /koolshare/ss/ssconfig.sh apply; else start_fancyss; fi ;;
-	start_shunt_hot) pre_start && start_fancyss_shunt_hot ;;
 	restart)
 		export FSS_FORCE_RESTART=1
 		[ "$(dbus get ss_basic_enable)" = 1 ] && pre_start && start_fancyss ;;

@@ -516,7 +516,6 @@ bridge_locked() {
 		return $?
 	fi
 	if [ ! -s "$ledger/state.json" ];then
-		if ! type host_prepare >/dev/null 2>&1;then bridge_unattached;return;fi
 		host_prepare || return 1
 		if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m)] | length > 0)' initial >/dev/null 2>&1; then
 			bridge_awaiting_main=1

@@ -1,5 +1,5 @@
 #!/bin/sh
-# B24. The caller holds the form/runtime/hot locks, binds a private store
+# The caller holds the form/runtime/hot locks, binds a private store
 # and supplies txn_host_{restore,verify,publish,finish}. No web path input.
 txn_store() {
 	"$txn_tool" shunt-journal --output-dir "$txn_dir" --stdin
@@ -28,12 +28,7 @@ txn_proven() {
 txn_mark() {
 	jq -cn --arg id "$txn_id" --arg stage "$1" '{op:"mark",requestId:$id,phase:$stage}' |
 		txn_store | jq -e --arg stage "$1" '.ok and .stage==$stage' >/dev/null || return 1
-	txn_boundary "$1"
 }
-
-# Empty in production. The private regression harness instruments its own
-# staged copy at exactly these durable boundaries.
-txn_boundary() { :; }
 
 txn_backup() {
 	local result
@@ -43,7 +38,6 @@ txn_backup() {
 		printf '%s\n' "$result" >"$txn_work/result" || return 1
 		return 2
 	fi
-	txn_boundary prepared
 }
 
 txn_verify() {
@@ -61,7 +55,7 @@ txn_finish() {
 		cp "$tier_work/timing" "$txn_work/bridge.timing" || :
 	fi
 	# Never discard the old service material before the terminal receipt.
-	txn_host_finish && txn_boundary cleanup && txn_action clear >"$txn_work/result"
+	txn_host_finish && txn_action clear >"$txn_work/result"
 }
 
 txn_problem() {
@@ -92,29 +86,5 @@ txn_recover() {
 		txn_host_restore && txn_verify applied || { txn_problem; return 3; }
 		txn_proven rollback >/dev/null || return 3
 	fi
-	txn_finish || return 3
-}
-
-txn_execute() {
-	local plan="$1" rc=0
-	hot_backup --v2 "$plan" || rc=$?
-	case "$rc" in
-	2) return 0 ;; # existing receipt, noop or stale request
-	0) ;;
-	*) return 1 ;;
-	esac
-	if ! tier_run "$plan" || ! txn_host_publish || ! txn_mark published || ! txn_verify candidate ||
-		! jq -c --arg id "$txn_id" '{op:"mark",phase:"verified",requestId:$id,verified:.}' "$txn_work/proof" |
-			txn_store | jq -e '.ok and .stage=="verified"' >/dev/null; then
-		hot_rollback --v2
-		return $?
-	fi
-	txn_boundary verified || return 3
-	# Once commit starts, an I/O failure may mean the reply alone was
-	# lost. Re-enter recovery and decide by the re-read head in that case.
-	txn_proven commit >/dev/null || { txn_recover; return $?; }
-	txn_boundary committed || return 3
-	txn_proven ack >/dev/null || return 3
-	txn_boundary receipt || return 3
 	txn_finish || return 3
 }

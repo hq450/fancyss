@@ -461,6 +461,50 @@ detachB();
   // GroupEditorModal Step 1 must not show the legacy 启用状态 checkbox
   const groupModalSrc = readFileSync(new URL('../src/components/GroupEditorModal.vue', import.meta.url), 'utf8');
   assert.doesNotMatch(groupModalSrc, /启用此虚拟节点/, 'GroupEditorModal Step 1 must not expose enable/disable toggle');
+
+  // Regression: passing a DOM PointerEvent/MouseEvent from @click into handleSaveDraft/handleDirectApply
+  // must never be mistaken for a prepared transaction (prevents `"undefined" is not valid JSON`).
+  const evDraftBridge = createMockBridge({ initialRuntimeState: 'disabled' });
+  const evDraftStore = useShuntStore(evDraftBridge);
+  const detachEv1 = evDraftStore.attach();
+  await evDraftStore.reloadFromBridge();
+  evDraftStore.profiles.value.remaining_xray.default_target = { kind: 'direct' };
+  evDraftStore.markDirty();
+  const fakePointerEvent = { isTrusted: true, type: 'click', target: {}, currentTarget: {} };
+  const evDraftOk = await evDraftStore.handleSaveDraft(fakePointerEvent);
+  assert.equal(evDraftOk, true, 'handleSaveDraft(PointerEvent) must ignore DOM event and succeed');
+  assert.doesNotMatch(evDraftStore.statusBanner.value?.text || '', /not valid JSON/i);
+  detachEv1();
+
+  const evApplyBridge = createMockBridge({ initialRuntimeState: 'applied' });
+  const evApplyStore = useShuntStore(evApplyBridge);
+  const detachEv2 = evApplyStore.attach();
+  await evApplyStore.reloadFromBridge();
+  evApplyStore.profiles.value.remaining_xray.default_target = { kind: 'direct' };
+  evApplyStore.markDirty();
+  const evApplyOk = await evApplyStore.handleDirectApply(fakePointerEvent);
+  assert.equal(evApplyOk, true, 'handleDirectApply(PointerEvent) must ignore DOM event and succeed');
+  assert.doesNotMatch(evApplyStore.statusBanner.value?.text || '', /not valid JSON/i);
+  detachEv2();
+
+  // Regression: FlowBoard right-side outbound cards must support batch target replacement,
+  // and AdvancedShuntApp buttons must invoke handleSaveDraft()/handleDirectApply() without forwarding DOM events.
+  const advSrc = readFileSync(new URL('../src/components/AdvancedShuntApp.vue', import.meta.url), 'utf8');
+  assert.match(advSrc, /@click="handleSaveDraft\(\)"/, 'AdvancedShuntApp must invoke handleSaveDraft() with explicit parens');
+  assert.match(advSrc, /@click="handleDirectApply\(\)"/, 'AdvancedShuntApp must invoke handleDirectApply() with explicit parens');
+  assert.match(advSrc, /@replace-outbound="openReplaceOutbound/, 'AdvancedShuntApp must wire @replace-outbound');
+  assert.match(advSrc, /@save-outbound="handleSaveOutbound"/, 'AdvancedShuntApp must wire @save-outbound');
+  const flowSrc = readFileSync(new URL('../src/components/FlowBoard.vue', import.meta.url), 'utf8');
+  assert.match(flowSrc, /'replace-outbound'/, 'FlowBoard must declare replace-outbound emit');
+  assert.match(flowSrc, /@click="emit\('replace-outbound', ob\)"/, 'FlowBoard outbound card must emit replace-outbound on click');
+  const ruleModalSrc = readFileSync(new URL('../src/components/RuleEditorModal.vue', import.meta.url), 'utf8');
+  assert.match(ruleModalSrc, /'save-outbound'/, 'RuleEditorModal must declare save-outbound emit');
+  assert.match(ruleModalSrc, /mode === 'outbound'/, 'RuleEditorModal must support outbound batch replacement mode');
+
+  // Regression: ss-shunt-page.js save() & showReferences() must gate on currentTab !== 6 (not !visible)
+  // so Tab 0/1 node switch saves are never hijacked by Advanced Shunt apply.
+  const pageJsSrc = readFileSync(new URL('../../fancyss/res/ss-shunt-page.js', import.meta.url), 'utf8');
+  assert.match(pageJsSrc, /function save\(\) \{\s*if\s*\(!ready\(\)\) return refuse\(\);\s*if \(currentTab !== 6\)/, 'ss-shunt-page.js save() must gate on currentTab !== 6');
 }
 
 console.log('PASS: Phase 2 Node Groups schema, regex, balancer compilation, Tier 1/4 diff, tracer, SFCs and shared store verified');

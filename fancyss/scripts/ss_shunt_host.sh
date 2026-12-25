@@ -56,7 +56,7 @@ host_settings_sig() (
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
 		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
-		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip)|ss_basic_shunt_(rules|default_node|default_node_identity|ingress_mode|custom_presets|rule_ts))$/ {print > (d "/catalog"); next}
+		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip))$/ {print > (d "/catalog"); next}
 		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$)/ {print > (d "/dns"); next}
 		{print > (d "/runtime")}
 		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
@@ -240,9 +240,20 @@ host_first_start() {
 			if $anchor != "" then .mainId = $anchor else . end
 		' initial >initial.anchor && mv initial.anchor initial || return 1
 	fi
-	jq -ce 'select(.mainId!="")|{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed &&
-		key=$(txn_store <seed|jq -er .key) &&
-		jq -ce '{snapshot:.snapshot,options:.options}' seed >first || return 1
+	jq -ce 'select(.mainId!="")|{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed || return 1
+	if ! txn_store <seed >seed.out 2>seed.err || ! key=$(jq -er .key seed.out 2>/dev/null); then
+		if [ -n "${txn_tool:-}" ] && { "$txn_tool" shunt-plan --stdin <initial >first.plan 2>/dev/null || [ -s first.plan ]; } &&
+			jq -e '.ok != true and ((.errors // []) | length > 0)' first.plan >/dev/null 2>&1; then
+			local plan_detail=""
+			plan_detail=$(host_report_plan_errors first.plan initial)
+			echo_date "⚠️ 检测到高级分流或节点引用存在失效配置：${plan_detail}"
+			echo_date "💡 请前往【高级分流】将失效出站更换为可用节点并保存后，再重新启用插件。"
+		elif [ -s seed.err ]; then
+			echo_date "⚠️ 初始化分流配置校验失败（$(head -n 1 seed.err)），请检查当前节点与高级分流配置。"
+		fi
+		return 1
+	fi
+	jq -ce '{snapshot:.snapshot,options:.options}' seed >first || return 1
 	ingress=$(host_lan) || return 1
 	printf '%s\n' "$ingress" >"$ledger/ingress.next" || return 1
 	if host_engine replace "$ingress" "$PWD/first" && host_engine verify "$ingress" "$PWD/first" &&
@@ -469,7 +480,7 @@ host_check_ipv6_defer_watcher() {
 			i=$((i + 1))
 		done
 		rm -f "$wf" 2>/dev/null || :
-	) </dev/null >/dev/null 2>&1 8>&- 9>&- &
+	) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
 	printf '%s\n' "$!" >"$wf" 2>/dev/null || :
 }
 
@@ -846,7 +857,7 @@ host_prepare_system() {
 	echo 1 >/proc/sys/vm/overcommit_memory 2>/dev/null || :
 	if [ -z "$(pidof jitterentropy-rngd 2>/dev/null)" ] && [ -z "$(pidof haveged 2>/dev/null)" ] && [ -x /koolshare/bin/haveged ]; then
 		echo_date "启动haveged，为系统提供更多的可用熵！"
-		/koolshare/bin/haveged -w 1024 >/dev/null 2>&1 || :
+		/koolshare/bin/haveged -w 1024 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 || :
 	fi
 	for _nv_k in dhcp_dns1_x dhcp_dns2_x; do
 		if [ -n "$(nvram get "$_nv_k" 2>/dev/null)" ]; then
@@ -1281,6 +1292,58 @@ host_report_blocked() {
 	' "$plan" 2>/dev/null || echo "存在未解析引用"
 }
 
+host_report_plan_errors() {
+	local plan="$1" snap="$2"
+	jq -r --slurpfile s "$snap" '
+		($s[0].snapshot // $s[0]) as $sn |
+		($sn.nodes // [] | INDEX(.id)) as $nodes |
+		def card_name($cid):
+			if $cid == "__main__" then "主节点"
+			elif $cid == "remaining_xray" then "剩余/全部主机"
+			else (($sn.profiles.devices // [] | map(select(.id==$cid)) | .[0].name) // $cid) end;
+		def target_hint($t):
+			if ($t | type) != "object" then ""
+			elif ($t.kind // "") == "node" then
+				(($t.label_snapshot // "") | if . != "" then . else ($nodes[$t.node_id // ""].name // (if ($t.node_id // "") != "" then ("节点#" + ($t.node_id|tostring)) else "" end)) end)
+			elif ($t.kind // "") == "group" then
+				(($t.label_snapshot // "") | if . != "" then . else ($t.group_id // "") end)
+			else "" end;
+		def err_label:
+			(.deviceId // .device_id // "") as $cid |
+			(.ruleId // .rule_id // "") as $rid |
+			(.nodeId // .node_id // "") as $nid |
+			if $cid != "" then
+				(if $cid == "remaining_xray" then ($sn.profiles.remaining_xray // {})
+				 else (($sn.profiles.devices // [] | map(select(.id==$cid)) | .[0]) // {}) end) as $tree |
+				if $cid == "__main__" then
+					"当前主节点" + (if (.message // "") != "" then ("(" + .message + ")") else "" end)
+				elif $rid == "__default__" then
+					(target_hint($tree.default_target)) as $th |
+					card_name($cid) + "·兜底出站" + (if $th != "" then ("(原:" + $th + ")") else "" end)
+				elif $rid != "" then
+					(($tree.rules // [] | map(select(.id==$rid)) | .[0]) // null) as $r |
+					if $r == null then (card_name($cid) + "·" + $rid)
+					else
+						(target_hint($r.target)) as $th |
+						card_name($cid) + "·" + ($r.name // $r.preset_id // $rid) + (if $th != "" then ("(原:" + $th + ")") else "" end)
+					end
+				else
+					card_name($cid) + (if (.message // "") != "" then ("(" + .message + ")") else "" end)
+				end
+			elif $nid != "" then
+				(($nodes[$nid].name) // ("节点#" + $nid)) + (if (.message // "") != "" then ("(" + .message + ")") else "" end)
+			else
+				(.message // .code // "配置校验未通过")
+			end;
+		((.errors // []) | map(select((.code // "") != "routing_unresolved"))) as $specific |
+		(if ($specific | length) > 0 then $specific else (.errors // []) end) |
+		map(err_label) | unique |
+		if length == 0 then "存在未解析引用"
+		elif length <= 5 then join("、")
+		else (.[0:5] | join("、")) + " 等 " + (length|tostring) + " 项" end
+	' "$plan" 2>/dev/null || echo "存在未解析引用"
+}
+
 host_changed_active_nodes() {
 	local snap="$1" req="$2"
 	jq -r --slurpfile r "$req" '
@@ -1296,9 +1359,11 @@ host_changed_active_nodes() {
 		def strip_meta: del(._rev, ._updated_at, ._created_at, .server_ip, .latency, .ping);
 		def ref_ids:
 			([ $sn.mainId ] +
-			 [ ($sn.profiles.remaining_xray.default_target.node_id // empty),
-			   ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty),
-			   ($sn.profiles.devices[]? | select(.enabled != false) |
+			 (if ($sn.mainMode == 7 and (($sn.profiles.default_acl_mode | type) == "string")) then [
+			   ($sn.profiles.remaining_xray.default_target.node_id // empty),
+			   ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty)
+			 ] else [] end) +
+			 [ ($sn.profiles.devices[]? | select(.enabled != false and .mode == 7) |
 			     (.default_target.node_id // empty),
 			     (.rules[]? | select(.enabled != false) | .target.node_id // empty)) ]) |
 			map(select(type=="string" and length>0)) | unique;
@@ -1504,7 +1569,7 @@ host_service() (
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_banner start
 		host_prepare_system || { echo_date "【科学上网】启动前准备检测未通过，已终止启动。"; exit 1; }
-		host_first_start || { host_sync_dnsmasq stop; echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
+		host_first_start || { host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
 		host_sync_dnsmasq start
 		host_save_sig
 		host_check_frn_ip

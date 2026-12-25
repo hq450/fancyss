@@ -228,27 +228,6 @@ fss_archive_boot() {
 		"$1" shunt-journal --output-dir "$2" --stdin
 }
 
-# Called under the runtime lock after pending transaction recovery. A legacy
-# installation can carry a staged archive without enabling its data plane.
-# An attached archive may never fall through to the legacy DBus launcher.
-fss_archive_start() {
-	local dir node=/koolshare/bin/node-tool state
-	if type txn_host_boot >/dev/null 2>&1 && [ -n "${txn_dir:-}" ]; then
-		txn_host_boot || return 3
-		return 10
-	fi
-	dir=/koolshare/configs/fancyss/shunt-ledger
-	[ -e "$dir/state.json" ] || [ -L "$dir/state.json" ] || return 0
-	[ ! -L "$dir" ] && dir=$(cd -P "$dir" && pwd -P) || return 3
-	state=$(fss_archive_boot "$node" "$dir" 1 | jq -er 'if .ok then .status else "error" end') || return 3
-	if [ "$state" = ready ]; then
-		echo_date "高级分流运行档案已保存，运行宿主尚未接入，已阻止旧配置覆盖。"
-	else
-		echo_date "高级分流运行档案无法读取，保留原件，停止启动。"
-	fi
-	return 3
-}
-
 # Only after the install checkpoint can still undo a failed activation.
 fss_retire_old_routing() (
 	local root="${KSROOT:-/koolshare}" key ledger
@@ -390,7 +369,6 @@ fss_archive_migrate_legacy_failover() (
 					group: {
 						id: "grp_failover_legacy",
 						name: "故障转移",
-						enabled: true,
 						strategy: "failover",
 						source_mode: "manual",
 						members: [($main | mref), ($bak | mref)],
@@ -407,7 +385,6 @@ fss_archive_migrate_legacy_failover() (
 					group: {
 						id: "grp_failover_legacy",
 						name: "故障转移",
-						enabled: true,
 						strategy: "failover",
 						source_mode: "manual",
 						members: $mems,
@@ -431,7 +408,6 @@ fss_archive_migrate_legacy_failover() (
 					group: {
 						id: "grp_failover_legacy",
 						name: ("故障转移（" + $reg.label + "）"),
-						enabled: true,
 						strategy: "least_load",
 						source_mode: "dynamic",
 						members: [],
@@ -458,7 +434,6 @@ fss_archive_migrate_legacy_failover() (
 						group: {
 							id: "grp_failover_legacy",
 							name: "故障转移",
-							enabled: true,
 							strategy: "least_ping",
 							source_mode: "manual",
 							members: $mems,

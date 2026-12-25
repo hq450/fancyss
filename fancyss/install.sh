@@ -1990,7 +1990,20 @@ plan_manifest_install() {
 		/koolshare/bin/resolveip /koolshare/bin/ss-redir /koolshare/bin/ss-tunnel \
 		/koolshare/bin/ss-local /koolshare/bin/client_linux_arm* \
 		/koolshare/res/all.png /koolshare/res/gfw.png /koolshare/res/chn.png \
-		/koolshare/res/game.png /koolshare/res/shadowsocks.css /koolshare/res/arrow-up.gif
+		/koolshare/res/game.png /koolshare/res/shadowsocks.css /koolshare/res/arrow-up.gif \
+		/koolshare/res/arrow-down.gif /koolshare/res/arrow-top.gif \
+		/koolshare/res/accountadd.png /koolshare/res/accountdelete.png /koolshare/res/accountedit.png \
+		/koolshare/res/edit.png /koolshare/res/qrcode.png /koolshare/res/speed.png /koolshare/res/speed_blue.png \
+		/koolshare/res/ss-menu.js /koolshare/res/ss-xdrive.js /koolshare/res/fancyss.css \
+		/koolshare/res/tablednd.js /koolshare/res/qrcode.js /koolshare/res/layer.js \
+		/koolshare/scripts/ss_iptables.sh /koolshare/scripts/ss_node_cache.sh \
+		/koolshare/scripts/ss_node_shunt.sh /koolshare/scripts/ss_status_ws.sh \
+		/koolshare/ss/ss_shunt_trial.sh /koolshare/ss/ss_shunt_cold.sh \
+		/koolshare/ss/ss_shunt_launch.sh /koolshare/ss/ss_shunt_chinadns.sh \
+		/koolshare/ss/ss_shunt_smartdns.sh /koolshare/ss/ss_shunt_slots.sh \
+		/koolshare/ss/ss_shunt_tcp4.sh /koolshare/ss/ss_shunt_udp4.sh \
+		/koolshare/ss/ss_shunt_tiers.sh /koolshare/ss/ss_shunt_txn_lab.sh \
+		/koolshare/ss/ss_shunt_ondemand.sh
 	do
 		[ -e "${fpath}" ] || [ -L "${fpath}" ] || continue
 		case "${fpath}" in
@@ -2527,7 +2540,7 @@ install_now(){
 	# full → lite, backup nodes
 	if [ "${PKG_TYPE}" == "lite" -a "${OLD_TYPE}" == "full" ];then
 		echo_date "当前版本：full，即将安装：lite"
-		if [ -f /koolshare/configs/fancyss/shunt_profiles.json ]; then
+		if [ -f /koolshare/configs/fancyss/shunt-ledger/archive.json ]; then
 			"$DIR/bin/node-tool" node2json --format json | "$jq_source" -es '
 				length==1 and (.[0]|type=="array" and all(.[];(.type|tostring|IN("6","7"))|not))' >/dev/null || {
 				echo_date "存在 lite 不支持的 Naive 或 TUIC 节点，请先调整相关引用，已取消降级。"
@@ -2602,8 +2615,11 @@ install_now(){
 		rm -rf /koolshare/res/icon-shadowsocks.png
 		rm -rf /koolshare/res/arrow-down.gif
 		rm -rf /koolshare/res/arrow-up.gif
+		rm -rf /koolshare/res/arrow-top.gif
+		rm -rf /koolshare/res/accountadd.png /koolshare/res/accountdelete.png /koolshare/res/accountedit.png
+		rm -rf /koolshare/res/edit.png /koolshare/res/qrcode.png /koolshare/res/speed.png /koolshare/res/speed_blue.png
 		rm -rf /koolshare/res/ss-menu.js
-		rm -f /koolshare/res/ss-admin.js /koolshare/res/ss-xdrive.js
+		rm -f /koolshare/res/ss-admin.js /koolshare/res/ss-xdrive.js /koolshare/res/layer.js
 		rm -rf /koolshare/res/qrcode.js
 		rm -rf /koolshare/res/tablednd.js
 		rm -rf /koolshare/res/shadowsocks.css
@@ -2774,10 +2790,6 @@ install_now(){
 		echo_date "增量原子更新完成（实际写入${_m_written}个文件，保留未变化${PLAN_KEEP_COUNT}个）。"
 
 		sync_pkg_meta_runtime /koolshare/webs/Module_shadowsocks.asp
-		local _LAYJS_MD5=$(md5sum /koolshare/res/layer/layer.js 2>/dev/null | awk '{print $1}')
-		if [ -f "/koolshare/res/layer/layer.js" -a "${_LAYJS_MD5}" == "9d72838d6f33e45f058cc1fa00b7a5c7" -a -f "${DIR}/res/layer.js" ];then
-			atomic_install_file "${DIR}/res/layer.js" "/koolshare/res/layer/layer.js" "644" "32" "/jffs" || true
-		fi
 		# Atomically write receipt from actually installed partition/path records
 		local _tmp_rcp="/koolshare/ss/.installed_sizes.fssnew.$$"
 		{
@@ -2881,12 +2893,6 @@ install_now(){
 		echo_date "复制相关的网页文件！"
 		cp -rf /tmp/shadowsocks/webs/* /koolshare/webs/ || exit_install 1
 		sync_pkg_meta_runtime /tmp/shadowsocks/webs/Module_shadowsocks.asp
-		local _LAYJS_MD5=$(md5sum /koolshare/res/layer/layer.js | awk '{print $1}')
-		if [ -f "/koolshare/res/layer/layer.js" -a "${_LAYJS_MD5}" == "9d72838d6f33e45f058cc1fa00b7a5c7" ];then
-			mv -f /tmp/shadowsocks/res/layer.js /koolshare/res/layer/
-		else
-			rm /tmp/shadowsocks/res/layer.js >/dev/null 2>&1
-		fi
 		cp -rf /tmp/shadowsocks/res/* /koolshare/res/ || exit_install 1
 		sync
 

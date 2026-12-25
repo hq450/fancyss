@@ -21,8 +21,6 @@ import {
 const props = defineProps({
   mode: { type: Number, default: 7 },
   mainMode: { type: Number, default: 7 },
-  outboundPolicy: { type: String, default: 'pin_main' },
-  sharedOnly: { type: Boolean, default: false },
   rules: { type: Array, default: () => [] },
   defaultTarget: { type: Object, default: () => ({ kind: 'main' }) },
   outboundOrder: { type: Array, default: () => [] },
@@ -35,7 +33,6 @@ const props = defineProps({
   presets: { type: Array, default: () => [] },
   trafficStats: { type: Object, default: () => ({}) },
   ingressMode: { type: String, default: '' },
-  blacklistPolicy: { type: String, default: 'after_user_rules' },
   gate: {
     type: Object,
     default: () => ({ ports: 'all', custom_ports: '', udp: true, quic_block: true }),
@@ -55,14 +52,15 @@ const emit = defineEmits([
   'move-rule',
   'edit-default',
   'move-outbound',
+  'replace-outbound',
   'open-node-editor',
 ]);
 
 const outboundKey = target => resolveOutboundKey(target, props.nodes, props.currentNode, props.nodeGroups);
 const boardRef = ref(null);
 const effectiveMode = computed(() => props.mode);
-const hasXray = computed(() => props.sharedOnly || effectiveMode.value === 7);
-const hasKernel = computed(() => !(hasXray.value && props.sharedOnly));
+const hasXray = computed(() => effectiveMode.value === 7);
+const hasKernel = computed(() => true);
 const quicEnabled = computed(() => hasKernel.value && effectiveMode.value !== 0 && Boolean(props.gate?.quic_block));
 // A firmware column may be narrow inside a wide window. Follow its width
 // until the user explicitly selects a view or expands the kernel pane.
@@ -126,19 +124,13 @@ const emptyRulesText = computed(() => {
   if (isOnDemand.value && hasKernel.value) return '尚未添加按需规则 · 可添加需要代理或屏蔽的域名/IP';
   return '尚未添加精细规则 · 已进入 Xray 的流量按下面的默认路径处理';
 });
-const followRemaining = computed(() => props.mainMode === 7 && !hasXray.value && props.outboundPolicy === 'follow_shunt');
-const legacyBlacklist = computed(() => props.blacklistPolicy === 'legacy_before_user_rules');
-
 const blackHint = computed(() => {
-  if (!hasXray.value && !followRemaining.value) {
+  if (!hasXray.value) {
     return props.mainMode === 7
       ? '黑名单目标通过设备入口筛选后，固定走当前主节点。'
       : '命中黑名单的流量交给当前代理核心。系统豁免、白名单和设备端口限制仍然有效。';
   }
-  const owner = followRemaining.value ? '剩余主机' : '本卡';
-  return legacyBlacklist.value
-    ? '保留旧版优先级。黑名单目标进入 Xray 后优先走主节点，再处理其他目标的自定义规则。'
-    : '黑名单目标通过入口筛选后，先匹配' + owner + '的自定义规则，未命中再走主节点。';
+  return '黑名单目标通过入口筛选后，先匹配本卡的自定义规则，未命中再走主节点。';
 });
 
 // All modes share one ordered list, used by the labels, hover paths and SVG.
@@ -161,11 +153,9 @@ const kernelRules = computed(() => {
   add('k_private', '私有 / 局域网 IP', 'ignlist', '局域网、保留地址及代理服务器 IP 直接放行，避免环路。', direct);
 
   if (g.ports && g.ports !== 'all') {
-    const coupled = g.legacy_udp_port_coupling && g.udp;
     const ports = getGatePortsExpr(g);
-    add('k_ports', coupled ? '非代理 TCP / UDP 端口' : '非代理 TCP 端口', ports,
-      coupled ? '沿用旧设备规则，TCP 和 UDP 共用端口范围，未选端口直连。'
-        : '仅允许 TCP 端口 ' + ports + ' 进入代理链，其余 TCP 端口直接放行。',
+    add('k_ports', '非代理 TCP 端口', ports,
+      '仅允许 TCP 端口 ' + ports + ' 进入代理链，其余 TCP 端口直接放行。',
       direct, { isGateRule: true });
   }
   if (g.udp === false) {
@@ -205,9 +195,6 @@ const kernelRules = computed(() => {
 const proxyDestination = computed(() => {
   if (hasXray.value) {
     return { label: 'Xray 入口', tag: props.inboundTag || 'tproxy-in', desc: '导入 Xray 核心 · 进入下方选出口' };
-  }
-  if (followRemaining.value) {
-    return { label: 'Xray 入口 (:3333)', sub: '跟随「剩余主机」分流', desc: '仅执行共享规则，不再匹配设备' };
   }
   const sub = mainInfo.value.isVirtual
     ? `主节点 · ⚡ ${mainInfo.value.label}`
@@ -862,7 +849,6 @@ watch(
     proxyDestination,
     () => props.inboundTag,
     () => props.ipStackLabel,
-    () => props.blacklistPolicy,
     () => props.gate,
     () => props.gateEl,
     showKernelZone,
@@ -1224,12 +1210,6 @@ watch(
         </div>
       </div>
 
-      <div v-if="legacyBlacklist" class="fss-fallthrough-bar">
-        <span class="fss-ft-label">先匹配全局黑名单</span>
-        <span class="fss-ft-chip"><span class="fss-ft-arr">→</span><span class="fss-ft-v">{{ mainNodeLabel }}</span></span>
-        <span class="fss-ft-label">其余目标按下方规则处理</span>
-      </div>
-
       <!-- Compact List View (for phones / touch-first editing) -->
       <div v-if="compactViewMode === 'list'" class="fss-list-mode">
         <div
@@ -1537,7 +1517,7 @@ watch(
         <div class="fss-flow-col fss-flow-col--outbounds">
           <div class="fss-col-head">
             <span>Xray 出站</span>
-            <span class="fss-col-sub" title="拖动右侧卡片仅用于减少连线交叉，不改变左侧规则匹配顺序">排列出口，不改顺序</span>
+            <span class="fss-col-sub" title="点击右侧出站卡片可批量更换节点；拖动卡片仅用于减少连线交叉，不改变左侧规则匹配顺序">点击更换 · 拖动排序</span>
           </div>
 
           <div class="fss-out-list">
@@ -1547,6 +1527,7 @@ watch(
               :ref="(el) => setXOutRef(ob.key, el)"
               class="fss-out-card"
               v-reorder="{ group: 'outbound', index: idx, disabled: xrayOutbounds.length < 2, move: moveOutbound }"
+              role="button"
               tabindex="0"
               aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
               :class="{
@@ -1558,7 +1539,10 @@ watch(
                 'has-err': Boolean(ob.cfgErr),
               }"
               :style="{ '--ob-stroke': ob.color.stroke, '--ob-soft': ob.color.soft, '--ob-border': ob.color.border, '--ob-text': ob.color.text }"
-              title="拖动可调整右侧展示顺序（不改变左侧匹配优先级）"
+              title="点击更换/替换此出站节点 · 拖动可调整展示顺序（不改变左侧匹配优先级）"
+              @click="emit('replace-outbound', ob)"
+              @keydown.enter.prevent="emit('replace-outbound', ob)"
+              @keydown.space.prevent="emit('replace-outbound', ob)"
               @mouseenter="hoverXrayOutKey = ob.key"
               @mouseleave="hoverXrayOutKey = ''"
             >
@@ -1570,6 +1554,7 @@ watch(
                 <span v-if="ob.kind === 'group' || ob.isVirtualMain" class="fss-out-group-tag" :title="`虚拟节点 · ${ob.subLabel}`">虚</span>
                 <span class="fss-out-name" :title="ob.label">{{ ob.label }}</span>
                 <span v-if="ob.pausedOnly" class="fss-out-paused-tag" title="当前仅被已暂停规则引用">暂停引用</span>
+                <span class="fss-out-swap" :class="{ 'is-err': Boolean(ob.cfgErr) }" aria-hidden="true">{{ ob.cfgErr ? '更换' : '改出站' }}</span>
               </div>
 
               <div v-if="ob.kind === 'block'" class="fss-out-desc">
@@ -1640,12 +1625,12 @@ watch(
 
       <div class="fss-fallthrough-bar">
         <span class="fss-ft-label">若以上规则均未匹配</span>
-        <span v-if="!legacyBlacklist" class="fss-ft-chip">
+        <span class="fss-ft-chip">
           <span class="fss-ft-k">全局黑名单</span>
           <span class="fss-ft-arr">→</span>
           <span class="fss-ft-v">{{ mainNodeLabel }}</span>
         </span>
-        <span v-if="!legacyBlacklist" class="fss-ft-sep">·</span>
+        <span class="fss-ft-sep">·</span>
         <span class="fss-ft-chip">
           <span class="fss-ft-k">其余流量</span>
           <span class="fss-ft-arr">→</span>
@@ -2267,7 +2252,7 @@ watch(
   border: 1px solid var(--ob-border, rgba(74, 108, 138, 0.28));
   background: linear-gradient(180deg, var(--ob-soft, rgba(56, 189, 248, 0.08)), var(--fss-surface-2) 74%);
   transition: border-color 0.16s ease, opacity 0.15s ease;
-  cursor: grab;
+  cursor: pointer;
   user-select: none;
   overflow: visible;
   min-width: 0;
@@ -2365,6 +2350,32 @@ watch(
   background: rgba(148, 163, 184, 0.14);
   color: var(--fss-text-3);
   font-size: 9.5px;
+}
+.fss-out-swap {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--fss-text-3);
+  font-size: 9.5px;
+  line-height: 1.5;
+  opacity: 0.72;
+  transition: opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.fss-out-card:hover .fss-out-swap,
+.fss-out-card:focus-visible .fss-out-swap {
+  opacity: 1;
+  border-color: var(--ob-border, var(--fss-brand-border));
+  background: var(--ob-soft, var(--fss-brand-soft));
+  color: var(--ob-text, var(--fss-brand-text));
+}
+.fss-out-swap.is-err {
+  opacity: 1;
+  border-color: var(--fss-block-border);
+  background: var(--fss-block-soft);
+  color: var(--fss-block-text);
+  font-weight: 600;
 }
 .fss-ktag {
   margin-left: auto;

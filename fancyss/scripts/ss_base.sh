@@ -13,14 +13,6 @@ source $KSROOT/scripts/base.sh
 . "$KSROOT/scripts/ss_listeners.sh"
 . "$KSROOT/scripts/ss_wan.sh"
 source $KSROOT/scripts/ss_node_common.sh
-FSS_SHUNT_LIB_LOADED=0
-fss_require_shunt_lib() {
-	[ "${FSS_SHUNT_LIB_LOADED}" = "1" ] && return 0
-	[ -f "$KSROOT/scripts/ss_node_shunt.sh" ] || return 1
-	. "$KSROOT/scripts/ss_node_shunt.sh"
-	FSS_SHUNT_LIB_LOADED=1
-}
-[ "${FSS_BASE_SKIP_SHUNT_SOURCE:-0}" = "1" ] || fss_require_shunt_lib >/dev/null 2>&1 || true
 NEW_PATH=$(printf '%s\n' "$PATH" | awk -F: '{out=""; for(i=1;i<=NF;i++){if($i!="" && $i !~ /opt|mmc/ && !a[$i]++){out=(out==""?$i:out":"$i)}} print out}')
 export PATH=${NEW_PATH}
 source helper.sh
@@ -48,16 +40,7 @@ unset usb2jffs_time_hour usb2jffs_week usb2jffs_title usb2jffs_day usb2jffs_rsyn
 . "$KSROOT/scripts/ss_log.sh"
 
 get_runtime_proxy_mode() {
-	local mode="${ss_basic_mode}"
-
-	if [ "${ss_basic_mode}" = "7" ] && ! type fss_shunt_effective_mode >/dev/null 2>&1; then
-		fss_require_shunt_lib >/dev/null 2>&1 || true
-	fi
-	if type fss_shunt_effective_mode >/dev/null 2>&1; then
-		mode="$(fss_shunt_effective_mode 2>/dev/null)"
-		[ -n "${mode}" ] || mode="${ss_basic_mode}"
-	fi
-	echo "${mode}"
+	echo "${ss_basic_mode}"
 }
 
 get_fancyss_default_furl() {
@@ -83,15 +66,7 @@ fss_base_load_current_node_env() {
 	local cur_node=""
 	local base_1=""
 	local base_2=""
-	if [ "${ss_basic_mode}" = "7" ]; then
-		fss_require_shunt_lib >/dev/null 2>&1 || true
-	fi
-	if [ "${ss_basic_mode}" = "7" ] && type fss_shunt_resolve_default_node_id >/dev/null 2>&1; then
-		fss_shunt_resolve_default_node_id >/dev/null 2>&1 || true
-		cur_node="${FSS_SHUNT_DEFAULT_NODE_ID_PICK}"
-	elif [ "${ss_basic_mode}" = "7" ] && type fss_shunt_get_default_node_id >/dev/null 2>&1; then
-		cur_node=$(fss_shunt_get_default_node_id)
-	elif type fss_resolve_current_node_id >/dev/null 2>&1; then
+	if type fss_resolve_current_node_id >/dev/null 2>&1; then
 		fss_resolve_current_node_id >/dev/null 2>&1 || true
 		cur_node="${FSS_CURRENT_NODE_ID_RESULT}"
 	else
@@ -1001,12 +976,12 @@ close_in_five() {
 		# 彻底关闭插件
 		dbus set ss_basic_enable="0"
 		ss_basic_status=1
-		disable_ss >/dev/null
+		sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1 || true
 		echo_date "科学上网插件已完全关闭！！"
 	else
 		# 关闭插件，但是开关保留开启，状态检测保持开启
 		ss_basic_status=1
-		disable_ss ${flag} >/dev/null
+		sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1 || true
 		# set ss_basic_wait=1，because ss_status.sh need to show something else
 		dbus set ss_basic_wait=1
 		# set ss_basic_status=1，because some scripts still running in background

@@ -138,7 +138,7 @@ proxy-groups:
   assert.ok(g3.notes.some((n) => n.includes('select')));
 });
 
-test('useShuntStore syncs nodesHost snapshot, live latencies, reference badges, and cross-tab group drafts', async () => {
+test('useShuntStore syncs nodesHost snapshot, live latencies, and reference badges', async () => {
   const bridge = createMockBridge();
   const store = useShuntStore(bridge, false);
   const detach = store.attach();
@@ -150,14 +150,6 @@ test('useShuntStore syncs nodesHost snapshot, live latencies, reference badges, 
 
     // Reference map reflects current main node & shunt rules
     assert.ok(store.nodeReferenceMap.value.size >= 1);
-
-    // Cross-tab draft handoff: NodesApp -> NodeGroupsApp
-    const draft = createNodeGroup({ id: '', name: '跨页建组测试', strategy: 'least_load', source_mode: 'manual', members: [{ node_id: '1', identity: 'id_us_1', label_snapshot: 'US 01' }] });
-    store.openGroupCreatorWithDraft(draft);
-    assert.equal(store.pendingGroupDraft.value?.name, '跨页建组测试');
-    const consumed = store.consumePendingGroupDraft();
-    assert.equal(consumed?.name, '跨页建组测试');
-    assert.equal(store.pendingGroupDraft.value, null);
 
     // Mock nodesHost actions mutate snapshot & propagate latencies
     bridge.nodesHost.selectNode('2');
@@ -175,13 +167,12 @@ test('Phase 3 SFCs and entries preserve static structural & host invariants', ()
   const entryJs = fs.readFileSync(path.join(root, 'src/entries/shunt-v2.js'), 'utf8');
   const tokensCss = fs.readFileSync(path.join(root, 'src/styles/tokens.css'), 'utf8');
 
-  assert.match(nodesSfc, /pendingGroupDraft/);
   assert.match(nodesSfc, /parseClashProxyGroups/);
   assert.match(nodesSfc, /isNodeEligibleForGroup\(n,\s*capabilities\.value\)/);
   assert.doesNotMatch(nodesSfc, /isNodeEligibleForGroup\([^)]+\)\.ok/);
   assert.match(nodesSfc, /fmt\.level/);
   assert.match(presetSfc, /parseClashRuleSnippet/);
-  assert.match(entryJs, /export function mountNodes/);
-  assert.match(entryJs, /export const unmountNodes/);
-  assert.match(tokensCss, /#fss_nodes_v2/);
+  assert.match(entryJs, /export function mountAppShell/);
+  assert.match(entryJs, /export function unmountAppShell/);
+  assert.match(tokensCss, /#fss_app_v2/);
 });

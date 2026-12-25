@@ -17,11 +17,11 @@ const plan = (before, mutate, options = {}) => {
   assert.equal(result.ok, true, JSON.stringify(result.errors));
   return result;
 };
-const kernel = (id, ip) => createDevice({ id, ip, gate: { ports: '443', udp: true } });
+const kernel = (id, ip) => createDevice({ id, members: [{ ip }], gate: { ports: '443', udp: true } });
 const base = createDefaultProfiles();
 base.devices = [kernel('k1', '192.0.2.0/25'), kernel('k2', '192.0.2.128/25'),
-  createDevice({ mode: 7, id: 'a', ip: '192.0.2.0/24', port_slot: 3341 }),
-  createDevice({ mode: 7, id: 'b', ip: '203.0.113.7', port_slot: 3342 }),
+  createDevice({ mode: 7, id: 'a', members: [{ ip: '192.0.2.0/24' }], port_slot: 3341 }),
+  createDevice({ mode: 7, id: 'b', members: [{ ip: '203.0.113.7' }], port_slot: 3342 }),
 ];
 assert.equal(validateProfileStructure(base).ok, true);
 assert.equal(runRuleDiagnostics(base).errors.some(e => e.category === 'node'), true);
@@ -73,28 +73,26 @@ const gap = structuredClone(base);
 gap.devices[1].members[0].ip = '192.0.2.128/26';
 assert.equal(analyzeCardConflicts(gap).get('a').level, 'partial_overlap');
 
-// v1 migration preserves the original order and resolves the old dormant 0
-// before removing the two lists. A v2 direct default never depends on devices.
-const legacy = { ...base, version: 1, default_acl_mode: 0,
-  kernel_cards: [{ id: 'k7', enabled: true, ip: '192.0.2.7', match_mode: 'ip', ipv6_mode: 'skip',
-    mode: 7, ports: '443', udp: true, quic_block: false, outbound_policy: 'follow_shunt', legacy_udp_port_coupling: true }],
-  xray_cards: [{ id: 'x', enabled: true, ip: '192.0.2.3', match_mode: 'ip', ipv6_mode: 'skip',
-    port_slot: 3344, rules, gate: { ...base.default_gate }, default_target: { kind: 'main' } }] };
-delete legacy.devices;
-assert.equal(validateProfileStructure(legacy).ok, true);
-assert.equal(validateProfileStructure({ ...legacy, devices: [] }).ok, false);
-const migrated = normalizeProfiles(legacy);
+// Schema v2 rejects v1 shapes and preserves strict device/clone invariants.
+const v1Rejected = { ...base, version: 1, kernel_cards: [], xray_cards: [] };
+delete v1Rejected.devices;
+assert.equal(validateProfileStructure(v1Rejected).ok, false);
+const migrated = normalizeProfiles({
+  ...base,
+  default_acl_mode: 0,
+  devices: [
+    createDevice({ id: 'k7', enabled: true, mode: 2, members: [{ ip: '192.0.2.7', match_mode: 'ip', ipv6_mode: 'skip' }],
+      gate: { ports: '443', udp: true, quic_block: false } }),
+    createDevice({ id: 'x', enabled: true, mode: 7, members: [{ ip: '192.0.2.3', match_mode: 'ip', ipv6_mode: 'skip' }],
+      port_slot: 3344, rules, gate: { ...base.default_gate }, default_target: { kind: 'main' } }),
+  ],
+});
 assert.equal(migrated.version, 2);
 assert.deepEqual(migrated.devices.map(c => [c.id, c.mode]), [['k7', 2], ['x', 7]]);
-assert.equal(migrated.devices[0].gate.legacy_udp_port_coupling, true);
-assert.equal(migrated.devices[0].outbound_policy, 'follow_shunt');
 assert.equal(migrated.devices[1].port_slot, 3344);
-assert.equal('kernel_cards' in migrated || 'xray_cards' in migrated, false);
 assert.deepEqual(normalizeProfiles(migrated), migrated);
 assert.equal(validateProfileStructure(migrated).ok, true);
 assert.equal(migrated.default_acl_mode, 0);
-assert.equal(normalizeProfiles({ ...legacy, kernel_cards: [] }).default_acl_mode, 'follow');
-assert.equal(normalizeProfiles({ ...legacy, kernel_cards: [{ ...legacy.kernel_cards[0], enabled: false }] }).default_acl_mode, 'follow');
 const future = normalizeProfiles({ version: 3, unknown: [1, 2] });
 assert.equal(future.__futureSchema, true);
 assert.equal(future.version, 3);
@@ -108,7 +106,6 @@ assert.equal(copy.global_ack, false);
 assert.equal(copy.global_ack_digest, '');
 assert.deepEqual(copy.members, []);
 assert.equal(createDevice().mode, 2);
-assert.equal(createDevice().outbound_policy, 'pin_main');
 assert.equal(kernelModeOptions(2, { remaining: true }).find(m => m.value === 0).disabled, false);
 
 const direct = createDefaultProfiles();
@@ -132,8 +129,8 @@ for (const mainMode of [2, 7]) {
 assert.equal(plan(base, p => { p.updated_at++; p.rev++; }).hasAnyDiff, false);
 assert.equal(plan(base, p => { p.devices[0].name = 'TV'; }).tier, 0);
 assert.equal(plan(base, p => { p.remaining_xray.default_target = fixed('1', 'main'); }).tier, 0);
-assert.equal(plan(base, p => { p.devices[0].gate.legacy_udp_port_coupling = true; }).tier, 2);
-assert.equal(plan(migrated, p => { p.devices[0].outbound_policy = 'pin_main'; }).tier, 4);
+assert.equal(plan(base, p => { p.devices[0].gate.ports = 'web'; }).tier, 2);
+assert.equal(plan(migrated, p => { p.default_acl_mode = 'follow'; }).tier, 4);
 assert.equal(plan(base, p => { p.devices[2].port_slot = 3350; }).tier, 4);
 assert.equal(plan(base, p => p.devices.pop()).tier, 4);
 assert.equal(plan(base, () => {}, { runningMainMode: 2 }).tier, 4);
@@ -192,7 +189,7 @@ assert.equal(outsideShunt.errors[0].category, 'quota');
   const tctx = { ...ctx, mainMode: 2, nodes: tuicNodes, currentNode: tuicNodes[0] };
   const pure = createDefaultProfiles();
   const withXray = createDefaultProfiles();
-  withXray.devices = [createDevice({ id: 'pc', mode: 7, ip: '192.168.7.10', match_mode: 'ip' })];
+  withXray.devices = [createDevice({ id: 'pc', mode: 7, members: [{ ip: '192.168.7.10', match_mode: 'ip' }] })];
   assert.equal(computeApplyPlan(pure, withXray, tctx).tier, 4);
   assert.equal(computeApplyPlan(withXray, pure, tctx).tier, 4);
 }

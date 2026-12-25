@@ -40,7 +40,6 @@ eng_mode_label() {
 }
 . /koolshare/ss/ss_shunt_helpers.sh || exit 1
 . /koolshare/ss/ss_shunt_dual.sh || exit 1
-. /koolshare/ss/ss_shunt_ondemand.sh || exit 1
 . /koolshare/scripts/ss_dns_chinadns.sh || exit 1
 . /koolshare/scripts/ss_wan.sh || exit 1
 . /koolshare/scripts/ss_dns_joint.sh || exit 1

@@ -70,7 +70,6 @@ function createShuntStore(bridge, productionGuard = false) {
   const limits = ref({ ...DEFAULT_LIMITS });
   const slots = ref();
   const occupiedPorts = ref();
-  const legacyFailover = ref(null);
   const nodesHostSnapshot = ref(null);
   const accountHostSnapshot = ref(null);
   const nodeEditorState = ref({ open: false, mode: 'add', nodeId: '' });
@@ -90,7 +89,6 @@ function createShuntStore(bridge, productionGuard = false) {
   const dnsCacheModalState = ref({ open: false, mode: 'chinadns' });
   const rulesDetailModalState = ref({ open: false, initialTab: 'site', summary: null });
   const pagesRefreshTick = ref(0);
-  const pendingGroupDraft = ref(null);
 
   // Continuous user-facing display index (1..N) in exact logical display order.
   // Keeps internal DBus IDs stable (zero cache flush / shunt rebind churn) while
@@ -292,17 +290,6 @@ function createShuntStore(bridge, productionGuard = false) {
 
   function bumpPagesRefresh() {
     pagesRefreshTick.value += 1;
-  }
-
-  function openGroupCreatorWithDraft(draft) {
-    pendingGroupDraft.value = draft ? snapshot(draft) : null;
-    bridge?.nodesHost?.switchToNodesTab?.();
-  }
-
-  function consumePendingGroupDraft() {
-    const d = pendingGroupDraft.value;
-    pendingGroupDraft.value = null;
-    return d;
   }
 
   const proxyIpv6 = computed(() => ipv6Requested.value && capabilities.value?.ipv6Ready === true &&
@@ -511,7 +498,6 @@ function createShuntStore(bridge, productionGuard = false) {
     lanDevices.value = bridge.getLanDevices?.() || [];
     tailscalePeers.value = bridge.getTailscalePeers?.() || [];
     presetMeta.value = bridge.getPresetMeta?.() || {};
-    legacyFailover.value = bridge.getLegacyFailover?.() || null;
     if (loadState.value !== 'ok' || !bridge.bindEditor) {
       rawTrafficStats.value = bridge.getTrafficStats?.() || {};
       if (rawTrafficStats.value?.observatory) liveObservatory.value = rawTrafficStats.value.observatory;
@@ -777,8 +763,12 @@ function createShuntStore(bridge, productionGuard = false) {
     }
   }
 
+  function isPreparedTx(v) {
+    return Boolean(v && typeof v === 'object' && typeof v.requestId === 'string' && v.profiles && typeof v.profiles === 'object');
+  }
+
   async function handleSaveDraft(preTx = null) {
-    const tx = preTx || await prepareTransaction(true);
+    const tx = isPreparedTx(preTx) ? preTx : await prepareTransaction(true);
     if (!tx) return false;
     saving.value = true;
     try {
@@ -930,7 +920,7 @@ function createShuntStore(bridge, productionGuard = false) {
   }
 
   async function handleDirectApply(preTx = null) {
-    const tx = preTx || await prepareTransaction(false);
+    const tx = isPreparedTx(preTx) ? preTx : await prepareTransaction(false);
     if (!tx) return false;
     const ui = bridge?.ui;
     const useLogWindow = tx.needsRestart || tx.tier === 4;
@@ -1135,7 +1125,6 @@ function createShuntStore(bridge, productionGuard = false) {
     limits,
     slots,
     occupiedPorts,
-    legacyFailover,
     nodesHostSnapshot,
     accountHostSnapshot,
     nodeEditorState,
@@ -1148,7 +1137,6 @@ function createShuntStore(bridge, productionGuard = false) {
     pagesRefreshTick,
     nodeDisplayIndexMap,
     nodeReferenceMap,
-    pendingGroupDraft,
     syncNodesHost,
     openAddNodeModal,
     openEditNodeModal,
@@ -1167,8 +1155,6 @@ function createShuntStore(bridge, productionGuard = false) {
     openRulesDetailModal,
     closeRulesDetailModal,
     bumpPagesRefresh,
-    openGroupCreatorWithDraft,
-    consumePendingGroupDraft,
     proxyIpv6,
     deviceIpv6,
     ipv6Label,
