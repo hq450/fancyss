@@ -77,12 +77,12 @@ if [ -e active ]; then
 fi
 
 slot_is_standalone() {
-	[ -f "${1:-.}/core.json" ] && jq -e '.mode == "standalone"' "${1:-.}/core.json" >/dev/null 2>&1
+	[ -f "${1:-.}/core.json" ] && grep -Eq '"mode"[[:space:]]*:[[:space:]]*"standalone"' "${1:-.}/core.json" 2>/dev/null
 }
 slot_core_bin() {
 	local dir="${1:-.}" b=""
 	if slot_is_standalone "$dir"; then
-		b=$(jq -er '.binary' "$dir/core.json" 2>/dev/null) || return 1
+		b=$(sed -n 's/.*"binary"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/core.json" 2>/dev/null | head -n 1)
 		case "$b" in rss-local|tuic-client|anytls-zig|naive) echo "$bins/$b" ;; *) return 1 ;; esac
 	else
 		echo "$bins/xray"
@@ -254,7 +254,8 @@ cleanup_slot() (
 	stop_worker dns.worker "$bins/$dns_bin" "$PWD/dns.conf" "$tag" || exit 1
 	if [ -f ipt2socks.worker ]; then
 		local redir_port=""
-		redir_port=$(jq -r '.redirPort // 3333' core.json 2>/dev/null || echo 3333)
+		redir_port=$(sed -n 's/.*"redirPort"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' core.json 2>/dev/null | head -n 1)
+		[ -n "$redir_port" ] || redir_port=3333
 		stop_worker ipt2socks.worker "$bins/ipt2socks" "$redir_port" "$tag" || exit 1
 	fi
 	local core_bin="" core_cfg=""

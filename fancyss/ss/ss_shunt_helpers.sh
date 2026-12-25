@@ -277,6 +277,20 @@ fss_shunt_helpers() (
 	cold) compiler=shunt-cold ;;
 	live) compiler=shunt-live ;;
 	esac
+	if [ "$1" = helpers-clear ] && ! (jq -nr '1 + 1' 2>/dev/null | grep -qx 2); then
+		# Emergency jq-free teardown so stopping the plugin still works if jq was deleted.
+		local _hp=""
+		for _hp in $(ps w 2>/dev/null | awk '/\/tmp\/fancyss-host\/h-[0-9]+-[0-9]+\/material\// && $0 !~ /awk/ {print $1}'); do
+			kill -TERM "$_hp" >/dev/null 2>&1 || :
+		done
+		sleep 1
+		for _hp in $(ps w 2>/dev/null | awk '/\/tmp\/fancyss-host\/h-[0-9]+-[0-9]+\/material\// && $0 !~ /awk/ {print $1}'); do
+			kill -KILL "$_hp" >/dev/null 2>&1 || :
+		done
+		rm -rf helpers.json helpers.pending h-* >/dev/null 2>&1 || :
+		[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] || echo 'helpers: cleared'
+		exit 0
+	fi
 	if [ -e helpers.json ] || [ -L helpers.json ]; then
 		regular helpers.json && jq -e '.version==1 and (.active|type=="array") and (.retiring|type=="array")' helpers.json >/dev/null || fail invalid_state 70
 		state=$(cat helpers.json) || exit 70

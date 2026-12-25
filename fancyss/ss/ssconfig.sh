@@ -10,11 +10,7 @@ SERVICE_ACTION=$1
 case "$SERVICE_ACTION" in
 restart|apply|start|start_nat|failover)
 	if [ "${FSS_JQ_PREPARED:-0}" != "1" ] && { [ "$SERVICE_ACTION" = restart ] || [ "$(dbus get ss_basic_enable)" = 1 ]; } && ! PATH=/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin fss_prepare_jq; then
-		printf '%s\n' "$FSS_JQ_HINT" >&2
-		# Boot, cron and WAN hooks can run without a web log collector.
-		if [ -z "${FSS_APPLY_RESULT:-}" ]; then
-			printf '%s\nXU6J03M6\n' "$FSS_JQ_HINT" >/tmp/upload/ss_log.txt
-		fi
+		fss_jq_missing_close_in_five
 		exit 1
 	fi ;;
 esac

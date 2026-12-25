@@ -33,7 +33,7 @@ apply_default_tag() {
 		a|b) [ -s "/tmp/fancyss-host/$slot/xray.json" ] && cfg="/tmp/fancyss-host/$slot/xray.json" ;;
 		esac
 	fi
-	if [ -n "$cfg" ]; then
+	if [ -n "$cfg" ] && command -v jq >/dev/null 2>&1; then
 		jq -r 'first(.routing.rules[]? | select(.ruleTag=="fss_socks_in" or .ruleTag=="fss_current_main") | .outboundTag) // empty' "$cfg" 2>/dev/null
 		return 0
 	fi

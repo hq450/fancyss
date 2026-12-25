@@ -48,7 +48,11 @@ fi
 pre_start(){
 	local postsave_ids
 	. /koolshare/scripts/ss_jq.sh
-	fss_prepare_jq || { echo_date "$FSS_JQ_HINT"; return 1; }
+	if ! fss_prepare_jq; then
+		apply_progress full "缺少 jq，准备自动关闭插件"
+		fss_jq_missing_close_in_five
+		return 1
+	fi
 	export FSS_JQ_PREPARED=1
 	postsave_ids=$(dbus get fss_node_postsave_ids)
 	if [ -n "$postsave_ids" ] && [ -x /koolshare/scripts/ss_node_postsave.sh ]; then
@@ -76,7 +80,12 @@ if fss_admin_uint "$1"; then
 	(umask 077; : >"$request_log") || exit 1
 	export FSS_APPLY_RESULT="$result_dir/$1"
 	FSS_APPLY_OLD_PID=$(apply_xray_pid)
-	FSS_APPLY_OLD_TAG=$(apply_default_tag)
+	. /koolshare/scripts/ss_jq.sh
+	if fss_prepare_jq 2>/dev/null; then
+		FSS_APPLY_OLD_TAG=$(apply_default_tag)
+	else
+		FSS_APPLY_OLD_TAG=""
+	fi
 	export FSS_APPLY_OLD_PID FSS_APPLY_OLD_TAG
 	apply_progress checking
 fi
@@ -94,7 +103,8 @@ run_config_action() (
 		if fss_admin_uint "$1"; then /bin/sh /koolshare/ss/ssconfig.sh apply; else start_fancyss; fi ;;
 	restart)
 		export FSS_FORCE_RESTART=1
-		[ "$(dbus get ss_basic_enable)" = 1 ] && pre_start && start_fancyss ;;
+		pre_start || exit 1
+		[ "$(dbus get ss_basic_enable)" = 1 ] && start_fancyss ;;
 	start_by_ws) pre_start && start_fancyss ;;
 	stop)
 		if [ "${FSS_CHECK_STOPPED:-0}" = 1 ] && [ "$(dbus get ss_basic_enable)" = 0 ] &&
@@ -142,7 +152,11 @@ if fss_admin_uint "$1"; then
 	esac
 	phase=ok; [ "$rc" = 0 ] || phase=error
 	pid=$(apply_xray_pid)
-	tag=$(apply_default_tag)
+	if [ "$rc" = 0 ] && fss_prepare_jq 2>/dev/null; then
+		tag=$(apply_default_tag)
+	else
+		tag=""
+	fi
 	if [ "$scope" = shunt ] && [ "$rc" = 0 ] && [ -n "$tag" ] && [ "$tag" != "$FSS_APPLY_OLD_TAG" ]; then
 		if [ "$(dbus get ss_basic_mode)" = 7 ]; then
 			note="主节点已热切换：${FSS_APPLY_OLD_TAG:-未知} → $tag。"

@@ -2624,6 +2624,8 @@ install_now(){
 		rm -rf /koolshare/res/tablednd.js
 		rm -rf /koolshare/res/shadowsocks.css
 		rm -rf /koolshare/res/fancyss.css
+		rm -f /koolshare/scripts/ss_iptables.sh /koolshare/scripts/ss_node_cache.sh \
+			/koolshare/scripts/ss_node_shunt.sh /koolshare/scripts/ss_status_ws.sh
 		find /koolshare/init.d/ -name "*shadowsocks.sh" | xargs rm -rf
 		find /koolshare/init.d/ -name "*socks5.sh" | xargs rm -rf
 		# optional file maybe exist should be removed, remove on install

@@ -372,6 +372,7 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 			if (scope === "restored") failure = "应用失败，已保留原运行配置。";
 			if (scope === "restore-failed") failure = "回滚未完成，请检查插件日志和运行状态。";
 			finishLog(failure);
+			if (typeof get_dbus_data === "function") get_dbus_data();
 			return;
 		}
 		if (scope === "unchanged") {

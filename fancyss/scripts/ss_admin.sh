@@ -161,12 +161,19 @@ apply|commit|run)
 			done
 		fi
 	fi
-	case "$1" in start|restart)
+	case "$1" in
+	start|restart)
 		if ! fss_prepare_jq; then
 			[ "$mode" = run ] || rm -rf "$dir"
-			printf '%s\nXU6J03M6\n' "$FSS_JQ_HINT" >/tmp/upload/ss_log.txt
-			ID=$rpc_id; http_response FSS_JQ_UNAVAILABLE >/dev/null
-			exit 1
+			export FSS_ADMIN_RPC=1
+			exec /bin/sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1"
+		fi ;;
+	stop)
+		if [ "$mode" != run ] && ! fss_prepare_jq; then
+			rm -rf "$dir"
+			dbus set ss_basic_enable=0 >/dev/null 2>&1 || :
+			export FSS_ADMIN_RPC=1
+			exec /bin/sh /koolshare/scripts/ss_config.sh "$rpc_id" stop
 		fi ;;
 	esac
 	if [ "$mode" != run ]; then
