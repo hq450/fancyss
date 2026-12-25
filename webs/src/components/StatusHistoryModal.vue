@@ -4,14 +4,26 @@ import FssIcon from './FssIcon.vue';
 import { uiState } from '../runtime/ui-state.js';
 import { close_status_history, download_route_file, lookup_status_log } from '../runtime/host.js';
 import { fallback_copy_text } from '../runtime/utils.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   skin: { type: String, default: 'ASUSWRT' },
 });
 
+const modalRef = ref(null);
 const areaRef = ref(null);
 const copied = ref(false);
 const st = computed(() => uiState.statusHistory);
+const { modalStyle } = usePluginModalPosition(() => st.value.open, modalRef, {
+  fallbackWidth: 780,
+  matchViewportWidth: false,
+  horizontalAlign: 'page',
+  verticalAnchor: 'top',
+  topOffset: 24,
+  maxTopRatio: 0.10,
+  maxHeightRatio: 0.88,
+  fixedHeight: 580,
+});
 
 watch(
   () => st.value.text,
@@ -46,7 +58,7 @@ function downloadLog() {
 <template>
   <Teleport to="body">
     <div v-if="st.open" class="fss-modal-portal fss-sh-mask" :data-fss-skin="skin" @click.self="close_status_history">
-      <div class="fss-modal fss-sh-modal" role="dialog" aria-modal="true" aria-label="连接状态检测历史">
+      <div ref="modalRef" class="fss-modal fss-sh-modal" :style="modalStyle" role="dialog" aria-modal="true" aria-label="连接状态检测历史">
         <div class="fss-modal-head fss-sh-head">
           <div class="fss-sh-head-left">
             <FssIcon name="activity" :size="16" />
@@ -124,21 +136,19 @@ function downloadLog() {
   background: var(--fss-mask);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
 }
 
 .fss-sh-modal {
-  width: min(780px, 96vw);
-  max-height: min(640px, 90vh);
+  position: fixed;
+  width: min(780px, calc(100vw - 24px));
+  max-height: min(640px, 88vh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
 .fss-sh-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -185,6 +195,7 @@ function downloadLog() {
 }
 
 .fss-sh-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -225,6 +236,7 @@ function downloadLog() {
 
 .fss-sh-body {
   flex: 1 1 auto;
+  min-height: 0;
   padding: 12px 14px;
   background: var(--fss-input-bg);
   display: flex;
@@ -232,8 +244,8 @@ function downloadLog() {
 
 .fss-sh-area {
   width: 100%;
-  min-height: 300px;
-  max-height: 54vh;
+  flex: 1 1 auto;
+  min-height: 0;
   resize: none;
   border: 1px solid var(--fss-border);
   border-radius: var(--fss-radius-sm);
@@ -247,6 +259,7 @@ function downloadLog() {
 }
 
 .fss-sh-foot {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;

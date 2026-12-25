@@ -12,6 +12,7 @@ import {
 } from '../shunt/schema.js';
 import DevicePoolPicker from './DevicePoolPicker.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -39,6 +40,16 @@ const mainInfo = computed(() =>
 
 const copied = ref(false);
 const importStep = ref(1);
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: 620,
+  matchViewportWidth: false,
+  verticalAnchor: 'top',
+  topOffset: 20,
+  maxTopRatio: 0.10,
+  maxHeightRatio: 0.88,
+  fixedHeight: 580,
+  watchSources: () => `${props.mode}:${importStep.value}`,
+});
 const rawInput = ref('');
 const parseError = ref('');
 const parsedTemplate = ref(null);
@@ -141,6 +152,7 @@ function confirmImport() {
     <div
       ref="modalRef"
       class="fss-modal"
+      :style="modalStyle"
       role="dialog"
       aria-modal="true"
       :aria-label="mode === 'export' ? '导出共享策略模板' : '导入共享策略模板'"
@@ -283,15 +295,12 @@ function confirmImport() {
   inset: 0;
   z-index: 9999;
   background: var(--fss-mask);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
+  backdrop-filter: blur(4px);
 }
 .fss-modal {
-  width: 100%;
-  max-width: 620px;
-  max-height: min(90dvh, 780px);
+  position: fixed;
+  width: min(620px, calc(100vw - 24px));
+  max-height: min(88dvh, 760px);
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);

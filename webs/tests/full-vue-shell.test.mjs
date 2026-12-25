@@ -629,4 +629,75 @@ test('TODO-7 integrates Virtual Nodes into NodesApp & AccountSettingsApp, retire
   }
 });
 
+// 17. Unified Modal Positioning: all <=760px modals horizontally centered on plugin body; all wizard/tabbed modals fixed-top with steady height
+test('All modals <=760px center horizontally against fancyss plugin body and all wizard/tabbed modals pin top anchor with fixedHeight', () => {
+  const posSrc = fs.readFileSync(path.join(websDir, 'src/shunt/usePluginModalPosition.js'), 'utf8');
+  assert(
+    posSrc.includes("horizontalAlign = 'plugin'") && posSrc.includes('fixedHeight = 0') && posSrc.includes('Array.isArray(watchSources)'),
+    'usePluginModalPosition must support horizontalAlign (plugin/page), fixedHeight, and array watchSources'
+  );
+
+  // Every modal <= 760px (except NodeEditorModal which has dedicated viewport alignment) must use usePluginModalPosition
+  const pluginAlignedModals = [
+    'GlobalOverlays.vue',
+    'HelpAboutModal.vue',
+    'XrayUpdateModal.vue',
+    'NodeProtocolForm.vue',
+    'AdvancedShuntApp.vue',
+    'PresetManager.vue',
+    'DeviceEditorModal.vue',
+    'RuleEditorModal.vue',
+    'TemplateModal.vue',
+    'GroupEditorModal.vue',
+    'NodesApp.vue',
+    'DnsCacheModal.vue',
+    'DnsTestModal.vue',
+    'SmartDnsCustomModal.vue',
+    'RulesDetailModal.vue',
+    'SubscriptionEditorModal.vue',
+    'SubscriptionLogModal.vue',
+    'LatencySettingsModal.vue',
+    'StatusMonitorModal.vue',
+    'QrCodeModal.vue',
+  ];
+  for (const mf of pluginAlignedModals) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', mf), 'utf8');
+    assert(src.includes('usePluginModalPosition'), `${mf} must align horizontally with fancyss plugin body via usePluginModalPosition`);
+  }
+
+  // Every multi-step wizard / tabbed modal must pin verticalAnchor='top' AND provide fixedHeight so tab/step switches never jump
+  const fixedHeightTabbedModals = [
+    'DeviceEditorModal.vue',
+    'RuleEditorModal.vue',
+    'TemplateModal.vue',
+    'GroupEditorModal.vue',
+    'DnsCacheModal.vue',
+    'RulesDetailModal.vue',
+    'IngressGuideModal.vue',
+    'StatusHistoryModal.vue',
+    'ProcStatusDashboardModal.vue',
+  ];
+  for (const mf of fixedHeightTabbedModals) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', mf), 'utf8');
+    assert(
+      src.includes("verticalAnchor: 'top'") || src.includes("? 'top' : 'center'"),
+      `${mf} must anchor top edge to prevent vertical movement across tabs/steps`
+    );
+    assert(src.includes('fixedHeight:'), `${mf} must configure fixedHeight for steady layout across tabs/steps`);
+  }
+
+  // Wide (>760px) tabbed modals stay page-centered horizontally while pinning top
+  for (const wf of ['IngressGuideModal.vue', 'StatusHistoryModal.vue', 'ProcStatusDashboardModal.vue']) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', wf), 'utf8');
+    assert(src.includes("horizontalAlign: 'page'"), `${wf} (>760px) must keep horizontalAlign: 'page'`);
+  }
+
+  // GroupEditorModal, NodesApp clashModal, NodeProtocolForm jsonSubModal & PresetManager must Teleport out of container-type: inline-size
+  assert(fs.readFileSync(path.join(websDir, 'src/components/GroupEditorModal.vue'), 'utf8').includes('<Teleport to="body">'), 'GroupEditorModal must Teleport to body');
+  assert(fs.readFileSync(path.join(websDir, 'src/components/NodeProtocolForm.vue'), 'utf8').includes('<Teleport to="body">'), 'NodeProtocolForm jsonSubModal must Teleport to body');
+  assert(fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8').includes('<Teleport to="body">'), 'NodesApp clashModal must Teleport to body');
+  const advSrc = fs.readFileSync(path.join(websDir, 'src/components/AdvancedShuntApp.vue'), 'utf8');
+  assert(advSrc.indexOf('<PresetManager') > advSrc.indexOf('<Teleport to="body">'), 'PresetManager must be mounted inside AdvancedShuntApp Teleport portal');
+});
+
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

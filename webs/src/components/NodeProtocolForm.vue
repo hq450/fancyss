@@ -3,6 +3,7 @@ import { ref, computed, inject } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import JsonCodeEditor from './JsonCodeEditor.vue';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import {
   FINGERPRINT_OPTIONS,
   GRPC_MODE_OPTIONS,
@@ -49,6 +50,7 @@ const props = defineProps({
 const emit = defineEmits(['dirty', 'autofill-name']);
 
 const displayIndexMap = inject('fssDisplayIndexMap', ref(new Map()));
+const skin = inject('fssSkin', ref('ASUSWRT'));
 
 const noAutofillAttrs = {
   autocomplete: 'off',
@@ -114,6 +116,17 @@ const ssMethodOptions = computed(() => {
 
 // JSON Object sub-modal for XHTTP extra / FinalMask fm / Hy2 FinalMask
 const jsonSubModal = ref({ open: false, field: '', title: '', help: '', text: '', error: '', isHy2Fm: false });
+const jsonSubModalRef = ref(null);
+const { modalStyle: jsonSubModalStyle } = usePluginModalPosition(
+  () => jsonSubModal.value.open,
+  jsonSubModalRef,
+  {
+    fallbackWidth: 560,
+    matchViewportWidth: false,
+    verticalAnchor: 'center',
+    maxHeightRatio: 0.88,
+  }
+);
 
 function openJsonObjectModal(field, title, help, isHy2Fm = false) {
   let raw = String(props.form[field] || '').trim();
@@ -493,7 +506,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
           </div>
         </div>
         <div class="fss-kv-row">
-          <div class="fss-kv-key">额外 ID (AlterId)</div>
+          <div class="fss-kv-key"><HintLabel text="额外 ID (AlterId)" hint-key="vmess_security" /></div>
           <div class="fss-kv-val">
             <div class="fss-kv-ctrl">
               <input v-model="form.v2ray_alterid" type="text" maxlength="50" class="fss-input fss-mono fss-ctrl-auto" placeholder="0" v-bind="noAutofillAttrs" @input="touch" />
@@ -501,7 +514,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
           </div>
         </div>
         <div class="fss-kv-row">
-          <div class="fss-kv-key">加密方式 (security)</div>
+          <div class="fss-kv-key"><HintLabel text="加密方式 (security)" hint-key="vmess_security" /></div>
           <div class="fss-kv-val">
             <div class="fss-kv-ctrl">
               <select v-model="form.v2ray_security" class="fss-select fss-ctrl-auto" @change="touch">
@@ -770,7 +783,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
           </div>
         </div>
         <div v-if="vis.x_xhttp_on" class="fss-kv-row">
-          <div class="fss-kv-key">xhttp 模式</div>
+          <div class="fss-kv-key"><HintLabel text="xhttp 模式" hint-key="xhttp_extra" /></div>
           <div class="fss-kv-val">
             <div class="fss-kv-ctrl">
               <select v-model="form.xray_xhttp_mode" class="fss-select fss-ctrl-auto" @change="touch">
@@ -1146,7 +1159,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
           </div>
         </div>
         <div v-if="vis.trojan_ai_off" class="fss-kv-row">
-          <div class="fss-kv-key">pinnedPeerCertSha256</div>
+          <div class="fss-kv-key"><HintLabel text="pinnedPeerCertSha256" hint-key="allow_insecure" /></div>
           <div class="fss-kv-val">
             <div class="fss-kv-ctrl">
               <input v-model="form.trojan_pcs" type="text" maxlength="300" class="fss-input fss-mono fss-ctrl-auto" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" />
@@ -1388,7 +1401,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
         </div>
       </div>
       <div v-if="vis.hy2_ai_off" class="fss-kv-row">
-        <div class="fss-kv-key">pinnedPeerCertSha256</div>
+        <div class="fss-kv-key"><HintLabel text="pinnedPeerCertSha256" hint-key="allow_insecure" /></div>
         <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.hy2_pcs" type="text" maxlength="300" class="fss-input fss-mono fss-ctrl-auto" placeholder="没有请留空" v-bind="noAutofillAttrs" @input="touch" /></div></div>
       </div>
       <div v-if="vis.hy2_ai_off" class="fss-kv-row">
@@ -1582,33 +1595,37 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
     </div>
 
     <!-- Inline JSON Object Sub-Modal (XHTTP extra / FinalMask / Hy2 FinalMask) -->
-    <div v-if="jsonSubModal.open" class="fss-submask" @click.self="jsonSubModal.open = false">
-      <div class="fss-submodal" role="dialog" aria-modal="true" :aria-label="jsonSubModal.title">
-        <div class="fss-subhead">
-          <strong>{{ jsonSubModal.title }}</strong>
-          <button type="button" class="fss-icon-btn" aria-label="关闭" @click="jsonSubModal.open = false">
-            <FssIcon name="x" size="sm" />
-          </button>
-        </div>
-        <div class="fss-subbody">
-          <p v-if="jsonSubModal.help" class="fss-subhelp">{{ jsonSubModal.help }}</p>
-          <JsonCodeEditor
-            v-model="jsonSubModal.text"
-            :rows="10"
-            placeholder="{}"
-            :aria-label="jsonSubModal.title"
-            @input="jsonSubModal.error = ''"
-          />
-          <div v-if="jsonSubModal.error" class="fss-suberr" role="alert">{{ jsonSubModal.error }}</div>
-        </div>
-        <div class="fss-subfoot">
-          <button v-if="jsonSubModal.isHy2Fm" type="button" class="fss-btn fss-btn--xs" @click="resetHy2FmSubModal">恢复自动生成</button>
-          <button type="button" class="fss-btn fss-btn--xs" @click="jsonSubModal.text = ''; jsonSubModal.error = ''">清空</button>
-          <button type="button" class="fss-btn fss-btn--xs" @click="jsonSubModal.open = false">取消</button>
-          <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="saveJsonSubModal">确定</button>
+    <Teleport to="body">
+      <div v-if="jsonSubModal.open" class="fss-modal-portal" :data-fss-skin="skin">
+        <div class="fss-submask" @click.self="jsonSubModal.open = false">
+          <div ref="jsonSubModalRef" class="fss-submodal" :style="jsonSubModalStyle" role="dialog" aria-modal="true" :aria-label="jsonSubModal.title">
+            <div class="fss-subhead">
+              <strong>{{ jsonSubModal.title }}</strong>
+              <button type="button" class="fss-icon-btn" aria-label="关闭" @click="jsonSubModal.open = false">
+                <FssIcon name="x" size="sm" />
+              </button>
+            </div>
+            <div class="fss-subbody">
+              <p v-if="jsonSubModal.help" class="fss-subhelp">{{ jsonSubModal.help }}</p>
+              <JsonCodeEditor
+                v-model="jsonSubModal.text"
+                :rows="10"
+                placeholder="{}"
+                :aria-label="jsonSubModal.title"
+                @input="jsonSubModal.error = ''"
+              />
+              <div v-if="jsonSubModal.error" class="fss-suberr" role="alert">{{ jsonSubModal.error }}</div>
+            </div>
+            <div class="fss-subfoot">
+              <button v-if="jsonSubModal.isHy2Fm" type="button" class="fss-btn fss-btn--xs" @click="resetHy2FmSubModal">恢复自动生成</button>
+              <button type="button" class="fss-btn fss-btn--xs" @click="jsonSubModal.text = ''; jsonSubModal.error = ''">清空</button>
+              <button type="button" class="fss-btn fss-btn--xs" @click="jsonSubModal.open = false">取消</button>
+              <button type="button" class="fss-btn fss-btn--primary fss-btn--xs" @click="saveJsonSubModal">确定</button>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1864,13 +1881,14 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
   inset: 0;
   z-index: 100040;
   background: var(--fss-mask);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
+  backdrop-filter: blur(4px);
 }
 .fss-submodal {
-  width: min(560px, 95vw);
+  position: fixed;
+  width: min(560px, calc(100vw - 24px));
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
   border-radius: var(--fss-radius);
   border: 1px solid var(--fss-modal-border, var(--fss-brand-border));
   background: var(--fss-modal-bg);

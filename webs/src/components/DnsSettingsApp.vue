@@ -822,7 +822,7 @@ async function handleSaveApply() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="blockResov" type="checkbox" @change="recomputeDirty" />
-            <span>屏蔽内置 BlockList 拦截名单域名解析</span>
+            <span>开启</span>
           </label>
         </div>
       </div>
@@ -832,7 +832,7 @@ async function handleSaveApply() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="dnsServerx" type="checkbox" @change="recomputeDirty" />
-            <span>由分流 DNS 直接接管主解析端口</span>
+            <span>开启</span>
           </label>
         </div>
       </div>
@@ -847,13 +847,13 @@ async function handleSaveApply() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="dnsHijack" type="checkbox" @change="recomputeDirty" />
-            <span>劫持局域网发往外部 53 端口的 DNS 请求（推荐）</span>
+            <span>开启（推荐）</span>
           </label>
         </div>
       </div>
 
       <div class="fss-kv-row">
-        <div class="fss-kv-key">批量解析测试</div>
+        <div class="fss-kv-key"><HintLabel text="批量解析测试" hint-key="dns_diag_tools" /></div>
         <div class="fss-kv-val">
           <div class="fss-kv-ctrl fss-dns-test-btns">
             <button
@@ -871,7 +871,7 @@ async function handleSaveApply() {
       </div>
 
       <div class="fss-kv-row">
-        <div class="fss-kv-key">Dig 实时诊断</div>
+        <div class="fss-kv-key"><HintLabel text="Dig 实时诊断" hint-key="dns_diag_tools" /></div>
         <div class="fss-kv-val">
           <div class="fss-kv-ctrl">
             <select v-model="digOpt" class="fss-select fss-ctrl-auto" aria-label="选择 Dig 测试域名" @change="recomputeDirty">

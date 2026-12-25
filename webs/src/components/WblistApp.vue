@@ -205,9 +205,6 @@ async function handleSaveApply() {
           <HintLabel text="直连白名单（不走代理）" hint-key="wblist_white" />
           <span class="fss-badge fss-badge--direct">{{ whiteTotal }} 条</span>
         </span>
-        <span class="fss-kv-band-right">
-          <span class="fss-wb-band-sub">命中后优先走内核直连，不进入代理通道</span>
-        </span>
       </div>
 
       <div class="fss-kv-block">
@@ -226,7 +223,6 @@ async function handleSaveApply() {
                 <button type="button" class="fss-btn fss-btn--xs" :disabled="!fields[spec.key].trim()" @click="handleClear(spec)">清空</button>
               </div>
             </div>
-            <div class="fss-wb-box-sub">{{ spec.sub }}</div>
             <textarea
               :ref="(el) => setTaRef(spec.key, el)"
               v-model="fields[spec.key]"
@@ -268,9 +264,6 @@ async function handleSaveApply() {
           <HintLabel text="代理黑名单（强制走代理）" hint-key="wblist_black" />
           <span class="fss-badge fss-badge--proxy">{{ blackTotal }} 条</span>
         </span>
-        <span class="fss-kv-band-right">
-          <span class="fss-wb-band-sub">跳过大陆直连判定，强制导入代理通道</span>
-        </span>
       </div>
 
       <div class="fss-kv-block">
@@ -289,7 +282,6 @@ async function handleSaveApply() {
                 <button type="button" class="fss-btn fss-btn--xs" :disabled="!fields[spec.key].trim()" @click="handleClear(spec)">清空</button>
               </div>
             </div>
-            <div class="fss-wb-box-sub">{{ spec.sub }}</div>
             <textarea
               :ref="(el) => setTaRef(spec.key, el)"
               v-model="fields[spec.key]"
@@ -329,7 +321,7 @@ async function handleSaveApply() {
         <div class="fss-wb-save-info">
           <span v-if="totalErrorCount > 0" class="fss-badge fss-badge--block">请先修正 {{ totalErrorCount }} 处格式错误</span>
           <span v-else-if="dirty" class="fss-badge fss-badge--warn">有未保存的名单修改</span>
-          <span v-else>支持 # 开头注释行；每行仅填一个 IP/CIDR 或纯域名。</span>
+          <span v-else>每行一条，支持 # 注释（点击上方「?」查看写法示例）。</span>
         </div>
         <div class="fss-wb-save-ops">
           <button v-if="dirty" type="button" class="fss-btn fss-btn--sm" :disabled="applying" @click="resetAll">还原修改</button>

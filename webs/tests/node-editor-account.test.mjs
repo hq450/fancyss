@@ -25,6 +25,7 @@ import {
 import { createMockBridge } from '../src/shunt/bridge.js';
 import { encodeQrMatrix } from '../src/shunt/qr-encoder.js';
 import { HINTS, getHintContent } from '../src/shunt/hints.js';
+import { HINT_SIZE_WIDTHS, parseInlineTokens, tokenizeCode, normalizeHintContent, extractHintPlainText } from '../src/shunt/hintRichText.js';
 import { useShuntStore } from '../src/shared/useShuntStore.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -482,13 +483,37 @@ test('mockNodesHost.getNodeQrData returns standard URI, missing error, and encod
   assert.equal(missing.ok, false);
 });
 
-// 10. Curated Hints, Anti-Autofill, Chain Labels, Card Drag-Reorder, Virtual Sequence & Section Actions
+// 10. Curated Hints, Tailscale-style Modal / Width Tiers / Tabs / Highlighter, Anti-Autofill & Invariants
 test('Hints catalog, Scheme D FssIcon, JsonCodeEditor, anti-autofill, chain options, drag-reorder and virtual 1..N invariants', () => {
-  for (const key of ['mode', 'use_json', 'uuid', 'vless_encryption', 'vless_flow', 'network', 'path_host', 'finalmask', 'tls_sni_alpn', 'reality', 'allow_insecure', 'mux', 'hy2_ports', 'tuic_json', 'socks5_chain', 'chain_proxy', 'node_group_strategy']) {
+  for (const key of ['mode', 'use_json', 'uuid', 'vmess_security', 'vless_encryption', 'vless_flow', 'network', 'path_host', 'finalmask', 'tls_sni_alpn', 'reality', 'allow_insecure', 'mux', 'hy2_ports', 'tuic_json', 'socks5_chain', 'chain_proxy', 'node_group_strategy', 'shunt_udp_quic', 'shunt_ports', 'status_check', 'dns_plan', 'dns_strategy', 'dns_block_resov', 'dns_custom_dnsmasq']) {
     const h = getHintContent(key);
-    assert.ok(h && h.title && (h.points?.length || h.table?.rows?.length), `Missing hint for ${key}`);
+    const norm = normalizeHintContent(h);
+    assert.ok(norm && norm.title && HINT_SIZE_WIDTHS[norm.size], `Missing or invalid hint for ${key}`);
+    assert.ok(norm.blocks.length > 0 || norm.tabs.length > 0, `Hint ${key} must have blocks or tabs`);
+  }
+  // Verify every single hint in catalog satisfies the structured schema
+  for (const [k, raw] of Object.entries(HINTS)) {
+    const norm = normalizeHintContent(raw);
+    assert.ok(norm && norm.title && HINT_SIZE_WIDTHS[raw.size], `Hint ${k} must declare valid size tier (sm/md/lg/xl)`);
+    assert.ok(norm.blocks.length > 0 || norm.tabs.every((t) => t.blocks.length > 0), `Hint ${k} must have non-empty content`);
   }
   assert.equal(getHintContent('nonexistent_key'), null);
+
+  // Verify recovered 3.5.11 critical hints & inline/code tokenizers
+  assert.ok(extractHintPlainText(getHintContent('dns_block_resov')).includes('Adobe'), 'dns_block_resov must warn Adobe users');
+  assert.ok(extractHintPlainText(getHintContent('dns_plan')).includes('40 MB'), 'dns_plan must include SmartDNS RAM guidance');
+  assert.ok(extractHintPlainText(getHintContent('shunt_udp_quic')).includes('HTTP/3'), 'shunt_udp_quic must explain QUIC HTTP/3 fallback');
+  assert.ok(extractHintPlainText(getHintContent('status_check')).includes('ipconfig /flushdns'), 'status_check must include client DNS flush commands');
+  assert.equal(getHintContent('status_check').tabs.length, 3, 'status_check should use 3 semantic tabs');
+
+  const inlineToks = parseInlineTokens('使用 **AEAD** 配置 `allowInsecure` 见 [文档](https://example.com)');
+  assert.deepEqual(inlineToks.map((t) => t.kind), ['text', 'strong', 'text', 'code', 'text', 'link']);
+  // Disallow unsafe javascript: links
+  assert.equal(parseInlineTokens('[xss](javascript:alert(1))').some((t) => t.kind === 'link'), false);
+  const jsonLines = tokenizeCode('{"key": 42, "ok": true}', 'json');
+  assert.ok(jsonLines[0].some((t) => t.cls === 'key') && jsonLines[0].some((t) => t.cls === 'num') && jsonLines[0].some((t) => t.cls === 'bool'));
+  const confLines = tokenizeCode('address=/nas.home/192.168.50.10', 'conf');
+  assert.ok(confLines[0].some((t) => t.cls === 'key') && confLines[0].some((t) => t.cls === 'num'));
 
   const npfSrc = fs.readFileSync(path.join(websDir, 'src/components/NodeProtocolForm.vue'), 'utf8');
   assert(!/type="password"|:type="[^"]*password/.test(npfSrc), 'NodeProtocolForm must not use native type=password (defeats 1Password/LastPass injection)');

@@ -36,9 +36,10 @@ const { modalStyle } = usePluginModalPosition(() => isOpen.value, modalRef, {
   fallbackWidth: 740,
   matchViewportWidth: true,
   verticalAnchor: 'top',
-  topOffset: 24,
-  maxTopRatio: 0.12,
+  topOffset: 20,
+  maxTopRatio: 0.10,
   maxHeightRatio: 0.86,
+  fixedHeight: 600,
   watchSources: [activeTab],
 });
 const keyword = ref('');
@@ -356,6 +357,7 @@ const ipRows = computed(() => {
 
 .fss-rd-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 12px 14px;
   display: flex;

@@ -2,6 +2,7 @@
 import { computed, provide, ref } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 
 const props = defineProps({
@@ -19,6 +20,13 @@ const pagesHost = computed(() => props.bridge?.pagesHost || null);
 
 useModalA11y(() => xrayUpdateModalOpen.value, modalRef, () => {
   if (!busy.value) closeXrayUpdateModal();
+});
+
+const { modalStyle } = usePluginModalPosition(() => xrayUpdateModalOpen.value, modalRef, {
+  fallbackWidth: 580,
+  matchViewportWidth: false,
+  verticalAnchor: 'center',
+  maxHeightRatio: 0.86,
 });
 
 async function handleStartUpdate() {
@@ -40,6 +48,7 @@ async function handleStartUpdate() {
         <div
           ref="modalRef"
           class="fss-modal fss-xray-upd-modal"
+          :style="modalStyle"
           role="dialog"
           aria-modal="true"
           aria-label="Xray 程序更新确认"
@@ -92,15 +101,13 @@ async function handleStartUpdate() {
   position: fixed;
   inset: 0;
   z-index: 100030;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
   background: var(--fss-mask);
   backdrop-filter: blur(4px);
 }
 .fss-xray-upd-modal {
-  width: min(580px, 100%);
+  position: fixed;
+  width: min(580px, calc(100vw - 24px));
+  max-height: 86vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;

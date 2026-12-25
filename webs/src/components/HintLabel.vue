@@ -39,7 +39,7 @@ function onClick(e) {
 .fss-hint-lbl {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 .fss-hint-trigger {
@@ -49,16 +49,17 @@ function onClick(e) {
   width: 17px;
   height: 17px;
   padding: 0;
-  border: 0;
-  border-radius: var(--fss-radius-sm);
+  border: 1px solid transparent;
+  border-radius: var(--fss-radius-pill);
   background: transparent;
   color: var(--fss-text-3);
   cursor: pointer;
   flex: none;
-  transition: color 0.14s ease, background 0.14s ease;
+  transition: color 0.14s ease, background 0.14s ease, border-color 0.14s ease;
 }
 .fss-hint-trigger:hover {
   color: var(--fss-brand-text);
+  border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
 }
 </style>

@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { uid, validateCustomDomainLines, validateCustomIpLines } from '../shunt/schema.js';
 import { parseClashRuleSnippet } from '../shunt/clash-import.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 const props = defineProps({bridge:Object, rev:Number, presets:Array, saved:Object, running:Object});
 const emit = defineEmits(['close','updated']);
 const panel = ref(null), busy = ref(false), error = ref(''), current = ref('');
@@ -24,6 +25,15 @@ const references = computed(() => {
 const parse = (value) => value.split(/\r?\n/).map(s=>s.trim()).filter(s=>s && !s.startsWith('#'));
 function close() { if (!busy.value) emit('close'); }
 useModalA11y(() => true, panel, close);
+const { modalStyle } = usePluginModalPosition(() => true, panel, {
+  fallbackWidth: 740,
+  matchViewportWidth: true,
+  verticalAnchor: 'top',
+  topOffset: 20,
+  maxTopRatio: 0.10,
+  maxHeightRatio: 0.88,
+  watchSources: () => showClashBox.value,
+});
 async function load(id) {
   error.value = '';
   busy.value = true;
@@ -98,8 +108,8 @@ async function submit(remove) {
 </script>
 
 <template>
-  <div class="fss-lib-mask">
-    <div ref="panel" role="dialog" aria-label="定制规则" aria-modal="true" class="fss-lib" tabindex="-1">
+  <div class="fss-lib-mask" @click.self="close">
+    <div ref="panel" role="dialog" aria-label="定制规则" aria-modal="true" class="fss-lib" :style="modalStyle" tabindex="-1">
       <header><strong>定制规则</strong><button type="button" class="fss-btn" :disabled="busy" @click="close">关闭</button></header>
       <p>维护域名和网段后，在分流规则中选择这个集合。暂存后需应用才会生效。</p>
       <fieldset :disabled="busy">
@@ -157,8 +167,8 @@ async function submit(remove) {
   </div>
 </template>
 <style scoped>
-.fss-lib-mask{position:fixed;inset:0;background:var(--fss-mask);backdrop-filter:blur(5px);display:grid;place-items:center;z-index:100010}
-.fss-lib{width:min(760px,94vw);max-height:90vh;overflow:auto;padding:22px;border-radius:var(--fss-radius);border:1px solid var(--fss-modal-border, var(--fss-brand-border));background:var(--fss-modal-bg);color:var(--fss-text);box-shadow:var(--fss-modal-shadow);box-sizing:border-box}
+.fss-lib-mask{position:fixed;inset:0;background:var(--fss-mask);backdrop-filter:blur(5px);z-index:100010}
+.fss-lib{position:fixed;width:min(740px,calc(100vw - 24px));max-height:88vh;overflow:auto;padding:22px;border-radius:var(--fss-radius);border:1px solid var(--fss-modal-border, var(--fss-brand-border));background:var(--fss-modal-bg);color:var(--fss-text);box-shadow:var(--fss-modal-shadow);box-sizing:border-box}
 .fss-lib header,.fss-lib footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .fss-lib strong{font-size:19px}.fss-lib p{color:var(--fss-text-2);overflow-wrap:anywhere;line-height:1.65}
 .fss-lib fieldset{border:0;margin:0;padding:0;min-width:0}

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue';
 import ModePicker from './ModePicker.vue';
+import HintLabel from './HintLabel.vue';
 import { INGRESS_MODES, PORT_PRESETS, kernelModeOptions, validatePortExpr } from '../shunt/schema.js';
 
 const props = defineProps({
@@ -72,11 +73,12 @@ function selectIngress(value) {
           <input type="checkbox" :disabled="inactive" :checked="gate.quic_block" @change="emit('patch', { quic_block: $event.target.checked })" />
           拦截 UDP 443
         </label>
+        <HintLabel text="" hint-key="shunt_udp_quic" title="查看 UDP 代理与拦截 UDP 443（QUIC）详细说明" />
       </div>
       <button v-if="!remaining && !editor" type="button" class="fss-btn fss-btn--sm fss-gate-edit" @click="emit('edit')">策略设置</button>
     </div>
     <label v-if="custom && (!inactive || !validation.ok || editingPorts)" class="fss-custom-row">
-      {{ inactive ? '修复保留的 TCP 端口' : '自定义 TCP 端口' }}
+      <HintLabel :text="inactive ? '修复保留的 TCP 端口' : '自定义 TCP 端口'" hint-key="shunt_ports" />
       <input
         class="fss-input fss-mono"
         :class="{ 'is-invalid': !validation.ok }"

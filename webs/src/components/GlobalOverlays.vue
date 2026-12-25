@@ -20,8 +20,17 @@ const props = defineProps({
 const dlg = computed(() => uiState.dialog);
 const hot = computed(() => uiState.hotToast);
 const toasts = computed(() => uiState.toasts);
+const dlgCardRef = ref(null);
 const hotCardRef = ref(null);
 const toastStackRef = ref(null);
+
+const { modalStyle: dlgCardStyle } = usePluginModalPosition(() => dlg.value.open, dlgCardRef, {
+  fallbackWidth: 520,
+  matchViewportWidth: false,
+  verticalAnchor: 'center',
+  maxHeightRatio: 0.86,
+  watchSources: () => `${dlg.value.title}:${dlg.value.message}:${dlg.value.items?.length || 0}`,
+});
 
 const { modalStyle: hotCardStyle } = usePluginModalPosition(() => hot.value.open, hotCardRef, {
   fallbackWidth: 440,
@@ -98,7 +107,15 @@ onBeforeUnmount(() => {
       :data-fss-skin="skin"
       @click.self="dlg.cancelText ? onDialogCancel() : null"
     >
-      <div class="fss-confirm-modal fss-gdlg-card" :class="`is-${dlg.tone || 'info'}`" role="dialog" aria-modal="true" :aria-label="dlg.title">
+      <div
+        ref="dlgCardRef"
+        class="fss-confirm-modal fss-gdlg-card"
+        :class="`is-${dlg.tone || 'info'}`"
+        :style="dlgCardStyle"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="dlg.title"
+      >
         <div class="fss-confirm-head fss-gdlg-head">
           <div class="fss-gdlg-title-wrap">
             <span class="fss-gdlg-icon" :class="`is-${dlg.tone || 'info'}`">
@@ -202,14 +219,11 @@ onBeforeUnmount(() => {
   background: var(--fss-mask);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
 }
 
 .fss-gdlg-card {
-  width: min(520px, 94vw);
+  position: fixed;
+  width: min(520px, calc(100vw - 24px));
   max-height: 86vh;
   display: flex;
   flex-direction: column;

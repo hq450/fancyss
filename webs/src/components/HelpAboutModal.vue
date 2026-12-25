@@ -1,14 +1,22 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { uiState, fssUi } from '../runtime/ui-state.js';
 import { shellState } from '../runtime/host.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   skin: { type: String, default: 'ASUSWRT' },
 });
 
+const modalRef = ref(null);
 const open = computed(() => uiState.helpModal.open);
+const { modalStyle } = usePluginModalPosition(() => open.value, modalRef, {
+  fallbackWidth: 560,
+  matchViewportWidth: false,
+  verticalAnchor: 'center',
+  maxHeightRatio: 0.88,
+});
 const isLite = computed(() => String(shellState.pkg.type || 'full').toLowerCase() === 'lite');
 
 const protocols = computed(() => {
@@ -34,7 +42,7 @@ const protocols = computed(() => {
 <template>
   <Teleport to="body">
     <div v-if="open" class="fss-modal-portal fss-help-mask" :data-fss-skin="skin" @click.self="fssUi.closeHelp()">
-      <div class="fss-modal fss-help-modal" role="dialog" aria-modal="true" aria-label="关于与帮助">
+      <div ref="modalRef" class="fss-modal fss-help-modal" :style="modalStyle" role="dialog" aria-modal="true" aria-label="关于与帮助">
         <div class="fss-modal-head fss-help-head">
           <div class="fss-help-title-wrap">
             <FssIcon name="info" :size="16" />
@@ -122,14 +130,12 @@ const protocols = computed(() => {
   background: var(--fss-mask);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
 }
 
 .fss-help-modal {
-  width: min(560px, 95vw);
+  position: fixed;
+  width: min(560px, calc(100vw - 24px));
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;

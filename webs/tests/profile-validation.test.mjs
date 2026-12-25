@@ -113,7 +113,7 @@ function component(name, props, expose, emit = () => {}) {
   const source = parse(raw).descriptor.scriptSetup.content;
   return vm.runInNewContext(source.slice(source.indexOf('const props = defineProps')) + '\n;({' + expose + '})', {
     ...vue, ...schema, defineProps: () => props, defineEmits: () => emit,
-    useModalA11y() {}, onMounted() {}, onBeforeUnmount() {},
+    useModalA11y() {}, usePluginModalPosition: () => ({ modalStyle: vue.ref({}) }), onMounted() {}, onBeforeUnmount() {},
   });
 }
 const props = { open: true, mode: 'edit', mainMode: 7, editCard: missing, nodes: [], lanDevices: [], tailscalePeers: [], devices: [missing], presets: [], presetMeta: {} };

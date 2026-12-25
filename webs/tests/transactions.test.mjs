@@ -23,7 +23,7 @@ const noop = () => {};
 async function mount(bridge = createMockBridge(), productionGuard = false) {
   let init;
   const env = {
-    ...vue, ...schema, ...transaction, useShuntStore, useModalA11y: noop, onMounted: fn => { init = fn; }, onBeforeUnmount: noop,
+    ...vue, ...schema, ...transaction, useShuntStore, useModalA11y: noop, usePluginModalPosition: () => ({ modalStyle: vue.ref({}) }), onMounted: fn => { init = fn; }, onBeforeUnmount: noop,
     document: { getElementById: () => null },
     defineProps: () => ({ bridge, productionGuard }), clearTimeout: noop, setTimeout: noop, window: { confirm: () => true },
   };

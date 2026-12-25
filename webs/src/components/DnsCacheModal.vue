@@ -96,6 +96,9 @@ const { modalStyle } = usePluginModalPosition(() => isOpen.value, modalRef, {
   matchViewportWidth: true,
   maxHeightRatio: 0.88,
   verticalAnchor: 'top',
+  topOffset: 20,
+  maxTopRatio: 0.10,
+  fixedHeight: 620,
 });
 
 function setFeedback(tone, text) {
@@ -994,6 +997,7 @@ async function saveAndReload() {
   outline: none;
 }
 .fss-modal-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1040,6 +1044,7 @@ async function saveAndReload() {
   box-shadow: var(--fss-focus-ring);
 }
 .fss-cache-tabs {
+  flex-shrink: 0;
   display: flex;
   gap: 6px;
   padding: 8px 14px;
@@ -1096,6 +1101,7 @@ async function saveAndReload() {
 
 .fss-cache-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 0;
   display: flex;
@@ -1336,6 +1342,7 @@ async function saveAndReload() {
 }
 
 .fss-modal-foot {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;

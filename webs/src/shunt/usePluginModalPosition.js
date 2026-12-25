@@ -1,27 +1,45 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 
 /**
- * Keep a teleported modal aligned horizontally with the fancyss plugin viewport
- * (matching AccountSettings .fss-kv-card width and left/right edges) and
- * vertically centered within the visible fancyss plugin body (.fss-shell-root),
- * instead of the raw browser window that includes the ASUS left sidebar.
+ * Unified modal positioning helper for fancyss Vue 3 dialogs:
+ * - horizontalAlign:
+ *     'plugin' (default, for dialogs <= 760px): horizontally centers against the fancyss
+ *       main content column (.fss-shell-viewport / .fss-shell-root / #FormTitle), not the
+ *       raw browser window that includes the ASUS left sidebar.
+ *     'page' (for wide dialogs > 760px): horizontally centers in the browser viewport.
+ * - verticalAnchor:
+ *     'center': vertically centers inside the visible plugin body (or viewport).
+ *     'top': pins the modal top edge to a stable position so switching tabs or stepping
+ *       through multi-step wizards never shifts the header/content vertically.
+ * - fixedHeight (optional, used with verticalAnchor: 'top'):
+ *     keeps total modal height constant across tabs/steps (clamped cleanly to viewport
+ *     height on smaller screens) so footer buttons never jump up or down either.
  */
 export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
   const {
     fallbackWidth = 740,
     matchViewportWidth = true,
+    horizontalAlign = 'plugin', // 'plugin' | 'page'
     applyWidth = true,
     maxWidth = 0,
     maxHeightRatio = 0.90,
-    verticalAnchor = 'center', // 'center' | 'top' (fixed top anchor prevents vertical jump across tabs)
+    verticalAnchor = 'center', // 'center' | 'top' | (() => 'center' | 'top')
     topOffset = 20,
     maxTopRatio = 0.12,
+    fixedHeight = 0, // number | (() => number), effective when verticalAnchor resolves to 'top'
     watchSources = null,
   } = options;
 
   const modalStyle = ref({});
   let listening = false;
   let resizeObs = null;
+
+  const resolveNum = (val, dft = 0) => {
+    const v = typeof val === 'function' ? val() : val;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : dft;
+  };
+  const resolveAnchor = () => (typeof verticalAnchor === 'function' ? verticalAnchor() : verticalAnchor);
 
   function findRects() {
     if (typeof document === 'undefined') return { widthRect: null, bodyRect: null };
@@ -55,12 +73,14 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
     if (typeof window === 'undefined' || !isOpenGetter()) return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    const anchor = resolveAnchor();
     const { widthRect, bodyRect } = findRects();
     const modalEl = modalRef.value;
 
-    let targetW = matchViewportWidth && widthRect
+    const baseW = resolveNum(fallbackWidth, 740);
+    let targetW = matchViewportWidth && widthRect && horizontalAlign === 'plugin'
       ? Math.round(widthRect.width)
-      : fallbackWidth;
+      : baseW;
     if (maxWidth > 0) targetW = Math.min(targetW, maxWidth);
     const mw = Math.max(280, Math.min(targetW, vw - 24));
     const maxH = Math.max(240, Math.min(Math.round(vh * maxHeightRatio), vh - 24));
@@ -68,58 +88,78 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
 
     const sizeStyle = applyWidth ? { width: `${mw}px` } : { maxWidth: `${mw}px` };
 
-    if (!bodyRect) {
-      if (verticalAnchor === 'top') {
-        const topPx = Math.round(Math.max(20, Math.min(48, vh * maxTopRatio)));
-        modalStyle.value = {
-          ...sizeStyle,
-          left: '50%',
-          top: `${topPx}px`,
-          ...(applyWidth ? { maxHeight: `${Math.max(240, vh - topPx - 20)}px` } : {}),
-          transform: 'translateX(-50%)',
-        };
-        return;
-      }
+    // Compute horizontal center: plugin main content column (<= 760px) vs full viewport (> 760px)
+    let leftStyle;
+    if (horizontalAlign === 'page' || !bodyRect) {
+      leftStyle = '50%';
+    } else {
+      const hRef = widthRect || bodyRect;
+      const actualW = !applyWidth && modalEl && modalEl.offsetWidth > 0 ? Math.min(modalEl.offsetWidth, mw) : mw;
+      let cx = hRef.left + hRef.width / 2;
+      cx = Math.max(actualW / 2 + 12, Math.min(vw - actualW / 2 - 12, cx));
+      leftStyle = `${Math.round(cx)}px`;
+    }
+
+    if (anchor === 'top') {
+      // Pin top edge stably so switching tabs or advancing wizard steps never causes vertical jump
+      const visTop = bodyRect ? Math.max(bodyRect.top, 12) : 20;
+      const topLimit = Math.max(20, Math.round(vh * maxTopRatio));
+      const topPx = horizontalAlign === 'page' || !bodyRect
+        ? Math.round(Math.max(20, Math.min(48, topLimit)))
+        : Math.round(Math.max(20, Math.min(visTop + topOffset, topLimit)));
+      const availH = Math.max(240, Math.min(maxH, vh - topPx - 20));
+      const wantFixedH = resolveNum(fixedHeight, 0);
+      const heightStyle = applyWidth
+        ? (wantFixedH > 0
+          ? { height: `${Math.min(wantFixedH, availH)}px`, maxHeight: `${availH}px` }
+          : { maxHeight: `${availH}px` })
+        : {};
       modalStyle.value = {
         ...sizeStyle,
-        left: '50%',
+        ...heightStyle,
+        left: leftStyle,
+        top: `${topPx}px`,
+        transform: 'translateX(-50%)',
+      };
+      return;
+    }
+
+    if (horizontalAlign === 'page' || !bodyRect) {
+      modalStyle.value = {
+        ...sizeStyle,
+        left: leftStyle,
         top: '50%',
         transform: 'translate(-50%, -50%)',
       };
       return;
     }
 
-    const hRef = widthRect || bodyRect;
     const visTop = Math.max(bodyRect.top, 12);
     const visBottom = Math.min(bodyRect.bottom, vh - 12);
-    const actualW = !applyWidth && modalEl && modalEl.offsetWidth > 0 ? Math.min(modalEl.offsetWidth, mw) : mw;
-
-    let cx = hRef.left + hRef.width / 2;
-    cx = Math.max(actualW / 2 + 12, Math.min(vw - actualW / 2 - 12, cx));
-
-    if (verticalAnchor === 'top') {
-      // Anchor top edge cleanly inside visible plugin body; independent of modal height so tab switches never jump
-      const topPx = Math.round(Math.max(20, Math.min(visTop + topOffset, vh * maxTopRatio)));
-      const availH = Math.max(240, vh - topPx - 20);
-      modalStyle.value = {
-        ...sizeStyle,
-        left: `${Math.round(cx)}px`,
-        top: `${topPx}px`,
-        ...(applyWidth ? { maxHeight: `${Math.min(maxH, availH)}px` } : {}),
-        transform: 'translateX(-50%)',
-      };
-      return;
-    }
-
     let cy = visBottom > visTop ? (visTop + visBottom) / 2 : vh / 2;
     cy = Math.max(mh / 2 + 12, Math.min(vh - mh / 2 - 12, cy));
 
     modalStyle.value = {
       ...sizeStyle,
-      left: `${Math.round(cx)}px`,
+      left: leftStyle,
       top: `${Math.round(cy)}px`,
       transform: 'translate(-50%, -50%)',
     };
+  }
+
+  function syncResizeObserver() {
+    if (typeof ResizeObserver === 'undefined') return;
+    if (resolveAnchor() === 'top') {
+      if (resizeObs) {
+        resizeObs.disconnect();
+        resizeObs = null;
+      }
+      return;
+    }
+    if (!resizeObs && modalRef.value) {
+      resizeObs = new ResizeObserver(() => updateModalPosition());
+      resizeObs.observe(modalRef.value);
+    }
   }
 
   function bind() {
@@ -129,10 +169,7 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
       window.addEventListener('scroll', updateModalPosition, true);
       listening = true;
     }
-    if (verticalAnchor !== 'top' && !resizeObs && typeof ResizeObserver !== 'undefined' && modalRef.value) {
-      resizeObs = new ResizeObserver(() => updateModalPosition());
-      resizeObs.observe(modalRef.value);
-    }
+    syncResizeObserver();
   }
 
   function unbind() {
@@ -162,10 +199,11 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
     { immediate: true }
   );
 
-  if (typeof watchSources === 'function') {
+  if (typeof watchSources === 'function' || (Array.isArray(watchSources) && watchSources.length > 0)) {
     watch(watchSources, async () => {
       if (!isOpenGetter()) return;
       await nextTick();
+      syncResizeObserver();
       updateModalPosition();
     });
   }

@@ -107,7 +107,9 @@ const { modalStyle: clashModalStyle } = usePluginModalPosition(
   {
     fallbackWidth: 680,
     matchViewportWidth: true,
-    verticalAnchor: 'center',
+    verticalAnchor: 'top',
+    topOffset: 24,
+    maxTopRatio: 0.12,
     maxHeightRatio: 0.88,
     watchSources: () => clashModal.value.parsed?.groups?.length || 0,
   }
@@ -2076,81 +2078,85 @@ const finishTimeText = computed(() => {
     />
 
     <!-- Clash proxy-groups Import Modal -->
-    <div v-if="clashModal.open" class="fss-modal-mask" @click.self="clashModal.open = false">
-      <div
-        ref="clashModalRef"
-        class="fss-clash-modal"
-        :style="clashModalStyle"
-        role="dialog"
-        aria-modal="true"
-        aria-label="导入 Clash 虚拟节点"
-        tabindex="-1"
-      >
-        <div class="fss-modal-head">
-          <span class="fss-inline-ico"><FssIcon name="download" size="sm" />导入 Clash 分组为虚拟节点 (proxy-groups)</span>
-          <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="clashModal.open = false">×</button>
-        </div>
-        <div class="fss-clash-body">
-          <p class="fss-clash-tip">
-            粘贴 Clash / Mihomo 配置中的 <code>proxy-groups:</code> 片段，自动识别 <code>select</code>（手动选择）、<code>url-test</code>（最低延迟）、<code>fallback</code>（自动容灾）、<code>load-balance</code>（负载均衡）及 <code>filter / exclude-filter</code> 正则。
-          </p>
-          <textarea
-            v-model="clashModal.raw"
-            class="fss-clash-textarea fss-mono"
-            rows="6"
-            placeholder="proxy-groups:&#10;  - name: 香港自动&#10;    type: url-test&#10;    filter: '(?i)香港|HK'&#10;    exclude-filter: '剩余|到期'&#10;  - name: AI 固定出口&#10;    type: select&#10;    filter: '美国|US|日本|JP'"
-            autocomplete="off"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            data-bwignore="true"
-          />
-          <div class="fss-clash-act-row">
-            <button type="button" class="fss-btn fss-btn--sm" @click="parseClashImportText">解析并预览匹配结果</button>
-            <span v-if="clashModal.parsed" class="fss-clash-stat">
-              识别 {{ clashModal.parsed.groups.length }} 个可导入虚拟节点
-              <template v-if="clashModal.parsed.skipped.length"> · 跳过 {{ clashModal.parsed.skipped.length }} 项</template>
-            </span>
-          </div>
-          <div v-if="clashModal.error" class="fss-clash-err">{{ clashModal.error }}</div>
-          <div v-if="clashModal.parsed && clashModal.parsed.groups.length" class="fss-clash-list">
-            <label
-              v-for="(item, idx) in clashModal.parsed.groups"
-              :key="idx"
-              class="fss-clash-row"
-              :class="{ 'is-checked': clashModal.selected.has(idx) }"
-            >
-              <input
-                type="checkbox"
-                :checked="clashModal.selected.has(idx)"
-                @change="toggleClashImportRow(idx)"
-              />
-              <div class="fss-clash-row-main">
-                <div class="fss-clash-row-top">
-                  <strong>{{ item.group.name }}</strong>
-                  <span class="fss-vnode-pill" :class="`is-st-${item.group.strategy}`">{{ getGroupStrategyInfo(item.group.strategy).label }}</span>
-                  <span class="fss-badge fss-badge--muted fss-mono">Clash: {{ item.clashType }}</span>
-                  <span class="fss-badge" :class="item.matchedCount > 0 ? 'fss-badge--direct' : 'fss-badge--warn'">
-                    命中 {{ item.matchedCount }} 节点
-                  </span>
-                </div>
-                <div v-if="item.notes.length" class="fss-clash-notes">{{ item.notes.join(' · ') }}</div>
-              </div>
-            </label>
-          </div>
-        </div>
-        <div class="fss-clash-foot">
-          <button type="button" class="fss-btn fss-btn--sm" @click="clashModal.open = false">取消</button>
-          <button
-            type="button"
-            class="fss-btn fss-btn--primary fss-btn--sm"
-            :disabled="!clashModal.selected.size || saving"
-            @click="confirmClashImport"
+    <Teleport to="body">
+      <div v-if="clashModal.open" class="fss-modal-portal" :data-fss-skin="skin">
+        <div class="fss-modal-mask" @click.self="clashModal.open = false">
+          <div
+            ref="clashModalRef"
+            class="fss-modal fss-clash-modal"
+            :style="clashModalStyle"
+            role="dialog"
+            aria-modal="true"
+            aria-label="导入 Clash 虚拟节点"
+            tabindex="-1"
           >
-            {{ saving ? '导入中...' : `导入所选 (${clashModal.selected.size}) 并保存` }}
-          </button>
+            <div class="fss-modal-head">
+              <span class="fss-inline-ico"><FssIcon name="download" size="sm" />导入 Clash 分组为虚拟节点 (proxy-groups)</span>
+              <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="clashModal.open = false">×</button>
+            </div>
+            <div class="fss-clash-body">
+              <p class="fss-clash-tip">
+                粘贴 Clash / Mihomo 配置中的 <code>proxy-groups:</code> 片段，自动识别 <code>select</code>（手动选择）、<code>url-test</code>（最低延迟）、<code>fallback</code>（自动容灾）、<code>load-balance</code>（负载均衡）及 <code>filter / exclude-filter</code> 正则。
+              </p>
+              <textarea
+                v-model="clashModal.raw"
+                class="fss-clash-textarea fss-mono"
+                rows="6"
+                placeholder="proxy-groups:&#10;  - name: 香港自动&#10;    type: url-test&#10;    filter: '(?i)香港|HK'&#10;    exclude-filter: '剩余|到期'&#10;  - name: AI 固定出口&#10;    type: select&#10;    filter: '美国|US|日本|JP'"
+                autocomplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+              />
+              <div class="fss-clash-act-row">
+                <button type="button" class="fss-btn fss-btn--sm" @click="parseClashImportText">解析并预览匹配结果</button>
+                <span v-if="clashModal.parsed" class="fss-clash-stat">
+                  识别 {{ clashModal.parsed.groups.length }} 个可导入虚拟节点
+                  <template v-if="clashModal.parsed.skipped.length"> · 跳过 {{ clashModal.parsed.skipped.length }} 项</template>
+                </span>
+              </div>
+              <div v-if="clashModal.error" class="fss-clash-err">{{ clashModal.error }}</div>
+              <div v-if="clashModal.parsed && clashModal.parsed.groups.length" class="fss-clash-list">
+                <label
+                  v-for="(item, idx) in clashModal.parsed.groups"
+                  :key="idx"
+                  class="fss-clash-row"
+                  :class="{ 'is-checked': clashModal.selected.has(idx) }"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="clashModal.selected.has(idx)"
+                    @change="toggleClashImportRow(idx)"
+                  />
+                  <div class="fss-clash-row-main">
+                    <div class="fss-clash-row-top">
+                      <strong>{{ item.group.name }}</strong>
+                      <span class="fss-vnode-pill" :class="`is-st-${item.group.strategy}`">{{ getGroupStrategyInfo(item.group.strategy).label }}</span>
+                      <span class="fss-badge fss-badge--muted fss-mono">Clash: {{ item.clashType }}</span>
+                      <span class="fss-badge" :class="item.matchedCount > 0 ? 'fss-badge--direct' : 'fss-badge--warn'">
+                        命中 {{ item.matchedCount }} 节点
+                      </span>
+                    </div>
+                    <div v-if="item.notes.length" class="fss-clash-notes">{{ item.notes.join(' · ') }}</div>
+                  </div>
+                </label>
+              </div>
+            </div>
+            <div class="fss-clash-foot">
+              <button type="button" class="fss-btn fss-btn--sm" @click="clashModal.open = false">取消</button>
+              <button
+                type="button"
+                class="fss-btn fss-btn--primary fss-btn--sm"
+                :disabled="!clashModal.selected.size || saving"
+                @click="confirmClashImport"
+              >
+                {{ saving ? '导入中...' : `导入所选 (${clashModal.selected.size}) 并保存` }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
   </div>
 </template>
 

@@ -27,6 +27,7 @@ import {
 } from '../src/shunt/schema.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
 import { getHintContent } from '../src/shunt/hints.js';
+import { extractHintPlainText, normalizeHintContent } from '../src/shunt/hintRichText.js';
 import { useShuntStore } from '../src/shared/useShuntStore.js';
 
 // 1. Verify NodesApp.vue, AccountSettingsApp.vue, GroupEditorModal.vue and shunt SFCs compile cleanly with 0 template errors
@@ -263,26 +264,29 @@ assert.ok(storeB.observatory.value.byTag.get('proxy3')?.alive === true);
 
 // 8. Default probe URL uses plaintext HTTP 204 (avoiding TLS handshake overhead) & observatory + per-strategy hints exist
 assert.equal(DEFAULT_GROUP_PROBE.url, 'http://www.gstatic.com/generate_204');
-const probeHint = getHintContent('node_group_probe');
-assert.ok(probeHint && probeHint.title && probeHint.table?.rows?.length >= 3, 'node_group_probe hint must exist');
+const probeHint = normalizeHintContent(getHintContent('node_group_probe'));
+assert.ok(probeHint && probeHint.title && probeHint.blocks.some((b) => b.type === 'table' && b.rows.length >= 3), 'node_group_probe hint must exist');
 
-const stratOverview = getHintContent('node_group_strategy');
-assert.ok(stratOverview?.table?.rows?.length === 5, 'node_group_strategy must cover all 5 strategies');
-assert.ok(stratOverview.points?.some((p) => p.label.includes('绿色') && p.text.includes('负载均衡')));
+const stratOverview = normalizeHintContent(getHintContent('node_group_strategy'));
+assert.ok(stratOverview?.tabs?.length === 2, 'node_group_strategy must use 2 tabs');
+assert.ok(stratOverview.tabs[0].blocks.some((b) => b.type === 'table' && b.rows.length === 5), 'node_group_strategy must cover all 5 strategies');
+const stratOverviewTxt = extractHintPlainText(getHintContent('node_group_strategy'));
+assert.ok(stratOverviewTxt.includes('绿色') && stratOverviewTxt.includes('负载均衡'), 'node_group_strategy must explain green vs gray & round-robin');
 
 for (const st of GROUP_STRATEGIES) {
-  const h = getHintContent(`vnode_strategy_${st.value}`);
+  const raw = getHintContent(`vnode_strategy_${st.value}`);
+  const h = normalizeHintContent(raw);
   assert.ok(h, `missing detailed hint for strategy ${st.value}`);
   assert.ok(h.title.includes(st.label), `hint title for ${st.value} must include ${st.label}`);
-  assert.ok(h.badge && h.lead, `hint for ${st.value} must have badge and lead`);
-  assert.ok(h.table?.rows?.length >= 4, `hint for ${st.value} must include structured table`);
-  assert.ok(h.points?.length >= 3, `hint for ${st.value} must include detailed points`);
-  assert.ok(h.tip, `hint for ${st.value} must include bottom tip`);
+  assert.ok(h.badge && h.size === 'lg', `hint for ${st.value} must have badge and lg size`);
+  assert.ok(h.tabs.length === 2, `hint for ${st.value} must organize spec and advice in 2 tabs`);
+  assert.ok(h.tabs[0].blocks.some((b) => b.type === 'kv' && b.items.length >= 4), `hint for ${st.value} must include structured kv summary`);
+  assert.ok(h.tabs[1].blocks.some((b) => b.type === 'list' && b.items.length >= 2), `hint for ${st.value} must include detailed advice list`);
 }
 const llStrat = GROUP_STRATEGIES.find((s) => s.value === 'least_load');
 assert.ok(llStrat?.desc.includes('1 个'), 'least_load description must reflect single-node selection');
-const llHint = getHintContent('vnode_strategy_least_load');
-assert.ok(llHint.table.rows.some((r) => r[1].includes('始终 1 个')), 'least_load hint must confirm single-winner mode');
+const llHintTxt = extractHintPlainText(getHintContent('vnode_strategy_least_load'));
+assert.ok(llHintTxt.includes('始终 1 个'), 'least_load hint must confirm single-winner mode');
 
 detachA();
 detachB();

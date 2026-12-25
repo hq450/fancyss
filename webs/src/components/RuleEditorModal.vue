@@ -19,6 +19,7 @@ import {
   validatePortExpr,
 } from '../shunt/schema.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -45,6 +46,16 @@ useModalA11y(() => props.open, modalRef, () => emit('close'));
 
 const step = ref(1);
 const sourceTab = ref('builtin'); // 'builtin' | 'custom' | 'proto'
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: () => (props.mode === 'rule' ? 680 : 560),
+  matchViewportWidth: false,
+  verticalAnchor: () => (props.mode === 'rule' ? 'top' : 'center'),
+  topOffset: 20,
+  maxTopRatio: 0.10,
+  maxHeightRatio: 0.88,
+  fixedHeight: () => (props.mode === 'rule' ? 620 : 0),
+  watchSources: () => `${props.mode}:${step.value}:${sourceTab.value}`,
+});
 const presetSearch = ref('');
 const form = ref(createRule());
 const targetKey = ref('main');
@@ -369,6 +380,7 @@ function submit() {
       ref="modalRef"
       class="fss-modal"
       :class="{ 'is-wide': mode === 'rule' }"
+      :style="modalStyle"
       role="dialog"
       aria-modal="true"
       :aria-label="mode === 'outbound' ? `更换 ${cardTitle} 出站节点` : (mode === 'default' ? `修改 ${cardTitle} 兜底出站` : (rule ? '编辑分流规则' : '添加分流规则'))"
@@ -706,15 +718,12 @@ function submit() {
   inset: 0;
   z-index: 9999;
   background: var(--fss-mask);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
+  backdrop-filter: blur(4px);
 }
 .fss-modal {
-  width: 100%;
-  max-width: 560px;
-  max-height: min(92dvh, 780px);
+  position: fixed;
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(88dvh, 760px);
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
@@ -724,7 +733,7 @@ function submit() {
   overflow: hidden;
   color: var(--fss-text);
 }
-.fss-modal.is-wide { max-width: 680px; }
+.fss-modal.is-wide { width: min(680px, calc(100vw - 24px)); }
 
 .fss-modal-head {
   flex-shrink: 0;

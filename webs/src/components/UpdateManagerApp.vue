@@ -642,7 +642,7 @@ function executeDangerDelete(action) {
         <template v-else-if="subTab === 'uri'">
           <div class="fss-import-box">
             <div class="fss-import-desc">
-              支持逐行粘贴节点分享链接（<code>ss://</code>、<code>ssr://</code>、<code>vmess://</code>、<code>vless://</code>、<code>trojan://</code>、<code>hysteria2://</code>、<code>anytls://</code>、<code>tuic://</code>），或直接粘贴完整的 XDRIVE JSON 配置。
+              <HintLabel text="支持逐行粘贴节点分享链接或完整 XDRIVE JSON" hint-key="sub_uri_import" />
             </div>
             <textarea
               v-model="uriInput"
@@ -683,9 +683,10 @@ function executeDangerDelete(action) {
               <FssIcon name="upload" size="lg" />
               <strong v-if="importFile">{{ importFile.name }}（{{ formatRuleBytes(importFile.size) }}）</strong>
               <strong v-else>点击选择或拖拽本地节点文件到此处</strong>
-              <span>支持 Clash / Mihomo YAML（.yaml / .yml）或明文 / Base64 节点列表（.txt），单个文件 ≤ 4 MiB</span>
+              <span>.yaml / .yml / .txt · ≤ 4 MiB</span>
             </div>
             <div class="fss-import-actions">
+              <HintLabel text="支持格式说明" hint-key="sub_file_import" />
               <button v-if="importFile" type="button" class="fss-btn fss-btn--xs" @click="importFile = null">清除选择</button>
               <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" style="margin-left:auto;" :disabled="!importFile || importBusy" @click="handleSubmitFile">
                 <FssIcon name="upload" size="xs" /><span>{{ importBusy ? '上传中…' : '上传并导入' }}</span>

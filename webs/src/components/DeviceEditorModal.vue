@@ -27,6 +27,7 @@ import {
 import DeviceIcon from './DeviceIcon.vue';
 import DevicePoolPicker from './DevicePoolPicker.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -50,6 +51,16 @@ const emit = defineEmits(['close', 'save', 'open-guide', 'open-import']);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: () => (props.mode === 'members' ? 600 : 660),
+  matchViewportWidth: false,
+  verticalAnchor: 'top',
+  topOffset: 20,
+  maxTopRatio: 0.10,
+  maxHeightRatio: 0.88,
+  fixedHeight: () => (props.mode === 'members' ? 560 : 640),
+  watchSources: () => `${props.mode}:${step.value}`,
+});
 
 const iconNames = { pc: 'PC', phone: '手机', tv: '电视', nas: 'NAS', game: '游戏机', chip: 'IoT', device: '其它' };
 const KERNEL_MODES = [
@@ -293,6 +304,7 @@ function submit() {
       ref="modalRef"
       class="fss-modal"
       :class="{ 'is-wide': !isMembersOnly }"
+      :style="modalStyle"
       role="dialog"
       aria-modal="true"
       :aria-label="modalTitle"
@@ -671,15 +683,12 @@ function submit() {
   inset: 0;
   z-index: 9999;
   background: var(--fss-mask);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
+  backdrop-filter: blur(4px);
 }
 .fss-modal {
-  width: 100%;
-  max-width: 600px;
-  max-height: min(92dvh, 800px);
+  position: fixed;
+  width: min(600px, calc(100vw - 24px));
+  max-height: min(88dvh, 760px);
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
@@ -689,7 +698,7 @@ function submit() {
   overflow: hidden;
   color: var(--fss-text);
 }
-.fss-modal.is-wide { max-width: 660px; }
+.fss-modal.is-wide { width: min(660px, calc(100vw - 24px)); }
 
 .fss-modal-head {
   flex-shrink: 0;

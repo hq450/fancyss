@@ -9,16 +9,28 @@ import {
   parseProcStatusOutput,
   sanitizeProcStatusText,
 } from '../runtime/utils.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   skin: { type: String, default: 'ASUSWRT' },
 });
 
+const modalRef = ref(null);
 const activeSubTab = ref('overview'); // overview | processes | binaries | raw
 const sanitize = ref(true);
 const copied = ref(false);
 
 const st = computed(() => uiState.procStatus);
+const { modalStyle } = usePluginModalPosition(() => st.value.open, modalRef, {
+  fallbackWidth: 920,
+  matchViewportWidth: false,
+  horizontalAlign: 'page',
+  verticalAnchor: 'top',
+  topOffset: 24,
+  maxTopRatio: 0.08,
+  maxHeightRatio: 0.90,
+  fixedHeight: 680,
+});
 
 const displayText = computed(() => {
   const raw = st.value.rawText || '';
@@ -103,7 +115,7 @@ function exportHtmlBoard() {
 <template>
   <Teleport to="body">
     <div v-if="st.open" class="fss-modal-portal fss-diag-mask" :data-fss-skin="skin" @click.self="close_proc_status">
-      <div class="fss-modal fss-diag-modal" role="dialog" aria-modal="true" aria-label="fancyss 运行状态诊断看板">
+      <div ref="modalRef" class="fss-modal fss-diag-modal" :style="modalStyle" role="dialog" aria-modal="true" aria-label="fancyss 运行状态诊断看板">
         <div class="fss-modal-head fss-diag-head">
           <div class="fss-diag-title-wrap">
             <FssIcon name="cpu" :size="17" />
@@ -282,21 +294,19 @@ function exportHtmlBoard() {
   background: var(--fss-mask);
   backdrop-filter: blur(5px);
   -webkit-backdrop-filter: blur(5px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
 }
 
 .fss-diag-modal {
-  width: min(920px, 96vw);
-  max-height: min(740px, 92vh);
+  position: fixed;
+  width: min(920px, calc(100vw - 24px));
+  max-height: min(740px, 90vh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
 .fss-diag-head {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -347,6 +357,7 @@ function exportHtmlBoard() {
 }
 
 .fss-diag-tabs {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -387,9 +398,9 @@ function exportHtmlBoard() {
 
 .fss-diag-body {
   flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 14px 16px;
-  min-height: 340px;
 }
 
 .fss-diag-loading,
@@ -601,6 +612,7 @@ function exportHtmlBoard() {
 }
 
 .fss-diag-foot {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;

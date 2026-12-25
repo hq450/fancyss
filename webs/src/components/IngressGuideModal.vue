@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -13,6 +14,17 @@ const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
 
 const activeTab = ref('overview');
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: 780,
+  matchViewportWidth: false,
+  horizontalAlign: 'page',
+  verticalAnchor: 'top',
+  topOffset: 24,
+  maxTopRatio: 0.08,
+  maxHeightRatio: 0.88,
+  fixedHeight: 640,
+  watchSources: () => activeTab.value,
+});
 
 watch(
   () => [props.open, props.initialTab],
@@ -39,6 +51,7 @@ const tabs = [
     <div
       ref="modalRef"
       class="fss-guide-modal"
+      :style="modalStyle"
       role="dialog"
       aria-modal="true"
       aria-label="三种引流模式技术原理详解"
@@ -229,15 +242,12 @@ const tabs = [
   inset: 0;
   z-index: 10010;
   background: var(--fss-mask);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
+  backdrop-filter: blur(4px);
 }
 
 .fss-guide-modal {
-  width: 100%;
-  max-width: 780px;
+  position: fixed;
+  width: min(780px, calc(100vw - 24px));
   max-height: min(88dvh, 760px);
   display: flex;
   flex-direction: column;

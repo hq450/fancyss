@@ -598,7 +598,7 @@ async function handleApplyBehavior() {
               type="checkbox"
               @change="handleUiPrefChange('defaultNodesTab', uiPrefs.defaultNodesTab)"
             />
-            <span>将「节点管理」设为插件默认标签页</span>
+            <span>默认进入「节点管理」</span>
           </label>
         </div>
       </div>
@@ -634,12 +634,8 @@ async function handleApplyBehavior() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="behavior.proxyIpv6" type="checkbox" @change="recomputeDirty" />
-            <span>启用局域网 IPv6 透明代理并放行代理域名 AAAA 解析</span>
+            <span>开启</span>
           </label>
-          <div v-if="behavior.proxyIpv6" class="fss-ipv6-tip">
-            <FssIcon name="sparkles" size="xs" />
-            <span>保存后将自动关闭「过滤代理 AAAA」，状态栏同步显示国外 IPv4 / IPv6。</span>
-          </div>
         </div>
       </div>
 
@@ -648,7 +644,7 @@ async function handleApplyBehavior() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="behavior.nodeIpv4Only" type="checkbox" @change="recomputeDirty" />
-            <span>过滤代理服务器域名 AAAA 记录，强制核心仅经 IPv4 连接节点</span>
+            <span>开启</span>
           </label>
         </div>
       </div>
@@ -658,7 +654,7 @@ async function handleApplyBehavior() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="behavior.proxyNewb" type="checkbox" @change="recomputeDirty" />
-            <span>访问 bing.com 走代理通道，避免自动跳转至 cn.bing.com</span>
+            <span>开启</span>
           </label>
         </div>
       </div>
@@ -675,7 +671,7 @@ async function handleApplyBehavior() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="behavior.noNetCheck" type="checkbox" @change="recomputeDirty" />
-            <span>网络环境稳定时跳过启动前基础连通检测</span>
+            <span>开启</span>
           </label>
         </div>
       </div>
@@ -685,7 +681,7 @@ async function handleApplyBehavior() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="behavior.noChnIpCheck" type="checkbox" @change="recomputeDirty" />
-            <span>跳过启动初期的国内出口 IP 诊断查询（推荐）</span>
+            <span>开启（推荐）</span>
           </label>
         </div>
       </div>
@@ -695,7 +691,7 @@ async function handleApplyBehavior() {
         <div class="fss-kv-val">
           <label class="fss-kv-check">
             <input v-model="behavior.noFrnIpCheck" type="checkbox" @change="recomputeDirty" />
-            <span>跳过启动完成后通过代理探测海外出口 IP</span>
+            <span>开启</span>
           </label>
         </div>
       </div>
@@ -704,7 +700,7 @@ async function handleApplyBehavior() {
       <footer class="fss-kv-foot" :class="{ 'is-dirty': dirty }">
         <div class="fss-addons-save-info">
           <span v-if="dirty" class="fss-badge fss-badge--warn">代理行为或启动检测有未保存的更改</span>
-          <span v-else>备份导出、定时重启与界面偏好已独立生效；代理行为与启动检测点右侧保存应用。</span>
+          <span v-else>代理行为与启动检测修改后请点击保存&amp;应用。</span>
         </div>
         <div class="fss-addons-save-ops">
           <button v-if="dirty" type="button" class="fss-btn fss-btn--sm" :disabled="applying" @click="resetBehavior">还原修改</button>
@@ -846,20 +842,6 @@ async function handleApplyBehavior() {
 .fss-kv-check input {
   margin: 0;
   flex: none;
-}
-
-.fss-ipv6-tip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 3px;
-  padding: 5px 9px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-proxy-soft);
-  border: 1px solid var(--fss-proxy-border);
-  color: var(--fss-proxy-text);
-  font-size: 11.5px;
-  line-height: 1.45;
 }
 
 .fss-addons-save-info {

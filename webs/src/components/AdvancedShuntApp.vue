@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, watch, nextTick, provide, onMounted, onBeforeUnmount } from 'vue';
 import PresetManager from './PresetManager.vue';
 import DeviceCard from './DeviceCard.vue';
 import RuleEditorModal from './RuleEditorModal.vue';
@@ -27,6 +27,7 @@ import {
 } from '../shunt/schema.js';
 import { planContextKey } from '../shunt/transaction.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
+import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 
 const props = defineProps({
@@ -99,7 +100,10 @@ const {
   discardDraft,
   checkApplyStatus,
   downloadDiagnosticJson,
+  openHintModal,
 } = store;
+
+provide('fssOpenHint', openHintModal);
 
 const libraryOpen = ref(false);
 function openLibrary() {
@@ -144,9 +148,31 @@ const globalConfirmModal = ref({
   hasCnDirect: false,
 });
 const globalConfirmRef = ref(null);
+const feedbackModalRef = ref(null);
 useModalA11y(() => globalConfirmModal.value.open, globalConfirmRef, () => {
   globalConfirmModal.value.open = false;
 });
+const { modalStyle: globalConfirmStyle } = usePluginModalPosition(
+  () => globalConfirmModal.value.open,
+  globalConfirmRef,
+  {
+    fallbackWidth: 490,
+    matchViewportWidth: false,
+    verticalAnchor: 'center',
+    maxHeightRatio: 0.86,
+  }
+);
+const { modalStyle: feedbackModalStyle } = usePluginModalPosition(
+  () => Boolean(applyFeedback.value.open && !props.bridge?.ui),
+  feedbackModalRef,
+  {
+    fallbackWidth: 490,
+    matchViewportWidth: false,
+    verticalAnchor: 'center',
+    maxHeightRatio: 0.86,
+    watchSources: () => applyFeedback.value.lines?.length || 0,
+  }
+);
 
 const ruleModal = ref({
   open: false,
@@ -718,8 +744,6 @@ function handleAckGlobal(cardKey) {
         </div>
       </div>
 
-      <PresetManager v-if="libraryOpen" :presets="presets" :bridge="bridge" :rev="savedRev"
-        :saved="savedProfiles" :running="runningProfiles" @close="libraryOpen=false" @updated="libraryUpdated" />
       <div v-if="!isReadOnlyBlocked" class="fss-topbar-actions">
         <button v-if="bridge?.savePreset" type="button" class="fss-btn fss-btn--sm" @click="openLibrary">定制规则</button>
         <button type="button" class="fss-btn fss-btn--sm" @click="openIngressGuide('overview')">
@@ -935,6 +959,17 @@ function handleAckGlobal(cardKey) {
     <!-- Modals (teleported to body so container-type: inline-size never traps position: fixed) -->
     <Teleport to="body">
       <div class="fss-modal-portal" :data-fss-skin="skin">
+        <PresetManager
+          v-if="libraryOpen"
+          :presets="presets"
+          :bridge="bridge"
+          :rev="savedRev"
+          :saved="savedProfiles"
+          :running="runningProfiles"
+          @close="libraryOpen = false"
+          @updated="libraryUpdated"
+        />
+
         <DeviceEditorModal
           :open="deviceModal.open"
           :mode="deviceModal.mode"
@@ -1004,7 +1039,7 @@ function handleAckGlobal(cardKey) {
 
         <!-- Standalone Apply Feedback Overlay (used only when host bridge.ui is absent) -->
         <div v-if="applyFeedback.open && !bridge?.ui" class="fss-confirm-mask" @click.self="!applyFeedback.running && (applyFeedback.open = false)">
-          <div class="fss-confirm-modal fss-feedback-modal" role="status" aria-live="polite">
+          <div ref="feedbackModalRef" class="fss-confirm-modal fss-feedback-modal" :style="feedbackModalStyle" role="status" aria-live="polite">
             <div class="fss-confirm-head">
               <span>{{ applyFeedback.running ? '⏳' : '✅' }} {{ applyFeedback.title }}</span>
               <button v-if="!applyFeedback.running" type="button" class="fss-icon-btn" aria-label="关闭" @click="applyFeedback.open = false">×</button>
@@ -1024,6 +1059,7 @@ function handleAckGlobal(cardKey) {
           <div
             ref="globalConfirmRef"
             class="fss-confirm-modal"
+            :style="globalConfirmStyle"
             role="dialog"
             aria-modal="true"
             aria-label="切换为全局引流提醒"
@@ -1332,14 +1368,14 @@ function handleAckGlobal(cardKey) {
   inset: 0;
   z-index: 10005;
   background: var(--fss-mask);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 14px;
+  backdrop-filter: blur(4px);
 }
 .fss-confirm-modal {
-  width: 100%;
-  max-width: 490px;
+  position: fixed;
+  width: min(490px, calc(100vw - 24px));
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
   border-radius: var(--fss-radius);
   border: 1px solid var(--fss-modal-border, var(--fss-warn-border));
   background: var(--fss-modal-bg);

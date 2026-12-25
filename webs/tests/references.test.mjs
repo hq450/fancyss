@@ -127,7 +127,7 @@ const events = [];
 const props = vue.reactive({ open: true, mode: 'rule', rule: rule('edit', old), treeActive: true,
   ...ctx, nodes: [nodes[0], node('3', 'old')] });
 const editor = vm.runInNewContext(source.slice(source.indexOf('const props = defineProps')) +
-  '\n;({submit, form, physicalPreviewRules})', { ...vue, ...S, useModalA11y() {},
+  '\n;({submit, form, physicalPreviewRules})', { ...vue, ...S, useModalA11y() {}, usePluginModalPosition: () => ({ modalStyle: vue.ref({}) }),
   defineProps: () => props, defineEmits: () => (...args) => events.push(args) });
 props.nodes = nodes.slice(0, 3);
 assert.equal(editor.physicalPreviewRules.value.length, 0);

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed, inject, watch } from 'vue';
 import HintLabel from './HintLabel.vue';
 import FssIcon from './FssIcon.vue';
 import {
@@ -31,6 +31,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'save']);
+const skin = inject('fssSkin', ref('ASUSWRT'));
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
@@ -50,8 +51,9 @@ const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   matchViewportWidth: true,
   verticalAnchor: 'top',
   topOffset: 20,
-  maxTopRatio: 0.12,
+  maxTopRatio: 0.10,
   maxHeightRatio: 0.88,
+  fixedHeight: 620,
   watchSources: () => `${step.value}:${form.value.source_mode}`,
 });
 
@@ -331,7 +333,9 @@ function submit() {
 </script>
 
 <template>
-  <div v-if="open" class="fss-modal-mask" @click.self="emit('close')">
+  <Teleport to="body">
+    <div v-if="open" class="fss-modal-portal" :data-fss-skin="skin">
+      <div class="fss-modal-mask" @click.self="emit('close')">
     <div
       ref="modalRef"
       class="fss-modal fss-ge-modal"
@@ -532,7 +536,7 @@ function submit() {
             </div>
 
             <div class="fss-kv-row">
-              <div class="fss-kv-key">包含节点名正则</div>
+              <div class="fss-kv-key"><HintLabel text="包含节点名正则" hint-key="node_group_regex" /></div>
               <div class="fss-kv-val fss-kv-stack">
                 <input
                   v-model="form.selector.include_regex"
@@ -840,8 +844,10 @@ function submit() {
           <span>{{ saving ? '正在保存...' : (isEdit ? '保存并生效' : '确定创建虚拟节点') }}</span>
         </button>
       </div>
+      </div>
+      </div>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -929,6 +935,7 @@ function submit() {
 
 .fss-modal-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;

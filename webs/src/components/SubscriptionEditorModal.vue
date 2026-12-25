@@ -37,6 +37,9 @@ const errorMsg = ref('');
 const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   fallbackWidth: 740,
   matchViewportWidth: true,
+  verticalAnchor: 'top',
+  topOffset: 20,
+  maxTopRatio: 0.10,
   maxHeightRatio: 0.90,
   watchSources: [
     () => form.value.ua_mode,
@@ -190,7 +193,7 @@ function submit(syncAfter) {
               <div class="fss-kv-val">
                 <label class="fss-kv-check">
                   <input v-model="form.enabled" type="checkbox" />
-                  <span>启用该订阅（参与「同步全部」与定时更新）</span>
+                  <span>启用该订阅</span>
                 </label>
               </div>
             </div>
@@ -289,7 +292,7 @@ function submit(syncAfter) {
               <div class="fss-kv-val">
                 <label class="fss-kv-check">
                   <input v-model="form.allow_insecure" type="checkbox" @change="toggleSecurityFlag('allow_insecure')" />
-                  <span>允许跳过证书校验（仅 AnyTLS / TUIC 生效，与强制安全互斥）</span>
+                  <span>跳过证书校验（仅 AnyTLS / TUIC）</span>
                 </label>
               </div>
             </div>
@@ -299,7 +302,7 @@ function submit(syncAfter) {
               <div class="fss-kv-val">
                 <label class="fss-kv-check">
                   <input v-model="form.force_secure" type="checkbox" @change="toggleSecurityFlag('force_secure')" />
-                  <span>强制清除订阅源中的跳过证书校验标记，严格验签</span>
+                  <span>强制严格校验服务器证书</span>
                 </label>
               </div>
             </div>
@@ -369,7 +372,7 @@ function submit(syncAfter) {
               <div class="fss-kv-val">
                 <label class="fss-kv-check">
                   <input v-model="form.schedule_enabled" type="checkbox" />
-                  <span>启用该订阅独立定时更新</span>
+                  <span>启用独立定时更新</span>
                 </label>
               </div>
             </div>
