@@ -73,7 +73,10 @@ live_material() {
 	# helpers. Avoids a doomed availablePorts:[] shunt-bundle pass (~270ms).
 	if ! jq -e --slurpfile h helpers.json '
 		.snapshot as $sn | ($sn.nodes // [] | INDEX(.id)) as $nodes |
-		(($sn.profiles.node_groups // []) | length == 0) and
+		(
+			((($sn.profiles.node_groups // []) | length) == 0) or
+			((($h[0].active // []) | length == 0) and ([ $sn.nodes[]? | select((.type // -1) | IN(1, 7, 9)) ] | length == 0))
+		) and
 		((($sn.mainMode == 7) or any($sn.profiles.devices[]?; .enabled != false and .mode == 7)) as $uses_xray |
 		([ (if $uses_xray or ($nodes[$sn.mainId]?.type == 10) then $sn.mainId else empty end),
 		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.default_target.node_id // empty) else empty end),
@@ -362,7 +365,12 @@ tier_dns() {
 
 tier_routing() {
 	hot_managed_core && cmp -s "$XRAY_CONFIG" "$HOT_WORK/old.json" &&
-		: >"$tier_work/api.started" && hot_managed_switch bridge
+		: >"$tier_work/api.started" || return 1
+	if cmp -s "$stage/xray.json" "$XRAY_CONFIG"; then
+		apply_manual_overrides "$stage/core.json"
+	else
+		hot_managed_switch bridge && apply_manual_overrides "$stage/core.json"
+	fi
 }
 
 live_prepare() {
@@ -378,6 +386,7 @@ live_prepare() {
 	fi
 	live_helpers || return 1
 	cp "$live/snapshot" "$live/files.md5" "$root/helpers.json" "$backup/" || return 1
+	[ ! -f "$live/core.json" ] || cp "$live/core.json" "$backup/" || return 1
 	[ -s "$tier_work/actions" ] || return 0
 	if slot_is_standalone "$live"; then
 		! live_has routing || return 1
@@ -460,6 +469,7 @@ live_publish() (
 		if [ ! -f "$tier_work/helpers.gen" ]; then
 			hot_copy "$from/helpers.json" "$root/helpers.json" || exit 1
 		fi
+		[ ! -f "$from/core.json" ] || hot_copy "$from/core.json" "$live/core.json" || exit 1
 	fi
 	if [ "$from" = "$backup" ];then
 		hot_copy "$backup/snapshot" "$live/snapshot" && hot_copy "$backup/files.md5" "$live/files.md5" || exit 1
@@ -476,6 +486,7 @@ live_undo() {
 	if [ -f "$tier_work/prepared" ]; then
 		if [ -f "$tier_work/api.started" ];then
 			read -r managed_core <"$tier_work/core" && hot_managed_restore || return 1
+			[ ! -f "$backup/core.json" ] || apply_manual_overrides "$backup/core.json" || return 1
 		fi
 		if [ -f "$tier_work/dns.started" ];then live_dns_stop || return 1;fi
 		live_sets_undo || return 1

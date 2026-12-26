@@ -165,6 +165,9 @@ host_refresh_settings() {
 		fi
 	fi
 	if [ "$fast_ok" != 1 ]; then
+		if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && { [ "${FSS_FORCE_RESTART:-0}" = 1 ] || [ "${host_force_restart:-0}" = 1 ] || [ "${FSS_BANNER_EMITTED:-0}" = 1 ]; }; then
+			echo_date "📦 正在采集运行环境与最新节点配置..."
+		fi
 		host_prepare_env || { rm -f settings.prior; return 1; }
 		jq -cen --slurpfile from prior --slurpfile to env.current '
 			$from[0].snapshot as $a | $to[0] as $b |
@@ -285,6 +288,10 @@ host_engine() {
 }
 
 host_banner() {
+	if [ "${FSS_BANNER_EMITTED:-0}" = 1 ]; then
+		FSS_BANNER_EMITTED=0
+		return 0
+	fi
 	echo_date "======================= 梅林固件 - 【科学上网】 ========================"
 	echo_date ""
 	case "${1:-}" in
@@ -1060,7 +1067,13 @@ host_run_plan() {
 			(
 				FSS_HOST_VERBOSE_LOG=1
 				export FSS_HOST_VERBOSE_LOG
-				host_banner restart
+				if [ "${FSS_APPLY_LOG_SEEDED:-0}" = 1 ]; then
+					FSS_BANNER_EMITTED=1
+					export FSS_BANNER_EMITTED
+					echo_date "⚙️ 校验通过，正在重建代理核心、防火墙与分流规则..."
+				else
+					host_banner restart
+				fi
 				host_engine replace "$ingress" "$PWD/next"
 			) >>/tmp/upload/ss_log.txt 2>&1 && txn_mark restart || return 1
 		else
@@ -1078,6 +1091,12 @@ host_run_plan() {
 host_recover_locked() (
 	local txn_dir="$ledger" txn_tool="$profile_tool" txn_id="" txn_work ingress
 	host_attached && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 1
+	if [ "${FSS_APPLY_LOG_SEEDED:-0}" = 1 ] && [ -d /tmp/upload ]; then
+		(
+			[ -r /koolshare/scripts/ss_log.sh ] && . /koolshare/scripts/ss_log.sh || echo_date() { printf '【%s】: %s\n' "$(date '+%Y%m%d %H:%M:%S')" "$*"; }
+			echo_date "🔍 正在核验当前运行状态与变更计划..."
+		) >>/tmp/upload/ss_log.txt 2>/dev/null || :
+	fi
 	txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
 	cleanup_host=$txn_work
 	trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
@@ -1092,6 +1111,12 @@ host_apply() (
 	local apply_tier verify_mode
 	start=$(awk '{printf "%.0f",$1*1000}' /proc/uptime)
 	host_attached && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 1
+	if [ "${FSS_APPLY_LOG_SEEDED:-0}" = 1 ] && [ -d /tmp/upload ]; then
+		(
+			[ -r /koolshare/scripts/ss_log.sh ] && . /koolshare/scripts/ss_log.sh || echo_date() { printf '【%s】: %s\n' "$(date '+%Y%m%d %H:%M:%S')" "$*"; }
+			echo_date "🔍 正在核验当前运行状态与变更计划..."
+		) >>/tmp/upload/ss_log.txt 2>/dev/null || :
+	fi
 	if [ "${bridge_applied_loaded:-0}" = 1 ] && [ -s applied ]; then
 		cp applied old || exit 1
 	else
@@ -1154,7 +1179,9 @@ host_apply() (
 				echo_date() { printf '【%s】: %s\n' "$(date '+%Y%m%d %H:%M:%S')" "$*"; }
 			fi
 		fi
-		: >/tmp/upload/ss_log.txt 2>/dev/null || host_apply_log=0
+		if [ "${FSS_APPLY_LOG_SEEDED:-0}" != 1 ]; then
+			: >/tmp/upload/ss_log.txt 2>/dev/null || host_apply_log=0
+		fi
 	fi
 	case "$rc" in
 	0)

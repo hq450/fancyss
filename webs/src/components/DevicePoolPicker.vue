@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue';
+import FssIcon from './FssIcon.vue';
 import {
   MATCH_MODE_LABELS,
   cardDisplayName,
@@ -14,11 +15,13 @@ const props = defineProps({
   modelValue: { type: Array, default: () => [] },
   lanDevices: { type: Array, default: () => [] },
   tailscalePeers: { type: Array, default: () => [] },
+  tailscalePeersLoaded: { type: Boolean, default: true },
+  tailscalePeersLoading: { type: Boolean, default: false },
   otherDevices: { type: Array, default: () => [] },
   proxyIpv6: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['update:modelValue']);
+const emit = defineEmits(['update:modelValue', 'refresh-tailscale']);
 
 const tab = ref('lan'); // 'lan' | 'tailscale' | 'manual'
 const search = ref('');
@@ -236,7 +239,8 @@ function removeMember(idx) {
         :aria-selected="tab === 'tailscale'"
         @click="tab = 'tailscale'; search = ''"
       >
-        Tailscale 节点 <span class="fss-pool-cnt">{{ tailscalePeers.length }}</span>
+        Tailscale 节点
+        <span v-if="tailscalePeersLoaded" class="fss-pool-cnt">{{ tailscalePeers.length }}</span>
       </button>
       <button
         type="button"
@@ -285,7 +289,16 @@ function removeMember(idx) {
     <div v-else-if="tab === 'tailscale'" class="fss-pool-pane">
       <div class="fss-pool-search-row">
         <input v-model="search" class="fss-input fss-pool-search" placeholder="搜索 Tailscale 设备名 / 100.x IP..." />
-        <span class="fss-pool-hint">Tailscale 走三层 IP 匹配</span>
+        <button
+          type="button"
+          class="fss-btn fss-btn--xs fss-pool-refresh-btn"
+          :disabled="tailscalePeersLoading"
+          title="强制重新拉取最新 Tailscale 节点列表（跳过 1 小时缓存）"
+          @click="emit('refresh-tailscale')"
+        >
+          <FssIcon name="refresh" size="xs" :class="{ 'is-spin': tailscalePeersLoading }" />
+          <span>{{ tailscalePeersLoading ? '刷新中...' : '强制刷新' }}</span>
+        </button>
       </div>
       <div class="fss-pool-list">
         <label
@@ -308,7 +321,9 @@ function removeMember(idx) {
           <span class="fss-pool-ip fss-mono">{{ p.ip }}</span>
         </label>
         <div v-if="!filteredTailscale.length" class="fss-pool-empty">
-          {{ tailscalePeers.length ? '无匹配的 Tailscale 设备' : '未检测到运行中的 Tailscale 节点，可在「手动输入」中直接填写 100.x.x.x 地址' }}
+          {{ tailscalePeersLoading && !tailscalePeers.length
+            ? '正在获取 Tailscale 节点列表...'
+            : (tailscalePeers.length ? '无匹配的 Tailscale 设备' : '未检测到运行中的 Tailscale 节点，可在「手动输入」中直接填写 100.x.x.x 地址') }}
         </div>
       </div>
     </div>
@@ -544,6 +559,19 @@ function removeMember(idx) {
   text-align: center;
   font-size: 11px;
   color: var(--fss-text-3);
+}
+.fss-pool-refresh-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.fss-pool-refresh-btn :deep(.is-spin) {
+  animation: fssPoolSpin 0.9s linear infinite;
+}
+@keyframes fssPoolSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .fss-pool-manual {

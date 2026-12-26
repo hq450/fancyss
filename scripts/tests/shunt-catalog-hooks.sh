@@ -66,6 +66,64 @@ test ! -e mutations
 fss_catalog_delete 6 free
 [[ $(cat mutations) = 'delete-node --ids 6 --identity free' ]]
 test ! -e events/catalog.event
+# Stopped state (ss_basic_enable=0): allow deleting any node (main, shunt-referenced, chain-referenced, failover)
+# while still rejecting mismatched identity; deleting current node clears main slot via single-key dbus remove calls.
+dbus() {
+    case "$1" in
+        get)
+            case "$2" in
+                ss_basic_enable) echo 0 ;;
+                fss_node_current) echo 1 ;;
+                ssconf_basic_node) echo 1 ;;
+                fss_node_failover_backup) echo 2 ;;
+                fss_node_failover_identity) echo backup ;;
+                *) return 1 ;;
+            esac ;;
+        set|remove)
+            [ "$#" -eq 2 ] || { echo "multi-arg dbus $*" >&2; return 1; }
+            echo "$1 $2" >>dbus_ops ;;
+        *) return 1 ;;
+    esac
+}
+cat >bin/node-tool <<'SH'
+#!/bin/sh
+case "$1" in
+    shunt-journal)
+        jq -ce '
+            if .op == "archive-load" then
+                {ok:true,appliedRev:1,savedRev:1,
+                 appliedProfiles:{devices:[{id:"d1",enabled:true,default_target:{kind:"node",node_id:"3",identity:"saved"},rules:[]}],remaining_xray:{rules:[]},node_groups:[]},
+                 profiles:{devices:[{id:"d1",enabled:true,default_target:{kind:"node",node_id:"3",identity:"saved"},rules:[]}],remaining_xray:{rules:[]},node_groups:[]}}
+            else error("unexpected op") end' ;;
+    node2json)
+        echo '[{"_id":1,"_identity":"main"},{"_id":2,"_identity":"backup"},{"_id":3,"_identity":"saved"},
+        {"_id":5,"_identity":"relay"},{"_id":7,"_identity":"chain","type":"10","chain_relay_id":"5","chain_relay_identity":"relay"}]' ;;
+    delete-node)
+        echo "$*" >>mutations
+        echo 'removed: 1' ;;
+    *) exit 1 ;;
+esac
+SH
+chmod +x bin/node-tool
+rm -f mutations dbus_ops
+if fss_catalog_delete 1 wrong_identity; then exit 1; fi
+test ! -e mutations
+fss_catalog_delete 1 main
+[[ $(cat mutations) = 'delete-node --ids 1 --identity main' ]]
+grep -qx 'remove fss_node_current' dbus_ops
+grep -qx 'remove fss_node_current_identity' dbus_ops
+grep -qx 'remove ssconf_basic_node' dbus_ops
+! grep -q '^set fss_node_current=' dbus_ops
+rm -f mutations dbus_ops
+fss_catalog_delete 3 saved
+[[ $(cat mutations) = 'delete-node --ids 3 --identity saved' ]]
+rm -f mutations dbus_ops
+fss_catalog_delete 5 relay
+[[ $(cat mutations) = 'delete-node --ids 5 --identity relay' ]]
+rm -f mutations dbus_ops
+fss_catalog_delete 2 backup
+grep -qx 'remove fss_node_failover_backup' dbus_ops
+grep -qx 'remove fss_node_failover_identity' dbus_ops
 touch configs/fancyss/shunt-ledger/state.json
 source <(sed -n '/^sub_sync_chain_shadows_from_plan() {/,/^}/p' "$src/ss_node_subscribe.sh")
 fss_chain_sync_identity_shadows() { :; }

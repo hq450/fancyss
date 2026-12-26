@@ -787,15 +787,17 @@ function get_saved_current_node_id() {
     const resolved = resolve_node_id_with_identity(
       db_fss.fss_node_current || '',
       db_fss.fss_node_current_identity || db_fss.fss_current_node_identity || '',
-      false
+      true
     );
     db_fss.fss_node_current = resolved;
     if (resolved && !db_fss.fss_node_current_identity) {
       db_fss.fss_node_current_identity = get_node_identity(resolved) || '';
+    } else if (!resolved) {
+      db_fss.fss_node_current_identity = '';
     }
     return resolved;
   }
-  return resolve_node_id(db_ss.ssconf_basic_node || '');
+  return resolve_node_id(db_ss.ssconf_basic_node || '', true);
 }
 
 function get_failover_node_id() {
@@ -1172,8 +1174,10 @@ function syncShellFromDb() {
   if (shellState.enabled) clear_stale_need_enable_latency();
   shellState.mode = String(db_ss.ss_basic_mode || '7');
   shellState.runningNodeId = savedCur;
-  if (!shellState.selectedNodeId || !confs[shellState.selectedNodeId]) {
-    shellState.selectedNodeId = savedCur || get_first_node_id();
+  if (shellState.selectedNodeId && !confs[shellState.selectedNodeId]) {
+    shellState.selectedNodeId = savedCur || '';
+  } else if (!shellState.selectedNodeId && savedCur) {
+    shellState.selectedNodeId = savedCur;
   }
   const runConf = savedCur ? confs[savedCur] : null;
   shellState.runningNodeName = runConf ? String(runConf.name || `节点 #${savedCur}`) : '';
@@ -1285,17 +1289,42 @@ export function is_ws_available() {
   return ws_flag === 1 && is_ws_transport_allowed() && ws_host_allowed(host);
 }
 
+let wsProbeResolve = null;
+function beginWsProbePromise() {
+  if (w.__fssWsProbePromise && ws_probe_pending) return w.__fssWsProbePromise;
+  w.__fssWsProbePromise = new Promise((resolve) => {
+    wsProbeResolve = resolve;
+  });
+  return w.__fssWsProbePromise;
+}
+function settleWsProbePromise(ok) {
+  const fn = wsProbeResolve;
+  wsProbeResolve = null;
+  if (typeof fn === 'function') fn(Boolean(ok));
+}
+
+function setWsSessionHint(ok) {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (ok) sessionStorage.setItem('fancyss.ws.ok', '1');
+    else sessionStorage.removeItem('fancyss.ws.ok');
+  } catch {}
+}
+
 export function try_ws_connect(probeOnly = true) {
   const host = typeof location !== 'undefined' ? location.hostname : '';
   if (ws_enable !== 1 || !is_ws_transport_allowed() || !ws_host_allowed(host) || typeof w.fssAdminSocket !== 'function') {
     ws_probe_pending = false;
     ws_flag = 0;
     shellState.wsAvailable = false;
+    setWsSessionHint(false);
     syncGlobalsToWindow();
+    settleWsProbePromise(false);
     if (!probeOnly) get_ss_status(false);
     return false;
   }
   ws_probe_pending = true;
+  beginWsProbePromise();
   syncGlobalsToWindow();
   let sock;
   try {
@@ -1304,7 +1333,9 @@ export function try_ws_connect(probeOnly = true) {
     ws_probe_pending = false;
     ws_flag = 2;
     shellState.wsAvailable = false;
+    setWsSessionHint(false);
     syncGlobalsToWindow();
+    settleWsProbePromise(false);
     return false;
   }
   let done = false;
@@ -1314,7 +1345,9 @@ export function try_ws_connect(probeOnly = true) {
     ws_probe_pending = false;
     ws_flag = 3;
     shellState.wsAvailable = false;
+    setWsSessionHint(false);
     syncGlobalsToWindow();
+    settleWsProbePromise(false);
     try { sock.close(); } catch {}
     if (!probeOnly) get_ss_status(false);
   }, 4000);
@@ -1329,7 +1362,9 @@ export function try_ws_connect(probeOnly = true) {
     ws_probe_pending = false;
     ws_flag = 2;
     shellState.wsAvailable = false;
+    setWsSessionHint(false);
     syncGlobalsToWindow();
+    settleWsProbePromise(false);
     try { sock.close(); } catch {}
     if (!probeOnly) get_ss_status(false);
   };
@@ -1340,7 +1375,9 @@ export function try_ws_connect(probeOnly = true) {
     ws_probe_pending = false;
     ws_flag = event.data === 'ws_ok' ? 1 : 0;
     shellState.wsAvailable = ws_flag === 1;
+    setWsSessionHint(ws_flag === 1);
     syncGlobalsToWindow();
+    settleWsProbePromise(ws_flag === 1);
     try { sock.close(); } catch {}
     if (!probeOnly) get_ss_status(ws_flag === 1);
   };
@@ -1633,9 +1670,8 @@ export function get_dbus_data(cb) {
       shellState.ready = true;
       shellState.loading = false;
       shellState.loadError = '';
-      if (is_latency_feature_enabled() && db_ss.ss_basic_lt_cru_opts !== '1' && db_ss.ss_basic_lt_web_time !== '0') {
-        if (shellState.activeTab === 1) latency_test(db_ss.ss_basic_latency_val);
-        else load_latency_cache();
+      if (shellState.activeTab === 1) {
+        maybe_start_node_latency_auto_refresh();
       } else if (is_latency_feature_enabled()) {
         load_latency_cache();
       }
@@ -1942,6 +1978,48 @@ function collectAccountNodeFieldsIntoDbus(dbus, nodeSel, payload) {
   return true;
 }
 
+function predictApplyUiMode(action, postDbus, nodeSel) {
+  if (action === 'restart' || action === 'stop' || String(db_ss.ss_basic_enable || '0') !== '1') {
+    return { expectedUi: 'log', scopeHint: action };
+  }
+  const ignoredRe = /^(fss_node_postsave_ids|ss_basic_(action|status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/;
+  const keys = Object.keys(postDbus || {}).filter((k) => !ignoredRe.test(k));
+  if (!keys.length) return { expectedUi: 'toast', scopeHint: 'checking' };
+
+  const isShuntKey = (k) => /^(fss_node_current(_identity)?|ssconf_basic_node)$/.test(k);
+  const isDnsKey = (k) => /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$)/.test(k);
+  const isCronKey = (k) => /^(ss_reboot_check|ss_basic_(rule_update(_(time|min|week|day|inter_(pre|hour|day)|custom))?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/.test(k);
+  const isNodeBlobKey = (k) => /^(fss_node_\d+|fss_node_(config|catalog)_ts)$/.test(k);
+
+  let hasCore = false;
+  let hasDns = false;
+  let hasShunt = false;
+  let hasCron = false;
+  let hasNodeEdit = false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (isShuntKey(k)) hasShunt = true;
+    else if (isDnsKey(k)) hasDns = true;
+    else if (isCronKey(k)) hasCron = true;
+    else if (isNodeBlobKey(k)) hasNodeEdit = true;
+    else hasCore = true;
+  }
+
+  if (hasCore) return { expectedUi: 'log', scopeHint: 'full' };
+  if (hasDns && !hasShunt && !hasNodeEdit && !hasCron) return { expectedUi: 'toast', scopeHint: 'dns' };
+  if (hasCron && !hasShunt && !hasDns && !hasNodeEdit) return { expectedUi: 'toast', scopeHint: 'cron' };
+  if (hasDns && (hasShunt || hasNodeEdit)) return { expectedUi: 'log', scopeHint: 'full' };
+  if (hasShunt && !hasDns && !hasCron) {
+    const oldId = String(get_saved_current_node_id() || '');
+    const newId = String(nodeSel || postDbus.fss_node_current || postDbus.ssconf_basic_node || oldId);
+    const oldType = oldId && confs[oldId] ? String(confs[oldId].type || '') : '';
+    const newType = newId && confs[newId] ? String(confs[newId].type || '') : '';
+    if (oldType === '6' || newType === '6') return { expectedUi: 'log', scopeHint: 'full' };
+    return { expectedUi: 'toast', scopeHint: 'shunt' };
+  }
+  return { expectedUi: 'toast', scopeHint: 'checking' };
+}
+
 export function save(opts = {}) {
   const options = (opts && typeof opts === 'object') ? opts : {};
   if (w.fssApplyPending) return false;
@@ -1953,13 +2031,24 @@ export function save(opts = {}) {
   const merged = Object.assign({}, db_ss, overlay);
   const enableVal = String(merged.ss_basic_enable !== undefined ? merged.ss_basic_enable : (shellState.enabled ? '1' : '0'));
   const modeVal = String(options.mode || overlay.ss_basic_mode || shellState.mode || db_ss.ss_basic_mode || '7');
-  const node_sel = resolve_node_id(options.nodeId || shellState.selectedNodeId || get_saved_current_node_id());
+  let node_sel = resolve_node_id(options.nodeId || shellState.selectedNodeId || get_saved_current_node_id(), true);
   const accountPayload = options.accountPayload || null;
   const saveMainPanelNode = Boolean(accountPayload && accountPayload.formDirty && accountPayload.form && node_sel);
 
-  if (enableVal === '1' && !node_sel && ss_nodes.length === 0) {
-    showEmptyNodeDialog();
-    return false;
+  if (enableVal === '1' && !node_sel) {
+    if (ss_nodes.length === 0) {
+      showEmptyNodeDialog();
+      return false;
+    }
+    const vFallback = w.fssShuntPage && typeof w.fssShuntPage.getVirtualMainFallbackNodeId === 'function'
+      ? resolve_node_id(w.fssShuntPage.getVirtualMainFallbackNodeId(), true)
+      : '';
+    if (vFallback) {
+      node_sel = vFallback;
+    } else {
+      fssUi.msg('当前主节点待选，请先在「帐号设置」或「节点管理」中选择一个主节点后再启用插件', { tone: 'warn', time: 4000 });
+      return false;
+    }
   }
 
   // Chain remote validation when editing a chain node in Account tab
@@ -2070,9 +2159,25 @@ export function save(opts = {}) {
   attach_schema2_postsave_marker(post_dbus);
   const targetNodeName = enableVal === '1' && node_sel && confs[node_sel] ? String(confs[node_sel].name || '') : '';
   const action = enableVal === '1' ? 'start' : 'stop';
+  const nextEnabled = enableVal === '1';
+  const toggledMaster = Boolean(options.fromMasterSwitch) && shellState.enabled !== nextEnabled;
+  if (toggledMaster) {
+    shellState.enabled = nextEnabled;
+    if (!nextEnabled) {
+      shellState.uptime.baseSeconds = -1;
+      shellState.uptime.syncedAtMs = 0;
+    }
+  }
 
   if (typeof w.fssApplySettings === 'function') {
-    w.fssApplySettings(action, post_dbus, targetNodeName, options.bypassShuntSave ? { bypassShuntSave: true } : undefined);
+    const predicted = predictApplyUiMode(action, post_dbus, node_sel);
+    const applyOpts = {
+      expectedUi: predicted.expectedUi,
+      scopeHint: predicted.scopeHint,
+    };
+    if (options.bypassShuntSave) applyOpts.bypassShuntSave = true;
+    if (toggledMaster) applyOpts.logOpenDelayMs = 220;
+    w.fssApplySettings(action, post_dbus, targetNodeName, applyOpts);
   }
   return true;
 }
@@ -2098,6 +2203,7 @@ export function toggleMasterEnable(nextEnabled) {
   // If user is on Advanced Shunt / Node Groups and toggling master switch, bypass shunt tab save intercept
   return save({
     bypassShuntSave: true,
+    fromMasterSwitch: true,
     overlay: { ss_basic_enable: wantOn ? '1' : '0' },
   });
 }
@@ -3259,6 +3365,21 @@ function start_single_latency_ws(node) {
   return true;
 }
 
+let autoLatencyCheckInFlight = false;
+
+function maybe_start_node_latency_auto_refresh() {
+  if (!should_run_node_latency_live() || !node_nu || !is_latency_feature_enabled()) return false;
+  if (db_ss.ss_basic_lt_cru_opts === '1' || db_ss.ss_basic_lt_web_time === '0') {
+    load_latency_cache();
+    return true;
+  }
+  if (batch_test_running || single_test_running || batch_stop_pending || autoLatencyCheckInFlight) {
+    return true;
+  }
+  latency_test(db_ss.ss_basic_latency_val);
+  return true;
+}
+
 export function latency_test(action) {
   if (action == '0' || !is_latency_feature_enabled()) return;
   if (all_testable_nodes_need_enable()) {
@@ -3267,12 +3388,14 @@ export function latency_test(action) {
   }
   const $ = jq();
   if (!$) return;
+  if (autoLatencyCheckInFlight) return;
   if (action == '2') {
     cancel_schema2_postchange_jobs();
     batch_stop_pending = false;
     batch_ws_fallback_started = false;
     batch_ws_completed = false;
   }
+  autoLatencyCheckInFlight = true;
   const id = Math.floor(Math.random() * 100000000);
   $.ajax({
     type: 'POST',
@@ -3283,6 +3406,7 @@ export function latency_test(action) {
     dataType: 'json',
     timeout: 60000,
     success(resp) {
+      autoLatencyCheckInFlight = false;
       const r = String((resp && resp.result) || '');
       if (action == '2' && (r.indexOf('ok1') === 0 || r.indexOf('ok4') === 0 || r.indexOf('ok5') === 0)) {
         reset_latency_reads();
@@ -3304,6 +3428,7 @@ export function latency_test(action) {
       notify_vue_nodes_sync(true);
     },
     error() {
+      autoLatencyCheckInFlight = false;
       batch_test_running = false;
       batch_stop_pending = false;
       close_latency_ws();
@@ -3314,7 +3439,14 @@ export function latency_test(action) {
 
 export function test_latency_now(testFlag) {
   if (testFlag == 2) {
-    if (batch_test_running || single_test_running || batch_stop_pending) return;
+    if (batch_test_running || single_test_running || batch_stop_pending) {
+      fssUi.msg('正在进行节点测速，请等待完成或先点击「停止测速」', { tone: 'warn' });
+      return;
+    }
+    if (schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0) {
+      fssUi.msg('正在删除节点，请稍候再测速', { tone: 'warn' });
+      return;
+    }
     if (all_testable_nodes_need_enable()) {
       fssUi.msg('当前节点均依赖机场专属节点 DNS，请先启用插件后再测速', { tone: 'warn', time: 3800 });
       return;
@@ -3376,7 +3508,14 @@ export function test_latency_now(testFlag) {
 
 export function test_latency_group(sectionKey) {
   if (!sectionKey || !is_latency_feature_enabled()) return false;
-  if (batch_test_running || single_test_running || batch_stop_pending || schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0) return false;
+  if (batch_test_running || single_test_running || batch_stop_pending) {
+    fssUi.msg('正在进行节点测速，请等待完成或先点击「停止测速」', { tone: 'warn' });
+    return false;
+  }
+  if (schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0) {
+    fssUi.msg('正在删除节点，请稍候再测速', { tone: 'warn' });
+    return false;
+  }
   const targetSection = get_node_card_sections().find((s) => s && s.key === sectionKey);
   if (!targetSection || !targetSection.nodes || !targetSection.nodes.length) return false;
   const nodeIds = [];
@@ -3470,7 +3609,14 @@ export function test_latency_single(node) {
     return;
   }
   cancel_schema2_postchange_jobs();
-  if (batch_test_running || batch_stop_pending || single_test_running || schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0) return;
+  if (batch_test_running || batch_stop_pending || single_test_running) {
+    fssUi.msg('正在进行节点测速，请等待完成或先点击「停止测速」', { tone: 'warn' });
+    return;
+  }
+  if (schema2NodeDeleteInFlight || schema2NodeDeleteQueue.length > 0) {
+    fssUi.msg('正在删除节点，请稍候再测速', { tone: 'warn' });
+    return;
+  }
   single_test_running = true;
   single_test_node = sid;
   write_webtest([[sid, 'waiting']], { forceTransient: true });
@@ -3938,14 +4084,23 @@ function schedule_schema2_node_cache_prune(nodeId) {
   });
 }
 
+let schema2DeleteTouchedCurrent = false;
+
 function schedule_schema2_node_delete_refresh(delayMs = 200) {
   if (schema2NodeDeleteRefreshTimer) clearTimeout(schema2NodeDeleteRefreshTimer);
   schema2NodeDeleteRefreshTimer = setTimeout(() => {
     schema2NodeDeleteRefreshTimer = 0;
-    refresh_table(() => {
+    const needFull = schema2DeleteTouchedCurrent;
+    schema2DeleteTouchedCurrent = false;
+    const afterRefresh = () => {
       schedule_schema2_node_direct_refresh();
       schedule_schema2_webtest_warm();
-    });
+      if (w.fssShuntPage && typeof w.fssShuntPage.invalidate === 'function') {
+        w.fssShuntPage.invalidate({ delayMs: 80 });
+      }
+    };
+    if (needFull) refresh_dbss(afterRefresh);
+    else refresh_table(afterRefresh);
   }, delayMs);
 }
 
@@ -3964,11 +4119,23 @@ function process_schema2_node_delete_queue() {
   w.fssShuntPage.remove('node', nodeId, identity, () => {
     schema2NodeDeleteInFlight = false;
     delete schema2NodeDeletePendingMap[nodeId];
+    const wasCurrent =
+      String(db_fss.fss_node_current || '') === String(nodeId) ||
+      String(db_ss.ssconf_basic_node || '') === String(nodeId) ||
+      String(shellState.selectedNodeId || '') === String(nodeId);
     delete confs[nodeId];
     delete fss_nodes_raw[nodeId];
     delete nodeLatencyStateMap[nodeId];
     ss_nodes = ss_nodes.filter((x) => String(x) !== String(nodeId));
     node_nu = ss_nodes.length;
+    if (wasCurrent) {
+      schema2DeleteTouchedCurrent = true;
+      db_fss.fss_node_current = '';
+      db_fss.fss_node_current_identity = '';
+      delete db_ss.ssconf_basic_node;
+      shellState.selectedNodeId = '';
+      shellState.runningNodeId = '';
+    }
     syncShellFromDb();
     syncGlobalsToWindow();
     notify_vue_nodes_sync(true);
@@ -4008,8 +4175,8 @@ export function switchTab(tabIdx) {
   }
   shellState.userSwitchedTab = true;
   shellState.activeTab = idx;
-  if (idx === 1 && is_latency_feature_enabled() && !batch_test_running && !single_test_running) {
-    load_latency_cache();
+  if (idx === 1 && shellState.ready && is_latency_feature_enabled() && !batch_test_running && !single_test_running && !batch_stop_pending) {
+    maybe_start_node_latency_auto_refresh();
   }
   if (w.fssShuntPage && typeof w.fssShuntPage.tab === 'function') {
     w.fssShuntPage.tab(idx);
@@ -4139,6 +4306,9 @@ function pushSubscriptionWithModal(action, fields, title, profileId, affectsNode
           autoCloseSec: ok ? 5 : 0,
         });
       }
+      if (w.fssShuntPage && typeof w.fssShuntPage.invalidate === 'function') {
+        w.fssShuntPage.invalidate({ delayMs: 120 });
+      }
       notify_vue_nodes_sync(true);
     }
   );
@@ -4207,6 +4377,7 @@ function getAccountHostSnapshot() {
     selectedId,
     mode: curMode,
     savedMode,
+    mainTargetHint: String(db_fss.fss_data_main_group || ''),
     pkgType: String(shellState.pkg.type || 'full').toLowerCase(),
     node,
     cfgErr: cfgErr ? { tip: cfgErr.tip, zhReason: cfgErr.zhReason || '' } : null,
@@ -4256,10 +4427,13 @@ function getNodesHostSnapshot() {
         server: srv,
         port,
         ss_obfs: String(c.ss_obfs || ''),
+        shuntSupported: is_shunt_supported_node(nid),
         isPureSocks,
         airportSpecialDns,
         needsEnableForTest,
         chainSummary: t === 10 ? String(ChainHelper.getChainSummaryText(c) || '') : '',
+        chainRelayId: t === 10 ? String(c.chain_relay_id || '') : '',
+        chainLandingId: t === 10 ? String(c.chain_landing_id || '') : '',
         chainBroken: chainBroken ? { state: chainBroken.state, shortText: chainBroken.shortText, tip: chainBroken.tip } : null,
         cfgErr: cfgErr ? { tip: cfgErr.tip, zhReason: cfgErr.zhReason || '' } : null,
         latency: nodeLatencyStateMap[nid] != null ? String(nodeLatencyStateMap[nid]) : '',
@@ -5492,6 +5666,7 @@ export function initFssRuntime() {
         close_single_latency_ws();
       } else if (shellState.activeTab === 1 && is_latency_feature_enabled()) {
         if (batch_test_running) start_latency_ws(2);
+        else if (shellState.ready) maybe_start_node_latency_auto_refresh();
         else load_latency_cache();
       }
     });

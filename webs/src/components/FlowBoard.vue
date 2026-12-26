@@ -118,7 +118,7 @@ const mainInfo = computed(() =>
   resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
 );
 const mainNodeLabel = computed(() =>
-  mainInfo.value.isVirtual ? `⚡ ${mainInfo.value.label}` : (props.currentNode?.name || '当前主节点')
+  mainInfo.value.isVirtual ? `⚡ ${mainInfo.value.label}` : (props.currentNode?.name || '主节点待选')
 );
 const emptyRulesText = computed(() => {
   if (isOnDemand.value && hasKernel.value) return '尚未添加按需规则 · 可添加需要代理或屏蔽的域名/IP';
@@ -198,7 +198,7 @@ const proxyDestination = computed(() => {
   }
   const sub = mainInfo.value.isVirtual
     ? `主节点 · ⚡ ${mainInfo.value.label}`
-    : (props.currentNode?.name ? '主节点 · ' + props.currentNode.name : '当前主节点');
+    : (props.currentNode?.name ? '主节点 · ' + props.currentNode.name : '主节点待选');
   if (props.mainMode === 7) {
     return { label: '固定主节点 (:3335)', sub, desc: '跳过设备分流规则' };
   }
@@ -267,10 +267,17 @@ const xrayOutboundByKey = computed(() => {
 
 const defaultOutboundLabel = computed(() => {
   const r = resolveNodeTarget(props.defaultTarget, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
-  if (r.kind === 'main') return r.isVirtualMain ? `主节点 · ⚡ ${r.label}` : `主节点 · ${r.label}`;
+  if (r.kind === 'main') {
+    if (r.isVirtualMain) return `主节点 · ⚡ ${r.label}`;
+    return props.currentNode?.id ? `主节点 · ${r.label}` : '主节点待选';
+  }
   if (r.kind === 'group') return `⚡ ${r.label}`;
   return r.label;
 });
+
+function isAwaitingMainOutbound(ob) {
+  return Boolean(ob && ob.kind === 'main' && !ob.isVirtualMain && !props.currentNode?.id);
+}
 
 function getGroupLiveSummary(ob) {
   if (ob.kind !== 'group' && !ob.isVirtualMain) return null;
@@ -337,7 +344,10 @@ function getOutboundStat(ob) {
 
 function getRuleOutboundLabel(rule) {
   const r = resolveNodeTarget(rule.target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
-  if (r.kind === 'main') return r.isVirtualMain ? `主 · ⚡ ${r.label}` : `主 · ${r.label}`;
+  if (r.kind === 'main') {
+    if (r.isVirtualMain) return `主 · ⚡ ${r.label}`;
+    return props.currentNode?.id ? `主 · ${r.label}` : '主节点待选';
+  }
   if (r.kind === 'group') return `⚡ ${r.label}`;
   return r.label;
 }
@@ -1549,15 +1559,18 @@ watch(
               <span class="fss-anchor fss-anchor--left" :style="{ background: ob.color.stroke }" />
 
               <div class="fss-out-head" data-fss-grip>
-                <span class="fss-out-dot" :style="{ background: ob.color.stroke }" />
+                <span class="fss-out-dot" :style="{ background: isAwaitingMainOutbound(ob) ? '#f59e0b' : ob.color.stroke }" />
                 <span v-if="ob.kind === 'main'" class="fss-out-main-tag" title="动态跟随当前主节点">主</span>
                 <span v-if="ob.kind === 'group' || ob.isVirtualMain" class="fss-out-group-tag" :title="`虚拟节点 · ${ob.subLabel}`">虚</span>
-                <span class="fss-out-name" :title="ob.label">{{ ob.label }}</span>
+                <span class="fss-out-name" :title="isAwaitingMainOutbound(ob) ? '主节点待选' : ob.label">{{ isAwaitingMainOutbound(ob) ? '主节点待选' : ob.label }}</span>
                 <span v-if="ob.pausedOnly" class="fss-out-paused-tag" title="当前仅被已暂停规则引用">暂停引用</span>
-                <span class="fss-out-swap" :class="{ 'is-err': Boolean(ob.cfgErr) }" aria-hidden="true">{{ ob.cfgErr ? '更换' : '改出站' }}</span>
+                <span class="fss-out-swap" :class="{ 'is-err': Boolean(ob.cfgErr && !isAwaitingMainOutbound(ob)) }" aria-hidden="true">{{ ob.cfgErr && !isAwaitingMainOutbound(ob) ? '更换' : '改出站' }}</span>
               </div>
 
-              <div v-if="ob.kind === 'block'" class="fss-out-desc">
+              <div v-if="isAwaitingMainOutbound(ob)" class="fss-out-desc">
+                ⏳ 请在「帐号设置」或「节点管理」中选择主节点
+              </div>
+              <div v-else-if="ob.kind === 'block'" class="fss-out-desc">
                 ⊘ 经 Xray 核心直接阻断并丢弃
               </div>
               <div v-else-if="ob.kind === 'group' || ob.isVirtualMain" class="fss-out-subrow fss-out-group-meta">
@@ -1610,7 +1623,7 @@ watch(
                 >{{ formatLatency(ob.latency).text }}</span>
               </div>
 
-              <div v-if="ob.cfgErr" class="fss-out-err">
+              <div v-if="ob.cfgErr && !isAwaitingMainOutbound(ob)" class="fss-out-err">
                 <span :title="ob.cfgErr">⚠️ {{ ob.cfgErr }}</span>
                 <button v-if="ob.kind === 'node' && ob.resolvedNodeId" type="button" class="fss-link-btn" @click.stop="emit('open-node-editor', ob.resolvedNodeId)">去修复</button>
               </div>

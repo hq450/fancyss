@@ -2,6 +2,8 @@ import {
   DEFAULT_GROUP_PROBE,
   createNodeGroup,
   evaluateGroupMembers,
+  getGroupMemberCap,
+  isNodeEligibleForGroup,
   uid,
   validateCustomDomainLines,
   validateCustomIpLines,
@@ -385,25 +387,67 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
     const hasProvider = Array.isArray(raw.use) ? raw.use.length > 0 : Boolean(raw.use);
 
     const rawProxies = Array.isArray(raw.proxies) ? raw.proxies : [];
+    const cap = getGroupMemberCap(strategy, options.limits);
     const matchedMembers = [];
+    const seenIds = new Set();
     const unmatchedProxies = [];
     for (const pName of rawProxies) {
       const clean = String(pName || '').trim();
       if (!clean || PSEUDO_PROXIES.has(clean.toUpperCase()) || groupNames.has(clean)) continue;
       const found = nodeByName.get(clean);
       if (found) {
-        matchedMembers.push({
-          node_id: String(found.id),
-          identity: String(found.identity || ''),
-          label_snapshot: String(found.name || clean),
-        });
+        const nid = String(found.id);
+        if (!seenIds.has(nid) && matchedMembers.length < cap) {
+          seenIds.add(nid);
+          matchedMembers.push({
+            node_id: nid,
+            identity: String(found.identity || ''),
+            label_snapshot: String(found.name || clean),
+          });
+        }
       } else {
         unmatchedProxies.push(clean);
       }
     }
 
-    const isDynamic = Boolean(includeRegex || excludeRegex || includeAll || hasProvider || (!matchedMembers.length && rawProxies.length === 0));
-    if (unmatchedProxies.length > 0 && !isDynamic) {
+    const useFilter = Boolean(includeRegex || excludeRegex || includeAll || hasProvider || (!matchedMembers.length && rawProxies.length === 0));
+    let regexError = '';
+    if (useFilter) {
+      let incRe = null;
+      let excRe = null;
+      if (includeRegex) {
+        try {
+          incRe = new RegExp(includeRegex, 'i');
+        } catch (e) {
+          regexError = `包含正则语法错误：${e.message}`;
+        }
+      }
+      if (!regexError && excludeRegex) {
+        try {
+          excRe = new RegExp(excludeRegex, 'i');
+        } catch (e) {
+          regexError = `排除正则语法错误：${e.message}`;
+        }
+      }
+      if (!regexError) {
+        for (const n of existingNodes || []) {
+          if (matchedMembers.length >= cap) break;
+          const nid = String(n?.id || '');
+          if (!nid || seenIds.has(nid)) continue;
+          if (!isNodeEligibleForGroup(n, options.capabilities)) continue;
+          const nname = String(n.name || '');
+          if (incRe && !incRe.test(nname)) continue;
+          if (excRe && excRe.test(nname)) continue;
+          seenIds.add(nid);
+          matchedMembers.push({
+            node_id: nid,
+            identity: String(n.identity || ''),
+            label_snapshot: nname,
+          });
+        }
+      }
+    }
+    if (unmatchedProxies.length > 0 && !useFilter) {
       notes.push(`${unmatchedProxies.length} 个列表节点未在当前路由器目录中找到`);
     }
 
@@ -421,19 +465,9 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
     const group = createNodeGroup({
       id: uid('grp'),
       name: name.slice(0, 48),
-      enabled: true,
       strategy,
-      source_mode: isDynamic ? 'dynamic' : 'manual',
-      members: isDynamic ? [] : matchedMembers,
-      pinned_members: isDynamic ? matchedMembers : [],
+      members: matchedMembers,
       selected_member: strategy === 'manual' && matchedMembers.length ? matchedMembers[0] : null,
-      selector: {
-        groups: [],
-        include_regex: includeRegex,
-        exclude_regex: excludeRegex,
-        protocols: [],
-        max_members: options.limits?.maxGroupMembers || 12,
-      },
       probe: {
         url: probeUrl,
         interval_sec: intervalSec,
@@ -449,7 +483,7 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
       group,
       clashType,
       matchedCount: evalRes.validMembers.length,
-      regexError: evalRes.regexError || '',
+      regexError,
       notes,
     });
   }

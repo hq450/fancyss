@@ -143,6 +143,54 @@ sync_rev_from() (
 	exit 1
 )
 
+apply_manual_overrides() {
+	local core_file="${1:-core.json}" bal="" tgt="" rows=""
+	[ -s "$core_file" ] || return 0
+	rows=$(jq -r '(.manualOverrides // [])[] | select((.balancerTag // "") != "" and (.targetTag // "") != "") | [.balancerTag, .targetTag] | @tsv' "$core_file" 2>/dev/null) || return 1
+	[ -n "$rows" ] || return 0
+	[ -x "$bins/xapi-tool" ] || return 1
+	while IFS=$(printf '\t') read -r bal tgt; do
+		[ -n "$bal" ] && [ -n "$tgt" ] || continue
+		"$bins/xapi-tool" routing-override-balancer-target --balancer-tag "$bal" --target "$tgt" --server 127.0.0.1:10085 >/dev/null || return 1
+	done <<-EOF
+	$rows
+	EOF
+}
+
+sync_manual_from() (
+	local src="$1" gid="$2" tgt="$3" slot_dir="${4:-$active}" key="${id%?}${4:-$active}"
+	[ -n "$slot_dir" ] && [ -n "$gid" ] && [ -n "$tgt" ] &&
+		private_dir "$root/$slot_dir" && cd "$root/$slot_dir" || exit 1
+	[ "$(cat owner)" = "$key" ] && [ "$(cat ingress)" = "$iface $addr" ] &&
+		md5sum -c files.md5 >/dev/null || exit 1
+	[ -s core.json ] && [ -s xray.json ] || exit 1
+	jq -e --arg gid "$gid" '
+		.mode == "xray" and
+		any((.manualOverrides // [])[]; .groupId == $gid and .balancerTag == ("bal_" + $gid))
+	' core.json >/dev/null &&
+	jq -e --arg btag "bal_$gid" --arg sel "=$tgt" '
+		any((.routing.balancers // [])[]; .tag == $btag and ((.selector // []) | index($sel) != null))
+	' xray.json >/dev/null || exit 1
+	jq -e --slurpfile current snapshot --arg gid "$gid" '
+		def strip_sel($g): .profiles.node_groups |= ((. // []) | map(if .id == $g then del(.selected_member) else . end));
+		(.snapshot | strip_sel($gid)) == ($current[0] | strip_sel($gid))
+	' "$src" >/dev/null || exit 1
+	if jq -ce .snapshot "$src" >snapshot.next &&
+		jq -ce --arg gid "$gid" --arg tgt "$tgt" '
+			.manualOverrides |= ((. // []) | map(if .groupId == $gid then .targetTag = $tgt else . end))
+		' core.json >core.json.next &&
+		mv snapshot.next snapshot &&
+		mv core.json.next core.json &&
+		slot_md5_manifest >files.next &&
+		mv files.next files.md5 &&
+		cp snapshot "$root/request.json.next" &&
+		mv "$root/request.json.next" "$root/request.json"; then
+		exit 0
+	fi
+	rm -f snapshot.next core.json.next files.next "$root/request.json.next"
+	exit 1
+)
+
 owned() {
 	local pid ticks binary="$2" cfg="$3"
 	regular "$1" && read -r pid ticks <"$1" || return 1
@@ -1337,6 +1385,7 @@ launch() (
 			fi
 			exit 1
 		fi
+		apply_manual_overrides "$PWD/core.json" || exit 1
 	fi
 	for family in 4 6;do
 		[ -f "v$family.sets" ] || continue
@@ -1767,6 +1816,12 @@ sync-rev)
 	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
 	[ -n "$addr" ] && [ -n "$active" ] && [ ! -f "$root/change/prepared" ] || exit 1
 	sync_rev_from "$source_file" "$active"
+	exit $? ;;
+sync-manual)
+	[ -d "/sys/class/net/$iface/bridge" ] && regular "$source_file" || exit 1
+	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+	[ -n "$addr" ] && [ -n "$active" ] && [ ! -f "$root/change/prepared" ] || exit 1
+	sync_manual_from "$source_file" "$4" "$5" "$active"
 	exit $? ;;
 dns-cache)
 	[ -d "/sys/class/net/$iface/bridge" ] || exit 1

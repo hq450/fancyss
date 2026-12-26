@@ -147,13 +147,13 @@ const fallbackShortLabel = computed(() => {
       const grp = (props.nodeGroups || []).find((g) => g.id === props.mainTarget.group_id);
       return `主·⚡${grp?.name || props.mainTarget.label_snapshot || '虚拟节点'}`;
     }
-    return '主节点';
+    return props.currentNode?.id ? '主节点' : '主节点待选';
   }
   if (isOnDemand.value) return '直连';
   const r = resolveNodeTarget(props.card.default_target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
   if (r.kind === 'direct') return '直连';
   if (r.kind === 'block') return '屏蔽';
-  if (r.kind === 'main') return r.isVirtualMain ? `主·⚡${r.label}` : '主节点';
+  if (r.kind === 'main') return r.isVirtualMain ? `主·⚡${r.label}` : (props.currentNode?.id ? '主节点' : '主节点待选');
   if (r.kind === 'group') return `⚡ ${r.label}`;
   const clean = String(r.label || '').replace(/^[\u{1F1E6}-\u{1F1FF}\u{1F6E1}\u{FE0F}\s]+/gu, '').trim();
   return clean || '节点';

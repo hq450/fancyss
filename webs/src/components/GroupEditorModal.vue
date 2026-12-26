@@ -4,7 +4,9 @@ import HintLabel from './HintLabel.vue';
 import FssIcon from './FssIcon.vue';
 import {
   DEFAULT_GROUP_PROBE,
+  GROUP_CONNECTIVITY_URL_OPTIONS,
   GROUP_FALLBACK_MODES,
+  GROUP_PROBE_URL_OPTIONS,
   GROUP_PROTOCOL_OPTIONS,
   GROUP_STRATEGIES,
   createNodeGroup,
@@ -23,7 +25,9 @@ import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 const props = defineProps({
   open: { type: Boolean, default: false },
   editGroup: { type: Object, default: null },
+  existingGroups: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
+  nodeSections: { type: Array, default: () => [] },
   currentNode: { type: Object, default: null },
   capabilities: { type: Object, default: null },
   limits: { type: Object, default: null },
@@ -38,23 +42,22 @@ useModalA11y(() => props.open, modalRef, () => emit('close'));
 
 const step = ref(1);
 const form = ref(createNodeGroup());
+const autoNamed = ref(false);
 const fallbackTargetKey = ref('main');
 const selectedMemberId = ref('');
-const nodeSearch = ref('');
+// Ephemeral one-shot Step 2 filter controls (never saved into the virtual node profile)
 const groupFilter = ref('');
-const pinSearch = ref('');
-const showPinnedBox = ref(false);
+const protoFilter = ref('');
+const includeRegex = ref('');
 const errorMsg = ref('');
 
 const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   fallbackWidth: 740,
   matchViewportWidth: true,
-  verticalAnchor: 'top',
-  topOffset: 20,
-  maxTopRatio: 0.10,
+  verticalAnchor: 'center',
   maxHeightRatio: 0.88,
   fixedHeight: 620,
-  watchSources: () => `${step.value}:${form.value.source_mode}`,
+  watchSources: () => step.value,
 });
 
 const isEdit = computed(() => Boolean(props.editGroup?.id));
@@ -69,93 +72,182 @@ const REGION_PRESETS = [
   { label: '港台新日', pattern: '香港|台湾|新加坡|日本|HK|TW|SG|JP' },
 ];
 
-const EXCLUDE_PRESETS = [
-  { label: '排除到期/流量/官网', pattern: '剩余|到期|过期|套餐|官网|网址|重置|Traffic|Expire' },
-  { label: '排除高倍率/测试', pattern: '倍率|[2-9]x|10x|测试|Test|维护|失效' },
-];
-
-const PROBE_URL_PRESETS = [
-  { label: 'Google Gstatic 204（默认·明文）', url: 'http://www.gstatic.com/generate_204' },
-  { label: 'Google 204（明文）', url: 'http://www.google.com/generate_204' },
-  { label: 'Cloudflare 204（明文）', url: 'http://cp.cloudflare.com/generate_204' },
-  { label: 'Google 204（HTTPS）', url: 'https://www.gstatic.com/generate_204' },
-];
-
-const subscriptionGroups = computed(() => {
-  const set = new Set();
-  for (const n of props.nodes || []) {
-    if (n.group) set.add(String(n.group));
+// Unified node list ordered by host sections (本地节点 first, then each airport
+// subscription using the user's configured airport alias). Merges full catalog
+// metadata from props.nodes with props.nodeSections so all router nodes remain
+// selectable even if background catalog hydration is still in flight.
+const mergedNodes = computed(() => {
+  const sections = Array.isArray(props.nodeSections) ? props.nodeSections : [];
+  const catalogList = Array.isArray(props.nodes) ? props.nodes : [];
+  if (!sections.length) {
+    return catalogList.map((n) => {
+      const g = String(n.group || '').trim();
+      return {
+        ...n,
+        sourceKey: g || '__local__',
+        sourceLabel: g || '本地节点',
+        isSubscribeSource: Boolean(g),
+      };
+    });
   }
-  return [...set];
+  const byId = new Map(catalogList.map((n) => [String(n.id), n]));
+  const out = [];
+  const seen = new Set();
+  for (const sec of sections) {
+    const isSub = Boolean(sec.isSubscribe);
+    const sourceKey = isSub ? String(sec.key || `sub:${sec.label || ''}`) : '__local__';
+    const sourceLabel = isSub ? String(sec.label || '订阅节点') : '本地节点';
+    for (const hn of sec.nodes || []) {
+      const nid = String(hn.id || '');
+      if (!nid || seen.has(nid)) continue;
+      seen.add(nid);
+      const cat = byId.get(nid);
+      out.push(
+        cat
+          ? {
+              ...cat,
+              latency: cat.latency || hn.latency || '',
+              sourceKey,
+              sourceLabel,
+              isSubscribeSource: isSub,
+            }
+          : {
+              id: nid,
+              identity: String(hn.identity || ''),
+              name: String(hn.name || `节点 #${nid}`),
+              type: Number(hn.type),
+              typeName: String(hn.typeLabel || ''),
+              group: sourceLabel,
+              ss_obfs: String(hn.ss_obfs || ''),
+              shuntSupported: hn.shuntSupported !== false,
+              cfgErr: hn.cfgErr || null,
+              latency: hn.latency || '',
+              sourceKey,
+              sourceLabel,
+              isSubscribeSource: isSub,
+            }
+      );
+    }
+  }
+  for (const n of catalogList) {
+    const nid = String(n.id || '');
+    if (!nid || seen.has(nid)) continue;
+    seen.add(nid);
+    const g = String(n.group || '').trim();
+    out.push({
+      ...n,
+      sourceKey: g || '__local__',
+      sourceLabel: g || '本地节点',
+      isSubscribeSource: Boolean(g),
+    });
+  }
+  return out;
+});
+
+const sourceGroupOptions = computed(() => {
+  const counts = new Map();
+  const labels = new Map();
+  const order = [];
+  let localCount = 0;
+  for (const n of mergedNodes.value) {
+    if (n.sourceKey === '__local__') {
+      localCount += 1;
+    } else {
+      if (!counts.has(n.sourceKey)) {
+        counts.set(n.sourceKey, 0);
+        labels.set(n.sourceKey, n.sourceLabel);
+        order.push(n.sourceKey);
+      }
+      counts.set(n.sourceKey, counts.get(n.sourceKey) + 1);
+    }
+  }
+  const out = order.map((k) => ({ value: k, label: labels.get(k), count: counts.get(k) }));
+  if (localCount > 0) out.unshift({ value: '__local__', label: '本地节点', count: localCount });
+  return out;
 });
 
 const eligibleNodes = computed(() =>
-  (props.nodes || []).map((n) => ({
+  mergedNodes.value.map((n) => ({
     ...n,
     eligible: isNodeEligibleForGroup(n, props.capabilities),
-    problem: isNodeEligibleForGroup(n, props.capabilities) ? '' : (fixedNodeProblem(n) || '暂不支持加入分组'),
+    problem: isNodeEligibleForGroup(n, props.capabilities) ? '' : (fixedNodeProblem(n) || '暂不支持加入虚拟节点'),
     protoKey: nodeProtocolKey(n),
   }))
 );
 
-const filteredManualNodes = computed(() => {
-  const q = nodeSearch.value.trim().toLowerCase();
-  const g = groupFilter.value;
+const availableProtoOptions = computed(() => {
+  const present = new Set(eligibleNodes.value.map((n) => n.protoKey));
+  return GROUP_PROTOCOL_OPTIONS.filter((po) => present.has(po.value));
+});
+
+const includeRegexState = computed(() => {
+  const raw = includeRegex.value.trim();
+  if (!raw) return { re: null, error: '' };
+  try {
+    return { re: new RegExp(raw, 'i'), error: '' };
+  } catch (e) {
+    return { re: null, error: `正则语法错误：${e.message}` };
+  }
+});
+
+const hasActiveFilter = computed(() => Boolean(groupFilter.value || protoFilter.value || includeRegex.value.trim()));
+
+const filteredNodes = computed(() => {
+  if (includeRegexState.value.error) return [];
+  const gf = groupFilter.value;
+  const pf = protoFilter.value;
+  const re = includeRegexState.value.re;
   return eligibleNodes.value.filter((n) => {
-    if (g && (n.group || '') !== g) return false;
-    if (!q) return true;
-    return (
-      String(n.name || '').toLowerCase().includes(q) ||
-      String(n.group || '').toLowerCase().includes(q) ||
-      String(n.typeName || '').toLowerCase().includes(q) ||
-      String(n.id || '').includes(q)
-    );
+    if (gf && n.sourceKey !== gf) return false;
+    if (pf && n.protoKey !== pf) return false;
+    if (re && !re.test(String(n.name || ''))) return false;
+    return true;
   });
 });
 
-const filteredPinNodes = computed(() => {
-  const q = pinSearch.value.trim().toLowerCase();
-  return eligibleNodes.value.filter((n) => {
-    if (!n.eligible) return false;
-    if (!q) return true;
-    return String(n.name || '').toLowerCase().includes(q) || String(n.group || '').toLowerCase().includes(q);
-  }).slice(0, 30);
-});
+const selectedMemberIds = computed(() => new Set((form.value.members || []).map((m) => String(m.node_id || ''))));
 
-const selectedManualIds = computed(() => new Set((form.value.members || []).map((m) => String(m.node_id || ''))));
-const selectedPinIds = computed(() => new Set((form.value.pinned_members || []).map((m) => String(m.node_id || ''))));
+const filteredEligibleAddList = computed(() =>
+  filteredNodes.value.filter((n) => n.eligible && !selectedMemberIds.value.has(String(n.id)))
+);
 
 const livePreview = computed(() =>
-  evaluateGroupMembers(form.value, props.nodes, {
+  evaluateGroupMembers(form.value, mergedNodes.value, {
     capabilities: props.capabilities,
     limits: props.limits || undefined,
   })
 );
 
 const isManualStrategy = computed(() => form.value.strategy === 'manual');
+const isLeastLoadStrategy = computed(() => form.value.strategy === 'least_load');
 const strategyInfo = computed(() => getGroupStrategyInfo(form.value.strategy));
+const isCustomProbeUrl = computed(() =>
+  Boolean(form.value.probe?.url && !GROUP_PROBE_URL_OPTIONS.some((o) => o.value === form.value.probe.url))
+);
+const isCustomConnectivityUrl = computed(() =>
+  Boolean(form.value.probe?.connectivity && !GROUP_CONNECTIVITY_URL_OPTIONS.some((o) => o.value === form.value.probe.connectivity))
+);
 
 watch(
   () => [props.open, props.editGroup],
   () => {
     if (!props.open) return;
     errorMsg.value = '';
-    nodeSearch.value = '';
+    autoNamed.value = false;
     groupFilter.value = '';
-    pinSearch.value = '';
+    protoFilter.value = '';
+    includeRegex.value = '';
     step.value = 1;
     const base = props.editGroup
       ? createNodeGroup(JSON.parse(JSON.stringify(props.editGroup)))
       : createNodeGroup({
           name: '',
-          strategy: 'failover',
-          source_mode: 'manual',
-          selector: { groups: [], include_regex: '', exclude_regex: '剩余|到期|官网|测试', protocols: [], max_members: Math.min(32, getGroupMemberCap('failover', props.limits)) },
+          strategy: 'least_load',
+          members: [],
           probe: { ...DEFAULT_GROUP_PROBE },
           fallback_mode: 'first_member',
         });
     form.value = base;
-    showPinnedBox.value = (base.pinned_members || []).length > 0;
     selectedMemberId.value = String(base.selected_member?.node_id || base.members?.[0]?.node_id || '');
     fallbackTargetKey.value = base.fallback_mode === 'node' && base.fallback_target
       ? targetToKey(base.fallback_target)
@@ -164,19 +256,48 @@ watch(
   { immediate: true }
 );
 
-watch(form, () => { errorMsg.value = ''; }, { deep: true });
+function generateDefaultGroupName(strategy) {
+  const base = getGroupStrategyInfo(strategy).label || '综合优选';
+  const curId = isEdit.value ? String(form.value.id || '') : '';
+  const used = new Set(
+    (props.existingGroups || [])
+      .filter((g) => g && (!curId || String(g.id || '') !== curId))
+      .map((g) => String(g.name || '').trim())
+      .filter(Boolean)
+  );
+  if (!used.has(base)) return base;
+  let seq = 2;
+  while (used.has(`${base}-${seq}`)) seq += 1;
+  return `${base}-${seq}`;
+}
+
+function ensureDefaultGroupName() {
+  if (String(form.value.name || '').trim()) return;
+  form.value.name = generateDefaultGroupName(form.value.strategy);
+  autoNamed.value = true;
+}
+
 watch(
   () => form.value.strategy,
-  () => {
-    const cap = maxMembersCap.value;
-    if (form.value.selector && Number(form.value.selector.max_members || 0) > cap) {
-      form.value.selector.max_members = cap;
+  (nextStrategy) => {
+    if (autoNamed.value) {
+      form.value.name = generateDefaultGroupName(nextStrategy);
+    }
+    if (form.value.members.length > maxMembersCap.value) {
+      errorMsg.value = `当前已选 ${form.value.members.length} 个成员，超出「${strategyInfo.value.label}」成员上限（最多 ${maxMembersCap.value} 个），请在第二步移出多余成员。`;
+    } else {
+      errorMsg.value = '';
     }
   }
 );
 
-function toggleManualNode(n) {
+function selectStrategy(val) {
+  form.value.strategy = val;
+}
+
+function toggleMemberNode(n) {
   if (!n.eligible) return;
+  errorMsg.value = '';
   const list = form.value.members;
   const idx = list.findIndex((m) => String(m.node_id) === String(n.id));
   if (idx >= 0) {
@@ -186,7 +307,7 @@ function toggleManualNode(n) {
   if (list.length >= maxMembersCap.value) {
     errorMsg.value = form.value.strategy === 'round_robin'
       ? `负载均衡虚拟节点最多包含 ${maxMembersCap.value} 个成员节点（单出口策略最高支持 ${Number(props.limits?.maxGroupMembers || 128)} 个）`
-      : `单个虚拟节点最多包含 ${maxMembersCap.value} 个成员节点`;
+      : `当前策略最多包含 ${maxMembersCap.value} 个成员节点`;
     return;
   }
   list.push({
@@ -196,7 +317,54 @@ function toggleManualNode(n) {
   });
 }
 
-function moveManualMember(idx, delta) {
+function selectAllFiltered() {
+  errorMsg.value = '';
+  const candidates = filteredEligibleAddList.value;
+  if (!candidates.length) return;
+  const cap = maxMembersCap.value;
+  const remain = Math.max(0, cap - form.value.members.length);
+  if (remain <= 0) {
+    errorMsg.value = `已达到「${strategyInfo.value.label}」成员上限（最多 ${cap} 个），无法继续添加。`;
+    return;
+  }
+  const toAdd = candidates.slice(0, remain);
+  for (const n of toAdd) {
+    form.value.members.push({
+      node_id: String(n.id),
+      identity: String(n.identity || ''),
+      label_snapshot: String(n.name || ''),
+    });
+  }
+  if (candidates.length > remain) {
+    const skipped = candidates.length - remain;
+    errorMsg.value = `已添加 ${toAdd.length} 个节点，达到「${strategyInfo.value.label}」上限（最多 ${cap} 个），其余 ${skipped} 个匹配节点未加入。`;
+  }
+}
+
+function clearAllMembers() {
+  errorMsg.value = '';
+  form.value.members.splice(0, form.value.members.length);
+}
+
+function resetFilters() {
+  groupFilter.value = '';
+  protoFilter.value = '';
+  includeRegex.value = '';
+}
+
+function applyRegionPreset(p) {
+  if (includeRegex.value === p.pattern) {
+    includeRegex.value = '';
+    return;
+  }
+  includeRegex.value = p.pattern;
+  if (!form.value.name) {
+    form.value.name = `${p.label}${strategyInfo.value.shortLabel}`;
+  }
+}
+
+function moveMember(idx, delta) {
+  errorMsg.value = '';
   const list = form.value.members;
   const target = idx + delta;
   if (target < 0 || target >= list.length) return;
@@ -204,82 +372,48 @@ function moveManualMember(idx, delta) {
   list.splice(target, 0, item);
 }
 
-function removeManualMember(idx) {
+function removeMember(idx) {
+  errorMsg.value = '';
   form.value.members.splice(idx, 1);
 }
 
-function togglePinNode(n) {
-  const list = form.value.pinned_members;
-  const idx = list.findIndex((m) => String(m.node_id) === String(n.id));
-  if (idx >= 0) {
-    list.splice(idx, 1);
-    return;
-  }
-  if (list.length >= maxMembersCap.value) return;
-  list.push({
-    node_id: String(n.id),
-    identity: String(n.identity || ''),
-    label_snapshot: String(n.name || ''),
-  });
-}
-
-function toggleSelectorGroup(grpName) {
-  const arr = form.value.selector.groups;
-  const idx = arr.indexOf(grpName);
-  if (idx >= 0) arr.splice(idx, 1);
-  else arr.push(grpName);
-}
-
-function toggleSelectorProto(proto) {
-  const arr = form.value.selector.protocols;
-  const idx = arr.indexOf(proto);
-  if (idx >= 0) arr.splice(idx, 1);
-  else arr.push(proto);
-}
-
-function applyRegionPreset(p) {
-  form.value.selector.include_regex = p.pattern;
-  if (!form.value.name) {
-    form.value.name = `${p.label}${strategyInfo.value.shortLabel}`;
-  }
-}
-
-function appendExcludePreset(p) {
-  const cur = String(form.value.selector.exclude_regex || '').trim();
-  if (!cur) form.value.selector.exclude_regex = p.pattern;
-  else if (!cur.includes(p.pattern)) form.value.selector.exclude_regex = `${cur}|${p.pattern}`;
-}
-
 function memberDisplayName(m) {
-  const found = (props.nodes || []).find((n) => String(n.id) === String(m.node_id) || (m.identity && n.identity === m.identity));
+  const found = mergedNodes.value.find((n) => String(n.id) === String(m.node_id) || (m.identity && n.identity === m.identity));
   return found?.name || m.label_snapshot || `节点 #${m.node_id || '?'}`;
 }
 
 function validateStep(s) {
   if (s === 1) {
-    if (!String(form.value.name || '').trim()) return '请填写虚拟节点名称（如：香港优选 / 美国 AI 手选）';
+    ensureDefaultGroupName();
     return '';
   }
   if (s === 2) {
-    if (form.value.source_mode === 'manual') {
-      if (!form.value.members.length) return '请至少选择 1 个成员节点（容灾或优选建议选择 2 个以上）';
-      if (!livePreview.value.validMembers.length) return '当前已选节点均不可用，请调整成员节点';
-    } else {
-      if (livePreview.value.regexError) return livePreview.value.regexError;
-      if (!livePreview.value.validMembers.length) return '当前筛选条件未命中任何可用节点，请放宽条件或添加置顶节点';
+    if (!form.value.members.length) return '请至少选择 1 个成员节点（容灾或优选建议选择 2 个以上）';
+    if (form.value.members.length > maxMembersCap.value) {
+      return `当前已选 ${form.value.members.length} 个成员，超出「${strategyInfo.value.label}」成员上限（最多 ${maxMembersCap.value} 个），请移出多余成员`;
     }
+    if (!livePreview.value.validMembers.length) return '当前已选节点均不可用，请调整成员节点';
     return '';
   }
-  if (!isManualStrategy.value) {
-    const p = form.value.probe;
-    if (!String(p.url || '').trim()) return '请填写健康探活 URL';
-    if (Number(p.interval_sec) < 15 || Number(p.interval_sec) > 600) return '探测间隔须在 15–600 秒之间';
-    if (Number(p.timeout_ms) < 500 || Number(p.timeout_ms) > 15000) return '探测超时须在 500–15000 毫秒之间';
-    if (Number(p.sampling) < 1 || Number(p.sampling) > 10) return '采样窗口须在 1–10 之间';
-    if (form.value.fallback_mode === 'node') {
-      const t = keyToTarget(fallbackTargetKey.value, props.nodes);
-      if (t.kind !== 'node' || !t.node_id) return '请选择一个有效的回退备用节点';
+  const p = form.value.probe;
+  if (!String(p.url || '').trim()) return '请选择健康探活 URL';
+  if (p.connectivity && !/^https?:\/\//.test(String(p.connectivity).trim())) return '断网预检 URL 须以 http:// 或 https:// 开头';
+  if (Number(p.interval_sec) < 15 || Number(p.interval_sec) > 600) return '探测间隔须在 15–600 秒之间';
+  if (Number(p.timeout_ms) < 500 || Number(p.timeout_ms) > 15000) return '探测超时须在 500–15000 毫秒之间';
+  if (Number(p.sampling) < 1 || Number(p.sampling) > 10) return '采样窗口须在 1–10 之间';
+  if (isLeastLoadStrategy.value) {
+    const maxRtt = Number(p.max_rtt_ms);
+    if (!Number.isInteger(maxRtt) || (maxRtt !== 0 && (maxRtt < 100 || maxRtt > 15000))) {
+      return '最大延迟门槛须为 0（不限制）或 100–15000 毫秒的整数';
     }
+    const tol = Number(p.tolerance_pct);
+    if (!Number.isInteger(tol) || tol < 0 || tol > 100) {
+      return '最大失败容忍度须在 0–100% 之间';
+    }
+  }
+  if (!isManualStrategy.value && form.value.fallback_mode === 'node') {
+    const t = keyToTarget(fallbackTargetKey.value, mergedNodes.value);
+    if (t.kind !== 'node' || !t.node_id) return '请选择一个有效的回退备用节点';
   }
   return '';
 }
@@ -294,6 +428,12 @@ function goStep(target) {
         step.value = s;
         return;
       }
+    }
+  }
+  if (target === 3 && isManualStrategy.value) {
+    const valid = livePreview.value.validMembers || [];
+    if (valid.length && !valid.some((m) => String(m.nodeId) === String(selectedMemberId.value))) {
+      selectedMemberId.value = String(valid[0].nodeId);
     }
   }
   step.value = target;
@@ -323,10 +463,9 @@ function submit() {
   }
   const payload = createNodeGroup({
     ...form.value,
-    enabled: true,
     name: String(form.value.name || '').trim(),
     selected_member: selectedMember,
-    fallback_target: form.value.fallback_mode === 'node' ? keyToTarget(fallbackTargetKey.value, props.nodes) : null,
+    fallback_target: form.value.fallback_mode === 'node' ? keyToTarget(fallbackTargetKey.value, mergedNodes.value) : null,
   });
   emit('save', payload);
 }
@@ -336,515 +475,471 @@ function submit() {
   <Teleport to="body">
     <div v-if="open" class="fss-modal-portal" :data-fss-skin="skin">
       <div class="fss-modal-mask" @click.self="emit('close')">
-    <div
-      ref="modalRef"
-      class="fss-modal fss-ge-modal"
-      :style="modalStyle"
-      role="dialog"
-      aria-modal="true"
-      :aria-label="isEdit ? '编辑虚拟节点' : '新建虚拟节点'"
-      tabindex="-1"
-    >
-      <div class="fss-modal-head">
-        <span class="fss-head-row">
-          <FssIcon name="layers" size="md" />
-          <span>{{ isEdit ? `编辑虚拟节点 · ${form.name || form.id}` : '新建虚拟节点' }}</span>
-        </span>
-        <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="emit('close')">
-          <FssIcon name="x" size="sm" />
-        </button>
-      </div>
-
-      <div class="fss-stepper" role="tablist" aria-label="虚拟节点配置步骤">
-        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 1, done: step > 1 }" @click="goStep(1)">
-          <span class="fss-step-num">1</span>
-          <span>名称与调度策略</span>
-        </button>
-        <span class="fss-step-arr">›</span>
-        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 2, done: step > 2 }" @click="goStep(2)">
-          <span class="fss-step-num">2</span>
-          <span>成员选择与筛选</span>
-        </button>
-        <span class="fss-step-arr">›</span>
-        <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 3 }" @click="goStep(3)">
-          <span class="fss-step-num">3</span>
-          <span>{{ isManualStrategy ? '默认出口与确认' : '探活与全挂兜底' }}</span>
-        </button>
-      </div>
-
-      <div class="fss-modal-body">
-        <!-- STEP 1: Form-B KV Rows + Strategy Grid -->
-        <template v-if="step === 1">
-          <div class="fss-kv-band">
-            <span class="fss-kv-band-left">基本信息</span>
+        <div
+          ref="modalRef"
+          class="fss-modal fss-ge-modal"
+          :style="modalStyle"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="isEdit ? '编辑虚拟节点' : '新建虚拟节点'"
+          tabindex="-1"
+        >
+          <div class="fss-modal-head">
+            <span class="fss-head-row">
+              <FssIcon name="layers" size="md" />
+              <span>{{ isEdit ? `编辑虚拟节点 · ${form.name || form.id}` : '新建虚拟节点' }}</span>
+            </span>
+            <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="emit('close')">
+              <FssIcon name="x" size="sm" />
+            </button>
           </div>
 
-          <div class="fss-kv-row">
-            <div class="fss-kv-key">虚拟节点名称</div>
-            <div class="fss-kv-val">
-              <input
-                v-model="form.name"
-                class="fss-input fss-ctrl-full"
-                placeholder="如：香港优选 / 美国 AI 手选 / 主备容灾"
-                maxlength="48"
-                autocomplete="off"
-                data-1p-ignore="true"
-                data-lpignore="true"
-                data-bwignore="true"
-              />
-            </div>
+          <div class="fss-stepper" role="tablist" aria-label="虚拟节点配置步骤">
+            <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 1, done: step > 1 }" @click="goStep(1)">
+              <span class="fss-step-num">{{ step > 1 ? '✓' : '1' }}</span>
+              <span class="fss-step-text">名称与调度策略</span>
+            </button>
+            <span class="fss-step-line" :class="{ 'is-done': step > 1 }" aria-hidden="true" />
+            <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 2, done: step > 2 }" @click="goStep(2)">
+              <span class="fss-step-num">{{ step > 2 ? '✓' : '2' }}</span>
+              <span class="fss-step-text">成员选择与筛选</span>
+            </button>
+            <span class="fss-step-line" :class="{ 'is-done': step > 2 }" aria-hidden="true" />
+            <button type="button" class="fss-step-tab" :class="{ 'is-active': step === 3 }" @click="goStep(3)">
+              <span class="fss-step-num">3</span>
+              <span class="fss-step-text">{{ isManualStrategy ? '默认出口与探活' : '探活与全挂兜底' }}</span>
+            </button>
           </div>
 
-          <div class="fss-kv-band">
-            <span class="fss-kv-band-left"><HintLabel text="调度策略" hint-key="node_group_strategy" /></span>
-          </div>
+          <div class="fss-modal-body" :class="{ 'is-step2': step === 2 }">
+            <!-- STEP 1: Name & Strategy Grid -->
+            <template v-if="step === 1">
+              <div class="fss-kv-band">
+                <span class="fss-kv-band-left">基本信息</span>
+              </div>
 
-          <div class="fss-ge-pad">
-            <div class="fss-strat-grid" role="radiogroup" aria-label="虚拟节点调度策略">
-              <div
-                v-for="s in GROUP_STRATEGIES"
-                :key="s.value"
-                role="radio"
-                :aria-checked="form.strategy === s.value"
-                tabindex="0"
-                class="fss-strat-card"
-                :class="{ 'is-active': form.strategy === s.value }"
-                @click="form.strategy = s.value"
-                @keydown.enter.prevent="form.strategy = s.value"
-                @keydown.space.prevent="form.strategy = s.value"
-              >
-                <div class="fss-strat-top">
-                  <div class="fss-strat-title-wrap">
-                    <strong>{{ s.label }}</strong>
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">虚拟节点名称</div>
+                <div class="fss-kv-val">
+                  <input
+                    v-model="form.name"
+                    class="fss-input fss-ctrl-full"
+                    placeholder="留空将自动以策略命名（如：综合优选），也可自定义"
+                    maxlength="48"
+                    autocomplete="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    @input="autoNamed = false; errorMsg = ''"
+                  />
+                </div>
+              </div>
+
+              <div class="fss-kv-band">
+                <span class="fss-kv-band-left"><HintLabel text="调度策略" hint-key="node_group_strategy" /></span>
+              </div>
+
+              <div class="fss-ge-pad">
+                <div class="fss-strat-grid" role="radiogroup" aria-label="虚拟节点调度策略">
+                  <div
+                    v-for="s in GROUP_STRATEGIES"
+                    :key="s.value"
+                    role="radio"
+                    :aria-checked="form.strategy === s.value"
+                    tabindex="0"
+                    class="fss-strat-card"
+                    :class="{ 'is-active': form.strategy === s.value }"
+                    @click="selectStrategy(s.value)"
+                    @keydown.enter.prevent="selectStrategy(s.value)"
+                    @keydown.space.prevent="selectStrategy(s.value)"
+                  >
+                    <div class="fss-strat-top">
+                      <div class="fss-strat-title-wrap">
+                        <strong>{{ s.label }}</strong>
+                        <HintLabel
+                          text=""
+                          :hint-key="`vnode_strategy_${s.value}`"
+                          :title="`查看「${s.label}」策略详细说明`"
+                        />
+                      </div>
+                      <span class="fss-badge" :class="form.strategy === s.value ? 'fss-badge--purple' : 'fss-badge--muted'">{{ s.badge }}</span>
+                    </div>
+                    <p class="fss-strat-desc">{{ s.desc }}</p>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- STEP 2: Unified Member Picker with Ephemeral Source / Protocol / Include Regex Filters -->
+            <div v-else-if="step === 2" class="fss-ge-step2">
+              <div class="fss-filter-panel">
+                <div class="fss-filter-row">
+                  <select
+                    v-if="sourceGroupOptions.length"
+                    v-model="groupFilter"
+                    class="fss-select fss-filter-src"
+                    aria-label="按节点来源筛选"
+                  >
+                    <option value="">全部来源 ({{ mergedNodes.length }})</option>
+                    <option v-for="g in sourceGroupOptions" :key="g.value" :value="g.value">{{ g.label }} ({{ g.count }})</option>
+                  </select>
+                  <select
+                    v-if="availableProtoOptions.length"
+                    v-model="protoFilter"
+                    class="fss-select fss-filter-proto"
+                    aria-label="按协议筛选"
+                  >
+                    <option value="">全部协议</option>
+                    <option v-for="po in availableProtoOptions" :key="po.value" :value="po.value">{{ po.label }}</option>
+                  </select>
+                  <div class="fss-regex-wrap">
+                    <div class="fss-regex-field" :class="{ 'is-invalid': Boolean(includeRegexState.error) }">
+                      <input
+                        v-model="includeRegex"
+                        class="fss-input fss-regex-input fss-mono"
+                        placeholder="关键词或正则，如：香港|HK（一次性筛选）"
+                        autocomplete="off"
+                        data-1p-ignore="true"
+                        data-lpignore="true"
+                        data-bwignore="true"
+                      />
+                      <button
+                        v-if="includeRegex"
+                        type="button"
+                        class="fss-regex-clear"
+                        title="清空搜索与正则"
+                        aria-label="清空搜索"
+                        @click="includeRegex = ''"
+                      >×</button>
+                    </div>
                     <HintLabel
                       text=""
-                      :hint-key="`vnode_strategy_${s.value}`"
-                      :title="`查看「${s.label}」策略详细说明`"
+                      hint-key="node_group_regex"
+                      title="查看快捷正则筛选说明"
                     />
                   </div>
-                  <span class="fss-badge" :class="form.strategy === s.value ? 'fss-badge--purple' : 'fss-badge--muted'">{{ s.badge }}</span>
                 </div>
-                <p class="fss-strat-desc">{{ s.desc }}</p>
-              </div>
-            </div>
-          </div>
-        </template>
 
-        <!-- STEP 2: Manual Picker / Dynamic Regex KV Form -->
-        <template v-else-if="step === 2">
-          <div class="fss-ge-pad fss-ge-source-wrap">
-            <div class="fss-source-tabs">
-              <button
-                type="button"
-                class="fss-seg-btn"
-                :class="{ 'is-active': form.source_mode === 'manual' }"
-                @click="form.source_mode = 'manual'"
-              >
-                手动挑选节点（固定顺序）
-              </button>
-              <button
-                type="button"
-                class="fss-seg-btn"
-                :class="{ 'is-active': form.source_mode === 'dynamic' }"
-                @click="form.source_mode = 'dynamic'"
-              >
-                正则动态筛选（订阅更新自动同步）
-              </button>
-            </div>
-          </div>
-
-          <!-- MANUAL MODE -->
-          <div v-if="form.source_mode === 'manual'" class="fss-ge-pad">
-            <div class="fss-manual-grid">
-              <div class="fss-manual-col">
-                <div class="fss-manual-bar">
-                  <input
-                    v-model="nodeSearch"
-                    class="fss-input fss-flex-1"
-                    placeholder="搜索节点名称 / 协议 / 编号..."
-                    autocomplete="off"
-                    data-1p-ignore="true"
-                    data-lpignore="true"
-                    data-bwignore="true"
-                  />
-                  <select v-if="subscriptionGroups.length" v-model="groupFilter" class="fss-select">
-                    <option value="">全部订阅</option>
-                    <option v-for="g in subscriptionGroups" :key="g" :value="g">{{ g }}</option>
-                  </select>
-                </div>
-                <div class="fss-node-pick-list">
-                  <button
-                    v-for="n in filteredManualNodes"
-                    :key="n.id"
-                    type="button"
-                    class="fss-pick-row"
-                    :class="{ selected: selectedManualIds.has(String(n.id)), disabled: !n.eligible }"
-                    :disabled="!n.eligible"
-                    :title="n.problem || `${n.name} (${n.typeName})`"
-                    @click="toggleManualNode(n)"
-                  >
-                    <span class="fss-pick-check">{{ selectedManualIds.has(String(n.id)) ? '✓' : '+' }}</span>
-                    <span class="fss-pick-name">{{ n.name }}</span>
-                    <span class="fss-pick-meta">
-                      <span class="fss-pick-proto">{{ n.typeName || n.protoKey }}</span>
-                      <span v-if="n.latency" class="fss-mono">{{ n.latency }}ms</span>
-                    </span>
-                  </button>
-                  <div v-if="!filteredManualNodes.length" class="fss-pick-empty">没有符合筛选条件的节点</div>
-                </div>
-              </div>
-
-              <div class="fss-manual-col">
-                <div class="fss-manual-head">
-                  <span>已选成员（{{ form.members.length }} / {{ maxMembersCap }}）</span>
-                  <span class="fss-manual-hint">{{ form.strategy === 'failover' ? '按先后顺序作为主/备优先级' : '参与实时探活与调度' }}</span>
-                </div>
-                <div class="fss-sel-list">
-                  <div v-for="(m, idx) in form.members" :key="`${m.node_id}-${idx}`" class="fss-sel-row">
-                    <span class="fss-sel-idx fss-mono">{{ idx + 1 }}</span>
-                    <span class="fss-sel-name" :title="memberDisplayName(m)">{{ memberDisplayName(m) }}</span>
-                    <div class="fss-sel-ops">
-                      <button type="button" class="fss-mini-btn" :disabled="idx === 0" title="上移" @click="moveManualMember(idx, -1)">↑</button>
-                      <button type="button" class="fss-mini-btn" :disabled="idx === form.members.length - 1" title="下移" @click="moveManualMember(idx, 1)">↓</button>
-                      <button type="button" class="fss-mini-btn is-del" title="移出" @click="removeManualMember(idx)">×</button>
+                <div class="fss-filter-sub">
+                  <div class="fss-filter-quick">
+                    <span class="fss-filter-quick-lbl">常用</span>
+                    <div class="fss-chip-pool">
+                      <button
+                        v-for="rp in REGION_PRESETS"
+                        :key="rp.label"
+                        type="button"
+                        class="fss-qchip"
+                        :class="{ 'is-active': includeRegex === rp.pattern }"
+                        @click="applyRegionPreset(rp)"
+                      >{{ rp.label }}</button>
                     </div>
                   </div>
-                  <div v-if="!form.members.length" class="fss-pick-empty">
-                    请从左侧点击节点加入分组；主备容灾建议选 2~4 个节点，第 1 个为主节点。
+                  <div class="fss-filter-actions">
+                    <button
+                      v-if="hasActiveFilter"
+                      type="button"
+                      class="fss-btn fss-btn--xs fss-btn--ghost"
+                      title="重置全部筛选条件"
+                      @click="resetFilters"
+                    >重置</button>
+                    <button
+                      type="button"
+                      class="fss-btn fss-btn--xs fss-btn--primary"
+                      :disabled="!filteredEligibleAddList.length"
+                      :title="filteredEligibleAddList.length ? `将当前筛选出的 ${filteredEligibleAddList.length} 个未选可用节点全部加入右侧` : '当前筛选结果均已加入或无可用节点'"
+                      @click="selectAllFiltered"
+                    >全选筛选{{ filteredEligibleAddList.length ? ` (+${filteredEligibleAddList.length})` : '' }}</button>
                   </div>
                 </div>
-              </div>
-            </div>
-          </div>
 
-          <!-- DYNAMIC REGEX MODE (Form-B KV Layout) -->
-          <div v-else class="fss-dyn-kv">
-            <div v-if="subscriptionGroups.length" class="fss-kv-row">
-              <div class="fss-kv-key">限定订阅分组</div>
-              <div class="fss-kv-val">
-                <div class="fss-chip-pool">
-                  <button
-                    v-for="g in subscriptionGroups"
-                    :key="g"
-                    type="button"
-                    class="fss-chip-btn"
-                    :class="{ 'is-active': form.selector.groups.includes(g) }"
-                    @click="toggleSelectorGroup(g)"
-                  >{{ g }}</button>
+                <div v-if="includeRegexState.error" class="fss-regex-err-row" role="alert">
+                  <FssIcon name="warn" size="xs" />
+                  <span>{{ includeRegexState.error }}</span>
                 </div>
               </div>
-            </div>
 
-            <div class="fss-kv-row">
-              <div class="fss-kv-key"><HintLabel text="包含节点名正则" hint-key="node_group_regex" /></div>
-              <div class="fss-kv-val fss-kv-stack">
-                <input
-                  v-model="form.selector.include_regex"
-                  class="fss-input fss-ctrl-full fss-mono"
-                  placeholder="忽略大小写，留空不限，例如：香港|HK|台湾|TW"
-                  autocomplete="off"
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  data-bwignore="true"
-                />
-                <div class="fss-chip-pool">
-                  <button
-                    v-for="rp in REGION_PRESETS"
-                    :key="rp.label"
-                    type="button"
-                    class="fss-btn fss-btn--xs"
-                    @click="applyRegionPreset(rp)"
-                  >{{ rp.label }}</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">排除节点名正则</div>
-              <div class="fss-kv-val fss-kv-stack">
-                <input
-                  v-model="form.selector.exclude_regex"
-                  class="fss-input fss-ctrl-full fss-mono"
-                  placeholder="例如：剩余|到期|测试|倍率"
-                  autocomplete="off"
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  data-bwignore="true"
-                />
-                <div class="fss-chip-pool">
-                  <button
-                    v-for="ep in EXCLUDE_PRESETS"
-                    :key="ep.label"
-                    type="button"
-                    class="fss-btn fss-btn--xs"
-                    @click="appendExcludePreset(ep)"
-                  >+ {{ ep.label }}</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">限定协议（可选）</div>
-              <div class="fss-kv-val">
-                <div class="fss-chip-pool">
-                  <button
-                    v-for="po in GROUP_PROTOCOL_OPTIONS"
-                    :key="po.value"
-                    type="button"
-                    class="fss-chip-btn"
-                    :class="{ 'is-active': form.selector.protocols.includes(po.value) }"
-                    @click="toggleSelectorProto(po.value)"
-                  >{{ po.label }}</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">最大成员上限</div>
-              <div class="fss-kv-val fss-cap-input">
-                <input
-                  v-model.number="form.selector.max_members"
-                  type="number"
-                  min="1"
-                  :max="maxMembersCap"
-                  class="fss-input fss-mono fss-cap-num"
-                />
-                <span class="fss-cap-max">/ {{ maxMembersCap }} 个节点</span>
-              </div>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">置顶常驻节点</div>
-              <div class="fss-kv-val fss-kv-stack">
-                <button type="button" class="fss-pin-toggle" @click="showPinnedBox = !showPinnedBox">
-                  <FssIcon :name="showPinnedBox ? 'chevron-down' : 'chevron-right'" size="xs" />
-                  <span>已置顶 {{ form.pinned_members.length }} 个（可选，优先排在动态筛选结果之前）</span>
-                </button>
-                <div v-if="showPinnedBox" class="fss-pin-box">
-                  <input
-                    v-model="pinSearch"
-                    class="fss-input fss-ctrl-full"
-                    placeholder="搜索要置顶的节点..."
-                    autocomplete="off"
-                    data-1p-ignore="true"
-                    data-lpignore="true"
-                    data-bwignore="true"
-                  />
-                  <div class="fss-chip-pool">
+              <div class="fss-manual-grid">
+                <div class="fss-manual-col">
+                  <div class="fss-manual-head">
+                    <span>候选节点（{{ hasActiveFilter ? `匹配 ${filteredNodes.length} / 共 ${mergedNodes.length}` : `共 ${filteredNodes.length} 个` }}）</span>
+                    <span class="fss-manual-hint">点击勾选或取消加入右侧</span>
+                  </div>
+                  <div class="fss-node-pick-list">
                     <button
-                      v-for="n in filteredPinNodes"
+                      v-for="n in filteredNodes"
                       :key="n.id"
                       type="button"
-                      class="fss-chip-btn"
-                      :class="{ 'is-active': selectedPinIds.has(String(n.id)) }"
-                      @click="togglePinNode(n)"
+                      class="fss-pick-row"
+                      :class="{ selected: selectedMemberIds.has(String(n.id)), disabled: !n.eligible }"
+                      :disabled="!n.eligible"
+                      :title="n.problem || `[${n.sourceLabel}] ${n.name} (${n.typeName || n.protoKey})`"
+                      @click="toggleMemberNode(n)"
                     >
-                      <FssIcon v-if="selectedPinIds.has(String(n.id))" name="pin" size="xs" />
-                      <span v-else>+</span>
-                      <span>{{ n.name }}</span>
+                      <span class="fss-pick-check">{{ selectedMemberIds.has(String(n.id)) ? '✓' : '+' }}</span>
+                      <span class="fss-pick-name">{{ n.name }}</span>
+                      <span class="fss-pick-meta">
+                        <span v-if="!groupFilter && sourceGroupOptions.length > 1" class="fss-pick-src" :title="n.sourceLabel">{{ n.sourceLabel }}</span>
+                        <span class="fss-pick-proto">{{ n.typeName || n.protoKey }}</span>
+                        <span v-if="n.latency && /^\d+$/.test(String(n.latency))" class="fss-mono">{{ n.latency }}ms</span>
+                      </span>
                     </button>
+                    <div v-if="!filteredNodes.length" class="fss-pick-empty">
+                      {{ includeRegexState.error ? '包含正则语法有误，请修正后查看匹配节点' : '没有符合筛选条件的节点' }}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="fss-manual-col">
+                  <div class="fss-manual-head">
+                    <HintLabel
+                      :text="`已选成员（${form.members.length} / ${maxMembersCap}）`"
+                      hint-key="node_group_member_cap"
+                      title="查看成员上限与订阅自动映射说明"
+                    />
+                    <div class="fss-sel-head-right">
+                      <button
+                        v-if="form.members.length"
+                        type="button"
+                        class="fss-link-clear"
+                        @click="clearAllMembers"
+                      >清空</button>
+                    </div>
+                  </div>
+                  <div class="fss-sel-subhint">
+                    {{ form.strategy === 'failover'
+                      ? '按 1→2→3 顺位主备，#1 存活优先走 #1，恢复自动切回'
+                      : (form.strategy === 'manual'
+                        ? '支持实时探活测速，点选成员毫秒级热切，永不自动跳走'
+                        : '全部已选成员参与实时探活与自动调度') }}
+                  </div>
+                  <div class="fss-sel-list">
+                    <div v-for="(m, idx) in form.members" :key="`${m.node_id}-${idx}`" class="fss-sel-row">
+                      <span class="fss-sel-idx fss-mono">{{ idx + 1 }}</span>
+                      <span class="fss-sel-name" :title="memberDisplayName(m)">{{ memberDisplayName(m) }}</span>
+                      <div class="fss-sel-ops">
+                        <button type="button" class="fss-mini-btn" :disabled="idx === 0" title="上移" @click="moveMember(idx, -1)">↑</button>
+                        <button type="button" class="fss-mini-btn" :disabled="idx === form.members.length - 1" title="下移" @click="moveMember(idx, 1)">↓</button>
+                        <button type="button" class="fss-mini-btn is-del" title="移出" @click="removeMember(idx)">×</button>
+                      </div>
+                    </div>
+                    <div v-if="!form.members.length" class="fss-pick-empty">
+                      请从左侧点击节点或使用上方「全选当前筛选」加入成员；容灾与优选建议选 2 个以上。
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div class="fss-ge-pad">
-              <div class="fss-preview-box" :class="{ 'is-err': Boolean(livePreview.regexError), 'is-empty': !livePreview.validMembers.length }">
-                <div class="fss-preview-head">
-                  <strong>实时匹配预览</strong>
-                  <span v-if="livePreview.regexError" class="fss-preview-err">{{ livePreview.regexError }}</span>
-                  <span v-else class="fss-badge" :class="livePreview.validMembers.length ? 'fss-badge--direct' : 'fss-badge--warn'">
-                    命中 {{ livePreview.validMembers.length }} 个可用节点
+            <!-- STEP 3: Probe & Fallback -->
+            <template v-else>
+              <template v-if="isManualStrategy">
+                <div class="fss-kv-band">
+                  <span class="fss-kv-band-left">手动选择出站设置</span>
+                </div>
+
+                <div class="fss-kv-row">
+                  <div class="fss-kv-key">默认生效成员</div>
+                  <div class="fss-kv-val">
+                    <select v-model="selectedMemberId" class="fss-select fss-ctrl-full" aria-label="选择默认生效成员节点">
+                      <option v-for="(m, idx) in livePreview.validMembers" :key="m.nodeId" :value="m.nodeId">
+                        #{{ idx + 1 }} {{ m.label }}
+                      </option>
+                    </select>
+                  </div>
+                </div>
+              </template>
+
+              <div class="fss-kv-band">
+                <span class="fss-kv-band-left">{{ isManualStrategy ? '实时探活参数（仅测速展示，绝不自动切换）' : '健康探活参数' }}</span>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">
+                  <HintLabel text="健康探活 URL" hint-key="node_group_probe" />
+                </div>
+                <div class="fss-kv-val">
+                  <select v-model="form.probe.url" class="fss-select fss-ctrl-full" aria-label="健康探活 URL">
+                    <option v-if="isCustomProbeUrl" :value="form.probe.url">当前自定义 — {{ form.probe.url }}</option>
+                    <option v-for="opt in GROUP_PROBE_URL_OPTIONS" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">
+                  <HintLabel text="断网预检 URL" hint-key="node_group_connectivity" />
+                </div>
+                <div class="fss-kv-val">
+                  <select v-model="form.probe.connectivity" class="fss-select fss-ctrl-full" aria-label="断网预检 URL">
+                    <option v-if="isCustomConnectivityUrl" :value="form.probe.connectivity">当前自定义 — {{ form.probe.connectivity }}</option>
+                    <option v-for="opt in GROUP_CONNECTIVITY_URL_OPTIONS" :key="opt.value || '__off__'" :value="opt.value">
+                      {{ opt.label }}
+                    </option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">探测间隔（秒）</div>
+                <div class="fss-kv-val">
+                  <input
+                    v-model.number="form.probe.interval_sec"
+                    type="number"
+                    min="15"
+                    max="600"
+                    class="fss-input fss-ctrl-full fss-mono"
+                    placeholder="推荐 60（范围 15–600）"
+                  />
+                </div>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">超时时间（毫秒）</div>
+                <div class="fss-kv-val">
+                  <input
+                    v-model.number="form.probe.timeout_ms"
+                    type="number"
+                    min="500"
+                    max="15000"
+                    step="500"
+                    class="fss-input fss-ctrl-full fss-mono"
+                    placeholder="推荐 3000（范围 500–15000）"
+                  />
+                </div>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">采样窗口（次）</div>
+                <div class="fss-kv-val">
+                  <input
+                    v-model.number="form.probe.sampling"
+                    type="number"
+                    min="1"
+                    max="10"
+                    class="fss-input fss-ctrl-full fss-mono"
+                    placeholder="推荐 3（范围 1–10）"
+                  />
+                </div>
+              </div>
+
+              <template v-if="isLeastLoadStrategy">
+                <div class="fss-kv-band">
+                  <span class="fss-kv-band-left">
+                    <HintLabel text="综合优选筛选门槛（leastLoad）" hint-key="node_group_least_load_tune" />
                   </span>
                 </div>
-                <div v-if="livePreview.validMembers.length" class="fss-preview-chips">
-                  <span v-for="(m, i) in livePreview.validMembers" :key="m.nodeId" class="fss-preview-node">
-                    <em class="fss-mono">
-                      <FssIcon v-if="m.pinned" name="pin" size="xs" />
-                      <template v-else>#{{ i + 1 }}</template>
-                    </em>
-                    <span>{{ m.label }}</span>
-                  </span>
+
+                <div class="fss-kv-row">
+                  <div class="fss-kv-key">最大延迟门槛（毫秒）</div>
+                  <div class="fss-kv-val">
+                    <input
+                      v-model.number="form.probe.max_rtt_ms"
+                      type="number"
+                      min="0"
+                      max="15000"
+                      step="100"
+                      class="fss-input fss-ctrl-full fss-mono"
+                      placeholder="默认 3000（0 表示不限制，否则 100–15000）"
+                    />
+                  </div>
                 </div>
-                <div v-else-if="!livePreview.regexError" class="fss-preview-empty">
-                  当前筛选条件未命中任何可用节点，请修改正则或取消部分过滤条件。
+
+                <div class="fss-kv-row">
+                  <div class="fss-kv-key">最大失败容忍度（%）</div>
+                  <div class="fss-kv-val">
+                    <input
+                      v-model.number="form.probe.tolerance_pct"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="5"
+                      class="fss-input fss-ctrl-full fss-mono"
+                      placeholder="默认 25（范围 0–100%，对应 0.00–1.00）"
+                    />
+                  </div>
                 </div>
+              </template>
+
+              <template v-if="!isManualStrategy">
+                <div class="fss-kv-band">
+                  <span class="fss-kv-band-left">全挂兜底策略</span>
+                </div>
+
+                <div class="fss-kv-row">
+                  <div class="fss-kv-key">
+                    <HintLabel text="全挂兜底方式" hint-key="node_group_fallback" />
+                  </div>
+                  <div class="fss-kv-val">
+                    <select v-model="form.fallback_mode" class="fss-select fss-ctrl-full" aria-label="全组成员不可用时的兜底策略">
+                      <option v-for="fb in GROUP_FALLBACK_MODES" :key="fb.value" :value="fb.value">{{ fb.label }}</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div v-if="form.fallback_mode === 'node'" class="fss-kv-row">
+                  <div class="fss-kv-key">指定备用节点</div>
+                  <div class="fss-kv-val">
+                    <select v-model="fallbackTargetKey" class="fss-select fss-ctrl-full" aria-label="回退备用节点">
+                      <option
+                        v-for="n in eligibleNodes.filter(x => x.eligible)"
+                        :key="n.id"
+                        :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
+                      >
+                        {{ n.name }} [{{ n.typeName }}]
+                      </option>
+                    </select>
+                  </div>
+                </div>
+              </template>
+
+              <div class="fss-ge-pad">
+                <div class="fss-summary-box">
+                  <div class="fss-summary-line">
+                    <span>虚拟节点：</span><strong>{{ form.name }}</strong>
+                    <span class="fss-badge fss-badge--purple">{{ strategyInfo.label }}</span>
+                    <HintLabel
+                      text=""
+                      :hint-key="`vnode_strategy_${form.strategy}`"
+                      :title="`查看「${strategyInfo.label}」策略详细说明`"
+                    />
+                  </div>
+                  <div class="fss-summary-line">
+                    <span>成员数量：</span>
+                    <strong>共 {{ livePreview.validMembers.length }} 个有效节点</strong>
+                    <span class="fss-summary-sub">（机场订阅更新后按节点身份自动同步参数，后续可随时增删成员）</span>
+                  </div>
+                  <div class="fss-summary-note">
+                    <FssIcon name="info" size="xs" />
+                    <span v-if="isManualStrategy">「手动选择」固定走所选成员节点，开启落地延迟观测与「立即复测」但绝不自动切走出口；展开卡片点选即可毫秒级无感热切。</span>
+                    <span v-else-if="livePreview.validMembers.length <= 1">当前仅 1 个成员，系统自动跳过后台周期探活；后续点击卡片上的「+」添加第 2 个成员后自动开启容灾与优选。</span>
+                    <span v-else>多个虚拟节点共享同一个 Xray 底层探活池（自动去重），相同成员节点不会重复发包探测；确定后立即保存生效。</span>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <div v-if="errorMsg" class="fss-ge-err-wrap">
+              <div class="fss-err-bar" role="alert">
+                <FssIcon name="warn" size="xs" />
+                <span>{{ errorMsg }}</span>
               </div>
             </div>
           </div>
-        </template>
 
-        <!-- STEP 3: Form-B KV Rows -->
-        <template v-else>
-          <template v-if="isManualStrategy">
-            <div class="fss-kv-band">
-              <span class="fss-kv-band-left">手动选择出站设置</span>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">默认生效成员</div>
-              <div class="fss-kv-val">
-                <select v-model="selectedMemberId" class="fss-select fss-ctrl-full" aria-label="选择默认生效成员节点">
-                  <option v-for="(m, idx) in livePreview.validMembers" :key="m.nodeId" :value="m.nodeId">
-                    #{{ idx + 1 }} {{ m.label }}
-                  </option>
-                </select>
-              </div>
-            </div>
-          </template>
-
-          <template v-else>
-            <div class="fss-kv-band">
-              <span class="fss-kv-band-left">健康探活参数</span>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">
-                <HintLabel text="健康探活 URL" hint-key="node_group_probe" />
-              </div>
-              <div class="fss-kv-val fss-kv-stack">
-                <input
-                  v-model="form.probe.url"
-                  class="fss-input fss-ctrl-full fss-mono"
-                  placeholder="http://www.gstatic.com/generate_204"
-                  autocomplete="off"
-                  data-1p-ignore="true"
-                  data-lpignore="true"
-                  data-bwignore="true"
-                />
-                <div class="fss-chip-pool">
-                  <button
-                    v-for="pu in PROBE_URL_PRESETS"
-                    :key="pu.url"
-                    type="button"
-                    class="fss-btn fss-btn--xs"
-                    :class="{ 'is-active-chip': form.probe.url === pu.url }"
-                    @click="form.probe.url = pu.url"
-                  >{{ pu.label }}</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">探测间隔（秒）</div>
-              <div class="fss-kv-val">
-                <input
-                  v-model.number="form.probe.interval_sec"
-                  type="number"
-                  min="15"
-                  max="600"
-                  class="fss-input fss-ctrl-full fss-mono"
-                  placeholder="推荐 60（范围 15–600）"
-                />
-              </div>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">超时时间（毫秒）</div>
-              <div class="fss-kv-val">
-                <input
-                  v-model.number="form.probe.timeout_ms"
-                  type="number"
-                  min="500"
-                  max="15000"
-                  step="500"
-                  class="fss-input fss-ctrl-full fss-mono"
-                  placeholder="推荐 3000（范围 500–15000）"
-                />
-              </div>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">采样窗口（次）</div>
-              <div class="fss-kv-val">
-                <input
-                  v-model.number="form.probe.sampling"
-                  type="number"
-                  min="1"
-                  max="10"
-                  class="fss-input fss-ctrl-full fss-mono"
-                  placeholder="推荐 3（范围 1–10）"
-                />
-              </div>
-            </div>
-
-            <div class="fss-kv-band">
-              <span class="fss-kv-band-left">全挂兜底策略</span>
-            </div>
-
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">
-                <HintLabel text="全挂兜底方式" hint-key="node_group_fallback" />
-              </div>
-              <div class="fss-kv-val">
-                <select v-model="form.fallback_mode" class="fss-select fss-ctrl-full" aria-label="全组成员不可用时的兜底策略">
-                  <option v-for="fb in GROUP_FALLBACK_MODES" :key="fb.value" :value="fb.value">{{ fb.label }}</option>
-                </select>
-              </div>
-            </div>
-
-            <div v-if="form.fallback_mode === 'node'" class="fss-kv-row">
-              <div class="fss-kv-key">指定备用节点</div>
-              <div class="fss-kv-val">
-                <select v-model="fallbackTargetKey" class="fss-select fss-ctrl-full" aria-label="回退备用节点">
-                  <option
-                    v-for="n in eligibleNodes.filter(x => x.eligible)"
-                    :key="n.id"
-                    :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
-                  >
-                    {{ n.name }} [{{ n.typeName }}]
-                  </option>
-                </select>
-              </div>
-            </div>
-          </template>
-
-          <div class="fss-ge-pad">
-            <div class="fss-summary-box">
-              <div class="fss-summary-line">
-                <span>虚拟节点：</span><strong>{{ form.name }}</strong>
-                <span class="fss-badge fss-badge--purple">{{ strategyInfo.label }}</span>
-                <HintLabel
-                  text=""
-                  :hint-key="`vnode_strategy_${form.strategy}`"
-                  :title="`查看「${strategyInfo.label}」策略详细说明`"
-                />
-              </div>
-              <div class="fss-summary-line">
-                <span>成员来源：</span>
-                <strong>{{ form.source_mode === 'dynamic' ? '正则动态筛选' : '手动固定顺序' }}</strong>
-                <span>（当前有效 {{ livePreview.validMembers.length }} 个节点）</span>
-              </div>
-              <div class="fss-summary-note">
-                <FssIcon name="info" size="xs" />
-                <span v-if="isManualStrategy">「手动选择」固定走所选成员节点，不启动后台探活（零额外 CPU / 流量开销），保存后在节点管理展开卡片即可一键热切。</span>
-                <span v-else-if="livePreview.validMembers.length <= 1">当前仅 1 个成员，系统自动跳过后台周期探活；后续点击卡片上的「+」添加第 2 个成员后自动开启容灾与优选。</span>
-                <span v-else>多个虚拟节点共享同一个 Xray 底层探活池（自动去重），相同成员节点不会重复发包探测；确定后立即保存生效。</span>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <div v-if="errorMsg" class="fss-ge-pad">
-          <div class="fss-err-bar" role="alert">
-            <FssIcon name="warn" size="xs" />
-            <span>{{ errorMsg }}</span>
+          <div class="fss-modal-foot">
+            <button type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="emit('close')">取消</button>
+            <div class="fss-foot-spacer" />
+            <button v-if="step > 1" type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="goStep(step - 1)">← 上一步</button>
+            <button v-if="isEdit && step < 3" type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="submit">{{ saving ? '保存中...' : '直接保存' }}</button>
+            <button v-if="step < 3" type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="saving" @click="goStep(step + 1)">下一步 →</button>
+            <button v-else type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="saving" @click="submit">
+              <FssIcon name="check" size="xs" />
+              <span>{{ saving ? '正在保存...' : (isEdit ? '保存并生效' : '确定创建虚拟节点') }}</span>
+            </button>
           </div>
         </div>
-      </div>
-
-      <div class="fss-modal-foot">
-        <button type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="emit('close')">取消</button>
-        <div class="fss-foot-spacer" />
-        <button v-if="step > 1" type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="goStep(step - 1)">← 上一步</button>
-        <button v-if="isEdit && step < 3" type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="submit">{{ saving ? '保存中...' : '直接保存' }}</button>
-        <button v-if="step < 3" type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="saving" @click="goStep(step + 1)">下一步 →</button>
-        <button v-else type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="saving" @click="submit">
-          <FssIcon name="check" size="xs" />
-          <span>{{ saving ? '正在保存...' : (isEdit ? '保存并生效' : '确定创建虚拟节点') }}</span>
-        </button>
-      </div>
-      </div>
       </div>
     </div>
   </Teleport>
@@ -891,8 +986,9 @@ function submit() {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
+  justify-content: center;
+  gap: 0;
+  padding: 11px 22px;
   border-bottom: 1px solid var(--fss-border);
   background: var(--fss-surface-2);
   overflow-x: auto;
@@ -900,38 +996,74 @@ function submit() {
 .fss-step-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
+  gap: 7px;
+  padding: 5px 12px 5px 8px;
   border-radius: var(--fss-radius-pill);
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
   color: var(--fss-text-3);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.fss-step-tab:hover {
+  border-color: var(--fss-border-strong);
+  color: var(--fss-text-2);
 }
 .fss-step-tab.is-active {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
   font-weight: 600;
+  box-shadow: 0 0 0 2px rgba(var(--fss-brand-rgb, 56, 189, 248), 0.12);
 }
-.fss-step-tab.done { color: var(--fss-text-2); }
+.fss-step-tab.done {
+  border-color: var(--fss-direct-border, var(--fss-border));
+  background: var(--fss-surface);
+  color: var(--fss-text-2);
+}
 .fss-step-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.08);
-  font-size: 10.5px;
+  border: 1px solid var(--fss-border);
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1;
+  flex: none;
 }
-.fss-step-tab.is-active .fss-step-num { background: var(--fss-primary-bg); color: var(--fss-primary-fg); }
-.fss-step-tab.done .fss-step-num { background: var(--fss-direct-soft); color: var(--fss-direct-text); }
-.fss-step-arr { color: var(--fss-text-3); font-size: 13px; }
+.fss-step-tab.is-active .fss-step-num {
+  background: var(--fss-primary-bg);
+  border-color: transparent;
+  color: var(--fss-primary-fg);
+}
+.fss-step-tab.done .fss-step-num {
+  background: var(--fss-direct-soft);
+  border-color: transparent;
+  color: var(--fss-direct-text);
+}
+.fss-step-line {
+  flex: 1 1 36px;
+  min-width: 18px;
+  max-width: 56px;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 2px;
+  background: var(--fss-border);
+  transition: background 0.18s ease;
+}
+.fss-step-line.is-done {
+  background: var(--fss-direct-text);
+  opacity: 0.65;
+}
 
 .fss-modal-body {
   flex: 1;
@@ -940,18 +1072,15 @@ function submit() {
   display: flex;
   flex-direction: column;
 }
+.fss-modal-body.is-step2 {
+  overflow: hidden;
+}
 .fss-ge-pad {
   padding: 10px 14px;
 }
-.fss-ge-source-wrap {
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--fss-border);
-}
-.fss-kv-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  width: 100%;
+.fss-ge-err-wrap {
+  flex-shrink: 0;
+  padding: 0 14px 10px;
 }
 .fss-flex-1 { flex: 1; min-width: 120px; }
 
@@ -1005,52 +1134,179 @@ function submit() {
   line-height: 1.45;
 }
 
-.fss-source-tabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  padding: 3px;
-  border-radius: var(--fss-radius-sm);
-  background: var(--fss-surface-2);
-  border: 1px solid var(--fss-border);
+.fss-ge-step2 {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
 }
-.fss-seg-btn {
-  padding: 6px 8px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fss-text-2);
-  font: inherit;
+.fss-filter-panel {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+}
+.fss-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fss-filter-src {
+  flex: 0 0 162px;
+  width: 162px;
+  min-width: 0;
+  height: 30px;
+}
+.fss-filter-proto {
+  flex: 0 0 108px;
+  width: 108px;
+  min-width: 0;
+  height: 30px;
+}
+.fss-regex-wrap {
+  flex: 1 1 0;
+  min-width: 160px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.fss-regex-field {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.fss-regex-input {
+  width: 100%;
+  height: 30px;
+  padding-right: 24px;
   font-size: 12px;
+}
+.fss-regex-field.is-invalid .fss-regex-input {
+  border-color: var(--fss-block-border);
+}
+.fss-regex-clear {
+  position: absolute;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--fss-text-3);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }
-.fss-seg-btn.is-active {
-  background: var(--fss-brand-soft);
+.fss-regex-clear:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--fss-text);
+}
+.fss-filter-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--fss-border);
+}
+.fss-filter-quick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.fss-filter-quick-lbl {
+  font-size: 11px;
+  color: var(--fss-text-3);
+  flex: none;
+  white-space: nowrap;
+}
+.fss-chip-pool {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.fss-qchip {
+  height: 23px;
+  padding: 0 8px;
+  border-radius: var(--fss-radius-pill);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+  color: var(--fss-text-2);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.fss-qchip:hover {
+  border-color: var(--fss-border-strong);
+  background: var(--fss-surface-hover);
+  color: var(--fss-text);
+}
+.fss-qchip.is-active {
   border-color: var(--fss-brand-border);
+  background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
   font-weight: 600;
 }
+.fss-filter-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.fss-regex-err-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--fss-block-text);
+  line-height: 1.35;
+}
 
 .fss-manual-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
   gap: 10px;
-  min-height: 270px;
 }
 .fss-manual-col {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   border: 1px solid var(--fss-border);
   border-radius: var(--fss-radius-sm);
   background: var(--fss-surface-2);
   padding: 8px;
   min-width: 0;
+  min-height: 0;
 }
-.fss-manual-bar { display: flex; gap: 6px; }
 .fss-manual-head {
+  flex-shrink: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
   font-size: 11.5px;
@@ -1058,19 +1314,42 @@ function submit() {
   color: var(--fss-text-2);
 }
 .fss-manual-hint { font-size: 10.5px; font-weight: 400; color: var(--fss-text-3); }
+.fss-sel-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fss-link-clear {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--fss-text-3);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.fss-link-clear:hover { color: var(--fss-block-text); text-decoration: underline; }
+.fss-sel-subhint {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--fss-text-3);
+  line-height: 1.35;
+}
 .fss-node-pick-list,
 .fss-sel-list {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 260px;
   overflow-y: auto;
 }
 .fss-pick-row {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 5px;
   border: 1px solid var(--fss-border);
   background: var(--fss-surface);
@@ -1096,13 +1375,25 @@ function submit() {
 }
 .fss-pick-row.selected .fss-pick-check { background: var(--fss-purple); color: #120b24; font-weight: 700; }
 .fss-pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fss-pick-meta { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--fss-text-3); flex: none; }
+.fss-pick-meta { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--fss-text-3); flex: none; }
+.fss-pick-src {
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--fss-border);
+  color: var(--fss-text-3);
+  font-size: 10px;
+}
 .fss-pick-proto { padding: 0 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); }
 .fss-sel-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 7px;
+  padding: 4px 7px;
   border-radius: 5px;
   border: 1px solid var(--fss-border);
   background: var(--fss-surface);
@@ -1138,90 +1429,6 @@ function submit() {
 .fss-mini-btn.is-del:hover { background: var(--fss-block-soft); color: var(--fss-block-text); border-color: var(--fss-block-border); }
 .fss-pick-empty { padding: 18px 10px; text-align: center; font-size: 11.5px; color: var(--fss-text-3); }
 
-.fss-dyn-kv { display: flex; flex-direction: column; }
-.fss-cap-input {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-}
-.fss-cap-num { width: 88px; text-align: center; }
-.fss-cap-max { font-size: 11.5px; color: var(--fss-text-3); }
-
-.fss-chip-pool { display: flex; flex-wrap: wrap; gap: 5px; }
-.fss-chip-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: var(--fss-radius-pill);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
-  color: var(--fss-text-2);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.fss-chip-btn:hover { border-color: var(--fss-border-strong); color: var(--fss-text); }
-.fss-chip-btn.is-active {
-  border-color: var(--fss-purple-border);
-  background: var(--fss-purple-soft);
-  color: var(--fss-purple);
-  font-weight: 600;
-}
-
-.fss-pin-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  padding: 2px 0;
-  background: transparent;
-  color: var(--fss-text-2);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  text-align: left;
-}
-.fss-pin-toggle:hover { color: var(--fss-text); }
-.fss-pin-box {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 8px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface-2);
-}
-
-.fss-preview-box {
-  padding: 9px 10px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-direct-border);
-  background: rgba(52, 211, 153, 0.06);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.fss-preview-box.is-empty { border-color: var(--fss-warn-border); background: var(--fss-warn-soft); }
-.fss-preview-box.is-err { border-color: var(--fss-block-border); background: var(--fss-block-soft); }
-.fss-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
-.fss-preview-err { color: var(--fss-block-text); font-size: 11.5px; }
-.fss-preview-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 110px; overflow-y: auto; }
-.fss-preview-node {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 4px;
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface);
-  font-size: 11px;
-}
-.fss-preview-node em { display: inline-flex; align-items: center; font-style: normal; color: var(--fss-purple); font-size: 10px; }
-.fss-preview-empty { font-size: 11.5px; color: var(--fss-warn-text); }
-
 .fss-btn.is-active-chip {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
@@ -1239,6 +1446,7 @@ function submit() {
   font-size: 12px;
 }
 .fss-summary-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fss-summary-sub { font-size: 11px; color: var(--fss-text-3); }
 .fss-summary-note {
   display: inline-flex;
   align-items: center;
@@ -1274,6 +1482,18 @@ function submit() {
   .fss-strat-grid,
   .fss-manual-grid {
     grid-template-columns: 1fr;
+  }
+  .fss-filter-row,
+  .fss-filter-sub {
+    flex-wrap: wrap;
+  }
+  .fss-filter-src,
+  .fss-filter-proto {
+    flex: 1 1 130px;
+    width: auto;
+  }
+  .fss-modal-body.is-step2 {
+    overflow-y: auto;
   }
 }
 </style>

@@ -302,7 +302,15 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 	var mode = action === "restart"
 		? db_ss.ss_basic_mode
 		: ((typeof window !== "undefined" && window.FssRuntime && window.FssRuntime.shellState && window.FssRuntime.shellState.mode) || db_ss.ss_basic_mode);
-	var logOnly = action === "restart" || action === "stop";
+	var startingFromOff = action === "start" && String(db_ss.ss_basic_enable || "0") !== "1";
+	var expectedUi = opts && opts.expectedUi ? String(opts.expectedUi) : "";
+	var scopeHint = opts && opts.scopeHint ? String(opts.scopeHint) : "";
+	var logOnly = action === "restart" || action === "stop" || startingFromOff || expectedUi === "log";
+	var logOpenDelayMs = (opts && typeof opts.logOpenDelayMs === "number" && opts.logOpenDelayMs > 0) ? opts.logOpenDelayMs : 0;
+	var logOpenTimer = null;
+	function cancelLogOpenTimer() {
+		if (logOpenTimer != null) { clearTimeout(logOpenTimer); logOpenTimer = null; }
+	}
 	var labels = {shunt:mode === "7" ? "正在热更新分流规则" : "正在热切换 Xray 节点", acl:"正在更新访问控制防火墙", cron:"正在更新定时任务", dns:"正在热重载 DNS 服务", "acl-cron":"正在更新访问控制和定时任务", "acl-dns":"正在更新访问控制和 DNS", "cron-dns":"正在更新定时任务和 DNS", "acl-cron-dns":"正在局部更新配置"};
 	function hasVueUi() {
 		return typeof window !== "undefined" && window.FssUi && typeof window.FssUi.showHotToast === "function";
@@ -337,20 +345,29 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 	}
 	function finish(keepHotToast) {
 		completed = true;
+		cancelLogOpenTimer();
 		closeApplyWs();
 		fssApplyPending = false;
 		submit_flag = "0";
 		if (!keepHotToast && hasVueUi()) window.FssUi.hideHotToast();
 	}
 	function showLog() {
+		cancelLogOpenTimer();
 		if (fullLog) return;
 		fullLog = true;
 		if (hasVueUi()) window.FssUi.hideHotToast();
 		db_ss.ss_basic_action = action === "stop" ? "0" : (mode === "7" ? "28" : mode);
 		var text = wsLogs.join("\n").trim();
+		var initMsg = action === "restart"
+			? "正在通知路由器重启【科学上网】，连接实时日志流…"
+			: (action === "stop"
+				? "正在通知路由器关闭【科学上网】，连接实时日志流…"
+				: (startingFromOff
+					? "正在通知路由器启动【科学上网】，连接实时日志流…"
+					: "正在提交配置至路由器，连接实时日志流…"));
 		if (hasVueUi()) {
 			showSSLoadingBar();
-			window.FssUi.setLogText(text || "正在读取本次操作日志…");
+			window.FssUi.setLogText(text || initMsg);
 		}
 	}
 	function finishLog(note, unchanged) {
@@ -379,6 +396,10 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 			finishLog("没有检测到配置更改，已跳过插件重启。如需重新启动服务，请点击“重启插件”。", true);
 		} else {
 			finishLog();
+			if (typeof window !== "undefined" && window.fssShuntPage && typeof window.fssShuntPage.invalidate === "function") {
+				window.fssShuntPage.invalidate();
+			}
+			if (typeof get_dbus_data === "function") get_dbus_data();
 			if (scope !== "off" && text) count_down_close();
 		}
 	}
@@ -395,7 +416,14 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 		if (completed) return;
 		var s = raw.trim().split(/\s+/), phase = s[0], scope = s[1];
 		if (phase !== "running" && phase !== "ok" && phase !== "error") { if (!fromWs) retry(); return; }
-		if (phase === "running" && scope === "checking" && !fullLog) { if (!fromWs) retry(); return; }
+		if (logOpenTimer != null && phase === "running") { if (!fromWs) retry(); return; }
+		if (phase === "running" && scope === "checking" && !fullLog) {
+			if (hasVueUi() && typeof window.FssUi.updateHotToastStep === "function") {
+				window.FssUi.updateHotToastStep("正在核验配置并选择最优生效方式…");
+			}
+			if (!fromWs) retry();
+			return;
+		}
 		var pidChanged = scope === "shunt" && phase === "ok" && s[2] !== s[3];
 		if (fullLog || phase === "error" || pidChanged || (!labels[scope] && scope !== "unchanged")) {
 			showLog();
@@ -511,10 +539,35 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 		applyWs.onerror = fallbackToHttpPoll;
 		applyWs.onclose = fallbackToHttpPoll;
 	}
-	if (logOnly) showLog();
+	if (logOnly) {
+		if (logOpenDelayMs > 0) {
+			logOpenTimer = setTimeout(function() {
+				logOpenTimer = null;
+				if (!completed) showLog();
+			}, logOpenDelayMs);
+		} else {
+			showLog();
+		}
+	} else {
+		var curId = String((typeof window !== "undefined" && window.FssRuntime && window.FssRuntime.shellState && window.FssRuntime.shellState.runningNodeId) || db_ss.fss_node_current || db_ss.ssconf_basic_node || "");
+		var curName = curId && confs[curId] ? String(confs[curId].name || "") : "";
+		var switchingEarly = !!(requestedTarget && curName && requestedTarget !== curName);
+		if (scopeHint === "dns") {
+			notice(labels.dns, true, "", "", "", "正在提交 DNS 配置…");
+		} else if (scopeHint === "cron") {
+			notice(labels.cron, true, "", "", "", "正在提交定时任务配置…");
+		} else if (switchingEarly) {
+			notice(mode === "7" ? "正在热切换主节点" : "正在热切换 Xray 节点", true, curName, requestedTarget, "", "正在提交节点配置…");
+		} else if (scopeHint === "shunt") {
+			notice(labels.shunt, true, "", requestedTarget || "", "", "正在提交配置…");
+		} else {
+			notice("正在应用配置", true, "", "", "", "正在提交配置并检测最优生效方式…");
+		}
+	}
 	fssAdminControl(id, [action], fields, startWatch, function(message) {
 		showLog();
 		finishLog(message || "提交未获确认，请检查管理会话及插件状态。");
+		if (typeof get_dbus_data === "function") get_dbus_data();
 		return true;
 	});
 }

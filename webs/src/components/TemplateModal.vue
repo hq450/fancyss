@@ -25,11 +25,13 @@ const props = defineProps({
   presets: { type: Array, default: () => [] },
   lanDevices: { type: Array, default: () => [] },
   tailscalePeers: { type: Array, default: () => [] },
+  tailscalePeersLoaded: { type: Boolean, default: true },
+  tailscalePeersLoading: { type: Boolean, default: false },
   otherDevices: { type: Array, default: () => [] },
   proxyIpv6: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['close', 'import-card']);
+const emit = defineEmits(['close', 'import-card', 'refresh-tailscale']);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
@@ -260,8 +262,11 @@ function confirmImport() {
             v-model="importMembers"
             :lan-devices="lanDevices"
             :tailscale-peers="tailscalePeers"
+            :tailscale-peers-loaded="tailscalePeersLoaded"
+            :tailscale-peers-loading="tailscalePeersLoading"
             :other-devices="otherDevices"
             :proxy-ipv6="proxyIpv6"
+            @refresh-tailscale="emit('refresh-tailscale')"
           />
         </template>
       </div>

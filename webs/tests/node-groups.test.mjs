@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs';
 import { parse, compileScript, compileTemplate } from 'vue/compiler-sfc';
 import {
   DEFAULT_GROUP_PROBE,
+  GROUP_CONNECTIVITY_URL_OPTIONS,
+  GROUP_PROBE_URL_OPTIONS,
   GROUP_STRATEGIES,
   buildOrderedOutbounds,
   buildXrayPhysicalRules,
@@ -52,26 +54,30 @@ assert.equal(profiles.node_groups.length, 3);
 assert.equal(validateProfileStructure(profiles).ok, true);
 assert.equal(normalizeProfiles(profiles).node_groups.length, 3);
 
-// 3. Dynamic regex evaluation: includes 香港|台湾, excludes naive/expired, respects pinned_members
-const dynGrp = createNodeGroup({
-  id: 'grp_dyn_test',
-  name: '动态测试',
+// 3. Explicit ordered member evaluation: skips NaïveProxy, preserves order, and strictly rejects removed dynamic/selector fields
+const explicitGrp = createNodeGroup({
+  id: 'grp_explicit_test',
+  name: '显式成员测试',
   strategy: 'least_load',
-  source_mode: 'dynamic',
-  pinned_members: [{ node_id: '5', identity: 'vps1', label_snapshot: 'VPS' }],
-  selector: { groups: [], include_regex: '香港|台湾|Naïve', exclude_regex: '过期', protocols: [], max_members: 6 },
+  members: [
+    { node_id: '5', identity: 'vps1', label_snapshot: 'VPS' },
+    { node_id: '1', identity: 'hk01', label_snapshot: 'HK' },
+    { node_id: '6', identity: 'tw01', label_snapshot: 'TW' },
+    { node_id: '7', identity: 'nv01', label_snapshot: 'Naïve' },
+  ],
 });
-const ev = evaluateGroupMembers(dynGrp, nodes);
-assert.equal(ev.regexError, '');
-assert.deepEqual(ev.validMembers.map((m) => m.nodeId), ['5', '1', '6'], 'Pinned VPS first, then HK & TW; NaïveProxy #7 excluded!');
-assert.equal(ev.validMembers[0].pinned, true);
+const ev = evaluateGroupMembers(explicitGrp, nodes);
+assert.deepEqual(ev.validMembers.map((m) => m.nodeId), ['5', '1', '6'], 'Preserves explicit order and skips unsupported NaïveProxy #7');
+assert.equal(ev.unresolvedCount, 1);
+assert.equal('source_mode' in explicitGrp, false, 'Cleaned schema must not emit source_mode');
+assert.equal('pinned_members' in explicitGrp, false, 'Cleaned schema must not emit pinned_members');
+assert.equal('selector' in explicitGrp, false, 'Cleaned schema must not emit selector');
 
-// 3b. Manual strategy validates selected_member, falls back to first member, and skips observatory
+// 3b. Manual strategy validates selected_member and falls back to first member
 const manualGrp = createNodeGroup({
   id: 'grp_manual_sel',
   name: '手动选择测试',
   strategy: 'manual',
-  source_mode: 'manual',
   members: [
     { node_id: '1', identity: 'hk01', label_snapshot: 'HK' },
     { node_id: '2', identity: 'sg01', label_snapshot: 'SG' },
@@ -88,17 +94,48 @@ const manualDoc = normalizeProfiles({
 });
 assert.equal(validateProfileStructure(manualDoc).ok, true);
 
-// Invalid regex reports clear error without throwing
-const badRegexGrp = createNodeGroup({
-  id: 'grp_bad_rx',
-  name: '坏正则',
-  strategy: 'least_ping',
-  source_mode: 'dynamic',
-  selector: { include_regex: '[unclosed', exclude_regex: '', groups: [], protocols: [], max_members: 4 },
+// Legacy source_mode / selector / pinned_members fields are strictly rejected (A->B clean cut)
+const legacyDoc = structuredClone(manualDoc);
+legacyDoc.node_groups[0].source_mode = 'dynamic';
+assert.equal(validateProfileStructure(legacyDoc).ok, false, 'Legacy source_mode must be rejected');
+
+// Built-in foreign 204 probe URL options cover all 12 3.5.11 generate_204 endpoints, plus China connectivity 204 options
+assert.equal(GROUP_PROBE_URL_OPTIONS.length, 12);
+assert.ok(GROUP_PROBE_URL_OPTIONS.every((o) => o.value.includes('generate_204')));
+assert.equal(GROUP_PROBE_URL_OPTIONS[0].value, DEFAULT_GROUP_PROBE.url);
+assert.equal(GROUP_CONNECTIVITY_URL_OPTIONS.length, 14);
+assert.equal(GROUP_CONNECTIVITY_URL_OPTIONS[0].value, '');
+assert.ok(GROUP_CONNECTIVITY_URL_OPTIONS.slice(1).every((o) => o.value.includes('generate_204')));
+
+// Custom connectivity, max_rtt_ms (including 0 = unlimited), and tolerance_pct validate cleanly
+const tunedDoc = normalizeProfiles({
+  ...createDefaultProfiles(),
+  node_groups: [createNodeGroup({
+    id: 'grp_tuned_ll',
+    name: '精细调优组',
+    strategy: 'least_load',
+    members: [{ node_id: '1', identity: 'hk01', label_snapshot: 'HK' }],
+    probe: {
+      url: 'http://cp.cloudflare.com/generate_204',
+      connectivity: 'http://connectivitycheck.platform.hicloud.com/generate_204',
+      interval_sec: 45,
+      timeout_ms: 2000,
+      sampling: 4,
+      max_rtt_ms: 0,
+      tolerance_pct: 10,
+    },
+  })],
 });
-const badEv = evaluateGroupMembers(badRegexGrp, nodes);
-assert.ok(badEv.regexError.length > 0);
-assert.equal(badEv.validMembers.length, 0);
+assert.equal(validateProfileStructure(tunedDoc).ok, true);
+assert.equal(tunedDoc.node_groups[0].probe.max_rtt_ms, 0);
+assert.equal(tunedDoc.node_groups[0].probe.tolerance_pct, 10);
+assert.equal(tunedDoc.node_groups[0].probe.connectivity, 'http://connectivitycheck.platform.hicloud.com/generate_204');
+const badTolDoc = structuredClone(tunedDoc);
+badTolDoc.node_groups[0].probe.tolerance_pct = 120;
+assert.equal(validateProfileStructure(badTolDoc).ok, false);
+const badRttDoc = structuredClone(tunedDoc);
+badRttDoc.node_groups[0].probe.max_rtt_ms = 50;
+assert.equal(validateProfileStructure(badRttDoc).ok, false);
 
 // 4. Target key/resolution & physical Xray balancerTag rule compilation
 const grpTarget = keyToTarget('group:grp_us_ai', nodes, null, profiles.node_groups);
@@ -160,7 +197,6 @@ const mode2WithGrp = normalizeProfiles({
     id: 'grp_m2',
     name: '主出口容灾',
     strategy: 'failover',
-    source_mode: 'manual',
     members: [
       { node_id: '1', identity: 'hk01', label_snapshot: 'HK' },
       { node_id: '2', identity: 'sg01', label_snapshot: 'SG' },
@@ -216,13 +252,15 @@ assert.match(traced.outboundLabel, /虚拟节点 · ⚡ .*美国 AI 主备组/);
   assert.equal(physAuto[0].balancerTag, 'bal_grp_us_ai');
   assert.equal(physAuto[0].outboundTag, undefined);
 
-  // Manual virtual node as main resolves directly to selected outboundTag without balancerTag
+  // Pure Xray-native manual virtual node compiles as balancer (Scheme A: instant gRPC switch + observatory)
   const manualGrp = createNodeGroup({
     id: 'grp_manual_main',
     name: '手动主出口',
     strategy: 'manual',
-    source_mode: 'manual',
-    members: [{ node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' }],
+    members: [
+      { node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 01' },
+      { node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' },
+    ],
     selected_member: { node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' },
   });
   const mtManual = { kind: 'group', group_id: 'grp_manual_main', label_snapshot: '手动主出口' };
@@ -231,8 +269,34 @@ assert.match(traced.outboundLabel, /虚拟节点 · ⚡ .*美国 AI 主备组/);
     { inboundTag: 'tproxy-in', presets, nodes, currentNode: cur, nodeGroups: [...profiles.node_groups, manualGrp], mainTarget: mtManual }
   );
   assert.equal(physManual.length, 1);
-  assert.equal(physManual[0].outboundTag, 'proxy2');
-  assert.equal(physManual[0].balancerTag, undefined);
+  assert.equal(physManual[0].balancerTag, 'bal_grp_manual_main');
+  assert.equal(physManual[0].outboundTag, undefined);
+
+  // Manual virtual node with sidecar count exceeding maxTuic quota falls back to single-outbound
+  const sidecarNodes = [
+    ...nodes,
+    { id: '97', type: 7, name: '🇯🇵 TUIC 01', identity: 'tuic97', shuntSupported: true },
+    { id: '98', type: 7, name: '🇯🇵 TUIC 02', identity: 'tuic98', shuntSupported: true },
+    { id: '99', type: 7, name: '🇯🇵 TUIC 03', identity: 'tuic99', shuntSupported: true },
+  ];
+  const manualSidecarGrp = createNodeGroup({
+    id: 'grp_manual_sc',
+    name: '旁路超限手动组',
+    strategy: 'manual',
+    members: [
+      { node_id: '97', identity: 'tuic97', label_snapshot: '🇯🇵 TUIC 01' },
+      { node_id: '98', identity: 'tuic98', label_snapshot: '🇯🇵 TUIC 02' },
+      { node_id: '99', identity: 'tuic99', label_snapshot: '🇯🇵 TUIC 03' },
+    ],
+    selected_member: { node_id: '99', identity: 'tuic99', label_snapshot: '🇯🇵 TUIC 03' },
+  });
+  const physManualSc = buildXrayPhysicalRules(
+    createRule({ name: 'TestManualSc', preset_id: 'openai', target: { kind: 'group', group_id: 'grp_manual_sc' } }),
+    { inboundTag: 'tproxy-in', presets, nodes: sidecarNodes, currentNode: cur, nodeGroups: [...profiles.node_groups, manualSidecarGrp], mainTarget: null }
+  );
+  assert.equal(physManualSc.length, 1);
+  assert.equal(physManualSc[0].outboundTag, 'proxy99');
+  assert.equal(physManualSc[0].balancerTag, undefined);
 }
 
 // Usage back-query catches rules + main_target

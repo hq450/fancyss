@@ -4,6 +4,7 @@
 	'use strict';
 	var revision = 's06.1', owner = 'checking', editor, bridge, assetLoading, assetsReady = false;
 	var active = false, appShellMounted = false, visible = false, currentTab = -1, timer, nodesSyncTimer = null, polling = false;
+	var shuntStale = false, shuntReloadTimer = null;
 	var monitorWs = null, wsReadyOnce = false;
 	var queued = false, requested = false;
 	function el(id) { return d.getElementById(id); }
@@ -68,8 +69,24 @@
 		}
 		return readHttp(view);
 	}
-	function invalidatePrefetch() {
+	function scheduleSilentReload(delayMs) {
+		if (!editor || typeof editor.reload !== 'function') return;
+		if (shuntReloadTimer) { clearTimeout(shuntReloadTimer); shuntReloadTimer = null; }
+		var wait = typeof delayMs === 'number' && delayMs >= 0 ? delayMs : 160;
+		shuntReloadTimer = setTimeout(function () {
+			shuntReloadTimer = null;
+			if (!editor || typeof editor.reload !== 'function') return;
+			if (typeof editor.pending === 'function' && editor.pending()) return;
+			shuntStale = false;
+			try { editor.reload({ silent: true }); } catch (_) {}
+		}, wait);
+	}
+	function invalidatePrefetch(opts) {
 		if (bridge && typeof bridge.clearPrefetch === 'function') bridge.clearPrefetch();
+		shuntStale = true;
+		if (!opts || opts.reload !== false) {
+			scheduleSilentReload(opts && typeof opts.delayMs === 'number' ? opts.delayMs : 160);
+		}
 	}
 	function scope() {
 		var rt = w.FssRuntime && w.FssRuntime.shellState ? w.FssRuntime.shellState : null;
@@ -205,6 +222,12 @@
 		clearTimeout(timer);
 		if (!visible || d.hidden) { stopMonitorWs(); if (editor) editor.stats({ paused: true }); return; }
 		if (monitorWs) return;
+		if (w.ws_probe_pending && w.__fssWsProbePromise && typeof w.__fssWsProbePromise.then === 'function') {
+			w.__fssWsProbePromise.then(function () {
+				if (active && visible && !d.hidden && !monitorWs) activity(0);
+			});
+			return;
+		}
 		if (typeof delayMs === 'number' && delayMs >= 0) { timer = setTimeout(poll, delayMs); return; }
 		poll();
 	}
@@ -318,7 +341,7 @@
 	function applyRestartLogText(raw) {
 		if (!raw || !hasVueUi()) return false;
 		if (!logSawFresh) {
-			if (logStale === null && raw.indexOf('XU6J03M6') !== -1 && (Date.now() - logOpenedAt) < 1500) {
+			if (logStale === null && raw.indexOf('XU6J03M6') !== -1 && (Date.now() - logOpenedAt) < 8000) {
 				logStale = raw;
 				return false;
 			}
@@ -330,6 +353,10 @@
 		if (clean) w.FssUi.setLogText(clean);
 		return true;
 	}
+	function updateRestartLogStage(text) {
+		if (!logActive || logSawFresh || !text || !hasVueUi()) return;
+		w.FssUi.setLogText(String(text));
+	}
 	function stopRestartLogPoll() {
 		logActive = false;
 		if (logTimer != null) { clearTimeout(logTimer); logTimer = null; }
@@ -339,7 +366,7 @@
 			try { s.close(); } catch (_) {}
 		}
 	}
-	function openRestartLog(mode) {
+	function openRestartLog(mode, initialText) {
 		hideHotToast();
 		stopRestartLogPoll();
 		if (!hasVueUi()) return false;
@@ -348,7 +375,7 @@
 		w.FssUi.openLogModal({
 			title: '应用高级分流配置',
 			subtitle: '需要受控重启服务，请耐心等待执行完成…',
-			text: '正在应用高级分流配置（需要受控重启服务）…',
+			text: String(initialText || '正在应用高级分流配置（需要受控重启服务）…'),
 			running: true,
 			canRestart: false
 		});
@@ -359,9 +386,9 @@
 				success: function (raw) {
 					if (!logActive) return;
 					applyRestartLogText(raw);
-					logTimer = setTimeout(pollHttp, 300);
+					logTimer = setTimeout(pollHttp, logSawFresh ? 220 : 140);
 				},
-				error: function () { if (logActive) logTimer = setTimeout(pollHttp, 500); }
+				error: function () { if (logActive) logTimer = setTimeout(pollHttp, 400); }
 			});
 		}
 		if (canUseWsMonitor()) {
@@ -381,12 +408,12 @@
 					logTimer = setTimeout(function () {
 						if (!logActive || !logWs) return;
 						try { logWs.send('log-plugin'); } catch (_) { pollHttp(); }
-					}, 250);
+					}, logSawFresh ? 200 : 120);
 				};
 				logWs.onerror = logWs.onclose = function () {
 					if (!logActive) return;
 					logWs = null;
-					logTimer = setTimeout(pollHttp, 300);
+					logTimer = setTimeout(pollHttp, 200);
 				};
 			} catch (_) {
 				logWs = null;
@@ -580,6 +607,7 @@
 				showHotToast: showHotToast,
 				hideHotToast: hideHotToast,
 				openRestartLog: openRestartLog,
+				updateRestartLogStage: updateRestartLogStage,
 				finishRestartLog: finishRestartLog
 			}
 		});
@@ -653,6 +681,7 @@
 		visible = (index === 0 || index === 1 || index === 6);
 		if (!appShellMounted) return;
 		if (index === 0 || index === 1) syncNodes(true);
+		if (index === 6 && shuntStale) scheduleSilentReload(0);
 		if (index === 3 || index === 4 || index === 7 || index === 9 || index === 10) bumpPagesRefresh();
 		if (visible) {
 			pushLatencies();
@@ -711,17 +740,27 @@
 		function failed(reason) {
 			return abort(reason || '删除未确认。请检查节点身份、主备和链式引用并刷新。');
 		}
-		read('shunt-' + kind + '-refs ' + id).then(function (result) {
-			if (showReferences(result)) { abort(''); return; }
+		function runDeleteRpc() {
 			if (kind !== 'node') { refuse(); abort(''); return; }
-			if (!key || !/^[A-Za-z0-9_.-]{1,128}$/.test(key)) throw Error('节点身份缺失，请刷新后核实。');
+			if (!key || !/^[A-Za-z0-9_.-]{1,128}$/.test(key)) { failed('节点身份缺失，请刷新后核实。'); return; }
 			var rpc = 1 + Math.floor(Math.random() * 99999999);
 			w.fssAdminControl(rpc, ['shunt-delete', id, key], {}, function (reply) {
 				if (String(reply.result) !== String(rpc)) return failed();
 				removing = false;
-				invalidatePrefetch();
+				invalidatePrefetch({ delayMs: 240 });
 				done();
 			}, failed);
+		}
+		var pluginEnabled = !!(w.FssRuntime && w.FssRuntime.shellState
+			? w.FssRuntime.shellState.enabled
+			: (w.db_ss && w.db_ss.ss_basic_enable === '1'));
+		if (!pluginEnabled && kind === 'node') {
+			runDeleteRpc();
+			return true;
+		}
+		read('shunt-' + kind + '-refs ' + id).then(function (result) {
+			if (showReferences(result)) { abort(''); return; }
+			runDeleteRpc();
 		}).catch(function (err) { failed(err.message); });
 		return true;
 	}
@@ -731,10 +770,16 @@
 		d.addEventListener('visibilitychange', activity);
 		var tries = 0;
 		function startInspect() {
-			if (w.ws_probe_pending && tries < 15) {
-				tries++;
-				setTimeout(startInspect, 80);
-				return;
+			if (w.ws_probe_pending) {
+				if (w.__fssWsProbePromise && typeof w.__fssWsProbePromise.then === 'function') {
+					w.__fssWsProbePromise.then(inspect);
+					return;
+				}
+				if (tries < 15) {
+					tries++;
+					setTimeout(startInspect, 80);
+					return;
+				}
 			}
 			inspect();
 		}
@@ -785,6 +830,11 @@
 		openRulesDetailModal: openRulesDetailModal,
 		openSubLogModal: openSubLogModal,
 		patchSubLogModal: patchSubLogModal,
-		bumpPagesRefresh: bumpPagesRefresh
+		bumpPagesRefresh: bumpPagesRefresh,
+		getVirtualMainFallbackNodeId: function () {
+			return editor && typeof editor.getVirtualMainFallbackNodeId === 'function'
+				? String(editor.getVirtualMainFallbackNodeId() || '')
+				: '';
+		}
 	};
 })(window, document);

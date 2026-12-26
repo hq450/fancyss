@@ -37,6 +37,7 @@ const {
   catalogReady,
   profiles,
   runningProfiles,
+  runtimeState,
   nodeGroups,
   mainTarget,
   observatory,
@@ -66,6 +67,43 @@ const {
 provide('fssSkin', skin);
 provide('fssOpenHint', openHintModal);
 
+const COLLAPSE_STORAGE_KEY = 'fss_nodes_collapsed_sections_v1';
+
+function loadPersistedCollapseMap() {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(COLLAPSE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'boolean') out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function savePersistedCollapseMap(map, hasVNodes) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const prev = loadPersistedCollapseMap();
+    const out = {};
+    for (const [k, v] of Object.entries(map || {})) {
+      if (k === '__vnodes__') continue;
+      if (typeof v === 'boolean') out[k] = v;
+    }
+    if (hasVNodes) {
+      out.__vnodes__ = Boolean(map && map.__vnodes__);
+    } else if (typeof prev.__vnodes__ === 'boolean') {
+      out.__vnodes__ = prev.__vnodes__;
+    }
+    window.localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify(out));
+  } catch {}
+}
+
 const search = ref('');
 const protoFilter = ref('');
 const statusFilter = ref('all'); // all | fast | tested | referenced | problem
@@ -74,18 +112,21 @@ const viewMode = ref('cards'); // cards | table
 const hideServer = ref(false);
 const batchMode = ref(false);
 const selectedBatchIds = ref(new Set());
-const collapsedSections = ref({});
+const collapsedSections = ref({ ...loadPersistedCollapseMap(), __vnodes__: true });
 const expandedLimits = ref({});
 const showLatencyMenu = ref(false);
+let vnodeExpandAfterCreate = false;
 const SECTION_PAGE_SIZE = 120;
 const CARD_VIEW_TARGET_ROWS = 9;
 const DEFAULT_TABLE_VIEW_TARGET_ROWS = 16;
+const EMPTY_LOCAL_SECTION_KEY = encodeURIComponent('local:本地节点');
 
 // Virtual Node UI state
 const expandedVNodeId = ref('');
 const quickAddOpen = ref(false);
 const quickAddSearch = ref('');
 const quickAddGroupFilter = ref('');
+const quickAddSelectedIds = ref([]);
 // null = no pending virtual/real switch; '' = pending switch back to real node; '<gid>' = pending switch to vnode
 const pendingMainGroupId = ref(null);
 const applyingMainExit = ref(false);
@@ -129,6 +170,9 @@ const scrollBoxRef = ref(null);
 const scrollBoxMaxHeight = ref('');
 let scrollRo = null;
 let scrollRaf = 0;
+let activeScrollRaf = 0;
+let suppressNextAutoScroll = false;
+let hasAutoScrolledInitial = false;
 
 function displayIdx(id) {
   return nodeDisplayIndexMap.value.get(String(id || '')) || String(id || '');
@@ -207,11 +251,19 @@ onMounted(() => {
     scrollRo = new ResizeObserver(() => scheduleMeasureScrollBox());
     if (scrollBoxRef.value) scrollRo.observe(scrollBoxRef.value);
   }
-  nextTick(() => scheduleMeasureScrollBox());
+  nextTick(() => {
+    scheduleMeasureScrollBox();
+    if (shellState.activeTab === 1 && activeScrollTarget.value) {
+      hasAutoScrolledInitial = true;
+      scheduleScrollToActiveNode();
+    }
+  });
 });
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocClick);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
+  if (activeScrollRaf) cancelAnimationFrame(activeScrollRaf);
+  if (vnodeDrawerScrollRaf) cancelAnimationFrame(vnodeDrawerScrollRaf);
   if (refreshFlashTimer) { clearTimeout(refreshFlashTimer); refreshFlashTimer = 0; }
   if (scrollRo) { scrollRo.disconnect(); scrollRo = null; }
   if (detach) detach();
@@ -225,12 +277,64 @@ function handleDocClick(e) {
 
 const host = computed(() => props.bridge?.nodesHost || null);
 
+function notifyBusyAction(actionLabel = '执行此操作') {
+  const msg = rawState.value.deleteBusy
+    ? `正在删除节点，请稍候再${actionLabel}`
+    : `正在进行节点测速，请等待完成或先点击「停止测速」后再${actionLabel}`;
+  if (typeof window !== 'undefined' && window.FssUi && typeof window.FssUi.msg === 'function') {
+    window.FssUi.msg(msg, { tone: 'warn', duration: 2800 });
+  } else {
+    showBanner('warn', msg);
+  }
+}
+
 function handleAddNode() {
+  if (testBusy.value) {
+    notifyBusyAction('新建节点');
+    return;
+  }
   openAddNodeModal();
 }
 
 function handleEditNode(id) {
+  if (testBusy.value) {
+    notifyBusyAction('编辑节点');
+    return;
+  }
   openEditNodeModal(id);
+}
+
+function handleTestSingle(id) {
+  if (testBusy.value) {
+    notifyBusyAction('单独测速');
+    return;
+  }
+  host.value?.testSingle?.(id);
+}
+
+function handleTestGroup(secKey) {
+  if (testBusy.value) {
+    notifyBusyAction('分组测速');
+    return;
+  }
+  host.value?.testGroup?.(secKey);
+}
+
+function handleTestAll() {
+  if (testBusy.value) {
+    notifyBusyAction('全部测速');
+    return;
+  }
+  host.value?.testAll?.();
+}
+
+function handleClearLatency() {
+  showLatencyMenu.value = false;
+  if (testBusy.value) {
+    notifyBusyAction('清空延迟结果');
+    return;
+  }
+  host.value?.clearLatency?.();
 }
 
 function handleOpenQr(id) {
@@ -334,16 +438,19 @@ watch(appliedMainGroupId, (gid) => {
 // ==================== Virtual Nodes Computed State ====================
 
 function formatObsTooltip(obs, isManual = false) {
-  if (isManual) return '手动选择模式（固定使用当前选中成员，延迟来自节点列表测速）';
-  if (!obs) return '节点列表缓存延迟（待 Xray 首次连接观测）';
-  if (!obs.alive) return `离线 · ${obs.last_error || '探测失败'}`;
+  if (!obs) {
+    return isManual
+      ? '手动选择模式（固定使用当前选中成员，原生协议启用后将自动更新实时落地延迟）'
+      : '节点列表缓存延迟（待 Xray 首次连接观测）';
+  }
+  if (!obs.alive) return `离线 · ${obs.last_error || '探测失败'}${isManual ? '（手动模式不会自动切换）' : ''}`;
   const avg = obs.avg_ms ?? obs.delay_ms ?? 0;
   const min = obs.min_ms ?? avg;
   const max = obs.max_ms ?? avg;
   const dev = obs.dev_ms ?? 0;
   const fail = obs.fail ?? 0;
   const all = obs.all ?? 0;
-  const statLine = `均值 ${avg}ms · 最低 ${min}ms · 最高 ${max}ms · 抖动 ±${dev}ms` + (all > 0 ? `（失败 ${fail}/${all}）` : '');
+  const statLine = `均值 ${avg}ms · 最低 ${min}ms · 最高 ${max}ms · 抖动 ±${dev}ms` + (all > 0 ? `（失败 ${fail}/${all}）` : '') + (isManual ? ' · 手动固定出口（仅测速不自动切换）' : '');
   return `Xray 热连接观测（1次预热 + 2次热测取最低）\n${statLine}`;
 }
 
@@ -356,11 +463,23 @@ const evaluatedVNodes = computed(() => {
       limits: limits.value,
     });
     const effectiveProfiles = runningProfiles.value || profiles.value;
-    const usages = groupUsageReferences(effectiveProfiles, group.id, mainMode.value);
+    const savedUsages = groupUsageReferences(profiles.value, group.id, mainMode.value);
+    const runUsages = effectiveProfiles !== profiles.value
+      ? groupUsageReferences(effectiveProfiles, group.id, mainMode.value)
+      : savedUsages;
+    const usageKeySet = new Set();
+    const usages = [];
+    for (const u of [...savedUsages, ...runUsages]) {
+      const uk = `${u.scope}:${u.cardId || ''}:${u.ruleId || ''}`;
+      if (!usageKeySet.has(uk)) {
+        usageKeySet.add(uk);
+        usages.push(u);
+      }
+    }
     const activeUsages = usages.filter((u) => u.active);
     const isManual = group.strategy === 'manual';
     const balTag = `bal_${group.id}`;
-    const liveBalInfo = !isManual ? (balMap[balTag] || null) : null;
+    const liveBalInfo = balMap[balTag] || null;
     const isReferenced = activeUsages.length > 0 || Boolean(liveBalInfo);
     const balInfo = liveBalInfo;
     const overrideTag = balInfo?.override_target || '';
@@ -369,13 +488,13 @@ const evaluatedVNodes = computed(() => {
       ? (principleTags.find((t) => { const o = obsMap.get(t); return !o || o.alive !== false; }) || principleTags[0] || '')
       : (principleTags[0] || '');
     const activeTag = isManual
-      ? (evalRes.selectedMember?.tag || '')
+      ? (overrideTag || evalRes.selectedMember?.tag || '')
       : (balInfo ? (overrideTag || firstLivePrinciple) : '');
 
     let aliveCount = 0;
     let probedCount = 0;
     const memberRows = evalRes.members.map((m) => {
-      const obs = !isManual && m.tag ? obsMap.get(m.tag) : null;
+      const obs = m.tag ? obsMap.get(m.tag) : null;
       if (obs) {
         probedCount++;
         if (obs.alive) aliveCount++;
@@ -383,7 +502,7 @@ const evaluatedVNodes = computed(() => {
       const isOverride = Boolean(!isManual && m.tag && overrideTag && overrideTag === m.tag);
       const isAliveInObs = !obs || obs.alive !== false;
       const isActive = isManual
-        ? Boolean(evalRes.selectedMember && evalRes.selectedMember.nodeId === m.nodeId)
+        ? Boolean(m.tag && activeTag && m.tag === activeTag)
         : Boolean(
             m.tag && (
               isOverride ||
@@ -391,17 +510,22 @@ const evaluatedVNodes = computed(() => {
             )
           );
       const rttRaw = obs ? (obs.alive ? String(obs.delay_ms) : 'failed') : (m.node?.latency || '');
+      const lat = formatLatency(rttRaw);
+      const isOffline = Boolean((obs && !obs.alive) || lat.level === 'bad');
+      const displayLatText = !m.tag ? '不可用' : ((obs && !obs.alive) ? '离线' : (lat.text || '--'));
       return {
         ...m,
         obs,
         isOverride,
         isActive,
-        lat: formatLatency(rttRaw),
+        isOffline,
+        lat,
+        displayLatText,
       };
     });
 
     const activeMember = activeTag ? (memberRows.find((m) => m.tag === activeTag) || null) : null;
-    const activeInRuntime = Boolean(balInfo) && !isManual && evalRes.validMembers.length > 1;
+    const activeInRuntime = Boolean(balInfo);
     const strategy = getGroupStrategyInfo(group.strategy);
 
     // Card summary RTT: prefer active member's RTT; fallback to lowest member RTT
@@ -458,42 +582,206 @@ const showVirtualSection = computed(() => {
   return true;
 });
 
-const hasActiveAutoVNodes = computed(() => evaluatedVNodes.value.some((x) => x.activeInRuntime));
+const hasActiveAutoVNodes = computed(() => evaluatedVNodes.value.some((x) => x.activeInRuntime && x.evalRes.validMembers.length > 1));
+
+const vnodeDrawerGridRef = ref(null);
+const VNODE_DRAWER_MAX_ROWS = 8;
+let vnodeDrawerScrollRaf = 0;
+
+function scrollExpandedVNodeActiveIntoView(force = false) {
+  if (typeof window === 'undefined') return;
+  const item = expandedVNodeItem.value;
+  const wrap = vnodeDrawerGridRef.value;
+  if (!item || !wrap) return;
+  const cards = wrap.querySelectorAll('.fss-vd-vm-tile');
+  if (!cards.length) return;
+  let cols = 4;
+  try {
+    const gtc = window.getComputedStyle(wrap).gridTemplateColumns || '';
+    const parsedCols = gtc.trim().split(/\s+/).filter(Boolean).length;
+    if (parsedCols >= 1 && parsedCols <= 8) cols = parsedCols;
+  } catch { /* fallback 4 */ }
+  const totalRows = Math.ceil(cards.length / cols);
+  if (totalRows <= VNODE_DRAWER_MAX_ROWS || wrap.scrollHeight <= wrap.clientHeight + 1) {
+    wrap.scrollTop = 0;
+    return;
+  }
+  const activeId = String(item.activeMember?.nodeId || '');
+  let activeIdx = activeId
+    ? item.memberRows.findIndex((m) => String(m.nodeId) === activeId)
+    : item.memberRows.findIndex((m) => m.isActive);
+  if (activeIdx < 0) return;
+  const activeEl = cards[activeIdx];
+  if (!activeEl) return;
+  const boxH = wrap.clientHeight;
+  const elTop = activeEl.offsetTop;
+  const elBottom = elTop + activeEl.offsetHeight;
+  if (!force && elTop >= wrap.scrollTop && elBottom <= wrap.scrollTop + boxH) return;
+  const activeRow = Math.floor(activeIdx / cols);
+  const topRow = activeRow < VNODE_DRAWER_MAX_ROWS
+    ? 0
+    : Math.max(0, Math.min(totalRows - VNODE_DRAWER_MAX_ROWS, activeRow - 3));
+  const anchorEl = cards[topRow * cols];
+  wrap.scrollTop = anchorEl ? anchorEl.offsetTop : 0;
+}
+
+function scheduleScrollExpandedVNode(force = false) {
+  if (typeof window === 'undefined') return;
+  if (vnodeDrawerScrollRaf) cancelAnimationFrame(vnodeDrawerScrollRaf);
+  vnodeDrawerScrollRaf = requestAnimationFrame(async () => {
+    vnodeDrawerScrollRaf = 0;
+    await nextTick();
+    scrollExpandedVNodeActiveIntoView(force);
+  });
+}
 
 const expandedVNodeItem = computed(() => {
   if (!expandedVNodeId.value) return null;
   return evaluatedVNodes.value.find((x) => x.group.id === expandedVNodeId.value) || null;
 });
 
-watch(expandedVNodeItem, (item) => {
-  if (!item) quickAddOpen.value = false;
+watch(expandedVNodeItem, (item, prev) => {
+  if (!item) {
+    quickAddOpen.value = false;
+    quickAddSelectedIds.value = [];
+    return;
+  }
+  if (!prev || prev.group.id !== item.group.id) {
+    quickAddSelectedIds.value = [];
+    scheduleScrollExpandedVNode(true);
+  }
 });
 
-const subscriptionGroupNames = computed(() => {
-  const set = new Set();
-  for (const n of displayNodes.value || []) {
-    if (n.group) set.add(String(n.group));
-  }
-  return [...set];
+watch(quickAddOpen, (open) => {
+  if (!open) quickAddSelectedIds.value = [];
 });
+
+watch(
+  () => evaluatedVNodes.value.length,
+  (len, prevLen) => {
+    if (len === 0) {
+      if (!collapsedSections.value.__vnodes__) {
+        collapsedSections.value = { ...collapsedSections.value, __vnodes__: true };
+      }
+      return;
+    }
+    if (vnodeExpandAfterCreate) {
+      vnodeExpandAfterCreate = false;
+      if (collapsedSections.value.__vnodes__) {
+        const next = { ...collapsedSections.value, __vnodes__: false };
+        collapsedSections.value = next;
+        savePersistedCollapseMap(next, true);
+      }
+    } else if (!prevLen) {
+      const saved = loadPersistedCollapseMap();
+      const wantCollapsed = Boolean(saved.__vnodes__);
+      if (Boolean(collapsedSections.value.__vnodes__) !== wantCollapsed) {
+        collapsedSections.value = { ...collapsedSections.value, __vnodes__: wantCollapsed };
+      }
+    }
+  },
+  { immediate: true },
+);
+
+const quickAddSourceOptions = computed(() => {
+  const sections = nodesHostSnapshot.value?.sections || [];
+  if (sections.length) {
+    const out = [];
+    let localCount = 0;
+    for (const sec of sections) {
+      const cnt = Array.isArray(sec.nodes) ? sec.nodes.length : 0;
+      if (!cnt) continue;
+      if (!sec.isSubscribe) {
+        localCount += cnt;
+      } else {
+        const key = String(sec.key || `sub:${sec.label || ''}`);
+        out.push({ value: key, label: String(sec.label || '订阅节点'), count: cnt });
+      }
+    }
+    if (localCount > 0) out.unshift({ value: '__local__', label: '本地节点', count: localCount });
+    return out;
+  }
+  const seen = new Map();
+  let localCount = 0;
+  for (const n of displayNodes.value || []) {
+    const g = String(n.group || '').trim();
+    if (!g) localCount++;
+    else seen.set(g, (seen.get(g) || 0) + 1);
+  }
+  const out = [...seen.entries()].map(([g, count]) => ({ value: g, label: g, count }));
+  if (localCount > 0) out.unshift({ value: '__local__', label: '本地节点', count: localCount });
+  return out;
+});
+
+const quickAddNodePool = computed(() => {
+  const sections = nodesHostSnapshot.value?.sections || [];
+  const byId = new Map((displayNodes.value || []).map((n) => [String(n.id), n]));
+  if (!sections.length) {
+    return (displayNodes.value || []).map((n) => {
+      const g = String(n.group || '').trim();
+      return {
+        ...n,
+        sourceKey: g || '__local__',
+        sourceLabel: g || '本地节点',
+      };
+    });
+  }
+  const merged = [];
+  const seenIds = new Set();
+  for (const sec of sections) {
+    const isSub = Boolean(sec.isSubscribe);
+    const sourceKey = isSub ? String(sec.key || `sub:${sec.label || ''}`) : '__local__';
+    const sourceLabel = isSub ? String(sec.label || '订阅节点') : '本地节点';
+    for (const hn of sec.nodes || []) {
+      const nid = String(hn.id || '');
+      if (!nid || seenIds.has(nid)) continue;
+      seenIds.add(nid);
+      const cat = byId.get(nid);
+      merged.push(
+        cat
+          ? { ...cat, latency: cat.latency || hn.latency || '', sourceKey, sourceLabel }
+          : {
+              id: nid,
+              identity: String(hn.identity || ''),
+              name: String(hn.name || `节点 #${nid}`),
+              type: Number(hn.type),
+              typeName: String(hn.typeLabel || ''),
+              group: sourceLabel,
+              ss_obfs: String(hn.ss_obfs || ''),
+              shuntSupported: hn.shuntSupported !== false,
+              cfgErr: hn.cfgErr || null,
+              latency: hn.latency || '',
+              sourceKey,
+              sourceLabel,
+            }
+      );
+    }
+  }
+  for (const n of displayNodes.value || []) {
+    const nid = String(n.id || '');
+    if (!nid || seenIds.has(nid)) continue;
+    seenIds.add(nid);
+    const g = String(n.group || '').trim();
+    merged.push({ ...n, sourceKey: g || '__local__', sourceLabel: g || '本地节点' });
+  }
+  return merged;
+});
+
+const quickAddSelectedSet = computed(() => new Set(quickAddSelectedIds.value));
 
 const quickAddCandidates = computed(() => {
   const item = expandedVNodeItem.value;
   if (!item) return [];
-  const existingIds = new Set(
-    item.group.source_mode === 'dynamic'
-      ? (item.group.pinned_members || []).map((m) => String(m.node_id || ''))
-      : (item.group.members || []).map((m) => String(m.node_id || ''))
-  );
+  const existingIds = new Set((item.group.members || []).map((m) => String(m.node_id || '')));
   const q = quickAddSearch.value.trim().toLowerCase();
   const gFilter = quickAddGroupFilter.value;
-  return (displayNodes.value || [])
+  return quickAddNodePool.value
     .filter((n) => {
       if (!isNodeEligibleForGroup(n, capabilities.value)) return false;
       if (existingIds.has(String(n.id))) return false;
-      if (gFilter && (n.group || '') !== gFilter) return false;
+      if (gFilter && n.sourceKey !== gFilter) return false;
       if (!q) return true;
-      return `${n.name} ${n.group || ''} ${n.typeName || ''} #${displayIdx(n.id)}`.toLowerCase().includes(q);
+      return `${n.name} ${n.sourceLabel || ''} ${n.typeName || ''} #${displayIdx(n.id)}`.toLowerCase().includes(q);
     })
     .slice(0, 60);
 });
@@ -513,7 +801,6 @@ async function openCreateGroup(preset = null) {
       id: '',
       name: '主备容灾',
       strategy: 'failover',
-      source_mode: 'manual',
       members: cur ? [{ node_id: String(cur.id), identity: String(cur.identity || ''), label_snapshot: String(cur.name || '') }] : [],
     });
     g.id = '';
@@ -538,6 +825,7 @@ async function handleSaveGroup(saved) {
       profiles.value.main_target = { kind: 'group', group_id: next.id, label_snapshot: next.name };
     }
   } else {
+    vnodeExpandAfterCreate = true;
     list.push(next);
   }
   groupModal.value.open = false;
@@ -548,31 +836,45 @@ function toggleVNodeExpand(gid) {
   if (expandedVNodeId.value === gid) {
     expandedVNodeId.value = '';
     quickAddOpen.value = false;
+    quickAddSelectedIds.value = [];
   } else {
     expandedVNodeId.value = gid;
     quickAddOpen.value = false;
     quickAddSearch.value = '';
     quickAddGroupFilter.value = '';
+    quickAddSelectedIds.value = [];
   }
+}
+
+async function toggleQuickAddDrawer() {
+  if (!quickAddOpen.value && !catalogReady.value) await ensureCatalogReady();
+  quickAddOpen.value = !quickAddOpen.value;
+  if (!quickAddOpen.value) quickAddSelectedIds.value = [];
 }
 
 async function openQuickAddForVNode(gid) {
   if (!catalogReady.value) await ensureCatalogReady();
   if (collapsedSections.value['__vnodes__']) {
-    collapsedSections.value = { ...collapsedSections.value, __vnodes__: false };
+    const next = { ...collapsedSections.value, __vnodes__: false };
+    collapsedSections.value = next;
+    savePersistedCollapseMap(next, evaluatedVNodes.value.length > 0);
   }
   expandedVNodeId.value = gid;
   quickAddOpen.value = true;
   quickAddSearch.value = '';
   quickAddGroupFilter.value = '';
+  quickAddSelectedIds.value = [];
 }
 
 function focusVNode(gid) {
   if (collapsedSections.value['__vnodes__']) {
-    collapsedSections.value = { ...collapsedSections.value, __vnodes__: false };
+    const next = { ...collapsedSections.value, __vnodes__: false };
+    collapsedSections.value = next;
+    savePersistedCollapseMap(next, evaluatedVNodes.value.length > 0);
   }
   expandedVNodeId.value = gid;
   quickAddOpen.value = false;
+  quickAddSelectedIds.value = [];
   if (scrollBoxRef.value) scrollBoxRef.value.scrollTop = 0;
 }
 
@@ -582,63 +884,203 @@ function onVNodeCardClick(item) {
     showBanner('warn', `虚拟节点「${item.group.name}」暂无可用成员节点，请先添加成员。`);
     return;
   }
+  suppressNextAutoScroll = true;
+  setTimeout(() => { suppressNextAutoScroll = false; }, 120);
   pendingMainGroupId.value = item.group.id;
 }
 
-async function quickAddMemberToVNode(item, node) {
-  if (saving.value || isReadOnlyBlocked.value) return;
+function toggleQuickAddNode(item, node) {
+  if (saving.value || isReadOnlyBlocked.value || !item || !node) return;
+  const nid = String(node.id);
+  const idx = quickAddSelectedIds.value.indexOf(nid);
+  if (idx >= 0) {
+    quickAddSelectedIds.value = quickAddSelectedIds.value.filter((x) => x !== nid);
+    return;
+  }
   const maxCap = getGroupMemberCap(item.group.strategy, limits.value);
-  const mObj = {
-    node_id: String(node.id),
-    identity: String(node.identity || ''),
-    label_snapshot: String(node.name || ''),
-  };
-  if (item.group.source_mode === 'dynamic') {
-    if (!Array.isArray(item.group.pinned_members)) item.group.pinned_members = [];
-    if (item.group.pinned_members.length >= maxCap) {
-      showBanner('warn', `单个虚拟节点最多包含 ${maxCap} 个成员。`);
-      return;
-    }
-    item.group.pinned_members.push(mObj);
-  } else {
-    if (!Array.isArray(item.group.members)) item.group.members = [];
-    if (item.group.members.length >= maxCap) {
-      showBanner('warn', `单个虚拟节点最多包含 ${maxCap} 个成员。`);
-      return;
-    }
+  const baseCount = (item.group.members || []).length;
+  if (baseCount + quickAddSelectedIds.value.length >= maxCap) {
+    showBanner('warn', `单个虚拟节点最多包含 ${maxCap} 个成员。`);
+    return;
+  }
+  quickAddSelectedIds.value = [...quickAddSelectedIds.value, nid];
+}
+
+async function commitQuickAddMembers(item) {
+  if (saving.value || isReadOnlyBlocked.value || !item || !quickAddSelectedIds.value.length) return;
+  const maxCap = getGroupMemberCap(item.group.strategy, limits.value);
+  const nodeById = new Map((displayNodes.value || []).map((n) => [String(n.id), n]));
+  const picked = quickAddSelectedIds.value
+    .map((id) => nodeById.get(String(id)))
+    .filter(Boolean);
+  if (!picked.length) {
+    quickAddSelectedIds.value = [];
+    return;
+  }
+
+  const prevGroup = JSON.parse(JSON.stringify(item.group));
+  let addedCount = 0;
+  if (!Array.isArray(item.group.members)) item.group.members = [];
+  const seen = new Set(item.group.members.map((m) => String(m.node_id || '')));
+  for (const node of picked) {
+    if (item.group.members.length >= maxCap) break;
+    const nid = String(node.id);
+    if (seen.has(nid)) continue;
+    seen.add(nid);
+    const mObj = {
+      node_id: nid,
+      identity: String(node.identity || ''),
+      label_snapshot: String(node.name || ''),
+    };
     item.group.members.push(mObj);
     if (item.isManual && !item.group.selected_member) {
       item.group.selected_member = { ...mObj };
     }
+    addedCount++;
   }
-  await commitProfilesImmediate();
+  if (!addedCount) {
+    quickAddSelectedIds.value = [];
+    return;
+  }
+
+  quickAddOpen.value = false;
+  quickAddSelectedIds.value = [];
+  const ok = await commitProfilesImmediate();
+  if (ok === false) {
+    Object.assign(item.group, prevGroup);
+    return;
+  }
+  notifyInfo(`已添加 ${addedCount} 个节点到虚拟节点「${item.group.name}」`);
 }
 
-async function removeMemberFromVNode(item, nodeId) {
-  if (saving.value || isReadOnlyBlocked.value) return;
-  if (item.group.source_mode === 'dynamic') {
-    const arr = item.group.pinned_members || [];
-    const idx = arr.findIndex((m) => String(m.node_id) === String(nodeId));
-    if (idx < 0) return;
-    arr.splice(idx, 1);
-  } else {
-    const arr = item.group.members || [];
-    if (arr.length <= 1 && item.activeUsages.length > 0) {
-      showBanner('warn', '被活动规则或主出口引用的虚拟节点至少需要保留 1 个成员节点。');
-      return;
+function notifyWarn(text, duration = 3800) {
+  if (typeof window !== 'undefined' && window.FssUi && typeof window.FssUi.msg === 'function') {
+    window.FssUi.msg(text, { tone: 'warn', duration });
+  }
+  showBanner('warn', text, { duration });
+}
+
+function notifyInfo(text, duration = 2600) {
+  if (typeof window !== 'undefined' && window.FssUi && typeof window.FssUi.msg === 'function') {
+    window.FssUi.msg(text, { tone: 'info', duration });
+  }
+  showBanner('info', text, { duration });
+}
+
+async function confirmAction(title, message, opts = {}) {
+  if (typeof window !== 'undefined' && window.FssUi && typeof window.FssUi.confirm === 'function') {
+    return await window.FssUi.confirm(title, message, opts);
+  }
+  if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    const extra = Array.isArray(opts.items) && opts.items.length ? `\n\n${opts.items.map((x) => `• ${x}`).join('\n')}` : '';
+    return window.confirm(`${message}${extra}`);
+  }
+  return true;
+}
+
+function stripNodeFromVirtualGroups(nodeIds) {
+  const idSet = new Set((nodeIds || []).map((x) => String(x || '')).filter(Boolean));
+  if (!idSet.size) return { changed: false, clearedMainGroup: '' };
+  const nodeIdentSet = new Set(
+    allNodesFlat.value
+      .filter((n) => idSet.has(String(n.id)))
+      .map((n) => String(n.identity || ''))
+      .filter(Boolean)
+  );
+  const matchesTarget = (refObj) => {
+    if (!refObj || typeof refObj !== 'object') return false;
+    if (refObj.node_id && idSet.has(String(refObj.node_id))) return true;
+    if (refObj.identity && nodeIdentSet.has(String(refObj.identity))) return true;
+    return false;
+  };
+  let changed = false;
+  let clearedMainGroup = '';
+  const remainingNodes = (displayNodes.value || []).filter((n) => !idSet.has(String(n.id)));
+  for (const g of profiles.value.node_groups || []) {
+    if (Array.isArray(g.members)) {
+      const before = g.members.length;
+      g.members = g.members.filter((m) => !matchesTarget(m));
+      if (g.members.length !== before) changed = true;
     }
-    const idx = arr.findIndex((m) => String(m.node_id) === String(nodeId));
-    if (idx < 0) return;
-    arr.splice(idx, 1);
-    if (item.isManual && String(item.group.selected_member?.node_id || '') === String(nodeId)) {
-      item.group.selected_member = arr[0] ? { ...arr[0] } : null;
+    if (g.selected_member && matchesTarget(g.selected_member)) {
+      const evalNext = evaluateGroupMembers(g, remainingNodes, { capabilities: capabilities.value, limits: limits.value });
+      const first = evalNext.validMembers[0] || null;
+      g.selected_member = first
+        ? { node_id: String(first.nodeId), identity: String(first.identity || ''), label_snapshot: String(first.label || '') }
+        : null;
+      changed = true;
+    }
+    if (g.fallback_mode === 'node' && g.fallback_target && matchesTarget(g.fallback_target)) {
+      g.fallback_mode = 'first_member';
+      g.fallback_target = null;
+      changed = true;
+    }
+    if (profiles.value.main_target?.kind === 'group' && profiles.value.main_target.group_id === g.id) {
+      const evalAfter = evaluateGroupMembers(g, remainingNodes, { capabilities: capabilities.value, limits: limits.value });
+      if (!evalAfter.validMembers.length) {
+        delete profiles.value.main_target;
+        clearedMainGroup = g.name || g.id;
+        changed = true;
+      }
     }
   }
-  await commitProfilesImmediate();
+  return { changed, clearedMainGroup };
+}
+
+async function removeMemberFromVNode(item, member) {
+  if (saving.value || isReadOnlyBlocked.value || !item || !member) return;
+  const nodeId = String(member.nodeId || '');
+  const label = String(member.label || `节点 #${nodeId}`);
+  const isMainExit = profiles.value.main_target?.kind === 'group' && profiles.value.main_target.group_id === item.group.id;
+  const isLastValid = Boolean(member.tag) && item.evalRes.validMembers.length <= 1;
+
+  if (rawState.value.enabled && item.usages.length > 0 && isLastValid) {
+    notifyWarn('插件正在运行，正在使用的虚拟节点至少需要保留 1 个有效成员；请先添加其他成员或停用插件。');
+    return;
+  }
+
+  let clearMainTarget = false;
+  if (isLastValid && isMainExit) {
+    const ok = await confirmAction(
+      '移出最后一个成员',
+      `移出「${label}」后，虚拟节点「${item.group.name}」将没有可用成员，且全局主出口会清空为「主节点待选」。确认继续吗？`,
+      { tone: 'warn', confirmText: '确认移出' }
+    );
+    if (!ok) return;
+    clearMainTarget = true;
+  }
+
+  const prevGroup = JSON.parse(JSON.stringify(item.group));
+  const prevMain = profiles.value.main_target ? JSON.parse(JSON.stringify(profiles.value.main_target)) : null;
+  const rollback = () => {
+    Object.assign(item.group, prevGroup);
+    if (prevMain) profiles.value.main_target = prevMain;
+    else delete profiles.value.main_target;
+  };
+
+  const arr = item.group.members || [];
+  const idx = arr.findIndex((m) => String(m.node_id) === nodeId || (member.identity && m.identity === member.identity));
+  if (idx < 0) return;
+  arr.splice(idx, 1);
+  if (item.isManual && String(item.group.selected_member?.node_id || '') === nodeId) {
+    item.group.selected_member = arr[0] ? { ...arr[0] } : null;
+  }
+
+  if (clearMainTarget) {
+    delete profiles.value.main_target;
+    if (pendingMainGroupId.value === item.group.id) pendingMainGroupId.value = null;
+  }
+
+  const ok = await commitProfilesImmediate();
+  if (ok === false) {
+    rollback();
+    return;
+  }
+  notifyInfo(`已将「${label}」移出虚拟节点「${item.group.name}」（原节点保留在节点列表中）`);
 }
 
 async function moveVNodeMember(item, nodeId, delta) {
-  if (saving.value || isReadOnlyBlocked.value || item.group.source_mode === 'dynamic') return;
+  if (saving.value || isReadOnlyBlocked.value) return;
   const arr = item.group.members || [];
   const idx = arr.findIndex((m) => String(m.node_id) === String(nodeId));
   const target = idx + delta;
@@ -648,15 +1090,39 @@ async function moveVNodeMember(item, nodeId, delta) {
   await commitProfilesImmediate();
 }
 
+function onVNodeMemberTileClick(item, member) {
+  if (!item || !member || !member.tag || isReadOnlyBlocked.value) return;
+  if (item.isManual) {
+    selectManualVNodeMember(item, member);
+    return;
+  }
+  if (item.activeInRuntime && overridingGroupId.value !== item.group.id) {
+    overrideGroup(item.group.id, member.isOverride ? '' : member.tag);
+  }
+}
+
 async function selectManualVNodeMember(item, member) {
-  if (!item.isManual || !member.tag || saving.value || isReadOnlyBlocked.value) return;
-  if (item.evalRes.selectedMember?.nodeId === member.nodeId) return;
+  if (!item.isManual || !member.tag || saving.value || isReadOnlyBlocked.value || overridingGroupId.value === item.group.id) return;
+  if (member.isActive) return;
+  if (runtimeState.value !== 'disabled' && item.balInfo) {
+    const res = await overrideGroup(item.group.id, member.tag);
+    if (!res?.ok) {
+      notifyWarn(res?.message || '切换虚拟节点成员失败，请检查配置。');
+    }
+    return;
+  }
+  const prevSelected = item.group.selected_member
+    ? JSON.parse(JSON.stringify(item.group.selected_member))
+    : null;
   item.group.selected_member = {
     node_id: String(member.nodeId),
     identity: String(member.identity || ''),
     label_snapshot: String(member.label || ''),
   };
-  await commitProfilesImmediate();
+  const ok = await commitProfilesImmediate();
+  if (ok === false) {
+    item.group.selected_member = prevSelected;
+  }
 }
 
 async function duplicateVNode(item) {
@@ -674,23 +1140,78 @@ async function duplicateVNode(item) {
 
 async function deleteVNode(item) {
   if (saving.value || isReadOnlyBlocked.value) return;
-  const usages = groupUsageReferences(profiles.value, item.group.id, mainMode.value);
-  if (usages.length) {
-    const names = usages.slice(0, 3).map((u) => u.label).join('、');
-    showBanner('warn', `虚拟节点「${item.group.name || item.group.id}」仍被 ${usages.length} 处引用（${names}），请先调整引用后再删除。`);
-    return;
+  const gName = item.group.name || item.group.id;
+  const usages = item.usages || groupUsageReferences(profiles.value, item.group.id, mainMode.value);
+  const isMainExit = usages.some((u) => u.scope === 'main_target');
+  const ruleUsages = usages.filter((u) => u.scope !== 'main_target');
+
+  if (rawState.value.enabled) {
+    if (isMainExit) {
+      notifyWarn(`插件正在运行，虚拟节点「${gName}」正作为全局主节点使用，请先切换其他主节点或停用插件后再删除。`);
+      return;
+    }
+    if (ruleUsages.length) {
+      const names = ruleUsages.slice(0, 3).map((u) => u.label).join('、');
+      notifyWarn(`插件正在运行，虚拟节点「${gName}」正被高级分流引用（${names}），请先调整分流规则或停用插件后再删除。`);
+      return;
+    }
+    const ok = await confirmAction(
+      '删除虚拟节点',
+      `确认删除虚拟节点「${gName}」？（仅删除虚拟节点分组，不会删除其成员真实节点）`,
+      { tone: 'danger', confirmText: '确认删除' }
+    );
+    if (!ok) return;
+  } else {
+    const impacts = [];
+    if (isMainExit) {
+      impacts.push('该虚拟节点为当前全局主出口：删除后将解除虚拟主出口绑定。');
+    }
+    if (ruleUsages.length) {
+      const names = ruleUsages.slice(0, 3).map((u) => u.label).join('、');
+      impacts.push(`被高级分流 ${ruleUsages.length} 处规则引用（${names}）：删除后这些规则将自动切回「跟随主节点」。`);
+    }
+    impacts.push('仅删除虚拟节点分组本身，成员真实节点会保留在节点列表中。');
+    const ok = await confirmAction(
+      '删除虚拟节点',
+      `确认删除虚拟节点「${gName}」？`,
+      { tone: isMainExit || ruleUsages.length ? 'warn' : 'danger', items: impacts, confirmText: '确认删除' }
+    );
+    if (!ok) return;
   }
-  if (typeof window !== 'undefined' && typeof window.confirm === 'function' &&
-    !window.confirm(`确认删除虚拟节点「${item.group.name || item.group.id}」？（不会删除其成员真实节点）`)) {
-    return;
-  }
+
+  const prevProfiles = JSON.parse(JSON.stringify(profiles.value));
   const list = ensureGroupList();
   const idx = list.findIndex((g) => g.id === item.group.id);
   if (idx < 0) return;
   list.splice(idx, 1);
+
+  if (profiles.value.main_target?.kind === 'group' && profiles.value.main_target.group_id === item.group.id) {
+    delete profiles.value.main_target;
+  }
+  const orderKey = `group:${item.group.id}`;
+  const cleanTree = (tree) => {
+    if (!tree || typeof tree !== 'object') return;
+    if (tree.default_target?.kind === 'group' && tree.default_target.group_id === item.group.id) {
+      tree.default_target = { kind: 'main' };
+    }
+    for (const r of tree.rules || []) {
+      if (r.target?.kind === 'group' && r.target.group_id === item.group.id) {
+        r.target = { kind: 'main' };
+      }
+    }
+    if (Array.isArray(tree.outbound_order)) {
+      tree.outbound_order = tree.outbound_order.filter((k) => k !== orderKey);
+    }
+  };
+  cleanTree(profiles.value.remaining_xray);
+  for (const d of profiles.value.devices || []) cleanTree(d);
+
   if (expandedVNodeId.value === item.group.id) expandedVNodeId.value = '';
   if (pendingMainGroupId.value === item.group.id) pendingMainGroupId.value = null;
-  await commitProfilesImmediate();
+  const savedOk = await commitProfilesImmediate();
+  if (savedOk === false) {
+    profiles.value = prevProfiles;
+  }
 }
 
 // ==================== Clash proxy-groups Import ====================
@@ -758,6 +1279,7 @@ async function confirmClashImport() {
     existingNames.add(finalName);
     list.push({ ...g, id: uid('grp'), name: finalName });
   }
+  if (toAdd.length > 0) vnodeExpandAfterCreate = true;
   clashModal.value.open = false;
   await commitProfilesImmediate();
 }
@@ -955,12 +1477,30 @@ const filteredSections = computed(() => {
     const limit = expandedLimits.value[sec.key] || SECTION_PAGE_SIZE;
     out.push({
       ...sec,
+      showLocalAddGhost: !sec.isSubscribe,
       nodes: list,
       visibleNodes: list.slice(0, limit),
       hiddenCount: Math.max(0, list.length - limit),
       aliveCount: alive,
       fastestMs: fastest,
       allBatchSelected: list.length > 0 && list.every((n) => selectedBatchIds.value.has(n.id)),
+    });
+  }
+  if (!q && !pf && sf === 'all' && totalNodeCount.value > 0 && !out.some((s) => !s.isSubscribe)) {
+    out.unshift({
+      key: EMPTY_LOCAL_SECTION_KEY,
+      label: '本地节点',
+      isSubscribe: false,
+      showLocalAddGhost: true,
+      profileId: '',
+      needEnableCount: 0,
+      allNeedEnableForTest: false,
+      nodes: [],
+      visibleNodes: [],
+      hiddenCount: 0,
+      aliveCount: 0,
+      fastestMs: null,
+      allBatchSelected: false,
     });
   }
   return out;
@@ -970,20 +1510,160 @@ const visibleTotalCount = computed(() => filteredSections.value.reduce((acc, s) 
 
 const allCollapsed = computed(() => {
   const keys = filteredSections.value.map((s) => s.key);
-  if (showVirtualSection.value) keys.unshift('__vnodes__');
+  if (showVirtualSection.value && evaluatedVNodes.value.length > 0) keys.unshift('__vnodes__');
   return keys.length > 0 && keys.every((k) => collapsedSections.value[k]);
 });
 
 function toggleSection(key) {
-  collapsedSections.value = { ...collapsedSections.value, [key]: !collapsedSections.value[key] };
+  const next = { ...collapsedSections.value, [key]: !collapsedSections.value[key] };
+  collapsedSections.value = next;
+  savePersistedCollapseMap(next, evaluatedVNodes.value.length > 0);
 }
 
 function toggleCollapseAll() {
   const next = !allCollapsed.value;
-  const map = { __vnodes__: next };
+  const hasVNodes = evaluatedVNodes.value.length > 0;
+  const map = { ...collapsedSections.value, __vnodes__: hasVNodes ? next : true };
   for (const s of rawState.value.sections || []) map[s.key] = next;
+  for (const s of filteredSections.value || []) map[s.key] = next;
   collapsedSections.value = map;
+  savePersistedCollapseMap(map, hasVNodes);
 }
+
+const activeScrollTarget = computed(() => {
+  const vgid = pendingMainGroupId.value
+    ? String(pendingMainGroupId.value)
+    : (pendingMainGroupId.value === '' ? '' : appliedMainGroupId.value);
+  if (vgid) {
+    return { kind: 'vnode', id: vgid, secKey: '__vnodes__', idx: 0, visibleLen: filteredVNodes.value.length };
+  }
+  const nid = selectedId.value || runningId.value;
+  if (!nid) return null;
+  for (const sec of filteredSections.value) {
+    const idx = sec.nodes.findIndex((n) => n.id === nid);
+    if (idx >= 0) return { kind: 'node', id: nid, secKey: sec.key, idx, visibleLen: sec.visibleNodes.length };
+  }
+  return null;
+});
+
+function cssEscapeAttr(val) {
+  return String(val || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+async function scrollToActiveNode() {
+  if (typeof window === 'undefined') return;
+  if (shellState.activeTab !== 1) return;
+  const target = activeScrollTarget.value;
+  if (!target) return;
+
+  // Respect collapsed sections: never expand or scroll when the node's section is collapsed
+  if (collapsedSections.value[target.secKey]) return;
+
+  // Auto-reveal target node if it lies beyond the initial progressive slice (120)
+  if (target.kind === 'node' && target.idx >= target.visibleLen) {
+    const curLimit = expandedLimits.value[target.secKey] || SECTION_PAGE_SIZE;
+    const nextLimit = Math.max(curLimit, target.idx + 24);
+    if (nextLimit > curLimit) {
+      expandedLimits.value = { ...expandedLimits.value, [target.secKey]: nextLimit };
+      await nextTick();
+    }
+  }
+
+  // Ensure scrollBoxMaxHeight is computed and committed before calculating scroll offsets
+  measureScrollBox();
+  await nextTick();
+
+  const wrap = scrollBoxRef.value;
+  if (!wrap) return;
+  const wrapRect = wrap.getBoundingClientRect();
+  if (wrapRect.width < 40 || wrapRect.height < 40) return;
+
+  const selector = target.kind === 'vnode'
+    ? `[data-fss-vnode-id="${cssEscapeAttr(target.id)}"]`
+    : `[data-fss-node-id="${cssEscapeAttr(target.id)}"]`;
+  const nodeEl = wrap.querySelector(selector);
+  if (!nodeEl) return;
+
+  const secEl = nodeEl.closest('.fss-node-sec');
+  const headEl = secEl ? secEl.querySelector('.fss-sec-head') : null;
+  const nodeRect = nodeEl.getBoundingClientRect();
+  if (nodeRect.height < 6) return;
+
+  const boxH = wrap.clientHeight;
+  const maxScroll = Math.max(0, wrap.scrollHeight - boxH);
+
+  if (maxScroll > 2) {
+    const secTop = secEl ? (secEl.getBoundingClientRect().top - wrapRect.top + wrap.scrollTop) : 0;
+    const nodeTop = nodeRect.top - wrapRect.top + wrap.scrollTop;
+    const nodeBottom = nodeTop + nodeRect.height;
+    const headH = headEl ? headEl.getBoundingClientRect().height : 0;
+
+    let nextTop;
+    if (secEl && (nodeBottom - secTop + 8) <= boxH) {
+      // Group header + active node fit together in viewport -> align group header to top
+      nextTop = secTop;
+    } else {
+      // Cannot fit both group header and active node -> center active node below sticky header
+      const nodeCenter = nodeTop + nodeRect.height / 2;
+      nextTop = nodeCenter - headH - (boxH - headH) / 2;
+    }
+    wrap.scrollTop = Math.round(Math.max(0, Math.min(maxScroll, nextTop)));
+    return;
+  }
+
+  // Non-scrollable inner box (e.g. very large maxRows): only adjust page scroll if active node is outside viewport
+  const vh = window.innerHeight || 0;
+  if (vh > 100 && (nodeRect.top < 12 || nodeRect.bottom > vh - 12)) {
+    const secTopDoc = secEl ? (secEl.getBoundingClientRect().top + window.scrollY) : 0;
+    const nodeTopDoc = nodeRect.top + window.scrollY;
+    const nodeBottomDoc = nodeTopDoc + nodeRect.height;
+    const nextY = (secEl && (nodeBottomDoc - secTopDoc + 24) <= vh)
+      ? Math.max(0, secTopDoc - 12)
+      : Math.max(0, nodeTopDoc + nodeRect.height / 2 - vh / 2);
+    window.scrollTo({ top: Math.round(nextY), behavior: 'auto' });
+  }
+}
+
+function scheduleScrollToActiveNode() {
+  if (typeof window === 'undefined') return;
+  if (activeScrollRaf) cancelAnimationFrame(activeScrollRaf);
+  activeScrollRaf = requestAnimationFrame(() => {
+    activeScrollRaf = 0;
+    scrollToActiveNode();
+  });
+}
+
+watch(
+  () => shellState.activeTab,
+  (tab) => {
+    if (tab === 1) scheduleScrollToActiveNode();
+  },
+  { flush: 'post' },
+);
+
+watch(
+  () => [
+    activeScrollTarget.value?.kind || '',
+    activeScrollTarget.value?.id || '',
+    activeScrollTarget.value?.secKey || '',
+    viewMode.value,
+    tableTargetRows.value,
+  ],
+  ([_kind, id], prev) => {
+    if (!id || shellState.activeTab !== 1) return;
+    if (suppressNextAutoScroll) {
+      suppressNextAutoScroll = false;
+      return;
+    }
+    const prevId = prev ? prev[1] : '';
+    const viewChanged = Boolean(prev && (prev[3] !== viewMode.value || prev[4] !== tableTargetRows.value));
+    if (!hasAutoScrolledInitial || id !== prevId || viewChanged) {
+      hasAutoScrolledInitial = true;
+      scheduleScrollToActiveNode();
+    }
+  },
+  { flush: 'post' },
+);
 
 function showMoreInSection(key, total) {
   expandedLimits.value = { ...expandedLimits.value, [key]: total };
@@ -993,6 +1673,10 @@ function onCardClick(n) {
   if (batchMode.value) {
     toggleBatchNode(n.id);
     return;
+  }
+  if (n.id !== selectedId.value || appliedMainGroupId.value) {
+    suppressNextAutoScroll = true;
+    setTimeout(() => { suppressNextAutoScroll = false; }, 120);
   }
   if (appliedMainGroupId.value) {
     pendingMainGroupId.value = '';
@@ -1037,13 +1721,12 @@ async function createGroupFromBatch() {
     showBanner('warn', '所选节点均不可加入虚拟节点（例如 NaïveProxy 暂不支持并发组）。');
     return;
   }
-  const cap = getGroupMemberCap('failover', limits.value);
+  const cap = getGroupMemberCap('least_load', limits.value);
   const trimmed = eligible.slice(0, cap);
   const draft = createNodeGroup({
     id: '',
-    name: trimmed.length === 1 ? `${trimmed[0].name.slice(0, 20)} 容灾` : `自定义虚拟节点 (${trimmed.length} 节点)`,
-    strategy: 'failover',
-    source_mode: 'manual',
+    name: '',
+    strategy: 'least_load',
     members: trimmed.map((n) => ({
       node_id: n.id,
       identity: n.identity || '',
@@ -1062,6 +1745,10 @@ async function createGroupFromBatch() {
 }
 
 function handleSyncSectionSubscribe(sec) {
+  if (testBusy.value) {
+    notifyBusyAction('更新订阅');
+    return;
+  }
   if (host.value?.syncSectionSubscribe) {
     host.value.syncSectionSubscribe(sec?.profileId || '');
   } else if (host.value?.runSubscribe) {
@@ -1111,51 +1798,194 @@ watch(
   { flush: 'post' },
 );
 
-function deleteSingleNode(n) {
-  if (testBusy.value || deletingSet.value.has(n.id)) return;
-  if (rawState.value.enabled && n.id === runningId.value) {
-    showBanner('warn', '该节点正在作为当前主节点运行，无法删除。');
+function findChainReferencingNodes(nodeId) {
+  const sid = String(nodeId || '');
+  if (!sid) return [];
+  return allNodesFlat.value.filter(
+    (item) => item.type === 10 && (String(item.chainRelayId || '') === sid || String(item.chainLandingId || '') === sid)
+  );
+}
+
+async function deleteSingleNode(n) {
+  if (deletingSet.value.has(n.id)) return;
+  if (testBusy.value) {
+    notifyBusyAction('删除节点');
     return;
   }
-  const refs = nodeReferenceMap.value.get(n.id);
-  if (refs && (refs.groups.length || refs.rules.length)) {
-    const where = [...refs.groups.map((g) => `虚拟节点:${g}`), ...refs.rules].slice(0, 3).join('、');
-    showBanner('warn', `节点【${n.name}】仍被引用（${where}），请先调整分流或虚拟节点后再删除。`);
+  const isPhysicalMain = !appliedMainGroupId.value && (
+    n.id === runningId.value || String(displayCurrentNode.value?.id || '') === n.id
+  );
+  const chainRefs = findChainReferencingNodes(n.id);
+  const refs = nodeReferenceMap.value.get(n.id) || { groups: [], groupDetails: [], rules: [] };
+  const shuntRules = refs.rules || [];
+  const vnodeDetails = refs.groupDetails || [];
+  const activeVNodes = vnodeDetails.filter((g) => g.isGroupUsed);
+  const idleVNodes = vnodeDetails.filter((g) => !g.isGroupUsed);
+
+  if (rawState.value.enabled) {
+    if (isPhysicalMain) {
+      notifyWarn(`插件正在运行，节点【${n.name}】为当前主节点，请先切换其他主节点或停用插件后再删除。`);
+      return;
+    }
+    if (shuntRules.length) {
+      const where = shuntRules.slice(0, 3).join('、');
+      notifyWarn(`插件正在运行，节点【${n.name}】正被高级分流引用（${where}），请先调整分流规则或停用插件后再删除。`);
+      return;
+    }
+    if (activeVNodes.length) {
+      const gnames = activeVNodes.slice(0, 3).map((g) => `「${g.groupName}」`).join('、');
+      notifyWarn(`插件正在运行，节点【${n.name}】属于正在使用的虚拟节点 ${gnames}，请先在虚拟节点中移出该成员或停用插件后再删除。`);
+      return;
+    }
+    if (chainRefs.length) {
+      const names = chainRefs.slice(0, 3).map((x) => x.name || `#${displayIdx(x.id)}`).join('、');
+      notifyWarn(`节点【${n.name}】正被链式节点（${names}）引用，请先调整或删除对应链式节点。`);
+      return;
+    }
+    if (idleVNodes.length) {
+      const gnames = idleVNodes.map((g) => `「${g.groupName}」`).join('、');
+      const ok = await confirmAction(
+        '节点属于虚拟节点成员',
+        `节点【${n.name}】属于未在用虚拟节点 ${gnames} 的成员。确认删除该真实节点吗？（删除后将自动从对应虚拟节点移出）`,
+        { tone: 'warn', confirmText: '确认删除' }
+      );
+      if (!ok) return;
+      const needsExplicitClean = idleVNodes.some((g) => g.isMember || g.isSelectedManual || g.isFallback);
+      if (needsExplicitClean && !isReadOnlyBlocked.value) {
+        const prevProfiles = JSON.parse(JSON.stringify(profiles.value));
+        const res = stripNodeFromVirtualGroups([n.id]);
+        if (res.changed) {
+          const saved = await commitProfilesImmediate();
+          if (saved === false) {
+            profiles.value = prevProfiles;
+            return;
+          }
+        }
+      }
+    }
+    host.value?.deleteNode?.(n.id);
     return;
+  }
+
+  // Plugin is stopped: allow deleting any node (including main, shunt-referenced, vnode member, chain-referenced)
+  const impacts = [];
+  if (isPhysicalMain) {
+    impacts.push('该节点为当前主节点：删除后主节点槽位将清空，高级分流将显示为「主节点待选」。');
+  }
+  if (vnodeDetails.length) {
+    const gnames = vnodeDetails.map((g) => `「${g.groupName}」`).join('、');
+    impacts.push(`属于虚拟节点成员（${gnames}）：删除后将自动从对应虚拟节点中移出。`);
+  }
+  if (shuntRules.length) {
+    impacts.push(`被高级分流引用（${shuntRules.slice(0, 3).join('、')}）：删除后对应规则出口将失效，启用前需重新指定。`);
+  }
+  if (chainRefs.length) {
+    const names = chainRefs.slice(0, 3).map((x) => x.name || `#${displayIdx(x.id)}`).join('、');
+    impacts.push(`被链式节点（${names}）引用：删除后该链式节点将变为断链状态。`);
+  }
+  if (impacts.length) {
+    const ok = await confirmAction(
+      '删除节点提示',
+      `插件当前已停用，确认删除节点【${n.name}】吗？`,
+      { tone: 'warn', items: impacts, confirmText: '确认删除' }
+    );
+    if (!ok) return;
+  }
+
+  const hasExplicitVNodeRef = vnodeDetails.some((g) => g.isMember || g.isSelectedManual || g.isFallback);
+  if (hasExplicitVNodeRef && !isReadOnlyBlocked.value) {
+    const prevProfiles = JSON.parse(JSON.stringify(profiles.value));
+    const res = stripNodeFromVirtualGroups([n.id]);
+    if (res.changed) {
+      const saved = await commitProfilesImmediate();
+      if (saved === false) profiles.value = prevProfiles;
+    }
   }
   host.value?.deleteNode?.(n.id);
 }
 
-function batchDeleteSelected() {
-  if (testBusy.value || !selectedBatchIds.value.size) return;
-  const safeIds = [];
-  const blocked = [];
-  for (const n of allNodesFlat.value) {
-    if (!selectedBatchIds.value.has(n.id)) continue;
-    if (rawState.value.enabled && n.id === runningId.value) {
-      blocked.push(`${n.name}(运行中)`);
-      continue;
-    }
-    const refs = nodeReferenceMap.value.get(n.id);
-    if (refs && (refs.groups.length || refs.rules.length)) {
-      blocked.push(`${n.name}(已引用)`);
-      continue;
-    }
-    safeIds.push(n.id);
-  }
-  if (!safeIds.length) {
-    showBanner('warn', `所选节点均处于运行中或已被引用，已跳过删除：${blocked.slice(0, 3).join('、')}`);
+async function batchDeleteSelected() {
+  if (!selectedBatchIds.value.size) return;
+  if (testBusy.value) {
+    notifyBusyAction('批量删除');
     return;
   }
-  const msg = blocked.length
-    ? `确认删除 ${safeIds.length} 个未引用节点？（将自动跳过 ${blocked.length} 个运行中/已引用节点）`
-    : `确认批量删除已勾选的 ${safeIds.length} 个节点？`;
-  if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(msg)) return;
+  const safeIds = [];
+  const blocked = [];
+  const vnodeTouchedNames = new Set();
+  let includesMain = false;
+  let shuntTouchedCount = 0;
+  let explicitVNodeCleanIds = [];
+
+  for (const n of allNodesFlat.value) {
+    if (!selectedBatchIds.value.has(n.id)) continue;
+    const isPhysicalMain = !appliedMainGroupId.value && (
+      n.id === runningId.value || String(displayCurrentNode.value?.id || '') === n.id
+    );
+    const hasChainRef = findChainReferencingNodes(n.id).length > 0;
+    const refs = nodeReferenceMap.value.get(n.id) || { groups: [], groupDetails: [], rules: [] };
+    const shuntRules = refs.rules || [];
+    const vnodeDetails = refs.groupDetails || [];
+    const activeVNodes = vnodeDetails.filter((g) => g.isGroupUsed);
+
+    if (rawState.value.enabled) {
+      if (isPhysicalMain) { blocked.push(`${n.name}(主节点)`); continue; }
+      if (shuntRules.length) { blocked.push(`${n.name}(分流引用)`); continue; }
+      if (activeVNodes.length) { blocked.push(`${n.name}(在用虚拟节点)`); continue; }
+      if (hasChainRef) { blocked.push(`${n.name}(链式引用)`); continue; }
+      if (vnodeDetails.length) {
+        vnodeDetails.forEach((g) => vnodeTouchedNames.add(g.groupName));
+        if (vnodeDetails.some((g) => g.isMember || g.isSelectedManual || g.isFallback)) {
+          explicitVNodeCleanIds.push(n.id);
+        }
+      }
+      safeIds.push(n.id);
+    } else {
+      if (isPhysicalMain) includesMain = true;
+      if (shuntRules.length) shuntTouchedCount++;
+      if (vnodeDetails.length) {
+        vnodeDetails.forEach((g) => vnodeTouchedNames.add(g.groupName));
+        if (vnodeDetails.some((g) => g.isMember || g.isSelectedManual || g.isFallback)) {
+          explicitVNodeCleanIds.push(n.id);
+        }
+      }
+      safeIds.push(n.id);
+    }
+  }
+  if (!safeIds.length) {
+    notifyWarn(`插件正在运行，所选节点均为主节点或已被分流/虚拟节点/链式引用，已跳过删除：${blocked.slice(0, 3).join('、')}`);
+    return;
+  }
+
+  const items = [];
+  if (blocked.length) items.push(`将自动跳过 ${blocked.length} 个运行中受保护节点（${blocked.slice(0, 3).join('、')}）。`);
+  if (includesMain) items.push('包含当前主节点：删除后主节点槽位将清空为「主节点待选」。');
+  if (vnodeTouchedNames.size) items.push(`将自动从虚拟节点（${[...vnodeTouchedNames].slice(0, 4).join('、')}）中移出所含成员。`);
+  if (shuntTouchedCount > 0) items.push(`包含 ${shuntTouchedCount} 个被高级分流引用的节点，启用插件前需重新指定相关规则出口。`);
+
+  const ok = await confirmAction(
+    '批量删除节点',
+    `确认删除 ${safeIds.length} 个节点吗？`,
+    { tone: items.length ? 'warn' : 'danger', items, confirmText: `确认删除 (${safeIds.length})` }
+  );
+  if (!ok) return;
+
+  if (explicitVNodeCleanIds.length && !isReadOnlyBlocked.value) {
+    const prevProfiles = JSON.parse(JSON.stringify(profiles.value));
+    const res = stripNodeFromVirtualGroups(explicitVNodeCleanIds);
+    if (res.changed) {
+      const saved = await commitProfilesImmediate();
+      if (saved === false) {
+        profiles.value = prevProfiles;
+        if (rawState.value.enabled) return;
+      }
+    }
+  }
   host.value?.batchDeleteNodes?.(safeIds);
   selectedBatchIds.value = new Set();
   batchMode.value = false;
   if (blocked.length) {
-    showBanner('info', `已提交删除 ${safeIds.length} 个节点，已保护 ${blocked.length} 个运行中或被引用的节点。`);
+    notifyInfo(`已提交删除 ${safeIds.length} 个节点，已保护 ${blocked.length} 个运行中或被引用的节点。`);
   }
 }
 
@@ -1207,20 +2037,21 @@ const finishTimeText = computed(() => {
           <button
             v-if="activeMainGroup"
             type="button"
-            class="fss-status-pill is-purple fss-pill-btn"
+            class="fss-status-pill fss-pill-btn"
+            :class="rawState.enabled ? 'is-direct' : 'is-muted'"
             title="当前全局主出口为虚拟节点，点击展开查看成员"
             @click="focusVNode(activeMainGroup.id)"
           >
             <span class="fss-status-dot" />
-            <span class="fss-pill-truncate">虚拟主出口：{{ activeMainGroup.name }}</span>
+            <span class="fss-pill-truncate">当前：{{ activeMainGroup.name }}</span>
           </button>
           <span v-else-if="rawState.enabled && runningNodeObj" class="fss-status-pill is-direct" :title="`当前主节点：${runningNodeObj.name}（${MODE_LABELS[mainMode] || `模式 ${mainMode}`}）`">
             <span class="fss-status-dot" />
             <span class="fss-pill-truncate">当前：{{ runningNodeObj.name }}</span>
           </span>
-          <span v-else-if="!rawState.enabled" class="fss-status-pill is-muted">
+          <span v-else-if="!rawState.enabled" class="fss-status-pill" :class="runningNodeObj ? 'is-muted' : 'is-warn'">
             <span class="fss-status-dot" />
-            <span>插件已停用</span>
+            <span>{{ runningNodeObj ? '插件已停用' : '插件已停用 · 主节点待选' }}</span>
           </span>
           <span
             v-if="webtest.batchRunning"
@@ -1248,10 +2079,10 @@ const finishTimeText = computed(() => {
               v-else-if="totalNodeCount > 0 && rawState.latencyEnabled"
               type="button"
               class="fss-btn fss-btn--sm"
-              :class="{ 'is-need-enable-btn': rawState.allNeedEnableForTest }"
-              :disabled="testBusy"
-              :title="rawState.allNeedEnableForTest ? '当前节点均依赖机场专属节点 DNS，请先启用插件后再测速' : (finishTimeText ? `对全部节点执行并行 Web 落地延迟测速（上次测速 ${finishTimeText}）` : '对全部节点执行并行 Web 落地延迟测速')"
-              @click="host?.testAll?.()"
+              :class="{ 'is-need-enable-btn': rawState.allNeedEnableForTest, 'is-busy-disabled': testBusy }"
+              :aria-disabled="testBusy"
+              :title="testBusy ? '正在测速或删除节点，请稍候' : (rawState.allNeedEnableForTest ? '当前节点均依赖机场专属节点 DNS，请先启用插件后再测速' : (finishTimeText ? `对全部节点执行并行 Web 落地延迟测速（上次测速 ${finishTimeText}）` : '对全部节点执行并行 Web 落地延迟测速'))"
+              @click="handleTestAll()"
             >
               <FssIcon name="speed" size="sm" />
               <span>全部测速</span>
@@ -1270,8 +2101,9 @@ const finishTimeText = computed(() => {
                 v-if="rawState.latencyEnabled"
                 type="button"
                 class="fss-dd-item"
-                :disabled="testBusy"
-                @click="showLatencyMenu = false; host?.clearLatency?.()"
+                :class="{ 'is-busy-disabled': testBusy }"
+                :aria-disabled="testBusy"
+                @click="handleClearLatency()"
               >清空延迟测试结果</button>
               <button
                 type="button"
@@ -1305,11 +2137,6 @@ const finishTimeText = computed(() => {
           >
             <FssIcon name="batch" size="sm" />
             <span>{{ batchMode ? '退出批量' : '批量操作' }}</span>
-          </button>
-
-          <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="handleAddNode">
-            <FssIcon name="plus" size="sm" />
-            <span>添加节点</span>
           </button>
 
           <button
@@ -1393,7 +2220,7 @@ const finishTimeText = computed(() => {
         <span class="fss-switch-dot" :class="{ 'is-vnode': Boolean(pendingMainGroupObj) }" />
         <template v-if="pendingMainGroupObj">
           <span>已选中待切换主出口（虚拟节点）：<strong>{{ pendingMainGroupObj.name }}</strong></span>
-          <span class="fss-badge fss-badge--purple">{{ getGroupStrategyInfo(pendingMainGroupObj.strategy).label }}</span>
+          <span class="fss-badge fss-badge--muted">{{ getGroupStrategyInfo(pendingMainGroupObj.strategy).label }}</span>
         </template>
         <template v-else-if="selectedNodeObj">
           <span>已选中待切换主节点：<strong>{{ selectedNodeObj.name }}</strong></span>
@@ -1465,6 +2292,7 @@ const finishTimeText = computed(() => {
         <!-- ==================== VIRTUAL NODES SECTION (TOP, BEFORE 本地节点) ==================== -->
         <section
           v-if="showVirtualSection"
+          data-fss-sec-key="__vnodes__"
           class="fss-node-sec is-vnode-sec"
           :class="{ 'is-collapsed': collapsedSections['__vnodes__'] }"
         >
@@ -1512,6 +2340,7 @@ const finishTimeText = computed(() => {
             <article
               v-for="item in filteredVNodes"
               :key="item.group.id"
+              :data-fss-vnode-id="item.group.id"
               class="fss-nc-card is-vnode"
               :class="{
                 'is-running': rawState.enabled && appliedMainGroupId === item.group.id && pendingMainGroupId !== '',
@@ -1527,7 +2356,7 @@ const finishTimeText = computed(() => {
                   <span class="fss-nc-seq fss-vseq fss-mono">V{{ item.vSeq }}</span>
                   <span
                     class="fss-nc-name"
-                    :title="`虚拟节点 · ${item.group.name}\n策略：${item.strategy.label}（${item.group.source_mode === 'dynamic' ? '动态正则' : '手动列表'}）\n有效成员：${item.evalRes.validMembers.length} 个${item.activeMember ? '\n当前出站：' + item.activeMember.label : ''}`"
+                    :title="`虚拟节点 · ${item.group.name}\n策略：${item.strategy.label}\n有效成员：${item.evalRes.validMembers.length} 个${item.activeMember ? '\n当前出站：' + item.activeMember.label : ''}`"
                   >{{ item.group.name }}</span>
                 </div>
                 <button
@@ -1543,9 +2372,7 @@ const finishTimeText = computed(() => {
               <div class="fss-nc-bottom">
                 <div class="fss-nc-tags">
                   <span class="fss-vnode-pill" :class="`is-st-${item.group.strategy}`">{{ item.strategy.label }}</span>
-                  <span class="fss-vnode-cnt fss-mono">
-                    {{ item.group.source_mode === 'dynamic' ? `动态·${item.evalRes.validMembers.length}` : `${item.evalRes.validMembers.length}节点` }}
-                  </span>
+                  <span class="fss-vnode-cnt fss-mono">{{ item.evalRes.validMembers.length }}节点</span>
                 </div>
 
                 <div class="fss-nc-right" @click.stop>
@@ -1613,6 +2440,7 @@ const finishTimeText = computed(() => {
                 <tr
                   v-for="item in filteredVNodes"
                   :key="item.group.id"
+                  :data-fss-vnode-id="item.group.id"
                   class="fss-nt-row is-vnode-row"
                   :class="{
                     'is-running': rawState.enabled && appliedMainGroupId === item.group.id && pendingMainGroupId !== '',
@@ -1670,14 +2498,11 @@ const finishTimeText = computed(() => {
                   :hint-key="`vnode_strategy_${expandedVNodeItem.group.strategy}`"
                   :title="`查看「${expandedVNodeItem.strategy.label}」策略详细说明`"
                 />
-                <span class="fss-badge fss-badge--muted">
-                  {{ expandedVNodeItem.group.source_mode === 'dynamic' ? '动态正则' : '手动顺序' }}
-                </span>
                 <span v-if="expandedVNodeItem.activeMember" class="fss-badge fss-badge--direct">
                   {{ expandedVNodeItem.isManual ? '固定出口' : (expandedVNodeItem.overrideTag ? '手动锁定' : '当前出口') }}：{{ expandedVNodeItem.activeMember.label }}
                 </span>
                 <button
-                  v-if="expandedVNodeItem.overrideTag"
+                  v-if="!expandedVNodeItem.isManual && expandedVNodeItem.overrideTag"
                   type="button"
                   class="fss-btn fss-btn--xs"
                   :disabled="overridingGroupId === expandedVNodeItem.group.id"
@@ -1689,13 +2514,23 @@ const finishTimeText = computed(() => {
               </div>
               <div class="fss-vd-ops">
                 <button
+                  v-if="expandedVNodeItem.activeInRuntime && expandedVNodeItem.evalRes.validMembers.length > 1"
+                  type="button"
+                  class="fss-btn fss-btn--xs"
+                  :disabled="probing"
+                  @click="probeGroups()"
+                >
+                  <FssIcon name="speed" size="xs" />
+                  <span>{{ probing ? '复测中...' : '立即复测' }}</span>
+                </button>
+                <button
                   type="button"
                   class="fss-btn fss-btn--xs"
                   :class="{ 'is-active-toggle': quickAddOpen }"
-                  @click="quickAddOpen = !quickAddOpen"
+                  @click="toggleQuickAddDrawer"
                 >
                   <FssIcon name="plus" size="xs" />
-                  <span>{{ expandedVNodeItem.group.source_mode === 'dynamic' ? '置顶节点' : '添加节点' }}</span>
+                  <span>添加节点</span>
                 </button>
                 <button type="button" class="fss-btn fss-btn--xs" @click="openEditGroup(expandedVNodeItem.group)">
                   <FssIcon name="edit" size="xs" />
@@ -1710,12 +2545,12 @@ const finishTimeText = computed(() => {
             <!-- Usage Reference Bar -->
             <div v-if="expandedVNodeItem.usages.length" class="fss-vd-usages">
               <span class="fss-vd-ulabel">已引用：</span>
-              <span v-for="(u, ui) in expandedVNodeItem.usages" :key="ui" class="fss-badge" :class="u.active ? 'fss-badge--purple' : 'fss-badge--muted'">
+              <span v-for="(u, ui) in expandedVNodeItem.usages" :key="ui" class="fss-badge" :class="u.active ? 'fss-badge--proxy' : 'fss-badge--muted'">
                 {{ u.label }}
               </span>
             </div>
 
-            <!-- Inline Quick-Add Member Picker -->
+            <!-- Inline Quick-Add Member Picker (Multi-select Batch Commit) -->
             <div v-if="quickAddOpen" class="fss-vd-picker">
               <div class="fss-vd-picker-bar">
                 <input
@@ -1728,11 +2563,11 @@ const finishTimeText = computed(() => {
                   data-lpignore="true"
                   data-bwignore="true"
                 />
-                <select v-if="subscriptionGroupNames.length" v-model="quickAddGroupFilter" class="fss-select">
-                  <option value="">全部订阅</option>
-                  <option v-for="gn in subscriptionGroupNames" :key="gn" :value="gn">{{ gn }}</option>
+                <select v-if="quickAddSourceOptions.length" v-model="quickAddGroupFilter" class="fss-select">
+                  <option value="">全部来源</option>
+                  <option v-for="opt in quickAddSourceOptions" :key="opt.value" :value="opt.value">{{ opt.label }} ({{ opt.count }})</option>
                 </select>
-                <button type="button" class="fss-btn fss-btn--xs" @click="quickAddOpen = false">完成</button>
+                <button type="button" class="fss-btn fss-btn--xs" @click="quickAddOpen = false">取消</button>
               </div>
               <div v-if="quickAddCandidates.length" class="fss-vd-cand-pool">
                 <button
@@ -1740,76 +2575,100 @@ const finishTimeText = computed(() => {
                   :key="cand.id"
                   type="button"
                   class="fss-vd-cand-chip"
+                  :class="{ 'is-selected': quickAddSelectedSet.has(String(cand.id)) }"
                   :disabled="saving"
-                  @click="quickAddMemberToVNode(expandedVNodeItem, cand)"
+                  @click="toggleQuickAddNode(expandedVNodeItem, cand)"
                 >
-                  <span>+ {{ cand.name }}</span>
+                  <span>{{ quickAddSelectedSet.has(String(cand.id)) ? '✓' : '+' }} {{ cand.name }}</span>
                   <span v-if="cand.latency && /^\d+$/.test(String(cand.latency))" class="fss-mono fss-vd-cand-ms">{{ cand.latency }}ms</span>
                 </button>
               </div>
               <div v-else class="fss-vd-empty">没有更多可添加的节点</div>
+              <div class="fss-vd-picker-foot">
+                <span class="fss-vd-picker-hint">
+                  {{ quickAddSelectedIds.length ? `已选 ${quickAddSelectedIds.length} 个节点，确认后一次性提交生效` : '可连续点选多个节点，确认后一次性添加' }}
+                </span>
+                <div class="fss-vd-picker-acts">
+                  <button
+                    v-if="quickAddSelectedIds.length"
+                    type="button"
+                    class="fss-btn fss-btn--xs"
+                    :disabled="saving"
+                    @click="quickAddSelectedIds = []"
+                  >清空已选</button>
+                  <button
+                    type="button"
+                    class="fss-btn fss-btn--xs fss-btn--primary"
+                    :disabled="saving || !quickAddSelectedIds.length"
+                    @click="commitQuickAddMembers(expandedVNodeItem)"
+                  >确认添加{{ quickAddSelectedIds.length ? `（${quickAddSelectedIds.length}）` : '' }}</button>
+                </div>
+              </div>
             </div>
 
-            <!-- Member Matrix -->
-            <div v-if="expandedVNodeItem.memberRows.length" class="fss-vd-members">
+            <!-- Member Subheader (Aligned with Account Settings Scheme B) -->
+            <div class="fss-vd-vm-bar">
+              <HintLabel
+                :text="`成员节点（${expandedVNodeItem.memberRows.length}）`"
+                hint-key="node_group_strategy"
+                title="查看成员颜色含义与全部调度策略对比"
+              />
+            </div>
+
+            <!-- Member Grid (4-Column × 8-Row Ultra-Compact Tiles, matching Account Settings) -->
+            <div v-if="expandedVNodeItem.memberRows.length" ref="vnodeDrawerGridRef" class="fss-vd-vm-grid">
               <div
                 v-for="(m, mi) in expandedVNodeItem.memberRows"
                 :key="`${m.nodeId}-${mi}`"
-                class="fss-vd-mrow"
+                :data-fss-vm-id="m.nodeId"
+                class="fss-vd-vm-tile"
                 :class="{
                   'is-active': m.isActive,
+                  'is-locked': m.isOverride,
+                  'is-offline': m.isOffline,
                   'is-invalid': !m.tag,
-                  'is-clickable': expandedVNodeItem.isManual && Boolean(m.tag),
+                  'is-clickable': Boolean(m.tag) && (expandedVNodeItem.isManual || expandedVNodeItem.activeInRuntime),
                 }"
-                @click="expandedVNodeItem.isManual && m.tag && selectManualVNodeMember(expandedVNodeItem, m)"
+                :title="`#${mi + 1} ${m.label} · ${m.reason || m.displayLatText}${m.obs && !m.obs.alive && m.obs.last_error ? ' (' + m.obs.last_error + ')' : ''}${m.isActive ? (expandedVNodeItem.isManual ? ' · 已选中' : (m.isOverride ? ' · 已锁定' : ' · 生效中')) : ''}${m.obs ? '\n' + formatObsTooltip(m.obs, expandedVNodeItem.isManual) : ''}`"
+                @click="onVNodeMemberTileClick(expandedVNodeItem, m)"
               >
-                <span class="fss-vd-midx fss-mono">
-                  <FssIcon v-if="m.pinned" name="pin" size="xs" />
-                  <template v-else>#{{ mi + 1 }}</template>
+                <span class="fss-vd-vm-dot" />
+                <span class="fss-vd-vm-name">{{ m.label }}</span>
+                <span class="fss-vd-vm-meta">
+                  <FssIcon v-if="m.isOverride" name="lock" size="xs" class="fss-vd-vm-lockpin" />
+                  <span
+                    class="fss-vd-vm-lat fss-mono"
+                    :class="[
+                      !m.tag ? 'is-mid' : `is-${m.lat.level}`,
+                      {
+                        'is-probing': probing && expandedVNodeItem.activeInRuntime && Boolean(m.tag),
+                        'is-refreshed': recentlyRefreshed && expandedVNodeItem.activeInRuntime && Boolean(m.tag),
+                      }
+                    ]"
+                  >{{ m.displayLatText }}</span>
                 </span>
-                <span class="fss-vd-mname" :title="m.reason || m.label">{{ m.label }}</span>
-                <span v-if="m.isActive" class="fss-badge fss-badge--direct fss-vd-mtag">
-                  {{ expandedVNodeItem.isManual ? '已选中' : (m.isOverride ? '已锁定' : '生效中') }}
-                </span>
-                <span v-else-if="!m.tag" class="fss-badge fss-badge--warn fss-vd-mtag">{{ m.reason || '不可用' }}</span>
-                <span
-                  class="fss-vd-mlat fss-mono"
-                  :class="[
-                    `is-${m.lat.level}`,
-                    { 'is-probing': probing && expandedVNodeItem.activeInRuntime, 'is-refreshed': recentlyRefreshed && expandedVNodeItem.activeInRuntime }
-                  ]"
-                  :title="formatObsTooltip(m.obs, expandedVNodeItem.isManual)"
-                >{{ m.lat.text || '--' }}</span>
-                <div class="fss-vd-mops" @click.stop>
+                <span class="fss-vd-vm-ops" @click.stop>
                   <button
-                    v-if="expandedVNodeItem.isManual && m.tag && !m.isActive"
+                    v-if="!expandedVNodeItem.isManual && expandedVNodeItem.activeInRuntime && m.tag"
                     type="button"
-                    class="fss-btn fss-btn--xs fss-btn--primary"
-                    :disabled="saving"
-                    @click="selectManualVNodeMember(expandedVNodeItem, m)"
-                  >切换</button>
-                  <button
-                    v-else-if="!expandedVNodeItem.isManual && expandedVNodeItem.activeInRuntime && m.tag"
-                    type="button"
-                    class="fss-btn fss-btn--xs"
+                    class="fss-vd-vm-op"
+                    :class="{ 'is-locked': m.isOverride }"
                     :disabled="overridingGroupId === expandedVNodeItem.group.id"
-                    :title="m.isOverride ? '解除锁定恢复自动调度' : '临时锁定该成员为活跃出口'"
+                    :title="m.isOverride ? '解除锁定恢复自动调度' : '临时锁定该成员为活跃出口（即时生效）'"
+                    :aria-label="m.isOverride ? '解锁成员' : '锁定成员'"
                     @click="overrideGroup(expandedVNodeItem.group.id, m.isOverride ? '' : m.tag)"
-                  >{{ m.isOverride ? '解锁' : '锁定' }}</button>
-                  <template v-if="expandedVNodeItem.group.source_mode === 'manual'">
-                    <button type="button" class="fss-mini-op" :disabled="mi === 0 || saving" title="上移" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, -1)">↑</button>
-                    <button type="button" class="fss-mini-op" :disabled="mi === expandedVNodeItem.memberRows.length - 1 || saving" title="下移" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, 1)">↓</button>
-                    <button type="button" class="fss-mini-op is-del" :disabled="saving" title="移出虚拟节点" @click="removeMemberFromVNode(expandedVNodeItem, m.nodeId)">×</button>
-                  </template>
+                  ><FssIcon :name="m.isOverride ? 'unlock' : 'lock'" size="xs" /></button>
+                  <button type="button" class="fss-vd-vm-op" :disabled="mi === 0 || saving" title="上移" aria-label="上移成员" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, -1)">↑</button>
+                  <button type="button" class="fss-vd-vm-op" :disabled="mi === expandedVNodeItem.memberRows.length - 1 || saving" title="下移" aria-label="下移成员" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, 1)">↓</button>
                   <button
-                    v-else-if="m.pinned"
                     type="button"
-                    class="fss-mini-op is-del"
+                    class="fss-vd-vm-op is-del"
                     :disabled="saving"
-                    title="取消置顶"
-                    @click="removeMemberFromVNode(expandedVNodeItem, m.nodeId)"
-                  >×</button>
-                </div>
+                    title="移出本虚拟节点（不删除原节点）"
+                    aria-label="移出成员"
+                    @click="removeMemberFromVNode(expandedVNodeItem, m)"
+                  ><FssIcon name="x" size="xs" /></button>
+                </span>
               </div>
             </div>
             <div v-else class="fss-vd-empty">
@@ -1822,6 +2681,7 @@ const finishTimeText = computed(() => {
         <section
           v-for="sec in filteredSections"
           :key="sec.key"
+          :data-fss-sec-key="sec.key"
           class="fss-node-sec"
           :class="{ 'is-collapsed': collapsedSections[sec.key] }"
         >
@@ -1840,7 +2700,7 @@ const finishTimeText = computed(() => {
 
             <div class="fss-sec-ops" @click.stop>
               <button
-                v-if="batchMode"
+                v-if="batchMode && sec.nodes.length > 0"
                 type="button"
                 class="fss-btn fss-btn--xs"
                 @click="toggleSectionBatch(sec)"
@@ -1849,21 +2709,22 @@ const finishTimeText = computed(() => {
                 v-if="sec.isSubscribe"
                 type="button"
                 class="fss-btn fss-btn--xs"
-                :disabled="testBusy"
-                :title="sec.profileId ? `仅更新「${sec.label}」订阅节点` : '更新全部机场订阅'"
+                :class="{ 'is-busy-disabled': testBusy }"
+                :aria-disabled="testBusy"
+                :title="testBusy ? '正在测速中，请稍候再更新订阅' : (sec.profileId ? `仅更新「${sec.label}」订阅节点` : '更新全部机场订阅')"
                 @click="handleSyncSectionSubscribe(sec)"
               >
                 <FssIcon name="sync" size="xs" />
                 <span>更新订阅</span>
               </button>
               <button
-                v-if="rawState.latencyEnabled"
+                v-if="rawState.latencyEnabled && sec.nodes.length > 0"
                 type="button"
                 class="fss-btn fss-btn--xs"
-                :class="{ 'is-need-enable-btn': sec.allNeedEnableForTest }"
-                :disabled="testBusy"
-                :title="sec.allNeedEnableForTest ? `「${sec.label}」依赖机场专属节点 DNS，请先启用插件后再测速` : `测试「${sec.label}」本组节点延迟`"
-                @click="host?.testGroup?.(sec.key)"
+                :class="{ 'is-need-enable-btn': sec.allNeedEnableForTest, 'is-busy-disabled': testBusy }"
+                :aria-disabled="testBusy"
+                :title="testBusy ? '正在进行节点测速，请等待完成或点击「停止测速」' : (sec.allNeedEnableForTest ? `「${sec.label}」依赖机场专属节点 DNS，请先启用插件后再测速` : `测试「${sec.label}」本组节点延迟`)"
+                @click="handleTestGroup(sec.key)"
               >
                 <FssIcon name="speed" size="xs" />
                 <span>{{ webtest.batchRunning && webtest.batchGroupKey === sec.key ? '测速中...' : '测试延迟' }}</span>
@@ -1876,6 +2737,7 @@ const finishTimeText = computed(() => {
             <article
               v-for="(n, idx) in sec.visibleNodes"
               :key="n.id"
+              :data-fss-node-id="n.id"
               v-reorder="{ group: `node-${sec.key}`, index: idx, disabled: !canDragReorder || sec.visibleNodes.length < 2, move: ({ from, to }) => moveNodeInSection(sec.key, from, to) }"
               :data-fss-touch-drag="canDragReorder && sec.visibleNodes.length >= 2 ? '' : undefined"
               class="fss-nc-card"
@@ -1910,8 +2772,9 @@ const finishTimeText = computed(() => {
                   v-if="!batchMode"
                   type="button"
                   class="fss-nc-del"
-                  :disabled="testBusy || deletingSet.has(n.id)"
-                  title="删除节点"
+                  :class="{ 'is-busy-disabled': testBusy || deletingSet.has(n.id) }"
+                  :aria-disabled="testBusy || deletingSet.has(n.id)"
+                  :title="testBusy ? '正在测速中，请先停止测速后再删除节点' : '删除节点'"
                   aria-label="删除节点"
                   @click.stop="deleteSingleNode(n)"
                 ><FssIcon name="trash" size="xs" /></button>
@@ -1936,13 +2799,17 @@ const finishTimeText = computed(() => {
                   <button
                     v-if="rawState.latencyEnabled"
                     type="button"
-                    class="fss-nc-lat fss-mono"
-                    :class="formatNodeLatency(n).cls"
-                    :title="formatNodeLatency(n).tip"
-                    :disabled="testBusy && !isTransientLat(n.latency)"
-                    @click="host?.testSingle?.(n.id)"
+                    :class="[
+                      ...(formatNodeLatency(n).text ? ['fss-nc-lat', 'fss-mono', formatNodeLatency(n).cls] : ['fss-nc-tool', 'fss-nc-lat-btn']),
+                      { 'is-busy-disabled': testBusy && !isTransientLat(n.latency) },
+                    ]"
+                    :title="testBusy && !isTransientLat(n.latency) ? '正在测速中，请等待完成或先点击「停止测速」' : formatNodeLatency(n).tip"
+                    :aria-label="formatNodeLatency(n).text ? `节点延迟 ${formatNodeLatency(n).text}` : '测试节点延迟'"
+                    :aria-disabled="testBusy && !isTransientLat(n.latency)"
+                    @click="handleTestSingle(n.id)"
                   >
-                    {{ formatNodeLatency(n).text || '测速' }}
+                    <template v-if="formatNodeLatency(n).text">{{ formatNodeLatency(n).text }}</template>
+                    <FssIcon v-else name="speed" size="xs" />
                   </button>
                   <button
                     type="button"
@@ -1954,13 +2821,27 @@ const finishTimeText = computed(() => {
                   <button
                     type="button"
                     class="fss-nc-tool"
-                    title="编辑节点配置"
+                    :class="{ 'is-busy-disabled': testBusy }"
+                    :aria-disabled="testBusy"
+                    :title="testBusy ? '正在测速中，请等待完成或先点击「停止测速」后再编辑节点' : '编辑节点配置'"
                     aria-label="编辑"
                     @click="handleEditNode(n.id)"
                   ><FssIcon name="edit" size="xs" /></button>
                 </div>
               </div>
             </article>
+
+            <!-- Trailing Ghost Card: + 新建本地节点 -->
+            <button
+              v-if="sec.showLocalAddGhost && !batchMode"
+              type="button"
+              class="fss-nc-card fss-local-ghost"
+              title="手动添加一个新的本地代理节点（支持全协议与分享链接导入）"
+              @click="handleAddNode()"
+            >
+              <FssIcon name="plus" size="sm" />
+              <span>新建本地节点</span>
+            </button>
           </div>
 
           <!-- Compact Table View -->
@@ -1980,6 +2861,7 @@ const finishTimeText = computed(() => {
                 <tr
                   v-for="n in sec.visibleNodes"
                   :key="n.id"
+                  :data-fss-node-id="n.id"
                   class="fss-nt-row"
                   :class="{
                     'is-running': rawState.enabled && !appliedMainGroupId && n.id === runningId && !pendingMainGroupId,
@@ -2022,16 +2904,44 @@ const finishTimeText = computed(() => {
                   <td v-if="rawState.latencyEnabled" class="col-lat" @click.stop>
                     <button
                       type="button"
-                      class="fss-nc-lat fss-mono"
-                      :class="formatNodeLatency(n).cls"
-                      :title="formatNodeLatency(n).tip"
-                      @click="host?.testSingle?.(n.id)"
-                    >{{ formatNodeLatency(n).text || '测速' }}</button>
+                      :class="[
+                        ...(formatNodeLatency(n).text ? ['fss-nc-lat', 'fss-mono', formatNodeLatency(n).cls] : ['fss-nc-tool', 'fss-nc-lat-btn']),
+                        { 'is-busy-disabled': testBusy && !isTransientLat(n.latency) },
+                      ]"
+                      :title="testBusy && !isTransientLat(n.latency) ? '正在测速中，请等待完成或先点击「停止测速」' : formatNodeLatency(n).tip"
+                      :aria-label="formatNodeLatency(n).text ? `节点延迟 ${formatNodeLatency(n).text}` : '测试节点延迟'"
+                      :aria-disabled="testBusy && !isTransientLat(n.latency)"
+                      @click="handleTestSingle(n.id)"
+                    >
+                      <template v-if="formatNodeLatency(n).text">{{ formatNodeLatency(n).text }}</template>
+                      <FssIcon v-else name="speed" size="xs" />
+                    </button>
                   </td>
                   <td class="col-ops" @click.stop>
                     <button type="button" class="fss-nc-tool" title="二维码" aria-label="二维码" @click="handleOpenQr(n.id)"><FssIcon name="qr" size="xs" /></button>
-                    <button type="button" class="fss-nc-tool" title="编辑" aria-label="编辑" @click="handleEditNode(n.id)"><FssIcon name="edit" size="xs" /></button>
-                    <button type="button" class="fss-nc-tool is-del" :disabled="testBusy || deletingSet.has(n.id)" title="删除" aria-label="删除" @click="deleteSingleNode(n)"><FssIcon name="trash" size="xs" /></button>
+                    <button
+                      type="button"
+                      class="fss-nc-tool"
+                      :class="{ 'is-busy-disabled': testBusy }"
+                      :aria-disabled="testBusy"
+                      :title="testBusy ? '正在测速中，请等待完成或先点击「停止测速」后再编辑节点' : '编辑'"
+                      aria-label="编辑"
+                      @click="handleEditNode(n.id)"
+                    ><FssIcon name="edit" size="xs" /></button>
+                    <button
+                      type="button"
+                      class="fss-nc-tool is-del"
+                      :class="{ 'is-busy-disabled': testBusy || deletingSet.has(n.id) }"
+                      :aria-disabled="testBusy || deletingSet.has(n.id)"
+                      :title="testBusy ? '正在测速中，请先停止测速后再删除节点' : '删除'"
+                      aria-label="删除"
+                      @click="deleteSingleNode(n)"
+                    ><FssIcon name="trash" size="xs" /></button>
+                  </td>
+                </tr>
+                <tr v-if="sec.showLocalAddGhost && !batchMode" class="fss-nt-row fss-nt-lghost" @click="handleAddNode()">
+                  <td :colspan="hideServer ? (rawState.latencyEnabled ? 5 : 4) : (rawState.latencyEnabled ? 6 : 5)">
+                    <span class="fss-nt-vghost-inner"><FssIcon name="plus" size="xs" /><span>新建本地节点（手动配置或粘贴分享链接导入）</span></span>
                   </td>
                 </tr>
               </tbody>
@@ -2055,7 +2965,13 @@ const finishTimeText = computed(() => {
       </div>
       <div class="fss-batch-ops">
         <button type="button" class="fss-btn fss-btn--xs" @click="selectedBatchIds = new Set()">清空</button>
-        <button type="button" class="fss-btn fss-btn--xs fss-btn--danger" :disabled="testBusy" @click="batchDeleteSelected">
+        <button
+          type="button"
+          class="fss-btn fss-btn--xs fss-btn--danger"
+          :class="{ 'is-busy-disabled': testBusy }"
+          :aria-disabled="testBusy"
+          @click="batchDeleteSelected"
+        >
           <FssIcon name="trash" size="xs" /><span>批量删除</span>
         </button>
         <button type="button" class="fss-btn fss-btn--sm fss-btn--primary" @click="createGroupFromBatch">
@@ -2068,7 +2984,9 @@ const finishTimeText = computed(() => {
     <GroupEditorModal
       :open="groupModal.open"
       :edit-group="groupModal.group"
+      :existing-groups="nodeGroups"
       :nodes="displayNodes"
+      :node-sections="nodesHostSnapshot?.sections || []"
       :current-node="displayCurrentNode"
       :capabilities="capabilities"
       :limits="limits"
@@ -2283,7 +3201,7 @@ const finishTimeText = computed(() => {
 }
 .fss-switch-txt { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; }
 .fss-switch-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fss-brand); }
-.fss-switch-dot.is-vnode { background: var(--fss-purple); }
+.fss-switch-dot.is-vnode { background: var(--fss-brand); }
 .fss-switch-ops { display: flex; align-items: center; gap: 6px; }
 
 .fss-nodes-filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; }
@@ -2346,9 +3264,6 @@ const finishTimeText = computed(() => {
   border-radius: var(--fss-radius); border: 1px solid var(--fss-border);
   background: var(--fss-surface); flex: none;
 }
-.fss-node-sec.is-vnode-sec {
-  border-color: color-mix(in srgb, var(--fss-purple) 34%, var(--fss-border));
-}
 .fss-sec-head {
   position: sticky; top: 0; z-index: 4;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
@@ -2359,9 +3274,6 @@ const finishTimeText = computed(() => {
   border-top-left-radius: var(--fss-radius);
   border-top-right-radius: var(--fss-radius);
 }
-.fss-sec-head.is-vnode-head {
-  background: linear-gradient(var(--fss-purple-soft), var(--fss-purple-soft)), var(--fss-modal-bg);
-}
 .fss-node-sec.is-collapsed .fss-sec-head {
   border-bottom: 0;
   border-bottom-left-radius: var(--fss-radius);
@@ -2369,7 +3281,6 @@ const finishTimeText = computed(() => {
 }
 .fss-sec-left { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
 .fss-sec-chevron { color: var(--fss-brand-text); display: inline-flex; align-items: center; justify-content: center; width: 14px; }
-.fss-sec-chevron.is-vnode-chev { color: var(--fss-purple); }
 .fss-sec-name { font-size: 13px; font-weight: 600; color: var(--fss-text); }
 .fss-sec-cnt {
   padding: 1px 6px; border-radius: var(--fss-radius-pill); font-size: 10.5px;
@@ -2402,35 +3313,30 @@ const finishTimeText = computed(() => {
   user-select: none;
   transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
-.fss-nc-card.is-vnode {
-  border-color: color-mix(in srgb, var(--fss-purple) 34%, var(--fss-border));
-  background: color-mix(in srgb, var(--fss-purple-soft) 45%, var(--fss-surface-2));
-}
-.fss-nc-card.is-vnode:hover {
-  border-color: var(--fss-purple);
-  background: color-mix(in srgb, var(--fss-purple-soft) 72%, var(--fss-surface-hover));
-}
 .fss-nc-card.is-vnode.is-expanded {
-  border-color: var(--fss-purple);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fss-purple) 45%, transparent);
+  border-color: var(--fss-brand-border);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--fss-brand) 35%, transparent);
 }
 
-.fss-nc-card.fss-vnode-ghost {
+.fss-nc-card.fss-vnode-ghost,
+.fss-nc-card.fss-local-ghost {
   flex-direction: row;
   align-items: center;
   justify-content: center;
   gap: 6px;
   border-style: dashed;
-  border-color: color-mix(in srgb, var(--fss-purple) 45%, var(--fss-border));
-  background: color-mix(in srgb, var(--fss-purple-soft) 24%, transparent);
-  color: var(--fss-purple);
+  border-color: var(--fss-border-strong);
+  background: transparent;
+  color: var(--fss-text-2);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
 }
-.fss-nc-card.fss-vnode-ghost:hover {
-  border-color: var(--fss-purple);
-  background: color-mix(in srgb, var(--fss-purple-soft) 65%, transparent);
+.fss-nc-card.fss-vnode-ghost:hover,
+.fss-nc-card.fss-local-ghost:hover {
+  border-color: var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+  color: var(--fss-brand-text);
 }
 
 .fss-nc-card.is-draggable { cursor: grab; }
@@ -2457,9 +3363,8 @@ const finishTimeText = computed(() => {
 .fss-nc-idrow { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
 .fss-nc-chk { margin: 0; cursor: pointer; flex: none; }
 .fss-nc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fss-text-3); opacity: 0.55; }
-.fss-nc-card.is-vnode .fss-nc-dot, .fss-nt-row.is-vnode-row .fss-nc-dot { background: var(--fss-purple); opacity: 0.85; }
 .fss-nc-seq { font-size: 10.5px; color: var(--fss-text-3); flex: none; min-width: 14px; }
-.fss-vseq { color: var(--fss-purple); font-weight: 600; }
+.fss-vseq { color: var(--fss-text-3); font-weight: 500; }
 .fss-nc-card.is-running .fss-nc-dot, .fss-nt-row.is-running .fss-nc-dot { background: var(--fss-direct); opacity: 1; }
 .fss-nc-card.is-selected .fss-nc-dot, .fss-nt-row.is-selected .fss-nc-dot { background: var(--fss-brand); opacity: 1; }
 .fss-nc-card.is-error .fss-nc-dot { background: var(--fss-block); opacity: 1; }
@@ -2498,7 +3403,7 @@ const finishTimeText = computed(() => {
 
 .fss-vnode-pill {
   padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 600; white-space: nowrap; flex: none;
-  border: 1px solid var(--fss-purple-border); background: var(--fss-purple-soft); color: var(--fss-purple);
+  border: 1px solid var(--fss-border); background: rgba(255, 255, 255, 0.05); color: var(--fss-text-2);
 }
 .fss-vnode-pill.is-st-manual {
   border-color: var(--fss-proxy-border); background: var(--fss-proxy-soft); color: var(--fss-proxy-text);
@@ -2514,18 +3419,22 @@ const finishTimeText = computed(() => {
 
 .fss-nc-right { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .fss-nc-lat {
-  padding: 1px 4px; border-radius: 4px; border: 1px solid transparent;
-  background: transparent; color: var(--fss-text-3); font-size: 11px; cursor: pointer; white-space: nowrap;
+  height: 21px; padding: 0 5px; border-radius: var(--fss-radius-sm); border: 1px solid transparent;
+  background: transparent; color: var(--fss-text-3); font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; white-space: nowrap;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 .fss-nc-lat:hover:not(:disabled) { border-color: var(--fss-border); background: rgba(255, 255, 255, 0.06); }
+.fss-nc-lat:disabled { opacity: 0.55; cursor: not-allowed; }
 .fss-nc-lat.is-fast { color: var(--fss-direct-text); }
 .fss-nc-lat.is-good { color: var(--fss-proxy-text); }
 .fss-nc-lat.is-mid { color: var(--fss-warn-text); }
 .fss-nc-lat.is-err { color: var(--fss-block-text); }
 .fss-nc-lat.is-busy { color: var(--fss-brand-text); }
 .fss-nc-lat.is-muted { color: var(--fss-text-3); }
-.fss-nc-lat.is-probing, .fss-vd-mlat.is-probing { color: var(--fss-text-3) !important; opacity: 0.45; }
-.fss-nc-lat.is-refreshed, .fss-vd-mlat.is-refreshed { animation: fssLatPulse 0.7s ease; }
+.fss-nc-lat.is-probing, .fss-vd-vm-lat.is-probing { color: var(--fss-text-3) !important; opacity: 0.45; }
+.fss-nc-lat.is-refreshed, .fss-vd-vm-lat.is-refreshed { animation: fssLatPulse 0.7s ease; }
 @keyframes fssLatPulse {
   0% { background: var(--fss-direct-soft); }
   100% { background: transparent; }
@@ -2539,16 +3448,22 @@ const finishTimeText = computed(() => {
   cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
   transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
+.fss-nc-tool:disabled,
+.fss-nc-tool.is-busy-disabled,
+.fss-nc-del.is-busy-disabled,
+.fss-nc-lat.is-busy-disabled,
+.fss-btn.is-busy-disabled,
+.fss-dd-item.is-busy-disabled { opacity: 0.45; cursor: not-allowed; }
 .fss-nc-tool:hover:not(:disabled) { border-color: var(--fss-brand-border); background: var(--fss-brand-soft); color: var(--fss-brand-text); }
 .fss-nc-tool.is-vtool:hover:not(:disabled), .fss-nc-tool.is-vtool.is-active {
-  border-color: var(--fss-purple-border); background: var(--fss-purple-soft); color: var(--fss-purple);
+  border-color: var(--fss-brand-border); background: var(--fss-brand-soft); color: var(--fss-brand-text);
 }
 .fss-nc-tool.is-del:hover:not(:disabled) { color: var(--fss-block-text); border-color: var(--fss-block-border); background: var(--fss-block-soft); }
 
 /* ==================== Inline Virtual Node Member Drawer ==================== */
 .fss-vnode-drawer {
-  border-top: 1px solid color-mix(in srgb, var(--fss-purple) 30%, var(--fss-border));
-  background: color-mix(in srgb, var(--fss-purple-soft) 24%, var(--fss-surface-2));
+  border-top: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
   padding: 10px 11px;
   display: flex;
   flex-direction: column;
@@ -2567,7 +3482,7 @@ const finishTimeText = computed(() => {
 .fss-vd-picker {
   padding: 8px 9px;
   border-radius: var(--fss-radius-sm);
-  border: 1px dashed var(--fss-purple-border);
+  border: 1px dashed var(--fss-border-strong);
   background: var(--fss-surface);
   display: flex;
   flex-direction: column;
@@ -2584,50 +3499,203 @@ const finishTimeText = computed(() => {
   font: inherit; font-size: 11px; cursor: pointer;
 }
 .fss-vd-cand-chip:hover:not(:disabled) {
-  border-color: var(--fss-purple); background: var(--fss-purple-soft); color: var(--fss-purple);
+  border-color: var(--fss-brand-border); background: var(--fss-brand-soft); color: var(--fss-brand-text);
+}
+.fss-vd-cand-chip.is-selected {
+  border-color: var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+  color: var(--fss-brand-text);
+  font-weight: 600;
 }
 .fss-vd-cand-ms { font-size: 10px; color: var(--fss-direct-text); }
-
-.fss-vd-members {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.fss-vd-picker-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed var(--fss-border);
+}
+.fss-vd-picker-hint {
+  font-size: 11px;
+  color: var(--fss-text-3);
+}
+.fss-vd-picker-acts {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
 }
-@container (max-width: 560px) {
-  .fss-vd-members { grid-template-columns: minmax(0, 1fr); }
+
+.fss-vd-vm-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fss-text);
 }
-.fss-vd-mrow {
-  display: flex; align-items: center; gap: 6px;
-  padding: 5px 8px; border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border); background: var(--fss-surface);
-  font-size: 11.5px; min-width: 0;
+.fss-vd-vm-grid {
+  --vm-row-h: 30px;
+  --vm-gap: 5px;
+  --vm-max-rows: 8;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--vm-gap);
+  width: 100%;
+  max-height: calc(var(--vm-max-rows) * var(--vm-row-h) + (var(--vm-max-rows) - 1) * var(--vm-gap));
+  overflow-y: auto;
+  padding-right: 2px;
 }
-.fss-vd-mrow.is-clickable { cursor: pointer; }
-.fss-vd-mrow.is-clickable:hover { border-color: var(--fss-purple-border); background: var(--fss-purple-soft); }
-.fss-vd-mrow.is-active {
+.fss-vd-vm-tile {
+  box-sizing: border-box;
+  height: var(--vm-row-h);
+  padding: 0 7px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.fss-vd-vm-tile.is-clickable { cursor: pointer; }
+.fss-vd-vm-tile:hover {
+  border-color: var(--fss-brand-border);
+  background: var(--fss-surface-hover);
+}
+.fss-vd-vm-tile.is-active {
   border-color: var(--fss-direct-border);
   background: var(--fss-direct-soft);
 }
-.fss-vd-mrow.is-invalid { opacity: 0.6; border-style: dashed; }
-.fss-vd-midx { font-size: 10.5px; color: var(--fss-text-3); min-width: 22px; flex: none; display: inline-flex; align-items: center; }
-.fss-vd-mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.fss-vd-mtag { font-size: 10px; padding: 1px 5px; }
-.fss-vd-mlat { font-size: 11px; min-width: 40px; text-align: right; flex: none; }
-.fss-vd-mlat.is-fast { color: var(--fss-direct-text); }
-.fss-vd-mlat.is-good { color: var(--fss-proxy-text); }
-.fss-vd-mlat.is-mid { color: var(--fss-warn-text); }
-.fss-vd-mlat.is-bad { color: var(--fss-block-text); }
-.fss-vd-mlat.is-na { color: var(--fss-text-3); }
-.fss-vd-mops { display: inline-flex; align-items: center; gap: 3px; flex: none; }
-.fss-mini-op {
-  width: 20px; height: 20px; padding: 0; border-radius: 4px;
-  border: 1px solid var(--fss-border); background: var(--fss-btn-bg); color: var(--fss-text-2);
-  font-size: 11px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+.fss-vd-vm-tile.is-offline:not(.is-active) {
+  border-color: rgba(239, 68, 68, 0.24);
 }
-.fss-mini-op:hover:not(:disabled) { border-color: var(--fss-brand-border); color: var(--fss-brand-text); }
-.fss-mini-op.is-del:hover:not(:disabled) { border-color: var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text); }
-.fss-mini-op:disabled { opacity: 0.35; cursor: not-allowed; }
+.fss-vd-vm-tile.is-invalid {
+  opacity: 0.65;
+  border-style: dashed;
+}
+.fss-vd-vm-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--fss-text-3);
+  opacity: 0.45;
+}
+.fss-vd-vm-tile.is-active .fss-vd-vm-dot {
+  background: var(--fss-direct);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--fss-direct);
+}
+.fss-vd-vm-tile.is-offline:not(.is-active) .fss-vd-vm-dot {
+  background: var(--fss-block);
+  opacity: 0.85;
+}
+.fss-vd-vm-pin {
+  color: var(--fss-brand-text);
+  flex: none;
+}
+.fss-vd-vm-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  font-size: 11px;
+}
+.fss-vd-vm-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.fss-vd-vm-lockpin {
+  color: var(--fss-direct-text);
+  flex: none;
+}
+.fss-vd-vm-lat {
+  font-size: 10.5px;
+  text-align: right;
+  flex: none;
+}
+.fss-vd-vm-lat.is-fast { color: var(--fss-direct-text); }
+.fss-vd-vm-lat.is-good { color: var(--fss-proxy-text); }
+.fss-vd-vm-lat.is-mid { color: var(--fss-warn-text); }
+.fss-vd-vm-lat.is-bad { color: var(--fss-block-text); }
+.fss-vd-vm-lat.is-na { color: var(--fss-text-3); }
+.fss-vd-vm-ops {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.fss-vd-vm-tile:hover .fss-vd-vm-meta,
+.fss-vd-vm-tile:focus-within .fss-vd-vm-meta {
+  display: none;
+}
+.fss-vd-vm-tile:hover .fss-vd-vm-ops,
+.fss-vd-vm-tile:focus-within .fss-vd-vm-ops {
+  display: inline-flex;
+}
+.fss-vd-vm-op {
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-btn-bg);
+  color: var(--fss-text-2);
+  font-size: 10.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.fss-vd-vm-op:hover:not(:disabled) {
+  border-color: var(--fss-brand-border);
+  color: var(--fss-brand-text);
+  background: var(--fss-brand-soft);
+}
+.fss-vd-vm-op.is-locked {
+  border-color: var(--fss-direct-border);
+  background: var(--fss-direct-soft);
+  color: var(--fss-direct-text);
+}
+.fss-vd-vm-op.is-del:hover:not(:disabled) {
+  border-color: var(--fss-block-border);
+  background: var(--fss-block-soft);
+  color: var(--fss-block-text);
+}
+.fss-vd-vm-op:disabled { opacity: 0.35; cursor: not-allowed; }
+@media (hover: none) {
+  .fss-vd-vm-tile .fss-vd-vm-ops { display: inline-flex; }
+  .fss-vd-vm-tile .fss-vd-vm-meta { display: inline-flex; }
+}
+@container fss-root (max-width: 580px) {
+  .fss-vd-vm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .fss-vd-empty { padding: 10px; text-align: center; font-size: 11.5px; color: var(--fss-text-3); }
+.fss-vd-excluded {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
+  padding-top: 6px; border-top: 1px dashed var(--fss-border);
+}
+.fss-vd-ex-label { font-size: 10.5px; color: var(--fss-text-3); }
+.fss-vd-ex-chip {
+  padding: 2px 7px; border-radius: 4px; border: 1px dashed var(--fss-border-strong);
+  background: transparent; color: var(--fss-text-2); font: inherit; font-size: 10.5px; cursor: pointer;
+}
+.fss-vd-ex-chip:hover:not(:disabled) {
+  border-color: var(--fss-brand-border); color: var(--fss-brand-text); background: var(--fss-brand-soft);
+}
+.fss-vd-ex-chip:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* Compact Table View */
 .fss-nt-wrap { width: 100%; }
@@ -2643,8 +3711,10 @@ const finishTimeText = computed(() => {
 .fss-nt-row.is-running { background: rgba(52, 211, 153, 0.08); }
 .fss-nt-row.is-selected { background: var(--fss-brand-soft); }
 .fss-nt-row.is-batch-picked { background: var(--fss-purple-soft); }
-.fss-nt-row.fss-nt-vghost { background: color-mix(in srgb, var(--fss-purple-soft) 18%, transparent); color: var(--fss-purple); }
-.fss-nt-row.fss-nt-vghost:hover { background: color-mix(in srgb, var(--fss-purple-soft) 48%, transparent); }
+.fss-nt-row.fss-nt-vghost,
+.fss-nt-row.fss-nt-lghost { background: transparent; color: var(--fss-text-2); }
+.fss-nt-row.fss-nt-vghost:hover,
+.fss-nt-row.fss-nt-lghost:hover { background: var(--fss-brand-soft); color: var(--fss-brand-text); }
 .fss-nt-vghost-inner { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .fss-nt-table td { padding: 5px 8px; vertical-align: middle; }
 .col-idx { width: 42px; text-align: center; color: var(--fss-text-3); }

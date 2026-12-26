@@ -36,32 +36,24 @@ fss_ruleset_revision() (
 	for file in "$1" "$meta/rule_counts.json" "$meta/../dat/geosite.dat" "$meta/../dat/geoip.dat"; do
 		if [ -f "$file" ]; then
 			row=""
-			case "$file" in
-			*.dat)
-				if [ "$cache_ok" = 1 ]; then
-					sig=$(fss_file_sig "$file") || sig=""
-					if [ -n "$sig" ] && [ -f "$cache_file" ] && [ ! -L "$cache_file" ]; then
-						row=$(awk -F'|' -v f="$file" -v s="$sig" '$1==f && $2==s && $3~/^[0-9a-f]{32}$/{print $3; exit}' "$cache_file" 2>/dev/null)
-					fi
-				fi ;;
-			esac
+			sig=""
+			if [ "$cache_ok" = 1 ]; then
+				sig=$(fss_file_sig "$file") || sig=""
+				if [ -n "$sig" ] && [ -f "$cache_file" ] && [ ! -L "$cache_file" ]; then
+					row=$(awk -F'|' -v f="$file" -v s="$sig" '$1==f && $2==s && $3~/^[0-9a-f]{32}$/{print $3; exit}' "$cache_file" 2>/dev/null)
+				fi
+			fi
 			if [ -z "$row" ]; then
 				row=$(md5sum <"$file") || exit 1
 				row=${row%% *}
-				case "$file" in
-				*.dat)
-					if [ "$cache_ok" = 1 ] && [ -n "$sig" ]; then
-						dirty=1
-					fi ;;
-				esac
-			fi
-			case "$file" in
-			*.dat)
 				if [ "$cache_ok" = 1 ] && [ -n "$sig" ]; then
-					new_cache="${new_cache}${file}|${sig}|${row}
+					dirty=1
+				fi
+			fi
+			if [ "$cache_ok" = 1 ] && [ -n "$sig" ]; then
+				new_cache="${new_cache}${file}|${sig}|${row}
 "
-				fi ;;
-			esac
+			fi
 			key="$key:${row}"
 		else
 			key="$key:-"
@@ -370,10 +362,8 @@ fss_archive_migrate_legacy_failover() (
 						id: "grp_failover_legacy",
 						name: "故障转移",
 						strategy: "failover",
-						source_mode: "manual",
 						members: [($main | mref), ($bak | mref)],
-						pinned_members: [],
-						probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
 						fallback_mode: "first_member"
 					},
 					summary: ("已将旧版【备用节点】故障转移迁移为虚拟节点「故障转移」（自动容灾，2 节点）并设为主出口。")
@@ -386,16 +376,14 @@ fss_archive_migrate_legacy_failover() (
 						id: "grp_failover_legacy",
 						name: "故障转移",
 						strategy: "failover",
-						source_mode: "manual",
 						members: $mems,
-						pinned_members: [],
-						probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
 						fallback_mode: "first_member"
 					},
 					summary: ("已将旧版【下个节点】故障转移迁移为虚拟节点「故障转移」（自动容灾，" + (($mems | length) | tostring) + " 节点）并设为主出口。")
 				} end
 			else
-				# Mode 3: lowest latency — prefer dynamic region least_load if main is an airport node matching a mainstream region
+				# Mode 3: lowest latency — prefer region least_load if main is an airport node matching a mainstream region
 				($main.group // "") as $mgrp |
 				((($main._source // "") == "subscribe") or ($mgrp != "" and $mgrp != "self")) as $is_airport |
 				(if $is_airport and ($mgrp != "") then
@@ -404,25 +392,17 @@ fss_archive_migrate_legacy_failover() (
 				(if $reg != null then
 					($elig | map(select((.group // "") == $mgrp and ((.name // "") | test($reg.re; "i")) and (((.name // "") | test(exc_re; "i")) | not))))
 				 else [] end) as $reg_hits |
-				if ($reg != null) and (($reg_hits | length) >= 2) then {
+				(([($main | mref)] + ($reg_hits | map(select((.id | tostring) != $main_id) | mref)))[:12]) as $reg_mems |
+				if ($reg != null) and (($reg_mems | length) >= 2) then {
 					group: {
 						id: "grp_failover_legacy",
 						name: ("故障转移（" + $reg.label + "）"),
 						strategy: "least_load",
-						source_mode: "dynamic",
-						members: [],
-						pinned_members: [($main | mref)],
-						selector: {
-							groups: [$mgrp],
-							include_regex: $reg.re,
-							exclude_regex: exc_re,
-							protocols: [],
-							max_members: 12
-						},
-						probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						members: $reg_mems,
+						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
 						fallback_mode: "first_member"
 					},
-					summary: ("检测到机场【" + $reg.label + "】主节点，已将旧版【延迟最低】故障转移迁移为动态虚拟节点「故障转移（" + $reg.label + "）」（综合优选，匹配 " + (($reg_hits | length) | tostring) + " 节点）并设为主出口。")
+					summary: ("检测到机场【" + $reg.label + "】主节点，已将旧版【延迟最低】故障转移迁移为虚拟节点「故障转移（" + $reg.label + "）」（综合优选，" + (($reg_mems | length) | tostring) + " 节点）并设为主出口。")
 				} else
 					(($fastest[0] | map(select(. != $main_id) | $by_id[.] | select(. != null)))[:5]) as $fast_pick |
 					($fast_pick | map(.id | tostring) | INDEX(.)) as $fast_seen |
@@ -435,10 +415,8 @@ fss_archive_migrate_legacy_failover() (
 							id: "grp_failover_legacy",
 							name: "故障转移",
 							strategy: "least_ping",
-							source_mode: "manual",
 							members: $mems,
-							pinned_members: [],
-							probe: { url: "https://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+							probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
 							fallback_mode: "first_member"
 						},
 						summary: ("已将旧版【延迟最低】故障转移迁移为虚拟节点「故障转移」（最低延迟，" + (($mems | length) | tostring) + " 节点）并设为主出口。")

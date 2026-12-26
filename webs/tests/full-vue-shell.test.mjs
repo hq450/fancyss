@@ -27,7 +27,11 @@ import {
   translate_xray_cfg_err,
 } from '../src/runtime/nodes.js';
 import { getHintContent } from '../src/shunt/hints.js';
-import { formatLatency } from '../src/shunt/schema.js';
+import {
+  GROUP_PROBE_URL_OPTIONS,
+  evaluateGroupMembers,
+  formatLatency,
+} from '../src/shunt/schema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const websDir = path.resolve(__dirname, '..');
@@ -612,7 +616,7 @@ test('TODO-7 integrates Virtual Nodes into NodesApp & AccountSettingsApp, retire
 
   const editorSrc = fs.readFileSync(path.join(websDir, 'src/components/GroupEditorModal.vue'), 'utf8');
   assert(!editorSrc.includes('fss-probe-grid'), 'GroupEditorModal Step 3 must replace 3-column probe grid with Form-B KV rows');
-  assert(editorSrc.includes('isManualStrategy') && editorSrc.includes('selectedMemberId') && editorSrc.includes('usePluginModalPosition') && editorSrc.includes("verticalAnchor: 'top'") && editorSrc.includes('backdrop-filter: blur(5px)') && editorSrc.includes('hint-key="node_group_fallback"') && editorSrc.includes('data-1p-ignore="true"'), 'GroupEditorModal must support manual strategy, anchor top inside plugin viewport with blur backdrop, Form-B KV rows, and autofill protection');
+  assert(editorSrc.includes('isManualStrategy') && editorSrc.includes('selectedMemberId') && editorSrc.includes('usePluginModalPosition') && editorSrc.includes("verticalAnchor: 'center'") && editorSrc.includes('fixedHeight: 620') && editorSrc.includes('backdrop-filter: blur(5px)') && editorSrc.includes('hint-key="node_group_fallback"') && editorSrc.includes('data-1p-ignore="true"'), 'GroupEditorModal must support manual strategy, center vertically inside plugin viewport with constant height and blur backdrop, Form-B KV rows, and autofill protection');
 
   const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
   assert(!shellSrc.includes('NodeGroupsApp') && !shellSrc.includes("label: '节点分组'"), 'AppShell must remove standalone 节点分组 tab (8 tabs total)');
@@ -665,12 +669,11 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
     assert(src.includes('usePluginModalPosition'), `${mf} must align horizontally with fancyss plugin body via usePluginModalPosition`);
   }
 
-  // Every multi-step wizard / tabbed modal must pin verticalAnchor='top' AND provide fixedHeight so tab/step switches never jump
+  // Multi-step / tabbed modals with variable or top-pinned heights anchor top + fixedHeight
   const fixedHeightTabbedModals = [
     'DeviceEditorModal.vue',
     'RuleEditorModal.vue',
     'TemplateModal.vue',
-    'GroupEditorModal.vue',
     'DnsCacheModal.vue',
     'RulesDetailModal.vue',
     'IngressGuideModal.vue',
@@ -685,6 +688,12 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
     );
     assert(src.includes('fixedHeight:'), `${mf} must configure fixedHeight for steady layout across tabs/steps`);
   }
+  // GroupEditorModal has identical height across all 3 steps -> center vertically with fixedHeight
+  const grpModalPosSrc = fs.readFileSync(path.join(websDir, 'src/components/GroupEditorModal.vue'), 'utf8');
+  assert(
+    grpModalPosSrc.includes("verticalAnchor: 'center'") && grpModalPosSrc.includes('fixedHeight: 620'),
+    'GroupEditorModal.vue must vertically center with constant fixedHeight across all 3 steps'
+  );
 
   // Wide (>760px) tabbed modals stay page-centered horizontally while pinning top
   for (const wf of ['IngressGuideModal.vue', 'StatusHistoryModal.vue', 'ProcStatusDashboardModal.vue']) {
@@ -731,10 +740,115 @@ test('Boot waterfall preloads Vue bundle in <head>, boots synchronously on DOMCo
   assert(hostJs.includes('function apply_fss_bundle_results(') && hostJs.includes("fetch_dbus_json($, '/_api/ss', { timeout: 0 })") && hostJs.includes("fetch_dbus_json($, '/_api/ss_subprof_')"), 'host.js must fetch /_api/ss, /_api/fss_data, /_api/fss_node, /_api/ss_subprof_ in parallel');
 
   // AccountSettingsApp suppresses empty-node flash before initial DBus hydration finishes
-  assert(accSrc.includes('isBootHydrating') && accSrc.includes('fss-acc-hydrating'), 'AccountSettingsApp must render hydration placeholder while initial DBus fetch is in-flight');
+  assert(accSrc.includes('isBootHydrating') && accSrc.includes('fss-acc-hydrating') && accSrc.includes('mainTargetHint') && accSrc.includes('canUseBootVNodeCache'), 'AccountSettingsApp must render instant boot bypass for confirmed main physical node / verified virtual node cache while still gating unknown boot states');
+  const poolSrc = fs.readFileSync(path.join(websDir, 'src/components/DevicePoolPicker.vue'), 'utf8');
+  assert(poolSrc.includes('tailscalePeersLoaded') && poolSrc.includes('refresh-tailscale') && poolSrc.includes('强制刷新'), 'DevicePoolPicker must hide Tailscale count until loaded and expose force-refresh button');
+  const adminJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-admin.js'), 'utf8');
+  assert(adminJs.includes('startingFromOff') && adminJs.includes('logOpenDelayMs') && adminJs.includes('expectedUi') && adminJs.includes('scopeHint'), 'ss-admin.js must show tier-predicted hot-toast/log feedback immediately on save & delay log modal briefly for master switch transition');
+  assert(hostJs.includes('fromMasterSwitch') && hostJs.includes('toggledMaster') && hostJs.includes('predictApplyUiMode'), 'host.js must optimistically toggle shellState.enabled on master switch and predict hot-reload vs cold-restart UI mode');
 
   // build.sh stamps ?v=${VERSION} onto both Module_shadowsocks.asp and ss-shunt-page.js
   assert(buildSh.includes('./shadowsocks/webs/Module_shadowsocks.asp ./shadowsocks/res/ss-shunt-page.js'), 'build.sh must stamp shunt-v2.js?v=${VERSION} in both ASP and ss-shunt-page.js');
+});
+
+// 19. Auto latency refresh on entering Tab 1 & aligned speed icon button on untested nodes
+test('Switching to Nodes tab triggers auto latency refresh and untested nodes use aligned speed icon', () => {
+  const hostJs = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  const nodesVue = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  const webtestSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_webtest.sh'), 'utf8');
+
+  assert(hostJs.includes('function maybe_start_node_latency_auto_refresh()'), 'host.js must define maybe_start_node_latency_auto_refresh');
+  const switchTabBlock = hostJs.slice(hostJs.indexOf('export function switchTab('), hostJs.indexOf('export function call_script_api('));
+  assert(switchTabBlock.includes('maybe_start_node_latency_auto_refresh()'), 'switchTab(1) must trigger maybe_start_node_latency_auto_refresh');
+
+  assert(!nodesVue.includes("formatNodeLatency(n).text || '测速'"), 'NodesApp must render speed icon instead of literal 测速 text for untested nodes');
+  assert(nodesVue.includes("['fss-nc-tool', 'fss-nc-lat-btn']") && nodesVue.includes('<FssIcon v-else name="speed" size="xs" />'), 'NodesApp must align untested latency button with QR/edit .fss-nc-tool icons');
+
+  assert(!webtestSh.includes('TS_LST=$(/bin/date -r "${WT_WEBTEST_FILE}"'), 'ss_webtest.sh webtest_web must not mistake single-node test mtime for a completed batch timestamp');
+});
+
+// 20. NodesApp empty-vnode default collapse, persisted collapse state, and smart active-node auto-scroll
+test('NodesApp collapses empty virtual nodes, persists section collapse states, and auto-scrolls to active node', () => {
+  const nodesVue = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+
+  assert(nodesVue.includes("const COLLAPSE_STORAGE_KEY = 'fss_nodes_collapsed_sections_v1'"), 'NodesApp must persist section collapse state in localStorage');
+  assert(nodesVue.includes('loadPersistedCollapseMap') && nodesVue.includes('savePersistedCollapseMap'), 'NodesApp must load and save persisted section collapse states');
+  assert(nodesVue.includes('{ ...loadPersistedCollapseMap(), __vnodes__: true }'), 'NodesApp must default empty virtual nodes section to collapsed');
+  assert(nodesVue.includes('__vnodes__: hasVNodes ? next : true'), 'toggleCollapseAll must keep empty virtual nodes section collapsed');
+
+  assert(nodesVue.includes('data-fss-sec-key="__vnodes__') && nodesVue.includes(':data-fss-node-id="n.id"') && nodesVue.includes(':data-fss-vnode-id="item.group.id"'), 'NodesApp cards and rows must expose data-fss-* attributes for active-node auto-scroll');
+  assert(nodesVue.includes('async function scrollToActiveNode()') && nodesVue.includes('if (collapsedSections.value[target.secKey]) return;'), 'scrollToActiveNode must skip collapsed sections');
+  assert(nodesVue.includes('(nodeBottom - secTop + 8) <= boxH') && nodesVue.includes('nodeCenter - headH - (boxH - headH) / 2'), 'scrollToActiveNode must align group header when header+node fit and otherwise center active node below sticky header');
+});
+
+// 21. Unified virtual node visual styling & local node dashed ghost create card (top 添加节点 removed)
+test('Virtual nodes match physical node visual palette and local nodes use dashed ghost create card instead of top 添加节点 button', () => {
+  const nodesVue = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+
+  assert(!nodesVue.includes('.fss-node-sec.is-vnode-sec {'), 'Virtual nodes section must not override border color with purple');
+  assert(!nodesVue.includes('.fss-sec-head.is-vnode-head {'), 'Virtual nodes header must not override background with purple');
+  assert(!nodesVue.includes('.fss-nc-card.is-vnode {'), 'Virtual node cards must not use separate purple card background/border');
+  const bandStart = nodesVue.indexOf('class="fss-kv-band fss-nodes-band"');
+  const bandEnd = nodesVue.indexOf('<!-- Inline Virtual Node', bandStart);
+  const topBandSlice = bandStart >= 0 ? nodesVue.slice(bandStart, bandEnd > bandStart ? bandEnd : bandStart + 1800) : '';
+  assert(topBandSlice && !topBandSlice.includes('<span>添加节点</span>'), 'NodesApp top band must remove redundant 添加节点 button');
+  assert(nodesVue.includes('toggleQuickAddNode(expandedVNodeItem, cand)') && nodesVue.includes('commitQuickAddMembers(expandedVNodeItem)'), 'NodesApp virtual node drawer must support multi-select batch adding members');
+  assert(nodesVue.includes('class="fss-nc-card fss-local-ghost"') && nodesVue.includes('<span>新建本地节点</span>'), 'Local nodes section must provide dashed ghost + 新建本地节点 card');
+  assert(nodesVue.includes('fss-nt-lghost') && nodesVue.includes('EMPTY_LOCAL_SECTION_KEY'), 'Table view and empty-local fallback must provide local node creation entry');
+});
+
+// 22. Interactive feedback on testBusy icon clicks & stopped-state current-node clearing
+test('NodesApp gives toast feedback on testBusy clicks and ss_shunt_catalog clears main slot when disabled', () => {
+  const nodesVue = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  const hostJs = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  const catalogSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_catalog.sh'), 'utf8');
+
+  assert(nodesVue.includes('function notifyBusyAction('), 'NodesApp must define notifyBusyAction for interactive feedback during webtest');
+  assert(nodesVue.includes('handleTestSingle(n.id)') && nodesVue.includes("notifyBusyAction('编辑节点')") && nodesVue.includes("notifyBusyAction('删除节点')"), 'NodesApp must wire click feedback on speed, edit, and delete icons during webtest');
+  assert(nodesVue.includes('is-busy-disabled') && !nodesVue.includes(':disabled="testBusy && !isTransientLat'), 'NodesApp must use soft-disabled styling instead of native disabled so clicks emit toast feedback');
+  assert(hostJs.includes('正在进行节点测速，请等待完成或先点击「停止测速」'), 'host.js latency handlers must emit warning toast instead of silently returning when busy');
+
+  assert(catalogSh.includes('if [ "$enabled" != "0" ]; then') && catalogSh.includes('dbus remove fss_node_current'), 'ss_shunt_catalog.sh must allow deleting saved current node when ss_basic_enable=0 and clear main slot instead of auto-promoting');
+});
+
+// 23. State-aware deletion, awaiting-main slot, live shunt store reload, and unified virtual-node model
+test('State-aware deletion policy, awaiting-main display, silent shunt reload, and unified virtual-node wizard/removal', () => {
+  const evalList = evaluateGroupMembers(
+    {
+      id: 'grp_hk',
+      name: 'HK',
+      strategy: 'least_load',
+      members: [{ node_id: '1', identity: 'id1', label_snapshot: '🇭🇰 香港 01' }],
+    },
+    [
+      { id: '1', identity: 'id1', type: 3, name: '🇭🇰 香港 01' },
+      { id: '2', identity: 'id2', type: 3, name: '🇭🇰 香港 02' },
+    ]
+  );
+  assert.deepEqual(evalList.validMembers.map((m) => m.nodeId), ['1']);
+  assert.equal(GROUP_PROBE_URL_OPTIONS.length, 12);
+
+  const advVue = fs.readFileSync(path.join(websDir, 'src/components/AdvancedShuntApp.vue'), 'utf8');
+  const flowVue = fs.readFileSync(path.join(websDir, 'src/components/FlowBoard.vue'), 'utf8');
+  const accVue = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
+  const nodesVue = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
+  const grpModalVue = fs.readFileSync(path.join(websDir, 'src/components/GroupEditorModal.vue'), 'utf8');
+  const storeJs = fs.readFileSync(path.join(websDir, 'src/shared/useShuntStore.js'), 'utf8');
+  const shuntPageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-admin.js'), 'utf8');
+
+  assert(advVue.includes('主节点待选') && flowVue.includes('主节点待选') && accVue.includes('主节点待选') && nodesVue.includes('主节点待选'), 'All main-node surfaces must display 主节点待选 when cleared');
+  assert(shuntPageJs.includes('scheduleSilentReload') && shuntPageJs.includes('editor.reload({ silent: true })'), 'ss-shunt-page.js must trigger silent reload on invalidation and Tab 6 activation');
+  assert(adminJs.includes('window.fssShuntPage.invalidate()') && storeJs.includes('reload: (opts) => reloadFromBridge(opts)'), 'ss-admin.js and useShuntStore must refresh Advanced Shunt after full start/stop/delete without page reload');
+  assert(storeJs.includes('isMember') && storeJs.includes('groupDetails') && !storeJs.includes('isDynamicMatch'), 'useShuntStore nodeReferenceMap must track unified virtual node members cleanly');
+  assert(nodesVue.includes('runtimeState,') && nodesVue.includes('removeMemberFromVNode(expandedVNodeItem, m)') && !nodesVue.includes('已单独移出') && !nodesVue.includes('source_mode') && nodesVue.includes('fss-vd-vm-grid') && nodesVue.includes('grid-template-columns: repeat(4, minmax(0, 1fr))') && nodesVue.includes('scrollExpandedVNodeActiveIntoView'), 'NodesApp must destructure runtimeState, render Scheme B 4-col × 8-row member grid, and omit dynamic/excluded-bar complexity');
+  assert(grpModalVue.includes("verticalAnchor: 'center'") && grpModalVue.includes('fixedHeight: 620') && grpModalVue.includes('GROUP_PROBE_URL_OPTIONS') && grpModalVue.includes('GROUP_CONNECTIVITY_URL_OPTIONS') && grpModalVue.includes('form.probe.max_rtt_ms') && grpModalVue.includes('form.probe.tolerance_pct') && grpModalVue.includes('v-if="isLeastLoadStrategy"') && grpModalVue.includes('selectAllFiltered') && grpModalVue.includes('protoFilter') && grpModalVue.includes('includeRegex') && grpModalVue.includes('nodeSections') && grpModalVue.includes('mergedNodes') && grpModalVue.includes('fss-regex-clear') && grpModalVue.includes('fss-step-line') && grpModalVue.includes('generateDefaultGroupName') && grpModalVue.includes("strategy: 'least_load'") && !grpModalVue.includes('source_mode') && !grpModalVue.includes('exclude_regex'), 'GroupEditorModal must center vertically with constant height, centered 3-step bar, least_load default, auto strategy naming, host nodeSections, and leastLoad-only RTT/tolerance gating');
+  assert(accVue.includes(':node-sections="nodesHostSnapshot?.sections || []"') && accVue.includes(':existing-groups="nodeGroups"') && nodesVue.includes(':node-sections="nodesHostSnapshot?.sections || []"') && nodesVue.includes(':existing-groups="nodeGroups"') && nodesVue.includes('quickAddSourceOptions') && nodesVue.includes('toggleQuickAddDrawer'), 'AccountSettingsApp and NodesApp must pass host nodeSections and existingGroups into GroupEditorModal and use host source aliases in quick-add');
+  assert(storeJs.includes('const partialCatalog = ref(false);') && storeJs.includes('bridge.loadProfiles({ usePrefetch: false })'), 'useShuntStore must track partialCatalog separately and retry/fallback on catalog hydration failure');
+  const adminViewsSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_admin_views.sh'), 'utf8');
+  assert(adminViewsSh.includes('length(s)>=768') && adminViewsSh.includes('fflush()'), 'ss_admin_views.sh must emit atomic <=768-char DATA lines with fflush() for ws-tool compatibility');
+  assert(accVue.includes('grid-template-columns: repeat(4, minmax(0, 1fr))') && accVue.includes('--vm-max-rows: 8') && accVue.includes('scrollActiveVNodeMemberIntoView') && accVue.includes('stageRemoveVNodeMember') && !accVue.includes('stageRestoreDynamicMember') && !accVue.includes('动态正则筛选'), 'AccountSettingsApp must render Scheme B 4-col × 8-row grid without dynamic/excluded badges');
+  assert(getHintContent('node_group_member_cap')?.title && getHintContent('node_group_connectivity')?.title && getHintContent('node_group_least_load_tune')?.title, 'virtual node cap, connectivity and leastLoad tuning hints must exist');
 });
 
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

@@ -171,6 +171,13 @@ export function getGroupMemberCap(strategy, limits = DEFAULT_LIMITS) {
 
 export const GROUP_STRATEGIES = [
   {
+    value: 'least_load',
+    label: '综合优选',
+    shortLabel: '综合优选',
+    badge: '推荐 · 最稳',
+    desc: '按延迟抖动、平均延迟与失败率综合排序，始终挑出最稳定的 1 个健康节点，不随机跳 IP。',
+  },
+  {
     value: 'failover',
     label: '自动容灾',
     shortLabel: '主备容灾',
@@ -185,13 +192,6 @@ export const GROUP_STRATEGIES = [
     desc: '持续探测全部成员延迟，始终选出当前 RTT 最低的 1 个健康节点（单出口）。',
   },
   {
-    value: 'least_load',
-    label: '综合优选',
-    shortLabel: '综合优选',
-    badge: '单节点最稳',
-    desc: '按延迟抖动、平均延迟与失败率综合排序，始终挑出最稳定的 1 个健康节点，不随机跳 IP。',
-  },
-  {
     value: 'round_robin',
     label: '负载均衡',
     shortLabel: '轮询均衡',
@@ -203,7 +203,7 @@ export const GROUP_STRATEGIES = [
     label: '手动选择',
     shortLabel: '手动选择',
     badge: '固定指定',
-    desc: '固定走手动指定的 1 个成员（对齐 Clash select），不自动跳 IP、零后台探活开销；展开可一键热切。',
+    desc: '固定走手动指定的 1 个成员（对齐 Clash select），永不自动切换；支持实时探活测速与毫秒级无感热切。',
   },
 ];
 
@@ -227,11 +227,46 @@ export const GROUP_PROTOCOL_OPTIONS = [
   { value: 'chain', label: '链式代理' },
 ];
 
+export const GROUP_PROBE_URL_OPTIONS = [
+  { value: 'http://www.gstatic.com/generate_204', label: 'Google Gstatic 204（默认）— www.gstatic.com' },
+  { value: 'http://www.google.com/generate_204', label: 'Google 204 — www.google.com' },
+  { value: 'http://connectivitycheck.gstatic.com/generate_204', label: 'Android Gstatic 204 — connectivitycheck.gstatic.com' },
+  { value: 'http://connectivitycheck.android.com/generate_204', label: 'Android 连通性 204 — connectivitycheck.android.com' },
+  { value: 'http://clients1.google.com/generate_204', label: 'Google Clients1 204 — clients1.google.com' },
+  { value: 'http://clients3.google.com/generate_204', label: 'Google Clients3 204 — clients3.google.com' },
+  { value: 'http://play.googleapis.com/generate_204', label: 'Google Play 204 — play.googleapis.com' },
+  { value: 'http://www.youtube.com/generate_204', label: 'YouTube 204 — www.youtube.com' },
+  { value: 'http://cp.cloudflare.com/generate_204', label: 'Cloudflare 204 — cp.cloudflare.com' },
+  { value: 'http://edge-http.microsoft.com/captiveportal/generate_204', label: 'Microsoft Edge 204 — edge-http.microsoft.com' },
+  { value: 'http://captive.v2ex.co/generate_204', label: 'V2EX Captive 204 — captive.v2ex.co' },
+  { value: 'http://developer.google.cn/generate_204', label: 'Google Developers CN 204 — developer.google.cn' },
+];
+
+export const GROUP_CONNECTIVITY_URL_OPTIONS = [
+  { value: '', label: '关闭（不预检本地 WAN 连通性）' },
+  { value: 'http://connectivitycheck.platform.hicloud.com/generate_204', label: '华为云 204（推荐）— connectivitycheck.platform.hicloud.com' },
+  { value: 'http://connectivitycheck.platform.hihonorcloud.com/generate_204', label: '荣耀云 204 — connectivitycheck.platform.hihonorcloud.com' },
+  { value: 'http://connectivitycheck.cbg-app.huawei.com/generate_204', label: '华为 CBG 204 — connectivitycheck.cbg-app.huawei.com' },
+  { value: 'http://connect.rom.miui.com/generate_204', label: '小米 MIUI 204 — connect.rom.miui.com' },
+  { value: 'http://wifi.vivo.com.cn/generate_204', label: 'vivo 204 — wifi.vivo.com.cn' },
+  { value: 'http://conn1.oppomobile.com/generate_204', label: 'OPPO 1 204 — conn1.oppomobile.com' },
+  { value: 'http://conn2.oppomobile.com/generate_204', label: 'OPPO 2 204 — conn2.oppomobile.com' },
+  { value: 'http://connectivity.samsung.com.cn/generate_204', label: '三星中国 204 — connectivity.samsung.com.cn' },
+  { value: 'http://www.qualcomm.cn/generate_204', label: '高通中国 204 — www.qualcomm.cn' },
+  { value: 'http://www.google.cn/generate_204', label: 'Google CN 204 — www.google.cn' },
+  { value: 'http://developers.google.cn/generate_204', label: 'Google Developers CN 204 — developers.google.cn' },
+  { value: 'http://g.cn/generate_204', label: 'g.cn 204 — g.cn' },
+  { value: 'http://www.265.com/generate_204', label: '265 204 — www.265.com' },
+];
+
 export const DEFAULT_GROUP_PROBE = {
   url: 'http://www.gstatic.com/generate_204',
+  connectivity: '',
   interval_sec: 60,
   timeout_ms: 3000,
   sampling: 3,
+  max_rtt_ms: 3000,
+  tolerance_pct: 25,
 };
 
 export function getGroupStrategyInfo(strategy) {
@@ -255,6 +290,58 @@ export function nodeProtocolKey(node) {
   }
 }
 
+export function isSidecarProtocolKey(proto) {
+  return proto === 'ssr' || proto === 'tuic' || proto === 'anytls';
+}
+
+export function nodeSidecarRef(node, allNodes = []) {
+  if (!node) return null;
+  const proto = nodeProtocolKey(node);
+  if (isSidecarProtocolKey(proto)) return { id: String(node.id || ''), proto };
+  if (proto === 'chain') {
+    const rid = String(node.chain_relay_id || '');
+    const rident = String(node.chain_relay_identity || '');
+    const relay = (Array.isArray(allNodes) ? allNodes : []).find(
+      (n) => (rident && n?.identity === rident) || (rid && String(n?.id || '') === rid)
+    );
+    if (relay) {
+      const rproto = nodeProtocolKey(relay);
+      if (isSidecarProtocolKey(rproto)) return { id: String(relay.id || ''), proto: rproto };
+    }
+  }
+  return null;
+}
+
+export function groupUsesBalancer(group, evalRes, allNodes = [], limits = null) {
+  if (!group || !evalRes?.validMembers?.length) return false;
+  if (group.strategy !== 'manual') return true;
+  const lim = limits || DEFAULT_LIMITS;
+  const maxTuic = Number.isFinite(Number(lim.maxTuic)) ? Number(lim.maxTuic) : 2;
+  const maxSsr = Number.isFinite(Number(lim.maxSsr)) ? Number(lim.maxSsr) : 3;
+  const maxSidecars = Number.isFinite(Number(lim.maxSidecars)) ? Number(lim.maxSidecars) : 16;
+  const maxAnytls = lim.maxAnytls != null && Number.isFinite(Number(lim.maxAnytls)) ? Number(lim.maxAnytls) : null;
+  const maxProcs = lim.maxSidecarProcesses != null && Number.isFinite(Number(lim.maxSidecarProcesses)) ? Number(lim.maxSidecarProcesses) : null;
+  const seen = new Set();
+  let tuic = 0;
+  let ssr = 0;
+  let anytls = 0;
+  for (const m of evalRes.validMembers) {
+    const sc = nodeSidecarRef(m.node, allNodes);
+    if (!sc || !sc.id || seen.has(sc.id)) continue;
+    seen.add(sc.id);
+    if (sc.proto === 'tuic') tuic++;
+    else if (sc.proto === 'ssr') ssr++;
+    else if (sc.proto === 'anytls') anytls++;
+  }
+  const total = tuic + ssr + anytls;
+  const procs = tuic + ssr + (anytls > 0 ? 1 : 0);
+  return tuic <= maxTuic &&
+    ssr <= maxSsr &&
+    total <= maxSidecars &&
+    (maxAnytls === null || anytls <= maxAnytls) &&
+    (maxProcs === null || procs <= maxProcs);
+}
+
 export function isNodeEligibleForGroup(node, capabilities = null) {
   if (!node || !node.id) return false;
   const proto = nodeProtocolKey(node);
@@ -271,9 +358,7 @@ export function isNodeEligibleForGroup(node, capabilities = null) {
 }
 
 export function createNodeGroup(overrides = {}) {
-  const strategy = GROUP_STRATEGIES.some((s) => s.value === overrides.strategy) ? overrides.strategy : 'failover';
-  const source_mode = overrides.source_mode === 'dynamic' ? 'dynamic' : 'manual';
-  const rawSel = overrides.selector || {};
+  const strategy = GROUP_STRATEGIES.some((s) => s.value === overrides.strategy) ? overrides.strategy : 'least_load';
   const rawProbe = overrides.probe || {};
   const fallback_mode = GROUP_FALLBACK_MODES.some((f) => f.value === overrides.fallback_mode) ? overrides.fallback_mode : 'first_member';
   const normMember = (m) => ({
@@ -281,26 +366,34 @@ export function createNodeGroup(overrides = {}) {
     identity: String(m?.identity || ''),
     label_snapshot: String(m?.label_snapshot || ''),
   });
+  const rawMaxRtt = rawProbe.max_rtt_ms;
+  const maxRttNum = rawMaxRtt === undefined || rawMaxRtt === null || rawMaxRtt === ''
+    ? DEFAULT_GROUP_PROBE.max_rtt_ms
+    : Number(rawMaxRtt);
+  const max_rtt_ms = Number.isFinite(maxRttNum)
+    ? (maxRttNum <= 0 ? 0 : Math.max(100, Math.min(15000, Math.round(maxRttNum))))
+    : DEFAULT_GROUP_PROBE.max_rtt_ms;
+  const rawTol = rawProbe.tolerance_pct;
+  const tolNum = rawTol === undefined || rawTol === null || rawTol === ''
+    ? DEFAULT_GROUP_PROBE.tolerance_pct
+    : Number(rawTol);
+  const tolerance_pct = Number.isFinite(tolNum)
+    ? Math.max(0, Math.min(100, Math.round(tolNum)))
+    : DEFAULT_GROUP_PROBE.tolerance_pct;
   return {
     id: overrides.id ?? uid('grp'),
     name: String(overrides.name || '').trim(),
     strategy,
-    source_mode,
     members: Array.isArray(overrides.members) ? overrides.members.map(normMember) : [],
-    pinned_members: Array.isArray(overrides.pinned_members) ? overrides.pinned_members.map(normMember) : [],
     selected_member: overrides.selected_member && typeof overrides.selected_member === 'object' ? normMember(overrides.selected_member) : null,
-    selector: {
-      groups: Array.isArray(rawSel.groups) ? rawSel.groups.map((g) => String(g)).filter(Boolean) : [],
-      include_regex: String(rawSel.include_regex || ''),
-      exclude_regex: String(rawSel.exclude_regex || ''),
-      protocols: Array.isArray(rawSel.protocols) ? rawSel.protocols.map((p) => String(p)).filter(Boolean) : [],
-      max_members: Math.max(1, Math.min(256, Number(rawSel.max_members || 32) || 32)),
-    },
     probe: {
       url: String(rawProbe.url || DEFAULT_GROUP_PROBE.url).trim() || DEFAULT_GROUP_PROBE.url,
+      connectivity: String(rawProbe.connectivity || '').trim(),
       interval_sec: Math.max(15, Math.min(600, Number(rawProbe.interval_sec || DEFAULT_GROUP_PROBE.interval_sec) || DEFAULT_GROUP_PROBE.interval_sec)),
       timeout_ms: Math.max(500, Math.min(15000, Number(rawProbe.timeout_ms || DEFAULT_GROUP_PROBE.timeout_ms) || DEFAULT_GROUP_PROBE.timeout_ms)),
       sampling: Math.max(1, Math.min(10, Number(rawProbe.sampling || DEFAULT_GROUP_PROBE.sampling) || DEFAULT_GROUP_PROBE.sampling)),
+      max_rtt_ms,
+      tolerance_pct,
     },
     fallback_mode,
     fallback_target: fallback_mode === 'node' && overrides.fallback_target ? normalizeTarget(overrides.fallback_target) : null,
@@ -333,9 +426,8 @@ export function evaluateGroupMembers(group, nodes = [], { capabilities = null, l
   const seen = new Set();
   const members = [];
   let unresolvedCount = 0;
-  let regexError = '';
 
-  const addRef = (m, pinned = false) => {
+  const addRef = (m) => {
     const resolved = resolveNodeTarget({ kind: 'node', node_id: m?.node_id, identity: m?.identity, label_snapshot: m?.label_snapshot }, nodes, null, sourceNodes);
     if (!validResolution(resolved) || !resolved.node) {
       unresolvedCount++;
@@ -347,7 +439,6 @@ export function evaluateGroupMembers(group, nodes = [], { capabilities = null, l
         label: m?.label_snapshot || (m?.node_id ? `节点 #${m.node_id}` : '未知节点'),
         status: resolved.status || 'missing',
         reason: resolved.reason || '节点不存在',
-        pinned,
       });
       return;
     }
@@ -362,7 +453,6 @@ export function evaluateGroupMembers(group, nodes = [], { capabilities = null, l
         label: n.name || `节点 #${n.id}`,
         status: 'unsupported',
         reason: shuntNodeProblem(n) || '该协议不支持加入虚拟节点',
-        pinned,
       });
       return;
     }
@@ -376,66 +466,12 @@ export function evaluateGroupMembers(group, nodes = [], { capabilities = null, l
       label: n.name || `节点 #${n.id}`,
       status: resolved.status,
       reason: resolved.reason || '',
-      pinned,
     });
   };
 
-  if (group?.source_mode === 'dynamic') {
-    const sel = group.selector || {};
-    const maxMembers = Math.min(Math.max(1, Number(sel.max_members || hardCap)), hardCap);
-    for (const pm of group.pinned_members || []) {
-      if (members.filter((x) => x.tag).length >= maxMembers) break;
-      addRef(pm, true);
-    }
-    let incRe = null;
-    let excRe = null;
-    if (sel.include_regex) {
-      try {
-        incRe = new RegExp(sel.include_regex, 'i');
-      } catch (e) {
-        regexError = `包含正则语法错误：${e.message}`;
-      }
-    }
-    if (!regexError && sel.exclude_regex) {
-      try {
-        excRe = new RegExp(sel.exclude_regex, 'i');
-      } catch (e) {
-        regexError = `排除正则语法错误：${e.message}`;
-      }
-    }
-    if (!regexError) {
-      const grpSet = Array.isArray(sel.groups) && sel.groups.length ? new Set(sel.groups) : null;
-      const protoSet = Array.isArray(sel.protocols) && sel.protocols.length
-        ? new Set(sel.protocols.map((p) => String(p).toLowerCase()))
-        : null;
-      for (const n of Array.isArray(nodes) ? nodes : []) {
-        if (members.filter((x) => x.tag).length >= maxMembers) break;
-        const nid = String(n.id);
-        if (seen.has(nid)) continue;
-        if (!isNodeEligibleForGroup(n, capabilities)) continue;
-        if (grpSet && !grpSet.has(n.group || '')) continue;
-        if (protoSet && !protoSet.has(nodeProtocolKey(n))) continue;
-        const nname = String(n.name || '');
-        if (incRe && !incRe.test(nname)) continue;
-        if (excRe && excRe.test(nname)) continue;
-        seen.add(nid);
-        members.push({
-          node: n,
-          nodeId: nid,
-          identity: String(n.identity || ''),
-          tag: 'proxy' + nid,
-          label: nname || `节点 #${nid}`,
-          status: 'exact',
-          reason: '',
-          pinned: false,
-        });
-      }
-    }
-  } else {
-    for (const m of group?.members || []) {
-      if (members.filter((x) => x.tag).length >= hardCap) break;
-      addRef(m, false);
-    }
+  for (const m of group?.members || []) {
+    if (members.filter((x) => x.tag).length >= hardCap) break;
+    addRef(m);
   }
 
   const validMembers = members.filter((m) => Boolean(m.tag));
@@ -450,7 +486,7 @@ export function evaluateGroupMembers(group, nodes = [], { capabilities = null, l
     }
     if (!selectedMember) selectedMember = validMembers[0];
   }
-  return { members, validMembers, selectedMember, unresolvedCount, regexError };
+  return { members, validMembers, selectedMember, unresolvedCount };
 }
 
 export function groupUsageReferences(profiles, groupId, mainMode = 7) {
@@ -1144,6 +1180,7 @@ export function resolveNodeTarget(target, nodes, currentNode = null, sourceNodes
       };
     }
     const isManual = group.strategy === 'manual';
+    const usesBal = groupUsesBalancer(group, evalRes, list);
     const sel = isManual ? (evalRes.selectedMember || evalRes.validMembers[0]) : null;
     return {
       status: 'exact',
@@ -1151,9 +1188,10 @@ export function resolveNodeTarget(target, nodes, currentNode = null, sourceNodes
       group,
       groupId: group.id,
       label,
-      statsTag: isManual ? (sel?.tag || '') : '',
-      outboundTag: isManual ? (sel?.tag || '') : 'bal_' + group.id,
-      balancerTag: isManual ? '' : 'bal_' + group.id,
+      statsTag: usesBal ? '' : (sel?.tag || ''),
+      outboundTag: usesBal ? ('bal_' + group.id) : (sel?.tag || ''),
+      balancerTag: usesBal ? ('bal_' + group.id) : '',
+      usesBalancer: usesBal,
       strategy: group.strategy,
       selectedMember: sel,
       memberCount: evalRes.validMembers.length,
@@ -1388,34 +1426,25 @@ function profileValidator() {
   }
   function checkNodeGroup(g, path) {
     const ctx = typeof g?.id === 'string' ? { group_id: g.id } : {};
-    if (!fields(g, path, ctx, ['id', 'strategy', 'source_mode'],
-      ['name', 'members', 'pinned_members', 'selected_member', 'selector', 'probe', 'fallback_mode', 'fallback_target'])) return;
+    if (!fields(g, path, ctx, ['id', 'strategy'],
+      ['name', 'members', 'selected_member', 'probe', 'fallback_mode', 'fallback_target'])) return;
     checkId(g, path, ctx);
     check(g, path, ctx, 'name', isText);
     choice(g, path, ctx, 'strategy', GROUP_STRATEGIES.map(s => s.value));
-    choice(g, path, ctx, 'source_mode', ['manual', 'dynamic']);
     array(g, path, ctx, 'members', (m, at) => checkGroupMember(m, at, ctx));
-    array(g, path, ctx, 'pinned_members', (m, at) => checkGroupMember(m, at, ctx));
     if (own(g, 'selected_member') && g.selected_member !== null) {
       checkGroupMember(g.selected_member, path + '.selected_member', ctx);
     }
-    if (own(g, 'selector') && g.selector !== null) {
-      const sp = path + '.selector';
-      if (fields(g.selector, sp, ctx, [], ['groups', 'include_regex', 'exclude_regex', 'protocols', 'max_members'])) {
-        array(g.selector, sp, ctx, 'groups', (v, at) => { if (!isText(v)) fail(at, 'type', '需要单行字符串', ctx); });
-        array(g.selector, sp, ctx, 'protocols', (v, at) => { if (!isText(v)) fail(at, 'type', '需要单行字符串', ctx); });
-        check(g.selector, sp, ctx, 'include_regex', isText);
-        check(g.selector, sp, ctx, 'exclude_regex', isText);
-        check(g.selector, sp, ctx, 'max_members', v => Number.isSafeInteger(v) && v >= 1 && v <= 256, 'invalid_range', '成员上限须在 1–256 之间');
-      }
-    }
     if (own(g, 'probe') && g.probe !== null) {
       const pp = path + '.probe';
-      if (fields(g.probe, pp, ctx, [], ['url', 'interval_sec', 'timeout_ms', 'sampling'])) {
+      if (fields(g.probe, pp, ctx, [], ['url', 'connectivity', 'interval_sec', 'timeout_ms', 'sampling', 'max_rtt_ms', 'tolerance_pct'])) {
         check(g.probe, pp, ctx, 'url', isText);
+        check(g.probe, pp, ctx, 'connectivity', v => isText(v) && (v === '' || /^https?:\/\//.test(v)), 'invalid_url', '断网预检 URL 须为空或以 http:// / https:// 开头');
         check(g.probe, pp, ctx, 'interval_sec', v => Number.isSafeInteger(v) && v >= 15 && v <= 600, 'invalid_range', '探测间隔须在 15–600 秒之间');
         check(g.probe, pp, ctx, 'timeout_ms', v => Number.isSafeInteger(v) && v >= 500 && v <= 15000, 'invalid_range', '探测超时须在 500–15000 毫秒之间');
         check(g.probe, pp, ctx, 'sampling', v => Number.isSafeInteger(v) && v >= 1 && v <= 10, 'invalid_range', '采样窗口须在 1–10 之间');
+        check(g.probe, pp, ctx, 'max_rtt_ms', v => Number.isSafeInteger(v) && (v === 0 || (v >= 100 && v <= 15000)), 'invalid_range', '最大延迟门槛须为 0（不限制）或 100–15000 毫秒');
+        check(g.probe, pp, ctx, 'tolerance_pct', v => Number.isSafeInteger(v) && v >= 0 && v <= 100, 'invalid_range', '最大失败容忍度须在 0–100% 之间');
       }
     }
     choice(g, path, ctx, 'fallback_mode', GROUP_FALLBACK_MODES.map(f => f.value));
@@ -2518,7 +2547,8 @@ export function runRuleDiagnostics(profiles, ctx = {}) {
       });
     }
     if (isRef) {
-      if (grp.strategy === 'manual') {
+      const usesBal = groupUsesBalancer(grp, evalRes, allLiveNodes, lim);
+      if (grp.strategy === 'manual' && !usesBal) {
         const picked = evalRes.selectedMember?.node || evalRes.validMembers[0]?.node;
         if (picked) countTarget(picked);
       } else {
@@ -2791,6 +2821,8 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const obsSelectors = new Set();
   let obsUrl = DEFAULT_GROUP_PROBE.url;
   let obsUrlSet = false;
+  let obsConn = '';
+  let obsConnSet = false;
   let obsInterval = DEFAULT_GROUP_PROBE.interval_sec;
   let obsIntervalSet = false;
   let obsTimeout = DEFAULT_GROUP_PROBE.timeout_ms;
@@ -2811,11 +2843,13 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     const ev = evaluateGroupMembers(g, allLiveNodes, { capabilities, limits, sourceNodes });
     if (!ev.validMembers.length) continue;
     const tags = ev.validMembers.map(m => m.tag);
-    const needsObs = g.strategy !== 'manual' && ev.validMembers.length > 1;
+    const usesBal = groupUsesBalancer(g, ev, allLiveNodes, limits);
+    const needsObs = usesBal && ev.validMembers.length > 1;
     if (needsObs) {
       for (const t of tags) obsSelectors.add('=' + t);
       const p = g.probe || DEFAULT_GROUP_PROBE;
       if (!obsUrlSet && p.url) { obsUrl = p.url; obsUrlSet = true; }
+      if (!obsConnSet && p.connectivity) { obsConn = String(p.connectivity).trim(); obsConnSet = true; }
       const iv = Number(p.interval_sec || DEFAULT_GROUP_PROBE.interval_sec);
       if (!obsIntervalSet || iv < obsInterval) { obsInterval = iv; obsIntervalSet = true; }
       obsTimeout = Math.max(obsTimeout, Number(p.timeout_ms || DEFAULT_GROUP_PROBE.timeout_ms));
@@ -2825,7 +2859,8 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
       group: g,
       ev,
       tags,
-      balancerTag: g.strategy === 'manual' && ev.selectedMember?.tag ? ev.selectedMember.tag : ('bal_' + g.id),
+      usesBalancer: usesBal,
+      balancerTag: usesBal ? ('bal_' + g.id) : (ev.selectedMember?.tag || ('bal_' + g.id)),
     });
   }
 
@@ -2889,7 +2924,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     if (resolved.kind === 'group') {
       const ag = activeGroups.find(x => x.group.id === resolved.groupId);
       if (ag) {
-        if (ag.group.strategy === 'manual') {
+        if (ag.group.strategy === 'manual' && !ag.usesBalancer) {
           if (ag.ev.selectedMember?.node) registerNode(ag.ev.selectedMember.node);
         } else {
           for (const m of ag.ev.validMembers) registerNode(m.node);
@@ -2909,19 +2944,24 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     ? register(profiles.main_target)
     : register({ kind: 'main' });
   for (const ag of activeGroups) {
-    if (ag.group.strategy === 'manual') {
+    if (ag.group.strategy === 'manual' && !ag.usesBalancer) {
       if (ag.ev.selectedMember?.node) registerNode(ag.ev.selectedMember.node);
     } else {
       for (const m of ag.ev.validMembers) registerNode(m.node);
     }
     if (ag.group.fallback_mode === 'node' && ag.group.fallback_target) register(ag.group.fallback_target);
   }
-  const balancersSig = JSON.stringify(activeGroups.filter(ag => ag.group.strategy !== 'manual').map(ag => [
+  const balancersSig = JSON.stringify(activeGroups.filter(ag => ag.usesBalancer).map(ag => [
     ag.balancerTag, ag.group.strategy, ag.tags.map(t => '=' + t), ag.group.fallback_mode || 'first_member',
     ag.group.fallback_mode === 'node' ? targetToKey(ag.group.fallback_target) : '',
+    ag.group.strategy === 'least_load' ? (ag.group.probe?.max_rtt_ms ?? DEFAULT_GROUP_PROBE.max_rtt_ms) : 0,
+    ag.group.strategy === 'least_load' ? (ag.group.probe?.tolerance_pct ?? DEFAULT_GROUP_PROBE.tolerance_pct) : 0,
+  ]));
+  const manualOverridesSig = JSON.stringify(activeGroups.filter(ag => ag.usesBalancer && ag.group.strategy === 'manual').map(ag => [
+    ag.balancerTag, ag.ev.selectedMember?.tag || '',
   ]));
   const observatorySig = JSON.stringify(obsSelectors.size > 0
-    ? [[...obsSelectors].sort(), obsUrl, obsInterval, obsTimeout, obsSampling]
+    ? [[...obsSelectors].sort(), obsUrl, obsConn, obsInterval, obsTimeout, obsSampling]
     : null);
   const pool6 = (shunt && remainingMode && profiles.default_gate.ingress_mode === 'on_demand' && v6) ||
     cards.some(c => c.gate.ingress_mode === 'on_demand' && dual(c));
@@ -2982,7 +3022,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     inbound: JSON.stringify(inbound), firewall: JSON.stringify(firewall),
     dns: JSON.stringify(dns), resolver, assigned, dynamicSets: JSON.stringify(dynamicSets),
     staticSets: JSON.stringify(staticSets), endpoints,
-    routing: JSON.stringify([route, balancersSig, needsDat ? rulesetRev : null]), mainTag,
+    routing: JSON.stringify([route, balancersSig, manualOverridesSig, needsDat ? rulesetRev : null]), mainTag,
     balancersSig, observatorySig,
   };
 }

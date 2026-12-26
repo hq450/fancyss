@@ -52,13 +52,12 @@ fss_catalog_usage() (
 					 (($r.rules // [])[] | select((.target? | type) == "object" and (.target | match_node)) |
 					  {side:$side, cardId:"remaining_xray", ruleId:(.id // ""), field:"rule_target", active:(.enabled != false)})] +
 					[($p.node_groups // [])[] as $g |
-					 ($g.enabled != false) as $gon |
 					 (($g.members // [])[] | select(match_node) |
-					  {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_member", active:$gon}),
-					 (($g.pinned_members // [])[] | select(match_node) |
-					  {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_pin", active:$gon}),
+					  {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_member", active:true}),
+					 (if ($g.selected_member? | type) == "object" and ($g.selected_member | match_node)
+					  then {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_selected", active:true} else empty end),
 					 (if ($g.fallback_target? | type) == "object" and ($g.fallback_target | match_node)
-					  then {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_fallback", active:$gon} else empty end)]
+					  then {side:$side, cardId:"__group__", ruleId:($g.id // ""), field:"group_fallback", active:true} else empty end)]
 				else
 					[($p.devices // [])[] as $d |
 					 ($d.enabled != false) as $don |
@@ -194,22 +193,50 @@ fss_catalog_check_rules() (
 # Verify again inside the writer critical section. Never let a stale page
 # submit an unqualified DBus removal ahead of the reference check.
 fss_catalog_delete() (
-	local id="$1" identity="$2" tool="${KSROOT:-/koolshare}/bin/node-tool" out cur_node
+	local id="$1" identity="$2" tool="${KSROOT:-/koolshare}/bin/node-tool" out cur_node fss_cur legacy_cur enabled fo_bak fo_ident
 	exec 6>/var/lock/fancyss.lock 7>/var/lock/fancyss-online-update.lock 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock || exit 1
 	flock -n 6 && flock -n 7 && flock -n 8 && flock -n 9 && { fss_catalog_bound || fss_catalog_archived; } || exit 1
-	cur_node=$(dbus get ssconf_basic_node 2>/dev/null || true)
-	[ -n "$identity" ] && [ "$id" != "$(dbus get fss_node_current)" ] && [ "$id" != "$cur_node" ] &&
-		[ "$id" != "$(dbus get fss_node_failover_backup)" ] &&
-		[ "$identity" != "$(dbus get fss_node_failover_identity)" ] || exit 1
-	fss_catalog_usage node "$id" "$identity" | jq -es 'length==1 and .[0].ok and (.[0].inUse==false)' >/dev/null || exit 1
-	"$tool" node2json --format json | jq -es --arg id "$id" --arg key "$identity" '
-		length==1 and (.[0]|type=="array" and
-		any(.[];(._id|tostring)==$id and ._identity==$key) and
-		all(.[];(.type|tostring)!="10" or
-			((.chain_relay_id|tostring)!=$id and (.chain_landing_id|tostring)!=$id and
-			.chain_relay_identity!=$key and .chain_landing_identity!=$key)))' >/dev/null || exit 1
+	[ -n "$identity" ] || exit 1
+	enabled=$(dbus get ss_basic_enable 2>/dev/null || true)
+	fss_cur=$(dbus get fss_node_current 2>/dev/null || true)
+	legacy_cur=$(dbus get ssconf_basic_node 2>/dev/null || true)
+	if [ -n "$fss_cur" ]; then
+		cur_node="$fss_cur"
+	else
+		cur_node="$legacy_cur"
+	fi
+	fo_bak=$(dbus get fss_node_failover_backup 2>/dev/null || true)
+	fo_ident=$(dbus get fss_node_failover_identity 2>/dev/null || true)
+	if [ "$enabled" != "0" ]; then
+		[ "$id" != "$cur_node" ] || exit 1
+		[ "$id" != "$fo_bak" ] && [ "$identity" != "$fo_ident" ] || exit 1
+		fss_catalog_usage node "$id" "$identity" | jq -es 'length==1 and .[0].ok and (.[0].inUse==false)' >/dev/null || exit 1
+		"$tool" node2json --format json | jq -es --arg id "$id" --arg key "$identity" '
+			length==1 and (.[0]|type=="array" and
+			any(.[];(._id|tostring)==$id and ._identity==$key) and
+			all(.[];(.type|tostring)!="10" or
+				((.chain_relay_id|tostring)!=$id and (.chain_landing_id|tostring)!=$id and
+				.chain_relay_identity!=$key and .chain_landing_identity!=$key)))' >/dev/null || exit 1
+	else
+		# Plugin is stopped: allow deleting any node (including saved main/shunt/group/chain-referenced nodes)
+		# while still strictly verifying node existence and identity match inside the writer lock.
+		"$tool" node2json --format json | jq -es --arg id "$id" --arg key "$identity" '
+			length==1 and (.[0]|type=="array" and
+			any(.[];(._id|tostring)==$id and ._identity==$key))' >/dev/null || exit 1
+	fi
 	out=$("$tool" delete-node --ids "$id" --identity "$identity") &&
 		printf '%s\n' "$out" | grep -qx 'removed: 1' && {
+			if [ "$id" = "$cur_node" ] || [ "$id" = "$fss_cur" ]; then
+				dbus remove fss_node_current >/dev/null 2>&1 || :
+				dbus remove fss_node_current_identity >/dev/null 2>&1 || :
+				dbus remove ssconf_basic_node >/dev/null 2>&1 || :
+			elif [ "$id" = "$legacy_cur" ]; then
+				dbus remove ssconf_basic_node >/dev/null 2>&1 || :
+			fi
+			if [ "$enabled" = "0" ] && { [ "$id" = "$fo_bak" ] || [ "$identity" = "$fo_ident" ]; }; then
+				dbus remove fss_node_failover_backup >/dev/null 2>&1 || :
+				dbus remove fss_node_failover_identity >/dev/null 2>&1 || :
+			fi
 			rm -f "${profile_root:-/var/run/fancyss-profile}/view.cache" 2>/dev/null || :
 			fss_catalog_notify nodes
 		}

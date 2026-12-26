@@ -83,11 +83,26 @@ function hydrateProfileReply(data) {
   return data;
 }
 
+function hasCachedWsOk() {
+  try {
+    return typeof location !== 'undefined' && location.protocol === 'http:' &&
+      typeof sessionStorage !== 'undefined' && sessionStorage.getItem('fancyss.ws.ok') === '1';
+  } catch {
+    return false;
+  }
+}
+
 async function waitWsProbe() {
   if (typeof window === 'undefined' || !window.ws_probe_pending) return;
+  if (hasCachedWsOk()) return;
+  const probe = window.__fssWsProbePromise;
+  if (probe && typeof probe.then === 'function') {
+    await Promise.race([probe, new Promise(resolve => setTimeout(resolve, 1800))]);
+    return;
+  }
   const deadline = Date.now() + 1800;
   while (window.ws_probe_pending && Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 40));
+    await new Promise(resolve => setTimeout(resolve, 25));
   }
 }
 
@@ -109,7 +124,11 @@ export function profileTransport({
   const checkWsAvailable = () => {
     if (typeof wsAvailable === 'function') return !!wsAvailable();
     if (customConnect) return true;
-    if (typeof window !== 'undefined' && typeof window.is_ws_available === 'function') return !!window.is_ws_available();
+    if (typeof window !== 'undefined' && typeof window.is_ws_available === 'function') {
+      if (window.is_ws_available()) return true;
+      if (window.ws_probe_pending && hasCachedWsOk()) return true;
+      return false;
+    }
     return typeof location !== 'undefined' && location.protocol === 'http:';
   };
   async function verifyAndDecode(method, id, bytes, length, hash, compressed) {
@@ -204,12 +223,14 @@ export function profileTransport({
               compressed = m[1] === 'PROFILE-RESULT-GZ';
               length=+m[3]; hash=m[4]; state='data';
             } else if (state === 'data' && line === 'PROFILE-END ' + id) {
+              if (offset !== 4 * Math.ceil(length / 3)) return fail();
               const bytes=Uint8Array.from(atob(chunks.join('')), c => c.charCodeAt(0));
               const data = await verifyAndDecode(method, id, bytes, length, hash, compressed);
               finish(null,data);
             } else if (state === 'data') {
+              const expectedB64 = 4 * Math.ceil(length / 3);
               const m=/^DATA (0|[1-9]\d*) ([A-Za-z0-9+/=]{1,8192})$/.exec(line);
-              if (!m || +m[1]!==chunks.length || m[2].length!==Math.min(8192,4*Math.ceil(length/3)-offset)) return fail();
+              if (!m || +m[1]!==chunks.length || offset + m[2].length > expectedB64) return fail();
               chunks.push(m[2]); offset+=m[2].length;
             } else fail();
           } catch (err) { finish(err); }
@@ -218,6 +239,7 @@ export function profileTransport({
     } catch (err) {
       // Only fall back to HTTP if the WS handshake never even opened (no side effects sent).
       if (err && err._wsOpenFailed && !customConnect && getHttp()) {
+        try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('fancyss.ws.ok'); } catch {}
         return exchangeHttp(method, id, body, digest, wantGz, readStage);
       }
       throw err;
@@ -323,7 +345,12 @@ export function createFssBridge(options={}) {
       }
       if (!data) data = await send('loadProfiles',{},stage ? {stage} : undefined);
       if(data.ok && (data.status!=='ok' || !data.context || !data.profiles || data.schemaVersion!==2 || data.profiles.version!==2 || data.profiles.rev!==data.savedRev || data.appliedProfiles?.rev!==data.appliedRev || !Number.isSafeInteger(data.appliedRev) || data.appliedRev>data.savedRev)) throw new Error('档案响应不完整。');
-      host=data.context||{};
+      const nextHost = data.context || {};
+      if (data.partialCatalog && host?.catalogRev && nextHost.catalogRev === host.catalogRev &&
+          Array.isArray(host.nodes) && host.nodes.length > (Array.isArray(nextHost.nodes) ? nextHost.nodes.length : 0)) {
+        nextHost.nodes = host.nodes;
+      }
+      host = nextHost;
       for(const fn of listeners) fn();
       return data;
     },

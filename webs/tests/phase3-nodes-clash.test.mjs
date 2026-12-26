@@ -104,35 +104,33 @@ proxy-groups:
   assert.equal(res.skipped.length, 1);
   assert.equal(res.skipped[0].name, '链路中继');
 
-  // 1. url-test -> least_ping dynamic with (?i) & (?:...) normalized
+  // 1. url-test -> least_ping with Clash filter/exclude-filter evaluated once into explicit members[]
   const g0 = res.groups[0];
   assert.equal(g0.group.strategy, 'least_ping');
-  assert.equal(g0.group.source_mode, 'dynamic');
-  assert.equal(g0.group.selector.include_regex, '(香港|HK)');
-  assert.equal(g0.group.selector.exclude_regex, '倍率|到期');
+  assert.equal('source_mode' in g0.group, false);
+  assert.equal('selector' in g0.group, false);
+  assert.deepEqual(g0.group.members.map((m) => m.node_id), ['1']); // excludes 2x 倍率
   assert.equal(g0.group.probe.url, 'https://cp.cloudflare.com/generate_204');
   assert.equal(g0.group.probe.interval_sec, 120);
   assert.equal(g0.group.probe.timeout_ms, 4000);
-  assert.equal(g0.matchedCount, 1); // excludes 2x 倍率
+  assert.equal(g0.matchedCount, 1);
 
-  // 2. fallback -> failover manual with concrete node match & pseudo/group skip
+  // 2. fallback -> failover with concrete node match & pseudo/group skip
   const g1 = res.groups[1];
   assert.equal(g1.group.strategy, 'failover');
-  assert.equal(g1.group.source_mode, 'manual');
   assert.deepEqual(g1.group.members.map((m) => m.node_id), ['3', '4']);
   assert.equal(g1.matchedCount, 2);
   assert.ok(g1.notes.some((n) => n.includes('1 个列表节点')));
 
-  // 3. flow object load-balance -> round_robin dynamic
+  // 3. flow object load-balance -> round_robin with filter resolved once into members[]
   const g2 = res.groups[2];
   assert.equal(g2.group.strategy, 'round_robin');
-  assert.equal(g2.group.source_mode, 'dynamic');
+  assert.deepEqual(g2.group.members.map((m) => m.node_id), ['3', '4', '5']);
   assert.equal(g2.matchedCount, 3);
 
   // 4. select -> native manual strategy with selected_member populated
   const g3 = res.groups[3];
   assert.equal(g3.group.strategy, 'manual');
-  assert.equal(g3.group.source_mode, 'manual');
   assert.equal(g3.group.selected_member?.node_id, '5');
   assert.equal(g3.matchedCount, 1);
   assert.ok(g3.notes.some((n) => n.includes('select')));

@@ -3874,15 +3874,12 @@ webtest_web(){
 		fi
 	fi
 
-	# 4. 优先按持久化批量测速完成时间戳（兜底结果文件 mtime）判断是否超过自动刷新间隔
+	# 4. 按持久化批量测速完成时间戳判断是否超过自动刷新间隔（单节点测速不写该时间戳，避免误判全量测速未过期）
 	local TS_NOW=$(/bin/date +%s)
 	local TS_LST="$(dbus get ss_basic_webtest_ts_epoch 2>/dev/null)"
 	case "${TS_LST}" in
 	''|*[!0-9]*) TS_LST="" ;;
 	esac
-	if [ -z "${TS_LST}" ] && [ -s "${WT_WEBTEST_FILE}" ]; then
-		TS_LST=$(/bin/date -r "${WT_WEBTEST_FILE}" "+%s" 2>/dev/null)
-	fi
 	if [ -s "${WT_WEBTEST_FILE}" ] && [ -n "${TS_LST}" ]; then
 		if ! ( wt_service_is_running && grep -Fq '>need_enable' "${WT_WEBTEST_FILE}" 2>/dev/null ); then
 			local TS_DUR=$((TS_NOW - TS_LST))

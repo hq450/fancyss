@@ -11,7 +11,7 @@ import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
  *     'center': vertically centers inside the visible plugin body (or viewport).
  *     'top': pins the modal top edge to a stable position so switching tabs or stepping
  *       through multi-step wizards never shifts the header/content vertically.
- * - fixedHeight (optional, used with verticalAnchor: 'top'):
+ * - fixedHeight (optional, used with 'top' or 'center'):
  *     keeps total modal height constant across tabs/steps (clamped cleanly to viewport
  *     height on smaller screens) so footer buttons never jump up or down either.
  */
@@ -124,9 +124,16 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
       return;
     }
 
+    const wantFixedH = resolveNum(fixedHeight, 0);
+    const centerHeightStyle = applyWidth && wantFixedH > 0
+      ? { height: `${Math.min(wantFixedH, maxH)}px`, maxHeight: `${maxH}px` }
+      : {};
+    const effectiveMh = wantFixedH > 0 ? Math.min(wantFixedH, maxH) : mh;
+
     if (horizontalAlign === 'page' || !bodyRect) {
       modalStyle.value = {
         ...sizeStyle,
+        ...centerHeightStyle,
         left: leftStyle,
         top: '50%',
         transform: 'translate(-50%, -50%)',
@@ -137,10 +144,11 @@ export function usePluginModalPosition(isOpenGetter, modalRef, options = {}) {
     const visTop = Math.max(bodyRect.top, 12);
     const visBottom = Math.min(bodyRect.bottom, vh - 12);
     let cy = visBottom > visTop ? (visTop + visBottom) / 2 : vh / 2;
-    cy = Math.max(mh / 2 + 12, Math.min(vh - mh / 2 - 12, cy));
+    cy = Math.max(effectiveMh / 2 + 12, Math.min(vh - effectiveMh / 2 - 12, cy));
 
     modalStyle.value = {
       ...sizeStyle,
+      ...centerHeightStyle,
       left: leftStyle,
       top: `${Math.round(cy)}px`,
       transform: 'translate(-50%, -50%)',

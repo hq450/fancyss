@@ -87,7 +87,43 @@ if fss_admin_uint "$1"; then
 		FSS_APPLY_OLD_TAG=""
 	fi
 	export FSS_APPLY_OLD_PID FSS_APPLY_OLD_TAG
-	apply_progress checking
+	init_log_banner=0
+	if [ "$action" = restart ]; then
+		apply_progress full "正在准备重启【科学上网】"
+		init_log_banner=restart
+	elif [ "$action" = stop ]; then
+		if ! { [ "${FSS_CHECK_STOPPED:-0}" = 1 ] && [ "$(dbus get ss_basic_enable)" = 0 ] &&
+			[ "$(dbus get ss_basic_status)" = 0 ] && [ "$(dbus get ss_basic_wait)" != 1 ] &&
+			[ -z "$FSS_APPLY_OLD_PID" ]; }; then
+			apply_progress stop "正在准备关闭【科学上网】"
+			init_log_banner=stop
+		else
+			apply_progress checking
+		fi
+	elif [ "$action" = start ] && [ -z "$FSS_APPLY_OLD_PID" ] && [ ! -s /tmp/fancyss-host/active ]; then
+		apply_progress full "正在准备启动【科学上网】"
+		init_log_banner=start
+	else
+		apply_progress checking
+	fi
+	if [ "$init_log_banner" != 0 ]; then
+		{
+			echo_date "======================= 梅林固件 - 【科学上网】 ========================"
+			echo_date ""
+			case "$init_log_banner" in
+			restart)
+				echo_date "------------------------- 重启【科学上网】 -----------------------------"
+				echo_date "🚀 正在准备重启【科学上网】，检查运行依赖与节点配置..." ;;
+			stop)
+				echo_date "------------------------- 关闭【科学上网】 -----------------------------"
+				echo_date "🛑 正在准备关闭【科学上网】服务..." ;;
+			start)
+				echo_date "------------------------- 启动【科学上网】 -----------------------------"
+				echo_date "🚀 正在准备启动【科学上网】，检查运行依赖与节点配置..." ;;
+			esac
+		} >>"$request_log"
+		export FSS_BANNER_EMITTED=1
+	fi
 fi
 log=/tmp/upload/ss_log.txt
 : >"$log" || exit 1

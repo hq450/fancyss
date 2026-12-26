@@ -323,4 +323,80 @@ await assert.rejects(fake(valid).applyChanges({...request,profiles:{junk:'x'.rep
   assert.equal(wsOpens, 4);
 }
 
-console.log('10 digest lengths, pure WS, two-stage fast+catalog, prefetch cache, gzip+dedup, HTTP fallback and 16 error paths passed');
+// Multi-chunk 768-char WS DATA streaming (200-node gzipped catalog), truncation check,
+// and preserving full catalog nodes across repeat fast reloads with same catalogRev.
+{
+  const all200 = Array.from({ length: 200 }, (_, i) => ({
+    id: String(i + 1),
+    identity: `id_${i + 1}`,
+    name: `节点 ${i + 1} - 🇭🇰 香港专线 ${i + 1}`,
+    type: 4,
+    typeName: 'VLESS',
+    group: i < 9 ? 'BE88U测试节点' : 'ssLinks_d1eb',
+  }));
+  let truncateNext = false;
+  const connect = () => {
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    const socket = {
+      close() {},
+      send(packet) {
+        if (!packet.startsWith('READ ')) return;
+        const parts = packet.split(' ');
+        const reqId = parts[1];
+        const isCatalog = parts.includes('catalog');
+        emit('PROFILE-ACCEPTED ' + reqId);
+        const payload = isCatalog
+          ? {
+              ok: true, status: 'ok', method: 'loadProfiles', requestId: reqId,
+              catalogOnly: true, catalogRev: 'cat-200', rulesetRev: 'rs-1',
+              nodes: all200, lanDevices: [], tailscalePeers: [], presetMeta: {}, runningNodes: null,
+            }
+          : {
+              ok: true, status: 'ok', method: 'loadProfiles', requestId: reqId,
+              schemaVersion: 2, savedRev: 9, appliedRev: 9, runtimeState: 'applied',
+              partialCatalog: true, catalogRev: 'cat-200', rulesetRev: 'rs-1',
+              profiles: { version: 2, rev: 9, devices: [] }, $appliedSame: true,
+              context: {
+                mainMode: 7, currentNode: all200[0], nodes: all200.slice(0, 23),
+                presets: [], catalogRev: 'cat-200', rulesetRev: 'rs-1',
+              },
+              $runningSame: true,
+            };
+        const gz = new Uint8Array(gzipSync(Buffer.from(JSON.stringify(payload), 'utf8')));
+        const b64 = Buffer.from(gz).toString('base64');
+        emit(['PROFILE-RESULT-GZ', reqId, gz.length, profileDigest(gz)].join(' '));
+        let idx = 0;
+        for (let off = 0; off < b64.length; off += 768) {
+          if (truncateNext && idx === 1) break;
+          emit(`DATA ${idx} ${b64.slice(off, off + 768)}`);
+          idx++;
+        }
+        emit('PROFILE-END ' + reqId);
+      },
+    };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  const bridge = createFssBridge({
+    connect,
+    client: nonce,
+    grant: async () => { throw new Error('unexpected grant'); },
+  });
+  const s1 = await bridge.loadProfiles({ stage: 'fast' });
+  assert.equal(s1.partialCatalog, true);
+  assert.equal(bridge.getNodes().length, 23);
+
+  const s2 = await bridge.loadCatalog();
+  assert.equal(s2.nodes.length, 200);
+  assert.equal(bridge.getNodes().length, 200);
+
+  // Repeat fast reload with same catalogRev must NOT shrink host.nodes back to 23.
+  await bridge.loadProfiles({ stage: 'fast', usePrefetch: false });
+  assert.equal(bridge.getNodes().length, 200);
+
+  // Truncated multi-chunk response must be rejected cleanly.
+  truncateNext = true;
+  await assert.rejects(bridge.loadCatalog());
+}
+
+console.log('10 digest lengths, pure WS, multi-chunk 768B 200-node catalog, two-stage fast+catalog, prefetch cache, gzip+dedup, HTTP fallback and 17 error paths passed');

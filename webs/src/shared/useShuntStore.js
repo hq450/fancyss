@@ -6,10 +6,12 @@ import {
   DEFAULT_LIMITS,
   computeApplyPlan,
   createDefaultProfiles,
+  evaluateGroupMembers,
   getMainTarget,
   getNodeGroups,
   globalAcknowledged,
   globalRiskKey,
+  groupUsageReferences,
   hasCnDirectProtection,
   isDeviceActive,
   normalizeTrafficStats,
@@ -40,6 +42,7 @@ function createShuntStore(bridge, productionGuard = false) {
   const nodes = ref([]);
   const nodeLatencies = ref({});
   const catalogReady = ref(true);
+  const partialCatalog = ref(false);
   let catalogPromise = null;
 
   const displayNodes = computed(() => {
@@ -63,7 +66,81 @@ function createShuntStore(bridge, productionGuard = false) {
   const rulesetRev = ref('');
   const lanDevices = ref([]);
   const tailscalePeers = ref([]);
+  const tailscalePeersLoaded = ref(Boolean(bridge?.isMock));
+  const tailscalePeersLoading = ref(false);
+  let tailscalePeersPromise = null;
   const presetMeta = ref({});
+  const BOOT_VNODE_KEY = 'fancyss.vnode.boot.v2';
+
+  function readBootVNodeCache() {
+    try {
+      if (typeof sessionStorage === 'undefined') return null;
+      const raw = sessionStorage.getItem(BOOT_VNODE_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== 'object' || !Array.isArray(obj.nodeGroups)) return null;
+      return obj;
+    } catch {
+      return null;
+    }
+  }
+  const bootVNodeCache = ref(readBootVNodeCache());
+
+  function persistBootVNodeCache() {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      const effProfiles = runtimeState.value === 'disabled'
+        ? (savedProfiles.value || profiles.value)
+        : (runningProfiles.value || profiles.value);
+      const mt = effProfiles?.main_target || null;
+      const mainGroupId = mt?.kind === 'group' && mt.group_id ? String(mt.group_id) : 'main';
+      const payload = {
+        mainGroupId,
+        mainTarget: mt ? snapshot(mt) : null,
+        nodeGroups: snapshot(effProfiles?.node_groups || profiles.value?.node_groups || []),
+        observatory: liveObservatory.value ? snapshot(liveObservatory.value) : null,
+        at: Date.now(),
+      };
+      bootVNodeCache.value = payload;
+      sessionStorage.setItem(BOOT_VNODE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  async function loadTailscalePeers({ force = false } = {}) {
+    if (bridge?.isMock) {
+      tailscalePeersLoaded.value = true;
+      return tailscalePeers.value;
+    }
+    const readJsonView = bridge?.pagesHost?.readJsonView;
+    if (typeof readJsonView !== 'function') {
+      tailscalePeersLoaded.value = true;
+      return tailscalePeers.value;
+    }
+    if (!force && tailscalePeersPromise) return tailscalePeersPromise;
+    tailscalePeersLoading.value = true;
+    const req = (async () => {
+      try {
+        const res = await readJsonView(force ? 'tailscale-peers-refresh' : 'tailscale-peers');
+        if (Array.isArray(res?.peers)) {
+          tailscalePeers.value = res.peers;
+        } else if (Array.isArray(res)) {
+          tailscalePeers.value = res;
+        }
+        tailscalePeersLoaded.value = true;
+      } catch {
+        // keep previous peers if any; mark loaded so UI is not stuck
+        tailscalePeersLoaded.value = true;
+      } finally {
+        tailscalePeersLoading.value = false;
+        if (tailscalePeersPromise === req) tailscalePeersPromise = null;
+      }
+      return tailscalePeers.value;
+    })();
+    tailscalePeersPromise = req;
+    return req;
+  }
   const rawTrafficStats = ref({});
   const liveObservatory = ref(null);
   const capabilities = ref(null);
@@ -118,7 +195,7 @@ function createShuntStore(bridge, productionGuard = false) {
     const ensure = (id) => {
       const k = String(id || '');
       if (!k) return null;
-      if (!map.has(k)) map.set(k, { groups: [], rules: [], isMain: false });
+      if (!map.has(k)) map.set(k, { groups: [], groupDetails: [], rules: [], isMain: false });
       return map.get(k);
     };
     const pushUnique = (arr, label) => { if (label && !arr.includes(label)) arr.push(label); };
@@ -137,15 +214,49 @@ function createShuntStore(bridge, productionGuard = false) {
       const e = ensure(currentNode.value.id);
       if (e) e.isMain = true;
     }
+    const effectiveProfiles = runningProfiles.value || doc;
     for (const g of doc.node_groups || []) {
       const gLabel = g.name || g.id;
-      for (const m of [...(g.members || []), ...(g.pinned_members || []), ...(g.selected_member ? [g.selected_member] : [])]) {
-        const e = ensure(resolveId(m));
-        if (e) pushUnique(e.groups, gLabel);
-      }
-      if (g.fallback_mode === 'node' && g.fallback_target) {
-        const e = ensure(resolveId(g.fallback_target));
-        if (e) pushUnique(e.groups, `${gLabel} (兜底)`);
+      const evalRes = evaluateGroupMembers(g, nodeList, {
+        capabilities: capabilities.value,
+        limits: limits.value,
+      });
+      const usages = groupUsageReferences(doc, g.id, mainMode.value);
+      const runUsages = effectiveProfiles !== doc
+        ? groupUsageReferences(effectiveProfiles, g.id, mainMode.value)
+        : usages;
+      const isGroupUsed = usages.length > 0 || runUsages.length > 0;
+      const validCount = evalRes.validMembers.length;
+      const memberIds = new Set((g.members || []).map((m) => resolveId(m)).filter(Boolean));
+      const selectedId = g.strategy === 'manual'
+        ? String(evalRes.selectedMember?.nodeId || resolveId(g.selected_member) || '')
+        : '';
+      const fallbackId = g.fallback_mode === 'node' && g.fallback_target ? resolveId(g.fallback_target) : '';
+      const matchedIds = new Set(evalRes.validMembers.map((m) => String(m.nodeId || '')).filter(Boolean));
+      const allGroupNodeIds = new Set([...memberIds, ...matchedIds]);
+      if (selectedId) allGroupNodeIds.add(selectedId);
+      if (fallbackId) allGroupNodeIds.add(fallbackId);
+
+      for (const nid of allGroupNodeIds) {
+        const e = ensure(nid);
+        if (!e) continue;
+        const isMember = memberIds.has(nid) || matchedIds.has(nid);
+        const isSelectedManual = Boolean(selectedId && selectedId === nid);
+        const isFallback = Boolean(fallbackId && fallbackId === nid);
+        const label = isFallback && !isMember
+          ? `${gLabel} (兜底)`
+          : gLabel;
+        pushUnique(e.groups, label);
+        e.groupDetails.push({
+          groupId: g.id,
+          groupName: gLabel,
+          strategy: g.strategy || 'failover',
+          isMember,
+          isSelectedManual,
+          isFallback,
+          isGroupUsed,
+          validCount,
+        });
       }
     }
     const scanTree = (cardLabel, tree) => {
@@ -173,10 +284,12 @@ function createShuntStore(bridge, productionGuard = false) {
     if (snap && Array.isArray(snap.sections)) {
       const nextLat = { ...nodeLatencies.value };
       let changed = false;
+      const liveById = new Map();
       for (const sec of snap.sections) {
         for (const n of sec.nodes || []) {
           const k = String(n.id || '');
           if (!k) continue;
+          liveById.set(k, n);
           const v = n.latency != null ? String(n.latency) : '';
           if (v && nextLat[k] !== v) {
             nextLat[k] = v;
@@ -188,6 +301,35 @@ function createShuntStore(bridge, productionGuard = false) {
         }
       }
       if (changed) nodeLatencies.value = nextLat;
+
+      // Immediately reconcile store currentNode & pruned deleted nodes against live host snapshot
+      // so deleting/switching main node updates Advanced Shunt in 0ms before silent bridge reload lands.
+      if (loadState.value === 'ok') {
+        if (nodes.value.length && liveById.size < nodes.value.length) {
+          const pruned = nodes.value.filter((n) => liveById.has(String(n.id)));
+          if (pruned.length !== nodes.value.length) nodes.value = pruned;
+        }
+        const liveRunId = String(snap.runningId || '');
+        if (!liveRunId) {
+          if (currentNode.value !== null) currentNode.value = null;
+        } else if (String(currentNode.value?.id || '') !== liveRunId) {
+          const inCatalog = nodes.value.find((n) => String(n.id) === liveRunId);
+          const liveNode = liveById.get(liveRunId);
+          if (inCatalog) {
+            currentNode.value = inCatalog;
+          } else if (liveNode) {
+            currentNode.value = {
+              id: liveRunId,
+              identity: String(liveNode.identity || ''),
+              type: Number(liveNode.type || 0),
+              name: String(liveNode.name || `节点 #${liveRunId}`),
+              typeName: String(liveNode.typeLabel || ''),
+              group: String(liveNode.group || ''),
+              latency: liveNode.latency || '',
+            };
+          }
+        }
+      }
     }
     return snap;
   }
@@ -396,7 +538,10 @@ function createShuntStore(bridge, productionGuard = false) {
   const headerStatusChip = computed(() => {
     if (loadState.value === 'loading') return { tone: 'muted', text: '正在加载...' };
     if (isReadOnlyBlocked.value) return { tone: 'error', text: '只读保护' };
-    if (runningContext.value?.awaitingNode) return { tone: 'muted', text: '请先选择主节点' };
+    const awaitingMain = mainTarget.value?.kind !== 'group' &&
+      !displayCurrentNode.value &&
+      (Boolean(runningContext.value?.awaitingNode) || nodesHostSnapshot.value?.runningId === '');
+    if (awaitingMain) return { tone: 'warn', text: runtimeState.value === 'disabled' ? '插件已停用 · 主节点待选' : '主节点待选' };
     if (saving.value || runtimeState.value === 'applying') return { tone: 'proxy', text: '正在应用...' };
     if (unresolved.value) return { tone: 'warn', text: '应用结果待确认' };
     if (runtimeState.value === 'rollback_failed') return { tone: 'error', text: '回滚异常' };
@@ -496,11 +641,16 @@ function createShuntStore(bridge, productionGuard = false) {
     catalogRev.value = bridge.getCatalogRev?.() ?? catalogRev.value;
     rulesetRev.value = bridge.getRulesetRev?.() ?? rulesetRev.value;
     lanDevices.value = bridge.getLanDevices?.() || [];
-    tailscalePeers.value = bridge.getTailscalePeers?.() || [];
+    const bridgeTs = bridge.getTailscalePeers?.() || [];
+    if (bridge.isMock || bridgeTs.length) {
+      tailscalePeers.value = bridgeTs;
+      tailscalePeersLoaded.value = true;
+    }
     presetMeta.value = bridge.getPresetMeta?.() || {};
-    if (loadState.value !== 'ok' || !bridge.bindEditor) {
-      rawTrafficStats.value = bridge.getTrafficStats?.() || {};
-      if (rawTrafficStats.value?.observatory) liveObservatory.value = rawTrafficStats.value.observatory;
+    const bridgeStats = bridge.getTrafficStats?.() || {};
+    if ((loadState.value !== 'ok' || !bridge.bindEditor) && Object.keys(bridgeStats).length) {
+      rawTrafficStats.value = bridgeStats;
+      if (bridgeStats.observatory) liveObservatory.value = bridgeStats.observatory;
     }
     capabilities.value = bridge.getCapabilities?.() || null;
     limits.value = bridge.getLimits?.() || { ...DEFAULT_LIMITS };
@@ -510,6 +660,7 @@ function createShuntStore(bridge, productionGuard = false) {
 
   async function hydrateCatalogInBackground(seq, expectedCatalogRev) {
     if (typeof bridge?.loadCatalog !== 'function') {
+      partialCatalog.value = false;
       catalogReady.value = true;
       return;
     }
@@ -517,33 +668,79 @@ function createShuntStore(bridge, productionGuard = false) {
       const cat = await bridge.loadCatalog();
       if (seq !== loadSeq) return;
       if (expectedCatalogRev && cat.catalogRev && cat.catalogRev !== expectedCatalogRev) {
+        partialCatalog.value = false;
         catalogReady.value = true;
         await reloadFromBridge();
         return;
       }
-      if (Array.isArray(cat.nodes)) nodes.value = cat.nodes;
+      if (Array.isArray(cat.nodes)) {
+        nodes.value = cat.nodes;
+        partialCatalog.value = false;
+      }
       if (Array.isArray(cat.lanDevices)) lanDevices.value = cat.lanDevices;
-      if (Array.isArray(cat.tailscalePeers)) tailscalePeers.value = cat.tailscalePeers;
+      if (Array.isArray(cat.tailscalePeers) && cat.tailscalePeers.length) {
+        tailscalePeers.value = cat.tailscalePeers;
+        tailscalePeersLoaded.value = true;
+      }
       if (cat.presetMeta && typeof cat.presetMeta === 'object') presetMeta.value = cat.presetMeta;
       if (runningContext.value && typeof runningContext.value === 'object') {
         const rNodes = Array.isArray(cat.runningNodes) ? cat.runningNodes : cat.nodes;
         if (Array.isArray(rNodes)) runningContext.value = { ...runningContext.value, nodes: snapshot(rNodes) };
       }
-      catalogReady.value = true;
+      catalogReady.value = !partialCatalog.value;
     } catch {
-      if (seq === loadSeq) catalogReady.value = true;
+      if (seq === loadSeq) {
+        catalogPromise = null;
+        catalogReady.value = !partialCatalog.value;
+      }
     }
   }
 
   async function ensureCatalogReady() {
-    if (catalogReady.value || !catalogPromise) return;
-    try { await catalogPromise; } catch {}
+    if (catalogReady.value && !partialCatalog.value) return;
+    if (catalogPromise) {
+      try { await catalogPromise; } catch {}
+    }
+    if (!partialCatalog.value) {
+      catalogReady.value = true;
+      return;
+    }
+    const seq = loadSeq;
+    if (typeof bridge?.loadCatalog === 'function') {
+      catalogPromise = hydrateCatalogInBackground(seq, catalogRev.value);
+      try { await catalogPromise; } catch {}
+    }
+    if (!partialCatalog.value) return;
+    // Last-resort fallback: full non-fast loadProfiles returns the complete node catalog.
+    if (typeof bridge?.loadProfiles === 'function') {
+      try {
+        const full = await bridge.loadProfiles({ usePrefetch: false });
+        if (seq !== loadSeq) return;
+        if (Array.isArray(full?.context?.nodes)) {
+          nodes.value = full.context.nodes;
+          partialCatalog.value = false;
+          catalogReady.value = true;
+        }
+        if (Array.isArray(full?.context?.lanDevices)) lanDevices.value = full.context.lanDevices;
+        if (full?.context?.presetMeta && typeof full.context.presetMeta === 'object') {
+          presetMeta.value = full.context.presetMeta;
+        }
+        if (runningContext.value && Array.isArray(full?.runningContext?.nodes)) {
+          runningContext.value = { ...runningContext.value, nodes: snapshot(full.runningContext.nodes) };
+        }
+      } catch {
+        // leave partialCatalog = true so subsequent clicks can retry
+      }
+    }
   }
 
   function pushStats(data) {
     rawTrafficStats.value = data || {};
     if (!probing.value && data && typeof data === 'object' && data.observatory && typeof data.observatory === 'object') {
       liveObservatory.value = data.observatory;
+      if (loadState.value === 'ok' && bootVNodeCache.value?.mainGroupId && bootVNodeCache.value.mainGroupId !== 'main') {
+        persistBootVNodeCache();
+      }
     }
   }
 
@@ -555,16 +752,22 @@ function createShuntStore(bridge, productionGuard = false) {
     for (const fn of locateHandlers) fn(target);
   }
 
-  async function reloadFromBridge() {
+  async function reloadFromBridge(opts = {}) {
     if (saving.value) return;
+    const silent = Boolean(opts && opts.silent && loadState.value === 'ok');
     const seq = ++loadSeq;
     previewSeq++;
     planning.value = false;
     catalogPromise = null;
-    catalogReady.value = true;
-    loadState.value = 'loading';
-    loadErrorMsg.value = '';
-    diagnosticRaw.value = null;
+    if (!silent) {
+      partialCatalog.value = false;
+      catalogReady.value = true;
+      loadState.value = 'loading';
+      loadErrorMsg.value = '';
+      diagnosticRaw.value = null;
+    }
+    const prevFullNodes = (!partialCatalog.value && nodes.value.length > 0) ? nodes.value : null;
+    const prevCatalogRev = catalogRev.value;
     if (!bridgeReady(bridge, productionGuard)) {
       loadState.value = 'no_bridge';
       loadErrorMsg.value = '当前宿主不支持统一设备配置，请升级插件后刷新页面。';
@@ -576,22 +779,34 @@ function createShuntStore(bridge, productionGuard = false) {
         unsubBridge = bridge.onUpdate(syncFromBridge);
       }
       const useFast = typeof bridge.loadCatalog === 'function';
-      const res = await bridge.loadProfiles(useFast ? { stage: 'fast' } : undefined);
+      const res = await bridge.loadProfiles(useFast ? { stage: 'fast', usePrefetch: !silent && !opts._retried } : undefined);
       if (seq !== loadSeq) return;
       diagnosticRaw.value = res?.profiles ?? res ?? null;
       const result = readLoadedProfiles(res);
       if (result.error) {
-        loadState.value = result.error;
-        loadErrorMsg.value = result.message;
+        if (!silent) {
+          loadState.value = result.error;
+          loadErrorMsg.value = result.message;
+        }
         return;
       }
       if (!runningContextReady(res.runningContext)) {
-        loadState.value = 'error';
-        loadErrorMsg.value = '缺少有效的运行上下文，无法核对变更，请刷新后重试。';
+        if (!silent && !opts._retried && !bridge?.isMock) {
+          await new Promise((r) => setTimeout(r, 900));
+          if (seq === loadSeq) return reloadFromBridge({ ...opts, _retried: true });
+          return;
+        }
+        if (!silent) {
+          loadState.value = 'error';
+          loadErrorMsg.value = '缺少有效的运行上下文，无法核对变更，请刷新后重试。';
+        }
         return;
       }
+      const preserveLocalDraft = silent && unsaved.value;
       diagnosticRaw.value = null;
-      profiles.value = snapshot(result.saved);
+      if (!preserveLocalDraft) {
+        profiles.value = snapshot(result.saved);
+      }
       catalogRev.value = res.catalogRev ?? catalogRev.value;
       rulesetRev.value = res.rulesetRev ?? rulesetRev.value;
       savedProfiles.value = result.saved;
@@ -604,20 +819,49 @@ function createShuntStore(bridge, productionGuard = false) {
       if (initLat && typeof initLat === 'object' && Object.keys(initLat).length) {
         nodeLatencies.value = { ...initLat };
       }
-      undoState.value = null;
-      statusBanner.value = null;
-      unresolved.value = null;
-      editGen.value++;
+      if (!silent) {
+        undoState.value = null;
+        statusBanner.value = null;
+        unresolved.value = null;
+        editGen.value++;
+      } else if (!preserveLocalDraft) {
+        editGen.value++;
+      }
       loadState.value = 'ok';
+      persistBootVNodeCache();
       bridge.onReady?.();
       if (res.partialCatalog && typeof bridge.loadCatalog === 'function') {
-        catalogReady.value = false;
+        const canReuseFullNodes = Boolean(
+          prevFullNodes && prevCatalogRev && res.catalogRev === prevCatalogRev &&
+          prevFullNodes.length > nodes.value.length
+        );
+        if (canReuseFullNodes) {
+          nodes.value = prevFullNodes;
+          if (runningContext.value && typeof runningContext.value === 'object') {
+            runningContext.value = { ...runningContext.value, nodes: snapshot(prevFullNodes) };
+          }
+          partialCatalog.value = false;
+          catalogReady.value = true;
+        } else {
+          partialCatalog.value = true;
+          catalogReady.value = false;
+        }
         catalogPromise = hydrateCatalogInBackground(seq, res.catalogRev);
+      } else {
+        partialCatalog.value = false;
+        catalogReady.value = true;
       }
     } catch (err) {
       if (seq !== loadSeq) return;
-      loadState.value = 'error';
-      loadErrorMsg.value = `加载配置异常：${err?.message || String(err)}`;
+      if (!silent && !opts._retried && !bridge?.isMock) {
+        await new Promise((r) => setTimeout(r, 900));
+        if (seq === loadSeq) return reloadFromBridge({ ...opts, _retried: true });
+        return;
+      }
+      if (!silent) {
+        loadState.value = 'error';
+        loadErrorMsg.value = `加载配置异常：${err?.message || String(err)}`;
+      }
     }
   }
 
@@ -812,6 +1056,7 @@ function createShuntStore(bridge, productionGuard = false) {
           }
         }
         if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
+        persistBootVNodeCache();
         if (tx.vnodeDraftOnly || res.vnodeDraftOnly) {
           const hint = tx.vnodeBlockedHint || '高级分流存在已失效节点';
           showBanner('warn', `虚拟节点已保存！提示：${hint}引用的节点已失效，请前往「高级分流」重新指定该出口后再启用或应用。`, { sticky: true });
@@ -849,6 +1094,7 @@ function createShuntStore(bridge, productionGuard = false) {
       profiles.value.rev = res.savedRev;
       undoState.value = null;
       if (runtimeState.value !== 'disabled') runtimeState.value = 'applied';
+      persistBootVNodeCache();
       showBanner('info', gen === editGen.value ? '已放弃草稿，继续使用当前运行版。' : '已放弃暂存草稿，后续编辑仍保留在本地。');
     } catch (err) {
       showBanner('error', err.message || '放弃草稿失败。');
@@ -868,6 +1114,7 @@ function createShuntStore(bridge, productionGuard = false) {
       runningContext.value = snapshot(tx.context);
       profiles.value.rev = res.savedRev;
       runtimeState.value = 'applied';
+      persistBootVNodeCache();
       if (editGen.value === tx.gen) {
         showBanner('success', res.message || '配置已保存并生效', {
           detail: res.tier === 4 ? '已完成受控重启，运行修订 #' + res.appliedRev
@@ -919,21 +1166,69 @@ function createShuntStore(bridge, productionGuard = false) {
     showBanner('warn', '应用结果仍未确认，请查询原请求状态，暂勿重复提交。', { sticky: true, detail: tx.requestId });
   }
 
-  async function handleDirectApply(preTx = null) {
-    const tx = isPreparedTx(preTx) ? preTx : await prepareTransaction(false);
-    if (!tx) return false;
+  function openEarlyApplyUi(ui) {
+    if (!ui || runtimeState.value === 'disabled') return null;
+    const estTier = Number(livePlan.value?.tier ?? 0);
+    const estRestart = Boolean(livePlan.value?.needsRestart || estTier === 4);
+    if (estRestart && ui.openRestartLog) {
+      ui.openRestartLog(mainMode.value, '正在核验分流与节点配置（需要受控重启服务）…');
+      return 'log';
+    }
+    if (ui.showHotToast) {
+      const t = tierTitles(estTier);
+      ui.showHotToast({ running: true, tier: estTier, title: t.busy, step: '正在核验配置并生成变更计划…' });
+      return 'toast';
+    }
+    return null;
+  }
+
+  function closeEarlyApplyUi(ui, kind) {
+    if (!ui || !kind) return;
+    if (kind === 'toast' && ui.hideHotToast) ui.hideHotToast();
+    else if (kind === 'log') {
+      if (typeof window !== 'undefined' && window.FssUi && typeof window.FssUi.closeLogModal === 'function') {
+        window.FssUi.closeLogModal(false);
+      } else if (ui.finishRestartLog) {
+        ui.finishRestartLog(false, '');
+      }
+    }
+  }
+
+  async function handleDirectApply(preTx = null, earlyUiKind = null) {
     const ui = bridge?.ui;
+    const prePrepared = isPreparedTx(preTx);
+    const openedEarly = prePrepared ? earlyUiKind : openEarlyApplyUi(ui);
+    const tx = prePrepared ? preTx : await prepareTransaction(false);
+    if (!tx) {
+      closeEarlyApplyUi(ui, openedEarly);
+      return false;
+    }
     const useLogWindow = tx.needsRestart || tx.tier === 4;
     const titles = tierTitles(tx.tier);
     saving.value = true;
     runtimeState.value = 'applying';
     lastAffectedServices.value = [];
     if (useLogWindow) {
-      if (ui?.openRestartLog) ui.openRestartLog(mainMode.value);
-      else showFallbackFeedback({ open: true, kind: 'log', running: true, title: '正在受控重启服务', detail: '', lines: ['正在生成并应用运行配置，服务将短时重启…'] });
+      if (ui?.openRestartLog) {
+        if (openedEarly !== 'log') {
+          ui.openRestartLog(mainMode.value, '✓ 校验通过（受控重启），正在提交至路由器执行…');
+        } else if (ui.updateRestartLogStage) {
+          ui.updateRestartLogStage('正在核验分流与节点配置…\n✓ 校验通过（Tier 4 受控重启），正在提交至路由器执行…');
+        }
+      } else {
+        showFallbackFeedback({ open: true, kind: 'log', running: true, title: '正在受控重启服务', detail: '', lines: ['正在生成并应用运行配置，服务将短时重启…'] });
+      }
     } else {
-      if (ui?.showHotToast) ui.showHotToast({ running: true, tier: tx.tier, title: titles.busy, step: '正在应用候选配置并核验运行状态' });
-      else showFallbackFeedback({ open: true, kind: 'toast', running: true, title: titles.busy, detail: '正在应用候选配置并核验运行状态', lines: [] });
+      if (openedEarly === 'log') closeEarlyApplyUi(ui, 'log');
+      if (ui?.showHotToast) {
+        if (openedEarly !== 'toast') {
+          ui.showHotToast({ running: true, tier: tx.tier, title: titles.busy, step: '正在应用候选配置并核验运行状态' });
+        } else if (typeof window !== 'undefined' && window.FssUi && typeof window.FssUi.updateHotToastStep === 'function') {
+          window.FssUi.updateHotToastStep('正在应用候选配置并核验运行状态');
+        }
+      } else {
+        showFallbackFeedback({ open: true, kind: 'toast', running: true, title: titles.busy, detail: '正在应用候选配置并核验运行状态', lines: [] });
+      }
     }
     try {
       const res = await bridge.applyChanges(toRequest(tx));
@@ -992,12 +1287,18 @@ function createShuntStore(bridge, productionGuard = false) {
     if (runtimeState.value === 'disabled') {
       return await handleSaveDraft();
     }
+    const ui = bridge?.ui;
+    const openedEarly = openEarlyApplyUi(ui);
     const tx = await prepareTransaction(false, { allowVnodeDraftFallback: true });
-    if (!tx) return false;
+    if (!tx) {
+      closeEarlyApplyUi(ui, openedEarly);
+      return false;
+    }
     if (tx.vnodeDraftOnly) {
+      closeEarlyApplyUi(ui, openedEarly);
       return await handleSaveDraft(tx);
     }
-    return await handleDirectApply(tx);
+    return await handleDirectApply(tx, openedEarly);
   }
 
   function triggerEditorApply() {
@@ -1009,18 +1310,36 @@ function createShuntStore(bridge, productionGuard = false) {
   }
 
   async function overrideGroup(groupId, targetTag = '') {
-    if (!bridge?.overrideGroup || overridingGroupId.value) return;
+    if (!bridge?.overrideGroup || overridingGroupId.value) return null;
     overridingGroupId.value = groupId;
     try {
       const res = await bridge.overrideGroup(groupId, targetTag);
-      if (res?.ok && res.observatory) {
-        liveObservatory.value = res.observatory;
-        showBanner('success', targetTag ? '已临时锁定出口（立即生效，无需重启）' : '已恢复自动优选调度');
+      if (res?.ok) {
+        if (res.observatory) liveObservatory.value = res.observatory;
+        if (res.persisted && res.selectedMember) {
+          const syncSelected = (doc) => {
+            const g = Array.isArray(doc?.node_groups)
+              ? doc.node_groups.find((x) => x.id === groupId && x.strategy === 'manual')
+              : null;
+            if (g) g.selected_member = { ...res.selectedMember };
+          };
+          syncSelected(profiles.value);
+          syncSelected(runningProfiles.value);
+          if (typeof res.savedRev === 'number') savedRev.value = res.savedRev;
+          if (typeof res.appliedRev === 'number') appliedRev.value = res.appliedRev;
+          const lbl = res.selectedMember.label_snapshot || targetTag;
+          showBanner('success', `已切换出口：${lbl}（即时生效并已保存）`);
+        } else if (res.observatory) {
+          showBanner('success', targetTag ? '已临时锁定出口（立即生效，无需重启）' : '已恢复自动优选调度');
+        }
+        return res;
       } else {
         showBanner('error', res?.message || '操作失败，请确认该分组已应用生效。');
+        return res || { ok: false };
       }
     } catch (err) {
-      showBanner('error', `临时锁定失败：${err?.message || err}`);
+      showBanner('error', `切换出口失败：${err?.message || err}`);
+      return { ok: false, message: err?.message || String(err) };
     } finally {
       overridingGroupId.value = '';
     }
@@ -1068,6 +1387,15 @@ function createShuntStore(bridge, productionGuard = false) {
         stats: pushStats,
         latencies: pushLatencies,
         syncNodes: syncNodesHost,
+        reload: (opts) => reloadFromBridge(opts),
+        getVirtualMainFallbackNodeId: () => {
+          const mt = (runtimeState.value === 'disabled' ? savedProfiles.value?.main_target : runningProfiles.value?.main_target) || mainTarget.value;
+          if (mt?.kind !== 'group' || !mt.group_id) return '';
+          const grp = (nodeGroups.value || []).find((g) => g.id === mt.group_id);
+          if (!grp) return '';
+          const ev = evaluateGroupMembers(grp, displayNodes.value, { capabilities: capabilities.value, limits: limits.value });
+          return String(ev.selectedMember?.nodeId || ev.validMembers?.[0]?.nodeId || '');
+        },
         openNodeModal: (id) => (id ? openEditNodeModal(id) : openAddNodeModal()),
         openQrModal: (id) => openQrModal(id),
         openXrayUpdateModal,
@@ -1117,6 +1445,10 @@ function createShuntStore(bridge, productionGuard = false) {
     rulesetRev,
     lanDevices,
     tailscalePeers,
+    tailscalePeersLoaded,
+    tailscalePeersLoading,
+    loadTailscalePeers,
+    bootVNodeCache,
     presetMeta,
     rawTrafficStats,
     statsNorm,

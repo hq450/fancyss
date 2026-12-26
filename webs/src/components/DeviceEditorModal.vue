@@ -38,6 +38,8 @@ const props = defineProps({
   proxyIpv6: { type: Boolean, default: false },
   lanDevices: { type: Array, default: () => [] },
   tailscalePeers: { type: Array, default: () => [] },
+  tailscalePeersLoaded: { type: Boolean, default: true },
+  tailscalePeersLoading: { type: Boolean, default: false },
   devices: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
@@ -47,7 +49,7 @@ const props = defineProps({
   presetMeta: { type: Object, default: () => ({}) },
 });
 
-const emit = defineEmits(['close', 'save', 'open-guide', 'open-import']);
+const emit = defineEmits(['close', 'save', 'open-guide', 'open-import', 'refresh-tailscale']);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
@@ -358,8 +360,11 @@ function submit() {
             v-model="form.members"
             :lan-devices="lanDevices"
             :tailscale-peers="tailscalePeers"
+            :tailscale-peers-loaded="tailscalePeersLoaded"
+            :tailscale-peers-loading="tailscalePeersLoading"
             :other-devices="otherDevices"
             :proxy-ipv6="proxyIpv6"
+            @refresh-tailscale="emit('refresh-tailscale')"
           />
         </template>
 
@@ -408,8 +413,11 @@ function submit() {
             v-model="form.members"
             :lan-devices="lanDevices"
             :tailscale-peers="tailscalePeers"
+            :tailscale-peers-loaded="tailscalePeersLoaded"
+            :tailscale-peers-loading="tailscalePeersLoading"
             :other-devices="otherDevices"
             :proxy-ipv6="proxyIpv6"
+            @refresh-tailscale="emit('refresh-tailscale')"
           />
         </template>
 

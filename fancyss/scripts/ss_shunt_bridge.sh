@@ -55,6 +55,25 @@ bridge_runtime_state() {
 	fi
 }
 
+# Mirror committed main_target kind ('main' or group_id) to DBus so AccountSettingsApp
+# can render physical/virtual nodes immediately on page refresh without waiting for loadProfiles.
+bridge_sync_main_group_dbus() {
+	local src="$1" rstate="$2" want="" cur=""
+	type dbus >/dev/null 2>&1 || return 0
+	[ -s "$src" ] || return 0
+	want=$(jq -r --arg rstate "$rstate" '
+		(.payload // .) |
+		(if $rstate == "disabled" then .profiles.main_target
+		 elif (.appliedProfiles | type) == "object" then .appliedProfiles.main_target
+		 else .profiles.main_target end) as $mt |
+		if ($mt | type) == "object" and $mt.kind == "group" and (($mt.group_id // "") | length) > 0
+		then $mt.group_id else "main" end
+	' "$src" 2>/dev/null) || return 0
+	[ -n "$want" ] || return 0
+	cur=$(dbus get fss_data_main_group 2>/dev/null || true)
+	[ "$cur" = "$want" ] || dbus set fss_data_main_group="$want" >/dev/null 2>&1 || :
+}
+
 bridge_lan_only() {
 	bridge_collect_lan
 	bridge_collect_tailscale
@@ -82,17 +101,17 @@ bridge_project_view() {
 			([($cur.id?),
 			  ($p.remaining_xray.default_target.node_id?), ($p.remaining_xray.rules[]?.target.node_id?),
 			  ($p.devices[]?.default_target.node_id?), ($p.devices[]?.rules[]?.target.node_id?),
-			  ($p.node_groups[]?.members[]?.node_id?), ($p.node_groups[]?.pinned_members[]?.node_id?), ($p.node_groups[]?.selected_member?.node_id?), ($p.node_groups[]?.fallback_target?.node_id?),
+			  ($p.node_groups[]?.members[]?.node_id?), ($p.node_groups[]?.selected_member?.node_id?), ($p.node_groups[]?.fallback_target?.node_id?),
 			  ($ap.remaining_xray.default_target.node_id?), ($ap.remaining_xray.rules[]?.target.node_id?),
 			  ($ap.devices[]?.default_target.node_id?), ($ap.devices[]?.rules[]?.target.node_id?),
-			  ($ap.node_groups[]?.members[]?.node_id?), ($ap.node_groups[]?.pinned_members[]?.node_id?), ($ap.node_groups[]?.selected_member?.node_id?), ($ap.node_groups[]?.fallback_target?.node_id?)]
+			  ($ap.node_groups[]?.members[]?.node_id?), ($ap.node_groups[]?.selected_member?.node_id?), ($ap.node_groups[]?.fallback_target?.node_id?)]
 			 | map(select(type=="string" and length>0)) | unique) as $direct |
 			([($p.remaining_xray.default_target.identity?), ($p.remaining_xray.rules[]?.target.identity?),
 			  ($p.devices[]?.default_target.identity?), ($p.devices[]?.rules[]?.target.identity?),
-			  ($p.node_groups[]?.members[]?.identity?), ($p.node_groups[]?.pinned_members[]?.identity?), ($p.node_groups[]?.selected_member?.identity?), ($p.node_groups[]?.fallback_target?.identity?),
+			  ($p.node_groups[]?.members[]?.identity?), ($p.node_groups[]?.selected_member?.identity?), ($p.node_groups[]?.fallback_target?.identity?),
 			  ($ap.remaining_xray.default_target.identity?), ($ap.remaining_xray.rules[]?.target.identity?),
 			  ($ap.devices[]?.default_target.identity?), ($ap.devices[]?.rules[]?.target.identity?),
-			  ($ap.node_groups[]?.members[]?.identity?), ($ap.node_groups[]?.pinned_members[]?.identity?), ($ap.node_groups[]?.selected_member?.identity?), ($ap.node_groups[]?.fallback_target?.identity?)]
+			  ($ap.node_groups[]?.members[]?.identity?), ($ap.node_groups[]?.selected_member?.identity?), ($ap.node_groups[]?.fallback_target?.identity?)]
 			 | map(select(type=="string" and length>0)) | unique) as $idents |
 			(($nodes // []) | map(select((.id as $id | $direct | index($id) != null) or (.identity as $k | $idents | index($k) != null)))) as $matched |
 			($direct + [$matched[] | .id?, .chain_relay_id?, .chain_landing_id?, .chainNodeId?]
@@ -147,6 +166,7 @@ bridge_try_view_cache() {
 		bridge_telemetry || return 1
 	fi
 	rstate=$(bridge_runtime_state)
+	bridge_sync_main_group_dbus "$cache" "$rstate"
 	bridge_project_view "$cache" "$compact" "$fast" 0 "$rstate"
 }
 
@@ -217,6 +237,7 @@ bridge_load() {
 		 runtimeState:(if $rstate=="disabled" then "disabled" elif .appliedRev==.savedRev then "applied" else "draft_pending" end),
 		 runningContext:$lctx,context:$sctx,catalogRev:$catalog,rulesetRev:$saved[0].rulesetRev}
 		 + ($req[0]|{method,requestId})' archive >view.raw || return 1
+	[ "$catalog_only" = 1 ] || bridge_sync_main_group_dbus view.raw "$rstate"
 	if [ "${bridge_catalog_overlay:-0}" = 0 ] && [ -s "$ledger/state.json" ] && [ -s catalog ] && bridge_cache_usable; then
 		asig=$(fss_file_sig "$ledger/archive.json" 2>/dev/null) || asig=""
 		if [ -n "$asig" ]; then
@@ -509,8 +530,13 @@ bridge_locked() {
 	esac
 	if [ "$method" = discardDraft ]; then
 		jq -ce '{op:"archive-discard",baseRev}' body | bridge_store >discard.result || return 1
-		if jq -e '.ok and .status=="discarded"' discard.result >/dev/null 2>&1 && type host_sync_applied_rev >/dev/null 2>&1; then
-			host_sync_applied_rev >/dev/null 2>&1 || :
+		if jq -e '.ok and .status=="discarded"' discard.result >/dev/null 2>&1; then
+			if type host_sync_applied_rev >/dev/null 2>&1; then
+				host_sync_applied_rev >/dev/null 2>&1 || :
+			fi
+			echo '{"op":"archive-load"}' | bridge_store >archive.after 2>/dev/null &&
+				bridge_sync_main_group_dbus archive.after "$(bridge_runtime_state)"
+			rm -f archive.after
 		fi
 		jq -ce '{ok,status,savedRev,appliedRev,conflict:(.status=="conflict")}' discard.result | bridge_receipt
 		return $?
@@ -577,6 +603,16 @@ bridge_locked() {
 	if [ "$method" = applyChanges ] && ! bridge_runtime_ready; then
 		bridge_error failed "插件未运行，请先暂存分流配置，启用后再应用。";return
 	fi
+	if [ "$method" = applyChanges ] && [ -d /tmp/upload ] && type nvram >/dev/null 2>&1 &&
+		jq -e '.tier == 4' preview >/dev/null 2>&1; then
+		(
+			[ -r /koolshare/scripts/ss_log.sh ] && . /koolshare/scripts/ss_log.sh || echo_date() { printf '【%s】: %s\n' "$(date '+%Y%m%d %H:%M:%S')" "$*"; }
+			echo_date "======================= 梅林固件 - 【科学上网】 ========================"
+			echo_date ""
+			echo_date "------------------------- 重启【科学上网】 -----------------------------"
+			echo_date "📋 正在保存分流与虚拟节点配置档案，准备受控重启服务..."
+		) >/tmp/upload/ss_log.txt 2>/dev/null && export FSS_APPLY_LOG_SEEDED=1 || :
+	fi
 	if [ "$method" = saveProfiles ] || [ "$bridge_catalog_overlay" = 1 ] || ! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
 		if [ "$bridge_catalog_overlay" = 1 ] && [ -s overlay ]; then
 			jq -ce --slurpfile ov overlay '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),catalog:$ov[0]}' body | bridge_store >saved.result || return 1
@@ -588,6 +624,9 @@ bridge_locked() {
 		fi
 		if [ "$method" = saveProfiles ]; then
 			[ "$bridge_vnode_draft_only" = 1 ] || bridge_sync_stopped_main_exit
+			if ! bridge_runtime_ready 2>/dev/null; then
+				bridge_sync_main_group_dbus body "disabled"
+			fi
 			jq -ce --argjson vdo "$bridge_vnode_draft_only" '
 				{ok,status,savedRev,appliedRev} +
 				(if .appliedMainSynced == true then {appliedMainSynced:true} else {} end) +
@@ -602,6 +641,9 @@ bridge_locked() {
 	# B24 rechecks the new internal revision. Preserve the browser's
 	# original pre-save confirmation separately in the external receipt.
 	bridge_runtime_apply || return 1
+	if jq -e '.ok and .done and (.status=="applied" or .status=="noop")' runtime.result >/dev/null 2>&1; then
+		bridge_sync_main_group_dbus body "$(bridge_runtime_state)"
+	fi
 	if [ "$bridge_catalog_overlay" = 1 ] && jq -e '.ok and .done and (.status=="applied" or .status=="noop")' runtime.result >/dev/null 2>&1; then
 		rm -f "$profile_root/catalog.event" "$profile_root/catalog.processing" "$profile_root/view.cache" 2>/dev/null || :
 	fi
@@ -628,6 +670,7 @@ bridge_status() {
 
 bridge_group_live_op() {
 	local xapi=/koolshare/bin/xapi-tool slot="" core="" bal_csv="" gid="" tgt="" obs=""
+	local is_manual=0 prev_tgt="" ingress="" node_id="" prev_nid=""
 	[ -x "$xapi" ] || { bridge_error failed "xapi-tool 不可用。"; return; }
 	if [ -f /tmp/fancyss-host/active ]; then
 		read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
@@ -645,6 +688,55 @@ bridge_group_live_op() {
 		""|proxy[0-9]*) ;;
 		*) bridge_error failed "目标出站标签无效。"; return ;;
 		esac
+		if [ -s "$core" ] && jq -e --arg gid "$gid" 'any((.manualOverrides // [])[]; .groupId == $gid)' "$core" >/dev/null 2>&1; then
+			is_manual=1
+		fi
+		if [ "$is_manual" = 1 ]; then
+			[ -n "$tgt" ] || { bridge_error failed "手动选择虚拟节点必须指定具体成员。"; return; }
+			node_id="${tgt#proxy}"
+			(
+				exec 4>"$profile_root/serialize" && flock -x 4 &&
+				exec 6>>/var/lock/fancyss.lock 7>>/var/lock/fancyss-online-update.lock 8>>/var/lock/koolss.lock 9>>/var/lock/fss_shunt_hot_reload.lock &&
+				flock -x 6 && flock -x 7 && flock -x 8 && flock -x 9 || exit 1
+				if [ -s "$ledger/txn.json" ] || [ -e /tmp/fancyss-host/change ]; then
+					bridge_error conflict "当前有正在进行的配置事务，请稍后重试。"; exit 0
+				fi
+				if [ -f /tmp/fancyss-host/active ]; then
+					read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
+					case "$slot" in a|b) core="/tmp/fancyss-host/$slot/core.json" ;; *) core="" ;; esac
+				fi
+				[ -s "$core" ] || { bridge_error failed "代理核心未就绪，请先启用插件。"; exit 0; }
+				bal_csv=$(jq -r '(.balancers // []) | join(",")' "$core" 2>/dev/null || true)
+				prev_tgt=$(jq -r --arg gid "$gid" 'first((.manualOverrides // [])[] | select(.groupId == $gid) | .targetTag) // ""' "$core" 2>/dev/null || true)
+				if [ -z "$prev_tgt" ]; then
+					bridge_error conflict "该虚拟节点状态已变化，请刷新后重试。"; exit 0
+				fi
+				if ! "$xapi" routing-override-balancer-target --balancer-tag "bal_$gid" --target "$tgt" --server 127.0.0.1:10085 >/dev/null 2>&1; then
+					bridge_error failed "无法切换出站，请确认该虚拟节点已生效且 Xray 正在运行。"; exit 0
+				fi
+				if ! jq -cn --arg gid "$gid" --arg nid "$node_id" '{op:"archive-manual-select",groupId:$gid,nodeId:$nid}' | bridge_store >manual.res ||
+					! jq -e '.ok == true and .status == "updated"' manual.res >/dev/null 2>&1; then
+					"$xapi" routing-override-balancer-target --balancer-tag "bal_$gid" --target "$prev_tgt" --server 127.0.0.1:10085 >/dev/null 2>&1 || :
+					bridge_error failed "保存所选出口失败，已恢复原出口。"; exit 0
+				fi
+				if ! { [ -s "$ledger/ingress" ] && read -r ingress <"$ledger/ingress" &&
+					echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
+					/bin/sh /koolshare/ss/ss_shunt_engine.sh sync-manual "$ingress" "$PWD/applied" "$gid" "$tgt" >/dev/null 2>&1; }; then
+					prev_nid="${prev_tgt#proxy}"
+					jq -cn --arg gid "$gid" --arg nid "$prev_nid" '{op:"archive-manual-select",groupId:$gid,nodeId:$nid}' | bridge_store >/dev/null 2>&1 || :
+					"$xapi" routing-override-balancer-target --balancer-tag "bal_$gid" --target "$prev_tgt" --server 127.0.0.1:10085 >/dev/null 2>&1 || :
+					bridge_error failed "同步运行态快照失败，已恢复原出口。"; exit 0
+				fi
+				! bridge_cache_usable || rm -f "$profile_root/view.cache" 2>/dev/null || :
+				obs=$("$xapi" observatory-status --server 127.0.0.1:10085 --balancers "${bal_csv:-bal_$gid}" 2>/dev/null || echo '{"outbounds":[],"balancers":{}}')
+				jq -cn --arg id "$rid" --arg gid "$gid" --arg tgt "$tgt" --argjson obs "$obs" --slurpfile m manual.res '
+					{ok:true,status:"ok",method:"overrideGroup",requestId:$id,groupId:$gid,targetTag:$tgt,
+					 persisted:true,selectedMember:($m[0].selectedMember // null),
+					 savedRev:($m[0].savedRev // null),appliedRev:($m[0].appliedRev // null),
+					 observatory:$obs}'
+			)
+			return
+		fi
 		if ! "$xapi" routing-override-balancer-target --balancer-tag "bal_$gid" --target "$tgt" --server 127.0.0.1:10085 >/dev/null 2>&1; then
 			bridge_error failed "无法锁定出站，请确认该分组已应用且 Xray 正在运行。"; return
 		fi
@@ -722,7 +814,7 @@ rm -f source lists adoption initial candidate initial.plan initial.preview bridg
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result discard.result runtime.result lan stats view.raw \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only overlay saved.live load.preview
 rm -rf compiled decoded
-rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next initial.fb preview.orig preview.shadow pair.shadow
+rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next initial.fb preview.orig preview.shadow pair.shadow manual.res
 : >done
 i=0
 while [ -d "$job" ] && [ "$i" -lt 30 ];do sleep 1;i=$((i+1));done

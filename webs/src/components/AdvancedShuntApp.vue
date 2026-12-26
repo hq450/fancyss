@@ -48,6 +48,9 @@ const {
   rulesetRev,
   lanDevices,
   tailscalePeers,
+  tailscalePeersLoaded,
+  tailscalePeersLoading,
+  loadTailscalePeers,
   presetMeta,
   rawTrafficStats,
   observatory,
@@ -197,13 +200,14 @@ const activeMainDisplay = computed(() => {
     const grp = (nodeGroups.value || []).find((g) => g.id === mainTarget.value.group_id);
     return {
       isVirtual: true,
+      isEmpty: false,
       label: grp?.name || mainTarget.value.label_snapshot || mainTarget.value.group_id,
     };
   }
   if (displayCurrentNode.value?.name) {
-    return { isVirtual: false, label: displayCurrentNode.value.name };
+    return { isVirtual: false, isEmpty: false, label: displayCurrentNode.value.name };
   }
-  return null;
+  return { isVirtual: false, isEmpty: true, label: '主节点待选' };
 });
 
 const activeHighlight = computed(() => traceHighlight.value || locateHighlight.value);
@@ -302,18 +306,25 @@ async function locateTarget({ cardId, ruleId = '' }) {
   }
 }
 
+watch(showTracer, (on) => {
+  if (on && !tailscalePeersLoaded.value) loadTailscalePeers();
+});
+
 // Each policy card owns one position, one gate, 0..N device members and one rule set.
 async function openAddDevice() {
   if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'create', copy: false, card: null };
+  loadTailscalePeers();
 }
 async function openEditDevice(card) {
   if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'edit', copy: false, card };
+  loadTailscalePeers();
 }
 async function openManageMembers(card) {
   if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'members', copy: false, card };
+  loadTailscalePeers();
 }
 function handleToggleMember({ cardId, memberId }) {
   const card = profiles.value.devices.find(c => c.id === cardId);
@@ -338,6 +349,7 @@ async function openExportTemplate(card) {
 async function openImportTemplate() {
   if (!catalogReady.value) await ensureCatalogReady();
   templateModal.value = { open: true, mode: 'import', card: null };
+  loadTailscalePeers();
 }
 function handleImportCard(card) {
   profiles.value.devices.push(card);
@@ -367,6 +379,7 @@ function deleteDevice(id) {
 }
 function duplicateDevice(card) {
   deviceModal.value = { open: true, mode: 'create', copy: true, card: cloneDevice(card) };
+  loadTailscalePeers();
 }
 function toggleDevice(id) {
   const card = profiles.value.devices.find(c => c.id === id);
@@ -724,10 +737,10 @@ function handleAckGlobal(cardKey) {
           <span
             v-if="activeMainDisplay"
             class="fss-meta-stat fss-meta-main"
-            :class="{ 'is-virtual': activeMainDisplay.isVirtual }"
-            :title="activeMainDisplay.isVirtual ? `当前主节点（虚拟节点）：${activeMainDisplay.label}` : `当前主节点：${activeMainDisplay.label}`"
+            :class="{ 'is-virtual': activeMainDisplay.isVirtual, 'is-empty': activeMainDisplay.isEmpty }"
+            :title="activeMainDisplay.isEmpty ? '当前未选定主节点，请前往「帐号设置」或「节点管理」选择' : (activeMainDisplay.isVirtual ? `当前主节点（虚拟节点）：${activeMainDisplay.label}` : `当前主节点：${activeMainDisplay.label}`)"
           >
-            {{ activeMainDisplay.isVirtual ? `主节点：⚡ ${activeMainDisplay.label}` : `主节点：${activeMainDisplay.label}` }}
+            {{ activeMainDisplay.isEmpty ? '主节点待选' : (activeMainDisplay.isVirtual ? `主节点：⚡ ${activeMainDisplay.label}` : `主节点：${activeMainDisplay.label}`) }}
           </span>
           <span v-if="statsNorm.ready && Number.isFinite(statsNorm.summary.total_traffic)" class="fss-meta-stat fss-mono" title="按实际代理出站归总，共享节点只计一次，不含直连、拒绝和管理流量">
             节点总计 {{ formatBytes(statsNorm.summary.total_traffic) }}
@@ -979,6 +992,8 @@ function handleAckGlobal(cardKey) {
           :proxy-ipv6="proxyIpv6"
           :lan-devices="lanDevices"
           :tailscale-peers="tailscalePeers"
+          :tailscale-peers-loaded="tailscalePeersLoaded"
+          :tailscale-peers-loading="tailscalePeersLoading"
           :devices="profiles.devices"
           :nodes="displayNodes"
           :node-groups="nodeGroups"
@@ -990,6 +1005,7 @@ function handleAckGlobal(cardKey) {
           @save="saveDevice"
           @open-guide="openIngressGuide($event)"
           @open-import="openImportTemplate()"
+          @refresh-tailscale="loadTailscalePeers({ force: true })"
         />
 
         <TemplateModal
@@ -1003,10 +1019,13 @@ function handleAckGlobal(cardKey) {
           :presets="presets"
           :lan-devices="lanDevices"
           :tailscale-peers="tailscalePeers"
+          :tailscale-peers-loaded="tailscalePeersLoaded"
+          :tailscale-peers-loading="tailscalePeersLoading"
           :other-devices="profiles.devices"
           :proxy-ipv6="proxyIpv6"
           @close="templateModal.open = false"
           @import-card="handleImportCard"
+          @refresh-tailscale="loadTailscalePeers({ force: true })"
         />
 
         <RuleEditorModal
@@ -1202,6 +1221,10 @@ function handleAckGlobal(cardKey) {
 }
 .fss-meta-main.is-virtual {
   color: var(--fss-purple-text);
+  font-weight: 500;
+}
+.fss-meta-main.is-empty {
+  color: var(--fss-warn-text, #f59e0b);
   font-weight: 500;
 }
 .fss-nonshunt-tip {

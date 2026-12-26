@@ -41,16 +41,9 @@ bridge_collect_lan() {
 }
 
 bridge_collect_tailscale() {
-	if [ -x /koolshare/bin/tailscale ] && pidof tailscaled >/dev/null 2>&1; then
-		/koolshare/bin/tailscale status --json 2>/dev/null |
-			jq -ce '[.Peer // {} | to_entries[].value |
-				{name:((.HostName // "") | if length>0 then . else ((.DNSName // "") | split(".")[0]) end),
-				 ip:((.TailscaleIPs // []) | map(select(contains(":") | not)) | .[0] // ""),
-				 online:(.Online == true), os:(.OS // ""), source:"tailscale"} |
-				select(.ip != "")] | sort_by((if .online then 0 else 1 end), .name)' >ts_peers 2>/dev/null || echo '[]' >ts_peers
-	else
-		echo '[]' >ts_peers
-	fi
+	# Tailscale peers are fetched lazily on demand via tailscale-peers (1h cache)
+	# when opening policy modals, never blocking loadProfiles / loadCatalog boot.
+	echo '[]' >ts_peers
 }
 
 bridge_collect_preset_meta() {

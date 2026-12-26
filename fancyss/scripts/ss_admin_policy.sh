@@ -59,7 +59,7 @@ fss_admin_domain() {
 
 fss_admin_view_allowed() {
 	case "$#:$1" in
-	1:shunt-host|1:shunt-monitor|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:history-foreign-file|1:history-china-file|1:ping|1:status|1:status-native|1:status-cache|1:process|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:history-foreign|1:history-china|1:test-cache|1:test-backup|1:test-live) return 0 ;;
+	1:shunt-host|1:shunt-monitor|1:tailscale-peers|1:tailscale-peers-refresh|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:history-foreign-file|1:history-china-file|1:ping|1:status|1:status-native|1:status-cache|1:process|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:history-foreign|1:history-china|1:test-cache|1:test-backup|1:test-live) return 0 ;;
 	2:apply-result|2:apply-log|2:apply-stream) fss_admin_uint "$2" && [ "${#2}" -le 8 ] ;;
 	2:shunt-preset-refs) fss_admin_profile "$2" ;;
 	2:shunt-node-refs|2:test-node) fss_admin_node "$2" ;;

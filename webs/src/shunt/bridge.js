@@ -179,13 +179,11 @@ export function createMockBridge(options = {}) {
       id: 'grp_us_ai',
       name: '🇺🇸 美国 AI 主备组',
       strategy: 'failover',
-      source_mode: 'manual',
       members: [
         { node_id: '3', identity: 'us01', label_snapshot: '🇺🇸 美国 AI 专线' },
         { node_id: '5', identity: 'vps1', label_snapshot: '🛡️ 自建 VPS (洛杉矶)' },
       ],
-      pinned_members: [],
-      selector: { groups: [], include_regex: '', exclude_regex: '', protocols: [], max_members: 12 },
+      selected_member: null,
       probe: { url: 'http://www.gstatic.com/generate_204', interval_sec: 60, timeout_ms: 3000, sampling: 3 },
       fallback_mode: 'first_member',
       fallback_target: null,
@@ -194,10 +192,11 @@ export function createMockBridge(options = {}) {
       id: 'grp_hk_auto',
       name: '🇭🇰 港台自动优选',
       strategy: 'least_load',
-      source_mode: 'dynamic',
-      members: [],
-      pinned_members: [],
-      selector: { groups: [], include_regex: '香港|台湾', exclude_regex: '剩余|到期|测试', protocols: [], max_members: 12 },
+      members: [
+        { node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01' },
+        { node_id: '6', identity: 'tw01', label_snapshot: '🇹🇼 台湾 动画疯' },
+      ],
+      selected_member: null,
       probe: { url: 'http://www.gstatic.com/generate_204', interval_sec: 60, timeout_ms: 3000, sampling: 3 },
       fallback_mode: 'first_member',
       fallback_target: null,
@@ -206,14 +205,12 @@ export function createMockBridge(options = {}) {
       id: 'grp_asia_lb',
       name: '🌏 亚太负载均衡',
       strategy: 'round_robin',
-      source_mode: 'manual',
       members: [
         { node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01' },
         { node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡 流媒体' },
         { node_id: '4', identity: 'jp02', label_snapshot: '🇯🇵 日本 东京 02' },
       ],
-      pinned_members: [],
-      selector: { groups: [], include_regex: '', exclude_regex: '', protocols: [], max_members: 12 },
+      selected_member: null,
       probe: { url: 'http://www.gstatic.com/generate_204', interval_sec: 60, timeout_ms: 3000, sampling: 3 },
       fallback_mode: 'first_member',
       fallback_target: null,
@@ -1093,6 +1090,20 @@ export function createMockBridge(options = {}) {
         override_target: targetTag || '',
         principle_targets: targetTag ? [targetTag] : (existing.principle_targets?.length ? existing.principle_targets : ['proxy1']),
       };
+      const manualGrp = (appliedProfiles?.node_groups || []).find((g) => g.id === groupId && g.strategy === 'manual');
+      if (manualGrp && targetTag) {
+        const nid = String(targetTag).replace(/^proxy/, '');
+        const node = nodes.find((n) => String(n.id) === nid);
+        const sel = { node_id: nid, identity: String(node?.identity || ''), label_snapshot: String(node?.name || targetTag) };
+        manualGrp.selected_member = { ...sel };
+        const draftGrp = (savedProfiles?.node_groups || []).find((g) => g.id === groupId && g.strategy === 'manual');
+        if (draftGrp) draftGrp.selected_member = { ...sel };
+        return {
+          ok: true, status: 'ok', method: 'overrideGroup', groupId, targetTag,
+          persisted: true, selectedMember: sel, savedRev, appliedRev,
+          observatory: snapshot(stats.observatory),
+        };
+      }
       return { ok: true, status: 'ok', method: 'overrideGroup', groupId, targetTag, observatory: snapshot(stats.observatory) };
     },
     async probeGroups() {

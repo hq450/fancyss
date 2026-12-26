@@ -87,6 +87,49 @@ fss_plugin_uptime_seconds() {
 	printf '%s' "-1"
 }
 
+fss_tailscale_peers_view() {
+	local force="${1:-0}" dir="/var/run/fancyss-profile" cache="/var/run/fancyss-profile/tailscale_peers.cache"
+	local ttl=3600 now="" cache_ok=0 peers="[]"
+	if [ ! -x /koolshare/bin/tailscale ] || ! pidof tailscaled >/dev/null 2>&1; then
+		printf '{"ok":true,"running":false,"cached":false,"peers":[]}\n'
+		return 0
+	fi
+	if [ -d "$dir" ] && [ ! -L "$dir" ] &&
+		ls -nd "$dir" 2>/dev/null | awk '$1=="drwx------" && $3==0{ok=1}END{exit !ok}'; then
+		cache_ok=1
+	fi
+	read -r now _ </proc/uptime 2>/dev/null || now=""
+	now=${now%%.*}
+	if [ "$force" != "1" ] && [ "$cache_ok" = "1" ] && [ -s "$cache" ] && [ ! -L "$cache" ]; then
+		case "$now" in
+		''|*[!0-9]*) ;;
+		*)
+			if jq -ce --argjson now "$now" --argjson ttl "$ttl" \
+				'select((.at|type)=="number" and $now >= .at and ($now - .at) < $ttl and (.peers|type)=="array") | {ok:true,running:true,cached:true,peers:.peers}' \
+				"$cache" 2>/dev/null; then
+				return 0
+			fi
+			;;
+		esac
+	fi
+	peers=$(/koolshare/bin/tailscale status --json 2>/dev/null |
+		jq -ce '[.Peer // {} | to_entries[].value |
+			{name:((.HostName // "") | if length>0 then . else ((.DNSName // "") | split(".")[0]) end),
+			 ip:((.TailscaleIPs // []) | map(select(contains(":") | not)) | .[0] // ""),
+			 online:(.Online == true), os:(.OS // ""), source:"tailscale"} |
+			select(.ip != "")] | sort_by((if .online then 0 else 1 end), .name)' 2>/dev/null) || peers="[]"
+	[ -n "$peers" ] || peers="[]"
+	if [ "$cache_ok" = "1" ]; then
+		case "$now" in
+		''|*[!0-9]*) ;;
+		*)
+			(umask 077; jq -cn --argjson at "$now" --argjson p "$peers" '{at:$at,peers:$p}' >"$cache.tmp.$$" 2>/dev/null &&
+				mv -f "$cache.tmp.$$" "$cache" 2>/dev/null || rm -f "$cache.tmp.$$" 2>/dev/null) ;;
+		esac
+	fi
+	jq -cn --argjson p "$peers" '{ok:true,running:true,cached:false,peers:$p}'
+}
+
 fss_admin_show_view() {
 	local data=/tmp/upload
 	case "$1" in
@@ -109,6 +152,8 @@ fss_admin_show_view() {
 		up_sec=$(fss_plugin_uptime_seconds)
 		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"s06.1","mode":"%s","uptimeSeconds":%s}\n' "$mode" "${up_sec:--1}" ;;
 	shunt-monitor) /bin/sh /koolshare/scripts/ss_shunt_stats.sh monitor ;;
+	tailscale-peers) fss_tailscale_peers_view 0 ;;
+	tailscale-peers-refresh) fss_tailscale_peers_view 1 ;;
 	wan-dns)
 		. /koolshare/scripts/ss_wan.sh
 		fss_wan_refresh
@@ -166,7 +211,7 @@ fss_admin_show_view() {
 				sent=$lines
 			fi
 		}
-		while [ "$tick" -lt 1200 ]; do
+		while [ "$tick" -lt 2400 ]; do
 			_flush_apply_logs
 			if [ -f "$res_file" ]; then
 				IFS= read -r state <"$res_file" 2>/dev/null || state=""
@@ -185,7 +230,7 @@ fss_admin_show_view() {
 				fi
 			fi
 			tick=$((tick+1))
-			usleep 200000 2>/dev/null || sleep 1
+			usleep 100000 2>/dev/null || sleep 1
 		done ;;
 	log-plugin) [ ! -f "$data/ss_log.txt" ] || cat "$data/ss_log.txt" ;;
 	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || cat "$data/ss_subscribe_log.txt" ;;
@@ -219,7 +264,9 @@ fss_admin_show_view() {
 }
 
 # A single finite private response, bound to this controller and nonce.
-# Base64 lines stay below ws-tool's 16 KiB frame limit.
+# Emit <= 768-char Base64 DATA lines with fflush() so every line stays below
+# libc BUFSIZ (1024) and PIPE_BUF (4096) and lands in ws-tool with its trailing
+# newline intact, preventing mid-line frame flushes on multi-chunk payloads.
 fss_profile_view() {
 	local file="$1" id="$2" want_gz="${3:-0}" sum bytes payload="$1" tag="PROFILE-RESULT" gzfile=""
 	[ -s "$file" ] && [ ! -L "$file" ] || return 1
@@ -248,7 +295,7 @@ fss_profile_view() {
 		return 1
 	}
 	printf '%s %s %s %s\n' "$tag" "$id" "$bytes" "$sum"
-	base64 <"$payload" | awk '{s=s $0;while(length(s)>=8192){print "DATA " n+0 " " substr(s,1,8192);s=substr(s,8193);n++}} END{if(length(s))print "DATA " n+0 " " s}'
+	base64 <"$payload" | awk '{s=s $0;while(length(s)>=768){print "DATA " n+0 " " substr(s,1,768);fflush();s=substr(s,769);n++}} END{if(length(s)){print "DATA " n+0 " " s;fflush()}}'
 	printf 'PROFILE-END %s\n' "$id"
 	[ -z "$gzfile" ] || rm -f "$gzfile" 2>/dev/null || :
 }
