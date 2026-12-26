@@ -3404,7 +3404,7 @@ download_by_curl(){
 	if [ ! -L "/tmp/curl-update" ];then
 		ln -sf /koolshare/bin/curl-fancyss /tmp/curl-subscribe
 	fi
-	
+
 	if [ "${SUB_BY_PROXY}" == "0" ]; then
 		# 先直连下载
 		SUB_LAST_DOWNLOAD_MODE="direct"
