@@ -1,15 +1,15 @@
 {
-  "generated_at": 1798230979,
-  "date": "2026-12-26",
+  "generated_at": 1798317415,
+  "date": "2026-12-27",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "98fb35f2d91d90db271c7be4fe2a82e1",
-      "size": 2805373
+      "md5": "098c895340b897d0330de2ac8a209203",
+      "size": 2805615
     },
     "geoip.dat": {
-      "md5": "04229c0fe3e02393d10bd28652db6dc6",
-      "size": 90890
+      "md5": "8be54d31577460fc291ffb5aeb98e641",
+      "size": 83162
     }
   },
   "site": {
@@ -53,7 +53,7 @@
       "total": 28
     },
     "cryptocurrency": {
-      "total": 247
+      "total": 248
     },
     "discord": {
       "total": 12
@@ -77,7 +77,7 @@
       "total": 64
     },
     "google": {
-      "total": 968
+      "total": 969
     },
     "google-cn": {
       "total": 104
@@ -113,7 +113,7 @@
       "total": 132
     },
     "proxy": {
-      "total": 25930
+      "total": 25931
     },
     "pubg": {
       "total": 15
@@ -137,7 +137,7 @@
       "total": 39
     },
     "trackerslist": {
-      "total": 262
+      "total": 269
     },
     "twitter": {
       "total": 24
@@ -148,15 +148,15 @@
   },
   "ip": {
     "cloudflare": {
-      "total": 910,
-      "ipv4": 830,
-      "ipv6": 80
+      "total": 914,
+      "ipv4": 835,
+      "ipv6": 79
     },
     "cn": {
-      "total": 5764,
-      "ipv4": 4106,
-      "ipv6": 1658,
-      "ipv4_ips": 285235455
+      "total": 5412,
+      "ipv4": 4107,
+      "ipv6": 1305,
+      "ipv4_ips": 285236479
     },
     "discord": {
       "total": 13,
@@ -268,9 +268,9 @@
         "google"
       ],
       "ip_assets": [],
-      "site_count": 968,
+      "site_count": 969,
       "ip_count": 0,
-      "total": 968
+      "total": 969
     },
     "apple": {
       "site_assets": [
@@ -426,8 +426,8 @@
         "cloudflare"
       ],
       "site_count": 76,
-      "ip_count": 910,
-      "total": 986
+      "ip_count": 914,
+      "total": 990
     },
     "social-media": {
       "site_assets": [
@@ -461,9 +461,9 @@
         "trackerslist"
       ],
       "ip_assets": [],
-      "site_count": 262,
+      "site_count": 269,
       "ip_count": 0,
-      "total": 262
+      "total": 269
     },
     "bybit": {
       "site_assets": [
@@ -479,9 +479,9 @@
         "cryptocurrency"
       ],
       "ip_assets": [],
-      "site_count": 247,
+      "site_count": 248,
       "ip_count": 0,
-      "total": 247
+      "total": 248
     },
     "paypal": {
       "site_assets": [
@@ -537,17 +537,17 @@
         "private"
       ],
       "site_count": 107989,
-      "ip_count": 5792,
-      "total": 113781
+      "ip_count": 5440,
+      "total": 113429
     },
     "proxy": {
       "site_assets": [
         "proxy"
       ],
       "ip_assets": [],
-      "site_count": 25930,
+      "site_count": 25931,
       "ip_count": 0,
-      "total": 25930
+      "total": 25931
     },
     "gfw": {
       "site_assets": [
