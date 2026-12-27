@@ -102,7 +102,7 @@
     }
   },
   "chinadns_ng": {
-    "version": "2026.12.21",
+    "version": "2026.12.27",
     "targets": {
       "armv5te": "arm-linux-musleabi@generic+v5te+soft_float",
       "armv7a": "arm-linux-musleabi@generic+v7a",

@@ -1,10 +1,10 @@
-c91b1ab12c566f1e3c7c2314d5497f22603ed68e434b0eee96f41b0aeea6a013  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@debug
-a4750e67850368168bc1537336c8c844d96ceb4f91f5cd61363db34b9e7ec535  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto
-c91e5bf4b54cf504f262a98136a16cc448216e682602a9e51882c3291fb2b3cd  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto.upx
-1d34c57df10fdd0d3bc9ed1fd26ad5de2cc5bca6d4d0e90574f534e9646ceb74  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v5te+soft_float@fast+lto
-6552e1174ecd6ed6d1a1620e3b26ce2b0019b9b02b025e7d7206fdd37e5c5998  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v5te+soft_float@fast+lto.upx
-23a51935842046ab9e031b7e05b1c9778e86e829e4ff57d9142daad0e5b042f2  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto
-d33542bc7098551b0972547bf47879f52ec12cee6549f5a6779606f71955085b  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto.upx
+4d934e8ce84a6aa426a5f66d25463ff22934231bda79e77277fa4726429976fa  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@debug
+fc68eb694178b4e9fa7f63c740dbc5643f54ec800d5d19b5b680856b414908c5  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto
+3169d930bde5357ba2b18666def0ef9fea07318d52664d9b266b1d2b16637810  chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@fast+lto.upx
+736aac9c0549ceb7db53965b4938d2cd0799b21fca4dcb31c55c071ece3e304d  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v5te+soft_float@fast+lto
+e11323bcf01d033b93f32d743025abcea771063a5267b365d9e24056afa03090  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v5te+soft_float@fast+lto.upx
+abf4567c7308cdc07dfba6fd2e7692e88fadc8d528605aef88808f42a27bcc77  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto
+744425c4a19b2e77bd3ca9dd33111c4a684f7e6ae99498b6540dd35237bd6ea6  chinadns-ng+wolfssl@arm-linux-musleabi@generic+v7a@fast+lto.upx
 3860ec75755ba95ad0496482f7d62fd10dda931cdc33e8bbdaea5ef3c23f2d8b  dns_cache_mgr@aarch64-linux-musl
 e1e6cc878bbbaa143e27df4001fef8078c0cb555b26d396953b8efc393212475  dns_cache_mgr@arm-linux-musleabi@v5te
 19a82ef0a0058de3e2b6b5c4aee166498be4872d81202ec285ab4a687944dcf2  dns_cache_mgr@arm-linux-musleabi@v7a
