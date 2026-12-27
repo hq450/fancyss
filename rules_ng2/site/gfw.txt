@@ -327,6 +327,7 @@ domain:annas-archive.gd
 domain:annas-archive.gl
 domain:annas-archive.li
 domain:annas-archive.pk
+domain:anntw.com
 domain:anobii.com
 domain:anonfiles.com
 domain:anontext.com
@@ -896,11 +897,13 @@ domain:bullog.org
 domain:bullogger.com
 domain:bumingbai.net
 domain:bunbunhk.com
+domain:bunshun.jp
 domain:busayari.com
 domain:business-humanrights.org
 domain:business.page
 domain:business.site
 domain:businessinsider.com
+domain:businessinsider.jp
 domain:businessmessages.google
 domain:businesstimes.com.sg
 domain:businesstoday.com.tw
@@ -1087,6 +1090,8 @@ domain:chenpokongvip.com
 domain:chenshan20042005.wordpress.com
 domain:cherrysave.com
 domain:chhongbi.org
+domain:chiangraitimes.com
+domain:chibanippo.co.jp
 domain:chii.in
 domain:china-mmm.net
 domain:china-review.com.ua
@@ -1180,6 +1185,7 @@ domain:chromium.org
 domain:cht.com.tw
 domain:chubold.com
 domain:chubun.com
+domain:chugoku-np.co.jp
 domain:chuizi.net
 domain:churchinhongkong.org
 domain:chushigangdrug.ch
@@ -1265,8 +1271,8 @@ domain:cnbbnews.wordpress.com
 domain:cnbc.com
 domain:cnbeta.com.tw
 domain:cnd.org
+domain:cnews.com.tw
 domain:cnex.org.cn
-domain:cnineu.com
 domain:cnnews.chosun.com
 domain:cnpolitics.org
 domain:cnproxy.com
@@ -1510,6 +1516,7 @@ domain:dh.net
 domain:dharamsalanet.com
 domain:dharmakara.net
 domain:dhcp.biz
+domain:diamond.jp
 domain:diaoyuislands.org
 domain:difangwenge.org
 domain:digg.com
@@ -2135,7 +2142,6 @@ domain:fucd.com
 domain:fuchsia.dev
 domain:fuckccp.com
 domain:fuckccp.xyz
-domain:fuckgfw.org
 domain:fulione.com
 domain:fullerconsideration.com
 domain:fullservicegame.com
@@ -2699,6 +2705,7 @@ domain:guangming.com.my
 domain:guardster.com
 domain:guishan.org
 domain:gumroad.com
+domain:gunosy.com
 domain:gunsamerica.com
 domain:guruonline.hk
 domain:gutteruncensored.com
@@ -2887,6 +2894,7 @@ domain:hnjhj.com
 domain:hnntube.com
 domain:ho5ho.com
 domain:hojemacau.com.mo
+domain:hokkaido-np.co.jp
 domain:hola.com
 domain:hola.org
 domain:hole.thu.monster
@@ -2999,6 +3007,7 @@ domain:hyperrate.com
 domain:hypothes.is
 domain:hysteria.network
 domain:i-cable.com
+domain:i-meihua.com
 domain:i-part.com.tw
 domain:i-scmp.com
 domain:i.111666.best
@@ -3209,6 +3218,7 @@ domain:iyouport.com
 domain:iyouport.org
 domain:izaobao.us
 domain:izlesem.org
+domain:j-cast.com
 domain:j.mp
 domain:jable.tv
 domain:jackjia.com
@@ -3241,6 +3251,7 @@ domain:javmoo.com
 domain:javseen.com
 domain:javtiful.com
 domain:javtrailers.com
+domain:jbpress.ismedia.jp
 domain:jbtalks.cc
 domain:jcpenney.com
 domain:jdwsy.com
@@ -3321,10 +3332,12 @@ domain:kagyumonlam.org
 domain:kagyunews.com.hk
 domain:kagyuoffice.org
 domain:kagyuoffice.org.tw
+domain:kaigpt.ai
 domain:kakao.com
 domain:kakaocdn.net
 domain:kakaocorp.com
 domain:kanald.com.tr
+domain:kanaloco.jp
 domain:kannewyork.com
 domain:kanshifang.com
 domain:kantie.org
@@ -3416,6 +3429,7 @@ domain:kx139.com
 domain:kxsw.life
 domain:kyofun.com
 domain:kyohk.net
+domain:kyoto-np.co.jp
 domain:kzaobao.com
 domain:kzeng.info
 domain:lab.skk.moe
@@ -4031,7 +4045,9 @@ domain:newlandmagazine.com.au
 domain:newmitbbs.com
 domain:news.com.au
 domain:news.ebc.net.tw
+domain:news.livedoor.com
 domain:news.mt.co.kr
+domain:news.ntv.co.jp
 domain:news.seehua.com
 domain:news.tvbs.com.tw
 domain:news.ycombinator.com
@@ -4042,8 +4058,10 @@ domain:newsancai.com
 domain:newsblur.com
 domain:newsdetox.ca
 domain:newsdh.com
+domain:newsdig.tbs.co.jp
 domain:newshub.co.nz
 domain:newsmax.com
+domain:newspicks.com
 domain:newstamago.com
 domain:newstapa.org
 domain:newstarnet.com
@@ -4085,6 +4103,7 @@ domain:nic.gov
 domain:nic.youtube
 domain:nicoseiga.jp
 domain:nicovideo.jp
+domain:nifty.com
 domain:nightswatch.top
 domain:nikke-en.com
 domain:nikke-jp.com
@@ -4095,6 +4114,7 @@ domain:ninecommentaries.com
 domain:ninjacloak.com
 domain:ninjaproxy.ninja
 domain:nirsoft.net
+domain:nishinippon.co.jp
 domain:nitter.cc
 domain:nitter.net
 domain:niu.moe
@@ -4479,6 +4499,7 @@ domain:pinterest.nz
 domain:pinterest.ph
 domain:pinterest.pt
 domain:pinterest.se
+domain:pinview.com.tw
 domain:pionex.com
 domain:pipii.tv
 domain:piring.com
@@ -4584,6 +4605,7 @@ domain:presentation.new
 domain:presentationzen.com
 domain:presentdangerchina.org
 domain:president.ir
+domain:president.jp
 domain:presidentlee.tw
 domain:pressreader.com
 domain:prestige-av.com
@@ -5097,12 +5119,14 @@ domain:slickvpn.com
 domain:slides.com
 domain:slides.new
 domain:slideshare.net
+domain:slownews.com
 domain:slutload.com
 domain:slutmoonbeam.com
 domain:slyip.com
 domain:slyip.net
 domain:sm-miracle.com
 domain:smartdnsproxy.com
+domain:smartnews.com
 domain:smashwords.com
 domain:smchbooks.com
 domain:smh.com.au
@@ -5381,6 +5405,7 @@ domain:taiwanncf.org.tw
 domain:taiwannews.com.tw
 domain:taiwanplus.com
 domain:taiwanstay.net.tw
+domain:taiwantimes.com.tw
 domain:taiwantoday.tw
 domain:taiwantp.net
 domain:taiwantt.org.tw
@@ -5402,6 +5427,7 @@ domain:tapanwap.com
 domain:tapatalk.com
 domain:taptap.io
 domain:tardigrade.io
+domain:taronews.tw
 domain:tarr.uspto.gov
 domain:taup.net
 domain:taweet.com
@@ -5474,6 +5500,9 @@ domain:tfiflve.com
 domain:tg-me.com
 domain:tg.dev
 domain:tgstat.com
+domain:thaiexaminer.com
+domain:thaipbsworld.com
+domain:thaipublica.org
 domain:the-sun.com
 domain:theage.com.au
 domain:theatlantic.com
@@ -5689,6 +5718,7 @@ domain:tokenlon.im
 domain:tokenplus.app
 domain:tokyo-247.com
 domain:tokyo-hot.com
+domain:tokyo-np.co.jp
 domain:tokyo-porn-tube.com
 domain:tokyocn.com
 domain:tomp3.cc
@@ -5887,6 +5917,7 @@ domain:twtkr.com
 domain:twtrland.com
 domain:twttr.com
 domain:tx.me
+domain:txbiz.tv-tokyo.co.jp
 domain:txxx.com
 domain:tybio.com.tw
 domain:tyc.edu.tw
@@ -6240,6 +6271,7 @@ domain:weiming.info
 domain:weiquanwang.org
 domain:weisuo.ws
 domain:weitt.us
+domain:welib.gl
 domain:welovecock.com
 domain:welt.de
 domain:wemigrate.org
