@@ -64,6 +64,7 @@ fss_admin_view_allowed() {
 	2:shunt-preset-refs) fss_admin_profile "$2" ;;
 	2:shunt-node-refs|2:test-node) fss_admin_node "$2" ;;
 	2:log-import) fss_admin_token "$2" ;;
+	2:log-dns) case "$2" in 1|2|3|4|5|6) return 0 ;; *) return 1 ;; esac ;;
 	*) return 1 ;;
 	esac
 }

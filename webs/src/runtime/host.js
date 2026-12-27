@@ -190,6 +190,7 @@ let pending_route_callbacks = {};
 let ws_flag = 0;
 let ws_enable = 1;
 let ws_probe_pending = false;
+let ws_probed_once = false;
 let wss = null;
 let wss_open = 0;
 let status_front_ws_direct = false;
@@ -1318,10 +1319,33 @@ function setWsSessionHint(ok) {
   } catch {}
 }
 
+export function mark_ws_unavailable() {
+  ws_probe_pending = false;
+  ws_probed_once = true;
+  if (ws_flag === 1 || ws_flag === 0) ws_flag = 2;
+  shellState.wsAvailable = false;
+  setWsSessionHint(false);
+  syncGlobalsToWindow();
+  settleWsProbePromise(false);
+}
+
+export function wait_ws_probe_ready(timeoutMs = 2200) {
+  if (!ws_probe_pending) return Promise.resolve(is_ws_available());
+  const probe = w.__fssWsProbePromise;
+  if (probe && typeof probe.then === 'function') {
+    return Promise.race([
+      probe.then(() => is_ws_available()),
+      new Promise((resolve) => setTimeout(() => resolve(is_ws_available()), timeoutMs)),
+    ]);
+  }
+  return Promise.resolve(is_ws_available());
+}
+
 export function try_ws_connect(probeOnly = true) {
   const host = typeof location !== 'undefined' ? location.hostname : '';
   if (ws_enable !== 1 || !is_ws_transport_allowed() || !ws_host_allowed(host) || typeof w.fssAdminSocket !== 'function') {
     ws_probe_pending = false;
+    ws_probed_once = true;
     ws_flag = 0;
     shellState.wsAvailable = false;
     setWsSessionHint(false);
@@ -1338,6 +1362,7 @@ export function try_ws_connect(probeOnly = true) {
     sock = w.fssAdminSocket();
   } catch {
     ws_probe_pending = false;
+    ws_probed_once = true;
     ws_flag = 2;
     shellState.wsAvailable = false;
     setWsSessionHint(false);
@@ -1346,41 +1371,13 @@ export function try_ws_connect(probeOnly = true) {
     return false;
   }
   let done = false;
-  const timer = setTimeout(() => {
-    if (done) return;
-    done = true;
-    ws_probe_pending = false;
-    ws_flag = 3;
-    shellState.wsAvailable = false;
-    setWsSessionHint(false);
-    syncGlobalsToWindow();
-    settleWsProbePromise(false);
-    try { sock.close(); } catch {}
-    if (!probeOnly) get_ss_status(false);
-  }, 4000);
-  sock.onopen = () => {
-    if (done) return;
-    try { sock.send('ping'); } catch {}
-  };
-  sock.onerror = () => {
+  const finishProbe = (flagVal) => {
     if (done) return;
     done = true;
     clearTimeout(timer);
     ws_probe_pending = false;
-    ws_flag = 2;
-    shellState.wsAvailable = false;
-    setWsSessionHint(false);
-    syncGlobalsToWindow();
-    settleWsProbePromise(false);
-    try { sock.close(); } catch {}
-    if (!probeOnly) get_ss_status(false);
-  };
-  sock.onmessage = (event) => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    ws_probe_pending = false;
-    ws_flag = event.data === 'ws_ok' ? 1 : 0;
+    ws_probed_once = true;
+    ws_flag = flagVal;
     shellState.wsAvailable = ws_flag === 1;
     setWsSessionHint(ws_flag === 1);
     syncGlobalsToWindow();
@@ -1388,6 +1385,14 @@ export function try_ws_connect(probeOnly = true) {
     try { sock.close(); } catch {}
     if (!probeOnly) get_ss_status(ws_flag === 1);
   };
+  const timer = setTimeout(() => finishProbe(3), 2000);
+  sock.onopen = () => {
+    if (done) return;
+    try { sock.send('ping'); } catch { finishProbe(2); }
+  };
+  sock.onerror = () => finishProbe(2);
+  sock.onclose = () => finishProbe(2);
+  sock.onmessage = (event) => finishProbe(event.data === 'ws_ok' ? 1 : 0);
   return true;
 }
 
@@ -2258,16 +2263,61 @@ export function clear_realtime_log_start() {
   if (realtimeLogStartTimer) { clearTimeout(realtimeLogStartTimer); realtimeLogStartTimer = null; }
 }
 
+function map_temp_url_to_view(url) {
+  const path = String(url || '').split('?')[0];
+  const fixed = {
+    '/_temp/ss_log.txt': 'log-plugin',
+    '/_temp/ss_subscribe_log.txt': 'log-subscribe',
+    '/_temp/webtest.txt': 'test-cache',
+    '/_temp/webtest_bakcup.txt': 'test-backup',
+    '/_temp/ss_status_front.txt': 'status-cache',
+    '/_temp/dns_cdn.txt': 'log-dns 1',
+    '/_temp/dns_cdn_apple.txt': 'log-dns 2',
+    '/_temp/dns_cdn_google.txt': 'log-dns 3',
+    '/_temp/dns_gfwlist.txt': 'log-dns 4',
+    '/_temp/dns_cdn_china.txt': 'log-dns 5',
+    '/_temp/dns_dig_result.txt': 'log-dns 6',
+  };
+  if (fixed[path]) return fixed[path];
+  const m = /^\/_temp\/ss_import_([a-f0-9]{32})\.log$/.exec(path);
+  return m ? `log-import ${m[1]}` : '';
+}
+
 function get_text_file_poll_state(key) {
   if (!textFilePollStates[key]) {
-    textFilePollStates[key] = { timer: null, responseLen: -1, noChange: 0, attempt: 0 };
+    textFilePollStates[key] = {
+      timer: null,
+      openTimer: null,
+      sock: null,
+      buf: [],
+      wsFallback: false,
+      epoch: 0,
+      responseLen: -1,
+      noChange: 0,
+      attempt: 0,
+    };
   }
   return textFilePollStates[key];
 }
 
+function close_text_file_poll_sock(state) {
+  if (!state) return;
+  if (state.openTimer) { clearTimeout(state.openTimer); state.openTimer = null; }
+  if (state.sock) {
+    const s = state.sock;
+    state.sock = null;
+    s.onopen = s.onmessage = s.onend = s.onerror = s.onclose = null;
+    try { s.close(); } catch {}
+  }
+}
+
 function clear_text_file_poll_state(key) {
   const st = textFilePollStates[key];
-  if (st && st.timer) clearTimeout(st.timer);
+  if (st) {
+    st.epoch += 1;
+    if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+    close_text_file_poll_sock(st);
+  }
   delete textFilePollStates[key];
 }
 
@@ -2282,46 +2332,130 @@ function poll_text_file(opts) {
   const key = opts.key;
   const state = get_text_file_poll_state(key);
   if (opts.reset) {
+    state.epoch += 1;
     state.responseLen = -1;
     state.noChange = 0;
     state.attempt = 0;
+    state.wsFallback = false;
+    state.buf = [];
     if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+    close_text_file_poll_sock(state);
   }
-  if (typeof w.fssAdminFile !== 'function') return;
-  w.fssAdminFile({
-    url: opts.url,
-    type: opts.type || 'GET',
-    dataType: opts.dataType || 'text',
-    async: true,
-    cache: false,
-    timeout: opts.timeout,
-    success(response) {
-      state.attempt++;
-      const res = opts.onSuccess ? opts.onSuccess(response, state) : null;
-      if (res && res.done === false) {
-        if (state.timer) clearTimeout(state.timer);
-        state.timer = setTimeout(() => {
-          state.timer = null;
-          poll_text_file(Object.assign({}, opts, { reset: false }));
-        }, res.delay || 0);
+  const epoch = state.epoch;
+  const view = map_temp_url_to_view(opts.url);
+
+  const scheduleNext = (delay) => {
+    if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
+      poll_text_file(Object.assign({}, opts, { reset: false }));
+    }, delay || 0);
+  };
+
+  const handleSuccess = (response) => {
+    if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
+    state.attempt++;
+    const res = opts.onSuccess ? opts.onSuccess(response, state) : null;
+    if (res && res.done === false) {
+      scheduleNext(res.delay || 0);
+      return;
+    }
+    if (!(res && res.keepState)) clear_text_file_poll_state(key);
+  };
+
+  const runHttp = () => {
+    if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
+    if (typeof w.fssAdminFile !== 'function') return;
+    w.fssAdminFile({
+      url: opts.url,
+      type: opts.type || 'GET',
+      dataType: opts.dataType || 'text',
+      async: true,
+      cache: false,
+      timeout: opts.timeout,
+      success: handleSuccess,
+      error(xhr) {
+        if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
+        state.attempt++;
+        const res = opts.onError ? opts.onError(xhr, state) : null;
+        if (res && res.done === false) {
+          scheduleNext(res.delay || 0);
+          return;
+        }
+        if (!(res && res.keepState)) clear_text_file_poll_state(key);
+      },
+    });
+  };
+
+  const runTransport = () => {
+    if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
+    if (!state.wsFallback && view && is_ws_available() && typeof w.fssAdminSocket === 'function') {
+      if (state.sock && state.sock.readyState === 1) {
+        state.buf = [];
+        try {
+          state.sock.send(view);
+          return;
+        } catch {
+          close_text_file_poll_sock(state);
+          state.wsFallback = true;
+          runHttp();
+          return;
+        }
+      }
+      close_text_file_poll_sock(state);
+      let sock;
+      let opened = false;
+      try {
+        sock = w.fssAdminSocket();
+      } catch {
+        mark_ws_unavailable();
+        state.wsFallback = true;
+        runHttp();
         return;
       }
-      if (!(res && res.keepState)) clear_text_file_poll_state(key);
-    },
-    error(xhr) {
-      state.attempt++;
-      const res = opts.onError ? opts.onError(xhr, state) : null;
-      if (res && res.done === false) {
-        if (state.timer) clearTimeout(state.timer);
-        state.timer = setTimeout(() => {
-          state.timer = null;
-          poll_text_file(Object.assign({}, opts, { reset: false }));
-        }, res.delay || 0);
-        return;
-      }
-      if (!(res && res.keepState)) clear_text_file_poll_state(key);
-    },
-  });
+      state.sock = sock;
+      state.buf = [];
+      const fallback = () => {
+        if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
+        if (!opened) mark_ws_unavailable();
+        close_text_file_poll_sock(state);
+        state.wsFallback = true;
+        runHttp();
+      };
+      state.openTimer = setTimeout(() => {
+        if (!opened) fallback();
+      }, 2500);
+      sock.onopen = () => {
+        if (textFilePollStates[key] !== state || state.epoch !== epoch || state.sock !== sock) return;
+        opened = true;
+        if (state.openTimer) { clearTimeout(state.openTimer); state.openTimer = null; }
+        state.buf = [];
+        try { sock.send(view); } catch { fallback(); }
+      };
+      sock.onmessage = (ev) => {
+        if (textFilePollStates[key] !== state || state.epoch !== epoch || state.sock !== sock) return;
+        state.buf.push(String(ev.data == null ? '' : ev.data));
+      };
+      sock.onend = () => {
+        if (textFilePollStates[key] !== state || state.epoch !== epoch || state.sock !== sock) return;
+        const text = state.buf.join('\n');
+        state.buf = [];
+        handleSuccess(text);
+      };
+      sock.onerror = fallback;
+      sock.onclose = fallback;
+      return;
+    }
+    runHttp();
+  };
+
+  if (ws_probe_pending && !state.wsFallback && view) {
+    wait_ws_probe_ready(2000).then(runTransport);
+    return;
+  }
+  runTransport();
 }
 
 export function showSSLoadingBar(metaOverride = null) {
@@ -2473,7 +2607,7 @@ function clear_front_status_ws_watchdog() {
 
 function close_front_status_socket() {
   if (wss) {
-    wss.onopen = wss.onmessage = wss.onerror = wss.onclose = null;
+    wss.onopen = wss.onmessage = wss.onend = wss.onerror = wss.onclose = null;
     try { wss.close(); } catch {}
     wss = null;
   }
@@ -2573,11 +2707,23 @@ function setup_status_ws(onFail, isBgCache, onReady) {
       }
       if (isBgCache) triggerFail();
     };
+    wss.onend = () => {
+      if (isBgCache && wss_open === 1 && db_ss.ss_basic_enable === '1' && db_ss.ss_basic_status_bg === '1') {
+        clear_back_status_poll_timer();
+        statusBackPollTimer = setTimeout(get_ss_status_back_websocket, 1500);
+      }
+    };
     wss.onmessage = (event) => {
       if (!isBgCache && status_front_ws_direct && String(event.data || '').indexOf('@@') === -1) {
+        status_front_ws_direct = false;
+        if (is_ws_available() && wss && wss.readyState === 1) {
+          try {
+            wss.send('status');
+            return;
+          } catch {}
+        }
         statusFrontPending = false;
         clear_front_status_ws_watchdog();
-        status_front_ws_direct = false;
         get_ss_status_front_httpd();
         return;
       }
@@ -2595,16 +2741,25 @@ function setup_status_ws(onFail, isBgCache, onReady) {
     onFail();
     return false;
   }
-  wss = w.fssAdminSocket();
+  let opened = false;
+  try {
+    wss = w.fssAdminSocket();
+  } catch {
+    mark_ws_unavailable();
+    triggerFail();
+    return false;
+  }
   let timedOut = false;
   const openTimer = setTimeout(() => {
     timedOut = true;
     wss_open = 0;
+    if (!opened) mark_ws_unavailable();
     try { wss.close(); } catch {}
     triggerFail();
   }, 2500);
   wss.onopen = () => {
     if (timedOut) { try { wss.close(); } catch {} return; }
+    opened = true;
     clearTimeout(openTimer);
     wss_open = 1;
     attachHandlers();
@@ -2614,6 +2769,7 @@ function setup_status_ws(onFail, isBgCache, onReady) {
     if (timedOut) return;
     clearTimeout(openTimer);
     wss_open = 0;
+    if (!opened) mark_ws_unavailable();
     if (!isBgCache && statusFrontPending) {
       statusFrontPending = false;
       clear_front_status_ws_watchdog();
@@ -2666,10 +2822,15 @@ function get_ss_status_back_websocket() {
   clear_back_status_poll_timer();
   if (db_ss.ss_basic_enable !== '1' || db_ss.ss_basic_status_bg !== '1') return;
   try {
-    if (!wss || wss.readyState !== 1) { wss_open = 0; return; }
+    if (!wss || wss.readyState !== 1) {
+      wss_open = 0;
+      get_ss_status_back_httpd();
+      return;
+    }
     wss.send('status-cache');
-  } catch {}
-  if (wss_open === 1) statusBackPollTimer = setTimeout(get_ss_status_back_websocket, 1500);
+  } catch {
+    if (wss_open === 1) statusBackPollTimer = setTimeout(get_ss_status_back_websocket, 1500);
+  }
 }
 
 function get_ss_status_back_httpd() {
@@ -2747,7 +2908,7 @@ function sync_status_polling_after_dbus_refresh() {
     stop_front_status_runtime();
     statusFrontHasValidPayload = false;
     shellState.status.hasValidPayload = false;
-    if (!is_ws_available() && ws_enable === 1 && !ws_probe_pending) {
+    if (!ws_probed_once && !is_ws_available() && ws_enable === 1 && !ws_probe_pending) {
       try_ws_connect(true);
     }
     wait_ws_probe_then_start_status(0);
@@ -2760,7 +2921,7 @@ function sync_status_polling_after_dbus_refresh() {
 
 export function close_proc_status() {
   if (procStatusWs) {
-    procStatusWs.onopen = procStatusWs.onmessage = procStatusWs.onerror = procStatusWs.onclose = null;
+    procStatusWs.onopen = procStatusWs.onmessage = procStatusWs.onend = procStatusWs.onerror = procStatusWs.onclose = null;
     try { procStatusWs.close(); } catch {}
     procStatusWs = null;
   }
@@ -2769,13 +2930,14 @@ export function close_proc_status() {
 
 export function get_proc_status() {
   if (procStatusWs) {
-    procStatusWs.onopen = procStatusWs.onmessage = procStatusWs.onerror = procStatusWs.onclose = null;
+    procStatusWs.onopen = procStatusWs.onmessage = procStatusWs.onend = procStatusWs.onerror = procStatusWs.onclose = null;
     try { procStatusWs.close(); } catch {}
     procStatusWs = null;
   }
   fssUi.openProcStatus();
 
   const loadHttp = () => {
+    if (!uiState.procStatus.open) return;
     if (typeof w.fssAdminRead !== 'function') {
       fssUi.setProcStatusError('管理读取接口不可用。');
       return;
@@ -2791,34 +2953,84 @@ export function get_proc_status() {
     });
   };
 
-  if (!is_ws_available() || typeof w.fssAdminSocket !== 'function') {
-    loadHttp();
-    return;
-  }
-  let gotData = false;
-  const ws = w.fssAdminSocket();
-  procStatusWs = ws;
-  ws.onopen = () => {
-    try { ws.send('process'); } catch { loadHttp(); }
-  };
-  ws.onerror = () => { if (!gotData) loadHttp(); };
-  ws.onclose = () => {
-    if (procStatusWs === ws) procStatusWs = null;
-    if (gotData) uiState.procStatus.loading = false;
-    else if (uiState.procStatus.open) loadHttp();
-  };
-  ws.onmessage = (ev) => {
-    let msg = String(ev.data || '');
-    if (msg.indexOf('XU6J03M6') !== -1) {
-      msg = msg.replace(/XU6J03M6/g, ' ').trim();
-      if (msg) { gotData = true; fssUi.appendProcStatusText(`${msg}\n`); }
-      uiState.procStatus.loading = false;
-      try { ws.close(); } catch {}
+  const startRead = () => {
+    if (!uiState.procStatus.open) return;
+    if (!is_ws_available() || typeof w.fssAdminSocket !== 'function') {
+      loadHttp();
       return;
     }
-    gotData = true;
-    fssUi.appendProcStatusText(`${msg}\n`);
+    let gotData = false;
+    let opened = false;
+    let finished = false;
+    let ws;
+    try {
+      ws = w.fssAdminSocket();
+    } catch {
+      mark_ws_unavailable();
+      loadHttp();
+      return;
+    }
+    procStatusWs = ws;
+    const openTimer = setTimeout(() => {
+      if (opened || finished) return;
+      finished = true;
+      mark_ws_unavailable();
+      if (procStatusWs === ws) procStatusWs = null;
+      try { ws.close(); } catch {}
+      loadHttp();
+    }, 2500);
+    ws.onopen = () => {
+      opened = true;
+      clearTimeout(openTimer);
+      try { ws.send('process'); } catch { if (!finished) { finished = true; loadHttp(); } }
+    };
+    ws.onend = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(openTimer);
+      uiState.procStatus.loading = false;
+      if (procStatusWs === ws) procStatusWs = null;
+      try { ws.close(); } catch {}
+    };
+    ws.onerror = () => {
+      clearTimeout(openTimer);
+      if (finished) return;
+      finished = true;
+      if (!opened) mark_ws_unavailable();
+      if (!gotData) loadHttp();
+    };
+    ws.onclose = () => {
+      clearTimeout(openTimer);
+      if (procStatusWs === ws) procStatusWs = null;
+      if (finished) return;
+      finished = true;
+      if (!opened) mark_ws_unavailable();
+      if (gotData) uiState.procStatus.loading = false;
+      else if (uiState.procStatus.open) loadHttp();
+    };
+    ws.onmessage = (ev) => {
+      if (finished) return;
+      let msg = String(ev.data || '');
+      if (msg.indexOf('XU6J03M6') !== -1) {
+        msg = msg.replace(/XU6J03M6/g, ' ').trim();
+        if (msg) { gotData = true; fssUi.appendProcStatusText(`${msg}\n`); }
+        finished = true;
+        clearTimeout(openTimer);
+        uiState.procStatus.loading = false;
+        if (procStatusWs === ws) procStatusWs = null;
+        try { ws.close(); } catch {}
+        return;
+      }
+      gotData = true;
+      fssUi.appendProcStatusText(`${msg}\n`);
+    };
   };
+
+  if (ws_probe_pending) {
+    wait_ws_probe_ready(2000).then(startRead);
+  } else {
+    startRead();
+  }
 }
 
 // ============================================================================
@@ -2972,6 +3184,7 @@ function read_webtest_file_ws(path, onSuccess, onError) {
   let ctl;
   try { ctl = w.fssAdminSocket(); } catch { flush(false); return false; }
   let finished = false;
+  let opened = false;
   let buffer = '';
   let quietTimer = null;
   const done = (ok) => {
@@ -2979,14 +3192,22 @@ function read_webtest_file_ws(path, onSuccess, onError) {
     finished = true;
     clearTimeout(timer);
     if (quietTimer) clearTimeout(quietTimer);
+    ctl.onopen = ctl.onmessage = ctl.onend = ctl.onerror = ctl.onclose = null;
     try { ctl.close(); } catch {}
     flush(ok, buffer);
   };
-  const timer = setTimeout(() => done(false), 1800);
+  const timer = setTimeout(() => {
+    if (!opened) mark_ws_unavailable();
+    done(false);
+  }, 2200);
   ctl.onopen = () => {
+    opened = true;
     try { ctl.send(path === '/tmp/upload/webtest.txt' ? 'test-cache' : 'test-backup'); } catch { done(false); }
   };
-  ctl.onerror = () => done(false);
+  ctl.onerror = () => {
+    if (!opened) mark_ws_unavailable();
+    done(false);
+  };
   ctl.onmessage = (ev) => {
     const msg = String(ev.data || '');
     buffer += msg;
@@ -2994,7 +3215,11 @@ function read_webtest_file_ws(path, onSuccess, onError) {
     if (quietTimer) clearTimeout(quietTimer);
     quietTimer = setTimeout(() => done(true), 350);
   };
-  ctl.onclose = () => done(buffer.length > 0);
+  ctl.onend = () => done(true);
+  ctl.onclose = () => {
+    if (!opened) mark_ws_unavailable();
+    done(buffer.length > 0);
+  };
   return true;
 }
 
@@ -3034,7 +3259,13 @@ function load_latency_cache(missingOnly = false) {
       else consume(res);
     }, fallbackHttp);
   }
-  readCache(false);
+  if (ws_probe_pending) {
+    wait_ws_probe_ready(2000).then(() => {
+      if (epoch === latencyReadEpoch) readCache(false);
+    });
+  } else {
+    readCache(false);
+  }
   return true;
 }
 
@@ -3101,8 +3332,11 @@ function start_latency_ws(action) {
     clearTimeout(openTimer);
     try { wswt.send('test-live'); } catch { fallback(); }
   };
-  wswt.onerror = () => { clearTimeout(openTimer); if (batch_test_running) fallback(); };
-  wswt.onclose = () => { clearTimeout(openTimer); if (batch_test_running && !batch_ws_completed) fallback(); };
+  wswt.onend = () => {
+    batch_ws_last_message_at = Date.now();
+  };
+  wswt.onerror = () => { clearTimeout(openTimer); if (!opened) mark_ws_unavailable(); if (batch_test_running) fallback(); };
+  wswt.onclose = () => { clearTimeout(openTimer); if (!opened) mark_ws_unavailable(); if (batch_test_running && !batch_ws_completed) fallback(); };
   wswt.onmessage = (ev) => {
     batch_ws_last_message_at = Date.now();
     const payload = String(ev.data || '');
@@ -3155,25 +3389,23 @@ function get_latency_data_single(node, retry, pollSeq) {
     notify_vue_nodes_sync(true);
     return;
   }
-  w.fssAdminFile({
-    url: '/_temp/webtest.txt',
-    type: 'GET',
-    cache: false,
-    dataType: 'text',
+  if (typeof w.fssAdminRead !== 'function') return false;
+  w.fssAdminRead(`test-node ${node}`, {
+    timeout: 6000,
+    silentAuth: true,
     success(res) {
       if (seq !== singleLatencyPollSeq || !is_latency_feature_enabled()) return;
-      const lines = String(res || '').split('\n');
+      const arr = parse_webtest_lines(res);
       let value = null;
-      let stopAfter = false;
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const parts = lines[i].split('>').map((p) => p.trim());
-        if (parts.length >= 2 && parts[0] === 'stop' && value === null) { stopAfter = true; continue; }
-        if (parts.length >= 2 && parts[0] === String(node)) { value = parts[1]; break; }
-      }
-      if (!value) { setTimeout(() => get_latency_data_single(node, retry + 1, seq), 200); return; }
+      let hasStop = false;
+      arr.forEach(([k, v]) => {
+        if (k === 'stop') hasStop = true;
+        else if (k === String(node)) value = v;
+      });
+      if (!value) { setTimeout(() => get_latency_data_single(node, retry + 1, seq), 250); return; }
       write_webtest([[String(node), value]]);
-      if (is_latency_transient_state(value) || !stopAfter) {
-        setTimeout(() => get_latency_data_single(node, retry + 1, seq), 200);
+      if (is_latency_transient_state(value) || !hasStop) {
+        setTimeout(() => get_latency_data_single(node, retry + 1, seq), 250);
         return;
       }
       single_test_running = false;
@@ -3183,7 +3415,7 @@ function get_latency_data_single(node, retry, pollSeq) {
     },
     error() {
       if (seq !== singleLatencyPollSeq || !single_test_running) return;
-      setTimeout(() => get_latency_data_single(node, retry + 1, seq), 250);
+      setTimeout(() => get_latency_data_single(node, retry + 1, seq), 300);
     },
   });
 }
@@ -3214,12 +3446,18 @@ function start_single_latency_ws(node) {
   singleLatencySocket.onopen = () => {
     if (singleLatencySocket !== ref) return;
     opened = true;
+    singleLatencyWsLastMessageAt = Date.now();
     clearTimeout(singleLatencyWsOpenTimer);
     try { singleLatencySocket.send(`test-node ${node}`); } catch { fallback(); }
+  };
+  singleLatencySocket.onend = () => {
+    if (singleLatencySocket !== ref) return;
+    singleLatencyWsLastMessageAt = Date.now();
   };
   singleLatencySocket.onerror = singleLatencySocket.onclose = () => {
     if (singleLatencySocket !== ref) return;
     clearTimeout(singleLatencyWsOpenTimer);
+    if (!opened) mark_ws_unavailable();
     singleLatencySocket = null;
     if (single_test_running && String(single_test_node) === String(node) && !singleLatencyWsFallbackStarted) fallback();
   };
@@ -4905,7 +5143,7 @@ function buildPagesHostBridge() {
     },
     restartDnsmasq() {
       db_ss.ss_basic_action = '21';
-      push_data('ss_conf.sh', '8', is_ws_available() ? {} : '');
+      push_data('ss_conf.sh', '8', {});
       return Promise.resolve({ ok: true });
     },
     startDnsTest(s, digOpt, digUsr, onChunk) {
@@ -5219,94 +5457,59 @@ function buildPagesHostBridge() {
     },
     loadLog(view, cbs) {
       const viewMap = {
-        plugin: { ws: 'log-plugin', http: '/_temp/ss_log.txt', empty: '获取插件日志失败！', adminView: false },
-        subscribe: { ws: 'log-subscribe', http: '/_temp/ss_subscribe_log.txt', empty: '暂无订阅日志记录。', adminView: false },
-        xray: { ws: 'log-xray', http: '', empty: '暂无 Xray 实时日志。', adminView: true },
-        chinadns: { ws: 'log-chinadns', http: '', empty: '暂无 ChinaDNS-NG 实时日志。', adminView: true },
-        'smartdns-audit': { ws: 'log-smartdns-audit', http: '', empty: '暂无 SmartDNS 查询日志。', adminView: true },
-        'smartdns-error': { ws: 'log-smartdns-error', http: '', empty: '暂无 SmartDNS 错误日志。', adminView: true },
+        plugin: { ws: 'log-plugin', empty: '获取插件日志失败！' },
+        subscribe: { ws: 'log-subscribe', empty: '暂无订阅日志记录。' },
+        xray: { ws: 'log-xray', empty: '暂无 Xray 实时日志。' },
+        chinadns: { ws: 'log-chinadns', empty: '暂无 ChinaDNS-NG 实时日志。' },
+        'smartdns-audit': { ws: 'log-smartdns-audit', empty: '暂无 SmartDNS 查询日志。' },
+        'smartdns-error': { ws: 'log-smartdns-error', empty: '暂无 SmartDNS 错误日志。' },
       };
       const meta = viewMap[view] || viewMap.plugin;
       const wsCmd = meta.ws;
-      const httpUrl = meta.http;
       const emptyMsg = meta.empty;
       let cancelled = false;
       let sock = null;
-      const pollKey = `vue_log_${wsCmd}_${Date.now()}`;
+      let openTimer = null;
       const loadHttpFallback = () => {
         if (cancelled) return;
-        if (meta.adminView || !httpUrl) {
-          if (typeof w.fssAdminRead !== 'function') {
-            if (!cancelled && cbs && cbs.onError) cbs.onError(emptyMsg);
-            return;
-          }
-          w.fssAdminRead(wsCmd, {
-            timeout: 12000,
-            silentAuth: true,
-            success(resp) {
-              if (cancelled) return;
-              const clean = String(resp || '').replace(/XU6J03M6/g, '');
-              if (cbs && cbs.onReplace) cbs.onReplace(clean);
-              if (cbs && cbs.onDone) cbs.onDone(true);
-            },
-            error() {
-              if (!cancelled && cbs && cbs.onError) cbs.onError(emptyMsg);
-            },
-          });
+        if (typeof w.fssAdminRead !== 'function') {
+          if (!cancelled && cbs && cbs.onError) cbs.onError(emptyMsg);
           return;
         }
-        poll_text_file({
-          key: pollKey,
-          reset: true,
-          url: httpUrl,
-          dataType: 'text',
-          onSuccess(resp, state) {
-            if (cancelled) return { done: true };
-            if (String(resp || '').indexOf('XU6J03M6') !== -1) {
-              if (cbs && cbs.onReplace) cbs.onReplace(String(resp).replace(/XU6J03M6/g, ''));
-              if (cbs && cbs.onDone) cbs.onDone(true);
-              return { done: true };
-            }
-            note_text_file_poll_progress(state, resp);
-            if (cbs && cbs.onReplace) cbs.onReplace(resp);
-            if (state.noChange > 5) { if (cbs && cbs.onDone) cbs.onDone(true); return { done: true }; }
-            return { done: false, delay: 120 };
+        w.fssAdminRead(wsCmd, {
+          timeout: 12000,
+          silentAuth: true,
+          success(resp) {
+            if (cancelled) return;
+            const clean = String(resp || '').replace(/XU6J03M6/g, '');
+            if (cbs && cbs.onReplace) cbs.onReplace(clean);
+            if (cbs && cbs.onDone) cbs.onDone(true);
           },
-          onError() {
+          error() {
             if (!cancelled && cbs && cbs.onError) cbs.onError(emptyMsg);
-            return { done: true };
           },
         });
       };
-      if (is_ws_available() && typeof w.fssAdminSocket === 'function') {
-        const lines = [];
-        let done = false;
-        const finishWs = () => {
-          if (cancelled || done) return;
-          done = true;
-          if (cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
-          if (cbs && cbs.onDone) cbs.onDone(true);
-          try { if (sock) sock.close(); } catch {}
-        };
-        try {
-          sock = w.fssAdminSocket();
-          sock.onopen = () => { if (!cancelled) sock.send(wsCmd); else try { sock.close(); } catch {} };
-          sock.onmessage = (ev) => {
-            if (cancelled || done) return;
-            if (ev.data === 'XU6J03M6') {
-              finishWs();
-            } else {
-              lines.push(String(ev.data || ''));
-              if (lines.length % 40 === 0 && cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
-            }
-          };
-          sock.onend = () => {
-            finishWs();
-          };
-          sock.onerror = () => { if (cancelled || done) return; done = true; try { sock.close(); } catch {} loadHttpFallback(); };
-          sock.onclose = () => {
+      const startLoad = () => {
+        if (cancelled) return;
+        if (is_ws_available() && typeof w.fssAdminSocket === 'function') {
+          const lines = [];
+          let done = false;
+          let opened = false;
+          const finishWs = () => {
             if (cancelled || done) return;
             done = true;
+            if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+            if (cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
+            if (cbs && cbs.onDone) cbs.onDone(true);
+            try { if (sock) sock.close(); } catch {}
+          };
+          const failWs = () => {
+            if (cancelled || done) return;
+            done = true;
+            if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+            if (!opened) mark_ws_unavailable();
+            try { if (sock) sock.close(); } catch {}
             if (lines.length) {
               if (cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
               if (cbs && cbs.onDone) cbs.onDone(true);
@@ -5314,15 +5517,42 @@ function buildPagesHostBridge() {
               loadHttpFallback();
             }
           };
-        } catch {
+          try {
+            sock = w.fssAdminSocket();
+            openTimer = setTimeout(() => { if (!opened) failWs(); }, 2500);
+            sock.onopen = () => {
+              opened = true;
+              if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+              if (!cancelled) sock.send(wsCmd); else try { sock.close(); } catch {}
+            };
+            sock.onmessage = (ev) => {
+              if (cancelled || done) return;
+              if (ev.data === 'XU6J03M6') {
+                finishWs();
+              } else {
+                lines.push(String(ev.data || ''));
+                if (lines.length % 40 === 0 && cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
+              }
+            };
+            sock.onend = finishWs;
+            sock.onerror = failWs;
+            sock.onclose = failWs;
+          } catch {
+            if (!opened) mark_ws_unavailable();
+            loadHttpFallback();
+          }
+        } else {
           loadHttpFallback();
         }
+      };
+      if (ws_probe_pending) {
+        wait_ws_probe_ready(2000).then(startLoad);
       } else {
-        loadHttpFallback();
+        startLoad();
       }
       return () => {
         cancelled = true;
-        clear_text_file_poll_state(pollKey);
+        if (openTimer) { clearTimeout(openTimer); openTimer = null; }
         if (sock) { sock.onopen = sock.onmessage = sock.onend = sock.onerror = sock.onclose = null; try { sock.close(); } catch {} sock = null; }
       };
     },
@@ -5498,7 +5728,7 @@ function buildPagesHostBridge() {
     },
     resetAllConfig() {
       db_ss.ss_basic_action = '10';
-      push_data('ss_conf.sh', '3', '');
+      push_data('ss_conf.sh', '3', {});
       return Promise.resolve({ ok: true });
     },
     saveRebootCron(sched) {
@@ -5586,6 +5816,8 @@ export function initFssRuntime() {
   w.downloadNodeJson = downloadNodeJson;
   w.FssUi = fssUi;
   w.is_ws_available = is_ws_available;
+  w.__fssMarkWsUnavailable = mark_ws_unavailable;
+  w.__fssWaitWsProbe = wait_ws_probe_ready;
   w.get_dbus_data = get_dbus_data;
   w.refresh_dbss = refresh_dbss;
   w.refresh_table = refresh_table;
@@ -5747,9 +5979,16 @@ export function initFssRuntime() {
           sync_status_polling_after_dbus_refresh();
         }
         if (shellState.activeTab === 1 && is_latency_feature_enabled()) {
-          if (batch_test_running) start_latency_ws(2);
-          else if (shellState.ready) maybe_start_node_latency_auto_refresh();
-          else load_latency_cache();
+          if (batch_test_running) {
+            if (!start_latency_ws(2)) {
+              batchLatencyPollSeq += 1;
+              get_latency_data(2, batchLatencyPollSeq);
+            }
+          } else if (shellState.ready) {
+            maybe_start_node_latency_auto_refresh();
+          } else {
+            load_latency_cache();
+          }
         }
       }
     });

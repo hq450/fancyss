@@ -26,20 +26,33 @@
 	}
 	function readWs(view) {
 		return new Promise(function (resolve, reject) {
-			var sock, done = false, buf = [];
-			var alarm = setTimeout(function () { finish(Error('ws_timeout')); }, 8000);
+			var sock, done = false, opened = false, buf = [];
+			var alarm = setTimeout(function () { finish(Error('ws_timeout')); }, 12000);
+			var openAlarm = setTimeout(function () {
+				if (!opened) {
+					if (typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+					finish(Error('ws_open_timeout'));
+				}
+			}, 2500);
 			function finish(err, val) {
 				if (done) return;
 				done = true;
 				clearTimeout(alarm);
+				clearTimeout(openAlarm);
 				if (sock) {
 					sock.onopen = sock.onmessage = sock.onend = sock.onerror = sock.onclose = null;
 					try { sock.close(); } catch (_) {}
 				}
 				if (err) reject(err); else resolve(val);
 			}
-			try { sock = w.fssAdminSocket(); } catch (e) { finish(e); return; }
+			try { sock = w.fssAdminSocket(); } catch (e) {
+				if (typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+				finish(e);
+				return;
+			}
 			sock.onopen = function () {
+				opened = true;
+				clearTimeout(openAlarm);
 				try { sock.send(view); } catch (e) { finish(e); }
 			};
 			sock.onmessage = function (ev) {
@@ -60,14 +73,26 @@
 					try { finish(null, JSON.parse(buf.join('\n'))); } catch (_) { finish(Error('ws_invalid_json')); }
 				}
 			};
-			sock.onerror = sock.onclose = function () { finish(Error('ws_closed')); };
+			sock.onerror = sock.onclose = function () {
+				if (!opened && typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+				finish(Error('ws_closed'));
+			};
 		});
 	}
-	function read(view) {
-		if (canUseWsMonitor()) {
-			return readWs(view).catch(function () { return readHttp(view); });
+	function waitProbeIfPending() {
+		if (!w.ws_probe_pending) return Promise.resolve();
+		if (w.__fssWsProbePromise && typeof w.__fssWsProbePromise.then === 'function') {
+			return Promise.race([w.__fssWsProbePromise, new Promise(function (r) { setTimeout(r, 2200); })]);
 		}
-		return readHttp(view);
+		return Promise.resolve();
+	}
+	function read(view) {
+		return waitProbeIfPending().then(function () {
+			if (canUseWsMonitor()) {
+				return readWs(view).catch(function () { return readHttp(view); });
+			}
+			return readHttp(view);
+		});
 	}
 	function scheduleSilentReload(delayMs) {
 		if (!editor || typeof editor.reload !== 'function') return;
@@ -178,10 +203,28 @@
 	function startMonitorWs() {
 		if (!active || !visible || d.hidden || !editor || monitorWs) return false;
 		if (!canUseWsMonitor()) return false;
-		var sock;
-		try { sock = w.fssAdminSocket(); } catch (_) { return false; }
+		var sock, opened = false, openAlarm = null;
+		try { sock = w.fssAdminSocket(); } catch (_) {
+			if (typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+			return false;
+		}
 		monitorWs = sock;
+		function failOpen() {
+			if (openAlarm != null) { clearTimeout(openAlarm); openAlarm = null; }
+			if (monitorWs !== sock) return;
+			stopMonitorWs();
+			if (!opened && typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+			if (active && visible && !d.hidden) {
+				clearTimeout(timer);
+				timer = setTimeout(poll, opened ? 5000 : 120);
+			}
+		}
+		openAlarm = setTimeout(function () {
+			if (!opened) failOpen();
+		}, 2500);
 		sock.onopen = function () {
+			opened = true;
+			if (openAlarm != null) { clearTimeout(openAlarm); openAlarm = null; }
 			if (monitorWs !== sock || !visible || d.hidden) { stopMonitorWs(); return; }
 			try { sock.send('shunt-monitor'); } catch (_) { stopMonitorWs(); poll(); }
 		};
@@ -195,14 +238,7 @@
 				editor.stats({ error: true });
 			}
 		};
-		sock.onerror = sock.onclose = function () {
-			if (monitorWs !== sock) return;
-			monitorWs = null;
-			if (active && visible && !d.hidden) {
-				clearTimeout(timer);
-				timer = setTimeout(poll, 5000);
-			}
-		};
+		sock.onerror = sock.onclose = failOpen;
 		return true;
 	}
 	function poll() {
@@ -319,20 +355,33 @@
 	function readLogOnce() {
 		return new Promise(function (resolve) {
 			if (canUseWsMonitor()) {
-				var s, lines = [], done = false;
-				var t = setTimeout(function () { end(null); }, 4000);
+				var s, lines = [], done = false, opened = false;
+				var t = setTimeout(function () { end(null); }, 6000);
+				var openT = setTimeout(function () {
+					if (!opened) {
+						if (typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+						end(null);
+					}
+				}, 2500);
 				function end(text) {
 					if (done) return;
-					done = true; clearTimeout(t);
+					done = true; clearTimeout(t); clearTimeout(openT);
 					if (s) { s.onopen = s.onmessage = s.onend = s.onerror = s.onclose = null; try { s.close(); } catch (_) {} }
 					if (text !== null) resolve(text);
 					else w.fssAdminRead('log-plugin', { timeout: 5000, silentAuth: true, success: resolve, error: function () { resolve(''); } });
 				}
-				try { s = w.fssAdminSocket(); } catch (_) { end(null); return; }
-				s.onopen = function () { try { s.send('log-plugin'); } catch (_) { end(null); } };
+				try { s = w.fssAdminSocket(); } catch (_) {
+					if (typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+					end(null);
+					return;
+				}
+				s.onopen = function () { opened = true; clearTimeout(openT); try { s.send('log-plugin'); } catch (_) { end(null); } };
 				s.onmessage = function (ev) { lines.push(String(ev.data || '')); };
 				s.onend = function () { end(lines.join('\n')); };
-				s.onerror = s.onclose = function () { end(lines.length ? lines.join('\n') : null); };
+				s.onerror = s.onclose = function () {
+					if (!opened && typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+					end(lines.length ? lines.join('\n') : null);
+				};
 				return;
 			}
 			w.fssAdminRead('log-plugin', { timeout: 5000, silentAuth: true, success: resolve, error: function () { resolve(''); } });
@@ -392,13 +441,27 @@
 			});
 		}
 		if (canUseWsMonitor()) {
-			var buf = [];
+			var buf = [], logOpened = false, logOpenTimer = null;
+			function switchToHttp() {
+				if (logOpenTimer != null) { clearTimeout(logOpenTimer); logOpenTimer = null; }
+				if (!logActive) return;
+				if (!logOpened && typeof w.__fssMarkWsUnavailable === 'function') w.__fssMarkWsUnavailable();
+				if (logWs) {
+					var s = logWs; logWs = null;
+					s.onopen = s.onmessage = s.onend = s.onerror = s.onclose = null;
+					try { s.close(); } catch (_) {}
+				}
+				logTimer = setTimeout(pollHttp, 150);
+			}
 			try {
 				logWs = w.fssAdminSocket();
+				logOpenTimer = setTimeout(function () { if (!logOpened) switchToHttp(); }, 2500);
 				logWs.onopen = function () {
+					logOpened = true;
+					if (logOpenTimer != null) { clearTimeout(logOpenTimer); logOpenTimer = null; }
 					if (!logActive || !logWs) return;
 					buf = [];
-					try { logWs.send('log-plugin'); } catch (_) { stopRestartLogPoll(); logActive = true; pollHttp(); }
+					try { logWs.send('log-plugin'); } catch (_) { switchToHttp(); }
 				};
 				logWs.onmessage = function (ev) { if (logActive) buf.push(String(ev.data || '')); };
 				logWs.onend = function () {
@@ -407,15 +470,12 @@
 					buf = [];
 					logTimer = setTimeout(function () {
 						if (!logActive || !logWs) return;
-						try { logWs.send('log-plugin'); } catch (_) { pollHttp(); }
+						try { logWs.send('log-plugin'); } catch (_) { switchToHttp(); }
 					}, logSawFresh ? 200 : 120);
 				};
-				logWs.onerror = logWs.onclose = function () {
-					if (!logActive) return;
-					logWs = null;
-					logTimer = setTimeout(pollHttp, 200);
-				};
+				logWs.onerror = logWs.onclose = switchToHttp;
 			} catch (_) {
+				if (logOpenTimer != null) { clearTimeout(logOpenTimer); logOpenTimer = null; }
 				logWs = null;
 				pollHttp();
 			}

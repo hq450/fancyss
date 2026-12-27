@@ -3,10 +3,11 @@
 function fssAdminSocket() {
 	var wire = new WebSocket("ws://" + window.location.hostname + ":803/");
 	var socket = {readyState: 0};
-	var active = "", nonce = "", granted = false, timer = null, auth = null;
+	var active = "", nonce = "", granted = false, timer = null, auth = null, b64Chunks = null;
 	var repeat = {"shunt":6000, "shunt-monitor":5000, "test-live":500};
 	function cancel() {
 		clearTimeout(timer);
+		b64Chunks = null;
 		if (auth) { var pending = auth; auth = null; pending.abort(); }
 	}
 	socket.close = function() { socket.readyState = 2; cancel(); wire.close(); };
@@ -20,7 +21,7 @@ function fssAdminSocket() {
 		clearTimeout(timer);
 		if (active === view) return;
 		if (active) throw new Error("WebSocket busy");
-		active = view; nonce = ""; granted = false; wire.send(view);
+		active = view; nonce = ""; granted = false; b64Chunks = null; wire.send(view);
 	};
 	wire.onopen = function(e) { socket.readyState = 1; if (socket.onopen) socket.onopen(e); };
 	wire.onclose = function(e) { socket.readyState = 3; cancel(); if (socket.onclose) socket.onclose(e); };
@@ -59,9 +60,23 @@ function fssAdminSocket() {
 			});
 			return;
 		}
+		if (message.indexOf("__FSS_B64__ ") === 0) {
+			if (!b64Chunks) b64Chunks = [];
+			b64Chunks.push(message.slice(12));
+			return;
+		}
 		if (message === "FSS-END " + nonce) {
 			var view = active;
-			active = ""; nonce = ""; granted = false;
+			var pendingB64 = b64Chunks;
+			active = ""; nonce = ""; granted = false; b64Chunks = null;
+			if (pendingB64 && socket.onmessage) {
+				try {
+					socket.onmessage({ data: base64_decode_utf8(pendingB64.join("")) });
+				} catch (err) {
+					failed();
+					return;
+				}
+			}
 			if (socket.onend) socket.onend(view);
 			var delay = repeat[view] || (view.indexOf("test-node ") === 0 ? 400 : 0);
 			if (delay) timer = setTimeout(function() {
@@ -275,7 +290,10 @@ function fssAdminFile(opts) {
 	var path = opts.url.split("?")[0];
 	var views = {"/_temp/ss_log.txt":"log-plugin","/_temp/ss_subscribe_log.txt":"log-subscribe",
 		"/_temp/webtest.txt":"test-cache","/_temp/webtest_bakcup.txt":"test-backup",
-		"/_temp/ss_status_front.txt":"status-cache"};
+		"/_temp/ss_status_front.txt":"status-cache",
+		"/_temp/dns_cdn.txt":"log-dns 1","/_temp/dns_cdn_apple.txt":"log-dns 2",
+		"/_temp/dns_cdn_google.txt":"log-dns 3","/_temp/dns_gfwlist.txt":"log-dns 4",
+		"/_temp/dns_cdn_china.txt":"log-dns 5","/_temp/dns_dig_result.txt":"log-dns 6"};
 	var view = views[path], match = /^\/_temp\/ss_import_([a-f0-9]{32})\.log$/.exec(path);
 	if (match) view = "log-import " + match[1];
 	return view ? fssAdminRead(view, opts) : $.ajax(opts);
@@ -500,18 +518,27 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 		poll();
 	}
 	function startWatch() {
-		if (typeof ws_flag === "undefined" || ws_flag != 1 || typeof WebSocket === "undefined") {
+		var wsOk = typeof is_ws_available === "function"
+			? is_ws_available()
+			: (typeof ws_flag !== "undefined" && ws_flag == 1 && typeof WebSocket !== "undefined");
+		if (!wsOk || typeof WebSocket === "undefined") {
 			poll();
 			return;
 		}
+		var opened = false;
 		try {
 			applyWs = fssAdminSocket();
 		} catch (e) {
+			if (typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
 			fallbackToHttpPoll();
 			return;
 		}
-		applyWsOpenTimer = setTimeout(fallbackToHttpPoll, 2500);
+		applyWsOpenTimer = setTimeout(function() {
+			if (!opened && typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+			fallbackToHttpPoll();
+		}, 2500);
 		applyWs.onopen = function() {
+			opened = true;
 			if (applyWsOpenTimer != null) { clearTimeout(applyWsOpenTimer); applyWsOpenTimer = null; }
 			if (!applyWs || completed) return;
 			try {
@@ -535,8 +562,13 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 				handleState(msg.slice(20), true);
 			}
 		};
-		applyWs.onerror = fallbackToHttpPoll;
-		applyWs.onclose = fallbackToHttpPoll;
+		applyWs.onend = function() {
+			if (!completed) fallbackToHttpPoll();
+		};
+		applyWs.onerror = applyWs.onclose = function() {
+			if (!opened && typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+			fallbackToHttpPoll();
+		};
 	}
 	if (logOnly) {
 		if (logOpenDelayMs > 0) {

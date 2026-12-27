@@ -67,6 +67,7 @@ authorize() {
 }
 
 . /koolshare/scripts/ss_admin_views.sh
+FSS_WS_MODE=1
 
 previous_view=; previous_inode=; previous_lines=0
 while IFS= read -r view; do

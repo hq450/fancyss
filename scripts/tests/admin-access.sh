@@ -28,6 +28,12 @@ for view in apply-result apply-log apply-stream; do
     reject fss_admin_view_allowed "$view" 123456789
     reject fss_admin_view_allowed "$view" 1 extra
 done
+for dns_idx in 1 2 3 4 5 6; do
+    accept fss_admin_view_allowed log-dns "$dns_idx"
+done
+for bad_dns in '' 0 7 ../etc '1 2' abc; do
+    reject fss_admin_view_allowed log-dns "$bad_dns"
+done
 reject fss_admin_control_allowed restart extra
 for action in start restart stop status-settings test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
     accept fss_admin_control_allowed "$action"

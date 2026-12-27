@@ -168,10 +168,12 @@ export function profileTransport({
         try { socket = open(); } catch (e) { const err = new Error('连接已断开，请查询原请求结果。'); err._wsOpenFailed = true; reject(err); return; }
         let state = fastRead ? 'read' : 'open', nonce, length, hash, compressed = false, offset = 0, chunks = [], finished = false, opened = false;
         const timer = setTimeout(() => fail('请求超时，请查询原请求结果。'), 300000);
+        const openTimer = !customConnect ? setTimeout(() => { if (!opened) fail('连接已断开，请查询原请求结果。', true); }, 2500) : null;
         function finish(error,data) {
           if (finished) return;
           finished = true;
           clearTimeout(timer);
+          if (openTimer) clearTimeout(openTimer);
           try { socket.close(); } catch {}
           if (error) reject(error); else resolve(data);
         }
@@ -192,6 +194,7 @@ export function profileTransport({
         socket.onerror = socket.onclose = () => fail('连接已断开，请查询原请求结果。', !opened);
         socket.onopen = () => {
           opened = true;
+          if (openTimer) clearTimeout(openTimer);
           socket.send('profile ' + method);
           const cmd = fastRead
             ? ['READ', id, digest, client, ...(wantGz ? ['gz'] : []), ...(readStage ? [readStage] : [])]
@@ -240,6 +243,9 @@ export function profileTransport({
       // Only fall back to HTTP if the WS handshake never even opened (no side effects sent).
       if (err && err._wsOpenFailed && !customConnect && getHttp()) {
         try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem('fancyss.ws.ok'); } catch {}
+        if (typeof window !== 'undefined' && typeof window.__fssMarkWsUnavailable === 'function') {
+          window.__fssMarkWsUnavailable();
+        }
         return exchangeHttp(method, id, body, digest, wantGz, readStage);
       }
       throw err;

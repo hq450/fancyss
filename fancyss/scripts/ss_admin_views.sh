@@ -130,10 +130,32 @@ fss_tailscale_peers_view() {
 	jq -cn --argjson p "$peers" '{ok:true,running:true,cached:false,peers:$p}'
 }
 
-fss_admin_show_view() {
-	local data=/tmp/upload
+fss_ws_json() {
+	if [ "${FSS_WS_MODE:-0}" != 1 ]; then
+		"$@"
+		return $?
+	fi
+	"$@" | base64 | awk '{
+		gsub(/[ \t\r\n]/, "")
+		s = s $0
+		while (length(s) >= 768) {
+			print "__FSS_B64__ " substr(s, 1, 768)
+			fflush()
+			s = substr(s, 769)
+			n++
+		}
+	} END {
+		if (length(s)) {
+			print "__FSS_B64__ " s
+			fflush()
+			n++
+		}
+		if (!n) exit 1
+	}'
+}
+
+fss_admin_show_view_json_raw() {
 	case "$1" in
-	ping) echo ws_ok ;;
 	shunt-node-refs|shunt-preset-refs)
 		. /koolshare/scripts/ss_shunt_catalog.sh || return 1
 		if [ "$1" = shunt-node-refs ]; then
@@ -175,8 +197,24 @@ fss_admin_show_view() {
 		chnlist:{date:$d,count:(.site.cn.total // 0)},
 		chnroute:{date:$d,count:(.ip.cn.ipv4 // 0),count_ip:(.ip.cn.ipv4_ips // 0)}
 	}' /koolshare/ss/rules_ng2/meta/rule_counts.json ;;
-	status) /bin/sh /koolshare/scripts/ss_status.sh ws ;;
-	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;
+	smartdns-cache) /bin/sh /koolshare/scripts/ss_smartdns_cache.sh view ;;
+	chinadns-cache) /bin/sh /koolshare/scripts/ss_chinadns_cache.sh view ;;
+	log-runtime-status) /bin/sh /koolshare/scripts/ss_runtime_log.sh status ;;
+	esac
+}
+
+fss_admin_show_view() {
+	local data=/tmp/upload
+	case "$1" in
+	ping) echo ws_ok ;;
+	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|rule-summary|smartdns-cache|chinadns-cache|log-runtime-status)
+		fss_ws_json fss_admin_show_view_json_raw "$@" ;;
+	status) /bin/sh /koolshare/scripts/ss_status.sh ws 2>/dev/null ;;
+	status-native)
+		if [ -S /tmp/status-tool.sock ] && [ -x /koolshare/bin/statusctl ]; then
+			/koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once 2>/dev/null && return 0
+		fi
+		/bin/sh /koolshare/scripts/ss_status.sh ws 2>/dev/null ;;
 	status-cache)
 		local payload
 		[ -s "$data/ss_status_front.txt" ] || return 0
@@ -184,8 +222,6 @@ fss_admin_show_view() {
 		printf '%s\n' "$payload" ;;
 	process) /bin/sh /koolshare/scripts/ss_proc_status.sh ws ;;
 	shunt) /bin/sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
-	smartdns-cache) /bin/sh /koolshare/scripts/ss_smartdns_cache.sh view ;;
-	chinadns-cache) /bin/sh /koolshare/scripts/ss_chinadns_cache.sh view ;;
 	apply-result)
 		[ ! -f "/var/run/fancyss-apply-results/$2" ] || cat "/var/run/fancyss-apply-results/$2" ;;
 	apply-log)
@@ -229,7 +265,6 @@ fss_admin_show_view() {
 		done ;;
 	log-plugin) [ ! -f "$data/ss_log.txt" ] || awk '{print}' "$data/ss_log.txt" ;;
 	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || awk '{print}' "$data/ss_subscribe_log.txt" ;;
-	log-runtime-status) /bin/sh /koolshare/scripts/ss_runtime_log.sh status ;;
 	log-xray) /bin/sh /koolshare/scripts/ss_runtime_log.sh read xray ;;
 	log-chinadns) /bin/sh /koolshare/scripts/ss_runtime_log.sh read chinadns ;;
 	log-smartdns-audit) /bin/sh /koolshare/scripts/ss_runtime_log.sh read smartdns-audit ;;
@@ -237,7 +272,19 @@ fss_admin_show_view() {
 	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;
 	test-backup) [ ! -f "$data/webtest_bakcup.txt" ] || cat "$data/webtest_bakcup.txt" ;;
 	test-live) follow_updates "$data/webtest.txt" "$data/webtest.stream" __FSS_WEBTEST_SNAPSHOT ;;
-	log-import) [ ! -f "$data/ss_import_$2.log" ] || cat "$data/ss_import_$2.log" ;;
+	log-import) [ ! -f "$data/ss_import_$2.log" ] || awk '{print}' "$data/ss_import_$2.log" ;;
+	log-dns)
+		local df=""
+		case "$2" in
+		1) df="$data/dns_cdn.txt" ;;
+		2) df="$data/dns_cdn_apple.txt" ;;
+		3) df="$data/dns_cdn_google.txt" ;;
+		4) df="$data/dns_gfwlist.txt" ;;
+		5) df="$data/dns_cdn_china.txt" ;;
+		6) df="$data/dns_dig_result.txt" ;;
+		*) return 1 ;;
+		esac
+		[ ! -f "$df" ] || awk '{print}' "$df" ;;
 	test-node)
 		if [ -f "$data/webtest.txt" ]; then
 			_lock_alive=0

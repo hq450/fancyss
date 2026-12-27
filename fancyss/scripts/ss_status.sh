@@ -357,7 +357,7 @@ resolve_payload(){
 
 resolve_payload_once_only(){
 	local payload=""
-	if [ "$(status_probe_mode)" = "serve" ];then
+	if [ -x "${STATUS_CTL_BIN}" ] && [ "${STATUS_BG}" != "1" ];then
 		ensure_status_serve_runtime >/dev/null 2>&1 || true
 		if payload="$(refresh_payload_via_ctl)"; then
 			printf '%s' "${payload}"
@@ -367,9 +367,6 @@ resolve_payload_once_only(){
 			printf '%s' "${payload}"
 			return 0
 		fi
-		set_waiting_status
-		get_status_payload
-		return 0
 	fi
 	if status_tool_bin="$(pick_status_tool)"; then
 		if payload="$(refresh_payload_once "${status_tool_bin}")"; then
