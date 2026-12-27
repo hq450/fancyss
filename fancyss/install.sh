@@ -122,59 +122,32 @@ prepare_websocketd_package() {
 		current_md5="$(md5_file "${current}")"
 		incoming_md5="$(md5_file "${incoming}")"
 		if [ -n "${current_md5}" ] && [ "${current_md5}" = "${incoming_md5}" ]; then
-			rm -f "${incoming}" >/dev/null 2>&1 || true
 			echo_date "websocketd 未变化，跳过二进制替换和进程重启。"
 			return 0
 		fi
-		echo_date "检测到 websocketd 二进制变化，将按安装场景安全切换。"
+		if is_fancyss_self_update_install; then
+			echo_date "检测到 websocketd 二进制变化，将先原子替换文件，待更新日志结束后后台静默重启。"
+		else
+			echo_date "检测到 websocketd 二进制变化，将先原子替换文件，安装完成后静默重启。"
+		fi
 	else
 		echo_date "当前未安装 websocketd，将安装并拉起 websocketd。"
 	fi
 	echo 1 >/tmp/fancyss_websocketd_changed
-	if is_fancyss_self_update_install; then
-		if ! defer_websocketd_binary_for_self_update; then
-			echo_date "暂存新版 websocketd 失败，退出安装！"
-			exit_install 1
-		fi
-	fi
 }
 
-prepare_websocketd_for_copy() {
+install_websocketd_for_legacy_copy() {
 	local incoming="${DIR}/bin/websocketd"
-	[ -f "/tmp/fancyss_websocketd_changed" ] || return 0
-	if ! is_fancyss_self_update_install && [ -f "${incoming}" ]; then
-		echo_date "准备切换 websocketd，先停止旧 websocketd 进程..."
-		stop_websocketd_for_install
+	local ws_bytes=0 ws_kb=128
+	[ -f "${incoming}" ] || return 0
+	if [ -f "/tmp/fancyss_websocketd_changed" ] || [ ! -f "/koolshare/bin/websocketd" ]; then
+		ws_bytes=$(wc -c < "${incoming}" 2>/dev/null | awk '{print $1 + 0}')
+		ws_kb=$(((ws_bytes + 1023) / 1024))
+		[ "${ws_kb}" -gt 0 ] || ws_kb=128
+		atomic_install_file "${incoming}" "/koolshare/bin/websocketd" "755" "${ws_kb}" "/jffs" || return 1
 	fi
-}
-
-stop_websocketd_for_install() {
-	local pid=""
-	local WS_PIDFILE="/var/run/fancyss-websocketd.pid"
-	if [ -f "${WS_PIDFILE}" ]; then
-		pid="$(cat "${WS_PIDFILE}" 2>/dev/null)"
-		if [ -n "${pid}" ]; then
-			kill "${pid}" >/dev/null 2>&1 || true
-			sleep 1
-			kill -9 "${pid}" >/dev/null 2>&1 || true
-		fi
-	fi
-	killall websocketd >/dev/null 2>&1 || true
-	ps w | grep -F "/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket" | grep -v grep | awk '{print $1}' | while read -r pid
-	do
-		[ -n "${pid}" ] || continue
-		kill "${pid}" >/dev/null 2>&1 || true
-		sleep 1
-		kill -9 "${pid}" >/dev/null 2>&1 || true
-	done
-	ps w | grep -F "/koolshare/ss/websocket" | grep -v grep | awk '{print $1}' | while read -r pid
-	do
-		[ -n "${pid}" ] || continue
-		kill "${pid}" >/dev/null 2>&1 || true
-		sleep 1
-		kill -9 "${pid}" >/dev/null 2>&1 || true
-	done
-	rm -f "${WS_PIDFILE}" >/dev/null 2>&1 || true
+	# Remove from staging dir so subsequent `cp -rf` never overwrites a running binary in place (ETXTBSY).
+	rm -f "${incoming}" >/dev/null 2>&1 || true
 }
 
 restart_websocketd_async() {
@@ -195,18 +168,18 @@ restart_websocketd_async() {
 				"${SSD}" -K -q -p "${WS_PIDFILE}" >/dev/null 2>&1 || true
 			fi
 			pid="$(cat "${WS_PIDFILE}" 2>/dev/null)"
-			if [ -n "${pid}" ]; then
+			if [ -n "${pid}" ] && [ "${pid}" != "$$" ] && kill -0 "${pid}" >/dev/null 2>&1; then
 				kill "${pid}" >/dev/null 2>&1 || true
-				sleep 1
+				kill -0 "${pid}" >/dev/null 2>&1 && sleep 1
 				kill -9 "${pid}" >/dev/null 2>&1 || true
 			fi
 		fi
 		killall websocketd >/dev/null 2>&1 || true
 		ps w | grep -F "/koolshare/ss/websocket" | grep -v grep | awk '{print $1}' | while read -r pid
 		do
-			[ -n "${pid}" ] || continue
+			[ -n "${pid}" ] && [ "${pid}" != "$$" ] || continue
 			kill "${pid}" >/dev/null 2>&1 || true
-			sleep 1
+			kill -0 "${pid}" >/dev/null 2>&1 && sleep 1
 			kill -9 "${pid}" >/dev/null 2>&1 || true
 		done
 		rm -f "${WS_PIDFILE}" >/dev/null 2>&1 || true
@@ -245,34 +218,26 @@ schedule_websocketd_after_self_update() {
 			waited=$((waited + 1))
 		done
 		sleep 3
-		if [ -x "/tmp/fancyss_deferred_websocketd/websocketd" ]; then
-			tmp_ws="/koolshare/bin/websocketd.fancyss-new.$$"
-			if cp -f /tmp/fancyss_deferred_websocketd/websocketd "${tmp_ws}" >/dev/null 2>&1; then
-				chmod 755 "${tmp_ws}" >/dev/null 2>&1 || true
-				mv -f "${tmp_ws}" /koolshare/bin/websocketd >/dev/null 2>&1 || rm -f "${tmp_ws}" >/dev/null 2>&1 || true
-			fi
-			rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
-		fi
 		if [ -f "${WS_PIDFILE}" ]; then
 			if [ -n "${SSD}" ]; then
 				"${SSD}" -K -q -p "${WS_PIDFILE}" >/dev/null 2>&1 || true
 			fi
 			pid="$(cat "${WS_PIDFILE}" 2>/dev/null)"
-			if [ -n "${pid}" ]; then
+			if [ -n "${pid}" ] && [ "${pid}" != "$$" ] && kill -0 "${pid}" >/dev/null 2>&1; then
 				kill "${pid}" >/dev/null 2>&1 || true
-				sleep 1
+				kill -0 "${pid}" >/dev/null 2>&1 && sleep 1
 				kill -9 "${pid}" >/dev/null 2>&1 || true
 			fi
 		fi
 		killall websocketd >/dev/null 2>&1 || true
 		ps w | grep -F "/koolshare/ss/websocket" | grep -v grep | awk '{print $1}' | while read -r pid
 		do
-			[ -n "${pid}" ] || continue
+			[ -n "${pid}" ] && [ "${pid}" != "$$" ] || continue
 			kill "${pid}" >/dev/null 2>&1 || true
-			sleep 1
+			kill -0 "${pid}" >/dev/null 2>&1 && sleep 1
 			kill -9 "${pid}" >/dev/null 2>&1 || true
 		done
-		rm -f "${WS_PIDFILE}" /tmp/fancyss_self_update_installing /tmp/fancyss_pending_websocketd_restart >/dev/null 2>&1 || true
+		rm -f "${WS_PIDFILE}" /tmp/fancyss_self_update_installing /tmp/fancyss_pending_websocketd_restart /tmp/fancyss_websocketd_changed >/dev/null 2>&1 || true
 		if [ -x "/koolshare/bin/websocketd" ] && [ -f "/koolshare/ss/websocket" ]; then
 			if [ -n "${SSD}" ]; then
 				"${SSD}" -S -q -b -m -p "${WS_PIDFILE}" -x /koolshare/bin/websocketd -- --port=803 /koolshare/ss/websocket >/dev/null 2>&1
@@ -281,7 +246,6 @@ schedule_websocketd_after_self_update() {
 				echo $! > "${WS_PIDFILE}"
 			fi
 		fi
-		rm -f /tmp/fancyss_websocketd_changed >/dev/null 2>&1 || true
 		rm -f "$0" >/dev/null 2>&1
 	EOF
 	chmod +x "${helper}" >/dev/null 2>&1
@@ -294,43 +258,20 @@ handle_websocketd_after_install() {
 		return 0
 	fi
 	if is_fancyss_self_update_install; then
-		if [ -x "/tmp/fancyss_deferred_websocketd/websocketd" ]; then
-			echo_date "检测到 fancyss 自更新场景，延后静默切换 websocketd，避免中断当前 WebSocket 日志。"
+		if [ -x "/koolshare/bin/websocketd" ]; then
+			echo_date "检测到 fancyss 自更新场景，新版 websocketd 已完成原子替换，将在更新日志结束后后台静默重启。"
 			schedule_websocketd_after_self_update
 		else
-			echo_date "检测到 fancyss 自更新场景，本次无需切换 websocketd。"
+			echo_date "检测到 fancyss 自更新场景，未找到可执行 websocketd，跳过重启。"
 		fi
 		return 0
 	fi
 	if is_softcenter_offline_install; then
-		echo_date "检测到软件中心离线安装场景，安装完成后拉起新的 websocketd。"
+		echo_date "检测到软件中心离线安装场景，新版 websocketd 已完成原子替换，安装完成后将静默重启。"
 	else
-		echo_date "websocketd 已变化，安装完成后拉起新的 websocketd。"
+		echo_date "websocketd 已完成原子替换，安装完成后将静默重启。"
 	fi
 	restart_websocketd_async
-}
-
-defer_websocketd_binary_for_self_update() {
-	local incoming="${DIR}/bin/websocketd"
-	[ -f "${incoming}" ] || return 1
-	rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
-	mkdir -p /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || return 1
-	cp -f "${incoming}" /tmp/fancyss_deferred_websocketd/websocketd >/dev/null 2>&1 || {
-		rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
-		return 1
-	}
-	chmod 755 /tmp/fancyss_deferred_websocketd/websocketd >/dev/null 2>&1 || true
-	if ! cmp -s "${incoming}" /tmp/fancyss_deferred_websocketd/websocketd 2>/dev/null; then
-		rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
-		return 1
-	fi
-	date +%s 2>/dev/null > /tmp/fancyss_deferred_websocketd/.staged || {
-		rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
-		return 1
-	}
-	rm -f "${incoming}" >/dev/null 2>&1 || true
-	echo_date "自更新日志通道仍由当前 websocketd 承载，新 websocketd 将在日志结束后静默替换。"
-	return 0
 }
 
 restart_status_runtime_async() {
@@ -1184,7 +1125,6 @@ exit_install(){
 			fi
 			if is_fancyss_self_update_install; then
 				rm -f /tmp/fancyss_self_update_installing /tmp/fancyss_pending_websocketd_restart >/dev/null 2>&1 || true
-				rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
 			fi
 			rm -f /tmp/fancyss_websocketd_changed >/dev/null 2>&1 || true
 			rm -rf "/tmp/fss_install_plan.$$" >/dev/null 2>&1 || true
@@ -2118,13 +2058,8 @@ verify_manifest_candidates() {
 		[ "${_m_act}" = "WRITE" ] || continue
 		_src="${pkg_dir}/${_m_rel}"
 		if [ ! -f "${_src}" ]; then
-			# Only confirmed deferred self-update websocketd may have been moved out already.
-			if [ "${_m_rel}" = "bin/websocketd" ] && [ -f /tmp/fancyss_pending_websocketd_restart ] && [ -f /tmp/fancyss_deferred_websocketd/websocketd ]; then
-				_src="/tmp/fancyss_deferred_websocketd/websocketd"
-			else
-				echo_date "安装包候选文件缺失：${_m_rel}，保留现有文件并退出安装！"
-				return 1
-			fi
+			echo_date "安装包候选文件缺失：${_m_rel}，保留现有文件并退出安装！"
+			return 1
 		fi
 		_sz=$(wc -c < "${_src}" 2>/dev/null | awk '{print $1}')
 		if [ -n "${_m_rawb}" ] && [ "${_sz}" != "${_m_rawb}" ]; then
@@ -2754,7 +2689,6 @@ install_now(){
 
 	if [ "${USE_MANIFEST_INSTALL}" = "1" ];then
 		# Manifest-driven incremental & atomic install (zero tar -cz, skips unchanged files)
-		prepare_websocketd_for_copy
 		echo_date "开始增量原子更新文件（跳过未变化${PLAN_KEEP_COUNT}个，更新${PLAN_WRITE_COUNT}个）..."
 		: > "${PLAN_DIR}/installed_actual.tsv"
 		local _m_mnt _m_act _m_rel _m_dst _m_tpath _m_rawb _m_md5 _m_fsb _m_fkb _m_mode _m_bin _m_written=0 _m_jfb=""
@@ -2787,13 +2721,6 @@ install_now(){
 				if [ "${_m_act}" = "KEEP" ];then
 					printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
 					continue
-				fi
-				# Only confirmed deferred self-update websocketd may have been moved out of ${DIR}/bin/websocketd.
-				if [ "${_m_rel}" = "bin/websocketd" ] && [ ! -f "${DIR}/${_m_rel}" ];then
-					if is_fancyss_self_update_install && [ -f /tmp/fancyss_websocketd_changed ] && [ -f /tmp/fancyss_deferred_websocketd/.staged ] && [ -x /tmp/fancyss_deferred_websocketd/websocketd ];then
-						printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
-						continue
-					fi
 				fi
 				if [ ! -f "${DIR}/${_m_rel}" ];then
 					echo_date "缺失必需候选文件：${_m_rel}，退出安装！"
@@ -2903,7 +2830,7 @@ install_now(){
 			/koolshare/ss/rules_ng2/dat/README.md >/dev/null 2>&1
 
 		echo_date "复制相关二进制文件！此步时间可能较长！"
-		prepare_websocketd_for_copy
+		install_websocketd_for_legacy_copy || exit_install 1
 		cp -rf /tmp/shadowsocks/bin/* /koolshare/bin/ || exit_install 1
 		
 		echo_date "复制相关的脚本文件！"
@@ -3184,8 +3111,8 @@ install_now(){
 			exit_install 1
 		fi
 	else
-		handle_websocketd_after_install
 		fss_retire_old_routing || { echo_date "高级分流档案核验或旧配置清理失败，正在回滚。"; exit_install 1; }
+		handle_websocketd_after_install
 		echo_date "更新完毕（插件原为关闭状态，保持停用），请等待网页自动刷新！"
 		exit_install
 	fi

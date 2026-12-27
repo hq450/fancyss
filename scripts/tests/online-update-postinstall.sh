@@ -104,6 +104,7 @@ for enabled in 0 1; do
 	run_tail_case retire_fail "$enabled" 0 0
 	[ "$(cat "$TMP/tail_retire_fail/rc")" = 1 ] || fail "migration failure reported as success"
 	! grep -q "更新完毕" "$TMP/tail_retire_fail/log" || fail "migration failure completion log"
+	! grep -q "WS_HANDLED" "$TMP/tail_retire_fail/events" || fail "migration failure should not schedule websocketd restart (enabled=$enabled)"
 done
 
 # T5: Outer install_verified_package checks softcenter version & post-install ss_basic_status!

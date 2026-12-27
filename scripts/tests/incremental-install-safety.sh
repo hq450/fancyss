@@ -166,4 +166,82 @@ awk '
 	! verify_manifest_candidates "$cdir/pkg" "$cdir/act_md5.tsv" || fail "C7 wrong md5 accepted"
 )
 
-echo "incremental-install-safety.sh passed all 7 B3 tight-space/symlink/manifest checks."
+# Case 8: atomic_install_file replaces an actively executing binary without ETXTBSY
+(
+	cdir="$TMP/c8"
+	mkdir -p "$cdir/dst" "$cdir/ram"
+	sleep_bin="$(command -v sleep)"
+	cp -f "$sleep_bin" "$cdir/dst/websocketd"
+	chmod 755 "$cdir/dst/websocketd"
+	cat > "$cdir/src_ws" <<-'EOF'
+		#!/bin/sh
+		echo "NEW_WS_V2"
+	EOF
+	chmod 755 "$cdir/src_ws"
+	mount_available_kb() { echo 99999; }
+	# shellcheck source=/dev/null
+	. "$TMP/b3_funcs.sh"
+	"$cdir/dst/websocketd" 30 &
+	old_pid=$!
+	trap 'kill "$old_pid" 2>/dev/null || true' EXIT
+	sleep 1
+	kill -0 "$old_pid" 2>/dev/null || fail "C8 running binary exited prematurely"
+	atomic_install_file "$cdir/src_ws" "$cdir/dst/websocketd" 755 64 /jffs "$cdir/ram" || fail "C8 atomic replace failed on running binary"
+	kill -0 "$old_pid" 2>/dev/null || fail "C8 atomic replace interrupted running process"
+	[ "$("$cdir/dst/websocketd")" = "NEW_WS_V2" ] || fail "C8 replaced binary did not run new version"
+	kill "$old_pid" 2>/dev/null || true
+	wait "$old_pid" 2>/dev/null || true
+	trap - EXIT
+)
+
+# Case 9: self-update websocketd no longer removes DIR/bin/websocketd or stages into /tmp/fancyss_deferred_websocketd
+(
+	cdir="$TMP/c9"
+	mkdir -p "$cdir/pkg/bin" "$cdir/ks/bin"
+	printf 'OLD_WS_BIN' > "$cdir/ks/bin/websocketd"
+	printf 'NEW_WS_BIN' > "$cdir/pkg/bin/websocketd"
+	awk '
+		/^md5_file\(\)/ { on = 1 }
+		/^restart_websocketd_async\(\)/ { on = 0 }
+		on { print }
+	' "$INSTALL_SH" | sed \
+		-e "s|/koolshare/bin/websocketd|$cdir/ks/bin/websocketd|g" \
+		-e "s|/tmp/fancyss_websocketd_changed|$cdir/changed|g" \
+		-e "s|/tmp/fancyss_pending_websocketd_restart|$cdir/pending|g" \
+		-e "s|/tmp/fancyss_deferred_websocketd|$cdir/deferred|g" > "$cdir/ws_funcs.sh"
+	DIR="$cdir/pkg"
+	echo_date() { printf '%s\n' "$*" >> "$cdir/log"; }
+	is_fancyss_self_update_install() { return 0; }
+	mount_available_kb() { echo 99999; }
+	# shellcheck source=/dev/null
+	. "$TMP/b3_funcs.sh"
+	# shellcheck source=/dev/null
+	. "$cdir/ws_funcs.sh"
+
+	prepare_websocketd_package
+	[ -f "$cdir/changed" ] || fail "C9 did not mark changed when md5 differs"
+	[ -f "$cdir/pkg/bin/websocketd" ] || fail "C9 removed DIR/bin/websocketd during self-update"
+	[ ! -e "$cdir/deferred" ] || fail "C9 unexpectedly created deferred staging dir"
+
+	# Legacy copy helper atomically replaces target and removes staging source before cp -rf
+	install_websocketd_for_legacy_copy || fail "C9 legacy atomic copy failed"
+	[ "$(cat "$cdir/ks/bin/websocketd")" = "NEW_WS_BIN" ] || fail "C9 legacy copy did not update target"
+	[ ! -e "$cdir/pkg/bin/websocketd" ] || fail "C9 legacy copy left staging binary behind for cp -rf"
+
+	# Unchanged md5: keeps staging binary intact for manifest verification and does not mark changed
+	printf 'NEW_WS_BIN' > "$cdir/pkg/bin/websocketd"
+	prepare_websocketd_package
+	[ ! -f "$cdir/changed" ] || fail "C9 falsely marked changed on identical md5"
+	[ -f "$cdir/pkg/bin/websocketd" ] || fail "C9 deleted staging binary on identical md5"
+)
+
+# Case 10: verify_manifest_candidates has no deferred websocketd exemption
+(
+	! grep -q "fancyss_deferred_websocketd" "$INSTALL_SH" || {
+		# Only allowed as stale-leftover cleanup in prepare_websocketd_package
+		bad="$(grep -n "fancyss_deferred_websocketd" "$INSTALL_SH" | grep -v "rm -rf /tmp/fancyss_deferred_websocketd" || true)"
+		[ -z "$bad" ] || fail "C10 unexpected deferred websocketd reference left in install.sh: $bad"
+	}
+)
+
+echo "incremental-install-safety.sh passed all 10 B3 tight-space/symlink/manifest/websocketd checks."
