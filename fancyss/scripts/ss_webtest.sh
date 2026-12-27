@@ -5988,33 +5988,8 @@ follow_webtest_ws)
 follow_webtest_single_ws)
 	wt_follow_webtest_single_ws "${WEBTEST_ACTION_ARG}"
 	;;
-0)
+0|1|2|3)
 	wt_http_response $1
-	set_latency_job
-	;;
-1)
-	# webtest foreign url changed
-	wt_http_response $1
-	if [ "${ss_failover_enable}" == "1" ];then
-		echo "${LOGTIME1} fancyss：切换国外web延迟检测地址为：${ss_basic_furl}" >>/tmp/upload/ssf_status.txt
-	fi
-	set_latency_job
-	;;
-2)
-	# webtest china url changed
-	wt_http_response $1
-	if [ "${ss_failover_enable}" == "1" ];then
-		echo "${LOGTIME1} fancyss：切换国内web延迟检测地址为：${ss_basic_curl}" >>/tmp/upload/ssc_status.txt
-	fi
-	set_latency_job
-	;;
-3)
-	# webtest foreign + china url changed
-	wt_http_response $1
-	if [ "${ss_failover_enable}" == "1" ];then
-		echo "${LOGTIME1} fancyss：切换国外web延迟检测地址为：${ss_basic_furl}" >>/tmp/upload/ssf_status.txt
-		echo "${LOGTIME1} fancyss：切换国内web延迟检测地址为：${ss_basic_curl}" >>/tmp/upload/ssc_status.txt
-	fi
 	set_latency_job
 	;;
 esac

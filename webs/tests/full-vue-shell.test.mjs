@@ -137,7 +137,7 @@ test('ROG & TUF use transparent card surfaces while keeping modals opaque, and a
     'GlobalOverlays.vue',
     'RealtimeLogModal.vue',
     'LatencySettingsModal.vue',
-    'StatusHistoryModal.vue',
+    'StatusMonitorModal.vue',
     'ProcStatusDashboardModal.vue',
     'HelpAboutModal.vue',
   ]) {
@@ -550,9 +550,10 @@ test('Empty-node mode restricts non-onboarding tabs, disables 4 status buttons, 
   const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
   assert(shellSrc.includes('isEmptyNodeMode') && shellSrc.includes('EMPTY_NODE_ALLOWED_TABS') && shellSrc.includes(':disabled="isTabDisabled(t.id)"'), 'AppShell must lock non-onboarding tabs when nodeCount === 0');
   assert(shellSrc.includes('v-if="!isEmptyNodeMode" class="fss-hero-mode-chip"'), 'AppShell must hide proxy mode chip when nodeCount === 0');
-  for (const act of ['get_proc_status()', 'openShuntCheck()', 'lookup_status_log(1)', 'update_ss()']) {
+  for (const act of ['get_proc_status()', 'openShuntCheck()', 'update_ss()']) {
     assert(shellSrc.includes(`!isEmptyNodeMode && ${act}`), `AppShell must disable hero button for ${act} in empty-node mode`);
   }
+  assert(!shellSrc.includes('lookup_status_log'), 'AppShell must remove retired status history button');
 
   const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
   const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
@@ -613,8 +614,10 @@ test('TODO-7 integrates Virtual Nodes into NodesApp & AccountSettingsApp, retire
 
   const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
   assert(nodesSrc.includes('is-vnode-sec') && nodesSrc.includes('fss-vnode-ghost') && nodesSrc.includes('fss-vnode-drawer'), 'NodesApp must render Virtual Nodes section, Ghost create card, and inline member drawer');
+  assert(nodesSrc.includes('function isExitRunning(key)') && nodesSrc.includes('function isExitSelected(key)') && nodesSrc.includes('appliedMainKey') && nodesSrc.includes('pendingMainKey') && !nodesSrc.includes('Boolean(appliedMainGroupId)'), 'NodesApp must unify virtual and physical node highlight state so stale ssconf_basic_node never highlights when a virtual node is active');
   assert(nodesSrc.indexOf('is-vnode-sec') < nodesSrc.indexOf('v-for="sec in filteredSections"'), 'Virtual Nodes section must appear BEFORE local/subscription node sections');
   assert(nodesSrc.includes('hint-key="virtual_node_intro"') && nodesSrc.includes('commitProfilesImmediate') && nodesSrc.includes('clashModalStyle') && nodesSrc.includes('useModalA11y'), 'NodesApp must include virtual_node_intro hint, immediate save/apply, and plugin-aligned Clash import modal');
+  assert(!nodesSrc.includes('<span>导入 Clash</span>'), 'NodesApp must hide visible Clash proxy-group import button until fancyss native subscription ships');
 
   const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');
   assert(!accSrc.includes('fss-acc-grp-banner'), 'AccountSettingsApp must remove legacy group takeover banner');
@@ -626,13 +629,18 @@ test('TODO-7 integrates Virtual Nodes into NodesApp & AccountSettingsApp, retire
 
   const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
   assert(!shellSrc.includes('NodeGroupsApp') && !shellSrc.includes("label: '节点分组'"), 'AppShell must remove standalone 节点分组 tab (8 tabs total)');
-  assert(shellSrc.includes('<FssIcon name="settings"') && shellSrc.includes('fssUi.openStatusMonitor()'), 'AppShell hero bar must replace ? icon with gear icon opening StatusMonitorModal');
+  assert(!shellSrc.includes('fss-hero-q-btn') && shellSrc.includes('fss-hero-node-pill') && shellSrc.includes('!isEmptyNodeMode && fssUi.openStatusMonitor()'), 'AppShell hero must open StatusMonitorModal from latency metrics, remove gear/history buttons, and render main node pill');
 
+  assert(!fs.existsSync(path.join(websDir, 'src/components/StatusHistoryModal.vue')), 'StatusHistoryModal.vue must be removed');
   const smSrc = fs.readFileSync(path.join(websDir, 'src/components/StatusMonitorModal.vue'), 'utf8');
-  assert(smSrc.includes('usePluginModalPosition') && smSrc.includes('useModalA11y') && smSrc.includes('hint-key="status_interval"') && smSrc.includes('国外状态历史') && smSrc.includes('国内状态历史'), 'StatusMonitorModal must expose interval selector and foreign/china status history buttons in Form-B KV layout');
+  assert(smSrc.includes('usePluginModalPosition') && smSrc.includes('useModalA11y') && smSrc.includes('hint-key="status_check"') && smSrc.includes('hint-key="status_interval"') && smSrc.includes('draft.bg') && smSrc.includes('furlMismatch') && smSrc.includes('GROUP_PROBE_URL_OPTIONS') && smSrc.includes('GROUP_CONNECTIVITY_URL_OPTIONS') && !smSrc.includes('国外状态历史'), 'StatusMonitorModal must expose background toggle, interval, independent 204 URL selects, cross-URL mismatch warning, and status_check hint without status history');
+
+  const latSrc = fs.readFileSync(path.join(websDir, 'src/components/LatencySettingsModal.vue'), 'utf8');
+  assert(latSrc.includes('furlMismatch') && latSrc.includes('shellState.statusMonitor?.furl') && latSrc.includes('主节点状态检测'), 'LatencySettingsModal must warn when foreign URL differs from main-node status monitor');
+  assert(editorSrc.includes('Xray-core') && editorSrc.includes('fss-ge-probe-note'), 'GroupEditorModal must clarify Xray-core probes do not conflict with status monitor or batch webtest');
 
   const ovSrc = fs.readFileSync(path.join(websDir, 'src/components/GlobalOverlays.vue'), 'utf8');
-  assert(ovSrc.includes('<StatusMonitorModal'), 'GlobalOverlays must mount StatusMonitorModal');
+  assert(ovSrc.includes('<StatusMonitorModal') && !ovSrc.includes('StatusHistoryModal'), 'GlobalOverlays must mount StatusMonitorModal and remove StatusHistoryModal');
 
   for (const hk of ['virtual_node_intro', 'node_group_main_exit', 'node_group_fallback', 'status_interval']) {
     assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
@@ -680,7 +688,6 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
     'DnsCacheModal.vue',
     'RulesDetailModal.vue',
     'IngressGuideModal.vue',
-    'StatusHistoryModal.vue',
     'ProcStatusDashboardModal.vue',
   ];
   for (const mf of fixedHeightTabbedModals) {
@@ -701,7 +708,7 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
   }
 
   // Wide (>760px) tabbed modals stay page-centered horizontally while pinning top
-  for (const wf of ['IngressGuideModal.vue', 'StatusHistoryModal.vue', 'ProcStatusDashboardModal.vue']) {
+  for (const wf of ['IngressGuideModal.vue', 'ProcStatusDashboardModal.vue']) {
     const src = fs.readFileSync(path.join(websDir, 'src/components', wf), 'utf8');
     assert(src.includes("horizontalAlign: 'page'"), `${wf} (>760px) must keep horizontalAlign: 'page'`);
   }

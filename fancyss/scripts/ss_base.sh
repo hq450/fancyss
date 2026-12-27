@@ -986,11 +986,6 @@ close_in_five() {
 		dbus set ss_basic_wait=1
 		# set ss_basic_status=1，because some scripts still running in background
 		dbus set ss_basic_status=1
-		if [ "$ss_failover_enable" == "1" ]; then
-			echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssf_status.txt
-			echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssc_status.txt
-			run start-stop-daemon -S -q -b -x /koolshare/scripts/ss_status_main.sh
-		fi
 		echo_date "科学上网插件已关闭！！"
 	fi
 	echo_date "======================= 梅林固件 - 【科学上网】 ========================"

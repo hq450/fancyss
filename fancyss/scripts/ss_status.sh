@@ -19,7 +19,6 @@ if [ -n "${STATUS_HTTP_ID}" ];then
 fi
 
 STATUS_FRONT_CACHE=/tmp/upload/ss_status_front.txt
-STATUS_BACK_CACHE=/tmp/upload/ss_status.txt
 STATUS_WS_CACHE_FILE=/tmp/upload/ss_status_ws.txt
 STATUS_WS_LOCK_DIR=/tmp/fancyss_status_ws.lock
 STATUS_WS_LOCK_PID_FILE=${STATUS_WS_LOCK_DIR}/pid
@@ -36,9 +35,11 @@ STATUS_CTL_TIMEOUT=12
 STATUS_ONCE_TIMEOUT=20
 
 LOGTIME=$(TZ=UTC-8 date -R "+%Y-%m-%d %H:%M:%S")
-HEART_STATUS=$(dbus get ss_heart_beat)
-CHN_TEST_SITE="${ss_basic_curl}"
-FRN_TEST_SITE="${ss_basic_furl}"
+STATUS_BG=$(dbus get ss_basic_status_bg)
+CHN_TEST_SITE=$(dbus get ss_basic_status_curl)
+FRN_TEST_SITE=$(dbus get ss_basic_status_furl)
+[ -n "${CHN_TEST_SITE}" ] || CHN_TEST_SITE="${ss_basic_curl}"
+[ -n "${FRN_TEST_SITE}" ] || FRN_TEST_SITE="${ss_basic_furl}"
 PROXY_IPV6=$(dbus get ss_basic_proxy_ipv6)
 [ ! -f /tmp/.fss_ipv6_proxy_deferred ] || PROXY_IPV6="0"
 [ -n "${CHN_TEST_SITE}" ] || CHN_TEST_SITE="$(get_fancyss_default_curl)"
@@ -300,7 +301,7 @@ status_serve_process_running(){
 }
 
 ensure_status_serve_runtime(){
-	[ "${ss_failover_enable}" != "1" ] || return 1
+	[ "${STATUS_BG}" != "1" ] || return 1
 	[ -x "${STATUS_CTL_BIN}" ] || return 1
 	if [ -S "${STATUS_SERVE_SOCKET}" ] && status_serve_args_match;then
 		status_serve_process_running && return 0
@@ -330,7 +331,7 @@ prepare(){
 		set_waiting_status
 		return 1
 	fi
-	if [ "${ss_failover_enable}" != "1" ] && ! status_socks5_ready;then
+	if [ "${STATUS_BG}" != "1" ] && ! status_socks5_ready;then
 		set_waiting_status
 		return 1
 	fi
@@ -398,7 +399,7 @@ if [ -z "$1" ] && [ -z "$2" ];then
 		exit 0
 	fi
 	trap 'release_status_ws_lock' EXIT INT TERM
-	if [ "${ss_failover_enable}" = "1" ];then
+	if [ "${STATUS_BG}" = "1" ];then
 		payload="$(resolve_payload)"
 	else
 		payload="$(resolve_payload_once_only)"
@@ -427,7 +428,7 @@ ws)
 			exit 0
 		fi
 		trap 'release_status_ws_lock' EXIT INT TERM
-		if [ "${ss_failover_enable}" = "1" ];then
+		if [ "${STATUS_BG}" = "1" ];then
 			payload="$(resolve_payload)"
 		else
 			payload="$(resolve_payload_once_only)"
@@ -440,7 +441,7 @@ ws)
 			set_waiting_status
 			payload="$(get_status_payload)"
 		else
-			if [ "${ss_failover_enable}" = "1" ];then
+			if [ "${STATUS_BG}" = "1" ];then
 				payload="$(resolve_payload)"
 			else
 				if ! acquire_status_http_lock; then
@@ -454,10 +455,6 @@ ws)
 				fi
 			fi
 		fi
-		if [ "${ss_failover_enable}" = "1" ];then
-			printf '%s@@%s\n' "${payload}" "${HEART_STATUS}" > "${STATUS_BACK_CACHE}"
-		else
-			http_response "${payload}" >/dev/null 2>&1
-		fi
+		http_response "${payload}" >/dev/null 2>&1
 		;;
 esac

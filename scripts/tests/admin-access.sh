@@ -15,9 +15,12 @@ reject fss_admin_control_allowed shunt-delete 42
 reject fss_admin_control_allowed shunt-delete 42 "a b"
 reject fss_admin_control_allowed shunt-delete 42 token extra
 
-for view in shunt-host shunt-monitor wan-dns wan-dns-slots rule-summary history-foreign-file history-china-file ping status status-native status-cache process shunt log-plugin log-subscribe history-foreign history-china test-cache test-backup test-live; do
+for view in shunt-host shunt-monitor wan-dns wan-dns-slots rule-summary ping status status-native status-cache process shunt log-plugin log-subscribe test-cache test-backup test-live; do
     accept fss_admin_view_allowed "$view"
     reject fss_admin_view_allowed "$view" extra
+done
+for removed_view in history-foreign-file history-china-file history-foreign history-china; do
+    reject fss_admin_view_allowed "$removed_view"
 done
 for view in apply-result apply-log apply-stream; do
     accept fss_admin_view_allowed "$view" 12345678
@@ -26,7 +29,7 @@ for view in apply-result apply-log apply-stream; do
     reject fss_admin_view_allowed "$view" 1 extra
 done
 reject fss_admin_control_allowed restart extra
-for action in start restart stop test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
+for action in start restart stop status-settings test-auto test-warm node-direct-refresh test-start test-stop test-close test-clear; do
     accept fss_admin_control_allowed "$action"
     reject fss_admin_view_allowed "$action"
     reject fss_admin_control_allowed "$action" extra
@@ -87,6 +90,14 @@ printf '%s' '{"ss_basic_lt_web_time":"tomorrow"}' >"$tmp/fields"
 reject fss_admin_fields_commit "$tmp" test-settings 0
 printf '%s' '{"ss_basic_enable":"1"}' >"$tmp/fields"
 reject fss_admin_fields_commit "$tmp" test-settings 0
+printf '%s' '{"ss_basic_status_bg":"1","ss_basic_interval":"3","ss_basic_status_furl":"http://www.google.com/generate_204","ss_basic_status_curl":"http://connectivitycheck.platform.hicloud.com/generate_204"}' >"$tmp/fields"
+accept fss_admin_fields_commit "$tmp" status-settings ''
+printf '%s' '{"ss_basic_status_bg":"2"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" status-settings ''
+printf '%s' '{"ss_basic_interval":"9"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" status-settings ''
+printf '%s' '{"ss_basic_enable":"1"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" status-settings ''
 fss_admin_touch_form "$tmp"
 accept fss_admin_form_live "$tmp"
 echo 0 >"$tmp/time"

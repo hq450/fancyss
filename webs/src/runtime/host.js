@@ -153,7 +153,12 @@ export const shellState = reactive({
     cruTime: '15',
     webTime: '30',
   },
-  statusInterval: '2',
+  statusMonitor: {
+    bg: false,
+    interval: '2',
+    furl: LATENCY_FOREIGN_URLS[0],
+    curl: LATENCY_CHINA_URLS[0],
+  },
   airportConflicts: null,
   airportSpecialIds: [],
   revisionTick: 0,
@@ -194,7 +199,6 @@ let statusFrontHasValidPayload = false;
 let statusFrontPollTimer = null;
 let statusBackPollTimer = null;
 let statusFrontWsWatchdog = null;
-let statusHeartbeatAckPending = false;
 let statusEngineModeKey = '';
 
 let wswt = null;
@@ -236,10 +240,6 @@ let emptyNodePopped = false;
 let versionFetched = false;
 let messageFetched = false;
 
-let statusHistorySocket = null;
-let statusHistoryType = 0;
-let statusHistorySnapshotActive = false;
-let statusHistorySnapshotBuffer = '';
 let procStatusWs = null;
 let realtimeLogStartTimer = null;
 let textFilePollStates = {};
@@ -249,9 +249,8 @@ let _cfgErrCacheRaw = null;
 let _cfgErrCacheObj = {};
 
 const ALL_SS_INPUT_KEYS = [
-  'ss_basic_mode', 'ss_failover_s1', 'ss_failover_s2_1', 'ss_failover_s2_2', 'ss_failover_s3_1',
-  'ss_failover_s3_2', 'ss_failover_s4_1', 'ss_failover_s4_2', 'ss_failover_s4_3', 'ss_failover_s5',
-  'ss_basic_interval', 'ss_basic_row', 'ss_basic_hero_theme', 'ss_basic_dns_plan',
+  'ss_basic_mode',
+  'ss_basic_interval', 'ss_basic_status_furl', 'ss_basic_status_curl', 'ss_basic_row', 'ss_basic_hero_theme', 'ss_basic_dns_plan',
   'ss_basic_chng_china_net_1_typ', 'ss_basic_chng_china_udp_1_opt', 'ss_basic_chng_china_udp_1_usr',
   'ss_basic_chng_china_tcp_1_opt', 'ss_basic_chng_china_tcp_1_usr', 'ss_basic_chng_china_dot_1_opt', 'ss_basic_chng_china_dot_1_usr',
   'ss_basic_chng_china_net_2_typ', 'ss_basic_chng_china_udp_2_opt', 'ss_basic_chng_china_udp_2_usr',
@@ -278,7 +277,7 @@ const ALL_SS_INPUT_KEYS = [
 ];
 
 const ALL_SS_CHECK_KEYS = [
-  'ss_failover_enable', 'ss_failover_c1', 'ss_failover_c2', 'ss_failover_c3',
+  'ss_basic_status_bg',
   'ss_adv_sub', 'ss_basic_tablet', 'ss_basic_noserver', 'ss_basic_node_cards',
   'ss_basic_enable', 'ss_basic_nonetcheck', 'ss_basic_nochnipcheck', 'ss_basic_nofrnipcheck',
   'ss_basic_dns_hijack',
@@ -1196,9 +1195,12 @@ function syncShellFromDb() {
   shellState.latencySettings.cruOpts = String(db_ss.ss_basic_lt_cru_opts || '0');
   shellState.latencySettings.cruTime = String(db_ss.ss_basic_lt_cru_time || '15');
   shellState.latencySettings.webTime = String(db_ss.ss_basic_lt_web_time || '30');
-  shellState.statusInterval = ['1', '2', '3', '4', '5'].includes(String(db_ss.ss_basic_interval || ''))
+  shellState.statusMonitor.bg = db_ss.ss_basic_status_bg === '1';
+  shellState.statusMonitor.interval = ['1', '2', '3', '4', '5'].includes(String(db_ss.ss_basic_interval || ''))
     ? String(db_ss.ss_basic_interval)
     : '2';
+  shellState.statusMonitor.furl = db_ss.ss_basic_status_furl || db_ss.ss_basic_furl || LATENCY_FOREIGN_URLS[0];
+  shellState.statusMonitor.curl = db_ss.ss_basic_status_curl || db_ss.ss_basic_curl || LATENCY_CHINA_URLS[0];
   shellState.uptime.heroTheme = normalizeHeroTheme(db_ss.ss_basic_hero_theme);
   shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
   sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
@@ -2513,32 +2515,6 @@ function finish_front_status_poll() {
   schedule_next_front_status_poll(nextDelay);
 }
 
-function handle_ss_status_heartbeat(showRefreshPrompt) {
-  if (statusHeartbeatAckPending || typeof w.fssAdminRequest !== 'function') return;
-  statusHeartbeatAckPending = true;
-  const id = 1 + Math.floor(Math.random() * 99999999);
-  w.fssAdminRequest(
-    id,
-    ['run', 'ack-heartbeat'],
-    (reply) => {
-      statusHeartbeatAckPending = false;
-      if (String(reply.result) !== '1') return;
-      if (showRefreshPrompt) {
-        fssUi.openDialog({
-          tone: 'info',
-          title: '页面需要刷新',
-          lead: '故障转移已在后台切换节点',
-          message: '为保证页面显示当前最新的节点与运行配置，建议立即刷新本页面。确定现在刷新吗？',
-          confirmText: '立即刷新',
-          cancelText: '稍后',
-          onConfirm() { location.reload(); },
-        });
-      }
-    },
-    () => { statusHeartbeatAckPending = false; }
-  );
-}
-
 function cleanStatusDisplayText(s) {
   return String(s == null ? '' : s)
     .replace(/&nbsp;/gi, ' ')
@@ -2547,18 +2523,15 @@ function cleanStatusDisplayText(s) {
     .trim();
 }
 
-function apply_ss_status(res, withHeartbeat, showRefreshPrompt) {
+function apply_ss_status(res) {
   const str = res == null ? '' : String(res);
   if (str && str.indexOf('@@') !== -1) {
     const waiting = str.indexOf('等待') !== -1 || str.indexOf('Waiting') !== -1;
-    if (!withHeartbeat) {
-      if (waiting) return false;
-      const ipv6Mode = status_ipv6_enabled();
-      const hasV6 = str.indexOf('国外IPv4') !== -1 && str.indexOf('国外IPv6') !== -1;
-      if (ipv6Mode !== hasV6) return false;
-    }
+    if (waiting) return false;
+    const ipv6Mode = status_ipv6_enabled();
+    const hasV6 = str.indexOf('国外IPv4') !== -1 && str.indexOf('国外IPv6') !== -1;
+    if (ipv6Mode !== hasV6) return false;
     const arr = str.split('@@').map(cleanStatusDisplayText);
-    const ipv6Mode = withHeartbeat ? arr.length >= 4 : arr.length >= 3;
     const expect = ipv6Mode ? 3 : 2;
     if (arr.length < expect || !arr[0] || !arr[expect - 1]) {
       if (!statusFrontHasValidPayload) set_ss_status_waiting('Waiting for first refresh...');
@@ -2576,16 +2549,13 @@ function apply_ss_status(res, withHeartbeat, showRefreshPrompt) {
       statusFrontHasValidPayload = true;
       shellState.status.hasValidPayload = true;
     }
-    if (withHeartbeat && arr[expect] === '1') {
-      handle_ss_status_heartbeat(showRefreshPrompt);
-    }
     return true;
   }
   if (!statusFrontHasValidPayload) set_ss_status_waiting('Waiting ...');
   return false;
 }
 
-function setup_status_ws(onFail, withHeartbeat, onReady) {
+function setup_status_ws(onFail, isBgCache, onReady) {
   let failHandled = false;
   const triggerFail = () => {
     if (failHandled) return;
@@ -2595,24 +2565,24 @@ function setup_status_ws(onFail, withHeartbeat, onReady) {
   const attachHandlers = () => {
     wss.onerror = wss.onclose = () => {
       wss_open = 0;
-      if (!withHeartbeat && statusFrontPending) {
+      if (!isBgCache && statusFrontPending) {
         statusFrontPending = false;
         clear_front_status_ws_watchdog();
         triggerFail();
         return;
       }
-      if (withHeartbeat) triggerFail();
+      if (isBgCache) triggerFail();
     };
     wss.onmessage = (event) => {
-      if (!withHeartbeat && status_front_ws_direct && String(event.data || '').indexOf('@@') === -1) {
+      if (!isBgCache && status_front_ws_direct && String(event.data || '').indexOf('@@') === -1) {
         statusFrontPending = false;
         clear_front_status_ws_watchdog();
         status_front_ws_direct = false;
         get_ss_status_front_httpd();
         return;
       }
-      apply_ss_status(event.data, withHeartbeat, true);
-      if (!withHeartbeat && statusFrontPending) finish_front_status_poll();
+      apply_ss_status(event.data);
+      if (!isBgCache && statusFrontPending) finish_front_status_poll();
     };
   };
   if (wss && wss.readyState === 1) {
@@ -2644,7 +2614,7 @@ function setup_status_ws(onFail, withHeartbeat, onReady) {
     if (timedOut) return;
     clearTimeout(openTimer);
     wss_open = 0;
-    if (!withHeartbeat && statusFrontPending) {
+    if (!isBgCache && statusFrontPending) {
       statusFrontPending = false;
       clear_front_status_ws_watchdog();
     }
@@ -2660,7 +2630,7 @@ function get_ss_status_front_httpd() {
   w.fssAdminRead('status', {
     timeout: Math.max(12000, get_status_refresh_delay_ms() + 4000),
     silentAuth: true,
-    success(payload) { apply_ss_status(payload, false, false); },
+    success(payload) { apply_ss_status(payload); },
     error() { if (!statusFrontHasValidPayload) set_ss_status_waiting('Waiting ...'); },
     complete() { finish_front_status_poll(); },
   });
@@ -2694,26 +2664,23 @@ function get_ss_status_front_websocket() {
 
 function get_ss_status_back_websocket() {
   clear_back_status_poll_timer();
-  if (db_ss.ss_basic_enable !== '1') return;
+  if (db_ss.ss_basic_enable !== '1' || db_ss.ss_basic_status_bg !== '1') return;
   try {
     if (!wss || wss.readyState !== 1) { wss_open = 0; return; }
     wss.send('status-cache');
   } catch {}
-  if (wss_open === 1) statusBackPollTimer = setTimeout(get_ss_status_back_websocket, 1000);
+  if (wss_open === 1) statusBackPollTimer = setTimeout(get_ss_status_back_websocket, 1500);
 }
 
 function get_ss_status_back_httpd() {
   clear_back_status_poll_timer();
   if (db_ss.ss_basic_enable !== '1') { set_ss_status_waiting('插件未开启'); return; }
-  w.fssAdminFile({
-    url: `/_temp/ss_status.txt?_=${Date.now()}`,
-    type: 'GET',
-    dataType: 'text',
-    async: true,
-    cache: false,
+  if (db_ss.ss_basic_status_bg !== '1') return;
+  w.fssAdminRead('status-cache', {
+    timeout: 8000,
     silentAuth: true,
-    success(res) { apply_ss_status(trimStr(res), true, true); },
-    error() { set_ss_status_waiting('Waiting....'); },
+    success(res) { apply_ss_status(trimStr(res)); },
+    error() { if (!statusFrontHasValidPayload) set_ss_status_waiting('Waiting....'); },
   });
   statusBackPollTimer = setTimeout(get_ss_status_back_httpd, 1500);
 }
@@ -2727,8 +2694,8 @@ export function get_ss_status(useWs) {
     set_ss_status_waiting('插件未开启');
     return false;
   }
-  set_ss_status_waiting('Waiting..');
-  if (db_ss.ss_failover_enable === '1') {
+  if (!statusFrontHasValidPayload) set_ss_status_waiting('Waiting..');
+  if (db_ss.ss_basic_status_bg === '1') {
     stop_front_status_runtime();
     if (wantWs) setup_status_ws(get_ss_status_back_httpd, true, get_ss_status_back_websocket);
     else get_ss_status_back_httpd();
@@ -2763,14 +2730,17 @@ function sync_status_polling_after_dbus_refresh() {
     set_ss_status_waiting('插件未开启');
     return;
   }
-  const failoverOn = db_ss.ss_failover_enable === '1';
-  const nextKey = `1:${failoverOn ? '1' : '0'}:${status_ipv6_enabled() ? '1' : '0'}`;
+  if (typeof document !== 'undefined' && document.hidden && db_ss.ss_basic_status_bg !== '1') {
+    return;
+  }
+  const bgOn = db_ss.ss_basic_status_bg === '1';
+  const nextKey = `1:${bgOn ? '1' : '0'}:${status_ipv6_enabled() ? '1' : '0'}:${String(db_ss.ss_basic_interval || '2')}`;
   const hasActiveLoop =
     statusFrontPending ||
     statusFrontHttpPending ||
     Boolean(statusFrontPollTimer) ||
     Boolean(statusBackPollTimer) ||
-    (failoverOn && wss_open === 1);
+    (bgOn && wss_open === 1);
 
   if (!hasActiveLoop || !statusFrontHasValidPayload || statusEngineModeKey !== nextKey) {
     statusEngineModeKey = nextKey;
@@ -2785,100 +2755,8 @@ function sync_status_polling_after_dbus_refresh() {
 }
 
 // ============================================================================
-// Status History & Detailed Proc Status (Wired to Vue FssUi Modals)
+// Detailed Proc Status (Wired to Vue FssUi Modals)
 // ============================================================================
-
-function close_status_history_ws() {
-  if (statusHistorySocket) {
-    statusHistorySocket.onopen = statusHistorySocket.onmessage = statusHistorySocket.onerror = statusHistorySocket.onclose = null;
-    try { statusHistorySocket.close(); } catch {}
-    statusHistorySocket = null;
-  }
-  statusHistoryType = 0;
-  statusHistorySnapshotActive = false;
-  statusHistorySnapshotBuffer = '';
-}
-
-export function close_status_history() {
-  close_status_history_ws();
-  clear_text_file_poll_state('status_log_1');
-  clear_text_file_poll_state('status_log_2');
-  fssUi.closeStatusHistory();
-}
-
-export function lookup_status_log(kind) {
-  const s = kind === 2 ? 2 : 1;
-  close_status_history_ws();
-  const url = s === 1 ? shellState.latencySettings.furl : shellState.latencySettings.curl;
-  fssUi.openStatusHistory(s === 1 ? 'foreign' : 'china', url);
-
-  const startHttp = () => {
-    if (!uiState.statusHistory.open || uiState.statusHistory.kind !== (s === 1 ? 'foreign' : 'china')) return;
-    poll_text_file({
-      key: `status_log_${s}`,
-      reset: true,
-      url: s === 1 ? '/_temp/ssf_status.txt' : '/_temp/ssc_status.txt',
-      dataType: 'text',
-      onSuccess(resp, state) {
-        if (!uiState.statusHistory.open) return { done: true };
-        note_text_file_poll_progress(state, resp);
-        fssUi.setStatusHistoryText(String(resp || ''));
-        if (state.noChange > 12) return { done: true };
-        return { done: false, delay: 3000 };
-      },
-      onError() {
-        fssUi.setStatusHistoryText('暂无任何日志，获取日志失败！');
-        return { done: true };
-      },
-    });
-  };
-
-  if (!is_ws_available() || typeof w.fssAdminSocket !== 'function') {
-    startHttp();
-    return;
-  }
-  statusHistoryType = s;
-  statusHistorySocket = w.fssAdminSocket();
-  statusHistorySocket.onopen = () => {
-    try {
-      statusHistorySocket.send(s === 1 ? 'history-foreign' : 'history-china');
-    } catch {
-      close_status_history_ws();
-      startHttp();
-    }
-  };
-  statusHistorySocket.onmessage = (ev) => {
-    if (!uiState.statusHistory.open || statusHistoryType !== s) return;
-    const chunk = String(ev.data || '').replace(/\r/g, '');
-    if (!chunk) return;
-    if (chunk === '__FSS_SNAPSHOT_BEGIN__') {
-      statusHistorySnapshotActive = true;
-      statusHistorySnapshotBuffer = chunk;
-      return;
-    }
-    if (statusHistorySnapshotActive || chunk.indexOf('__FSS_SNAPSHOT_CHUNK__') !== -1 || chunk.indexOf('__FSS_SNAPSHOT_END__') !== -1) {
-      if (!statusHistorySnapshotActive) { statusHistorySnapshotActive = true; statusHistorySnapshotBuffer = ''; }
-      statusHistorySnapshotBuffer += chunk;
-      if (statusHistorySnapshotBuffer.indexOf('__FSS_SNAPSHOT_END__') !== -1) {
-        const clean = statusHistorySnapshotBuffer
-          .replace(/__FSS_SNAPSHOT_BEGIN__|__FSS_SNAPSHOT_CHUNK__|__FSS_SNAPSHOT_END__/g, '')
-          .split('__FSS_NL__')
-          .join('\n')
-          .replace(/\n+$/, '');
-        statusHistorySnapshotActive = false;
-        statusHistorySnapshotBuffer = '';
-        fssUi.setStatusHistoryText(clean);
-      }
-      return;
-    }
-    fssUi.appendStatusHistoryText(chunk.replace(/\n+$/, ''));
-  };
-  statusHistorySocket.onerror = statusHistorySocket.onclose = () => {
-    const active = uiState.statusHistory.open && statusHistoryType === s;
-    close_status_history_ws();
-    if (active) startHttp();
-  };
-}
 
 export function close_proc_status() {
   if (procStatusWs) {
@@ -3692,23 +3570,61 @@ export function clear_latency_cache() {
   });
 }
 
-export function save_status_interval(intervalVal) {
-  const val = ['1', '2', '3', '4', '5'].includes(String(intervalVal || '')) ? String(intervalVal) : '2';
-  shellState.statusInterval = val;
-  db_ss.ss_basic_interval = val;
-  if (typeof w.fssApplySettings !== 'function' && !jq()) {
-    fssUi.closeStatusMonitor();
-    fssUi.msg('状态检测时间间隔已更新（预览模拟）', { tone: 'success' });
-    return { ok: true };
-  }
-  fssUi.closeStatusMonitor();
-  if (typeof w.save_failover === 'function') {
-    w.save_failover();
-    return { ok: true };
-  }
-  db_ss.ss_basic_action = '19';
-  push_data('ss_status_reset.sh', '', { ss_basic_interval: val });
-  return { ok: true };
+export function save_status_settings(payload) {
+  return new Promise((resolve) => {
+    const p = payload || shellState.statusMonitor;
+    const bgVal = p.bg ? '1' : '0';
+    const intervalVal = ['1', '2', '3', '4', '5'].includes(String(p.interval || '')) ? String(p.interval) : '2';
+    const furlVal = String(p.furl || LATENCY_FOREIGN_URLS[0]).trim() || LATENCY_FOREIGN_URLS[0];
+    const curlVal = String(p.curl || LATENCY_CHINA_URLS[0]).trim() || LATENCY_CHINA_URLS[0];
+    const dbus_post = {
+      ss_basic_status_bg: bgVal,
+      ss_basic_interval: intervalVal,
+      ss_basic_status_furl: furlVal,
+      ss_basic_status_curl: curlVal,
+    };
+    if (typeof w.fssAdminControl !== 'function') {
+      Object.assign(db_ss, dbus_post);
+      syncShellFromDb();
+      fssUi.closeStatusMonitor();
+      fssUi.msg('主节点状态检测设置已更新（预览模拟）', { tone: 'success' });
+      resolve({ ok: true });
+      return;
+    }
+    const post_dbus = compfilter(db_ss, dbus_post);
+    if (isObjectEmpty(post_dbus)) {
+      fssUi.closeStatusMonitor();
+      resolve({ ok: true });
+      return;
+    }
+    const id = 1 + Math.floor(Math.random() * 99999999);
+    w.fssAdminControl(
+      id,
+      ['status-settings'],
+      post_dbus,
+      (resp) => {
+        if (String(resp.result) === String(id)) {
+          Object.assign(db_ss, post_dbus);
+          syncShellFromDb();
+          statusEngineModeKey = '';
+          stop_front_status_runtime();
+          statusFrontHasValidPayload = false;
+          shellState.status.hasValidPayload = false;
+          sync_status_polling_after_dbus_refresh();
+          fssUi.closeStatusMonitor();
+          fssUi.msg('主节点状态检测设置已保存', { tone: 'success' });
+          refresh_dbss();
+          resolve({ ok: true });
+        } else {
+          resolve({ ok: false, message: '保存未确认' });
+        }
+      },
+      () => {
+        resolve({ ok: false, message: '保存请求失败' });
+        return true;
+      }
+    );
+  });
 }
 
 export function save_latency_sett(payload) {
@@ -3953,12 +3869,6 @@ export function download_route_file(arg, cb) {
       if (resp && resp.result == id) {
         if (arg == 2) {
           setTimeout(() => poll_plugin_pack_ready(0, cb), 800);
-        } else if (arg == 6) {
-          direct_download_file('_root/files/ssf_status.txt', 'ssf_status.txt');
-          if (typeof cb === 'function') cb(true);
-        } else if (arg == 7) {
-          direct_download_file('_root/files/ssc_status.txt', 'ssc_status.txt');
-          if (typeof cb === 'function') cb(true);
         } else if (arg == 10) {
           const fname = `${dns_log.ss_basic_logname || 'dns_cdn'}.txt`;
           direct_download_file(`_root/files/${fname}`, fname);
@@ -5521,7 +5431,6 @@ function stopAllLiveSockets() {
   stop_front_status_runtime();
   close_latency_ws(false);
   close_single_latency_ws();
-  close_status_history_ws();
   if (procStatusWs) { try { procStatusWs.close(); } catch {} procStatusWs = null; }
 }
 
@@ -5550,8 +5459,6 @@ export function initFssRuntime() {
   w.dismiss_loading_bar_without_refresh = dismiss_loading_bar_without_refresh;
   w.count_down_close = count_down_close;
   w.get_realtime_log = get_realtime_log;
-  w.lookup_status_log = lookup_status_log;
-  w.close_status_history = close_status_history;
   w.get_proc_status = get_proc_status;
   w.close_proc_status = close_proc_status;
   w.download_route_file = download_route_file;
@@ -5670,15 +5577,6 @@ export function initFssRuntime() {
   w.enable_latency_feature = () => test_latency_now(2);
   w.open_latency_sett = () => fssUi.openLatencySettings();
   w.save_latency_sett = save_latency_sett;
-  w.save_failover = () => {
-    db_ss.ss_basic_action = '19';
-    const keys = ['ss_failover_s1', 'ss_failover_s2_1', 'ss_failover_s2_2', 'ss_failover_s3_1', 'ss_failover_s3_2',
-      'ss_failover_s4_1', 'ss_failover_s4_2', 'ss_failover_s4_3', 'ss_failover_s5', 'ss_basic_interval',
-      'ss_failover_enable', 'ss_failover_c1', 'ss_failover_c2', 'ss_failover_c3'];
-    const dbus_post = {};
-    keys.forEach((k) => { if (db_ss[k] !== undefined) dbus_post[k] = String(db_ss[k]); });
-    push_data('ss_status_reset.sh', '', dbus_post);
-  };
   w.fssSwitchTab = switchTab;
   w.FssRuntime = {
     shellState,
@@ -5692,9 +5590,7 @@ export function initFssRuntime() {
     update_ss,
     get_proc_status,
     close_proc_status,
-    lookup_status_log,
-    close_status_history,
-    save_status_interval,
+    save_status_settings,
     save_latency_sett,
     download_route_file,
     openHelp: () => fssUi.openHelp(),
@@ -5704,12 +5600,20 @@ export function initFssRuntime() {
     runtimeLiveBound = true;
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        if (db_ss.ss_basic_status_bg !== '1') {
+          stop_front_status_runtime();
+        }
         close_latency_ws(false);
         close_single_latency_ws();
-      } else if (shellState.activeTab === 1 && is_latency_feature_enabled()) {
-        if (batch_test_running) start_latency_ws(2);
-        else if (shellState.ready) maybe_start_node_latency_auto_refresh();
-        else load_latency_cache();
+      } else {
+        if (db_ss.ss_basic_enable === '1') {
+          sync_status_polling_after_dbus_refresh();
+        }
+        if (shellState.activeTab === 1 && is_latency_feature_enabled()) {
+          if (batch_test_running) start_latency_ws(2);
+          else if (shellState.ready) maybe_start_node_latency_auto_refresh();
+          else load_latency_cache();
+        }
       }
     });
     w.addEventListener('pagehide', stopAllLiveSockets);

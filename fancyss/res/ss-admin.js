@@ -4,7 +4,7 @@ function fssAdminSocket() {
 	var wire = new WebSocket("ws://" + window.location.hostname + ":803/");
 	var socket = {readyState: 0};
 	var active = "", nonce = "", granted = false, timer = null, auth = null;
-	var repeat = {"shunt":6000, "shunt-monitor":5000, "history-foreign":2000, "history-china":2000, "test-live":500};
+	var repeat = {"shunt":6000, "shunt-monitor":5000, "test-live":500};
 	function cancel() {
 		clearTimeout(timer);
 		if (auth) { var pending = auth; auth = null; pending.abort(); }
@@ -274,9 +274,8 @@ function fssAdminRead(view, opts) {
 function fssAdminFile(opts) {
 	var path = opts.url.split("?")[0];
 	var views = {"/_temp/ss_log.txt":"log-plugin","/_temp/ss_subscribe_log.txt":"log-subscribe",
-		"/_temp/ssf_status.txt":"history-foreign-file","/_temp/ssc_status.txt":"history-china-file",
 		"/_temp/webtest.txt":"test-cache","/_temp/webtest_bakcup.txt":"test-backup",
-		"/_temp/ss_status.txt":"status-cache"};
+		"/_temp/ss_status_front.txt":"status-cache"};
 	var view = views[path], match = /^\/_temp\/ss_import_([a-f0-9]{32})\.log$/.exec(path);
 	if (match) view = "log-import " + match[1];
 	return view ? fssAdminRead(view, opts) : $.ajax(opts);

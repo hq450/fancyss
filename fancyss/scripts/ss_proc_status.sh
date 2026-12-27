@@ -240,11 +240,11 @@ GET_INTERVAL() {
 	esac
 }
 
-GET_FAILOVER(){
-	if [ "${ss_failover_enable}" == "1" ]; then
-		echo "开启，状态检测时间间隔: $(GET_INTERVAL ${ss_basic_interval})"
+GET_STATUS_MONITOR(){
+	if [ "${ss_basic_status_bg}" = "1" ]; then
+		echo "后台持续检测，检测间隔: $(GET_INTERVAL ${ss_basic_interval})"
 	else
-		echo "关闭"
+		echo "前台按需检测，检测间隔: $(GET_INTERVAL ${ss_basic_interval})"
 	fi
 }
 
@@ -546,7 +546,7 @@ GET_PROC_UPTIME_MULTI() {
 }
 
 GET_STATUS_TOOL_MODE() {
-	if [ "${ss_failover_enable}" = "1" ]; then
+	if [ "${ss_basic_status_bg}" = "1" ]; then
 		echo "daemon"
 	else
 		echo "serve"
@@ -853,7 +853,7 @@ check_status() {
 	echo "🟠 规则版本：gfwlist ${GFWVERSIN} | chnlist ${CDNVERSIN} | chnroute ${CHNVERSIN}"
 	echo "🟠 规则更新：$(GET_RULE_UPDATE)"
 	echo "🟠 订阅更新：$(GET_SUBS_UPDATE)"
-	echo "🟠 故障转移：$(GET_FAILOVER)"
+	echo "🟠 状态检测：$(GET_STATUS_MONITOR)"
 	
 	GET_PROG_STAT
 

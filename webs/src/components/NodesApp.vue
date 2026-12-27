@@ -36,8 +36,10 @@ const {
   displayCurrentNode,
   catalogReady,
   profiles,
+  savedProfiles,
   runningProfiles,
   runtimeState,
+  loadState,
   nodeGroups,
   mainTarget,
   observatory,
@@ -49,6 +51,7 @@ const {
   overridingGroupId,
   isReadOnlyBlocked,
   nodesHostSnapshot,
+  accountHostSnapshot,
   nodeDisplayIndexMap,
   nodeReferenceMap,
   statusBanner,
@@ -403,7 +406,13 @@ const selectedNodeObj = computed(() => allNodesFlat.value.find((n) => n.id === s
 const deletingSet = computed(() => new Set((rawState.value.deletingIds || []).map(String)));
 
 const appliedMainGroupId = computed(() => {
-  const mt = runningProfiles.value ? runningProfiles.value.main_target : mainTarget.value;
+  if (loadState.value === 'loading') {
+    const hint = String(accountHostSnapshot.value?.mainTargetHint || '');
+    if (hint && hint !== 'main') return hint;
+  }
+  const mt = runtimeState.value === 'disabled'
+    ? savedProfiles.value?.main_target
+    : (runningProfiles.value ? runningProfiles.value.main_target : mainTarget.value);
   return mt?.kind === 'group' ? String(mt.group_id || '') : '';
 });
 
@@ -412,21 +421,48 @@ const activeMainGroup = computed(() => {
   return nodeGroups.value.find((g) => g.id === appliedMainGroupId.value) || null;
 });
 
-// Effective pending exit selection (either a virtual node or a real node)
-const pendingMainGroupObj = computed(() => {
-  if (!pendingMainGroupId.value) return null;
-  return nodeGroups.value.find((g) => g.id === pendingMainGroupId.value) || null;
+// Unified main-exit identity model: virtual nodes ('vnode:<gid>') and physical nodes ('node:<id>')
+// share the exact same applied/pending/highlight state machine so stale ssconf_basic_node never
+// highlights a physical node while a virtual node is the active main exit.
+const appliedMainKey = computed(() =>
+  appliedMainGroupId.value
+    ? `vnode:${appliedMainGroupId.value}`
+    : (runningId.value ? `node:${runningId.value}` : '')
+);
+
+const pendingMainKey = computed(() => {
+  if (pendingMainGroupId.value) return `vnode:${pendingMainGroupId.value}`;
+  if (pendingMainGroupId.value === '') return selectedId.value ? `node:${selectedId.value}` : '';
+  if (!appliedMainGroupId.value && selectedId.value && selectedId.value !== runningId.value) {
+    return `node:${selectedId.value}`;
+  }
+  return '';
 });
 
-const hasPendingVNodeSwitch = computed(() =>
-  pendingMainGroupId.value !== null && pendingMainGroupId.value !== appliedMainGroupId.value
-);
+const effectiveMainKey = computed(() => pendingMainKey.value || appliedMainKey.value);
 
-const hasPendingRealSwitch = computed(() =>
-  pendingMainGroupId.value === null && !appliedMainGroupId.value && Boolean(selectedId.value && selectedId.value !== runningId.value)
-);
+function isExitRunning(key) {
+  return Boolean(rawState.value.enabled && key && appliedMainKey.value === key);
+}
 
-const hasPendingSwitch = computed(() => hasPendingVNodeSwitch.value || hasPendingRealSwitch.value);
+function isExitSelected(key) {
+  if (!key) return false;
+  if (rawState.value.enabled) {
+    return Boolean(pendingMainKey.value && pendingMainKey.value === key && pendingMainKey.value !== appliedMainKey.value);
+  }
+  return effectiveMainKey.value === key;
+}
+
+// Effective pending exit selection (either a virtual node or a real node)
+const pendingMainGroupObj = computed(() => {
+  if (!pendingMainKey.value.startsWith('vnode:')) return null;
+  const gid = pendingMainKey.value.slice(6);
+  return nodeGroups.value.find((g) => g.id === gid) || null;
+});
+
+const hasPendingSwitch = computed(() =>
+  Boolean(pendingMainKey.value && pendingMainKey.value !== appliedMainKey.value)
+);
 
 // Reset pendingMainGroupId if applied main_target changes externally
 watch(appliedMainGroupId, (gid) => {
@@ -886,7 +922,12 @@ function onVNodeCardClick(item) {
   }
   suppressNextAutoScroll = true;
   setTimeout(() => { suppressNextAutoScroll = false; }, 120);
-  pendingMainGroupId.value = item.group.id;
+  if (item.group.id === appliedMainGroupId.value) {
+    pendingMainGroupId.value = null;
+    host.value?.cancelSelection?.();
+  } else {
+    pendingMainGroupId.value = item.group.id;
+  }
 }
 
 function toggleQuickAddNode(item, node) {
@@ -2323,15 +2364,7 @@ const finishTimeText = computed(() => {
                 <FssIcon name="speed" size="xs" />
                 <span>{{ probing ? '复测中...' : '立即复测' }}</span>
               </button>
-              <button
-                type="button"
-                class="fss-btn fss-btn--xs"
-                title="粘贴 Clash YAML proxy-groups 片段批量导入虚拟节点"
-                @click="openClashImportModal"
-              >
-                <FssIcon name="download" size="xs" />
-                <span>导入 Clash</span>
-              </button>
+              <!-- 导入 Clash 策略组功能暂隐，列入 future todo，待未来 fancyss 专属订阅与订阅转换器一并规划开放 -->
             </div>
           </div>
 
@@ -2343,8 +2376,8 @@ const finishTimeText = computed(() => {
               :data-fss-vnode-id="item.group.id"
               class="fss-nc-card is-vnode"
               :class="{
-                'is-running': rawState.enabled && appliedMainGroupId === item.group.id && pendingMainGroupId !== '',
-                'is-selected': pendingMainGroupId === item.group.id && (!rawState.enabled || appliedMainGroupId !== item.group.id),
+                'is-running': isExitRunning(`vnode:${item.group.id}`),
+                'is-selected': isExitSelected(`vnode:${item.group.id}`),
                 'is-expanded': expandedVNodeId === item.group.id,
                 'is-error': item.evalRes.validMembers.length === 0,
               }"
@@ -2443,8 +2476,8 @@ const finishTimeText = computed(() => {
                   :data-fss-vnode-id="item.group.id"
                   class="fss-nt-row is-vnode-row"
                   :class="{
-                    'is-running': rawState.enabled && appliedMainGroupId === item.group.id && pendingMainGroupId !== '',
-                    'is-selected': pendingMainGroupId === item.group.id && (!rawState.enabled || appliedMainGroupId !== item.group.id),
+                    'is-running': isExitRunning(`vnode:${item.group.id}`),
+                    'is-selected': isExitSelected(`vnode:${item.group.id}`),
                     'is-expanded': expandedVNodeId === item.group.id,
                   }"
                   @click="onVNodeCardClick(item)"
@@ -2743,8 +2776,8 @@ const finishTimeText = computed(() => {
               class="fss-nc-card"
               :class="{
                 'is-draggable': canDragReorder && sec.visibleNodes.length >= 2,
-                'is-running': rawState.enabled && !appliedMainGroupId && n.id === runningId && !pendingMainGroupId,
-                'is-selected': !pendingMainGroupId && n.id === selectedId && (pendingMainGroupId === '' || !rawState.enabled || Boolean(appliedMainGroupId) || n.id !== runningId),
+                'is-running': isExitRunning(`node:${n.id}`),
+                'is-selected': isExitSelected(`node:${n.id}`),
                 'is-batch-picked': batchMode && selectedBatchIds.has(n.id),
                 'is-error': Boolean(n.cfgErr || n.chainBroken),
                 'is-deleting': deletingSet.has(n.id),
@@ -2864,8 +2897,8 @@ const finishTimeText = computed(() => {
                   :data-fss-node-id="n.id"
                   class="fss-nt-row"
                   :class="{
-                    'is-running': rawState.enabled && !appliedMainGroupId && n.id === runningId && !pendingMainGroupId,
-                    'is-selected': !pendingMainGroupId && n.id === selectedId && (pendingMainGroupId === '' || !rawState.enabled || Boolean(appliedMainGroupId) || n.id !== runningId),
+                    'is-running': isExitRunning(`node:${n.id}`),
+                    'is-selected': isExitSelected(`node:${n.id}`),
                     'is-batch-picked': batchMode && selectedBatchIds.has(n.id),
                   }"
                   @click="onCardClick(n)"

@@ -506,7 +506,12 @@ export function createMockBridge(options = {}) {
       },
     },
   };
-  let statusInterval = '2';
+  let statusSettings = {
+    bg: false,
+    interval: '2',
+    furl: 'http://www.google.com/generate_204',
+    curl: 'http://connectivitycheck.platform.hicloud.com/generate_204',
+  };
   let mockRunningId = String(nodes[0]?.id || '1');
   let mockSelectedId = mockRunningId;
   let mockSelectedMode = String(mainMode);
@@ -1074,12 +1079,15 @@ export function createMockBridge(options = {}) {
     getTailscalePeers: () => tailscalePeers,
     getPresetMeta: () => presetMeta,
     getTrafficStats: () => stats,
-    getStatusInterval: () => statusInterval,
-    setStatusInterval(val) { statusInterval = String(val || '2'); },
-    openStatusLog(kind) {
-      if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-        window.alert(`在路由器端将打开${kind === 2 ? '国内' : '国外'}状态历史日志弹窗`);
-      }
+    getStatusSettings: () => ({ ...statusSettings }),
+    setStatusSettings(val) {
+      if (!val || typeof val !== 'object') return;
+      statusSettings = {
+        bg: Boolean(val.bg),
+        interval: ['1', '2', '3', '4', '5'].includes(String(val.interval || '')) ? String(val.interval) : '2',
+        furl: String(val.furl || statusSettings.furl),
+        curl: String(val.curl || statusSettings.curl),
+      };
     },
     async overrideGroup(groupId, targetTag = '') {
       await delay(sim.applyDelayMs ? Math.min(300, sim.applyDelayMs) : 60);

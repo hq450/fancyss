@@ -5,7 +5,6 @@ import NodeEditorModal from './NodeEditorModal.vue';
 import RealtimeLogModal from './RealtimeLogModal.vue';
 import LatencySettingsModal from './LatencySettingsModal.vue';
 import StatusMonitorModal from './StatusMonitorModal.vue';
-import StatusHistoryModal from './StatusHistoryModal.vue';
 import ProcStatusDashboardModal from './ProcStatusDashboardModal.vue';
 import HelpAboutModal from './HelpAboutModal.vue';
 import { uiState, fssUi } from '../runtime/ui-state.js';
@@ -70,9 +69,6 @@ function onKeydown(e) {
     onDialogCancel();
   } else if (uiState.helpModal.open) {
     fssUi.closeHelp();
-  } else if (uiState.statusHistory.open) {
-    if (typeof window !== 'undefined' && typeof window.close_status_history === 'function') window.close_status_history();
-    else fssUi.closeStatusHistory();
   } else if (uiState.procStatus.open) {
     if (typeof window !== 'undefined' && typeof window.close_proc_status === 'function') window.close_proc_status();
     else fssUi.closeProcStatus();
@@ -95,7 +91,6 @@ onBeforeUnmount(() => {
   <RealtimeLogModal :skin="skin" />
   <LatencySettingsModal :skin="skin" />
   <StatusMonitorModal :skin="skin" :bridge="bridge" />
-  <StatusHistoryModal :skin="skin" />
   <ProcStatusDashboardModal :skin="skin" />
   <HelpAboutModal :skin="skin" />
 

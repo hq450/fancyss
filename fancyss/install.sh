@@ -347,8 +347,10 @@ restart_status_runtime_async() {
 		}
 		start_status_serve_direct() {
 			[ -x "/koolshare/bin/status-tool" ] || return 1
-			chn="$(dbus get ss_basic_curl)"
-			frn="$(dbus get ss_basic_furl)"
+			chn="$(dbus get ss_basic_status_curl)"
+			frn="$(dbus get ss_basic_status_furl)"
+			[ -n "${chn}" ] || chn="$(dbus get ss_basic_curl)"
+			[ -n "${frn}" ] || frn="$(dbus get ss_basic_furl)"
 			ipv6="$(dbus get ss_basic_proxy_ipv6)"
 			[ -n "${chn}" ] || chn="http://connectivitycheck.platform.hicloud.com/generate_204"
 			[ -n "${frn}" ] || frn="http://www.google.com/generate_204"
@@ -379,7 +381,7 @@ restart_status_runtime_async() {
 		}
 		should_start_status_serve() {
 			[ "$(dbus get ss_basic_enable)" = "1" ] || return 1
-			[ "$(dbus get ss_failover_enable)" != "1" ]
+			[ "$(dbus get ss_basic_status_bg)" != "1" ]
 		}
 		wait_status_preready() {
 			local waited=0
@@ -2974,9 +2976,12 @@ install_now(){
 	
 	# others
 	[ -z "${ss_basic_interval}" ] && dbus set ss_basic_interval=2
+	[ -z "${ss_basic_status_bg}" ] && dbus set ss_basic_status_bg=0
 	[ -n "${ss_basic_status_mode}" ] && dbus remove ss_basic_status_mode >/dev/null 2>&1
 	[ -z "${ss_basic_furl}" ] && dbus set ss_basic_furl="http://www.google.com/generate_204"
 	[ -z "${ss_basic_curl}" ] && dbus set ss_basic_curl="http://connectivitycheck.platform.hicloud.com/generate_204"
+	[ -z "${ss_basic_status_furl}" ] && dbus set ss_basic_status_furl="${ss_basic_furl:-http://www.google.com/generate_204}"
+	[ -z "${ss_basic_status_curl}" ] && dbus set ss_basic_status_curl="${ss_basic_curl:-http://connectivitycheck.platform.hicloud.com/generate_204}"
 
 	# 延迟测试默认开启，所有平台默认显示 web 落地延迟列；若用户已手动关闭（ss_basic_latency_val=0），升级时保持关闭
 	if [ "${ss_basic_latency_val}" != "0" ]; then

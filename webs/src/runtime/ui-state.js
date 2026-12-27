@@ -1,5 +1,5 @@
-// Unified reactive UI overlay store powering GlobalOverlays.vue, all 5 global Vue 3 modals & window.FssUi.
-// Replaces 100% of legacy layer.js toasts/dialogs/modals and ASP overlays (#LoadingBar, #detail_status, #latency_test_settings, #ssf_status_div, #ssc_status_div).
+// Unified reactive UI overlay store powering GlobalOverlays.vue, all global Vue 3 modals & window.FssUi.
+// Replaces 100% of legacy layer.js toasts/dialogs/modals and ASP overlays (#LoadingBar, #detail_status, #latency_test_settings).
 import { reactive } from 'vue';
 import { getActionProgressMeta } from './utils.js';
 
@@ -54,13 +54,6 @@ export const uiState = reactive({
   },
   statusMonitor: {
     open: false,
-  },
-  statusHistory: {
-    open: false,
-    kind: 'foreign', // 'foreign' | 'china'
-    url: '',
-    text: '',
-    paused: false,
   },
   procStatus: {
     open: false,
@@ -364,27 +357,6 @@ export function createFssUi() {
     },
     closeStatusMonitor() {
       uiState.statusMonitor.open = false;
-    },
-
-    // Status History modal
-    openStatusHistory(kind, url = '') {
-      uiState.statusHistory.kind = (kind === 2 || kind === 'china') ? 'china' : 'foreign';
-      uiState.statusHistory.url = String(url || '');
-      uiState.statusHistory.text = '';
-      uiState.statusHistory.paused = false;
-      uiState.statusHistory.open = true;
-    },
-    setStatusHistoryText(text) {
-      uiState.statusHistory.text = String(text == null ? '' : text);
-    },
-    appendStatusHistoryText(chunk) {
-      const sh = uiState.statusHistory;
-      const clean = String(chunk || '').replace(/\n+$/, '');
-      if (!clean) return;
-      sh.text = sh.text ? `${sh.text}\n${clean}` : clean;
-    },
-    closeStatusHistory() {
-      uiState.statusHistory.open = false;
     },
 
     // Detailed Status Diagnostic Dashboard modal

@@ -781,6 +781,13 @@ function submit() {
                 </div>
               </div>
 
+              <div class="fss-ge-probe-note-wrap">
+                <div class="fss-ge-probe-note">
+                  <FssIcon name="info" size="xs" class="fss-ge-probe-note-ico" />
+                  <span>此处的国外健康探活与国内断网预检均由 <strong>Xray-core</strong> 内核直接执行，检测结果会实时输出到对应已启用虚拟节点的各成员卡片中。此处配置与顶部「主节点状态检测」及「节点延迟测试」相互独立、互不冲突，建议三处选用相同的国外 204 网址以保证延迟观感一致。</span>
+                </div>
+              </div>
+
               <div class="fss-kv-row">
                 <div class="fss-kv-key">探测间隔（秒）</div>
                 <div class="fss-kv-val">
@@ -1433,6 +1440,31 @@ function submit() {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
+}
+
+.fss-ge-probe-note-wrap {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--fss-kv-hline);
+}
+.fss-ge-probe-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+  color: var(--fss-text-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.fss-ge-probe-note-ico {
+  margin-top: 2px;
+  flex: none;
+  color: var(--fss-brand-text);
+}
+.fss-ge-probe-note strong {
+  color: var(--fss-text);
 }
 
 .fss-summary-box {

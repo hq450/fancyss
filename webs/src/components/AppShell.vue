@@ -19,10 +19,10 @@ import {
   restartPlugin,
   update_ss,
   get_proc_status,
-  lookup_status_log,
 } from '../runtime/host.js';
 import { formatPluginUptime, parseProbeDisplay } from '../runtime/utils.js';
 import { fssUi } from '../runtime/ui-state.js';
+import { evaluateGroupMembers } from '../shunt/schema.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 
 const props = defineProps({
@@ -31,7 +31,24 @@ const props = defineProps({
 });
 
 const store = useShuntStore(props.bridge, props.productionGuard);
-const { skin: storeSkin, openHintModal, nodeDisplayIndexMap } = store;
+const {
+  skin: storeSkin,
+  openHintModal,
+  nodeDisplayIndexMap,
+  displayNodes,
+  nodeGroups,
+  savedProfiles,
+  runningProfiles,
+  mainTarget,
+  runtimeState,
+  observatory,
+  bootVNodeCache,
+  accountHostSnapshot,
+  nodesHostSnapshot,
+  capabilities,
+  limits,
+  loadState,
+} = store;
 
 const effectiveSkin = computed(() => storeSkin.value || shellState.skin || 'ASUSWRT');
 
@@ -130,6 +147,114 @@ const isForeignAlert = computed(() => {
   if (!shellState.enabled) return false;
   return probeMetrics.value.some((p) => p.label !== '国内' && p.tone === 'err');
 });
+
+const heroMainNodePill = computed(() => {
+  if (isEmptyNodeMode.value) return null;
+  const mainTargetHint = String(accountHostSnapshot.value?.mainTargetHint || '');
+  const bootCache = bootVNodeCache.value;
+  const useBootCache = Boolean(
+    loadState.value === 'loading' &&
+    mainTargetHint &&
+    mainTargetHint !== 'main' &&
+    bootCache &&
+    bootCache.mainGroupId === mainTargetHint &&
+    Array.isArray(bootCache.nodeGroups)
+  );
+  const committedTarget = useBootCache
+    ? (bootCache.mainTarget || null)
+    : (runtimeState.value === 'disabled'
+        ? (savedProfiles.value?.main_target || null)
+        : (runningProfiles.value ? (runningProfiles.value.main_target || null) : (mainTarget.value || null)));
+
+  if (committedTarget?.kind === 'group') {
+    const groups = useBootCache ? (bootCache.nodeGroups || []) : (nodeGroups.value || []);
+    const group = groups.find((g) => g.id === committedTarget.group_id);
+    if (group) {
+      const obs = (observatory.value?.outbounds?.length || Object.keys(observatory.value?.balancers || {}).length)
+        ? observatory.value
+        : (useBootCache && bootCache.observatory ? bootCache.observatory : observatory.value);
+      const obsByTag = obs?.byTag instanceof Map
+        ? obs.byTag
+        : new Map((Array.isArray(obs?.outbounds) ? obs.outbounds : []).filter((it) => it?.tag).map((it) => [it.tag, it]));
+      const balMap = (obs?.balancers && typeof obs.balancers === 'object') ? obs.balancers : {};
+      let nodeList = displayNodes.value || [];
+      if (!nodeList.length && nodesHostSnapshot.value?.sections?.length) {
+        nodeList = [];
+        for (const sec of nodesHostSnapshot.value.sections) {
+          for (const n of sec.nodes || []) {
+            nodeList.push({
+              id: String(n.id || ''),
+              identity: String(n.identity || ''),
+              name: String(n.name || ''),
+              type: Number(n.type || 0),
+              typeName: String(n.typeLabel || ''),
+              group: String(n.group || ''),
+              ss_obfs: String(n.ss_obfs || ''),
+              shuntSupported: n.shuntSupported !== false,
+              cfgErr: n.cfgErr || null,
+            });
+          }
+        }
+      }
+      const evalRes = evaluateGroupMembers(group, nodeList, {
+        capabilities: capabilities.value,
+        limits: limits.value,
+      });
+      const balInfo = balMap[`bal_${group.id}`] || null;
+      const overrideTag = balInfo?.override_target || '';
+      const principleTags = Array.isArray(balInfo?.principle_targets) ? balInfo.principle_targets : [];
+      const firstLivePrinciple = group.strategy === 'round_robin'
+        ? (principleTags.find((t) => { const o = obsByTag.get(t); return !o || o.alive !== false; }) || principleTags[0] || '')
+        : (principleTags[0] || '');
+      const activeTag = group.strategy === 'manual'
+        ? (overrideTag || evalRes.selectedMember?.tag || '')
+        : (overrideTag || firstLivePrinciple);
+      const activeMember = activeTag ? (evalRes.validMembers.find((m) => m.tag === activeTag) || null) : null;
+      const activeExit = (shellState.enabled && activeMember?.label) ? String(activeMember.label) : '';
+      const gName = String(group.name || '虚拟节点');
+      return {
+        isVirtual: true,
+        isEmpty: false,
+        text: activeExit ? `${gName} → ${activeExit}` : gName,
+        title: `当前主节点（虚拟节点）：${gName}${activeExit ? ` → 实际出口：${activeExit}` : ''}（点击查看或切换）`,
+      };
+    }
+  }
+
+  const runName = String(shellState.runningNodeName || '').trim();
+  if (runName) {
+    const typeLbl = String(shellState.runningNodeTypeLabel || '').trim();
+    return {
+      isVirtual: false,
+      isEmpty: false,
+      text: runName,
+      title: `当前主节点：${runName}${typeLbl ? ` [${typeLbl}]` : ''}（点击查看或切换）`,
+    };
+  }
+  const fallbackId = String(shellState.runningNodeId || shellState.selectedNodeId || '');
+  const found = fallbackId ? (displayNodes.value || []).find((n) => String(n.id) === fallbackId) : null;
+  if (found?.name) {
+    return {
+      isVirtual: false,
+      isEmpty: false,
+      text: String(found.name),
+      title: `当前主节点：${found.name}（点击查看或切换）`,
+    };
+  }
+  return shellState.ready
+    ? {
+        isVirtual: false,
+        isEmpty: true,
+        text: '主节点待选',
+        title: '尚未选择主节点，点击前往配置',
+      }
+    : null;
+});
+
+function onClickMainNodePill() {
+  if (isEmptyNodeMode.value) return;
+  switchTab(activeTab.value === 0 ? 1 : 0);
+}
 
 // Scheme B: Protocol links + smooth vertical promo ticker (scroll whenever matched > scroll_line)
 const PROMO_ROW_HEIGHT = 23;
@@ -386,9 +511,13 @@ onBeforeUnmount(() => {
               v-for="m in probeMetrics"
               :key="m.label"
               class="fss-hero-metric"
-              :class="`is-${m.tone}`"
-              :title="m.raw"
-              @click="openHintModal('status_check')"
+              :class="[`is-${m.tone}`, { 'is-disabled': isEmptyNodeMode }]"
+              :role="isEmptyNodeMode ? undefined : 'button'"
+              :tabindex="isEmptyNodeMode ? undefined : 0"
+              :title="isEmptyNodeMode ? '请先添加代理节点' : `${m.raw ? `${m.raw} · ` : ''}点击配置主节点状态检测`"
+              @click="!isEmptyNodeMode && fssUi.openStatusMonitor()"
+              @keydown.enter.prevent="!isEmptyNodeMode && fssUi.openStatusMonitor()"
+              @keydown.space.prevent="!isEmptyNodeMode && fssUi.openStatusMonitor()"
             >
               <span class="fss-metric-k">
                 <span class="fss-probe-dot"></span>
@@ -451,30 +580,22 @@ onBeforeUnmount(() => {
             class="fss-btn fss-btn--sm fss-btn--ghost"
             :disabled="isEmptyNodeMode"
             :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
-            @click="!isEmptyNodeMode && lookup_status_log(1)"
-          >
-            <FssIcon name="clock" :size="13" />
-            历史记录
-          </button>
-          <button
-            type="button"
-            class="fss-btn fss-btn--sm fss-btn--ghost"
-            :disabled="isEmptyNodeMode"
-            :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
             @click="!isEmptyNodeMode && update_ss()"
           >
             <FssIcon name="download" :size="13" />
             检查更新
           </button>
           <button
+            v-if="!isEmptyNodeMode && heroMainNodePill"
             type="button"
-            class="fss-hero-q-btn"
-            :disabled="isEmptyNodeMode"
-            :title="isEmptyNodeMode ? '请先添加代理节点' : '主节点状态检测设置与历史日志'"
-            aria-label="主节点状态检测设置与历史日志"
-            @click="!isEmptyNodeMode && fssUi.openStatusMonitor()"
+            class="fss-hero-node-pill"
+            :class="{ 'is-virtual': heroMainNodePill.isVirtual, 'is-empty': heroMainNodePill.isEmpty, 'is-on': shellState.enabled }"
+            :title="heroMainNodePill.title"
+            @click="onClickMainNodePill"
           >
-            <FssIcon name="settings" :size="13" />
+            <span v-if="heroMainNodePill.isVirtual" class="fss-hero-node-vtag">虚</span>
+            <span v-else class="fss-hero-node-dot"></span>
+            <span class="fss-hero-node-name">{{ heroMainNodePill.text }}</span>
           </button>
         </div>
 
@@ -881,6 +1002,20 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding-right: 16px;
   cursor: pointer;
+  border-radius: var(--fss-radius-sm);
+  transition: opacity 0.14s ease, filter 0.14s ease;
+}
+
+.fss-hero-metric:not(.is-disabled):hover .fss-metric-k {
+  color: var(--fss-brand-text);
+}
+
+.fss-hero-metric:not(.is-disabled):hover .fss-metric-v {
+  filter: brightness(1.12);
+}
+
+.fss-hero-metric.is-disabled {
+  cursor: default;
 }
 
 .fss-hero-metric + .fss-hero-metric {
@@ -1033,46 +1168,93 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .fss-hero-acts {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.fss-hero-acts > .fss-btn {
+  flex: none;
 }
 
 .fss-hero-acts--right {
+  flex: none;
   margin-left: auto;
 }
 
-.fss-hero-q-btn {
+.fss-hero-node-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 6px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fss-text-2);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.fss-hero-node-pill:hover {
+  border-color: var(--fss-border);
+  background: var(--fss-brand-soft);
+  color: var(--fss-text);
+}
+
+.fss-hero-node-pill.is-empty {
+  color: var(--fss-text-3);
+}
+
+.fss-hero-node-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--fss-text-3);
+  opacity: 0.7;
+}
+
+.fss-hero-node-pill.is-on .fss-hero-node-dot {
+  background: var(--fss-direct);
+  opacity: 0.9;
+}
+
+.fss-hero-node-vtag {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border-strong);
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--fss-brand) 42%, transparent);
   background: transparent;
-  color: var(--fss-text-2);
-  font-size: 11px;
-  cursor: pointer;
-  flex: none;
-  padding: 0;
-  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
-}
-
-.fss-hero-q-btn:hover:not(:disabled) {
   color: var(--fss-brand-text);
-  border-color: var(--fss-brand-border);
-  background: var(--fss-brand-soft);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0.85;
 }
 
-.fss-hero-q-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
+.fss-hero-node-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
 }
 
 .fss-hero-probe-ts {
@@ -1187,6 +1369,10 @@ onBeforeUnmount(() => {
 @container fss-root (max-width: 560px) {
   .fss-shell-hero {
     padding: 11px 12px 10px;
+  }
+  .fss-hero-bottom,
+  .fss-hero-acts {
+    flex-wrap: wrap;
   }
   .fss-hero-main {
     align-items: flex-start;

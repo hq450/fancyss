@@ -178,14 +178,9 @@ fss_admin_show_view() {
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws ;;
 	status-native) /koolshare/bin/statusctl --socket-path /tmp/status-tool.sock probe-once ;;
 	status-cache)
-		local payload heartbeat
-		[ -s "$data/ss_status.txt" ] || return 0
-		IFS= read -r payload <"$data/ss_status.txt" || [ -n "$payload" ] || return 0
-		# Probe results can be cached longer than a failover notification.
-		case "$payload" in *@@0|*@@1|*@@)
-			heartbeat=$(dbus get ss_heart_beat)
-			payload="${payload%@@*}@@${heartbeat:-0}" ;;
-		esac
+		local payload
+		[ -s "$data/ss_status_front.txt" ] || return 0
+		IFS= read -r payload <"$data/ss_status_front.txt" || [ -n "$payload" ] || return 0
 		printf '%s\n' "$payload" ;;
 	process) /bin/sh /koolshare/scripts/ss_proc_status.sh ws ;;
 	shunt) /bin/sh /koolshare/scripts/ss_shunt_stats.sh ws ;;
@@ -236,11 +231,7 @@ fss_admin_show_view() {
 	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || cat "$data/ss_subscribe_log.txt" ;;
 	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;
 	test-backup) [ ! -f "$data/webtest_bakcup.txt" ] || cat "$data/webtest_bakcup.txt" ;;
-	history-foreign) follow_updates "$data/ssf_status.txt" "$data/ssf_status.stream" __FSS_SNAPSHOT ;;
-	history-china) follow_updates "$data/ssc_status.txt" "$data/ssc_status.stream" __FSS_SNAPSHOT ;;
 	test-live) follow_updates "$data/webtest.txt" "$data/webtest.stream" __FSS_WEBTEST_SNAPSHOT ;;
-	history-foreign-file) [ ! -f "$data/ssf_status.txt" ] || cat "$data/ssf_status.txt" ;;
-	history-china-file) [ ! -f "$data/ssc_status.txt" ] || cat "$data/ssc_status.txt" ;;
 	log-import) [ ! -f "$data/ss_import_$2.log" ] || cat "$data/ss_import_$2.log" ;;
 	test-node)
 		if [ -f "$data/webtest.txt" ]; then

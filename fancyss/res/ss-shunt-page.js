@@ -438,17 +438,21 @@
 			if (ok) w.FssUi.startLogCountdown(5);
 		});
 	}
-	function getStatusInterval() {
-		return String((w.db_ss && w.db_ss.ss_basic_interval) || '2');
+	function getStatusSettings() {
+		var rt = w.FssRuntime && w.FssRuntime.shellState && w.FssRuntime.shellState.statusMonitor;
+		if (rt) return { bg: Boolean(rt.bg), interval: String(rt.interval || '2'), furl: String(rt.furl || ''), curl: String(rt.curl || '') };
+		return {
+			bg: Boolean(w.db_ss && w.db_ss.ss_basic_status_bg === '1'),
+			interval: String((w.db_ss && w.db_ss.ss_basic_interval) || '2'),
+			furl: String((w.db_ss && (w.db_ss.ss_basic_status_furl || w.db_ss.ss_basic_furl)) || ''),
+			curl: String((w.db_ss && (w.db_ss.ss_basic_status_curl || w.db_ss.ss_basic_curl)) || '')
+		};
 	}
-	function setStatusInterval(val) {
-		if (w.db_ss) w.db_ss.ss_basic_interval = String(val || '2');
-		if (typeof w.save_failover === 'function') {
-			try { w.save_failover(); } catch (_) {}
+	function setStatusSettings(val) {
+		if (w.FssRuntime && typeof w.FssRuntime.save_status_settings === 'function') {
+			return w.FssRuntime.save_status_settings(val);
 		}
-	}
-	function openStatusLog(kind) {
-		if (typeof w.lookup_status_log === 'function') w.lookup_status_log(kind === 2 ? 2 : 1);
+		return Promise.resolve({ ok: false });
 	}
 	function buildNodesHost() {
 		return {
@@ -588,9 +592,8 @@
 			pageScope: check,
 			prefetchKey: prefetchKey,
 			getLatencies: function () { return (w.nodeLatencyStateMap && typeof w.nodeLatencyStateMap === 'object') ? w.nodeLatencyStateMap : {}; },
-			getStatusInterval: getStatusInterval,
-			setStatusInterval: setStatusInterval,
-			openStatusLog: openStatusLog,
+			getStatusSettings: getStatusSettings,
+			setStatusSettings: setStatusSettings,
 			nodesHost: buildNodesHost(),
 			pagesHost: buildPagesHost(),
 			bindEditor: function (api) { editor = api; },

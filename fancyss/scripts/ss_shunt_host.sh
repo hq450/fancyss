@@ -1243,28 +1243,22 @@ host_ensure_ws() {
 }
 
 host_start_aux() {
-	local force="${1:-0}" fo
+	local force="${1:-0}" bg
 	[ "$(dbus get ss_basic_wait)" != "1" ] || dbus remove ss_basic_wait >/dev/null 2>&1 || :
 	host_ensure_ws
 	[ -x /koolshare/bin/status-tool ] && [ -f /koolshare/scripts/ss_status_daemon.sh ] || return 0
-	fo=$(dbus get ss_failover_enable 2>/dev/null)
-	if [ "$fo" = 1 ]; then
+	host_kill_status_main
+	bg=$(dbus get ss_basic_status_bg 2>/dev/null)
+	if [ "$bg" = 1 ]; then
 		if [ "$force" = 1 ] ||
-			! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool daemon( |$)' | grep -v grep >/dev/null 2>&1 ||
-			! ps w 2>/dev/null | grep -F "/koolshare/scripts/ss_status_main.sh" | grep -v grep >/dev/null 2>&1; then
-			host_kill_status_main
+			! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool daemon( |$)' | grep -v grep >/dev/null 2>&1; then
 			(
 				umask 022
 				trap '' HUP
-				/bin/sh /koolshare/scripts/ss_status_daemon.sh restart >/dev/null 2>&1 || :
-				mkdir -p /tmp/upload >/dev/null 2>&1 || :
-				echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssf_status.txt
-				echo "=========================================== start/restart ==========================================" >>/tmp/upload/ssc_status.txt
-				exec /bin/sh /koolshare/scripts/ss_status_main.sh
+				exec /bin/sh /koolshare/scripts/ss_status_daemon.sh restart
 			) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
 		fi
 	else
-		host_kill_status_main
 		if [ "$force" = 1 ] || [ ! -S /tmp/status-tool.sock ] ||
 			! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool serve( |$)' | grep -v grep >/dev/null 2>&1; then
 			(
@@ -1279,7 +1273,7 @@ host_start_aux() {
 host_stop_aux() {
 	local verbose="${1:-0}"
 	[ -x /koolshare/bin/status-tool ] && [ -f /koolshare/scripts/ss_status_daemon.sh ] || return 0
-	[ "$verbose" != 1 ] || echo_date "关闭状态检测与故障转移进程..."
+	[ "$verbose" != 1 ] || echo_date "关闭状态检测进程..."
 	host_kill_status_main
 	/bin/sh /koolshare/scripts/ss_status_daemon.sh stop 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 || :
 	rm -f /tmp/upload/ss_status.txt >/dev/null 2>&1 || :

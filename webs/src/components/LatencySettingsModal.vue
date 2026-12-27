@@ -22,6 +22,8 @@ const draft = reactive({
 });
 
 const open = computed(() => uiState.latencySettings.open);
+const statusFurl = computed(() => String(shellState.statusMonitor?.furl || LATENCY_FOREIGN_URLS[0]));
+const furlMismatch = computed(() => Boolean(draft.furl && statusFurl.value && draft.furl !== statusFurl.value));
 
 useModalA11y(() => open.value, modalRef, handleClose);
 
@@ -29,7 +31,7 @@ const { modalStyle } = usePluginModalPosition(() => open.value, modalRef, {
   fallbackWidth: 740,
   matchViewportWidth: true,
   maxHeightRatio: 0.88,
-  watchSources: [() => draft.cruOpts],
+  watchSources: [() => draft.cruOpts, () => furlMismatch.value],
 });
 
 const foreignOptions = computed(() => {
@@ -105,10 +107,14 @@ function handleClose() {
               <div class="fss-kv-key">
                 <HintLabel text="国外测速网址" hint-key="latency_furl" />
               </div>
-              <div class="fss-kv-val">
+              <div class="fss-kv-val fss-lat-val-col">
                 <select v-model="draft.furl" class="fss-select fss-ctrl-full" aria-label="国外测速网址">
                   <option v-for="u in foreignOptions" :key="u" :value="u">{{ u }}</option>
                 </select>
+                <div v-if="furlMismatch" class="fss-lat-warn">
+                  <FssIcon name="warn" size="xs" />
+                  <span>当前国外测速网址与「主节点状态检测」中的国外检测网址（<code>{{ statusFurl }}</code>）不一致，可能导致节点测速与顶部状态栏延迟存在较大偏差。</span>
+                </div>
               </div>
             </div>
 
@@ -166,7 +172,7 @@ function handleClose() {
             <div class="fss-lat-note-wrap">
               <div class="fss-lat-note">
                 <FssIcon name="info" size="xs" />
-                <span>设置的「国外测速网址」同时用于顶部状态卡片的国外连接延迟检测。</span>
+                <span>此处设置仅用于节点列表批量/单节点测速；顶部状态栏「主节点状态检测」已独立配置，建议两处使用相同的国外 204 网址以保持延迟观感一致。</span>
               </div>
             </div>
           </div>
@@ -238,6 +244,32 @@ function handleClose() {
   width: 100%;
   min-width: 0;
   max-width: 100%;
+}
+
+.fss-lat-val-col {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.fss-lat-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-warn-border);
+  background: var(--fss-warn-soft);
+  color: var(--fss-warn-text);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.fss-lat-warn code {
+  font-family: var(--fss-mono);
+  font-size: 11px;
+  word-break: break-all;
 }
 
 .fss-lat-pair {

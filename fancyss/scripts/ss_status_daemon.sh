@@ -48,8 +48,10 @@ pick_status_interval_ms() {
 }
 
 pick_status_urls() {
-	local chn="$(dbus get ss_basic_curl)"
-	local frn="$(dbus get ss_basic_furl)"
+	local chn="$(dbus get ss_basic_status_curl)"
+	local frn="$(dbus get ss_basic_status_furl)"
+	[ -n "${chn}" ] || chn="$(dbus get ss_basic_curl)"
+	[ -n "${frn}" ] || frn="$(dbus get ss_basic_furl)"
 	[ -n "${chn}" ] || chn="$(get_fancyss_default_curl)"
 	[ -n "${frn}" ] || frn="$(get_fancyss_default_furl)"
 	printf '%s\n%s\n' "${chn}" "${frn}"
@@ -159,7 +161,7 @@ stop_status_daemon() {
 
 restart_status_daemon() {
 	stop_status_daemon
-	if [ "$(dbus get ss_failover_enable)" = "1" ];then
+	if [ "$(dbus get ss_basic_status_bg)" = "1" ];then
 		start_status_daemon
 	else
 		start_status_serve
@@ -168,7 +170,7 @@ restart_status_daemon() {
 
 case "$1" in
 start)
-	if [ "$(dbus get ss_failover_enable)" = "1" ];then
+	if [ "$(dbus get ss_basic_status_bg)" = "1" ];then
 		start_status_daemon
 	else
 		start_status_serve
