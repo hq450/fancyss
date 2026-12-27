@@ -93,17 +93,86 @@ export function compfilter(obj1, obj2) {
   return newObj;
 }
 
-export function versionCompare(v1, v2) {
-  const a = String(v1 || '').trim().replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
-  const b = String(v2 || '').trim().replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
-  const len = Math.max(a.length, b.length);
-  for (let i = 0; i < len; i++) {
-    const x = a[i] || 0;
-    const y = b[i] || 0;
-    if (x > y) return true;
-    if (x < y) return false;
+function parseSemverParts(v) {
+  const s = String(v || '').trim().replace(/^v/i, '');
+  const m = s.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/);
+  if (!m) {
+    const nums = s.split('.').map((x) => parseInt(x, 10) || 0);
+    return { core: [nums[0] || 0, nums[1] || 0, nums[2] || 0], pre: [] };
   }
-  return false;
+  return {
+    core: [parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0, parseInt(m[3], 10) || 0],
+    pre: m[4] ? m[4].split('.') : [],
+  };
+}
+
+export function compareSemver(v1, v2) {
+  const a = parseSemverParts(v1);
+  const b = parseSemverParts(v2);
+  for (let i = 0; i < 3; i++) {
+    if (a.core[i] !== b.core[i]) return a.core[i] > b.core[i] ? 1 : -1;
+  }
+  if (!a.pre.length && !b.pre.length) return 0;
+  if (!a.pre.length) return 1;
+  if (!b.pre.length) return -1;
+  const len = Math.max(a.pre.length, b.pre.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= a.pre.length) return -1;
+    if (i >= b.pre.length) return 1;
+    const x = a.pre[i];
+    const y = b.pre[i];
+    if (x === y) continue;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) return Number(x) > Number(y) ? 1 : -1;
+    if (xNum !== yNum) return xNum ? -1 : 1;
+    return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
+export function versionCompare(v1, v2) {
+  return compareSemver(v1, v2) > 0;
+}
+
+export const UPDATE_MIRROR_OPTIONS = [
+  { value: 'auto', label: '自动选择（推荐）' },
+  { value: 'github', label: 'GitHub 官方直连' },
+  { value: 'ghfast', label: 'ghfast.top 反代' },
+  { value: 'ghproxy', label: 'gh-proxy.com 反代' },
+  { value: 'custom', label: '自定义加速前缀' },
+];
+
+export const UPDATE_CHANNEL_OPTIONS = [
+  { value: 'stable', label: '仅提醒正式版（推荐）' },
+  { value: 'all', label: '提醒所有版本（含 Pre-release 测试版）' },
+];
+
+export function formatUpdateMirrorLabel(mirror, customMirror = '') {
+  const key = String(mirror || 'auto').trim();
+  const map = {
+    auto: '自动选择',
+    github: 'GitHub 官方直连',
+    fastly: 'jsDelivr (Fastly)',
+    gcore: 'jsDelivr (Gcore)',
+    ghfast: 'ghfast.top 反代',
+    ghproxy: 'gh-proxy.com 反代',
+    custom: customMirror ? `自定义 (${String(customMirror).replace(/^https?:\/\//i, '').slice(0, 28)})` : '自定义加速前缀',
+  };
+  return map[key] || key || '自动选择';
+}
+
+export function formatDownloadChannelSummary(settings = {}) {
+  const proxyLabel = settings.proxy === false ? '直连（不走代理）' : '插件代理（SOCKS5）';
+  const mirrorLabel = formatUpdateMirrorLabel(settings.mirror || 'auto', settings.customMirror || '');
+  return `${proxyLabel} · ${mirrorLabel}`;
+}
+
+export function isValidCustomMirrorUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return true;
+  if (s.length > 256) return false;
+  return /^https:\/\/[A-Za-z0-9._~:/?#@!%+,=-]+(\{url\}[A-Za-z0-9._~:/?#@!%+,=-]*)?$/.test(s);
 }
 
 export function isJSON(str) {

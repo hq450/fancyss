@@ -92,7 +92,7 @@ fss_recover_center() {
 	local version current
 	case "$(dbus get softcenter_module_shadowsocks_install 2>/dev/null)" in 1|4) ;; *) return 0 ;; esac
 	version=$(cat "${KSROOT:-/koolshare}/ss/version" 2>/dev/null) || return 0
-	printf '%s\n' "$version" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$' &&
+	printf '%s\n' "$version" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$' &&
 		[ "$(dbus get ss_basic_version_local)" = "$version" ] || return 0
 	current=$(dbus get softcenter_module_shadowsocks_version 2>/dev/null || :)
 	if [ -z "$current" ]; then

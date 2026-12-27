@@ -115,6 +115,21 @@ printf '%s' '{"ss_basic_interval":"9"}' >"$tmp/fields"
 reject fss_admin_fields_commit "$tmp" status-settings ''
 printf '%s' '{"ss_basic_enable":"1"}' >"$tmp/fields"
 reject fss_admin_fields_commit "$tmp" status-settings ''
+accept fss_admin_view_allowed update-check
+accept fss_admin_view_allowed update-check-refresh
+accept fss_admin_control_allowed update-settings
+printf '%s' '{"ss_basic_update_channel":"all","ss_basic_update_proxy":"1","ss_basic_update_mirror":"custom","ss_basic_update_custom_mirror":"https://proxy.example.com/{url}"}' >"$tmp/fields"
+accept fss_admin_fields_commit "$tmp" update-settings ''
+printf '%s' '{"ss_basic_update_channel":"beta"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" update-settings ''
+printf '%s' '{"ss_basic_update_mirror":"evil"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" update-settings ''
+printf '%s' '{"ss_basic_update_custom_mirror":"http://insecure.example.com/"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" update-settings ''
+printf '%s' '{"ss_basic_update_custom_mirror":"https://bad.example.com/;id"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" update-settings ''
+printf '%s' '{"ss_basic_enable":"1"}' >"$tmp/fields"
+reject fss_admin_fields_commit "$tmp" update-settings ''
 fss_admin_touch_form "$tmp"
 accept fss_admin_form_live "$tmp"
 echo 0 >"$tmp/time"

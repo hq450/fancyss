@@ -5,6 +5,8 @@ import NodeEditorModal from './NodeEditorModal.vue';
 import RealtimeLogModal from './RealtimeLogModal.vue';
 import LatencySettingsModal from './LatencySettingsModal.vue';
 import StatusMonitorModal from './StatusMonitorModal.vue';
+import PluginUpdateModal from './PluginUpdateModal.vue';
+import DownloadSourceModal from './DownloadSourceModal.vue';
 import ProcStatusDashboardModal from './ProcStatusDashboardModal.vue';
 import HelpAboutModal from './HelpAboutModal.vue';
 import { uiState, fssUi } from '../runtime/ui-state.js';
@@ -91,6 +93,8 @@ onBeforeUnmount(() => {
   <RealtimeLogModal :skin="skin" />
   <LatencySettingsModal :skin="skin" />
   <StatusMonitorModal :skin="skin" :bridge="bridge" />
+  <PluginUpdateModal :skin="skin" :bridge="bridge" />
+  <DownloadSourceModal :skin="skin" :bridge="bridge" />
   <ProcStatusDashboardModal :skin="skin" />
   <HelpAboutModal :skin="skin" />
 

@@ -4,6 +4,8 @@ import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import SubscriptionEditorModal from './SubscriptionEditorModal.vue';
 import { shellState } from '../runtime/host.js';
+import { fssUi } from '../runtime/ui-state.js';
+import { formatDownloadChannelSummary } from '../runtime/utils.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import {
   buildRuleSchedulePreview,
@@ -75,6 +77,7 @@ function flashNotice(tone, text) {
 }
 
 const noNodes = computed(() => Boolean(shellState.ready && Number(shellState.nodeCount || 0) === 0));
+const downloadChannelSummary = computed(() => formatDownloadChannelSummary(shellState.updateSettings));
 
 const subPromoAd = computed(() => {
   if (!shellState.notices?.enabled) return null;
@@ -527,6 +530,15 @@ function executeDangerDelete(action) {
             <button type="button" class="fss-form-btn" :disabled="ruleSummaryLoading" @click="refreshAll">
               <FssIcon name="file" size="xs" />
               <span>{{ ruleSummaryLoading ? '刷新中…' : '刷新统计' }}</span>
+            </button>
+            <button
+              type="button"
+              class="fss-rule-dl-chip"
+              title="点击修改全局 GitHub 下载代理与加速源"
+              @click="fssUi.openDownloadSource()"
+            >
+              <FssIcon name="globe" size="xs" />
+              <span>{{ downloadChannelSummary }}</span>
             </button>
           </div>
         </div>
@@ -1039,4 +1051,24 @@ function executeDangerDelete(action) {
   border-top: 1px solid var(--fss-border);
 }
 .fss-danger-lbl { font-size: 12px; color: var(--fss-text-3); }
+
+.fss-rule-dl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px dashed var(--fss-border-strong);
+  background: transparent;
+  color: var(--fss-text-3);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.fss-rule-dl-chip:hover {
+  color: var(--fss-brand-text);
+  border-color: var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+}
 </style>

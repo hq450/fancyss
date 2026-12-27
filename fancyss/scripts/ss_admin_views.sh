@@ -76,7 +76,7 @@ fss_plugin_uptime_seconds() {
 	start_ts=$(dbus get ss_basic_start_ts 2>/dev/null)
 	now_ts=$(date +%s 2>/dev/null)
 	case "$start_ts:$now_ts" in
-	''*|*:[!0-9]*|*[!0-9]*:*) ;;
+	:*|*:|*[!0-9:]*) ;;
 	*)
 		if [ "$start_ts" -ge 1577836800 ] && [ "$now_ts" -ge "$start_ts" ] 2>/dev/null; then
 			printf '%s' "$((now_ts - start_ts))"
@@ -200,6 +200,8 @@ fss_admin_show_view_json_raw() {
 	smartdns-cache) /bin/sh /koolshare/scripts/ss_smartdns_cache.sh view ;;
 	chinadns-cache) /bin/sh /koolshare/scripts/ss_chinadns_cache.sh view ;;
 	log-runtime-status) /bin/sh /koolshare/scripts/ss_runtime_log.sh status ;;
+	update-check) /bin/sh /koolshare/scripts/ss_update.sh check 0 ;;
+	update-check-refresh) /bin/sh /koolshare/scripts/ss_update.sh check 1 ;;
 	esac
 }
 
@@ -207,7 +209,7 @@ fss_admin_show_view() {
 	local data=/tmp/upload
 	case "$1" in
 	ping) echo ws_ok ;;
-	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|rule-summary|smartdns-cache|chinadns-cache|log-runtime-status)
+	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|rule-summary|update-check|update-check-refresh|smartdns-cache|chinadns-cache|log-runtime-status)
 		fss_ws_json fss_admin_show_view_json_raw "$@" ;;
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws 2>/dev/null ;;
 	status-native)

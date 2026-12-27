@@ -31,6 +31,8 @@ fss_admin_fields_commit() {
 				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
 			elif $op == "status-settings" then
 				IN("ss_basic_status_bg","ss_basic_interval","ss_basic_status_furl","ss_basic_status_curl")
+			elif $op == "update-settings" then
+				IN("ss_basic_update_channel","ss_basic_update_proxy","ss_basic_update_mirror","ss_basic_update_custom_mirror")
 			elif $op == "smartdns-cache-save" then
 				IN("ss_basic_smrt_cache_cfg","ss_basic_smrt_nocache")
 			elif $op == "smartdns-custom-save" then
@@ -54,6 +56,11 @@ fss_admin_fields_commit() {
 			if .key=="ss_basic_status_bg" then (.value|tostring|test("^[01]\\z"))
 			elif .key=="ss_basic_interval" then (.value|tostring|test("^[1-5]\\z"))
 			else (.value|type=="string") and ((.value|test("^https?://[^[:space:]]+\\z")) or .value=="") end))
+		| select($op!="update-settings" or all(to_entries[];
+			if .key=="ss_basic_update_channel" then (.value|type=="string") and (.value|IN("stable","all"))
+			elif .key=="ss_basic_update_proxy" then (.value|tostring|test("^[01]\\z"))
+			elif .key=="ss_basic_update_mirror" then (.value|type=="string") and (.value|IN("auto","github","ghfast","ghproxy","custom"))
+			else (.value|type=="string") and (.value=="" or ((.value|length)<=256 and (.value|test("^https://[A-Za-z0-9._~:/?#@!%+,=-]+(\\{url\\}[A-Za-z0-9._~:/?#@!%+,=-]*)?\\z")))) end))
 		| select(($op!="smartdns-cache-save" and $op!="chinadns-cache-save") or all(to_entries[];
 			(.value|type=="string") and (.value|test("^[A-Za-z0-9+/=]*\\z"))))
 		| select(($op!="smartdns-custom-save" and $op!="smartdns-dns-apply") or all(to_entries[];

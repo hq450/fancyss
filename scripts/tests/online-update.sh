@@ -20,9 +20,21 @@ if xray_same_commit 676eaf6 0000000 || xray_same_commit 676ea 676eaf6; then exit
 [[ $(update_compare 3.5.30 3.5.9) == 1 ]]
 [[ $(update_compare 26.6.1 26.11.9) == -1 ]]
 [[ $(update_compare 3.5.030 3.5.30) == 0 ]]
-for malformed in '' 3.5 3.5.30.0 3.5.30-rc1 3.bad.1 3..1 v3.5.30 3.5.1234567890; do
+[[ $(update_compare 3.7.1 3.7.1-rc.1) == 1 ]]
+[[ $(update_compare 3.7.1-rc.1 3.7.1) == -1 ]]
+[[ $(update_compare 3.7.1-beta.10 3.7.1-beta.2) == 1 ]]
+[[ $(update_compare 3.7.1-rc.1 3.7.1-beta.10) == 1 ]]
+[[ $(update_compare 3.7.1-alpha.1 3.7.0) == 1 ]]
+for malformed in '' 3.5 3.5.30.0 3.5.30- 3.5.30-rc..1 3.bad.1 3..1 v3.5.30 3.5.1234567890; do
 	if update_compare "$malformed" 3.5.30 >/dev/null || update_compare 3.5.30 "$malformed" >/dev/null; then exit 1; fi
 done
+[[ $(update_rewrite_url fastly https://raw.githubusercontent.com/hq450/fancyss/3.0/packages/release-index.json "") == "https://fastly.jsdelivr.net/gh/hq450/fancyss@3.0/packages/release-index.json" ]]
+[[ $(update_rewrite_url ghfast https://github.com/hq450/fancyss/releases/download/3.7.0/fancyss_mtk_full.tar.gz "") == "https://ghfast.top/https://github.com/hq450/fancyss/releases/download/3.7.0/fancyss_mtk_full.tar.gz" ]]
+[[ $(update_rewrite_url ghproxy https://github.com/hq450/fancyss/releases/download/3.7.0/fancyss_mtk_full.tar.gz "") == "https://gh-proxy.com/https://github.com/hq450/fancyss/releases/download/3.7.0/fancyss_mtk_full.tar.gz" ]]
+[[ $(update_rewrite_url custom https://github.com/hq450/fancyss/releases/download/3.7.0/a.tar.gz "https://cf.example.com/{url}") == "https://cf.example.com/https://github.com/hq450/fancyss/releases/download/3.7.0/a.tar.gz" ]]
+if update_rewrite_url fastly https://github.com/hq450/fancyss/releases/download/3.7.0/a.tar.gz "" >/dev/null; then exit 1; fi
+if update_sanitize_custom_mirror "http://insecure.example.com" >/dev/null; then exit 1; fi
+if update_sanitize_custom_mirror "https://bad.example.com/;id" >/dev/null; then exit 1; fi
 for pair in arm:armv5 hnd:armv7 hnd_v8:arm64 mtk:arm64 ipq32:armv7 ipq64:arm64 qca:armv7; do
 	[[ $(xray_arch "${pair%:*}") == "${pair#*:}" ]]
 done

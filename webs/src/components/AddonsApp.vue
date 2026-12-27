@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import { shellState } from '../runtime/host.js';
+import { fssUi } from '../runtime/ui-state.js';
+import { formatDownloadChannelSummary } from '../runtime/utils.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import {
   REBOOT_INTER_MIN_OPTIONS,
@@ -26,6 +28,7 @@ provide('fssOpenHint', openHintModal);
 
 const pagesHost = computed(() => props.bridge?.pagesHost || null);
 const noNodes = computed(() => Boolean(shellState.ready && Number(shellState.nodeCount || 0) === 0));
+const downloadChannelSummary = computed(() => formatDownloadChannelSummary(shellState.updateSettings));
 
 const notice = ref({ tone: '', text: '' });
 let noticeTimer = null;
@@ -464,6 +467,33 @@ async function handleApplyBehavior() {
         </div>
       </div>
 
+      <!-- Global GitHub Download & Mirror Settings (available even in empty-node mode) -->
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">
+          <span>GitHub 下载与加速</span>
+        </span>
+        <span class="fss-kv-band-right">
+          <span class="fss-badge fss-badge--muted">作用于插件 / 规则 / Xray 更新</span>
+        </span>
+      </div>
+
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="下载通道与加速源" hint-key="addons_github_download" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl fss-dl-src-ctrl">
+            <button
+              type="button"
+              class="fss-form-btn"
+              @click="fssUi.openDownloadSource()"
+            >
+              <FssIcon name="globe" size="xs" />
+              <span>下载源设置</span>
+            </button>
+            <span class="fss-dl-src-summary">{{ downloadChannelSummary }}</span>
+          </div>
+        </div>
+      </div>
+
       <template v-if="!noNodes">
       <!-- Band 2: Reboot Cron Schedule -->
       <div class="fss-kv-band">
@@ -787,6 +817,16 @@ async function handleApplyBehavior() {
   font-size: 12px;
   color: var(--fss-block-text);
   font-weight: 500;
+}
+
+.fss-dl-src-ctrl {
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.fss-dl-src-summary {
+  font-size: 12px;
+  color: var(--fss-text-2);
 }
 
 /* Reboot Schedule Inline Controls */

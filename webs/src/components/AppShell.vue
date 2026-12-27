@@ -400,11 +400,13 @@ onBeforeUnmount(() => {
           type="button"
           class="fss-shell-ver-pill"
           :class="{ 'is-upgrade': shellState.pkg.hasUpdate }"
-          :title="shellState.pkg.hasUpdate ? `点击升级至 ${shellState.pkg.versionRemote}` : '点击查看更新日志'"
-          @click="shellState.pkg.hasUpdate ? update_ss() : openChangelog()"
+          :title="shellState.pkg.hasUpdate ? `点击查看更新至 ${shellState.pkg.versionRemote}${shellState.pkg.versionRemotePrerelease ? '（Pre-release 测试版）' : ''}` : '点击查看更新日志'"
+          @click="shellState.pkg.hasUpdate ? fssUi.openPluginUpdate() : openChangelog()"
         >
           <span>v{{ shellState.pkg.versionLocal || '3.7.0' }}</span>
-          <span v-if="shellState.pkg.hasUpdate" class="fss-shell-upg-tag">→ {{ shellState.pkg.versionRemote }}</span>
+          <span v-if="shellState.pkg.hasUpdate" class="fss-shell-upg-tag">
+            → {{ shellState.pkg.versionRemote }}<template v-if="shellState.pkg.versionRemotePrerelease"> 测试</template>
+          </span>
         </button>
       </div>
       <div class="fss-shell-head-acts">
@@ -578,9 +580,8 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="fss-btn fss-btn--sm fss-btn--ghost"
-            :disabled="isEmptyNodeMode"
-            :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
-            @click="!isEmptyNodeMode && update_ss()"
+            title="检查插件在线更新与版本通道"
+            @click="fssUi.openPluginUpdate()"
           >
             <FssIcon name="download" :size="13" />
             检查更新

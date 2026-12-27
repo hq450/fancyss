@@ -550,9 +550,10 @@ test('Empty-node mode restricts non-onboarding tabs, disables 4 status buttons, 
   const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
   assert(shellSrc.includes('isEmptyNodeMode') && shellSrc.includes('EMPTY_NODE_ALLOWED_TABS') && shellSrc.includes(':disabled="isTabDisabled(t.id)"'), 'AppShell must lock non-onboarding tabs when nodeCount === 0');
   assert(shellSrc.includes('v-if="!isEmptyNodeMode" class="fss-hero-mode-chip"'), 'AppShell must hide proxy mode chip when nodeCount === 0');
-  for (const act of ['get_proc_status()', 'openShuntCheck()', 'update_ss()']) {
+  for (const act of ['get_proc_status()', 'openShuntCheck()']) {
     assert(shellSrc.includes(`!isEmptyNodeMode && ${act}`), `AppShell must disable hero button for ${act} in empty-node mode`);
   }
+  assert(shellSrc.includes('@click="fssUi.openPluginUpdate()"'), 'AppShell must open PluginUpdateModal from hero 检查更新 button even in empty-node mode');
   assert(!shellSrc.includes('lookup_status_log'), 'AppShell must remove retired status history button');
 
   const accSrc = fs.readFileSync(path.join(websDir, 'src/components/AccountSettingsApp.vue'), 'utf8');

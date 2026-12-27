@@ -195,8 +195,7 @@ rule_worker() (
 	(umask 077; mkdir "$work") || exit 1
 	trap 'rc=$?; recover_rules || rc=1; rm -rf "$work"; exit "$rc"' EXIT
 	trap 'exit 1' INT TERM HUP
-	update_proxy=0
-	if fss_socks_listener >/dev/null; then update_proxy=1; fi
+	update_load_download_prefs
 	run_rules "$1"
 )
 

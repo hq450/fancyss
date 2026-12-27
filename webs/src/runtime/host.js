@@ -112,7 +112,21 @@ export const shellState = reactive({
     model: 'Router',
     versionLocal: '',
     versionRemote: '',
+    versionRemotePrerelease: false,
     hasUpdate: false,
+  },
+  updateSettings: {
+    channel: 'stable',
+    proxy: true,
+    mirror: 'auto',
+    customMirror: '',
+  },
+  updateCheck: {
+    loading: false,
+    checked: false,
+    ok: false,
+    error: '',
+    data: null,
   },
   enabled: false,
   mode: '7',
@@ -1202,6 +1216,12 @@ function syncShellFromDb() {
     : '2';
   shellState.statusMonitor.furl = db_ss.ss_basic_status_furl || db_ss.ss_basic_furl || LATENCY_FOREIGN_URLS[0];
   shellState.statusMonitor.curl = db_ss.ss_basic_status_curl || db_ss.ss_basic_curl || LATENCY_CHINA_URLS[0];
+  shellState.updateSettings.channel = db_ss.ss_basic_update_channel === 'all' ? 'all' : 'stable';
+  shellState.updateSettings.proxy = db_ss.ss_basic_update_proxy !== '0';
+  shellState.updateSettings.mirror = ['auto', 'github', 'ghfast', 'ghproxy', 'custom'].includes(String(db_ss.ss_basic_update_mirror || ''))
+    ? String(db_ss.ss_basic_update_mirror)
+    : 'auto';
+  shellState.updateSettings.customMirror = String(db_ss.ss_basic_update_custom_mirror || '').trim();
   shellState.uptime.heroTheme = normalizeHeroTheme(db_ss.ss_basic_hero_theme);
   shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
   sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
@@ -4148,28 +4168,229 @@ function refresh_rule_counts(doneCallback) {
   }
 }
 
-export function update_ss() {
+function applyUpdateCheckResult(res) {
+  if (!res || typeof res !== 'object') return;
+  shellState.updateCheck.data = res;
+  shellState.updateCheck.checked = true;
+  shellState.updateCheck.ok = Boolean(res.ok);
+  shellState.updateCheck.error = res.ok ? '' : String(res.error || '检查更新失败');
+  if (res.local?.version) {
+    shellState.pkg.versionLocal = String(res.local.version);
+  }
+  const ch = shellState.updateSettings.channel === 'all' ? 'all' : 'stable';
+  const stable = res.stable && typeof res.stable === 'object' ? res.stable : null;
+  const pre = res.prerelease && typeof res.prerelease === 'object' ? res.prerelease : null;
+  const localVer = shellState.pkg.versionLocal || db_ss.ss_basic_version_local || '0.0.0';
+  const stableNewer = Boolean(stable && stable.version && versionCompare(stable.version, localVer));
+  const preNewer = Boolean(pre && pre.version && versionCompare(pre.version, localVer));
+  const preGtStable = Boolean(pre && pre.version && (!stable?.version || versionCompare(pre.version, stable.version)));
+  if (ch === 'all' && preNewer && preGtStable) {
+    shellState.pkg.versionRemote = pre.version;
+    shellState.pkg.versionRemotePrerelease = true;
+    shellState.pkg.hasUpdate = true;
+  } else if (stableNewer) {
+    shellState.pkg.versionRemote = stable.version;
+    shellState.pkg.versionRemotePrerelease = false;
+    shellState.pkg.hasUpdate = true;
+  } else {
+    shellState.pkg.versionRemote = stable?.version || pre?.version || '';
+    shellState.pkg.versionRemotePrerelease = false;
+    shellState.pkg.hasUpdate = false;
+  }
+}
+
+export function check_plugin_update(force = false) {
+  shellState.updateCheck.loading = true;
+  shellState.updateCheck.error = '';
+  const viewName = force ? 'update-check-refresh' : 'update-check';
+  return new Promise((resolve) => {
+    const finish = (res) => {
+      shellState.updateCheck.loading = false;
+      if (res && typeof res === 'object') {
+        applyUpdateCheckResult(res);
+        resolve(res);
+      } else {
+        const fallback = {
+          ok: false,
+          error: '检查更新请求失败，请检查网络连接或重试。',
+          local: {
+            version: shellState.pkg.versionLocal || db_ss.ss_basic_version_local || '0.0.0',
+            arch: shellState.pkg.arch || 'unknown',
+            edition: shellState.pkg.type || 'full',
+            jffs_avail_kb: 0,
+            socks_ready: shellState.enabled,
+          },
+          settings: {
+            channel: shellState.updateSettings.channel,
+            proxy: shellState.updateSettings.proxy,
+            mirror: shellState.updateSettings.mirror,
+            custom_mirror: shellState.updateSettings.customMirror,
+          },
+          source: { mirror: '', via: '', cached: false },
+          has_update: false,
+          recommended: null,
+          stable: null,
+          prerelease: null,
+        };
+        applyUpdateCheckResult(fallback);
+        resolve(fallback);
+      }
+    };
+    if (w.fssShuntPage && typeof w.fssShuntPage.readJsonView === 'function') {
+      w.fssShuntPage.readJsonView(viewName).then(finish, () => finish(null));
+      return;
+    }
+    if (typeof w.fssAdminRead === 'function') {
+      w.fssAdminRead(viewName, {
+        success(text) {
+          try { finish(JSON.parse(text)); } catch { finish(null); }
+        },
+        error() { finish(null); },
+      });
+      return;
+    }
+    // Preview / standalone mock fallback
+    const localVer = shellState.pkg.versionLocal || db_ss.ss_basic_version_local || '3.7.0';
+    setTimeout(() => {
+      finish({
+        ok: true,
+        error: '',
+        local: {
+          version: localVer,
+          arch: shellState.pkg.arch || 'hnd_v8',
+          edition: shellState.pkg.type || 'full',
+          jffs_avail_kb: 24576,
+          socks_ready: shellState.enabled,
+        },
+        settings: {
+          channel: shellState.updateSettings.channel,
+          proxy: shellState.updateSettings.proxy,
+          mirror: shellState.updateSettings.mirror,
+          custom_mirror: shellState.updateSettings.customMirror,
+        },
+        source: { mirror: 'ghfast', via: 'direct', cached: !force },
+        has_update: shellState.updateSettings.channel === 'all',
+        recommended: shellState.updateSettings.channel === 'all'
+          ? { version: '3.7.1', tag: '3.7.1', prerelease: true, channel: 'prerelease' }
+          : null,
+        stable: {
+          version: '3.6.11',
+          tag: '3.6.11',
+          prerelease: false,
+          published_at: '2026-12-18T04:46:40Z',
+          notes: ['稳定版基线发布'],
+          file: `fancyss_${shellState.pkg.arch || 'hnd_v8'}_${shellState.pkg.type || 'full'}.tar.gz`,
+          size: 15702932,
+          sha256: 'fa2015263e642a682bd6d4208799eaddc32a24e2c94dab0aae55789f319d0fae',
+          has_pkg: true,
+          cmp: -1,
+          is_newer: false,
+        },
+        prerelease: {
+          version: '3.7.1',
+          tag: '3.7.1',
+          prerelease: true,
+          published_at: '2026-12-27T08:00:00Z',
+          notes: ['迁移插件在线更新源至 GitHub Releases，支持多加速源与代理设置', '新增 Pre-release 测试版更新通道与独立检测弹窗'],
+          file: `fancyss_${shellState.pkg.arch || 'hnd_v8'}_${shellState.pkg.type || 'full'}.tar.gz`,
+          size: 15810560,
+          sha256: '0000000000000000000000000000000000000000000000000000000000000000',
+          has_pkg: true,
+          cmp: 1,
+          is_newer: true,
+          newer_than_stable: true,
+        },
+      });
+    }, 260);
+  });
+}
+
+export function save_update_settings(partial = {}) {
+  return new Promise((resolve) => {
+    const nextChannel = partial.channel !== undefined
+      ? (partial.channel === 'all' ? 'all' : 'stable')
+      : shellState.updateSettings.channel;
+    const nextProxy = partial.proxy !== undefined
+      ? Boolean(partial.proxy)
+      : shellState.updateSettings.proxy;
+    const nextMirror = partial.mirror !== undefined
+      ? (['auto', 'github', 'ghfast', 'ghproxy', 'custom'].includes(String(partial.mirror)) ? String(partial.mirror) : 'auto')
+      : shellState.updateSettings.mirror;
+    const nextCustom = partial.customMirror !== undefined
+      ? String(partial.customMirror || '').trim().replace(/\/+$/, '')
+      : shellState.updateSettings.customMirror;
+
+    if (nextMirror === 'custom' && !nextCustom) {
+      resolve({ ok: false, message: '请填写有效的自定义加速前缀（以 https:// 开头）' });
+      return;
+    }
+    if (nextCustom && !/^https:\/\/[A-Za-z0-9._~:/?#@!%+,=-]+(\{url\}[A-Za-z0-9._~:/?#@!%+,=-]*)?$/.test(nextCustom)) {
+      resolve({ ok: false, message: '自定义加速前缀必须为合法的 https:// 地址（可选包含 {url} 占位符）' });
+      return;
+    }
+
+    const dbus_post = {
+      ss_basic_update_channel: nextChannel,
+      ss_basic_update_proxy: nextProxy ? '1' : '0',
+      ss_basic_update_mirror: nextMirror,
+      ss_basic_update_custom_mirror: nextCustom,
+    };
+
+    const applyLocal = () => {
+      Object.assign(db_ss, dbus_post);
+      syncShellFromDb();
+      if (shellState.updateCheck.data) {
+        applyUpdateCheckResult(shellState.updateCheck.data);
+      }
+    };
+
+    if (typeof w.fssAdminControl !== 'function') {
+      applyLocal();
+      resolve({ ok: true });
+      return;
+    }
+
+    const post_dbus = compfilter(db_ss, dbus_post);
+    if (isObjectEmpty(post_dbus)) {
+      applyLocal();
+      resolve({ ok: true });
+      return;
+    }
+
+    const id = 1 + Math.floor(Math.random() * 99999999);
+    w.fssAdminControl(
+      id,
+      ['update-settings'],
+      post_dbus,
+      (resp) => {
+        if (String(resp.result) === String(id)) {
+          applyLocal();
+          refresh_dbss();
+          resolve({ ok: true });
+        } else {
+          resolve({ ok: false, message: '更新设置保存未确认' });
+        }
+      },
+      () => {
+        resolve({ ok: false, message: '保存更新设置请求失败' });
+        return true;
+      }
+    );
+  });
+}
+
+export function update_ss(channel = 'auto') {
   db_ss.ss_basic_action = '7';
-  push_data('ss_update.sh', 'update', {});
+  const verb = channel === 'stable'
+    ? 'update-stable'
+    : (channel === 'prerelease' ? 'update-prerelease' : 'update');
+  push_data('ss_update.sh', verb, {});
 }
 
 export function version_show() {
-  const $ = jq();
-  if (!$) return;
   if (!db_ss.ss_basic_version_local) db_ss.ss_basic_version_local = '0.0.0';
   shellState.pkg.versionLocal = db_ss.ss_basic_version_local;
-  $.ajax({
-    url: 'https://raw.githubusercontent.com/hq450/fancyss/3.0/packages/version.json.js',
-    type: 'GET',
-    dataType: 'json',
-    timeout: 6000,
-    success(res) {
-      if (res && typeof res.version === 'string' && res.version.length > 0) {
-        shellState.pkg.versionRemote = res.version;
-        shellState.pkg.hasUpdate = versionCompare(res.version, db_ss.ss_basic_version_local);
-      }
-    },
-  });
+  check_plugin_update(false);
 }
 
 export function message_show() {
@@ -5957,6 +6178,8 @@ export function initFssRuntime() {
     get_dbus_data,
     refresh_dbss,
     update_ss,
+    check_plugin_update,
+    save_update_settings,
     get_proc_status,
     close_proc_status,
     save_status_settings,

@@ -244,17 +244,20 @@ write_archive() (
 )
 
 build_pkg() {
-	local platform=$1 pkgtype=$2 archive sha256value
+	local platform=$1 pkgtype=$2 archive sha256value sizebytes
 	archive="${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz"
 	echo "打包：${archive##*/}"
 	write_archive "$archive" || return 1
 	md5value=$(md5sum <"$archive") || return 1
 	md5value=${md5value%% *}
 	sha256value=$(sha256sum <"$archive") || return 1
+	sha256value=${sha256value%% *}
+	sizebytes=$(wc -c <"$archive" | tr -d ' ')
 	cat >>"${CURR_PATH}/packages/version_tmp.json.js" <<-EOF
 		,"md5_${platform}_${pkgtype}":"${md5value}"
-		,"sha256_${platform}_${pkgtype}":"${sha256value%% *}"
+		,"sha256_${platform}_${pkgtype}":"${sha256value}"
 	EOF
+	printf '%s\t%s\t%s\t%s\t%s\n' "${platform}_${pkgtype}" "fancyss_${platform}_${pkgtype}.tar.gz" "${sha256value}" "${md5value}" "${sizebytes}" >>"${CURR_PATH}/packages/.release_manifest_rows.tsv"
 }
 
 do_backup(){
@@ -307,7 +310,8 @@ papare(){
 	verify_zig_tool_binaries || exit 1
 	build_webs_assets || exit 1
 	mkdir -p "$CURR_PATH/packages"
-	rm -f "$CURR_PATH"/packages/{fancyss_*.tar.gz,version*.json.js}
+	rm -f "$CURR_PATH"/packages/{fancyss_*.tar.gz,version*.json.js,release-manifest.json,.release_manifest_rows.tsv}
+	: >"${CURR_PATH}/packages/.release_manifest_rows.tsv"
 	cat >${CURR_PATH}/packages/version_tmp.json.js <<-EOF
 	{
 	"name":"fancyss"
@@ -315,11 +319,73 @@ papare(){
 	EOF
 }
 
+write_release_manifest(){
+	python3 - "${CURR_PATH}" "${VERSION}" "${FSS_PRERELEASE:-0}" <<'PY'
+import datetime, json, re, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+version = sys.argv[2].strip()
+prerelease = sys.argv[3].strip() == "1"
+rows_path = root / "packages" / ".release_manifest_rows.tsv"
+changelog_path = root / "Changelog.txt"
+out_path = root / "packages" / "release-manifest.json"
+
+packages = {}
+if rows_path.exists():
+    for line in rows_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        key, fname, sha256, md5, sz = line.split("\t")
+        packages[key] = {
+            "file": fname,
+            "sha256": sha256,
+            "md5": md5,
+            "size": int(sz),
+        }
+
+notes = []
+if changelog_path.exists():
+    in_section = False
+    for raw in changelog_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.rstrip()
+        if re.match(rf"^{re.escape(version)}(?:[（(]|\s|$)", line):
+            in_section = True
+            continue
+        if in_section and re.match(r"^[0-9]+\.[0-9]+\.[0-9]+", line):
+            break
+        if in_section:
+            m = re.match(r"^\s*-\s*(?:add|fix|update|perf|refactor)\s+(.+)$", line)
+            if m:
+                txt = m.group(1).strip()
+                txt = re.sub(r"\s+", " ", txt)
+                if len(txt) > 120:
+                    txt = txt[:118].rstrip("，、；： ") + "…"
+                notes.append(txt)
+                if len(notes) >= 5:
+                    break
+
+manifest = {
+    "schema": 1,
+    "name": "fancyss",
+    "version": version,
+    "tag": version,
+    "prerelease": prerelease,
+    "published_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "notes": notes,
+    "packages": packages,
+}
+out_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
+	rm -f "${CURR_PATH}/packages/.release_manifest_rows.tsv"
+}
+
 finish(){
 	echo "}" >>${CURR_PATH}/packages/version_tmp.json.js
 	cat ${CURR_PATH}/packages/version_tmp.json.js | jq '.' >${CURR_PATH}/packages/version.json.js
 	rm -rf ${CURR_PATH}/packages/version_tmp.json.js
-	echo "完成！生成的离线安装包在：${CURR_PATH}/packages"
+	write_release_manifest
+	echo "完成！生成的离线安装包与 release-manifest.json 在：${CURR_PATH}/packages"
 }
 
 pack(){

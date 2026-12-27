@@ -55,6 +55,13 @@ export const uiState = reactive({
   statusMonitor: {
     open: false,
   },
+  pluginUpdate: {
+    open: false,
+  },
+  downloadSource: {
+    open: false,
+    onSaved: null,
+  },
   procStatus: {
     open: false,
     loading: false,
@@ -357,6 +364,24 @@ export function createFssUi() {
     },
     closeStatusMonitor() {
       uiState.statusMonitor.open = false;
+    },
+
+    // Plugin Update modal
+    openPluginUpdate() {
+      uiState.pluginUpdate.open = true;
+    },
+    closePluginUpdate() {
+      uiState.pluginUpdate.open = false;
+    },
+
+    // Global GitHub Download & Mirror Settings modal
+    openDownloadSource(opts = {}) {
+      uiState.downloadSource.onSaved = typeof opts.onSaved === 'function' ? opts.onSaved : null;
+      uiState.downloadSource.open = true;
+    },
+    closeDownloadSource() {
+      uiState.downloadSource.open = false;
+      uiState.downloadSource.onSaved = null;
     },
 
     // Detailed Status Diagnostic Dashboard modal

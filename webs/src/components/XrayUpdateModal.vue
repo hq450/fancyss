@@ -1,6 +1,9 @@
 <script setup>
 import { computed, provide, ref } from 'vue';
 import FssIcon from './FssIcon.vue';
+import { shellState } from '../runtime/host.js';
+import { fssUi, uiState } from '../runtime/ui-state.js';
+import { formatDownloadChannelSummary } from '../runtime/utils.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
 import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
@@ -17,8 +20,9 @@ provide('fssSkin', skin);
 const modalRef = ref(null);
 const busy = ref(false);
 const pagesHost = computed(() => props.bridge?.pagesHost || null);
+const downloadChannelSummary = computed(() => formatDownloadChannelSummary(shellState.updateSettings));
 
-useModalA11y(() => xrayUpdateModalOpen.value, modalRef, () => {
+useModalA11y(() => xrayUpdateModalOpen.value && !uiState.downloadSource.open, modalRef, () => {
   if (!busy.value) closeXrayUpdateModal();
 });
 
@@ -81,6 +85,15 @@ async function handleStartUpdate() {
                 若因核心版本升级导致个别旧节点不兼容（例如已移除的 <code>allowInsecure</code>），请编辑节点检查配置。
               </li>
             </ul>
+            <div class="fss-xray-dl-strip">
+              <div class="fss-xray-dl-info">
+                <span class="fss-xray-dl-lbl">当前下载通道：</span>
+                <span class="fss-xray-dl-val">{{ downloadChannelSummary }}</span>
+              </div>
+              <button type="button" class="fss-btn fss-btn--xs" @click="fssUi.openDownloadSource()">
+                修改加速源
+              </button>
+            </div>
           </div>
 
           <footer class="fss-modal-foot">
@@ -150,6 +163,28 @@ async function handleStartUpdate() {
   color: var(--fss-text);
   font-family: var(--fss-mono);
   font-size: 11.5px;
+}
+.fss-xray-dl-strip {
+  margin-top: 12px;
+  padding: 8px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fss-xray-dl-info {
+  font-size: 12px;
+  color: var(--fss-text-2);
+}
+.fss-xray-dl-lbl {
+  color: var(--fss-text-3);
+}
+.fss-xray-dl-val {
+  color: var(--fss-text);
 }
 .fss-modal-foot {
   display: flex;

@@ -14,7 +14,7 @@ deny() { ID=$rpc_id; http_response "FSS_DENIED" >/dev/null; exit 1; }
 form_allowed() {
 	case "$1" in
 	test-group) [ "$#" = 1 ] ;;
-	start|stop|subscribe|status-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save) fss_admin_control_allowed "$@" ;;
+	start|stop|subscribe|status-settings|update-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save) fss_admin_control_allowed "$@" ;;
 	*) return 1 ;;
 	esac
 }
@@ -212,6 +212,7 @@ apply|commit|run)
 		http_response "$consumed" >/dev/null ;;
 	start|restart|stop) exec /bin/sh /koolshare/scripts/ss_config.sh "$rpc_id" "$1" ;;
 	status-settings) exec /bin/sh /koolshare/scripts/ss_status_reset.sh "$rpc_id" ;;
+	update-settings) rm -f /tmp/fancyss_update_index.cache /tmp/fancyss_update_index.meta >/dev/null 2>&1 || :; ID=$rpc_id; http_response "$rpc_id" >/dev/null ;;
 	subscribe) shift; exec /bin/sh /koolshare/scripts/ss_node_subscribe.sh "$rpc_id" "$@" ;;
 	test-single) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" single_test "$2" ;;
 	test-warm) exec /bin/sh /koolshare/scripts/ss_webtest.sh "$rpc_id" schedule_warm ;;
