@@ -287,17 +287,167 @@ host_engine() {
 	/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null
 }
 
+host_emit_env_summary() {
+	[ "${FSS_ENV_SUMMARY_EMITTED:-0}" != 1 ] || return 0
+	FSS_ENV_SUMMARY_EMITTED=1
+	export FSS_ENV_SUMMARY_EMITTED
+	local model="" fw_type="" fw_ver="" firmver="" buildno="" extendno="" kernel="" arch=""
+	local pkg_arch="" pkg_type="" pkg_ver="" pkg_name="" xray_ver="" dns_plan="" dns_ver="" dns_mode="" dns_desc=""
+	local mem_info="" jffs_free="" mode_id="" mode_lbl="" v6_en="" v6_lbl="" dev_cnt=0 exit_desc=""
+	local grp_info="" node_id="" node_type="" ks_tag="" os_name=""
+
+	model=$(nvram get odmpid 2>/dev/null)
+	[ -n "$model" ] || model=$(nvram get productid 2>/dev/null)
+	[ -n "$model" ] || model="Router"
+	firmver=$(nvram get firmver 2>/dev/null)
+	buildno=$(nvram get buildno 2>/dev/null)
+	extendno=$(nvram get extendno 2>/dev/null)
+	ks_tag=$(printf '%s' "$extendno" | grep -E '_kool' || true)
+	if [ -d /koolshare ]; then
+		if [ -n "$ks_tag" ]; then
+			fw_type="koolcenter官改固件"
+		else
+			fw_type="koolcenter梅林改版固件"
+		fi
+	else
+		os_name=$(uname -o 2>/dev/null || true)
+		case "$os_name" in
+		*Merlin*|*merlin*) fw_type="梅林原版固件" ;;
+		*) fw_type="华硕官方固件" ;;
+		esac
+	fi
+	fw_ver="${firmver:+${firmver}_}${buildno}${extendno:+_${extendno}}"
+	kernel=$(uname -r 2>/dev/null || echo "-")
+	arch=$(uname -m 2>/dev/null || echo "-")
+
+	pkg_arch=$(dbus get ss_basic_pkg_arch 2>/dev/null)
+	pkg_type=$(dbus get ss_basic_pkg_type 2>/dev/null)
+	pkg_ver=$(dbus get ss_basic_version_local 2>/dev/null)
+	[ -n "$pkg_ver" ] || pkg_ver=$(sed -n '1p' /koolshare/ss/version 2>/dev/null || echo "-")
+	pkg_name="fancyss${pkg_arch:+_${pkg_arch}}${pkg_type:+_${pkg_type}}"
+
+	if [ -x /koolshare/bin/xray ]; then
+		xray_ver=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
+	fi
+	dns_plan=$(dbus get ss_basic_dns_plan 2>/dev/null)
+	if [ "$dns_plan" = "2" ]; then
+		[ -x /koolshare/bin/smartdns ] && dns_ver=$(/koolshare/bin/smartdns -v 2>&1 | awk 'NR==1{print $2; exit}')
+		case "$(dbus get ss_basic_smrt 2>/dev/null)" in
+		2) dns_mode="国外优先" ;;
+		3) dns_mode="智能判断" ;;
+		*) dns_mode="国内优先" ;;
+		esac
+		dns_desc="SmartDNS(${dns_mode})"
+	else
+		[ -x /koolshare/bin/chinadns-ng ] && dns_ver=$(/koolshare/bin/chinadns-ng -V 2>&1 | awk 'NR==1{print $2; exit}')
+		case "$(dbus get ss_basic_chng 2>/dev/null)" in
+		2) dns_mode="国外优先" ;;
+		3) dns_mode="智能判断" ;;
+		*) dns_mode="国内优先" ;;
+		esac
+		dns_desc="ChinaDNS-NG(${dns_mode})"
+	fi
+
+	mem_info=$(awk '
+		/^MemTotal:/ { tot = $2 }
+		/^MemAvailable:/ { avail = $2 }
+		/^MemFree:/ { mf = $2 }
+		/^Buffers:/ { buf = $2 }
+		/^Cached:/ { cac = $2 }
+		END {
+			if (tot > 0) {
+				a = (avail > 0) ? avail : (mf + buf + cac)
+				printf "%dMB/%dMB 可用", int(a / 1024), int(tot / 1024)
+			}
+		}
+	' /proc/meminfo 2>/dev/null)
+	jffs_free=$(df -m /jffs 2>/dev/null | awk 'END{if (NF>=4) print $(NF-2) "MB"}')
+
+	mode_id=$(dbus get ss_basic_mode 2>/dev/null)
+	case "$mode_id" in
+	1) mode_lbl="GFW列表" ;;
+	2) mode_lbl="大陆白名单" ;;
+	3) mode_lbl="游戏模式" ;;
+	5) mode_lbl="全局模式" ;;
+	6) mode_lbl="回国模式" ;;
+	7) mode_lbl="Xray分流" ;;
+	*) mode_lbl="模式${mode_id:-?}" ;;
+	esac
+	v6_en=$(dbus get ss_basic_proxy_ipv6 2>/dev/null)
+	if [ "$v6_en" = "1" ] && [ -f /tmp/.fss_ipv6_proxy_deferred ]; then
+		v6_lbl="等待IPv6就绪"
+	elif [ "$v6_en" = "1" ]; then
+		v6_lbl="开启"
+	else
+		v6_lbl="关闭"
+	fi
+
+	local ledger_dir="${ledger:-/koolshare/configs/fancyss/shunt-ledger}"
+	if [ -r "$ledger_dir/archive.json" ]; then
+		grp_info=$(jq -r '
+			(.data.appliedProfiles // .data.profiles // .appliedProfiles // .profiles // {}) as $p |
+			if ($p.main_target.kind // "") == "group" then
+				($p.main_target.group_id // "") as $gid |
+				(($p.node_groups // []) | map(select(.id == $gid)) | .[0]) as $g |
+				if $g then
+					(($g.strategy // "least_load") |
+						if . == "least_load" then "综合优选"
+						elif . == "failover" then "自动容灾"
+						elif . == "least_ping" then "最低延迟"
+						elif . == "round_robin" then "负载均衡"
+						elif . == "manual" then "手动选择"
+						else . end) + ", " + (($g.members // []) | length | tostring) + "成员"
+				else "未解析" end
+			else "" end
+		' "$ledger_dir/archive.json" 2>/dev/null || true)
+		dev_cnt=$(jq -r '((.data.appliedProfiles // .data.profiles // .appliedProfiles // .profiles // {}).devices // []) | map(select(.enabled != false)) | length' "$ledger_dir/archive.json" 2>/dev/null || echo 0)
+	fi
+	if [ -n "$grp_info" ]; then
+		exit_desc="虚拟节点(${grp_info})"
+	else
+		node_id=$(dbus get fss_node_current 2>/dev/null)
+		[ -n "$node_id" ] || node_id=$(dbus get ssconf_basic_node 2>/dev/null)
+		if [ -n "$node_id" ]; then
+			node_type=$(dbus get "fss_node_${node_id}" 2>/dev/null | base64 -d 2>/dev/null | jq -r '.type // empty' 2>/dev/null || true)
+		fi
+		case "$node_type" in
+		0) exit_desc="单节点(SS)" ;;
+		1) exit_desc="单节点(SSR)" ;;
+		3) exit_desc="单节点(V2Ray)" ;;
+		4) exit_desc="单节点(Xray)" ;;
+		5) exit_desc="单节点(Trojan)" ;;
+		6) exit_desc="单节点(NaïveProxy)" ;;
+		7) exit_desc="单节点(TUIC)" ;;
+		8) exit_desc="单节点(Hysteria2)" ;;
+		9) exit_desc="单节点(AnyTLS)" ;;
+		10) exit_desc="链式代理" ;;
+		*) exit_desc="单节点" ;;
+		esac
+	fi
+
+	local dns_bin_name="ChinaDNS-NG" dev_suffix=""
+	[ "$dns_plan" != "2" ] || dns_bin_name="SmartDNS"
+	[ "${dev_cnt:-0}" -le 0 ] 2>/dev/null || dev_suffix=" | 设备策略: ${dev_cnt}组"
+
+	echo_date "【环境摘要】机型: ${model} | 固件: ${fw_type}${fw_ver:+ ${fw_ver}} | 内核: ${kernel} (${arch})"
+	echo_date "【组件资源】${pkg_name} v${pkg_ver}${xray_ver:+ | Xray ${xray_ver}}${dns_ver:+ | ${dns_bin_name} ${dns_ver}}${mem_info:+ | 内存: ${mem_info}}${jffs_free:+ | /jffs 剩余: ${jffs_free}}"
+	echo_date "【运行摘要】模式: ${mode_lbl} | 主出口: ${exit_desc} | DNS: ${dns_desc} | IPv6代理: ${v6_lbl}${dev_suffix}"
+}
+
 host_banner() {
 	if [ "${FSS_BANNER_EMITTED:-0}" = 1 ]; then
 		FSS_BANNER_EMITTED=0
-		return 0
+	else
+		echo_date "======================= 梅林固件 - 【科学上网】 ========================"
+		echo_date ""
+		case "${1:-}" in
+		start) echo_date "------------------------- 启动【科学上网】 -----------------------------" ;;
+		restart) echo_date "------------------------- 重启【科学上网】 -----------------------------" ;;
+		stop) echo_date "------------------------- 关闭【科学上网】 -----------------------------" ;;
+		esac
 	fi
-	echo_date "======================= 梅林固件 - 【科学上网】 ========================"
-	echo_date ""
 	case "${1:-}" in
-	start) echo_date "------------------------- 启动【科学上网】 -----------------------------" ;;
-	restart) echo_date "------------------------- 重启【科学上网】 -----------------------------" ;;
-	stop) echo_date "------------------------- 关闭【科学上网】 -----------------------------" ;;
+	start|restart) host_emit_env_summary ;;
 	esac
 }
 
@@ -1070,6 +1220,7 @@ host_run_plan() {
 				if [ "${FSS_APPLY_LOG_SEEDED:-0}" = 1 ]; then
 					FSS_BANNER_EMITTED=1
 					export FSS_BANNER_EMITTED
+					host_emit_env_summary
 					echo_date "⚙️ 校验通过，正在重建代理核心、防火墙与分流规则..."
 				else
 					host_banner restart
@@ -1272,6 +1423,7 @@ host_start_aux() {
 
 host_stop_aux() {
 	local verbose="${1:-0}"
+	[ -x /koolshare/scripts/ss_runtime_log.sh ] && /bin/sh /koolshare/scripts/ss_runtime_log.sh cleanup >/dev/null 2>&1 || :
 	[ -x /koolshare/bin/status-tool ] && [ -f /koolshare/scripts/ss_status_daemon.sh ] || return 0
 	[ "$verbose" != 1 ] || echo_date "关闭状态检测进程..."
 	host_kill_status_main

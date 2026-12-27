@@ -231,6 +231,9 @@ apply|commit|run)
 	chinadns-cache-save) exec /bin/sh /koolshare/scripts/ss_chinadns_cache.sh "$rpc_id" apply ;;
 	chinadns-cache-flush) exec /bin/sh /koolshare/scripts/ss_chinadns_cache.sh "$rpc_id" flush ;;
 	chinadns-cache-remove) exec /bin/sh /koolshare/scripts/ss_chinadns_cache.sh "$rpc_id" remove "$2" ;;
+	runtime-log-enable) shift; exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-enable "$rpc_id" "$@" ;;
+	runtime-log-disable) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-disable "$rpc_id" "$2" ;;
+	runtime-log-clear) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-clear "$rpc_id" "$2" ;;
 	esac
 	;;
 *) deny ;;

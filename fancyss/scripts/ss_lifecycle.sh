@@ -175,7 +175,7 @@ fss_remove_program_assets() {
 		ss_node_backup.sh ss_node_cache.sh ss_node_common.sh ss_node_defaults.jq \
 		ss_node_migrate.sh ss_node_postsave.sh ss_node_shunt.sh ss_node_subscribe.sh \
 		ss_parse_ip_geoip.sh ss_partial_apply.sh ss_pkg_meta.sh ss_posix_cksum.awk \
-		ss_proc_status.sh ss_reboot_job.sh ss_rule_update.sh ss_shunt_archive.sh \
+		ss_proc_status.sh ss_reboot_job.sh ss_rule_update.sh ss_runtime_log.sh ss_shunt_archive.sh \
 		ss_shunt_backup.sh ss_shunt_bridge.sh ss_shunt_bridge_host.sh ss_shunt_catalog.sh \
 		ss_shunt_dispatch.sh ss_shunt_host.sh ss_shunt_presets.sh ss_shunt_hot_reload.sh ss_shunt_managed.sh ss_shunt_stats.sh \
 		ss_shunt_transaction.sh ss_smartdns_cache.sh ss_status.sh ss_status_daemon.sh \

@@ -15,7 +15,7 @@ reject fss_admin_control_allowed shunt-delete 42
 reject fss_admin_control_allowed shunt-delete 42 "a b"
 reject fss_admin_control_allowed shunt-delete 42 token extra
 
-for view in shunt-host shunt-monitor wan-dns wan-dns-slots rule-summary ping status status-native status-cache process shunt log-plugin log-subscribe test-cache test-backup test-live; do
+for view in shunt-host shunt-monitor wan-dns wan-dns-slots rule-summary ping status status-native status-cache process shunt smartdns-cache chinadns-cache log-plugin log-subscribe log-runtime-status log-xray log-chinadns log-smartdns-audit log-smartdns-error test-cache test-backup test-live; do
     accept fss_admin_view_allowed "$view"
     reject fss_admin_view_allowed "$view" extra
 done
@@ -50,6 +50,17 @@ reject fss_admin_control_allowed subscribe 3 'wrong/path'
 accept fss_admin_control_allowed ack-heartbeat
 reject fss_admin_control_allowed ack-heartbeat extra
 reject fss_admin_view_allowed ack-heartbeat
+accept fss_admin_control_allowed runtime-log-enable xray info 10
+accept fss_admin_control_allowed runtime-log-enable xray warning 30
+reject fss_admin_control_allowed runtime-log-enable xray debug 10
+reject fss_admin_control_allowed runtime-log-enable xray info 99
+accept fss_admin_control_allowed runtime-log-enable chinadns 10
+reject fss_admin_control_allowed runtime-log-enable chinadns 20
+accept fss_admin_control_allowed runtime-log-disable xray
+accept fss_admin_control_allowed runtime-log-disable chinadns
+reject fss_admin_control_allowed runtime-log-disable smartdns
+accept fss_admin_control_allowed runtime-log-clear smartdns-audit
+reject fss_admin_control_allowed runtime-log-clear plugin
 reject fss_admin_control_allowed unknown-operation
 
 tmp=$(mktemp -d)

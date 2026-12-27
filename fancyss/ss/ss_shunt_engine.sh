@@ -880,7 +880,7 @@ host_smartdns() (
 			echo 'blacklist-ip 10.0.0.0/8'
 			echo 'audit-enable yes'
 			echo 'audit-file /tmp/smartdns_audit.txt'
-			echo 'audit-size 2M'
+			echo 'audit-size 256k'
 			echo 'audit-num 1'
 		fi
 		echo 'proxy-server socks5://127.0.0.1:23456 -name fancy_proxy'
@@ -1286,6 +1286,14 @@ worker() {
 	ticks=$(h_start "$pid")
 	[ -n "$ticks" ] && echo "$pid $ticks" >"$out"
 }
+worker_log() {
+	local out="$1" logf="$2" pid ticks
+	shift 2
+	(umask 077; trap '' HUP; exec "$@" >>"$logf" 2>&1) </dev/null &
+	pid=$!
+	ticks=$(h_start "$pid")
+	[ -n "$ticks" ] && echo "$pid $ticks" >"$out"
+}
 listeners() {
 	local pid ticks port proto af dns_wait=5000 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=6000
 	if slot_is_standalone .; then
@@ -1468,7 +1476,15 @@ probe_http() {
 
 probe() {
 	eng_log "检测DNS解析与代理通道连通性..."
-	probe_dns || { eng_log "DNS解析检测失败，请检查DNS上游设置！"; return 1; }
+	if ! probe_dns; then
+		if [ -f smart ] && [ -s smart.log ]; then
+			local _serr=""
+			_serr=$(tail -n 3 smart.log 2>/dev/null | grep -E 'ERROR|error|fail|Fail' | tail -n 1 || tail -n 1 smart.log 2>/dev/null || true)
+			[ -z "$_serr" ] || eng_log "⚠️ SmartDNS诊断：${_serr}"
+		fi
+		eng_log "DNS解析检测失败，请检查DNS上游设置！"
+		return 1
+	fi
 	probe_http || { eng_log "代理通道连通性检测失败，请检查当前节点是否可用！"; return 1; }
 	eng_log "✅ DNS解析与代理通道连通性检测通过！"
 }
@@ -1835,6 +1851,84 @@ host_dns_reload() (
 	exit 2
 )
 
+host_debug_xray() (
+	local mode="$1" logf="${2:-}" xmem="" pid="" tmp_cfg="xray.dbg.$$.json" bak_cfg="xray.dbg.bak.$$"
+	[ -n "$active" ] && private_dir "$active" && cd "$active" || exit 1
+	! slot_is_standalone . && [ -s xray.json ] || exit 1
+	case "$mode" in
+	off)
+		jq '.log = {"loglevel":"warning","access":"none","error":"none"}' xray.json >"$tmp_cfg" || { rm -f "$tmp_cfg"; exit 1; }
+		;;
+	info|warning)
+		[ -n "$logf" ] || exit 1
+		jq --arg lv "$mode" '.log = {"loglevel":$lv,"access":"","error":""}' xray.json >"$tmp_cfg" || { rm -f "$tmp_cfg"; exit 1; }
+		;;
+	*) exit 1 ;;
+	esac
+	if ! env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -test -c "$PWD/$tmp_cfg" </dev/null >/dev/null 2>&1; then
+		rm -f "$tmp_cfg"
+		exit 1
+	fi
+	cp -f xray.json "$bak_cfg" || { rm -f "$tmp_cfg"; exit 1; }
+	mv -f "$tmp_cfg" xray.json || { rm -f "$tmp_cfg" "$bak_cfg"; exit 1; }
+	stop_worker core.worker "$bins/xray" "$PWD/xray.json" || :
+	xmem=$(host_xray_gomemlimit)
+	if [ "$mode" = off ]; then
+		if [ -n "$xmem" ]; then
+			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "GOMEMLIMIT=$xmem" "$bins/xray" run -c "$PWD/xray.json"
+		else
+			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json"
+		fi
+	else
+		if [ -n "$xmem" ]; then
+			worker_log core.worker "$logf" env -i "PATH=$PATH" "xray.location.asset=$dat" "GOMEMLIMIT=$xmem" "$bins/xray" run -c "$PWD/xray.json"
+		else
+			worker_log core.worker "$logf" env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json"
+		fi
+	fi
+	read -r pid _ <core.worker 2>/dev/null || pid=""
+	if [ -n "$pid" ] && "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 10000 >/dev/null && listeners; then
+		apply_manual_overrides "$PWD/core.json" || :
+		slot_md5_manifest >files.next && mv -f files.next files.md5
+		rm -f "$bak_cfg"
+		exit 0
+	fi
+	stop_worker core.worker "$bins/xray" "$PWD/xray.json" || :
+	mv -f "$bak_cfg" xray.json || :
+	if [ -n "$xmem" ]; then
+		worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "GOMEMLIMIT=$xmem" "$bins/xray" run -c "$PWD/xray.json"
+	else
+		worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json"
+	fi
+	read -r pid _ <core.worker 2>/dev/null || pid=""
+	[ -n "$pid" ] && "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 10000 >/dev/null && listeners && apply_manual_overrides "$PWD/core.json" || :
+	exit 1
+)
+
+host_debug_chinadns() (
+	local mode="$1" logf="${2:-}"
+	[ -n "$active" ] && private_dir "$active" && cd "$active" || exit 1
+	[ ! -f smart ] && [ -s dns.conf ] || exit 1
+	case "$mode" in
+	on) [ -n "$logf" ] || exit 1 ;;
+	off) ;;
+	*) exit 1 ;;
+	esac
+	stop_worker dns.worker "$bins/chinadns-ng" "$PWD/dns.conf" || :
+	if [ "$mode" = on ]; then
+		worker_log dns.worker "$logf" "$bins/chinadns-ng" -C "$PWD/dns.conf" -v
+	else
+		worker dns.worker "$bins/chinadns-ng" -C "$PWD/dns.conf"
+	fi
+	if listeners; then
+		exit 0
+	fi
+	stop_worker dns.worker "$bins/chinadns-ng" "$PWD/dns.conf" || :
+	worker dns.worker "$bins/chinadns-ng" -C "$PWD/dns.conf"
+	listeners || :
+	exit 1
+)
+
 case "$1" in
 inplace|undo|finish|abort)
 	. /koolshare/ss/ss_shunt_live.sh || exit 1
@@ -1864,9 +1958,22 @@ dns-reload)
 	[ -n "$addr" ] || exit 1
 	host_dns_reload
 	exit $? ;;
+debug-xray)
+	[ -d "/sys/class/net/$iface/bridge" ] || exit 1
+	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+	[ -n "$addr" ] || exit 1
+	host_debug_xray "$3" "$4"
+	exit $? ;;
+debug-chinadns)
+	[ -d "/sys/class/net/$iface/bridge" ] || exit 1
+	addr=$(ip -4 addr show dev "$iface" | awk '$1=="inet"{split($2,a,"/");print a[1];exit}')
+	[ -n "$addr" ] || exit 1
+	host_debug_chinadns "$3" "$4"
+	exit $? ;;
 stop)
+	[ -x /koolshare/scripts/ss_runtime_log.sh ] && /bin/sh /koolshare/scripts/ss_runtime_log.sh cleanup >/dev/null 2>&1 || :
 	cleanup_slot a && cleanup_slot b && fss_shunt_helpers helpers-clear cold &&
-		rm -f active active.next request.json /tmp/smartdns_audit.txt /tmp/smartdns_audit.txt.* && exit 0
+		rm -f active active.next request.json /tmp/smartdns_audit.txt /tmp/smartdns_audit.txt.* /tmp/smartdns_audit.txt-* && exit 0
 	exit 1 ;;
 check|verify|replace)
 	[ -d "/sys/class/net/$iface/bridge" ] && regular "$source_file" || exit 1

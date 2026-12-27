@@ -174,13 +174,24 @@ test('Subscription keyword filter enforces POSIX regex compatibility and custom 
 
 // 4. Logs parser & Addons helpers
 test('parseLogLines strips XU6J03M6 sentinel and classifies severity', () => {
-  const lines = parseLogLines('===== 重启【科学上网】 =====\n正常日志\n⚠️ 警告提示\n❌ 启动失败\n✅ 连通性检测通过！\nXU6J03M6');
-  assert.equal(lines.length, 5);
+  const lines = parseLogLines('===== 重启【科学上网】 =====\n【环境摘要】机型: RT-BE92U\n正常日志\n⚠️ 警告提示\n❌ 启动失败\n✅ 连通性检测通过！\n2026/12/27 12:00:00 [Info] accepted tcp:example.com:443\nXU6J03M6');
+  assert.equal(lines.length, 7);
   assert.equal(lines[0].level, 'section');
-  assert.equal(lines[1].level, 'info');
-  assert.equal(lines[2].level, 'warn');
-  assert.equal(lines[3].level, 'error');
-  assert.equal(lines[4].level, 'success');
+  assert.equal(lines[1].level, 'section');
+  assert.equal(lines[2].level, 'info');
+  assert.equal(lines[3].level, 'warn');
+  assert.equal(lines[4].level, 'error');
+  assert.equal(lines[5].level, 'success');
+  assert.equal(lines[6].level, 'success');
+
+  const logsSrc = fs.readFileSync(path.join(websDir, 'src/components/LogsApp.vue'), 'utf8');
+  assert(logsSrc.includes('fss-kv-card') && !logsSrc.includes('class="fss-topbar"'), 'LogsApp must use unified single fss-kv-card layout');
+  assert(logsSrc.includes('fallback_copy_text') && !logsSrc.includes('navigator.clipboard.writeText'), 'LogsApp must use fallback_copy_text for HTTP router UI');
+  assert(logsSrc.includes('enableRuntimeLog') && logsSrc.includes('disableRuntimeLog') && logsSrc.includes('clearRuntimeLog'), 'LogsApp must wire bounded live Xray/DNS runtime logs');
+  assert(!logsSrc.includes('fss-log-toolbar') && !logsSrc.includes('levelFilter'), 'LogsApp must keep a clean single-row header without filter toolbar or line count badges');
+
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes('sock.onend = () => {') && hostSrc.includes('getRuntimeLogStatus') && hostSrc.includes('runtime-log-enable'), 'host.js must handle WS onend for empty/sentinel-free logs and expose runtime log RPCs');
 });
 
 test('Addons reboot schedule preview & backup file validation match ss_cron.sh / upload rules', () => {

@@ -227,8 +227,13 @@ fss_admin_show_view() {
 			tick=$((tick+1))
 			usleep 100000 2>/dev/null || sleep 1
 		done ;;
-	log-plugin) [ ! -f "$data/ss_log.txt" ] || cat "$data/ss_log.txt" ;;
-	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || cat "$data/ss_subscribe_log.txt" ;;
+	log-plugin) [ ! -f "$data/ss_log.txt" ] || awk '{print}' "$data/ss_log.txt" ;;
+	log-subscribe) [ ! -f "$data/ss_subscribe_log.txt" ] || awk '{print}' "$data/ss_subscribe_log.txt" ;;
+	log-runtime-status) /bin/sh /koolshare/scripts/ss_runtime_log.sh status ;;
+	log-xray) /bin/sh /koolshare/scripts/ss_runtime_log.sh read xray ;;
+	log-chinadns) /bin/sh /koolshare/scripts/ss_runtime_log.sh read chinadns ;;
+	log-smartdns-audit) /bin/sh /koolshare/scripts/ss_runtime_log.sh read smartdns-audit ;;
+	log-smartdns-error) /bin/sh /koolshare/scripts/ss_runtime_log.sh read smartdns-error ;;
 	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;
 	test-backup) [ ! -f "$data/webtest_bakcup.txt" ] || cat "$data/webtest_bakcup.txt" ;;
 	test-live) follow_updates "$data/webtest.txt" "$data/webtest.stream" __FSS_WEBTEST_SNAPSHOT ;;

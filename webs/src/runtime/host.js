@@ -5218,15 +5218,43 @@ function buildPagesHostBridge() {
       return Promise.resolve({ ok: true });
     },
     loadLog(view, cbs) {
-      const isSub = view === 'subscribe';
-      const wsCmd = isSub ? 'log-subscribe' : 'log-plugin';
-      const httpUrl = isSub ? '/_temp/ss_subscribe_log.txt' : '/_temp/ss_log.txt';
-      const emptyMsg = isSub ? '暂无任何订阅日志，获取日志失败！' : '获取日志失败！';
+      const viewMap = {
+        plugin: { ws: 'log-plugin', http: '/_temp/ss_log.txt', empty: '获取插件日志失败！', adminView: false },
+        subscribe: { ws: 'log-subscribe', http: '/_temp/ss_subscribe_log.txt', empty: '暂无订阅日志记录。', adminView: false },
+        xray: { ws: 'log-xray', http: '', empty: '暂无 Xray 实时日志。', adminView: true },
+        chinadns: { ws: 'log-chinadns', http: '', empty: '暂无 ChinaDNS-NG 实时日志。', adminView: true },
+        'smartdns-audit': { ws: 'log-smartdns-audit', http: '', empty: '暂无 SmartDNS 查询日志。', adminView: true },
+        'smartdns-error': { ws: 'log-smartdns-error', http: '', empty: '暂无 SmartDNS 错误日志。', adminView: true },
+      };
+      const meta = viewMap[view] || viewMap.plugin;
+      const wsCmd = meta.ws;
+      const httpUrl = meta.http;
+      const emptyMsg = meta.empty;
       let cancelled = false;
       let sock = null;
       const pollKey = `vue_log_${wsCmd}_${Date.now()}`;
       const loadHttpFallback = () => {
         if (cancelled) return;
+        if (meta.adminView || !httpUrl) {
+          if (typeof w.fssAdminRead !== 'function') {
+            if (!cancelled && cbs && cbs.onError) cbs.onError(emptyMsg);
+            return;
+          }
+          w.fssAdminRead(wsCmd, {
+            timeout: 12000,
+            silentAuth: true,
+            success(resp) {
+              if (cancelled) return;
+              const clean = String(resp || '').replace(/XU6J03M6/g, '');
+              if (cbs && cbs.onReplace) cbs.onReplace(clean);
+              if (cbs && cbs.onDone) cbs.onDone(true);
+            },
+            error() {
+              if (!cancelled && cbs && cbs.onError) cbs.onError(emptyMsg);
+            },
+          });
+          return;
+        }
         poll_text_file({
           key: pollKey,
           reset: true,
@@ -5253,20 +5281,27 @@ function buildPagesHostBridge() {
       if (is_ws_available() && typeof w.fssAdminSocket === 'function') {
         const lines = [];
         let done = false;
+        const finishWs = () => {
+          if (cancelled || done) return;
+          done = true;
+          if (cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
+          if (cbs && cbs.onDone) cbs.onDone(true);
+          try { if (sock) sock.close(); } catch {}
+        };
         try {
           sock = w.fssAdminSocket();
           sock.onopen = () => { if (!cancelled) sock.send(wsCmd); else try { sock.close(); } catch {} };
           sock.onmessage = (ev) => {
             if (cancelled || done) return;
             if (ev.data === 'XU6J03M6') {
-              done = true;
-              if (cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
-              if (cbs && cbs.onDone) cbs.onDone(true);
-              try { sock.close(); } catch {}
+              finishWs();
             } else {
               lines.push(String(ev.data || ''));
               if (lines.length % 40 === 0 && cbs && cbs.onReplace) cbs.onReplace(lines.join('\n'));
             }
+          };
+          sock.onend = () => {
+            finishWs();
           };
           sock.onerror = () => { if (cancelled || done) return; done = true; try { sock.close(); } catch {} loadHttpFallback(); };
           sock.onclose = () => {
@@ -5288,8 +5323,110 @@ function buildPagesHostBridge() {
       return () => {
         cancelled = true;
         clear_text_file_poll_state(pollKey);
-        if (sock) { sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null; try { sock.close(); } catch {} sock = null; }
+        if (sock) { sock.onopen = sock.onmessage = sock.onend = sock.onerror = sock.onclose = null; try { sock.close(); } catch {} sock = null; }
       };
+    },
+    async getRuntimeLogStatus(readFn) {
+      const parseSafe = (raw) => {
+        if (!raw) return null;
+        if (typeof raw === 'object') return raw;
+        try { return JSON.parse(String(raw)); } catch { return null; }
+      };
+      if (typeof readFn === 'function') {
+        try {
+          const data = await readFn('log-runtime-status');
+          const parsed = parseSafe(data);
+          if (parsed) return parsed;
+        } catch {}
+      }
+      if (typeof w.fssAdminRead === 'function') {
+        return new Promise((resolve) => {
+          w.fssAdminRead('log-runtime-status', {
+            timeout: 8000,
+            silentAuth: true,
+            success(raw) { resolve(parseSafe(raw)); },
+            error() { resolve(null); },
+          });
+        });
+      }
+      return null;
+    },
+    enableRuntimeLog(target, opts = {}) {
+      return new Promise((resolve) => {
+        if (typeof w.fssAdminRequest !== 'function') {
+          resolve({ ok: false, message: '管理通道未就绪' });
+          return;
+        }
+        const ttl = ['5', '10', '15', '30'].includes(String(opts.ttlMin || '10')) ? String(opts.ttlMin || '10') : '10';
+        let params;
+        if (target === 'xray') {
+          const level = opts.level === 'warning' ? 'warning' : 'info';
+          params = ['run', 'runtime-log-enable', 'xray', level, ttl];
+        } else if (target === 'chinadns') {
+          params = ['run', 'runtime-log-enable', 'chinadns', ttl];
+        } else {
+          resolve({ ok: false, message: '不支持的实时日志类型' });
+          return;
+        }
+        const id = 1 + Math.floor(Math.random() * 99999999);
+        w.fssAdminRequest(
+          id,
+          params,
+          (reply) => {
+            if (reply && String(reply.result) === String(id)) {
+              resolve({ ok: true });
+            } else {
+              resolve({ ok: false, message: '开启实时日志失败，请确认对应服务正在运行' });
+            }
+          },
+          () => resolve({ ok: false, message: '开启实时日志请求失败' })
+        );
+      });
+    },
+    disableRuntimeLog(target) {
+      return new Promise((resolve) => {
+        if (typeof w.fssAdminRequest !== 'function') {
+          resolve({ ok: false, message: '管理通道未就绪' });
+          return;
+        }
+        if (target !== 'xray' && target !== 'chinadns') {
+          resolve({ ok: false, message: '不支持的实时日志类型' });
+          return;
+        }
+        const id = 1 + Math.floor(Math.random() * 99999999);
+        w.fssAdminRequest(
+          id,
+          ['run', 'runtime-log-disable', target],
+          (reply) => {
+            if (reply && String(reply.result) === String(id)) resolve({ ok: true });
+            else resolve({ ok: false, message: '关闭实时日志失败' });
+          },
+          () => resolve({ ok: false, message: '关闭实时日志请求失败' })
+        );
+      });
+    },
+    clearRuntimeLog(kind) {
+      return new Promise((resolve) => {
+        if (typeof w.fssAdminRequest !== 'function') {
+          resolve({ ok: false, message: '管理通道未就绪' });
+          return;
+        }
+        const allowed = ['xray', 'chinadns', 'smartdns-audit', 'smartdns-error'];
+        if (!allowed.includes(String(kind || ''))) {
+          resolve({ ok: false, message: '不支持清空此日志' });
+          return;
+        }
+        const id = 1 + Math.floor(Math.random() * 99999999);
+        w.fssAdminRequest(
+          id,
+          ['run', 'runtime-log-clear', String(kind)],
+          (reply) => {
+            if (reply && String(reply.result) === String(id)) resolve({ ok: true });
+            else resolve({ ok: false, message: '清空日志失败' });
+          },
+          () => resolve({ ok: false, message: '清空日志请求失败' })
+        );
+      });
     },
     getAddonsSnapshot() {
       return {

@@ -1755,12 +1755,33 @@ export function createMockBridge(options = {}) {
           return { ok: true };
         },
         loadLog: (view, { onReplace, onDone }) => {
+          const map = {
+            plugin: mockPluginLog,
+            subscribe: mockSubLog,
+            xray: '2026/12/27 12:35:01.102 [Info] app/proxyman/inbound: connection received from 192.168.3.11:51244\n2026/12/27 12:35:01.108 [Info] proxy/freedom: accepted tcp:api.openai.com:443 [in_main -> proxy12]\n2026/12/27 12:35:02.410 [Warning] core: outbound proxy8 timeout, balancer bal_grp_hk_auto selected proxy1',
+            chinadns: '2026-12-27 12:35:01 [I] query: www.baidu.com A -> tag:chn (hit cache, ttl=420s)\n2026-12-27 12:35:02 [I] query: chatgpt.com A -> tag:gfw -> 172.64.155.209 (add ipset: gfwlist)\n2026-12-27 12:35:03 [W] upstream tcp://8.8.8.8#53 retry #1',
+            'smartdns-audit': '2026-12-27 12:35:01 192.168.3.11 query www.baidu.com, type 1, time 4ms, group chn, result 110.242.68.66\n2026-12-27 12:35:02 192.168.3.11 query github.com, type 1, time 48ms, group gfw, result 20.205.243.166',
+            'smartdns-error': '2026-12-27 12:30:10 [ERROR] connect tcp://1.1.1.1:53 timeout',
+          };
           const timer = setTimeout(() => {
-            onReplace?.(view === 'subscribe' ? mockSubLog : mockPluginLog);
+            onReplace?.(map[view] ?? mockPluginLog);
             onDone?.(true);
           }, 120);
           return () => clearTimeout(timer);
         },
+        getRuntimeLogStatus: async () => ({
+          plugin_enabled: mockEnabled,
+          core: 'xray',
+          xray_available: mockEnabled,
+          dns_engine: mockDnsState.plan === '2' ? 'smartdns' : 'chinadns',
+          max_bytes: 262144,
+          xray: { enabled: false, level: 'info', remaining_sec: 0, size_bytes: 0 },
+          chinadns: { enabled: false, remaining_sec: 0, size_bytes: 0 },
+          smartdns: { available: mockEnabled && mockDnsState.plan === '2', audit_bytes: 4096, error_bytes: 512 },
+        }),
+        enableRuntimeLog: async () => ({ ok: true }),
+        disableRuntimeLog: async () => ({ ok: true }),
+        clearRuntimeLog: async () => ({ ok: true }),
         getAddonsSnapshot: () => snapshot({
           enabled: mockEnabled,
           reboot: mockAddonsState.reboot,
