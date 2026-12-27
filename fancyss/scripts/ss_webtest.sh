@@ -2435,14 +2435,16 @@ wt_abort_batch_run() {
 		rm -f "${old_state}"
 	fi
 	wt_finalize_batch_output
-	rm -f "${TMP2}/webtest.partial.preserve" "${TMP2}/partial_target_ids.txt" "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
+	rm -rf "${TMP2}" >/dev/null 2>&1
+	rm -f "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
 }
 
 wt_finish_batch_run() {
 	[ "${WT_BATCH_FINALIZED}" = "1" ] && return 0
 	WT_BATCH_FINALIZED=1
 	wt_finalize_batch_output
-	rm -f "${TMP2}/webtest.partial.preserve" "${TMP2}/partial_target_ids.txt" "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
+	rm -rf "${TMP2}" >/dev/null 2>&1
+	rm -f "${WT_WEBTEST_PID_FILE}" "${WT_WEBTEST_STOP_FLAG}" /tmp/webtest.lock "${WT_WEBTEST_STATE_LOCK}"
 }
 
 wt_batch_exit_guard() {
@@ -5222,6 +5224,7 @@ wt_single_exit_guard() {
 		wt_runtime_cleanup >/dev/null 2>&1 || true
 		wt_finalize_single_result "${WT_SINGLE_TARGET_NODE}" "failed" >/dev/null 2>&1 || true
 	fi
+	[ -f /tmp/webtest.lock ] || rm -rf "${TMP2}" >/dev/null 2>&1
 	wt_single_lock_clear
 }
 
@@ -5293,6 +5296,7 @@ single_test_node(){
 		wt_append_webtest_line "${test_node}>need_enable"
 		WT_SINGLE_FINALIZED=1
 		wt_finalize_single_result "${test_node}" "need_enable"
+		[ -f /tmp/webtest.lock ] || rm -rf "${TMP2}" >/dev/null 2>&1
 		wt_single_lock_clear
 		trap - INT TERM EXIT
 		return 0
@@ -5324,6 +5328,7 @@ single_test_node(){
 	# 避免内部测速函数复用局部变量名后把原节点序号冲掉。
 	WT_SINGLE_FINALIZED=1
 	wt_finalize_single_result "${test_node}" "failed"
+	[ -f /tmp/webtest.lock ] || rm -rf "${TMP2}" >/dev/null 2>&1
 	wt_single_lock_clear
 	trap - INT TERM EXIT
 }
@@ -5812,7 +5817,7 @@ case "$#:$1" in
 		exit 0
 	fi
 	if ! ps | grep -E "ss_webtest\\.sh warm_cache" | grep -v grep >/dev/null 2>&1; then
-		sh "${KSROOT}/scripts/ss_webtest.sh" warm_cache >> /tmp/upload/ss_log.txt 2>&1 &
+		sh "${KSROOT}/scripts/ss_webtest.sh" warm_cache > /tmp/upload/ss_webtest_cache.log 2>&1 &
 	fi
 	wt_http_response "ok"
 	exit 0
@@ -5824,7 +5829,7 @@ case "$#:$1" in
 		exit 0
 	fi
 	if ! ps | grep -E "ss_webtest\\.sh node_direct_refresh" | grep -v grep >/dev/null 2>&1; then
-		sh "${KSROOT}/scripts/ss_webtest.sh" node_direct_refresh >> /tmp/upload/ss_log.txt 2>&1 &
+		sh "${KSROOT}/scripts/ss_webtest.sh" node_direct_refresh > /tmp/upload/ss_node_direct_refresh.log 2>&1 &
 	fi
 	wt_http_response "ok"
 	exit 0
@@ -5839,7 +5844,7 @@ schedule_warm)
 		exit 0
 	fi
 	if ! ps | grep -E "ss_webtest\\.sh warm_cache" | grep -v grep >/dev/null 2>&1; then
-		sh "${KSROOT}/scripts/ss_webtest.sh" warm_cache >> /tmp/upload/ss_log.txt 2>&1 &
+		sh "${KSROOT}/scripts/ss_webtest.sh" warm_cache > /tmp/upload/ss_webtest_cache.log 2>&1 &
 	fi
 	wt_http_response "ok"
 	exit 0
@@ -5851,7 +5856,7 @@ schedule_node_direct_refresh)
 		exit 0
 	fi
 	if ! ps | grep -E "ss_webtest\\.sh node_direct_refresh" | grep -v grep >/dev/null 2>&1; then
-		sh "${KSROOT}/scripts/ss_webtest.sh" node_direct_refresh >> /tmp/upload/ss_log.txt 2>&1 &
+		sh "${KSROOT}/scripts/ss_webtest.sh" node_direct_refresh > /tmp/upload/ss_node_direct_refresh.log 2>&1 &
 	fi
 	wt_http_response "ok"
 	exit 0
@@ -5868,6 +5873,9 @@ ensure_cache_ids_file)
 	mkdir -p "${TMP2}"
 	rm -rf "${TMP2}/node_cache" "${TMP2}/node_env" "${TMP2}/nodes_index.txt"
 	wt_ensure_webtest_cache_nodes_file "${ensure_webtest_cache_nodes_file}"
+	_wt_ensure_rc=$?
+	rm -rf "${TMP2}" >/dev/null 2>&1
+	exit "${_wt_ensure_rc}"
 	;;
 node_direct_refresh)
 	refresh_node_direct_after_schema2_change

@@ -104,14 +104,38 @@ xray_stop_pid() {
 	fi
 }
 
+xray_gomemlimit() {
+	local mem_kb=""
+	if [ -n "${FSS_XRAY_GOMEMLIMIT+x}" ]; then
+		printf '%s' "${FSS_XRAY_GOMEMLIMIT}"
+		return 0
+	fi
+	mem_kb=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null)
+	case "$mem_kb" in
+	''|*[!0-9]*) return 0 ;;
+	esac
+	if [ "$mem_kb" -le 300000 ]; then
+		printf '%s' "48MiB"
+	elif [ "$mem_kb" -le 600000 ]; then
+		printf '%s' "64MiB"
+	elif [ "$mem_kb" -le 1150000 ]; then
+		printf '%s' "128MiB"
+	fi
+}
+
 start_updated_xray() {
-	local n=0 _pid="" listen_port="" stable_ms="${XRAY_UPGRADE_STABLE_MS:-1000}" min_st="" got_pid=""
+	local n=0 _pid="" listen_port="" stable_ms="${XRAY_UPGRADE_STABLE_MS:-1000}" min_st="" got_pid="" xmem=""
 	listen_port=$(xray_expected_port "$config")
 	if [ "$supervised" = 1 ]; then
 		min_st=$(xray_proc_now_ticks 2>/dev/null || true)
 		perpctl u xray || return 1
 	else
-		env -i PATH="$PATH" "xray.location.asset=$assets" /koolshare/bin/xray run -c "$config" </dev/null >/dev/null 2>&1 9>&- &
+		xmem=$(xray_gomemlimit)
+		if [ -n "$xmem" ]; then
+			env -i PATH="$PATH" "xray.location.asset=$assets" "GOMEMLIMIT=$xmem" /koolshare/bin/xray run -c "$config" </dev/null >/dev/null 2>&1 9>&- &
+		else
+			env -i PATH="$PATH" "xray.location.asset=$assets" /koolshare/bin/xray run -c "$config" </dev/null >/dev/null 2>&1 9>&- &
+		fi
 		_pid=$!
 	fi
 	if [ -x /koolshare/bin/proc-tool ]; then

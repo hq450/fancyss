@@ -5,20 +5,16 @@ import {
   MODE_LABELS,
   PORT_PRESETS,
   cardDisplayName,
+  createCnDirectRule,
   createDevice,
-  createRule,
   describeGateShort,
-  fixedNodeProblem,
   formatMemberTarget,
-  getGroupStrategyInfo,
   getIngressModeInfo,
   isValidIpv4,
   isValidIpv4OrCidr,
   keyToTarget,
   preservedNodeOption,
-  resolveMainTargetInfo,
   resolveNodeTarget,
-  shuntNodeProblem,
   targetToKey,
   validResolution,
   validateMac,
@@ -26,6 +22,8 @@ import {
 } from '../shunt/schema.js';
 import DeviceIcon from './DeviceIcon.vue';
 import DevicePoolPicker from './DevicePoolPicker.vue';
+import FssIcon from './FssIcon.vue';
+import OutboundTargetPicker from './OutboundTargetPicker.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
 import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
@@ -42,6 +40,7 @@ const props = defineProps({
   tailscalePeersLoading: { type: Boolean, default: false },
   devices: { type: Array, default: () => [] },
   nodes: { type: Array, default: () => [] },
+  nodeSections: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
   mainTarget: { type: Object, default: null },
   currentNode: { type: Object, default: null },
@@ -53,32 +52,6 @@ const emit = defineEmits(['close', 'save', 'open-guide', 'open-import', 'refresh
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
-const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
-  fallbackWidth: () => (props.mode === 'members' ? 600 : 660),
-  matchViewportWidth: false,
-  verticalAnchor: 'top',
-  topOffset: 20,
-  maxTopRatio: 0.10,
-  maxHeightRatio: 0.88,
-  fixedHeight: () => (props.mode === 'members' ? 560 : 640),
-  watchSources: () => `${props.mode}:${step.value}`,
-});
-
-const iconNames = { pc: 'PC', phone: '手机', tv: '电视', nas: 'NAS', game: '游戏机', chip: 'IoT', device: '其它' };
-const KERNEL_MODES = [
-  { value: 0, label: '不通过代理', badge: '零开销直连', desc: '所有流量直接放行，不进入代理核心，适合 IoT / 打印机。' },
-  { value: 2, label: '大陆白名单', badge: '日常推荐', desc: '国内 IP 直连，海外与黑名单流量走主节点。' },
-  { value: 1, label: 'GFWList 模式', badge: '按名单', desc: '仅代理 GFWList 与黑名单目标，其余全部直连。' },
-  { value: 3, label: '游戏模式', badge: '全端口 + UDP', desc: '大陆白名单基础上默认放行全端口与 UDP 联机流量。' },
-  { value: 5, label: '全局模式', badge: '全量代理', desc: '除私有 IP 和白名单外，全部流量走代理。' },
-  { value: 6, label: '回国模式', badge: '境外使用', desc: '身处海外时通过国内节点访问国内服务。' },
-];
-
-const QUICK_STARTER_IDS = ['chnlist', 'ai', 'youtube', 'media', 'telegram', 'github'];
-
-const mainInfo = computed(() =>
-  resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
-);
 
 const step = ref(1);
 const errorMsg = ref('');
@@ -86,11 +59,32 @@ const showAdvancedGate = ref(false);
 const form = ref(createDevice({ mode: 7 }));
 const xDefaultKey = ref('main');
 const origDefaultTarget = ref(null);
-const starterRules = ref([]);
+const autoAddCnDirectOnGlobal = ref(true);
 
 const isMembersOnly = computed(() => props.mode === 'members');
 const isEdit = computed(() => props.mode === 'edit' && Boolean(props.editCard) && !props.copy);
 const fine = computed(() => form.value.mode === 7);
+const requiresDeviceSelection = computed(() => !isMembersOnly.value && !isEdit.value);
+const hasSelectedDevice = computed(() => Array.isArray(form.value.members) && form.value.members.length > 0);
+const canProceedFromStep1 = computed(() => !requiresDeviceSelection.value || hasSelectedDevice.value);
+
+const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
+  fallbackWidth: () => (props.mode === 'members' ? 600 : 720),
+  matchViewportWidth: false,
+  verticalAnchor: 'center',
+  maxHeightRatio: 0.88,
+  fixedHeight: () => (props.mode === 'members' ? 560 : 620),
+  watchSources: () => `${props.mode}:${step.value}`,
+});
+
+const iconNames = { pc: 'PC', phone: '手机', tv: '电视', nas: 'NAS', game: '游戏机', chip: 'IoT', device: '其它' };
+const KERNEL_MODES = [
+  { value: 0, label: '不通过代理', badge: '零开销直连', desc: '所有流量直接放行，不进入代理核心，适合 IoT / 打印机。', fullRow: true },
+  { value: 2, label: '大陆白名单', badge: '日常推荐', desc: '国内 IP 直连，海外与黑名单流量走主节点。' },
+  { value: 1, label: 'GFWList 模式', badge: '按名单', desc: '仅代理 GFWList 与黑名单目标，其余全部直连。' },
+  { value: 3, label: '游戏模式', badge: '全端口 + UDP', desc: '大陆白名单基础上默认放行全端口与 UDP 联机流量。' },
+  { value: 5, label: '全局模式', badge: '全量代理', desc: '除私有 IP 和白名单外，全部流量走代理。' },
+];
 
 const otherDevices = computed(() =>
   (props.devices || []).filter((c) => !props.editCard || c.id !== props.editCard.id)
@@ -108,32 +102,22 @@ const customPortCheck = computed(() =>
 
 const modalTitle = computed(() => {
   if (isMembersOnly.value) return `管理适用设备 · ${cardDisplayName(form.value)}`;
-  if (props.copy) return '复制分流策略';
-  if (isEdit.value) return `编辑分流策略 · ${cardDisplayName(form.value)}`;
-  return '新建分流策略';
+  if (props.copy) return '复制设备分流';
+  if (isEdit.value) return `编辑设备分流 · ${cardDisplayName(form.value)}`;
+  return '新建设备分流';
 });
 
-function buildStarterOptions() {
-  const byId = new Map((props.presets || []).map((p) => [p.id, p]));
-  const metaItems = props.presetMeta?.items || {};
-  const list = [];
-  for (const id of QUICK_STARTER_IDS) {
-    const p = byId.get(id);
-    if (!p) continue;
-    const m = metaItems[id] || {};
-    const isDirect = id === 'chnlist' || p.policy === 'direct';
-    list.push({
-      id,
-      name: m.label || (p.name && p.name !== id ? p.name : '') || p.name || id,
-      desc: m.description || (isDirect ? '中国大陆常见域名与 IP 段直连' : '常用精细分流预设'),
-      siteCount: m.siteCount || 0,
-      ipCount: m.ipCount || 0,
-      checked: false,
-      targetKey: isDirect ? 'direct' : 'main',
-    });
-  }
-  return list;
-}
+const defaultTargetDisplay = computed(() => {
+  if (!fine.value) return '';
+  if (form.value.gate?.ingress_mode === 'on_demand') return '按需引流（未命中规则隐式直连）';
+  const target = keyToTarget(xDefaultKey.value, props.nodes, origDefaultTarget.value, props.nodeGroups);
+  const r = resolveNodeTarget(target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
+  if (r.kind === 'direct') return 'Xray 直连 (DIRECT)';
+  if (r.kind === 'block') return 'Xray 屏蔽 (REJECT)';
+  if (r.kind === 'main') return r.isVirtualMain ? `当前主节点（⚡ ${r.label}）` : `当前主节点（${r.label}）`;
+  if (r.kind === 'group') return `⚡ ${r.label}`;
+  return r.label || '出站节点';
+});
 
 watch(
   () => [props.open, props.editCard, props.mode, props.copy],
@@ -142,6 +126,7 @@ watch(
     errorMsg.value = '';
     step.value = 1;
     showAdvancedGate.value = false;
+    autoAddCnDirectOnGlobal.value = true;
     if (props.editCard) {
       form.value = createDevice(JSON.parse(JSON.stringify(props.editCard)));
     } else {
@@ -160,12 +145,13 @@ watch(
     }
     origDefaultTarget.value = JSON.parse(JSON.stringify(form.value.default_target || { kind: 'main' }));
     xDefaultKey.value = targetToKey(origDefaultTarget.value);
-    starterRules.value = buildStarterOptions();
   },
   { immediate: true }
 );
 
-watch([form, xDefaultKey], () => { errorMsg.value = ''; }, { deep: true });
+watch([form, xDefaultKey], () => {
+  errorMsg.value = '';
+}, { deep: true });
 
 function chooseEngine(kind) {
   if (kind === 'xray') {
@@ -194,17 +180,13 @@ function chooseKernelMode(val) {
 
 function chooseIngress(val) {
   form.value.gate.ingress_mode = val;
-  if (val === 'all') {
-    const cn = starterRules.value.find((s) => s.id === 'chnlist');
-    if (cn) cn.checked = true;
-  }
 }
 
 function autoNameIfBlank() {
   if (String(form.value.name || '').trim()) return;
   const members = form.value.members || [];
   if (members.length === 1) {
-    form.value.name = members[0].label || formatMemberTarget(members[0]) || '专属分流策略';
+    form.value.name = members[0].label || formatMemberTarget(members[0]) || '设备分流';
   } else if (members.length > 1) {
     form.value.name = `${members[0].label || '设备'}等 ${members.length} 台设备`;
   }
@@ -230,15 +212,22 @@ function validateMembersList(members) {
 
 function goStep(target) {
   errorMsg.value = '';
-  if (target > step.value && step.value === 1) {
+  if (target < 1 || target > 3) return;
+  if (target > 1) {
+    if (requiresDeviceSelection.value && !hasSelectedDevice.value) {
+      errorMsg.value = '请至少选择 1 台客户端 / 设备后再进入下一步';
+      step.value = 1;
+      return;
+    }
     const mErr = validateMembersList(form.value.members);
-    if (mErr) { errorMsg.value = mErr; return; }
+    if (mErr) { errorMsg.value = mErr; step.value = 1; return; }
     autoNameIfBlank();
   }
-  if (target > step.value && step.value === 2) {
+  if (target > 2) {
     if (form.value.mode !== 0 && !customPortCheck.value.ok) {
       showAdvancedGate.value = true;
       errorMsg.value = customPortCheck.value.reason;
+      step.value = 2;
       return;
     }
   }
@@ -247,6 +236,11 @@ function goStep(target) {
 
 function submit() {
   errorMsg.value = '';
+  if (requiresDeviceSelection.value && !hasSelectedDevice.value) {
+    errorMsg.value = '请至少选择 1 台客户端 / 设备后再创建';
+    step.value = 1;
+    return;
+  }
   const mErr = validateMembersList(form.value.members);
   if (mErr) {
     errorMsg.value = mErr;
@@ -276,23 +270,14 @@ function submit() {
   }
 
   let rules = [...(form.value.rules || [])];
-  if (!isEdit.value && !props.copy && fine.value) {
-    for (const s of starterRules.value) {
-      if (!s.checked) continue;
-      rules.push(createRule({
-        name: s.name,
-        match_type: 'preset',
-        preset_id: s.id,
-        network: 'tcp,udp',
-        port: '',
-        target: keyToTarget(s.targetKey, props.nodes, null, props.nodeGroups),
-      }));
-    }
+  if (!isEdit.value && !props.copy && fine.value && form.value.gate?.ingress_mode === 'all' && autoAddCnDirectOnGlobal.value) {
+    const cnRule = createCnDirectRule(props.presets);
+    if (cnRule) rules.unshift(cnRule);
   }
 
   const nextCard = createDevice({
     ...form.value,
-    name: String(form.value.name || '').trim() || (fine.value ? '新建 Xray 分流策略' : `新建${MODE_LABELS[form.value.mode]}`),
+    name: String(form.value.name || '').trim() || (fine.value ? '新建 Xray 设备分流' : `新建${MODE_LABELS[form.value.mode]}`),
     rules,
     default_target: nextDefault,
   });
@@ -314,31 +299,33 @@ function submit() {
     >
       <div class="fss-modal-head">
         <span>{{ modalTitle }}</span>
-        <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="emit('close')">×</button>
+        <button type="button" class="fss-icon-btn" aria-label="关闭弹窗" @click="emit('close')">
+          <FssIcon name="x" size="sm" />
+        </button>
       </div>
 
       <!-- 3-Step Indicator (hidden in compact Manage Members mode) -->
-      <div v-if="!isMembersOnly" class="fss-stepper" role="tablist" aria-label="策略配置步骤">
+      <div v-if="!isMembersOnly" class="fss-stepper" role="tablist" aria-label="设备分流配置步骤">
         <button
           type="button"
           class="fss-step-tab"
           :class="{ 'is-active': step === 1, done: step > 1 }"
           @click="goStep(1)"
         >
-          <span class="fss-step-num">1</span>
-          <span>策略名称与设备</span>
+          <span class="fss-step-num">{{ step > 1 ? '✓' : '1' }}</span>
+          <span class="fss-step-text">选择设备与名称</span>
         </button>
-        <span class="fss-step-arr">›</span>
+        <span class="fss-step-line" :class="{ 'is-done': step > 1 }" aria-hidden="true" />
         <button
           type="button"
           class="fss-step-tab"
           :class="{ 'is-active': step === 2, done: step > 2 }"
           @click="goStep(2)"
         >
-          <span class="fss-step-num">2</span>
-          <span>分流方式与出口</span>
+          <span class="fss-step-num">{{ step > 2 ? '✓' : '2' }}</span>
+          <span class="fss-step-text">分流方式与出口</span>
         </button>
-        <span class="fss-step-arr">›</span>
+        <span class="fss-step-line" :class="{ 'is-done': step > 2 }" aria-hidden="true" />
         <button
           type="button"
           class="fss-step-tab"
@@ -346,7 +333,7 @@ function submit() {
           @click="goStep(3)"
         >
           <span class="fss-step-num">3</span>
-          <span>{{ isEdit ? '核对修改' : (fine ? '起步规则与确认' : '确认创建') }}</span>
+          <span class="fss-step-text">{{ isEdit ? '核对修改' : (copy ? '确认复制' : '确认创建') }}</span>
         </button>
       </div>
 
@@ -354,7 +341,7 @@ function submit() {
         <!-- Focused Manage Members Mode -->
         <template v-if="isMembersOnly">
           <div class="fss-tip-box is-info">
-            同一策略内的多台设备（含局域网 IP/MAC 与 Tailscale 100.x IP）共享同一条防火墙链与 Xray 入站。增删已启用策略的成员仅触发防火墙热更新（Tier 2），不会重启 Xray。
+            同一设备分流内的多台设备（含局域网 IP/MAC 与 Tailscale 100.x IP）共享同一条防火墙链与 Xray 入站。增删已启用分流的成员仅触发防火墙热更新（Tier 2），不会重启 Xray。
           </div>
           <DevicePoolPicker
             v-model="form.members"
@@ -368,32 +355,37 @@ function submit() {
           />
         </template>
 
-        <!-- Step 1: Name, Icon & Multi-Device Pool -->
+        <!-- Step 1: Client Devices (Required for create/copy) & Display Name -->
         <template v-else-if="step === 1">
           <div v-if="copy" class="fss-tip-box is-info">
-            已复制原策略的规则与闸门配置，请命名并勾选新的适用设备（也可留空保存为待命模板）。
+            已复制原设备分流的规则与闸门配置，请命名并至少选择 1 台新的适用设备。
           </div>
           <div class="fss-row-between">
-            <span class="fss-step-lead">为这组规则起个直观的名字，并勾选适用设备（支持单台、多台或 0 台待命）</span>
-            <button
-              v-if="!isEdit && !copy"
-              type="button"
-              class="fss-link-mini"
-              @click="emit('close'); emit('open-import')"
+            <span class="fss-step-lead">
+              为这组设备分流命名，并勾选适用客户端（支持单台或多台共享同一分流策略）
+            </span>
+            <span
+              v-if="requiresDeviceSelection"
+              class="fss-req-pill"
+              :class="hasSelectedDevice ? 'is-ok' : 'is-need'"
             >
-              📥 导入共享模板 →
-            </button>
+              {{ hasSelectedDevice ? `已选 ${form.members.length} 台设备` : '请至少选择 1 台设备' }}
+            </span>
           </div>
           <div class="fss-form-row">
-            <label class="fss-form-label">策略名称</label>
+            <label class="fss-form-label">分流名称</label>
             <input
               v-model="form.name"
               class="fss-input fss-flex-1"
-              placeholder="如：主力手机（在家+出门）/ AI 精细分流 / IoT 直连"
+              placeholder="留空将按所选设备自动命名，如：主力手机 / 客厅电视 / IoT 直连"
+              autocomplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
             />
           </div>
           <div class="fss-form-row">
-            <label class="fss-form-label">策略图标</label>
+            <label class="fss-form-label">设备图标</label>
             <div class="fss-seg">
               <button
                 v-for="(text, name) in iconNames"
@@ -421,9 +413,9 @@ function submit() {
           />
         </template>
 
-        <!-- Step 2: Engine, Mode / Ingress & Collapsible Advanced Gate -->
+        <!-- Step 2: Engine, Mode / Ingress, Fallback Outbound & Collapsible Gate -->
         <template v-else-if="step === 2">
-          <div class="fss-step-lead">选择该策略的流量处理引擎：</div>
+          <div class="fss-step-lead">选择这些设备的流量处理引擎：</div>
           <div class="fss-engine-grid">
             <button
               type="button"
@@ -435,7 +427,7 @@ function submit() {
                 <strong>⚡ 内核直控（iptables）</strong>
                 <span class="fss-badge fss-badge--kernel">零核心开销</span>
               </div>
-              <p>直接在路由器内核按模式放行或转发至主节点，不占用 Xray 专属入站；最适合 IoT 直连、游戏机或纯模式控制。</p>
+              <p>直接在路由器内核按模式放行或转发至主节点，不占用 Xray 专属入站；适合 IoT 直连、游戏机或纯模式控制。</p>
             </button>
             <button
               type="button"
@@ -447,7 +439,7 @@ function submit() {
                 <strong>🧭 Xray 精细分流</strong>
                 <span class="fss-badge fss-badge--proxy">多节点路由</span>
               </div>
-              <p>分配独立 Xray 入站规则树，可按域名、IP、协议、端口分别指定美国 / 新加坡 / 直连 / 屏蔽等不同出口。</p>
+              <p>分配独立 Xray 入站，创建后可在「02 Xray 分流」画板上按域名、IP、协议、端口自由编排多条分流规则。</p>
             </button>
           </div>
 
@@ -460,7 +452,7 @@ function submit() {
                 :key="m.value"
                 type="button"
                 class="fss-mode-opt"
-                :class="{ 'is-active': form.mode === m.value }"
+                :class="{ 'is-active': form.mode === m.value, 'is-full-row': m.fullRow }"
                 @click="chooseKernelMode(m.value)"
               >
                 <div class="fss-mode-opt-top">
@@ -502,40 +494,24 @@ function submit() {
             </div>
             <template v-else>
               <div v-if="form.gate.ingress_mode === 'all'" class="fss-tip-box is-warn">
-                ⚠️ 全局引流会将国内与海外流量全部导入 Xray。下一步已为您默认勾选「国内常见 (chnlist) → 直连」，避免国内流量误走代理。
+                <div>⚠️ 全局引流会将国内与海外流量全部导入 Xray。</div>
+                <label v-if="!isEdit && !copy" class="fss-cn-check">
+                  <input v-model="autoAddCnDirectOnGlobal" type="checkbox" />
+                  <span>创建时自动补加「国内常见 (chnlist) → 直连」规则（推荐，避免国内流量误走代理）</span>
+                </label>
               </div>
-              <div class="fss-form-row">
-                <label class="fss-form-label">兜底出站</label>
-                <select v-model="xDefaultKey" class="fss-select fss-flex-1">
-                  <option v-if="preservedDefaultOption" :value="preservedDefaultOption.key">
-                    {{ preservedDefaultOption.label }}
-                  </option>
-                  <option value="main" :disabled="Boolean(mainInfo.problem)">
-                    ⭐ 当前主节点 ({{ mainInfo.optionLabel }})
-                  </option>
-                  <option value="direct">🟢 Xray 直连 (DIRECT)</option>
-                  <option value="block">🔴 Xray 屏蔽 (REJECT)</option>
-                  <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点">
-                    <option
-                      v-for="g in nodeGroups"
-                      :key="g.id"
-                      :value="`group:${g.id}`"
-                    >
-                      ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
-                    </option>
-                  </optgroup>
-                  <optgroup label="指定代理节点">
-                    <option
-                      v-for="n in nodes"
-                      :key="n.id"
-                      :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
-                      :disabled="Boolean(fixedNodeProblem(n))"
-                    >
-                      {{ n.name }} [{{ n.typeName }}]{{ fixedNodeProblem(n) ? ' · ' + fixedNodeProblem(n) : '' }}
-                    </option>
-                  </optgroup>
-                </select>
-              </div>
+              <OutboundTargetPicker
+                v-model="xDefaultKey"
+                :nodes="nodes"
+                :node-sections="nodeSections"
+                :node-groups="nodeGroups"
+                :main-target="mainTarget"
+                :current-node="currentNode"
+                :preserved-option="preservedDefaultOption"
+                action-label="兜底动作"
+                node-label="兜底节点"
+                compact
+              />
             </template>
           </div>
 
@@ -566,6 +542,10 @@ function submit() {
                     style="width:100%"
                     :class="{ 'is-invalid': !customPortCheck.ok }"
                     placeholder="如 80,443,8080-8090（最多 15 槽位）"
+                    autocomplete="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
                   />
                   <div v-if="!customPortCheck.ok" class="fss-field-err">{{ customPortCheck.reason }}</div>
                 </div>
@@ -584,12 +564,12 @@ function submit() {
           </div>
         </template>
 
-        <!-- Step 3: Starter Rules (optional) & Review Summary -->
+        <!-- Step 3: Clean Review & Confirmation -->
         <template v-else>
           <div class="fss-summary-card">
             <div class="fss-sum-head">
               <DeviceIcon :name="form.icon" />
-              <strong>{{ form.name || '未命名策略' }}</strong>
+              <strong>{{ form.name || '未命名设备分流' }}</strong>
               <span class="fss-badge" :class="fine ? 'fss-badge--proxy' : 'fss-badge--kernel'">
                 {{ MODE_LABELS[form.mode] }}
               </span>
@@ -599,66 +579,37 @@ function submit() {
             </div>
             <div class="fss-sum-rows">
               <div>
-                <span class="fss-sum-k">适用设备：</span>
+                <span class="fss-sum-k">适用设备（{{ form.members.length }} 台）：</span>
                 <template v-if="form.members.length">
                   <span>{{ form.members.map(m => `${m.label || formatMemberTarget(m)} (${formatMemberTarget(m)})`).join('、') }}</span>
                 </template>
-                <span v-else class="fss-muted-txt">0 台（将以「待命模板」保存，不占用端口与防火墙规则）</span>
+                <span v-else class="fss-muted-txt">0 台（待命模板）</span>
+              </div>
+              <div v-if="fine">
+                <span class="fss-sum-k">兜底出站：</span>
+                <span>{{ defaultTargetDisplay }}</span>
               </div>
               <div v-if="form.mode !== 0">
                 <span class="fss-sum-k">入口闸门：</span>
                 <span>{{ describeGateShort(form.gate).join(' · ') }}</span>
               </div>
-            </div>
-          </div>
-
-          <div v-if="!isEdit && !copy && fine && starterRules.length" class="fss-starter-box">
-            <div class="fss-sub-title">快速起步规则（可选，也可不勾选并在创建后于画板上自由编排）</div>
-            <div class="fss-starter-list">
-              <div
-                v-for="s in starterRules"
-                :key="s.id"
-                class="fss-starter-row"
-                :class="{ checked: s.checked }"
-              >
-                <label class="fss-starter-left">
-                  <input v-model="s.checked" type="checkbox" />
-                  <div class="fss-starter-info">
-                    <div class="fss-starter-name">
-                      <strong>{{ s.name }}</strong>
-                      <span v-if="s.siteCount || s.ipCount" class="fss-mini-tag">
-                        {{ s.siteCount ? `${s.siteCount} 域名` : '' }}{{ s.siteCount && s.ipCount ? ' · ' : '' }}{{ s.ipCount ? `${s.ipCount} IP` : '' }}
-                      </span>
-                    </div>
-                    <span class="fss-starter-desc">{{ s.desc }}</span>
-                  </div>
-                </label>
-                <select v-if="s.checked" v-model="s.targetKey" class="fss-select fss-starter-sel">
-                  <option value="main" :disabled="Boolean(mainInfo.problem)">⭐ 当前主节点 ({{ mainInfo.optionLabel }})</option>
-                  <option value="direct">🟢 Xray 直连</option>
-                  <option value="block">🔴 Xray 屏蔽</option>
-                  <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点">
-                    <option
-                      v-for="g in nodeGroups"
-                      :key="g.id"
-                      :value="`group:${g.id}`"
-                    >⚡ {{ g.name || g.id }}</option>
-                  </optgroup>
-                  <optgroup label="指定节点">
-                    <option
-                      v-for="n in nodes"
-                      :key="n.id"
-                      :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
-                      :disabled="Boolean(fixedNodeProblem(n))"
-                    >{{ n.name }}</option>
-                  </optgroup>
-                </select>
+              <div v-if="!isEdit && !copy && fine && form.gate?.ingress_mode === 'all' && autoAddCnDirectOnGlobal">
+                <span class="fss-sum-k">防漏保护：</span>
+                <span>自动添加「国内常见 (chnlist) → Xray 直连」</span>
               </div>
             </div>
           </div>
 
-          <div v-else class="fss-tip-box is-info">
-            {{ isEdit ? '核对以上设置无误后点击「保存修改」，修改将先写入当前草稿，点击底部「应用」后热生效。' : '创建后可在策略卡片画板上随时添加设备、切换模式或编排分流连线。' }}
+          <div class="fss-tip-box is-info">
+            <template v-if="isEdit">
+              核对以上设置无误后点击「保存修改」，修改将先写入当前草稿，点击底部「应用」后热生效。
+            </template>
+            <template v-else-if="fine">
+              点击「创建设备分流」后将自动展开该设备卡片，您可以在卡片内的「02 Xray 分流」画板中自由添加、排序与编排多条精细分流规则。
+            </template>
+            <template v-else>
+              点击「创建设备分流」后将写入当前草稿，您可在页面底部点击「应用」立即热生效。
+            </template>
           </div>
         </template>
 
@@ -668,16 +619,25 @@ function submit() {
       <div class="fss-modal-foot">
         <template v-if="isMembersOnly">
           <button type="button" class="fss-btn" @click="emit('close')">取消</button>
-          <button type="button" class="fss-btn fss-btn--primary" @click="submit">保存适用设备</button>
+          <button type="button" class="fss-btn fss-btn--primary" @click="submit()">保存适用设备</button>
         </template>
         <template v-else>
           <button type="button" class="fss-btn" @click="emit('close')">取消</button>
           <div class="fss-foot-spacer" />
           <button v-if="step > 1" type="button" class="fss-btn" @click="goStep(step - 1)">← 上一步</button>
-          <button v-if="isEdit && step < 3" type="button" class="fss-btn" @click="submit">直接保存</button>
-          <button v-if="step < 3" type="button" class="fss-btn fss-btn--primary" @click="goStep(step + 1)">下一步 →</button>
-          <button v-else type="button" class="fss-btn fss-btn--primary" @click="submit">
-            {{ isEdit ? '保存修改' : '创建分流策略' }}
+          <button v-if="isEdit && step < 3" type="button" class="fss-btn" @click="submit()">直接保存</button>
+          <button
+            v-if="step < 3"
+            type="button"
+            class="fss-btn fss-btn--primary"
+            :disabled="step === 1 && !canProceedFromStep1"
+            :title="step === 1 && !canProceedFromStep1 ? '请至少选择 1 台客户端 / 设备后再进入下一步' : ''"
+            @click="goStep(step + 1)"
+          >
+            下一步 →
+          </button>
+          <button v-else type="button" class="fss-btn fss-btn--primary" @click="submit()">
+            {{ isEdit ? '保存修改' : '创建设备分流' }}
           </button>
         </template>
       </div>
@@ -691,7 +651,8 @@ function submit() {
   inset: 0;
   z-index: 9999;
   background: var(--fss-mask);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
 }
 .fss-modal {
   position: fixed;
@@ -706,7 +667,7 @@ function submit() {
   overflow: hidden;
   color: var(--fss-text);
 }
-.fss-modal.is-wide { width: min(660px, calc(100vw - 24px)); }
+.fss-modal.is-wide { width: min(720px, calc(100vw - 24px)); }
 
 .fss-modal-head {
   flex-shrink: 0;
@@ -724,8 +685,9 @@ function submit() {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
+  justify-content: center;
+  gap: 0;
+  padding: 10px 18px;
   border-bottom: 1px solid var(--fss-border);
   background: var(--fss-surface-2);
   overflow-x: auto;
@@ -733,46 +695,74 @@ function submit() {
 .fss-step-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
+  gap: 7px;
+  padding: 5px 12px 5px 8px;
   border-radius: var(--fss-radius-pill);
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
   color: var(--fss-text-3);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+.fss-step-tab:hover {
+  border-color: var(--fss-border-strong);
+  color: var(--fss-text-2);
 }
 .fss-step-tab.is-active {
   border-color: var(--fss-brand-border);
   background: var(--fss-brand-soft);
   color: var(--fss-brand-text);
   font-weight: 600;
+  box-shadow: 0 0 0 2px rgba(var(--fss-brand-rgb, 56, 189, 248), 0.12);
 }
 .fss-step-tab.done {
+  border-color: var(--fss-direct-border, var(--fss-border));
+  background: var(--fss-surface);
   color: var(--fss-text-2);
 }
 .fss-step-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.08);
-  font-size: 10.5px;
+  border: 1px solid var(--fss-border);
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1;
+  flex: none;
 }
 .fss-step-tab.is-active .fss-step-num {
   background: var(--fss-primary-bg);
+  border-color: transparent;
   color: var(--fss-primary-fg);
 }
 .fss-step-tab.done .fss-step-num {
   background: var(--fss-direct-soft);
+  border-color: transparent;
   color: var(--fss-direct-text);
 }
-.fss-step-arr { color: var(--fss-text-3); font-size: 13px; }
+.fss-step-line {
+  flex: 1 1 32px;
+  min-width: 16px;
+  max-width: 56px;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 2px;
+  background: var(--fss-border);
+  transition: background 0.18s ease;
+}
+.fss-step-line.is-done {
+  background: var(--fss-direct-text);
+  opacity: 0.65;
+}
 
 .fss-modal-body {
   flex: 1;
@@ -793,6 +783,23 @@ function submit() {
   flex-wrap: wrap;
 }
 .fss-step-lead { font-size: 11.5px; color: var(--fss-text-2); }
+.fss-req-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--fss-radius-pill);
+  white-space: nowrap;
+}
+.fss-req-pill.is-need {
+  border: 1px solid var(--fss-warn-border);
+  background: var(--fss-warn-soft);
+  color: var(--fss-warn-text);
+}
+.fss-req-pill.is-ok {
+  border: 1px solid var(--fss-direct-border);
+  background: var(--fss-direct-soft);
+  color: var(--fss-direct-text);
+}
 
 .fss-form-row {
   display: flex;
@@ -884,6 +891,9 @@ function submit() {
   grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
+.fss-mode-opt.is-full-row {
+  grid-column: 1 / -1;
+}
 .fss-ingress-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -927,6 +937,16 @@ function submit() {
   background: rgba(255, 255, 255, 0.08);
   color: var(--fss-text-2);
   white-space: nowrap;
+}
+
+.fss-cn-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  cursor: pointer;
+  color: var(--fss-text);
+  font-weight: 500;
 }
 
 .fss-adv-gate {
@@ -974,13 +994,13 @@ function submit() {
 }
 
 .fss-summary-card {
-  padding: 10px 12px;
+  padding: 11px 13px;
   border-radius: var(--fss-radius);
   border: 1px solid var(--fss-border-strong);
   background: var(--fss-surface);
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 .fss-sum-head {
   display: flex;
@@ -992,52 +1012,15 @@ function submit() {
 .fss-sum-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 11.5px;
+  gap: 5px;
+  font-size: 12px;
   color: var(--fss-text-2);
 }
 .fss-sum-k { color: var(--fss-text-3); }
 .fss-muted-txt { color: var(--fss-text-3); }
 
-.fss-starter-box {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.fss-starter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.fss-starter-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface-2);
-  flex-wrap: wrap;
-}
-.fss-starter-row.checked {
-  border-color: var(--fss-brand-border);
-  background: var(--fss-brand-soft);
-}
-.fss-starter-left {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  flex: 1 1 220px;
-  cursor: pointer;
-}
-.fss-starter-info { display: flex; flex-direction: column; gap: 2px; }
-.fss-starter-name { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.fss-starter-desc { font-size: 10.5px; color: var(--fss-text-3); line-height: 1.38; }
-.fss-starter-sel { width: 175px; flex: none; height: 26px; font-size: 11px; }
-
 .fss-tip-box {
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-radius: var(--fss-radius-sm);
   font-size: 11.5px;
   line-height: 1.5;
@@ -1090,6 +1073,5 @@ function submit() {
     grid-template-columns: 1fr;
   }
   .fss-form-label { width: 100%; }
-  .fss-starter-sel { width: 100%; }
 }
 </style>

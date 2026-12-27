@@ -31,6 +31,10 @@ import {
   GROUP_PROBE_URL_OPTIONS,
   evaluateGroupMembers,
   formatLatency,
+  getPresetAssetLinks,
+  getPresetRuleGithubUrl,
+  groupBuiltinPresets,
+  kernelModeOptions,
 } from '../src/shunt/schema.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -78,15 +82,17 @@ test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/
     assert(asp.includes(token), `Slim ASP missing required token: ${token}`);
   }
 
-  // Exact column-0 PKG_* metadata declarations
+  // Exact column-0 PKG_* metadata declarations (release-only, no _debug default)
   for (const line of [
     /^var PKG_NAME="fancyss"$/m,
     /^var PKG_ARCH="unknown"$/m,
     /^var PKG_TYPE="full"$/m,
-    /^var PKG_EXTA="_debug"$/m,
+    /^var PKG_EXTA=""$/m,
   ]) {
     assert.match(asp, line);
   }
+  const buildSh = fs.readFileSync(path.join(repoDir, 'build.sh'), 'utf8');
+  assert(!buildSh.includes('BUILD_DEBUG') && !buildSh.includes('_debug'), 'build.sh must not contain debug package build logic');
 
   // All 11 nvram_get tags preserved
   for (const key of [
@@ -669,11 +675,8 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
     assert(src.includes('usePluginModalPosition'), `${mf} must align horizontally with fancyss plugin body via usePluginModalPosition`);
   }
 
-  // Multi-step / tabbed modals with variable or top-pinned heights anchor top + fixedHeight
+  // Variable-height tabbed modals anchor top + fixedHeight
   const fixedHeightTabbedModals = [
-    'DeviceEditorModal.vue',
-    'RuleEditorModal.vue',
-    'TemplateModal.vue',
     'DnsCacheModal.vue',
     'RulesDetailModal.vue',
     'IngressGuideModal.vue',
@@ -683,17 +686,19 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
   for (const mf of fixedHeightTabbedModals) {
     const src = fs.readFileSync(path.join(websDir, 'src/components', mf), 'utf8');
     assert(
-      src.includes("verticalAnchor: 'top'") || src.includes("? 'top' : 'center'"),
+      src.includes("verticalAnchor: 'top'"),
       `${mf} must anchor top edge to prevent vertical movement across tabs/steps`
     );
     assert(src.includes('fixedHeight:'), `${mf} must configure fixedHeight for steady layout across tabs/steps`);
   }
-  // GroupEditorModal has identical height across all 3 steps -> center vertically with fixedHeight
-  const grpModalPosSrc = fs.readFileSync(path.join(websDir, 'src/components/GroupEditorModal.vue'), 'utf8');
-  assert(
-    grpModalPosSrc.includes("verticalAnchor: 'center'") && grpModalPosSrc.includes('fixedHeight: 620'),
-    'GroupEditorModal.vue must vertically center with constant fixedHeight across all 3 steps'
-  );
+  // Constant-height wizard modals center vertically inside plugin viewport with fixedHeight
+  for (const cf of ['GroupEditorModal.vue', 'DeviceEditorModal.vue', 'RuleEditorModal.vue', 'TemplateModal.vue']) {
+    const src = fs.readFileSync(path.join(websDir, 'src/components', cf), 'utf8');
+    assert(
+      src.includes("verticalAnchor: 'center'") && src.includes('fixedHeight:'),
+      `${cf} must vertically center with constant fixedHeight across steps`
+    );
+  }
 
   // Wide (>760px) tabbed modals stay page-centered horizontally while pinning top
   for (const wf of ['IngressGuideModal.vue', 'StatusHistoryModal.vue', 'ProcStatusDashboardModal.vue']) {
@@ -849,6 +854,52 @@ test('State-aware deletion policy, awaiting-main display, silent shunt reload, a
   assert(adminViewsSh.includes('length(s)>=768') && adminViewsSh.includes('fflush()'), 'ss_admin_views.sh must emit atomic <=768-char DATA lines with fflush() for ws-tool compatibility');
   assert(accVue.includes('grid-template-columns: repeat(4, minmax(0, 1fr))') && accVue.includes('--vm-max-rows: 8') && accVue.includes('scrollActiveVNodeMemberIntoView') && accVue.includes('stageRemoveVNodeMember') && !accVue.includes('stageRestoreDynamicMember') && !accVue.includes('动态正则筛选'), 'AccountSettingsApp must render Scheme B 4-col × 8-row grid without dynamic/excluded badges');
   assert(getHintContent('node_group_member_cap')?.title && getHintContent('node_group_connectivity')?.title && getHintContent('node_group_least_load_tune')?.title, 'virtual node cap, connectivity and leastLoad tuning hints must exist');
+  assert(getHintContent('shunt_kernel_flow')?.tabs?.length === 2 && getHintContent('shunt_xray_flow')?.tabs?.length === 2 && JSON.stringify(getHintContent('shunt_xray_flow')).includes('xtls.github.io/config/routing.html'), 'shunt_kernel_flow and shunt_xray_flow hints with Xray official docs link must exist');
+  assert(advVue.includes('流量总计') && !advVue.includes('节点总计') && !advVue.includes('>试算路径<') && !advVue.includes('>导入模板<') && advVue.includes(':wblist-counts="wblistCounts"') && advVue.includes(':node-sections="nodeSections"'), 'AdvancedShuntApp topbar must be streamlined and pass wblistCounts + nodeSections');
+  assert(flowVue.includes('内核分流') && !flowVue.includes('决定哪些流量进入 Xray') && flowVue.includes('Xray 分流') && !flowVue.includes('Xray 选出口') && flowVue.includes('v-if="showKernelZone" class="fss-bridge-pill"') && flowVue.includes('hint-key="shunt_kernel_flow"') && flowVue.includes('hint-key="shunt_xray_flow"') && flowVue.includes('__sys_white__') && flowVue.includes('__sys_black__') && flowVue.includes('__ondemand_direct__') && !flowVue.includes('fss-fallthrough-bar'), 'FlowBoard must rename zones with hints, hide bridge pill on collapse, draw conditional whitelist/blacklist/catch-all directly in SVG, and remove bottom fallthrough bar');
+  const presetMgrVue = fs.readFileSync(path.join(websDir, 'src/components/PresetManager.vue'), 'utf8');
+  assert(presetMgrVue.includes('fss-modal-head') && presetMgrVue.includes('confirmDelete') && !presetMgrVue.includes('window.confirm'), 'PresetManager must use standard modal shell and inline delete confirmation');
+  const guideVue = fs.readFileSync(path.join(websDir, 'src/components/IngressGuideModal.vue'), 'utf8');
+  assert(!guideVue.includes('方案 D'), 'IngressGuideModal must not expose internal development codenames');
+
+  // TODO-8 Phase 2: clean wblist/catch-all cards, WblistInspectModal, OutboundTargetPicker 3-action buttons, unified 1-5 / 1-3 rule wizard
+  assert(!flowVue.includes('customBlackDesc') && !flowVue.includes('customWhiteDesc') && !flowVue.includes('fss-rule-def-edit') && flowVue.includes("emit('inspect-wblist', 'black')") && flowVue.includes("emit('inspect-wblist', 'white')"), 'FlowBoard must omit black/white sub-descriptions & 改出站 on catch-all, and emit inspect-wblist on click');
+  assert(!flowVue.includes('拖拽调优先级') && !flowVue.includes('点击更换 · 拖动排序') && !flowVue.includes("'改出站'") && flowVue.includes('fss-out-group-traffic') && flowVue.includes('fss-gate-entry-svg') && flowVue.includes('isGroupAggregate'), 'FlowBoard must remove col-sub helper text & outbound 改出站, display aggregated traffic on virtual node cards, and render collapsed kernel gate entry flow line');
+  assert(flowVue.includes('iptables 匹配规则') && !flowVue.includes('● 进 · ○ 未命中下流') && !flowVue.includes('>固定位置<') && flowVue.includes('导入 Xray 核心，可在下方精细分流') && !flowVue.includes('拦截 UDP443') && !flowVue.includes('fss-quic-ico') && flowVue.includes('v-if="!showKernelZone && bridgeGeom.path"'), 'FlowBoard kernel zone must align headings, hide inboundTag & QUIC subtext/shield, and show collapsed hollow amber exit dot');
+  const gateVue = fs.readFileSync(path.join(websDir, 'src/components/DeviceGate.vue'), 'utf8');
+  const cardVue = fs.readFileSync(path.join(websDir, 'src/components/DeviceCard.vue'), 'utf8');
+  assert(gateVue.includes('height: var(--fss-mode-height, 26px)'), 'DeviceGate 入口闸门 badge must match select/ModePicker height');
+  assert(cardVue.includes('margin-left: 46px'), 'DeviceCard member bar must leave exposed left channel for gate flow line');
+  assert(JSON.stringify(getHintContent('main_node')).includes('单独更改兜底出站'), 'main_node hint must accurately note default fallback only applies if user did not change fallback outbound');
+  const wblistModalVue = fs.readFileSync(path.join(websDir, 'src/components/WblistInspectModal.vue'), 'utf8');
+  assert(wblistModalVue.includes('bing.com') && wblistModalVue.includes('proxyNewb') && wblistModalVue.includes('jump-edit') && advVue.includes('WblistInspectModal') && advVue.includes('openWblistInspect'), 'WblistInspectModal must display live black/white domains & IPs including proxyNewb and integrate into AdvancedShuntApp');
+  const pickerVue = fs.readFileSync(path.join(websDir, 'src/components/OutboundTargetPicker.vue'), 'utf8');
+  assert(pickerVue.includes('data-action="proxy"') && pickerVue.includes('data-action="direct"') && pickerVue.includes('data-action="block"') && !pickerVue.includes('<option value="direct"') && !pickerVue.includes('<option value="block"'), 'OutboundTargetPicker must use 3 explicit action buttons (节点/直连/屏蔽) and keep direct/block out of the node select');
+  const builderVue = fs.readFileSync(path.join(websDir, 'src/components/RuleBuilderSteps.vue'), 'utf8');
+  const devModalVue = fs.readFileSync(path.join(websDir, 'src/components/DeviceEditorModal.vue'), 'utf8');
+  const ruleModalVue = fs.readFileSync(path.join(websDir, 'src/components/RuleEditorModal.vue'), 'utf8');
+  assert(builderVue.includes('groupBuiltinPresets') && builderVue.includes('getPresetAssetLinks') && builderVue.includes('Fancyss 上游规则文件') && builderVue.includes('OutboundTargetPicker'), 'RuleBuilderSteps must group presets by category, show fancyss rules_ng2 upstream links, and use OutboundTargetPicker');
+  assert(devModalVue.includes('新建设备分流') && devModalVue.includes('创建设备分流') && devModalVue.includes('requiresDeviceSelection') && devModalVue.includes('canProceedFromStep1') && devModalVue.includes('OutboundTargetPicker') && !devModalVue.includes('RuleBuilderSteps') && advVue.includes('+ 新建设备分流'), 'DeviceEditorModal must be a clean 3-step 新建设备分流 wizard requiring >=1 device and without embedding Xray rule authoring');
+  assert(!kernelModeOptions(7).some((m) => m.value === 6) && !devModalVue.includes('回国模式') && !JSON.stringify(getHintContent('mode')).includes('回国模式') && !JSON.stringify(getHintContent('main_node')).includes('回国'), 'mode 6 (回国模式) must be hidden from all UI mode pickers and hints until verified');
+  assert(ruleModalVue.includes('RuleBuilderSteps') && ruleModalVue.includes('fallbackWidth: () => (props.mode === \'rule\' ? 760 : 580)') && ruleModalVue.includes('OutboundTargetPicker'), 'RuleEditorModal must share RuleBuilderSteps at 760px width and use OutboundTargetPicker');
+
+  // Verify schema preset categorization & fancyss GitHub rules_ng2 URLs
+  const samplePresets = [
+    { id: 'ai', policy: 'proxy', site: ['ai'], ip: [] },
+    { id: 'youtube', policy: 'proxy', site: ['youtube'], ip: [] },
+    { id: 'networktest', policy: 'proxy', site: ['networktest'], ip: [] },
+    { id: 'google-cn', policy: 'direct', site: ['google-cn'], ip: [] },
+    { id: 'chnlist', policy: 'direct', site: ['cn'], ip: ['cn', 'private'] },
+  ];
+  const grouped = groupBuiltinPresets(samplePresets);
+  assert.deepEqual(grouped.map((g) => g.label), ['代理与平台', '流媒体与娱乐', '网络与工具', '直连推荐']);
+  assert.deepEqual(grouped[3].items.map((x) => x.id), ['chnlist', 'google-cn']);
+  const cnLinks = getPresetAssetLinks(samplePresets[4]);
+  assert.equal(cnLinks.site[0].url, 'https://github.com/hq450/fancyss/blob/3.0/rules_ng2/site/cn.txt');
+  assert.deepEqual(cnLinks.ip.map((x) => x.url), [
+    getPresetRuleGithubUrl('ip', 'cn'),
+    getPresetRuleGithubUrl('ip', 'private'),
+  ]);
 });
 
 console.log(`full-vue-shell.test.mjs: ${passed} tests passed!`);

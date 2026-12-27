@@ -59,7 +59,7 @@ if [ -z "${ENTRIES}" ] || [ "${ENTRIES}" = "0" ];then
 	if [ ! -s "/tmp/chnroute.txt" ] && [ -x "/koolshare/bin/geotool" ] && [ -s "/koolshare/ss/rules_ng2/dat/geoip.dat" ]; then
 		/koolshare/bin/geotool geoip-export -i /koolshare/ss/rules_ng2/dat/geoip.dat -c cn --ipv4 -o /tmp/chnroute.txt >/dev/null 2>&1 || true
 	fi
-	[ -s "/tmp/chnroute.txt" ] && sed -e "s/^/add chnroute &/g" /tmp/chnroute.txt | awk '{print $0} END{print "COMMIT"}' | ipset -R
+	[ -s "/tmp/chnroute.txt" ] && sed -e "s/^/add chnroute /" /tmp/chnroute.txt | ipset -! restore >/dev/null 2>&1
 fi
 
 _valid_ip() {

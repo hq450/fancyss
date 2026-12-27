@@ -233,6 +233,7 @@ source /koolshare/scripts/base.sh
 EOF
 
 	if [ "${schema}" = "2" ];then
+		type fss_owned_settings >/dev/null 2>&1 || . "${FSS_INSTALL_SCRIPTS:-${KSROOT:-/koolshare}/scripts}/ss_lifecycle.sh" || return 1
 		if [ -n "${progress_cb}" ] && type "${progress_cb}" >/dev/null 2>&1; then
 			"${progress_cb}" "阶段2/4：导出全局配置..."
 		fi
@@ -286,6 +287,7 @@ EOF
 		[ -n "${current_pos}" ] && printf 'dbus set ssconf_basic_node=%s\n' "$(fss_shell_quote "${current_pos}")"
 		[ -n "${failover_pos}" ] && printf 'dbus set ss_failover_s4_3=%s\n' "$(fss_shell_quote "${failover_pos}")"
 	else
+		type fss_owned_settings >/dev/null 2>&1 || . "${FSS_INSTALL_SCRIPTS:-${KSROOT:-/koolshare}/scripts}/ss_lifecycle.sh" || return 1
 		dbus list ss | fss_owned_settings | grep -v '^ss_basic_enable=' | grep -v '^ssid_' | while IFS= read -r line
 		do
 			[ -z "${line}" ] && continue

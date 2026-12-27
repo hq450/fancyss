@@ -4,11 +4,21 @@
 unalias echo_date 2>/dev/null || :
 if [ -n "${FSS_LOG_BIN:-}" ] && [ -x "${FSS_LOG_BIN}" ]; then
 	echo_date() {
-		"${FSS_LOG_BIN}" log "$@"
+		if [ -x "${FSS_LOG_BIN}" ]; then
+			"${FSS_LOG_BIN}" log "$@"
+		elif [ -x /koolshare/bin/proc-tool ]; then
+			/koolshare/bin/proc-tool log "$@"
+		else
+			printf '【%s】: %s\n' "$(TZ=UTC-8 date '+%Y%m%d %H:%M:%S')" "$*"
+		fi
 	}
 elif [ -x /koolshare/bin/proc-tool ]; then
 	echo_date() {
-		/koolshare/bin/proc-tool log "$@"
+		if [ -x /koolshare/bin/proc-tool ]; then
+			/koolshare/bin/proc-tool log "$@"
+		else
+			printf '【%s】: %s\n' "$(TZ=UTC-8 date '+%Y%m%d %H:%M:%S')" "$*"
+		fi
 	}
 else
 	echo_date() {

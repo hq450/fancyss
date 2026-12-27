@@ -365,6 +365,15 @@ backup_tar_do(){
 	if [ "${final_name}" != "shadowsocks.tar.gz" ]; then
 		ln -sf /tmp/files/shadowsocks.tar.gz "/tmp/files/${final_name}"
 	fi
+	local pack_token="$$.$(date +%s 2>/dev/null || echo 0)"
+	printf '%s\n' "${pack_token}" > /tmp/files/.pack_token 2>/dev/null || true
+	(
+		trap '' HUP
+		sleep 600
+		if [ "$(cat /tmp/files/.pack_token 2>/dev/null)" = "${pack_token}" ]; then
+			rm -f /tmp/files/shadowsocks.tar.gz /tmp/files/fancyss_*.tar.gz /tmp/files/.pack_token >/dev/null 2>&1
+		fi
+	) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
 	local final_size=""
 	final_size=$(ls -lh /tmp/files/shadowsocks.tar.gz 2>/dev/null | awk '{print $5}')
 	echo_date "打包文件名：${final_name}（体积：${final_size:-未知}）"
@@ -413,6 +422,14 @@ remove_now(){
 
 	# 2. 清空配置
 	clear_ss_config_storage || return 1
+
+	# 清空后立即恢复原生 schema 2 标记，防止后续手工添加节点退化为 schema 1 导致 node-tool 报错
+	fss_mark_native_schema2_storage >/dev/null 2>&1 || {
+		dbus set fss_data_schema=2
+		fss_set_storage_schema_cache 2 >/dev/null 2>&1 || true
+		dbus set fss_node_next_id=1
+		dbus set fss_data_migrated=1
+	}
 	
 	# 2. 设置默认值
 	echo_date "设置一些默认参数..."
@@ -552,7 +569,10 @@ migrate_schema2_now(){
 		return 0
 		;;
 	2)
-		echo_date "当前没有可迁移的旧版节点数据，跳过。"
+		if [ "$(fss_detect_storage_schema 2>/dev/null)" != "2" ];then
+			fss_mark_native_schema2_storage >/dev/null 2>&1 || dbus set fss_data_schema=2
+		fi
+		echo_date "当前没有可迁移的旧版节点数据，已确认使用 schema 2 存储。"
 		return 0
 		;;
 	*)

@@ -1,6 +1,7 @@
 <script setup>
 import { vReorder } from '../shunt/reorder.js';
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import HintLabel from './HintLabel.vue';
 import {
   buildOrderedOutbounds,
   describeRuleCondition,
@@ -41,6 +42,7 @@ const props = defineProps({
   inboundTag: { type: String, default: 'tproxy-in' },
   gateEl: { type: Object, default: null },
   highlightedRuleId: { type: String, default: '' },
+  wblistCounts: { type: Object, default: null },
 });
 
 const emit = defineEmits([
@@ -54,6 +56,7 @@ const emit = defineEmits([
   'move-outbound',
   'replace-outbound',
   'open-node-editor',
+  'inspect-wblist',
 ]);
 
 const outboundKey = target => resolveOutboundKey(target, props.nodes, props.currentNode, props.nodeGroups);
@@ -79,6 +82,7 @@ const showBlackHint = ref(false);
 const focusedRuleId = ref('');
 
 // Element refs
+const kZoneRef = ref(null);
 const kRuleEls = new Map();
 const kTargetEls = new Map();
 const kBusRef = ref(null);
@@ -90,6 +94,7 @@ const xBusRef = ref(null);
 const xSvgRef = ref(null);
 
 // Computed geometry states
+const gateEntryGeom = ref(null);
 const kSvgSize = ref({ w: 180, h: 160 });
 const kLines = ref([]);
 const kQuicGeom = ref(null);
@@ -113,6 +118,8 @@ const hoverXrayOutKey = ref('');
 
 const normIngress = computed(() => normalizeIngressMode(props.ingressMode || props.gate?.ingress_mode));
 const isOnDemand = computed(() => hasXray.value && normIngress.value === 'on_demand');
+const hasCustomWhite = computed(() => Boolean(props.wblistCounts && Number(props.wblistCounts.whiteTotal) > 0));
+const hasCustomBlack = computed(() => Boolean(props.wblistCounts && Number(props.wblistCounts.blackTotal) > 0));
 const normStats = computed(() => normalizeTrafficStats(props.trafficStats));
 const mainInfo = computed(() =>
   resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
@@ -164,12 +171,14 @@ const kernelRules = computed(() => {
       direct, { isGateRule: true });
   }
 
-  add('k_white', '全局白名单', 'white_list', '命中域名或 IP 白名单的流量优先直连。', direct);
+  if (hasCustomWhite.value) {
+    add('k_white', '全局白名单', 'white_list', '命中自定义白名单域名或 IP 的流量优先内核直连（点击查看列表）。', direct, { wblistKind: 'white' });
+  }
   if (m === 6) {
     add('k_gfw', '海外 GFW 域名', 'gfwlist', '回国模式下，GFWList 目标在本地直连。', direct);
   }
-  if (m !== 5) {
-    add('k_black', '全局黑名单', 'black_list', blackHint.value, proxy, { hasBlackHint: true });
+  if (m !== 5 && hasCustomBlack.value) {
+    add('k_black', '全局黑名单', 'black_list', blackHint.value, proxy, { hasBlackHint: true, wblistKind: 'black' });
   }
 
   const rest = (name, chip, tip, target) => add('k_rest', name, chip, tip, target, { isRest: true });
@@ -194,7 +203,7 @@ const kernelRules = computed(() => {
 
 const proxyDestination = computed(() => {
   if (hasXray.value) {
-    return { label: 'Xray 入口', tag: props.inboundTag || 'tproxy-in', desc: '导入 Xray 核心 · 进入下方选出口' };
+    return { label: 'Xray 入口', desc: '导入 Xray 核心，可在下方精细分流' };
   }
   const sub = mainInfo.value.isVirtual
     ? `主节点 · ⚡ ${mainInfo.value.label}`
@@ -255,7 +264,14 @@ const xrayOutbounds = computed(() => {
     props.outboundOrder,
     props.nodes,
     props.currentNode,
-    { includeDefault: !isOnDemand.value, nodeGroups: props.nodeGroups, mainTarget: props.mainTarget }
+    {
+      includeDefault: !isOnDemand.value,
+      includeSystemWhite: hasCustomWhite.value,
+      includeSystemBlack: hasCustomBlack.value,
+      includeImplicitDirect: isOnDemand.value,
+      nodeGroups: props.nodeGroups,
+      mainTarget: props.mainTarget,
+    }
   );
 });
 
@@ -328,9 +344,37 @@ function getGroupLiveSummary(ob) {
 }
 
 function getOutboundStat(ob) {
-  if (!ob.statsTag || ob.cfgErr) return { ready: false, status: 'unavailable' };
+  if (!ob || ob.cfgErr) return { ready: false, status: 'unavailable' };
   if (ob.kind === 'block') return { ready: false, status: 'block', uplink: 0, downlink: 0 };
   const ns = normStats.value;
+  if (ob.kind === 'group' || ob.isVirtualMain) {
+    const memberTags = Array.isArray(ob.groupMemberTags) && ob.groupMemberTags.length
+      ? [...new Set(ob.groupMemberTags.filter(Boolean))]
+      : (ob.statsTag ? [ob.statsTag] : []);
+    if (!memberTags.length) return { ready: false, status: 'unavailable' };
+    if (!ns.ready) return { ready: false, status: ns.status, uplink: 0, downlink: 0 };
+    let uplink = 0;
+    let downlink = 0;
+    let matched = 0;
+    for (const tag of memberTags) {
+      const entry = ns.stats?.[tag];
+      if (entry) {
+        uplink += Number(entry.uplink || 0);
+        downlink += Number(entry.downlink || 0);
+        matched++;
+      }
+    }
+    if (!matched) return { ready: false, status: 'missing' };
+    return {
+      ready: true,
+      status: 'ready',
+      uplink,
+      downlink,
+      isGroupAggregate: true,
+      matchedTags: matched,
+    };
+  }
+  if (!ob.statsTag) return { ready: false, status: 'unavailable' };
   if (!ns.ready) return { ready: false, status: ns.status, uplink: 0, downlink: 0 };
   const entry = ns.stats?.[ob.statsTag];
   if (!entry) return { ready: false, status: 'missing' };
@@ -471,10 +515,21 @@ const isQuicBlockHighlighted = computed(() => {
 });
 const isQuicBlockDimmed = computed(() => anyKernelFocus.value && !isQuicBlockHighlighted.value);
 
+function xrayRuleTargetKey(ruleId) {
+  if (ruleId === '__sys_white__' || ruleId === '__ondemand_direct__') return 'direct';
+  if (ruleId === '__sys_black__') return 'main';
+  if (ruleId === '__default__') return outboundKey(props.defaultTarget);
+  const r = props.rules.find((x) => x.id === ruleId);
+  return r ? outboundKey(r.target) : '';
+}
+
 const activeXrayIds = computed(() => {
   const ids = [];
+  if (hasCustomWhite.value) ids.push('__sys_white__');
   for (const r of props.rules) if (r.enabled !== false) ids.push(r.id);
-  if (!isOnDemand.value) ids.push('__default__');
+  if (hasCustomBlack.value) ids.push('__sys_black__');
+  if (isOnDemand.value) ids.push('__ondemand_direct__');
+  else ids.push('__default__');
   return ids;
 });
 
@@ -488,10 +543,7 @@ const focusedXrayActiveMaxPos = computed(() => {
   if (!anyXrayFocus.value) return -1;
   let max = -1;
   activeXrayIds.value.forEach((id, pos) => {
-    const key =
-      id === '__default__'
-        ? outboundKey(props.defaultTarget)
-        : outboundKey(props.rules.find((r) => r.id === id)?.target);
+    const key = xrayRuleTargetKey(id);
     if (isXrayRuleHit(id, key)) max = pos;
   });
   return max;
@@ -508,9 +560,7 @@ function isXrayRuleDimmed(ruleId, targetKey) {
 }
 function isXrayOutHighlighted(key) {
   if (activeXrayRuleFocus.value) {
-    if (activeXrayRuleFocus.value === '__default__') return outboundKey(props.defaultTarget) === key;
-    const r = props.rules.find((x) => x.id === activeXrayRuleFocus.value);
-    return r ? outboundKey(r.target) === key : false;
+    return xrayRuleTargetKey(activeXrayRuleFocus.value) === key;
   }
   if (hoverXrayOutKey.value) return hoverXrayOutKey.value === key;
   return false;
@@ -531,10 +581,7 @@ const isBridgeHighlighted = computed(() => {
 const bridgeHighlightStroke = computed(() => {
   if (hoverXrayOutKey.value) return xrayOutboundByKey.value.get(hoverXrayOutKey.value)?.color?.stroke || '#38bdf8';
   if (activeXrayRuleFocus.value) {
-    const key =
-      activeXrayRuleFocus.value === '__default__'
-        ? outboundKey(props.defaultTarget)
-        : outboundKey(props.rules.find((r) => r.id === activeXrayRuleFocus.value)?.target);
+    const key = xrayRuleTargetKey(activeXrayRuleFocus.value);
     return xrayOutboundByKey.value.get(key)?.color?.stroke || '#38bdf8';
   }
   return '#38bdf8';
@@ -695,20 +742,56 @@ function computeAll() {
 
     const bRect = kBusRef.value.getBoundingClientRect();
     let kStartY = 0;
-    if (props.gateEl && typeof props.gateEl.getBoundingClientRect === 'function') {
+    if (!narrow.value && props.gateEl && typeof props.gateEl.getBoundingClientRect === 'function') {
       const gRect = props.gateEl.getBoundingClientRect();
-      // Only attach directly to gateEl if gateEl sits cleanly above kBus without crossing another toolbar row
-      if (gRect.height > 0 && bRect.top - gRect.bottom >= 0 && bRect.top - gRect.bottom <= 64) {
+      const laneX = Math.max(8, Math.min(16, bRect.width * 0.32));
+      const laneAbsX = bRect.left + laneX;
+      if (
+        gRect.height > 0 &&
+        bRect.top - gRect.bottom >= 0 &&
+        bRect.top - gRect.bottom <= 360 &&
+        laneAbsX >= gRect.left &&
+        laneAbsX <= gRect.right
+      ) {
         kStartY = gRect.bottom - bRect.top;
       }
     }
     const kc = buildCascadeSegments(kBusRef.value, kernelRules.value.map((r) => r.id), kRuleEls, kStartY);
     kBusSize.value = kc.size;
     kCascade.value = { entry: kc.entry, hops: kc.hops };
+    gateEntryGeom.value = null;
   } else {
     kLines.value = [];
     kQuicGeom.value = null;
     kCascade.value = { entry: null, hops: [] };
+    if (hasKernel.value && !narrow.value && kZoneRef.value && props.gateEl && typeof props.gateEl.getBoundingClientRect === 'function') {
+      const kzRect = kZoneRef.value.getBoundingClientRect();
+      const gRect = props.gateEl.getBoundingClientRect();
+      const xbRect = xBusRef.value?.getBoundingClientRect();
+      const laneX = xbRect && xbRect.width > 0 ? Math.max(8, Math.min(16, xbRect.width * 0.32)) : 14;
+      const x = xbRect && xbRect.width > 0 ? Math.max(8, xbRect.left - kzRect.left + laneX) : 24;
+      const laneAbsX = kzRect.left + x;
+      if (
+        kzRect.width > 0 &&
+        gRect.height > 0 &&
+        kzRect.top - gRect.bottom >= 0 &&
+        kzRect.top - gRect.bottom <= 360 &&
+        laneAbsX >= gRect.left &&
+        laneAbsX <= gRect.right
+      ) {
+        const startY = Number((gRect.bottom - kzRect.top).toFixed(1));
+        gateEntryGeom.value = {
+          w: Math.max(40, Number(kzRect.width.toFixed(2))),
+          x: Number(x.toFixed(1)),
+          startY,
+          d: `M ${x.toFixed(1)} ${startY.toFixed(1)} L ${x.toFixed(1)} 0.5`,
+        };
+      } else {
+        gateEntryGeom.value = null;
+      }
+    } else {
+      gateEntryGeom.value = null;
+    }
   }
 
   // 2. Inter-Zone Bridge
@@ -717,7 +800,7 @@ function computeAll() {
     const xbRect = xBusRef.value?.getBoundingClientRect();
     if (brRect.width > 0 && brRect.height > 0) {
       const w = Math.max(120, Number(brRect.width.toFixed(2)));
-      const h = Math.max(28, Number(brRect.height.toFixed(2)));
+      const h = Math.max(8, Number(brRect.height.toFixed(2)));
       bridgeSize.value = { w, h };
 
       const laneX = xbRect && xbRect.width > 0 ? Math.max(8, Math.min(16, xbRect.width * 0.32)) : 14;
@@ -749,13 +832,24 @@ function computeAll() {
     const sRect = xSvgRef.value.getBoundingClientRect();
     if (sRect.width > 0 && sRect.height > 0) {
       xSvgSize.value = { w: Math.max(40, Number(sRect.width.toFixed(2))), h: Math.max(60, Number(sRect.height.toFixed(2))) };
-      const entries = props.rules.map((r) => ({
-        ruleId: r.id,
-        target: r.target,
-        enabled: r.enabled !== false,
-        isDefault: false,
-      }));
-      if (!isOnDemand.value) {
+      const entries = [];
+      if (hasCustomWhite.value) {
+        entries.push({ ruleId: '__sys_white__', target: { kind: 'direct' }, enabled: true, isSystem: true });
+      }
+      for (const r of props.rules) {
+        entries.push({
+          ruleId: r.id,
+          target: r.target,
+          enabled: r.enabled !== false,
+          isDefault: false,
+        });
+      }
+      if (hasCustomBlack.value) {
+        entries.push({ ruleId: '__sys_black__', target: { kind: 'main' }, enabled: true, isSystem: true });
+      }
+      if (isOnDemand.value) {
+        entries.push({ ruleId: '__ondemand_direct__', target: { kind: 'direct' }, enabled: true, isDefault: true });
+      } else {
         entries.push({ ruleId: '__default__', target: props.defaultTarget, enabled: true, isDefault: true });
       }
       const nextXLines = [];
@@ -822,6 +916,7 @@ onMounted(() => {
   if (typeof ResizeObserver !== 'undefined' && boardRef.value) {
     ro = new ResizeObserver(syncWidth);
     ro.observe(boardRef.value);
+    if (boardRef.value.parentElement) ro.observe(boardRef.value.parentElement);
     const host = boardRef.value.closest('.fss-adv-shunt');
     if (host) ro.observe(host);
   }
@@ -864,6 +959,8 @@ watch(
     showKernelZone,
     showBlackHint,
     compactViewMode,
+    hasCustomWhite,
+    hasCustomBlack,
   ],
   () => nextTick(scheduleRedraw),
   { deep: true }
@@ -875,14 +972,34 @@ watch(
     <!-- ================================================================ -->
     <!-- 01 UPPER ZONE: KERNEL SCREENING (iptables · Real Order)          -->
     <!-- ================================================================ -->
-    <div v-if="hasKernel" class="fss-zone fss-zone--kernel">
+    <div v-if="hasKernel" ref="kZoneRef" class="fss-zone fss-zone--kernel">
+      <svg
+        v-if="!showKernelZone && gateEntryGeom"
+        class="fss-gate-entry-svg"
+        :style="{ width: `${gateEntryGeom.w}px` }"
+        :viewBox="`0 0 ${gateEntryGeom.w} 1`"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <circle :cx="gateEntryGeom.x" :cy="gateEntryGeom.startY" r="2.6" fill="var(--fss-kernel-accent)" />
+        <path
+          :d="gateEntryGeom.d"
+          fill="none"
+          stroke="var(--fss-kernel-accent)"
+          :stroke-width="isBridgeHighlighted ? 2.1 : 1.55"
+          :stroke-opacity="isBridgeHighlighted ? 0.96 : 0.8"
+          stroke-linecap="round"
+          class="fss-cascade-path"
+        />
+        <circle :cx="gateEntryGeom.x" :cy="0.5" r="2.8" fill="var(--fss-kernel-accent)" />
+      </svg>
       <div class="fss-zone-head">
         <div class="fss-zone-title">
           <span class="fss-zone-dot is-kernel" />
           <span v-if="hasXray" class="fss-zone-step fss-mono">01</span>
-          <span>内核筛选{{ hasXray ? '' : ' · ' + MODE_LABELS[effectiveMode] }}</span>
-          <span v-if="hasXray" class="fss-zone-meta">决定哪些流量进入 Xray（逻辑流向图）</span>
-          <span v-else class="fss-bridge-stack fss-mono">{{ ipStackLabel }}</span>
+          <span>内核分流{{ hasXray ? '' : ' · ' + MODE_LABELS[effectiveMode] }}</span>
+          <HintLabel text="" hint-key="shunt_kernel_flow" title="查看内核分流性能原理与匹配顺序" />
+          <span v-if="!hasXray" class="fss-bridge-stack fss-mono">{{ ipStackLabel }}</span>
         </div>
         <button
           v-if="hasXray"
@@ -952,8 +1069,7 @@ watch(
         <!-- Track 1: Left Kernel Rules -->
         <div class="fss-flow-col fss-flow-col--kernel">
           <div class="fss-col-head">
-            <span>iptables 规则顺序</span>
-            <span class="fss-col-sub">● 进 · ○ 未命中下流</span>
+            <span>iptables 匹配规则</span>
           </div>
 
           <div
@@ -964,12 +1080,14 @@ watch(
             :class="{
               'is-gate-rule': kr.isGateRule,
               'is-rest-rule': kr.isRest,
+              'is-clickable': Boolean(kr.wblistKind),
               'is-highlighted': isKernelRuleHit(kr),
               'is-on-path': isKernelRuleOnPath(idx),
               'is-dimmed': isKernelRuleDimmed(kr, idx),
             }"
             @mouseenter="hoverKernelRuleId = kr.id"
             @mouseleave="hoverKernelRuleId = ''"
+            @click="kr.wblistKind && emit('inspect-wblist', kr.wblistKind)"
           >
             <div class="fss-rule-main">
               <div class="fss-rule-top">
@@ -1089,10 +1207,8 @@ watch(
             <span class="fss-quic-anchor fss-quic-anchor--l" />
             <span v-if="kQuicGeom.blockPath" class="fss-quic-anchor fss-quic-anchor--t" />
             <div class="fss-quic-node-top">
-              <span class="fss-quic-ico">🛡️</span>
               <span>QUIC过滤</span>
             </div>
-            <div class="fss-quic-node-sub">拦截 UDP443</div>
             <span class="fss-quic-anchor fss-quic-anchor--r" />
             <div class="fss-quic-tip" role="tooltip">
               <strong>UDP 443 (QUIC) 过滤</strong> 先在 mangle 表绕过 TPROXY，再由 filter 表拒绝待代理目标的 UDP 443 流量。应用可能回退到 TCP，直连目标不受影响。
@@ -1104,7 +1220,6 @@ watch(
         <div class="fss-flow-col fss-flow-col--outbounds">
           <div class="fss-col-head">
             <span>内核行为</span>
-            <span class="fss-col-sub">固定位置</span>
           </div>
 
           <div class="fss-out-list fss-out-list--kernel">
@@ -1140,7 +1255,7 @@ watch(
               <div
                 v-if="kt.kind === 'proxy_core' && quicEnabled && !kQuicGeom"
                 class="fss-quic-shield-mini"
-              >🛡️ 拦截 UDP 443 (QUIC)</div>
+              >QUIC过滤</div>
               <span
                 v-if="hasXray && kt.kind === 'proxy_core'"
                 class="fss-anchor-bottom"
@@ -1181,8 +1296,17 @@ watch(
           stroke-linecap="round"
           class="fss-flow-path"
         />
+        <circle
+          v-if="!showKernelZone && bridgeGeom.path"
+          :cx="bridgeGeom.startX"
+          :cy="-0.5"
+          r="2.6"
+          fill="var(--fss-surface-2)"
+          stroke="var(--fss-kernel-accent)"
+          stroke-width="1.5"
+        />
       </svg>
-      <div class="fss-bridge-pill" :class="{ 'is-active': isBridgeHighlighted }">
+      <div v-if="showKernelZone" class="fss-bridge-pill" :class="{ 'is-active': isBridgeHighlighted }">
         <span>⚡ 导入 Xray 核心 · 域名 / 协议嗅探</span>
         <span class="fss-bridge-stack fss-mono">{{ ipStackLabel }}</span>
       </div>
@@ -1196,8 +1320,8 @@ watch(
         <div class="fss-zone-title">
           <span class="fss-zone-dot is-xray" />
           <span v-if="hasKernel" class="fss-zone-step fss-mono">02</span>
-          <span>Xray 选出口</span>
-          <span class="fss-zone-meta">{{ hasKernel ? '按左侧顺序匹配' : '仅处理选择跟随剩余主机的设备流量' }} · 右侧流量为节点总计</span>
+          <span>Xray 分流</span>
+          <HintLabel text="" hint-key="shunt_xray_flow" title="查看 Xray 分流原理与分流图解读" />
         </div>
         <div class="fss-zone-actions">
           <div class="fss-view-switch" role="group" aria-label="视图模式">
@@ -1222,6 +1346,26 @@ watch(
 
       <!-- Compact List View (for phones / touch-first editing) -->
       <div v-if="compactViewMode === 'list'" class="fss-list-mode">
+        <div
+          v-if="hasCustomWhite"
+          class="fss-list-row fss-list-row--sys is-clickable"
+          role="button"
+          tabindex="0"
+          title="点击查看当前生效的全局白名单列表"
+          @click="emit('inspect-wblist', 'white')"
+          @keydown.enter.prevent="emit('inspect-wblist', 'white')"
+          @keydown.space.prevent="emit('inspect-wblist', 'white')"
+        >
+          <div class="fss-list-main">
+            <div class="fss-list-top">
+              <span class="fss-rule-idx fss-rule-idx--white">白</span>
+              <span class="fss-list-name">全局白名单</span>
+              <span class="fss-list-arrow">→</span>
+              <span class="fss-list-target">Xray直连</span>
+            </div>
+          </div>
+        </div>
+
         <div
           v-for="(rule, idx) in rules"
           :key="rule.id"
@@ -1258,8 +1402,28 @@ watch(
           </div>
         </div>
 
-        <div v-if="!rules.length" class="fss-rule-empty-od">
+        <div v-if="!rules.length && !hasCustomWhite && !hasCustomBlack" class="fss-rule-empty-od">
           {{ emptyRulesText }}
+        </div>
+
+        <div
+          v-if="hasCustomBlack"
+          class="fss-list-row fss-list-row--sys is-clickable"
+          role="button"
+          tabindex="0"
+          title="点击查看当前生效的全局黑名单列表"
+          @click="emit('inspect-wblist', 'black')"
+          @keydown.enter.prevent="emit('inspect-wblist', 'black')"
+          @keydown.space.prevent="emit('inspect-wblist', 'black')"
+        >
+          <div class="fss-list-main">
+            <div class="fss-list-top">
+              <span class="fss-rule-idx fss-rule-idx--black">黑</span>
+              <span class="fss-list-name">全局黑名单</span>
+              <span class="fss-list-arrow">→</span>
+              <span class="fss-list-target">{{ mainNodeLabel }}</span>
+            </div>
+          </div>
         </div>
 
         <div v-if="!isOnDemand" class="fss-list-row fss-list-row--def" role="button" tabindex="0"
@@ -1272,7 +1436,17 @@ watch(
               <span class="fss-list-target">{{ defaultOutboundLabel }}</span>
             </div>
           </div>
-          <span class="fss-rule-def-edit">改出站</span>
+        </div>
+        <div v-else class="fss-list-row fss-list-row--sys">
+          <div class="fss-list-main">
+            <div class="fss-list-top">
+              <span class="fss-rule-idx fss-rule-idx--def">兜</span>
+              <span class="fss-list-name">其余流量</span>
+              <span class="fss-list-arrow">→</span>
+              <span class="fss-list-target">Xray直连（按需隐式直连）</span>
+            </div>
+          </div>
+          <span class="fss-sys-badge">系统</span>
         </div>
       </div>
 
@@ -1352,7 +1526,37 @@ watch(
         <div class="fss-flow-col">
           <div class="fss-col-head">
             <span>Xray 匹配规则</span>
-            <span class="fss-col-sub">拖拽调优先级</span>
+          </div>
+
+          <!-- System Whitelist Guard (only drawn when user configured custom whitelist) -->
+          <div
+            v-if="hasCustomWhite"
+            :ref="(el) => setXRuleRef('__sys_white__', el)"
+            class="fss-rule-card fss-rule-card--sys is-clickable"
+            role="button"
+            tabindex="0"
+            :class="{
+              'is-highlighted': isXrayRuleHit('__sys_white__', 'direct'),
+              'is-on-path': isXrayRuleOnPath('__sys_white__'),
+              'is-dimmed': isXrayRuleDimmed('__sys_white__', 'direct'),
+            }"
+            title="点击查看当前生效的全局白名单列表（优先于所有精细规则直接放行）"
+            @mouseenter="hoverXrayRuleId = '__sys_white__'"
+            @mouseleave="hoverXrayRuleId = ''"
+            @click="emit('inspect-wblist', 'white')"
+            @keydown.enter.prevent="emit('inspect-wblist', 'white')"
+            @keydown.space.prevent="emit('inspect-wblist', 'white')"
+          >
+            <div class="fss-rule-main">
+              <div class="fss-rule-top">
+                <span class="fss-rule-idx fss-rule-idx--white">白</span>
+                <span class="fss-rule-name fss-rule-name--sys">全局白名单</span>
+              </div>
+            </div>
+            <span
+              class="fss-anchor fss-anchor--right"
+              :style="{ background: xrayOutboundByKey.get('direct')?.color?.stroke || '#34d399' }"
+            />
           </div>
 
           <div
@@ -1463,11 +1667,42 @@ watch(
             />
           </div>
 
-          <div v-if="isOnDemand && !rules.length" class="fss-rule-empty-od">
+          <div v-if="isOnDemand && !rules.length && !hasCustomBlack" class="fss-rule-empty-od">
             {{ emptyRulesText }}
           </div>
 
-          <!-- Pinned Catch-all (chnroute / all only) -->
+          <!-- System Blacklist Rule (only drawn when user configured custom blacklist / proxy_newb) -->
+          <div
+            v-if="hasCustomBlack"
+            :ref="(el) => setXRuleRef('__sys_black__', el)"
+            class="fss-rule-card fss-rule-card--sys is-clickable"
+            role="button"
+            tabindex="0"
+            :class="{
+              'is-highlighted': isXrayRuleHit('__sys_black__', 'main'),
+              'is-on-path': isXrayRuleOnPath('__sys_black__'),
+              'is-dimmed': isXrayRuleDimmed('__sys_black__', 'main'),
+            }"
+            title="点击查看当前生效的全局黑名单列表（未命中上方规则时统一交由主节点代理）"
+            @mouseenter="hoverXrayRuleId = '__sys_black__'"
+            @mouseleave="hoverXrayRuleId = ''"
+            @click="emit('inspect-wblist', 'black')"
+            @keydown.enter.prevent="emit('inspect-wblist', 'black')"
+            @keydown.space.prevent="emit('inspect-wblist', 'black')"
+          >
+            <div class="fss-rule-main">
+              <div class="fss-rule-top">
+                <span class="fss-rule-idx fss-rule-idx--black">黑</span>
+                <span class="fss-rule-name fss-rule-name--sys">全局黑名单</span>
+              </div>
+            </div>
+            <span
+              class="fss-anchor fss-anchor--right"
+              :style="{ background: xrayOutboundByKey.get('main')?.color?.stroke || '#38bdf8' }"
+            />
+          </div>
+
+          <!-- Pinned Catch-all (chnroute / all: editable default; on_demand: implicit direct) -->
           <div
             v-if="!isOnDemand"
             :ref="(el) => setXRuleRef('__default__', el)"
@@ -1476,18 +1711,44 @@ watch(
               'is-highlighted': isXrayRuleHit('__default__', outboundKey(defaultTarget)),
               'is-dimmed': isXrayRuleDimmed('__default__', outboundKey(defaultTarget)),
             }"
+            title="未命中上方任何规则的其余流量将由此兜底规则转发，点击可修改兜底出站"
             @mouseenter="hoverXrayRuleId = '__default__'"
             @mouseleave="hoverXrayRuleId = ''"
             @click="emit('edit-default')"
           >
-            <div class="fss-rule-top">
-              <span class="fss-rule-idx fss-rule-idx--def">兜</span>
-              <span class="fss-rule-name fss-rule-name--default">剩余流量</span>
-              <span class="fss-rule-def-edit">改出站</span>
+            <div class="fss-rule-main">
+              <div class="fss-rule-top">
+                <span class="fss-rule-idx fss-rule-idx--def">兜</span>
+                <span class="fss-rule-name fss-rule-name--default">剩余流量</span>
+              </div>
             </div>
             <span
               class="fss-anchor fss-anchor--right"
               :style="{ background: xrayOutboundByKey.get(outboundKey(defaultTarget))?.color?.stroke || '#34d399' }"
+            />
+          </div>
+          <div
+            v-else
+            :ref="(el) => setXRuleRef('__ondemand_direct__', el)"
+            class="fss-rule-card fss-rule-card--sys"
+            :class="{
+              'is-highlighted': isXrayRuleHit('__ondemand_direct__', 'direct'),
+              'is-dimmed': isXrayRuleDimmed('__ondemand_direct__', 'direct'),
+            }"
+            title="按需引流下，未命中上方规则的其余流量由 Xray 尾部隐式直连放行"
+            @mouseenter="hoverXrayRuleId = '__ondemand_direct__'"
+            @mouseleave="hoverXrayRuleId = ''"
+          >
+            <div class="fss-rule-main">
+              <div class="fss-rule-top">
+                <span class="fss-rule-idx fss-rule-idx--def">兜</span>
+                <span class="fss-rule-name fss-rule-name--sys">其余流量</span>
+                <span class="fss-sys-badge">按需直连</span>
+              </div>
+            </div>
+            <span
+              class="fss-anchor fss-anchor--right"
+              :style="{ background: xrayOutboundByKey.get('direct')?.color?.stroke || '#34d399' }"
             />
           </div>
         </div>
@@ -1527,7 +1788,6 @@ watch(
         <div class="fss-flow-col fss-flow-col--outbounds">
           <div class="fss-col-head">
             <span>Xray 出站</span>
-            <span class="fss-col-sub" title="点击右侧出站卡片可批量更换节点；拖动卡片仅用于减少连线交叉，不改变左侧规则匹配顺序">点击更换 · 拖动排序</span>
           </div>
 
           <div class="fss-out-list">
@@ -1543,16 +1803,18 @@ watch(
               :class="{
                 'is-direct': ob.kind === 'direct',
                 'is-block': ob.kind === 'block',
+                'is-group': ob.kind === 'group' || ob.isVirtualMain,
                 'is-paused-only': ob.pausedOnly,
+                'is-system-only': ob.systemOnly,
                 'is-highlighted': isXrayOutHighlighted(ob.key),
                 'is-dimmed': isXrayOutDimmed(ob.key),
                 'has-err': Boolean(ob.cfgErr),
               }"
               :style="{ '--ob-stroke': ob.color.stroke, '--ob-soft': ob.color.soft, '--ob-border': ob.color.border, '--ob-text': ob.color.text }"
-              title="点击更换/替换此出站节点 · 拖动可调整展示顺序（不改变左侧匹配优先级）"
-              @click="emit('replace-outbound', ob)"
-              @keydown.enter.prevent="emit('replace-outbound', ob)"
-              @keydown.space.prevent="emit('replace-outbound', ob)"
+              :title="ob.systemOnly ? '由系统规则引用 · 拖动可调整展示顺序（不改变左侧匹配优先级）' : '点击更换/替换此出站节点 · 拖动可调整展示顺序（不改变左侧匹配优先级）'"
+              @click="!ob.systemOnly && emit('replace-outbound', ob)"
+              @keydown.enter.prevent="!ob.systemOnly && emit('replace-outbound', ob)"
+              @keydown.space.prevent="!ob.systemOnly && emit('replace-outbound', ob)"
               @mouseenter="hoverXrayOutKey = ob.key"
               @mouseleave="hoverXrayOutKey = ''"
             >
@@ -1563,8 +1825,10 @@ watch(
                 <span v-if="ob.kind === 'main'" class="fss-out-main-tag" title="动态跟随当前主节点">主</span>
                 <span v-if="ob.kind === 'group' || ob.isVirtualMain" class="fss-out-group-tag" :title="`虚拟节点 · ${ob.subLabel}`">虚</span>
                 <span class="fss-out-name" :title="isAwaitingMainOutbound(ob) ? '主节点待选' : ob.label">{{ isAwaitingMainOutbound(ob) ? '主节点待选' : ob.label }}</span>
+                <span v-if="ob.isDefault" class="fss-out-def-tag" title="未命中上方规则的其余流量由此出站兜底">兜底</span>
+                <span v-else-if="ob.isImplicitDirect" class="fss-out-def-tag" title="按需引流下，未命中上方规则的其余流量默认经 Xray 直连放行">其余直连</span>
                 <span v-if="ob.pausedOnly" class="fss-out-paused-tag" title="当前仅被已暂停规则引用">暂停引用</span>
-                <span class="fss-out-swap" :class="{ 'is-err': Boolean(ob.cfgErr && !isAwaitingMainOutbound(ob)) }" aria-hidden="true">{{ ob.cfgErr && !isAwaitingMainOutbound(ob) ? '更换' : '改出站' }}</span>
+                <span v-if="!ob.systemOnly && ob.cfgErr && !isAwaitingMainOutbound(ob)" class="fss-out-swap is-err" aria-hidden="true">更换</span>
               </div>
 
               <div v-if="isAwaitingMainOutbound(ob)" class="fss-out-desc">
@@ -1573,23 +1837,48 @@ watch(
               <div v-else-if="ob.kind === 'block'" class="fss-out-desc">
                 ⊘ 经 Xray 核心直接阻断并丢弃
               </div>
-              <div v-else-if="ob.kind === 'group' || ob.isVirtualMain" class="fss-out-subrow fss-out-group-meta">
-                <span class="fss-group-chip">{{ ob.subLabel }}</span>
-                <template v-if="getGroupLiveSummary(ob)?.activeName">
-                  <span class="fss-group-active" :title="`${getGroupLiveSummary(ob).locked ? '手动锁定' : '当前自动选择'}：${getGroupLiveSummary(ob).activeName}`">
-                    {{ getGroupLiveSummary(ob).locked ? '📌' : '→' }} {{ getGroupLiveSummary(ob).activeName }}
+              <template v-else-if="ob.kind === 'group' || ob.isVirtualMain">
+                <div class="fss-out-subrow fss-out-group-meta">
+                  <span class="fss-group-chip">{{ ob.subLabel }}</span>
+                  <template v-if="getGroupLiveSummary(ob)?.activeName">
+                    <span class="fss-group-active" :title="`${getGroupLiveSummary(ob).locked ? '手动锁定' : '当前自动选择'}：${getGroupLiveSummary(ob).activeName}`">
+                      {{ getGroupLiveSummary(ob).locked ? '📌' : '→' }} {{ getGroupLiveSummary(ob).activeName }}
+                    </span>
+                    <span
+                      v-if="getGroupLiveSummary(ob).rtt"
+                      class="fss-out-lat fss-mono"
+                      :class="probing ? 'is-probing' : 'is-fast'"
+                      :title="probing ? '正在并行复测最新延迟...' : getGroupLiveSummary(ob).rttTitle"
+                    >{{ getGroupLiveSummary(ob).rtt }}</span>
+                  </template>
+                  <span v-else class="fss-traffic-muted">
+                    {{ getGroupLiveSummary(ob)?.probed ? `${getGroupLiveSummary(ob).alive}/${getGroupLiveSummary(ob).total} 可用` : `${getGroupLiveSummary(ob)?.total || 0} 成员节点` }}
                   </span>
-                  <span
-                    v-if="getGroupLiveSummary(ob).rtt"
-                    class="fss-out-lat fss-mono"
-                    :class="probing ? 'is-probing' : 'is-fast'"
-                    :title="probing ? '正在并行复测最新延迟...' : getGroupLiveSummary(ob).rttTitle"
-                  >{{ getGroupLiveSummary(ob).rtt }}</span>
-                </template>
-                <span v-else class="fss-traffic-muted">
-                  {{ getGroupLiveSummary(ob)?.probed ? `${getGroupLiveSummary(ob).alive}/${getGroupLiveSummary(ob).total} 可用` : `${getGroupLiveSummary(ob)?.total || 0} 成员节点` }}
-                </span>
-              </div>
+                </div>
+                <div class="fss-out-subrow fss-out-group-traffic">
+                  <div
+                    class="fss-out-traffic"
+                    title="虚拟节点内全部成员出站的累计流量汇总（切换成员后历史流量仍保留；若某成员被其他规则独立复用，统计会包含该成员全部流量）"
+                  >
+                    <template v-if="ob.sharedStats">
+                      <span class="fss-traffic-muted">同一出口，流量已显示</span>
+                    </template>
+                    <template v-else-if="getOutboundStat(ob).ready">
+                      <span class="fss-traffic-dir fss-mono"><em class="fss-up">↑</em>{{ formatBytes(getOutboundStat(ob).uplink) }}</span>
+                      <span class="fss-traffic-dir fss-mono"><em class="fss-dn">↓</em>{{ formatBytes(getOutboundStat(ob).downlink) }}</span>
+                    </template>
+                    <template v-else-if="getOutboundStat(ob).status === 'disabled'">
+                      <span class="fss-traffic-muted">统计已关闭</span>
+                    </template>
+                    <template v-else-if="['missing','paused','stale'].includes(getOutboundStat(ob).status)">
+                      <span class="fss-traffic-muted">{{ ({missing:'尚无流量样本',paused:'统计已暂停',stale:'统计已过期'})[getOutboundStat(ob).status] }}</span>
+                    </template>
+                    <template v-else>
+                      <span class="fss-traffic-muted">流量暂不可用</span>
+                    </template>
+                  </div>
+                </div>
+              </template>
               <div v-else class="fss-out-subrow">
                 <div
                   class="fss-out-traffic"
@@ -1635,21 +1924,6 @@ watch(
           </div>
         </div>
       </div>
-
-      <div class="fss-fallthrough-bar">
-        <span class="fss-ft-label">若以上规则均未匹配</span>
-        <span class="fss-ft-chip">
-          <span class="fss-ft-k">全局黑名单</span>
-          <span class="fss-ft-arr">→</span>
-          <span class="fss-ft-v">{{ mainNodeLabel }}</span>
-        </span>
-        <span class="fss-ft-sep">·</span>
-        <span class="fss-ft-chip">
-          <span class="fss-ft-k">其余流量</span>
-          <span class="fss-ft-arr">→</span>
-          <span class="fss-ft-v">{{ isOnDemand ? 'Xray直连（隐式兜底）' : defaultOutboundLabel }}</span>
-        </span>
-      </div>
     </div>
   </div>
 </template>
@@ -1672,8 +1946,18 @@ watch(
 }
 
 .fss-zone--kernel {
+  position: relative;
   background: rgba(245, 158, 11, 0.03);
   border-color: var(--fss-kernel-border);
+}
+.fss-gate-entry-svg {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 3;
 }
 
 .fss-zone--xray {
@@ -1780,7 +2064,7 @@ watch(
   justify-content: center;
 }
 .fss-zone-bridge.is-compact {
-  height: 28px;
+  height: 12px;
 }
 .fss-bridge-svg {
   position: absolute;
@@ -2043,6 +2327,39 @@ watch(
   background: var(--fss-direct-soft);
   color: var(--fss-direct-text);
 }
+.fss-rule-idx--white {
+  background: var(--fss-direct-soft);
+  color: var(--fss-direct-text);
+}
+.fss-rule-idx--black {
+  background: var(--fss-warn-soft);
+  color: var(--fss-warn-text);
+}
+.fss-rule-card--sys {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.018);
+  cursor: default;
+}
+.fss-rule-card--sys.is-clickable,
+.fss-rule-card--kernel.is-clickable,
+.fss-list-row--sys.is-clickable {
+  cursor: pointer;
+}
+.fss-rule-card--sys.is-clickable .fss-rule-name--sys,
+.fss-rule-card--kernel.is-clickable .fss-rule-name--sys,
+.fss-rule-card--default .fss-rule-name--default {
+  cursor: pointer;
+}
+.fss-sys-badge {
+  margin-left: auto;
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--fss-text-3);
+  font-size: 10px;
+  line-height: 1.5;
+}
 .fss-rule-name {
   border: none;
   background: transparent;
@@ -2102,12 +2419,6 @@ watch(
   color: var(--fss-text-2);
   font-size: 11px;
   line-height: 1.48;
-}
-.fss-rule-def-edit {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--fss-brand-text);
-  flex: none;
 }
 
 .fss-rule-meta {
@@ -2282,6 +2593,20 @@ watch(
   opacity: 0.56;
   border-style: dashed;
 }
+.fss-out-card.is-system-only {
+  cursor: grab;
+}
+.fss-out-def-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 3px;
+  border: 1px solid var(--fss-direct-border);
+  background: var(--fss-direct-soft);
+  color: var(--fss-direct-text);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
 .fss-out-card:hover,
 .fss-out-card.is-highlighted {
   border-color: var(--ob-stroke, var(--fss-proxy));
@@ -2325,6 +2650,14 @@ watch(
 .fss-out-group-meta {
   gap: 5px;
   min-width: 0;
+}
+.fss-out-card.is-group {
+  min-height: 62px;
+  gap: 4px;
+}
+.fss-out-group-traffic {
+  padding-top: 2px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.07);
 }
 .fss-group-chip {
   flex: none;
@@ -2626,44 +2959,15 @@ watch(
   line-height: 1.45;
 }
 
-/* Explicit 2-step post-rule fallthrough footer */
-.fss-fallthrough-bar {
-  margin-top: 2px;
-  padding: 6px 8px 2px 44px;
-  border-top: 1px dashed var(--fss-border);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 11px;
-  color: var(--fss-text-3);
-}
-.fss-ft-label {
-  color: var(--fss-text-3);
-}
-.fss-ft-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.fss-ft-k {
-  color: var(--fss-warn-text);
-}
-.fss-ft-arr {
-  color: var(--fss-text-3);
-}
-.fss-ft-v {
-  color: var(--fss-proxy-text);
-}
-.fss-ft-sep {
-  opacity: 0.5;
-}
-
 /* Touch / Mobile List View */
 .fss-list-mode {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.fss-list-row--sys {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.018);
 }
 .fss-list-row {
   display: flex;
@@ -2734,9 +3038,6 @@ watch(
 @container (max-width: 560px) {
   .fss-zone-head {
     padding-left: 0;
-  }
-  .fss-fallthrough-bar {
-    padding-left: 4px;
   }
   .fss-view-switch {
     display: inline-flex;

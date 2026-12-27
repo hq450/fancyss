@@ -611,7 +611,7 @@ fss_clear_node_env_cache_artifacts() {
 }
 
 fss_schedule_webtest_cache_warm() {
-	local warm_log="${2:-/tmp/upload/ss_log.txt}"
+	local warm_log="${2:-/tmp/upload/ss_webtest_cache.log}"
 	local ignore_pid="$1"
 	local webtest_pids=""
 
@@ -623,7 +623,11 @@ fss_schedule_webtest_cache_warm() {
 		return 0
 	fi
 	mkdir -p /tmp/upload >/dev/null 2>&1
-	sh "${KSROOT}/scripts/ss_webtest.sh" warm_cache >> "${warm_log}" 2>&1 &
+	if [ "${warm_log}" = "/tmp/upload/ss_log.txt" ]; then
+		sh "${KSROOT}/scripts/ss_webtest.sh" warm_cache >> "${warm_log}" 2>&1 &
+	else
+		sh "${KSROOT}/scripts/ss_webtest.sh" warm_cache > "${warm_log}" 2>&1 &
+	fi
 }
 
 fss_get_acl_default_ports_value() {

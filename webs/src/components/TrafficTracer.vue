@@ -244,6 +244,10 @@ function locateResult(res) {
         class="fss-input fss-t-ip fss-mono"
         :placeholder="family === 'ipv6' ? '来源 IP (可选)' : '来源 IPv4'"
         aria-label="来源 IP"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
       />
       <input
         v-model="srcMac"
@@ -251,6 +255,10 @@ function locateResult(res) {
         class="fss-input fss-t-mac fss-mono"
         placeholder="来源 MAC (可选)"
         aria-label="来源 MAC"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
       />
     </div>
 
@@ -265,6 +273,10 @@ function locateResult(res) {
         class="fss-input fss-t-target fss-mono"
         :placeholder="targetType === 'domain' ? '域名如 chatgpt.com / baidu.com' : '目标 IPv4 / IPv6 如 1.1.1.1'"
         aria-label="目标域名或 IP"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
         @keydown.enter="runTrace"
       />
 
@@ -281,7 +293,17 @@ function locateResult(res) {
         <option value="udp">UDP</option>
       </select>
 
-      <input v-model="port" class="fss-input fss-t-port fss-mono" placeholder="443" aria-label="目标端口" @keydown.enter="runTrace" />
+      <input
+        v-model="port"
+        class="fss-input fss-t-port fss-mono"
+        placeholder="443"
+        aria-label="目标端口"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        @keydown.enter="runTrace"
+      />
 
       <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="runTrace">
         {{ compareMode ? '对比试算' : '试算命中' }}

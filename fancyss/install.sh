@@ -109,7 +109,7 @@ md5_file() {
 
 prepare_websocketd_package() {
 	local current="/koolshare/bin/websocketd"
-	local incoming="/tmp/shadowsocks/bin/websocketd"
+	local incoming="${DIR}/bin/websocketd"
 	local current_md5=""
 	local incoming_md5=""
 	rm -f /tmp/fancyss_websocketd_changed /tmp/fancyss_pending_websocketd_restart >/dev/null 2>&1 || true
@@ -132,12 +132,15 @@ prepare_websocketd_package() {
 	fi
 	echo 1 >/tmp/fancyss_websocketd_changed
 	if is_fancyss_self_update_install; then
-		defer_websocketd_binary_for_self_update
+		if ! defer_websocketd_binary_for_self_update; then
+			echo_date "暂存新版 websocketd 失败，退出安装！"
+			exit_install 1
+		fi
 	fi
 }
 
 prepare_websocketd_for_copy() {
-	local incoming="/tmp/shadowsocks/bin/websocketd"
+	local incoming="${DIR}/bin/websocketd"
 	[ -f "/tmp/fancyss_websocketd_changed" ] || return 0
 	if ! is_fancyss_self_update_install && [ -f "${incoming}" ]; then
 		echo_date "准备切换 websocketd，先停止旧 websocketd 进程..."
@@ -209,9 +212,9 @@ restart_websocketd_async() {
 		rm -f "${WS_PIDFILE}" >/dev/null 2>&1 || true
 		if [ -x "/koolshare/bin/websocketd" ] && [ -f "/koolshare/ss/websocket" ]; then
 			if [ -n "${SSD}" ]; then
-				"${SSD}" -S -q -b -m -p "${WS_PIDFILE}" -x /koolshare/bin/websocketd -- --port=803 /koolshare/ss/websocket >/tmp/upload/websocketd.log 2>&1
+				"${SSD}" -S -q -b -m -p "${WS_PIDFILE}" -x /koolshare/bin/websocketd -- --port=803 /koolshare/ss/websocket >/dev/null 2>&1
 			else
-				/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket >/tmp/upload/websocketd.log 2>&1 &
+				/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket >/dev/null 2>&1 &
 				echo $! > "${WS_PIDFILE}"
 			fi
 		fi
@@ -272,9 +275,9 @@ schedule_websocketd_after_self_update() {
 		rm -f "${WS_PIDFILE}" /tmp/fancyss_self_update_installing /tmp/fancyss_pending_websocketd_restart >/dev/null 2>&1 || true
 		if [ -x "/koolshare/bin/websocketd" ] && [ -f "/koolshare/ss/websocket" ]; then
 			if [ -n "${SSD}" ]; then
-				"${SSD}" -S -q -b -m -p "${WS_PIDFILE}" -x /koolshare/bin/websocketd -- --port=803 /koolshare/ss/websocket >/tmp/upload/websocketd.log 2>&1
+				"${SSD}" -S -q -b -m -p "${WS_PIDFILE}" -x /koolshare/bin/websocketd -- --port=803 /koolshare/ss/websocket >/dev/null 2>&1
 			else
-				/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket >/tmp/upload/websocketd.log 2>&1 &
+				/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket >/dev/null 2>&1 &
 				echo $! > "${WS_PIDFILE}"
 			fi
 		fi
@@ -308,12 +311,26 @@ handle_websocketd_after_install() {
 }
 
 defer_websocketd_binary_for_self_update() {
-	[ -f "/tmp/shadowsocks/bin/websocketd" ] || return 0
-	mkdir -p /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || return 0
-	cp -f /tmp/shadowsocks/bin/websocketd /tmp/fancyss_deferred_websocketd/websocketd >/dev/null 2>&1 || return 0
+	local incoming="${DIR}/bin/websocketd"
+	[ -f "${incoming}" ] || return 1
+	rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
+	mkdir -p /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || return 1
+	cp -f "${incoming}" /tmp/fancyss_deferred_websocketd/websocketd >/dev/null 2>&1 || {
+		rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
+		return 1
+	}
 	chmod 755 /tmp/fancyss_deferred_websocketd/websocketd >/dev/null 2>&1 || true
-	rm -f /tmp/shadowsocks/bin/websocketd >/dev/null 2>&1 || true
+	if ! cmp -s "${incoming}" /tmp/fancyss_deferred_websocketd/websocketd 2>/dev/null; then
+		rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
+		return 1
+	fi
+	date +%s 2>/dev/null > /tmp/fancyss_deferred_websocketd/.staged || {
+		rm -rf /tmp/fancyss_deferred_websocketd >/dev/null 2>&1 || true
+		return 1
+	}
+	rm -f "${incoming}" >/dev/null 2>&1 || true
 	echo_date "自更新日志通道仍由当前 websocketd 承载，新 websocketd 将在日志结束后静默替换。"
+	return 0
 }
 
 restart_status_runtime_async() {
@@ -323,8 +340,9 @@ restart_status_runtime_async() {
 		. /koolshare/scripts/ss_listeners.sh
 		. /koolshare/scripts/ss_log.sh
 		LOG_FILE="/tmp/upload/status-runtime-helper.log"
+		mkdir -p /tmp/upload
+		: > "${LOG_FILE}" 2>/dev/null
 		log_status_runtime() {
-			mkdir -p /tmp/upload
 			echo_date "$@" >> "${LOG_FILE}" 2>/dev/null
 		}
 		start_status_serve_direct() {
@@ -347,7 +365,7 @@ restart_status_runtime_async() {
 				--proxy-ipv6 "${ipv6:-0}" \
 				--foreign-proxy "socks5://127.0.0.1:23456" \
 				--state-file /tmp/upload/ss_status_daemon.json \
-				--legacy-file /tmp/upload/ss_status_front.txt >/tmp/upload/status-tool-serve.log 2>&1 &
+				--legacy-file /tmp/upload/ss_status_front.txt >/dev/null 2>&1 &
 			echo "$!" >/var/run/status-tool-serve.pid
 			sleep 1
 			if [ -S /tmp/status-tool.sock ] && ps w | grep -E '(^| )/koolshare/bin/status-tool serve( |$)' | grep -v grep >/dev/null 2>&1; then
@@ -2770,7 +2788,7 @@ install_now(){
 				fi
 				# Only confirmed deferred self-update websocketd may have been moved out of ${DIR}/bin/websocketd.
 				if [ "${_m_rel}" = "bin/websocketd" ] && [ ! -f "${DIR}/${_m_rel}" ];then
-					if [ -f /tmp/fancyss_pending_websocketd_restart ] && [ -f /tmp/fancyss_deferred_websocketd/websocketd ];then
+					if is_fancyss_self_update_install && [ -f /tmp/fancyss_websocketd_changed ] && [ -f /tmp/fancyss_deferred_websocketd/.staged ] && [ -x /tmp/fancyss_deferred_websocketd/websocketd ];then
 						printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
 						continue
 					fi
@@ -3133,7 +3151,7 @@ install_now(){
 	_reg_local="$(${_dbus_prefix} dbus get ss_basic_version_local 2>/dev/null || env -i PATH="${_clean_path}" dbus get ss_basic_version_local 2>/dev/null || true)"
 	_reg_sc="$(${_dbus_prefix} dbus get "softcenter_module_${module}_version" 2>/dev/null || env -i PATH="${_clean_path}" dbus get "softcenter_module_${module}_version" 2>/dev/null || true)"
 	if [ "${_reg_local}" != "${PLVER}" ] || [ "${_reg_sc}" != "${PLVER}" ]; then
-		handle_websocketd_after_install
+		[ -n "${fss_checkpoint:-}" ] || handle_websocketd_after_install
 		echo_date "❌ 插件文件已更新至 ${PLVER}，但 DBus/软件中心版本登记校验失败（local=${_reg_local:-空}，softcenter=${_reg_sc:-空}）！"
 		echo_date "请检查 skipd/DBus 状态并查看 /tmp/upload/ss_log.txt 后重新执行安装。"
 		exit_install 1
@@ -3155,7 +3173,7 @@ install_now(){
 			exit_install
 		else
 			local _restart_rc=$?
-			handle_websocketd_after_install
+			[ -n "${fss_checkpoint:-}" ] || handle_websocketd_after_install
 			echo_date "⚠️ 插件文件与版本已更新至 ${PLVER}，但服务恢复启动失败（rc=${_restart_rc}）！"
 			echo_date "请查看 /tmp/upload/ss_log.txt 定位原因，并在插件页面手动点击【保存&应用】恢复运行。"
 			exit_install 1

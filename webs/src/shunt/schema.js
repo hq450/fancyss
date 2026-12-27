@@ -41,7 +41,8 @@ export function kernelModeOptions(mainMode, { remaining } = {}) {
       subtitle: '未匹配的设备全部直连，代理设置暂不生效。',
     },
   ];
-  return DEVICE_MODES;
+  // 回国模式（mode 6）暂未完成全链路验证，前端入口暂隐并列入 future todo
+  return DEVICE_MODES.filter((item) => item.value !== 6);
 }
 
 export function getProxyCoreLabel(node, mainMode = 7) {
@@ -2031,6 +2032,9 @@ export function buildOrderedOutbounds(
   options = {}
 ) {
   const includeDefault = options.includeDefault !== false;
+  const includeSystemWhite = Boolean(options.includeSystemWhite);
+  const includeSystemBlack = Boolean(options.includeSystemBlack);
+  const includeImplicitDirect = Boolean(options.includeImplicitDirect);
   const nodeGroups = options.nodeGroups || [];
   const mainTarget = options.mainTarget || null;
   const referenced = new Map();
@@ -2044,11 +2048,17 @@ export function buildOrderedOutbounds(
         activeRuleIds: [],
         pausedRuleIds: [],
         isDefault: false,
+        isSystemWhite: false,
+        isSystemBlack: false,
+        isImplicitDirect: false,
       });
     }
     return referenced.get(key);
   };
 
+  if (includeSystemWhite) {
+    ensure({ kind: 'direct' }).isSystemWhite = true;
+  }
   for (const r of rules) {
     const entry = ensure(r.target);
     if (r.enabled !== false) {
@@ -2056,6 +2066,12 @@ export function buildOrderedOutbounds(
     } else {
       entry.pausedRuleIds.push(r.id);
     }
+  }
+  if (includeSystemBlack) {
+    ensure({ kind: 'main' }).isSystemBlack = true;
+  }
+  if (includeImplicitDirect) {
+    ensure({ kind: 'direct' }).isImplicitDirect = true;
   }
   if (includeDefault && defaultTarget) {
     const defEntry = ensure(defaultTarget);
@@ -2157,9 +2173,12 @@ export function buildOrderedOutbounds(
       color = { stroke: '#94a3b8', soft: 'rgba(148,163,184,0.12)', border: 'rgba(148,163,184,0.36)', text: '#cbd5e1' };
     }
 
-    const pausedOnly = info.activeRuleIds.length === 0 && !info.isDefault && info.pausedRuleIds.length > 0;
-    const sharedStats = !!statsTag && shownStats.has(statsTag);
-    if (statsTag) shownStats.add(statsTag);
+    const hasSystemRef = Boolean(info.isSystemWhite || info.isSystemBlack || info.isImplicitDirect);
+    const pausedOnly = info.activeRuleIds.length === 0 && !info.isDefault && !hasSystemRef && info.pausedRuleIds.length > 0;
+    const systemOnly = info.activeRuleIds.length === 0 && info.pausedRuleIds.length === 0 && !info.isDefault && hasSystemRef;
+    const statsDedupeKey = statsTag || (resolved.groupId ? `group:${resolved.groupId}` : '');
+    const sharedStats = !!statsDedupeKey && shownStats.has(statsDedupeKey);
+    if (statsDedupeKey) shownStats.add(statsDedupeKey);
 
     return {
       ...info,
@@ -2188,8 +2207,77 @@ export function buildOrderedOutbounds(
       groupMemberTags: resolved.memberTags || [],
       selectedMember: resolved.selectedMember || null,
       pausedOnly,
+      systemOnly,
     };
   });
+}
+
+// Group physical proxy nodes into optgroup sections aligned with NodesApp
+// (本地节点 first, then each airport subscription by user-configured alias).
+export function buildGroupedNodeOptions(nodes = [], nodeSections = []) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  const sections = Array.isArray(nodeSections) ? nodeSections : [];
+  if (!sections.length) {
+    return list.length ? [{ key: 'all', label: '指定代理节点', isSubscribe: false, nodes: list }] : [];
+  }
+  const byId = new Map(list.map((n) => [String(n.id), n]));
+  const seen = new Set();
+  const localNodes = [];
+  const subGroups = [];
+
+  for (const sec of sections) {
+    const isSub = Boolean(sec.isSubscribe);
+    const bucket = [];
+    for (const hn of sec.nodes || []) {
+      const nid = String(hn.id || '');
+      if (!nid || seen.has(nid)) continue;
+      seen.add(nid);
+      const cat = byId.get(nid);
+      bucket.push(
+        cat
+          ? { ...cat, latency: cat.latency || hn.latency || '' }
+          : {
+              id: nid,
+              identity: String(hn.identity || ''),
+              name: String(hn.name || `节点 #${nid}`),
+              type: Number(hn.type),
+              typeName: String(hn.typeLabel || ''),
+              group: isSub ? String(sec.label || '') : '',
+              ss_obfs: String(hn.ss_obfs || ''),
+              shuntSupported: hn.shuntSupported !== false,
+              cfgErr: hn.cfgErr || null,
+              latency: hn.latency || '',
+            }
+      );
+    }
+    if (!bucket.length) continue;
+    if (!isSub) {
+      localNodes.push(...bucket);
+    } else {
+      subGroups.push({
+        key: String(sec.key || `sub:${sec.label || ''}`),
+        label: String(sec.label || '订阅节点'),
+        isSubscribe: true,
+        nodes: bucket,
+      });
+    }
+  }
+
+  const extraNodes = [];
+  for (const n of list) {
+    const nid = String(n.id || '');
+    if (!nid || seen.has(nid)) continue;
+    seen.add(nid);
+    extraNodes.push(n);
+  }
+  if (extraNodes.length) localNodes.push(...extraNodes);
+
+  const out = [];
+  if (localNodes.length) {
+    out.push({ key: '__local__', label: '本地节点', isSubscribe: false, nodes: localNodes });
+  }
+  out.push(...subGroups);
+  return out;
 }
 
 // ==================== Formatters & Descriptions ====================
@@ -2304,6 +2392,107 @@ export function presetChoices(presets) {
       problem: resolved.status === 'exact' ? '' : presetMessage(item.id, resolved.status) });
   }
   return [...choices.values()];
+}
+
+export const PRESET_CATEGORY_ORDER = ['代理与平台', '流媒体与娱乐', '网络与工具', '直连推荐'];
+export const PRESET_DIRECT_ORDER = ['chnlist', 'cn', 'google-cn', 'apple-cn', 'microsoft-cn', 'games-cn'];
+const PRESET_MEDIA_SET = new Set([
+  'media', 'youtube', 'netflix', 'disney', 'max', 'primevideo',
+  'appletv', 'spotify', 'tiktok', 'bilibili', 'bahamut', 'games', 'pubg',
+]);
+const PRESET_TOOLS_SET = new Set(['networktest', 'connectivity-check', 'trackerslist']);
+export const FANCYSS_RULES_GITHUB_BASE = 'https://github.com/hq450/fancyss/blob/3.0/rules_ng2';
+
+export function getPresetCategory(item, meta = null) {
+  if (item?.custom || item?.customPreset || item?.extra) return '定制规则';
+  const id = String(item?.id || '');
+  const policy = String(meta?.policy || item?.policy || 'proxy').toLowerCase();
+  if (PRESET_DIRECT_ORDER.includes(id) || policy === 'direct') return '直连推荐';
+  if (PRESET_TOOLS_SET.has(id)) return '网络与工具';
+  if (PRESET_MEDIA_SET.has(id)) return '流媒体与娱乐';
+  return '代理与平台';
+}
+
+export function getPresetIcon(item, meta = null) {
+  const id = String(item?.id || '');
+  const policy = String(meta?.policy || item?.policy || 'proxy').toLowerCase();
+  if (item?.custom || item?.customPreset || item?.extra) return '🧩';
+  if (policy === 'direct') return '🟢';
+  const map = {
+    ai: '🤖', openai: '🤖', claude: '🧠', gemini: '✨',
+    telegram: '✈️', twitter: '💬', 'social-media': '💬', discord: '🎧',
+    github: '💻', google: '🌐', apple: '🍎', cloudflare: '☁️',
+    media: '🎬', youtube: '▶️', netflix: '🎞️', disney: '🏰',
+    max: '🎥', primevideo: '📺', appletv: '📱', spotify: '🎵',
+    tiktok: '🎶', bilibili: '📼', bahamut: '🐉', games: '🎮', pubg: '🎯',
+    networktest: '📈', 'connectivity-check': '🧭', trackerslist: '🧲',
+    microsoft: '🪟', scholar: '🎓', bybit: '💸', cryptocurrency: '₿',
+    paypal: '💳', proxy: '🛡️', gfw: '🚧',
+  };
+  if (map[id]) return map[id];
+  return policy === 'neutral' ? '🟡' : '🔵';
+}
+
+export function groupBuiltinPresets(presets = [], metaItems = {}) {
+  const buckets = new Map();
+  const extraOrder = [];
+  for (const item of presets || []) {
+    if (!item || !item.id) continue;
+    const cat = getPresetCategory(item, metaItems?.[item.id] || null);
+    if (!buckets.has(cat)) {
+      buckets.set(cat, []);
+      if (!PRESET_CATEGORY_ORDER.includes(cat)) extraOrder.push(cat);
+    }
+    buckets.get(cat).push(item);
+  }
+  const directBucket = buckets.get('直连推荐');
+  if (directBucket && directBucket.length > 1) {
+    directBucket.sort((a, b) => {
+      const ia = PRESET_DIRECT_ORDER.indexOf(String(a.id || ''));
+      const ib = PRESET_DIRECT_ORDER.indexOf(String(b.id || ''));
+      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    });
+  }
+  const groups = [];
+  for (const cat of [...PRESET_CATEGORY_ORDER, ...extraOrder]) {
+    const items = buckets.get(cat);
+    if (items && items.length) {
+      groups.push({ key: cat, label: cat, items });
+    }
+  }
+  return groups;
+}
+
+export function getPresetRuleGithubUrl(assetType, assetName) {
+  const dir = assetType === 'ip' ? 'ip' : 'site';
+  return `${FANCYSS_RULES_GITHUB_BASE}/${dir}/${encodeURIComponent(String(assetName || ''))}.txt`;
+}
+
+export function getPresetAssetLinks(item, meta = null) {
+  if (!item || item.custom || item.customPreset || item.extra) {
+    return { site: [], ip: [] };
+  }
+  const id = String(item.id || '');
+  let siteIds = Array.isArray(item.site) ? item.site.filter(Boolean).map(String) : [];
+  let ipIds = Array.isArray(item.ip) ? item.ip.filter(Boolean).map(String) : [];
+  if (!siteIds.length && Number(meta?.siteCount || 0) > 0 && id) {
+    siteIds = [id === 'chnlist' ? 'cn' : id];
+  }
+  if (!ipIds.length && Number(meta?.ipCount || 0) > 0 && id) {
+    ipIds = id === 'chnlist' ? ['cn', 'private'] : [id];
+  }
+  return {
+    site: [...new Set(siteIds)].map((name) => ({
+      name,
+      path: `rules_ng2/site/${name}.txt`,
+      url: getPresetRuleGithubUrl('site', name),
+    })),
+    ip: [...new Set(ipIds)].map((name) => ({
+      name,
+      path: `rules_ng2/ip/${name}.txt`,
+      url: getPresetRuleGithubUrl('ip', name),
+    })),
+  };
 }
 
 function tracePresets(presets, customPresets) {

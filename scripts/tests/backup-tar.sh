@@ -24,7 +24,6 @@ for bdir in (repo / "fancyss").glob("bin-*"):
 
 expected_res = {
     p.name for p in (repo / "fancyss/res").iterdir()
-    if p.name != "icon-shadowsocks_debug.png"
 }
 
 missing_bins = sorted(name for name in expected_bins if name not in body)
@@ -75,7 +74,6 @@ run_case() {
 	done
 	for f in "$repo"/fancyss/res/*; do
 		r=$(basename "$f")
-		[ "$r" = "icon-shadowsocks_debug.png" ] && continue
 		printf 'res-%s\n' "$r" >"$tmp/ks/res/$r"
 	done
 

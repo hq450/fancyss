@@ -257,7 +257,15 @@ function removeMember(idx) {
     <!-- LAN Tab -->
     <div v-if="tab === 'lan'" class="fss-pool-pane">
       <div class="fss-pool-search-row">
-        <input v-model="search" class="fss-input fss-pool-search" placeholder="搜索设备名 / IP / MAC..." />
+        <input
+          v-model="search"
+          class="fss-input fss-pool-search"
+          placeholder="搜索设备名 / IP / MAC..."
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+        />
         <span class="fss-pool-hint">支持复选，加入同一策略</span>
       </div>
       <div class="fss-pool-list">
@@ -288,7 +296,15 @@ function removeMember(idx) {
     <!-- Tailscale Tab -->
     <div v-else-if="tab === 'tailscale'" class="fss-pool-pane">
       <div class="fss-pool-search-row">
-        <input v-model="search" class="fss-input fss-pool-search" placeholder="搜索 Tailscale 设备名 / 100.x IP..." />
+        <input
+          v-model="search"
+          class="fss-input fss-pool-search"
+          placeholder="搜索 Tailscale 设备名 / 100.x IP..."
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+        />
         <button
           type="button"
           class="fss-btn fss-btn--xs fss-pool-refresh-btn"
@@ -336,12 +352,24 @@ function removeMember(idx) {
         <button type="button" class="fss-seg-btn" :class="{ 'is-active': manualMode === 'ip' }" @click="manualMode = 'ip'; manualErr = ''">IPv4 / CIDR</button>
       </div>
       <div class="fss-manual-grid">
-        <input v-model="manualLabel" class="fss-input" placeholder="设备备注（可选，如：手机 Tailscale）" />
+        <input
+          v-model="manualLabel"
+          class="fss-input"
+          placeholder="设备备注（可选，如：手机 Tailscale）"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+        />
         <input
           v-if="manualMode !== 'mac'"
           v-model="manualIp"
           class="fss-input fss-mono"
           :placeholder="manualMode === 'ip_mac' ? '单 IPv4，如 192.168.7.131' : 'IPv4 或 CIDR，如 100.70.172.84'"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
           @keydown.enter.prevent="addManualMember"
         />
         <input
@@ -349,6 +377,10 @@ function removeMember(idx) {
           v-model="manualMac"
           class="fss-input fss-mono"
           placeholder="MAC 地址，如 AA:BB:CC:DD:EE:FF"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
           @keydown.enter.prevent="addManualMember"
         />
         <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="addManualMember">+ 加入列表</button>
@@ -380,6 +412,10 @@ function removeMember(idx) {
               :value="m.label"
               placeholder="备注名"
               aria-label="成员备注名"
+              autocomplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
               @input="updateMemberLabel(idx, $event.target.value)"
             />
             <span class="fss-sel-target fss-mono">{{ formatMemberTarget(m) }}</span>

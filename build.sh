@@ -102,8 +102,6 @@ verify_zig_tool_binaries(){
 gen_folder(){
 	local platform=$1
 	local pkgtype=$2
-	local release_type=$3
-	local pkg_exta="_debug"
 	cd ${CURR_PATH}
 	rm -rf shadowsocks
 	cp -rf fancyss shadowsocks
@@ -203,22 +201,8 @@ gen_folder(){
 		echo ipq64 > ./shadowsocks/.valid
 	fi
 	
-	# remove some binary because it's not default provide by install packages
-	# find ./shadowsocks/bin -name "tuic-client" | xargs rm -rf
-	# find ./shadowsocks/bin -name "naive" | xargs rm -rf
-
-	# use debug version of chinadns-ng for aarch64 platform
-	# if [ "${platform}" == "hnd_v8" -o "${platform}" == "mtk" -o "${platform}" == "ipq64" ];then
-	# 	if [ "${pkgtype}" == "full" -a "${release_type}" == "debug" ];then
-	# 		cp -rf ${CURR_PATH}/binaries/chinadns-ng/chinadns-ng+wolfssl@aarch64-linux-musl@generic+v8a@debug ./shadowsocks/bin/chinadns-ng
-	# 	fi
-	# fi
-	
-	# wirte type string
-	if [ "${release_type}" != "debug" ];then
-		pkg_exta=""
-	fi
-	set_pkg_web_meta ./shadowsocks/webs/Module_shadowsocks.asp "fancyss" "${platform}" "${pkgtype}" "${pkg_exta}"
+	# write package metadata into ASP entry
+	set_pkg_web_meta ./shadowsocks/webs/Module_shadowsocks.asp "fancyss" "${platform}" "${pkgtype}" ""
 	
 	if [ "${pkgtype}" == "full" ];then
 		# remove marked comment
@@ -237,13 +221,6 @@ gen_folder(){
 	sed -Ei "s@(ss-(admin|shunt-page)\.js)(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/webs/Module_shadowsocks.asp
 	# ASUS httpd returns 404 for CSS query strings. The loader checks the in-sheet revision.
 	sed -Ei "s@(shunt-v2\.js)(\?v=[^\"']*)?@\1?v=${VERSION}@g" ./shadowsocks/webs/Module_shadowsocks.asp ./shadowsocks/res/ss-shunt-page.js
-
-	if [ "${release_type}" == "release" ];then
-		# icon
-		rm -rf ./shadowsocks/res/icon-shadowsocks_debug.png
-	else
-		mv -f ./shadowsocks/res/icon-shadowsocks_debug.png ./shadowsocks/res/icon-shadowsocks.png
-	fi
 
 	# Both full and incremental installs need executable shell entry points.
 	chmod 755 shadowsocks/{install,uninstall}.sh shadowsocks/scripts/*.sh shadowsocks/ss/*.sh shadowsocks/ss/websocket
@@ -267,42 +244,36 @@ write_archive() (
 )
 
 build_pkg() {
-	local platform=$1 pkgtype=$2 release_type=$3 suffix="" archive sha256value
-	if [ "$release_type" = debug ]; then suffix=_debug; fi
-	archive="${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}${suffix}.tar.gz"
+	local platform=$1 pkgtype=$2 archive sha256value
+	archive="${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz"
 	echo "打包：${archive##*/}"
 	write_archive "$archive" || return 1
-	if [ "$release_type" = release ]; then
-		md5value=$(md5sum <"$archive") || return 1
-		md5value=${md5value%% *}
-		sha256value=$(sha256sum <"$archive") || return 1
-		cat >>"${CURR_PATH}/packages/version_tmp.json.js" <<-EOF
-			,"md5_${platform}_${pkgtype}":"${md5value}"
-			,"sha256_${platform}_${pkgtype}":"${sha256value%% *}"
-		EOF
-	fi
+	md5value=$(md5sum <"$archive") || return 1
+	md5value=${md5value%% *}
+	sha256value=$(sha256sum <"$archive") || return 1
+	cat >>"${CURR_PATH}/packages/version_tmp.json.js" <<-EOF
+		,"md5_${platform}_${pkgtype}":"${md5value}"
+		,"sha256_${platform}_${pkgtype}":"${sha256value%% *}"
+	EOF
 }
 
 do_backup(){
 	if [ -d "${CURR_PATH}/../fancyss_history_package" ];then
 		local platform=$1
 		local pkgtype=$2
-		local release_type=$3
-		if [ ${release_type} == "release" ];then
-			cd ${CURR_PATH}
-			HISTORY_DIR="${CURR_PATH}/../fancyss_history_package/fancyss_${platform}"
-			mkdir -p ${HISTORY_DIR}
-			# backup latested package after pack
-			local backup_version=${VERSION}
-			local backup_tar_md5=${md5value}
-			
-			echo "备份：fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz"
-			cp ${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz ${HISTORY_DIR}/fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz
-			if [ -f "${HISTORY_DIR}/md5sum.txt" ];then
-				sed -i "/fancyss_${platform}_${pkgtype}_${backup_version}/d" "${HISTORY_DIR}/md5sum.txt"
-			fi
-			echo ${backup_tar_md5} fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz >> ${HISTORY_DIR}/md5sum.txt
+		cd ${CURR_PATH}
+		HISTORY_DIR="${CURR_PATH}/../fancyss_history_package/fancyss_${platform}"
+		mkdir -p ${HISTORY_DIR}
+		# backup latested package after pack
+		local backup_version=${VERSION}
+		local backup_tar_md5=${md5value}
+		
+		echo "备份：fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz"
+		cp ${CURR_PATH}/packages/fancyss_${platform}_${pkgtype}.tar.gz ${HISTORY_DIR}/fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz
+		if [ -f "${HISTORY_DIR}/md5sum.txt" ];then
+			sed -i "/fancyss_${platform}_${pkgtype}_${backup_version}/d" "${HISTORY_DIR}/md5sum.txt"
 		fi
+		echo ${backup_tar_md5} fancyss_${platform}_${pkgtype}_${backup_version}.tar.gz >> ${HISTORY_DIR}/md5sum.txt
 	fi
 }
 
@@ -352,41 +323,28 @@ finish(){
 }
 
 pack(){
-	gen_folder $1 $2 $3
-	build_pkg "$1" "$2" "$3" || exit 1
-	if [ "$3" == "release" ];then
-		do_backup  $1 $2 $3
-	fi
+	gen_folder "$1" "$2"
+	build_pkg "$1" "$2" || exit 1
+	do_backup "$1" "$2"
 	rm -rf "${CURR_PATH}/shadowsocks/"
 }
 
 make(){
 	papare
-	# --- for release ---
-	pack hnd full release
-	pack hnd lite release
-	pack hnd_v8 full release
-	pack hnd_v8 lite release
-	pack qca full release
-	pack qca lite release
-	pack arm full release
-	pack arm lite release
-	pack mtk full release
-	pack mtk lite release
-	pack ipq32 full release
-	pack ipq32 lite release
-	pack ipq64 full release
-	pack ipq64 lite release
-	# --- for debug (disabled by default; set BUILD_DEBUG=1 to enable) ---
-	if [ "${BUILD_DEBUG:-0}" = "1" ]; then
-		pack hnd full debug
-		pack hnd_v8 full debug
-		pack qca full debug
-		pack arm full debug
-		pack mtk full debug
-		pack ipq32 full debug
-		pack ipq64 full debug
-	fi
+	pack hnd full
+	pack hnd lite
+	pack hnd_v8 full
+	pack hnd_v8 lite
+	pack qca full
+	pack qca lite
+	pack arm full
+	pack arm lite
+	pack mtk full
+	pack mtk lite
+	pack ipq32 full
+	pack ipq32 lite
+	pack ipq64 full
+	pack ipq64 lite
 	finish
 }
 

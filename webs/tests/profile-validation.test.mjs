@@ -132,6 +132,61 @@ renamed.form.value.name = '新名称';
 renamed.submit();
 assert.equal(events[0][1].members[0].ipv6_mode, 'skip');
 assert.equal(events[0][1].members[0].mac_hint, hint);
+
+// New device routing wizard: requires >=1 selected client device before advancing, does not author Xray rules inline, and optionally protects global ingress with chnlist direct.
+{
+  const createEvents = [];
+  const createProps = {
+    open: true,
+    mode: 'create',
+    mainMode: 7,
+    editCard: null,
+    nodes: [{ id: '1', name: 'HK', identity: 'hk1', type: 3, typeName: 'VLESS', cfgErr: '', shuntSupported: true }],
+    currentNode: { id: '1', name: 'HK', identity: 'hk1', type: 3, typeName: 'VLESS', cfgErr: '', shuntSupported: true },
+    lanDevices: [],
+    tailscalePeers: [],
+    devices: [],
+    presets: [
+      { id: 'ai', name: 'AI', policy: 'proxy', site: ['ai'], ip: [] },
+      { id: 'chnlist', name: '国内常见', policy: 'direct', site: ['cn'], ip: ['cn', 'private'] },
+    ],
+    presetMeta: { items: { ai: { label: 'AI', policy: 'proxy' }, chnlist: { label: '国内常见', policy: 'direct' } } },
+  };
+  const wiz = component(
+    'DeviceEditorModal',
+    createProps,
+    'form,step,canProceedFromStep1,autoAddCnDirectOnGlobal,chooseIngress,goStep,submit,errorMsg',
+    (...args) => createEvents.push(args)
+  );
+  assert.equal(wiz.canProceedFromStep1.value, false);
+  wiz.goStep(2);
+  assert.equal(wiz.step.value, 1);
+  assert.match(wiz.errorMsg.value, /至少选择 1 台/);
+  wiz.submit();
+  assert.equal(createEvents.length, 0);
+
+  // Adding a client device unblocks Step 2 -> Step 3 -> Create
+  wiz.form.value.members.push({ id: 'm1', label: '主力手机', enabled: true, match_mode: 'ip', ip: '192.168.3.131', mac: '', ipv6_mode: 'skip' });
+  assert.equal(wiz.canProceedFromStep1.value, true);
+  wiz.goStep(2);
+  assert.equal(wiz.step.value, 2);
+  assert.equal(wiz.form.value.name, '主力手机');
+  wiz.goStep(3);
+  assert.equal(wiz.step.value, 3);
+  wiz.submit();
+  assert.equal(createEvents.length, 1);
+  assert.equal(createEvents[0][1].rules.length, 0);
+
+  // Global ingress with default protection adds chnlist -> direct
+  wiz.goStep(2);
+  wiz.chooseIngress('all');
+  wiz.goStep(3);
+  wiz.submit();
+  assert.equal(createEvents.length, 2);
+  assert.equal(createEvents[1][1].rules.length, 1);
+  assert.equal(createEvents[1][1].rules[0].preset_id, 'chnlist');
+  assert.equal(createEvents[1][1].rules[0].target.kind, 'direct');
+}
 const tracer = component('TrafficTracer', { profiles: ipDoc, nodes: [], lanDevices: [], tailscalePeers: [] }, 'deviceChoices');
 assert.equal(tracer.deviceChoices.value[0].mac, '');
 

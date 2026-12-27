@@ -208,7 +208,7 @@ def check_size_manifest(manifest_bytes, regular_files, size_mod):
 
 def check_archive(path, arch, variant, version, tools, rules, size_mod, assets, binaries):
     edition = "lite" if variant == "lite" else "full"
-    suffix = "_debug" if variant == "full_debug" else ""
+    suffix = ""
     expected = dict(tools)
     seen_tools, seen_rules, names = set(), set(), set()
     regular_files, bin_hashes, asset_hashes = {}, {}, {}
@@ -290,8 +290,6 @@ def main():
     parser.add_argument("first", type=Path)
     parser.add_argument("second", type=Path)
     parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--debug", action="store_true", default=os.environ.get("BUILD_DEBUG") == "1",
-                        help="also require full_debug packages (default follows BUILD_DEBUG=1)")
     args = parser.parse_args()
     repo = args.source
     abis, tools = load_release_manifest(repo)
@@ -316,7 +314,7 @@ def main():
     hashes = {abi: tool_hashes(repo, abi, tools) for abi in set(abis.values())}
     rules = rule_hashes(repo)
     assets = runtime_assets(repo, version)
-    variants = ("full", "lite", "full_debug") if args.debug else ("full", "lite")
+    variants = ("full", "lite")
     archives, keys = set(), {"name", "version"}
     for arch, abi in abis.items():
         for variant in variants:
@@ -327,11 +325,10 @@ def main():
                 require((sha, md5) == digests(args.second / name), "archive digest differs")
                 check_archive(args.first / name, arch, variant, version, hashes[abi], rules, size_mod, assets,
                               platform_files(repo, arch, variant, manifest))
-                if variant != "full_debug":
-                    for algorithm, digest in (("sha256", sha), ("md5", md5)):
-                        key = f"{algorithm}_{arch}_{variant}"
-                        require(index.get(key) == digest, key)
-                        keys.add(key)
+                for algorithm, digest in (("sha256", sha), ("md5", md5)):
+                    key = f"{algorithm}_{arch}_{variant}"
+                    require(index.get(key) == digest, key)
+                    keys.add(key)
             except (OSError, ValueError, tarfile.TarError) as exc:
                 raise SystemExit(f"{name}: {exc}") from exc
             print(f"{sha}  {name}")

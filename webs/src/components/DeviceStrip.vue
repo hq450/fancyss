@@ -95,7 +95,6 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
           <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('edit')">编辑策略设置</button>
           <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('toggle')">{{ paused ? '恢复策略' : '暂停策略' }}</button>
           <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('duplicate')">复制为新策略</button>
-          <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); emit('export-template')">导出共享模板</button>
           <button type="button" class="fss-more-item" role="menuitem" @click="dismiss(); showInfo = !showInfo">{{ showInfo ? '隐藏' : '查看' }}匹配说明</button>
           <div class="fss-more-sep" />
           <button type="button" class="fss-more-item" role="menuitem" :disabled="filtered || index === 0" @click="move(index - 1)">上移一位</button>
@@ -153,7 +152,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
   overflow: hidden;
   min-width: 0;
 }
-.fss-strip-name { font-weight: 600; }
+.fss-strip-name { font-weight: 400; }
 .fss-strip-identity:has(.fss-strip-status:not(.is-paused)) .fss-strip-addr { flex-shrink: 1; }
 .fss-strip-addr { flex: none; width: 132px; margin-left: auto; color: var(--fss-text-3); font-size: 11.5px; }
 .fss-strip-status { flex: none; font-size: 11px; color: var(--fss-warn-text); }

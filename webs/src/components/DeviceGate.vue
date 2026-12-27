@@ -117,12 +117,14 @@ function selectIngress(value) {
 .fss-gate-label {
   grid-area: label;
   justify-self: start;
+  box-sizing: border-box;
+  height: var(--fss-mode-height, 26px);
   gap: 5px;
   font-weight: 600;
   color: var(--fss-brand-text);
-  padding: 2px 7px;
+  padding: 0 8px;
   border: 1px solid var(--fss-brand-border);
-  border-radius: 4px;
+  border-radius: var(--fss-radius-sm);
   background: var(--fss-brand-soft);
   white-space: nowrap;
 }
@@ -145,7 +147,12 @@ function selectIngress(value) {
 .fss-gate-checks input { margin: 0; }
 .fss-gate-checks.is-disabled, .fss-gate-ports:disabled { opacity: .55; }
 .fss-gate-checks.is-disabled label, .fss-gate-ports:disabled { cursor: not-allowed; }
-.fss-gate-edit { grid-area: edit; margin-left: auto; }
+.fss-gate-edit {
+  grid-area: edit;
+  margin-left: auto;
+  height: var(--fss-mode-height, 26px);
+  box-sizing: border-box;
+}
 .fss-custom-row .fss-input { flex: 1 1 150px; max-width: 320px; }
 .fss-gate-hint { color: var(--fss-text-2); font-size: inherit; }
 .fss-inline-err {
@@ -158,7 +165,7 @@ function selectIngress(value) {
 }
 @container device-gate (max-width: 709px) {
   .fss-gate-row { gap: 4px; }
-  .fss-gate-label { padding: 2px 4px; }
+  .fss-gate-label { padding: 0 6px; }
   .fss-gate-dot { display: none; }
   .fss-gate-row .fss-gate-edit { padding: 0 5px; }
   .fss-gate-checks { gap: 5px; }

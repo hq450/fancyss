@@ -77,7 +77,7 @@
 var PKG_NAME="fancyss"
 var PKG_ARCH="unknown"
 var PKG_TYPE="full"
-var PKG_EXTA="_debug"
+var PKG_EXTA=""
 var pkg_name = PKG_NAME + "_" + PKG_ARCH + "_" + PKG_TYPE + PKG_EXTA;
 var ODMPID = '<% nvram_get("odmpid"); %>';
 var PRODUCTID = '<% nvram_get("productid"); %>';

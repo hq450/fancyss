@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue';
 import {
   MODE_LABELS,
+  buildGroupedNodeOptions,
   exportPolicyTemplate,
   fixedNodeProblem,
   getGroupStrategyInfo,
@@ -19,6 +20,7 @@ const props = defineProps({
   mode: { type: String, default: 'export' }, // 'export' | 'import'
   card: { type: Object, default: null },
   nodes: { type: Array, default: () => [] },
+  nodeSections: { type: Array, default: () => [] },
   nodeGroups: { type: Array, default: () => [] },
   mainTarget: { type: Object, default: null },
   currentNode: { type: Object, default: null },
@@ -45,13 +47,12 @@ const importStep = ref(1);
 const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   fallbackWidth: 620,
   matchViewportWidth: false,
-  verticalAnchor: 'top',
-  topOffset: 20,
-  maxTopRatio: 0.10,
+  verticalAnchor: 'center',
   maxHeightRatio: 0.88,
   fixedHeight: 580,
   watchSources: () => `${props.mode}:${importStep.value}`,
 });
+const groupedNodeOptions = computed(() => buildGroupedNodeOptions(props.nodes, props.nodeSections));
 const rawInput = ref('');
 const parseError = ref('');
 const parsedTemplate = ref(null);
@@ -219,7 +220,15 @@ function confirmImport() {
 
           <div class="fss-form-row">
             <label class="fss-form-label">策略名称</label>
-            <input v-model="importName" class="fss-input fss-flex-1" placeholder="为导入的策略命名" />
+            <input
+              v-model="importName"
+              class="fss-input fss-flex-1"
+              placeholder="为导入的策略命名"
+              autocomplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
+            />
           </div>
 
           <div v-if="parsedTemplate.slots.length" class="fss-slot-map">
@@ -238,14 +247,13 @@ function confirmImport() {
                     v-for="g in nodeGroups"
                     :key="g.id"
                     :value="`group:${g.id}`"
-                    :disabled="g.enabled === false"
                   >
                     ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
                   </option>
                 </optgroup>
-                <optgroup label="指定代理节点">
+                <optgroup v-for="grp in groupedNodeOptions" :key="grp.key" :label="grp.label">
                   <option
-                    v-for="n in nodes"
+                    v-for="n in grp.nodes"
                     :key="n.id"
                     :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
                     :disabled="Boolean(fixedNodeProblem(n))"
@@ -300,7 +308,8 @@ function confirmImport() {
   inset: 0;
   z-index: 9999;
   background: var(--fss-mask);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
 }
 .fss-modal {
   position: fixed;

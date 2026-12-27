@@ -1696,7 +1696,8 @@ export function createMockBridge(options = {}) {
           if (action === 'remove' && arg) mockCacheEntries = mockCacheEntries.filter((x) => x.domain !== arg);
           return { ok: true, result: 'ok:reloaded', message: '缓存操作已完成（预览模拟）' };
         },
-        getWblistSnapshot: () => snapshot({ enabled: mockEnabled, ...mockWblistState }),
+        getWblistSnapshot: () => snapshot({ enabled: mockEnabled, proxyNewb: true, ...mockWblistState }),
+        openWblistTab: () => true,
         applyWblist: async (payload) => {
           mockWblistState = snapshot(payload);
           await delay(220);

@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue';
+import FssIcon from './FssIcon.vue';
 import { useModalA11y } from '../shunt/useModalA11y.js';
 import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
@@ -65,7 +66,9 @@ const tabs = [
             <div class="fss-guide-sub">每张 Xray 精细分流卡片均在「入口闸门」独立决定哪些流量从内核导入 Xray</div>
           </div>
         </div>
-        <button type="button" class="fss-icon-btn" aria-label="关闭" @click="emit('close')">×</button>
+        <button type="button" class="fss-icon-btn" aria-label="关闭" @click="emit('close')">
+          <FssIcon name="x" size="sm" />
+        </button>
       </div>
 
       <div class="fss-guide-tabs" role="tablist">
@@ -98,7 +101,7 @@ const tabs = [
               <span class="fss-pipe-node is-xray">③ Xray 规则树与出站</span>
             </div>
             <p class="fss-guide-p">
-              卡片内按上下两区解耦展示：<strong>01 内核筛选</strong>按真实 iptables 顺序先放行 <code class="fss-code">ignlist</code> 与 <code class="fss-code">white_list</code>（走 <code class="fss-code">内核直连</code>），再由 <code class="fss-code">black_list</code> 强制拉入代理集合（压过 <code class="fss-code">chnroute</code>）；进入代理前的海外 UDP 443 可在 filter 表 <code class="fss-code">REJECT</code>（促使回退 TCP）。<strong>02 Xray 选出口</strong>按本卡规则自上而下依次匹配；未命中用户规则的全局黑名单流量走主节点，其余走卡片兜底。
+              卡片内按上下两区解耦展示：<strong>01 内核分流</strong>按真实 iptables 顺序先放行 <code class="fss-code">ignlist</code> 与 <code class="fss-code">white_list</code>（走 <code class="fss-code">内核直连</code>），再由 <code class="fss-code">black_list</code> 强制拉入代理集合（压过 <code class="fss-code">chnroute</code>）；进入代理前的海外 UDP 443 可在 filter 表 <code class="fss-code">REJECT</code>（促使回退 TCP）。<strong>02 Xray 分流</strong>按本卡规则自上而下依次匹配；自定义白名单优先直连，未命中用户规则的全局黑名单走主节点，其余走卡片兜底。
             </p>
             <p class="fss-guide-p">
               <strong>IPv4 + IPv6 双栈</strong>　启用全局 IPv6 代理后，设备通过 MAC 匹配 IPv6，和 IPv4 共用分流规则与兜底出站。只填写 IPv4 地址或网段的规则仅匹配 IPv4，IPv6 会继续匹配后续规则。设备匹配方式不改变 DNS 返回的 A 或 AAAA 记录。
@@ -183,7 +186,7 @@ const tabs = [
           </div>
 
           <div class="fss-detail-sec">
-            <h4>🔧 技术实现链路（修订版方案 D：双集合 + 尾部隐式直连）</h4>
+            <h4>🔧 技术实现链路（双集合精准引流 + 尾部隐式直连）</h4>
             <ul class="fss-detail-list">
               <li><strong>静态集合 <code class="fss-code">shunt_od_static</code></strong>：规则中的静态 IP/CIDR 与 GeoIP 在应用时通过 <code class="fss-code">ipset -R</code> 预装，避免与 DNS 动态回填冲突。</li>
               <li><strong>动态集合 <code class="fss-code">shunt_od_dyn / shunt_od_dyn6</code></strong>：域名规则经 ChinaDNS-NG 独立组（<code class="fss-code">group ondemand</code> + <code class="fss-code">group-upstream=${FDNS_LINE}</code>）或 SmartDNS（<code class="fss-code">domain-set:shunt_od</code>）防污染解析后实时写入。</li>
@@ -242,7 +245,8 @@ const tabs = [
   inset: 0;
   z-index: 10010;
   background: var(--fss-mask);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
 }
 
 .fss-guide-modal {

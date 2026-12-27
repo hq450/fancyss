@@ -48,6 +48,7 @@ const props = defineProps({
   focusCardTick: { type: Number, default: 0 },
   highlightedRuleId: { type: String, default: '' },
   highlightedCard: { type: Boolean, default: false },
+  wblistCounts: { type: Object, default: null },
 });
 
 const emit = defineEmits([
@@ -78,6 +79,7 @@ const emit = defineEmits([
   'move-device',
   'pause-conflict-card',
   'open-node-editor',
+  'inspect-wblist',
 ]);
 
 const noRules = Object.freeze([]);
@@ -310,7 +312,6 @@ function updateGate(patch) {
             <span class="fss-member-cnt">{{ cardMembers.filter(m => m.enabled !== false).length }}/{{ cardMembers.length }}</span>
           </span>
           <div class="fss-member-ops">
-            <button type="button" class="fss-btn fss-btn--xs" @click="emit('export-template', card)">导出模板</button>
             <button type="button" class="fss-btn fss-btn--xs fss-btn--primary" @click="emit('manage-members', card)">+ 添加/管理设备</button>
           </div>
         </div>
@@ -399,6 +400,7 @@ function updateGate(patch) {
         :inbound-tag="isRemaining ? 'tproxy-in' : `in_${card.id}`"
         :gate-el="gateRef?.gateLabel"
         :highlighted-rule-id="highlightedCard ? highlightedRuleId : ''"
+        :wblist-counts="wblistCounts"
         @add-rule="emit('add-rule')"
         @edit-rule="emit('edit-rule', $event)"
         @duplicate-rule="emit('duplicate-rule', $event)"
@@ -409,6 +411,7 @@ function updateGate(patch) {
         @move-outbound="emit('move-outbound', $event)"
         @replace-outbound="emit('replace-outbound', $event)"
         @open-node-editor="emit('open-node-editor', $event)"
+        @inspect-wblist="emit('inspect-wblist', $event)"
       />
     </div>
   </div>
@@ -437,6 +440,7 @@ function updateGate(patch) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  margin-left: 46px;
   padding: 7px 9px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border);
@@ -567,6 +571,7 @@ function updateGate(patch) {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  margin-left: 46px;
   padding: 7px 10px;
   border-radius: var(--fss-radius-sm);
   border: 1px solid var(--fss-border);
@@ -603,5 +608,7 @@ function updateGate(patch) {
 
 @container fss-root (max-width: 519px) {
   .fss-device-card-body { padding: 8px 7px 9px; }
+  .fss-member-bar,
+  .fss-health-banner { margin-left: 0; }
 }
 </style>

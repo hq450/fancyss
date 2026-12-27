@@ -72,7 +72,11 @@ clean_status_log() {
 	local target="$1"
 	[ -f "$target" ] || return 0
 	[ "$(wc -l < "$target" 2>/dev/null | tr -d ' ')" -le "$LOG_MAX" ] && return 0
-	tail -n 500 "$target" > "${target}.tmp.$$" 2>/dev/null && mv -f "${target}.tmp.$$" "$target"
+	if tail -n 500 "$target" > "${target}.tmp.$$" 2>/dev/null; then
+		mv -f "${target}.tmp.$$" "$target" || rm -f "${target}.tmp.$$"
+	else
+		rm -f "${target}.tmp.$$"
+	fi
 }
 
 LOGM() {
@@ -339,11 +343,11 @@ main(){
 		LOG_MAX=${ss_failover_s5}
 		[ -z "${LOG_MAX}" ] && LOG_MAX=2000
 		
-		# clean clog incase of log grow too big
-		if [ -f "/tmp/upload/ssf_status.txt" ];then
-			clean_status_log "$LOGFILE_F"
-			clean_status_log "$LOGFILE_C"
-		fi
+		# clean log and stream files in case they grow too big in tmpfs
+		clean_status_log "$LOGFILE_F"
+		clean_status_log "$LOGFILE_C"
+		clean_status_log "$LOGSTREAM_F"
+		clean_status_log "$LOGSTREAM_C"
 		
 		# exit loop when fancyss not enabled
 		[ "$(dbus get ss_basic_enable)" != "1" ] && exit

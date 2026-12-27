@@ -1237,7 +1237,7 @@ host_ensure_ws() {
 			3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 || :
 	else
 		(trap '' HUP; exec /koolshare/bin/websocketd --port=803 /koolshare/ss/websocket) \
-			3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/tmp/upload/websocketd.log 2>&1 &
+			3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
 		echo $! >/var/run/fancyss-websocketd.pid 2>/dev/null || :
 	fi
 }
@@ -1524,6 +1524,23 @@ host_refresh_node_direct_dns() (
 	rm -f "$retry_file" >/dev/null 2>&1 || :
 )
 
+host_ensure_schema2() {
+	[ "$(dbus get fss_data_schema 2>/dev/null)" = "2" ] && return 0
+	(
+		[ -r /koolshare/scripts/ss_node_common.sh ] || exit 1
+		. /koolshare/scripts/ss_node_common.sh || exit 1
+		fss_auto_migrate_if_needed 1 echo_date
+		case "$?" in
+		0) ;;
+		2) fss_mark_native_schema2_storage >/dev/null 2>&1 || dbus set fss_data_schema=2 ;;
+		*) exit 1 ;;
+		esac
+		[ "$(dbus get fss_data_schema 2>/dev/null)" = "2" ]
+	) && return 0
+	echo_date "❌ 节点存储尚未升级至 schema 2（fss_data_schema!=2），且自动修复失败，请覆盖安装最新 fancyss 后重试。"
+	return 1
+}
+
 # Recovery is callable directly at boot, without any browser, PID file
 # from the prior boot or mutable request from an editor.
 host_service() (
@@ -1595,6 +1612,7 @@ host_service() (
 		cleanup_host=$txn_work
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_banner start
+		host_ensure_schema2 || { host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; exit 1; }
 		host_prepare_system || { echo_date "【科学上网】启动前准备检测未通过，已终止启动。"; exit 1; }
 		host_first_start || { host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
 		host_sync_dnsmasq start
@@ -1657,6 +1675,7 @@ host_service() (
 		exit 0
 	fi
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+	host_ensure_schema2 || exit 1
 	txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
 	cd "$txn_work" || exit 1
 	cleanup_host=$txn_work

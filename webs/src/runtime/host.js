@@ -315,8 +315,13 @@ function syncGlobalsToWindow() {
   w.ws_probe_pending = ws_probe_pending;
 }
 
+function has_legacy_schema1_nodes() {
+  return Object.keys(db_ss).some((k) => /^ssconf_basic_name_\d+$/.test(k));
+}
+
 function get_node_storage_schema() {
-  return db_fss.fss_data_schema == '2' ? 2 : 1;
+  if (db_fss.fss_data_schema == '2') return 2;
+  return has_legacy_schema1_nodes() ? 1 : 2;
 }
 
 function get_compare_store() {
@@ -4451,6 +4456,34 @@ function getNodesHostSnapshot() {
   });
   let subCount = 0;
   subscribeProfilesState.forEach((p) => { if (p && p.enabled !== false && p.url) subCount++; });
+  const countWblistLines = (b64) => {
+    if (!b64) return 0;
+    try {
+      const txt = Base64.decode(b64) || '';
+      const seen = new Set();
+      for (const rawLine of txt.split(/\r?\n/)) {
+        const clean = rawLine.replace(/#.*$/, '').trim();
+        if (clean) seen.add(clean);
+      }
+      return seen.size;
+    } catch {
+      return 0;
+    }
+  };
+  const whiteDomains = countWblistLines(db_ss.ss_wan_white_domain);
+  const whiteIps = countWblistLines(db_ss.ss_wan_white_ip);
+  const blackDomains = countWblistLines(db_ss.ss_wan_black_domain);
+  const blackIps = countWblistLines(db_ss.ss_wan_black_ip);
+  const proxyNewb = db_ss.ss_basic_proxy_newb === '1';
+  const wblistCounts = {
+    whiteDomains,
+    whiteIps,
+    whiteTotal: whiteDomains + whiteIps,
+    blackDomains,
+    blackIps,
+    proxyNewb,
+    blackTotal: blackDomains + blackIps + (proxyNewb ? 1 : 0),
+  };
   return {
     enabled: shellState.enabled,
     runningId: String(get_saved_current_node_id() || ''),
@@ -4458,6 +4491,7 @@ function getNodesHostSnapshot() {
     latencyEnabled: is_latency_feature_enabled(),
     allNeedEnableForTest: all_testable_nodes_need_enable(),
     needEnableCount: totalNeedEnableCount,
+    wblistCounts,
     webtest: {
       batchRunning: !!batch_test_running,
       batchStopPending: !!batch_stop_pending,
@@ -4717,6 +4751,9 @@ function saveNodeFromVue(payload) {
       }
 
       if (get_node_storage_schema() === 2) {
+        if (db_fss.fss_data_schema != '2') {
+          ns.fss_data_schema = '2';
+        }
         if (!isEdit) {
           const order = get_fss_node_ids();
           order.push(targetId);
@@ -4751,6 +4788,7 @@ function saveNodeFromVue(payload) {
         if (nodeLatencyStateMap[targetId] === 'config_err') delete nodeLatencyStateMap[targetId];
       }
       if (get_node_storage_schema() === 2 && filteredNs[`fss_node_${targetId}`]) {
+        if (filteredNs.fss_data_schema) db_fss.fss_data_schema = filteredNs.fss_data_schema;
         db_fss[`fss_node_${targetId}`] = filteredNs[`fss_node_${targetId}`];
         if (filteredNs.fss_node_order) db_fss.fss_node_order = filteredNs.fss_node_order;
         if (filteredNs.fss_node_next_id) db_fss.fss_node_next_id = filteredNs.fss_node_next_id;
@@ -5076,7 +5114,11 @@ function buildPagesHostBridge() {
         whiteDomain: db_ss.ss_wan_white_domain ? Base64.decode(db_ss.ss_wan_white_domain) : '',
         blackIp: db_ss.ss_wan_black_ip ? Base64.decode(db_ss.ss_wan_black_ip) : '',
         blackDomain: db_ss.ss_wan_black_domain ? Base64.decode(db_ss.ss_wan_black_domain) : '',
+        proxyNewb: db_ss.ss_basic_proxy_newb === '1',
       };
+    },
+    openWblistTab() {
+      return switchTab(4);
     },
     applyWblist(payload) {
       return new Promise((resolve) => {

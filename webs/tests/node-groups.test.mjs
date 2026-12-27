@@ -564,7 +564,7 @@ detachB();
   assert.match(advSrc, /@save-outbound="handleSaveOutbound"/, 'AdvancedShuntApp must wire @save-outbound');
   const flowSrc = readFileSync(new URL('../src/components/FlowBoard.vue', import.meta.url), 'utf8');
   assert.match(flowSrc, /'replace-outbound'/, 'FlowBoard must declare replace-outbound emit');
-  assert.match(flowSrc, /@click="emit\('replace-outbound', ob\)"/, 'FlowBoard outbound card must emit replace-outbound on click');
+  assert.match(flowSrc, /@click="(?:!ob\.systemOnly && )?emit\('replace-outbound', ob\)"/, 'FlowBoard outbound card must emit replace-outbound on click');
   const ruleModalSrc = readFileSync(new URL('../src/components/RuleEditorModal.vue', import.meta.url), 'utf8');
   assert.match(ruleModalSrc, /'save-outbound'/, 'RuleEditorModal must declare save-outbound emit');
   assert.match(ruleModalSrc, /mode === 'outbound'/, 'RuleEditorModal must support outbound batch replacement mode');

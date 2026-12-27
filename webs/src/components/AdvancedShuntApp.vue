@@ -7,6 +7,7 @@ import DeviceEditorModal from './DeviceEditorModal.vue';
 import TemplateModal from './TemplateModal.vue';
 import TrafficTracer from './TrafficTracer.vue';
 import IngressGuideModal from './IngressGuideModal.vue';
+import WblistInspectModal from './WblistInspectModal.vue';
 import {
   MODE_LABELS,
   cardDisplayName,
@@ -103,10 +104,17 @@ const {
   discardDraft,
   checkApplyStatus,
   downloadDiagnosticJson,
+  nodesHostSnapshot,
   openHintModal,
 } = store;
 
 provide('fssOpenHint', openHintModal);
+
+const nodeSections = computed(() => nodesHostSnapshot.value?.sections || []);
+const wblistCounts = computed(() => nodesHostSnapshot.value?.wblistCounts || null);
+const showActionableStatusChip = computed(() =>
+  Boolean(headerStatusChip.value && headerStatusChip.value.tone !== 'direct')
+);
 
 const libraryOpen = ref(false);
 function openLibrary() {
@@ -143,6 +151,23 @@ const locateHighlight = ref(null);
 const deviceModal = ref({ open: false, mode: 'create', copy: false, card: null });
 const templateModal = ref({ open: false, mode: 'export', card: null });
 const guideModal = ref({ open: false, tab: 'overview' });
+const wblistModal = ref({ open: false, kind: 'black', snapshot: null });
+function openWblistInspect(kind) {
+  const snap = props.bridge?.pagesHost?.getWblistSnapshot?.() || null;
+  wblistModal.value = {
+    open: true,
+    kind: kind === 'white' ? 'white' : 'black',
+    snapshot: snap,
+  };
+}
+function jumpToWblistTab() {
+  wblistModal.value.open = false;
+  if (typeof props.bridge?.pagesHost?.openWblistTab === 'function') {
+    props.bridge.pagesHost.openWblistTab();
+  } else if (typeof window !== 'undefined' && typeof window.fssSwitchTab === 'function') {
+    window.fssSwitchTab(4);
+  }
+}
 const globalConfirmModal = ref({
   open: false,
   cardKey: '',
@@ -498,7 +523,7 @@ async function openEditDefault(cardKey) {
   };
 }
 async function openReplaceOutbound(cardKey, ob) {
-  if (!ob) return;
+  if (!ob || ob.systemOnly) return;
   if (!catalogReady.value) await ensureCatalogReady();
   const box = getXrayContainer(cardKey);
   if (!box) return;
@@ -513,6 +538,7 @@ async function openReplaceOutbound(cardKey, ob) {
   if (!isOnDemand && resolveOutboundKey(box.defaultTarget, displayNodes.value, displayCurrentNode.value, nodeGroups.value) === ob.key) {
     affectedLabels.push('兜底出站（剩余流量）');
   }
+  if (!affectedLabels.length) return;
   ruleModal.value = {
     open: true,
     mode: 'outbound',
@@ -719,41 +745,27 @@ function handleAckGlobal(cardKey) {
 
 <template>
   <div class="fss-adv-shunt" :data-fss-skin="skin">
-    <!-- Clean, High-Signal Desktop & Mobile Topbar -->
+    <!-- Minimal, High-Signal Topbar -->
     <header class="fss-topbar">
       <div class="fss-topbar-left">
-        <div class="fss-topbar-title">
-          <h2 class="fss-title-text">高级分流</h2>
-          <span v-if="!isReadOnlyBlocked || Number.isFinite(mainMode)" class="fss-badge" :class="isShuntMode ? 'fss-badge--proxy' : 'fss-badge--kernel'">
-            {{ MODE_LABELS[mainMode] || (Number.isFinite(mainMode) ? `模式 ${mainMode}` : '未知模式') }}
-          </span>
-          <span class="fss-status-pill" :class="`is-${headerStatusChip.tone}`">
+        <div class="fss-topbar-meta">
+          <span v-if="showActionableStatusChip" class="fss-status-pill" :class="`is-${headerStatusChip.tone}`">
             <span class="fss-status-dot" />
             <span>{{ headerStatusChip.text }}</span>
           </span>
-        </div>
-
-        <div v-if="usesXray && !isReadOnlyBlocked" class="fss-topbar-meta">
-          <span
-            v-if="activeMainDisplay"
-            class="fss-meta-stat fss-meta-main"
-            :class="{ 'is-virtual': activeMainDisplay.isVirtual, 'is-empty': activeMainDisplay.isEmpty }"
-            :title="activeMainDisplay.isEmpty ? '当前未选定主节点，请前往「帐号设置」或「节点管理」选择' : (activeMainDisplay.isVirtual ? `当前主节点（虚拟节点）：${activeMainDisplay.label}` : `当前主节点：${activeMainDisplay.label}`)"
-          >
-            {{ activeMainDisplay.isEmpty ? '主节点待选' : (activeMainDisplay.isVirtual ? `主节点：⚡ ${activeMainDisplay.label}` : `主节点：${activeMainDisplay.label}`) }}
+          <template v-if="usesXray && !isReadOnlyBlocked">
+            <span v-if="statsNorm.ready && Number.isFinite(statsNorm.summary.total_traffic)" class="fss-meta-stat fss-mono" title="按实际代理出站归总，共享节点只计一次，不含直连、拒绝和管理流量">
+              流量总计 {{ formatBytes(statsNorm.summary.total_traffic) }}
+            </span>
+            <span v-else class="fss-meta-stat">{{ ({paused:'统计已暂停',stale:'统计已过期',disabled:'服务已停用',error:'统计读取失败'})[statsNorm.status] || '等待流量数据' }}</span>
+            <span v-if="statsNorm.summary.memory_text" class="fss-meta-stat fss-mono">
+              Xray 内存 {{ statsNorm.summary.memory_text }}
+            </span>
+            <span v-if="ipv6Requested" class="fss-meta-stat">{{ ipv6Label }}</span>
+          </template>
+          <span v-else-if="!usesXray && !isReadOnlyBlocked" class="fss-nonshunt-tip">
+            当前为主模式纯内核直控，可为任意设备单独切换为「Xray 分流」启用精细规则
           </span>
-          <span v-if="statsNorm.ready && Number.isFinite(statsNorm.summary.total_traffic)" class="fss-meta-stat fss-mono" title="按实际代理出站归总，共享节点只计一次，不含直连、拒绝和管理流量">
-            节点总计 {{ formatBytes(statsNorm.summary.total_traffic) }}
-          </span>
-          <span v-else class="fss-meta-stat">{{ ({paused:'统计已暂停',stale:'统计已过期',disabled:'服务已停用',error:'统计读取失败'})[statsNorm.status] || '等待节点流量数据' }}</span>
-          <span v-if="statsNorm.summary.uptime_text" class="fss-meta-stat">运行 {{ statsNorm.summary.uptime_text }}</span>
-          <span v-if="statsNorm.summary.memory_text" class="fss-meta-stat fss-mono">
-            Xray 内存 {{ statsNorm.summary.memory_text }}
-          </span>
-          <span v-if="ipv6Requested" class="fss-meta-stat">{{ ipv6Label }}</span>
-        </div>
-        <div v-else-if="!usesXray && !isReadOnlyBlocked" class="fss-nonshunt-tip">
-          当前主模式为 <strong>{{ MODE_LABELS[mainMode] || `模式 ${mainMode}` }}</strong>（纯内核直控），可为任意设备单独切换为「Xray 分流」启用精细规则。
         </div>
       </div>
 
@@ -762,14 +774,8 @@ function handleAckGlobal(cardKey) {
         <button type="button" class="fss-btn fss-btn--sm" @click="openIngressGuide('overview')">
           引流说明
         </button>
-        <button type="button" class="fss-btn fss-btn--sm" :class="{ 'is-active-btn': showTracer }" @click="toggleTracer">
-          {{ showTracer ? '收起试算' : '试算路径' }}
-        </button>
-        <button type="button" class="fss-btn fss-btn--sm" @click="openImportTemplate()">
-          导入模板
-        </button>
         <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="openAddDevice()">
-          + 新建分流策略
+          + 新建设备分流
         </button>
       </div>
     </header>
@@ -833,7 +839,7 @@ function handleAckGlobal(cardKey) {
         <div class="fss-section-head">
           <div class="fss-section-title">
             <span class="fss-sec-dot" />
-            <span>分流策略</span>
+            <span>设备分流</span>
             <span class="fss-badge fss-badge--muted">{{ profiles.devices.length }} 组</span>
           </div>
           <div class="fss-section-right">
@@ -865,6 +871,7 @@ function handleAckGlobal(cardKey) {
             :expanded="expandedCardId === item.card.id"
             :highlighted-card="activeHighlight?.cardId === item.card.id"
             :highlighted-rule-id="activeHighlight?.cardId === item.card.id ? (activeHighlight?.ruleId || '') : ''"
+            :wblist-counts="wblistCounts"
             @toggle-expand="toggleExpandCard"
             @add-rule="openAddRule(item.key)"
             @edit-rule="openEditRule(item.key, $event)"
@@ -892,6 +899,7 @@ function handleAckGlobal(cardKey) {
             @move-device="moveDevice"
             @pause-conflict-card="pauseConflictCard"
             @open-node-editor="bridge?.openNodeEditor?.($event)"
+            @inspect-wblist="openWblistInspect"
           />
         </div>
       </section>
@@ -996,6 +1004,7 @@ function handleAckGlobal(cardKey) {
           :tailscale-peers-loading="tailscalePeersLoading"
           :devices="profiles.devices"
           :nodes="displayNodes"
+          :node-sections="nodeSections"
           :node-groups="nodeGroups"
           :main-target="mainTarget"
           :current-node="displayCurrentNode"
@@ -1013,6 +1022,7 @@ function handleAckGlobal(cardKey) {
           :mode="templateModal.mode"
           :card="templateModal.card"
           :nodes="displayNodes"
+          :node-sections="nodeSections"
           :node-groups="nodeGroups"
           :main-target="mainTarget"
           :current-node="displayCurrentNode"
@@ -1039,6 +1049,7 @@ function handleAckGlobal(cardKey) {
           :inbound-tag="ruleModal.inboundTag"
           :card-gate="ruleModal.cardGate"
           :nodes="displayNodes"
+          :node-sections="nodeSections"
           :node-groups="nodeGroups"
           :main-target="mainTarget"
           :current-node="displayCurrentNode"
@@ -1054,6 +1065,15 @@ function handleAckGlobal(cardKey) {
           :open="guideModal.open"
           :initial-tab="guideModal.tab"
           @close="guideModal.open = false"
+        />
+
+        <WblistInspectModal
+          :open="wblistModal.open"
+          :kind="wblistModal.kind"
+          :snapshot="wblistModal.snapshot"
+          :can-jump="Boolean(bridge?.pagesHost?.openWblistTab)"
+          @close="wblistModal.open = false"
+          @jump-edit="jumpToWblistTab"
         />
 
         <!-- Standalone Apply Feedback Overlay (used only when host bridge.ui is absent) -->

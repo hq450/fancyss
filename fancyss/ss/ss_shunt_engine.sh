@@ -848,6 +848,8 @@ host_smartdns() (
 		echo "bind 0.0.0.0:1053"
 		echo "bind-tcp 0.0.0.0:1053"
 		echo "log-file $PWD/smart.log"
+		echo 'log-size 64k'
+		echo 'log-num 1'
 		echo 'log-level error'
 		[ -s "$PWD/fss_hosts" ] && echo "hosts-file $PWD/fss_hosts"
 		[ "$smrt_mode" = 3 ] && [ -s "$PWD/whitelist_ip.txt" ] && echo "conf-file $PWD/whitelist_ip.txt"
@@ -1027,6 +1029,8 @@ host_chinadns() {
 							if [ "$sc_has" = 0 ]; then
 								{
 									echo "bind 127.0.0.1:${sc_port}"
+									echo "log-file /dev/null"
+									echo "log-level error"
 									echo "cache-size 256"
 									echo "prefetch-domain no"
 									echo "speed-check-mode none"
@@ -1313,8 +1317,27 @@ listeners() {
 	done
 }
 
+host_xray_gomemlimit() {
+	local mem_kb=""
+	if [ -n "${FSS_XRAY_GOMEMLIMIT+x}" ]; then
+		printf '%s' "${FSS_XRAY_GOMEMLIMIT}"
+		return 0
+	fi
+	mem_kb=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null)
+	case "$mem_kb" in
+	''|*[!0-9]*) return 0 ;;
+	esac
+	if [ "$mem_kb" -le 300000 ]; then
+		printf '%s' "48MiB"
+	elif [ "$mem_kb" -le 600000 ]; then
+		printf '%s' "64MiB"
+	elif [ "$mem_kb" -le 1150000 ]; then
+		printf '%s' "128MiB"
+	fi
+}
+
 launch() (
-	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid ipt_pid="" fam_list=""
+	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid ipt_pid="" fam_list="" xmem=""
 	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=6000 core_lbl=""
 	cd "$slot" || exit 1
 	while read -r port proto af; do
@@ -1371,11 +1394,17 @@ launch() (
 			exit 1
 		fi
 	else
-		worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
-			host_dns_start || exit 1
+		xmem=$(host_xray_gomemlimit)
+		if [ -n "$xmem" ]; then
+			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "GOMEMLIMIT=$xmem" "$bins/xray" run -c "$PWD/xray.json" &&
+				host_dns_start || exit 1
+		else
+			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
+				host_dns_start || exit 1
+		fi
 		read -r pid ticks <core.worker
 		read -r dns_pid _ <dns.worker
-		eng_log "开启Xray主进程（PID ${pid}）与${dns_name}进程（PID ${dns_pid}）..."
+		eng_log "开启Xray主进程（PID ${pid}${xmem:+，GOMEMLIMIT ${xmem}}）与${dns_name}进程（PID ${dns_pid}）..."
 		# Give exec a chance to replace the spawning shell before checking inode.
 		if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 10000 >/dev/null && listeners; }; then
 			if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
@@ -1837,7 +1866,7 @@ dns-reload)
 	exit $? ;;
 stop)
 	cleanup_slot a && cleanup_slot b && fss_shunt_helpers helpers-clear cold &&
-		rm -f active active.next request.json && exit 0
+		rm -f active active.next request.json /tmp/smartdns_audit.txt /tmp/smartdns_audit.txt.* && exit 0
 	exit 1 ;;
 check|verify|replace)
 	[ -d "/sys/class/net/$iface/bridge" ] && regular "$source_file" || exit 1
