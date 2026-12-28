@@ -94,7 +94,15 @@ binaries/xray/patch/
   - `proxy/dokodemo/dokodemo.go`：在 `PacketWriter` 中保存会话 `outbound` 引用，仅当 `ob.OriginalTarget` 为 IP 且 `ob.Target` 为域名时忽略远端改写的 `b.UDP`、固定经 `w.conn` 回写；普通未被嗅探改写的 Full-Cone UDP（如 STUN/游戏）完全保持按 `b.UDP` 回写。
   - `proxy/dokodemo/dokodemo_fancyss_test.go`（新增）：同时覆盖嗅探覆盖 QUIC 回包锁定与非嗅探 Full-Cone UDP 放行两条路径。
 
-### 5. 编译期能力标记（`make_latest_lite.sh`）
+### 5. `05-handler-add-outbound-json.patch` — HandlerService 热重载 JSON 出站直注与轻量标签枚举
+
+- **修改目的**：消除热重载新增/替换出站时拉起 6 MB UPX `xray api ado` 子进程的高额耗时（ARM64 ~1.1s、ARMv7 ~1.7s、ARMv5 ~3.4s）与 +20 MB 内存峰值，同时避免 `ListOutbounds` 每次序列化全部节点凭据。
+- **核心改动位置**：
+  - `app/proxyman/command/add_outbound_json.go`（新增）、`app/proxyman/command/command_grpc.pb.go`：增量注册 `AddOutboundJSON`（接收 `serial.TypedMessage` 中的原始 Xray `{"outbounds":[...]}` JSON，在常驻 Xray 进程内直接解码并注册）与 `ListOutboundTags`（仅返回出站 `Tag`，不序列化凭据）。
+  - `infra/conf/serial/handler_json_init.go`（新增）：通过 `init()` 注入 `DecodeOutboundsJSON` 钩子，复用 Xray 自身 JSON/Flat 配置构建器且不引入包循环依赖。
+  - `app/proxyman/command/add_outbound_json_test.go`、`add_outbound_json_server_test.go`（新增）：覆盖批量解码、空列表/非法协议整批回拒、重复 tag 报错透传与服务描述符校验。
+
+### 6. 编译期能力标记（`make_latest_lite.sh`）
 
 除了上述源码 `.patch` 文件外，`make_latest_lite.sh` 在 `go build -ldflags` 中注入：
 

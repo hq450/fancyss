@@ -1,6 +1,10 @@
 fancyss Changelog
 
 3.7.1（20261228）
+   - perf	全面优化高级分流与节点热重载全链路耗时与 CPU/IO 开销：在定制版 Xray 核心（`v26.12.22-cb0b20e-lite`，新增 `05-handler-add-outbound-json.patch`）中新增 `AddOutboundJSON` 与 `ListOutboundTags` gRPC 接口；升级内置 `xapi-tool` 至 `v0.3.4`，引入单连接 HTTP/2（`GrpcConn`）复用并新增 `handler-add-outbound-json`、`routing-verify`、单调用 `routing-replace-rules --verify --witnesses` 与批量 `handler-remove-outbound --tags-file --verify`（自动兼容旧核心回退），将热切节点与分流规则的 gRPC 调用与进程拉起压减至极简批量交互。
+   - perf	升级内置 `node-tool` 至 `v0.1.80` 并同步瘦身：新增 `shunt-hot-prepare`、`catalog-prepare`、`finalize`、`load-pair` 等热路径聚合子命令，将原本分散在 Shell 中的几十次 `jq` / `sha256sum` / 临时文件读写合并下沉至单次 Zig 原生执行；同步去泛型膨胀并引入 Arena 内存池优化，新增能力后全 5 架构二进制体积较 `v0.1.79` 反降 `1~66 KB`（`aarch64` `506 KB`、`armv5te` `1,250 KB`）。
+   - perf	升级内置 `proc-tool` 至 `v0.1.7`（新增 `wait-all` 批量端口就绪核验，支持 `--ports-file` / `--spec` / `--start-time`）并全面精简热重载编排脚本：引入 `snapshot.key` 快速指纹比对跳过整份 JSON 重复深度对比、Tier 0/1/2 事务原地内联核验（省去冗余 `verify local` 冷拉起）、`/tmp` 空间充裕时跳过零块预占磁盘写入，大幅降低 `ssconfig.sh` 与分流脚本的 `jq` / `fork` 频次；同步修复 BusyBox `ash` 下函数前缀环境变量未传递至子脚本的问题。
+   - fix	修复 ChinaDNS-NG 启用机场专属 DoQ 旁路 `smartdns` 时执行 DNS 热重载（`dns-reload`）失败并触发回滚的问题：调整 `host_dns_reload()` 执行顺序，先停止旧 `dns.worker` 与旁路 `smartdns` 再替换运行目录 `airport/` 文件（避免提前删除 `sidecar_*.worker` 导致旧旁路进程残留占用 `127.0.0.1:7914`），并在 Tier 3 DNS 热重载与回滚路径同步清理残留 `sidecar_*.worker` 及修正 `ss_node_domains_airport_targets.tsv` 现网路径。
 
 3.7.0（20261228）
 

@@ -62,9 +62,8 @@ host_settings_sig() (
 		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
 	for group in main catalog runtime dns; do
 		sort "$dir/$group" -o "$dir/$group" || exit 1
-		digest=$(md5sum "$dir/$group") || exit 1
-		printf '%s\n' "${digest%% *}"
 	done
+	md5sum "$dir/main" "$dir/catalog" "$dir/runtime" "$dir/dns" | awk '{print $1}'
 )
 
 host_save_sig() {
@@ -75,14 +74,22 @@ host_save_sig() {
 }
 
 host_save_catalog_sig() {
-	local sig main_hash cat_hash old_run old_dns
+	local sig main_hash="" cat_hash="" old_run="" old_dns="" _ign=""
 	[ -d /tmp/fancyss-host ] || return 0
 	sig=$(host_settings_sig 2>/dev/null) || return 0
 	if [ -s /tmp/fancyss-host/apply.state ]; then
-		main_hash=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null)
-		cat_hash=$(printf '%s\n' "$sig" | sed -n '2p')
-		old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null)
-		old_dns=$(sed -n '4p' /tmp/fancyss-host/apply.state 2>/dev/null)
+		{
+			read -r main_hash
+			read -r _ign
+			read -r old_run
+			read -r old_dns
+		} </tmp/fancyss-host/apply.state 2>/dev/null || :
+		{
+			read -r _ign
+			read -r cat_hash
+		} <<-EOF
+		$sig
+		EOF
 		if [ -n "$main_hash" ] && [ -n "$cat_hash" ] && [ -n "$old_run" ] && [ -n "$old_dns" ]; then
 			printf '%s\n%s\n%s\n%s\n' "$main_hash" "$cat_hash" "$old_run" "$old_dns" >/tmp/fancyss-host/apply.state.tmp && mv -f /tmp/fancyss-host/apply.state.tmp /tmp/fancyss-host/apply.state || :
 			return 0
@@ -92,14 +99,23 @@ host_save_catalog_sig() {
 }
 
 host_save_dns_sig() {
-	local sig old_main old_cat old_run dns_hash
+	local sig old_main="" old_cat="" old_run="" dns_hash="" _ign=""
 	[ -d /tmp/fancyss-host ] || return 0
 	sig=$(host_settings_sig 2>/dev/null) || return 0
 	if [ -s /tmp/fancyss-host/apply.state ]; then
-		old_main=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null)
-		old_cat=$(sed -n '2p' /tmp/fancyss-host/apply.state 2>/dev/null)
-		old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null)
-		dns_hash=$(printf '%s\n' "$sig" | sed -n '4p')
+		{
+			read -r old_main
+			read -r old_cat
+			read -r old_run
+		} </tmp/fancyss-host/apply.state 2>/dev/null || :
+		{
+			read -r _ign
+			read -r _ign
+			read -r _ign
+			read -r dns_hash
+		} <<-EOF
+		$sig
+		EOF
 		if [ -n "$old_main" ] && [ -n "$old_cat" ] && [ -n "$old_run" ] && [ -n "$dns_hash" ]; then
 			printf '%s\n%s\n%s\n%s\n' "$old_main" "$old_cat" "$old_run" "$dns_hash" >/tmp/fancyss-host/apply.state.tmp && mv -f /tmp/fancyss-host/apply.state.tmp /tmp/fancyss-host/apply.state || :
 			return 0
@@ -139,46 +155,48 @@ host_prepare() {
 # Account, DNS and mode controls still live outside the profile editor.
 # Project them onto both heads, never promote a saved draft on restart.
 host_refresh_settings() {
-	local action="$1" result lan main_only="${2:-0}" host_force_restart="${3:-0}" main main_ident fast_ok=0
+	local action="$1" result lan main_only="${2:-0}" host_force_restart="${3:-0}" main="" main_ident="" fast_ok=0 apply_rc=0
 	lan=$(host_lan) || return 1
 	if [ "$lan" != "$ingress" ] && [ ! -e /tmp/fancyss-host/active ];then
 		printf '%s\n' "$lan" >"$ledger/ingress.next" &&
 			mv "$ledger/ingress.next" "$ledger/ingress" || return 1
 		ingress=$lan
 	fi
-	txn_action load applied >prior || return 1
-	cp prior settings.prior || return 1
 	if [ "$main_only" = 1 ]; then
 		main=$(dbus get fss_node_current)
 		[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 		main_ident=$(dbus get fss_node_current_identity)
-		if [ -n "$main" ] && jq -cen --slurpfile from prior --arg to "$main" --arg ident "$main_ident" '
-			$from[0].snapshot as $a |
-			([$a.nodes[] | select(.id == $to)][0] // null) as $tn |
-			select($tn != null and ($ident == "" or ($tn.identity // "") == $ident)) |
-			{op:"catalog-check",catalog:($a|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
-			if $a.mainId == $to then . else
-				.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
-					toId:$to,toIdentity:$tn.identity}
-			end' >settings 2>/dev/null; then
-			fast_ok=1
+		case "$main:$main_ident" in
+		*[!0-9a-zA-Z_:-]*|:*) main="" ;;
+		esac
+		if [ -n "$main" ]; then
+			printf '{"op":"catalog-prepare","switchMain":{"toId":"%s","toIdentity":"%s"}}\n' "$main" "$main_ident" >settings
+			apply_rc=0
+			fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" || apply_rc=$?
+			if [ "$apply_rc" = 0 ]; then
+				fast_ok=1
+			elif [ "$apply_rc" != 2 ]; then
+				return 1
+			fi
 		fi
 	fi
 	if [ "$fast_ok" != 1 ]; then
 		if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && { [ "${FSS_FORCE_RESTART:-0}" = 1 ] || [ "${host_force_restart:-0}" = 1 ] || [ "${FSS_BANNER_EMITTED:-0}" = 1 ]; }; then
 			echo_date "📦 正在采集运行环境与最新节点配置..."
 		fi
+		txn_action load applied >prior || return 1
+		cp prior settings.prior || return 1
 		host_prepare_env || { rm -f settings.prior; return 1; }
 		jq -cen --slurpfile from prior --slurpfile to env.current '
 			$from[0].snapshot as $a | $to[0] as $b |
-			{op:"catalog-check",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
+			{op:"catalog-prepare",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
 			if $a.mainId==$b.mainId then . else
 				.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
 					toId:$b.mainId,toIdentity:([$b.nodes[]|select(.id==$b.mainId)][0].identity)}
 			end' >settings || { rm -f settings.prior; return 1; }
+		fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" || { rm -f settings.prior; return 1; }
 	fi
-	fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" &&
-		result=$(jq -er 'select(.ok)|.status' settings.reply) || { rm -f settings.prior; return 1; }
+	result=$(jq -er 'select(.ok)|.status' settings.reply) || { rm -f settings.prior; return 1; }
 	rm -f settings.prior
 	if [ "$result" = applied ];then settings_applied=1;fi
 }
@@ -225,7 +243,7 @@ host_cleanup_legacy_runtime() {
 }
 
 host_first_start() {
-	local key
+	local key FSS_OLD_KEY="" FSS_CANDIDATE_KEY="" FSS_VERIFY_KEY=""
 	host_cleanup_legacy_runtime
 	txn_action archive-load >archive && host_prepare || return 1
 	# If DBus main node is unset/removed (e.g. dropped by subscription update) but a Virtual Node
@@ -259,7 +277,8 @@ host_first_start() {
 	jq -ce '{snapshot:.snapshot,options:.options}' seed >first || return 1
 	ingress=$(host_lan) || return 1
 	printf '%s\n' "$ingress" >"$ledger/ingress.next" || return 1
-	if host_engine replace "$ingress" "$PWD/first" && host_engine verify "$ingress" "$PWD/first" &&
+	if FSS_CANDIDATE_KEY="$key" host_engine replace "$ingress" "$PWD/first" &&
+		FSS_VERIFY_KEY="$key" host_engine verify "$ingress" "$PWD/first" &&
 		mv "$ledger/ingress.next" "$ledger/ingress" &&
 		jq -ce --arg key "$key" '.op="init"|.verified={key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' seed |
 			txn_store >head && jq -e --arg key "$key" '.applied.key==$key' head >/dev/null;then
@@ -280,11 +299,13 @@ host_engine() {
 	if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 		case "${1:-}" in
 		replace|stop|verify)
-			/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null
+			FSS_OLD_KEY="${FSS_OLD_KEY:-}" FSS_CANDIDATE_KEY="${FSS_CANDIDATE_KEY:-}" FSS_VERIFY_KEY="${FSS_VERIFY_KEY:-}" \
+				/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null
 			return $? ;;
 		esac
 	fi
-	/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null
+	FSS_OLD_KEY="${FSS_OLD_KEY:-}" FSS_CANDIDATE_KEY="${FSS_CANDIDATE_KEY:-}" FSS_VERIFY_KEY="${FSS_VERIFY_KEY:-}" \
+		/bin/sh /koolshare/ss/ss_shunt_engine.sh "$@" 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null
 }
 
 host_emit_env_summary() {
@@ -1149,7 +1170,18 @@ host_attached() {
 txn_host_dirty() {
 	[ -e /tmp/fancyss-host/change ] || [ -e /tmp/fancyss-host/helpers.pending ]
 }
-txn_host_verify() { host_engine verify "$ingress" "$1" "${2:-full}"; }
+txn_host_verify() {
+	if [ "${2:-full}" = local ] && [ "${FSS_VERIFY_FULL_PROBE:-0}" != 1 ] && [ -s "$txn_work/live.verified" ]; then
+		local _lv_id="" _lv_key=""
+		read -r _lv_id _lv_key <"$txn_work/live.verified" 2>/dev/null || :
+		rm -f "$txn_work/live.verified" 2>/dev/null || :
+		if [ -n "$_lv_id" ] && [ "$_lv_id" = "${txn_id:-}" ] &&
+			{ [ -z "${FSS_VERIFY_KEY:-}" ] || [ "$_lv_key" = "$FSS_VERIFY_KEY" ]; }; then
+			return 0
+		fi
+	fi
+	host_engine verify "$ingress" "$1" "${2:-full}"
+}
 host_sync_applied_rev() (
 	local txn_dir="$ledger" txn_tool="$profile_tool" ingress="" tmp_sync=""
 	host_attached && [ -s /tmp/fancyss-host/active ] && [ ! -f /tmp/fancyss-host/change/prepared ] || exit 0
@@ -1159,7 +1191,7 @@ host_sync_applied_rev() (
 	host_engine sync-rev "$ingress" "$tmp_sync/applied"
 )
 txn_host_restore() {
-	local pending rid_undo="" rc=0
+	local pending rid_undo="" rc=0 FSS_OLD_KEY="" FSS_CANDIDATE_KEY="" FSS_VERIFY_KEY=""
 	if [ -s "$txn_dir/txn.json" ];then
 		pending=$(txn_read pending) || return 1
 	else
@@ -1186,7 +1218,9 @@ txn_host_restore() {
 			host_engine abort "$ingress" - "$rid_undo" || return 1
 		fi
 	fi
-	host_engine replace "$ingress" "$txn_work/restore"
+	local restore_key=""
+	restore_key=$(txn_read state 2>/dev/null | jq -r '.applied.key // ""' 2>/dev/null || true)
+	FSS_CANDIDATE_KEY="$restore_key" host_engine replace "$ingress" "$txn_work/restore"
 }
 txn_host_finish() {
 	local rid_fin="${txn_id:-}"
@@ -1194,19 +1228,27 @@ txn_host_finish() {
 	{ [ ! -d /tmp/fancyss-host/change ] && [ ! -d /tmp/fancyss-host/finished ]; } || host_engine finish "$ingress" - "$rid_fin"
 }
 txn_catalog_launch() {
-	local candidate="$1" tool="${txn_tool:-/koolshare/bin/node-tool}" health=0
+	local candidate="$1" tool="${txn_tool:-/koolshare/bin/node-tool}" health=0 have_plan=0
+	local FSS_OLD_KEY="" FSS_CANDIDATE_KEY="" FSS_VERIFY_KEY=""
 	catalog_hot=0
 	catalog_tier=4
 	catalog_verify_mode=full
-	if [ "${FSS_FORCE_RESTART:-0}" != 1 ] && [ "${host_force_restart:-0}" != 1 ] && [ -s /tmp/fancyss-host/active ] && [ ! -d /tmp/fancyss-host/change ] &&
-		{ { [ -s "$txn_work/settings.prior" ] && mv "$txn_work/settings.prior" "$txn_work/old"; } || txn_action load applied >"$txn_work/old"; }; then
-		host_engine check "$ingress" "$txn_work/old" || health=$?
-		if [ "$health" = 0 ] &&
-			jq -cen --slurpfile a "$txn_work/old" --slurpfile b "$candidate" \
-				'{baseRev:$b[0].snapshot.profiles.rev,running:$a[0].snapshot,candidate:$b[0].snapshot}' |
-				"$tool" shunt-preview --stdin >"$txn_work/host.plan" &&
-			jq -ce .options "$txn_work/old" >"$txn_work/old.options" &&
-			jq -ce .options "$candidate" >"$txn_work/next.options" &&
+	if [ "${FSS_FORCE_RESTART:-0}" != 1 ] && [ "${host_force_restart:-0}" != 1 ] && [ -s /tmp/fancyss-host/active ] && [ ! -d /tmp/fancyss-host/change ]; then
+		if [ "${catalog_precomputed:-0}" = 1 ] && [ -s "$txn_work/host.plan" ] && [ -s "$txn_work/old.options" ] && [ -s "$txn_work/next.options" ]; then
+			host_engine check "$ingress" "$candidate" || health=$?
+			[ "$health" = 0 ] && have_plan=1
+		elif { { [ -s "$txn_work/settings.prior" ] && mv "$txn_work/settings.prior" "$txn_work/old"; } || txn_action load applied >"$txn_work/old"; }; then
+			host_engine check "$ingress" "$txn_work/old" || health=$?
+			if [ "$health" = 0 ] &&
+				jq -cen --slurpfile a "$txn_work/old" --slurpfile b "$candidate" \
+					'{baseRev:$b[0].snapshot.profiles.rev,running:$a[0].snapshot,candidate:$b[0].snapshot}' |
+					"$tool" shunt-preview --stdin >"$txn_work/host.plan" &&
+				jq -ce .options "$txn_work/old" >"$txn_work/old.options" &&
+				jq -ce .options "$candidate" >"$txn_work/next.options"; then
+				have_plan=1
+			fi
+		fi
+		if [ "$have_plan" = 1 ] &&
 			printf '{"healthy":true,"api":true}\n' >"$txn_work/host.facts" &&
 			tier_plan "$txn_work/host.plan" "$txn_work/old.options" "$txn_work/next.options" "$txn_work/host.facts" >"$txn_work/confirmed.host"; then
 			catalog_tier=$(jq -r .tier "$txn_work/confirmed.host")
@@ -1214,7 +1256,8 @@ txn_catalog_launch() {
 			0|1|2|3)
 				! type apply_progress >/dev/null 2>&1 || apply_progress shunt "正在准备 Xray 热重载" || :
 				txn_id="cat-${catalog_ticket:-$(tier_clock)}"
-				if host_engine inplace "$ingress" "$candidate" "$txn_id" "$txn_dir"; then
+				if FSS_OLD_KEY="${catalog_old_key:-}" FSS_CANDIDATE_KEY="${catalog_candidate_key:-}" \
+					host_engine inplace "$ingress" "$candidate" "$txn_id" "$txn_dir"; then
 					catalog_hot=1
 					case "$catalog_tier" in
 					0|1|2) catalog_verify_mode=local ;;
@@ -1223,6 +1266,7 @@ txn_catalog_launch() {
 					! type apply_progress >/dev/null 2>&1 || apply_progress shunt "正在核验运行状态" || :
 					return 0
 				fi
+				[ -s "$txn_work/old" ] || txn_action load applied >"$txn_work/old" || :
 				host_engine undo "$ingress" "$txn_work/old" "$txn_id" || :
 				host_engine finish "$ingress" - "$txn_id" || :
 				! type apply_progress >/dev/null 2>&1 || apply_progress restored "热重载未通过核验，已保留原运行配置" || :
@@ -1244,7 +1288,7 @@ txn_catalog_launch() {
 	else
 		host_load_modules
 	fi
-	host_engine replace "$ingress" "$candidate"
+	FSS_CANDIDATE_KEY="${catalog_candidate_key:-}" host_engine replace "$ingress" "$candidate"
 }
 
 host_run_plan() {
@@ -1298,9 +1342,13 @@ host_recover_locked() (
 # A browser disconnect cannot cancel it and no long-lived job FIFO is needed.
 host_apply() (
 	local txn_dir="$ledger" txn_tool="$profile_tool" txn_work="$PWD" txn_id="$rid" ingress rc=0 start
-	local apply_tier verify_mode
+	local apply_tier verify_mode old_key="" cand_key=""
+	local FSS_OLD_KEY="" FSS_CANDIDATE_KEY="" FSS_VERIFY_KEY=""
 	start=$(awk '{printf "%.0f",$1*1000}' /proc/uptime)
 	host_attached && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 1
+	IFS="$(printf '\t')" read -r old_key cand_key <<-EOF
+	$(txn_read state | jq -r '[(.applied.key // ""), (.saved.key // "")] | @tsv')
+	EOF
 	if [ "${FSS_APPLY_LOG_SEEDED:-0}" = 1 ] && [ -d /tmp/upload ]; then
 		(
 			[ -r /koolshare/scripts/ss_log.sh ] && . /koolshare/scripts/ss_log.sh || echo_date() { printf '【%s】: %s\n' "$(date '+%Y%m%d %H:%M:%S')" "$*"; }
@@ -1375,22 +1423,29 @@ host_apply() (
 	fi
 	case "$rc" in
 	0)
-		local verify_ok=0
-		if host_run_plan "$apply_tier" && txn_mark published; then
+		local verify_ok=0 _lv_id="" _lv_key=""
+		if FSS_OLD_KEY="$old_key" FSS_CANDIDATE_KEY="$cand_key" host_run_plan "$apply_tier" && txn_mark published; then
 			if [ "$host_apply_log" = 1 ]; then
-				( FSS_HOST_VERBOSE_LOG=1; export FSS_HOST_VERBOSE_LOG; txn_verify candidate "$verify_mode" ) >>/tmp/upload/ss_log.txt 2>&1 && verify_ok=1
+				( FSS_HOST_VERBOSE_LOG=1; FSS_VERIFY_KEY="$cand_key"; export FSS_HOST_VERBOSE_LOG FSS_VERIFY_KEY; txn_verify candidate "$verify_mode" ) >>/tmp/upload/ss_log.txt 2>&1 && verify_ok=1
+			elif [ "$verify_mode" = local ] && [ "${FSS_VERIFY_FULL_PROBE:-0}" != 1 ] && [ -n "$cand_key" ] && [ -s "$txn_work/live.verified" ]; then
+				read -r _lv_id _lv_key <"$txn_work/live.verified" 2>/dev/null || :
+				rm -f "$txn_work/live.verified" 2>/dev/null || :
+				if [ "$_lv_id" = "$txn_id" ] && [ "$_lv_key" = "$cand_key" ]; then
+					jq -cn --arg key "$cand_key" '{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' >"$txn_work/proof" && verify_ok=1
+				else
+					FSS_VERIFY_KEY="$cand_key" txn_verify candidate "$verify_mode" && verify_ok=1
+				fi
 			else
-				txn_verify candidate "$verify_mode" && verify_ok=1
+				FSS_VERIFY_KEY="$cand_key" txn_verify candidate "$verify_mode" && verify_ok=1
 			fi
 		fi
 		if [ "$verify_ok" = 1 ] &&
-			jq -c --arg id "$txn_id" '{op:"mark",phase:"verified",requestId:$id,verified:.}' proof |
-				txn_store | jq -e '.ok and .stage=="verified"' >/dev/null &&
-			txn_proven commit >/dev/null && txn_proven ack >/dev/null; then
+			txn_proven finalize >"$txn_work/result" &&
+			jq -e '.ok and .done and .status=="applied"' "$txn_work/result" >/dev/null; then
 			if [ "$host_apply_log" = 1 ]; then
 				( FSS_HOST_VERBOSE_LOG=1; export FSS_HOST_VERBOSE_LOG; host_footer start; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
 			fi
-			txn_finish || exit 1
+			txn_host_finish || exit 1
 		else
 			if [ -f /tmp/fancyss-host/xray_vnode_incompatible ]; then
 				local _ic_caps="" _ic_ver=""
@@ -1427,8 +1482,19 @@ host_kill_status_main() {
 		done
 }
 
+host_pid_matches() {
+	local pf="$1" needle="$2" pid=""
+	[ -r "$pf" ] && read -r pid <"$pf" 2>/dev/null || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$pid" -gt 1 ] && [ -r "/proc/$pid/cmdline" ] || return 1
+	tr '\000' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -Fq "$needle"
+}
+
 host_ensure_ws() {
 	[ -x /koolshare/bin/websocketd ] && [ -f /koolshare/ss/websocket ] || return 0
+	if host_pid_matches /var/run/fancyss-websocketd.pid "/koolshare/bin/websocketd"; then
+		return 0
+	fi
 	if ps w 2>/dev/null | grep -F "/koolshare/bin/websocketd --port=803 /koolshare/ss/websocket" | grep -v grep >/dev/null 2>&1; then
 		return 0
 	fi
@@ -1444,30 +1510,33 @@ host_ensure_ws() {
 }
 
 host_start_aux() {
-	local force="${1:-0}" bg
+	local force="${1:-0}" bg="" need_restart=0
 	[ "$(dbus get ss_basic_wait)" != "1" ] || dbus remove ss_basic_wait >/dev/null 2>&1 || :
 	host_ensure_ws
 	[ -x /koolshare/bin/status-tool ] && [ -f /koolshare/scripts/ss_status_daemon.sh ] || return 0
-	host_kill_status_main
 	bg=$(dbus get ss_basic_status_bg 2>/dev/null)
-	if [ "$bg" = 1 ]; then
-		if [ "$force" = 1 ] ||
-			! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool daemon( |$)' | grep -v grep >/dev/null 2>&1; then
-			(
-				umask 022
-				trap '' HUP
-				exec /bin/sh /koolshare/scripts/ss_status_daemon.sh restart
-			) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
+	if [ "$force" = 1 ]; then
+		host_kill_status_main
+		need_restart=1
+	elif [ "$bg" = 1 ]; then
+		if ! host_pid_matches /var/run/status-tool.pid "/koolshare/bin/status-tool daemon"; then
+			host_kill_status_main
+			ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool daemon( |$)' | grep -v grep >/dev/null 2>&1 || need_restart=1
 		fi
 	else
-		if [ "$force" = 1 ] || [ ! -S /tmp/status-tool.sock ] ||
-			! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool serve( |$)' | grep -v grep >/dev/null 2>&1; then
-			(
-				umask 022
-				trap '' HUP
-				exec /bin/sh /koolshare/scripts/ss_status_daemon.sh restart
-			) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
+		if [ ! -S /tmp/status-tool.sock ] || ! host_pid_matches /var/run/status-tool-serve.pid "/koolshare/bin/status-tool serve"; then
+			host_kill_status_main
+			if [ ! -S /tmp/status-tool.sock ] || ! ps w 2>/dev/null | grep -E '(^| )/koolshare/bin/status-tool serve( |$)' | grep -v grep >/dev/null 2>&1; then
+				need_restart=1
+			fi
 		fi
+	fi
+	if [ "$need_restart" = 1 ]; then
+		(
+			umask 022
+			trap '' HUP
+			exec /bin/sh /koolshare/scripts/ss_status_daemon.sh restart
+		) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
 	fi
 }
 
@@ -1895,14 +1964,20 @@ host_service() (
 		[ -s /tmp/fancyss-host/active ] && [ ! -e /tmp/fancyss-host/change ]; then
 		cur_sig=$(host_settings_sig 2>/dev/null) || cur_sig=""
 		if [ "$has_sig_state" = 1 ] && [ -n "$cur_sig" ]; then
-			cur_main=$(printf '%s\n' "$cur_sig" | sed -n '1p')
-			cur_cat=$(printf '%s\n' "$cur_sig" | sed -n '2p')
-			cur_run=$(printf '%s\n' "$cur_sig" | sed -n '3p')
-			cur_dns=$(printf '%s\n' "$cur_sig" | sed -n '4p')
-			old_main=$(sed -n '1p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
-			old_cat=$(sed -n '2p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
-			old_run=$(sed -n '3p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
-			old_dns=$(sed -n '4p' /tmp/fancyss-host/apply.state 2>/dev/null || true)
+			{
+				read -r cur_main
+				read -r cur_cat
+				read -r cur_run
+				read -r cur_dns
+			} <<-EOF
+			$cur_sig
+			EOF
+			{
+				read -r old_main
+				read -r old_cat
+				read -r old_run
+				read -r old_dns
+			} </tmp/fancyss-host/apply.state 2>/dev/null || :
 			if [ -z "$old_dns" ] || { [ -n "$old_run" ] && [ -n "$cur_run" ] && [ "$cur_run" != "$old_run" ]; } ||
 				{ [ -n "$cur_dns" ] && [ "$cur_dns" != "$old_dns" ]; }; then
 				runtime_changed=1

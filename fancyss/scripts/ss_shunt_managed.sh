@@ -76,51 +76,57 @@ hot_probe_tag() {
 }
 
 hot_probe_added() {
-	local tag n=0 socks="" skip_tags=""
+	local tag n=0 socks=""
 	[ -s "$HOT_WORK/added" ] || return 0
-	socks=$(jq -er '[.inbounds[]|select(.tag=="socks-in" and .protocol=="socks")|.port] |
-		select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
-	skip_tags=$(jq -r --rawfile added "$HOT_WORK/added" '
-		. as $root |
-		($added|split("\n")|map(select(length>0))) as $a |
-		($a | map(. as $t | select(
-			all($root.routing.rules[]; .outboundTag != $t) and
-			all($root.routing.balancers[]?; (.fallbackTag != $t) and all(.selector[]?; . != $t and . != ("=" + $t))) and
-			any($root.outbounds[]; (.tag as $ct | ($a|index($ct)!=null)) and
-				(.streamSettings.sockopt.dialerProxy == $t or .proxySettings.tag == $t))
-		))) | join(" ")
-	' "$HOT_WORK/next.json" 2>/dev/null || true)
+	if [ -s "$HOT_WORK/meta.env" ]; then
+		. "$HOT_WORK/meta.env"
+		socks="${hot_socks_port:-}"
+	fi
+	if [ -z "$socks" ] || [ "$socks" = 0 ]; then
+		socks=$(jq -er '[.inbounds[]|select(.tag=="socks-in" and .protocol=="socks")|.port] |
+			select(length==1)|.[0]|numbers|select(.>0 and .<=65535)' "$HOT_WORK/old.json") || return 1
+	fi
+	if [ -s "$HOT_WORK/skip.tags" ]; then
+		while IFS= read -r tag; do
+			[ -n "$tag" ] || continue
+			hot_log "跳过仅作中继的出站 $tag 直连探测（将通过链式落地端到端验证）。"
+		done <"$HOT_WORK/skip.tags"
+	fi
+	if [ -f "$HOT_WORK/probe.tags" ]; then
+		while IFS= read -r tag; do
+			[ -n "$tag" ] || continue
+			case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
+			n=$((n+1))
+			hot_probe_tag "$tag" "${1:-}" "$n" "$socks" || return 1
+		done <"$HOT_WORK/probe.tags"
+		return 0
+	fi
 	while IFS= read -r tag; do
 		case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
-		case " $skip_tags " in
-		*" $tag "*)
-			hot_log "跳过仅作中继的出站 $tag 直连探测（将通过链式落地端到端验证）。"
-			continue ;;
-		esac
 		n=$((n+1))
 		hot_probe_tag "$tag" "${1:-}" "$n" "$socks" || return 1
 	done <"$HOT_WORK/added"
 }
 
 hot_replace_outbounds() {
-	local restore_checks="${1:-}" tag main_tag=""
-	[ -s "$HOT_WORK/replacements" ] || return 0
-	awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replace.tags" >"$HOT_WORK/replace.rev" || return 1
-	while IFS= read -r tag; do
-		[ -n "$tag" ] || continue
-		hot_managed_core || return 1
-		run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tag "$tag" >"$HOT_WORK/rep.rm.log" 2>&1 || return 1
-		echo "$tag" >>"$HOT_WORK/replaced.removed" || return 1
-	done <"$HOT_WORK/replace.rev"
+	local restore_checks="${1:-}" main_tag=""
+	[ -s "$HOT_WORK/replace.tags" ] || return 0
+	if [ -s "$HOT_WORK/meta.env" ]; then
+		. "$HOT_WORK/meta.env"
+		main_tag="${hot_main_tag:-}"
+	fi
+	[ -s "$HOT_WORK/replace.rev" ] || awk '{x[NR]=$0}END{for(i=NR;i>0;i--)print x[i]}' "$HOT_WORK/replace.tags" >"$HOT_WORK/replace.rev" || return 1
 	hot_managed_core || return 1
-	jq -es '{outbounds:.}' "$HOT_WORK/replacements" >"$HOT_WORK/rep.add.json" || return 1
+	cat "$HOT_WORK/replace.rev" >>"$HOT_WORK/replaced.removed" || return 1
+	run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tags-file "$HOT_WORK/replace.rev" >"$HOT_WORK/rep.rm.log" 2>&1 || return 1
+	hot_managed_core || return 1
+	[ -s "$HOT_WORK/rep.add.json" ] || jq -es '{outbounds:.}' "$HOT_WORK/replacements" >"$HOT_WORK/rep.add.json" || return 1
 	cat "$HOT_WORK/replace.tags" >>"$HOT_WORK/replaced.added" || return 1
-	run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
-		--server="$XRAY_API_SERVER" "$HOT_WORK/rep.add.json" >"$HOT_WORK/rep.add.log" 2>&1 || return 1
+	hot_add_outbounds_rpc "$HOT_WORK/rep.add.json" "$HOT_WORK/rep.add.log" || return 1
 	hot_log "已批量热更新出站（$(wc -l <"$HOT_WORK/replace.tags" | tr -d ' ') 个）。"
-	main_tag=$(jq -r '[.routing.rules[] | select((.ruleTag//"") | IN("fss_socks_in","fss_current_main")) | .outboundTag][0] // empty' "$HOT_WORK/next.json" 2>/dev/null || true)
+	[ -n "$main_tag" ] || main_tag=$(jq -r '[.routing.rules[] | select((.ruleTag//"") | IN("fss_socks_in","fss_current_main")) | .outboundTag][0] // empty' "$HOT_WORK/next.json" 2>/dev/null || true)
 	if [ -n "$main_tag" ] && grep -Fxq "$main_tag" "$HOT_WORK/replace.tags" 2>/dev/null; then
-		hot_probe_tag "$main_tag" "$restore_checks" 99 || return 1
+		hot_probe_tag "$main_tag" "$restore_checks" 99 "${hot_socks_port:-}" || return 1
 	fi
 }
 
@@ -130,119 +136,26 @@ hot_managed_core() {
 }
 
 hot_managed_prepare() {
-	local candidate="$1"
+	local candidate="$1" rc=0 file
 	cp "$XRAY_CONFIG" "$HOT_WORK/old.json" || return 1
-	hot_render_rules "$candidate" || return 2
 	hot_list_outbounds "$HOT_WORK/before.tags" || return 1
-	# No changes to listeners or global policy. Resolve chain encodings in dependency-first order.
-	jq -e --slurpfile old "$HOT_WORK/old.json" --rawfile live "$HOT_WORK/before.tags" '
-		def indexUnique: select((map(.tag)|unique|length)==length) | INDEX(.tag);
-		def fixed: del(.routing.rules,.routing.balancers,.outbounds);
-		def edges: [.proxySettings.tag,.streamSettings.sockopt.dialerProxy] | map(select(.!=null and .!=""));
-		$old[0] as $base | . as $want |
-		def main_rule_match($r):
-			(($r.ruleTag // "") | IN("fss_socks_in","fss_current_main")) and
-			((($r.outboundTag // "") | test("^proxy[1-9][0-9]*$")) or (($r.balancerTag // "") | test("^bal_[a-zA-Z0-9_-]+$"))) and
-			any($base.routing.rules[]; .ruleTag==$r.ruleTag and del(.outboundTag,.balancerTag)==($r|del(.outboundTag,.balancerTag)));
-		select(fixed==($base|fixed)) |
-		select(all(.routing.rules[]; . as $r |
-			((.ruleTag//"")|startswith("fss_m_")) or (($base.routing.rules|index($r))!=null) or main_rule_match($r))) |
-		($base.outbounds|indexUnique) as $prev |
-		(.outbounds|indexUnique) as $new |
-		($live|split("\n")|map(select(length>0))) as $tags |
-		select((($prev|keys) - $tags | length)==0 and ($tags|unique|length)==($tags|length)
-			and (($tags-($prev|keys)-[($base.api.tag//"api")])|length)==0) |
-		select(all($new|keys[];. as $t | if $prev[$t] then
-				($prev[$t]==$new[$t]) or (($t|test("^proxy[1-9][0-9]*$")) and ($new[$t]|has("proxySettings")|not))
-			else ($t|test("^proxy[1-9][0-9]*$")) and ($tags|index($t)==null)
-				and ($new[$t]|has("proxySettings")|not) end)) |
-		($prev+$new) as $all |
-		def visit($t):
-			if .done[$t] then .
-			elif .stack[$t] or $all[$t]==null then error("missing or cyclic outbound")
-			else .stack[$t]=true | reduce ($all[$t]|edges[]) as $d (.;visit($d)) |
-				.done[$t]=true | .stack[$t]=false | .order+=[$t] end;
-		(reduce ($want.outbounds[].tag) as $t ({order:[],stack:{},done:{}};visit($t))) as $sorted |
-		(reduce ($sorted.order[]) as $t ({};
-			. as $acc |
-			if ($prev[$t]!=null and $new[$t]!=null) and
-				(($prev[$t]!=$new[$t]) or any($new[$t]|edges[]; . as $d | $acc[$d]==true))
-			then .[$t]=true else . end)) as $rep |
-		{missing:[$sorted.order[] | select($prev[.]==null) | $all[.]],
-		 replaced:[$sorted.order[] | select($rep[.]==true) | $new[.]]}
-	' "$candidate" >"$HOT_WORK/graph" || return 2
-	jq -c '.missing[]' "$HOT_WORK/graph" >"$HOT_WORK/additions" &&
-		jq -r '.missing[].tag|ltrimstr("proxy")' "$HOT_WORK/graph" >"$HOT_WORK/missing" &&
-		jq -c '.replaced[]' "$HOT_WORK/graph" >"$HOT_WORK/replacements" &&
-		jq -r '.replaced[].tag' "$HOT_WORK/graph" >"$HOT_WORK/replace.tags" || return 1
-	if jq -e 'length > 0' "$HOT_WORK/rules.json" >/dev/null; then
-		hot_write_candidate_config || return 2
-		jq -e --slurpfile want "$candidate" --slurpfile rep "$HOT_WORK/replacements" '
-			($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
-			($rep | INDEX(.tag)) as $r |
-			.routing.rules |= map(if $m[.ruleTag // ""] then $m[.ruleTag] else . end) |
-			(if ($want[0].routing | has("balancers")) then .routing.balancers = $want[0].routing.balancers else del(.routing.balancers) end) |
-			.outbounds |= map(if $r[.tag] then $r[.tag] else . end)
-		' "$HOT_WORK/next.json" >"$HOT_WORK/next.main.json" && mv "$HOT_WORK/next.main.json" "$HOT_WORK/next.json" || return 2
-	else
-		jq -e --slurpfile want "$candidate" --slurpfile add "$HOT_WORK/additions" --slurpfile rep "$HOT_WORK/replacements" '
-			($want[0].routing.rules | map(select((.ruleTag//"") | IN("fss_socks_in","fss_current_main"))) | INDEX(.ruleTag)) as $m |
-			($rep | INDEX(.tag)) as $r |
-			select(($m|length)>0 or (($want[0].routing.balancers // null) != (.routing.balancers // null))) |
-			.routing.rules |= map(if $m[.ruleTag // ""] then $m[.ruleTag] else . end) |
-			(if ($want[0].routing | has("balancers")) then .routing.balancers = $want[0].routing.balancers else del(.routing.balancers) end) |
-			.outbounds |= (map(if $r[.tag] then $r[.tag] else . end) + $add) |
-			select(([.outbounds[].tag]|unique|length)==(.outbounds|length))
-		' "$XRAY_CONFIG" >"$HOT_WORK/next.json" || return 2
-	fi
-	hot_managed_plan_retirement "$candidate" || return 2
-	# Derive probes from the two compiled rule sets.
-	host_route_checks "$HOT_WORK/old.json" >"$HOT_WORK/pre" &&
-		host_route_checks "$HOT_WORK/final.json" >"$HOT_WORK/post" || return 2
+	run "${tool:-/koolshare/bin/node-tool}" shunt-hot-prepare \
+		--old "$HOT_WORK/old.json" \
+		--candidate "$candidate" \
+		--live-tags "$HOT_WORK/before.tags" \
+		--core "$managed_core" \
+		--out-dir "$HOT_WORK" || rc=$?
+	[ "$rc" = 0 ] || return "$rc"
 	# Force validation for both forward and restore paths BEFORE any RPC
 	# mutates the running instance. Unsupported typed rules require cold apply.
-	local file
 	for file in old next; do
 		run "$XAPI_TOOL_BIN" routing-replace-rules --config "$HOT_WORK/$file.json" --dump-hex >/dev/null 2>&1 || return 2
 	done
 	hot_managed_core && hot_check_live_rules "$HOT_WORK/old.json" "$HOT_WORK/pre" || return 2
 }
 
-hot_managed_plan_retirement() {
-	jq -e --slurpfile want "$1" --slurpfile graph "$HOT_WORK/graph" '
-		.outbounds as $out | ($out|INDEX(.tag)) as $all |
-		[$out[].tag | select(test("^proxy[1-9][0-9]*$"))] as $ours |
-		def visit($t):
-			if .seen[$t] then .
-			elif .stack[$t] or $all[$t]==null then error("missing or cyclic dependency")
-			else .stack[$t]=true |
-				reduce ($all[$t] | (.proxySettings.tag,.streamSettings.sockopt.dialerProxy)|strings|select(length>0)) as $d
-					(.;visit($d)) | .stack[$t]=false | .seen[$t]=true | .order+=[$t] end;
-		(.api.tag // "api") as $api_tag |
-		(([.routing.rules[].outboundTag | select(.!=null)] +
-		  [.routing.balancers[]? | (.fallbackTag // empty), (.selector[]? | ltrimstr("="))] +
-		  [.burstObservatory.subjectSelector[]? | ltrimstr("=")]) |
-		 map(select(type=="string" and length>0)) | unique - [$api_tag]) as $targets |
-		(([$out[].tag] - $ours) + $targets + [$want[0].outbounds[].tag]) as $roots |
-		(reduce $roots[] as $t ({stack:{},seen:{},order:[]};visit($t))) as $live |
-		(reduce $out[].tag as $t ($live;visit($t))) as $sorted |
-		select(all($graph[0].missing[];.tag as $t|($targets|index($t))!=null or
-			any($out[]; .proxySettings.tag==$t or .streamSettings.sockopt.dialerProxy==$t))) |
-		{keep:$live.order, retire:($sorted.order-$live.order|reverse), owned:[$ours[]|select(. as $t|$live.seen[$t])]}
-	' "$HOT_WORK/next.json" >"$HOT_WORK/lifecycle" || return 1
-	jq -r '.keep[]|select(test("^proxy[0-9]+$"))|ltrimstr("proxy")' "$HOT_WORK/lifecycle" >"$HOT_WORK/wanted.ids" &&
-		jq -r '.retire[]' "$HOT_WORK/lifecycle" >"$HOT_WORK/retire" &&
-		jq -r --arg core "$managed_core" '$core,.owned[]' "$HOT_WORK/lifecycle" >"$HOT_WORK/next.owned" &&
-		jq -e --slurpfile life "$HOT_WORK/lifecycle" '.outbounds |= map(select(.tag as $t| $life[0].keep|index($t)!=null))' \
-			"$HOT_WORK/next.json" >"$HOT_WORK/final.json"
-}
-
 hot_managed_handlers() {
-	hot_list_outbounds "$HOT_WORK/verified.tags" &&
-		jq -e --rawfile live "$HOT_WORK/verified.tags" '
-			(.api.tag // "api") as $api |
-			($live|split("\n")|map(select(length>0 and .!=$api))|sort) == ([.outbounds[].tag]|sort)
-		' "$1" >/dev/null
+	hot_check_live_rules "$1" "" 1
 }
 
 hot_managed_restore() {
@@ -268,8 +181,7 @@ hot_managed_restore() {
 			{outbounds: [$need[] | ($m[.] // error("missing_old_outbound"))]}
 		' "$HOT_WORK/old.json" >"$HOT_WORK/restore.json"; then
 			if jq -e '(.outbounds|length)>0' "$HOT_WORK/restore.json" >/dev/null; then
-				run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
-					--server="$XRAY_API_SERVER" "$HOT_WORK/restore.json" >"$HOT_WORK/restore.log" 2>&1 || return 1
+				hot_add_outbounds_rpc "$HOT_WORK/restore.json" "$HOT_WORK/restore.log" || return 1
 			fi
 		else
 			return 1
@@ -287,8 +199,7 @@ hot_managed_restore() {
 			{outbounds: [$need[] | ($m[.] // error("missing_old_outbound"))]}
 		' "$HOT_WORK/old.json" >"$HOT_WORK/restore.json"; then
 			if jq -e '(.outbounds|length)>0' "$HOT_WORK/restore.json" >/dev/null; then
-				run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
-					--server="$XRAY_API_SERVER" "$HOT_WORK/restore.json" >"$HOT_WORK/restore.log" 2>&1 || return 1
+				hot_add_outbounds_rpc "$HOT_WORK/restore.json" "$HOT_WORK/restore.log" || return 1
 			fi
 		else
 			return 1
@@ -302,17 +213,16 @@ hot_managed_restore() {
 }
 
 hot_managed_switch() {
-	local tag
 	hot_managed_core && hot_add_outbounds || return 1
 	hot_probe_added "$HOT_WORK/pre" || return 1
 	hot_managed_core && hot_replace_outbounds "$HOT_WORK/pre" || return 1
 	hot_managed_core && touch "$HOT_WORK/routing" &&
 		hot_replace_rules "$HOT_WORK/next.json" "$HOT_WORK/post" || return 1
-	while IFS= read -r tag; do
-		hot_managed_core && echo "$tag" >>"$HOT_WORK/removing" && hot_remove_outbound_confirmed "$tag" "$HOT_WORK/final.json" || return 1
-	done <"$HOT_WORK/retire"
-	hot_managed_core && hot_check_live_rules "$HOT_WORK/final.json" "$HOT_WORK/post" &&
-		hot_managed_handlers "$HOT_WORK/final.json" &&
+	if [ -s "$HOT_WORK/retire" ]; then
+		hot_managed_core && cat "$HOT_WORK/retire" >>"$HOT_WORK/removing" &&
+			run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tags-file "$HOT_WORK/retire" --verify >/dev/null 2>&1 || return 1
+	fi
+	hot_managed_core && hot_check_live_rules "$HOT_WORK/final.json" "" 1 &&
 		hot_copy "$HOT_WORK/final.json" "$XRAY_CONFIG" &&
 		hot_copy "$HOT_WORK/next.owned" "$HOT_STATE_DIR/managed.tags"
 }

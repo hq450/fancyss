@@ -336,7 +336,7 @@ live_dns_files() (
 		private_dir "$item" && cp -R "$item" . || exit 1
 	done
 	if [ -d "$live/airport" ]; then private_dir "$live/airport" && rm -r "$live/airport" || exit 1; fi
-	if [ -d "$dir/airport" ]; then cp -R "$dir/airport" "$live/airport" || exit 1; fi
+	if [ -d "$dir/airport" ]; then cp -R "$dir/airport" "$live/airport" && rm -f "$live"/airport/sidecar_*.worker || exit 1; fi
 	for item in chn gfw white.list black.list joint.index joint.status dns.conf;do
 		hot_copy "$dir/$item" "$live/$item" || exit 1
 	done
@@ -381,11 +381,16 @@ live_prepare() {
 	cmp -s "$live/owner" "$tier_work/owner" || return 1
 	(cd "$live" && md5sum -c files.md5 >/dev/null && listeners) &&
 		[ "$(cat "$live/ingress")" = "$iface $addr" ] || return 1
-	if ! jq -e --slurpfile prev "$live/snapshot" '.snapshot==$prev[0]' "$txn_work/old" >/dev/null; then
-		sync_rev_from "$txn_work/old" "$active" || return 1
+	if [ -n "${FSS_OLD_KEY:-}" ] && [ -s "$live/snapshot.key" ] && [ "$(cat "$live/snapshot.key")" = "$FSS_OLD_KEY" ]; then
+		:
+	elif [ -s "$txn_work/old" ]; then
+		if ! jq -e --slurpfile prev "$live/snapshot" '.snapshot==$prev[0]' "$txn_work/old" >/dev/null; then
+			sync_rev_from "$txn_work/old" "$active" || return 1
+		fi
 	fi
 	live_helpers || return 1
 	cp "$live/snapshot" "$live/files.md5" "$root/helpers.json" "$backup/" || return 1
+	[ ! -f "$live/snapshot.key" ] || cp "$live/snapshot.key" "$backup/" || return 1
 	[ ! -f "$live/core.json" ] || cp "$live/core.json" "$backup/" || return 1
 	[ -s "$tier_work/actions" ] || return 0
 	if slot_is_standalone "$live"; then
@@ -419,7 +424,11 @@ live_prepare() {
 		(
 			cd "$stage" || exit 1
 			[ ! -f "$live/v6.sets" ] || : >v6.sets
-			render_dns && sed "s|$stage/|$live/|g" dns.conf >next && mv next dns.conf
+			render_dns && sed "s|$stage/|$live/|g" dns.conf >next && mv next dns.conf || exit 1
+			if [ -f airport/ss_node_domains_airport_targets.tsv ]; then
+				sed "s|$stage/|$live/|g" airport/ss_node_domains_airport_targets.tsv >airport/ss_node_domains_airport_targets.tsv.next &&
+					mv airport/ss_node_domains_airport_targets.tsv.next airport/ss_node_domains_airport_targets.tsv || exit 1
+			fi
 		) || return 1
 	fi
 	slot_is_standalone "$live" || hot_managed_core
@@ -429,7 +438,12 @@ live_prepare() {
 # for rebuilding and checking static sets. The candidate is disposable on
 # undo. Back the difference with real blocks, even for a large -> small edit.
 live_reserve() {
-	local need blocks sizes
+	local need blocks sizes free_kb=""
+	# When /tmp has ample headroom (>= 32 MiB), skip writing/deleting zero blocks on every hot switch.
+	free_kb=$(df -Pk "$root" 2>/dev/null | awk 'NR==2 && $4~/^[0-9]+$/ {print $4; exit}')
+	if [ -n "$free_kb" ] && [ "$free_kb" -ge 32768 ]; then
+		return 0
+	fi
 	set -- "$backup" "$stage" "$tier_work/material" "$tier_work/request"
 	[ ! -s "$HOT_WORK/old.json" ] || set -- "$@" "$HOT_WORK/old.json"
 	sizes=$(du -sk "$@") || return 1
@@ -472,8 +486,18 @@ live_publish() (
 		[ ! -f "$from/core.json" ] || hot_copy "$from/core.json" "$live/core.json" || exit 1
 	fi
 	if [ "$from" = "$backup" ];then
+		if [ -f "$backup/snapshot.key" ]; then
+			hot_copy "$backup/snapshot.key" "$live/snapshot.key" || exit 1
+		else
+			rm -f "$live/snapshot.key"
+		fi
 		hot_copy "$backup/snapshot" "$live/snapshot" && hot_copy "$backup/files.md5" "$live/files.md5" || exit 1
 	else
+		if [ -n "${FSS_CANDIDATE_KEY:-}" ]; then
+			printf '%s\n' "$FSS_CANDIDATE_KEY" >"$live/snapshot.key"
+		else
+			rm -f "$live/snapshot.key"
+		fi
 		hot_copy "$tier_work/request" "$live/snapshot" &&
 			slot_md5_manifest >files.next &&
 			mv files.next files.md5 || exit 1
@@ -584,6 +608,15 @@ live_command() (
 	cp "$tier_work/timing" "$txn_work/execution" || exit 1
 	if [ "$rc" = 0 ];then
 		: >"$tier_work/publishing" && live_publish "$stage" || rc=1
+	fi
+	# Inline local verification right after publish for Tier 0/1/2 (no DNS restart),
+	# eliminating a redundant cold ss_shunt_engine.sh verify local process spawn.
+	if [ "$rc" = 0 ] && [ "${FSS_VERIFY_FULL_PROBE:-0}" != 1 ] && ! live_has dns; then
+		if ( cd "$live" && listeners && verify_firewall_sets ); then
+			printf '%s %s\n' "$txn_id" "${FSS_CANDIDATE_KEY:-}" >"$txn_work/live.verified" 2>/dev/null || :
+		else
+			rc=1
+		fi
 	fi
 	if [ "$rc" != 0 ] && [ -s "$tier_work/log" ]; then
 		tail -n 3 "$tier_work/log" >&2

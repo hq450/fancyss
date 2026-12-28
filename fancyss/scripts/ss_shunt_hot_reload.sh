@@ -24,11 +24,27 @@ hot_list_outbounds() {
 }
 
 hot_check_live_rules() {
-	local live
-	live=$(run "$XAPI_TOOL_BIN" routing-list-rule --server "$XRAY_API_SERVER") || return 1
-	printf '%s' "$live" | jq -e --slurpfile config "$1" '
-		.rules == ($config[0].routing.rules | map({rule_tag:(.ruleTag // ""),tag:(.outboundTag // "")}))' >/dev/null || return 1
-	[ -z "${2:-}" ] || hot_check_witnesses "$2"
+	local cfg="$1" wit="${2:-}" chk_h="${3:-0}"
+	set -- routing-verify --server "$XRAY_API_SERVER" --config "$cfg"
+	[ -z "$wit" ] || set -- "$@" --witnesses "$wit"
+	[ "$chk_h" != 1 ] || set -- "$@" --check-handlers
+	run "$XAPI_TOOL_BIN" "$@" >/dev/null 2>&1
+}
+
+hot_add_outbounds_rpc() {
+	local json_file="$1" log_file="$2" rc=0
+	if [ -n "${XAPI_TOOL_BIN:-}" ]; then
+		run "$XAPI_TOOL_BIN" handler-add-outbound-json --server "$XRAY_API_SERVER" --config "$json_file" >"$log_file" 2>&1 || rc=$?
+		if [ "$rc" = 0 ]; then
+			return 0
+		fi
+		if [ "$rc" != 3 ]; then
+			return "$rc"
+		fi
+		hot_log "当前 Xray 核心不支持 JSON 出站直注，回退原生 xray api ado。"
+	fi
+	run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado \
+		--server="$XRAY_API_SERVER" "$json_file" >"$log_file" 2>&1
 }
 
 hot_render_rules() (
@@ -65,25 +81,27 @@ hot_write_candidate_config() {
 hot_add_outbounds() {
 	local id tag
 	[ -s "$HOT_WORK/missing" ] || return 0
-	jq -er --rawfile missing "$HOT_WORK/missing" --rawfile before "$HOT_WORK/before.tags" '
-		($before | split("\n") | map(select(length>0))) as $base |
-		($missing | split("\n") | map(select(length>0) | "proxy"+.)) as $tags |
-		(.outbounds | INDEX(.tag)) as $map |
-		reduce $tags[] as $t ({seen:$base, out:[]};
-			.seen as $seen |
-			($map[$t] // error("missing_outbound")) as $ob |
-			([$ob.proxySettings.tag, $ob.streamSettings.sockopt.dialerProxy] | map(strings | select(length>0))) as $deps |
-			if all($deps[]; . as $d | ($seen | index($d) != null)) then
-				{seen: ($seen + [$t]), out: (.out + [$t])}
-			else error("missing_dependency") end) |
-		.out[]
-	' "$HOT_WORK/next.json" >"$HOT_WORK/add.batch.tags" || return 1
-	jq -es '{outbounds:.}' "$HOT_WORK/additions" >"$HOT_WORK/add.json" || return 1
+	if [ ! -s "$HOT_WORK/add.json" ] || [ ! -s "$HOT_WORK/add.batch.tags" ]; then
+		jq -er --rawfile missing "$HOT_WORK/missing" --rawfile before "$HOT_WORK/before.tags" '
+			($before | split("\n") | map(select(length>0))) as $base |
+			($missing | split("\n") | map(select(length>0) | "proxy"+.)) as $tags |
+			(.outbounds | INDEX(.tag)) as $map |
+			reduce $tags[] as $t ({seen:$base, out:[]};
+				.seen as $seen |
+				($map[$t] // error("missing_outbound")) as $ob |
+				([$ob.proxySettings.tag, $ob.streamSettings.sockopt.dialerProxy] | map(strings | select(length>0))) as $deps |
+				if all($deps[]; . as $d | ($seen | index($d) != null)) then
+					{seen: ($seen + [$t]), out: (.out + [$t])}
+				else error("missing_dependency") end) |
+			.out[]
+		' "$HOT_WORK/next.json" >"$HOT_WORK/add.batch.tags" || return 1
+		jq -es '{outbounds:.}' "$HOT_WORK/additions" >"$HOT_WORK/add.json" || return 1
+	fi
 	# Record intent before RPC for every tag in the batch: a partial failure
 	# may still have registered earlier outbounds in the batch.
 	cat "$HOT_WORK/add.batch.tags" >>"$HOT_WORK/added" || return 1
 	hot_log "动态批量添加 Xray 出站（$(wc -l <"$HOT_WORK/add.batch.tags" | tr -d ' ') 个）。"
-	if ! run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api ado --server="$XRAY_API_SERVER" "$HOT_WORK/add.json" >"$HOT_WORK/ado.log" 2>&1; then
+	if ! hot_add_outbounds_rpc "$HOT_WORK/add.json" "$HOT_WORK/ado.log"; then
 		while IFS= read -r tag; do
 			if grep -Fq "existing tag found: $tag" "$HOT_WORK/ado.log"; then
 				grep -Fxv "$tag" "$HOT_WORK/added" >"$HOT_WORK/added.tmp" && mv -f "$HOT_WORK/added.tmp" "$HOT_WORK/added"
@@ -98,12 +116,13 @@ hot_add_outbounds() {
 }
 
 hot_replace_rules() {
-	local rc=0
+	local cfg="$1" wit="${2:-}" rc=0
 	[ -n "${XAPI_TOOL_BIN:-}" ] || return 1
-	run "$XAPI_TOOL_BIN" routing-replace-rules --server "$XRAY_API_SERVER" --config "$1" >"$HOT_WORK/adrules.log" 2>&1 || rc=$?
+	set -- routing-replace-rules --server "$XRAY_API_SERVER" --config "$cfg" --verify
+	[ -z "$wit" ] || set -- "$@" --witnesses "$wit"
+	run "$XAPI_TOOL_BIN" "$@" >"$HOT_WORK/adrules.log" 2>&1 || rc=$?
 	if [ "$rc" = 0 ]; then
-		hot_check_live_rules "$1" "${2:-}"
-		return $?
+		return 0
 	fi
 	# Only a validated native-only condition may request a second
 	# decoder. Unknown fields can silently disappear in Go JSON.
@@ -113,17 +132,16 @@ hot_replace_rules() {
 	fi
 	hot_log "规则含仅原生 API 支持的条件，改用 Xray adrules。"
 	run env "xray.location.asset=$(fss_shunt_xray_asset_dir)" "$XRAY_BIN" api adrules \
-		--server="$XRAY_API_SERVER" "$1" >/dev/null 2>&1 && hot_check_live_rules "$1" "${2:-}"
+		--server="$XRAY_API_SERVER" "$cfg" >/dev/null 2>&1 && hot_check_live_rules "$cfg" "$wit"
 }
 
 hot_copy() {
-	local src="$1" dst="$2" dir="${2%/*}/.fss-hot-copy.$$" rc=0
+	local src="$1" dst="$2" tmp="${2}.tmp.$$"
 	if [ ! -f "$src" ]; then rm -f "$dst"; return $?; fi
 	cmp -s "$src" "$dst" && return 0
-	(umask 077; mkdir "$dir") || return 1
-	cp "$src" "$dir/file" && mv -f "$dir/file" "$dst" || rc=1
-	rm -rf "$dir"
-	return "$rc"
+	cp "$src" "$tmp" && mv -f "$tmp" "$dst" && return 0
+	rm -f "$tmp"
+	return 1
 }
 
 hot_remove_outbound_confirmed() {

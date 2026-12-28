@@ -343,11 +343,11 @@ bridge_plan() {
 	native=$(jq -r '.planId//empty' preview) || return 1
 	page=$(bridge_page_signature) && fss_profile_hash "$page" || return 1
 	if [ "$bridge_vnode_draft_only" = 1 ]; then
-		real_hash=$(jq -ceS '.profiles' body | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$real_hash" || return 1
-		external=$(printf '%s\n%s\n%s' "$native" "$page" "$real_hash" | "$profile_tool" shunt-digest --stdin) &&
+		real_hash=$(jq -ceS '.profiles' body | bridge_sha256_stdin) && fss_profile_hash "$real_hash" || return 1
+		external=$(printf '%s\n%s\n%s' "$native" "$page" "$real_hash" | bridge_sha256_stdin) &&
 			fss_profile_hash "$external" || return 1
 	else
-		external=$(printf '%s\n%s' "$native" "$page" | "$profile_tool" shunt-digest --stdin) &&
+		external=$(printf '%s\n%s' "$native" "$page" | bridge_sha256_stdin) &&
 			fss_profile_hash "$external" || return 1
 	fi
 	external="sha256:$external"
@@ -559,8 +559,10 @@ bridge_locked() {
 		if [ "$ar_same_rev" = true ]; then
 			echo '{"op":"load","side":"applied"}' | bridge_store >applied && cp applied saved || return 1
 		else
-			echo '{"op":"load","side":"applied"}' | bridge_store >applied &&
-				echo '{"op":"load","side":"saved"}' | bridge_store >saved || return 1
+			echo '{"op":"load-pair"}' | bridge_store >pair.load &&
+				jq -ce 'select(.ok==true)|.applied' pair.load >applied &&
+				{ jq -e '.sameKey==true' pair.load >/dev/null && cp applied saved || jq -ce '.saved' pair.load >saved; } || return 1
+			rm -f pair.load
 		fi
 		bridge_applied_loaded=1
 		if ! bridge_refresh; then

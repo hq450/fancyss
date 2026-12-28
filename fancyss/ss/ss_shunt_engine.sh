@@ -41,9 +41,14 @@ eng_mode_label() {
 . /koolshare/scripts/ss_common_util.sh || exit 1
 . /koolshare/ss/ss_shunt_helpers.sh || exit 1
 . /koolshare/ss/ss_shunt_dual.sh || exit 1
-. /koolshare/scripts/ss_dns_chinadns.sh || exit 1
-. /koolshare/scripts/ss_wan.sh || exit 1
-. /koolshare/scripts/ss_dns_joint.sh || exit 1
+eng_dns_libs_loaded=0
+eng_load_dns_libs() {
+	[ "$eng_dns_libs_loaded" != 1 ] || return 0
+	. /koolshare/scripts/ss_dns_chinadns.sh || return 1
+	. /koolshare/scripts/ss_wan.sh || return 1
+	. /koolshare/scripts/ss_dns_joint.sh || return 1
+	eng_dns_libs_loaded=1
+}
 if [ "$1" = reap ]; then
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock || exit 1
 	flock -n 8 && flock -n 9 || exit 75
@@ -63,14 +68,14 @@ fi
 regular owner && read -r id <owner && printf '%s\n' "$id" | grep -Eq '^[0-9a-f]{12}$' || exit 1
 # A stable private asset directory lets a live Xray resolve new digest
 # names without modifying the packaged DAT tree.
-if [ -f /koolshare/scripts/ss_shunt_presets.sh ]; then
-	. /koolshare/scripts/ss_shunt_presets.sh || exit 1
-	case "$1" in
-	replace|inplace)
-		regular "$source_file" && extra_assets "$source_file" /koolshare/configs/fancyss/shunt-ledger/extra "$root/assets" "$dat" || exit 1 ;;
-	esac
-	[ ! -d "$root/assets" ] || dat="$root/assets"
-fi
+case "$1" in
+replace|inplace)
+	if [ -f /koolshare/scripts/ss_shunt_presets.sh ]; then
+		. /koolshare/scripts/ss_shunt_presets.sh || exit 1
+		regular "$source_file" && extra_assets "$source_file" /koolshare/configs/fancyss/shunt-ledger/extra "$root/assets" "$dat" || exit 1
+	fi ;;
+esac
+[ ! -d "$root/assets" ] || dat="$root/assets"
 active=""
 if [ -e active ]; then
 	regular active && read -r active <active || exit 1
@@ -109,12 +114,14 @@ slot_core_label() {
 	fi
 }
 slot_md5_manifest() {
+	local extra=""
+	[ ! -f snapshot.key ] || extra="snapshot.key"
 	if slot_is_standalone .; then
-		md5sum snapshot ingress core.json standalone.json dns.conf ports dual/* ondemand/*
+		md5sum snapshot ingress core.json standalone.json dns.conf ports dual/* ondemand/* $extra
 	elif [ -f core.json ]; then
-		md5sum snapshot ingress core.json xray.json dns.conf ports dual/* ondemand/*
+		md5sum snapshot ingress core.json xray.json dns.conf ports dual/* ondemand/* $extra
 	else
-		md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/*
+		md5sum snapshot ingress xray.json dns.conf ports dual/* ondemand/* $extra
 	fi
 }
 
@@ -134,6 +141,7 @@ sync_rev_from() (
 	' "$src" >/dev/null || exit 1
 	if jq -ce .snapshot "$src" >snapshot.next &&
 		mv snapshot.next snapshot &&
+		rm -f snapshot.key &&
 		slot_md5_manifest >files.next &&
 		mv files.next files.md5 &&
 		cp snapshot "$root/request.json.next" &&
@@ -181,6 +189,7 @@ sync_manual_from() (
 			.manualOverrides |= ((. // []) | map(if .groupId == $gid then .targetTag = $tgt else . end))
 		' core.json >core.json.next &&
 		mv snapshot.next snapshot &&
+		rm -f snapshot.key &&
 		mv core.json.next core.json &&
 		slot_md5_manifest >files.next &&
 		mv files.next files.md5 &&
@@ -1166,6 +1175,7 @@ host_chinadns() {
 
 # Use the installed resolver and the same private set map as the firewall.
 render_dns() {
+	eng_load_dns_libs || return 1
 	local v6=0 block_resov=""
 	local fss_joint_owner=1 fss_joint_previous=""
 	if [ -n "$active" ] && private_dir "$root/$active" && regular "$root/$active/owner" &&
@@ -1276,7 +1286,13 @@ prepare_slot() (
 			fi
 		done
 	done
-	render_dns && slot_md5_manifest >files.md5
+	render_dns || exit 1
+	if [ -n "${FSS_CANDIDATE_KEY:-}" ]; then
+		printf '%s\n' "$FSS_CANDIDATE_KEY" >snapshot.key
+	else
+		rm -f snapshot.key
+	fi
+	slot_md5_manifest >files.md5
 )
 
 worker() {
@@ -1296,7 +1312,7 @@ worker_log() {
 	[ -n "$ticks" ] && echo "$pid $ticks" >"$out"
 }
 listeners() {
-	local pid ticks port proto af dns_wait=5000 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=6000
+	local pid ticks dns_wait=5000 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=6000
 	if slot_is_standalone .; then
 		core_bin=$(slot_core_bin .) || return 1
 		read -r core_proto socks_port redir_port <<-EOF
@@ -1305,25 +1321,18 @@ listeners() {
 		[ "$core_proto" != "-" ] || core_proto=""
 		[ "$core_proto" != tuic ] || core_wait=10000
 		owned core.worker "$core_bin" "$PWD/standalone.json" && read -r pid ticks <core.worker || return 1
-		"$proc" wait --pid "$pid" --proto tcp4 --port "$socks_port" --timeout-ms "$core_wait" >/dev/null || return 1
+		"$proc" wait-all --pid "$pid" --start-time "$ticks" --spec "tcp4:$socks_port" --timeout-ms "$core_wait" >/dev/null || return 1
 		if [ "${redir_port:-0}" -gt 0 ]; then
 			owned ipt2socks.worker "$bins/ipt2socks" "$redir_port" && read -r pid ticks <ipt2socks.worker || return 1
-			while read -r port proto af; do
-				[ "$port" != "$socks_port" ] || continue
-				"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 6000 >/dev/null || return 1
-			done <ports
+			"$proc" wait-all --pid "$pid" --start-time "$ticks" --ports-file ports --exclude-port "$socks_port" --timeout-ms 6000 >/dev/null || return 1
 		fi
 	else
 		owned core.worker "$bins/xray" "$PWD/xray.json" && read -r pid ticks <core.worker || return 1
-		while read -r port proto af; do
-			"$proc" wait --pid "$pid" --proto "$proto$af" --port "$port" --timeout-ms 10000 >/dev/null || return 1
-		done <ports
+		"$proc" wait-all --pid "$pid" --start-time "$ticks" --ports-file ports --timeout-ms 10000 >/dev/null || return 1
 	fi
 	owned dns.worker "$(host_dns_bin "$PWD")" "$PWD/dns.conf" && read -r pid ticks <dns.worker || return 1
 	[ ! -f smart ] || dns_wait=8000
-	for proto in tcp4 udp4;do
-		"$proc" wait --pid "$pid" --proto "$proto" --port 1053 --timeout-ms "$dns_wait" >/dev/null || return 1
-	done
+	"$proc" wait-all --pid "$pid" --start-time "$ticks" --spec tcp4:1053 --spec udp4:1053 --timeout-ms "$dns_wait" >/dev/null || return 1
 }
 
 host_xray_gomemlimit() {
@@ -1491,37 +1500,47 @@ probe() {
 	eng_log "✅ DNS解析与代理通道连通性检测通过！"
 }
 
-verify() (
-	local probe_mode="${1:-full}" key="${id%?}$active" family xt prefix addrtype all n item t
+verify_firewall_sets() {
+	local family xt prefix addrtype all n item t
 	local v4_ok v6_ok has_listeners v4_udp v6_udp f_ok f_udp
-	private_dir "$active" && cd "$active" && [ "$(cat owner)" = "$key" ] &&
-		[ "$(cat ingress)" = "$iface $addr" ] &&
-		jq -e --slurpfile current snapshot '.snapshot==$current[0]' "$source_file" >/dev/null &&
-		md5sum -c files.md5 >/dev/null && listeners || exit 1
 	read -r v4_ok v6_ok has_listeners v4_udp v6_udp <<-EOF
 	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true)] | @tsv' dual/dual.json)
 	EOF
 	for family in 4 6;do
 		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; else f_ok=$v6_ok; f_udp=$v6_udp; fi
 		[ "$f_ok" = true ] || continue
-		select_family "$family" || exit 1
-		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}( |$)" || exit 1
-		dual_list "$xt" mangle PREROUTING | grep -Eq "(^| )${prefix}( |$)" || exit 1
+		select_family "$family" || return 1
+		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
+		dual_list "$xt" mangle PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
 		if [ "$has_listeners" = true ]; then
-			dual_list "$xt" filter INPUT | grep -Eq "(^| )${prefix}_IN( |$)" || exit 1
+			dual_list "$xt" filter INPUT | grep -Eq "(^| )${prefix}_IN( |$)" || return 1
 		else
-			dual_list "$xt" filter "${prefix}_IN" >/dev/null || exit 1
+			dual_list "$xt" filter "${prefix}_IN" >/dev/null || return 1
 		fi
-		dual_list "$xt" filter "$prefix" >/dev/null || exit 1
-		ipset list -n >live || exit 1
+		dual_list "$xt" filter "$prefix" >/dev/null || return 1
+		ipset list -n >live || return 1
 		while read -r n item; do
-			regular "$item.owned" && grep -Fxq "$item" live || exit 1
+			regular "$item.owned" && grep -Fxq "$item" live || return 1
 		done <"v$family.sets"
 		if [ "$f_udp" = true ];then
 			ip "-$family" rule show | grep '^10146:' | grep -q '346' &&
-				ip "-$family" route show table 346 | grep -q 'local .*dev lo' || exit 1
+				ip "-$family" route show table 346 | grep -q 'local .*dev lo' || return 1
 		fi
 	done
+	return 0
+}
+
+verify() (
+	local probe_mode="${1:-full}" key="${id%?}$active"
+	private_dir "$active" && cd "$active" && [ "$(cat owner)" = "$key" ] &&
+		[ "$(cat ingress)" = "$iface $addr" ] &&
+		md5sum -c files.md5 >/dev/null || exit 1
+	if [ -n "${FSS_VERIFY_KEY:-}" ] && [ -s snapshot.key ] && [ "$(cat snapshot.key)" = "$FSS_VERIFY_KEY" ]; then
+		:
+	else
+		jq -e --slurpfile current snapshot '.snapshot==$current[0]' "$source_file" >/dev/null || exit 1
+	fi
+	listeners && verify_firewall_sets || exit 1
 	[ "${FSS_VERIFY_FULL_PROBE:-0}" != 1 ] || probe_mode=full
 	case "$probe_mode" in
 	local) return 0 ;;
@@ -1532,6 +1551,7 @@ verify() (
 )
 
 host_dns_cache_action() (
+	eng_load_dns_libs || exit 1
 	local kind="$1" op="$2" target="${3:-}" cdb="" vdb="" snap_file="" cache_mgr="$bins/dns_cache_mgr"
 	local bak_conf="dns.conf.cachebak.$$" new_conf="dns.conf.cachenext.$$" bak_dir=".cachebak.$$"
 	local chng_cache_suffix="" op_err="" _f="" _removed=0 _ig="" dm_pids=""
@@ -1738,6 +1758,7 @@ host_dns_cache_action() (
 # Hot-reload only the active DNS resolver (smartdns or chinadns-ng) in-place,
 # keeping Xray/standalone core, iptables, and ipset completely untouched.
 host_dns_reload() (
+	eng_load_dns_libs || exit 1
 	local v6=0 is_smart=0 live_dir="" stg="" bak_conf="" new_conf="" bak_nc="" bak_wl="" bak_bl="" bak_ap=""
 	local block_resov="" _f="" dm_pids="" dns_bin=""
 	[ -n "$active" ] && private_dir "$active" && cd "$active" || exit 1
@@ -1799,6 +1820,10 @@ host_dns_reload() (
 	fi
 	[ -s "$live_dir/$new_conf" ] || { rm -rf "$stg" "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
 
+	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || { rm -rf "$stg" "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	[ "$is_smart" = 1 ] || host_stop_airport_sidecars "$live_dir"
+	[ -d "$bak_ap" ] && rm -f "$bak_ap"/sidecar_*.worker || :
+
 	if [ "$is_smart" = 1 ]; then
 		[ -f "$stg/nocache.txt" ] && cp -f "$stg/nocache.txt" "$live_dir/nocache.txt" || rm -f "$live_dir/nocache.txt"
 		[ -f "$stg/whitelist_ip.txt" ] && cp -f "$stg/whitelist_ip.txt" "$live_dir/whitelist_ip.txt" || :
@@ -1806,6 +1831,7 @@ host_dns_reload() (
 	rm -rf "$live_dir/airport"
 	if [ -d "$stg/airport" ]; then
 		cp -R "$stg/airport" "$live_dir/airport"
+		rm -f "$live_dir"/airport/sidecar_*.worker
 		if [ -f "$live_dir/airport/ss_node_domains_airport_targets.tsv" ]; then
 			sed "s|$stg/|$live_dir/|g" "$live_dir/airport/ss_node_domains_airport_targets.tsv" >"$live_dir/airport/ss_node_domains_airport_targets.tsv.tmp.$$" &&
 				mv -f "$live_dir/airport/ss_node_domains_airport_targets.tsv.tmp.$$" "$live_dir/airport/ss_node_domains_airport_targets.tsv" || rm -f "$live_dir/airport/ss_node_domains_airport_targets.tsv.tmp.$$"
@@ -1818,9 +1844,6 @@ host_dns_reload() (
 	[ -f "$stg/joint.index" ] && cp -f "$stg/joint.index" "$live_dir/joint.index" || :
 	[ -f "$stg/joint.status" ] && cp -f "$stg/joint.status" "$live_dir/joint.status" || :
 	rm -rf "$stg"
-
-	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || { rm -rf "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
-	[ "$is_smart" = 1 ] || host_stop_airport_sidecars "$live_dir"
 
 	if mv -f "$new_conf" dns.conf && host_dns_start 0 && listeners && probe_dns; then
 		slot_md5_manifest >files.next && mv -f files.next files.md5

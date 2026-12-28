@@ -13,11 +13,21 @@ bridge_host_call() (
 	bridge_locked
 )
 
+bridge_sha256_stdin() {
+	if type sha256sum >/dev/null 2>&1; then
+		sha256sum | awk '{print $1}'
+	elif type openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 2>/dev/null | awk '{print $NF}'
+	else
+		"$profile_tool" shunt-digest --stdin
+	fi
+}
+
 bridge_page_signature() (
 	. /koolshare/scripts/ss_partial_apply.sh || exit 1
 	local signature
 	signature=$(apply_settings_signature) || exit 1
-	printf '%s' "$signature" | "$profile_tool" shunt-digest --stdin
+	printf '%s' "$signature" | bridge_sha256_stdin
 )
 
 bridge_collect_lan() {

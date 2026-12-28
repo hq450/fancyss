@@ -129,33 +129,46 @@ fss_catalog_reply() {
 
 fss_catalog_apply() {
 	local catalog_output="${2:-}"
-	local request="$1" plan="$txn_work/catalog.plan" catalog_ticket candidate_key
-	local file="$txn_work/catalog.candidate" state
+	local request="$1" prep="$txn_work/catalog.prep" catalog_ticket="" candidate_key="" old_key=""
+	local file="$txn_work/catalog.candidate" state="" old_opts="" next_opts=""
+	local catalog_precomputed=0 catalog_old_key="" catalog_candidate_key="" FSS_VERIFY_KEY=""
 	[ ! -e "$txn_dir/txn.json" ] && [ ! -e "$txn_dir/catalog.pending" ] || return 1
-	txn_store <"$request" >"$plan" || return 1
-	state=$(jq -er .status "$plan") || return 1
+	if grep -Fq '"catalog-prepare"' "$request" 2>/dev/null; then
+		txn_store <"$request" >"$prep" || return 1
+	else
+		jq -ce '.op="catalog-prepare"' "$request" | txn_store >"$prep" || return 1
+	fi
+	IFS="$(printf '\t')" read -r state catalog_ticket candidate_key old_key old_opts next_opts <<-EOF
+	$(jq -r '[(.status // ""), (.ticket // ""), (.key // ""), (.oldKey // ""), ((.oldOptions // null) | if . == null then "" else tojson end), ((.nextOptions // null) | if . == null then "" else tojson end)] | @tsv' "$prep")
+	EOF
 	case "$state" in
-	noop|blocked) fss_catalog_reply '{ok,status,savedRev,appliedRev,report}' "$plan";return ;;
-	changed) ;;
+	need_full_catalog) return 2 ;;
+	noop|blocked) fss_catalog_reply '{ok,status,savedRev,appliedRev,report}' "$prep"; return 0 ;;
+	staged) ;;
 	*) return 1 ;;
 	esac
-	catalog_ticket=$(jq -er .ticket "$plan") || return 1
-	candidate_key=$(jq -ce --arg ticket "$catalog_ticket" '.op="catalog-stage"|.ticket=$ticket' "$request" |
-		txn_store | jq -er 'select(.status=="staged")|.key') || return 1
-	if jq -cn --arg ticket "$catalog_ticket" '{op:"catalog-candidate",ticket:$ticket}' | txn_store >"$file" &&
-		txn_catalog_launch "$file" && txn_host_verify "$file" "${catalog_verify_mode:-full}" &&
+	[ -n "$catalog_ticket" ] && [ -n "$candidate_key" ] || return 1
+	jq -ce .candidate "$prep" >"$file" &&
+		jq -ce .preview "$prep" >"$txn_work/host.plan" &&
+		printf '%s\n' "$old_opts" >"$txn_work/old.options" &&
+		printf '%s\n' "$next_opts" >"$txn_work/next.options" || return 1
+	catalog_precomputed=1
+	catalog_old_key="$old_key"
+	catalog_candidate_key="$candidate_key"
+	if txn_catalog_launch "$file" &&
+		FSS_VERIFY_KEY="$candidate_key" txn_host_verify "$file" "${catalog_verify_mode:-full}" &&
 		fss_catalog_finish commit "$candidate_key"; then
 		txn_host_finish || return 1
 	else
 		# A lost commit reply is resolved using the actual head. Never
 		# roll back a generation which already won the atomic rename.
 		if [ -e "$txn_dir/catalog.pending" ]; then
-			fss_catalog_recover || { fss_catalog_reply -n '{"ok":false,"status":"failed_rollback_error"}';return; }
+			fss_catalog_recover || { fss_catalog_reply -n '{"ok":false,"status":"failed_rollback_error"}'; return; }
 		elif [ "$(txn_read state|jq -er .applied.key)" != "$candidate_key" ]; then
 			return 1
 		fi
 	fi
-	fss_catalog_reply --slurpfile p "$plan" '.+{ok:(.status=="applied"),report:$p[0].report}' "$txn_work/catalog.result"
+	fss_catalog_reply --slurpfile p "$prep" '.+{ok:(.status=="applied"),report:$p[0].report}' "$txn_work/catalog.result"
 }
 
 # Consume only while the service owner holds the writer locks. An event

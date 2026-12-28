@@ -1,0 +1,312 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 5/5] HandlerService AddOutboundJSON and ListOutboundTags gRPC RPCs
+
+Add two additive gRPC methods to xray.app.proxyman.command.HandlerService:
+- AddOutboundJSON(serial.TypedMessage) -> AddOutboundResponse: decodes standard
+  Xray outbound JSON (`{"outbounds":[...]}`) in-process via infra/conf/serial
+  and registers each outbound handler directly, eliminating spawning the 6MB UPX
+  `xray api ado` CLI binary during hot reload (saving 1.1s-3.4s and +20MB RAM).
+- ListOutboundTags(ListOutboundsRequest) -> ListOutboundsResponse: returns only
+  outbound tags without serializing SenderSettings/ProxySettings credentials.
+---
+
+diff --git a/app/proxyman/command/add_outbound_json.go b/app/proxyman/command/add_outbound_json.go
+new file mode 100644
+index 0000000..b12872b
+--- /dev/null
++++ b/app/proxyman/command/add_outbound_json.go
+@@ -0,0 +1,113 @@
++package command
++
++import (
++	"context"
++
++	"github.com/xtls/xray-core/app/commander"
++	"github.com/xtls/xray-core/common/errors"
++	"github.com/xtls/xray-core/common/serial"
++	"github.com/xtls/xray-core/core/configpb"
++	grpc "google.golang.org/grpc"
++)
++
++const maxOutboundJSONBytes = 4 * 1024 * 1024
++
++// DecodeOutboundsJSON is registered by infra/conf/serial at init time to decode
++// standard Xray JSON (`{"outbounds":[...]}`) into protobuf OutboundHandlerConfig
++// entries without introducing an import cycle between app/proxyman/command and
++// infra/conf.
++var DecodeOutboundsJSON func(raw []byte) ([]*configpb.OutboundHandlerConfig, error)
++
++// AddOutboundJSON decodes one or more JSON outbounds using Xray's own config
++// builder and registers them directly in-process, avoiding spawning a second
++// xray CLI binary (`xray api ado`) during hot reload.
++func (s *handlerServer) AddOutboundJSON(ctx context.Context, request *serial.TypedMessage) (*AddOutboundResponse, error) {
++	if DecodeOutboundsJSON == nil {
++		return nil, errors.New("outbound JSON decoder is not registered")
++	}
++	if request == nil || len(request.Value) == 0 {
++		return nil, errors.New("empty outbound JSON payload")
++	}
++	if len(request.Value) > maxOutboundJSONBytes {
++		return nil, errors.New("outbound JSON payload too large")
++	}
++	built, err := DecodeOutboundsJSON(request.Value)
++	if err != nil {
++		return nil, err
++	}
++	if len(built) == 0 {
++		return nil, errors.New("no valid outbound found")
++	}
++	for _, ob := range built {
++		if err := s.addOutbound(ob); err != nil {
++			return nil, err
++		}
++	}
++	return &AddOutboundResponse{}, nil
++}
++
++// ListOutboundTags returns outbound handler tags only (omitting SenderSettings
++// and ProxySettings credentials) for fast, lightweight hot-reload inventory.
++func (s *handlerServer) ListOutboundTags(ctx context.Context, request *ListOutboundsRequest) (*ListOutboundsResponse, error) {
++	handlers := s.ohm.ListHandlers(ctx)
++	response := &ListOutboundsResponse{
++		Outbounds: make([]*configpb.OutboundHandlerConfig, 0, len(handlers)),
++	}
++	for _, handler := range handlers {
++		if _, ok := handler.(*commander.Outbound); ok {
++			continue
++		}
++		response.Outbounds = append(response.Outbounds, &configpb.OutboundHandlerConfig{
++			Tag: handler.Tag(),
++		})
++	}
++	return response, nil
++}
++
++func _HandlerService_AddOutboundJSON_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
++	in := new(serial.TypedMessage)
++	if err := dec(in); err != nil {
++		return nil, err
++	}
++	adder, ok := srv.(interface {
++		AddOutboundJSON(context.Context, *serial.TypedMessage) (*AddOutboundResponse, error)
++	})
++	if !ok {
++		return nil, errors.New("AddOutboundJSON not implemented")
++	}
++	if interceptor == nil {
++		return adder.AddOutboundJSON(ctx, in)
++	}
++	info := &grpc.UnaryServerInfo{
++		Server:     srv,
++		FullMethod: "/xray.app.proxyman.command.HandlerService/AddOutboundJSON",
++	}
++	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
++		return adder.AddOutboundJSON(ctx, req.(*serial.TypedMessage))
++	}
++	return interceptor(ctx, in, info, handler)
++}
++
++func _HandlerService_ListOutboundTags_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
++	in := new(ListOutboundsRequest)
++	if err := dec(in); err != nil {
++		return nil, err
++	}
++	lister, ok := srv.(interface {
++		ListOutboundTags(context.Context, *ListOutboundsRequest) (*ListOutboundsResponse, error)
++	})
++	if !ok {
++		return srv.(HandlerServiceServer).ListOutbounds(ctx, in)
++	}
++	if interceptor == nil {
++		return lister.ListOutboundTags(ctx, in)
++	}
++	info := &grpc.UnaryServerInfo{
++		Server:     srv,
++		FullMethod: "/xray.app.proxyman.command.HandlerService/ListOutboundTags",
++	}
++	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
++		return lister.ListOutboundTags(ctx, req.(*ListOutboundsRequest))
++	}
++	return interceptor(ctx, in, info, handler)
++}
+diff --git a/app/proxyman/command/add_outbound_json_server_test.go b/app/proxyman/command/add_outbound_json_server_test.go
+new file mode 100644
+index 0000000..1663692
+--- /dev/null
++++ b/app/proxyman/command/add_outbound_json_server_test.go
+@@ -0,0 +1,59 @@
++package command
++
++import (
++	"context"
++	"errors"
++	"strings"
++	"testing"
++
++	"github.com/xtls/xray-core/common/serial"
++	"github.com/xtls/xray-core/core/configpb"
++)
++
++func TestAddOutboundJSONServerBehavior(t *testing.T) {
++	orig := DecodeOutboundsJSON
++	defer func() { DecodeOutboundsJSON = orig }()
++
++	var added []string
++	DecodeOutboundsJSON = func(raw []byte) ([]*configpb.OutboundHandlerConfig, error) {
++		if strings.Contains(string(raw), "bad") {
++			return nil, errors.New("bad outbound json")
++		}
++		return []*configpb.OutboundHandlerConfig{
++			{Tag: "proxy1"},
++			{Tag: "proxy2"},
++		}, nil
++	}
++
++	srv := &handlerServer{
++		addOutbound: func(cfg *configpb.OutboundHandlerConfig) error {
++			if cfg.Tag == "proxy2" && len(added) > 0 && added[0] == "dup" {
++				return errors.New("existing tag found: proxy2")
++			}
++			added = append(added, cfg.Tag)
++			return nil
++		},
++	}
++
++	if _, err := srv.AddOutboundJSON(context.Background(), &serial.TypedMessage{}); err == nil {
++		t.Fatal("expected error on empty payload")
++	}
++	if _, err := srv.AddOutboundJSON(context.Background(), &serial.TypedMessage{Value: []byte(`{"bad":1}`)}); err == nil {
++		t.Fatal("expected decode error")
++	}
++	if len(added) != 0 {
++		t.Fatalf("expected 0 registrations on decode error, got %v", added)
++	}
++	if _, err := srv.AddOutboundJSON(context.Background(), &serial.TypedMessage{Value: []byte(`{"outbounds":[]}`)}); err != nil {
++		t.Fatalf("unexpected error: %v", err)
++	}
++	if len(added) != 2 || added[0] != "proxy1" || added[1] != "proxy2" {
++		t.Fatalf("unexpected added order: %v", added)
++	}
++
++	added = []string{"dup"}
++	_, err := srv.AddOutboundJSON(context.Background(), &serial.TypedMessage{Value: []byte(`{"outbounds":[]}`)})
++	if err == nil || !strings.Contains(err.Error(), "existing tag found: proxy2") {
++		t.Fatalf("expected duplicate tag error, got %v", err)
++	}
++}
+diff --git a/app/proxyman/command/add_outbound_json_test.go b/app/proxyman/command/add_outbound_json_test.go
+new file mode 100644
+index 0000000..eae9a93
+--- /dev/null
++++ b/app/proxyman/command/add_outbound_json_test.go
+@@ -0,0 +1,53 @@
++package command_test
++
++import (
++	"testing"
++
++	"github.com/xtls/xray-core/app/proxyman/command"
++	_ "github.com/xtls/xray-core/infra/conf/serial"
++)
++
++func TestAddOutboundJSONDecoder(t *testing.T) {
++	if command.DecodeOutboundsJSON == nil {
++		t.Fatal("DecodeOutboundsJSON hook was not registered by infra/conf/serial")
++	}
++
++	raw := []byte(`{"outbounds":[
++		{"tag":"proxy101","protocol":"freedom","settings":{}},
++		{"tag":"proxy102","protocol":"socks","settings":{"address":"127.0.0.1","port":1080}}
++	]}`)
++	built, err := command.DecodeOutboundsJSON(raw)
++	if err != nil {
++		t.Fatalf("unexpected decode error: %v", err)
++	}
++	if len(built) != 2 {
++		t.Fatalf("expected 2 outbounds, got %d", len(built))
++	}
++	if built[0].Tag != "proxy101" || built[1].Tag != "proxy102" {
++		t.Fatalf("unexpected tags: %q, %q", built[0].Tag, built[1].Tag)
++	}
++	if built[0].ProxySettings == nil || built[1].ProxySettings == nil {
++		t.Fatalf("expected non-nil ProxySettings")
++	}
++
++	if _, err := command.DecodeOutboundsJSON([]byte(`{"outbounds":[]}`)); err == nil {
++		t.Fatal("expected error for empty outbounds list")
++	}
++
++	if _, err := command.DecodeOutboundsJSON([]byte(`{"outbounds":[{"tag":"ok1","protocol":"freedom"},{"tag":"bad2","protocol":"nonexistent-proto"}]}`)); err == nil {
++		t.Fatal("expected error for invalid protocol in batch")
++	}
++
++	var hasAddJSON, hasListTags bool
++	for _, m := range command.HandlerService_ServiceDesc.Methods {
++		if m.MethodName == "AddOutboundJSON" {
++			hasAddJSON = true
++		}
++		if m.MethodName == "ListOutboundTags" {
++			hasListTags = true
++		}
++	}
++	if !hasAddJSON || !hasListTags {
++		t.Fatalf("expected AddOutboundJSON=%v and ListOutboundTags=%v in HandlerService_ServiceDesc", hasAddJSON, hasListTags)
++	}
++}
+diff --git a/app/proxyman/command/command_grpc.pb.go b/app/proxyman/command/command_grpc.pb.go
+index c5e7274..1fc1af1 100644
+--- a/app/proxyman/command/command_grpc.pb.go
++++ b/app/proxyman/command/command_grpc.pb.go
+@@ -457,6 +457,14 @@ var HandlerService_ServiceDesc = grpc.ServiceDesc{
+ 			MethodName: "ListOutbounds",
+ 			Handler:    _HandlerService_ListOutbounds_Handler,
+ 		},
++		{
++			MethodName: "AddOutboundJSON",
++			Handler:    _HandlerService_AddOutboundJSON_Handler,
++		},
++		{
++			MethodName: "ListOutboundTags",
++			Handler:    _HandlerService_ListOutboundTags_Handler,
++		},
+ 	},
+ 	Streams:  []grpc.StreamDesc{},
+ 	Metadata: "app/proxyman/command/command.proto",
+diff --git a/infra/conf/serial/handler_json_init.go b/infra/conf/serial/handler_json_init.go
+new file mode 100644
+index 0000000..99c3e80
+--- /dev/null
++++ b/infra/conf/serial/handler_json_init.go
+@@ -0,0 +1,32 @@
++package serial
++
++import (
++	"bytes"
++
++	proxymancommand "github.com/xtls/xray-core/app/proxyman/command"
++	"github.com/xtls/xray-core/common/errors"
++	"github.com/xtls/xray-core/core/configpb"
++)
++
++func init() {
++	proxymancommand.DecodeOutboundsJSON = decodeOutboundsJSON
++}
++
++func decodeOutboundsJSON(raw []byte) ([]*configpb.OutboundHandlerConfig, error) {
++	cfg, err := DecodeJSONConfig(bytes.NewReader(raw))
++	if err != nil {
++		return nil, errors.New("failed to decode outbound JSON").Base(err)
++	}
++	if len(cfg.OutboundConfigs) == 0 {
++		return nil, errors.New("no valid outbound found")
++	}
++	out := make([]*configpb.OutboundHandlerConfig, 0, len(cfg.OutboundConfigs))
++	for _, ob := range cfg.OutboundConfigs {
++		built, err := ob.Build()
++		if err != nil {
++			return nil, errors.New("failed to build outbound ", ob.Tag).Base(err)
++		}
++		out = append(out, built)
++	}
++	return out, nil
++}

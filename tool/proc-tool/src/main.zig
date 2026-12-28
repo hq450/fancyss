@@ -1195,6 +1195,233 @@ fn cmdWait(args: []const []const u8) u8 {
     }
 }
 
+const WaitSpec = struct {
+    proto: Proto,
+    port: u16,
+};
+
+fn collectPidSocketInodes(pid: i32, out: *[512]u64) usize {
+    var dir_path: [64]u8 = undefined;
+    const dir_z = std.fmt.bufPrintZ(&dir_path, "/proc/{d}/fd", .{pid}) catch return 0;
+    const dir_fd = openDirZ(dir_z.ptr) orelse return 0;
+    defer _ = linux.close(dir_fd);
+
+    var dent_buf: [4096]u8 align(@alignOf(linux.dirent64)) = undefined;
+    var link_buf: [128]u8 = undefined;
+    var len: usize = 0;
+
+    while (true) {
+        const rc = linux.getdents64(dir_fd, &dent_buf, dent_buf.len);
+        const signed: isize = @bitCast(rc);
+        if (signed <= 0) break;
+        const nread: usize = @intCast(rc);
+        var pos: usize = 0;
+        while (pos < nread) {
+            const dent: *const linux.dirent64 = @ptrCast(@alignCast(&dent_buf[pos]));
+            if (dent.reclen == 0) break;
+            pos += dent.reclen;
+
+            const name_ptr: [*:0]const u8 = @ptrCast(&dent.name);
+            const name = mem.sliceTo(name_ptr, 0);
+            if (name.len == 0 or name[0] == '.') continue;
+
+            const lrc = linux.readlinkat(dir_fd, name_ptr, &link_buf, link_buf.len);
+            const lsigned: isize = @bitCast(lrc);
+            if (lsigned <= 0) continue;
+            const target = link_buf[0..@intCast(lrc)];
+            if (target.len > 9 and mem.startsWith(u8, target, "socket:[") and target[target.len - 1] == ']') {
+                const inode = parseUint(u64, target[8 .. target.len - 1]) orelse continue;
+                if (len < out.len) {
+                    out[len] = inode;
+                    len += 1;
+                }
+            }
+        }
+    }
+    return len;
+}
+
+fn hasSocketInode(inodes: []const u64, inode: u64) bool {
+    for (inodes) |item| {
+        if (item == inode) return true;
+    }
+    return false;
+}
+
+fn checkTableSatisfiesSpecs(
+    path_z: [*:0]const u8,
+    is_tcp: bool,
+    is_v6: bool,
+    specs: []const WaitSpec,
+    inodes: []const u64,
+    satisfied: *[MAX_PORTS]bool,
+) void {
+    var all_ports: PortList = .{};
+    for (specs, 0..) |sp, idx| {
+        if (satisfied[idx]) continue;
+        const match_proto = if (is_tcp)
+            (sp.proto == .tcp or sp.proto == .any or (if (is_v6) sp.proto == .tcp6 else sp.proto == .tcp4))
+        else
+            (sp.proto == .udp or sp.proto == .any or (if (is_v6) sp.proto == .udp6 else sp.proto == .udp4));
+        if (match_proto) all_ports.add(sp.port);
+    }
+    if (all_ports.len == 0) return;
+
+    var sockets: [MAX_SOCKETS]SocketEntry = undefined;
+    var slen: usize = 0;
+    readProcNetStream(path_z, is_tcp, &all_ports, .any, &sockets, &slen);
+    for (sockets[0..slen]) |s| {
+        if (!hasSocketInode(inodes, s.inode)) continue;
+        for (specs, 0..) |sp, idx| {
+            if (satisfied[idx] or sp.port != s.port) continue;
+            const match_proto = if (is_tcp)
+                (sp.proto == .tcp or sp.proto == .any or (if (is_v6) sp.proto == .tcp6 else sp.proto == .tcp4))
+            else
+                (sp.proto == .udp or sp.proto == .any or (if (is_v6) sp.proto == .udp6 else sp.proto == .udp4));
+            if (match_proto) satisfied[idx] = true;
+        }
+    }
+}
+
+fn parseWaitSpec(text: []const u8) ?WaitSpec {
+    const colon = mem.indexOfScalar(u8, text, ':') orelse return null;
+    const proto = parseProto(text[0..colon]) orelse return null;
+    const port = parseUint(u16, text[colon + 1 ..]) orelse return null;
+    if (port == 0) return null;
+    return .{ .proto = proto, .port = port };
+}
+
+fn parsePortsTsvLine(line: []const u8, exclude_port: u16) ?WaitSpec {
+    const trimmed = mem.trim(u8, line, " \t\r\n");
+    if (trimmed.len == 0 or trimmed[0] == '#') return null;
+    var it = mem.tokenizeAny(u8, trimmed, " \t");
+    const port_str = it.next() orelse return null;
+    const proto_str = it.next() orelse return null;
+    const af_str = it.next() orelse "";
+    const port = parseUint(u16, port_str) orelse return null;
+    if (port == 0 or (exclude_port != 0 and port == exclude_port)) return null;
+    var pbuf: [16]u8 = undefined;
+    const combined = std.fmt.bufPrint(&pbuf, "{s}{s}", .{ proto_str, af_str }) catch return null;
+    const proto = parseProto(combined) orelse return null;
+    return .{ .proto = proto, .port = port };
+}
+
+fn cmdWaitAll(args: []const []const u8) u8 {
+    var watch_pid: i32 = 0;
+    var expected_start_time: ?u64 = null;
+    var match_sub: []const u8 = "";
+    var ports_file: []const u8 = "";
+    var exclude_port: u16 = 0;
+    var timeout_ms: u64 = 5000;
+    var specs: [MAX_PORTS]WaitSpec = undefined;
+    var spec_len: usize = 0;
+
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        if (mem.eql(u8, args[i], "--pid") and i + 1 < args.len) {
+            i += 1;
+            if (parseUint(u32, args[i])) |p| {
+                if (p > 0 and p <= std.math.maxInt(i32)) watch_pid = @intCast(p);
+            }
+        } else if (mem.eql(u8, args[i], "--start-time") and i + 1 < args.len) {
+            i += 1;
+            expected_start_time = parseUint(u64, args[i]);
+        } else if (mem.eql(u8, args[i], "--match") and i + 1 < args.len) {
+            i += 1;
+            match_sub = args[i];
+        } else if (mem.eql(u8, args[i], "--ports-file") and i + 1 < args.len) {
+            i += 1;
+            ports_file = args[i];
+        } else if (mem.eql(u8, args[i], "--exclude-port") and i + 1 < args.len) {
+            i += 1;
+            exclude_port = parseUint(u16, args[i]) orelse 0;
+        } else if (mem.eql(u8, args[i], "--spec") and i + 1 < args.len) {
+            i += 1;
+            const sp = parseWaitSpec(args[i]) orelse return 1;
+            if (spec_len < MAX_PORTS) {
+                specs[spec_len] = sp;
+                spec_len += 1;
+            }
+        } else if (mem.eql(u8, args[i], "--timeout-ms") and i + 1 < args.len) {
+            i += 1;
+            timeout_ms = parseUint(u64, args[i]) orelse 5000;
+        } else {
+            return 1;
+        }
+    }
+
+    if (ports_file.len > 0) {
+        var pz_buf: [512]u8 = undefined;
+        const pz = std.fmt.bufPrintZ(&pz_buf, "{s}", .{ports_file}) catch return 1;
+        var fbuf: [16384]u8 = undefined;
+        const content = readFileSmallZ(pz.ptr, &fbuf) orelse return 1;
+        var lines = mem.splitScalar(u8, content, '\n');
+        while (lines.next()) |line| {
+            if (parsePortsTsvLine(line, exclude_port)) |sp| {
+                if (spec_len < MAX_PORTS) {
+                    specs[spec_len] = sp;
+                    spec_len += 1;
+                }
+            }
+        }
+    }
+
+    if (watch_pid <= 0 or spec_len == 0) return 1;
+
+    if (expected_start_time == null) {
+        if (readProcStatInfo(watch_pid)) |info| {
+            if (!isDeadState(info.state)) expected_start_time = info.start_time;
+        }
+    }
+
+    const start_ms = nowMs();
+    var tick: usize = 0;
+    var dead_ticks: usize = 0;
+    var out_buf: [32]u8 = undefined;
+
+    while (true) {
+        const info_opt = readProcStatInfo(watch_pid);
+        const alive = if (info_opt) |info|
+            !isDeadState(info.state) and (expected_start_time == null or info.start_time == expected_start_time.?)
+        else
+            false;
+        if (!alive) {
+            dead_ticks += 1;
+            if (dead_ticks >= 2) return 2;
+        } else {
+            dead_ticks = 0;
+            if (expected_start_time == null) expected_start_time = info_opt.?.start_time;
+            if (match_sub.len == 0 or pidMatchesCmdline(watch_pid, match_sub)) {
+                var inodes: [512]u64 = undefined;
+                const ilen = collectPidSocketInodes(watch_pid, &inodes);
+                var satisfied = [_]bool{false} ** MAX_PORTS;
+                checkTableSatisfiesSpecs("/proc/net/tcp", true, false, specs[0..spec_len], inodes[0..ilen], &satisfied);
+                checkTableSatisfiesSpecs("/proc/net/tcp6", true, true, specs[0..spec_len], inodes[0..ilen], &satisfied);
+                checkTableSatisfiesSpecs("/proc/net/udp", false, false, specs[0..spec_len], inodes[0..ilen], &satisfied);
+                checkTableSatisfiesSpecs("/proc/net/udp6", false, true, specs[0..spec_len], inodes[0..ilen], &satisfied);
+                var all_ok = true;
+                for (satisfied[0..spec_len]) |ok| {
+                    if (!ok) {
+                        all_ok = false;
+                        break;
+                    }
+                }
+                if (all_ok) {
+                    const line = std.fmt.bufPrint(&out_buf, "{d}\n", .{watch_pid}) catch return 0;
+                    writeAllFd(1, line);
+                    return 0;
+                }
+            }
+        }
+
+        const elapsed = nowMs() -| start_ms;
+        if (elapsed >= timeout_ms) return 1;
+        const step_ms: u64 = if (tick < 10) 10 else if (tick < 20) 25 else 50;
+        sleepMs(@min(step_ms, timeout_ms - elapsed));
+        tick += 1;
+    }
+}
+
 fn emitConflicts(proto: Proto, ports: *const PortList, bind: BindMode) void {
     var all_pids: PidList = .{ .all = true };
     var owners: [MAX_OWNERS]OwnerEntry = undefined;
@@ -1502,6 +1729,7 @@ pub fn main() u8 {
     if (mem.eql(u8, sub, "owners")) return cmdOwners(rest);
     if (mem.eql(u8, sub, "named-listener")) return cmdNamedListener(rest);
     if (mem.eql(u8, sub, "wait")) return cmdWait(rest);
+    if (mem.eql(u8, sub, "wait-all")) return cmdWaitAll(rest);
     if (mem.eql(u8, sub, "stop")) return cmdStop(rest);
     if (mem.eql(u8, sub, "cleanup-ports")) return cmdCleanupPorts(rest);
     if (mem.eql(u8, sub, "avail-ports")) return cmdAvailPorts(rest);
@@ -1860,4 +2088,16 @@ test "formatUtc8Timestamp covers epoch, leap day, rollover, and Y2038" {
 
     formatUtc8Timestamp(253402271999, &buf);
     try std.testing.expectEqualStrings("99991231 23:59:59", &buf);
+}
+
+test "parseWaitSpec and parsePortsTsvLine" {
+    const s1 = parseWaitSpec("tcp4:1053") orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Proto.tcp4, s1.proto);
+    try std.testing.expectEqual(@as(u16, 1053), s1.port);
+
+    const s2 = parsePortsTsvLine("3333\tudp\t", 23456) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(Proto.udp, s2.proto);
+    try std.testing.expectEqual(@as(u16, 3333), s2.port);
+
+    try std.testing.expect(parsePortsTsvLine("23456\ttcp\t4", 23456) == null);
 }
