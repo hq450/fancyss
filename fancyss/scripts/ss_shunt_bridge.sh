@@ -261,7 +261,8 @@ bridge_plan() {
 	bridge_vnode_draft_only=0
 	jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body '
 		{baseRev:$req[0].baseRev,running:$a[0].snapshot,
-		 candidate:($b[0].snapshot|.profiles=$req[0].profiles)}' >pair || return 1
+		 candidate:($b[0].snapshot | .profiles=$req[0].profiles |
+		   if ($req[0].mainNodeId // "") != "" then .mainId=$req[0].mainNodeId else . end)}' >pair || return 1
 	"$profile_tool" shunt-preview --stdin <pair >preview || [ -s preview ] || return 1
 	# When the service is stopped, an outdated appliedProfiles (e.g. a node deleted
 	# by a subscription refresh) must not deadlock the user from saving a valid repaired
@@ -271,7 +272,8 @@ bridge_plan() {
 		jq -e '.ok != true and .conflict != true and .candidatePlan.ok == true and .candidatePlan.routingCompiled == true and ((.errors // []) | length > 0) and ([(.errors // [])[] | select(.code != "running_blocked")] | length == 0)' preview >/dev/null 2>&1; then
 		bridge_stopped_running_blocked=1
 		jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body '
-			($b[0].snapshot | .profiles = $req[0].profiles) as $cand |
+			($b[0].snapshot | .profiles = $req[0].profiles |
+			  if ($req[0].mainNodeId // "") != "" then .mainId = $req[0].mainNodeId else . end) as $cand |
 			($a[0].snapshot.profiles.rev // $req[0].baseRev) as $arev |
 			{baseRev:$req[0].baseRev,
 			 running:($cand | .profiles.rev = $arev),
@@ -318,7 +320,8 @@ bridge_plan() {
 				| .remaining_xray |= sanitize_tree($ids; $idents)
 				| .devices |= ((. // []) | map(sanitize_tree($ids; $idents)))
 			) as $shadow_profiles |
-			($b[0].snapshot | .profiles = $shadow_profiles) as $cand |
+			($b[0].snapshot | .profiles = $shadow_profiles |
+			  if ($req[0].mainNodeId // "") != "" then .mainId = $req[0].mainNodeId else . end) as $cand |
 			($a[0].snapshot.profiles.rev // $req[0].baseRev) as $arev |
 			(($orig[0].runningPlan.ok == true) and ($orig[0].runningPlan.routingCompiled == true)) as $run_ok |
 			{
@@ -487,7 +490,7 @@ bridge_sync_stopped_main_exit() {
 
 bridge_locked() {
 	if [ "$method" = overrideGroup ] || [ "$method" = probeGroups ]; then bridge_group_live_op; return; fi
-	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0 bridge_awaiting_main=0 bridge_stopped_running_blocked=0 bridge_vnode_draft_only=0 fb_main=""
+	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0 bridge_awaiting_main=0 bridge_stopped_running_blocked=0 bridge_vnode_draft_only=0 fb_main="" req_main_id="" req_main_ident="" saved_main_id=""
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
 		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
@@ -595,6 +598,14 @@ bridge_locked() {
 		fi
 	fi
 	if [ "$method" = loadProfiles ]; then bridge_load;return $?;fi
+	req_main_id=$(jq -r '.mainNodeId // empty' body 2>/dev/null || true)
+	if [ -n "$req_main_id" ]; then
+		saved_main_id=$(jq -r '.snapshot.mainId // empty' saved 2>/dev/null || true)
+		req_main_ident=$(jq -r --arg id "$req_main_id" 'first(.snapshot.nodes[]? | select(.id == $id) | (.identity // "")) // "__MISSING__"' saved 2>/dev/null || echo "__MISSING__")
+		if [ "$req_main_ident" = "__MISSING__" ]; then
+			bridge_error failed "所选主节点不存在，请刷新节点列表后重试。"; return
+		fi
+	fi
 	bridge_plan || rc=$?
 	case "$rc" in
 	2) bridge_error conflict "原预览已失效，请重新预览。"; return ;;
@@ -615,9 +626,16 @@ bridge_locked() {
 			echo_date "📋 正在保存分流与虚拟节点配置档案，准备受控重启服务..."
 		) >/tmp/upload/ss_log.txt 2>/dev/null && export FSS_APPLY_LOG_SEEDED=1 || :
 	fi
-	if [ "$method" = saveProfiles ] || [ "$bridge_catalog_overlay" = 1 ] || ! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
+	if [ "$method" = saveProfiles ] || [ "$bridge_catalog_overlay" = 1 ] ||
+		{ [ -n "$req_main_id" ] && [ "$req_main_id" != "$saved_main_id" ]; } ||
+		! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
 		if [ "$bridge_catalog_overlay" = 1 ] && [ -s overlay ]; then
-			jq -ce --slurpfile ov overlay '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),catalog:$ov[0]}' body | bridge_store >saved.result || return 1
+			jq -ce --slurpfile ov overlay --arg mid "$req_main_id" '
+				{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),
+				 catalog:($ov[0] + (if $mid != "" then {mainId:$mid} else {} end))}
+			' body | bridge_store >saved.result || return 1
+		elif [ -n "$req_main_id" ] && [ "$req_main_id" != "$saved_main_id" ]; then
+			jq -ce --arg mid "$req_main_id" '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),catalog:{mainId:$mid}}' body | bridge_store >saved.result || return 1
 		else
 			jq -ce '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1)}' body | bridge_store >saved.result || return 1
 		fi
@@ -627,6 +645,11 @@ bridge_locked() {
 		if [ "$method" = saveProfiles ]; then
 			[ "$bridge_vnode_draft_only" = 1 ] || bridge_sync_stopped_main_exit
 			if ! bridge_runtime_ready 2>/dev/null; then
+				if [ -n "$req_main_id" ] && type dbus >/dev/null 2>&1; then
+					dbus set fss_node_current="$req_main_id" >/dev/null 2>&1 || :
+					dbus set ssconf_basic_node="$req_main_id" >/dev/null 2>&1 || :
+					[ -z "$req_main_ident" ] || dbus set fss_node_current_identity="$req_main_ident" >/dev/null 2>&1 || :
+				fi
 				bridge_sync_main_group_dbus body "disabled"
 			fi
 			jq -ce --argjson vdo "$bridge_vnode_draft_only" '
@@ -644,6 +667,12 @@ bridge_locked() {
 	# original pre-save confirmation separately in the external receipt.
 	bridge_runtime_apply || return 1
 	if jq -e '.ok and .done and (.status=="applied" or .status=="noop")' runtime.result >/dev/null 2>&1; then
+		if [ -n "$req_main_id" ] && type dbus >/dev/null 2>&1; then
+			dbus set fss_node_current="$req_main_id" >/dev/null 2>&1 || :
+			dbus set ssconf_basic_node="$req_main_id" >/dev/null 2>&1 || :
+			[ -z "$req_main_ident" ] || dbus set fss_node_current_identity="$req_main_ident" >/dev/null 2>&1 || :
+			! type host_save_sig >/dev/null 2>&1 || host_save_sig >/dev/null 2>&1 || :
+		fi
 		bridge_sync_main_group_dbus body "$(bridge_runtime_state)"
 	fi
 	if [ "$bridge_catalog_overlay" = 1 ] && jq -e '.ok and .done and (.status=="applied" or .status=="noop")' runtime.result >/dev/null 2>&1; then

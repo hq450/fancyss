@@ -1367,18 +1367,16 @@ async function handleApplyMainExit() {
     const prevMain = profiles.value.main_target
       ? JSON.parse(JSON.stringify(profiles.value.main_target))
       : null;
+    const targetRealId = selectedId.value ? String(selectedId.value) : '';
     applyingMainExit.value = true;
     try {
       delete profiles.value.main_target;
-      const ok = await commitProfilesImmediate();
+      const ok = await commitProfilesImmediate(targetRealId ? { mainNodeId: targetRealId } : {});
       if (ok === false) {
         if (prevMain) profiles.value.main_target = prevMain;
         return;
       }
       pendingMainGroupId.value = null;
-      if (selectedId.value && selectedId.value !== runningId.value) {
-        host.value?.applySelected?.();
-      }
     } finally {
       applyingMainExit.value = false;
     }

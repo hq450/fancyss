@@ -188,8 +188,8 @@ if [ "${RUN_TESTS}" = "1" ]; then
 	echo "Running fancyss Go unit tests (-race)..."
 	(
 		cd "${WORK_DIR}/src"
-		go test -race -v ./app/observatory/burst ./app/router ./proxy/freedom ./proxy/dokodemo ./app/proxyman/command \
-			-run 'TestDualTrack|TestFastTracker|TestStratified|TestHealthPing|TestVNodeEventLog|TestFreedomPreservesOriginalIP|TestDokodemoPacketWriterPinsSniffOverriddenUDP|TestAddOutboundJSON'
+		go test -race -v ./app/observatory/burst ./app/observatory/command ./app/router ./proxy/freedom ./proxy/dokodemo ./app/proxyman/command \
+			-run 'TestDualTrack|TestFastTracker|TestStratified|TestHealthPing|TestObserverHotUpdate|TestObservatoryUpdateConfig|TestVNodeEventLog|TestFreedomPreservesOriginalIP|TestDokodemoPacketWriterPinsSniffOverriddenUDP|TestAddOutboundJSON'
 	)
 fi
 

@@ -43,7 +43,9 @@ binaries/xray/patch/
     ├── 01-lite-trim.patch                    # 1. Option B (Lite) 体积裁剪与基础模块保留
     ├── 02-vnode-dualtrack-observatory.patch  # 2. 虚拟节点双轨探活、调度策略、事件日志与 gRPC 扩展
     ├── 03-transparent-freedom-origip.patch   # 3. 透明代理 freedom 直连保留原始目的 IP
-    └── 04-tproxy-udp-sniff-reply-pin.patch   # 4. TPROXY UDP/QUIC 嗅探覆盖回包源 IP 锁定
+    ├── 04-tproxy-udp-sniff-reply-pin.patch   # 4. TPROXY UDP/QUIC 嗅探覆盖回包源 IP 锁定
+    ├── 05-handler-add-outbound-json.patch    # 5. HandlerService JSON 出站直注与轻量标签枚举
+    └── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试
 ```
 
 各补丁相互正交（修改文件集合零重叠），按文件名词典序依次应用：
@@ -102,7 +104,15 @@ binaries/xray/patch/
   - `infra/conf/serial/handler_json_init.go`（新增）：通过 `init()` 注入 `DecodeOutboundsJSON` 钩子，复用 Xray 自身 JSON/Flat 配置构建器且不引入包循环依赖。
   - `app/proxyman/command/add_outbound_json_test.go`、`add_outbound_json_server_test.go`（新增）：覆盖批量解码、空列表/非法协议整批回拒、重复 tag 报错透传与服务描述符校验。
 
-### 6. 编译期能力标记（`make_latest_lite.sh`）
+### 6. `06-observatory-hot-update-and-startup-probe.patch` — Observatory 热更新 RPC 与首测稳健性
+
+- **修改目的**：解决两个痛点：（1）启动瞬间 DNS/本地 sidecar 尚未就绪或冷 TLS/REALITY 握手偏慢导致虚拟节点首测大量误报离线；（2）节点↔虚拟节点、虚拟节点↔虚拟节点切换时因 `burstObservatory` 无法热更新而强制触发冷重启。
+- **核心改动位置**：
+  - `app/observatory/burst/healthping.go`、`burstobserver.go`、`fasttrack.go`、`infra/conf/observatory.go`：允许空 `subjectSelector` 的空闲 `burstObservatory` 零协程待机；启动首测增加 2s 稳定延迟、强制 >=5s 冷握手超时及 1 次 1.5s 瞬态重试，并消除首测与慢轨 `t=0` 碰撞；新增 `Observer.UpdateConfig` 与 `HealthPing.UpdateSettings` 原子热更新（探活 URL 不变时保留已有健康 RTT 缓存，仅对新增成员 300ms 后首测；URL 变更时清空缓存重测；切回单节点时优雅暂停）。
+  - `app/observatory/command/update_config.go`（新增）、`command_grpc.pb.go`、`infra/conf/serial/observatory_json_init.go`（新增）：注册 `/xray.core.app.observatory.command.ObservatoryService/UpdateConfig` gRPC RPC，在进程内直接解析 `{"burstObservatory": ...}` JSON 完成热更新。
+  - `app/observatory/burst/hotupdate_test.go`、`app/observatory/command/update_config*_test.go`（新增）：覆盖冷首测延迟/重试、空闲↔活跃↔改成员↔换 URL↔停用全周期与 RPC 解码校验（全量 `-race` 通过）。
+
+### 7. 编译期能力标记（`make_latest_lite.sh`）
 
 除了上述源码 `.patch` 文件外，`make_latest_lite.sh` 在 `go build -ldflags` 中注入：
 

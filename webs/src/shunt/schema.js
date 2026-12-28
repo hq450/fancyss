@@ -3695,10 +3695,10 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     const id = String(plan.mainTag || '').replace(/^proxy/, '');
     return plan.endpoints.get(id)?.type;
   };
-  const coreKindChanged = old.usesXray !== planned.usesXray &&
-    (![0, 3, 4, 5, 8, 10].includes(mainNodeType(old)) || ![0, 3, 4, 5, 8, 10].includes(mainNodeType(planned)));
-  const nonXrayMain = runningMode === mainMode && !planned.usesXray && (mainTagChanged || replaced) &&
-    (![0, 3, 4, 5, 8, 10].includes(mainNodeType(old)) || ![0, 3, 4, 5, 8, 10].includes(mainNodeType(planned)));
+  const oldIsXray = old.usesXray || [0, 3, 4, 5, 8, 10].includes(mainNodeType(old));
+  const plannedIsXray = planned.usesXray || [0, 3, 4, 5, 8, 10].includes(mainNodeType(planned));
+  const coreKindChanged = oldIsXray !== plannedIsXray;
+  const nonXrayMain = runningMode === mainMode && !oldIsXray && !plannedIsXray && (mainTagChanged || replaced);
   let sidecarCold = false;
   if (sidecarChanged) {
     const prevAny = [...previousHelpers].filter(([, info]) => info.type === 9);
@@ -3750,12 +3750,12 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     });
   }
 
-  const tier = inboundChanged || layoutChanged || coreKindChanged || nonXrayMain || sidecarCold || observatoryChanged ? 4 :
-    dnsChanged ? 3 : fwChanged || endpointsChanged || replaced || mainTagChanged || sidecarChanged || chainChanged ? 2 : routeChanged ? 1 : 0;
+  const tier = inboundChanged || layoutChanged || coreKindChanged || nonXrayMain || sidecarCold ? 4 :
+    dnsChanged ? 3 : fwChanged || endpointsChanged || replaced || mainTagChanged || sidecarChanged || chainChanged || observatoryChanged ? 2 : routeChanged ? 1 : 0;
   const tierLabel = [
     hasAnyDiff ? '仅保存档案或展示设置' : '配置无实质变更',
-    '调整 Xray 路由 / 节点分组策略', '调整防火墙、集合或出站', '调整 DNS 与规则投射',
-    layoutChanged ? '地址集合布局变化，需重启核心' : observatoryChanged ? '探活节点池变化，需重启核心' : '监听或出站变化，预计重启核心',
+    '调整 Xray 路由 / 节点分组策略', '调整防火墙、集合、节点或探活池', '调整 DNS 与规则投射',
+    layoutChanged ? '地址集合布局变化，需重启核心' : '监听或出站变化，预计重启核心',
   ][tier] + '（预计 Tier ' + tier + '）';
   const changedServices = [];
   if (dnsChanged) {
@@ -3763,7 +3763,7 @@ export function computeApplyPlan(runningProfiles, draftProfiles, ctx = {}) {
     changedServices.push(planned.resolver);
   }
   if (fwChanged) changedServices.push('防火墙与地址集合');
-  if (routeChanged || endpointsChanged || mainTagChanged || replaced || inboundChanged || layoutChanged) changedServices.push('代理核心');
+  if (routeChanged || endpointsChanged || mainTagChanged || replaced || inboundChanged || layoutChanged || observatoryChanged) changedServices.push('代理核心');
   if (sidecarChanged) changedServices.push('旁路进程');
 
   return {

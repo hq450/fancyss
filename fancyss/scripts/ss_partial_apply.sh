@@ -54,7 +54,7 @@ apply_settings_signature() (
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_reboot_check|ss_basic_(rule_update(_(time|min|week|day|inter_(pre|hour|day)|custom))?|node_update(_day|_hr)?|lt_cru_(opts|time)|week|day|time_(hour|min)|inter_(pre|min|hour|day)|custom))$/ {print > (d "/cron"); next}
 		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$)/ {print > (d "/dns"); next}
-		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
+		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|fss_data_main_group|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
 		{print > (d "/core")}
 		END {if (!has_enable) exit 1}' "$dir/settings" || return 1
 	for group in core cron shunt dns; do

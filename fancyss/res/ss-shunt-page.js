@@ -538,6 +538,9 @@
 			selectAccountNode: function (id) {
 				if (typeof w.fssSelectAccountNodeFromVue === 'function') w.fssSelectAccountNodeFromVue(String(id || ''));
 			},
+			syncCurrentMainNode: function (id) {
+				if (typeof w.fssSyncCurrentMainNodeFromVue === 'function') w.fssSyncCurrentMainNodeFromVue(String(id || ''));
+			},
 			selectAccountMode: function (mode) {
 				if (typeof w.fssSelectAccountModeFromVue === 'function') w.fssSelectAccountModeFromVue(String(mode || '7'));
 			},

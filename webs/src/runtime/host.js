@@ -6279,6 +6279,17 @@ export function initFssRuntime() {
   w.fssSaveNodeFromVue = saveNodeFromVue;
   w.fssGetChainCandidatesForVue = getChainCandidatesForVue;
 
+  w.fssSyncCurrentMainNodeFromVue = (id) => {
+    const sid = resolve_node_id(String(id || ''), true);
+    if (!sid) return;
+    db_fss.fss_node_current = sid;
+    db_ss.ssconf_basic_node = sid;
+    const ident = get_node_identity(sid);
+    if (ident) db_fss.fss_node_current_identity = ident;
+    db_fss.fss_data_main_group = 'main';
+    shellState.selectedNodeId = sid;
+    notify_vue_nodes_sync(true);
+  };
   w.fssSelectAccountNodeFromVue = (id) => {
     const sid = resolve_node_id(String(id || ''), true);
     if (!sid) return;

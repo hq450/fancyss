@@ -73,23 +73,29 @@ live_material() {
 	# helpers. Avoids a doomed availablePorts:[] shunt-bundle pass (~270ms).
 	if ! jq -e --slurpfile h helpers.json '
 		.snapshot as $sn | ($sn.nodes // [] | INDEX(.id)) as $nodes |
-		(
-			((($sn.profiles.node_groups // []) | length) == 0) or
-			((($h[0].active // []) | length == 0) and ([ $sn.nodes[]? | select((.type // -1) | IN(1, 7, 9)) ] | length == 0))
-		) and
-		((($sn.mainMode == 7) or any($sn.profiles.devices[]?; .enabled != false and .mode == 7)) as $uses_xray |
+		(($sn.mainMode == 7) or any($sn.profiles.devices[]?; .enabled != false and .mode == 7) or
+		 (($sn.profiles.main_target.kind // "") == "group")) as $uses_xray |
+		([ (if ($sn.profiles.main_target.kind // "") == "group" then $sn.profiles.main_target.group_id else empty end),
+		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.default_target | select(type=="object" and .kind=="group") | .group_id // empty) else empty end),
+		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target | select(type=="object" and .kind=="group") | .group_id // empty) else empty end),
+		   ($sn.profiles.devices[]? | select(.enabled != false and .mode == 7) |
+		     (.default_target | select(type=="object" and .kind=="group") | .group_id // empty),
+		     (.rules[]? | select(.enabled != false) | .target | select(type=="object" and .kind=="group") | .group_id // empty)) ] |
+		 map(select(type=="string" and length>0)) | unique) as $active_gids |
+		([ ($sn.profiles.node_groups // [])[] | select(.id as $gid | ($active_gids | index($gid)) != null) |
+		   (.members[]?.node_id // empty), (.selected_member.node_id // empty), (.fallback_target.node_id // empty) ]) as $grp_nodes |
 		([ (if $uses_xray or ($nodes[$sn.mainId]?.type == 10) then $sn.mainId else empty end),
 		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.default_target.node_id // empty) else empty end),
 		   (if $sn.mainMode == 7 then ($sn.profiles.remaining_xray.rules[]? | select(.enabled != false) | .target.node_id // empty) else empty end),
 		   ($sn.profiles.devices[]? | select(.enabled != false and .mode == 7) |
 		     (.default_target.node_id // empty),
-		     (.rules[]? | select(.enabled != false) | .target.node_id // empty)) ] |
+		     (.rules[]? | select(.enabled != false) | .target.node_id // empty)) ] + $grp_nodes |
 		 map(select(type=="string" and length>0)) | unique) as $direct |
 		($direct + [ $direct[] | $nodes[.]? | select(.type == 10) | .chain_relay_id?, .chain_landing_id? ] |
 		 map(select(type=="string" and length>0)) | unique) as $all |
 		([ $all[] | select(($nodes[.]?.type // -1) | IN(1, 7, 9)) ] | sort) as $want |
 		([ ($h[0].active // [])[].nodes[]?.nodeId ] | unique | sort) as $have |
-		$want == $have)
+		$want == $have
 	' "$source_file" >/dev/null 2>&1; then
 		need_helpers=1
 	fi
@@ -145,9 +151,9 @@ live_material() {
 	if slot_is_standalone "$live"; then
 		slot_is_standalone "$stage" && cmp -s "$live/core.json" "$stage/core.json" && cmp -s "$live/standalone.json" "$stage/standalone.json" || return 1
 	else
-		! slot_is_standalone "$stage" && jq -e --slurpfile old "$live/xray.json" '
+		! slot_is_standalone "$stage" && check_xray_vnode_compat "$stage" && jq -e --slurpfile old "$live/xray.json" '
 			(.inbounds|sort_by(.tag))==($old[0].inbounds|sort_by(.tag)) and
-			(.burstObservatory // null)==($old[0].burstObservatory // null)' "$stage/xray.json" >/dev/null || return 1
+			((.api.services // [])|sort)==(($old[0].api.services // [])|sort)' "$stage/xray.json" >/dev/null || return 1
 	fi
 	if ! live_has dns; then
 		for file in regular.tokens shunt_ondemand_domains.txt shunt_ondemand_full.txt; do
@@ -349,13 +355,17 @@ live_dns_files() (
 	done
 )
 live_dns_start() (
-	local pid ticks wait_ms=3500
+	local pid ticks wait_ms=5000 core_bin=""
 	cd "$live" &&
 		host_dns_start &&
 		read -r pid ticks <dns.worker &&
 		{ [ ! -f smart ] || wait_ms=8000; } &&
-		"$proc" wait --pid "$pid" --proto udp4 --port 1053 --timeout-ms "$wait_ms" >/dev/null &&
-		listeners
+		"$proc" wait-all --pid "$pid" --start-time "$ticks" --spec tcp4:1053 --spec udp4:1053 --timeout-ms "$wait_ms" >/dev/null &&
+		if slot_is_standalone .; then
+			core_bin=$(slot_core_bin .) && owned core.worker "$core_bin" "$PWD/standalone.json"
+		else
+			owned core.worker "$bins/xray" "$PWD/xray.json"
+		fi
 )
 live_dns_stop() { stop_worker "$live/dns.worker" "$(host_dns_bin "$live")" "$live/dns.conf" && host_stop_airport_sidecars "$live"; }
 tier_dns() {
@@ -410,6 +420,7 @@ live_prepare() {
 			jq -e --slurpfile old "$XRAY_CONFIG" '
 				.routing.rules==$old[0].routing.rules and
 				(.routing.balancers // [])==($old[0].routing.balancers // []) and
+				(.burstObservatory // null)==($old[0].burstObservatory // null) and
 				all(.outbounds[]; . as $b | any($old[0].outbounds[];.==$b))' "$stage/xray.json" >/dev/null || return 1
 		fi
 	fi
@@ -424,6 +435,12 @@ live_prepare() {
 		(
 			cd "$stage" || exit 1
 			[ ! -f "$live/v6.sets" ] || : >v6.sets
+			if [ -s "$live/snapshot" ] &&
+				jq -e --slurpfile prev "$live/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev and (.proxyIpv6==$prev[0].proxyIpv6)' snapshot >/dev/null 2>&1; then
+				[ ! -s "$live/whitelist_ip.txt" ] || cp "$live/whitelist_ip.txt" whitelist_ip.txt || :
+				[ ! -s "$live/cn4" ] || cp "$live/cn4" cn4 || :
+				[ ! -s "$live/cn6" ] || cp "$live/cn6" cn6 || :
+			fi
 			render_dns && sed "s|$stage/|$live/|g" dns.conf >next && mv next dns.conf || exit 1
 			if [ -f airport/ss_node_domains_airport_targets.tsv ]; then
 				sed "s|$stage/|$live/|g" airport/ss_node_domains_airport_targets.tsv >airport/ss_node_domains_airport_targets.tsv.next &&
@@ -502,7 +519,8 @@ live_publish() (
 			slot_md5_manifest >files.next &&
 			mv files.next files.md5 || exit 1
 	fi
-	hot_copy "$live/snapshot" "$root/request.json"
+	hot_copy "$live/snapshot" "$root/request.json" &&
+		{ host_prune_stale_dns_caches "$live" || :; }
 )
 
 live_undo() {

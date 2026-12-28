@@ -369,9 +369,10 @@ export function createFssBridge(options={}) {
       for(const fn of listeners) fn();
       return data;
     },
-    async planChanges({baseRev,profiles}) {
+    async planChanges({baseRev,profiles,mainNodeId}) {
       const before=pageScope();
-      const r=await send('planChanges',{baseRev,profiles});
+      const payload=mainNodeId ? {baseRev,profiles,mainNodeId:String(mainNodeId)} : {baseRev,profiles};
+      const r=await send('planChanges',payload);
       if(before!==pageScope())throw new Error('页面设置已变化，请重试。');
       previewScope=before;
       if(r.ok && (r.baseRev!==baseRev || !r.planId || !r.candidateDigest || !Number.isInteger(r.tier) ||

@@ -904,8 +904,10 @@ function createShuntStore(bridge, productionGuard = false) {
   }
 
   function toRequest(tx) {
-    const { requestId, baseRev, planId, candidateDigest, profiles: doc } = tx;
-    return { requestId, baseRev, planId, candidateDigest, profiles: snapshot(doc) };
+    const { requestId, baseRev, planId, candidateDigest, profiles: doc, mainNodeId } = tx;
+    const req = { requestId, baseRev, planId, candidateDigest, profiles: snapshot(doc) };
+    if (mainNodeId) req.mainNodeId = String(mainNodeId);
+    return req;
   }
 
   function showFallbackFeedback(next) {
@@ -988,16 +990,26 @@ function createShuntStore(bridge, productionGuard = false) {
     }
     const seq = ++previewSeq;
     planning.value = true;
+    const mainNodeId = opts.mainNodeId ? String(opts.mainNodeId) : '';
+    const txContext = snapshot(context.value);
+    if (mainNodeId) {
+      const targetNode = (nodes.value || []).find((n) => String(n?.id || '') === mainNodeId) || null;
+      if (targetNode) txContext.currentNode = snapshot(targetNode);
+    }
     const tx = {
       gen: editGen.value,
       profiles: snapshot(profiles.value),
       contextKey: planContextKey(context.value),
       baseRev: savedRev.value,
       appliedRev: appliedRev.value,
-      context: snapshot(context.value),
+      context: txContext,
+      mainNodeId,
     };
     try {
-      const plan = await bridge.planChanges({ baseRev: tx.baseRev, profiles: snapshot(tx.profiles) });
+      const planReq = mainNodeId
+        ? { baseRev: tx.baseRev, profiles: snapshot(tx.profiles), mainNodeId }
+        : { baseRev: tx.baseRev, profiles: snapshot(tx.profiles) };
+      const plan = await bridge.planChanges(planReq);
       if (seq !== previewSeq) return null;
       if (!snapshotCurrent(tx)) {
         showBanner('warn', '配置或节点目录已变化，请重新操作。', { sticky: true });
@@ -1025,6 +1037,7 @@ function createShuntStore(bridge, productionGuard = false) {
         profiles: tx.profiles,
         baseRev: tx.baseRev,
         appliedRev: tx.appliedRev,
+        mainNodeId: tx.mainNodeId,
         candidateDigest: plan.candidateDigest,
         planId: plan.planId,
         tier: plan.tier,
@@ -1044,8 +1057,8 @@ function createShuntStore(bridge, productionGuard = false) {
     return Boolean(v && typeof v === 'object' && typeof v.requestId === 'string' && v.profiles && typeof v.profiles === 'object');
   }
 
-  async function handleSaveDraft(preTx = null) {
-    const tx = isPreparedTx(preTx) ? preTx : await prepareTransaction(true);
+  async function handleSaveDraft(preTx = null, opts = {}) {
+    const tx = isPreparedTx(preTx) ? preTx : await prepareTransaction(true, opts);
     if (!tx) return false;
     saving.value = true;
     try {
@@ -1089,6 +1102,11 @@ function createShuntStore(bridge, productionGuard = false) {
           }
         }
         if (runtimeState.value !== 'disabled') runtimeState.value = 'draft_pending';
+        if (tx.mainNodeId && runtimeState.value === 'disabled') {
+          if (tx.context?.currentNode) currentNode.value = snapshot(tx.context.currentNode);
+          bridge?.nodesHost?.syncCurrentMainNode?.(tx.mainNodeId);
+          syncNodesHost();
+        }
         persistBootVNodeCache();
         if (tx.vnodeDraftOnly || res.vnodeDraftOnly) {
           const hint = tx.vnodeBlockedHint || '高级分流存在已失效节点';
@@ -1145,6 +1163,11 @@ function createShuntStore(bridge, productionGuard = false) {
       savedProfiles.value = { ...snapshot(tx.profiles), rev: res.savedRev };
       runningProfiles.value = snapshot(savedProfiles.value);
       runningContext.value = snapshot(tx.context);
+      if (tx.mainNodeId) {
+        if (tx.context?.currentNode) currentNode.value = snapshot(tx.context.currentNode);
+        bridge?.nodesHost?.syncCurrentMainNode?.(tx.mainNodeId);
+        syncNodesHost();
+      }
       profiles.value.rev = res.savedRev;
       runtimeState.value = 'applied';
       persistBootVNodeCache();
@@ -1199,10 +1222,30 @@ function createShuntStore(bridge, productionGuard = false) {
     showBanner('warn', '应用结果仍未确认，请查询原请求状态，暂勿重复提交。', { sticky: true, detail: tx.requestId });
   }
 
-  function openEarlyApplyUi(ui) {
+  function openEarlyApplyUi(ui, opts = {}) {
     if (!ui || runtimeState.value === 'disabled') return null;
-    const estTier = Number(livePlan.value?.tier ?? 0);
-    const estRestart = Boolean(livePlan.value?.needsRestart || estTier === 4);
+    let plan = livePlan.value;
+    const overrideMainId = opts?.mainNodeId ? String(opts.mainNodeId) : '';
+    if (overrideMainId) {
+      const targetNode = (nodes.value || []).find((n) => String(n?.id || '') === overrideMainId) || null;
+      if (targetNode) {
+        plan = computeApplyPlan(runningProfiles.value || profiles.value, profiles.value, {
+          ...context.value,
+          currentNode: targetNode,
+          runningMainMode: runningContext.value.mainMode,
+          runningProxyIpv6: runningContext.value.proxyIpv6,
+          runningNodes: runningContext.value.nodes,
+          runningCurrentNode: runningContext.value.currentNode,
+          runningPresets: runningContext.value.presets,
+          runningCapabilities: runningContext.value.capabilities,
+          runningRulesetRev: runningContext.value.rulesetRev,
+          runningSlots: runningContext.value.slots,
+          runningOccupiedPorts: runningContext.value.occupiedPorts,
+        });
+      }
+    }
+    const estTier = Number(plan?.tier ?? 0);
+    const estRestart = Boolean(plan?.needsRestart || estTier === 4);
     if (estRestart && ui.openRestartLog) {
       ui.openRestartLog(mainMode.value, '正在核验分流与节点配置（需要受控重启服务）…');
       return 'log';
@@ -1242,6 +1285,7 @@ function createShuntStore(bridge, productionGuard = false) {
     runtimeState.value = 'applying';
     lastAffectedServices.value = [];
     if (useLogWindow) {
+      if (openedEarly === 'toast') closeEarlyApplyUi(ui, 'toast');
       if (ui?.openRestartLog) {
         if (openedEarly !== 'log') {
           ui.openRestartLog(mainMode.value, '✓ 校验通过（受控重启），正在提交至路由器执行…');
@@ -1307,7 +1351,7 @@ function createShuntStore(bridge, productionGuard = false) {
     return runtimeState.value === 'applied' && !unresolved.value;
   }
 
-  async function commitProfilesImmediate() {
+  async function commitProfilesImmediate(opts = {}) {
     if (unresolved.value) {
       await checkApplyStatus();
       return runtimeState.value === 'applied' && !unresolved.value;
@@ -1317,12 +1361,14 @@ function createShuntStore(bridge, productionGuard = false) {
       return false;
     }
     markDirty();
+    const txOpts = { allowVnodeDraftFallback: true };
+    if (opts && opts.mainNodeId) txOpts.mainNodeId = String(opts.mainNodeId);
     if (runtimeState.value === 'disabled') {
-      return await handleSaveDraft();
+      return await handleSaveDraft(null, txOpts);
     }
     const ui = bridge?.ui;
-    const openedEarly = openEarlyApplyUi(ui);
-    const tx = await prepareTransaction(false, { allowVnodeDraftFallback: true });
+    const openedEarly = openEarlyApplyUi(ui, txOpts);
+    const tx = await prepareTransaction(false, txOpts);
     if (!tx) {
       closeEarlyApplyUi(ui, openedEarly);
       return false;

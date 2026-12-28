@@ -792,7 +792,7 @@ async function handleSaveApply() {
 
   applying.value = true;
   try {
-    // If previously bound to a Virtual Node, clear main_target first so real node takes over cleanly
+    // If previously bound to a Virtual Node, atomically switch back to the chosen real node in one Tier 2 hot-reload.
     const wasVirtual =
       committedMainTarget.value?.kind === 'group' ||
       runningProfiles.value?.main_target?.kind === 'group' ||
@@ -801,8 +801,9 @@ async function handleSaveApply() {
       const prevMain = profiles.value.main_target
         ? JSON.parse(JSON.stringify(profiles.value.main_target))
         : null;
+      const targetRealId = selectedNodeId.value ? String(selectedNodeId.value) : '';
       delete profiles.value.main_target;
-      const cleared = await commitProfilesImmediate();
+      const cleared = await commitProfilesImmediate(targetRealId ? { mainNodeId: targetRealId } : {});
       if (cleared === false) {
         restoreMainTarget(prevMain);
         errorMsg.value = statusBanner.value?.text || '解除虚拟节点主出口失败，请检查配置。';
@@ -813,7 +814,6 @@ async function handleSaveApply() {
     const needHostSave =
       !wasVirtual ||
       formDirty.value ||
-      selectedNodeId.value !== savedNodeId.value ||
       selectedMode.value !== savedMode.value;
 
     if (needHostSave) {

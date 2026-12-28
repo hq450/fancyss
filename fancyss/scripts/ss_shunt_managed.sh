@@ -62,12 +62,12 @@ hot_probe_tag() {
 		.routing.rules = ([{type:"field",ruleTag:"fss_m__stage_probe",inboundTag:["socks-in"],
 		sourceIP:["127.0.0.1/32"],sourcePort:$p,network:"tcp",outboundTag:$tag}] + .routing.rules)
 	' "$HOT_WORK/old.json" >"$HOT_WORK/probe.json" || return 1
-	touch "$HOT_WORK/routing" && hot_replace_rules "$HOT_WORK/probe.json" "$restore_checks" || return 1
+	touch "$HOT_WORK/routing" && hot_replace_rules "$HOT_WORK/probe.json" "" || return 1
 	answer=$(run "$XAPI_TOOL_BIN" routing-test-route --server "$XRAY_API_SERVER" \
 		--inbound-tag socks-in --source-ip 127.0.0.1 --source-port "$port" --port 80 --network tcp) || return 1
 	[ "$answer" = "{\"outbound_tag\":\"$tag\"}" ] || return 1
 	status=$(run "${HOT_CURL_BIN:-curl}" --noproxy '' --socks5-hostname "127.0.0.1:$socks" --local-port "$port" \
-		--connect-timeout 4 --max-time 7 -s -o /dev/null -w '%{http_code}:%{local_port}' "$url") || {
+		--connect-timeout 3 --max-time 5 -s -o /dev/null -w '%{http_code}:%{local_port}' "$url") || {
 		hot_log "出站 $tag 连接检查失败，curl 返回 $?。"
 		return 1
 	}
@@ -205,6 +205,9 @@ hot_managed_restore() {
 			return 1
 		fi
 	fi
+	if [ -f "$HOT_WORK/obs.updated" ]; then
+		run "$XAPI_TOOL_BIN" observatory-update --server "$XRAY_API_SERVER" --config "$HOT_WORK/old.json" >/dev/null 2>&1 || return 1
+	fi
 	if [ -f "$HOT_WORK/routing" ]; then
 		hot_replace_rules "$HOT_WORK/old.json" "$HOT_WORK/pre" || return 1
 	fi
@@ -213,11 +216,23 @@ hot_managed_restore() {
 }
 
 hot_managed_switch() {
+	local hot_obs_changed=0 hot_obs_active=0
+	if [ -s "$HOT_WORK/meta.env" ]; then
+		. "$HOT_WORK/meta.env"
+	fi
 	hot_managed_core && hot_add_outbounds || return 1
 	hot_probe_added "$HOT_WORK/pre" || return 1
 	hot_managed_core && hot_replace_outbounds "$HOT_WORK/pre" || return 1
+	if [ "${hot_obs_changed:-0}" = 1 ] && [ "${hot_obs_active:-0}" = 1 ]; then
+		hot_managed_core && touch "$HOT_WORK/obs.updated" &&
+			run "$XAPI_TOOL_BIN" observatory-update --server "$XRAY_API_SERVER" --config "$HOT_WORK/final.json" >/dev/null 2>&1 || return 1
+	fi
 	hot_managed_core && touch "$HOT_WORK/routing" &&
 		hot_replace_rules "$HOT_WORK/next.json" "$HOT_WORK/post" || return 1
+	if [ "${hot_obs_changed:-0}" = 1 ] && [ "${hot_obs_active:-0}" != 1 ]; then
+		hot_managed_core && touch "$HOT_WORK/obs.updated" &&
+			run "$XAPI_TOOL_BIN" observatory-update --server "$XRAY_API_SERVER" --config "$HOT_WORK/final.json" >/dev/null 2>&1 || return 1
+	fi
 	if [ -s "$HOT_WORK/retire" ]; then
 		hot_managed_core && cat "$HOT_WORK/retire" >>"$HOT_WORK/removing" &&
 			run "$XAPI_TOOL_BIN" handler-remove-outbound --server "$XRAY_API_SERVER" --tags-file "$HOT_WORK/retire" --verify >/dev/null 2>&1 || return 1

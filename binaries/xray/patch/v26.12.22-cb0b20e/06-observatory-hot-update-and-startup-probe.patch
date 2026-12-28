@@ -1,0 +1,1295 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 6/6] BurstObservatory hot UpdateConfig RPC and resilient startup probe
+
+1. Startup initial probe reliability (TLS/REALITY & domain-based vnode members):
+   - Add a 2s startup settle delay before the initial probe run, enforce >=5s cold
+     handshake timeout, perform 1 transient retry (after 1.5s) if connectivity is up,
+     and eliminate the t=0 collision between initial Check and periodic doCheck.
+   - Allow idle `burstObservatory: {"subjectSelector":[]}` without pingConfig so
+     Router always has a live Observer ready for hot-adding balancers (0 goroutines
+     when idle).
+2. Hot-reloadable ObservatoryService.UpdateConfig gRPC RPC:
+   - Add `/xray.core.app.observatory.command.ObservatoryService/UpdateConfig`
+     decoding `{"burstObservatory": ...}` in-process via infra/conf/serial.
+   - Atomically update subjectSelector and pingConfig (preserving healthy RTT caches
+     when destination is unchanged, probing only missing/new members after 300ms, or
+     pausing cleanly when empty), making Node<->VNode and VNode<->VNode switches
+     Tier 2 hot-reloadable without restarting Xray.
+---
+
+diff --git a/app/observatory/burst/burstobserver.go b/app/observatory/burst/burstobserver.go
+index c44458a..61189fb 100644
+--- a/app/observatory/burst/burstobserver.go
++++ b/app/observatory/burst/burstobserver.go
+@@ -79,15 +79,58 @@ func (o *Observer) GetSlowProgress(tag string) (uint64, int) {
+ 	return o.hp.GetSlowProgress(tag)
+ }
+ 
++func (o *Observer) selectOutbounds() ([]string, error) {
++	o.statusLock.Lock()
++	var selectors []string
++	if o.config != nil && len(o.config.SubjectSelector) > 0 {
++		selectors = append([]string(nil), o.config.SubjectSelector...)
++	}
++	o.statusLock.Unlock()
++	if len(selectors) == 0 {
++		return nil, nil
++	}
++	return o.ohm.Select(selectors), nil
++}
++
+ func (o *Observer) ProbeAll() error {
+-	if o.config == nil || len(o.config.SubjectSelector) == 0 {
+-		return nil
++	tags, err := o.selectOutbounds()
++	if err != nil || len(tags) == 0 {
++		return err
+ 	}
+-	tags := o.ohm.Select(o.config.SubjectSelector)
+ 	o.hp.CheckFresh(tags)
+ 	return nil
+ }
+ 
++// UpdateConfig hot-reloads the observatory subject selectors and ping settings
++// without restarting Xray. Passing nil or empty SubjectSelector cleanly pauses
++// scheduling and clears stale results so idle mode consumes zero goroutines.
++func (o *Observer) UpdateConfig(cfg *Config) error {
++	o.statusLock.Lock()
++	defer o.statusLock.Unlock()
++
++	o.hp.StopScheduler()
++	if cfg == nil || len(cfg.SubjectSelector) == 0 {
++		o.config = &Config{}
++		o.hp.Cleanup(nil)
++		return nil
++	}
++
++	selectors := append([]string(nil), cfg.SubjectSelector...)
++	o.config = &Config{
++		SubjectSelector: selectors,
++		PingConfig:      cfg.PingConfig,
++	}
++	o.hp.UpdateSettings(cfg.PingConfig)
++
++	tags := o.ohm.Select(selectors)
++	o.hp.Cleanup(tags)
++	if o.finished == nil {
++		o.finished = done.New()
++	}
++	o.hp.StartSchedulerWithDelay(o.selectOutbounds, 300*time.Millisecond, true)
++	return nil
++}
++
+ func (o *Observer) createResult() []*observatory.OutboundStatus {
+ 	var result []*observatory.OutboundStatus
+ 	o.hp.access.Lock()
+@@ -150,29 +193,40 @@ func (o *Observer) createResult() []*observatory.OutboundStatus {
+ }
+ 
+ func (o *Observer) Start() error {
++	o.statusLock.Lock()
++	defer o.statusLock.Unlock()
+ 	if o.config != nil && len(o.config.SubjectSelector) != 0 {
+-		o.finished = done.New()
+-		o.hp.StartScheduler(func() ([]string, error) {
+-			outbounds := o.ohm.Select(o.config.SubjectSelector)
+-			return outbounds, nil
+-		})
++		if o.finished == nil {
++			o.finished = done.New()
++		}
++		o.hp.StartScheduler(o.selectOutbounds)
+ 	}
+ 	return nil
+ }
+ 
+ func (o *Observer) Close() error {
++	o.statusLock.Lock()
++	defer o.statusLock.Unlock()
+ 	if o.ft != nil {
+ 		o.ft.Stop()
+ 	}
+ 	o.hp.StopScheduler()
+ 	if o.finished != nil {
+-		return o.finished.Close()
++		fin := o.finished
++		o.finished = nil
++		return fin.Close()
+ 	}
+ 	return nil
+ }
+ 
+ func New(ctx context.Context, config *Config, outboundManager outbound.Manager, dispatcher routing.Dispatcher, statsManager *stats.Instance) *Observer {
+-	hp := NewHealthPing(ctx, dispatcher, config.PingConfig)
++	var pingCfg *HealthPingConfig
++	if config != nil {
++		pingCfg = config.PingConfig
++	} else {
++		config = &Config{}
++	}
++	hp := NewHealthPing(ctx, dispatcher, pingCfg)
+ 	ft := NewFastTracker(ctx, hp, statsManager)
+ 	return &Observer{
+ 		config: config,
+diff --git a/app/observatory/burst/fasttrack.go b/app/observatory/burst/fasttrack.go
+index 4b85701..88bc28f 100644
+--- a/app/observatory/burst/fasttrack.go
++++ b/app/observatory/burst/fasttrack.go
+@@ -388,11 +388,16 @@ type yieldCall struct {
+ }
+ 
+ func (ft *FastTracker) runWatch(ctx context.Context, w *fastWatch) {
+-	var cli *fastPingClient
+-	if ft.probeFn == nil && ft.hp != nil {
+-		cli = newFastPingClient(ctx, ft.hp.dispatcher, ft.hp.Settings.Destination, ft.hp.Settings.Timeout, w.tag)
+-		defer cli.CloseIdle()
+-	}
++	var (
++		cli        *fastPingClient
++		cliDest    string
++		cliTimeout time.Duration
++	)
++	defer func() {
++		if cli != nil {
++			cli.CloseIdle()
++		}
++	}()
+ 
+ 	for {
+ 		ft.mu.Lock()
+@@ -471,8 +476,17 @@ func (ft *FastTracker) runWatch(ctx context.Context, w *fastWatch) {
+ 		)
+ 		if ft.probeFn != nil {
+ 			delay, warm, err = ft.probeFn(ctx, w.tag)
+-		} else {
+-			delay, warm, err = cli.MeasureOnce(ctx, ft.hp.Settings.HttpMethod)
++		} else if ft.hp != nil {
++			s := ft.hp.snapshotSettings()
++			if cli == nil || cliDest != s.Destination || cliTimeout != s.Timeout {
++				if cli != nil {
++					cli.CloseIdle()
++				}
++				cli = newFastPingClient(ctx, ft.hp.dispatcher, s.Destination, s.Timeout, w.tag)
++				cliDest = s.Destination
++				cliTimeout = s.Timeout
++			}
++			delay, warm, err = cli.MeasureOnce(ctx, s.HttpMethod)
+ 		}
+ 		if ctx.Err() != nil {
+ 			return
+diff --git a/app/observatory/burst/healthping.go b/app/observatory/burst/healthping.go
+index d67e771..facf48f 100644
+--- a/app/observatory/burst/healthping.go
++++ b/app/observatory/burst/healthping.go
+@@ -25,25 +25,37 @@ type HealthPingSettings struct {
+ 
+ // HealthPing is the health checker for balancers
+ type HealthPing struct {
++	parentCtx     context.Context
++	schedMu       sync.Mutex
+ 	ctx           context.Context
+ 	cancelCtx     context.CancelFunc
++	running       bool
+ 	cancelPending atomic.Pointer[context.CancelFunc]
+ 	dispatcher    routing.Dispatcher
+ 	access        sync.Mutex
+-	ticker        *time.Ticker
+ 
+ 	Settings     *HealthPingSettings
+ 	Results      map[string]*HealthPingRTTS
+ 	slowSeq      map[string]uint64
+ 	slowConsecOk map[string]int
+ 	fastDead     map[string]bool
++
++	// Startup/retry timings and test hooks (zero/nil in production -> default real behavior)
++	defaultStartupDelay time.Duration
++	retryDelay          time.Duration
++	probeFn             func(ctx context.Context, dest string, timeout time.Duration, method string, tag string) (time.Duration, error)
++	connectivityFn      func(ctx context.Context) bool
+ }
+ 
+-// NewHealthPing creates a new HealthPing with settings
+-func NewHealthPing(ctx context.Context, dispatcher routing.Dispatcher, config *HealthPingConfig) *HealthPing {
++const (
++	defaultStartupProbeDelay = 2 * time.Second
++	defaultInitialRetryDelay = 1500 * time.Millisecond
++	minInitialColdTimeout    = 5 * time.Second
++)
++
++func normalizeHealthPingSettings(ctx context.Context, config *HealthPingConfig) *HealthPingSettings {
+ 	settings := &HealthPingSettings{}
+ 	if config != nil {
+-
+ 		var httpMethod string
+ 		if config.HttpMethod == "" {
+ 			httpMethod = "HEAD"
+@@ -66,6 +78,9 @@ func NewHealthPing(ctx context.Context, dispatcher routing.Dispatcher, config *H
+ 		// https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/safety_check/url_constants.cc#10
+ 		settings.Destination = "https://connectivitycheck.gstatic.com/generate_204"
+ 	}
++	if settings.HttpMethod == "" {
++		settings.HttpMethod = "HEAD"
++	}
+ 	if settings.Interval == 0 {
+ 		settings.Interval = 1 * time.Minute
+ 	} else if settings.Interval < 10*time.Second {
+@@ -80,61 +95,224 @@ func NewHealthPing(ctx context.Context, dispatcher routing.Dispatcher, config *H
+ 		// a larger timeout could possibly makes checks run longer
+ 		settings.Timeout = 5 * time.Second
+ 	}
+-	ctx, cancel := context.WithCancel(ctx)
++	return settings
++}
++
++// NewHealthPing creates a new HealthPing with settings
++func NewHealthPing(ctx context.Context, dispatcher routing.Dispatcher, config *HealthPingConfig) *HealthPing {
++	if ctx == nil {
++		ctx = context.Background()
++	}
++	settings := normalizeHealthPingSettings(ctx, config)
++	hctx, cancel := context.WithCancel(ctx)
+ 	return &HealthPing{
+-		ctx:          ctx,
+-		cancelCtx:    cancel,
+-		dispatcher:   dispatcher,
+-		Settings:     settings,
+-		Results:      nil,
+-		slowSeq:      make(map[string]uint64),
+-		slowConsecOk: make(map[string]int),
+-		fastDead:     make(map[string]bool),
++		parentCtx:           ctx,
++		ctx:                 hctx,
++		cancelCtx:           cancel,
++		dispatcher:          dispatcher,
++		Settings:            settings,
++		Results:             nil,
++		slowSeq:             make(map[string]uint64),
++		slowConsecOk:        make(map[string]int),
++		fastDead:            make(map[string]bool),
++		defaultStartupDelay: defaultStartupProbeDelay,
++		retryDelay:          defaultInitialRetryDelay,
++	}
++}
++
++func (h *HealthPing) currentCtx() context.Context {
++	h.schedMu.Lock()
++	defer h.schedMu.Unlock()
++	if h.ctx != nil {
++		return h.ctx
++	}
++	if h.parentCtx != nil {
++		return h.parentCtx
++	}
++	return context.Background()
++}
++
++func (h *HealthPing) snapshotSettings() HealthPingSettings {
++	h.access.Lock()
++	defer h.access.Unlock()
++	if h.Settings == nil {
++		return *normalizeHealthPingSettings(context.Background(), nil)
++	}
++	return *h.Settings
++}
++
++// UpdateSettings atomically replaces health ping settings for hot reloads.
++// When the probe destination URL changes, cached RTT windows are cleared; otherwise
++// valid cached results are preserved (resizing window capacity/validity if needed).
++func (h *HealthPing) UpdateSettings(config *HealthPingConfig) {
++	baseCtx := h.parentCtx
++	if baseCtx == nil {
++		baseCtx = context.Background()
++	}
++	next := normalizeHealthPingSettings(baseCtx, config)
++	h.access.Lock()
++	defer h.access.Unlock()
++	prev := h.Settings
++	destChanged := prev != nil && prev.Destination != next.Destination
++	h.Settings = next
++	if destChanged {
++		h.Results = nil
++		h.slowSeq = make(map[string]uint64)
++		h.slowConsecOk = make(map[string]int)
++		h.fastDead = make(map[string]bool)
++		return
++	}
++	if h.Results == nil {
++		return
++	}
++	validity := next.Interval * time.Duration(next.SamplingCount) * 2
++	now := time.Now()
++	for tag, old := range h.Results {
++		if old == nil {
++			continue
++		}
++		if old.cap == next.SamplingCount {
++			old.validity = validity
++			old.stats = nil
++			continue
++		}
++		resized := NewHealthPingResult(next.SamplingCount, validity)
++		if len(old.rtts) > 0 && old.idx >= 0 {
++			for step := old.cap - 1; step >= 0; step-- {
++				pos := (old.idx - step + old.cap*2) % old.cap
++				sample := old.rtts[pos]
++				if sample == nil || sample.value == rttUntested || now.Sub(sample.time) > validity {
++					continue
++				}
++				resized.Put(sample.value)
++				resized.rtts[resized.idx].time = sample.time
++			}
++		}
++		h.Results[tag] = resized
+ 	}
+ }
+ 
+-// StartScheduler implements the HealthChecker
++func (h *HealthPing) hasHealthySample(tag string) bool {
++	h.access.Lock()
++	defer h.access.Unlock()
++	if h.Results == nil || h.fastDead[tag] {
++		return false
++	}
++	r, ok := h.Results[tag]
++	if !ok || r == nil {
++		return false
++	}
++	st := r.getStatistics()
++	return st.All > 0 && st.Fail < st.All
++}
++
++func (h *HealthPing) measureOnce(ctx context.Context, dest string, timeout time.Duration, method string, tag string) (time.Duration, error) {
++	if h.probeFn != nil {
++		return h.probeFn(ctx, dest, timeout, method, tag)
++	}
++	client := newPingClient(h.dispatcher, dest, timeout, tag)
++	return client.MeasureDelay(ctx, method)
++}
++
++// StartScheduler implements the HealthChecker with a startup settle delay so
++// DNS / local sidecars are ready before initial probes run.
+ func (h *HealthPing) StartScheduler(selector func() ([]string, error)) {
+-	if h.ticker != nil {
++	delay := h.defaultStartupDelay
++	if delay < 0 {
++		delay = 0
++	}
++	h.StartSchedulerWithDelay(selector, delay, false)
++}
++
++// StartSchedulerWithDelay starts the initial probe after initialDelay (with cold
++// timeout and transient retry), followed by non-overlapping staggered slow-track rounds.
++func (h *HealthPing) StartSchedulerWithDelay(selector func() ([]string, error), initialDelay time.Duration, onlyMissing bool) {
++	h.schedMu.Lock()
++	if h.running {
++		h.schedMu.Unlock()
+ 		return
+ 	}
+-	interval := h.Settings.Interval * time.Duration(h.Settings.SamplingCount)
+-	ticker := time.NewTicker(interval)
+-	h.ticker = ticker
++	baseCtx := h.parentCtx
++	if baseCtx == nil {
++		baseCtx = context.Background()
++	}
++	runCtx, cancel := context.WithCancel(baseCtx)
++	h.ctx = runCtx
++	h.cancelCtx = cancel
++	h.running = true
++	h.schedMu.Unlock()
+ 
+-	// init run to get a fast check result
+ 	go func() {
+-		tags, err := selector()
+-		if err != nil {
+-			errors.LogWarning(h.ctx, "error select outbounds for initial health check: ", err)
+-			return
++		if initialDelay > 0 {
++			delayTimer := time.NewTimer(initialDelay)
++			select {
++			case <-delayTimer.C:
++			case <-runCtx.Done():
++				delayTimer.Stop()
++				return
++			}
++		}
++
++		if tags, err := selector(); err != nil {
++			errors.LogWarning(runCtx, "error select outbounds for initial health check: ", err)
++		} else {
++			h.checkInitial(runCtx, tags, onlyMissing)
++			h.Cleanup(tags)
++		}
++
++		s := h.snapshotSettings()
++		slowStartWait := s.Interval
++		roundDur := s.Interval * time.Duration(s.SamplingCount)
++		if roundDur <= 0 {
++			roundDur = time.Minute
++		}
++		if slowStartWait > roundDur {
++			slowStartWait = roundDur
++		}
++		if slowStartWait > 0 {
++			waitTimer := time.NewTimer(slowStartWait)
++			select {
++			case <-waitTimer.C:
++			case <-runCtx.Done():
++				waitTimer.Stop()
++				return
++			}
+ 		}
+-		h.Check(tags)
+-	}()
+ 
+-	go func() {
+ 		for {
+-			go func() {
++			if runCtx.Err() != nil {
++				return
++			}
++			cur := h.snapshotSettings()
++			curRoundDur := cur.Interval * time.Duration(cur.SamplingCount)
++			if curRoundDur <= 0 {
++				curRoundDur = time.Minute
++			}
++			curSampling := cur.SamplingCount
++			go func(duration time.Duration, rounds int) {
+ 				tags, err := selector()
+ 				if err != nil {
+-					errors.LogWarning(h.ctx, "error select outbounds for scheduled health check: ", err)
++					errors.LogWarning(runCtx, "error select outbounds for scheduled health check: ", err)
+ 					return
+ 				}
+-				subCtx, cancel := context.WithCancel(h.ctx)
+-				defer cancel()
+-				old := h.cancelPending.Swap(&cancel)
++				subCtx, subCancel := context.WithCancel(runCtx)
++				defer subCancel()
++				old := h.cancelPending.Swap(&subCancel)
+ 				if old != nil {
+-					errors.LogDebug(h.ctx, "scheduled health check not finished before next round, canceling previous one")
++					errors.LogDebug(runCtx, "scheduled health check not finished before next round, canceling previous one")
+ 					(*old)()
+ 				}
+-				h.doCheck(subCtx, tags, interval, h.Settings.SamplingCount)
+-				h.cancelPending.CompareAndSwap(&cancel, nil)
++				h.doCheck(subCtx, tags, duration, rounds)
++				h.cancelPending.CompareAndSwap(&subCancel, nil)
+ 				h.Cleanup(tags)
+-			}()
++			}(curRoundDur, curSampling)
++
++			roundTimer := time.NewTimer(curRoundDur)
+ 			select {
+-			case <-ticker.C:
++			case <-roundTimer.C:
+ 				continue
+-			case <-h.ctx.Done():
++			case <-runCtx.Done():
++				roundTimer.Stop()
+ 				return
+ 			}
+ 		}
+@@ -143,11 +321,101 @@ func (h *HealthPing) StartScheduler(selector func() ([]string, error)) {
+ 
+ // StopScheduler implements the HealthChecker
+ func (h *HealthPing) StopScheduler() {
+-	if h.ticker != nil {
+-		h.ticker.Stop()
+-		h.ticker = nil
++	h.schedMu.Lock()
++	h.running = false
++	if old := h.cancelPending.Swap(nil); old != nil {
++		(*old)()
+ 	}
+-	h.cancelCtx()
++	if h.cancelCtx != nil {
++		h.cancelCtx()
++	}
++	h.schedMu.Unlock()
++}
++
++// checkInitial probes tags after startup or hot-update with a cold handshake timeout
++// and a single transient retry before recording rttFailed.
++func (h *HealthPing) checkInitial(ctx context.Context, tags []string, onlyMissing bool) {
++	if len(tags) == 0 {
++		return
++	}
++	targets := make([]string, 0, len(tags))
++	for _, tag := range tags {
++		if onlyMissing && h.hasHealthySample(tag) {
++			continue
++		}
++		targets = append(targets, tag)
++	}
++	if len(targets) == 0 {
++		return
++	}
++	s := h.snapshotSettings()
++	coldTimeout := s.Timeout
++	if coldTimeout < minInitialColdTimeout {
++		coldTimeout = minInitialColdTimeout
++	}
++	retryWait := h.retryDelay
++	if retryWait <= 0 {
++		retryWait = defaultInitialRetryDelay
++	}
++	errors.LogInfo(ctx, "perform initial health check for tags ", targets)
++	sem := make(chan struct{}, 8)
++	var wg sync.WaitGroup
++	for _, tag := range targets {
++		handler := tag
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			select {
++			case sem <- struct{}{}:
++				defer func() { <-sem }()
++			case <-ctx.Done():
++				return
++			}
++			if ctx.Err() != nil {
++				return
++			}
++			delay, err := h.measureOnce(ctx, s.Destination, coldTimeout, s.HttpMethod, handler)
++			if err == nil {
++				h.PutResult(handler, delay)
++				return
++			}
++			if ctx.Err() != nil {
++				return
++			}
++			if !h.checkConnectivity(ctx) {
++				errors.LogWarning(ctx, "network is down")
++				return
++			}
++			// Transient startup retry (e.g. cold TLS/REALITY handshake or warming DNS)
++			retryTimer := time.NewTimer(retryWait)
++			select {
++			case <-retryTimer.C:
++			case <-ctx.Done():
++				retryTimer.Stop()
++				return
++			}
++			delay, err = h.measureOnce(ctx, s.Destination, coldTimeout, s.HttpMethod, handler)
++			if err == nil {
++				h.PutResult(handler, delay)
++				return
++			}
++			if ctx.Err() != nil {
++				return
++			}
++			if !h.checkConnectivity(ctx) {
++				errors.LogWarning(ctx, "network is down")
++				return
++			}
++			errors.LogWarning(ctx, fmt.Sprintf(
++				"error initial ping %s with %s: %s",
++				s.Destination,
++				handler,
++				err,
++			))
++			h.PutResult(handler, rttFailed)
++		}()
++	}
++	wg.Wait()
+ }
+ 
+ // Check implements the HealthChecker
+@@ -155,8 +423,9 @@ func (h *HealthPing) Check(tags []string) error {
+ 	if len(tags) == 0 {
+ 		return nil
+ 	}
+-	errors.LogInfo(h.ctx, "perform one-time health check for tags ", tags)
+-	h.doCheck(h.ctx, tags, 0, 1)
++	ctx := h.currentCtx()
++	errors.LogInfo(ctx, "perform one-time health check for tags ", tags)
++	h.doCheck(ctx, tags, 0, 1)
+ 	return nil
+ }
+ 
+@@ -166,43 +435,39 @@ func (h *HealthPing) CheckFresh(tags []string) error {
+ 	if len(tags) == 0 {
+ 		return nil
+ 	}
+-	errors.LogInfo(h.ctx, "perform fresh one-time health check for tags ", tags)
++	ctx := h.currentCtx()
++	s := h.snapshotSettings()
++	errors.LogInfo(ctx, "perform fresh one-time health check for tags ", tags)
+ 	ch := make(chan *rtt, len(tags))
+ 	sem := make(chan struct{}, 8)
+ 	for _, tag := range tags {
+ 		handler := tag
+-		client := newPingClient(
+-			h.dispatcher,
+-			h.Settings.Destination,
+-			h.Settings.Timeout,
+-			handler,
+-		)
+ 		go func() {
+ 			select {
+ 			case sem <- struct{}{}:
+ 				defer func() { <-sem }()
+-			case <-h.ctx.Done():
++			case <-ctx.Done():
+ 				ch <- &rtt{handler: handler, value: 0}
+ 				return
+ 			}
+-			errors.LogDebug(h.ctx, "fresh checking ", handler)
+-			delay, err := client.MeasureDelay(h.ctx, h.Settings.HttpMethod)
++			errors.LogDebug(ctx, "fresh checking ", handler)
++			delay, err := h.measureOnce(ctx, s.Destination, s.Timeout, s.HttpMethod, handler)
+ 			if err == nil {
+ 				ch <- &rtt{handler: handler, value: delay}
+ 				return
+ 			}
+-			if h.ctx.Err() != nil {
++			if ctx.Err() != nil {
+ 				ch <- &rtt{handler: handler, value: 0}
+ 				return
+ 			}
+-			if !h.checkConnectivity(h.ctx) {
+-				errors.LogWarning(h.ctx, "network is down")
++			if !h.checkConnectivity(ctx) {
++				errors.LogWarning(ctx, "network is down")
+ 				ch <- &rtt{handler: handler, value: 0}
+ 				return
+ 			}
+-			errors.LogWarning(h.ctx, fmt.Sprintf(
++			errors.LogWarning(ctx, fmt.Sprintf(
+ 				"error ping %s with %s: %s",
+-				h.Settings.Destination,
++				s.Destination,
+ 				handler,
+ 				err,
+ 			))
+@@ -215,7 +480,7 @@ func (h *HealthPing) CheckFresh(tags []string) error {
+ 			if r.value > 0 {
+ 				h.ResetAndPutResult(r.handler, r.value)
+ 			}
+-		case <-h.ctx.Done():
++		case <-ctx.Done():
+ 			return nil
+ 		}
+ 	}
+@@ -285,17 +550,12 @@ func (h *HealthPing) doCheck(ctx context.Context, tags []string, duration time.D
+ 	if count == 0 {
+ 		return
+ 	}
++	s := h.snapshotSettings()
+ 	ch := make(chan *rtt, count)
+ 	sem := make(chan struct{}, 6)
+ 	timers := make([]*time.Timer, 0, count)
+ 	for ti, tag := range tags {
+ 		handler := tag
+-		client := newPingClient(
+-			h.dispatcher,
+-			h.Settings.Destination,
+-			h.Settings.Timeout,
+-			handler,
+-		)
+ 		for i := 0; i < rounds; i++ {
+ 			delay := stratifiedDelay(ti, len(tags), i, rounds, duration)
+ 			timers = append(timers, time.AfterFunc(delay, func() {
+@@ -311,7 +571,7 @@ func (h *HealthPing) doCheck(ctx context.Context, tags []string, duration time.D
+ 					return
+ 				}
+ 				errors.LogDebug(ctx, "checking ", handler)
+-				delay, err := client.MeasureDelay(ctx, h.Settings.HttpMethod)
++				delay, err := h.measureOnce(ctx, s.Destination, s.Timeout, s.HttpMethod, handler)
+ 				if err == nil {
+ 					ch <- &rtt{handler: handler, value: delay}
+ 					return
+@@ -327,7 +587,7 @@ func (h *HealthPing) doCheck(ctx context.Context, tags []string, duration time.D
+ 				}
+ 				errors.LogWarning(ctx, fmt.Sprintf(
+ 					"error ping %s with %s: %s",
+-					h.Settings.Destination,
++					s.Destination,
+ 					handler,
+ 					err,
+ 				))
+@@ -415,14 +675,18 @@ func (h *HealthPing) Cleanup(tags []string) {
+ // checkConnectivity checks the network connectivity, it returns
+ // true if network is good or "connectivity check url" not set
+ func (h *HealthPing) checkConnectivity(ctx context.Context) bool {
+-	if h.Settings.Connectivity == "" {
++	if h.connectivityFn != nil {
++		return h.connectivityFn(ctx)
++	}
++	s := h.snapshotSettings()
++	if s.Connectivity == "" {
+ 		return true
+ 	}
+ 	tester := newDirectPingClient(
+-		h.Settings.Connectivity,
+-		h.Settings.Timeout,
++		s.Connectivity,
++		s.Timeout,
+ 	)
+-	if _, err := tester.MeasureDelay(ctx, h.Settings.HttpMethod); err != nil {
++	if _, err := tester.MeasureDelay(ctx, s.HttpMethod); err != nil {
+ 		return false
+ 	}
+ 	return true
+diff --git a/app/observatory/burst/hotupdate_test.go b/app/observatory/burst/hotupdate_test.go
+new file mode 100644
+index 0000000..addcab6
+--- /dev/null
++++ b/app/observatory/burst/hotupdate_test.go
+@@ -0,0 +1,259 @@
++package burst
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/xtls/xray-core/app/observatory"
++	"github.com/xtls/xray-core/app/outbound"
++)
++
++type stubOutboundManager struct {
++	mu   sync.Mutex
++	tags []string
++}
++
++func (m *stubOutboundManager) GetHandler(tag string) outbound.Handler                  { return nil }
++func (m *stubOutboundManager) GetDefaultHandler() outbound.Handler                     { return nil }
++func (m *stubOutboundManager) AddHandler(ctx context.Context, h outbound.Handler) error { return nil }
++func (m *stubOutboundManager) RemoveHandler(ctx context.Context, tag string) error     { return nil }
++func (m *stubOutboundManager) ListHandlers(ctx context.Context) []outbound.Handler     { return nil }
++func (m *stubOutboundManager) Select(selectors []string) []string {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	var out []string
++	for _, s := range selectors {
++		for _, t := range m.tags {
++			if t == s {
++				out = append(out, t)
++			}
++		}
++	}
++	return out
++}
++
++func TestHealthPingStartupDelayAndRetry(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	hp := NewHealthPing(ctx, nil, &HealthPingConfig{
++		Destination:   "https://www.gstatic.com/generate_204",
++		Interval:      int64(30 * time.Second),
++		SamplingCount: 3,
++		Timeout:       int64(2 * time.Second),
++	})
++	hp.defaultStartupDelay = 80 * time.Millisecond
++	hp.retryDelay = 25 * time.Millisecond
++	hp.connectivityFn = func(ctx context.Context) bool { return true }
++
++	var (
++		mu             sync.Mutex
++		attempts       = map[string]int{}
++		seenTimeouts   = map[string]time.Duration{}
++		firstProbeTime time.Time
++	)
++	startedAt := time.Now()
++	hp.probeFn = func(ctx context.Context, dest string, timeout time.Duration, method string, tag string) (time.Duration, error) {
++		mu.Lock()
++		if firstProbeTime.IsZero() {
++			firstProbeTime = time.Now()
++		}
++		attempts[tag]++
++		n := attempts[tag]
++		seenTimeouts[tag] = timeout
++		mu.Unlock()
++		switch tag {
++		case "flaky_tls":
++			if n == 1 {
++				return rttFailed, errors.New("cold tls timeout")
++			}
++			return 45 * time.Millisecond, nil
++		case "dead_node":
++			return rttFailed, errors.New("connection refused")
++		default:
++			return 30 * time.Millisecond, nil
++		}
++	}
++
++	hp.StartScheduler(func() ([]string, error) {
++		return []string{"ok_node", "flaky_tls", "dead_node"}, nil
++	})
++	defer hp.StopScheduler()
++
++	deadline := time.Now().Add(2 * time.Second)
++	for time.Now().Before(deadline) {
++		hp.access.Lock()
++		cnt := len(hp.Results)
++		hp.access.Unlock()
++		if cnt == 3 {
++			break
++		}
++		time.Sleep(15 * time.Millisecond)
++	}
++
++	mu.Lock()
++	elapsedBeforeFirst := firstProbeTime.Sub(startedAt)
++	flakyN := attempts["flaky_tls"]
++	deadN := attempts["dead_node"]
++	okN := attempts["ok_node"]
++	coldTO := seenTimeouts["flaky_tls"]
++	mu.Unlock()
++
++	if elapsedBeforeFirst < 60*time.Millisecond {
++		t.Fatalf("expected startup settle delay >= 60ms, got %v", elapsedBeforeFirst)
++	}
++	if coldTO < minInitialColdTimeout {
++		t.Fatalf("expected cold startup timeout >= %v, got %v", minInitialColdTimeout, coldTO)
++	}
++	if okN != 1 || flakyN != 2 || deadN != 2 {
++		t.Fatalf("unexpected attempt counts: ok=%d flaky=%d dead=%d", okN, flakyN, deadN)
++	}
++
++	hp.access.Lock()
++	defer hp.access.Unlock()
++	if st := hp.Results["ok_node"].getStatistics(); st.All != 1 || st.Fail != 0 {
++		t.Fatalf("ok_node expected 1/0, got %+v", st)
++	}
++	if st := hp.Results["flaky_tls"].getStatistics(); st.All != 1 || st.Fail != 0 {
++		t.Fatalf("flaky_tls should recover on retry without recording failure, got %+v", st)
++	}
++	if st := hp.Results["dead_node"].getStatistics(); st.All != 1 || st.Fail != 1 {
++		t.Fatalf("dead_node expected 1/1, got %+v", st)
++	}
++}
++
++func TestObserverHotUpdateConfig(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++
++	ohm := &stubOutboundManager{tags: []string{"proxy1", "proxy2", "proxy3"}}
++	obs := New(ctx, &Config{}, ohm, nil, nil)
++	obs.hp.retryDelay = 10 * time.Millisecond
++	obs.hp.connectivityFn = func(ctx context.Context) bool { return true }
++
++	var probeCounts sync.Map
++	var destSeen atomic.Value
++	obs.hp.probeFn = func(ctx context.Context, dest string, timeout time.Duration, method string, tag string) (time.Duration, error) {
++		destSeen.Store(dest)
++		v, _ := probeCounts.LoadOrStore(tag, new(atomic.Int32))
++		v.(*atomic.Int32).Add(1)
++		return 35 * time.Millisecond, nil
++	}
++
++	// Start idle: zero probes should run
++	if err := obs.Start(); err != nil {
++		t.Fatalf("idle Start failed: %v", err)
++	}
++	defer obs.Close()
++
++	// Hot-activate with proxy1, proxy2
++	if err := obs.UpdateConfig(&Config{
++		SubjectSelector: []string{"proxy1", "proxy2"},
++		PingConfig: &HealthPingConfig{
++			Destination:   "https://www.gstatic.com/generate_204",
++			Interval:      int64(30 * time.Second),
++			SamplingCount: 3,
++			Timeout:       int64(3 * time.Second),
++		},
++	}); err != nil {
++		t.Fatalf("UpdateConfig activate failed: %v", err)
++	}
++
++	waitForTags := func(want int) map[string]*observatory.OutboundStatus {
++		deadline := time.Now().Add(2 * time.Second)
++		for time.Now().Before(deadline) {
++			msg, _ := obs.GetObservation(ctx)
++			res := msg.(*observatory.ObservationResult)
++			if len(res.Status) == want {
++				m := make(map[string]*observatory.OutboundStatus, len(res.Status))
++				for _, s := range res.Status {
++					m[s.OutboundTag] = s
++				}
++				return m
++			}
++			time.Sleep(20 * time.Millisecond)
++		}
++		t.Fatalf("timed out waiting for %d observed tags", want)
++		return nil
++	}
++
++	st := waitForTags(2)
++	if !st["proxy1"].Alive || !st["proxy2"].Alive {
++		t.Fatalf("expected proxy1 & proxy2 alive, got %+v", st)
++	}
++
++	// Hot-update: replace proxy2 with proxy3 (same destination -> proxy1 cached RTT preserved, not re-probed!)
++	if err := obs.UpdateConfig(&Config{
++		SubjectSelector: []string{"proxy1", "proxy3"},
++		PingConfig: &HealthPingConfig{
++			Destination:   "https://www.gstatic.com/generate_204",
++			Interval:      int64(30 * time.Second),
++			SamplingCount: 5,
++			Timeout:       int64(3 * time.Second),
++		},
++	}); err != nil {
++		t.Fatalf("UpdateConfig expand failed: %v", err)
++	}
++
++	deadline := time.Now().Add(2 * time.Second)
++	for time.Now().Before(deadline) {
++		msg, _ := obs.GetObservation(ctx)
++		res := msg.(*observatory.ObservationResult)
++		has3 := false
++		has2 := false
++		for _, s := range res.Status {
++			if s.OutboundTag == "proxy3" && s.Alive {
++				has3 = true
++			}
++			if s.OutboundTag == "proxy2" {
++				has2 = true
++			}
++		}
++		if has3 && !has2 {
++			break
++		}
++		time.Sleep(20 * time.Millisecond)
++	}
++
++	p1v, _ := probeCounts.Load("proxy1")
++	if got := p1v.(*atomic.Int32).Load(); got != 1 {
++		t.Fatalf("expected proxy1 cached sample preserved (probeCount=1), got %d", got)
++	}
++
++	// Change destination -> clears cache and re-probes proxy1
++	if err := obs.UpdateConfig(&Config{
++		SubjectSelector: []string{"proxy1"},
++		PingConfig: &HealthPingConfig{
++			Destination:   "https://cp.cloudflare.com/generate_204",
++			Interval:      int64(30 * time.Second),
++			SamplingCount: 3,
++			Timeout:       int64(3 * time.Second),
++		},
++	}); err != nil {
++		t.Fatalf("UpdateConfig change dest failed: %v", err)
++	}
++
++	deadline = time.Now().Add(2 * time.Second)
++	for time.Now().Before(deadline) {
++		if d, ok := destSeen.Load().(string); ok && d == "https://cp.cloudflare.com/generate_204" {
++			break
++		}
++		time.Sleep(20 * time.Millisecond)
++	}
++	if d, _ := destSeen.Load().(string); d != "https://cp.cloudflare.com/generate_204" {
++		t.Fatalf("expected updated destination to be probed, got %q", d)
++	}
++
++	// Hot-deactivate back to idle
++	if err := obs.UpdateConfig(nil); err != nil {
++		t.Fatalf("UpdateConfig idle failed: %v", err)
++	}
++	msg, _ := obs.GetObservation(ctx)
++	if len(msg.(*observatory.ObservationResult).Status) != 0 {
++		t.Fatalf("expected 0 statuses after idle deactivation")
++	}
++}
+diff --git a/app/observatory/command/command_grpc.pb.go b/app/observatory/command/command_grpc.pb.go
+index f579221..7f53eda 100644
+--- a/app/observatory/command/command_grpc.pb.go
++++ b/app/observatory/command/command_grpc.pb.go
+@@ -131,6 +131,10 @@ var ObservatoryService_ServiceDesc = grpc.ServiceDesc{
+ 				return prober.ProbeNow(ctx, in)
+ 			},
+ 		},
++		{
++			MethodName: "UpdateConfig",
++			Handler:    _ObservatoryService_UpdateConfig_Handler,
++		},
+ 	},
+ 	Streams:  []grpc.StreamDesc{},
+ 	Metadata: "app/observatory/command/command.proto",
+diff --git a/app/observatory/command/update_config.go b/app/observatory/command/update_config.go
+new file mode 100644
+index 0000000..cd0e566
+--- /dev/null
++++ b/app/observatory/command/update_config.go
+@@ -0,0 +1,74 @@
++package command
++
++import (
++	"context"
++
++	"github.com/xtls/xray-core/app/observatory/burst"
++	"github.com/xtls/xray-core/common/errors"
++	"github.com/xtls/xray-core/common/serial"
++	grpc "google.golang.org/grpc"
++)
++
++const maxObservatoryJSONBytes = 512 * 1024
++
++// DecodeBurstObservatoryJSON is registered by infra/conf/serial at init time to decode
++// `{"burstObservatory": ...}` JSON into a *burst.Config without creating an import cycle.
++var DecodeBurstObservatoryJSON func(raw []byte) (*burst.Config, error)
++
++// UpdateConfig hot-reloads the running burst observatory's subjectSelector and
++// pingConfig (or pauses it when burstObservatory is absent / empty).
++func (s *service) UpdateConfig(ctx context.Context, request *serial.TypedMessage) (*GetOutboundStatusResponse, error) {
++	if s.observatory == nil {
++		return nil, errors.New("observatory is not initialized")
++	}
++	updater, ok := s.observatory.(interface{ UpdateConfig(*burst.Config) error })
++	if !ok {
++		return nil, errors.New("observatory does not support hot config updates")
++	}
++	if DecodeBurstObservatoryJSON == nil {
++		return nil, errors.New("observatory JSON decoder is not registered")
++	}
++	var raw []byte
++	if request != nil {
++		raw = request.Value
++	}
++	if len(raw) > maxObservatoryJSONBytes {
++		return nil, errors.New("observatory JSON payload too large")
++	}
++	var cfg *burst.Config
++	if len(raw) > 0 {
++		var err error
++		cfg, err = DecodeBurstObservatoryJSON(raw)
++		if err != nil {
++			return nil, err
++		}
++	}
++	if err := updater.UpdateConfig(cfg); err != nil {
++		return nil, err
++	}
++	return s.GetOutboundStatus(ctx, &GetOutboundStatusRequest{})
++}
++
++func _ObservatoryService_UpdateConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
++	in := new(serial.TypedMessage)
++	if err := dec(in); err != nil {
++		return nil, err
++	}
++	updater, ok := srv.(interface {
++		UpdateConfig(context.Context, *serial.TypedMessage) (*GetOutboundStatusResponse, error)
++	})
++	if !ok {
++		return nil, errors.New("UpdateConfig not implemented")
++	}
++	if interceptor == nil {
++		return updater.UpdateConfig(ctx, in)
++	}
++	info := &grpc.UnaryServerInfo{
++		Server:     srv,
++		FullMethod: "/xray.core.app.observatory.command.ObservatoryService/UpdateConfig",
++	}
++	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
++		return updater.UpdateConfig(ctx, req.(*serial.TypedMessage))
++	}
++	return interceptor(ctx, in, info, handler)
++}
+diff --git a/app/observatory/command/update_config_server_test.go b/app/observatory/command/update_config_server_test.go
+new file mode 100644
+index 0000000..4dbd105
+--- /dev/null
++++ b/app/observatory/command/update_config_server_test.go
+@@ -0,0 +1,63 @@
++package command
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/xtls/xray-core/app/observatory"
++	"github.com/xtls/xray-core/app/observatory/burst"
++	"github.com/xtls/xray-core/common/serial"
++	"google.golang.org/protobuf/proto"
++)
++
++type fakeObs struct {
++	last  *burst.Config
++	calls int
++}
++
++func (f *fakeObs) GetObservation(ctx context.Context) (proto.Message, error) {
++	return &observatory.ObservationResult{}, nil
++}
++func (f *fakeObs) UpdateConfig(cfg *burst.Config) error {
++	f.last = cfg
++	f.calls++
++	return nil
++}
++
++func TestObservatoryUpdateConfigServer(t *testing.T) {
++	orig := DecodeBurstObservatoryJSON
++	defer func() { DecodeBurstObservatoryJSON = orig }()
++
++	DecodeBurstObservatoryJSON = func(raw []byte) (*burst.Config, error) {
++		if string(raw) == `bad` {
++			return nil, errors.New("decode failed")
++		}
++		if string(raw) == `{}` {
++			return nil, nil
++		}
++		return &burst.Config{SubjectSelector: []string{"proxy1"}}, nil
++	}
++
++	obs := &fakeObs{}
++	srv := &service{observatory: obs}
++
++	if _, err := srv.UpdateConfig(context.Background(), &serial.TypedMessage{Value: []byte(`bad`)}); err == nil {
++		t.Fatal("expected decode error")
++	}
++	if obs.calls != 0 {
++		t.Fatalf("expected 0 calls on decode error, got %d", obs.calls)
++	}
++	if _, err := srv.UpdateConfig(context.Background(), &serial.TypedMessage{Value: []byte(`{"burstObservatory":{}}`)}); err != nil {
++		t.Fatalf("unexpected active error: %v", err)
++	}
++	if obs.calls != 1 || obs.last == nil || len(obs.last.SubjectSelector) != 1 {
++		t.Fatalf("unexpected active state: calls=%d last=%+v", obs.calls, obs.last)
++	}
++	if _, err := srv.UpdateConfig(context.Background(), &serial.TypedMessage{Value: []byte(`{}`)}); err != nil {
++		t.Fatalf("unexpected idle error: %v", err)
++	}
++	if obs.calls != 2 || obs.last != nil {
++		t.Fatalf("expected idle nil config, calls=%d last=%+v", obs.calls, obs.last)
++	}
++}
+diff --git a/app/observatory/command/update_config_test.go b/app/observatory/command/update_config_test.go
+new file mode 100644
+index 0000000..27bfcef
+--- /dev/null
++++ b/app/observatory/command/update_config_test.go
+@@ -0,0 +1,73 @@
++package command_test
++
++import (
++	"context"
++	"testing"
++
++	"github.com/xtls/xray-core/app/observatory"
++	"github.com/xtls/xray-core/app/observatory/burst"
++	obscommand "github.com/xtls/xray-core/app/observatory/command"
++	"github.com/xtls/xray-core/common/serial"
++	_ "github.com/xtls/xray-core/infra/conf/serial"
++	"google.golang.org/protobuf/proto"
++)
++
++type mockUpdatableObservatory struct {
++	lastCfg *burst.Config
++	calls   int
++}
++
++func (m *mockUpdatableObservatory) GetObservation(ctx context.Context) (proto.Message, error) {
++	return &observatory.ObservationResult{}, nil
++}
++func (m *mockUpdatableObservatory) UpdateConfig(cfg *burst.Config) error {
++	m.lastCfg = cfg
++	m.calls++
++	return nil
++}
++
++func TestObservatoryUpdateConfigRPC(t *testing.T) {
++	if obscommand.DecodeBurstObservatoryJSON == nil {
++		t.Fatal("DecodeBurstObservatoryJSON was not registered by infra/conf/serial")
++	}
++
++	var hasUpdateConfig bool
++	for _, m := range obscommand.ObservatoryService_ServiceDesc.Methods {
++		if m.MethodName == "UpdateConfig" {
++			hasUpdateConfig = true
++		}
++	}
++	if !hasUpdateConfig {
++		t.Fatal("expected UpdateConfig in ObservatoryService_ServiceDesc")
++	}
++
++	// Empty / idle configs decode to nil
++	for _, raw := range []string{`{}`, `{"burstObservatory":null}`, `{"burstObservatory":{"subjectSelector":[]}}`} {
++		cfg, err := obscommand.DecodeBurstObservatoryJSON([]byte(raw))
++		if err != nil {
++			t.Fatalf("unexpected error for %s: %v", raw, err)
++		}
++		if cfg != nil {
++			t.Fatalf("expected nil config for idle input %s, got %+v", raw, cfg)
++		}
++	}
++
++	// Active burstObservatory decodes cleanly
++	activeRaw := []byte(`{"burstObservatory":{"subjectSelector":["proxy1","proxy2"],"pingConfig":{"destination":"https://www.gstatic.com/generate_204","interval":"1m","sampling":3,"timeout":"3s"}}}`)
++	cfg, err := obscommand.DecodeBurstObservatoryJSON(activeRaw)
++	if err != nil {
++		t.Fatalf("unexpected decode error: %v", err)
++	}
++	if cfg == nil || len(cfg.SubjectSelector) != 2 || cfg.PingConfig == nil {
++		t.Fatalf("unexpected decoded config: %+v", cfg)
++	}
++
++	// Missing pingConfig with non-empty selector fails cleanly
++	if _, err := obscommand.DecodeBurstObservatoryJSON([]byte(`{"burstObservatory":{"subjectSelector":["proxy1"]}}`)); err == nil {
++		t.Fatal("expected error when non-empty subjectSelector omits pingConfig")
++	}
++
++	// Unused type assertion sanity check
++	var _ interface{ UpdateConfig(*burst.Config) error } = &mockUpdatableObservatory{}
++	_ = &serial.TypedMessage{Type: "fancyss.observatory.json", Value: activeRaw}
++}
+diff --git a/infra/conf/observatory.go b/infra/conf/observatory.go
+index d33a7b3..38482cc 100644
+--- a/infra/conf/observatory.go
++++ b/infra/conf/observatory.go
+@@ -28,6 +28,9 @@ type BurstObservatoryConfig struct {
+ 
+ func (b BurstObservatoryConfig) Build() (proto.Message, error) {
+ 	if b.HealthCheck == nil {
++		if len(b.SubjectSelector) == 0 {
++			return &burst.Config{SubjectSelector: b.SubjectSelector}, nil
++		}
+ 		return nil, errors.New("BurstObservatory requires a valid pingConfig")
+ 	}
+ 	if result, err := b.HealthCheck.Build(); err == nil {
+diff --git a/infra/conf/serial/observatory_json_init.go b/infra/conf/serial/observatory_json_init.go
+new file mode 100644
+index 0000000..7e341e2
+--- /dev/null
++++ b/infra/conf/serial/observatory_json_init.go
+@@ -0,0 +1,32 @@
++package serial
++
++import (
++	"bytes"
++
++	"github.com/xtls/xray-core/app/observatory/burst"
++	obscommand "github.com/xtls/xray-core/app/observatory/command"
++	"github.com/xtls/xray-core/common/errors"
++)
++
++func init() {
++	obscommand.DecodeBurstObservatoryJSON = decodeBurstObservatoryJSON
++}
++
++func decodeBurstObservatoryJSON(raw []byte) (*burst.Config, error) {
++	cfg, err := DecodeJSONConfig(bytes.NewReader(raw))
++	if err != nil {
++		return nil, errors.New("failed to decode observatory JSON").Base(err)
++	}
++	if cfg.BurstObservatory == nil || len(cfg.BurstObservatory.SubjectSelector) == 0 {
++		return nil, nil
++	}
++	msg, err := cfg.BurstObservatory.Build()
++	if err != nil {
++		return nil, errors.New("failed to build burstObservatory").Base(err)
++	}
++	built, ok := msg.(*burst.Config)
++	if !ok {
++		return nil, errors.New("unexpected burstObservatory config type")
++	}
++	return built, nil
++}

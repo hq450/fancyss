@@ -248,14 +248,15 @@ const planStrat = computeApplyPlan(baseP, hotStrat, { mainMode: 7, proxyIpv6: tr
 assert.equal(planStrat.ok, true);
 assert.equal(planStrat.tier, 1);
 
-// Adding a brand new un-observed node (proxy4) to active grp_us_ai -> Tier 4 (observatory subjectSelector changed)!
-const coldAdd = structuredClone(profiles);
-coldAdd.node_groups[0].members.push({ node_id: '4', identity: 'jp02', label_snapshot: '🇯🇵 日本 东京 02' });
-const planCold = computeApplyPlan(baseP, coldAdd, { mainMode: 7, proxyIpv6: true, nodes, currentNode: cur, presets });
-assert.equal(planCold.ok, true);
-assert.equal(planCold.tier, 4, 'Expanding observatory subjectSelector must escalate to Tier 4');
+// Adding a brand new un-observed node (proxy4) to active grp_us_ai -> Tier 2 (hot ObservatoryService.UpdateConfig + AddOutboundJSON)!
+const hotAdd = structuredClone(profiles);
+hotAdd.node_groups[0].members.push({ node_id: '4', identity: 'jp02', label_snapshot: '🇯🇵 日本 东京 02' });
+const planHotAdd = computeApplyPlan(baseP, hotAdd, { mainMode: 7, proxyIpv6: true, nodes, currentNode: cur, presets });
+assert.equal(planHotAdd.ok, true);
+assert.equal(planHotAdd.tier, 2, 'Expanding observatory subjectSelector is Tier 2 hot-reload');
+assert.equal(planHotAdd.needsRestart, false);
 
-// Binding global main_target to an active group in Mode 2 triggers Xray engine (usesXray) cleanly
+// Binding global main_target to an active group in Mode 2 promotes redir-in listener to Xray engine (usesXray) cleanly
 const mode2Base = normalizeProfiles(createDefaultProfiles());
 const mode2WithGrp = normalizeProfiles({
   ...createDefaultProfiles(),

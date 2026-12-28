@@ -593,10 +593,14 @@ host_append_active_node_domains() {
 }
 
 host_prepare_airport_dns() {
-	local conf_dir="/koolshare/configs/fancyss" nt_out=""
+	local conf_dir="/koolshare/configs/fancyss" nt_out="" prev_cache=""
+	if [ -n "${fss_joint_previous:-}" ] && [ -s "${fss_joint_previous}/airport/resolve.cache" ]; then
+		prev_cache="${fss_joint_previous}/airport/resolve.cache"
+	fi
 	rm -rf "$PWD/airport"
 	type nvram >/dev/null 2>&1 && [ -d "$conf_dir" ] || return 0
 	mkdir -p "$PWD/airport" || return 1
+	[ -z "$prev_cache" ] || cp -f "$prev_cache" "$PWD/airport/resolve.cache" 2>/dev/null || :
 	if [ -s "$conf_dir/airport_special.list" ] && [ -s "$conf_dir/node_airport_domains.txt" ]; then
 		nt_out=$("$tool" airport-dns-runtime \
 			--conf-dir "$conf_dir" \
@@ -609,6 +613,9 @@ host_prepare_airport_dns() {
 		cp -f "$conf_dir/node_direct_domains.txt" "$PWD/airport/node_direct.txt"
 	fi
 	host_append_active_node_domains "$PWD/airport/node_direct.txt"
+	if [ -f "$PWD/airport/resolve.cache" ] && [ "$(ls -A "$PWD/airport" 2>/dev/null | wc -l)" = 1 ]; then
+		rm -f "$PWD/airport/resolve.cache"
+	fi
 	[ -n "$(ls -A "$PWD/airport" 2>/dev/null)" ] || rmdir "$PWD/airport" 2>/dev/null || :
 	return 0
 }
@@ -742,18 +749,20 @@ host_smartdns() (
 			smartdns_append_group_servers ./upstreams 3 gfw gfw_group &&
 			smartdns_append_group_servers ./upstreams 3 chn chn_default &&
 			smartdns_append_group_servers ./upstreams 3 gfw gfw_default || exit 1
-		: >whitelist_ip.txt
-		if [ -s cn4 ]; then
-			sed 's/^/whitelist-ip /' cn4 >>whitelist_ip.txt
-		elif "$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv4 -o cn4.smrt >/dev/null 2>&1; then
-			sed 's/^/whitelist-ip /' cn4.smrt >>whitelist_ip.txt
-			rm -f cn4.smrt
-		fi
-		if [ -s cn6 ]; then
-			sed 's/^/whitelist-ip /' cn6 >>whitelist_ip.txt
-		elif [ "$v6" = 1 ] && "$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv6 -o cn6.smrt >/dev/null 2>&1; then
-			sed 's/^/whitelist-ip /' cn6.smrt >>whitelist_ip.txt
-			rm -f cn6.smrt
+		if [ ! -s whitelist_ip.txt ]; then
+			: >whitelist_ip.txt
+			if [ -s cn4 ]; then
+				sed 's/^/whitelist-ip /' cn4 >>whitelist_ip.txt
+			elif "$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv4 -o cn4.smrt >/dev/null 2>&1; then
+				sed 's/^/whitelist-ip /' cn4.smrt >>whitelist_ip.txt
+				rm -f cn4.smrt
+			fi
+			if [ -s cn6 ]; then
+				sed 's/^/whitelist-ip /' cn6 >>whitelist_ip.txt
+			elif [ "$v6" = 1 ] && "$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv6 -o cn6.smrt >/dev/null 2>&1; then
+				sed 's/^/whitelist-ip /' cn6.smrt >>whitelist_ip.txt
+				rm -f cn6.smrt
+			fi
 		fi
 	else
 		smartdns_append_group_servers ./upstreams "$smrt_mode" chn chn_group &&
@@ -946,6 +955,15 @@ host_smartdns() (
 
 host_dns_bin() {
 	if [ -f "$1/smart" ];then echo "$bins/smartdns";else echo "$bins/chinadns-ng";fi
+}
+host_prune_stale_dns_caches() {
+	local dir="${1:-$PWD}" active_cache="" f=""
+	[ -s "$dir/dns.conf" ] || return 0
+	active_cache=$(awk '$1=="cache-file"{print $2;exit}' "$dir/dns.conf" 2>/dev/null)
+	for f in "$root"/smartdns_*_od_*.cache; do
+		[ -f "$f" ] || continue
+		[ "$f" = "$active_cache" ] || rm -f "$f" 2>/dev/null || :
+	done
 }
 host_dns_start() {
 	local keep_cache="${1:-0}" cdb="" vdb=""
@@ -1355,7 +1373,7 @@ host_xray_gomemlimit() {
 }
 
 launch() (
-	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid ipt_pid="" fam_list="" xmem=""
+	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid dns_ticks dns_wait=5000 ipt_pid="" fam_list="" xmem=""
 	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=6000 core_lbl=""
 	cd "$slot" || exit 1
 	while read -r port proto af; do
@@ -1365,7 +1383,15 @@ launch() (
 		[ ! -f "v$family.sets" ] || { select_family "$family" && dual_table guard add; } || exit 1
 	done
 	dns_name=chinadns-ng
-	[ ! -f smart ] || dns_name=smartdns
+	if [ -f smart ]; then dns_name=smartdns; dns_wait=8000; fi
+	# Start DNS and wait for :1053 BEFORE starting the proxy core so Xray's
+	# burstObservatory and domain-based nodes never race against DNS boot.
+	host_dns_start || exit 1
+	read -r dns_pid dns_ticks <dns.worker
+	if ! "$proc" wait-all --pid "$dns_pid" --start-time "$dns_ticks" --spec tcp4:1053 --spec udp4:1053 --timeout-ms "$dns_wait" >/dev/null; then
+		eng_log "⚠️ ${dns_name}启动或 :1053 端口就绪检测失败！"
+		exit 1
+	fi
 	if slot_is_standalone .; then
 		read -r core_proto socks_port redir_port core_udp core_v6 <<-EOF
 		$(jq -er '[.protocol, (.socksPort // 23456), (.redirPort // 0), (.udp // false), (.ipv6 // false)] | @tsv' core.json)
@@ -1395,9 +1421,7 @@ launch() (
 			worker ipt2socks.worker "$bins/ipt2socks" "$@" || exit 1
 			read -r ipt_pid _ <ipt2socks.worker
 		fi
-		host_dns_start || exit 1
 		read -r pid ticks <core.worker
-		read -r dns_pid _ <dns.worker
 		if [ -n "$ipt_pid" ]; then
 			eng_log "开启${core_lbl}主进程（PID ${pid}）、ipt2socks进程（PID ${ipt_pid}）与${dns_name}进程（PID ${dns_pid}）..."
 		else
@@ -1415,14 +1439,11 @@ launch() (
 		[ -x /koolshare/scripts/ss_runtime_log.sh ] && /bin/sh /koolshare/scripts/ss_runtime_log.sh vnode-sync-mode >/dev/null 2>&1 || :
 		xmem=$(host_xray_gomemlimit)
 		if [ -n "$xmem" ]; then
-			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "GOMEMLIMIT=$xmem" "$bins/xray" run -c "$PWD/xray.json" &&
-				host_dns_start || exit 1
+			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "GOMEMLIMIT=$xmem" "$bins/xray" run -c "$PWD/xray.json" || exit 1
 		else
-			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" &&
-				host_dns_start || exit 1
+			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -c "$PWD/xray.json" || exit 1
 		fi
 		read -r pid ticks <core.worker
-		read -r dns_pid _ <dns.worker
 		eng_log "开启Xray主进程（PID ${pid}${xmem:+，GOMEMLIMIT ${xmem}}）与${dns_name}进程（PID ${dns_pid}）..."
 		# Give exec a chance to replace the spawning shell before checking inode.
 		if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 10000 >/dev/null && listeners; }; then
@@ -1467,7 +1488,7 @@ probe_http() {
 		if [ "$i" -gt 1 ]; then
 			ct=3; mt=6
 			if [ "$has_bal" = 1 ] && [ "$probed_obs" = 0 ] && [ -x "$bins/xapi-tool" ] &&
-				jq -e '.burstObservatory != null' "$PWD/xray.json" >/dev/null 2>&1; then
+				jq -e '((.burstObservatory.subjectSelector // []) | length) > 0' "$PWD/xray.json" >/dev/null 2>&1; then
 				probed_obs=1
 				if [ -x "$bins/timeout-zig" ]; then
 					"$bins/timeout-zig" 8 "$bins/xapi-tool" observatory-probe --server 127.0.0.1:10085 >/dev/null 2>&1 || :
@@ -1954,6 +1975,33 @@ host_debug_chinadns() (
 	exit 1
 )
 
+check_xray_vnode_compat() {
+	local dir="${1:-$slot}" _xcaps="" _xver="" _xbld="" _uses_vnode=0
+	rm -f "$root/xray_vnode_incompatible" 2>/dev/null || :
+	! slot_is_standalone "$dir" || return 0
+	IFS='	' read -r _xcaps _xver _xbld <<-EOF
+	$(fss_xray_probe_caps "$bins/xray" 2>/dev/null || :)
+	EOF
+	[ -n "$_xcaps" ] || _xcaps="missing"
+	if [ -s "$dir/xray.json" ] && jq -e '(.routing.balancers // []) | length > 0' "$dir/xray.json" >/dev/null 2>&1; then
+		_uses_vnode=1
+	fi
+	if [ "$_xcaps" != "fancyss-vnode:v2" ]; then
+		if [ "$_uses_vnode" = 1 ]; then
+			(umask 077; printf '%s\t%s\n' "$_xcaps" "$_xver" >"$root/xray_vnode_incompatible") 2>/dev/null || :
+			eng_log "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+			eng_log "❌ 检测到当前 Xray 核心（${_xver:-未知版本}）非 fancyss 定制内核，不支持虚拟节点连接观测模块！"
+			eng_log "❌ 当前配置正在使用虚拟节点，已拒绝启动以防断网或分流失效。"
+			eng_log "💡 请重新安装 fancyss 插件（或执行 /koolshare/scripts/ss_xray.sh 2）以恢复 fancyss 定制核心，或先将主节点/分流出口切回普通节点后再启用。"
+			eng_log "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+			return 1
+		else
+			eng_log "⚠️ 检测到当前 Xray 核心（${_xver:-未知版本}）为官方/第三方或旧版构建（非 fancyss 定制内核）；普通节点与高级分流可正常运行，但虚拟节点功能不可用。"
+		fi
+	fi
+	return 0
+}
+
 case "$1" in
 inplace|undo|finish|abort)
 	. /koolshare/ss/ss_shunt_live.sh || exit 1
@@ -2046,37 +2094,11 @@ if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 	eng_log "代理模式：$(eng_mode_label "$eng_mode")，IPv6代理：${eng_v6}${eng_dev_note}，网桥：${iface}"
 	eng_log "生成并校验代理核心、防火墙与分流运行配置..."
 fi
-check_xray_vnode_compat() {
-	local dir="${1:-$slot}" _xcaps="" _xver="" _xbld="" _uses_vnode=0
-	rm -f "$root/xray_vnode_incompatible" 2>/dev/null || :
-	! slot_is_standalone "$dir" || return 0
-	IFS='	' read -r _xcaps _xver _xbld <<-EOF
-	$(fss_xray_probe_caps "$bins/xray" 2>/dev/null || :)
-	EOF
-	[ -n "$_xcaps" ] || _xcaps="missing"
-	if [ -s "$dir/xray.json" ] && jq -e '(.routing.balancers // []) | length > 0' "$dir/xray.json" >/dev/null 2>&1; then
-		_uses_vnode=1
-	fi
-	if [ "$_xcaps" != "fancyss-vnode:v2" ]; then
-		if [ "$_uses_vnode" = 1 ]; then
-			(umask 077; printf '%s\t%s\n' "$_xcaps" "$_xver" >"$root/xray_vnode_incompatible") 2>/dev/null || :
-			eng_log "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-			eng_log "❌ 检测到当前 Xray 核心（${_xver:-未知版本}）非 fancyss 定制内核，不支持虚拟节点连接观测模块！"
-			eng_log "❌ 当前配置正在使用虚拟节点，已拒绝启动以防断网或分流失效。"
-			eng_log "💡 请重新安装 fancyss 插件（或执行 /koolshare/scripts/ss_xray.sh 2）以恢复 fancyss 定制核心，或先将主节点/分流出口切回普通节点后再启用。"
-			eng_log "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-			return 1
-		else
-			eng_log "⚠️ 检测到当前 Xray 核心（${_xver:-未知版本}）为官方/第三方或旧版构建（非 fancyss 定制内核）；普通节点与高级分流可正常运行，但虚拟节点功能不可用。"
-		fi
-	fi
-	return 0
-}
-
 fss_shunt_helpers helpers-stage cold "$iface" "${id%?}$slot" && read -r gen <helpers.pending || exit 1
 if prepare_slot && check_xray_vnode_compat "$slot" && { [ -z "$active" ] || cleanup_slot "$active" "旧"; } &&
 	launch && echo "$slot" >active.next && mv active.next active &&
 	fss_shunt_helpers helpers-commit cold;then
+	host_prune_stale_dns_caches "$root/$slot" || :
 	exit 0
 fi
 cleanup_slot "$slot" && fss_shunt_helpers helpers-abort cold
