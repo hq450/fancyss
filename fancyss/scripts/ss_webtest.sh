@@ -3704,6 +3704,8 @@ wt_prepare_xray_group_runtime() {
 	local valid_pairs_file="${json_dir}/valid_pairs.txt"
 	local valid_count=0
 	local cache_xray_count=""
+	local cache_xray_ids_md5=""
+	local valid_ids_md5=""
 	local single_fast_hit=0
 	local single_lines=""
 	local single_id=""
@@ -3748,7 +3750,9 @@ wt_prepare_xray_group_runtime() {
 	wt_prepare_runtime_helpers "${valid_nodes_file}"
 	wt_build_group_inbounds_json "${json_dir}/00_inbounds.items" "${json_dir}/00_inbounds.json"
 	cache_xray_count=$(wt_webtest_cache_global_meta_get "xray_count")
-	if [ ! -s "${TMP2}/chain_helpers/map.txt" ] && [ -s "${FSS_WEBTEST_CACHE_AGG_OUTBOUNDS_FILE}" ] && [ -n "${cache_xray_count}" ] && [ "${valid_count}" = "${cache_xray_count}" ]; then
+	cache_xray_ids_md5=$(wt_webtest_cache_global_meta_get "xray_ids_md5")
+	valid_ids_md5=$(wt_md5_of_file "${valid_nodes_file}")
+	if [ "${WT_SINGLE}" != "1" ] && [ "${single_fast_hit}" != "1" ] && [ ! -s "${TMP2}/chain_helpers/map.txt" ] && [ -s "${FSS_WEBTEST_CACHE_AGG_OUTBOUNDS_FILE}" ] && [ -n "${cache_xray_count}" ] && [ "${valid_count}" = "${cache_xray_count}" ] && [ -n "${cache_xray_ids_md5}" ] && [ "${valid_ids_md5}" = "${cache_xray_ids_md5}" ]; then
 		cp -f "${FSS_WEBTEST_CACHE_AGG_OUTBOUNDS_FILE}" "${json_dir}/01_outbounds.json"
 	else
 		wt_build_group_outbounds_json "${outbound_list}" "${json_dir}/01_outbounds.json"

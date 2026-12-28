@@ -428,11 +428,19 @@ fss_archive_migrate_legacy_failover() (
 
 	"$parser" -e '. != null and (.group | type == "object")' "$work/plan.json" >/dev/null 2>&1 || exit 0
 
-	"$parser" -ce --slurpfile plan "$work/plan.json" '
+	"$parser" -ce --slurpfile plan "$work/plan.json" --arg main_id "$main_id" '
 		($plan[0].group) as $g |
+		($g.members[0].identity // "") as $main_ident |
 		{ kind: "group", group_id: $g.id, label_snapshot: $g.name } as $mt |
-		(.profiles | .node_groups = [$g] | .main_target = $mt) as $p_saved |
-		((.appliedProfiles // .profiles) | .node_groups = [$g] | .main_target = $mt) as $p_applied |
+		def rebind_rem_default:
+			if (.remaining_xray? | type) == "object" then
+				(.remaining_xray.default_target // null) as $dt |
+				if $dt == null or (($dt.kind // "") == "node" and ((($dt.node_id // "") | tostring) == $main_id or ($main_ident != "" and ($dt.identity // "") == $main_ident))) then
+					.remaining_xray.default_target = { kind: "main" }
+				else . end
+			else . end;
+		(.profiles | .node_groups = [$g] | .main_target = $mt | rebind_rem_default) as $p_saved |
+		((.appliedProfiles // .profiles) | .node_groups = [$g] | .main_target = $mt | rebind_rem_default) as $p_applied |
 		{
 			op: "archive-normalize",
 			baseRev: .profiles.rev,
