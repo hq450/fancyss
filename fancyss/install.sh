@@ -96,6 +96,12 @@ is_fancyss_self_update_install(){
 	install_parent_chain_contains "ss_update\\.sh\\|/koolshare/ss/websocket"
 }
 
+# The restart marker is created only after a successful install.
+has_deferred_websocketd_candidate() {
+	is_fancyss_self_update_install &&
+		[ -x /tmp/fancyss_deferred_websocketd/websocketd ]
+}
+
 md5_file() {
 	local file="$1"
 	[ -f "${file}" ] || return 1
@@ -2016,7 +2022,7 @@ verify_manifest_candidates() {
 		_src="${pkg_dir}/${_m_rel}"
 		if [ ! -f "${_src}" ]; then
 			# Only confirmed deferred self-update websocketd may have been moved out already.
-			if [ "${_m_rel}" = "bin/websocketd" ] && [ -f /tmp/fancyss_pending_websocketd_restart ] && [ -f /tmp/fancyss_deferred_websocketd/websocketd ]; then
+			if [ "${_m_rel}" = "bin/websocketd" ] && has_deferred_websocketd_candidate; then
 				_src="/tmp/fancyss_deferred_websocketd/websocketd"
 			else
 				echo_date "安装包候选文件缺失：${_m_rel}，保留现有文件并退出安装！"
@@ -2636,7 +2642,7 @@ install_now(){
 				fi
 				# Only confirmed deferred self-update websocketd may have been moved out of ${DIR}/bin/websocketd.
 				if [ "${_m_rel}" = "bin/websocketd" ] && [ ! -f "${DIR}/${_m_rel}" ];then
-					if [ -f /tmp/fancyss_pending_websocketd_restart ] && [ -f /tmp/fancyss_deferred_websocketd/websocketd ];then
+					if has_deferred_websocketd_candidate;then
 						printf 'jffs\t%s\t%s\t%s\n' "${_m_tpath}" "${_m_rawb}" "${_m_fsb}" >> "${PLAN_DIR}/installed_actual.tsv"
 						continue
 					fi
