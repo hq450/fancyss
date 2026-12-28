@@ -305,17 +305,18 @@ host_emit_env_summary() {
 	ks_tag=$(printf '%s' "$extendno" | grep -E '_kool' || true)
 	if [ -d /koolshare ]; then
 		if [ -n "$ks_tag" ]; then
-			fw_type="koolcenter官改固件"
+			fw_type="kc官改"
 		else
-			fw_type="koolcenter梅林改版固件"
+			fw_type="kc梅林"
 		fi
 	else
 		os_name=$(uname -o 2>/dev/null || true)
 		case "$os_name" in
-		*Merlin*|*merlin*) fw_type="梅林原版固件" ;;
-		*) fw_type="华硕官方固件" ;;
+		*Merlin*|*merlin*) fw_type="梅林" ;;
+		*) fw_type="官固" ;;
 		esac
 	fi
+	extendno=$(printf '%s' "$extendno" | sed 's/_koolcenter$//; s/_koolshare$//')
 	fw_ver="${firmver:+${firmver}_}${buildno}${extendno:+_${extendno}}"
 	kernel=$(uname -r 2>/dev/null || echo "-")
 	arch=$(uname -m 2>/dev/null || echo "-")
@@ -324,28 +325,44 @@ host_emit_env_summary() {
 	pkg_type=$(dbus get ss_basic_pkg_type 2>/dev/null)
 	pkg_ver=$(dbus get ss_basic_version_local 2>/dev/null)
 	[ -n "$pkg_ver" ] || pkg_ver=$(sed -n '1p' /koolshare/ss/version 2>/dev/null || echo "-")
-	pkg_name="fancyss${pkg_arch:+_${pkg_arch}}${pkg_type:+_${pkg_type}}"
+	pkg_name="${pkg_arch:+${pkg_arch}_}${pkg_type:-full}"
 
+	local xray_caps="" xray_bld="" xray_tag=""
 	if [ -x /koolshare/bin/xray ]; then
-		xray_ver=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
+		if [ -r /koolshare/scripts/ss_common_util.sh ]; then
+			. /koolshare/scripts/ss_common_util.sh
+		fi
+		if type fss_xray_probe_caps >/dev/null 2>&1; then
+			IFS='	' read -r xray_caps xray_ver xray_bld <<-EOF
+			$(fss_xray_probe_caps /koolshare/bin/xray 2>/dev/null || :)
+			EOF
+			[ -n "$xray_caps" ] || xray_caps="missing"
+			if [ "$xray_caps" = "fancyss-vnode:v2" ]; then
+				xray_tag="(定制)"
+			elif [ -n "$xray_ver" ]; then
+				xray_tag="(非定制)"
+			fi
+		else
+			xray_ver=$(/koolshare/bin/xray version 2>/dev/null | awk 'NR==1{print $2; exit}')
+		fi
 	fi
 	dns_plan=$(dbus get ss_basic_dns_plan 2>/dev/null)
 	if [ "$dns_plan" = "2" ]; then
 		[ -x /koolshare/bin/smartdns ] && dns_ver=$(/koolshare/bin/smartdns -v 2>&1 | awk 'NR==1{print $2; exit}')
 		case "$(dbus get ss_basic_smrt 2>/dev/null)" in
-		2) dns_mode="国外优先" ;;
-		3) dns_mode="智能判断" ;;
-		*) dns_mode="国内优先" ;;
+		2) dns_mode="国外" ;;
+		3) dns_mode="智能" ;;
+		*) dns_mode="国内" ;;
 		esac
-		dns_desc="SmartDNS(${dns_mode})"
+		dns_desc="SmartDNS${dns_ver:+ ${dns_ver}}(${dns_mode})"
 	else
-		[ -x /koolshare/bin/chinadns-ng ] && dns_ver=$(/koolshare/bin/chinadns-ng -V 2>&1 | awk 'NR==1{print $2; exit}')
+		[ -x /koolshare/bin/chinadns-ng ] && dns_ver=$(/koolshare/bin/chinadns-ng -V 2>&1 | awk 'NR==1{sub(/^20/, "", $2); print $2; exit}')
 		case "$(dbus get ss_basic_chng 2>/dev/null)" in
-		2) dns_mode="国外优先" ;;
-		3) dns_mode="智能判断" ;;
-		*) dns_mode="国内优先" ;;
+		2) dns_mode="国外" ;;
+		3) dns_mode="智能" ;;
+		*) dns_mode="国内" ;;
 		esac
-		dns_desc="ChinaDNS-NG(${dns_mode})"
+		dns_desc="ChinaDNS${dns_ver:+ ${dns_ver}}(${dns_mode})"
 	fi
 
 	mem_info=$(awk '
@@ -357,11 +374,11 @@ host_emit_env_summary() {
 		END {
 			if (tot > 0) {
 				a = (avail > 0) ? avail : (mf + buf + cac)
-				printf "%dMB/%dMB 可用", int(a / 1024), int(tot / 1024)
+				printf "%d/%dM", int(a / 1024), int(tot / 1024)
 			}
 		}
 	' /proc/meminfo 2>/dev/null)
-	jffs_free=$(df -m /jffs 2>/dev/null | awk 'END{if (NF>=4) print $(NF-2) "MB"}')
+	jffs_free=$(df -m /jffs 2>/dev/null | awk 'END{if (NF>=4) { m=$(NF-2)+0; if (m>=1024) printf "%.1fG", m/1024; else printf "%dM", m }}')
 
 	mode_id=$(dbus get ss_basic_mode 2>/dev/null)
 	case "$mode_id" in
@@ -375,11 +392,11 @@ host_emit_env_summary() {
 	esac
 	v6_en=$(dbus get ss_basic_proxy_ipv6 2>/dev/null)
 	if [ "$v6_en" = "1" ] && [ -f /tmp/.fss_ipv6_proxy_deferred ]; then
-		v6_lbl="等待IPv6就绪"
+		v6_lbl="v6待就绪"
 	elif [ "$v6_en" = "1" ]; then
-		v6_lbl="开启"
+		v6_lbl="v6开"
 	else
-		v6_lbl="关闭"
+		v6_lbl="v6关"
 	fi
 
 	local ledger_dir="${ledger:-/koolshare/configs/fancyss/shunt-ledger}"
@@ -396,14 +413,14 @@ host_emit_env_summary() {
 						elif . == "least_ping" then "最低延迟"
 						elif . == "round_robin" then "负载均衡"
 						elif . == "manual" then "手动选择"
-						else . end) + ", " + (($g.members // []) | length | tostring) + "成员"
+						else . end) + "," + (($g.members // []) | length | tostring)
 				else "未解析" end
 			else "" end
 		' "$ledger_dir/archive.json" 2>/dev/null || true)
 		dev_cnt=$(jq -r '((.data.appliedProfiles // .data.profiles // .appliedProfiles // .profiles // {}).devices // []) | map(select(.enabled != false)) | length' "$ledger_dir/archive.json" 2>/dev/null || echo 0)
 	fi
 	if [ -n "$grp_info" ]; then
-		exit_desc="虚拟节点(${grp_info})"
+		exit_desc="虚拟(${grp_info})"
 	else
 		node_id=$(dbus get fss_node_current 2>/dev/null)
 		[ -n "$node_id" ] || node_id=$(dbus get ssconf_basic_node 2>/dev/null)
@@ -416,22 +433,44 @@ host_emit_env_summary() {
 		3) exit_desc="单节点(V2Ray)" ;;
 		4) exit_desc="单节点(Xray)" ;;
 		5) exit_desc="单节点(Trojan)" ;;
-		6) exit_desc="单节点(NaïveProxy)" ;;
+		6) exit_desc="单节点(Naïve)" ;;
 		7) exit_desc="单节点(TUIC)" ;;
-		8) exit_desc="单节点(Hysteria2)" ;;
+		8) exit_desc="单节点(Hy2)" ;;
 		9) exit_desc="单节点(AnyTLS)" ;;
 		10) exit_desc="链式代理" ;;
 		*) exit_desc="单节点" ;;
 		esac
 	fi
 
-	local dns_bin_name="ChinaDNS-NG" dev_suffix=""
-	[ "$dns_plan" != "2" ] || dns_bin_name="SmartDNS"
-	[ "${dev_cnt:-0}" -le 0 ] 2>/dev/null || dev_suffix=" | 设备策略: ${dev_cnt}组"
+	local dev_suffix=""
+	[ "${dev_cnt:-0}" -le 0 ] 2>/dev/null || dev_suffix=" | ${dev_cnt}组"
 
-	echo_date "【环境摘要】机型: ${model} | 固件: ${fw_type}${fw_ver:+ ${fw_ver}} | 内核: ${kernel} (${arch})"
-	echo_date "【组件资源】${pkg_name} v${pkg_ver}${xray_ver:+ | Xray ${xray_ver}}${dns_ver:+ | ${dns_bin_name} ${dns_ver}}${mem_info:+ | 内存: ${mem_info}}${jffs_free:+ | /jffs 剩余: ${jffs_free}}"
-	echo_date "【运行摘要】模式: ${mode_lbl} | 主出口: ${exit_desc} | DNS: ${dns_desc} | IPv6代理: ${v6_lbl}${dev_suffix}"
+	echo_date "【环境】${model} | ${fw_type}${fw_ver:+ ${fw_ver}} | ${kernel} ${arch}"
+	echo_date "【组件】${pkg_name} ${pkg_ver}${xray_ver:+ | Xray ${xray_ver}${xray_tag}}${mem_info:+ | RAM ${mem_info}}${jffs_free:+ | JFFS ${jffs_free}}"
+	echo_date "【运行】${mode_lbl} | ${exit_desc} | ${dns_desc} | ${v6_lbl}${dev_suffix}"
+}
+
+host_shutdown_for_incompatible_xray() {
+	local _ic_caps="" _ic_ver=""
+	[ -f /tmp/fancyss-host/xray_vnode_incompatible ] || return 1
+	IFS='	' read -r _ic_caps _ic_ver </tmp/fancyss-host/xray_vnode_incompatible 2>/dev/null || true
+	rm -f /tmp/fancyss-host/xray_vnode_incompatible 2>/dev/null || :
+	echo_date "🛑 检测到 Xray 核心（${_ic_ver:-未知版本}）不支持虚拟节点，正在自动关闭【科学上网】插件..."
+	! type apply_progress >/dev/null 2>&1 || apply_progress off "Xray 内核不支持虚拟节点，插件已自动关闭" || :
+	host_pre_stop_hooks >/dev/null 2>&1 || :
+	host_stop_ipv6_defer_watcher >/dev/null 2>&1 || :
+	host_stop_aux 1 >/dev/null 2>&1 || :
+	if [ -n "${ingress:-}" ] && [ -s /tmp/fancyss-host/active ]; then
+		( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ingress" ) >/dev/null 2>&1 || :
+	fi
+	rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
+	host_sync_dnsmasq stop >/dev/null 2>&1 || :
+	host_sync_cron stop >/dev/null 2>&1 || :
+	dbus set ss_basic_enable=0 >/dev/null 2>&1 || :
+	dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+	echo_date "🛑 插件已自动关闭！请重新安装 fancyss 插件（或执行 /koolshare/scripts/ss_xray.sh 2）恢复定制版 Xray 核心，或切回普通节点后再重新开启。"
+	host_footer stop
+	return 0
 }
 
 host_banner() {
@@ -1353,11 +1392,22 @@ host_apply() (
 			fi
 			txn_finish || exit 1
 		else
-			if [ "$host_apply_log" = 1 ]; then
-				( echo_date "⚠️受控重启未通过核验，正在回滚至原运行配置..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
+			if [ -f /tmp/fancyss-host/xray_vnode_incompatible ]; then
+				local _ic_caps="" _ic_ver=""
+				IFS='	' read -r _ic_caps _ic_ver </tmp/fancyss-host/xray_vnode_incompatible 2>/dev/null || true
+				rm -f /tmp/fancyss-host/xray_vnode_incompatible 2>/dev/null || :
+				if [ "$host_apply_log" = 1 ]; then
+					( echo_date "❌ 当前 Xray 核心（${_ic_ver:-未知版本}）非 fancyss 定制内核，不支持虚拟节点，正在恢复原运行配置..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
+				fi
+				txn_recover || { dbus set ss_basic_status=0; exit 1; }
+				jq -ce --arg ver "${_ic_ver:-未知版本}" '.status="failed_rolled_back" | .ok=false | .message=("当前 Xray 核心（" + $ver + "）非 fancyss 定制内核，不支持虚拟节点连接观测模块，已保留原运行配置。请重新安装 fancyss 插件（或执行 ss_xray.sh 2）恢复定制版后再启用虚拟节点。")' result >result.tmp && mv result.tmp result
+			else
+				if [ "$host_apply_log" = 1 ]; then
+					( echo_date "⚠️受控重启未通过核验，正在回滚至原运行配置..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
+				fi
+				txn_recover || { dbus set ss_basic_status=0; [ "$host_apply_log" != 1 ] || ( echo_date "❌回滚未完成，请检查运行状态。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :; exit 1; }
+				[ "$host_apply_log" != 1 ] || ( echo_date "已回滚并恢复原运行配置，草稿已保留。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
 			fi
-			txn_recover || { dbus set ss_basic_status=0; [ "$host_apply_log" != 1 ] || ( echo_date "❌回滚未完成，请检查运行状态。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :; exit 1; }
-			[ "$host_apply_log" != 1 ] || ( echo_date "已回滚并恢复原运行配置，草稿已保留。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
 		fi ;;
 	2) ;;
 	*) exit 1 ;;
@@ -1760,7 +1810,10 @@ host_service() (
 		host_banner start
 		host_ensure_schema2 || { host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; exit 1; }
 		host_prepare_system || { echo_date "【科学上网】启动前准备检测未通过，已终止启动。"; exit 1; }
-		host_first_start || { host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1; }
+		host_first_start || {
+			if host_shutdown_for_incompatible_xray; then exit 1; fi
+			host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1
+		}
 		host_sync_dnsmasq start
 		host_save_sig
 		host_check_frn_ip
@@ -1898,9 +1951,15 @@ host_service() (
 	fi
 	if [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ];then
 		if [ "$runtime_changed" = 1 ]; then
-			host_refresh_settings "$action" 0 1 || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
+			host_refresh_settings "$action" 0 1 || {
+				if host_shutdown_for_incompatible_xray; then exit 1; fi
+				[ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1
+			}
 		else
-			host_refresh_settings "$action" "$main_only" 0 || { [ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1; }
+			host_refresh_settings "$action" "$main_only" 0 || {
+				if host_shutdown_for_incompatible_xray; then exit 1; fi
+				[ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1
+			}
 		fi
 		if [ "$settings_applied" = 1 ];then
 			dbus set ss_basic_status=1
@@ -1967,6 +2026,9 @@ host_service() (
 		host_start_aux 1
 		host_footer start
 	else
+		if host_shutdown_for_incompatible_xray; then
+			exit 1
+		fi
 		host_stop_ipv6_defer_watcher
 		host_stop_aux 1
 		host_sync_dnsmasq stop

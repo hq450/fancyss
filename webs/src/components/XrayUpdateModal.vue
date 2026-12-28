@@ -1,5 +1,5 @@
 <script setup>
-import { computed, provide, ref } from 'vue';
+import { computed, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { shellState } from '../runtime/host.js';
 import { fssUi, uiState } from '../runtime/ui-state.js';
@@ -19,8 +19,27 @@ provide('fssSkin', skin);
 
 const modalRef = ref(null);
 const busy = ref(false);
+const xrayCompat = ref({ checked: false, capable: true, caps: '', ver: '' });
 const pagesHost = computed(() => props.bridge?.pagesHost || null);
 const downloadChannelSummary = computed(() => formatDownloadChannelSummary(shellState.updateSettings));
+
+watch(
+  () => xrayUpdateModalOpen.value,
+  async (open) => {
+    if (!open || !pagesHost.value?.getRuntimeLogStatus) return;
+    try {
+      const st = await pagesHost.value.getRuntimeLogStatus();
+      if (st && typeof st.xray_vnode_capable === 'boolean') {
+        xrayCompat.value = {
+          checked: true,
+          capable: st.xray_vnode_capable,
+          caps: String(st.xray_caps || ''),
+          ver: String(st.xray_ver || ''),
+        };
+      }
+    } catch { /* ignore */ }
+  }
+);
 
 useModalA11y(() => xrayUpdateModalOpen.value && !uiState.downloadSource.open, modalRef, () => {
   if (!busy.value) closeXrayUpdateModal();
@@ -69,17 +88,23 @@ async function handleStartUpdate() {
           </header>
 
           <div class="fss-xray-body">
+            <div v-if="xrayCompat.checked && !xrayCompat.capable" class="fss-xray-warn" role="alert">
+              <FssIcon name="warn" size="xs" />
+              <span>
+                检测到当前本机 Xray 核心{{ xrayCompat.ver ? `（v${xrayCompat.ver}）` : '' }}非 fancyss 定制构建，不支持虚拟节点连接观测模块。点击下方按钮可随时一键恢复 fancyss 定制内核。
+              </span>
+            </div>
             <ul class="fss-xray-list">
               <li>
-                Xray 二进制来自 fancyss 项目预编译压缩包：
+                Xray 二进制来自 fancyss 项目预编译压缩包（内置虚拟节点双轨连接观测与调度日志）：
                 <a href="https://github.com/hq450/fancyss/tree/3.0/binaries/xray" target="_blank" rel="noopener">
                   github.com/hq450/fancyss/tree/3.0/binaries/xray
                 </a>
               </li>
               <li>
-                也可以自行下载 Xray-core 官方
+                也可自行下载 Xray-core 官方
                 <a href="https://github.com/XTLS/Xray-core/releases" target="_blank" rel="noopener">Releases</a>
-                对应架构二进制文件，替换路由器内的 <code>/koolshare/bin/xray</code>。
+                替换 <code>/koolshare/bin/xray</code>（普通节点与分流不受影响；若启用虚拟节点则必须使用 fancyss 定制内核）。
               </li>
               <li>
                 若因核心版本升级导致个别旧节点不兼容（例如已移除的 <code>allowInsecure</code>），请编辑节点检查配置。
@@ -100,7 +125,7 @@ async function handleStartUpdate() {
             <button type="button" class="fss-btn fss-btn--sm" @click="closeXrayUpdateModal">取消</button>
             <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="busy" @click="handleStartUpdate">
               <FssIcon name="download" size="xs" />
-              <span>开始更新</span>
+              <span>{{ xrayCompat.checked && !xrayCompat.capable ? '恢复 fancyss 定制内核' : '开始更新' }}</span>
             </button>
           </footer>
         </div>
@@ -140,6 +165,19 @@ async function handleStartUpdate() {
 }
 .fss-xray-body {
   padding: 14px 16px;
+}
+.fss-xray-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-bottom: 11px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--fss-warn-border);
+  background: var(--fss-warn-soft);
+  color: var(--fss-warn-text);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .fss-xray-list {
   margin: 0;

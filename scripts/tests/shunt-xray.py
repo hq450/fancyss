@@ -256,7 +256,7 @@ def verify(binary, obj, d, queries):
         row = tags[item["inboundTag"]]
         assert row["port"] == item["port"] and row["protocol"] == "dokodemo-door"
         assert row["settings"] == {"network":"tcp,udp","followRedirect":True}
-        assert row["sniffing"]["routeOnly"] and row["sniffing"]["enabled"]
+        assert (row["sniffing"]["routeOnly"] is False) and row["sniffing"]["enabled"]
         assert row["listen"] == ("::" if item["ipv6"] else "0.0.0.0")
     assert len(rules) == len(index) == len(set(r["ruleTag"] for r in rules))
     reverse = {}

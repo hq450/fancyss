@@ -145,3 +145,45 @@ fss_dbus_set_if_diff() {
 		dbus set "${key}=${val}"
 	fi
 }
+
+# Lightweight cached Xray capability check (~1ms on cache hit via realpath + size:mtime).
+# Prints 3 tab-separated fields: <caps>\t<version>\t<build>
+#   caps = "fancyss-vnode:v2" (supports fancyss dual-track virtual nodes & event logs)
+#        | "upstream"         (official/third-party or legacy Xray without fancyss-vnode:v2)
+#        | "missing"          (binary missing or unexecutable)
+# Exit code: 0 if fancyss-vnode:v2, non-zero otherwise.
+fss_xray_probe_caps() {
+	local bin="${1:-/koolshare/bin/xray}" cache="/tmp/fancyss-xray-caps.cache"
+	local real="" meta="" c_real="" c_meta="" c_caps="" c_ver="" c_bld=""
+	local out="" ver="" bld="" caps="upstream"
+	if [ ! -x "$bin" ]; then
+		printf 'missing\t\t\n'
+		return 1
+	fi
+	real=$(readlink -f "$bin" 2>/dev/null || printf '%s' "$bin")
+	meta=$(stat -c '%i:%s:%Y' "$real" 2>/dev/null || ls -liL "$real" 2>/dev/null | awk '{print $1 ":" $6 ":" $7 "-" $8 "-" $9}')
+	if [ -n "$meta" ] && [ -r "$cache" ]; then
+		IFS='	' read -r c_real c_meta c_caps c_ver c_bld <"$cache" 2>/dev/null || true
+		if [ "$c_real" = "$real" ] && [ "$c_meta" = "$meta" ] && [ -n "$c_caps" ]; then
+			printf '%s\t%s\t%s\n' "$c_caps" "$c_ver" "$c_bld"
+			[ "$c_caps" = "fancyss-vnode:v2" ]
+			return $?
+		fi
+	fi
+	out=$(env -i PATH="/koolshare/bin:/bin:/sbin:/usr/bin:/usr/sbin" "$real" version 2>/dev/null || true)
+	if [ -z "$out" ]; then
+		printf 'missing\t\t\n'
+		return 1
+	fi
+	ver=$(printf '%s\n' "$out" | awk 'NR==1 && $1=="Xray"{print $2; exit}')
+	bld=$(printf '%s\n' "$out" | awk 'NR==1 && $1=="Xray"{for(i=3;i<NF;i++) if($i ~ /^[0-9a-f]+$/ && $(i+1) ~ /^\(go/) {print $i; exit}}')
+	case "$out" in
+	*'[fancyss-vnode:v2]'*) caps="fancyss-vnode:v2" ;;
+	*) caps="upstream" ;;
+	esac
+	if [ -n "$meta" ]; then
+		(umask 077; printf '%s\t%s\t%s\t%s\t%s\n' "$real" "$meta" "$caps" "$ver" "$bld" >"$cache.tmp.$$" && mv -f "$cache.tmp.$$" "$cache") 2>/dev/null || :
+	fi
+	printf '%s\t%s\t%s\n' "$caps" "$ver" "$bld"
+	[ "$caps" = "fancyss-vnode:v2" ]
+}

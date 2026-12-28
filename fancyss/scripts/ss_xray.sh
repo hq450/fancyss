@@ -1,5 +1,6 @@
 #!/bin/sh
 . /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_common_util.sh
 . /koolshare/scripts/ss_update_common.sh
 url_main="https://raw.githubusercontent.com/hq450/fancyss/3.0/binaries/xray"
 
@@ -230,13 +231,15 @@ install_xray() {
 			return 1
 		fi
 	fi
+	rm -f /tmp/fancyss-xray-caps.cache 2>/dev/null || :
+	fss_xray_probe_caps "$target" >/dev/null 2>&1 || :
 	dbus set ss_basic_xray_version="$online"
 	update_log "Xray $ref 更新成功。"
 }
 
 update_xray() {
 	local ref online commit="" installed local_commit="" info cmp arch target digest candidate
-	local url candidate_commit=""
+	local url candidate_commit="" local_caps="" local_cver="" local_cbld="" need_restore=0
 	arch=$(xray_arch "$(get_pkg_arch)") || { update_log "未知 Xray 平台。"; return 1; }
 	target=$(readlink -f /koolshare/bin/xray) || return 1
 	update_fetch "$url_main/latest_2.txt" "$work/latest" || return 1
@@ -247,16 +250,25 @@ update_xray() {
 	if [ -e "$target" ]; then
 		info=$(xray_info "$target") || { update_log "无法读取已安装 Xray 版本。"; return 1; }
 		installed=${info%% *}; [ "$info" = "$installed" ] || local_commit=${info#* }
+		IFS='	' read -r local_caps local_cver local_cbld <<-EOF
+		$(fss_xray_probe_caps "$target" 2>/dev/null || :)
+		EOF
+		[ -n "$local_caps" ] || local_caps="upstream"
+		[ "$local_caps" = "fancyss-vnode:v2" ] || need_restore=1
 	fi
 	cmp=$(update_compare "$online" "$installed") || { update_log "Xray 版本信息无效。"; return 1; }
 	update_log "Xray 本地版本 $installed${local_commit:+-$local_commit}，在线版本 $ref。"
-	case "$cmp" in
-	0) if [ -n "$commit" ] && ! xray_same_commit "$local_commit" "$commit"; then
-			update_log "版本相同，构建不同或未知，保留当前构建。"
-		else update_log "版本相同，保留当前安装。"; fi
-		return 0 ;;
-	-1) update_log "在线版本较旧，保留当前安装。"; return 0 ;;
-	esac
+	if [ "$need_restore" = 1 ]; then
+		update_log "检测到当前本机 Xray 非 fancyss 定制内核（缺少虚拟节点连接观测增强），将直接下载并恢复 fancyss 定制版 $ref。"
+	else
+		case "$cmp" in
+		0) if [ -n "$commit" ] && ! xray_same_commit "$local_commit" "$commit"; then
+				update_log "版本相同，构建不同或未知，保留当前构建。"
+			else update_log "版本相同，保留当前安装。"; fi
+			return 0 ;;
+		-1) update_log "在线版本较旧，保留当前安装。"; return 0 ;;
+		esac
+	fi
 	url="$url_main/$ref"
 	update_fetch "$url/sha256sum.txt" "$work/sums" || return 1
 	digest=$(awk -v name="xray_$arch" '$2==name {

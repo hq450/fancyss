@@ -38,6 +38,7 @@ eng_mode_label() {
 	*) echo "模式 $1" ;;
 	esac
 }
+. /koolshare/scripts/ss_common_util.sh || exit 1
 . /koolshare/ss/ss_shunt_helpers.sh || exit 1
 . /koolshare/ss/ss_shunt_dual.sh || exit 1
 . /koolshare/scripts/ss_dns_chinadns.sh || exit 1
@@ -1402,6 +1403,7 @@ launch() (
 			exit 1
 		fi
 	else
+		[ -x /koolshare/scripts/ss_runtime_log.sh ] && /bin/sh /koolshare/scripts/ss_runtime_log.sh vnode-sync-mode >/dev/null 2>&1 || :
 		xmem=$(host_xray_gomemlimit)
 		if [ -n "$xmem" ]; then
 			worker core.worker env -i "PATH=$PATH" "xray.location.asset=$dat" "GOMEMLIMIT=$xmem" "$bins/xray" run -c "$PWD/xray.json" &&
@@ -2021,8 +2023,35 @@ if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 	eng_log "代理模式：$(eng_mode_label "$eng_mode")，IPv6代理：${eng_v6}${eng_dev_note}，网桥：${iface}"
 	eng_log "生成并校验代理核心、防火墙与分流运行配置..."
 fi
+check_xray_vnode_compat() {
+	local dir="${1:-$slot}" _xcaps="" _xver="" _xbld="" _uses_vnode=0
+	rm -f "$root/xray_vnode_incompatible" 2>/dev/null || :
+	! slot_is_standalone "$dir" || return 0
+	IFS='	' read -r _xcaps _xver _xbld <<-EOF
+	$(fss_xray_probe_caps "$bins/xray" 2>/dev/null || :)
+	EOF
+	[ -n "$_xcaps" ] || _xcaps="missing"
+	if [ -s "$dir/xray.json" ] && jq -e '(.routing.balancers // []) | length > 0' "$dir/xray.json" >/dev/null 2>&1; then
+		_uses_vnode=1
+	fi
+	if [ "$_xcaps" != "fancyss-vnode:v2" ]; then
+		if [ "$_uses_vnode" = 1 ]; then
+			(umask 077; printf '%s\t%s\n' "$_xcaps" "$_xver" >"$root/xray_vnode_incompatible") 2>/dev/null || :
+			eng_log "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+			eng_log "❌ 检测到当前 Xray 核心（${_xver:-未知版本}）非 fancyss 定制内核，不支持虚拟节点连接观测模块！"
+			eng_log "❌ 当前配置正在使用虚拟节点，已拒绝启动以防断网或分流失效。"
+			eng_log "💡 请重新安装 fancyss 插件（或执行 /koolshare/scripts/ss_xray.sh 2）以恢复 fancyss 定制核心，或先将主节点/分流出口切回普通节点后再启用。"
+			eng_log "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+			return 1
+		else
+			eng_log "⚠️ 检测到当前 Xray 核心（${_xver:-未知版本}）为官方/第三方或旧版构建（非 fancyss 定制内核）；普通节点与高级分流可正常运行，但虚拟节点功能不可用。"
+		fi
+	fi
+	return 0
+}
+
 fss_shunt_helpers helpers-stage cold "$iface" "${id%?}$slot" && read -r gen <helpers.pending || exit 1
-if prepare_slot && { [ -z "$active" ] || cleanup_slot "$active" "旧"; } &&
+if prepare_slot && check_xray_vnode_compat "$slot" && { [ -z "$active" ] || cleanup_slot "$active" "旧"; } &&
 	launch && echo "$slot" >active.next && mv active.next active &&
 	fss_shunt_helpers helpers-commit cold;then
 	exit 0

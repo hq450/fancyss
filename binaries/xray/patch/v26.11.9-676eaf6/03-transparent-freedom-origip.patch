@@ -1,0 +1,112 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 3/4] Preserve original IP on transparent freedom direct under routeOnly=false
+
+When transparent dokodemo-door traffic has ob.Target sniff-overridden from the
+client's destination IP to a domain (routeOnly=false) and routes to freedom
+(direct) with default AsIs strategy and no explicit DestinationOverride, dial
+ob.OriginalTarget directly instead of re-resolving the sniffed domain on the
+router. Avoids redundant local DNS lookups, prevents direct-via-proxy DNS
+loops, and preserves LAN client custom hosts / preferred IPs. Includes Go unit
+test (proxy/freedom/freedom_fancyss_test.go).
+---
+
+diff --git a/proxy/freedom/freedom.go b/proxy/freedom/freedom.go
+index 6215647..70c143e 100644
+--- a/proxy/freedom/freedom.go
++++ b/proxy/freedom/freedom.go
+@@ -267,6 +267,17 @@ func (h *Handler) blackhole(ctx context.Context, input buf.Reader, output buf.Wr
+ 	return nil
+ }
+ 
++func resolveFreedomDialDestination(cfg *Config, inbound *session.Inbound, ob *session.Outbound) net.Destination {
++	destination := ob.Target
++	if cfg != nil && inbound != nil && inbound.Name == "dokodemo-door" &&
++		!cfg.DomainStrategy.HasStrategy() && cfg.DestinationOverride == nil &&
++		destination.Address != nil && destination.Address.Family().IsDomain() &&
++		ob.OriginalTarget.IsValid() && ob.OriginalTarget.Address != nil && ob.OriginalTarget.Address.Family().IsIP() {
++		return ob.OriginalTarget
++	}
++	return destination
++}
++
+ func isValidAddress(addr *net.IPOrDomain) bool {
+ 	if addr == nil {
+ 		return false
+@@ -291,7 +302,7 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
+ 		defaultRule = getDefaultFinalRule(inbound)
+ 	}
+ 
+-	destination := ob.Target
++	destination := resolveFreedomDialDestination(h.config, inbound, ob)
+ 	origTargetAddr := ob.OriginalTarget.Address
+ 	if origTargetAddr == nil {
+ 		origTargetAddr = ob.Target.Address
+diff --git a/proxy/freedom/freedom_fancyss_test.go b/proxy/freedom/freedom_fancyss_test.go
+new file mode 100644
+index 0000000..e586f35
+--- /dev/null
++++ b/proxy/freedom/freedom_fancyss_test.go
+@@ -0,0 +1,63 @@
++package freedom
++
++import (
++	"testing"
++
++	"github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/common/session"
++	"github.com/xtls/xray-core/transport/internet"
++)
++
++func TestFreedomPreservesOriginalIPOnDokodemoSniff(t *testing.T) {
++	origIP := net.TCPDestination(net.ParseAddress("1.1.1.1"), 443)
++	sniffDom := net.TCPDestination(net.DomainAddress("example.com"), 443)
++	dokoIn := &session.Inbound{Name: "dokodemo-door"}
++	socksIn := &session.Inbound{Name: "socks"}
++
++	// 1. Transparent dokodemo-door + default AsIs + sniff-overridden domain -> preserve OriginalTarget IP
++	got := resolveFreedomDialDestination(&Config{}, dokoIn, &session.Outbound{
++		OriginalTarget: origIP,
++		Target:         sniffDom,
++	})
++	if got != origIP {
++		t.Fatalf("expected original IP %v, got %v", origIP, got)
++	}
++
++	// 2. UDP/QUIC dokodemo-door + sniff-overridden domain -> preserve OriginalTarget IP
++	origUDP := net.UDPDestination(net.ParseAddress("8.8.4.4"), 443)
++	sniffUDP := net.UDPDestination(net.DomainAddress("www.google.com"), 443)
++	gotUDP := resolveFreedomDialDestination(&Config{}, dokoIn, &session.Outbound{
++		OriginalTarget: origUDP,
++		Target:         sniffUDP,
++	})
++	if gotUDP != origUDP {
++		t.Fatalf("expected original UDP IP %v, got %v", origUDP, gotUDP)
++	}
++
++	// 3. SOCKS5 inbound (client passed domain directly) -> keep domain target
++	gotSocks := resolveFreedomDialDestination(&Config{}, socksIn, &session.Outbound{
++		OriginalTarget: origIP,
++		Target:         sniffDom,
++	})
++	if gotSocks != sniffDom {
++		t.Fatalf("socks inbound must keep domain %v, got %v", sniffDom, gotSocks)
++	}
++
++	// 4. Explicit DomainStrategy (UseIP) -> respect config and keep domain target
++	gotUseIP := resolveFreedomDialDestination(&Config{DomainStrategy: internet.DomainStrategy_USE_IP}, dokoIn, &session.Outbound{
++		OriginalTarget: origIP,
++		Target:         sniffDom,
++	})
++	if gotUseIP != sniffDom {
++		t.Fatalf("explicit UseIP must keep domain %v, got %v", sniffDom, gotUseIP)
++	}
++
++	// 5. No inbound (e.g. internal observatory dial) -> keep domain target
++	gotNil := resolveFreedomDialDestination(&Config{}, nil, &session.Outbound{
++		OriginalTarget: sniffDom,
++		Target:         sniffDom,
++	})
++	if gotNil != sniffDom {
++		t.Fatalf("nil inbound must keep domain %v, got %v", sniffDom, gotNil)
++	}
++}
