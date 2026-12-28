@@ -59,7 +59,7 @@ fss_admin_domain() {
 
 fss_admin_view_allowed() {
 	case "$#:$1" in
-	1:shunt-host|1:shunt-monitor|1:tailscale-peers|1:tailscale-peers-refresh|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:update-check|1:update-check-refresh|1:ping|1:status|1:status-native|1:status-cache|1:process|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:log-runtime-status|1:log-xray|1:log-chinadns|1:log-smartdns-audit|1:log-smartdns-error|1:test-cache|1:test-backup|1:test-live) return 0 ;;
+	1:shunt-host|1:shunt-monitor|1:lan-clients|1:lan-clients-refresh|1:tailscale-peers|1:tailscale-peers-refresh|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:update-check|1:update-check-refresh|1:ping|1:status|1:status-native|1:status-cache|1:process|1:process-lite|1:process-net|1:process-probe|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:log-runtime-status|1:log-xray|1:log-chinadns|1:log-smartdns-audit|1:log-smartdns-error|1:log-vnode|1:test-cache|1:test-backup|1:test-live) return 0 ;;
 	2:apply-result|2:apply-log|2:apply-stream) fss_admin_uint "$2" && [ "${#2}" -le 8 ] ;;
 	2:shunt-preset-refs) fss_admin_profile "$2" ;;
 	2:shunt-node-refs|2:test-node) fss_admin_node "$2" ;;
@@ -79,7 +79,9 @@ fss_admin_control_allowed() {
 	2:runtime-log-disable)
 		case "$2" in xray|chinadns) return 0 ;; *) return 1 ;; esac ;;
 	2:runtime-log-clear)
-		case "$2" in xray|chinadns|smartdns-audit|smartdns-error) return 0 ;; *) return 1 ;; esac ;;
+		case "$2" in xray|chinadns|smartdns-audit|smartdns-error|vnode) return 0 ;; *) return 1 ;; esac ;;
+	2:runtime-vnode-log-mode)
+		case "$2" in 0|1|2) return 0 ;; *) return 1 ;; esac ;;
 	2:test-settings) case "$2" in 0|1|2|3) return 0 ;; *) return 1 ;; esac ;;
 	3:shunt-delete) fss_admin_node "$2" && fss_admin_profile "$3" ;;
 	2:test-single) fss_admin_node "$2" ;;

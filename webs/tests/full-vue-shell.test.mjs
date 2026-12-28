@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   Base64,
   buildProcStatusHtmlReport,
+  buildProcStatusMarkdownReport,
   formatPluginUptime,
   fss_validate_wblist_domain_line,
   fss_validate_wblist_ip_line,
@@ -232,15 +233,38 @@ test('Proc status diagnostic parser, sharing sanitizer and static HTML board exp
   assert(!sanitized.includes('AA:BB:CC:DD:EE:FF'), 'MAC address must be masked');
   assert(!sanitized.includes('2001:db8:85a3::8a2e:370:7334'), 'Public IPv6 must be masked');
 
-  const html = buildProcStatusHtmlReport(parsed, {
-    sanitized: true,
-    meta: { model: 'GS7', version: '3.7.0' },
-  });
+  const v2Lite = {
+    ok: true,
+    enabled: true,
+    system: { model: 'GS7', pkgName: 'fancyss_mtk_full', pkgVersion: '3.7.0', mem: { totalKb: 2048000, availKb: 1500000, usedPct: 26 }, jffs: { availKb: 12000000 }, conntrack: { count: 500, max: 300000 } },
+    runtime: {
+      modeName: 'Xray 分流模式', proxyCore: 'xray-core', nodeName: 'Private-Airport-Node-01', nodeType: 'VLESS',
+      shunt: { xrayVersion: '26.11.9', xrayCaps: 'fancyss-vnode:v2', deviceGroupCount: 1, ruleGroupCount: 2 },
+      dns: { planName: 'ChinaDNS-NG', modeName: '国内优先', hijack: true, wanDns: ['203.0.113.45'] },
+      network: { udpTproxy: true, ipv6Enabled: false },
+    },
+    processes: { totalRssKb: 38000, items: [{ name: 'Xray', running: true, role: '透明代理', pids: [12345], ports: [3333, 23456], rssKb: 33000, uptimeSec: 720 }] },
+    binaries: { items: [{ name: 'xray', version: '26.11.9', extra: '676eaf6', caps: 'fancyss-vnode:v2', note: 'Xray', url: 'https://github.com/hq450/fancyss/tree/3.0/binaries/xray' }] },
+    checks: [{ id: 'procs', level: 'ok', title: '代理进程正常', detail: 'OK' }],
+  };
+  const v2Net = {
+    ipsets: [{ name: 'fss_chnroute_a', type: 'hash:net', family: 'inet', entries: 4107, memBytes: 90752, references: 5 }],
+    policyRoutes: { ipv4Rules: ['10146:\tfrom all fwmark 0x7 lookup 346'], ipv6Rules: [], tables: [{ family: 'ipv4', table: '346', lines: ['local default dev lo'] }] },
+    iptablesV4: [{ table: 'nat', chain: 'SHADOWSOCKS', activeRules: 1, totalRules: 2, lines: ['RETURN all -- 192.168.7.10 203.0.113.45 uuid: 12345678-1234-4abc-9def-1234567890ab mac: AA:BB:CC:DD:EE:FF'] }],
+    iptablesV6: [],
+  };
+  const html = buildProcStatusHtmlReport(v2Lite, v2Net, null, { sanitized: true });
   assert(html.startsWith('<!doctype html>') || html.startsWith('<!DOCTYPE html>'));
   assert(html.includes('GS7'));
+  assert(html.includes('https://github.com/hq450/fancyss/tree/3.0/binaries/xray'));
+  assert(html.includes('192.168.7.10'), 'Sanitized HTML export should preserve RFC1918 LAN IP');
   assert(!html.includes('Private-Airport-Node-01'), 'Sanitized HTML export must not leak private node name');
   assert(!html.includes('203.0.113.45'), 'Sanitized HTML export must not leak public IP');
   assert(!html.includes('12345678-1234-4abc-9def-1234567890ab'), 'Sanitized HTML export must not leak UUID');
+
+  const md = buildProcStatusMarkdownReport(v2Lite, v2Net, null, { sanitized: true, transport: 'WS :803' });
+  assert(md.includes('GS7') && md.includes('fss_chnroute_a') && md.includes('lookup 346'));
+  assert(!md.includes('Private-Airport-Node-01') && !md.includes('203.0.113.45'));
 });
 
 // 5. Headless FssUi state machine
@@ -496,8 +520,8 @@ test('TODO-5 removes UpdateManager topbar/Xray button, restores 3.5.11 sub promo
   assert(updSrc.includes('class="fss-kv-card"') && updSrc.includes('class="fss-kv-band"') && updSrc.includes('class="fss-kv-row"') && updSrc.includes('fss-form-btn') && updSrc.includes('fss-sub-promo') && updSrc.includes('adsUrl1') && updSrc.includes('adsDes1'), 'UpdateManagerApp must keep 2 sections (rules + subscriptions), Scheme 3 form buttons, and restored 3.5.11 promo ad');
 
   const subEdSrc = fs.readFileSync(path.join(websDir, 'src/components/SubscriptionEditorModal.vue'), 'utf8');
-  assert(!subEdSrc.includes('fss-subed-grid') && !subEdSrc.includes('fss-sec-flags') && !subEdSrc.includes('fss-hy2-row'), 'SubscriptionEditorModal must replace multi-column grids with vertical Form-B KV rows');
-  assert(subEdSrc.includes('usePluginModalPosition') && subEdSrc.includes('fss-kv-band') && subEdSrc.includes('fss-kv-row') && subEdSrc.includes('fss-ctrl-full') && subEdSrc.includes('最大上行（Mbps）'), 'SubscriptionEditorModal must align to plugin body with Form-B KV layout, full-width inputs, and left-label units');
+  assert(!subEdSrc.includes('fss-subed-grid') && !subEdSrc.includes('fss-sec-flags') && !subEdSrc.includes('fss-hy2-row'), 'SubscriptionEditorModal must use compact Form-B KV rows instead of old multi-column grids');
+  assert(subEdSrc.includes('usePluginModalPosition') && subEdSrc.includes('fss-kv-band') && subEdSrc.includes('fss-kv-row') && subEdSrc.includes('fss-ctrl-full') && subEdSrc.includes('fss-subed-hy2') && subEdSrc.includes('Mbps'), 'SubscriptionEditorModal must align to plugin body with compact Form-B KV layout and single-row Hysteria2 controls');
   for (const hk of ['sub_url', 'sub_mode', 'sub_download_policy', 'sub_ua', 'sub_filter', 'sub_security', 'sub_hy2']) {
     assert(subEdSrc.includes(`hint-key="${hk}"`), `SubscriptionEditorModal must attach hint-key="${hk}"`);
     assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
@@ -550,9 +574,8 @@ test('Empty-node mode restricts non-onboarding tabs, disables 4 status buttons, 
   const shellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
   assert(shellSrc.includes('isEmptyNodeMode') && shellSrc.includes('EMPTY_NODE_ALLOWED_TABS') && shellSrc.includes(':disabled="isTabDisabled(t.id)"'), 'AppShell must lock non-onboarding tabs when nodeCount === 0');
   assert(shellSrc.includes('v-if="!isEmptyNodeMode" class="fss-hero-mode-chip"'), 'AppShell must hide proxy mode chip when nodeCount === 0');
-  for (const act of ['get_proc_status()', 'openShuntCheck()']) {
-    assert(shellSrc.includes(`!isEmptyNodeMode && ${act}`), `AppShell must disable hero button for ${act} in empty-node mode`);
-  }
+  assert(shellSrc.includes('!isEmptyNodeMode && openShuntCheck()'), 'AppShell must disable hero button for openShuntCheck() in empty-node mode');
+  assert(shellSrc.includes('@click="get_proc_status()"'), 'AppShell must allow opening ProcStatusDashboardModal even in empty-node mode');
   assert(shellSrc.includes('@click="fssUi.openPluginUpdate()"'), 'AppShell must open PluginUpdateModal from hero 检查更新 button even in empty-node mode');
   assert(!shellSrc.includes('lookup_status_log'), 'AppShell must remove retired status history button');
 
@@ -638,7 +661,11 @@ test('TODO-7 integrates Virtual Nodes into NodesApp & AccountSettingsApp, retire
 
   const latSrc = fs.readFileSync(path.join(websDir, 'src/components/LatencySettingsModal.vue'), 'utf8');
   assert(latSrc.includes('furlMismatch') && latSrc.includes('shellState.statusMonitor?.furl') && latSrc.includes('主节点状态检测'), 'LatencySettingsModal must warn when foreign URL differs from main-node status monitor');
-  assert(editorSrc.includes('Xray-core') && editorSrc.includes('fss-ge-probe-note'), 'GroupEditorModal must clarify Xray-core probes do not conflict with status monitor or batch webtest');
+  assert(!editorSrc.includes('fss-ge-probe-note') && editorSrc.includes('node_group_probe_interval') && editorSrc.includes('node_group_probe_timeout') && editorSrc.includes('node_group_probe_sampling') && editorSrc.includes('node_group_max_rtt') && editorSrc.includes('node_group_tolerance') && editorSrc.includes('getStrategyProbeDefaults'), 'GroupEditorModal must move Xray-core probe note into hints, attach HintLabels to every probe field, and apply per-strategy defaults');
+  for (const hk of ['node_group_probe', 'node_group_connectivity', 'node_group_probe_interval', 'node_group_probe_timeout', 'node_group_probe_sampling', 'node_group_max_rtt', 'node_group_tolerance']) {
+    assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
+  }
+  assert(JSON.stringify(getHintContent('node_group_probe')).includes('Xray-core') && JSON.stringify(getHintContent('node_group_probe')).includes('互不冲突'), 'node_group_probe hint must carry the Xray-core non-conflict explanation');
 
   const ovSrc = fs.readFileSync(path.join(websDir, 'src/components/GlobalOverlays.vue'), 'utf8');
   assert(ovSrc.includes('<StatusMonitorModal') && !ovSrc.includes('StatusHistoryModal'), 'GlobalOverlays must mount StatusMonitorModal and remove StatusHistoryModal');
@@ -689,7 +716,6 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
     'DnsCacheModal.vue',
     'RulesDetailModal.vue',
     'IngressGuideModal.vue',
-    'ProcStatusDashboardModal.vue',
   ];
   for (const mf of fixedHeightTabbedModals) {
     const src = fs.readFileSync(path.join(websDir, 'src/components', mf), 'utf8');
@@ -699,8 +725,8 @@ test('All modals <=760px center horizontally against fancyss plugin body and all
     );
     assert(src.includes('fixedHeight:'), `${mf} must configure fixedHeight for steady layout across tabs/steps`);
   }
-  // Constant-height wizard modals center vertically inside plugin viewport with fixedHeight
-  for (const cf of ['GroupEditorModal.vue', 'DeviceEditorModal.vue', 'RuleEditorModal.vue', 'TemplateModal.vue']) {
+  // Constant-height wizard & diagnostic modals center vertically with fixedHeight
+  for (const cf of ['GroupEditorModal.vue', 'DeviceEditorModal.vue', 'RuleEditorModal.vue', 'TemplateModal.vue', 'ProcStatusDashboardModal.vue']) {
     const src = fs.readFileSync(path.join(websDir, 'src/components', cf), 'utf8');
     assert(
       src.includes("verticalAnchor: 'center'") && src.includes('fixedHeight:'),

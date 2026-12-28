@@ -105,7 +105,7 @@ fss_tailscale_peers_view() {
 		''|*[!0-9]*) ;;
 		*)
 			if jq -ce --argjson now "$now" --argjson ttl "$ttl" \
-				'select((.at|type)=="number" and $now >= .at and ($now - .at) < $ttl and (.peers|type)=="array") | {ok:true,running:true,cached:true,peers:.peers}' \
+				'select(.v==2 and (.at|type)=="number" and $now >= .at and ($now - .at) < $ttl and (.peers|type)=="array") | {ok:true,running:true,cached:true,peers:.peers}' \
 				"$cache" 2>/dev/null; then
 				return 0
 			fi
@@ -114,16 +114,19 @@ fss_tailscale_peers_view() {
 	fi
 	peers=$(/koolshare/bin/tailscale status --json 2>/dev/null |
 		jq -ce '[.Peer // {} | to_entries[].value |
-			{name:((.HostName // "") | if length>0 then . else ((.DNSName // "") | split(".")[0]) end),
+			((.DNSName // "") | split(".")[0]) as $dns |
+			(.HostName // "") as $hn |
+			{name:(if ($dns|length)>0 then $dns else $hn end),
+			 hostName:$hn,
 			 ip:((.TailscaleIPs // []) | map(select(contains(":") | not)) | .[0] // ""),
 			 online:(.Online == true), os:(.OS // ""), source:"tailscale"} |
-			select(.ip != "")] | sort_by((if .online then 0 else 1 end), .name)' 2>/dev/null) || peers="[]"
+			select(.ip != "")] | sort_by((if .online then 0 else 1 end), (.name | ascii_downcase))' 2>/dev/null) || peers="[]"
 	[ -n "$peers" ] || peers="[]"
 	if [ "$cache_ok" = "1" ]; then
 		case "$now" in
 		''|*[!0-9]*) ;;
 		*)
-			(umask 077; jq -cn --argjson at "$now" --argjson p "$peers" '{at:$at,peers:$p}' >"$cache.tmp.$$" 2>/dev/null &&
+			(umask 077; jq -cn --argjson at "$now" --argjson p "$peers" '{v:2,at:$at,peers:$p}' >"$cache.tmp.$$" 2>/dev/null &&
 				mv -f "$cache.tmp.$$" "$cache" 2>/dev/null || rm -f "$cache.tmp.$$" 2>/dev/null) ;;
 		esac
 	fi
@@ -174,6 +177,8 @@ fss_admin_show_view_json_raw() {
 		up_sec=$(fss_plugin_uptime_seconds)
 		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"s06.1","mode":"%s","uptimeSeconds":%s}\n' "$mode" "${up_sec:--1}" ;;
 	shunt-monitor) /bin/sh /koolshare/scripts/ss_shunt_stats.sh monitor ;;
+	lan-clients) /bin/sh /koolshare/scripts/ss_lan_clients.sh view 0 ;;
+	lan-clients-refresh) /bin/sh /koolshare/scripts/ss_lan_clients.sh view 1 ;;
 	tailscale-peers) fss_tailscale_peers_view 0 ;;
 	tailscale-peers-refresh) fss_tailscale_peers_view 1 ;;
 	wan-dns)
@@ -202,6 +207,9 @@ fss_admin_show_view_json_raw() {
 	log-runtime-status) /bin/sh /koolshare/scripts/ss_runtime_log.sh status ;;
 	update-check) /bin/sh /koolshare/scripts/ss_update.sh check 0 ;;
 	update-check-refresh) /bin/sh /koolshare/scripts/ss_update.sh check 1 ;;
+	process-lite) /bin/sh /koolshare/scripts/ss_proc_status.sh json lite ;;
+	process-net) /bin/sh /koolshare/scripts/ss_proc_status.sh json net ;;
+	process-probe) /bin/sh /koolshare/scripts/ss_proc_status.sh json probe ;;
 	esac
 }
 
@@ -209,7 +217,7 @@ fss_admin_show_view() {
 	local data=/tmp/upload
 	case "$1" in
 	ping) echo ws_ok ;;
-	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|rule-summary|update-check|update-check-refresh|smartdns-cache|chinadns-cache|log-runtime-status)
+	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|lan-clients|lan-clients-refresh|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|rule-summary|update-check|update-check-refresh|smartdns-cache|chinadns-cache|log-runtime-status|process-lite|process-net|process-probe)
 		fss_ws_json fss_admin_show_view_json_raw "$@" ;;
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws 2>/dev/null ;;
 	status-native)
@@ -271,6 +279,7 @@ fss_admin_show_view() {
 	log-chinadns) /bin/sh /koolshare/scripts/ss_runtime_log.sh read chinadns ;;
 	log-smartdns-audit) /bin/sh /koolshare/scripts/ss_runtime_log.sh read smartdns-audit ;;
 	log-smartdns-error) /bin/sh /koolshare/scripts/ss_runtime_log.sh read smartdns-error ;;
+	log-vnode) /bin/sh /koolshare/scripts/ss_runtime_log.sh read vnode ;;
 	test-cache) [ ! -f "$data/webtest.txt" ] || cat "$data/webtest.txt" ;;
 	test-backup) [ ! -f "$data/webtest_bakcup.txt" ] || cat "$data/webtest_bakcup.txt" ;;
 	test-live) follow_updates "$data/webtest.txt" "$data/webtest.stream" __FSS_WEBTEST_SNAPSHOT ;;

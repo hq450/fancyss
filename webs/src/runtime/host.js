@@ -2939,7 +2939,224 @@ function sync_status_polling_after_dbus_refresh() {
 // Detailed Proc Status (Wired to Vue FssUi Modals)
 // ============================================================================
 
+let procStatusReqSeq = 0;
+
+function readDiagJsonView(viewName, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    const hasWs = is_ws_available();
+    if (w.fssShuntPage && typeof w.fssShuntPage.readJsonView === 'function') {
+      w.fssShuntPage.readJsonView(viewName).then(
+        (data) => {
+          if (data && typeof data === 'object' && data.ok !== false) {
+            resolve({ data, transport: is_ws_available() && hasWs ? 'ws' : 'http' });
+          } else {
+            reject(new Error('接口返回内容为空或格式无效'));
+          }
+        },
+        (err) => reject(err || new Error('读取诊断数据失败'))
+      );
+      return;
+    }
+    if (typeof w.fssAdminRead === 'function') {
+      w.fssAdminRead(viewName, {
+        timeout: timeoutMs,
+        silentAuth: true,
+        success(text) {
+          try {
+            const parsed = JSON.parse(String(text || ''));
+            resolve({ data: parsed, transport: 'http' });
+          } catch {
+            reject(new Error('管理接口返回内容无效'));
+          }
+        },
+        error() {
+          reject(new Error('读取失败，请确认管理会话有效'));
+        },
+      });
+      return;
+    }
+    // Standalone Vite preview mock data
+    setTimeout(() => {
+      if (viewName === 'process-lite') {
+        resolve({
+          transport: 'mock',
+          data: {
+            ok: true,
+            schemaVersion: 2,
+            generatedAt: Math.floor(Date.now() / 1000),
+            elapsedMs: 142,
+            enabled: shellState.enabled,
+            system: {
+              model: shellState.pkg.model || 'GS7',
+              fwType: 'koolshare 官改固件',
+              fwVer: '3.0.0.6_102_58624_koolcenter',
+              kernel: '5.4.281',
+              arch: 'aarch64',
+              routerTime: new Date().toLocaleString('sv-SE').replace('T', ' '),
+              uptimeSec: 172845,
+              pluginUptimeSec: shellState.enabled ? 3642 : -1,
+              loadAvg: '0.18 0.22 0.19',
+              pkgName: shellState.pkg.fullName || 'fancyss_mtk_full',
+              pkgVersion: shellState.pkg.versionLocal || '3.7.0',
+              mem: { totalKb: 2035324, availKb: 1492100, usedKb: 543224, usedPct: 27 },
+              jffs: { totalKb: 15188776, availKb: 13285200, usedPct: 8 },
+              tmp: { totalKb: 1017660, availKb: 952100, usedPct: 6 },
+              conntrack: { count: 1084, max: 300000, usedPct: 0 },
+            },
+            runtime: {
+              mode: String(shellState.mode || '7'),
+              modeName: 'Xray 分流模式',
+              proxyCore: 'xray-core',
+              nodeId: 'grp_preview',
+              nodeName: '综合优选',
+              nodeType: '虚拟节点 (综合优选)',
+              isVirtualNode: true,
+              vnode: {
+                id: 'grp_preview',
+                name: '综合优选',
+                strategy: 'least_load',
+                strategyName: '综合优选',
+                memberCount: 16,
+                healthyCount: 16,
+                activeExitTag: 'proxy1050',
+                activeExitName: '🇭🇰 香港 05',
+                activeExitDelayMs: 41,
+                lockedTarget: '',
+                lockedTargetName: '',
+                totalGroups: 1,
+              },
+              shunt: {
+                deviceGroupCount: 1,
+                ruleGroupCount: 3,
+                totalVNodes: 1,
+                xrayApiReady: true,
+                xrayCaps: 'fancyss-vnode:v2',
+                xrayVersion: '26.11.9',
+                xrayBuild: '676eaf6',
+                routeOnly: 'false',
+              },
+              dns: {
+                plan: '1',
+                planName: 'ChinaDNS-NG',
+                modeName: '国内优先',
+                hijack: true,
+                listenPort: 1053,
+                wanDns: ['223.5.5.5', '119.29.29.29'],
+                wanDns6: [],
+              },
+              network: {
+                udpTproxy: true,
+                ipv6Enabled: Boolean(shellState.proxyIpv6),
+                ipv6Deferred: false,
+                bridge: 'br0',
+                statusMonitor: '前台按需检测 (4s-7s)',
+                ruleDate: '2026-12-27',
+                ruleUpdate: '已开启 (每天 04:00)',
+                subsUpdate: '关闭',
+                subsSummary: '2个（启用2 / 关闭0）',
+                nodeCount: shellState.nodeCount || 32,
+                nodeDist: 'vless：18个；trojan：8个；ss：6个',
+                blackDomain: 3,
+                blackIp: 0,
+                whiteDomain: 2,
+                whiteIp: 1,
+              },
+            },
+            firewallSummary: {
+              natReady: true,
+              mangleReady: true,
+              dnsHijackPkts: '128',
+              tcpProxyPkts: '4820',
+              udpProxyPkts: '14920',
+              policyRuleV4Ready: true,
+              policyRuleV6Ready: false,
+              ipsetCount: 6,
+            },
+            processes: {
+              totalRssKb: 38044,
+              items: [
+                { group: 'core', name: 'Xray', bin: 'xray', role: '透明代理与分流核心', running: true, expected: true, pids: [17649], ports: [3333, 3341, 10085, 23456], rssKb: 33456, uptimeSec: 3642 },
+                { group: 'dns', name: 'ChinaDNS-NG', bin: 'chinadns-ng', role: 'DNS 分流引擎', running: true, expected: true, pids: [28170], ports: [1053], rssKb: 4200, uptimeSec: 3640 },
+                { group: 'aux', name: 'status-tool', bin: 'status-tool', role: '状态探测 (前台按需)', running: true, expected: true, pids: [18357], ports: [], rssKb: 252, uptimeSec: 3638 },
+                { group: 'aux', name: 'websocketd', bin: 'websocketd', role: 'WebSocket 实时通道', running: true, expected: false, pids: [11524], ports: [803], rssKb: 136, uptimeSec: 172800 },
+              ],
+            },
+            binaries: {
+              cached: true,
+              items: [
+                { group: 'core', name: 'xray', version: '26.11.9', note: 'XTLS/Xray-core 代理核心（fancyss 裁剪与双轨定制版）', extra: '676eaf6', caps: 'fancyss-vnode:v2', url: 'https://github.com/hq450/fancyss/tree/3.0/binaries/xray' },
+                { group: 'core', name: 'chinadns-ng', version: '2026.12.27', note: 'DNS 分流引擎（fancyss 维护修改版）', extra: '', caps: 'fancyss-mod', url: 'https://github.com/hq450/chinadns-ng' },
+                { group: 'core', name: 'smartdns', version: 'Release46', note: 'DNS 优选与分流引擎（fancyss 补丁修改版）', extra: '', caps: 'fancyss-patch', url: 'https://github.com/hq450/fancyss/tree/3.0/binaries/smartdns/patches' },
+                { group: 'zig', name: 'node-tool', version: '0.1.78', note: '节点与分流运行产物构建', extra: '', caps: '', url: 'https://github.com/hq450/node-tool' },
+                { group: 'zig', name: 'proc-tool', version: '0.1.6', note: '进程、内存与端口属主探测', extra: '', caps: '', url: 'https://github.com/hq450/fancyss/tree/3.0/tool/proc-tool' },
+                { group: 'zig', name: 'websocketd', version: '0.1.8', note: 'WebSocket 实时命令通道 (:803)', extra: '', caps: '', url: 'https://github.com/hq450/ws-tool' },
+              ],
+            },
+            checks: [
+              { id: 'procs', level: 'ok', title: '代理与核心进程正常', detail: '所有必选进程存活，代理核心已监听 4 个端口', targetTab: 'processes' },
+              { id: 'dns', level: 'ok', title: 'DNS 引擎就绪 (ChinaDNS-NG)', detail: '已监听 :1053，DNS 劫持规则命中 128 包', targetTab: 'network' },
+              { id: 'fw', level: 'ok', title: '防火墙、ipset 与策略路由就绪', detail: 'TCP 入口 4820 包 / UDP 入口 14920 包 / ipset 6 个', targetTab: 'network' },
+              { id: 'vnode', level: 'ok', title: '虚拟节点双轨调度正常', detail: 'Xray 支持 [fancyss-vnode:v2]，健康成员 16/16', targetTab: 'overview' },
+              { id: 'resources', level: 'ok', title: '系统资源水位健康', detail: '内存已用 27%（fancyss 占 37MB），/jffs 剩余 12973MB，conntrack 1084/300000', targetTab: 'overview' },
+            ],
+          },
+        });
+      } else if (viewName === 'process-net') {
+        resolve({
+          transport: 'mock',
+          data: {
+            ok: true,
+            schemaVersion: 2,
+            generatedAt: Math.floor(Date.now() / 1000),
+            elapsedMs: 118,
+            ipsets: [
+              { name: 'fss_ignlist_a', type: 'hash:net', family: 'inet', entries: 21, memBytes: 1792, references: 3 },
+              { name: 'fss_chnroute_a', type: 'hash:net', family: 'inet', entries: 4107, memBytes: 90752, references: 5 },
+              { name: 'fss_gfwlist_a', type: 'hash:net', family: 'inet', entries: 48, memBytes: 3072, references: 0 },
+            ],
+            policyRoutes: {
+              ipv4Rules: ['0:\tfrom all lookup local', '10146:\tfrom all fwmark 0x7 lookup 346', '32766:\tfrom all lookup main'],
+              ipv6Rules: ['0:\tfrom all lookup local', '32766:\tfrom all lookup main'],
+              tables: [{ family: 'ipv4', table: '346', lines: ['local default dev lo scope host'] }],
+            },
+            iptablesV4: [
+              {
+                table: 'nat', chain: 'PREROUTING', policy: 'ACCEPT', packets: '2049', activeRules: 2, totalRules: 3,
+                lines: [
+                  '  128  8628 SHADOWSOCKS_DNS  udp  --  *  *  0.0.0.0/0  0.0.0.0/0  udp dpt:53',
+                  '    0     0 SHADOWSOCKS_DNS  tcp  --  *  *  0.0.0.0/0  0.0.0.0/0  tcp dpt:53',
+                  ' 4820  240K SHADOWSOCKS      tcp  --  *  *  0.0.0.0/0  0.0.0.0/0  tcp dpt:!53',
+                ],
+              },
+            ],
+            iptablesV6: [],
+          },
+        });
+      } else {
+        resolve({
+          transport: 'mock',
+          data: {
+            ok: true,
+            schemaVersion: 2,
+            generatedAt: Math.floor(Date.now() / 1000),
+            elapsedMs: 42,
+            probes: [
+              { id: 'socks', name: '本地 SOCKS5 入口', endpoint: '127.0.0.1:23456', status: 'ok', latencyMs: 4, detail: '监听正常 (PID 17649)' },
+              { id: 'xray_api', name: 'Xray gRPC API', endpoint: '127.0.0.1:10085', status: 'ok', latencyMs: 12, detail: 'gRPC 路由查询响应正常' },
+              { id: 'dns', name: '本地 DNS 引擎 (ChinaDNS-NG)', endpoint: '127.0.0.1:1053', status: 'ok', latencyMs: 6, detail: '实测解析 www.baidu.com 成功' },
+              { id: 'ws', name: 'WebSocket 实时通道', endpoint: ':803', status: 'ok', latencyMs: 2, detail: 'websocketd 监听正常 (PID 11524)' },
+              { id: 'status_tool', name: '状态探测守护 (status-tool)', endpoint: '/tmp/status-tool.sock', status: 'ok', latencyMs: 3, detail: '控制套接字就绪' },
+            ],
+            recentLogs: { pluginErrors: [], xrayErrors: [], vnodeEvents: [] },
+          },
+        });
+      }
+    }, 150);
+  });
+}
+
 export function close_proc_status() {
+  procStatusReqSeq += 1;
   if (procStatusWs) {
     procStatusWs.onopen = procStatusWs.onmessage = procStatusWs.onend = procStatusWs.onerror = procStatusWs.onclose = null;
     try { procStatusWs.close(); } catch {}
@@ -2949,108 +3166,80 @@ export function close_proc_status() {
 }
 
 export function get_proc_status() {
-  if (procStatusWs) {
-    procStatusWs.onopen = procStatusWs.onmessage = procStatusWs.onend = procStatusWs.onerror = procStatusWs.onclose = null;
-    try { procStatusWs.close(); } catch {}
-    procStatusWs = null;
-  }
+  const seq = ++procStatusReqSeq;
   fssUi.openProcStatus();
-
-  const loadHttp = () => {
-    if (!uiState.procStatus.open) return;
-    if (typeof w.fssAdminRead !== 'function') {
-      fssUi.setProcStatusError('管理读取接口不可用。');
-      return;
+  return readDiagJsonView('process-lite').then(
+    ({ data, transport }) => {
+      if (seq !== procStatusReqSeq || !uiState.procStatus.open) return data;
+      fssUi.setProcStatusLite(data, transport);
+      return data;
+    },
+    (err) => {
+      if (seq !== procStatusReqSeq || !uiState.procStatus.open) return null;
+      fssUi.setProcStatusError((err && err.message) || '读取运行状态失败，请确认管理会话有效。');
+      return null;
     }
-    w.fssAdminRead('process', {
-      timeout: 12000,
-      success(text) {
-        fssUi.setProcStatusText(String(text || '').replace(/XU6J03M6\s*$/, ''), false);
-      },
-      error() {
-        fssUi.setProcStatusError('读取失败，请确认管理会话有效。');
-      },
-    });
-  };
+  );
+}
 
-  const startRead = () => {
-    if (!uiState.procStatus.open) return;
-    if (!is_ws_available() || typeof w.fssAdminSocket !== 'function') {
-      loadHttp();
-      return;
+export function load_proc_status_net(force = false) {
+  if (!force && uiState.procStatus.net) return Promise.resolve(uiState.procStatus.net);
+  if (uiState.procStatus.netLoading) return Promise.resolve(uiState.procStatus.net);
+  const seq = procStatusReqSeq;
+  fssUi.setProcStatusNetLoading(true);
+  return readDiagJsonView('process-net').then(
+    ({ data }) => {
+      if (seq !== procStatusReqSeq) return data;
+      fssUi.setProcStatusNet(data);
+      return data;
+    },
+    (err) => {
+      if (seq !== procStatusReqSeq) return null;
+      fssUi.setProcStatusNetError((err && err.message) || '采集防火墙与路由规则失败。');
+      return null;
     }
-    let gotData = false;
-    let opened = false;
-    let finished = false;
-    let ws;
-    try {
-      ws = w.fssAdminSocket();
-    } catch {
-      mark_ws_unavailable();
-      loadHttp();
-      return;
-    }
-    procStatusWs = ws;
-    const openTimer = setTimeout(() => {
-      if (opened || finished) return;
-      finished = true;
-      mark_ws_unavailable();
-      if (procStatusWs === ws) procStatusWs = null;
-      try { ws.close(); } catch {}
-      loadHttp();
-    }, 2500);
-    ws.onopen = () => {
-      opened = true;
-      clearTimeout(openTimer);
-      try { ws.send('process'); } catch { if (!finished) { finished = true; loadHttp(); } }
-    };
-    ws.onend = () => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(openTimer);
-      uiState.procStatus.loading = false;
-      if (procStatusWs === ws) procStatusWs = null;
-      try { ws.close(); } catch {}
-    };
-    ws.onerror = () => {
-      clearTimeout(openTimer);
-      if (finished) return;
-      finished = true;
-      if (!opened) mark_ws_unavailable();
-      if (!gotData) loadHttp();
-    };
-    ws.onclose = () => {
-      clearTimeout(openTimer);
-      if (procStatusWs === ws) procStatusWs = null;
-      if (finished) return;
-      finished = true;
-      if (!opened) mark_ws_unavailable();
-      if (gotData) uiState.procStatus.loading = false;
-      else if (uiState.procStatus.open) loadHttp();
-    };
-    ws.onmessage = (ev) => {
-      if (finished) return;
-      let msg = String(ev.data || '');
-      if (msg.indexOf('XU6J03M6') !== -1) {
-        msg = msg.replace(/XU6J03M6/g, ' ').trim();
-        if (msg) { gotData = true; fssUi.appendProcStatusText(`${msg}\n`); }
-        finished = true;
-        clearTimeout(openTimer);
-        uiState.procStatus.loading = false;
-        if (procStatusWs === ws) procStatusWs = null;
-        try { ws.close(); } catch {}
-        return;
-      }
-      gotData = true;
-      fssUi.appendProcStatusText(`${msg}\n`);
-    };
-  };
+  );
+}
 
-  if (ws_probe_pending) {
-    wait_ws_probe_ready(2000).then(startRead);
-  } else {
-    startRead();
-  }
+export function run_proc_status_probe() {
+  if (uiState.procStatus.probeLoading) return Promise.resolve(uiState.procStatus.probe);
+  const seq = procStatusReqSeq;
+  fssUi.setProcStatusProbeLoading(true);
+  return readDiagJsonView('process-probe').then(
+    ({ data }) => {
+      if (seq !== procStatusReqSeq) return data;
+      fssUi.setProcStatusProbe(data);
+      return data;
+    },
+    (err) => {
+      if (seq !== procStatusReqSeq) return null;
+      fssUi.setProcStatusProbeError((err && err.message) || '本地通道自检失败。');
+      return null;
+    }
+  );
+}
+
+export function refresh_proc_status(includeNet = false) {
+  const seq = ++procStatusReqSeq;
+  uiState.procStatus.loading = true;
+  uiState.procStatus.error = '';
+  uiState.procStatus.net = null;
+  uiState.procStatus.netError = '';
+  uiState.procStatus.probe = null;
+  uiState.procStatus.probeError = '';
+  return readDiagJsonView('process-lite').then(
+    ({ data, transport }) => {
+      if (seq !== procStatusReqSeq || !uiState.procStatus.open) return data;
+      fssUi.setProcStatusLite(data, transport);
+      if (includeNet) load_proc_status_net(true);
+      return data;
+    },
+    (err) => {
+      if (seq !== procStatusReqSeq || !uiState.procStatus.open) return null;
+      fssUi.setProcStatusError((err && err.message) || '刷新运行状态失败。');
+      return null;
+    }
+  );
 }
 
 // ============================================================================
@@ -5684,6 +5873,7 @@ function buildPagesHostBridge() {
         chinadns: { ws: 'log-chinadns', empty: '暂无 ChinaDNS-NG 实时日志。' },
         'smartdns-audit': { ws: 'log-smartdns-audit', empty: '暂无 SmartDNS 查询日志。' },
         'smartdns-error': { ws: 'log-smartdns-error', empty: '暂无 SmartDNS 错误日志。' },
+        vnode: { ws: 'log-vnode', empty: '暂无虚拟节点调度日志。' },
       };
       const meta = viewMap[view] || viewMap.plugin;
       const wsCmd = meta.ws;
@@ -5862,7 +6052,7 @@ function buildPagesHostBridge() {
           resolve({ ok: false, message: '管理通道未就绪' });
           return;
         }
-        const allowed = ['xray', 'chinadns', 'smartdns-audit', 'smartdns-error'];
+        const allowed = ['xray', 'chinadns', 'smartdns-audit', 'smartdns-error', 'vnode'];
         if (!allowed.includes(String(kind || ''))) {
           resolve({ ok: false, message: '不支持清空此日志' });
           return;
@@ -5876,6 +6066,29 @@ function buildPagesHostBridge() {
             else resolve({ ok: false, message: '清空日志失败' });
           },
           () => resolve({ ok: false, message: '清空日志请求失败' })
+        );
+      });
+    },
+    setVNodeLogMode(mode) {
+      return new Promise((resolve) => {
+        if (typeof w.fssAdminRequest !== 'function') {
+          resolve({ ok: false, message: '管理通道未就绪' });
+          return;
+        }
+        const m = String(mode);
+        if (m !== '0' && m !== '1' && m !== '2') {
+          resolve({ ok: false, message: '不支持的日志档位' });
+          return;
+        }
+        const id = 1 + Math.floor(Math.random() * 99999999);
+        w.fssAdminRequest(
+          id,
+          ['run', 'runtime-vnode-log-mode', m],
+          (reply) => {
+            if (reply && String(reply.result) === String(id)) resolve({ ok: true });
+            else resolve({ ok: false, message: '保存虚拟节点日志档位失败' });
+          },
+          () => resolve({ ok: false, message: '保存虚拟节点日志档位请求失败' })
         );
       });
     },
@@ -6182,6 +6395,9 @@ export function initFssRuntime() {
     save_update_settings,
     get_proc_status,
     close_proc_status,
+    load_proc_status_net,
+    run_proc_status_probe,
+    refresh_proc_status,
     save_status_settings,
     save_latency_sett,
     download_route_file,

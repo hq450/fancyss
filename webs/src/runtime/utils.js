@@ -568,16 +568,22 @@ export function parseProcStatusOutput(rawText) {
 
 export function sanitizeProcStatusText(rawText) {
   let out = String(rawText || '');
-  // Mask node name line (keep protocol/type info, hide private airport/node name)
+  // Mask node name lines (keep protocol/type info, hide private airport/node name)
   out = out.replace(/(🟠\s*当前节点[：:]\s*)(.+)/g, '$1[已脱敏]');
   // Mask UUIDs
   out = out.replace(/\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g, '********-****-****-****-************');
   // Mask MAC addresses
   out = out.replace(/\b([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b/g, 'XX:XX:XX:XX:XX:XX');
-  // Mask non-RFC1918 public IPv4 addresses inside iptables dumps while preserving RFC1918/loopback/0.0.0.0
-  out = out.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, (full, a, b, c, d) => {
+  // Mask non-RFC1918 public IPv4 addresses while preserving RFC1918/loopback/0.0.0.0/CGNAT/known public DNS
+  out = out.replace(/\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/g, (full, a, b) => {
     const n1 = +a; const n2 = +b;
-    if (n1 === 0 || n1 === 10 || n1 === 127 || (n1 === 172 && n2 >= 16 && n2 <= 31) || (n1 === 192 && n2 === 168) || (n1 === 100 && n2 >= 64 && n2 <= 127) || n1 === 224 || n1 === 255) {
+    if (
+      n1 === 0 || n1 === 10 || n1 === 127 ||
+      (n1 === 172 && n2 >= 16 && n2 <= 31) ||
+      (n1 === 192 && n2 === 168) ||
+      (n1 === 100 && n2 >= 64 && n2 <= 127) ||
+      n1 === 224 || n1 === 255
+    ) {
       return full;
     }
     return `${a}.${b}.*.*`;
@@ -590,60 +596,293 @@ export function sanitizeProcStatusText(rawText) {
   return out;
 }
 
-export function buildProcStatusHtmlReport(input, opts = {}) {
-  const parsed = typeof input === 'string' ? parseProcStatusOutput(input) : (input || {});
+export function formatDiagKb(kb) {
+  const n = Number(kb || 0);
+  if (!Number.isFinite(n) || n <= 0) return '0 KB';
+  if (n < 1024) return `${Math.round(n)} KB`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 / 1024).toFixed(2)} GB`;
+}
+
+export function formatDiagBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(2)} MB`;
+}
+
+export function formatDiagDuration(totalSeconds) {
+  const sec = Math.floor(Number(totalSeconds));
+  if (!Number.isFinite(sec) || sec < 0) return '-';
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  if (d > 0) return `${d}d ${pad(h)}h ${pad(m)}m`;
+  if (h > 0) return `${h}h ${pad(m)}m ${pad(s)}s`;
+  if (m > 0) return `${m}m ${pad(s)}s`;
+  return `${s}s`;
+}
+
+// Structured sanitizer for v2 diagnostic JSON bundles (lite + net + probe)
+export function sanitizeProcStatusData(lite, net, probe, sanitize = true) {
+  if (!sanitize) {
+    return { lite: lite || null, net: net || null, probe: probe || null };
+  }
+  const maskText = (s) => sanitizeProcStatusText(s);
+  const maskList = (arr) => (Array.isArray(arr) ? arr.map((x) => maskText(x)) : []);
+
+  let sLite = null;
+  if (lite && typeof lite === 'object') {
+    const rt = lite.runtime || {};
+    const vn = rt.vnode ? {
+      ...rt.vnode,
+      name: '[已脱敏虚拟节点]',
+      activeExitName: rt.vnode.activeExitTag ? `[${rt.vnode.activeExitTag} 已脱敏]` : '',
+      lockedTargetName: rt.vnode.lockedTarget ? `[${rt.vnode.lockedTarget} 已脱敏]` : '',
+    } : null;
+    sLite = {
+      ...lite,
+      runtime: {
+        ...rt,
+        nodeName: rt.isVirtualNode ? `[虚拟节点 · ${vn?.strategyName || '自动'}]` : `[${rt.nodeType || '节点'} 已脱敏]`,
+        vnode: vn,
+        dns: rt.dns ? {
+          ...rt.dns,
+          wanDns: maskList(rt.dns.wanDns),
+          wanDns6: maskList(rt.dns.wanDns6),
+        } : rt.dns,
+      },
+      checks: Array.isArray(lite.checks) ? lite.checks.map((c) => ({ ...c, detail: maskText(c.detail) })) : [],
+    };
+  }
+
+  let sNet = null;
+  if (net && typeof net === 'object') {
+    sNet = {
+      ...net,
+      policyRoutes: net.policyRoutes ? {
+        ipv4Rules: maskList(net.policyRoutes.ipv4Rules),
+        ipv6Rules: maskList(net.policyRoutes.ipv6Rules),
+        tables: Array.isArray(net.policyRoutes.tables)
+          ? net.policyRoutes.tables.map((t) => ({ ...t, lines: maskList(t.lines) }))
+          : [],
+      } : null,
+      iptablesV4: Array.isArray(net.iptablesV4)
+        ? net.iptablesV4.map((c) => ({ ...c, lines: maskList(c.lines) }))
+        : [],
+      iptablesV6: Array.isArray(net.iptablesV6)
+        ? net.iptablesV6.map((c) => ({ ...c, lines: maskList(c.lines) }))
+        : [],
+    };
+  }
+
+  let sProbe = null;
+  if (probe && typeof probe === 'object') {
+    sProbe = {
+      ...probe,
+      probes: Array.isArray(probe.probes)
+        ? probe.probes.map((p) => ({ ...p, detail: maskText(p.detail) }))
+        : [],
+      recentLogs: probe.recentLogs ? {
+        pluginErrors: maskList(probe.recentLogs.pluginErrors),
+        xrayErrors: maskList(probe.recentLogs.xrayErrors),
+        vnodeEvents: maskList(probe.recentLogs.vnodeEvents),
+      } : null,
+    };
+  }
+
+  return { lite: sLite, net: sNet, probe: sProbe };
+}
+
+export function buildProcStatusMarkdownReport(liteIn, netIn, probeIn, opts = {}) {
+  const sanitized = opts.sanitized !== undefined ? Boolean(opts.sanitized) : true;
+  const { lite, net, probe } = sanitizeProcStatusData(liteIn, netIn, probeIn, sanitized);
+  if (!lite) return '';
+  const sys = lite.system || {};
+  const rt = lite.runtime || {};
+  const sh = rt.shunt || {};
+  const dns = rt.dns || {};
+  const nw = rt.network || {};
+  const fw = lite.firewallSummary || {};
+  const procs = lite.processes?.items || [];
+  const bins = lite.binaries?.items || [];
+  const checks = lite.checks || [];
+  const lvlIcon = { ok: '✅', warn: '⚠️', err: '❌', info: 'ℹ️' };
+
+  const lines = [
+    `### fancyss 运行诊断报告 (${sanitized ? '已脱敏' : '原始未脱敏'})`,
+    '',
+    `- **设备与固件**：\`${sys.model || '-'}\` | ${sys.fwType || '-'} \`${sys.fwVer || '-'}\` | Kernel \`${sys.kernel || '-'}\` (\`${sys.arch || '-'}\`)`,
+    `- **插件与状态**：\`${sys.pkgName || '-'} ${sys.pkgVersion || '-'}\` | 状态：**${lite.enabled ? '运行中' : '已关闭'}**${sys.pluginUptimeSec >= 0 ? `（持续 ${formatDiagDuration(sys.pluginUptimeSec)}）` : ''} | 通道：\`${opts.transport || '-'}\``,
+    `- **系统资源**：内存已用 ${sys.mem?.usedPct ?? 0}%（可用 ${formatDiagKb(sys.mem?.availKb)} / 总计 ${formatDiagKb(sys.mem?.totalKb)}，fancyss 占 ${formatDiagKb(lite.processes?.totalRssKb)}） | \`/jffs\` 剩余 ${formatDiagKb(sys.jffs?.availKb)} | conntrack \`${sys.conntrack?.count ?? 0}/${sys.conntrack?.max ?? 0}\` | Load \`${sys.loadAvg || '-'}\``,
+    `- **代理与分流**：${rt.modeName || '-'} | 核心 \`${rt.proxyCore || '-'}\` | 主出口：${rt.nodeName || '-'}（${rt.nodeType || '-'}）${rt.vnode ? ` | 健康成员 ${rt.vnode.healthyCount}/${rt.vnode.memberCount}` : ''}`,
+    `- **Xray 与高级分流**：Xray \`${sh.xrayVersion || '-'}\` (\`${sh.xrayBuild || '-'}\`, \`${sh.xrayCaps || '-'}\`) | API ${sh.xrayApiReady ? '就绪' : '未就绪'} | 设备策略 ${sh.deviceGroupCount ?? 0} 组 / 分流规则 ${sh.ruleGroupCount ?? 0} 条 | \`routeOnly=${sh.routeOnly || '-'}\``,
+    `- **DNS 与网络**：${dns.planName || '-'}（${dns.modeName || '-'}）| 劫持 ${dns.hijack ? '开' : '关'} | UDP TPROXY ${nw.udpTproxy ? '开' : '关'} | IPv6 ${nw.ipv6Enabled ? (nw.ipv6Deferred ? '待就绪' : '开') : '关'} | 规则日期 \`${nw.ruleDate || '-'}\` | 节点 ${nw.nodeCount ?? 0} 个`,
+    `- **入口包计数**：DNS 劫持 \`${fw.dnsHijackPkts || '0'}\` | TCP \`${fw.tcpProxyPkts || '0'}\` | UDP \`${fw.udpProxyPkts || '0'}\` | ipset \`${fw.ipsetCount ?? 0}\` | TPROXY 策略路由 v4=${fw.policyRuleV4Ready ? 'OK' : 'NO'} v6=${fw.policyRuleV6Ready ? 'OK' : 'NO'}`,
+    '',
+    '#### 自动体检结论',
+    ...checks.map((c) => `- ${lvlIcon[c.level] || '•'} **${c.title}**：${c.detail}`),
+    '',
+    '#### 核心进程与端口',
+    '| 程序 | 状态 | 职责 | PID | 监听端口 | 内存 RSS | 运行时长 |',
+    '| :--- | :---: | :--- | :--- | :--- | ---: | ---: |',
+    ...procs.map((p) => `| \`${p.name}\` | ${p.running ? '运行中' : '未运行'} | ${p.role} | \`${(p.pids || []).join(',') || '-'}\` | \`${(p.ports || []).map((x) => `:${x}`).join(' ') || '-'}\` | ${formatDiagKb(p.rssKb)} | ${p.running ? formatDiagDuration(p.uptimeSec) : '-'} |`),
+    '',
+  ];
+
+  if (probe?.probes?.length) {
+    lines.push('#### 本地通道自检', '| 检测项 | 端点 | 状态 | 耗时 | 说明 |', '| :--- | :--- | :---: | ---: | :--- |');
+    for (const p of probe.probes) {
+      lines.push(`| ${p.name} | \`${p.endpoint}\` | ${lvlIcon[p.status] || p.status} | ${p.latencyMs}ms | ${p.detail} |`);
+    }
+    lines.push('');
+  }
+
+  lines.push('<details><summary>组件版本清单 (' + bins.length + ' 项)</summary>', '', '| 组件 | 版本 | 能力/提交 | 说明 |', '| :--- | :--- | :--- | :--- |');
+  for (const b of bins) {
+    const cap = [b.extra, b.caps].filter(Boolean).join(' / ') || '-';
+    const nameCell = b.url ? `[\`${b.name}\`](${b.url})` : `\`${b.name}\``;
+    lines.push(`| ${nameCell} | \`${b.version}\` | \`${cap}\` | ${b.note} |`);
+  }
+  lines.push('', '</details>', '');
+
+  if (net) {
+    if (net.ipsets?.length) {
+      lines.push(`<details><summary>ipset 规则集合 (${net.ipsets.length} 个)</summary>`, '', '| 集合名 | 类型 | 协议族 | 条目数 | 内存 | 引用 |', '| :--- | :--- | :---: | ---: | ---: | ---: |');
+      for (const s of net.ipsets) {
+        lines.push(`| \`${s.name}\` | \`${s.type}\` | ${s.family} | ${s.entries} | ${formatDiagBytes(s.memBytes)} | ${s.references} |`);
+      }
+      lines.push('', '</details>', '');
+    }
+    if (net.policyRoutes) {
+      lines.push('<details><summary>策略路由 (ip rule / TPROXY table)</summary>', '', '```text');
+      if (net.policyRoutes.ipv4Rules?.length) lines.push('# ip -4 rule', ...net.policyRoutes.ipv4Rules);
+      if (net.policyRoutes.ipv6Rules?.length) lines.push('', '# ip -6 rule', ...net.policyRoutes.ipv6Rules);
+      for (const t of net.policyRoutes.tables || []) {
+        lines.push('', `# ${t.family} route table ${t.table}`, ...(t.lines || []));
+      }
+      lines.push('```', '</details>', '');
+    }
+    if (net.iptablesV4?.length) {
+      lines.push(`<details><summary>IPv4 iptables 规则链 (${net.iptablesV4.length} 条链)</summary>`, '', '```text');
+      for (const c of net.iptablesV4) {
+        lines.push(`=== ${c.table} :: ${c.chain} (active ${c.activeRules}/${c.totalRules}, pkts=${c.packets}) ===`, ...(c.lines || []), '');
+      }
+      lines.push('```', '</details>', '');
+    }
+    if (net.iptablesV6?.length) {
+      lines.push(`<details><summary>IPv6 ip6tables 规则链 (${net.iptablesV6.length} 条链)</summary>`, '', '```text');
+      for (const c of net.iptablesV6) {
+        lines.push(`=== ${c.table} :: ${c.chain} (active ${c.activeRules}/${c.totalRules}, pkts=${c.packets}) ===`, ...(c.lines || []), '');
+      }
+      lines.push('```', '</details>', '');
+    }
+  }
+
+  if (probe?.recentLogs) {
+    const { pluginErrors = [], xrayErrors = [], vnodeEvents = [] } = probe.recentLogs;
+    if (pluginErrors.length || xrayErrors.length || vnodeEvents.length) {
+      lines.push('<details><summary>近期日志摘录</summary>', '', '```text');
+      if (pluginErrors.length) lines.push('# Plugin Log', ...pluginErrors, '');
+      if (xrayErrors.length) lines.push('# Xray Log', ...xrayErrors, '');
+      if (vnodeEvents.length) lines.push('# VNode Events', ...vnodeEvents, '');
+      lines.push('```', '</details>', '');
+    }
+  }
+
+  return lines.join('\n');
+}
+
+export function buildProcStatusHtmlReport(liteIn, netIn, probeIn, opts = {}) {
   const sanitized = opts.sanitized !== undefined ? Boolean(opts.sanitized) : (opts.sanitize !== undefined ? Boolean(opts.sanitize) : true);
-  const meta = opts.meta || opts || {};
+  const { lite, net, probe } = sanitizeProcStatusData(liteIn, netIn, probeIn, sanitized);
   const esc = htmlEscape;
-  const rawOut = sanitized ? sanitizeProcStatusText(parsed?.raw || '') : String(parsed?.raw || '');
-  const ovRows = (parsed?.overview || []).map((item) => {
-    const val = sanitized && item.label === '当前节点' ? '[已脱敏]' : item.value;
-    return `<tr><th>${esc(item.label)}</th><td>${esc(val)}</td></tr>`;
+  const sys = lite?.system || {};
+  const rt = lite?.runtime || {};
+  const sh = rt.shunt || {};
+  const dns = rt.dns || {};
+  const nw = rt.network || {};
+  const procs = lite?.processes?.items || [];
+  const bins = lite?.binaries?.items || [];
+  const checks = lite?.checks || [];
+
+  const chkRows = checks.map((c) => `<div class="chk is-${esc(c.level)}"><b>${esc(c.title)}</b><span>${esc(c.detail)}</span></div>`).join('');
+  const procRows = procs.map((p) => `<tr><td><code>${esc(p.name)}</code></td><td class="${p.running ? 'ok' : 'err'}">${p.running ? '运行中' : '未运行'}</td><td>${esc(p.role)}</td><td><code>${esc((p.pids || []).join(',') || '-')}</code></td><td><code>${esc((p.ports || []).map((x) => `:${x}`).join(' ') || '-')}</code></td><td>${esc(formatDiagKb(p.rssKb))}</td><td>${esc(p.running ? formatDiagDuration(p.uptimeSec) : '-')}</td></tr>`).join('');
+  const binRows = bins.map((b) => {
+    const nameHtml = b.url
+      ? `<a href="${esc(b.url)}" target="_blank" rel="noopener noreferrer" style="color:#86d0ff;text-decoration:none;"><code>${esc(b.name)}</code> ↗</a>`
+      : `<code>${esc(b.name)}</code>`;
+    return `<tr><td>${nameHtml}</td><td><code>${esc(b.version)}</code></td><td><code>${esc([b.extra, b.caps].filter(Boolean).join(' / ') || '-')}</code></td><td>${esc(b.note)}</td></tr>`;
   }).join('');
-  const procRows = (parsed?.processes || []).map((p) =>
-    `<tr><td><code>${esc(p.name)}</code></td><td class="${p.running ? 'ok' : 'err'}">${p.running ? '运行中' : '未运行'}</td><td>${esc(p.role)}</td><td><code>${esc(p.pid)}</code></td><td>${esc(p.memory)}</td><td>${esc(p.uptime)}</td></tr>`
-  ).join('');
-  const binRows = (parsed?.binaries || []).map((b) =>
-    `<tr><td><code>${esc(b.name)}</code></td><td><code>${esc(b.version)}</code></td><td>${esc(b.note)}</td></tr>`
-  ).join('');
+  const ipsetRows = (net?.ipsets || []).map((s) => `<tr><td><code>${esc(s.name)}</code></td><td><code>${esc(s.type)}</code></td><td>${esc(s.family)}</td><td>${esc(s.entries)}</td><td>${esc(formatDiagBytes(s.memBytes))}</td><td>${esc(s.references)}</td></tr>`).join('');
+  const probeRows = (probe?.probes || []).map((p) => `<tr><td>${esc(p.name)}</td><td><code>${esc(p.endpoint)}</code></td><td class="${p.status === 'ok' ? 'ok' : p.status === 'err' ? 'err' : 'warn'}">${esc(p.status.toUpperCase())}</td><td>${esc(p.latencyMs)}ms</td><td>${esc(p.detail)}</td></tr>`).join('');
+  const netDump = [];
+  if (net?.policyRoutes?.ipv4Rules?.length) netDump.push('=== ip -4 rule ===', ...net.policyRoutes.ipv4Rules, '');
+  if (net?.policyRoutes?.ipv6Rules?.length) netDump.push('=== ip -6 rule ===', ...net.policyRoutes.ipv6Rules, '');
+  for (const t of net?.policyRoutes?.tables || []) netDump.push(`=== ${t.family} route table ${t.table} ===`, ...(t.lines || []), '');
+  for (const c of net?.iptablesV4 || []) netDump.push(`=== IPv4 ${c.table} :: ${c.chain} (${c.activeRules}/${c.totalRules}) ===`, ...(c.lines || []), '');
+  for (const c of net?.iptablesV6 || []) netDump.push(`=== IPv6 ${c.table} :: ${c.chain} (${c.activeRules}/${c.totalRules}) ===`, ...(c.lines || []), '');
 
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>fancyss 诊断看板${meta.model ? ' - ' + esc(meta.model) : ''}</title>
+<title>fancyss 诊断看板${sys.model ? ' - ' + esc(sys.model) : ''}</title>
 <style>
   :root { color-scheme: dark; }
-  body { margin:0; padding:24px; background:#0f1419; color:#eef4f8; font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
-  .wrap { max-width:980px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
-  .head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:16px 18px; border:1px solid rgba(76,181,255,.35); background:#162029; border-radius:8px; }
+  body { margin:0; padding:24px; background:#0d1218; color:#eaf2f8; font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; }
+  .wrap { max-width:1040px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  .head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:16px 18px; border:1px solid rgba(76,181,255,.35); background:#141e28; border-radius:8px; }
   .head h1 { margin:0; font-size:18px; }
-  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; border:1px solid rgba(82,223,174,.4); background:rgba(34,197,94,.14); color:#77e7a9; }
-  .card { border:1px solid rgba(255,255,255,.12); background:#151c24; border-radius:8px; overflow:hidden; }
-  .card h2 { margin:0; padding:10px 14px; font-size:13.5px; background:rgba(255,255,255,.04); border-bottom:1px solid rgba(255,255,255,.08); }
+  .badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:11.5px; border:1px solid rgba(82,223,174,.4); background:rgba(34,197,94,.14); color:#77e7a9; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; }
+  .kpi { padding:10px 12px; border:1px solid rgba(255,255,255,.10); background:#141b23; border-radius:6px; }
+  .kpi small { display:block; color:#8fa4b3; font-size:11px; margin-bottom:4px; }
+  .card { border:1px solid rgba(255,255,255,.11); background:#141b23; border-radius:8px; overflow:hidden; }
+  .card h2 { margin:0; padding:10px 14px; font-size:13.5px; background:rgba(255,255,255,.035); border-bottom:1px solid rgba(255,255,255,.08); }
+  .chks { padding:10px 14px; display:flex; flex-direction:column; gap:6px; }
+  .chk { display:flex; flex-wrap:wrap; gap:8px; padding:7px 10px; border-radius:6px; border-left:3px solid #60a5fa; background:rgba(255,255,255,.03); font-size:12.5px; }
+  .chk.is-ok { border-left-color:#34d399; }
+  .chk.is-warn { border-left-color:#fbbf24; }
+  .chk.is-err { border-left-color:#f87171; }
+  .chk span { color:#9cb0bc; }
   table { width:100%; border-collapse:collapse; }
-  th, td { padding:7px 12px; text-align:left; border-bottom:1px solid rgba(255,255,255,.06); font-size:12.5px; }
-  th { color:#9cb0bc; font-weight:500; width:160px; }
-  code { font-family:Menlo,Monaco,Consolas,monospace; font-size:12px; color:#86d0ff; }
+  th, td { padding:7px 12px; text-align:left; border-bottom:1px solid rgba(255,255,255,.06); font-size:12px; }
+  th { color:#9cb0bc; font-weight:500; background:rgba(255,255,255,.02); }
+  code { font-family:Menlo,Monaco,Consolas,monospace; font-size:11.5px; color:#86d0ff; }
   .ok { color:#77e7a9; font-weight:600; }
+  .warn { color:#fbbf24; font-weight:600; }
   .err { color:#ff8d8d; font-weight:600; }
-  pre { margin:0; padding:12px 14px; overflow:auto; max-height:460px; font:11.5px/1.45 Menlo,Monaco,Consolas,monospace; color:#d2e0ea; background:#0b1015; }
+  pre { margin:0; padding:12px 14px; overflow:auto; max-height:480px; font:11.5px/1.45 Menlo,Monaco,Consolas,monospace; color:#d2e0ea; background:#090d12; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="head">
     <div>
-      <h1>fancyss 运行诊断看板</h1>
-      <div style="color:#9cb0bc;font-size:12px;margin-top:4px;">导出时间：${esc(new Date().toLocaleString())} ${sanitized ? '· 已自动脱敏敏感节点名、公网 IP 与 MAC' : '· 原始未脱敏报告'}</div>
+      <h1>fancyss 运行诊断看板 · ${esc(sys.model || '-')}</h1>
+      <div style="color:#9cb0bc;font-size:12px;margin-top:4px;">${esc(sys.pkgName || '-')} ${esc(sys.pkgVersion || '-')} · ${esc(sys.fwType || '-')} ${esc(sys.fwVer || '-')} · Kernel ${esc(sys.kernel || '-')} (${esc(sys.arch || '-')}) · 导出于 ${esc(new Date().toLocaleString())}</div>
     </div>
-    <span class="badge">${sanitized ? '已脱敏 · 可用于交流/反馈' : '完整原始报告'}</span>
+    <span class="badge">${sanitized ? '已脱敏 · 可直接用于反馈' : '未脱敏完整报告'}</span>
   </div>
-  <div class="card"><h2>系统与运行概览</h2><table>${ovRows || '<tr><td>暂无概览数据</td></tr>'}</table></div>
-  <div class="card"><h2>核心进程状态</h2><table><thead><tr><th>程序</th><th>状态</th><th>角色</th><th>PID</th><th>内存</th><th>运行时长</th></tr></thead><tbody>${procRows || '<tr><td colspan="6">暂无进程数据</td></tr>'}</tbody></table></div>
-  <div class="card"><h2>核心二进制版本</h2><table><thead><tr><th>程序</th><th>版本</th><th>说明</th></tr></thead><tbody>${binRows || '<tr><td colspan="3">暂无版本数据</td></tr>'}</tbody></table></div>
-  <div class="card"><h2>防火墙与完整文本快照</h2><pre>${esc(rawOut)}</pre></div>
+  <div class="grid">
+    <div class="kpi"><small>运行模式 / 核心</small><b>${esc(rt.modeName || '-')} · ${esc(rt.proxyCore || '-')}</b></div>
+    <div class="kpi"><small>主出口 / 虚拟节点</small><b>${esc(rt.nodeName || '-')} (${esc(rt.nodeType || '-')})</b></div>
+    <div class="kpi"><small>系统内存 / fancyss 占用</small><b>已用 ${esc(sys.mem?.usedPct ?? 0)}% · 插件 ${esc(formatDiagKb(lite?.processes?.totalRssKb))}</b></div>
+    <div class="kpi"><small>/jffs 剩余 · conntrack</small><b>${esc(formatDiagKb(sys.jffs?.availKb))} · ${esc(sys.conntrack?.count ?? 0)}/${esc(sys.conntrack?.max ?? 0)}</b></div>
+    <div class="kpi"><small>DNS 与透明代理</small><b>${esc(dns.planName || '-')}(${esc(dns.modeName || '-')}) · UDP ${nw.udpTproxy ? '开' : '关'} · IPv6 ${nw.ipv6Enabled ? '开' : '关'}</b></div>
+    <div class="kpi"><small>Xray 能力 / 高级分流</small><b>${esc(sh.xrayVersion || '-')} [${esc(sh.xrayCaps || '-')}] · 设备 ${esc(sh.deviceGroupCount ?? 0)}组 / 规则 ${esc(sh.ruleGroupCount ?? 0)}条</b></div>
+  </div>
+  <div class="card"><h2>自动体检结论</h2><div class="chks">${chkRows || '<div class="chk">暂无体检数据</div>'}</div></div>
+  <div class="card"><h2>核心进程与监听端口（合计内存 ${esc(formatDiagKb(lite?.processes?.totalRssKb))}）</h2><table><thead><tr><th>程序</th><th>状态</th><th>职责</th><th>PID</th><th>监听端口</th><th>内存 RSS</th><th>运行时长</th></tr></thead><tbody>${procRows || '<tr><td colspan="7">暂无进程数据</td></tr>'}</tbody></table></div>
+  ${probeRows ? `<div class="card"><h2>本地通道自检</h2><table><thead><tr><th>项目</th><th>端点</th><th>状态</th><th>耗时</th><th>说明</th></tr></thead><tbody>${probeRows}</tbody></table></div>` : ''}
+  ${ipsetRows ? `<div class="card"><h2>ipset 规则集合</h2><table><thead><tr><th>集合名</th><th>类型</th><th>协议族</th><th>条目数</th><th>内存</th><th>引用</th></tr></thead><tbody>${ipsetRows}</tbody></table></div>` : ''}
+  <div class="card"><h2>组件版本清单</h2><table><thead><tr><th>程序</th><th>版本</th><th>提交 / 能力</th><th>说明</th></tr></thead><tbody>${binRows || '<tr><td colspan="4">暂无版本数据</td></tr>'}</tbody></table></div>
+  ${netDump.length ? `<div class="card"><h2>策略路由与防火墙快照</h2><pre>${esc(netDump.join('\n'))}</pre></div>` : ''}
 </div>
 </body>
 </html>`;

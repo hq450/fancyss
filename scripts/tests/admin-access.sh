@@ -115,6 +115,14 @@ printf '%s' '{"ss_basic_interval":"9"}' >"$tmp/fields"
 reject fss_admin_fields_commit "$tmp" status-settings ''
 printf '%s' '{"ss_basic_enable":"1"}' >"$tmp/fields"
 reject fss_admin_fields_commit "$tmp" status-settings ''
+accept fss_admin_view_allowed lan-clients
+accept fss_admin_view_allowed lan-clients-refresh
+accept fss_admin_view_allowed process-lite
+accept fss_admin_view_allowed process-net
+accept fss_admin_view_allowed process-probe
+accept fss_admin_view_allowed log-vnode
+accept fss_admin_control_allowed runtime-vnode-log-mode 1
+accept fss_admin_control_allowed runtime-log-clear vnode
 accept fss_admin_view_allowed update-check
 accept fss_admin_view_allowed update-check-refresh
 accept fss_admin_control_allowed update-settings

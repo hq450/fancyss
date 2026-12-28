@@ -65,8 +65,16 @@ export const uiState = reactive({
   procStatus: {
     open: false,
     loading: false,
-    rawText: '',
     error: '',
+    lite: null,
+    net: null,
+    netLoading: false,
+    netError: '',
+    probe: null,
+    probeLoading: false,
+    probeError: '',
+    transport: '',
+    rawText: '',
   },
   helpModal: {
     open: false,
@@ -384,12 +392,55 @@ export function createFssUi() {
       uiState.downloadSource.onSaved = null;
     },
 
-    // Detailed Status Diagnostic Dashboard modal
+    // Detailed Status Diagnostic Dashboard modal (v2 structured two-stage)
     openProcStatus() {
       uiState.procStatus.open = true;
       uiState.procStatus.loading = true;
-      uiState.procStatus.rawText = '';
       uiState.procStatus.error = '';
+      uiState.procStatus.lite = null;
+      uiState.procStatus.net = null;
+      uiState.procStatus.netLoading = false;
+      uiState.procStatus.netError = '';
+      uiState.procStatus.probe = null;
+      uiState.procStatus.probeLoading = false;
+      uiState.procStatus.probeError = '';
+      uiState.procStatus.rawText = '';
+    },
+    setProcStatusLite(data, transport = '') {
+      uiState.procStatus.lite = data || null;
+      uiState.procStatus.transport = transport || uiState.procStatus.transport;
+      uiState.procStatus.loading = false;
+      uiState.procStatus.error = '';
+    },
+    setProcStatusError(err) {
+      uiState.procStatus.error = String(err || '');
+      uiState.procStatus.loading = false;
+    },
+    setProcStatusNetLoading(v) {
+      uiState.procStatus.netLoading = Boolean(v);
+      if (v) uiState.procStatus.netError = '';
+    },
+    setProcStatusNet(data) {
+      uiState.procStatus.net = data || null;
+      uiState.procStatus.netLoading = false;
+      uiState.procStatus.netError = '';
+    },
+    setProcStatusNetError(err) {
+      uiState.procStatus.netError = String(err || '');
+      uiState.procStatus.netLoading = false;
+    },
+    setProcStatusProbeLoading(v) {
+      uiState.procStatus.probeLoading = Boolean(v);
+      if (v) uiState.procStatus.probeError = '';
+    },
+    setProcStatusProbe(data) {
+      uiState.procStatus.probe = data || null;
+      uiState.procStatus.probeLoading = false;
+      uiState.procStatus.probeError = '';
+    },
+    setProcStatusProbeError(err) {
+      uiState.procStatus.probeError = String(err || '');
+      uiState.procStatus.probeLoading = false;
     },
     setProcStatusText(text, loading = false) {
       uiState.procStatus.rawText = String(text == null ? '' : text);
@@ -397,10 +448,6 @@ export function createFssUi() {
     },
     appendProcStatusText(chunk) {
       uiState.procStatus.rawText += String(chunk == null ? '' : chunk);
-    },
-    setProcStatusError(err) {
-      uiState.procStatus.error = String(err || '');
-      uiState.procStatus.loading = false;
     },
     closeProcStatus() {
       uiState.procStatus.open = false;

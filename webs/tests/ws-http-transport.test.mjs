@@ -22,7 +22,8 @@ assert(hostSrc.includes('singleLatencySocket.onend = () => {'), 'single webtest 
 assert(hostSrc.includes('ctl.onend = () => done(true);'), 'webtest cache WS reader must settle on empty FSS-END');
 assert(hostSrc.includes("w.fssAdminRead(`test-node ${node}`"), 'HTTP single latency fallback must use lightweight test-node view');
 assert(hostSrc.includes('if (!ws_probed_once && !is_ws_available()'), 'status refresh must not re-probe a failed WS on every DBus refresh');
-assert(hostSrc.includes('ws.onend = () => {'), 'proc status WS reader must settle cleanly on FSS-END');
+assert(hostSrc.includes("readDiagJsonView('process-lite')") && hostSrc.includes('w.fssShuntPage.readJsonView(viewName)') && hostSrc.includes('w.fssAdminRead(viewName'), 'proc status v2 must use WS-first readJsonView with HTTP fssAdminRead fallback');
+assert(viewsSh.includes('process-lite)') && viewsSh.includes('process-net)') && viewsSh.includes('process-probe)'), 'ss_admin_views.sh must expose structured process-lite/net/probe views');
 assert(!hostSrc.includes("push_data('ss_conf.sh', '8', is_ws_available() ? {} : '')"), 'restartDnsmasq must pass object fields in HTTP mode');
 assert(!hostSrc.includes("push_data('ss_conf.sh', '3', '')"), 'resetAllConfig must pass object fields in HTTP mode');
 assert(hostSrc.includes('if (!start_latency_ws(2)) {\n              batchLatencyPollSeq += 1;\n              get_latency_data(2, batchLatencyPollSeq);'), 'visibilitychange must resume HTTP batch latency polling when WS is unavailable');

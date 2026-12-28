@@ -560,9 +560,8 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="fss-btn fss-btn--sm"
-            :disabled="isEmptyNodeMode"
-            :title="isEmptyNodeMode ? '请先添加代理节点' : undefined"
-            @click="!isEmptyNodeMode && get_proc_status()"
+            title="打开运行状态诊断看板（查看组件进程、资源水位、防火墙规则与排障报告）"
+            @click="get_proc_status()"
           >
             <FssIcon name="cpu" :size="13" />
             详细状态
