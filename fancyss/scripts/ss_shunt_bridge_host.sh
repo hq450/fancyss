@@ -21,23 +21,10 @@ bridge_page_signature() (
 )
 
 bridge_collect_lan() {
-	local leases=/dev/null
-	[ -r /var/lib/misc/dnsmasq.leases ] && leases=/var/lib/misc/dnsmasq.leases
-	awk '
-		FNR==NR {
-			if (NF>=4 && $4!="*" && $4!="") {
-				host[tolower($2)]=$4
-				hostip[$3]=$4
-			}
-			next
-		}
-		FNR>1 && $3=="0x2" && $4!="00:00:00:00:00:00" && $6~/^br[0-9]+$/ {
-			mac=toupper($4)
-			name=(tolower($4) in host ? host[tolower($4)] : ($1 in hostip ? hostip[$1] : $1))
-			print $1 "\t" mac "\t" name
-		}
-	' "$leases" /proc/net/arp 2>/dev/null |
-		jq -Rsc 'split("\n") | map(select(length>0)|split("\t")|{ip:.[0],mac:.[1],name:(.[2]//.[0]),source:"lan"})' >lan || echo '[]' >lan
+	if [ -f /koolshare/scripts/ss_lan_clients.sh ]; then
+		/bin/sh /koolshare/scripts/ss_lan_clients.sh list >lan 2>/dev/null && [ -s lan ] && return 0
+	fi
+	echo '[]' >lan
 }
 
 bridge_collect_tailscale() {

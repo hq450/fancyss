@@ -363,7 +363,7 @@ fss_archive_migrate_legacy_failover() (
 						name: "故障转移",
 						strategy: "failover",
 						members: [($main | mref), ($bak | mref)],
-						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 30, timeout_ms: 2500, sampling: 2 },
 						fallback_mode: "first_member"
 					},
 					summary: ("已将旧版【备用节点】故障转移迁移为虚拟节点「故障转移」（自动容灾，2 节点）并设为主出口。")
@@ -377,7 +377,7 @@ fss_archive_migrate_legacy_failover() (
 						name: "故障转移",
 						strategy: "failover",
 						members: $mems,
-						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 30, timeout_ms: 2500, sampling: 2 },
 						fallback_mode: "first_member"
 					},
 					summary: ("已将旧版【下个节点】故障转移迁移为虚拟节点「故障转移」（自动容灾，" + (($mems | length) | tostring) + " 节点）并设为主出口。")
@@ -399,7 +399,7 @@ fss_archive_migrate_legacy_failover() (
 						name: ("故障转移（" + $reg.label + "）"),
 						strategy: "least_load",
 						members: $reg_mems,
-						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 3 },
+						probe: { url: "http://www.gstatic.com/generate_204", interval_sec: 60, timeout_ms: 3000, sampling: 6, max_rtt_ms: 1000, tolerance_pct: 1 },
 						fallback_mode: "first_member"
 					},
 					summary: ("检测到机场【" + $reg.label + "】主节点，已将旧版【延迟最低】故障转移迁移为虚拟节点「故障转移（" + $reg.label + "）」（综合优选，" + (($reg_mems | length) | tostring) + " 节点）并设为主出口。")

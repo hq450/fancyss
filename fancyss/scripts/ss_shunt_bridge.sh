@@ -755,6 +755,7 @@ bridge_group_live_op() {
 				bridge_error failed "立即复测失败，请确认 Xray 探活服务已启用。"; return
 			}
 		fi
+		[ -x /koolshare/scripts/ss_runtime_log.sh ] && /bin/sh /koolshare/scripts/ss_runtime_log.sh vnode-probe-event "$bal_csv" >/dev/null 2>&1 || :
 		jq -cn --arg id "$rid" --argjson obs "$obs" \
 			'{ok:true,status:"ok",method:"probeGroups",requestId:$id,observatory:$obs}'
 		return

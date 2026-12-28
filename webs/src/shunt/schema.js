@@ -260,15 +260,121 @@ export const GROUP_CONNECTIVITY_URL_OPTIONS = [
   { value: 'http://www.265.com/generate_204', label: '265 204 — www.265.com' },
 ];
 
+// Strategy-specific optimal Xray burstObservatory & leastLoad defaults derived
+// from Xray-core's Go implementation (strategy_leastload.go, healthping.go,
+// healthping_result.go, burstobserver.go, strategy_failover.go):
+// - least_load: sorts by nanosecond RTTDeviation first; sampling=6 smooths
+//   jitter (2x old 3) while keeping super-cycle bounded (60s*6=6min),
+//   maxRTT=1000ms filters slow routes, tolerance=1% ejects a dead active node
+//   on its VERY FIRST failed probe (~60s avg failover instead of 4+ min).
+// Per-strategy dual-track defaults:
+// - Fast track (主动让位): active exit high-frequency watch (enabled on least_load/least_ping/failover; disabled on round_robin/manual)
+// - Slow track (竞争取代): stratified staggered standby checks + hysteresis competition
+export const GROUP_FAST_INTERVAL_OPTIONS = Object.freeze([
+  { value: 1, label: '2s – 3s（极快）' },
+  { value: 2, label: '4s – 7s（较快 · 默认）' },
+  { value: 3, label: '8s – 15s（均衡）' },
+  { value: 4, label: '16s – 31s（较慢）' },
+  { value: 5, label: '32s – 63s（极慢）' },
+]);
+
+export const GROUP_FAST_STRATEGIES = Object.freeze(['least_load', 'least_ping', 'failover']);
+export const GROUP_COMPETE_STRATEGIES = Object.freeze(['least_load', 'least_ping']);
+
+const BASE_FAST_DEFAULTS = Object.freeze({
+  fast_interval_level: 2,
+  fast_c1_enabled: true,
+  fast_c1_count: 3,
+  fast_c2_enabled: false,
+  fast_c2_window: 15,
+  fast_c2_limit: 4,
+  fast_c3_enabled: false,
+  fast_c3_window: 10,
+  fast_c3_rtt_ms: 500,
+});
+
+export const STRATEGY_PROBE_DEFAULTS = Object.freeze({
+  least_load: Object.freeze({
+    interval_sec: 60,
+    timeout_ms: 3000,
+    sampling: 6,
+    max_rtt_ms: 1000,
+    tolerance_pct: 1,
+    compete_enabled: true,
+    switch_tolerance_ms: 30,
+    switch_cooldown_sec: 180,
+    failback_enabled: true,
+    fast_enabled: true,
+    ...BASE_FAST_DEFAULTS,
+  }),
+  failover: Object.freeze({
+    interval_sec: 45,
+    timeout_ms: 2500,
+    sampling: 2,
+    max_rtt_ms: 1000,
+    tolerance_pct: 1,
+    compete_enabled: true,
+    switch_tolerance_ms: 0,
+    switch_cooldown_sec: 0,
+    failback_enabled: true,
+    fast_enabled: true,
+    ...BASE_FAST_DEFAULTS,
+  }),
+  least_ping: Object.freeze({
+    interval_sec: 60,
+    timeout_ms: 3000,
+    sampling: 3,
+    max_rtt_ms: 1000,
+    tolerance_pct: 1,
+    compete_enabled: true,
+    switch_tolerance_ms: 20,
+    switch_cooldown_sec: 60,
+    failback_enabled: true,
+    fast_enabled: true,
+    ...BASE_FAST_DEFAULTS,
+  }),
+  round_robin: Object.freeze({
+    interval_sec: 45,
+    timeout_ms: 3000,
+    sampling: 2,
+    max_rtt_ms: 1000,
+    tolerance_pct: 1,
+    compete_enabled: false,
+    switch_tolerance_ms: 0,
+    switch_cooldown_sec: 0,
+    failback_enabled: false,
+    fast_enabled: false,
+    ...BASE_FAST_DEFAULTS,
+  }),
+  manual: Object.freeze({
+    interval_sec: 180,
+    timeout_ms: 3000,
+    sampling: 2,
+    max_rtt_ms: 1000,
+    tolerance_pct: 1,
+    compete_enabled: false,
+    switch_tolerance_ms: 0,
+    switch_cooldown_sec: 0,
+    failback_enabled: false,
+    fast_enabled: false,
+    ...BASE_FAST_DEFAULTS,
+  }),
+});
+
 export const DEFAULT_GROUP_PROBE = {
   url: 'http://www.gstatic.com/generate_204',
   connectivity: '',
-  interval_sec: 60,
-  timeout_ms: 3000,
-  sampling: 3,
-  max_rtt_ms: 3000,
-  tolerance_pct: 25,
+  ...STRATEGY_PROBE_DEFAULTS.least_load,
 };
+
+export function getStrategyProbeDefaults(strategy) {
+  const s = STRATEGY_PROBE_DEFAULTS[strategy] || STRATEGY_PROBE_DEFAULTS.least_load;
+  return {
+    url: DEFAULT_GROUP_PROBE.url,
+    connectivity: DEFAULT_GROUP_PROBE.connectivity,
+    ...s,
+  };
+}
 
 export function getGroupStrategyInfo(strategy) {
   return GROUP_STRATEGIES.find((s) => s.value === strategy) || GROUP_STRATEGIES[0];
@@ -360,6 +466,7 @@ export function isNodeEligibleForGroup(node, capabilities = null) {
 
 export function createNodeGroup(overrides = {}) {
   const strategy = GROUP_STRATEGIES.some((s) => s.value === overrides.strategy) ? overrides.strategy : 'least_load';
+  const stratProbe = getStrategyProbeDefaults(strategy);
   const rawProbe = overrides.probe || {};
   const fallback_mode = GROUP_FALLBACK_MODES.some((f) => f.value === overrides.fallback_mode) ? overrides.fallback_mode : 'first_member';
   const normMember = (m) => ({
@@ -369,18 +476,35 @@ export function createNodeGroup(overrides = {}) {
   });
   const rawMaxRtt = rawProbe.max_rtt_ms;
   const maxRttNum = rawMaxRtt === undefined || rawMaxRtt === null || rawMaxRtt === ''
-    ? DEFAULT_GROUP_PROBE.max_rtt_ms
+    ? stratProbe.max_rtt_ms
     : Number(rawMaxRtt);
   const max_rtt_ms = Number.isFinite(maxRttNum)
     ? (maxRttNum <= 0 ? 0 : Math.max(100, Math.min(15000, Math.round(maxRttNum))))
-    : DEFAULT_GROUP_PROBE.max_rtt_ms;
+    : stratProbe.max_rtt_ms;
   const rawTol = rawProbe.tolerance_pct;
   const tolNum = rawTol === undefined || rawTol === null || rawTol === ''
-    ? DEFAULT_GROUP_PROBE.tolerance_pct
+    ? stratProbe.tolerance_pct
     : Number(rawTol);
   const tolerance_pct = Number.isFinite(tolNum)
     ? Math.max(0, Math.min(100, Math.round(tolNum)))
-    : DEFAULT_GROUP_PROBE.tolerance_pct;
+    : stratProbe.tolerance_pct;
+  const clampInt = (raw, fallback, minV, maxV) => {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(minV, Math.min(maxV, Math.round(n)));
+  };
+  const readBool = (raw, fallback) => (typeof raw === 'boolean' ? raw : fallback);
+  const supportsFast = GROUP_FAST_STRATEGIES.includes(strategy);
+  const fast_enabled = supportsFast ? readBool(rawProbe.fast_enabled, stratProbe.fast_enabled) : false;
+  const fast_c2_window = clampInt(rawProbe.fast_c2_window, stratProbe.fast_c2_window, 5, 20);
+  const fast_c2_limit = clampInt(rawProbe.fast_c2_limit, stratProbe.fast_c2_limit, 1, Math.max(1, fast_c2_window - 1));
+  let fast_c1_enabled = readBool(rawProbe.fast_c1_enabled, stratProbe.fast_c1_enabled);
+  const fast_c2_enabled = readBool(rawProbe.fast_c2_enabled, stratProbe.fast_c2_enabled);
+  const fast_c3_enabled = readBool(rawProbe.fast_c3_enabled, stratProbe.fast_c3_enabled);
+  if (fast_enabled && !fast_c1_enabled && !fast_c2_enabled && !fast_c3_enabled) {
+    fast_c1_enabled = true;
+  }
   return {
     id: overrides.id ?? uid('grp'),
     name: String(overrides.name || '').trim(),
@@ -388,13 +512,27 @@ export function createNodeGroup(overrides = {}) {
     members: Array.isArray(overrides.members) ? overrides.members.map(normMember) : [],
     selected_member: overrides.selected_member && typeof overrides.selected_member === 'object' ? normMember(overrides.selected_member) : null,
     probe: {
-      url: String(rawProbe.url || DEFAULT_GROUP_PROBE.url).trim() || DEFAULT_GROUP_PROBE.url,
+      url: String(rawProbe.url || stratProbe.url).trim() || stratProbe.url,
       connectivity: String(rawProbe.connectivity || '').trim(),
-      interval_sec: Math.max(15, Math.min(600, Number(rawProbe.interval_sec || DEFAULT_GROUP_PROBE.interval_sec) || DEFAULT_GROUP_PROBE.interval_sec)),
-      timeout_ms: Math.max(500, Math.min(15000, Number(rawProbe.timeout_ms || DEFAULT_GROUP_PROBE.timeout_ms) || DEFAULT_GROUP_PROBE.timeout_ms)),
-      sampling: Math.max(1, Math.min(10, Number(rawProbe.sampling || DEFAULT_GROUP_PROBE.sampling) || DEFAULT_GROUP_PROBE.sampling)),
+      interval_sec: Math.max(15, Math.min(600, Number(rawProbe.interval_sec || stratProbe.interval_sec) || stratProbe.interval_sec)),
+      timeout_ms: Math.max(500, Math.min(15000, Number(rawProbe.timeout_ms || stratProbe.timeout_ms) || stratProbe.timeout_ms)),
+      sampling: Math.max(1, Math.min(10, Number(rawProbe.sampling || stratProbe.sampling) || stratProbe.sampling)),
       max_rtt_ms,
       tolerance_pct,
+      compete_enabled: readBool(rawProbe.compete_enabled, stratProbe.compete_enabled),
+      switch_tolerance_ms: clampInt(rawProbe.switch_tolerance_ms, stratProbe.switch_tolerance_ms, 0, 500),
+      switch_cooldown_sec: clampInt(rawProbe.switch_cooldown_sec, stratProbe.switch_cooldown_sec, 0, 3600),
+      failback_enabled: readBool(rawProbe.failback_enabled, stratProbe.failback_enabled),
+      fast_enabled,
+      fast_interval_level: clampInt(rawProbe.fast_interval_level, stratProbe.fast_interval_level, 1, 5),
+      fast_c1_enabled,
+      fast_c1_count: clampInt(rawProbe.fast_c1_count, stratProbe.fast_c1_count, 2, 5),
+      fast_c2_enabled,
+      fast_c2_window,
+      fast_c2_limit,
+      fast_c3_enabled,
+      fast_c3_window: clampInt(rawProbe.fast_c3_window, stratProbe.fast_c3_window, 3, 20),
+      fast_c3_rtt_ms: clampInt(rawProbe.fast_c3_rtt_ms, stratProbe.fast_c3_rtt_ms, 100, 5000),
     },
     fallback_mode,
     fallback_target: fallback_mode === 'node' && overrides.fallback_target ? normalizeTarget(overrides.fallback_target) : null,
@@ -1438,14 +1576,34 @@ function profileValidator() {
     }
     if (own(g, 'probe') && g.probe !== null) {
       const pp = path + '.probe';
-      if (fields(g.probe, pp, ctx, [], ['url', 'connectivity', 'interval_sec', 'timeout_ms', 'sampling', 'max_rtt_ms', 'tolerance_pct'])) {
+      if (fields(g.probe, pp, ctx, [], [
+        'url', 'connectivity', 'interval_sec', 'timeout_ms', 'sampling', 'max_rtt_ms', 'tolerance_pct',
+        'compete_enabled', 'switch_tolerance_ms', 'switch_cooldown_sec', 'failback_enabled',
+        'fast_enabled', 'fast_interval_level', 'fast_c1_enabled', 'fast_c1_count',
+        'fast_c2_enabled', 'fast_c2_window', 'fast_c2_limit',
+        'fast_c3_enabled', 'fast_c3_window', 'fast_c3_rtt_ms',
+      ])) {
         check(g.probe, pp, ctx, 'url', isText);
         check(g.probe, pp, ctx, 'connectivity', v => isText(v) && (v === '' || /^https?:\/\//.test(v)), 'invalid_url', '断网预检 URL 须为空或以 http:// / https:// 开头');
         check(g.probe, pp, ctx, 'interval_sec', v => Number.isSafeInteger(v) && v >= 15 && v <= 600, 'invalid_range', '探测间隔须在 15–600 秒之间');
         check(g.probe, pp, ctx, 'timeout_ms', v => Number.isSafeInteger(v) && v >= 500 && v <= 15000, 'invalid_range', '探测超时须在 500–15000 毫秒之间');
         check(g.probe, pp, ctx, 'sampling', v => Number.isSafeInteger(v) && v >= 1 && v <= 10, 'invalid_range', '采样窗口须在 1–10 之间');
-        check(g.probe, pp, ctx, 'max_rtt_ms', v => Number.isSafeInteger(v) && (v === 0 || (v >= 100 && v <= 15000)), 'invalid_range', '最大延迟门槛须为 0（不限制）或 100–15000 毫秒');
-        check(g.probe, pp, ctx, 'tolerance_pct', v => Number.isSafeInteger(v) && v >= 0 && v <= 100, 'invalid_range', '最大失败容忍度须在 0–100% 之间');
+        check(g.probe, pp, ctx, 'max_rtt_ms', v => Number.isSafeInteger(v) && (v === 0 || (v >= 100 && v <= 15000)), 'invalid_range', '最大延迟须为 0（不限制）或 100–15000 毫秒');
+        check(g.probe, pp, ctx, 'tolerance_pct', v => Number.isSafeInteger(v) && v >= 0 && v <= 100, 'invalid_range', '最大失败率须在 0–100% 之间');
+        check(g.probe, pp, ctx, 'compete_enabled', boolean);
+        check(g.probe, pp, ctx, 'switch_tolerance_ms', v => Number.isSafeInteger(v) && v >= 0 && v <= 500, 'invalid_range', '切换容差须在 0–500 毫秒之间');
+        check(g.probe, pp, ctx, 'switch_cooldown_sec', v => Number.isSafeInteger(v) && v >= 0 && v <= 3600, 'invalid_range', '切换冷却须在 0–3600 秒之间');
+        check(g.probe, pp, ctx, 'failback_enabled', boolean);
+        check(g.probe, pp, ctx, 'fast_enabled', boolean);
+        check(g.probe, pp, ctx, 'fast_interval_level', v => Number.isSafeInteger(v) && v >= 1 && v <= 5, 'invalid_range', '主出口探活档位须为 1–5');
+        check(g.probe, pp, ctx, 'fast_c1_enabled', boolean);
+        check(g.probe, pp, ctx, 'fast_c1_count', v => Number.isSafeInteger(v) && v >= 2 && v <= 5, 'invalid_range', '连续故障次数须在 2–5 之间');
+        check(g.probe, pp, ctx, 'fast_c2_enabled', boolean);
+        check(g.probe, pp, ctx, 'fast_c2_window', v => Number.isSafeInteger(v) && v >= 5 && v <= 20, 'invalid_range', '故障率统计窗口须在 5–20 之间');
+        check(g.probe, pp, ctx, 'fast_c2_limit', v => Number.isSafeInteger(v) && v >= 1 && v <= 19, 'invalid_range', '窗口故障阈值须在 1–19 之间');
+        check(g.probe, pp, ctx, 'fast_c3_enabled', boolean);
+        check(g.probe, pp, ctx, 'fast_c3_window', v => Number.isSafeInteger(v) && v >= 3 && v <= 20, 'invalid_range', '高延迟统计窗口须在 3–20 之间');
+        check(g.probe, pp, ctx, 'fast_c3_rtt_ms', v => Number.isSafeInteger(v) && v >= 100 && v <= 5000, 'invalid_range', '平均延迟让位阈值须在 100–5000 毫秒之间');
       }
     }
     choice(g, path, ctx, 'fallback_mode', GROUP_FALLBACK_MODES.map(f => f.value));
@@ -2005,7 +2163,7 @@ export function resolveMainTargetInfo(mainTarget, nodes = [], currentNode = null
       groupId: mainTarget.group_id,
       label,
       strategyLabel: strat,
-      optionLabel: `⚡ ${label} [${strat}]`,
+      optionLabel: `${label} [${strat}]`,
       problem: validResolution(resolved) ? '' : (resolved.reason || '虚拟节点不可用'),
       resolved,
     };
@@ -2235,12 +2393,18 @@ export function buildGroupedNodeOptions(nodes = [], nodeSections = []) {
       const cat = byId.get(nid);
       bucket.push(
         cat
-          ? { ...cat, latency: cat.latency || hn.latency || '' }
+          ? {
+              ...cat,
+              typeLabel: cat.typeLabel || hn.typeLabel || cat.typeName || '',
+              typeName: cat.typeName || hn.typeLabel || '',
+              latency: cat.latency || hn.latency || '',
+            }
           : {
               id: nid,
               identity: String(hn.identity || ''),
               name: String(hn.name || `节点 #${nid}`),
               type: Number(hn.type),
+              typeLabel: String(hn.typeLabel || ''),
               typeName: String(hn.typeLabel || ''),
               group: isSub ? String(sec.label || '') : '',
               ss_obfs: String(hn.ss_obfs || ''),
@@ -2278,6 +2442,42 @@ export function buildGroupedNodeOptions(nodes = [], nodeSections = []) {
   }
   out.push(...subGroups);
   return out;
+}
+
+const NODE_TYPE_SHORT_LABELS = {
+  0: 'SS',
+  1: 'SSR',
+  3: 'VMess',
+  4: 'VLESS',
+  5: 'Trojan',
+  6: 'Naïve',
+  7: 'TUIC',
+  8: 'Hysteria2',
+  9: 'AnyTLS',
+  10: '链式代理',
+  11: 'SOCKS5',
+};
+
+export function formatPhysicalNodeOptionLabel(node, displayIdx = '', suffix = '') {
+  if (!node) return '';
+  const idx = displayIdx !== '' && displayIdx !== null && displayIdx !== undefined ? String(displayIdx) : '';
+  const idxPart = idx ? `${idx}. ` : '';
+  const proto = String(node.typeLabel || node.typeName || NODE_TYPE_SHORT_LABELS[Number(node.type)] || '节点').trim() || '节点';
+  const name = String(node.name || `节点 #${node.id || ''}`).trim();
+  const lat = node.latency && /^\d+$/.test(String(node.latency)) ? ` · ${node.latency}ms` : '';
+  const tail = suffix ? ` · ${suffix}` : '';
+  return `${idxPart}【${proto}】${name}${lat}${tail}`;
+}
+
+export function formatVirtualNodeOptionLabel(group, vSeq = 0, memberCount = null) {
+  if (!group) return '';
+  const seqNum = Number(vSeq) || 0;
+  const seqPart = seqNum > 0 ? `V${seqNum}. ` : '';
+  const strat = getGroupStrategyInfo(group.strategy).label;
+  const cnt = memberCount !== null && memberCount !== undefined
+    ? Number(memberCount) || 0
+    : (Array.isArray(group.members) ? group.members.length : 0);
+  return `${seqPart}【虚拟节点】${group.name || group.id || '虚拟节点'} · ${strat} (${cnt}节点)`;
 }
 
 // ==================== Formatters & Descriptions ====================
@@ -3140,12 +3340,33 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
     }
     if (ag.group.fallback_mode === 'node' && ag.group.fallback_target) register(ag.group.fallback_target);
   }
-  const balancersSig = JSON.stringify(activeGroups.filter(ag => ag.usesBalancer).map(ag => [
-    ag.balancerTag, ag.group.strategy, ag.tags.map(t => '=' + t), ag.group.fallback_mode || 'first_member',
-    ag.group.fallback_mode === 'node' ? targetToKey(ag.group.fallback_target) : '',
-    ag.group.strategy === 'least_load' ? (ag.group.probe?.max_rtt_ms ?? DEFAULT_GROUP_PROBE.max_rtt_ms) : 0,
-    ag.group.strategy === 'least_load' ? (ag.group.probe?.tolerance_pct ?? DEFAULT_GROUP_PROBE.tolerance_pct) : 0,
-  ]));
+  const balancersSig = JSON.stringify(activeGroups.filter(ag => ag.usesBalancer).map(ag => {
+    const p = ag.group.probe || {};
+    const st = ag.group.strategy;
+    const isLL = st === 'least_load';
+    const isComp = isLL || st === 'least_ping';
+    const isFast = GROUP_FAST_STRATEGIES.includes(st) && p.fast_enabled !== false;
+    return [
+      ag.balancerTag, st, ag.tags.map(t => '=' + t), ag.group.fallback_mode || 'first_member',
+      ag.group.fallback_mode === 'node' ? targetToKey(ag.group.fallback_target) : '',
+      isLL ? (p.max_rtt_ms ?? DEFAULT_GROUP_PROBE.max_rtt_ms) : 0,
+      isLL ? (p.tolerance_pct ?? DEFAULT_GROUP_PROBE.tolerance_pct) : 0,
+      isComp ? (p.compete_enabled !== false) : false,
+      isComp ? (p.switch_tolerance_ms ?? (st === 'least_ping' ? 20 : 30)) : 0,
+      isComp ? (p.switch_cooldown_sec ?? (st === 'least_ping' ? 60 : 180)) : 0,
+      st === 'failover' ? (p.failback_enabled !== false) : false,
+      isFast,
+      isFast ? (p.fast_interval_level ?? 2) : 0,
+      isFast ? (p.fast_c1_enabled !== false) : false,
+      isFast && p.fast_c1_enabled !== false ? (p.fast_c1_count ?? 3) : 0,
+      isFast ? Boolean(p.fast_c2_enabled) : false,
+      isFast && p.fast_c2_enabled ? (p.fast_c2_window ?? 15) : 0,
+      isFast && p.fast_c2_enabled ? (p.fast_c2_limit ?? 4) : 0,
+      isFast ? Boolean(p.fast_c3_enabled) : false,
+      isFast && p.fast_c3_enabled ? (p.fast_c3_window ?? 10) : 0,
+      isFast && p.fast_c3_enabled ? (p.fast_c3_rtt_ms ?? 500) : 0,
+    ];
+  }));
   const manualOverridesSig = JSON.stringify(activeGroups.filter(ag => ag.usesBalancer && ag.group.strategy === 'manual').map(ag => [
     ag.balancerTag, ag.ev.selectedMember?.tag || '',
   ]));
@@ -3925,7 +4146,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
     if (resolved.kind === 'block') return 'Xray屏蔽 (reject)';
     if (resolved.kind === 'group') {
       const strat = getGroupStrategyInfo(resolved.strategy).shortLabel;
-      const prefix = target?.kind === 'main' ? '主节点 · ⚡ ' : '虚拟节点 · ⚡ ';
+      const prefix = target?.kind === 'main' ? '主节点 · ' : '虚拟节点 · ';
       return `${prefix}${resolved.label}（${strat} · ${resolved.memberCount} 节点）`;
     }
     return resolved.kind === 'main' ? '主节点 · ' + resolved.label : resolved.label;
@@ -4049,7 +4270,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
     certainty = 'conditional';
     if (profiles.main_target?.kind === 'group') {
       const grp = nodeGroups.find((g) => g.id === profiles.main_target.group_id);
-      return finish('若通过入口筛选，走主节点 · ⚡ ' + (grp?.name || profiles.main_target.label_snapshot || '虚拟节点'));
+      return finish('若通过入口筛选，走主节点 · ' + (grp?.name || profiles.main_target.label_snapshot || '虚拟节点'));
     }
     return finish('若通过入口筛选，走' + ((nodes === undefined ? currentNode : catalogById(nodes, String(currentNode?.id)))?.name || '主节点'));
   }

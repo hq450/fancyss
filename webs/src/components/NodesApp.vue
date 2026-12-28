@@ -3,6 +3,7 @@ import { ref, computed, watch, nextTick, provide, onMounted, onBeforeUnmount } f
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import GroupEditorModal from './GroupEditorModal.vue';
+import VNodeLogModal from './VNodeLogModal.vue';
 import { shellState } from '../runtime/host.js';
 import { vReorder } from '../shunt/reorder.js';
 import {
@@ -69,6 +70,7 @@ const {
 
 provide('fssSkin', skin);
 provide('fssOpenHint', openHintModal);
+provide('fssDisplayIndexMap', store.nodeDisplayIndexMap);
 
 const COLLAPSE_STORAGE_KEY = 'fss_nodes_collapsed_sections_v1';
 
@@ -134,6 +136,11 @@ const quickAddSelectedIds = ref([]);
 const pendingMainGroupId = ref(null);
 const applyingMainExit = ref(false);
 const groupModal = ref({ open: false, group: null });
+const vnodeLogModal = ref({ open: false, group: null });
+
+function openVNodeLog(group = null) {
+  vnodeLogModal.value = { open: true, group: group || null };
+}
 const clashModal = ref({ open: false, raw: '', parsed: null, selected: new Set(), error: '' });
 const clashModalRef = ref(null);
 const recentlyRefreshed = ref(false);
@@ -1118,17 +1125,6 @@ async function removeMemberFromVNode(item, member) {
     return;
   }
   notifyInfo(`已将「${label}」移出虚拟节点「${item.group.name}」（原节点保留在节点列表中）`);
-}
-
-async function moveVNodeMember(item, nodeId, delta) {
-  if (saving.value || isReadOnlyBlocked.value) return;
-  const arr = item.group.members || [];
-  const idx = arr.findIndex((m) => String(m.node_id) === String(nodeId));
-  const target = idx + delta;
-  if (idx < 0 || target < 0 || target >= arr.length) return;
-  const [moved] = arr.splice(idx, 1);
-  arr.splice(target, 0, moved);
-  await commitProfilesImmediate();
 }
 
 function onVNodeMemberTileClick(item, member) {
@@ -2364,6 +2360,16 @@ const finishTimeText = computed(() => {
                 <FssIcon name="speed" size="xs" />
                 <span>{{ probing ? '复测中...' : '立即复测' }}</span>
               </button>
+              <button
+                v-if="nodeGroups.length"
+                type="button"
+                class="fss-btn fss-btn--xs"
+                title="查看虚拟节点主出口切换与调度日志"
+                @click="openVNodeLog(null)"
+              >
+                <FssIcon name="terminal" size="xs" />
+                <span>调度日志</span>
+              </button>
               <!-- 导入 Clash 策略组功能暂隐，列入 future todo，待未来 fancyss 专属订阅与订阅转换器一并规划开放 -->
             </div>
           </div>
@@ -2386,7 +2392,6 @@ const finishTimeText = computed(() => {
               <div class="fss-nc-top">
                 <div class="fss-nc-idrow">
                   <span class="fss-nc-dot" />
-                  <span class="fss-nc-seq fss-vseq fss-mono">V{{ item.vSeq }}</span>
                   <span
                     class="fss-nc-name"
                     :title="`虚拟节点 · ${item.group.name}\n策略：${item.strategy.label}\n有效成员：${item.evalRes.validMembers.length} 个${item.activeMember ? '\n当前出站：' + item.activeMember.label : ''}`"
@@ -2524,28 +2529,27 @@ const finishTimeText = computed(() => {
           <div v-if="!collapsedSections['__vnodes__'] && expandedVNodeItem" class="fss-vnode-drawer">
             <div class="fss-vd-head">
               <div class="fss-vd-title">
-                <strong>{{ expandedVNodeItem.group.name }}</strong>
-                <span class="fss-vnode-pill" :class="`is-st-${expandedVNodeItem.group.strategy}`">{{ expandedVNodeItem.strategy.label }}</span>
-                <HintLabel
-                  text=""
-                  :hint-key="`vnode_strategy_${expandedVNodeItem.group.strategy}`"
-                  :title="`查看「${expandedVNodeItem.strategy.label}」策略详细说明`"
-                />
-                <span v-if="expandedVNodeItem.activeMember" class="fss-badge fss-badge--direct">
-                  {{ expandedVNodeItem.isManual ? '固定出口' : (expandedVNodeItem.overrideTag ? '手动锁定' : '当前出口') }}：{{ expandedVNodeItem.activeMember.label }}
-                </span>
+                <strong class="fss-vd-name" :title="expandedVNodeItem.group.name">{{ expandedVNodeItem.group.name }}</strong>
+                <button
+                  type="button"
+                  class="fss-vnode-pill fss-vd-strat-btn"
+                  :class="`is-st-${expandedVNodeItem.group.strategy}`"
+                  :title="`点击查看「${expandedVNodeItem.strategy.label}」策略详细说明`"
+                  @click="openHintModal(`vnode_strategy_${expandedVNodeItem.group.strategy}`)"
+                >{{ expandedVNodeItem.strategy.label }}</button>
+              </div>
+              <div class="fss-vd-ops">
                 <button
                   v-if="!expandedVNodeItem.isManual && expandedVNodeItem.overrideTag"
                   type="button"
                   class="fss-btn fss-btn--xs"
+                  title="解除手动锁定，恢复自动调度"
                   :disabled="overridingGroupId === expandedVNodeItem.group.id"
                   @click="overrideGroup(expandedVNodeItem.group.id, '')"
                 >
                   <FssIcon name="unlock" size="xs" />
-                  <span>恢复自动调度</span>
+                  <span>解除锁定</span>
                 </button>
-              </div>
-              <div class="fss-vd-ops">
                 <button
                   v-if="expandedVNodeItem.activeInRuntime && expandedVNodeItem.evalRes.validMembers.length > 1"
                   type="button"
@@ -2555,6 +2559,15 @@ const finishTimeText = computed(() => {
                 >
                   <FssIcon name="speed" size="xs" />
                   <span>{{ probing ? '复测中...' : '立即复测' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="fss-btn fss-btn--xs"
+                  title="查看本虚拟节点主出口切换与调度日志"
+                  @click="openVNodeLog(expandedVNodeItem.group)"
+                >
+                  <FssIcon name="terminal" size="xs" />
+                  <span>调度日志</span>
                 </button>
                 <button
                   type="button"
@@ -2691,8 +2704,6 @@ const finishTimeText = computed(() => {
                     :aria-label="m.isOverride ? '解锁成员' : '锁定成员'"
                     @click="overrideGroup(expandedVNodeItem.group.id, m.isOverride ? '' : m.tag)"
                   ><FssIcon :name="m.isOverride ? 'unlock' : 'lock'" size="xs" /></button>
-                  <button type="button" class="fss-vd-vm-op" :disabled="mi === 0 || saving" title="上移" aria-label="上移成员" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, -1)">↑</button>
-                  <button type="button" class="fss-vd-vm-op" :disabled="mi === expandedVNodeItem.memberRows.length - 1 || saving" title="下移" aria-label="下移成员" @click="moveVNodeMember(expandedVNodeItem, m.nodeId, 1)">↓</button>
                   <button
                     type="button"
                     class="fss-vd-vm-op is-del"
@@ -2795,7 +2806,6 @@ const finishTimeText = computed(() => {
                     @click.stop="toggleBatchNode(n.id)"
                   />
                   <span class="fss-nc-dot" />
-                  <span class="fss-nc-seq fss-mono" :title="`序号 ${displayIdx(n.id)} (内部 ID #${n.id})`">{{ displayIdx(n.id) }}</span>
                   <span
                     class="fss-nc-name"
                     :title="`${sec.label} · 序号 ${displayIdx(n.id)}\n${n.name}${n.chainSummary ? '\n' + n.chainSummary : (n.server ? '\n' + n.server + (n.port ? ':' + n.port : '') : '')}${n.cfgErr ? '\n⚠ ' + n.cfgErr.tip : ''}${canDragReorder && sec.visibleNodes.length >= 2 ? '\n提示：按住卡片直接拖动可调整顺序' : ''}`"
@@ -3026,6 +3036,16 @@ const finishTimeText = computed(() => {
       :saving="saving"
       @close="groupModal.open = false"
       @save="handleSaveGroup"
+    />
+
+    <VNodeLogModal
+      :open="vnodeLogModal.open"
+      :bridge="bridge"
+      :group="vnodeLogModal.group"
+      :groups="nodeGroups"
+      :nodes="displayNodes"
+      :nodes-host="nodesHostSnapshot"
+      @close="vnodeLogModal.open = false"
     />
 
     <!-- Clash proxy-groups Import Modal -->
@@ -3396,7 +3416,6 @@ const finishTimeText = computed(() => {
 .fss-nc-idrow { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
 .fss-nc-chk { margin: 0; cursor: pointer; flex: none; }
 .fss-nc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--fss-text-3); opacity: 0.55; }
-.fss-nc-seq { font-size: 10.5px; color: var(--fss-text-3); flex: none; min-width: 14px; }
 .fss-vseq { color: var(--fss-text-3); font-weight: 500; }
 .fss-nc-card.is-running .fss-nc-dot, .fss-nt-row.is-running .fss-nc-dot { background: var(--fss-direct); opacity: 1; }
 .fss-nc-card.is-selected .fss-nc-dot, .fss-nt-row.is-selected .fss-nc-dot { background: var(--fss-brand); opacity: 1; }
@@ -3505,10 +3524,30 @@ const finishTimeText = computed(() => {
   border-bottom-right-radius: var(--fss-radius);
 }
 .fss-vd-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: nowrap;
 }
-.fss-vd-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
-.fss-vd-ops { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.fss-vd-title {
+  display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; flex-wrap: nowrap;
+  min-width: 0; overflow: hidden; font-size: 12.5px;
+}
+.fss-vd-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fss-vd-strat-btn {
+  flex: 0 0 auto; cursor: pointer; font-family: inherit; white-space: nowrap;
+  transition: filter 0.14s ease;
+}
+.fss-vd-strat-btn:hover { filter: brightness(1.14); }
+.fss-vd-ops {
+  display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; flex-wrap: nowrap;
+}
+.fss-vd-ops .fss-btn--xs {
+  padding: 0 6px; gap: 3px; white-space: nowrap;
+}
+@container fss-root (max-width: 620px) {
+  .fss-vd-head { flex-wrap: wrap; }
+  .fss-vd-ops { flex-wrap: wrap; }
+}
 .fss-vd-usages { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; }
 .fss-vd-ulabel { color: var(--fss-text-3); }
 

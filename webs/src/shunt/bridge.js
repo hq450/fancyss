@@ -105,13 +105,13 @@ export function createMockBridge(options = {}) {
   const presets = snapshot(REAL_PRESET_CATALOG);
 
   const lanDevices = [
-    { name: 'sadogsione17pro', ip: '192.168.3.131', mac: 'A4:C3:F0:77:11:22', online: true, source: 'lan' },
-    { name: '客厅 Apple TV', ip: '192.168.3.22', mac: 'A4:83:E7:11:22:33', online: true, source: 'lan' },
-    { name: '书房主力 PC', ip: '192.168.3.10', mac: 'D8:BB:C1:44:55:66', online: true, source: 'lan' },
-    { name: '群晖 NAS', ip: '192.168.3.88', mac: '00:11:32:77:88:99', online: true, source: 'lan' },
-    { name: 'Nintendo Switch', ip: '192.168.3.55', mac: '98:B6:E9:AA:BB:CC', online: true, source: 'lan' },
-    { name: '小米扫地机器人', ip: '192.168.3.120', mac: '64:90:C1:DD:EE:FF', online: true, source: 'lan' },
-    { name: '卧室 MacBook Pro', ip: '192.168.3.36', mac: 'BC:D0:74:33:44:55', online: true, source: 'lan' },
+    { name: 'sadogsione17pro', customName: '', hostname: 'sadogsione17pro', ip: '192.168.3.131', mac: 'A4:C3:F0:77:11:22', online: true, isStatic: false, source: 'lan' },
+    { name: '客厅 Apple TV', customName: '客厅 Apple TV', hostname: 'Apple-TV', ip: '192.168.3.22', mac: 'A4:83:E7:11:22:33', online: true, isStatic: true, source: 'lan' },
+    { name: '书房主力 PC', customName: '书房主力 PC', hostname: 'DESKTOP-MAIN', ip: '192.168.3.10', mac: 'D8:BB:C1:44:55:66', online: true, isStatic: true, source: 'lan' },
+    { name: '群晖 NAS', customName: '群晖 NAS', hostname: 'DS923plus', ip: '192.168.3.88', mac: '00:11:32:77:88:99', online: true, isStatic: true, source: 'lan' },
+    { name: 'Nintendo Switch', customName: 'Nintendo Switch', hostname: 'Nintendo', ip: '192.168.3.55', mac: '98:B6:E9:AA:BB:CC', online: false, isStatic: true, source: 'lan' },
+    { name: '小米扫地机器人', customName: '小米扫地机器人', hostname: 'roborock-s8', ip: '192.168.3.120', mac: '64:90:C1:DD:EE:FF', online: true, isStatic: false, source: 'lan' },
+    { name: '卧室 MacBook Pro', customName: '卧室 MacBook Pro', hostname: 'MacBook-Pro', ip: '', mac: 'BC:D0:74:33:44:55', online: false, isStatic: false, source: 'lan' },
   ];
 
   const tailscalePeers = [
@@ -1762,6 +1762,12 @@ export function createMockBridge(options = {}) {
             chinadns: '2026-12-27 12:35:01 [I] query: www.baidu.com A -> tag:chn (hit cache, ttl=420s)\n2026-12-27 12:35:02 [I] query: chatgpt.com A -> tag:gfw -> 172.64.155.209 (add ipset: gfwlist)\n2026-12-27 12:35:03 [W] upstream tcp://8.8.8.8#53 retry #1',
             'smartdns-audit': '2026-12-27 12:35:01 192.168.3.11 query www.baidu.com, type 1, time 4ms, group chn, result 110.242.68.66\n2026-12-27 12:35:02 192.168.3.11 query github.com, type 1, time 48ms, group gfw, result 20.205.243.166',
             'smartdns-error': '2026-12-27 12:30:10 [ERROR] connect tcp://1.1.1.1:53 timeout',
+            vnode: [
+              JSON.stringify({ ts: Math.floor(Date.now() / 1000) - 900, bal: 'bal_grp_hk_auto', strat: 'leastload', lvl: 1, ev: 'init', to: 'proxy1', tr: 41, td: 2, tf: 0, ta: 6, ts_s: 45 }),
+              JSON.stringify({ ts: Math.floor(Date.now() / 1000) - 420, bal: 'bal_grp_hk_auto', strat: 'leastload', lvl: 1, ev: 'fast_yield', sub: 'c1', from: 'proxy1', to: 'proxy2', cnt: 3, lim: 3, tr: 44, td: 3, tf: 0, ta: 6, ts_s: 50 }),
+              JSON.stringify({ ts: Math.floor(Date.now() / 1000) - 180, bal: 'bal_grp_hk_auto', strat: 'leastload', lvl: 2, ev: 'compete_cooldown', from: 'proxy2', to: 'proxy2', cand: 'proxy3', fr: 52, fd: 4, ff: 0, fa: 6, fs: 60, tr: 36, td: 2, tf: 0, ta: 6, ts_s: 40, tol: 30, rem: 112 }),
+              JSON.stringify({ ts: Math.floor(Date.now() / 1000) - 45, bal: 'bal_grp_hk_auto', strat: 'leastload', lvl: 1, ev: 'compete', from: 'proxy2', to: 'proxy3', fr: 68, fd: 8, ff: 0, fa: 6, fs: 84, tr: 40, td: 3, tf: 0, ta: 6, ts_s: 46, tol: 30 }),
+            ].join('\n'),
           };
           const timer = setTimeout(() => {
             onReplace?.(map[view] ?? mockPluginLog);
@@ -1773,15 +1779,20 @@ export function createMockBridge(options = {}) {
           plugin_enabled: mockEnabled,
           core: 'xray',
           xray_available: mockEnabled,
+          xray_vnode_capable: true,
+          xray_caps: 'fancyss-vnode:v2',
+          xray_ver: '26.11.9',
           dns_engine: mockDnsState.plan === '2' ? 'smartdns' : 'chinadns',
           max_bytes: 262144,
           xray: { enabled: false, level: 'info', remaining_sec: 0, size_bytes: 0 },
           chinadns: { enabled: false, remaining_sec: 0, size_bytes: 0 },
           smartdns: { available: mockEnabled && mockDnsState.plan === '2', audit_bytes: 4096, error_bytes: 512 },
+          vnode: { mode: 1, size_bytes: 640, max_bytes: 131072 },
         }),
         enableRuntimeLog: async () => ({ ok: true }),
         disableRuntimeLog: async () => ({ ok: true }),
         clearRuntimeLog: async () => ({ ok: true }),
+        setVNodeLogMode: async () => ({ ok: true }),
         getAddonsSnapshot: () => snapshot({
           enabled: mockEnabled,
           reboot: mockAddonsState.reboot,

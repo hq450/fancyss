@@ -1,11 +1,13 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed, inject, watch } from 'vue';
 import {
   MODE_LABELS,
   buildGroupedNodeOptions,
+  evaluateGroupMembers,
   exportPolicyTemplate,
   fixedNodeProblem,
-  getGroupStrategyInfo,
+  formatPhysicalNodeOptionLabel,
+  formatVirtualNodeOptionLabel,
   instantiatePolicyTemplate,
   parsePolicyTemplate,
   resolveMainTargetInfo,
@@ -26,6 +28,7 @@ const props = defineProps({
   currentNode: { type: Object, default: null },
   presets: { type: Array, default: () => [] },
   lanDevices: { type: Array, default: () => [] },
+  lanDevicesLoading: { type: Boolean, default: false },
   tailscalePeers: { type: Array, default: () => [] },
   tailscalePeersLoaded: { type: Boolean, default: true },
   tailscalePeersLoading: { type: Boolean, default: false },
@@ -33,7 +36,7 @@ const props = defineProps({
   proxyIpv6: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(['close', 'import-card', 'refresh-tailscale']);
+const emit = defineEmits(['close', 'import-card', 'refresh-lan', 'refresh-tailscale']);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
@@ -52,7 +55,34 @@ const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   fixedHeight: 580,
   watchSources: () => `${props.mode}:${importStep.value}`,
 });
+const displayIndexMap = inject('fssDisplayIndexMap', null);
 const groupedNodeOptions = computed(() => buildGroupedNodeOptions(props.nodes, props.nodeSections));
+const fallbackIndexMap = computed(() => {
+  const m = new Map();
+  let seq = 0;
+  for (const grp of groupedNodeOptions.value) {
+    for (const n of grp.nodes || []) {
+      const id = String(n.id || '');
+      if (id && !m.has(id)) m.set(id, ++seq);
+    }
+  }
+  return m;
+});
+function displayIdx(id) {
+  const key = String(id || '');
+  return displayIndexMap?.value?.get?.(key) || fallbackIndexMap.value.get(key) || key;
+}
+const virtualNodeOptions = computed(() =>
+  (props.nodeGroups || []).map((g, idx) => {
+    const cnt = props.nodes?.length
+      ? evaluateGroupMembers(g, props.nodes).validMembers.length
+      : (Array.isArray(g.members) ? g.members.length : 0);
+    return {
+      group: g,
+      label: formatVirtualNodeOptionLabel(g, idx + 1, cnt),
+    };
+  })
+);
 const rawInput = ref('');
 const parseError = ref('');
 const parsedTemplate = ref(null);
@@ -242,23 +272,23 @@ function confirmImport() {
                 <option value="main" :disabled="Boolean(mainInfo.problem)">⭐ 当前主节点 ({{ mainInfo.optionLabel }})</option>
                 <option value="direct">🟢 Xray直连 (DIRECT)</option>
                 <option value="block">🔴 Xray屏蔽 (REJECT)</option>
-                <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点">
+                <optgroup v-if="virtualNodeOptions.length" :label="`虚拟节点 (${virtualNodeOptions.length})`">
                   <option
-                    v-for="g in nodeGroups"
-                    :key="g.id"
-                    :value="`group:${g.id}`"
+                    v-for="v in virtualNodeOptions"
+                    :key="v.group.id"
+                    :value="`group:${v.group.id}`"
                   >
-                    ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
+                    {{ v.label }}
                   </option>
                 </optgroup>
-                <optgroup v-for="grp in groupedNodeOptions" :key="grp.key" :label="grp.label">
+                <optgroup v-for="grp in groupedNodeOptions" :key="grp.key" :label="`${grp.label} (${grp.nodes.length})`">
                   <option
                     v-for="n in grp.nodes"
                     :key="n.id"
                     :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
                     :disabled="Boolean(fixedNodeProblem(n))"
                   >
-                    {{ n.name }} [{{ n.typeName }}]
+                    {{ formatPhysicalNodeOptionLabel(n, displayIdx(n.id), fixedNodeProblem(n)) }}
                   </option>
                 </optgroup>
               </select>
@@ -269,11 +299,13 @@ function confirmImport() {
           <DevicePoolPicker
             v-model="importMembers"
             :lan-devices="lanDevices"
+            :lan-devices-loading="lanDevicesLoading"
             :tailscale-peers="tailscalePeers"
             :tailscale-peers-loaded="tailscalePeersLoaded"
             :tailscale-peers-loading="tailscalePeersLoading"
             :other-devices="otherDevices"
             :proxy-ipv6="proxyIpv6"
+            @refresh-lan="emit('refresh-lan')"
             @refresh-tailscale="emit('refresh-tailscale')"
           />
         </template>

@@ -17,6 +17,8 @@ import {
   createNodeGroup,
   createRule,
   evaluateGroupMembers,
+  formatPhysicalNodeOptionLabel,
+  formatVirtualNodeOptionLabel,
   groupUsageReferences,
   keyToTarget,
   normalizeProfiles,
@@ -107,7 +109,53 @@ assert.equal(GROUP_CONNECTIVITY_URL_OPTIONS.length, 14);
 assert.equal(GROUP_CONNECTIVITY_URL_OPTIONS[0].value, '');
 assert.ok(GROUP_CONNECTIVITY_URL_OPTIONS.slice(1).every((o) => o.value.includes('generate_204')));
 
-// Custom connectivity, max_rtt_ms (including 0 = unlimited), and tolerance_pct validate cleanly
+// Per-strategy optimal Xray dual-track probe defaults
+const llDefault = createNodeGroup({ strategy: 'least_load', name: 'LL' });
+assert.equal(llDefault.probe.interval_sec, 60);
+assert.equal(llDefault.probe.sampling, 6);
+assert.equal(llDefault.probe.max_rtt_ms, 1000);
+assert.equal(llDefault.probe.tolerance_pct, 1);
+assert.equal(llDefault.probe.fast_enabled, true);
+assert.equal(llDefault.probe.fast_interval_level, 2);
+assert.equal(llDefault.probe.fast_c1_enabled, true);
+assert.equal(llDefault.probe.fast_c1_count, 3);
+assert.equal(llDefault.probe.compete_enabled, true);
+assert.equal(llDefault.probe.switch_tolerance_ms, 30);
+assert.equal(llDefault.probe.switch_cooldown_sec, 180);
+const foDefault = createNodeGroup({ strategy: 'failover', name: 'FO' });
+assert.equal(foDefault.probe.interval_sec, 45);
+assert.equal(foDefault.probe.timeout_ms, 2500);
+assert.equal(foDefault.probe.sampling, 2);
+assert.equal(foDefault.probe.fast_enabled, true);
+assert.equal(foDefault.probe.failback_enabled, true);
+const lpDefault = createNodeGroup({ strategy: 'least_ping', name: 'LP' });
+assert.equal(lpDefault.probe.interval_sec, 60);
+assert.equal(lpDefault.probe.sampling, 3);
+assert.equal(lpDefault.probe.fast_enabled, true);
+assert.equal(lpDefault.probe.compete_enabled, true);
+assert.equal(lpDefault.probe.switch_tolerance_ms, 20);
+assert.equal(lpDefault.probe.switch_cooldown_sec, 60);
+const rrDefault = createNodeGroup({ strategy: 'round_robin', name: 'RR', probe: { fast_enabled: true } });
+assert.equal(rrDefault.probe.interval_sec, 45);
+assert.equal(rrDefault.probe.sampling, 2);
+assert.equal(rrDefault.probe.fast_enabled, false, 'round_robin must keep fast_enabled disabled');
+const manDefault = createNodeGroup({ strategy: 'manual', name: 'MAN', probe: { fast_enabled: true } });
+assert.equal(manDefault.probe.interval_sec, 180);
+assert.equal(manDefault.probe.sampling, 2);
+assert.equal(manDefault.probe.fast_enabled, false, 'manual must keep fast_enabled disabled');
+
+// Verify all dual-track Step 3 hint keys resolve cleanly
+for (const hk of [
+  'node_group_fast_yield', 'node_group_fast_enabled', 'node_group_fast_interval', 'node_group_fast_conditions',
+  'node_group_slow_goal_least_load', 'node_group_slow_goal_least_ping', 'node_group_slow_goal_failover',
+  'node_group_slow_goal_round_robin', 'node_group_slow_goal_manual',
+  'node_group_compete_section', 'node_group_compete_enabled', 'node_group_switch_tolerance', 'node_group_switch_cooldown',
+  'node_group_failback',
+]) {
+  assert.ok(getHintContent(hk)?.title, `Hint ${hk} must exist`);
+}
+
+// Custom connectivity, dual-track toggles, max_rtt_ms (including 0 = unlimited), and tolerance_pct validate cleanly
 const tunedDoc = normalizeProfiles({
   ...createDefaultProfiles(),
   node_groups: [createNodeGroup({
@@ -123,12 +171,30 @@ const tunedDoc = normalizeProfiles({
       sampling: 4,
       max_rtt_ms: 0,
       tolerance_pct: 10,
+      compete_enabled: false,
+      switch_tolerance_ms: 5,
+      switch_cooldown_sec: 0,
+      fast_enabled: true,
+      fast_interval_level: 1,
+      fast_c1_enabled: true,
+      fast_c1_count: 2,
+      fast_c2_enabled: true,
+      fast_c2_window: 10,
+      fast_c2_limit: 3,
+      fast_c3_enabled: true,
+      fast_c3_window: 5,
+      fast_c3_rtt_ms: 300,
     },
   })],
 });
 assert.equal(validateProfileStructure(tunedDoc).ok, true);
 assert.equal(tunedDoc.node_groups[0].probe.max_rtt_ms, 0);
 assert.equal(tunedDoc.node_groups[0].probe.tolerance_pct, 10);
+assert.equal(tunedDoc.node_groups[0].probe.compete_enabled, false);
+assert.equal(tunedDoc.node_groups[0].probe.switch_tolerance_ms, 5);
+assert.equal(tunedDoc.node_groups[0].probe.switch_cooldown_sec, 0);
+assert.equal(tunedDoc.node_groups[0].probe.fast_c1_count, 2);
+assert.equal(tunedDoc.node_groups[0].probe.fast_c3_rtt_ms, 300);
 assert.equal(tunedDoc.node_groups[0].probe.connectivity, 'http://connectivitycheck.platform.hicloud.com/generate_204');
 const badTolDoc = structuredClone(tunedDoc);
 badTolDoc.node_groups[0].probe.tolerance_pct = 120;
@@ -217,7 +283,8 @@ const traced = traceTraffic(
   { mainMode: 7, proxyIpv6: true, presets, nodes, currentNode: cur }
 );
 assert.equal(traced.ruleId, 'r_pc_ai');
-assert.match(traced.outboundLabel, /虚拟节点 · ⚡ .*美国 AI 主备组/);
+assert.match(traced.outboundLabel, /虚拟节点 · .*美国 AI 主备组/);
+assert.ok(!traced.outboundLabel.includes('⚡'));
 
 // 6b. Virtual Node bound as main_target resolves cleanly across AdvancedShunt helpers (auto & manual)
 {
@@ -225,7 +292,16 @@ assert.match(traced.outboundLabel, /虚拟节点 · ⚡ .*美国 AI 主备组/);
   const infoAuto = resolveMainTargetInfo(mtAuto, nodes, cur, profiles.node_groups);
   assert.equal(infoAuto.isVirtual, true);
   assert.equal(infoAuto.problem, '');
-  assert.match(infoAuto.optionLabel, /⚡ .*美国 AI 主备组 \[主备容灾\]/);
+  assert.match(infoAuto.optionLabel, /美国 AI 主备组 \[主备容灾\]/);
+  assert.ok(!infoAuto.optionLabel.includes('⚡'));
+  assert.equal(
+    formatVirtualNodeOptionLabel(profiles.node_groups[0], 1, 2),
+    'V1. 【虚拟节点】🇺🇸 美国 AI 主备组 · 自动容灾 (2节点)'
+  );
+  assert.equal(
+    formatPhysicalNodeOptionLabel({ id: '1', name: '🇭🇰 香港 01', typeName: 'SS', latency: '42' }, 1),
+    '1. 【SS】🇭🇰 香港 01 · 42ms'
+  );
 
   const resMain = resolveNodeTarget({ kind: 'main' }, nodes, cur, [], profiles.node_groups, mtAuto);
   assert.equal(resMain.kind, 'main');

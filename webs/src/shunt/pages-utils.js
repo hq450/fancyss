@@ -1152,7 +1152,7 @@ export function parseLogLines(rawText) {
   if (!clean) return [];
   return clean.split('\n').map((line, idx) => {
     let level = 'info';
-    if (/^[=\-]{6,}|【科学上网】|【环境摘要】|【组件资源】|【运行摘要】|={5,}.*={5,}|-{5,}.*-{5,}/.test(line)) {
+    if (/^[=\-]{6,}|【科学上网】|【环境(?:摘要)?】|【组件(?:资源)?】|【运行(?:摘要)?】|={5,}.*={5,}|-{5,}.*-{5,}/.test(line)) {
       level = 'section';
     } else if (/失败|错误|异常|拒绝|无法|超时|❌|⚠️|\[Error\]|\[ERROR\]|\[E\]|ERROR|FAIL|rejected|denied/i.test(line)) {
       level = /警告|注意|跳过|⚠️|\[Warning\]|\[WARN\]|\[W\]|WARN/i.test(line) && !/失败|错误|❌|\[Error\]|\[ERROR\]|\[E\]|ERROR|FAIL/i.test(line) ? 'warn' : 'error';

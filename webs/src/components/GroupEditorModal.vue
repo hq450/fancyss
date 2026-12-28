@@ -4,16 +4,21 @@ import HintLabel from './HintLabel.vue';
 import FssIcon from './FssIcon.vue';
 import {
   DEFAULT_GROUP_PROBE,
+  GROUP_COMPETE_STRATEGIES,
   GROUP_CONNECTIVITY_URL_OPTIONS,
   GROUP_FALLBACK_MODES,
+  GROUP_FAST_INTERVAL_OPTIONS,
+  GROUP_FAST_STRATEGIES,
   GROUP_PROBE_URL_OPTIONS,
   GROUP_PROTOCOL_OPTIONS,
   GROUP_STRATEGIES,
   createNodeGroup,
   evaluateGroupMembers,
   fixedNodeProblem,
+  formatPhysicalNodeOptionLabel,
   getGroupMemberCap,
   getGroupStrategyInfo,
+  getStrategyProbeDefaults,
   isNodeEligibleForGroup,
   keyToTarget,
   nodeProtocolKey,
@@ -36,6 +41,7 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'save']);
 const skin = inject('fssSkin', ref('ASUSWRT'));
+const displayIndexMap = inject('fssDisplayIndexMap', null);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
@@ -43,6 +49,7 @@ useModalA11y(() => props.open, modalRef, () => emit('close'));
 const step = ref(1);
 const form = ref(createNodeGroup());
 const autoNamed = ref(false);
+const probeTouched = ref(false);
 const fallbackTargetKey = ref('main');
 const selectedMemberId = ref('');
 // Ephemeral one-shot Step 2 filter controls (never saved into the virtual node profile)
@@ -106,6 +113,8 @@ const mergedNodes = computed(() => {
         cat
           ? {
               ...cat,
+              typeLabel: cat.typeLabel || hn.typeLabel || cat.typeName || '',
+              typeName: cat.typeName || hn.typeLabel || '',
               latency: cat.latency || hn.latency || '',
               sourceKey,
               sourceLabel,
@@ -116,6 +125,7 @@ const mergedNodes = computed(() => {
               identity: String(hn.identity || ''),
               name: String(hn.name || `节点 #${nid}`),
               type: Number(hn.type),
+              typeLabel: String(hn.typeLabel || ''),
               typeName: String(hn.typeLabel || ''),
               group: sourceLabel,
               ss_obfs: String(hn.ss_obfs || ''),
@@ -175,6 +185,34 @@ const eligibleNodes = computed(() =>
   }))
 );
 
+const fallbackIndexMap = computed(() => {
+  const m = new Map();
+  let seq = 0;
+  for (const n of mergedNodes.value) {
+    const id = String(n.id || '');
+    if (id && !m.has(id)) m.set(id, ++seq);
+  }
+  return m;
+});
+
+function displayIdx(id) {
+  const key = String(id || '');
+  return displayIndexMap?.value?.get?.(key) || fallbackIndexMap.value.get(key) || key;
+}
+
+const fallbackNodeGroups = computed(() => {
+  const map = new Map();
+  for (const n of eligibleNodes.value) {
+    if (!n.eligible) continue;
+    const key = n.sourceKey || '__local__';
+    if (!map.has(key)) map.set(key, { key, label: n.sourceLabel || '本地节点', nodes: [] });
+    map.get(key).nodes.push(n);
+  }
+  const out = [...map.values()];
+  out.sort((a, b) => (a.key === '__local__' ? -1 : b.key === '__local__' ? 1 : 0));
+  return out;
+});
+
 const availableProtoOptions = computed(() => {
   const present = new Set(eligibleNodes.value.map((n) => n.protoKey));
   return GROUP_PROTOCOL_OPTIONS.filter((po) => present.has(po.value));
@@ -220,7 +258,49 @@ const livePreview = computed(() =>
 
 const isManualStrategy = computed(() => form.value.strategy === 'manual');
 const isLeastLoadStrategy = computed(() => form.value.strategy === 'least_load');
+const isFailoverStrategy = computed(() => form.value.strategy === 'failover');
+const supportsFastYield = computed(() => GROUP_FAST_STRATEGIES.includes(form.value.strategy));
+const supportsCompete = computed(() => GROUP_COMPETE_STRATEGIES.includes(form.value.strategy));
+const FAST_C1_COUNTS = [2, 3, 4, 5];
+const FAST_C2_WINDOWS = [10, 15, 20];
+const FAST_C2_LIMITS = [2, 3, 4, 5, 6, 7, 8];
+const FAST_C3_WINDOWS = [5, 10, 15, 20];
+const FAST_C3_RTTS = [100, 150, 200, 250, 300, 400, 500, 800, 1000, 1500, 2000];
 const strategyInfo = computed(() => getGroupStrategyInfo(form.value.strategy));
+const slowBandMeta = computed(() => {
+  switch (form.value.strategy) {
+    case 'least_load':
+      return {
+        title: '竞争取代 · 综合优选',
+        goal: '慢轨综合评估「平均延迟 + 抖动 + 失败率」择优，明显领先时取代当前出口',
+        hintKey: 'node_group_slow_goal_least_load',
+      };
+    case 'least_ping':
+      return {
+        title: '竞争取代 · 最低延迟',
+        goal: '慢轨挑出实测延迟最低的健康节点，明显快于当前出口时自动取代',
+        hintKey: 'node_group_slow_goal_least_ping',
+      };
+    case 'failover':
+      return {
+        title: '慢轨体检 · 自动容灾',
+        goal: '慢轨按成员顺序体检热备，主节点故障顺延接班、恢复后按开关决定是否回切',
+        hintKey: 'node_group_slow_goal_failover',
+      };
+    case 'round_robin':
+      return {
+        title: '慢轨体检 · 负载均衡',
+        goal: '慢轨定时错峰巡检全员在线状态，自动踢出故障节点、恢复后归队轮询',
+        hintKey: 'node_group_slow_goal_round_robin',
+      };
+    default:
+      return {
+        title: '慢轨测速 · 手动选择',
+        goal: '仅定时刷新各成员延迟用于展示，绝不自动切换出口',
+        hintKey: 'node_group_slow_goal_manual',
+      };
+  }
+});
 const isCustomProbeUrl = computed(() =>
   Boolean(form.value.probe?.url && !GROUP_PROBE_URL_OPTIONS.some((o) => o.value === form.value.probe.url))
 );
@@ -234,6 +314,7 @@ watch(
     if (!props.open) return;
     errorMsg.value = '';
     autoNamed.value = false;
+    probeTouched.value = Boolean(props.editGroup?.id);
     groupFilter.value = '';
     protoFilter.value = '';
     includeRegex.value = '';
@@ -244,7 +325,7 @@ watch(
           name: '',
           strategy: 'least_load',
           members: [],
-          probe: { ...DEFAULT_GROUP_PROBE },
+          probe: getStrategyProbeDefaults('least_load'),
           fallback_mode: 'first_member',
         });
     form.value = base;
@@ -277,11 +358,89 @@ function ensureDefaultGroupName() {
   autoNamed.value = true;
 }
 
+const strategyProbeDefaults = computed(() => getStrategyProbeDefaults(form.value.strategy));
+
+const probeDiffersFromRecommended = computed(() => {
+  const p = form.value.probe || {};
+  const d = strategyProbeDefaults.value;
+  if (
+    Number(p.interval_sec) !== d.interval_sec ||
+    Number(p.timeout_ms) !== d.timeout_ms ||
+    Number(p.sampling) !== d.sampling
+  ) {
+    return true;
+  }
+  if (supportsFastYield.value) {
+    if (Boolean(p.fast_enabled) !== Boolean(d.fast_enabled)) return true;
+    if (p.fast_enabled) {
+      if (
+        Number(p.fast_interval_level) !== d.fast_interval_level ||
+        Boolean(p.fast_c1_enabled) !== Boolean(d.fast_c1_enabled) ||
+        Number(p.fast_c1_count) !== d.fast_c1_count ||
+        Boolean(p.fast_c2_enabled) !== Boolean(d.fast_c2_enabled) ||
+        Number(p.fast_c2_window) !== d.fast_c2_window ||
+        Number(p.fast_c2_limit) !== d.fast_c2_limit ||
+        Boolean(p.fast_c3_enabled) !== Boolean(d.fast_c3_enabled) ||
+        Number(p.fast_c3_window) !== d.fast_c3_window ||
+        Number(p.fast_c3_rtt_ms) !== d.fast_c3_rtt_ms
+      ) {
+        return true;
+      }
+    }
+  }
+  if (supportsCompete.value) {
+    if (
+      Boolean(p.compete_enabled) !== Boolean(d.compete_enabled) ||
+      Number(p.switch_tolerance_ms) !== d.switch_tolerance_ms ||
+      Number(p.switch_cooldown_sec) !== d.switch_cooldown_sec
+    ) {
+      return true;
+    }
+  }
+  if (isFailoverStrategy.value && Boolean(p.failback_enabled) !== Boolean(d.failback_enabled)) {
+    return true;
+  }
+  if (isLeastLoadStrategy.value) {
+    return Number(p.max_rtt_ms) !== d.max_rtt_ms || Number(p.tolerance_pct) !== d.tolerance_pct;
+  }
+  return false;
+});
+
+function applyStrategyProbeDefaults(strategy = form.value.strategy) {
+  const d = getStrategyProbeDefaults(strategy);
+  form.value.probe = {
+    ...form.value.probe,
+    interval_sec: d.interval_sec,
+    timeout_ms: d.timeout_ms,
+    sampling: d.sampling,
+    max_rtt_ms: d.max_rtt_ms,
+    tolerance_pct: d.tolerance_pct,
+    compete_enabled: d.compete_enabled,
+    switch_tolerance_ms: d.switch_tolerance_ms,
+    switch_cooldown_sec: d.switch_cooldown_sec,
+    failback_enabled: d.failback_enabled,
+    fast_enabled: d.fast_enabled,
+    fast_interval_level: d.fast_interval_level,
+    fast_c1_enabled: d.fast_c1_enabled,
+    fast_c1_count: d.fast_c1_count,
+    fast_c2_enabled: d.fast_c2_enabled,
+    fast_c2_window: d.fast_c2_window,
+    fast_c2_limit: d.fast_c2_limit,
+    fast_c3_enabled: d.fast_c3_enabled,
+    fast_c3_window: d.fast_c3_window,
+    fast_c3_rtt_ms: d.fast_c3_rtt_ms,
+  };
+  probeTouched.value = false;
+}
+
 watch(
   () => form.value.strategy,
   (nextStrategy) => {
     if (autoNamed.value) {
       form.value.name = generateDefaultGroupName(nextStrategy);
+    }
+    if (!isEdit.value && !probeTouched.value) {
+      applyStrategyProbeDefaults(nextStrategy);
     }
     if (form.value.members.length > maxMembersCap.value) {
       errorMsg.value = `当前已选 ${form.value.members.length} 个成员，超出「${strategyInfo.value.label}」成员上限（最多 ${maxMembersCap.value} 个），请在第二步移出多余成员。`;
@@ -401,14 +560,32 @@ function validateStep(s) {
   if (Number(p.interval_sec) < 15 || Number(p.interval_sec) > 600) return '探测间隔须在 15–600 秒之间';
   if (Number(p.timeout_ms) < 500 || Number(p.timeout_ms) > 15000) return '探测超时须在 500–15000 毫秒之间';
   if (Number(p.sampling) < 1 || Number(p.sampling) > 10) return '采样窗口须在 1–10 之间';
+  if (supportsFastYield.value && p.fast_enabled) {
+    if (!p.fast_c1_enabled && !p.fast_c2_enabled && !p.fast_c3_enabled) {
+      return '开启主动让位时，请至少勾选 1 条触发让位条件';
+    }
+    if (p.fast_c2_enabled && Number(p.fast_c2_limit) >= Number(p.fast_c2_window)) {
+      return '故障率条件中，故障次数阈值须小于统计窗口次数';
+    }
+  }
+  if (supportsCompete.value && p.compete_enabled) {
+    const swTol = Number(p.switch_tolerance_ms);
+    if (!Number.isInteger(swTol) || swTol < 0 || swTol > 500) {
+      return '切换容差须为 0–500 毫秒之间的整数';
+    }
+    const swCool = Number(p.switch_cooldown_sec);
+    if (!Number.isInteger(swCool) || swCool < 0 || swCool > 3600) {
+      return '切换冷却须为 0–3600 秒之间的整数';
+    }
+  }
   if (isLeastLoadStrategy.value) {
     const maxRtt = Number(p.max_rtt_ms);
     if (!Number.isInteger(maxRtt) || (maxRtt !== 0 && (maxRtt < 100 || maxRtt > 15000))) {
-      return '最大延迟门槛须为 0（不限制）或 100–15000 毫秒的整数';
+      return '最大延迟须为 0（不限制）或 100–15000 毫秒的整数';
     }
     const tol = Number(p.tolerance_pct);
     if (!Number.isInteger(tol) || tol < 0 || tol > 100) {
-      return '最大失败容忍度须在 0–100% 之间';
+      return '最大失败率须在 0–100% 之间';
     }
   }
   if (!isManualStrategy.value && form.value.fallback_mode === 'node') {
@@ -511,9 +688,9 @@ function submit() {
             </button>
           </div>
 
-          <div class="fss-modal-body" :class="{ 'is-step2': step === 2 }">
+          <div class="fss-modal-body" :class="{ 'is-step2': step === 2, 'is-step3': step === 3 }">
             <!-- STEP 1: Name & Strategy Grid -->
-            <template v-if="step === 1">
+            <div v-if="step === 1" class="fss-ge-step1">
               <div class="fss-kv-band">
                 <span class="fss-kv-band-left">基本信息</span>
               </div>
@@ -568,7 +745,7 @@ function submit() {
                   </div>
                 </div>
               </div>
-            </template>
+            </div>
 
             <!-- STEP 2: Unified Member Picker with Ephemeral Source / Protocol / Include Regex Filters -->
             <div v-else-if="step === 2" class="fss-ge-step2">
@@ -730,8 +907,8 @@ function submit() {
               </div>
             </div>
 
-            <!-- STEP 3: Probe & Fallback -->
-            <template v-else>
+            <!-- STEP 3: Shared Probe URLs + Fast-Track Active Yield + Slow-Track Competition (Compact, No-Scroll) -->
+            <div v-else class="fss-ge-step3">
               <template v-if="isManualStrategy">
                 <div class="fss-kv-band">
                   <span class="fss-kv-band-left">手动选择出站设置</span>
@@ -741,16 +918,28 @@ function submit() {
                   <div class="fss-kv-key">默认生效成员</div>
                   <div class="fss-kv-val">
                     <select v-model="selectedMemberId" class="fss-select fss-ctrl-full" aria-label="选择默认生效成员节点">
-                      <option v-for="(m, idx) in livePreview.validMembers" :key="m.nodeId" :value="m.nodeId">
-                        #{{ idx + 1 }} {{ m.label }}
+                      <option v-for="m in livePreview.validMembers" :key="m.nodeId" :value="m.nodeId">
+                        {{ formatPhysicalNodeOptionLabel(m.node || { id: m.nodeId, name: m.label }, displayIdx(m.nodeId)) }}
                       </option>
                     </select>
                   </div>
                 </div>
               </template>
 
+              <!-- Shared Probe Endpoints (used by BOTH fast track and slow track) -->
               <div class="fss-kv-band">
-                <span class="fss-kv-band-left">{{ isManualStrategy ? '实时探活参数（仅测速展示，绝不自动切换）' : '健康探活参数' }}</span>
+                <span class="fss-kv-band-left">
+                  <span class="fss-ge-band-title">通用探活地址</span>
+                  <span class="fss-ge-band-goal">{{ supportsFastYield ? '快轨与慢轨共用以下国外探活与国内预检网址' : '用于定时检测各成员可用性与延迟' }}</span>
+                </span>
+                <span v-if="probeDiffersFromRecommended" class="fss-kv-band-right">
+                  <button
+                    type="button"
+                    class="fss-btn fss-btn--xs"
+                    :title="`按「${strategyInfo.label}」策略一键填入推荐参数`"
+                    @click="applyStrategyProbeDefaults()"
+                  >恢复「{{ strategyInfo.label }}」推荐值</button>
+                </span>
               </div>
 
               <div class="fss-kv-row">
@@ -758,12 +947,14 @@ function submit() {
                   <HintLabel text="健康探活 URL" hint-key="node_group_probe" />
                 </div>
                 <div class="fss-kv-val">
-                  <select v-model="form.probe.url" class="fss-select fss-ctrl-full" aria-label="健康探活 URL">
-                    <option v-if="isCustomProbeUrl" :value="form.probe.url">当前自定义 — {{ form.probe.url }}</option>
-                    <option v-for="opt in GROUP_PROBE_URL_OPTIONS" :key="opt.value" :value="opt.value">
-                      {{ opt.label }}
-                    </option>
-                  </select>
+                  <div class="fss-ge-single">
+                    <select v-model="form.probe.url" class="fss-select fss-ctrl-full" aria-label="健康探活 URL">
+                      <option v-if="isCustomProbeUrl" :value="form.probe.url">当前自定义 — {{ form.probe.url }}</option>
+                      <option v-for="opt in GROUP_PROBE_URL_OPTIONS" :key="opt.value" :value="opt.value">
+                        {{ opt.label }}
+                      </option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -772,160 +963,284 @@ function submit() {
                   <HintLabel text="断网预检 URL" hint-key="node_group_connectivity" />
                 </div>
                 <div class="fss-kv-val">
-                  <select v-model="form.probe.connectivity" class="fss-select fss-ctrl-full" aria-label="断网预检 URL">
-                    <option v-if="isCustomConnectivityUrl" :value="form.probe.connectivity">当前自定义 — {{ form.probe.connectivity }}</option>
-                    <option v-for="opt in GROUP_CONNECTIVITY_URL_OPTIONS" :key="opt.value || '__off__'" :value="opt.value">
-                      {{ opt.label }}
-                    </option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="fss-ge-probe-note-wrap">
-                <div class="fss-ge-probe-note">
-                  <FssIcon name="info" size="xs" class="fss-ge-probe-note-ico" />
-                  <span>此处的国外健康探活与国内断网预检均由 <strong>Xray-core</strong> 内核直接执行，检测结果会实时输出到对应已启用虚拟节点的各成员卡片中。此处配置与顶部「主节点状态检测」及「节点延迟测试」相互独立、互不冲突，建议三处选用相同的国外 204 网址以保证延迟观感一致。</span>
-                </div>
-              </div>
-
-              <div class="fss-kv-row">
-                <div class="fss-kv-key">探测间隔（秒）</div>
-                <div class="fss-kv-val">
-                  <input
-                    v-model.number="form.probe.interval_sec"
-                    type="number"
-                    min="15"
-                    max="600"
-                    class="fss-input fss-ctrl-full fss-mono"
-                    placeholder="推荐 60（范围 15–600）"
-                  />
-                </div>
-              </div>
-
-              <div class="fss-kv-row">
-                <div class="fss-kv-key">超时时间（毫秒）</div>
-                <div class="fss-kv-val">
-                  <input
-                    v-model.number="form.probe.timeout_ms"
-                    type="number"
-                    min="500"
-                    max="15000"
-                    step="500"
-                    class="fss-input fss-ctrl-full fss-mono"
-                    placeholder="推荐 3000（范围 500–15000）"
-                  />
-                </div>
-              </div>
-
-              <div class="fss-kv-row">
-                <div class="fss-kv-key">采样窗口（次）</div>
-                <div class="fss-kv-val">
-                  <input
-                    v-model.number="form.probe.sampling"
-                    type="number"
-                    min="1"
-                    max="10"
-                    class="fss-input fss-ctrl-full fss-mono"
-                    placeholder="推荐 3（范围 1–10）"
-                  />
-                </div>
-              </div>
-
-              <template v-if="isLeastLoadStrategy">
-                <div class="fss-kv-band">
-                  <span class="fss-kv-band-left">
-                    <HintLabel text="综合优选筛选门槛（leastLoad）" hint-key="node_group_least_load_tune" />
-                  </span>
-                </div>
-
-                <div class="fss-kv-row">
-                  <div class="fss-kv-key">最大延迟门槛（毫秒）</div>
-                  <div class="fss-kv-val">
-                    <input
-                      v-model.number="form.probe.max_rtt_ms"
-                      type="number"
-                      min="0"
-                      max="15000"
-                      step="100"
-                      class="fss-input fss-ctrl-full fss-mono"
-                      placeholder="默认 3000（0 表示不限制，否则 100–15000）"
-                    />
-                  </div>
-                </div>
-
-                <div class="fss-kv-row">
-                  <div class="fss-kv-key">最大失败容忍度（%）</div>
-                  <div class="fss-kv-val">
-                    <input
-                      v-model.number="form.probe.tolerance_pct"
-                      type="number"
-                      min="0"
-                      max="100"
-                      step="5"
-                      class="fss-input fss-ctrl-full fss-mono"
-                      placeholder="默认 25（范围 0–100%，对应 0.00–1.00）"
-                    />
-                  </div>
-                </div>
-              </template>
-
-              <template v-if="!isManualStrategy">
-                <div class="fss-kv-band">
-                  <span class="fss-kv-band-left">全挂兜底策略</span>
-                </div>
-
-                <div class="fss-kv-row">
-                  <div class="fss-kv-key">
-                    <HintLabel text="全挂兜底方式" hint-key="node_group_fallback" />
-                  </div>
-                  <div class="fss-kv-val">
-                    <select v-model="form.fallback_mode" class="fss-select fss-ctrl-full" aria-label="全组成员不可用时的兜底策略">
-                      <option v-for="fb in GROUP_FALLBACK_MODES" :key="fb.value" :value="fb.value">{{ fb.label }}</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div v-if="form.fallback_mode === 'node'" class="fss-kv-row">
-                  <div class="fss-kv-key">指定备用节点</div>
-                  <div class="fss-kv-val">
-                    <select v-model="fallbackTargetKey" class="fss-select fss-ctrl-full" aria-label="回退备用节点">
-                      <option
-                        v-for="n in eligibleNodes.filter(x => x.eligible)"
-                        :key="n.id"
-                        :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
-                      >
-                        {{ n.name }} [{{ n.typeName }}]
+                  <div class="fss-ge-single">
+                    <select v-model="form.probe.connectivity" class="fss-select fss-ctrl-full" aria-label="断网预检 URL">
+                      <option v-if="isCustomConnectivityUrl" :value="form.probe.connectivity">当前自定义 — {{ form.probe.connectivity }}</option>
+                      <option v-for="opt in GROUP_CONNECTIVITY_URL_OPTIONS" :key="opt.value || '__off__'" :value="opt.value">
+                        {{ opt.label }}
                       </option>
                     </select>
                   </div>
                 </div>
+              </div>
+
+              <!-- Track A: Fast-Track Active Yield (主动让位 · 故障转移) -->
+              <template v-if="supportsFastYield">
+                <div class="fss-kv-band">
+                  <span class="fss-kv-band-left">
+                    <HintLabel text="主动让位（快轨 · 故障转移）" hint-key="node_group_fast_yield" />
+                    <span class="fss-ge-band-goal">高频盯防当前主出口，发生故障或劣化时主动让位秒切</span>
+                  </span>
+                </div>
+
+                <div class="fss-kv-row">
+                  <div class="fss-kv-key">
+                    <HintLabel text="开关与档位" hint-key="node_group_fast_enabled" />
+                  </div>
+                  <div class="fss-kv-val">
+                    <div class="fss-ge-inline-bar">
+                      <label class="fss-ge-toggle">
+                        <input v-model="form.probe.fast_enabled" type="checkbox" @change="probeTouched = true" />
+                        <span>开启主动让位</span>
+                      </label>
+                      <template v-if="form.probe.fast_enabled">
+                        <span class="fss-ge-sep" aria-hidden="true" />
+                        <div class="fss-ge-sub-field fss-ge-sub-grow">
+                          <HintLabel text="探活档位" hint-key="node_group_fast_interval" />
+                          <select
+                            v-model.number="form.probe.fast_interval_level"
+                            class="fss-select fss-ge-sub-sel"
+                            aria-label="主出口探活档位"
+                            @change="probeTouched = true"
+                          >
+                            <option v-for="opt in GROUP_FAST_INTERVAL_OPTIONS" :key="opt.value" :value="opt.value">
+                              {{ opt.label }}
+                            </option>
+                          </select>
+                        </div>
+                      </template>
+                      <span v-else class="fss-ge-muted fss-ge-inline-note">已关闭快轨高频探测，将由下方慢轨探测兼顾故障切换</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-if="form.probe.fast_enabled" class="fss-kv-row fss-ge-row-top">
+                  <div class="fss-kv-key">
+                    <HintLabel text="触发让位条件" hint-key="node_group_fast_conditions" />
+                  </div>
+                  <div class="fss-kv-val">
+                    <div class="fss-ge-cond-list">
+                      <label class="fss-ge-cond-row">
+                        <input v-model="form.probe.fast_c1_enabled" type="checkbox" @change="probeTouched = true" />
+                        <span>连续发生</span>
+                        <select v-model.number="form.probe.fast_c1_count" class="fss-select fss-ge-mini-sel" :disabled="!form.probe.fast_c1_enabled" @change="probeTouched = true">
+                          <option v-for="n in FAST_C1_COUNTS" :key="n" :value="n">{{ n }}</option>
+                        </select>
+                        <span>次故障</span>
+                        <span class="fss-ge-cond-sub">（首败后 2s 快速复测）</span>
+                      </label>
+
+                      <label class="fss-ge-cond-row">
+                        <input v-model="form.probe.fast_c2_enabled" type="checkbox" @change="probeTouched = true" />
+                        <span>最近</span>
+                        <select v-model.number="form.probe.fast_c2_window" class="fss-select fss-ge-mini-sel" :disabled="!form.probe.fast_c2_enabled" @change="probeTouched = true">
+                          <option v-for="n in FAST_C2_WINDOWS" :key="n" :value="n">{{ n }}</option>
+                        </select>
+                        <span>次中故障超过</span>
+                        <select v-model.number="form.probe.fast_c2_limit" class="fss-select fss-ge-mini-sel" :disabled="!form.probe.fast_c2_enabled" @change="probeTouched = true">
+                          <option v-for="n in FAST_C2_LIMITS" :key="n" :value="n">{{ n }}</option>
+                        </select>
+                        <span>次</span>
+                      </label>
+
+                      <label class="fss-ge-cond-row">
+                        <input v-model="form.probe.fast_c3_enabled" type="checkbox" @change="probeTouched = true" />
+                        <span>最近</span>
+                        <select v-model.number="form.probe.fast_c3_window" class="fss-select fss-ge-mini-sel" :disabled="!form.probe.fast_c3_enabled" @change="probeTouched = true">
+                          <option v-for="n in FAST_C3_WINDOWS" :key="n" :value="n">{{ n }}</option>
+                        </select>
+                        <span>次平均延迟超</span>
+                        <select v-model.number="form.probe.fast_c3_rtt_ms" class="fss-select fss-ge-mini-sel" :disabled="!form.probe.fast_c3_enabled" @change="probeTouched = true">
+                          <option v-for="n in FAST_C3_RTTS" :key="n" :value="n">{{ n }}</option>
+                        </select>
+                        <span>ms</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
               </template>
 
-              <div class="fss-ge-pad">
-                <div class="fss-summary-box">
-                  <div class="fss-summary-line">
-                    <span>虚拟节点：</span><strong>{{ form.name }}</strong>
-                    <span class="fss-badge fss-badge--purple">{{ strategyInfo.label }}</span>
-                    <HintLabel
-                      text=""
-                      :hint-key="`vnode_strategy_${form.strategy}`"
-                      :title="`查看「${strategyInfo.label}」策略详细说明`"
-                    />
-                  </div>
-                  <div class="fss-summary-line">
-                    <span>成员数量：</span>
-                    <strong>共 {{ livePreview.validMembers.length }} 个有效节点</strong>
-                    <span class="fss-summary-sub">（机场订阅更新后按节点身份自动同步参数，后续可随时增删成员）</span>
-                  </div>
-                  <div class="fss-summary-note">
-                    <FssIcon name="info" size="xs" />
-                    <span v-if="isManualStrategy">「手动选择」固定走所选成员节点，开启落地延迟观测与「立即复测」但绝不自动切走出口；展开卡片点选即可毫秒级无感热切。</span>
-                    <span v-else-if="livePreview.validMembers.length <= 1">当前仅 1 个成员，系统自动跳过后台周期探活；后续点击卡片上的「+」添加第 2 个成员后自动开启容灾与优选。</span>
-                    <span v-else>多个虚拟节点共享同一个 Xray 底层探活池（自动去重），相同成员节点不会重复发包探测；确定后立即保存生效。</span>
+              <!-- Track B: Slow-Track Standby Pool & Strategy-Specific Competition -->
+              <div class="fss-kv-band">
+                <span class="fss-kv-band-left">
+                  <HintLabel :text="slowBandMeta.title" :hint-key="slowBandMeta.hintKey" />
+                  <span class="fss-ge-band-goal">{{ slowBandMeta.goal }}</span>
+                </span>
+              </div>
+
+              <div v-if="supportsCompete" class="fss-kv-row">
+                <div class="fss-kv-key">
+                  <HintLabel text="主动取代规则" hint-key="node_group_compete_enabled" />
+                </div>
+                <div class="fss-kv-val">
+                  <div class="fss-ge-inline-bar">
+                    <label class="fss-ge-toggle">
+                      <input v-model="form.probe.compete_enabled" type="checkbox" @change="probeTouched = true" />
+                      <span>开启竞争取代</span>
+                    </label>
+                    <template v-if="form.probe.compete_enabled">
+                      <span class="fss-ge-sep" aria-hidden="true" />
+                      <div class="fss-ge-sub-field fss-ge-sub-num">
+                        <HintLabel text="容差(ms)" hint-key="node_group_switch_tolerance" />
+                        <input
+                          v-model.number="form.probe.switch_tolerance_ms"
+                          type="number"
+                          min="0"
+                          max="500"
+                          step="5"
+                          class="fss-input fss-mono"
+                          :placeholder="String(strategyProbeDefaults.switch_tolerance_ms)"
+                          @input="probeTouched = true"
+                        />
+                      </div>
+                      <div class="fss-ge-sub-field fss-ge-sub-num">
+                        <HintLabel text="冷却(秒)" hint-key="node_group_switch_cooldown" />
+                        <input
+                          v-model.number="form.probe.switch_cooldown_sec"
+                          type="number"
+                          min="0"
+                          max="3600"
+                          step="10"
+                          class="fss-input fss-mono"
+                          :placeholder="String(strategyProbeDefaults.switch_cooldown_sec)"
+                          @input="probeTouched = true"
+                        />
+                      </div>
+                    </template>
+                    <span v-else class="fss-ge-muted fss-ge-inline-note">已关闭主动取代（仍保留慢轨体检供初选与故障让位接班）</span>
                   </div>
                 </div>
               </div>
-            </template>
+
+              <div v-if="isFailoverStrategy" class="fss-kv-row">
+                <div class="fss-kv-key">
+                  <HintLabel text="自动回切主节点" hint-key="node_group_failback" />
+                </div>
+                <div class="fss-kv-val">
+                  <label class="fss-ge-toggle">
+                    <input v-model="form.probe.failback_enabled" type="checkbox" @change="probeTouched = true" />
+                    <span v-if="form.probe.failback_enabled">高优先级节点恢复健康（慢轨连通 2 次）后自动切回</span>
+                    <span v-else class="fss-ge-muted">已关闭回切：切到备用后保持粘滞，直到当前备用也故障</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="fss-kv-row">
+                <div class="fss-kv-key">
+                  <HintLabel text="慢轨探测节拍" hint-key="node_group_probe_interval" />
+                </div>
+                <div class="fss-kv-val">
+                  <div class="fss-ge-triple">
+                    <div class="fss-ge-sub-field">
+                      <HintLabel text="备用间隔(秒)" hint-key="node_group_probe_interval" />
+                      <input
+                        v-model.number="form.probe.interval_sec"
+                        type="number"
+                        min="15"
+                        max="600"
+                        class="fss-input fss-mono"
+                        :placeholder="String(strategyProbeDefaults.interval_sec)"
+                        @input="probeTouched = true"
+                      />
+                    </div>
+                    <div class="fss-ge-sub-field">
+                      <HintLabel text="超时(ms)" hint-key="node_group_probe_timeout" />
+                      <input
+                        v-model.number="form.probe.timeout_ms"
+                        type="number"
+                        min="500"
+                        max="15000"
+                        step="500"
+                        class="fss-input fss-mono"
+                        :placeholder="String(strategyProbeDefaults.timeout_ms)"
+                        @input="probeTouched = true"
+                      />
+                    </div>
+                    <div class="fss-ge-sub-field">
+                      <HintLabel text="采样窗口(次)" hint-key="node_group_probe_sampling" />
+                      <input
+                        v-model.number="form.probe.sampling"
+                        type="number"
+                        min="1"
+                        max="10"
+                        class="fss-input fss-mono"
+                        :placeholder="String(strategyProbeDefaults.sampling)"
+                        @input="probeTouched = true"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="isLeastLoadStrategy" class="fss-kv-row">
+                <div class="fss-kv-key">
+                  <HintLabel text="候选准入门槛" hint-key="node_group_least_load_tune" />
+                </div>
+                <div class="fss-kv-val">
+                  <div class="fss-ge-pair">
+                    <div class="fss-ge-sub-field">
+                      <HintLabel text="最大延迟(ms)" hint-key="node_group_max_rtt" />
+                      <input
+                        v-model.number="form.probe.max_rtt_ms"
+                        type="number"
+                        min="0"
+                        max="15000"
+                        step="100"
+                        class="fss-input fss-mono"
+                        placeholder="1000"
+                        @input="probeTouched = true"
+                      />
+                    </div>
+                    <div class="fss-ge-sub-field">
+                      <HintLabel text="最大失败率(%)" hint-key="node_group_tolerance" />
+                      <input
+                        v-model.number="form.probe.tolerance_pct"
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        class="fss-input fss-mono"
+                        placeholder="1"
+                        @input="probeTouched = true"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="!isManualStrategy" class="fss-kv-row fss-ge-fallback-row">
+                <div class="fss-kv-key">
+                  <HintLabel text="全挂兜底方式" hint-key="node_group_fallback" />
+                </div>
+                <div class="fss-kv-val">
+                  <div :class="form.fallback_mode === 'node' ? 'fss-ge-pair' : 'fss-ge-single'">
+                    <select v-model="form.fallback_mode" class="fss-select fss-ctrl-full" aria-label="全组成员不可用时的兜底策略">
+                      <option v-for="fb in GROUP_FALLBACK_MODES" :key="fb.value" :value="fb.value">{{ fb.label }}</option>
+                    </select>
+                    <select
+                      v-if="form.fallback_mode === 'node'"
+                      v-model="fallbackTargetKey"
+                      class="fss-select fss-ctrl-full"
+                      aria-label="回退备用节点"
+                    >
+                      <optgroup
+                        v-for="grp in fallbackNodeGroups"
+                        :key="grp.key"
+                        :label="`${grp.label} (${grp.nodes.length})`"
+                      >
+                        <option
+                          v-for="n in grp.nodes"
+                          :key="n.id"
+                          :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
+                        >
+                          {{ formatPhysicalNodeOptionLabel(n, displayIdx(n.id)) }}
+                        </option>
+                      </optgroup>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
 
             <div v-if="errorMsg" class="fss-ge-err-wrap">
               <div class="fss-err-bar" role="alert">
@@ -1442,50 +1757,184 @@ function submit() {
   color: var(--fss-brand-text);
 }
 
-.fss-ge-probe-note-wrap {
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--fss-kv-hline);
+.fss-ge-step1 {
+  display: block;
+  flex: 0 0 auto;
 }
-.fss-ge-probe-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  padding: 8px 10px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-brand-border);
-  background: var(--fss-brand-soft);
-  color: var(--fss-text-2);
-  font-size: 11.5px;
-  line-height: 1.5;
+.fss-ge-step3 {
+  display: block;
+  flex: 0 0 auto;
+  --fss-kv-label-w: 132px;
 }
-.fss-ge-probe-note-ico {
-  margin-top: 2px;
+.fss-ge-step3 :deep(.fss-kv-band) {
+  padding: 5px 12px;
+  min-height: 29px;
+  flex-wrap: nowrap;
+}
+.fss-ge-step3 :deep(.fss-kv-band:first-child) {
+  border-top: 0;
+}
+.fss-ge-step3 :deep(.fss-kv-band-left) {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.fss-ge-step3 :deep(.fss-kv-band-left > .fss-hint-lbl),
+.fss-ge-band-title {
   flex: none;
-  color: var(--fss-brand-text);
+  white-space: nowrap;
 }
-.fss-ge-probe-note strong {
-  color: var(--fss-text);
+.fss-ge-step3 :deep(.fss-kv-band-right) {
+  flex: none;
+  white-space: nowrap;
 }
-
-.fss-summary-box {
-  padding: 10px 12px;
-  border-radius: var(--fss-radius-sm);
-  border: 1px solid var(--fss-border);
-  background: var(--fss-surface-2);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.fss-ge-step3 :deep(.fss-kv-key) {
+  padding: 6px 10px;
   font-size: 12px;
+  white-space: nowrap;
 }
-.fss-summary-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.fss-summary-sub { font-size: 11px; color: var(--fss-text-3); }
-.fss-summary-note {
+.fss-ge-step3 :deep(.fss-kv-val) {
+  padding: 6px 12px;
+}
+.fss-ge-step3 :deep(.fss-ge-row-top .fss-kv-key) {
+  align-items: flex-start;
+  padding-top: 8px;
+}
+.fss-ge-step3 :deep(.fss-input),
+.fss-ge-step3 :deep(.fss-select) {
+  height: 26px;
+  font-size: 11.5px;
+}
+.fss-ge-band-goal {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--fss-text-3);
+  margin-left: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fss-ge-single {
+  width: 100%;
+  display: block;
+}
+.fss-ge-inline-bar {
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.fss-ge-inline-note {
+  font-size: 11.5px;
+  line-height: 1.35;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fss-ge-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--fss-border-strong);
+  flex: none;
+}
+.fss-ge-toggle {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fss-text-1);
+  cursor: pointer;
+  line-height: 1.35;
+  flex: none;
+  white-space: nowrap;
+}
+.fss-ge-toggle input[type="checkbox"],
+.fss-ge-cond-row input[type="checkbox"] {
+  accent-color: var(--fss-brand);
+  cursor: pointer;
+  margin: 0;
+  flex: none;
+}
+.fss-ge-muted { color: var(--fss-text-3); }
+.fss-ge-cond-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fss-ge-cond-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
+  font-size: 11.5px;
+  color: var(--fss-text-1);
+  cursor: pointer;
+  line-height: 1.3;
+}
+.fss-ge-cond-sub {
   font-size: 11px;
   color: var(--fss-text-3);
-  margin-top: 2px;
+}
+.fss-ge-mini-sel {
+  width: auto !important;
+  min-width: 48px;
+  height: 22px !important;
+  padding: 0 5px;
+  font-size: 11.5px;
+}
+.fss-ge-pair {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.fss-ge-triple {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.88fr) minmax(0, 1.04fr);
+  gap: 10px;
+}
+.fss-ge-sub-field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.fss-ge-sub-field :deep(.fss-hint-lbl) {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--fss-text-2);
+}
+.fss-ge-sub-grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.fss-ge-sub-num {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.fss-ge-sub-sel {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+}
+.fss-ge-sub-field > .fss-input {
+  flex: 1 1 0;
+  min-width: 48px;
+  width: 0;
+}
+.fss-ge-fallback-row {
+  border-top: 1px dashed var(--fss-border);
 }
 
 .fss-err-bar {
@@ -1526,6 +1975,19 @@ function submit() {
   }
   .fss-modal-body.is-step2 {
     overflow-y: auto;
+  }
+  .fss-ge-step3 {
+    --fss-kv-label-w: 100%;
+  }
+  .fss-ge-pair,
+  .fss-ge-triple {
+    grid-template-columns: 1fr;
+  }
+  .fss-ge-inline-bar {
+    flex-wrap: wrap;
+  }
+  .fss-ge-sep {
+    display: none;
   }
 }
 </style>

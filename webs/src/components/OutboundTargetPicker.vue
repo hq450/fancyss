@@ -1,9 +1,11 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed, inject, watch } from 'vue';
 import {
   buildGroupedNodeOptions,
+  evaluateGroupMembers,
   fixedNodeProblem,
-  getGroupStrategyInfo,
+  formatPhysicalNodeOptionLabel,
+  formatVirtualNodeOptionLabel,
   resolveMainTargetInfo,
 } from '../shunt/schema.js';
 
@@ -22,10 +24,41 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue']);
 
+const displayIndexMap = inject('fssDisplayIndexMap', null);
 const mainInfo = computed(() =>
   resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
 );
 const groupedNodeOptions = computed(() => buildGroupedNodeOptions(props.nodes, props.nodeSections));
+
+const fallbackIndexMap = computed(() => {
+  const m = new Map();
+  let seq = 0;
+  for (const grp of groupedNodeOptions.value) {
+    for (const n of grp.nodes || []) {
+      const id = String(n.id || '');
+      if (id && !m.has(id)) m.set(id, ++seq);
+    }
+  }
+  return m;
+});
+
+function displayIdx(id) {
+  const key = String(id || '');
+  return displayIndexMap?.value?.get?.(key) || fallbackIndexMap.value.get(key) || key;
+}
+
+const virtualNodeOptions = computed(() =>
+  (props.nodeGroups || []).map((g, idx) => {
+    const cnt = props.nodes?.length
+      ? evaluateGroupMembers(g, props.nodes).validMembers.length
+      : (Array.isArray(g.members) ? g.members.length : 0);
+    return {
+      group: g,
+      vSeq: idx + 1,
+      label: formatVirtualNodeOptionLabel(g, idx + 1, cnt),
+    };
+  })
+);
 
 const action = computed(() => {
   if (props.modelValue === 'direct') return 'direct';
@@ -118,23 +151,23 @@ function onSelectNode(e) {
         <option value="main" :disabled="Boolean(mainInfo.problem)">
           ⭐ 当前主节点 ({{ mainInfo.optionLabel }})
         </option>
-        <optgroup v-if="nodeGroups.length" label="⚡ 虚拟节点（自动容灾 / 优选 / 手动选择）">
+        <optgroup v-if="virtualNodeOptions.length" :label="`虚拟节点 (${virtualNodeOptions.length})`">
           <option
-            v-for="g in nodeGroups"
-            :key="g.id"
-            :value="`group:${g.id}`"
+            v-for="v in virtualNodeOptions"
+            :key="v.group.id"
+            :value="`group:${v.group.id}`"
           >
-            ⚡ {{ g.name || g.id }} [{{ getGroupStrategyInfo(g.strategy).shortLabel }}]
+            {{ v.label }}
           </option>
         </optgroup>
-        <optgroup v-for="grp in groupedNodeOptions" :key="grp.key" :label="grp.label">
+        <optgroup v-for="grp in groupedNodeOptions" :key="grp.key" :label="`${grp.label} (${grp.nodes.length})`">
           <option
             v-for="n in grp.nodes"
             :key="n.id"
             :value="n.identity ? `node:${n.id}@${n.identity}` : `node:${n.id}`"
             :disabled="Boolean(fixedNodeProblem(n))"
           >
-            {{ n.name }} [{{ n.typeName }}]{{ n.latency && /^\d+$/.test(String(n.latency)) ? ` · ${n.latency}ms` : '' }}{{ fixedNodeProblem(n) ? ' · ' + fixedNodeProblem(n) : '' }}
+            {{ formatPhysicalNodeOptionLabel(n, displayIdx(n.id), fixedNodeProblem(n)) }}
           </option>
         </optgroup>
       </select>

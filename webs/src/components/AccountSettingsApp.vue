@@ -4,6 +4,7 @@ import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import NodeProtocolForm from './NodeProtocolForm.vue';
 import GroupEditorModal from './GroupEditorModal.vue';
+import VNodeLogModal from './VNodeLogModal.vue';
 import { shellState } from '../runtime/host.js';
 import {
   MAIN_MODE_OPTIONS,
@@ -17,6 +18,8 @@ import {
 import {
   evaluateGroupMembers,
   formatLatency,
+  formatPhysicalNodeOptionLabel,
+  formatVirtualNodeOptionLabel,
   getGroupStrategyInfo,
   uid,
 } from '../shunt/schema.js';
@@ -89,6 +92,11 @@ const formDirty = ref(false);
 const errorMsg = ref('');
 const applying = ref(false);
 const groupModal = ref({ open: false, group: null });
+const vnodeLogModal = ref({ open: false, group: null });
+
+function openVNodeLogModal() {
+  vnodeLogModal.value = { open: true, group: selectedVNodeItem.value?.group || null };
+}
 const vnodeMembersRef = ref(null);
 const VNODE_MEMBER_MAX_ROWS = 8;
 // Staged local draft for virtual node member removal/restore in Account Settings
@@ -264,7 +272,7 @@ const evaluatedVirtualNodes = computed(() => {
   const balMap = effectiveObservatory.value.balancers;
   const draft = vnodeMemberDraft.value;
   const evalNodeList = effectiveNodesForVNode.value;
-  return effectiveNodeGroups.value.map((origGroup) => {
+  return effectiveNodeGroups.value.map((origGroup, idx) => {
     const hasDraft = Boolean(draft && draft.groupId === origGroup.id);
     const group = hasDraft ? draft.group : origGroup;
     const evalRes = evaluateGroupMembers(group, evalNodeList, {
@@ -315,6 +323,7 @@ const evaluatedVirtualNodes = computed(() => {
     const activeInRuntime = Boolean(balInfo);
     const pendingManualRemoved = hasDraft ? (draft.pendingManualRemoved || []) : [];
     return {
+      vSeq: idx + 1,
       group,
       origGroup,
       hasDraft,
@@ -835,13 +844,11 @@ async function handleSaveApply() {
 }
 
 function formatNodeOptLabel(n) {
-  const idx = displayIdx(n.id);
-  const lat = n.latency && /^\d+$/.test(String(n.latency)) ? ` · ${n.latency}ms` : '';
-  return `${idx}. 【${n.typeLabel || '节点'}】${n.name}${lat}`;
+  return formatPhysicalNodeOptionLabel(n, displayIdx(n.id));
 }
 
 function formatVNodeOptLabel(item) {
-  return `⚡ 【虚拟节点】${item.group.name} · ${item.strategy.label} (${item.evalRes.validMembers.length}节点)`;
+  return formatVirtualNodeOptionLabel(item.group, item.vSeq, item.evalRes.validMembers.length);
 }
 </script>
 
@@ -994,13 +1001,56 @@ function formatVNodeOptLabel(item) {
         </div>
       </div>
 
-      <!-- Virtual Node Summary & Live Member Panel (when a Virtual Node is selected) -->
+      <!-- Compact Unified Virtual Node Header + Live Member Grid -->
       <template v-if="isVirtualSelected && selectedVNodeItem">
-        <div class="fss-kv-band fss-acc-vnode-band">
-          <div class="fss-kv-band-left">
-            <HintLabel text="虚拟节点出站概览" hint-key="virtual_node_intro" />
+        <div class="fss-kv-band fss-acc-vm-band fss-acc-vnode-band">
+          <div class="fss-kv-band-left fss-acc-vm-head-left">
+            <button
+              type="button"
+              class="fss-acc-vm-title-btn"
+              title="点击查看成员颜色含义与全部调度策略对比"
+              @click="openHintModal('node_group_strategy')"
+            >成员节点（{{ selectedVNodeItem.memberRows.length }}）</button>
+            <button
+              type="button"
+              class="fss-badge fss-badge--purple fss-acc-vm-strat-btn"
+              :title="`点击查看「${selectedVNodeItem.strategy.label}」策略详细说明`"
+              @click="openHintModal(`vnode_strategy_${selectedVNodeItem.group.strategy}`)"
+            >{{ selectedVNodeItem.strategy.label }}</button>
+            <span
+              v-if="selectedVNodeItem.activeMember"
+              class="fss-badge fss-badge--direct fss-acc-vm-active-pill"
+              :title="`${selectedVNodeItem.activeMember.label}${selectedVNodeItem.activeMember.lat.text && selectedVNodeItem.activeMember.lat.level !== 'na' ? ' · ' + selectedVNodeItem.activeMember.lat.text : ''}`"
+            >
+              ● {{ selectedVNodeItem.activeMember.label }}
+              <template v-if="selectedVNodeItem.activeMember.lat.text && selectedVNodeItem.activeMember.lat.level !== 'na'">
+                · {{ selectedVNodeItem.activeMember.lat.text }}
+              </template>
+            </span>
+            <span v-else class="fss-badge fss-badge--muted">待应用生效</span>
+            <span v-if="selectedVNodeItem.hasDraft" class="fss-badge fss-badge--warn">
+              {{ vnodeDraftChangeSummary }}
+            </span>
           </div>
           <div class="fss-kv-band-right">
+            <button
+              v-if="selectedVNodeItem.hasDraft"
+              type="button"
+              class="fss-btn fss-btn--xs"
+              :disabled="applying || saving"
+              @click="vnodeMemberDraft = null"
+            >撤销更改</button>
+            <button
+              v-if="!selectedVNodeItem.isManual && selectedVNodeItem.overrideTag"
+              type="button"
+              class="fss-btn fss-btn--xs"
+              title="解除手动锁定，恢复自动调度"
+              :disabled="overridingGroupId === selectedVNodeItem.group.id"
+              @click="overrideGroup(selectedVNodeItem.group.id, '')"
+            >
+              <FssIcon name="unlock" size="xs" />
+              <span>解除锁定</span>
+            </button>
             <button
               v-if="selectedVNodeItem.activeInRuntime"
               type="button"
@@ -1011,69 +1061,13 @@ function formatVNodeOptLabel(item) {
               <FssIcon name="speed" size="xs" />
               <span>{{ probing ? '复测中...' : '立即复测' }}</span>
             </button>
+            <button type="button" class="fss-btn fss-btn--xs" @click="openVNodeLogModal">
+              <FssIcon name="terminal" size="xs" />
+              <span>调度日志</span>
+            </button>
             <button type="button" class="fss-btn fss-btn--xs" @click="openEditVirtualNode">
               <FssIcon name="edit" size="xs" />
               <span>编辑策略/成员</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="fss-kv-row">
-          <div class="fss-kv-key">
-            <HintLabel
-              text="调度策略"
-              :hint-key="`vnode_strategy_${selectedVNodeItem.group.strategy}`"
-              :title="`查看「${selectedVNodeItem.strategy.label}」策略详细说明`"
-            />
-          </div>
-          <div class="fss-kv-val">
-            <div class="fss-acc-vnode-meta">
-              <span class="fss-badge fss-badge--purple">{{ selectedVNodeItem.strategy.label }}</span>
-              <span class="fss-acc-vnode-desc">{{ selectedVNodeItem.strategy.desc }}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="fss-kv-row">
-          <div class="fss-kv-key">{{ selectedVNodeItem.isManual ? '当前指定出口' : '当前活跃成员' }}</div>
-          <div class="fss-kv-val">
-            <div class="fss-acc-vnode-meta">
-              <span v-if="selectedVNodeItem.activeMember" class="fss-badge fss-badge--direct">
-                ● {{ selectedVNodeItem.activeMember.label }}
-                <template v-if="selectedVNodeItem.activeMember.lat.text && selectedVNodeItem.activeMember.lat.level !== 'na'">
-                  · {{ selectedVNodeItem.activeMember.lat.text }}
-                </template>
-              </span>
-              <span v-else class="fss-badge fss-badge--muted">待应用生效</span>
-              <button
-                v-if="!selectedVNodeItem.isManual && selectedVNodeItem.overrideTag"
-                type="button"
-                class="fss-btn fss-btn--xs"
-                :disabled="overridingGroupId === selectedVNodeItem.group.id"
-                @click="overrideGroup(selectedVNodeItem.group.id, '')"
-              >
-                <FssIcon name="unlock" size="xs" />
-                <span>恢复自动调度</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Scheme B: Full-Width 4-Column Ultra-Compact Member Grid (up to 32 uncut tiles) -->
-        <div class="fss-kv-band fss-acc-vm-band">
-          <div class="fss-kv-band-left">
-            <HintLabel
-              :text="`成员节点（${selectedVNodeItem.memberRows.length}）`"
-              hint-key="node_group_strategy"
-              title="查看成员颜色含义与全部调度策略对比"
-            />
-            <span v-if="selectedVNodeItem.hasDraft" class="fss-badge fss-badge--warn">
-              {{ vnodeDraftChangeSummary }}
-            </span>
-          </div>
-          <div v-if="selectedVNodeItem.hasDraft" class="fss-kv-band-right">
-            <button type="button" class="fss-btn fss-btn--xs" :disabled="applying || saving" @click="vnodeMemberDraft = null">
-              撤销成员更改
             </button>
           </div>
         </div>
@@ -1199,6 +1193,16 @@ function formatVNodeOptLabel(item) {
       @close="groupModal.open = false"
       @save="handleSaveVirtualNode"
     />
+
+    <VNodeLogModal
+      :open="vnodeLogModal.open"
+      :bridge="bridge"
+      :group="vnodeLogModal.group"
+      :groups="nodeGroups"
+      :nodes="displayNodes"
+      :nodes-host="nodesHostSnapshot"
+      @close="vnodeLogModal.open = false"
+    />
   </div>
 </template>
 
@@ -1263,18 +1267,65 @@ function formatVNodeOptLabel(item) {
 .fss-acc-vnode-band {
   background: linear-gradient(var(--fss-purple-soft), var(--fss-purple-soft)), var(--fss-surface-2);
 }
-.fss-acc-vnode-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.fss-acc-vnode-desc {
-  font-size: 11.5px;
-  color: var(--fss-text-2);
-}
 .fss-acc-vm-band {
   border-top: 1px solid var(--fss-kv-hline);
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.fss-acc-vm-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+.fss-acc-vm-title-btn {
+  flex: 0 0 auto;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  border-bottom: 1px dashed transparent;
+  transition: border-color 0.14s ease, opacity 0.14s ease;
+}
+.fss-acc-vm-title-btn:hover {
+  border-bottom-color: currentColor;
+  opacity: 0.9;
+}
+.fss-acc-vm-strat-btn {
+  flex: 0 0 auto;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+  transition: filter 0.14s ease, border-color 0.14s ease;
+}
+.fss-acc-vm-strat-btn:hover {
+  filter: brightness(1.14);
+}
+.fss-acc-vm-active-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 195px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fss-acc-vm-band .fss-kv-band-right {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+.fss-acc-vm-band .fss-kv-band-right .fss-btn--xs {
+  padding: 0 7px;
+  white-space: nowrap;
 }
 .fss-acc-vm-block {
   padding: 9px 12px 10px;
@@ -1450,6 +1501,9 @@ function formatVNodeOptLabel(item) {
   .fss-acc-vm-tile .fss-acc-vm-meta { display: inline-flex; }
 }
 @container fss-root (max-width: 580px) {
+  .fss-acc-vm-band {
+    flex-wrap: wrap;
+  }
   .fss-acc-vm-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

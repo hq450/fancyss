@@ -8,10 +8,29 @@ PATH=/koolshare/bin:/koolshare/scripts:/bin:/sbin:/usr/bin:/usr/sbin
 export PATH
 
 DBG_DIR=/tmp/fancyss-debug
+VNODE_DIR=/tmp/fancyss-vnode
 HOST_ROOT=/tmp/fancyss-host
 LEDGER=/koolshare/configs/fancyss/shunt-ledger
 MAX_BYTES=131072
+VNODE_MAX_BYTES=65536
 TAIL_LINES=400
+
+vnode_read_mode() {
+	local m=""
+	m=$(dbus get ss_vnode_log_mode 2>/dev/null || true)
+	case "$m" in
+	0|1|2) echo "$m" ;;
+	*) echo 1 ;;
+	esac
+}
+
+vnode_sync_mode_file() {
+	local m=""
+	m=$(vnode_read_mode)
+	mkdir -p "$VNODE_DIR" 2>/dev/null || return 1
+	chmod 700 "$VNODE_DIR" 2>/dev/null || :
+	printf '%s\n' "$m" >"$VNODE_DIR/mode" 2>/dev/null || return 1
+}
 
 uptime_sec() {
 	local up=""
@@ -94,6 +113,7 @@ cmd_cleanup() {
 	stop_guard xray
 	stop_guard chinadns
 	rm -rf "$DBG_DIR" 2>/dev/null || :
+	rm -f "$VNODE_DIR/events.jsonl" "$VNODE_DIR/events.jsonl.1" 2>/dev/null || :
 }
 
 cmd_status() {
@@ -101,6 +121,7 @@ cmd_status() {
 	local x_en=false x_lvl="info" x_rem=0 x_sz=0
 	local c_en=false c_rem=0 c_sz=0
 	local s_avail=false s_aud_sz=0 s_err_sz=0
+	local v_mode=1 v_sz=0 xv_cap="missing" xv_ver="" xv_bld="" xv_ok=false
 	local now=0 exp=0 gpid="" sz1=0 sz2=0
 
 	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] && en=1
@@ -155,15 +176,30 @@ cmd_status() {
 		fi
 	fi
 
-	printf '{"plugin_enabled":%s,"core":"%s","xray_available":%s,"dns_engine":"%s","max_bytes":%s,"xray":{"enabled":%s,"level":"%s","remaining_sec":%s,"size_bytes":%s},"chinadns":{"enabled":%s,"remaining_sec":%s,"size_bytes":%s},"smartdns":{"available":%s,"audit_bytes":%s,"error_bytes":%s}}\n' \
+	v_mode=$(vnode_read_mode)
+	sz1=$(file_bytes "$VNODE_DIR/events.jsonl")
+	sz2=$(file_bytes "$VNODE_DIR/events.jsonl.1")
+	v_sz=$((sz1 + sz2))
+	if [ -r /koolshare/scripts/ss_common_util.sh ]; then
+		. /koolshare/scripts/ss_common_util.sh
+		IFS='	' read -r xv_cap xv_ver xv_bld <<-EOF
+		$(fss_xray_probe_caps /koolshare/bin/xray 2>/dev/null || :)
+		EOF
+		[ -n "$xv_cap" ] || xv_cap="missing"
+		[ "$xv_cap" = "fancyss-vnode:v2" ] && xv_ok=true
+	fi
+
+	printf '{"plugin_enabled":%s,"core":"%s","xray_available":%s,"xray_vnode_capable":%s,"xray_caps":"%s","xray_ver":"%s","dns_engine":"%s","max_bytes":%s,"xray":{"enabled":%s,"level":"%s","remaining_sec":%s,"size_bytes":%s},"chinadns":{"enabled":%s,"remaining_sec":%s,"size_bytes":%s},"smartdns":{"available":%s,"audit_bytes":%s,"error_bytes":%s},"vnode":{"mode":%s,"size_bytes":%s,"max_bytes":%s}}\n' \
 		"$([ "$en" = 1 ] && echo true || echo false)" \
 		"$core" \
 		"$xray_avail" \
+		"$xv_ok" "$xv_cap" "$xv_ver" \
 		"$dns_eng" \
 		"$((MAX_BYTES * 2))" \
 		"$x_en" "$x_lvl" "$x_rem" "$x_sz" \
 		"$c_en" "$c_rem" "$c_sz" \
-		"$s_avail" "$s_aud_sz" "$s_err_sz"
+		"$s_avail" "$s_aud_sz" "$s_err_sz" \
+		"$v_mode" "$v_sz" "$((VNODE_MAX_BYTES * 2))"
 }
 
 cmd_read() {
@@ -184,6 +220,10 @@ cmd_read() {
 	smartdns-error)
 		slot=$(active_slot_dir 2>/dev/null || true)
 		[ -n "$slot" ] && [ -f "$slot/smart" ] && f2="$slot/smart.log"
+		;;
+	vnode)
+		f1="$VNODE_DIR/events.jsonl.1"
+		f2="$VNODE_DIR/events.jsonl"
 		;;
 	*)
 		return 1
@@ -217,10 +257,47 @@ cmd_clear() {
 		slot=$(active_slot_dir 2>/dev/null || true)
 		[ -n "$slot" ] && [ -f "$slot/smart.log" ] && : >"$slot/smart.log" 2>/dev/null || :
 		;;
+	vnode)
+		rm -f "$VNODE_DIR/events.jsonl" "$VNODE_DIR/events.jsonl.1" 2>/dev/null || :
+		;;
 	*)
 		return 1
 		;;
 	esac
+	return 0
+}
+
+cmd_vnode_mode() {
+	local mode="$1"
+	case "$mode" in
+	0|1|2) ;;
+	*) return 1 ;;
+	esac
+	dbus set ss_vnode_log_mode="$mode" >/dev/null 2>&1 || return 1
+	vnode_sync_mode_file || return 1
+	return 0
+}
+
+cmd_vnode_probe_event() {
+	local bal_csv="$1" mode="" ts="" b="" old_ifs=""
+	mode=$(vnode_read_mode)
+	[ "$mode" -ge 1 ] 2>/dev/null || return 0
+	mkdir -p "$VNODE_DIR" 2>/dev/null || return 0
+	chmod 700 "$VNODE_DIR" 2>/dev/null || :
+	ts=$(date +%s 2>/dev/null || echo 0)
+	if [ -z "$bal_csv" ]; then
+		printf '{"ts":%s,"bal":"*","lvl":1,"ev":"probe_now"}\n' "$ts" >>"$VNODE_DIR/events.jsonl" 2>/dev/null || :
+		return 0
+	fi
+	old_ifs=$IFS
+	IFS=,
+	for b in $bal_csv; do
+		case "$b" in
+		''|*[!A-Za-z0-9_.-]*) continue ;;
+		esac
+		printf '{"ts":%s,"bal":"%s","lvl":1,"ev":"probe_now"}\n' "$ts" "$b" >>"$VNODE_DIR/events.jsonl" 2>/dev/null || :
+	done
+	IFS=$old_ifs
 	return 0
 }
 
@@ -341,6 +418,18 @@ enable) shift; cmd_enable "$@" ;;
 disable) cmd_disable "$2" ;;
 guard) cmd_guard "$2" "$3" ;;
 cleanup) cmd_cleanup ;;
+vnode-sync-mode) vnode_sync_mode_file ;;
+vnode-mode) cmd_vnode_mode "$2" ;;
+vnode-probe-event) cmd_vnode_probe_event "$2" ;;
+rpc-vnode-mode)
+	rpc_id="$2"; shift 2
+	if cmd_vnode_mode "$1"; then
+		rpc_reply "$rpc_id" "$rpc_id"
+	else
+		rpc_reply "$rpc_id" "FSS_LOG_ERR"
+		exit 1
+	fi
+	;;
 rpc-enable)
 	rpc_id="$2"; shift 2
 	if cmd_enable "$@"; then

@@ -235,6 +235,7 @@ apply|commit|run)
 	runtime-log-enable) shift; exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-enable "$rpc_id" "$@" ;;
 	runtime-log-disable) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-disable "$rpc_id" "$2" ;;
 	runtime-log-clear) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-clear "$rpc_id" "$2" ;;
+	runtime-vnode-log-mode) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-vnode-mode "$rpc_id" "$2" ;;
 	esac
 	;;
 *) deny ;;

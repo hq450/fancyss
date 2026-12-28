@@ -6,6 +6,12 @@ import { fssUi } from '../runtime/ui-state.js';
 import { fallback_copy_text } from '../runtime/utils.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 import { parseLogLines } from '../shunt/pages-utils.js';
+import {
+  VNODE_LOG_MODES,
+  buildVNodeLogContext,
+  parseVNodeLogText,
+  vnodeEventsToPlainText,
+} from '../shunt/vnode-log.js';
 
 const props = defineProps({
   bridge: { type: Object, default: null },
@@ -13,14 +19,16 @@ const props = defineProps({
 });
 
 const store = useShuntStore(props.bridge, props.productionGuard);
-const { skin, pagesRefreshTick } = store;
+const { skin, pagesRefreshTick, nodeGroups, displayNodes, nodesHostSnapshot } = store;
 provide('fssSkin', skin);
 
 const pagesHost = computed(() => props.bridge?.pagesHost || null);
 
-// 'plugin' | 'subscribe' | 'xray' | 'dns'
+// 'plugin' | 'subscribe' | 'xray' | 'vnode' | 'dns'
 const activeTab = ref('plugin');
 const smartdnsKind = ref('audit'); // 'audit' | 'error'
+const vnodeFilterBal = ref(''); // '' = all virtual nodes
+const vnodeSwitchOnly = ref(false);
 
 const runtimeStatus = ref({
   plugin_enabled: false,
@@ -31,6 +39,7 @@ const runtimeStatus = ref({
   xray: { enabled: false, level: 'info', remaining_sec: 0, size_bytes: 0 },
   chinadns: { enabled: false, remaining_sec: 0, size_bytes: 0 },
   smartdns: { available: false, audit_bytes: 0, error_bytes: 0 },
+  vnode: { mode: 1, size_bytes: 0, max_bytes: 131072 },
 });
 
 const xrayLevel = ref('info');
@@ -54,13 +63,15 @@ let countdownTimer = null;
 
 const isLogsPageVisible = computed(() => Number(shellState.activeTab) === 10);
 const isXrayTabAvailable = computed(() => Boolean(runtimeStatus.value.plugin_enabled && runtimeStatus.value.xray_available));
+const isVNodeTabAvailable = computed(() => Boolean(isXrayTabAvailable.value || (nodeGroups.value || []).length > 0));
 const isDnsTabAvailable = computed(() => Boolean(runtimeStatus.value.plugin_enabled));
 const dnsEngine = computed(() => (runtimeStatus.value.dns_engine === 'smartdns' ? 'smartdns' : 'chinadns'));
-const dnsTabLabel = computed(() => (dnsEngine.value === 'smartdns' ? 'SmartDNS 日志' : 'ChinaDNS-NG 日志'));
+const dnsTabLabel = computed(() => (dnsEngine.value === 'smartdns' ? 'SmartDNS' : 'ChinaDNS-NG'));
 
 const currentLoadKey = computed(() => {
   if (activeTab.value === 'subscribe') return 'subscribe';
   if (activeTab.value === 'xray') return 'xray';
+  if (activeTab.value === 'vnode') return 'vnode';
   if (activeTab.value === 'dns') {
     if (dnsEngine.value === 'smartdns') {
       return smartdnsKind.value === 'error' ? 'smartdns-error' : 'smartdns-audit';
@@ -70,10 +81,11 @@ const currentLoadKey = computed(() => {
   return 'plugin';
 });
 
-const isRuntimeLiveTab = computed(() => activeTab.value === 'xray' || activeTab.value === 'dns');
+const isRuntimeLiveTab = computed(() => activeTab.value === 'xray' || activeTab.value === 'dns' || activeTab.value === 'vnode');
 
 const isCurrentLiveEnabled = computed(() => {
   if (activeTab.value === 'xray') return Boolean(runtimeStatus.value.xray?.enabled);
+  if (activeTab.value === 'vnode') return true;
   if (activeTab.value === 'dns') {
     if (dnsEngine.value === 'smartdns') return Boolean(runtimeStatus.value.smartdns?.available);
     return Boolean(runtimeStatus.value.chinadns?.enabled);
@@ -91,6 +103,7 @@ const currentRemainingSec = computed(() => {
 
 const currentSizeBytes = computed(() => {
   if (activeTab.value === 'xray') return Number(runtimeStatus.value.xray?.size_bytes || 0);
+  if (activeTab.value === 'vnode') return Number(runtimeStatus.value.vnode?.size_bytes || 0);
   if (activeTab.value === 'dns') {
     if (dnsEngine.value === 'smartdns') {
       return Number(smartdnsKind.value === 'error' ? runtimeStatus.value.smartdns?.error_bytes : runtimeStatus.value.smartdns?.audit_bytes) || 0;
@@ -101,6 +114,7 @@ const currentSizeBytes = computed(() => {
 });
 
 const currentMaxBytes = computed(() => {
+  if (activeTab.value === 'vnode') return Number(runtimeStatus.value.vnode?.max_bytes || 131072);
   if (activeTab.value === 'dns' && dnsEngine.value === 'smartdns') {
     return smartdnsKind.value === 'error' ? 65536 : 262144;
   }
@@ -108,6 +122,34 @@ const currentMaxBytes = computed(() => {
 });
 
 const allLines = computed(() => parseLogLines(rawText.value));
+
+const vnodeLogContext = computed(() =>
+  buildVNodeLogContext({
+    groups: nodeGroups.value,
+    nodes: displayNodes.value,
+    nodesHost: nodesHostSnapshot.value,
+  })
+);
+
+const vnodeEvents = computed(() =>
+  activeTab.value === 'vnode'
+    ? parseVNodeLogText(rawText.value, vnodeLogContext.value, {
+        balancerTag: vnodeFilterBal.value,
+        switchOnly: vnodeSwitchOnly.value,
+        newestFirst: false,
+      })
+    : []
+);
+
+const hasExportableContent = computed(() =>
+  activeTab.value === 'vnode' ? vnodeEvents.value.length > 0 : allLines.value.length > 0
+);
+
+function groupBalTag(g) {
+  const id = String(g?.id || '').trim();
+  if (!id) return '';
+  return id.startsWith('bal_') ? id : `bal_${id}`;
+}
 
 function formatBytesShort(bytes) {
   const n = Math.max(0, Number(bytes) || 0);
@@ -189,11 +231,18 @@ async function refreshRuntimeStatus(syncDraft = false) {
       audit_bytes: Number(st.smartdns?.audit_bytes || 0),
       error_bytes: Number(st.smartdns?.error_bytes || 0),
     },
+    vnode: {
+      mode: Number(st.vnode?.mode) === 0 || Number(st.vnode?.mode) === 2 ? Number(st.vnode.mode) : 1,
+      size_bytes: Number(st.vnode?.size_bytes || 0),
+      max_bytes: Number(st.vnode?.max_bytes || 131072),
+    },
   };
   if (syncDraft && runtimeStatus.value.xray.enabled) {
     xrayLevel.value = runtimeStatus.value.xray.level;
   }
   if (activeTab.value === 'xray' && !isXrayTabAvailable.value) {
+    activeTab.value = 'plugin';
+  } else if (activeTab.value === 'vnode' && !isVNodeTabAvailable.value) {
     activeTab.value = 'plugin';
   } else if (activeTab.value === 'dns' && !isDnsTabAvailable.value) {
     activeTab.value = 'plugin';
@@ -260,10 +309,31 @@ async function selectTab(tab) {
   livePaused.value = false;
   rawText.value = '';
   errorText.value = '';
-  if (tab === 'xray' || tab === 'dns') {
+  if (tab === 'xray' || tab === 'dns' || tab === 'vnode') {
     await refreshRuntimeStatus(true);
   }
   fetchLog({ silent: false });
+}
+
+async function handleSetVNodeMode(mode) {
+  const next = Number(mode);
+  if (toggling.value || next === Number(runtimeStatus.value.vnode?.mode)) return;
+  if (!pagesHost.value?.setVNodeLogMode) return;
+  toggling.value = true;
+  try {
+    const res = await pagesHost.value.setVNodeLogMode(next);
+    if (!res?.ok) {
+      fssUi.msg(res?.message || '切换虚拟节点日志档位失败', { tone: 'danger' });
+      return;
+    }
+    runtimeStatus.value.vnode.mode = next;
+    const meta = VNODE_LOG_MODES.find((m) => m.value === next);
+    fssUi.msg(`虚拟节点日志已切换至「${meta?.label || next}」档（实时热生效，无需重启 Xray）`, { tone: 'success' });
+    await refreshRuntimeStatus(false);
+    fetchLog({ silent: true });
+  } finally {
+    toggling.value = false;
+  }
 }
 
 function switchSmartDnsKind(kind) {
@@ -346,7 +416,9 @@ function toggleLivePause() {
 }
 
 async function copyAll() {
-  const txt = allLines.value.map((l) => l.text).join('\n');
+  const txt = activeTab.value === 'vnode'
+    ? vnodeEventsToPlainText(vnodeEvents.value)
+    : allLines.value.map((l) => l.text).join('\n');
   if (!txt) return;
   const ok = await fallback_copy_text(txt);
   if (ok) {
@@ -359,7 +431,9 @@ async function copyAll() {
 }
 
 function downloadLog() {
-  const txt = allLines.value.map((l) => l.text).join('\n');
+  const txt = activeTab.value === 'vnode'
+    ? vnodeEventsToPlainText(vnodeEvents.value)
+    : allLines.value.map((l) => l.text).join('\n');
   if (!txt) return;
   const model = String(shellState.pkg?.model || 'router').replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'router';
   const now = new Date();
@@ -449,7 +523,7 @@ watch(() => props.bridge?.getSkin?.(), () => {
               @click="selectTab('plugin')"
             >
               <FssIcon name="terminal" size="xs" />
-              <span>插件日志</span>
+              <span>插件</span>
             </button>
             <button
               type="button"
@@ -460,7 +534,7 @@ watch(() => props.bridge?.getSkin?.(), () => {
               @click="selectTab('subscribe')"
             >
               <FssIcon name="sync" size="xs" />
-              <span>订阅日志</span>
+              <span>订阅</span>
             </button>
             <button
               v-if="isXrayTabAvailable"
@@ -473,7 +547,20 @@ watch(() => props.bridge?.getSkin?.(), () => {
             >
               <span v-if="runtimeStatus.xray.enabled" class="fss-live-dot" aria-hidden="true" />
               <FssIcon v-else name="activity" size="xs" />
-              <span>Xray 日志</span>
+              <span>Xray</span>
+            </button>
+            <button
+              v-if="isVNodeTabAvailable"
+              type="button"
+              class="fss-seg-btn"
+              :class="{ 'is-active': activeTab === 'vnode' }"
+              role="tab"
+              :aria-selected="activeTab === 'vnode'"
+              @click="selectTab('vnode')"
+            >
+              <span v-if="runtimeStatus.vnode.mode > 0" class="fss-live-dot" aria-hidden="true" />
+              <FssIcon v-else name="layers" size="xs" />
+              <span>虚拟节点</span>
             </button>
             <button
               v-if="isDnsTabAvailable"
@@ -515,11 +602,11 @@ watch(() => props.bridge?.getSkin?.(), () => {
             <FssIcon name="sync" size="xs" />
             <span>{{ loading ? '读取中…' : '刷新' }}</span>
           </button>
-          <button type="button" class="fss-btn fss-btn--xs" :disabled="!allLines.length" @click="copyAll">
+          <button type="button" class="fss-btn fss-btn--xs" :disabled="!hasExportableContent" @click="copyAll">
             <FssIcon :name="copied ? 'check' : 'copy'" size="xs" />
             <span>{{ copied ? '已复制' : '复制' }}</span>
           </button>
-          <button type="button" class="fss-btn fss-btn--xs" :disabled="!allLines.length" @click="downloadLog">
+          <button type="button" class="fss-btn fss-btn--xs" :disabled="!hasExportableContent" @click="downloadLog">
             <FssIcon name="download" size="xs" />
             <span>导出</span>
           </button>
@@ -568,6 +655,45 @@ watch(() => props.bridge?.getSkin?.(), () => {
             </button>
           </div>
         </template>
+      </div>
+
+      <div v-else-if="activeTab === 'vnode'" class="fss-live-strip" :class="{ 'is-live': runtimeStatus.vnode.mode > 0 }">
+        <div class="fss-live-desc">
+          <div class="fss-seg-mini" role="radiogroup" aria-label="虚拟节点日志档位">
+            <button
+              v-for="m in VNODE_LOG_MODES"
+              :key="m.value"
+              type="button"
+              class="fss-seg-mbtn"
+              :class="{ 'is-active': Number(runtimeStatus.vnode.mode) === m.value }"
+              :disabled="toggling"
+              :title="m.desc"
+              @click="handleSetVNodeMode(m.value)"
+            >{{ m.label }}</button>
+          </div>
+          <select
+            v-if="(nodeGroups || []).length > 0"
+            v-model="vnodeFilterBal"
+            class="fss-select fss-live-sel"
+            aria-label="按虚拟节点筛选"
+          >
+            <option value="">全部虚拟节点</option>
+            <option v-for="(g, idx) in nodeGroups" :key="g.id" :value="groupBalTag(g)">V{{ idx + 1 }}. {{ g.name }}</option>
+          </select>
+          <label class="fss-chk-inline">
+            <input v-model="vnodeSwitchOnly" type="checkbox" />
+            <span>仅看切换</span>
+          </label>
+          <span>
+            缓冲 <span class="fss-mono">{{ formatBytesShort(currentSizeBytes) }} / {{ formatBytesShort(currentMaxBytes) }}</span>
+          </span>
+        </div>
+        <div class="fss-live-ctrls">
+          <button type="button" class="fss-btn fss-btn--xs" @click="toggleLivePause">
+            <span>{{ livePaused ? '恢复自动刷新' : '暂停自动刷新' }}</span>
+          </button>
+          <button type="button" class="fss-btn fss-btn--xs" :disabled="clearing || !rawText.trim()" @click="handleClearLive">清空</button>
+        </div>
       </div>
 
       <div v-else-if="activeTab === 'dns' && dnsEngine === 'chinadns'" class="fss-live-strip" :class="{ 'is-live': runtimeStatus.chinadns.enabled }">
@@ -644,6 +770,38 @@ watch(() => props.bridge?.getSkin?.(), () => {
           <div v-else-if="isRuntimeLiveTab && !isCurrentLiveEnabled" class="fss-log-empty">
             {{ activeTab === 'xray' ? 'Xray 实时日志未开启，点击上方「开启实时日志」即可实时查看连接与分流命中。' : 'ChinaDNS-NG 实时日志未开启，点击上方「开启实时日志」即可实时查看域名解析与分组判定。' }}
           </div>
+          <div v-else-if="activeTab === 'vnode'">
+            <div v-if="loading && !vnodeEvents.length" class="fss-log-empty">正在读取虚拟节点调度日志…</div>
+            <div v-else-if="!vnodeEvents.length" class="fss-log-empty">
+              <template v-if="Number(runtimeStatus.vnode.mode) === 0">
+                当前已关闭虚拟节点调度日志，点击上方「标准」或「详细」即可实时开始记录（无需重启 Xray）。
+              </template>
+              <template v-else-if="vnodeSwitchOnly">
+                当前筛选下暂无出口切换记录，取消勾选「仅看切换」可查看探活保护与复测等事件。
+              </template>
+              <template v-else>
+                暂无虚拟节点调度记录；主出口初选、主动让位、竞争取代或手动锁定时将自动记录于此。
+              </template>
+            </div>
+            <div v-else class="fss-vnode-log-list">
+              <div
+                v-for="ev in vnodeEvents"
+                :key="ev.id"
+                class="fss-vnode-log-row"
+                :class="`is-${ev.badge.tone}`"
+              >
+                <span class="fss-vnode-log-time fss-mono">{{ ev.timeText }}</span>
+                <span class="fss-vnode-log-badge" :class="`is-${ev.badge.tone}`">{{ ev.badge.label }}</span>
+                <div class="fss-vnode-log-main">
+                  <div class="fss-vnode-log-top">
+                    <span v-if="!vnodeFilterBal" class="fss-vnode-log-grp">{{ ev.groupName }}</span>
+                    <span v-if="ev.transitionText" class="fss-vnode-log-trans">{{ ev.transitionText }}</span>
+                  </div>
+                  <div class="fss-vnode-log-reason">{{ ev.reasonText }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
           <div v-else-if="loading && !allLines.length" class="fss-log-empty">正在读取日志…</div>
           <div v-else-if="!allLines.length" class="fss-log-empty">
             暂无日志记录（等待新流量或任务输出）。
@@ -665,8 +823,8 @@ watch(() => props.bridge?.getSkin?.(), () => {
           </span>
         </div>
         <div class="fss-log-foot-right">
-          <button type="button" class="fss-foot-link" :disabled="!allLines.length" @click="scrollTopNow">回顶部</button>
-          <button type="button" class="fss-foot-link" :disabled="!allLines.length" @click="scrollBottom(true)">到底部</button>
+          <button type="button" class="fss-foot-link" :disabled="!hasExportableContent" @click="scrollTopNow">回顶部</button>
+          <button type="button" class="fss-foot-link" :disabled="!hasExportableContent" @click="scrollBottom(true)">到底部</button>
           <label class="fss-chk-inline">
             <input v-model="autoScroll" type="checkbox" />
             <span>自动滚至底部</span>
@@ -906,7 +1064,7 @@ watch(() => props.bridge?.getSkin?.(), () => {
   word-break: break-word;
 }
 
-.fss-log-line.is-section .fss-log-txt { color: var(--fss-brand-text); font-weight: 600; }
+.fss-log-line.is-section .fss-log-txt { color: var(--fss-brand-text); }
 .fss-log-line.is-error .fss-log-txt { color: var(--fss-block-text); }
 .fss-log-line.is-warn .fss-log-txt { color: var(--fss-warn-text); }
 .fss-log-line.is-success .fss-log-txt { color: var(--fss-direct-text); }
@@ -979,5 +1137,102 @@ watch(() => props.bridge?.getSkin?.(), () => {
 .fss-chk-inline input[type='checkbox'] {
   margin: 0;
   accent-color: var(--fss-brand);
+}
+
+.fss-vnode-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px;
+}
+.fss-vnode-log-row {
+  display: grid;
+  grid-template-columns: 128px 66px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface);
+  font-size: 11.5px;
+  line-height: 1.42;
+}
+.fss-vnode-log-row.is-warn { border-left: 2px solid var(--fss-warn-text, #f59e0b); }
+.fss-vnode-log-row.is-danger { border-left: 2px solid var(--fss-block-text, #ef4444); }
+.fss-vnode-log-row.is-brand { border-left: 2px solid var(--fss-brand-text, #38bdf8); }
+.fss-vnode-log-row.is-ok { border-left: 2px solid var(--fss-direct-text, #22c55e); }
+.fss-vnode-log-row.is-purple { border-left: 2px solid var(--fss-purple, #a78bfa); }
+.fss-vnode-log-time {
+  font-size: 11px;
+  color: var(--fss-text-3);
+  white-space: nowrap;
+  padding-top: 1px;
+}
+.fss-vnode-log-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+  color: var(--fss-text-2);
+}
+.fss-vnode-log-badge.is-warn {
+  background: var(--fss-warn-soft);
+  border-color: var(--fss-warn-border);
+  color: var(--fss-warn-text);
+}
+.fss-vnode-log-badge.is-danger {
+  background: var(--fss-block-soft);
+  border-color: var(--fss-block-border);
+  color: var(--fss-block-text);
+}
+.fss-vnode-log-badge.is-brand {
+  background: var(--fss-brand-soft);
+  border-color: var(--fss-brand-border);
+  color: var(--fss-brand-text);
+}
+.fss-vnode-log-badge.is-ok {
+  background: var(--fss-direct-soft);
+  border-color: var(--fss-direct-border);
+  color: var(--fss-direct-text);
+}
+.fss-vnode-log-badge.is-purple {
+  background: var(--fss-purple-soft);
+  border-color: var(--fss-purple-border);
+  color: var(--fss-purple);
+}
+.fss-vnode-log-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fss-vnode-log-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fss-vnode-log-grp {
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--fss-purple-soft);
+  color: var(--fss-purple);
+  font-weight: 600;
+}
+.fss-vnode-log-trans {
+  font-weight: 600;
+  color: var(--fss-text);
+  word-break: break-word;
+}
+.fss-vnode-log-reason {
+  color: var(--fss-text-2);
+  word-break: break-word;
 }
 </style>

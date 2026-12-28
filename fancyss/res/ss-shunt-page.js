@@ -638,6 +638,7 @@
 			enableRuntimeLog: function (target, opts) { return h().enableRuntimeLog ? h().enableRuntimeLog(target, opts) : Promise.resolve({ ok: false }); },
 			disableRuntimeLog: function (target) { return h().disableRuntimeLog ? h().disableRuntimeLog(target) : Promise.resolve({ ok: false }); },
 			clearRuntimeLog: function (kind) { return h().clearRuntimeLog ? h().clearRuntimeLog(kind) : Promise.resolve({ ok: false }); },
+			setVNodeLogMode: function (mode) { return h().setVNodeLogMode ? h().setVNodeLogMode(mode) : Promise.resolve({ ok: false }); },
 			getAddonsSnapshot: function () { return h().getAddonsSnapshot ? h().getAddonsSnapshot() : null; },
 			exportBackup: function (kind) { return h().exportBackup ? h().exportBackup(kind) : Promise.resolve({ ok: false }); },
 			packPlugin: function () { return h().packPlugin ? h().packPlugin() : Promise.resolve({ ok: false }); },
