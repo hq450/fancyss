@@ -35,6 +35,7 @@ const props = defineProps({
   mainMode: { type: Number, default: 7 },
   proxyIpv6: { type: Boolean, default: false },
   lanDevices: { type: Array, default: () => [] },
+  lanDevicesLoading: { type: Boolean, default: false },
   tailscalePeers: { type: Array, default: () => [] },
   tailscalePeersLoaded: { type: Boolean, default: true },
   tailscalePeersLoading: { type: Boolean, default: false },
@@ -48,7 +49,7 @@ const props = defineProps({
   presetMeta: { type: Object, default: () => ({}) },
 });
 
-const emit = defineEmits(['close', 'save', 'open-guide', 'open-import', 'refresh-tailscale']);
+const emit = defineEmits(['close', 'save', 'open-guide', 'open-import', 'refresh-lan', 'refresh-tailscale']);
 
 const modalRef = ref(null);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
@@ -72,8 +73,8 @@ const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   fallbackWidth: () => (props.mode === 'members' ? 600 : 720),
   matchViewportWidth: false,
   verticalAnchor: 'center',
-  maxHeightRatio: 0.88,
-  fixedHeight: () => (props.mode === 'members' ? 560 : 620),
+  maxHeightRatio: 0.90,
+  fixedHeight: () => (props.mode === 'members' ? 640 : 700),
   watchSources: () => `${props.mode}:${step.value}`,
 });
 
@@ -100,8 +101,15 @@ const customPortCheck = computed(() =>
     : { ok: true }
 );
 
+const LAST_MEMBER_WARN = '至少应该保留一个设备，如果希望删除这条设备分流规则，请在设备分流卡片中操作';
+const requiresMinOneMember = computed(() => isMembersOnly.value || isEdit.value);
+
+function onMinMembersBlocked() {
+  errorMsg.value = LAST_MEMBER_WARN;
+}
+
 const modalTitle = computed(() => {
-  if (isMembersOnly.value) return `管理适用设备 · ${cardDisplayName(form.value)}`;
+  if (isMembersOnly.value) return `设备请求 · ${cardDisplayName(form.value)}`;
   if (props.copy) return '复制设备分流';
   if (isEdit.value) return `编辑设备分流 · ${cardDisplayName(form.value)}`;
   return '新建设备分流';
@@ -114,8 +122,8 @@ const defaultTargetDisplay = computed(() => {
   const r = resolveNodeTarget(target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
   if (r.kind === 'direct') return 'Xray 直连 (DIRECT)';
   if (r.kind === 'block') return 'Xray 屏蔽 (REJECT)';
-  if (r.kind === 'main') return r.isVirtualMain ? `当前主节点（⚡ ${r.label}）` : `当前主节点（${r.label}）`;
-  if (r.kind === 'group') return `⚡ ${r.label}`;
+  if (r.kind === 'main') return `当前主节点（${r.label}）`;
+  if (r.kind === 'group') return r.label;
   return r.label || '出站节点';
 });
 
@@ -136,9 +144,9 @@ watch(
         members: [],
         gate: {
           ingress_mode: 'chnroute',
-          ports: props.mainMode === 7 ? 'all' : 'common',
+          ports: 'common',
           custom_ports: '',
-          udp: true,
+          udp: false,
           quic_block: true,
         },
       });
@@ -156,13 +164,8 @@ watch([form, xDefaultKey], () => {
 function chooseEngine(kind) {
   if (kind === 'xray') {
     form.value.mode = 7;
-    if (form.value.gate.ports === 'common') form.value.gate.ports = 'all';
-    form.value.gate.udp = true;
-  } else {
-    if (form.value.mode === 7) {
-      form.value.mode = 2;
-      form.value.gate.ports = 'common';
-    }
+  } else if (form.value.mode === 7) {
+    form.value.mode = 2;
   }
 }
 
@@ -214,8 +217,8 @@ function goStep(target) {
   errorMsg.value = '';
   if (target < 1 || target > 3) return;
   if (target > 1) {
-    if (requiresDeviceSelection.value && !hasSelectedDevice.value) {
-      errorMsg.value = '请至少选择 1 台客户端 / 设备后再进入下一步';
+    if ((requiresDeviceSelection.value || requiresMinOneMember.value) && !hasSelectedDevice.value) {
+      errorMsg.value = requiresMinOneMember.value ? LAST_MEMBER_WARN : '请至少选择 1 台客户端 / 设备后再进入下一步';
       step.value = 1;
       return;
     }
@@ -236,8 +239,8 @@ function goStep(target) {
 
 function submit() {
   errorMsg.value = '';
-  if (requiresDeviceSelection.value && !hasSelectedDevice.value) {
-    errorMsg.value = '请至少选择 1 台客户端 / 设备后再创建';
+  if ((requiresDeviceSelection.value || requiresMinOneMember.value) && !hasSelectedDevice.value) {
+    errorMsg.value = requiresMinOneMember.value ? LAST_MEMBER_WARN : '请至少选择 1 台客户端 / 设备后再创建';
     step.value = 1;
     return;
   }
@@ -346,12 +349,17 @@ function submit() {
           <DevicePoolPicker
             v-model="form.members"
             :lan-devices="lanDevices"
+            :lan-devices-loading="lanDevicesLoading"
             :tailscale-peers="tailscalePeers"
             :tailscale-peers-loaded="tailscalePeersLoaded"
             :tailscale-peers-loading="tailscalePeersLoading"
             :other-devices="otherDevices"
             :proxy-ipv6="proxyIpv6"
+            :min-members="requiresMinOneMember ? 1 : 0"
+            fill-height
+            @refresh-lan="emit('refresh-lan')"
             @refresh-tailscale="emit('refresh-tailscale')"
+            @min-members-blocked="onMinMembersBlocked"
           />
         </template>
 
@@ -404,12 +412,17 @@ function submit() {
           <DevicePoolPicker
             v-model="form.members"
             :lan-devices="lanDevices"
+            :lan-devices-loading="lanDevicesLoading"
             :tailscale-peers="tailscalePeers"
             :tailscale-peers-loaded="tailscalePeersLoaded"
             :tailscale-peers-loading="tailscalePeersLoading"
             :other-devices="otherDevices"
             :proxy-ipv6="proxyIpv6"
+            :min-members="requiresMinOneMember ? 1 : 0"
+            fill-height
+            @refresh-lan="emit('refresh-lan')"
             @refresh-tailscale="emit('refresh-tailscale')"
+            @min-members-blocked="onMinMembersBlocked"
           />
         </template>
 
@@ -657,7 +670,7 @@ function submit() {
 .fss-modal {
   position: fixed;
   width: min(600px, calc(100vw - 24px));
-  max-height: min(88dvh, 760px);
+  max-height: min(90dvh, 760px);
   display: flex;
   flex-direction: column;
   border-radius: var(--fss-radius);
@@ -773,7 +786,7 @@ function submit() {
   flex-direction: column;
   gap: 10px;
 }
-.fss-modal-body > * { flex-shrink: 0; }
+.fss-modal-body > :not(.fss-pool) { flex-shrink: 0; }
 
 .fss-row-between {
   display: flex;

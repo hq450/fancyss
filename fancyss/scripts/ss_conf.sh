@@ -254,7 +254,7 @@ backup_tar_do(){
 		ss_admin_views.sh ss_base.sh ss_base_dns.sh ss_chinadns_cache.sh \
 		ss_common_util.sh ss_conf.sh ss_config.sh ss_cron.sh \
 		ss_dns_cache_common.sh ss_dns_chinadns.sh ss_dns_joint.sh ss_dns_smartdns.sh \
-		ss_dns_test.sh ss_failover.sh ss_jq.sh \
+		ss_dns_test.sh ss_failover.sh ss_jq.sh ss_lan_clients.sh \
 		ss_lifecycle.sh ss_listeners.sh ss_local_import.sh ss_log.sh \
 		ss_node_backup.sh ss_node_common.sh ss_node_defaults.jq \
 		ss_node_migrate.sh ss_node_postsave.sh ss_node_subscribe.sh \

@@ -48,6 +48,8 @@ const {
   catalogRev,
   rulesetRev,
   lanDevices,
+  lanDevicesLoading,
+  loadLanDevices,
   tailscalePeers,
   tailscalePeersLoaded,
   tailscalePeersLoading,
@@ -105,10 +107,12 @@ const {
   checkApplyStatus,
   downloadDiagnosticJson,
   nodesHostSnapshot,
+  nodeDisplayIndexMap,
   openHintModal,
 } = store;
 
 provide('fssOpenHint', openHintModal);
+provide('fssDisplayIndexMap', nodeDisplayIndexMap);
 
 const nodeSections = computed(() => nodesHostSnapshot.value?.sections || []);
 const wblistCounts = computed(() => nodesHostSnapshot.value?.wblistCounts || null);
@@ -168,6 +172,29 @@ function jumpToWblistTab() {
     window.fssSwitchTab(4);
   }
 }
+const scopeModal = ref({ open: false, allHosts: false });
+const scopeModalRef = ref(null);
+useModalA11y(() => scopeModal.value.open, scopeModalRef, () => {
+  scopeModal.value.open = false;
+});
+const { modalStyle: scopeModalStyle } = usePluginModalPosition(
+  () => scopeModal.value.open,
+  scopeModalRef,
+  {
+    fallbackWidth: 480,
+    matchViewportWidth: false,
+    verticalAnchor: 'center',
+    maxHeightRatio: 0.82,
+  }
+);
+function openScopeModal({ allHosts = false } = {}) {
+  scopeModal.value = { open: true, allHosts: Boolean(allHosts) };
+}
+function openAddDeviceFromScope() {
+  scopeModal.value.open = false;
+  openAddDevice();
+}
+
 const globalConfirmModal = ref({
   open: false,
   cardKey: '',
@@ -332,6 +359,7 @@ async function locateTarget({ cardId, ruleId = '' }) {
 }
 
 watch(showTracer, (on) => {
+  if (on) loadLanDevices();
   if (on && !tailscalePeersLoaded.value) loadTailscalePeers();
 });
 
@@ -339,33 +367,20 @@ watch(showTracer, (on) => {
 async function openAddDevice() {
   if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'create', copy: false, card: null };
+  loadLanDevices();
   loadTailscalePeers();
 }
 async function openEditDevice(card) {
   if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'edit', copy: false, card };
+  loadLanDevices();
   loadTailscalePeers();
 }
 async function openManageMembers(card) {
   if (!catalogReady.value) await ensureCatalogReady();
   deviceModal.value = { open: true, mode: 'members', copy: false, card };
+  loadLanDevices();
   loadTailscalePeers();
-}
-function handleToggleMember({ cardId, memberId }) {
-  const card = profiles.value.devices.find(c => c.id === cardId);
-  const member = card?.members?.find(m => m.id === memberId);
-  if (!member) return;
-  member.enabled = member.enabled === false;
-  markDirty();
-}
-function handleRemoveMember({ cardId, memberId }) {
-  const card = profiles.value.devices.find(c => c.id === cardId);
-  if (!card?.members) return;
-  const idx = card.members.findIndex(m => m.id === memberId);
-  if (idx < 0) return;
-  const removed = card.members.splice(idx, 1)[0];
-  markDirty();
-  showBanner('info', `已从【${cardDisplayName(card)}】移出设备「${removed.label || removed.ip || removed.mac}」`);
 }
 async function openExportTemplate(card) {
   if (!catalogReady.value) await ensureCatalogReady();
@@ -374,6 +389,7 @@ async function openExportTemplate(card) {
 async function openImportTemplate() {
   if (!catalogReady.value) await ensureCatalogReady();
   templateModal.value = { open: true, mode: 'import', card: null };
+  loadLanDevices();
   loadTailscalePeers();
 }
 function handleImportCard(card) {
@@ -404,6 +420,7 @@ function deleteDevice(id) {
 }
 function duplicateDevice(card) {
   deviceModal.value = { open: true, mode: 'create', copy: true, card: cloneDevice(card) };
+  loadLanDevices();
   loadTailscalePeers();
 }
 function toggleDevice(id) {
@@ -608,8 +625,8 @@ function handleSaveOutbound({ oldKey, target }) {
   if (changed > 0) {
     const resolved = resolveNodeTarget(target, displayNodes.value, displayCurrentNode.value, [], nodeGroups.value, mainTarget.value);
     const newLabel = resolved.kind === 'main'
-      ? (resolved.isVirtualMain ? `主节点（⚡ ${resolved.label}）` : `主节点（${resolved.label}）`)
-      : resolved.kind === 'group' ? `⚡ ${resolved.label}` : (resolved.label || '新出站');
+      ? `主节点（${resolved.label}）`
+      : (resolved.label || '新出站');
     markDirty();
     showBanner('info', `已将【${box.title}】内 ${changed} 处「${meta?.label || '原出站'}」统一更换为「${newLabel}」`);
   }
@@ -842,9 +859,6 @@ function handleAckGlobal(cardKey) {
             <span>设备分流</span>
             <span class="fss-badge fss-badge--muted">{{ profiles.devices.length }} 组</span>
           </div>
-          <div class="fss-section-right">
-            <span class="fss-section-sub">从上到下首次匹配 · 拖动策略调整顺序</span>
-          </div>
         </div>
         <div class="fss-card-stack">
           <DeviceCard
@@ -890,8 +904,7 @@ function handleAckGlobal(cardKey) {
             @open-guide="openIngressGuide($event)"
             @edit-device="openEditDevice"
             @manage-members="openManageMembers"
-            @toggle-member="handleToggleMember"
-            @remove-member="handleRemoveMember"
+            @inspect-scope="openScopeModal"
             @export-template="openExportTemplate"
             @duplicate-device="duplicateDevice"
             @delete-device="deleteDevice"
@@ -999,6 +1012,7 @@ function handleAckGlobal(cardKey) {
           :main-mode="mainMode"
           :proxy-ipv6="proxyIpv6"
           :lan-devices="lanDevices"
+          :lan-devices-loading="lanDevicesLoading"
           :tailscale-peers="tailscalePeers"
           :tailscale-peers-loaded="tailscalePeersLoaded"
           :tailscale-peers-loading="tailscalePeersLoading"
@@ -1014,6 +1028,7 @@ function handleAckGlobal(cardKey) {
           @save="saveDevice"
           @open-guide="openIngressGuide($event)"
           @open-import="openImportTemplate()"
+          @refresh-lan="loadLanDevices({ force: true })"
           @refresh-tailscale="loadTailscalePeers({ force: true })"
         />
 
@@ -1028,6 +1043,7 @@ function handleAckGlobal(cardKey) {
           :current-node="displayCurrentNode"
           :presets="presets"
           :lan-devices="lanDevices"
+          :lan-devices-loading="lanDevicesLoading"
           :tailscale-peers="tailscalePeers"
           :tailscale-peers-loaded="tailscalePeersLoaded"
           :tailscale-peers-loading="tailscalePeersLoading"
@@ -1035,6 +1051,7 @@ function handleAckGlobal(cardKey) {
           :proxy-ipv6="proxyIpv6"
           @close="templateModal.open = false"
           @import-card="handleImportCard"
+          @refresh-lan="loadLanDevices({ force: true })"
           @refresh-tailscale="loadTailscalePeers({ force: true })"
         />
 
@@ -1089,6 +1106,61 @@ function handleAckGlobal(cardKey) {
             </div>
             <div v-if="!applyFeedback.running && applyFeedback.kind === 'log'" class="fss-confirm-foot">
               <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="applyFeedback.open = false">关闭</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Request Scope Explanation Modal (全部请求 / 剩余请求) -->
+        <div v-if="scopeModal.open" class="fss-confirm-mask" @click.self="scopeModal.open = false">
+          <div
+            ref="scopeModalRef"
+            class="fss-confirm-modal"
+            :style="scopeModalStyle"
+            role="dialog"
+            aria-modal="true"
+            :aria-label="scopeModal.allHosts ? '全部请求范围说明' : '剩余请求范围说明'"
+            tabindex="-1"
+          >
+            <div class="fss-confirm-head">
+              <span>{{ scopeModal.allHosts ? '全部请求 · 生效设备说明' : '剩余请求 · 生效设备说明' }}</span>
+              <button type="button" class="fss-icon-btn" aria-label="关闭" @click="scopeModal.open = false">×</button>
+            </div>
+            <div class="fss-confirm-body">
+              <template v-if="scopeModal.allHosts">
+                <p>当前未配置自定义设备分流，本策略直接覆盖<strong>本路由器局域网下的全部设备</strong>（开启 IPv6 代理时同步覆盖局域网 IPv6 终端）。</p>
+                <ul class="fss-confirm-list">
+                  <li>不包含 Tailscale 等远程 VPN 终端（<code>100.64.0.0/10</code>）。</li>
+                  <li>如需为单台/多台局域网设备或 Tailscale 节点设置独立分流规则，可点击「新建设备分流」单独编排。</li>
+                </ul>
+              </template>
+              <template v-else>
+                <p>本策略作为默认兜底规则，覆盖<strong>除上方已启用的设备分流外，本路由器局域网下其余全部设备</strong>。</p>
+                <div v-if="profiles.devices.length" class="fss-scope-groups">
+                  <div class="fss-scope-groups-lbl">上方已配置的设备分流（优先匹配）：</div>
+                  <div class="fss-scope-chips">
+                    <span
+                      v-for="d in profiles.devices"
+                      :key="d.id"
+                      class="fss-scope-chip"
+                      :class="{ 'is-paused': d.enabled === false }"
+                    >
+                      <span>{{ cardDisplayName(d) }}</span>
+                      <span class="fss-scope-cnt">{{ (d.members || []).filter(m => m.enabled !== false).length }} 台</span>
+                      <span v-if="d.enabled === false" class="fss-scope-state">已暂停</span>
+                    </span>
+                  </div>
+                </div>
+                <ul class="fss-confirm-list">
+                  <li>流量按设备策略顺序「首次命中即停止」；若上方某条设备分流被暂停，其对应局域网设备的流量将自动回落到本「剩余请求」处理。</li>
+                  <li>不包含 Tailscale 等远程 VPN 终端（需在自定义设备分流中按需勾选）。</li>
+                </ul>
+              </template>
+            </div>
+            <div class="fss-confirm-foot">
+              <button v-if="scopeModal.allHosts" type="button" class="fss-btn fss-btn--sm" @click="openAddDeviceFromScope">
+                + 新建设备分流
+              </button>
+              <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" @click="scopeModal.open = false">知道了</button>
             </div>
           </div>
         </div>
@@ -1321,15 +1393,6 @@ function handleAckGlobal(cardKey) {
   border-radius: 50%;
   background: var(--fss-brand);
 }
-.fss-section-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.fss-section-sub {
-  font-size: 10.5px;
-  color: var(--fss-text-3);
-}
 
 .fss-card-stack {
   display: flex;
@@ -1455,6 +1518,58 @@ function handleAckGlobal(cardKey) {
   flex-direction: column;
   gap: 4px;
 }
+.fss-confirm-body code {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--fss-surface-2);
+  font-family: var(--fss-mono);
+  font-size: 11px;
+}
+.fss-scope-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: var(--fss-radius-sm);
+  border: 1px solid var(--fss-border);
+  background: var(--fss-surface-2);
+}
+.fss-scope-groups-lbl {
+  font-size: 11px;
+  color: var(--fss-text-3);
+}
+.fss-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.fss-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+  color: var(--fss-brand-text);
+  font-size: 11.5px;
+}
+.fss-scope-chip.is-paused {
+  border-color: var(--fss-border);
+  background: transparent;
+  color: var(--fss-text-3);
+  border-style: dashed;
+}
+.fss-scope-cnt {
+  font-size: 10.5px;
+  opacity: 0.85;
+}
+.fss-scope-state {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
 .fss-confirm-guide {
   align-self: flex-start;
   padding: 0;
@@ -1502,9 +1617,6 @@ function handleAckGlobal(cardKey) {
   .fss-adv-shunt {
     padding: 0;
     gap: 8px;
-  }
-  .fss-section-sub {
-    display: none;
   }
 }
 </style>

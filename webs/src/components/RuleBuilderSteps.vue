@@ -200,12 +200,8 @@ const flowSummary = computed(() => {
   const resolved = resolveNodeTarget(draft.target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
   const outLabel =
     resolved.kind === 'main'
-      ? resolved.isVirtualMain
-        ? `主节点（⚡ ${resolved.label}）`
-        : `主节点（${resolved.label}）`
-      : resolved.kind === 'group'
-        ? `⚡ ${resolved.label}`
-        : resolved.label;
+      ? `主节点（${resolved.label}）`
+      : resolved.label;
   return { matchLabel, scope: `${netLabel} · ${portLabel}`, outLabel };
 });
 

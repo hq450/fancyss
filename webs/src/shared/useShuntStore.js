@@ -65,6 +65,8 @@ function createShuntStore(bridge, productionGuard = false) {
   const catalogRev = ref('');
   const rulesetRev = ref('');
   const lanDevices = ref([]);
+  const lanDevicesLoading = ref(false);
+  let lanDevicesPromise = null;
   const tailscalePeers = ref([]);
   const tailscalePeersLoaded = ref(Boolean(bridge?.isMock));
   const tailscalePeersLoading = ref(false);
@@ -106,6 +108,37 @@ function createShuntStore(bridge, productionGuard = false) {
     } catch {
       // ignore storage errors
     }
+  }
+
+  async function loadLanDevices({ force = false } = {}) {
+    if (bridge?.isMock) {
+      lanDevices.value = bridge.getLanDevices?.() || lanDevices.value;
+      return lanDevices.value;
+    }
+    const readJsonView = bridge?.pagesHost?.readJsonView;
+    if (typeof readJsonView !== 'function') {
+      return lanDevices.value;
+    }
+    if (!force && lanDevicesPromise) return lanDevicesPromise;
+    lanDevicesLoading.value = true;
+    const req = (async () => {
+      try {
+        const res = await readJsonView(force ? 'lan-clients-refresh' : 'lan-clients');
+        if (Array.isArray(res?.devices)) {
+          lanDevices.value = res.devices;
+        } else if (Array.isArray(res)) {
+          lanDevices.value = res;
+        }
+      } catch {
+        // preserve existing lanDevices if refresh fails
+      } finally {
+        lanDevicesLoading.value = false;
+        if (lanDevicesPromise === req) lanDevicesPromise = null;
+      }
+      return lanDevices.value;
+    })();
+    lanDevicesPromise = req;
+    return req;
   }
 
   async function loadTailscalePeers({ force = false } = {}) {
@@ -1444,6 +1477,8 @@ function createShuntStore(bridge, productionGuard = false) {
     catalogRev,
     rulesetRev,
     lanDevices,
+    lanDevicesLoading,
+    loadLanDevices,
     tailscalePeers,
     tailscalePeersLoaded,
     tailscalePeersLoading,

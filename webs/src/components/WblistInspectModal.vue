@@ -14,6 +14,8 @@ const props = defineProps({
 const emit = defineEmits(['close', 'jump-edit']);
 
 const modalRef = ref(null);
+const searchQuery = ref('');
+const copied = ref(false);
 useModalA11y(() => props.open, modalRef, () => emit('close'));
 const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   fallbackWidth: 640,
@@ -22,9 +24,6 @@ const { modalStyle } = usePluginModalPosition(() => props.open, modalRef, {
   maxHeightRatio: 0.84,
   watchSources: () => `${props.kind}:${searchQuery.value}`,
 });
-
-const searchQuery = ref('');
-const copied = ref(false);
 
 watch(
   () => [props.open, props.kind],

@@ -8,12 +8,23 @@ const props = defineProps({
   card: { type: Object, required: true },
   mainMode: { type: Number, required: true },
   remaining: Boolean,
+  allHosts: Boolean,
+  memberCount: { type: Number, default: 0 },
   defaultMode: { type: [String, Number], default: 'follow' },
   editor: Boolean,
 });
-const emit = defineEmits(['mode', 'patch', 'edit', 'guide', 'request-global']);
+const emit = defineEmits(['mode', 'patch', 'edit', 'guide', 'request-global', 'inspect-source']);
 const gateLabel = ref(null);
 defineExpose({ gateLabel });
+
+const sourceLabel = computed(() => {
+  if (!props.remaining) return '设备请求';
+  return props.allHosts ? '全部请求' : '剩余请求';
+});
+const sourceTitle = computed(() => {
+  if (!props.remaining) return `点击查看与管理本组适用设备（当前 ${props.memberCount} 台）`;
+  return props.allHosts ? '点击查看「全部请求」生效范围说明' : '点击查看「剩余请求」生效范围说明';
+});
 
 const gate = computed(() => props.card.gate);
 const options = computed(() => kernelModeOptions(props.mainMode, { remaining: props.remaining }));
@@ -34,9 +45,17 @@ function selectIngress(value) {
 </script>
 
 <template>
-  <div class="fss-device-gate" role="group" aria-label="设备入口闸门">
+  <div class="fss-device-gate" role="group" :aria-label="sourceLabel">
     <div class="fss-gate-row" :class="{ 'has-ingress': fine, 'has-edit': !remaining && !editor }">
-      <span ref="gateLabel" class="fss-gate-label"><span class="fss-gate-dot" />入口闸门</span>
+      <button
+        v-if="!editor"
+        ref="gateLabel"
+        type="button"
+        class="fss-gate-label is-clickable"
+        :title="sourceTitle"
+        @click="emit('inspect-source')"
+      ><span class="fss-gate-dot" />{{ sourceLabel }}</button>
+      <span v-else ref="gateLabel" class="fss-gate-label"><span class="fss-gate-dot" />{{ sourceLabel }}</span>
       <ModePicker
         class="fss-gate-mode"
         :label="remaining ? 'iptables 分流模式 · 其余设备' : 'iptables 分流模式'"
@@ -120,6 +139,8 @@ function selectIngress(value) {
   box-sizing: border-box;
   height: var(--fss-mode-height, 26px);
   gap: 5px;
+  font-family: inherit;
+  font-size: inherit;
   font-weight: 600;
   color: var(--fss-brand-text);
   padding: 0 8px;
@@ -127,6 +148,17 @@ function selectIngress(value) {
   border-radius: var(--fss-radius-sm);
   background: var(--fss-brand-soft);
   white-space: nowrap;
+}
+.fss-gate-label.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, filter 0.15s ease, transform 0.1s ease;
+}
+.fss-gate-label.is-clickable:hover {
+  border-color: var(--fss-brand);
+  filter: brightness(1.14);
+}
+.fss-gate-label.is-clickable:active {
+  transform: translateY(0.5px);
 }
 .fss-gate-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .fss-device-gate .fss-select, .fss-device-gate .fss-input {

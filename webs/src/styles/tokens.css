@@ -297,8 +297,8 @@
  * Native Theme Card Signatures (ROG & TUF HUD 4-corner reticles, TS top stripe)
  * Purely visual background-image & border accents — ZERO layout / spacing shift.
  * ============================================================================ */
-.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-promo, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-kv-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
-.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-promo, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-kv-card, .fss-page-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
+.fss-adv-shunt[data-fss-skin="ROG"] :is(.fss-shell-promo, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-kv-card, .fss-page-card, .fss-prof-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer),
+.fss-adv-shunt[data-fss-skin="TUF"] :is(.fss-shell-promo, .fss-topbar, .fss-device-card, .fss-ng-card, .fss-node-sec, .fss-acc-card, .fss-kv-card, .fss-page-card, .fss-prof-card, .fss-filter-bar, .fss-main-card, .fss-main-exit-card, .fss-empty, .fss-empty-nodes, .fss-empty-stage, .fss-acc-empty, .fss-tools-footer, .fss-tracer) {
   --fss-reticle: linear-gradient(var(--fss-corner), var(--fss-corner));
   background-image:
     var(--fss-reticle), var(--fss-reticle), var(--fss-reticle), var(--fss-reticle),

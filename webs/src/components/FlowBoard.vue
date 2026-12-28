@@ -125,7 +125,7 @@ const mainInfo = computed(() =>
   resolveMainTargetInfo(props.mainTarget, props.nodes, props.currentNode, props.nodeGroups)
 );
 const mainNodeLabel = computed(() =>
-  mainInfo.value.isVirtual ? `⚡ ${mainInfo.value.label}` : (props.currentNode?.name || '主节点待选')
+  mainInfo.value.isVirtual ? mainInfo.value.label : (props.currentNode?.name || '主节点待选')
 );
 const emptyRulesText = computed(() => {
   if (isOnDemand.value && hasKernel.value) return '尚未添加按需规则 · 可添加需要代理或屏蔽的域名/IP';
@@ -206,7 +206,7 @@ const proxyDestination = computed(() => {
     return { label: 'Xray 入口', desc: '导入 Xray 核心，可在下方精细分流' };
   }
   const sub = mainInfo.value.isVirtual
-    ? `主节点 · ⚡ ${mainInfo.value.label}`
+    ? `主节点 · ${mainInfo.value.label}`
     : (props.currentNode?.name ? '主节点 · ' + props.currentNode.name : '主节点待选');
   if (props.mainMode === 7) {
     return { label: '固定主节点 (:3335)', sub, desc: '跳过设备分流规则' };
@@ -284,10 +284,10 @@ const xrayOutboundByKey = computed(() => {
 const defaultOutboundLabel = computed(() => {
   const r = resolveNodeTarget(props.defaultTarget, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
   if (r.kind === 'main') {
-    if (r.isVirtualMain) return `主节点 · ⚡ ${r.label}`;
+    if (r.isVirtualMain) return `主节点 · ${r.label}`;
     return props.currentNode?.id ? `主节点 · ${r.label}` : '主节点待选';
   }
-  if (r.kind === 'group') return `⚡ ${r.label}`;
+  if (r.kind === 'group') return r.label;
   return r.label;
 });
 
@@ -389,10 +389,10 @@ function getOutboundStat(ob) {
 function getRuleOutboundLabel(rule) {
   const r = resolveNodeTarget(rule.target, props.nodes, props.currentNode, [], props.nodeGroups, props.mainTarget);
   if (r.kind === 'main') {
-    if (r.isVirtualMain) return `主 · ⚡ ${r.label}`;
+    if (r.isVirtualMain) return `主 · ${r.label}`;
     return props.currentNode?.id ? `主 · ${r.label}` : '主节点待选';
   }
-  if (r.kind === 'group') return `⚡ ${r.label}`;
+  if (r.kind === 'group') return r.label;
   return r.label;
 }
 
@@ -972,7 +972,7 @@ watch(
     <!-- ================================================================ -->
     <!-- 01 UPPER ZONE: KERNEL SCREENING (iptables · Real Order)          -->
     <!-- ================================================================ -->
-    <div v-if="hasKernel" ref="kZoneRef" class="fss-zone fss-zone--kernel">
+    <div v-if="hasKernel" ref="kZoneRef" class="fss-zone fss-zone--kernel" :class="{ 'is-collapsed': !showKernelZone }">
       <svg
         v-if="!showKernelZone && gateEntryGeom"
         class="fss-gate-entry-svg"
@@ -1947,8 +1947,15 @@ watch(
 
 .fss-zone--kernel {
   position: relative;
+  margin-top: 9px;
   background: rgba(245, 158, 11, 0.03);
   border-color: var(--fss-kernel-border);
+}
+.fss-zone--kernel.is-collapsed {
+  padding: 4px 9px;
+}
+.fss-zone--kernel.is-collapsed .fss-zone-title {
+  line-height: 1.25;
 }
 .fss-gate-entry-svg {
   position: absolute;
@@ -2040,17 +2047,18 @@ watch(
 }
 
 .fss-zone-toggle {
-  padding: 2px 8px;
-  border-radius: var(--fss-radius-pill);
-  border: 1px solid var(--fss-border);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--fss-text-2);
+  padding: 1px 4px;
+  border-radius: var(--fss-radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--fss-text-3);
   font-family: inherit;
   font-size: 11px;
+  line-height: 1.25;
   cursor: pointer;
+  transition: color 0.14s ease;
 }
 .fss-zone-toggle:hover {
-  border-color: var(--fss-border-strong);
   color: var(--fss-text);
 }
 
@@ -2064,7 +2072,7 @@ watch(
   justify-content: center;
 }
 .fss-zone-bridge.is-compact {
-  height: 12px;
+  height: 18px;
 }
 .fss-bridge-svg {
   position: absolute;

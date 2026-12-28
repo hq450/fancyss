@@ -14,16 +14,21 @@ import {
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
   lanDevices: { type: Array, default: () => [] },
+  lanDevicesLoading: { type: Boolean, default: false },
   tailscalePeers: { type: Array, default: () => [] },
   tailscalePeersLoaded: { type: Boolean, default: true },
   tailscalePeersLoading: { type: Boolean, default: false },
   otherDevices: { type: Array, default: () => [] },
   proxyIpv6: { type: Boolean, default: false },
+  fillHeight: { type: Boolean, default: false },
+  minMembers: { type: Number, default: 0 },
 });
 
-const emit = defineEmits(['update:modelValue', 'refresh-tailscale']);
+const emit = defineEmits(['update:modelValue', 'refresh-lan', 'refresh-tailscale', 'min-members-blocked']);
 
 const tab = ref('lan'); // 'lan' | 'tailscale' | 'manual'
+const showOffline = ref(false);
+const offlineNotice = ref('');
 const search = ref('');
 const manualMode = ref('ip_mac');
 const manualLabel = ref('');
@@ -37,25 +42,71 @@ function emitMembers(next) {
   emit('update:modelValue', next);
 }
 
+const lanOnlineCount = computed(() =>
+  (props.lanDevices || []).filter((d) => d.online !== false).length
+);
+
+const lanOfflineCount = computed(() =>
+  (props.lanDevices || []).filter((d) => d.online === false).length
+);
+
+const lanVisiblePoolCount = computed(() =>
+  showOffline.value ? (props.lanDevices || []).length : lanOnlineCount.value
+);
+
 const filteredLan = computed(() => {
   const q = search.value.trim().toLowerCase();
-  if (!q) return props.lanDevices;
-  return props.lanDevices.filter((d) =>
-    (d.name || '').toLowerCase().includes(q) ||
-    (d.ip || '').toLowerCase().includes(q) ||
-    (d.mac || '').toLowerCase().includes(q)
-  );
+  return (props.lanDevices || []).filter((d) => {
+    const isOnline = d.online !== false;
+    if (!showOffline.value && !isOnline) return false;
+    if (!q) return true;
+    return (
+      (d.name || '').toLowerCase().includes(q) ||
+      (d.customName || '').toLowerCase().includes(q) ||
+      (d.hostname || '').toLowerCase().includes(q) ||
+      (d.vendor || '').toLowerCase().includes(q) ||
+      (d.ip || '').toLowerCase().includes(q) ||
+      (d.mac || '').toLowerCase().includes(q)
+    );
+  });
 });
+
+function lanSubHost(d) {
+  const cn = String(d.customName || '').trim();
+  const hn = String(d.hostname || '').trim();
+  if (cn && hn && cn.toLowerCase() !== hn.toLowerCase()) return hn;
+  return '';
+}
+
+function lanTooltip(d) {
+  const parts = [];
+  if (d.customName) parts.push(`备注：${d.customName}`);
+  if (d.hostname && d.hostname !== d.customName) parts.push(`主机名：${d.hostname}`);
+  if (d.vendor) parts.push(`厂商：${d.vendor}`);
+  if (d.ip) parts.push(`IP：${d.ip}`);
+  if (d.mac) parts.push(`MAC：${d.mac}`);
+  parts.push(d.online === false ? '状态：离线' : '状态：在线');
+  return parts.join('\n');
+}
 
 const filteredTailscale = computed(() => {
   const q = search.value.trim().toLowerCase();
   if (!q) return props.tailscalePeers;
   return props.tailscalePeers.filter((d) =>
     (d.name || '').toLowerCase().includes(q) ||
+    (d.hostName || '').toLowerCase().includes(q) ||
     (d.ip || '').toLowerCase().includes(q) ||
     (d.os || '').toLowerCase().includes(q)
   );
 });
+
+function tsSubHost(p) {
+  const nm = String(p.name || '').trim();
+  const hn = String(p.hostName || '').trim();
+  if (!nm || !hn) return '';
+  const norm = (s) => s.toLowerCase().replace(/[_-]+/g, '-');
+  return norm(nm) !== norm(hn) ? hn : '';
+}
 
 function memberMatchesCandidate(m, ip, mac) {
   const cleanIp = String(ip || '').trim();
@@ -78,23 +129,37 @@ function findOwnerCard(ip, mac) {
   return null;
 }
 
-function toggleLanDevice(dev) {
+function toggleLanDevice(dev, ev) {
   const ip = String(dev.ip || '').trim();
   const mac = String(dev.mac || '').trim().toUpperCase();
   const idx = selectedList.value.findIndex((m) => memberMatchesCandidate(m, ip, mac));
   if (idx >= 0) {
+    if (props.minMembers > 0 && selectedList.value.length <= props.minMembers) {
+      if (ev?.target) ev.target.checked = true;
+      emit('min-members-blocked');
+      return;
+    }
     const next = [...selectedList.value];
     next.splice(idx, 1);
     emitMembers(next);
     return;
   }
+  const isOffline = dev.online === false;
   const hasIp = isValidIpv4(ip);
   const hasMac = validateMac(mac).ok;
-  const match_mode = hasIp && hasMac ? 'ip_mac' : hasMac ? 'mac' : 'ip';
+  // Offline devices without a bound static IP have no reliable active IP; default to MAC-only matching.
+  const forceMacOnly = isOffline && hasMac && (!hasIp || !dev.isStatic);
+  const match_mode = forceMacOnly ? 'mac' : (hasIp && hasMac ? 'ip_mac' : hasMac ? 'mac' : 'ip');
+  const dispName = dev.name || dev.hostname || ip || mac;
+  if (isOffline && match_mode === 'mac') {
+    offlineNotice.value = `已选离线设备「${dispName}」：离线设备当前没有可用 IP，因此暂时自动使用「仅 MAC」匹配（设备上线后自动生效，不受 DHCP 换 IP 影响）。`;
+  } else {
+    offlineNotice.value = '';
+  }
   emitMembers([
     ...selectedList.value,
     createMember({
-      label: dev.name || ip || mac,
+      label: dispName,
       enabled: true,
       match_mode,
       ip: match_mode === 'mac' ? '' : ip,
@@ -105,10 +170,15 @@ function toggleLanDevice(dev) {
   ]);
 }
 
-function toggleTailscalePeer(peer) {
+function toggleTailscalePeer(peer, ev) {
   const ip = String(peer.ip || '').trim();
   const idx = selectedList.value.findIndex((m) => m.match_mode !== 'mac' && m.ip === ip);
   if (idx >= 0) {
+    if (props.minMembers > 0 && selectedList.value.length <= props.minMembers) {
+      if (ev?.target) ev.target.checked = true;
+      emit('min-members-blocked');
+      return;
+    }
     const next = [...selectedList.value];
     next.splice(idx, 1);
     emitMembers(next);
@@ -211,6 +281,10 @@ function toggleMemberEnabled(idx) {
 }
 
 function removeMember(idx) {
+  if (props.minMembers > 0 && selectedList.value.length <= props.minMembers) {
+    emit('min-members-blocked');
+    return;
+  }
   const next = [...selectedList.value];
   next.splice(idx, 1);
   emitMembers(next);
@@ -218,7 +292,7 @@ function removeMember(idx) {
 </script>
 
 <template>
-  <div class="fss-pool">
+  <div class="fss-pool" :class="{ 'is-fill': fillHeight }">
     <!-- Source Tabs -->
     <div class="fss-pool-tabs" role="tablist">
       <button
@@ -229,7 +303,7 @@ function removeMember(idx) {
         :aria-selected="tab === 'lan'"
         @click="tab = 'lan'; search = ''"
       >
-        局域网设备 <span class="fss-pool-cnt">{{ lanDevices.length }}</span>
+        局域网设备 <span class="fss-pool-cnt">{{ lanVisiblePoolCount }}</span>
       </button>
       <button
         type="button"
@@ -260,36 +334,67 @@ function removeMember(idx) {
         <input
           v-model="search"
           class="fss-input fss-pool-search"
-          placeholder="搜索设备名 / IP / MAC..."
+          placeholder="搜索设备备注 / 主机名 / IP / MAC..."
           autocomplete="off"
           data-1p-ignore="true"
           data-lpignore="true"
           data-bwignore="true"
         />
-        <span class="fss-pool-hint">支持复选，加入同一策略</span>
+        <label class="fss-lan-off-toggle" title="默认仅显示在线设备；勾选后同时显示离线设备">
+          <input v-model="showOffline" type="checkbox" />
+          <span>显示离线</span>
+          <span v-if="lanOfflineCount > 0" class="fss-lan-off-cnt">({{ lanOfflineCount }})</span>
+        </label>
+        <button
+          type="button"
+          class="fss-btn fss-btn--xs fss-pool-refresh-btn"
+          :disabled="lanDevicesLoading"
+          title="强制重新扫描路由器局域网设备（含自定义备注、DHCP 租约、静态绑定与离线历史）"
+          @click="emit('refresh-lan')"
+        >
+          <FssIcon name="refresh" size="xs" :class="{ 'is-spin': lanDevicesLoading }" />
+          <span>{{ lanDevicesLoading ? '刷新中...' : '刷新' }}</span>
+        </button>
       </div>
       <div class="fss-pool-list">
         <label
           v-for="d in filteredLan"
-          :key="(d.ip || '') + '|' + (d.mac || '')"
+          :key="(d.mac || '') + '|' + (d.ip || '')"
           class="fss-pool-row"
-          :class="{ 'is-picked': isPicked(d.ip, d.mac) }"
+          :class="{ 'is-picked': isPicked(d.ip, d.mac), 'is-offline': d.online === false }"
+          :title="lanTooltip(d)"
         >
           <input
             type="checkbox"
             :checked="isPicked(d.ip, d.mac)"
-            @change="toggleLanDevice(d)"
+            @change="toggleLanDevice(d, $event)"
           />
-          <span class="fss-pool-name" :title="d.name || d.ip">{{ d.name || '未知设备' }}</span>
+          <span class="fss-ts-dot" :class="{ online: d.online !== false }" :title="d.online === false ? '离线' : '在线'" />
+          <span class="fss-pool-name">
+            <span class="fss-pool-name-main">{{ d.name || d.hostname || d.ip || '未知设备' }}</span>
+            <span v-if="lanSubHost(d)" class="fss-pool-subhost">({{ lanSubHost(d) }})</span>
+          </span>
+          <span v-if="d.isStatic" class="fss-pool-tag is-static">静态</span>
+          <span v-if="d.online === false" class="fss-pool-tag is-off">离线</span>
           <span v-if="findOwnerCard(d.ip, d.mac)" class="fss-pool-owner" :title="'已存在于策略：' + cardDisplayName(findOwnerCard(d.ip, d.mac))">
             已在 {{ cardDisplayName(findOwnerCard(d.ip, d.mac)) }}
           </span>
-          <span class="fss-pool-ip fss-mono">{{ d.ip }}</span>
+          <span v-if="d.ip && (d.online !== false || d.isStatic)" class="fss-pool-ip fss-mono">{{ d.ip }}</span>
+          <span v-else class="fss-pool-noip">仅 MAC</span>
           <span class="fss-pool-mac fss-mono">{{ d.mac }}</span>
         </label>
         <div v-if="!filteredLan.length" class="fss-pool-empty">
-          未找到匹配的局域网在线设备，可切至「手动输入」添加 IP / CIDR / MAC
+          {{ lanDevicesLoading && !lanDevices.length
+            ? '正在扫描局域网设备列表...'
+            : (!showOffline && lanOfflineCount > 0
+              ? `未找到匹配的在线设备（另有 ${lanOfflineCount} 台离线设备，可勾选右上角「显示离线」查看）`
+              : (lanDevices.length ? '未找到匹配的局域网设备，可清空搜索词或切至「手动输入」' : '未发现局域网设备，可点击「刷新」或切至「手动输入」添加 IP / CIDR / MAC')) }}
         </div>
+      </div>
+      <div v-if="offlineNotice" class="fss-pool-offline-tip" role="status">
+        <FssIcon name="info" size="xs" class="fss-pool-offline-tip-ico" />
+        <span class="fss-pool-offline-tip-txt">{{ offlineNotice }}</span>
+        <button type="button" class="fss-pool-offline-tip-close" aria-label="关闭提示" @click="offlineNotice = ''">×</button>
       </div>
     </div>
 
@@ -326,10 +431,13 @@ function removeMember(idx) {
           <input
             type="checkbox"
             :checked="isPicked(p.ip, '')"
-            @change="toggleTailscalePeer(p)"
+            @change="toggleTailscalePeer(p, $event)"
           />
           <span class="fss-ts-dot" :class="{ online: p.online }" :title="p.online ? '在线' : '离线'" />
-          <span class="fss-pool-name" :title="p.name || p.ip">{{ p.name || p.ip }}</span>
+          <span class="fss-pool-name" :title="tsSubHost(p) ? `${p.name}（原主机名：${p.hostName}）` : (p.name || p.ip)">
+            <span class="fss-pool-name-main">{{ p.name || p.ip }}</span>
+            <span v-if="tsSubHost(p)" class="fss-pool-subhost">({{ tsSubHost(p) }})</span>
+          </span>
           <span v-if="p.os" class="fss-pool-os">{{ p.os }}</span>
           <span v-if="findOwnerCard(p.ip, '')" class="fss-pool-owner">
             已在 {{ cardDisplayName(findOwnerCard(p.ip, '')) }}
@@ -397,7 +505,9 @@ function removeMember(idx) {
     <div class="fss-selected-box">
       <div class="fss-selected-head">
         <span>已选适用设备（<strong>{{ selectedList.length }}</strong> 台）</span>
-        <span v-if="!selectedList.length" class="fss-selected-standby">0 台将保存为待命策略模板</span>
+        <span v-if="!selectedList.length" class="fss-selected-standby">
+          {{ minMembers > 0 ? `至少保留 ${minMembers} 台设备` : '请至少选择 1 台设备' }}
+        </span>
       </div>
       <div v-if="selectedList.length" class="fss-selected-list">
         <div
@@ -459,7 +569,12 @@ function removeMember(idx) {
   flex-direction: column;
   gap: 8px;
 }
+.fss-pool.is-fill {
+  flex: 1 1 0%;
+  min-height: 260px;
+}
 .fss-pool-tabs {
+  flex: none;
   display: flex;
   gap: 4px;
   border-bottom: 1px solid var(--fss-border);
@@ -494,12 +609,19 @@ function removeMember(idx) {
 }
 
 .fss-pool-pane {
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--fss-border);
   border-radius: var(--fss-radius-sm);
   background: var(--fss-surface-2);
   overflow: hidden;
 }
+.fss-pool.is-fill .fss-pool-pane {
+  flex: 1 1 0%;
+  min-height: 150px;
+}
 .fss-pool-search-row {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -519,11 +641,15 @@ function removeMember(idx) {
   color: var(--fss-text-3);
 }
 .fss-pool-list {
-  min-height: 84px;
-  max-height: 162px;
+  max-height: 240px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
+}
+.fss-pool.is-fill .fss-pool-list {
+  flex: 1 1 0%;
+  min-height: 0;
+  max-height: none;
 }
 .fss-pool-row {
   flex-shrink: 0;
@@ -542,12 +668,104 @@ function removeMember(idx) {
 .fss-pool-row.is-picked {
   background: rgba(56, 189, 248, 0.09);
 }
+.fss-pool-row.is-offline {
+  color: var(--fss-text-3);
+}
+.fss-pool-row.is-offline .fss-pool-ip {
+  color: var(--fss-text-3);
+}
+.fss-lan-off-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--fss-text-2);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  flex: none;
+  padding: 0 4px;
+}
+.fss-lan-off-toggle input {
+  margin: 0;
+  cursor: pointer;
+}
+.fss-lan-off-cnt {
+  font-size: 10.5px;
+  color: var(--fss-text-3);
+}
 .fss-pool-name {
   flex: 1;
   min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fss-pool-name-main {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.fss-pool-subhost {
+  font-size: 10.5px;
+  color: var(--fss-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 2;
+}
+.fss-pool-tag {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 3px;
+  flex: none;
+}
+.fss-pool-tag.is-static {
+  background: rgba(56, 189, 248, 0.12);
+  color: var(--fss-proxy-text);
+}
+.fss-pool-tag.is-off {
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: var(--fss-text-3);
+}
+.fss-pool-noip {
+  font-size: 10px;
+  color: var(--fss-text-3);
+  font-style: italic;
+  flex: none;
+}
+.fss-pool-offline-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 9px;
+  border-top: 1px solid var(--fss-border);
+  background: color-mix(in srgb, var(--fss-warn) 9%, var(--fss-surface-2));
+  color: var(--fss-text-2);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.fss-pool-offline-tip-ico {
+  flex: none;
+  margin-top: 2px;
+  color: var(--fss-warn);
+}
+.fss-pool-offline-tip-txt {
+  flex: 1;
+}
+.fss-pool-offline-tip-close {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--fss-text-3);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.fss-pool-offline-tip-close:hover {
+  color: var(--fss-text);
 }
 .fss-ts-dot {
   width: 7px;
@@ -611,6 +829,7 @@ function removeMember(idx) {
 }
 
 .fss-pool-manual {
+  flex: none;
   padding: 9px;
   display: flex;
   flex-direction: column;
@@ -661,6 +880,7 @@ function removeMember(idx) {
 }
 
 .fss-selected-box {
+  flex: none;
   border: 1px solid var(--fss-border);
   border-radius: var(--fss-radius-sm);
   background: var(--fss-surface);
@@ -686,8 +906,11 @@ function removeMember(idx) {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 168px;
+  max-height: 136px;
   overflow-y: auto;
+}
+.fss-pool.is-fill .fss-selected-list {
+  max-height: 172px;
 }
 .fss-sel-item {
   padding: 5px 7px;
