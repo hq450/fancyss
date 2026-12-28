@@ -3,8 +3,8 @@
 `doc/` 目录已按“用户文档”和“开发文档”区分：
 
 - `doc/` 根目录
-  - 面向最终用户的协议配置实践文档
-  - 当前包括 `TUIC`、`NaiveProxy`、`住宅 IP + 链式代理` 三篇用户指南
+  - 面向最终用户的版本介绍与协议配置实践文档
+  - 当前包括 `fancyss 3.7.0 深度介绍与上手指南`、`TUIC`、`NaiveProxy`、`住宅 IP + 链式代理` 四篇用户指南
 
 - `guides/`
   - 面向开发者/维护者的部署、联调、操作指南
@@ -23,6 +23,7 @@
 
 常用入口：
 
+- [fancyss 3.7.0 深度介绍与上手指南](./fancyss_3.7.0_guide.md)
 - [3.5.31 内部变更与测试记录](./reports/release-3.5.31-internal.md)
 - [3.5.31 独立代码审核交接](./guides/release-3.5.31-review.md)
 - [fancyss Codex 会话交接](./guides/codex-session-handoff.md)
