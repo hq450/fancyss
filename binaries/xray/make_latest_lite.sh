@@ -108,7 +108,9 @@ OUTDIR="${VERSION_KEY}-lite"
 
 # Resolve versioned patch directory (supports real dirs, symlinks, and PATCH_DIR override)
 if [ -n "${PATCH_DIR}" ]; then
-	if [ -d "${PATCH_DIR}" ]; then
+	if [ "${PATCH_DIR#*/}" = "${PATCH_DIR}" ] && [ -d "${PATCH_ROOT}/${PATCH_DIR}" ]; then
+		RESOLVED_PATCH_DIR="${PATCH_ROOT}/${PATCH_DIR}"
+	elif [ -d "${PATCH_DIR}" ]; then
 		RESOLVED_PATCH_DIR="$(cd "$(dirname "${PATCH_DIR}")" && pwd)/$(basename "${PATCH_DIR}")"
 	elif [ -d "${PATCH_ROOT}/${PATCH_DIR}" ]; then
 		RESOLVED_PATCH_DIR="${PATCH_ROOT}/${PATCH_DIR}"

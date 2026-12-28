@@ -3758,7 +3758,7 @@ wt_prepare_xray_group_runtime() {
 		wt_mark_failed_from_nodes_file "${valid_nodes_file}"
 		return 1
 	fi
-	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"' "${json_dir}/01_outbounds.json" 2>/dev/null; then
+	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"|"vnext"|"servers"|"mux"' "${json_dir}/01_outbounds.json" 2>/dev/null; then
 		if ! fss_xray_update_runtime_config "${json_dir}/01_outbounds.json"; then
 			wt_mark_failed_from_nodes_file "${valid_nodes_file}"
 			return 1
@@ -4191,7 +4191,7 @@ wt_verify_single_node_xray_config() {
 		rm -f "${list_f}" "${test_json}" "${test_log}"
 		return 1
 	fi
-	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"' "${test_json}" 2>/dev/null; then
+	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"|"vnext"|"servers"|"mux"' "${test_json}" 2>/dev/null; then
 		fss_xray_update_runtime_config "${test_json}" >/dev/null 2>&1 || true
 	fi
 	wt_run_xray /koolshare/bin/xray run -test -c "${test_json}" >"${test_log}" 2>&1
@@ -4220,7 +4220,7 @@ wt_test_subset_xray_config() {
 		rm -f "${list_f}" "${test_json}"
 		return 23
 	fi
-	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"' "${test_json}" 2>/dev/null; then
+	if grep -Eq '"uot"|"uotVersion"|"udpHop"|"udphop"|"vnext"|"servers"|"mux"' "${test_json}" 2>/dev/null; then
 		fss_xray_update_runtime_config "${test_json}" >/dev/null 2>&1 || true
 	fi
 	wt_run_xray /koolshare/bin/xray run -test -c "${test_json}" >"${test_log}" 2>&1

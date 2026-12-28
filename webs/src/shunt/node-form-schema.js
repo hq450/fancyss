@@ -695,12 +695,19 @@ function validateXdriveTemplate(storage) {
 }
 
 export function validateXdriveStorage(storage, mux) {
-  const m = mux || {};
+  const m = mux && typeof mux === 'object' ? mux : null;
   const s = storage || {};
-  if (m.enabled !== true) return 'XDRIVE 的「启用 Mux」必须选择 true。';
-  if (!xdriveValidConcurrency(m.concurrency)) return 'Mux 并发请填写 0–32767 的整数，或留空。';
-  if (!xdriveValidConcurrency(m.xudpConcurrency)) return 'XUDP 并发请填写 0–32767 的整数，或留空。';
-  if (m.xudpProxyUDP443 === 'skip') return 'XDRIVE 的 xudpProxyUDP443 不支持 skip。';
+  if (m) {
+    if (Object.prototype.hasOwnProperty.call(m, 'enabled')) {
+      if (m.enabled !== true) return 'XDRIVE 的「启用 Mux」必须选择 true。';
+      if (!xdriveValidConcurrency(m.concurrency)) return 'Mux 并发请填写 0–32767 的整数，或留空。';
+      if (!xdriveValidConcurrency(m.xudpConcurrency)) return 'XUDP 并发请填写 0–32767 的整数，或留空。';
+    } else {
+      if (!xdriveValidConcurrency(m.maxInnerConns)) return 'Mux 并发请填写 0–32767 的整数，或留空。';
+      if (!xdriveValidConcurrency(m.xudpMaxInnerConns)) return 'XUDP 并发请填写 0–32767 的整数，或留空。';
+    }
+    if (m.xudpProxyUDP443 === 'skip') return 'XDRIVE 的 xudpProxyUDP443 不支持 skip。';
+  }
   if (s.remoteFolder != null && typeof s.remoteFolder !== 'string') return '存储目录 / 前缀必须是字符串。';
   switch (s.service) {
     case 's3': return validateXdriveS3(s);
@@ -883,6 +890,7 @@ export function parseSocks5XrayJson(text) {
     port = settings.port !== undefined && settings.port !== null && settings.port !== '' ? String(settings.port) : '';
     user = String(settings.user || '');
     pass = String(settings.pass || '');
+    extraServerKeys = Object.keys(settings).some((k) => !['address', 'port', 'user', 'pass', 'level', 'email'].includes(k));
   }
   const extraDoc = Object.keys(doc).some((k) => k !== 'outbounds' && k !== 'outbound');
   const extraOb = Object.keys(ob).some((k) => !['protocol', 'settings', 'tag'].includes(k));
@@ -897,11 +905,12 @@ export function buildSocks5XrayJson(address, port, user = '', pass = '') {
   if (!/^\d+$/.test(portStr)) return { ok: false, error: 'SOCKS5 端口请填写 1–65535 的整数！' };
   const portNum = Number(portStr);
   if (portNum < 1 || portNum > 65535) return { ok: false, error: 'SOCKS5 端口请填写 1–65535 的整数！' };
-  const serverObj = { address: addr, port: portNum };
+  const settings = { address: addr, port: portNum };
   if (String(user || '') !== '' || String(pass || '') !== '') {
-    serverObj.users = [{ user: String(user || ''), pass: String(pass || '') }];
+    settings.user = String(user || '');
+    settings.pass = String(pass || '');
   }
-  const doc = { outbounds: [{ protocol: 'socks', settings: { servers: [serverObj] } }] };
+  const doc = { outbounds: [{ protocol: 'socks', settings }] };
   return { ok: true, json: JSON.stringify(doc, null, 2), address: addr, port: String(portNum) };
 }
 
@@ -912,12 +921,15 @@ export function parseXdriveFromXrayJson(rawJson) {
   try { doc = JSON.parse(s); } catch { return null; }
   const ob = Array.isArray(doc?.outbounds) ? doc.outbounds[0] : doc?.outbound;
   if (!ob || ob.protocol !== 'vless' || ob.streamSettings?.network !== 'xdrive') return null;
-  const srv = ob.settings?.vnext?.[0] || {};
-  const usr = srv.users?.[0] || {};
+  const settings = ob.settings && typeof ob.settings === 'object' ? ob.settings : {};
+  const srv = settings.vnext?.[0] || settings;
+  const usr = srv.users?.[0] || settings;
   const stream = ob.streamSettings || {};
   const xd = stream.xdriveSettings || {};
   const tls = stream.tlsSettings || {};
-  const mux = ob.mux || {};
+  const mplex = settings.multiplex && typeof settings.multiplex === 'object' ? settings.multiplex : null;
+  const legacyMux = ob.mux && typeof ob.mux === 'object' ? ob.mux : null;
+  const mux = mplex || legacyMux || {};
   const s3 = xd.s3 || {};
   const tmpl = xd.template || {};
   const auth = tmpl.auth || {};
@@ -966,9 +978,9 @@ export function parseXdriveFromXrayJson(rawJson) {
         authHeader: String(auth.header?.Authorization || ''),
         tokenUrl: String(auth.tokenUrl || ''),
       },
-      muxEnabled: mux.enabled !== false,
-      muxConcurrency: mux.concurrency != null ? String(mux.concurrency) : '8',
-      xudpConcurrency: mux.xudpConcurrency != null ? String(mux.xudpConcurrency) : '8',
+      muxEnabled: mplex ? true : (legacyMux ? legacyMux.enabled !== false : true),
+      muxConcurrency: (mux.maxInnerConns ?? mux.concurrency) != null ? String(mux.maxInnerConns ?? mux.concurrency) : '8',
+      xudpConcurrency: (mux.xudpMaxInnerConns ?? mux.xudpConcurrency) != null ? String(mux.xudpMaxInnerConns ?? mux.xudpConcurrency) : '8',
       xudpProxyUDP443: String(mux.xudpProxyUDP443 || 'reject'),
     },
   };
@@ -1048,27 +1060,26 @@ export function buildXdriveXrayJson(form) {
   }
   streamSettings.xdriveSettings = xdriveSettings;
 
-  const mux = { enabled: Boolean(xd.muxEnabled) };
-  if (String(xd.muxConcurrency ?? '').trim() !== '') mux.concurrency = Number(xd.muxConcurrency);
-  if (String(xd.xudpConcurrency ?? '').trim() !== '') mux.xudpConcurrency = Number(xd.xudpConcurrency);
-  if (xd.xudpProxyUDP443) mux.xudpProxyUDP443 = xd.xudpProxyUDP443;
+  const settings = {
+    address: String(form.server || '').trim(),
+    port: Number.isFinite(portNum) ? portNum : 443,
+    id: String(form.xray_uuid || '').trim(),
+    encryption: String(form.xray_encryption || '').trim(),
+  };
+  if (String(form.xray_flow || '').trim()) settings.flow = String(form.xray_flow).trim();
+  if (xd.muxEnabled !== false) {
+    const multiplex = {};
+    if (String(xd.muxConcurrency ?? '').trim() !== '') multiplex.maxInnerConns = Number(xd.muxConcurrency);
+    if (String(xd.xudpConcurrency ?? '').trim() !== '') multiplex.xudpMaxInnerConns = Number(xd.xudpConcurrency);
+    if (xd.xudpProxyUDP443) multiplex.xudpProxyUDP443 = xd.xudpProxyUDP443;
+    if (Object.keys(multiplex).length) settings.multiplex = multiplex;
+  }
 
   const doc = {
     outbounds: [{
       protocol: 'vless',
-      settings: {
-        vnext: [{
-          address: String(form.server || '').trim(),
-          port: Number.isFinite(portNum) ? portNum : 443,
-          users: [{
-            id: String(form.xray_uuid || '').trim(),
-            encryption: String(form.xray_encryption || '').trim(),
-            ...(String(form.xray_flow || '').trim() ? { flow: String(form.xray_flow).trim() } : {}),
-          }],
-        }],
-      },
+      settings,
       streamSettings,
-      mux,
     }],
   };
   return JSON.stringify(doc, null, 2);
@@ -1119,7 +1130,13 @@ export function buildSampleJson(kind) {
     return JSON.stringify({
       outbounds: [{
         protocol: 'vless',
-        settings: { vnext: [{ address: 'storage.example.com', port: 443, users: [{ id: '', encryption: '' }] }] },
+        settings: {
+          address: 'storage.example.com',
+          port: 443,
+          id: '',
+          encryption: '',
+          multiplex: { maxInnerConns: 8, xudpMaxInnerConns: 8 },
+        },
         streamSettings: {
           network: 'xdrive',
           security: 'tls',
@@ -1131,7 +1148,6 @@ export function buildSampleJson(kind) {
             s3: { endpoint: 'https://storage.example.com', region: 'us-east-1', bucket: 'fancyss', pathStyle: true },
           },
         },
-        mux: { enabled: true, concurrency: 8, xudpConcurrency: 8 },
       }],
     }, null, 2);
   }
@@ -1139,7 +1155,7 @@ export function buildSampleJson(kind) {
     return JSON.stringify({
       outbounds: [{
         protocol: 'socks',
-        settings: { servers: [{ address: '1.2.3.4', port: 1080, users: [{ user: 'username', pass: 'password' }] }] },
+        settings: { address: '1.2.3.4', port: 1080, user: 'username', pass: 'password' },
       }],
     }, null, 2);
   }
@@ -1298,7 +1314,7 @@ export function validateNodeForm(form, opts = {}) {
       try {
         const parsed = JSON.parse(built);
         const ob = parsed.outbounds[0];
-        const err = validateXdriveStorage(ob.streamSettings.xdriveSettings, ob.mux);
+        const err = validateXdriveStorage(ob.streamSettings.xdriveSettings, ob.settings?.multiplex ?? ob.mux);
         if (err) return { ok: false, error: err };
       } catch {}
       return { ok: true, xdriveJson: built };

@@ -230,11 +230,21 @@ test('SOCKS5 quick string, XDRIVE JSON round-trip, and Hy2 FinalMask base genera
   assert.equal(parsed.pass, 'p@ss');
   const raw = buildSocks5XrayJson(parsed.address, parsed.port, parsed.user, parsed.pass);
   assert.equal(raw.ok, true);
+  const rawSocksDoc = JSON.parse(raw.json);
+  assert.equal(rawSocksDoc.outbounds[0].settings.address, '192.168.1.2');
+  assert.equal(rawSocksDoc.outbounds[0].settings.servers, undefined);
   const back = parseSocks5XrayJson(raw.json);
   assert.equal(back.isSimple, true);
   assert.equal(back.address, '192.168.1.2');
   assert.equal(back.port, '1080');
   assert.equal(back.user, 'bob');
+  // Legacy nested servers[] SOCKS5 JSON remains readable
+  const legacySocks = parseSocks5XrayJson(JSON.stringify({
+    outbounds: [{ protocol: 'socks', settings: { servers: [{ address: '10.1.2.3', port: 1088, users: [{ user: 'u1', pass: 'p1' }] }] } }],
+  }));
+  assert.equal(legacySocks.isSimple, true);
+  assert.equal(legacySocks.address, '10.1.2.3');
+  assert.equal(legacySocks.user, 'u1');
 
   const xd = createEmptyNodeForm('xray');
   xd.xray_network = 'xdrive';
@@ -249,10 +259,32 @@ test('SOCKS5 quick string, XDRIVE JSON round-trip, and Hy2 FinalMask base genera
   xd.xdrive.s3.bucket = 'my-bucket';
   const builtXd = buildXdriveXrayJson(xd);
   assert.equal(typeof builtXd, 'string');
+  const builtXdDoc = JSON.parse(builtXd);
+  assert.equal(builtXdDoc.outbounds[0].settings.address, 'xdrive.example.com');
+  assert.equal(builtXdDoc.outbounds[0].settings.vnext, undefined);
+  assert.equal(builtXdDoc.outbounds[0].mux, undefined);
+  assert.equal(builtXdDoc.outbounds[0].settings.multiplex.maxInnerConns, 8);
+  assert.equal(builtXdDoc.outbounds[0].settings.multiplex.xudpMaxInnerConns, 8);
   const parsedXd = parseXdriveFromXrayJson(builtXd);
   assert.ok(parsedXd);
+  assert.equal(parsedXd.server, 'xdrive.example.com');
   assert.equal(parsedXd.xdrive.service, 's3');
   assert.equal(parsedXd.xdrive.s3.bucket, 'my-bucket');
+  assert.equal(parsedXd.xdrive.muxConcurrency, '8');
+  // Legacy nested vnext + top-level mux XDRIVE JSON remains readable
+  const legacyXd = parseXdriveFromXrayJson(JSON.stringify({
+    outbounds: [{
+      protocol: 'vless',
+      settings: { vnext: [{ address: 'old.example.com', port: 443, users: [{ id: '11111111-2222-3333-4444-555555555555', encryption: 'enc-key' }] }] },
+      streamSettings: { network: 'xdrive', security: 'tls', xdriveSettings: { service: 'local', remoteFolder: '/tmp/xd' } },
+      mux: { enabled: true, concurrency: 16, xudpConcurrency: 32, xudpProxyUDP443: 'allow' },
+    }],
+  }));
+  assert.ok(legacyXd);
+  assert.equal(legacyXd.server, 'old.example.com');
+  assert.equal(legacyXd.xdrive.muxConcurrency, '16');
+  assert.equal(legacyXd.xdrive.xudpConcurrency, '32');
+  assert.equal(legacyXd.xdrive.xudpProxyUDP443, 'allow');
 
   const normPorts = normalizeHy2Ports('443, 20000-20010');
   assert.equal(normPorts.ok, true);

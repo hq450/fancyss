@@ -8,8 +8,8 @@ type fss_prepare_jq >/dev/null 2>&1 || . "$KSROOT/scripts/ss_jq.sh"
 . "${FSS_INSTALL_SCRIPTS:-$KSROOT/scripts}/ss_log.sh"
 
 [ ! -f "${KSROOT}/scripts/ss_shunt_catalog.sh" ] || . "${KSROOT}/scripts/ss_shunt_catalog.sh"
-FSS_WEBTEST_CACHE_GEN_REV="20261224_anytls_pcs"
-FSS_SHUNT_CACHE_GEN_REV="20261224_anytls_pcs"
+FSS_WEBTEST_CACHE_GEN_REV="20261228_xray_flat_settings"
+FSS_SHUNT_CACHE_GEN_REV="20261228_xray_flat_settings"
 
 # simple-obfs HTTP requires an Upgrade request even though the payload is a
 # Shadowsocks TCP stream. This is Xray's HTTP header, not a WebSocket transport.
@@ -2190,14 +2190,14 @@ fss_extract_xray_like_server_field_from_json_text() {
 		(.outbound // (.outbounds[0] // {})) as $ob
 		| ($ob.protocol // "") as $protocol
 		| (if ($protocol == "vmess" or $protocol == "vless") then
-			[text($ob.settings.vnext[0].address), text($ob.settings.vnext[0].port)] as $hp
+			[text($ob.settings.address // $ob.settings.vnext[0].address), text($ob.settings.port // $ob.settings.vnext[0].port)] as $hp
 			| if is_loopback($hp[0]) and (($ob.streamSettings.network // "") == "xdrive" or (($ob.streamSettings.xdriveSettings | type) == "object")) then
 				xdrive_primary_host_port($ob) as $xdhp
 				| if $xdhp[0] != "" then [$xdhp[0], (if $xdhp[1] != "" then $xdhp[1] else $hp[1] end)] else $hp end
 			  else $hp
 			  end
-		   elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
-			[text($ob.settings.servers[0].address), text($ob.settings.servers[0].port)]
+		   elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan" or $protocol == "http") then
+			[text($ob.settings.address // $ob.settings.servers[0].address), text($ob.settings.port // $ob.settings.servers[0].port)]
 		   elif ($protocol == "hysteria") then
 			[text($ob.settings.address), text($ob.settings.port)]
 		   elif ($protocol == "wireguard") then
@@ -2275,8 +2275,8 @@ fss_node_json_server_host_port() {
 			| ($ob.protocol // "") as $protocol
 			| if ($protocol == "vmess" or $protocol == "vless") then
 				[
-					text($ob.settings.vnext[0].address),
-					text($ob.settings.vnext[0].port)
+					text($ob.settings.address // $ob.settings.vnext[0].address),
+					text($ob.settings.port // $ob.settings.vnext[0].port)
 				] as $hp
 				| if is_loopback($hp[0]) and (($ob.streamSettings.network // "") == "xdrive" or (($ob.streamSettings.xdriveSettings | type) == "object")) then
 					xdrive_primary_host_port($ob) as $xdhp
@@ -2284,10 +2284,10 @@ fss_node_json_server_host_port() {
 				  else
 					$hp
 				  end
-			elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan") then
+			elif ($protocol == "socks" or $protocol == "shadowsocks" or $protocol == "trojan" or $protocol == "http") then
 				[
-					text($ob.settings.servers[0].address),
-					text($ob.settings.servers[0].port)
+					text($ob.settings.address // $ob.settings.servers[0].address),
+					text($ob.settings.port // $ob.settings.servers[0].port)
 				]
 			elif ($protocol == "hysteria") then
 				[

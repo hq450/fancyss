@@ -543,10 +543,11 @@ export function validate_xray_node_json(value) {
   if (!outbound || typeof outbound !== 'object') return 'Xray JSON 需要包含出站配置。';
   const stream = outbound.streamSettings || {};
   if (stream.network !== 'xdrive') return '';
-  const server = ((outbound.settings || {}).vnext || [])[0] || {};
-  const account = (server.users || [])[0] || {};
+  const settings = outbound.settings && typeof outbound.settings === 'object' ? outbound.settings : {};
+  const server = (settings.vnext || [])[0] || settings;
+  const account = (server.users || [])[0] || settings;
   const storage = stream.xdriveSettings || {};
-  const mux = outbound.mux || {};
+  const mux = settings.multiplex ?? outbound.mux ?? null;
   const securityWarning = xdriveSecurityWarning(stream.security);
   if (securityWarning) return securityWarning;
   if (outbound.protocol !== 'vless' || !server.address || !server.port || !account.id || !account.encryption || account.encryption === 'none' || account.flow) {
@@ -767,14 +768,15 @@ export const Socks5Form = (() => {
     }
     const ob = get_xray_json_outbound(obj);
     if (!ob || String(ob.protocol || '').toLowerCase() !== 'socks') return null;
-    const srv = ((ob.settings || {}).servers || [])[0];
+    const settings = ob.settings && typeof ob.settings === 'object' ? ob.settings : {};
+    const srv = Array.isArray(settings.servers) && settings.servers.length ? settings.servers[0] : settings;
     if (!srv || !srv.address || !srv.port) return null;
-    const u = ((srv.users || [])[0]) || {};
+    const u = Array.isArray(srv.users) && srv.users.length ? (srv.users[0] || {}) : srv;
     const extraObKeys = Object.keys(ob).filter((k) => !['protocol', 'settings', 'tag'].includes(k));
     const isSimple =
       extraObKeys.length === 0 &&
       (!obj.outbounds || obj.outbounds.length === 1) &&
-      (!ob.settings.servers || ob.settings.servers.length === 1);
+      (!settings.servers || settings.servers.length === 1);
     return {
       address: String(srv.address || ''),
       port: String(srv.port || ''),
@@ -784,11 +786,12 @@ export const Socks5Form = (() => {
     };
   }
   function buildJson(opts) {
-    const server = { address: trimStr(opts.address), port: parseInt(opts.port, 10) || 1080 };
+    const settings = { address: trimStr(opts.address), port: parseInt(opts.port, 10) || 1080 };
     if (opts.user || opts.pass) {
-      server.users = [{ user: String(opts.user || ''), pass: String(opts.pass || '') }];
+      settings.user = String(opts.user || '');
+      settings.pass = String(opts.pass || '');
     }
-    return JSON.stringify({ outbounds: [{ protocol: 'socks', settings: { servers: [server] } }] });
+    return JSON.stringify({ outbounds: [{ protocol: 'socks', settings }] });
   }
   return { parse, parseXrayJson: parse, buildJson, parseQuickString };
 })();

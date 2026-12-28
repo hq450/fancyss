@@ -850,8 +850,31 @@ fss_xray_update_runtime_config(){
 			| if ((.streamSettings.finalmask.udp // []) | type == "array" and length > 1) then
 				.streamSettings.finalmask.udp |= ([.[] | select((.type // "") != "udphop")] + [.[] | select((.type // "") == "udphop")])
 			  else . end;
+		def migrate_legacy_mux:
+			(.mux? // null) as $m
+			| del(.mux)
+			| if ((.protocol == "vless" or .protocol == "vmess") and (.settings | type == "object") and (.settings.multiplex == null) and ($m | type == "object") and ($m.enabled == true)) then
+				.settings.multiplex = (
+					(if ($m.concurrency | type == "number" and . > 0) then {maxInnerConns: $m.concurrency} else {} end)
+					+ (if ($m.xudpConcurrency | type == "number" and . > 0) then {xudpMaxInnerConns: $m.xudpConcurrency} else {} end)
+					+ (if ($m.xudpProxyUDP443 | type == "string" and length > 0) then {xudpProxyUDP443: $m.xudpProxyUDP443} else {} end)
+					| if (.maxInnerConns == null and .xudpMaxInnerConns == null) then . + {maxInnerConns: 8} else . end
+				)
+			  else . end;
+		def flatten_legacy_outbound:
+			if ((.protocol == "vless" or .protocol == "vmess") and (.settings.vnext | type == "array") and (.settings.vnext | length > 0) and (.settings.vnext[0] | type == "object")) then
+				(.settings.vnext[0]) as $v
+				| (($v.users // [{}])[0] // {}) as $u
+				| .settings = ((.settings | del(.vnext)) + ($v | del(.users)) + ($u | del(.alterId)))
+			elif ((.protocol == "shadowsocks" or .protocol == "trojan" or .protocol == "socks" or .protocol == "http") and (.settings.servers | type == "array") and (.settings.servers | length > 0) and (.settings.servers[0] | type == "object")) then
+				(.settings.servers[0]) as $s
+				| (($s.users // [{}])[0] // {}) as $u
+				| .settings = ((.settings | del(.servers)) + ($s | del(.users)) + $u)
+			else . end
+			| migrate_legacy_mux;
 		.outbounds |= map(
-			if .protocol == "shadowsocks" then
+			flatten_legacy_outbound
+			| if .protocol == "shadowsocks" then
 				del(.settings.uot, .settings.uotVersion, .settings.servers[]?.uot, .settings.servers[]?.uotVersion)
 			elif .protocol == "hysteria" then update_hysteria
 			else . end

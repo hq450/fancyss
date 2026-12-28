@@ -1,0 +1,4095 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 2/4] Virtual Node dual-track Observatory, strategies & event log
+
+Enhance Xray-core Observatory and Router Balancing for fancyss Virtual Nodes:
+- Exact outbound selector syntax ("=tag") preventing prefix collision
+  (e.g. proxy1 vs proxy14) and dynamic outbound removal safety.
+- Stratified staggered slow-track BurstObservatory probing with concurrency cap,
+  HTTP 2xx status validation, real timestamps, and 1+2 quality metrics.
+- Persistent keep-alive fast-track active yield engine (fasttrack.go) with
+  2s confirm re-probe, domestic WAN pre-check, idle wakeup, and slow-progress
+  recovery (wired with core s.Stats).
+- Dual-track scheduling strategies: native strict-order failover, leastPing,
+  and leastLoad (expected=1 composite score) with tolerance, cooldown,
+  fallback, and manual lock/unlock override.
+- Ring-buffer per-balancer scheduling event log (vnode_eventlog.go).
+- ObservatoryService nil-safe GetOutboundStatus and additive ProbeNow gRPC RPC.
+- Full Go -race unit test suites (fasttrack_test.go, strategy_dualtrack_test.go).
+---
+
+diff --git a/app/observatory/burst/burstobserver.go b/app/observatory/burst/burstobserver.go
+index f2c6c2f..c44458a 100644
+--- a/app/observatory/burst/burstobserver.go
++++ b/app/observatory/burst/burstobserver.go
+@@ -3,10 +3,12 @@ package burst
+ import (
+ 	"context"
+ 	"sync"
++	"time"
+ 
+ 	"github.com/xtls/xray-core/app/observatory"
+ 	"github.com/xtls/xray-core/app/outbound"
+ 	"github.com/xtls/xray-core/app/routing"
++	"github.com/xtls/xray-core/app/stats"
+ 	"github.com/xtls/xray-core/common/signal/done"
+ 	"google.golang.org/protobuf/proto"
+ )
+@@ -17,6 +19,7 @@ type Observer struct {
+ 
+ 	statusLock sync.Mutex
+ 	hp         *HealthPing
++	ft         *FastTracker
+ 
+ 	finished *done.Instance
+ 
+@@ -31,25 +34,114 @@ func (o *Observer) Check(tag []string) {
+ 	o.hp.Check(tag)
+ }
+ 
++func (o *Observer) SyncFastTarget(
++	ownerID string,
++	tag string,
++	intervalLevel int,
++	c1On bool, c1Count int,
++	c2On bool, c2Win int, c2Limit int,
++	c3On bool, c3Win int, c3RttMs int,
++	onYield func(tag string, reason string),
++) {
++	if o.ft != nil {
++		o.ft.SyncTarget(ownerID, tag, intervalLevel, c1On, c1Count, c2On, c2Win, c2Limit, c3On, c3Win, c3RttMs, onYield)
++	}
++}
++
++func (o *Observer) StopFastTarget(ownerID string) {
++	if o.ft != nil {
++		o.ft.StopTarget(ownerID)
++	}
++}
++
++func (o *Observer) SetFastEventHook(ownerID string, fn func(tag string, ev string)) {
++	if o.ft != nil {
++		o.ft.SetEventHook(ownerID, fn)
++	}
++}
++
++func (o *Observer) NotifyFastTraffic(ownerID string) {
++	if o.ft != nil {
++		o.ft.NotifyTraffic(ownerID)
++	}
++}
++
++func (o *Observer) MarkFastDead(tag string) {
++	if o.hp != nil {
++		o.hp.MarkFastDead(tag)
++	}
++}
++
++func (o *Observer) GetSlowProgress(tag string) (uint64, int) {
++	if o.hp == nil {
++		return 0, 0
++	}
++	return o.hp.GetSlowProgress(tag)
++}
++
++func (o *Observer) ProbeAll() error {
++	if o.config == nil || len(o.config.SubjectSelector) == 0 {
++		return nil
++	}
++	tags := o.ohm.Select(o.config.SubjectSelector)
++	o.hp.CheckFresh(tags)
++	return nil
++}
++
+ func (o *Observer) createResult() []*observatory.OutboundStatus {
+ 	var result []*observatory.OutboundStatus
+ 	o.hp.access.Lock()
+ 	defer o.hp.access.Unlock()
++	now := time.Now()
+ 	for name, value := range o.hp.Results {
++		st := value.getStatistics()
++		var lastTry, lastSeen int64
++		trailingFails := 0
++		countingFails := true
++		if len(value.rtts) > 0 && value.idx >= 0 {
++			for step := 0; step < value.cap; step++ {
++				pos := (value.idx - step + value.cap*2) % value.cap
++				r := value.rtts[pos]
++				if r == nil || r.value == rttUntested || now.Sub(r.time) > value.validity {
++					continue
++				}
++				ts := r.time.Unix()
++				if lastTry == 0 || ts > lastTry {
++					lastTry = ts
++				}
++				if r.value == rttFailed {
++					if countingFails {
++						trailingFails++
++					}
++				} else {
++					countingFails = false
++					if lastSeen == 0 || ts > lastSeen {
++						lastSeen = ts
++					}
++				}
++			}
++		}
++		alive := st.All > 0 && st.All != st.Fail && trailingFails < 2
++		if value.cap <= 1 && trailingFails >= 1 {
++			alive = false
++		}
++		if o.hp.fastDead[name] {
++			alive = false
++		}
+ 		status := observatory.OutboundStatus{
+-			Alive:           value.getStatistics().All != value.getStatistics().Fail,
+-			Delay:           value.getStatistics().Average.Milliseconds(),
++			Alive:           alive,
++			Delay:           st.Average.Milliseconds(),
+ 			LastErrorReason: "",
+ 			OutboundTag:     name,
+-			LastSeenTime:    0,
+-			LastTryTime:     0,
++			LastSeenTime:    lastSeen,
++			LastTryTime:     lastTry,
+ 			HealthPing: &observatory.HealthPingMeasurementResult{
+-				All:       int64(value.getStatistics().All),
+-				Fail:      int64(value.getStatistics().Fail),
+-				Deviation: int64(value.getStatistics().Deviation),
+-				Average:   int64(value.getStatistics().Average),
+-				Max:       int64(value.getStatistics().Max),
+-				Min:       int64(value.getStatistics().Min),
++				All:       int64(st.All),
++				Fail:      int64(st.Fail),
++				Deviation: int64(st.Deviation),
++				Average:   int64(st.Average),
++				Max:       int64(st.Max),
++				Min:       int64(st.Min),
+ 			},
+ 		}
+ 		result = append(result, &status)
+@@ -69,6 +161,9 @@ func (o *Observer) Start() error {
+ }
+ 
+ func (o *Observer) Close() error {
++	if o.ft != nil {
++		o.ft.Stop()
++	}
+ 	o.hp.StopScheduler()
+ 	if o.finished != nil {
+ 		return o.finished.Close()
+@@ -76,12 +171,14 @@ func (o *Observer) Close() error {
+ 	return nil
+ }
+ 
+-func New(ctx context.Context, config *Config, outboundManager outbound.Manager, dispatcher routing.Dispatcher) *Observer {
++func New(ctx context.Context, config *Config, outboundManager outbound.Manager, dispatcher routing.Dispatcher, statsManager *stats.Instance) *Observer {
+ 	hp := NewHealthPing(ctx, dispatcher, config.PingConfig)
++	ft := NewFastTracker(ctx, hp, statsManager)
+ 	return &Observer{
+ 		config: config,
+ 		ctx:    ctx,
+ 		ohm:    outboundManager,
+ 		hp:     hp,
++		ft:     ft,
+ 	}
+ }
+diff --git a/app/observatory/burst/fasttrack.go b/app/observatory/burst/fasttrack.go
+new file mode 100644
+index 0000000..4b85701
+--- /dev/null
++++ b/app/observatory/burst/fasttrack.go
+@@ -0,0 +1,590 @@
++package burst
++
++import (
++	"context"
++	"fmt"
++	"sync"
++	"time"
++
++	"github.com/xtls/xray-core/app/stats"
++	"github.com/xtls/xray-core/common/dice"
++	"github.com/xtls/xray-core/common/errors"
++)
++
++const (
++	fastRingCap         = 20
++	fastIdleTimeout     = 10 * time.Minute
++	fastConfirmInterval = 2 * time.Second
++)
++
++type fastSample struct {
++	ok    bool
++	rttMs int64
++	warm  bool
++	at    time.Time
++}
++
++type fastOwner struct {
++	ownerID       string
++	tag           string
++	intervalLevel int
++	c1On          bool
++	c1Count       int
++	c2On          bool
++	c2Win         int
++	c2Limit       int
++	c3On          bool
++	c3Win         int
++	c3RttMs       int
++	attachedAt    time.Time
++	lastTrafficAt time.Time
++	onYield       func(tag string, reason string)
++}
++
++type fastWatch struct {
++	tag            string
++	cancel         context.CancelFunc
++	wakeCh         chan struct{}
++	owners         map[string]*fastOwner
++	ring           []fastSample
++	failStreak     int
++	burstFailCount int
++	lastStatsBytes int64
++	wanDown        bool
++	sleeping       bool
++}
++
++type FastTracker struct {
++	ctx          context.Context
++	cancel       context.CancelFunc
++	hp           *HealthPing
++	statsManager *stats.Instance
++
++	mu         sync.Mutex
++	watches    map[string]*fastWatch
++	ownerTo    map[string]string
++	eventHooks map[string]func(tag string, ev string)
++
++	// Test hooks (nil in production -> default real behavior)
++	probeFn        func(ctx context.Context, tag string) (time.Duration, bool, error)
++	connectivityFn func() bool
++	intervalFn     func(level int, confirming bool) time.Duration
++	nowFn          func() time.Time
++	idleTimeout    time.Duration
++}
++
++func NewFastTracker(ctx context.Context, hp *HealthPing, sm *stats.Instance) *FastTracker {
++	cctx, cancel := context.WithCancel(ctx)
++	return &FastTracker{
++		ctx:          cctx,
++		cancel:       cancel,
++		hp:           hp,
++		statsManager: sm,
++		watches:      make(map[string]*fastWatch),
++		ownerTo:      make(map[string]string),
++		eventHooks:   make(map[string]func(tag string, ev string)),
++		idleTimeout:  fastIdleTimeout,
++	}
++}
++
++func (ft *FastTracker) SetEventHook(ownerID string, fn func(tag string, ev string)) {
++	if ownerID == "" {
++		return
++	}
++	ft.mu.Lock()
++	defer ft.mu.Unlock()
++	if fn == nil {
++		delete(ft.eventHooks, ownerID)
++		return
++	}
++	ft.eventHooks[ownerID] = fn
++}
++
++func (ft *FastTracker) collectEventHooksLocked(w *fastWatch) []func(tag string, ev string) {
++	if len(ft.eventHooks) == 0 || len(w.owners) == 0 {
++		return nil
++	}
++	out := make([]func(tag string, ev string), 0, len(w.owners))
++	for oid := range w.owners {
++		if fn, ok := ft.eventHooks[oid]; ok && fn != nil {
++			out = append(out, fn)
++		}
++	}
++	return out
++}
++
++func dispatchFastEvents(hooks []func(tag string, ev string), tag string, ev string) {
++	for _, fn := range hooks {
++		fn(tag, ev)
++	}
++}
++
++func (ft *FastTracker) now() time.Time {
++	if ft.nowFn != nil {
++		return ft.nowFn()
++	}
++	return time.Now()
++}
++
++func (ft *FastTracker) Stop() {
++	ft.cancel()
++	ft.mu.Lock()
++	defer ft.mu.Unlock()
++	for _, w := range ft.watches {
++		if w.cancel != nil {
++			w.cancel()
++		}
++	}
++	ft.watches = make(map[string]*fastWatch)
++	ft.ownerTo = make(map[string]string)
++}
++
++func fastLevelInterval(level int, confirming bool) time.Duration {
++	if confirming {
++		if level == 1 {
++			return 1500 * time.Millisecond
++		}
++		return fastConfirmInterval
++	}
++	var minMs, maxMs int64
++	switch level {
++	case 1:
++		minMs, maxMs = 2000, 3000
++	case 3:
++		minMs, maxMs = 8000, 15000
++	case 4:
++		minMs, maxMs = 16000, 31000
++	case 5:
++		minMs, maxMs = 32000, 63000
++	default:
++		minMs, maxMs = 4000, 7000
++	}
++	span := maxMs - minMs
++	if span <= 0 {
++		return time.Duration(minMs) * time.Millisecond
++	}
++	return time.Duration(minMs+dice.RollInt63n(span+1)) * time.Millisecond
++}
++
++func (ft *FastTracker) nextDelay(level int, confirming bool) time.Duration {
++	if ft.intervalFn != nil {
++		return ft.intervalFn(level, confirming)
++	}
++	return fastLevelInterval(level, confirming)
++}
++
++func (ft *FastTracker) checkDomestic(ctx context.Context) bool {
++	if ft.connectivityFn != nil {
++		return ft.connectivityFn()
++	}
++	if ft.hp == nil {
++		return true
++	}
++	return ft.hp.checkConnectivity(ctx)
++}
++
++func (ft *FastTracker) readOutboundBytes(tag string) int64 {
++	if ft.statsManager == nil {
++		return 0
++	}
++	var total int64
++	if c := ft.statsManager.GetCounter("outbound>>>" + tag + ">>>traffic>>>uplink"); c != nil {
++		total += c.Value()
++	}
++	if c := ft.statsManager.GetCounter("outbound>>>" + tag + ">>>traffic>>>downlink"); c != nil {
++		total += c.Value()
++	}
++	return total
++}
++
++func signalNonBlocking(ch chan struct{}) {
++	select {
++	case ch <- struct{}{}:
++	default:
++	}
++}
++
++func (ft *FastTracker) SyncTarget(
++	ownerID string,
++	tag string,
++	intervalLevel int,
++	c1On bool, c1Count int,
++	c2On bool, c2Win int, c2Limit int,
++	c3On bool, c3Win int, c3RttMs int,
++	onYield func(tag string, reason string),
++) {
++	if ownerID == "" {
++		return
++	}
++	if tag == "" {
++		ft.StopTarget(ownerID)
++		return
++	}
++	ft.mu.Lock()
++	defer ft.mu.Unlock()
++
++	now := ft.now()
++	var preservedTraffic time.Time
++	if oldTag, ok := ft.ownerTo[ownerID]; ok {
++		if oldW, exists := ft.watches[oldTag]; exists {
++			if prev, has := oldW.owners[ownerID]; has {
++				preservedTraffic = prev.lastTrafficAt
++			}
++			if oldTag != tag {
++				delete(oldW.owners, ownerID)
++				if len(oldW.owners) == 0 {
++					oldW.cancel()
++					delete(ft.watches, oldTag)
++				}
++			}
++		}
++	}
++	if preservedTraffic.IsZero() {
++		preservedTraffic = now
++	}
++
++	w, exists := ft.watches[tag]
++	if !exists {
++		wctx, wcancel := context.WithCancel(ft.ctx)
++		w = &fastWatch{
++			tag:            tag,
++			cancel:         wcancel,
++			wakeCh:         make(chan struct{}, 1),
++			owners:         make(map[string]*fastOwner),
++			lastStatsBytes: ft.readOutboundBytes(tag),
++		}
++		ft.watches[tag] = w
++		go ft.runWatch(wctx, w)
++	}
++
++	attachedAt := now
++	if prev, had := w.owners[ownerID]; had {
++		attachedAt = prev.attachedAt
++	}
++	w.owners[ownerID] = &fastOwner{
++		ownerID:       ownerID,
++		tag:           tag,
++		intervalLevel: intervalLevel,
++		c1On:          c1On,
++		c1Count:       c1Count,
++		c2On:          c2On,
++		c2Win:         c2Win,
++		c2Limit:       c2Limit,
++		c3On:          c3On,
++		c3Win:         c3Win,
++		c3RttMs:       c3RttMs,
++		attachedAt:    attachedAt,
++		lastTrafficAt: preservedTraffic,
++		onYield:       onYield,
++	}
++	ft.ownerTo[ownerID] = tag
++	signalNonBlocking(w.wakeCh)
++}
++
++func (ft *FastTracker) StopTarget(ownerID string) {
++	ft.mu.Lock()
++	defer ft.mu.Unlock()
++	if oldTag, ok := ft.ownerTo[ownerID]; ok {
++		delete(ft.ownerTo, ownerID)
++		if oldW, exists := ft.watches[oldTag]; exists {
++			delete(oldW.owners, ownerID)
++			if len(oldW.owners) == 0 {
++				oldW.cancel()
++				delete(ft.watches, oldTag)
++			}
++		}
++	}
++}
++
++func (ft *FastTracker) NotifyTraffic(ownerID string) {
++	ft.mu.Lock()
++	defer ft.mu.Unlock()
++	tag, ok := ft.ownerTo[ownerID]
++	if !ok {
++		return
++	}
++	w, exists := ft.watches[tag]
++	if !exists {
++		return
++	}
++	if o, has := w.owners[ownerID]; has {
++		o.lastTrafficAt = ft.now()
++		signalNonBlocking(w.wakeCh)
++	}
++}
++
++func (w *fastWatch) appendSample(s fastSample) {
++	w.ring = append(w.ring, s)
++	if len(w.ring) > fastRingCap {
++		w.ring = w.ring[len(w.ring)-fastRingCap:]
++	}
++}
++
++func (w *fastWatch) rollbackBurst(n int) {
++	if n <= 0 {
++		return
++	}
++	if n >= len(w.ring) {
++		w.ring = w.ring[:0]
++		return
++	}
++	w.ring = w.ring[:len(w.ring)-n]
++}
++
++func ownerWindowFails(ring []fastSample, attachedAt time.Time, window int) int {
++	if window <= 0 {
++		return 0
++	}
++	counted := 0
++	fails := 0
++	for i := len(ring) - 1; i >= 0 && counted < window; i-- {
++		if ring[i].at.Before(attachedAt) {
++			break
++		}
++		counted++
++		if !ring[i].ok {
++			fails++
++		}
++	}
++	return fails
++}
++
++func ownerFailStreak(ring []fastSample, attachedAt time.Time) int {
++	streak := 0
++	for i := len(ring) - 1; i >= 0; i-- {
++		if ring[i].at.Before(attachedAt) || ring[i].ok {
++			break
++		}
++		streak++
++	}
++	return streak
++}
++
++func ownerWarmAvgRTT(ring []fastSample, attachedAt time.Time, window int) (int64, bool) {
++	if window <= 0 {
++		return 0, false
++	}
++	var sum int64
++	cnt := 0
++	for i := len(ring) - 1; i >= 0 && cnt < window; i-- {
++		s := ring[i]
++		if s.at.Before(attachedAt) {
++			break
++		}
++		if s.ok && s.warm && s.rttMs > 0 {
++			sum += s.rttMs
++			cnt++
++		}
++	}
++	if cnt < window {
++		return 0, false
++	}
++	return sum / int64(cnt), true
++}
++
++type yieldCall struct {
++	fn     func(tag string, reason string)
++	reason string
++}
++
++func (ft *FastTracker) runWatch(ctx context.Context, w *fastWatch) {
++	var cli *fastPingClient
++	if ft.probeFn == nil && ft.hp != nil {
++		cli = newFastPingClient(ctx, ft.hp.dispatcher, ft.hp.Settings.Destination, ft.hp.Settings.Timeout, w.tag)
++		defer cli.CloseIdle()
++	}
++
++	for {
++		ft.mu.Lock()
++		if len(w.owners) == 0 {
++			ft.mu.Unlock()
++			return
++		}
++		now := ft.now()
++		idleLim := ft.idleTimeout
++		if idleLim <= 0 {
++			idleLim = fastIdleTimeout
++		}
++		curBytes := ft.readOutboundBytes(w.tag)
++		bytesMoved := curBytes > w.lastStatsBytes
++		if bytesMoved {
++			w.lastStatsBytes = curBytes
++		}
++		active := false
++		minLevel := 5
++		for _, o := range w.owners {
++			if bytesMoved {
++				o.lastTrafficAt = now
++			}
++			if now.Sub(o.lastTrafficAt) <= idleLim {
++				active = true
++				if o.intervalLevel < minLevel {
++					minLevel = o.intervalLevel
++				}
++			}
++		}
++		confirming := w.failStreak > 0
++		var sleepHooks, wakeHooks []func(tag string, ev string)
++		if !active && !w.sleeping {
++			w.sleeping = true
++			sleepHooks = ft.collectEventHooksLocked(w)
++		} else if active && w.sleeping {
++			w.sleeping = false
++			wakeHooks = ft.collectEventHooksLocked(w)
++		}
++		ft.mu.Unlock()
++		if len(sleepHooks) > 0 {
++			dispatchFastEvents(sleepHooks, w.tag, "fast_sleep")
++		}
++		if len(wakeHooks) > 0 {
++			dispatchFastEvents(wakeHooks, w.tag, "fast_wake")
++		}
++
++		if !active {
++			if cli != nil {
++				cli.CloseIdle()
++			}
++			select {
++			case <-w.wakeCh:
++				continue
++			case <-ctx.Done():
++				return
++			}
++		}
++
++		waitDur := ft.nextDelay(minLevel, confirming)
++		timer := time.NewTimer(waitDur)
++		select {
++		case <-timer.C:
++		case <-w.wakeCh:
++			timer.Stop()
++			continue
++		case <-ctx.Done():
++			timer.Stop()
++			return
++		}
++
++		var (
++			delay time.Duration
++			warm  bool
++			err   error
++		)
++		if ft.probeFn != nil {
++			delay, warm, err = ft.probeFn(ctx, w.tag)
++		} else {
++			delay, warm, err = cli.MeasureOnce(ctx, ft.hp.Settings.HttpMethod)
++		}
++		if ctx.Err() != nil {
++			return
++		}
++
++		if err == nil {
++			var yields []yieldCall
++			var wanUpHooks []func(tag string, ev string)
++			ft.mu.Lock()
++			if w.wanDown {
++				w.wanDown = false
++				wanUpHooks = ft.collectEventHooksLocked(w)
++			}
++			w.failStreak = 0
++			w.burstFailCount = 0
++			w.appendSample(fastSample{
++				ok:    true,
++				rttMs: delay.Milliseconds(),
++				warm:  warm,
++				at:    ft.now(),
++			})
++			for _, o := range w.owners {
++				if o.c3On && o.onYield != nil {
++					if avgMs, ready := ownerWarmAvgRTT(w.ring, o.attachedAt, o.c3Win); ready && avgMs > int64(o.c3RttMs) {
++						yields = append(yields, yieldCall{fn: o.onYield, reason: fmt.Sprintf("c3:%d:%d:%d", avgMs, o.c3Win, o.c3RttMs)})
++					}
++				}
++			}
++			ft.mu.Unlock()
++			if len(wanUpHooks) > 0 {
++				dispatchFastEvents(wanUpHooks, w.tag, "wan_up")
++			}
++			for _, yc := range yields {
++				yc.fn(w.tag, yc.reason)
++			}
++			continue
++		}
++
++		// Probe failed: drop broken idle socket immediately.
++		if cli != nil {
++			cli.CloseIdle()
++		}
++
++		ft.mu.Lock()
++		wouldTrigger := false
++		for _, o := range w.owners {
++			if o.c1On && ownerFailStreak(w.ring, o.attachedAt)+1 >= o.c1Count {
++				wouldTrigger = true
++				break
++			}
++			if o.c2On && ownerWindowFails(w.ring, o.attachedAt, o.c2Win-1)+1 > o.c2Limit {
++				wouldTrigger = true
++				break
++			}
++		}
++		ft.mu.Unlock()
++
++		if wouldTrigger && !ft.checkDomestic(ctx) {
++			errors.LogWarning(ft.ctx, fmt.Sprintf("[dualtrack] fast-track connectivity down, suspending yield for %s", w.tag))
++			var wanDownHooks []func(tag string, ev string)
++			ft.mu.Lock()
++			if !w.wanDown {
++				w.wanDown = true
++				wanDownHooks = ft.collectEventHooksLocked(w)
++			}
++			w.rollbackBurst(w.burstFailCount)
++			w.failStreak = 0
++			w.burstFailCount = 0
++			ft.mu.Unlock()
++			if len(wanDownHooks) > 0 {
++				dispatchFastEvents(wanDownHooks, w.tag, "wan_down")
++			}
++			continue
++		}
++
++		var yields []yieldCall
++		var wanUpHooks []func(tag string, ev string)
++		ft.mu.Lock()
++		if wouldTrigger && w.wanDown {
++			w.wanDown = false
++			wanUpHooks = ft.collectEventHooksLocked(w)
++		}
++		w.failStreak++
++		w.burstFailCount++
++		w.appendSample(fastSample{
++			ok:    false,
++			rttMs: 0,
++			warm:  false,
++			at:    ft.now(),
++		})
++		for _, o := range w.owners {
++			if o.onYield == nil {
++				continue
++			}
++			if o.c1On {
++				if streak := ownerFailStreak(w.ring, o.attachedAt); streak >= o.c1Count {
++					yields = append(yields, yieldCall{fn: o.onYield, reason: fmt.Sprintf("c1:%d:%d", streak, o.c1Count)})
++					continue
++				}
++			}
++			if o.c2On {
++				if fails := ownerWindowFails(w.ring, o.attachedAt, o.c2Win); fails > o.c2Limit {
++					yields = append(yields, yieldCall{fn: o.onYield, reason: fmt.Sprintf("c2:%d:%d:%d", fails, o.c2Win, o.c2Limit)})
++				}
++			}
++		}
++		ft.mu.Unlock()
++		if len(wanUpHooks) > 0 {
++			dispatchFastEvents(wanUpHooks, w.tag, "wan_up")
++		}
++		for _, yc := range yields {
++			yc.fn(w.tag, yc.reason)
++		}
++	}
++}
+diff --git a/app/observatory/burst/fasttrack_test.go b/app/observatory/burst/fasttrack_test.go
+new file mode 100644
+index 0000000..e7f17f1
+--- /dev/null
++++ b/app/observatory/burst/fasttrack_test.go
+@@ -0,0 +1,121 @@
++package burst
++
++import (
++	"context"
++	"errors"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++func TestStratifiedDelayEvenlySpaced(t *testing.T) {
++	dur := 6 * 60 * time.Second
++	for ti := 0; ti < 10; ti++ {
++		prev := time.Duration(-1)
++		for r := 0; r < 6; r++ {
++			d := stratifiedDelay(ti, 10, r, 6, dur)
++			if d < 0 || d >= dur {
++				t.Fatalf("delay out of bounds: %v", d)
++			}
++			if prev >= 0 {
++				gap := d - prev
++				if gap < 45*time.Second || gap > 75*time.Second {
++					t.Fatalf("unexpected gap between rounds: %v", gap)
++				}
++			}
++			prev = d
++		}
++	}
++}
++
++func TestFastTrackerPlanBConfirmAndDomesticCheck(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	ft := NewFastTracker(ctx, nil, nil)
++	defer ft.Stop()
++
++	var confirmCalls atomic.Int32
++	var domesticOK atomic.Bool
++	domesticOK.Store(false)
++	var probeCount atomic.Int32
++
++	ft.intervalFn = func(level int, confirming bool) time.Duration {
++		if confirming {
++			confirmCalls.Add(1)
++		}
++		return 5 * time.Millisecond
++	}
++	ft.connectivityFn = func() bool {
++		return domesticOK.Load()
++	}
++	ft.probeFn = func(ctx context.Context, tag string) (time.Duration, bool, error) {
++		n := probeCount.Add(1)
++		if n >= 5 {
++			domesticOK.Store(true)
++		}
++		return rttFailed, false, errors.New("dial failed")
++	}
++
++	yielded := make(chan string, 4)
++	ft.SyncTarget("bal_1", "proxy1", 2, true, 3, false, 15, 4, false, 10, 500, func(tag, reason string) {
++		yielded <- tag + ":" + reason
++	})
++
++	select {
++	case got := <-yielded:
++		if got != "proxy1:c1:3:3" {
++			t.Fatalf("unexpected yield: %s", got)
++		}
++	case <-time.After(2 * time.Second):
++		t.Fatal("timed out waiting for yield")
++	}
++	if confirmCalls.Load() < 2 {
++		t.Fatalf("expected Plan B confirm calls >= 2, got %d", confirmCalls.Load())
++	}
++	if probeCount.Load() < 6 {
++		t.Fatalf("expected initial domestic-down burst to rollback before real yield, probes=%d", probeCount.Load())
++	}
++}
++
++func TestFastTrackerHighRTTSkipsColdAndYieldsOnWarm(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	ft := NewFastTracker(ctx, nil, nil)
++	defer ft.Stop()
++
++	var calls atomic.Int32
++	ft.intervalFn = func(level int, confirming bool) time.Duration { return 3 * time.Millisecond }
++	ft.probeFn = func(ctx context.Context, tag string) (time.Duration, bool, error) {
++		n := calls.Add(1)
++		if n == 1 {
++			// Cold handshake 900ms must NOT count toward warm average
++			return 900 * time.Millisecond, false, nil
++		}
++		return 620 * time.Millisecond, true, nil
++	}
++
++	var mu sync.Mutex
++	gotReason := ""
++	doneCh := make(chan struct{}, 1)
++	ft.SyncTarget("bal_rtt", "proxy2", 2, true, 3, false, 15, 4, true, 3, 500, func(tag, reason string) {
++		mu.Lock()
++		if gotReason == "" {
++			gotReason = reason
++			doneCh <- struct{}{}
++		}
++		mu.Unlock()
++	})
++
++	select {
++	case <-doneCh:
++	case <-time.After(2 * time.Second):
++		t.Fatal("timed out waiting for high_rtt yield")
++	}
++	if gotReason != "c3:620:3:500" {
++		t.Fatalf("expected c3:620:3:500, got %s", gotReason)
++	}
++	if calls.Load() < 4 {
++		t.Fatalf("expected at least 4 probes (1 cold ignored + 3 warm), got %d", calls.Load())
++	}
++}
+diff --git a/app/observatory/burst/healthping.go b/app/observatory/burst/healthping.go
+index ef3ab12..d67e771 100644
+--- a/app/observatory/burst/healthping.go
++++ b/app/observatory/burst/healthping.go
+@@ -32,8 +32,11 @@ type HealthPing struct {
+ 	access        sync.Mutex
+ 	ticker        *time.Ticker
+ 
+-	Settings *HealthPingSettings
+-	Results  map[string]*HealthPingRTTS
++	Settings     *HealthPingSettings
++	Results      map[string]*HealthPingRTTS
++	slowSeq      map[string]uint64
++	slowConsecOk map[string]int
++	fastDead     map[string]bool
+ }
+ 
+ // NewHealthPing creates a new HealthPing with settings
+@@ -79,11 +82,14 @@ func NewHealthPing(ctx context.Context, dispatcher routing.Dispatcher, config *H
+ 	}
+ 	ctx, cancel := context.WithCancel(ctx)
+ 	return &HealthPing{
+-		ctx:        ctx,
+-		cancelCtx:  cancel,
+-		dispatcher: dispatcher,
+-		Settings:   settings,
+-		Results:    nil,
++		ctx:          ctx,
++		cancelCtx:    cancel,
++		dispatcher:   dispatcher,
++		Settings:     settings,
++		Results:      nil,
++		slowSeq:      make(map[string]uint64),
++		slowConsecOk: make(map[string]int),
++		fastDead:     make(map[string]bool),
+ 	}
+ }
+ 
+@@ -154,22 +160,135 @@ func (h *HealthPing) Check(tags []string) error {
+ 	return nil
+ }
+ 
++// CheckFresh runs an immediate bounded-concurrency probe for all tags and atomically
++// replaces each tag's window with the fresh sample so manual re-probing never shows stale averages.
++func (h *HealthPing) CheckFresh(tags []string) error {
++	if len(tags) == 0 {
++		return nil
++	}
++	errors.LogInfo(h.ctx, "perform fresh one-time health check for tags ", tags)
++	ch := make(chan *rtt, len(tags))
++	sem := make(chan struct{}, 8)
++	for _, tag := range tags {
++		handler := tag
++		client := newPingClient(
++			h.dispatcher,
++			h.Settings.Destination,
++			h.Settings.Timeout,
++			handler,
++		)
++		go func() {
++			select {
++			case sem <- struct{}{}:
++				defer func() { <-sem }()
++			case <-h.ctx.Done():
++				ch <- &rtt{handler: handler, value: 0}
++				return
++			}
++			errors.LogDebug(h.ctx, "fresh checking ", handler)
++			delay, err := client.MeasureDelay(h.ctx, h.Settings.HttpMethod)
++			if err == nil {
++				ch <- &rtt{handler: handler, value: delay}
++				return
++			}
++			if h.ctx.Err() != nil {
++				ch <- &rtt{handler: handler, value: 0}
++				return
++			}
++			if !h.checkConnectivity(h.ctx) {
++				errors.LogWarning(h.ctx, "network is down")
++				ch <- &rtt{handler: handler, value: 0}
++				return
++			}
++			errors.LogWarning(h.ctx, fmt.Sprintf(
++				"error ping %s with %s: %s",
++				h.Settings.Destination,
++				handler,
++				err,
++			))
++			ch <- &rtt{handler: handler, value: rttFailed}
++		}()
++	}
++	for i := 0; i < len(tags); i++ {
++		select {
++		case r := <-ch:
++			if r.value > 0 {
++				h.ResetAndPutResult(r.handler, r.value)
++			}
++		case <-h.ctx.Done():
++			return nil
++		}
++	}
++	return nil
++}
++
++func (h *HealthPing) ResetAndPutResult(tag string, rtt time.Duration) {
++	h.access.Lock()
++	defer h.access.Unlock()
++	if h.Results == nil {
++		h.Results = make(map[string]*HealthPingRTTS)
++	}
++	if h.slowSeq == nil {
++		h.slowSeq = make(map[string]uint64)
++		h.slowConsecOk = make(map[string]int)
++		h.fastDead = make(map[string]bool)
++	}
++	validity := h.Settings.Interval * time.Duration(h.Settings.SamplingCount) * 2
++	r := NewHealthPingResult(h.Settings.SamplingCount, validity)
++	r.Put(rtt)
++	h.Results[tag] = r
++	h.slowSeq[tag]++
++	if rtt == rttFailed {
++		h.slowConsecOk[tag] = 0
++	} else {
++		h.slowConsecOk[tag]++
++		delete(h.fastDead, tag)
++	}
++}
++
+ type rtt struct {
+ 	handler string
+ 	value   time.Duration
+ }
+ 
+-// doCheck performs the 'rounds' amount checks in given 'duration'. You should make
+-// sure all tags are valid for current balancer
+-// cancel ctx will stop all pending checks
++// stratifiedDelay computes evenly-spaced slot delays across [0, duration) with light +/-10% jitter,
++// guaranteeing every tag is probed once per interval with zero multi-cycle random clustering.
++func stratifiedDelay(tagIdx, tagCount, round, rounds int, duration time.Duration) time.Duration {
++	if duration <= 0 || rounds <= 0 || tagCount <= 0 {
++		return 0
++	}
++	slot := duration / time.Duration(rounds)
++	if slot <= 0 {
++		return 0
++	}
++	base := time.Duration(round)*slot + (slot*time.Duration(tagIdx))/time.Duration(tagCount)
++	jitterSpan := slot / 10
++	if jitterSpan > 0 {
++		jitter := time.Duration(dice.RollInt63n(int64(jitterSpan*2))) - jitterSpan
++		base += jitter
++	}
++	if base < 0 {
++		base = 0
++	}
++	if base >= duration {
++		base = duration - time.Millisecond
++		if base < 0 {
++			base = 0
++		}
++	}
++	return base
++}
++
++// doCheck performs stratified staggered slow-track checks with bounded concurrency.
+ func (h *HealthPing) doCheck(ctx context.Context, tags []string, duration time.Duration, rounds int) {
+ 	count := len(tags) * rounds
+ 	if count == 0 {
+ 		return
+ 	}
+ 	ch := make(chan *rtt, count)
++	sem := make(chan struct{}, 6)
+ 	timers := make([]*time.Timer, 0, count)
+-	for _, tag := range tags {
++	for ti, tag := range tags {
+ 		handler := tag
+ 		client := newPingClient(
+ 			h.dispatcher,
+@@ -178,32 +297,32 @@ func (h *HealthPing) doCheck(ctx context.Context, tags []string, duration time.D
+ 			handler,
+ 		)
+ 		for i := 0; i < rounds; i++ {
+-			delay := time.Duration(0)
+-			if duration > 0 {
+-				delay = time.Duration(dice.RollInt63n(int64(duration)))
+-			}
++			delay := stratifiedDelay(ti, len(tags), i, rounds, duration)
+ 			timers = append(timers, time.AfterFunc(delay, func() {
++				select {
++				case sem <- struct{}{}:
++					defer func() { <-sem }()
++				case <-ctx.Done():
++					ch <- &rtt{handler: handler, value: 0}
++					return
++				}
+ 				if ctx.Err() != nil {
++					ch <- &rtt{handler: handler, value: 0}
+ 					return
+ 				}
+ 				errors.LogDebug(ctx, "checking ", handler)
+ 				delay, err := client.MeasureDelay(ctx, h.Settings.HttpMethod)
+ 				if err == nil {
+-					ch <- &rtt{
+-						handler: handler,
+-						value:   delay,
+-					}
++					ch <- &rtt{handler: handler, value: delay}
+ 					return
+ 				}
+ 				if ctx.Err() != nil {
++					ch <- &rtt{handler: handler, value: 0}
+ 					return
+ 				}
+ 				if !h.checkConnectivity(ctx) {
+ 					errors.LogWarning(ctx, "network is down")
+-					ch <- &rtt{
+-						handler: handler,
+-						value:   0,
+-					}
++					ch <- &rtt{handler: handler, value: 0}
+ 					return
+ 				}
+ 				errors.LogWarning(ctx, fmt.Sprintf(
+@@ -212,19 +331,15 @@ func (h *HealthPing) doCheck(ctx context.Context, tags []string, duration time.D
+ 					handler,
+ 					err,
+ 				))
+-				ch <- &rtt{
+-					handler: handler,
+-					value:   rttFailed,
+-				}
++				ch <- &rtt{handler: handler, value: rttFailed}
+ 			}))
+ 		}
+ 	}
+ 	for i := 0; i < count; i++ {
+ 		select {
+-		case rtt := <-ch:
+-			if rtt.value > 0 {
+-				// should not put results when network is down
+-				h.PutResult(rtt.handler, rtt.value)
++		case r := <-ch:
++			if r.value > 0 {
++				h.PutResult(r.handler, r.value)
+ 			}
+ 		case <-ctx.Done():
+ 			for _, timer := range timers {
+@@ -235,24 +350,47 @@ func (h *HealthPing) doCheck(ctx context.Context, tags []string, duration time.D
+ 	}
+ }
+ 
+-// PutResult put a ping rtt to results
++// PutResult puts a slow-track ping RTT into results and advances recovery progress counters.
+ func (h *HealthPing) PutResult(tag string, rtt time.Duration) {
+ 	h.access.Lock()
+ 	defer h.access.Unlock()
+ 	if h.Results == nil {
+ 		h.Results = make(map[string]*HealthPingRTTS)
+ 	}
++	if h.slowSeq == nil {
++		h.slowSeq = make(map[string]uint64)
++		h.slowConsecOk = make(map[string]int)
++		h.fastDead = make(map[string]bool)
++	}
+ 	r, ok := h.Results[tag]
+ 	if !ok {
+-		// validity is 2 times to sampling period, since the check are
+-		// distributed in the time line randomly, in extreme cases,
+-		// Previous checks are distributed on the left, and later ones
+-		// on the right
+ 		validity := h.Settings.Interval * time.Duration(h.Settings.SamplingCount) * 2
+ 		r = NewHealthPingResult(h.Settings.SamplingCount, validity)
+ 		h.Results[tag] = r
+ 	}
+ 	r.Put(rtt)
++	h.slowSeq[tag]++
++	if rtt == rttFailed {
++		h.slowConsecOk[tag] = 0
++	} else {
++		h.slowConsecOk[tag]++
++		delete(h.fastDead, tag)
++	}
++}
++
++func (h *HealthPing) MarkFastDead(tag string) {
++	h.access.Lock()
++	defer h.access.Unlock()
++	if h.fastDead == nil {
++		h.fastDead = make(map[string]bool)
++	}
++	h.fastDead[tag] = true
++}
++
++func (h *HealthPing) GetSlowProgress(tag string) (uint64, int) {
++	h.access.Lock()
++	defer h.access.Unlock()
++	return h.slowSeq[tag], h.slowConsecOk[tag]
+ }
+ 
+ // Cleanup removes results of removed handlers,
+diff --git a/app/observatory/burst/ping.go b/app/observatory/burst/ping.go
+index f81306c..efc5634 100644
+--- a/app/observatory/burst/ping.go
++++ b/app/observatory/burst/ping.go
+@@ -2,8 +2,10 @@ package burst
+ 
+ import (
+ 	"context"
++	"fmt"
+ 	"io"
+ 	"net/http"
++	"net/http/httptrace"
+ 	"time"
+ 
+ 	"github.com/xtls/xray-core/app/routing"
+@@ -12,13 +14,23 @@ import (
+ 	"github.com/xtls/xray-core/transport/internet/tagged"
+ )
+ 
++func isHealthyHTTPStatus(code int) bool {
++	return code >= 200 && code < 300
++}
++
+ type pingClient struct {
++	dispatcher  routing.Dispatcher
++	handler     string
++	timeout     time.Duration
+ 	destination string
+ 	httpClient  *http.Client
+ }
+ 
+ func newPingClient(dispatcher routing.Dispatcher, destination string, timeout time.Duration, handler string) *pingClient {
+ 	return &pingClient{
++		dispatcher:  dispatcher,
++		handler:     handler,
++		timeout:     timeout,
+ 		destination: destination,
+ 		httpClient:  newHTTPClient(dispatcher, handler, timeout),
+ 	}
+@@ -27,7 +39,13 @@ func newPingClient(dispatcher routing.Dispatcher, destination string, timeout ti
+ func newDirectPingClient(destination string, timeout time.Duration) *pingClient {
+ 	return &pingClient{
+ 		destination: destination,
+-		httpClient:  &http.Client{Timeout: timeout},
++		timeout:     timeout,
++		httpClient: &http.Client{
++			Timeout: timeout,
++			CheckRedirect: func(req *http.Request, via []*http.Request) error {
++				return http.ErrUseLastResponse
++			},
++		},
+ 	}
+ }
+ 
+@@ -46,43 +64,215 @@ func newHTTPClient(dispatcher routing.Dispatcher, handler string, timeout time.D
+ 	return &http.Client{
+ 		Transport: tr,
+ 		Timeout:   timeout,
+-		// don't follow redirect
+ 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+ 			return http.ErrUseLastResponse
+ 		},
+ 	}
+ }
+ 
+-// MeasureDelay returns the delay time of the request to dest
++func (s *pingClient) newWarmClient() (*http.Client, *http.Transport) {
++	tr := &http.Transport{
++		DisableKeepAlives:   false,
++		MaxIdleConns:        1,
++		MaxIdleConnsPerHost: 1,
++		IdleConnTimeout:     5 * time.Second,
++		TLSHandshakeTimeout: s.timeout,
++		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
++			dest, err := net.ParseDestination(network + ":" + addr)
++			if err != nil {
++				return nil, err
++			}
++			return tagged.Dialer(ctx, s.dispatcher, dest, s.handler)
++		},
++	}
++	cli := &http.Client{
++		Transport: tr,
++		Timeout:   s.timeout,
++		CheckRedirect: func(req *http.Request, via []*http.Request) error {
++			return http.ErrUseLastResponse
++		},
++	}
++	return cli, tr
++}
++
++// MeasureDelay uses an ephemeral keep-alive connection (1 warmup discarded + 2 warm
++// attempts taking min RTT, matching webtest-tool) for proxy outbounds, validating HTTP 2xx.
+ func (s *pingClient) MeasureDelay(ctx context.Context, httpMethod string) (time.Duration, error) {
+-	if s.httpClient == nil {
+-		panic("pingClient not initialized")
++	if ctx == nil {
++		ctx = context.Background()
+ 	}
++	if s.dispatcher == nil {
++		if s.httpClient == nil {
++			panic("pingClient not initialized")
++		}
++		reqCtx := ctx
++		if s.httpClient.Timeout > 0 {
++			var cancel context.CancelFunc
++			reqCtx, cancel = context.WithTimeout(ctx, s.httpClient.Timeout)
++			defer cancel()
++		}
++		req, err := http.NewRequestWithContext(reqCtx, httpMethod, s.destination, nil)
++		if err != nil {
++			return rttFailed, err
++		}
++		utils.TryDefaultHeadersWith(req.Header, "nav")
+ 
+-	if s.httpClient.Timeout > 0 {
+-		var cancel context.CancelFunc
+-		ctx, cancel = context.WithTimeout(ctx, s.httpClient.Timeout)
+-		defer cancel()
++		start := time.Now()
++		resp, err := s.httpClient.Do(req)
++		if err != nil {
++			return rttFailed, err
++		}
++		if httpMethod == http.MethodGet {
++			_, err = io.Copy(io.Discard, resp.Body)
++			if err != nil {
++				resp.Body.Close()
++				return rttFailed, err
++			}
++		}
++		code := resp.StatusCode
++		resp.Body.Close()
++		if !isHealthyHTTPStatus(code) {
++			return rttFailed, fmt.Errorf("unexpected HTTP status %d", code)
++		}
++		return time.Since(start), nil
+ 	}
+ 
+-	req, err := http.NewRequestWithContext(ctx, httpMethod, s.destination, nil)
++	cli, tr := s.newWarmClient()
++	defer tr.CloseIdleConnections()
++
++	warmReq, err := http.NewRequestWithContext(ctx, httpMethod, s.destination, nil)
+ 	if err != nil {
+ 		return rttFailed, err
+ 	}
+-	utils.TryDefaultHeadersWith(req.Header, "nav")
+-
+-	start := time.Now()
+-	resp, err := s.httpClient.Do(req)
++	utils.TryDefaultHeadersWith(warmReq.Header, "nav")
++	warmStart := time.Now()
++	warmResp, err := cli.Do(warmReq)
+ 	if err != nil {
+ 		return rttFailed, err
+ 	}
+-	if httpMethod == http.MethodGet {
+-		_, err = io.Copy(io.Discard, resp.Body)
++	_, copyErr := io.Copy(io.Discard, warmResp.Body)
++	warmCode := warmResp.StatusCode
++	warmResp.Body.Close()
++	warmFallback := time.Since(warmStart)
++	if copyErr != nil {
++		return rttFailed, copyErr
++	}
++	if !isHealthyHTTPStatus(warmCode) {
++		return rttFailed, fmt.Errorf("unexpected HTTP status %d", warmCode)
++	}
++	if warmResp.Close {
++		return warmFallback, nil
++	}
++
++	const warmAttempts = 2
++	var best time.Duration
++	for i := 0; i < warmAttempts; i++ {
++		req, err := http.NewRequestWithContext(ctx, httpMethod, s.destination, nil)
+ 		if err != nil {
+-			return rttFailed, err
++			break
++		}
++		utils.TryDefaultHeadersWith(req.Header, "nav")
++		if i == warmAttempts-1 {
++			req.Close = true
++		}
++		start := time.Now()
++		resp, err := cli.Do(req)
++		if err != nil {
++			break
++		}
++		_, cErr := io.Copy(io.Discard, resp.Body)
++		code := resp.StatusCode
++		resp.Body.Close()
++		elapsed := time.Since(start)
++		if cErr == nil && isHealthyHTTPStatus(code) && elapsed > 0 && (best == 0 || elapsed < best) {
++			best = elapsed
++		}
++		if resp.Close {
++			break
+ 		}
+ 	}
+-	resp.Body.Close()
++	if best > 0 {
++		return best, nil
++	}
++	return warmFallback, nil
++}
++
++// fastPingClient maintains a persistent Keep-Alive HTTP client for lightweight
++// hot single-shot fast-track active yield probes without polluting slow-track RTTs.
++type fastPingClient struct {
++	ctx         context.Context
++	destination string
++	httpClient  *http.Client
++	transport   *http.Transport
++}
+ 
+-	return time.Since(start), nil
++func newFastPingClient(ctx context.Context, dispatcher routing.Dispatcher, destination string, timeout time.Duration, handler string) *fastPingClient {
++	ctxv := ctx
++	if ctxv == nil {
++		ctxv = context.Background()
++	}
++	tr := &http.Transport{
++		DisableKeepAlives:   false,
++		MaxIdleConns:        1,
++		MaxIdleConnsPerHost: 1,
++		IdleConnTimeout:     35 * time.Second,
++		TLSHandshakeTimeout: timeout,
++		DialContext: func(dctx context.Context, network, addr string) (net.Conn, error) {
++			dest, err := net.ParseDestination(network + ":" + addr)
++			if err != nil {
++				return nil, err
++			}
++			return tagged.Dialer(dctx, dispatcher, dest, handler)
++		},
++	}
++	return &fastPingClient{
++		ctx:         ctxv,
++		destination: destination,
++		transport:   tr,
++		httpClient: &http.Client{
++			Transport: tr,
++			Timeout:   timeout,
++			CheckRedirect: func(req *http.Request, via []*http.Request) error {
++				return http.ErrUseLastResponse
++			},
++		},
++	}
++}
++
++func (f *fastPingClient) CloseIdle() {
++	if f.transport != nil {
++		f.transport.CloseIdleConnections()
++	}
++}
++
++func (f *fastPingClient) MeasureOnce(ctx context.Context, httpMethod string) (time.Duration, bool, error) {
++	var reused bool
++	trace := &httptrace.ClientTrace{
++		GotConn: func(info httptrace.GotConnInfo) {
++			reused = info.Reused
++		},
++	}
++	reqCtx := httptrace.WithClientTrace(ctx, trace)
++	req, err := http.NewRequestWithContext(reqCtx, httpMethod, f.destination, nil)
++	if err != nil {
++		return rttFailed, false, err
++	}
++	utils.TryDefaultHeadersWith(req.Header, "nav")
++	start := time.Now()
++	resp, err := f.httpClient.Do(req)
++	if err != nil {
++		return rttFailed, false, err
++	}
++	_, copyErr := io.Copy(io.Discard, resp.Body)
++	code := resp.StatusCode
++	closed := resp.Close
++	resp.Body.Close()
++	elapsed := time.Since(start)
++	if copyErr != nil {
++		return rttFailed, false, copyErr
++	}
++	if !isHealthyHTTPStatus(code) {
++		return rttFailed, false, fmt.Errorf("unexpected HTTP status %d", code)
++	}
++	return elapsed, reused || closed, nil
+ }
+diff --git a/app/observatory/command/command.go b/app/observatory/command/command.go
+index a5da2d6..bbf35f7 100644
+--- a/app/observatory/command/command.go
++++ b/app/observatory/command/command.go
+@@ -17,6 +17,9 @@ type service struct {
+ }
+ 
+ func (s *service) GetOutboundStatus(ctx context.Context, request *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error) {
++	if s.observatory == nil {
++		return &GetOutboundStatusResponse{Status: &observatory.ObservationResult{}}, nil
++	}
+ 	resp, err := s.observatory.GetObservation(ctx)
+ 	if err != nil {
+ 		return nil, err
+@@ -27,6 +30,15 @@ func (s *service) GetOutboundStatus(ctx context.Context, request *GetOutboundSta
+ 	}, nil
+ }
+ 
++func (s *service) ProbeNow(ctx context.Context, request *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error) {
++	if s.observatory != nil {
++		if prober, ok := s.observatory.(interface{ ProbeAll() error }); ok {
++			_ = prober.ProbeAll()
++		}
++	}
++	return s.GetOutboundStatus(ctx, request)
++}
++
+ func (s *service) Register(server *grpc.Server) {
+ 	RegisterObservatoryServiceServer(server, s)
+ }
+diff --git a/app/observatory/command/command_grpc.pb.go b/app/observatory/command/command_grpc.pb.go
+index 73ba9d3..f579221 100644
+--- a/app/observatory/command/command_grpc.pb.go
++++ b/app/observatory/command/command_grpc.pb.go
+@@ -115,6 +115,22 @@ var ObservatoryService_ServiceDesc = grpc.ServiceDesc{
+ 			MethodName: "GetOutboundStatus",
+ 			Handler:    _ObservatoryService_GetOutboundStatus_Handler,
+ 		},
++		{
++			MethodName: "ProbeNow",
++			Handler: func(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
++				in := new(GetOutboundStatusRequest)
++				if err := dec(in); err != nil {
++					return nil, err
++				}
++				prober, ok := srv.(interface {
++					ProbeNow(context.Context, *GetOutboundStatusRequest) (*GetOutboundStatusResponse, error)
++				})
++				if !ok {
++					return srv.(ObservatoryServiceServer).GetOutboundStatus(ctx, in)
++				}
++				return prober.ProbeNow(ctx, in)
++			},
++		},
+ 	},
+ 	Streams:  []grpc.StreamDesc{},
+ 	Metadata: "app/observatory/command/command.proto",
+diff --git a/app/proxyman/outbound/outbound.go b/app/proxyman/outbound/outbound.go
+index d006b1b..4fa3551 100644
+--- a/app/proxyman/outbound/outbound.go
++++ b/app/proxyman/outbound/outbound.go
+@@ -177,7 +177,12 @@ func (m *Manager) Select(selectors []string) []string {
+ 
+ 	for tag := range m.taggedHandler {
+ 		for _, selector := range selectors {
+-			if strings.HasPrefix(tag, selector) {
++			if strings.HasPrefix(selector, "=") {
++				if tag == selector[1:] {
++					tags = append(tags, tag)
++					break
++				}
++			} else if strings.HasPrefix(tag, selector) {
+ 				tags = append(tags, tag)
+ 				break
+ 			}
+diff --git a/app/router/balancing.go b/app/router/balancing.go
+index c9b0911..7473ec2 100644
+--- a/app/router/balancing.go
++++ b/app/router/balancing.go
+@@ -3,6 +3,7 @@ package router
+ import (
+ 	"context"
+ 	sync "sync"
++	"sync/atomic"
+ 
+ 	"github.com/xtls/xray-core/app/observatory"
+ 	"github.com/xtls/xray-core/app/outbound"
+@@ -68,10 +69,13 @@ func (s *RoundRobinStrategy) PickOutbound(tags []string) string {
+ }
+ 
+ type Balancer struct {
+-	selectors   []string
+-	strategy    BalancingStrategy
+-	ohm         outbound.Manager
+-	fallbackTag string
++	tag          string
++	strategyKind string
++	selectors    []string
++	strategy     BalancingStrategy
++	ohm          outbound.Manager
++	fallbackTag  string
++	inFallback   atomic.Bool
+ 
+ 	override override
+ }
+@@ -82,6 +86,9 @@ func (b *Balancer) PickOutbound() (string, error) {
+ 	if err != nil {
+ 		if b.fallbackTag != "" {
+ 			errors.LogInfo(context.Background(), "fallback to [", b.fallbackTag, "], due to error: ", err)
++			if b.inFallback.CompareAndSwap(false, true) && b.tag != "" {
++				defaultVNodeLogger.Record(vnodeEvent{Lvl: 1, Bal: b.tag, Strat: b.strategyKind, Ev: "fallback", To: b.fallbackTag})
++			}
+ 			return b.fallbackTag, nil
+ 		}
+ 		return "", err
+@@ -95,11 +102,15 @@ func (b *Balancer) PickOutbound() (string, error) {
+ 	if tag == "" {
+ 		if b.fallbackTag != "" {
+ 			errors.LogInfo(context.Background(), "fallback to [", b.fallbackTag, "], due to empty tag returned")
++			if b.inFallback.CompareAndSwap(false, true) && b.tag != "" {
++				defaultVNodeLogger.Record(vnodeEvent{Lvl: 1, Bal: b.tag, Strat: b.strategyKind, Ev: "fallback", To: b.fallbackTag})
++			}
+ 			return b.fallbackTag, nil
+ 		}
+ 		// will use default handler
+ 		return "", errors.New("balancing strategy returns empty tag")
+ 	}
++	b.inFallback.Store(false)
+ 	return tag, nil
+ }
+ 
+@@ -125,9 +136,68 @@ func (r *Router) GetPrincipleTarget(tag string) ([]string, error) {
+ 	return nil, errors.New("cannot find tag")
+ }
+ 
++type vnodeOverrideInspector interface {
++	CurrentIncumbent() string
++	ResolveAutoTarget(candidates []string) (tag string, rtt, dev int64, fail, all int, score int)
++}
++
+ func (r *Router) SetOverrideTarget(tag, target string) error {
+ 	if b, ok := r.balancer(tag); ok {
+-		b.override.Put(target)
++		prev := b.override.Get()
++		if target == prev {
++			return nil
++		}
++		if target != "" {
++			fromTag := prev
++			sub := "switch"
++			if fromTag == "" {
++				sub = "lock"
++				if ins, ok := b.strategy.(vnodeOverrideInspector); ok {
++					fromTag = ins.CurrentIncumbent()
++				}
++			}
++			b.override.Put(target)
++			defaultVNodeLogger.Record(vnodeEvent{
++				Lvl: 1, Bal: tag, Strat: b.strategyKind,
++				Ev: "manual_lock", Sub: sub, From: fromTag, To: target,
++			})
++		} else {
++			b.override.Put("")
++			ev := vnodeEvent{
++				Lvl: 1, Bal: tag, Strat: b.strategyKind,
++				Ev: "manual_unlock", From: prev,
++			}
++			if ins, ok := b.strategy.(vnodeOverrideInspector); ok {
++				var cands []string
++				if b.ohm != nil {
++					if selected, err := b.SelectOutbounds(); err == nil {
++						cands = selected
++					}
++				}
++				if len(cands) == 0 {
++					for _, sel := range b.selectors {
++						if len(sel) > 1 && sel[0] == '=' {
++							cands = append(cands, sel[1:])
++						}
++					}
++				}
++				toTag, toRtt, toDev, toFail, toAll, toScore := ins.ResolveAutoTarget(cands)
++				if toTag != "" {
++					ev.To = toTag
++					ev.ToRtt = toRtt
++					ev.ToDev = toDev
++					ev.ToFail = toFail
++					ev.ToAll = toAll
++					ev.ToScore = toScore
++				} else if b.fallbackTag != "" {
++					ev.To = b.fallbackTag
++					ev.Sub = "fallback"
++				}
++			} else {
++				ev.Sub = "multi"
++			}
++			defaultVNodeLogger.Record(ev)
++		}
+ 		return nil
+ 	}
+ 	return errors.New("cannot find tag")
+diff --git a/app/router/config.go b/app/router/config.go
+index e2b63a1..491664f 100644
+--- a/app/router/config.go
++++ b/app/router/config.go
+@@ -125,7 +125,7 @@ func (rr *RoutingRule) BuildCondition() (Condition, error) {
+ // Build builds the balancing rule
+ func (br *BalancingRule) Build(ctx context.Context, ohm outbound.Manager, observer observatory.Observatory) (*Balancer, error) {
+ 	strategy := strings.ToLower(br.Strategy)
+-	needsObserver := strategy == "leastping" || strategy == "leastload" ||
++	needsObserver := strategy == "leastping" || strategy == "leastload" || strategy == "failover" ||
+ 		(br.FallbackTag != "" && (strategy == "" || strategy == "random" || strategy == "roundrobin"))
+ 	if needsObserver && observer == nil {
+ 		return nil, errors.New("balancing strategy ", br.Strategy, " requires an observatory")
+@@ -135,46 +135,89 @@ func (br *BalancingRule) Build(ctx context.Context, ohm outbound.Manager, observ
+ 		fallbackObserver = observer
+ 	}
+ 	switch strategy {
++	case "failover":
++		rawPolicy, _, err := decodeDualTrackPolicy(br.StrategySettings)
++		if err != nil {
++			return nil, err
++		}
++		failoverStrategy := NewFailoverStrategy(br.Tag, br.OutboundSelector, br.FallbackTag, rawPolicy)
++		failoverStrategy.ctx = ctx
++		failoverStrategy.observatory = observer
++		failoverStrategy.dt.bindObserver(ctx, observer)
++		return &Balancer{
++			tag:          br.Tag,
++			strategyKind: "failover",
++			selectors:    br.OutboundSelector,
++			strategy:     failoverStrategy,
++			fallbackTag:  br.FallbackTag,
++			ohm:          ohm,
++		}, nil
+ 	case "leastping":
++		rawPolicy, _, err := decodeDualTrackPolicy(br.StrategySettings)
++		if err != nil {
++			return nil, err
++		}
++		leastPingStrategy := NewLeastPingStrategy(br.Tag, br.FallbackTag, rawPolicy)
++		leastPingStrategy.ctx = ctx
++		leastPingStrategy.observatory = observer
++		leastPingStrategy.dt.bindObserver(ctx, observer)
+ 		return &Balancer{
+-			selectors:   br.OutboundSelector,
+-			strategy:    &LeastPingStrategy{ctx: ctx, observatory: observer},
+-			fallbackTag: br.FallbackTag,
+-			ohm:         ohm,
++			tag:          br.Tag,
++			strategyKind: "leastping",
++			selectors:    br.OutboundSelector,
++			strategy:     leastPingStrategy,
++			fallbackTag:  br.FallbackTag,
++			ohm:          ohm,
+ 		}, nil
+ 	case "roundrobin":
+ 		return &Balancer{
+-			selectors:   br.OutboundSelector,
+-			strategy:    &RoundRobinStrategy{ctx: ctx, observatory: fallbackObserver},
+-			fallbackTag: br.FallbackTag,
+-			ohm:         ohm,
++			tag:          br.Tag,
++			strategyKind: "roundrobin",
++			selectors:    br.OutboundSelector,
++			strategy:     &RoundRobinStrategy{ctx: ctx, observatory: fallbackObserver},
++			fallbackTag:  br.FallbackTag,
++			ohm:          ohm,
+ 		}, nil
+ 	case "leastload":
+-		i, err := br.StrategySettings.GetInstance()
++		rawPolicy, isCustom, err := decodeDualTrackPolicy(br.StrategySettings)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+-		s, ok := i.(*StrategyLeastLoadConfig)
+-		if !ok {
+-			return nil, errors.New("not a StrategyLeastLoadConfig")
++		var leastLoadStrategy *LeastLoadStrategy
++		if isCustom {
++			leastLoadStrategy = NewLeastLoadStrategyWithPolicy(br.Tag, leastLoadSettingsFromPolicy(rawPolicy), rawPolicy)
++		} else {
++			i, err := br.StrategySettings.GetInstance()
++			if err != nil {
++				return nil, err
++			}
++			s, ok := i.(*StrategyLeastLoadConfig)
++			if !ok {
++				return nil, errors.New("not a StrategyLeastLoadConfig")
++			}
++			leastLoadStrategy = NewLeastLoadStrategyWithPolicy(br.Tag, s, nil)
+ 		}
+-		leastLoadStrategy := NewLeastLoadStrategy(s)
+ 		leastLoadStrategy.ctx = ctx
+ 		leastLoadStrategy.observer = observer
++		leastLoadStrategy.dt.bindObserver(ctx, observer)
+ 		return &Balancer{
+-			selectors:   br.OutboundSelector,
+-			ohm:         ohm,
+-			fallbackTag: br.FallbackTag,
+-			strategy:    leastLoadStrategy,
++			tag:          br.Tag,
++			strategyKind: "leastload",
++			selectors:    br.OutboundSelector,
++			ohm:          ohm,
++			fallbackTag:  br.FallbackTag,
++			strategy:     leastLoadStrategy,
+ 		}, nil
+ 	case "random":
+ 		fallthrough
+ 	case "":
+ 		return &Balancer{
+-			selectors:   br.OutboundSelector,
+-			ohm:         ohm,
+-			fallbackTag: br.FallbackTag,
+-			strategy:    &RandomStrategy{ctx: ctx, observatory: fallbackObserver},
++			tag:          br.Tag,
++			strategyKind: "random",
++			selectors:    br.OutboundSelector,
++			ohm:          ohm,
++			fallbackTag:  br.FallbackTag,
++			strategy:     &RandomStrategy{ctx: ctx, observatory: fallbackObserver},
+ 		}, nil
+ 	default:
+ 		return nil, errors.New("unrecognized balancer type")
+diff --git a/app/router/router.go b/app/router/router.go
+index a7b9e56..c55c396 100644
+--- a/app/router/router.go
++++ b/app/router/router.go
+@@ -162,6 +162,11 @@ func (r *Router) ReloadRules(config *Config, shouldAppend bool) error {
+ 	r.rules.Store(&newRules)
+ 	if !shouldAppend {
+ 		closeWebhooks(oldRules)
++		for _, b := range oldBalancers {
++			if stopper, ok := b.strategy.(interface{ Stop() }); ok {
++				stopper.Stop()
++			}
++		}
+ 	}
+ 	return nil
+ }
+diff --git a/app/router/strategy_dualtrack.go b/app/router/strategy_dualtrack.go
+new file mode 100644
+index 0000000..13a082f
+--- /dev/null
++++ b/app/router/strategy_dualtrack.go
+@@ -0,0 +1,434 @@
++package router
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"sync"
++	"sync/atomic"
++	"time"
++
++	"github.com/xtls/xray-core/app/observatory"
++	"github.com/xtls/xray-core/common/errors"
++	"github.com/xtls/xray-core/common/serial"
++)
++
++const PolicyConfigType = "fancyss.policy.json"
++
++const (
++	defaultQuarantineDuration = 60 * time.Second
++	defaultRecoverySlowHits   = 2
++)
++
++var dualTrackOwnerSeq atomic.Uint64
++
++type DualTrackWeight struct {
++	Regexp bool    `json:"regexp,omitempty"`
++	Match  string  `json:"match,omitempty"`
++	Value  float32 `json:"value,omitempty"`
++}
++
++type DualTrackPolicy struct {
++	Costs             []DualTrackWeight `json:"costs,omitempty"`
++	Baselines         []int64           `json:"baselines,omitempty"`
++	Expected          int32             `json:"expected,omitempty"`
++	MaxRTTNs          int64             `json:"maxRTTNs,omitempty"`
++	Tolerance         float64           `json:"tolerance,omitempty"`
++	CompeteEnabled    *bool             `json:"competeEnabled,omitempty"`
++	SwitchToleranceMs *int              `json:"switchToleranceMs,omitempty"`
++	SwitchCooldownSec *int              `json:"switchCooldownSec,omitempty"`
++	FailbackEnabled   *bool             `json:"failbackEnabled,omitempty"`
++	FastEnabled       *bool             `json:"fastEnabled,omitempty"`
++	FastIntervalLevel int               `json:"fastIntervalLevel,omitempty"`
++	FastC1Enabled     *bool             `json:"fastC1Enabled,omitempty"`
++	FastC1Count       int               `json:"fastC1Count,omitempty"`
++	FastC2Enabled     *bool             `json:"fastC2Enabled,omitempty"`
++	FastC2Window      int               `json:"fastC2Window,omitempty"`
++	FastC2Limit       int               `json:"fastC2Limit,omitempty"`
++	FastC3Enabled     *bool             `json:"fastC3Enabled,omitempty"`
++	FastC3Window      int               `json:"fastC3Window,omitempty"`
++	FastC3RttMs       int               `json:"fastC3RttMs,omitempty"`
++}
++
++type normalizedDualTrackPolicy struct {
++	competeEnabled    bool
++	switchToleranceMs int
++	switchCooldown    time.Duration
++	failbackEnabled   bool
++
++	fastEnabled       bool
++	fastIntervalLevel int
++	fastC1Enabled     bool
++	fastC1Count       int
++	fastC2Enabled     bool
++	fastC2Window      int
++	fastC2Limit       int
++	fastC3Enabled     bool
++	fastC3Window      int
++	fastC3RttMs       int
++}
++
++func decodeDualTrackPolicy(tm *serial.TypedMessage) (*DualTrackPolicy, bool, error) {
++	if tm == nil || tm.Type != PolicyConfigType {
++		return nil, false, nil
++	}
++	p := &DualTrackPolicy{}
++	if len(tm.Value) > 0 {
++		if err := json.Unmarshal(tm.Value, p); err != nil {
++			return nil, true, err
++		}
++	}
++	return p, true, nil
++}
++
++func normalizeDualTrackPolicy(kind string, raw *DualTrackPolicy) normalizedDualTrackPolicy {
++	defTol := 30
++	defCool := 180
++	if kind == "leastping" {
++		defTol = 20
++		defCool = 60
++	} else if kind == "failover" {
++		defTol = 0
++		defCool = 0
++	}
++	out := normalizedDualTrackPolicy{
++		competeEnabled:    true,
++		switchToleranceMs: defTol,
++		switchCooldown:    time.Duration(defCool) * time.Second,
++		failbackEnabled:   true,
++		fastEnabled:       true,
++		fastIntervalLevel: 2,
++		fastC1Enabled:     true,
++		fastC1Count:       3,
++		fastC2Enabled:     false,
++		fastC2Window:      15,
++		fastC2Limit:       4,
++		fastC3Enabled:     false,
++		fastC3Window:      10,
++		fastC3RttMs:       500,
++	}
++	if raw == nil {
++		return out
++	}
++	if raw.CompeteEnabled != nil {
++		out.competeEnabled = *raw.CompeteEnabled
++	}
++	if raw.SwitchToleranceMs != nil {
++		v := *raw.SwitchToleranceMs
++		if v < 0 {
++			v = 0
++		} else if v > 5000 {
++			v = 5000
++		}
++		out.switchToleranceMs = v
++	}
++	if raw.SwitchCooldownSec != nil {
++		v := *raw.SwitchCooldownSec
++		if v < 0 {
++			v = 0
++		} else if v > 86400 {
++			v = 86400
++		}
++		out.switchCooldown = time.Duration(v) * time.Second
++	}
++	if raw.FailbackEnabled != nil {
++		out.failbackEnabled = *raw.FailbackEnabled
++	}
++	if raw.FastEnabled != nil {
++		out.fastEnabled = *raw.FastEnabled
++	}
++	if raw.FastIntervalLevel >= 1 && raw.FastIntervalLevel <= 5 {
++		out.fastIntervalLevel = raw.FastIntervalLevel
++	}
++	if raw.FastC1Enabled != nil {
++		out.fastC1Enabled = *raw.FastC1Enabled
++	}
++	if raw.FastC1Count >= 2 && raw.FastC1Count <= 5 {
++		out.fastC1Count = raw.FastC1Count
++	}
++	if raw.FastC2Enabled != nil {
++		out.fastC2Enabled = *raw.FastC2Enabled
++	}
++	if raw.FastC2Window >= 5 && raw.FastC2Window <= 20 {
++		out.fastC2Window = raw.FastC2Window
++	}
++	if raw.FastC2Limit >= 1 && raw.FastC2Limit < out.fastC2Window {
++		out.fastC2Limit = raw.FastC2Limit
++	}
++	if raw.FastC3Enabled != nil {
++		out.fastC3Enabled = *raw.FastC3Enabled
++	}
++	if raw.FastC3Window >= 3 && raw.FastC3Window <= 20 {
++		out.fastC3Window = raw.FastC3Window
++	}
++	if raw.FastC3RttMs >= 100 && raw.FastC3RttMs <= 5000 {
++		out.fastC3RttMs = raw.FastC3RttMs
++	}
++	if out.fastEnabled && !out.fastC1Enabled && !out.fastC2Enabled && !out.fastC3Enabled {
++		out.fastC1Enabled = true
++	}
++	return out
++}
++
++type fastTrackController interface {
++	SyncFastTarget(
++		ownerID string,
++		tag string,
++		intervalLevel int,
++		c1On bool, c1Count int,
++		c2On bool, c2Win int, c2Limit int,
++		c3On bool, c3Win int, c3RttMs int,
++		onYield func(tag string, reason string),
++	)
++	StopFastTarget(ownerID string)
++	NotifyFastTraffic(ownerID string)
++	MarkFastDead(tag string)
++	GetSlowProgress(tag string) (seq uint64, consecOk int)
++}
++
++type fastTrackEventBinder interface {
++	SetFastEventHook(ownerID string, fn func(tag string, ev string))
++}
++
++type demoteRecord struct {
++	until     time.Time
++	demoteSeq uint64
++}
++
++type dualTrackRuntime struct {
++	mu             sync.Mutex
++	ownerID        string
++	kind           string
++	policy         normalizedDualTrackPolicy
++	incumbent      string
++	watchedTag     string
++	lastSwitch     time.Time
++	demoted        map[string]*demoteRecord
++	lastCandidates []string
++	fastCtrl       fastTrackController
++	ctx            context.Context
++	nowFn          func() time.Time
++	quarantineDur  time.Duration
++	recoveryHits   int
++	onYieldHook    func(tag string, reason string)
++	lastSuppKey    string
++	lastSuppSeq    uint64
++	lastSuppAt     time.Time
++}
++
++func newDualTrackRuntime(ownerID, kind string, policy normalizedDualTrackPolicy) dualTrackRuntime {
++	if ownerID == "" {
++		ownerID = fmt.Sprintf("%s_%d", kind, dualTrackOwnerSeq.Add(1))
++	}
++	return dualTrackRuntime{
++		ownerID:       ownerID,
++		kind:          kind,
++		policy:        policy,
++		demoted:       make(map[string]*demoteRecord),
++		nowFn:         time.Now,
++		quarantineDur: defaultQuarantineDuration,
++		recoveryHits:  defaultRecoverySlowHits,
++	}
++}
++
++func (d *dualTrackRuntime) now() time.Time {
++	if d.nowFn != nil {
++		return d.nowFn()
++	}
++	return time.Now()
++}
++
++func (d *dualTrackRuntime) bindObserver(ctx context.Context, obs observatory.Observatory) {
++	d.mu.Lock()
++	d.ctx = ctx
++	var binder fastTrackEventBinder
++	owner := d.ownerID
++	if ctrl, ok := obs.(fastTrackController); ok {
++		d.fastCtrl = ctrl
++		if eb, ok2 := obs.(fastTrackEventBinder); ok2 {
++			binder = eb
++		}
++	}
++	d.mu.Unlock()
++	if binder != nil && owner != "" {
++		binder.SetFastEventHook(owner, d.handleFastEvent)
++	}
++}
++
++func (d *dualTrackRuntime) handleFastEvent(tag string, ev string) {
++	switch ev {
++	case "wan_down", "wan_up":
++		d.recordEvent(vnodeEvent{Lvl: 1, Ev: ev, From: tag})
++	case "fast_sleep", "fast_wake":
++		d.recordEvent(vnodeEvent{Lvl: 2, Ev: ev, From: tag})
++	}
++}
++
++func (d *dualTrackRuntime) recordEvent(ev vnodeEvent) {
++	if d.ownerID == "" {
++		return
++	}
++	ev.Bal = d.ownerID
++	if ev.Strat == "" {
++		ev.Strat = d.kind
++	}
++	if ev.TS <= 0 {
++		ev.TS = d.now().Unix()
++	}
++	defaultVNodeLogger.Record(ev)
++}
++
++func (d *dualTrackRuntime) shouldLogSuppressedLocked(key string, candTag string, now time.Time) bool {
++	if defaultVNodeLogger.getMode() < 2 {
++		return false
++	}
++	var seq uint64
++	if d.fastCtrl != nil && candTag != "" {
++		seq, _ = d.fastCtrl.GetSlowProgress(candTag)
++	}
++	if key == d.lastSuppKey {
++		if now.Sub(d.lastSuppAt) < 45*time.Second {
++			return false
++		}
++		if d.fastCtrl != nil && seq > 0 && seq == d.lastSuppSeq {
++			return false
++		}
++	}
++	d.lastSuppKey = key
++	d.lastSuppSeq = seq
++	d.lastSuppAt = now
++	return true
++}
++
++func (d *dualTrackRuntime) Stop() {
++	d.mu.Lock()
++	ctrl := d.fastCtrl
++	owner := d.ownerID
++	d.watchedTag = ""
++	d.mu.Unlock()
++	if ctrl != nil {
++		ctrl.StopFastTarget(owner)
++	}
++}
++
++func (d *dualTrackRuntime) NotifyTraffic() {
++	d.mu.Lock()
++	ctrl := d.fastCtrl
++	owner := d.ownerID
++	enabled := d.policy.fastEnabled
++	d.mu.Unlock()
++	if ctrl != nil && enabled {
++		ctrl.NotifyFastTraffic(owner)
++	}
++}
++
++func (d *dualTrackRuntime) cacheCandidatesLocked(candidates []string) {
++	if len(candidates) == 0 {
++		d.lastCandidates = nil
++		return
++	}
++	d.lastCandidates = append(d.lastCandidates[:0], candidates...)
++}
++
++func (d *dualTrackRuntime) refreshDemotedLocked(now time.Time) []string {
++	if len(d.demoted) == 0 {
++		return nil
++	}
++	hits := d.recoveryHits
++	if hits <= 0 {
++		hits = defaultRecoverySlowHits
++	}
++	var released []string
++	for tag, rec := range d.demoted {
++		if now.Before(rec.until) {
++			continue
++		}
++		if d.fastCtrl != nil {
++			seq, consecOk := d.fastCtrl.GetSlowProgress(tag)
++			if seq < rec.demoteSeq+uint64(hits) || consecOk < hits {
++				continue
++			}
++		}
++		delete(d.demoted, tag)
++		released = append(released, tag)
++	}
++	return released
++}
++
++func (d *dualTrackRuntime) logReleased(tags []string) {
++	for _, t := range tags {
++		d.recordEvent(vnodeEvent{
++			Lvl:  1,
++			Ev:   "quarantine_exit",
++			From: t,
++			Cnt:  d.recoveryHits,
++		})
++	}
++}
++
++func (d *dualTrackRuntime) currentIncumbent() string {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	return d.incumbent
++}
++
++func (d *dualTrackRuntime) isDemotedLocked(tag string) bool {
++	_, ok := d.demoted[tag]
++	return ok
++}
++
++func (d *dualTrackRuntime) demoteLocked(tag string, now time.Time) {
++	dur := d.quarantineDur
++	if dur <= 0 {
++		dur = defaultQuarantineDuration
++	}
++	var seq uint64
++	if d.fastCtrl != nil {
++		seq, _ = d.fastCtrl.GetSlowProgress(tag)
++	}
++	d.demoted[tag] = &demoteRecord{
++		until:     now.Add(dur),
++		demoteSeq: seq,
++	}
++}
++
++func (d *dualTrackRuntime) prepareFastSyncLocked(target string) (fastTrackController, string, bool) {
++	if !d.policy.fastEnabled || d.fastCtrl == nil {
++		return nil, "", false
++	}
++	if len(d.lastCandidates) <= 1 {
++		target = ""
++	}
++	if target == d.watchedTag {
++		return nil, "", false
++	}
++	d.watchedTag = target
++	return d.fastCtrl, target, true
++}
++
++func (d *dualTrackRuntime) applyFastSync(ctrl fastTrackController, target string, changed bool) {
++	if !changed || ctrl == nil {
++		return
++	}
++	if target == "" {
++		ctrl.StopFastTarget(d.ownerID)
++		return
++	}
++	p := d.policy
++	ctrl.SyncFastTarget(
++		d.ownerID,
++		target,
++		p.fastIntervalLevel,
++		p.fastC1Enabled, p.fastC1Count,
++		p.fastC2Enabled, p.fastC2Window, p.fastC2Limit,
++		p.fastC3Enabled, p.fastC3Window, p.fastC3RttMs,
++		d.onYieldHook,
++	)
++}
++
++func (d *dualTrackRuntime) logSwitch(oldTag, newTag, reason string) {
++	if d.ctx == nil || oldTag == newTag {
++		return
++	}
++	errors.LogWarning(d.ctx, fmt.Sprintf("[dualtrack] %s(%s) switch %s -> %s (%s)", d.ownerID, d.kind, oldTag, newTag, reason))
++}
+diff --git a/app/router/strategy_dualtrack_test.go b/app/router/strategy_dualtrack_test.go
+new file mode 100644
+index 0000000..8181b47
+--- /dev/null
++++ b/app/router/strategy_dualtrack_test.go
+@@ -0,0 +1,369 @@
++package router
++
++import (
++	"context"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/xtls/xray-core/app/observatory"
++	"google.golang.org/protobuf/proto"
++)
++
++type fakeDualObs struct {
++	mu           sync.Mutex
++	statuses     []*observatory.OutboundStatus
++	slowSeq      map[string]uint64
++	slowConsecOk map[string]int
++	fastDead     map[string]bool
++	watched      map[string]string
++	yieldHooks   map[string]func(tag, reason string)
++}
++
++func newFakeDualObs(statuses []*observatory.OutboundStatus) *fakeDualObs {
++	return &fakeDualObs{
++		statuses:     statuses,
++		slowSeq:      make(map[string]uint64),
++		slowConsecOk: make(map[string]int),
++		fastDead:     make(map[string]bool),
++		watched:      make(map[string]string),
++		yieldHooks:   make(map[string]func(tag, reason string)),
++	}
++}
++
++func (f *fakeDualObs) Type() interface{} { return nil }
++func (f *fakeDualObs) Start() error      { return nil }
++func (f *fakeDualObs) Close() error      { return nil }
++func (f *fakeDualObs) GetObservation(ctx context.Context) (proto.Message, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	out := make([]*observatory.OutboundStatus, 0, len(f.statuses))
++	for _, s := range f.statuses {
++		cp := *s
++		if f.fastDead[cp.OutboundTag] {
++			cp.Alive = false
++		}
++		out = append(out, &cp)
++	}
++	return &observatory.ObservationResult{Status: out}, nil
++}
++func (f *fakeDualObs) SyncFastTarget(ownerID, tag string, _ int, _ bool, _ int, _ bool, _ int, _ int, _ bool, _ int, _ int, onYield func(string, string)) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.watched[ownerID] = tag
++	f.yieldHooks[ownerID] = onYield
++}
++func (f *fakeDualObs) StopFastTarget(ownerID string) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	delete(f.watched, ownerID)
++}
++func (f *fakeDualObs) NotifyFastTraffic(ownerID string) {}
++func (f *fakeDualObs) MarkFastDead(tag string) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.fastDead[tag] = true
++}
++func (f *fakeDualObs) GetSlowProgress(tag string) (uint64, int) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.slowSeq[tag], f.slowConsecOk[tag]
++}
++func (f *fakeDualObs) recordSlowOK(tag string) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.slowSeq[tag]++
++	f.slowConsecOk[tag]++
++	delete(f.fastDead, tag)
++}
++
++func mkStatus(tag string, alive bool, avgMs, devMs int64) *observatory.OutboundStatus {
++	return &observatory.OutboundStatus{
++		OutboundTag: tag,
++		Alive:       alive,
++		Delay:       avgMs,
++		HealthPing: &observatory.HealthPingMeasurementResult{
++			All:       6,
++			Fail:      0,
++			Average:   avgMs * int64(time.Millisecond),
++			Deviation: devMs * int64(time.Millisecond),
++		},
++	}
++}
++
++func boolPtr(v bool) *bool { return &v }
++func intPtr(v int) *int    { return &v }
++
++func TestDualTrackLeastLoadScoreAndHysteresis(t *testing.T) {
++	defaultVNodeLogger.setTestConfig(t.TempDir(), 4096, 0)
++	t.Cleanup(func() { defaultVNodeLogger.setTestConfig(defaultVNodeLogDir, defaultVNodeLogMaxBytes, -1) })
++	now := time.Unix(1700000000, 0)
++	obs := newFakeDualObs([]*observatory.OutboundStatus{
++		mkStatus("proxy_us", true, 200, 1), // old upstream picked this (dev=1ms)! New score=202
++		mkStatus("proxy_hk1", true, 40, 3), // new score=46 -> WINNER
++		mkStatus("proxy_hk2", true, 45, 2), // new score=49
++	})
++	pol := &DualTrackPolicy{
++		Expected:          1,
++		CompeteEnabled:    boolPtr(true),
++		SwitchToleranceMs: intPtr(20),
++		SwitchCooldownSec: intPtr(60),
++		FastEnabled:       boolPtr(true),
++	}
++	s := NewLeastLoadStrategyWithPolicy("bal_ll", leastLoadSettingsFromPolicy(pol), pol)
++	s.observer = obs
++	s.dt.fastCtrl = obs
++	s.dt.nowFn = func() time.Time { return now }
++	cands := []string{"proxy_us", "proxy_hk1", "proxy_hk2"}
++
++	if got := s.PickOutbound(cands); got != "proxy_hk1" {
++		t.Fatalf("expected proxy_hk1 (score 46) to beat proxy_us (score 202), got %s", got)
++	}
++	if obs.watched["bal_ll"] != "proxy_hk1" {
++		t.Fatalf("expected fast tracker watching proxy_hk1, got %s", obs.watched["bal_ll"])
++	}
++
++	// Make proxy_hk2 slightly faster (score 35 vs 46, delta 11 < tol 20) -> must stay on proxy_hk1
++	now = now.Add(120 * time.Second)
++	obs.statuses[2] = mkStatus("proxy_hk2", true, 31, 2) // score 35
++	if got := s.PickOutbound(cands); got != "proxy_hk1" {
++		t.Fatalf("expected hysteresis to keep proxy_hk1, got %s", got)
++	}
++
++	// Make proxy_hk2 dramatically faster (score 22 vs 46, delta 24 > tol 20) -> switch!
++	obs.statuses[2] = mkStatus("proxy_hk2", true, 20, 1) // score 22
++	if got := s.PickOutbound(cands); got != "proxy_hk2" {
++		t.Fatalf("expected switch to proxy_hk2, got %s", got)
++	}
++
++	// Fast-track yield on proxy_hk2 -> immediate switch to proxy_hk1 + quarantine 60s + 2 slow OKs
++	obs.yieldHooks["bal_ll"]("proxy_hk2", "fail")
++	if got := s.PickOutbound(cands); got != "proxy_hk1" {
++		t.Fatalf("expected immediate failover to proxy_hk1, got %s", got)
++	}
++	// Even if proxy_hk2 recovers after 30s (still < 60s quarantine), must NOT return yet
++	now = now.Add(30 * time.Second)
++	obs.recordSlowOK("proxy_hk2")
++	obs.recordSlowOK("proxy_hk2")
++	if got := s.PickOutbound(cands); got != "proxy_hk1" {
++		t.Fatalf("expected quarantine to block proxy_hk2 at 30s, got %s", got)
++	}
++	// After 70s + cooldown passed + 2 slow OKs -> allowed back
++	now = now.Add(60 * time.Second)
++	if got := s.PickOutbound(cands); got != "proxy_hk2" {
++		t.Fatalf("expected proxy_hk2 to re-win after quarantine + cooldown, got %s", got)
++	}
++}
++
++func TestDualTrackCompeteDisabledAndFailoverSticky(t *testing.T) {
++	defaultVNodeLogger.setTestConfig(t.TempDir(), 4096, 0)
++	t.Cleanup(func() { defaultVNodeLogger.setTestConfig(defaultVNodeLogDir, defaultVNodeLogMaxBytes, -1) })
++	now := time.Unix(1700000000, 0)
++	obs := newFakeDualObs([]*observatory.OutboundStatus{
++		mkStatus("p1", true, 50, 2),
++		mkStatus("p2", true, 60, 2),
++	})
++	lpPol := &DualTrackPolicy{
++		CompeteEnabled: boolPtr(false),
++		FastEnabled:    boolPtr(true),
++	}
++	lp := NewLeastPingStrategy("bal_lp", "p1", lpPol)
++	lp.observatory = obs
++	lp.dt.fastCtrl = obs
++	lp.dt.nowFn = func() time.Time { return now }
++	if got := lp.PickOutbound([]string{"p1", "p2"}); got != "p1" {
++		t.Fatalf("expected init p1, got %s", got)
++	}
++	// p2 becomes super fast (10ms vs 50ms), but competeEnabled=false -> must keep p1!
++	now = now.Add(10 * time.Minute)
++	obs.statuses[1] = mkStatus("p2", true, 10, 1)
++	if got := lp.PickOutbound([]string{"p1", "p2"}); got != "p1" {
++		t.Fatalf("competeEnabled=false must NOT preempt healthy p1, got %s", got)
++	}
++	// Fast yield on p1 -> immediately switches to p2!
++	obs.yieldHooks["bal_lp"]("p1", "fail")
++	if got := lp.PickOutbound([]string{"p1", "p2"}); got != "p2" {
++		t.Fatalf("expected yield to p2, got %s", got)
++	}
++
++	// Failover with failbackEnabled=false stays sticky on p2 even after p1 recovers
++	foPol := &DualTrackPolicy{FailbackEnabled: boolPtr(false), FastEnabled: boolPtr(true)}
++	obs2 := newFakeDualObs([]*observatory.OutboundStatus{
++		mkStatus("p1", true, 40, 2),
++		mkStatus("p2", true, 60, 2),
++	})
++	fo := NewFailoverStrategy("bal_fo", []string{"=p1", "=p2"}, "p1", foPol)
++	fo.observatory = obs2
++	fo.dt.fastCtrl = obs2
++	fo.dt.nowFn = func() time.Time { return now }
++	if got := fo.PickOutbound([]string{"p1", "p2"}); got != "p1" {
++		t.Fatalf("expected p1, got %s", got)
++	}
++	obs2.yieldHooks["bal_fo"]("p1", "fail")
++	if got := fo.PickOutbound([]string{"p1", "p2"}); got != "p2" {
++		t.Fatalf("expected failover to p2, got %s", got)
++	}
++	now = now.Add(5 * time.Minute)
++	obs2.recordSlowOK("p1")
++	obs2.recordSlowOK("p1")
++	if got := fo.PickOutbound([]string{"p1", "p2"}); got != "p2" {
++		t.Fatalf("failbackEnabled=false must stay on p2, got %s", got)
++	}
++}
++
++func readTestVNodeEvents(t *testing.T, dir string) []vnodeEvent {
++	t.Helper()
++	raw, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
++	if err != nil {
++		if os.IsNotExist(err) {
++			return nil
++		}
++		t.Fatalf("read events.jsonl: %v", err)
++	}
++	var out []vnodeEvent
++	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
++		if line == "" {
++			continue
++		}
++		var ev vnodeEvent
++		if err := json.Unmarshal([]byte(line), &ev); err != nil {
++			t.Fatalf("unmarshal event %q: %v", line, err)
++		}
++		out = append(out, ev)
++	}
++	return out
++}
++
++func TestVNodeEventLogModesRotationAndThrottling(t *testing.T) {
++	tmpDir := t.TempDir()
++	t.Cleanup(func() {
++		defaultVNodeLogger.setTestConfig(defaultVNodeLogDir, defaultVNodeLogMaxBytes, -1)
++	})
++
++	// Mode 0: completely off
++	defaultVNodeLogger.setTestConfig(tmpDir, 4096, 0)
++	now := time.Unix(1700000000, 0)
++	obs := newFakeDualObs([]*observatory.OutboundStatus{
++		mkStatus("p1", true, 40, 3),
++		mkStatus("p2", true, 45, 2),
++	})
++	pol := &DualTrackPolicy{
++		Expected:          1,
++		CompeteEnabled:    boolPtr(true),
++		SwitchToleranceMs: intPtr(20),
++		SwitchCooldownSec: intPtr(120),
++		FastEnabled:       boolPtr(true),
++	}
++	s := NewLeastLoadStrategyWithPolicy("bal_test", leastLoadSettingsFromPolicy(pol), pol)
++	s.observer = obs
++	s.dt.fastCtrl = obs
++	s.dt.nowFn = func() time.Time { return now }
++	cands := []string{"p1", "p2"}
++	_ = s.PickOutbound(cands)
++	if evs := readTestVNodeEvents(t, tmpDir); len(evs) != 0 {
++		t.Fatalf("mode 0 must write zero events, got %d", len(evs))
++	}
++
++	// Mode 2: verbose + throttling check on repeated PickOutbound calls
++	defaultVNodeLogger.setTestConfig(tmpDir, 4096, 2)
++	obs.statuses[1] = mkStatus("p2", true, 15, 1) // score 17 vs 46 (delta 29 > tol 20), but inside 120s cooldown!
++	now = now.Add(20 * time.Second)
++	for i := 0; i < 15; i++ {
++		if got := s.PickOutbound(cands); got != "p1" {
++			t.Fatalf("expected cooldown hold on p1, got %s", got)
++		}
++	}
++	evs := readTestVNodeEvents(t, tmpDir)
++	if len(evs) != 1 || evs[0].Ev != "compete_cooldown" || evs[0].Cand != "p2" || evs[0].RemSec != 100 {
++		t.Fatalf("expected 1 throttled compete_cooldown event (rem=100), got %+v", evs)
++	}
++
++	// After cooldown, compete switch succeeds -> Level 1 compete event with scores
++	now = now.Add(110 * time.Second)
++	if got := s.PickOutbound(cands); got != "p2" {
++		t.Fatalf("expected compete switch to p2, got %s", got)
++	}
++	// Fast yield C1 -> Level 1 fast_yield event
++	obs.yieldHooks["bal_test"]("p2", "c1:3:3")
++	evs = readTestVNodeEvents(t, tmpDir)
++	if len(evs) != 3 || evs[1].Ev != "compete" || evs[1].From != "p1" || evs[1].To != "p2" || evs[2].Ev != "fast_yield" || evs[2].Sub != "c1" || evs[2].Cnt != 3 {
++		t.Fatalf("unexpected events sequence: %+v", evs)
++	}
++
++	// Rotation test with small maxBytes
++	defaultVNodeLogger.setTestConfig(tmpDir, 220, 1)
++	for i := 0; i < 6; i++ {
++		defaultVNodeLogger.Record(vnodeEvent{TS: now.Unix() + int64(i), Bal: "bal_rot", Ev: "manual_lock", To: "p1", Lvl: 1})
++	}
++	if _, err := os.Stat(filepath.Join(tmpDir, "events.jsonl.1")); err != nil {
++		t.Fatalf("expected rotated events.jsonl.1, got err=%v", err)
++	}
++}
++
++func TestVNodeEventLogManualLockAndUnlock(t *testing.T) {
++	tmpDir := t.TempDir()
++	t.Cleanup(func() {
++		defaultVNodeLogger.setTestConfig(defaultVNodeLogDir, defaultVNodeLogMaxBytes, -1)
++	})
++	defaultVNodeLogger.setTestConfig(tmpDir, 8192, 1)
++
++	now := time.Unix(1700001000, 0)
++	obs := newFakeDualObs([]*observatory.OutboundStatus{
++		mkStatus("p1", true, 40, 2),
++		mkStatus("p2", true, 55, 3),
++		mkStatus("p3", true, 60, 4),
++	})
++	pol := &DualTrackPolicy{Expected: 1, CompeteEnabled: boolPtr(true)}
++	s := NewLeastLoadStrategyWithPolicy("bal_lock", leastLoadSettingsFromPolicy(pol), pol)
++	s.observer = obs
++	s.dt.fastCtrl = obs
++	s.dt.nowFn = func() time.Time { return now }
++
++	// Establish initial incumbent p1
++	if got := s.PickOutbound([]string{"p1", "p2", "p3"}); got != "p1" {
++		t.Fatalf("expected initial p1, got %s", got)
++	}
++
++	b := &Balancer{
++		tag:          "bal_lock",
++		strategyKind: "leastload",
++		selectors:    []string{"=p1", "=p2", "=p3"},
++		strategy:     s,
++		fallbackTag:  "p1",
++	}
++	r := &Router{}
++	m := map[string]*Balancer{"bal_lock": b}
++	r.balancers.Store(&m)
++
++	// 1. Lock from auto (p1 -> p2)
++	if err := r.SetOverrideTarget("bal_lock", "p2"); err != nil {
++		t.Fatalf("lock failed: %v", err)
++	}
++	// 2. Switch lock (p2 -> p3)
++	if err := r.SetOverrideTarget("bal_lock", "p3"); err != nil {
++		t.Fatalf("switch lock failed: %v", err)
++	}
++	// 3. Unlock back to auto (p3 -> p1 with live metrics)
++	if err := r.SetOverrideTarget("bal_lock", ""); err != nil {
++		t.Fatalf("unlock failed: %v", err)
++	}
++
++	evs := readTestVNodeEvents(t, tmpDir)
++	// Expect: init(p1), manual_lock(lock p1->p2), manual_lock(switch p2->p3), manual_unlock(p3->p1)
++	if len(evs) != 4 {
++		t.Fatalf("expected 4 events, got %d: %+v", len(evs), evs)
++	}
++	if evs[1].Ev != "manual_lock" || evs[1].Sub != "lock" || evs[1].From != "p1" || evs[1].To != "p2" {
++		t.Fatalf("unexpected lock event: %+v", evs[1])
++	}
++	if evs[2].Ev != "manual_lock" || evs[2].Sub != "switch" || evs[2].From != "p2" || evs[2].To != "p3" {
++		t.Fatalf("unexpected switch lock event: %+v", evs[2])
++	}
++	if evs[3].Ev != "manual_unlock" || evs[3].From != "p3" || evs[3].To != "p1" || evs[3].ToRtt != 40 || evs[3].ToScore != 44 {
++		t.Fatalf("unexpected unlock event: %+v", evs[3])
++	}
++}
+diff --git a/app/router/strategy_failover.go b/app/router/strategy_failover.go
+new file mode 100644
+index 0000000..be9faa2
+--- /dev/null
++++ b/app/router/strategy_failover.go
+@@ -0,0 +1,265 @@
++package router
++
++import (
++	"context"
++	"strings"
++
++	"github.com/xtls/xray-core/app/observatory"
++)
++
++// FailoverStrategy selects the first alive outbound strictly following OrderedSelectors priority,
++// enhanced with optional fast-track active yield and configurable auto-failback.
++type FailoverStrategy struct {
++	OrderedSelectors []string
++	FallbackTag      string
++
++	ctx         context.Context
++	observatory observatory.Observatory
++	dt          dualTrackRuntime
++}
++
++func NewFailoverStrategy(ownerID string, selectors []string, fallbackTag string, rawPolicy *DualTrackPolicy) *FailoverStrategy {
++	s := &FailoverStrategy{
++		OrderedSelectors: selectors,
++		FallbackTag:      fallbackTag,
++		dt:               newDualTrackRuntime(ownerID, "failover", normalizeDualTrackPolicy("failover", rawPolicy)),
++	}
++	s.dt.onYieldHook = s.handleFastYield
++	return s
++}
++
++func (s *FailoverStrategy) Stop() {
++	s.dt.Stop()
++}
++
++func (s *FailoverStrategy) NotifyTraffic() {
++	s.dt.NotifyTraffic()
++}
++
++func (s *FailoverStrategy) GetPrincipleTarget(candidates []string) []string {
++	pick := s.selectTarget(candidates, false)
++	if pick == "" {
++		if s.FallbackTag != "" {
++			return []string{s.FallbackTag}
++		}
++		return nil
++	}
++	return []string{pick}
++}
++
++func (s *FailoverStrategy) CurrentIncumbent() string {
++	return s.dt.currentIncumbent()
++}
++
++func (s *FailoverStrategy) ResolveAutoTarget(candidates []string) (string, int64, int64, int, int, int) {
++	pick := s.selectTarget(candidates, false)
++	if pick == "" {
++		return "", 0, 0, 0, 0, 0
++	}
++	var rtt int64
++	if st, ok := s.readStatusMap()[pick]; ok && st != nil && st.Alive && st.Delay > 0 {
++		rtt = st.Delay
++	}
++	return pick, rtt, 0, 0, 0, 0
++}
++
++func (s *FailoverStrategy) PickOutbound(candidates []string) string {
++	return s.selectTarget(candidates, true)
++}
++
++func (s *FailoverStrategy) readStatusMap() map[string]*observatory.OutboundStatus {
++	statusMap := make(map[string]*observatory.OutboundStatus)
++	if s.observatory != nil {
++		if report, err := s.observatory.GetObservation(s.ctx); err == nil {
++			if res, ok := report.(*observatory.ObservationResult); ok {
++				for _, st := range res.Status {
++					statusMap[st.OutboundTag] = st
++				}
++			}
++		}
++	}
++	return statusMap
++}
++
++func (s *FailoverStrategy) orderedCandidates(candidates []string) []string {
++	candSet := make(map[string]bool, len(candidates))
++	for _, c := range candidates {
++		candSet[c] = true
++	}
++	ordered := make([]string, 0, len(candidates))
++	seen := make(map[string]bool, len(candidates))
++	for _, sel := range s.OrderedSelectors {
++		if strings.HasPrefix(sel, "=") {
++			exact := sel[1:]
++			if candSet[exact] && !seen[exact] {
++				seen[exact] = true
++				ordered = append(ordered, exact)
++			}
++		} else {
++			for _, c := range candidates {
++				if strings.HasPrefix(c, sel) && !seen[c] {
++					seen[c] = true
++					ordered = append(ordered, c)
++				}
++			}
++		}
++	}
++	return ordered
++}
++
++func (s *FailoverStrategy) handleFastYield(tag string, reason string) {
++	sub, isFail, cnt, win, lim, avgRtt, thresh := parseFastYieldReason(reason)
++	statusMap := s.readStatusMap()
++	s.dt.mu.Lock()
++	now := s.dt.now()
++	released := s.dt.refreshDemotedLocked(now)
++	if s.dt.incumbent != tag {
++		s.dt.mu.Unlock()
++		s.dt.logReleased(released)
++		return
++	}
++	ordered := s.orderedCandidates(s.dt.lastCandidates)
++	if sub == "c3" {
++		hasFaster := false
++		for _, c := range ordered {
++			if c == tag || s.dt.isDemotedLocked(c) {
++				continue
++			}
++			if st, found := statusMap[c]; found && st.Alive && st.Delay > 0 && st.Delay < int64(s.dt.policy.fastC3RttMs) {
++				hasFaster = true
++				break
++			}
++		}
++		if !hasFaster {
++			logHold := s.dt.shouldLogSuppressedLocked("high_rtt:"+tag, tag, now)
++			th := thresh
++			if th <= 0 {
++				th = s.dt.policy.fastC3RttMs
++			}
++			s.dt.mu.Unlock()
++			s.dt.logReleased(released)
++			if logHold {
++				s.dt.recordEvent(vnodeEvent{Lvl: 2, Ev: "high_rtt_hold", From: tag, To: tag, AvgRtt: avgRtt, Win: win, Thresh: th})
++			}
++			return
++		}
++	}
++	s.dt.demoteLocked(tag, now)
++	ctrl := s.dt.fastCtrl
++	old := s.dt.incumbent
++	next := ""
++	for _, c := range ordered {
++		if c == tag || s.dt.isDemotedLocked(c) {
++			continue
++		}
++		if st, found := statusMap[c]; !found || st.Alive {
++			next = c
++			break
++		}
++	}
++	s.dt.incumbent = next
++	s.dt.lastSwitch = now
++	ctrlSync, targetSync, changed := s.dt.prepareFastSyncLocked(next)
++	s.dt.mu.Unlock()
++
++	s.dt.logReleased(released)
++	if isFail && ctrl != nil {
++		ctrl.MarkFastDead(tag)
++	}
++	var toRtt int64
++	if st, ok := statusMap[next]; ok && st != nil {
++		toRtt = st.Delay
++	}
++	s.dt.recordEvent(vnodeEvent{
++		Lvl: 1, Ev: "fast_yield", Sub: sub, From: old, To: next,
++		ToRtt: toRtt, Cnt: cnt, Win: win, Lim: lim, AvgRtt: avgRtt, Thresh: thresh,
++	})
++	s.dt.logSwitch(old, next, "fast-yield:"+reason)
++	s.dt.applyFastSync(ctrlSync, targetSync, changed)
++}
++
++func (s *FailoverStrategy) selectTarget(candidates []string, isTraffic bool) string {
++	if len(candidates) == 0 {
++		return ""
++	}
++	statusMap := s.readStatusMap()
++	isAlive := func(tag string) bool {
++		if st, found := statusMap[tag]; found {
++			return st.Alive
++		}
++		return true
++	}
++	ordered := s.orderedCandidates(candidates)
++
++	s.dt.mu.Lock()
++	now := s.dt.now()
++	s.dt.cacheCandidatesLocked(candidates)
++	released := s.dt.refreshDemotedLocked(now)
++
++	inc := s.dt.incumbent
++	incIdx := -1
++	if inc != "" {
++		for idx, c := range ordered {
++			if c == inc {
++				incIdx = idx
++				break
++			}
++		}
++	}
++	incValid := incIdx >= 0 && isAlive(inc) && !s.dt.isDemotedLocked(inc)
++
++	pick := ""
++	reason := ""
++	if incValid {
++		if !s.dt.policy.failbackEnabled {
++			pick = inc
++		} else {
++			pick = inc
++			for idx := 0; idx < incIdx; idx++ {
++				c := ordered[idx]
++				if isAlive(c) && !s.dt.isDemotedLocked(c) {
++					pick = c
++					reason = "failback"
++					break
++				}
++			}
++		}
++	} else {
++		for _, c := range ordered {
++			if isAlive(c) && !s.dt.isDemotedLocked(c) {
++				pick = c
++				if inc == "" {
++					reason = "init"
++				} else {
++					reason = "failover"
++				}
++				break
++			}
++		}
++	}
++
++	old := s.dt.incumbent
++	if pick != old {
++		s.dt.incumbent = pick
++		s.dt.lastSwitch = now
++	}
++	ctrlSync, targetSync, changed := s.dt.prepareFastSyncLocked(pick)
++	s.dt.mu.Unlock()
++
++	s.dt.logReleased(released)
++	if reason != "" && pick != "" && old != pick {
++		var toRtt int64
++		if st, ok := statusMap[pick]; ok && st != nil {
++			toRtt = st.Delay
++		}
++		s.dt.recordEvent(vnodeEvent{Lvl: 1, Ev: reason, From: old, To: pick, ToRtt: toRtt})
++		if old != "" {
++			s.dt.logSwitch(old, pick, reason)
++		}
++	}
++	s.dt.applyFastSync(ctrlSync, targetSync, changed)
++	if isTraffic {
++		s.dt.NotifyTraffic()
++	}
++	return pick
++}
+diff --git a/app/router/strategy_leastload.go b/app/router/strategy_leastload.go
+index a4c396b..d62fd54 100644
+--- a/app/router/strategy_leastload.go
++++ b/app/router/strategy_leastload.go
+@@ -12,28 +12,48 @@ import (
+ 	"github.com/xtls/xray-core/common/errors"
+ )
+ 
+-// LeastLoadStrategy represents a least load balancing strategy
++// LeastLoadStrategy represents an enhanced composite-score least load balancing strategy
++// with dual-track active yield and configurable competition hysteresis.
+ type LeastLoadStrategy struct {
+ 	settings *StrategyLeastLoadConfig
+ 	costs    *WeightManager
+ 
+ 	observer observatory.Observatory
+-
+-	ctx context.Context
++	ctx      context.Context
++	dt       dualTrackRuntime
+ }
+ 
+-func (l *LeastLoadStrategy) GetPrincipleTarget(strings []string) []string {
++func (l *LeastLoadStrategy) GetPrincipleTarget(candidates []string) []string {
+ 	var ret []string
+-	nodes := l.pickOutbounds(strings)
++	nodes := l.pickOutboundsInternal(candidates, false)
+ 	for _, v := range nodes {
+ 		ret = append(ret, v.Tag)
+ 	}
+ 	return ret
+ }
+ 
+-// NewLeastLoadStrategy creates a new LeastLoadStrategy with settings
++func (l *LeastLoadStrategy) CurrentIncumbent() string {
++	return l.dt.currentIncumbent()
++}
++
++func (l *LeastLoadStrategy) ResolveAutoTarget(candidates []string) (string, int64, int64, int, int, int) {
++	nodes := l.pickOutboundsInternal(candidates, false)
++	if len(nodes) == 0 || nodes[0] == nil {
++		return "", 0, 0, 0, 0, 0
++	}
++	n := nodes[0]
++	return n.Tag, n.RTTAverage.Milliseconds(), n.RTTDeviation.Milliseconds(), n.CountFail, n.CountAll, roundScoreMs(n.ScoreMs)
++}
++
+ func NewLeastLoadStrategy(settings *StrategyLeastLoadConfig) *LeastLoadStrategy {
+-	return &LeastLoadStrategy{
++	return NewLeastLoadStrategyWithPolicy("", settings, nil)
++}
++
++func NewLeastLoadStrategyWithPolicy(ownerID string, settings *StrategyLeastLoadConfig, rawPolicy *DualTrackPolicy) *LeastLoadStrategy {
++	if settings == nil {
++		settings = &StrategyLeastLoadConfig{Expected: 1}
++	}
++	s := &LeastLoadStrategy{
+ 		settings: settings,
+ 		costs: NewWeightManager(
+ 			settings.Costs, 1,
+@@ -41,12 +61,32 @@ func NewLeastLoadStrategy(settings *StrategyLeastLoadConfig) *LeastLoadStrategy
+ 				return value * math.Pow(cost, 0.5)
+ 			},
+ 		),
++		dt: newDualTrackRuntime(ownerID, "leastload", normalizeDualTrackPolicy("leastload", rawPolicy)),
+ 	}
++	s.dt.onYieldHook = s.handleFastYield
++	return s
++}
++
++func leastLoadSettingsFromPolicy(p *DualTrackPolicy) *StrategyLeastLoadConfig {
++	cfg := &StrategyLeastLoadConfig{
++		Expected:  1,
++		MaxRTT:    p.MaxRTTNs,
++		Tolerance: float32(p.Tolerance),
++		Baselines: p.Baselines,
++	}
++	if p.Expected > 0 {
++		cfg.Expected = p.Expected
++	}
++	for _, c := range p.Costs {
++		cfg.Costs = append(cfg.Costs, &StrategyWeight{
++			Regexp: c.Regexp,
++			Match:  c.Match,
++			Value:  c.Value,
++		})
++	}
++	return cfg
+ }
+ 
+-// node is a minimal copy of HealthCheckResult
+-// we don't use HealthCheckResult directly because
+-// it may change by health checker during routing
+ type node struct {
+ 	Tag              string
+ 	CountAll         int
+@@ -54,40 +94,229 @@ type node struct {
+ 	RTTAverage       time.Duration
+ 	RTTDeviation     time.Duration
+ 	RTTDeviationCost time.Duration
++	ScoreMs          float64
++}
++
++func (s *LeastLoadStrategy) Stop() {
++	s.dt.Stop()
++}
++
++func (s *LeastLoadStrategy) NotifyTraffic() {
++	s.dt.NotifyTraffic()
+ }
+ 
+ func (s *LeastLoadStrategy) PickOutbound(candidates []string) string {
+-	selects := s.pickOutbounds(candidates)
++	selects := s.pickOutboundsInternal(candidates, true)
+ 	count := len(selects)
+ 	if count == 0 {
+-		// goes to fallbackTag
+ 		return ""
+ 	}
++	if count == 1 {
++		return selects[0].Tag
++	}
+ 	return selects[dice.Roll(count)].Tag
+ }
+ 
+ func (s *LeastLoadStrategy) pickOutbounds(candidates []string) []*node {
+-	qualified := s.getNodes(candidates)
+-	selects := s.selectLeastLoad(qualified)
+-	return selects
+-}
+-
+-// selectLeastLoad selects nodes according to Baselines and Expected Count.
+-//
+-// The strategy always improves network response speed, not matter which mode below is configured.
+-// But they can still have different priorities.
+-//
+-// 1. Bandwidth priority: no Baseline + Expected Count > 0.: selects `Expected Count` of nodes.
+-// (one if Expected Count <= 0)
+-//
+-// 2. Bandwidth priority advanced: Baselines + Expected Count > 0.
+-// Select `Expected Count` amount of nodes, and also those near them according to baselines.
+-// In other words, it selects according to different Baselines, until one of them matches
+-// the Expected Count, if no Baseline matches, Expected Count applied.
+-//
+-// 3. Speed priority: Baselines + `Expected Count <= 0`.
+-// go through all baselines until find selects, if not, select none. Used in combination
+-// with 'balancer.fallbackTag', it means: selects qualified nodes or use the fallback.
++	return s.pickOutboundsInternal(candidates, false)
++}
++
++func (s *LeastLoadStrategy) handleFastYield(tag string, reason string) {
++	sub, isFail, cnt, win, lim, avgRtt, thresh := parseFastYieldReason(reason)
++	s.dt.mu.Lock()
++	cands := append([]string(nil), s.dt.lastCandidates...)
++	s.dt.mu.Unlock()
++	allQualified := s.getNodes(cands)
++
++	s.dt.mu.Lock()
++	now := s.dt.now()
++	released := s.dt.refreshDemotedLocked(now)
++	if s.dt.incumbent != tag {
++		s.dt.mu.Unlock()
++		s.dt.logReleased(released)
++		return
++	}
++	if sub == "c3" {
++		hasFaster := false
++		for _, n := range allQualified {
++			if n.Tag != tag && !s.dt.isDemotedLocked(n.Tag) && n.RTTAverage > 0 && n.RTTAverage.Milliseconds() < int64(s.dt.policy.fastC3RttMs) {
++				hasFaster = true
++				break
++			}
++		}
++		if !hasFaster {
++			logHold := s.dt.shouldLogSuppressedLocked("high_rtt:"+tag, tag, now)
++			th := thresh
++			if th <= 0 {
++				th = s.dt.policy.fastC3RttMs
++			}
++			s.dt.mu.Unlock()
++			s.dt.logReleased(released)
++			if logHold {
++				s.dt.recordEvent(vnodeEvent{Lvl: 2, Ev: "high_rtt_hold", From: tag, To: tag, AvgRtt: avgRtt, Win: win, Thresh: th})
++			}
++			return
++		}
++	}
++	s.dt.demoteLocked(tag, now)
++	ctrl := s.dt.fastCtrl
++	old := s.dt.incumbent
++	next := ""
++	var nextNode *node
++	for _, n := range allQualified {
++		if n.Tag != tag && !s.dt.isDemotedLocked(n.Tag) {
++			next = n.Tag
++			nextNode = n
++			break
++		}
++	}
++	s.dt.incumbent = next
++	s.dt.lastSwitch = now
++	ctrlSync, targetSync, changed := s.dt.prepareFastSyncLocked(next)
++	s.dt.mu.Unlock()
++
++	s.dt.logReleased(released)
++	if isFail && ctrl != nil {
++		ctrl.MarkFastDead(tag)
++	}
++	ev := vnodeEvent{
++		Lvl: 1, Ev: "fast_yield", Sub: sub, From: old, To: next,
++		Cnt: cnt, Win: win, Lim: lim, AvgRtt: avgRtt, Thresh: thresh,
++	}
++	if nextNode != nil {
++		ev.ToRtt = nextNode.RTTAverage.Milliseconds()
++		ev.ToDev = nextNode.RTTDeviation.Milliseconds()
++		ev.ToFail = nextNode.CountFail
++		ev.ToAll = nextNode.CountAll
++		ev.ToScore = roundScoreMs(nextNode.ScoreMs)
++	}
++	s.dt.recordEvent(ev)
++	s.dt.logSwitch(old, next, "fast-yield:"+reason)
++	s.dt.applyFastSync(ctrlSync, targetSync, changed)
++}
++
++func (s *LeastLoadStrategy) pickOutboundsInternal(candidates []string, isTraffic bool) []*node {
++	rawQualified := s.getNodes(candidates)
++
++	// Single-winner mode (Expected <= 1 && no multi-baseline pool): apply dual-track stickiness + competition hysteresis.
++	if s.settings.Expected <= 1 && len(s.settings.Baselines) == 0 {
++		s.dt.mu.Lock()
++		now := s.dt.now()
++		s.dt.cacheCandidatesLocked(candidates)
++		released := s.dt.refreshDemotedLocked(now)
++
++		qualified := make([]*node, 0, len(rawQualified))
++		var incNode *node
++		for _, n := range rawQualified {
++			if s.dt.isDemotedLocked(n.Tag) {
++				continue
++			}
++			qualified = append(qualified, n)
++			if n.Tag == s.dt.incumbent {
++				incNode = n
++			}
++		}
++
++		var chosen *node
++		reason := ""
++		var suppEv *vnodeEvent
++		tolMs := s.dt.policy.switchToleranceMs
++		if len(qualified) > 0 {
++			best := qualified[0]
++			if incNode != nil {
++				chosen = incNode
++				if s.dt.policy.competeEnabled && best.Tag != incNode.Tag {
++					coolOK := s.dt.policy.switchCooldown <= 0 || now.Sub(s.dt.lastSwitch) >= s.dt.policy.switchCooldown
++					beatsTol := best.ScoreMs+float64(tolMs) < incNode.ScoreMs
++					if coolOK && beatsTol {
++						chosen = best
++						reason = "compete"
++					} else if !coolOK && beatsTol {
++						if s.dt.shouldLogSuppressedLocked("cool:"+best.Tag, best.Tag, now) {
++							rem := int((s.dt.policy.switchCooldown - now.Sub(s.dt.lastSwitch)).Seconds())
++							if rem < 1 {
++								rem = 1
++							}
++							suppEv = &vnodeEvent{
++								Lvl: 2, Ev: "compete_cooldown", From: incNode.Tag, To: incNode.Tag, Cand: best.Tag,
++								FromRtt: incNode.RTTAverage.Milliseconds(), FromDev: incNode.RTTDeviation.Milliseconds(),
++								FromFail: incNode.CountFail, FromAll: incNode.CountAll, FromScore: roundScoreMs(incNode.ScoreMs),
++								ToRtt: best.RTTAverage.Milliseconds(), ToDev: best.RTTDeviation.Milliseconds(),
++								ToFail: best.CountFail, ToAll: best.CountAll, ToScore: roundScoreMs(best.ScoreMs),
++								Tol: tolMs, RemSec: rem,
++							}
++						}
++					} else if coolOK && !beatsTol {
++						if s.dt.shouldLogSuppressedLocked("tol:"+best.Tag, best.Tag, now) {
++							suppEv = &vnodeEvent{
++								Lvl: 2, Ev: "compete_tolerance", From: incNode.Tag, To: incNode.Tag, Cand: best.Tag,
++								FromRtt: incNode.RTTAverage.Milliseconds(), FromDev: incNode.RTTDeviation.Milliseconds(),
++								FromFail: incNode.CountFail, FromAll: incNode.CountAll, FromScore: roundScoreMs(incNode.ScoreMs),
++								ToRtt: best.RTTAverage.Milliseconds(), ToDev: best.RTTDeviation.Milliseconds(),
++								ToFail: best.CountFail, ToAll: best.CountAll, ToScore: roundScoreMs(best.ScoreMs),
++								Tol: tolMs,
++							}
++						}
++					}
++				}
++			} else {
++				chosen = best
++				if s.dt.incumbent == "" {
++					reason = "init"
++				} else {
++					reason = "failover"
++				}
++			}
++		}
++
++		pickTag := ""
++		if chosen != nil {
++			pickTag = chosen.Tag
++		}
++		old := s.dt.incumbent
++		if pickTag != old {
++			s.dt.incumbent = pickTag
++			s.dt.lastSwitch = now
++		}
++		ctrlSync, targetSync, changed := s.dt.prepareFastSyncLocked(pickTag)
++		s.dt.mu.Unlock()
++
++		s.dt.logReleased(released)
++		if reason != "" && chosen != nil && old != pickTag {
++			ev := vnodeEvent{
++				Lvl: 1, Ev: reason, From: old, To: pickTag,
++				ToRtt: chosen.RTTAverage.Milliseconds(), ToDev: chosen.RTTDeviation.Milliseconds(),
++				ToFail: chosen.CountFail, ToAll: chosen.CountAll, ToScore: roundScoreMs(chosen.ScoreMs),
++			}
++			if reason == "compete" && incNode != nil {
++				ev.FromRtt = incNode.RTTAverage.Milliseconds()
++				ev.FromDev = incNode.RTTDeviation.Milliseconds()
++				ev.FromFail = incNode.CountFail
++				ev.FromAll = incNode.CountAll
++				ev.FromScore = roundScoreMs(incNode.ScoreMs)
++				ev.Tol = tolMs
++			}
++			s.dt.recordEvent(ev)
++			if old != "" {
++				s.dt.logSwitch(old, pickTag, reason)
++			}
++		} else if suppEv != nil {
++			s.dt.recordEvent(*suppEv)
++		}
++		s.dt.applyFastSync(ctrlSync, targetSync, changed)
++		if isTraffic {
++			s.dt.NotifyTraffic()
++		}
++		if chosen == nil {
++			errors.LogInfo(s.ctx, "least load: no qualified outbound")
++			return nil
++		}
++		return []*node{chosen}
++	}
++
++	return s.selectLeastLoad(rawQualified)
++}
++
+ func (s *LeastLoadStrategy) selectLeastLoad(nodes []*node) []*node {
+ 	if len(nodes) == 0 {
+ 		errors.LogInfo(s.ctx, "least load: no qualified outbound")
+@@ -98,16 +327,13 @@ func (s *LeastLoadStrategy) selectLeastLoad(nodes []*node) []*node {
+ 	if expected > availableCount {
+ 		return nodes
+ 	}
+-
+ 	if expected <= 0 {
+ 		expected = 1
+ 	}
+ 	if len(s.settings.Baselines) == 0 {
+ 		return nodes[:expected]
+ 	}
+-
+ 	count := 0
+-	// go through all base line until find expected selects
+ 	for _, b := range s.settings.Baselines {
+ 		baseline := time.Duration(b)
+ 		for i := count; i < availableCount; i++ {
+@@ -116,7 +342,6 @@ func (s *LeastLoadStrategy) selectLeastLoad(nodes []*node) []*node {
+ 			}
+ 			count = i + 1
+ 		}
+-		// don't continue if find expected selects
+ 		if count >= expected {
+ 			errors.LogDebug(s.ctx, "applied baseline: ", baseline)
+ 			break
+@@ -128,6 +353,16 @@ func (s *LeastLoadStrategy) selectLeastLoad(nodes []*node) []*node {
+ 	return nodes[:count]
+ }
+ 
++func computeCompositeScoreMs(avg, dev time.Duration, countAll, countFail int) float64 {
++	avgMs := float64(avg) / float64(time.Millisecond)
++	devMs := float64(dev) / float64(time.Millisecond)
++	failPenalty := 0.0
++	if countAll > 0 && countFail > 0 {
++		failPenalty = (float64(countFail) / float64(countAll)) * 1000.0
++	}
++	return avgMs + 2.0*devMs + failPenalty
++}
++
+ func (s *LeastLoadStrategy) getNodes(candidates []string) []*node {
+ 	if s.observer == nil {
+ 		errors.LogError(s.ctx, "observer is nil")
+@@ -138,34 +373,33 @@ func (s *LeastLoadStrategy) getNodes(candidates []string) []*node {
+ 		errors.LogInfoInner(s.ctx, err, "cannot get observation")
+ 		return make([]*node, 0)
+ 	}
+-
+ 	results := observeResult.(*observatory.ObservationResult)
+-
+ 	var ret []*node
+-
+ 	for _, v := range results.Status {
+ 		if s.shouldSelectNode(v, candidates) {
++			avg := time.Duration(v.Delay) * time.Millisecond
++			dev := avg
++			cntAll := 1
++			cntFail := 0
++			if v.HealthPing != nil {
++				avg = time.Duration(v.HealthPing.Average)
++				dev = time.Duration(v.HealthPing.Deviation)
++				cntAll = int(v.HealthPing.All)
++				cntFail = int(v.HealthPing.Fail)
++			}
++			baseScore := computeCompositeScoreMs(avg, dev, cntAll, cntFail)
+ 			record := &node{
+ 				Tag:              v.OutboundTag,
+-				CountAll:         1,
+-				CountFail:        1,
+-				RTTAverage:       time.Duration(v.Delay) * time.Millisecond,
+-				RTTDeviation:     time.Duration(v.Delay) * time.Millisecond,
+-				RTTDeviationCost: time.Duration(s.costs.Apply(v.OutboundTag, float64(time.Duration(v.Delay)*time.Millisecond))),
++				CountAll:         cntAll,
++				CountFail:        cntFail,
++				RTTAverage:       avg,
++				RTTDeviation:     dev,
++				RTTDeviationCost: time.Duration(s.costs.Apply(v.OutboundTag, float64(dev))),
++				ScoreMs:          s.costs.Apply(v.OutboundTag, baseScore),
+ 			}
+-
+-			if v.HealthPing != nil {
+-				record.RTTAverage = time.Duration(v.HealthPing.Average)
+-				record.RTTDeviation = time.Duration(v.HealthPing.Deviation)
+-				record.RTTDeviationCost = time.Duration(s.costs.Apply(v.OutboundTag, float64(v.HealthPing.Deviation)))
+-				record.CountAll = int(v.HealthPing.All)
+-				record.CountFail = int(v.HealthPing.Fail)
+-			}
+-
+ 			ret = append(ret, record)
+ 		}
+ 	}
+-
+ 	leastloadSort(ret)
+ 	return ret
+ }
+@@ -191,12 +425,15 @@ func leastloadSort(nodes []*node) {
+ 	sort.Slice(nodes, func(i, j int) bool {
+ 		left := nodes[i]
+ 		right := nodes[j]
+-		if left.RTTDeviationCost != right.RTTDeviationCost {
+-			return left.RTTDeviationCost < right.RTTDeviationCost
++		if math.Abs(left.ScoreMs-right.ScoreMs) > 1e-6 {
++			return left.ScoreMs < right.ScoreMs
+ 		}
+ 		if left.RTTAverage != right.RTTAverage {
+ 			return left.RTTAverage < right.RTTAverage
+ 		}
++		if left.RTTDeviationCost != right.RTTDeviationCost {
++			return left.RTTDeviationCost < right.RTTDeviationCost
++		}
+ 		if left.CountFail != right.CountFail {
+ 			return left.CountFail < right.CountFail
+ 		}
+diff --git a/app/router/strategy_leastping.go b/app/router/strategy_leastping.go
+index c20d423..2f42c67 100644
+--- a/app/router/strategy_leastping.go
++++ b/app/router/strategy_leastping.go
+@@ -2,46 +2,284 @@ package router
+ 
+ import (
+ 	"context"
++	"sort"
+ 
+ 	"github.com/xtls/xray-core/app/observatory"
+ 	"github.com/xtls/xray-core/common/errors"
+ )
+ 
+ type LeastPingStrategy struct {
++	FallbackTag string
++
+ 	ctx         context.Context
+ 	observatory observatory.Observatory
++	dt          dualTrackRuntime
++}
++
++func NewLeastPingStrategy(ownerID, fallbackTag string, rawPolicy *DualTrackPolicy) *LeastPingStrategy {
++	s := &LeastPingStrategy{
++		FallbackTag: fallbackTag,
++		dt:          newDualTrackRuntime(ownerID, "leastping", normalizeDualTrackPolicy("leastping", rawPolicy)),
++	}
++	s.dt.onYieldHook = s.handleFastYield
++	return s
+ }
+ 
+-func (l *LeastPingStrategy) GetPrincipleTarget(strings []string) []string {
+-	return []string{l.PickOutbound(strings)}
++func (l *LeastPingStrategy) ensureRuntime() {
++	l.dt.mu.Lock()
++	defer l.dt.mu.Unlock()
++	if l.dt.demoted == nil {
++		l.dt.demoted = make(map[string]*demoteRecord)
++		l.dt.kind = "leastping"
++		l.dt.policy = normalizeDualTrackPolicy("leastping", nil)
++		l.dt.nowFn = nil
++		l.dt.quarantineDur = defaultQuarantineDuration
++		l.dt.recoveryHits = defaultRecoverySlowHits
++		l.dt.onYieldHook = l.handleFastYield
++	}
++}
++
++func (l *LeastPingStrategy) GetPrincipleTarget(candidates []string) []string {
++	pick := l.selectTarget(candidates, false)
++	if pick == "" {
++		return []string{""}
++	}
++	return []string{pick}
++}
++
++func (l *LeastPingStrategy) CurrentIncumbent() string {
++	return l.dt.currentIncumbent()
++}
++
++func (l *LeastPingStrategy) ResolveAutoTarget(candidates []string) (string, int64, int64, int, int, int) {
++	pick := l.selectTarget(candidates, false)
++	if pick == "" {
++		return "", 0, 0, 0, 0, 0
++	}
++	var rtt int64
++	for _, c := range l.readCandidates(candidates) {
++		if c.tag == pick {
++			rtt = c.delay
++			break
++		}
++	}
++	return pick, rtt, 0, 0, 0, 0
+ }
+ 
+-func (l *LeastPingStrategy) PickOutbound(strings []string) string {
++func (l *LeastPingStrategy) Stop() {
++	l.dt.Stop()
++}
++
++func (l *LeastPingStrategy) NotifyTraffic() {
++	l.dt.NotifyTraffic()
++}
++
++func (l *LeastPingStrategy) PickOutbound(candidates []string) string {
++	return l.selectTarget(candidates, true)
++}
++
++type pingCandidate struct {
++	tag   string
++	delay int64
++}
++
++func (l *LeastPingStrategy) readCandidates(candidates []string) []pingCandidate {
+ 	if l.observatory == nil {
+ 		errors.LogError(l.ctx, "observer is nil")
+-		return ""
++		return nil
+ 	}
+ 	observeReport, err := l.observatory.GetObservation(l.ctx)
+ 	if err != nil {
+ 		errors.LogInfoInner(l.ctx, err, "cannot get observer report")
+-		return ""
+-	}
+-	outboundsList := outboundList(strings)
+-	if result, ok := observeReport.(*observatory.ObservationResult); ok {
+-		status := result.Status
+-		leastPing := int64(99999999)
+-		selectedOutboundName := ""
+-		for _, v := range status {
+-			if outboundsList.contains(v.OutboundTag) && v.Alive && v.Delay < leastPing {
+-				selectedOutboundName = v.OutboundTag
+-				leastPing = v.Delay
++		return nil
++	}
++	result, ok := observeReport.(*observatory.ObservationResult)
++	if !ok {
++		return nil
++	}
++	outboundsList := outboundList(candidates)
++	list := make([]pingCandidate, 0, len(candidates))
++	for _, v := range result.Status {
++		if outboundsList.contains(v.OutboundTag) && v.Alive {
++			list = append(list, pingCandidate{tag: v.OutboundTag, delay: v.Delay})
++		}
++	}
++	sort.Slice(list, func(i, j int) bool {
++		if list[i].delay != list[j].delay {
++			return list[i].delay < list[j].delay
++		}
++		return list[i].tag < list[j].tag
++	})
++	return list
++}
++
++func (l *LeastPingStrategy) handleFastYield(tag string, reason string) {
++	l.ensureRuntime()
++	sub, isFail, cnt, win, lim, avgRtt, thresh := parseFastYieldReason(reason)
++	l.dt.mu.Lock()
++	cands := append([]string(nil), l.dt.lastCandidates...)
++	l.dt.mu.Unlock()
++	list := l.readCandidates(cands)
++
++	l.dt.mu.Lock()
++	now := l.dt.now()
++	released := l.dt.refreshDemotedLocked(now)
++	if l.dt.incumbent != tag {
++		l.dt.mu.Unlock()
++		l.dt.logReleased(released)
++		return
++	}
++	if sub == "c3" {
++		hasFaster := false
++		for _, c := range list {
++			if c.tag != tag && !l.dt.isDemotedLocked(c.tag) && c.delay > 0 && c.delay < int64(l.dt.policy.fastC3RttMs) {
++				hasFaster = true
++				break
++			}
++		}
++		if !hasFaster {
++			logHold := l.dt.shouldLogSuppressedLocked("high_rtt:"+tag, tag, now)
++			th := thresh
++			if th <= 0 {
++				th = l.dt.policy.fastC3RttMs
++			}
++			l.dt.mu.Unlock()
++			l.dt.logReleased(released)
++			if logHold {
++				l.dt.recordEvent(vnodeEvent{Lvl: 2, Ev: "high_rtt_hold", From: tag, To: tag, AvgRtt: avgRtt, Win: win, Thresh: th})
++			}
++			return
++		}
++	}
++	l.dt.demoteLocked(tag, now)
++	ctrl := l.dt.fastCtrl
++	old := l.dt.incumbent
++	next := ""
++	var nextDelay int64
++	for _, c := range list {
++		if c.tag != tag && !l.dt.isDemotedLocked(c.tag) {
++			next = c.tag
++			nextDelay = c.delay
++			break
++		}
++	}
++	l.dt.incumbent = next
++	l.dt.lastSwitch = now
++	ctrlSync, targetSync, changed := l.dt.prepareFastSyncLocked(next)
++	l.dt.mu.Unlock()
++
++	l.dt.logReleased(released)
++	if isFail && ctrl != nil {
++		ctrl.MarkFastDead(tag)
++	}
++	l.dt.recordEvent(vnodeEvent{
++		Lvl: 1, Ev: "fast_yield", Sub: sub, From: old, To: next,
++		ToRtt: nextDelay, Cnt: cnt, Win: win, Lim: lim, AvgRtt: avgRtt, Thresh: thresh,
++	})
++	l.dt.logSwitch(old, next, "fast-yield:"+reason)
++	l.dt.applyFastSync(ctrlSync, targetSync, changed)
++}
++
++func (l *LeastPingStrategy) selectTarget(candidates []string, isTraffic bool) string {
++	l.ensureRuntime()
++	list := l.readCandidates(candidates)
++
++	l.dt.mu.Lock()
++	now := l.dt.now()
++	l.dt.cacheCandidatesLocked(candidates)
++	released := l.dt.refreshDemotedLocked(now)
++
++	qualified := make([]pingCandidate, 0, len(list))
++	var incNode *pingCandidate
++	for i := range list {
++		c := list[i]
++		if l.dt.isDemotedLocked(c.tag) {
++			continue
++		}
++		qualified = append(qualified, c)
++		if c.tag == l.dt.incumbent {
++			copied := c
++			incNode = &copied
++		}
++	}
++
++	pick := ""
++	reason := ""
++	var pickedDelay int64
++	var incDelay int64
++	var suppEv *vnodeEvent
++	tolMs := l.dt.policy.switchToleranceMs
++	if len(qualified) > 0 {
++		best := qualified[0]
++		if incNode != nil {
++			pick = incNode.tag
++			pickedDelay = incNode.delay
++			incDelay = incNode.delay
++			if l.dt.policy.competeEnabled && best.tag != incNode.tag {
++				coolOK := l.dt.policy.switchCooldown <= 0 || now.Sub(l.dt.lastSwitch) >= l.dt.policy.switchCooldown
++				beatsTol := best.delay+int64(tolMs) < incNode.delay
++				if coolOK && beatsTol {
++					pick = best.tag
++					pickedDelay = best.delay
++					reason = "compete"
++				} else if !coolOK && beatsTol {
++					if l.dt.shouldLogSuppressedLocked("cool:"+best.tag, best.tag, now) {
++						rem := int((l.dt.policy.switchCooldown - now.Sub(l.dt.lastSwitch)).Seconds())
++						if rem < 1 {
++							rem = 1
++						}
++						suppEv = &vnodeEvent{
++							Lvl: 2, Ev: "compete_cooldown", From: incNode.tag, To: incNode.tag, Cand: best.tag,
++							FromRtt: incNode.delay, ToRtt: best.delay, Tol: tolMs, RemSec: rem,
++						}
++					}
++				} else if coolOK && !beatsTol {
++					if l.dt.shouldLogSuppressedLocked("tol:"+best.tag, best.tag, now) {
++						suppEv = &vnodeEvent{
++							Lvl: 2, Ev: "compete_tolerance", From: incNode.tag, To: incNode.tag, Cand: best.tag,
++							FromRtt: incNode.delay, ToRtt: best.delay, Tol: tolMs,
++						}
++					}
++				}
++			}
++		} else {
++			pick = best.tag
++			pickedDelay = best.delay
++			if l.dt.incumbent == "" {
++				reason = "init"
++			} else {
++				reason = "failover"
+ 			}
+ 		}
+-		return selectedOutboundName
+ 	}
+ 
+-	// No way to understand observeReport
+-	return ""
++	old := l.dt.incumbent
++	if pick != old {
++		l.dt.incumbent = pick
++		l.dt.lastSwitch = now
++	}
++	ctrlSync, targetSync, changed := l.dt.prepareFastSyncLocked(pick)
++	l.dt.mu.Unlock()
++
++	l.dt.logReleased(released)
++	if reason != "" && pick != "" && old != pick {
++		ev := vnodeEvent{Lvl: 1, Ev: reason, From: old, To: pick, ToRtt: pickedDelay}
++		if reason == "compete" {
++			ev.FromRtt = incDelay
++			ev.Tol = tolMs
++		}
++		l.dt.recordEvent(ev)
++		if old != "" {
++			l.dt.logSwitch(old, pick, reason)
++		}
++	} else if suppEv != nil {
++		l.dt.recordEvent(*suppEv)
++	}
++	l.dt.applyFastSync(ctrlSync, targetSync, changed)
++	if isTraffic {
++		l.dt.NotifyTraffic()
++	}
++	return pick
+ }
+ 
+ type outboundList []string
+diff --git a/app/router/vnode_eventlog.go b/app/router/vnode_eventlog.go
+new file mode 100644
+index 0000000..2c70b52
+--- /dev/null
++++ b/app/router/vnode_eventlog.go
+@@ -0,0 +1,211 @@
++package router
++
++import (
++	"encoding/json"
++	"math"
++	"os"
++	"path/filepath"
++	"strconv"
++	"strings"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++const (
++	defaultVNodeLogDir      = "/tmp/fancyss-vnode"
++	defaultVNodeLogMaxBytes = 65536
++)
++
++type vnodeEvent struct {
++	TS        int64  `json:"ts"`
++	Bal       string `json:"bal"`
++	Strat     string `json:"strat,omitempty"`
++	Lvl       int    `json:"lvl"`
++	Ev        string `json:"ev"`
++	Sub       string `json:"sub,omitempty"`
++	From      string `json:"from,omitempty"`
++	To        string `json:"to,omitempty"`
++	Cand      string `json:"cand,omitempty"`
++	FromRtt   int64  `json:"fr,omitempty"`
++	FromDev   int64  `json:"fd,omitempty"`
++	FromFail  int    `json:"ff,omitempty"`
++	FromAll   int    `json:"fa,omitempty"`
++	FromScore int    `json:"fs,omitempty"`
++	ToRtt     int64  `json:"tr,omitempty"`
++	ToDev     int64  `json:"td,omitempty"`
++	ToFail    int    `json:"tf,omitempty"`
++	ToAll     int    `json:"ta,omitempty"`
++	ToScore   int    `json:"ts_s,omitempty"`
++	Tol       int    `json:"tol,omitempty"`
++	RemSec    int    `json:"rem,omitempty"`
++	Cnt       int    `json:"cnt,omitempty"`
++	Win       int    `json:"win,omitempty"`
++	Lim       int    `json:"lim,omitempty"`
++	AvgRtt    int64  `json:"avg,omitempty"`
++	Thresh    int    `json:"th,omitempty"`
++}
++
++type vnodeEventLogger struct {
++	mu             sync.Mutex
++	dir            string
++	maxBytes       int64
++	modeCache      atomic.Int32
++	modeCheckedSec atomic.Int64
++	overrideMode   atomic.Int32 // -1 = read file, >=0 = forced mode (tests)
++}
++
++func newVNodeEventLogger(dir string, maxBytes int64) *vnodeEventLogger {
++	l := &vnodeEventLogger{
++		dir:      dir,
++		maxBytes: maxBytes,
++	}
++	l.modeCache.Store(1)
++	l.overrideMode.Store(-1)
++	return l
++}
++
++var defaultVNodeLogger = newVNodeEventLogger(defaultVNodeLogDir, defaultVNodeLogMaxBytes)
++
++func (l *vnodeEventLogger) setTestConfig(dir string, maxBytes int64, forcedMode int) {
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if dir != "" {
++		l.dir = dir
++	}
++	if maxBytes > 0 {
++		l.maxBytes = maxBytes
++	}
++	l.overrideMode.Store(int32(forcedMode))
++	l.modeCheckedSec.Store(0)
++	if forcedMode >= 0 {
++		l.modeCache.Store(int32(forcedMode))
++	}
++}
++
++func (l *vnodeEventLogger) getMode() int {
++	if om := l.overrideMode.Load(); om >= 0 {
++		return int(om)
++	}
++	nowSec := time.Now().Unix()
++	last := l.modeCheckedSec.Load()
++	if last > 0 && nowSec-last < 2 {
++		return int(l.modeCache.Load())
++	}
++	l.modeCheckedSec.Store(nowSec)
++	l.mu.Lock()
++	modePath := filepath.Join(l.dir, "mode")
++	l.mu.Unlock()
++	raw, err := os.ReadFile(modePath)
++	mode := int32(1)
++	if err == nil {
++		s := strings.TrimSpace(string(raw))
++		switch s {
++		case "0":
++			mode = 0
++		case "2":
++			mode = 2
++		default:
++			mode = 1
++		}
++	}
++	l.modeCache.Store(mode)
++	return int(mode)
++}
++
++func (l *vnodeEventLogger) Record(ev vnodeEvent) {
++	if ev.Bal == "" || ev.Ev == "" {
++		return
++	}
++	if ev.Lvl <= 0 {
++		ev.Lvl = 1
++	}
++	if l.getMode() < ev.Lvl {
++		return
++	}
++	if ev.TS <= 0 {
++		ev.TS = time.Now().Unix()
++	}
++	line, err := json.Marshal(ev)
++	if err != nil {
++		return
++	}
++	line = append(line, '\n')
++
++	l.mu.Lock()
++	defer l.mu.Unlock()
++	if l.dir == "" {
++		return
++	}
++	if err := os.MkdirAll(l.dir, 0o700); err != nil {
++		return
++	}
++	logPath := filepath.Join(l.dir, "events.jsonl")
++	bakPath := filepath.Join(l.dir, "events.jsonl.1")
++	maxB := l.maxBytes
++	if maxB <= 0 {
++		maxB = defaultVNodeLogMaxBytes
++	}
++	if st, err := os.Stat(logPath); err == nil && st.Size()+int64(len(line)) > maxB {
++		_ = os.Rename(logPath, bakPath)
++	}
++	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
++	if err != nil {
++		return
++	}
++	_, _ = f.Write(line)
++	_ = f.Close()
++}
++
++func roundScoreMs(v float64) int {
++	if v <= 0 {
++		return 0
++	}
++	return int(math.Round(v))
++}
++
++func parseFastYieldReason(reason string) (sub string, isFail bool, cnt, win, lim int, avgRtt int64, thresh int) {
++	parts := strings.Split(reason, ":")
++	switch parts[0] {
++	case "c1":
++		sub = "c1"
++		isFail = true
++		if len(parts) >= 2 {
++			cnt, _ = strconv.Atoi(parts[1])
++		}
++		if len(parts) >= 3 {
++			lim, _ = strconv.Atoi(parts[2])
++		}
++		return
++	case "c2":
++		sub = "c2"
++		isFail = true
++		if len(parts) >= 2 {
++			cnt, _ = strconv.Atoi(parts[1])
++		}
++		if len(parts) >= 3 {
++			win, _ = strconv.Atoi(parts[2])
++		}
++		if len(parts) >= 4 {
++			lim, _ = strconv.Atoi(parts[3])
++		}
++		return
++	case "c3":
++		sub = "c3"
++		isFail = false
++		if len(parts) >= 2 {
++			avgRtt, _ = strconv.ParseInt(parts[1], 10, 64)
++		}
++		if len(parts) >= 3 {
++			win, _ = strconv.Atoi(parts[2])
++		}
++		if len(parts) >= 4 {
++			thresh, _ = strconv.Atoi(parts[3])
++		}
++		return
++	case "high_rtt":
++		return "c3", false, 0, 0, 0, 0, 0
++	default:
++		return "c1", true, 0, 0, 0, 0, 0
++	}
++}
+diff --git a/core/xray.go b/core/xray.go
+index a6e2b4d..6e96502 100644
+--- a/core/xray.go
++++ b/core/xray.go
+@@ -219,7 +219,7 @@ func initInstanceWithConfig(s *Instance, apps appConfig, config *Config) error {
+ 		observers = append(observers, component)
+ 	}
+ 	if apps.burst != nil {
+-		component := burst.New(ctx, apps.burst, s.Outbound, s.Dispatcher)
++		component := burst.New(ctx, apps.burst, s.Outbound, s.Dispatcher, s.Stats)
+ 		observers = append(observers, component)
+ 		// When both are configured, the first supplies observations to consumers.
+ 		if apps.preferBurst {
+diff --git a/infra/conf/router.go b/infra/conf/router.go
+index 85d50ad..44d4661 100644
+--- a/infra/conf/router.go
++++ b/infra/conf/router.go
+@@ -38,7 +38,7 @@ func (r *BalancingRule) Build() (*router.BalancingRule, error) {
+ 	switch r.Strategy.Type {
+ 	case "":
+ 		r.Strategy.Type = strategyRandom
+-	case strategyRandom, strategyLeastLoad, strategyLeastPing, strategyRoundRobin:
++	case strategyRandom, strategyLeastLoad, strategyLeastPing, strategyRoundRobin, strategyFailover:
+ 	default:
+ 		return nil, errors.New("unknown balancing strategy: " + r.Strategy.Type)
+ 	}
+@@ -51,17 +51,24 @@ func (r *BalancingRule) Build() (*router.BalancingRule, error) {
+ 	if err != nil {
+ 		return nil, errors.New("failed to parse to strategy config.").Base(err)
+ 	}
+-	var ts proto.Message
+-	if builder, ok := rawConfig.(Buildable); ok {
++	var typedSettings *serial.TypedMessage
++	if tb, ok := rawConfig.(typedMessageBuildable); ok {
++		typedSettings, err = tb.BuildTypedMessage()
++		if err != nil {
++			return nil, err
++		}
++	} else if builder, ok := rawConfig.(Buildable); ok {
++		var ts proto.Message
+ 		ts, err = builder.Build()
+ 		if err != nil {
+ 			return nil, err
+ 		}
++		typedSettings = serial.ToTypedMessage(ts)
+ 	}
+ 
+ 	return &router.BalancingRule{
+ 		Strategy:         r.Strategy.Type,
+-		StrategySettings: serial.ToTypedMessage(ts),
++		StrategySettings: typedSettings,
+ 		FallbackTag:      r.FallbackTag,
+ 		OutboundSelector: r.Selectors,
+ 		Tag:              r.Tag,
+diff --git a/infra/conf/router_strategy.go b/infra/conf/router_strategy.go
+index f82a09b..82b34a7 100644
+--- a/infra/conf/router_strategy.go
++++ b/infra/conf/router_strategy.go
+@@ -1,12 +1,14 @@
+ package conf
+ 
+ import (
++	"encoding/json"
+ 	"strings"
+ 
+ 	"google.golang.org/protobuf/proto"
+ 
+ 	"github.com/xtls/xray-core/app/observatory/burst"
+ 	"github.com/xtls/xray-core/app/router"
++	"github.com/xtls/xray-core/common/serial"
+ 	"github.com/xtls/xray-core/infra/conf/cfgcommon/duration"
+ )
+ 
+@@ -15,13 +17,101 @@ const (
+ 	strategyLeastPing  string = "leastping"
+ 	strategyRoundRobin string = "roundrobin"
+ 	strategyLeastLoad  string = "leastload"
++	strategyFailover   string = "failover"
+ )
+ 
++type typedMessageBuildable interface {
++	BuildTypedMessage() (*serial.TypedMessage, error)
++}
++
++type strategyDualTrackConfig struct {
++	Costs             []*router.StrategyWeight `json:"costs,omitempty"`
++	Baselines         []duration.Duration      `json:"baselines,omitempty"`
++	Expected          int32                    `json:"expected,omitempty"`
++	MaxRTT            duration.Duration        `json:"maxRTT,omitempty"`
++	Tolerance         float64                  `json:"tolerance,omitempty"`
++	CompeteEnabled    *bool                    `json:"competeEnabled,omitempty"`
++	SwitchToleranceMs *int                     `json:"switchToleranceMs,omitempty"`
++	SwitchCooldownSec *int                     `json:"switchCooldownSec,omitempty"`
++	FailbackEnabled   *bool                    `json:"failbackEnabled,omitempty"`
++	FastEnabled       *bool                    `json:"fastEnabled,omitempty"`
++	FastIntervalLevel int                      `json:"fastIntervalLevel,omitempty"`
++	FastC1Enabled     *bool                    `json:"fastC1Enabled,omitempty"`
++	FastC1Count       int                      `json:"fastC1Count,omitempty"`
++	FastC2Enabled     *bool                    `json:"fastC2Enabled,omitempty"`
++	FastC2Window      int                      `json:"fastC2Window,omitempty"`
++	FastC2Limit       int                      `json:"fastC2Limit,omitempty"`
++	FastC3Enabled     *bool                    `json:"fastC3Enabled,omitempty"`
++	FastC3Window      int                      `json:"fastC3Window,omitempty"`
++	FastC3RttMs       int                      `json:"fastC3RttMs,omitempty"`
++}
++
++func (v *strategyDualTrackConfig) Build() (proto.Message, error) {
++	return nil, nil
++}
++
++func (v *strategyDualTrackConfig) BuildTypedMessage() (*serial.TypedMessage, error) {
++	p := router.DualTrackPolicy{
++		Expected:          v.Expected,
++		MaxRTTNs:          int64(v.MaxRTT),
++		Tolerance:         v.Tolerance,
++		CompeteEnabled:    v.CompeteEnabled,
++		SwitchToleranceMs: v.SwitchToleranceMs,
++		SwitchCooldownSec: v.SwitchCooldownSec,
++		FailbackEnabled:   v.FailbackEnabled,
++		FastEnabled:       v.FastEnabled,
++		FastIntervalLevel: v.FastIntervalLevel,
++		FastC1Enabled:     v.FastC1Enabled,
++		FastC1Count:       v.FastC1Count,
++		FastC2Enabled:     v.FastC2Enabled,
++		FastC2Window:      v.FastC2Window,
++		FastC2Limit:       v.FastC2Limit,
++		FastC3Enabled:     v.FastC3Enabled,
++		FastC3Window:      v.FastC3Window,
++		FastC3RttMs:       v.FastC3RttMs,
++	}
++	if p.Tolerance < 0 {
++		p.Tolerance = 0
++	}
++	if p.Tolerance > 1 {
++		p.Tolerance = 1
++	}
++	if p.Expected < 0 {
++		p.Expected = 0
++	}
++	if p.MaxRTTNs < 0 {
++		p.MaxRTTNs = 0
++	}
++	for _, b := range v.Baselines {
++		if b > 0 {
++			p.Baselines = append(p.Baselines, int64(b))
++		}
++	}
++	for _, c := range v.Costs {
++		if c != nil {
++			p.Costs = append(p.Costs, router.DualTrackWeight{
++				Regexp: c.Regexp,
++				Match:  c.Match,
++				Value:  c.Value,
++			})
++		}
++	}
++	raw, err := json.Marshal(&p)
++	if err != nil {
++		return nil, err
++	}
++	return &serial.TypedMessage{
++		Type:  router.PolicyConfigType,
++		Value: raw,
++	}, nil
++}
++
+ var strategyConfigLoader = NewJSONConfigLoader(ConfigCreatorCache{
+ 	strategyRandom:     func() interface{} { return new(strategyEmptyConfig) },
+-	strategyLeastPing:  func() interface{} { return new(strategyEmptyConfig) },
++	strategyLeastPing:  func() interface{} { return new(strategyDualTrackConfig) },
+ 	strategyRoundRobin: func() interface{} { return new(strategyEmptyConfig) },
+-	strategyLeastLoad:  func() interface{} { return new(strategyLeastLoadConfig) },
++	strategyLeastLoad:  func() interface{} { return new(strategyDualTrackConfig) },
++	strategyFailover:   func() interface{} { return new(strategyDualTrackConfig) },
+ }, "type", "settings")
+ 
+ type strategyEmptyConfig struct{}

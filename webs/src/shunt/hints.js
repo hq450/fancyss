@@ -2571,8 +2571,8 @@ export const HINTS = {
           {
             type: 'code',
             lang: 'json',
-            title: '只需提供 outbounds（透明代理入口与路由由插件自动补全）',
-            code: '{\n  "outbounds": [\n    {\n      "tag": "proxy",\n      "protocol": "vless",\n      "settings": {\n        "vnext": [\n          {\n            "address": "example.com",\n            "port": 443,\n            "users": [{ "id": "11111111-2222-3333-4444-555555555555", "encryption": "none" }]\n          }\n        ]\n      },\n      "streamSettings": { "network": "raw", "security": "tls" }\n    }\n  ]\n}',
+            title: '只需提供 outbounds（透明代理入口与路由由插件自动补全，采用 Xray 扁平 settings）',
+            code: '{\n  "outbounds": [\n    {\n      "tag": "proxy",\n      "protocol": "vless",\n      "settings": {\n        "address": "example.com",\n        "port": 443,\n        "id": "11111111-2222-3333-4444-555555555555",\n        "encryption": "none"\n      },\n      "streamSettings": { "network": "raw", "security": "tls" }\n    }\n  ]\n}',
           },
         ],
       },
@@ -2879,7 +2879,7 @@ export const HINTS = {
       {
         type: 'list',
         items: [
-          { lead: '并发连接数（concurrency）', text: '单条隧道最多承载的子连接数，一般填 `8`；不确定请保持关闭。' },
+          { lead: '并发连接数（maxInnerConns）', text: '单条隧道最多承载的子连接数（写入 `settings.multiplex.maxInnerConns`），一般填 `8`；不确定请保持关闭。' },
           { lead: '哪些情况应关闭？', text: '使用 **XTLS Vision（flow）、REALITY** 或经常大流量下载/看 4K 视频时，请保持**关闭**，以免引发队头阻塞或协议冲突。' },
         ],
       },

@@ -969,11 +969,11 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
           </template>
 
           <div class="fss-kv-row">
-            <div class="fss-kv-key">Mux 并发 (concurrency)</div>
+            <div class="fss-kv-key">Mux 并发 (maxInnerConns)</div>
             <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.xdrive.muxConcurrency" type="text" class="fss-input fss-mono fss-ctrl-auto" placeholder="8" @input="touch" /></div></div>
           </div>
           <div class="fss-kv-row">
-            <div class="fss-kv-key">XUDP 并发 (xudpConcurrency)</div>
+            <div class="fss-kv-key">XUDP 并发 (xudpMaxInnerConns)</div>
             <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.xdrive.xudpConcurrency" type="text" class="fss-input fss-mono fss-ctrl-auto" placeholder="8" @input="touch" /></div></div>
           </div>
         </template>

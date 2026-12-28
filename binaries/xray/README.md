@@ -38,7 +38,8 @@ fancyss 的主力 Xray 二进制（`make_latest_lite.sh` 产出）并非单纯�
 
 ```text
 binaries/xray/patch/
-└── v26.11.9-676eaf6/
+├── v26.11.9-676eaf6/                         # 旧版补丁集（历史归档）
+└── v26.12.22-cb0b20e/                        # 当前主力补丁集（适配 Go 1.27 / 移除 features/ 重构）
     ├── 01-lite-trim.patch                    # 1. Option B (Lite) 体积裁剪与基础模块保留
     ├── 02-vnode-dualtrack-observatory.patch  # 2. 虚拟节点双轨探活、调度策略、事件日志与 gRPC 扩展
     ├── 03-transparent-freedom-origip.patch   # 3. 透明代理 freedom 直连保留原始目的 IP
@@ -131,14 +132,15 @@ binaries/xray/patch/
 
 ---
 
-## 四、实测体积对比（`v26.11.9-676eaf6`）
+## 四、实测体积对比
 
 构建环境：`go1.27.3`（`CGO_ENABLED=0 -trimpath -ldflags="-s -w -buildid="`）；UPX 策略与 `make_latest.sh` 保持一致（`arm64` / `armv7` 使用 `upx-5.0.2 --lzma --ultra-brute`，`armv5` 使用 `upx-4.2.4 --lzma --ultra-brute`）。
 
 | 版本 / 方案 | `arm64` RAW | `arm64` UPX | 较完整版 | `armv7` UPX | 较完整版 | `armv5` UPX | 较完整版 |
 | :--- | ---: | ---: | :---: | ---: | :---: | ---: | :---: |
 | 完整版 `v26.11.9-676eaf6` | `32,964,732 B` (31.44 MiB) | `8,098,840 B` (7.72 MiB) | 基准 | `8,078,836 B` (7.70 MiB) | 基准 | `8,092,416 B` (7.72 MiB) | 基准 |
-| **Lite `v26.11.9-676eaf6-lite`（方案 B · 含全部 fancyss 定制）** | `26,280,060 B` (25.06 MiB) | **`6,374,460 B` (6.08 MiB)** | **-21.3% (-1.64 MiB)** | **`6,315,384 B` (6.02 MiB)** | **-21.8% (-1.68 MiB)** | **`6,325,472 B` (6.03 MiB)** | **-21.8% (-1.69 MiB)** |
+| Lite `v26.11.9-676eaf6-lite`（方案 B） | `26,280,060 B` (25.06 MiB) | `6,374,460 B` (6.08 MiB) | -21.3% (-1.64 MiB) | `6,315,384 B` (6.02 MiB) | -21.8% (-1.68 MiB) | `6,325,472 B` (6.03 MiB) | -21.8% (-1.69 MiB) |
+| **Lite `v26.12.22-cb0b20e-lite`（当前主力）** | `27,328,636 B` (26.06 MiB) | **`6,587,756 B` (6.28 MiB)** | — | **`6,517,236 B` (6.22 MiB)** | — | **`6,528,988 B` (6.23 MiB)** | — |
 | Minimal `v26.11.9-676eaf6-minimal`（方案 C，仅裁剪基线） | `25,100,412 B` (23.94 MiB) | `6,079,416 B` (5.80 MiB) | -24.9% (-1.93 MiB) | `6,036,592 B` (5.76 MiB) | -25.3% (-1.95 MiB) | `6,045,776 B` (5.77 MiB) | -25.3% (-1.95 MiB) |
 
 > **说明**：`make_latest_lite.sh` 集成了完整的虚拟节点双轨探活/调度/日志与透明代理修复，相较早期纯裁剪 Lite 仅增加约 **49 KB** UPX 体积，仍是 fancyss 唯一完整支持 3.7+ 全部特性的推荐构建方案。

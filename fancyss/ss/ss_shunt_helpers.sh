@@ -17,10 +17,20 @@ h_binary() {
 }
 
 h_exe_match() {
-	local pid="$1" bin="$2" argv0 cwd
+	local pid="$1" bin="$2" argv0 cwd exe_link bin_real
 	if [ -e "/proc/$pid/exe" ]; then
-		[ "/proc/$pid/exe" -ef "$bin" ]
-		return $?
+		[ "/proc/$pid/exe" -ef "$bin" ] && return 0
+		# An atomic binary upgrade replaces the inode on disk while the previous
+		# process is still running; Linux reports the original path with " (deleted)".
+		exe_link=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
+		case "$exe_link" in
+		*" (deleted)")
+			[ "$exe_link" = "$bin (deleted)" ] && return 0
+			bin_real=$(readlink -f "$bin" 2>/dev/null || true)
+			[ -n "$bin_real" ] && [ "$exe_link" = "$bin_real (deleted)" ] && return 0
+			;;
+		esac
+		return 1
 	fi
 	# Linux 2.6.36 (arm): UPX-packed C/Rust binaries unmap the packed file after
 	# in-memory decompression, leaving /proc/$pid/exe as a dangling symlink.
