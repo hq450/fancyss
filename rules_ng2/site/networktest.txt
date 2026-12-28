@@ -1848,6 +1848,7 @@ domain:zistiip.sk
 full:2ip.kamensky-lab.ru
 full:2ip.telecom24.link
 full:am.i.mullvad.net
+full:api.beacondb.net
 full:check.torproject.org
 full:checkip.amazonaws.com
 full:checkip.dns.he.net

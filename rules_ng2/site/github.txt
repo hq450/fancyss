@@ -31,10 +31,8 @@ domain:octocaptcha.com
 domain:opensource.guide
 domain:repo.new
 domain:thegithubshop.com
-full:copilot-proxy.githubusercontent.com
 full:copilot-telemetry-service.githubusercontent.com
 full:copilot-telemetry.githubusercontent.com
-full:copilot-workspace.githubnext.com
 full:copilotprodattachments.blob.core.windows.net
 full:github-api.arkoselabs.com
 full:github-cloud.s3.amazonaws.com

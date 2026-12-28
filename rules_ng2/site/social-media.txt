@@ -621,7 +621,5 @@ full:e122475.dscg.akamaiedge.net
 full:fbcdn-a.akamaihd.net
 full:licdn.cn.cdn20.com
 full:linkedin.sc.omtrdc.net
-full:st-ok-pts.cdn-vk.ru
-full:st-ok.cdn-vk.ru
 full:stats.vk-portal.net
 full:target.vk.com

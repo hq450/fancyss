@@ -1,15 +1,15 @@
 {
   "gfwlist": {
     "name": "gfwlist.conf",
-    "date": "2026-12-14 04:07",
-    "md5": "d07b9b043933cb1e40425b64861f6e5d",
-    "count": "6714"
+    "date": "2026-12-28 04:07",
+    "md5": "b4db823c2a5d6dc777de69d93cfa12d5",
+    "count": "6748"
   },
   "gfwlist_txt": {
     "name": "gfwlist.txt",
-    "date": "2026-12-14 04:07",
-    "md5": "1dd787189df40ec5cff7d8ec3d443231",
-    "count": "6714"
+    "date": "2026-12-28 04:07",
+    "md5": "667d637f80981aabcdcfa0cbab9478ed",
+    "count": "6748"
   },
   "chnroute_maxmind": {
     "name": "chnroute_maxmind.txt",
@@ -40,10 +40,10 @@
   },
   "chnroute_misakaio": {
     "name": "chnroute_misakaio.txt",
-    "date": "2026-12-14 04:07",
-    "md5": "536547ddf9bee3ed3003a70541ca30cd",
-    "count": "3859",
-    "count_ip": "282334976",
+    "date": "2026-12-28 04:07",
+    "md5": "a75bce503a8751f974974a4a609dc861",
+    "count": "3860",
+    "count_ip": "282343168",
     "source": "misakaio",
     "url": "https://github.com/misakaio/chnroutes2/blob/master/chnroutes.txt"
   },
@@ -58,33 +58,33 @@
   },
   "chnroute_apnic": {
     "name": "chnroute_apnic.txt",
-    "date": "2026-12-14 04:07",
-    "md5": "765c74e82466d176b629035d636b816b",
-    "count": "8797",
-    "count_ip": "342940928",
+    "date": "2026-12-28 04:07",
+    "md5": "ed85671e60715661505d4b8b38258e78",
+    "count": "8800",
+    "count_ip": "342940160",
     "source": "apnic",
     "url": "http://ftp.apnic.net/apnic/stats/apnic/delegated-apnic-latest"
   },
   "chnroute": {
     "name": "chnroute.txt",
-    "date": "2026-12-14 04:07",
-    "md5": "415a13d10a6bedbc127fb2af1b719eaa",
-    "count": "6900",
-    "count_ip": "357080504",
+    "date": "2026-12-28 04:07",
+    "md5": "90866fa1837f43e452137b374c61ed59",
+    "count": "6912",
+    "count_ip": "357091512",
     "source": "fancyss",
     "url": "https://github.com/hq450/fancyss/tree/3.0/rules"
   },
   "cdn_china": {
     "name": "cdn.txt",
-    "date": "2026-12-14 04:07",
-    "md5": "7ba04fe434d9f4c00dc34a8dc54ffa80",
-    "count": "108113"
+    "date": "2026-12-28 04:07",
+    "md5": "87186ebe623563e199bb1a9deb8f635d",
+    "count": "107892"
   },
   "chnlist_txt": {
     "name": "chnlist.txt",
-    "date": "2026-12-14 04:07",
-    "md5": "7ba04fe434d9f4c00dc34a8dc54ffa80",
-    "count": "108113",
+    "date": "2026-12-28 04:07",
+    "md5": "87186ebe623563e199bb1a9deb8f635d",
+    "count": "107892",
     "note": "same as cdn.txt with different name"
   },
   "apple_china": {

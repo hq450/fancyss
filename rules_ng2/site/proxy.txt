@@ -1749,6 +1749,7 @@ domain:annamilk.com
 domain:annas-archive.gd
 domain:annas-archive.gl
 domain:annas-archive.pk
+domain:anntw.com
 domain:annualpelvicexam.com
 domain:annualreviews.org
 domain:anobii.com
@@ -2327,6 +2328,7 @@ domain:asianwifeporn.com
 domain:asianxxxvideos.cc
 domain:asiaone.com
 domain:asiasociety.org
+domain:asiatimes.com
 domain:asjmapihost.cc
 domain:ask.com
 domain:askfacebook.net
@@ -3026,7 +3028,9 @@ domain:bdsmtubexxx.com
 domain:bdsmtv.cc
 domain:bearteach.com
 domain:beascoremodel.com
+domain:beastgames.com
 domain:beastiegals.com
+domain:beastphilanthropy.org
 domain:beastysexlinks.com
 domain:beastythumbs.com
 domain:beatbd.com
@@ -3576,6 +3580,7 @@ domain:binance.us
 domain:binance.vision
 domain:binanceapi.com
 domain:binancecnt.com
+domain:binancefuture.com
 domain:binanceru.net
 domain:binancezh.be
 domain:binancezh.biz
@@ -4305,6 +4310,7 @@ domain:bokepvidz.com
 domain:boldgrid.com
 domain:bolehvpn.net
 domain:bollywoodlife.com
+domain:bolt.new
 domain:boltdns.net
 domain:bondagecomixxx.net
 domain:bondagesex-xxx.com
@@ -4602,6 +4608,7 @@ domain:bunka.go.jp
 domain:bunny.net
 domain:bunnycdn.com
 domain:bunnylust.com
+domain:bunshun.jp
 domain:burningcamel.com
 domain:burstly.net
 domain:burstlyrewards.com
@@ -5088,6 +5095,7 @@ domain:cdnmail.ru
 domain:cdnmhws.cc
 domain:cdnmhwscc.vip
 domain:cdnpure.com
+domain:cdns.com.tw
 domain:cdnuc.vip
 domain:cdnvideo.ru
 domain:cdnvideohub.com
@@ -5279,9 +5287,11 @@ domain:cherrysave.com
 domain:chess.com
 domain:chesscomfiles.com
 domain:chhongbi.org
+domain:chiangraitimes.com
 domain:chianxv.buzz
 domain:chibabank.co.jp
 domain:chibakogyo-bank.co.jp
+domain:chibanippo.co.jp
 domain:chicagolandbmw.com
 domain:chicksonblackdicks.com
 domain:chickstagram.com
@@ -5378,6 +5388,7 @@ domain:cht.com.tw
 domain:chtf.org.tw
 domain:chuangb15.xyz
 domain:chubbypornonly.com
+domain:chugoku-np.co.jp
 domain:chugokubank.co.jp
 domain:chuneo.xyz
 domain:chunja19.net
@@ -5639,6 +5650,7 @@ domain:cnet.co.kr
 domain:cnet.com
 domain:cnet.de
 domain:cnetfrance.fr
+domain:cnews.com.tw
 domain:cnivogue.com.au
 domain:cnix-gov-cn.com
 domain:cnn.com
@@ -6467,6 +6479,7 @@ domain:delltechcenter.com
 domain:delltechnologies.com
 domain:delltechnologiescapital.com
 domain:delltechnologiesworld.com
+domain:delta-dubbing.online
 domain:deltacredit.ru
 domain:deluxe.com.hk
 domain:delvenetworks.com
@@ -6599,6 +6612,7 @@ domain:diabrowser.com
 domain:diabrowser.engineering
 domain:dialogflow.com
 domain:diamantewebcam.com
+domain:diamond.jp
 domain:diamondgirls.co.uk
 domain:diamondgirlstudio.com
 domain:dianapost.com
@@ -8559,6 +8573,7 @@ domain:feacbook.com
 domain:feacbooke.com
 domain:feacebook.com
 domain:feanonlinear.com
+domain:feastables.com
 domain:featurecam.com
 domain:fecbbok.com
 domain:fecbooc.com
@@ -9864,6 +9879,7 @@ domain:glitchwave.com
 domain:global-sci.org
 domain:globaledu.org
 domain:globaljihad.net
+domain:globalnewstv.com.tw
 domain:globalrescue.net
 domain:globalriskregulator.com
 domain:globalsecurity.org
@@ -10293,6 +10309,8 @@ domain:gopetition.com
 domain:gopivotal.com
 domain:gopivotal.net
 domain:goporngate.com
+domain:goq.co.jp
+domain:goqsystem.com
 domain:goragay.com
 domain:gordonmoore.com
 domain:goreforum.com
@@ -10453,6 +10471,7 @@ domain:guishan.org
 domain:gumroad.com
 domain:gumtree.sg
 domain:gunmabank.co.jp
+domain:gunosy.com
 domain:gunsamerica.com
 domain:guo.media
 domain:guochantube.com
@@ -11066,6 +11085,7 @@ domain:hochu.tv
 domain:hoes.com
 domain:hoge.7jp.info
 domain:hojemacau.com.mo
+domain:hokkaido-np.co.jp
 domain:hokkoku.co.jp
 domain:hokuetsubank.co.jp
 domain:hokutobank.co.jp
@@ -11587,6 +11607,7 @@ domain:i-book.com
 domain:i-book.net
 domain:i-cable.com
 domain:i-cablecomm.com
+domain:i-meihua.com
 domain:i-o-u.info
 domain:i-scmp.com
 domain:i.111666.best
@@ -12689,6 +12710,7 @@ domain:itmedia.co.jp
 domain:itnel.com
 domain:itools.info
 domain:itripto.com
+domain:itsacg.com
 domain:itsbetterwhenyouwinit.com
 domain:itsfuck.com
 domain:itshidden.com
@@ -12757,6 +12779,7 @@ domain:iyouport.org
 domain:iza.ne.jp
 domain:izbank.ir
 domain:izmirautodeskegitimleri.com
+domain:j-cast.com
 domain:j.mp
 domain:j2objc.org
 domain:jabcomix.com
@@ -12957,6 +12980,7 @@ domain:jayspov.net
 domain:jb.gg
 domain:jb22.lol
 domain:jbe-platform.com
+domain:jbpress.ismedia.jp
 domain:jburl.top
 domain:jc11.tw
 domain:jcpenney.com
@@ -13263,6 +13287,7 @@ domain:kamisama-maeda-lab.com
 domain:kamkombank.ru
 domain:kampalaexclusiveescorts.com
 domain:kanald.com.tr
+domain:kanaloco.jp
 domain:kanav.info
 domain:kannewyork.com
 domain:kanporno.com
@@ -13486,6 +13511,7 @@ domain:kktix.com
 domain:kktv.com.tw
 domain:kktv.me
 domain:klik.me
+domain:kling.ai
 domain:kmdhyy.com
 domain:kmeleonbrowser.org
 domain:kmff17.com
@@ -13496,6 +13522,7 @@ domain:knowyourmeme.com
 domain:knoxemm.com
 domain:koalaporn.com
 domain:kobbeatssbydredk.com
+domain:kobe-np.co.jp
 domain:kobe-pastel.com
 domain:kobo.com
 domain:kobobooks.com
@@ -13583,6 +13610,7 @@ domain:kyodo-d.jp
 domain:kyodoimages.jp
 domain:kyodonews.jp
 domain:kyodonews.net
+domain:kyoto-np.co.jp
 domain:kyotobank.co.jp
 domain:kzaobao.com
 domain:kzeng.info
@@ -13995,6 +14023,9 @@ domain:looti.net
 domain:lostbetsgames.com
 domain:lotcrap.com
 domain:louisvuitton.com
+domain:lovable.app
+domain:lovable.dev
+domain:lovableproject.com
 domain:lovart.ai
 domain:love-sextoys.co.uk
 domain:love4porn.com
@@ -14061,6 +14092,7 @@ domain:luckymobile.ca
 domain:luckysrv.de
 domain:ludepress.com
 domain:lululu.one
+domain:lunchly.com
 domain:lunchwithpype.com
 domain:luoli.info
 domain:luotihg-tv.buzz
@@ -15296,6 +15328,7 @@ domain:mobilepornmovies.com
 domain:mobileview.page
 domain:mobilevrxxx.com
 domain:mobileways.de
+domain:mobilism.org
 domain:mobmyanmar.com
 domain:moby.to
 domain:mochajs.org
@@ -15582,6 +15615,9 @@ domain:mr-tireman.jp
 domain:mradx.net
 domain:mray.club
 domain:mrbdsm.com
+domain:mrbeast.store
+domain:mrbeastburger.com
+domain:mrbeastjobs.com
 domain:mrchewsasianbeaver.com
 domain:mrcong.com
 domain:mrdeepfakes.com
@@ -16156,8 +16192,10 @@ domain:newpipe.net
 domain:newpppp.com
 domain:news.co.uk
 domain:news.com.au
+domain:news.livedoor.com
 domain:news.mt.co.kr
 domain:news.net.au
+domain:news.ntv.co.jp
 domain:news.seehua.com
 domain:news1.kr
 domain:news18.com
@@ -16172,6 +16210,7 @@ domain:newscommercial.co.uk
 domain:newsconcierge.com.au
 domain:newscorp.com
 domain:newscorpaustralia.com
+domain:newsdig.tbs.co.jp
 domain:newsensations.com
 domain:newsextv.com
 domain:newsexwap.com
@@ -16185,6 +16224,7 @@ domain:newsmax.com
 domain:newsmax.in
 domain:newsmaxtv.com
 domain:newsnowfox.com
+domain:newspicks.com
 domain:newsprestigenetwork.com.au
 domain:newsprinters.co.uk
 domain:newssyndication.com
@@ -16299,6 +16339,7 @@ domain:nicomanga.jp
 domain:niconico.com
 domain:nicoseiga.jp
 domain:nicovideo.jp
+domain:nifty.com
 domain:night.livedoor.biz
 domain:nightclub.eu
 domain:nights.fun
@@ -16476,6 +16517,7 @@ domain:niosii.com
 domain:niosii.net
 domain:nipbank.ru
 domain:nirsoft.net
+domain:nishinippon.co.jp
 domain:nishinipponbank.co.jp
 domain:nist.gov
 domain:nitter.cc
@@ -16931,6 +16973,7 @@ domain:okcdn.ru
 domain:okcoin.com
 domain:okex.com
 domain:okinawabank.co.jp
+domain:okinawatimes.co.jp
 domain:okiwine.jp
 domain:okk.tw
 domain:okkisokuho.com
@@ -17091,6 +17134,7 @@ domain:opac-project.eu
 domain:open.firstory.me
 domain:openai.com
 domain:openai.org
+domain:openaifoundation.org
 domain:openaimerge.com
 domain:openamt.com
 domain:openapiplatform.com
@@ -17851,6 +17895,7 @@ domain:pinterest.uk
 domain:pinterest.vn
 domain:pinterestmail.com
 domain:pintool.com
+domain:pinview.com.tw
 domain:piratecams.com
 domain:pirates-forum.org
 domain:pirouvr.com
@@ -18438,6 +18483,7 @@ domain:prepsure.com
 domain:presentation.new
 domain:presentationzen.com
 domain:president.ir
+domain:president.jp
 domain:presidentlee.tw
 domain:press.vin
 domain:pressria.ru
@@ -19041,6 +19087,7 @@ domain:redditmedia.com
 domain:redditspace.com
 domain:redditstatic.com
 domain:redditstatus.com
+domain:reddituploads.com
 domain:redfaptube.com
 domain:redgifs.com
 domain:redhat.com
@@ -19980,6 +20027,7 @@ domain:sgspt.buzz
 domain:sh-xuxingda.com
 domain:sh83.xyz
 domain:shadbase.com
+domain:shadcn.com
 domain:shadeyouvpn.com
 domain:shadowlaunch.com
 domain:shadowslaves.com
@@ -20339,6 +20387,7 @@ domain:sling.com
 domain:slinginternational.com
 domain:slobodnaevropa.mk
 domain:slotbitches.com
+domain:slownews.com
 domain:slutload.com
 domain:slutmoonbeam.com
 domain:sluts.xyz
@@ -20362,6 +20411,7 @@ domain:smartexpos.com
 domain:smartfea.com
 domain:smartline.com.au
 domain:smartnastran.com
+domain:smartnews.com
 domain:smartone.com
 domain:smartoneholdings.com
 domain:smartonerobotics.com
@@ -21238,6 +21288,7 @@ domain:t2.ru
 domain:t66y.com
 domain:taa-usa.org
 domain:taaze.tw
+domain:tabbit.ai
 domain:taboola.com
 domain:tabooporn.tv
 domain:tabooporns.com
@@ -21268,6 +21319,7 @@ domain:taiwanjustice.net
 domain:taiwanncf.org.tw
 domain:taiwannews.com.tw
 domain:taiwansex.tw
+domain:taiwantimes.com.tw
 domain:taiwantoday.tw
 domain:taiwantt.org.tw
 domain:tajimabank.co.jp
@@ -21312,6 +21364,7 @@ domain:tardigrade.io
 domain:target
 domain:target.com
 domain:targetimg1.com
+domain:taronews.tw
 domain:tarr.uspto.gov
 domain:tasexy.com
 domain:tasexy.top
@@ -21506,8 +21559,11 @@ domain:thai-xxx.com
 domain:thai69.com
 domain:thaichix.com
 domain:thaicuties.com
+domain:thaiexaminer.com
 domain:thaigirls.net
 domain:thaigirls100.net
+domain:thaipbsworld.com
+domain:thaipublica.org
 domain:thanksloyalty.com
 domain:thawte.com
 domain:thawte.de
@@ -21605,6 +21661,7 @@ domain:themeforest.net
 domain:themercury.com.au
 domain:themessengeradelaide.com.au
 domain:themilfmovies.com
+domain:themostdangerousgames.com
 domain:themoviedb.org
 domain:thenationalpulse.com
 domain:thenewgirlspooping.com
@@ -21921,6 +21978,7 @@ domain:token.im
 domain:tokenlon.im
 domain:tokenplus.app
 domain:tokyo-hot.com
+domain:tokyo-np.co.jp
 domain:tokyo-porn-tube.com
 domain:tokyo-sports.co.jp
 domain:tokyo-tosho.net
@@ -22265,6 +22323,7 @@ domain:turbobit.net
 domain:turbogvideos.com
 domain:turbohide.com
 domain:turbopages.org
+domain:turborepo.dev
 domain:turborepo.org
 domain:turbotax.com
 domain:turkeyblocks.org
@@ -22409,6 +22468,7 @@ domain:twttr.net
 domain:twvid.com
 domain:tx.me
 domain:tx5254.com
+domain:txbiz.tv-tokyo.co.jp
 domain:txcloud.net
 domain:txdirectv.com
 domain:txqzz34r.com
@@ -22713,6 +22773,9 @@ domain:v-av.com
 domain:v.gd
 domain:v.ps
 domain:v.recipes
+domain:v0.app
+domain:v0.com
+domain:v0.dev
 domain:v2.help
 domain:v2.hysteria.network
 domain:v2ex.co
@@ -22883,13 +22946,17 @@ domain:ventureswell.com
 domain:veporn.com
 domain:vepornhd.club
 domain:veporno.net
+domain:vercel-analytics.com
 domain:vercel-dns.com
+domain:vercel-insights.com
 domain:vercel-status.com
+domain:vercel-storage.com
 domain:vercel.app
 domain:vercel.blog
 domain:vercel.com
 domain:vercel.dev
 domain:vercel.events
+domain:vercel.link
 domain:vercel.live
 domain:vercel.pub
 domain:vercel.sh
@@ -23413,6 +23480,7 @@ domain:vodafoneziggo.nl
 domain:voicettank.org
 domain:vokevr.com
 domain:vol.moe
+domain:volna.top
 domain:volvo
 domain:volvo-truck.nl
 domain:volvo.ca
@@ -23910,6 +23978,7 @@ domain:welcomix.com
 domain:weldberies.ru
 domain:weldberres.ru
 domain:weldberric.ru
+domain:welib.gl
 domain:wellberes.ru
 domain:wellberies.ru
 domain:wellfuckedwife.com

@@ -92,6 +92,10 @@ full:bttracker.debian.org
 full:chihaya.toss.li
 full:data-bg.net
 full:dht.bt251.com
+full:dht.ftorrent.com
+full:dht.libtorrent.org
+full:dht.transmissionbt.com
+full:dht.wifi.pps.univ-paris-diderot.fr
 full:evan.im
 full:exodus.desync.com
 full:glotorrents.pw
@@ -130,6 +134,9 @@ full:retracker.spark-rostov.ru
 full:retracker.telecom.by
 full:retracker.x2k.ru
 full:retracker01-msk-virt.corbina.net
+full:router.bittorrent.com
+full:router.bt.ouinet.work
+full:router.utorrent.com
 full:seedpeer.net
 full:share.hkg-fansub.info
 full:su-data.com

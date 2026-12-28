@@ -164,6 +164,7 @@ domain:daznfeeds.com
 domain:daznplayer.com
 domain:daznservices.com
 domain:deezer.com
+domain:delta-dubbing.online
 domain:denfaminicogamer.jp
 domain:dengekionline.com
 domain:detpress.com
@@ -873,6 +874,7 @@ domain:viu.com
 domain:viu.tv
 domain:vod360.net
 domain:vol.moe
+domain:volna.top
 domain:vrv.co
 domain:wallhaven.cc
 domain:waltdisneystudios.com
@@ -1089,6 +1091,7 @@ full:abematv.akamaized.net
 full:agb9r0ad.qllfkl.com
 full:amp-api-edge-lb-cn.itunes-apple.com.akadns.net
 full:amp-api-edge-lb.itunes-apple.com.akadns.net
+full:amp-api-edge.media.apple.com
 full:amp-api-edge.music.apple.com
 full:amp-api.music.apple.com
 full:amp-api.podcasts.apple.com
@@ -1241,6 +1244,7 @@ full:roovza-launches.appsflyersdk.com
 full:roovza.inapps.appsflyersdk.com
 full:roovza.launches.appsflyersdk.com
 full:roovza.skadsdk.appsflyersdk.com
+full:sandbox.itunes.apple.com
 full:scc-hamivideo.cdn.hinet.net
 full:scc.ott.hinet.net
 full:se-edge.itunes.apple.com

@@ -327,6 +327,7 @@ annas-archive.gd
 annas-archive.gl
 annas-archive.li
 annas-archive.pk
+anntw.com
 anobii.com
 anonfiles.com
 anontext.com
@@ -423,6 +424,7 @@ areca-backup.org
 arena.ai
 arena.taipei
 arethusa.su
+arhivach.ng
 arlingtoncemetery.mil
 army.mil
 art4tibet1998.org
@@ -895,11 +897,13 @@ bullog.org
 bullogger.com
 bumingbai.net
 bunbunhk.com
+bunshun.jp
 busayari.com
 business-humanrights.org
 business.page
 business.site
 businessinsider.com
+businessinsider.jp
 businessmessages.google
 businesstimes.com.sg
 businesstoday.com.tw
@@ -1086,6 +1090,8 @@ chenpokongvip.com
 chenshan20042005.wordpress.com
 cherrysave.com
 chhongbi.org
+chiangraitimes.com
+chibanippo.co.jp
 chii.in
 china-mmm.net
 china-review.com.ua
@@ -1179,6 +1185,7 @@ chromium.org
 cht.com.tw
 chubold.com
 chubun.com
+chugoku-np.co.jp
 chuizi.net
 churchinhongkong.org
 chushigangdrug.ch
@@ -1264,8 +1271,8 @@ cnbbnews.wordpress.com
 cnbc.com
 cnbeta.com.tw
 cnd.org
+cnews.com.tw
 cnex.org.cn
-cnineu.com
 cnnews.chosun.com
 cnpolitics.org
 cnproxy.com
@@ -1509,6 +1516,7 @@ dh.net
 dharamsalanet.com
 dharmakara.net
 dhcp.biz
+diamond.jp
 diaoyuislands.org
 difangwenge.org
 digg.com
@@ -1722,6 +1730,7 @@ effers.com
 efksoft.com
 efreenews.com
 efukt.com
+ehgt.org
 eic-av.com
 eireinikotaerukai.com
 eksisozluk.com
@@ -2031,7 +2040,6 @@ forum.cyberctm.com
 forum.slime.com.tw
 forum.tvb.com
 forum4hk.com
-fotile.me
 fountmedia.io
 fourface.nodesnoop.com
 fourthinternational.org
@@ -2134,7 +2142,6 @@ fucd.com
 fuchsia.dev
 fuckccp.com
 fuckccp.xyz
-fuckgfw.org
 fulione.com
 fullerconsideration.com
 fullservicegame.com
@@ -2697,6 +2704,7 @@ guangming.com.my
 guardster.com
 guishan.org
 gumroad.com
+gunosy.com
 gunsamerica.com
 guruonline.hk
 gutteruncensored.com
@@ -2885,6 +2893,7 @@ hnjhj.com
 hnntube.com
 ho5ho.com
 hojemacau.com.mo
+hokkaido-np.co.jp
 hola.com
 hola.org
 hole.thu.monster
@@ -2997,6 +3006,7 @@ hyperrate.com
 hypothes.is
 hysteria.network
 i-cable.com
+i-meihua.com
 i-part.com.tw
 i-scmp.com
 i.111666.best
@@ -3191,6 +3201,7 @@ itemdb.com
 itemfix.com
 itiger.com
 itigerup.com
+itsacg.com
 itsaol.com
 itshidden.com
 itweet.net
@@ -3206,6 +3217,7 @@ iyouport.com
 iyouport.org
 izaobao.us
 izlesem.org
+j-cast.com
 j.mp
 jable.tv
 jackjia.com
@@ -3238,6 +3250,7 @@ javmoo.com
 javseen.com
 javtiful.com
 javtrailers.com
+jbpress.ismedia.jp
 jbtalks.cc
 jcpenney.com
 jdwsy.com
@@ -3318,10 +3331,12 @@ kagyumonlam.org
 kagyunews.com.hk
 kagyuoffice.org
 kagyuoffice.org.tw
+kaigpt.ai
 kakao.com
 kakaocdn.net
 kakaocorp.com
 kanald.com.tr
+kanaloco.jp
 kannewyork.com
 kanshifang.com
 kantie.org
@@ -3413,6 +3428,7 @@ kx139.com
 kxsw.life
 kyofun.com
 kyohk.net
+kyoto-np.co.jp
 kzaobao.com
 kzeng.info
 lab.skk.moe
@@ -3750,7 +3766,6 @@ miami-airport.com
 microvpn.com
 middle-way.net
 midphoto.com
-mihk.hk
 mihr.com
 mihua.org
 mij.rip
@@ -3826,6 +3841,7 @@ mo.nightlife141.com
 mobatek.net
 mobile01.com
 mobileways.de
+mobilism.org
 moby.to
 mobypicture.com
 mod.io
@@ -4028,7 +4044,9 @@ newlandmagazine.com.au
 newmitbbs.com
 news.com.au
 news.ebc.net.tw
+news.livedoor.com
 news.mt.co.kr
+news.ntv.co.jp
 news.seehua.com
 news.tvbs.com.tw
 news.ycombinator.com
@@ -4039,8 +4057,10 @@ newsancai.com
 newsblur.com
 newsdetox.ca
 newsdh.com
+newsdig.tbs.co.jp
 newshub.co.nz
 newsmax.com
+newspicks.com
 newstamago.com
 newstapa.org
 newstarnet.com
@@ -4074,6 +4094,7 @@ nfscofficial.com
 nftstorage.link
 nga.mil
 ngensis.com
+nhentai.com
 nhentai.net
 nhk-ondemand.jp
 nic.cz.cc
@@ -4081,6 +4102,7 @@ nic.gov
 nic.youtube
 nicoseiga.jp
 nicovideo.jp
+nifty.com
 nightswatch.top
 nikke-en.com
 nikke-jp.com
@@ -4091,6 +4113,7 @@ ninecommentaries.com
 ninjacloak.com
 ninjaproxy.ninja
 nirsoft.net
+nishinippon.co.jp
 nitter.cc
 nitter.net
 niu.moe
@@ -4475,6 +4498,7 @@ pinterest.nz
 pinterest.ph
 pinterest.pt
 pinterest.se
+pinview.com.tw
 pionex.com
 pipii.tv
 piring.com
@@ -4580,6 +4604,7 @@ presentation.new
 presentationzen.com
 presentdangerchina.org
 president.ir
+president.jp
 presidentlee.tw
 pressreader.com
 prestige-av.com
@@ -5093,12 +5118,14 @@ slickvpn.com
 slides.com
 slides.new
 slideshare.net
+slownews.com
 slutload.com
 slutmoonbeam.com
 slyip.com
 slyip.net
 sm-miracle.com
 smartdnsproxy.com
+smartnews.com
 smashwords.com
 smchbooks.com
 smh.com.au
@@ -5377,6 +5404,7 @@ taiwanncf.org.tw
 taiwannews.com.tw
 taiwanplus.com
 taiwanstay.net.tw
+taiwantimes.com.tw
 taiwantoday.tw
 taiwantp.net
 taiwantt.org.tw
@@ -5398,6 +5426,7 @@ tapanwap.com
 tapatalk.com
 taptap.io
 tardigrade.io
+taronews.tw
 tarr.uspto.gov
 taup.net
 taweet.com
@@ -5415,7 +5444,6 @@ tbswd.org
 tbtemple.org.uk
 tbthouston.org
 tccwonline.org
-tcewf.org
 tchrd.org
 tcmb.culture.tw
 tcmbdata.culture.tw
@@ -5471,6 +5499,9 @@ tfiflve.com
 tg-me.com
 tg.dev
 tgstat.com
+thaiexaminer.com
+thaipbsworld.com
+thaipublica.org
 the-sun.com
 theage.com.au
 theatlantic.com
@@ -5505,6 +5536,7 @@ thehun.net
 theinitium.com
 theintercept.com
 thelallantop.com
+themoviedb.org
 thenewslens.com
 theonlinecitizen.com
 thepiratebay.ee
@@ -5685,6 +5717,7 @@ tokenlon.im
 tokenplus.app
 tokyo-247.com
 tokyo-hot.com
+tokyo-np.co.jp
 tokyo-porn-tube.com
 tokyocn.com
 tomp3.cc
@@ -5873,7 +5906,6 @@ twittertim.es
 twitturk.com
 twitturly.com
 twitvid.com
-twiyia.com
 twkan.com
 twnorth.org.tw
 twreporter.org
@@ -5884,12 +5916,14 @@ twtkr.com
 twtrland.com
 twttr.com
 tx.me
+txbiz.tv-tokyo.co.jp
 txxx.com
 tybio.com.tw
 tyc.edu.tw
 tycool.com
 typekit.net
 typepad.com
+typesafe.ai
 typeset.io
 typora.io
 u15.info
@@ -5992,7 +6026,6 @@ uvwxyz.xyz
 uwants.com
 uyghur-archive.com
 uyghur-j.org
-uyghur.co.uk
 uyghuraa.org
 uyghuramerican.org
 uyghurbiz.org
@@ -6080,6 +6113,7 @@ vllcs.org
 vmixcore.com
 vmpsoft.com
 vnet.link
+vo.live
 voa-11.akacast.akamaistream.net
 voa.mobi
 voacambodia.com
@@ -6236,6 +6270,7 @@ weiming.info
 weiquanwang.org
 weisuo.ws
 weitt.us
+welib.gl
 welovecock.com
 welt.de
 wemigrate.org
@@ -6453,7 +6488,6 @@ xiaohu8.com
 xiaolan.me
 xiaoma.org
 xiaomi.eu
-xiaoxue.iis.sinica.edu.tw
 xiaxiaoqiang.net
 xicons.org
 xiezhua.com

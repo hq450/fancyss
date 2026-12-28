@@ -462,5 +462,4 @@ full:scholar.googleusercontent.com
 full:scholar.l.google.com
 full:t21.nikkei.co.jp
 full:t21ipau.nikkei.co.jp
-full:ulrichsweb.serialssolutions.com
 full:wrds-www.wharton.upenn.edu

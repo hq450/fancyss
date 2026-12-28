@@ -10,6 +10,7 @@ domain:oaiusercontent.com
 domain:openai.com
 domain:openai.com.cdn.cloudflare.net
 domain:openai.org
+domain:openaifoundation.org
 domain:openaimerge.com
 domain:searchgpt.com
 domain:sora.com
