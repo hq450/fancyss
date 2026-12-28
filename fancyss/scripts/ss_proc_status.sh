@@ -134,6 +134,26 @@ _collect_ipsets_json() {
 	' 2>/dev/null || printf '[]'
 }
 
+_check_tproxy_policy_route() {
+	local fam="$1" rules="" tbl="" t=""
+	rules="$(ip "-$fam" rule show 2>/dev/null || true)"
+	tbl="$(printf '%s\n' "$rules" | awk '
+		/from all fwmark 0x0*7([[:space:]]|\/)/ {
+			for (i=1; i<=NF; i++) {
+				if (($i == "lookup" || $i == "table") && (i+1) <= NF && $(i+1) ~ /^[0-9]+$/) {
+					print $(i+1)
+				}
+			}
+		}
+	')"
+	for t in $tbl; do
+		if ip "-$fam" route show table "$t" 2>/dev/null | grep -q 'local .*dev lo'; then
+			return 0
+		fi
+	done
+	return 1
+}
+
 _collect_policy_routes_json() {
 	local v4_rules="" v6_rules=""
 	local t="" rt="" tables_seen="" tables_json="[]"
@@ -1053,7 +1073,6 @@ cmd_json_lite() {
 	local v6_en="false" v6_def="false" udp_en="false" dns_hijack="true"
 	[ "${ss_basic_proxy_ipv6}" = "1" ] && v6_en="true"
 	[ -f /tmp/.fss_ipv6_proxy_deferred ] && v6_def="true"
-	[ "${mangle}" = "1" ] && udp_en="true"
 	[ "${ss_basic_dns_hijack:-1}" = "0" ] && dns_hijack="false"
 	local bridge="br0"
 	[ -r /koolshare/configs/fancyss/shunt-ledger/ingress ] && read -r bridge _ </koolshare/configs/fancyss/shunt-ledger/ingress 2>/dev/null || :
@@ -1071,6 +1090,8 @@ cmd_json_lite() {
 
 	# 6. Lightweight firewall entry summary
 	local nat_ready="false" mangle_ready="false" pol_v4="false" pol_v6="false"
+	local tproxy_v4_active="false" tproxy_v6_active="false"
+	local dual_udp_v4="false" dual_udp_v6="false"
 	local dns_pkts="0" tcp_pkts="0" udp_pkts="0" ipset_cnt=0
 	local nat_pre="" mangle_pre=""
 	nat_pre="$(iptables -nvL PREROUTING -t nat 2>/dev/null || true)"
@@ -1084,12 +1105,31 @@ cmd_json_lite() {
 	mangle_pre="$(iptables -nvL PREROUTING -t mangle 2>/dev/null || true)"
 	if printf '%s\n' "$mangle_pre" | grep -q 'SHADOWSOCKS'; then
 		mangle_ready="true"
-		udp_en="true"
 		udp_pkts="$(printf '%s\n' "$mangle_pre" | awk '$3=="SHADOWSOCKS" {print $1; exit}')"
 		[ -n "$udp_pkts" ] || udp_pkts="0"
+		if iptables -t mangle -S 2>/dev/null | grep -q ' -j TPROXY '; then
+			tproxy_v4_active="true"
+		fi
 	fi
-	ip -4 rule show 2>/dev/null | grep -qE 'from all fwmark 0x0*7[[:space:]].*(lookup|table)[[:space:]]+(346|310|[1-9][0-9]{2})([[:space:]]|$)' && pol_v4="true"
-	ip -6 rule show 2>/dev/null | grep -qE 'from all fwmark 0x0*7[[:space:]].*(lookup|table)[[:space:]]+(346|310|[1-9][0-9]{2})([[:space:]]|$)' && pol_v6="true"
+	if [ "$v6_en" = "true" ] || [ -r /proc/net/ip6_tables_names ]; then
+		if type ip6tables >/dev/null 2>&1 && ip6tables -t mangle -S 2>/dev/null | grep -q ' -j TPROXY '; then
+			tproxy_v6_active="true"
+		fi
+	fi
+	if [ "$enabled_num" = "1" ] && [ -n "$slot_dir" ] && [ -r "$slot_dir/dual/dual.json" ]; then
+		IFS='|' read -r dual_udp_v4 dual_udp_v6 <<-EOF
+		$(jq -r '[(.v4.udpRoute == true), (.v6.udpRoute == true)] | map(tostring) | join("|")' "$slot_dir/dual/dual.json" 2>/dev/null || echo 'false|false')
+		EOF
+		[ "$dual_udp_v4" = "true" ] && tproxy_v4_active="true"
+		[ "$dual_udp_v6" = "true" ] && tproxy_v6_active="true"
+	fi
+	if [ "$tproxy_v4_active" = "true" ] || [ "$tproxy_v6_active" = "true" ]; then
+		udp_en="true"
+	fi
+	_check_tproxy_policy_route 4 && pol_v4="true"
+	if [ "$tproxy_v6_active" = "true" ] || [ "$v6_en" = "true" ]; then
+		_check_tproxy_policy_route 6 && pol_v6="true"
+	fi
 	if type ipset >/dev/null 2>&1; then
 		ipset_cnt="$(_safe_uint "$(ipset list -n 2>/dev/null | grep -Ec '^fss_|^shunt_od_|^white_list|^black_list|^chnroute|^gfwlist' || echo 0)" 0)"
 	fi
@@ -1147,12 +1187,16 @@ cmd_json_lite() {
 		fi
 
 		if [ "$nat_ready" = "true" ] || [ "$mangle_ready" = "true" ]; then
-			if [ "$mangle_ready" = "true" ] && [ "$pol_v4" != "true" ]; then
-				_add_chk "fw" "err" "TPROXY 策略路由缺失" "mangle 链已生效，但未检测到 fwmark 0x7 策略路由表 (table 346/310)，UDP 透明代理会失效" "network"
+			if [ "$tproxy_v4_active" = "true" ] && [ "$pol_v4" != "true" ]; then
+				_add_chk "fw" "err" "IPv4 TPROXY 策略路由缺失" "mangle 表已启用 IPv4 TPROXY 转发，但未检测到 fwmark 0x7 → local lo 策略路由 (table 346)，UDP 透明代理会失效" "network"
+			elif [ "$tproxy_v6_active" = "true" ] && [ "$pol_v6" != "true" ]; then
+				_add_chk "fw" "err" "IPv6 TPROXY 策略路由缺失" "ip6tables mangle 表已启用 IPv6 TPROXY 转发，但未检测到 IPv6 fwmark 0x7 → local lo 策略路由 (table 346)，IPv6 UDP 透明代理会失效" "network"
 			elif [ "$ipset_cnt" -eq 0 ]; then
 				_add_chk "fw" "warn" "未检测到 fancyss ipset 集合" "防火墙链已挂入，但 ipset 集合数为 0，请核查规则加载" "network"
+			elif [ "$tproxy_v4_active" = "true" ] || [ "$tproxy_v6_active" = "true" ]; then
+				_add_chk "fw" "ok" "防火墙、ipset 与 TPROXY 策略路由就绪" "TCP 入口 ${tcp_pkts} 包 / UDP 入口 ${udp_pkts} 包 / ipset ${ipset_cnt} 个" "network"
 			else
-				_add_chk "fw" "ok" "防火墙、ipset 与策略路由就绪" "TCP 入口 ${tcp_pkts} 包 / UDP 入口 ${udp_pkts} 包 / ipset ${ipset_cnt} 个" "network"
+				_add_chk "fw" "ok" "防火墙与 ipset 规则就绪" "TCP 入口 ${tcp_pkts} 包 / ipset ${ipset_cnt} 个（UDP 透明代理未开启）" "network"
 			fi
 		else
 			_add_chk "fw" "err" "未检测到 SHADOWSOCKS 防火墙规则" "nat/mangle PREROUTING 均未挂入代理链，透明代理未接管流量" "network"
@@ -1226,7 +1270,7 @@ cmd_json_lite() {
 		--arg ruleUpd "$(GET_RULE_UPDATE)" --arg subsUpd "$(GET_SUBS_UPDATE)" \
 		--arg subsSum "$subs_sum" --argjson nodeCnt "$node_cnt" --arg nodeDist "$node_dist" \
 		--argjson blkD "$blk_d" --argjson blkI "$blk_i" --argjson whtD "$wht_d" --argjson whtI "$wht_i" \
-		--argjson natR "$nat_ready" --argjson manR "$mangle_ready" --argjson pol4 "$pol_v4" --argjson pol6 "$pol_v6" \
+		--argjson natR "$nat_ready" --argjson manR "$mangle_ready" --argjson tp4 "$tproxy_v4_active" --argjson tp6 "$tproxy_v6_active" --argjson pol4 "$pol_v4" --argjson pol6 "$pol_v6" \
 		--arg dnsP "$dns_pkts" --arg tcpP "$tcp_pkts" --arg udpP "$udp_pkts" --argjson ipsetC "$ipset_cnt" \
 		--arg procRows "$proc_rows" --argjson totalRssKb "$total_rss_kb" \
 		--argjson bins "$bins_obj" --arg chkRows "$chk_rows" '
@@ -1302,6 +1346,8 @@ cmd_json_lite() {
 			firewallSummary: {
 				natReady: $natR,
 				mangleReady: $manR,
+				tproxyV4Active: $tp4,
+				tproxyV6Active: $tp6,
 				dnsHijackPkts: $dnsP,
 				tcpProxyPkts: $tcpP,
 				udpProxyPkts: $udpP,

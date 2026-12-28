@@ -107,6 +107,33 @@ const transportLabel = computed(() => {
   return '';
 });
 
+const tproxyDiag = computed(() => {
+  const v4Active = fw.value.tproxyV4Active !== undefined
+    ? Boolean(fw.value.tproxyV4Active)
+    : Boolean(fw.value.mangleReady && nw.value.udpTproxy);
+  const v6Active = Boolean(fw.value.tproxyV6Active);
+  if (!v4Active && !v6Active) {
+    return { active: false, v4Active: false, v6Active: false, missing: false, text: '关闭' };
+  }
+  const parts = [];
+  let missing = false;
+  if (v4Active) {
+    if (fw.value.policyRuleV4Ready) parts.push('v4 ✓');
+    else { parts.push('v4 缺失'); missing = true; }
+  }
+  if (v6Active) {
+    if (fw.value.policyRuleV6Ready) parts.push('v6 ✓');
+    else { parts.push('v6 缺失'); missing = true; }
+  }
+  return {
+    active: true,
+    v4Active,
+    v6Active,
+    missing,
+    text: `开启 · 策略路由 ${parts.join(' / ')}`,
+  };
+});
+
 // Compact 4-stage pipeline nodes for overview strip
 const pipelineNodes = computed(() => {
   const l = lite.value;
@@ -116,10 +143,11 @@ const pipelineNodes = computed(() => {
   const corePorts = coreProcs.flatMap((p) => p.ports || []);
   const dnsProc = procItems.value.find((p) => p.group === 'dns');
 
+  const tp = tproxyDiag.value;
   const fwTone = !enabled
     ? (fw.value.natReady || fw.value.mangleReady ? 'warn' : 'off')
     : (!fw.value.natReady && !fw.value.mangleReady) ? 'err'
-    : (fw.value.mangleReady && !fw.value.policyRuleV4Ready) ? 'err'
+    : tp.missing ? 'err'
     : 'ok';
 
   const coreTone = !enabled
@@ -146,8 +174,16 @@ const pipelineNodes = computed(() => {
       title: '防火墙 / 规则',
       icon: 'shield',
       tone: fwTone,
-      main: enabled ? `TCP ${fw.value.tcpProxyPkts || '0'} · UDP ${fw.value.udpProxyPkts || '0'}` : (fwTone === 'warn' ? '存在残留规则' : '已卸载'),
-      sub: `ipset ${fw.value.ipsetCount ?? 0} 个 · TPROXY ${fw.value.policyRuleV4Ready ? '就绪' : '未启用'}`,
+      main: enabled
+        ? (tp.active
+          ? `TCP ${fw.value.tcpProxyPkts || '0'} · UDP ${fw.value.udpProxyPkts || '0'}`
+          : `TCP ${fw.value.tcpProxyPkts || '0'} · UDP 关`)
+        : (fwTone === 'warn' ? '存在残留规则' : '已卸载'),
+      sub: `ipset ${fw.value.ipsetCount ?? 0} 个 · ${
+        tp.active
+          ? (tp.missing ? 'TPROXY 路由缺失' : 'TPROXY 就绪')
+          : 'TPROXY 未启用'
+      }`,
       tab: 'network',
     },
     {
@@ -700,7 +736,7 @@ function meterTone(pct) {
                     <div class="fss-diag-kv"><span>DNS 引擎</span><strong>{{ dns.planName || '-' }} · {{ dns.modeName || '-' }} (:{{ dns.listenPort || 1053 }})</strong></div>
                     <div class="fss-diag-kv"><span>DNS 劫持</span><strong>{{ dns.hijack ? '开启' : '关闭' }}（命中 {{ fw.dnsHijackPkts || '0' }} 包）</strong></div>
                     <div class="fss-diag-kv"><span>WAN DNS</span><strong class="is-mono">{{ (dns.wanDns || []).join(', ') || '-' }}</strong></div>
-                    <div class="fss-diag-kv"><span>UDP TPROXY</span><strong>{{ nw.udpTproxy ? '开启' : '关闭' }} · 策略路由 v4 {{ fw.policyRuleV4Ready ? '✓' : '—' }}</strong></div>
+                    <div class="fss-diag-kv"><span>UDP TPROXY</span><strong :class="tproxyDiag.missing ? 'is-err' : ''">{{ tproxyDiag.text }}</strong></div>
                     <div class="fss-diag-kv">
                       <span>IPv6 代理</span>
                       <strong>{{ nw.ipv6Enabled ? (nw.ipv6Deferred ? '开启（等待 IPv6 就绪）' : '开启') : '关闭' }}</strong>
@@ -1578,6 +1614,7 @@ function meterTone(pct) {
 }
 
 .fss-diag-kv > strong.is-ok { color: var(--fss-direct-text); }
+.fss-diag-kv > strong.is-err { color: var(--fss-block-text); }
 .fss-diag-ms {
   font-style: normal;
   font-family: var(--fss-mono);

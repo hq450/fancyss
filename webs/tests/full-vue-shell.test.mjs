@@ -244,6 +244,7 @@ test('Proc status diagnostic parser, sharing sanitizer and static HTML board exp
       network: { udpTproxy: true, ipv6Enabled: false },
     },
     processes: { totalRssKb: 38000, items: [{ name: 'Xray', running: true, role: '透明代理', pids: [12345], ports: [3333, 23456], rssKb: 33000, uptimeSec: 720 }] },
+    firewallSummary: { natReady: true, mangleReady: true, tproxyV4Active: true, tproxyV6Active: false, policyRuleV4Ready: true, policyRuleV6Ready: false, ipsetCount: 5 },
     binaries: { items: [{ name: 'xray', version: '26.11.9', extra: '676eaf6', caps: 'fancyss-vnode:v2', note: 'Xray', url: 'https://github.com/hq450/fancyss/tree/3.0/binaries/xray' }] },
     checks: [{ id: 'procs', level: 'ok', title: '代理进程正常', detail: 'OK' }],
   };
@@ -264,7 +265,16 @@ test('Proc status diagnostic parser, sharing sanitizer and static HTML board exp
 
   const md = buildProcStatusMarkdownReport(v2Lite, v2Net, null, { sanitized: true, transport: 'WS :803' });
   assert(md.includes('GS7') && md.includes('fss_chnroute_a') && md.includes('lookup 346'));
+  assert(md.includes('v4=OK v6=OFF'), 'Active IPv4 TPROXY with route ready should render v4=OK v6=OFF');
   assert(!md.includes('Private-Airport-Node-01') && !md.includes('203.0.113.45'));
+
+  const v2LiteTcpOnly = {
+    ...v2Lite,
+    runtime: { ...v2Lite.runtime, network: { udpTproxy: false, ipv6Enabled: false } },
+    firewallSummary: { natReady: true, mangleReady: true, tproxyV4Active: false, tproxyV6Active: false, policyRuleV4Ready: false, policyRuleV6Ready: false, ipsetCount: 5 },
+  };
+  const mdTcpOnly = buildProcStatusMarkdownReport(v2LiteTcpOnly, null, null, { sanitized: true });
+  assert(mdTcpOnly.includes('v4=OFF v6=OFF'), 'TCP-only mode without TPROXY rules should render v4=OFF v6=OFF');
 });
 
 // 5. Headless FssUi state machine

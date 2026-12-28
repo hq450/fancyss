@@ -721,7 +721,7 @@ export function buildProcStatusMarkdownReport(liteIn, netIn, probeIn, opts = {})
     `- **代理与分流**：${rt.modeName || '-'} | 核心 \`${rt.proxyCore || '-'}\` | 主出口：${rt.nodeName || '-'}（${rt.nodeType || '-'}）${rt.vnode ? ` | 健康成员 ${rt.vnode.healthyCount}/${rt.vnode.memberCount}` : ''}`,
     `- **Xray 与高级分流**：Xray \`${sh.xrayVersion || '-'}\` (\`${sh.xrayBuild || '-'}\`, \`${sh.xrayCaps || '-'}\`) | API ${sh.xrayApiReady ? '就绪' : '未就绪'} | 设备策略 ${sh.deviceGroupCount ?? 0} 组 / 分流规则 ${sh.ruleGroupCount ?? 0} 条 | \`routeOnly=${sh.routeOnly || '-'}\``,
     `- **DNS 与网络**：${dns.planName || '-'}（${dns.modeName || '-'}）| 劫持 ${dns.hijack ? '开' : '关'} | UDP TPROXY ${nw.udpTproxy ? '开' : '关'} | IPv6 ${nw.ipv6Enabled ? (nw.ipv6Deferred ? '待就绪' : '开') : '关'} | 规则日期 \`${nw.ruleDate || '-'}\` | 节点 ${nw.nodeCount ?? 0} 个`,
-    `- **入口包计数**：DNS 劫持 \`${fw.dnsHijackPkts || '0'}\` | TCP \`${fw.tcpProxyPkts || '0'}\` | UDP \`${fw.udpProxyPkts || '0'}\` | ipset \`${fw.ipsetCount ?? 0}\` | TPROXY 策略路由 v4=${fw.policyRuleV4Ready ? 'OK' : 'NO'} v6=${fw.policyRuleV6Ready ? 'OK' : 'NO'}`,
+    `- **入口包计数**：DNS 劫持 \`${fw.dnsHijackPkts || '0'}\` | TCP \`${fw.tcpProxyPkts || '0'}\` | UDP \`${fw.udpProxyPkts || '0'}\` | ipset \`${fw.ipsetCount ?? 0}\` | TPROXY 策略路由 v4=${(fw.tproxyV4Active !== undefined ? fw.tproxyV4Active : Boolean(nw.udpTproxy)) ? (fw.policyRuleV4Ready ? 'OK' : 'MISSING') : 'OFF'} v6=${fw.tproxyV6Active ? (fw.policyRuleV6Ready ? 'OK' : 'MISSING') : 'OFF'}`,
     '',
     '#### 自动体检结论',
     ...checks.map((c) => `- ${lvlIcon[c.level] || '•'} **${c.title}**：${c.detail}`),

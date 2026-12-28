@@ -3065,6 +3065,8 @@ function readDiagJsonView(viewName, timeoutMs = 15000) {
             firewallSummary: {
               natReady: true,
               mangleReady: true,
+              tproxyV4Active: true,
+              tproxyV6Active: false,
               dnsHijackPkts: '128',
               tcpProxyPkts: '4820',
               udpProxyPkts: '14920',
