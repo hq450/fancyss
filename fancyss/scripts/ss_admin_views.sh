@@ -171,11 +171,44 @@ fss_admin_show_view_json_raw() {
 		fi ;;
 	shunt-host)
 		local store=/koolshare/configs/fancyss/shunt-ledger mode=protected up_sec=-1
+		local en="" rstate="stopped" scode="" sreason="" ssince=0 active_slot="" wf="" wpid=""
 		if [ -f "$store/archive.json" ] && [ ! -L "$store" ] && [ ! -L "$store/archive.json" ];then
 			mode=managed
 		fi
-		up_sec=$(fss_plugin_uptime_seconds)
-		printf '{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"s06.1","mode":"%s","uptimeSeconds":%s}\n' "$mode" "${up_sec:--1}" ;;
+		en=$(dbus get ss_basic_enable 2>/dev/null || echo 0)
+		if [ "$en" = "1" ]; then
+			if [ -s /tmp/fancyss-host/active ]; then
+				read -r active_slot </tmp/fancyss-host/active 2>/dev/null || active_slot=""
+				wf="/tmp/fancyss-host/$active_slot/core.worker"
+				if [ -n "$active_slot" ] && [ -r "$wf" ]; then
+					read -r wpid _ <"$wf" 2>/dev/null || wpid=""
+					case "$wpid" in ''|*[!0-9]*) wpid="" ;; esac
+					if [ -n "$wpid" ] && kill -0 "$wpid" 2>/dev/null; then
+						rstate="running"
+					fi
+				fi
+			fi
+			if [ "$rstate" = "running" ]; then
+				up_sec=$(fss_plugin_uptime_seconds)
+			else
+				rstate="suspended"
+				up_sec=-1
+				if [ -r /tmp/fancyss-host/suspended ]; then
+					IFS="$(printf '\t')" read -r scode ssince sreason </tmp/fancyss-host/suspended 2>/dev/null || true
+				fi
+				case "$ssince" in ''|*[!0-9]*) ssince=0 ;; esac
+				[ -n "$scode" ] || scode="service_stopped"
+				[ -n "$sreason" ] || sreason="插件开关已开启，但后台代理核心未运行，等待恢复或请点击立即重试"
+			fi
+		fi
+		jq -cn \
+			--arg mode "$mode" \
+			--argjson up "${up_sec:--1}" \
+			--arg rstate "$rstate" \
+			--arg scode "$scode" \
+			--arg sreason "$sreason" \
+			--argjson ssince "${ssince:-0}" \
+			'{"bridgeVersion":2,"profileSchemaVersion":2,"revision":"s06.1","mode":$mode,"uptimeSeconds":$up,"runtimeState":$rstate,"suspendCode":$scode,"suspendReason":$sreason,"suspendSince":$ssince}' ;;
 	shunt-monitor) /bin/sh /koolshare/scripts/ss_shunt_stats.sh monitor ;;
 	lan-clients) /bin/sh /koolshare/scripts/ss_lan_clients.sh view 0 ;;
 	lan-clients-refresh) /bin/sh /koolshare/scripts/ss_lan_clients.sh view 1 ;;

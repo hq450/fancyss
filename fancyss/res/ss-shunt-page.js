@@ -748,6 +748,19 @@
 					w.FssRuntime.syncUptimeSeconds(result.uptimeSeconds);
 				}
 			}
+			if (result && typeof result.runtimeState === 'string') {
+				w.__FSS_HOST_RUNTIME__ = {
+					runtimeState: result.runtimeState,
+					suspendCode: String(result.suspendCode || ''),
+					suspendReason: String(result.suspendReason || ''),
+					suspendSince: Number(result.suspendSince || 0),
+					uptimeSeconds: typeof result.uptimeSeconds === 'number' ? result.uptimeSeconds : -1,
+					at: Date.now(),
+				};
+				if (w.FssRuntime && typeof w.FssRuntime.syncHostRuntimeState === 'function') {
+					w.FssRuntime.syncHostRuntimeState(w.__FSS_HOST_RUNTIME__);
+				}
+			}
 			if (result.bridgeVersion !== 2 || result.profileSchemaVersion !== 2 || result.revision !== revision ||
 				result.mode !== 'managed') throw Error('分流档案或接口版本无法核实，当前只读。请检查插件版本。');
 			owner = result.mode;

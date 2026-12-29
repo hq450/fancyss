@@ -151,6 +151,12 @@ export const shellState = reactive({
     syncedAtMs: 0,
     heroTheme: 'globe',
   },
+  runtime: {
+    state: 'unknown', // 'running' | 'suspended' | 'stopped' | 'unknown'
+    suspendCode: '',
+    suspendReason: '',
+    suspendSince: 0,
+  },
   notices: {
     enabled: true,
     fixedItems: [],
@@ -217,6 +223,8 @@ let statusFrontPollTimer = null;
 let statusBackPollTimer = null;
 let statusFrontWsWatchdog = null;
 let statusEngineModeKey = '';
+let suspendPollTimer = null;
+let suspendPollInFlight = false;
 
 let wswt = null;
 let batch_test_running = false;
@@ -1234,7 +1242,106 @@ function syncShellFromDb() {
     shellState.activeTab = db_ss.ss_basic_tablet === '1' ? 1 : 0;
   }
   syncUptimeFromSources();
+  if (!shellState.enabled) {
+    stopSuspendPoll();
+    shellState.runtime.state = 'stopped';
+    shellState.runtime.suspendCode = '';
+    shellState.runtime.suspendReason = '';
+    shellState.runtime.suspendSince = 0;
+  } else if (shellState.runtime.state === 'stopped') {
+    shellState.runtime.state = 'unknown';
+  }
+  const hostRT = w.__FSS_HOST_RUNTIME__;
+  if (shellState.enabled && shellState.runtime.state === 'unknown' && hostRT && (hostRT.runtimeState === 'running' || hostRT.runtimeState === 'suspended')) {
+    syncHostRuntimeState(hostRT);
+  }
   shellState.revisionTick++;
+}
+
+function stopSuspendPoll() {
+  if (suspendPollTimer) {
+    clearInterval(suspendPollTimer);
+    suspendPollTimer = null;
+  }
+}
+
+function startSuspendPoll() {
+  stopSuspendPoll();
+  if (!shellState.enabled || shellState.runtime.state !== 'suspended') return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  suspendPollTimer = setInterval(() => {
+    if (!shellState.enabled || shellState.runtime.state !== 'suspended') {
+      stopSuspendPoll();
+      return;
+    }
+    if (typeof document !== 'undefined' && document.hidden) return;
+    refreshHostRuntimeState();
+  }, 5000);
+}
+
+export function syncHostRuntimeState(info) {
+  if (!info || typeof info !== 'object') return;
+  const prevState = shellState.runtime.state;
+  const nextRaw = String(info.runtimeState || '').trim();
+  const nextState = !shellState.enabled
+    ? 'stopped'
+    : (nextRaw === 'running' || nextRaw === 'suspended' || nextRaw === 'stopped' ? nextRaw : 'unknown');
+  shellState.runtime.state = nextState;
+  if (nextState === 'suspended') {
+    shellState.runtime.suspendCode = String(info.suspendCode || 'service_stopped');
+    shellState.runtime.suspendReason = String(info.suspendReason || '服务处于挂起状态，等待外网或防火墙恢复后自动拉起');
+    shellState.runtime.suspendSince = Number(info.suspendSince || 0) || 0;
+    shellState.uptime.baseSeconds = -1;
+    shellState.uptime.syncedAtMs = 0;
+    stop_front_status_runtime();
+    statusFrontHasValidPayload = false;
+    shellState.status.hasValidPayload = false;
+    startSuspendPoll();
+  } else {
+    shellState.runtime.suspendCode = '';
+    shellState.runtime.suspendReason = '';
+    shellState.runtime.suspendSince = 0;
+    stopSuspendPoll();
+    if (typeof info.uptimeSeconds === 'number') {
+      syncUptimeSeconds(info.uptimeSeconds, info.at);
+    }
+    if (prevState === 'suspended' && nextState === 'running' && shellState.enabled) {
+      ws_probed_once = false;
+      refresh_dbss(() => {
+        if (w.fssShuntPage && typeof w.fssShuntPage.refresh === 'function') {
+          try { w.fssShuntPage.refresh(); } catch {}
+        }
+      });
+    }
+  }
+}
+
+export function refreshHostRuntimeState() {
+  if (suspendPollInFlight) return Promise.resolve(null);
+  if (!shellState.enabled) {
+    syncHostRuntimeState({ runtimeState: 'stopped' });
+    return Promise.resolve(null);
+  }
+  suspendPollInFlight = true;
+  return readDiagJsonView('shunt-host', 6000)
+    .then(({ data }) => {
+      if (data && typeof data === 'object' && typeof data.runtimeState === 'string') {
+        w.__FSS_HOST_RUNTIME__ = {
+          runtimeState: data.runtimeState,
+          suspendCode: String(data.suspendCode || ''),
+          suspendReason: String(data.suspendReason || ''),
+          suspendSince: Number(data.suspendSince || 0),
+          uptimeSeconds: typeof data.uptimeSeconds === 'number' ? data.uptimeSeconds : -1,
+          at: Date.now(),
+        };
+        syncHostRuntimeState(w.__FSS_HOST_RUNTIME__);
+      }
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      suspendPollInFlight = false;
+    });
 }
 
 export function syncUptimeSeconds(seconds, atMs) {
@@ -1662,6 +1769,11 @@ export function refresh_dbss(cb) {
     generate_node_info();
     notify_vue_nodes_sync(true);
     sync_status_polling_after_dbus_refresh();
+    if (db_ss.ss_basic_enable === '1') {
+      refreshHostRuntimeState();
+    } else {
+      syncHostRuntimeState({ runtimeState: 'stopped' });
+    }
     if (typeof cb === 'function') cb(true);
   });
 }
@@ -1715,6 +1827,11 @@ export function get_dbus_data(cb) {
       if (!messageFetched) { messageFetched = true; message_show(); }
       notify_vue_nodes_sync(true);
       sync_status_polling_after_dbus_refresh();
+      if (db_ss.ss_basic_enable === '1') {
+        refreshHostRuntimeState();
+      } else {
+        syncHostRuntimeState({ runtimeState: 'stopped' });
+      }
       if (typeof cb === 'function') cb(true);
     }
 
@@ -2933,6 +3050,12 @@ function sync_status_polling_after_dbus_refresh() {
     shellState.status.hasValidPayload = false;
     statusEngineModeKey = '0';
     set_ss_status_waiting('插件未开启');
+    return;
+  }
+  if (shellState.runtime.state === 'suspended') {
+    stop_front_status_runtime();
+    statusFrontHasValidPayload = false;
+    shellState.status.hasValidPayload = false;
     return;
   }
   if (typeof document !== 'undefined' && document.hidden && db_ss.ss_basic_status_bg !== '1') {
@@ -6489,6 +6612,7 @@ function buildPagesHostBridge() {
 
 function stopAllLiveSockets() {
   stop_front_status_runtime();
+  stopSuspendPoll();
   close_latency_ws(false);
   close_single_latency_ws();
   if (procStatusWs) { try { procStatusWs.close(); } catch {} procStatusWs = null; }
@@ -6657,6 +6781,8 @@ export function initFssRuntime() {
     toggleMasterEnable,
     restartPlugin,
     syncUptimeSeconds,
+    syncHostRuntimeState,
+    refreshHostRuntimeState,
     save,
     get_dbus_data,
     refresh_dbss,
@@ -6681,11 +6807,17 @@ export function initFssRuntime() {
         if (db_ss.ss_basic_status_bg !== '1') {
           stop_front_status_runtime();
         }
+        stopSuspendPoll();
         close_latency_ws(false);
         close_single_latency_ws();
       } else {
         if (db_ss.ss_basic_enable === '1') {
-          sync_status_polling_after_dbus_refresh();
+          if (shellState.runtime.state === 'suspended') {
+            refreshHostRuntimeState();
+            startSuspendPoll();
+          } else {
+            sync_status_polling_after_dbus_refresh();
+          }
         }
         if (shellState.activeTab === 1 && is_latency_feature_enabled()) {
           if (batch_test_running) {

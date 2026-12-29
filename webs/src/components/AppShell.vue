@@ -114,8 +114,33 @@ const modeLabel = computed(() => MODE_NAMES[String(shellState.mode || '7')] || `
 const uptimeNowMs = ref(Date.now());
 let uptimeTimer = null;
 
+const isSuspended = computed(() => Boolean(shellState.enabled && shellState.runtime?.state === 'suspended'));
+const isRunning = computed(() => Boolean(shellState.enabled && !isSuspended.value));
+
+const suspendShortLabel = computed(() => {
+  const code = String(shellState.runtime?.suspendCode || '');
+  if (code === 'wan_down') return '等待外网恢复';
+  if (code === 'nat_pending') return '等待 NAT 就绪';
+  if (code === 'start_failed') return '启动未通过 · 等待重试';
+  return '后台未运行 · 等待恢复';
+});
+
+const suspendDurationText = computed(() => {
+  if (!isSuspended.value) return '';
+  const since = Number(shellState.runtime?.suspendSince || 0);
+  if (!Number.isFinite(since) || since < 1577836800) return '';
+  const delta = Math.max(0, Math.floor(uptimeNowMs.value / 1000) - since);
+  return formatPluginUptime(delta);
+});
+
+const suspendBannerText = computed(() => {
+  if (!isSuspended.value) return '';
+  const raw = String(shellState.runtime?.suspendReason || '').trim();
+  return raw || '服务当前已挂起（保留开启开关），外网或防火墙恢复后将自动重新拉起。';
+});
+
 const liveUptimeText = computed(() => {
-  if (!shellState.enabled) return '';
+  if (!isRunning.value) return '';
   const base = Number(shellState.uptime?.baseSeconds);
   if (!Number.isFinite(base) || base < 0) return '';
   const syncedAt = Number(shellState.uptime?.syncedAtMs) || uptimeNowMs.value;
@@ -126,7 +151,7 @@ const liveUptimeText = computed(() => {
 const heroTheme = computed(() => shellState.uptime?.heroTheme || 'globe');
 
 const probeMetrics = computed(() => {
-  const on = shellState.enabled;
+  const on = isRunning.value;
   const list = [parseProbeDisplay(shellState.status.foreignText, 'foreign', on)];
   if (shellState.status.ipv6Mode) {
     list.push(parseProbeDisplay(shellState.status.foreignIpv6Text, 'ipv6', on));
@@ -136,7 +161,7 @@ const probeMetrics = computed(() => {
 });
 
 const latestProbeTime = computed(() => {
-  if (!shellState.enabled) return '';
+  if (!isRunning.value) return '';
   for (let i = 0; i < probeMetrics.value.length; i++) {
     if (probeMetrics.value[i].time) return probeMetrics.value[i].time;
   }
@@ -144,7 +169,7 @@ const latestProbeTime = computed(() => {
 });
 
 const isForeignAlert = computed(() => {
-  if (!shellState.enabled) return false;
+  if (!isRunning.value) return false;
   return probeMetrics.value.some((p) => p.label !== '国内' && p.tone === 'err');
 });
 
@@ -210,7 +235,7 @@ const heroMainNodePill = computed(() => {
         ? (overrideTag || evalRes.selectedMember?.tag || '')
         : (overrideTag || firstLivePrinciple);
       const activeMember = activeTag ? (evalRes.validMembers.find((m) => m.tag === activeTag) || null) : null;
-      const activeExit = (shellState.enabled && activeMember?.label) ? String(activeMember.label) : '';
+      const activeExit = (isRunning.value && activeMember?.label) ? String(activeMember.label) : '';
       const gName = String(group.name || '虚拟节点');
       return {
         isVirtual: true,
@@ -476,26 +501,35 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- 3. D3-D Command Center Hero: Live Latency Metrics, Uptime, Tilted 3D Globe Backdrop & Master Switch -->
-    <section class="fss-shell-hero" :class="shellState.enabled ? 'is-on' : 'is-off'">
+    <section class="fss-shell-hero" :class="isSuspended ? 'is-suspended' : (shellState.enabled ? 'is-on' : 'is-off')">
       <HeroBackdrop
         :theme="heroTheme"
         :skin="effectiveSkin"
         :enabled="shellState.enabled"
         :alert="isForeignAlert"
+        :suspended="isSuspended"
       />
 
       <div class="fss-hero-main">
         <div class="fss-hero-left">
           <div class="fss-hero-eyebrow">
-            <span class="fss-hero-state-pill" :class="{ 'is-on': shellState.enabled }">
-              <span class="fss-hero-dot" :class="shellState.enabled ? 'is-on' : 'is-off'"></span>
-              <span>{{ shellState.enabled ? '运行中' : '已关闭' }}</span>
+            <span class="fss-hero-state-pill" :class="{ 'is-on': isRunning, 'is-suspended': isSuspended }">
+              <span class="fss-hero-dot" :class="isSuspended ? 'is-suspended' : (shellState.enabled ? 'is-on' : 'is-off')"></span>
+              <span>{{ isSuspended ? '已挂起' : (shellState.enabled ? '运行中' : '已关闭') }}</span>
             </span>
             <span v-if="!isEmptyNodeMode" class="fss-hero-mode-chip">{{ modeLabel }}</span>
             <span v-if="!isEmptyNodeMode && shellState.proxyIpv6" class="fss-hero-v6-chip">IPv6</span>
-            <span class="fss-hero-uptime" :title="shellState.enabled ? '本次插件持续运行时长' : '服务未运行'">
+            <span
+              class="fss-hero-uptime"
+              :class="{ 'is-suspended': isSuspended }"
+              :title="isSuspended ? suspendBannerText : (shellState.enabled ? '本次插件持续运行时长' : '服务未运行')"
+            >
               <FssIcon name="clock" :size="12" />
-              <template v-if="shellState.enabled && liveUptimeText">
+              <template v-if="isSuspended">
+                <span>{{ suspendShortLabel }}</span>
+                <b v-if="suspendDurationText">{{ suspendDurationText }}</b>
+              </template>
+              <template v-else-if="shellState.enabled && liveUptimeText">
                 <span>已运行</span>
                 <b>{{ liveUptimeText }}</b>
               </template>
@@ -531,7 +565,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div v-if="shellState.status.tip" class="fss-probe-tip">
+          <div v-if="isSuspended" class="fss-probe-tip is-suspended">
+            <FssIcon name="warn" :size="12" />
+            <span>{{ suspendBannerText }}</span>
+          </div>
+          <div v-else-if="shellState.status.tip" class="fss-probe-tip">
             <FssIcon name="warn" :size="12" />
             <span>{{ shellState.status.tip }}</span>
           </div>
@@ -541,16 +579,17 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="fss-master-switch"
-            :class="{ 'is-on': shellState.enabled }"
+            :class="{ 'is-on': isRunning, 'is-suspended': isSuspended }"
             role="switch"
             :aria-checked="shellState.enabled"
-            aria-label="科学上网总开关"
+            :aria-label="isSuspended ? '科学上网总开关（已挂起，点击关闭并取消待恢复）' : '科学上网总开关'"
+            :title="isSuspended ? '当前已挂起（保留开启开关）；点击可彻底关闭并取消自动恢复' : undefined"
             @click="onToggleMaster"
           >
             <span class="fss-master-track"><span class="fss-master-thumb"></span></span>
           </button>
-          <span class="fss-hero-sw-cap" :class="{ 'is-on': shellState.enabled }">
-            {{ shellState.enabled ? '已开启' : '已关闭' }}
+          <span class="fss-hero-sw-cap" :class="{ 'is-on': isRunning, 'is-suspended': isSuspended }">
+            {{ isSuspended ? '已挂起' : (shellState.enabled ? '已开启' : '已关闭') }}
           </span>
         </div>
       </div>
@@ -589,7 +628,7 @@ onBeforeUnmount(() => {
             v-if="!isEmptyNodeMode && heroMainNodePill"
             type="button"
             class="fss-hero-node-pill"
-            :class="{ 'is-virtual': heroMainNodePill.isVirtual, 'is-empty': heroMainNodePill.isEmpty, 'is-on': shellState.enabled }"
+            :class="{ 'is-virtual': heroMainNodePill.isVirtual, 'is-empty': heroMainNodePill.isEmpty, 'is-on': isRunning, 'is-suspended': isSuspended }"
             :title="heroMainNodePill.title"
             @click="onClickMainNodePill"
           >
@@ -601,9 +640,15 @@ onBeforeUnmount(() => {
 
         <div class="fss-hero-acts fss-hero-acts--right">
           <span v-if="latestProbeTime" class="fss-hero-probe-ts" title="最近连通性探测时间">{{ latestProbeTime }}</span>
-          <button v-if="shellState.enabled" type="button" class="fss-btn fss-btn--sm fss-hero-restart-btn" @click="onRestartPlugin">
+          <button
+            v-if="shellState.enabled"
+            type="button"
+            class="fss-btn fss-btn--sm fss-hero-restart-btn"
+            :class="{ 'is-suspended': isSuspended }"
+            @click="onRestartPlugin"
+          >
             <FssIcon name="refresh" :size="13" />
-            重启插件
+            {{ isSuspended ? '立即重试' : '重启插件' }}
           </button>
         </div>
       </div>
@@ -888,6 +933,12 @@ onBeforeUnmount(() => {
   transition: border-color 0.22s ease, box-shadow 0.22s ease;
 }
 
+.fss-shell-hero.is-suspended {
+  border-color: color-mix(in srgb, var(--fss-block) 62%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fss-block) 22%, transparent),
+    0 0 18px color-mix(in srgb, var(--fss-block) 16%, transparent);
+}
+
 .fss-hero-main {
   position: relative;
   z-index: 2;
@@ -934,6 +985,12 @@ onBeforeUnmount(() => {
   color: var(--fss-direct-text);
 }
 
+.fss-hero-state-pill.is-suspended {
+  border-color: var(--fss-block-border);
+  background: var(--fss-block-soft);
+  color: var(--fss-block-text);
+}
+
 .fss-hero-dot {
   width: 6.5px;
   height: 6.5px;
@@ -944,6 +1001,12 @@ onBeforeUnmount(() => {
 .fss-hero-dot.is-on {
   background: var(--fss-direct);
   box-shadow: 0 0 6px var(--fss-direct);
+}
+
+.fss-hero-dot.is-suspended {
+  background: var(--fss-block);
+  box-shadow: 0 0 7px var(--fss-block);
+  animation: fss-suspend-pulse 1.8s ease-in-out infinite;
 }
 
 .fss-hero-dot.is-off {
@@ -988,6 +1051,14 @@ onBeforeUnmount(() => {
 .fss-hero-uptime b {
   color: var(--fss-text-2);
   font-weight: 600;
+}
+
+.fss-hero-uptime.is-suspended {
+  color: var(--fss-block-text);
+}
+
+.fss-hero-uptime.is-suspended b {
+  color: var(--fss-block-text);
 }
 
 .fss-hero-metrics {
@@ -1100,6 +1171,10 @@ onBeforeUnmount(() => {
   color: var(--fss-warn-text);
 }
 
+.fss-probe-tip.is-suspended {
+  color: var(--fss-block-text);
+}
+
 /* Right Independent Master Switch Column */
 .fss-hero-sw-col {
   position: relative;
@@ -1140,6 +1215,13 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 12px color-mix(in srgb, var(--fss-direct) 40%, transparent);
 }
 
+.fss-master-switch.is-suspended .fss-master-track {
+  background: var(--fss-block-soft);
+  border-color: var(--fss-block);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--fss-block) 48%, transparent);
+  animation: fss-suspend-glow 2.2s ease-in-out infinite;
+}
+
 .fss-master-thumb {
   position: absolute;
   top: 2px;
@@ -1156,6 +1238,12 @@ onBeforeUnmount(() => {
   background: var(--fss-direct);
 }
 
+.fss-master-switch.is-suspended .fss-master-thumb {
+  transform: translateX(24px);
+  background: var(--fss-block);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--fss-block) 65%, transparent);
+}
+
 .fss-hero-sw-cap {
   font-size: 11px;
   color: var(--fss-text-3);
@@ -1165,6 +1253,27 @@ onBeforeUnmount(() => {
 
 .fss-hero-sw-cap.is-on {
   color: var(--fss-direct-text);
+}
+
+.fss-hero-sw-cap.is-suspended {
+  color: var(--fss-block-text);
+}
+
+@keyframes fss-suspend-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.84); }
+}
+
+@keyframes fss-suspend-glow {
+  0%, 100% { box-shadow: 0 0 10px color-mix(in srgb, var(--fss-block) 36%, transparent); }
+  50% { box-shadow: 0 0 18px color-mix(in srgb, var(--fss-block) 65%, transparent); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fss-hero-dot.is-suspended,
+  .fss-master-switch.is-suspended .fss-master-track {
+    animation: none;
+  }
 }
 
 /* Bottom Action Toolbar */
@@ -1240,6 +1349,22 @@ onBeforeUnmount(() => {
 .fss-hero-node-pill.is-on .fss-hero-node-dot {
   background: var(--fss-direct);
   opacity: 0.9;
+}
+
+.fss-hero-node-pill.is-suspended .fss-hero-node-dot {
+  background: var(--fss-block);
+  opacity: 0.92;
+}
+
+.fss-hero-restart-btn.is-suspended {
+  border-color: var(--fss-block-border);
+  background: var(--fss-block-soft);
+  color: var(--fss-block-text);
+}
+
+.fss-hero-restart-btn.is-suspended:hover {
+  border-color: var(--fss-block);
+  background: color-mix(in srgb, var(--fss-block) 24%, transparent);
 }
 
 .fss-hero-node-vtag {

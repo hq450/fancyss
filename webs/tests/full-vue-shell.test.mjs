@@ -192,7 +192,19 @@ test('ROG & TUF use transparent card surfaces while keeping modals opaque, and a
   const viewsSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_admin_views.sh'), 'utf8');
   const hostSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_shunt_host.sh'), 'utf8');
   assert(viewsSh.includes('fss_plugin_uptime_seconds') && viewsSh.includes('"uptimeSeconds":'), 'ss_admin_views.sh must expose uptimeSeconds in shunt-host');
+  assert(viewsSh.includes('"runtimeState":') && viewsSh.includes('"suspendReason":'), 'ss_admin_views.sh must expose runtimeState and suspendReason in shunt-host');
   assert(hostSh.includes('host_mark_runtime_start') && hostSh.includes('host_clear_runtime_start'), 'ss_shunt_host.sh must track runtime start/clear');
+  assert(
+    hostSh.includes('host_mark_suspended') && hostSh.includes('host_clear_suspended') && hostSh.includes('host_start_resume_watcher'),
+    'ss_shunt_host.sh must support suspended state and auto-resume watcher'
+  );
+  const heroVue = fs.readFileSync(path.join(repoDir, 'webs/src/components/HeroBackdrop.vue'), 'utf8');
+  assert(heroVue.includes('suspended:') && heroVue.includes('is-suspended'), 'HeroBackdrop.vue must support suspended red-arc animation');
+  const appShellVue = fs.readFileSync(path.join(repoDir, 'webs/src/components/AppShell.vue'), 'utf8');
+  assert(
+    appShellVue.includes('isSuspended') && appShellVue.includes('已挂起') && appShellVue.includes('立即重试'),
+    'AppShell.vue must render suspended third-state badge, red switch label, and retry CTA'
+  );
 });
 
 // 4. Diagnostic Dashboard parser, sharing sanitizer & standalone HTML exporter

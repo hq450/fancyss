@@ -1194,11 +1194,25 @@ cmd_json_lite() {
 	total_rss_kb="$(_safe_uint "$total_rss_kb" 0)"
 
 	# 8. Automated health checks (accumulated as TSV, serialized in final jq)
-	local chk_rows=""
+	local chk_rows="" susp_bool="false" susp_code="" susp_reason="" susp_since=0
 	_add_chk() {
 		chk_rows="${chk_rows}${1}	${2}	${3}	${4}	${5}
 "
 	}
+
+	if [ "$enabled_num" = "1" ]; then
+		if [ -r /tmp/fancyss-host/suspended ] && [ ! -s /tmp/fancyss-host/active ]; then
+			susp_bool="true"
+			IFS="$(printf '\t')" read -r susp_code susp_since susp_reason </tmp/fancyss-host/suspended 2>/dev/null || true
+			case "$susp_since" in ''|*[!0-9]*) susp_since=0 ;; esac
+			[ -n "$susp_code" ] || susp_code="suspended"
+			[ -n "$susp_reason" ] || susp_reason="服务处于挂起状态，等待外网或防火墙恢复后自动拉起"
+		elif [ ! -s /tmp/fancyss-host/active ] && [ "$expected_down" -gt 0 ]; then
+			susp_bool="true"
+			susp_code="service_stopped"
+			susp_reason="插件开关已开启，但后台代理核心未运行，等待恢复或请点击立即重试"
+		fi
+	fi
 
 	if [ "$enabled_num" != "1" ]; then
 		_add_chk "service" "info" "插件当前未启用" "可在关闭状态下检查系统资源、组件版本与残留清理情况" "overview"
@@ -1207,6 +1221,8 @@ cmd_json_lite() {
 		else
 			_add_chk "cleanup" "ok" "停用态环境干净" "无残留代理/DNS 进程及防火墙规则" "processes"
 		fi
+	elif [ "$susp_bool" = "true" ]; then
+		_add_chk "service" "err" "插件已挂起（保留开启开关）" "${susp_reason}" "overview"
 	else
 		if [ "$expected_down" -gt 0 ]; then
 			_add_chk "procs" "err" "核心进程异常停止" "未运行组件：${down_names}" "processes"
@@ -1305,6 +1321,10 @@ cmd_json_lite() {
 		--argjson gen "$(date +%s 2>/dev/null || echo 0)" \
 		--argjson ms "$(_safe_uint "$elapsed" 0)" \
 		--argjson enabled "$enabled_bool" \
+		--argjson suspended "$susp_bool" \
+		--arg suspCode "$susp_code" \
+		--arg suspReason "$susp_reason" \
+		--argjson suspSince "${susp_since:-0}" \
 		--arg model "$model" --arg fwType "$fw_type" --arg fwVer "$fw_ver" \
 		--arg kernel "$kernel" --arg arch "$arch" --arg rtime "$router_time" \
 		--arg loadAvg "$load_avg" --argjson sysUp "$(_safe_uint "$sys_uptime" 0)" --argjson plugUp "${plugin_uptime:--1}" \
@@ -1335,6 +1355,10 @@ cmd_json_lite() {
 			generatedAt: $gen,
 			elapsedMs: $ms,
 			enabled: $enabled,
+			suspended: $suspended,
+			suspendCode: $suspCode,
+			suspendReason: $suspReason,
+			suspendSince: $suspSince,
 			system: {
 				model: $model,
 				fwType: $fwType,

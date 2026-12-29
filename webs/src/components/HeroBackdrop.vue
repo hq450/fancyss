@@ -14,6 +14,7 @@ const props = defineProps({
   skin: { type: String, default: 'ASUSWRT' },
   enabled: { type: Boolean, default: false },
   alert: { type: Boolean, default: false },
+  suspended: { type: Boolean, default: false },
 });
 
 const canvasRef = ref(null);
@@ -104,7 +105,13 @@ function drawGlobeFrame(nowMs) {
   const skinKey = String(props.skin || 'ASUSWRT').toUpperCase();
   const pal = SKIN_PALETTE[skinKey] || SKIN_PALETTE.ASUSWRT;
   const on = props.enabled;
+  const susp = Boolean(on && props.suspended);
   const dim = on ? 1 : 0.30;
+  const tSec = nowMs / 1000;
+  const wireRgb = susp && skinKey === 'ROG' ? [210, 142, 152] : pal.wire;
+  const wireDim = susp ? dim * 0.72 : dim;
+  const rimRgb = susp ? [255, 62, 72] : pal.rim;
+  const rimPulse = susp ? (0.14 + 0.05 * Math.sin(tSec * 2.2)) : 0.14;
 
   // Dome horizon geometry: upper ~60% partial globe emerging from mid-right bottom
   const R = Math.min(104, Math.max(76, Math.round(h * 0.79)));
@@ -113,9 +120,9 @@ function drawGlobeFrame(nowMs) {
 
   // 1. Subtle atmospheric horizon glow
   const atmo = ctx.createRadialGradient(cx, cy, R * 0.72, cx, cy, R * 1.18);
-  atmo.addColorStop(0, rgba(pal.rim, 0.02 * dim));
-  atmo.addColorStop(0.68, rgba(pal.rim, 0.14 * dim));
-  atmo.addColorStop(1, rgba(pal.rim, 0));
+  atmo.addColorStop(0, rgba(rimRgb, 0.02 * dim));
+  atmo.addColorStop(0.68, rgba(rimRgb, rimPulse * dim));
+  atmo.addColorStop(1, rgba(rimRgb, 0));
   ctx.fillStyle = atmo;
   ctx.beginPath();
   ctx.arc(cx, cy, R * 1.18, 0, Math.PI * 2);
@@ -124,7 +131,7 @@ function drawGlobeFrame(nowMs) {
   // 2. Subtle right-tilted polar axis hairline (↗)
   const pTop = project(90 * DEG, 0, R, cx, cy, 1.16);
   const pPole = project(90 * DEG, 0, R, cx, cy, 1.0);
-  ctx.strokeStyle = rgba(pal.wire, 0.24 * dim);
+  ctx.strokeStyle = rgba(wireRgb, 0.24 * wireDim);
   ctx.lineWidth = 1;
   ctx.setLineDash([2, 3]);
   ctx.beginPath();
@@ -152,7 +159,7 @@ function drawGlobeFrame(nowMs) {
           started = false;
         }
       }
-      ctx.strokeStyle = rgba(pal.wire, (pass === 1 ? 0.30 : 0.09) * dim);
+      ctx.strokeStyle = rgba(wireRgb, (pass === 1 ? 0.30 : 0.09) * wireDim);
       ctx.lineWidth = pass === 1 ? 0.95 : 0.7;
       ctx.stroke();
     }
@@ -177,7 +184,7 @@ function drawGlobeFrame(nowMs) {
           started = false;
         }
       }
-      ctx.strokeStyle = rgba(pal.wire, (pass === 1 ? 0.34 : 0.09) * dim);
+      ctx.strokeStyle = rgba(wireRgb, (pass === 1 ? 0.34 : 0.09) * wireDim);
       ctx.lineWidth = pass === 1 ? 0.95 : 0.7;
       ctx.stroke();
     }
@@ -186,14 +193,13 @@ function drawGlobeFrame(nowMs) {
   // 5. Outer limb arc
   ctx.beginPath();
   ctx.arc(cx, cy, R, 0, Math.PI * 2);
-  ctx.strokeStyle = rgba(pal.wire, 0.42 * dim);
+  ctx.strokeStyle = rgba(susp ? [255, 88, 96] : wireRgb, (susp ? 0.52 : 0.42) * dim);
   ctx.lineWidth = 1.15;
   ctx.stroke();
 
   // 6. Elevated 3D point-to-point flying arcs pinned to rotating surface
   if (!on) return;
-  const tSec = nowMs / 1000;
-  const arcRgb = props.alert ? [255, 118, 118] : pal.arc1;
+  const arcRgb = susp ? [255, 72, 82] : (props.alert ? [255, 118, 118] : pal.arc1);
 
   for (let ri = 0; ri < ROUTES.length; ri++) {
     const route = ROUTES[ri];
@@ -318,7 +324,7 @@ function onVisibilityChange() {
 }
 
 watch(
-  () => [props.theme, props.skin, props.enabled, props.alert],
+  () => [props.theme, props.skin, props.enabled, props.alert, props.suspended],
   async () => {
     await nextTick();
     syncGlobeRenderer();
@@ -356,7 +362,7 @@ onBeforeUnmount(() => {
   <svg
     v-else-if="theme === 'radar'"
     class="fss-hero-backdrop fss-hero-radar"
-    :class="{ 'is-off': !enabled, 'is-alert': alert }"
+    :class="{ 'is-off': !enabled, 'is-alert': alert, 'is-suspended': enabled && suspended }"
     viewBox="0 0 280 86"
     fill="none"
     aria-hidden="true"
@@ -417,8 +423,14 @@ onBeforeUnmount(() => {
   transition: opacity 0.3s ease;
 }
 
-.fss-hero-radar.is-alert {
+.fss-hero-radar.is-alert,
+.fss-hero-radar.is-suspended {
   color: var(--fss-block);
+}
+
+.fss-hero-radar.is-suspended .fss-radar-grid {
+  stroke: var(--fss-block);
+  opacity: 0.36;
 }
 
 .fss-hero-radar.is-off {

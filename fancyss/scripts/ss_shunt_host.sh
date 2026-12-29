@@ -481,6 +481,7 @@ host_shutdown_for_incompatible_xray() {
 	! type apply_progress >/dev/null 2>&1 || apply_progress off "Xray 内核不支持虚拟节点，插件已自动关闭" || :
 	host_pre_stop_hooks >/dev/null 2>&1 || :
 	host_stop_ipv6_defer_watcher >/dev/null 2>&1 || :
+	host_clear_suspended >/dev/null 2>&1 || :
 	host_stop_aux 1 >/dev/null 2>&1 || :
 	if [ -n "${ingress:-}" ] && [ -s /tmp/fancyss-host/active ]; then
 		( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ingress" ) >/dev/null 2>&1 || :
@@ -703,6 +704,134 @@ host_check_ipv6_defer_watcher() {
 		rm -f "$wf" 2>/dev/null || :
 	) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
 	printf '%s\n' "$!" >"$wf" 2>/dev/null || :
+}
+
+host_stop_resume_watcher() {
+	local wf="/tmp/fancyss-host/resume_watch.pid" wpid=""
+	[ -r "$wf" ] || return 0
+	read -r wpid <"$wf" 2>/dev/null || wpid=""
+	case "$wpid" in
+	''|*[!0-9]*) ;;
+	*) [ "${FSS_RESUME_WATCHER_PID:-}" = "$wpid" ] || kill "$wpid" >/dev/null 2>&1 || : ;;
+	esac
+	rm -f "$wf" 2>/dev/null || :
+}
+
+host_clear_suspended() {
+	host_stop_resume_watcher
+	rm -f /tmp/fancyss-host/suspended /tmp/fancyss-host/.prep_rc 2>/dev/null || :
+}
+
+host_start_resume_watcher() {
+	local reason_code="${1:-wan_down}" wf="/tmp/fancyss-host/resume_watch.pid"
+	if [ -n "${FSS_RESUME_WATCHER_PID:-}" ] && kill -0 "$FSS_RESUME_WATCHER_PID" 2>/dev/null; then
+		printf '%s\n' "$FSS_RESUME_WATCHER_PID" >"$wf" 2>/dev/null || :
+		return 0
+	fi
+	host_stop_resume_watcher
+	type nvram >/dev/null 2>&1 || return 0
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || return 0
+	[ -f /tmp/fancyss-host/suspended ] || return 0
+	(
+		local i=0 sleep_sec=8 nonet="" my_pid=""
+		my_pid=$(/bin/sh -c 'echo $PPID' 2>/dev/null || echo "")
+		[ -f /koolshare/scripts/ss_wan.sh ] && . /koolshare/scripts/ss_wan.sh 2>/dev/null || :
+		# Watch up to ~4 hours (first 30 ticks every 8s, then every 15s); N99 nat-start also resumes immediately.
+		while [ "$i" -lt 960 ]; do
+			[ "$i" -ge 30 ] && sleep_sec=15
+			sleep "$sleep_sec"
+			[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || exit 0
+			[ -f /tmp/fancyss-host/suspended ] || exit 0
+			if iptables -t nat -L PREROUTING -n >/dev/null 2>&1; then
+				nonet=$(dbus get ss_basic_nonetcheck 2>/dev/null)
+				if [ "$reason_code" = "nat_pending" ] || [ "$nonet" = "1" ] || {
+					type fss_wan_refresh >/dev/null 2>&1 && fss_wan_refresh >/dev/null 2>&1
+					ip -4 route show default 2>/dev/null | grep -q default &&
+						type fss_wan_probe >/dev/null 2>&1 && fss_wan_probe 4 >/dev/null 2>&1
+				}; then
+					sleep 2
+					[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || exit 0
+					[ -f /tmp/fancyss-host/suspended ] || exit 0
+					{
+						echo_date "🔄 检测到外网与防火墙已就绪，正在自动恢复挂起中的【科学上网】服务..."
+						FSS_RESUME_WATCHER_PID="$my_pid" /bin/sh /koolshare/ss/ssconfig.sh start_nat || :
+					} >>/tmp/upload/ss_log.txt 2>&1
+					if [ -s /tmp/fancyss-host/active ] && [ ! -f /tmp/fancyss-host/suspended ]; then
+						exit 0
+					fi
+				fi
+			fi
+			i=$((i + 1))
+		done
+		rm -f "$wf" 2>/dev/null || :
+	) 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&- </dev/null >/dev/null 2>&1 &
+	printf '%s\n' "$!" >"$wf" 2>/dev/null || :
+}
+
+host_mark_suspended() {
+	local code="${1:-start_failed}" msg="${2:-服务已挂起，等待恢复后重试}" watch="${3:-0}" now_ts=""
+	( umask 077; mkdir -p /tmp/fancyss-host && chmod 700 /tmp/fancyss-host ) 2>/dev/null || :
+	now_ts=$(date +%s 2>/dev/null || echo 0)
+	printf '%s\t%s\t%s\n' "$code" "$now_ts" "$msg" >/tmp/fancyss-host/suspended.tmp.$$ 2>/dev/null &&
+		mv -f /tmp/fancyss-host/suspended.tmp.$$ /tmp/fancyss-host/suspended 2>/dev/null || :
+	dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+	if [ "$watch" = 1 ]; then
+		host_start_resume_watcher "$code"
+	else
+		host_stop_resume_watcher
+	fi
+}
+
+host_suspend_cleanup_runtime() {
+	local ing="${1:-}"
+	host_pre_stop_hooks >/dev/null 2>&1 || :
+	host_stop_ipv6_defer_watcher >/dev/null 2>&1 || :
+	host_stop_aux 1 >/dev/null 2>&1 || :
+	rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
+	if [ -s /tmp/fancyss-host/active ]; then
+		[ -n "$ing" ] || ing=$(host_lan 2>/dev/null || echo "")
+		[ -z "$ing" ] || ( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ing" ) >/dev/null 2>&1 || :
+	fi
+	host_sync_dnsmasq stop >/dev/null 2>&1 || :
+	host_sync_cron stop >/dev/null 2>&1 || :
+}
+
+host_suspend_on_failure() {
+	local action_name="${1:-start}" ing="${2:-}" prep_rc="${3:-0}" nonet="" watch=0
+	if [ "$prep_rc" = 2 ]; then
+		host_suspend_cleanup_runtime "$ing"
+		host_clear_suspended
+		dbus set ss_basic_enable=0 >/dev/null 2>&1 || :
+		dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+		echo_date "🛑 路由器基础运行模式不满足要求，插件已自动关闭。"
+		return 0
+	fi
+	host_suspend_cleanup_runtime "$ing"
+	if [ "$prep_rc" = 3 ]; then
+		host_mark_suspended "wan_down" "活动 WAN 断网，服务已挂起；外网恢复后将自动重新拉起" 1
+		echo_date "⏸️ 外网暂不可用，插件已进入【已挂起】状态（保留开启开关）；外网恢复后将自动重新拉起。"
+		return 0
+	fi
+	if type iptables >/dev/null 2>&1 && ! iptables -t nat -L PREROUTING -n >/dev/null 2>&1; then
+		host_mark_suspended "nat_pending" "防火墙 NAT 规则暂未就绪，服务已挂起；就绪后将自动重新拉起" 1
+		echo_date "⏸️ 防火墙 NAT 表暂未就绪，插件已进入【已挂起】状态（保留开启开关）；就绪后将自动重新拉起。"
+		return 0
+	fi
+	nonet=$(dbus get ss_basic_nonetcheck 2>/dev/null)
+	if [ "$nonet" != 1 ] && [ -f /koolshare/scripts/ss_wan.sh ]; then
+		. /koolshare/scripts/ss_wan.sh 2>/dev/null || :
+		fss_wan_refresh >/dev/null 2>&1 || :
+		if ! fss_wan_probe 4 >/dev/null 2>&1; then
+			host_mark_suspended "wan_down" "活动 WAN 断网，服务已挂起；外网恢复后将自动重新拉起" 1
+			echo_date "⏸️ 外网暂不可用，插件已进入【已挂起】状态（保留开启开关）；外网恢复后将自动重新拉起。"
+			return 0
+		fi
+	fi
+	case "$action_name" in
+	start|start_nat) watch=1 ;;
+	esac
+	host_mark_suspended "start_failed" "启动核验未通过，服务已挂起（保留开启开关，可点击立即重试或检查日志）" "$watch"
+	echo_date "⏸️ 启动未通过核验，插件已进入【已挂起】状态（保留开启开关），请检查节点配置或网络状态。"
 }
 
 host_sync_autostart() {
@@ -1064,7 +1193,7 @@ host_prepare_system() {
 		echo_date "+ 无法启用插件：当前路由器工作在非无线路由器模式（sw_mode=${sw_mode}） +"
 		echo_date "+ 请前往【系统管理】-【系统设置】切换为无线路由器模式后重试！ +"
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		return 1
+		return 2
 	fi
 	if [ -n "$sw_mode" ] && [ -z "$(nvram get extendno 2>/dev/null | grep koolshare)" ]; then
 		if [ "$(nvram get jffs2_scripts 2>/dev/null)" != 1 ]; then
@@ -1072,7 +1201,7 @@ host_prepare_system() {
 			echo_date "+ 发现未开启 Enable JFFS custom scripts and configs 选项！ +"
 			echo_date "+ 请前往【系统管理】-【系统设置】开启并重启路由器后重试！ +"
 			echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-			return 1
+			return 2
 		fi
 	fi
 	ulimit -n 16384 2>/dev/null || :
@@ -1095,7 +1224,7 @@ host_prepare_system() {
 	if [ -f /koolshare/scripts/ss_wan.sh ]; then
 		. /koolshare/scripts/ss_wan.sh
 		fss_wan_refresh
-		host_check_internet || return 1
+		host_check_internet || return 3
 		host_check_chn_ip || :
 	fi
 	local _src_json=""
@@ -1354,7 +1483,12 @@ txn_catalog_launch() {
 			host_banner start
 		fi
 		host_banner_shown=1
-		host_prepare_system "$candidate" || return 1
+		local _cat_prep_rc=0
+		host_prepare_system "$candidate" || _cat_prep_rc=$?
+		if [ "$_cat_prep_rc" != 0 ]; then
+			printf '%s\n' "$_cat_prep_rc" >/tmp/fancyss-host/.prep_rc 2>/dev/null || :
+			return 1
+		fi
 	else
 		host_load_modules
 	fi
@@ -1895,6 +2029,7 @@ host_service() (
 			host_banner stop
 			host_pre_stop_hooks
 			host_stop_ipv6_defer_watcher
+			host_clear_suspended
 			host_stop_aux 1
 			host_cleanup_legacy_runtime
 			rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
@@ -1918,6 +2053,7 @@ host_service() (
 			host_banner stop
 			host_pre_stop_hooks
 			host_stop_ipv6_defer_watcher
+			host_clear_suspended
 			host_stop_aux 1
 			if [ -s "$ledger/ingress" ] || [ -s "$ledger/ingress.next" ];then
 				if [ -s "$ledger/ingress" ]; then
@@ -1949,11 +2085,18 @@ host_service() (
 		trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
 		host_banner start
 		host_ensure_schema2 || { host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; exit 1; }
-		host_prepare_system || { echo_date "【科学上网】启动前准备检测未通过，已终止启动。"; exit 1; }
+		local _first_prep_rc=0
+		host_prepare_system || _first_prep_rc=$?
+		if [ "$_first_prep_rc" != 0 ]; then
+			host_suspend_on_failure "$action" "" "$_first_prep_rc"
+			exit 1
+		fi
 		host_first_start || {
 			if host_shutdown_for_incompatible_xray; then exit 1; fi
-			host_sync_dnsmasq stop; dbus set ss_basic_status=0 >/dev/null 2>&1 || :; echo_date "【科学上网】启动未通过核验，原配置档案已保留。"; exit 1
+			host_suspend_on_failure "$action" "" 0
+			exit 1
 		}
+		host_clear_suspended
 		host_sync_dnsmasq start
 		host_save_sig
 		host_check_frn_ip
@@ -1973,6 +2116,7 @@ host_service() (
 			host_banner stop
 			host_pre_stop_hooks
 			host_stop_ipv6_defer_watcher
+			host_clear_suspended
 			host_stop_aux 1
 			host_cleanup_legacy_runtime
 			rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
@@ -2010,6 +2154,7 @@ host_service() (
 		host_banner stop
 		host_pre_stop_hooks
 		host_stop_ipv6_defer_watcher
+		host_clear_suspended
 		host_stop_aux 1
 		rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
@@ -2101,18 +2246,38 @@ host_service() (
 		fi
 	fi
 	if [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ];then
+		rm -f /tmp/fancyss-host/.prep_rc 2>/dev/null || :
 		if [ "$runtime_changed" = 1 ]; then
 			host_refresh_settings "$action" 0 1 || {
 				if host_shutdown_for_incompatible_xray; then exit 1; fi
-				[ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1
+				local _ref_rc=0
+				[ -r /tmp/fancyss-host/.prep_rc ] && read -r _ref_rc </tmp/fancyss-host/.prep_rc 2>/dev/null || _ref_rc=0
+				rm -f /tmp/fancyss-host/.prep_rc 2>/dev/null || :
+				if [ ! -s /tmp/fancyss-host/active ] || [ "$_ref_rc" = 2 ] || [ "$_ref_rc" = 3 ]; then
+					host_suspend_on_failure "$action" "$ingress" "$_ref_rc"
+				else
+					[ "$host_banner_shown" != 1 ] || host_start_aux 1
+					echo_date "无法核验主节点或当前策略，未发布修改。"
+				fi
+				exit 1
 			}
 		else
 			host_refresh_settings "$action" "$main_only" 0 || {
 				if host_shutdown_for_incompatible_xray; then exit 1; fi
-				[ "$host_banner_shown" != 1 ] || [ ! -s /tmp/fancyss-host/active ] || host_start_aux 1; echo_date "无法核验主节点或当前策略，未发布修改。"; exit 1
+				local _ref_rc=0
+				[ -r /tmp/fancyss-host/.prep_rc ] && read -r _ref_rc </tmp/fancyss-host/.prep_rc 2>/dev/null || _ref_rc=0
+				rm -f /tmp/fancyss-host/.prep_rc 2>/dev/null || :
+				if [ ! -s /tmp/fancyss-host/active ] || [ "$_ref_rc" = 2 ] || [ "$_ref_rc" = 3 ]; then
+					host_suspend_on_failure "$action" "$ingress" "$_ref_rc"
+				else
+					[ "$host_banner_shown" != 1 ] || host_start_aux 1
+					echo_date "无法核验主节点或当前策略，未发布修改。"
+				fi
+				exit 1
 			}
 		fi
 		if [ "$settings_applied" = 1 ];then
+			host_clear_suspended
 			dbus set ss_basic_status=1
 			host_save_sig "$cur_sig"
 			if [ "$catalog_hot" = 1 ]; then
@@ -2145,6 +2310,7 @@ host_service() (
 	case "$action" in
 	start|start_nat|apply)
 		if ( FSS_HOST_VERBOSE_LOG=0; txn_verify applied ); then
+			host_clear_suspended
 			host_save_sig
 			echo_date "【科学上网】运行状态核验通过，继续保持当前服务运行。"
 			dbus set ss_basic_status=1 || exit 1
@@ -2160,12 +2326,14 @@ host_service() (
 	else
 		host_banner start
 	fi
-	if ! host_prepare_system; then
-		[ ! -s /tmp/fancyss-host/active ] || host_start_aux 1
-		echo_date "【科学上网】启动前准备检测未通过，已保留原运行状态。"
+	local _main_prep_rc=0
+	host_prepare_system || _main_prep_rc=$?
+	if [ "$_main_prep_rc" != 0 ]; then
+		host_suspend_on_failure "$action" "$ingress" "$_main_prep_rc"
 		exit 1
 	fi
 	if txn_host_restore && txn_verify applied; then
+		host_clear_suspended
 		host_sync_dnsmasq start
 		host_save_sig
 		dbus set ss_basic_status=1 || exit 1
@@ -2180,11 +2348,7 @@ host_service() (
 		if host_shutdown_for_incompatible_xray; then
 			exit 1
 		fi
-		host_stop_ipv6_defer_watcher
-		host_stop_aux 1
-		host_sync_dnsmasq stop
-		dbus set ss_basic_status=0
-		echo_date "【科学上网】启动未通过核验，请检查节点配置或网络状态。"
+		host_suspend_on_failure "$action" "$ingress" 0
 		exit 1
 	fi
 )

@@ -435,9 +435,9 @@ function meterTone(pct) {
             <div>
               <div class="fss-diag-title-row">
                 <h3>运行状态诊断看板</h3>
-                <span v-if="lite" class="fss-diag-run-pill" :class="lite.enabled ? 'is-on' : 'is-off'">
+                <span v-if="lite" class="fss-diag-run-pill" :class="lite.suspended ? 'is-suspended' : (lite.enabled ? 'is-on' : 'is-off')">
                   <span class="fss-diag-run-dot"></span>
-                  {{ lite.enabled ? '运行中' : '已关闭' }}
+                  {{ lite.suspended ? '已挂起' : (lite.enabled ? '运行中' : '已关闭') }}
                 </span>
                 <span v-if="lite && lite.elapsedMs >= 0" class="fss-diag-meta-tag">{{ lite.elapsedMs }}ms</span>
                 <span v-if="transportLabel" class="fss-diag-meta-tag">{{ transportLabel }}</span>
@@ -1171,6 +1171,12 @@ function meterTone(pct) {
   background: var(--fss-direct-soft);
   border: 1px solid var(--fss-direct-border);
   color: var(--fss-direct-text);
+}
+
+.fss-diag-run-pill.is-suspended {
+  background: var(--fss-block-soft);
+  border: 1px solid var(--fss-block-border);
+  color: var(--fss-block-text);
 }
 
 .fss-diag-run-pill.is-off {
