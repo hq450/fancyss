@@ -2,169 +2,91 @@
   "schema": 1,
   "name": "fancyss",
   "repo": "hq450/fancyss",
-  "updated_at": "2026-12-28T12:33:11Z",
+  "updated_at": "2026-12-29T13:22:18Z",
   "stable": {
-    "version": "3.6.11",
-    "tag": "3.6.11",
+    "version": "3.7.1",
+    "tag": "3.7.1",
     "prerelease": false,
-    "published_at": "2026-12-18T04:46:40Z",
-    "notes": [],
-    "packages": {
-      "arm_full": {
-        "file": "fancyss_arm_full.tar.gz",
-        "sha256": "5fe21d4819814b419558a7505805b0a27ae99416a59e8b42aea6a1890b6776a9",
-        "size": 16024511
-      },
-      "arm_lite": {
-        "file": "fancyss_arm_lite.tar.gz",
-        "sha256": "d2a7404e92b176ede3102d09c18d1584acba1b173de83d9650c971e2f8bf9b7b",
-        "size": 11849817
-      },
-      "hnd_full": {
-        "file": "fancyss_hnd_full.tar.gz",
-        "sha256": "f1afc22c15162a1fcaff912b3053d28969179f48a96ae1499c5a3152069d26c9",
-        "size": 15609006
-      },
-      "hnd_lite": {
-        "file": "fancyss_hnd_lite.tar.gz",
-        "sha256": "f10d9a18552fbdf186d58a408d52980217fba6882bb0b211998a07ce433b5a77",
-        "size": 11436882
-      },
-      "hnd_v8_full": {
-        "file": "fancyss_hnd_v8_full.tar.gz",
-        "sha256": "fa2015263e642a682bd6d4208799eaddc32a24e2c94dab0aae55789f319d0fae",
-        "size": 15702932
-      },
-      "hnd_v8_lite": {
-        "file": "fancyss_hnd_v8_lite.tar.gz",
-        "sha256": "dbce578f4bfc2675423015c986099fac90503ee47764fc5ac9abf3d6cd05d19d",
-        "size": 11740863
-      },
-      "qca_full": {
-        "file": "fancyss_qca_full.tar.gz",
-        "sha256": "1c26010120f983b9afbe330cbfe25163cff026a4b0b4f7017bcbc6fdc4eee0df",
-        "size": 15958270
-      },
-      "qca_lite": {
-        "file": "fancyss_qca_lite.tar.gz",
-        "sha256": "f7b12676722f1b6e058292e525ca862cde01eb5b9c6705ca8458c7eafe635679",
-        "size": 11813915
-      },
-      "mtk_full": {
-        "file": "fancyss_mtk_full.tar.gz",
-        "sha256": "d2b11f77ac918da85d0307cdf5604c5ec5d01863136223f5fdb15f85c632b1af",
-        "size": 15591934
-      },
-      "mtk_lite": {
-        "file": "fancyss_mtk_lite.tar.gz",
-        "sha256": "05f56a8514df2fb44b9921ef9e3a1c61ce65bfcc28fe16a3157463c46c8b7d49",
-        "size": 11655247
-      },
-      "ipq32_full": {
-        "file": "fancyss_ipq32_full.tar.gz",
-        "sha256": "a910a33dbba9f527e8f25b3372b782a8803b501e882d2c1f96c3d1d2c8ef8495",
-        "size": 15586356
-      },
-      "ipq32_lite": {
-        "file": "fancyss_ipq32_lite.tar.gz",
-        "sha256": "3bfe65b3667ba5cd14e04e328b34b4ce3dd0e8dcee37790e090d21b12e1903e5",
-        "size": 11439294
-      },
-      "ipq64_full": {
-        "file": "fancyss_ipq64_full.tar.gz",
-        "sha256": "0d432d453bab366f42e62651f75849f9e479ef600a2da76206a811d073f010e0",
-        "size": 15195204
-      },
-      "ipq64_lite": {
-        "file": "fancyss_ipq64_lite.tar.gz",
-        "sha256": "7e78063704f1a2359f00be6320bb17a032e2cef65bd9135483a48e52fb634415",
-        "size": 11258871
-      }
-    }
-  },
-  "prerelease": {
-    "version": "3.7.0",
-    "tag": "3.7.0",
-    "prerelease": true,
-    "published_at": "2026-12-28T12:33:11Z",
+    "published_at": "2026-12-29T13:22:18Z",
     "notes": [
-      "全站前端基于 Vue 3 + Vite 彻底重构，覆盖全部 8 个功能标签页（帐号设置 / 节点管理 / 高级分流 / DNS 设定 / 黑白名单 / 更新管理 / 附加功能 / 查看日志）及所有弹窗、进度与日志组件；彻底移除旧版 `l…",
-      "全面统一并美化四套路由器原生皮肤（ASUSWRT / ROG / TUF / TS 天选）：ROG 与 TUF 卡片采用透明底色与战术角标透出原生壁纸，ASUSWRT 保留圆角外框与静谧质感，TS 延续冰青顶边风格，同时完善手机端窄屏响…",
-      "全站采用聚光式顶部标签栏与经典「左标题 + 右控件」紧凑表单布局，控件宽度随内容自适应，统一四主题下的表单内嵌按钮样式，页面更清爽、层次更聚焦。",
-      "全面重构全站 96 项内置帮助说明（Hint）的文案与展示弹窗：支持小/中/大三档自适应宽度、多标签页语义切换与代码块高亮，精简页面内冗余说明文案；统一全站弹窗与主内容区水平居中，固定多步/多标签弹窗顶部高度，消除切换时的上下跳动。",
-      "全新设计顶部主控开关与运行状态卡片：实时显示插件运行时长与国内外（含 IPv6）连接延迟，右侧配备独立大号开关与「重启插件」快捷按钮；内置可扩展背景动效（默认「旋转星球」3D 经纬飞线，可在「附加功能 → 界面偏好」中实时切换「战术雷达…"
+      "全面打通主出口热重载并大幅优化全链路响应：节点 ↔ 虚拟节点、虚拟节点 ↔ 虚拟节点切换及虚拟节点成员热增删均支持无中断原地热重载，修复虚拟节点切回物理节点时偶发二次重载的问题；深度压缩热重载脚本开销并瘦身内置工具，新增/修改分流规则与…",
+      "新增插件「已挂起」中间运行态与外网/NAT 异常自动恢复机制：当 WISP 断网、开机拨号未就绪或防火墙 NAT 未就绪导致启动暂缓时，保留开启态并进入「已挂起」状态，后台轻量守护与 `nat-start` 在网络与防火墙就绪后自动重新…",
+      "在「附加功能 → 代理行为」新增路由器「本机代理」开关与「配置域名」管理弹窗：支持一键开关路由器自身流量代理，内置默认域名补充 `githubusercontent.com` 与 Entware `opkg` 源（`bin.entwar…",
+      "修复 Xray 分流模式下 `DIRECT` 直连命中 `router` 集合 IP 时触发本机自回环超时的问题，将 `router` 集合严格隔离至路由器本机出站链路，不再影响任何局域网客户端设备的代理行为（#34009）。",
+      "修复开启 IPv6 代理后实际仍默认回落走 IPv4 出口的问题：定制版 Xray 透明嗅探对真实 IPv6 连接改为仅用于域名分流而保留原始 IPv6 目标（IPv4 仍由远端解析域名以优化 CDN 调度）；补齐 IPv6 透明 DN…"
     ],
     "packages": {
       "hnd_full": {
         "file": "fancyss_hnd_full.tar.gz",
-        "sha256": "ab6e4befbc49563f021b2532000de33aa8d7084b4ab78a03878731e41f7f2db7",
-        "size": 16326662
+        "sha256": "d9d038fd5e67bb6a0c9b2f44ca58a65975fb24fe358efee7211dda147b36f0ab",
+        "size": 16370155
       },
       "hnd_lite": {
         "file": "fancyss_hnd_lite.tar.gz",
-        "sha256": "ace8f77e674c6d5a167dc876c3d5ee66982df4d7e178745615bbb78ac4254ca5",
-        "size": 12156531
+        "sha256": "fcbc6713b7fb1dd8b9a8e266d670926f530a4714ca0d1f7d85452aeb474fac71",
+        "size": 12198672
       },
       "hnd_v8_full": {
         "file": "fancyss_hnd_v8_full.tar.gz",
-        "sha256": "946037290af52874f1891891e102342db6b0ea4599b86425692388fd8f981770",
-        "size": 16405383
+        "sha256": "3d324a47718eab97db36081b6d57a56bf00696ccfc081b81278450fdfdfd7db5",
+        "size": 16452472
       },
       "hnd_v8_lite": {
         "file": "fancyss_hnd_v8_lite.tar.gz",
-        "sha256": "3da396d9ae7a6b4713586f96eb17fcffef9dd5efb9bfb999e597953d47da7118",
-        "size": 12448706
+        "sha256": "d3120d37de158d5188c286bdf40de56626e3e81c512cc7d2efc95bc4b069a1d2",
+        "size": 12492313
       },
       "qca_full": {
         "file": "fancyss_qca_full.tar.gz",
-        "sha256": "52deffde4c035ec7a1ccd364dad63d5ccd0b9e3f69918d6271fc04bff7dc4649",
-        "size": 16679140
+        "sha256": "5fbc49b5e587076460fa3b1c0c1b2721742702e395295c412d8b25c73eff2ca6",
+        "size": 16722443
       },
       "qca_lite": {
         "file": "fancyss_qca_lite.tar.gz",
-        "sha256": "cb7970ecfa72908c5eea80e88967fca3f353cde2828c6b45a648d83292bb7dd9",
-        "size": 12533744
+        "sha256": "5da7025d3ea0c0a82b3bf136de494f49b8149cf9c2ef68201552d29a1d482079",
+        "size": 12577413
       },
       "arm_full": {
         "file": "fancyss_arm_full.tar.gz",
-        "sha256": "f1232b1d0aba04c5ecc25181f604b4f6044021ab590a402ba06ca9b5dccb0ec0",
-        "size": 16769605
+        "sha256": "1c4a58f13fa5fdb65ae26d75e4342fc0e3246e9a41b2b5b3a87ca192dc53eba8",
+        "size": 16804132
       },
       "arm_lite": {
         "file": "fancyss_arm_lite.tar.gz",
-        "sha256": "2f68fedd954268e25e2da99ec2ce49efd4b3c08c2d00c1edb4d9fac88acef34e",
-        "size": 12596479
+        "sha256": "204b4ad4a815ac108a6ef152175333781907f4e64fe63350a7a777aaac9313db",
+        "size": 12630256
       },
       "mtk_full": {
         "file": "fancyss_mtk_full.tar.gz",
-        "sha256": "e45cfd00384f711b419a58ec20bcf395b4eba16f1b77f748ce368282d780a455",
-        "size": 16295709
+        "sha256": "71cd74805c442939c5dde64e911c9d6f2f2a8b7f65e8ca111cefaeb049315c51",
+        "size": 16340045
       },
       "mtk_lite": {
         "file": "fancyss_mtk_lite.tar.gz",
-        "sha256": "7516303e6387b8160a073eff31813eca6af642d0af83641039755bcf938067fb",
-        "size": 12360598
+        "sha256": "1311a4084f448e89283d43a130a226fc6058e55ffbaefb0dc03163a70a351302",
+        "size": 12404881
       },
       "ipq32_full": {
         "file": "fancyss_ipq32_full.tar.gz",
-        "sha256": "1489d92c9830bcb3416cf716df139bb770b5ef71a781f87477cac545a30945ca",
-        "size": 16303369
+        "sha256": "6d8b05328950f34aee0bd6f0aa577ffd8030dd6e3fcadd801d1d076835927343",
+        "size": 16346982
       },
       "ipq32_lite": {
         "file": "fancyss_ipq32_lite.tar.gz",
-        "sha256": "8ae0787a4d01e71447e8d5f5bf9d7f96262bf5491832b0361d455129ffa50832",
-        "size": 12159643
+        "sha256": "abe5b144a7ed074f57dce3e42a27fd96d20c0626a8ae6fb8b28b6caa21a9712d",
+        "size": 12201471
       },
       "ipq64_full": {
         "file": "fancyss_ipq64_full.tar.gz",
-        "sha256": "b4d10192cbc14bdaa3e953e8faeaf74d65e50473e703bd66cf8799607b916b6b",
-        "size": 15901652
+        "sha256": "783a6cdc6d5ba9d9a2c1fd9fee17e285e5c8f80b1752c294f7b42509bcc9dad5",
+        "size": 15944267
       },
       "ipq64_lite": {
         "file": "fancyss_ipq64_lite.tar.gz",
-        "sha256": "9b4ce89c03fd300ad1894c68c641c02314fc7ad5514f3ef7a9d701997bc023e8",
-        "size": 11966315
+        "sha256": "510d1291e99bd42e9041fe4177a4f59f6a6c35c9a51a8aebe6f83a44f0ad655d",
+        "size": 12009110
       }
     }
-  }
+  },
+  "prerelease": null
 }
