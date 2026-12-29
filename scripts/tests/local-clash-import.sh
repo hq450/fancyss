@@ -32,7 +32,8 @@ source "$repo/fancyss/scripts/ss_local_import.sh"
 source <(sed -n '/^pick_node_tool(){/,/^}/p; /^sub_validate_jsonl_file(){/,/^}/p' "$repo/fancyss/scripts/ss_node_subscribe.sh")
 LOCAL_SPLIT_META_VALID=0
 LOCAL_SPLIT_META=""
-echo_date() { :; }
+LOGS="$DIR/logs.txt"
+echo_date() { printf '%s\n' "$*" >> "$LOGS"; }
 cat > "$DIR/upload" <<'EOF'
 proxies:
   - {name: Base, type: ss, server: one.invalid, port: 443, cipher: aes-128-gcm, password: "abc +@"}
@@ -43,10 +44,42 @@ sub_import_prepare_nodes "$tool" "$DIR/upload" full
 jq -es 'length == 3 and all(.[]; has("group")==false and has("_source")==false and has("_profile_id")==false and has("_id")==false)' "$DIR/input" >/dev/null
 sub_import_prepare_nodes "$tool" "$DIR/upload" lite
 jq -es 'length == 2 and .[0].name=="Base" and (.[0].password|@base64d)=="abc +@" and .[1].name=="AnyTLS"' "$DIR/input" >/dev/null
+
+# Partial-invalid Clash YAML (e.g. 1 broken/info entry alongside valid nodes): skip broken entry & import valid ones.
+: > "$LOGS"
 echo '  - {type: trojan, name: incomplete}' >> "$DIR/upload"
+sub_import_prepare_nodes "$tool" "$DIR/upload" full
+jq -es 'length == 3' "$DIR/input" >/dev/null
+jq -e '.invalid_lines == 1 and .kept_nodes == 3' "$DIR/summary.json" >/dev/null
+grep -q "已跳过并继续导入其余 3 个有效节点" "$LOGS"
+
+# All-invalid Clash YAML (0 valid nodes) must still fail with clear diagnostic.
+: > "$LOGS"
+printf 'proxies:\n  - {type: trojan, name: incomplete}\n' > "$DIR/upload"
 if sub_import_prepare_nodes "$tool" "$DIR/upload" full; then exit 1; fi
+grep -q "字段缺失或格式无效" "$LOGS"
+
+# Lite-only filtered YAML (0 kept nodes on lite) must fail with package filter diagnostic.
+: > "$LOGS"
+printf 'proxies:\n  - {name: FullOnly, type: tuic, server: three.invalid, port: 443, uuid: 11111111-1111-1111-1111-111111111111, password: secret}\n' > "$DIR/upload"
+if sub_import_prepare_nodes "$tool" "$DIR/upload" lite; then exit 1; fi
+grep -q "被当前 lite 包型过滤" "$LOGS"
+
+# proxy-providers only / payload only / proxy-groups only must fail with specific diagnostic.
+: > "$LOGS"
+printf 'proxy-providers:\n  sub:\n    type: http\n    url: https://example.invalid\n' > "$DIR/upload"
+if sub_import_prepare_nodes "$tool" "$DIR/upload" full; then exit 1; fi
+grep -q "proxy-providers" "$LOGS"
+
+: > "$LOGS"
+printf 'payload:\n  - DOMAIN,example.invalid\n' > "$DIR/upload"
+if sub_import_prepare_nodes "$tool" "$DIR/upload" full; then exit 1; fi
+grep -q "规则列表" "$LOGS"
+
+: > "$LOGS"
 printf 'proxy-groups:\n  - {name: Direct, type: select, proxies: [DIRECT]}\n' > "$DIR/upload"
 if sub_import_prepare_nodes "$tool" "$DIR/upload" full; then exit 1; fi
+grep -q "未检测到顶层 proxies:" "$LOGS"
 
 # Recorded shape of a node-tool dry-run: existing rows precede appended rows.
 preview() {

@@ -2290,7 +2290,8 @@ export const HINTS = {
       {
         type: 'list',
         items: [
-          { lead: '支持格式', text: 'Clash / Mihomo YAML（`.yaml` / `.yml`），以及明文或 Base64 编码的节点列表（`.txt`）。' },
+          { lead: '支持格式', text: '标准 Clash / Mihomo YAML（`.yaml` / `.yml`，需包含顶层展开的 `proxies:` 节点段），以及明文或 Base64 编码的节点列表（`.txt`）。' },
+          { lead: '注意事项', text: '不支持仅含 `proxy-providers:` 远程引用、规则 `payload:` 或未展开 YAML 锚点（`<<: *xxx`）的文件；文件内若有少量残缺条目会自动跳过并导入其余有效节点。' },
           { lead: '大小限制', text: '单个文件最大支持 **4 MiB**。' },
         ],
       },
