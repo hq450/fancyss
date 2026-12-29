@@ -13,6 +13,7 @@ fancyss Changelog
    - fix	彻底修复 Xray 分流模式下 `DIRECT` 直连访问命中 `router` 集合的目标 IP 时触发本机自回环超时的问题，并将 `router` 集合严格隔离至路由器本机 `OUTPUT` 链（不再介入或影响任何局域网客户端设备的代理行为）（#34009）。
    - add	在「附加功能 → 代理行为」新增路由器「本机代理」开关与「配置域名」管理弹窗：内置 `rotlist` 补充 `githubusercontent.com` 与 Entware `opkg` 源（`bin.entware.net` / `entware.diversion.ch`），并提供 Tailscale 协调服务器、Telegram 推送、Entware 官方源等快捷预置与自定义域名管理，保存仅热重载分流 DNS、不中断现有连接，回国模式下自动暂停。
    - fix	修复高级分流选择「全局引流」且点击确认知晓风险后，应用或保存时仍提示「未确认全局引流风险」无法提交的问题，并顺手消除冷启动日志中偶现的 `chinadns_load_cache_cfg: not found` 提示。
+   - fix	修复开启 IPv6 代理后实际仍默认回落走 IPv4 出口的问题：定制版 Xray 透明嗅探对真实 IPv6 连接改为仅用于域名分流而保留原始 IPv6 目标（IPv4 仍保持域名还原供远端就近解析 CDN，并补充非标准 TLS/推送/IoT 排除名单）；同时补齐 IPv6 透明 DNS 劫持与双栈 `:1053` 监听，放宽缺少 IPv6 策略路由/TPROXY 时的能力门槛（允许 IPv6 TCP 正常代理、仅自动跳过 IPv6 UDP），并在启动日志、待就绪自动拉起监测与详细状态看板中准确提示 IPv6 启用或回退状态。
 
 3.7.0（20261228）
 

@@ -355,12 +355,13 @@ live_dns_files() (
 	done
 )
 live_dns_start() (
-	local pid ticks wait_ms=5000 core_bin=""
+	local pid ticks wait_ms=5000 core_bin="" dns_specs="--spec tcp4:1053 --spec udp4:1053"
 	cd "$live" &&
 		host_dns_start &&
 		read -r pid ticks <dns.worker &&
 		{ [ ! -f smart ] || wait_ms=8000; } &&
-		"$proc" wait-all --pid "$pid" --start-time "$ticks" --spec tcp4:1053 --spec udp4:1053 --timeout-ms "$wait_ms" >/dev/null &&
+		{ [ ! -f v6.sets ] || dns_specs="--spec tcp6:1053 --spec udp6:1053"; } &&
+		"$proc" wait-all --pid "$pid" --start-time "$ticks" $dns_specs --timeout-ms "$wait_ms" >/dev/null &&
 		if slot_is_standalone .; then
 			core_bin=$(slot_core_bin .) && owned core.worker "$core_bin" "$PWD/standalone.json"
 		else

@@ -3264,7 +3264,7 @@ function effectivePlan(profiles, { mainMode, proxyIpv6, capabilities, nodes, cur
   const remainingMode = remainingModePre;
   const v6 = Boolean(proxyIpv6 && capabilities?.ipv6Ready !== false && !capabilities?.ipv6Deferred &&
     capabilities?.ipsetV6 !== false && capabilities?.ip6tables !== false &&
-    capabilities?.policyRoutingV6 !== false && capabilities?.redirectV6 !== false && capabilities?.tproxyV6 !== false);
+    capabilities?.redirectV6 !== false);
   const dual = c => v6 && capabilities?.xtMacV6 !== false &&
     (c.members || []).some(m => m.enabled !== false && m.ipv6_mode === 'mac' && isValidMac(m.mac));
   const v4Capable = c => (c.members || []).some(m => m.enabled !== false && (m.match_mode === 'ip' || capabilities?.xtMacV4 !== false));
@@ -4170,8 +4170,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
   if (family === 'ipv6') {
     if (capabilities?.ipv6Deferred || capabilities?.ipv6Ready === false) return direct('IPv6 代理尚未就绪');
     if (capabilities?.ipsetV6 === false) return direct('固件缺少 IPv6 地址集合支持');
-    if (capabilities?.ip6tables === false || capabilities?.policyRoutingV6 === false ||
-        capabilities?.redirectV6 === false || capabilities?.tproxyV6 === false) return direct('固件不具备 IPv6 透明代理所需能力');
+    if (capabilities?.ip6tables === false || capabilities?.redirectV6 === false) return direct('固件不具备 IPv6 透明代理所需能力');
     if (!proxyIpv6) return direct('IPv6 未代理');
     if (capabilities?.xtMacV6 === false) notes.push('固件无法按 MAC 接管 IPv6，使用默认主机策略。');
   }

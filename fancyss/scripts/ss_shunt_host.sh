@@ -666,7 +666,7 @@ host_stop_ipv6_defer_watcher() {
 }
 
 host_check_ipv6_defer_watcher() {
-	local slot="" dual_json="" wf="/tmp/fancyss-host/ipv6_defer.pid"
+	local slot="" dual_json="" wf="/tmp/fancyss-host/ipv6_defer.pid" v6_reason=""
 	host_stop_ipv6_defer_watcher
 	type nvram >/dev/null 2>&1 || return 0
 	[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || return 0
@@ -678,9 +678,12 @@ host_check_ipv6_defer_watcher() {
 	[ -s "$dual_json" ] || return 0
 	# Only watch if IPv6 proxy was requested, not active yet, and WAN IPv6 is transiently absent.
 	jq -e '.requested == true and .v6 == null' "$dual_json" >/dev/null 2>&1 || return 0
+	v6_reason=$(jq -r '.reason // ""' "$dual_json" 2>/dev/null || true)
+	case "$v6_reason" in
+	wan_not_ready|deferred) ;;
+	*) return 0 ;;
+	esac
 	. /koolshare/scripts/ss_wan.sh 2>/dev/null || return 0
-	fss_wan_refresh >/dev/null 2>&1 || :
-	[ -z "${FSS_WAN6_ADDR:-}" ] || return 0
 	echo_date "ℹ️检测到已开启IPv6代理但WAN IPv6暂未就绪，已启动后台监测（就绪后自动拉起双栈）..."
 	(
 		local i=0
@@ -689,7 +692,7 @@ host_check_ipv6_defer_watcher() {
 			[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || exit 0
 			[ "$(dbus get ss_basic_proxy_ipv6 2>/dev/null)" = 1 ] || exit 0
 			fss_wan_refresh >/dev/null 2>&1 || :
-			if [ -n "${FSS_WAN6_ADDR:-}" ] && fss_wan_probe 6 >/dev/null 2>&1; then
+			if ip -6 route show default 2>/dev/null | grep -q default && fss_wan_probe 6 >/dev/null 2>&1; then
 				sleep 2
 				[ "$(dbus get ss_basic_enable 2>/dev/null)" = 1 ] || exit 0
 				/bin/sh /koolshare/ss/ssconfig.sh restart >/dev/null 2>&1 || :

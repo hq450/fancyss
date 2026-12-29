@@ -470,8 +470,7 @@ function createShuntStore(bridge, productionGuard = false) {
 
   const proxyIpv6 = computed(() => ipv6Requested.value && capabilities.value?.ipv6Ready === true &&
     !capabilities.value?.ipv6Deferred && capabilities.value?.ipsetV6 !== false &&
-    capabilities.value?.ip6tables !== false && capabilities.value?.redirectV6 !== false && capabilities.value?.tproxyV6 !== false &&
-    capabilities.value?.policyRoutingV6 !== false);
+    capabilities.value?.ip6tables !== false && capabilities.value?.redirectV6 !== false);
   const deviceIpv6 = computed(() => proxyIpv6.value && capabilities.value?.xtMacV6 !== false);
   const ipv6Label = computed(() => proxyIpv6.value
     ? (capabilities.value?.xtMacV6 === false ? 'IPv6 已启用 · 无 MAC 匹配' : 'IPv6 代理已就绪')

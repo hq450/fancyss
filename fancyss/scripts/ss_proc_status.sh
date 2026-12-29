@@ -1070,8 +1070,11 @@ cmd_json_lite() {
 	fi
 
 	# 5. Network / rules / nodes / lists metadata
-	local v6_en="false" v6_def="false" udp_en="false" dns_hijack="true"
-	[ "${ss_basic_proxy_ipv6}" = "1" ] && v6_en="true"
+	local v6_req="false" v6_en="false" v6_def="false" v6_reason="" v6_udp_deg="false" udp_en="false" dns_hijack="true"
+	if [ "${ss_basic_proxy_ipv6}" = "1" ]; then
+		v6_req="true"
+		v6_en="true"
+	fi
 	[ -f /tmp/.fss_ipv6_proxy_deferred ] && v6_def="true"
 	[ "${ss_basic_dns_hijack:-1}" = "0" ] && dns_hijack="false"
 	local bridge="br0"
@@ -1116,12 +1119,44 @@ cmd_json_lite() {
 			tproxy_v6_active="true"
 		fi
 	fi
+	local dual_v6_req="false" dual_v6_ok="false" dual_v6_reason=""
 	if [ "$enabled_num" = "1" ] && [ -n "$slot_dir" ] && [ -r "$slot_dir/dual/dual.json" ]; then
-		IFS='|' read -r dual_udp_v4 dual_udp_v6 <<-EOF
-		$(jq -r '[(.v4.udpRoute == true), (.v6.udpRoute == true)] | map(tostring) | join("|")' "$slot_dir/dual/dual.json" 2>/dev/null || echo 'false|false')
+		IFS='|' read -r dual_udp_v4 dual_udp_v6 dual_v6_req dual_v6_ok dual_v6_reason <<-EOF
+		$(jq -r '[(.v4.udpRoute == true), (.v6.udpRoute == true), (.requested == true), (.v6 != null), (.reason // "")] | map(tostring) | join("|")' "$slot_dir/dual/dual.json" 2>/dev/null || echo 'false|false|false|false|')
 		EOF
 		[ "$dual_udp_v4" = "true" ] && tproxy_v4_active="true"
 		[ "$dual_udp_v6" = "true" ] && tproxy_v6_active="true"
+		if [ "$dual_v6_ok" = "true" ]; then
+			v6_en="true"
+			v6_def="false"
+			if [ "$dual_udp_v6" != "true" ] && [ -r "$slot_dir/snapshot" ] &&
+				jq -e '((.capabilities.tproxyV6 == false) or (.capabilities.policyRoutingV6 == false)) and ((.profiles.default_gate.udp == true) or ([.profiles.devices[]? | select(.enabled != false and .gate.udp == true)] | length > 0))' "$slot_dir/snapshot" >/dev/null 2>&1; then
+				v6_udp_deg="true"
+			fi
+		elif [ "$dual_v6_req" = "true" ]; then
+			v6_reason="$dual_v6_reason"
+			case "$v6_reason" in
+			wan_not_ready|deferred)
+				v6_en="true"
+				v6_def="true"
+				;;
+			*)
+				v6_en="false"
+				v6_def="false"
+				;;
+			esac
+		else
+			v6_en="false"
+			v6_def="false"
+		fi
+	fi
+	local dns6_pkts="" nat6_pre=""
+	if [ "$v6_en" = "true" ] && [ "$v6_def" != "true" ] && type ip6tables >/dev/null 2>&1; then
+		nat6_pre="$(ip6tables -nvL PREROUTING -t nat 2>/dev/null || true)"
+		if printf '%s\n' "$nat6_pre" | grep -q 'SHADOWSOCKS6_DNS'; then
+			dns6_pkts="$(printf '%s\n' "$nat6_pre" | awk '$3=="SHADOWSOCKS6_DNS" {print $1; exit}')"
+			[ -n "$dns6_pkts" ] || dns6_pkts="0"
+		fi
 	fi
 	if [ "$tproxy_v4_active" = "true" ] || [ "$tproxy_v6_active" = "true" ]; then
 		udp_en="true"
@@ -1181,7 +1216,11 @@ cmd_json_lite() {
 		fi
 
 		if [ "$dns_up" -gt 0 ] && [ "$dns_port_ok" -gt 0 ]; then
-			_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053，DNS 劫持规则命中 ${dns_pkts} 包" "network"
+			if [ -n "$dns6_pkts" ]; then
+				_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053（IPv4/IPv6 双栈），DNS 劫持规则命中 IPv4 ${dns_pkts} 包 / IPv6 ${dns6_pkts} 包" "network"
+			else
+				_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053，DNS 劫持规则命中 ${dns_pkts} 包" "network"
+			fi
 		else
 			_add_chk "dns" "err" "DNS 引擎异常 (${dns_plan_name})" "进程存活=${dns_up}，:1053 监听=${dns_port_ok}" "processes"
 		fi
@@ -1200,6 +1239,21 @@ cmd_json_lite() {
 			fi
 		else
 			_add_chk "fw" "err" "未检测到 SHADOWSOCKS 防火墙规则" "nat/mangle PREROUTING 均未挂入代理链，透明代理未接管流量" "network"
+		fi
+
+		if [ "$v6_req" = "true" ] && [ "$v6_en" != "true" ] && [ -n "$v6_reason" ]; then
+			local v6_msg=""
+			case "$v6_reason" in
+			ip6tables_unavailable) v6_msg="固件缺少 ip6tables 支持" ;;
+			ipset6_unavailable) v6_msg="固件缺少 IPv6 ipset 支持" ;;
+			redirect6_unavailable) v6_msg="固件缺少 ip6tables NAT REDIRECT 支持" ;;
+			*) v6_msg="$v6_reason" ;;
+			esac
+			_add_chk "ipv6" "warn" "IPv6 代理已回退纯 IPv4" "已勾选 IPv6 代理，但${v6_msg}，本次仅代理 IPv4 并过滤代理域名 AAAA" "network"
+		elif [ "$v6_req" = "true" ] && [ "$v6_def" = "true" ]; then
+			_add_chk "ipv6" "info" "IPv6 代理等待线路就绪" "当前 WAN IPv6 尚未就绪，已先以纯 IPv4 运行并启动后台监测（就绪后自动拉起双栈）" "network"
+		elif [ "$v6_udp_deg" = "true" ]; then
+			_add_chk "ipv6" "info" "IPv6 仅启用 TCP 透明代理" "当前固件缺少 IPv6 TPROXY 或策略路由，IPv6 TCP 代理正常，IPv6 UDP 已自动跳过" "network"
 		fi
 
 		if [ "$is_vnode" = "true" ] || [ "$total_vnodes" -gt 0 ]; then

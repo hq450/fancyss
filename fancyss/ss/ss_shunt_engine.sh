@@ -936,8 +936,13 @@ host_smartdns() (
 	smartdns_write_nocache_domains "$PWD/nocache.txt"
 	cache_base="${root}/smartdns_${smrt_mode}.cache"
 	{
-		echo "bind 0.0.0.0:1053"
-		echo "bind-tcp 0.0.0.0:1053"
+		if [ "$v6" = 1 ]; then
+			echo "bind [::]:1053"
+			echo "bind-tcp [::]:1053"
+		else
+			echo "bind 0.0.0.0:1053"
+			echo "bind-tcp 0.0.0.0:1053"
+		fi
 		echo "log-file $PWD/smart.log"
 		echo 'log-size 64k'
 		echo 'log-num 1'
@@ -1204,7 +1209,11 @@ host_chinadns() {
 		[ -n "$node_dnl" ] && has_node=1
 	fi
 	{
-		echo "bind-addr 0.0.0.0"
+		if [ "$v6" = 1 ]; then
+			echo "bind-addr ::"
+		else
+			echo "bind-addr 0.0.0.0"
+		fi
 		echo "bind-port 1053"
 		echo "proxy-server socks5://127.0.0.1:23456"
 		echo "proxy-group gfw$black"
@@ -1337,12 +1346,14 @@ render_dns() {
 	fi
 	host_generate_hosts
 	host_prepare_airport_dns || return 1
+	local dns_listen="0.0.0.0:1053"
+	[ "$v6" != 1 ] || dns_listen="[::]:1053"
 	if [ "$(jq -r .capabilities.dnsPlan snapshot)" = smartdns ];then
-		eng_log "生成smartdns运行时配置（监听 0.0.0.0:1053）..."
+		eng_log "生成smartdns运行时配置（监听 ${dns_listen}）..."
 		host_smartdns "$v6"
 		return $?
 	fi
-	eng_log "生成chinadns-ng运行时配置（监听 0.0.0.0:1053）..."
+	eng_log "生成chinadns-ng运行时配置（监听 ${dns_listen}）..."
 	host_chinadns "$v6"
 }
 
@@ -1393,12 +1404,26 @@ project_material() (
 )
 
 prepare_slot() (
-	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t v4_ok v6_ok f_ok
+	local key="${id%?}$slot" material="$root/$gen/material" family xt prefix addrtype all t v4_ok v6_ok v6_req v6_reason v6_udp v6_reason_msg f_ok
 	mkdir "$slot" && cd "$slot" && echo "$key" >owner && echo "$iface $addr" >ingress || exit 1
 	project_material "$material" "$key" "$root/request.json" || exit 1
-	read -r v4_ok v6_ok <<-EOF
-	$(jq -r '[(.v4!=null),(.v6!=null)]|@tsv' dual/dual.json)
+	read -r v4_ok v6_ok v6_req v6_reason v6_udp <<-EOF
+	$(jq -r '[(.v4!=null),(.v6!=null),(.requested==true),(.reason // "-"),(.v6.udpRoute==true)]|@tsv' dual/dual.json)
 	EOF
+	[ "$v6_reason" != "-" ] || v6_reason=""
+	if [ "$v6_req" = true ] && [ "$v6_ok" != true ]; then
+		case "$v6_reason" in
+		wan_not_ready|deferred) v6_reason_msg="WAN IPv6 尚未就绪" ;;
+		ip6tables_unavailable) v6_reason_msg="固件缺少 ip6tables 支持" ;;
+		ipset6_unavailable) v6_reason_msg="固件缺少 IPv6 ipset 支持" ;;
+		redirect6_unavailable) v6_reason_msg="固件缺少 ip6tables NAT REDIRECT 支持" ;;
+		*) v6_reason_msg="${v6_reason:-运行条件不足}" ;;
+		esac
+		eng_log "⚠️ 已勾选 IPv6 代理，但${v6_reason_msg}，本次已自动回退至纯 IPv4 代理并过滤代理域名 AAAA！"
+	elif [ "$v6_ok" = true ] && [ "$v6_udp" != true ] &&
+		jq -e '((.capabilities.tproxyV6 == false) or (.capabilities.policyRoutingV6 == false)) and ((.profiles.default_gate.udp == true) or ([.profiles.devices[]? | select(.enabled != false and .gate.udp == true)] | length > 0))' snapshot >/dev/null 2>&1; then
+		eng_log "ℹ️ 当前固件缺少 IPv6 TPROXY 或策略路由，IPv6 已启用 TCP 透明代理（已自动跳过 IPv6 UDP）。"
+	fi
 	for family in 4 6;do
 		if [ "$family" = 4 ]; then f_ok=$v4_ok; else f_ok=$v6_ok; fi
 		[ "$f_ok" = true ] || continue
@@ -1437,7 +1462,7 @@ worker_log() {
 	[ -n "$ticks" ] && echo "$pid $ticks" >"$out"
 }
 listeners() {
-	local pid ticks dns_wait=5000 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=6000
+	local pid ticks dns_wait=5000 core_bin="" core_proto="" socks_port=23456 redir_port=0 core_wait=6000 dns_specs="--spec tcp4:1053 --spec udp4:1053"
 	if slot_is_standalone .; then
 		core_bin=$(slot_core_bin .) || return 1
 		read -r core_proto socks_port redir_port <<-EOF
@@ -1457,7 +1482,8 @@ listeners() {
 	fi
 	owned dns.worker "$(host_dns_bin "$PWD")" "$PWD/dns.conf" && read -r pid ticks <dns.worker || return 1
 	[ ! -f smart ] || dns_wait=8000
-	"$proc" wait-all --pid "$pid" --start-time "$ticks" --spec tcp4:1053 --spec udp4:1053 --timeout-ms "$dns_wait" >/dev/null || return 1
+	[ ! -f v6.sets ] || dns_specs="--spec tcp6:1053 --spec udp6:1053"
+	"$proc" wait-all --pid "$pid" --start-time "$ticks" $dns_specs --timeout-ms "$dns_wait" >/dev/null || return 1
 }
 
 host_xray_gomemlimit() {
@@ -1480,7 +1506,7 @@ host_xray_gomemlimit() {
 }
 
 launch() (
-	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid dns_ticks dns_wait=5000 ipt_pid="" fam_list="" xmem=""
+	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid dns_ticks dns_wait=5000 dns_specs="--spec tcp4:1053 --spec udp4:1053" dns_bind="0.0.0.0:1053" ipt_pid="" fam_list="" xmem=""
 	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=6000 core_lbl=""
 	cd "$slot" || exit 1
 	while read -r port proto af; do
@@ -1491,11 +1517,12 @@ launch() (
 	done
 	dns_name=chinadns-ng
 	if [ -f smart ]; then dns_name=smartdns; dns_wait=8000; fi
+	if [ -f v6.sets ]; then dns_specs="--spec tcp6:1053 --spec udp6:1053"; dns_bind="[::]:1053"; fi
 	# Start DNS and wait for :1053 BEFORE starting the proxy core so Xray's
 	# burstObservatory and domain-based nodes never race against DNS boot.
 	host_dns_start || exit 1
 	read -r dns_pid dns_ticks <dns.worker
-	if ! "$proc" wait-all --pid "$dns_pid" --start-time "$dns_ticks" --spec tcp4:1053 --spec udp4:1053 --timeout-ms "$dns_wait" >/dev/null; then
+	if ! "$proc" wait-all --pid "$dns_pid" --start-time "$dns_ticks" $dns_specs --timeout-ms "$dns_wait" >/dev/null; then
 		eng_log "⚠️ ${dns_name}启动或 :1053 端口就绪检测失败！"
 		exit 1
 	fi
@@ -1570,7 +1597,7 @@ launch() (
 			dual_table filter add && dual_table mangle add && dual_table nat add || exit 1
 	done
 	eng_log "写入iptables规则到nat/mangle/filter表中（${fam_list:-IPv4}，网桥 ${iface}）..."
-	eng_log "开启DNS劫持功能，防止DNS污染（LAN/VPN -> 0.0.0.0:1053）..."
+	eng_log "开启DNS劫持功能，防止DNS污染（LAN/VPN -> ${dns_bind}）..."
 )
 
 probe_dns() {

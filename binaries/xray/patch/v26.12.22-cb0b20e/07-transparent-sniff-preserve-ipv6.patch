@@ -1,0 +1,117 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 7/7] Preserve original IPv6 target on transparent dokodemo sniffing under routeOnly=false
+
+When transparent dokodemo-door/tunnel inbounds run with sniffing.routeOnly=false
+(to restore domains for remote IPv4 CDN localization), overriding an IPv6
+destination with a domain name drops the client's IPv6 address-family intent:
+standard proxy wire protocols carry only IPv4/IPv6/Domain, so dual-stack proxy
+servers receiving a domain commonly default to IPv4 egress even when the LAN
+client explicitly opened an IPv6 connection.
+
+Keep ob.Target as the original IPv6 destination on dokodemo-door/tunnel inbounds
+while still populating ob.RouteTarget with the sniffed domain so domain-based
+routing rules match normally. IPv4 transparent traffic (including IPv4-mapped
+IPv6 normalized by net.IPAddress) continues to override ob.Target for remote
+CDN resolution. FakeDNS flows and non-transparent inbounds are unaffected.
+Includes Go unit test (app/dispatcher/dispatcher_fancyss_test.go).
+---
+
+diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
+index f7811ab..3206155 100644
+--- a/app/dispatcher/default.go
++++ b/app/dispatcher/default.go
+@@ -249,6 +249,20 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
+ 	return false
+ }
+ 
++func shouldRouteOnlyForSniff(inbound *session.Inbound, req session.SniffingRequest, origTarget net.Destination, protocol string, isFakeIP bool) bool {
++	if protocol == "fakedns" || protocol == "fakedns+others" || isFakeIP {
++		return false
++	}
++	if req.RouteOnly {
++		return true
++	}
++	if inbound != nil && (inbound.Name == "dokodemo-door" || inbound.Name == "tunnel") &&
++		origTarget.Address != nil && origTarget.Address.Family().IsIPv6() {
++		return true
++	}
++	return false
++}
++
+ // Dispatch implements routing.Dispatcher.
+ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destination) (*buf.Link, error) {
+ 	if !destination.IsValid() {
+@@ -294,7 +308,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
+ 				if fkr0, ok := d.fdns.(dns.FakeDNSEngineRev0); ok && fkr0.IsIPInIPPool(ob.Target.Address) {
+ 					isFakeIP = true
+ 				}
+-				if sniffingRequest.RouteOnly && protocol != "fakedns" && protocol != "fakedns+others" && !isFakeIP {
++				if shouldRouteOnlyForSniff(session.InboundFromContext(ctx), sniffingRequest, ob.Target, protocol, isFakeIP) {
+ 					ob.RouteTarget = destination
+ 				} else {
+ 					ob.Target = destination
+@@ -349,7 +363,7 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
+ 			if fkr0, ok := d.fdns.(dns.FakeDNSEngineRev0); ok && fkr0.IsIPInIPPool(ob.Target.Address) {
+ 				isFakeIP = true
+ 			}
+-			if sniffingRequest.RouteOnly && protocol != "fakedns" && protocol != "fakedns+others" && !isFakeIP {
++			if shouldRouteOnlyForSniff(session.InboundFromContext(ctx), sniffingRequest, ob.Target, protocol, isFakeIP) {
+ 				ob.RouteTarget = destination
+ 			} else {
+ 				ob.Target = destination
+diff --git a/app/dispatcher/dispatcher_fancyss_test.go b/app/dispatcher/dispatcher_fancyss_test.go
+new file mode 100644
+index 0000000..318ea46
+--- /dev/null
++++ b/app/dispatcher/dispatcher_fancyss_test.go
+@@ -0,0 +1,50 @@
++package dispatcher
++
++import (
++	stdnet "net"
++	"testing"
++
++	"github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/common/session"
++)
++
++func TestSniffPreservesIPv6OnDokodemo(t *testing.T) {
++	dokoIn := &session.Inbound{Name: "dokodemo-door"}
++	tunnelIn := &session.Inbound{Name: "tunnel"}
++	socksIn := &session.Inbound{Name: "socks"}
++	reqOverride := session.SniffingRequest{Enabled: true, RouteOnly: false}
++	reqRouteOnly := session.SniffingRequest{Enabled: true, RouteOnly: true}
++
++	v6TCP := net.TCPDestination(net.ParseAddress("2607:f2d8:1:3c::3"), 443)
++	v6UDP := net.UDPDestination(net.ParseAddress("2606:4700:20::681a:d1f"), 443)
++	v4TCP := net.TCPDestination(net.ParseAddress("104.26.12.31"), 443)
++	v4Mapped := net.TCPDestination(net.IPAddress(stdnet.ParseIP("::ffff:104.26.12.31")), 443)
++
++	if !shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, "tls", false) {
++		t.Fatal("dokodemo-door IPv6 TCP must preserve original IPv6 target")
++	}
++	if !shouldRouteOnlyForSniff(tunnelIn, reqOverride, v6UDP, "quic", false) {
++		t.Fatal("tunnel IPv6 UDP must preserve original IPv6 target")
++	}
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, "tls", false) {
++		t.Fatal("dokodemo-door IPv4 TCP must keep domain override when routeOnly=false")
++	}
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4Mapped, "tls", false) {
++		t.Fatal("IPv4-mapped IPv6 must normalize to IPv4 and keep domain override")
++	}
++	if shouldRouteOnlyForSniff(socksIn, reqOverride, v6TCP, "tls", false) {
++		t.Fatal("non-transparent socks inbound must not force routeOnly")
++	}
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, "fakedns", false) {
++		t.Fatal("fakedns protocol must still override target")
++	}
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, "tls", true) {
++		t.Fatal("fake IP target must still override target")
++	}
++	if !shouldRouteOnlyForSniff(dokoIn, reqRouteOnly, v4TCP, "tls", false) {
++		t.Fatal("explicit routeOnly=true must remain honored for IPv4")
++	}
++	if shouldRouteOnlyForSniff(nil, reqOverride, v6TCP, "tls", false) {
++		t.Fatal("nil inbound must not force routeOnly")
++	}
++}

@@ -45,7 +45,8 @@ binaries/xray/patch/
     ├── 03-transparent-freedom-origip.patch   # 3. 透明代理 freedom 直连保留原始目的 IP
     ├── 04-tproxy-udp-sniff-reply-pin.patch   # 4. TPROXY UDP/QUIC 嗅探覆盖回包源 IP 锁定
     ├── 05-handler-add-outbound-json.patch    # 5. HandlerService JSON 出站直注与轻量标签枚举
-    └── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试
+    ├── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试
+    └── 07-transparent-sniff-preserve-ipv6.patch # 7. 透明代理 routeOnly=false 时保留 IPv6 原目标地址
 ```
 
 各补丁相互正交（修改文件集合零重叠），按文件名词典序依次应用：
@@ -112,7 +113,14 @@ binaries/xray/patch/
   - `app/observatory/command/update_config.go`（新增）、`command_grpc.pb.go`、`infra/conf/serial/observatory_json_init.go`（新增）：注册 `/xray.core.app.observatory.command.ObservatoryService/UpdateConfig` gRPC RPC，在进程内直接解析 `{"burstObservatory": ...}` JSON 完成热更新。
   - `app/observatory/burst/hotupdate_test.go`、`app/observatory/command/update_config*_test.go`（新增）：覆盖冷首测延迟/重试、空闲↔活跃↔改成员↔换 URL↔停用全周期与 RPC 解码校验（全量 `-race` 通过）。
 
-### 7. 编译期能力标记（`make_latest_lite.sh`）
+### 7. `07-transparent-sniff-preserve-ipv6.patch` — 透明代理 `routeOnly: false` 时保留 IPv6 原始目标地址
+
+- **修改目的**：在透明代理 `dokodemo-door`/`tunnel` 启用 `routeOnly: false`（供 IPv4 享受远端 CDN 解析）时，若同样把客户端发起的 IPv6 目标地址覆写为域名，主流双栈代理服务端（Hysteria2 / TUIC / 默认 IPv4 优先的 Xray/sing-box/机场节点）收到域名后通常会优先 IPv4 出站，导致开启 IPv6 代理后双栈网站仍全部退回 IPv4。
+- **核心改动位置**：
+  - `app/dispatcher/default.go`：新增 `shouldRouteOnlyForSniff()`，当透明入口（`dokodemo-door`/`tunnel`）原始目标为 IPv6（且非 FakeDNS）时，嗅探域名仅写入 `ob.RouteTarget` 用于分流路由匹配，保留 `ob.Target` 为原始 IPv6 地址；IPv4（含被 `net.IPAddress` 归一化的 IPv4-mapped IPv6）继续覆写 `ob.Target` 以保持远端 CDN 选路。
+  - `app/dispatcher/dispatcher_fancyss_test.go`（新增）：覆盖 `dokodemo-door`/`tunnel` IPv6 TCP/UDP、IPv4、IPv4-mapped IPv6、`socks` 非透明入站、FakeDNS 与显式 `routeOnly: true` 场景。
+
+### 8. 编译期能力标记（`make_latest_lite.sh`）
 
 除了上述源码 `.patch` 文件外，`make_latest_lite.sh` 在 `go build -ldflags` 中注入：
 
