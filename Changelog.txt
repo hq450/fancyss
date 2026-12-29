@@ -1,14 +1,11 @@
 fancyss Changelog
 
 3.7.1（20261229）
-   - fix	修复升级至 3.7.x 时因 DBus 节点库残留 `type` 为空/缺失的异常旧节点触发 `jq: Expected JSON value (while parsing '')` 导致高级分流档案转换失败并中止安装的问题：在 `ss_shunt_archive.sh`、`ss_shunt_bridge_host.sh`、`ss_shunt_catalog.sh` 与 `ss_shunt_backup.sh` 中统一安全归一化 `.type`（非数字值归为 `99/unknown` 并过滤无效 ID 与空白 `identity`，同时防护空 `ss_basic_mode`），并补充 `ss_shunt_archive.sh` 对 `<=3.5.x`（Schema 1）直接升级的 `ssconf_basic_*` 兼容读取。
-   - fix	修复虚拟节点启动后首轮探活（尤其是 TLS / REALITY 与域名型节点）大面积误报离线的问题：调整 `ss_shunt_engine.sh` 启动顺序为先拉起 DNS（ChinaDNS-NG / SmartDNS）并确认 `:1053` TCP/UDP 监听就绪后再启动 Xray；在定制版 Xray 核心（`v26.12.22-cb0b20e-lite`，新增 `06-observatory-hot-update-and-startup-probe.patch`）中为 `burstObservatory` 引入启动 2s 稳定缓冲、消除 `t=0` 双探测碰撞、冷握手首测超时下限提升至 5s，并在本地连通正常时对瞬态失败自动 1.5s 后补测一次。
-   - update	实现主出口全场景 Tier 2 无中断热重载（物理节点 ↔ 虚拟节点、虚拟节点 ↔ 虚拟节点及虚拟节点热增删成员）：定制版 Xray 核心支持空转 `burstObservatory`（零后台协程）并新增 `ObservatoryService/UpdateConfig` gRPC 接口；升级内置 `xapi-tool` 至 `v0.3.5`（新增 `observatory-update` 子命令，自动兼容旧核心回退）与 `node-tool` 至 `v0.1.81`（始终挂载 `ObservatoryService`，将 `observatory` / `balancers` 变更降级为 Tier 2 热重载，并为 `planChanges`/`saveProfiles`/`applyChanges` 引入原子 `mainNodeId` 参数）；重构前端「帐号设置」与「节点管理」由虚拟节点切回物理节点的单次原子提交流程、排除 `fss_data_main_group` 虚假核心签名失配并修正早开状态卡片与重启日志弹窗的切换边界，彻底消除先走冷重启又触发二次热重载的混乱现象。
-   - perf	深度优化 Xray 分流模式下新增/编辑规则并指定新节点出站的热重载耗时（ARM64 机型由原先 11–14s 压缩至 1.6–3.7s）：将热切前置 `curl` 探活 `probe.tags` 严格限定为新增直连主出口（不再阻塞探测规则专用出站与虚拟节点成员），移除临时 `probe.json` 冗余 32 项路由扫描；在 Tier 3 DNS 热重载路径复用既有 `whitelist_ip.txt` / `cn4` / `cn6` 与机场域名解析缓存、合并 `:1053` TCP/UDP 就绪检测为单次 `wait-all`、补全 `node_groups` 辅助代理快速预检、修复 `check_xray_vnode_compat` 在 `inplace` 路径未提前定义的问题，并在发布后自动清理陈旧 `smartdns_*_od_*.cache` 残留缓存。
-   - perf	全面优化高级分流与节点热重载全链路耗时与 CPU/IO 开销：在定制版 Xray 核心（`v26.12.22-cb0b20e-lite`，新增 `05-handler-add-outbound-json.patch`）中新增 `AddOutboundJSON` 与 `ListOutboundTags` gRPC 接口；升级内置 `xapi-tool` 至 `v0.3.4`，引入单连接 HTTP/2（`GrpcConn`）复用并新增 `handler-add-outbound-json`、`routing-verify`、单调用 `routing-replace-rules --verify --witnesses` 与批量 `handler-remove-outbound --tags-file --verify`（自动兼容旧核心回退），将热切节点与分流规则的 gRPC 调用与进程拉起压减至极简批量交互。
-   - perf	升级内置 `node-tool` 至 `v0.1.80` 并同步瘦身：新增 `shunt-hot-prepare`、`catalog-prepare`、`finalize`、`load-pair` 等热路径聚合子命令，将原本分散在 Shell 中的几十次 `jq` / `sha256sum` / 临时文件读写合并下沉至单次 Zig 原生执行；同步去泛型膨胀并引入 Arena 内存池优化，新增能力后全 5 架构二进制体积较 `v0.1.79` 反降 `1~66 KB`（`aarch64` `506 KB`、`armv5te` `1,250 KB`）。
-   - perf	升级内置 `proc-tool` 至 `v0.1.7`（新增 `wait-all` 批量端口就绪核验，支持 `--ports-file` / `--spec` / `--start-time`）并全面精简热重载编排脚本：引入 `snapshot.key` 快速指纹比对跳过整份 JSON 重复深度对比、Tier 0/1/2 事务原地内联核验（省去冗余 `verify local` 冷拉起）、`/tmp` 空间充裕时跳过零块预占磁盘写入，大幅降低 `ssconfig.sh` 与分流脚本的 `jq` / `fork` 频次；同步修复 BusyBox `ash` 下函数前缀环境变量未传递至子脚本的问题。
-   - fix	修复 ChinaDNS-NG 启用机场专属 DoQ 旁路 `smartdns` 时执行 DNS 热重载（`dns-reload`）失败并触发回滚的问题：调整 `host_dns_reload()` 执行顺序，先停止旧 `dns.worker` 与旁路 `smartdns` 再替换运行目录 `airport/` 文件（避免提前删除 `sidecar_*.worker` 导致旧旁路进程残留占用 `127.0.0.1:7914`），并在 Tier 3 DNS 热重载与回滚路径同步清理残留 `sidecar_*.worker` 及修正 `ss_node_domains_airport_targets.tsv` 现网路径。
+   - update	全面打通主出口热重载：节点 ↔ 虚拟节点、虚拟节点 ↔ 虚拟节点切换及虚拟节点成员热增删均支持无中断原地热重载，并修复从虚拟节点切回物理节点时偶发弹出重启日志后又触发二次热重载的问题。
+   - perf	深度优化节点切换与高级分流热重载全链路性能，大幅压减脚本开销与冗余等待，新增或修改分流规则并指定新节点出站的热重载耗时显著缩短（高性能机型由原先 11–14 秒降至约 1.6–3.7 秒），同时瘦身内置工具体积。
+   - fix	修复虚拟节点启动后首轮探活（尤其是 TLS / REALITY 与域名型节点）容易误报离线的问题，改为确保本地 DNS 就绪后再拉起代理核心并优化首测缓冲与瞬态重试机制。
+   - fix	修复升级至 3.7.x 时因旧配置残留缺少协议类型的异常节点导致分流档案转换失败并中止安装的问题，并增强从 3.5.x 旧版本直接升级的兼容性。
+   - fix	修复 ChinaDNS-NG 启用机场专属 DoQ 旁路解析时执行 DNS 热重载失败并触发回滚的问题。
 
 3.7.0（20261228）
 
