@@ -271,14 +271,23 @@
 		return !!(app && app.bridgeCompatibility === 2 && app.pageRevision === revision &&
 			typeof app.createFssBridge === 'function' && typeof w.fssAdminProfileGrant === 'function');
 	}
+	function normalizeCssToken(raw) {
+		var s = String(raw == null ? '' : raw).trim();
+		if (s.length >= 2 && ((s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') ||
+			(s.charAt(0) === "'" && s.charAt(s.length - 1) === "'"))) {
+			s = s.slice(1, -1);
+		}
+		return s.replace(/\/\*\*\//g, '').trim();
+	}
 	function cssMatches(app) {
 		if (!w.getComputedStyle) return true;
 		var root = el('fss_app_v2') || el('fss_shunt_v2');
 		if (!root) return true;
 		var cs = w.getComputedStyle(root);
-		if (cs.getPropertyValue('--fss-page-revision').trim() !== revision) return false;
+		var cssRev = normalizeCssToken(cs.getPropertyValue('--fss-page-revision'));
+		if (cssRev !== revision && cssRev !== revision.replace('.', '0.')) return false;
 		var fp = app && typeof app.cssFingerprint === 'string' ? app.cssFingerprint.trim() : '';
-		if (fp && fp !== '__FSS_CSS_FINGERPRINT__' && cs.getPropertyValue('--fss-css-fingerprint').trim() !== fp) return false;
+		if (fp && fp !== '__FSS_CSS_FINGERPRINT__' && normalizeCssToken(cs.getPropertyValue('--fss-css-fingerprint')) !== fp) return false;
 		return true;
 	}
 	function reloadFreshCss() {

@@ -116,8 +116,12 @@ test('Built dist/shunt-v2.js & dist/shunt-v2.css satisfy production guards and e
     assert(!js.includes(forbidden), `Production JS bundle leaked mock symbol ${forbidden}`);
   }
   assert(css.includes('#fss_app_v2') && css.includes('#fss_shunt_v2'), 'Production CSS missing #fss_app_v2 / #fss_shunt_v2');
-  assert(css.includes('--fss-page-revision:s06.1') || css.includes('--fss-page-revision: s06.1'), 'Production CSS missing page revision');
+  assert(/--fss-page-revision:\s*"s06\.1"/.test(css), 'Production CSS must quote --fss-page-revision as a CSS string token for WebKit/Safari');
+  assert(/--fss-css-fingerprint:\s*"[0-9a-f]{12}"/.test(css), 'Production CSS must quote --fss-css-fingerprint as a CSS string token for WebKit/Safari');
   assert(!css.includes('__FSS_CSS_FINGERPRINT__'), 'Production CSS fingerprint placeholder was not stamped');
+  assert(!/\(\?<[=!]/.test(js), 'Production JS bundle must not contain regex lookbehind assertions (incompatible with Safari < 16.4)');
+  const pageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
+  assert(pageJs.includes('function normalizeCssToken(') && pageJs.includes('replace(/\\/\\*\\*\\//g'), 'ss-shunt-page.js cssMatches must normalize CSS string tokens and WebKit /**/ separators');
 });
 
 // 3. Four-theme ROG/TUF transparent surface tokens & zero .active leakage across all new SFCs

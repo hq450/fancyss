@@ -121,16 +121,20 @@ function tokenizeShellLine(line) {
     return [{ cls: 'comment', text: line }];
   }
   const tokens = [];
-  const re = /(#.*$)|("(?:\\.|[^"\\])*"|'[^']*')|((?:^|(?<=\s))(?:sudo|ipconfig|dscacheutil|killall|systemd-resolve|resolvectl|dig|nslookup|curl|ping)\b)|((?:^|(?<=\s))(?:--?[a-zA-Z0-9_-]+|\/[a-zA-Z0-9_-]+))|(https?:\/\/\S+|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b)/g;
+  const re = /(#.*$)|("(?:\\.|[^"\\])*"|'[^']*')|(^|\s)((?:sudo|ipconfig|dscacheutil|killall|systemd-resolve|resolvectl|dig|nslookup|curl|ping)\b)|(^|\s)(--?[a-zA-Z0-9_-]+|\/[a-zA-Z0-9_-]+)|(https?:\/\/\S+|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b)/g;
   let last = 0;
   let m;
   while ((m = re.exec(line)) !== null) {
     if (m.index > last) tokens.push({ cls: '', text: line.slice(last, m.index) });
     if (m[1]) tokens.push({ cls: 'comment', text: m[1] });
     else if (m[2]) tokens.push({ cls: 'str', text: m[2] });
-    else if (m[3]) tokens.push({ cls: 'kw', text: m[3] });
-    else if (m[4]) tokens.push({ cls: 'flag', text: m[4] });
-    else if (m[5]) tokens.push({ cls: 'num', text: m[5] });
+    else if (m[4]) {
+      if (m[3]) tokens.push({ cls: '', text: m[3] });
+      tokens.push({ cls: 'kw', text: m[4] });
+    } else if (m[6]) {
+      if (m[5]) tokens.push({ cls: '', text: m[5] });
+      tokens.push({ cls: 'flag', text: m[6] });
+    } else if (m[7]) tokens.push({ cls: 'num', text: m[7] });
     last = m.index + m[0].length;
   }
   if (last < line.length) tokens.push({ cls: '', text: line.slice(last) });
