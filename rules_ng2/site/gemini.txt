@@ -16,6 +16,7 @@ domain:gemini.google.com
 domain:gemini.gstatic.com
 domain:gemma.ai
 domain:generativeai.google
+domain:google.ai
 domain:jules.google
 domain:jules.google.com
 domain:labs.google
