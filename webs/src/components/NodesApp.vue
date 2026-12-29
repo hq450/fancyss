@@ -2780,8 +2780,8 @@ const finishTimeText = computed(() => {
               v-for="(n, idx) in sec.visibleNodes"
               :key="n.id"
               :data-fss-node-id="n.id"
-              v-reorder="{ group: `node-${sec.key}`, index: idx, disabled: !canDragReorder || sec.visibleNodes.length < 2, move: ({ from, to }) => moveNodeInSection(sec.key, from, to) }"
-              :data-fss-touch-drag="canDragReorder && sec.visibleNodes.length >= 2 ? '' : undefined"
+              v-reorder="{ group: `node-${sec.key}`, index: idx, touchMode: 'longpress', disabled: !canDragReorder || sec.visibleNodes.length < 2, move: ({ from, to }) => moveNodeInSection(sec.key, from, to) }"
+              :data-fss-touch-longpress="canDragReorder && sec.visibleNodes.length >= 2 ? '' : undefined"
               class="fss-nc-card"
               :class="{
                 'is-draggable': canDragReorder && sec.visibleNodes.length >= 2,
@@ -2806,7 +2806,7 @@ const finishTimeText = computed(() => {
                   <span class="fss-nc-dot" />
                   <span
                     class="fss-nc-name"
-                    :title="`${sec.label} · 序号 ${displayIdx(n.id)}\n${n.name}${n.chainSummary ? '\n' + n.chainSummary : (n.server ? '\n' + n.server + (n.port ? ':' + n.port : '') : '')}${n.cfgErr ? '\n⚠ ' + n.cfgErr.tip : ''}${canDragReorder && sec.visibleNodes.length >= 2 ? '\n提示：按住卡片直接拖动可调整顺序' : ''}`"
+                    :title="`${sec.label} · 序号 ${displayIdx(n.id)}\n${n.name}${n.chainSummary ? '\n' + n.chainSummary : (n.server ? '\n' + n.server + (n.port ? ':' + n.port : '') : '')}${n.cfgErr ? '\n⚠ ' + n.cfgErr.tip : ''}${canDragReorder && sec.visibleNodes.length >= 2 ? '\n提示：拖动卡片可调整顺序（触屏长按后拖动）' : ''}`"
                   >{{ n.name }}</span>
                 </div>
                 <button

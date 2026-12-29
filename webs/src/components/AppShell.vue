@@ -910,6 +910,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 7px;
   flex-wrap: wrap;
+  min-height: 23px;
 }
 
 .fss-hero-state-pill {
@@ -991,15 +992,17 @@ onBeforeUnmount(() => {
 
 .fss-hero-metrics {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px 0;
+  min-height: 26px;
 }
 
 .fss-hero-metric {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+  min-height: 26px;
   padding-right: 16px;
   cursor: pointer;
   border-radius: var(--fss-radius-sm);
@@ -1041,10 +1044,15 @@ onBeforeUnmount(() => {
 }
 
 .fss-metric-v {
+  display: inline-flex;
+  align-items: baseline;
+  height: 26px;
+  line-height: 26px;
+  min-width: 66px;
   font-family: var(--fss-mono);
   font-size: 21px;
   font-weight: 700;
-  line-height: 1.08;
+  font-variant-numeric: tabular-nums;
   color: var(--fss-text);
   white-space: nowrap;
 }
@@ -1052,6 +1060,7 @@ onBeforeUnmount(() => {
 .fss-metric-v small {
   font-size: 11px;
   font-weight: 500;
+  line-height: 1;
   margin-left: 2px;
   opacity: 0.75;
 }
@@ -1163,6 +1172,7 @@ onBeforeUnmount(() => {
   position: relative;
   z-index: 2;
   padding-top: 10px;
+  min-height: 36px;
   border-top: 1px solid var(--fss-border);
   display: flex;
   align-items: center;
@@ -1387,8 +1397,15 @@ onBeforeUnmount(() => {
   .fss-hero-metric + .fss-hero-metric {
     padding-left: 11px;
   }
+  .fss-hero-metrics,
+  .fss-hero-metric {
+    min-height: 24px;
+  }
   .fss-metric-v {
     font-size: 18px;
+    height: 24px;
+    line-height: 24px;
+    min-width: 56px;
   }
   .fss-shell-tab {
     flex: 0 0 auto;

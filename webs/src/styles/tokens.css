@@ -889,7 +889,14 @@
 .fss-adv-shunt :is([data-fss-grip], [data-fss-touch-drag]) {
   touch-action: none;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   cursor: grab;
+}
+.fss-adv-shunt [data-fss-touch-longpress] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .fss-adv-shunt [data-fss-sort] { user-select: none; }
 .fss-adv-shunt .fss-sort-source {
@@ -914,6 +921,14 @@
   box-shadow: 0 0 0 1px var(--fss-brand), 0 10px 24px rgba(0, 0, 0, .48);
   opacity: .96;
   will-change: transform;
+}
+.fss-modal-portal.fss-sort-float.is-touch-lifted {
+  box-shadow: 0 0 0 2px var(--fss-brand), 0 14px 32px rgba(0, 0, 0, .58);
+  opacity: .98;
+}
+.fss-modal-portal.fss-sort-float.is-touch-lifted > * {
+  transform: scale(1.03);
+  transition: transform 0.14s cubic-bezier(0.22, 0.85, 0.36, 1);
 }
 .fss-sort-float * { pointer-events: none !important; }
 .fss-adv-shunt .fss-device-card.is-paused svg path {

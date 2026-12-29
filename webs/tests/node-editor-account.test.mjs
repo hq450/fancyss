@@ -558,6 +558,11 @@ test('Hints catalog, Scheme D FssIcon, JsonCodeEditor, anti-autofill, chain opti
 
   const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
   assert.match(nodesSrc, /move:\s*\(\{\s*from,\s*to\s*\}\)\s*=>\s*moveNodeInSection/);
+  assert.match(nodesSrc, /touchMode:\s*'longpress'/);
+  assert(!nodesSrc.includes('data-fss-touch-drag'), 'Node cards must use long-press touch drag rather than touch-action:none data-fss-touch-drag');
+  assert(nodesSrc.includes('data-fss-touch-longpress'), 'Node cards must mark long-press touch targets');
+  const reorderSrc = fs.readFileSync(path.join(websDir, 'src/shunt/reorder.js'), 'utf8');
+  assert(reorderSrc.includes('function touchPress(') && reorderSrc.includes("opt.touchMode !== 'longpress'"), 'vReorder must support long-press touch drag mode');
   assert(!nodesSrc.includes('fss-nc-grip'), 'Card drag grip icon must be removed');
   assert(!nodesSrc.includes('整组建组'), 'Section header 整组建组 button must be removed');
   assert.match(nodesSrc, /更新订阅/);
