@@ -437,7 +437,7 @@ live_prepare() {
 			cd "$stage" || exit 1
 			[ ! -f "$live/v6.sets" ] || : >v6.sets
 			if [ -s "$live/snapshot" ] &&
-				jq -e --slurpfile prev "$live/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev and (.proxyIpv6==$prev[0].proxyIpv6) and ((.routerProxy//false)==($prev[0].routerProxy//false))' snapshot >/dev/null 2>&1; then
+				jq -e --slurpfile prev "$live/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev and (.proxyIpv6==$prev[0].proxyIpv6) and ((if (.capabilities.routerProxy | type) == "boolean" then .capabilities.routerProxy else (.routerProxy // false) end)==(if ($prev[0].capabilities.routerProxy | type) == "boolean" then $prev[0].capabilities.routerProxy else ($prev[0].routerProxy // false) end))' snapshot >/dev/null 2>&1; then
 				[ ! -s "$live/whitelist_ip.txt" ] || cp "$live/whitelist_ip.txt" whitelist_ip.txt || :
 				[ ! -s "$live/cn4" ] || cp "$live/cn4" cn4 || :
 				[ ! -s "$live/cn6" ] || cp "$live/cn6" cn6 || :

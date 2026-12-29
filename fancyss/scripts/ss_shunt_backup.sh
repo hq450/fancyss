@@ -40,17 +40,33 @@ fss_backup_validate() {
 
 fss_export_native_backup() (
 	umask 077
-	local root="${KSROOT:-/koolshare}" FSS_NODE_READONLY=1 ledger digest
+	local root="${KSROOT:-/koolshare}" FSS_NODE_READONLY=1 ledger digest _pending_markers
 	local node="$root/bin/node-tool" out="$1"
-	[ -n "$out" ] && fss_backup_lock && fss_profile_idle "$root/configs/fancyss" || exit 1
+	[ -n "$out" ] || exit 1
+	if ! fss_backup_lock; then
+		echo_date "检测到另一个插件配置或更新任务正在进行，请稍后重试。" >&2
+		exit 1
+	fi
+	if ! fss_profile_idle "$root/configs/fancyss"; then
+		_pending_markers=$(fss_profile_pending_markers "$root/configs/fancyss")
+		if fss_profile_recover_offline "$root/configs/fancyss" "$node"; then
+			echo_date "检测到上次中断遗留的分流事务（${_pending_markers}），已自动离线恢复。" >&2
+		else
+			echo_date "检测到未完成的分流配置事务（${_pending_markers:-pending}），请先等待应用完成或重启插件后再导出。" >&2
+			exit 1
+		fi
+	fi
 	work=$(fss_private_dir /tmp/fss_export) || exit 1
 	trap 'rm -rf "$work"' EXIT
-	fss_export_node_payload "$work/base" "${2:-}" || exit 1
+	fss_export_node_payload "$work/base" "${2:-}" || { echo_date "导出节点与基础配置失败。" >&2; exit 1; }
 	ledger="$root/configs/fancyss/shunt-ledger"
 	if [ -f "$ledger/archive.json" ]; then
 		ledger=$(cd -P "$ledger" && pwd -P) || exit 1
-		printf '%s\n' '{"op":"archive-export"}' | "$node" shunt-journal --output-dir "$ledger" --stdin >"$work/profile" &&
-			jq -e '.version==1 and .profiles.version==2' "$work/profile" >/dev/null || exit 1
+		printf '%s\n' '{"op":"archive-export"}' | "$node" shunt-journal --output-dir "$ledger" --stdin >"$work/profile" 2>"$work/profile.err" &&
+			jq -e '.version==1 and .profiles.version==2' "$work/profile" >/dev/null || {
+				[ -s "$work/profile.err" ] && echo_date "高级分流档案导出失败：$(head -n 1 "$work/profile.err")" >&2
+				exit 1
+			}
 		if [ -d "$ledger/extra" ];then
 			. "$root/scripts/ss_shunt_presets.sh" && extra_pack "$ledger" "$work/profile" "$work" || exit 1
 		fi
@@ -315,7 +331,13 @@ fss_restore_native_backup_v2() (
 	local node="$root/bin/node-tool"
 	[ -s "$1" ] && [ ! -L "$1" ] && fss_backup_lock || exit 1
 	live=$(cd -P "$root/configs" && pwd -P)/fancyss || exit 1
-	[ -n "${live%/fancyss}" ] && fss_profile_idle "$live" || exit 1
+	[ -n "${live%/fancyss}" ] || exit 1
+	if ! fss_profile_idle "$live"; then
+		if ! fss_profile_recover_offline "$live" "$node"; then
+			echo_date "检测到未完成的分流配置事务（$(fss_profile_pending_markers "$live")），已取消恢复。"
+			exit 1
+		fi
+	fi
 	[ "$(dbus get ss_basic_enable)" != 1 ] || { echo_date "请先停用插件后再恢复配置，当前服务未改变。";exit 1; }
 	size=$(wc -c <"$1") || exit 1
 	avail=$(fss_free_kb "$root/configs") || exit 1

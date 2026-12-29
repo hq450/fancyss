@@ -140,8 +140,8 @@ host_prepare_env() {
 		fss_restore_host dns.settings >caps || return 1
 	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists \
 		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" '
-		$cat[0].catalog + $caps[0] + {
-			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),routerProxy:($rproxy!="0"),xrayLists:$lists[0]}' >env.current
+		$cat[0].catalog + ($caps[0] | .capabilities.routerProxy = ($rproxy != "0")) + {
+			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current
 }
 
 # The same input is used for the stopped editor and first service start.
@@ -190,7 +190,7 @@ host_refresh_settings() {
 		host_prepare_env || { rm -f settings.prior; return 1; }
 		jq -cen --slurpfile from prior --slurpfile to env.current '
 			$from[0].snapshot as $a | $to[0] as $b |
-			{op:"catalog-prepare",catalog:($b|{mainMode,proxyIpv6,routerProxy,capabilities,xrayLists,presets,rulesetRev,nodes})} |
+			{op:"catalog-prepare",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
 			if $a.mainId==$b.mainId then . else
 				.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
 					toId:$b.mainId,toIdentity:([$b.nodes[]|select(.id==$b.mainId)][0].identity)}
@@ -1050,7 +1050,8 @@ host_check_time() {
 }
 
 host_prepare_system() {
-	local sw_mode="" _nv_dirty=0 _nv_k="" main_id="" main_name="" last_name="" last_idx="" cur_hash="" is_restart=0
+	local cand_file="${1:-}" sw_mode="" _nv_dirty=0 _nv_k="" main_id="" main_name="" main_key="" main_extra="" is_vnode=0 last_name="" last_idx="" cur_hash="" is_restart=0
+	local _ledger_dir="${ledger:-/koolshare/configs/fancyss/shunt-ledger}" _vnode_tsv="" _vgid="" _vidx="" _vname="" _vstrat="" _vcnt=""
 	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && type nvram >/dev/null 2>&1 || return 0
 	[ ! -s /tmp/fancyss-host/active ] || is_restart=1
 	echo_date "🛠️ 一些准备工作，请稍后..."
@@ -1097,32 +1098,75 @@ host_prepare_system() {
 		host_check_internet || return 1
 		host_check_chn_ip || :
 	fi
-	main_id=$(dbus get fss_node_current 2>/dev/null)
-	[ -n "$main_id" ] || main_id=$(dbus get ssconf_basic_node 2>/dev/null)
-	if [ -n "$main_id" ] && [ -x /koolshare/bin/node-tool ]; then
-		main_name=$(/koolshare/bin/node-tool node2json --ids "$main_id" --format json 2>/dev/null | jq -r '.[0].name // empty' 2>/dev/null | tr -d '\r')
+	local _src_json=""
+	if [ -n "$cand_file" ] && [ -r "$cand_file" ]; then
+		_src_json="$cand_file"
+	elif [ -r "$_ledger_dir/archive.json" ]; then
+		_src_json="$_ledger_dir/archive.json"
 	fi
-	[ -n "$main_name" ] || main_name="节点#${main_id:-未知}"
+	if [ -n "$_src_json" ]; then
+		_vnode_tsv=$(jq -r '
+			(.snapshot.profiles // .data.appliedProfiles // .data.profiles // .appliedProfiles // .profiles // {}) as $p |
+			if ($p.main_target.kind // "") == "group" then
+				($p.main_target.group_id // "") as $gid |
+				($p.node_groups // []) as $gs |
+				([range(0; ($gs | length)) | select($gs[.].id == $gid)][0]) as $pos |
+				if $pos != null then
+					($gs[$pos]) as $g |
+					(($g.strategy // "least_load") |
+						if . == "least_load" then "综合优选"
+						elif . == "failover" then "自动容灾"
+						elif . == "least_ping" then "最低延迟"
+						elif . == "round_robin" then "负载均衡"
+						elif . == "manual" then "手动选择"
+						else . end) as $st |
+					[$gid, (($pos + 1) | tostring), ($g.name // $gid), $st, (($g.members // []) | length | tostring)] | @tsv
+				else empty end
+			else empty end
+		' "$_src_json" 2>/dev/null || true)
+	fi
+	if [ -n "$_vnode_tsv" ]; then
+		IFS="$(printf '\t')" read -r _vgid _vidx _vname _vstrat _vcnt <<-EOF
+		$_vnode_tsv
+		EOF
+		is_vnode=1
+		main_key="group:${_vgid}"
+		main_name="V${_vidx} · ${_vname}"
+		main_extra="（${_vstrat}，${_vcnt} 节点）"
+	else
+		main_id=$(dbus get fss_node_current 2>/dev/null)
+		[ -n "$main_id" ] || main_id=$(dbus get ssconf_basic_node 2>/dev/null)
+		if [ -n "$main_id" ] && [ -x /koolshare/bin/node-tool ]; then
+			main_name=$(/koolshare/bin/node-tool node2json --ids "$main_id" --format json 2>/dev/null | jq -r '.[0].name // empty' 2>/dev/null | tr -d '\r')
+		fi
+		[ -n "$main_name" ] || main_name="节点#${main_id:-未知}"
+		main_key="$main_id"
+	fi
 	if [ -f /tmp/upload/fancyss_node_name.txt ]; then
 		last_name=$(sed -n '1p' /tmp/upload/fancyss_node_name.txt 2>/dev/null | base64 -d 2>/dev/null | tr -d '\r')
 		last_idx=$(sed -n '4p' /tmp/upload/fancyss_node_name.txt 2>/dev/null)
 	fi
-	if [ -n "$last_idx" ] && [ "$last_idx" = "$main_id" ]; then
+	local _record_name="$main_name" _kind_lbl="节点"
+	if [ "$is_vnode" = 1 ]; then
+		_record_name="虚拟节点 ${main_name}"
+		_kind_lbl="虚拟节点"
+	fi
+	if [ -n "$last_idx" ] && [ "$last_idx" = "$main_key" ]; then
 		if [ "$is_restart" = 1 ]; then
-			echo_date "🟠重启节点：【${main_name}】"
+			echo_date "🟠重启${_kind_lbl}：【${main_name}】${main_extra}"
 		else
-			echo_date "🟠继续使用节点：【${main_name}】"
+			echo_date "🟠继续使用${_kind_lbl}：【${main_name}】${main_extra}"
 		fi
 	elif [ -n "$last_name" ]; then
-		echo_date "🟠切换节点：【${last_name}】 ---→ 【${main_name}】"
+		echo_date "🟠切换节点：【${last_name}】 ---→ 【${_record_name}】${main_extra}"
 	else
-		echo_date "🟠启用节点：【${main_name}】"
+		echo_date "🟠启用${_kind_lbl}：【${main_name}】${main_extra}"
 	fi
 	if [ -d /tmp/upload ]; then
-		cur_hash=$(printf '%s' "$main_name" | md5sum | awk '{print $1}')
+		cur_hash=$(printf '%s' "$_record_name" | md5sum | awk '{print $1}')
 		{
-			printf '%s' "$main_name" | base64 | tr -d '\n'; printf '\n'
-			printf '%s\n\n%s\n' "$cur_hash" "$main_id"
+			printf '%s' "$_record_name" | base64 | tr -d '\n'; printf '\n'
+			printf '%s\n\n%s\n' "$cur_hash" "$main_key"
 		} >/tmp/upload/fancyss_node_name.txt 2>/dev/null || :
 	fi
 	return 0
@@ -1310,7 +1354,7 @@ txn_catalog_launch() {
 			host_banner start
 		fi
 		host_banner_shown=1
-		host_prepare_system || return 1
+		host_prepare_system "$candidate" || return 1
 	else
 		host_load_modules
 	fi

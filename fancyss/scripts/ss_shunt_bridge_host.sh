@@ -127,7 +127,7 @@ bridge_refresh() {
 		(($live|has("customPresets")|not) or $s.customPresets==$live.customPresets) and
 		$s.mainId==$live.mainId and $s.mainMode==($live.dbus.ss_basic_mode|tonumber) and
 		$s.proxyIpv6==($live.dbus.ss_basic_proxy_ipv6=="1") and
-		(($live.dbus|has("ss_basic_router_proxy")|not) or (($s.routerProxy // false)==($live.dbus.ss_basic_router_proxy!="0"))) and
+		(($live.dbus|has("ss_basic_router_proxy")|not) or ((if ($s.capabilities.routerProxy | type) == "boolean" then $s.capabilities.routerProxy else ($s.routerProxy // false) end)==($live.dbus.ss_basic_router_proxy!="0"))) and
 		$s.rulesetRev==$live.rulesetRev' saved >/dev/null
 }
 

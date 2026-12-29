@@ -2426,7 +2426,27 @@ install_now(){
 
 	# Protect both installation branches before the first migration write.
 	exec 5>/var/lock/fss-lifecycle.lock || exit_install 1
-	flock -n 5 && fss_checkpoint_begin || { echo_date "无法保存安装前的恢复副本，保持原配置。";exit_install 1; }
+	if ! flock -n 5; then
+		echo_date "检测到另一个插件安装或配置任务正在进行，保持原配置并退出安装。"
+		exit_install 1
+	fi
+	if ! fss_profile_idle /koolshare/configs/fancyss; then
+		local _pending_markers _recover_ok=0
+		_pending_markers=$(fss_profile_pending_markers /koolshare/configs/fancyss)
+		(
+			exec 6>/var/lock/fancyss.lock 7>/var/lock/fancyss-online-update.lock 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock || exit 1
+			flock -n 6 && flock -n 7 && flock -n 8 && flock -n 9 || exit 1
+			fss_profile_recover_offline /koolshare/configs/fancyss /koolshare/bin/node-tool "${jq_source}" ||
+				fss_profile_recover_offline /koolshare/configs/fancyss "${DIR}/bin/node-tool" "${jq_source}"
+		) && _recover_ok=1 || _recover_ok=0
+		if [ "${_recover_ok}" = "1" ]; then
+			echo_date "检测到上次中断遗留的分流事务（${_pending_markers}），已自动离线恢复。"
+		else
+			echo_date "检测到未完成的分流配置事务（${_pending_markers:-pending}），请先等待应用完成或重启插件恢复后再安装，保持原配置。"
+			exit_install 1
+		fi
+	fi
+	fss_checkpoint_begin || { echo_date "无法保存安装前的恢复副本（/tmp空间不足或配置读取异常），保持原配置。";exit_install 1; }
 	trap 'fss_checkpoint_end 1' EXIT
 	trap 'exit_install 1' HUP INT TERM
 

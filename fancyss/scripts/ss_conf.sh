@@ -484,7 +484,9 @@ clear_ss_config_storage(){
 }
 
 remove_now(){
-	fss_profile_idle /koolshare/configs/fancyss || { echo_date "尚有分流事务待恢复，已取消重置。";return 1; }
+	if ! fss_profile_idle /koolshare/configs/fancyss; then
+		fss_profile_recover_offline /koolshare/configs/fancyss || { echo_date "尚有分流事务待恢复（$(fss_profile_pending_markers /koolshare/configs/fancyss)），已取消重置。";return 1; }
+	fi
 	# 1. 关闭插件
 	echo_date "开始清空科学上网配置..."
 	echo_date "清空配置前先关闭科学上网..."

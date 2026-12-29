@@ -16,7 +16,7 @@ fss_private_dir() (
 
 fss_owned_settings() {
 	awk -F= '
-		$1 ~ /^(ss_(basic|acl|online|failover|wan|subscribe|subprof|sub|close|reboot|wts|webtest|dns|adv|node|nodes|shunt|rule|list|heart|state|state4|base64|import|smartdns|chinadns|version|switch)_|ssconf_basic_|ssr_subscribe_|fss_(node|data|current|failover|reference)_|softcenter_module_shadowsocks_)[a-zA-Z0-9_]+$/ {print}'
+		$1 ~ /^(ss_(basic|acl|online|failover|wan|subscribe|subprof|sub|close|reboot|wts|webtest|dns|adv|node|nodes|shunt|rule|list|heart|state|state4|base64|import|smartdns|chinadns|china|version|switch)_|ssconf_basic_|ssr_subscribe_|fss_(node|data|current|failover|reference)_|softcenter_module_shadowsocks_)[a-zA-Z0-9_]+$/ {print}'
 }
 
 fss_settings_snapshot() (
@@ -55,6 +55,64 @@ fss_profile_idle() {
 		[ ! -e "$dir/$f" ] && [ ! -L "$dir/$f" ] || return 1
 	done
 }
+
+fss_profile_pending_markers() {
+	local dir="$1/shunt-ledger" f out=""
+	[ ! -L "$1" ] || { printf '%s\n' "configs/fancyss(symlink)"; return 0; }
+	[ ! -L "$dir" ] || { printf '%s\n' "shunt-ledger(symlink)"; return 0; }
+	for f in txn.json catalog.pending archive.next; do
+		if [ -e "$dir/$f" ] || [ -L "$dir/$f" ]; then
+			out="${out:+${out}, }${f}"
+		fi
+	done
+	printf '%s\n' "$out"
+}
+
+# Settle orphaned catalog.pending / txn.json ONLY when the caller holds the
+# writer locks AND no live proxy runtime slot is active (e.g. after a crash or
+# power loss while the plugin is stopped). Always goes through node-tool's
+# shunt-journal state verification; never deletes raw files or symlinks.
+fss_profile_recover_offline() (
+	local base="$1" tool="${2:-${KSROOT:-/koolshare}/bin/node-tool}" jq_bin="${3:-jq}"
+	local dir="$base/shunt-ledger" ledger status committed ticket key pending_json txn_id answer
+	[ ! -L "$base" ] && [ ! -L "$dir" ] && [ -d "$dir" ] || exit 1
+	[ -x "$tool" ] || exit 1
+	[ ! -s /tmp/fancyss-host/active ] && [ ! -e /tmp/fancyss-host/change ] || exit 1
+	ledger=$(cd -P "$dir" && pwd -P) || exit 1
+	if [ -f "$ledger/txn.json" ] && [ ! -L "$ledger/txn.json" ]; then
+		pending_json=$(printf '{"op":"pending"}\n' | "$tool" shunt-journal --output-dir "$ledger" --stdin 2>/dev/null) || exit 1
+		txn_id=$(printf '%s\n' "$pending_json" | "$jq_bin" -er '.pending.request.requestId' 2>/dev/null) || exit 1
+		committed=$(printf '%s\n' "$pending_json" | "$jq_bin" -r '.committed' 2>/dev/null) || exit 1
+		answer=$( "$jq_bin" -cn --arg id "$txn_id" '{op:"status",requestId:$id}' | "$tool" shunt-journal --output-dir "$ledger" --stdin 2>/dev/null) || exit 1
+		if ! printf '%s\n' "$answer" | "$jq_bin" -e '.done and .status!="failed_rollback_error"' >/dev/null 2>&1; then
+			key=$(printf '{"op":"state"}\n' | "$tool" shunt-journal --output-dir "$ledger" --stdin 2>/dev/null | "$jq_bin" -er '.applied.key' 2>/dev/null) || exit 1
+			if [ "$committed" = "true" ]; then
+				"$jq_bin" -cn --arg id "$txn_id" --arg key "$key" '{op:"ack",requestId:$id,verified:{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}}' |
+					"$tool" shunt-journal --output-dir "$ledger" --stdin >/dev/null 2>&1 || exit 1
+			else
+				"$jq_bin" -cn --arg id "$txn_id" --arg key "$key" '{op:"rollback",requestId:$id,verified:{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}}' |
+					"$tool" shunt-journal --output-dir "$ledger" --stdin >/dev/null 2>&1 || exit 1
+			fi
+		fi
+		"$jq_bin" -cn --arg id "$txn_id" '{op:"clear",requestId:$id}' | "$tool" shunt-journal --output-dir "$ledger" --stdin >/dev/null 2>&1 || exit 1
+	fi
+	if [ -f "$ledger/catalog.pending" ] && [ ! -L "$ledger/catalog.pending" ]; then
+		status=$(printf '{"op":"catalog-status"}\n' | "$tool" shunt-journal --output-dir "$ledger" --stdin 2>/dev/null) || exit 1
+		if printf '%s\n' "$status" | "$jq_bin" -e '.pending == true' >/dev/null 2>&1; then
+			ticket=$(printf '%s\n' "$status" | "$jq_bin" -er '.ticket' 2>/dev/null) || exit 1
+			committed=$(printf '%s\n' "$status" | "$jq_bin" -r '.committed' 2>/dev/null) || exit 1
+			key=$(printf '{"op":"state"}\n' | "$tool" shunt-journal --output-dir "$ledger" --stdin 2>/dev/null | "$jq_bin" -er '.applied.key' 2>/dev/null) || exit 1
+			if [ "$committed" = "true" ]; then
+				"$jq_bin" -cn --arg ticket "$ticket" --arg key "$key" '{op:"catalog-commit",ticket:$ticket,verified:{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}}' |
+					"$tool" shunt-journal --output-dir "$ledger" --stdin 2>/dev/null | "$jq_bin" -e '.ok == true' >/dev/null 2>&1 || exit 1
+			else
+				"$jq_bin" -cn --arg ticket "$ticket" --arg key "$key" '{op:"catalog-abort",ticket:$ticket,verified:{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}}' |
+					"$tool" shunt-journal --output-dir "$ledger" --stdin 2>/dev/null | "$jq_bin" -e '.ok == true' >/dev/null 2>&1 || exit 1
+			fi
+		fi
+	fi
+	fss_profile_idle "$base"
+)
 
 fss_reset_profiles() (
 	local base="${KSROOT:-/koolshare}/configs/fancyss" item

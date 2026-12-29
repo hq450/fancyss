@@ -94,11 +94,10 @@ fss_archive_source() (
 	main=$(dbus get fss_node_current)
 	[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 	case "$main" in *[!0-9]*) return 1 ;; esac
-	# Pre-v2 installs that were never configured or have no active node may
-	# lack ss_basic_mode while holding either no routing keys or only factory
-	# defaults. Confirm DBus and node-tool are healthy before initializing a
-	# fresh native archive so a broken DBus still fails closed.
-	if [ -z "$main" ] && "$parser" -e '
+	# Unconfigured installs or routers with leftover default keys after uninstalling
+	# an old version (e.g. 3.3.x leaving ss_acl_default_mode=1 / ss_acl_default_port=all
+	# without ss_basic_mode or device ACL/shunt rules) have no routing rules to migrate.
+	if "$parser" -e '
 		((.ss_basic_mode // "") == "") and
 		(keys | all(
 			. == "ss_acl_default_mode" or
@@ -112,15 +111,8 @@ fss_archive_source() (
 			. == "ss_basic_block_quic" or
 			. == "ss_basic_udpall" or
 			. == "ss_basic_proxy_ipv6"
-		)) and
-		((.ss_acl_default_mode // "follow") | . == "" or . == "follow") and
-		((.ss_acl_default_ports // .ss_acl_default_port // "22,80,443,8080,8443") | . == "" or . == "22,80,443,8080,8443") and
-		((.ss_acl_default_udp // "0") | . == "" or . == "0") and
-		((.ss_acl_default_quic // "1") | . == "" or . == "1") and
-		((.ss_basic_udpall // "0") | . == "" or . == "0") and
-		((.ss_basic_block_quic // "1") | . == "" or . == "1")
+		))
 	' "$spool/legacy.db" >/dev/null; then
-		[ -n "$(dbus get ss_basic_version_local 2>/dev/null)" ] || return 1
 		if [ "$(dbus get fss_data_schema 2>/dev/null)" = "2" ]; then
 			"$node" node2json --canonical --format json >"$spool/legacy.raw" &&
 				"$parser" -es 'length==1 and (.[0]|type=="array")' "$spool/legacy.raw" >/dev/null || return 1
@@ -171,11 +163,15 @@ fss_archive_source() (
 		select(length==2 and (.[0]|type=="object") and (.[1]|type=="array") and ($presets|length)==1) |
 		{source:"dbus",dbus:.[0],mainId:$current,nodes:.[1],
 		 sourceNodes:(.[1]|map({id,identity})),presets:($presets[0]|map({id,site,ip})),rulesetRev:$rev} |
-		if (.dbus.ss_basic_type//"")=="" then
+		if ((.dbus.ss_basic_mode//"")=="" or (.dbus.ss_basic_mode//"")=="4") then
+			.dbus.ss_basic_mode="2"
+		else . end |
+		if (.dbus.ss_basic_type//"")=="2" then
+			.dbus.ss_basic_type="" | .udp_capable=true
+		elif (.dbus.ss_basic_type//"")=="" then
 			([.nodes[]|select(.id==$current)][0].type) as $t |
 			if $t!=null then .udp_capable=($t!=6 and ($t!=0 or .dbus.ss_basic_ss_obfs!="tls"))
-			elif $current=="" and (.nodes|length)==0 then .udp_capable=true
-			else . end
+			else .udp_capable=true end
 		else . end' "$spool/legacy.db" "$spool/legacy.nodes"
 )
 
@@ -205,10 +201,21 @@ fss_archive_install() (
 			exit 0
 		fi
 	fi
-	fss_archive_source "$node" "$parser" "$presets" "$work" >"$work/source" &&
-		"$parser" -ce '{op:"archive-install",source:.}' "$work/source" >"$work/input" &&
-		"$node" shunt-journal --output-dir "$ledger" --stdin <"$work/input" >"$work/response" &&
-		"$parser" -e '.ok' "$work/response" >/dev/null || exit 1
+	if ! fss_archive_source "$node" "$parser" "$presets" "$work" >"$work/source"; then
+		echo "archive-install: failed to read legacy DBus source" >&2
+		exit 1
+	fi
+	if ! "$parser" -ce '{op:"archive-install",source:.}' "$work/source" >"$work/input"; then
+		echo "archive-install: invalid source JSON" >&2
+		exit 1
+	fi
+	if ! "$node" shunt-journal --output-dir "$ledger" --stdin <"$work/input" >"$work/response" ||
+		! "$parser" -e '.ok' "$work/response" >/dev/null; then
+		if [ -s "$work/response" ]; then
+			echo "archive-install rejected: $(head -c 240 "$work/response")" >&2
+		fi
+		exit 1
+	fi
 	PATH="${parser%/*}:$PATH"
 	extra_normalize "$node" "$ledger" "$work"
 )

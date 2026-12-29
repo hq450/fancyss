@@ -264,7 +264,11 @@ install_verified_package() {
 			eval 'echo_date() { update_log "$@"; }'
 			. /koolshare/scripts/ss_lifecycle.sh || exit 1
 			exec 5>/var/lock/fss-lifecycle.lock
-			flock -n 5 && fss_checkpoint_begin || exit 1
+			flock -n 5 || exit 1
+			if ! fss_profile_idle /koolshare/configs/fancyss; then
+				fss_profile_recover_offline /koolshare/configs/fancyss || exit 1
+			fi
+			fss_checkpoint_begin || exit 1
 			trap 'fss_checkpoint_end 1' EXIT
 			sh "$dir/install.sh" 5>&- 9>&- && [ "$(cat /koolshare/ss/version)" = "$online" ] &&
 				[ "$(dbus get ss_basic_version_local)" = "$online" ] &&

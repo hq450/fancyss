@@ -69,7 +69,9 @@ stop_fancyss_websocketd(){
 }
 
 . /koolshare/scripts/ss_lifecycle.sh || exit 1
-fss_profile_idle /koolshare/configs/fancyss || exit 1
+if ! fss_profile_idle /koolshare/configs/fancyss; then
+	fss_profile_recover_offline /koolshare/configs/fancyss || exit 1
+fi
 
 # stop process
 sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1
