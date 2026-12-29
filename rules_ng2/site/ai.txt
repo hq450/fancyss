@@ -175,6 +175,7 @@ domain:searchgpt.com
 domain:sider.ai
 domain:sora.com
 domain:spicywriter.com
+domain:stitch.google.com
 domain:stitch.withgoogle.com
 domain:suno.ai
 domain:suno.com
@@ -252,5 +253,6 @@ full:production-copilot-host-westus.webpubsub.azure.com
 full:production-openaicom-storage.azureedge.net
 full:robinfrontend-pa.googleapis.com
 full:servd-anthropic-website.b-cdn.net
+full:stitch.googleapis.com
 full:webchannel-alkalimakersuite-pa.clients.google.com
 full:webchannel-alkalimakersuite-pa.clients6.google.com
