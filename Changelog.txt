@@ -12,6 +12,7 @@ fancyss Changelog
    - fix	修复 ChinaDNS-NG 启用机场专属 DoQ 旁路解析时执行 DNS 热重载失败并触发回滚的问题。
    - fix	彻底修复 Xray 分流模式下 `DIRECT` 直连访问命中 `router` 集合的目标 IP 时触发本机自回环超时的问题，并将 `router` 集合严格隔离至路由器本机 `OUTPUT` 链（不再介入或影响任何局域网客户端设备的代理行为）（#34009）。
    - add	在「附加功能 → 代理行为」新增路由器「本机代理」开关与「配置域名」管理弹窗：内置 `rotlist` 补充 `githubusercontent.com` 与 Entware `opkg` 源（`bin.entware.net` / `entware.diversion.ch`），并提供 Tailscale 协调服务器、Telegram 推送、Entware 官方源等快捷预置与自定义域名管理，保存仅热重载分流 DNS、不中断现有连接，回国模式下自动暂停。
+   - fix	修复高级分流选择「全局引流」且点击确认知晓风险后，应用或保存时仍提示「未确认全局引流风险」无法提交的问题，并顺手消除冷启动日志中偶现的 `chinadns_load_cache_cfg: not found` 提示。
 
 3.7.0（20261228）
 

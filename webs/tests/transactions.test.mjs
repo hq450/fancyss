@@ -29,7 +29,7 @@ async function mount(bridge = createMockBridge(), productionGuard = false) {
   };
   const app = vm.runInNewContext(setup.slice(setup.indexOf('const props = defineProps')) + `
     ;({ profiles, savedProfiles, runningProfiles, savedRev, appliedRev, applyFeedback, headerStatusChip, dirty,
-      loadState, isReadOnlyBlocked, statusBanner, runtimeState, unsaved, draftPending, livePlan, proxyIpv6,
+      loadState, isReadOnlyBlocked, statusBanner, runtimeState, unsaved, draftPending, livePlan, proxyIpv6, context,
       updateDefaultKernel, handleSaveDraft, discardDraft, handleDirectApply, prepareTransaction, checkApplyStatus,
       saveDevice, deleteDevice, toggleDevice, moveDevice, updateDeviceMode, handleUpdateGate,
       handleDeleteRule, performUndo, requestSwitchGlobal, confirmSwitchGlobal, handleAckGlobal,
@@ -451,6 +451,155 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
   assert.equal(a.runtimeState.value, 'disabled');
   assert.equal(a.draftPending.value, false);
   assert.equal(a.headerStatusChip.value.text, '插件已停用');
+}
+
+// Real router (node-tool shunt-preview) requires a server-issued SHA-256 global_ack_digest.
+// Frontend must: (1) keep unacknowledged pure-global blocked, (2) upgrade locally confirmed
+// cards to the server's authoritative SHA-256 digest and re-plan cleanly, (3) preserve
+// server-issued SHA-256 ack across reload and background catalog hydration, and
+// (4) invalidate immediately when the card's rules/gate change.
+{
+  const SRV_DIGEST_1 = 'sha256:' + 'a'.repeat(64);
+  const SRV_DIGEST_2 = 'sha256:' + 'b'.repeat(64);
+  const baseBridge = createMockBridge();
+  let planCalls = 0;
+  let storedDigestMode = 1;
+  const serverDigestFor = () => (storedDigestMode === 1 ? SRV_DIGEST_1 : SRV_DIGEST_2);
+
+  const hostSimBridge = {
+    ...baseBridge,
+    async planChanges(req) {
+      planCalls += 1;
+      const cand = JSON.parse(JSON.stringify(req.profiles));
+      const dev = (cand.devices || []).find((d) => d.id === 'dev_pure_global');
+      const expected = serverDigestFor();
+      if (dev && dev.enabled !== false && dev.mode === 7 && dev.gate?.ingress_mode === 'all' &&
+          !schema.hasCnDirectProtection(dev.rules, baseBridge.getPresets())) {
+        if (!(dev.global_ack === true && dev.global_ack_digest === expected)) {
+          return {
+            ok: false,
+            status: 'blocked',
+            baseRev: req.baseRev,
+            appliedRev: (await baseBridge.loadProfiles()).appliedRev,
+            planId: null,
+            candidateDigest: 'sha256:' + 'c'.repeat(64),
+            catalogRev: baseBridge.getCatalogRev?.(),
+            rulesetRev: baseBridge.getRulesetRev?.(),
+            tier: null,
+            affectedDevices: [dev.id],
+            warnings: [],
+            errors: [{
+              code: 'global_risk',
+              deviceId: dev.id,
+              field: 'no_full_chnlist',
+              message: '未确认全局引流风险，请把覆盖 TCP、UDP 全部端口的 chnlist 直连置于可能遮蔽它的规则之前，或确认本次风险摘要。',
+            }],
+            risks: [{
+              deviceId: dev.id,
+              cnAvailable: true,
+              protected: false,
+              acknowledged: false,
+              digest: expected,
+              reason: 'no_full_chnlist',
+            }],
+          };
+        }
+        // Server verified SHA-256; delegate to mock bridge with matching JS key for plan generation
+        const cloned = JSON.parse(JSON.stringify(req.profiles));
+        const cdev = cloned.devices.find((d) => d.id === 'dev_pure_global');
+        const loaded = await baseBridge.loadProfiles();
+        const mockCtx = {
+          mainMode: baseBridge.getMainMode(),
+          proxyIpv6: baseBridge.getProxyIpv6(),
+          currentNode: baseBridge.getCurrentNode(),
+          nodes: baseBridge.getNodes(),
+          presets: baseBridge.getPresets(),
+          limits: baseBridge.getLimits(),
+          capabilities: baseBridge.getCapabilities(),
+          catalogRev: baseBridge.getCatalogRev?.(),
+          rulesetRev: baseBridge.getRulesetRev?.(),
+          slots: baseBridge.getSlots?.(),
+          occupiedPorts: baseBridge.getOccupiedPorts?.(),
+        };
+        cdev.global_ack_digest = schema.globalRiskKey(cloned, cdev, cdev.gate, mockCtx);
+        const inner = await baseBridge.planChanges({ ...req, profiles: cloned });
+        // Store the exact candidate body in a wrapper map so applyChanges accepts the SHA-256 body
+        hostSimBridge._last = { planId: inner.planId, reqProfiles: req.profiles, mockProfiles: cloned, inner };
+        return inner;
+      }
+      return baseBridge.planChanges(req);
+    },
+    async applyChanges(req) {
+      if (hostSimBridge._last && hostSimBridge._last.planId === req.planId) {
+        const res = await baseBridge.applyChanges({ ...req, profiles: hostSimBridge._last.mockProfiles });
+        if (res.ok) hostSimBridge._persistedSha = req.profiles.devices.find((d) => d.id === 'dev_pure_global')?.global_ack_digest || '';
+        return res;
+      }
+      return baseBridge.applyChanges(req);
+    },
+    async loadProfiles(opts) {
+      const res = await baseBridge.loadProfiles(opts);
+      if (hostSimBridge._persistedSha) {
+        const inject = (p) => {
+          const d = (p?.devices || []).find((x) => x.id === 'dev_pure_global');
+          if (d && d.global_ack) d.global_ack_digest = hostSimBridge._persistedSha;
+        };
+        inject(res.profiles);
+        inject(res.appliedProfiles);
+      }
+      return res;
+    },
+  };
+
+  const a = await mount(hostSimBridge);
+  const pureDev = schema.createDevice({
+    id: 'dev_pure_global',
+    name: 'PureGlobalPC',
+    members: [{ match_mode: 'ip', ip: '192.0.2.88' }],
+    mode: 7,
+    gate: { ingress_mode: 'all', ports: 'all', custom_ports: '', udp: false, quic_block: true },
+    rules: [],
+    default_target: { kind: 'main' },
+  });
+  a.saveDevice(pureDev);
+
+  // (1) Unacknowledged pure-global MUST still be rejected and NOT auto-confirmed.
+  assert.equal(await a.prepareTransaction(false), null);
+  assert.equal(a.profiles.value.devices.find((d) => d.id === 'dev_pure_global').global_ack, false);
+
+  // (2) After clicking "知晓，就是要纯全局", prepareTransaction upgrades to SHA-256 & succeeds.
+  a.handleAckGlobal('dev_pure_global');
+  assert.equal(a.profiles.value.devices.find((d) => d.id === 'dev_pure_global').global_ack, true);
+  planCalls = 0;
+  const tx = await a.prepareTransaction(false);
+  assert.ok(tx, 'locally acknowledged pure-global device must pass real-router SHA-256 handshake');
+  assert.equal(planCalls, 2, 'must re-plan once with authoritative server SHA-256 digest');
+  assert.equal(tx.profiles.devices.find((d) => d.id === 'dev_pure_global').global_ack_digest, SRV_DIGEST_1);
+  assert.equal(await a.handleDirectApply(tx), true);
+  assert.equal(hostSimBridge._persistedSha, SRV_DIGEST_1);
+
+  // (3) Reloading from router with persisted SHA-256 global_ack_digest must stay acknowledged and clean.
+  const reloaded = await mount(hostSimBridge);
+  const loadedCard = reloaded.profiles.value.devices.find((d) => d.id === 'dev_pure_global');
+  assert.equal(loadedCard.global_ack, true);
+  assert.equal(loadedCard.global_ack_digest, SRV_DIGEST_1);
+  assert.equal(reloaded.dirty.value, false, 'reloaded SHA-256 global_ack must not mark page dirty');
+  assert.equal(schema.globalAcknowledged(reloaded.profiles.value, loadedCard, loadedCard.gate, reloaded.context.value), true);
+  assert.equal(reloaded.livePlan.value.errors.some((e) => e.category === 'global_risk'), false);
+  reloaded.syncFromBridge();
+  assert.equal(loadedCard.global_ack, true, 'syncFromBridge must not wipe valid reloaded SHA-256 global_ack');
+
+  // (4) Editing the pure-global card must invalidate the SHA-256 acknowledgement immediately.
+  loadedCard.gate.udp = true;
+  reloaded.markDirty();
+  assert.equal(loadedCard.global_ack, false);
+  assert.equal(loadedCard.global_ack_digest, '');
+  storedDigestMode = 2;
+  assert.equal(await reloaded.prepareTransaction(false), null, 'edited card must require fresh user confirmation');
+  reloaded.handleAckGlobal('dev_pure_global');
+  const tx2 = await reloaded.prepareTransaction(false);
+  assert.ok(tx2);
+  assert.equal(tx2.profiles.devices.find((d) => d.id === 'dev_pure_global').global_ack_digest, SRV_DIGEST_2);
 }
 
 console.log('PASS: schema migration, device order, dormant rules, snapshots, draft, preview, recovery, rollback, undo and CN protection');

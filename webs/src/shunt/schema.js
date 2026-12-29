@@ -2138,9 +2138,17 @@ export function globalRiskKey(profiles, card, gate, ctx) {
     profiles.default_acl_mode, planContextKey(ctx)]);
 }
 
+export function isServerGlobalDigest(digest) {
+  return typeof digest === 'string' && /^sha256:[0-9a-f]{64}$/.test(digest);
+}
+
 export function globalAcknowledged(profiles, card, gate, ctx) {
-  return card.global_ack === true && !!card.global_ack_digest &&
-    card.global_ack_digest === globalRiskKey(profiles, card, gate, ctx);
+  if (card?.global_ack !== true || !card.global_ack_digest) return false;
+  const jsKey = globalRiskKey(profiles, card, gate, ctx);
+  if (card.global_ack_digest === jsKey) return true;
+  const id = card.id || 'remaining_xray';
+  const bound = ctx?.serverGlobalAcks?.[id];
+  return Boolean(bound && bound.serverDigest === card.global_ack_digest && bound.jsKey === jsKey);
 }
 
 export function hasActiveProxyOrBlockRule(rules = []) {

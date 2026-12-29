@@ -512,6 +512,9 @@ function submit() {
                   <input v-model="autoAddCnDirectOnGlobal" type="checkbox" />
                   <span>创建时自动补加「国内常见 (chnlist) → 直连」规则（推荐，避免国内流量误走代理）</span>
                 </label>
+                <div v-if="!isEdit && !copy && !autoAddCnDirectOnGlobal" class="fss-cn-sub">
+                  未勾选将作为纯全局代理创建；创建后请在卡片提示栏点击「知晓，就是要纯全局」再应用。
+                </div>
               </div>
               <OutboundTargetPicker
                 v-model="xDefaultKey"
@@ -960,6 +963,12 @@ function submit() {
   cursor: pointer;
   color: var(--fss-text);
   font-weight: 500;
+}
+.fss-cn-sub {
+  margin-top: 4px;
+  padding-left: 20px;
+  font-size: 11px;
+  color: var(--fss-text-2);
 }
 
 .fss-adv-gate {

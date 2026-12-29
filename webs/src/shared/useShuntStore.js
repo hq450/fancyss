@@ -14,6 +14,7 @@ import {
   groupUsageReferences,
   hasCnDirectProtection,
   isDeviceActive,
+  isServerGlobalDigest,
   normalizeTrafficStats,
   resolveNodeTarget,
   runRuleDiagnostics,
@@ -504,6 +505,9 @@ function createShuntStore(bridge, productionGuard = false) {
   const statusBanner = ref(null);
   const undoState = ref(null);
   const applyFeedback = ref({ open: false, kind: 'toast', running: false, title: '', detail: '', lines: [] });
+  // Maps cardId -> { jsKey, serverDigest } for server-issued SHA-256 global_ack_digest values
+  // returned by node-tool shunt-preview / loaded from archive, without mutating planContextKey.
+  const serverGlobalAcks = ref({});
   let bannerTimer = 0;
   let undoTimer = 0;
   let feedbackTimer = 0;
@@ -520,6 +524,7 @@ function createShuntStore(bridge, productionGuard = false) {
     rulesetRev: rulesetRev.value,
     slots: slots.value,
     occupiedPorts: occupiedPorts.value,
+    serverGlobalAcks: serverGlobalAcks.value,
   }));
 
   const nodeGroups = computed(() => getNodeGroups(profiles.value));
@@ -612,9 +617,66 @@ function createShuntStore(bridge, productionGuard = false) {
     undoTimer = setTimeout(() => { undoState.value = null; }, 6000);
   }
 
+  function bindLoadedServerGlobalAcks(doc, ctx = context.value) {
+    const next = {};
+    const bind = (card, gate) => {
+      if (!card || card.global_ack !== true || !isServerGlobalDigest(card.global_ack_digest)) return;
+      const id = card.id || 'remaining_xray';
+      next[id] = {
+        jsKey: globalRiskKey(doc, card, gate, ctx),
+        serverDigest: card.global_ack_digest,
+      };
+    };
+    for (const card of doc?.devices || []) bind(card, card.gate);
+    bind(doc?.remaining_xray, doc?.default_gate);
+    serverGlobalAcks.value = next;
+  }
+
+  function captureAckJsKeys(doc, ctx = context.value) {
+    const keys = {};
+    const snap = (card, gate) => {
+      if (!card || card.global_ack !== true) return;
+      const id = card.id || 'remaining_xray';
+      keys[id] = globalRiskKey(doc, card, gate, ctx);
+    };
+    for (const card of doc?.devices || []) snap(card, card.gate);
+    snap(doc?.remaining_xray, doc?.default_gate);
+    return keys;
+  }
+
+  function rebindAcksAfterCatalogHydration(prevKeys) {
+    if (!prevKeys || !Object.keys(prevKeys).length) return;
+    const nextMap = { ...serverGlobalAcks.value };
+    let mapChanged = false;
+    const rebind = (card, gate) => {
+      if (!card || card.global_ack !== true) return;
+      const id = card.id || 'remaining_xray';
+      const oldJsKey = prevKeys[id];
+      if (!oldJsKey) return;
+      const newJsKey = globalRiskKey(profiles.value, card, gate, context.value);
+      if (newJsKey === oldJsKey) return;
+      const bound = nextMap[id];
+      if (bound && bound.serverDigest === card.global_ack_digest && bound.jsKey === oldJsKey) {
+        nextMap[id] = { jsKey: newJsKey, serverDigest: bound.serverDigest };
+        mapChanged = true;
+      } else if (card.global_ack_digest === oldJsKey) {
+        card.global_ack_digest = newJsKey;
+      }
+    };
+    for (const card of profiles.value.devices || []) rebind(card, card.gate);
+    rebind(profiles.value.remaining_xray, profiles.value.default_gate);
+    if (mapChanged) serverGlobalAcks.value = nextMap;
+  }
+
   function setGlobalAck(card, gate, enabled) {
+    const id = card?.id || 'remaining_xray';
     card.global_ack = enabled;
     card.global_ack_digest = enabled ? globalRiskKey(profiles.value, card, gate, context.value) : '';
+    if (serverGlobalAcks.value[id]) {
+      const next = { ...serverGlobalAcks.value };
+      delete next[id];
+      serverGlobalAcks.value = next;
+    }
   }
 
   function invalidateAcknowledgements() {
@@ -707,8 +769,10 @@ function createShuntStore(bridge, productionGuard = false) {
         return;
       }
       if (Array.isArray(cat.nodes)) {
+        const prevAckKeys = captureAckJsKeys(profiles.value, context.value);
         nodes.value = cat.nodes;
         partialCatalog.value = false;
+        rebindAcksAfterCatalogHydration(prevAckKeys);
       }
       if (Array.isArray(cat.lanDevices)) lanDevices.value = cat.lanDevices;
       if (Array.isArray(cat.tailscalePeers) && cat.tailscalePeers.length) {
@@ -750,9 +814,11 @@ function createShuntStore(bridge, productionGuard = false) {
         const full = await bridge.loadProfiles({ usePrefetch: false });
         if (seq !== loadSeq) return;
         if (Array.isArray(full?.context?.nodes)) {
+          const prevAckKeys = captureAckJsKeys(profiles.value, context.value);
           nodes.value = full.context.nodes;
           partialCatalog.value = false;
           catalogReady.value = true;
+          rebindAcksAfterCatalogHydration(prevAckKeys);
         }
         if (Array.isArray(full?.context?.lanDevices)) lanDevices.value = full.context.lanDevices;
         if (full?.context?.presetMeta && typeof full.context.presetMeta === 'object') {
@@ -848,6 +914,9 @@ function createShuntStore(bridge, productionGuard = false) {
       savedRev.value = res.savedRev;
       appliedRev.value = res.appliedRev;
       runtimeState.value = res.runtimeState;
+      if (!preserveLocalDraft) {
+        bindLoadedServerGlobalAcks(profiles.value, context.value);
+      }
       const initLat = bridge.getLatencies?.();
       if (initLat && typeof initLat === 'object' && Object.keys(initLat).length) {
         nodeLatencies.value = { ...initLat };
@@ -869,12 +938,14 @@ function createShuntStore(bridge, productionGuard = false) {
           prevFullNodes.length > nodes.value.length
         );
         if (canReuseFullNodes) {
+          const prevAckKeys = captureAckJsKeys(profiles.value, context.value);
           nodes.value = prevFullNodes;
           if (runningContext.value && typeof runningContext.value === 'object') {
             runningContext.value = { ...runningContext.value, nodes: snapshot(prevFullNodes) };
           }
           partialCatalog.value = false;
           catalogReady.value = true;
+          rebindAcksAfterCatalogHydration(prevAckKeys);
         } else {
           partialCatalog.value = true;
           catalogReady.value = false;
@@ -977,6 +1048,54 @@ function createShuntStore(bridge, productionGuard = false) {
     return err.message || '配置校验未通过，未应用更改。';
   }
 
+  // Bridge local UI global-ingress acknowledgements (JS preview tokens or prior server SHA-256)
+  // to the authoritative SHA-256 risk digest returned by Zig `node-tool shunt-preview`.
+  // Only cards the user has explicitly confirmed for this exact snapshot are ever upgraded.
+  function adoptAuthoritativeGlobalRisks(tx, plan) {
+    if (!plan || plan.ok === true || plan.conflict) return false;
+    const errs = Array.isArray(plan.errors) ? plan.errors : [];
+    const risks = Array.isArray(plan.risks) ? plan.risks : [];
+    if (!errs.length || !risks.length) return false;
+    const riskByDevice = new Map();
+    for (const r of risks) {
+      if (r && typeof r.deviceId === 'string' && r.protected === false && r.acknowledged === false &&
+          isServerGlobalDigest(r.digest)) {
+        riskByDevice.set(r.deviceId, r.digest);
+      }
+    }
+    if (!riskByDevice.size) return false;
+    let upgraded = false;
+    const nextAcks = { ...serverGlobalAcks.value };
+    const tryUpgrade = (card, gate, liveCard) => {
+      if (!card || card.global_ack !== true) return;
+      const id = card.id || 'remaining_xray';
+      const srvDigest = riskByDevice.get(id);
+      if (!srvDigest || card.global_ack_digest === srvDigest) return;
+      const ackedForTx = globalAcknowledged(tx.profiles, card, gate, tx.context);
+      const ackedBeforeMainSwitch = Boolean(tx.mainNodeId) && liveCard &&
+        globalAcknowledged(profiles.value, liveCard, id === 'remaining_xray' ? profiles.value.default_gate : liveCard.gate, context.value);
+      if (!ackedForTx && !ackedBeforeMainSwitch) return;
+      const jsKey = globalRiskKey(tx.profiles, card, gate, tx.context);
+      card.global_ack_digest = srvDigest;
+      nextAcks[id] = { jsKey, serverDigest: srvDigest };
+      if (liveCard && liveCard.global_ack === true) {
+        liveCard.global_ack_digest = srvDigest;
+      }
+      upgraded = true;
+    };
+    const liveDevices = profiles.value?.devices || [];
+    for (const card of tx.profiles.devices || []) {
+      const liveCard = liveDevices.find((d) => d.id === card.id) || null;
+      tryUpgrade(card, card.gate, liveCard);
+    }
+    tryUpgrade(tx.profiles.remaining_xray, tx.profiles.default_gate, profiles.value?.remaining_xray || null);
+    if (upgraded) {
+      serverGlobalAcks.value = nextAcks;
+      tx.context = { ...tx.context, serverGlobalAcks: snapshot(nextAcks) };
+    }
+    return upgraded;
+  }
+
   async function prepareTransaction(draft = false, opts = {}) {
     if (isReadOnlyBlocked.value || unresolved.value || saving.value) return null;
     if (!catalogReady.value && catalogPromise) await ensureCatalogReady();
@@ -1006,10 +1125,10 @@ function createShuntStore(bridge, productionGuard = false) {
       mainNodeId,
     };
     try {
-      const planReq = mainNodeId
+      const makePlanReq = () => (mainNodeId
         ? { baseRev: tx.baseRev, profiles: snapshot(tx.profiles), mainNodeId }
-        : { baseRev: tx.baseRev, profiles: snapshot(tx.profiles) };
-      const plan = await bridge.planChanges(planReq);
+        : { baseRev: tx.baseRev, profiles: snapshot(tx.profiles) });
+      let plan = await bridge.planChanges(makePlanReq());
       if (seq !== previewSeq) return null;
       if (!snapshotCurrent(tx)) {
         showBanner('warn', '配置或节点目录已变化，请重新操作。', { sticky: true });
@@ -1021,6 +1140,20 @@ function createShuntStore(bridge, productionGuard = false) {
         return null;
       }
       if (!planMatches(plan, tx)) throw new Error('未收到有效的执行计划，请核对宿主版本。');
+      if (adoptAuthoritativeGlobalRisks(tx, plan)) {
+        plan = await bridge.planChanges(makePlanReq());
+        if (seq !== previewSeq) return null;
+        if (!snapshotCurrent(tx)) {
+          showBanner('warn', '配置或节点目录已变化，请重新操作。', { sticky: true });
+          return null;
+        }
+        if (plan?.conflict) {
+          runtimeState.value = 'conflict';
+          showBanner('warn', plan.message || '配置已更新，请重新载入后核对。', { sticky: true });
+          return null;
+        }
+        if (!planMatches(plan, tx)) throw new Error('未收到有效的执行计划，请核对宿主版本。');
+      }
       const vnodeDraftAllowed = Boolean(plan.vnodeDraftOnly === true && plan.canSaveDraft === true && (draft || opts.allowVnodeDraftFallback));
       if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true) && !vnodeDraftAllowed) {
         const first = plan.errors?.[0];
@@ -1141,7 +1274,10 @@ function createShuntStore(bridge, productionGuard = false) {
       savedRev.value = appliedRev.value = res.savedRev;
       runningProfiles.value.rev = res.savedRev;
       savedProfiles.value = snapshot(runningProfiles.value);
-      if (gen === editGen.value) profiles.value = snapshot(runningProfiles.value);
+      if (gen === editGen.value) {
+        profiles.value = snapshot(runningProfiles.value);
+        bindLoadedServerGlobalAcks(profiles.value, context.value);
+      }
       profiles.value.rev = res.savedRev;
       undoState.value = null;
       if (runtimeState.value !== 'disabled') runtimeState.value = 'applied';
@@ -1170,6 +1306,7 @@ function createShuntStore(bridge, productionGuard = false) {
       }
       profiles.value.rev = res.savedRev;
       runtimeState.value = 'applied';
+      bindLoadedServerGlobalAcks(profiles.value, context.value);
       persistBootVNodeCache();
       if (editGen.value === tx.gen) {
         showBanner('success', res.message || '配置已保存并生效', {
