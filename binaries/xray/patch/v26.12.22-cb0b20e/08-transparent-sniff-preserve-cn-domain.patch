@@ -1,0 +1,167 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 8/8] Preserve original IP for sniffed .cn domains on transparent dokodemo under routeOnly=false
+
+When transparent dokodemo-door/tunnel inbounds run with sniffing.routeOnly=false
+(to restore overseas CDN domains for remote resolution), overriding a destination
+IP with a sniffed .cn domain (such as services.googleapis.cn, fonts.googleapis.cn,
+bloomberg.cn, etc., which fancyss trust-dns resolved to overseas IPs) causes proxy
+servers running common anti-abuse / anti-return-to-China routing rules
+("domain": ["geosite:cn"] -> block) to immediately terminate the connection.
+On China-ROM Android phones (Xiaomi/HyperOS, OPPO, Vivo, OnePlus, Honor), this
+blocks services.googleapis.cn and hangs Google Play Store downloads/updates.
+
+Extend shouldRouteOnlyForSniff() so that when a transparent dokodemo-door/tunnel
+inbound sniffs a .cn domain (case-insensitive, ignoring trailing dot) on an IP
+target (excluding FakeDNS), ob.RouteTarget still receives the sniffed domain for
+local Xray routing while ob.Target keeps the original resolved IP. Non-.cn
+overseas domains continue to override ob.Target for remote CDN localization.
+Includes Go unit test (TestSniffPreservesCNDomainOnDokodemo).
+---
+
+diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
+index 3206155..125d56a 100644
+--- a/app/dispatcher/default.go
++++ b/app/dispatcher/default.go
+@@ -249,16 +249,27 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
+ 	return false
+ }
+ 
+-func shouldRouteOnlyForSniff(inbound *session.Inbound, req session.SniffingRequest, origTarget net.Destination, protocol string, isFakeIP bool) bool {
++func isCNDomain(domain string) bool {
++	d := strings.TrimRight(strings.ToLower(strings.TrimSpace(domain)), ".")
++	return d == "cn" || strings.HasSuffix(d, ".cn")
++}
++
++func shouldRouteOnlyForSniff(inbound *session.Inbound, req session.SniffingRequest, origTarget net.Destination, sniffTarget net.Destination, protocol string, isFakeIP bool) bool {
+ 	if protocol == "fakedns" || protocol == "fakedns+others" || isFakeIP {
+ 		return false
+ 	}
+ 	if req.RouteOnly {
+ 		return true
+ 	}
+-	if inbound != nil && (inbound.Name == "dokodemo-door" || inbound.Name == "tunnel") &&
+-		origTarget.Address != nil && origTarget.Address.Family().IsIPv6() {
+-		return true
++	if inbound != nil && (inbound.Name == "dokodemo-door" || inbound.Name == "tunnel") && origTarget.Address != nil {
++		if origTarget.Address.Family().IsIPv6() {
++			return true
++		}
++		if origTarget.Address.Family().IsIP() &&
++			sniffTarget.Address != nil && sniffTarget.Address.Family().IsDomain() &&
++			isCNDomain(sniffTarget.Address.Domain()) {
++			return true
++		}
+ 	}
+ 	return false
+ }
+@@ -308,7 +319,7 @@ func (d *DefaultDispatcher) Dispatch(ctx context.Context, destination net.Destin
+ 				if fkr0, ok := d.fdns.(dns.FakeDNSEngineRev0); ok && fkr0.IsIPInIPPool(ob.Target.Address) {
+ 					isFakeIP = true
+ 				}
+-				if shouldRouteOnlyForSniff(session.InboundFromContext(ctx), sniffingRequest, ob.Target, protocol, isFakeIP) {
++				if shouldRouteOnlyForSniff(session.InboundFromContext(ctx), sniffingRequest, ob.Target, destination, protocol, isFakeIP) {
+ 					ob.RouteTarget = destination
+ 				} else {
+ 					ob.Target = destination
+@@ -363,7 +374,7 @@ func (d *DefaultDispatcher) DispatchLink(ctx context.Context, destination net.De
+ 			if fkr0, ok := d.fdns.(dns.FakeDNSEngineRev0); ok && fkr0.IsIPInIPPool(ob.Target.Address) {
+ 				isFakeIP = true
+ 			}
+-			if shouldRouteOnlyForSniff(session.InboundFromContext(ctx), sniffingRequest, ob.Target, protocol, isFakeIP) {
++			if shouldRouteOnlyForSniff(session.InboundFromContext(ctx), sniffingRequest, ob.Target, destination, protocol, isFakeIP) {
+ 				ob.RouteTarget = destination
+ 			} else {
+ 				ob.Target = destination
+diff --git a/app/dispatcher/dispatcher_fancyss_test.go b/app/dispatcher/dispatcher_fancyss_test.go
+index 318ea46..470d389 100644
+--- a/app/dispatcher/dispatcher_fancyss_test.go
++++ b/app/dispatcher/dispatcher_fancyss_test.go
+@@ -19,32 +19,79 @@ func TestSniffPreservesIPv6OnDokodemo(t *testing.T) {
+ 	v6UDP := net.UDPDestination(net.ParseAddress("2606:4700:20::681a:d1f"), 443)
+ 	v4TCP := net.TCPDestination(net.ParseAddress("104.26.12.31"), 443)
+ 	v4Mapped := net.TCPDestination(net.IPAddress(stdnet.ParseIP("::ffff:104.26.12.31")), 443)
++	nonCN := net.TCPDestination(net.DomainAddress("play.googleapis.com"), 443)
+ 
+-	if !shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, "tls", false) {
++	if !shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, nonCN, "tls", false) {
+ 		t.Fatal("dokodemo-door IPv6 TCP must preserve original IPv6 target")
+ 	}
+-	if !shouldRouteOnlyForSniff(tunnelIn, reqOverride, v6UDP, "quic", false) {
++	if !shouldRouteOnlyForSniff(tunnelIn, reqOverride, v6UDP, nonCN, "quic", false) {
+ 		t.Fatal("tunnel IPv6 UDP must preserve original IPv6 target")
+ 	}
+-	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, "tls", false) {
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, nonCN, "tls", false) {
+ 		t.Fatal("dokodemo-door IPv4 TCP must keep domain override when routeOnly=false")
+ 	}
+-	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4Mapped, "tls", false) {
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4Mapped, nonCN, "tls", false) {
+ 		t.Fatal("IPv4-mapped IPv6 must normalize to IPv4 and keep domain override")
+ 	}
+-	if shouldRouteOnlyForSniff(socksIn, reqOverride, v6TCP, "tls", false) {
++	if shouldRouteOnlyForSniff(socksIn, reqOverride, v6TCP, nonCN, "tls", false) {
+ 		t.Fatal("non-transparent socks inbound must not force routeOnly")
+ 	}
+-	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, "fakedns", false) {
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, nonCN, "fakedns", false) {
+ 		t.Fatal("fakedns protocol must still override target")
+ 	}
+-	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, "tls", true) {
++	if shouldRouteOnlyForSniff(dokoIn, reqOverride, v6TCP, nonCN, "tls", true) {
+ 		t.Fatal("fake IP target must still override target")
+ 	}
+-	if !shouldRouteOnlyForSniff(dokoIn, reqRouteOnly, v4TCP, "tls", false) {
++	if !shouldRouteOnlyForSniff(dokoIn, reqRouteOnly, v4TCP, nonCN, "tls", false) {
+ 		t.Fatal("explicit routeOnly=true must remain honored for IPv4")
+ 	}
+-	if shouldRouteOnlyForSniff(nil, reqOverride, v6TCP, "tls", false) {
++	if shouldRouteOnlyForSniff(nil, reqOverride, v6TCP, nonCN, "tls", false) {
+ 		t.Fatal("nil inbound must not force routeOnly")
+ 	}
+ }
++
++func TestSniffPreservesCNDomainOnDokodemo(t *testing.T) {
++	dokoIn := &session.Inbound{Name: "dokodemo-door"}
++	tunnelIn := &session.Inbound{Name: "tunnel"}
++	socksIn := &session.Inbound{Name: "socks"}
++	reqOverride := session.SniffingRequest{Enabled: true, RouteOnly: false}
++
++	v4TCP := net.TCPDestination(net.ParseAddress("142.251.218.119"), 443)
++	v4UDP := net.UDPDestination(net.ParseAddress("142.251.218.119"), 443)
++	v4Mapped := net.TCPDestination(net.IPAddress(stdnet.ParseIP("::ffff:142.251.218.119")), 443)
++
++	cnDomains := []string{
++		"services.googleapis.cn",
++		"SERVICES.GOOGLEAPIS.CN.",
++		"bloomberg.cn",
++		"cn",
++	}
++	for _, dom := range cnDomains {
++		dst := net.TCPDestination(net.DomainAddress(dom), 443)
++		if !shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, dst, "tls", false) {
++			t.Fatalf("dokodemo-door IPv4 TCP must preserve original IP for .cn domain %q", dom)
++		}
++		if !shouldRouteOnlyForSniff(tunnelIn, reqOverride, v4UDP, dst, "quic", false) {
++			t.Fatalf("tunnel IPv4 UDP must preserve original IP for .cn domain %q", dom)
++		}
++		if !shouldRouteOnlyForSniff(dokoIn, reqOverride, v4Mapped, dst, "tls", false) {
++			t.Fatalf("IPv4-mapped IPv6 must preserve original IP for .cn domain %q", dom)
++		}
++		if shouldRouteOnlyForSniff(socksIn, reqOverride, v4TCP, dst, "tls", false) {
++			t.Fatalf("non-transparent socks inbound must not force routeOnly for %q", dom)
++		}
++		if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, dst, "fakedns", false) {
++			t.Fatalf("fakedns must still override target for %q", dom)
++		}
++		if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, dst, "tls", true) {
++			t.Fatalf("fake IP must still override target for %q", dom)
++		}
++	}
++
++	for _, dom := range []string{"play.googleapis.com", "redirector.gvt1.com", "mycn.com", "example.cn.com"} {
++		dst := net.TCPDestination(net.DomainAddress(dom), 443)
++		if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, dst, "tls", false) {
++			t.Fatalf("non-.cn domain %q must still override target for remote CDN resolution", dom)
++		}
++	}
++}

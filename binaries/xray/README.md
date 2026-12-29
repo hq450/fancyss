@@ -46,10 +46,11 @@ binaries/xray/patch/
     ├── 04-tproxy-udp-sniff-reply-pin.patch   # 4. TPROXY UDP/QUIC 嗅探覆盖回包源 IP 锁定
     ├── 05-handler-add-outbound-json.patch    # 5. HandlerService JSON 出站直注与轻量标签枚举
     ├── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试
-    └── 07-transparent-sniff-preserve-ipv6.patch # 7. 透明代理 routeOnly=false 时保留 IPv6 原目标地址
+    ├── 07-transparent-sniff-preserve-ipv6.patch # 7. 透明代理 routeOnly=false 时保留 IPv6 原目标地址
+    └── 08-transparent-sniff-preserve-cn-domain.patch # 8. 透明代理 routeOnly=false 时对 .cn 域名保原 IP（防远端 geosite:cn 误杀）
 ```
 
-各补丁相互正交（修改文件集合零重叠），按文件名词典序依次应用：
+各补丁按文件名词典序依次应用（除 `07`/`08` 共同维护 `app/dispatcher/default.go` 的 `shouldRouteOnlyForSniff` 外，其余补丁修改文件集合零重叠）：
 
 ### 1. `01-lite-trim.patch` — Option B (Lite) 体积裁剪
 
@@ -120,7 +121,14 @@ binaries/xray/patch/
   - `app/dispatcher/default.go`：新增 `shouldRouteOnlyForSniff()`，当透明入口（`dokodemo-door`/`tunnel`）原始目标为 IPv6（且非 FakeDNS）时，嗅探域名仅写入 `ob.RouteTarget` 用于分流路由匹配，保留 `ob.Target` 为原始 IPv6 地址；IPv4（含被 `net.IPAddress` 归一化的 IPv4-mapped IPv6）继续覆写 `ob.Target` 以保持远端 CDN 选路。
   - `app/dispatcher/dispatcher_fancyss_test.go`（新增）：覆盖 `dokodemo-door`/`tunnel` IPv6 TCP/UDP、IPv4、IPv4-mapped IPv6、`socks` 非透明入站、FakeDNS 与显式 `routeOnly: true` 场景。
 
-### 8. 编译期能力标记（`make_latest_lite.sh`）
+### 8. `08-transparent-sniff-preserve-cn-domain.patch` — 透明代理 `routeOnly: false` 时对 `.cn` 域名保原 IP
+
+- **修改目的**：在透明代理 `dokodemo-door`/`tunnel` 启用 `routeOnly: false` 时，部分进入代理通道的 `.cn` 域名（典型如国产安卓机 Google Play / GMS 依赖的 `services.googleapis.cn`，以及 `gfw.txt` 中的 `googleapis.cn`、`bloomberg.cn` 等）已由本地可信 DNS 解析为海外 IP；若嗅探后将发往远端节点的协议目标覆写为 `*.cn` 域名，会命中大量机场及自建面板（3X-UI / X-UI / XrayR / V2bX）服务端默认防回国规则 `domain: ["geosite:cn"] -> block` 而被直接切断，导致 Google Play 无法下载/更新。
+- **核心改动位置**：
+  - `app/dispatcher/default.go`：扩展 `shouldRouteOnlyForSniff()`，新增 `isCNDomain()` 判断；当透明入口（`dokodemo-door`/`tunnel`）在非 FakeDNS 下嗅探到 `.cn` 后缀域名且原始目标为 IP 时，仅写入 `ob.RouteTarget` 供本地 Xray 分流匹配，保留 `ob.Target` 为原始海外 IP 发往代理服务端；非 `.cn` 海外域名继续覆写 `ob.Target` 享受远端 CDN 就近解析。
+  - `app/dispatcher/dispatcher_fancyss_test.go`：新增 `TestSniffPreservesCNDomainOnDokodemo`，覆盖大小写与末尾点、IPv4/UDP/IPv4-mapped IPv6、非透明 `socks`、FakeDNS 及非 `.cn` 域名放行。
+
+### 9. 编译期能力标记（`make_latest_lite.sh`）
 
 除了上述源码 `.patch` 文件外，`make_latest_lite.sh` 在 `go build -ldflags` 中注入：
 
@@ -166,7 +174,7 @@ binaries/xray/patch/
 | :--- | ---: | ---: | :---: | ---: | :---: | ---: | :---: |
 | 完整版 `v26.11.9-676eaf6` | `32,964,732 B` (31.44 MiB) | `8,098,840 B` (7.72 MiB) | 基准 | `8,078,836 B` (7.70 MiB) | 基准 | `8,092,416 B` (7.72 MiB) | 基准 |
 | Lite `v26.11.9-676eaf6-lite`（方案 B） | `26,280,060 B` (25.06 MiB) | `6,374,460 B` (6.08 MiB) | -21.3% (-1.64 MiB) | `6,315,384 B` (6.02 MiB) | -21.8% (-1.68 MiB) | `6,325,472 B` (6.03 MiB) | -21.8% (-1.69 MiB) |
-| **Lite `v26.12.22-cb0b20e-lite`（当前主力）** | `27,328,636 B` (26.06 MiB) | **`6,587,756 B` (6.28 MiB)** | — | **`6,517,236 B` (6.22 MiB)** | — | **`6,528,988 B` (6.23 MiB)** | — |
+| **Lite `v26.12.22-cb0b20e-lite`（当前主力）** | `27,328,636 B` (26.06 MiB) | **`6,593,740 B` (6.29 MiB)** | — | **`6,525,608 B` (6.22 MiB)** | — | **`6,535,740 B` (6.23 MiB)** | — |
 | Minimal `v26.11.9-676eaf6-minimal`（方案 C，仅裁剪基线） | `25,100,412 B` (23.94 MiB) | `6,079,416 B` (5.80 MiB) | -24.9% (-1.93 MiB) | `6,036,592 B` (5.76 MiB) | -25.3% (-1.95 MiB) | `6,045,776 B` (5.77 MiB) | -25.3% (-1.95 MiB) |
 
 > **说明**：`make_latest_lite.sh` 集成了完整的虚拟节点双轨探活/调度/日志与透明代理修复，相较早期纯裁剪 Lite 仅增加约 **49 KB** UPX 体积，仍是 fancyss 唯一完整支持 3.7+ 全部特性的推荐构建方案。
@@ -175,7 +183,7 @@ binaries/xray/patch/
 
 ## 五、测试与实机验证
 
-- **Go `-race` 单元测试（11 项全通过）**：通过 `RUN_TESTS=1` 自动执行 `./app/observatory/burst`、`./app/router`、`./proxy/freedom`、`./proxy/dokodemo` 下的全部 fancyss 定制单元测试。
+- **Go `-race` 单元测试（17 项全通过）**：通过 `RUN_TESTS=1` 自动执行 `./app/observatory/burst`、`./app/observatory/command`、`./app/proxyman/command`、`./app/router`、`./app/dispatcher`、`./proxy/freedom`、`./proxy/dokodemo` 下的全部 fancyss 定制单元测试。
 - **二进制依赖审计**：构建期自动扫描 `xray_arm64`，确保 `vishvananda/netlink`、`gopher-lua`、`gopher-luar`、`go-toml`、`gopkg.in/yaml`、`libp2p/go-nat`、`goupnp` 已彻底剔除，且 `app/dns`、`app/observatory/burst` 与 `[fancyss-vnode:v2]` 完整保留。
 - **路由器实机验证**：在 `GS7`、`RT-BE92U`、`RT-BE88U`（`arm64`）上完成以下验证：
   - `xray version` 正常输出提交哈希 `676eaf6` 及 `[fancyss-vnode:v2]` 能力标记；

@@ -189,7 +189,7 @@ if [ "${RUN_TESTS}" = "1" ]; then
 	(
 		cd "${WORK_DIR}/src"
 		go test -race -v ./app/observatory/burst ./app/observatory/command ./app/router ./app/dispatcher ./proxy/freedom ./proxy/dokodemo ./app/proxyman/command \
-			-run 'TestDualTrack|TestFastTracker|TestStratified|TestHealthPing|TestObserverHotUpdate|TestObservatoryUpdateConfig|TestVNodeEventLog|TestSniffPreservesIPv6OnDokodemo|TestFreedomPreservesOriginalIP|TestDokodemoPacketWriterPinsSniffOverriddenUDP|TestAddOutboundJSON'
+			-run 'TestDualTrack|TestFastTracker|TestStratified|TestHealthPing|TestObserverHotUpdate|TestObservatoryUpdateConfig|TestVNodeEventLog|TestSniffPreserves|TestFreedomPreservesOriginalIP|TestDokodemoPacketWriterPinsSniffOverriddenUDP|TestAddOutboundJSON'
 	)
 fi
 

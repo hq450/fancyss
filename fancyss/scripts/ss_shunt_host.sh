@@ -380,9 +380,9 @@ host_emit_env_summary() {
 	else
 		[ -x /koolshare/bin/chinadns-ng ] && dns_ver=$(/koolshare/bin/chinadns-ng -V 2>&1 | awk 'NR==1{sub(/^20/, "", $2); print $2; exit}')
 		case "$(dbus get ss_basic_chng 2>/dev/null)" in
+		1) dns_mode="国内" ;;
 		2) dns_mode="国外" ;;
-		3) dns_mode="智能" ;;
-		*) dns_mode="国内" ;;
+		*) dns_mode="智能" ;;
 		esac
 		dns_desc="ChinaDNS${dns_ver:+ ${dns_ver}}(${dns_mode})"
 	fi

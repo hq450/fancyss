@@ -1060,7 +1060,7 @@ cmd_json_lite() {
 		dns_plan_name="SmartDNS"
 		case "${ss_basic_smrt}" in 2) dns_mode_lbl="国外优先" ;; 3) dns_mode_lbl="智能模式" ;; *) dns_mode_lbl="国内优先" ;; esac
 	else
-		case "${ss_basic_chng}" in 2) dns_mode_lbl="国外优先" ;; 3) dns_mode_lbl="智能模式" ;; *) dns_mode_lbl="国内优先" ;; esac
+		case "${ss_basic_chng}" in 1) dns_mode_lbl="国内优先" ;; 2) dns_mode_lbl="国外优先" ;; *) dns_mode_lbl="智能模式" ;; esac
 	fi
 	local wan_dns_raw="" wan_dns6_raw=""
 	if [ -r /koolshare/scripts/ss_wan.sh ]; then

@@ -76,7 +76,7 @@ fss_joint_classify() (
 fss_dns_joint() (
 	local engine="$1" conf="$2" od="$3" map="$4" core="$5" allow6="$6" upstream="$7"
 	local dir="${od%/*}" tmp sig dest file tag groups="" r_groups="" gf4=gfwlist gf6=gfwlist6
-	local w4=white_list w6=white_list6 ig4=ignlist ig6=ignlist6 rt4="" rt6=""
+	local w4=white_list w6=white_list6 bk4=black_list bk6=black_list6 ig4=ignlist ig6=ignlist6 rt4="" rt6=""
 	local od4=shunt_od_dyn od6=shunt_od_dyn6 gfw="" chn="" sets="" flags="" cache="" feature="" od_target=""
 	[ "$dir" != "$od" ] && [ "$dir" != /tmp ] && [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "$od" ] || return 1
 	[ -s "$conf" ] && [ -f "$od/regular.tokens" ] && [ -x "$core" ] || return 1
@@ -125,6 +125,8 @@ fss_dns_joint() (
 	if [ -n "$map" ]; then
 		w4=$(jq -er '.v4.sets.white_list' "$map") || return 1
 		w6=$(jq -r '.v6.sets.white_list // empty' "$map") || return 1
+		bk4=$(jq -r '.v4.sets.black_list // empty' "$map") || return 1
+		bk6=$(jq -r '.v6.sets.black_list // empty' "$map") || return 1
 		ig4=$(jq -er '.v4.sets.ignlist' "$map") || return 1
 		ig6=$(jq -r '.v6.sets.ignlist6 // empty' "$map") || return 1
 		gf4=$(jq -er '.v4.sets.gfwlist' "$map") || return 1
@@ -134,9 +136,9 @@ fss_dns_joint() (
 		rt4=$(jq -r '.v4.sets.router // empty' "$map") || return 1
 		rt6=$(jq -r '.v6.sets.router // empty' "$map") || return 1
 	fi
-	if [ "$allow6" != 1 ]; then gf6=""; od6=""; rt6=""; fi
+	if [ "$allow6" != 1 ]; then gf6=""; od6=""; rt6=""; bk6=""; fi
 	if jq -e '.filterOnDemandAAAA or (all(.sets[];.name!="shunt_od_dyn6"))' "$od/receipt.json" >/dev/null; then od6=""; fi
-	case "$gf4$gf6$od4$od6$w4$w6$ig4$ig6$rt4$rt6" in *[!a-zA-Z0-9_.-]*) return 1 ;; esac
+	case "$gf4$gf6$od4$od6$w4$w6$bk4$bk6$ig4$ig6$rt4$rt6" in *[!a-zA-Z0-9_.-]*) return 1 ;; esac
 	feature=$("$core" -h 2>&1) || return 1
 	if [ "$engine" = smart ]; then
 		case "$feature" in *ipset-on-hit-extra4*) ;; *) echo '需要支持交集回填的 SmartDNS。' >&2;return 1;; esac
@@ -197,75 +199,92 @@ fss_dns_joint() (
 			} >>"$tmp/overlay" || return 1
 		fi
 	done
+	local blk_file="$dir/black.list" has_blk=0 has_od=0
+	if [ "$engine" = china ]; then
+		[ -s "$blk_file" ] && grep -q '^group black$' "$tmp/base" && has_blk=1
+		case ",$groups" in
+		*,ondemand,*) od_target="ondemand"; has_od=1 ;;
+		*,joint,*) od_target="joint"; has_od=1 ;;
+		*) od_target=""; has_od=0 ;;
+		esac
+	else
+		[ -s "$blk_file" ] && grep -q '^domain-set -name black_list ' "$tmp/base" && has_blk=1
+		if [ -s "$dest/ondemand.list" ] || [ -s "$dest/joint.list" ]; then
+			has_od=1
+			[ -s "$dest/ondemand.list" ] && od_target="ondemand" || od_target="joint"
+		fi
+	fi
+	if [ -n "$rt4" ] && [ -s "$dir/router.list" ]; then
+		rm -f "$dest/router_only.list" "$dest/router_gfw.list" "$dest/router_od.list" "$dest/router_joint.list" "$dest/router_black.list"
+		awk -v engine="$engine" -v pfile="$tmp/protected" -v bfile="$blk_file" -v has_blk="$has_blk" \
+			-v odfile="$dest/ondemand.list" -v jfile="$dest/joint.list" -v rfile="$dest/regular.list" \
+			-v has_od="$has_od" \
+			-v out_only="$dest/router_only.list" -v out_gfw="$dest/router_gfw.list" \
+			-v out_od="$dest/router_od.list" -v out_joint="$dest/router_joint.list" -v out_blk="$dest/router_black.list" '
+			function norm(s) {
+				sub(/\r$/, "", s); sub(/#.*/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s)
+				sub(/^-\./, "", s); sub(/\.+$/, "", s); return tolower(s)
+			}
+			function load_set(path, map,   line, d) {
+				if (path == "") return
+				while ((getline line < path) > 0) {
+					d = norm(line)
+					if (d != "") map[d] = 1
+				}
+				close(path)
+			}
+			function cov(d, map,   s, p) {
+				s = d
+				while (s != "") {
+					if (s in map) return 1
+					p = index(s, ".")
+					if (p == 0) break
+					s = substr(s, p + 1)
+				}
+				return 0
+			}
+			BEGIN {
+				load_set(pfile, prot)
+				if (has_blk == 1) load_set(bfile, blk)
+				if (has_od == 1) { load_set(odfile, od); load_set(jfile, od) }
+				load_set(rfile, gfw); load_set(jfile, gfw)
+			}
+			{
+				d = norm($0)
+				if (d == "" || cov(d, prot)) next
+				rot[d] = 1
+			}
+			END {
+				for (d in rot) {
+					if (has_blk == 1 && cov(d, blk)) r_blk[d] = 1
+					else if (has_od == 1 && cov(d, od)) {
+						if (engine == "smart" && cov(d, gfw)) r_joint[d] = 1
+						else r_od[d] = 1
+					} else if (cov(d, gfw)) r_gfw[d] = 1
+					else r_only[d] = 1
+				}
+				if (has_blk == 1) {
+					for (x in blk) if (!cov(x, prot) && cov(x, rot)) { r_blk[x] = 1; delete r_joint[x]; delete r_od[x]; delete r_gfw[x]; delete r_only[x] }
+				}
+				if (has_od == 1) {
+					for (x in od) if (!cov(x, prot) && !(x in r_blk) && cov(x, rot)) {
+						if (engine == "smart" && cov(x, gfw)) { r_joint[x] = 1; delete r_od[x] }
+						else r_od[x] = 1
+						delete r_gfw[x]; delete r_only[x]
+					}
+				}
+				for (x in gfw) if (!cov(x, prot) && !(x in r_blk) && !(x in r_od) && !(x in r_joint) && cov(x, rot)) { r_gfw[x] = 1; delete r_only[x] }
+				for (d in r_only) print d > out_only
+				for (d in r_gfw) print d > out_gfw
+				for (d in r_od) print d > out_od
+				for (d in r_joint) print d > out_joint
+				for (d in r_blk) print d > out_blk
+				close(out_only); close(out_gfw); close(out_od); close(out_joint); close(out_blk)
+			}
+		' "$dir/router.list" || return 1
+	fi
 	if [ "$engine" = china ]; then
 		if [ -n "$rt4" ] && [ -s "$dir/router.list" ]; then
-			case ",$groups" in
-			*,ondemand,*) od_target="ondemand" ;;
-			*,joint,*) od_target="joint" ;;
-			*) od_target="" ;;
-			esac
-			local blk_file="$dir/black.list" has_blk=0
-			[ -s "$blk_file" ] && grep -q '^group black$' "$tmp/base" && has_blk=1
-			rm -f "$dest/router_only.list" "$dest/router_gfw.list" "$dest/router_od.list" "$dest/router_black.list"
-			awk -v pfile="$tmp/protected" -v bfile="$blk_file" -v has_blk="$has_blk" \
-				-v odfile="$dest/ondemand.list" -v jfile="$dest/joint.list" -v rfile="$dest/regular.list" \
-				-v has_od="$([ -n "$od_target" ] && echo 1 || echo 0)" \
-				-v out_only="$dest/router_only.list" -v out_gfw="$dest/router_gfw.list" \
-				-v out_od="$dest/router_od.list" -v out_blk="$dest/router_black.list" '
-				function norm(s) {
-					sub(/\r$/, "", s); sub(/#.*/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s)
-					sub(/\.+$/, "", s); return tolower(s)
-				}
-				function load_set(path, map,   line, d) {
-					if (path == "") return
-					while ((getline line < path) > 0) {
-						d = norm(line)
-						if (d != "") map[d] = 1
-					}
-					close(path)
-				}
-				function cov(d, map,   s, p) {
-					s = d
-					while (s != "") {
-						if (s in map) return 1
-						p = index(s, ".")
-						if (p == 0) break
-						s = substr(s, p + 1)
-					}
-					return 0
-				}
-				BEGIN {
-					load_set(pfile, prot)
-					if (has_blk == 1) load_set(bfile, blk)
-					if (has_od == 1) { load_set(odfile, od); load_set(jfile, od) }
-					load_set(rfile, gfw); load_set(jfile, gfw)
-				}
-				{
-					d = norm($0)
-					if (d == "" || cov(d, prot)) next
-					rot[d] = 1
-				}
-				END {
-					for (d in rot) {
-						if (has_blk == 1 && cov(d, blk)) r_blk[d] = 1
-						else if (has_od == 1 && cov(d, od)) r_od[d] = 1
-						else if (cov(d, gfw)) r_gfw[d] = 1
-						else r_only[d] = 1
-					}
-					if (has_blk == 1) {
-						for (x in blk) if (!cov(x, prot) && cov(x, rot)) { r_blk[x] = 1; delete r_od[x]; delete r_gfw[x]; delete r_only[x] }
-					}
-					if (has_od == 1) {
-						for (x in od) if (!cov(x, prot) && !(x in r_blk) && cov(x, rot)) { r_od[x] = 1; delete r_gfw[x]; delete r_only[x] }
-					}
-					for (x in gfw) if (!cov(x, prot) && !(x in r_blk) && !(x in r_od) && cov(x, rot)) { r_gfw[x] = 1; delete r_only[x] }
-					for (d in r_only) print d > out_only
-					for (d in r_gfw) print d > out_gfw
-					for (d in r_od) print d > out_od
-					for (d in r_blk) print d > out_blk
-					close(out_only); close(out_gfw); close(out_od); close(out_blk)
-				}
-			' "$dir/router.list" || return 1
 			local rsets="$rt4${rt6:+,$rt6}" rg_name="" rg_file="" rg_also=""
 			for rg_spec in "router:router_only.list:" "router_gfw:router_gfw.list:gfw" "router_od:router_od.list:$od_target" "router_black:router_black.list:black"; do
 				rg_name="${rg_spec%%:*}"
@@ -295,6 +314,41 @@ fss_dns_joint() (
 		echo "# FSS_JOINT $sig" >>"$tmp/conf" || return 1
 		cat "$tmp/overlay" >>"$tmp/conf" && chinadns_group_budget "$tmp/conf" || return 1
 	else
+		local skip_file="$dest/skip.list"
+		if [ -s "$dest/skip.list" ] && { { [ -n "$rt4" ] && [ -s "$dir/router.list" ]; } || [ "$has_blk" = 1 ]; }; then
+			rm -f "$dest/skip.smart.list"
+			awk -v rfile="$([ -n "$rt4" ] && [ -s "$dir/router.list" ] && echo "$dir/router.list")" \
+				-v bfile="$([ "$has_blk" = 1 ] && echo "$blk_file")" '
+				function norm(s) {
+					sub(/\r$/, "", s); sub(/#.*/, "", s); gsub(/^[ \t]+|[ \t]+$/, "", s)
+					sub(/^-\./, "", s); sub(/\.+$/, "", s); return tolower(s)
+				}
+				function load_set(path, map,   line, d) {
+					if (path == "") return
+					while ((getline line < path) > 0) {
+						d = norm(line)
+						if (d != "") map[d] = 1
+					}
+					close(path)
+				}
+				function cov(d, map,   s, p) {
+					s = d
+					while (s != "") {
+						if (s in map) return 1
+						p = index(s, ".")
+						if (p == 0) break
+						s = substr(s, p + 1)
+					}
+					return 0
+				}
+				BEGIN { load_set(rfile, rexact); load_set(bfile, blk) }
+				{
+					d = norm($0)
+					if (d != "" && !(d in rexact) && !cov(d, blk)) print d
+				}
+			' "$dest/skip.list" >"$dest/skip.smart.list" || return 1
+			skip_file="$dest/skip.smart.list"
+		fi
 		cache=$(awk '$1=="cache-file"{print $2;exit}' "$tmp/base")
 		[ -n "$cache" ] || return 1
 		cache=$(printf '%s\n' "$cache"|sed -E 's/(_od_[a-f0-9]{32})?\.cache$//')
@@ -321,8 +375,30 @@ fss_dns_joint() (
 				fi
 			fi
 			cat "$tmp/overlay" || return 1
-			if [ -s "$dest/skip.list" ]; then
-				echo "domain-set -name shunt_joint_skip -file $dest/skip.list"
+			if [ -n "$rt4" ] && [ -s "$dir/router.list" ]; then
+				local rflags="#4:$rt4${rt6:+,#6:$rt6}" rg_name="" rg_file=""
+				for rg_spec in "router_only:router_only.list" "router_gfw:router_gfw.list" "router_od:router_od.list" "router_joint:router_joint.list" "router_black:router_black.list"; do
+					rg_name="${rg_spec%%:*}"
+					rg_file="${rg_spec#*:}"
+					[ -s "$dest/$rg_file" ] || { rm -f "$dest/$rg_file"; continue; }
+					echo "domain-set -name $rg_name -file $dest/$rg_file"
+					echo "domain-rules /domain-set:$rg_name/ -p $rflags -c none -d no -n gfw"
+					case "$rg_name" in
+					router_gfw)
+						echo "domain-rules /domain-set:$rg_name/ -p #4:$gf4${gf6:+,#6:$gf6}" ;;
+					router_od)
+						[ -z "$od4" ] || echo "domain-rules /domain-set:$rg_name/ -p #4:$od4${od6:+,#6:$od6}" ;;
+					router_joint)
+						[ -z "$od4" ] || echo "domain-rules /domain-set:$rg_name/ -p #4:$od4${od6:+,#6:$od6}"
+						echo "domain-rules /domain-set:$rg_name/ -p #4:$gf4${gf6:+,#6:$gf6}" ;;
+					router_black)
+						[ -z "$bk4" ] || echo "domain-rules /domain-set:$rg_name/ -p #4:$bk4${bk6:+,#6:$bk6}" ;;
+					esac
+					[ -n "$rt6" ] || echo "address /domain-set:$rg_name/#6"
+				done
+			fi
+			if [ -s "$skip_file" ]; then
+				echo "domain-set -name shunt_joint_skip -file $skip_file"
 				echo 'domain-rules /domain-set:shunt_joint_skip/ -p #4:-,#6:-'
 				[ -n "$gf6" ] || echo 'address /domain-set:shunt_joint_skip/-6'
 			fi

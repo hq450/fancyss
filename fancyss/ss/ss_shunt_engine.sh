@@ -1002,16 +1002,6 @@ host_smartdns() (
 			echo "domain-set -name node_direct -file $PWD/airport/node_direct.txt"
 			echo "domain-rules /domain-set:node_direct/ -p $ign_flags -c none -n $direct_chn"
 		fi
-		local rt4="" rt6="" rt_flags=""
-		rt4=$(jq -r '.v4.sets.router // empty' dual/dual.json 2>/dev/null)
-		rt6=$(jq -r '.v6.sets.router // empty' dual/dual.json 2>/dev/null)
-		[ "$v6" = 1 ] || rt6=""
-		if [ -n "$rt4" ] && [ -s "$PWD/router.list" ]; then
-			rt_flags="#4:$rt4${rt6:+,#6:$rt6}"
-			echo "domain-set -name router_list -file $PWD/router.list"
-			echo "domain-rules /domain-set:router_list/ -p $rt_flags -c none -n gfw"
-			[ "$v6" = 1 ] || echo 'address /domain-set:router_list/#6'
-		fi
 		for k in white black;do
 			jq -r --arg k "${k}Domains" '.xrayLists[$k][]' snapshot >"$k.list" || exit 1
 			[ -s "$k.list" ] || continue
@@ -1100,7 +1090,7 @@ host_chinadns() {
 	china=$(upstreams china) && trust=$(upstreams trust) || return 1
 	jq -e '.xrayLists.blackDomains|length>0' snapshot >/dev/null && black=",black"
 	chng_mode=$(dbus get ss_basic_chng 2>/dev/null)
-	case "$chng_mode" in 1|2|3) ;; *) chng_mode=1 ;; esac
+	case "$chng_mode" in 1|2|3) ;; *) chng_mode=3 ;; esac
 	cn4_set=$(jq -r '.v4.sets.chnroute // empty' dual/dual.json 2>/dev/null)
 	cn6_set=$(jq -r '.v6.sets.chnroute // empty' dual/dual.json 2>/dev/null)
 	ign_sets=$(jq -er '[.v4.sets.ignlist,.v6.sets.ignlist6]|map(select(.!=null))|join(",")' dual/dual.json) || return 1
