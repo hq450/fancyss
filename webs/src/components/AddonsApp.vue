@@ -93,7 +93,7 @@ const MIN_OPTIONS = Array.from({ length: 60 }, (_, i) => String(i));
 function flashNotice(tone, text) {
   if (noticeTimer) clearTimeout(noticeTimer);
   notice.value = { tone, text };
-  if (text) noticeTimer = setTimeout(() => { notice.value = { tone: '', text: '' }; }, 4200);
+  if (text) noticeTimer = setTimeout(() => { notice.value = { tone: '', text: '' }; }, tone === 'error' ? 7500 : 4200);
 }
 
 function flashPrefSaved(msg = '已即时保存') {

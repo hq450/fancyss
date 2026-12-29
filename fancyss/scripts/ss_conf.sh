@@ -14,7 +14,29 @@ LOG_FILE=/tmp/upload/ss_log.txt
 
 prepare_download_dir(){
 	mkdir -p /tmp/files
-	ln -snf /tmp/files /koolshare/webs/files
+	if [ ! -L /koolshare/webs/files ] || [ "$(readlink /koolshare/webs/files 2>/dev/null)" != "/tmp/files" ]; then
+		rm -rf /koolshare/webs/files
+		ln -snf /tmp/files /koolshare/webs/files
+	fi
+}
+
+clean_stale_download_lock(){
+	local lock_dir="/tmp/$1.lock"
+	local pid_file="${lock_dir}/pid"
+	local owner_pid=""
+	[ -d "${lock_dir}" ] || return 0
+	[ -f "${pid_file}" ] && owner_pid=$(cat "${pid_file}" 2>/dev/null)
+	if [ -z "${owner_pid}" ] || ! kill -0 "${owner_pid}" 2>/dev/null; then
+		rm -rf "${lock_dir}"
+	fi
+}
+
+export_write_status_marker(){
+	local marker_file="$1"
+	local status="$2"
+	local payload="$3"
+	printf '%s|%s\n' "${status}" "${payload}" > "${marker_file}.tmp.$$" &&
+		mv -f "${marker_file}.tmp.$$" "${marker_file}"
 }
 
 with_download_job_lock(){
@@ -69,7 +91,10 @@ generate_download_file_atomically(){
 generate_legacy_backup_file(){
 	local output_file="$1"
 	echo_date "开始生成旧版兼容配置..." >&2
-	fss_export_legacy_backup "${output_file}" report_export_progress
+	if ! fss_export_legacy_backup "${output_file}" report_export_progress; then
+		echo_date "旧版兼容配置生成失败，请检查配置数据后重试。" >&2
+		return 1
+	fi
 	echo_date "旧版兼容配置生成完成，准备下载..." >&2
 }
 
@@ -84,22 +109,44 @@ generate_native_backup_file(){
 	echo_date "新版本JSON配置生成完成，准备下载..." >&2
 }
 
+backup_conf_do(){
+	rm -f /tmp/files/fancyss_export_legacy.status /tmp/files/fancyss_export_legacy.status.tmp.*
+	if generate_download_file_atomically \
+		"/tmp/files/ssconf_backup.sh" \
+		"/tmp/files/.ssconf_backup.sh.tmp.$$" \
+		generate_legacy_backup_file; then
+		export_write_status_marker /tmp/files/fancyss_export_legacy.status "OK" "ssconf_backup.sh"
+		return 0
+	else
+		local ret=$?
+		export_write_status_marker /tmp/files/fancyss_export_legacy.status "ERR" "legacy_export_failed"
+		return "${ret}"
+	fi
+}
+
+backup_conf_json_do(){
+	rm -f /tmp/files/fancyss_export_json.status /tmp/files/fancyss_export_json.status.tmp.*
+	if generate_download_file_atomically \
+		"/tmp/files/ssconf_backup_v2.json" \
+		"/tmp/files/.ssconf_backup_v2.json.tmp.$$" \
+		generate_native_backup_file; then
+		export_write_status_marker /tmp/files/fancyss_export_json.status "OK" "ssconf_backup_v2.json"
+		return 0
+	else
+		local ret=$?
+		export_write_status_marker /tmp/files/fancyss_export_json.status "ERR" "json_export_failed"
+		return "${ret}"
+	fi
+}
+
 backup_conf(){
 	prepare_download_dir
-	with_download_job_lock "fancyss_export_legacy" \
-		generate_download_file_atomically \
-			"/tmp/files/ssconf_backup.sh" \
-			"/tmp/files/.ssconf_backup.sh.tmp.$$" \
-			generate_legacy_backup_file
+	with_download_job_lock "fancyss_export_legacy" backup_conf_do
 }
 
 backup_conf_json(){
 	prepare_download_dir
-	with_download_job_lock "fancyss_export_json" \
-		generate_download_file_atomically \
-			"/tmp/files/ssconf_backup_v2.json" \
-			"/tmp/files/.ssconf_backup_v2.json.tmp.$$" \
-			generate_native_backup_file
+	with_download_job_lock "fancyss_export_json" backup_conf_json_do
 }
 
 backup_tar_copy_file(){
@@ -182,8 +229,7 @@ backup_tar_generate_manifest(){
 backup_tar_write_ready_marker(){
 	local status="$1"
 	local payload="$2"
-	printf '%s|%s\n' "${status}" "${payload}" > /tmp/files/.fancyss_pack_ready.tmp.$$ &&
-		mv -f /tmp/files/.fancyss_pack_ready.tmp.$$ /tmp/files/.fancyss_pack_ready
+	export_write_status_marker "/tmp/files/fancyss_pack_ready.txt" "${status}" "${payload}"
 }
 
 backup_tar_do(){
@@ -193,7 +239,8 @@ backup_tar_do(){
 	local _item="" _src="" _base="" _user_post_cnt=0
 
 	prepare_download_dir
-	rm -f /tmp/files/.fancyss_pack_ready /tmp/files/.fancyss_pack_ready.tmp.*
+	rm -f /tmp/files/fancyss_pack_ready.txt /tmp/files/fancyss_pack_ready.txt.tmp.* \
+		/tmp/files/.fancyss_pack_ready /tmp/files/.fancyss_pack_ready.tmp.*
 	rm -f /tmp/files/shadowsocks*.tar.gz /tmp/files/fancyss_*.tar.gz
 
 	echo_date "开始打包插件（不含 DBus 节点、密码及个人配置）..."
@@ -204,7 +251,12 @@ backup_tar_do(){
 	pkg_vers=$(dbus get ss_basic_version_local)
 	[ -n "${pkg_vers}" ] || pkg_vers=$(cat /koolshare/ss/version 2>/dev/null | tr -d '\r\n')
 	pack_ts=$(date '+%Y%m%d_%H%M%S')
-	case "$pkg_name$pkg_arch$pkg_type$pkg_exta$pkg_vers" in *[!A-Za-z0-9_.-]*) return 1 ;; esac
+	case "$pkg_name$pkg_arch$pkg_type$pkg_exta$pkg_vers" in *[!A-Za-z0-9_.-]*)
+		echo_date "❌插件版本元数据异常，已取消打包。"
+		backup_tar_write_ready_marker "ERR" "invalid_pkg_meta"
+		return 1
+		;;
+	esac
 	_pkg_name=${pkg_name}_${pkg_arch}_${pkg_type}${pkg_exta}
 	if [ -n "${_pkg_name}" ] && [ -n "${pkg_vers}" ]; then
 		final_name="${_pkg_name}_${pkg_vers}_${pack_ts}.tar.gz"
@@ -224,9 +276,17 @@ backup_tar_do(){
 
 	umask 077
 	for _src in /koolshare/res /koolshare/res/app /koolshare/ss/rules /koolshare/ss/rules_ng2 /koolshare/ss/rules_ng2/dat /koolshare/ss/rules_ng2/meta /koolshare/ss/postscripts; do
-		[ ! -L "$_src" ] || return 1
+		if [ -L "$_src" ]; then
+			echo_date "❌检测到目录软链异常（${_src}），已取消打包。"
+			backup_tar_write_ready_marker "ERR" "symlink_guard"
+			return 1
+		fi
 	done
-	stage_dir=$(fss_private_dir /tmp/fancyss_pack_stage) || return 1
+	stage_dir=$(fss_private_dir /tmp/fancyss_pack_stage) || {
+		echo_date "❌创建私有打包临时目录失败！"
+		backup_tar_write_ready_marker "ERR" "mkdir_failed"
+		return 1
+	}
 	trap 'rm -rf "$stage_dir"; rm -f "$tmp_tgz"' EXIT
 	target_dir="${stage_dir}/shadowsocks"
 	tmp_tgz="/tmp/files/.shadowsocks.tar.gz.tmp.$$"
@@ -335,7 +395,11 @@ backup_tar_do(){
 		ss/ssconfig.sh ss/version ss/rules_ng2/dat/geosite.dat ss/rules_ng2/dat/geoip.dat \
 		ss/rules_ng2/meta/assets.json ss/rules_ng2/meta/presets.json ss/rules_ng2/meta/rule_counts.json
 	do
-		[ -s "$target_dir/$_item" ] || { echo_date "程序资产不完整，已取消分享包。"; return 1; }
+		[ -s "$target_dir/$_item" ] || {
+			echo_date "❌程序资产不完整（缺少 ${_item}），已取消分享包。"
+			backup_tar_write_ready_marker "ERR" "asset_incomplete"
+			return 1
+		}
 	done
 
 	# 7. Arch tag & size/md5 manifest for accurate incremental install.sh
@@ -343,7 +407,9 @@ backup_tar_do(){
 	if backup_tar_generate_manifest "${target_dir}"; then
 		echo_date "ℹ️已生成安装包校验清单（.size_manifest）。"
 	else
-		echo_date "生成安装清单失败，已取消打包。"; return 1
+		echo_date "❌生成安装清单失败，已取消打包。"
+		backup_tar_write_ready_marker "ERR" "manifest_failed"
+		return 1
 	fi
 
 	# 8. Create archive atomically
@@ -387,6 +453,11 @@ backup_tar_do(){
 backup_tar(){
 	prepare_download_dir
 	with_download_job_lock "fancyss_pack_plugin" backup_tar_do
+	local ret=$?
+	if [ "${ret}" != "0" ] && [ "${ret}" != "2" ] && [ ! -f /tmp/files/fancyss_pack_ready.txt ]; then
+		backup_tar_write_ready_marker "ERR" "pack_failed"
+	fi
+	return "${ret}"
 }
 
 list_ss_clearable_keys(){
@@ -653,30 +724,46 @@ fi
 case $act in
 1)
 	if [ "${ws_flag}" == "0" ];then
+		prepare_download_dir
+		clean_stale_download_lock "fancyss_export_legacy"
+		if [ ! -d "/tmp/fancyss_export_legacy.lock" ]; then
+			rm -f /tmp/files/fancyss_export_legacy.status /tmp/files/ssconf_backup.sh
+			true > "${LOG_FILE}"
+		fi
+		http_response "$1"
 		backup_conf >> ${LOG_FILE} 2>&1
 		ret=$?
 		[ "${ret}" != "2" ] && echo XU6J03M6 >> ${LOG_FILE}
-		http_response "$1"
 	else
 		backup_conf 2>&1 | tee -a ${LOG_FILE}
-		echo XU6J03M6 | tee -a ${LOG_FILE}
+		ret=$?
+		[ "${ret}" != "2" ] && echo XU6J03M6 | tee -a ${LOG_FILE}
 	fi
 	;;
 12)
 	if [ "${ws_flag}" == "0" ];then
+		prepare_download_dir
+		clean_stale_download_lock "fancyss_export_json"
+		if [ ! -d "/tmp/fancyss_export_json.lock" ]; then
+			rm -f /tmp/files/fancyss_export_json.status /tmp/files/ssconf_backup_v2.json
+			true > "${LOG_FILE}"
+		fi
+		http_response "$1"
 		backup_conf_json >> ${LOG_FILE} 2>&1
 		ret=$?
 		[ "${ret}" != "2" ] && echo XU6J03M6 >> ${LOG_FILE}
-		http_response "$1"
 	else
 		backup_conf_json 2>&1 | tee -a ${LOG_FILE}
-		echo XU6J03M6 | tee -a ${LOG_FILE}
+		ret=$?
+		[ "${ret}" != "2" ] && echo XU6J03M6 | tee -a ${LOG_FILE}
 	fi
 	;;
 2)
 	if [ "${ws_flag}" == "0" ];then
+		prepare_download_dir
+		clean_stale_download_lock "fancyss_pack_plugin"
 		if [ ! -d "/tmp/fancyss_pack_plugin.lock" ]; then
-			rm -f /tmp/files/.fancyss_pack_ready
+			rm -f /tmp/files/fancyss_pack_ready.txt /tmp/files/.fancyss_pack_ready
 			true > "${LOG_FILE}"
 		fi
 		http_response "$1"

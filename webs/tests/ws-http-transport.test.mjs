@@ -14,6 +14,7 @@ const bridgeSrc = fs.readFileSync(path.join(websDir, 'src/shunt/host-bridge.js')
 const adminJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-admin.js'), 'utf8');
 const shuntPageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
 const viewsSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_admin_views.sh'), 'utf8');
+const confSh = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_conf.sh'), 'utf8');
 
 // 1. Static invariants guaranteeing WS-first when WS is up, and complete HTTP fallback when WS is down.
 assert(hostSrc.includes('function map_temp_url_to_view('), 'poll_text_file must map /_temp/* to admin views for WS transport');
@@ -38,6 +39,39 @@ assert(shuntPageJs.includes("ws_open_timeout"), 'ss-shunt-page.js readWs() must 
 assert(bridgeSrc.includes('const openTimer = !customConnect ? setTimeout('), 'host-bridge.js profileTransport must bound WS handshake open timeout');
 assert(viewsSh.includes('/bin/sh /koolshare/scripts/ss_status.sh ws'), 'status-native view must fall back in-process instead of triggering WS deny');
 assert(viewsSh.includes('log-dns)'), 'ss_admin_views.sh must expose log-dns view');
+
+// 1b. Export & offline pack robustness invariants (issue #34011)
+assert(
+  confSh.includes('if [ ! -L /koolshare/webs/files ] || [ "$(readlink /koolshare/webs/files 2>/dev/null)" != "/tmp/files" ]; then') &&
+    confSh.includes('rm -rf /koolshare/webs/files'),
+  'ss_conf.sh prepare_download_dir must replace non-symlink /koolshare/webs/files directory (e.g. from usb2jffs)'
+);
+assert(
+  confSh.includes('/tmp/files/fancyss_pack_ready.txt') &&
+    confSh.includes('/tmp/files/fancyss_export_json.status') &&
+    confSh.includes('/tmp/files/fancyss_export_legacy.status'),
+  'ss_conf.sh must write dot-free status markers for export & pack tasks'
+);
+assert(
+  !hostSrc.includes("'_root/files/") && !hostSrc.includes('`_root/files/'),
+  'host.js must use absolute /_root/files/ paths rather than relative _root/files/'
+);
+assert(
+  hostSrc.includes("'/_root/files/fancyss_export_json.status'") &&
+    hostSrc.includes("'/_root/files/fancyss_export_legacy.status'") &&
+    hostSrc.includes('/_root/files/fancyss_pack_ready.txt'),
+  'host.js must poll dot-free export/pack status markers'
+);
+assert(
+  hostSrc.includes("contentType: 'application/json'") &&
+    hostSrc.includes("method: 'ss_conf.sh', params: [String(arg)]"),
+  'host.js ss_conf.sh POST /_api/ requests must send JSON contentType and string params'
+);
+assert(
+  hostSrc.includes('download_route_file(kind === \'legacy\' ? 1 : 12, (ok, message) =>') &&
+    hostSrc.includes('download_route_file(2, (ok, message) =>'),
+  'host.js exportBackup and packPlugin must forward concrete failure messages'
+);
 
 // 2. Runtime test: profileTransport uses pure WS when wsAvailable=true (0 HTTP calls),
 //    and pure HTTP when wsAvailable=false (0 WS opens) across read + write methods.
