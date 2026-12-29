@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import {
   CHINADNS_CACHE_DEFAULTS,
   CHINADNS_CACHE_PRESETS,
+  ROUTER_PROXY_BUILTIN_DOMAINS,
+  ROUTER_PROXY_PRESETS,
   SMARTDNS_CACHE_DEFAULTS,
   SMARTDNS_CACHE_PRESETS,
   buildRebootSchedulePreview,
@@ -20,6 +22,7 @@ import {
   normalizeRuleCustomHours,
   parseLogLines,
   parseNocacheDomains,
+  parseRouterProxyDomains,
   parseSmartDnsCustomLine,
   validateBackupFileName,
   validateSubscriptionCustomHours,
@@ -271,6 +274,7 @@ test('All new Vue 3 components avoid legacy .active class and reference valid hi
     'XrayUpdateModal.vue',
     'SubscriptionLogModal.vue',
     'AddonsApp.vue',
+    'RouterProxyModal.vue',
     'LogsApp.vue',
   ];
   for (const f of files) {
@@ -300,6 +304,29 @@ test('AppShell.vue, Module_shadowsocks.asp, ss-shunt-page.js and NodesApp.vue wi
   assert(nodesSrc.includes('scrollbar-width: none'), 'NodesApp scroll viewport should hide Firefox scrollbar');
   assert(nodesSrc.includes('::-webkit-scrollbar'), 'NodesApp scroll viewport should hide WebKit scrollbar');
   assert(!nodesSrc.includes('scrollbar-gutter: stable'), 'NodesApp scroll viewport should not reserve scrollbar gutter');
+});
+
+test('Router proxy domains parser, presets, built-in list, and OUTPUT-only isolation', () => {
+  assert(ROUTER_PROXY_BUILTIN_DOMAINS.includes('githubusercontent.com'), 'built-in rotlist should include githubusercontent.com');
+  assert(ROUTER_PROXY_BUILTIN_DOMAINS.includes('bin.entware.net'), 'built-in rotlist should include bin.entware.net');
+  assert(ROUTER_PROXY_BUILTIN_DOMAINS.includes('entware.diversion.ch'), 'built-in rotlist should include entware.diversion.ch');
+  assert(!ROUTER_PROXY_BUILTIN_DOMAINS.some((d) => d.includes('tailscale')), 'Tailscale should remain an opt-in preset, not built-in');
+  const tsPreset = ROUTER_PROXY_PRESETS.find((p) => p.id === 'tailscale_ctrl');
+  assert(tsPreset && tsPreset.domains.includes('controlplane.tailscale.com'), 'Tailscale controlplane preset missing');
+  const entwarePreset = ROUTER_PROXY_PRESETS.find((p) => p.id === 'entware_opkg');
+  assert(entwarePreset && entwarePreset.domains.includes('bin.entware.net'), 'Entware official mirror preset missing');
+  const parsed = parseRouterProxyDomains('# comment\nhttps://ControlPlane.Tailscale.com:443/path\n*.login.tailscale.com.\ndomain:api.telegram.org\ncontrolplane.tailscale.com\na.b.c.d.e.f.g.h.i.example.com\ninvalid_host\n');
+  assert.deepEqual(parsed, ['controlplane.tailscale.com', 'login.tailscale.com', 'api.telegram.org']);
+
+  const modalSrc = fs.readFileSync(path.join(websDir, 'src/components/RouterProxyModal.vue'), 'utf8');
+  assert(modalSrc.includes('.fss-modal-mask') && modalSrc.includes('position: fixed;'), 'RouterProxyModal must style fixed backdrop mask & modal');
+  assert(modalSrc.includes('.fss-modal-head') && modalSrc.includes('.fss-modal-foot'), 'RouterProxyModal must style modal head & foot');
+
+  const flowSrc = fs.readFileSync(path.join(websDir, 'src/components/FlowBoard.vue'), 'utf8');
+  assert(!flowSrc.includes("'k_router'"), 'FlowBoard Mode 1 PREROUTING must not include k_router');
+  const schemaSrc = fs.readFileSync(path.join(websDir, 'src/shunt/schema.js'), 'utf8');
+  assert(!schemaSrc.includes("names.add('router')"), 'schema.js Mode 1 PREROUTING set layout must not include router');
+  assert(!schemaSrc.includes("!member('router')"), 'schema.js Mode 1 LAN trace must not match router ipset');
 });
 
 console.log(`pages-dns-wblist-update-logs.test.mjs: ${passed} passed`);

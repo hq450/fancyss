@@ -346,7 +346,7 @@ live_dns_files() (
 	for item in chn gfw white.list black.list joint.index joint.status dns.conf;do
 		hot_copy "$dir/$item" "$live/$item" || exit 1
 	done
-	for item in smart block_list fss_hosts nocache.txt whitelist_ip.txt;do
+	for item in smart block_list rotlist router.list fss_hosts nocache.txt whitelist_ip.txt;do
 		if [ -f "$dir/$item" ]; then
 			hot_copy "$dir/$item" "$live/$item" || exit 1
 		else
@@ -429,14 +429,14 @@ live_prepare() {
 			[ ! -e "$file" ] || cp -R "$file" "$backup/" || return 1
 		done
 		cp "$live/chn" "$live/gfw" "$live/white.list" "$live/black.list" "$live/dns.conf" "$backup/" || return 1
-		for file in smart block_list fss_hosts nocache.txt whitelist_ip.txt;do
+		for file in smart block_list rotlist router.list fss_hosts nocache.txt whitelist_ip.txt;do
 			[ ! -f "$live/$file" ] || cp "$live/$file" "$backup/" || return 1
 		done
 		(
 			cd "$stage" || exit 1
 			[ ! -f "$live/v6.sets" ] || : >v6.sets
 			if [ -s "$live/snapshot" ] &&
-				jq -e --slurpfile prev "$live/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev and (.proxyIpv6==$prev[0].proxyIpv6)' snapshot >/dev/null 2>&1; then
+				jq -e --slurpfile prev "$live/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev and (.proxyIpv6==$prev[0].proxyIpv6) and ((.routerProxy//false)==($prev[0].routerProxy//false))' snapshot >/dev/null 2>&1; then
 				[ ! -s "$live/whitelist_ip.txt" ] || cp "$live/whitelist_ip.txt" whitelist_ip.txt || :
 				[ ! -s "$live/cn4" ] || cp "$live/cn4" cn4 || :
 				[ ! -s "$live/cn6" ] || cp "$live/cn6" cn6 || :

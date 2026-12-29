@@ -184,7 +184,6 @@ const kernelRules = computed(() => {
   const rest = (name, chip, tip, target) => add('k_rest', name, chip, tip, target, { isRest: true });
   if (m === 1) {
     add('k_gfw', 'GFWList 域名集合', 'gfwlist', '经 DNS 解析写入 GFWList 集合的目标交给代理核心。', proxy);
-    add('k_router', '路由器代理名单', 'router', '命中 router 或 router6 集合的目标也交给代理核心。', proxy);
     rest('其余未命中流量', '内核放行', '未命中上述代理名单的流量直接放行。', direct);
   } else if (m === 6) {
     rest('其余回国目标流量', '剩余流量', '未被前述规则放行的流量交给代理核心。', proxy);

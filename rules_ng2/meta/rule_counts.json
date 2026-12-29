@@ -1,11 +1,11 @@
 {
-  "generated_at": 1798403760,
-  "date": "2026-12-28",
+  "generated_at": 1798517667,
+  "date": "2026-12-29",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
-      "md5": "bbd69340fcc2c6bbe99543d205a504f3",
-      "size": 2804946
+      "md5": "f6c0961e9993fd18804c9c1610bf77ea",
+      "size": 2805020
     },
     "geoip.dat": {
       "md5": "264f6fe4ddeabea92aa33b5b4b0a5d1e",
@@ -119,7 +119,7 @@
       "total": 15
     },
     "rotlist": {
-      "total": 28
+      "total": 31
     },
     "scholar": {
       "total": 465

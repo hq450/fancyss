@@ -2876,6 +2876,7 @@ install_now(){
 	[ -z "${ss_basic_mode}" ] && dbus set ss_basic_mode=7
 	[ -z "${ss_basic_proxy_newb}" ] && dbus set ss_basic_proxy_newb=1
 	[ -z "${ss_basic_proxy_ipv6}" ] && dbus set ss_basic_proxy_ipv6=0
+	[ -z "${ss_basic_router_proxy}" ] && dbus set ss_basic_router_proxy=1
 	[ -z "${ss_basic_udpoff}" ] && dbus set ss_basic_udpoff=1
 	[ -z "${ss_basic_udpall}" ] && dbus set ss_basic_udpall=0
 	# 兼容，仅chatgpt删除掉了（3.4.13），ss_basic_udpoff和ss_basic_udpall必须有一个等于1

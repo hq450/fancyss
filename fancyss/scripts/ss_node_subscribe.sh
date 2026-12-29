@@ -3053,6 +3053,16 @@ proxy_rule(){
 	# wget don't support socks proxy, use this mothod to use current proxy
 	local ACTION="$1"
 	local DOMAIN="$2"
+	local ROUTER_SET="router"
+	local _slot=""
+	if [ -s /tmp/fancyss-host/active ]; then
+		read -r _slot </tmp/fancyss-host/active 2>/dev/null || _slot=""
+		if [ -n "${_slot}" ] && [ -s "/tmp/fancyss-host/${_slot}/dual/dual.json" ]; then
+			local _live_set=""
+			_live_set=$(jq -r '.v4.sets.router // empty' "/tmp/fancyss-host/${_slot}/dual/dual.json" 2>/dev/null)
+			[ -n "${_live_set}" ] && ROUTER_SET="${_live_set}"
+		fi
+	fi
 	case "${ACTION}" in
 	add)
 		rm -rf /tmp/fancyss_sublink_ips.txt
@@ -3060,8 +3070,8 @@ proxy_rule(){
 		if [ -f "/tmp/fancyss_sublink_ips.txt" ];then
 			while read SUB_IP
 			do
-				#echo_date "add ${SUB_IP} to ipset: router"
-				ipset -! add router ${SUB_IP}
+				#echo_date "add ${SUB_IP} to ipset: ${ROUTER_SET}"
+				ipset -! add "${ROUTER_SET}" ${SUB_IP} >/dev/null 2>&1
 			done </tmp/fancyss_sublink_ips.txt
 			return 0
 		else
@@ -3072,8 +3082,8 @@ proxy_rule(){
 		if [ -f "/tmp/fancyss_sublink_ips.txt" ];then
 			while read SUB_IP
 			do
-				#echo_date "del ${SUB_IP} to ipset: router"
-				ipset -! del router ${SUB_IP}
+				#echo_date "del ${SUB_IP} to ipset: ${ROUTER_SET}"
+				ipset -! del "${ROUTER_SET}" ${SUB_IP} >/dev/null 2>&1
 			done </tmp/fancyss_sublink_ips.txt
 			rm -f /tmp/fancyss_sublink_ips.txt >/dev/null 2>&1
 			return 0

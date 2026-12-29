@@ -186,6 +186,114 @@ export const CHINADNS_CACHE_PRESETS = {
 
 export const NOCACHE_QUICK_DOMAINS = ['asuscomm.com', 'ddns.net', 'dynv6.net', 'duckdns.org', 'synology.me', '3322.org'];
 
+export const ROUTER_PROXY_BUILTIN_DOMAINS = [
+  'adblockplus.org',
+  'api.skk.moe',
+  'apnic.net',
+  'bin.entware.net',
+  'captive.apple.com',
+  'connectivitycheck.gstatic.com',
+  'cp.cloudflare.com',
+  'developer.google.cn',
+  'dns.google.com',
+  'edge.microsoft.com',
+  'entware.diversion.ch',
+  'entware.net',
+  'github.com',
+  'github.io',
+  'githubusercontent.com',
+  'google.com',
+  'google.com.hk',
+  'google.com.tw',
+  'icanhazip.com',
+  'ifconfig.me',
+  'ip-api.com',
+  'ip.sb',
+  'ip.skk.moe',
+  'ipecho.net',
+  'ipinfo.io',
+  'raw.githubusercontent.com',
+  'us.ip111.cn',
+  'www.google.com',
+  'www.google.com.hk',
+  'www.google.com.tw',
+  'www.gstatic.com',
+];
+
+export const ROUTER_PROXY_PRESETS = [
+  {
+    id: 'tailscale_ctrl',
+    label: 'Tailscale 协调服务器',
+    desc: '仅代理 Tailscale 控制面与登录认证，不影响 UDP 直连打洞',
+    domains: ['controlplane.tailscale.com', 'login.tailscale.com', 'log.tailscale.io'],
+  },
+  {
+    id: 'tailscale_all',
+    label: 'Tailscale 全域（含 DERP）',
+    desc: '连同官方 TCP DERP 中继一起走代理（不影响 UDP P2P 直连）',
+    domains: ['tailscale.com', 'tailscale.io'],
+  },
+  {
+    id: 'telegram',
+    label: 'Telegram 推送接口',
+    desc: '路由器脚本 / 告警插件访问 Telegram Bot API',
+    domains: ['api.telegram.org'],
+  },
+  {
+    id: 'cloudflare_api',
+    label: 'Cloudflare API',
+    desc: '路由器 DDNS / 证书脚本调用 Cloudflare 接口',
+    domains: ['api.cloudflare.com'],
+  },
+  {
+    id: 'zerotier',
+    label: 'ZeroTier 协调服务',
+    desc: '路由器 ZeroTier 客户端拉取控制面配置',
+    domains: ['my.zerotier.com'],
+  },
+  {
+    id: 'docker_ghcr',
+    label: 'Docker / GHCR 镜像',
+    desc: '路由器拉取 GitHub Container Registry 与 Docker Hub 镜像',
+    domains: ['ghcr.io', 'registry-1.docker.io'],
+  },
+  {
+    id: 'pkg_py_npm',
+    label: 'PyPI / npm 包源',
+    desc: 'Entware / 容器环境下载 Python 与 Node 依赖',
+    domains: ['pypi.org', 'registry.npmjs.org'],
+  },
+  {
+    id: 'entware_opkg',
+    label: 'Entware 官方源',
+    desc: 'Entware opkg 官方主源（bin.entware.net）',
+    domains: ['bin.entware.net'],
+  },
+  {
+    id: 'openwrt',
+    label: 'OpenWrt / Alpine 源',
+    desc: '下载 OpenWrt 或 Alpine 软件源安装包',
+    domains: ['downloads.openwrt.org', 'dl-cdn.alpinelinux.org'],
+  },
+];
+
+export function parseRouterProxyDomains(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const seen = new Set();
+  const list = [];
+  for (const raw of lines) {
+    let s = raw.replace(/#.*/, '').trim().toLowerCase();
+    if (!s) continue;
+    s = s.replace(/^[a-z0-9+.-]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '');
+    s = s.replace(/^(?:domain|full):/, '').replace(/^\*\./, '').replace(/^\.+/, '').replace(/\.+$/, '');
+    if (/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(s) && s.split('.').length <= 8 && !seen.has(s)) {
+      seen.add(s);
+      list.push(s);
+    }
+  }
+  return list;
+}
+
 export function clampInt(val, lo, hi, def) {
   const n = parseInt(val, 10);
   if (Number.isNaN(n)) return def;

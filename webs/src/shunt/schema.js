@@ -3180,7 +3180,6 @@ function managedSetLayout(cards, remainingMode, defaultGate) {
     names.add('black_list');
     if (mode === 1) {
       names.add('gfwlist');
-      names.add('router');
     } else if (mode === 7 && gate.ingress_mode === 'on_demand') {
       names.add('shunt_od_static');
       names.add('shunt_od_dyn');
@@ -4241,7 +4240,7 @@ export function traceTraffic(profiles, query, { mainMode = 7, proxyIpv6 = false,
   if (mode === 6 && member('gfwlist')) return direct('回国模式命中 GFWList');
   if (!member('black_list')) {
     if ((mode === 2 || mode === 3 || ingress === 'chnroute') && member('chnroute')) return direct('命中大陆网段');
-    if (query.sets && destIp && mode === 1 && !member('gfwlist') && !member('router')) return direct('未命中转发集合');
+    if (query.sets && destIp && mode === 1 && !member('gfwlist')) return direct('未命中转发集合');
     if (query.sets && destIp && ingress === 'on_demand' && !candidateKnown) return direct('未命中按需引流集合');
   }
   if (ingress === 'on_demand') {

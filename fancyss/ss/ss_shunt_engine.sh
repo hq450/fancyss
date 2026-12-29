@@ -278,6 +278,9 @@ make_sets() {
 			ip "-$v" route show dev "$iface" | awk '$1~/^[a-f0-9:.]+\/[0-9]+$/{print $1}' >>bypass
 			if [ "$v" = 4 ];then printf '%s\n' 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 192.18.0.0/15 224.0.0.0/4 240.0.0.0/4 255.255.255.255 >>bypass
 			else printf '%s\n' ::1 fc00::/7 fe80::/10 ff00::/8 >>bypass;fi
+			# Also exempt active literal proxy server IPs so standalone cores and
+			# Xray nodes never recapture their own upstream sockets in OUTPUT.
+			host_append_active_node_ips "$v" bypass
 			f=bypass ;;
 		chnroute)
 			"$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv"$v" -o "cn$v" >/dev/null || return 1
@@ -511,6 +514,75 @@ host_airport_resolve_ip() {
 	done
 	printf '%s -\n' "$host" >>"$cache_file" 2>/dev/null || :
 	return 1
+}
+
+host_append_active_node_ips() {
+	local v="$1" out="$2" raw_tmp="$PWD/.active_node_ips.$$"
+	: >"$raw_tmp"
+	if [ -s "$PWD/standalone.json" ]; then
+		jq -r '[(.server // empty), (.server_addr // empty), (.relay.server // empty), (.endpoints[]? | (.server // empty), (.server_addr // empty))][] | select(type=="string" and length>0)' "$PWD/standalone.json" 2>/dev/null >>"$raw_tmp" || :
+	fi
+	if [ -s "$PWD/xray.json" ]; then
+		jq -r '[(.outbounds[]? | select((.tag // "") | startswith("proxy")) | (.settings.vnext[]?.address // empty), (.settings.servers[]?.address // empty), (.settings.address // empty))][] | select(type=="string" and length>0)' "$PWD/xray.json" 2>/dev/null >>"$raw_tmp" || :
+	fi
+	if [ -s "$raw_tmp" ]; then
+		awk -v fam="$v" '
+			{
+				s = $0
+				gsub(/^[ \t\r]+|[ \t\r]+$/, "", s)
+				gsub(/^\[|\].*$/, "", s)
+				if (fam == 4) {
+					if (s ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && s !~ /^127\./) {
+						n = split(s, o, ".")
+						ok = (n == 4)
+						for (i = 1; i <= 4; i++) if (o[i]+0 > 255) ok = 0
+						if (ok && !seen[s]++) print s
+					}
+				} else {
+					if (index(s, ":") > 0 && s ~ /^[0-9a-fA-F:]+$/ && s != "::1" && !seen[tolower(s)]++) print tolower(s)
+				}
+			}
+		' "$raw_tmp" >>"$out" 2>/dev/null || :
+	fi
+	rm -f "$raw_tmp"
+}
+
+host_build_router_list() {
+	local out="$PWD/router.list" raw_b64="" tmp_u="$PWD/.router_user.$$"
+	rm -f "$out" "$tmp_u"
+	[ -s "$PWD/rotlist" ] || [ -n "$(dbus get ss_basic_router_domains 2>/dev/null)" ] || return 0
+	raw_b64=$(dbus get ss_basic_router_domains 2>/dev/null || true)
+	if [ -n "$raw_b64" ]; then
+		printf '%s' "$raw_b64" | base64 -d 2>/dev/null >"$tmp_u" || : >"$tmp_u"
+	else
+		: >"$tmp_u"
+	fi
+	{
+		[ -s "$PWD/rotlist" ] && cat "$PWD/rotlist"
+		echo ""
+		[ -s "$tmp_u" ] && cat "$tmp_u"
+	} | awk '
+		{
+			sub(/\r$/, "")
+			sub(/#.*/, "")
+			gsub(/^[ \t]+|[ \t]+$/, "")
+			if ($0 == "") next
+			s = tolower($0)
+			sub(/^[a-z0-9+.-]+:\/\//, "", s)
+			sub(/[\/?#].*$/, "", s)
+			sub(/:[0-9]+$/, "", s)
+			sub(/^(domain|full):/, "", s)
+			sub(/^\*\./, "", s)
+			sub(/^\.+/, "", s)
+			sub(/\.+$/, "", s)
+			if (s ~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/ && split(s, a, ".") <= 8 && !(s in seen)) {
+				seen[s] = 1
+				print s
+			}
+		}
+	' >"$out.tmp.$$" 2>/dev/null && mv -f "$out.tmp.$$" "$out" || rm -f "$out.tmp.$$"
+	rm -f "$tmp_u"
+	[ -s "$out" ] || rm -f "$out"
 }
 
 host_append_active_node_domains() {
@@ -921,6 +993,16 @@ host_smartdns() (
 			echo "domain-set -name node_direct -file $PWD/airport/node_direct.txt"
 			echo "domain-rules /domain-set:node_direct/ -p $ign_flags -c none -n $direct_chn"
 		fi
+		local rt4="" rt6="" rt_flags=""
+		rt4=$(jq -r '.v4.sets.router // empty' dual/dual.json 2>/dev/null)
+		rt6=$(jq -r '.v6.sets.router // empty' dual/dual.json 2>/dev/null)
+		[ "$v6" = 1 ] || rt6=""
+		if [ -n "$rt4" ] && [ -s "$PWD/router.list" ]; then
+			rt_flags="#4:$rt4${rt6:+,#6:$rt6}"
+			echo "domain-set -name router_list -file $PWD/router.list"
+			echo "domain-rules /domain-set:router_list/ -p $rt_flags -c none -n gfw"
+			[ "$v6" = 1 ] || echo 'address /domain-set:router_list/#6'
+		fi
 		for k in white black;do
 			jq -r --arg k "${k}Domains" '.xrayLists[$k][]' snapshot >"$k.list" || exit 1
 			[ -s "$k.list" ] || continue
@@ -984,7 +1066,8 @@ host_dns_start() {
 	else
 		host_start_airport_sidecars || return 1
 		if [ "$keep_cache" != 1 ]; then
-			chinadns_load_cache_cfg
+			type chinadns_load_cache_cfg >/dev/null 2>&1 || . /koolshare/scripts/ss_dns_chinadns.sh >/dev/null 2>&1 || :
+			type chinadns_load_cache_cfg >/dev/null 2>&1 && chinadns_load_cache_cfg
 			cdb=$(awk '$1=="cache-db"{print $2;exit}' "$PWD/dns.conf" 2>/dev/null)
 			vdb=$(awk '$1=="verdict-cache-db"{print $2;exit}' "$PWD/dns.conf" 2>/dev/null)
 			if [ "${CHNG_CACHE_PERSIST}" != "1" ] || [ "${CHNG_CACHE_ENABLE}" = "0" ] || [ "${CHNG_CACHE_SIZE}" = "0" ]; then
@@ -1194,7 +1277,7 @@ host_chinadns() {
 # Use the installed resolver and the same private set map as the firewall.
 render_dns() {
 	eng_load_dns_libs || return 1
-	local v6=0 block_resov=""
+	local v6=0 block_resov="" router_has=0
 	local fss_joint_owner=1 fss_joint_previous=""
 	if [ -n "$active" ] && private_dir "$root/$active" && regular "$root/$active/owner" &&
 		[ "$(cat "$root/$active/owner")" = "${id%?}$active" ]; then
@@ -1202,31 +1285,55 @@ render_dns() {
 	fi
 	[ ! -e v6.sets ] || v6=1
 	block_resov=$(dbus get ss_basic_block_resov 2>/dev/null)
+	jq -e '.v4.sets.router != null' dual/dual.json >/dev/null 2>&1 && router_has=1
 	if [ -n "$fss_joint_previous" ] && [ -s "$fss_joint_previous/chn" ] && [ -s "$fss_joint_previous/gfw" ] &&
 		[ -s "$fss_joint_previous/snapshot" ] &&
 		jq -e --slurpfile prev "$fss_joint_previous/snapshot" '.rulesetRev!=null and .rulesetRev==$prev[0].rulesetRev' snapshot >/dev/null 2>&1; then
 		cp "$fss_joint_previous/chn" "$PWD/chn" && cp "$fss_joint_previous/gfw" "$PWD/gfw" || return 1
+		: >geo.plan
+		local reused_lbl="chnlist|gfwlist" extra_lbl=""
 		if [ "$block_resov" = 1 ]; then
 			if [ -s "$fss_joint_previous/block_list" ]; then
 				cp "$fss_joint_previous/block_list" "$PWD/block_list" || return 1
-				eng_log "复用基础域名规则缓存：chnlist|gfwlist|block_list"
+				reused_lbl="${reused_lbl}|block_list"
 			else
-				printf 'site|domain|block-list|%s/block_list\n' "$PWD" >geo.plan &&
-					"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
-				eng_log "复用基础域名规则缓存：chnlist|gfwlist（已导出 block_list）"
+				printf 'site|domain|block-list|%s/block_list\n' "$PWD" >>geo.plan
+				extra_lbl="${extra_lbl:+${extra_lbl}|}block_list"
 			fi
+		fi
+		if [ "$router_has" = 1 ]; then
+			if [ -s "$fss_joint_previous/rotlist" ]; then
+				cp "$fss_joint_previous/rotlist" "$PWD/rotlist" || return 1
+				reused_lbl="${reused_lbl}|rotlist"
+			else
+				printf 'site|domain|rotlist|%s/rotlist\n' "$PWD" >>geo.plan
+				extra_lbl="${extra_lbl:+${extra_lbl}|}rotlist"
+			fi
+		fi
+		if [ -s geo.plan ]; then
+			"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
+			eng_log "复用基础域名规则缓存：${reused_lbl}（已导出 ${extra_lbl}）"
 		else
-			eng_log "复用基础域名规则缓存：chnlist|gfwlist"
+			eng_log "复用基础域名规则缓存：${reused_lbl}"
 		fi
 	else
+		local exp_lbl="chnlist|gfwlist"
+		printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan
 		if [ "$block_resov" = 1 ]; then
-			eng_log "通过geotool批量导出基础规则：chnlist|gfwlist|block_list"
-			printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\nsite|domain|block-list|%s/block_list\n' "$PWD" "$PWD" "$PWD" >geo.plan
-		else
-			eng_log "通过geotool批量导出基础规则：chnlist|gfwlist"
-			printf 'site|domain|cn|%s/chn\nsite|domain|gfw|%s/gfw\n' "$PWD" "$PWD" >geo.plan
+			printf 'site|domain|block-list|%s/block_list\n' "$PWD" >>geo.plan
+			exp_lbl="${exp_lbl}|block_list"
 		fi
+		if [ "$router_has" = 1 ]; then
+			printf 'site|domain|rotlist|%s/rotlist\n' "$PWD" >>geo.plan
+			exp_lbl="${exp_lbl}|rotlist"
+		fi
+		eng_log "通过geotool批量导出基础规则：${exp_lbl}"
 		"$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan geo.plan >/dev/null || return 1
+	fi
+	if [ "$router_has" = 1 ]; then
+		host_build_router_list
+	else
+		rm -f "$PWD/rotlist" "$PWD/router.list"
 	fi
 	host_generate_hosts
 	host_prepare_airport_dns || return 1
@@ -1523,15 +1630,18 @@ probe() {
 
 verify_firewall_sets() {
 	local family xt prefix addrtype all n item t
-	local v4_ok v6_ok has_listeners v4_udp v6_udp f_ok f_udp
-	read -r v4_ok v6_ok has_listeners v4_udp v6_udp <<-EOF
-	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true)] | @tsv' dual/dual.json)
+	local v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy f_ok f_udp f_rproxy
+	read -r v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy <<-EOF
+	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true), (.v4.routerProxy==true), (.v6.routerProxy==true)] | @tsv' dual/dual.json)
 	EOF
 	for family in 4 6;do
-		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; else f_ok=$v6_ok; f_udp=$v6_udp; fi
+		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; f_rproxy=$v4_rproxy; else f_ok=$v6_ok; f_udp=$v6_udp; f_rproxy=$v6_rproxy; fi
 		[ "$f_ok" = true ] || continue
 		select_family "$family" || return 1
 		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
+		if [ "$f_rproxy" = true ]; then
+			dual_list "$xt" nat OUTPUT | grep -Eq "(^| )${prefix}_OUT( |$)" || return 1
+		fi
 		dual_list "$xt" mangle PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
 		if [ "$has_listeners" = true ]; then
 			dual_list "$xt" filter INPUT | grep -Eq "(^| )${prefix}_IN( |$)" || return 1
@@ -1719,6 +1829,8 @@ host_dns_cache_action() (
 			mkdir -p "$stg" || { rm -f "$bak_conf"; exit 1; }
 			cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_conf"; exit 1; }
 			[ -f block_list ] && cp -f block_list "$stg/"
+			[ -f rotlist ] && cp -f rotlist "$stg/"
+			[ -f router.list ] && cp -f router.list "$stg/"
 			[ -f fss_hosts ] && cp -f fss_hosts "$stg/"
 			[ -f cn4 ] && cp -f cn4 "$stg/"
 			[ -f cn6 ] && cp -f cn6 "$stg/"
@@ -1780,14 +1892,15 @@ host_dns_cache_action() (
 # keeping Xray/standalone core, iptables, and ipset completely untouched.
 host_dns_reload() (
 	eng_load_dns_libs || exit 1
-	local v6=0 is_smart=0 live_dir="" stg="" bak_conf="" new_conf="" bak_nc="" bak_wl="" bak_bl="" bak_ap=""
-	local block_resov="" _f="" dm_pids="" dns_bin=""
+	local v6=0 is_smart=0 live_dir="" stg="" bak_conf="" new_conf="" bak_nc="" bak_wl="" bak_bl="" bak_rot="" bak_rlist="" bak_ap=""
+	local block_resov="" router_has=0 _f="" dm_pids="" dns_bin=""
 	[ -n "$active" ] && private_dir "$active" && cd "$active" || exit 1
 	[ -s dns.conf ] && [ -s snapshot ] && [ -s chn ] && [ -s gfw ] || exit 1
 	[ "$(cat owner)" = "${id%?}$active" ] && [ "$(cat ingress)" = "$iface $addr" ] || exit 1
 	live_dir="$PWD"
 	[ ! -e v6.sets ] || v6=1
 	[ ! -f smart ] || is_smart=1
+	jq -e '.v4.sets.router != null' dual/dual.json >/dev/null 2>&1 && router_has=1
 	dns_bin=$(host_dns_bin "$live_dir")
 	stg="$live_dir/.dns_reload.$$"
 	bak_conf="dns.conf.reloadbak.$$"
@@ -1795,53 +1908,69 @@ host_dns_reload() (
 	bak_nc="nocache.txt.reloadbak.$$"
 	bak_wl="whitelist_ip.txt.reloadbak.$$"
 	bak_bl="block_list.reloadbak.$$"
+	bak_rot="rotlist.reloadbak.$$"
+	bak_rlist="router.list.reloadbak.$$"
 	bak_ap="airport.reloadbak.$$"
 
 	cp -f dns.conf "$bak_conf" || exit 1
 	[ -f nocache.txt ] && cp -f nocache.txt "$bak_nc" || :
 	[ -f whitelist_ip.txt ] && cp -f whitelist_ip.txt "$bak_wl" || :
 	[ -f block_list ] && cp -f block_list "$bak_bl" || :
+	[ -f rotlist ] && cp -f rotlist "$bak_rot" || :
+	[ -f router.list ] && cp -f router.list "$bak_rlist" || :
 	[ -d airport ] && cp -R airport "$bak_ap" || :
-	mkdir -p "$stg" || { rm -rf "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
-	cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	mkdir -p "$stg" || { rm -rf "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"; exit 1; }
+	cp -f snapshot chn gfw "$stg/" || { rm -rf "$stg" "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"; exit 1; }
 	[ -f standalone.json ] && cp -f standalone.json "$stg/"
 	[ -f xray.json ] && cp -f xray.json "$stg/"
 	[ -f block_list ] && cp -f block_list "$stg/"
+	[ -f rotlist ] && cp -f rotlist "$stg/"
 	[ -f fss_hosts ] && cp -f fss_hosts "$stg/"
 	[ -f cn4 ] && cp -f cn4 "$stg/"
 	[ -f cn6 ] && cp -f cn6 "$stg/"
 	( cd "$stg" && host_prepare_airport_dns ) || { [ -d airport ] && cp -R airport "$stg/"; } || :
-	cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	cp -R dual ondemand "$stg/" || { rm -rf "$stg" "$bak_ap"; rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"; exit 1; }
 
 	block_resov=$(dbus get ss_basic_block_resov 2>/dev/null)
+	: >"$stg/geo.plan"
 	if [ "$block_resov" = 1 ] && [ ! -s "$stg/block_list" ]; then
-		printf 'site|domain|block-list|%s/block_list\n' "$stg" >"$stg/geo.plan"
+		printf 'site|domain|block-list|%s/block_list\n' "$stg" >>"$stg/geo.plan"
+	fi
+	if [ "$router_has" = 1 ] && [ ! -s "$stg/rotlist" ]; then
+		printf 'site|domain|rotlist|%s/rotlist\n' "$stg" >>"$stg/geo.plan"
+	fi
+	if [ -s "$stg/geo.plan" ]; then
 		if ! "$bins/geotool" batch-export --geosite "$dat/geosite.dat" --geoip "$dat/geoip.dat" --plan "$stg/geo.plan" >/dev/null 2>&1; then
 			rm -rf "$stg" "$bak_ap"
-			rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
-			echo "导出 block_list 失败，已保留原 DNS 状态" >&2
+			rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"
+			echo "导出基础域名规则失败，已保留原 DNS 状态" >&2
 			exit 1
 		fi
+	fi
+	if [ "$router_has" = 1 ]; then
+		( cd "$stg" && host_build_router_list )
+	else
+		rm -f "$stg/rotlist" "$stg/router.list"
 	fi
 
 	if [ "$is_smart" = 1 ]; then
 		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_smartdns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
 			rm -rf "$stg" "$bak_ap"
-			rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"
 			echo "生成 smartdns 运行配置失败，已保留原运行状态" >&2
 			exit 1
 		fi
 	else
 		if ! ( cd "$stg" && fss_joint_owner=1 fss_joint_previous="$live_dir" host_chinadns "$v6" && sed "s|$stg/|$live_dir/|g" dns.conf >"$live_dir/$new_conf" ); then
 			rm -rf "$stg" "$bak_ap"
-			rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+			rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"
 			echo "生成 chinadns-ng 运行配置失败，已保留原运行状态" >&2
 			exit 1
 		fi
 	fi
-	[ -s "$live_dir/$new_conf" ] || { rm -rf "$stg" "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	[ -s "$live_dir/$new_conf" ] || { rm -rf "$stg" "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"; exit 1; }
 
-	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || { rm -rf "$stg" "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"; exit 1; }
+	stop_worker dns.worker "$dns_bin" "$live_dir/dns.conf" || { rm -rf "$stg" "$bak_ap"; rm -f "$new_conf" "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"; exit 1; }
 	[ "$is_smart" = 1 ] || host_stop_airport_sidecars "$live_dir"
 	[ -d "$bak_ap" ] && rm -f "$bak_ap"/sidecar_*.worker || :
 
@@ -1859,6 +1988,8 @@ host_dns_reload() (
 		fi
 	fi
 	[ -s "$stg/block_list" ] && cp -f "$stg/block_list" "$live_dir/block_list" || :
+	[ -s "$stg/rotlist" ] && cp -f "$stg/rotlist" "$live_dir/rotlist" || rm -f "$live_dir/rotlist"
+	[ -s "$stg/router.list" ] && cp -f "$stg/router.list" "$live_dir/router.list" || rm -f "$live_dir/router.list"
 	for _f in "$stg"/joint-*; do
 		[ -d "$_f" ] && { rm -rf "$live_dir/$(basename "$_f")"; cp -R "$_f" "$live_dir/"; } || :
 	done
@@ -1869,7 +2000,7 @@ host_dns_reload() (
 	if mv -f "$new_conf" dns.conf && host_dns_start 0 && listeners && probe_dns; then
 		slot_md5_manifest >files.next && mv -f files.next files.md5
 		rm -rf "$bak_ap"
-		rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl"
+		rm -f "$bak_conf" "$bak_nc" "$bak_wl" "$bak_bl" "$bak_rot" "$bak_rlist"
 		for _f in "$live_dir"/joint-*; do
 			[ -d "$_f" ] || continue
 			grep -Fq "${_f##*/}" dns.conf || rm -rf "$_f"
@@ -1885,6 +2016,8 @@ host_dns_reload() (
 	[ -f "$bak_nc" ] && mv -f "$bak_nc" nocache.txt || rm -f "$bak_nc"
 	[ -f "$bak_wl" ] && mv -f "$bak_wl" whitelist_ip.txt || rm -f "$bak_wl"
 	[ -f "$bak_bl" ] && mv -f "$bak_bl" block_list || rm -f "$bak_bl"
+	[ -f "$bak_rot" ] && mv -f "$bak_rot" rotlist || rm -f "$bak_rot"
+	[ -f "$bak_rlist" ] && mv -f "$bak_rlist" router.list || rm -f "$bak_rlist"
 	rm -rf "$live_dir/airport"
 	[ -d "$bak_ap" ] && mv -f "$bak_ap" "$live_dir/airport" || :
 	if [ -s "$bak_conf" ] && mv -f "$bak_conf" dns.conf && host_dns_start 1 && listeners; then

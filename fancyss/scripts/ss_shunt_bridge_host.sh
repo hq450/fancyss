@@ -91,18 +91,19 @@ bridge_telemetry() {
 
 bridge_live_source() {
 	if [ -s "$ledger/state.json" ]; then
-		local main mode ipv6 rev
+		local main mode ipv6 rproxy rev
 		main=$(dbus get fss_node_current)
 		[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 		case "$main" in *[!0-9]*) return 1 ;; esac
 		mode=$(dbus get ss_basic_mode)
 		case "$mode" in 1|2|3|5|6|7) ;; *) mode="7" ;; esac
 		ipv6=$(dbus get ss_basic_proxy_ipv6)
+		rproxy=$(dbus get ss_basic_router_proxy 2>/dev/null)
 		rev=$(fss_ruleset_revision /koolshare/ss/rules_ng2/meta/presets.json) || return 1
 		"$profile_tool" node2json --canonical --format json |
-			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rev "${rev%% *}" '
+			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg rev "${rev%% *}" '
 				select(length==1 and (.[0]|type=="array")) |
-				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6},mainId:$current,
+				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6,ss_basic_router_proxy:(if $rproxy=="0" then "0" else "1" end)},mainId:$current,
 				 nodes:(.[0]|map(select(((.id // "") | tostring | test("^[1-9][0-9]*$"))) | {
 				   id:(.id|tostring),
 				   identity:((.identity//"")|tostring|gsub("^\\s+|\\s+$";"")),
@@ -125,7 +126,9 @@ bridge_refresh() {
 		($s.nodes|map({id,identity,type})|sort_by(.id))==$live.nodes and
 		(($live|has("customPresets")|not) or $s.customPresets==$live.customPresets) and
 		$s.mainId==$live.mainId and $s.mainMode==($live.dbus.ss_basic_mode|tonumber) and
-		$s.proxyIpv6==($live.dbus.ss_basic_proxy_ipv6=="1") and $s.rulesetRev==$live.rulesetRev' saved >/dev/null
+		$s.proxyIpv6==($live.dbus.ss_basic_proxy_ipv6=="1") and
+		(($live.dbus|has("ss_basic_router_proxy")|not) or (($s.routerProxy // false)==($live.dbus.ss_basic_router_proxy!="0"))) and
+		$s.rulesetRev==$live.rulesetRev' saved >/dev/null
 }
 
 bridge_runtime_ready() {

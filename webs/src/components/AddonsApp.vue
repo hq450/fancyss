@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
+import RouterProxyModal from './RouterProxyModal.vue';
 import { shellState } from '../runtime/host.js';
 import { fssUi } from '../runtime/ui-state.js';
 import { formatDownloadChannelSummary } from '../runtime/utils.js';
@@ -11,8 +12,10 @@ import {
   REBOOT_INTER_PRE_OPTIONS,
   REBOOT_MODE_OPTIONS,
   REBOOT_WEEK_OPTIONS,
+  ROUTER_PROXY_BUILTIN_DOMAINS,
   buildRebootSchedulePreview,
   formatRuleBytes,
+  parseRouterProxyDomains,
   validateBackupFileName,
 } from '../shunt/pages-utils.js';
 
@@ -73,15 +76,27 @@ let prefTagTimer = null;
 // Band 4 & 5: Proxy Behavior & Startup Checks (saved via Save & Apply)
 const behavior = ref({
   proxyIpv6: false,
+  routerProxy: true,
   nodeIpv4Only: false,
   proxyNewb: true,
   noNetCheck: true,
   noChnIpCheck: true,
   noFrnIpCheck: false,
 });
+const routerDomains = ref('');
+const currentMode = ref('7');
+const routerProxyModalOpen = ref(false);
 const dirty = ref(false);
 const applying = ref(false);
 let baselineJson = '';
+
+const routerCustomCount = computed(() => parseRouterProxyDomains(routerDomains.value).length);
+const routerProxySummary = computed(() => {
+  if (currentMode.value === '6') return '回国模式下自动暂停';
+  if (!behavior.value.routerProxy) return '已关闭';
+  const base = `内置 ${ROUTER_PROXY_BUILTIN_DOMAINS.length} 项`;
+  return routerCustomCount.value > 0 ? `${base} · 自定义 ${routerCustomCount.value} 项` : base;
+});
 
 const ROW_OPTIONS = Array.from({ length: 50 }, (_, i) => String(i + 1));
 const DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => String(i + 1));
@@ -156,10 +171,13 @@ function hydrateFromHost(force = false) {
       min: rawMin === '60' ? '59' : rawMin,
     };
   }
+  if (snap.mode != null) currentMode.value = String(snap.mode || '7');
+  if (snap.routerDomains != null) routerDomains.value = String(snap.routerDomains || '');
   if (!force && dirty.value) return;
   if (snap.behavior) {
     behavior.value = {
       proxyIpv6: Boolean(snap.behavior.proxyIpv6),
+      routerProxy: snap.behavior.routerProxy !== false,
       nodeIpv4Only: Boolean(snap.behavior.nodeIpv4Only),
       proxyNewb: snap.behavior.proxyNewb !== false,
       noNetCheck: snap.behavior.noNetCheck !== false,
@@ -313,6 +331,10 @@ async function handleUiPrefChange(key, value) {
 }
 
 // ---------- Proxy Behavior & Startup Checks ----------
+function onRouterProxyDomainsSaved(joined) {
+  routerDomains.value = String(joined || '');
+}
+
 function resetBehavior() {
   hydrateFromHost(true);
   flashNotice('info', '已还原未保存的更改');
@@ -670,6 +692,27 @@ async function handleApplyBehavior() {
       </div>
 
       <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="本机代理" hint-key="addons_router_proxy" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl fss-dl-src-ctrl">
+            <label class="fss-kv-check">
+              <input v-model="behavior.routerProxy" type="checkbox" @change="recomputeDirty" />
+              <span>开启</span>
+            </label>
+            <button
+              type="button"
+              class="fss-form-btn"
+              @click="routerProxyModalOpen = true"
+            >
+              <FssIcon name="globe" size="xs" />
+              <span>配置域名</span>
+            </button>
+            <span class="fss-dl-src-summary">{{ routerProxySummary }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fss-kv-row">
         <div class="fss-kv-key"><HintLabel text="节点域名仅解析 IPv4" hint-key="addons_node_ipv4_only" /></div>
         <div class="fss-kv-val">
           <label class="fss-kv-check">
@@ -741,6 +784,16 @@ async function handleApplyBehavior() {
       </footer>
       </template>
     </section>
+
+    <RouterProxyModal
+      :open="routerProxyModalOpen"
+      :skin="skin"
+      :bridge="bridge"
+      :router-proxy-enabled="behavior.routerProxy"
+      :main-mode="currentMode"
+      @close="routerProxyModalOpen = false"
+      @saved="onRouterProxyDomainsSaved"
+    />
   </div>
 </template>
 

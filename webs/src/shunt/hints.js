@@ -2490,6 +2490,31 @@ export const HINTS = {
     ],
   },
 
+  addons_router_proxy: {
+    title: '路由器本机代理（OUTPUT）',
+    badge: '仅路由器自身',
+    size: 'md',
+    blocks: [
+      {
+        type: 'p',
+        text: '先做一个小科普：**即使开启了科学上网，路由器本机自身发起的网络请求默认也不会走代理。** 这是因为透明代理默认只接管局域网设备经 `PREROUTING` 转发的流量，不会劫持路由器本机 `OUTPUT` 流量，否则极易与代理核心自身的外连请求撞成死循环。',
+      },
+      {
+        type: 'p',
+        text: '开启「本机代理」后，插件会通过分流 DNS 将名单内域名解析出的 IP 动态写入独立的 `router` 集合，再由防火墙 `nat OUTPUT` 链定向重定向命中的路由器本机 TCP 连接；同时为代理核心自身全部出站（含内置 `DIRECT`）打上专用防回环标记放行，实现路由器本机按需安全走代理。',
+      },
+      {
+        type: 'list',
+        items: [
+          { lead: '与局域网设备完全无关', text: '此名单**仅作用于路由器本机进程**（如插件更新、订阅同步、SSH 终端 `curl` / `git`、Entware `opkg`、软件中心其他插件以及 `tailscaled` 等），**和手机、电脑等局域网客户端走不走代理没有任何关系**。' },
+          { lead: '统一走主节点 / 主虚拟节点', text: '命中的本机流量统一经当前**主节点或主虚拟节点**出口转发，不参与高级分流中的设备规则；同时遵守「全局白名单」优先直连，处于「回国模式」时会自动暂停。' },
+          { lead: '请勿添加过多域名', text: '只按需保留少量路由器本机真正需要走代理的服务域名即可，**不要把日常上网网站或大批量名单填进来**，避免向本机 `OUTPUT` 集合写入大量无关 IP、增加开销或干扰路由器本地服务。' },
+          { lead: '内置常用源 + 按需自定义', text: '内置 `rotlist` 已涵盖 GitHub（`github.com`、`githubusercontent.com`）、Entware `opkg` 源（`entware.net`、`bin.entware.net`、`entware.diversion.ch`）及 Google 连通性检测等；如需为 Tailscale 协调服务器、Telegram 推送、Docker 镜像等按需放行，点击「配置域名」即可一键加入并热重载生效（切换开关需点击底部「保存&应用」）。' },
+        ],
+      },
+    ],
+  },
+
   addons_nonetcheck: {
     title: '跳过网络可用性检测',
     badge: '启动加速',

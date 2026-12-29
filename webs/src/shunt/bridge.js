@@ -1795,9 +1795,11 @@ export function createMockBridge(options = {}) {
         setVNodeLogMode: async () => ({ ok: true }),
         getAddonsSnapshot: () => snapshot({
           enabled: mockEnabled,
+          mode: String(mainMode || 7),
+          routerDomains: mockAddonsState.routerDomains || '',
           reboot: mockAddonsState.reboot,
           uiPrefs: mockAddonsState.uiPrefs,
-          behavior: { ...mockAddonsState.behavior, proxyIpv6 },
+          behavior: { routerProxy: true, ...mockAddonsState.behavior, proxyIpv6 },
         }),
         exportBackup: async (kind) => {
           await delay(140);
@@ -1842,6 +1844,12 @@ export function createMockBridge(options = {}) {
           await delay(220);
           emit();
           return { ok: true, message: '附加功能配置已保存并应用（预览模拟）' };
+        },
+        saveRouterProxyDomains: async (text) => {
+          mockAddonsState.routerDomains = String(text || '');
+          await delay(140);
+          emit();
+          return { ok: true, result: mockEnabled ? 'ok:reloaded' : 'ok:saved' };
         },
       };
     })(),

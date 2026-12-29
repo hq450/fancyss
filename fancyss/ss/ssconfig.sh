@@ -44,7 +44,7 @@ if [ "$SERVICE_ACTION" = apply ]; then . /koolshare/scripts/base.sh; fi
 . /koolshare/scripts/ss_shunt_host.sh || exit 1
 
 case "$SERVICE_ACTION" in
-start|start_nat|restart|apply|stop|failover|reload_chinadns_cache|reload_smartdns_cache|refresh_node_direct_dns|catalog_sync)
+start|start_nat|restart|apply|stop|failover|reload_chinadns_cache|reload_smartdns_cache|reload_router_proxy|refresh_node_direct_dns|catalog_sync)
 	if [ "$SERVICE_ACTION" = apply ]; then
 		if [ "$(dbus get ss_basic_enable)" != 1 ]; then
 			apply_progress off || exit 1

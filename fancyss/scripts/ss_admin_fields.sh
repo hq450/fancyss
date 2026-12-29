@@ -41,6 +41,8 @@ fss_admin_fields_commit() {
 				IN("ss_basic_smrt_chn_dns","ss_basic_smrt_gfw_dns","ss_basic_smrt_custom_chn","ss_basic_smrt_custom_gfw")
 			elif $op == "chinadns-cache-save" then
 				IN("ss_basic_chng_cache_cfg","ss_basic_chng_nocache")
+			elif $op == "router-proxy-save" then
+				IN("ss_basic_router_domains")
 			elif $op == "subscribe" and $action == "4" then . == "ss_base64_links"
 			elif $op == "subscribe" and ($action == "2" or $action == "3") then
 				test("^(ss_online_links|ssr_subscribe_mode|ss_basic_(online_links_proxy|sub_ai|sub_node_log|sub_keep_info_node|online_ua|node_update(_day|_hr)?|include|exclude|hy2_(up_speed|dl_speed|tfo_switch|cg_opt)))\\z")
@@ -61,7 +63,7 @@ fss_admin_fields_commit() {
 			elif .key=="ss_basic_update_proxy" then (.value|tostring|test("^[01]\\z"))
 			elif .key=="ss_basic_update_mirror" then (.value|type=="string") and (.value|IN("auto","github","ghfast","ghproxy","custom"))
 			else (.value|type=="string") and (.value=="" or ((.value|length)<=256 and (.value|test("^https://[A-Za-z0-9._~:/?#@!%+,=-]+(\\{url\\}[A-Za-z0-9._~:/?#@!%+,=-]*)?\\z")))) end))
-		| select(($op!="smartdns-cache-save" and $op!="chinadns-cache-save") or all(to_entries[];
+		| select(($op!="smartdns-cache-save" and $op!="chinadns-cache-save" and $op!="router-proxy-save") or all(to_entries[];
 			(.value|type=="string") and (.value|test("^[A-Za-z0-9+/=]*\\z"))))
 		| select(($op!="smartdns-custom-save" and $op!="smartdns-dns-apply") or all(to_entries[];
 			(.value|type=="string") and (.value|test("^(j1:[A-Za-z0-9+/=]+)?\\z"))))

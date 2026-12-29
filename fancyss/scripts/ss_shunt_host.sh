@@ -56,8 +56,8 @@ host_settings_sig() (
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
 		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
-		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip))$/ {print > (d "/catalog"); next}
-		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$)/ {print > (d "/dns"); next}
+		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_router_proxy|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip))$/ {print > (d "/catalog"); next}
+		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$|ss_basic_router_domains$)/ {print > (d "/dns"); next}
 		{print > (d "/runtime")}
 		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
 	for group in main catalog runtime dns; do
@@ -126,7 +126,7 @@ host_save_dns_sig() {
 
 # Collect current DBus/catalog/capabilities environment without reading the archive.
 host_prepare_env() {
-	local dns main mode ipv6
+	local dns main mode ipv6 rproxy
 	host_load_modules
 	fss_catalog_input >catalog && host_lists >lists || return 1
 	dns=$(dbus get ss_basic_dns_plan)
@@ -135,12 +135,13 @@ host_prepare_env() {
 	mode=$(dbus get ss_basic_mode)
 	case "$mode" in 1|2|3|5|6|7) ;; *) mode="7" ;; esac
 	ipv6=$(dbus get ss_basic_proxy_ipv6)
+	rproxy=$(dbus get ss_basic_router_proxy 2>/dev/null)
 	jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
 		fss_restore_host dns.settings >caps || return 1
 	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists \
-		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" '
+		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" '
 		$cat[0].catalog + $caps[0] + {
-			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current
+			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),routerProxy:($rproxy!="0"),xrayLists:$lists[0]}' >env.current
 }
 
 # The same input is used for the stopped editor and first service start.
@@ -189,7 +190,7 @@ host_refresh_settings() {
 		host_prepare_env || { rm -f settings.prior; return 1; }
 		jq -cen --slurpfile from prior --slurpfile to env.current '
 			$from[0].snapshot as $a | $to[0] as $b |
-			{op:"catalog-prepare",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
+			{op:"catalog-prepare",catalog:($b|{mainMode,proxyIpv6,routerProxy,capabilities,xrayLists,presets,rulesetRev,nodes})} |
 			if $a.mainId==$b.mainId then . else
 				.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
 					toId:$b.mainId,toIdentity:([$b.nodes[]|select(.id==$b.mainId)][0].identity)}
@@ -1162,6 +1163,28 @@ host_dns_cache_reload() {
 	return "$rc"
 }
 
+host_router_proxy_reload() {
+	local active_slot="" rc=0
+	if [ "$(dbus get ss_basic_enable 2>/dev/null)" != 1 ] || [ ! -s /tmp/fancyss-host/active ]; then
+		echo "ROUTER_PROXY_SAVED_IDLE"
+		return 0
+	fi
+	read -r active_slot </tmp/fancyss-host/active 2>/dev/null || active_slot=""
+	if [ -z "$active_slot" ] || [ ! -s "/tmp/fancyss-host/$active_slot/dual/dual.json" ] ||
+		! jq -e '.v4.routerProxy == true' "/tmp/fancyss-host/$active_slot/dual/dual.json" >/dev/null 2>&1; then
+		echo "ROUTER_PROXY_SAVED_IDLE"
+		return 0
+	fi
+	( FSS_HOST_VERBOSE_LOG=0; host_engine dns-reload "$ingress" )
+	rc=$?
+	if [ "$rc" = 0 ]; then
+		host_save_dns_sig
+		echo "ROUTER_PROXY_RELOADED"
+		return 0
+	fi
+	return "$rc"
+}
+
 host_attached() {
 	[ -s "$ledger/state.json" ] && [ -s "$ledger/ingress" ] && [ ! -L "$ledger/ingress" ] &&
 		read -r ingress <"$ledger/ingress" && printf '%s\n' "$ingress" | grep -Eq '^br[0-9]{1,4}$'
@@ -1843,6 +1866,7 @@ host_service() (
 		if [ "$action" = catalog_sync ]; then exit 0; fi
 		if [ "$action" = reload_chinadns_cache ]; then host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"; exit $?; fi
 		if [ "$action" = reload_smartdns_cache ]; then host_dns_cache_reload smartdns "${2:-apply}"; exit $?; fi
+		if [ "$action" = reload_router_proxy ]; then host_router_proxy_reload; exit $?; fi
 		if [ "$action" = stop ]; then
 			host_banner stop
 			host_pre_stop_hooks
@@ -1914,6 +1938,7 @@ host_service() (
 		if [ "$action" = catalog_sync ]; then exit 0; fi
 		if [ "$action" = reload_chinadns_cache ]; then host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"; exit $?; fi
 		if [ "$action" = reload_smartdns_cache ]; then host_dns_cache_reload smartdns "${2:-apply}"; exit $?; fi
+		if [ "$action" = reload_router_proxy ]; then host_router_proxy_reload; exit $?; fi
 		[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 		ingress=$(host_lan) && printf '%s\n' "$ingress" >"$ledger/ingress.next" &&
 			mv "$ledger/ingress.next" "$ledger/ingress" || {
@@ -1928,6 +1953,10 @@ host_service() (
 	fi
 	if [ "$action" = reload_smartdns_cache ]; then
 		host_dns_cache_reload smartdns "${2:-apply}"
+		exit $?
+	fi
+	if [ "$action" = reload_router_proxy ]; then
+		host_router_proxy_reload
 		exit $?
 	fi
 	if [ "$action" = stop ]; then
