@@ -1453,10 +1453,12 @@ txn_catalog_launch() {
 			catalog_tier=$(jq -r .tier "$txn_work/confirmed.host")
 			case "$catalog_tier" in
 			0|1|2|3)
+				local inplace_rc=0
 				! type apply_progress >/dev/null 2>&1 || apply_progress shunt "正在准备 Xray 热重载" || :
 				txn_id="cat-${catalog_ticket:-$(tier_clock)}"
-				if FSS_OLD_KEY="${catalog_old_key:-}" FSS_CANDIDATE_KEY="${catalog_candidate_key:-}" \
-					host_engine inplace "$ingress" "$candidate" "$txn_id" "$txn_dir"; then
+				FSS_OLD_KEY="${catalog_old_key:-}" FSS_CANDIDATE_KEY="${catalog_candidate_key:-}" \
+					host_engine inplace "$ingress" "$candidate" "$txn_id" "$txn_dir" || inplace_rc=$?
+				if [ "$inplace_rc" = 0 ]; then
 					catalog_hot=1
 					case "$catalog_tier" in
 					0|1|2) catalog_verify_mode=local ;;
@@ -1468,8 +1470,14 @@ txn_catalog_launch() {
 				[ -s "$txn_work/old" ] || txn_action load applied >"$txn_work/old" || :
 				host_engine undo "$ingress" "$txn_work/old" "$txn_id" || :
 				host_engine finish "$ingress" - "$txn_id" || :
-				! type apply_progress >/dev/null 2>&1 || apply_progress restored "热重载未通过核验，已保留原运行配置" || :
-				return 1 ;;
+				if [ "$inplace_rc" = 2 ]; then
+					# Preflight requested cold apply before any live mutation; fall through to Tier 4 restart.
+					catalog_tier=4
+					catalog_verify_mode=full
+				else
+					! type apply_progress >/dev/null 2>&1 || apply_progress restored "热重载未通过核验，已保留原运行配置" || :
+					return 1
+				fi ;;
 			esac
 		fi
 	fi

@@ -248,7 +248,16 @@ live_swap() {
 	static) k4=shunt_od_static; k6=shunt_od_static6 ;;
 	dyn) k4=shunt_od_dyn; k6=shunt_od_dyn6 ;;
 	regular) k4=gfwlist; k6=gfwlist ;;
+	white) k4=white_list; k6=white_list ;;
+	black) k4=black_list; k6=black_list ;;
 	esac
+	if [ "$kind" = white ] || [ "$kind" = black ]; then
+		if cmp -s "$stage/$kind.list" "$backup/$kind.list" &&
+			jq -en --arg k "${kind}Cidrs" --slurpfile prev "$backup/snapshot" --slurpfile next "$stage/snapshot" \
+				'($prev[0].xrayLists[$k] // []) == ($next[0].xrayLists[$k] // [])' >/dev/null 2>&1; then
+			return 0
+		fi
+	fi
 	read -r set4 set6 <<-EOF
 	$(jq -r --arg k4 "$k4" --arg k6 "$k6" '[(.v4.sets[$k4] // "-"), (.v6.sets[$k6] // "-")] | @tsv' "$live/dual/dual.json")
 	EOF
@@ -281,6 +290,10 @@ live_swap() {
 		if [ "$kind" = static ];then
 			awk -v n="$name" 'NF!=1 || $1!~/^[0-9a-fA-F:.]+\/[0-9]+$/ {exit 1} {print "add",n,$1}' "$input" >"$tier_work/entries" || return 1
 			[ ! -s "$tier_work/entries" ] || ipset restore <"$tier_work/entries" || return 1
+		elif [ "$kind" = white ] || [ "$kind" = black ]; then
+			jq -r --arg k "${kind}Cidrs" --arg v "$family" '.xrayLists[$k][]? | select(contains(":")==($v=="6"))' "$stage/snapshot" >"$tier_work/cidrs" || return 1
+			awk -v n="$name" 'NF && $1 !~ /^#/ {if(NF!=1||$1!~/^[0-9a-fA-F:.\/]+$/)exit 1;print "add",n,$1}' "$tier_work/cidrs" >"$tier_work/entries" || return 1
+			[ ! -s "$tier_work/entries" ] || ipset -! restore <"$tier_work/entries" || return 1
 		fi
 		awk '{print int($1)}' /proc/uptime >"$state.time" &&
 			live_set_image "$set" "$state.old" && echo "$set" >"$state.next" &&
@@ -292,7 +305,7 @@ tier_static() { live_swap static; }
 
 live_sets_undo() {
 	local id state name set age
-	for id in static4 static6 regular4 regular6 dyn4 dyn6;do
+	for id in static4 static6 regular4 regular6 dyn4 dyn6 white4 white6 black4 black6;do
 		state="$tier_work/$id"
 		[ -f "$state.intent" ] || [ -f "$state.swapped" ] || continue
 		name="FL_${key}_$id"
@@ -371,7 +384,7 @@ live_dns_start() (
 live_dns_stop() { stop_worker "$live/dns.worker" "$(host_dns_bin "$live")" "$live/dns.conf" && host_stop_airport_sidecars "$live"; }
 tier_dns() {
 	: >"$tier_work/dns.started" && live_dns_stop && live_dns_files "$stage" &&
-		live_swap regular && live_swap dyn && live_dns_start
+		live_swap regular && live_swap dyn && live_swap white && live_swap black && live_dns_start
 }
 
 tier_routing() {
@@ -414,8 +427,10 @@ live_prepare() {
 	if ! slot_is_standalone "$live"; then
 		mkdir "$HOT_WORK" || return 1
 		if live_has routing;then
+			local prep_rc=0
 			[ ! -s "$live/managed.tags" ] || cp "$live/managed.tags" "$HOT_WORK/old.owned" || return 1
-			hot_managed_prepare "$stage/xray.json" "" host || return 1
+			hot_managed_prepare "$stage/xray.json" "" host || prep_rc=$?
+			[ "$prep_rc" = 0 ] || return "$prep_rc"
 		else
 			hot_check_live_rules "$XRAY_CONFIG" && hot_managed_handlers "$XRAY_CONFIG" || return 1
 			jq -e --slurpfile old "$XRAY_CONFIG" '
@@ -553,7 +568,7 @@ live_finish() {
 		rm -f "$tier_work/helpers.gen"
 	fi
 	ipset list -n >"$tier_work/remaining" || return 1
-	for set_id in static4 static6 regular4 regular6 dyn4 dyn6;do
+	for set_id in static4 static6 regular4 regular6 dyn4 dyn6 white4 white6 black4 black6;do
 		[ -f "$tier_work/$set_id.claim" ] || continue
 		name="FL_${key}_$set_id"
 		grep -Fxq "$name" "$tier_work/remaining" || continue
@@ -572,7 +587,7 @@ live_abort() {
 	fi
 	owner_key=$(cat "$tier_work/owner" 2>/dev/null || true)
 	if [ -n "$owner_key" ] && ipset list -n >"$tier_work/remaining" 2>/dev/null; then
-		for set_id in static4 static6 regular4 regular6 dyn4 dyn6;do
+		for set_id in static4 static6 regular4 regular6 dyn4 dyn6 white4 white6 black4 black6;do
 			[ -f "$tier_work/$set_id.claim" ] || continue
 			name="FL_${owner_key}_$set_id"
 			grep -Fxq "$name" "$tier_work/remaining" || continue
@@ -614,7 +629,10 @@ live_command() (
 	ss_basic_furl=$(dbus get ss_basic_furl)
 	[ -n "$ss_basic_furl" ] || ss_basic_furl=https://www.google.com/generate_204
 	start=$(tier_clock)
-	live_prepare && { [ ! -s "$tier_work/actions" ] || live_reserve; } && : >"$tier_work/prepared" || rc=1
+	live_prepare || rc=$?
+	if [ "$rc" = 0 ]; then
+		{ [ ! -s "$tier_work/actions" ] || live_reserve; } && : >"$tier_work/prepared" || rc=1
+	fi
 	tier_record prepare "$start" || exit 1
 	if [ "$rc" = 0 ];then
 		case "$txn_id" in
