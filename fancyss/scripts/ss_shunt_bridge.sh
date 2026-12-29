@@ -846,7 +846,7 @@ rm -f source lists adoption initial candidate initial.plan initial.preview bridg
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result discard.result runtime.result lan stats view.raw \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only overlay saved.live load.preview
 rm -rf compiled decoded
-rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next initial.fb preview.orig preview.shadow pair.shadow manual.res
+rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.s1 legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next initial.fb preview.orig preview.shadow pair.shadow manual.res
 : >done
 i=0
 while [ -d "$job" ] && [ "$i" -lt 30 ];do sleep 1;i=$((i+1));done

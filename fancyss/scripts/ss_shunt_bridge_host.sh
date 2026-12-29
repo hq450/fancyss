@@ -96,13 +96,18 @@ bridge_live_source() {
 		[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 		case "$main" in *[!0-9]*) return 1 ;; esac
 		mode=$(dbus get ss_basic_mode)
+		case "$mode" in 1|2|3|5|6|7) ;; *) mode="7" ;; esac
 		ipv6=$(dbus get ss_basic_proxy_ipv6)
 		rev=$(fss_ruleset_revision /koolshare/ss/rules_ng2/meta/presets.json) || return 1
 		"$profile_tool" node2json --canonical --format json |
 			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rev "${rev%% *}" '
 				select(length==1 and (.[0]|type=="array")) |
 				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6},mainId:$current,
-				 nodes:(.[0]|map({id,identity,type:(.type|tonumber)})|sort_by(.id)),rulesetRev:$rev}'
+				 nodes:(.[0]|map(select(((.id // "") | tostring | test("^[1-9][0-9]*$"))) | {
+				   id:(.id|tostring),
+				   identity:((.identity//"")|tostring|gsub("^\\s+|\\s+$";"")),
+				   type:(.type | if type=="number" and .>=0 and floor==. then . elif type=="string" and test("^[0-9]+$") then tonumber else 99 end)
+				 })|sort_by(.id)),rulesetRev:$rev}'
 		return $?
 	fi
 	fss_archive_source "$profile_tool" jq /koolshare/ss/rules_ng2/meta/presets.json

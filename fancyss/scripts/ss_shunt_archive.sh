@@ -134,9 +134,34 @@ fss_archive_source() (
 	# Older installations without nodes still have no activated advanced
 	# profile. Never turn a failed DBus or node read into an empty catalog.
 	if [ -n "$main" ]; then
-		"$node" node2json --canonical --format json >"$spool/legacy.raw" &&
-			"$parser" -ces 'select(length==1 and (.[0]|type=="array")) | .[0] |
-				map({id,identity,type:(.type|tonumber)}) | sort_by(.id)' "$spool/legacy.raw" >"$spool/legacy.nodes" || exit 1
+		if [ "$(dbus get fss_data_schema 2>/dev/null)" = "2" ]; then
+			"$node" node2json --canonical --format json >"$spool/legacy.raw" &&
+				"$parser" -ces 'select(length==1 and (.[0]|type=="array")) | .[0] |
+					map(select(((.id // "") | tostring | test("^[1-9][0-9]*$"))) | {
+						id: (.id | tostring),
+						identity: ((.identity // "") | tostring | gsub("^\\s+|\\s+$";"")),
+						type: (.type | if type=="number" and .>=0 and floor==. then . elif type=="string" and test("^[0-9]+$") then tonumber else 99 end)
+					}) | sort_by(.id)' "$spool/legacy.raw" >"$spool/legacy.nodes" || exit 1
+		else
+			dbus list ssconf_basic_name_ >"$spool/legacy.s1" &&
+				dbus list ssconf_basic_type_ >>"$spool/legacy.s1" &&
+				"$parser" -Rsc 'split("\n") | map(select(length>0)) |
+					reduce .[] as $line ({};
+						($line | index("=")) as $eq |
+						if $eq != null then
+							($line[:$eq]) as $k | ($line[$eq+1:]) as $v |
+							if ($k | startswith("ssconf_basic_name_")) then
+								($k[18:]) as $id | if ($id | test("^[1-9][0-9]*$")) then .[$id].name = $v else . end
+							elif ($k | startswith("ssconf_basic_type_")) then
+								($k[18:]) as $id | if ($id | test("^[1-9][0-9]*$")) then .[$id].type = $v else . end
+							else . end
+						else . end) |
+					to_entries | map(select((.value.name // "") != "" or (.value.type // "") != "") | {
+						id: .key,
+						identity: "",
+						type: ((.value.type // "") | if test("^[0-9]+$") then tonumber else 0 end)
+					}) | sort_by(.id)' "$spool/legacy.s1" >"$spool/legacy.nodes" || exit 1
+		fi
 	else
 		echo '[]' >"$spool/legacy.nodes" || exit 1
 	fi

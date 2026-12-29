@@ -223,7 +223,9 @@ fss_build_restore_stage() {
 	# Use the exact normalized records about to be written, including the
 	# backup's identity. No lookup in the target DBus is allowed here.
 	jq -Rsc 'split("\n")|map(select(length>0)|split("\t")|.[1]|@base64d|fromjson|
-		.id=(._id|tostring)|.identity=(._identity//"")|.type=(.type|tonumber)|
+		.id=((._id // .id)|tostring)|
+		.identity=((._identity//"")|tostring|gsub("^\\s+|\\s+$";""))|
+		.type=(.type | if type=="number" and .>=0 and floor==. then . elif type=="string" and test("^[0-9]+$") then tonumber else 99 end)|
 		del(._rev,._updated_at,.server_ip,.ping,.latency))' "$nodes_tsv" >"$dir/nodes" || return 1
 	rev=$(fss_ruleset_revision "$presets") || return 1
 	jq -ce --slurpfile target "$dir/target" --slurpfile p "$presets" --slurpfile n "$dir/nodes" --arg rev "$rev" '

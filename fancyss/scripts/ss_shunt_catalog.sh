@@ -86,7 +86,10 @@ fss_catalog_input() (
 		jq -ces --slurpfile p "$dir/meta/presets.json" --arg rev "$rev" '
 		select(length==1 and (.[0]|type=="array") and ($p|length)==1) |
 		{op:"catalog-check",catalog:{
-		nodes:(.[0]|map(.id=(._id|tostring)|.identity=(._identity//"")|.type=(.type|tonumber)|
+		nodes:(.[0]|map(select(((._id // .id // "") | tostring | test("^[1-9][0-9]*$"))) |
+			.id=((._id // .id)|tostring)|
+			.identity=((._identity//"")|tostring|gsub("^\\s+|\\s+$";""))|
+			.type=(.type | if type=="number" and .>=0 and floor==. then . elif type=="string" and test("^[0-9]+$") then tonumber else 99 end)|
 			del(._rev,._updated_at,.server_ip,.latency,.ping))),
 		presets:($p[0]|map({id,site,ip})),rulesetRev:$rev}}'
 )
