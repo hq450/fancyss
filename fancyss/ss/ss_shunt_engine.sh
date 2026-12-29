@@ -234,11 +234,15 @@ host_routes() {
 	local marker="v$family" prior
 	if [ "$1" = del ]; then
 		if [ -f "$marker.rule" ]; then
-			ip "-$family" rule del fwmark 0x07 pref 10146 table 346 || return 1
+			if ip "-$family" rule show 2>/dev/null | grep -Eq '^10146:'; then
+				ip "-$family" rule del fwmark 0x07 pref 10146 table 346 || return 1
+			fi
 			rm "$marker.rule"
 		fi
 		if [ -f "$marker.route" ]; then
-			ip "-$family" route del local "$all" dev lo table 346 || return 1
+			if [ -n "$(ip "-$family" route show table 346 2>/dev/null)" ]; then
+				ip "-$family" route del local "$all" dev lo table 346 || return 1
+			fi
 			rm "$marker.route"
 		fi
 		return 0
@@ -1668,6 +1672,7 @@ verify_firewall_sets() {
 		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
 		if [ "$f_rproxy" = true ]; then
 			dual_list "$xt" nat OUTPUT | grep -Eq "(^| )${prefix}_OUT( |$)" || return 1
+			dual_list "$xt" mangle POSTROUTING | grep -Eq "(^| )${prefix}_POST( |$)" || return 1
 		fi
 		dual_list "$xt" mangle PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
 		if [ "$has_listeners" = true ]; then

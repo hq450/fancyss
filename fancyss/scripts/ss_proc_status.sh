@@ -50,7 +50,8 @@ _collect_xtables_json() {
 	{
 		for t in $tables; do
 			case "$t" in
-			nat|mangle) builtins="PREROUTING OUTPUT" ;;
+			nat) builtins="PREROUTING OUTPUT" ;;
+			mangle) builtins="PREROUTING OUTPUT POSTROUTING" ;;
 			filter) builtins="FORWARD" ;;
 			esac
 			if [ "$t" = "filter" ] && ! _chain_exists "$tool" filter "$prefix"; then
