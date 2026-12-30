@@ -20972,6 +20972,7 @@ domain:steelbrick.com
 domain:steemit.com
 domain:steezylist.com
 domain:steganos.com
+domain:stel.com
 domain:stepdaughter.love
 domain:stepfamilyporn.com
 domain:stephaniered.com
@@ -22780,6 +22781,7 @@ domain:v2.help
 domain:v2.hysteria.network
 domain:v2ex.co
 domain:v2ex.com
+domain:v2ex.pro
 domain:v2fly.org
 domain:v2ph.com
 domain:v2ray.com
@@ -25463,11 +25465,16 @@ domain:youtube.co.hu
 domain:youtube.co.id
 domain:youtube.co.il
 domain:youtube.co.in
+domain:youtube.co.it
 domain:youtube.co.jp
 domain:youtube.co.ke
 domain:youtube.co.kr
 domain:youtube.co.ma
+domain:youtube.co.me
+domain:youtube.co.ni
+domain:youtube.co.nl
 domain:youtube.co.nz
+domain:youtube.co.rs
 domain:youtube.co.th
 domain:youtube.co.tz
 domain:youtube.co.ug
@@ -25485,6 +25492,7 @@ domain:youtube.com.bo
 domain:youtube.com.br
 domain:youtube.com.by
 domain:youtube.com.co
+domain:youtube.com.cy
 domain:youtube.com.do
 domain:youtube.com.ec
 domain:youtube.com.ee
@@ -25498,6 +25506,7 @@ domain:youtube.com.hn
 domain:youtube.com.hr
 domain:youtube.com.jm
 domain:youtube.com.jo
+domain:youtube.com.kh
 domain:youtube.com.kw
 domain:youtube.com.lb
 domain:youtube.com.lv
@@ -25530,6 +25539,7 @@ domain:youtube.cr
 domain:youtube.cz
 domain:youtube.de
 domain:youtube.dk
+domain:youtube.ec
 domain:youtube.ee
 domain:youtube.es
 domain:youtube.fi
@@ -25538,8 +25548,10 @@ domain:youtube.ge
 domain:youtube.gr
 domain:youtube.gt
 domain:youtube.hk
+domain:youtube.hn
 domain:youtube.hr
 domain:youtube.hu
+domain:youtube.id
 domain:youtube.ie
 domain:youtube.in
 domain:youtube.iq
@@ -25550,6 +25562,7 @@ domain:youtube.jp
 domain:youtube.kr
 domain:youtube.kz
 domain:youtube.la
+domain:youtube.li
 domain:youtube.lk
 domain:youtube.lt
 domain:youtube.lu
@@ -25591,6 +25604,7 @@ domain:youtube.ua
 domain:youtube.ug
 domain:youtube.uy
 domain:youtube.vn
+domain:youtubebrandcast.com
 domain:youtubecisco.com
 domain:youtubeeducation.com
 domain:youtubefanfest.com
@@ -25603,6 +25617,8 @@ domain:youtubego.id
 domain:youtubego.in
 domain:youtubekids.com
 domain:youtubemobilesupport.com
+domain:youtubemusic.com
+domain:youtubetv.com
 domain:youversion.com
 domain:youversionapi.com
 domain:youwin.com
