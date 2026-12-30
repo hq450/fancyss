@@ -35,7 +35,7 @@ fss_backup_validate() {
 				((.bindings.current==($map[.node_current|tostring]//"")) and
 				 (.bindings.backup==($map[.node_failover_backup|tostring]//"")))
 			else (has("shunt_profiles") or has("bindings") or has("digest"))|not end)))
-	' "$1" >/dev/null
+	' "$1" >/dev/null 2>&1
 }
 
 fss_export_native_backup() (
@@ -152,12 +152,195 @@ fss_restore_host() (
 			dnsPlan:$dns,dnsGroupsUsed:0,dnsGroupsMax:64,supportedSidecars:(if $lite then ["anytls","ssr"] else ["anytls","ssr","tuic"] end),
 			unsupportedProtocols:(if $lite then ["naive","tuic"] else [] end)}}'
 )
+fss_copy_strip_bom() {
+	local src="$1" dst="$2"
+	if [ "$(head -c 3 "$src" 2>/dev/null)" = "$(printf '\357\273\277')" ]; then
+		tail -c +4 "$src" >"$dst"
+	else
+		cp "$src" "$dst"
+	fi
+}
+
+# Normalize 3.6.x (schema_version=2) JSON backups and .sh-converted payloads
+# before strict schema validation. Never runs on signed schema_version=3 backups.
+fss_normalize_legacy_backup_v2() {
+	local input="$1" output="$2" summary_file="$3"
+	jq -es '
+		length == 1 and (.[0] |
+			type == "object" and
+			.format == "fancyss-backup" and
+			(.schema_version | tostring) == "2" and
+			((has("shunt_profiles") or has("bindings") or has("digest")) | not) and
+			(.global | type == "object") and
+			(.nodes | type == "array") and
+			((.acl == null) or (.acl | type == "object")))
+	' "$input" >/dev/null 2>&1 || return 2
+
+	jq -ce '
+		def is_id: tostring | test("^[1-9][0-9]{0,8}\\z");
+		def valid_type: tostring | IN("0","1","3","4","5","6","7","8","9","10");
+		def clean_val:
+			if type == "string" then gsub("\r"; "")
+			elif type == "number" or type == "boolean" then .
+			else error("invalid_scalar") end
+			| if (tostring | test("[\u0000\n]")) then error("invalid_ctrl") else . end;
+		def clean_map($re; $no_acl):
+			to_entries | reduce .[] as $e ({map:{}, dropped:[]};
+				if $e.value == null then .
+				elif ($e.key | test($re)) and (($no_acl | not) or ($e.key | startswith("ss_acl_") | not)) then
+					.map[$e.key] = ($e.value | clean_val)
+				else
+					.dropped += [$e.key]
+				end);
+		def has_endpoint:
+			((.server // "") | tostring | length) > 0
+			or ((.hy2_server // "") | tostring | length) > 0
+			or ((.anytls_server // "") | tostring | length) > 0
+			or ((.naive_server // "") | tostring | length) > 0
+			or ((.xray_json // "") | tostring | length) > 0
+			or ((.v2ray_json // "") | tostring | length) > 0
+			or ((.tuic_json // "") | tostring | length) > 0
+			or ((.chain_relay_id // "") | tostring | length) > 0;
+		(.global | clean_map("^ss(r_subscribe)?_[a-zA-Z0-9_]+\\z"; true)) as $g |
+		((.acl // {}) | clean_map("^ss_acl_[a-zA-Z0-9_]+\\z"; false)) as $a |
+		(.nodes | map(select(type == "object") | ((._id // .id // "") | tostring) | select(is_id) | tonumber) | max // 0) as $init_max |
+		(reduce .nodes[] as $raw ({nodes:[], used:{}, next:($init_max + 1), skipped:0, repaired_nodes:0};
+			if $raw == null then
+				.skipped += 1
+			elif ($raw | type) != "object" then
+				error("invalid_node_item")
+			else
+				(($raw.type // "") | tostring) as $t |
+				if ($t == "2" or ($t == "" and ($raw | has_endpoint | not))) then
+					.skipped += 1
+				elif ($t | valid_type | not) then
+					error("invalid_node_type")
+				else
+					(($raw._id // $raw.id // "") | tostring) as $rid |
+					(if ($rid | is_id) and (.used[$rid] | not) then
+						{id: $rid, next: .next, changed: false}
+					 else
+						{id: (.next | tostring), next: (.next + 1), changed: true}
+					 end) as $alloc |
+					($raw.name | if type == "string" and length > 0 then .
+						elif type == "number" or type == "boolean" then tostring
+						else "" end) as $nm |
+					if ($nm == "" and ($raw | has_endpoint | not)) then
+						.skipped += 1
+					else
+						(if $nm != "" then $nm else ("节点 " + $alloc.id) end) as $final_name |
+						($raw | ._id = $alloc.id | .name = $final_name | .type = $t) as $norm |
+						.nodes += [$norm] |
+						.used[$alloc.id] = true |
+						.next = $alloc.next |
+						.repaired_nodes += (if ($alloc.changed or $nm == "" or (($raw._id // "") | tostring) != $alloc.id) then 1 else 0 end)
+					end
+				end
+			end)) as $nr |
+		($nr.nodes | map(._id | tostring)) as $ids |
+		($ids | map({key: ., value: true}) | from_entries) as $id_set |
+		((if (.node_order | type) == "array" then (.node_order | map(tostring)) else [] end) + $ids
+			| reduce .[] as $id ({list:[], seen:{}};
+				if ($id_set[$id] == true) and (.seen[$id] | not) then
+					.list += [$id] | .seen[$id] = true
+				else . end)
+			| .list) as $order |
+		((.node_current // "") | tostring) as $raw_cur |
+		(if $raw_cur != "" and $id_set[$raw_cur] == true then $raw_cur
+		 elif $raw_cur != "" then ($order[0] // "")
+		 else "" end) as $cur |
+		((.node_failover_backup // "") | tostring) as $raw_fo |
+		(if $raw_fo != "" and $id_set[$raw_fo] == true then $raw_fo else "" end) as $fo |
+		((.node_next_id // "") | tostring) as $raw_next |
+		((([$ids[] | tonumber] | max) // 0) + 1) as $min_next |
+		(if ($ids | length) == 0 then
+			(if ($raw_next | is_id) then $raw_next else "" end)
+		 elif ($raw_next | is_id) and (($raw_next | tonumber) >= $min_next) then
+			$raw_next
+		 else
+			($min_next | tostring)
+		 end) as $next_id |
+		{
+			doc: (. | .global = $g.map | .acl = $a.map | .nodes = $nr.nodes |
+				.node_order = $order | .node_current = $cur |
+				.node_failover_backup = $fo | .node_next_id = $next_id),
+			meta: {
+				dropped_global: $g.dropped,
+				dropped_acl: $a.dropped,
+				skipped_nodes: $nr.skipped,
+				repaired_nodes: $nr.repaired_nodes,
+				repaired_order: (((.node_order // []) | if type == "array" then map(tostring) else [] end) != $order),
+				repaired_refs: ($cur != $raw_cur or $fo != $raw_fo or $next_id != $raw_next)
+			}
+		}
+	' "$input" >"$summary_file" 2>/dev/null || return 1
+	jq -ce '.doc' "$summary_file" >"$output" || return 1
+	local notes=""
+	notes=$(jq -r '
+		.meta | [
+			(if (.dropped_global | length) > 0 then "忽略非本插件配置键 " + (.dropped_global | length | tostring) + " 项（" + ((.dropped_global[:3]) | join(", ")) + (if (.dropped_global | length) > 3 then " 等" else "" end) + "）" else empty end),
+			(if (.dropped_acl | length) > 0 then "忽略异常 ACL 键 " + (.dropped_acl | length | tostring) + " 项" else empty end),
+			(if .skipped_nodes > 0 then "跳过无效/已淘汰节点 " + (.skipped_nodes | tostring) + " 个" else empty end),
+			(if .repaired_nodes > 0 then "补齐节点 ID/名称 " + (.repaired_nodes | tostring) + " 个" else empty end),
+			(if .repaired_order then "修正节点排序索引" else empty end),
+			(if .repaired_refs then "修正失效主节点/故障转移/next_id 引用" else empty end)
+		] | join("；")
+	' "$summary_file" 2>/dev/null || true)
+	[ -n "$notes" ] && echo_date "ℹ️旧版备份已自动兼容规整：${notes}。"
+	return 0
+}
+
+fss_backup_diagnose() {
+	local file="$1" reason=""
+	if ! jq -e . "$file" >/dev/null 2>&1; then
+		echo_date "⚠️备份文件不是有效的 JSON（可能已截断或格式损坏）。"
+		return 0
+	fi
+	reason=$(jq -rs '
+		def id: tostring | test("^[1-9][0-9]{0,8}\\z");
+		def values_ok: all(.[]; (type=="string" or type=="number" or type=="boolean") and (tostring|test("[\u0000\r\n]")|not));
+		if length != 1 then "JSON 文件包含多个顶层对象"
+		else .[0] |
+			if .format != "fancyss-backup" then "格式标识不符（format=" + ((.format // "") | tostring) + "）"
+			elif ((.schema_version | tostring | IN("2","3")) | not) then "不支持的备份版本（schema_version=" + ((.schema_version // "") | tostring) + "）"
+			elif ((.global | type == "object" and values_ok and (keys | all(test("^ss(r_subscribe)?_[a-zA-Z0-9_]+\\z") and (startswith("ss_acl_") | not)))) | not) then "global 字段包含非法键名、非法类型或换行符"
+			elif ((.acl | type == "object" and values_ok and (keys | all(test("^ss_acl_[a-zA-Z0-9_]+\\z")))) | not) then "acl 字段包含非法键名、非法类型或换行符"
+			elif ((.nodes | type == "array" and all(.[]; type == "object" and (._id | id) and (.name | type == "string" and length > 0) and (.type | tostring | IN("0","1","3","4","5","6","7","8","9","10")))) | not) then "nodes 列表存在缺失 ID/名称或不支持协议类型的节点"
+			else
+				(.nodes | map(._id | tostring)) as $ids |
+				if (($ids | unique | length) != ($ids | length)) then "nodes 存在重复节点 ID"
+				elif ((.node_order | type == "array" and (map(tostring) | sort) == ($ids | sort)) | not) then "node_order 与 nodes 节点集合不一致"
+				elif (([.node_current, .node_failover_backup] | all(.[]; tostring as $i | $i == "" or ($ids | index($i)) != null)) | not) then "node_current 或 node_failover_backup 指向不存在的节点"
+				elif (((.node_next_id | id) or (($ids | length) == 0 and .node_next_id == "")) | not) then "node_next_id 格式异常"
+				elif (.schema_version | tostring) == "3" then "v3 备份的 shunt_profiles、bindings 或 digest 字段校验不通过"
+				else "v2 备份包含异常的 v3 字段" end
+			end
+		end
+	' "$file" 2>/dev/null || true)
+	[ -n "$reason" ] && echo_date "⚠️备份格式校验未通过：${reason}。"
+}
+
 fss_build_restore_stage() {
 	local input="$1" dir="$2" ledger rev presets="$root/ss/rules_ng2/meta/presets.json" count
-	local node_ts nodes_tsv="$dir/nodes.tsv" json_file="$input"
-	fss_backup_validate "$input" || return 1
+	local node_ts nodes_tsv="$dir/nodes.tsv" json_file="$input" norm_rc=0 rc_code=""
+	fss_normalize_legacy_backup_v2 "$input" "$dir/normalized.json" "$dir/norm.summary"
+	norm_rc=$?
+	if [ "$norm_rc" = 0 ]; then
+		input="$dir/normalized.json"
+		json_file="$input"
+	elif [ "$norm_rc" = 1 ]; then
+		echo_date "⚠️旧版备份规整失败（包含非法字段值或损坏的节点条目）。"
+		return 1
+	fi
+	if ! fss_backup_validate "$input"; then
+		fss_backup_diagnose "$input"
+		return 1
+	fi
 	if [ "$(jq -r .schema_version "$input")" = 3 ]; then
-		[ "$(fss_backup_hash "$input")" = "$(jq -er .digest "$input")" ] || return 1
+		if [ "$(fss_backup_hash "$input")" != "$(jq -er .digest "$input")" ]; then
+			echo_date "⚠️备份文件完整性校验（digest）未通过，文件可能已损坏或被修改。"
+			return 1
+		fi
 	fi
 	fss_restore_host "$input" >"$dir/target" || return 1
 	# Lite cannot materialize a Naive or TUIC node. Never silently discard
@@ -245,15 +428,68 @@ fss_build_restore_stage() {
 		del(._rev,._updated_at,.server_ip,.ping,.latency))' "$nodes_tsv" >"$dir/nodes" || return 1
 	rev=$(fss_ruleset_revision "$presets") || return 1
 	jq -ce --slurpfile target "$dir/target" --slurpfile p "$presets" --slurpfile n "$dir/nodes" --arg rev "$rev" '
+		def norm_flag($v):
+			($v | tostring | ascii_downcase) as $s |
+			if $s == "1" or $s == "true" then "1"
+			elif $s == "0" or $s == "false" then "0"
+			else "" end;
+		def norm_ports($v):
+			($v | tostring) as $s |
+			if $s == "" or $s == "0" then ""
+			elif $s == "all" then "all"
+			else ($s | gsub("-"; ":")) end;
+		def default_only_db:
+			((.ss_basic_mode // "") == "") and
+			(keys | all(
+				. == "ss_acl_default_mode" or
+				. == "ss_acl_default_mode_format" or
+				. == "ss_acl_default_port" or
+				. == "ss_acl_default_ports" or
+				. == "ss_acl_default_udp" or
+				. == "ss_acl_default_quic" or
+				. == "ss_basic_type" or
+				. == "ss_basic_ss_obfs" or
+				. == "ss_basic_block_quic" or
+				. == "ss_basic_udpall" or
+				. == "ss_basic_proxy_ipv6"
+			));
 		. as $b | $n[0] as $nodes |
 		($nodes|map({id,identity,type})) as $refs |
 		($p[0]|map({id,site,ip})) as $presets |
 		(($b.global+$b.acl)|with_entries(select(.key|test("^ss_(acl_|basic_(shunt_|(mode|type|ss_obfs|block_quic|udpall|proxy_ipv6)$))")) |
-			.value|=tostring)|del(.ss_basic_shunt_rule_ts,.ss_basic_shunt_hot_reload)) as $db |
-		(if ($db|length)==0 then {source:"new"} else
-			{source:"dbus",dbus:$db,nodes:$refs,sourceNodes:($refs|map({id,identity})),presets:$presets,
+			.value|=tostring)|del(.ss_basic_shunt_rule_ts,.ss_basic_shunt_hot_reload)) as $raw_db |
+		(if ($raw_db|length)==0 or ($raw_db|default_only_db) then {source:"new"} else
+			([$nodes[]|select(.id==($b.node_current|tostring))][0]) as $cur_node |
+			($raw_db
+				| if ((.ss_basic_mode // "") | IN("1","2","3","5","6","7") | not) then .ss_basic_mode = "2" else . end
+				| if has("ss_basic_udpall") then .ss_basic_udpall = norm_flag(.ss_basic_udpall) else . end
+				| if has("ss_basic_block_quic") then .ss_basic_block_quic = norm_flag(.ss_basic_block_quic) else . end
+				| if has("ss_basic_proxy_ipv6") then .ss_basic_proxy_ipv6 = norm_flag(.ss_basic_proxy_ipv6) else . end
+				| if has("ss_acl_default_udp") then .ss_acl_default_udp = norm_flag(.ss_acl_default_udp) else . end
+				| if has("ss_acl_default_quic") then .ss_acl_default_quic = norm_flag(.ss_acl_default_quic) else . end
+				| if has("ss_acl_default_ports") then .ss_acl_default_ports = norm_ports(.ss_acl_default_ports) else . end
+				| if has("ss_acl_default_port") then .ss_acl_default_port = norm_ports(.ss_acl_default_port) else . end
+				| if (.ss_basic_shunt_default_node // "") == "0" then .ss_basic_shunt_default_node = "" else . end
+			) as $db1 |
+			(if $cur_node != null then
+				{
+					db: ($db1 | del(.ss_basic_type, .ss_basic_ss_obfs)),
+					cap: ($cur_node.type != 6 and ($cur_node.type != 0 or (($cur_node.ss_obfs // "") != "tls")))
+				}
+			 elif (($db1.ss_basic_type // "") | IN("0","1","3","4","5","6","7","8","9","10") | not) then
+				{
+					db: ($db1 | del(.ss_basic_type, .ss_basic_ss_obfs)),
+					cap: true
+				}
+			 else
+				{
+					db: $db1,
+					cap: ($db1.ss_basic_type != "6" and ($db1.ss_basic_type != "0" or (($db1.ss_basic_ss_obfs // "") != "tls")))
+				}
+			 end) as $resolved |
+			{source:"dbus",dbus:$resolved.db,nodes:$refs,sourceNodes:($refs|map({id,identity})),presets:$presets,
 			 mainId:($b.node_current|tostring),rulesetRev:$rev,
-			 udp_capable:(([$nodes[]|select(.id==($b.node_current|tostring))][0]//{})|.type!=6 and (.type!=0 or .ss_obfs!="tls"))} end) as $source |
+			 udp_capable:$resolved.cap} end) as $source |
 		if $b.shunt_profiles==null then {op:"archive-install",source:$source}
 		else {op:"archive-restore",source:$source,backup:$b.shunt_profiles,
 			host:($target[0]+{nodes:$nodes,presets:$presets,rulesetRev:$rev})} end
@@ -263,8 +499,13 @@ fss_build_restore_stage() {
 		. "${node%/bin/node-tool}/scripts/ss_shunt_presets.sh" &&
 			extra_unpack "$ledger" "$input" "${node%/*}/geotool" "$dir" || return 1
 	fi
-	"$node" shunt-journal --output-dir "$ledger" --stdin <"$dir/request" >"$dir/receipt" &&
-		jq -e '.ok and (.status|IN("restored","initialized","migrated","adopted"))' "$dir/receipt" >/dev/null || return 1
+	if ! "$node" shunt-journal --output-dir "$ledger" --stdin <"$dir/request" >"$dir/receipt" 2>"$dir/receipt.err" ||
+		! jq -e '.ok and (.status|IN("restored","initialized","migrated","adopted"))' "$dir/receipt" >/dev/null 2>&1; then
+		rc_code=$(jq -r '.code // .error // .status // empty' "$dir/receipt" 2>/dev/null || true)
+		[ -n "$rc_code" ] || rc_code=$(head -n 1 "$dir/receipt.err" 2>/dev/null || true)
+		echo_date "⚠️高级分流档案转换或恢复未通过${rc_code:+（${rc_code}）}。"
+		return 1
+	fi
 	if [ -f "${node%/bin/node-tool}/scripts/ss_shunt_presets.sh" ];then
 		. "${node%/bin/node-tool}/scripts/ss_shunt_presets.sh" || return 1
 		mkdir "$dir/compact" && extra_normalize "$node" "$ledger" "$dir/compact" >"$dir/new.receipt" &&
@@ -329,7 +570,11 @@ fss_restore_native_backup_v2() (
 	local root="${KSROOT:-/koolshare}" item live size avail
 	retain=0
 	local node="$root/bin/node-tool"
-	[ -s "$1" ] && [ ! -L "$1" ] && fss_backup_lock || exit 1
+	[ -s "$1" ] && [ ! -L "$1" ] || { echo_date "⚠️备份文件不存在、为空或为异常软链。"; exit 1; }
+	if ! fss_backup_lock; then
+		echo_date "检测到另一个插件配置或更新任务正在进行，请稍后重试。"
+		exit 1
+	fi
 	live=$(cd -P "$root/configs" && pwd -P)/fancyss || exit 1
 	[ -n "${live%/fancyss}" ] || exit 1
 	if ! fss_profile_idle "$live"; then
@@ -344,7 +589,7 @@ fss_restore_native_backup_v2() (
 	[ "$size" -le 16777216 ] && [ "$avail" -gt $((size/1024+128)) ] || { echo_date "备份过大或可用空间不足，保留原配置。";exit 1; }
 	work=$(fss_private_dir "${live%/*}/.fss-restore") || exit 1
 	trap '[ "$retain" = 1 ] || rm -rf "$work"' EXIT
-	mkdir "$work/configs" "$work/original" "$work/existed" && cp "$1" "$work/input" &&
+	mkdir "$work/configs" "$work/original" "$work/existed" && fss_copy_strip_bom "$1" "$work/input" &&
 		fss_settings_snapshot "$work/db" && fss_build_restore_stage "$work/input" "$work" || exit 1
 	fss_settings_snapshot "$work/check" && cmp -s "$work/db" "$work/check" && fss_profile_idle "$live" || exit 1
 	mkdir -p "$live" && chmod 700 "$live" || exit 1

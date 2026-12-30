@@ -378,7 +378,7 @@ fss_restore_legacy_backup_sh_fast() {
 			printf '%s=%s\n' "${key}" "${value}" >> "${global_file}"
 			acl_count=$((acl_count + 1))
 			;;
-		ss*)
+		ss_*|ssr_subscribe_*)
 			printf '%s=%s\n' "${key}" "${value}" >> "${global_file}"
 			global_count=$((global_count + 1))
 			;;
