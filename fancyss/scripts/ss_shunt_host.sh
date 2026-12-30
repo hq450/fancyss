@@ -212,6 +212,7 @@ host_cleanup_legacy_runtime() {
 		/chinadns-ng[[:space:]].*(\/tmp\/chinadns_ng\.conf|\/koolshare\/ss\/)/ { print $1; next }
 		/smartdns[[:space:]].*(\/tmp\/smartdns|\/koolshare\/ss\/)/ { print $1; next }
 		/ipt2socks[[:space:]].*(-p[[:space:]]*3333|-l[[:space:]]*3333)/ { print $1; next }
+		/\/koolshare\/bin\/anytls-zig[[:space:]]+-server[[:space:]]+/ { print $1; next }
 		/(tuic-client|anytls-zig|rss-local|naive)[[:space:]].*(\/koolshare\/ss\/|\/tmp\/(tuic|anytls|ssr|naive))/ { print $1; next }
 	')
 	if [ -n "$pids" ]; then
@@ -583,8 +584,9 @@ host_post_start_hooks() {
 }
 
 host_sync_dnsmasq() {
-	local mode="${1:-start}" lan_ip="" upstream="" custom_b64="" sig="" saved_sig="" dm_pids="" vlan_nu=0 w=0
+	local mode="${1:-start}" lan_ip="" upstream="" custom_b64="" sig="" saved_sig="" dm_pids="" old_dm_pid="" new_dm_pid="" vlan_nu=0 w=0
 	local sig_file="/tmp/.fss_dnsmasq_applied.sig" postconf="/koolshare/ss/rules/dnsmasq.postconf"
+	local boot_mark="/tmp/fancyss-host/.dnsmasq_bootstrapped"
 	type nvram >/dev/null 2>&1 && type service >/dev/null 2>&1 || return 0
 	if [ "$mode" = stop ]; then
 		local need_restart=0
@@ -592,7 +594,7 @@ host_sync_dnsmasq() {
 		[ -L /jffs/scripts/dnsmasq.postconf ] && { rm -f /jffs/scripts/dnsmasq.postconf; need_restart=1; }
 		[ -L /jffs/scripts/dnsmasq-sdn.postconf ] && { rm -f /jffs/scripts/dnsmasq-sdn.postconf; need_restart=1; }
 		[ -e /jffs/configs/dnsmasq.d/custom.conf ] && { rm -f /jffs/configs/dnsmasq.d/custom.conf; need_restart=1; }
-		rm -f /tmp/custom.conf "$sig_file" 2>/dev/null || :
+		rm -f /tmp/custom.conf "$sig_file" "$boot_mark" 2>/dev/null || :
 		if [ "$need_restart" = 1 ]; then
 			echo_date "恢复dnsmasq配置并重启dnsmasq服务..."
 			service restart_dnsmasq >/dev/null 2>&1 || :
@@ -629,12 +631,16 @@ host_sync_dnsmasq() {
 		if ! grep -q "127\.0\.0\.1" /etc/resolv.conf 2>/dev/null; then
 			printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf 2>/dev/null || :
 		fi
+		if [ -f "$boot_mark" ]; then
+			rm -f "$boot_mark" 2>/dev/null || :
+			return 0
+		fi
 		dm_pids=$(pidof dnsmasq 2>/dev/null || true)
 		[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
 		echo_date "dnsmasq配置未变化，跳过重启（已发送HUP刷新）..."
 		return 0
 	fi
-	rm -f /tmp/custom.conf /jffs/configs/dnsmasq.d/custom.conf /jffs/scripts/dnsmasq.postconf /jffs/scripts/dnsmasq-sdn.postconf 2>/dev/null || :
+	rm -f "$boot_mark" /tmp/custom.conf /jffs/configs/dnsmasq.d/custom.conf /jffs/scripts/dnsmasq.postconf /jffs/scripts/dnsmasq-sdn.postconf 2>/dev/null || :
 	mkdir -p /jffs/configs/dnsmasq.d /jffs/scripts 2>/dev/null || :
 	if [ -n "$custom_b64" ]; then
 		echo_date "添加自定义dnsmasq设置到/tmp/custom.conf..."
@@ -643,11 +649,15 @@ host_sync_dnsmasq() {
 	fi
 	ln -sf "$postconf" /jffs/scripts/dnsmasq.postconf 2>/dev/null || :
 	[ "${vlan_nu:-0}" -ge 1 ] 2>/dev/null && ln -sf "$postconf" /jffs/scripts/dnsmasq-sdn.postconf 2>/dev/null || :
+	old_dm_pid=$(pidof dnsmasq 2>/dev/null || true)
 	echo_date "重启dnsmasq服务（上游 ${upstream}）..."
 	service restart_dnsmasq >/dev/null 2>&1 || :
 	while [ "$w" -lt 40 ]; do
-		if pidof dnsmasq >/dev/null 2>&1 && grep -Fq "server=${upstream}" /etc/dnsmasq.conf 2>/dev/null; then
-			break
+		new_dm_pid=$(pidof dnsmasq 2>/dev/null || true)
+		if [ -n "$new_dm_pid" ] && grep -Fq "server=${upstream}" /etc/dnsmasq.conf 2>/dev/null; then
+			if [ -z "$old_dm_pid" ] || [ "$new_dm_pid" != "$old_dm_pid" ] || [ "$w" -ge 15 ]; then
+				break
+			fi
 		fi
 		usleep 100000 2>/dev/null || sleep 1
 		w=$((w + 1))

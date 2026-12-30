@@ -626,9 +626,11 @@ host_append_active_node_domains() {
 	[ -s "$raw_tmp" ] || { rm -f "$raw_tmp"; return 0; }
 	: >"$ap_tmp"
 	if [ -s "$PWD/airport/ss_node_domains_airport_targets.tsv" ]; then
-		awk -F '\t' '{print $4}' "$PWD/airport/ss_node_domains_airport_targets.tsv" 2>/dev/null | while read -r dom; do
-			[ -s "$dom" ] && cat "$dom"
-		done | tr 'A-Z' 'a-z' >"$ap_tmp" 2>/dev/null || :
+		local sep="" _tid="" _aid="" _albl="" _aplan="" _adom="" _aurls=""
+		sep=$(printf '\037')
+		while IFS="$sep" read -r _tid _aid _albl _aplan _adom _aurls; do
+			[ -s "$_adom" ] && cat "$_adom"
+		done <"$PWD/airport/ss_node_domains_airport_targets.tsv" | tr 'A-Z' 'a-z' >"$ap_tmp" 2>/dev/null || :
 	fi
 	awk -v apf="$ap_tmp" '
 		BEGIN {
@@ -997,11 +999,11 @@ host_smartdns() (
 			echo "domain-set -name block_list -file $PWD/block_list"
 			echo 'address /domain-set:block_list/#'
 		fi
-		[ -s "$ap_rules_file" ] && cat "$ap_rules_file"
 		if [ -s "$PWD/airport/node_direct.txt" ]; then
 			echo "domain-set -name node_direct -file $PWD/airport/node_direct.txt"
 			echo "domain-rules /domain-set:node_direct/ -p $ign_flags -c none -n $direct_chn"
 		fi
+		[ -s "$ap_rules_file" ] && cat "$ap_rules_file"
 		for k in white black;do
 			jq -r --arg k "${k}Domains" '.xrayLists[$k][]' snapshot >"$k.list" || exit 1
 			[ -s "$k.list" ] || continue
@@ -1031,7 +1033,10 @@ host_smartdns() (
 			cat "$ap_v6_file"
 		fi
 	} >dns.conf || exit 1
-	smartdns_attach_ondemand "$PWD/dns.conf" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/smartdns" "$v6" >/dev/null
+	if ! smartdns_attach_ondemand "$PWD/dns.conf" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/smartdns" "$v6" >/dev/null; then
+		eng_log "⚠️ smartdns 分流规则配置装配失败！"
+		exit 1
+	fi
 )
 
 host_dns_bin() {
@@ -1274,7 +1279,10 @@ host_chinadns() {
 		case "$qtimes" in 2|3) echo "repeat-times $qtimes" ;; esac
 		host_emit_chng_cache_block
 	} >dns.conf || return 1
-	chinadns_attach_ondemand "$PWD/dns.conf" "$trust" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/chinadns-ng" "$v6" >/dev/null
+	if ! chinadns_attach_ondemand "$PWD/dns.conf" "$trust" "$PWD/ondemand" "$PWD/dual/dual.json" "$bins/chinadns-ng" "$v6" >/dev/null; then
+		eng_log "⚠️ chinadns-ng 分流规则配置装配失败！"
+		return 1
+	fi
 }
 
 # Use the installed resolver and the same private set map as the firewall.
@@ -1499,27 +1507,124 @@ host_xray_gomemlimit() {
 	fi
 }
 
+host_sync_dnsmasq_bootstrap() {
+	local lan_ip="$1" upstream="" custom_b64="" sig="" saved_sig="" dm_pids="" old_dm_pid="" new_dm_pid="" vlan_nu=0 w=0 dlc=""
+	local sig_file="/tmp/.fss_dnsmasq_applied.sig" postconf="/koolshare/ss/rules/dnsmasq.postconf"
+	local boot_mark="$root/.dnsmasq_bootstrapped"
+	type nvram >/dev/null 2>&1 && type service >/dev/null 2>&1 || return 0
+	[ -r "$postconf" ] && [ -n "$lan_ip" ] || return 0
+	upstream="${lan_ip}#1053"
+	printf '%s\n' "$upstream" >"$root/dns.upstream.tmp" && mv -f "$root/dns.upstream.tmp" "$root/dns.upstream" || return 0
+	custom_b64=$(dbus get ss_dnsmasq 2>/dev/null || true)
+	vlan_nu=$(ifconfig 2>/dev/null | grep -E '^br' | grep -vc '^br0' || echo 0)
+	sig=$(
+		{
+			printf 'upstream=%s\nvlan=%s\ncustom=%s\n' "$upstream" "$vlan_nu" "$custom_b64"
+			md5sum "$postconf" 2>/dev/null
+		} | md5sum | awk '{print $1}'
+	)
+	dlc=$(nvram get dns_local_cache 2>/dev/null || true)
+	if [ "$dlc" = "0" ]; then
+		nvram set dns_local_cache=1
+		nvram commit
+	fi
+	[ -r "$sig_file" ] && read -r saved_sig <"$sig_file" 2>/dev/null || saved_sig=""
+	if [ -n "$sig" ] && [ "$sig" = "$saved_sig" ] &&
+		pidof dnsmasq >/dev/null 2>&1 &&
+		[ -L /jffs/scripts/dnsmasq.postconf ] &&
+		{ [ -z "$custom_b64" ] || [ -L /jffs/configs/dnsmasq.d/custom.conf ]; } &&
+		grep -Fq "server=${upstream}" /etc/dnsmasq.conf 2>/dev/null; then
+		if ! grep -q "127\.0\.0\.1" /etc/resolv.conf 2>/dev/null; then
+			printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf 2>/dev/null || :
+		fi
+		dm_pids=$(pidof dnsmasq 2>/dev/null || true)
+		[ -z "$dm_pids" ] || kill -HUP $dm_pids >/dev/null 2>&1 || :
+		: >"$boot_mark" 2>/dev/null || :
+		eng_log "dnsmasq配置未变化，跳过重启（已发送HUP刷新）..."
+		return 0
+	fi
+	rm -f /tmp/custom.conf /jffs/configs/dnsmasq.d/custom.conf /jffs/scripts/dnsmasq.postconf /jffs/scripts/dnsmasq-sdn.postconf 2>/dev/null || :
+	mkdir -p /jffs/configs/dnsmasq.d /jffs/scripts 2>/dev/null || :
+	if [ -n "$custom_b64" ]; then
+		eng_log "添加自定义dnsmasq设置到/tmp/custom.conf..."
+		printf '%s' "$custom_b64" | base64 -d 2>/dev/null | sort -u >/tmp/custom.conf
+		[ -s /tmp/custom.conf ] && ln -sf /tmp/custom.conf /jffs/configs/dnsmasq.d/custom.conf 2>/dev/null || :
+	fi
+	ln -sf "$postconf" /jffs/scripts/dnsmasq.postconf 2>/dev/null || :
+	[ "${vlan_nu:-0}" -ge 1 ] 2>/dev/null && ln -sf "$postconf" /jffs/scripts/dnsmasq-sdn.postconf 2>/dev/null || :
+	old_dm_pid=$(pidof dnsmasq 2>/dev/null || true)
+	eng_log "重启dnsmasq服务（上游 ${upstream}）..."
+	service restart_dnsmasq >/dev/null 2>&1 || :
+	while [ "$w" -lt 40 ]; do
+		new_dm_pid=$(pidof dnsmasq 2>/dev/null || true)
+		if [ -n "$new_dm_pid" ] && grep -Fq "server=${upstream}" /etc/dnsmasq.conf 2>/dev/null; then
+			if { [ -z "$old_dm_pid" ] || [ "$new_dm_pid" != "$old_dm_pid" ] || [ "$w" -ge 15 ]; } &&
+				{ [ ! -x "$proc" ] || [ -n "$("$proc" inodes --proto udp4 --ports 53 2>/dev/null)" ]; }; then
+				break
+			fi
+		fi
+		busybox usleep 100000 2>/dev/null || usleep 100000 2>/dev/null || sleep 1
+		w=$((w + 1))
+	done
+	if ! grep -q "127\.0\.0\.1" /etc/resolv.conf 2>/dev/null; then
+		printf 'nameserver 127.0.0.1\n' >/etc/resolv.conf 2>/dev/null || :
+	fi
+	printf '%s\n' "$sig" >"$sig_file" 2>/dev/null || :
+	: >"$boot_mark" 2>/dev/null || :
+}
+
 launch() (
 	local key="${id%?}$slot" family xt prefix addrtype all t port proto af dns_name pid ticks dns_pid dns_ticks dns_wait=5000 dns_specs="--spec tcp4:1053 --spec udp4:1053" dns_bind="0.0.0.0:1053" ipt_pid="" fam_list="" xmem=""
-	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=6000 core_lbl=""
+	local core_proto="" socks_port=23456 redir_port=0 core_udp=false core_v6=false core_wait=6000 core_lbl="" occ_pid="" occ_comm="" derr=""
 	cd "$slot" || exit 1
 	while read -r port proto af; do
-		[ -z "$("$proc" inodes --proto "$proto" --ports "$port")" ] || exit 1
+		if [ -n "$("$proc" inodes --proto "$proto" --ports "$port")" ]; then
+			occ_pid=$("$proc" owners --proto "$proto" --ports "$port" --pids all 2>/dev/null | awk 'NR==1{print $2}')
+			occ_comm=""
+			[ -n "$occ_pid" ] && [ -r "/proc/$occ_pid/comm" ] && read -r occ_comm <"/proc/$occ_pid/comm" 2>/dev/null || occ_comm=""
+			eng_log "⚠️ 本地端口 ${proto}/${port} 已被占用${occ_pid:+（PID ${occ_pid}${occ_comm:+ / ${occ_comm}}）}，无法启动代理核心！"
+			exit 1
+		fi
 	done <ports
 	for family in 4 6;do
-		[ ! -f "v$family.sets" ] || { select_family "$family" && dual_table guard add; } || exit 1
+		if [ -f "v$family.sets" ]; then
+			if ! { select_family "$family" && dual_table guard add; }; then
+				eng_log "⚠️ 写入 IPv${family} 防火墙保护链（guard）失败！"
+				exit 1
+			fi
+		fi
 	done
 	dns_name=chinadns-ng
 	if [ -f smart ]; then dns_name=smartdns; dns_wait=8000; fi
 	if [ -f v6.sets ]; then dns_specs="--spec tcp6:1053 --spec udp6:1053"; dns_bind="[::]:1053"; fi
 	# Start DNS and wait for :1053 BEFORE starting the proxy core so Xray's
 	# burstObservatory and domain-based nodes never race against DNS boot.
-	host_dns_start || exit 1
-	read -r dns_pid dns_ticks <dns.worker
-	if ! "$proc" wait-all --pid "$dns_pid" --start-time "$dns_ticks" $dns_specs --timeout-ms "$dns_wait" >/dev/null; then
+	if ! host_dns_start || [ ! -s dns.worker ] ||
+		! { read -r dns_pid dns_ticks <dns.worker &&
+			"$proc" wait-all --pid "$dns_pid" --start-time "$dns_ticks" $dns_specs --timeout-ms "$dns_wait" >/dev/null; }; then
 		eng_log "⚠️ ${dns_name}启动或 :1053 端口就绪检测失败！"
+		occ_pid=$("$proc" owners --proto any --ports 1053 --pids all 2>/dev/null | awk 'NR==1{print $2}')
+		if [ -n "$occ_pid" ] && [ "$occ_pid" != "${dns_pid:-}" ]; then
+			occ_comm=""
+			[ -r "/proc/$occ_pid/comm" ] && read -r occ_comm <"/proc/$occ_pid/comm" 2>/dev/null || occ_comm=""
+			eng_log "⚠️ 检测到端口 1053 已被其他进程占用（PID ${occ_pid}${occ_comm:+ / ${occ_comm}}）！"
+		elif [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
+			if [ -f smart ] && [ -s smart.log ]; then
+				derr=$(tail -n 3 smart.log 2>/dev/null | grep -E 'ERROR|error|fail|Fail' | tail -n 1 || tail -n 1 smart.log 2>/dev/null || true)
+			elif [ ! -f smart ] && [ -x "$bins/chinadns-ng" ] && [ -x "$bins/timeout-zig" ] &&
+				{ [ -z "${dns_pid:-}" ] || ! kill -0 "$dns_pid" 2>/dev/null; }; then
+				derr=$("$bins/timeout-zig" 2 "$bins/chinadns-ng" -C "$PWD/dns.conf" </dev/null 2>&1 | grep -m1 -E 'E \[|invalid|failed|unknown|missing|too many|error|Error' || true)
+			fi
+			if [ -n "$derr" ]; then
+				derr=$(printf '%s\n' "$derr" | sed -E 's#https?://[^[:space:],'\''"]+#https://<redacted>#g')
+				eng_log "⚠️ ${dns_name}启动诊断：${derr}"
+			fi
+		fi
 		exit 1
 	fi
+	# Point router-local dnsmasq at :1053 BEFORE starting the proxy core so cold-start
+	# airport custom DNS (DoH/DoT/DoQ) resolution works from the very first connection.
+	host_sync_dnsmasq_bootstrap "$addr"
 	if slot_is_standalone .; then
 		read -r core_proto socks_port redir_port core_udp core_v6 <<-EOF
 		$(jq -er '[.protocol, (.socksPort // 23456), (.redirPort // 0), (.udp // false), (.ipv6 // false)] | @tsv' core.json)
@@ -1575,6 +1680,7 @@ launch() (
 		eng_log "开启Xray主进程（PID ${pid}${xmem:+，GOMEMLIMIT ${xmem}}）与${dns_name}进程（PID ${dns_pid}）..."
 		# Give exec a chance to replace the spawning shell before checking inode.
 		if ! { "$proc" wait --pid "$pid" --proto tcp4 --port 10085 --timeout-ms 10000 >/dev/null && listeners; }; then
+			eng_log "⚠️ Xray主进程启动或端口就绪检测失败！"
 			if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ]; then
 				local _xerr=""
 				_xerr=$(env -i "PATH=$PATH" "xray.location.asset=$dat" "$bins/xray" run -test -c "$PWD/xray.json" </dev/null 2>&1 | grep -m1 -E 'Failed to|Error|error|invalid|unknown' || true)
@@ -2201,7 +2307,7 @@ debug-chinadns)
 stop)
 	[ -x /koolshare/scripts/ss_runtime_log.sh ] && /bin/sh /koolshare/scripts/ss_runtime_log.sh cleanup >/dev/null 2>&1 || :
 	cleanup_slot a && cleanup_slot b && fss_shunt_helpers helpers-clear cold &&
-		rm -f active active.next request.json /tmp/smartdns_audit.txt /tmp/smartdns_audit.txt.* /tmp/smartdns_audit.txt-* && exit 0
+		rm -f active active.next request.json .dnsmasq_bootstrapped /tmp/smartdns_audit.txt /tmp/smartdns_audit.txt.* /tmp/smartdns_audit.txt-* && exit 0
 	exit 1 ;;
 check|verify|replace)
 	[ -d "/sys/class/net/$iface/bridge" ] && regular "$source_file" || exit 1

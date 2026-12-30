@@ -4751,7 +4751,8 @@ wt_prepare_anytls_batch_runtime() {
 	local jq_bin=""
 	local sep="$(printf '\037')"
 	local socks5_port="" server_addr="" anytls_server="" anytls_port="" anytls_pass="" anytls_sni="" anytls_pcs=""
-	local anytls_ai="" extra_args="" insecure_flag="0"
+	local anytls_ai="" anytls_no_reuse="" anytls_dial_timeout="" anytls_idle_check="" anytls_idle_timeout="" anytls_min_idle=""
+	local insecure_flag="0" reuse_flag="1"
 	local node_count=0 fast_ok=0 nu=""
 
 	[ -s "${file_path}" ] || return 1
@@ -4897,7 +4898,15 @@ wt_prepare_anytls_batch_runtime() {
 			anytls_pass=$(wt_node_get_plain anytls_pass "${nu}")
 			anytls_sni=$(wt_node_get_plain anytls_sni "${nu}")
 			anytls_pcs=$(wt_node_get_plain anytls_pcs "${nu}")
-			extra_args=$(wt_anytls_extra_args "${nu}") || { wt_mark_failed_result "${nu}"; continue; }
+			anytls_no_reuse=$(wt_node_get_plain anytls_no_reuse "${nu}")
+			anytls_dial_timeout=$(wt_node_get_plain anytls_dial_timeout "${nu}")
+			anytls_idle_check=$(wt_node_get_plain anytls_idle_check "${nu}")
+			anytls_idle_timeout=$(wt_node_get_plain anytls_idle_timeout "${nu}")
+			anytls_min_idle=$(wt_node_get_plain anytls_min_idle "${nu}")
+			fss_anytls_flags "${anytls_no_reuse}" "${anytls_dial_timeout}" "${anytls_idle_check}" "${anytls_idle_timeout}" "${anytls_min_idle}" >/dev/null || {
+				wt_mark_failed_result "${nu}"
+				continue
+			}
 			anytls_ai=$(wt_node_get_plain anytls_ai "${nu}")
 			[ -n "${anytls_server}" -a -n "${anytls_pass}" ] || {
 				wt_mark_failed_result "${nu}"
@@ -4909,19 +4918,29 @@ wt_prepare_anytls_batch_runtime() {
 				wt_mark_failed_result "${nu}"
 				continue
 			}
-			server_addr="$(wt_anytls_hostport "${anytls_server}" "${anytls_port}")"
+			case "${anytls_server}" in
+			\[*\]) server_addr="${anytls_server}:${anytls_port}" ;;
+			*:*) server_addr="[${anytls_server}]:${anytls_port}" ;;
+			*) server_addr="${anytls_server}:${anytls_port}" ;;
+			esac
 			if [ "${anytls_ai}" = "1" ]; then
 				insecure_flag="1"
 			else
 				insecure_flag="0"
 			fi
-			printf '127.0.0.1:%s%s%s%s%s%s%s%s%s%s%s\n' \
+			if [ "${anytls_no_reuse}" = "1" ]; then
+				reuse_flag="0"
+			else
+				reuse_flag="1"
+			fi
+			printf '127.0.0.1:%s%s%s%s%s%s%s%s%s%s%s%s%s\n' \
 				"${socks5_port}" "${sep}" \
 				"${server_addr}" "${sep}" \
 				"${anytls_pass}" "${sep}" \
 				"${anytls_sni}" "${sep}" \
 				"${insecure_flag}" "${sep}" \
-				"${anytls_pcs}" >> "${batch_tsv}"
+				"${anytls_pcs}" "${sep}" \
+				"${reuse_flag}" >> "${batch_tsv}"
 			last_port="${socks5_port}"
 			wt_append_protocol_target_row "${targets_file}" "${valid_nodes_file}" "${nu}" "${socks5_port}" "" "" "" "" || continue
 		done < "${file_path}"
@@ -4937,7 +4956,7 @@ wt_prepare_anytls_batch_runtime() {
 				sni: .[3],
 				pcs: (.[5] // ""),
 				insecure: (.[4] == "1"),
-				reuse: true,
+				reuse: ((.[6] // "1") != "0"),
 				dial_timeout: 3
 			})
 			| {endpoints: .}
