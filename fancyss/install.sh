@@ -2275,6 +2275,34 @@ estimate_candidate_jffs_need_kb() {
 	printf '%s\n' "$((need_kb + margin_kb))"
 }
 
+curl_pick_unused_loopback_port() {
+	local p hex
+	for p in 19999 29999 39999 49999 59999 1; do
+		hex=$(printf '%04X' "$p")
+		if [ ! -r /proc/net/tcp ] || ! awk -v h=":${hex}" 'NR>1 && $4=="0A" && index($2, h) > 0 { found=1; exit } END { exit !found }' /proc/net/tcp 2>/dev/null; then
+			printf '%s\n' "$p"
+			return 0
+		fi
+	done
+	printf '19999\n'
+}
+
+curl_bin_supports_socks5() {
+	local bin="$1" ver="" port="" out="" rc=0
+	[ -n "$bin" ] && [ -x "$bin" ] || return 1
+	ver=$("$bin" -V 2>/dev/null) || return 1
+	printf '%s\n' "$ver" | grep -Eq '^Protocols:.* https( |$)' || return 1
+	port=$(curl_pick_unused_loopback_port)
+	# Behavioral loopback probe (zero external traffic): confirm --socks5-hostname,
+	# --noproxy '', --proto '=http,https' are accepted and curl actually connects to
+	# the SOCKS5 proxy port rather than bypassing directly to target port 2.
+	out=$(http_proxy= https_proxy= all_proxy= HTTP_PROXY= HTTPS_PROXY= ALL_PROXY= no_proxy= NO_PROXY= \
+		"$bin" -q -v --socks5-hostname "127.0.0.1:${port}" --noproxy '' \
+		--proto '=http,https' --connect-timeout 2 --max-time 3 -I "https://127.0.0.1:2/" 2>&1) || rc=$?
+	[ "$rc" -eq 7 ] || return 1
+	printf '%s\n' "$out" | grep -Eq "(Trying 127\.0\.0\.1:${port}([^0-9]|$)|connect to 127\.0\.0\.1 port ${port}([^0-9]|$))"
+}
+
 cleanup_jffs_install_tmp(){
 	local before=""
 	local after=""
@@ -2362,6 +2390,7 @@ install_now(){
 
 	# Non-destructive pre-flight JFFS space check before stopping plugin or deleting old files.
 	local PRE_SPACE_AVAL="" PRE_JFFS_FS_TYPE="" PRE_JFFS_LEB=126976 PRE_HAS_CURL_PROXY=0 PRE_HAS_SYS_ENTROPY=0 PRE_HAS_SOCAT=0
+	local SYS_CURL_BIN=""
 	local PRE_DATA_AVAL="" PRE_DATA_FS_TYPE="" PRE_DATA_LEB=126976 PRE_DATA_WRITABLE=0 PRE_DATA_RECLAIM=0 PRE_SPACE_RECLAIM=0 PRE_SPACE_NEED=0
 	local USE_MANIFEST_INSTALL=0 PLAN_DIR="/tmp/fss_install_plan.$$" PLAN_MARGIN_KB=1024
 	PRE_SPACE_AVAL=$(mount_available_kb /jffs)
@@ -2372,7 +2401,22 @@ install_now(){
 	PRE_JFFS_FS_TYPE=$(mount | awk '$3 == "/jffs" {print $5; exit}')
 	[ -n "${PRE_JFFS_FS_TYPE}" ] || PRE_JFFS_FS_TYPE="unknown"
 	[ "${PRE_JFFS_FS_TYPE}" = "ubifs" ] && PRE_JFFS_LEB=$(get_ubi_leb_size /jffs)
-	[ -n "$(curl -V 2>/dev/null | grep -Eo proxy)" ] && PRE_HAS_CURL_PROXY=1
+	SYS_CURL_BIN=$(which curl 2>/dev/null || true)
+	if [ -n "${SYS_CURL_BIN}" ] && curl_bin_supports_socks5 "${SYS_CURL_BIN}"; then
+		PRE_HAS_CURL_PROXY=1
+	else
+		PRE_HAS_CURL_PROXY=0
+		if [ -x "${DIR}/bin/curl-fancyss" ]; then
+			if ! curl_bin_supports_socks5 "${DIR}/bin/curl-fancyss"; then
+				echo_date "❌ 固件自带 curl 与安装包内置 curl-fancyss 均无法通过本地 SOCKS5 代理自检，停止安装并保留原配置！"
+				exit_install 1
+			fi
+			echo_date "检测到固件自带 curl 不支持或忽略 SOCKS5 代理参数，将安装独立的静态 curl-fancyss。"
+		else
+			echo_date "❌ 固件自带 curl 无法通过本地 SOCKS5 代理自检，且当前安装包未内置独立 curl-fancyss，停止安装！"
+			exit_install 1
+		fi
+	fi
 	system_has_entropy_daemon && PRE_HAS_SYS_ENTROPY=1
 	[ -n "$(which socat 2>/dev/null)" ] && PRE_HAS_SOCAT=1
 	PRE_DATA_AVAL=$(mount_available_kb /data)
@@ -2680,11 +2724,17 @@ install_now(){
 
 	# package modify
 
-	# curl-fancyss is not needed when curl in system support proxy (102 official mod and merlin mod have proxy enabled)
-	local CURL_PROXY_FLAG=$(curl -V|grep -Eo proxy)
-	if [ -n "${CURL_PROXY_FLAG}" ];then
+	# Reuse the pre-flight behavioral SOCKS5 probe result (PRE_HAS_CURL_PROXY).
+	if [ "${PRE_HAS_CURL_PROXY}" = "1" ] && [ -n "${SYS_CURL_BIN}" ];then
 		rm -rf /tmp/shadowsocks/bin/curl-fancyss
-		ln -sf $(which curl) /koolshare/bin/curl-fancyss
+		ln -sf "${SYS_CURL_BIN}" /koolshare/bin/curl-fancyss
+	elif [ -L /koolshare/bin/curl-fancyss ]; then
+		# Do not follow a stale symlink (e.g. pointing to /usr/sbin/curl) when installing standalone curl-fancyss.
+		local _cur_curl_link=""
+		_cur_curl_link=$(readlink /koolshare/bin/curl-fancyss 2>/dev/null || true)
+		if [ "${_cur_curl_link}" != "/data/curl-fancyss" ] || [ "${USE_MANIFEST_INSTALL}" != "1" ]; then
+			rm -f /koolshare/bin/curl-fancyss || exit_install 1
+		fi
 	fi
 
 	if [ "$jq_source" = /usr/bin/jq ]; then

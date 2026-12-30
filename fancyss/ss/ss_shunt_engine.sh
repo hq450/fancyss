@@ -1736,9 +1736,13 @@ probe_dns() {
 }
 
 probe_http() {
-	local url code tries=2 i=0 ct=4 mt=8 has_bal=0 probed_obs=0
+	local url code curl_rc tries=2 i=0 ct=4 mt=8 has_bal=0 probed_obs=0 ca_bundle=""
+	local last_rc=0 last_code="000"
 	url=$(dbus get ss_basic_furl)
 	case "$url" in http://*|https://*) ;; *) url=https://www.google.com/generate_204 ;; esac
+	for ca_bundle in /etc/ssl/certs/ca-certificates.crt /rom/etc/ssl/certs/ca-certificates.crt; do
+		if [ -s "$ca_bundle" ]; then break; else ca_bundle=""; fi
+	done
 	if [ -s "$PWD/xray.json" ] && jq -e '(.routing.balancers // []) | length > 0' "$PWD/xray.json" >/dev/null 2>&1; then
 		has_bal=1
 		tries=3
@@ -1759,14 +1763,29 @@ probe_http() {
 				sleep 1
 			fi
 		fi
-		code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
-			--connect-timeout "$ct" --max-time "$mt" --proto '=http,https' -o /dev/null -w '%{http_code}' -- "$url") || code=""
-		case "$code" in 2??|3??) return 0 ;; esac
+		curl_rc=0
+		if [ -n "$ca_bundle" ]; then
+			code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
+				--cacert "$ca_bundle" --connect-timeout "$ct" --max-time "$mt" --proto '=http,https' \
+				-o /dev/null -w '%{http_code}' -- "$url") || curl_rc=$?
+		else
+			code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
+				--connect-timeout "$ct" --max-time "$mt" --proto '=http,https' \
+				-o /dev/null -w '%{http_code}' -- "$url") || curl_rc=$?
+		fi
+		last_rc=$curl_rc
+		last_code=${code:-000}
+		if [ "$curl_rc" = 0 ]; then
+			case "$code" in 2??|3??) return 0 ;; esac
+		fi
 	done
+	PROBE_HTTP_LAST_RC="$last_rc"
+	PROBE_HTTP_LAST_CODE="$last_code"
 	return 1
 }
 
 probe() {
+	local PROBE_HTTP_LAST_RC="" PROBE_HTTP_LAST_CODE=""
 	eng_log "检测DNS解析与代理通道连通性..."
 	if ! probe_dns; then
 		if [ -f smart ] && [ -s smart.log ]; then
@@ -1777,7 +1796,7 @@ probe() {
 		eng_log "DNS解析检测失败，请检查DNS上游设置！"
 		return 1
 	fi
-	probe_http || { eng_log "代理通道连通性检测失败，请检查当前节点是否可用！"; return 1; }
+	probe_http || { eng_log "代理通道连通性检测失败（curl=${PROBE_HTTP_LAST_RC:-?}, HTTP=${PROBE_HTTP_LAST_CODE:-000}），请检查当前节点是否可用！"; return 1; }
 	eng_log "✅ DNS解析与代理通道连通性检测通过！"
 }
 

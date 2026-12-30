@@ -193,11 +193,15 @@ EOF
 
 		local raw_sz
 		raw_sz="$(stat -c %s "${out_bin}")"
-		"${upx_bin}" -q --lzma --ultra-brute "${out_bin}"
-		"${upx_bin}" -q -t "${out_bin}"
-		local upx_sz
-		upx_sz="$(stat -c %s "${out_bin}")"
-		echo "RESULT curl ${name}: raw=${raw_sz} upx=${upx_sz} ($((upx_sz / 1024)) KB)"
+		if [ -n "${upx_bin}" ]; then
+			"${upx_bin}" -q --lzma --ultra-brute "${out_bin}"
+			"${upx_bin}" -q -t "${out_bin}"
+			local upx_sz
+			upx_sz="$(stat -c %s "${out_bin}")"
+			echo "RESULT curl ${name}: raw=${raw_sz} upx=${upx_sz} ($((upx_sz / 1024)) KB)"
+		else
+			echo "RESULT curl ${name}: raw=${raw_sz} ($((raw_sz / 1024)) KB, UPX skipped for Linux 2.6.36 SMP safety)"
+		fi
 	)
 }
 
@@ -211,7 +215,7 @@ for t in "${TARGETS[@]}"; do
 		arm64)   build_target arm64   aarch64-linux-musl   generic     aarch64-linux-musl   "${UPX5}" ;;
 		armv7hf) build_target armv7hf arm-linux-musleabihf cortex_a9   arm-linux-musleabihf "${UPX5}" ;;
 		armv7a)  build_target armv7a  arm-linux-musleabi   mpcorenovfp arm-linux-musleabi   "${UPX5}" ;;
-		armv5te) build_target armv5te arm-linux-musleabi   arm926ej_s  arm-linux-musleabi   "${UPX4}" ;;
+		armv5te) build_target armv5te arm-linux-musleabi   arm926ej_s  arm-linux-musleabi   "" ;;
 		*) echo "unsupported target: ${t}" >&2; exit 1 ;;
 	esac
 done
