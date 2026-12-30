@@ -2514,6 +2514,27 @@ export const HINTS = {
     ],
   },
 
+  addons_sniff_override: {
+    title: '嗅探目标域名覆写（Dest Override）',
+    badge: '默认推荐开启',
+    size: 'md',
+    blocks: [
+      {
+        type: 'p',
+        text: '透明代理模式下，局域网设备先经本地 DNS 解析出目标 IP 再建立连接。开启「域名覆写」后（即 `routeOnly: false`），Xray 会将嗅探到的 TLS SNI / HTTP Host 域名还原发送给远端代理节点，由**远端节点就近重新解析**，从而避免本地解析出的海外 CDN（如 Cloudflare、Emby、YouTube、Netflix 等）地址与代理落地地区错配、导致选路绕远或速度变慢。',
+      },
+      {
+        type: 'list',
+        items: [
+          { lead: '仅限 Web / CDN 端口覆写', text: 'Xray 定制内核已限定仅对 `80`、`443`、`8080`、`8443`、`8880` 及 Cloudflare 备用端口（`2052/2053/2082/2083/2086/2087/2095/2096`）执行目标域名覆写；KakaoTalk `995`、邮件 `465/587/993`、APNs `5223`、FCM `5228`、MQTT `8883` 等全部非 Web 端口均自动保留原始目标 IP，不会误改写。' },
+          { lead: '自动保护 IPv6 与 .cn 域名', text: 'IPv6 连接自动保留原始 IPv6 目标（避免双栈落地回退 IPv4）；`.cn` 域名（如 `services.googleapis.cn`）自动保留原始海外 IP（防止命中远端防回国规则）。' },
+          { lead: '排除域名不破坏高级分流', text: '内置已排除 Apple APNs、米家智能家居、向日葵/花生壳、Vivox 游戏语音、微信 C2C、KakaoTalk 等 8 项常见特例；若个别走 `443` 端口的应用（直连动态 IP 但共用泛用 SNI）出现登录异常，可点击「排除域名」补充添加。**排除后仍会照常参与本地 Xray 域名分流，仅不再改写目标 IP。**' },
+          { lead: '关闭开关的效果', text: '取消勾选后，所有端口均切换为纯路由模式（`routeOnly: true`）：Xray 仍继续嗅探域名用于高级分流规则匹配，但发往代理节点的始终是本地解析出的原始 IP。切换开关后请点击底部「保存&应用」生效。' },
+        ],
+      },
+    ],
+  },
+
   addons_nonetcheck: {
     title: '跳过网络可用性检测',
     badge: '启动加速',

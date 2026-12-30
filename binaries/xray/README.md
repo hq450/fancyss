@@ -48,10 +48,11 @@ binaries/xray/patch/
     ├── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试
     ├── 07-transparent-sniff-preserve-ipv6.patch # 7. 透明代理 routeOnly=false 时保留 IPv6 原目标地址
     ├── 08-transparent-sniff-preserve-cn-domain.patch # 8. 透明代理 routeOnly=false 时对 .cn 域名保原 IP（防远端 geosite:cn 误杀）
-    └── 09-proxy-mieru-outbound.patch          # 9. 原生内嵌 Mieru 客户端出站协议（TCP/UDP/端口范围/链式拨号）
+    ├── 09-proxy-mieru-outbound.patch          # 9. 原生内嵌 Mieru 客户端出站协议（TCP/UDP/端口范围/链式拨号）
+    └── 10-transparent-sniff-web-ports-only.patch # 10. 透明代理目标域名覆写仅限 Web/CDN 端口，且排除域名保留 routeOnly 分流
 ```
 
-各补丁按文件名词典序依次应用（除 `07`/`08` 共同维护 `app/dispatcher/default.go` 的 `shouldRouteOnlyForSniff` 外，其余补丁修改文件集合零重叠）：
+各补丁按文件名词典序依次应用（除 `07`/`08`/`10` 共同维护 `app/dispatcher/default.go` 的 `shouldRouteOnlyForSniff` 外，其余补丁修改文件集合零重叠）：
 
 ### 1. `01-lite-trim.patch` — Option B (Lite) 体积裁剪
 
@@ -138,7 +139,14 @@ binaries/xray/patch/
   - `infra/conf/mieru.go`、`infra/conf/xray.go`、`core/creators.go`：注册 `"mieru"` 出站 JSON 配置解析与核心构造器，支持单端口（`port`）、端口范围（`portRange`）、TCP/UDP、多路复用等级（`multiplexing`）、握手模式（`handshakeMode`）、UDP `mtu` 及 `trafficPattern`。
   - `proxy/mieru/client_test.go`（新增）：基于进程内真实 `enfein/mieru/v3/apis/server` 的 `-race` 单元测试，覆盖 TCP 标准/0-RTT 握手、UDP 端口范围、IPv4/FQDN UDP 转发、TCP/UDP 链式 `dialerProxy` 转发与 10 项非法配置校验。
 
-### 10. 编译期能力标记（`make_latest_lite.sh`）
+### 10. `10-transparent-sniff-web-ports-only.patch` — 透明代理目标覆写仅限 Web/CDN 端口与排除域名 `routeOnly` 保留
+
+- **修改目的**：解决在透明代理开启目标域名覆写（`routeOnly: false`）时，非 Web 端口（如 KakaoTalk LOCO `995`、IMAPS `993`、SMTPS `465/587`、APNs `5223`、FCM `5228`、MQTT `8883`、游戏语音与 IM 专用端口）因直连动态 IP 并携带泛用 SNI（如 `kakao.com`）被改写为根域名后连接失败的问题；同时确保 `domainsExcluded` 命中的域名在透明入站下保留 `ob.RouteTarget`（不破坏本地 Xray 域名分流规则），仅保留原始目标 IP 不做覆写。
+- **核心改动位置**：
+  - `app/dispatcher/default.go`：新增 `isWebCDNPort()` 与 `shouldKeepExcludedDomainForRouteOnly()`；透明入站（`dokodemo-door`/`tunnel`）在非 FakeDNS 下仅对 Web/CDN 端口（`80, 443, 8080, 8443, 8880` 及 Cloudflare 备用端口 `2052, 2053, 2082, 2083, 2086, 2087, 2095, 2096`）执行 `ob.Target` 域名覆写，其它端口自动降级为 `routeOnly`；命中 `domainsExcluded` 的域名在透明入站同样降级为 `routeOnly`（非透明 `socks` 入站与 FakeDNS 保持上游行为不变）。
+  - `app/dispatcher/dispatcher_fancyss_test.go`：新增 `TestSniffPreservesNonWebPortOnDokodemo` 与 `TestSniffPreservesExcludedDomainForRouteOnlyOnDokodemo`。
+
+### 11. 编译期能力标记（`make_latest_lite.sh`）
 
 除了上述源码 `.patch` 文件外，`make_latest_lite.sh` 在 `go build -ldflags` 中注入：
 

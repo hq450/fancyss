@@ -250,6 +250,9 @@ apply|commit|run)
 			http_response "err:${err_msg:-router proxy reload failed}" >/dev/null
 			exit 1
 		fi ;;
+	sniff-exclude-save)
+		ID=$rpc_id
+		http_response "ok:saved" >/dev/null ;;
 	runtime-log-enable) shift; exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-enable "$rpc_id" "$@" ;;
 	runtime-log-disable) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-disable "$rpc_id" "$2" ;;
 	runtime-log-clear) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-clear "$rpc_id" "$2" ;;

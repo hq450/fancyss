@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import RouterProxyModal from './RouterProxyModal.vue';
+import SniffExcludeModal from './SniffExcludeModal.vue';
 import { shellState } from '../runtime/host.js';
 import { fssUi } from '../runtime/ui-state.js';
 import { formatDownloadChannelSummary } from '../runtime/utils.js';
@@ -13,9 +14,11 @@ import {
   REBOOT_MODE_OPTIONS,
   REBOOT_WEEK_OPTIONS,
   ROUTER_PROXY_BUILTIN_DOMAINS,
+  SNIFF_EXCLUDE_BUILTIN_DOMAINS,
   buildRebootSchedulePreview,
   formatRuleBytes,
   parseRouterProxyDomains,
+  parseSniffExcludeDomains,
   validateBackupFileName,
 } from '../shunt/pages-utils.js';
 
@@ -77,6 +80,7 @@ let prefTagTimer = null;
 const behavior = ref({
   proxyIpv6: false,
   routerProxy: true,
+  sniffOverride: true,
   nodeIpv4Only: false,
   proxyNewb: true,
   noNetCheck: true,
@@ -84,8 +88,11 @@ const behavior = ref({
   noFrnIpCheck: false,
 });
 const routerDomains = ref('');
+const sniffExclude = ref('');
+const savedSniffOverride = ref(true);
 const currentMode = ref('7');
 const routerProxyModalOpen = ref(false);
+const sniffExcludeModalOpen = ref(false);
 const dirty = ref(false);
 const applying = ref(false);
 let baselineJson = '';
@@ -96,6 +103,12 @@ const routerProxySummary = computed(() => {
   if (!behavior.value.routerProxy) return '已关闭';
   const base = `内置 ${ROUTER_PROXY_BUILTIN_DOMAINS.length} 项`;
   return routerCustomCount.value > 0 ? `${base} · 自定义 ${routerCustomCount.value} 项` : base;
+});
+const sniffCustomCount = computed(() => parseSniffExcludeDomains(sniffExclude.value).length);
+const sniffOverrideSummary = computed(() => {
+  if (!behavior.value.sniffOverride) return '已关闭（仅用于分流路由）';
+  const base = `仅 Web/CDN 端口 · 排除内置 ${SNIFF_EXCLUDE_BUILTIN_DOMAINS.length} 项`;
+  return sniffCustomCount.value > 0 ? `${base} · 自定义 ${sniffCustomCount.value} 项` : base;
 });
 
 const ROW_OPTIONS = Array.from({ length: 50 }, (_, i) => String(i + 1));
@@ -173,11 +186,14 @@ function hydrateFromHost(force = false) {
   }
   if (snap.mode != null) currentMode.value = String(snap.mode || '7');
   if (snap.routerDomains != null) routerDomains.value = String(snap.routerDomains || '');
+  if (snap.sniffExclude != null) sniffExclude.value = String(snap.sniffExclude || '');
+  if (snap.savedSniffOverride != null) savedSniffOverride.value = snap.savedSniffOverride !== false;
   if (!force && dirty.value) return;
   if (snap.behavior) {
     behavior.value = {
       proxyIpv6: Boolean(snap.behavior.proxyIpv6),
       routerProxy: snap.behavior.routerProxy !== false,
+      sniffOverride: snap.behavior.sniffOverride !== false,
       nodeIpv4Only: Boolean(snap.behavior.nodeIpv4Only),
       proxyNewb: snap.behavior.proxyNewb !== false,
       noNetCheck: snap.behavior.noNetCheck !== false,
@@ -333,6 +349,10 @@ async function handleUiPrefChange(key, value) {
 // ---------- Proxy Behavior & Startup Checks ----------
 function onRouterProxyDomainsSaved(joined) {
   routerDomains.value = String(joined || '');
+}
+
+function onSniffExcludeSaved(joined) {
+  sniffExclude.value = String(joined || '');
 }
 
 function resetBehavior() {
@@ -713,6 +733,27 @@ async function handleApplyBehavior() {
       </div>
 
       <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="域名覆写" hint-key="addons_sniff_override" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl fss-dl-src-ctrl">
+            <label class="fss-kv-check">
+              <input v-model="behavior.sniffOverride" type="checkbox" @change="recomputeDirty" />
+              <span>开启（推荐）</span>
+            </label>
+            <button
+              type="button"
+              class="fss-form-btn"
+              @click="sniffExcludeModalOpen = true"
+            >
+              <FssIcon name="shield" size="xs" />
+              <span>排除域名</span>
+            </button>
+            <span class="fss-dl-src-summary">{{ sniffOverrideSummary }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fss-kv-row">
         <div class="fss-kv-key"><HintLabel text="节点域名仅解析 IPv4" hint-key="addons_node_ipv4_only" /></div>
         <div class="fss-kv-val">
           <label class="fss-kv-check">
@@ -793,6 +834,17 @@ async function handleApplyBehavior() {
       :main-mode="currentMode"
       @close="routerProxyModalOpen = false"
       @saved="onRouterProxyDomainsSaved"
+    />
+
+    <SniffExcludeModal
+      :open="sniffExcludeModalOpen"
+      :skin="skin"
+      :bridge="bridge"
+      :sniff-override-enabled="behavior.sniffOverride"
+      :saved-sniff-override="savedSniffOverride"
+      :plugin-enabled="shellState.enabled"
+      @close="sniffExcludeModalOpen = false"
+      @saved="onSniffExcludeSaved"
     />
   </div>
 </template>

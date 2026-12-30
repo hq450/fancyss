@@ -1816,9 +1816,11 @@ export function createMockBridge(options = {}) {
           enabled: mockEnabled,
           mode: String(mainMode || 7),
           routerDomains: mockAddonsState.routerDomains || '',
+          sniffExclude: mockAddonsState.sniffExclude || '',
+          savedSniffOverride: mockAddonsState.behavior?.sniffOverride !== false,
           reboot: mockAddonsState.reboot,
           uiPrefs: mockAddonsState.uiPrefs,
-          behavior: { routerProxy: true, ...mockAddonsState.behavior, proxyIpv6 },
+          behavior: { routerProxy: true, sniffOverride: true, ...mockAddonsState.behavior, proxyIpv6 },
         }),
         exportBackup: async (kind) => {
           await delay(140);
@@ -1869,6 +1871,15 @@ export function createMockBridge(options = {}) {
           await delay(140);
           emit();
           return { ok: true, result: mockEnabled ? 'ok:reloaded' : 'ok:saved' };
+        },
+        saveSniffExcludeDomains: async (text) => {
+          mockAddonsState.sniffExclude = String(text || '');
+          await delay(140);
+          emit();
+          return {
+            ok: true,
+            result: mockEnabled && mockAddonsState.behavior?.sniffOverride !== false ? 'ok:applying' : 'ok:saved',
+          };
         },
       };
     })(),

@@ -311,7 +311,7 @@ const ALL_SS_CHECK_KEYS = [
   'ss_basic_chng_trust_dns_1_chk', 'ss_basic_chng_trust_dns_2_chk', 'ss_basic_chng_trust_dns_3_chk',
   'ss_basic_chng_ipv6_drop_direc', 'ss_basic_chng_ipv6_drop_proxy',
   'ss_basic_block_resov',
-  'ss_basic_proxy_newb', 'ss_basic_proxy_ipv6', 'ss_basic_router_proxy', 'ss_basic_node_ipv4_only',
+  'ss_basic_proxy_newb', 'ss_basic_proxy_ipv6', 'ss_basic_router_proxy', 'ss_basic_sniff_override', 'ss_basic_node_ipv4_only',
   'ss_basic_udpoff', 'ss_basic_udpall', 'ss_basic_block_quic',
   'ss_basic_sub_ai', 'ss_basic_sub_node_log', 'ss_basic_sub_keep_info_node',
 ];
@@ -319,7 +319,7 @@ const ALL_SS_CHECK_KEYS = [
 const ALL_SS_B64_KEYS = [
   'ss_dnsmasq', 'ss_wan_white_ip', 'ss_wan_white_domain',
   'ss_wan_black_ip', 'ss_wan_black_domain', 'ss_online_links', 'ss_basic_custom',
-  'ss_basic_router_domains',
+  'ss_basic_router_domains', 'ss_basic_sniff_exclude',
 ];
 
 function jq() {
@@ -6477,6 +6477,8 @@ function buildPagesHostBridge() {
         enabled: shellState.enabled,
         mode: String(db_ss.ss_basic_mode || '7'),
         routerDomains: db_ss.ss_basic_router_domains ? Base64.decode(db_ss.ss_basic_router_domains) : '',
+        sniffExclude: db_ss.ss_basic_sniff_exclude ? Base64.decode(db_ss.ss_basic_sniff_exclude) : '',
+        savedSniffOverride: db_ss.ss_basic_sniff_override !== '0',
         reboot: {
           mode: String(db_ss.ss_reboot_check || '0'),
           week: String(db_ss.ss_basic_week || '1'),
@@ -6499,6 +6501,7 @@ function buildPagesHostBridge() {
         behavior: {
           proxyIpv6: db_ss.ss_basic_proxy_ipv6 === '1',
           routerProxy: db_ss.ss_basic_router_proxy !== '0',
+          sniffOverride: db_ss.ss_basic_sniff_override !== '0',
           nodeIpv4Only: db_ss.ss_basic_node_ipv4_only === '1',
           proxyNewb: db_ss.ss_basic_proxy_newb !== '0',
           noNetCheck: db_ss.ss_basic_nonetcheck !== '0',
@@ -6598,6 +6601,7 @@ function buildPagesHostBridge() {
         const overlay = {
           ss_basic_proxy_ipv6: beh.proxyIpv6 ? '1' : '0',
           ss_basic_router_proxy: beh.routerProxy !== false ? '1' : '0',
+          ss_basic_sniff_override: beh.sniffOverride !== false ? '1' : '0',
           ss_basic_node_ipv4_only: beh.nodeIpv4Only ? '1' : '0',
           ss_basic_proxy_newb: beh.proxyNewb ? '1' : '0',
           ss_basic_nonetcheck: beh.noNetCheck ? '1' : '0',
@@ -6624,6 +6628,37 @@ function buildPagesHostBridge() {
               message: r === 'ok:reloaded'
                 ? '本机代理域名已保存，分流 DNS 已热重载生效'
                 : '本机代理域名已保存，将在启动插件或开启本机代理后生效',
+            });
+          } else {
+            resolve({ ok: false, message: `保存失败：${r || '请检查运行状态'}` });
+          }
+        }, (msg) => { resolve({ ok: false, message: msg || '请求超时或网络异常，请检查登录状态' }); return true; });
+      });
+    },
+    saveSniffExcludeDomains(domainsText) {
+      return new Promise((resolve) => {
+        const b64 = domainsText ? base64_encode_utf8(String(domainsText)) : '';
+        if (shellState.enabled && db_ss.ss_basic_sniff_override !== '0') {
+          const ok = save({ overlay: { ss_basic_sniff_exclude: b64 } });
+          if (ok === false) {
+            resolve({ ok: false, message: '配置校验未通过或当前正在应用其他变更，请稍后重试' });
+          } else {
+            db_ss.ss_basic_sniff_exclude = b64;
+            notify_vue_nodes_sync(false);
+            resolve({ ok: true, result: 'ok:applying', message: '排除域名已提交，正在受控重启 Xray 使其生效' });
+          }
+          return;
+        }
+        const id = 1 + Math.floor(Math.random() * 99999999);
+        w.fssAdminControl(id, ['sniff-exclude-save'], { ss_basic_sniff_exclude: b64 }, (resp) => {
+          const r = String((resp && resp.result) || '');
+          if (r.indexOf('ok:') === 0) {
+            db_ss.ss_basic_sniff_exclude = b64;
+            notify_vue_nodes_sync(false);
+            resolve({
+              ok: true,
+              result: 'ok:saved',
+              message: '域名覆写排除名单已保存，将在开启插件与域名覆写后生效',
             });
           } else {
             resolve({ ok: false, message: `保存失败：${r || '请检查运行状态'}` });

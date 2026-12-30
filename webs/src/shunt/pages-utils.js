@@ -300,6 +300,70 @@ export function parseRouterProxyDomains(text) {
   return list;
 }
 
+export const SNIFF_EXCLUDE_BUILTIN_DOMAINS = [
+  { rule: 'push.apple.com', note: 'Apple APNs 推送' },
+  { rule: 'Mijia Cloud', note: '米家智能家居' },
+  { rule: 'full:dlg.io.mi.com', note: '米家 IoT 设备' },
+  { rule: 'oray.com', note: '花生壳 / 向日葵' },
+  { rule: 'sunlogin.net', note: '向日葵远程控制' },
+  { rule: 'vivox.com', note: '游戏语音（彩虹六号等）' },
+  { rule: 'c2c.wechat.com', note: '微信点对点 / 文件传输' },
+  { rule: 'kakao.com', note: 'KakaoTalk LOCO 兜底' },
+];
+
+export function parseSniffExcludeDomains(text) {
+  const lines = String(text || '').split(/\r?\n/);
+  const seen = new Set();
+  const list = [];
+  for (const raw of lines) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (/^regexp:/i.test(trimmed)) {
+      const body = trimmed.slice(7).trim();
+      if (!body) continue;
+      const entry = `regexp:${body}`;
+      if (!seen.has(entry)) {
+        seen.add(entry);
+        list.push(entry);
+      }
+      continue;
+    }
+    let s = trimmed.replace(/#.*/, '').trim();
+    if (!s) continue;
+    const prefMatch = s.match(/^(domain|full|keyword):(.*)$/i);
+    if (prefMatch) {
+      const kind = prefMatch[1].toLowerCase();
+      let body = prefMatch[2].trim().toLowerCase();
+      if (kind !== 'keyword') {
+        body = body.replace(/^(?:\*\.|\+\.)+/, '').replace(/^\.+/, '').replace(/\.+$/, '');
+      }
+      if (!body) continue;
+      const entry = `${kind}:${body}`;
+      if (!seen.has(entry)) {
+        seen.add(entry);
+        list.push(entry);
+      }
+      continue;
+    }
+    const stripped = s
+      .replace(/^[a-z0-9+.-]+:\/\//i, '')
+      .replace(/[/?#].*$/, '')
+      .replace(/:\d+$/, '')
+      .replace(/^(?:\*\.|\+\.)+/, '')
+      .replace(/^\.+/, '')
+      .replace(/\.+$/, '')
+      .toLowerCase();
+    const entry = /^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)+$/.test(stripped)
+      ? stripped
+      : s.toLowerCase();
+    if (entry && !seen.has(entry)) {
+      seen.add(entry);
+      list.push(entry);
+    }
+  }
+  return list;
+}
+
 export function clampInt(val, lo, hi, def) {
   const n = parseInt(val, 10);
   if (Number.isNaN(n)) return def;

@@ -516,6 +516,7 @@ remove_now(){
 	[ -z "${ss_basic_proxy_ipv6}" ] && dbus set ss_basic_proxy_ipv6=0
 	[ -z "${ss_basic_router_proxy}" ] && dbus set ss_basic_router_proxy=1
 	[ -z "${ss_basic_dns_hijack}" ] && dbus set ss_basic_dns_hijack=1
+	[ -z "${ss_basic_sniff_override}" ] && dbus set ss_basic_sniff_override=1
 	[ -z "${ss_basic_udpoff}" ] && dbus set ss_basic_udpoff=0
 	[ -z "${ss_basic_udpall}" ] && dbus set ss_basic_udpall=0
 	[ -z "${ss_basic_udpgpt}" ] && dbus set ss_basic_udpgpt=1

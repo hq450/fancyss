@@ -1,0 +1,236 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 10/10] Restrict transparent sniff target override to Web/CDN ports and keep routeOnly for excluded domains
+
+When transparent dokodemo-door/tunnel inbounds run with sniffing.routeOnly=false
+(for remote CDN localization), overriding ob.Target on arbitrary non-Web ports
+breaks non-HTTP/CDN TLS protocols that dial dynamic IP addresses with a generic
+shared SNI (for example KakaoTalk PC LOCO connecting to 211.183.211.10:995 with
+SNI kakao.com, IMAPS 993, SMTPS 465/587, APNs 5223, FCM 5228, MQTT 8883, etc.).
+
+1. Restrict ob.Target domain override on transparent dokodemo-door/tunnel IPv4
+   traffic to standard Web/CDN ports (80, 443, 8080, 8443, 8880, and Cloudflare
+   alt HTTP/HTTPS ports 2052, 2053, 2082, 2083, 2086, 2087, 2095, 2096). All
+   other ports automatically fall back to routeOnly so ob.RouteTarget still
+   carries the sniffed domain for local Xray routing while ob.Target preserves
+   the original destination IP:port.
+2. On transparent dokodemo-door/tunnel IP traffic (excluding FakeDNS), treat
+   domainsExcluded matches as per-domain routeOnly (preserving ob.RouteTarget
+   for Xray domain shunt rules while keeping ob.Target as the original IP),
+   instead of dropping domain sniffing completely. Non-transparent inbounds and
+   FakeDNS retain exact upstream behavior.
+Includes Go unit tests (TestSniffPreservesNonWebPortOnDokodemo and
+TestSniffPreservesExcludedDomainForRouteOnlyOnDokodemo).
+---
+
+diff --git a/app/dispatcher/default.go b/app/dispatcher/default.go
+index 125d56a..aea4603 100644
+--- a/app/dispatcher/default.go
++++ b/app/dispatcher/default.go
+@@ -221,7 +221,17 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
+ 		return false
+ 	}
+ 	if request.ExcludeForDomain != nil && request.ExcludeForDomain.MatchAny(strings.ToLower(domain)) {
+-		return false
++		proto := result.Protocol()
++		if resComp, ok := result.(SnifferResultComposite); ok {
++			proto = resComp.ProtocolForDomainResult()
++		}
++		isFakeIP := false
++		if fkr0, ok := d.fdns.(dns.FakeDNSEngineRev0); ok && fkr0.IsIPInIPPool(destination.Address) {
++			isFakeIP = true
++		}
++		if !shouldKeepExcludedDomainForRouteOnly(session.InboundFromContext(ctx), isFakeIP, proto, destination) {
++			return false
++		}
+ 	}
+ 	if request.ExcludeForIP != nil && destination.Address.Family().IsIP() && request.ExcludeForIP.Match(destination.Address.IP()) {
+ 		return false
+@@ -249,11 +259,32 @@ func (d *DefaultDispatcher) shouldOverride(ctx context.Context, result SniffResu
+ 	return false
+ }
+ 
++func isTransparentInbound(inbound *session.Inbound) bool {
++	return inbound != nil && (inbound.Name == "dokodemo-door" || inbound.Name == "tunnel")
++}
++
++func isWebCDNPort(port net.Port) bool {
++	switch port {
++	case 80, 443, 8080, 8443, 8880,
++		2052, 2053, 2082, 2083, 2086, 2087, 2095, 2096:
++		return true
++	default:
++		return false
++	}
++}
++
+ func isCNDomain(domain string) bool {
+ 	d := strings.TrimRight(strings.ToLower(strings.TrimSpace(domain)), ".")
+ 	return d == "cn" || strings.HasSuffix(d, ".cn")
+ }
+ 
++func shouldKeepExcludedDomainForRouteOnly(inbound *session.Inbound, isFakeIP bool, protocol string, origTarget net.Destination) bool {
++	if protocol == "fakedns" || protocol == "fakedns+others" || isFakeIP {
++		return false
++	}
++	return isTransparentInbound(inbound) && origTarget.Address != nil && origTarget.Address.Family().IsIP()
++}
++
+ func shouldRouteOnlyForSniff(inbound *session.Inbound, req session.SniffingRequest, origTarget net.Destination, sniffTarget net.Destination, protocol string, isFakeIP bool) bool {
+ 	if protocol == "fakedns" || protocol == "fakedns+others" || isFakeIP {
+ 		return false
+@@ -261,14 +292,23 @@ func shouldRouteOnlyForSniff(inbound *session.Inbound, req session.SniffingReque
+ 	if req.RouteOnly {
+ 		return true
+ 	}
+-	if inbound != nil && (inbound.Name == "dokodemo-door" || inbound.Name == "tunnel") && origTarget.Address != nil {
++	if isTransparentInbound(inbound) && origTarget.Address != nil {
+ 		if origTarget.Address.Family().IsIPv6() {
+ 			return true
+ 		}
+-		if origTarget.Address.Family().IsIP() &&
+-			sniffTarget.Address != nil && sniffTarget.Address.Family().IsDomain() &&
+-			isCNDomain(sniffTarget.Address.Domain()) {
+-			return true
++		if origTarget.Address.Family().IsIP() {
++			if !isWebCDNPort(origTarget.Port) {
++				return true
++			}
++			if sniffTarget.Address != nil && sniffTarget.Address.Family().IsDomain() {
++				dom := sniffTarget.Address.Domain()
++				if isCNDomain(dom) {
++					return true
++				}
++				if req.ExcludeForDomain != nil && req.ExcludeForDomain.MatchAny(strings.ToLower(dom)) {
++					return true
++				}
++			}
+ 		}
+ 	}
+ 	return false
+diff --git a/app/dispatcher/dispatcher_fancyss_test.go b/app/dispatcher/dispatcher_fancyss_test.go
+index 470d389..34b38f6 100644
+--- a/app/dispatcher/dispatcher_fancyss_test.go
++++ b/app/dispatcher/dispatcher_fancyss_test.go
+@@ -1,9 +1,11 @@
+ package dispatcher
+ 
+ import (
++	"context"
+ 	stdnet "net"
+ 	"testing"
+ 
++	"github.com/xtls/xray-core/common/geodata"
+ 	"github.com/xtls/xray-core/common/net"
+ 	"github.com/xtls/xray-core/common/session"
+ )
+@@ -95,3 +97,110 @@ func TestSniffPreservesCNDomainOnDokodemo(t *testing.T) {
+ 		}
+ 	}
+ }
++
++type testSniffResult struct {
++	proto  string
++	domain string
++}
++
++func (r testSniffResult) Protocol() string { return r.proto }
++func (r testSniffResult) Domain() string   { return r.domain }
++
++func TestSniffPreservesNonWebPortOnDokodemo(t *testing.T) {
++	dokoIn := &session.Inbound{Name: "dokodemo-door"}
++	tunnelIn := &session.Inbound{Name: "tunnel"}
++	socksIn := &session.Inbound{Name: "socks"}
++	reqOverride := session.SniffingRequest{Enabled: true, RouteOnly: false}
++
++	nonWebPorts := []net.Port{995, 993, 465, 587, 5223, 5228, 8883, 1935, 3478, 12345}
++	for _, port := range nonWebPorts {
++		v4TCP := net.TCPDestination(net.ParseAddress("211.183.211.10"), port)
++		v4UDP := net.UDPDestination(net.ParseAddress("211.183.211.10"), port)
++		dst := net.TCPDestination(net.DomainAddress("kakao.com"), port)
++		if !shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, dst, "tls", false) {
++			t.Fatalf("dokodemo-door non-Web TCP port %d must preserve original IP", port)
++		}
++		if !shouldRouteOnlyForSniff(tunnelIn, reqOverride, v4UDP, dst, "quic", false) {
++			t.Fatalf("tunnel non-Web UDP port %d must preserve original IP", port)
++		}
++		if shouldRouteOnlyForSniff(socksIn, reqOverride, v4TCP, dst, "tls", false) {
++			t.Fatalf("non-transparent socks inbound port %d must not force routeOnly", port)
++		}
++		if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, dst, "fakedns", false) {
++			t.Fatalf("fakedns port %d must still override target", port)
++		}
++	}
++
++	webPorts := []net.Port{80, 443, 8080, 8443, 8880, 2052, 2053, 2082, 2083, 2086, 2087, 2095, 2096}
++	for _, port := range webPorts {
++		v4TCP := net.TCPDestination(net.ParseAddress("104.26.12.31"), port)
++		dst := net.TCPDestination(net.DomainAddress("pro.emby.moe"), port)
++		if shouldRouteOnlyForSniff(dokoIn, reqOverride, v4TCP, dst, "tls", false) {
++			t.Fatalf("Web/CDN port %d must keep domain override when routeOnly=false", port)
++		}
++	}
++}
++
++func TestSniffPreservesExcludedDomainForRouteOnlyOnDokodemo(t *testing.T) {
++	rules, err := geodata.ParseDomainRules([]string{
++		"domain:push.apple.com",
++		"mijia cloud",
++		"full:dlg.io.mi.com",
++		"domain:oray.com",
++		"domain:sunlogin.net",
++		"domain:vivox.com",
++		"domain:c2c.wechat.com",
++		"domain:kakao.com",
++	}, geodata.Domain_Substr)
++	if err != nil {
++		t.Fatal(err)
++	}
++	matcher, err := geodata.DomainReg.BuildDomainMatcher(rules)
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	d := &DefaultDispatcher{}
++	req := session.SniffingRequest{
++		Enabled:                        true,
++		RouteOnly:                      false,
++		OverrideDestinationForProtocol: []string{"http", "tls", "quic"},
++		ExcludeForDomain:               matcher,
++	}
++
++	dokoCtx := session.ContextWithInbound(context.Background(), &session.Inbound{Name: "dokodemo-door"})
++	socksCtx := session.ContextWithInbound(context.Background(), &session.Inbound{Name: "socks"})
++	v4TCP443 := net.TCPDestination(net.ParseAddress("211.183.211.10"), 443)
++
++	for _, dom := range []string{
++		"50-courier.push.apple.com",
++		"Mijia Cloud",
++		"dlg.io.mi.com",
++		"sl-api.oray.com",
++		"client.sunlogin.net",
++		"rbsxbxp.www.vivox.com",
++		"marscdn.c2c.wechat.com",
++		"kakao.com",
++		"booking-loco.kakao.com",
++	} {
++		res := testSniffResult{proto: "tls", domain: dom}
++		if !d.shouldOverride(dokoCtx, res, req, v4TCP443) {
++			t.Fatalf("dokodemo-door excluded domain %q must still enter routeOnly path for domain routing", dom)
++		}
++		dst := net.TCPDestination(net.DomainAddress(dom), 443)
++		if !shouldRouteOnlyForSniff(&session.Inbound{Name: "dokodemo-door"}, req, v4TCP443, dst, "tls", false) {
++			t.Fatalf("dokodemo-door excluded domain %q must preserve original IP in ob.Target", dom)
++		}
++		if d.shouldOverride(socksCtx, res, req, v4TCP443) {
++			t.Fatalf("socks inbound excluded domain %q must keep upstream shouldOverride=false", dom)
++		}
++	}
++
++	allowRes := testSniffResult{proto: "tls", domain: "pro.emby.moe"}
++	if !d.shouldOverride(dokoCtx, allowRes, req, v4TCP443) {
++		t.Fatal("non-excluded Web domain must pass shouldOverride")
++	}
++	if shouldRouteOnlyForSniff(&session.Inbound{Name: "dokodemo-door"}, req, v4TCP443, net.TCPDestination(net.DomainAddress("pro.emby.moe"), 443), "tls", false) {
++		t.Fatal("non-excluded Web domain on 443 must override ob.Target")
++	}
++}
