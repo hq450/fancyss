@@ -290,6 +290,10 @@ live_swap() {
 		if [ "$kind" = static ];then
 			awk -v n="$name" 'NF!=1 || $1!~/^[0-9a-fA-F:.]+\/[0-9]+$/ {exit 1} {print "add",n,$1}' "$input" >"$tier_work/entries" || return 1
 			[ ! -s "$tier_work/entries" ] || ipset restore <"$tier_work/entries" || return 1
+		elif [ "$kind" = regular ]; then
+			host_write_gfwlist_static_ips "$family" "$tier_work/gfw_static" || return 1
+			awk -v n="$name" 'NF && $1 !~ /^#/ {if(NF!=1||$1!~/^[0-9a-fA-F:.\/]+$/)exit 1;print "add",n,$1}' "$tier_work/gfw_static" >"$tier_work/entries" || return 1
+			[ ! -s "$tier_work/entries" ] || ipset -! restore <"$tier_work/entries" || return 1
 		elif [ "$kind" = white ] || [ "$kind" = black ]; then
 			jq -r --arg k "${kind}Cidrs" --arg v "$family" '.xrayLists[$k][]? | select(contains(":")==($v=="6"))' "$stage/snapshot" >"$tier_work/cidrs" || return 1
 			awk -v n="$name" 'NF && $1 !~ /^#/ {if(NF!=1||$1!~/^[0-9a-fA-F:.\/]+$/)exit 1;print "add",n,$1}' "$tier_work/cidrs" >"$tier_work/entries" || return 1

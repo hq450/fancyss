@@ -255,6 +255,29 @@ host_routes() {
 		ip "-$family" rule add fwmark 0x07 pref 10146 table 346 && : >"$marker.rule"
 }
 
+# Built-in static CIDRs for gfwlist ipset (Mode 1 proxy / Mode 6 overseas direct):
+# 1) Telegram DC IPv4/IPv6 ranges from geoip.dat (MTProto connects via raw IPs without DNS);
+# 2) Common overseas public DNS IPs (Google/Cloudflare/Quad9/OpenDNS).
+host_write_gfwlist_static_ips() {
+	local v="$1" out="$2"
+	: >"$out" || return 1
+	if [ -x "$bins/geotool" ] && [ -s "$dat/geoip.dat" ]; then
+		"$bins/geotool" geoip-export -i "$dat/geoip.dat" -c telegram --ipv"$v" -o "$out" >/dev/null 2>&1 || : >"$out"
+	fi
+	if [ ! -s "$out" ]; then
+		if [ "$v" = 4 ]; then
+			printf '%s\n' 91.105.192.0/23 91.108.4.0/22 91.108.8.0/21 91.108.16.0/21 91.108.56.0/22 95.161.64.0/20 149.154.160.0/20 185.76.151.0/24 >>"$out"
+		else
+			printf '%s\n' 2001:67c:4e8::/48 2001:b28:f23c::/47 2001:b28:f23f::/48 2a0a:f280::/32 >>"$out"
+		fi
+	fi
+	if [ "$v" = 4 ]; then
+		printf '%s\n' 8.8.8.8 8.8.4.4 1.1.1.1 1.0.0.1 9.9.9.9 149.112.112.112 208.67.222.222 208.67.220.220 >>"$out"
+	else
+		printf '%s\n' 2001:4860:4860::8888 2001:4860:4860::8844 2606:4700:4700::1111 2606:4700:4700::1001 2620:fe::fe 2620:fe::9 2620:119:35::35 2620:119:53::53 >>"$out"
+	fi
+}
+
 # All names come from the verified dual projection. Never populate the
 # legacy ipsets or flush a set for which this generation has no marker.
 make_sets() {
@@ -289,6 +312,9 @@ make_sets() {
 		chnroute)
 			"$bins/geotool" geoip-export -i "$dat/geoip.dat" -c cn --ipv"$v" -o "cn$v" >/dev/null || return 1
 			f="cn$v" ;;
+		gfwlist)
+			host_write_gfwlist_static_ips "$v" "gfw_static$v" || return 1
+			f="gfw_static$v" ;;
 		shunt_od_static*) f="ondemand/$logical.txt" ;;
 		white_list|black_list)
 			jq -r --arg k "${logical%_list}Cidrs" --arg v "$v" '.xrayLists[$k][]|select(contains(":")==($v=="6"))' snapshot >cidrs || return 1
