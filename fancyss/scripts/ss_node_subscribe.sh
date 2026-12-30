@@ -4291,8 +4291,16 @@ start_offline_update() {
 		[ "${SUB_TOOL_NODE_LOG}" = "1" ] && set -- "$@" --node-log-output "${offline_nodelog}"
 		[ -n "${effective_hy2_up}" ] && set -- "$@" --hy2-up "${effective_hy2_up}"
 		[ -n "${effective_hy2_dl}" ] && set -- "$@" --hy2-dl "${effective_hy2_dl}"
-		if ! "${sub_tool}" "$@" >/dev/null 2>&1; then
-			echo_date "⚠️sub-tool 解析离线节点失败！请检查输入的节点链接格式。"
+		local offline_err="${DIR}/offline_subtool.err"
+		if ! "${sub_tool}" "$@" >/dev/null 2>"${offline_err}"; then
+			local err_detail=""
+			err_detail="$(sed -n '1p' "${offline_err}" 2>/dev/null | tr -d '\r')"
+			case "${err_detail}" in
+			*"unsupported input kind"*)
+				echo_date "⚠️未能识别输入内容为有效的节点分享链接（支持 ss/ssr/vmess/vless/trojan/hy2/tuic/naive/anytls/socks5）；若为订阅网址请在「在线订阅管理」中添加。" ;;
+			*)
+				echo_date "⚠️sub-tool 解析离线节点失败！请检查输入的节点链接格式${err_detail:+（${err_detail}）}。" ;;
+			esac
 			return 1
 		fi
 		local off_raw=0 off_ss=0 off_sr=0 off_vm=0 off_vl=0 off_tj=0 off_h2=0 off_tc=0 off_nv=0 off_at=0 off_sk=0 off_tt=0
