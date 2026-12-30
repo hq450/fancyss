@@ -20,14 +20,17 @@ const { files, presets } = readRuleset();
 // independently so a changed, missing or substituted asset requires review.
 const realIds = (
   'ai openai claude gemini telegram twitter discord github google apple media youtube netflix disney max ' +
-  'primevideo appletv spotify tiktok bilibili bahamut games pubg networktest connectivity-check cloudflare ' +
+  'primevideo appletv spotify tiktok bilibili bahamut games pubg networktest connectivity-check cloudflare cloudflare-cdn ' +
   'social-media microsoft scholar trackerslist bybit cryptocurrency paypal google-cn apple-cn microsoft-cn ' +
   'games-cn chnlist proxy gfw'
 ).split(' ');
-const pairedCategories = new Set(['telegram', 'twitter', 'discord', 'netflix', 'cloudflare']);
+const pairedCategories = new Set(['telegram', 'twitter', 'discord', 'netflix']);
 const builtin = id => ({
-  id, status: 'exact', domains: ['geosite:' + (id === 'chnlist' ? 'cn' : id)],
-  ips: id === 'chnlist' ? ['geoip:cn', 'geoip:private'] : pairedCategories.has(id) ? ['geoip:' + id] : [],
+  id, status: 'exact',
+  domains: ['geosite:' + (id === 'chnlist' ? 'cn' : id === 'cloudflare-cdn' ? 'cloudflare' : id)],
+  ips: id === 'chnlist' ? ['geoip:cn', 'geoip:private']
+    : id === 'cloudflare-cdn' ? ['geoip:cloudflare']
+    : pairedCategories.has(id) ? ['geoip:' + id] : [],
 });
 
 const remaining = 'remaining_xray';

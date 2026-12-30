@@ -50,7 +50,8 @@ bridge_collect_preset_meta() {
 		return 0
 	fi
 	if type bridge_cache_usable >/dev/null 2>&1 && bridge_cache_usable && type fss_file_sig >/dev/null 2>&1; then
-		sig=$(fss_file_sig "$dir/rule_counts.json" 2>/dev/null) || sig=""
+		sig="$(fss_file_sig "$dir/presets.json" 2>/dev/null)|$(fss_file_sig "$dir/rule_counts.json" 2>/dev/null)" || sig=""
+		case "$sig" in \|*|"|"|*"|") sig="" ;; esac
 		if [ -n "$sig" ] && [ -s "$cache" ] && [ ! -L "$cache" ] &&
 			jq -e --arg sig "$sig" '.sig==$sig and (.meta|type=="object")' "$cache" >/dev/null 2>&1; then
 			jq -ce '.meta' "$cache" >pmeta 2>/dev/null && return 0

@@ -2675,7 +2675,7 @@ export function getPresetIcon(item, meta = null) {
   const map = {
     ai: '🤖', openai: '🤖', claude: '🧠', gemini: '✨',
     telegram: '✈️', twitter: '💬', 'social-media': '💬', discord: '🎧',
-    github: '💻', google: '🌐', apple: '🍎', cloudflare: '☁️',
+    github: '💻', google: '🌐', apple: '🍎', cloudflare: '☁️', 'cloudflare-cdn': '🌩️',
     media: '🎬', youtube: '▶️', netflix: '🎞️', disney: '🏰',
     max: '🎥', primevideo: '📺', appletv: '📱', spotify: '🎵',
     tiktok: '🎶', bilibili: '📼', bahamut: '🐉', games: '🎮', pubg: '🎯',
@@ -2727,13 +2727,21 @@ export function getPresetAssetLinks(item, meta = null) {
     return { site: [], ip: [] };
   }
   const id = String(item.id || '');
-  let siteIds = Array.isArray(item.site) ? item.site.filter(Boolean).map(String) : [];
-  let ipIds = Array.isArray(item.ip) ? item.ip.filter(Boolean).map(String) : [];
+  let siteIds = Array.isArray(item.site)
+    ? item.site.filter(Boolean).map(String)
+    : Array.isArray(item.site_assets)
+      ? item.site_assets.filter(Boolean).map(String)
+      : [];
+  let ipIds = Array.isArray(item.ip)
+    ? item.ip.filter(Boolean).map(String)
+    : Array.isArray(item.ip_assets)
+      ? item.ip_assets.filter(Boolean).map(String)
+      : [];
   if (!siteIds.length && Number(meta?.siteCount || 0) > 0 && id) {
-    siteIds = [id === 'chnlist' ? 'cn' : id];
+    siteIds = [id === 'chnlist' ? 'cn' : id === 'cloudflare-cdn' ? 'cloudflare' : id];
   }
   if (!ipIds.length && Number(meta?.ipCount || 0) > 0 && id) {
-    ipIds = id === 'chnlist' ? ['cn', 'private'] : [id];
+    ipIds = id === 'chnlist' ? ['cn', 'private'] : [id === 'cloudflare-cdn' ? 'cloudflare' : id];
   }
   return {
     site: [...new Set(siteIds)].map((name) => ({

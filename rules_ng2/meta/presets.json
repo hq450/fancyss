@@ -286,7 +286,18 @@
     "id": "cloudflare",
     "order": 220,
     "label": "Cloudflare",
-    "description": "Cloudflare 相关域名与常见 IP 段",
+    "description": "Cloudflare 自有域名（控制台 / Workers / Pages / R2 / 1.1.1.1 / WARP，不含 CDN IP，不误伤第三方站点）",
+    "policy": "proxy",
+    "site": [
+      "cloudflare"
+    ],
+    "ip": []
+  },
+  {
+    "id": "cloudflare-cdn",
+    "order": 222,
+    "label": "Cloudflare CDN（含 IP）",
+    "description": "Cloudflare 域名及全网 CDN IP 段（会匹配所有套 Cloudflare 的第三方网站，请放置于具体站点规则下方）",
     "policy": "proxy",
     "site": [
       "cloudflare"

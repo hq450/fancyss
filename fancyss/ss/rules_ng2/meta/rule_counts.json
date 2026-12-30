@@ -1,6 +1,6 @@
 {
-  "generated_at": 1798576581,
-  "date": "2026-12-30",
+  "generated_at": 1798648706,
+  "date": "2026-12-31",
   "source": "geotool",
   "dat": {
     "geosite.dat": {
@@ -419,6 +419,15 @@
       "total": 28
     },
     "cloudflare": {
+      "site_assets": [
+        "cloudflare"
+      ],
+      "ip_assets": [],
+      "site_count": 76,
+      "ip_count": 0,
+      "total": 76
+    },
+    "cloudflare-cdn": {
       "site_assets": [
         "cloudflare"
       ],
