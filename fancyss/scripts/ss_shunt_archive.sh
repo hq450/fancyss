@@ -160,12 +160,30 @@ fss_archive_source() (
 	rev=$(fss_ruleset_revision "$presets") || return 1
 	"$parser" -ces --slurpfile presets "$presets" \
 		--arg current "$main" --arg rev "${rev%% *}" '
+		def norm_flag($v):
+			($v | tostring | ascii_downcase) as $s |
+			if $s == "1" or $s == "true" then "1"
+			elif $s == "0" or $s == "false" then "0"
+			else "" end;
+		def norm_ports($v):
+			($v | tostring) as $s |
+			if $s == "" or $s == "0" then ""
+			elif $s == "all" then "all"
+			else ($s | gsub("-"; ":")) end;
 		select(length==2 and (.[0]|type=="object") and (.[1]|type=="array") and ($presets|length)==1) |
 		{source:"dbus",dbus:.[0],mainId:$current,nodes:.[1],
 		 sourceNodes:(.[1]|map({id,identity})),presets:($presets[0]|map({id,site,ip})),rulesetRev:$rev} |
-		if ((.dbus.ss_basic_mode//"")=="" or (.dbus.ss_basic_mode//"")=="4") then
-			.dbus.ss_basic_mode="2"
-		else . end |
+		.dbus |= (
+			if ((.ss_basic_mode // "") | IN("1","2","3","5","6","7") | not) then .ss_basic_mode = "2" else . end |
+			if has("ss_basic_udpall") then .ss_basic_udpall = norm_flag(.ss_basic_udpall) else . end |
+			if has("ss_basic_block_quic") then .ss_basic_block_quic = norm_flag(.ss_basic_block_quic) else . end |
+			if has("ss_basic_proxy_ipv6") then .ss_basic_proxy_ipv6 = norm_flag(.ss_basic_proxy_ipv6) else . end |
+			if has("ss_acl_default_udp") then .ss_acl_default_udp = norm_flag(.ss_acl_default_udp) else . end |
+			if has("ss_acl_default_quic") then .ss_acl_default_quic = norm_flag(.ss_acl_default_quic) else . end |
+			if has("ss_acl_default_ports") then .ss_acl_default_ports = norm_ports(.ss_acl_default_ports) else . end |
+			if has("ss_acl_default_port") then .ss_acl_default_port = norm_ports(.ss_acl_default_port) else . end |
+			if (.ss_basic_shunt_default_node // "") == "0" then .ss_basic_shunt_default_node = "" else . end
+		) |
 		if (.dbus.ss_basic_type//"")=="2" then
 			.dbus.ss_basic_type="" | .udp_capable=true
 		elif (.dbus.ss_basic_type//"")=="" then
