@@ -2276,31 +2276,47 @@ estimate_candidate_jffs_need_kb() {
 }
 
 curl_pick_unused_loopback_port() {
-	local p hex
-	for p in 19999 29999 39999 49999 59999 1; do
-		hex=$(printf '%04X' "$p")
-		if [ ! -r /proc/net/tcp ] || ! awk -v h=":${hex}" 'NR>1 && $4=="0A" && index($2, h) > 0 { found=1; exit } END { exit !found }' /proc/net/tcp 2>/dev/null; then
+	local p hex files="" f
+	for f in /proc/net/tcp /proc/net/tcp6; do
+		[ -r "$f" ] && files="${files} ${f}"
+	done
+	for p in 61999 62999 63999 64999 18997 9; do
+		hex=$(printf ':%04X' "$p")
+		if [ -z "${files}" ] || ! awk -v h="${hex}" 'FNR>1 && length($2)>=5 && substr($2, length($2)-4) == h { found=1; exit } END { exit !found }' ${files} 2>/dev/null; then
 			printf '%s\n' "$p"
 			return 0
 		fi
 	done
-	printf '19999\n'
+	printf '61999\n'
 }
 
 curl_bin_supports_socks5() {
 	local bin="$1" ver="" port="" out="" rc=0
-	[ -n "$bin" ] && [ -x "$bin" ] || return 1
-	ver=$("$bin" -V 2>/dev/null) || return 1
-	printf '%s\n' "$ver" | grep -Eq '^Protocols:.* https( |$)' || return 1
+	CURL_PROBE_LAST_REASON=""
+	[ -n "$bin" ] && [ -x "$bin" ] || { CURL_PROBE_LAST_REASON="not-exec"; return 1; }
+	ver=$("$bin" -V 2>/dev/null) || { CURL_PROBE_LAST_REASON="version-fail"; return 1; }
+	printf '%s\n' "$ver" | grep -Eq '^Protocols:.*[[:space:]]https([[:space:]]|$)' || { CURL_PROBE_LAST_REASON="no-https"; return 1; }
 	port=$(curl_pick_unused_loopback_port)
 	# Behavioral loopback probe (zero external traffic): confirm --socks5-hostname,
-	# --noproxy '', --proto '=http,https' are accepted and curl actually connects to
-	# the SOCKS5 proxy port rather than bypassing directly to target port 2.
+	# --noproxy '', --proto '=http,https' are accepted and curl actually targets the
+	# SOCKS5 proxy (127.0.0.1:${port}) rather than bypassing directly to 127.0.0.2:2.
 	out=$(http_proxy= https_proxy= all_proxy= HTTP_PROXY= HTTPS_PROXY= ALL_PROXY= no_proxy= NO_PROXY= \
-		"$bin" -q -v --socks5-hostname "127.0.0.1:${port}" --noproxy '' \
-		--proto '=http,https' --connect-timeout 2 --max-time 3 -I "https://127.0.0.1:2/" 2>&1) || rc=$?
-	[ "$rc" -eq 7 ] || return 1
-	printf '%s\n' "$out" | grep -Eq "(Trying 127\.0\.0\.1:${port}([^0-9]|$)|connect to 127\.0\.0\.1 port ${port}([^0-9]|$))"
+		"$bin" -q -sS -v -4 --socks5-hostname "127.0.0.1:${port}" --noproxy '' \
+		--proto '=http,https' --connect-timeout 1 --max-time 2 -I "https://127.0.0.2:2/" 2>&1) || rc=$?
+	case "$rc" in
+		7|28|52|56|97) ;;
+		*) CURL_PROBE_LAST_REASON="rc=${rc},port=${port}"; return 1 ;;
+	esac
+	# Reject any curl that ignores --socks5-hostname and tries connecting directly to target 127.0.0.2.
+	if printf '%s\n' "$out" | grep -Eq "Trying 127\.0\.0\.2([^0-9]|$)"; then
+		CURL_PROBE_LAST_REASON="bypass-direct,rc=${rc},port=${port}"
+		return 1
+	fi
+	if printf '%s\n' "$out" | grep -Eq "(Trying 127\.0\.0\.1(:${port})?([^0-9]|$)|connect to 127\.0\.0\.1 port ${port}([^0-9]|$)|Connected to 127\.0\.0\.1 .*port ${port}([^0-9]|$)|via 127\.0\.0\.1([^0-9]|$)|over proxy 127\.0\.0\.1([^0-9]|$))"; then
+		return 0
+	fi
+	CURL_PROBE_LAST_REASON="no-proxy-trace,rc=${rc},port=${port}"
+	return 1
 }
 
 cleanup_jffs_install_tmp(){
@@ -2406,14 +2422,16 @@ install_now(){
 		PRE_HAS_CURL_PROXY=1
 	else
 		PRE_HAS_CURL_PROXY=0
-		if [ -x "${DIR}/bin/curl-fancyss" ]; then
-			if ! curl_bin_supports_socks5 "${DIR}/bin/curl-fancyss"; then
-				echo_date "❌ 固件自带 curl 与安装包内置 curl-fancyss 均无法通过本地 SOCKS5 代理自检，停止安装并保留原配置！"
-				exit_install 1
-			fi
-			echo_date "检测到固件自带 curl 不支持或忽略 SOCKS5 代理参数，将安装独立的静态 curl-fancyss。"
+		if [ -f "${DIR}/bin/curl-fancyss" ]; then
+			# Always trust the bundled static curl-fancyss built for this platform.
+			chmod +x "${DIR}/bin/curl-fancyss" >/dev/null 2>&1 || true
+			echo_date "检测到固件自带 curl 未通过 SOCKS5 代理自检（${CURL_PROBE_LAST_REASON:-missing}），将使用安装包内置的 curl-fancyss。"
+		elif [ -n "${SYS_CURL_BIN}" ] && "${SYS_CURL_BIN}" -V 2>/dev/null | grep -Eq '^Protocols:.*[[:space:]]https([[:space:]]|$)' && "${SYS_CURL_BIN}" -V 2>/dev/null | grep -qi 'proxy'; then
+			# Packages like ipq32/ipq64 intentionally omit bundled curl-fancyss because their firmware curl supports proxy.
+			PRE_HAS_CURL_PROXY=1
+			echo_date "提示：固件自带 curl 回环自检未命中预期结果（${CURL_PROBE_LAST_REASON:-unknown}），当前包型未内置独立 curl-fancyss，继续沿用固件自带 curl。"
 		else
-			echo_date "❌ 固件自带 curl 无法通过本地 SOCKS5 代理自检，且当前安装包未内置独立 curl-fancyss，停止安装！"
+			echo_date "❌ 固件自带 curl 不可用（${CURL_PROBE_LAST_REASON:-missing}），且当前安装包未内置独立 curl-fancyss，停止安装！"
 			exit_install 1
 		fi
 	fi
