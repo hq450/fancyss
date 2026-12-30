@@ -190,14 +190,47 @@ host_refresh_settings() {
 		txn_action load applied >prior || return 1
 		cp prior settings.prior || return 1
 		host_prepare_env || { rm -f settings.prior; return 1; }
+		# If DBus main node is unset/removed (e.g. deleted while stopped or dropped by subscription)
+		# but a Virtual Node is bound as main_target, anchor mainId to its first valid member
+		# (matching host_first_start) so startup does not fail on a dead legacy fallback mainId.
+		if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m and ((.identity // "") | length) > 0)] | length > 0)' env.current >/dev/null 2>&1 &&
+			jq -e '(.snapshot.profiles.main_target.kind // "") == "group"' prior >/dev/null 2>&1 &&
+			jq -e '((.nodes // []) | length > 0)' env.current >/dev/null 2>&1; then
+			jq -ce --slurpfile p prior '
+				(.nodes // []) as $ns |
+				($p[0].snapshot.profiles.main_target.group_id // "") as $gid |
+				([($p[0].snapshot.profiles.node_groups // [])[] | select(.id == $gid)][0] // null) as $grp |
+				([($grp.members // [])[] | .node_id as $nid | $ns[] | select(.id == $nid)][0].id
+					// [$ns[] | select(((.type // 0) | tostring) != "6")][0].id
+					// $ns[0].id // "") as $anchor |
+				if $anchor != "" then .mainId = $anchor else . end
+			' env.current >env.anchor && mv env.anchor env.current || { rm -f settings.prior; return 1; }
+		fi
+		if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m and ((.identity // "") | length) > 0)] | length > 0)' env.current >/dev/null 2>&1; then
+			echo_date "⚠️ 当前选中的主节点已不存在或已失效，请先在【帐号设置】或【节点管理】重新选择一个可用节点后再启动。"
+			rm -f settings.prior
+			return 1
+		fi
 		jq -cen --slurpfile from prior --slurpfile to env.current '
 			$from[0].snapshot as $a | $to[0] as $b |
+			([$a.nodes[]? | select(.id==$a.mainId)][0].identity // "") as $a_ident |
+			([$b.nodes[]? | select(.id==$b.mainId)][0].identity // "") as $b_ident |
 			{op:"catalog-prepare",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
-			if $a.mainId==$b.mainId then . else
-				.switchMain={fromId:$a.mainId,fromIdentity:([$a.nodes[]|select(.id==$a.mainId)][0].identity),
-					toId:$b.mainId,toIdentity:([$b.nodes[]|select(.id==$b.mainId)][0].identity)}
+			if $a.mainId==$b.mainId and $a_ident==$b_ident then . else
+				.switchMain={fromId:$a.mainId,fromIdentity:$a_ident,toId:$b.mainId,toIdentity:$b_ident}
 			end' >settings || { rm -f settings.prior; return 1; }
 		fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" || { rm -f settings.prior; return 1; }
+	fi
+	if [ -s settings.reply ] && jq -e '.status=="blocked"' settings.reply >/dev/null 2>&1; then
+		local blocked_detail=""
+		[ -s settings.prior ] && blocked_detail=$(host_report_blocked settings.reply settings.prior)
+		if [ -n "$blocked_detail" ]; then
+			echo_date "⚠️ 节点或规则库存在冲突（${blocked_detail}），请前往【高级分流】修复失效引用后重试。"
+		else
+			echo_date "⚠️ 节点或规则库存在冲突，请前往【高级分流】修复失效引用后重试。"
+		fi
+		rm -f settings.prior
+		return 1
 	fi
 	result=$(jq -er 'select(.ok)|.status' settings.reply) || { rm -f settings.prior; return 1; }
 	rm -f settings.prior
@@ -2345,8 +2378,14 @@ host_service() (
 			fi
 		fi
 	fi
-	if fss_catalog_drain; then
-		rm -f "${profile_root:-/var/run/fancyss-profile}/view.cache" 2>/dev/null || :
+	local will_full_refresh=0 pdir="${profile_root:-/var/run/fancyss-profile}"
+	if [ "$main_only" != 1 ] && { [ "$action" = restart ] || [ "${FSS_GLOBAL_APPLY:-0}" = 1 ] || [ ! -s /tmp/fancyss-host/active ]; }; then
+		will_full_refresh=1
+	fi
+	if [ "$will_full_refresh" = 1 ]; then
+		[ ! -f "$pdir/catalog.event" ] || mv -f "$pdir/catalog.event" "$pdir/catalog.processing" 2>/dev/null || :
+	elif fss_catalog_drain; then
+		rm -f "$pdir/view.cache" 2>/dev/null || :
 	else
 		local blocked_detail=""
 		if [ -s "$txn_work/catalog.reply" ] && jq -e '.status=="blocked"' "$txn_work/catalog.reply" >/dev/null 2>&1 &&
@@ -2390,6 +2429,7 @@ host_service() (
 				exit 1
 			}
 		fi
+		[ "$will_full_refresh" != 1 ] || rm -f "$pdir/catalog.processing" "$pdir/view.cache" 2>/dev/null || :
 		if [ "$settings_applied" = 1 ];then
 			host_clear_suspended
 			dbus set ss_basic_status=1
