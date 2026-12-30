@@ -202,6 +202,85 @@ host_refresh_settings() {
 	if [ "$result" = applied ];then settings_applied=1;fi
 }
 
+# Sync snapshot-owned DBus runtime controls back from the authoritative applied
+# generation after a failed/rolled-back live apply, preventing DBus/slot drift.
+host_restore_dbus_from_applied() {
+	local snap_src="" active_slot="" mode="" main_id="" main_ident="" ipv6="" rproxy="" dns_plan=""
+	local cur_mode="" cur_main="" cur_ident="" cur_legacy="" cur_v6="" cur_rp="" cur_dns="" reverted=""
+	[ -s /tmp/fancyss-host/active ] || return 0
+	if [ -n "${txn_work:-}" ] && [ -d "${txn_work}" ] && txn_action load applied >"$txn_work/.restore_applied.json" 2>/dev/null; then
+		snap_src="$txn_work/.restore_applied.json"
+	else
+		read -r active_slot </tmp/fancyss-host/active 2>/dev/null || active_slot=""
+		case "$active_slot" in
+		a|b) [ -r "/tmp/fancyss-host/$active_slot/snapshot" ] && snap_src="/tmp/fancyss-host/$active_slot/snapshot" ;;
+		esac
+	fi
+	[ -n "$snap_src" ] && [ -r "$snap_src" ] || return 0
+	IFS='|' read -r mode main_id main_ident ipv6 rproxy dns_plan <<-EOF
+	$(jq -r '
+		(.snapshot // .) as $s |
+		(($s.mainId // "") | tostring) as $mid |
+		(([$s.nodes[]? | select((.id | tostring) == $mid)][0].identity // "") | tostring) as $mident |
+		[
+			(($s.mainMode // "") | tostring),
+			$mid,
+			$mident,
+			(if $s.proxyIpv6 == true then "1" else "0" end),
+			(if $s.capabilities.routerProxy == false then "0" else "1" end),
+			(if ($s.capabilities.dnsPlan // "") == "smartdns" then "2" else "1" end)
+		] | join("|")
+	' "$snap_src" 2>/dev/null || true)
+	EOF
+	[ "$snap_src" = "${txn_work:-}/.restore_applied.json" ] && rm -f "$snap_src" 2>/dev/null || :
+	case "$mode" in
+	1|2|3|5|6|7)
+		cur_mode=$(dbus get ss_basic_mode 2>/dev/null || true)
+		if [ "$cur_mode" != "$mode" ]; then
+			dbus set ss_basic_mode="$mode" >/dev/null 2>&1 && reverted="${reverted:+${reverted}、}代理模式" || :
+		fi ;;
+	esac
+	case "$main_id" in
+	''|*[!0-9]*) ;;
+	*)
+		if [ -n "$(dbus get "fss_node_${main_id}" 2>/dev/null)" ] || [ -n "$(dbus get "ssconf_basic_name_${main_id}" 2>/dev/null)" ]; then
+			cur_main=$(dbus get fss_node_current 2>/dev/null || true)
+			cur_ident=$(dbus get fss_node_current_identity 2>/dev/null || true)
+			cur_legacy=$(dbus get ssconf_basic_node 2>/dev/null || true)
+			if [ "$cur_main" != "$main_id" ] || { [ -n "$main_ident" ] && [ "$cur_ident" != "$main_ident" ]; } || { [ -n "$cur_legacy" ] && [ "$cur_legacy" != "$main_id" ]; }; then
+				dbus set fss_node_current="$main_id" >/dev/null 2>&1 || :
+				[ -z "$main_ident" ] || dbus set fss_node_current_identity="$main_ident" >/dev/null 2>&1 || :
+				[ -z "$cur_legacy" ] || dbus set ssconf_basic_node="$main_id" >/dev/null 2>&1 || :
+				reverted="${reverted:+${reverted}、}主节点"
+			fi
+		fi ;;
+	esac
+	case "$ipv6" in
+	0|1)
+		cur_v6=$(dbus get ss_basic_proxy_ipv6 2>/dev/null || true)
+		if [ "${cur_v6:-0}" != "$ipv6" ]; then
+			dbus set ss_basic_proxy_ipv6="$ipv6" >/dev/null 2>&1 && reverted="${reverted:+${reverted}、}IPv6代理" || :
+		fi ;;
+	esac
+	case "$rproxy" in
+	0|1)
+		cur_rp=$(dbus get ss_basic_router_proxy 2>/dev/null || true)
+		if [ "${cur_rp:-1}" != "$rproxy" ]; then
+			dbus set ss_basic_router_proxy="$rproxy" >/dev/null 2>&1 && reverted="${reverted:+${reverted}、}本机代理" || :
+		fi ;;
+	esac
+	case "$dns_plan" in
+	1|2)
+		cur_dns=$(dbus get ss_basic_dns_plan 2>/dev/null || true)
+		if [ "${cur_dns:-1}" != "$dns_plan" ]; then
+			dbus set ss_basic_dns_plan="$dns_plan" >/dev/null 2>&1 && reverted="${reverted:+${reverted}、}DNS方案" || :
+		fi ;;
+	esac
+	if [ -n "$reverted" ]; then
+		echo_date "↩️ 已回滚未生效的设置（${reverted}），与当前运行配置保持一致。"
+	fi
+}
+
 host_cleanup_legacy_runtime() {
 	type nvram >/dev/null 2>&1 || return 0
 	[ ! -s /tmp/fancyss-host/active ] || return 0
@@ -2274,6 +2353,7 @@ host_service() (
 				if [ ! -s /tmp/fancyss-host/active ] || [ "$_ref_rc" = 2 ] || [ "$_ref_rc" = 3 ]; then
 					host_suspend_on_failure "$action" "$ingress" "$_ref_rc"
 				else
+					host_restore_dbus_from_applied
 					[ "$host_banner_shown" != 1 ] || host_start_aux 1
 					echo_date "无法核验主节点或当前策略，未发布修改。"
 				fi
@@ -2288,6 +2368,7 @@ host_service() (
 				if [ ! -s /tmp/fancyss-host/active ] || [ "$_ref_rc" = 2 ] || [ "$_ref_rc" = 3 ]; then
 					host_suspend_on_failure "$action" "$ingress" "$_ref_rc"
 				else
+					host_restore_dbus_from_applied
 					[ "$host_banner_shown" != 1 ] || host_start_aux 1
 					echo_date "无法核验主节点或当前策略，未发布修改。"
 				fi

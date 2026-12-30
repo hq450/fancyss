@@ -409,14 +409,15 @@ unset FSS_BASE_SKIP_ACL_INIT FSS_BASE_SKIP_SHUNT_SOURCE
 [ -r /koolshare/scripts/ss_common_util.sh ] && . /koolshare/scripts/ss_common_util.sh
 
 GET_MODE_NAME() {
-	case "${ss_basic_mode}" in
+	local m="${1:-${ss_basic_mode}}"
+	case "${m}" in
 	1) echo "GFWList 模式" ;;
 	2) echo "大陆白名单模式" ;;
 	3) echo "游戏模式" ;;
 	5) echo "全局模式" ;;
 	6) echo "回国模式" ;;
 	7) echo "Xray 分流模式" ;;
-	*) echo "模式 ${ss_basic_mode:-未知}" ;;
+	*) echo "模式 ${m:-未知}" ;;
 	esac
 }
 
@@ -461,7 +462,8 @@ GET_CURRENT_NODE_TYPE_ID() {
 }
 
 GET_PROXY_TOOL() {
-	if [ "${ss_basic_mode}" = "7" ]; then
+	local m="${1:-${ss_basic_mode}}"
+	if [ "${m}" = "7" ]; then
 		echo "xray-core"
 		return 0
 	fi
@@ -747,12 +749,20 @@ _collect_binaries_json() {
 
 _collect_processes_rows() {
 	local enabled="$1" slot_dir="$2" current_type="$3"
+	local core_mode="${4:-}" core_proto="${5:-}" core_bin="${6:-}" redir_port="${7:-0}"
+	local eff_mode="${8:-${ss_basic_mode}}" is_vnode="${9:-false}" xray_devs="${10:-0}" eff_dns_plan="${11:-${ss_basic_dns_plan}}"
 	local pt_stats="" owners_out="" ports_csv="3333,3334,23456,10085,1053,803"
-	local slot_ports=""
+	local slot_ports="" helper_ports="" all_ports=""
 
 	if [ -n "$slot_dir" ] && [ -r "${slot_dir}/ports" ]; then
 		slot_ports="$(awk '$1 ~ /^[0-9]+$/ {print $1}' "${slot_dir}/ports" 2>/dev/null | sort -nu | tr '\n' ',' | sed 's/,$//')"
-		[ -n "$slot_ports" ] && ports_csv="${slot_ports},1053,803"
+	fi
+	if [ "$enabled" = "1" ] && [ -r /tmp/fancyss-host/helpers.json ]; then
+		helper_ports="$(jq -r '[(.active // [])[].nodes[]?.port | select(type=="number" and . > 0) | tostring] | unique | join(",")' /tmp/fancyss-host/helpers.json 2>/dev/null || true)"
+	fi
+	if [ -n "$slot_ports" ] || [ -n "$helper_ports" ]; then
+		all_ports="$(printf '%s,%s,1053,803' "${slot_ports:-3333,3334,23456,10085}" "$helper_ports" | tr ',' '\n' | awk '/^[0-9]+$/' | sort -nu | tr '\n' ',' | sed 's/,$//')"
+		[ -n "$all_ports" ] && ports_csv="$all_ports"
 	fi
 
 	if [ -x /koolshare/bin/proc-tool ]; then
@@ -789,7 +799,29 @@ _collect_processes_rows() {
 	}
 
 	if [ "$enabled" = "1" ]; then
-		if [ "${ss_basic_mode}" = "7" ]; then
+		if [ "$core_mode" = "xray" ]; then
+			local xray_role="透明代理核心"
+			if [ "${eff_mode}" = "7" ] || [ "${is_vnode}" = "true" ] || [ "${xray_devs:-0}" -gt 0 ] 2>/dev/null; then
+				xray_role="透明代理与分流核心"
+			fi
+			_emit_row "core" "Xray" "xray" "$xray_role" 0 1
+			_emit_row "core" "anytls-zig" "anytls-zig" "分流旁路协议" 1 0
+			_emit_row "core" "tuic-client" "tuic-client" "分流旁路协议" 1 0
+			_emit_row "core" "rss-local" "rss-local" "分流旁路协议" 1 0
+			_emit_row "core" "obfs-local" "obfs-local" "混淆插件" 1 0
+			_emit_row "core" "shadow-tls-zig" "shadow-tls-zig" "ShadowTLS 封装" 1 0
+		elif [ "$core_mode" = "standalone" ]; then
+			case "${core_proto:-$core_bin}" in
+			ssr|rss-local) _emit_row "core" "rss-local" "rss-local" "SSR SOCKS5 核心" 0 1 ;;
+			anytls|anytls-zig) _emit_row "core" "anytls-zig" "anytls-zig" "AnyTLS SOCKS5 核心" 0 1 ;;
+			naive) _emit_row "core" "naive" "naive" "Naïve SOCKS5 核心" 0 1 ;;
+			tuic|tuic-client) _emit_row "core" "tuic-client" "tuic-client" "TUIC SOCKS5 核心" 0 1 ;;
+			*) _emit_row "core" "${core_bin:-core}" "${core_bin:-xray}" "独立代理核心" 0 1 ;;
+			esac
+			if [ "${redir_port:-0}" -gt 0 ] 2>/dev/null; then
+				_emit_row "core" "ipt2socks" "ipt2socks" "透明代理桥接" 0 1
+			fi
+		elif [ "${eff_mode}" = "7" ] || [ "${is_vnode}" = "true" ] || [ "${xray_devs:-0}" -gt 0 ] 2>/dev/null; then
 			_emit_row "core" "Xray" "xray" "透明代理与分流核心" 0 1
 			_emit_row "core" "anytls-zig" "anytls-zig" "分流旁路协议" 1 0
 			_emit_row "core" "tuic-client" "tuic-client" "分流旁路协议" 1 0
@@ -815,7 +847,7 @@ _collect_processes_rows() {
 			fi
 		fi
 
-		if [ "${ss_basic_dns_plan}" = "2" ]; then
+		if [ "${eff_dns_plan}" = "2" ]; then
 			_emit_row "dns" "SmartDNS" "smartdns" "DNS 分流与优选" 0 1
 		else
 			_emit_row "dns" "ChinaDNS-NG" "chinadns-ng" "DNS 分流引擎" 0 1
@@ -847,13 +879,15 @@ cmd_json_lite() {
 	local enabled_num=0 enabled_bool="false"
 	[ "${ss_basic_enable}" = "1" ] && { enabled_num=1; enabled_bool="true"; }
 
-	local slot="" slot_dir="" xray_file=""
+	local slot="" slot_dir="" xray_file="" core_file="" snap_file=""
 	if [ -f /tmp/fancyss-host/active ]; then
 		read -r slot </tmp/fancyss-host/active 2>/dev/null || slot=""
 		case "$slot" in
 		a|b)
 			slot_dir="/tmp/fancyss-host/$slot"
 			[ -r "$slot_dir/xray.json" ] && xray_file="$slot_dir/xray.json"
+			[ -r "$slot_dir/core.json" ] && core_file="$slot_dir/core.json"
+			[ -r "$slot_dir/snapshot" ] && snap_file="$slot_dir/snapshot"
 			;;
 		esac
 	fi
@@ -933,17 +967,42 @@ cmd_json_lite() {
 	local archive="/koolshare/configs/fancyss/shunt-ledger/archive.json"
 	local current_type="$(GET_CURRENT_NODE_TYPE_ID)"
 	local node_id="$(fss_get_current_node_id)"
+	local dbus_node_id="$node_id"
 	local node_name="${ss_basic_name:--}"
 	local node_type="$(GET_CURRENT_NODE_TYPE)"
-	local proxy_core="$(GET_PROXY_TOOL)"
+	local eff_mode="${ss_basic_mode:-0}"
+	local live_core_mode="" live_core_proto="" live_core_bin="" live_redir_port=0
+	local live_main_mode="" live_main_id="" live_dns_plan="" drift_notes=""
 	local is_vnode="false"
-	local dev_grp_cnt=0 rule_grp_cnt=0 total_vnodes=0
+	local dev_grp_cnt=0 xray_dev_cnt=0 rule_grp_cnt=0 total_vnodes=0
 	local ag_id="" ag_name="" ag_strat="" ag_mem_cnt=0 ag_mems_csv=""
 	local vnode_json="null"
 	local route_only_state="unknown"
 
+	if [ "$enabled_num" = "1" ] && [ -n "$core_file" ]; then
+		IFS='|' read -r live_core_mode live_core_proto live_core_bin live_redir_port <<-EOF
+		$(jq -r '[(.mode // ""), (.protocol // ""), (.binary // ""), ((.redirPort // 0) | tostring)] | join("|")' "$core_file" 2>/dev/null || printf '|||0\n')
+		EOF
+		live_redir_port="$(_safe_uint "$live_redir_port" 0)"
+	elif [ "$enabled_num" = "1" ] && [ -n "$xray_file" ]; then
+		live_core_mode="xray"
+	fi
+	if [ "$enabled_num" = "1" ] && [ -n "$snap_file" ]; then
+		IFS='|' read -r live_main_mode live_main_id live_dns_plan <<-EOF
+		$(jq -r '[((.mainMode // "") | tostring), ((.mainId // "") | tostring), (.capabilities.dnsPlan // "")] | join("|")' "$snap_file" 2>/dev/null || printf '||\n')
+		EOF
+		case "$live_main_mode" in
+		1|2|3|5|6|7)
+			eff_mode="$live_main_mode"
+			if [ -n "${ss_basic_mode}" ] && [ "${ss_basic_mode}" != "$live_main_mode" ]; then
+				drift_notes="${drift_notes:+${drift_notes}；}代理模式：运行态 $(GET_MODE_NAME "$live_main_mode") ≠ DBus $(GET_MODE_NAME "${ss_basic_mode}")"
+			fi
+			;;
+		esac
+	fi
+
 	if [ -r "$archive" ]; then
-		IFS='|' read -r is_vnode total_vnodes dev_grp_cnt rule_grp_cnt ag_id ag_name ag_strat ag_mem_cnt ag_mems_csv <<-EOF
+		IFS='|' read -r is_vnode total_vnodes dev_grp_cnt xray_dev_cnt rule_grp_cnt ag_id ag_name ag_strat ag_mem_cnt ag_mems_csv <<-EOF
 		$(jq -r '
 			(.data.appliedProfiles // .data.profiles // .appliedProfiles // .profiles // {}) as $p |
 			($p.node_groups // []) as $ng |
@@ -955,6 +1014,7 @@ cmd_json_lite() {
 				(if $isv then "true" else "false" end),
 				($ng | length | tostring),
 				($devs | map(select(.enabled != false)) | length | tostring),
+				($devs | map(select(.enabled != false and .mode == 7)) | length | tostring),
 				((($p.remaining_xray.rules // []) | map(select(.enabled != false)) | length) + ([$devs[] | select(.enabled != false) | (.rules // [])[] | select(.enabled != false)] | length) | tostring),
 				($ag.id // ""),
 				(($ag.name // "") | gsub("\\|"; "/")),
@@ -962,13 +1022,44 @@ cmd_json_lite() {
 				(($ag.members // []) | length | tostring),
 				(($ag.members // []) | map(if type=="object" then (.node_id // .id // "") else tostring end) | join(","))
 			] | join("|")
-		' "$archive" 2>/dev/null || printf 'false|0|0|0||||0|\n')
+		' "$archive" 2>/dev/null || printf 'false|0|0|0|0||||0|\n')
 		EOF
 	fi
 	total_vnodes="$(_safe_uint "$total_vnodes" 0)"
 	dev_grp_cnt="$(_safe_uint "$dev_grp_cnt" 0)"
+	xray_dev_cnt="$(_safe_uint "$xray_dev_cnt" 0)"
 	rule_grp_cnt="$(_safe_uint "$rule_grp_cnt" 0)"
 	ag_mem_cnt="$(_safe_uint "$ag_mem_cnt" 0)"
+
+	if [ "$enabled_num" = "1" ] && [ "$is_vnode" != "true" ] && [ -n "$live_main_id" ] && [ "$live_main_id" != "$dbus_node_id" ]; then
+		local live_n_name="" live_n_type=""
+		live_n_name="$(fss_get_node_field_plain "$live_main_id" "name" 2>/dev/null || true)"
+		live_n_type="$(fss_get_node_field_plain "$live_main_id" "type" 2>/dev/null || true)"
+		[ -n "$live_n_name" ] && node_name="$live_n_name"
+		if [ -n "$live_n_type" ]; then
+			current_type="$live_n_type"
+			node_type="$(GET_TYPE_NAME "$live_n_type") 节点"
+		fi
+		node_id="$live_main_id"
+		drift_notes="${drift_notes:+${drift_notes}；}主节点：运行态 #${live_main_id} ≠ DBus #${dbus_node_id:-未设}"
+	fi
+
+	local proxy_core=""
+	if [ "$live_core_mode" = "xray" ]; then
+		proxy_core="xray-core"
+	elif [ "$live_core_mode" = "standalone" ]; then
+		case "${live_core_proto:-$live_core_bin}" in
+		ssr|rss-local) proxy_core="shadowsocksR" ;;
+		naive) proxy_core="naive" ;;
+		tuic|tuic-client) proxy_core="tuic" ;;
+		anytls|anytls-zig) proxy_core="anytls-zig" ;;
+		*) proxy_core="$(GET_PROXY_TOOL "$eff_mode")" ;;
+		esac
+	elif [ "$is_vnode" = "true" ] || [ "$xray_dev_cnt" -gt 0 ]; then
+		proxy_core="xray-core"
+	else
+		proxy_core="$(GET_PROXY_TOOL "$eff_mode")"
+	fi
 
 	# Live Xray API + Observatory active exit & healthy count (single jq pass)
 	local xray_api_ready="false"
@@ -1055,7 +1146,20 @@ cmd_json_lite() {
 	fi
 
 	# 4. DNS & WAN DNS
-	local dns_plan_num="${ss_basic_dns_plan:-1}" dns_plan_name="ChinaDNS-NG" dns_mode_lbl="国内优先"
+	local dbus_dns_plan="${ss_basic_dns_plan:-1}"
+	[ "$dbus_dns_plan" = "2" ] || dbus_dns_plan="1"
+	local dns_plan_num="$dbus_dns_plan" dns_plan_name="ChinaDNS-NG" dns_mode_lbl="国内优先"
+	if [ "$enabled_num" = "1" ] && [ -n "$slot_dir" ] && [ -d "$slot_dir" ]; then
+		local live_dns_num="1"
+		[ -f "$slot_dir/smart" ] && live_dns_num="2"
+		dns_plan_num="$live_dns_num"
+		if [ "$live_dns_num" != "$dbus_dns_plan" ]; then
+			local live_dns_lbl="ChinaDNS-NG" dbus_dns_lbl="ChinaDNS-NG"
+			[ "$live_dns_num" = "2" ] && live_dns_lbl="SmartDNS"
+			[ "$dbus_dns_plan" = "2" ] && dbus_dns_lbl="SmartDNS"
+			drift_notes="${drift_notes:+${drift_notes}；}DNS 引擎：运行态 ${live_dns_lbl} ≠ DBus ${dbus_dns_lbl}"
+		fi
+	fi
 	if [ "$dns_plan_num" = "2" ]; then
 		dns_plan_name="SmartDNS"
 		case "${ss_basic_smrt}" in 2) dns_mode_lbl="国外优先" ;; 3) dns_mode_lbl="智能模式" ;; *) dns_mode_lbl="国内优先" ;; esac
@@ -1172,7 +1276,7 @@ cmd_json_lite() {
 
 	# 7. Processes & ports (single awk summary + single final jq assembly)
 	local proc_rows=""
-	proc_rows="$(_collect_processes_rows "$enabled_num" "$slot_dir" "$current_type")"
+	proc_rows="$(_collect_processes_rows "$enabled_num" "$slot_dir" "$current_type" "$live_core_mode" "$live_core_proto" "$live_core_bin" "$live_redir_port" "$eff_mode" "$is_vnode" "$xray_dev_cnt" "$dns_plan_num")"
 
 	local total_rss_kb=0 expected_down=0 stale_up=0 core_ports_cnt=0 dns_up=0 dns_port_ok=0 down_names=""
 	IFS='|' read -r total_rss_kb expected_down stale_up core_ports_cnt dns_up dns_port_ok down_names <<-EOF
@@ -1230,6 +1334,9 @@ cmd_json_lite() {
 			_add_chk "procs" "warn" "代理核心已存活但未检测到监听端口" "进程已运行，但尚未在预期端口建立监听" "processes"
 		else
 			_add_chk "procs" "ok" "代理与核心进程正常" "所有必选进程存活，代理核心已监听 ${core_ports_cnt} 个端口" "processes"
+		fi
+		if [ -n "$drift_notes" ]; then
+			_add_chk "config_drift" "warn" "运行配置与保存配置不一致" "${drift_notes}（疑似上次修改应用失败已回滚，建议重新应用或重启插件）" "overview"
 		fi
 
 		if [ "$dns_up" -gt 0 ] && [ "$dns_port_ok" -gt 0 ]; then
@@ -1333,7 +1440,7 @@ cmd_json_lite() {
 		--argjson jTot "$jffs_tot" --argjson jAvail "$jffs_avail" --argjson jPct "$jffs_pct" \
 		--argjson tTot "$tmp_tot" --argjson tAvail "$tmp_avail" --argjson tPct "$tmp_pct" \
 		--argjson ctCnt "$ct_cnt" --argjson ctMax "$ct_max" --argjson ctPct "$ct_pct" \
-		--arg modeId "${ss_basic_mode:-0}" --arg modeName "$(GET_MODE_NAME)" \
+		--arg modeId "${eff_mode:-0}" --arg modeName "$(GET_MODE_NAME "$eff_mode")" \
 		--arg proxyCore "$proxy_core" --arg nodeId "$node_id" --arg nodeName "$node_name" --arg nodeType "$node_type" \
 		--argjson isVnode "$is_vnode" --argjson vnode "$vnode_json" \
 		--argjson devGrp "$dev_grp_cnt" --argjson ruleGrp "$rule_grp_cnt" --argjson totVnode "$total_vnodes" \
