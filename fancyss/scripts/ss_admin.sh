@@ -11,13 +11,7 @@ rpc_id=$1
 shift
 deny() { ID=$rpc_id; http_response "FSS_DENIED" >/dev/null; exit 1; }
 # A group form carries only transient IDs. It must never reach the DBus writer.
-form_allowed() {
-	case "$1" in
-	test-group) [ "$#" = 1 ] ;;
-	start|stop|subscribe|status-settings|update-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save|router-proxy-save|sniff-exclude-save) fss_admin_control_allowed "$@" ;;
-	*) return 1 ;;
-	esac
-}
+form_allowed() { fss_admin_form_allowed "$@"; }
 # Some centre versions truncate native params arrays. Carry one canonical
 # comma-separated argument; none of the supported tokens contains a comma.
 [ "$#" = 1 ] || deny
@@ -61,6 +55,7 @@ profile-poll)
 	exit 0 ;;
 read)
 	shift
+	[ "$1" != rpc ] || deny
 	fss_admin_view_allowed "$@" || deny
 	[ "$1" != test-node ] || fss_admin_known_node "$2" || deny
 	. /koolshare/scripts/ss_admin_views.sh
@@ -256,6 +251,33 @@ apply|commit|run)
 	dns-test)
 		shift
 		exec /bin/sh /koolshare/scripts/ss_dns_test.sh "$rpc_id" "$@" ;;
+	validate-chain)
+		exec /bin/sh /koolshare/scripts/ss_node_postsave.sh "$rpc_id" validate_chain "$2" "$3" ;;
+	node-cache-prune)
+		( set +f; . /koolshare/scripts/ss_node_common.sh && fss_prune_webtest_runtime_nodes "$2" ) >/dev/null 2>&1 || :
+		ID=$rpc_id; http_response "$rpc_id" >/dev/null ;;
+	conf-action)
+		exec /bin/sh /koolshare/scripts/ss_conf.sh "$rpc_id" "$2" ;;
+	dismiss-notice|ui-pref-save|node-order-save)
+		ID=$rpc_id; http_response "$rpc_id" >/dev/null ;;
+	plugin-update)
+		exec /bin/sh /koolshare/scripts/ss_update.sh "$rpc_id" "$2" ;;
+	rule-update)
+		exec /bin/sh /koolshare/scripts/ss_rule_update.sh "$rpc_id" "$2" ;;
+	xray-update)
+		exec /bin/sh /koolshare/scripts/ss_xray.sh "$rpc_id" 2 ;;
+	reboot-job)
+		exec /bin/sh /koolshare/scripts/ss_reboot_job.sh "$rpc_id" 1 ;;
+	subprof-save)
+		exec /bin/sh /koolshare/scripts/ss_subscribe_profile.sh "$rpc_id" save ;;
+	subprof-delete)
+		exec /bin/sh /koolshare/scripts/ss_subscribe_profile.sh "$rpc_id" delete ;;
+	node-save)
+		if [ -n "${2:-}" ]; then
+			exec /bin/sh /koolshare/scripts/ss_node_postsave.sh "$rpc_id" rebuild "$(printf '%s' "$2" | tr '.' ',')"
+		else
+			ID=$rpc_id; http_response "$rpc_id" >/dev/null
+		fi ;;
 	runtime-log-enable) shift; exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-enable "$rpc_id" "$@" ;;
 	runtime-log-disable) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-disable "$rpc_id" "$2" ;;
 	runtime-log-clear) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-clear "$rpc_id" "$2" ;;

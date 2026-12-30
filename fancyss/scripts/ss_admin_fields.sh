@@ -45,6 +45,27 @@ fss_admin_fields_commit() {
 				IN("ss_basic_router_domains")
 			elif $op == "sniff-exclude-save" then
 				IN("ss_basic_sniff_exclude")
+			elif $op == "conf-action" and $action == "10" then
+				. == "ss_basic_logname"
+			elif $op == "conf-action" then false
+			elif $op == "dismiss-notice" then
+				IN("fss_data_migration_notice","fss_data_reference_notice","fss_data_reference_notice_ts","fss_reference_notice","fss_reference_notice_ts")
+			elif $op == "rule-update" and $action == "1" then
+				IN("ss_basic_rule_update","ss_basic_rule_update_time","ss_basic_rule_update_min","ss_basic_rule_update_week","ss_basic_rule_update_day","ss_basic_rule_update_inter_pre","ss_basic_rule_update_inter_hour","ss_basic_rule_update_inter_day","ss_basic_rule_update_custom")
+			elif $op == "rule-update" then false
+			elif $op == "reboot-job" and $action == "1" then
+				IN("ss_reboot_check","ss_basic_week","ss_basic_day","ss_basic_inter_min","ss_basic_inter_hour","ss_basic_inter_day","ss_basic_inter_pre","ss_basic_custom","ss_basic_time_hour","ss_basic_time_min")
+			elif $op == "reboot-job" then false
+			elif $op == "subprof-save" then
+				. == "ss_subscribe_profile_payload"
+			elif $op == "subprof-delete" then
+				. == "ss_subscribe_profile_id"
+			elif $op == "node-save" then
+				test("^(fss_node_([1-9][0-9]*|order|next_id|current|current_identity|config_ts|catalog_ts)|fss_data_(schema|cfg_err_map)|ssconf_basic_[a-zA-Z0-9_]+)\\z")
+			elif $op == "ui-pref-save" then
+				IN("ss_basic_row","ss_basic_node_cards","ss_basic_tablet","ss_basic_noserver","ss_basic_hero_theme")
+			elif $op == "node-order-save" then
+				. == "ss_basic_node_card_order"
 			elif $op == "subscribe" and $action == "4" then . == "ss_base64_links"
 			elif $op == "subscribe" and ($action == "2" or $action == "3") then
 				test("^(ss_online_links|ssr_subscribe_mode|ss_basic_(online_links_proxy|sub_ai|sub_node_log|sub_keep_info_node|online_ua|node_update(_day|_hr)?|include|exclude|hy2_(up_speed|dl_speed|tfo_switch|cg_opt)))\\z")
@@ -65,10 +86,26 @@ fss_admin_fields_commit() {
 			elif .key=="ss_basic_update_proxy" then (.value|tostring|test("^[01]\\z"))
 			elif .key=="ss_basic_update_mirror" then (.value|type=="string") and (.value|IN("auto","github","ghfast","ghproxy","custom"))
 			else (.value|type=="string") and (.value=="" or ((.value|length)<=256 and (.value|test("^https://[A-Za-z0-9._~:/?#@!%+,=-]+(\\{url\\}[A-Za-z0-9._~:/?#@!%+,=-]*)?\\z")))) end))
-		| select(($op!="smartdns-cache-save" and $op!="chinadns-cache-save" and $op!="router-proxy-save" and $op!="sniff-exclude-save") or all(to_entries[];
+		| select(($op!="smartdns-cache-save" and $op!="chinadns-cache-save" and $op!="router-proxy-save" and $op!="sniff-exclude-save" and $op!="subprof-save") or all(to_entries[];
 			(.value|type=="string") and (.value|test("^[A-Za-z0-9+/=]*\\z"))))
 		| select(($op!="smartdns-custom-save" and $op!="smartdns-dns-apply") or all(to_entries[];
 			(.value|type=="string") and (.value|test("^(j1:[A-Za-z0-9+/=]+)?\\z"))))
+		| select($op!="conf-action" or all(to_entries[];
+			(.value|type=="string") and (.value|test("^[A-Za-z0-9_.-]{1,64}\\z"))))
+		| select($op!="dismiss-notice" or all(to_entries[];
+			(.value|type=="string") and (.value=="" or .value=="0")))
+		| select($op!="rule-update" or all(to_entries[];
+			(.value|type=="string") and (.value|test("^[0-9,]*\\z"))))
+		| select($op!="reboot-job" or all(to_entries[];
+			if .key=="ss_basic_custom" then (.value|type=="string") and (.value|test("^[A-Za-z0-9+/=]*\\z"))
+			else (.value|tostring|test("^[0-9]*\\z")) end))
+		| select($op!="subprof-delete" or all(to_entries[];
+			(.value|type=="string") and (.value|test("^[A-Za-z0-9_-]{1,64}\\z"))))
+		| select($op!="ui-pref-save" or all(to_entries[];
+			if .key=="ss_basic_hero_theme" then (.value|type=="string") and (.value|IN("globe","radar","none"))
+			else (.value|tostring|test("^[0-9a-zA-Z_-]{0,16}\\z")) end))
+		| select($op!="node-order-save" or all(to_entries[];
+			(.value|type=="string") and (.value|test("^[0-9,]*\\z"))))
 		| {id:$id,method:"dummy_script.sh",params:[],fields:.}
 	' "$dir/fields" >"$dir/native.json" || return 1
 	# A stale page cannot use the generic settings endpoint as a second

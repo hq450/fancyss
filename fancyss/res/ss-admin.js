@@ -3,11 +3,12 @@
 function fssAdminSocket() {
 	var wire = new WebSocket("ws://" + window.location.hostname + ":803/");
 	var socket = {readyState: 0};
-	var active = "", nonce = "", granted = false, timer = null, auth = null, b64Chunks = null;
+	var active = "", nonce = "", granted = false, timer = null, auth = null, b64Chunks = null, b64GzChunks = null;
 	var repeat = {"shunt":6000, "shunt-monitor":5000, "test-live":500};
 	function cancel() {
 		clearTimeout(timer);
 		b64Chunks = null;
+		b64GzChunks = null;
 		if (auth) { var pending = auth; auth = null; pending.abort(); }
 	}
 	socket.close = function() { socket.readyState = 2; cancel(); wire.close(); };
@@ -21,8 +22,20 @@ function fssAdminSocket() {
 		clearTimeout(timer);
 		if (active === view) return;
 		if (active) throw new Error("WebSocket busy");
-		active = view; nonce = ""; granted = false; b64Chunks = null; wire.send(view);
+		active = view; nonce = ""; granted = false; b64Chunks = null; b64GzChunks = null; wire.send(view);
 	};
+	socket.sendRaw = function(msg) {
+		if (socket.readyState !== 1 || !granted) throw new Error("WebSocket not ready");
+		wire.send(msg);
+	};
+	function finishEnd(view) {
+		if (socket.readyState !== 1) return;
+		if (socket.onend) socket.onend(view);
+		var delay = repeat[view] || (view.indexOf("test-node ") === 0 ? 400 : 0);
+		if (delay) timer = setTimeout(function() {
+			if (socket.readyState === 1) socket.send(view);
+		}, delay);
+	}
 	wire.onopen = function(e) { socket.readyState = 1; if (socket.onopen) socket.onopen(e); };
 	wire.onclose = function(e) { socket.readyState = 3; cancel(); if (socket.onclose) socket.onclose(e); };
 	wire.onerror = failed;
@@ -65,10 +78,38 @@ function fssAdminSocket() {
 			b64Chunks.push(message.slice(12));
 			return;
 		}
+		if (message.indexOf("__FSS_B64GZ__ ") === 0) {
+			if (!b64GzChunks) b64GzChunks = [];
+			b64GzChunks.push(message.slice(14));
+			return;
+		}
 		if (message === "FSS-END " + nonce) {
 			var view = active;
 			var pendingB64 = b64Chunks;
-			active = ""; nonce = ""; granted = false; b64Chunks = null;
+			var pendingB64Gz = b64GzChunks;
+			active = ""; nonce = ""; granted = false; b64Chunks = null; b64GzChunks = null;
+			if (pendingB64Gz) {
+				if (typeof DecompressionStream !== "function") { failed(); return; }
+				try {
+					var bin = atob(pendingB64Gz.join(""));
+					var bytes = new Uint8Array(bin.length);
+					for (var gi = 0; gi < bin.length; gi++) bytes[gi] = bin.charCodeAt(gi);
+					var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+					new Response(stream).arrayBuffer().then(function(buf) {
+						if (socket.readyState !== 1) return;
+						try {
+							var decoded = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(buf));
+							if (socket.onmessage) socket.onmessage({ data: decoded });
+							finishEnd(view);
+						} catch (err) {
+							failed();
+						}
+					}, failed);
+				} catch (err) {
+					failed();
+				}
+				return;
+			}
 			if (pendingB64 && socket.onmessage) {
 				try {
 					socket.onmessage({ data: base64_decode_utf8(pendingB64.join("")) });
@@ -77,11 +118,7 @@ function fssAdminSocket() {
 					return;
 				}
 			}
-			if (socket.onend) socket.onend(view);
-			var delay = repeat[view] || (view.indexOf("test-node ") === 0 ? 400 : 0);
-			if (delay) timer = setTimeout(function() {
-				if (socket.readyState === 1) socket.send(view);
-			}, delay);
+			finishEnd(view);
 		} else if (message === "FSS-DENIED") {
 			failed();
 		} else if (socket.onmessage) {
@@ -91,16 +128,211 @@ function fssAdminSocket() {
 	return socket;
 }
 
-function fssAdminRequest(id, params, success, failure) {
+function fssAdminCanWs() {
+	if (typeof is_ws_available === "function") return !!is_ws_available();
+	return typeof ws_flag !== "undefined" && ws_flag == 1 && typeof WebSocket !== "undefined" &&
+		typeof location !== "undefined" && location.protocol === "http:";
+}
+
+function fssAdminRequestHttp(id, params, success, failure, opts) {
 	for (var i=0; i<params.length; i++) {
-		if (typeof params[i] !== "string" || !/^[A-Za-z0-9._+/=-]+$/.test(params[i]) || /[\r\n]/.test(params[i])) { failure(); return; }
+		if (typeof params[i] !== "string" || !/^[A-Za-z0-9._+/=-]+$/.test(params[i]) || /[\r\n]/.test(params[i])) { if (failure) failure(); return; }
 	}
-	return $.ajax({type:"POST", contentType:"application/json", url:"/_api/", cache:false, dataType:"json",
+	var req = {type:"POST", contentType:"application/json", url:"/_api/", cache:false, dataType:"json",
 		data:JSON.stringify({id:id, method:"ss_admin.sh", params:[params.join(",")], fields:{}}),
 		success:function(reply) {
-			if (!reply || reply.result == null || reply.result === "FSS_DENIED") { failure(); return; }
-			success(reply);
-		}, error:failure});
+			if (!reply || reply.result == null || reply.result === "FSS_DENIED") { if (failure) failure(); return; }
+			if (success) success(reply);
+		}, error:function(xhr, textStatus) { if (failure) failure(xhr, textStatus); }};
+	if (opts && typeof opts.timeout === "number" && opts.timeout > 0) req.timeout = opts.timeout;
+	return $.ajax(req);
+}
+
+function fssAdminRpcWs(id, mode, wireOrOp, payloadB64, success, fallbackHttp, failure, timeoutMs) {
+	var sock = null, done = false, opened = false, dispatched = false, readyNonce = "", replyText = "";
+	var openTimer = null, execTimer = null;
+	var handle = { abort: function() { finish("abort"); } };
+	function cleanup() {
+		if (openTimer != null) { clearTimeout(openTimer); openTimer = null; }
+		if (execTimer != null) { clearTimeout(execTimer); execTimer = null; }
+		if (sock) {
+			var s = sock; sock = null;
+			s.onopen = s.onmessage = s.onend = s.onerror = s.onclose = null;
+			try { s.close(); } catch (e) {}
+		}
+	}
+	function finish(kind, arg) {
+		if (done) return;
+		done = true;
+		cleanup();
+		if (kind === "ok") {
+			if (success) success(arg);
+		} else if (kind === "fallback") {
+			if (typeof fallbackHttp === "function") fallbackHttp();
+			else if (failure) failure();
+		} else if (kind === "fail") {
+			if (failure) failure(arg);
+		}
+	}
+	try {
+		sock = fssAdminSocket();
+	} catch (e) {
+		if (typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+		finish("fallback");
+		return handle;
+	}
+	openTimer = setTimeout(function() {
+		if (!opened && typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+		if (!dispatched) finish("fallback");
+		else finish("fail");
+	}, 2500);
+	execTimer = setTimeout(function() {
+		if (!dispatched) finish("fallback");
+		else finish("fail", "timeout");
+	}, timeoutMs || 65000);
+	sock.onopen = function() {
+		opened = true;
+		if (openTimer != null) { clearTimeout(openTimer); openTimer = null; }
+		try {
+			sock.send("rpc");
+		} catch (e) {
+			finish("fallback");
+		}
+	};
+	sock.onmessage = function(ev) {
+		if (done) return;
+		var msg = String(ev.data == null ? "" : ev.data);
+		var rm = /^RPC-READY ([0-9a-f]{32})$/.exec(msg);
+		if (rm && !readyNonce) {
+			readyNonce = rm[1];
+			try {
+				if (mode === "run") {
+					dispatched = true;
+					sock.sendRaw("RUN " + id + " " + wireOrOp);
+				} else {
+					var partSize = 2048;
+					var partCount = Math.ceil(payloadB64.length / partSize);
+					sock.sendRaw("BEGIN " + id + " " + payloadB64.length + " " + partCount + " " + wireOrOp);
+				}
+			} catch (e) {
+				if (!dispatched) finish("fallback");
+				else finish("fail");
+			}
+			return;
+		}
+		if (mode === "begin" && /^RPC-UPLOAD [0-9a-f]{32}$/.test(msg)) {
+			try {
+				var pSize = 2048;
+				var pCount = Math.ceil(payloadB64.length / pSize);
+				for (var pi = 0; pi < pCount; pi++) {
+					sock.sendRaw("PART " + pi + " " + payloadB64.slice(pi * pSize, (pi + 1) * pSize));
+				}
+				dispatched = true;
+				sock.sendRaw("END " + readyNonce);
+			} catch (e) {
+				if (!dispatched) finish("fallback");
+				else finish("fail");
+			}
+			return;
+		}
+		var trimmed = msg.trim();
+		if (trimmed && trimmed.charAt(0) === "{") {
+			replyText = trimmed;
+		}
+	};
+	sock.onend = function() {
+		if (done) return;
+		if (!replyText) {
+			if (!dispatched) finish("fallback");
+			else finish("fail");
+			return;
+		}
+		try {
+			var reply = JSON.parse(replyText);
+			if (!reply || reply.result == null || reply.result === "FSS_DENIED") {
+				finish("fail");
+				return;
+			}
+			finish("ok", reply);
+		} catch (e) {
+			finish("fail");
+		}
+	};
+	sock.onerror = sock.onclose = function() {
+		if (done) return;
+		if (!opened && typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+		if (!dispatched) finish("fallback");
+		else finish("fail");
+	};
+	return handle;
+}
+
+function fssAdminRequest(id, params, success, failure, opts) {
+	for (var i=0; i<params.length; i++) {
+		if (typeof params[i] !== "string" || !/^[A-Za-z0-9._+/=-]+$/.test(params[i]) || /[\r\n]/.test(params[i])) { if (failure) failure(); return; }
+	}
+	var wire = params.join(",");
+	var canWsRpc = (!opts || !opts.forceHttp) && (params[0] === "run" || params[0] === "apply") && wire.length <= 1200 && fssAdminCanWs();
+	if (canWsRpc) {
+		return fssAdminRpcWs(id, "run", wire, "", success, function() {
+			fssAdminRequestHttp(id, params, success, failure, opts);
+		}, failure, (opts && opts.timeout) || 65000);
+	}
+	return fssAdminRequestHttp(id, params, success, failure, opts);
+}
+
+function fssAdminReadWs(view, opts) {
+	opts = opts || {};
+	var sock = null, done = false, opened = false, buf = [], openTimer = null, execTimer = null;
+	var useGz = !!(opts.gzip && typeof DecompressionStream === "function");
+	var cmd = useGz ? (view + " gz") : view;
+	function cleanup() {
+		if (openTimer != null) { clearTimeout(openTimer); openTimer = null; }
+		if (execTimer != null) { clearTimeout(execTimer); execTimer = null; }
+		if (sock) {
+			var s = sock; sock = null;
+			s.onopen = s.onmessage = s.onend = s.onerror = s.onclose = null;
+			try { s.close(); } catch (e) {}
+		}
+	}
+	function fail(reason) {
+		if (done) return;
+		done = true;
+		cleanup();
+		if (opts.error) opts.error(null, reason || "ws_error");
+		if (opts.complete) opts.complete();
+	}
+	try {
+		sock = fssAdminSocket();
+	} catch (e) {
+		if (typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+		fail("ws_init");
+		return;
+	}
+	openTimer = setTimeout(function() {
+		if (!opened && typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+		fail("ws_open_timeout");
+	}, 2500);
+	execTimer = setTimeout(function() { fail("timeout"); }, opts.timeout || 15000);
+	sock.onopen = function() {
+		opened = true;
+		if (openTimer != null) { clearTimeout(openTimer); openTimer = null; }
+		try { sock.send(cmd); } catch (e) { fail("ws_send"); }
+	};
+	sock.onmessage = function(ev) {
+		if (!done) buf.push(String(ev.data == null ? "" : ev.data));
+	};
+	sock.onend = function() {
+		if (done) return;
+		done = true;
+		cleanup();
+		if (opts.success) opts.success(buf.join("\n"));
+		if (opts.complete) opts.complete();
+	};
+	sock.onerror = sock.onclose = function() {
+		if (!opened && typeof window.__fssMarkWsUnavailable === "function") window.__fssMarkWsUnavailable();
+		fail("ws_closed");
+	};
 }
 
 // WebSocket requests never enter the eager fields writer. The UI approves
@@ -114,7 +346,7 @@ function fssAdminProfileGrant(nonce, phase, method, requestId, digest, client) {
 			var reason = xhr && xhr.status === 0 ? "授权请求未送达，请检查连接。" : "管理会话未获授权或已过期，请重新登录。";
 			reject(new Error(reason));
 		}
-		var rpc = fssAdminRequest(id, params, function(reply) {
+		var rpc = fssAdminRequestHttp(id, params, function(reply) {
 			if (typeof reply.result !== "string" || reply.result !== expected ||
 				(reply.id != null && String(reply.id) !== String(id))) {
 				// Never log the nonce, cookie, grant, form body or response content.
@@ -234,13 +466,14 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 }
 
 // Commit settings only after the action and its arguments have been checked.
-// Small settings fit in one RPC. Large ones are staged in private tmpfs.
-function fssAdminControl(id, operation, fields, success, onError) {
+// Prefers a single WebSocket RPC when available, avoiding /_api/ HTTP chunk storms,
+// and falls back transparently to HTTP /_api/ (single or staged chunks).
+function fssAdminControl(id, operation, fields, success, onError, opts) {
 	function failed(reason) {
 		var message = reason === "FSS_JQ_UNAVAILABLE"
 			? "缺少可运行的 jq，请在软件中心覆盖安装当前平台的 fancyss 后重试。"
 			: (typeof reason === "string" && reason.indexOf("err:") === 0 ? reason.slice(4).trim() : "");
-		if (typeof onError === "function" && onError(message) === true) return;
+		if (typeof onError === "function" && onError(message, reason) === true) return;
 		var text = message || "操作未确认，请检查管理会话、参数和任务状态。";
 		if (typeof window !== "undefined" && window.FssUi && typeof window.FssUi.msg === "function") window.FssUi.msg(text, { tone: "danger" });
 	}
@@ -253,26 +486,35 @@ function fssAdminControl(id, operation, fields, success, onError) {
 		if (r === String(id) || r === "busy" || r.indexOf("ok:") === 0) success(reply);
 		else failed(reply.result);
 	}
-	if (!payload) return fssAdminRequest(id, ["run"].concat(operation), accepted, failed);
+	if (!payload) return fssAdminRequest(id, ["run"].concat(operation), accepted, failed, opts);
 	var size = 512, count = Math.ceil(payload.length / size);
-	if (count === 1) return fssAdminRequest(id, ["apply",payload].concat(operation), accepted, failed);
-	return fssAdminRequest(100 + Math.floor(Math.random()*99999900), ["begin",String(count)].concat(operation), function(reply) {
-		var token = String(reply.result), i = 0;
-		if (!/^[a-f0-9]{32}$/.test(token)) { failed(); return; }
-		function next() {
-			if (i === count) {
-				fssAdminRequest(id, ["commit",token].concat(operation), accepted, failed);
-				return;
+	if (count === 1) return fssAdminRequest(id, ["apply",payload].concat(operation), accepted, failed, opts);
+	function httpChunkedFallback() {
+		return fssAdminRequestHttp(100 + Math.floor(Math.random()*99999900), ["begin",String(count)].concat(operation), function(reply) {
+			var token = String(reply.result), i = 0;
+			if (!/^[a-f0-9]{32}$/.test(token)) { failed(); return; }
+			function next() {
+				if (i === count) {
+					fssAdminRequestHttp(id, ["commit",token].concat(operation), accepted, failed, opts);
+					return;
+				}
+				var partId = 1 + Math.floor(Math.random()*99999999);
+				var part = payload.slice(i*size,(i+1)*size);
+				fssAdminRequestHttp(partId, ["part", token, String(i), part], function(r) {
+					if (String(r.result) !== String(partId)) { failed(); return; }
+					i++; next();
+				}, failed, opts);
 			}
-			var partId = 1 + Math.floor(Math.random()*99999999);
-			var part = payload.slice(i*size,(i+1)*size);
-			fssAdminRequest(partId, ["part", token, String(i), part], function(r) {
-				if (String(r.result) !== String(partId)) { failed(); return; }
-				i++; next();
-			}, failed);
+			next();
+		}, failed, opts);
+	}
+	if ((!opts || !opts.forceHttp) && payload.length <= 4194304 && fssAdminCanWs()) {
+		var opWire = operation.join(",");
+		if (/^[A-Za-z0-9,._+/=-]+$/.test(opWire)) {
+			return fssAdminRpcWs(id, "begin", opWire, payload, accepted, httpChunkedFallback, failed, (opts && opts.timeout) || 65000);
 		}
-		next();
-	}, failed);
+	}
+	return httpChunkedFallback();
 }
 
 function fssAdminRead(view, opts) {

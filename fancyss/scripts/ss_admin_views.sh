@@ -157,6 +157,86 @@ fss_ws_json() {
 	}'
 }
 
+fss_ws_json_gz() {
+	if [ "${FSS_WS_MODE:-0}" != 1 ] || ! type gzip >/dev/null 2>&1; then
+		fss_ws_json "$@"
+		return $?
+	fi
+	"$@" | gzip -c 2>/dev/null | base64 | awk '{
+		gsub(/[ \t\r\n]/, "")
+		s = s $0
+		while (length(s) >= 768) {
+			print "__FSS_B64GZ__ " substr(s, 1, 768)
+			fflush()
+			s = substr(s, 769)
+			n++
+		}
+	} END {
+		if (length(s)) {
+			print "__FSS_B64GZ__ " s
+			fflush()
+			n++
+		}
+		if (!n) exit 1
+	}'
+}
+
+fss_dbus_http_get_file() {
+	local prefix="$1" out="$2"
+	curl -fsS --noproxy '*' --max-time 15 "http://127.0.0.1:3030/_api/${prefix}" >"$out" 2>/dev/null || return 1
+	[ -s "$out" ] || { printf '{"result":[{}]}' >"$out"; return 0; }
+	case "$(head -c 1 "$out" 2>/dev/null)" in
+	'{'|'[') return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+fss_dbus_bundle_raw() (
+	local kind="$1" d="/tmp/.fss_dbus_$$" rc=0
+	umask 077
+	rm -rf "$d" 2>/dev/null || :
+	mkdir -p "$d" || exit 1
+	trap 'rm -rf "$d" 2>/dev/null || :' INT TERM HUP
+	if [ "$kind" = "dbus-bundle" ]; then
+		if fss_dbus_http_get_file ss "$d/ss"; then
+			fss_dbus_http_get_file fss_data "$d/fd" || printf '{"result":[{}]}' >"$d/fd"
+			fss_dbus_http_get_file fss_node "$d/fn" || printf '{"result":[{}]}' >"$d/fn"
+			fss_dbus_http_get_file ss_subprof_ "$d/sp" || printf '{"result":[{}]}' >"$d/sp"
+			printf '{"ss":'
+			cat "$d/ss"
+			printf ',"fss_data":'
+			cat "$d/fd"
+			printf ',"fss_node":'
+			cat "$d/fn"
+			printf ',"ss_subprof":'
+			cat "$d/sp"
+			printf '}\n'
+		else
+			rc=1
+		fi
+	else
+		if fss_dbus_http_get_file fss_data "$d/fd" && fss_dbus_http_get_file fss_node "$d/fn"; then
+			fss_dbus_http_get_file ss_subprof_ "$d/sp" || printf '{"result":[{}]}' >"$d/sp"
+			printf '{"fss_data":'
+			cat "$d/fd"
+			printf ',"fss_node":'
+			cat "$d/fn"
+			printf ',"ss_subprof":'
+			cat "$d/sp"
+			printf '}\n'
+		else
+			rc=1
+		fi
+	fi
+	rm -rf "$d" 2>/dev/null || :
+	exit "$rc"
+)
+
+fss_dbus_get_raw() {
+	local prefix="$1"
+	curl -fsS --noproxy '*' --max-time 15 "http://127.0.0.1:3030/_api/${prefix}" 2>/dev/null
+}
+
 fss_admin_show_view_json_raw() {
 	case "$1" in
 	shunt-node-refs|shunt-preset-refs)
@@ -250,6 +330,18 @@ fss_admin_show_view() {
 	local data=/tmp/upload
 	case "$1" in
 	ping) echo ws_ok ;;
+	dbus-bundle|dbus-fss)
+		if [ "${2:-}" = gz ]; then
+			fss_ws_json_gz fss_dbus_bundle_raw "$1"
+		else
+			fss_ws_json fss_dbus_bundle_raw "$1"
+		fi ;;
+	dbus-get)
+		if [ "${3:-}" = gz ]; then
+			fss_ws_json_gz fss_dbus_get_raw "$2"
+		else
+			fss_ws_json fss_dbus_get_raw "$2"
+		fi ;;
 	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|lan-clients|lan-clients-refresh|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|rule-summary|update-check|update-check-refresh|smartdns-cache|chinadns-cache|log-runtime-status|process-lite|process-net|process-probe)
 		fss_ws_json fss_admin_show_view_json_raw "$@" ;;
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws 2>/dev/null ;;

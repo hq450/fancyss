@@ -59,7 +59,10 @@ fss_admin_domain() {
 
 fss_admin_view_allowed() {
 	case "$#:$1" in
-	1:shunt-host|1:shunt-monitor|1:lan-clients|1:lan-clients-refresh|1:tailscale-peers|1:tailscale-peers-refresh|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:update-check|1:update-check-refresh|1:ping|1:status|1:status-native|1:status-cache|1:process|1:process-lite|1:process-net|1:process-probe|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:log-runtime-status|1:log-xray|1:log-chinadns|1:log-smartdns-audit|1:log-smartdns-error|1:log-vnode|1:test-cache|1:test-backup|1:test-live) return 0 ;;
+	1:rpc|1:dbus-bundle|1:dbus-fss|1:shunt-host|1:shunt-monitor|1:lan-clients|1:lan-clients-refresh|1:tailscale-peers|1:tailscale-peers-refresh|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:update-check|1:update-check-refresh|1:ping|1:status|1:status-native|1:status-cache|1:process|1:process-lite|1:process-net|1:process-probe|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:log-runtime-status|1:log-xray|1:log-chinadns|1:log-smartdns-audit|1:log-smartdns-error|1:log-vnode|1:test-cache|1:test-backup|1:test-live) return 0 ;;
+	2:dbus-bundle|2:dbus-fss) [ "$2" = gz ] ;;
+	2:dbus-get) case "$2" in ss|fss_data|fss_node|ss_subprof_) return 0 ;; *) return 1 ;; esac ;;
+	3:dbus-get) [ "$3" = gz ] && case "$2" in ss|fss_data|fss_node|ss_subprof_) return 0 ;; *) return 1 ;; esac ;;
 	2:apply-result|2:apply-log|2:apply-stream) fss_admin_uint "$2" && [ "${#2}" -le 8 ] ;;
 	2:shunt-preset-refs) fss_admin_profile "$2" ;;
 	2:shunt-node-refs|2:test-node) fss_admin_node "$2" ;;
@@ -70,7 +73,16 @@ fss_admin_view_allowed() {
 }
 fss_admin_control_allowed() {
 	case "$#:$1" in
-	1:start|1:restart|1:stop|1:ack-heartbeat|1:status-settings|1:update-settings|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush|1:router-proxy-save|1:sniff-exclude-save) return 0 ;;
+	1:start|1:restart|1:stop|1:ack-heartbeat|1:status-settings|1:update-settings|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush|1:router-proxy-save|1:sniff-exclude-save|1:subprof-save|1:subprof-delete|1:node-save|1:ui-pref-save|1:node-order-save) return 0 ;;
+	2:node-save) fss_admin_node_spec "$2" ;;
+	2:node-cache-prune) fss_admin_node "$2" ;;
+	3:validate-chain) fss_admin_node "$2" && fss_admin_node "$3" ;;
+	2:conf-action) case "$2" in 1|2|3|4|8|10|11|12|migrate_schema2) return 0 ;; *) return 1 ;; esac ;;
+	2:dismiss-notice) case "$2" in migration|reference) return 0 ;; *) return 1 ;; esac ;;
+	2:plugin-update) case "$2" in update|update-stable|update-prerelease) return 0 ;; *) return 1 ;; esac ;;
+	2:rule-update) case "$2" in 1|2) return 0 ;; *) return 1 ;; esac ;;
+	2:xray-update) [ "$2" = 2 ] ;;
+	2:reboot-job) [ "$2" = 1 ] ;;
 	2:dns-test) case "$2" in 1|2|3|4|5|6) return 0 ;; *) return 1 ;; esac ;;
 	3:dns-test) [ "$2" = 6 ] && fss_admin_domain "$3" ;;
 	4:dns-test) [ "$2" = 6 ] && fss_admin_domain "$3" && case "$4" in preset|custom) return 0 ;; *) return 1 ;; esac ;;
@@ -96,6 +108,14 @@ fss_admin_control_allowed() {
 		5) fss_admin_token "$3" ;;
 		*) return 1 ;;
 		esac ;;
+	*) return 1 ;;
+	esac
+}
+fss_admin_form_allowed() {
+	case "$1" in
+	test-group) [ "$#" = 1 ] ;;
+	start|stop|subscribe|status-settings|update-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save|router-proxy-save|sniff-exclude-save|conf-action|dismiss-notice|rule-update|reboot-job|subprof-save|subprof-delete|node-save|ui-pref-save|node-order-save)
+		fss_admin_control_allowed "$@" ;;
 	*) return 1 ;;
 	esac
 }

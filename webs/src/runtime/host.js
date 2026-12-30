@@ -615,21 +615,27 @@ export const ChainHelper = {
     if (!this.isLandingSupported(lId)) return callback(false, '所选落地节点协议不支持作为链式落地（落地仅支持 Xray 原生协议）！');
     const localErr = this.getDisableReason(rId, lId);
     if (localErr) return callback(false, `链式节点校验失败：${localErr}`);
+    const reqId = 1 + Math.floor(Math.random() * 99999999);
+    const onReply = (response) => {
+      const res = String((response && response.result) || '');
+      if (res.indexOf('ERR:') === 0) return callback(false, res.slice(4));
+      callback(true, '');
+    };
+    if (typeof w.fssAdminRequest === 'function') {
+      w.fssAdminRequest(reqId, ['run', 'validate-chain', rId, lId], onReply, () => callback(true, ''), { timeout: 10000 });
+      return;
+    }
     const $ = jq();
     if (!$) return callback(true, '');
-    const reqId = Math.floor(Math.random() * 100000000);
     $.ajax({
       type: 'POST',
+      contentType: 'application/json',
       cache: false,
       url: '/_api/',
       data: JSON.stringify({ id: reqId, method: 'ss_node_postsave.sh', params: ['validate_chain', rId, lId], fields: {} }),
       dataType: 'json',
       timeout: 10000,
-      success(response) {
-        const res = String((response && response.result) || '');
-        if (res.indexOf('ERR:') === 0) return callback(false, res.slice(4));
-        callback(true, '');
-      },
+      success: onReply,
       error() {
         callback(true, '');
       },
@@ -971,14 +977,19 @@ function cancel_schema2_postchange_jobs() {
 
 function schedule_schema2_node_direct_refresh() {
   if (get_node_storage_schema() !== 2) return;
-  const $ = jq();
-  if (!$) return;
   if (schema2NodeDirectTimer) clearTimeout(schema2NodeDirectTimer);
   schema2NodeDirectTimer = setTimeout(() => {
     schema2NodeDirectTimer = 0;
-    const id = Math.floor(Math.random() * 100000000);
+    const id = 1 + Math.floor(Math.random() * 99999999);
+    if (typeof w.fssAdminRequest === 'function') {
+      w.fssAdminRequest(id, ['run', 'node-direct-refresh'], () => {}, () => {});
+      return;
+    }
+    const $ = jq();
+    if (!$) return;
     $.ajax({
       type: 'POST',
+      contentType: 'application/json',
       cache: false,
       url: '/_api/',
       data: JSON.stringify({ id, method: 'ss_admin.sh', params: ['run,node-direct-refresh'], fields: {} }),
@@ -989,14 +1000,19 @@ function schedule_schema2_node_direct_refresh() {
 
 function schedule_schema2_webtest_warm() {
   if (get_node_storage_schema() !== 2) return;
-  const $ = jq();
-  if (!$) return;
   if (schema2WebtestWarmTimer) clearTimeout(schema2WebtestWarmTimer);
   schema2WebtestWarmTimer = setTimeout(() => {
     schema2WebtestWarmTimer = 0;
-    const id = Math.floor(Math.random() * 100000000);
+    const id = 1 + Math.floor(Math.random() * 99999999);
+    if (typeof w.fssAdminRequest === 'function') {
+      w.fssAdminRequest(id, ['run', 'test-warm'], () => {}, () => {});
+      return;
+    }
+    const $ = jq();
+    if (!$) return;
     $.ajax({
       type: 'POST',
+      contentType: 'application/json',
       cache: false,
       url: '/_api/',
       data: JSON.stringify({ id, method: 'ss_admin.sh', params: ['run,test-warm'], fields: {} }),
@@ -1584,22 +1600,53 @@ function apply_subscription_profiles_result(result) {
   set_subscription_profiles_state(payload);
 }
 
+function unwrap_dbus_result_entry(raw) {
+  return raw && raw.result && raw.result[0] && typeof raw.result[0] === 'object' ? raw.result[0] : {};
+}
+
+function fetch_dbus_ws_json(view, wantGz) {
+  return wait_ws_probe_ready(2000).then((wsOk) => {
+    if (!wsOk || typeof w.fssAdminReadWs !== 'function') return null;
+    return new Promise((resolve) => {
+      w.fssAdminReadWs(view, {
+        gzip: !!wantGz,
+        timeout: 15000,
+        success(text) {
+          try {
+            const parsed = JSON.parse(String(text || ''));
+            resolve(parsed && typeof parsed === 'object' ? parsed : null);
+          } catch {
+            resolve(null);
+          }
+        },
+        error() {
+          resolve(null);
+        },
+      });
+    });
+  });
+}
+
+function fetch_dbus_prefix(prefix, extraOpts) {
+  const wantGz = prefix === 'fss_node' || prefix === 'ss';
+  return fetch_dbus_ws_json(`dbus-get ${prefix}`, wantGz).then((parsed) => {
+    if (parsed && parsed.result) {
+      return { ok: true, result: unwrap_dbus_result_entry(parsed) };
+    }
+    const $ = jq();
+    if (!$) return { ok: false, result: null };
+    return fetch_dbus_json($, `/_api/${prefix}`, extraOpts);
+  });
+}
+
 function fetch_subscription_profiles_dbus(cb) {
-  const $ = jq();
-  if (!$) { if (typeof cb === 'function') cb(false, subscribeProfilesState); return; }
-  $.ajax({
-    type: 'GET',
-    url: '/_api/ss_subprof_',
-    dataType: 'json',
-    cache: false,
-    success(data) {
-      const result = data && data.result && data.result[0] ? data.result[0] : {};
-      apply_subscription_profiles_result(result);
+  fetch_dbus_prefix('ss_subprof_').then((res) => {
+    if (res && res.ok) {
+      apply_subscription_profiles_result(res.result || {});
       if (typeof cb === 'function') cb(true, subscribeProfilesState);
-    },
-    error() {
+    } else {
       if (typeof cb === 'function') cb(false, subscribeProfilesState);
-    },
+    }
   });
 }
 
@@ -1622,21 +1669,10 @@ function apply_fss_data_result(result) {
 }
 
 function get_fss_data(cb) {
-  const $ = jq();
-  if (!$) { if (typeof cb === 'function') cb(db_fss); return; }
-  return $.ajax({
-    type: 'GET',
-    url: '/_api/fss_data',
-    dataType: 'json',
-    cache: false,
-    success(data) {
-      const result = data && data.result && data.result[0] ? data.result[0] : {};
-      apply_fss_data_result(result);
-      if (typeof cb === 'function') cb(db_fss);
-    },
-    error() {
-      if (typeof cb === 'function') cb(db_fss);
-    },
+  return fetch_dbus_prefix('fss_data').then((res) => {
+    if (res && res.ok) apply_fss_data_result(res.result || {});
+    if (typeof cb === 'function') cb(db_fss);
+    return db_fss;
   });
 }
 
@@ -1651,21 +1687,10 @@ function apply_fss_node_result(result) {
 }
 
 function get_fss_node_data(cb) {
-  const $ = jq();
-  if (!$) { if (typeof cb === 'function') cb(db_fss); return; }
-  return $.ajax({
-    type: 'GET',
-    url: '/_api/fss_node',
-    dataType: 'json',
-    cache: false,
-    success(data) {
-      const result = data && data.result && data.result[0] ? data.result[0] : {};
-      apply_fss_node_result(result);
-      if (typeof cb === 'function') cb(db_fss);
-    },
-    error() {
-      if (typeof cb === 'function') cb(db_fss);
-    },
+  return fetch_dbus_prefix('fss_node').then((res) => {
+    if (res && res.ok) apply_fss_node_result(res.result || {});
+    if (typeof cb === 'function') cb(db_fss);
+    return db_fss;
   });
 }
 
@@ -1693,15 +1718,38 @@ function apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes) {
   if (subProfRes && subProfRes.ok) apply_subscription_profiles_result(subProfRes.result);
 }
 
+function fetch_dbus_bundle_or_http(includeSs, ssExtraOpts) {
+  const view = includeSs ? 'dbus-bundle' : 'dbus-fss';
+  return fetch_dbus_ws_json(view, true).then((parsed) => {
+    if (parsed && (!includeSs || (parsed.ss && parsed.ss.result)) && parsed.fss_data && parsed.fss_node) {
+      return {
+        ssRes: includeSs ? { ok: true, result: unwrap_dbus_result_entry(parsed.ss) } : null,
+        fssDataRes: { ok: true, result: unwrap_dbus_result_entry(parsed.fss_data) },
+        fssNodeRes: { ok: true, result: unwrap_dbus_result_entry(parsed.fss_node) },
+        subProfRes: { ok: true, result: unwrap_dbus_result_entry(parsed.ss_subprof) },
+      };
+    }
+    const $ = jq();
+    if (!$) return null;
+    if (includeSs) {
+      return Promise.all([
+        fetch_dbus_json($, '/_api/ss', ssExtraOpts),
+        fetch_dbus_json($, '/_api/fss_data'),
+        fetch_dbus_json($, '/_api/fss_node'),
+        fetch_dbus_json($, '/_api/ss_subprof_'),
+      ]).then(([ssRes, fssDataRes, fssNodeRes, subProfRes]) => ({ ssRes, fssDataRes, fssNodeRes, subProfRes }));
+    }
+    return Promise.all([
+      fetch_dbus_json($, '/_api/fss_data'),
+      fetch_dbus_json($, '/_api/fss_node'),
+      fetch_dbus_json($, '/_api/ss_subprof_'),
+    ]).then(([fssDataRes, fssNodeRes, subProfRes]) => ({ ssRes: null, fssDataRes, fssNodeRes, subProfRes }));
+  });
+}
+
 function refresh_fss_bundle(cb) {
-  const $ = jq();
-  if (!$) { if (typeof cb === 'function') cb(db_fss); return; }
-  Promise.all([
-    fetch_dbus_json($, '/_api/fss_data'),
-    fetch_dbus_json($, '/_api/fss_node'),
-    fetch_dbus_json($, '/_api/ss_subprof_'),
-  ]).then(([fssDataRes, fssNodeRes, subProfRes]) => {
-    apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes);
+  return fetch_dbus_bundle_or_http(false).then((bundle) => {
+    if (bundle) apply_fss_bundle_results(bundle.fssDataRes, bundle.fssNodeRes, bundle.subProfRes);
     if (typeof cb === 'function') cb(db_fss);
   });
 }
@@ -1720,8 +1768,7 @@ function need_auto_migrate_nodes() {
 function auto_migrate_node_storage(cb) {
   node_auto_migrate_attempted = true;
   fssUi.showHotToast({ running: true, title: '正在升级节点数据结构', step: '检测到旧版节点格式，自动迁移至 schema2…' });
-  const $ = jq();
-  const id = Math.floor(Math.random() * 100000000);
+  const id = 1 + Math.floor(Math.random() * 99999999);
   const poll = (retry) => {
     get_fss_data((d) => {
       if (d && d.fss_data_schema == '2') {
@@ -1738,38 +1785,39 @@ function auto_migrate_node_storage(cb) {
       setTimeout(() => poll(retry + 1), 500);
     });
   };
+  const onErr = () => {
+    fssUi.hideHotToast();
+    fssUi.msg('节点数据自动升级失败，暂时继续使用旧版结构', { tone: 'warn' });
+    if (typeof cb === 'function') cb(false);
+    return true;
+  };
+  if (typeof w.fssAdminControl === 'function') {
+    w.fssAdminControl(id, ['conf-action', 'migrate_schema2'], null, () => poll(0), onErr);
+    return;
+  }
+  const $ = jq();
   $.ajax({
     type: 'POST',
+    contentType: 'application/json',
     url: '/_api/',
     data: JSON.stringify({ id, method: 'ss_conf.sh', params: ['migrate_schema2'], fields: '' }),
     dataType: 'json',
     success() { poll(0); },
-    error() {
-      fssUi.hideHotToast();
-      fssUi.msg('节点数据自动升级失败，暂时继续使用旧版结构', { tone: 'warn' });
-      if (typeof cb === 'function') cb(false);
-    },
+    error: onErr,
   });
 }
 
 export function refresh_dbss(cb) {
-  const $ = jq();
-  if (!$) { if (typeof cb === 'function') cb(); return; }
-  return Promise.all([
-    fetch_dbus_json($, '/_api/ss'),
-    fetch_dbus_json($, '/_api/fss_data'),
-    fetch_dbus_json($, '/_api/fss_node'),
-    fetch_dbus_json($, '/_api/ss_subprof_'),
-  ]).then(([ssRes, fssDataRes, fssNodeRes, subProfRes]) => {
-    if (!ssRes.ok) {
+  return fetch_dbus_bundle_or_http(true).then((bundle) => {
+    if (!bundle || !bundle.ssRes || !bundle.ssRes.ok) {
       if (typeof cb === 'function') cb(false);
       return;
     }
-    db_ss = ssRes.result || {};
+    db_ss = bundle.ssRes.result || {};
     sync_pkg_runtime_meta();
     normalize_latency_val();
     hydrateSmartdnsFromDb();
-    apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes);
+    apply_fss_bundle_results(bundle.fssDataRes, bundle.fssNodeRes, bundle.subProfRes);
     generate_node_info();
     notify_vue_nodes_sync(true);
     sync_status_polling_after_dbus_refresh();
@@ -1795,25 +1843,18 @@ export function refresh_table(cb) {
 }
 
 export function get_dbus_data(cb) {
-  const $ = jq();
-  if (!$) { if (typeof cb === 'function') cb(false); return; }
-  return Promise.all([
-    fetch_dbus_json($, '/_api/ss', { timeout: 0 }),
-    fetch_dbus_json($, '/_api/fss_data'),
-    fetch_dbus_json($, '/_api/fss_node'),
-    fetch_dbus_json($, '/_api/ss_subprof_'),
-  ]).then(([ssRes, fssDataRes, fssNodeRes, subProfRes]) => {
-    if (!ssRes.ok) {
+  return fetch_dbus_bundle_or_http(true, { timeout: 0 }).then((bundle) => {
+    if (!bundle || !bundle.ssRes || !bundle.ssRes.ok) {
       shellState.loading = false;
       shellState.loadError = 'skipd 数据读取错误，请检查路由器连接或重新登录。';
       fssUi.alert('数据读取失败', 'skipd 数据读取错误，请检查管理会话或刷新后重试！', 'danger');
       if (typeof cb === 'function') cb(false);
       return;
     }
-    db_ss = ssRes.result || {};
+    db_ss = bundle.ssRes.result || {};
     sync_pkg_runtime_meta();
     normalize_latency_val();
-    apply_fss_bundle_results(fssDataRes, fssNodeRes, subProfRes);
+    apply_fss_bundle_results(bundle.fssDataRes, bundle.fssNodeRes, bundle.subProfRes);
 
     function finishHydrate() {
       hydrateSmartdnsFromDb();
@@ -1856,15 +1897,22 @@ export function get_dbus_data(cb) {
 
 function close_node_migration_notice() {
   if (db_fss.fss_data_migration_notice != '1') return;
+  const id = 1 + Math.floor(Math.random() * 99999999);
+  const fields = { fss_data_migration_notice: '0' };
+  const onOk = () => { db_fss.fss_data_migration_notice = '0'; };
+  if (typeof w.fssAdminControl === 'function') {
+    w.fssAdminControl(id, ['dismiss-notice', 'migration'], fields, onOk, () => true);
+    return;
+  }
   const $ = jq();
-  const id = Math.floor(Math.random() * 100000000);
   $.ajax({
     type: 'POST',
+    contentType: 'application/json',
     cache: false,
     url: '/_api/',
-    data: JSON.stringify({ id, method: 'dummy_script.sh', params: [], fields: { fss_data_migration_notice: '0' } }),
+    data: JSON.stringify({ id, method: 'dummy_script.sh', params: [], fields }),
     dataType: 'json',
-    success() { db_fss.fss_data_migration_notice = '0'; },
+    success: onOk,
   });
 }
 
@@ -1899,29 +1947,31 @@ function check_node_migration_notice() {
 
 function close_reference_notice() {
   if (!db_fss.fss_data_reference_notice && !db_fss.fss_data_reference_notice_ts) return;
+  const id = 1 + Math.floor(Math.random() * 99999999);
+  const fields = {
+    fss_data_reference_notice: '',
+    fss_data_reference_notice_ts: '',
+    fss_reference_notice: '',
+    fss_reference_notice_ts: '',
+  };
+  const onOk = () => {
+    db_fss.fss_data_reference_notice = '';
+    db_fss.fss_data_reference_notice_ts = '';
+    referenceNoticeShownTs = '';
+  };
+  if (typeof w.fssAdminControl === 'function') {
+    w.fssAdminControl(id, ['dismiss-notice', 'reference'], fields, onOk, () => true);
+    return;
+  }
   const $ = jq();
-  const id = Math.floor(Math.random() * 100000000);
   $.ajax({
     type: 'POST',
+    contentType: 'application/json',
     cache: false,
     url: '/_api/',
-    data: JSON.stringify({
-      id,
-      method: 'dummy_script.sh',
-      params: [],
-      fields: {
-        fss_data_reference_notice: '',
-        fss_data_reference_notice_ts: '',
-        fss_reference_notice: '',
-        fss_reference_notice_ts: '',
-      },
-    }),
+    data: JSON.stringify({ id, method: 'dummy_script.sh', params: [], fields }),
     dataType: 'json',
-    success() {
-      db_fss.fss_data_reference_notice = '';
-      db_fss.fss_data_reference_notice_ts = '';
-      referenceNoticeShownTs = '';
-    },
+    success: onOk,
   });
 }
 
@@ -2711,7 +2761,7 @@ export function get_realtime_log() {
 export function push_data(script, arg, obj, flag) {
   const $ = jq();
   if (!flag) showSSLoadingBar();
-  const id = Math.floor(Math.random() * 100000000);
+  const id = 1 + Math.floor(Math.random() * 99999999);
   const actionProfile = get_backend_action_profile(script, flag);
   if (script === 'ss_config.sh') attach_schema2_postsave_marker(obj);
   let postData = { id, method: script, params: [arg], fields: obj };
@@ -2727,18 +2777,34 @@ export function push_data(script, arg, obj, flag) {
       fssUi.msg('已有更新任务正在执行，请稍后重试。', { tone: 'warn' });
       return;
     }
-    if (!response || response.result != id) return;
+    if (!response || String(response.result) !== String(id)) return;
     if (flag == '1') {
       if (typeof location !== 'undefined') location.reload();
     } else if (flag != '2' && actionProfile.logMode !== 'realtime') {
       get_realtime_log();
     }
   }
-  if (script === 'ss_config.sh' && typeof w.fssAdminControl === 'function') {
-    w.fssAdminControl(id, [arg], obj, success);
-    return;
+  function onFail(msg) {
+    clear_realtime_log_start();
+    if (!flag) dismiss_loading_bar_without_refresh();
+    fssUi.msg(msg || '操作未确认，请检查管理会话、参数和任务状态。', { tone: 'danger' });
+    return true;
   }
-  $.ajax({ type: 'POST', cache: false, url: '/_api/', data: JSON.stringify(postData), dataType: 'json', success });
+  if (typeof w.fssAdminControl === 'function') {
+    const argStr = String(arg == null ? '' : arg);
+    let adminOp = null;
+    if (script === 'ss_config.sh') adminOp = [argStr];
+    else if (script === 'ss_conf.sh') adminOp = ['conf-action', argStr];
+    else if (script === 'ss_update.sh') adminOp = ['plugin-update', argStr];
+    else if (script === 'ss_rule_update.sh') adminOp = ['rule-update', argStr];
+    else if (script === 'ss_xray.sh') adminOp = ['xray-update', argStr];
+    else if (script === 'ss_reboot_job.sh') adminOp = ['reboot-job', argStr];
+    if (adminOp) {
+      w.fssAdminControl(id, adminOp, obj, success, onFail);
+      return;
+    }
+  }
+  $.ajax({ type: 'POST', contentType: 'application/json', cache: false, url: '/_api/', data: JSON.stringify(postData), dataType: 'json', success });
 }
 
 // ============================================================================
@@ -3889,44 +3955,51 @@ export function latency_test(action) {
     batch_ws_completed = false;
   }
   autoLatencyCheckInFlight = true;
-  const id = Math.floor(Math.random() * 100000000);
+  const id = 1 + Math.floor(Math.random() * 99999999);
+  const onSuccess = (resp) => {
+    autoLatencyCheckInFlight = false;
+    const r = String((resp && resp.result) || '');
+    if (action == '2' && (r.indexOf('ok1') === 0 || r.indexOf('ok4') === 0 || r.indexOf('ok5') === 0)) {
+      reset_latency_reads();
+      if (r.indexOf('ok4') === 0) invalidLatencyIds = {};
+      batch_test_running = true;
+      batch_stop_pending = false;
+      if (r.indexOf('ok5') === 0) fssUi.msg('节点配置缓存正在重建，请稍候。', { tone: 'info' });
+      notify_vue_nodes_sync(true);
+      if (!start_latency_ws(action)) {
+        batchLatencyPollSeq += 1;
+        get_latency_data(action, batchLatencyPollSeq);
+      }
+      return;
+    }
+    batch_test_running = false;
+    batch_stop_pending = false;
+    close_latency_ws();
+    load_latency_cache();
+    notify_vue_nodes_sync(true);
+  };
+  const onError = () => {
+    autoLatencyCheckInFlight = false;
+    batch_test_running = false;
+    batch_stop_pending = false;
+    close_latency_ws();
+    notify_vue_nodes_sync(true);
+  };
+  if (typeof w.fssAdminRequest === 'function') {
+    w.fssAdminRequest(id, ['run', 'test-auto'], onSuccess, onError, { timeout: 60000 });
+    return;
+  }
   $.ajax({
     type: 'POST',
+    contentType: 'application/json',
     async: true,
     cache: false,
     url: '/_api/',
     data: JSON.stringify({ id, method: 'ss_admin.sh', params: ['run,test-auto'], fields: {} }),
     dataType: 'json',
     timeout: 60000,
-    success(resp) {
-      autoLatencyCheckInFlight = false;
-      const r = String((resp && resp.result) || '');
-      if (action == '2' && (r.indexOf('ok1') === 0 || r.indexOf('ok4') === 0 || r.indexOf('ok5') === 0)) {
-        reset_latency_reads();
-        if (r.indexOf('ok4') === 0) invalidLatencyIds = {};
-        batch_test_running = true;
-        batch_stop_pending = false;
-        if (r.indexOf('ok5') === 0) fssUi.msg('节点配置缓存正在重建，请稍候。', { tone: 'info' });
-        notify_vue_nodes_sync(true);
-        if (!start_latency_ws(action)) {
-          batchLatencyPollSeq += 1;
-          get_latency_data(action, batchLatencyPollSeq);
-        }
-        return;
-      }
-      batch_test_running = false;
-      batch_stop_pending = false;
-      close_latency_ws();
-      load_latency_cache();
-      notify_vue_nodes_sync(true);
-    },
-    error() {
-      autoLatencyCheckInFlight = false;
-      batch_test_running = false;
-      batch_stop_pending = false;
-      close_latency_ws();
-      notify_vue_nodes_sync(true);
-    },
+    success: onSuccess,
+    error: onError,
   });
 }
 
@@ -4460,6 +4533,20 @@ function prepare_route_file(arg, cb) {
     return;
   }
   const id = 1 + Math.floor(Math.random() * 99999999);
+  const onResp = (resp) => {
+    if (resp && String(resp.result) === String(id)) {
+      setTimeout(() => poll_route_file_ready(arg, meta, 0, 0, 0), meta.probeDelay || 600);
+    } else {
+      flush_route_file_callbacks(arg, false, '路由器未确认导出任务（可能登录已过期），请刷新后重试。', false);
+    }
+  };
+  if (typeof w.fssAdminControl === 'function') {
+    w.fssAdminControl(id, ['conf-action', String(arg)], null, onResp, (msg) => {
+      flush_route_file_callbacks(arg, false, msg || '路由器未确认导出任务（可能登录已过期），请刷新后重试。', false);
+      return true;
+    }, { timeout: 30000 });
+    return;
+  }
   $.ajax({
     type: 'POST',
     contentType: 'application/json',
@@ -4469,13 +4556,7 @@ function prepare_route_file(arg, cb) {
     timeout: 30000,
     data: JSON.stringify({ id, method: 'ss_conf.sh', params: [String(arg)], fields: {} }),
     dataType: 'json',
-    success(resp) {
-      if (resp && String(resp.result) === String(id)) {
-        setTimeout(() => poll_route_file_ready(arg, meta, 0, 0, 0), meta.probeDelay || 600);
-      } else {
-        flush_route_file_callbacks(arg, false, '路由器未确认导出任务（可能登录已过期），请刷新后重试。', false);
-      }
-    },
+    success: onResp,
     error(xhr, textStatus) {
       flush_route_file_callbacks(arg, false, format_route_http_error('发起导出任务', xhr, textStatus), false);
     },
@@ -4656,6 +4737,40 @@ export function download_route_file(arg, cb) {
     return;
   }
   const id = 1 + Math.floor(Math.random() * 99999999);
+  const onFail = (msg) => {
+    const errMsg = msg || (arg == 2 ? '路由器未确认插件打包请求（可能登录已过期），请刷新后重试。' : '路由器未确认下载请求，请刷新后重试。');
+    if (arg == 2) {
+      prepared_route_files[2] = false;
+      route_file_log_outcomes[2] = 'err';
+      route_file_log_errors[2] = errMsg;
+      clear_realtime_log_start();
+      clear_text_file_poll_state('realtime_log');
+      fssUi.finishLogModal({ note: errMsg, ok: false });
+    }
+    if (typeof cb === 'function') cb(false, errMsg);
+    return true;
+  };
+  const onResp = (resp) => {
+    if (resp && String(resp.result) === String(id)) {
+      if (arg == 2) {
+        setTimeout(() => poll_plugin_pack_ready(0, cb, 0, 0), 800);
+      } else if (arg == 10) {
+        const fname = `${dns_log.ss_basic_logname || 'dns_cdn'}.txt`;
+        direct_download_file(`/_root/files/${fname}`, fname);
+        if (typeof cb === 'function') cb(true, '');
+      } else if (arg == 11) {
+        direct_download_file('/_root/files/dns_dig_result.txt', 'dns_dig_result.txt');
+        if (typeof cb === 'function') cb(true, '');
+      }
+    } else {
+      onFail('');
+    }
+  };
+  if (typeof w.fssAdminControl === 'function') {
+    const postFields = arg == 10 ? { ss_basic_logname: String(dns_log.ss_basic_logname || 'dns_cdn') } : null;
+    w.fssAdminControl(id, ['conf-action', String(arg)], postFields, onResp, onFail, { timeout: 30000 });
+    return;
+  }
   $.ajax({
     type: 'POST',
     contentType: 'application/json',
@@ -4665,42 +4780,9 @@ export function download_route_file(arg, cb) {
     timeout: 30000,
     data: JSON.stringify({ id, method: 'ss_conf.sh', params: [String(arg)], fields: dbusTmp }),
     dataType: 'json',
-    success(resp) {
-      if (resp && String(resp.result) === String(id)) {
-        if (arg == 2) {
-          setTimeout(() => poll_plugin_pack_ready(0, cb, 0, 0), 800);
-        } else if (arg == 10) {
-          const fname = `${dns_log.ss_basic_logname || 'dns_cdn'}.txt`;
-          direct_download_file(`/_root/files/${fname}`, fname);
-          if (typeof cb === 'function') cb(true, '');
-        } else if (arg == 11) {
-          direct_download_file('/_root/files/dns_dig_result.txt', 'dns_dig_result.txt');
-          if (typeof cb === 'function') cb(true, '');
-        }
-      } else {
-        const msg = arg == 2 ? '路由器未确认插件打包请求（可能登录已过期），请刷新后重试。' : '路由器未确认下载请求，请刷新后重试。';
-        if (arg == 2) {
-          prepared_route_files[2] = false;
-          route_file_log_outcomes[2] = 'err';
-          route_file_log_errors[2] = msg;
-          clear_realtime_log_start();
-          clear_text_file_poll_state('realtime_log');
-          fssUi.finishLogModal({ note: msg, ok: false });
-        }
-        if (typeof cb === 'function') cb(false, msg);
-      }
-    },
+    success: onResp,
     error(xhr, textStatus) {
-      const msg = format_route_http_error(arg == 2 ? '发起插件打包任务' : '发起下载任务', xhr, textStatus);
-      if (arg == 2) {
-        prepared_route_files[2] = false;
-        route_file_log_outcomes[2] = 'err';
-        route_file_log_errors[2] = msg;
-        clear_realtime_log_start();
-        clear_text_file_poll_state('realtime_log');
-        fssUi.finishLogModal({ note: msg, ok: false });
-      }
-      if (typeof cb === 'function') cb(false, msg);
+      onFail(format_route_http_error(arg == 2 ? '发起插件打包任务' : '发起下载任务', xhr, textStatus));
     },
   });
 }
@@ -5001,11 +5083,17 @@ export function message_show() {
 // ============================================================================
 
 function schedule_schema2_node_cache_prune(nodeId) {
+  if (!nodeId) return;
+  const id = 1 + Math.floor(Math.random() * 99999999);
+  if (typeof w.fssAdminRequest === 'function') {
+    w.fssAdminRequest(id, ['run', 'node-cache-prune', String(nodeId)], () => {}, () => {});
+    return;
+  }
   const $ = jq();
-  if (!$ || !nodeId) return;
-  const id = Math.floor(Math.random() * 100000000);
+  if (!$) return;
   $.ajax({
     type: 'POST',
+    contentType: 'application/json',
     cache: false,
     url: '/_api/',
     data: JSON.stringify({ id, method: 'ss_admin.sh', params: [`run,node-cache-prune,${nodeId}`], fields: {} }),
@@ -5118,10 +5206,32 @@ export function switchTab(tabIdx) {
 // ============================================================================
 
 export function call_script_api(method, params, fields, cb, timeout) {
+  const id = 1 + Math.floor(Math.random() * 99999999);
+  if (method === 'ss_subscribe_profile.sh' && typeof w.fssAdminControl === 'function') {
+    const act = Array.isArray(params) && params[0] ? String(params[0]) : '';
+    const op = act === 'save' ? ['subprof-save'] : (act === 'delete' ? ['subprof-delete'] : null);
+    if (op) {
+      w.fssAdminControl(
+        id,
+        op,
+        fields || {},
+        (resp) => {
+          if (resp && String(resp.result) === String(id)) cb(true, resp.payload || null, null);
+          else cb(false, null, (resp && (resp.error || resp.result)) || null);
+        },
+        (_msg, reason) => {
+          cb(false, null, reason || null);
+          return true;
+        },
+        { timeout: Math.max(timeout || 0, 60000) }
+      );
+      return;
+    }
+  }
   const $ = jq();
-  const id = Math.floor(Math.random() * 100000000);
   $.ajax({
     type: 'POST',
+    contentType: 'application/json',
     cache: false,
     timeout,
     url: '/_api/',
@@ -5718,7 +5828,7 @@ function saveNodeFromVue(payload) {
       if (cfgErrClearFields && Object.prototype.hasOwnProperty.call(cfgErrClearFields, 'fss_data_cfg_err_map')) {
         filteredNs.fss_data_cfg_err_map = cfgErrClearFields.fss_data_cfg_err_map;
       }
-      const reqId = Math.floor(Math.random() * 100000000);
+      const reqId = 1 + Math.floor(Math.random() * 99999999);
       const postData = build_schema2_postsave_request(reqId, filteredNs) || { id: reqId, method: 'dummy_script.sh', params: [], fields: filteredNs };
 
       if (cfgErrClearFields && Object.prototype.hasOwnProperty.call(cfgErrClearFields, 'fss_data_cfg_err_map')) {
@@ -5737,25 +5847,37 @@ function saveNodeFromVue(payload) {
         notify_vue_nodes_sync(true);
       }
 
+      const onOk = () => {
+        schedule_schema2_node_direct_refresh();
+        schedule_schema2_webtest_warm();
+        if (w.fssShuntPage && typeof w.fssShuntPage.invalidate === 'function') w.fssShuntPage.invalidate();
+        refresh_table(() => notify_vue_nodes_sync(true));
+        const msg = `节点「${nameVal}」${isEdit ? '已保存！' : '添加成功！'}`;
+        fssUi.msg(msg, { tone: 'success', time: 1800 });
+        resolve({ ok: true, nodeId: targetId, message: msg });
+      };
+      const onErr = (msg) => {
+        resolve({ ok: false, error: msg || `${isEdit ? '保存' : '添加'}节点失败，请检查网络连接后重试。` });
+        return true;
+      };
+      if (typeof w.fssAdminControl === 'function') {
+        const rebuildIds = postData.method === 'ss_node_postsave.sh' && postData.params && postData.params[1]
+          ? String(postData.params[1]).replace(/,/g, '.')
+          : '';
+        const op = rebuildIds ? ['node-save', rebuildIds] : ['node-save'];
+        w.fssAdminControl(reqId, op, filteredNs, onOk, onErr);
+        return;
+      }
       const $ = jq();
       $.ajax({
         type: 'POST',
+        contentType: 'application/json',
         cache: false,
         url: '/_api/',
         data: JSON.stringify(postData),
         dataType: 'json',
-        success() {
-          schedule_schema2_node_direct_refresh();
-          schedule_schema2_webtest_warm();
-          if (w.fssShuntPage && typeof w.fssShuntPage.invalidate === 'function') w.fssShuntPage.invalidate();
-          refresh_table(() => notify_vue_nodes_sync(true));
-          const msg = `节点「${nameVal}」${isEdit ? '已保存！' : '添加成功！'}`;
-          fssUi.msg(msg, { tone: 'success', time: 1800 });
-          resolve({ ok: true, nodeId: targetId, message: msg });
-        },
-        error() {
-          resolve({ ok: false, error: `${isEdit ? '保存' : '添加'}节点失败，请检查网络连接后重试。` });
-        },
+        success: onOk,
+        error() { onErr(''); },
       });
     };
 
@@ -6609,16 +6731,23 @@ function buildPagesHostBridge() {
         if (dbusKey === 'ss_basic_hero_theme') {
           shellState.uptime.heroTheme = strVal;
         }
+        const id = 1 + Math.floor(Math.random() * 99999999);
+        const onOk = () => { notify_vue_nodes_sync(true); resolve({ ok: true }); };
+        const onErr = (msg) => { resolve({ ok: false, message: msg || '保存界面偏好失败，请检查登录状态' }); return true; };
+        if (typeof w.fssAdminControl === 'function') {
+          w.fssAdminControl(id, ['ui-pref-save'], { [dbusKey]: strVal }, onOk, onErr);
+          return;
+        }
         const $ = jq();
-        const id = Math.floor(Math.random() * 100000000);
         $.ajax({
           type: 'POST',
+          contentType: 'application/json',
           cache: false,
           url: '/_api/',
           data: JSON.stringify({ id, method: 'dummy_script.sh', params: [], fields: { [dbusKey]: strVal } }),
           dataType: 'json',
-          success() { notify_vue_nodes_sync(true); resolve({ ok: true }); },
-          error() { resolve({ ok: false, message: '保存界面偏好失败，请检查登录状态' }); },
+          success: onOk,
+          error() { onErr(''); },
         });
       });
     },
@@ -6826,10 +6955,18 @@ export function initFssRuntime() {
     db_ss.ss_basic_node_card_order = clean.join(',');
     notify_vue_nodes_sync(true);
     if (!Object.keys(fields).length) return;
+    const id = 1 + Math.floor(Math.random() * 99999999);
+    if (typeof w.fssAdminControl === 'function') {
+      w.fssAdminControl(id, ['node-order-save'], fields, () => {}, () => {
+        fssUi.msg('卡片顺序保存失败，请刷新后重试', { tone: 'danger' });
+        return true;
+      });
+      return;
+    }
     const $ = jq();
-    const id = Math.floor(Math.random() * 100000000);
     $.ajax({
       type: 'POST',
+      contentType: 'application/json',
       cache: false,
       url: '/_api/',
       data: JSON.stringify({ id, method: 'dummy_script.sh', params: [], fields }),

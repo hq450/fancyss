@@ -22,7 +22,7 @@ challenge_dir=
 FSS_WS_CURSOR="/tmp/.fss_ws_cur.$$"
 cleanup() {
 	[ -z "$challenge_dir" ] || rm -rf "$challenge_dir"
-	rm -f "$FSS_WS_CURSOR" 2>/dev/null
+	rm -f "$FSS_WS_CURSOR" "/tmp/.fss_ws_rpc_$$" 2>/dev/null
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
@@ -69,6 +69,105 @@ authorize() {
 . /koolshare/scripts/ss_admin_views.sh
 FSS_WS_MODE=1
 
+fss_ws_rpc_emit_reply() {
+	local resp_file="$1"
+	[ -s "$resp_file" ] || return 1
+	base64 <"$resp_file" | awk '{
+		gsub(/[ \t\r\n]/, "")
+		s = s $0
+		while (length(s) >= 768) {
+			print "__FSS_B64__ " substr(s, 1, 768)
+			fflush()
+			s = substr(s, 769)
+			n++
+		}
+	} END {
+		if (length(s)) {
+			print "__FSS_B64__ " s
+			fflush()
+			n++
+		}
+		if (!n) exit 1
+	}'
+}
+
+fss_ws_rpc_exec_wire() {
+	local rpc_id="$1" wire="$2" resp_file="/tmp/.fss_ws_rpc_$$"
+	rm -f "$resp_file" 2>/dev/null || :
+	curl -fsS --noproxy '*' --max-time 65 -H 'Content-Type: application/json' \
+		-d "{\"id\":${rpc_id},\"method\":\"ss_admin.sh\",\"params\":[\"${wire}\"],\"fields\":{}}" \
+		http://127.0.0.1:3030/_api/ >"$resp_file" 2>/dev/null || {
+		rm -f "$resp_file" 2>/dev/null || :
+		return 1
+	}
+	fss_ws_rpc_emit_reply "$resp_file" || {
+		rm -f "$resp_file" 2>/dev/null || :
+		return 1
+	}
+	rm -f "$resp_file" 2>/dev/null || :
+	return 0
+}
+
+fss_ws_rpc_handle() {
+	local cmd rpc_id arg1 arg2 arg3 extra token dir part_idx line chunk want received=0
+	printf 'RPC-READY %s\n' "$last_nonce"
+	IFS=' ' read -r -t 20 cmd rpc_id arg1 arg2 arg3 extra || return 1
+	fss_admin_uint "$rpc_id" && [ "${#rpc_id}" -le 8 ] || return 1
+	case "$cmd" in
+	RUN)
+		[ -n "$arg1" ] && [ -z "$arg2" ] && [ "${#arg1}" -le 1200 ] || return 1
+		case "$arg1" in
+		run,*|apply,*) ;;
+		*) return 1 ;;
+		esac
+		case "$arg1" in ''|,*|*,|*,,*|*[!a-zA-Z0-9,._/+=-]*) return 1 ;; esac
+		fss_ws_rpc_exec_wire "$rpc_id" "$arg1" || return 1
+		printf 'FSS-END %s\n' "$last_nonce"
+		return 0
+		;;
+	BEGIN)
+		[ -n "$arg1" ] && [ -n "$arg2" ] && [ -n "$arg3" ] && [ -z "$extra" ] || return 1
+		fss_admin_uint "$arg1" && fss_admin_uint "$arg2" || return 1
+		[ "$arg1" -ge 1 ] && [ "$arg1" -le 4194304 ] && [ "$arg2" -ge 1 ] && [ "$arg2" -le 2048 ] || return 1
+		[ "$arg2" = "$(((arg1 + 2047) / 2048))" ] || return 1
+		case "$arg3" in ''|,*|*,|*,,*|*[!a-zA-Z0-9,._/+=-]*) return 1 ;; esac
+		IFS=,; set -- $arg3; unset IFS
+		fss_admin_form_allowed "$@" || return 1
+		[ "$1" != test-group ] || [ "$arg1" -le 90000 ] || return 1
+		token=$(fss_admin_new_form) || return 1
+		dir=$fss_admin_fields_root/$token
+		challenge_dir=$dir
+		printf '%s\n' "$*" >"$dir/action" && echo 1 >"$dir/count" && : >"$dir/0" && fss_admin_touch_form "$dir" || return 1
+		printf 'RPC-UPLOAD %s\n' "$token"
+		part_idx=0
+		while [ "$part_idx" -lt "$arg2" ]; do
+			IFS= read -r -t 20 line || return 1
+			case "$line" in "PART $part_idx "*) chunk=${line#"PART $part_idx "} ;; *) return 1 ;; esac
+			want=2048
+			[ "$((part_idx + 1))" -lt "$arg2" ] || want=$((arg1 - 2048 * part_idx))
+			[ "${#chunk}" = "$want" ] || return 1
+			case "$chunk" in ''|*[!A-Za-z0-9+/=]*) return 1 ;; esac
+			printf '%s' "$chunk" >>"$dir/0" || return 1
+			received=$((received + want))
+			part_idx=$((part_idx + 1))
+		done
+		[ "$received" = "$arg1" ] || return 1
+		IFS= read -r -t 20 line && [ "$line" = "END $last_nonce" ] || return 1
+		fss_admin_touch_form "$dir" || return 1
+		challenge_dir=
+		if ! fss_ws_rpc_exec_wire "$rpc_id" "commit,${token},${arg3}"; then
+			rm -rf "$dir" 2>/dev/null || :
+			return 1
+		fi
+		printf 'FSS-END %s\n' "$last_nonce"
+		return 0
+		;;
+	*)
+		return 1
+		;;
+	esac
+}
+
 previous_view=; previous_inode=; previous_lines=0
 while IFS= read -r view; do
 	[ "${#view}" -le 64 ] || deny
@@ -80,6 +179,13 @@ while IFS= read -r view; do
 		. /koolshare/scripts/ss_admin_profile.sh || deny
 		trap 'cleanup; exit 1' HUP INT TERM
 		fss_profile_upload "$2" 2>/dev/null || { cleanup; challenge_dir=; deny; }
+		exit 0
+	fi
+	if [ "$1" = rpc ]; then
+		[ "$#" = 1 ] && [ "$view" = "rpc" ] || deny
+		authorize rpc || deny
+		. /koolshare/scripts/ss_admin_fields.sh || deny
+		fss_ws_rpc_handle || { cleanup; challenge_dir=; deny; }
 		exit 0
 	fi
 	[ "$view" = "$*" ] && fss_admin_view_allowed "$@" || deny
