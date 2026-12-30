@@ -1,11 +1,9 @@
 #!/bin/sh
 
 # fancyss script for asuswrt/merlin based router with software center
-# this script help to set dnsmasq upstream dns server to 127.0.0.1#7913
-# ss_basic_dns_serverx=0，dns query → dnsmasq(53) → chinadns-ng(7913)
-# ss_basic_dns_serverx=1，dns query → dnsmasq(53) → martdns(7913)
+# sets dnsmasq upstream to fancyss shunt resolver (1053) with cache-size=0
 
-# Lightweight init: dnsmasq.postconf only needs helper.sh (pc_insert) and dbus.
+# Lightweight init: dnsmasq.postconf only needs helper.sh (pc_insert).
 source /koolshare/scripts/base.sh
 source helper.sh
 CONFIG=$1
@@ -27,28 +25,14 @@ fancyss_mod(){
 	if [ -s /tmp/fancyss-host/dns.upstream ]; then
 		read -r host_up </tmp/fancyss-host/dns.upstream 2>/dev/null || host_up=""
 	fi
-	if [ -n "${host_up}" ]; then
-		if grep -q '^cache-size=' "${CONFIG}"; then
-			sed -i 's/^cache-size=.*/cache-size=0/' "${CONFIG}"
-		else
-			pc_insert "no-poll" "cache-size=0" "${CONFIG}"
-		fi
-		pc_insert "no-poll" "server=${host_up}" "${CONFIG}"
-		pc_insert "no-poll" "no-resolv" "${CONFIG}"
-		return 0
-	fi
-	if [ "$(dbus get ss_basic_dns_serverx)" == "1" ];then
-		sed -i '1i\port=0' ${CONFIG}
-		pc_insert "dhcp-option" "dhcp-option=option:dns-server,0.0.0.0" ${CONFIG}
+	[ -n "${host_up}" ] || host_up="127.0.0.1#1053"
+	if grep -q '^cache-size=' "${CONFIG}"; then
+		sed -i 's/^cache-size=.*/cache-size=0/' "${CONFIG}"
 	else
-		if grep -q '^cache-size=' "${CONFIG}"; then
-			sed -i 's/^cache-size=.*/cache-size=0/' "${CONFIG}"
-		else
-			pc_insert "no-poll" "cache-size=0" "${CONFIG}"
-		fi
-		pc_insert "no-poll" "server=127.0.0.1#7913" ${CONFIG}
-		pc_insert "no-poll" "no-resolv" ${CONFIG}
+		pc_insert "no-poll" "cache-size=0" "${CONFIG}"
 	fi
+	pc_insert "no-poll" "server=${host_up}" "${CONFIG}"
+	pc_insert "no-poll" "no-resolv" "${CONFIG}"
 }
 
 perpare

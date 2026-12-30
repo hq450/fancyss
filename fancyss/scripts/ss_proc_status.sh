@@ -974,7 +974,7 @@ cmd_json_lite() {
 	local node_type="$(GET_CURRENT_NODE_TYPE)"
 	local eff_mode="${ss_basic_mode:-0}"
 	local live_core_mode="" live_core_proto="" live_core_bin="" live_redir_port=0
-	local live_main_mode="" live_main_id="" live_dns_plan="" drift_notes=""
+	local live_main_mode="" live_main_id="" live_dns_plan="" live_dns_hijack="" drift_notes=""
 	local is_vnode="false"
 	local dev_grp_cnt=0 xray_dev_cnt=0 rule_grp_cnt=0 total_vnodes=0
 	local ag_id="" ag_name="" ag_strat="" ag_mem_cnt=0 ag_mems_csv=""
@@ -990,8 +990,8 @@ cmd_json_lite() {
 		live_core_mode="xray"
 	fi
 	if [ "$enabled_num" = "1" ] && [ -n "$snap_file" ]; then
-		IFS='|' read -r live_main_mode live_main_id live_dns_plan <<-EOF
-		$(jq -r '[((.mainMode // "") | tostring), ((.mainId // "") | tostring), (.capabilities.dnsPlan // "")] | join("|")' "$snap_file" 2>/dev/null || printf '||\n')
+		IFS='|' read -r live_main_mode live_main_id live_dns_plan live_dns_hijack <<-EOF
+		$(jq -r '[((.mainMode // "") | tostring), ((.mainId // "") | tostring), (.capabilities.dnsPlan // ""), ((.capabilities.dnsHijack // 1) | tostring)] | join("|")' "$snap_file" 2>/dev/null || printf '|||1\n')
 		EOF
 		case "$live_main_mode" in
 		1|2|3|5|6|7)
@@ -1177,13 +1177,30 @@ cmd_json_lite() {
 	fi
 
 	# 5. Network / rules / nodes / lists metadata
-	local v6_req="false" v6_en="false" v6_def="false" v6_reason="" v6_udp_deg="false" udp_en="false" dns_hijack="true"
+	local v6_req="false" v6_en="false" v6_def="false" v6_reason="" v6_udp_deg="false" udp_en="false"
+	local dns_hijack="true" dns_hijack_mode="1" dns_hijack_port="1053" dbus_dns_hijack=""
 	if [ "${ss_basic_proxy_ipv6}" = "1" ]; then
 		v6_req="true"
 		v6_en="true"
 	fi
 	[ -f /tmp/.fss_ipv6_proxy_deferred ] && v6_def="true"
-	[ "${ss_basic_dns_hijack:-1}" = "0" ] && dns_hijack="false"
+	dbus_dns_hijack="${ss_basic_dns_hijack:-1}"
+	case "$dbus_dns_hijack" in 0|1|2) ;; *) dbus_dns_hijack="1" ;; esac
+	dns_hijack_mode="$dbus_dns_hijack"
+	if [ "$enabled_num" = "1" ]; then
+		case "$live_dns_hijack" in
+		0|1|2)
+			dns_hijack_mode="$live_dns_hijack"
+			if [ "$dbus_dns_hijack" != "$live_dns_hijack" ]; then
+				drift_notes="${drift_notes:+${drift_notes}；}DNS 重定向：运行态模式 ${live_dns_hijack} ≠ DBus 模式 ${dbus_dns_hijack}"
+			fi ;;
+		esac
+	fi
+	case "$dns_hijack_mode" in
+	0) dns_hijack="false"; dns_hijack_port="0" ;;
+	2) dns_hijack="true"; dns_hijack_port="53" ;;
+	*) dns_hijack="true"; dns_hijack_port="1053" ;;
+	esac
 	local bridge="br0"
 	[ -r /koolshare/configs/fancyss/shunt-ledger/ingress ] && read -r bridge _ </koolshare/configs/fancyss/shunt-ledger/ingress 2>/dev/null || :
 	[ -n "$bridge" ] || bridge="br0"
@@ -1342,10 +1359,18 @@ cmd_json_lite() {
 		fi
 
 		if [ "$dns_up" -gt 0 ] && [ "$dns_port_ok" -gt 0 ]; then
-			if [ -n "$dns6_pkts" ]; then
-				_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053（IPv4/IPv6 双栈），DNS 劫持规则命中 IPv4 ${dns_pkts} 包 / IPv6 ${dns6_pkts} 包" "network"
+			if [ "$dns_hijack_mode" = "0" ]; then
+				_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053，DNS 重定向已关闭（局域网/旁路 DNS 自主解析）" "network"
+			elif [ "$dns_hijack_mode" = "2" ]; then
+				if [ -n "$dns6_pkts" ]; then
+					_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053（IPv4/IPv6 双栈），DNS 重定向至本机 :53（兼容 dnsmasq / AGH，命中 IPv4 ${dns_pkts} 包 / IPv6 ${dns6_pkts} 包）" "network"
+				else
+					_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053，DNS 重定向至本机 :53（兼容 dnsmasq / AGH，命中 ${dns_pkts} 包）" "network"
+				fi
+			elif [ -n "$dns6_pkts" ]; then
+				_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053（IPv4/IPv6 双栈），DNS 重定向至 :1053（命中 IPv4 ${dns_pkts} 包 / IPv6 ${dns6_pkts} 包）" "network"
 			else
-				_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053，DNS 劫持规则命中 ${dns_pkts} 包" "network"
+				_add_chk "dns" "ok" "DNS 引擎就绪 (${dns_plan_name})" "已监听 :1053，DNS 重定向至 :1053（命中 ${dns_pkts} 包）" "network"
 			fi
 		else
 			_add_chk "dns" "err" "DNS 引擎异常 (${dns_plan_name})" "进程存活=${dns_up}，:1053 监听=${dns_port_ok}" "processes"
@@ -1448,7 +1473,7 @@ cmd_json_lite() {
 		--argjson devGrp "$dev_grp_cnt" --argjson ruleGrp "$rule_grp_cnt" --argjson totVnode "$total_vnodes" \
 		--argjson xapi "$xray_api_ready" --arg xcaps "$xray_caps" --arg xver "$xray_ver" --arg xbld "$xray_bld" --arg ronly "$route_only_state" \
 		--arg dnsPlan "$dns_plan_num" --arg dnsName "$dns_plan_name" --arg dnsMode "$dns_mode_lbl" \
-		--argjson dnsHijack "$dns_hijack" --arg wanDnsRaw "$wan_dns_raw" --arg wanDns6Raw "$wan_dns6_raw" \
+		--argjson dnsHijack "$dns_hijack" --arg dnsHijackMode "$dns_hijack_mode" --argjson dnsHijackPort "$dns_hijack_port" --arg wanDnsRaw "$wan_dns_raw" --arg wanDns6Raw "$wan_dns6_raw" \
 		--argjson udpEn "$udp_en" --argjson v6En "$v6_en" --argjson v6Def "$v6_def" --arg bridge "$bridge" \
 		--arg statusMon "$(GET_STATUS_MONITOR)" --arg ruleDate "$rule_date" \
 		--arg ruleUpd "$(GET_RULE_UPDATE)" --arg subsUpd "$(GET_SUBS_UPDATE)" \
@@ -1509,6 +1534,8 @@ cmd_json_lite() {
 					planName: $dnsName,
 					modeName: $dnsMode,
 					hijack: $dnsHijack,
+					hijackMode: $dnsHijackMode,
+					hijackPort: $dnsHijackPort,
 					listenPort: 1053,
 					wanDns: ($wanDnsRaw | split("\n") | map(select(length>0))),
 					wanDns6: ($wanDns6Raw | split("\n") | map(select(length>0)))

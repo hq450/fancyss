@@ -734,7 +734,14 @@ function meterTone(pct) {
                   </div>
                   <div class="fss-diag-kv-list">
                     <div class="fss-diag-kv"><span>DNS 引擎</span><strong>{{ dns.planName || '-' }} · {{ dns.modeName || '-' }} (:{{ dns.listenPort || 1053 }})</strong></div>
-                    <div class="fss-diag-kv"><span>DNS 劫持</span><strong>{{ dns.hijack ? '开启' : '关闭' }}（命中 {{ fw.dnsHijackPkts || '0' }} 包）</strong></div>
+                    <div class="fss-diag-kv">
+                      <span>DNS 重定向</span>
+                      <strong>
+                        <template v-if="dns.hijackMode === '0' || (!dns.hijackMode && !dns.hijack)">关闭</template>
+                        <template v-else-if="dns.hijackMode === '2' || dns.hijackPort === 53">本机 :53（命中 {{ fw.dnsHijackPkts || '0' }} 包）</template>
+                        <template v-else>分流 :1053（命中 {{ fw.dnsHijackPkts || '0' }} 包）</template>
+                      </strong>
+                    </div>
                     <div class="fss-diag-kv"><span>WAN DNS</span><strong class="is-mono">{{ (dns.wanDns || []).join(', ') || '-' }}</strong></div>
                     <div class="fss-diag-kv"><span>UDP TPROXY</span><strong :class="tproxyDiag.missing ? 'is-err' : ''">{{ tproxyDiag.text }}</strong></div>
                     <div class="fss-diag-kv">

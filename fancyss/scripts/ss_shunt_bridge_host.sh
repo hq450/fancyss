@@ -91,7 +91,7 @@ bridge_telemetry() {
 
 bridge_live_source() {
 	if [ -s "$ledger/state.json" ]; then
-		local main mode ipv6 rproxy rev
+		local main mode ipv6 rproxy dhijack rev
 		main=$(dbus get fss_node_current)
 		[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 		case "$main" in *[!0-9]*) return 1 ;; esac
@@ -99,11 +99,13 @@ bridge_live_source() {
 		case "$mode" in 1|2|3|5|6|7) ;; *) mode="7" ;; esac
 		ipv6=$(dbus get ss_basic_proxy_ipv6)
 		rproxy=$(dbus get ss_basic_router_proxy 2>/dev/null)
+		dhijack=$(dbus get ss_basic_dns_hijack 2>/dev/null)
+		case "$dhijack" in 0|1|2) ;; *) dhijack="1" ;; esac
 		rev=$(fss_ruleset_revision /koolshare/ss/rules_ng2/meta/presets.json) || return 1
 		"$profile_tool" node2json --canonical --format json |
-			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg rev "${rev%% *}" '
+			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg dhijack "$dhijack" --arg rev "${rev%% *}" '
 				select(length==1 and (.[0]|type=="array")) |
-				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6,ss_basic_router_proxy:(if $rproxy=="0" then "0" else "1" end)},mainId:$current,
+				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6,ss_basic_router_proxy:(if $rproxy=="0" then "0" else "1" end),ss_basic_dns_hijack:$dhijack},mainId:$current,
 				 nodes:(.[0]|map(select(((.id // "") | tostring | test("^[1-9][0-9]*$"))) | {
 				   id:(.id|tostring),
 				   identity:((.identity//"")|tostring|gsub("^\\s+|\\s+$";"")),
@@ -128,6 +130,7 @@ bridge_refresh() {
 		$s.mainId==$live.mainId and $s.mainMode==($live.dbus.ss_basic_mode|tonumber) and
 		$s.proxyIpv6==($live.dbus.ss_basic_proxy_ipv6=="1") and
 		(($live.dbus|has("ss_basic_router_proxy")|not) or (($s.capabilities.routerProxy // false)==($live.dbus.ss_basic_router_proxy!="0"))) and
+		(($live.dbus|has("ss_basic_dns_hijack")|not) or ((($s.capabilities.dnsHijack // 1)|tostring)==$live.dbus.ss_basic_dns_hijack)) and
 		$s.rulesetRev==$live.rulesetRev' saved >/dev/null
 }
 

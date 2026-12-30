@@ -33,6 +33,12 @@ export const DNS_STRATEGY_OPTIONS = [
   { value: '3', label: '3：智能判断', desc: '自动结合规则集与双路探测动态判别，兼顾国内 CDN 速度与海外准确性（推荐）' },
 ];
 
+export const DNS_HIJACK_OPTIONS = [
+  { value: '1', label: '劫持到分流 DNS（1053，默认推荐）', desc: '局域网 53 端口直达分流 DNS，省去 dnsmasq 中转，性能最优' },
+  { value: '2', label: '劫持到本机 53 端口（兼容 dnsmasq / AdGuard Home）', desc: '先经本机 53 端口（dnsmasq 自定义规则或 AdGuard Home），再转发至 1053 分流' },
+  { value: '0', label: '关闭 DNS 重定向', desc: '不劫持局域网 53 端口（适用于独立旁路 AGH / Pi-hole / 内网 AD DNS）' },
+];
+
 export const DIG_DOMAIN_GROUPS = [
   {
     label: '国内域名',

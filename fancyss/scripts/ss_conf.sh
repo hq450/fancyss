@@ -382,7 +382,7 @@ backup_tar_do(){
 	done
 	# Editable templates can contain a user's subscription mappings.
 	# Copy only the distribution originals, never local modifications.
-	for _item in 3d277f4cc1c95c2f1857f195d97e48a0:ss/postscripts/change_my_name.sh cd1c3827a1fe28a6d62d0359c6825733:ss/rules/airport-profile.json adc6abf7cdc9c3b3ea0659e2797a3f6d:ss/rules/dnsmasq.postconf 68c692be0e78e0599783fe5355031b28:ss/rules/node-tool.conf
+	for _item in 3d277f4cc1c95c2f1857f195d97e48a0:ss/postscripts/change_my_name.sh cd1c3827a1fe28a6d62d0359c6825733:ss/rules/airport-profile.json 0a3b2f52d4c2e145daf2a4dd5139a8aa:ss/rules/dnsmasq.postconf 68c692be0e78e0599783fe5355031b28:ss/rules/node-tool.conf
 	do
 		_src="/koolshare/${_item#*:}"
 		[ -f "$_src" ] && [ ! -L "$_src" ] || continue
@@ -515,6 +515,7 @@ remove_now(){
 	[ -z "${ss_basic_proxy_newb}" ] && dbus set ss_basic_proxy_newb=1
 	[ -z "${ss_basic_proxy_ipv6}" ] && dbus set ss_basic_proxy_ipv6=0
 	[ -z "${ss_basic_router_proxy}" ] && dbus set ss_basic_router_proxy=1
+	[ -z "${ss_basic_dns_hijack}" ] && dbus set ss_basic_dns_hijack=1
 	[ -z "${ss_basic_udpoff}" ] && dbus set ss_basic_udpoff=0
 	[ -z "${ss_basic_udpall}" ] && dbus set ss_basic_udpall=0
 	[ -z "${ss_basic_udpgpt}" ] && dbus set ss_basic_udpgpt=1
@@ -532,6 +533,7 @@ remove_now(){
 	dbus remove ss_basic_status_mode >/dev/null 2>&1
 	dbus remove ss_basic_tfo >/dev/null 2>&1
 	dbus remove ss_basic_shunt_hot_reload >/dev/null 2>&1
+	dbus remove ss_basic_dns_serverx >/dev/null 2>&1
 	[ -z "$(dbus get ss_basic_furl)" ] && dbus set ss_basic_furl="http://www.google.com/generate_204"
 	[ -z "$(dbus get ss_basic_curl)" ] && dbus set ss_basic_curl="http://connectivitycheck.platform.hicloud.com/generate_204"
 

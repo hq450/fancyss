@@ -1723,7 +1723,16 @@ launch() (
 			dual_table filter add && dual_table mangle add && dual_table nat add || exit 1
 	done
 	eng_log "写入iptables规则到nat/mangle/filter表中（${fam_list:-IPv4}，网桥 ${iface}）..."
-	eng_log "开启DNS劫持功能，防止DNS污染（LAN/VPN -> ${dns_bind}）..."
+	local _dh_port=""
+	_dh_port=$(jq -r '.v4.dnsHijackPort // 1053' dual/dual.json 2>/dev/null || echo 1053)
+	case "$_dh_port" in
+	0)
+		eng_log "DNS劫持已关闭（跳过 LAN/VPN :53 劫持规则，保留 :1053 防火墙保护）..." ;;
+	53)
+		eng_log "开启DNS劫持功能，转发至本机53端口（LAN/VPN :53 -> 本机 :53，兼容 dnsmasq / AdGuard Home）..." ;;
+	*)
+		eng_log "开启DNS劫持功能，防止DNS污染（LAN/VPN :53 -> ${dns_bind}）..." ;;
+	esac
 )
 
 probe_dns() {
@@ -1802,15 +1811,21 @@ probe() {
 
 verify_firewall_sets() {
 	local family xt prefix addrtype all n item t
-	local v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy f_ok f_udp f_rproxy
-	read -r v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy <<-EOF
-	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true), (.v4.routerProxy==true), (.v6.routerProxy==true)] | @tsv' dual/dual.json)
+	local v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy v4_dns_port v6_dns_port f_ok f_udp f_rproxy f_dns_port
+	read -r v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy v4_dns_port v6_dns_port <<-EOF
+	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true), (.v4.routerProxy==true), (.v6.routerProxy==true), (.v4.dnsHijackPort // 1053), (.v6.dnsHijackPort // 1053)] | @tsv' dual/dual.json)
 	EOF
 	for family in 4 6;do
-		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; f_rproxy=$v4_rproxy; else f_ok=$v6_ok; f_udp=$v6_udp; f_rproxy=$v6_rproxy; fi
+		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; f_rproxy=$v4_rproxy; f_dns_port=$v4_dns_port; else f_ok=$v6_ok; f_udp=$v6_udp; f_rproxy=$v6_rproxy; f_dns_port=$v6_dns_port; fi
 		[ "$f_ok" = true ] || continue
 		select_family "$family" || return 1
 		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
+		if [ "${f_dns_port:-1053}" -gt 0 ] 2>/dev/null; then
+			dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}_DNS( |$)" || return 1
+		else
+			dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}_DNS( |$)" && return 1
+		fi
+		dual_list "$xt" filter INPUT | grep -Eq "(^| )${prefix}_DNS_IN( |$)" || return 1
 		if [ "$f_rproxy" = true ]; then
 			dual_list "$xt" nat OUTPUT | grep -Eq "(^| )${prefix}_OUT( |$)" || return 1
 			dual_list "$xt" mangle POSTROUTING | grep -Eq "(^| )${prefix}_POST( |$)" || return 1

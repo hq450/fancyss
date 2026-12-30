@@ -1559,8 +1559,7 @@ export const HINTS = {
         type: 'list',
         items: [
           { lead: '屏蔽 BlockList 解析', text: '直接对内置拦截名单返回空记录，包含部分遥测与 Adobe 激活域名（正版 Adobe 用户请勿开启）。' },
-          { lead: '替换 dnsmasq（实验）', text: '由分流 DNS 直接接管主解析端口，常规建议保持关闭。' },
-          { lead: 'DNS 重定向（推荐开启）', text: '强制劫持局域网设备发往外部 53 端口的明文 DNS 请求到路由器本机，防止写死 DNS 的设备绕过分流。' },
+          { lead: 'DNS 重定向（默认劫持到 1053）', text: '控制局域网 53 端口 DNS 请求去向：默认直达分流 DNS（1053，效果与旧版「替换 dnsmasq」无异且更安全）；也可切换为转发至本机 53 端口（兼容 dnsmasq 完整规则与 AdGuard Home）或关闭劫持。' },
         ],
       },
     ],
@@ -1588,43 +1587,37 @@ export const HINTS = {
     ],
   },
 
-  dns_serverx: {
-    title: '替换 dnsmasq（实验特性）',
-    badge: '仅建议进阶测试',
+  dns_hijack: {
+    title: 'DNS 重定向（劫持端口 53）',
+    badge: '默认直达 1053',
     size: 'md',
     blocks: [
       {
         type: 'p',
-        text: '默认情况下，路由器由系统自带的 `dnsmasq` 监听 53 端口，再把请求转发给 ChinaDNS-NG 或 SmartDNS。开启本项后，分流 DNS 将**直接接管局域网主解析端口**，省去中间转发环节。',
+        text: '通过路由器防火墙 `PREROUTING`，控制局域网与 VPN 设备发往任意 IP **53 端口**的明文 DNS 请求（含写死 `8.8.8.8` / `114.114.114.114` 的终端）的转发去向：',
       },
       {
         type: 'list',
         items: [
-          { lead: '普通用户建议保持关闭', text: '保留 `dnsmasq` 可完整支持局域网设备主机名解析、DHCP 联动以及底部的「自定义 dnsmasq 附加配置」，兼容性最稳妥。' },
-          { lead: '开启后的变化', text: '勾选后「自定义 dnsmasq 附加配置」将不会生效并自动隐藏；部分依赖 dnsmasq 本地规则的场景可能受影响。' },
+          {
+            lead: '劫持到分流 DNS（1053，默认推荐）',
+            text: '直接把局域网 53 端口请求送达本机 `1053` 端口的 ChinaDNS-NG / SmartDNS，**省去 `dnsmasq` 中转一跳**，解析更快、高并发更稳。其局域网解析效果已经与旧版「替换 dnsmasq」无异，同时保留系统自带 `dnsmasq` 处理 DHCP 与停用回退，无抢占 53 端口风险，因此不再需要并已移除「替换 dnsmasq（实验）」开关。',
+          },
+          {
+            lead: '劫持到本机 53 端口（兼容 dnsmasq / AdGuard Home）',
+            text: '将局域网 53 端口请求统一劫持到路由器本机 `53` 端口：若本机运行 **AdGuard Home**（监听 53、上游指向 `127.0.0.1:1053`），可完整保留客户端真实 IP、查询日志与去广告；若依赖下方「**自定义 dnsmasq 附加配置**」（如域名屏蔽 `address=/bing.com/`、`bogus-nxdomain`、`server=`、`conf-file=`），切换此档即可让所有规则对局域网设备完整生效。',
+          },
+          {
+            lead: '关闭 DNS 重定向',
+            text: '不写入局域网 53 端口劫持规则（仍保留 `1053` 端口防火墙保护，仅放行本机与局域网/VPN 访问）。适用于局域网内独立旁路 **AdGuard Home / Pi-hole / 内网 AD DNS**（由旁路设备将上游指向 `路由器IP:1053`）的场景。',
+          },
         ],
-      },
-    ],
-  },
-
-  dns_hijack: {
-    title: 'DNS 重定向（劫持端口 53）',
-    badge: '强烈推荐开启',
-    size: 'md',
-    blocks: [
-      {
-        type: 'p',
-        text: '通过路由器防火墙，把局域网内发往外部任何 IP **53 端口**的明文 DNS 请求，全部强制转交给路由器本机的分流 DNS 处理。',
       },
       {
         type: 'callout',
         tone: 'tip',
-        title: '举个直观的例子',
-        text: '假如家里某台电视盒子、游戏机，或手机里被手动写死了 `8.8.8.8` / `114.114.114.114`：开启本项后，它们发出的 DNS 查询会被悄悄拦截并交给路由器（例如 `192.168.50.1`）分流解析，**不改设备设置也能防污染、正常分流**。',
-      },
-      {
-        type: 'p',
-        text: '**注意：**本项只能接管标准的明文 53 端口 DNS。如果电脑或手机浏览器里开启了「安全 DNS（DoH / DoT）」，请到终端或浏览器设置里关闭，以免绕过路由器分流。',
+        title: 'AdGuard Home 联动小贴士',
+        text: '当 **AdGuard Home** 位于 `1053` 分流 DNS 前端时，建议在 AGH 中**关闭 DNS 缓存**（或把缓存 TTL 设得很小），把缓存交给后端 ChinaDNS-NG / SmartDNS 统一管理——否则 fancyss 重启重建 `ipset` 后，AGH 命中旧缓存直接返回会导致部分海外域名未重新写入 `ipset`。另外，浏览器或终端开启的加密 DNS（DoH / DoT）不走 53 端口，请按需在终端侧关闭。',
       },
     ],
   },
@@ -1655,7 +1648,13 @@ export const HINTS = {
     blocks: [
       {
         type: 'p',
-        text: '逐行填写原生 `dnsmasq` 配置指令，插件启动时会自动写入并生效（开启上方「替换 dnsmasq」时本项不生效）。',
+        text: '逐行填写原生 `dnsmasq` 配置指令，插件启动时会自动写入 `/jffs/configs/dnsmasq.d/custom.conf`。',
+      },
+      {
+        type: 'callout',
+        tone: 'tip',
+        title: '与「DNS 重定向」模式的配合说明',
+        text: '在默认的「**劫持到分流 DNS（1053）**」模式下，局域网请求直达 1053 不经过 `dnsmasq`，插件仅会自动提取静态主机映射（`address=/域名/具体IP`）同步给分流 DNS。如果你需要使用域名屏蔽（如 `address=/bing.com/`）、`bogus-nxdomain=`、`server=`、`conf-file=` 等完整 `dnsmasq` 规则并让局域网设备生效，请把上方「**DNS 重定向**」切换为「**劫持到本机 53 端口**」。',
       },
       {
         type: 'code',

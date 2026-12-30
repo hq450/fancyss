@@ -34,7 +34,7 @@ bridge_context() {
 		.snapshot as $s | $plan[0] as $p |
 		($s.nodes|map({id,identity,type,name:(.name // ("节点 "+.id)),typeName,group,shuntSupported,cfgErr,
 			ss_obfs,chainNodeId,chain_relay_id,chain_landing_id,chain_relay_identity,chain_landing_identity} | with_entries(select(.value!=null)))) as $nodes |
-		{ok:$p.ok,routingCompiled:$p.routingCompiled,mainMode:$s.mainMode,proxyIpv6:$s.proxyIpv6,routerProxy:($s.capabilities.routerProxy // false),
+		{ok:$p.ok,routingCompiled:$p.routingCompiled,mainMode:$s.mainMode,proxyIpv6:$s.proxyIpv6,routerProxy:($s.capabilities.routerProxy // false),dnsHijack:($s.capabilities.dnsHijack // 1),
 		nodes:$nodes,currentNode:([$nodes[]|select(.id==$s.mainId)][0]),
 		presets:(($s.presets//[])+($s.customPresets//[])),rulesetRev:$s.rulesetRev,
 		catalogRev:($s.catalogRev//$p.catalogRev),capabilities:$p.capabilities,limits:$p.resources.limits,
@@ -190,7 +190,7 @@ bridge_emit_empty_load() {
 		jq -cn --slurpfile s initial --slurpfile a archive --slurpfile r body '
 			$a[0] as $ar | $s[0] as $src |
 			{nodes:[],currentNode:null,presets:($src.presets+$ar.customPresets),
-			 mainMode:$src.mainMode,proxyIpv6:$src.proxyIpv6,routerProxy:($src.capabilities.routerProxy // false),capabilities:$src.capabilities,
+			 mainMode:$src.mainMode,proxyIpv6:$src.proxyIpv6,routerProxy:($src.capabilities.routerProxy // false),dnsHijack:($src.capabilities.dnsHijack // 1),capabilities:$src.capabilities,
 			 rulesetRev:$src.rulesetRev,catalogRev:"empty",slots:{},occupiedPorts:[],lanDevices:[]} as $ctx |
 			{method:"loadProfiles",requestId:$r[0].requestId,ok:true,status:"ok",schemaVersion:2,profiles:$ar.profiles,
 			 appliedProfiles:$src.profiles,savedRev:$ar.savedRev,appliedRev:$src.profiles.rev,

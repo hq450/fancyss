@@ -310,7 +310,7 @@ const ALL_SS_CHECK_KEYS = [
   'ss_basic_chng_china_dns_1_chk', 'ss_basic_chng_china_dns_2_chk', 'ss_basic_chng_china_dns_3_chk',
   'ss_basic_chng_trust_dns_1_chk', 'ss_basic_chng_trust_dns_2_chk', 'ss_basic_chng_trust_dns_3_chk',
   'ss_basic_chng_ipv6_drop_direc', 'ss_basic_chng_ipv6_drop_proxy',
-  'ss_basic_block_resov', 'ss_basic_dns_serverx',
+  'ss_basic_block_resov',
   'ss_basic_proxy_newb', 'ss_basic_proxy_ipv6', 'ss_basic_router_proxy', 'ss_basic_node_ipv4_only',
   'ss_basic_udpoff', 'ss_basic_udpall', 'ss_basic_block_quic',
   'ss_basic_sub_ai', 'ss_basic_sub_node_log', 'ss_basic_sub_keep_info_node',
@@ -5826,8 +5826,7 @@ function buildPagesHostBridge() {
         ipv6DropDirect: db_ss.ss_basic_chng_ipv6_drop_direc === '1',
         ipv6DropProxy: db_ss.ss_basic_chng_ipv6_drop_proxy !== '0',
         blockResov: db_ss.ss_basic_block_resov === '1',
-        dnsServerx: db_ss.ss_basic_dns_serverx === '1',
-        dnsHijack: db_ss.ss_basic_dns_hijack !== '0',
+        dnsHijack: ['0', '1', '2'].includes(String(db_ss.ss_basic_dns_hijack ?? '')) ? String(db_ss.ss_basic_dns_hijack) : '1',
         digOpt: String(db_ss.ss_basic_dig_opt || 'www.google.com'),
         digUsr: String(db_ss.ss_basic_dig_opt_usr || ''),
         customDnsmasq: db_ss.ss_dnsmasq ? Base64.decode(db_ss.ss_dnsmasq) : '',
@@ -5872,8 +5871,7 @@ function buildPagesHostBridge() {
             ss_basic_chng_ipv6_drop_direc: payload.ipv6DropDirect ? '1' : '0',
             ss_basic_chng_ipv6_drop_proxy: payload.ipv6DropProxy ? '1' : '0',
             ss_basic_block_resov: payload.blockResov ? '1' : '0',
-            ss_basic_dns_serverx: payload.dnsServerx ? '1' : '0',
-            ss_basic_dns_hijack: payload.dnsHijack ? '1' : '0',
+            ss_basic_dns_hijack: ['0', '1', '2'].includes(String(payload.dnsHijack ?? '')) ? String(payload.dnsHijack) : '1',
             ss_dnsmasq: Base64.encode(String(payload.customDnsmasq || '')),
           };
           const writeSlots = (prefix, arr) => {

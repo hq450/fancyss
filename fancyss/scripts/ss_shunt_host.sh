@@ -56,7 +56,7 @@ host_settings_sig() (
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
 		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
 		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
-		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_router_proxy|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip))$/ {print > (d "/catalog"); next}
+		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_router_proxy|ss_basic_dns_hijack|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip))$/ {print > (d "/catalog"); next}
 		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$|ss_basic_router_domains$)/ {print > (d "/dns"); next}
 		{print > (d "/runtime")}
 		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
@@ -126,7 +126,7 @@ host_save_dns_sig() {
 
 # Collect current DBus/catalog/capabilities environment without reading the archive.
 host_prepare_env() {
-	local dns main mode ipv6 rproxy
+	local dns main mode ipv6 rproxy dhijack
 	host_load_modules
 	fss_catalog_input >catalog && host_lists >lists || return 1
 	dns=$(dbus get ss_basic_dns_plan)
@@ -136,11 +136,13 @@ host_prepare_env() {
 	case "$mode" in 1|2|3|5|6|7) ;; *) mode="7" ;; esac
 	ipv6=$(dbus get ss_basic_proxy_ipv6)
 	rproxy=$(dbus get ss_basic_router_proxy 2>/dev/null)
+	dhijack=$(dbus get ss_basic_dns_hijack 2>/dev/null)
+	case "$dhijack" in 0|1|2) ;; *) dhijack="1" ;; esac
 	jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
 		fss_restore_host dns.settings >caps || return 1
 	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists \
-		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" '
-		$cat[0].catalog + ($caps[0] | .capabilities.routerProxy = ($rproxy != "0")) + {
+		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg dhijack "$dhijack" '
+		$cat[0].catalog + ($caps[0] | .capabilities.routerProxy = ($rproxy != "0") | .capabilities.dnsHijack = ($dhijack|tonumber)) + {
 			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current
 }
 
@@ -205,8 +207,8 @@ host_refresh_settings() {
 # Sync snapshot-owned DBus runtime controls back from the authoritative applied
 # generation after a failed/rolled-back live apply, preventing DBus/slot drift.
 host_restore_dbus_from_applied() {
-	local snap_src="" active_slot="" mode="" main_id="" main_ident="" ipv6="" rproxy="" dns_plan=""
-	local cur_mode="" cur_main="" cur_ident="" cur_legacy="" cur_v6="" cur_rp="" cur_dns="" reverted=""
+	local snap_src="" active_slot="" mode="" main_id="" main_ident="" ipv6="" rproxy="" dhijack="" dns_plan=""
+	local cur_mode="" cur_main="" cur_ident="" cur_legacy="" cur_v6="" cur_rp="" cur_dh="" cur_dns="" reverted=""
 	[ -s /tmp/fancyss-host/active ] || return 0
 	if [ -n "${txn_work:-}" ] && [ -d "${txn_work}" ] && txn_action load applied >"$txn_work/.restore_applied.json" 2>/dev/null; then
 		snap_src="$txn_work/.restore_applied.json"
@@ -217,7 +219,7 @@ host_restore_dbus_from_applied() {
 		esac
 	fi
 	[ -n "$snap_src" ] && [ -r "$snap_src" ] || return 0
-	IFS='|' read -r mode main_id main_ident ipv6 rproxy dns_plan <<-EOF
+	IFS='|' read -r mode main_id main_ident ipv6 rproxy dhijack dns_plan <<-EOF
 	$(jq -r '
 		(.snapshot // .) as $s |
 		(($s.mainId // "") | tostring) as $mid |
@@ -228,6 +230,7 @@ host_restore_dbus_from_applied() {
 			$mident,
 			(if $s.proxyIpv6 == true then "1" else "0" end),
 			(if $s.capabilities.routerProxy == false then "0" else "1" end),
+			(($s.capabilities.dnsHijack // 1) | tostring),
 			(if ($s.capabilities.dnsPlan // "") == "smartdns" then "2" else "1" end)
 		] | join("|")
 	' "$snap_src" 2>/dev/null || true)
@@ -267,6 +270,14 @@ host_restore_dbus_from_applied() {
 		cur_rp=$(dbus get ss_basic_router_proxy 2>/dev/null || true)
 		if [ "${cur_rp:-1}" != "$rproxy" ]; then
 			dbus set ss_basic_router_proxy="$rproxy" >/dev/null 2>&1 && reverted="${reverted:+${reverted}、}本机代理" || :
+		fi ;;
+	esac
+	case "$dhijack" in
+	0|1|2)
+		cur_dh=$(dbus get ss_basic_dns_hijack 2>/dev/null || true)
+		case "$cur_dh" in 0|1|2) ;; *) cur_dh="1" ;; esac
+		if [ "$cur_dh" != "$dhijack" ]; then
+			dbus set ss_basic_dns_hijack="$dhijack" >/dev/null 2>&1 && reverted="${reverted:+${reverted}、}DNS重定向" || :
 		fi ;;
 	esac
 	case "$dns_plan" in
