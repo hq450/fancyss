@@ -316,7 +316,7 @@
 		var tasks = [];
 		var hasCssLink = !!(d.querySelector('link[href="/res/app/shunt-v2.css"]') || el('fss_shunt_v2_css_fresh'));
 		if (!hasCssLink) tasks.push(asset('link', '/res/app/shunt-v2.css'));
-		if (!bundleApiValid(w.FssShuntV2)) tasks.push(asset('script', '/res/app/shunt-v2.js?v=3.7.1'));
+		if (!bundleApiValid(w.FssShuntV2)) tasks.push(asset('script', '/res/app/shunt-v2.js?v=3.7.2'));
 		assetLoading = (tasks.length ? Promise.all(tasks) : Promise.resolve()).then(function () {
 			var app = w.FssShuntV2;
 			if (!bundleApiValid(app)) {

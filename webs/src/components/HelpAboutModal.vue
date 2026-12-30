@@ -61,7 +61,7 @@ const protocols = computed(() => {
             </div>
             <div class="fss-help-kv">
               <span>安装包版本</span>
-              <strong>{{ shellState.pkg.fullName }} · v{{ shellState.pkg.versionLocal || '3.7.1' }}</strong>
+              <strong>{{ shellState.pkg.fullName }} · v{{ shellState.pkg.versionLocal || '3.7.2' }}</strong>
             </div>
           </div>
 
