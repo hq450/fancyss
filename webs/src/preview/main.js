@@ -23,8 +23,8 @@ function seedPreviewShellState(b) {
   shellState.pkg.arch = 'mtk';
   shellState.pkg.type = 'full';
   shellState.pkg.fullName = 'fancyss_mtk_full';
-  shellState.pkg.versionLocal = '3.7.3';
-  shellState.pkg.versionRemote = '3.7.3';
+  shellState.pkg.versionLocal = '3.7.4';
+  shellState.pkg.versionRemote = '3.7.4';
   shellState.pkg.hasUpdate = false;
   shellState.enabled = true;
   shellState.mode = String(b.getMainMode() || 7);

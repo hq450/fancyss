@@ -70,10 +70,10 @@ test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/
 
   // Required packaging & nvram tokens (repro-packages.py + install.sh + ss_pkg_meta.sh)
   for (const token of [
-    '/res/ss-shunt-page.js?v=3.7.3',
-    '/res/ss-admin.js?v=3.7.3',
-    '/res/dns_servers.json.js?v=3.7.3',
-    '/res/shunt_manifest.json.js?v=3.7.3',
+    '/res/ss-shunt-page.js?v=3.7.4',
+    '/res/ss-admin.js?v=3.7.4',
+    '/res/dns_servers.json.js?v=3.7.4',
+    '/res/shunt_manifest.json.js?v=3.7.4',
     'id="fss_app_v2"',
     'fssShuntPage.init()',
     'function menu_hook()',
@@ -109,7 +109,7 @@ test('Module_shadowsocks.asp is ultra-slim, zero-layer, and preserves packaging/
 test('Built dist/shunt-v2.js & dist/shunt-v2.css satisfy production guards and export AppShell', () => {
   const js = fs.readFileSync(path.join(websDir, 'dist/shunt-v2.js'), 'utf8');
   const css = fs.readFileSync(path.join(websDir, 'dist/shunt-v2.css'), 'utf8');
-  for (const token of ['FssShuntV2', 'createFssBridge', 'fssAdminProfileGrant', 'loadProfiles', 'preview', 'pageRevision', 'mountAppShell', 'initRuntime', '3.7.3']) {
+  for (const token of ['FssShuntV2', 'createFssBridge', 'fssAdminProfileGrant', 'loadProfiles', 'preview', 'pageRevision', 'mountAppShell', 'initRuntime', '3.7.4']) {
     assert(js.includes(token), `Production JS bundle missing ${token}`);
   }
   for (const forbidden of ['createMockBridge', 'A4:83:E7:11:22:33', 'mockDevices', 'localhost:5179']) {
@@ -252,7 +252,7 @@ test('Proc status diagnostic parser, sharing sanitizer and static HTML board exp
   const v2Lite = {
     ok: true,
     enabled: true,
-    system: { model: 'GS7', pkgName: 'fancyss_mtk_full', pkgVersion: '3.7.3', mem: { totalKb: 2048000, availKb: 1500000, usedPct: 26 }, jffs: { availKb: 12000000 }, conntrack: { count: 500, max: 300000 } },
+    system: { model: 'GS7', pkgName: 'fancyss_mtk_full', pkgVersion: '3.7.4', mem: { totalKb: 2048000, availKb: 1500000, usedPct: 26 }, jffs: { availKb: 12000000 }, conntrack: { count: 500, max: 300000 } },
     runtime: {
       modeName: 'Xray 分流模式', proxyCore: 'xray-core', nodeName: 'Private-Airport-Node-01', nodeType: 'VLESS',
       shunt: { xrayVersion: '26.11.9', xrayCaps: 'fancyss-vnode:v2', deviceGroupCount: 1, ruleGroupCount: 2 },
@@ -785,7 +785,7 @@ test('Boot waterfall preloads Vue bundle in <head>, boots synchronously on DOMCo
   // Static <head> stylesheet + defer script for Vue bundle (no query string on CSS!)
   assert(asp.includes('href="/res/app/shunt-v2.css"'), 'ASP must preload /res/app/shunt-v2.css directly in <head>');
   assert(!asp.includes('shunt-v2.css?'), 'ASP must not append query string to /res/app/shunt-v2.css (ASUS httpd 404)');
-  assert(asp.includes('<script defer language="JavaScript" type="text/javascript" src="/res/app/shunt-v2.js?v=3.7.3"></script>'), 'ASP must defer-load /res/app/shunt-v2.js in <head>');
+  assert(asp.includes('<script defer language="JavaScript" type="text/javascript" src="/res/app/shunt-v2.js?v=3.7.4"></script>'), 'ASP must defer-load /res/app/shunt-v2.js in <head>');
 
   // Non-render-blocking flag-emoji font CSS & removal of unused blocking firmware scripts
   assert(asp.includes('href="/res/flag-emoji.css" media="print" onload="this.media=\'all\'"'), 'flag-emoji.css must load non-render-blocking');
