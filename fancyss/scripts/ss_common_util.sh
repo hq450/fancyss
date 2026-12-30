@@ -44,6 +44,7 @@ get_type_name() {
 	8) echo "Hysteria2" ;;
 	9) echo "AnyTLS" ;;
 	10) echo "Chain" ;;
+	11) echo "Mieru" ;;
 	*) echo "未知协议" ;;
 	esac
 }

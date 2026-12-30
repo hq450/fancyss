@@ -27,6 +27,7 @@ const protocols = computed(() => {
     { name: 'Trojan', url: 'https://github.com/trojan-gfw/trojan' },
     { name: 'Hysteria2', url: 'https://v2.hysteria.network/' },
     { name: 'AnyTLS', url: 'https://github.com/anytls/anytls-go' },
+    { name: 'Mieru', url: 'https://github.com/enfein/mieru' },
     { name: 'SOCKS5 / 链式代理', url: 'https://github.com/hq450/fancyss' },
   ];
   if (!isLite.value) {

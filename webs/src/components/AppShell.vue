@@ -300,6 +300,7 @@ const introProtocols = computed(() => {
   list.push(
     { name: 'Hysteria2', url: 'https://v2.hysteria.network/' },
     { name: 'AnyTLS', url: 'https://github.com/anytls/anytls-go' },
+    { name: 'Mieru', url: 'https://github.com/enfein/mieru' },
     { name: 'SOCKS5', url: '' },
     { name: '链式代理', url: '' }
   );

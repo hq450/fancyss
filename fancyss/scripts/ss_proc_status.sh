@@ -468,7 +468,7 @@ GET_PROXY_TOOL() {
 		return 0
 	fi
 	case "$(GET_CURRENT_NODE_TYPE_ID)" in
-	0|3|4|5|8|10) echo "xray-core" ;;
+	0|3|4|5|8|10|11) echo "xray-core" ;;
 	1) echo "shadowsocksR" ;;
 	6) echo "naive" ;;
 	7) echo "tuic" ;;
@@ -489,6 +489,7 @@ GET_TYPE_NAME() {
 	8) echo "Hysteria2" ;;
 	9) echo "AnyTLS" ;;
 	10) echo "Chain" ;;
+	11) echo "Mieru" ;;
 	*) echo "未知" ;;
 	esac
 }
@@ -515,6 +516,7 @@ GET_CURRENT_NODE_TYPE() {
 		;;
 	9) echo "AnyTLS 节点" ;;
 	10) echo "链式代理节点" ;;
+	11) echo "Mieru 节点" ;;
 	*) echo "$(GET_TYPE_NAME "${current_type}") 节点" ;;
 	esac
 }

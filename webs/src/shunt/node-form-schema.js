@@ -12,6 +12,7 @@ export const PROTOCOL_TABS = [
   { flag: 'tuic', type: '7', label: 'TUIC', fullLabel: 'TUIC', fullOnly: true },
   { flag: 'hysteria2', type: '8', label: 'Hysteria2', fullLabel: 'Hysteria2', fullOnly: false },
   { flag: 'anytls', type: '9', label: 'AnyTLS', fullLabel: 'AnyTLS', fullOnly: false },
+  { flag: 'mieru', type: '11', label: 'Mieru', fullLabel: 'Mieru', fullOnly: false },
   { flag: 'socks5', type: '4', label: 'SOCKS5', fullLabel: 'SOCKS5', fullOnly: false },
   { flag: 'chain', type: '10', label: '链式', fullLabel: '链式代理', fullOnly: false },
 ];
@@ -134,6 +135,23 @@ export const HY2_OBFS_OPTIONS = [
 
 export const HY2_CONGESTION_OPTIONS = ['reno', 'bbr', 'brutal', 'force-brutal'];
 
+export const MIERU_TRANSPORT_OPTIONS = [
+  { value: 'TCP', label: 'TCP' },
+  { value: 'UDP', label: 'UDP' },
+];
+
+export const MIERU_MUX_OPTIONS = [
+  { value: 'MULTIPLEXING_OFF', label: '关闭 (OFF)' },
+  { value: 'MULTIPLEXING_LOW', label: '低 (LOW · 默认)' },
+  { value: 'MULTIPLEXING_MIDDLE', label: '中 (MIDDLE)' },
+  { value: 'MULTIPLEXING_HIGH', label: '高 (HIGH)' },
+];
+
+export const MIERU_HANDSHAKE_OPTIONS = [
+  { value: 'HANDSHAKE_STANDARD', label: '标准握手 (STANDARD · 默认)' },
+  { value: 'HANDSHAKE_NO_WAIT', label: '0-RTT 免等待 (NO_WAIT)' },
+];
+
 export const XDRIVE_SERVICE_OPTIONS = [
   { value: 's3', label: 'S3 / R2 / OSS / MinIO' },
   { value: 'Google Drive', label: 'Google Drive' },
@@ -165,6 +183,7 @@ export const NODE_EMPTY_DEFAULTS = {
   '8': { mode: '7', hy2_obfs: '0' },
   '9': { mode: '7', anytls_ai: '0' },
   '10': { mode: '7' },
+  '11': { mode: '7', mieru_transport: 'TCP', mieru_mux: 'MULTIPLEXING_LOW', mieru_handshake: 'HANDSHAKE_STANDARD' },
 };
 
 export function typeToProtocolFlag(type, extra = {}) {
@@ -182,6 +201,7 @@ export function typeToProtocolFlag(type, extra = {}) {
   if (t === '8') return 'hysteria2';
   if (t === '9') return 'anytls';
   if (t === '10') return 'chain';
+  if (t === '11') return 'mieru';
   return 'shadowsocks';
 }
 
@@ -335,6 +355,16 @@ export function createEmptyNodeForm(flag = 'shadowsocks', opts = {}) {
     anytls_sni: '',
     anytls_pcs: '',
     anytls_ai: false,
+    // Mieru
+    mieru_server: '',
+    mieru_port: '',
+    mieru_transport: 'TCP',
+    mieru_user: '',
+    mieru_pass: '',
+    mieru_mux: 'MULTIPLEXING_LOW',
+    mieru_handshake: 'HANDSHAKE_STANDARD',
+    mieru_mtu: '',
+    mieru_tp: '',
     // Chain
     chain_relay_id: '',
     chain_landing_id: '',
@@ -397,6 +427,7 @@ export function computeProtocolVisibility(form, opts = {}) {
   const tuic_on = flag === 'tuic';
   const hy2_on = flag === 'hysteria2';
   const anytls_on = flag === 'anytls';
+  const mieru_on = flag === 'mieru';
   const chain_on = flag === 'chain';
 
   const v_json_on = v2ray_on && Boolean(form.v2ray_use_json);
@@ -447,7 +478,7 @@ export function computeProtocolVisibility(form, opts = {}) {
 
   return {
     ss_on, ssr_on, v2ray_on, xray_on, socks5_on, socks5_form_on,
-    trojan_on, naive_on, tuic_on, hy2_on, anytls_on, chain_on,
+    trojan_on, naive_on, tuic_on, hy2_on, anytls_on, mieru_on, chain_on,
     basic_server_on, basic_pass_on,
     ss_obfs_allowed, ss_obfs_host_on,
     v_json_on, v_json_off, v_net_tcp, v_net_kcp, v_net_quic, v_net_grpc, v_host_on, v_path_on, v_tls_on, v_mux_on,
@@ -1085,6 +1116,21 @@ export function buildXdriveXrayJson(form) {
   return JSON.stringify(doc, null, 2);
 }
 
+export function normalizeMieruPortOrRange(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { ok: false, error: 'Mieru 端口不能为空！支持单端口（如 20123）或端口范围（如 20200-20210）。' };
+  const m = /^(\d+)(?:-(\d+))?$/.exec(s);
+  if (!m) {
+    return { ok: false, error: 'Mieru 端口格式无效，请填写 1–65535 的单端口或 start-end 范围（如 20200-20210）。' };
+  }
+  const p1 = Number(m[1]);
+  const p2 = m[2] !== undefined ? Number(m[2]) : null;
+  if (p1 < 1 || p1 > 65535 || (p2 !== null && (p2 < p1 || p2 > 65535))) {
+    return { ok: false, error: 'Mieru 端口必须在 1–65535 之间，且端口范围需满足起始端口 ≤ 结束端口。' };
+  }
+  return { ok: true, port: p2 !== null && p2 !== p1 ? `${p1}-${p2}` : String(p1) };
+}
+
 export function normalizeHy2Ports(portStr, hopIntervalStr) {
   const rawPorts = String(portStr || '443').trim().split(/[,/]/);
   const normalized = [];
@@ -1413,6 +1459,42 @@ export function validateNodeForm(form, opts = {}) {
     }
   }
 
+  if (flag === 'mieru') {
+    const srv = String(form.mieru_server || '').trim();
+    if (!srv) return { ok: false, error: 'Mieru 服务器地址不能为空！' };
+    const normPort = normalizeMieruPortOrRange(form.mieru_port);
+    if (!normPort.ok) return { ok: false, error: normPort.error };
+    const transport = String(form.mieru_transport || 'TCP').trim().toUpperCase();
+    if (transport !== 'TCP' && transport !== 'UDP') {
+      return { ok: false, error: 'Mieru 传输协议仅支持 TCP 或 UDP。' };
+    }
+    const user = String(form.mieru_user || '').trim();
+    const pass = String(form.mieru_pass || '').trim();
+    if (!user) return { ok: false, error: 'Mieru 用户名不能为空！' };
+    if (!pass) return { ok: false, error: 'Mieru 密码不能为空！' };
+    const utf8Len = (str) => (typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(str).length : Buffer.byteLength(str, 'utf8'));
+    if (utf8Len(user) > 64) return { ok: false, error: 'Mieru 用户名长度不能超过 64 字节。' };
+    if (utf8Len(pass) > 64) return { ok: false, error: 'Mieru 密码长度不能超过 64 字节。' };
+    const mtuRaw = String(form.mieru_mtu ?? '').trim();
+    let mtuNorm = '';
+    if (mtuRaw) {
+      if (!/^\d+$/.test(mtuRaw) || Number(mtuRaw) < 1280 || Number(mtuRaw) > 1500) {
+        return { ok: false, error: 'Mieru MTU 需填写 1280–1500 的整数，或留空使用默认值 (1400)。' };
+      }
+      mtuNorm = String(Number(mtuRaw));
+    }
+    const mux = String(form.mieru_mux || 'MULTIPLEXING_LOW').trim();
+    const hs = String(form.mieru_handshake || 'HANDSHAKE_STANDARD').trim();
+    const tp = String(form.mieru_tp || '').trim();
+    if (tp && !/^[A-Za-z0-9+/_=-]+$/.test(tp)) {
+      return { ok: false, error: 'Mieru 流量特征 (traffic-pattern) 需为 Base64 编码字符串，或留空。' };
+    }
+    return {
+      ok: true,
+      normalizedMieru: { port: normPort.port, transport, mux, handshake: hs, mtu: mtuNorm, tp },
+    };
+  }
+
   if (flag === 'chain') {
     if (!String(form.chain_relay_id || '').trim() || !String(form.chain_landing_id || '').trim()) {
       return { ok: false, error: '请选择前置（中转）节点和落地（出口）节点！' };
@@ -1439,6 +1521,193 @@ function parseQuery(qs) {
     if (k) out[k] = v;
   }
   return out;
+}
+
+function decodeBase64ToBytes(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  try {
+    let norm = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (norm.length % 4 !== 0) norm += '=';
+    if (typeof atob === 'function') {
+      const bin = atob(norm);
+      return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    }
+    return new Uint8Array(Buffer.from(norm, 'base64'));
+  } catch {
+    return null;
+  }
+}
+
+function encodeBytesToBase64(bytes) {
+  if (!bytes || !bytes.length) return '';
+  if (typeof btoa === 'function') {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  return Buffer.from(bytes).toString('base64');
+}
+
+function readProtoFields(buf) {
+  const fields = [];
+  let i = 0;
+  const readVarint = () => {
+    let val = 0n;
+    let shift = 0n;
+    while (i < buf.length) {
+      const b = buf[i++];
+      val |= BigInt(b & 0x7f) << shift;
+      if ((b & 0x80) === 0) return Number(val);
+      shift += 7n;
+      if (shift > 63n) return null;
+    }
+    return null;
+  };
+  while (i < buf.length) {
+    const tag = readVarint();
+    if (tag === null) return null;
+    const num = tag >>> 3;
+    const wire = tag & 7;
+    if (wire === 0) {
+      const v = readVarint();
+      if (v === null) return null;
+      fields.push({ num, wire, val: v });
+    } else if (wire === 2) {
+      const len = readVarint();
+      if (len === null || len < 0 || i + len > buf.length) return null;
+      fields.push({ num, wire, bytes: buf.slice(i, i + len) });
+      i += len;
+    } else if (wire === 1) {
+      if (i + 8 > buf.length) return null;
+      i += 8;
+    } else if (wire === 5) {
+      if (i + 4 > buf.length) return null;
+      i += 4;
+    } else {
+      return null;
+    }
+  }
+  return fields;
+}
+
+function normMieruMux(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return 'MULTIPLEXING_LOW';
+  if (s === 'MULTIPLEXING_OFF' || s === 'OFF' || s === 'NONE' || s === '1') return 'MULTIPLEXING_OFF';
+  if (s === 'MULTIPLEXING_LOW' || s === 'LOW' || s === '2') return 'MULTIPLEXING_LOW';
+  if (s === 'MULTIPLEXING_MIDDLE' || s === 'MIDDLE' || s === 'MEDIUM' || s === '3') return 'MULTIPLEXING_MIDDLE';
+  if (s === 'MULTIPLEXING_HIGH' || s === 'HIGH' || s === '4') return 'MULTIPLEXING_HIGH';
+  return 'MULTIPLEXING_LOW';
+}
+
+function normMieruHandshake(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return 'HANDSHAKE_STANDARD';
+  if (s === 'HANDSHAKE_NO_WAIT' || s === 'NO_WAIT' || s === 'NOWAIT' || s === '2') return 'HANDSHAKE_NO_WAIT';
+  return 'HANDSHAKE_STANDARD';
+}
+
+function parseMieruQueryList(qs) {
+  const out = {};
+  const ports = [];
+  const protocols = [];
+  for (const part of String(qs || '').split('&')) {
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    const k = safeDecodeUri(eq >= 0 ? part.slice(0, eq) : part).toLowerCase();
+    const v = eq >= 0 ? safeDecodeUri(part.slice(eq + 1)) : '';
+    if (!k) continue;
+    if (k === 'port') ports.push(v);
+    else if (k === 'protocol' || k === 'transport') protocols.push(v);
+    out[k] = v;
+  }
+  return { q: out, ports, protocols };
+}
+
+function parseMieruProtobufUri(b64Part, nameHint, opts) {
+  const bytes = decodeBase64ToBytes(b64Part);
+  if (!bytes || !bytes.length) return null;
+  const top = readProtoFields(bytes);
+  if (!top) return null;
+  const td = new TextDecoder();
+  let activeProfile = '';
+  const rawProfiles = [];
+  for (const f of top) {
+    if (f.num === 1 && f.wire === 2) rawProfiles.push(f.bytes);
+    else if (f.num === 2 && f.wire === 2) activeProfile = td.decode(f.bytes);
+  }
+  if (!rawProfiles.length) return null;
+  let chosen = null;
+  for (const pb of rawProfiles) {
+    const pf = readProtoFields(pb);
+    if (!pf) continue;
+    let pName = '';
+    for (const f of pf) {
+      if (f.num === 1 && f.wire === 2) pName = td.decode(f.bytes);
+    }
+    if (!chosen || (activeProfile && pName === activeProfile)) {
+      chosen = { pf, pName };
+      if (activeProfile && pName === activeProfile) break;
+    }
+  }
+  if (!chosen) return null;
+  let user = '', pass = '', host = '', port = '', transport = 'TCP';
+  let mtu = '', mux = 'MULTIPLEXING_LOW', hs = 'HANDSHAKE_STANDARD', tp = '';
+  for (const f of chosen.pf) {
+    if (f.num === 2 && f.wire === 2) {
+      const uf = readProtoFields(f.bytes) || [];
+      for (const u of uf) {
+        if (u.num === 1 && u.wire === 2) user = td.decode(u.bytes);
+        else if (u.num === 2 && u.wire === 2) pass = td.decode(u.bytes);
+      }
+    } else if (f.num === 3 && f.wire === 2 && !host) {
+      const sf = readProtoFields(f.bytes) || [];
+      let ipAddr = '', domain = '';
+      for (const s of sf) {
+        if (s.num === 1 && s.wire === 2) ipAddr = td.decode(s.bytes);
+        else if (s.num === 2 && s.wire === 2) domain = td.decode(s.bytes);
+        else if (s.num === 3 && s.wire === 2 && !port) {
+          const bf = readProtoFields(s.bytes) || [];
+          let bPort = 0, bProto = 1, bRange = '';
+          for (const b of bf) {
+            if (b.num === 1 && b.wire === 0) bPort = b.val;
+            else if (b.num === 2 && b.wire === 0) bProto = b.val;
+            else if (b.num === 3 && b.wire === 2) bRange = td.decode(b.bytes);
+          }
+          if (bRange) port = bRange;
+          else if (bPort > 0 && bPort <= 65535) port = String(bPort);
+          transport = bProto === 2 ? 'UDP' : 'TCP';
+        }
+      }
+      host = domain || ipAddr;
+    } else if (f.num === 4 && f.wire === 0 && f.val >= 1280 && f.val <= 1500) {
+      mtu = String(f.val);
+    } else if (f.num === 5 && f.wire === 2) {
+      const mf = readProtoFields(f.bytes) || [];
+      for (const m of mf) {
+        if (m.num === 1 && m.wire === 0) mux = normMieruMux(String(m.val));
+      }
+    } else if (f.num === 6 && f.wire === 0) {
+      hs = normMieruHandshake(String(f.val));
+    } else if (f.num === 7 && f.wire === 2 && f.bytes.length) {
+      tp = encodeBytesToBase64(f.bytes);
+    }
+  }
+  const normPort = normalizeMieruPortOrRange(port);
+  if (!host || !user || !pass || !normPort.ok) return null;
+  const form = createEmptyNodeForm('mieru', opts);
+  form.name = (nameHint || chosen.pName || `Mieru-${host}`).slice(0, 64);
+  form.mieru_server = host;
+  form.mieru_port = normPort.port;
+  form.mieru_transport = transport;
+  form.mieru_user = user;
+  form.mieru_pass = pass;
+  form.mieru_mux = mux;
+  form.mieru_handshake = hs;
+  form.mieru_mtu = mtu;
+  form.mieru_tp = tp;
+  return { ok: true, form, summary: `Mieru · ${host}:${normPort.port} (${transport})` };
 }
 
 export function parseShareUriToNodeForm(rawText, opts = {}) {
@@ -1740,5 +2009,66 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     return { ok: true, form: f, summary: `TUIC · ${hp.address}:${hp.port}` };
   }
 
-  return { ok: false, error: '暂不支持的链接协议（支持 ss / ssr / vmess / vless / trojan / hy2 / anytls / tuic / socks5）。' };
+  // 10. Mieru (`mierus://user:pass@host?port=...&protocol=...#name` or `mieru://<base64-protobuf>`)
+  if (/^mierus?:\/\//i.test(text)) {
+    const isMieruBare = /^mieru:\/\//i.test(text);
+    let body = text.replace(/^mierus?:\/\//i, '');
+    let name = '';
+    const hi = body.indexOf('#');
+    if (hi >= 0) { name = safeDecodeUri(body.slice(hi + 1)); body = body.slice(0, hi); }
+    if (isMieruBare && !body.includes('@')) {
+      const protoRes = parseMieruProtobufUri(body, name, opts);
+      if (protoRes) return protoRes;
+      return { ok: false, error: 'Mieru Protobuf 分享链接解析失败，请确认链接完整有效。' };
+    }
+    let q = {};
+    let qPorts = [];
+    let qProtos = [];
+    const qi = body.indexOf('?');
+    if (qi >= 0) {
+      const parsedQ = parseMieruQueryList(body.slice(qi + 1));
+      q = parsedQ.q;
+      qPorts = parsedQ.ports;
+      qProtos = parsedQ.protocols;
+      body = body.slice(0, qi);
+    }
+    const ai = body.lastIndexOf('@');
+    if (ai < 0) return { ok: false, error: 'Mieru 链接缺少 user:pass@ 认证段。' };
+    const auth = body.slice(0, ai);
+    const ci = auth.indexOf(':');
+    if (ci < 0) return { ok: false, error: 'Mieru 链接认证段格式需为 username:password。' };
+    const user = safeDecodeUri(auth.slice(0, ci));
+    const pass = safeDecodeUri(auth.slice(ci + 1));
+    const hostPortRaw = body.slice(ai + 1).replace(/\/+$/, '');
+    let host = '';
+    let portStr = qPorts[0] || '';
+    const hp = splitHostPort(hostPortRaw);
+    if (hp) {
+      host = hp.address;
+      if (!portStr) portStr = hp.port;
+    } else {
+      host = hostPortRaw.replace(/^\[|\]$/g, '');
+    }
+    if (!host) return { ok: false, error: 'Mieru 服务器地址无效。' };
+    const normPort = normalizeMieruPortOrRange(portStr);
+    if (!normPort.ok) return { ok: false, error: normPort.error };
+    const protoRaw = String(qProtos[0] || 'TCP').trim().toUpperCase();
+    const transport = protoRaw === 'UDP' ? 'UDP' : 'TCP';
+    const f = createEmptyNodeForm('mieru', opts);
+    f.name = (name || q.profile || `Mieru-${host}`).slice(0, 64);
+    f.mieru_server = host;
+    f.mieru_port = normPort.port;
+    f.mieru_transport = transport;
+    f.mieru_user = user;
+    f.mieru_pass = pass;
+    f.mieru_mux = normMieruMux(q.multiplexing || q.mux);
+    f.mieru_handshake = normMieruHandshake(q['handshake-mode'] || q.handshake);
+    if (q.mtu && /^\d+$/.test(q.mtu) && Number(q.mtu) >= 1280 && Number(q.mtu) <= 1500) {
+      f.mieru_mtu = String(Number(q.mtu));
+    }
+    if (q['traffic-pattern'] || q.tp) f.mieru_tp = q['traffic-pattern'] || q.tp;
+    return { ok: true, form: f, summary: `Mieru · ${host}:${normPort.port} (${transport})` };
+  }
+
+  return { ok: false, error: '暂不支持的链接协议（支持 ss / ssr / vmess / vless / trojan / hy2 / anytls / mierus / mieru / tuic / socks5）。' };
 }

@@ -22,7 +22,7 @@ fss_backup_validate() {
 			(.global|type=="object" and values_ok and (keys|all(test("^ss(r_subscribe)?_[a-zA-Z0-9_]+\\z") and (startswith("ss_acl_")|not)))) and
 			(.acl|type=="object" and values_ok and (keys|all(test("^ss_acl_[a-zA-Z0-9_]+\\z")))) and
 			(.nodes|type=="array" and all(.[];type=="object" and (._id|id) and
-				(.name|type=="string" and length>0) and (.type|tostring|IN("0","1","3","4","5","6","7","8","9","10")))) and
+				(.name|type=="string" and length>0) and (.type|tostring|IN("0","1","3","4","5","6","7","8","9","10","11")))) and
 			(.nodes|map(._id|tostring)) as $ids |
 			(($ids|unique|length)==($ids|length) and
 			(.node_order|type=="array" and (map(tostring)|sort)==($ids|sort)) and
@@ -178,7 +178,7 @@ fss_normalize_legacy_backup_v2() {
 
 	jq -ce '
 		def is_id: tostring | test("^[1-9][0-9]{0,8}\\z");
-		def valid_type: tostring | IN("0","1","3","4","5","6","7","8","9","10");
+		def valid_type: tostring | IN("0","1","3","4","5","6","7","8","9","10","11");
 		def clean_val:
 			if type == "string" then gsub("\r"; "")
 			elif type == "number" or type == "boolean" then .
@@ -196,6 +196,7 @@ fss_normalize_legacy_backup_v2() {
 			((.server // "") | tostring | length) > 0
 			or ((.hy2_server // "") | tostring | length) > 0
 			or ((.anytls_server // "") | tostring | length) > 0
+			or ((.mieru_server // "") | tostring | length) > 0
 			or ((.naive_server // "") | tostring | length) > 0
 			or ((.xray_json // "") | tostring | length) > 0
 			or ((.v2ray_json // "") | tostring | length) > 0
@@ -305,7 +306,7 @@ fss_backup_diagnose() {
 			elif ((.schema_version | tostring | IN("2","3")) | not) then "不支持的备份版本（schema_version=" + ((.schema_version // "") | tostring) + "）"
 			elif ((.global | type == "object" and values_ok and (keys | all(test("^ss(r_subscribe)?_[a-zA-Z0-9_]+\\z") and (startswith("ss_acl_") | not)))) | not) then "global 字段包含非法键名、非法类型或换行符"
 			elif ((.acl | type == "object" and values_ok and (keys | all(test("^ss_acl_[a-zA-Z0-9_]+\\z")))) | not) then "acl 字段包含非法键名、非法类型或换行符"
-			elif ((.nodes | type == "array" and all(.[]; type == "object" and (._id | id) and (.name | type == "string" and length > 0) and (.type | tostring | IN("0","1","3","4","5","6","7","8","9","10")))) | not) then "nodes 列表存在缺失 ID/名称或不支持协议类型的节点"
+			elif ((.nodes | type == "array" and all(.[]; type == "object" and (._id | id) and (.name | type == "string" and length > 0) and (.type | tostring | IN("0","1","3","4","5","6","7","8","9","10","11")))) | not) then "nodes 列表存在缺失 ID/名称或不支持协议类型的节点"
 			else
 				(.nodes | map(._id | tostring)) as $ids |
 				if (($ids | unique | length) != ($ids | length)) then "nodes 存在重复节点 ID"
@@ -377,6 +378,8 @@ fss_build_restore_stage() {
 					$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_pcs" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle" or $k == "anytls_ai"
 				elif $type == "10" then
 					$k == "chain_relay_id" or $k == "chain_relay_identity" or $k == "chain_landing_id" or $k == "chain_landing_identity"
+				elif $type == "11" then
+					$k == "mieru_server" or $k == "mieru_port" or $k == "mieru_transport" or $k == "mieru_user" or $k == "mieru_pass" or $k == "mieru_mux" or $k == "mieru_handshake" or $k == "mieru_mtu" or $k == "mieru_tp"
 				else
 					false
 				end;
@@ -476,7 +479,7 @@ fss_build_restore_stage() {
 					db: ($db1 | del(.ss_basic_type, .ss_basic_ss_obfs)),
 					cap: ($cur_node.type != 6 and ($cur_node.type != 0 or (($cur_node.ss_obfs // "") != "tls")))
 				}
-			 elif (($db1.ss_basic_type // "") | IN("0","1","3","4","5","6","7","8","9","10") | not) then
+			 elif (($db1.ss_basic_type // "") | IN("0","1","3","4","5","6","7","8","9","10","11") | not) then
 				{
 					db: ($db1 | del(.ss_basic_type, .ss_basic_ss_obfs)),
 					cap: true

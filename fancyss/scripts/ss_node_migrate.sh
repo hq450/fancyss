@@ -798,6 +798,8 @@ fss_legacy_node_dump_to_v2_tsv() {
 				$k == "anytls_server" or $k == "anytls_port" or $k == "anytls_pass" or $k == "anytls_sni" or $k == "anytls_pcs" or $k == "anytls_no_reuse" or $k == "anytls_dial_timeout" or $k == "anytls_idle_check" or $k == "anytls_idle_timeout" or $k == "anytls_min_idle" or $k == "anytls_ai"
 			elif $type == "10" then
 				$k == "chain_relay_id" or $k == "chain_relay_identity" or $k == "chain_landing_id" or $k == "chain_landing_identity"
+			elif $type == "11" then
+				$k == "mieru_server" or $k == "mieru_port" or $k == "mieru_transport" or $k == "mieru_user" or $k == "mieru_pass" or $k == "mieru_mux" or $k == "mieru_handshake" or $k == "mieru_mtu" or $k == "mieru_tp"
 			else
 				false
 			end;

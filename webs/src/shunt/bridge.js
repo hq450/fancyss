@@ -545,7 +545,7 @@ export function createMockBridge(options = {}) {
       }
       const id = String(n.id);
       const t = Number(n.type);
-      const typeLabel = n.typeName || (t === 8 ? 'HY2' : t === 9 ? 'AnyTLS' : t === 6 ? 'Naïve' : t === 7 ? 'TUIC' : t === 10 ? 'Chain' : 'VLESS');
+      const typeLabel = n.typeName || (t === 8 ? 'HY2' : t === 9 ? 'AnyTLS' : t === 11 ? 'Mieru' : t === 6 ? 'Naïve' : t === 7 ? 'TUIC' : t === 10 ? 'Chain' : 'VLESS');
       secMap.get(key).nodes.push({
         id,
         identity: String(n.identity || ''),
@@ -637,10 +637,10 @@ export function createMockBridge(options = {}) {
         type: t,
         typeLabel: n.typeName || PROTOCOL_TABS.find((p) => p.type === t)?.short || `类型 ${t}`,
         group: n.group || '本地节点',
-        host: n.server || n.hy2_server || n.anytls_server || n.tuic_server || '',
+        host: n.server || n.hy2_server || n.anytls_server || n.mieru_server || n.tuic_server || '',
         airportKey: n.group && n.group !== '手动节点' && n.group !== '本地节点' ? `sub:${n.group}` : '',
         airportName: n.group || '',
-        isQuicUdp: t === 8 || t === 7,
+        isQuicUdp: t === 8 || t === 7 || (t === 11 && String(n.mieru_transport || 'TCP').toUpperCase() === 'UDP'),
       };
       if (!(t === 4 && n.xray_prot === 'socks')) relays.push(entry);
       landings.push(entry);
@@ -653,6 +653,7 @@ export function createMockBridge(options = {}) {
     if (type === 7) return { server: form.tuic_server || '', port: form.tuic_port || '' };
     if (type === 8) return { server: form.hy2_server || '', port: form.hy2_port || '' };
     if (type === 9) return { server: form.anytls_server || '', port: form.anytls_port || '' };
+    if (type === 11) return { server: form.mieru_server || '', port: form.mieru_port || '' };
     if (type === 10) return { server: '', port: '' };
     return { server: form.server || '', port: form.port || '' };
   }
@@ -710,8 +711,8 @@ export function createMockBridge(options = {}) {
       const t = Number(target.type);
       const name = String(target.name || `节点 #${sid}`);
       const typeLabel = target.typeName || PROTOCOL_TABS.find((p) => p.type === t)?.short || `类型 ${t}`;
-      const hostStr = target.server || target.hy2_server || target.anytls_server || target.tuic_server || `node-${sid}.demo.example`;
-      const portStr = target.port || target.hy2_port || target.anytls_port || target.tuic_port || '443';
+      const hostStr = target.server || target.hy2_server || target.anytls_server || target.mieru_server || target.tuic_server || `node-${sid}.demo.example`;
+      const portStr = target.port || target.hy2_port || target.anytls_port || target.mieru_port || target.tuic_port || '443';
       const remark = encodeURIComponent(name);
       if (t === 10) {
         const r = nodes.find((x) => String(x.id) === String(target.chain_relay_id || ''));
@@ -748,6 +749,9 @@ export function createMockBridge(options = {}) {
         uri = `hysteria2://demo-auth-token@${hostStr}:${portStr}/?sni=${hostStr}&alpn=h3#${remark}`;
       } else if (t === 9) {
         uri = `anytls://demo-anytls-pass@${hostStr}:${portStr}/?sni=${hostStr}#${remark}`;
+      } else if (t === 11) {
+        const tr = String(target.mieru_transport || 'TCP').toUpperCase() === 'UDP' ? 'UDP' : 'TCP';
+        uri = `mierus://${encodeURIComponent(target.mieru_user || 'demo')}:${encodeURIComponent(target.mieru_pass || 'demo-pass')}@${hostStr}?profile=${remark}&port=${encodeURIComponent(portStr)}&protocol=${tr}#${remark}`;
       } else if (t === 7) {
         uri = `tuic://11111111-2222-3333-4444-555555555555:demo-pass@${hostStr}:${portStr}/?congestion_control=bbr&alpn=h3&sni=${hostStr}#${remark}`;
       } else if (t === 5) {
@@ -782,6 +786,14 @@ export function createMockBridge(options = {}) {
       if (payload?.normalizedHy2) {
         form.hy2_port = payload.normalizedHy2.port;
         form.hy2_hop_interval = payload.normalizedHy2.hopInterval;
+      }
+      if (payload?.normalizedMieru) {
+        form.mieru_port = payload.normalizedMieru.port;
+        form.mieru_transport = payload.normalizedMieru.transport;
+        form.mieru_mux = payload.normalizedMieru.mux;
+        form.mieru_handshake = payload.normalizedMieru.handshake;
+        form.mieru_mtu = payload.normalizedMieru.mtu;
+        form.mieru_tp = payload.normalizedMieru.tp;
       }
       const type = Number.isInteger(Number(payload?.type)) ? Number(payload.type) : Number(protocolFlagToType(form.flag));
       const { server, port } = extractMockHostAndPort(form, type);
@@ -866,6 +878,14 @@ export function createMockBridge(options = {}) {
           if (payload?.normalizedHy2) {
             form.hy2_port = payload.normalizedHy2.port;
             form.hy2_hop_interval = payload.normalizedHy2.hopInterval;
+          }
+          if (payload?.normalizedMieru) {
+            form.mieru_port = payload.normalizedMieru.port;
+            form.mieru_transport = payload.normalizedMieru.transport;
+            form.mieru_mux = payload.normalizedMieru.mux;
+            form.mieru_handshake = payload.normalizedMieru.handshake;
+            form.mieru_mtu = payload.normalizedMieru.mtu;
+            form.mieru_tp = payload.normalizedMieru.tp;
           }
           const type = Number.isInteger(Number(payload.type)) ? Number(payload.type) : Number(protocolFlagToType(form.flag));
           const { server, port } = extractMockHostAndPort(form, type);

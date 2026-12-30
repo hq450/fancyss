@@ -47,7 +47,8 @@ binaries/xray/patch/
     ├── 05-handler-add-outbound-json.patch    # 5. HandlerService JSON 出站直注与轻量标签枚举
     ├── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试
     ├── 07-transparent-sniff-preserve-ipv6.patch # 7. 透明代理 routeOnly=false 时保留 IPv6 原目标地址
-    └── 08-transparent-sniff-preserve-cn-domain.patch # 8. 透明代理 routeOnly=false 时对 .cn 域名保原 IP（防远端 geosite:cn 误杀）
+    ├── 08-transparent-sniff-preserve-cn-domain.patch # 8. 透明代理 routeOnly=false 时对 .cn 域名保原 IP（防远端 geosite:cn 误杀）
+    └── 09-proxy-mieru-outbound.patch          # 9. 原生内嵌 Mieru 客户端出站协议（TCP/UDP/端口范围/链式拨号）
 ```
 
 各补丁按文件名词典序依次应用（除 `07`/`08` 共同维护 `app/dispatcher/default.go` 的 `shouldRouteOnlyForSniff` 外，其余补丁修改文件集合零重叠）：
@@ -128,7 +129,16 @@ binaries/xray/patch/
   - `app/dispatcher/default.go`：扩展 `shouldRouteOnlyForSniff()`，新增 `isCNDomain()` 判断；当透明入口（`dokodemo-door`/`tunnel`）在非 FakeDNS 下嗅探到 `.cn` 后缀域名且原始目标为 IP 时，仅写入 `ob.RouteTarget` 供本地 Xray 分流匹配，保留 `ob.Target` 为原始海外 IP 发往代理服务端；非 `.cn` 海外域名继续覆写 `ob.Target` 享受远端 CDN 就近解析。
   - `app/dispatcher/dispatcher_fancyss_test.go`：新增 `TestSniffPreservesCNDomainOnDokodemo`，覆盖大小写与末尾点、IPv4/UDP/IPv4-mapped IPv6、非透明 `socks`、FakeDNS 及非 `.cn` 域名放行。
 
-### 9. 编译期能力标记（`make_latest_lite.sh`）
+### 9. `09-proxy-mieru-outbound.patch` — 原生内嵌 Mieru 客户端出站协议
+
+- **修改目的**：直接将上游 [enfein/mieru](https://github.com/enfein/mieru) 官方客户端 SDK（`github.com/enfein/mieru/v3/apis/client`，`v3.41.0`）内嵌为 Xray-core 原生 `"mieru"` 出站协议，使 fancyss 的 `full` 与 `lite` 双包型均可以极低体积代价（UPX 约 +210 KB）零旁路进程支持 Mieru 协议，并无缝复用 Xray 高级分流、虚拟节点双轨调度、热重载与链式代理（前置/落地）。
+- **核心改动位置**：
+  - `go.mod`、`go.sum`：仅新增 `github.com/enfein/mieru/v3 v3.41.0` 及传递依赖 `github.com/google/btree v1.1.3`，零改动其它上游依赖。
+  - `proxy/mieru/config.proto`、`proxy/mieru/config.pb.go`、`proxy/mieru/client.go`（新增）：实现标准 `proxy.Outbound`（惰性启动避免 `xray -test` 产生残留协程、`Close()` 干净释放资源支持热重载、完整 TCP 与 UDP Associate 代理并启用 `UDPAssociateReadFromFQDN` 兼容嗅探 QUIC 域名回包、自定义 `xrayDialer` / `xrayPacketDialer` / `xrayDNSResolver` 完整支持 `sockopt.mark` 与 `dialerProxy` 链式拨号）。
+  - `infra/conf/mieru.go`、`infra/conf/xray.go`、`core/creators.go`：注册 `"mieru"` 出站 JSON 配置解析与核心构造器，支持单端口（`port`）、端口范围（`portRange`）、TCP/UDP、多路复用等级（`multiplexing`）、握手模式（`handshakeMode`）、UDP `mtu` 及 `trafficPattern`。
+  - `proxy/mieru/client_test.go`（新增）：基于进程内真实 `enfein/mieru/v3/apis/server` 的 `-race` 单元测试，覆盖 TCP 标准/0-RTT 握手、UDP 端口范围、IPv4/FQDN UDP 转发、TCP/UDP 链式 `dialerProxy` 转发与 10 项非法配置校验。
+
+### 10. 编译期能力标记（`make_latest_lite.sh`）
 
 除了上述源码 `.patch` 文件外，`make_latest_lite.sh` 在 `go build -ldflags` 中注入：
 
@@ -147,6 +157,7 @@ binaries/xray/patch/
 | :--- | :---: | :---: | :---: | :---: |
 | VLESS（XTLS / Vision / REALITY / Encryption）出站 | ✅ | ✅ | ✅ | ✅ 核心使用 |
 | VMess / Trojan / Shadowsocks（含 2022）/ Hysteria2（含 Salamander）出站 | ✅ | ✅ | ✅ | ✅ 核心使用 |
+| **Mieru 原生客户端出站（TCP / UDP / 端口范围 / 链式拨号）** | ❌ 上游无 | ✅ **增强定制** | ❌ 上游无 | ✅ 核心使用 |
 | 传输层：RAW(TCP) / UDP / WS / HTTPUpgrade / gRPC / XHTTP / XDRIVE(S3等) / mKCP / FinalMask | ✅ | ✅ | ✅ | ✅ 核心使用 |
 | SOCKS / HTTP / Dokodemo-door / Freedom / Blackhole | ✅ | ✅ | ✅ | ✅ 核心使用 |
 | 内置 DNS 模块（`app/dns`、`proxy/dns`、DoH/DoT/UDP） | ✅ | ✅ | ✅ | ✅ 显式保留 |
@@ -174,17 +185,17 @@ binaries/xray/patch/
 | :--- | ---: | ---: | :---: | ---: | :---: | ---: | :---: |
 | 完整版 `v26.11.9-676eaf6` | `32,964,732 B` (31.44 MiB) | `8,098,840 B` (7.72 MiB) | 基准 | `8,078,836 B` (7.70 MiB) | 基准 | `8,092,416 B` (7.72 MiB) | 基准 |
 | Lite `v26.11.9-676eaf6-lite`（方案 B） | `26,280,060 B` (25.06 MiB) | `6,374,460 B` (6.08 MiB) | -21.3% (-1.64 MiB) | `6,315,384 B` (6.02 MiB) | -21.8% (-1.68 MiB) | `6,325,472 B` (6.03 MiB) | -21.8% (-1.69 MiB) |
-| **Lite `v26.12.22-cb0b20e-lite`（当前主力）** | `27,328,636 B` (26.06 MiB) | **`6,593,740 B` (6.29 MiB)** | — | **`6,525,608 B` (6.22 MiB)** | — | **`6,535,740 B` (6.23 MiB)** | — |
+| **Lite `v26.12.22-cb0b20e-lite`（当前主力，含 Mieru）** | `28,311,676 B` (27.00 MiB) | **`6,808,540 B` (6.49 MiB)** | -15.9% (-1.23 MiB) | **`6,735,340 B` (6.42 MiB)** | -16.6% (-1.28 MiB) | **`6,747,116 B` (6.43 MiB)** | -16.6% (-1.28 MiB) |
 | Minimal `v26.11.9-676eaf6-minimal`（方案 C，仅裁剪基线） | `25,100,412 B` (23.94 MiB) | `6,079,416 B` (5.80 MiB) | -24.9% (-1.93 MiB) | `6,036,592 B` (5.76 MiB) | -25.3% (-1.95 MiB) | `6,045,776 B` (5.77 MiB) | -25.3% (-1.95 MiB) |
 
-> **说明**：`make_latest_lite.sh` 集成了完整的虚拟节点双轨探活/调度/日志与透明代理修复，相较早期纯裁剪 Lite 仅增加约 **49 KB** UPX 体积，仍是 fancyss 唯一完整支持 3.7+ 全部特性的推荐构建方案。
+> **说明**：`make_latest_lite.sh` 集成了完整的虚拟节点双轨探活/调度/日志、透明代理修复以及原生 **Mieru** 客户端出站协议（集成 Mieru 仅增加约 **210 KB** UPX 体积），相较上游完整版仍大幅瘦身约 **1.23–1.28 MiB**，是 fancyss 唯一完整支持 3.7+ 全部特性的推荐构建方案。
 
 ---
 
 ## 五、测试与实机验证
 
-- **Go `-race` 单元测试（17 项全通过）**：通过 `RUN_TESTS=1` 自动执行 `./app/observatory/burst`、`./app/observatory/command`、`./app/proxyman/command`、`./app/router`、`./app/dispatcher`、`./proxy/freedom`、`./proxy/dokodemo` 下的全部 fancyss 定制单元测试。
-- **二进制依赖审计**：构建期自动扫描 `xray_arm64`，确保 `vishvananda/netlink`、`gopher-lua`、`gopher-luar`、`go-toml`、`gopkg.in/yaml`、`libp2p/go-nat`、`goupnp` 已彻底剔除，且 `app/dns`、`app/observatory/burst` 与 `[fancyss-vnode:v2]` 完整保留。
+- **Go `-race` 单元测试（全通过）**：通过 `RUN_TESTS=1` 自动执行 `./app/observatory/burst`、`./app/observatory/command`、`./app/proxyman/command`、`./app/router`、`./app/dispatcher`、`./proxy/freedom`、`./proxy/dokodemo`、`./proxy/mieru` 下的全部 fancyss 定制单元测试。
+- **二进制依赖审计**：构建期自动扫描 `xray_arm64`，确保 `vishvananda/netlink`、`gopher-lua`、`gopher-luar`、`go-toml`、`gopkg.in/yaml`、`libp2p/go-nat`、`goupnp` 已彻底剔除，且 `app/dns`、`app/observatory/burst`、`proxy/mieru` 与 `[fancyss-vnode:v2]` 完整保留。
 - **路由器实机验证**：在 `GS7`、`RT-BE92U`、`RT-BE88U`（`arm64`）上完成以下验证：
   - `xray version` 正常输出提交哈希 `676eaf6` 及 `[fancyss-vnode:v2]` 能力标记；
   - 实机透明代理分流（`routeOnly: false`）下直连/代理/QUIC 连通性正常；

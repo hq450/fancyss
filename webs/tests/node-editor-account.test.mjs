@@ -13,6 +13,7 @@ import {
   createEmptyNodeForm,
   isProtocolShuntSupported,
   normalizeHy2Ports,
+  normalizeMieruPortOrRange,
   normalizeNodeForEditor,
   parseShareUriToNodeForm,
   parseSocks5QuickString,
@@ -22,6 +23,13 @@ import {
   typeToProtocolFlag,
   validateNodeForm,
 } from '../src/shunt/node-form-schema.js';
+import {
+  build_mieru_standard_link,
+  get_node_card_protocol_class,
+  get_node_display_type_label,
+  is_node_raw_secret_field,
+  prune_schema2_node_payload,
+} from '../src/runtime/nodes.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
 import { encodeQrMatrix } from '../src/shunt/qr-encoder.js';
 import { HINTS, getHintContent } from '../src/shunt/hints.js';
@@ -43,8 +51,8 @@ async function testAsync(name, fn) {
 }
 
 // 1. Protocol tab mapping & lite package filtering
-test('PROTOCOL_TABS maps all 11 protocols and preserves fullOnly flags', () => {
-  assert.equal(PROTOCOL_TABS.length, 11);
+test('PROTOCOL_TABS maps all 12 protocols and preserves fullOnly flags', () => {
+  assert.equal(PROTOCOL_TABS.length, 12);
   assert.equal(protocolFlagToType('shadowsocks'), '0');
   assert.equal(protocolFlagToType('shadowsocksR'), '1');
   assert.equal(protocolFlagToType('v2ray'), '3');
@@ -55,14 +63,18 @@ test('PROTOCOL_TABS maps all 11 protocols and preserves fullOnly flags', () => {
   assert.equal(protocolFlagToType('tuic'), '7');
   assert.equal(protocolFlagToType('hysteria2'), '8');
   assert.equal(protocolFlagToType('anytls'), '9');
+  assert.equal(protocolFlagToType('mieru'), '11');
   assert.equal(protocolFlagToType('chain'), '10');
 
+  assert.equal(typeToProtocolFlag('11'), 'mieru');
+  assert.equal(PROTOCOL_TABS.find((t) => t.flag === 'mieru')?.fullOnly, false);
   assert.equal(typeToProtocolFlag('4', { xray_prot: 'socks' }), 'socks5');
   assert.equal(typeToProtocolFlag('4', { isSocks5: true }), 'socks5');
   assert.equal(typeToProtocolFlag('4', { xray_network: 'xhttp' }), 'xray');
 
   const liteTabs = PROTOCOL_TABS.filter((p) => !p.fullOnly);
-  assert.equal(liteTabs.length, 9);
+  assert.equal(liteTabs.length, 10);
+  assert(liteTabs.some((p) => p.flag === 'mieru'));
   assert(!liteTabs.some((p) => p.flag === 'naive' || p.flag === 'tuic'));
 });
 
@@ -651,7 +663,7 @@ await (async () => {
   assert.match(st.statusBanner.value.text, /旁路协议节点数.*超限（已用 17 \/ 上限 16）/);
   assert.doesNotMatch(st.statusBanner.value.text, /未收到有效的执行计划/);
 
-  // Restore & succeed when unblocked
+  // restore & succeed when unblocked
   if (prevMain) st.profiles.value.main_target = prevMain;
   else delete st.profiles.value.main_target;
   blockNext = false;
@@ -662,5 +674,109 @@ await (async () => {
   detach();
   passed++;
 })();
+
+// 12. Mieru protocol full-stack schema, validation, URI parse/build & hints
+test('Mieru schema, validator, mierus:// + mieru:// protobuf URI, share-link round-trip and hints', () => {
+  const mf = createEmptyNodeForm('mieru', { pkgType: 'lite' });
+  assert.equal(mf.type, '11');
+  assert.equal(mf.mode, '7');
+  assert.equal(mf.mieru_transport, 'TCP');
+  assert.equal(mf.mieru_mux, 'MULTIPLEXING_LOW');
+  assert.equal(mf.mieru_handshake, 'HANDSHAKE_STANDARD');
+  assert.equal(computeProtocolVisibility(mf).mieru_on, true);
+  assert.equal(isProtocolShuntSupported('mieru', '0', 'lite'), true);
+  assert.equal(isProtocolShuntSupported('mieru', '0', 'full'), true);
+
+  // Validation
+  mf.name = 'LA Mieru UDP';
+  mf.mieru_server = '23.106.155.137';
+  mf.mieru_port = '28810-28820';
+  mf.mieru_transport = 'UDP';
+  mf.mieru_user = 'alice';
+  mf.mieru_pass = 's3cr3t!';
+  mf.mieru_mtu = '1350';
+  let v = validateNodeForm(mf, { context: 'modal', pkgType: 'lite' });
+  assert.equal(v.ok, true);
+  assert.equal(v.normalizedMieru.port, '28810-28820');
+  assert.equal(v.normalizedMieru.mtu, '1350');
+
+  assert.equal(normalizeMieruPortOrRange('20200-20200').port, '20200');
+  assert.equal(normalizeMieruPortOrRange('20210-20200').ok, false);
+  assert.equal(normalizeMieruPortOrRange('70000').ok, false);
+
+  mf.mieru_mtu = '1200';
+  assert.equal(validateNodeForm(mf, { context: 'modal' }).ok, false);
+  mf.mieru_mtu = '1350';
+  mf.mieru_user = 'x'.repeat(65);
+  assert.equal(validateNodeForm(mf, { context: 'modal' }).ok, false);
+  mf.mieru_user = 'alice';
+
+  // Official mierus:// round-trip
+  const shareUri = build_mieru_standard_link(mf);
+  assert.equal(typeof shareUri, 'string');
+  assert.match(shareUri, /^mierus:\/\/alice:s3cr3t!@23\.106\.155\.137\?/);
+  const parsed = parseShareUriToNodeForm(shareUri, { pkgType: 'lite' });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.form.flag, 'mieru');
+  assert.equal(parsed.form.name, 'LA Mieru UDP');
+  assert.equal(parsed.form.mieru_server, '23.106.155.137');
+  assert.equal(parsed.form.mieru_port, '28810-28820');
+  assert.equal(parsed.form.mieru_transport, 'UDP');
+  assert.equal(parsed.form.mieru_user, 'alice');
+  assert.equal(parsed.form.mieru_pass, 's3cr3t!');
+  assert.equal(parsed.form.mieru_mtu, '1350');
+
+  // Official mieru://<base64-protobuf> ClientConfig parse
+  // ClientConfig{ profiles: [ClientProfile{ profileName:"pb-node", user:{name:"u1",password:"p1"},
+  //   servers:[{domainName:"m.example.com", portBindings:[{port:28801, protocol:1}]}],
+  //   multiplexing:{level:3}, handshakeMode:2 }], activeProfile:"pb-node" }
+  const pbStr = (fnum, str) => {
+    const b = Buffer.from(str, 'utf8');
+    return Buffer.concat([Buffer.from([(fnum << 3) | 2, b.length]), b]);
+  };
+  const pbMsg = (fnum, buf) => Buffer.concat([Buffer.from([(fnum << 3) | 2, buf.length]), buf]);
+  const pbVar = (fnum, n) => {
+    const out = [(fnum << 3) | 0];
+    let v = n;
+    while (v >= 0x80) { out.push((v & 0x7f) | 0x80); v >>= 7; }
+    out.push(v);
+    return Buffer.from(out);
+  };
+  const binding = Buffer.concat([pbVar(1, 28801), pbVar(2, 1)]);
+  const srv = Buffer.concat([pbStr(2, 'm.example.com'), pbMsg(3, binding)]);
+  const usr = Buffer.concat([pbStr(1, 'u1'), pbStr(2, 'p1')]);
+  const muxMsg = pbVar(1, 3); // MIDDLE
+  const prof = Buffer.concat([pbStr(1, 'pb-node'), pbMsg(2, usr), pbMsg(3, srv), pbMsg(5, muxMsg), pbVar(6, 2)]);
+  const cfg = Buffer.concat([pbMsg(1, prof), pbStr(2, 'pb-node')]);
+  const pbUri = `mieru://${cfg.toString('base64url')}`;
+  const parsedPb = parseShareUriToNodeForm(pbUri);
+  assert.equal(parsedPb.ok, true);
+  assert.equal(parsedPb.form.name, 'pb-node');
+  assert.equal(parsedPb.form.mieru_server, 'm.example.com');
+  assert.equal(parsedPb.form.mieru_port, '28801');
+  assert.equal(parsedPb.form.mieru_transport, 'TCP');
+  assert.equal(parsedPb.form.mieru_user, 'u1');
+  assert.equal(parsedPb.form.mieru_pass, 'p1');
+  assert.equal(parsedPb.form.mieru_mux, 'MULTIPLEXING_MIDDLE');
+  assert.equal(parsedPb.form.mieru_handshake, 'HANDSHAKE_NO_WAIT');
+
+  // Runtime node helpers
+  assert.equal(is_node_raw_secret_field('mieru_pass'), true);
+  assert.equal(get_node_display_type_label({ type: '11' }), 'Mieru');
+  assert.equal(get_node_card_protocol_class({ type: '11' }), 'proto-mieru');
+  const pruned = prune_schema2_node_payload({
+    type: '11', name: 'M1', mieru_server: '1.2.3.4', mieru_port: '28801',
+    mieru_user: 'u', mieru_pass: 'p', hy2_server: 'should-drop',
+  });
+  assert.equal(pruned.mieru_transport, 'TCP');
+  assert.equal(pruned.mieru_mux, 'MULTIPLEXING_LOW');
+  assert.equal(pruned.mieru_handshake, 'HANDSHAKE_STANDARD');
+  assert.equal(pruned.hy2_server, undefined);
+
+  // Hints
+  for (const key of ['mieru_ports', 'mieru_transport', 'mieru_mux', 'mieru_handshake', 'mieru_mtu', 'mieru_tp']) {
+    assert.ok(HINTS[key] && getHintContent(key), `Missing Mieru hint: ${key}`);
+  }
+});
 
 console.log(`node-editor-account.test.mjs: ${passed} tests passed!`);

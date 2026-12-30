@@ -9,7 +9,8 @@ def default_empty_fields:
     "4": {xray_alterid:"0",xray_encryption:"none",xray_network:"tcp",
           xray_headtype_tcp:"none",xray_headtype_kcp:"none",xray_headtype_quic:"none",
           xray_grpc_mode:"gun",xray_xhttp_mode:"auto",xray_network_security:"none"},
-    "6": {naive_prot:"https"}, "8": {hy2_obfs:"0"}, "9": {anytls_ai:"0"}
+    "6": {naive_prot:"https"}, "8": {hy2_obfs:"0"}, "9": {anytls_ai:"0"},
+    "11": {mieru_transport:"TCP",mieru_mux:"MULTIPLEXING_LOW",mieru_handshake:"HANDSHAKE_STANDARD"}
   }[(.type|tostring)] // {}) as $defaults
   | reduce (($defaults+{mode:"2"})|to_entries[]) as $d (.;
       if .[$d.key]==null or .[$d.key]=="" then .[$d.key]=$d.value else . end);

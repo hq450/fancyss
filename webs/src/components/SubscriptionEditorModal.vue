@@ -61,7 +61,7 @@ const isEdit = computed(() => Boolean(props.profile?.id));
 const URL_PLACEHOLDER = [
   'https://example.com/api/v1/client/subscribe?token=...',
   '支持格式：Base64（V2rayN/Shadowrocket）、Clash/Mihomo YAML、明文、XDRIVE',
-  '支持协议：SS/SSR/VMess/VLESS/Trojan/Hysteria2/TUIC/AnyTLS/Naïve/SOCKS5',
+  '支持协议：SS/SSR/VMess/VLESS/Trojan/Hysteria2/TUIC/AnyTLS/Mieru/Naïve/SOCKS5',
 ].join('\n');
 
 function onUrlInput(ev) {

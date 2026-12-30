@@ -59,6 +59,7 @@ export function getProxyCoreLabel(node, mainMode = 7) {
     case 8: return 'Hysteria2 代理';
     case 9: return 'AnyTLS 代理';
     case 10: return '链式代理';
+    case 11: return 'Mieru 代理';
     default:
       return node?.typeName ? `${node.typeName} 代理` : '代理核心';
   }
@@ -220,6 +221,7 @@ export const GROUP_PROTOCOL_OPTIONS = [
   { value: 'xray', label: 'Xray / VLESS / VMess' },
   { value: 'hysteria2', label: 'Hysteria2' },
   { value: 'anytls', label: 'AnyTLS' },
+  { value: 'mieru', label: 'Mieru' },
   { value: 'trojan', label: 'Trojan' },
   { value: 'ss', label: 'Shadowsocks' },
   { value: 'tuic', label: 'TUIC' },
@@ -393,6 +395,7 @@ export function nodeProtocolKey(node) {
     case 8: return 'hysteria2';
     case 9: return 'anytls';
     case 10: return 'chain';
+    case 11: return 'mieru';
     default: return 'unknown';
   }
 }
@@ -1219,7 +1222,7 @@ export function resolveOutboundKey(target, nodes = [], currentNode = null, nodeG
   return resolved.node ? 'node:' + resolved.node.id : 'unresolved:' + targetToKey(t);
 }
 
-const shuntNodeTypes = new Set([0, 1, 3, 4, 5, 7, 8, 9, 10]);
+const shuntNodeTypes = new Set([0, 1, 3, 4, 5, 7, 8, 9, 10, 11]);
 
 export function shuntNodeProblem(node) {
   if (!node) return '未取得当前节点';

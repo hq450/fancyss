@@ -2160,13 +2160,13 @@ export const HINTS = {
     blocks: [
       {
         type: 'p',
-        text: '不少机场会根据请求里的 `User-Agent` 判断你用的是什么客户端，从而下发不同格式的节点列表（比如只有 Clash UA 才下发 Hysteria2 / VLESS / AnyTLS）。',
+        text: '不少机场会根据请求里的 `User-Agent` 判断你用的是什么客户端，从而下发不同格式的节点列表（比如只有 Clash UA 才下发 Hysteria2 / VLESS / AnyTLS / Mieru）。',
       },
       {
         type: 'list',
         items: [
           { lead: '智能自适应（推荐）', text: '默认使用兼容标识并自动适配机场返回内容，大多数机场无需改动。' },
-          { lead: '固定预设 / 自定义', text: '如果同步后发现节点少了新协议（如缺少 Hysteria2 / AnyTLS），可切换为 `clash.meta` / `mihomo` 或 `Shadowrocket` 再同步试试。' },
+          { lead: '固定预设 / 自定义', text: '如果同步后发现节点少了新协议（如缺少 Hysteria2 / AnyTLS / Mieru），可切换为 `clash.meta` / `mihomo` 或 `Shadowrocket` 再同步试试。' },
         ],
       },
     ],
@@ -2273,7 +2273,7 @@ export const HINTS = {
         type: 'code',
         lang: 'rule',
         title: '支持的分享链接协议前缀',
-        code: 'vless://...\nvmess://...\ntrojan://...\nss://...\nssr://...\nhysteria2://...\nanytls://...\ntuic://...\n# 也支持直接粘贴完整 XDRIVE JSON 配置',
+        code: 'vless://...\nvmess://...\ntrojan://...\nss://...\nssr://...\nhysteria2://...\nanytls://...\nmierus://...\nmieru://...\ntuic://...\n# 也支持直接粘贴完整 XDRIVE JSON 配置',
       },
     ],
   },
@@ -2889,6 +2889,103 @@ export const HINTS = {
         lang: 'rule',
         title: '格式示例（64 位十六进制 SHA-256，多指纹用英文逗号分隔）',
         code: 'a1b2c3d4e5f6...（64位十六进制）\n# 支持填写多个候选指纹：\nfingerprint1,fingerprint2',
+      },
+    ],
+  },
+
+  mieru_ports: {
+    title: 'Mieru 端口 / 端口范围',
+    badge: '单端口 / 范围',
+    size: 'md',
+    blocks: [
+      {
+        type: 'p',
+        text: 'Mieru 服务端（`mita`）可绑定单个端口或一段连续端口范围，客户端需与服务端 `portBindings` 保持一致。',
+      },
+      {
+        type: 'list',
+        items: [
+          { lead: '单端口', text: '直接填写 1–65535 的端口号，例如 `20123`。' },
+          { lead: '端口范围', text: '使用 `起始-结束` 格式，例如 `20200-20210`（常用于 UDP 端口分散或高并发 TCP 多路复用）。' },
+        ],
+      },
+    ],
+  },
+
+  mieru_transport: {
+    title: 'Mieru 传输协议（TCP / UDP）',
+    badge: '内置 Xray 原生',
+    size: 'md',
+    blocks: [
+      {
+        type: 'p',
+        text: 'fancyss 已将 **Mieru** 客户端原生集成进定制 `Xray-core` 中（`full` 与 `lite` 双包型均支持，零额外守护进程开销），同时支持高级分流、虚拟节点优选、热重载与链式代理。',
+      },
+      {
+        type: 'list',
+        items: [
+          { lead: 'TCP', text: '通用性最佳，兼容性强，不易遭遇运营商 UDP QoS 限速；默认推荐。' },
+          { lead: 'UDP', text: '适合搭配端口范围并在弱网/高丢包链路下使用，支持完整的 TCP 与 UDP 透明代理转发。' },
+        ],
+      },
+    ],
+  },
+
+  mieru_mux: {
+    title: 'Mieru 多路复用等级（multiplexing）',
+    badge: '连接池',
+    size: 'md',
+    blocks: [
+      {
+        type: 'p',
+        text: '控制 Mieru 在单条底层连接上复用的逻辑流密度，官方默认推荐 `LOW`。',
+      },
+      {
+        type: 'list',
+        items: [
+          { lead: '关闭 (OFF)', text: '不复用，每条代理连接建立独立底层连接，适合高带宽单流。' },
+          { lead: '低 (LOW · 默认)', text: '兼顾首包响应速度与连接数开销，大多数场景保持默认即可。' },
+          { lead: '中 (MIDDLE) / 高 (HIGH)', text: '进一步减少底层连接数，但单条连接丢包时可能放大队头阻塞，按需选用。' },
+        ],
+      },
+    ],
+  },
+
+  mieru_handshake: {
+    title: 'Mieru 握手模式（handshake-mode）',
+    badge: '0-RTT',
+    size: 'sm',
+    blocks: [
+      {
+        type: 'list',
+        items: [
+          { lead: '标准握手 (STANDARD · 默认)', text: '等待服务端确认握手完成后再发送首包，兼容性最好。' },
+          { lead: '0-RTT 免等待 (NO_WAIT)', text: '将首包与握手一并发送以降低 1 个 RTT 首包延迟；需服务端 `mita` 版本支持。' },
+        ],
+      },
+    ],
+  },
+
+  mieru_mtu: {
+    title: 'Mieru UDP MTU（选填）',
+    badge: '1280–1500',
+    size: 'sm',
+    blocks: [
+      {
+        type: 'p',
+        text: '仅在传输协议为 **UDP** 时生效，用于限制单个 UDP 载荷分片尺寸。留空使用 Mieru 默认值 `1400`；PPPoE 拨号或存在路径分片问题时可尝试下调至 `1350` 或 `1280`。',
+      },
+    ],
+  },
+
+  mieru_tp: {
+    title: 'Mieru 流量特征（traffic-pattern，选填）',
+    badge: '高级选填',
+    size: 'sm',
+    blocks: [
+      {
+        type: 'p',
+        text: '填入由 Mieru 工具导出的 `TrafficPattern` Protobuf Base64 字符串，用于定制协议混淆与随机填充行为；普通用户直接留空即可。',
       },
     ],
   },

@@ -3320,7 +3320,7 @@ wt_prepare_group_order() {
 
 wt_group_type_is_xray_like() {
 	case "$1" in
-	00_01|00_02|00_04|00_05|03|04|05|08|10)
+	00_01|00_02|00_04|00_05|03|04|05|08|10|11)
 		return 0
 		;;
 	esac
@@ -3329,7 +3329,7 @@ wt_group_type_is_xray_like() {
 
 wt_group_preview_count() {
 	case "$1" in
-	00_01|00_02|00_04|00_05|03|04|05|08|10)
+	00_01|00_02|00_04|00_05|03|04|05|08|10|11)
 		if wt_pick_webtest_tool >/dev/null 2>&1; then
 			printf '%s\n' 9999
 		else
@@ -4126,7 +4126,7 @@ test_nodes(){
 
 		case $node_type in
 		retired) wt_set_batch_state_from_file "$test_file" "config_err" "" ;;
-		00_01|00_02|00_04|00_05|03|04|05|08|09|10)
+		00_01|00_02|00_04|00_05|03|04|05|08|09|10|11)
 			if [ "${unified_xg_at_done}" != "1" ]; then
 				test_unified_xray_anytls_group "${XRAY_GROUP_FILE}" "${ANYTLS_GROUP_FILE}" "${node_type}"
 				unified_xg_at_done=1
@@ -5328,7 +5328,7 @@ single_test_node(){
 	retired)
 		wt_mark_cfg_err_result "${test_node}"
 		;;
-	0|3|4|5|8|10)
+	0|3|4|5|8|10|11)
 		test_xray_group ${single_file} xg
 		;;
 	1)

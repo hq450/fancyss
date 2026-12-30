@@ -517,7 +517,7 @@ fss_touch_node_config_ts() {
 
 fss_node_field_affects_direct_domains() {
 	case "$1" in
-	type|server|naive_server|hy2_server|anytls_server|v2ray_use_json|v2ray_json|xray_use_json|xray_json|xray_xhttp_extra|tuic_json|chain_relay_id|chain_landing_id)
+	type|server|naive_server|hy2_server|anytls_server|mieru_server|v2ray_use_json|v2ray_json|xray_use_json|xray_json|xray_xhttp_extra|tuic_json|chain_relay_id|chain_landing_id)
 		return 0
 		;;
 	esac
@@ -755,8 +755,8 @@ fss_node_json_snapshot_tsv() {
 		[
 			text(.name),
 			text(.type),
-			text((.server // .hy2_server)),
-			text((.port // .hy2_port)),
+			text((.server // .hy2_server // .anytls_server // .mieru_server)),
+			text((.port // .hy2_port // .anytls_port // .mieru_port)),
 			text(._identity)
 		] | join("\u001f")
 	' 2>/dev/null
@@ -1231,6 +1231,16 @@ fss_prune_node_json() {
 				or $k == "chain_relay_identity"
 				or $k == "chain_landing_id"
 				or $k == "chain_landing_identity"
+			elif $type == "11" then
+				$k == "mieru_server"
+				or $k == "mieru_port"
+				or $k == "mieru_transport"
+				or $k == "mieru_user"
+				or $k == "mieru_pass"
+				or $k == "mieru_mux"
+				or $k == "mieru_handshake"
+				or $k == "mieru_mtu"
+				or $k == "mieru_tp"
 			else
 				false
 			end;
@@ -2364,6 +2374,11 @@ fss_node_json_server_host_port() {
 				"",
 				""
 			]
+		elif $type == "11" then
+			[
+				text(.mieru_server),
+				text(.mieru_port)
+			]
 		else
 			[
 				text(.server),
@@ -2453,6 +2468,10 @@ fss_get_node_server_host_port() {
 	9)
 		host="$(fss_get_node_field_plain "${node_id}" "anytls_server")"
 		port="$(fss_get_node_field_plain "${node_id}" "anytls_port")"
+		;;
+	11)
+		host="$(fss_get_node_field_plain "${node_id}" "mieru_server")"
+		port="$(fss_get_node_field_plain "${node_id}" "mieru_port")"
 		;;
 	*)
 		host="$(fss_get_node_field_plain "${node_id}" "server")"
@@ -3093,13 +3112,13 @@ fss_chain_validate_pair() {
 	${_vmeta}
 	EOF
 	case "${r_type}" in
-	0|1|3|4|5|8) ;;
+	0|1|3|4|5|8|11) ;;
 	7) [ -x "/koolshare/bin/tuic-client" ] || { FSS_CHAIN_VALIDATE_ERROR="当前固件缺少 tuic-client，无法将该节点作为前置"; return 1; } ;;
 	9) [ -x "/koolshare/bin/anytls-zig" ] || { FSS_CHAIN_VALIDATE_ERROR="当前固件缺少 anytls-zig，无法将该节点作为前置"; return 1; } ;;
 	*) FSS_CHAIN_VALIDATE_ERROR="该协议暂不支持作为前置节点"; return 1 ;;
 	esac
 	case "${l_type}" in
-	0|3|4|5|8) ;;
+	0|3|4|5|8|11) ;;
 	*) FSS_CHAIN_VALIDATE_ERROR="该协议暂不支持作为落地节点（落地需为 Xray 原生协议）"; return 1 ;;
 	esac
 	if [ -n "${r_ident}" ] && [ "${r_ident}" = "${l_ident}" ]; then

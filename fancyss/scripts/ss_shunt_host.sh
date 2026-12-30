@@ -540,6 +540,7 @@ host_emit_env_summary() {
 		8) exit_desc="单节点(Hy2)" ;;
 		9) exit_desc="单节点(AnyTLS)" ;;
 		10) exit_desc="链式代理" ;;
+		11) exit_desc="单节点(Mieru)" ;;
 		*) exit_desc="单节点" ;;
 		esac
 	fi

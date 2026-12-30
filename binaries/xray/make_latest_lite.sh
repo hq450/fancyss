@@ -188,8 +188,8 @@ if [ "${RUN_TESTS}" = "1" ]; then
 	echo "Running fancyss Go unit tests (-race)..."
 	(
 		cd "${WORK_DIR}/src"
-		go test -race -v ./app/observatory/burst ./app/observatory/command ./app/router ./app/dispatcher ./proxy/freedom ./proxy/dokodemo ./app/proxyman/command \
-			-run 'TestDualTrack|TestFastTracker|TestStratified|TestHealthPing|TestObserverHotUpdate|TestObservatoryUpdateConfig|TestVNodeEventLog|TestSniffPreserves|TestFreedomPreservesOriginalIP|TestDokodemoPacketWriterPinsSniffOverriddenUDP|TestAddOutboundJSON'
+		go test -race -v ./app/observatory/burst ./app/observatory/command ./app/router ./app/dispatcher ./proxy/freedom ./proxy/dokodemo ./proxy/mieru ./app/proxyman/command \
+			-run 'TestDualTrack|TestFastTracker|TestStratified|TestHealthPing|TestObserverHotUpdate|TestObservatoryUpdateConfig|TestVNodeEventLog|TestSniffPreserves|TestFreedomPreservesOriginalIP|TestDokodemoPacketWriterPinsSniffOverriddenUDP|TestMieru|TestAddOutboundJSON'
 	)
 fi
 
@@ -246,11 +246,15 @@ audit_arm64() {
 		echo "ERROR: Built-in app/observatory/burst missing from xray_arm64!" >&2
 		exit 1
 	fi
+	if ! grep -a -q "xray-core/proxy/mieru" "${bin}"; then
+		echo "ERROR: Built-in proxy/mieru missing from xray_arm64!" >&2
+		exit 1
+	fi
 	if ! grep -a -q '\[fancyss-vnode:v2\]' "${bin}"; then
 		echo "ERROR: Capability marker [fancyss-vnode:v2] missing from xray_arm64!" >&2
 		exit 1
 	fi
-	echo "Dependency audit OK: netlink, gopher-lua, toml, yaml, go-nat/goupnp eliminated; app/dns, app/observatory/burst & [fancyss-vnode:v2] preserved."
+	echo "Dependency audit OK: netlink, gopher-lua, toml, yaml, go-nat/goupnp eliminated; app/dns, app/observatory/burst, proxy/mieru & [fancyss-vnode:v2] preserved."
 }
 
 if [ "${CHECK_ONLY}" = "1" ]; then

@@ -322,6 +322,7 @@ async function handleSubmit() {
     xdriveJson: check.xdriveJson || null,
     socksJson: check.socksJson || null,
     normalizedHy2: check.normalizedHy2 || null,
+    normalizedMieru: check.normalizedMieru || null,
     continueAdd: !isEdit.value && continueAdd.value,
   };
 
@@ -405,7 +406,7 @@ async function handleSubmit() {
 
             <!-- Collapsible Share-Link Quick Fill -->
             <div v-if="!isEdit && showUriImport" class="fss-ne-uri-box">
-              <div class="fss-ne-uri-lbl">支持 ss:// · ssr:// · vmess:// · vless:// · trojan:// · hy2:// · anytls:// · tuic:// · socks5://</div>
+              <div class="fss-ne-uri-lbl">支持 ss:// · ssr:// · vmess:// · vless:// · trojan:// · hy2:// · anytls:// · mierus:// · tuic:// · socks5://</div>
               <div class="fss-ne-uri-row">
                 <input
                   v-model="uriInput"

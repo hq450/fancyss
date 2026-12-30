@@ -833,6 +833,7 @@ async function handleSaveApply() {
         xdriveJson: check.xdriveJson || null,
         socksJson: check.socksJson || null,
         normalizedHy2: check.normalizedHy2 || null,
+        normalizedMieru: check.normalizedMieru || null,
       });
       if (res && res.ok === false && res.error) {
         errorMsg.value = res.error;

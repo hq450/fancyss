@@ -553,7 +553,7 @@ host_append_active_node_ips() {
 		jq -r '[(.server // empty), (.server_addr // empty), (.relay.server // empty), (.endpoints[]? | (.server // empty), (.server_addr // empty))][] | select(type=="string" and length>0)' "$PWD/standalone.json" 2>/dev/null >>"$raw_tmp" || :
 	fi
 	if [ -s "$PWD/xray.json" ]; then
-		jq -r '[(.outbounds[]? | select((.tag // "") | startswith("proxy")) | (.settings.vnext[]?.address // empty), (.settings.servers[]?.address // empty), (.settings.address // empty))][] | select(type=="string" and length>0)' "$PWD/xray.json" 2>/dev/null >>"$raw_tmp" || :
+		jq -r '[(.outbounds[]? | select((.tag // "") | startswith("proxy")) | (.settings.vnext[]?.address // empty), (.settings.servers[]?.address // empty), (.settings.address // empty), (.settings.server // empty))][] | select(type=="string" and length>0)' "$PWD/xray.json" 2>/dev/null >>"$raw_tmp" || :
 	fi
 	if [ -s "$raw_tmp" ]; then
 		awk -v fam="$v" '
@@ -644,7 +644,7 @@ host_append_active_node_domains() {
 			(.mainId // "") as $m |
 			[ (.nodes // [])[] | select(.id == $m) |
 				(.server // empty), (.anytls_server // empty), (.hy2_server // empty),
-				(.naive_server // empty),
+				(.mieru_server // empty), (.naive_server // empty),
 				((.tuic_json // "") | if type=="string" and length>0 then (fromjson? | (.relay.server // .server // empty)) else empty end)
 			][] | select(type=="string" and length>0)
 		' "$PWD/snapshot" 2>/dev/null >>"$raw_tmp" || :

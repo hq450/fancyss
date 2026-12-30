@@ -1,0 +1,1329 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 9/9] Add native Mieru client outbound protocol (proxy/mieru)
+
+Embed github.com/enfein/mieru/v3/apis/client (v3.41.0, zero gRPC/CLI overhead)
+directly into Xray-core as a native "mieru" outbound protocol so both fancyss
+full and lite packages support Mieru without an external sidecar daemon:
+
+- proxy/mieru: protobuf ClientConfig (address, port/portRange, transport TCP/UDP,
+  username, password, multiplexing, handshakeMode, mtu, trafficPattern) and
+  proxy.Outbound implementation supporting TCP streams and UDP-over-stream
+  (UDPAssociateWrapper + PacketOverStreamTunnel with FQDN reply support).
+- Dialing adapts Xray's outbound Transport (TCP) and FinalMask.DialUDP (UDP) plus
+  Xray built-in DNS fallback, preserving sockopt.mark (0x800), interface binding,
+  and dialerProxy chained proxies (including FakePacketConn peer-addr wrapper).
+- Lazy mux startup (no background goroutines during xray -test) and clean Close()
+  for hot-reload outbound removal safety.
+- infra/conf/mieru.go & infra/conf/xray.go & core/creators.go: JSON config loader
+  and outbound creator registration.
+- proxy/mieru/client_test.go: end-to-end -race unit tests covering TCP/UDP
+  transport, portRange, HANDSHAKE_NO_WAIT, FQDN UDP, dialerProxy chaining, and
+  config validation against an in-process mieru server.
+---
+
+diff --git a/core/creators.go b/core/creators.go
+index d32544b..6a3b6f3 100644
+--- a/core/creators.go
++++ b/core/creators.go
+@@ -17,6 +17,7 @@ import (
+ 	"github.com/xtls/xray-core/proxy/http"
+ 	"github.com/xtls/xray-core/proxy/hysteria"
+ 	"github.com/xtls/xray-core/proxy/masque"
++	"github.com/xtls/xray-core/proxy/mieru"
+ 	"github.com/xtls/xray-core/proxy/shadowsocks"
+ 	"github.com/xtls/xray-core/proxy/shadowsocks_2022"
+ 	"github.com/xtls/xray-core/proxy/socks"
+@@ -66,6 +67,7 @@ var ProxyOutbounds = map[string]ProxyOutboundCreator{
+ 	serial.GetMessageType((*http.ClientConfig)(nil)):             outboundCreator(http.NewClient),
+ 	serial.GetMessageType((*hysteria.ClientConfig)(nil)):         outboundCreator(hysteria.NewClient),
+ 	serial.GetMessageType((*masque.ClientConfig)(nil)):           outboundCreator(masque.NewClient),
++	serial.GetMessageType((*mieru.ClientConfig)(nil)):            outboundCreator(mieru.NewClient),
+ 	serial.GetMessageType((*shadowsocks.ClientConfig)(nil)):      outboundCreator(shadowsocks.NewClient),
+ 	serial.GetMessageType((*shadowsocks_2022.ClientConfig)(nil)): outboundCreator(shadowsocks_2022.NewClient),
+ 	serial.GetMessageType((*socks.ClientConfig)(nil)):            outboundCreator(socks.NewClient),
+diff --git a/go.mod b/go.mod
+index 75418e9..a456009 100644
+--- a/go.mod
++++ b/go.mod
+@@ -5,6 +5,7 @@ go 1.27
+ require (
+ 	github.com/apernet/quic-go v0.65.1-0.20261109005002-2895f039137a
+ 	github.com/bufbuild/protocompile v0.14.1
++	github.com/enfein/mieru/v3 v3.41.0
+ 	github.com/ghodss/yaml v1.0.1-0.20220118164431-d8423dcdf344
+ 	github.com/golang/mock v1.7.0-rc.1
+ 	github.com/google/go-cmp v0.7.0
+@@ -46,6 +47,7 @@ require (
+ 	github.com/dnephin/pflag v1.0.7 // indirect
+ 	github.com/fatih/color v1.18.0 // indirect
+ 	github.com/fsnotify/fsnotify v1.9.0 // indirect
++	github.com/google/btree v1.1.3 // indirect
+ 	github.com/google/gopacket v1.1.19 // indirect
+ 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect
+ 	github.com/huin/goupnp v1.2.0 // indirect
+diff --git a/go.sum b/go.sum
+index 37a6a82..436304d 100644
+--- a/go.sum
++++ b/go.sum
+@@ -9,6 +9,8 @@ github.com/chzyer/readline v0.0.0-20180603132655-2972be24d48e/go.mod h1:nSuG5e5P
+ github.com/chzyer/test v0.0.0-20180213035817-a1ea475d72b1/go.mod h1:Q3SI9o4m/ZMnBNeIyt5eFwwo7qiLfzFZmjNmxjkiQlU=
+ github.com/dnephin/pflag v1.0.7 h1:oxONGlWxhmUct0YzKTgrpQv9AUA1wtPBn7zuSjJqptk=
+ github.com/dnephin/pflag v1.0.7/go.mod h1:uxE91IoWURlOiTUIA8Mq5ZZkAv3dPUfZNaT80Zm7OQE=
++github.com/enfein/mieru/v3 v3.41.0 h1:B3+ZC2Hy0MoUmBvHlXOHz6REkYMRrYxEahaMg1nYhVY=
++github.com/enfein/mieru/v3 v3.41.0/go.mod h1:zJBUCsi5rxyvHM8fjFf+GLaEl4OEjjBXr1s5F6Qd3hM=
+ github.com/fatih/color v1.18.0 h1:S8gINlzdQ840/4pfAwic/ZE0djQEH3wM94VfqLTZcOM=
+ github.com/fatih/color v1.18.0/go.mod h1:4FelSpRwEGDpQ12mAdzqdOukCy4u8WUtOY6lkT/6HfU=
+ github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S9k=
+@@ -23,6 +25,8 @@ github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek
+ github.com/golang/protobuf v1.5.4/go.mod h1:lnTiLA8Wa4RWRcIUkrtSVa5nRhsEGBg48fD6rSs7xps=
+ github.com/google/btree v1.1.2 h1:xf4v41cLI2Z6FxbKm+8Bu+m8ifhj15JuZ9sa0jZCMUU=
+ github.com/google/btree v1.1.2/go.mod h1:qOPhT0dTNdNzV6Z/lhRX0YXUafgPLFUh+gZMl761Gm4=
++github.com/google/btree v1.1.3 h1:CVpQJjYgC4VbzxeGVHfvZrv1ctoYCAI8vbl07Fcxlyg=
++github.com/google/btree v1.1.3/go.mod h1:qOPhT0dTNdNzV6Z/lhRX0YXUafgPLFUh+gZMl761Gm4=
+ github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
+ github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
+ github.com/google/gopacket v1.1.19 h1:ves8RnFZPGiFnTS0uPQStjwru6uO6h+nlr9j6fL7kF8=
+diff --git a/infra/conf/mieru.go b/infra/conf/mieru.go
+new file mode 100644
+index 0000000..565ed46
+--- /dev/null
++++ b/infra/conf/mieru.go
+@@ -0,0 +1,61 @@
++package conf
++
++import (
++	"strings"
++
++	"github.com/xtls/xray-core/common/errors"
++	"github.com/xtls/xray-core/proxy/mieru"
++	"google.golang.org/protobuf/proto"
++)
++
++type MieruClientConfig struct {
++	Address        *Address `json:"address"`
++	Port           uint16   `json:"port"`
++	PortRange      string   `json:"portRange"`
++	Transport      string   `json:"transport"`
++	Username       string   `json:"username"`
++	Password       string   `json:"password"`
++	Multiplexing   string   `json:"multiplexing"`
++	HandshakeMode  string   `json:"handshakeMode"`
++	MTU            uint32   `json:"mtu"`
++	TrafficPattern string   `json:"trafficPattern"`
++}
++
++func (c *MieruClientConfig) Build() (proto.Message, error) {
++	if c.Address == nil || c.Address.Address == nil {
++		return nil, errors.New("mieru address is not set")
++	}
++	portRange := strings.TrimSpace(c.PortRange)
++	if c.Port == 0 && portRange == "" {
++		return nil, errors.New("mieru requires port or portRange")
++	}
++	if c.Port != 0 && portRange != "" {
++		return nil, errors.New("mieru port and portRange cannot both be set")
++	}
++	if c.Username == "" {
++		return nil, errors.New("mieru username is not set")
++	}
++	if c.Password == "" {
++		return nil, errors.New("mieru password is not set")
++	}
++	transport := strings.ToUpper(strings.TrimSpace(c.Transport))
++	if transport == "" {
++		transport = "TCP"
++	}
++	if transport != "TCP" && transport != "UDP" {
++		return nil, errors.New("mieru transport must be TCP or UDP, got: ", c.Transport)
++	}
++
++	return &mieru.ClientConfig{
++		Address:        c.Address.Address.String(),
++		Port:           uint32(c.Port),
++		PortRange:      portRange,
++		Transport:      transport,
++		Username:       c.Username,
++		Password:       c.Password,
++		Multiplexing:   strings.TrimSpace(c.Multiplexing),
++		HandshakeMode:  strings.TrimSpace(c.HandshakeMode),
++		Mtu:            c.MTU,
++		TrafficPattern: strings.TrimSpace(c.TrafficPattern),
++	}, nil
++}
+diff --git a/infra/conf/xray.go b/infra/conf/xray.go
+index 64d789b..9e88392 100644
+--- a/infra/conf/xray.go
++++ b/infra/conf/xray.go
+@@ -54,6 +54,7 @@ var (
+ 		"trojan":      func() interface{} { return new(TrojanClientConfig) },
+ 		"hysteria":    func() interface{} { return new(HysteriaClientConfig) },
+ 		"masque":      func() interface{} { return new(MasqueClientConfig) },
++		"mieru":       func() interface{} { return new(MieruClientConfig) },
+ 		"dns":         func() interface{} { return new(DNSOutboundConfig) },
+ 		"wireguard":   func() interface{} { return &WireGuardConfig{IsClient: true} },
+ 	}, "protocol", "settings")
+diff --git a/proxy/mieru/client.go b/proxy/mieru/client.go
+new file mode 100644
+index 0000000..baba9c1
+--- /dev/null
++++ b/proxy/mieru/client.go
+@@ -0,0 +1,532 @@
++package mieru
++
++import (
++	"context"
++	"fmt"
++	"io"
++	stdnet "net"
++	"strconv"
++	"strings"
++	"sync"
++
++	mieruclient "github.com/enfein/mieru/v3/apis/client"
++	mierucommon "github.com/enfein/mieru/v3/apis/common"
++	mierumodel "github.com/enfein/mieru/v3/apis/model"
++	mierutp "github.com/enfein/mieru/v3/apis/trafficpattern"
++	mierupb "github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
++	"github.com/xtls/xray-core/app/policy"
++	proxyman "github.com/xtls/xray-core/app/proxyman/outbound"
++	"github.com/xtls/xray-core/common/buf"
++	"github.com/xtls/xray-core/common/errors"
++	xnet "github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/common/session"
++	"github.com/xtls/xray-core/common/signal"
++	"github.com/xtls/xray-core/common/task"
++	"github.com/xtls/xray-core/core/runtime"
++	"github.com/xtls/xray-core/transport/internet"
++	"google.golang.org/protobuf/proto"
++)
++
++// Client implements proxy.Outbound for the Mieru protocol.
++type Client struct {
++	parent        *proxyman.Handler
++	policyManager *policy.Instance
++	serverLabel   string
++
++	mu     sync.Mutex
++	closed bool
++	client mieruclient.Client
++}
++
++// NewClient constructs a Mieru outbound client and validates its configuration.
++// The underlying Mieru mux is started lazily on first Process call so config
++// validation (-test) does not spawn background goroutines.
++func NewClient(ctx context.Context, config *ClientConfig) (*Client, error) {
++	parent := proxyman.FromContext(ctx)
++	if parent == nil {
++		return nil, errors.New("mieru outbound requires parent handler")
++	}
++	instance := runtime.MustFromContext(ctx)
++
++	clientCfg, serverLabel, err := buildMieruClientConfig(config, parent)
++	if err != nil {
++		return nil, errors.New("invalid mieru client config").Base(err)
++	}
++
++	mc := mieruclient.NewClient()
++	if err := mc.Store(clientCfg); err != nil {
++		return nil, errors.New("failed to store mieru client config").Base(err)
++	}
++
++	return &Client{
++		parent:        parent,
++		policyManager: instance.Policy,
++		serverLabel:   serverLabel,
++		client:        mc,
++	}, nil
++}
++
++func (c *Client) ensureStarted() error {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	if c.closed {
++		return stdnet.ErrClosed
++	}
++	if c.client.IsRunning() {
++		return nil
++	}
++	if err := c.client.Start(); err != nil {
++		return errors.New("failed to start mieru client").Base(err)
++	}
++	return nil
++}
++
++// Close stops the underlying Mieru client and releases its multiplexers.
++func (c *Client) Close() error {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.closed = true
++	if c.client != nil && c.client.IsRunning() {
++		return c.client.Stop()
++	}
++	return nil
++}
++
++// Process implements proxy.Outbound.
++func (c *Client) Process(ctx context.Context, link *buf.Link) error {
++	outbounds := session.OutboundsFromContext(ctx)
++	ob := outbounds[len(outbounds)-1]
++	if !ob.Target.IsValid() {
++		return errors.New("target not specified")
++	}
++	ob.Name = "mieru"
++	ob.CanSpliceCopy = 3
++	target := ob.Target
++
++	if err := c.ensureStarted(); err != nil {
++		return err
++	}
++
++	spec, err := destinationToMieruAddr(target)
++	if err != nil {
++		return err
++	}
++
++	sessionPolicy := c.policyManager.ForLevel(0)
++	dialCtx, dialCancel := context.WithTimeout(ctx, sessionPolicy.Timeouts.Handshake)
++	rawConn, err := c.client.DialContext(dialCtx, spec)
++	dialCancel()
++	if err != nil {
++		return errors.New("failed to dial mieru destination ", target).Base(err)
++	}
++	conn := c.parent.WrapStatConn(rawConn)
++	defer conn.Close()
++
++	errors.LogInfo(ctx, "tunneling request to ", target, " via mieru:", c.serverLabel)
++
++	ctx, cancel := context.WithCancel(ctx)
++	defer cancel()
++	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
++	defer stopClose()
++
++	timer := signal.CancelAfterInactivity(ctx, cancel, sessionPolicy.Timeouts.ConnectionIdle)
++
++	if target.Network == xnet.Network_TCP {
++		requestDone := func() error {
++			defer timer.SetTimeout(sessionPolicy.Timeouts.DownlinkOnly)
++			return buf.Copy(link.Reader, buf.NewWriter(conn), buf.UpdateActivity(timer))
++		}
++		responseDone := func() error {
++			defer timer.SetTimeout(sessionPolicy.Timeouts.UplinkOnly)
++			return buf.Copy(buf.NewReader(conn), link.Writer, buf.UpdateActivity(timer))
++		}
++		responseDoneAndCloseWriter := task.OnSuccess(responseDone, task.Close(link.Writer))
++		if err := task.Run(ctx, requestDone, responseDoneAndCloseWriter); err != nil {
++			return errors.New("connection ends").Base(err)
++		}
++		return nil
++	}
++
++	if target.Network == xnet.Network_UDP {
++		pktConn := mierucommon.NewUDPAssociateWrapper(
++			mierucommon.NewPacketOverStreamTunnel(conn),
++			mierucommon.UDPAssociateReadFromFQDN{},
++		)
++		requestDone := func() error {
++			defer timer.SetTimeout(sessionPolicy.Timeouts.DownlinkOnly)
++			writer := &udpWriter{
++				pktConn: pktConn,
++				dest:    target,
++			}
++			if err := buf.Copy(link.Reader, writer, buf.UpdateActivity(timer)); err != nil {
++				return errors.New("failed to transport all UDP request").Base(err)
++			}
++			return nil
++		}
++		responseDone := func() error {
++			defer timer.SetTimeout(sessionPolicy.Timeouts.UplinkOnly)
++			reader := &udpReader{
++				pktConn: pktConn,
++			}
++			if err := buf.Copy(reader, link.Writer, buf.UpdateActivity(timer)); err != nil {
++				return errors.New("failed to transport all UDP response").Base(err)
++			}
++			return nil
++		}
++		responseDoneAndCloseWriter := task.OnSuccess(responseDone, task.Close(link.Writer))
++		if err := task.Run(ctx, requestDone, responseDoneAndCloseWriter); err != nil {
++			return errors.New("connection ends").Base(err)
++		}
++		return nil
++	}
++
++	return errors.New("unsupported network: ", target.Network)
++}
++
++type udpWriter struct {
++	pktConn stdnet.PacketConn
++	dest    xnet.Destination
++}
++
++func (w *udpWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
++	defer buf.ReleaseMulti(mb)
++	for _, b := range mb {
++		dst := w.dest
++		if b.UDP != nil {
++			dst = *b.UDP
++			dst.Network = xnet.Network_UDP
++		}
++		spec, err := destinationToMieruAddr(dst)
++		if err != nil {
++			return err
++		}
++		if _, err := w.pktConn.WriteTo(b.Bytes(), spec); err != nil {
++			return err
++		}
++	}
++	return nil
++}
++
++type udpReader struct {
++	pktConn stdnet.PacketConn
++	packet  [65535]byte
++}
++
++func (r *udpReader) ReadMultiBuffer() (buf.MultiBuffer, error) {
++	n, addr, err := r.pktConn.ReadFrom(r.packet[:])
++	if err != nil {
++		return nil, err
++	}
++	var b *buf.Buffer
++	if n <= buf.Size {
++		b = buf.New()
++	} else {
++		b = buf.NewWithSize(int32(n))
++	}
++	if _, err := b.Write(r.packet[:n]); err != nil {
++		b.Release()
++		return nil, err
++	}
++	if dest, ok := mieruAddrToDestination(addr); ok {
++		b.UDP = &dest
++	}
++	return buf.MultiBuffer{b}, nil
++}
++
++func destinationToMieruAddr(dest xnet.Destination) (mierumodel.NetAddrSpec, error) {
++	var network string
++	switch dest.Network {
++	case xnet.Network_TCP:
++		network = "tcp"
++	case xnet.Network_UDP:
++		network = "udp"
++	default:
++		return mierumodel.NetAddrSpec{}, errors.New("unsupported network: ", dest.Network)
++	}
++	spec := mierumodel.NetAddrSpec{Net: network}
++	if dest.Address.Family().IsDomain() {
++		spec.AddrSpec = mierumodel.AddrSpec{
++			FQDN: dest.Address.Domain(),
++			Port: int(dest.Port),
++		}
++	} else {
++		spec.AddrSpec = mierumodel.AddrSpec{
++			IP:   dest.Address.IP(),
++			Port: int(dest.Port),
++		}
++	}
++	return spec, nil
++}
++
++func mieruAddrToDestination(addr stdnet.Addr) (xnet.Destination, bool) {
++	switch a := addr.(type) {
++	case *stdnet.UDPAddr:
++		if a == nil || len(a.IP) == 0 {
++			return xnet.Destination{}, false
++		}
++		return xnet.UDPDestination(xnet.IPAddress(a.IP), xnet.Port(a.Port)), true
++	case mierumodel.NetAddrSpec:
++		if a.FQDN != "" {
++			return xnet.UDPDestination(xnet.DomainAddress(a.FQDN), xnet.Port(a.Port)), true
++		}
++		if len(a.IP) > 0 {
++			return xnet.UDPDestination(xnet.IPAddress(a.IP), xnet.Port(a.Port)), true
++		}
++	case *mierumodel.NetAddrSpec:
++		if a != nil {
++			return mieruAddrToDestination(*a)
++		}
++	}
++	return xnet.Destination{}, false
++}
++
++// xrayDialer adapts Xray's outbound Transport (preserving sockopt.Mark, TFO,
++// interface binding, dialerProxy chaining, and Xray DNS) to mieru's Dialer.
++type xrayDialer struct {
++	parent *proxyman.Handler
++}
++
++var _ mierucommon.Dialer = (*xrayDialer)(nil)
++
++func (d *xrayDialer) DialContext(ctx context.Context, network, address string) (stdnet.Conn, error) {
++	dest, err := xnet.ParseDestination("tcp:" + address)
++	if err != nil {
++		return nil, err
++	}
++	return d.parent.Transport.Dial(ctx, dest)
++}
++
++// xrayPacketDialer adapts Xray's FinalMask.DialUDP (preserving sockopt.Mark,
++// interface binding, and dialerProxy chaining) to mieru's PacketDialer.
++type xrayPacketDialer struct {
++	parent *proxyman.Handler
++}
++
++var _ mierucommon.PacketDialer = (*xrayPacketDialer)(nil)
++
++func (d *xrayPacketDialer) ListenPacket(ctx context.Context, network, laddr, raddr string) (stdnet.PacketConn, error) {
++	dest, err := xnet.ParseDestination("udp:" + raddr)
++	if err != nil {
++		return nil, err
++	}
++	var rawConn stdnet.Conn
++	if d.parent.StreamSettings != nil {
++		rawConn, err = d.parent.StreamSettings.FinalMask.DialUDP(ctx, dest)
++	} else {
++		rawConn, err = internet.DialSystem(ctx, dest, nil)
++	}
++	if err != nil {
++		return nil, err
++	}
++	pktConn, _ := internet.PacketConnFromConn(rawConn)
++	if _, isFake := pktConn.(*internet.FakePacketConn); isFake {
++		if udpAddr, resolveErr := stdnet.ResolveUDPAddr("udp", raddr); resolveErr == nil {
++			return &fixedRemotePacketConn{PacketConn: pktConn, remoteAddr: udpAddr}, nil
++		}
++	}
++	return pktConn, nil
++}
++
++type fixedRemotePacketConn struct {
++	stdnet.PacketConn
++	remoteAddr stdnet.Addr
++}
++
++func (c *fixedRemotePacketConn) ReadFrom(p []byte) (int, stdnet.Addr, error) {
++	n, _, err := c.PacketConn.ReadFrom(p)
++	return n, c.remoteAddr, err
++}
++
++// xrayDNSResolver resolves proxy server hostnames using Xray's built-in DNS
++// client when initialized, falling back to Go's default resolver otherwise.
++type xrayDNSResolver struct {
++	parent *proxyman.Handler
++}
++
++var _ mierucommon.DNSResolver = (*xrayDNSResolver)(nil)
++
++func (r *xrayDNSResolver) LookupIP(ctx context.Context, network, host string) ([]stdnet.IP, error) {
++	strategy := internet.DomainStrategy_USE_IP
++	if r.parent != nil && r.parent.StreamSettings != nil && r.parent.StreamSettings.SocketSettings != nil {
++		if ds := r.parent.StreamSettings.SocketSettings.DomainStrategy; ds.HasStrategy() {
++			strategy = ds
++		}
++	}
++	switch network {
++	case "ip4":
++		strategy = internet.DomainStrategy_USE_IP4
++	case "ip6":
++		strategy = internet.DomainStrategy_USE_IP6
++	}
++	if ips, err := internet.LookupForIP(ctx, host, strategy, nil); err == nil && len(ips) > 0 {
++		out := make([]stdnet.IP, len(ips))
++		for i, ip := range ips {
++			out[i] = stdnet.IP(ip)
++		}
++		return out, nil
++	}
++	return stdnet.DefaultResolver.LookupIP(ctx, network, host)
++}
++
++func buildMieruClientConfig(config *ClientConfig, parent *proxyman.Handler) (*mieruclient.ClientConfig, string, error) {
++	if config == nil {
++		return nil, "", errors.New("config is nil")
++	}
++	addr := strings.TrimSpace(config.GetAddress())
++	if addr == "" {
++		return nil, "", errors.New("address is empty")
++	}
++	username := config.GetUsername()
++	password := config.GetPassword()
++	if username == "" {
++		return nil, "", errors.New("username is empty")
++	}
++	if password == "" {
++		return nil, "", errors.New("password is empty")
++	}
++
++	port := config.GetPort()
++	portRange := strings.TrimSpace(config.GetPortRange())
++	if port == 0 && portRange == "" {
++		return nil, "", errors.New("either port or portRange must be set")
++	}
++	if port != 0 && portRange != "" {
++		return nil, "", errors.New("port and portRange cannot be set at the same time")
++	}
++	if port != 0 && port > 65535 {
++		return nil, "", errors.New("invalid port: ", port)
++	}
++
++	transportStr := strings.ToUpper(strings.TrimSpace(config.GetTransport()))
++	if transportStr == "" {
++		transportStr = "TCP"
++	}
++	var transportProto *mierupb.TransportProtocol
++	switch transportStr {
++	case "TCP":
++		transportProto = mierupb.TransportProtocol_TCP.Enum()
++	case "UDP":
++		transportProto = mierupb.TransportProtocol_UDP.Enum()
++	default:
++		return nil, "", errors.New("unsupported transport: ", config.GetTransport())
++	}
++
++	binding := &mierupb.PortBinding{
++		Protocol: transportProto,
++	}
++	var portLabel string
++	if portRange != "" {
++		binding.PortRange = proto.String(portRange)
++		portLabel = portRange
++	} else {
++		binding.Port = proto.Int32(int32(port))
++		portLabel = strconv.FormatUint(uint64(port), 10)
++	}
++
++	server := &mierupb.ServerEndpoint{
++		PortBindings: []*mierupb.PortBinding{binding},
++	}
++	if stdnet.ParseIP(addr) != nil {
++		server.IpAddress = proto.String(addr)
++	} else {
++		server.DomainName = proto.String(addr)
++	}
++
++	profileName := "xray"
++	if parent != nil && parent.Tag() != "" {
++		profileName = parent.Tag()
++	}
++
++	profile := &mierupb.ClientProfile{
++		ProfileName: proto.String(profileName),
++		User: &mierupb.User{
++			Name:     proto.String(username),
++			Password: proto.String(password),
++		},
++		Servers: []*mierupb.ServerEndpoint{server},
++	}
++
++	if muxStr := normalizeMultiplexing(config.GetMultiplexing()); muxStr != "" {
++		levelVal, ok := mierupb.MultiplexingLevel_value[muxStr]
++		if !ok {
++			return nil, "", errors.New("invalid multiplexing: ", config.GetMultiplexing())
++		}
++		profile.Multiplexing = &mierupb.MultiplexingConfig{
++			Level: mierupb.MultiplexingLevel(levelVal).Enum(),
++		}
++	}
++
++	if hsStr := normalizeHandshakeMode(config.GetHandshakeMode()); hsStr != "" {
++		modeVal, ok := mierupb.HandshakeMode_value[hsStr]
++		if !ok {
++			return nil, "", errors.New("invalid handshakeMode: ", config.GetHandshakeMode())
++		}
++		mode := mierupb.HandshakeMode(modeVal)
++		profile.HandshakeMode = &mode
++	}
++
++	if mtu := config.GetMtu(); mtu != 0 {
++		if mtu < 1280 || mtu > 1500 {
++			return nil, "", errors.New("mtu out of range [1280, 1500]: ", mtu)
++		}
++		profile.Mtu = proto.Int32(int32(mtu))
++	}
++
++	if tpRaw := strings.TrimSpace(config.GetTrafficPattern()); tpRaw != "" {
++		tp, err := mierutp.Decode(tpRaw)
++		if err != nil {
++			return nil, "", fmt.Errorf("invalid trafficPattern: %w", err)
++		}
++		if err := mierutp.Validate(tp); err != nil {
++			return nil, "", fmt.Errorf("invalid trafficPattern: %w", err)
++		}
++		profile.TrafficPattern = tp
++	}
++
++	clientCfg := &mieruclient.ClientConfig{
++		Profile:      profile,
++		Dialer:       &xrayDialer{parent: parent},
++		PacketDialer: &xrayPacketDialer{parent: parent},
++		Resolver:     &xrayDNSResolver{parent: parent},
++		DNSConfig: &mierucommon.ClientDNSConfig{
++			BypassDialerDNS: true,
++		},
++	}
++
++	return clientCfg, fmt.Sprintf("%s:%s/%s", addr, portLabel, transportStr), nil
++}
++
++func normalizeMultiplexing(v string) string {
++	s := strings.ToUpper(strings.TrimSpace(v))
++	switch s {
++	case "":
++		return ""
++	case "OFF", "MULTIPLEXING_OFF":
++		return "MULTIPLEXING_OFF"
++	case "LOW", "MULTIPLEXING_LOW":
++		return "MULTIPLEXING_LOW"
++	case "MIDDLE", "MULTIPLEXING_MIDDLE":
++		return "MULTIPLEXING_MIDDLE"
++	case "HIGH", "MULTIPLEXING_HIGH":
++		return "MULTIPLEXING_HIGH"
++	default:
++		return s
++	}
++}
++
++func normalizeHandshakeMode(v string) string {
++	s := strings.ToUpper(strings.TrimSpace(v))
++	switch s {
++	case "":
++		return ""
++	case "STANDARD", "HANDSHAKE_STANDARD":
++		return "HANDSHAKE_STANDARD"
++	case "NO_WAIT", "NOWAIT", "HANDSHAKE_NO_WAIT":
++		return "HANDSHAKE_NO_WAIT"
++	default:
++		return s
++	}
++}
++
++// Keep io import referenced if needed for future stream helpers.
++var _ = io.EOF
+diff --git a/proxy/mieru/client_test.go b/proxy/mieru/client_test.go
+new file mode 100644
+index 0000000..955c2f4
+--- /dev/null
++++ b/proxy/mieru/client_test.go
+@@ -0,0 +1,383 @@
++package mieru_test
++
++import (
++	"bytes"
++	"context"
++	"fmt"
++	"io"
++	stdnet "net"
++	"strings"
++	"testing"
++	"time"
++
++	mierucommon "github.com/enfein/mieru/v3/apis/common"
++	"github.com/enfein/mieru/v3/apis/constant"
++	mierumodel "github.com/enfein/mieru/v3/apis/model"
++	mieruserver "github.com/enfein/mieru/v3/apis/server"
++	mierupb "github.com/enfein/mieru/v3/pkg/appctl/appctlpb"
++	xnet "github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/core"
++	"github.com/xtls/xray-core/infra/conf/serial"
++	"google.golang.org/protobuf/proto"
++)
++
++func reserveFreeTCPPort(t *testing.T) int {
++	t.Helper()
++	ln, err := stdnet.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen tcp: %v", err)
++	}
++	port := ln.Addr().(*stdnet.TCPAddr).Port
++	_ = ln.Close()
++	return port
++}
++
++func reserveFreeUDPPort(t *testing.T) int {
++	t.Helper()
++	pc, err := stdnet.ListenPacket("udp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatalf("listen udp: %v", err)
++	}
++	port := pc.LocalAddr().(*stdnet.UDPAddr).Port
++	_ = pc.Close()
++	return port
++}
++
++func startTestMieruServer(t *testing.T, bindings []*mierupb.PortBinding, user, pass string) mieruserver.Server {
++	t.Helper()
++	srv := mieruserver.NewServer()
++	cfg := &mieruserver.ServerConfig{
++		Config: &mierupb.ServerConfig{
++			ListenIPAddress: proto.String("127.0.0.1"),
++			PortBindings:    bindings,
++			Users: []*mierupb.User{
++				{
++					Name:     proto.String(user),
++					Password: proto.String(pass),
++				},
++			},
++		},
++	}
++	if err := srv.Store(cfg); err != nil {
++		t.Fatalf("store mieru server config: %v", err)
++	}
++	if err := srv.Start(); err != nil {
++		t.Fatalf("start mieru server: %v", err)
++	}
++	t.Cleanup(func() { _ = srv.Stop() })
++
++	go func() {
++		for {
++			conn, req, err := srv.Accept()
++			if err != nil {
++				return
++			}
++			go handleTestMieruConn(conn, req)
++		}
++	}()
++	return srv
++}
++
++func handleTestMieruConn(conn stdnet.Conn, req *mierumodel.Request) {
++	defer conn.Close()
++	resp := &mierumodel.Response{
++		Reply: 0,
++		BindAddr: mierumodel.AddrSpec{
++			IP:   stdnet.IPv4(127, 0, 0, 1),
++			Port: 0,
++		},
++	}
++	if err := resp.WriteToSocks5(conn); err != nil {
++		return
++	}
++	switch req.Command {
++	case constant.Socks5ConnectCmd:
++		// Echo payload prefixed with destination string so tests verify target forwarding.
++		buf := make([]byte, 4096)
++		n, err := conn.Read(buf)
++		if err != nil && err != io.EOF {
++			return
++		}
++		reply := fmt.Sprintf("tcp:%s:%s", req.DstAddr.String(), string(buf[:n]))
++		_, _ = conn.Write([]byte(reply))
++	case constant.Socks5UDPAssociateCmd:
++		pkt := mierucommon.NewUDPAssociateWrapper(
++			mierucommon.NewPacketOverStreamTunnel(conn),
++			mierucommon.UDPAssociateReadFromFQDN{},
++		)
++		buf := make([]byte, 4096)
++		for {
++			n, addr, err := pkt.ReadFrom(buf)
++			if err != nil {
++				return
++			}
++			reply := fmt.Sprintf("udp:%s:%s", addr.String(), string(buf[:n]))
++			if _, err := pkt.WriteTo([]byte(reply), addr); err != nil {
++				return
++			}
++		}
++	}
++}
++
++func newXrayWithOutboundJSON(t *testing.T, outboundJSON string) *core.Instance {
++	t.Helper()
++	cfgJSON := fmt.Sprintf(`{"outbounds":[%s]}`, outboundJSON)
++	pbCfg, err := serial.LoadJSONConfig(strings.NewReader(cfgJSON))
++	if err != nil {
++		t.Fatalf("LoadJSONConfig failed: %v", err)
++	}
++	inst, err := core.New(pbCfg)
++	if err != nil {
++		t.Fatalf("core.New failed: %v", err)
++	}
++	if err := inst.Start(); err != nil {
++		t.Fatalf("inst.Start failed: %v", err)
++	}
++	t.Cleanup(func() { _ = inst.Close() })
++	return inst
++}
++
++func TestMieruOutboundTCPAndUDP(t *testing.T) {
++	tcpPort := reserveFreeTCPPort(t)
++	udpPort := reserveFreeUDPPort(t)
++
++	startTestMieruServer(t, []*mierupb.PortBinding{
++		{Port: proto.Int32(int32(tcpPort)), Protocol: mierupb.TransportProtocol_TCP.Enum()},
++		{Port: proto.Int32(int32(udpPort)), Protocol: mierupb.TransportProtocol_UDP.Enum()},
++	}, "alice", "s3cr3t-pass")
++
++	cases := []struct {
++		name     string
++		outbound string
++	}{
++		{
++			name: "TCP_Standard",
++			outbound: fmt.Sprintf(`{
++				"tag": "mieru-tcp-std",
++				"protocol": "mieru",
++				"settings": {
++					"address": "127.0.0.1",
++					"port": %d,
++					"transport": "TCP",
++					"username": "alice",
++					"password": "s3cr3t-pass",
++					"multiplexing": "MULTIPLEXING_LOW",
++					"handshakeMode": "HANDSHAKE_STANDARD"
++				}
++			}`, tcpPort),
++		},
++		{
++			name: "TCP_NoWait",
++			outbound: fmt.Sprintf(`{
++				"tag": "mieru-tcp-nowait",
++				"protocol": "mieru",
++				"settings": {
++					"address": "127.0.0.1",
++					"port": %d,
++					"transport": "tcp",
++					"username": "alice",
++					"password": "s3cr3t-pass",
++					"multiplexing": "HIGH",
++					"handshakeMode": "NO_WAIT"
++				}
++			}`, tcpPort),
++		},
++		{
++			name: "UDP_PortRange",
++			outbound: fmt.Sprintf(`{
++				"tag": "mieru-udp-range",
++				"protocol": "mieru",
++				"settings": {
++					"address": "127.0.0.1",
++					"portRange": "%d-%d",
++					"transport": "UDP",
++					"username": "alice",
++					"password": "s3cr3t-pass",
++					"multiplexing": "MULTIPLEXING_MIDDLE",
++					"handshakeMode": "HANDSHAKE_NO_WAIT",
++					"mtu": 1400
++				}
++			}`, udpPort, udpPort),
++		},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			inst := newXrayWithOutboundJSON(t, tc.outbound)
++
++			// 1. Test TCP proxying (domain destination)
++			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++			defer cancel()
++			tcpDest := xnet.TCPDestination(xnet.DomainAddress("example.com"), 80)
++			conn, err := core.Dial(ctx, inst, tcpDest)
++			if err != nil {
++				t.Fatalf("core.Dial TCP failed: %v", err)
++			}
++			if _, err := conn.Write([]byte("hello-tcp")); err != nil {
++				_ = conn.Close()
++				t.Fatalf("write TCP failed: %v", err)
++			}
++			got, err := io.ReadAll(conn)
++			_ = conn.Close()
++			if err != nil {
++				t.Fatalf("read TCP failed: %v", err)
++			}
++			wantTCP := "tcp:example.com:80:hello-tcp"
++			if string(got) != wantTCP {
++				t.Fatalf("TCP reply = %q, want %q", string(got), wantTCP)
++			}
++
++			// 2. Test UDP proxying (IPv4 + FQDN destinations)
++			udpDest := xnet.UDPDestination(xnet.IPAddress(stdnet.IPv4(1, 1, 1, 1)), 53)
++			uconn, err := core.Dial(ctx, inst, udpDest)
++			if err != nil {
++				t.Fatalf("core.Dial UDP failed: %v", err)
++			}
++			defer uconn.Close()
++			if _, err := uconn.Write([]byte("ping-udp")); err != nil {
++				t.Fatalf("write UDP failed: %v", err)
++			}
++			_ = uconn.SetReadDeadline(time.Now().Add(5 * time.Second))
++			rbuf := make([]byte, 1024)
++			n, err := uconn.Read(rbuf)
++			if err != nil {
++				t.Fatalf("read UDP failed: %v", err)
++			}
++			wantUDP := "udp:1.1.1.1:53:ping-udp"
++			if !bytes.Equal(rbuf[:n], []byte(wantUDP)) {
++				t.Fatalf("UDP reply = %q, want %q", string(rbuf[:n]), wantUDP)
++			}
++
++			// 3. Test UDP proxying with FQDN destination (e.g. sniffed QUIC with routeOnly=false)
++			fqdnUDP := xnet.UDPDestination(xnet.DomainAddress("quic.example.org"), 443)
++			fconn, err := core.Dial(ctx, inst, fqdnUDP)
++			if err != nil {
++				t.Fatalf("core.Dial FQDN UDP failed: %v", err)
++			}
++			defer fconn.Close()
++			if _, err := fconn.Write([]byte("hello-quic")); err != nil {
++				t.Fatalf("write FQDN UDP failed: %v", err)
++			}
++			_ = fconn.SetReadDeadline(time.Now().Add(5 * time.Second))
++			fn, err := fconn.Read(rbuf)
++			if err != nil {
++				t.Fatalf("read FQDN UDP failed: %v", err)
++			}
++			wantFQDN := "udp:quic.example.org:443:hello-quic"
++			if !bytes.Equal(rbuf[:fn], []byte(wantFQDN)) {
++				t.Fatalf("FQDN UDP reply = %q, want %q", string(rbuf[:fn]), wantFQDN)
++			}
++		})
++	}
++}
++
++func TestMieruDialerProxyChain(t *testing.T) {
++	tcpPort := reserveFreeTCPPort(t)
++	udpPort := reserveFreeUDPPort(t)
++
++	startTestMieruServer(t, []*mierupb.PortBinding{
++		{Port: proto.Int32(int32(tcpPort)), Protocol: mierupb.TransportProtocol_TCP.Enum()},
++		{Port: proto.Int32(int32(udpPort)), Protocol: mierupb.TransportProtocol_UDP.Enum()},
++	}, "chainuser", "chainpass")
++
++	for _, tc := range []struct {
++		name      string
++		transport string
++		port      int
++	}{
++		{"TCP_via_dialerProxy", "TCP", tcpPort},
++		{"UDP_via_dialerProxy", "UDP", udpPort},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			cfgJSON := fmt.Sprintf(`{
++				"outbounds": [
++					{
++						"tag": "mieru-landing",
++						"protocol": "mieru",
++						"settings": {
++							"address": "127.0.0.1",
++							"port": %d,
++							"transport": %q,
++							"username": "chainuser",
++							"password": "chainpass",
++							"handshakeMode": "HANDSHAKE_NO_WAIT"
++						},
++						"streamSettings": {
++							"sockopt": {
++								"dialerProxy": "relay-hop"
++							}
++						}
++					},
++					{
++						"tag": "relay-hop",
++						"protocol": "freedom"
++					}
++				]
++			}`, tc.port, tc.transport)
++			pbCfg, err := serial.LoadJSONConfig(strings.NewReader(cfgJSON))
++			if err != nil {
++				t.Fatalf("LoadJSONConfig failed: %v", err)
++			}
++			inst, err := core.New(pbCfg)
++			if err != nil {
++				t.Fatalf("core.New failed: %v", err)
++			}
++			if err := inst.Start(); err != nil {
++				t.Fatalf("inst.Start failed: %v", err)
++			}
++			defer inst.Close()
++
++			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
++			defer cancel()
++			conn, err := core.Dial(ctx, inst, xnet.TCPDestination(xnet.DomainAddress("chain.test"), 443))
++			if err != nil {
++				t.Fatalf("core.Dial chained TCP failed: %v", err)
++			}
++			if _, err := conn.Write([]byte("via-chain")); err != nil {
++				_ = conn.Close()
++				t.Fatalf("write chained TCP failed: %v", err)
++			}
++			got, err := io.ReadAll(conn)
++			_ = conn.Close()
++			if err != nil {
++				t.Fatalf("read chained TCP failed: %v", err)
++			}
++			if want := "tcp:chain.test:443:via-chain"; string(got) != want {
++				t.Fatalf("chained reply = %q, want %q", string(got), want)
++			}
++		})
++	}
++}
++
++func TestMieruConfigValidation(t *testing.T) {
++	badConfigs := []struct {
++		name string
++		json string
++	}{
++		{"missing_address", `{"protocol":"mieru","settings":{"port":8443,"transport":"TCP","username":"u","password":"p"}}`},
++		{"missing_port_and_range", `{"protocol":"mieru","settings":{"address":"1.2.3.4","transport":"TCP","username":"u","password":"p"}}`},
++		{"both_port_and_range", `{"protocol":"mieru","settings":{"address":"1.2.3.4","port":8443,"portRange":"8443-8450","transport":"TCP","username":"u","password":"p"}}`},
++		{"bad_transport", `{"protocol":"mieru","settings":{"address":"1.2.3.4","port":8443,"transport":"QUIC","username":"u","password":"p"}}`},
++		{"missing_user", `{"protocol":"mieru","settings":{"address":"1.2.3.4","port":8443,"transport":"TCP","password":"p"}}`},
++		{"missing_pass", `{"protocol":"mieru","settings":{"address":"1.2.3.4","port":8443,"transport":"TCP","username":"u"}}`},
++		{"bad_mtu", `{"protocol":"mieru","settings":{"address":"1.2.3.4","port":8443,"transport":"UDP","username":"u","password":"p","mtu":900}}`},
++		{"bad_multiplexing", `{"protocol":"mieru","settings":{"address":"1.2.3.4","port":8443,"transport":"TCP","username":"u","password":"p","multiplexing":"SUPER"}}`},
++		{"bad_handshake", `{"protocol":"mieru","settings":{"address":"1.2.3.4","port":8443,"transport":"TCP","username":"u","password":"p","handshakeMode":"MAGIC"}}`},
++		{"bad_port_range", `{"protocol":"mieru","settings":{"address":"1.2.3.4","portRange":"9000-8000","transport":"TCP","username":"u","password":"p"}}`},
++	}
++
++	for _, tc := range badConfigs {
++		t.Run(tc.name, func(t *testing.T) {
++			cfgJSON := fmt.Sprintf(`{"outbounds":[%s]}`, tc.json)
++			pbCfg, err := serial.LoadJSONConfig(strings.NewReader(cfgJSON))
++			if err != nil {
++				return // rejected during JSON -> protobuf build
++			}
++			inst, err := core.New(pbCfg)
++			if err == nil {
++				_ = inst.Close()
++				t.Fatalf("expected error for invalid config %s, got nil", tc.name)
++			}
++		})
++	}
++}
+diff --git a/proxy/mieru/config.pb.go b/proxy/mieru/config.pb.go
+new file mode 100644
+index 0000000..3462c6e
+--- /dev/null
++++ b/proxy/mieru/config.pb.go
+@@ -0,0 +1,206 @@
++// Code generated by protoc-gen-go. DO NOT EDIT.
++// versions:
++// 	protoc-gen-go v1.36.12
++// 	protoc        (unknown)
++// source: proxy/mieru/config.proto
++
++package mieru
++
++import (
++	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
++	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
++	reflect "reflect"
++	sync "sync"
++	unsafe "unsafe"
++)
++
++const (
++	// Verify that this generated code is sufficiently up-to-date.
++	_ = protoimpl.EnforceVersion(20 - protoimpl.MinVersion)
++	// Verify that runtime/protoimpl is sufficiently up-to-date.
++	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
++)
++
++type ClientConfig struct {
++	state          protoimpl.MessageState `protogen:"open.v1"`
++	Address        string                 `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
++	Port           uint32                 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
++	PortRange      string                 `protobuf:"bytes,3,opt,name=port_range,json=portRange,proto3" json:"port_range,omitempty"`
++	Transport      string                 `protobuf:"bytes,4,opt,name=transport,proto3" json:"transport,omitempty"`
++	Username       string                 `protobuf:"bytes,5,opt,name=username,proto3" json:"username,omitempty"`
++	Password       string                 `protobuf:"bytes,6,opt,name=password,proto3" json:"password,omitempty"`
++	Multiplexing   string                 `protobuf:"bytes,7,opt,name=multiplexing,proto3" json:"multiplexing,omitempty"`
++	HandshakeMode  string                 `protobuf:"bytes,8,opt,name=handshake_mode,json=handshakeMode,proto3" json:"handshake_mode,omitempty"`
++	Mtu            uint32                 `protobuf:"varint,9,opt,name=mtu,proto3" json:"mtu,omitempty"`
++	TrafficPattern string                 `protobuf:"bytes,10,opt,name=traffic_pattern,json=trafficPattern,proto3" json:"traffic_pattern,omitempty"`
++	unknownFields  protoimpl.UnknownFields
++	sizeCache      protoimpl.SizeCache
++}
++
++func (x *ClientConfig) Reset() {
++	*x = ClientConfig{}
++	mi := &file_proxy_mieru_config_proto_msgTypes[0]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *ClientConfig) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*ClientConfig) ProtoMessage() {}
++
++func (x *ClientConfig) ProtoReflect() protoreflect.Message {
++	mi := &file_proxy_mieru_config_proto_msgTypes[0]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use ClientConfig.ProtoReflect.Descriptor instead.
++func (*ClientConfig) Descriptor() ([]byte, []int) {
++	return file_proxy_mieru_config_proto_rawDescGZIP(), []int{0}
++}
++
++func (x *ClientConfig) GetAddress() string {
++	if x != nil {
++		return x.Address
++	}
++	return ""
++}
++
++func (x *ClientConfig) GetPort() uint32 {
++	if x != nil {
++		return x.Port
++	}
++	return 0
++}
++
++func (x *ClientConfig) GetPortRange() string {
++	if x != nil {
++		return x.PortRange
++	}
++	return ""
++}
++
++func (x *ClientConfig) GetTransport() string {
++	if x != nil {
++		return x.Transport
++	}
++	return ""
++}
++
++func (x *ClientConfig) GetUsername() string {
++	if x != nil {
++		return x.Username
++	}
++	return ""
++}
++
++func (x *ClientConfig) GetPassword() string {
++	if x != nil {
++		return x.Password
++	}
++	return ""
++}
++
++func (x *ClientConfig) GetMultiplexing() string {
++	if x != nil {
++		return x.Multiplexing
++	}
++	return ""
++}
++
++func (x *ClientConfig) GetHandshakeMode() string {
++	if x != nil {
++		return x.HandshakeMode
++	}
++	return ""
++}
++
++func (x *ClientConfig) GetMtu() uint32 {
++	if x != nil {
++		return x.Mtu
++	}
++	return 0
++}
++
++func (x *ClientConfig) GetTrafficPattern() string {
++	if x != nil {
++		return x.TrafficPattern
++	}
++	return ""
++}
++
++var File_proxy_mieru_config_proto protoreflect.FileDescriptor
++
++const file_proxy_mieru_config_proto_rawDesc = "" +
++	"\n" +
++	"\x18proxy/mieru/config.proto\x12\x10xray.proxy.mieru\"\xb7\x02\n" +
++	"\fClientConfig\x12\x18\n" +
++	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x12\n" +
++	"\x04port\x18\x02 \x01(\rR\x04port\x12\x1d\n" +
++	"\n" +
++	"port_range\x18\x03 \x01(\tR\tportRange\x12\x1c\n" +
++	"\ttransport\x18\x04 \x01(\tR\ttransport\x12\x1a\n" +
++	"\busername\x18\x05 \x01(\tR\busername\x12\x1a\n" +
++	"\bpassword\x18\x06 \x01(\tR\bpassword\x12\"\n" +
++	"\fmultiplexing\x18\a \x01(\tR\fmultiplexing\x12%\n" +
++	"\x0ehandshake_mode\x18\b \x01(\tR\rhandshakeMode\x12\x10\n" +
++	"\x03mtu\x18\t \x01(\rR\x03mtu\x12'\n" +
++	"\x0ftraffic_pattern\x18\n" +
++	" \x01(\tR\x0etrafficPatternBR\n" +
++	"\x14com.xray.proxy.mieruP\x01Z%github.com/xtls/xray-core/proxy/mieru\xaa\x02\x10Xray.Proxy.Mierub\x06proto3"
++
++var (
++	file_proxy_mieru_config_proto_rawDescOnce sync.Once
++	file_proxy_mieru_config_proto_rawDescData []byte
++)
++
++func file_proxy_mieru_config_proto_rawDescGZIP() []byte {
++	file_proxy_mieru_config_proto_rawDescOnce.Do(func() {
++		file_proxy_mieru_config_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_proxy_mieru_config_proto_rawDesc), len(file_proxy_mieru_config_proto_rawDesc)))
++	})
++	return file_proxy_mieru_config_proto_rawDescData
++}
++
++var file_proxy_mieru_config_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
++var file_proxy_mieru_config_proto_goTypes = []any{
++	(*ClientConfig)(nil), // 0: xray.proxy.mieru.ClientConfig
++}
++var file_proxy_mieru_config_proto_depIdxs = []int32{
++	0, // [0:0] is the sub-list for method output_type
++	0, // [0:0] is the sub-list for method input_type
++	0, // [0:0] is the sub-list for extension type_name
++	0, // [0:0] is the sub-list for extension extendee
++	0, // [0:0] is the sub-list for field type_name
++}
++
++func init() { file_proxy_mieru_config_proto_init() }
++func file_proxy_mieru_config_proto_init() {
++	if File_proxy_mieru_config_proto != nil {
++		return
++	}
++	type x struct{}
++	out := protoimpl.TypeBuilder{
++		File: protoimpl.DescBuilder{
++			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
++			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proxy_mieru_config_proto_rawDesc), len(file_proxy_mieru_config_proto_rawDesc)),
++			NumEnums:      0,
++			NumMessages:   1,
++			NumExtensions: 0,
++			NumServices:   0,
++		},
++		GoTypes:           file_proxy_mieru_config_proto_goTypes,
++		DependencyIndexes: file_proxy_mieru_config_proto_depIdxs,
++		MessageInfos:      file_proxy_mieru_config_proto_msgTypes,
++	}.Build()
++	File_proxy_mieru_config_proto = out.File
++	file_proxy_mieru_config_proto_goTypes = nil
++	file_proxy_mieru_config_proto_depIdxs = nil
++}
+diff --git a/proxy/mieru/config.proto b/proxy/mieru/config.proto
+new file mode 100644
+index 0000000..4dde979
+--- /dev/null
++++ b/proxy/mieru/config.proto
+@@ -0,0 +1,20 @@
++syntax = "proto3";
++
++package xray.proxy.mieru;
++option csharp_namespace = "Xray.Proxy.Mieru";
++option go_package = "github.com/xtls/xray-core/proxy/mieru";
++option java_package = "com.xray.proxy.mieru";
++option java_multiple_files = true;
++
++message ClientConfig {
++  string address = 1;
++  uint32 port = 2;
++  string port_range = 3;
++  string transport = 4;
++  string username = 5;
++  string password = 6;
++  string multiplexing = 7;
++  string handshake_mode = 8;
++  uint32 mtu = 9;
++  string traffic_pattern = 10;
++}

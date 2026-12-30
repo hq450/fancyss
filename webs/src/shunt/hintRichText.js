@@ -149,7 +149,7 @@ function tokenizeRuleLine(line) {
   const main = commentMatch ? line.slice(0, commentMatch.index) : line;
   const comment = commentMatch ? commentMatch[0] : '';
   const tokens = [];
-  const re = /(✅|❌)|(\b(?:vless|vmess|trojan|ss|ssr|hysteria2|hy2|anytls|tuic|socks5|https?|tls|tcp|udp):\/\/)|(\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d+)?(?::\d+)?\b|\b[0-9a-fA-F:]*::[0-9a-fA-F:]*(?:\/\d+)?\b|\b\d{1,5}-\d{1,5}\b|:\d{1,5}\b)|([\^$|()\[\]{},])/g;
+  const re = /(✅|❌)|(\b(?:vless|vmess|trojan|ss|ssr|hysteria2|hy2|anytls|mierus?|tuic|socks5|https?|tls|tcp|udp):\/\/)|(\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d+)?(?::\d+)?\b|\b[0-9a-fA-F:]*::[0-9a-fA-F:]*(?:\/\d+)?\b|\b\d{1,5}-\d{1,5}\b|:\d{1,5}\b)|([\^$|()\[\]{},])/g;
   let last = 0;
   let m;
   while ((m = re.exec(main)) !== null) {

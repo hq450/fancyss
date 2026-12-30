@@ -1471,6 +1471,7 @@ function protoToneClass(typeLabel) {
   if (t.includes('trojan')) return 'is-trojan';
   if (t.includes('hy2') || t.includes('hysteria')) return 'is-hy2';
   if (t.includes('anytls')) return 'is-anytls';
+  if (t.includes('mieru')) return 'is-mieru';
   if (t.includes('tuic')) return 'is-tuic';
   if (t.includes('chain') || t.includes('链')) return 'is-chain';
   if (t.includes('naïve') || t.includes('naive')) return 'is-naive';
@@ -3474,6 +3475,7 @@ const finishTimeText = computed(() => {
 .fss-proto-pill.is-hy2 { color: #f472b6; border-color: rgba(244, 114, 182, 0.35); background: rgba(244, 114, 182, 0.1); }
 .fss-proto-pill.is-trojan { color: #fbbf24; border-color: rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.1); }
 .fss-proto-pill.is-anytls { color: #a78bfa; border-color: rgba(167, 139, 250, 0.35); background: rgba(167, 139, 250, 0.1); }
+.fss-proto-pill.is-mieru { color: #22d3ee; border-color: rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.1); }
 .fss-proto-pill.is-tuic { color: #34d399; border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.1); }
 .fss-proto-pill.is-chain { color: #fb923c; border-color: rgba(251, 146, 60, 0.4); background: rgba(251, 146, 60, 0.12); }
 .fss-proto-pill.is-ss, .fss-proto-pill.is-ssr { color: #93c5fd; border-color: rgba(147, 197, 253, 0.32); background: rgba(147, 197, 253, 0.08); }

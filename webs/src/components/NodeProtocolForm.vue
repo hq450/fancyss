@@ -11,6 +11,9 @@ import {
   HEAD_TCP_OPTIONS,
   HY2_CONGESTION_OPTIONS,
   HY2_OBFS_OPTIONS,
+  MIERU_HANDSHAKE_OPTIONS,
+  MIERU_MUX_OPTIONS,
+  MIERU_TRANSPORT_OPTIONS,
   NAIVE_PROT_OPTIONS,
   SS_METHODS,
   SS_OBFS_OPTIONS,
@@ -297,6 +300,7 @@ function getChainProtoClass(node) {
   if (lbl.includes('hy2') || lbl.includes('hysteria')) return 'proto-hy2';
   if (lbl.includes('socks')) return 'proto-socks5';
   if (lbl.includes('anytls')) return 'proto-anytls';
+  if (lbl.includes('mieru')) return 'proto-mieru';
   if (lbl.includes('tuic')) return 'proto-tuic';
   if (lbl.includes('naive') || lbl.includes('naïve')) return 'proto-naive';
   if (lbl.includes('trojan')) return 'proto-trojan';
@@ -1453,6 +1457,76 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
       </div>
     </template>
 
+    <!-- Mieru -->
+    <template v-if="vis.mieru_on">
+      <div class="fss-kv-band"><span class="fss-kv-band-left">Mieru 连接参数</span></div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">服务器</div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.mieru_server" type="text" maxlength="300" class="fss-input fss-ctrl-auto" placeholder="域名或 IP" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="端口 / 端口范围" hint-key="mieru_ports" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.mieru_port" type="text" maxlength="32" class="fss-input fss-mono fss-ctrl-auto" placeholder="如 20123 或 20200-20210" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="传输协议" hint-key="mieru_transport" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select v-model="form.mieru_transport" class="fss-select fss-ctrl-auto" @change="touch">
+              <option v-for="o in MIERU_TRANSPORT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">用户名</div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.mieru_user" type="text" maxlength="64" class="fss-input fss-ctrl-auto" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">密码</div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <div class="fss-npf-secret fss-ctrl-auto">
+              <input v-model="form.mieru_pass" type="text" maxlength="64" class="fss-input" :class="{ 'fss-secret-masked': !peekMap.mieru_p }" v-bind="noAutofillAttrs" @input="touch" />
+              <button type="button" class="fss-npf-eye" :title="peekMap.mieru_p ? '隐藏' : '显示'" @click="togglePeek('mieru_p')">
+                <FssIcon :name="peekMap.mieru_p ? 'eye-off' : 'eye'" size="sm" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="fss-kv-band"><span class="fss-kv-band-left">Mieru 高级参数（选填）</span></div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="多路复用 (multiplexing)" hint-key="mieru_mux" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select v-model="form.mieru_mux" class="fss-select fss-ctrl-auto" @change="touch">
+              <option v-for="o in MIERU_MUX_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="握手模式 (handshake)" hint-key="mieru_handshake" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select v-model="form.mieru_handshake" class="fss-select fss-ctrl-auto" @change="touch">
+              <option v-for="o in MIERU_HANDSHAKE_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="MTU（选填）" hint-key="mieru_mtu" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.mieru_mtu" type="text" maxlength="8" class="fss-input fss-mono fss-ctrl-auto" placeholder="留空默认 1400（范围 1280–1500）" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="流量特征 (traffic-pattern)" hint-key="mieru_tp" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.mieru_tp" type="text" maxlength="512" class="fss-input fss-mono fss-ctrl-auto" placeholder="Base64 编码，留空禁用" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+    </template>
+
     <!-- SOCKS5 -->
     <template v-if="vis.socks5_form_on">
       <div v-if="!vis.xray_json_toggle_on" class="fss-kv-band"><span class="fss-kv-band-left">SOCKS5 连接参数</span></div>
@@ -1591,7 +1665,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
         {{ cfgErr.zhReason }}
       </div>
       <div v-for="(w, wi) in warnings" :key="wi" class="fss-npf-warn-line">{{ w }}</div>
-      <div v-if="chainLandingIsQuic" class="fss-npf-warn-line">当前落地节点使用 UDP/QUIC 协议（如 Hysteria2 / HTTP3），请确保前置节点支持稳定的 UDP 转发。</div>
+      <div v-if="chainLandingIsQuic" class="fss-npf-warn-line">当前落地节点使用 UDP/QUIC 协议（如 Hysteria2 / Mieru UDP / HTTP3），请确保前置节点支持稳定的 UDP 转发。</div>
     </div>
 
     <!-- Inline JSON Object Sub-Modal (XHTTP extra / FinalMask / Hy2 FinalMask) -->
@@ -1845,6 +1919,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
 .fss-chain-proto.proto-tuic { background: rgba(234, 88, 12, 0.18); border-color: rgba(234, 88, 12, 0.28); color: #ffdfcf; }
 .fss-chain-proto.proto-hy2 { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.30); color: #f1dcff; }
 .fss-chain-proto.proto-anytls { background: rgba(234, 179, 8, 0.18); border-color: rgba(234, 179, 8, 0.28); color: #fef3c7; }
+.fss-chain-proto.proto-mieru { background: rgba(6, 182, 212, 0.18); border-color: rgba(6, 182, 212, 0.30); color: #cffafe; }
 .fss-chain-proto.proto-socks5 { background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.30); color: #bae6fd; }
 .fss-chain-name {
   flex: 1 1 auto;

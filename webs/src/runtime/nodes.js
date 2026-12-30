@@ -130,6 +130,7 @@ export const NODE_EMPTY_DEFAULT_FIELDS_BY_TYPE = {
   '8': { mode: '7', hy2_obfs: '0' },
   '9': { mode: '7', anytls_ai: '0' },
   '10': { mode: '7' },
+  '11': { mode: '7', mieru_transport: 'TCP', mieru_mux: 'MULTIPLEXING_LOW', mieru_handshake: 'HANDSHAKE_STANDARD' },
 };
 
 export const NODE_STORAGE_COMMON_FIELDS = ['group', 'name', 'mode', 'type'];
@@ -169,6 +170,7 @@ export const NODE_STORAGE_FIELDS_BY_TYPE = {
     'anytls_no_reuse', 'anytls_dial_timeout', 'anytls_idle_check', 'anytls_idle_timeout', 'anytls_min_idle', 'anytls_ai',
   ],
   '10': ['chain_relay_id', 'chain_relay_identity', 'chain_landing_id', 'chain_landing_identity'],
+  '11': ['mieru_server', 'mieru_port', 'mieru_transport', 'mieru_user', 'mieru_pass', 'mieru_mux', 'mieru_handshake', 'mieru_mtu', 'mieru_tp'],
 };
 
 export const NODE_FIELD_REWRITE_LIST = [
@@ -192,10 +194,11 @@ export const NODE_FIELD_REWRITE_LIST = [
   'anytls_server', 'anytls_port', 'anytls_pass', 'anytls_sni', 'anytls_pcs', 'anytls_no_reuse', 'anytls_dial_timeout',
   'anytls_idle_check', 'anytls_idle_timeout', 'anytls_min_idle', 'anytls_ai',
   'chain_relay_id', 'chain_relay_identity', 'chain_landing_id', 'chain_landing_identity',
+  'mieru_server', 'mieru_port', 'mieru_transport', 'mieru_user', 'mieru_pass', 'mieru_mux', 'mieru_handshake', 'mieru_mtu', 'mieru_tp',
 ];
 
 export const SCHEMA2_NODE_DIRECT_FIELDS = {
-  type: true, server: true, naive_server: true, hy2_server: true, anytls_server: true,
+  type: true, server: true, naive_server: true, hy2_server: true, anytls_server: true, mieru_server: true,
   chain_relay_id: true, chain_landing_id: true,
   v2ray_use_json: true, v2ray_json: true, xray_use_json: true, xray_json: true, tuic_json: true,
 };
@@ -221,7 +224,7 @@ export function is_node_runtime_field(field) {
 }
 
 export function is_node_raw_secret_field(field) {
-  return field === 'anytls_pass';
+  return field === 'anytls_pass' || field === 'mieru_pass';
 }
 
 export function decode_legacy_anytls_pass_if_needed(value) {
@@ -823,6 +826,8 @@ export function normalize_protocol_display_label(raw) {
       return 'Hysteria2';
     case 'anytls':
       return 'AnyTLS';
+    case 'mieru':
+      return 'Mieru';
     case 'socks':
     case 'socks5':
       return 'SOCKS5';
@@ -869,6 +874,8 @@ export function get_node_display_type_label(c, options) {
       return 'AnyTLS';
     case '10':
       return 'Chain';
+    case '11':
+      return 'Mieru';
     default:
       return 'unknown';
   }
@@ -890,6 +897,7 @@ export function get_node_card_protocol_class(c) {
   if (t === '8') return 'proto-hy2';
   if (t === '9') return 'proto-anytls';
   if (t === '10') return 'proto-chain';
+  if (t === '11') return 'proto-mieru';
   return 'proto-other';
 }
 
@@ -1191,6 +1199,25 @@ export function build_anytls_standard_link(c) {
   return uri;
 }
 
+export function build_mieru_standard_link(c) {
+  if (!c || !c.mieru_server || !c.mieru_port || !c.mieru_user || !c.mieru_pass) return 9;
+  const host = format_share_remote_host(c.mieru_server);
+  const port = trimStr(c.mieru_port);
+  const transport = String(c.mieru_transport || 'TCP').toUpperCase() === 'UDP' ? 'UDP' : 'TCP';
+  const params = [];
+  append_share_query_param(params, 'profile', c.name || 'default');
+  append_share_query_param(params, 'port', port);
+  append_share_query_param(params, 'protocol', transport);
+  if (c.mieru_mtu) append_share_query_param(params, 'mtu', c.mieru_mtu);
+  append_share_query_param(params, 'multiplexing', c.mieru_mux || 'MULTIPLEXING_LOW');
+  append_share_query_param(params, 'handshake-mode', c.mieru_handshake || 'HANDSHAKE_STANDARD');
+  if (c.mieru_tp) append_share_query_param(params, 'traffic-pattern', c.mieru_tp);
+  let uri = `mierus://${encodeURIComponent(c.mieru_user)}:${encodeURIComponent(c.mieru_pass)}@${host}`;
+  if (params.length) uri += `?${params.join('&')}`;
+  if (c.name) uri += `#${encodeURIComponent(c.name)}`;
+  return uri;
+}
+
 export function build_node_derived_info(obj, getChainSummary) {
   if (!obj) return obj;
   if (obj.type == '7' && obj.tuic_json) {
@@ -1203,6 +1230,7 @@ export function build_node_derived_info(obj, getChainSummary) {
     }
   }
   if (obj.type == '9' && obj.anytls_server) obj.server = obj.anytls_server;
+  if (obj.type == '11' && obj.mieru_server) obj.server = obj.mieru_server;
   if (obj.type == '10' && typeof getChainSummary === 'function') obj.server = getChainSummary(obj);
 
   let jsonField = '';

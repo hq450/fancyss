@@ -36,6 +36,7 @@ import {
   Socks5Form,
   build_anytls_standard_link,
   build_hy2_standard_link,
+  build_mieru_standard_link,
   build_naive_standard_link,
   build_node_derived_info,
   build_schema2_postsave_request_pure,
@@ -485,6 +486,7 @@ export const ChainHelper = {
     if (t === '6') return this.normalizeHost(c.naive_server);
     if (t === '8') return this.normalizeHost(c.hy2_server);
     if (t === '9') return this.normalizeHost(c.anytls_server);
+    if (t === '11') return this.normalizeHost(c.mieru_server);
     if (t === '7' && c.tuic_json) {
       try {
         return this.normalizeHost(get_tuic_relay_host(JSON.parse(Base64.decode(c.tuic_json))));
@@ -526,7 +528,7 @@ export const ChainHelper = {
     const c = confs && confs[sid];
     if (!c || get_node_cfg_err_info(sid, c)) return false;
     const t = String(c.type || '');
-    if (['0', '1', '3', '4', '5', '8', '9'].includes(t)) return true;
+    if (['0', '1', '3', '4', '5', '8', '9', '11'].includes(t)) return true;
     if (t === '7') return String(shellState.pkg.type || 'full').toLowerCase() !== 'lite';
     return false;
   },
@@ -536,7 +538,7 @@ export const ChainHelper = {
     if (!c || get_node_cfg_err_info(sid, c)) return false;
     const t = String(c.type || '');
     if (t === '0') return String(c.ss_obfs || '0') !== 'tls';
-    return ['3', '4', '5', '8'].includes(t);
+    return ['3', '4', '5', '8', '11'].includes(t);
   },
   getDisableReason(candidateId, otherId) {
     const cid = String(candidateId || '');
@@ -595,6 +597,7 @@ export const ChainHelper = {
     if (!c) return false;
     const t = String(c.type || '');
     if (t === '8') return true;
+    if (t === '11' && String(c.mieru_transport || 'TCP').toUpperCase() === 'UDP') return true;
     return (
       t === '4' &&
       String(c.xray_network || '') === 'xhttp' &&
@@ -669,6 +672,7 @@ function is_shunt_protocol_supported(nodeId) {
     case '5':
     case '8':
     case '9':
+    case '11':
       return true;
     case '10':
       return ChainHelper.resolveChainPair(c).valid;
@@ -2021,7 +2025,7 @@ function show_socks5_direct_confirm_dialog(items, onContinue) {
     items: [
       '明文无加密传输：SOCKS5 是无加密明文代理协议，不具备任何流量混淆与抗审查能力。',
       '海外直连易被封锁：若为海外住宅 IP / 家宽落地，路由器直连极易触发特征拦截或目标封锁。',
-      '推荐用法：在「添加节点 → 链式」中设为落地节点，前置搭配加密节点（VLESS / Trojan / Hysteria2 / AnyTLS）转发。',
+      '推荐用法：在「添加节点 → 链式」中设为落地节点，前置搭配加密节点（VLESS / Trojan / Hysteria2 / AnyTLS / Mieru）转发。',
       '例外情况：若该 SOCKS5 位于内网或已经过本地加密隧道转发，可安全继续启用。',
     ],
     confirmText: '已知晓风险，继续使用',
@@ -2119,6 +2123,16 @@ function collectAccountNodeFieldsIntoDbus(dbus, nodeSel, payload) {
   } else if (flag === 'anytls') {
     ['anytls_server', 'anytls_port', 'anytls_sni', 'anytls_pcs', 'anytls_pass'].forEach((k) => setF(k, trimF(k)));
     setF('anytls_ai', isTruthy(f.anytls_ai) ? '1' : '0');
+  } else if (flag === 'mieru') {
+    ['mieru_server', 'mieru_port', 'mieru_transport', 'mieru_user', 'mieru_pass', 'mieru_mux', 'mieru_handshake', 'mieru_mtu', 'mieru_tp'].forEach((k) => setF(k, trimF(k)));
+    if (payload.normalizedMieru) {
+      setF('mieru_port', payload.normalizedMieru.port);
+      setF('mieru_transport', payload.normalizedMieru.transport);
+      setF('mieru_mux', payload.normalizedMieru.mux);
+      setF('mieru_handshake', payload.normalizedMieru.handshake);
+      setF('mieru_mtu', payload.normalizedMieru.mtu);
+      setF('mieru_tp', payload.normalizedMieru.tp);
+    }
   } else if (flag === 'chain') {
     const rId = trimF('chain_relay_id');
     const lId = trimF('chain_landing_id');
@@ -5281,6 +5295,7 @@ function getAccountHostSnapshot() {
     ? [
         node.id, node.name, node.type, node.mode, node.server, node.port,
         node.hy2_server, node.hy2_port, node.anytls_server, node.anytls_port,
+        node.mieru_server, node.mieru_port, node.mieru_transport,
         node.naive_server, node.xray_use_json, node.v2ray_use_json,
         node.chain_relay_id, node.chain_landing_id,
         (node.xray_json || '').length, (node.v2ray_json || '').length, (node.tuic_json || '').length,
@@ -5317,6 +5332,7 @@ function getNodesHostSnapshot() {
       if (t === 8) { srv = String(c.hy2_server || ''); port = String(c.hy2_port || ''); }
       else if (t === 6) { srv = String(c.naive_server || ''); port = String(c.naive_port || ''); }
       else if (t === 9) { srv = String(c.anytls_server || ''); port = String(c.anytls_port || ''); }
+      else if (t === 11) { srv = String(c.mieru_server || ''); port = String(c.mieru_port || ''); }
       else if (t === 10) { srv = String(ChainHelper.getChainSummaryText(c) || ''); port = ''; }
       const isPureSocks = is_pure_socks_node_conf(c);
       const chainBroken = get_chain_broken_badge_info(c);
@@ -5449,8 +5465,8 @@ function getNodeQrData(nodeId) {
   if (t === '10') {
     serverSummary = ChainHelper.getChainSummaryText(c);
   } else {
-    const h = t === '6' ? c.naive_server : t === '7' ? c.server : t === '8' ? c.hy2_server : t === '9' ? c.anytls_server : c.server;
-    const pt = t === '6' ? c.naive_port : t === '8' ? c.hy2_port : t === '9' ? c.anytls_port : c.port;
+    const h = t === '6' ? c.naive_server : t === '7' ? c.server : t === '8' ? c.hy2_server : t === '9' ? c.anytls_server : t === '11' ? c.mieru_server : c.server;
+    const pt = t === '6' ? c.naive_port : t === '8' ? c.hy2_port : t === '9' ? c.anytls_port : t === '11' ? c.mieru_port : c.port;
     if (h) serverSummary = String(h) + (pt ? `:${pt}` : '');
   }
   const base = { ok: true, id: sid, name, typeLabel, serverSummary };
@@ -5500,6 +5516,7 @@ function getNodeQrData(nodeId) {
   else if (t === '7') code = build_tuic_standard_link(c);
   else if (t === '8') code = build_hy2_standard_link(c);
   else if (t === '9') code = build_anytls_standard_link(c);
+  else if (t === '11') code = build_mieru_standard_link(c);
   else if (t === '10') code = 'chain-no-qr';
   else code = 4;
 
@@ -5538,6 +5555,8 @@ function getNodeQrData(nodeId) {
     5: ['配置信息不完整', '当前 Hysteria2 节点缺少基础信息，请检查服务器与认证密码。'],
     6: ['配置信息不完整', '当前 TUIC 节点缺少基础信息，请检查 JSON 中的 relay.server / uuid / password。'],
     7: ['配置信息不完整', '当前 Naïve 节点缺少基础信息，请检查协议、服务器、账户与密码。'],
+    8: ['配置信息不完整', '当前 AnyTLS 节点缺少基础信息，请检查服务器与认证密码。'],
+    9: ['配置信息不完整', '当前 Mieru 节点缺少基础信息，请检查服务器、端口、用户名与密码。'],
   };
   if (typeof code === 'number' && noticeMap[code]) {
     return Object.assign(base, { kind: 'notice', noticeTitle: noticeMap[code][0], noticeDesc: noticeMap[code][1] });
@@ -5641,6 +5660,17 @@ function saveNodeFromVue(payload) {
         ['anytls_server', 'anytls_port', 'anytls_sni', 'anytls_pcs', 'anytls_pass'].forEach((k) => setF(k, trimF(k)));
         setF('anytls_ai', boolF('anytls_ai'));
         setF('type', '9');
+      } else if (flag === 'mieru') {
+        ['mieru_server', 'mieru_port', 'mieru_transport', 'mieru_user', 'mieru_pass', 'mieru_mux', 'mieru_handshake', 'mieru_mtu', 'mieru_tp'].forEach((k) => setF(k, trimF(k)));
+        if (payload.normalizedMieru) {
+          setF('mieru_port', payload.normalizedMieru.port);
+          setF('mieru_transport', payload.normalizedMieru.transport);
+          setF('mieru_mux', payload.normalizedMieru.mux);
+          setF('mieru_handshake', payload.normalizedMieru.handshake);
+          setF('mieru_mtu', payload.normalizedMieru.mtu);
+          setF('mieru_tp', payload.normalizedMieru.tp);
+        }
+        setF('type', '11');
       } else if (flag === 'socks5') {
         const sJson = payload.socksJson || String(f.xray_json || '');
         if (!sJson) return resolve({ ok: false, error: 'SOCKS5 配置构建失败。' });
