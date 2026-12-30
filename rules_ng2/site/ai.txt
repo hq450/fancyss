@@ -195,6 +195,7 @@ domain:v0.dev
 domain:vibes.ai
 domain:windsurf.build
 domain:windsurf.com
+domain:workbuddy.ai
 domain:x.ai
 domain:youmind.ai
 domain:youmind.com

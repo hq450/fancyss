@@ -787,6 +787,8 @@ domain:starwarsgalacticstarcruiser.com
 domain:starwarskids.com
 domain:streamingdisney.net
 domain:subscene.com
+domain:suno.ai
+domain:suno.com
 domain:syosetu.com
 domain:teinon.net
 domain:tgdaily.co.kr
@@ -1124,6 +1126,7 @@ full:d1fijc56o1fzod.cloudfront.net
 full:d1g1f25tn8m2e6.cloudfront.net
 full:d1k2us671qcoau.cloudfront.net
 full:d1m7jfoe9zdc1j.cloudfront.net
+full:d1mgq2hv32qvw2.cloudfront.net
 full:d1mhjrowxxagfy.cloudfront.net
 full:d1ndex63qxojbr.cloudfront.net
 full:d1nu566dreq9vj.cloudfront.net

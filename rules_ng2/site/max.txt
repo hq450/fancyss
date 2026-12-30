@@ -63,3 +63,4 @@ domain:homeboxoffice.com
 domain:max.com
 domain:maxgo.com
 domain:redbyhbo.com
+full:d1mgq2hv32qvw2.cloudfront.net

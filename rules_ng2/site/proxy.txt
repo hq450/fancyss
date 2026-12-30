@@ -12229,6 +12229,7 @@ domain:instawank.com
 domain:instgram.com
 domain:institut-tibetain.org
 domain:insuyo.xyz
+domain:int-azure-api.net
 domain:intagram.com
 domain:intagrm.com
 domain:intc.com
@@ -15990,6 +15991,7 @@ domain:namethatporn.com
 domain:namethatpornad.com
 domain:namu.wiki
 domain:nan-net.com
+domain:nano.org
 domain:nanopool.org
 domain:nantobank.co.jp
 domain:nanyang.com
@@ -16727,6 +16729,7 @@ domain:nudekenya.com
 domain:nudelive.com
 domain:nudematurewomenpics.com
 domain:nudemilfporn.com
+domain:nudeov.com
 domain:nudes7.com
 domain:nudespree.com
 domain:nudeteen.org
@@ -18591,6 +18594,7 @@ domain:prostoporno.net
 domain:prostores.com
 domain:prostudiobeatscybersale.com
 domain:prothots.com
+domain:protobuf.dev
 domain:proton.me
 domain:protonmail.ch
 domain:protonmail.com
@@ -19129,6 +19133,7 @@ domain:regex101.com
 domain:regiongold.com
 domain:registerhulu.com
 domain:registeridm.com
+domain:regprivate.ru
 domain:reiporno.com
 domain:relateiq.com
 domain:religionnews.com
@@ -19695,6 +19700,7 @@ domain:screenwisetrends.com
 domain:screenwisetrendspanel.com
 domain:screw-my-wife.com
 domain:scribd.com
+domain:scriptcat.org
 domain:scripts-for-ucoz.ru
 domain:scriptspot.com
 domain:scrolller.com
@@ -22724,6 +22730,7 @@ domain:ustream.tv
 domain:usvimosquito.com
 domain:usvimosquitoproject.com
 domain:utdstc.com
+domain:utopia.cool
 domain:utopianpal.com
 domain:uug22.com
 domain:uug23.com
@@ -23436,6 +23443,7 @@ domain:vmwsalesrewards.com
 domain:vmwservices.com
 domain:vmwxw.com
 domain:vnanchoi.ca
+domain:vneshtbank.ru
 domain:vnet.link
 domain:vnware.net
 domain:voa.gov
@@ -24176,6 +24184,7 @@ domain:wilsoncenter.org
 domain:wimpmusic.com
 domain:windows
 domain:windows-int.net
+domain:windows-ppe.net
 domain:windows.com
 domain:windows.net
 domain:windows.nl
@@ -24293,6 +24302,7 @@ domain:wordpress.org
 domain:wordpress.tv
 domain:work2icu.org
 domain:workatruna.com
+domain:workbuddy.ai
 domain:workerempowerment.org
 domain:workers.dev
 domain:workplace.com
