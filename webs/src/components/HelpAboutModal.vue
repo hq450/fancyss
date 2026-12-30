@@ -100,8 +100,8 @@ const protocols = computed(() => {
                 </a>
               </li>
               <li>
-                <a href="https://t.me/xbchat" target="_blank" rel="noopener noreferrer">
-                  Telegram 交流群（@xbchat）↗
+                <a href="https://t.me/+QLumBX28909wnh0n" target="_blank" rel="noopener noreferrer">
+                  Telegram 交流群 ↗
                 </a>
               </li>
               <li>

@@ -464,7 +464,7 @@ onBeforeUnmount(() => {
           <span v-if="shouldScrollAds && shellState.notices.enabled" class="fss-promo-ind">
             {{ scrollPaused ? '暂停' : `${scrollStepIdx + 1}/${scrollQueue.length}` }}
           </span>
-          <a href="https://t.me/xbchat" target="_blank" rel="noopener noreferrer" class="fss-promo-tg">
+          <a href="https://t.me/+QLumBX28909wnh0n" target="_blank" rel="noopener noreferrer" class="fss-promo-tg">
             Telegram 交流群 ↗
           </a>
         </div>
