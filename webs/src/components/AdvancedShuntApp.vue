@@ -611,14 +611,19 @@ function handleSaveOutbound({ oldKey, target }) {
     box.setDefault(cloneTarget());
     changed++;
   }
+  const isValidOrderKey = (k) =>
+    typeof k === 'string' && /^(?:main|direct|block|group:[A-Za-z0-9_-]{1,64}|node:[1-9][0-9]*(?:@(?=.*\S).+)?)$/.test(k);
   const curOrder = Array.isArray(box.getOrder()) ? [...box.getOrder()] : [];
   if (curOrder.length) {
-    const nextOrderKey = targetToKey(target);
+    const resolvedForOrder = resolveNodeTarget(target, displayNodes.value, displayCurrentNode.value, [], nodeGroups.value, mainTarget.value);
+    const nextOrderKey = target.kind === 'node' && !target.node_id && resolvedForOrder.node?.id
+      ? targetToKey({ ...target, node_id: String(resolvedForOrder.node.id) })
+      : targetToKey(target);
     const oldOrderKey = meta?.orderKey || oldKey;
     const mapped = [];
     for (const k of curOrder) {
       const rep = (k === oldKey || k === oldOrderKey) ? nextOrderKey : k;
-      if (!mapped.includes(rep)) mapped.push(rep);
+      if (isValidOrderKey(rep) && !mapped.includes(rep)) mapped.push(rep);
     }
     box.setOrder(mapped);
   }
@@ -671,7 +676,13 @@ function handleMoveRule(cardKey, { from, to }) {
 function handleMoveOutbound(cardKey, nextOrder) {
   const box = getXrayContainer(cardKey);
   if (!box) return;
-  box.setOrder(nextOrder);
+  const validKey = (k) =>
+    typeof k === 'string' && /^(?:main|direct|block|group:[A-Za-z0-9_-]{1,64}|node:[1-9][0-9]*(?:@(?=.*\S).+)?)$/.test(k);
+  const cleaned = [];
+  for (const k of Array.isArray(nextOrder) ? nextOrder : []) {
+    if (validKey(k) && !cleaned.includes(k)) cleaned.push(k);
+  }
+  box.setOrder(cleaned);
   markDirty();
 }
 function handleUpdateGate(cardKey, gate) {

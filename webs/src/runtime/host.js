@@ -5992,7 +5992,7 @@ function buildPagesHostBridge() {
           } else {
             resolve({ ok: false, message: `保存失败：${r || '请检查运行状态'}` });
           }
-        }, () => { resolve({ ok: false, message: '保存请求失败，请检查网络连接' }); return true; });
+        }, (msg) => { resolve({ ok: false, message: msg || '保存请求失败，请检查网络连接' }); return true; });
       });
     },
     actionDnsCache(mode, action, arg) {
@@ -6014,7 +6014,7 @@ function buildPagesHostBridge() {
           } else {
             resolve({ ok: false, message: `操作失败：${r || '请检查服务状态'}` });
           }
-        }, () => { resolve({ ok: false, message: '请求失败，请检查登录状态' }); return true; });
+        }, (msg) => { resolve({ ok: false, message: msg || '请求失败，请检查登录状态' }); return true; });
       });
     },
     getWblistSnapshot() {
@@ -6600,7 +6600,7 @@ function buildPagesHostBridge() {
           } else {
             resolve({ ok: false, message: `保存失败：${r || '请检查运行状态'}` });
           }
-        }, () => resolve({ ok: false, message: '请求超时或网络异常，请检查登录状态' }));
+        }, (msg) => { resolve({ ok: false, message: msg || '请求超时或网络异常，请检查登录状态' }); return true; });
       });
     },
   };

@@ -2113,7 +2113,7 @@ host_service() (
 	umask 077
 	local settings_applied=0 catalog_hot=0 catalog_tier=4 catalog_verify_mode=full host_banner_shown=0 ledger txn_dir txn_tool=/koolshare/bin/node-tool ingress txn_id="" txn_work action="$1" rc=0
 	local FSS_HOST_VERBOSE_LOG=1
-	case "$action" in catalog_sync|reload_chinadns_cache|reload_smartdns_cache|failover|refresh_node_direct_dns) FSS_HOST_VERBOSE_LOG=0 ;; esac
+	case "$action" in catalog_sync|reload_chinadns_cache|reload_smartdns_cache|reload_router_proxy|failover|refresh_node_direct_dns) FSS_HOST_VERBOSE_LOG=0 ;; esac
 	export FSS_HOST_VERBOSE_LOG
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock
 	flock -x 8 && flock -x 9 || exit 1
@@ -2122,6 +2122,9 @@ host_service() (
 		exit $?
 	fi
 	if [ ! -d /koolshare/configs/fancyss/shunt-ledger ]; then
+		if [ "$action" = reload_chinadns_cache ]; then host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"; exit $?; fi
+		if [ "$action" = reload_smartdns_cache ]; then host_dns_cache_reload smartdns "${2:-apply}"; exit $?; fi
+		if [ "$action" = reload_router_proxy ]; then host_router_proxy_reload; exit $?; fi
 		if [ "$action" = stop ]; then
 			host_banner stop
 			host_pre_stop_hooks

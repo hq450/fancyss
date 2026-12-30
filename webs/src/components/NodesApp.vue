@@ -17,6 +17,8 @@ import {
   getGroupStrategyInfo,
   groupUsageReferences,
   isNodeEligibleForGroup,
+  sanitizeSingleLineText,
+  truncateSingleLineText,
   uid,
 } from '../shunt/schema.js';
 import { parseClashProxyGroups } from '../shunt/clash-import.js';
@@ -860,19 +862,33 @@ async function openEditGroup(group) {
 
 async function handleSaveGroup(saved) {
   const list = ensureGroupList();
-  const next = { ...saved, id: saved.id || uid('grp') };
+  const prevGroups = JSON.parse(JSON.stringify(list));
+  const prevMain = profiles.value.main_target
+    ? JSON.parse(JSON.stringify(profiles.value.main_target))
+    : null;
+  const next = createNodeGroup({ ...saved, id: saved.id || uid('grp') });
   const idx = list.findIndex((g) => g.id === next.id);
   if (idx >= 0) {
     list.splice(idx, 1, next);
     if (profiles.value.main_target?.kind === 'group' && profiles.value.main_target.group_id === next.id) {
-      profiles.value.main_target = { kind: 'group', group_id: next.id, label_snapshot: next.name };
+      profiles.value.main_target = {
+        kind: 'group',
+        group_id: next.id,
+        label_snapshot: sanitizeSingleLineText(next.name || next.id).trim(),
+      };
     }
   } else {
     vnodeExpandAfterCreate = true;
     list.push(next);
   }
   groupModal.value.open = false;
-  await commitProfilesImmediate();
+  const ok = await commitProfilesImmediate();
+  if (ok === false) {
+    vnodeExpandAfterCreate = false;
+    profiles.value.node_groups = prevGroups;
+    if (prevMain) profiles.value.main_target = prevMain;
+    else delete profiles.value.main_target;
+  }
 }
 
 function toggleVNodeExpand(gid) {
@@ -977,8 +993,8 @@ async function commitQuickAddMembers(item) {
     seen.add(nid);
     const mObj = {
       node_id: nid,
-      identity: String(node.identity || ''),
-      label_snapshot: String(node.name || ''),
+      identity: sanitizeSingleLineText(node.identity || ''),
+      label_snapshot: sanitizeSingleLineText(node.name || '').trim(),
     };
     item.group.members.push(mObj);
     if (item.isManual && !item.group.selected_member) {
@@ -1054,7 +1070,11 @@ function stripNodeFromVirtualGroups(nodeIds) {
       const evalNext = evaluateGroupMembers(g, remainingNodes, { capabilities: capabilities.value, limits: limits.value });
       const first = evalNext.validMembers[0] || null;
       g.selected_member = first
-        ? { node_id: String(first.nodeId), identity: String(first.identity || ''), label_snapshot: String(first.label || '') }
+        ? {
+            node_id: String(first.nodeId),
+            identity: sanitizeSingleLineText(first.identity || ''),
+            label_snapshot: sanitizeSingleLineText(first.label || '').trim(),
+          }
         : null;
       changed = true;
     }
@@ -1153,8 +1173,8 @@ async function selectManualVNodeMember(item, member) {
     : null;
   item.group.selected_member = {
     node_id: String(member.nodeId),
-    identity: String(member.identity || ''),
-    label_snapshot: String(member.label || ''),
+    identity: sanitizeSingleLineText(member.identity || ''),
+    label_snapshot: sanitizeSingleLineText(member.label || '').trim(),
   };
   const ok = await commitProfilesImmediate();
   if (ok === false) {
@@ -1170,9 +1190,13 @@ async function duplicateVNode(item) {
     showBanner('warn', `虚拟节点数量已达上限（${maxGroups} 个）。`);
     return;
   }
+  const prevGroups = JSON.parse(JSON.stringify(list));
   const copy = cloneNodeGroup(item.group);
   list.push(copy);
-  await commitProfilesImmediate();
+  const ok = await commitProfilesImmediate();
+  if (ok === false) {
+    profiles.value.node_groups = prevGroups;
+  }
 }
 
 async function deleteVNode(item) {
@@ -1305,20 +1329,25 @@ async function confirmClashImport() {
     if (clashModal.value.selected.has(idx)) picked.push(item.group);
   });
   const toAdd = picked.slice(0, remaining);
+  const prevGroups = JSON.parse(JSON.stringify(list));
   const existingNames = new Set(list.map((g) => g.name));
   for (const g of toAdd) {
-    const baseName = g.name || '导入虚拟节点';
+    const baseName = sanitizeSingleLineText(g.name || '导入虚拟节点').trim() || '导入虚拟节点';
     let finalName = baseName;
     let suffix = 2;
     while (existingNames.has(finalName)) {
-      finalName = `${baseName.slice(0, 42)} (${suffix++})`;
+      finalName = `${truncateSingleLineText(baseName, 42)} (${suffix++})`;
     }
     existingNames.add(finalName);
-    list.push({ ...g, id: uid('grp'), name: finalName });
+    list.push(createNodeGroup({ ...g, id: uid('grp'), name: finalName }));
   }
   if (toAdd.length > 0) vnodeExpandAfterCreate = true;
   clashModal.value.open = false;
-  await commitProfilesImmediate();
+  const ok = await commitProfilesImmediate();
+  if (ok === false) {
+    vnodeExpandAfterCreate = false;
+    profiles.value.node_groups = prevGroups;
+  }
 }
 
 // ==================== Main Exit Apply (Virtual Node <-> Real Node) ====================
@@ -1346,7 +1375,7 @@ async function handleApplyMainExit() {
       profiles.value.main_target = {
         kind: 'group',
         group_id: grp.id,
-        label_snapshot: grp.name || grp.id,
+        label_snapshot: sanitizeSingleLineText(grp.name || grp.id).trim(),
       };
       const ok = await commitProfilesImmediate();
       if (ok !== false) {

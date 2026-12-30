@@ -4,6 +4,8 @@ import {
   evaluateGroupMembers,
   getGroupMemberCap,
   isNodeEligibleForGroup,
+  sanitizeSingleLineText,
+  truncateSingleLineText,
   uid,
   validateCustomDomainLines,
   validateCustomIpLines,
@@ -401,8 +403,8 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
           seenIds.add(nid);
           matchedMembers.push({
             node_id: nid,
-            identity: String(found.identity || ''),
-            label_snapshot: String(found.name || clean),
+            identity: sanitizeSingleLineText(found.identity || ''),
+            label_snapshot: sanitizeSingleLineText(found.name || clean).trim(),
           });
         }
       } else {
@@ -441,8 +443,8 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
           seenIds.add(nid);
           matchedMembers.push({
             node_id: nid,
-            identity: String(n.identity || ''),
-            label_snapshot: nname,
+            identity: sanitizeSingleLineText(n.identity || ''),
+            label_snapshot: sanitizeSingleLineText(nname).trim(),
           });
         }
       }
@@ -464,7 +466,7 @@ export function parseClashProxyGroups(rawText, existingNodes = [], options = {})
 
     const group = createNodeGroup({
       id: uid('grp'),
-      name: name.slice(0, 48),
+      name: truncateSingleLineText(name, 48).trim(),
       strategy,
       members: matchedMembers,
       selected_member: strategy === 'manual' && matchedMembers.length ? matchedMembers[0] : null,

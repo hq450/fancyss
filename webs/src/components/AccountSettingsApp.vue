@@ -16,11 +16,13 @@ import {
   validateNodeForm,
 } from '../shunt/node-form-schema.js';
 import {
+  createNodeGroup,
   evaluateGroupMembers,
   formatLatency,
   formatPhysicalNodeOptionLabel,
   formatVirtualNodeOptionLabel,
   getGroupStrategyInfo,
+  sanitizeSingleLineText,
   uid,
 } from '../shunt/schema.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
@@ -555,12 +557,16 @@ async function handleSaveVirtualNode(saved) {
   const prevGroups = JSON.parse(JSON.stringify(profiles.value.node_groups));
   const prevMain = profiles.value.main_target ? JSON.parse(JSON.stringify(profiles.value.main_target)) : null;
   const list = profiles.value.node_groups;
-  const next = { ...saved, id: saved.id || uid('grp') };
+  const next = createNodeGroup({ ...saved, id: saved.id || uid('grp') });
   const idx = list.findIndex((g) => g.id === next.id);
   if (idx >= 0) {
     list.splice(idx, 1, next);
     if (profiles.value.main_target?.kind === 'group' && profiles.value.main_target.group_id === next.id) {
-      profiles.value.main_target = { kind: 'group', group_id: next.id, label_snapshot: next.name };
+      profiles.value.main_target = {
+        kind: 'group',
+        group_id: next.id,
+        label_snapshot: sanitizeSingleLineText(next.name || next.id).trim(),
+      };
     }
   } else {
     list.push(next);
@@ -647,8 +653,8 @@ function onVNodeTileClick(item, m) {
       const draft = ensureVNodeDraft(item);
       draft.group.selected_member = {
         node_id: String(m.nodeId),
-        identity: String(m.identity || ''),
-        label_snapshot: String(m.label || ''),
+        identity: sanitizeSingleLineText(m.identity || ''),
+        label_snapshot: sanitizeSingleLineText(m.label || '').trim(),
       };
       vnodeMemberDraft.value = { ...draft };
       return;
@@ -679,8 +685,8 @@ async function selectManualVNodeMember(item, member) {
     : null;
   item.group.selected_member = {
     node_id: String(member.nodeId),
-    identity: String(member.identity || ''),
-    label_snapshot: String(member.label || ''),
+    identity: sanitizeSingleLineText(member.identity || ''),
+    label_snapshot: sanitizeSingleLineText(member.label || '').trim(),
   };
   const ok = await commitProfilesImmediate();
   if (ok === false) {
@@ -731,7 +737,7 @@ async function handleSaveApply() {
           profiles.value.main_target = {
             kind: 'group',
             group_id: vItem.group.id,
-            label_snapshot: vItem.group.name || vItem.group.id,
+            label_snapshot: sanitizeSingleLineText(vItem.group.name || vItem.group.id).trim(),
           };
         }
         const ok = await commitProfilesImmediate();

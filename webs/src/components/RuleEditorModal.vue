@@ -7,6 +7,7 @@ import {
   presetChoices,
   preservedNodeOption,
   resolveNodeTarget,
+  sanitizeSingleLineText,
   targetToKey,
   validResolution,
   validatePortExpr,
@@ -98,7 +99,7 @@ const portValidation = computed(() => validatePortExpr(form.value.port, { requir
 function buildDraftRule() {
   return {
     ...form.value,
-    name: String(form.value.name || '').trim(),
+    name: sanitizeSingleLineText(form.value.name || '').trim(),
     port: String(form.value.port || '').trim(),
     target: keyToTarget(targetKey.value, props.nodes, origTarget.value, props.nodeGroups),
   };

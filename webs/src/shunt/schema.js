@@ -464,16 +464,52 @@ export function isNodeEligibleForGroup(node, capabilities = null) {
   return true;
 }
 
+export function sanitizeSingleLineText(value) {
+  const raw = value == null ? '' : String(value);
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 0) continue;
+    if (code === 0x0d || code === 0x0a) {
+      out += ' ';
+      continue;
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 < raw.length) {
+        const next = raw.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          out += raw[i] + raw[i + 1];
+          i++;
+        }
+      }
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) continue;
+    out += raw[i];
+  }
+  return out;
+}
+
+export function truncateSingleLineText(value, maxCodePoints) {
+  const clean = sanitizeSingleLineText(value);
+  const cap = Number(maxCodePoints);
+  if (!Number.isFinite(cap) || cap <= 0) return '';
+  return Array.from(clean).slice(0, Math.floor(cap)).join('');
+}
+
 export function createNodeGroup(overrides = {}) {
   const strategy = GROUP_STRATEGIES.some((s) => s.value === overrides.strategy) ? overrides.strategy : 'least_load';
   const stratProbe = getStrategyProbeDefaults(strategy);
   const rawProbe = overrides.probe || {};
   const fallback_mode = GROUP_FALLBACK_MODES.some((f) => f.value === overrides.fallback_mode) ? overrides.fallback_mode : 'first_member';
-  const normMember = (m) => ({
-    ...(m?.node_id ? { node_id: String(m.node_id) } : {}),
-    identity: String(m?.identity || ''),
-    label_snapshot: String(m?.label_snapshot || ''),
-  });
+  const normMember = (m) => {
+    const nodeId = m?.node_id ? sanitizeSingleLineText(m.node_id).trim() : '';
+    return {
+      ...(nodeId ? { node_id: nodeId } : {}),
+      identity: sanitizeSingleLineText(m?.identity || ''),
+      label_snapshot: sanitizeSingleLineText(m?.label_snapshot || '').trim(),
+    };
+  };
   const rawMaxRtt = rawProbe.max_rtt_ms;
   const maxRttNum = rawMaxRtt === undefined || rawMaxRtt === null || rawMaxRtt === ''
     ? stratProbe.max_rtt_ms
@@ -505,18 +541,23 @@ export function createNodeGroup(overrides = {}) {
   if (fast_enabled && !fast_c1_enabled && !fast_c2_enabled && !fast_c3_enabled) {
     fast_c1_enabled = true;
   }
+  const rawFallbackTarget = fallback_mode === 'node' && overrides.fallback_target
+    ? normalizeTarget(overrides.fallback_target)
+    : null;
+  const effectiveFallbackTarget = rawFallbackTarget && rawFallbackTarget.kind !== 'unknown' ? rawFallbackTarget : null;
+  const effectiveFallbackMode = fallback_mode === 'node' && !effectiveFallbackTarget ? 'first_member' : fallback_mode;
   return {
     id: overrides.id ?? uid('grp'),
-    name: String(overrides.name || '').trim(),
+    name: sanitizeSingleLineText(overrides.name || '').trim(),
     strategy,
     members: Array.isArray(overrides.members) ? overrides.members.map(normMember) : [],
     selected_member: overrides.selected_member && typeof overrides.selected_member === 'object' ? normMember(overrides.selected_member) : null,
     probe: {
-      url: String(rawProbe.url || stratProbe.url).trim() || stratProbe.url,
-      connectivity: String(rawProbe.connectivity || '').trim(),
-      interval_sec: Math.max(15, Math.min(600, Number(rawProbe.interval_sec || stratProbe.interval_sec) || stratProbe.interval_sec)),
-      timeout_ms: Math.max(500, Math.min(15000, Number(rawProbe.timeout_ms || stratProbe.timeout_ms) || stratProbe.timeout_ms)),
-      sampling: Math.max(1, Math.min(10, Number(rawProbe.sampling || stratProbe.sampling) || stratProbe.sampling)),
+      url: sanitizeSingleLineText(rawProbe.url || stratProbe.url).trim() || stratProbe.url,
+      connectivity: sanitizeSingleLineText(rawProbe.connectivity || '').trim(),
+      interval_sec: clampInt(rawProbe.interval_sec, stratProbe.interval_sec, 15, 600),
+      timeout_ms: clampInt(rawProbe.timeout_ms, stratProbe.timeout_ms, 500, 15000),
+      sampling: clampInt(rawProbe.sampling, stratProbe.sampling, 1, 10),
       max_rtt_ms,
       tolerance_pct,
       compete_enabled: readBool(rawProbe.compete_enabled, stratProbe.compete_enabled),
@@ -534,8 +575,8 @@ export function createNodeGroup(overrides = {}) {
       fast_c3_window: clampInt(rawProbe.fast_c3_window, stratProbe.fast_c3_window, 3, 20),
       fast_c3_rtt_ms: clampInt(rawProbe.fast_c3_rtt_ms, stratProbe.fast_c3_rtt_ms, 100, 5000),
     },
-    fallback_mode,
-    fallback_target: fallback_mode === 'node' && overrides.fallback_target ? normalizeTarget(overrides.fallback_target) : null,
+    fallback_mode: effectiveFallbackMode,
+    fallback_target: effectiveFallbackMode === 'node' ? effectiveFallbackTarget : null,
   };
 }
 
@@ -1028,12 +1069,12 @@ export function createMember(overrides = {}) {
         : 'mac';
   return {
     id: overrides?.id ?? uid('m'),
-    label: String(overrides?.label || '').trim(),
+    label: sanitizeSingleLineText(overrides?.label || '').trim(),
     enabled: overrides?.enabled !== false,
     match_mode,
     ip: match_mode === 'mac' ? '' : ip,
     mac: match_mode === 'ip' ? '' : mac,
-    mac_hint: String(overrides?.mac_hint || '').trim().toUpperCase(),
+    mac_hint: sanitizeSingleLineText(overrides?.mac_hint || '').trim().toUpperCase(),
     ipv6_mode,
   };
 }
@@ -1056,6 +1097,7 @@ export function createDevice(overrides = {}) {
     global_ack_digest: '',
     ...overrides,
     id: overrides.id ?? uid('device'),
+    name: sanitizeSingleLineText(overrides.name ?? ''),
     mode,
     members,
     gate: createDefaultGate({ ports: mode === 7 ? 'all' : 'common', ...overrides.gate }),
@@ -1100,6 +1142,7 @@ export function createRule(overrides = {}) {
     port: '',
     target: { kind: 'main' },
     ...overrides,
+    name: sanitizeSingleLineText(overrides.name ?? ''),
   };
 }
 
@@ -1127,15 +1170,15 @@ export function normalizeTarget(t) {
     return {
       kind: 'group',
       group_id: String(t.group_id),
-      label_snapshot: String(t.label_snapshot || ''),
+      label_snapshot: sanitizeSingleLineText(t.label_snapshot || ''),
     };
   }
   if (t.kind === 'node' && (t.node_id || t.identity)) {
     return {
       kind: 'node',
       ...(t.node_id ? { node_id: String(t.node_id) } : {}),
-      identity: String(t.identity || ''),
-      label_snapshot: String(t.label_snapshot || ''),
+      identity: sanitizeSingleLineText(t.identity || ''),
+      label_snapshot: sanitizeSingleLineText(t.label_snapshot || ''),
     };
   }
   if (t.kind === 'unknown') {
@@ -1410,7 +1453,7 @@ export function keyToTarget(key, nodes = [], prevTarget = null, nodeGroups = [])
     return {
       kind: 'group',
       group_id,
-      label_snapshot: found?.name || (prevTarget?.kind === 'group' && prevTarget.group_id === group_id ? prevTarget.label_snapshot || '' : ''),
+      label_snapshot: sanitizeSingleLineText(found?.name || (prevTarget?.kind === 'group' && prevTarget.group_id === group_id ? prevTarget.label_snapshot || '' : '')),
     };
   }
   if (key && key.startsWith('node:')) {
@@ -1428,8 +1471,8 @@ export function keyToTarget(key, nodes = [], prevTarget = null, nodeGroups = [])
         return {
           kind: 'node',
           node_id: String(resolved.node.id),
-          identity: String(resolved.node.identity || ''),
-          label_snapshot: String(resolved.node.name || ''),
+          identity: sanitizeSingleLineText(resolved.node.identity || ''),
+          label_snapshot: sanitizeSingleLineText(resolved.node.name || ''),
         };
       }
     }
@@ -1438,15 +1481,15 @@ export function keyToTarget(key, nodes = [], prevTarget = null, nodeGroups = [])
       return {
         kind: 'node',
         node_id: String(found.id),
-        identity: String(found.identity || ''),
-        label_snapshot: String(found.name || ''),
+        identity: sanitizeSingleLineText(found.identity || ''),
+        label_snapshot: sanitizeSingleLineText(found.name || ''),
       };
     }
     return {
       kind: 'node',
       ...(idPart ? { node_id: idPart } : {}),
-      identity: identPart || '',
-      label_snapshot: prevTarget?.identity === identPart ? prevTarget?.label_snapshot || '' : '',
+      identity: sanitizeSingleLineText(identPart || ''),
+      label_snapshot: sanitizeSingleLineText(prevTarget?.identity === identPart ? prevTarget?.label_snapshot || '' : ''),
     };
   }
   return normalizeTarget(prevTarget);

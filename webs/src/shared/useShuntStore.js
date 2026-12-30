@@ -1047,6 +1047,71 @@ function createShuntStore(bridge, productionGuard = false) {
     return err.message || '配置校验未通过，未应用更改。';
   }
 
+  function formatStructureError(issue, fallbackText = '') {
+    if (!issue || typeof issue !== 'object') {
+      return (typeof fallbackText === 'string' && fallbackText.trim())
+        ? fallbackText.trim()
+        : '配置存在无效字段，请检查后重试。';
+    }
+    const path = String(issue.path || '');
+    const msg = String(issue.message || '字段无效');
+    const doc = profiles.value || {};
+    const leaf = path.split('.').pop() || '';
+    const fieldLabels = {
+      custom_ports: '自定义端口',
+      label_snapshot: '节点名称快照',
+      name: '名称',
+      interval_sec: '探测间隔',
+      timeout_ms: '探测超时',
+      sampling: '采样窗口',
+      max_rtt_ms: '最大延迟',
+      tolerance_pct: '最大失败率',
+      switch_tolerance_ms: '切换容差',
+      switch_cooldown_sec: '切换冷却',
+      connectivity: '断网预检 URL',
+      url: '健康探活 URL',
+      fallback_target: '兜底备用节点',
+      selected_member: '默认生效成员',
+      outbound_order: '出站排序',
+      port: '目标端口',
+      ip: '匹配 IP',
+      mac: '匹配 MAC',
+    };
+    const leafBase = leaf.replace(/\[\d+\]$/, '');
+    const fieldHint = fieldLabels[leafBase] ? `「${fieldLabels[leafBase]}」` : (path ? `（${path}）` : '');
+
+    if (issue.group_id || path.startsWith('node_groups')) {
+      const grp = issue.group_id
+        ? (doc.node_groups || []).find((g) => g.id === issue.group_id)
+        : null;
+      const gLabel = grp?.name || issue.group_id || '虚拟节点';
+      return `虚拟节点「${gLabel}」${fieldHint}校验失败：${msg}`;
+    }
+    if (path.startsWith('main_target')) {
+      return `全局主出口${fieldHint}校验失败：${msg}`;
+    }
+    if (issue.device_id || path.startsWith('devices')) {
+      const card = issue.device_id
+        ? (doc.devices || []).find((d) => d.id === issue.device_id)
+        : null;
+      const cardLabel = card?.name || issue.device_id || '设备分流';
+      const rule = issue.rule_id
+        ? (card?.rules || []).find((r) => r.id === issue.rule_id)
+        : null;
+      const where = rule ? `${cardLabel} · ${rule.name || rule.preset_id || rule.id}` : cardLabel;
+      return `高级分流「${where}」${fieldHint}校验失败：${msg}`;
+    }
+    if (path.startsWith('default_gate') || path.startsWith('remaining_xray')) {
+      const hostLabel = (doc.devices || []).length ? '剩余主机' : '全部主机';
+      const rule = issue.rule_id
+        ? (doc.remaining_xray?.rules || []).find((r) => r.id === issue.rule_id)
+        : null;
+      const where = rule ? `${hostLabel} · ${rule.name || rule.preset_id || rule.id}` : hostLabel;
+      return `高级分流「${where}」${fieldHint}校验失败：${msg}`;
+    }
+    return path ? `配置字段「${path}」校验失败：${msg}` : msg;
+  }
+
   // Bridge local UI global-ingress acknowledgements (JS preview tokens or prior server SHA-256)
   // to the authoritative SHA-256 risk digest returned by Zig `node-tool shunt-preview`.
   // Only cards the user has explicitly confirmed for this exact snapshot are ever upgraded.
@@ -1101,9 +1166,11 @@ function createShuntStore(bridge, productionGuard = false) {
     syncFromBridge();
     const struct = validateProfileStructure(profiles.value);
     if (!struct.ok) {
-      const first = struct.errors?.[0];
-      showBanner('error', first?.message || '配置存在无效字段，请检查后重试。', { sticky: true });
-      if (first?.cardId) emitLocate({ cardId: first.cardId, ruleId: first.ruleId || '' });
+      const firstIssue = struct.issues?.[0];
+      showBanner('error', formatStructureError(firstIssue, struct.errors?.[0]), { sticky: true });
+      const locCard = firstIssue?.device_id ||
+        (firstIssue?.path?.startsWith('remaining_xray') || firstIssue?.path?.startsWith('default_gate') ? 'remaining' : '');
+      if (locCard) emitLocate({ cardId: locCard, ruleId: firstIssue?.rule_id || '' });
       return null;
     }
     const seq = ++previewSeq;

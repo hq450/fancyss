@@ -237,7 +237,9 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 // Small settings fit in one RPC. Large ones are staged in private tmpfs.
 function fssAdminControl(id, operation, fields, success, onError) {
 	function failed(reason) {
-		var message = reason === "FSS_JQ_UNAVAILABLE" ? "缺少可运行的 jq，请在软件中心覆盖安装当前平台的 fancyss 后重试。" : "";
+		var message = reason === "FSS_JQ_UNAVAILABLE"
+			? "缺少可运行的 jq，请在软件中心覆盖安装当前平台的 fancyss 后重试。"
+			: (typeof reason === "string" && reason.indexOf("err:") === 0 ? reason.slice(4).trim() : "");
 		if (typeof onError === "function" && onError(message) === true) return;
 		var text = message || "操作未确认，请检查管理会话、参数和任务状态。";
 		if (typeof window !== "undefined" && window.FssUi && typeof window.FssUi.msg === "function") window.FssUi.msg(text, { tone: "danger" });

@@ -22,6 +22,7 @@ import {
   isNodeEligibleForGroup,
   keyToTarget,
   nodeProtocolKey,
+  sanitizeSingleLineText,
   targetToKey,
 } from '../shunt/schema.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
@@ -471,8 +472,8 @@ function toggleMemberNode(n) {
   }
   list.push({
     node_id: String(n.id),
-    identity: String(n.identity || ''),
-    label_snapshot: String(n.name || ''),
+    identity: sanitizeSingleLineText(n.identity || ''),
+    label_snapshot: sanitizeSingleLineText(n.name || '').trim(),
   });
 }
 
@@ -490,8 +491,8 @@ function selectAllFiltered() {
   for (const n of toAdd) {
     form.value.members.push({
       node_id: String(n.id),
-      identity: String(n.identity || ''),
-      label_snapshot: String(n.name || ''),
+      identity: sanitizeSingleLineText(n.identity || ''),
+      label_snapshot: sanitizeSingleLineText(n.name || '').trim(),
     });
   }
   if (candidates.length > remain) {
@@ -557,9 +558,12 @@ function validateStep(s) {
   const p = form.value.probe;
   if (!String(p.url || '').trim()) return '请选择健康探活 URL';
   if (p.connectivity && !/^https?:\/\//.test(String(p.connectivity).trim())) return '断网预检 URL 须以 http:// 或 https:// 开头';
-  if (Number(p.interval_sec) < 15 || Number(p.interval_sec) > 600) return '探测间隔须在 15–600 秒之间';
-  if (Number(p.timeout_ms) < 500 || Number(p.timeout_ms) > 15000) return '探测超时须在 500–15000 毫秒之间';
-  if (Number(p.sampling) < 1 || Number(p.sampling) > 10) return '采样窗口须在 1–10 之间';
+  const intervalSec = Number(p.interval_sec);
+  if (!Number.isInteger(intervalSec) || intervalSec < 15 || intervalSec > 600) return '探测间隔须为 15–600 秒之间的整数';
+  const timeoutMs = Number(p.timeout_ms);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 15000) return '探测超时须为 500–15000 毫秒之间的整数';
+  const sampling = Number(p.sampling);
+  if (!Number.isInteger(sampling) || sampling < 1 || sampling > 10) return '采样窗口须为 1–10 之间的整数';
   if (supportsFastYield.value && p.fast_enabled) {
     if (!p.fast_c1_enabled && !p.fast_c2_enabled && !p.fast_c3_enabled) {
       return '开启主动让位时，请至少勾选 1 条触发让位条件';
@@ -633,16 +637,18 @@ function submit() {
     if (hit) {
       selectedMember = {
         node_id: String(hit.nodeId),
-        identity: String(hit.identity || ''),
-        label_snapshot: String(hit.label || ''),
+        identity: sanitizeSingleLineText(hit.identity || ''),
+        label_snapshot: sanitizeSingleLineText(hit.label || '').trim(),
       };
     }
   }
+  const effectiveFallbackMode = isManualStrategy.value ? 'first_member' : form.value.fallback_mode;
   const payload = createNodeGroup({
     ...form.value,
-    name: String(form.value.name || '').trim(),
+    name: sanitizeSingleLineText(form.value.name || '').trim(),
     selected_member: selectedMember,
-    fallback_target: form.value.fallback_mode === 'node' ? keyToTarget(fallbackTargetKey.value, mergedNodes.value) : null,
+    fallback_mode: effectiveFallbackMode,
+    fallback_target: effectiveFallbackMode === 'node' ? keyToTarget(fallbackTargetKey.value, mergedNodes.value) : null,
   });
   emit('save', payload);
 }

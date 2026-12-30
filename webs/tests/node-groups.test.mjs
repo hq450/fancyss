@@ -25,10 +25,13 @@ import {
   resolveMainTargetInfo,
   resolveNodeTarget,
   runRuleDiagnostics,
+  sanitizeSingleLineText,
   targetToKey,
   traceTraffic,
+  truncateSingleLineText,
   validateProfileStructure,
 } from '../src/shunt/schema.js';
+import { parseClashProxyGroups } from '../src/shunt/clash-import.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
 import { getHintContent } from '../src/shunt/hints.js';
 import { extractHintPlainText, normalizeHintContent } from '../src/shunt/hintRichText.js';
@@ -650,6 +653,88 @@ detachB();
   // so Tab 0/1 node switch saves are never hijacked by Advanced Shunt apply.
   const pageJsSrc = readFileSync(new URL('../../fancyss/res/ss-shunt-page.js', import.meta.url), 'utf8');
   assert.match(pageJsSrc, /function save\(\) \{\s*if\s*\(!ready\(\)\) return refuse\(\);\s*if \(currentTab !== 6\)/, 'ss-shunt-page.js save() must gate on currentTab !== 6');
+
+  // Regression (3.7.4): single-line text sanitization, emoji-safe truncation, float probe rounding,
+  // invalid fallback_target recovery, descriptive structural error reporting + locate, and NodesApp rollback.
+  assert.equal(sanitizeSingleLineText('🇭🇰 香港S01'), '🇭🇰 香港S01');
+  assert.equal(sanitizeSingleLineText('🇯🇵 日本\r\nS01\0\uD83C\uDDED').trim(), '🇯🇵 日本  S01🇭');
+  assert.equal(sanitizeSingleLineText('坏代理\uD83C节点\uDDED'), '坏代理节点');
+  const emojiLong = '🇭🇰'.repeat(30);
+  const truncEmoji = truncateSingleLineText(emojiLong, 25);
+  assert.equal(Array.from(truncEmoji).length, 25);
+  assert.equal(/[\0\r\n\uD800-\uDFFF]/u.test(truncEmoji), false, 'Emoji truncation must never produce lone surrogates');
+
+  const dirtyGrp = createNodeGroup({
+    id: 'grp_dirty_374',
+    name: '综合优选\r\n\uD83C',
+    strategy: 'least_load',
+    members: [
+      { node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港S01\r\n' },
+      { node_id: '2', identity: 'sg01', label_snapshot: '🇸🇬 新加坡\0\uD83C' },
+    ],
+    probe: {
+      interval_sec: 45.6,
+      timeout_ms: 2500.4,
+      sampling: 3.2,
+    },
+    fallback_mode: 'node',
+    fallback_target: { kind: 'unknown', raw: null },
+  });
+  assert.equal(dirtyGrp.name, '综合优选');
+  assert.equal(dirtyGrp.members[0].label_snapshot, '🇭🇰 香港S01');
+  assert.equal(dirtyGrp.members[1].label_snapshot, '🇸🇬 新加坡');
+  assert.equal(dirtyGrp.probe.interval_sec, 46);
+  assert.equal(dirtyGrp.probe.timeout_ms, 2500);
+  assert.equal(dirtyGrp.probe.sampling, 3);
+  assert.equal(dirtyGrp.fallback_mode, 'first_member');
+  assert.equal(dirtyGrp.fallback_target, null);
+  const dirtyDoc = { ...createDefaultProfiles(), node_groups: [dirtyGrp], main_target: { kind: 'group', group_id: dirtyGrp.id, label_snapshot: dirtyGrp.name } };
+  assert.equal(validateProfileStructure(dirtyDoc).ok, true, 'Sanitized group must pass strict validateProfileStructure');
+
+  // Clash import with emoji-heavy 50+ char group name must not split surrogate pairs
+  const clashRes = parseClashProxyGroups(
+    `proxy-groups:\n  - name: "${'🇭🇰'.repeat(30)}"\n    type: url-test\n    proxies:\n      - "🇭🇰 香港 BGP 01"\n`,
+    nodes
+  );
+  assert.equal(clashRes.groups.length, 1);
+  assert.equal(validateProfileStructure({ ...createDefaultProfiles(), node_groups: [clashRes.groups[0].group] }).ok, true);
+
+  // Store structural validation error reporting must surface real field & location (not swallow into generic text)
+  const errBridge = createMockBridge({ initialRuntimeState: 'applied' });
+  const errStore = useShuntStore(errBridge);
+  const located = [];
+  const detachErr = errStore.attach((t) => located.push(t));
+  await errStore.reloadFromBridge();
+  // Case A: default_gate custom_ports empty (simulates unsaved Advanced Shunt edit blocking Account Settings apply)
+  errStore.profiles.value.default_gate.ports = 'custom';
+  errStore.profiles.value.default_gate.custom_ports = '';
+  const txA = await errStore.prepareTransaction(false);
+  assert.equal(txA, null);
+  assert.notEqual(errStore.statusBanner.value?.text, '配置存在无效字段，请检查后重试。');
+  assert.match(errStore.statusBanner.value?.text || '', /高级分流.*剩余主机.*自定义端口/);
+  assert.equal(located[located.length - 1]?.cardId, 'remaining');
+  // Case B: device card custom_ports invalid
+  errStore.profiles.value.default_gate.ports = 'common';
+  errStore.profiles.value.devices[0].gate.ports = 'custom';
+  errStore.profiles.value.devices[0].gate.custom_ports = 'bad';
+  const txB = await errStore.prepareTransaction(false);
+  assert.equal(txB, null);
+  assert.match(errStore.statusBanner.value?.text || '', /高级分流.*IoT 零代理直连.*自定义端口/);
+  assert.equal(located[located.length - 1]?.cardId, errStore.profiles.value.devices[0].id);
+  // Case C: virtual node probe field invalid
+  errStore.profiles.value.devices[0].gate.ports = 'common';
+  errStore.profiles.value.devices[0].gate.custom_ports = '';
+  errStore.profiles.value.node_groups[0].probe.interval_sec = 30.5;
+  const txC = await errStore.prepareTransaction(false);
+  assert.equal(txC, null);
+  assert.match(errStore.statusBanner.value?.text || '', /虚拟节点.*美国 AI 主备组.*探测间隔/);
+  detachErr();
+
+  // NodesApp virtual node mutations must roll back on failed commitProfilesImmediate
+  const nodesAppSrc = readFileSync(new URL('../src/components/NodesApp.vue', import.meta.url), 'utf8');
+  assert.match(nodesAppSrc, /async function handleSaveGroup[\s\S]*?if \(ok === false\)[\s\S]*?profiles\.value\.node_groups = prevGroups/);
+  assert.match(nodesAppSrc, /async function duplicateVNode[\s\S]*?if \(ok === false\)[\s\S]*?profiles\.value\.node_groups = prevGroups/);
+  assert.match(nodesAppSrc, /async function confirmClashImport[\s\S]*?if \(ok === false\)[\s\S]*?profiles\.value\.node_groups = prevGroups/);
 }
 
 console.log('PASS: Phase 2 Node Groups schema, regex, balancer compilation, Tier 1/4 diff, tracer, SFCs and shared store verified');

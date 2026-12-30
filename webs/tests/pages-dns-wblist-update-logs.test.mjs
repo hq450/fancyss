@@ -329,4 +329,30 @@ test('Router proxy domains parser, presets, built-in list, and OUTPUT-only isola
   assert(!schemaSrc.includes("!member('router')"), 'schema.js Mode 1 LAN trace must not match router ipset');
 });
 
+test('ss-shunt-page.js buildPagesHost() forwards every pagesHost method used by Vue components', () => {
+  const pageJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
+  const m = pageJs.match(/function buildPagesHost\(\) \{[\s\S]*?\n\t\}/);
+  assert(m, 'ss-shunt-page.js missing buildPagesHost()');
+  const body = m[0];
+  const forwarded = new Set([...body.matchAll(/^\s*([a-zA-Z0-9_]+)\s*:/gm)].map((x) => x[1]));
+  assert(forwarded.has('saveRouterProxyDomains'), 'buildPagesHost() must forward saveRouterProxyDomains');
+
+  const compDir = path.join(websDir, 'src/components');
+  const used = new Set();
+  for (const fname of fs.readdirSync(compDir)) {
+    if (!fname.endsWith('.vue')) continue;
+    const src = fs.readFileSync(path.join(compDir, fname), 'utf8');
+    for (const hit of src.matchAll(/\bpagesHost(?:\.value)?\??\.([a-zA-Z0-9_]+)\s*\??\.\s*\(|\bpagesHost(?:\.value)?\??\.([a-zA-Z0-9_]+)\s*\(/g)) {
+      const name = hit[1] || hit[2];
+      if (name) used.add(name);
+    }
+  }
+  assert(used.has('saveRouterProxyDomains'), 'RouterProxyModal should invoke pagesHost.saveRouterProxyDomains');
+  const missing = [...used].filter((name) => !forwarded.has(name));
+  assert.deepEqual(missing, [], `buildPagesHost() is missing forwarded methods: ${missing.join(', ')}`);
+
+  const adminJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-admin.js'), 'utf8');
+  assert(adminJs.includes('reason.indexOf("err:") === 0'), 'ss-admin.js fssAdminControl should forward err: messages');
+});
+
 console.log(`pages-dns-wblist-update-logs.test.mjs: ${passed} passed`);

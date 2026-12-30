@@ -240,10 +240,14 @@ apply|commit|run)
 			case "$out" in
 			*ROUTER_PROXY_RELOADED*) http_response "ok:reloaded" >/dev/null ;;
 			*ROUTER_PROXY_SAVED_IDLE*) http_response "ok:saved" >/dev/null ;;
-			*) http_response "err:${out:-router proxy reload failed}" >/dev/null; exit 1 ;;
+			*)
+				err_msg=$(printf '%s' "$out" | tr '\r\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//')
+				http_response "err:${err_msg:-router proxy reload failed}" >/dev/null
+				exit 1 ;;
 			esac
 		else
-			http_response "err:${out:-router proxy reload failed}" >/dev/null
+			err_msg=$(printf '%s' "$out" | tr '\r\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//')
+			http_response "err:${err_msg:-router proxy reload failed}" >/dev/null
 			exit 1
 		fi ;;
 	runtime-log-enable) shift; exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-enable "$rpc_id" "$@" ;;
