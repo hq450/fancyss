@@ -70,7 +70,10 @@ fss_admin_view_allowed() {
 }
 fss_admin_control_allowed() {
 	case "$#:$1" in
-	1:start|1:restart|1:stop|1:ack-heartbeat|1:status-settings|1:update-settings|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush|1:router-proxy-save) return 0 ;;
+	1:start|1:restart|1:stop|1:ack-heartbeat|1:status-settings|1:update-settings|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush|1:router-proxy-save|1:sniff-exclude-save) return 0 ;;
+	2:dns-test) case "$2" in 1|2|3|4|5|6) return 0 ;; *) return 1 ;; esac ;;
+	3:dns-test) [ "$2" = 6 ] && fss_admin_domain "$3" ;;
+	4:dns-test) [ "$2" = 6 ] && fss_admin_domain "$3" && case "$4" in preset|custom) return 0 ;; *) return 1 ;; esac ;;
 	2:chinadns-cache-remove) fss_admin_domain "$2" ;;
 	4:runtime-log-enable)
 		[ "$2" = xray ] && case "$3:$4" in info:5|info:10|info:15|info:30|warning:5|warning:10|warning:15|warning:30) return 0 ;; *) return 1 ;; esac ;;

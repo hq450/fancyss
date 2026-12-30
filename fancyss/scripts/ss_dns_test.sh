@@ -1,5 +1,6 @@
 #!/bin/sh
 
+RPC_ID="${1:-}"
 source /koolshare/scripts/base.sh
 . /koolshare/scripts/ss_common_util.sh
 . /koolshare/scripts/ss_log.sh
@@ -141,7 +142,10 @@ resolv_test(){
 	esac
 	true >${RESULT_FILE}
 	usleep 100000
-	http_response "12344"
+	if [ "${web_test}" = "1" ]; then
+		ID="${RPC_ID}"
+		http_response "${RPC_ID}" >/dev/null
+	fi
 	test | tee -a ${RESULT_FILE}
 	echo XU6J03M6 >>${RESULT_FILE}
 }
@@ -240,75 +244,83 @@ dig_test(){
 	detect_dig
 	
 	# before test, we need to flush dnsmasq cache
-	killall -1 dnsmasq
-	local domain=$(dbus get ss_basic_dig_opt)
-	if [ "${domain}" = "99" ];then
-		domain=$(dbus get ss_basic_dig_opt_usr | tr -d '\r' | awk '{print $1}')
+	killall -1 dnsmasq 2>/dev/null || true
+	local domain="${1:-}"
+	local dig_mode="${2:-}"
+	if [ -z "${domain}" ];then
+		domain=$(dbus get ss_basic_dig_opt 2>/dev/null)
+		if [ "${domain}" = "99" ];then
+			domain=$(dbus get ss_basic_dig_opt_usr 2>/dev/null | tr -d '\r' | awk '{print $1}')
+		fi
 	fi
+	domain=$(printf '%s' "${domain}" | tr -d '\r' | awk '{print $1}')
 	if [ -z "${domain}" ];then
 		echo "错误：请选择要测试的域名，或填写自定义域名！"
 		return 1
 	fi
-	if ! echo "${domain}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9.]$';then
+	if ! printf '%s\n' "${domain}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9.]$';then
 		echo "错误：自定义域名格式不正确：${domain}"
 		return 1
 	fi
+	if [ "${dig_mode}" = "custom" ];then
+		dbus set ss_basic_dig_opt=99 >/dev/null 2>&1 || true
+		dbus set ss_basic_dig_opt_usr="${domain}" >/dev/null 2>&1 || true
+	elif [ "${dig_mode}" = "preset" ];then
+		dbus set ss_basic_dig_opt="${domain}" >/dev/null 2>&1 || true
+	fi
 	echo "运行命令：dig ${domain}，请稍后..."
-	local ret=$("${DIG_BIN}" "${domain}" 2>/dev/null)
+	local ret=$("${DIG_BIN}" "${domain}" 2>&1)
 	echo "--------------------------------------------------------------------------------------------------"
 	echo "${ret}"
 	echo "--------------------------------------------------------------------------------------------------"
-	local IPS=$(echo "${ret}" | grep -Ew "A" | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}")
+	local IPS=$(printf '%s\n' "${ret}" | awk '/^;; ANSWER SECTION:/{ans=1; next} /^;;/ || /^[[:space:]]*$/{ans=0} ans && $4 == "A" && $5 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $5}')
 	if [ -n "${IPS}" ];then
-		# local ECS_TAG=$(echo "${ret}" | grep -E "CLIENT-SUBNET" | grep -Eo "([0-9]{1,3}[\.]){3}[0-9]{1,3}")
-		# local RESULT_NU=$(echo "${IPS}"|wc -l)
-		# if [ -n "${ECS_TAG}" ];then
-		# 	echo "ECS支持：yes ✔️"
-		# else
-		# 	echo "ECS支持：no ❌"
-		# fi
-		echo "解析小结：共获得${RESULT_NU}条ipv4解析结果"
+		local RESULT_NU=$(printf '%s\n' "${IPS}" | wc -l | awk '{print $1}')
+		echo "解析小结：共获得 ${RESULT_NU} 条 IPv4 解析结果"
 		echo "──────────────────────────────"
 		echo "IP地址		IP属地"
 		echo "──────────────────────────────"
+		local IP ping_text ping_time
 		for IP in ${IPS}
 		do
-			ipset test chnroute ${IP} >/dev/null 2>&1
+			ping_text=""
+			ping_time=""
+			ipset test chnroute "${IP}" >/dev/null 2>&1
 			if [ "$?" != "0" ]; then
 				# 是国外IP
-				echo -e ${IP}"\t"海外IP!"\t"${ping_time}
+				printf '%s\t海外IP!\n' "${IP}"
 			else
-				ping_text=$(ping -4 $IP -c 1 -w 1 -q)
-				ping_time=$(echo $ping_text|grep avg|awk -F '/' '{print $4}')
-				if [ -z "$ping_time" ];then
+				ping_text=$(ping -4 "${IP}" -c 1 -w 1 -q 2>/dev/null)
+				ping_time=$(printf '%s\n' "${ping_text}" | grep avg | awk -F '/' '{print $4}')
+				if [ -z "${ping_time}" ];then
 					ping_time="ping failed"
 				else
 					ping_time="${ping_time}ms"
 				fi
 				# 是国内IP
-				echo -e ${IP}"\t"大陆IP!"\t"${ping_time}
+				printf '%s\t大陆IP!\t%s\n' "${IP}" "${ping_time}"
 			fi
 		done
 		echo "──────────────────────────────"
 	fi
 }
 
-if [ "$#" == "0" ];then
+if [ "$#" = "0" ];then
 	# bad command
 	echo "运行参数错误-1！退出！！"
 	exit 1
-elif [ "$#" == "1" ];then
-	# bad command
+elif [ "$#" = "1" ];then
 	web_test=0
-	resolv_test $1
-elif [ "$#" == "2" ];then
+	resolv_test "$1"
+else
 	web_test=1
-	if [ "$2" == "6" ];then
+	if [ "$2" = "6" ];then
 		true > /tmp/upload/dns_dig_result.txt
-		http_response "12344"
-		dig_test >> /tmp/upload/dns_dig_result.txt
+		ID="${RPC_ID}"
+		http_response "${RPC_ID}" >/dev/null
+		dig_test "${3:-}" "${4:-}" >> /tmp/upload/dns_dig_result.txt
 		echo XU6J03M6 >> /tmp/upload/dns_dig_result.txt
 	else
-		resolv_test $2
+		resolv_test "$2"
 	fi
 fi

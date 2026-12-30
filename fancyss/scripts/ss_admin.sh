@@ -14,7 +14,7 @@ deny() { ID=$rpc_id; http_response "FSS_DENIED" >/dev/null; exit 1; }
 form_allowed() {
 	case "$1" in
 	test-group) [ "$#" = 1 ] ;;
-	start|stop|subscribe|status-settings|update-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save|router-proxy-save) fss_admin_control_allowed "$@" ;;
+	start|stop|subscribe|status-settings|update-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save|router-proxy-save|sniff-exclude-save) fss_admin_control_allowed "$@" ;;
 	*) return 1 ;;
 	esac
 }
@@ -253,6 +253,9 @@ apply|commit|run)
 	sniff-exclude-save)
 		ID=$rpc_id
 		http_response "ok:saved" >/dev/null ;;
+	dns-test)
+		shift
+		exec /bin/sh /koolshare/scripts/ss_dns_test.sh "$rpc_id" "$@" ;;
 	runtime-log-enable) shift; exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-enable "$rpc_id" "$@" ;;
 	runtime-log-disable) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-disable "$rpc_id" "$2" ;;
 	runtime-log-clear) exec /bin/sh /koolshare/scripts/ss_runtime_log.sh rpc-clear "$rpc_id" "$2" ;;

@@ -121,8 +121,6 @@ function captureSnapshotPayload() {
     ipv6DropProxy: ipv6DropProxy.value,
     blockResov: blockResov.value,
     dnsHijack: dnsHijack.value,
-    digOpt: digOpt.value,
-    digUsr: digUsr.value,
     customDnsmasq: customDnsmasq.value,
     smrtChnSelected: smrtChnSelected.value.map((x) => ({ ...x })),
     smrtGfwSelected: smrtGfwSelected.value.map((x) => ({ ...x })),
@@ -160,8 +158,10 @@ function hydrateFromHost(force = false) {
   ipv6DropProxy.value = Boolean(snap.ipv6DropProxy);
   blockResov.value = Boolean(snap.blockResov);
   dnsHijack.value = ['0', '1', '2'].includes(String(snap.dnsHijack ?? '')) ? String(snap.dnsHijack) : '1';
-  digOpt.value = String(snap.digOpt || 'www.google.com');
-  digUsr.value = String(snap.digUsr || '');
+  if (force) {
+    digOpt.value = String(snap.digOpt || 'www.google.com');
+    digUsr.value = String(snap.digUsr || '');
+  }
   customDnsmasq.value = String(snap.customDnsmasq || '');
   smrtChnSelected.value = (snap.smrtChnSelected || []).map((x) => ({ ...x }));
   smrtGfwSelected.value = (snap.smrtGfwSelected || []).map((x) => ({ ...x }));
@@ -865,7 +865,7 @@ async function handleSaveApply() {
         <div class="fss-kv-key"><HintLabel text="Dig 实时诊断" hint-key="dns_diag_tools" /></div>
         <div class="fss-kv-val">
           <div class="fss-kv-ctrl">
-            <select v-model="digOpt" class="fss-select fss-ctrl-auto" aria-label="选择 Dig 测试域名" @change="recomputeDirty">
+            <select v-model="digOpt" class="fss-select fss-ctrl-auto" aria-label="选择 Dig 测试域名">
               <optgroup v-for="g in DIG_DOMAIN_GROUPS" :key="g.label" :label="g.label">
                 <option
                   v-for="it in g.items"
@@ -886,7 +886,6 @@ async function handleSaveApply() {
               data-1p-ignore="true"
               data-lpignore="true"
               data-bwignore="true"
-              @input="recomputeDirty"
             />
             <button type="button" class="fss-form-btn" @click="runDnsTest(6)">
               <FssIcon name="terminal" size="xs" />

@@ -5939,55 +5939,81 @@ function buildPagesHostBridge() {
     startDnsTest(s, digOpt, digUsr, onChunk) {
       const files = { 1: '/_temp/dns_cdn.txt', 2: '/_temp/dns_cdn_apple.txt', 3: '/_temp/dns_cdn_google.txt', 4: '/_temp/dns_gfwlist.txt', 5: '/_temp/dns_cdn_china.txt', 6: '/_temp/dns_dig_result.txt' };
       const names = { 1: 'dns_cdn', 2: 'dns_cdn_apple', 3: 'dns_cdn_google', 4: 'dns_gfwlist', 5: 'dns_cdn_china', 6: 'dns_dig_result' };
-      const dbusCommit = {};
+      const testNum = String(s);
       dns_log.ss_basic_logname = names[s] || 'dns_cdn';
-      if (s === 6) {
-        dbusCommit.ss_basic_dig_opt = String(digOpt || 'www.google.com');
-        dbusCommit.ss_basic_dig_opt_usr = String(digUsr || '');
-        db_ss.ss_basic_dig_opt = dbusCommit.ss_basic_dig_opt;
-        db_ss.ss_basic_dig_opt_usr = dbusCommit.ss_basic_dig_opt_usr;
-      }
       let cancelled = false;
       const pollKey = `vue_dns_log_${s}_${Date.now()}`;
-      const $ = jq();
-      const id = Math.floor(Math.random() * 100000000);
-      $.ajax({
-        type: 'POST',
-        cache: false,
-        url: '/_api/',
-        data: JSON.stringify({ id, method: 'ss_dns_test.sh', params: [s], fields: dbusCommit }),
-        dataType: 'json',
-        success() {
-          if (cancelled) return;
-          poll_text_file({
-            key: pollKey,
-            reset: true,
-            url: files[s] || '/_temp/dns_cdn.txt',
-            dataType: 'text',
-            onSuccess(resp, state) {
-              if (cancelled) return { done: true };
-              const done = String(resp || '').indexOf('XU6J03M6') !== -1;
-              const clean = String(resp || '').replace(/XU6J03M6/g, '').trim();
-              if (typeof onChunk === 'function') onChunk(clean, done);
-              if (done) return { done: true };
-              note_text_file_poll_progress(state, resp);
-              if (state.noChange > 24) { if (typeof onChunk === 'function') onChunk(clean, true); return { done: true }; }
-              return { done: false, delay: 450 };
-            },
-            onError() {
-              if (!cancelled && typeof onChunk === 'function') onChunk('暂无日志输出或获取日志失败！', true);
-              return { done: true };
-            },
-          });
-        },
-        error() {
-          if (!cancelled && typeof onChunk === 'function') onChunk('发起 DNS 解析测试请求失败，请检查登录状态。', true);
-        },
-      });
-      return {
+      const handle = {
         cancel() { cancelled = true; clear_text_file_poll_state(pollKey); },
         download() { download_route_file(s === 6 ? 11 : 10); },
       };
+      const action = ['dns-test', testNum];
+      if (s === 6) {
+        const optVal = String(digOpt || 'www.google.com').trim();
+        const isCustom = optVal === '99';
+        let domain = isCustom ? String(digUsr || '').trim() : optVal;
+        if (isCustom) {
+          domain = domain.replace(/^https?:\/\//i, '').split(/[\s/?#]/)[0].trim();
+        }
+        if (!domain) {
+          if (typeof onChunk === 'function') onChunk('错误：请选择要测试的域名，或填写自定义域名！', true);
+          return handle;
+        }
+        if (domain.length > 253 || !/^[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9.]$/.test(domain)) {
+          if (typeof onChunk === 'function') onChunk(`错误：自定义域名格式不正确：${domain}`, true);
+          return handle;
+        }
+        db_ss.ss_basic_dig_opt = isCustom ? '99' : domain;
+        db_ss.ss_basic_dig_opt_usr = isCustom ? domain : String(digUsr || '');
+        action.push(domain, isCustom ? 'custom' : 'preset');
+      }
+      const startPoll = () => {
+        if (cancelled) return;
+        poll_text_file({
+          key: pollKey,
+          reset: true,
+          url: files[s] || '/_temp/dns_cdn.txt',
+          dataType: 'text',
+          onSuccess(resp, state) {
+            if (cancelled) return { done: true };
+            const done = String(resp || '').indexOf('XU6J03M6') !== -1;
+            const clean = String(resp || '').replace(/XU6J03M6/g, '').trim();
+            if (typeof onChunk === 'function') onChunk(clean, done);
+            if (done) return { done: true };
+            note_text_file_poll_progress(state, resp);
+            if (state.noChange > 50) { if (typeof onChunk === 'function') onChunk(clean, true); return { done: true }; }
+            return { done: false, delay: 450 };
+          },
+          onError() {
+            if (!cancelled && typeof onChunk === 'function') onChunk('暂无日志输出或获取日志失败！', true);
+            return { done: true };
+          },
+        });
+      };
+      const onStartFail = (msg) => {
+        if (!cancelled && typeof onChunk === 'function') {
+          onChunk(msg || '发起 DNS 解析测试请求失败，请检查登录状态。', true);
+        }
+        return true;
+      };
+      const id = 1 + Math.floor(Math.random() * 99999999);
+      if (typeof w.fssAdminControl === 'function') {
+        w.fssAdminControl(id, action, null, startPoll, onStartFail);
+      } else {
+        const $ = jq();
+        const params = s === 6 ? [testNum, action[2], action[3]] : [testNum];
+        $.ajax({
+          type: 'POST',
+          contentType: 'application/json',
+          cache: false,
+          url: '/_api/',
+          data: JSON.stringify({ id, method: 'ss_dns_test.sh', params, fields: {} }),
+          dataType: 'json',
+          success: startPoll,
+          error() { onStartFail(); },
+        });
+      }
+      return handle;
     },
     readDnsCache(mode, readView) {
       const view = mode === 'smartdns' ? 'smartdns-cache' : 'chinadns-cache';
