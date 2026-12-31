@@ -550,7 +550,14 @@ host_append_active_node_ips() {
 	local v="$1" out="$2" raw_tmp="$PWD/.active_node_ips.$$"
 	: >"$raw_tmp"
 	if [ -s "$PWD/standalone.json" ]; then
-		jq -r '[(.server // empty), (.server_addr // empty), (.relay.server // empty), (.endpoints[]? | (.server // empty), (.server_addr // empty))][] | select(type=="string" and length>0)' "$PWD/standalone.json" 2>/dev/null >>"$raw_tmp" || :
+		jq -r '[
+			(.server // empty),
+			(.server_addr // empty),
+			(.relay.server // empty),
+			(.endpoints[]? | (.server // empty), (.server_addr // empty)),
+			((.proxy // empty) | sub("^[a-zA-Z0-9+.-]+://";"") | sub("^[^@]*@";"") | sub("/.*$";"") |
+				if startswith("[") then sub("\\]:[0-9]+$";"") | ltrimstr("[") else sub(":[0-9]+$";"") end)
+		][] | select(type=="string" and length>0)' "$PWD/standalone.json" 2>/dev/null >>"$raw_tmp" || :
 	fi
 	if [ -s "$PWD/xray.json" ]; then
 		jq -r '[(.outbounds[]? | select((.tag // "") | startswith("proxy")) | (.settings.vnext[]?.address // empty), (.settings.servers[]?.address // empty), (.settings.address // empty), (.settings.server // empty))][] | select(type=="string" and length>0)' "$PWD/xray.json" 2>/dev/null >>"$raw_tmp" || :
