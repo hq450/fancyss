@@ -801,8 +801,14 @@ test('Boot waterfall preloads Vue bundle in <head>, boots synchronously on DOMCo
   assert(pageJs.includes('function bundleApiValid(app)'), 'ss-shunt-page.js must validate preloaded bundle via bundleApiValid');
   assert(pageJs.includes('if (bundleApiValid(w.FssShuntV2) && cssMatches(w.FssShuntV2))'), 'ss-shunt-page.js must short-circuit synchronously when <head> preloaded assets match');
 
-  // host.js parallelizes all 4 DBus reads
-  assert(hostJs.includes('function apply_fss_bundle_results(') && hostJs.includes("fetch_dbus_json($, '/_api/ss', { timeout: 0 })") && hostJs.includes("fetch_dbus_json($, '/_api/ss_subprof_')"), 'host.js must fetch /_api/ss, /_api/fss_data, /_api/fss_node, /_api/ss_subprof_ in parallel');
+  // host.js prefers WS dbus-bundle and falls back to parallelizing all 4 HTTP DBus reads
+  assert(
+    hostJs.includes('function apply_fss_bundle_results(')
+      && hostJs.includes('function fetch_dbus_bundle_or_http(')
+      && hostJs.includes("fetch_dbus_json($, '/_api/ss', ssExtraOpts)")
+      && hostJs.includes("fetch_dbus_json($, '/_api/ss_subprof_')"),
+    'host.js must support WS dbus-bundle with parallel /_api/ss, /_api/fss_data, /_api/fss_node, /_api/ss_subprof_ fallback'
+  );
 
   // AccountSettingsApp suppresses empty-node flash before initial DBus hydration finishes
   assert(accSrc.includes('isBootHydrating') && accSrc.includes('fss-acc-hydrating') && accSrc.includes('mainTargetHint') && accSrc.includes('canUseBootVNodeCache'), 'AccountSettingsApp must render instant boot bypass for confirmed main physical node / verified virtual node cache while still gating unknown boot states');

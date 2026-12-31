@@ -1,6 +1,7 @@
 fancyss Changelog
 
 3.7.6（20261231）
+   - fix	修复「附加功能 → 代理行为 → 域名覆写 → 排除域名」弹窗在生产路由页点击保存时因 `ss-shunt-page.js` 宿主桥接层遗漏转发 `saveSniffExcludeDomains` 导致保存无响应/失败的问题。
 
 3.7.5（20261231）
    - add	新增 WireGuard 协议全链路支持：直接复用定制版 Xray 核心内置的纯 Go 用户态 WireGuard 实现（`full` 与 `lite` 双包型全平台均可用、无需内核 `tun` 模块、`xray` 核心零增量、整包仅增加约 `8 KB`），全面打通独立表单与 JSON 双向编辑（支持一键粘贴官方 `.conf` 自动填充、IPv4/IPv6 隧道地址、预共享密钥 `PresharedKey`、Cloudflare WARP `reserved`、保活间隔 `KeepAlive`、MTU、`remoteDNS` 及 `FinalMask` 混淆）、`wireguard://` / `wg://` 分享链接与官方 `.conf` / Clash·Mihomo YAML 订阅离线导入、二维码与标准链接导出、节点测速、高级分流、虚拟节点优选、无中断热重载及链式代理（前置与落地均可用，并附非阻塞抗审查与 UDP 转发使用提醒）；同步在顶部协议栏新增 `WireGuard` 并精简右侧公告轮播计数释放展示宽度。
