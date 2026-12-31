@@ -245,7 +245,7 @@ apply|commit|run)
 			http_response "err:${err_msg:-router proxy reload failed}" >/dev/null
 			exit 1
 		fi ;;
-	sniff-exclude-save)
+	sniff-exclude-save|local-socks-save)
 		ID=$rpc_id
 		http_response "ok:saved" >/dev/null ;;
 	dns-test)

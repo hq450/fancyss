@@ -162,7 +162,7 @@ live_material() {
 		return 1
 	}
 	jq -e --slurpfile old "$live/dual/dual.json" '
-		def layout: [.ingress,(.listeners|sort),.v4.sets,.v6.sets,.filterAAAA];
+		def layout: [.ingress,(.listeners|sort),.v4.sets,.v6.sets,.filterAAAA,(.localSocks | if . then {active,port,scope,ipv6} else null end)];
 		layout==($old[0]|layout)' "$stage/dual/dual.json" >/dev/null || {
 		live_fail_reason "防火墙/监听拓扑已变化，超出原地热重载范围，请重启插件生效"
 		return 1

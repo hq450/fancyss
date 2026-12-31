@@ -1424,7 +1424,7 @@ project_material() (
 		' core.json >ports || exit 1
 	else
 		jq -er '.inbounds[]|. as $i|
-			(if .tag=="socks-in" or .tag=="api-in" then ["tcp"]
+			(if .tag=="socks-in" or .tag=="api-in" or .tag=="local-socks-in" then ["tcp"]
 			else (.settings.network|split(",")) end)[] as $proto |
 			[$i.port,$proto,(if $i.listen=="::" then "6" elif $i.listen=="0.0.0.0" then "" else "4" end)]|@tsv' xray.json >ports || exit 1
 	fi
@@ -1453,15 +1453,23 @@ prepare_slot() (
 	fi
 	for family in 4 6;do
 		if [ "$family" = 4 ]; then f_ok=$v4_ok; else f_ok=$v6_ok; fi
-		[ "$f_ok" = true ] || continue
-		make_sets "$family" || exit 1
-		for t in guard filter mangle nat;do
-			if [ -n "$active" ] && [ -f "../$active/v$family.$t.intent" ] && [ -f "../$active/dual/v$family.$t.del" ]; then
-				dual_table "$t" check "../$active/dual/v$family.$t.del" || exit 1
+		if [ "$f_ok" = true ]; then
+			make_sets "$family" || exit 1
+			for t in guard filter mangle nat;do
+				if [ -n "$active" ] && [ -f "../$active/v$family.$t.intent" ] && [ -f "../$active/dual/v$family.$t.del" ]; then
+					dual_table "$t" check "../$active/dual/v$family.$t.del" || exit 1
+				else
+					dual_table "$t" check || exit 1
+				fi
+			done
+		elif [ -f "dual/v$family.guard.add" ]; then
+			select_family "$family" || exit 1
+			if [ -n "$active" ] && [ -f "../$active/v$family.guard.intent" ] && [ -f "../$active/dual/v$family.guard.del" ]; then
+				dual_table guard check "../$active/dual/v$family.guard.del" || exit 1
 			else
-				dual_table "$t" check || exit 1
+				dual_table guard check || exit 1
 			fi
-		done
+		fi
 	done
 	render_dns || exit 1
 	if [ -n "${FSS_CANDIDATE_KEY:-}" ]; then
@@ -1612,7 +1620,7 @@ launch() (
 		fi
 	done <ports
 	for family in 4 6;do
-		if [ -f "v$family.sets" ]; then
+		if [ -f "v$family.sets" ] || [ -f "dual/v$family.guard.add" ]; then
 			if ! { select_family "$family" && dual_table guard add; }; then
 				eng_log "⚠️ 写入 IPv${family} 防火墙保护链（guard）失败！"
 				exit 1
@@ -1732,6 +1740,27 @@ launch() (
 	*)
 		eng_log "开启DNS劫持功能，防止DNS污染（LAN/VPN :53 -> ${dns_bind}）..." ;;
 	esac
+	local _ls_active="" _ls_skipped="" _ls_req="" _ls_port="" _ls_scope="" _ls_mode="" _ls_v6="" _ls_auth=""
+	read -r _ls_active _ls_skipped _ls_req _ls_port _ls_scope _ls_mode _ls_v6 _ls_auth <<-EOF
+	$(jq -r '[(.localSocks.active==true), (.localSocks.skippedStandalone==true), (.localSocks.requestedPort // 0), (.localSocks.port // 0), (.localSocks.scope // "lan"), (.localSocks.mode // "proxy"), (.localSocks.ipv6==true), (.localSocks.auth==true)] | @tsv' dual/dual.json 2>/dev/null)
+	EOF
+	if [ "$_ls_active" = true ] && [ "${_ls_port:-0}" -ge 1024 ] 2>/dev/null; then
+		dbus set ss_basic_lsocks_active_port="$_ls_port" >/dev/null 2>&1 || :
+		if [ "${_ls_req:-0}" -ge 1024 ] 2>/dev/null && [ "$_ls_port" != "$_ls_req" ]; then
+			eng_log "⚠️ 本机 SOCKS5 设定端口 ${_ls_req} 已被占用或为保留端口，已自动顺延至 ${_ls_port}！"
+		fi
+		local _ls_s_lbl="仅 LAN" _ls_m_lbl="转发主节点流量" _ls_a_lbl="无认证" _ls_v6_lbl=""
+		[ "$_ls_scope" != "wan" ] || _ls_s_lbl="LAN & WAN（已放行防火墙）"
+		[ "$_ls_mode" != "direct" ] || _ls_m_lbl="转发本地 WAN 流量"
+		[ "$_ls_auth" != true ] || _ls_a_lbl="账号密码认证"
+		[ "$_ls_v6" != true ] || _ls_v6_lbl="，IPv4+IPv6"
+		eng_log "开启本机 SOCKS5 服务：端口 ${_ls_port}（${_ls_s_lbl}，${_ls_m_lbl}，${_ls_a_lbl}${_ls_v6_lbl}）..."
+	elif [ "$_ls_skipped" = true ]; then
+		dbus set ss_basic_lsocks_active_port="standalone" >/dev/null 2>&1 || :
+		eng_log "ℹ️ 当前使用独立非 Xray 核心，已自动跳过本机 SOCKS5 服务（未开放端口与防火墙）。"
+	else
+		dbus set ss_basic_lsocks_active_port="" >/dev/null 2>&1 || :
+	fi
 )
 
 probe_dns() {
@@ -1810,13 +1839,19 @@ probe() {
 
 verify_firewall_sets() {
 	local family xt prefix addrtype all n item t
-	local v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy v4_dns_port v6_dns_port f_ok f_udp f_rproxy f_dns_port
-	read -r v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy v4_dns_port v6_dns_port <<-EOF
-	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true), (.v4.routerProxy==true), (.v6.routerProxy==true), (.v4.dnsHijackPort // 1053), (.v6.dnsHijackPort // 1053)] | @tsv' dual/dual.json)
+	local v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy v4_dns_port v6_dns_port ls_active ls_v6 f_ok f_udp f_rproxy f_dns_port
+	read -r v4_ok v6_ok has_listeners v4_udp v6_udp v4_rproxy v6_rproxy v4_dns_port v6_dns_port ls_active ls_v6 <<-EOF
+	$(jq -r '[(.v4!=null), (.v6!=null), (((.listeners // [])|length)>0), (.v4.udpRoute==true), (.v6.udpRoute==true), (.v4.routerProxy==true), (.v6.routerProxy==true), (.v4.dnsHijackPort // 1053), (.v6.dnsHijackPort // 1053), (.localSocks.active==true), (.localSocks.ipv6==true)] | @tsv' dual/dual.json)
 	EOF
 	for family in 4 6;do
 		if [ "$family" = 4 ]; then f_ok=$v4_ok; f_udp=$v4_udp; f_rproxy=$v4_rproxy; f_dns_port=$v4_dns_port; else f_ok=$v6_ok; f_udp=$v6_udp; f_rproxy=$v6_rproxy; f_dns_port=$v6_dns_port; fi
-		[ "$f_ok" = true ] || continue
+		if [ "$f_ok" != true ]; then
+			if [ "$family" = 6 ] && [ "$ls_v6" = true ]; then
+				select_family 6 || return 1
+				[ "$(dual_list "$xt" filter INPUT | grep -cE "(^| )${prefix}_LSOCKS_IN( |$)")" -ge 2 ] || return 1
+			fi
+			continue
+		fi
 		select_family "$family" || return 1
 		dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}( |$)" || return 1
 		if [ "${f_dns_port:-1053}" -gt 0 ] 2>/dev/null; then
@@ -1825,6 +1860,11 @@ verify_firewall_sets() {
 			dual_list "$xt" nat PREROUTING | grep -Eq "(^| )${prefix}_DNS( |$)" && return 1
 		fi
 		dual_list "$xt" filter INPUT | grep -Eq "(^| )${prefix}_DNS_IN( |$)" || return 1
+		if [ "$family" = 4 ] && [ "$ls_active" = true ]; then
+			[ "$(dual_list "$xt" filter INPUT | grep -cE "(^| )${prefix}_LSOCKS_IN( |$)")" -ge 2 ] || return 1
+		elif [ "$family" = 6 ] && [ "$ls_v6" = true ]; then
+			[ "$(dual_list "$xt" filter INPUT | grep -cE "(^| )${prefix}_LSOCKS_IN( |$)")" -ge 2 ] || return 1
+		fi
 		if [ "$f_rproxy" = true ]; then
 			dual_list "$xt" nat OUTPUT | grep -Eq "(^| )${prefix}_OUT( |$)" || return 1
 			dual_list "$xt" mangle POSTROUTING | grep -Eq "(^| )${prefix}_POST( |$)" || return 1
@@ -2365,6 +2405,7 @@ debug-chinadns)
 	exit $? ;;
 stop)
 	[ -x /koolshare/scripts/ss_runtime_log.sh ] && /bin/sh /koolshare/scripts/ss_runtime_log.sh cleanup >/dev/null 2>&1 || :
+	dbus set ss_basic_lsocks_active_port="" >/dev/null 2>&1 || :
 	cleanup_slot a && cleanup_slot b && fss_shunt_helpers helpers-clear cold &&
 		rm -f active active.next request.json .dnsmasq_bootstrapped /tmp/smartdns_audit.txt /tmp/smartdns_audit.txt.* /tmp/smartdns_audit.txt-* && exit 0
 	exit 1 ;;

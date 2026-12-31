@@ -1854,6 +1854,16 @@ export function createMockBridge(options = {}) {
           routerDomains: mockAddonsState.routerDomains || '',
           sniffExclude: mockAddonsState.sniffExclude || '',
           savedSniffOverride: mockAddonsState.behavior?.sniffOverride !== false,
+          lanIp: '192.168.50.1',
+          localSocks: mockAddonsState.localSocks || {
+            enabled: false,
+            port: '10808',
+            scope: 'lan',
+            mode: 'proxy',
+            user: '',
+            pass: '',
+            activePort: '',
+          },
           reboot: mockAddonsState.reboot,
           uiPrefs: mockAddonsState.uiPrefs,
           behavior: { routerProxy: true, sniffOverride: true, ...mockAddonsState.behavior, proxyIpv6 },
@@ -1915,6 +1925,24 @@ export function createMockBridge(options = {}) {
           return {
             ok: true,
             result: mockEnabled && mockAddonsState.behavior?.sniffOverride !== false ? 'ok:applying' : 'ok:saved',
+          };
+        },
+        saveLocalSocks: async (cfg) => {
+          const prev = mockAddonsState.localSocks || { enabled: false };
+          mockAddonsState.localSocks = {
+            enabled: Boolean(cfg?.enabled),
+            port: String(cfg?.port || '10808'),
+            scope: cfg?.scope === 'wan' ? 'wan' : 'lan',
+            mode: cfg?.mode === 'direct' ? 'direct' : 'proxy',
+            user: String(cfg?.user || ''),
+            pass: String(cfg?.pass || ''),
+            activePort: mockEnabled && cfg?.enabled ? String(cfg?.port || '10808') : '',
+          };
+          await delay(140);
+          emit();
+          return {
+            ok: true,
+            result: mockEnabled && (prev.enabled || cfg?.enabled) ? 'ok:applying' : 'ok:saved',
           };
         },
       };

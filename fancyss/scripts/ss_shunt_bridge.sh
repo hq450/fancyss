@@ -190,7 +190,7 @@ bridge_emit_empty_load() {
 		jq -cn --slurpfile s initial --slurpfile a archive --slurpfile r body '
 			$a[0] as $ar | $s[0] as $src |
 			{nodes:[],currentNode:null,presets:($src.presets+$ar.customPresets),
-			 mainMode:$src.mainMode,proxyIpv6:$src.proxyIpv6,routerProxy:($src.capabilities.routerProxy // false),dnsHijack:($src.capabilities.dnsHijack // 1),sniffOverride:($src.capabilities.sniffOverride // true),capabilities:$src.capabilities,
+			 mainMode:$src.mainMode,proxyIpv6:$src.proxyIpv6,routerProxy:($src.capabilities.routerProxy // false),dnsHijack:($src.capabilities.dnsHijack // 1),sniffOverride:($src.capabilities.sniffOverride // true),capabilities:($src.capabilities | if .localSocks then .localSocks |= del(.pass) else . end),
 			 rulesetRev:$src.rulesetRev,catalogRev:"empty",slots:{},occupiedPorts:[],lanDevices:[]} as $ctx |
 			{method:"loadProfiles",requestId:$r[0].requestId,ok:true,status:"ok",schemaVersion:2,profiles:$ar.profiles,
 			 appliedProfiles:$src.profiles,savedRev:$ar.savedRev,appliedRev:$src.profiles.rev,

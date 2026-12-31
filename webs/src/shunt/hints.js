@@ -2511,6 +2511,66 @@ export const HINTS = {
     ],
   },
 
+  addons_local_socks: {
+    title: '本机 SOCKS5 服务',
+    badge: '复用 Xray 入站',
+    size: 'md',
+    blocks: [
+      {
+        type: 'p',
+        text: '在路由器本机开放一个独立的 SOCKS5 监听端口（支持 TCP + UDP），直接复用 Xray 核心运行，**不启动任何额外后台进程**。默认端口为 `10808`，可按需修改。',
+      },
+      {
+        type: 'list',
+        items: [
+          { lead: '两种转发方式', text: '默认**转发主节点流量**（经当前主节点或主虚拟节点代理出海）；也可切换为**转发本地 WAN 流量**（经本机宽带直连出口），配合另一台异地 fancyss 路由器的「国内节点」标记即可实现多路由器内网/国内回流互联。' },
+          { lead: '自动端口顺延', text: '启动时会自动检测端口是否被其他服务占用或与插件保留端口冲突；若冲突将自动顺延（+1）至空闲端口，并在日志与弹窗顶部提示实际生效端口。' },
+          { lead: '防火墙与安全边界', text: '选择「仅 LAN」时防火墙仅放行局域网及 VPN 信任网口；选择「LAN & WAN」时自动放行 IPv4/IPv6 防火墙并在 NAT/防火墙重启后自动恢复，且**强制要求设置账号与密码**。' },
+          { lead: '独立核心自动跳过', text: '仅在 Xray 承载的运行模式下生效（含 Xray 分流模式及 Xray 主程序模式 1/2/3/5/6）；若当前使用独立非 Xray 核心（SSR / Naïve / TUIC / AnyTLS / SS-obfs-tls），将自动跳过且不开放端口与防火墙。' },
+        ],
+      },
+    ],
+  },
+
+  addons_local_socks_scope: {
+    title: '本机 SOCKS5 监听范围',
+    badge: '防火墙策略',
+    size: 'sm',
+    blocks: [
+      {
+        type: 'list',
+        items: [
+          { lead: '仅 LAN（推荐）', text: '仅允许局域网网桥（`br+`）与常见 VPN / 组网信任网口（Tailscale、WireGuard 服务端、ZeroTier、EasyTier、OpenVPN 服务端等）访问；防火墙保护链自动拒绝来自 WAN 口的入站连接，可按需免认证或设置账号密码。' },
+          { lead: 'LAN & WAN', text: '同时开放局域网与公网入站，插件会自动在 IPv4 / IPv6 防火墙 `INPUT` 链放行对应 TCP/UDP 端口，并在路由器 NAT 或防火墙重启后自动恢复。为防端口被公网扫描滥用，**此模式强制要求同时设置账号和密码**。' },
+        ],
+      },
+      {
+        type: 'callout',
+        tone: 'warn',
+        text: 'SOCKS5 属于明文代理协议，公网暴露建议配合强随机密码，仅用于可信网络或异地路由器互联，不建议替代抗审查加密协议。',
+      },
+    ],
+  },
+
+  addons_local_socks_mode: {
+    title: '本机 SOCKS5 流量转发方式',
+    badge: '支持热切换',
+    size: 'sm',
+    blocks: [
+      {
+        type: 'list',
+        items: [
+          { lead: '转发主节点流量（默认）', text: '连入本机 SOCKS5 的所有请求均经当前**主节点或主虚拟节点**出口转发，适合局域网内不方便走透明代理的应用、浏览器插件或异地设备复用本机科学上网通道。' },
+          { lead: '转发本地 WAN 流量', text: '连入本机 SOCKS5 的请求直接走**本机宽带直连出口**（不经过代理节点），适合多台装有 fancyss 的异地路由器互联——例如在另一台路由器将该端口添加为节点并标记为「国内节点」，即可实现外地访问本机宽带/校园网/内网资源。' },
+        ],
+      },
+      {
+        type: 'p',
+        text: '服务运行期间单独切换转发方式会直接通过 Xray 热重载生效，**无需重启代理核心，不断现有连接**。',
+      },
+    ],
+  },
+
   addons_nonetcheck: {
     title: '跳过网络可用性检测',
     badge: '启动加速',

@@ -73,7 +73,7 @@ fss_admin_view_allowed() {
 }
 fss_admin_control_allowed() {
 	case "$#:$1" in
-	1:start|1:restart|1:stop|1:ack-heartbeat|1:status-settings|1:update-settings|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush|1:router-proxy-save|1:sniff-exclude-save|1:subprof-save|1:subprof-delete|1:node-save|1:ui-pref-save|1:node-order-save) return 0 ;;
+	1:start|1:restart|1:stop|1:ack-heartbeat|1:status-settings|1:update-settings|1:test-auto|1:test-warm|1:node-direct-refresh|1:test-start|1:test-stop|1:test-close|1:test-clear|1:smartdns-cache-save|1:smartdns-cache-flush|1:smartdns-cache-snapshot|1:smartdns-custom-save|1:smartdns-dns-apply|1:chinadns-cache-save|1:chinadns-cache-flush|1:router-proxy-save|1:sniff-exclude-save|1:local-socks-save|1:subprof-save|1:subprof-delete|1:node-save|1:ui-pref-save|1:node-order-save) return 0 ;;
 	2:node-save) fss_admin_node_spec "$2" ;;
 	2:node-cache-prune) fss_admin_node "$2" ;;
 	3:validate-chain) fss_admin_node "$2" && fss_admin_node "$3" ;;
@@ -114,7 +114,7 @@ fss_admin_control_allowed() {
 fss_admin_form_allowed() {
 	case "$1" in
 	test-group) [ "$#" = 1 ] ;;
-	start|stop|subscribe|status-settings|update-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save|router-proxy-save|sniff-exclude-save|conf-action|dismiss-notice|rule-update|reboot-job|subprof-save|subprof-delete|node-save|ui-pref-save|node-order-save)
+	start|stop|subscribe|status-settings|update-settings|test-settings|smartdns-cache-save|smartdns-custom-save|smartdns-dns-apply|chinadns-cache-save|router-proxy-save|sniff-exclude-save|local-socks-save|conf-action|dismiss-notice|rule-update|reboot-job|subprof-save|subprof-delete|node-save|ui-pref-save|node-order-save)
 		fss_admin_control_allowed "$@" ;;
 	*) return 1 ;;
 	esac

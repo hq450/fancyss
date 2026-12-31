@@ -167,9 +167,9 @@ host_settings_sig() (
 	awk -F= -v d="$dir" '
 		$1 == "ss_basic_enable" {has_enable=1}
 		$0 !~ /^[a-zA-Z0-9_]+=/ {exit 1}
-		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
+		$1 ~ /^(ss_heart_beat|fss_node_postsave_ids|ss_subprof_[a-zA-Z0-9_]+_state|ss_subscribe_profile_[a-zA-Z0-9_]+_result|sslinks_login_result|ss_basic_(status|wait|start_ts|webtest_ts|webtest_ts_epoch|webtest_all|score|latency_val|latency_batch|action|tablet|dig_opt|dig_opt_usr|logname|node_cards|node_card_order|cn_nodes|lsocks_active_port|noserver|row|hero_theme|version_web|internet6_flag))$/ {next}
 		$1 ~ /^(fss_node_current(_identity)?|ssconf_basic_node)$/ {print > (d "/main"); next}
-		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_router_proxy|ss_basic_dns_hijack|ss_basic_sniff_override|ss_basic_sniff_exclude|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip))$/ {print > (d "/catalog"); next}
+		$1 ~ /^(fss_node_[0-9]+|ss_basic_mode|ss_basic_proxy_ipv6|ss_basic_router_proxy|ss_basic_dns_hijack|ss_basic_sniff_override|ss_basic_sniff_exclude|ss_basic_lsocks_(enable|port|scope|mode|user|pass)|ss_basic_dns_plan|ss_basic_proxy_newb|ss_wan_(white|black)_(domain|ip))$/ {print > (d "/catalog"); next}
 		$1 ~ /^(ss_basic_chng($|_)|ss_basic_smrt($|_)|ss_basic_block_resov$|ss_basic_add_ispdns$|ss_basic_router_domains$)/ {print > (d "/dns"); next}
 		{print > (d "/runtime")}
 		END {if (!has_enable) exit 1}' "$dir/settings" || exit 1
@@ -255,10 +255,94 @@ host_sniff_exclude_json() {
 	' 2>/dev/null || printf '[]\n'
 }
 
+host_local_socks_json() {
+	local en="" req_port="" res_port="" scope="" mode="" user="" pass_b64="" pass=""
+	local own_port="" active_slot="" files="" f=""
+	en=$(dbus get ss_basic_lsocks_enable 2>/dev/null)
+	req_port=$(dbus get ss_basic_lsocks_port 2>/dev/null)
+	case "$req_port" in
+	''|*[!0-9]*) req_port=10808 ;;
+	*)
+		if [ "$req_port" -lt 1024 ] || [ "$req_port" -gt 65535 ]; then
+			req_port=10808
+		fi ;;
+	esac
+	scope=$(dbus get ss_basic_lsocks_scope 2>/dev/null)
+	case "$scope" in lan|wan) ;; *) scope="lan" ;; esac
+	mode=$(dbus get ss_basic_lsocks_mode 2>/dev/null)
+	case "$mode" in proxy|direct) ;; *) mode="proxy" ;; esac
+	user=$(dbus get ss_basic_lsocks_user 2>/dev/null | tr -d '\r\n')
+	pass_b64=$(dbus get ss_basic_lsocks_pass 2>/dev/null | tr -d '\r\n')
+	if [ -n "$pass_b64" ]; then
+		pass=$(printf '%s' "$pass_b64" | base64 -d 2>/dev/null | tr -d '\r\n' || true)
+	fi
+	res_port="$req_port"
+	if [ "$en" = "1" ]; then
+		if [ -s /tmp/fancyss-host/active ]; then
+			read -r active_slot </tmp/fancyss-host/active 2>/dev/null || active_slot=""
+			case "$active_slot" in
+			a|b)
+				if [ -r "/tmp/fancyss-host/$active_slot/xray.json" ]; then
+					local own_pid="" other_owner=""
+					[ ! -s "/tmp/fancyss-host/$active_slot/core.worker" ] || read -r own_pid _ <"/tmp/fancyss-host/$active_slot/core.worker" 2>/dev/null || own_pid=""
+					own_port=$(jq -r 'first(.inbounds[]? | select(.tag=="local-socks-in") | .port) // empty' "/tmp/fancyss-host/$active_slot/xray.json" 2>/dev/null || true)
+					if [ -n "$own_port" ] && [ -n "$own_pid" ] && [ -x /koolshare/bin/proc-tool ]; then
+						other_owner=$(/koolshare/bin/proc-tool owners --proto any --ports "$own_port" --pids all 2>/dev/null | awk -v p="$own_pid" '$2 != "" && $2 != p {print $2; exit}')
+						[ -z "$other_owner" ] || own_port=""
+					fi
+				fi ;;
+			esac
+		fi
+		for f in /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6; do
+			[ ! -r "$f" ] || files="$files $f"
+		done
+		if [ -n "$files" ]; then
+			res_port=$(awk -v req="$req_port" -v own="$own_port" '
+				function hex4(s,   i,v,c) {
+					v = 0
+					for (i = 1; i <= 4; i++) {
+						c = index("0123456789ABCDEF", substr(s, i, 1)) - 1
+						if (c < 0) return -1
+						v = v * 16 + c
+					}
+					return v
+				}
+				($4 == "0A" || $4 == "07") && $2 ~ /:[0-9A-Fa-f]{4}$/ {
+					p = hex4(toupper(substr($2, length($2) - 3)))
+					if (p >= 1024 && p <= 65535 && (own == "" || p != own + 0)) busy[p] = 1
+				}
+				END {
+					busy[803] = 1; busy[1053] = 1; busy[3333] = 1; busy[3334] = 1; busy[3335] = 1; busy[10085] = 1; busy[23456] = 1
+					for (p = 3341; p <= 3399; p++) busy[p] = 1
+					cand = req + 0
+					if (cand < 1024 || cand > 65535) cand = 10808
+					for (i = 0; i < 64512; i++) {
+						if (!(cand in busy)) { print cand; exit 0 }
+						cand = (cand >= 65535) ? 1024 : cand + 1
+					}
+					print req
+				}
+			' $files 2>/dev/null || printf '%s\n' "$req_port")
+		fi
+		case "$res_port" in
+		''|*[!0-9]*) res_port="$req_port" ;;
+		esac
+	fi
+	jq -cn \
+		--argjson en "$(if [ "$en" = "1" ]; then echo true; else echo false; fi)" \
+		--argjson req "$req_port" \
+		--argjson port "$res_port" \
+		--arg scope "$scope" \
+		--arg mode "$mode" \
+		--arg user "$user" \
+		--arg pass "$pass" '
+		{enabled:$en,requestedPort:$req,port:$port,scope:$scope,mode:$mode,user:$user,pass:$pass}'
+}
+
 host_prepare_env() {
 	local dns main mode ipv6 rproxy dhijack sover
 	host_load_modules
-	fss_catalog_input >catalog && host_lists >lists && host_sniff_exclude_json >sniff_exclude || return 1
+	fss_catalog_input >catalog && host_lists >lists && host_sniff_exclude_json >sniff_exclude && host_local_socks_json >local_socks || return 1
 	dns=$(dbus get ss_basic_dns_plan)
 	main=$(dbus get fss_node_current)
 	[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
@@ -271,9 +355,9 @@ host_prepare_env() {
 	sover=$(dbus get ss_basic_sniff_override 2>/dev/null)
 	jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
 		fss_restore_host dns.settings >caps || return 1
-	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists --slurpfile sexcl sniff_exclude \
+	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists --slurpfile sexcl sniff_exclude --slurpfile lsocks local_socks \
 		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg dhijack "$dhijack" --arg sover "$sover" '
-		$cat[0].catalog + ($caps[0] | .capabilities.routerProxy = ($rproxy != "0") | .capabilities.dnsHijack = ($dhijack|tonumber) | .capabilities.sniffOverride = ($sover != "0") | .capabilities.sniffExclude = ($sexcl[0] // [])) + {
+		$cat[0].catalog + ($caps[0] | .capabilities.routerProxy = ($rproxy != "0") | .capabilities.dnsHijack = ($dhijack|tonumber) | .capabilities.sniffOverride = ($sover != "0") | .capabilities.sniffExclude = ($sexcl[0] // []) | .capabilities.localSocks = ($lsocks[0] // {})) + {
 			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current
 }
 
@@ -373,6 +457,7 @@ host_refresh_settings() {
 # generation after a failed/rolled-back live apply, preventing DBus/slot drift.
 host_restore_dbus_from_applied() {
 	local snap_src="" active_slot="" mode="" main_id="" main_ident="" ipv6="" rproxy="" dhijack="" sover="" sexcl_b64="" dns_plan=""
+	local ls_en="" ls_port="" ls_scope="" ls_mode="" ls_user_b64="" ls_pass_b64=""
 	local cur_mode="" cur_main="" cur_ident="" cur_legacy="" cur_v6="" cur_rp="" cur_dh="" cur_so="" cur_se="" cur_dns="" reverted=""
 	[ -s /tmp/fancyss-host/active ] || return 0
 	if [ -n "${txn_work:-}" ] && [ -d "${txn_work}" ] && txn_action load applied >"$txn_work/.restore_applied.json" 2>/dev/null; then
@@ -384,12 +469,13 @@ host_restore_dbus_from_applied() {
 		esac
 	fi
 	[ -n "$snap_src" ] && [ -r "$snap_src" ] || return 0
-	IFS='|' read -r mode main_id main_ident ipv6 rproxy dhijack sover sexcl_b64 dns_plan <<-EOF
+	IFS='|' read -r mode main_id main_ident ipv6 rproxy dhijack sover sexcl_b64 dns_plan ls_en ls_port ls_scope ls_mode ls_user_b64 ls_pass_b64 <<-EOF
 	$(jq -r '
 		(.snapshot // .) as $s |
 		(($s.mainId // "") | tostring) as $mid |
 		(([$s.nodes[]? | select((.id | tostring) == $mid)][0].identity // "") | tostring) as $mident |
 		(($s.capabilities.sniffExclude // []) | join("\n")) as $se_raw |
+		($s.capabilities.localSocks // {}) as $ls |
 		[
 			(($s.mainMode // "") | tostring),
 			$mid,
@@ -399,7 +485,13 @@ host_restore_dbus_from_applied() {
 			(($s.capabilities.dnsHijack // 1) | tostring),
 			(if $s.capabilities.sniffOverride == false then "0" else "1" end),
 			(if ($se_raw | length) > 0 then ($se_raw | @base64) else "" end),
-			(if ($s.capabilities.dnsPlan // "") == "smartdns" then "2" else "1" end)
+			(if ($s.capabilities.dnsPlan // "") == "smartdns" then "2" else "1" end),
+			(if $ls.enabled == true then "1" else "0" end),
+			(($ls.requestedPort // $ls.port // 10808) | tostring),
+			(($ls.scope // "lan") | tostring),
+			(($ls.mode // "proxy") | tostring),
+			(if (($ls.user // "") | length) > 0 then ($ls.user | @base64) else "" end),
+			(if (($ls.pass // "") | length) > 0 then ($ls.pass | @base64) else "" end)
 		] | join("|")
 	' "$snap_src" 2>/dev/null || true)
 	EOF
@@ -459,6 +551,30 @@ host_restore_dbus_from_applied() {
 	if [ "$cur_se" != "$sexcl_b64" ]; then
 		dbus set ss_basic_sniff_exclude="$sexcl_b64" >/dev/null 2>&1 && reverted="${reverted:+${reverted}、}覆写排除域名" || :
 	fi
+	case "$ls_en" in
+	0|1)
+		local ls_user_dec="" ls_changed=0
+		[ -z "$ls_user_b64" ] || ls_user_dec=$(printf '%s' "$ls_user_b64" | base64 -d 2>/dev/null || true)
+		if [ "$(dbus get ss_basic_lsocks_enable 2>/dev/null || echo 0)" != "$ls_en" ]; then
+			dbus set ss_basic_lsocks_enable="$ls_en" >/dev/null 2>&1 && ls_changed=1 || :
+		fi
+		if [ -n "$ls_port" ] && [ "$(dbus get ss_basic_lsocks_port 2>/dev/null || echo 10808)" != "$ls_port" ]; then
+			dbus set ss_basic_lsocks_port="$ls_port" >/dev/null 2>&1 && ls_changed=1 || :
+		fi
+		if [ -n "$ls_scope" ] && [ "$(dbus get ss_basic_lsocks_scope 2>/dev/null || echo lan)" != "$ls_scope" ]; then
+			dbus set ss_basic_lsocks_scope="$ls_scope" >/dev/null 2>&1 && ls_changed=1 || :
+		fi
+		if [ -n "$ls_mode" ] && [ "$(dbus get ss_basic_lsocks_mode 2>/dev/null || echo proxy)" != "$ls_mode" ]; then
+			dbus set ss_basic_lsocks_mode="$ls_mode" >/dev/null 2>&1 && ls_changed=1 || :
+		fi
+		if [ "$(dbus get ss_basic_lsocks_user 2>/dev/null || true)" != "$ls_user_dec" ]; then
+			dbus set ss_basic_lsocks_user="$ls_user_dec" >/dev/null 2>&1 && ls_changed=1 || :
+		fi
+		if [ "$(dbus get ss_basic_lsocks_pass 2>/dev/null || true)" != "$ls_pass_b64" ]; then
+			dbus set ss_basic_lsocks_pass="$ls_pass_b64" >/dev/null 2>&1 && ls_changed=1 || :
+		fi
+		[ "$ls_changed" = 0 ] || reverted="${reverted:+${reverted}、}本机SOCKS5" ;;
+	esac
 	case "$dns_plan" in
 	1|2)
 		cur_dns=$(dbus get ss_basic_dns_plan 2>/dev/null || true)

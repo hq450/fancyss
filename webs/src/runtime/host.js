@@ -303,6 +303,7 @@ const ALL_SS_INPUT_KEYS = [
   'ss_reboot_check', 'ss_basic_week', 'ss_basic_day', 'ss_basic_inter_min', 'ss_basic_inter_hour',
   'ss_basic_inter_day', 'ss_basic_inter_pre', 'ss_basic_time_hour', 'ss_basic_time_min',
   'ss_basic_furl', 'ss_basic_curl', 'ss_basic_cn_nodes', 'ss_basic_lt_web_time', 'ss_basic_lt_cru_opts', 'ss_basic_lt_cru_time',
+  'ss_basic_lsocks_port', 'ss_basic_lsocks_scope', 'ss_basic_lsocks_mode', 'ss_basic_lsocks_user',
   'ss_basic_hy2_up_speed', 'ss_basic_hy2_dl_speed', 'ss_basic_hy2_tfo_switch', 'ss_basic_hy2_cg_opt',
 ];
 
@@ -314,7 +315,7 @@ const ALL_SS_CHECK_KEYS = [
   'ss_basic_chng_china_dns_1_chk', 'ss_basic_chng_china_dns_2_chk', 'ss_basic_chng_china_dns_3_chk',
   'ss_basic_chng_trust_dns_1_chk', 'ss_basic_chng_trust_dns_2_chk', 'ss_basic_chng_trust_dns_3_chk',
   'ss_basic_block_resov',
-  'ss_basic_proxy_newb', 'ss_basic_proxy_ipv6', 'ss_basic_router_proxy', 'ss_basic_sniff_override', 'ss_basic_node_ipv4_only',
+  'ss_basic_proxy_newb', 'ss_basic_proxy_ipv6', 'ss_basic_router_proxy', 'ss_basic_sniff_override', 'ss_basic_node_ipv4_only', 'ss_basic_lsocks_enable',
   'ss_basic_udpoff', 'ss_basic_udpall', 'ss_basic_block_quic',
   'ss_basic_sub_ai', 'ss_basic_sub_node_log', 'ss_basic_sub_keep_info_node',
 ];
@@ -322,7 +323,7 @@ const ALL_SS_CHECK_KEYS = [
 const ALL_SS_B64_KEYS = [
   'ss_dnsmasq', 'ss_wan_white_ip', 'ss_wan_white_domain',
   'ss_wan_black_ip', 'ss_wan_black_domain', 'ss_online_links', 'ss_basic_custom',
-  'ss_basic_router_domains', 'ss_basic_sniff_exclude',
+  'ss_basic_router_domains', 'ss_basic_sniff_exclude', 'ss_basic_lsocks_pass',
 ];
 
 function jq() {
@@ -6878,6 +6879,16 @@ function buildPagesHostBridge() {
         routerDomains: db_ss.ss_basic_router_domains ? Base64.decode(db_ss.ss_basic_router_domains) : '',
         sniffExclude: db_ss.ss_basic_sniff_exclude ? Base64.decode(db_ss.ss_basic_sniff_exclude) : '',
         savedSniffOverride: db_ss.ss_basic_sniff_override !== '0',
+        lanIp: String(getEnv().lan_ipaddr || (typeof window !== 'undefined' && window.location ? window.location.hostname : '') || '192.168.50.1'),
+        localSocks: {
+          enabled: db_ss.ss_basic_lsocks_enable === '1',
+          port: String(db_ss.ss_basic_lsocks_port || '10808'),
+          scope: db_ss.ss_basic_lsocks_scope === 'wan' ? 'wan' : 'lan',
+          mode: db_ss.ss_basic_lsocks_mode === 'direct' ? 'direct' : 'proxy',
+          user: String(db_ss.ss_basic_lsocks_user || ''),
+          pass: db_ss.ss_basic_lsocks_pass ? Base64.decode(db_ss.ss_basic_lsocks_pass) : '',
+          activePort: String(db_ss.ss_basic_lsocks_active_port || ''),
+        },
         reboot: {
           mode: String(db_ss.ss_reboot_check || '0'),
           week: String(db_ss.ss_basic_week || '1'),
@@ -7064,6 +7075,72 @@ function buildPagesHostBridge() {
               ok: true,
               result: 'ok:saved',
               message: '域名覆写排除名单已保存，将在开启插件与域名覆写后生效',
+            });
+          } else {
+            resolve({ ok: false, message: `保存失败：${r || '请检查运行状态'}` });
+          }
+        }, (msg) => { resolve({ ok: false, message: msg || '请求超时或网络异常，请检查登录状态' }); return true; });
+      });
+    },
+    saveLocalSocks(cfg) {
+      return new Promise((resolve) => {
+        const c = cfg && typeof cfg === 'object' ? cfg : {};
+        const en = c.enabled ? '1' : '0';
+        const portNum = Math.floor(Number(String(c.port ?? '10808').trim()));
+        const portStr = Number.isFinite(portNum) && portNum >= 1024 && portNum <= 65535 ? String(portNum) : '';
+        const scope = c.scope === 'wan' ? 'wan' : 'lan';
+        const mode = c.mode === 'direct' ? 'direct' : 'proxy';
+        const user = String(c.user || '').replace(/[\r\n\t]/g, '');
+        const passRaw = String(c.pass || '').replace(/[\r\n]/g, '');
+        if (en === '1') {
+          if (!portStr) {
+            resolve({ ok: false, message: '监听端口须为 1024–65535 之间的整数' });
+            return;
+          }
+          if (user.length > 128 || passRaw.length > 128) {
+            resolve({ ok: false, message: '账号或密码长度不能超过 128 个字符' });
+            return;
+          }
+          if (scope === 'wan' && (!user || !passRaw)) {
+            resolve({ ok: false, message: '监听范围包含 WAN 时必须同时设置账号和密码' });
+            return;
+          }
+          if (Boolean(user) !== Boolean(passRaw)) {
+            resolve({ ok: false, message: '账号和密码需要同时填写，或同时留空' });
+            return;
+          }
+        }
+        const passB64 = passRaw ? base64_encode_utf8(passRaw) : '';
+        const fields = {
+          ss_basic_lsocks_enable: en,
+          ss_basic_lsocks_port: portStr || '10808',
+          ss_basic_lsocks_scope: scope,
+          ss_basic_lsocks_mode: mode,
+          ss_basic_lsocks_user: user,
+          ss_basic_lsocks_pass: passB64,
+        };
+        const wasEnabled = db_ss.ss_basic_lsocks_enable === '1';
+        if (shellState.enabled && (wasEnabled || en === '1')) {
+          const ok = save({ overlay: fields });
+          if (ok === false) {
+            resolve({ ok: false, message: '配置校验未通过或当前正在应用其他变更，请稍后重试' });
+          } else {
+            Object.assign(db_ss, fields);
+            notify_vue_nodes_sync(false);
+            resolve({ ok: true, result: 'ok:applying', message: '本机 SOCKS5 配置已提交应用' });
+          }
+          return;
+        }
+        const id = 1 + Math.floor(Math.random() * 99999999);
+        w.fssAdminControl(id, ['local-socks-save'], fields, (resp) => {
+          const r = String((resp && resp.result) || '');
+          if (r.indexOf('ok:') === 0) {
+            Object.assign(db_ss, fields);
+            notify_vue_nodes_sync(false);
+            resolve({
+              ok: true,
+              result: 'ok:saved',
+              message: en === '1' ? '本机 SOCKS5 配置已保存，将在启动插件后生效' : '本机 SOCKS5 配置已保存',
             });
           } else {
             resolve({ ok: false, message: `保存失败：${r || '请检查运行状态'}` });

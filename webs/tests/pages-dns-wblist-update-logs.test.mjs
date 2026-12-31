@@ -275,6 +275,8 @@ test('All new Vue 3 components avoid legacy .active class and reference valid hi
     'SubscriptionLogModal.vue',
     'AddonsApp.vue',
     'RouterProxyModal.vue',
+    'SniffExcludeModal.vue',
+    'LocalSocksModal.vue',
     'LogsApp.vue',
   ];
   for (const f of files) {
@@ -353,6 +355,26 @@ test('ss-shunt-page.js buildPagesHost() forwards every pagesHost method used by 
 
   const adminJs = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-admin.js'), 'utf8');
   assert(adminJs.includes('reason.indexOf("err:") === 0'), 'ss-admin.js fssAdminControl should forward err: messages');
+});
+
+test('Local SOCKS5 feature wires modal, host RPC, WAN auth guard, and firewall guard hooks', () => {
+  const modalSrc = fs.readFileSync(path.join(websDir, 'src/components/LocalSocksModal.vue'), 'utf8');
+  assert(modalSrc.includes('pagesHost.value?.saveLocalSocks'), 'LocalSocksModal must call saveLocalSocks');
+  assert(modalSrc.includes("scope.value === 'wan'"), 'LocalSocksModal must enforce WAN auth validation');
+  assert(modalSrc.includes('socks5://'), 'LocalSocksModal must render socks5:// share link preview');
+
+  const addonsSrc = fs.readFileSync(path.join(websDir, 'src/components/AddonsApp.vue'), 'utf8');
+  assert(addonsSrc.includes('hint-key="addons_local_socks"'), 'AddonsApp must render addons_local_socks hint');
+  assert(addonsSrc.includes('<LocalSocksModal'), 'AddonsApp must mount LocalSocksModal');
+
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes("'ss_basic_lsocks_pass'"), 'host.js must keep ss_basic_lsocks_pass in ALL_SS_B64_KEYS');
+  assert(hostSrc.includes("['local-socks-save']"), 'host.js must support local-socks-save when idle');
+
+  const fieldsSrc = fs.readFileSync(path.join(repoDir, 'fancyss/scripts/ss_admin_fields.sh'), 'utf8');
+  assert(fieldsSrc.includes('$op == "local-socks-save"'), 'ss_admin_fields.sh must validate local-socks-save');
+  const engineSrc = fs.readFileSync(path.join(repoDir, 'fancyss/ss/ss_shunt_engine.sh'), 'utf8');
+  assert(engineSrc.includes('local-socks-in') && engineSrc.includes('_LSOCKS_IN'), 'ss_shunt_engine.sh must track local-socks-in listener and firewall guard');
 });
 
 console.log(`pages-dns-wblist-update-logs.test.mjs: ${passed} passed`);

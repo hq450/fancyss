@@ -51,7 +51,9 @@ dual_table() {
 	del)
 		[ -f "$marker" ] || return 0
 		case "$1" in
-		guard) root="${prefix}_IN" ;;
+		guard)
+			root=$(awk '$1=="-N" && $2!="" {print $2; exit}' "$file.add" 2>/dev/null)
+			[ -n "$root" ] || root="${prefix}_IN" ;;
 		*) root="$prefix" ;;
 		esac
 		chains_re=$(awk '$1=="-N" && $2!="" {printf "%s%s", (n++?"|":""), $2}' "$file.add" 2>/dev/null)

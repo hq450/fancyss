@@ -4,6 +4,7 @@ import FssIcon from './FssIcon.vue';
 import HintLabel from './HintLabel.vue';
 import RouterProxyModal from './RouterProxyModal.vue';
 import SniffExcludeModal from './SniffExcludeModal.vue';
+import LocalSocksModal from './LocalSocksModal.vue';
 import { shellState } from '../runtime/host.js';
 import { fssUi } from '../runtime/ui-state.js';
 import { formatDownloadChannelSummary } from '../runtime/utils.js';
@@ -90,9 +91,19 @@ const behavior = ref({
 const routerDomains = ref('');
 const sniffExclude = ref('');
 const savedSniffOverride = ref(true);
+const localSocks = ref({
+  enabled: false,
+  port: '10808',
+  scope: 'lan',
+  mode: 'proxy',
+  user: '',
+  pass: '',
+  activePort: '',
+});
 const currentMode = ref('7');
 const routerProxyModalOpen = ref(false);
 const sniffExcludeModalOpen = ref(false);
+const localSocksModalOpen = ref(false);
 const dirty = ref(false);
 const applying = ref(false);
 let baselineJson = '';
@@ -109,6 +120,23 @@ const sniffOverrideSummary = computed(() => {
   if (!behavior.value.sniffOverride) return '已关闭（仅用于分流路由）';
   const base = `仅 Web/CDN 端口 · 排除内置 ${SNIFF_EXCLUDE_BUILTIN_DOMAINS.length} 项`;
   return sniffCustomCount.value > 0 ? `${base} · 自定义 ${sniffCustomCount.value} 项` : base;
+});
+const localSocksSummary = computed(() => {
+  const ls = localSocks.value || {};
+  if (!ls.enabled) return '已关闭';
+  const scopeTxt = ls.scope === 'wan' ? 'LAN & WAN' : '仅 LAN';
+  const modeTxt = ls.mode === 'direct' ? '转发本地 WAN' : '转发主节点';
+  const authTxt = ls.user && ls.pass ? ' · 已设认证' : '';
+  if (shellState.enabled && ls.activePort === 'standalone') {
+    return `已启用（独立核心自动跳过） · ${scopeTxt} · ${modeTxt}`;
+  }
+  const active = /^\d{4,5}$/.test(String(ls.activePort || '')) ? String(ls.activePort) : '';
+  const cfgPort = String(ls.port || '10808');
+  if (shellState.enabled && active && active !== cfgPort) {
+    return `端口 ${active}（原 ${cfgPort} 顺延） · ${scopeTxt} · ${modeTxt}${authTxt}`;
+  }
+  const portTxt = active || cfgPort;
+  return `端口 ${portTxt} · ${scopeTxt} · ${modeTxt}${authTxt}`;
 });
 
 const ROW_OPTIONS = Array.from({ length: 50 }, (_, i) => String(i + 1));
@@ -188,6 +216,17 @@ function hydrateFromHost(force = false) {
   if (snap.routerDomains != null) routerDomains.value = String(snap.routerDomains || '');
   if (snap.sniffExclude != null) sniffExclude.value = String(snap.sniffExclude || '');
   if (snap.savedSniffOverride != null) savedSniffOverride.value = snap.savedSniffOverride !== false;
+  if (snap.localSocks) {
+    localSocks.value = {
+      enabled: Boolean(snap.localSocks.enabled),
+      port: String(snap.localSocks.port || '10808'),
+      scope: snap.localSocks.scope === 'wan' ? 'wan' : 'lan',
+      mode: snap.localSocks.mode === 'direct' ? 'direct' : 'proxy',
+      user: String(snap.localSocks.user || ''),
+      pass: String(snap.localSocks.pass || ''),
+      activePort: String(snap.localSocks.activePort || ''),
+    };
+  }
   if (!force && dirty.value) return;
   if (snap.behavior) {
     behavior.value = {
@@ -353,6 +392,19 @@ function onRouterProxyDomainsSaved(joined) {
 
 function onSniffExcludeSaved(joined) {
   sniffExclude.value = String(joined || '');
+}
+
+function onLocalSocksSaved(cfg) {
+  if (!cfg) return;
+  localSocks.value = {
+    ...localSocks.value,
+    enabled: Boolean(cfg.enabled),
+    port: String(cfg.port || '10808'),
+    scope: cfg.scope === 'wan' ? 'wan' : 'lan',
+    mode: cfg.mode === 'direct' ? 'direct' : 'proxy',
+    user: String(cfg.user || ''),
+    pass: String(cfg.pass || ''),
+  };
 }
 
 function resetBehavior() {
@@ -733,6 +785,23 @@ async function handleApplyBehavior() {
       </div>
 
       <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="本机 SOCKS5" hint-key="addons_local_socks" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl fss-dl-src-ctrl">
+            <button
+              type="button"
+              class="fss-form-btn"
+              @click="localSocksModalOpen = true"
+            >
+              <FssIcon name="server" size="xs" />
+              <span>{{ localSocks.enabled ? '配置服务' : '配置开启' }}</span>
+            </button>
+            <span class="fss-dl-src-summary">{{ localSocksSummary }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fss-kv-row">
         <div class="fss-kv-key"><HintLabel text="域名覆写" hint-key="addons_sniff_override" /></div>
         <div class="fss-kv-val">
           <div class="fss-kv-ctrl fss-dl-src-ctrl">
@@ -845,6 +914,15 @@ async function handleApplyBehavior() {
       :plugin-enabled="shellState.enabled"
       @close="sniffExcludeModalOpen = false"
       @saved="onSniffExcludeSaved"
+    />
+
+    <LocalSocksModal
+      :open="localSocksModalOpen"
+      :skin="skin"
+      :bridge="bridge"
+      :plugin-enabled="shellState.enabled"
+      @close="localSocksModalOpen = false"
+      @saved="onLocalSocksSaved"
     />
   </div>
 </template>

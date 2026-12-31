@@ -93,6 +93,7 @@ bridge_telemetry() {
 bridge_live_source() {
 	if [ -s "$ledger/state.json" ]; then
 		local main mode ipv6 rproxy dhijack sover sexcl_raw sexcl_json rev
+		local ls_en ls_port ls_scope ls_mode ls_user ls_pass_b64 ls_pass
 		main=$(dbus get fss_node_current)
 		[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
 		case "$main" in *[!0-9]*) return 1 ;; esac
@@ -116,11 +117,24 @@ bridge_live_source() {
 		else
 			sexcl_json='[]'
 		fi
+		ls_en=$(dbus get ss_basic_lsocks_enable 2>/dev/null)
+		[ "$ls_en" = "1" ] || ls_en="0"
+		ls_port=$(dbus get ss_basic_lsocks_port 2>/dev/null)
+		case "$ls_port" in ''|*[!0-9]*) ls_port="10808" ;; *) [ "$ls_port" -ge 1024 ] && [ "$ls_port" -le 65535 ] || ls_port="10808" ;; esac
+		ls_scope=$(dbus get ss_basic_lsocks_scope 2>/dev/null)
+		case "$ls_scope" in lan|wan) ;; *) ls_scope="lan" ;; esac
+		ls_mode=$(dbus get ss_basic_lsocks_mode 2>/dev/null)
+		case "$ls_mode" in proxy|direct) ;; *) ls_mode="proxy" ;; esac
+		ls_user=$(dbus get ss_basic_lsocks_user 2>/dev/null | tr -d '\r\n')
+		ls_pass_b64=$(dbus get ss_basic_lsocks_pass 2>/dev/null | tr -d '\r\n')
+		ls_pass=""
+		[ -z "$ls_pass_b64" ] || ls_pass=$(printf '%s' "$ls_pass_b64" | base64 -d 2>/dev/null | tr -d '\r\n' || true)
 		rev=$(fss_ruleset_revision /koolshare/ss/rules_ng2/meta/presets.json) || return 1
 		"$profile_tool" node2json --canonical --format json |
-			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg dhijack "$dhijack" --arg sover "$sover" --argjson sexcl "$sexcl_json" --arg rev "${rev%% *}" '
+			jq -ces --arg current "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg dhijack "$dhijack" --arg sover "$sover" --argjson sexcl "$sexcl_json" --arg rev "${rev%% *}" \
+				--arg ls_en "$ls_en" --arg ls_port "$ls_port" --arg ls_scope "$ls_scope" --arg ls_mode "$ls_mode" --arg ls_user "$ls_user" --arg ls_pass "$ls_pass" '
 				select(length==1 and (.[0]|type=="array")) |
-				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6,ss_basic_router_proxy:(if $rproxy=="0" then "0" else "1" end),ss_basic_dns_hijack:$dhijack,ss_basic_sniff_override:(if $sover=="0" then "0" else "1" end),ss_basic_sniff_exclude:$sexcl},mainId:$current,
+				{source:"dbus",dbus:{ss_basic_mode:$mode,ss_basic_proxy_ipv6:$ipv6,ss_basic_router_proxy:(if $rproxy=="0" then "0" else "1" end),ss_basic_dns_hijack:$dhijack,ss_basic_sniff_override:(if $sover=="0" then "0" else "1" end),ss_basic_sniff_exclude:$sexcl,ss_basic_lsocks:{enabled:($ls_en=="1"),requestedPort:($ls_port|tonumber),scope:$ls_scope,mode:$ls_mode,user:$ls_user,pass:$ls_pass}},mainId:$current,
 				 nodes:(.[0]|map(select(((.id // "") | tostring | test("^[1-9][0-9]*$"))) | {
 				   id:(.id|tostring),
 				   identity:((.identity//"")|tostring|gsub("^\\s+|\\s+$";"")),
@@ -148,6 +162,15 @@ bridge_refresh() {
 		(($live.dbus|has("ss_basic_dns_hijack")|not) or ((($s.capabilities.dnsHijack // 1)|tostring)==$live.dbus.ss_basic_dns_hijack)) and
 		(($live.dbus|has("ss_basic_sniff_override")|not) or (($s.capabilities.sniffOverride // true)==($live.dbus.ss_basic_sniff_override!="0"))) and
 		(($live.dbus|has("ss_basic_sniff_exclude")|not) or (($s.capabilities.sniffExclude // [])==$live.dbus.ss_basic_sniff_exclude)) and
+		(($live.dbus|has("ss_basic_lsocks")|not) or (
+			($s.capabilities.localSocks // {}) as $sls |
+			(($sls.enabled // false) == $live.dbus.ss_basic_lsocks.enabled) and
+			(($sls.requestedPort // $sls.port // 10808) == $live.dbus.ss_basic_lsocks.requestedPort) and
+			(($sls.scope // "lan") == $live.dbus.ss_basic_lsocks.scope) and
+			(($sls.mode // "proxy") == $live.dbus.ss_basic_lsocks.mode) and
+			(($sls.user // "") == $live.dbus.ss_basic_lsocks.user) and
+			(($sls.pass // "") == $live.dbus.ss_basic_lsocks.pass)
+		)) and
 		$s.rulesetRev==$live.rulesetRev' saved >/dev/null
 }
 

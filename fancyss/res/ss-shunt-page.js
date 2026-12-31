@@ -663,7 +663,8 @@
 			saveAddonsUiPref: function (key, val) { return h().saveAddonsUiPref ? h().saveAddonsUiPref(key, val) : Promise.resolve({ ok: false }); },
 			applyAddons: function (beh) { return h().applyAddons ? h().applyAddons(beh) : Promise.resolve({ ok: false }); },
 			saveRouterProxyDomains: function (domainsText) { return h().saveRouterProxyDomains ? h().saveRouterProxyDomains(domainsText) : Promise.resolve({ ok: false, message: '宿主接口未就绪，请刷新页面后重试' }); },
-			saveSniffExcludeDomains: function (domainsText) { return h().saveSniffExcludeDomains ? h().saveSniffExcludeDomains(domainsText) : Promise.resolve({ ok: false, message: '宿主接口未就绪，请刷新页面后重试' }); }
+			saveSniffExcludeDomains: function (domainsText) { return h().saveSniffExcludeDomains ? h().saveSniffExcludeDomains(domainsText) : Promise.resolve({ ok: false, message: '宿主接口未就绪，请刷新页面后重试' }); },
+			saveLocalSocks: function (cfg) { return h().saveLocalSocks ? h().saveLocalSocks(cfg) : Promise.resolve({ ok: false, message: '宿主接口未就绪，请刷新页面后重试' }); }
 		};
 	}
 	function ensureBridge() {
