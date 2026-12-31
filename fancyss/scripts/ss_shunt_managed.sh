@@ -51,6 +51,12 @@ hot_probe_port() {
 hot_probe_tag() {
 	local tag="$1" restore_checks="${2:-}" n="${3:-1}" socks="${4:-}" port status url="${ss_basic_furl:-}" answer
 	case "$tag" in proxy[0-9]*) ;; *) return 1 ;; esac
+	if [ -n "$(dbus get ss_basic_cn_nodes 2>/dev/null)" ] &&
+		( KSROOT=/koolshare; . /koolshare/scripts/ss_node_common.sh && fss_cn_node_is_marked "${tag#proxy}" ); then
+		url=$(dbus get ss_basic_curl 2>/dev/null)
+		[ -n "$url" ] || url="http://connectivitycheck.platform.hicloud.com/generate_204"
+		hot_log "出站 $tag 为已标记国内节点，改用国内测速网址进行连接检查。"
+	fi
 	[ -n "$url" ] || url=$(get_fancyss_default_furl) || return 1
 	case "$url" in http://*|https://*) ;; *) return 1 ;; esac
 	if [ -z "$socks" ]; then

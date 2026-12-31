@@ -1455,14 +1455,15 @@ function isTransientLat(raw) {
 function formatNodeLatency(n) {
   if (n.chainBroken) return { text: '链式断链', cls: 'is-err', tip: n.chainBroken.tip || '链式节点引用已失效' };
   if (n.cfgErr) return { text: '配置异常', cls: 'is-err', tip: n.cfgErr.tip || n.cfgErr.zhReason || '配置不被 Xray 核心支持' };
-  if (n.isPureSocks) return { text: '不直测', cls: 'is-muted', tip: '纯 SOCKS5 节点请作为链式代理落地节点测速' };
+  if (n.isPureSocks && !n.isCnNode) return { text: '不直测', cls: 'is-muted', tip: '纯 SOCKS5 节点请作为链式代理落地节点测速' };
   if (n.needsEnableForTest) return { text: '需启用', cls: 'is-muted is-need-enable', tip: '该节点所属机场依赖专属节点 DNS，请先启用插件后再测速' };
   const raw = String(n.latency || '').trim();
-  if (!raw || raw.toLowerCase() === 'need_enable') return { text: '', cls: '', tip: '点击测试此节点延迟' };
+  const cnSuffix = n.isCnNode ? ' · 国内网址测速' : '';
+  if (!raw || raw.toLowerCase() === 'need_enable') return { text: '', cls: '', tip: `点击测试此节点延迟${cnSuffix}` };
   if (isTransientLat(raw)) return { text: raw === 'testing' ? '测速中' : raw, cls: 'is-busy', tip: '测速进行中...' };
   const fmt = formatLatency(raw);
   const clsMap = { fast: 'is-fast', good: 'is-good', mid: 'is-mid', bad: 'is-err', na: 'is-muted' };
-  return { text: fmt.text, cls: clsMap[fmt.level] || 'is-muted', tip: `最新延迟：${fmt.text}（点击重新测速）` };
+  return { text: fmt.text, cls: clsMap[fmt.level] || 'is-muted', tip: `最新延迟：${fmt.text}${cnSuffix}（点击重新测速）` };
 }
 
 function protoToneClass(typeLabel) {
@@ -2876,6 +2877,11 @@ const finishTimeText = computed(() => {
                 <div class="fss-nc-tags">
                   <span class="fss-proto-pill" :class="protoToneClass(n.typeLabel)">{{ n.typeLabel }}</span>
                   <span
+                    v-if="n.isCnNode"
+                    class="fss-ref-pill is-cn"
+                    title="已标记国内落地节点：测速与高级分流热重载探活使用国内测速网址，且不参与故障转移自动切换"
+                  >内</span>
+                  <span
                     v-if="nodeReferenceMap.get(n.id)?.groups?.length"
                     class="fss-ref-pill is-grp"
                     :title="`已加入虚拟节点：${nodeReferenceMap.get(n.id).groups.join('、')}`"
@@ -2975,6 +2981,11 @@ const finishTimeText = computed(() => {
                     <div class="fss-nt-namecell">
                       <span class="fss-nc-dot" />
                       <span class="fss-nt-name" :title="n.name">{{ n.name }}</span>
+                      <span
+                        v-if="n.isCnNode"
+                        class="fss-ref-pill is-cn"
+                        title="已标记国内落地节点：测速与高级分流热重载探活使用国内测速网址，且不参与故障转移自动切换"
+                      >内</span>
                       <span
                         v-if="nodeReferenceMap.get(n.id)?.groups?.length"
                         class="fss-ref-pill is-grp"
@@ -3529,6 +3540,7 @@ const finishTimeText = computed(() => {
 .fss-ref-pill { padding: 0 4px; border-radius: 3px; font-size: 9.5px; font-weight: 700; line-height: 1.5; flex: none; }
 .fss-ref-pill.is-grp { background: var(--fss-purple-soft); color: var(--fss-purple); border: 1px solid var(--fss-purple-border); }
 .fss-ref-pill.is-rule { background: var(--fss-proxy-soft); color: var(--fss-proxy-text); border: 1px solid var(--fss-proxy-border); }
+.fss-ref-pill.is-cn { background: var(--fss-direct-soft); color: var(--fss-direct-text); border: 1px solid var(--fss-direct-border); }
 
 .fss-nc-right { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .fss-nc-lat {

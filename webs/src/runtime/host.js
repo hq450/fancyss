@@ -4,6 +4,7 @@
 // orchestration — with ZERO legacy hidden-DOM inputs and ZERO layer.js calls.
 
 import { reactive } from 'vue';
+import { resolveCnNodeIds, serializeCnNodeSelection } from './cn-nodes.js';
 import {
   Base64,
   base64_decode_utf8,
@@ -172,6 +173,7 @@ export const shellState = reactive({
   latencySettings: {
     furl: LATENCY_FOREIGN_URLS[0],
     curl: LATENCY_CHINA_URLS[0],
+    cnNodes: '',
     cruOpts: '0',
     cruTime: '15',
     webTime: '30',
@@ -300,7 +302,7 @@ const ALL_SS_INPUT_KEYS = [
   'ss_basic_exclude', 'ss_basic_include',
   'ss_reboot_check', 'ss_basic_week', 'ss_basic_day', 'ss_basic_inter_min', 'ss_basic_inter_hour',
   'ss_basic_inter_day', 'ss_basic_inter_pre', 'ss_basic_time_hour', 'ss_basic_time_min',
-  'ss_basic_furl', 'ss_basic_curl', 'ss_basic_lt_web_time', 'ss_basic_lt_cru_opts', 'ss_basic_lt_cru_time',
+  'ss_basic_furl', 'ss_basic_curl', 'ss_basic_cn_nodes', 'ss_basic_lt_web_time', 'ss_basic_lt_cru_opts', 'ss_basic_lt_cru_time',
   'ss_basic_hy2_up_speed', 'ss_basic_hy2_dl_speed', 'ss_basic_hy2_tfo_switch', 'ss_basic_hy2_cg_opt',
 ];
 
@@ -1235,6 +1237,59 @@ function node_needs_plugin_enable_for_test(nodeId, conf) {
   return is_node_airport_special_dns(nodeId, conf);
 }
 
+export function get_local_nodes_for_cn_picker() {
+  const orderedIds = Array.isArray(ss_nodes) ? ss_nodes : [];
+  const out = [];
+  for (let i = 0; i < orderedIds.length; i++) {
+    const nid = String(orderedIds[i] || '');
+    const c = confs[nid];
+    if (!nid || !c) continue;
+    const meta = ChainHelper.getAirportMeta(nid);
+    if (meta.isSubscribe) continue;
+    const raw = get_fss_raw_node(nid) || {};
+    const t = Number(c.type);
+    let srv = String(c.server || '');
+    let port = String(c.port || '');
+    if (t === 8) { srv = String(c.hy2_server || ''); port = String(c.hy2_port || ''); }
+    else if (t === 6) { srv = String(c.naive_server || ''); port = String(c.naive_port || ''); }
+    else if (t === 9) { srv = String(c.anytls_server || ''); port = String(c.anytls_port || ''); }
+    else if (t === 11) { srv = String(c.mieru_server || ''); port = String(c.mieru_port || ''); }
+    else if (t === 10) { srv = String(ChainHelper.getChainSummaryText(c) || ''); port = ''; }
+    out.push({
+      id: nid,
+      displayIdx: i + 1,
+      name: String(c.name || `节点 #${nid}`),
+      type: t,
+      typeLabel: String(get_node_display_type_label(c) || ''),
+      protoClass: String(get_node_card_protocol_class(c) || ''),
+      server: srv,
+      port,
+      chainSummary: t === 10 ? String(ChainHelper.getChainSummaryText(c) || '') : '',
+      isPureSocks: is_pure_socks_node_conf(c),
+      identity: String(raw._identity || c._identity || ''),
+      identityPrimary: String(raw._identity_primary || c._identity_primary || ''),
+      identitySecondary: String(raw._identity_secondary || c._identity_secondary || ''),
+      isSubscribe: false,
+    });
+  }
+  return out;
+}
+
+function get_resolved_cn_node_id_set() {
+  const raw = String(db_ss.ss_basic_cn_nodes || '');
+  if (!raw) return new Set();
+  return resolveCnNodeIds(raw, get_local_nodes_for_cn_picker());
+}
+
+function is_cn_marked_node(nid) {
+  if (!db_ss.ss_basic_cn_nodes) return false;
+  return get_resolved_cn_node_id_set().has(String(nid || ''));
+}
+
+function is_socks_blocked_from_direct_test(nid, c) {
+  return Boolean(c && is_pure_socks_node_conf(c) && !is_cn_marked_node(nid));
+}
+
 function all_testable_nodes_need_enable() {
   if (is_plugin_service_enabled() || !airportSpecialIdSet.size || !ss_nodes.length) return false;
   let needCount = 0;
@@ -1243,7 +1298,7 @@ function all_testable_nodes_need_enable() {
     const nid = String(ss_nodes[i]);
     const c = confs[nid];
     if (!c) continue;
-    if (is_pure_socks_node_conf(c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) continue;
+    if (is_socks_blocked_from_direct_test(nid, c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) continue;
     if (node_needs_plugin_enable_for_test(nid, c)) needCount++;
     else testableCount++;
   }
@@ -1278,6 +1333,7 @@ function syncShellFromDb() {
   shellState.notices.enabled = db_ss.ss_close_mesg !== '0';
   shellState.latencySettings.furl = db_ss.ss_basic_furl || LATENCY_FOREIGN_URLS[0];
   shellState.latencySettings.curl = db_ss.ss_basic_curl || LATENCY_CHINA_URLS[0];
+  shellState.latencySettings.cnNodes = String(db_ss.ss_basic_cn_nodes || '');
   shellState.latencySettings.cruOpts = String(db_ss.ss_basic_lt_cru_opts || '0');
   shellState.latencySettings.cruTime = String(db_ss.ss_basic_lt_cru_time || '15');
   shellState.latencySettings.webTime = String(db_ss.ss_basic_lt_web_time || '30');
@@ -3661,7 +3717,7 @@ function latency_results_incomplete() {
     return (
       c &&
       !is_latency_terminal_state(nodeLatencyStateMap[id]) &&
-      !is_pure_socks_node_conf(c) &&
+      !is_socks_blocked_from_direct_test(id, c) &&
       !get_chain_broken_badge_info(c) &&
       !get_node_cfg_err_info(id, c) &&
       !node_needs_plugin_enable_for_test(id, c)
@@ -4169,7 +4225,7 @@ export function test_latency_now(testFlag) {
       let skippedNeedEnable = 0;
       ss_nodes.forEach((nid) => {
         const c = confs[nid];
-        if (!c || is_pure_socks_node_conf(c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) return;
+        if (!c || is_socks_blocked_from_direct_test(nid, c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) return;
         if (node_needs_plugin_enable_for_test(nid, c)) {
           nodeLatencyStateMap[nid] = 'need_enable';
           skippedNeedEnable++;
@@ -4209,7 +4265,7 @@ export function test_latency_group(sectionKey) {
     if (!c || !c.node) return;
     const nid = String(c.node);
     nodeIds.push(nid);
-    if (is_pure_socks_node_conf(c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) return;
+    if (is_socks_blocked_from_direct_test(nid, c) || get_chain_broken_badge_info(c) || get_node_cfg_err_info(nid, c)) return;
     if (node_needs_plugin_enable_for_test(nid, c)) needEnableIds.push(nid);
     else testableIds.push(nid);
   });
@@ -4276,8 +4332,8 @@ export function test_latency_single(node) {
   const sid = String(node || '');
   if (!sid || !is_latency_feature_enabled()) return;
   const c = confs[sid];
-  if (c && is_pure_socks_node_conf(c)) {
-    fssUi.msg('纯 SOCKS5 节点为明文协议，不建议直连测速；请设为链式落地节点后再测速', { tone: 'warn' });
+  if (c && is_socks_blocked_from_direct_test(sid, c)) {
+    fssUi.msg('纯 SOCKS5 节点为明文协议，不建议直连测速；请设为链式落地节点后再测速（或在「延迟测试设置 → 国内落地节点」中标记）', { tone: 'warn' });
     return;
   }
   const broken = c ? get_chain_broken_badge_info(c) : null;
@@ -4457,6 +4513,49 @@ export function save_latency_sett(payload) {
           fssUi.msg('延迟测试设置已保存', { tone: 'success' });
           refresh_dbss();
           resolve({ ok: true });
+        } else {
+          resolve({ ok: false, message: '保存未确认' });
+        }
+      },
+      () => {
+        resolve({ ok: false, message: '保存请求失败' });
+        return true;
+      }
+    );
+  });
+}
+
+export function save_cn_nodes(selectedIds, fallbackLocalNodes) {
+  return new Promise((resolve) => {
+    const locals = get_local_nodes_for_cn_picker();
+    const effectiveLocals = locals.length ? locals : (Array.isArray(fallbackLocalNodes) ? fallbackLocalNodes : []);
+    const serialized = serializeCnNodeSelection(selectedIds, effectiveLocals);
+    const prev = String(db_ss.ss_basic_cn_nodes || shellState.latencySettings.cnNodes || '');
+    const cnt = serialized ? serialized.split(',').length : 0;
+    if (serialized === prev) {
+      shellState.latencySettings.cnNodes = serialized;
+      resolve({ ok: true, unchanged: true, value: serialized, count: cnt });
+      return;
+    }
+    if (typeof w.fssAdminControl !== 'function') {
+      db_ss.ss_basic_cn_nodes = serialized;
+      shellState.latencySettings.cnNodes = serialized;
+      notify_vue_nodes_sync(true);
+      resolve({ ok: true, value: serialized, count: cnt });
+      return;
+    }
+    const id = Math.floor(Math.random() * 100000000);
+    w.fssAdminControl(
+      id,
+      ['test-settings', '0'],
+      { ss_basic_cn_nodes: serialized },
+      (resp) => {
+        if (String(resp.result) === String(id)) {
+          db_ss.ss_basic_cn_nodes = serialized;
+          shellState.latencySettings.cnNodes = serialized;
+          notify_vue_nodes_sync(true);
+          refresh_dbss();
+          resolve({ ok: true, value: serialized, count: cnt });
         } else {
           resolve({ ok: false, message: '保存未确认' });
         }
@@ -5545,6 +5644,7 @@ function getAccountHostSnapshot() {
 
 function getNodesHostSnapshot() {
   let totalNeedEnableCount = 0;
+  const cnIdSet = get_resolved_cn_node_id_set();
   const sections = get_node_card_sections().map((sec) => {
     const list = [];
     let secNeedEnable = 0;
@@ -5568,11 +5668,12 @@ function getNodesHostSnapshot() {
       else if (t === 11) { srv = String(c.mieru_server || ''); port = String(c.mieru_port || ''); }
       else if (t === 10) { srv = String(ChainHelper.getChainSummaryText(c) || ''); port = ''; }
       const isPureSocks = is_pure_socks_node_conf(c);
+      const isCnNode = cnIdSet.has(nid);
       const chainBroken = get_chain_broken_badge_info(c);
       const cfgErr = get_node_cfg_err_info(nid, c);
       const airportSpecialDns = is_node_airport_special_dns(nid, c);
       const needsEnableForTest = !is_plugin_service_enabled() && airportSpecialDns;
-      if (!isPureSocks && !chainBroken && !cfgErr) {
+      if ((!isPureSocks || isCnNode) && !chainBroken && !cfgErr) {
         if (needsEnableForTest) {
           secNeedEnable++;
           totalNeedEnableCount++;
@@ -5593,6 +5694,7 @@ function getNodesHostSnapshot() {
         ss_obfs: String(c.ss_obfs || ''),
         shuntSupported: is_shunt_supported_node(nid),
         isPureSocks,
+        isCnNode,
         airportSpecialDns,
         needsEnableForTest,
         chainSummary: t === 10 ? String(ChainHelper.getChainSummaryText(c) || '') : '',
@@ -7170,6 +7272,8 @@ export function initFssRuntime() {
     refresh_proc_status,
     save_status_settings,
     save_latency_sett,
+    get_local_nodes_for_cn_picker,
+    save_cn_nodes,
     download_route_file,
     openHelp: () => fssUi.openHelp(),
   };

@@ -33,6 +33,8 @@ WT_SINGLE_MUTEX=/tmp/webtest.single.mutex
 WT_FILE_LOCK=/tmp/webtest.file.lock
 WT_SINGLE_FINALIZED=0
 WT_SINGLE_TARGET_NODE=""
+WT_CN_NODE_IDS_READY=0
+WT_CN_NODE_IDS=""
 WT_SERVER_RESOLV_MODE="1"
 WT_NODE_CACHE_DIR=""
 WT_NODE_ACTIVE_ID=""
@@ -190,6 +192,25 @@ wt_try_node_tool_webtest_groups() {
 	"${node_tool}" webtest-groups --effective --output-dir "${TMP2}" >/dev/null 2>&1 || return 1
 	wt_cache_log "ℹ️通过node-tool生成webtest分组清单。"
 	return 0
+}
+
+wt_get_cn_node_ids() {
+	if [ "${WT_CN_NODE_IDS_READY}" != "1" ]; then
+		WT_CN_NODE_IDS="$(fss_cn_nodes_resolve_ids_from_dir "${WT_NODE_CACHE_DIR}" 2>/dev/null || true)"
+		WT_CN_NODE_IDS_READY=1
+	fi
+	printf '%s' "${WT_CN_NODE_IDS}"
+}
+
+wt_is_cn_node() {
+	local node_id="$1" cn_ids=""
+	[ -n "${node_id}" ] || return 1
+	cn_ids="$(wt_get_cn_node_ids)"
+	[ -n "${cn_ids}" ] || return 1
+	case "${cn_ids}" in
+	*,"${node_id}",*) return 0 ;;
+	esac
+	return 1
 }
 
 wt_is_pure_socks_node() {
@@ -603,9 +624,12 @@ wt_exclude_untestable_nodes_from_groups() {
 		' ${json_files} 2>/dev/null > "${eval_out}" || : > "${eval_out}"
 
 		if [ -s "${eval_out}" ]; then
-			pruned_map="$(awk -F '\t' -v fs="${skip_socks}" -v fc="${skip_chains}" -v fe="${skip_cfg_err}" -v fn="${skip_need_enable}" -v fa="${skip_all}" '
+			local _cn_ids=""
+			_cn_ids="$(wt_get_cn_node_ids)"
+			pruned_map="$(awk -F '\t' -v fs="${skip_socks}" -v fc="${skip_chains}" -v fe="${skip_cfg_err}" -v fn="${skip_need_enable}" -v fa="${skip_all}" -v cn_ids="${_cn_ids}" '
 				$1 == "PRUNED" { pruned = substr($0, 8); next }
 				$1 == "SOCKS" && $2 != "" {
+					if (cn_ids != "" && index(cn_ids, "," $2 ",") > 0) next
 					if (!ss[$2]++) print $2 > fs
 					if (!sa[$2]++) print $2 > fa
 					next
@@ -642,7 +666,7 @@ wt_exclude_untestable_nodes_from_groups() {
 	elif [ -s "${TMP2}/nodes_index.txt" ]; then
 		awk -F '|' '$2 == "04" || $2 == "03" { print $1 }' "${TMP2}/nodes_index.txt" | while read -r cand_id; do
 			[ -n "${cand_id}" ] || continue
-			wt_is_pure_socks_node "${cand_id}" && {
+			wt_is_pure_socks_node "${cand_id}" && ! wt_is_cn_node "${cand_id}" && {
 				printf '%s\n' "${cand_id}" >> "${skip_socks}"
 				printf '%s\n' "${cand_id}" >> "${skip_all}"
 			}
@@ -696,7 +720,7 @@ wt_prune_xray_group_non_xray_like() {
 	[ -f "${TMP2}/nodes_index.txt" ] || return 0
 	awk -F '|' '
 		NR == FNR {
-			if ($5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10")) {
+			if ($5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10" || $2 == "11")) {
 				keep[$1] = 1
 			}
 			next
@@ -864,11 +888,19 @@ wt_webtest_tool_build_job() {
 		awk -F '|' '$1 != "" { printf "%s|rt_start|%s\n%s|rt_stop|%s\n%s|rt_port|%s\n", $1, $4, $1, $5, $1, $6 }' "${helper_map}" >> "${meta_dump}" 2>/dev/null || true
 	fi
 
+	local cn_ids="" cn_url=""
+	cn_ids="$(wt_get_cn_node_ids)"
+	cn_url="${ss_basic_curl:-$(get_fancyss_default_curl)}"
+
 	awk -F '|' \
 		-v node_dir="${FSS_WEBTEST_CACHE_NODE_DIR}" \
-		-v wait_ms="${wait_timeout_ms}" '
+		-v wait_ms="${wait_timeout_ms}" \
+		-v cn_ids="${cn_ids}" \
+		-v cn_url="${cn_url}" '
 		BEGIN {
 			first = 1
+			gsub(/\\/, "\\\\", cn_url)
+			gsub(/"/, "\\\"", cn_url)
 			printf "[\n"
 		}
 		NR == FNR {
@@ -910,6 +942,7 @@ wt_webtest_tool_build_job() {
 			if (first == 0) printf ",\n"
 			first = 0
 			printf "{\"id\":\"%s\",\"identity\":\"%s\",\"test_port\":%s", node_id, node_id, test_port
+			if (cn_ids != "" && cn_url != "" && index(cn_ids, "," node_id ",") > 0) printf ",\"url\":\"%s\"", cn_url
 			if (start_script != "") printf ",\"start_script\":\"%s\"", start_script
 			if (stop_script != "") printf ",\"stop_script\":\"%s\"", stop_script
 			if (wait_port != "") printf ",\"wait_port\":%s,\"wait_timeout_ms\":%s", wait_port, wait_ms
@@ -1361,9 +1394,15 @@ wt_webtest_tool_build_targets_job() {
 	effective_concurrency="${concurrency}"
 	group_label="$(wt_webtest_group_label "${batch_tag}")"
 
-	awk '
+	local cn_ids="" cn_url=""
+	cn_ids="$(wt_get_cn_node_ids)"
+	cn_url="${ss_basic_curl:-$(get_fancyss_default_curl)}"
+
+	awk -v cn_ids="${cn_ids}" -v cn_url="${cn_url}" '
 		BEGIN {
 			first = 1
+			gsub(/\\/, "\\\\", cn_url)
+			gsub(/"/, "\\\"", cn_url)
 		}
 		{
 			n = split($0, f, "|")
@@ -1381,6 +1420,7 @@ wt_webtest_tool_build_targets_job() {
 				printf ",\n"
 			}
 			printf "{\"id\":\"%s\",\"identity\":\"%s\",\"test_port\":%s", node_id, node_id, test_port
+			if (cn_ids != "" && cn_url != "" && index(cn_ids, "," node_id ",") > 0) printf ",\"url\":\"%s\"", cn_url
 			if (start_script != "") printf ",\"start_script\":\"%s\"", start_script
 			if (stop_script != "") printf ",\"stop_script\":\"%s\"", stop_script
 			if (wait_port != "") {
@@ -3435,7 +3475,7 @@ wt_collect_xray_like_ids_file() {
 
 	[ -n "${out_file}" ] || return 1
 	awk -F '|' '
-		$1 != "" && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10") {
+		$1 != "" && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10" || $2 == "11") {
 			print $1
 		}
 	' "${TMP2}/nodes_index.txt" > "${out_file}"
@@ -3455,7 +3495,7 @@ wt_filter_supported_ids_file() {
 			}
 			next
 		}
-		want[$1] && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10") {
+		want[$1] && $5 != "retired" && ($2 == "00" || $2 == "03" || $2 == "04" || $2 == "05" || $2 == "08" || $2 == "10" || $2 == "11") {
 			print $1
 		}
 	' "${src_file}" "${TMP2}/nodes_index.txt" | sort -u > "${out_file}"
@@ -4003,7 +4043,7 @@ sort_nodes(){
 			return obfs_enable ? "00_02" : "00_01"
 		}
 		function is_xray_like(tag) {
-			return (tag == "00_01" || tag == "00_02" || tag == "00_04" || tag == "00_05" || tag == "03" || tag == "04" || tag == "05" || tag == "08" || tag == "10")
+			return (tag == "00_01" || tag == "00_02" || tag == "00_04" || tag == "00_05" || tag == "03" || tag == "04" || tag == "05" || tag == "08" || tag == "10" || tag == "11")
 		}
 		$1 != "" && $2 != "" {
 			tag = ($5 == "retired" ? "retired" : resolve_tag($2, $3, $4))
@@ -5289,6 +5329,8 @@ single_test_node(){
 		wt_prune_webtest_entries "${test_node}"
 		wt_set_batch_state "${test_node}" "waiting..."
 	fi
+	WT_CN_NODE_IDS_READY=0
+	WT_CN_NODE_IDS=""
 	wt_prepare_node_cache >/dev/null 2>&1
 	wt_preload_node_fields "${test_node}" >/dev/null 2>&1 || true
 	wt_ensure_node_direct_dns_ready >/dev/null 2>&1
@@ -5296,7 +5338,7 @@ single_test_node(){
 	local single_file="wt_single_${test_node}.txt"
 	echo "${test_node}" > ${TMP2}/${single_file}
 	local node_type=$(wt_node_get type ${test_node})
-	if wt_is_pure_socks_node "${test_node}"; then
+	if wt_is_pure_socks_node "${test_node}" && ! wt_is_cn_node "${test_node}"; then
 		wt_append_webtest_line "${test_node}>skip"
 		WT_SINGLE_FINALIZED=1
 		wt_finalize_single_result "${test_node}" "skip"

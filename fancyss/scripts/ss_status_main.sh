@@ -53,7 +53,7 @@ pick_fastest_webtest_node() {
 	' "${result_file}" 2>/dev/null | sort -n -k1,1 -k2,2n | while read -r latency node_id
 	do
 		[ -n "${node_id}" ] || continue
-		if fss_node_id_exists "${node_id}";then
+		if fss_node_id_exists "${node_id}" && ! fss_cn_node_is_marked "${node_id}";then
 			printf '%s\n' "${node_id}"
 			return 0
 		fi

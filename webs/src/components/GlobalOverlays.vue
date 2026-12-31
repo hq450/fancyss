@@ -94,7 +94,7 @@ onBeforeUnmount(() => {
 
   <!-- New Vue 3 Global Modals replacing legacy overlays & layer.js -->
   <RealtimeLogModal :skin="skin" />
-  <LatencySettingsModal :skin="skin" />
+  <LatencySettingsModal :skin="skin" :bridge="bridge" />
   <StatusMonitorModal :skin="skin" :bridge="bridge" />
   <PluginUpdateModal :skin="skin" :bridge="bridge" />
   <DownloadSourceModal :skin="skin" :bridge="bridge" />

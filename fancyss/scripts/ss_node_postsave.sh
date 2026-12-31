@@ -56,6 +56,7 @@ $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 			fss_sync_reference_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fi
 		fss_chain_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
+		fss_cn_nodes_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_touch_node_config_ts >/dev/null 2>&1 || true
 		fss_touch_node_catalog_ts >/dev/null 2>&1 || true
 		# Ensure empty ss_basic_mode initializes from the newly saved node (default 7: Xray shunt)
@@ -87,6 +88,7 @@ compact_node_ids_if_needed() {
 	report=$("${node_tool}" compact-ids 2>/dev/null) || return 1
 	printf '%s\n' "$report" | grep -q '^changed: 0$' && return 0
 	if type fss_catalog_notify >/dev/null 2>&1; then fss_catalog_notify compact || return 1; fi
+	fss_cn_nodes_rebind_after_compact >/dev/null 2>&1 || true
 	fss_clear_webtest_cache_all >/dev/null 2>&1 || true
 	fss_clear_webtest_runtime_results >/dev/null 2>&1 || true
 	fss_refresh_node_direct_cache >/dev/null 2>&1 || true

@@ -1978,6 +1978,228 @@ fss_sync_reference_identity_shadows() {
 	done
 }
 
+# Domestic (CN) local-node tagging stored externally in ss_basic_cn_nodes as
+# comma-separated "<id>:<identity_primary>_<identity_secondary>" entries.
+# Only local (non-subscribe) nodes are ever eligible; runtime matching always
+# verifies identity (never trusting bare IDs alone).
+fss_cn_nodes_raw() {
+	dbus get ss_basic_cn_nodes 2>/dev/null | tr -d ' \t\r\n'
+}
+
+fss_cn_nodes_stream_local_jsons() {
+	local cache_dir="${1:-}"
+	local found_cache=0 f="" line="" key="" value=""
+	if [ -n "${cache_dir}" ] && [ -d "${cache_dir}" ]; then
+		for f in "${cache_dir}"/*.json; do
+			[ -f "${f}" ] || continue
+			found_cache=1
+			cat "${f}" 2>/dev/null || true
+			printf '\n'
+		done
+		[ "${found_cache}" = "1" ] && return 0
+	fi
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
+	dbus list fss_node_ 2>/dev/null | while IFS= read -r line; do
+		[ -n "${line}" ] || continue
+		key=${line%%=*}
+		value=${line#*=}
+		case "${key}" in
+		fss_node_[0-9]*)
+			fss_b64_decode "${value}" 2>/dev/null || true
+			printf '\n'
+			;;
+		esac
+	done
+}
+
+# Resolve ss_basic_cn_nodes into ",id1,id2," (or empty when none match).
+# Zero overhead when ss_basic_cn_nodes is empty.
+fss_cn_nodes_resolve_ids_from_dir() {
+	local cache_dir="${1:-}" raw="" jq_bin="" resolved=""
+	raw="$(fss_cn_nodes_raw)"
+	[ -n "${raw}" ] || return 0
+	jq_bin="$(fss_pick_jq_bin 2>/dev/null || command -v jq 2>/dev/null || true)"
+	[ -n "${jq_bin}" ] || return 0
+	resolved="$(
+		fss_cn_nodes_stream_local_jsons "${cache_dir}" | "${jq_bin}" -rs --arg raw "${raw}" '
+			def is_non_empty_airport_key($v):
+				(($v // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | ascii_downcase) as $s | ($s != "" and $s != "local" and $s != "sub"));
+			def is_local_node:
+				(((._source // "" | tostring | ascii_downcase) != "subscribe")
+				and ((._profile_id // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+				and (is_non_empty_airport_key(._airport_identity) | not)
+				and (is_non_empty_airport_key(._source_scope) | not)
+				and ((._source_url_hash // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+				and ((.group // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == ""));
+			def parse_entries:
+				($raw | split(",") | map(select(length > 0)) | map(
+					capture("^(?<id>[1-9][0-9]*):(?<p>[0-9a-fA-F]{4,32})_(?<s>[0-9a-fA-F]{4,32})$")? // empty
+				));
+			[ .[] | select(type == "object" and is_local_node and ((._id // "") | tostring | test("^[1-9][0-9]*$"))) ] as $locals
+			| (reduce $locals[] as $n ({}; .[(($n._id // "") | tostring)] = $n)) as $by_id
+			| (reduce $locals[] as $n ({};
+				(($n._identity // "") | tostring) as $ident
+				| if $ident != "" then .[$ident] = ((.[$ident] // []) + [(($n._id // "") | tostring)]) else . end
+			)) as $by_ident
+			| (reduce $locals[] as $n ({};
+				(($n._identity_primary // "") | tostring) as $p
+				| if $p != "" then .[$p] = ((.[$p] // []) + [(($n._id // "") | tostring)]) else . end
+			)) as $by_pri
+			| (reduce $locals[] as $n ({};
+				(($n._identity_secondary // "") | tostring) as $s
+				| if $s != "" then .[$s] = ((.[$s] // []) + [(($n._id // "") | tostring)]) else . end
+			)) as $by_sec
+			| [ parse_entries[] as $e |
+				($e.p + "_" + $e.s) as $full
+				| ($by_ident[$full] // []) as $ihits
+				| if ($ihits | length) == 1 then $ihits[0]
+				  elif (($ihits | length) > 1 and ($ihits | index($e.id) != null)) then $e.id
+				  elif ($by_id[$e.id] != null and (((($by_id[$e.id]._identity_primary // "") | tostring) == $e.p) or ((($by_id[$e.id]._identity_secondary // "") | tostring) == $e.s))) then $e.id
+				  elif (($by_pri[$e.p] // []) | length) == 1 then $by_pri[$e.p][0]
+				  elif (($by_sec[$e.s] // []) | length) == 1 then $by_sec[$e.s][0]
+				  else empty end
+			  ] | unique | if length > 0 then "," + join(",") + "," else "" end
+		' 2>/dev/null
+	)"
+	[ -n "${resolved}" ] && printf '%s' "${resolved}"
+}
+
+# Fast single-node check for hot-reload probe and failover picker.
+# Short-circuits immediately when ss_basic_cn_nodes is empty.
+fss_cn_node_is_marked() {
+	local node_id="$1" raw="" jq_bin="" node_json=""
+	[ -n "${node_id}" ] || return 1
+	raw="$(fss_cn_nodes_raw)"
+	[ -n "${raw}" ] || return 1
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 1
+	node_json="$(fss_v2_get_node_json_by_id "${node_id}" 2>/dev/null)" || return 1
+	[ -n "${node_json}" ] || return 1
+	jq_bin="$(fss_pick_jq_bin 2>/dev/null || command -v jq 2>/dev/null || true)"
+	[ -n "${jq_bin}" ] || return 1
+	printf '%s' "${node_json}" | "${jq_bin}" -e --arg id "${node_id}" --arg raw "${raw}" '
+		def is_non_empty_airport_key($v):
+			(($v // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | ascii_downcase) as $s | ($s != "" and $s != "local" and $s != "sub"));
+		def is_local_node:
+			(((._source // "" | tostring | ascii_downcase) != "subscribe")
+			and ((._profile_id // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+			and (is_non_empty_airport_key(._airport_identity) | not)
+			and (is_non_empty_airport_key(._source_scope) | not)
+			and ((._source_url_hash // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+			and ((.group // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == ""));
+		if is_local_node then
+			((._identity // "") | tostring) as $ident
+			| ((._identity_primary // "") | tostring) as $pri
+			| ((._identity_secondary // "") | tostring) as $sec
+			| ($raw | split(",") | map(select(length > 0)) | any(
+				(capture("^(?<eid>[1-9][0-9]*):(?<ep>[0-9a-fA-F]{4,32})_(?<es>[0-9a-fA-F]{4,32})$")? // null) as $e
+				| ($e != null) and (
+					($ident != "" and $ident == ($e.ep + "_" + $e.es))
+					or ($e.eid == $id and (($pri != "" and $pri == $e.ep) or ($sec != "" and $sec == $e.es)))
+				)
+			))
+		else false end
+	' >/dev/null 2>&1
+}
+
+# Keep ss_basic_cn_nodes identity shadows synced when a marked local node is
+# edited (including simultaneous rename + parameter changes).
+fss_cn_nodes_sync_identity_shadows() {
+	local saved_ids="${1:-}" raw="" jq_bin="" updated="" item="" eid="" node_json="" new_ident=""
+	raw="$(fss_cn_nodes_raw)"
+	[ -n "${raw}" ] || return 0
+	[ -n "${saved_ids}" ] || return 0
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
+	jq_bin="$(fss_pick_jq_bin 2>/dev/null || command -v jq 2>/dev/null || true)"
+	[ -n "${jq_bin}" ] || return 0
+	local old_ifs="${IFS}"
+	IFS=','
+	for item in ${raw}; do
+		IFS="${old_ifs}"
+		[ -n "${item}" ] || { IFS=','; continue; }
+		eid="${item%%:*}"
+		case " ${saved_ids} " in
+		*" ${eid} "*)
+			node_json="$(fss_v2_get_node_json_by_id "${eid}" 2>/dev/null || true)"
+			if [ -n "${node_json}" ]; then
+				new_ident="$(printf '%s' "${node_json}" | "${jq_bin}" -r '
+					def is_non_empty_airport_key($v):
+						(($v // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | ascii_downcase) as $s | ($s != "" and $s != "local" and $s != "sub"));
+					if (((._source // "" | tostring | ascii_downcase) != "subscribe")
+						and ((._profile_id // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+						and (is_non_empty_airport_key(._airport_identity) | not)
+						and (is_non_empty_airport_key(._source_scope) | not)
+						and ((._source_url_hash // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+						and ((.group // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == ""))
+					then (._identity // "") else "" end
+				' 2>/dev/null || true)"
+				if [ -n "${new_ident}" ]; then
+					item="${eid}:${new_ident}"
+				else
+					IFS=','
+					continue
+				fi
+			fi
+			;;
+		esac
+		updated="${updated:+${updated},}${item}"
+		IFS=','
+	done
+	IFS="${old_ifs}"
+	if [ "${updated}" != "${raw}" ]; then
+		if [ -n "${updated}" ]; then
+			dbus set ss_basic_cn_nodes="${updated}" >/dev/null 2>&1 || true
+		else
+			dbus remove ss_basic_cn_nodes >/dev/null 2>&1 || true
+		fi
+	fi
+}
+
+# Rebind cached id prefixes after compact-ids renumbers nodes (strict identity match).
+fss_cn_nodes_rebind_after_compact() {
+	local raw="" jq_bin="" rebound=""
+	raw="$(fss_cn_nodes_raw)"
+	[ -n "${raw}" ] || return 0
+	[ "$(fss_detect_storage_schema 2>/dev/null)" = "2" ] || return 0
+	jq_bin="$(fss_pick_jq_bin 2>/dev/null || command -v jq 2>/dev/null || true)"
+	[ -n "${jq_bin}" ] || return 0
+	rebound="$(
+		fss_cn_nodes_stream_local_jsons "" | "${jq_bin}" -rs --arg raw "${raw}" '
+			def is_non_empty_airport_key($v):
+				(($v // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | ascii_downcase) as $s | ($s != "" and $s != "local" and $s != "sub"));
+			def is_local_node:
+				(((._source // "" | tostring | ascii_downcase) != "subscribe")
+				and ((._profile_id // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+				and (is_non_empty_airport_key(._airport_identity) | not)
+				and (is_non_empty_airport_key(._source_scope) | not)
+				and ((._source_url_hash // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == "")
+				and ((.group // "" | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "")) == ""));
+			def parse_entries:
+				($raw | split(",") | map(select(length > 0)) | map(
+					capture("^(?<id>[1-9][0-9]*):(?<p>[0-9a-fA-F]{4,32})_(?<s>[0-9a-fA-F]{4,32})$")? // empty
+				));
+			[ .[] | select(type == "object" and is_local_node and ((._id // "") | tostring | test("^[1-9][0-9]*$")) and ((._identity // "") | tostring | length > 0)) ] as $locals
+			| (reduce $locals[] as $n ({}; ($n._identity | tostring) as $k | .[$k] = ((.[$k] // []) + [$n]))) as $by_ident
+			| (reduce $locals[] as $n ({}; (($n._identity_primary // "") | tostring) as $k | if $k != "" then .[$k] = ((.[$k] // []) + [$n]) else . end)) as $by_pri
+			| (reduce $locals[] as $n ({}; (($n._identity_secondary // "") | tostring) as $k | if $k != "" then .[$k] = ((.[$k] // []) + [$n]) else . end)) as $by_sec
+			| [ parse_entries[] as $e |
+				($e.p + "_" + $e.s) as $full
+				| if (($by_ident[$full] // []) | length) == 1 then $by_ident[$full][0]
+				  elif (($by_pri[$e.p] // []) | length) == 1 then $by_pri[$e.p][0]
+				  elif (($by_sec[$e.s] // []) | length) == 1 then $by_sec[$e.s][0]
+				  else empty end
+				| ((._id | tostring) + ":" + (._identity | tostring))
+			  ] | unique | join(",")
+		' 2>/dev/null
+	)"
+	if [ "${rebound}" != "${raw}" ]; then
+		if [ -n "${rebound}" ]; then
+			dbus set ss_basic_cn_nodes="${rebound}" >/dev/null 2>&1 || true
+		else
+			dbus remove ss_basic_cn_nodes >/dev/null 2>&1 || true
+		fi
+	fi
+}
+
 fss_find_node_id_by_identity() {
 	local identity="$1"
 	local schema=""

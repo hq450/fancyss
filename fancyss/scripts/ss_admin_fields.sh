@@ -28,7 +28,7 @@ fss_admin_fields_commit() {
 	"$jq_bin" -ces --arg op "$op" --arg action "$action" --argjson id "$inner" '
 		def valid_key:
 			if $op == "test-settings" then
-				IN("ss_basic_furl","ss_basic_curl","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
+				IN("ss_basic_furl","ss_basic_curl","ss_basic_cn_nodes","ss_basic_lt_web_time","ss_basic_lt_cru_opts","ss_basic_lt_cru_time")
 			elif $op == "status-settings" then
 				IN("ss_basic_status_bg","ss_basic_interval","ss_basic_status_furl","ss_basic_status_curl")
 			elif $op == "update-settings" then
@@ -76,6 +76,7 @@ fss_admin_fields_commit() {
 		| select((has("ss_basic_enable")|not) or .ss_basic_enable==(if $op=="stop" then "0" else "1" end))
 		| select($op!="test-settings" or all(to_entries[];
 			if .key=="ss_basic_furl" or .key=="ss_basic_curl" then (.value|test("^https?://[^[:space:]]+\\z") or .=="")
+			elif .key=="ss_basic_cn_nodes" then (.value|type=="string") and ((.value|length)<=4096) and (.value=="" or (.value|test("^[1-9][0-9]*:[0-9a-fA-F]{4,32}_[0-9a-fA-F]{4,32}(,[1-9][0-9]*:[0-9a-fA-F]{4,32}_[0-9a-fA-F]{4,32})*\\z")))
 			else (.value|tostring|test("^[0-9]+\\z")) end))
 		| select($op!="status-settings" or all(to_entries[];
 			if .key=="ss_basic_status_bg" then (.value|tostring|test("^[01]\\z"))
