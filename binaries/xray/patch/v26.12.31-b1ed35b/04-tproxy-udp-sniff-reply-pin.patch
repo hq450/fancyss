@@ -1,0 +1,161 @@
+From: fancyss <fancyss@koolcenter.com>
+Subject: [PATCH 4/4] Pin TPROXY UDP/QUIC sniff-overridden reply source IP in dokodemo
+
+When TPROXY UDP traffic (e.g. QUIC/HTTP3) has ob.Target sniff-overridden from
+the client's original destination IP to a domain (routeOnly=false), the remote
+proxy server resolves a regional IP and may stamp that new IP into b.UDP on
+return packets. Pin return writes to w.conn (forged socket bound to
+ob.OriginalTarget) when ob.OriginalTarget is an IP and ob.Target is a domain,
+while preserving Full-Cone b.UDP routing for non-sniffed UDP flows. Includes
+Go unit test (proxy/dokodemo/dokodemo_fancyss_test.go).
+---
+
+diff --git a/proxy/dokodemo/dokodemo.go b/proxy/dokodemo/dokodemo.go
+index 2b376d9..167bc22 100644
+--- a/proxy/dokodemo/dokodemo.go
++++ b/proxy/dokodemo/dokodemo.go
+@@ -122,10 +122,14 @@ func (d *DokodemoDoor) Process(ctx context.Context, network net.Network, conn st
+ 	}
+ 
+ 	destinationOverridden := false
++	var sessionOutbound *session.Outbound
+ 	if d.config.FollowRedirect {
+-		if ob := session.OutboundFromContext(ctx); ob != nil && ob.Target.IsValid() {
+-			dest = ob.Target
+-			destinationOverridden = true
++		if ob := session.OutboundFromContext(ctx); ob != nil {
++			sessionOutbound = ob
++			if ob.Target.IsValid() {
++				dest = ob.Target
++				destinationOverridden = true
++			}
+ 		}
+ 		iConn := stat.TryUnwrapStatsConn(conn)
+ 		if tlsConn, ok := iConn.(tls.Interface); ok {
+@@ -191,7 +195,7 @@ func (d *DokodemoDoor) Process(ctx context.Context, network net.Network, conn st
+ 			if err != nil {
+ 				return err
+ 			}
+-			writer = NewPacketWriter(pConn, &dest, mark, back)
++			writer = NewPacketWriter(pConn, &dest, mark, back, sessionOutbound)
+ 			defer writer.(*PacketWriter).Close() // close fake UDP conns
+ 		}
+ 	}
+@@ -207,12 +211,13 @@ func (d *DokodemoDoor) Process(ctx context.Context, network net.Network, conn st
+ 	return nil // Unlike Dispatch(), DispatchLink() will not return until the outbound finishes Process()
+ }
+ 
+-func NewPacketWriter(conn net.PacketConn, d *net.Destination, mark int, back *net.UDPAddr) buf.Writer {
++func NewPacketWriter(conn net.PacketConn, d *net.Destination, mark int, back *net.UDPAddr, ob *session.Outbound) buf.Writer {
+ 	writer := &PacketWriter{
+ 		conn:  conn,
+ 		conns: make(map[net.Destination]net.PacketConn),
+ 		mark:  mark,
+ 		back:  back,
++		ob:    ob,
+ 	}
+ 	writer.conns[*d] = conn
+ 	return writer
+@@ -223,9 +228,11 @@ type PacketWriter struct {
+ 	conns map[net.Destination]net.PacketConn
+ 	mark  int
+ 	back  *net.UDPAddr
++	ob    *session.Outbound
+ }
+ 
+ func (w *PacketWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
++	sniffOverridden := w.ob != nil && w.ob.Target.Address != nil && w.ob.Target.Address.Family().IsDomain()
+ 	for {
+ 		mb2, b := buf.SplitFirst(mb)
+ 		mb = mb2
+@@ -233,7 +240,7 @@ func (w *PacketWriter) WriteMultiBuffer(mb buf.MultiBuffer) error {
+ 			break
+ 		}
+ 		var err error
+-		if b.UDP != nil && b.UDP.Address.Family().IsIP() {
++		if !sniffOverridden && b.UDP != nil && b.UDP.Address.Family().IsIP() {
+ 			conn := w.conns[*b.UDP]
+ 			if conn == nil {
+ 				conn, err = FakeUDP(
+diff --git a/proxy/dokodemo/dokodemo_fancyss_test.go b/proxy/dokodemo/dokodemo_fancyss_test.go
+new file mode 100644
+index 0000000..8e325cb
+--- /dev/null
++++ b/proxy/dokodemo/dokodemo_fancyss_test.go
+@@ -0,0 +1,76 @@
++package dokodemo
++
++import (
++	"time"
++	"testing"
++
++	"github.com/xtls/xray-core/common/buf"
++	"github.com/xtls/xray-core/common/net"
++	"github.com/xtls/xray-core/common/session"
++)
++
++type fakePacketConn struct {
++	writes int
++	last   []byte
++}
++
++func (f *fakePacketConn) ReadFrom([]byte) (int, net.Addr, error) { return 0, nil, nil }
++func (f *fakePacketConn) WriteTo(p []byte, _ net.Addr) (int, error) {
++	f.writes++
++	f.last = append([]byte(nil), p...)
++	return len(p), nil
++}
++func (f *fakePacketConn) Close() error                       { return nil }
++func (f *fakePacketConn) LocalAddr() net.Addr                { return &net.UDPAddr{} }
++func (f *fakePacketConn) SetDeadline(time.Time) error        { return nil }
++func (f *fakePacketConn) SetReadDeadline(time.Time) error    { return nil }
++func (f *fakePacketConn) SetWriteDeadline(time.Time) error   { return nil }
++
++func TestDokodemoPacketWriterPinsSniffOverriddenUDP(t *testing.T) {
++	origDest := net.UDPDestination(net.ParseAddress("142.250.199.14"), 443)
++	remoteDest := net.UDPDestination(net.ParseAddress("172.217.14.206"), 443)
++	back := &net.UDPAddr{IP: net.ParseIP("192.168.7.100"), Port: 54321}
++
++	// Simulate dispatcher.DispatchLink sniffing QUIC and rewriting ob.Target to a domain
++	ob := &session.Outbound{
++		OriginalTarget: origDest,
++		Target:         net.UDPDestination(net.DomainAddress("www.youtube.com"), 443),
++	}
++	origConn := &fakePacketConn{}
++	otherConn := &fakePacketConn{}
++	w := NewPacketWriter(origConn, &origDest, 0, back, ob).(*PacketWriter)
++	w.conns[remoteDest] = otherConn
++
++	b := buf.New()
++	b.Write([]byte("quic-reply"))
++	b.UDP = &remoteDest
++	if err := w.WriteMultiBuffer(buf.MultiBuffer{b}); err != nil {
++		t.Fatalf("WriteMultiBuffer failed: %v", err)
++	}
++	if origConn.writes != 1 || string(origConn.last) != "quic-reply" {
++		t.Fatalf("expected reply pinned to origConn, got writes=%d payload=%q", origConn.writes, string(origConn.last))
++	}
++	if otherConn.writes != 0 {
++		t.Fatalf("expected remoteConn not used when sniff-overridden, got writes=%d", otherConn.writes)
++	}
++
++	// Non-sniffed Full-Cone UDP (ob.Target remains an IP) must still honor b.UDP
++	obFullCone := &session.Outbound{
++		OriginalTarget: origDest,
++		Target:         origDest,
++	}
++	origConn2 := &fakePacketConn{}
++	otherConn2 := &fakePacketConn{}
++	w2 := NewPacketWriter(origConn2, &origDest, 0, back, obFullCone).(*PacketWriter)
++	w2.conns[remoteDest] = otherConn2
++
++	b2 := buf.New()
++	b2.Write([]byte("stun-reply"))
++	b2.UDP = &remoteDest
++	if err := w2.WriteMultiBuffer(buf.MultiBuffer{b2}); err != nil {
++		t.Fatalf("WriteMultiBuffer full-cone failed: %v", err)
++	}
++	if otherConn2.writes != 1 || origConn2.writes != 0 {
++		t.Fatalf("full-cone UDP must use b.UDP conn: other=%d orig=%d", otherConn2.writes, origConn2.writes)
++	}
++}

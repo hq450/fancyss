@@ -155,7 +155,8 @@ export const MIERU_HANDSHAKE_OPTIONS = [
 
 export const XDRIVE_SERVICE_OPTIONS = [
   { value: 's3', label: 'S3 / R2 / OSS / MinIO' },
-  { value: 'Google Drive', label: 'Google Drive' },
+  { value: 'db', label: '数据库 (PostgreSQL / MySQL / Redis)' },
+  { value: 'google-drive', label: 'Google Drive' },
   { value: 'template', label: 'HTTP 自定义模板' },
   { value: 'local', label: '本地目录 (local)' },
 ];
@@ -215,9 +216,11 @@ export function protocolFlagToType(flag) {
 export function createEmptyXdriveState() {
   return {
     service: 's3',
-    remoteFolder: 'fancyss',
+    endpoint: '',
+    remoteFolder: '',
     secrets: ['', '', ''],
-    s3: { endpoint: '', region: 'us-east-1', bucket: '', pathStyle: 'default' },
+    s3: { prefix: 'fancyss', region: 'us-east-1' },
+    db: { prefix: '' },
     template: {
       putUrl: '', putMethod: 'PUT',
       getUrl: '', getMethod: 'GET',
@@ -644,35 +647,74 @@ function xdriveValidConcurrency(value) {
   return value == null || (typeof value === 'number' && Math.floor(value) === value && value >= 0 && value <= 32767);
 }
 
+function buildLegacyS3EndpointUrl(rawEndpoint, bucket, pathStyle) {
+  const ep = String(rawEndpoint || '').trim();
+  const b = String(bucket || '').trim();
+  if (!ep || !b) return ep;
+  if (pathStyle === false || pathStyle === 'false') {
+    const idx = ep.indexOf('://');
+    if (idx > 0) {
+      const prefix = ep.slice(0, idx + 3);
+      const rest = ep.slice(idx + 3);
+      if (rest) return `${prefix}${b}.${rest}`;
+    }
+  }
+  return `${ep.replace(/\/+$/, '')}/${b}`;
+}
+
+function xdriveValidS3Name(name) {
+  if (!xdriveFilled(name) || /[\\\x00-\x1f\x7f]/.test(name)) return false;
+  return !name.replace(/\/$/, '').split('/').some((part) => !part || part === '.' || part === '..');
+}
+
 function validateXdriveS3(storage) {
   const s3 = storage.s3 || {};
   const secrets = storage.secrets || [];
-  const endpoint = s3.endpoint;
-  if (!xdriveValidHttpUrl(endpoint) || /^https?:\/\/[^/?#]*@/i.test(endpoint) || /[?#\\]|%(?![\da-f]{2})/i.test(endpoint)) {
-    return 'S3 Endpoint 请填写 HTTP(S) 地址，去掉凭据、查询参数和片段。';
-  }
-  if (s3.region != null && (typeof s3.region !== 'string' || /[\x00-\x20\x7f/,]/.test(s3.region))) {
-    return 'S3 Region 不能含空格、逗号、斜杠或控制字符，可留空。';
-  }
-  if (!xdriveFilled(s3.bucket) || /^[.]{1,2}$|[\\/\x00-\x1f\x7f]/.test(s3.bucket)) {
-    return 'S3 Bucket 请填写桶名，不能包含路径分隔符。';
-  }
-  if (s3.pathStyle != null && typeof s3.pathStyle !== 'boolean') {
-    return 'S3 Path style 请选择 true、false 或默认值。';
-  }
-  if (s3.pathStyle === false) {
-    const host = endpoint.slice(endpoint.indexOf('//') + 2).split(/[/:]/)[0];
-    if (host.charAt(0) === '[' || (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split('.').every((n) => String(Number(n)) === n && Number(n) <= 255))) {
-      return 'S3 Endpoint 使用 IP 地址时，请将 Path style 设为 true 或默认值。';
+  const topEndpoint = xdriveFilled(storage.endpoint)
+    ? storage.endpoint
+    : (xdriveFilled(storage.remoteFolder) && /^https?:\/\//i.test(storage.remoteFolder) ? storage.remoteFolder : '');
+
+  if (topEndpoint) {
+    // Xray v26.12.31 unified S3 bucket endpoint + optional s3.{region,prefix}
+    if (!xdriveValidHttpUrl(topEndpoint) || /^https?:\/\/[^/?#]*@/i.test(topEndpoint) || /[?#\\]|%2f/i.test(topEndpoint)) {
+      return 'S3 桶地址 (endpoint) 请填写完整 HTTP(S) 桶 URL（如 https://s3.example.org/bucket），不能含凭据、查询参数或片段。';
     }
-    if (/[^a-z0-9.-]|\.\.|^\.|\.$/.test(s3.bucket)) {
-      return 'Path style 为 false 时，Bucket 只能用小写字母、数字、短横线和点，点不能连续或位于首尾。';
+    if (s3.region != null && (typeof s3.region !== 'string' || /[\x00-\x20\x7f/,]/.test(s3.region))) {
+      return 'S3 Region 不能含空格、逗号、斜杠或控制字符，可留空。';
     }
-  }
-  const prefix = storage.remoteFolder;
-  if (!xdriveFilled(prefix) || /[\\\x00-\x1f\x7f]/.test(prefix) ||
-    prefix.replace(/\/$/, '').split('/').some((part) => !part || part === '.' || part === '..')) {
-    return 'S3 存储前缀请填写相对路径，如 fancyss/data，不能含空路径段、反斜杠、. 或 .. 段。';
+    if (s3.prefix != null && s3.prefix !== '' && (typeof s3.prefix !== 'string' || !xdriveValidS3Name(s3.prefix))) {
+      return 'S3 对象前缀 (s3.prefix) 请填写相对路径（如 fancyss），不能含空路径段、反斜杠、. 或 .. 段，留空默认 xdrive。';
+    }
+  } else if (xdriveFilled(s3.endpoint)) {
+    // Legacy v26.12.22 S3 JSON (auto-upgraded at runtime by node-tool)
+    const endpoint = s3.endpoint;
+    if (!xdriveValidHttpUrl(endpoint) || /^https?:\/\/[^/?#]*@/i.test(endpoint) || /[?#\\]|%(?![\da-f]{2})/i.test(endpoint)) {
+      return 'S3 Endpoint 请填写 HTTP(S) 地址，去掉凭据、查询参数和片段。';
+    }
+    if (s3.region != null && (typeof s3.region !== 'string' || /[\x00-\x20\x7f/,]/.test(s3.region))) {
+      return 'S3 Region 不能含空格、逗号、斜杠或控制字符，可留空。';
+    }
+    if (!xdriveFilled(s3.bucket) || /^[.]{1,2}$|[\\/\x00-\x1f\x7f]/.test(s3.bucket)) {
+      return 'S3 Bucket 请填写桶名，不能包含路径分隔符。';
+    }
+    if (s3.pathStyle != null && typeof s3.pathStyle !== 'boolean') {
+      return 'S3 Path style 请选择 true、false 或默认值。';
+    }
+    if (s3.pathStyle === false) {
+      const host = endpoint.slice(endpoint.indexOf('//') + 2).split(/[/:]/)[0];
+      if (host.charAt(0) === '[' || (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && host.split('.').every((n) => String(Number(n)) === n && Number(n) <= 255))) {
+        return 'S3 Endpoint 使用 IP 地址时，请将 Path style 设为 true 或默认值。';
+      }
+      if (/[^a-z0-9.-]|\.\.|^\.|\.$/.test(s3.bucket)) {
+        return 'Path style 为 false 时，Bucket 只能用小写字母、数字、短横线和点，点不能连续或位于首尾。';
+      }
+    }
+    const prefix = storage.remoteFolder;
+    if (!xdriveValidS3Name(prefix)) {
+      return 'S3 存储前缀请填写相对路径，如 fancyss/data，不能含空路径段、反斜杠、. 或 .. 段。';
+    }
+  } else {
+    return 'S3 桶地址 (endpoint) 请填写完整 HTTP(S) 桶 URL（如 https://s3.example.org/bucket）。';
   }
   if (!Array.isArray(secrets) || !xdriveFilled(secrets[0]) || /[ /,\t]/.test(secrets[0])) {
     return '请填写 S3 Access Key ID，不能含空格、斜杠、逗号或制表符。';
@@ -685,6 +727,64 @@ function validateXdriveS3(storage) {
       return `S3 ${labels[i]} 必须是单行字符串，不能含非法控制字符。`;
     }
   }
+  return '';
+}
+
+function xdriveValidDbPart(part) {
+  return xdriveFilled(part) && part !== '.' && part !== '..' && part.length <= 128 && !/[/\\{}\x00\r\n ]/.test(part);
+}
+
+function validateXdriveDb(storage) {
+  const raw = String(storage.endpoint || storage.remoteFolder || '');
+  if (!raw || /[?#%@ \t\r\n]/.test(raw)) {
+    return '数据库地址 (endpoint) 请填写 mysql://、postgres:// 或 redis:// 地址，不能含凭据、空格、%、查询参数或片段。';
+  }
+  const m = /^(postgres|mysql|redis):\/\/([^/]+)\/(.+)$/i.exec(raw);
+  if (!m) {
+    return '数据库地址格式应为 mysql://host/db/table、postgres://host/db/table 或 redis://host/0。';
+  }
+  const scheme = m[1].toLowerCase();
+  const hostPort = m[2];
+  const pathRest = m[3];
+  if (!hostPort || hostPort.endsWith(':')) {
+    return '数据库地址的主机或端口格式无效。';
+  }
+  const secrets = storage.secrets || [];
+  const db = storage.db && typeof storage.db === 'object' ? storage.db : {};
+  if (scheme === 'redis') {
+    if (pathRest.includes('/') || !/^\d+$/.test(pathRest) || Number(pathRest) > 2147483647) {
+      return 'Redis 地址需包含数字库号且不能带表名，例如 redis://host/0。';
+    }
+    if (db.prefix != null && db.prefix !== '' && (typeof db.prefix !== 'string' || !xdriveValidDbPart(db.prefix))) {
+      return 'Redis 键前缀 (db.prefix) 格式无效，不能含空格、斜杠或花括号。';
+    }
+    if (db.autoCreateTable != null || db.deleteBatchSize || db.prefetchCount || db.prefetchBytes || db.disablePrefetch || db.maxOpenConns || db.maxIdleConns) {
+      return 'Redis 后端仅支持 db.prefix，不支持 SQL 表与连接池参数。';
+    }
+    if (!Array.isArray(secrets) || secrets.length < 1 || secrets.length > 2 || !xdriveFilled(secrets[0]) || !xdriveFilled(secrets[secrets.length - 1])) {
+      return 'Redis 凭据请填写 ["密码"] 或 ["用户名", "密码"]。';
+    }
+    return '';
+  }
+  const slashIdx = pathRest.indexOf('/');
+  if (slashIdx <= 0) {
+    return `${scheme.toUpperCase()} 地址需包含 /数据库名/表名，例如 ${scheme}://host/mydb/objects。`;
+  }
+  const dbName = pathRest.slice(0, slashIdx);
+  const tableName = pathRest.slice(slashIdx + 1);
+  if (!xdriveValidDbPart(dbName)) return '数据库名称无效，不能含空格、斜杠或特殊符号。';
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(tableName)) {
+    return 'SQL 表名需以字母或下划线开头，仅含字母、数字与下划线（最长 63 字符）。';
+  }
+  if (xdriveFilled(db.prefix)) return 'SQL 数据库使用 endpoint 中的表名，不能再设置 db.prefix。';
+  if (!Array.isArray(secrets) || secrets.length !== 2 || !xdriveFilled(secrets[0]) || !xdriveFilled(secrets[1]) || secrets[0].includes('\0') || secrets[1].includes('\0')) {
+    return 'SQL 数据库凭据请填写用户名和密码两项。';
+  }
+  if (db.deleteBatchSize != null && (db.deleteBatchSize < 0 || db.deleteBatchSize > 64)) return 'db.deleteBatchSize 不能超过 64。';
+  if (db.prefetchCount != null && (db.prefetchCount < 0 || db.prefetchCount > 32)) return 'db.prefetchCount 不能超过 32。';
+  if (db.prefetchBytes != null && (db.prefetchBytes < 0 || db.prefetchBytes > 8 * 1024 * 1024)) return 'db.prefetchBytes 不能超过 8 MiB。';
+  if (db.maxOpenConns != null && (db.maxOpenConns < 0 || db.maxOpenConns > 128)) return 'db.maxOpenConns 不能超过 128。';
+  if (db.maxIdleConns != null && db.maxOpenConns != null && db.maxIdleConns > db.maxOpenConns) return 'db.maxIdleConns 不能大于 db.maxOpenConns。';
   return '';
 }
 
@@ -716,7 +816,7 @@ function validateXdriveTemplate(storage) {
     const label = ops[i].toUpperCase();
     const url = xdriveFilled(op.url) && op.url.replace(/\{(folder|secret(\d+)|name|prefix|data)\}/g, (_match, key, index) => {
       if (index !== undefined) return secrets[index] || '';
-      return key === 'folder' ? storage.remoteFolder || '' : 'example';
+      return key === 'folder' ? (storage.endpoint || storage.remoteFolder || '') : 'example';
     });
     if (!xdriveValidHttpUrl(url)) return `模板 ${label} URL 在替换变量后必须是完整的 HTTP(S) 地址。`;
     if (op.method != null && (typeof op.method !== 'string' || /[^!#$%&'*+.^_`|~0-9A-Za-z-]/.test(op.method))) {
@@ -757,13 +857,19 @@ export function validateXdriveStorage(storage, mux) {
     }
     if (m.xudpProxyUDP443 === 'skip') return 'XDRIVE 的 xudpProxyUDP443 不支持 skip。';
   }
+  if (s.endpoint != null && typeof s.endpoint !== 'string') return '存储地址 / 目录 (endpoint) 必须是字符串。';
   if (s.remoteFolder != null && typeof s.remoteFolder !== 'string') return '存储目录 / 前缀必须是字符串。';
+  if (xdriveFilled(s.endpoint) && xdriveFilled(s.remoteFolder) && s.endpoint !== s.remoteFolder) {
+    return 'XDRIVE 的 endpoint 与 remoteFolder 不能同时填写且不一致。';
+  }
+  const topEndpoint = xdriveFilled(s.endpoint) ? s.endpoint : (s.remoteFolder || '');
   switch (s.service) {
     case 's3': return validateXdriveS3(s);
+    case 'db': return validateXdriveDb(s);
     case 'template': return validateXdriveTemplate(s);
     case 'Google Drive':
     case 'google-drive': {
-      if (!xdriveFilled(s.remoteFolder) || /[\s/]/.test(s.remoteFolder)) {
+      if (!xdriveFilled(topEndpoint) || /[\s/]/.test(topEndpoint)) {
         return 'Drive 目录 ID 请填写文件夹 ID，例如分享地址中 folders/ 后面的 ID。';
       }
       const names = ['Client ID', 'Client Secret', 'Refresh Token'];
@@ -773,7 +879,7 @@ export function validateXdriveStorage(storage, mux) {
       return s.secrets.length === 3 ? '' : 'Google Drive 只使用三项凭据。';
     }
     case 'local':
-      return xdriveFilled(s.remoteFolder) && !s.remoteFolder.includes('\0') ? '' : '请填写可读写的本地存储目录。';
+      return xdriveFilled(topEndpoint) && !topEndpoint.includes('\0') ? '' : '请填写可读写的本地存储目录。';
     default:
       return '请选择 XDRIVE 存储后端。';
   }
@@ -1205,9 +1311,18 @@ export function parseXdriveFromXrayJson(rawJson) {
   const legacyMux = ob.mux && typeof ob.mux === 'object' ? ob.mux : null;
   const mux = mplex || legacyMux || {};
   const s3 = xd.s3 || {};
+  const db = xd.db || {};
   const tmpl = xd.template || {};
   const auth = tmpl.auth || {};
   const alpn = Array.isArray(tls.alpn) ? tls.alpn : [];
+  const normService = xd.service === 'Google Drive' ? 'google-drive' : (xd.service || 's3');
+  let endpoint = String(xd.endpoint || xd.remoteFolder || '');
+  let s3Prefix = String(s3.prefix || '');
+  // Auto-upgrade legacy v26.12.22 S3 JSON (s3.endpoint + s3.bucket + s3.pathStyle + remoteFolder)
+  if (normService === 's3' && !xd.endpoint && xdriveFilled(s3.endpoint)) {
+    endpoint = buildLegacyS3EndpointUrl(s3.endpoint, s3.bucket, s3.pathStyle);
+    if (!s3Prefix && xdriveFilled(xd.remoteFolder)) s3Prefix = String(xd.remoteFolder);
+  }
   return {
     server: String(srv.address || ''),
     port: srv.port != null ? String(srv.port) : '443',
@@ -1224,18 +1339,20 @@ export function parseXdriveFromXrayJson(rawJson) {
     xray_network_security_alpn_h2: alpn.includes('h2'),
     xray_network_security_alpn_http: alpn.includes('http/1.1'),
     xdrive: {
-      service: xd.service === 'google-drive' ? 'Google Drive' : (xd.service || 's3'),
-      remoteFolder: String(xd.remoteFolder || ''),
+      service: normService,
+      endpoint,
+      remoteFolder: endpoint,
       secrets: [
         String(xd.secrets?.[0] || ''),
         String(xd.secrets?.[1] || ''),
         String(xd.secrets?.[2] || ''),
       ],
       s3: {
-        endpoint: String(s3.endpoint || ''),
+        prefix: s3Prefix,
         region: String(s3.region || ''),
-        bucket: String(s3.bucket || ''),
-        pathStyle: s3.pathStyle === true ? 'true' : s3.pathStyle === false ? 'false' : 'default',
+      },
+      db: {
+        prefix: String(db.prefix || ''),
       },
       template: {
         putUrl: String(tmpl.put?.url || ''),
@@ -1262,6 +1379,7 @@ export function parseXdriveFromXrayJson(rawJson) {
 
 export function buildXdriveXrayJson(form) {
   const xd = form.xdrive || createEmptyXdriveState();
+  const svc = xd.service === 'Google Drive' ? 'google-drive' : (xd.service || 's3');
   const portNum = Number(String(form.port || '443').trim());
   const sec = String(form.xray_network_security || 'tls');
   const streamSettings = {
@@ -1285,29 +1403,52 @@ export function buildXdriveXrayJson(form) {
     try { streamSettings.finalmask = JSON.parse(form.xray_fm); } catch {}
   }
 
+  let endpoint = String(xd.endpoint || '').trim();
+  if (!endpoint && svc === 's3' && xd.s3?.endpoint) {
+    endpoint = buildLegacyS3EndpointUrl(xd.s3.endpoint, xd.s3.bucket, xd.s3.pathStyle);
+  }
+  if (!endpoint && svc !== 's3') {
+    endpoint = String(xd.remoteFolder || '').trim();
+  }
+
   const xdriveSettings = {
-    service: xd.service || 's3',
-    remoteFolder: String(xd.remoteFolder || ''),
+    service: svc,
   };
-  if (xd.service === 's3') {
+  if (endpoint || svc !== 'template') {
+    xdriveSettings.endpoint = endpoint;
+  }
+  if (svc === 's3') {
     const secrets = [String(xd.secrets?.[0] || ''), String(xd.secrets?.[1] || '')];
     if (String(xd.secrets?.[2] || '')) secrets.push(String(xd.secrets[2]));
     xdriveSettings.secrets = secrets;
-    const s3 = {
-      endpoint: String(xd.s3?.endpoint || '').trim(),
-      bucket: String(xd.s3?.bucket || '').trim(),
-    };
-    if (String(xd.s3?.region || '').trim()) s3.region = String(xd.s3.region).trim();
-    if (xd.s3?.pathStyle === 'true') s3.pathStyle = true;
-    else if (xd.s3?.pathStyle === 'false') s3.pathStyle = false;
-    xdriveSettings.s3 = s3;
-  } else if (xd.service === 'Google Drive' || xd.service === 'google-drive') {
+    const s3 = {};
+    const region = String(xd.s3?.region || '').trim();
+    const prefix = String(xd.s3?.prefix ?? '').trim() || (!xd.endpoint && String(xd.remoteFolder || '').trim() ? String(xd.remoteFolder).trim() : '');
+    if (region) s3.region = region;
+    if (prefix) s3.prefix = prefix;
+    if (Object.keys(s3).length) xdriveSettings.s3 = s3;
+  } else if (svc === 'db') {
+    const isRedis = /^redis:\/\//i.test(endpoint);
+    if (isRedis) {
+      const secrets = [];
+      if (String(xd.secrets?.[0] || '')) secrets.push(String(xd.secrets[0]));
+      if (String(xd.secrets?.[1] || '')) secrets.push(String(xd.secrets[1]));
+      xdriveSettings.secrets = secrets;
+      const dbPrefix = String(xd.db?.prefix || '').trim();
+      if (dbPrefix) xdriveSettings.db = { prefix: dbPrefix };
+    } else {
+      xdriveSettings.secrets = [
+        String(xd.secrets?.[0] || ''),
+        String(xd.secrets?.[1] || ''),
+      ];
+    }
+  } else if (svc === 'google-drive') {
     xdriveSettings.secrets = [
       String(xd.secrets?.[0] || ''),
       String(xd.secrets?.[1] || ''),
       String(xd.secrets?.[2] || ''),
     ];
-  } else if (xd.service === 'template') {
+  } else if (svc === 'template') {
     const t = xd.template || {};
     const secrets = (xd.secrets || []).filter((s) => String(s || '') !== '');
     if (secrets.length) xdriveSettings.secrets = secrets;
@@ -1432,9 +1573,9 @@ export function buildSampleJson(kind) {
           tlsSettings: { serverName: 'storage.example.com' },
           xdriveSettings: {
             service: 's3',
-            remoteFolder: 'fancyss',
+            endpoint: 'https://storage.example.com/fancyss',
             secrets: ['', ''],
-            s3: { endpoint: 'https://storage.example.com', region: 'us-east-1', bucket: 'fancyss', pathStyle: true },
+            s3: { region: 'us-east-1', prefix: 'fancyss' },
           },
         },
       }],

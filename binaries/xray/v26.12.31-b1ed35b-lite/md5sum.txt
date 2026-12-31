@@ -1,0 +1,3 @@
+489379f6deb719537e2e92d9937bf043  xray_arm64
+ecc0108b618b28a0184236b5adb7bb8d  xray_armv5
+b58b6b233fa32bc8b18a0c4dbfc3d6fa  xray_armv7

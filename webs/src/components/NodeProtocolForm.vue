@@ -892,7 +892,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
 
         <!-- Structured XDRIVE Storage Settings -->
         <template v-if="vis.x_drive_on && form.xdrive">
-          <div class="fss-kv-band"><span class="fss-kv-band-left">XDRIVE 对象存储与 Mux 参数</span></div>
+          <div class="fss-kv-band"><span class="fss-kv-band-left">XDRIVE 存储后端与 Mux 参数</span></div>
           <div class="fss-kv-row">
             <div class="fss-kv-key">存储后端 (service)</div>
             <div class="fss-kv-val">
@@ -904,28 +904,46 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
             </div>
           </div>
           <div class="fss-kv-row">
-            <div class="fss-kv-key">{{ form.xdrive.service === 'Google Drive' ? 'Drive 目录 ID' : '存储前缀 / 目录 (remoteFolder)' }}</div>
+            <div class="fss-kv-key">
+              {{
+                form.xdrive.service === 's3'
+                  ? 'S3 桶地址 (endpoint)'
+                  : form.xdrive.service === 'db'
+                    ? '数据库地址 (endpoint)'
+                    : (form.xdrive.service === 'google-drive' || form.xdrive.service === 'Google Drive')
+                      ? 'Drive 目录 ID (endpoint)'
+                      : form.xdrive.service === 'local'
+                        ? '本地存储目录 (endpoint)'
+                        : '目录 / 前缀 (endpoint，选填)'
+              }}
+            </div>
             <div class="fss-kv-val">
               <div class="fss-kv-ctrl">
-                <input v-model="form.xdrive.remoteFolder" type="text" class="fss-input fss-ctrl-auto" placeholder="fancyss" @input="touch" />
+                <input
+                  v-model="form.xdrive.endpoint"
+                  type="text"
+                  class="fss-input fss-ctrl-auto"
+                  :placeholder="
+                    form.xdrive.service === 's3'
+                      ? 'https://storage.example.com/my-bucket'
+                      : form.xdrive.service === 'db'
+                        ? 'postgres://host/db/table 或 redis://host/0'
+                        : form.xdrive.service === 'local'
+                          ? '/tmp/xdrive'
+                          : 'fancyss'
+                  "
+                  @input="touch"
+                />
               </div>
             </div>
           </div>
 
           <template v-if="form.xdrive.service === 's3'">
             <div class="fss-kv-row">
-              <div class="fss-kv-key">S3 Endpoint</div>
+              <div class="fss-kv-key">S3 对象前缀 (s3.prefix，选填)</div>
               <div class="fss-kv-val">
                 <div class="fss-kv-ctrl">
-                  <input v-model="form.xdrive.s3.endpoint" type="text" class="fss-input fss-ctrl-auto" placeholder="https://storage.example.com" @input="touch" />
-                </div>
-              </div>
-            </div>
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">S3 Bucket</div>
-              <div class="fss-kv-val">
-                <div class="fss-kv-ctrl">
-                  <input v-model="form.xdrive.s3.bucket" type="text" class="fss-input fss-ctrl-auto" placeholder="fancyss" @input="touch" />
+                  <input v-model="form.xdrive.s3.prefix" type="text" class="fss-input fss-ctrl-auto" placeholder="xdrive" @input="touch" />
                 </div>
               </div>
             </div>
@@ -934,18 +952,6 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
               <div class="fss-kv-val">
                 <div class="fss-kv-ctrl">
                   <input v-model="form.xdrive.s3.region" type="text" class="fss-input fss-ctrl-auto" placeholder="us-east-1" @input="touch" />
-                </div>
-              </div>
-            </div>
-            <div class="fss-kv-row">
-              <div class="fss-kv-key">Path style</div>
-              <div class="fss-kv-val">
-                <div class="fss-kv-ctrl">
-                  <select v-model="form.xdrive.s3.pathStyle" class="fss-select fss-ctrl-auto" @change="touch">
-                    <option value="default">默认</option>
-                    <option value="true">true</option>
-                    <option value="false">false</option>
-                  </select>
                 </div>
               </div>
             </div>
@@ -970,9 +976,54 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
                 </div>
               </div>
             </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">Session Token（选填）</div>
+              <div class="fss-kv-val">
+                <div class="fss-kv-ctrl">
+                  <div class="fss-npf-secret fss-ctrl-auto">
+                    <input v-model="form.xdrive.secrets[2]" type="text" class="fss-input fss-mono" :class="{ 'fss-secret-masked': !peekMap.xd_s2 }" placeholder="临时凭据时选填" v-bind="noAutofillAttrs" @input="touch" />
+                    <button type="button" class="fss-npf-eye" :title="peekMap.xd_s2 ? '隐藏' : '显示'" @click="togglePeek('xd_s2')">
+                      <FssIcon :name="peekMap.xd_s2 ? 'eye-off' : 'eye'" size="sm" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </template>
 
-          <template v-else-if="form.xdrive.service === 'Google Drive'">
+          <template v-else-if="form.xdrive.service === 'db'">
+            <div v-if="/^redis:\/\//i.test(form.xdrive.endpoint || '')" class="fss-kv-row">
+              <div class="fss-kv-key">Redis 键前缀 (db.prefix，选填)</div>
+              <div class="fss-kv-val">
+                <div class="fss-kv-ctrl">
+                  <input v-model="form.xdrive.db.prefix" type="text" class="fss-input fss-ctrl-auto" placeholder="xdrive" @input="touch" />
+                </div>
+              </div>
+            </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">{{ /^redis:\/\//i.test(form.xdrive.endpoint || '') ? 'Redis 密码（或 ACL 用户名）' : '数据库用户名' }}</div>
+              <div class="fss-kv-val">
+                <div class="fss-kv-ctrl">
+                  <input v-model="form.xdrive.secrets[0]" type="text" class="fss-input fss-mono fss-ctrl-auto" v-bind="noAutofillAttrs" @input="touch" />
+                </div>
+              </div>
+            </div>
+            <div class="fss-kv-row">
+              <div class="fss-kv-key">{{ /^redis:\/\//i.test(form.xdrive.endpoint || '') ? 'Redis ACL 密码（选填）' : '数据库密码' }}</div>
+              <div class="fss-kv-val">
+                <div class="fss-kv-ctrl">
+                  <div class="fss-npf-secret fss-ctrl-auto">
+                    <input v-model="form.xdrive.secrets[1]" type="text" class="fss-input fss-mono" :class="{ 'fss-secret-masked': !peekMap.db_s1 }" :placeholder="/^redis:\/\//i.test(form.xdrive.endpoint || '') ? '仅使用 ACL 用户名+密码时填写' : ''" v-bind="noAutofillAttrs" @input="touch" />
+                    <button type="button" class="fss-npf-eye" :title="peekMap.db_s1 ? '隐藏' : '显示'" @click="togglePeek('db_s1')">
+                      <FssIcon :name="peekMap.db_s1 ? 'eye-off' : 'eye'" size="sm" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <template v-else-if="form.xdrive.service === 'google-drive' || form.xdrive.service === 'Google Drive'">
             <div class="fss-kv-row">
               <div class="fss-kv-key">Client ID</div>
               <div class="fss-kv-val">

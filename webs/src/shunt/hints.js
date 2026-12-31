@@ -2687,7 +2687,7 @@ export const HINTS = {
         items: [
           { lead: 'raw (tcp)', text: '原名 `tcp`（Xray 新版已更名为 `raw`）。搭配 **REALITY + Vision** 是目前直连延迟最低、吞吐最强的组合。' },
           { lead: 'xhttp / ws / httpupgrade / grpc', text: '适合套 Cloudflare 等 CDN 或 Nginx/Caddy 反向代理；其中 `xhttp` 是 Xray 主推的新一代上下行分裂流传输。' },
-          { lead: 'xdrive', text: '把代理流量封装成网盘（S3 / Google Drive 等）读写请求，需填写对应的存储凭证与目录。' },
+          { lead: 'xdrive', text: '把代理流量封装成对象存储/数据库（S3 / PostgreSQL / MySQL / Redis / Google Drive 等）读写请求，需填写对应的存储地址与凭据。' },
         ],
       },
     ],

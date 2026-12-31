@@ -560,7 +560,7 @@ host_append_active_node_ips() {
 		][] | select(type=="string" and length>0)' "$PWD/standalone.json" 2>/dev/null >>"$raw_tmp" || :
 	fi
 	if [ -s "$PWD/xray.json" ]; then
-		jq -r '[(.outbounds[]? | select((.tag // "") | startswith("proxy")) | (.settings.vnext[]?.address // empty), (.settings.servers[]?.address // empty), (.settings.address // empty), (.settings.server // empty), ((.settings.peers[]?.endpoint // empty) | if startswith("[") then sub("\\]:[0-9]+$";"") | ltrimstr("[") else sub(":[0-9]+$";"") end))][] | select(type=="string" and length>0)' "$PWD/xray.json" 2>/dev/null >>"$raw_tmp" || :
+		jq -r '[(.outbounds[]? | select((.tag // "") | startswith("proxy")) | (.settings.vnext[]?.address // empty), (.settings.servers[]?.address // empty), (.settings.address // empty), (.settings.server // empty), ((.settings.peers[]?.endpoint // empty) | if startswith("[") then sub("\\]:[0-9]+$";"") | ltrimstr("[") else sub(":[0-9]+$";"") end), ((.streamSettings.xdriveSettings.endpoint // .streamSettings.xdriveSettings.s3.endpoint // empty) | select(test("^[a-zA-Z][a-zA-Z0-9+.-]*://")) | sub("^[a-zA-Z][a-zA-Z0-9+.-]*://";"") | sub("^[^@]*@";"") | sub("/.*$";"") | if startswith("[") then sub("\\]:[0-9]+$";"") | ltrimstr("[") else sub(":[0-9]+$";"") end))][] | select(type=="string" and length>0)' "$PWD/xray.json" 2>/dev/null >>"$raw_tmp" || :
 	fi
 	if [ -s "$raw_tmp" ]; then
 		awk -v fam="$v" '

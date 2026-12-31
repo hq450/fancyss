@@ -269,16 +269,17 @@ test('SOCKS5 quick string, XDRIVE JSON round-trip, and Hy2 FinalMask base genera
   assert.equal(legacySocks.user, 'u1');
 
   const xd = createEmptyNodeForm('xray');
+  xd.name = 'Test-XDrive-S3';
   xd.xray_network = 'xdrive';
   xd.server = 'xdrive.example.com';
   xd.port = '443';
   xd.xray_uuid = '11111111-2222-3333-4444-555555555555';
+  xd.xray_encryption = 'mlkem768x25519plus.native.0rtt.abc';
   xd.xdrive.service = 's3';
-  xd.xdrive.remoteFolder = 'xray-folder';
+  xd.xdrive.endpoint = 'https://s3.example.com/my-bucket';
   xd.xdrive.secrets = ['AKIA123', 'SECRET456', ''];
-  xd.xdrive.s3.endpoint = 'https://s3.example.com';
   xd.xdrive.s3.region = 'auto';
-  xd.xdrive.s3.bucket = 'my-bucket';
+  xd.xdrive.s3.prefix = 'xray-folder';
   const builtXd = buildXdriveXrayJson(xd);
   assert.equal(typeof builtXd, 'string');
   const builtXdDoc = JSON.parse(builtXd);
@@ -287,12 +288,72 @@ test('SOCKS5 quick string, XDRIVE JSON round-trip, and Hy2 FinalMask base genera
   assert.equal(builtXdDoc.outbounds[0].mux, undefined);
   assert.equal(builtXdDoc.outbounds[0].settings.multiplex.maxInnerConns, 8);
   assert.equal(builtXdDoc.outbounds[0].settings.multiplex.xudpMaxInnerConns, 8);
+  assert.equal(builtXdDoc.outbounds[0].streamSettings.xdriveSettings.endpoint, 'https://s3.example.com/my-bucket');
+  assert.equal(builtXdDoc.outbounds[0].streamSettings.xdriveSettings.remoteFolder, undefined);
+  assert.deepEqual(builtXdDoc.outbounds[0].streamSettings.xdriveSettings.s3, { region: 'auto', prefix: 'xray-folder' });
+  assert.equal(validateNodeForm(xd).ok, true);
   const parsedXd = parseXdriveFromXrayJson(builtXd);
   assert.ok(parsedXd);
   assert.equal(parsedXd.server, 'xdrive.example.com');
   assert.equal(parsedXd.xdrive.service, 's3');
-  assert.equal(parsedXd.xdrive.s3.bucket, 'my-bucket');
+  assert.equal(parsedXd.xdrive.endpoint, 'https://s3.example.com/my-bucket');
+  assert.equal(parsedXd.xdrive.s3.prefix, 'xray-folder');
   assert.equal(parsedXd.xdrive.muxConcurrency, '8');
+
+  // Legacy v26.12.22 S3 JSON auto-upgrades into v26.12.31 endpoint + s3.prefix
+  const legacyS3Parsed = parseXdriveFromXrayJson(JSON.stringify({
+    outbounds: [{
+      protocol: 'vless',
+      settings: { address: 'storage.example.com', port: 443, id: '11111111-2222-3333-4444-555555555555', encryption: 'enc-key' },
+      streamSettings: {
+        network: 'xdrive',
+        security: 'tls',
+        xdriveSettings: {
+          service: 's3',
+          remoteFolder: 'fancyss',
+          secrets: ['AK', 'SK'],
+          s3: { endpoint: 'https://storage.example.com', region: 'us-east-1', bucket: 'my-bucket', pathStyle: false },
+        },
+      },
+    }],
+  }));
+  assert.ok(legacyS3Parsed);
+  assert.equal(legacyS3Parsed.xdrive.endpoint, 'https://my-bucket.storage.example.com');
+  assert.equal(legacyS3Parsed.xdrive.s3.prefix, 'fancyss');
+
+  // Xray v26.12.31 DB backend (PostgreSQL & Redis) round-trip + validation
+  const xdDb = createEmptyNodeForm('xray');
+  xdDb.name = 'Test-XDrive-PG';
+  xdDb.xray_network = 'xdrive';
+  xdDb.server = 'pg.example.org';
+  xdDb.port = '5432';
+  xdDb.xray_uuid = '11111111-2222-3333-4444-555555555555';
+  xdDb.xray_encryption = 'mlkem768x25519plus.native.0rtt.abc';
+  xdDb.xdrive.service = 'db';
+  xdDb.xdrive.endpoint = 'postgres://pg.example.org/mydb/objects';
+  xdDb.xdrive.secrets = ['dbuser', 'dbpass', ''];
+  assert.equal(validateNodeForm(xdDb).ok, true);
+  const builtDb = JSON.parse(buildXdriveXrayJson(xdDb));
+  assert.equal(builtDb.outbounds[0].streamSettings.xdriveSettings.service, 'db');
+  assert.equal(builtDb.outbounds[0].streamSettings.xdriveSettings.endpoint, 'postgres://pg.example.org/mydb/objects');
+  assert.deepEqual(builtDb.outbounds[0].streamSettings.xdriveSettings.secrets, ['dbuser', 'dbpass']);
+
+  const xdRedis = createEmptyNodeForm('xray');
+  xdRedis.name = 'Test-XDrive-Redis';
+  xdRedis.xray_network = 'xdrive';
+  xdRedis.server = 'r.example.org';
+  xdRedis.port = '6379';
+  xdRedis.xray_uuid = '11111111-2222-3333-4444-555555555555';
+  xdRedis.xray_encryption = 'mlkem768x25519plus.native.0rtt.abc';
+  xdRedis.xdrive.service = 'db';
+  xdRedis.xdrive.endpoint = 'redis://r.example.org/0';
+  xdRedis.xdrive.db.prefix = 'link-a';
+  xdRedis.xdrive.secrets = ['redispass', '', ''];
+  assert.equal(validateNodeForm(xdRedis).ok, true);
+  const builtRedis = JSON.parse(buildXdriveXrayJson(xdRedis));
+  assert.deepEqual(builtRedis.outbounds[0].streamSettings.xdriveSettings.db, { prefix: 'link-a' });
+  assert.deepEqual(builtRedis.outbounds[0].streamSettings.xdriveSettings.secrets, ['redispass']);
+
   // Legacy nested vnext + top-level mux XDRIVE JSON remains readable
   const legacyXd = parseXdriveFromXrayJson(JSON.stringify({
     outbounds: [{
@@ -304,6 +365,7 @@ test('SOCKS5 quick string, XDRIVE JSON round-trip, and Hy2 FinalMask base genera
   }));
   assert.ok(legacyXd);
   assert.equal(legacyXd.server, 'old.example.com');
+  assert.equal(legacyXd.xdrive.endpoint, '/tmp/xd');
   assert.equal(legacyXd.xdrive.muxConcurrency, '16');
   assert.equal(legacyXd.xdrive.xudpConcurrency, '32');
   assert.equal(legacyXd.xdrive.xudpProxyUDP443, 'allow');

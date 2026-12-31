@@ -39,17 +39,18 @@ fancyss 的主力 Xray 二进制（`make_latest_lite.sh` 产出）并非单纯�
 ```text
 binaries/xray/patch/
 ├── v26.11.9-676eaf6/                         # 旧版补丁集（历史归档）
-└── v26.12.22-cb0b20e/                        # 当前主力补丁集（适配 Go 1.27 / 移除 features/ 重构）
+├── v26.12.22-cb0b20e/                        # 上一版补丁集（历史归档）
+└── v26.12.31-b1ed35b/                        # 当前主力补丁集（适配 v26.12.31 session/Outbound 接口重构）
     ├── 01-lite-trim.patch                    # 1. Option B (Lite) 体积裁剪与基础模块保留
-    ├── 02-vnode-dualtrack-observatory.patch  # 2. 虚拟节点双轨探活、调度策略、事件日志与 gRPC 扩展
-    ├── 03-transparent-freedom-origip.patch   # 3. 透明代理 freedom 直连保留原始目的 IP
+    ├── 02-vnode-dualtrack-observatory.patch  # 2. 虚拟节点双轨探活、调度策略、事件日志与 gRPC 扩展（软链复用）
+    ├── 03-transparent-freedom-origip.patch   # 3. 透明代理 freedom 直连保留原始目的 IP（软链复用）
     ├── 04-tproxy-udp-sniff-reply-pin.patch   # 4. TPROXY UDP/QUIC 嗅探覆盖回包源 IP 锁定
-    ├── 05-handler-add-outbound-json.patch    # 5. HandlerService JSON 出站直注与轻量标签枚举
-    ├── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试
-    ├── 07-transparent-sniff-preserve-ipv6.patch # 7. 透明代理 routeOnly=false 时保留 IPv6 原目标地址
-    ├── 08-transparent-sniff-preserve-cn-domain.patch # 8. 透明代理 routeOnly=false 时对 .cn 域名保原 IP（防远端 geosite:cn 误杀）
+    ├── 05-handler-add-outbound-json.patch    # 5. HandlerService JSON 出站直注与轻量标签枚举（软链复用）
+    ├── 06-observatory-hot-update-and-startup-probe.patch # 6. Observatory 热更新 RPC 与首测容错重试（软链复用）
+    ├── 07-transparent-sniff-preserve-ipv6.patch # 7. 透明代理 routeOnly=false 时保留 IPv6 原目标地址（软链复用）
+    ├── 08-transparent-sniff-preserve-cn-domain.patch # 8. 透明代理 routeOnly=false 时对 .cn 域名保原 IP（软链复用）
     ├── 09-proxy-mieru-outbound.patch          # 9. 原生内嵌 Mieru 客户端出站协议（TCP/UDP/端口范围/链式拨号）
-    └── 10-transparent-sniff-web-ports-only.patch # 10. 透明代理目标域名覆写仅限 Web/CDN 端口，且排除域名保留 routeOnly 分流
+    └── 10-transparent-sniff-web-ports-only.patch # 10. 透明代理目标域名覆写仅限 Web/CDN 端口，且排除域名保留 routeOnly 分流（软链复用）
 ```
 
 各补丁按文件名词典序依次应用（除 `07`/`08`/`10` 共同维护 `app/dispatcher/default.go` 的 `shouldRouteOnlyForSniff` 外，其余补丁修改文件集合零重叠）：
@@ -173,7 +174,7 @@ binaries/xray/patch/
 | Xray API（`ado`/`rmo`/`lso`/`adrules`/`rmrules`/`lsrules`/`statsquery`/`stats`/`observatoryservice`） | ✅ | ✅ | ⚠️ 仅基础 API | ✅ 热重载、统计与探活 |
 | Observatory / BurstObservatory 与 **fancyss 虚拟节点双轨调度 + 日志** | ⚠️ 仅上游原版 | ✅ **增强定制** | ❌ 已移除 | ✅ 虚拟节点核心使用 |
 | **透明代理 `routeOnly: false` 直连保原 IP + TPROXY QUIC 回包修复** | ❌ 上游无 | ✅ **增强定制** | ❌ 上游无 | ✅ 透明代理核心使用 |
-| WireGuard 用户态出站（`proxy/wireguard` netstack） | ✅ | ✅ | ❌ 已移除 | 自定义 JSON 可选 |
+| WireGuard 用户态出站（`proxy/wireguard` netstack） | ✅ | ✅ | ❌ 已移除 | ✅ 原生支持 |
 | MASQUE 客户端出站与传输（`proxy/masque` + `transport/internet/masque`） | ✅ | ✅ | ❌ 已移除 | 自定义 JSON 可选 |
 | 内核 TUN 与 `vishvananda/netlink`（`proxy/tun`、`wireguard` kernel-tun） | ✅ | ❌ 已移除 | ❌ 已移除 | ❌ 路由器用 iptables/TPROXY |
 | 嵌入式 Lua 脚本引擎（`gopher-lua` / `gopher-luar`） | ✅ | ❌ 已移除 | ❌ 已移除 | ❌ 未使用 |
@@ -193,7 +194,8 @@ binaries/xray/patch/
 | :--- | ---: | ---: | :---: | ---: | :---: | ---: | :---: |
 | 完整版 `v26.11.9-676eaf6` | `32,964,732 B` (31.44 MiB) | `8,098,840 B` (7.72 MiB) | 基准 | `8,078,836 B` (7.70 MiB) | 基准 | `8,092,416 B` (7.72 MiB) | 基准 |
 | Lite `v26.11.9-676eaf6-lite`（方案 B） | `26,280,060 B` (25.06 MiB) | `6,374,460 B` (6.08 MiB) | -21.3% (-1.64 MiB) | `6,315,384 B` (6.02 MiB) | -21.8% (-1.68 MiB) | `6,325,472 B` (6.03 MiB) | -21.8% (-1.69 MiB) |
-| **Lite `v26.12.22-cb0b20e-lite`（当前主力，含 Mieru）** | `28,311,676 B` (27.00 MiB) | **`6,808,540 B` (6.49 MiB)** | -15.9% (-1.23 MiB) | **`6,735,340 B` (6.42 MiB)** | -16.6% (-1.28 MiB) | **`6,747,116 B` (6.43 MiB)** | -16.6% (-1.28 MiB) |
+| Lite `v26.12.22-cb0b20e-lite`（含 Mieru） | `28,311,676 B` (27.00 MiB) | `6,807,284 B` (6.49 MiB) | -15.9% (-1.23 MiB) | `6,735,608 B` (6.42 MiB) | -16.6% (-1.28 MiB) | `6,747,140 B` (6.43 MiB) | -16.6% (-1.28 MiB) |
+| **Lite `v26.12.31-b1ed35b-lite`（当前主力，含 Mieru）** | `28,442,748 B` (27.13 MiB) | **`6,841,880 B` (6.52 MiB)** | -15.5% (-1.20 MiB) | **`6,771,068 B` (6.46 MiB)** | -16.2% (-1.25 MiB) | **`6,782,412 B` (6.47 MiB)** | -16.2% (-1.25 MiB) |
 | Minimal `v26.11.9-676eaf6-minimal`（方案 C，仅裁剪基线） | `25,100,412 B` (23.94 MiB) | `6,079,416 B` (5.80 MiB) | -24.9% (-1.93 MiB) | `6,036,592 B` (5.76 MiB) | -25.3% (-1.95 MiB) | `6,045,776 B` (5.77 MiB) | -25.3% (-1.95 MiB) |
 
 > **说明**：`make_latest_lite.sh` 集成了完整的虚拟节点双轨探活/调度/日志、透明代理修复以及原生 **Mieru** 客户端出站协议（集成 Mieru 仅增加约 **210 KB** UPX 体积），相较上游完整版仍大幅瘦身约 **1.23–1.28 MiB**，是 fancyss 唯一完整支持 3.7+ 全部特性的推荐构建方案。
