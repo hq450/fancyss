@@ -687,16 +687,49 @@ bridge_locked() {
 }
 
 bridge_status() {
-	local owner kind
-	[ -f "$receipt/owner" ] && read -r owner <"$receipt/owner" &&
-		[ "$owner" = "$actor" ] && read -r kind <"$receipt/method" && [ "$kind" = applyChanges ] ||
-		{ bridge_error denied "未找到本会话的应用请求。";return; }
+	local owner kind rc_cli="" req_cli="" w_pid="" w_ticks="" live_ticks="" stage_detail="" jstat=""
+	if [ ! -d "$receipt" ]; then
+		jq -cn --arg id "$rid" '{ok:true,method:"getApplyStatus",requestId:$id,done:false,stage:"not_found",message:"路由器未找到该应用请求记录（请求可能在送达前已断开、超时或未通过预校验）。"}'
+		return 0
+	fi
+	[ -f "$receipt/owner" ] && read -r owner <"$receipt/owner" || owner=""
+	[ -f "$receipt/method" ] && read -r kind <"$receipt/method" || kind=""
+	[ -f "$receipt/client_hash" ] && read -r rc_cli <"$receipt/client_hash" || rc_cli=""
+	[ -f client_hash ] && read -r req_cli <client_hash || req_cli=""
+	if [ "$kind" != applyChanges ] || { [ "$owner" != "$actor" ] && { [ -z "$rc_cli" ] || [ "$rc_cli" != "$req_cli" ]; }; }; then
+		bridge_error denied "该应用请求不属于当前管理页面或会话，请点击「刷新状态」核对。"; return
+	fi
 	if [ -s "$receipt/result" ]; then
 		jq -ce --arg id "$rid" 'select(.requestId==$id and .method=="applyChanges") |
 			{ok:true,method:"getApplyStatus",requestId:$id,done:true,result:.}' "$receipt/result"
-	else
-		jq -cn --arg id "$rid" '{ok:true,method:"getApplyStatus",requestId:$id,done:false,stage:"applying"}'
+		return $?
 	fi
+	# Detect whether the apply worker is still alive. If it died without writing
+	# $receipt/result, inspect the ledger journal instead of spinning forever.
+	if [ -s "$receipt/worker" ] && read -r w_pid w_ticks <"$receipt/worker" && fss_admin_uint "$w_pid"; then
+		live_ticks=$(awk '{sub(/^[^)]*\) /, ""); if($1!="Z") print $20}' "/proc/$w_pid/stat" 2>/dev/null || true)
+		if [ -n "$live_ticks" ] && [ "$live_ticks" = "$w_ticks" ]; then
+			if [ -s /tmp/fancyss-host/apply.result ]; then
+				stage_detail=$(awk '{for(i=6;i<=NF;i++) printf "%s%s",(i==6?"":" "),$i; print ""}' /tmp/fancyss-host/apply.result 2>/dev/null | head -n 1 || true)
+			fi
+			jq -cn --arg id "$rid" --arg detail "$stage_detail" '{ok:true,method:"getApplyStatus",requestId:$id,done:false,stage:"applying",stageDetail:$detail}'
+			return 0
+		fi
+		# Worker process is gone without publishing a receipt. Check ledger journal first.
+		if [ -d "$ledger" ]; then
+			jstat=$(jq -cn --arg id "$rid" '{op:"status",requestId:$id}' | bridge_store 2>/dev/null || true)
+			if [ -n "$jstat" ] && printf '%s\n' "$jstat" | jq -e '.done==true and (.status|type=="string")' >/dev/null 2>&1; then
+				printf '%s\n' "$jstat" | jq -ce --arg id "$rid" '
+					{ok:(.ok==true),status,baseRev,planId,candidateDigest,savedRev,appliedRev,tier,affectedServices,message,recovery,
+					 method:"applyChanges",requestId:$id} |
+					{ok:true,method:"getApplyStatus",requestId:$id,done:true,result:.}'
+				return $?
+			fi
+		fi
+		jq -cn --arg id "$rid" '{ok:true,method:"getApplyStatus",requestId:$id,done:true,result:{ok:false,status:"failed",method:"applyChanges",requestId:$id,message:"路由器应用进程已异常退出，未生成完整回执，请点击「刷新状态」核对当前运行配置。"}}'
+		return 0
+	fi
+	jq -cn --arg id "$rid" '{ok:true,method:"getApplyStatus",requestId:$id,done:false,stage:"applying"}'
 }
 
 bridge_group_live_op() {
@@ -809,7 +842,10 @@ bridge_execute() (
 	if [ "$method" != loadProfiles ] && [ "$method" != readPreset ] && [ "$method" != planChanges ]; then
 		signature=$(jq -er .intent meta) || exit 1
 		if [ -e "$receipt" ]; then
-			read -r prior <"$receipt/owner" && [ "$prior" = "$actor" ] &&
+			local prior_cli="" req_cli=""
+			[ -f "$receipt/client_hash" ] && read -r prior_cli <"$receipt/client_hash" || prior_cli=""
+			[ -f client_hash ] && read -r req_cli <client_hash || req_cli=""
+			read -r prior <"$receipt/owner" && { [ "$prior" = "$actor" ] || { [ -n "$prior_cli" ] && [ "$prior_cli" = "$req_cli" ]; }; } &&
 				read -r prior <"$receipt/intent" && [ "$prior" = "$signature" ] ||
 				{ bridge_error conflict "请求编号已被使用。";return; }
 			[ -s "$receipt/result" ] && cat "$receipt/result" || bridge_error failed "请查询原请求状态。"
@@ -821,11 +857,24 @@ bridge_execute() (
 		set -f
 		[ "$#" -lt 256 ] || { bridge_error failed "回执数量达到上限，请稍后重试。";return; }
 		mkdir "$receipt" && echo "$actor" >"$receipt/owner" && echo "$signature" >"$receipt/intent" &&
-			echo "$method" >"$receipt/method" && profile_clock && echo "$profile_now" >"$receipt/time" || exit 1
+			echo "$method" >"$receipt/method" && profile_clock && echo "$profile_now" >"$receipt/time" &&
+			awk -v pid="$$" '{sub(/^[^)]*\) /, ""); print pid,$20}' "/proc/$$/stat" >"$receipt/worker" || exit 1
+		[ ! -s client_hash ] || cp client_hash "$receipt/client_hash" 2>/dev/null || :
 	fi
-	bridge_host_call >reply && jq -e --arg method "$method" --arg id "$rid" \
-		'.method==$method and .requestId==$id and (.ok|type=="boolean")' reply >/dev/null ||
-		bridge_error failed "未取得有效回执，请检查运行状态。" >reply || exit 1
+	if ! { bridge_host_call >reply 2>bridge.err && jq -e --arg method "$method" --arg id "$rid" \
+		'.method==$method and .requestId==$id and (.ok|type=="boolean")' reply >/dev/null; }; then
+		local _diag=""
+		if [ -s fail.reason ]; then
+			_diag=$(head -n 1 fail.reason 2>/dev/null | tr -d '\r' | cut -c1-180)
+		elif [ -s bridge.err ]; then
+			_diag=$(grep -v '^$' bridge.err 2>/dev/null | tail -n 1 | tr -d '\r' | cut -c1-180)
+		fi
+		if [ -n "$_diag" ]; then
+			bridge_error failed "未取得有效回执（${_diag}），请检查运行状态或查看日志。" >reply || exit 1
+		else
+			bridge_error failed "未取得有效回执，请检查运行状态。" >reply || exit 1
+		fi
+	fi
 	if [ "$method" != loadProfiles ] && [ "$method" != readPreset ] && [ "$method" != planChanges ]; then
 		cp reply "$receipt/next" && mv "$receipt/next" "$receipt/result" || exit 1
 	fi
@@ -846,7 +895,7 @@ rm -f source lists adoption initial candidate initial.plan initial.preview bridg
 	old next restore old.options next.options host.facts execution host.plan confirmed.host proof result.tmp catalog catalog.rev target applied saved archive body pair preview confirmed saved.result discard.result runtime.result lan stats view.raw \
 	applied.context saved.context applied.plan saved.plan reply meta owner session expected checked time addr compact fast catalog_only overlay saved.live load.preview
 rm -rf compiled decoded
-rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.s1 legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next initial.fb preview.orig preview.shadow pair.shadow manual.res
+rm -f prior item text extra.keep legacy.rows legacy.part legacy.db legacy.raw legacy.s1 legacy.nodes sync.archive sync.applied sync.plan.in sync.plan.out sync.norm.req sync.norm.res sync.disc.res saved.result.next initial.fb preview.orig preview.shadow pair.shadow manual.res bridge.err fail.reason client_hash
 : >done
 i=0
 while [ -d "$job" ] && [ "$i" -lt 30 ];do sleep 1;i=$((i+1));done

@@ -1816,6 +1816,19 @@ host_apply() (
 			else
 				FSS_VERIFY_KEY="$cand_key" txn_verify candidate "$verify_mode" && verify_ok=1
 			fi
+			if [ "$verify_ok" != 1 ] && [ ! -s "$txn_work/fail.reason" ]; then
+				case "$verify_mode" in
+				dns) printf '新配置生效后分流 DNS 或地址集合核验未通过\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
+				full) printf '受控重启后代理连通性或核心状态核验未通过（详见查看日志）\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
+				*) printf '热切换后代理监听或规则状态核验未通过\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
+				esac
+			fi
+		elif [ ! -s "$txn_work/fail.reason" ]; then
+			if [ "$apply_tier" = 4 ]; then
+				printf '受控重启配置生成或核心启动未通过（详见查看日志）\n' >"$txn_work/fail.reason" 2>/dev/null || :
+			else
+				printf '原地热重载执行未通过，已触发自动回滚\n' >"$txn_work/fail.reason" 2>/dev/null || :
+			fi
 		fi
 		if [ "$verify_ok" = 1 ] &&
 			txn_proven finalize >"$txn_work/result" &&
@@ -1835,10 +1848,15 @@ host_apply() (
 				txn_recover || { dbus set ss_basic_status=0; exit 1; }
 				jq -ce --arg ver "${_ic_ver:-未知版本}" '.status="failed_rolled_back" | .ok=false | .message=("当前 Xray 核心（" + $ver + "）非 fancyss 定制内核，不支持虚拟节点连接观测模块，已保留原运行配置。请重新安装 fancyss 插件（或执行 ss_xray.sh 2）恢复定制版后再启用虚拟节点。")' result >result.tmp && mv result.tmp result
 			else
+				local _fail_reason=""
+				[ -s "$txn_work/fail.reason" ] && _fail_reason=$(head -n 1 "$txn_work/fail.reason" 2>/dev/null | tr -d '\r' | cut -c1-180 || true)
 				if [ "$host_apply_log" = 1 ]; then
-					( echo_date "⚠️受控重启未通过核验，正在回滚至原运行配置..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
+					( echo_date "⚠️受控重启未通过核验${_fail_reason:+（${_fail_reason}）}，正在回滚至原运行配置..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
 				fi
 				txn_recover || { dbus set ss_basic_status=0; [ "$host_apply_log" != 1 ] || ( echo_date "❌回滚未完成，请检查运行状态。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :; exit 1; }
+				if [ -n "$_fail_reason" ] && [ -s result ]; then
+					jq -ce --arg r "$_fail_reason" 'if .status=="failed_rolled_back" then .message=("应用失败（" + $r + "）。已恢复并核验上次可用配置，未应用的草稿已保留。") else . end' result >result.tmp 2>/dev/null && mv result.tmp result || :
+				fi
 				[ "$host_apply_log" != 1 ] || ( echo_date "已回滚并恢复原运行配置，草稿已保留。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
 			fi
 		fi ;;

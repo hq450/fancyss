@@ -488,6 +488,8 @@ function createShuntStore(bridge, productionGuard = false) {
   const diagnosticRaw = ref(null);
   const editGen = ref(0);
   const saving = ref(false);
+  const checkingStatus = ref(false);
+  const syncingStatus = ref(false);
   const planning = ref(false);
   const probing = ref(false);
   const lastProbedAt = ref(0);
@@ -602,8 +604,20 @@ function createShuntStore(bridge, productionGuard = false) {
     return { tone: 'direct', text: `已应用 #${appliedRev.value}` };
   });
 
+  function nowClockStr() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
   function showBanner(tone, text, opts = {}) {
-    statusBanner.value = { tone, text, detail: opts.detail || '', retryable: Boolean(opts.retryable) };
+    statusBanner.value = {
+      tone,
+      text,
+      detail: opts.detail || '',
+      retryable: Boolean(opts.retryable),
+      locate: opts.locate || null,
+    };
     if (bannerTimer) clearTimeout(bannerTimer);
     if (!opts.sticky && tone !== 'error') {
       bannerTimer = setTimeout(() => { statusBanner.value = null; }, opts.duration || 3600);
@@ -1014,44 +1028,312 @@ function createShuntStore(bridge, productionGuard = false) {
     dnsGroupsMax: 'DNS 自定义组配额',
   };
 
-  function describeMissingLocation(err) {
-    if (!err || typeof err !== 'object') return '';
-    const cid = String(err.cardId || err.deviceId || '');
-    const rid = String(err.ruleId || '');
+  function remainingCardDomId() {
+    return isShuntMode.value ? 'remaining_xray' : 'default_kernel';
+  }
+
+  function formatNodeRef(nodeId) {
+    const id = String(nodeId || '').trim();
+    if (!id) return '';
+    const found = (nodes.value || []).find((n) => String(n?.id || '') === id) ||
+      (displayNodes.value || []).find((n) => String(n?.id || '') === id);
+    return found?.name ? `节点 #${id}「${found.name}」` : `节点 #${id}`;
+  }
+
+  function describeRuleLocation(rawCardId, rawRuleId = '') {
+    const cid = String(rawCardId || '').trim();
+    const rid = String(rawRuleId || '').trim();
     const doc = profiles.value || {};
-    const isRemaining = !cid || cid === 'remaining_xray' || cid === '__remaining__';
-    const card = isRemaining ? doc.remaining_xray : (doc.devices || []).find((d) => d.id === cid);
-    const cardLabel = isRemaining ? '其余设备' : (card?.name || cid);
+    const groups = Array.isArray(doc.node_groups) ? doc.node_groups : [];
+    const matchedGroup = cid ? groups.find((g) => g.id === cid) : null;
+    if (matchedGroup || cid.startsWith('grp_')) {
+      const gLabel = matchedGroup?.name || cid;
+      return {
+        isGroup: true,
+        cardLabel: `虚拟节点「${gLabel}」`,
+        ruleLabel: '',
+        where: `虚拟节点「${gLabel}」`,
+        locate: null,
+      };
+    }
+    if (!cid || cid === '__main__' || cid === '__group__') {
+      if (cid === '__group__' && rid) {
+        const g = groups.find((x) => x.id === rid);
+        const gLabel = g?.name || rid;
+        return {
+          isGroup: true,
+          cardLabel: `虚拟节点「${gLabel}」`,
+          ruleLabel: '',
+          where: `虚拟节点「${gLabel}」`,
+          locate: null,
+        };
+      }
+      return { isGroup: false, cardLabel: '', ruleLabel: '', where: '', locate: null };
+    }
+    const isRemaining = cid === 'remaining_xray' || cid === 'remaining' || cid === '__remaining__' || cid === 'default_kernel';
+    const devices = Array.isArray(doc.devices) ? doc.devices : [];
+    const card = isRemaining ? doc.remaining_xray : devices.find((d) => d.id === cid);
+    const cardLabel = isRemaining
+      ? (devices.length ? '剩余主机' : '全部主机')
+      : (card?.name ? `设备「${card.name}」` : cid);
+    const locateCardId = isRemaining ? remainingCardDomId() : (card ? card.id : '');
     let ruleLabel = '';
+    let locateRuleId = '';
     if (rid === '__default__') {
-      ruleLabel = '默认出口';
+      ruleLabel = '兜底默认出口';
+      locateRuleId = '__default__';
     } else if (rid) {
-      const rule = (card?.rules || []).find((r) => r.id === rid);
-      ruleLabel = rule?.name || rule?.preset_id || rid;
+      const rules = Array.isArray(card?.rules) ? card.rules : [];
+      const rIdx = rules.findIndex((r) => r.id === rid);
+      if (rIdx >= 0) {
+        const r = rules[rIdx];
+        const rName = r?.name || r?.preset_id || rid;
+        ruleLabel = `规则 #${rIdx + 1}「${rName}」`;
+        locateRuleId = r.id;
+      } else {
+        ruleLabel = `规则「${rid}」`;
+      }
     }
     const where = ruleLabel ? `${cardLabel} · ${ruleLabel}` : cardLabel;
-    const nodeHint = err.nodeId ? `（节点 #${err.nodeId}）` : '';
+    return {
+      isGroup: false,
+      cardLabel,
+      ruleLabel,
+      where,
+      locate: locateCardId ? { cardId: locateCardId, ruleId: locateRuleId } : null,
+    };
+  }
+
+  function findReferencesForNode(nodeId) {
+    const id = String(nodeId || '').trim();
+    if (!id) return { summary: '', locate: null };
+    const doc = profiles.value || {};
+    const hits = [];
+    const matchTarget = (t) => t && t.kind === 'node' && String(t.node_id || '') === id;
+    const scanCard = (cardId, card) => {
+      if (!card) return;
+      const rules = Array.isArray(card.rules) ? card.rules : [];
+      for (const r of rules) {
+        if (r && r.enabled !== false && matchTarget(r.target)) {
+          const loc = describeRuleLocation(cardId, r.id);
+          hits.push({ where: loc.where, locate: loc.locate });
+        }
+      }
+      if (matchTarget(card.default_target)) {
+        const loc = describeRuleLocation(cardId, '__default__');
+        hits.push({ where: loc.where, locate: loc.locate });
+      }
+    };
+    for (const d of doc.devices || []) {
+      if (d && d.enabled !== false && d.mode === 7) scanCard(d.id, d);
+    }
+    scanCard('remaining_xray', doc.remaining_xray);
+    for (const g of doc.node_groups || []) {
+      const hasMember = Array.isArray(g?.members) && g.members.some((m) => String(m?.node_id || '') === id);
+      const isFallback = String(g?.fallback_target?.node_id || '') === id;
+      const isSelected = String(g?.selected_member?.node_id || '') === id;
+      if (hasMember || isFallback || isSelected) {
+        hits.push({ where: `虚拟节点「${g.name || g.id}」`, locate: null });
+      }
+    }
+    if (!hits.length) return { summary: '', locate: null };
+    const summary = hits.length === 1
+      ? `引用位置：${hits[0].where}`
+      : `引用位置：${hits[0].where} 等 ${hits.length} 处`;
+    return { summary, locate: hits.find((h) => h.locate)?.locate || null };
+  }
+
+  function describeMissingLocation(err) {
+    if (!err || typeof err !== 'object') return '';
+    const cid = String(err.cardId || err.deviceId || 'remaining_xray');
+    const loc = describeRuleLocation(cid, err.ruleId || '');
+    const where = loc.where || '剩余主机';
+    const nodeHint = err.nodeId ? `（${formatNodeRef(err.nodeId)}）` : '';
     return `高级分流「${where}」${nodeHint}`;
   }
 
+  const SUMMARY_PLAN_ERROR_CODES = new Set(['routing_unresolved', 'running_blocked']);
+
   function formatPlanError(err) {
-    if (!err) return '配置校验未通过，未应用更改。';
-    if (typeof err === 'string') return err;
+    if (!err) return { text: '配置校验未通过，未应用更改。', locate: null };
+    if (typeof err === 'string') return { text: err, locate: null };
+    const cid = String(err.cardId || err.deviceId || '');
+    const rid = String(err.ruleId || '');
+    const loc = cid ? describeRuleLocation(cid, rid) : { isGroup: false, where: '', locate: null };
+    const nodeLabel = err.nodeId ? formatNodeRef(err.nodeId) : '';
+    const nodeRefs = (!loc.where && err.nodeId) ? findReferencesForNode(err.nodeId) : { summary: '', locate: null };
+    const locate = loc.locate || nodeRefs.locate || null;
+    const prefix = loc.where ? `【${loc.where}】` : '';
+    const refHint = nodeRefs.summary ? `（${nodeRefs.summary}）` : '';
+
     if (err.code === 'quota_exceeded' && err.field && err.used != null && err.limit != null) {
       const label = QUOTA_FIELD_LABELS[err.field] || err.field;
-      return `${label}超限（已用 ${err.used} / 上限 ${err.limit}）：${err.message || '请精简虚拟节点成员或规则引用后重试。'}`;
+      return {
+        text: `${prefix}${label}超限（已用 ${err.used} / 上限 ${err.limit}）：${err.message || '请精简虚拟节点成员或规则引用后重试。'}`,
+        locate,
+      };
     }
     if (err.code === 'missing') {
-      return `${describeMissingLocation(err)}引用的节点已失效（可能已被删除），请先在「高级分流」中重新指定该出口后再保存。`;
+      const where = loc.where || '高级分流';
+      const nPart = nodeLabel ? `引用的${nodeLabel} ` : '引用的节点';
+      return {
+        text: `【${where}】${nPart}已失效（可能已被删除），请重新指定该出口后再保存。`,
+        locate,
+      };
     }
-    return err.message || '配置校验未通过，未应用更改。';
+    if (err.code === 'ambiguous') {
+      const where = loc.where || '高级分流';
+      const nPart = nodeLabel ? `引用的${nodeLabel} ` : '引用的节点';
+      return {
+        text: `【${where}】${nPart}存在多个同身份候选，请重新明确选择目标节点后再保存。`,
+        locate,
+      };
+    }
+    if (err.code === 'unresolved_preset') {
+      const where = loc.where || '高级分流';
+      const presetHint = err.field ? `「${err.field}」` : '';
+      return {
+        text: `【${where}】引用的规则集${presetHint}缺失、重名或内容为空，请更换规则集或检查「定制规则」。`,
+        locate,
+      };
+    }
+    if (err.code === 'global_risk') {
+      const where = loc.where || '全局引流策略';
+      return {
+        text: `【${where}】开启了全局引流但尚未确认纯全局风险：${err.message || '请添加国内直连保护或确认纯全局。'}`,
+        locate,
+      };
+    }
+    if (err.code === 'group_empty') {
+      const gLabel = loc.where || `虚拟节点「${cid}」`;
+      return {
+        text: `${gLabel}没有可用的成员节点，请编辑该虚拟节点添加有效成员后再保存。`,
+        locate: null,
+      };
+    }
+    if (err.code === 'group_fallback_missing') {
+      const gLabel = loc.where || `虚拟节点「${cid}」`;
+      return {
+        text: `${gLabel}指定的兜底备用节点已失效，请编辑该虚拟节点重新选择兜底节点。`,
+        locate: null,
+      };
+    }
+    if (err.code === 'main_group_missing') {
+      const gLabel = loc.where || (cid ? `虚拟节点「${cid}」` : '主虚拟节点');
+      return {
+        text: `全局主出口绑定的${gLabel}不存在，请在「账号设置」重新选择主节点。`,
+        locate: null,
+      };
+    }
+    if (err.code === 'unsupported' || err.code === 'unsupported_node') {
+      const nPart = nodeLabel ? `${nodeLabel}` : '所选节点';
+      return {
+        text: `${prefix}${nPart}${refHint}不受当前固件能力或协议配置支持：${err.message || '请更换其他节点。'}`,
+        locate,
+      };
+    }
+    if (['invalid_chain', 'chain_endpoint', 'chain_same_source', 'chain_same_server', 'chain_host_unverified'].includes(err.code)) {
+      const nPart = nodeLabel ? `链式${nodeLabel}` : '链式节点';
+      return {
+        text: `${prefix}${nPart}${refHint}校验未通过：${err.message || '请检查链式中继与落地配置。'}`,
+        locate,
+      };
+    }
+    if (err.code === 'udp_unsupported') {
+      const nPart = nodeLabel ? `主${nodeLabel}` : '当前主节点';
+      return {
+        text: `${prefix}${nPart}不支持已开启的 UDP 转发，请关闭 UDP 代理或更换支持 UDP 的节点。`,
+        locate,
+      };
+    }
+    if (err.code === 'sidecar_unavailable') {
+      const nPart = nodeLabel || '目标节点';
+      const proto = err.field ? `（${err.field}）` : '';
+      return {
+        text: `${prefix}${nPart}${refHint}所需的旁路协议组件${proto}不可用：${err.message || '请更换节点或安装完整版插件。'}`,
+        locate,
+      };
+    }
+    if (err.code === 'slot_exhausted') {
+      const quota = (err.used != null && err.limit != null) ? `（已用 ${err.used}/${err.limit}）` : '';
+      return {
+        text: `${prefix}专属透明代理端口槽位已满${quota}，请暂停或精简部分设备分流卡。`,
+        locate,
+      };
+    }
+    if (err.code === 'xt_mac_v4') {
+      return {
+        text: `${prefix}固件内核缺少 IPv4 MAC 匹配模块（xt_mac），请将该设备改为按 IP 匹配。`,
+        locate,
+      };
+    }
+    if (err.code === 'udp_route_unavailable' || err.code === 'udp6_route_unavailable') {
+      return {
+        text: `${prefix}${err.message || '当前固件缺少所需的 UDP 透明路由支持，请关闭 UDP 代理后重试。'}`,
+        locate,
+      };
+    }
+    if (err.code === 'listener_busy') {
+      const portHint = err.used ? `（端口 ${err.used}）` : '';
+      return {
+        text: `透明代理监听端口被占用${portHint}：${err.message || '请检查端口冲突后重试。'}`,
+        locate,
+      };
+    }
+    if (err.code === 'main_unavailable') {
+      return {
+        text: '尚未选择有效主节点，请先在「账号设置」选择主节点后再应用分流配置。',
+        locate: null,
+      };
+    }
+    const baseMsg = err.message || '配置校验未通过，未应用更改。';
+    const nodeSuffix = (!prefix && nodeLabel) ? `${nodeLabel}${refHint}：` : (prefix && nodeLabel ? `（${nodeLabel}）` : '');
+    return {
+      text: `${prefix}${nodeSuffix}${baseMsg}`,
+      locate,
+    };
+  }
+
+  function formatPlanErrors(errors) {
+    const list = Array.isArray(errors) ? errors.filter(Boolean) : [];
+    if (!list.length) return { text: '配置校验未通过，未应用更改。', detail: '', locate: null };
+    const concrete = list.filter((e) => !SUMMARY_PLAN_ERROR_CODES.has(e?.code));
+    const ordered = concrete.length
+      ? [...concrete, ...list.filter((e) => e?.code === 'running_blocked')]
+      : list;
+    const formatted = [];
+    const seen = new Set();
+    for (const item of ordered) {
+      const res = formatPlanError(item);
+      if (res.text && !seen.has(res.text)) {
+        seen.add(res.text);
+        formatted.push(res);
+      }
+    }
+    if (!formatted.length) return { text: '配置校验未通过，未应用更改。', detail: '', locate: null };
+    const primary = formatted[0];
+    const rest = formatted.slice(1);
+    let detail = '';
+    if (rest.length) {
+      const shown = rest.slice(0, 4).map((item, i) => `${i + 2}. ${item.text}`);
+      if (rest.length > 4) shown.push(`…另有 ${rest.length - 4} 项（共 ${formatted.length} 项校验问题）`);
+      detail = `同时检测到其他校验问题：\n${shown.join('\n')}`;
+    }
+    return {
+      text: primary.text,
+      detail,
+      locate: primary.locate || formatted.find((x) => x.locate)?.locate || null,
+    };
   }
 
   function formatStructureError(issue, fallbackText = '') {
     if (!issue || typeof issue !== 'object') {
-      return (typeof fallbackText === 'string' && fallbackText.trim())
-        ? fallbackText.trim()
-        : '配置存在无效字段，请检查后重试。';
+      return {
+        text: (typeof fallbackText === 'string' && fallbackText.trim())
+          ? fallbackText.trim()
+          : '配置存在无效字段，请检查后重试。',
+        locate: null,
+      };
     }
     const path = String(issue.path || '');
     const msg = String(issue.message || '字段无效');
@@ -1076,40 +1358,88 @@ function createShuntStore(bridge, productionGuard = false) {
       port: '目标端口',
       ip: '匹配 IP',
       mac: '匹配 MAC',
+      custom_domains: '自定义域名',
+      custom_ips: '自定义 IP/CIDR',
+      protocol: '嗅探协议',
+      preset_id: '规则集',
+      target: '目标出站',
+      default_target: '兜底出站',
+      members: '适用设备成员',
     };
     const leafBase = leaf.replace(/\[\d+\]$/, '');
     const fieldHint = fieldLabels[leafBase] ? `「${fieldLabels[leafBase]}」` : (path ? `（${path}）` : '');
 
     if (issue.group_id || path.startsWith('node_groups')) {
+      const grpIdxMatch = /^node_groups\[(\d+)\]/.exec(path);
       const grp = issue.group_id
         ? (doc.node_groups || []).find((g) => g.id === issue.group_id)
-        : null;
+        : (grpIdxMatch ? (doc.node_groups || [])[Number(grpIdxMatch[1])] : null);
       const gLabel = grp?.name || issue.group_id || '虚拟节点';
-      return `虚拟节点「${gLabel}」${fieldHint}校验失败：${msg}`;
+      return { text: `虚拟节点「${gLabel}」${fieldHint}校验失败：${msg}`, locate: null };
     }
     if (path.startsWith('main_target')) {
-      return `全局主出口${fieldHint}校验失败：${msg}`;
+      return { text: `全局主出口${fieldHint}校验失败：${msg}`, locate: null };
     }
     if (issue.device_id || path.startsWith('devices')) {
+      const devIdxMatch = /^devices\[(\d+)\]/.exec(path);
+      const ruleIdxMatch = /\.rules\[(\d+)\]/.exec(path);
       const card = issue.device_id
         ? (doc.devices || []).find((d) => d.id === issue.device_id)
-        : null;
-      const cardLabel = card?.name || issue.device_id || '设备分流';
-      const rule = issue.rule_id
+        : (devIdxMatch ? (doc.devices || [])[Number(devIdxMatch[1])] : null);
+      const cardId = card?.id || issue.device_id || '';
+      const ruleObj = issue.rule_id
         ? (card?.rules || []).find((r) => r.id === issue.rule_id)
-        : null;
-      const where = rule ? `${cardLabel} · ${rule.name || rule.preset_id || rule.id}` : cardLabel;
-      return `高级分流「${where}」${fieldHint}校验失败：${msg}`;
+        : (ruleIdxMatch ? (card?.rules || [])[Number(ruleIdxMatch[1])] : null);
+      const ruleId = ruleObj?.id || issue.rule_id || (path.includes('.default_target') ? '__default__' : '');
+      const loc = cardId ? describeRuleLocation(cardId, ruleId) : { where: '设备分流', locate: null };
+      return {
+        text: `高级分流【${loc.where || '设备分流'}】${fieldHint}校验失败：${msg}`,
+        locate: loc.locate,
+      };
     }
     if (path.startsWith('default_gate') || path.startsWith('remaining_xray')) {
-      const hostLabel = (doc.devices || []).length ? '剩余主机' : '全部主机';
-      const rule = issue.rule_id
+      const ruleIdxMatch = /\.rules\[(\d+)\]/.exec(path);
+      const ruleObj = issue.rule_id
         ? (doc.remaining_xray?.rules || []).find((r) => r.id === issue.rule_id)
-        : null;
-      const where = rule ? `${hostLabel} · ${rule.name || rule.preset_id || rule.id}` : hostLabel;
-      return `高级分流「${where}」${fieldHint}校验失败：${msg}`;
+        : (ruleIdxMatch ? (doc.remaining_xray?.rules || [])[Number(ruleIdxMatch[1])] : null);
+      const ruleId = ruleObj?.id || issue.rule_id || (path.includes('.default_target') ? '__default__' : '');
+      const loc = describeRuleLocation('remaining_xray', ruleId);
+      return {
+        text: `高级分流【${loc.where}】${fieldHint}校验失败：${msg}`,
+        locate: loc.locate,
+      };
     }
-    return path ? `配置字段「${path}」校验失败：${msg}` : msg;
+    return { text: path ? `配置字段「${path}」校验失败：${msg}` : msg, locate: null };
+  }
+
+  function formatStructureErrors(issues, fallbackErrors = []) {
+    const list = Array.isArray(issues) ? issues.filter(Boolean) : [];
+    if (!list.length) {
+      const fb = Array.isArray(fallbackErrors) ? fallbackErrors[0] : fallbackErrors;
+      return { text: formatStructureError(null, fb).text, detail: '', locate: null };
+    }
+    const formatted = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const res = formatStructureError(list[i], Array.isArray(fallbackErrors) ? fallbackErrors[i] : '');
+      if (res.text && !seen.has(res.text)) {
+        seen.add(res.text);
+        formatted.push(res);
+      }
+    }
+    const primary = formatted[0];
+    const rest = formatted.slice(1);
+    let detail = '';
+    if (rest.length) {
+      const shown = rest.slice(0, 4).map((item, i) => `${i + 2}. ${item.text}`);
+      if (rest.length > 4) shown.push(`…另有 ${rest.length - 4} 项（共 ${formatted.length} 项字段问题）`);
+      detail = `同时存在其他字段问题：\n${shown.join('\n')}`;
+    }
+    return {
+      text: primary.text,
+      detail,
+      locate: primary.locate || formatted.find((x) => x.locate)?.locate || null,
+    };
   }
 
   // Bridge local UI global-ingress acknowledgements (JS preview tokens or prior server SHA-256)
@@ -1166,11 +1496,9 @@ function createShuntStore(bridge, productionGuard = false) {
     syncFromBridge();
     const struct = validateProfileStructure(profiles.value);
     if (!struct.ok) {
-      const firstIssue = struct.issues?.[0];
-      showBanner('error', formatStructureError(firstIssue, struct.errors?.[0]), { sticky: true });
-      const locCard = firstIssue?.device_id ||
-        (firstIssue?.path?.startsWith('remaining_xray') || firstIssue?.path?.startsWith('default_gate') ? 'remaining' : '');
-      if (locCard) emitLocate({ cardId: locCard, ruleId: firstIssue?.rule_id || '' });
+      const summary = formatStructureErrors(struct.issues, struct.errors);
+      showBanner('error', summary.text, { sticky: true, detail: summary.detail, locate: summary.locate });
+      if (summary.locate?.cardId) emitLocate({ ...summary.locate, silent: true });
       return null;
     }
     const seq = ++previewSeq;
@@ -1222,10 +1550,9 @@ function createShuntStore(bridge, productionGuard = false) {
       }
       const vnodeDraftAllowed = Boolean(plan.vnodeDraftOnly === true && plan.canSaveDraft === true && (draft || opts.allowVnodeDraftFallback));
       if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true) && !vnodeDraftAllowed) {
-        const first = plan.errors?.[0];
-        showBanner('error', formatPlanError(first), { sticky: true });
-        const locCard = first?.cardId || first?.deviceId || '';
-        if (locCard) emitLocate({ cardId: locCard, ruleId: first.ruleId || '' });
+        const summary = formatPlanErrors(plan.errors);
+        showBanner('error', summary.text, { sticky: true, detail: summary.detail, locate: summary.locate });
+        if (summary.locate?.cardId) emitLocate({ ...summary.locate, silent: true });
         return null;
       }
       const firstMissing = (plan.errors || []).find((e) => e?.code === 'missing');
@@ -1414,15 +1741,142 @@ function createShuntStore(bridge, productionGuard = false) {
     const tx = unresolved.value;
     if (!tx || saving.value) return;
     saving.value = true;
+    checkingStatus.value = true;
+    const at = nowClockStr();
     try {
       const status = await bridge.getApplyStatus?.(tx.requestId);
-      if (status?.done === true && acceptReceipt(tx, status.result)) return;
-    } catch {
-      // ignore
+      if (status?.done === true) {
+        if (acceptReceipt(tx, status.result)) return;
+        if (status.result?.ok === false) {
+          unresolved.value = null;
+          runtimeState.value = status.result.status === 'conflict' ? 'conflict' : 'failed';
+          showBanner('error', status.result.message || '原应用请求执行失败，已保留本地草稿。', {
+            sticky: true,
+            retryable: true,
+            detail: `请求 ${tx.requestId} · 查询于 ${at}`,
+          });
+          return;
+        }
+        showBanner('warn', '路由器返回了无法核验的回执，请点击「刷新状态」与路由器同步。', {
+          sticky: true,
+          detail: `请求 ${tx.requestId} · 查询于 ${at}`,
+        });
+        return;
+      }
+      if (status?.stage === 'applying') {
+        const step = status.stageDetail ? `（${status.stageDetail}）` : '';
+        showBanner('warn', `路由器仍在应用配置${step}，请稍候再点「查询结果」，暂勿重复提交。`, {
+          sticky: true,
+          detail: `请求 ${tx.requestId} · 查询于 ${at}`,
+        });
+        return;
+      }
+      if (status?.stage === 'not_found') {
+        const reason = status.message || '路由器未找到该应用请求记录。';
+        const errNote = tx.lastError ? `（中断原因：${tx.lastError}）` : '';
+        showBanner('warn', `${reason}${errNote} 请点击「刷新状态」核对当前运行配置并解锁。`, {
+          sticky: true,
+          detail: `请求 ${tx.requestId} · 查询于 ${at}`,
+        });
+        return;
+      }
+      if (status && status.ok === false) {
+        showBanner('warn', `${status.message || '无法核对原请求状态。'} 请点击「刷新状态」核对当前运行配置。`, {
+          sticky: true,
+          detail: `请求 ${tx.requestId} · 查询于 ${at}`,
+        });
+        return;
+      }
+      const errNote = tx.lastError ? `（${tx.lastError}）` : '';
+      showBanner('warn', `应用结果仍未确认${errNote}，请稍后再次「查询结果」或点击「刷新状态」，暂勿重复提交。`, {
+        sticky: true,
+        detail: `请求 ${tx.requestId} · 查询于 ${at}`,
+      });
+    } catch (err) {
+      showBanner('warn', `查询原请求状态失败：${err?.message || err}。可重试「查询结果」或点击「刷新状态」。`, {
+        sticky: true,
+        detail: `请求 ${tx.requestId} · 查询于 ${at}`,
+      });
     } finally {
       saving.value = false;
+      checkingStatus.value = false;
     }
-    showBanner('warn', '应用结果仍未确认，请查询原请求状态，暂勿重复提交。', { sticky: true, detail: tx.requestId });
+  }
+
+  async function syncAfterUnresolved() {
+    const tx = unresolved.value;
+    if (!tx || saving.value) return;
+    saving.value = true;
+    syncingStatus.value = true;
+    const at = nowClockStr();
+    const prevAppliedRev = tx.appliedRev ?? appliedRev.value;
+    try {
+      const useFast = typeof bridge?.loadCatalog === 'function';
+      const res = await bridge.loadProfiles(useFast ? { stage: 'fast', usePrefetch: false } : undefined);
+      const parsed = readLoadedProfiles(res);
+      if (parsed.error || !runningContextReady(res?.runningContext)) {
+        showBanner('error', `刷新路由器状态失败：${parsed.message || '未能取得有效运行上下文'}`, {
+          sticky: true,
+          detail: `尝试于 ${at}`,
+        });
+        return;
+      }
+      unresolved.value = null;
+      catalogRev.value = res.catalogRev ?? catalogRev.value;
+      rulesetRev.value = res.rulesetRev ?? rulesetRev.value;
+      savedProfiles.value = parsed.saved;
+      runningProfiles.value = parsed.running;
+      runningContext.value = snapshot(res.runningContext);
+      savedRev.value = res.savedRev;
+      appliedRev.value = res.appliedRev;
+
+      const appliedMatchesTx = res.appliedRev > prevAppliedRev &&
+        profileContent(parsed.running) === profileContent(tx.profiles);
+      if (appliedMatchesTx) {
+        runtimeState.value = res.runtimeState;
+        if (editGen.value === tx.gen) {
+          profiles.value = snapshot(parsed.saved);
+          bindLoadedServerGlobalAcks(profiles.value, context.value);
+          showBanner('success', `已与路由器同步：上次提交已生效（运行修订 #${res.appliedRev}）。`, {
+            detail: `同步于 ${at}`,
+          });
+        } else {
+          profiles.value.rev = res.savedRev;
+          showBanner('warn', `已与路由器同步：上次提交已生效（运行修订 #${res.appliedRev}），您之后的本地修改仍待应用。`, {
+            sticky: true,
+            detail: `同步于 ${at}`,
+          });
+        }
+      } else if (res.appliedRev > prevAppliedRev) {
+        runtimeState.value = 'conflict';
+        profiles.value.rev = res.savedRev;
+        showBanner('warn', `已与路由器同步：路由器运行配置已变更为修订 #${res.appliedRev}。您的本地草稿已保留，核对后可重新点击「应用」。`, {
+          sticky: true,
+          retryable: true,
+          detail: `同步于 ${at}`,
+        });
+      } else {
+        runtimeState.value = res.runtimeState;
+        profiles.value.rev = res.savedRev;
+        showBanner('info', `已与路由器同步（当前运行修订 #${res.appliedRev}）：上次提交未生效，您的本地修改已保留，可直接重新点击「应用」。`, {
+          sticky: true,
+          retryable: true,
+          detail: `同步于 ${at}`,
+        });
+      }
+      persistBootVNodeCache();
+      if (res.partialCatalog && typeof bridge?.loadCatalog === 'function') {
+        catalogPromise = hydrateCatalogInBackground(loadSeq, res.catalogRev);
+      }
+    } catch (err) {
+      showBanner('error', `刷新路由器状态失败：${err?.message || err}`, {
+        sticky: true,
+        detail: `尝试于 ${at}`,
+      });
+    } finally {
+      saving.value = false;
+      syncingStatus.value = false;
+    }
   }
 
   function openEarlyApplyUi(ui, opts = {}) {
@@ -1482,6 +1936,7 @@ function createShuntStore(bridge, productionGuard = false) {
       closeEarlyApplyUi(ui, openedEarly);
       return false;
     }
+    const prevRuntimeState = runtimeState.value;
     const useLogWindow = tx.needsRestart || tx.tier === 4;
     const titles = tierTitles(tx.tier);
     saving.value = true;
@@ -1510,6 +1965,8 @@ function createShuntStore(bridge, productionGuard = false) {
         showFallbackFeedback({ open: true, kind: 'toast', running: true, title: titles.busy, detail: '正在应用候选配置并核验运行状态', lines: [] });
       }
     }
+    let applyErr = null;
+    let rejectedRes = null;
     try {
       const res = await bridge.applyChanges(toRequest(tx));
       if (acceptReceipt(tx, res)) {
@@ -1536,18 +1993,43 @@ function createShuntStore(bridge, productionGuard = false) {
         }
         return Boolean(res.ok);
       }
-    } catch {
-      // fall through to unresolved check
+      if (res && res.ok === false) rejectedRes = res;
+    } catch (err) {
+      applyErr = err;
     } finally {
       saving.value = false;
     }
-    if (useLogWindow) {
-      if (ui?.finishRestartLog) ui.finishRestartLog(false, '连接中断或未收到回执，正在查询原请求结果…');
-      else applyFeedback.value.open = false;
-    } else {
-      if (ui?.hideHotToast) ui.hideHotToast();
-      else applyFeedback.value.open = false;
+    const closeApplyOverlay = (logNote) => {
+      if (useLogWindow) {
+        if (ui?.finishRestartLog) ui.finishRestartLog(false, logNote);
+        else applyFeedback.value.open = false;
+      } else {
+        if (ui?.hideHotToast) ui.hideHotToast();
+        else applyFeedback.value.open = false;
+      }
+    };
+    if (applyErr?._preAdmission === true) {
+      const msg = applyErr.message || '请求未送达路由器，请重试。';
+      closeApplyOverlay(`应用未提交：${msg}`);
+      runtimeState.value = prevRuntimeState === 'applying'
+        ? (draftPending.value ? 'draft_pending' : 'applied')
+        : prevRuntimeState;
+      showBanner('error', `应用未提交：${msg}`, { sticky: true, retryable: true });
+      return false;
     }
+    if (rejectedRes) {
+      const msg = rejectedRes.message || '应用失败，路由器拒绝了本次请求。';
+      closeApplyOverlay(msg);
+      runtimeState.value = rejectedRes.status === 'conflict' ? 'conflict' : 'failed';
+      showBanner('error', msg, {
+        sticky: true,
+        retryable: true,
+        detail: rejectedRes.status ? `状态：${rejectedRes.status} · 请求 ${tx.requestId}` : `请求 ${tx.requestId}`,
+      });
+      return false;
+    }
+    closeApplyOverlay('连接中断或未收到回执，正在查询原请求结果…');
+    tx.lastError = applyErr?.message || (rejectedRes ? '' : '连接中断或未收到匹配回执');
     unresolved.value = tx;
     runtimeState.value = 'unknown';
     await checkApplyStatus();
@@ -1788,6 +2270,8 @@ function createShuntStore(bridge, productionGuard = false) {
     diagnosticRaw,
     editGen,
     saving,
+    checkingStatus,
+    syncingStatus,
     planning,
     probing,
     lastProbedAt,
@@ -1825,6 +2309,11 @@ function createShuntStore(bridge, productionGuard = false) {
     commitProfilesImmediate,
     discardDraft,
     checkApplyStatus,
+    syncAfterUnresolved,
+    formatPlanError,
+    formatPlanErrors,
+    formatStructureError,
+    formatStructureErrors,
     triggerEditorApply,
     overrideGroup,
     probeGroups,

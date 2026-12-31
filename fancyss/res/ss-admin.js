@@ -343,8 +343,11 @@ function fssAdminProfileGrant(nonce, phase, method, requestId, digest, client) {
 		var params = ["profile-grant", nonce, phase, method, requestId, digest, client];
 		var expected = "FSS-GRANT." + id + "." + phase + "." + nonce;
 		function denied(xhr) {
-			var reason = xhr && xhr.status === 0 ? "授权请求未送达，请检查连接。" : "管理会话未获授权或已过期，请重新登录。";
-			reject(new Error(reason));
+			var isNet = xhr && xhr.status === 0;
+			var reason = isNet ? "授权请求未送达，请检查连接。" : "管理会话未获授权或已过期，请重新登录。";
+			var err = new Error(reason);
+			if (!isNet) err._authDenied = true;
+			reject(err);
 		}
 		var rpc = fssAdminRequestHttp(id, params, function(reply) {
 			if (typeof reply.result !== "string" || reply.result !== expected ||
@@ -356,7 +359,15 @@ function fssAdminProfileGrant(nonce, phase, method, requestId, digest, client) {
 				else if (reply.result === "busy") kind = "busy";
 				else if (String(reply.result).indexOf("FSS-GRANT.") === 0) kind = "mismatch";
 				if (window.console) console.warn("fancyss grant", phase, method, kind);
-				reject(new Error("授权回执不匹配，已停止提交。请查询原请求或刷新后重试。"));
+				var err = new Error(
+					reply.result === "busy"
+						? "路由器管理接口正忙，未提交本次更改，请稍后重试。"
+						: (reply.result === "FSS_DENIED"
+							? "管理会话未获授权或已过期，请重新登录。"
+							: "授权回执不匹配，已停止提交。请查询原请求或刷新后重试。")
+				);
+				if (reply.result === "busy" || reply.result === "FSS_DENIED") err._authDenied = true;
+				reject(err);
 				return;
 			}
 			resolve();
@@ -376,12 +387,16 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 		if (stage === "fast") execFlag = wantGz ? "2" : "4";
 		else if (stage === "catalog") execFlag = wantGz ? "3" : "5";
 	}
+	function markPreAdmission(err) {
+		if (err && typeof err === "object") err._preAdmission = true;
+		return err;
+	}
 	function rpcCall(params, timeoutMs) {
 		return new Promise(function(resolve, reject) {
 			var id = 100 + Math.floor(Math.random() * 99999900);
 			for (var i = 0; i < params.length; i++) {
 				if (typeof params[i] !== "string" || !/^[A-Za-z0-9._+/=-]+$/.test(params[i]) || /[\r\n]/.test(params[i])) {
-					reject(new Error("请求参数无效。"));
+					reject(markPreAdmission(new Error("请求参数无效。")));
 					return;
 				}
 			}
@@ -391,7 +406,9 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 				data: JSON.stringify({id: id, method: "ss_admin.sh", params: [params.join(",")], fields: {}}),
 				success: function(reply) {
 					if (!reply || typeof reply.result !== "string" || reply.result === "FSS_DENIED") {
-						reject(new Error("管理会话未获授权或已过期，请重新登录。"));
+						var err = new Error("管理会话未获授权或已过期，请重新登录。");
+						if (!reply || reply.result === "FSS_DENIED") err._preAdmission = true;
+						reject(err);
 						return;
 					}
 					resolve({id: id, result: reply.result});
@@ -415,9 +432,17 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 			var nonce = text.slice(20).trim();
 			if (!/^[a-f0-9]{32}$/.test(nonce)) return Promise.reject(new Error("回执状态无效。"));
 			if (Date.now() >= deadline) return Promise.reject(new Error("请求超时，请查询原请求结果。"));
-			return new Promise(function(resolve) { setTimeout(resolve, 400); }).then(function() {
-				return rpcCall(["profile-poll", nonce, requestId, client, gzFlag], 35000);
-			}).then(function(r) { return parseResponse(r.result, deadline); });
+			var poll = function(attempt) {
+				return new Promise(function(resolve) { setTimeout(resolve, attempt > 0 ? 1000 : 400); }).then(function() {
+					return rpcCall(["profile-poll", nonce, requestId, client, gzFlag], 35000);
+				}).catch(function(err) {
+					if (attempt < 3 && Date.now() < deadline && !(err && err._preAdmission)) {
+						return poll(attempt + 1);
+					}
+					throw err;
+				});
+			};
+			return poll(0).then(function(r) { return parseResponse(r.result, deadline); });
 		}
 		var m = /^(FSS-PROFILE(?:-GZ)?) ([\w-]+) ([1-9]\d{0,6}) ([a-f0-9]{64}) ([A-Za-z0-9+/=]+)$/.exec(text);
 		if (!m || m[2] !== requestId) return Promise.reject(new Error("响应不完整或与本次请求不匹配。"));
@@ -441,11 +466,12 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 	var partSize = 512;
 	var count = Math.ceil(b64.length / partSize);
 	return rpcCall(["profile-begin", String(count), method, requestId, String(bodyBytes.length), digest, client, gzFlag], 15000)
+		.catch(function(err) { throw markPreAdmission(err); })
 		.then(function(r) {
 			var expectedPrefix = "FSS-PROFILE-BEGIN." + r.id + ".";
-			if (r.result.indexOf(expectedPrefix) !== 0) throw new Error("分片传输初始化失败。");
+			if (r.result.indexOf(expectedPrefix) !== 0) throw markPreAdmission(new Error("分片传输初始化失败。"));
 			var nonce = r.result.slice(expectedPrefix.length);
-			if (!/^[a-f0-9]{32}$/.test(nonce)) throw new Error("分片传输令牌无效。");
+			if (!/^[a-f0-9]{32}$/.test(nonce)) throw markPreAdmission(new Error("分片传输令牌无效。"));
 			var p = Promise.resolve();
 			for (var i = 0; i < count; i++) {
 				(function(idx) {
@@ -457,7 +483,7 @@ function fssAdminProfileHttp(method, requestId, bodyBytes, digest, client, wantG
 					});
 				})(i);
 			}
-			return p.then(function() {
+			return p.catch(function(err) { throw markPreAdmission(err); }).then(function() {
 				return rpcCall(["profile-commit", nonce, method, requestId, digest, client, gzFlag], 35000);
 			}).then(function(cr) {
 				return parseResponse(cr.result, deadline);

@@ -9,6 +9,10 @@ FSS_HOST_RPC_LIBRARY=1
 
 run() { "$@"; }
 hot_log() { printf '%s\n' "$*" >>"$tier_work/log"; }
+live_fail_reason() {
+	[ -n "${txn_work:-}" ] && [ -n "${1:-}" ] && [ ! -s "$txn_work/fail.reason" ] &&
+		printf '%s\n' "$1" >"$txn_work/fail.reason" 2>/dev/null || :
+}
 apply_progress() {
 	[ -n "${FSS_APPLY_RESULT:-}" ] || return 0
 	printf 'running %s %s - %s -%s\n' "$1" "${FSS_APPLY_OLD_PID:--}" "${FSS_APPLY_OLD_TAG:--}" "${2:+ $2}" >"$FSS_APPLY_RESULT.tmp" && mv -f "$FSS_APPLY_RESULT.tmp" "$FSS_APPLY_RESULT"
@@ -130,7 +134,13 @@ live_material() {
 			if [ "$err_code" = invalid_port ]; then
 				need_helpers=1
 			else
-				[ -n "$err_msg" ] && echo "shunt: material_rejected: $err_msg" >&2 || echo "shunt: material_rejected" >&2
+				if [ -n "$err_msg" ]; then
+					echo "shunt: material_rejected: $err_msg" >&2
+					live_fail_reason "生成出站配置失败：${err_msg}"
+				else
+					echo "shunt: material_rejected" >&2
+					live_fail_reason "生成出站配置材料失败"
+				fi
 				return 1
 			fi
 		fi
@@ -140,20 +150,35 @@ live_material() {
 		rm -rf "$m" "$stage/helpers.json"
 		mkdir "$m" || return 1
 		fss_shunt_helpers helpers-stage live "$iface" "$key" &&
-			regular helpers.pending && read -r gen <helpers.pending || return 1
+			regular helpers.pending && read -r gen <helpers.pending || {
+			live_fail_reason "启动或准备旁路辅助代理进程失败"
+			return 1
+		}
 		echo "$gen" >"$tier_work/helpers.gen" || return 1
 		m="$root/$gen/material"
 	fi
-	(cd "$stage" && project_material "$m" "$key" "$tier_work/request") || return 1
+	(cd "$stage" && project_material "$m" "$key" "$tier_work/request") || {
+		live_fail_reason "装配运行配置目录失败"
+		return 1
+	}
 	jq -e --slurpfile old "$live/dual/dual.json" '
 		def layout: [.ingress,(.listeners|sort),.v4.sets,.v6.sets,.filterAAAA];
-		layout==($old[0]|layout)' "$stage/dual/dual.json" >/dev/null || return 1
+		layout==($old[0]|layout)' "$stage/dual/dual.json" >/dev/null || {
+		live_fail_reason "防火墙/监听拓扑已变化，超出原地热重载范围，请重启插件生效"
+		return 1
+	}
 	if slot_is_standalone "$live"; then
-		slot_is_standalone "$stage" && cmp -s "$live/core.json" "$stage/core.json" && cmp -s "$live/standalone.json" "$stage/standalone.json" || return 1
+		slot_is_standalone "$stage" && cmp -s "$live/core.json" "$stage/core.json" && cmp -s "$live/standalone.json" "$stage/standalone.json" || {
+			live_fail_reason "代理核心类型或独立核心配置已变化，需受控重启"
+			return 1
+		}
 	else
 		! slot_is_standalone "$stage" && check_xray_vnode_compat "$stage" && jq -e --slurpfile old "$live/xray.json" '
 			(.inbounds|sort_by(.tag))==($old[0].inbounds|sort_by(.tag)) and
-			((.api.services // [])|sort)==(($old[0].api.services // [])|sort)' "$stage/xray.json" >/dev/null || return 1
+			((.api.services // [])|sort)==(($old[0].api.services // [])|sort)' "$stage/xray.json" >/dev/null || {
+			live_fail_reason "Xray 入站监听或核心模块发生变化，需受控重启"
+			return 1
+		}
 	fi
 	if ! live_has dns; then
 		for file in regular.tokens shunt_ondemand_domains.txt shunt_ondemand_full.txt; do
@@ -406,42 +431,47 @@ live_prepare() {
 	mkdir "$stage" "$backup" || return 1
 	jq -ce .snapshot "$source_file" >"$tier_work/request" &&
 		jq -r '.steps[]' "$txn_work/confirmed.host" >"$tier_work/actions" || return 1
-	cmp -s "$live/owner" "$tier_work/owner" || return 1
+	cmp -s "$live/owner" "$tier_work/owner" || { live_fail_reason "运行槽位归属已变化，请刷新页面后重试"; return 1; }
 	(cd "$live" && md5sum -c files.md5 >/dev/null && listeners) &&
-		[ "$(cat "$live/ingress")" = "$iface $addr" ] || return 1
+		[ "$(cat "$live/ingress")" = "$iface $addr" ] || { live_fail_reason "运行槽位文件、监听端口或网桥 IP 已变化，建议重启插件后重试"; return 1; }
 	if [ -n "${FSS_OLD_KEY:-}" ] && [ -s "$live/snapshot.key" ] && [ "$(cat "$live/snapshot.key")" = "$FSS_OLD_KEY" ]; then
 		:
 	elif [ -s "$txn_work/old" ]; then
 		if ! jq -e --slurpfile prev "$live/snapshot" '.snapshot==$prev[0]' "$txn_work/old" >/dev/null; then
-			sync_rev_from "$txn_work/old" "$active" || return 1
+			sync_rev_from "$txn_work/old" "$active" || { live_fail_reason "运行快照修订同步失败"; return 1; }
 		fi
 	fi
-	live_helpers || return 1
+	live_helpers || { live_fail_reason "旁路辅助代理进程状态异常，请先重启插件恢复"; return 1; }
 	cp "$live/snapshot" "$live/files.md5" "$root/helpers.json" "$backup/" || return 1
 	[ ! -f "$live/snapshot.key" ] || cp "$live/snapshot.key" "$backup/" || return 1
 	[ ! -f "$live/core.json" ] || cp "$live/core.json" "$backup/" || return 1
 	[ -s "$tier_work/actions" ] || return 0
 	if slot_is_standalone "$live"; then
-		! live_has routing || return 1
+		! live_has routing || { live_fail_reason "当前核心为独立代理模式，不支持 Xray 路由原地热重载"; return 1; }
 	else
-		managed_core=$(hot_core_id) && [ -n "$managed_core" ] && echo "$managed_core" >"$tier_work/core" || return 1
+		managed_core=$(hot_core_id) && [ -n "$managed_core" ] && echo "$managed_core" >"$tier_work/core" || { live_fail_reason "Xray 核心进程或 10085 控制端口未就绪"; return 1; }
 	fi
-	live_material && live_tables_prepare || return 1
+	live_material || return 1
+	live_tables_prepare || { live_fail_reason "防火墙规则预校验（iptables-restore -t）未通过"; return 1; }
 	cp -R "$live/dual" "$live/ondemand" "$backup/" || return 1
 	if ! slot_is_standalone "$live"; then
 		mkdir "$HOT_WORK" || return 1
 		if live_has routing;then
-			local prep_rc=0
+			local prep_rc=0 _hlog=""
 			[ ! -s "$live/managed.tags" ] || cp "$live/managed.tags" "$HOT_WORK/old.owned" || return 1
 			hot_managed_prepare "$stage/xray.json" "" host || prep_rc=$?
-			[ "$prep_rc" = 0 ] || return "$prep_rc"
+			if [ "$prep_rc" != 0 ]; then
+				_hlog=$(tail -n 1 "$tier_work/log" 2>/dev/null | tr -d '\r' | cut -c1-120 || true)
+				live_fail_reason "Xray 路由热重载预检未通过${_hlog:+（${_hlog}）}"
+				return "$prep_rc"
+			fi
 		else
-			hot_check_live_rules "$XRAY_CONFIG" && hot_managed_handlers "$XRAY_CONFIG" || return 1
+			hot_check_live_rules "$XRAY_CONFIG" && hot_managed_handlers "$XRAY_CONFIG" || { live_fail_reason "当前运行态 Xray 规则与出站核验不一致"; return 1; }
 			jq -e --slurpfile old "$XRAY_CONFIG" '
 				.routing.rules==$old[0].routing.rules and
 				(.routing.balancers // [])==($old[0].routing.balancers // []) and
 				(.burstObservatory // null)==($old[0].burstObservatory // null) and
-				all(.outbounds[]; . as $b | any($old[0].outbounds[];.==$b))' "$stage/xray.json" >/dev/null || return 1
+				all(.outbounds[]; . as $b | any($old[0].outbounds[];.==$b))' "$stage/xray.json" >/dev/null || { live_fail_reason "Xray 路由或出站发生计划外变化"; return 1; }
 		fi
 	fi
 	if live_has dns; then
@@ -466,7 +496,7 @@ live_prepare() {
 				sed "s|$stage/|$live/|g" airport/ss_node_domains_airport_targets.tsv >airport/ss_node_domains_airport_targets.tsv.next &&
 					mv airport/ss_node_domains_airport_targets.tsv.next airport/ss_node_domains_airport_targets.tsv || exit 1
 			fi
-		) || return 1
+		) || { live_fail_reason "生成分流 DNS 运行配置失败"; return 1; }
 	fi
 	slot_is_standalone "$live" || hot_managed_core
 }
@@ -635,7 +665,7 @@ live_command() (
 	start=$(tier_clock)
 	live_prepare || rc=$?
 	if [ "$rc" = 0 ]; then
-		{ [ ! -s "$tier_work/actions" ] || live_reserve; } && : >"$tier_work/prepared" || rc=1
+		{ [ ! -s "$tier_work/actions" ] || live_reserve; } && : >"$tier_work/prepared" || { live_fail_reason "临时目录空间不足，无法预留回滚空间"; rc=1; }
 	fi
 	tier_record prepare "$start" || exit 1
 	if [ "$rc" = 0 ];then
@@ -643,12 +673,25 @@ live_command() (
 		cat-*) ( txn_id=""; tier_run "$txn_work/confirmed.host" ) || rc=1 ;;
 		*) tier_run "$txn_work/confirmed.host" || rc=1 ;;
 		esac
+		if [ "$rc" != 0 ] && [ ! -s "$txn_work/fail.reason" ]; then
+			local _last_step="" _last_log=""
+			_last_step=$(tail -n 1 "$tier_work/timing" 2>/dev/null | awk '{print $1}' || true)
+			_last_log=$(tail -n 1 "$tier_work/log" 2>/dev/null | tr -d '\r' | cut -c1-120 || true)
+			case "$_last_step" in
+			static) _last_step="切换静态地址集合" ;;
+			firewall) _last_step="更新设备入口与防火墙规则" ;;
+			dns) _last_step="重载分流 DNS 与地址集合" ;;
+			routing) _last_step="热更新 Xray 分流规则与出站" ;;
+			cron) _last_step="更新定时任务" ;;
+			esac
+			live_fail_reason "热切换步骤${_last_step:+「${_last_step}」}执行失败${_last_log:+（${_last_log}）}"
+		fi
 	fi
 	# Keep step timings when the job shares /tmp with the generation and
 	# the final publication runs out of space.
 	cp "$tier_work/timing" "$txn_work/execution" || exit 1
 	if [ "$rc" = 0 ];then
-		: >"$tier_work/publishing" && live_publish "$stage" || rc=1
+		: >"$tier_work/publishing" && live_publish "$stage" || { live_fail_reason "写入新运行快照失败，请检查 /tmp 剩余空间"; rc=1; }
 	fi
 	# Inline local verification right after publish for Tier 0/1/2 (no DNS restart),
 	# eliminating a redundant cold ss_shunt_engine.sh verify local process spawn.
@@ -656,6 +699,7 @@ live_command() (
 		if ( cd "$live" && listeners && verify_firewall_sets ); then
 			printf '%s %s\n' "$txn_id" "${FSS_CANDIDATE_KEY:-}" >"$txn_work/live.verified" 2>/dev/null || :
 		else
+			live_fail_reason "热切换后监听端口或防火墙集合核验未通过"
 			rc=1
 		fi
 	fi

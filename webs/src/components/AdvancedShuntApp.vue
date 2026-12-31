@@ -76,6 +76,8 @@ const {
   diagnosticRaw,
   editGen,
   saving,
+  checkingStatus,
+  syncingStatus,
   planning,
   unresolved,
   context,
@@ -105,6 +107,7 @@ const {
   handleSaveDraft,
   discardDraft,
   checkApplyStatus,
+  syncAfterUnresolved,
   downloadDiagnosticJson,
   nodesHostSnapshot,
   nodeDisplayIndexMap,
@@ -337,24 +340,38 @@ onBeforeUnmount(() => {
 });
 
 // ==================== Locate & Expand Helper ====================
-async function locateTarget({ cardId, ruleId = '' }) {
+async function locateTarget({ cardId, ruleId = '', silent = false }) {
   if (!cardId) return;
-  if (cardId !== 'remaining_xray' && cardId !== 'default_kernel' &&
-      !profiles.value.devices.some(c => c.id === cardId)) {
-    showBanner('warn', '该设备仅存在于运行版，当前草稿中无法定位。');
+  let targetCardId = String(cardId);
+  if (targetCardId === 'remaining' || targetCardId === '__remaining__' ||
+      targetCardId === 'remaining_xray' || targetCardId === 'default_kernel') {
+    targetCardId = remainingCard.value.id;
+  }
+  if (targetCardId !== remainingCard.value.id &&
+      !profiles.value.devices.some(c => c.id === targetCardId)) {
+    if (!silent) showBanner('warn', '该设备仅存在于运行版，当前草稿中无法定位。');
     return;
   }
   await nextTick();
-  setExpandedCard(cardId, true);
-  locateHighlight.value = { cardId, ruleId };
+  setExpandedCard(targetCardId, true);
+  locateHighlight.value = { cardId: targetCardId, ruleId };
   if (locateTimer) clearTimeout(locateTimer);
   locateTimer = setTimeout(() => {
     locateHighlight.value = null;
-  }, 4500);
+  }, 5500);
   await nextTick();
-  const el = document.getElementById(`fss-card-${cardId}`);
-  if (el && typeof el.scrollIntoView === 'function') {
-    el.scrollIntoView({ behavior: 'smooth', block: el.offsetHeight > window.innerHeight * .8 ? 'start' : 'center' });
+  const cardEl = document.getElementById(`fss-card-${targetCardId}`);
+  if (!cardEl) return;
+  let focusEl = null;
+  if (ruleId) {
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(ruleId)
+      : String(ruleId).replace(/["\\]/g, '\\$&');
+    focusEl = cardEl.querySelector(`[data-rule-id="${escaped}"]`);
+  }
+  const scrollEl = focusEl || cardEl;
+  if (scrollEl && typeof scrollEl.scrollIntoView === 'function') {
+    scrollEl.scrollIntoView({ behavior: 'smooth', block: scrollEl.offsetHeight > window.innerHeight * .8 ? 'start' : 'center' });
   }
 }
 
@@ -973,11 +990,24 @@ function handleAckGlobal(cardKey) {
             @click="statusBanner = null"
           >×</button>
           <button
+            v-if="statusBanner?.locate?.cardId"
+            type="button"
+            class="fss-btn fss-btn--sm"
+            @click="locateTarget({ ...statusBanner.locate, silent: true })"
+          >定位问题</button>
+          <button
             v-if="draftPending && !unresolved && bridge?.discardDraft"
             type="button" class="fss-btn fss-btn--sm" :disabled="saving || planning"
             @click="discardDraft"
           >放弃草稿</button>
-          <button v-if="unresolved" type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="checkApplyStatus">查询结果</button>
+          <template v-if="unresolved">
+            <button type="button" class="fss-btn fss-btn--sm" :disabled="saving" @click="checkApplyStatus">
+              {{ checkingStatus ? '查询中...' : '查询结果' }}
+            </button>
+            <button type="button" class="fss-btn fss-btn--primary fss-btn--sm" :disabled="saving" @click="syncAfterUnresolved">
+              {{ syncingStatus ? '刷新中...' : '刷新状态' }}
+            </button>
+          </template>
           <button
             v-else-if="dirty && runtimeState === 'disabled'"
             type="button"
@@ -1470,6 +1500,12 @@ function handleAckGlobal(cardKey) {
 }
 .fss-savebar-detail {
   font-size: 10.5px;
+  color: var(--fss-text-2);
+  white-space: pre-line;
+  margin-top: 2px;
+  line-height: 1.45;
+}
+.fss-savebar.is-error .fss-savebar-detail {
   color: var(--fss-block-text);
 }
 .fss-savebar-actions {

@@ -524,7 +524,7 @@ detachB();
   await dStore.reloadFromBridge();
   const okBlocked = await dStore.handleSaveDraft();
   assert.equal(okBlocked, false);
-  assert.match(dStore.statusBanner.value?.text || '', /其余设备 · AI 服务/, 'missing error banner must pinpoint exact card and rule');
+  assert.match(dStore.statusBanner.value?.text || '', /剩余主机 · 规则 #1「AI 服务」/, 'missing error banner must pinpoint exact card and rule');
   assert.match(dStore.statusBanner.value?.text || '', /#59/, 'missing error banner must mention deleted node id');
   detachD();
 
@@ -603,7 +603,7 @@ detachB();
   assert.equal(applyCalled, false, 'applyChanges must remain uncalled');
   assert.equal(vStore.statusBanner.value?.tone, 'warn');
   assert.match(vStore.statusBanner.value?.text || '', /虚拟节点已保存/);
-  assert.match(vStore.statusBanner.value?.text || '', /其余设备 · AI 服务/);
+  assert.match(vStore.statusBanner.value?.text || '', /剩余主机 · 规则 #1「AI 服务」/);
   detachV();
 
   // GroupEditorModal Step 1 must not show the legacy 启用状态 checkbox
@@ -712,7 +712,7 @@ detachB();
   assert.equal(txA, null);
   assert.notEqual(errStore.statusBanner.value?.text, '配置存在无效字段，请检查后重试。');
   assert.match(errStore.statusBanner.value?.text || '', /高级分流.*剩余主机.*自定义端口/);
-  assert.equal(located[located.length - 1]?.cardId, 'remaining');
+  assert.equal(located[located.length - 1]?.cardId, 'remaining_xray');
   // Case B: device card custom_ports invalid
   errStore.profiles.value.default_gate.ports = 'common';
   errStore.profiles.value.devices[0].gate.ports = 'custom';

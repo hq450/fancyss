@@ -142,17 +142,22 @@ export function profileTransport({
     }
     return data;
   }
+  function preAdmissionError(msg) {
+    const err = new Error(msg);
+    err._preAdmission = true;
+    return err;
+  }
   async function exchangeHttp(method, id, body, digest, wantGz, stage) {
     const http = getHttp();
-    if (!http) throw new Error('WebSocket 不可用且未找到 HTTP 回退接口。');
+    if (!http) throw preAdmissionError('WebSocket 不可用且未找到 HTTP 回退接口。');
     const res = await http(method, id, body, digest, client, wantGz, stage);
     return verifyAndDecode(method, id, res.bytes, res.length, res.hash, !!res.compressed);
   }
   return async function exchange(method, params, opts = {}) {
     const id = params.requestId || token();
-    if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || /[\r\n]/.test(id)) throw new Error('请求编号无效。');
+    if (typeof id!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || /[\r\n]/.test(id)) throw preAdmissionError('请求编号无效。');
     const body = new TextEncoder().encode(JSON.stringify({...params,requestId:id,method}));
-    if (body.length > 1048576) throw new Error('高级分流请求超过 1 MiB。');
+    if (body.length > 1048576) throw preAdmissionError('高级分流请求超过 1 MiB。');
     const digest = profileDigest(body);
     const fastRead = method === 'loadProfiles' && (!params || Object.keys(params).length === 0);
     const readStage = fastRead && (opts.stage === 'fast' || opts.stage === 'catalog') ? opts.stage : '';
@@ -165,10 +170,10 @@ export function profileTransport({
     try {
       return await new Promise((resolve,reject) => {
         let socket;
-        try { socket = open(); } catch (e) { const err = new Error('连接已断开，请查询原请求结果。'); err._wsOpenFailed = true; reject(err); return; }
-        let state = fastRead ? 'read' : 'open', nonce, length, hash, compressed = false, offset = 0, chunks = [], finished = false, opened = false;
-        const timer = setTimeout(() => fail('请求超时，请查询原请求结果。'), 300000);
-        const openTimer = !customConnect ? setTimeout(() => { if (!opened) fail('连接已断开，请查询原请求结果。', true); }, 2500) : null;
+        try { socket = open(); } catch (e) { const err = preAdmissionError('无法建立 WebSocket 连接，请重试。'); err._wsOpenFailed = true; reject(err); return; }
+        let state = fastRead ? 'read' : 'open', nonce, length, hash, compressed = false, offset = 0, chunks = [], finished = false, opened = false, dispatched = false;
+        const timer = setTimeout(() => fail(dispatched ? '请求超时，请查询原请求结果。' : '请求超时（未送达路由器），请重试。'), 300000);
+        const openTimer = !customConnect ? setTimeout(() => { if (!opened) fail('连接超时（未建立通道），请重试。', true, true); }, 2500) : null;
         function finish(error,data) {
           if (finished) return;
           finished = true;
@@ -177,9 +182,10 @@ export function profileTransport({
           try { socket.close(); } catch {}
           if (error) reject(error); else resolve(data);
         }
-        function fail(s, openFail = false) {
+        function fail(s, openFail = false, preAdmission = !dispatched) {
           const err = new Error(s || '响应不完整或与本次请求不匹配。');
           if (openFail) err._wsOpenFailed = true;
+          if (preAdmission) err._preAdmission = true;
           finish(err);
         }
         function sendChunks(readyNonce) {
@@ -189,9 +195,14 @@ export function profileTransport({
             const part = body.subarray(i*1536,(i+1)*1536);
             socket.send('PART ' + i + ' ' + btoa(String.fromCharCode(...part)));
           }
+          dispatched = true;
           socket.send('END ' + nonce);
         }
-        socket.onerror = socket.onclose = () => fail('连接已断开，请查询原请求结果。', !opened);
+        socket.onerror = socket.onclose = () => fail(
+          dispatched ? '连接已断开，请查询原请求结果。' : '与路由器的连接已断开（请求尚未提交），请重试。',
+          !opened,
+          !dispatched
+        );
         socket.onopen = () => {
           opened = true;
           if (openTimer) clearTimeout(openTimer);
@@ -205,12 +216,20 @@ export function profileTransport({
           if (finished) return;
           try {
             const line = String(event.data);
-            if (line === 'FSS-DENIED') return fail('登录已失效或请求未通过校验。');
+            if (line === 'FSS-DENIED') return fail('登录已失效或请求未通过校验，请重新登录后重试。', false, state !== 'header' && state !== 'data');
             const auth = /^PROFILE-AUTH (open|commit|read) ([0-9a-f]{32})$/.exec(line);
             if (auth && auth[1] === state && (!nonce || auth[2] === nonce)) {
               const phase = state;
               nonce = auth[2]; state = 'authorizing';
-              await grant(nonce,phase,method,id,digest,client);
+              if (phase === 'commit') dispatched = true;
+              try {
+                await grant(nonce,phase,method,id,digest,client);
+              } catch (gErr) {
+                if (gErr && typeof gErr === 'object' && (phase !== 'commit' || gErr._authDenied)) {
+                  gErr._preAdmission = true;
+                }
+                throw gErr;
+              }
               if (finished) return;
               state = phase === 'open' ? 'ready' : 'accepted';
               socket.send('confirm ' + phase + ' ' + nonce);
@@ -219,6 +238,7 @@ export function profileTransport({
               if (nonce && readyNonce !== nonce) return fail();
               sendChunks(readyNonce);
             } else if ((state === 'accepted' || state === 'read' || state === 'commit') && line === 'PROFILE-ACCEPTED ' + id) {
+              dispatched = true;
               state = 'header';
             } else if (state === 'header') {
               const m = /^(PROFILE-RESULT(?:-GZ)?) ([\w-]+) ([1-9]\d{0,6}) ([a-f0-9]{64})$/.exec(line);
@@ -236,7 +256,10 @@ export function profileTransport({
               if (!m || +m[1]!==chunks.length || offset + m[2].length > expectedB64) return fail();
               chunks.push(m[2]); offset+=m[2].length;
             } else fail();
-          } catch (err) { finish(err); }
+          } catch (err) {
+            if (!dispatched && err && typeof err === 'object') err._preAdmission = true;
+            finish(err);
+          }
         };
       });
     } catch (err) {
@@ -290,13 +313,26 @@ export function createFssBridge(options={}) {
   const listeners=new Set();
   async function commit(method,req) {
     clearPrefetch();
-    if(!req?.requestId || !req.planId || !req.candidateDigest) throw new Error('缺少预览凭据。');
+    if(!req?.requestId || !req.planId || !req.candidateDigest) {
+      const err = new Error('缺少预览凭据。');
+      err._preAdmission = true;
+      throw err;
+    }
     if (options.pageScope && previewScope!==pageScope()) return {...req,ok:false,conflict:true,status:'conflict',message:'页面设置已变化，请重试。'};
     const res=await send(method,req);
+    if (!res || typeof res.ok !== 'boolean') throw new Error('未取得对应的操作回执。');
+    if (!res.ok) {
+      if ((res.baseRev !== undefined && res.baseRev !== null && res.baseRev !== req.baseRev) ||
+          (res.planId !== undefined && res.planId !== null && res.planId !== req.planId) ||
+          (res.candidateDigest !== undefined && res.candidateDigest !== null && res.candidateDigest !== req.candidateDigest)) {
+        throw new Error('未取得对应的操作回执。');
+      }
+      return res;
+    }
     if (res.baseRev!==req.baseRev || res.planId!==req.planId || res.candidateDigest!==req.candidateDigest ||
-        (res.ok && (!Number.isSafeInteger(res.savedRev) ||
+        !Number.isSafeInteger(res.savedRev) ||
         (method==='applyChanges' ? !['applied','noop'].includes(res.status) || res.appliedRev!==res.savedRev || res.savedRev<req.baseRev :
-          res.status!=='saved' || res.savedRev<=req.baseRev)))) throw new Error('未取得对应的操作回执。');
+          res.status!=='saved' || res.savedRev<=req.baseRev)) throw new Error('未取得对应的操作回执。');
     return res;
   }
   return {
@@ -390,8 +426,21 @@ export function createFssBridge(options={}) {
     applyChanges:req=>commit('applyChanges',req),
     async getApplyStatus(requestId) {
       const status=await send('getApplyStatus',{requestId});
-      if(!status.ok || typeof status.done!=='boolean' || (status.done && (!status.result ||
-        status.result.requestId!==requestId || status.result.method!=='applyChanges'))) throw new Error('无法核对原请求结果。');
+      if (!status || typeof status !== 'object' || typeof status.ok !== 'boolean') {
+        throw new Error('无法核对原请求结果（路由器响应格式无效）。');
+      }
+      if (!status.ok) {
+        return {
+          ok: false,
+          done: false,
+          stage: status.status || 'error',
+          message: status.message || '无法核对原请求结果。',
+        };
+      }
+      if (typeof status.done !== 'boolean' || (status.done && (!status.result ||
+        status.result.requestId!==requestId || status.result.method!=='applyChanges'))) {
+        throw new Error('无法核对原请求结果。');
+      }
       return status;
     }
   };

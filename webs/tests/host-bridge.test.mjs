@@ -399,4 +399,67 @@ await assert.rejects(fake(valid).applyChanges({...request,profiles:{junk:'x'.rep
   await assert.rejects(bridge.loadCatalog());
 }
 
-console.log('10 digest lengths, pure WS, multi-chunk 768B 200-node catalog, two-stage fast+catalog, prefetch cache, gzip+dedup, HTTP fallback and 17 error paths passed');
+// Structured error passthrough in commit(), rich getApplyStatus stages, and _preAdmission tagging.
+{
+  // 1. commit('applyChanges') returns structured ok:false error even without planId/candidateDigest.
+  const bridgeErr = { ok: false, status: 'failed', method: 'applyChanges', requestId: id, message: '未取得有效回执（Xray 校验失败）' };
+  const res = await fake(bridgeErr).applyChanges(request);
+  assert.equal(res.ok, false);
+  assert.equal(res.status, 'failed');
+  assert.match(res.message, /Xray 校验失败/);
+
+  // Mismatched planId on ok:false must still be rejected.
+  await assert.rejects(fake({ ...bridgeErr, planId: 'wrong_plan' }).applyChanges(request));
+
+  // 2. getApplyStatus returns structured ok:false (e.g. denied) and stage:not_found/applying cleanly.
+  const denied = await fake({ ok: false, status: 'denied', method: 'getApplyStatus', requestId: id, message: '会话不匹配' }).getApplyStatus(id);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.done, false);
+  assert.equal(denied.stage, 'denied');
+  assert.equal(denied.message, '会话不匹配');
+
+  const notFound = await fake({ ok: true, method: 'getApplyStatus', requestId: id, done: false, stage: 'not_found', message: '未找到记录' }).getApplyStatus(id);
+  assert.equal(notFound.ok, true);
+  assert.equal(notFound.done, false);
+  assert.equal(notFound.stage, 'not_found');
+
+  const applying = await fake({ ok: true, method: 'getApplyStatus', requestId: id, done: false, stage: 'applying', stageDetail: '正在重载 DNS' }).getApplyStatus(id);
+  assert.equal(applying.stage, 'applying');
+  assert.equal(applying.stageDetail, '正在重载 DNS');
+
+  // 3. Pre-admission FSS-DENIED before END sets _preAdmission = true; post-ACCEPTED close does not.
+  const connectDenied = () => {
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    const socket = { close() {}, send(pkt) { if (pkt.startsWith('BEGIN ')) emit('FSS-DENIED'); } };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  let caughtPre = null;
+  try {
+    await createFssBridge({ connect: connectDenied, client: nonce, grant: async () => {} }).applyChanges(request);
+  } catch (e) { caughtPre = e; }
+  assert.ok(caughtPre && caughtPre._preAdmission === true, 'FSS-DENIED before END must be _preAdmission');
+
+  const connectMidDrop = () => {
+    const emit = data => queueMicrotask(() => socket.onmessage({ data }));
+    const socket = {
+      close() {},
+      send(pkt) {
+        if (pkt.startsWith('BEGIN ')) emit('PROFILE-READY ' + nonce);
+        if (pkt === 'END ' + nonce) {
+          emit('PROFILE-ACCEPTED ' + id);
+          queueMicrotask(() => socket.onclose());
+        }
+      },
+    };
+    queueMicrotask(() => socket.onopen());
+    return socket;
+  };
+  let caughtPost = null;
+  try {
+    await createFssBridge({ connect: connectMidDrop, client: nonce, grant: async () => {} }).applyChanges(request);
+  } catch (e) { caughtPost = e; }
+  assert.ok(caughtPost && !caughtPost._preAdmission, 'socket drop after END/ACCEPTED must NOT be _preAdmission');
+}
+
+console.log('10 digest lengths, pure WS, multi-chunk 768B 200-node catalog, two-stage fast+catalog, prefetch cache, gzip+dedup, HTTP fallback, preAdmission/getApplyStatus and error paths passed');

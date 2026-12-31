@@ -28,9 +28,10 @@ async function mount(bridge = createMockBridge(), productionGuard = false) {
     defineProps: () => ({ bridge, productionGuard }), clearTimeout: noop, setTimeout: noop, window: { confirm: () => true },
   };
   const app = vm.runInNewContext(setup.slice(setup.indexOf('const props = defineProps')) + `
-    ;({ profiles, savedProfiles, runningProfiles, savedRev, appliedRev, applyFeedback, headerStatusChip, dirty,
+    ;({ store, profiles, savedProfiles, runningProfiles, savedRev, appliedRev, applyFeedback, headerStatusChip, dirty,
       loadState, isReadOnlyBlocked, statusBanner, runtimeState, unsaved, draftPending, livePlan, proxyIpv6, context,
-      updateDefaultKernel, handleSaveDraft, discardDraft, handleDirectApply, prepareTransaction, checkApplyStatus,
+      unresolved, updateDefaultKernel, handleSaveDraft, discardDraft, handleDirectApply, prepareTransaction,
+      checkApplyStatus, syncAfterUnresolved, locateTarget,
       saveDevice, deleteDevice, toggleDevice, moveDevice, updateDeviceMode, handleUpdateGate,
       handleDeleteRule, performUndo, requestSwitchGlobal, confirmSwitchGlobal, handleAckGlobal,
       remainingDirect, remainingCard, usesRemainingTree,
@@ -602,4 +603,107 @@ for (const [behavior, expected] of [['fail_rollback', 'rolled_back'], ['fail_rol
   assert.equal(tx2.profiles.devices.find((d) => d.id === 'dev_pure_global').global_ack_digest, SRV_DIGEST_2);
 }
 
-console.log('PASS: schema migration, device order, dormant rules, snapshots, draft, preview, recovery, rollback, undo and CN protection');
+// Pre-admission errors must NOT trap user in unresolved; checkApplyStatus reports live stages;
+// syncAfterUnresolved unlocks and preserves local edits or reconciles applied rev.
+{
+  const b = createMockBridge();
+  const a = await mount({
+    ...b,
+    applyChanges: async () => {
+      const e = new Error('登录已失效，请重新登录。');
+      e._preAdmission = true;
+      throw e;
+    },
+  });
+  change(a);
+  const ok = await a.handleDirectApply();
+  assert.equal(ok, false);
+  assert.equal(a.unresolved.value, null, 'pre-admission failure must not enter unresolved');
+  assert.equal(a.runtimeState.value, 'applied');
+  assert.equal(a.statusBanner.value?.retryable, true);
+  assert.match(a.statusBanner.value?.text || '', /应用未提交.*登录已失效/);
+}
+{
+  const b = createMockBridge();
+  let statusReply = { ok: true, done: false, stage: 'applying', stageDetail: '热重载防火墙' };
+  const a = await mount({
+    ...b,
+    applyChanges: async () => { throw new Error('连接已断开'); },
+    getApplyStatus: async () => statusReply,
+  });
+  change(a);
+  await a.handleDirectApply();
+  assert.ok(a.unresolved.value, 'mid-flight disconnect enters unresolved');
+  assert.match(a.statusBanner.value?.text || '', /热重载防火墙/);
+  assert.match(a.statusBanner.value?.detail || '', /查询于 \d\d:\d\d:\d\d/);
+
+  statusReply = { ok: true, done: false, stage: 'not_found', message: '路由器未找到该应用请求记录。' };
+  await a.checkApplyStatus();
+  assert.match(a.statusBanner.value?.text || '', /未找到该应用请求记录/);
+  assert.match(a.statusBanner.value?.text || '', /刷新状态/);
+
+  // syncAfterUnresolved when router did NOT apply preserves local draft and unlocks apply button.
+  const localBeforeSync = transaction.profileContent(a.profiles.value);
+  await a.syncAfterUnresolved();
+  assert.equal(a.unresolved.value, null, 'syncAfterUnresolved must clear unresolved');
+  assert.equal(transaction.profileContent(a.profiles.value), localBeforeSync, 'local draft must be preserved');
+  assert.equal(a.dirty.value, true);
+  assert.match(a.statusBanner.value?.text || '', /上次提交未生效.*本地修改已保留/);
+}
+{
+  // syncAfterUnresolved when router DID actually apply reconciles appliedRev and clears dirty.
+  const b = createMockBridge();
+  const a = await mount({
+    ...b,
+    applyChanges: async (req) => {
+      await b.applyChanges(req);
+      throw new Error('drop after commit');
+    },
+    getApplyStatus: async () => ({ ok: false, done: false, stage: 'denied', message: '会话已变更' }),
+  });
+  change(a);
+  await a.handleDirectApply();
+  assert.ok(a.unresolved.value);
+  assert.match(a.statusBanner.value?.text || '', /会话已变更/);
+
+  await a.syncAfterUnresolved();
+  assert.equal(a.unresolved.value, null);
+  assert.equal(a.appliedRev.value, 2);
+  assert.equal(a.dirty.value, false);
+  assert.match(a.statusBanner.value?.text || '', /上次提交已生效.*#2/);
+}
+{
+  // Pinpointed error formatting: 1-based rule index, preset ID, multi-error detail,
+  // virtual-node errors never overwrite banner with "仅存在于运行版", and remaining_xray locate works.
+  const b = createMockBridge();
+  const a = await mount(b);
+  const firstRemRule = a.profiles.value.remaining_xray.rules[0];
+  const res = a.store.formatPlanErrors([
+    { code: 'routing_unresolved', message: '活动引用无效，未生成可误用的部分路由或 DNS 候选。' },
+    { code: 'unresolved_preset', deviceId: 'remaining_xray', ruleId: firstRemRule.id, field: 'my_deleted_set', message: '规则集缺失' },
+    { code: 'missing', deviceId: 'xc_pc', ruleId: 'r_pc_ai', nodeId: '999', message: '节点失效' },
+    { code: 'group_empty', deviceId: 'grp_test', message: '空分组' },
+  ]);
+  assert.match(res.text, /规则 #1/);
+  assert.match(res.text, /my_deleted_set/);
+  assert.equal(res.locate?.cardId, 'remaining_xray');
+  assert.equal(res.locate?.ruleId, firstRemRule.id);
+  assert.match(res.detail, /2\..*节点 #999/);
+  assert.match(res.detail, /3\..*虚拟节点「grp_test」/);
+  assert.doesNotMatch(res.text + res.detail, /活动引用无效，未生成可误用的部分路由/, 'summary routing_unresolved must be suppressed when concrete errors exist');
+
+  // Auto-locate with silent:true on unknown/virtual card must NEVER overwrite the error banner.
+  a.store.showBanner('error', res.text, { sticky: true });
+  await a.locateTarget({ cardId: 'grp_test', silent: true });
+  assert.equal(a.statusBanner.value?.text, res.text);
+
+  // Structure error pinpointing for remaining_xray rule.
+  const sErr = a.store.formatStructureErrors([
+    { path: 'remaining_xray.rules[0].port', rule_id: firstRemRule.id, message: '端口格式无效' },
+  ]);
+  assert.match(sErr.text, /规则 #1.*「目标端口」.*端口格式无效/);
+  assert.equal(sErr.locate?.cardId, 'remaining_xray');
+  assert.equal(sErr.locate?.ruleId, firstRemRule.id);
+}
+
+console.log('PASS: schema migration, device order, dormant rules, snapshots, draft, preview, recovery, rollback, undo, CN protection, unresolved reconciliation and pinpointed error diagnostics');

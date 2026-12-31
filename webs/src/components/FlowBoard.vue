@@ -1368,6 +1368,7 @@ watch(
         <div
           v-for="(rule, idx) in rules"
           :key="rule.id"
+          :data-rule-id="rule.id"
           class="fss-list-row"
           v-reorder="{ group: 'rule', index: idx, disabled: rules.length < 2, move: moveRule }"
           :class="{
@@ -1425,7 +1426,7 @@ watch(
           </div>
         </div>
 
-        <div v-if="!isOnDemand" class="fss-list-row fss-list-row--def" role="button" tabindex="0"
+        <div v-if="!isOnDemand" data-rule-id="__default__" class="fss-list-row fss-list-row--def" role="button" tabindex="0"
           @keydown.enter.prevent="emit('edit-default')" @keydown.space.prevent="emit('edit-default')" @click="emit('edit-default')">
           <div class="fss-list-main">
             <div class="fss-list-top">
@@ -1561,6 +1562,7 @@ watch(
           <div
             v-for="(rule, idx) in rules"
             :key="rule.id"
+            :data-rule-id="rule.id"
             :ref="(el) => setXRuleRef(rule.id, el)"
             class="fss-rule-card"
             v-reorder="{ group: 'rule', index: idx, disabled: rules.length < 2, move: moveRule }"
@@ -1704,6 +1706,7 @@ watch(
           <!-- Pinned Catch-all (chnroute / all: editable default; on_demand: implicit direct) -->
           <div
             v-if="!isOnDemand"
+            data-rule-id="__default__"
             :ref="(el) => setXRuleRef('__default__', el)"
             class="fss-rule-card fss-rule-card--default"
             :class="{

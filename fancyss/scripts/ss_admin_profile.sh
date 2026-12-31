@@ -62,7 +62,7 @@ profile_challenge() {
 fss_profile_grant() (
 	[ "$#" = 6 ] || exit 1
 	local nonce="$1" stage="$2" method="$3" req="$4" digest="$5" client="$6"
-	local job owner session action prior addr=""
+	local job owner session action prior addr="" client_hash=""
 	fss_admin_token "$nonce" && fss_admin_token "$client" &&
 		fss_profile_method "$method" && fss_profile_id "$req" && fss_profile_hash "$digest" || exit 1
 	fss_admin_private_root "$profile_root" && cd "$profile_root/t-$nonce" || exit 1
@@ -72,14 +72,17 @@ fss_profile_grant() (
 		read -r session <session && fss_profile_hash "$session" || exit 1
 	if [ -f addr ]; then read -r addr <addr 2>/dev/null || addr=""; fi
 	owner=$(printf '%s' "$session/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$owner" || exit 1
+	client_hash=$(printf '%s' "client/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$client_hash" || exit 1
 	case "$stage" in
 	open)
 		( set -C; echo "$owner" >owner ) || exit 1
+		echo "$client_hash" >client_hash || exit 1
 		[ -z "$addr" ] || fss_ws_session_issue "$session" "$addr" || :
 		;;
 	commit)
 		read -r prior <owner && [ "$prior" = "$owner" ] &&
 			[ -s body ] && [ -s meta ] && [ -f checked ] || exit 1
+		[ -s client_hash ] || echo "$client_hash" >client_hash || exit 1
 		[ -z "$addr" ] || fss_ws_session_issue "$session" "$addr" || :
 		job="$profile_root/job-$nonce"
 		[ ! -e "$job" ] && mv "$profile_root/t-$nonce" "$job" || exit 1
@@ -91,6 +94,7 @@ fss_profile_grant() (
 		[ "$method" = loadProfiles ] && [ ! -e owner ] &&
 			[ -s body ] && [ -s meta ] && [ -f checked ] || exit 1
 		( set -C; echo "$owner" >owner ) || exit 1
+		echo "$client_hash" >client_hash || exit 1
 		[ -z "$addr" ] || fss_ws_session_issue "$session" "$addr" || :
 		job="$profile_root/job-$nonce"
 		[ ! -e "$job" ] && mv "$profile_root/t-$nonce" "$job" || exit 1
@@ -113,7 +117,7 @@ fss_profile_wait_sleep() {
 
 fss_profile_upload() {
 	local profile_method="$1" profile_id profile_digest size count extra nonce job header
-	local f3 f4 f5 f6 f7 client="" want_gz=0 read_stage="" direct_session=0 owner=""
+	local f3 f4 f5 f6 f7 client="" want_gz=0 read_stage="" direct_session=0 owner="" client_hash=""
 	local part i=0 encoded want session line now_wait=0
 	if [ -n "${ws_session:-}" ] && fss_profile_hash "$ws_session"; then
 		session=$ws_session
@@ -174,7 +178,9 @@ fss_profile_upload() {
 			: >"$target/checked" || return 1
 		if [ -n "$client" ] && [ -n "$remote" ] && fss_ws_session_valid "$session" "$remote"; then
 			owner=$(printf '%s' "$session/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$owner" || return 1
+			client_hash=$(printf '%s' "client/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$client_hash" || return 1
 			( set -C; echo "$owner" >"$target/owner" ) || return 1
+			echo "$client_hash" >"$target/client_hash" || return 1
 			job="$profile_root/job-$nonce"
 			[ ! -e "$job" ] && mv "$target" "$job" || return 1
 			challenge_dir=
@@ -209,7 +215,9 @@ fss_profile_upload() {
 		if [ "$want_gz" = 1 ]; then : >"$target/compact" || return 1; fi
 		if [ -n "$client" ] && [ -n "$remote" ] && fss_ws_session_valid "$session" "$remote"; then
 			owner=$(printf '%s' "$session/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$owner" || return 1
+			client_hash=$(printf '%s' "client/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$client_hash" || return 1
 			( set -C; echo "$owner" >"$target/owner" ) || return 1
+			echo "$client_hash" >"$target/client_hash" || return 1
 			direct_session=1
 		else
 			profile_challenge open && profile_live "$target/time" 20 && [ -s "$target/owner" ] || return 1
@@ -333,7 +341,9 @@ fss_profile_http_exec() (
 		jq -e --arg op "$method" --arg id "$id" --arg sum "$digest" \
 			'.method==$op and .requestId==$id and .digest==$sum' "$target/meta" >/dev/null || exit 1
 	owner=$(printf '%s' "http/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$owner" || exit 1
-	echo "$owner" >"$target/owner" && echo "$owner" >"$target/http.owner" && : >"$target/checked" || exit 1
+	local client_hash
+	client_hash=$(printf '%s' "client/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$client_hash" || exit 1
+	echo "$owner" >"$target/owner" && echo "$owner" >"$target/http.owner" && echo "$client_hash" >"$target/client_hash" && : >"$target/checked" || exit 1
 	if [ "$want_gz" = 1 ]; then : >"$target/compact" || exit 1; fi
 	if [ "$read_stage" = fast ]; then : >"$target/fast" || exit 1
 	elif [ "$read_stage" = catalog ]; then : >"$target/catalog_only" || exit 1; fi
@@ -360,8 +370,10 @@ fss_profile_http_begin() (
 	target="$profile_root/h-$nonce"
 	profile_reserve "$target" || exit 1
 	owner=$(printf '%s' "http/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$owner" || { rm -rf "$target"; exit 1; }
+	local client_hash
+	client_hash=$(printf '%s' "client/$client" | "$profile_tool" shunt-digest --stdin) && fss_profile_hash "$client_hash" || { rm -rf "$target"; exit 1; }
 	printf '%s %s %s %s %s %s\n' "$parts" "$method" "$id" "$size" "$digest" "$want_gz" >"$target/plan" &&
-		echo "$owner" >"$target/owner" || { rm -rf "$target"; exit 1; }
+		echo "$owner" >"$target/owner" && echo "$client_hash" >"$target/client_hash" || { rm -rf "$target"; exit 1; }
 	printf 'FSS-PROFILE-BEGIN.%s.%s' "$rpc" "$nonce" |
 		curl -q -fsS --noproxy '*' --max-time 10 --data-binary @- "http://127.0.0.1:3030/_resp/$rpc" >/dev/null
 )

@@ -89,13 +89,31 @@ export function planMatches(plan, tx) {
     Array.isArray(plan.errors) && Array.isArray(plan.warnings) && Array.isArray(plan.affectedDevices);
 }
 
+const TERMINAL_ERROR_STATUSES = [
+  'conflict',
+  'failed',
+  'failed_rolled_back',
+  'failed_rollback_error',
+  'corrupted',
+  'not_initialized',
+  'future_schema',
+  'error',
+  'denied',
+];
+
 export function validReceipt(res, tx) {
-  if (!res || res.requestId !== tx.requestId || res.candidateDigest !== tx.candidateDigest ||
-      res.baseRev !== tx.baseRev || res.planId !== tx.planId) return false;
+  if (!res || res.requestId !== tx.requestId) return false;
   if (res.ok === true) {
+    if (res.candidateDigest !== tx.candidateDigest || res.baseRev !== tx.baseRev || res.planId !== tx.planId) {
+      return false;
+    }
     return ['applied', 'noop'].includes(res.status) && isRevision(res.appliedRev) &&
       res.appliedRev === res.savedRev && res.savedRev >= tx.baseRev &&
       (res.status === 'noop' || res.savedRev > tx.appliedRev);
   }
-  return res.ok === false && ['conflict', 'failed', 'failed_rolled_back', 'failed_rollback_error'].includes(res.status);
+  if (res.ok !== false || !TERMINAL_ERROR_STATUSES.includes(res.status)) return false;
+  if (res.baseRev !== undefined && res.baseRev !== null && res.baseRev !== tx.baseRev) return false;
+  if (res.planId !== undefined && res.planId !== null && res.planId !== tx.planId) return false;
+  if (res.candidateDigest !== undefined && res.candidateDigest !== null && res.candidateDigest !== tx.candidateDigest) return false;
+  return true;
 }
