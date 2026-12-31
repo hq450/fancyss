@@ -66,6 +66,22 @@ function presetDisplayName(p) {
   return p.name || p.label || p.id || '';
 }
 
+function presetSiteCount(p) {
+  if (!p) return 0;
+  if (typeof p.site_count === 'number' && Number.isFinite(p.site_count)) return p.site_count;
+  if (typeof p.siteCount === 'number' && Number.isFinite(p.siteCount)) return p.siteCount;
+  if (Array.isArray(p.domains)) return p.domains.length;
+  return 0;
+}
+
+function presetIpCount(p) {
+  if (!p) return 0;
+  if (typeof p.ip_count === 'number' && Number.isFinite(p.ip_count)) return p.ip_count;
+  if (typeof p.ipCount === 'number' && Number.isFinite(p.ipCount)) return p.ipCount;
+  if (Array.isArray(p.ips)) return p.ips.length;
+  return 0;
+}
+
 function formatRuleCount(p) {
   const m = metaFor(p.id);
   if (m) {
@@ -74,8 +90,8 @@ function formatRuleCount(p) {
     if (m.ipCount) parts.push(`${m.ipCount} IP`);
     return parts.join(' · ') || '内置规则';
   }
-  const dCnt = Array.isArray(p.domains) ? p.domains.length : 0;
-  const iCnt = Array.isArray(p.ips) ? p.ips.length : 0;
+  const dCnt = presetSiteCount(p);
+  const iCnt = presetIpCount(p);
   if (dCnt || iCnt) {
     const parts = [];
     if (dCnt) parts.push(`${dCnt} 域名`);
@@ -151,11 +167,12 @@ const selectedPresetInfo = computed(() => {
     policy: m?.policy || item?.policy || 'proxy',
     description:
       m?.description ||
+      item?.description ||
       (custom
         ? '用户自定义编译的定制规则集（可在顶部「定制规则」维护域名和 IP）。'
         : '内置分流规则合集。'),
-    siteCount: m?.siteCount ?? (Array.isArray(item?.domains) ? item.domains.length : 0),
-    ipCount: m?.ipCount ?? (Array.isArray(item?.ips) ? item.ips.length : 0),
+    siteCount: m?.siteCount ?? presetSiteCount(item),
+    ipCount: m?.ipCount ?? presetIpCount(item),
     siteLinks: assets.site,
     ipLinks: assets.ip,
     sources: Array.isArray(m?.sources) ? m.sources : [],
@@ -190,7 +207,8 @@ const flowSummary = computed(() => {
   const portLabel = draft.port ? `端口 ${draft.port}` : '全部端口';
   let matchLabel = draft.name || '未命名规则';
   if (draft.match_type === 'preset' && selectedPresetInfo.value) {
-    const cnt = formatRuleCount({ id: draft.preset_id });
+    const presetItem = choices.value.find((p) => p.id === draft.preset_id) || { id: draft.preset_id };
+    const cnt = formatRuleCount(presetItem);
     matchLabel = `${draft.name || selectedPresetInfo.value.name}${cnt ? `（${cnt}）` : ''}`;
   } else if (draft.match_type === 'protocol') {
     matchLabel = `嗅探协议 ${(draft.protocol || []).map((x) => x.toUpperCase()).join('/') || '未选'}`;
@@ -484,7 +502,7 @@ void PRESET_CATEGORY_ORDER;
               IP 段规则：<strong>{{ selectedPresetInfo.ipCount }}</strong> 条
             </span>
 
-            <span v-if="metaDate" class="fss-stat-chip">更新：{{ metaDate }}</span>
+            <span v-if="!selectedPresetInfo.custom && metaDate" class="fss-stat-chip">更新：{{ metaDate }}</span>
           </div>
 
           <!-- Fancyss Upstream Rule Files (rules_ng2/site & rules_ng2/ip) -->

@@ -79,6 +79,12 @@ export const uiState = reactive({
   helpModal: {
     open: false,
   },
+  airportDns: {
+    open: false,
+    airportId: '',
+    label: '',
+    profileId: '',
+  },
 });
 
 function clearHotTimers() {
@@ -459,6 +465,17 @@ export function createFssUi() {
     },
     closeHelp() {
       uiState.helpModal.open = false;
+    },
+
+    // Airport-specific node DNS details modal
+    openAirportDns(opts = {}) {
+      uiState.airportDns.airportId = String(opts.airportId || '').trim();
+      uiState.airportDns.label = String(opts.label || '').trim();
+      uiState.airportDns.profileId = String(opts.profileId || '').trim();
+      uiState.airportDns.open = true;
+    },
+    closeAirportDns() {
+      uiState.airportDns.open = false;
     },
   };
 

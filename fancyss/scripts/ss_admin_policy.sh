@@ -59,7 +59,7 @@ fss_admin_domain() {
 
 fss_admin_view_allowed() {
 	case "$#:$1" in
-	1:rpc|1:dbus-bundle|1:dbus-fss|1:shunt-host|1:shunt-monitor|1:lan-clients|1:lan-clients-refresh|1:tailscale-peers|1:tailscale-peers-refresh|1:wan-dns|1:wan-dns-slots|1:rule-summary|1:update-check|1:update-check-refresh|1:ping|1:status|1:status-native|1:status-cache|1:process|1:process-lite|1:process-net|1:process-probe|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:log-runtime-status|1:log-xray|1:log-chinadns|1:log-smartdns-audit|1:log-smartdns-error|1:log-vnode|1:test-cache|1:test-backup|1:test-live) return 0 ;;
+	1:rpc|1:dbus-bundle|1:dbus-fss|1:shunt-host|1:shunt-monitor|1:lan-clients|1:lan-clients-refresh|1:tailscale-peers|1:tailscale-peers-refresh|1:wan-dns|1:wan-dns-slots|1:airport-dns|1:rule-summary|1:update-check|1:update-check-refresh|1:ping|1:status|1:status-native|1:status-cache|1:process|1:process-lite|1:process-net|1:process-probe|1:shunt|1:smartdns-cache|1:chinadns-cache|1:log-plugin|1:log-subscribe|1:log-runtime-status|1:log-xray|1:log-chinadns|1:log-smartdns-audit|1:log-smartdns-error|1:log-vnode|1:test-cache|1:test-backup|1:test-live) return 0 ;;
 	2:dbus-bundle|2:dbus-fss) [ "$2" = gz ] ;;
 	2:dbus-get) case "$2" in ss|fss_data|fss_node|ss_subprof_) return 0 ;; *) return 1 ;; esac ;;
 	3:dbus-get) [ "$3" = gz ] && case "$2" in ss|fss_data|fss_node|ss_subprof_) return 0 ;; *) return 1 ;; esac ;;

@@ -5,6 +5,7 @@ import HintLabel from './HintLabel.vue';
 import GroupEditorModal from './GroupEditorModal.vue';
 import VNodeLogModal from './VNodeLogModal.vue';
 import { shellState } from '../runtime/host.js';
+import { fssUi } from '../runtime/ui-state.js';
 import { vReorder } from '../shunt/reorder.js';
 import {
   DEFAULT_GROUP_PROBE,
@@ -2055,6 +2056,15 @@ async function batchDeleteSelected() {
   }
 }
 
+function openSectionAirportDns(sec) {
+  if (!sec?.airportDnsId) return;
+  fssUi.openAirportDns({
+    airportId: sec.airportDnsId,
+    label: sec.label || '',
+    profileId: sec.profileId || '',
+  });
+}
+
 function moveNodeInSection(secKey, fromIdx, toIdx) {
   if (!canDragReorder.value || fromIdx === toIdx) return;
   const sections = rawState.value.sections || [];
@@ -2779,6 +2789,16 @@ const finishTimeText = computed(() => {
                 @click="toggleSectionBatch(sec)"
               >{{ sec.allBatchSelected ? '取消本组' : '全选本组' }}</button>
               <button
+                v-if="sec.isSubscribe && sec.airportDnsId"
+                type="button"
+                class="fss-btn fss-btn--xs fss-btn--airport-dns"
+                :title="`查看「${sec.label}」机场节点专属 DNS`"
+                @click="openSectionAirportDns(sec)"
+              >
+                <FssIcon name="dns" size="xs" />
+                <span>专属DNS</span>
+              </button>
+              <button
                 v-if="sec.isSubscribe"
                 type="button"
                 class="fss-btn fss-btn--xs"
@@ -3242,6 +3262,16 @@ const finishTimeText = computed(() => {
 .fss-btn--primary { background: var(--fss-primary-bg); border-color: var(--fss-primary-border); color: var(--fss-primary-fg); font-weight: 600; }
 .fss-btn--primary:hover:not(:disabled) { background: var(--fss-primary-bg-hover); border-color: var(--fss-brand); color: var(--fss-primary-fg); }
 .fss-btn--accent { border-color: var(--fss-direct-border); background: var(--fss-direct-soft); color: var(--fss-direct-text); }
+.fss-btn--airport-dns {
+  border-color: var(--fss-proxy-border);
+  background: var(--fss-proxy-soft);
+  color: var(--fss-proxy-text);
+}
+.fss-btn--airport-dns:hover:not(:disabled) {
+  border-color: var(--fss-brand-border);
+  background: var(--fss-brand-soft);
+  color: var(--fss-brand-text);
+}
 .fss-btn--apply-pulse { background: var(--fss-direct); border-color: var(--fss-direct); color: #052e16; font-weight: 700; }
 .fss-btn--danger { border-color: var(--fss-block-border); background: var(--fss-block-soft); color: var(--fss-block-text); }
 .fss-btn--promo {

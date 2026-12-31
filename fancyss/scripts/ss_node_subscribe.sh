@@ -939,6 +939,8 @@ sub_write_airport_special_conf(){
 	local payload_kind="$3"
 	local preferred_dns_plan="$4"
 	local urls_file="$5"
+	local extractor="${6:-}"
+	local profile_id="${7:-}"
 	local conf_path=""
 	local tmp_file=""
 	[ -n "${airport_identity}" ] || return 1
@@ -952,12 +954,63 @@ sub_write_airport_special_conf(){
 		payload_kind=${payload_kind}
 		preferred_dns_plan=${preferred_dns_plan}
 	EOF
+	[ -n "${extractor}" ] && printf 'extractor=%s\n' "${extractor}" >> "${tmp_file}"
+	[ -n "${profile_id}" ] && printf 'profile_id=%s\n' "${profile_id}" >> "${tmp_file}"
 	cat "${urls_file}" >> "${tmp_file}" || {
 		rm -f "${tmp_file}"
 		return 1
 	}
 	mv -f "${tmp_file}" "${conf_path}"
 	fss_airport_special_conf_register "${airport_identity}" >/dev/null 2>&1 || true
+}
+
+sub_log_airport_special_dns(){
+	local airport_label="$1"
+	local extractor="$2"
+	local urls_file="$3"
+	local change_tag="$4"
+	local src_label="" url_cnt=0 pol_cnt=0 shown=0 line="" pat="" upstream=""
+	[ -s "${urls_file}" ] || return 0
+	type echo_date >/dev/null 2>&1 || return 0
+	case "${extractor}" in
+	clash.nameserver) src_label="机场配置 nameserver" ;;
+	clash.proxy-server-nameserver) src_label="Clash proxy-server-nameserver" ;;
+	*) src_label="${extractor:-自动识别}" ;;
+	esac
+	url_cnt="$(awk '!/^[[:space:]]*(#|$)/ && !/^policy=/ {c++} END{print c+0}' "${urls_file}" 2>/dev/null)"
+	pol_cnt="$(awk '/^policy=/ {c++} END{print c+0}' "${urls_file}" 2>/dev/null)"
+	if [ "${pol_cnt:-0}" -gt 0 ] 2>/dev/null;then
+		echo_date "🧭检测到机场【${airport_label}】节点专属 DNS（${url_cnt} 个上游、${pol_cnt} 条策略，来源：${src_label}${change_tag}），插件运行后将自动用于解析该机场节点域名："
+	else
+		echo_date "🧭检测到机场【${airport_label}】节点专属 DNS（${url_cnt} 个上游，来源：${src_label}${change_tag}），插件运行后将自动用于解析该机场节点域名："
+	fi
+	while IFS= read -r line; do
+		[ -n "${line}" ] || continue
+		case "${line}" in \#*|policy=*) continue ;; esac
+		shown=$((shown + 1))
+		if [ "${shown}" -le 6 ];then
+			echo_date "   · ${line}"
+		fi
+	done < "${urls_file}"
+	if [ "${shown}" -gt 6 ];then
+		echo_date "   · ... 等共 ${shown} 个专属上游 DNS"
+	fi
+	if [ "${pol_cnt:-0}" -gt 0 ] 2>/dev/null;then
+		shown=0
+		while IFS= read -r line; do
+			case "${line}" in policy=*) ;; *) continue ;; esac
+			shown=$((shown + 1))
+			if [ "${shown}" -le 4 ];then
+				pat="${line#policy=}"
+				upstream="${pat#*|}"
+				pat="${pat%%|*}"
+				echo_date "   · [策略] ${pat} → ${upstream}"
+			fi
+		done < "${urls_file}"
+		if [ "${shown}" -gt 4 ];then
+			echo_date "   · ... 等共 ${shown} 条按域名策略"
+		fi
+	fi
 }
 
 sub_refresh_airport_special_conf(){
@@ -970,6 +1023,7 @@ sub_refresh_airport_special_conf(){
 	local urls_file="${payload_file}.airport_dns_urls.$$"
 	local before_sig=""
 	local after_sig=""
+	local change_tag=""
 	[ -n "${airport_identity}" ] || return 0
 	before_sig="$(fss_airport_special_conf_signature "${airport_identity}" 2>/dev/null)"
 	if sub_airport_profile_match_node_domain_dns "${airport_identity}" "${payload_kind}";then
@@ -983,7 +1037,10 @@ sub_refresh_airport_special_conf(){
 	[ -n "${extractor}" ] || {
 		fss_remove_airport_special_conf "${airport_identity}" >/dev/null 2>&1 || true
 		after_sig="$(fss_airport_special_conf_signature "${airport_identity}" 2>/dev/null)"
-		[ "${before_sig}" != "${after_sig}" ] && SUB_AIRPORT_SPECIAL_CHANGED=1
+		if [ "${before_sig}" != "${after_sig}" ];then
+			SUB_AIRPORT_SPECIAL_CHANGED=1
+			[ "${after_sig}" = "missing" ] && echo_date "ℹ️机场【${airport_label}】本次订阅不再包含专属节点 DNS，已自动清除旧配置。"
+		fi
 		return 0
 	}
 	[ -n "${preferred_dns_plan}" ] || preferred_dns_plan="smartdns"
@@ -991,13 +1048,24 @@ sub_refresh_airport_special_conf(){
 		rm -f "${urls_file}"
 		fss_remove_airport_special_conf "${airport_identity}" >/dev/null 2>&1 || true
 		after_sig="$(fss_airport_special_conf_signature "${airport_identity}" 2>/dev/null)"
-		[ "${before_sig}" != "${after_sig}" ] && SUB_AIRPORT_SPECIAL_CHANGED=1
+		if [ "${before_sig}" != "${after_sig}" ];then
+			SUB_AIRPORT_SPECIAL_CHANGED=1
+			[ "${after_sig}" = "missing" ] && echo_date "ℹ️机场【${airport_label}】本次订阅不再包含专属节点 DNS，已自动清除旧配置。"
+		fi
 		return 0
 	fi
-	sub_write_airport_special_conf "${airport_identity}" "${airport_label}" "${payload_kind}" "${preferred_dns_plan}" "${urls_file}" >/dev/null 2>&1 || true
-	rm -f "${urls_file}"
+	sub_write_airport_special_conf "${airport_identity}" "${airport_label}" "${payload_kind}" "${preferred_dns_plan}" "${urls_file}" "${extractor}" "${SUB_ACTIVE_PROFILE_ID:-}" >/dev/null 2>&1 || true
 	after_sig="$(fss_airport_special_conf_signature "${airport_identity}" 2>/dev/null)"
-	[ "${before_sig}" != "${after_sig}" ] && SUB_AIRPORT_SPECIAL_CHANGED=1
+	if [ "${before_sig}" != "${after_sig}" ];then
+		SUB_AIRPORT_SPECIAL_CHANGED=1
+		if [ "${before_sig}" = "missing" ];then
+			change_tag="，首次识别"
+		else
+			change_tag="，配置已更新"
+		fi
+	fi
+	sub_log_airport_special_dns "${airport_label}" "${extractor}" "${urls_file}" "${change_tag}"
+	rm -f "${urls_file}"
 }
 
 sub_refresh_airport_special_conf_from_cached_source(){
@@ -1021,7 +1089,8 @@ sub_refresh_airport_special_conf_from_cached_source(){
 	EOF
 	[ -n "${airport_identity}" ] || return 0
 	[ "${airport_identity}" = "local" ] && return 0
-	airport_label="$(normalize_group_name "${group_label}" 2>/dev/null)"
+	airport_label="${SUB_ACTIVE_PROFILE_NAME:-}"
+	[ -n "${airport_label}" ] || airport_label="$(normalize_group_name "${group_label}" 2>/dev/null)"
 	[ -n "${airport_label}" ] || airport_label="$(get_sub_group_fallback_by_hash "${sub_hash}" 2>/dev/null)"
 	[ -n "${airport_label}" ] || airport_label="${airport_identity}"
 	sub_refresh_airport_special_conf "${airport_identity}" "${airport_label}" "${payload_kind}" "${payload_file}"
@@ -1868,7 +1937,7 @@ sub_restore_from_parsed_cache(){
 		return 1
 	fi
 	if [ -n "${payload_kind}" ] && [ -n "${payload_file}" ];then
-		sub_refresh_airport_special_conf_from_cached_source "${SUB_SOURCE_TAG:-$short_hash}" "${parsed_cache}" "${payload_kind}" "${payload_file}" >/dev/null 2>&1 || true
+		sub_refresh_airport_special_conf_from_cached_source "${SUB_SOURCE_TAG:-$short_hash}" "${parsed_cache}" "${payload_kind}" "${payload_file}" || true
 	fi
 	local_file=$(find "${DIR}" -name "local_*_${short_hash}.txt" | head -n1)
 	parsed_md5=$(sub_nodes_file_md5 "${parsed_cache}")

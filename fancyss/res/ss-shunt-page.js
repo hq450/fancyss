@@ -643,6 +643,8 @@
 			updateRulesNow: function () { return h().updateRulesNow ? h().updateRulesNow() : Promise.resolve({ ok: false }); },
 			startXrayUpdate: function () { return h().startXrayUpdate ? h().startXrayUpdate() : Promise.resolve({ ok: false }); },
 			loadSubscriptionProfiles: function () { return h().loadSubscriptionProfiles ? h().loadSubscriptionProfiles() : Promise.resolve([]); },
+			resolveProfileAirportDnsId: function (prof) { return h().resolveProfileAirportDnsId ? h().resolveProfileAirportDnsId(prof) : ''; },
+			loadAirportDns: function () { return h().loadAirportDns ? h().loadAirportDns(read) : read('airport-dns'); },
 			saveSubscriptionProfile: function (p) { return h().saveSubscriptionProfile ? h().saveSubscriptionProfile(p) : Promise.resolve({ ok: false }); },
 			deleteSubscriptionProfile: function (id) { return h().deleteSubscriptionProfile ? h().deleteSubscriptionProfile(id) : Promise.resolve({ ok: false }); },
 			runSubscriptionTask: function (opts) { return h().runSubscriptionTask ? h().runSubscriptionTask(opts) : Promise.resolve({ ok: false }); },

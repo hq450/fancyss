@@ -1759,6 +1759,29 @@ export function createMockBridge(options = {}) {
         updateRulesNow: async () => ({ ok: true, message: '已触发规则手动更新（预览模拟）' }),
         startXrayUpdate: async () => ({ ok: true, message: '已开始更新 Xray 程序（预览模拟）' }),
         loadSubscriptionProfiles: async () => snapshot(mockSubProfiles),
+        resolveProfileAirportDnsId: (prof) => (prof && prof.airportDnsId ? String(prof.airportDnsId) : ''),
+        loadAirportDns: async () => ({
+          ok: true,
+          pluginEnabled: mockEnabled,
+          dnsPlan: mockDnsState.plan === '2' ? 'smartdns' : 'chinadns-ng',
+          items: [
+            {
+              airportIdentity: 'mock_airport',
+              airportLabel: '示例机场',
+              profileId: mockSubProfiles[0]?.id || '',
+              payloadKind: 'clash-yaml',
+              extractor: 'clash.proxy-server-nameserver',
+              preferredDnsPlan: 'smartdns',
+              upstreams: [
+                { raw: 'https://dns.example.net:8448/dns-query', proto: 'DoH' },
+                { raw: 'quic://doq.example.net:8448', proto: 'DoQ' },
+              ],
+              policies: [],
+              activeNodeDomains: 6,
+              active: mockEnabled,
+            },
+          ],
+        }),
         saveSubscriptionProfile: async (profile) => {
           const item = { ...snapshot(profile), id: profile.id || `mock_sub_${Date.now().toString(16).slice(-6)}`, node_count: profile.node_count || 0 };
           const idx = mockSubProfiles.findIndex((p) => p.id === item.id);

@@ -1158,10 +1158,49 @@ function parse_airport_special_ids(raw) {
   return out;
 }
 
+function normalize_airport_dns_identity(raw) {
+  return trimStr(raw).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+function resolve_airport_dns_id_for_profile(item) {
+  if (!airportSpecialIdSet.size || !item) return '';
+  const pid = String(item.id || '');
+  const profileScope = pid ? `profile_${pid}` : '';
+  const scope = build_subscription_profile_scope(item);
+  const ids = get_fss_node_ids();
+  for (let i = 0; i < ids.length; i++) {
+    const raw = get_fss_raw_node(ids[i]);
+    if (!raw || String(raw._source || '') !== 'subscribe') continue;
+    const match = (pid && String(raw._profile_id || '') === pid)
+      || (profileScope && String(raw._source_scope || '') === profileScope)
+      || (scope && String(raw._source_scope || '') === scope);
+    if (!match) continue;
+    const aid = trimStr(raw._airport_identity).toLowerCase();
+    if (aid && aid !== 'local' && airportSpecialIdSet.has(aid)) return aid;
+  }
+  const candidates = [
+    normalize_airport_dns_identity(item.last_group),
+    normalize_airport_dns_identity(item.name),
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    if (candidates[i] && candidates[i] !== 'local' && airportSpecialIdSet.has(candidates[i])) {
+      return candidates[i];
+    }
+  }
+  return '';
+}
+
+function enrich_subscription_profiles_airport_dns() {
+  subscribeProfilesState.forEach((p) => {
+    if (p) p.airportDnsId = resolve_airport_dns_id_for_profile(p);
+  });
+}
+
 function sync_airport_special_ids(raw) {
   const list = parse_airport_special_ids(raw);
   airportSpecialIdSet = new Set(list);
   shellState.airportSpecialIds = list;
+  enrich_subscription_profiles_airport_dns();
 }
 
 function is_node_airport_special_dns(nodeId, conf) {
@@ -1578,6 +1617,7 @@ function set_subscription_profiles_state(payload) {
     copy.schedule_enabled = copy.schedule_enabled !== false;
     const cnt = parseInt(copy.node_count, 10);
     copy.node_count = Number.isNaN(cnt) || cnt < 0 ? 0 : cnt;
+    copy.airportDnsId = resolve_airport_dns_id_for_profile(copy);
     subscribeProfilesState.push(copy);
     if (copy.id) {
       subscribeProfileMap[copy.id] = copy;
@@ -5509,11 +5549,17 @@ function getNodesHostSnapshot() {
     const list = [];
     let secNeedEnable = 0;
     let secTestableWithoutEnable = 0;
+    let secAirportDnsId = '';
     (sec.nodes || []).forEach((item) => {
       const c = item.conf;
       if (!c || !c.node) return;
       const nid = String(c.node);
       const t = Number(c.type);
+      if (!secAirportDnsId && t !== 10 && airportSpecialIdSet.size) {
+        const meta = ChainHelper.getAirportMeta(nid);
+        const aid = trimStr(meta.airportIdentity || c._airport_identity).toLowerCase();
+        if (aid && aid !== 'local' && airportSpecialIdSet.has(aid)) secAirportDnsId = aid;
+      }
       let srv = String(c.server || '');
       let port = String(c.port || '');
       if (t === 8) { srv = String(c.hy2_server || ''); port = String(c.hy2_port || ''); }
@@ -5562,6 +5608,7 @@ function getNodesHostSnapshot() {
       label: String(sec.label || ''),
       isSubscribe: Number(sec.priority) === 1,
       profileId: String(sec.profileId || ''),
+      airportDnsId: secAirportDnsId,
       needEnableCount: secNeedEnable,
       allNeedEnableForTest: secNeedEnable > 0 && secTestableWithoutEnable === 0,
       nodes: list,
@@ -6389,7 +6436,27 @@ function buildPagesHostBridge() {
     },
     loadSubscriptionProfiles() {
       return new Promise((resolve) => {
-        fetch_subscription_profiles_dbus((_ok, items) => resolve(Array.isArray(items) ? items.slice() : []));
+        fetch_subscription_profiles_dbus((_ok, items) => {
+          enrich_subscription_profiles_airport_dns();
+          resolve(Array.isArray(items) ? items.slice() : []);
+        });
+      });
+    },
+    resolveProfileAirportDnsId(prof) {
+      return resolve_airport_dns_id_for_profile(prof);
+    },
+    loadAirportDns(readView) {
+      const reader = typeof readView === 'function'
+        ? readView
+        : (w.fssShuntPage && typeof w.fssShuntPage.readJsonView === 'function' ? w.fssShuntPage.readJsonView : null);
+      if (reader) {
+        return reader('airport-dns');
+      }
+      return new Promise((resolve, reject) => {
+        w.fssAdminRead('airport-dns', {
+          success(text) { try { resolve(JSON.parse(text)); } catch (e) { reject(e); } },
+          error() { reject(new Error('read_failed')); },
+        });
       });
     },
     saveSubscriptionProfile(payload) {

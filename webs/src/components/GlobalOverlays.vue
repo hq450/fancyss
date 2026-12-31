@@ -9,6 +9,7 @@ import PluginUpdateModal from './PluginUpdateModal.vue';
 import DownloadSourceModal from './DownloadSourceModal.vue';
 import ProcStatusDashboardModal from './ProcStatusDashboardModal.vue';
 import HelpAboutModal from './HelpAboutModal.vue';
+import AirportDnsModal from './AirportDnsModal.vue';
 import { uiState, fssUi } from '../runtime/ui-state.js';
 import { usePluginModalPosition } from '../shunt/usePluginModalPosition.js';
 
@@ -69,6 +70,8 @@ function onKeydown(e) {
   if (e.key !== 'Escape') return;
   if (dlg.value.open) {
     onDialogCancel();
+  } else if (uiState.airportDns.open) {
+    fssUi.closeAirportDns();
   } else if (uiState.helpModal.open) {
     fssUi.closeHelp();
   } else if (uiState.procStatus.open) {
@@ -97,6 +100,7 @@ onBeforeUnmount(() => {
   <DownloadSourceModal :skin="skin" :bridge="bridge" />
   <ProcStatusDashboardModal :skin="skin" />
   <HelpAboutModal :skin="skin" />
+  <AirportDnsModal :skin="skin" :bridge="bridge" />
 
   <!-- Unified Confirm / Alert / Block / SOCKS5 / Migration Dialog -->
   <Teleport to="body">

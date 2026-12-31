@@ -237,6 +237,90 @@ fss_dbus_get_raw() {
 	curl -fsS --noproxy '*' --max-time 15 "http://127.0.0.1:3030/_api/${prefix}" 2>/dev/null
 }
 
+fss_airport_dns_view() {
+	local idx="/koolshare/configs/fancyss/airport_special.list"
+	local en="" dns_plan="" active_slot="" rdir="/tmp" aid="" conf="" dfile="" dom_cnt=0 en_bool=false
+	en=$(dbus get ss_basic_enable 2>/dev/null || echo 0)
+	[ "$en" = "1" ] && en_bool=true
+	dns_plan=$(dbus get ss_basic_dns_plan 2>/dev/null || echo 1)
+	[ "$dns_plan" = "2" ] && dns_plan="smartdns" || dns_plan="chinadns-ng"
+	if [ -s /tmp/fancyss-host/active ]; then
+		read -r active_slot </tmp/fancyss-host/active 2>/dev/null || active_slot=""
+		case "$active_slot" in
+		a|b) [ -d "/tmp/fancyss-host/$active_slot/airport" ] && rdir="/tmp/fancyss-host/$active_slot/airport" ;;
+		esac
+	fi
+	{
+		if [ -s "$idx" ]; then
+			while IFS= read -r aid; do
+				aid=$(printf '%s' "$aid" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+				[ -n "$aid" ] || continue
+				case "$aid" in \#*|*/*|*..*) continue ;; esac
+				conf="/koolshare/configs/fancyss/${aid}.conf"
+				[ -f "$conf" ] && [ ! -L "$conf" ] || continue
+				dom_cnt=0
+				dfile="$rdir/ss_node_domains_airport_${aid}.txt"
+				if [ ! -s "$dfile" ] && [ "$rdir" != "/tmp" ] && [ -s "/tmp/ss_node_domains_airport_${aid}.txt" ]; then
+					dfile="/tmp/ss_node_domains_airport_${aid}.txt"
+				fi
+				if [ -s "$dfile" ]; then
+					dom_cnt=$(wc -l <"$dfile" 2>/dev/null | tr -d ' ')
+					case "$dom_cnt" in ''|*[!0-9]*) dom_cnt=0 ;; esac
+				fi
+				jq -Rsc --arg aid "$aid" --argjson doms "${dom_cnt:-0}" --argjson enabled "$en_bool" '
+					def parse_proto:
+						if startswith("https://") then "DoH"
+						elif startswith("quic://") then "DoQ"
+						elif startswith("tls://") then "DoT"
+						elif startswith("tcp://") then "TCP"
+						elif startswith("udp://") then "UDP"
+						else "UDP" end;
+					split("\n")
+					| map(gsub("\r"; "") | gsub("^\\s+|\\s+$"; ""))
+					| map(select(length > 0 and (startswith("#") | not)))
+					| reduce .[] as $line ({
+						airportIdentity: $aid,
+						airportLabel: $aid,
+						profileId: "",
+						payloadKind: "",
+						extractor: "",
+						preferredDnsPlan: "smartdns",
+						upstreams: [],
+						policies: [],
+						activeNodeDomains: $doms,
+						active: ($enabled and ($doms > 0))
+					};
+						if ($line | startswith("airport_identity=")) then
+							($line | sub("^airport_identity="; "")) as $v | if ($v|length) > 0 then .airportIdentity = $v else . end
+						elif ($line | startswith("airport_label=")) then
+							($line | sub("^airport_label="; "")) as $v | if ($v|length) > 0 then .airportLabel = $v else . end
+						elif ($line | startswith("profile_id=")) then
+							.profileId = ($line | sub("^profile_id="; ""))
+						elif ($line | startswith("payload_kind=")) then
+							.payloadKind = ($line | sub("^payload_kind="; ""))
+						elif ($line | startswith("extractor=")) then
+							.extractor = ($line | sub("^extractor="; ""))
+						elif ($line | startswith("preferred_dns_plan=")) then
+							($line | sub("^preferred_dns_plan="; "")) as $v | if ($v|length) > 0 then .preferredDnsPlan = $v else . end
+						elif ($line | startswith("policy=")) then
+							($line | sub("^policy="; "") | split("|")) as $p |
+							if ($p | length) >= 2 and ($p[0] | length) > 0 and ($p[1] | length) > 0 then
+								($p[1:] | join("|")) as $u |
+								.policies += [{pattern: $p[0], upstream: $u, proto: ($u | parse_proto)}]
+							else . end
+						elif ($line | test("^[A-Za-z0-9_]+=")) then .
+						else
+							.upstreams += [{raw: $line, proto: ($line | parse_proto)}]
+						end
+					)
+				' "$conf" 2>/dev/null
+			done < "$idx"
+		fi
+	} | jq -cs --arg dnsPlan "$dns_plan" --argjson enabled "$en_bool" '
+		{ok: true, pluginEnabled: $enabled, dnsPlan: $dnsPlan, items: .}
+	'
+}
+
 fss_admin_show_view_json_raw() {
 	case "$1" in
 	shunt-node-refs|shunt-preset-refs)
@@ -305,6 +389,7 @@ fss_admin_show_view_json_raw() {
 		jq -cn --arg wan "$FSS_WAN_DNS" --arg v6 "$FSS_WAN_DNS6" '
 			($wan|split("\n")) as $w | ($v6|split("\n")) as $v |
 			{"1":($w[0]//""),"2":($w[1]//""),v6_1:($v[0]//""),v6_2:($v[1]//"")}' ;;
+	airport-dns) fss_airport_dns_view ;;
 	rule-summary) jq -ce '(.date // "") as $d | {
 		date:$d,
 		generated_at:(.generated_at // 0),
@@ -342,7 +427,7 @@ fss_admin_show_view() {
 		else
 			fss_ws_json fss_dbus_get_raw "$2"
 		fi ;;
-	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|lan-clients|lan-clients-refresh|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|rule-summary|update-check|update-check-refresh|smartdns-cache|chinadns-cache|log-runtime-status|process-lite|process-net|process-probe)
+	shunt-node-refs|shunt-preset-refs|shunt-host|shunt-monitor|lan-clients|lan-clients-refresh|tailscale-peers|tailscale-peers-refresh|wan-dns|wan-dns-slots|airport-dns|rule-summary|update-check|update-check-refresh|smartdns-cache|chinadns-cache|log-runtime-status|process-lite|process-net|process-probe)
 		fss_ws_json fss_admin_show_view_json_raw "$@" ;;
 	status) /bin/sh /koolshare/scripts/ss_status.sh ws 2>/dev/null ;;
 	status-native)

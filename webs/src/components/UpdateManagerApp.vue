@@ -223,6 +223,23 @@ async function handleUpdateRulesNow() {
 }
 
 // ---------- Subscription Profile Actions ----------
+function profileAirportDnsId(prof) {
+  if (!prof) return '';
+  // Track reactive airportSpecialIds updates so badges reflect new detections immediately
+  void shellState.airportSpecialIds;
+  return String(pagesHost.value?.resolveProfileAirportDnsId?.(prof) || prof.airportDnsId || '');
+}
+
+function openAirportDns(prof) {
+  const aid = profileAirportDnsId(prof);
+  if (!aid) return;
+  fssUi.openAirportDns({
+    airportId: aid,
+    label: prof.name || prof.id || '',
+    profileId: prof.id || '',
+  });
+}
+
 function openAddProfile() {
   editingProfile.value = null;
   editorOpen.value = true;
@@ -617,6 +634,16 @@ function executeDangerDelete(action) {
                   <span class="fss-badge fss-badge--proxy">{{ prof.node_count || 0 }} 节点</span>
                   <span v-if="prof.enabled === false" class="fss-badge fss-badge--muted">已停用</span>
                   <span v-else class="fss-badge fss-badge--muted">{{ formatSubscriptionSchedule(prof) }}</span>
+                  <button
+                    v-if="profileAirportDnsId(prof)"
+                    type="button"
+                    class="fss-badge fss-badge--airport-dns"
+                    title="检测到该机场节点专属 DNS，点击查看详情"
+                    @click.stop="openAirportDns(prof)"
+                  >
+                    <FssIcon name="dns" size="xs" />
+                    <span>专属DNS</span>
+                  </button>
                 </div>
                 <div class="fss-prof-meta">
                   <span v-if="getSubscriptionHost(prof.url)" class="fss-mono">{{ getSubscriptionHost(prof.url) }}</span>
@@ -916,6 +943,24 @@ function executeDangerDelete(action) {
 .fss-prof-dot.is-err { background: var(--fss-block); }
 .fss-prof-dot.is-off { background: var(--fss-text-3); }
 .fss-prof-name { font-size: 13px; color: var(--fss-text); }
+.fss-badge--airport-dns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--fss-proxy-soft);
+  border: 1px solid var(--fss-proxy-border);
+  color: var(--fss-proxy-text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.fss-badge--airport-dns:hover {
+  background: var(--fss-brand-soft);
+  border-color: var(--fss-brand-border);
+  color: var(--fss-brand-text);
+}
 .fss-prof-meta {
   display: flex;
   flex-wrap: wrap;
