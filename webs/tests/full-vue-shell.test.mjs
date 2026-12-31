@@ -441,8 +441,8 @@ test('TODO-2 unifies DnsSettingsApp into a single Form-B KV card and aligns all 
   assert(!dnsSrc.includes('fss-plan-grid') && !dnsSrc.includes('fss-toggles-grid'), 'DnsSettingsApp must replace multi-column card grids with vertical KV rows');
   assert(dnsSrc.includes('class="fss-kv-card"') && dnsSrc.includes('class="fss-kv-band"') && dnsSrc.includes('class="fss-kv-row"') && dnsSrc.includes('class="fss-kv-foot"') && dnsSrc.includes('fss-form-btn') && dnsSrc.includes('fss-ctrl-auto'), 'DnsSettingsApp must use unified Form-B KV layout, Scheme 3 form buttons, and adaptive selects');
   assert(dnsSrc.includes('fss-dns-chip-star') && dnsSrc.includes('fss-dns-chiptip') && dnsSrc.includes('is-draft-new') && dnsSrc.includes('is-isp'), 'DnsSettingsApp must restore classic 3.6.11 soft-square SmartDNS chip styling with ISP/custom/draft states and instant tooltip');
-  assert(dnsSrc.includes('<template v-if="!dnsServerx">'), 'DnsSettingsApp must hide custom dnsmasq section when 替换 dnsmasq is enabled');
-  for (const hk of ['dns_plan', 'dns_strategy', 'dns_china_upstream', 'dns_trust_upstream', 'dns_no_ipv6', 'dns_smrt_groups', 'dns_block_resov', 'dns_serverx', 'dns_hijack', 'dns_custom_dnsmasq', 'dns_cache_verdict']) {
+  assert(!dnsSrc.includes('dns_no_ipv6') && !dnsSrc.includes('过滤 AAAA 记录'), 'DnsSettingsApp must leave proxy AAAA filtering to automatic runtime management');
+  for (const hk of ['dns_plan', 'dns_strategy', 'dns_china_upstream', 'dns_trust_upstream', 'dns_smrt_groups', 'dns_block_resov', 'dns_hijack', 'dns_custom_dnsmasq', 'dns_cache_verdict']) {
     assert.ok(getHintContent(hk)?.title, `hints.js missing ${hk}`);
   }
 

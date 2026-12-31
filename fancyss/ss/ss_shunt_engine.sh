@@ -1049,7 +1049,8 @@ host_smartdns() (
 				echo 'address /domain-set:chnlist/-6'
 				[ -s "$PWD/white.list" ] && echo 'address /domain-set:white_list/-6' ;;
 			*)
-				echo 'force-AAAA-SOA no' ;;
+				echo 'force-AAAA-SOA no'
+				echo 'address /domain-set:gfwlist/#6' ;;
 			esac
 		fi
 		if [ -s "$PWD/airport/node_direct.txt" ]; then
@@ -1113,8 +1114,8 @@ host_dns_start() {
 
 # Render chinadns-ng runtime config in $PWD (shared by cold render_dns and hot dns-reload).
 host_chinadns() {
-	local v6="$1" china trust k sets black="" white_has=0 block_resov="" chng_mode="" cn4_set="" cn6_set=""
-	local ign_sets="" node_dnl="" has_node=0 qtimes="" drop_direc="" drop_proxy="" node_v4_only="" no_v6_rules=""
+	local v6="$1" china trust k sets black="" block_resov="" chng_mode="" cn4_set="" cn6_set=""
+	local ign_sets="" node_dnl="" has_node=0 qtimes="" node_v4_only="" no_v6_rules=""
 	local use_verdict=0 ap_idx=0 sc_port=7914 ap_blocks="" ap_tags="" sep="" target_id aid albl aplan adom aurls
 	local proto raw saddr sport shost shost_ip tip entry req_path no_scheme native_list sc_cfg sc_has
 	block_resov=$(dbus get ss_basic_block_resov 2>/dev/null)
@@ -1267,7 +1268,6 @@ host_chinadns() {
 		for k in white black;do
 			jq -r --arg k "${k}Domains" '.xrayLists[$k][]' snapshot >"$k.list" || return 1
 			[ -s "$k.list" ] || continue
-			[ "$k" != white ] || white_has=1
 			sets=$(jq -er --arg k "${k}_list" '[.v4.sets[$k],.v6.sets[$k]]|map(select(.!=null))|join(",")' dual/dual.json) || return 1
 			echo "group $k"
 			echo "group-dnl $PWD/$k.list"
@@ -1278,19 +1278,11 @@ host_chinadns() {
 			echo "group null"
 			echo "group-dnl $PWD/block_list"
 		fi
-		drop_direc=$(dbus get ss_basic_chng_ipv6_drop_direc 2>/dev/null)
-		drop_proxy=$(dbus get ss_basic_chng_ipv6_drop_proxy 2>/dev/null)
+		# Proxy AAAA filtering is fully managed by actual runtime IPv6 proxy readiness ($v6):
+		# drop proxy AAAA whenever v6=0 (disabled, boot-deferred, or kernel fallback), and allow when v6=1.
 		node_v4_only=$(dbus get ss_basic_node_ipv4_only 2>/dev/null)
-		[ -n "$drop_direc" ] || drop_direc=0
-		[ -n "$drop_proxy" ] || drop_proxy=1
-		[ "$v6" != 1 ] || drop_proxy=0
-		if [ "$drop_direc" = 1 ]; then
-			no_v6_rules="tag:chn"
-			[ "$white_has" = 1 ] && no_v6_rules="${no_v6_rules},tag:white"
-			[ "$use_verdict" = 1 ] && no_v6_rules="${no_v6_rules},tag:none@ip:china"
-		fi
-		if [ "$drop_proxy" = 1 ]; then
-			no_v6_rules="${no_v6_rules:+${no_v6_rules},}tag:gfw"
+		if [ "$v6" != 1 ]; then
+			no_v6_rules="tag:gfw"
 			[ -n "$black" ] && no_v6_rules="${no_v6_rules},tag:black"
 			[ "$use_verdict" = 1 ] && no_v6_rules="${no_v6_rules},tag:none@ip:non_china"
 		fi

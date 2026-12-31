@@ -1472,8 +1472,6 @@ export function createMockBridge(options = {}) {
           { chk: true, typ: 'tcp', udpOpt: '1.1.1.1', udpUsr: '8.8.8.8:53', tcpOpt: '1.1.1.1', tcpUsr: '8.8.8.8:53', dotOpt: 'dns.google.com@8.8.4.4', dotUsr: 'one.one.one.one@1.1.1.1' },
           { chk: true, typ: 'dot', udpOpt: '1.1.1.1', udpUsr: '8.8.8.8:53', tcpOpt: '8.8.8.8', tcpUsr: '8.8.8.8:53', dotOpt: 'dns.google.com@8.8.4.4', dotUsr: 'one.one.one.one@1.1.1.1' },
         ],
-        ipv6DropDirect: false,
-        ipv6DropProxy: true,
         blockResov: false,
         dnsHijack: '1',
         digOpt: 'www.google.com',

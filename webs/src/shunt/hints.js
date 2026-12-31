@@ -1477,30 +1477,6 @@ export const HINTS = {
     ],
   },
 
-  dns_no_ipv6: {
-    title: '过滤 AAAA 记录（IPv6 解析控制）',
-    badge: '防 IPv6 绕过代理',
-    size: 'md',
-    blocks: [
-      {
-        type: 'p',
-        text: 'AAAA 是域名的 IPv6 解析记录。这里可以分别控制「直连域名」和「代理域名」是否屏蔽 IPv6 解析，让终端自动回退使用 IPv4：',
-      },
-      {
-        type: 'list',
-        items: [
-          { lead: '过滤直连（默认关闭）', text: '保持关闭就能正常享受国内宽带的 IPv6 直连访问；仅在运营商 IPv6 线路抽风卡顿时临时勾选。' },
-          { lead: '过滤代理（默认推荐开启）', text: '如果你**没开启「IPv6 代理」**，请务必保持勾选！否则海外站点一旦解析出 IPv6 地址，终端会尝试跳过 IPv4 透明代理去直连 IPv6，导致网页打不开或超时。' },
-        ],
-      },
-      {
-        type: 'callout',
-        tone: 'info',
-        text: '当你在「附加功能」开启「IPv6 代理」并保存应用时，系统会自动取消勾选「过滤代理」以放行双栈代理。',
-      },
-    ],
-  },
-
   dns_smrt_groups: {
     title: 'SmartDNS 上游分组（chn / gfw）',
     badge: '多协议上游池',
@@ -2447,7 +2423,7 @@ export const HINTS = {
         type: 'list',
         items: [
           { lead: '使用前提', text: '路由器 WAN/LAN 已获得公网 IPv6，且你使用的代理节点服务端支持 IPv6 出口。' },
-          { lead: '自动联动', text: '保存应用后会自动取消「DNS 设定」中的「过滤代理 AAAA」，并且顶部状态栏会自动拆分为「国外 IPv4」与「国外 IPv6」两项检测。' },
+          { lead: 'AAAA 自动托管', text: '代理域名的 IPv6（AAAA）解析完全由插件按实际运行态自动控制：未开启 IPv6 代理，或开机 IPv6 暂未就绪/回退纯 IPv4 时自动过滤代理 AAAA 防绕过；双栈代理生效后自动放行，同时顶部状态栏拆分为「国外 IPv4」与「国外 IPv6」两项检测。' },
           { lead: '固件兼容保护', text: '若固件内核缺少 IPv6 透明代理所需模块，后台会自动降级为仅 IPv4 代理并在日志中说明。' },
         ],
       },

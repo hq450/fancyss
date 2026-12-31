@@ -42,8 +42,6 @@ const chngStrategy = ref('3');
 const smrtStrategy = ref('3');
 const chinaSlots = ref([]);
 const trustSlots = ref([]);
-const ipv6DropDirect = ref(false);
-const ipv6DropProxy = ref(true);
 const blockResov = ref(false);
 const dnsHijack = ref('1');
 const digOpt = ref('www.google.com');
@@ -117,8 +115,6 @@ function captureSnapshotPayload() {
     smrtStrategy: smrtStrategy.value,
     chinaSlots: chinaSlots.value.map((s) => ({ ...s })),
     trustSlots: trustSlots.value.map((s) => ({ ...s })),
-    ipv6DropDirect: ipv6DropDirect.value,
-    ipv6DropProxy: ipv6DropProxy.value,
     blockResov: blockResov.value,
     dnsHijack: dnsHijack.value,
     customDnsmasq: customDnsmasq.value,
@@ -154,8 +150,6 @@ function hydrateFromHost(force = false) {
   smrtStrategy.value = String(snap.smrtStrategy || '3');
   chinaSlots.value = (snap.chinaSlots || []).map((s) => ({ ...s }));
   trustSlots.value = (snap.trustSlots || []).map((s) => ({ ...s }));
-  ipv6DropDirect.value = Boolean(snap.ipv6DropDirect);
-  ipv6DropProxy.value = Boolean(snap.ipv6DropProxy);
   blockResov.value = Boolean(snap.blockResov);
   dnsHijack.value = ['0', '1', '2'].includes(String(snap.dnsHijack ?? '')) ? String(snap.dnsHijack) : '1';
   if (force) {
@@ -690,22 +684,6 @@ async function handleSaveApply() {
             </div>
           </div>
         </div>
-
-        <div class="fss-kv-row">
-          <div class="fss-kv-key"><HintLabel text="过滤 AAAA 记录" hint-key="dns_no_ipv6" /></div>
-          <div class="fss-kv-val">
-            <div class="fss-dns-inline-checks">
-              <label class="fss-kv-check">
-                <input v-model="ipv6DropDirect" type="checkbox" @change="recomputeDirty" />
-                <span>过滤直连</span>
-              </label>
-              <label class="fss-kv-check">
-                <input v-model="ipv6DropProxy" type="checkbox" @change="recomputeDirty" />
-                <span>过滤代理（推荐）</span>
-              </label>
-            </div>
-          </div>
-        </div>
       </template>
 
       <!-- SmartDNS Upstreams -->
@@ -1065,13 +1043,6 @@ async function handleSaveApply() {
   flex: 0 1 auto;
 }
 
-.fss-dns-inline-checks {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  min-height: 28px;
-}
 .fss-kv-check {
   display: inline-flex;
   align-items: center;

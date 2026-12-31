@@ -309,7 +309,6 @@ const ALL_SS_CHECK_KEYS = [
   'ss_basic_dns_hijack',
   'ss_basic_chng_china_dns_1_chk', 'ss_basic_chng_china_dns_2_chk', 'ss_basic_chng_china_dns_3_chk',
   'ss_basic_chng_trust_dns_1_chk', 'ss_basic_chng_trust_dns_2_chk', 'ss_basic_chng_trust_dns_3_chk',
-  'ss_basic_chng_ipv6_drop_direc', 'ss_basic_chng_ipv6_drop_proxy',
   'ss_basic_block_resov',
   'ss_basic_proxy_newb', 'ss_basic_proxy_ipv6', 'ss_basic_router_proxy', 'ss_basic_sniff_override', 'ss_basic_node_ipv4_only',
   'ss_basic_udpoff', 'ss_basic_udpall', 'ss_basic_block_quic',
@@ -5945,8 +5944,6 @@ function buildPagesHostBridge() {
         smrtStrategy: normalize_smartdns_mode_value(db_ss.ss_basic_smrt || '3'),
         chinaSlots: [readSlot('china', 1, chinaHasSaved), readSlot('china', 2, chinaHasSaved), readSlot('china', 3, chinaHasSaved)],
         trustSlots: [readSlot('trust', 1, trustHasSaved), readSlot('trust', 2, trustHasSaved), readSlot('trust', 3, trustHasSaved)],
-        ipv6DropDirect: db_ss.ss_basic_chng_ipv6_drop_direc === '1',
-        ipv6DropProxy: db_ss.ss_basic_chng_ipv6_drop_proxy !== '0',
         blockResov: db_ss.ss_basic_block_resov === '1',
         dnsHijack: ['0', '1', '2'].includes(String(db_ss.ss_basic_dns_hijack ?? '')) ? String(db_ss.ss_basic_dns_hijack) : '1',
         digOpt: String(db_ss.ss_basic_dig_opt || 'www.google.com'),
@@ -5990,8 +5987,6 @@ function buildPagesHostBridge() {
             ss_basic_dns_plan: String(payload.dnsPlan || '1'),
             ss_basic_chng: String(payload.chngStrategy || '3'),
             ss_basic_smrt: String(payload.smrtStrategy || '3'),
-            ss_basic_chng_ipv6_drop_direc: payload.ipv6DropDirect ? '1' : '0',
-            ss_basic_chng_ipv6_drop_proxy: payload.ipv6DropProxy ? '1' : '0',
             ss_basic_block_resov: payload.blockResov ? '1' : '0',
             ss_basic_dns_hijack: ['0', '1', '2'].includes(String(payload.dnsHijack ?? '')) ? String(payload.dnsHijack) : '1',
             ss_dnsmasq: Base64.encode(String(payload.customDnsmasq || '')),
@@ -6763,7 +6758,6 @@ function buildPagesHostBridge() {
           ss_basic_nochnipcheck: beh.noChnIpCheck ? '1' : '0',
           ss_basic_nofrnipcheck: beh.noFrnIpCheck ? '1' : '0',
         };
-        if (beh.proxyIpv6) overlay.ss_basic_chng_ipv6_drop_proxy = '0';
         const ok = save({ overlay });
         resolve(ok === false ? { ok: false, message: '配置校验未通过，请检查后重试' } : { ok: true });
       });
