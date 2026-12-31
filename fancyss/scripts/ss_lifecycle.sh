@@ -132,9 +132,53 @@ fss_checkpoint_paths() (
 	for name in $(fss_profile_files); do echo "$root/configs/fancyss/$name"; done
 	echo "$root/configs/fanyss/fancyss_kv.json"
 	echo "$root/ss"
-	for f in "$root"/init.d/*shadowsocks.sh "$root"/scripts/ss_install.sh "$root"/scripts/uninstall_shadowsocks.sh "$root"/webs/Module_shadowsocks.asp; do
-		echo "$f"
+	for f in \
+		"$root"/init.d/*shadowsocks.sh "$root"/init.d/*socks5.sh \
+		"$root"/scripts/ss_* "$root"/scripts/sslinks_login.sh "$root"/scripts/uninstall_shadowsocks.sh \
+		"$root"/webs/Module_shadowsocks*.asp "$root"/res/app/* "$root"/bin/client_linux_arm*
+	do
+		if [ -e "$f" ] || [ -L "$f" ]; then echo "$f"; fi
 	done
+	for name in \
+		accountadd.png accountdelete.png accountedit.png \
+		all.png gfw.png chn.png game.png \
+		arrow-down.gif arrow-top.gif arrow-up.gif \
+		dns_servers.json.js edit.png fancyss.css flag-emoji.css \
+		icon-shadowsocks.png icon-shadowsocks_debug.png \
+		layer.js qrcode.js qrcode.png shadowsocks.css \
+		shunt_manifest.json.js speed.png speed_blue.png \
+		ss-admin.js ss-menu.js ss-shunt-page.js ss-xdrive.js tablednd.js
+	do
+		if [ -e "$root/res/$name" ] || [ -L "$root/res/$name" ]; then echo "$root/res/$name"; fi
+	done
+	for name in \
+		anytls-zig cdns chinadns chinadns1 chinadns-ng curl-fancyss dig \
+		dnscrypt-proxy dns-ecs-forcer dns2socks dns2tcp dnsclient dnsmasq \
+		dohclient dohclient-cache haproxy haveged httping https_dns_proxy \
+		hysteria2 ipt2socks jq kcptun koolgame naive node-tool obfs-local \
+		Pcap_DNSProxy pdu resolveip rss-local rss-redir rss-tunnel \
+		smartdns speederv1 speederv2 ss-local ss-redir ss-tunnel sslocal \
+		status-tool statusctl sub-tool trojan tuic-client udp2raw uredir \
+		v2ctl v2ray v2ray-plugin websocketd webtest-tool webtestctl \
+		xapi-tool xray
+	do
+		if [ -e "$root/bin/$name" ] || [ -L "$root/bin/$name" ]; then echo "$root/bin/$name"; fi
+		if [ -e "$data/$name" ] || [ -L "$data/$name" ]; then echo "$data/$name"; fi
+	done
+	if [ -f "$root/ss/.installed_sizes" ]; then
+		awk -F '\t' -v root="$root" -v data="$data" '
+			/^#/ || NF < 4 { next }
+			$1 == "jffs" && index($2, "/koolshare/") == 1 {
+				rel = substr($2, 12)
+				if (rel != "ss" && index(rel, "ss/") != 1) print root "/" rel
+			}
+			$1 == "data" && index($2, "/data/") == 1 {
+				print data "/" substr($2, 7)
+			}
+		' "$root/ss/.installed_sizes" | while IFS= read -r f; do
+			if [ -e "$f" ] || [ -L "$f" ]; then echo "$f"; fi
+		done
+	fi
 	for f in "$DIR"/scripts/ss_* "$DIR"/webs/* "$DIR"/res/* "$DIR"/res/app/* "$DIR"/bin/*; do
 		[ -f "$f" ] || continue
 		rel=${f#"$DIR"/}
@@ -207,6 +251,7 @@ fss_checkpoint_end() {
 				rm -rf "$p" || rc=1
 			fi
 		done <"$base/list"
+		rmdir "${KSROOT:-/koolshare}/res/app" 2>/dev/null || :
 		fss_settings_replace "$base/db" "$base" || rc=1
 		if [ "$rc" = 0 ] && [ "${fss_stopped:-0}" = 1 ] && grep -qx ss_basic_enable=1 "$base/db"; then
 			sh "${KSROOT:-/koolshare}/ss/ssconfig.sh" restart 5>&- >/dev/null 2>&1 &&

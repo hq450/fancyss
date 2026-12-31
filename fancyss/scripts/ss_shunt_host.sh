@@ -33,6 +33,7 @@ host_lan() (
 
 host_lists() (
 	local k data newb=""
+	rm -f lists.raw lists.warn
 	for k in white_domain white_ip black_domain black_ip; do
 		data=$(dbus get "ss_wan_$k") || exit 1
 		printf '%s' "$data" | base64 -d >"$k" || exit 1
@@ -40,9 +41,121 @@ host_lists() (
 	newb=$(dbus get ss_basic_proxy_newb 2>/dev/null)
 	[ "$newb" != 1 ] || printf '\nbing.com\n' >>black_domain
 	jq -cn --rawfile wd white_domain --rawfile wi white_ip --rawfile bd black_domain --rawfile bi black_ip '
-		def lines: split("\n")|map(sub("#.*$";"")|gsub("^\\s+|\\s+$";"")|select(length>0))|reduce .[] as $x ([]; if index($x) then . else . + [$x] end);
-		{whiteDomains:($wd|lines),whiteCidrs:($wi|lines),blackDomains:($bd|lines),blackCidrs:($bi|lines)}'
+		def trim:
+			gsub("\r"; "")
+			| sub("#.*$"; "")
+			| gsub("^[\\s\u00a0\u3000\ufeff]+|[\\s\u00a0\u3000\ufeff]+$"; "");
+		def valid_host:
+			(. | length) > 0 and (. | length) <= 253 and contains(".") and (contains("..") | not) and
+			(split(".") | all(test("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")));
+		def norm_domain:
+			ascii_downcase
+			| if startswith("full:") then
+				"full:" + (.[5:] | sub("^(\\*\\.|\\.)+"; "") | sub("\\.+$"; ""))
+			  elif startswith("domain:") then
+				.[7:] | sub("^(\\*\\.|\\.)+"; "") | sub("\\.+$"; "")
+			  else
+				(if test("^https?://") then sub("^https?://"; "") | sub("/.*$"; "") | sub(":[0-9]+$"; "")
+				 elif test("^[^/]+/$") then sub("/$"; "")
+				 else . end)
+				| sub("^(\\*\\.|\\.)+"; "")
+				| sub("\\.+$"; "")
+			  end;
+		def valid_domain_item:
+			(if startswith("full:") then .[5:] else . end) | valid_host;
+		def valid_ipv4_host:
+			test("^(0|[1-9][0-9]{0,2})(\\.(0|[1-9][0-9]{0,2})){3}$")
+			and (split(".") | all(tonumber <= 255));
+		def valid_ipv6_host:
+			test("^[0-9a-fA-F:]+$")
+			and (contains(":::") | not)
+			and (test("^:[^:]") | not)
+			and (test("[^:]:$") | not)
+			and ((split("::") | length) <= 2)
+			and (
+				(split("::") | length) as $parts |
+				([split(":")[] | select(length > 0)]) as $grps |
+				($grps | all(test("^[0-9a-fA-F]{1,4}$")))
+				and (if $parts == 1 then ($grps | length) == 8 else ($grps | length) <= 7 end)
+			);
+		def norm_ip:
+			if test("^\\[[^\\]]+\\](/[0-9]+)?$") then sub("^\\["; "") | sub("\\]"; "") else . end;
+		def valid_ip_item:
+			if (test("\\s") or startswith("geoip:")) then false
+			else
+				split("/") as $p |
+				if ($p | length) > 2 then false
+				elif ($p | length) == 2 and (($p[1] | test("^[1-9][0-9]*$")) | not) then false
+				else
+					$p[0] as $h |
+					(if ($p | length) == 2 then ($p[1] | tonumber) else null end) as $bits |
+					if ($h | contains(":")) then
+						($h | valid_ipv6_host) and ($bits == null or ($bits >= 1 and $bits <= 128))
+					else
+						($h | valid_ipv4_host) and ($bits == null or ($bits >= 1 and $bits <= 32))
+					end
+				end
+			end;
+		def proc($list_name; $is_domain):
+			split("\n") | to_entries | reduce .[] as $e ({items:[], seen:{}, skipped:[], normalized:[]};
+				($e.value | trim) as $orig |
+				if ($orig | length) == 0 then .
+				else
+					($orig | if $is_domain then norm_domain else norm_ip end) as $val |
+					if ($val | if $is_domain then valid_domain_item else valid_ip_item end) then
+						(if ($val != ($orig | ascii_downcase)) then .normalized += [{list:$list_name, line:($e.key + 1), raw:($orig[0:64]), to:$val}] else . end)
+						| if .seen[$val] then . else .seen[$val] = true | .items += [$val] end
+					else
+						.skipped += [{list:$list_name, line:($e.key + 1), raw:($orig[0:64])}]
+					end
+				end
+			);
+		($wd | proc("域名白名单"; true)) as $rwd |
+		($wi | proc("IP/CIDR 白名单"; false)) as $rwi |
+		($bd | proc("域名黑名单"; true)) as $rbd |
+		($bi | proc("IP/CIDR 黑名单"; false)) as $rbi |
+		{
+			lists: {
+				whiteDomains: $rwd.items,
+				whiteCidrs: $rwi.items,
+				blackDomains: $rbd.items,
+				blackCidrs: $rbi.items
+			},
+			skipped: ($rwd.skipped + $rwi.skipped + $rbd.skipped + $rbi.skipped),
+			normalized: ($rwd.normalized + $rwi.normalized + $rbd.normalized + $rbi.normalized)
+		}
+	' >lists.raw || exit 1
+	jq -c 'select((.skipped | length) > 0 or (.normalized | length) > 0) | {skipped, normalized}' lists.raw >lists.warn 2>/dev/null || :
+	[ -s lists.warn ] || rm -f lists.warn
+	jq -c '.lists' lists.raw
 )
+
+host_emit_lists_notice() {
+	local sig="" skipped_cnt=0 norm_cnt=0 norm_sample="" skip_sample=""
+	[ -s lists.warn ] || return 0
+	type echo_date >/dev/null 2>&1 || return 0
+	sig=$(md5sum lists.warn 2>/dev/null | awk '{print $1}')
+	[ -n "$sig" ] && [ "${FSS_LISTS_WARN_SIG:-}" = "$sig" ] && return 0
+	FSS_LISTS_WARN_SIG="$sig"
+	norm_cnt=$(jq -r '.normalized | length' lists.warn 2>/dev/null || echo 0)
+	skipped_cnt=$(jq -r '.skipped | length' lists.warn 2>/dev/null || echo 0)
+	if [ "${norm_cnt:-0}" -gt 0 ] 2>/dev/null; then
+		norm_sample=$(jq -r '.normalized[0:3] | map("\(.list)第\(.line)行「\(.raw)」→「\(.to)」") | join("、")' lists.warn 2>/dev/null)
+		if [ "$norm_cnt" -gt 3 ]; then
+			echo_date "ℹ️ 【黑白名单】已自动兼容规范化 ${norm_cnt} 条旧格式条目（如 ${norm_sample} 等），建议稍后前往【黑白名单】保存清理。"
+		else
+			echo_date "ℹ️ 【黑白名单】已自动兼容规范化 ${norm_cnt} 条旧格式条目（${norm_sample}），建议稍后前往【黑白名单】保存清理。"
+		fi
+	fi
+	if [ "${skipped_cnt:-0}" -gt 0 ] 2>/dev/null; then
+		skip_sample=$(jq -r '.skipped[0:5] | map("\(.list)第\(.line)行「\(.raw)」") | join("、")' lists.warn 2>/dev/null)
+		if [ "$skipped_cnt" -gt 5 ]; then
+			echo_date "⚠️ 【黑白名单】发现 ${skipped_cnt} 条无效条目（${skip_sample} 等），本次启动已自动忽略；请前往【黑白名单】修正并保存。"
+		else
+			echo_date "⚠️ 【黑白名单】发现 ${skipped_cnt} 条无效条目（${skip_sample}），本次启动已自动忽略；请前往【黑白名单】修正并保存。"
+		fi
+	fi
+}
 
 host_settings_sig() (
 	local dir="${txn_work:-/tmp/fancyss-host}/sig.$$" group digest
@@ -208,6 +321,7 @@ host_refresh_settings() {
 		txn_action load applied >prior || return 1
 		cp prior settings.prior || return 1
 		host_prepare_env || { rm -f settings.prior; return 1; }
+		host_emit_lists_notice
 		# If DBus main node is unset/removed (e.g. deleted while stopped or dropped by subscription)
 		# but a Virtual Node is bound as main_target, anchor mainId to its first valid member
 		# (matching host_first_start) so startup does not fail on a dead legacy fallback mainId.
@@ -403,6 +517,7 @@ host_first_start() {
 	local key FSS_OLD_KEY="" FSS_CANDIDATE_KEY="" FSS_VERIFY_KEY=""
 	host_cleanup_legacy_runtime
 	txn_action archive-load >archive && host_prepare || return 1
+	host_emit_lists_notice
 	# If DBus main node is unset/removed (e.g. dropped by subscription update) but a Virtual Node
 	# is bound as main_target, anchor mainId to its first valid member (or first available node)
 	# so enabling the plugin works directly with the Virtual Node.
@@ -424,8 +539,13 @@ host_first_start() {
 			jq -e '.ok != true and ((.errors // []) | length > 0)' first.plan >/dev/null 2>&1; then
 			local plan_detail=""
 			plan_detail=$(host_report_plan_errors first.plan initial)
-			echo_date "⚠️ 检测到高级分流或节点引用存在失效配置：${plan_detail}"
-			echo_date "💡 请前往【高级分流】将失效出站更换为可用节点并保存后，再重新启用插件。"
+			if jq -e '(.errors // []) | length > 0 and all(.code == "invalid_lists")' first.plan >/dev/null 2>&1; then
+				echo_date "⚠️ 检测到【黑白名单】存在格式异常：${plan_detail}"
+				echo_date "💡 请前往【黑白名单】修正上述无效条目并保存后，再重新启用插件。"
+			else
+				echo_date "⚠️ 检测到高级分流或节点引用存在失效配置：${plan_detail}"
+				echo_date "💡 请前往【高级分流】将失效出站更换为可用节点并保存后，再重新启用插件。"
+			fi
 		elif [ -s seed.err ]; then
 			echo_date "⚠️ 初始化分流配置校验失败（$(head -n 1 seed.err)），请检查当前节点与高级分流配置。"
 		fi
