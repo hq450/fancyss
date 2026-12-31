@@ -42,7 +42,7 @@ const checkError = computed(() => shellState.updateCheck.error || '');
 const localInfo = computed(() => {
   const l = checkData.value?.local || {};
   return {
-    version: l.version || shellState.pkg.versionLocal || '3.7.5',
+    version: l.version || shellState.pkg.versionLocal || '3.7.6',
     arch: l.arch || shellState.pkg.arch || 'unknown',
     edition: l.edition || shellState.pkg.type || 'full',
     jffsAvailKb: Number(l.jffs_avail_kb || 0),
