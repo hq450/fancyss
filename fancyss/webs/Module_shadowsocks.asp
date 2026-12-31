@@ -68,11 +68,11 @@
 <script language="JavaScript" type="text/javascript" src="/general.js"></script>
 <script language="JavaScript" type="text/javascript" src="/popup.js"></script>
 <script language="JavaScript" type="text/javascript" src="/res/softcenter.js"></script>
-<script defer language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.7.4"></script>
-<script defer language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.7.4"></script>
-<script defer language="JavaScript" type="text/javascript" src="/res/ss-admin.js?v=3.7.4"></script>
-<script defer language="JavaScript" type="text/javascript" src="/res/ss-shunt-page.js?v=3.7.4"></script>
-<script defer language="JavaScript" type="text/javascript" src="/res/app/shunt-v2.js?v=3.7.4"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/dns_servers.json.js?v=3.7.5"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/shunt_manifest.json.js?v=3.7.5"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/ss-admin.js?v=3.7.5"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/ss-shunt-page.js?v=3.7.5"></script>
+<script defer language="JavaScript" type="text/javascript" src="/res/app/shunt-v2.js?v=3.7.5"></script>
 <script type="text/javascript">
 var PKG_NAME="fancyss"
 var PKG_ARCH="unknown"

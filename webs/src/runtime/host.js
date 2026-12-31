@@ -1043,7 +1043,7 @@ function sync_pkg_runtime_meta() {
   shellState.pkg.exta = nextExta;
   shellState.pkg.fullName = fullName;
   shellState.pkg.model = env.model || env.odmpid || env.productid || w.MODEL || 'Router';
-  shellState.pkg.versionLocal = db_ss.ss_basic_version_local || '3.7.4';
+  shellState.pkg.versionLocal = db_ss.ss_basic_version_local || '3.7.5';
   const v6Svc = env.ipv6_service || env.ipv6Service || '';
   shellState.ipv6ServiceEnabled = Boolean(v6Svc && v6Svc !== 'disabled');
   shellState.skin = (typeof document !== 'undefined' && document.body && document.body.getAttribute('skin')) || env.sc_skin || env.skin || 'ASUSWRT';
@@ -3224,7 +3224,7 @@ function readDiagJsonView(viewName, timeoutMs = 15000) {
               pluginUptimeSec: shellState.enabled ? 3642 : -1,
               loadAvg: '0.18 0.22 0.19',
               pkgName: shellState.pkg.fullName || 'fancyss_mtk_full',
-              pkgVersion: shellState.pkg.versionLocal || '3.7.4',
+              pkgVersion: shellState.pkg.versionLocal || '3.7.5',
               mem: { totalKb: 2035324, availKb: 1492100, usedKb: 543224, usedPct: 27 },
               jffs: { totalKb: 15188776, availKb: 13285200, usedPct: 8 },
               tmp: { totalKb: 1017660, availKb: 952100, usedPct: 6 },
@@ -4887,7 +4887,7 @@ export function check_plugin_update(force = false) {
       return;
     }
     // Preview / standalone mock fallback
-    const localVer = shellState.pkg.versionLocal || db_ss.ss_basic_version_local || '3.7.4';
+    const localVer = shellState.pkg.versionLocal || db_ss.ss_basic_version_local || '3.7.5';
     setTimeout(() => {
       finish({
         ok: true,
