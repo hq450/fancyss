@@ -496,7 +496,7 @@ export function savedXrayMigration(c) {
   const ai = String(c[`${p}network_security_ai`] || '') === '1';
   if (kind === 'xray') {
     const xp = String(c.xray_prot || '').toLowerCase();
-    if (xp === 'socks' || xp === 'socks5' || net === 'xdrive') return '';
+    if (xp === 'socks' || xp === 'socks5' || xp === 'wireguard' || net === 'xdrive') return '';
     if (xp === 'vmess') return sec === 'tls' && ai ? ALLOW_INSECURE_NOTICE : '';
   }
   return xraySettingsMigration(
@@ -630,6 +630,24 @@ export function is_pure_socks_node_conf(c) {
   if (t === '3' && c.v2ray_use_json !== '1') return false;
   const p = String(c.protoc || c.xray_prot || '').toLowerCase();
   return p === 'socks' || p === 'socks5';
+}
+
+export function is_wireguard_node_conf(c) {
+  if (!c) return false;
+  const t = String(c.type || '');
+  if (t !== '4') return false;
+  const p = String(c.protoc || c.xray_prot || '').toLowerCase();
+  if (p === 'wireguard') return true;
+  if (c.xray_use_json === '1' && c.xray_json) {
+    try {
+      const raw = String(c.xray_json).trim().startsWith('{') ? String(c.xray_json) : Base64.decode(c.xray_json);
+      const ob = get_xray_json_outbound(JSON.parse(raw));
+      return Boolean(ob && String(ob.protocol || '').toLowerCase() === 'wireguard');
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export const Socks5Form = (() => {
@@ -860,7 +878,7 @@ export function get_node_display_type_label(c, options) {
       return normalize_protocol_display_label(c.protoc || 'vmess') || 'VMess';
     case '4':
       if (includeMigration && savedXrayMigration(c)) return `${c.xray_network || 'tcp'}（需迁移）`;
-      if (c.xray_use_json == '1') return normalize_protocol_display_label(c.protoc) || 'JSON';
+      if (c.xray_use_json == '1') return normalize_protocol_display_label(c.protoc || c.xray_prot) || 'JSON';
       return normalize_protocol_display_label(c.protoc || c.xray_prot || 'vless') || 'VLESS';
     case '5':
       return 'Trojan';
@@ -888,6 +906,7 @@ export function get_node_card_protocol_class(c) {
   if (t === '1') return 'proto-ssr';
   if (t === '3') return 'proto-vmess';
   if (t === '4') {
+    if (is_wireguard_node_conf(c) || String(c.xray_prot || '').toLowerCase() === 'wireguard') return 'proto-wireguard';
     if (is_pure_socks_node_conf(c) || String(c.xray_prot || '').toLowerCase() === 'socks') return 'proto-socks';
     return String(c.xray_prot || '').toLowerCase() === 'vmess' ? 'proto-vmess' : 'proto-vless';
   }
@@ -992,14 +1011,73 @@ export function build_socks5_standard_link(parsed, name) {
   return uri;
 }
 
+export function build_wireguard_standard_link(ob, name) {
+  if (!ob || typeof ob !== 'object') return 2;
+  const st = ob.settings && typeof ob.settings === 'object' ? ob.settings : {};
+  const peers = Array.isArray(st.peers) ? st.peers : [];
+  if (peers.length !== 1) return 2;
+  const p0 = peers[0] || {};
+  const ep = trimStr(p0.endpoint);
+  const secretKey = trimStr(st.secretKey);
+  const publicKey = trimStr(p0.publicKey);
+  if (!ep || !secretKey || !publicKey) return 2;
+  let host = '';
+  let port = '';
+  if (ep.startsWith('[')) {
+    const m = /^\[([^\]]+)\]:(\d+)$/.exec(ep);
+    if (!m) return 2;
+    host = m[1];
+    port = m[2];
+  } else {
+    const idx = ep.lastIndexOf(':');
+    if (idx <= 0) return 2;
+    host = ep.slice(0, idx);
+    port = ep.slice(idx + 1);
+  }
+  const params = [];
+  append_share_query_param(params, 'publickey', publicKey);
+  if (Array.isArray(st.address) && st.address.length) {
+    append_share_query_param(params, 'address', st.address.join(','));
+  }
+  if (Array.isArray(st.reserved) && st.reserved.length === 3) {
+    append_share_query_param(params, 'reserved', st.reserved.join(','));
+  }
+  if (st.mtu) append_share_query_param(params, 'mtu', String(st.mtu));
+  if (p0.preSharedKey) append_share_query_param(params, 'presharedkey', String(p0.preSharedKey));
+  if (p0.keepAlive) append_share_query_param(params, 'keepalive', String(p0.keepAlive));
+  if (Array.isArray(st.remoteDNS) && st.remoteDNS.length) {
+    append_share_query_param(params, 'dns', st.remoteDNS.join(','));
+  }
+  if (Array.isArray(p0.allowedIPs) && p0.allowedIPs.length) {
+    const aStr = p0.allowedIPs.join(',');
+    if (aStr !== '0.0.0.0/0,::/0' && aStr !== '0.0.0.0/0,::0/0') {
+      append_share_query_param(params, 'allowedips', aStr);
+    }
+  }
+  if (ob.streamSettings?.finalmask && typeof ob.streamSettings.finalmask === 'object') {
+    append_share_query_param(params, 'fm', JSON.stringify(ob.streamSettings.finalmask));
+  }
+  let uri = `wireguard://${encodeURIComponent(secretKey)}@${format_share_remote_host(host)}:${port}`;
+  if (params.length) uri += `?${params.join('&')}`;
+  if (name) uri += `#${encodeURIComponent(name)}`;
+  return uri;
+}
+
 export function build_xray_standard_link(c) {
   if (!c) return 2;
   if (c.xray_use_json == '1') {
     if (c.xray_json) {
-      const parsedSocks = Socks5Form.parse(Base64.decode(c.xray_json));
+      const rawText = String(c.xray_json).trim().startsWith('{') ? String(c.xray_json) : Base64.decode(c.xray_json);
+      const parsedSocks = Socks5Form.parse(rawText);
       if (parsedSocks) {
         return parsedSocks.isSimple ? build_socks5_standard_link(parsedSocks, c.name) : 'socks5-raw-json';
       }
+      try {
+        const ob = get_xray_json_outbound(JSON.parse(rawText));
+        if (ob && String(ob.protocol || '').toLowerCase() === 'wireguard') {
+          return build_wireguard_standard_link(ob, c.name);
+        }
+      } catch {}
     }
     return 2;
   }

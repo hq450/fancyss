@@ -13,6 +13,7 @@ export const PROTOCOL_TABS = [
   { flag: 'hysteria2', type: '8', label: 'Hysteria2', fullLabel: 'Hysteria2', fullOnly: false },
   { flag: 'anytls', type: '9', label: 'AnyTLS', fullLabel: 'AnyTLS', fullOnly: false },
   { flag: 'mieru', type: '11', label: 'Mieru', fullLabel: 'Mieru', fullOnly: false },
+  { flag: 'wireguard', type: '4', label: 'WireGuard', fullLabel: 'WireGuard', fullOnly: false },
   { flag: 'socks5', type: '4', label: 'SOCKS5', fullLabel: 'SOCKS5', fullOnly: false },
   { flag: 'chain', type: '10', label: '链式', fullLabel: '链式代理', fullOnly: false },
 ];
@@ -192,6 +193,7 @@ export function typeToProtocolFlag(type, extra = {}) {
   if (t === '1') return 'shadowsocksR';
   if (t === '3') return 'v2ray';
   if (t === '4') {
+    if (extra.isWireGuard || String(extra.xray_prot || '').toLowerCase() === 'wireguard') return 'wireguard';
     if (extra.isSocks5 || String(extra.xray_prot || '').toLowerCase() === 'socks') return 'socks5';
     return 'xray';
   }
@@ -277,7 +279,7 @@ export function createEmptyNodeForm(flag = 'shadowsocks', opts = {}) {
     v2ray_mux_concurrency: '8',
     v2ray_json: '',
     // Xray (VLESS / JSON / XDRIVE)
-    xray_prot: flag === 'socks5' ? 'socks' : 'vless',
+    xray_prot: flag === 'socks5' ? 'socks' : (flag === 'wireguard' ? 'wireguard' : 'vless'),
     xray_use_json: false,
     xray_uuid: '',
     xray_encryption: 'none',
@@ -314,6 +316,20 @@ export function createEmptyNodeForm(flag = 'shadowsocks', opts = {}) {
     socks_port: '1080',
     socks_user: '',
     socks_pass: '',
+
+    // WireGuard (stored as type=4 + xray_use_json=1 + xray_prot=wireguard)
+    wg_server: '',
+    wg_port: '51820',
+    wg_secret_key: '',
+    wg_public_key: '',
+    wg_psk: '',
+    wg_address: '10.0.0.2/32',
+    wg_reserved: '',
+    wg_mtu: '',
+    wg_keepalive: '',
+    wg_allowed_ips: '',
+    wg_remote_dns: '',
+    wg_fm: '',
     // Trojan
     trojan_uuid: '',
     trojan_ai: false,
@@ -421,6 +437,7 @@ export function computeProtocolVisibility(form, opts = {}) {
   const ssr_on = flag === 'shadowsocksR';
   const v2ray_on = flag === 'v2ray';
   const socks5_on = flag === 'socks5';
+  const wireguard_on = flag === 'wireguard';
   const xray_on = flag === 'xray';
   const trojan_on = flag === 'trojan';
   const naive_on = flag === 'naive';
@@ -443,10 +460,11 @@ export function computeProtocolVisibility(form, opts = {}) {
   const v_tls_on = String(form.v2ray_network_security || 'none') === 'tls';
   const v_mux_on = Boolean(form.v2ray_mux_enable);
 
-  const xray_json_toggle_on = context === 'account' ? (xray_on || socks5_on) : xray_on;
-  const x_json_on = (xray_on || (context === 'account' && socks5_on)) && Boolean(form.xray_use_json);
+  const xray_json_toggle_on = context === 'account' ? (xray_on || socks5_on || wireguard_on) : (xray_on || wireguard_on);
+  const x_json_on = (xray_on || wireguard_on || (context === 'account' && socks5_on)) && Boolean(form.xray_use_json);
   const x_json_off = xray_on && !x_json_on;
   const socks5_form_on = socks5_on && !(context === 'account' && form.xray_use_json);
+  const wireguard_form_on = wireguard_on && !form.xray_use_json;
   const x_net = String(form.xray_network || 'tcp');
   const x_head_tcp = String(form.xray_headtype_tcp || 'none');
   const x_drive_on = x_json_off && x_net === 'xdrive';
@@ -477,7 +495,7 @@ export function computeProtocolVisibility(form, opts = {}) {
   const basic_pass_on = ss_on || ssr_on;
 
   return {
-    ss_on, ssr_on, v2ray_on, xray_on, socks5_on, socks5_form_on,
+    ss_on, ssr_on, v2ray_on, xray_on, socks5_on, socks5_form_on, wireguard_on, wireguard_form_on,
     trojan_on, naive_on, tuic_on, hy2_on, anytls_on, mieru_on, chain_on,
     basic_server_on, basic_pass_on,
     ss_obfs_allowed, ss_obfs_host_on,
@@ -945,6 +963,231 @@ export function buildSocks5XrayJson(address, port, user = '', pass = '') {
   return { ok: true, json: JSON.stringify(doc, null, 2), address: addr, port: String(portNum) };
 }
 
+export function parseWireGuardReserved(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return { ok: true, bytes: null, text: '' };
+  const inner = (s.startsWith('[') && s.endsWith(']')) ? s.slice(1, -1).trim() : s;
+  if (inner.includes(',')) {
+    const parts = inner.split(',').map((x) => x.trim()).filter(Boolean);
+    if (parts.length !== 3) return { ok: false, error: 'Reserved 须为 3 个 0–255 的整数（如 12,34,56）或 3 字节 Base64（如 AAAA）。' };
+    const bytes = [];
+    for (const p of parts) {
+      if (!/^\d+$/.test(p)) return { ok: false, error: 'Reserved 须为 3 个 0–255 的整数（如 12,34,56）或 3 字节 Base64。' };
+      const n = Number(p);
+      if (n < 0 || n > 255) return { ok: false, error: 'Reserved 每个字节须在 0–255 范围内。' };
+      bytes.push(n);
+    }
+    return { ok: true, bytes, text: bytes.join(',') };
+  }
+  const b64 = s.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+  try {
+    const rawStr = typeof atob === 'function' ? atob(padded) : Buffer.from(padded, 'base64').toString('binary');
+    if (rawStr.length === 3) {
+      const bytes = [rawStr.charCodeAt(0) & 0xff, rawStr.charCodeAt(1) & 0xff, rawStr.charCodeAt(2) & 0xff];
+      return { ok: true, bytes, text: bytes.join(',') };
+    }
+  } catch {}
+  return { ok: false, error: 'Reserved 格式无效，请填写 3 个整数（如 12,34,56 或 [12,34,56]）或 3 字节 Base64（如 AAAA）。' };
+}
+
+function splitWgCsv(raw) {
+  return String(raw || '')
+    .split(/[,\n]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+export function parseWireGuardXrayJson(text) {
+  const s = String(text || '').trim();
+  if (!s) return null;
+  let doc;
+  try { doc = JSON.parse(s); } catch { return null; }
+  if (!doc || typeof doc !== 'object') return null;
+  const outbounds = Array.isArray(doc.outbounds) ? doc.outbounds : (doc.outbound && typeof doc.outbound === 'object' ? [doc.outbound] : null);
+  const ob = outbounds?.[0];
+  if (!ob || String(ob.protocol || '').toLowerCase() !== 'wireguard') return null;
+  const st = ob.settings && typeof ob.settings === 'object' ? ob.settings : {};
+  const peers = Array.isArray(st.peers) ? st.peers : [];
+  const p0 = peers[0] && typeof peers[0] === 'object' ? peers[0] : {};
+  const ep = String(p0.endpoint || '').trim();
+  const hp = splitHostPort(ep);
+  const server = hp ? hp.address : ep.replace(/^\[|\]$/g, '');
+  const port = hp ? hp.port : '';
+  const secretKey = String(st.secretKey || '').trim();
+  const publicKey = String(p0.publicKey || '').trim();
+  const psk = String(p0.preSharedKey || p0.psk || '').trim();
+  const address = Array.isArray(st.address) ? st.address.map((x) => String(x || '').trim()).filter(Boolean).join(', ') : '';
+  const reserved = Array.isArray(st.reserved) && st.reserved.length === 3 ? st.reserved.join(',') : (typeof st.reserved === 'string' ? st.reserved : '');
+  const mtu = st.mtu !== undefined && st.mtu !== null && String(st.mtu) !== '' ? String(st.mtu) : '';
+  const keepalive = p0.keepAlive !== undefined && p0.keepAlive !== null && String(p0.keepAlive) !== '' ? String(p0.keepAlive) : '';
+  const allowedIPs = Array.isArray(p0.allowedIPs) ? p0.allowedIPs.map((x) => String(x || '').trim()).filter(Boolean).join(', ') : '';
+  const remoteDns = Array.isArray(st.remoteDNS) ? st.remoteDNS.map((x) => String(x || '').trim()).filter(Boolean).join(', ') : '';
+  const stream = ob.streamSettings && typeof ob.streamSettings === 'object' ? ob.streamSettings : null;
+  const fmObj = stream?.finalmask && typeof stream.finalmask === 'object' && !Array.isArray(stream.finalmask) ? stream.finalmask : null;
+  const fm = fmObj ? JSON.stringify(fmObj) : '';
+  const extraDoc = Object.keys(doc).some((k) => k !== 'outbounds' && k !== 'outbound');
+  const extraOb = Object.keys(ob).some((k) => !['protocol', 'settings', 'streamSettings', 'tag'].includes(k));
+  const extraStream = stream ? Object.keys(stream).some((k) => k !== 'finalmask') : false;
+  const isSimple = !extraDoc && !extraOb && !extraStream && outbounds.length === 1 && peers.length <= 1;
+  return { server, port, secretKey, publicKey, psk, address, reserved, mtu, keepalive, allowedIPs, remoteDns, fm, isSimple };
+}
+
+export function buildWireGuardXrayJson(form) {
+  const server = String(form?.wg_server || '').trim().replace(/^\[|\]$/g, '');
+  const portStr = String(form?.wg_port || '').trim();
+  const secretKey = String(form?.wg_secret_key || '').trim();
+  const publicKey = String(form?.wg_public_key || '').trim();
+  const psk = String(form?.wg_psk || '').trim();
+  const addrs = splitWgCsv(form?.wg_address);
+  const allowed = splitWgCsv(form?.wg_allowed_ips);
+  const dnsList = splitWgCsv(form?.wg_remote_dns);
+  const mtuStr = String(form?.wg_mtu ?? '').trim();
+  const kaStr = String(form?.wg_keepalive ?? '').trim();
+  const fmRaw = String(form?.wg_fm || '').trim();
+
+  if (!server) return { ok: false, error: 'WireGuard 对端服务器地址不能为空！' };
+  if (!/^\d+$/.test(portStr) || Number(portStr) < 1 || Number(portStr) > 65535) {
+    return { ok: false, error: 'WireGuard 对端端口请填写 1–65535 的整数！' };
+  }
+  if (!secretKey) return { ok: false, error: 'WireGuard 本地私钥 (PrivateKey / secretKey) 不能为空！' };
+  if (!publicKey) return { ok: false, error: 'WireGuard 对端公钥 (PublicKey) 不能为空！' };
+  if (!addrs.length) return { ok: false, error: 'WireGuard 本机隧道地址 (Address) 不能为空（如 10.0.0.2/32）！' };
+
+  let mtuNum = 0;
+  if (mtuStr) {
+    if (!/^\d+$/.test(mtuStr) || Number(mtuStr) < 576 || Number(mtuStr) > 65535) {
+      return { ok: false, error: 'WireGuard MTU 请填写 576–65535 的整数，或留空使用默认 1420。' };
+    }
+    mtuNum = Number(mtuStr);
+  }
+  let kaNum = 0;
+  if (kaStr) {
+    if (!/^\d+$/.test(kaStr) || Number(kaStr) < 0 || Number(kaStr) > 65535) {
+      return { ok: false, error: 'WireGuard KeepAlive 请填写 0–65535 的整数秒数。' };
+    }
+    kaNum = Number(kaStr);
+  }
+  const resCheck = parseWireGuardReserved(form?.wg_reserved);
+  if (!resCheck.ok) return { ok: false, error: resCheck.error };
+
+  let fmObj = null;
+  if (fmRaw) {
+    try {
+      fmObj = JSON.parse(fmRaw);
+      if (!fmObj || typeof fmObj !== 'object' || Array.isArray(fmObj)) {
+        return { ok: false, error: 'FinalMask 必须是有效的 JSON 对象！' };
+      }
+    } catch {
+      return { ok: false, error: 'FinalMask 不是有效的 JSON 对象！' };
+    }
+  }
+
+  const endpoint = server.includes(':') ? `[${server}]:${Number(portStr)}` : `${server}:${Number(portStr)}`;
+  const peer = { publicKey };
+  if (psk) peer.preSharedKey = psk;
+  peer.endpoint = endpoint;
+  if (allowed.length) peer.allowedIPs = allowed;
+  if (kaNum > 0) peer.keepAlive = kaNum;
+
+  const settings = {
+    secretKey,
+    address: addrs,
+    peers: [peer],
+  };
+  if (mtuNum > 0) settings.mtu = mtuNum;
+  if (resCheck.bytes) settings.reserved = resCheck.bytes;
+  if (dnsList.length) settings.remoteDNS = dnsList;
+  settings.noKernelTun = true;
+
+  const outbound = { protocol: 'wireguard', settings };
+  if (fmObj && Object.keys(fmObj).length > 0) {
+    outbound.streamSettings = { finalmask: fmObj };
+  }
+  return {
+    ok: true,
+    json: JSON.stringify({ outbounds: [outbound] }, null, 2),
+    server,
+    port: String(Number(portStr)),
+  };
+}
+
+export function parseWireGuardConf(raw) {
+  const text = String(raw || '').replace(/^\uFEFF/, '');
+  if (!/^\s*\[Interface\]\s*$/im.test(text) || !/^\s*\[Peer\]\s*$/im.test(text)) return null;
+  let sec = '';
+  let name = '';
+  let secretKey = '';
+  let publicKey = '';
+  let psk = '';
+  let endpoint = '';
+  let mtu = '';
+  let keepalive = '';
+  let reserved = '';
+  const addrs = [];
+  const dnsList = [];
+  const allowed = [];
+  let peerStarted = false;
+  let peerDone = false;
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith('#') || line.startsWith(';')) {
+      const body = line.slice(1).trim();
+      const nm = /^name\s*[:=]\s*(.+)$/i.exec(body);
+      if (nm && !name) name = nm[1].trim();
+      const rm = /^reserved\s*[:=]\s*(.+)$/i.exec(body);
+      if (rm && !reserved) reserved = rm[1].trim();
+      continue;
+    }
+    if (/^\[Interface\]$/i.test(line)) { sec = 'iface'; continue; }
+    if (/^\[Peer\]$/i.test(line)) {
+      if (peerStarted) { peerDone = true; continue; }
+      sec = 'peer';
+      peerStarted = true;
+      continue;
+    }
+    if (peerDone) continue;
+    const eq = line.indexOf('=');
+    if (eq < 0) continue;
+    const k = line.slice(0, eq).trim().toLowerCase();
+    const v = line.slice(eq + 1).replace(/\s+#.*$/, '').trim();
+    if (!v) continue;
+    if (sec === 'iface') {
+      if (k === 'privatekey') secretKey = v;
+      else if (k === 'address') addrs.push(...splitWgCsv(v));
+      else if (k === 'dns') dnsList.push(...splitWgCsv(v));
+      else if (k === 'mtu') mtu = v;
+      else if (k === 'reserved') reserved = v;
+    } else if (sec === 'peer') {
+      if (k === 'publickey') publicKey = v;
+      else if (k === 'presharedkey') psk = v;
+      else if (k === 'endpoint') endpoint = v;
+      else if (k === 'allowedips') allowed.push(...splitWgCsv(v));
+      else if (k === 'persistentkeepalive' || k === 'keepalive') keepalive = v;
+      else if (k === 'reserved') reserved = v;
+    }
+  }
+  const hp = splitHostPort(endpoint);
+  if (!secretKey || !publicKey || !hp) return null;
+  const resNorm = parseWireGuardReserved(reserved);
+  return {
+    name: name || `WireGuard-${hp.address}`,
+    server: hp.address,
+    port: hp.port,
+    secretKey,
+    publicKey,
+    psk,
+    address: addrs.join(', ') || '10.0.0.2/32',
+    reserved: resNorm.ok ? resNorm.text : reserved,
+    mtu,
+    keepalive,
+    allowedIPs: allowed.join(', '),
+    remoteDns: dnsList.join(', '),
+  };
+}
+
 export function parseXdriveFromXrayJson(rawJson) {
   const s = String(rawJson || '').trim();
   if (!s) return null;
@@ -1205,6 +1448,25 @@ export function buildSampleJson(kind) {
       }],
     }, null, 2);
   }
+  if (kind === 'wireguard') {
+    return JSON.stringify({
+      outbounds: [{
+        protocol: 'wireguard',
+        settings: {
+          secretKey: 'your-private-key-base64',
+          address: ['10.66.66.2/32'],
+          peers: [{
+            publicKey: 'peer-public-key-base64',
+            endpoint: '1.2.3.4:51820',
+            allowedIPs: ['0.0.0.0/0', '::/0'],
+            keepAlive: 25,
+          }],
+          mtu: 1420,
+          noKernelTun: true,
+        },
+      }],
+    }, null, 2);
+  }
   if (kind === 'tuic-relay') {
     return JSON.stringify({
       relay: {
@@ -1250,11 +1512,16 @@ export function normalizeNodeForEditor(rawNode, opts = {}) {
   const socksParsed = type === '4' && (rawNode.xray_use_json === '1' || rawNode.xray_use_json === true) && rawNode.xray_json
     ? parseSocks5XrayJson(rawNode.xray_json)
     : null;
+  const wgParsed = type === '4' && (rawNode.xray_use_json === '1' || rawNode.xray_use_json === true) && rawNode.xray_json
+    ? parseWireGuardXrayJson(rawNode.xray_json)
+    : null;
   const xdriveParsed = type === '4' && (rawNode.xray_use_json === '1' || rawNode.xray_use_json === true) && rawNode.xray_json
     ? parseXdriveFromXrayJson(rawNode.xray_json)
     : null;
   const isSimpleSocks = Boolean(socksParsed && socksParsed.isSimple);
-  const flag = isSimpleSocks ? 'socks5' : typeToProtocolFlag(type, { xray_prot: rawNode.xray_prot });
+  const flag = isSimpleSocks
+    ? 'socks5'
+    : (wgParsed ? 'wireguard' : typeToProtocolFlag(type, { xray_prot: rawNode.xray_prot }));
 
   const base = createEmptyNodeForm(flag, opts);
   const boolKeys = new Set([
@@ -1303,6 +1570,21 @@ export function normalizeNodeForEditor(rawNode, opts = {}) {
     base.socks_pass = socksParsed.pass || '';
     base.xray_use_json = false;
     base.xray_prot = 'socks';
+  } else if (wgParsed) {
+    base.wg_server = wgParsed.server || String(rawNode.server || '');
+    base.wg_port = wgParsed.port || String(rawNode.port || '51820');
+    base.wg_secret_key = wgParsed.secretKey || '';
+    base.wg_public_key = wgParsed.publicKey || '';
+    base.wg_psk = wgParsed.psk || '';
+    base.wg_address = wgParsed.address || '10.0.0.2/32';
+    base.wg_reserved = wgParsed.reserved || '';
+    base.wg_mtu = wgParsed.mtu || '';
+    base.wg_keepalive = wgParsed.keepalive || '';
+    base.wg_allowed_ips = wgParsed.allowedIPs || '';
+    base.wg_remote_dns = wgParsed.remoteDns || '';
+    base.wg_fm = wgParsed.fm || '';
+    base.xray_use_json = !wgParsed.isSimple;
+    base.xray_prot = 'wireguard';
   } else if (xdriveParsed) {
     Object.assign(base, xdriveParsed);
     base.xray_use_json = false;
@@ -1403,6 +1685,35 @@ export function validateNodeForm(form, opts = {}) {
       const built = buildSocks5XrayJson(form.socks_server, form.socks_port, form.socks_user, form.socks_pass);
       if (!built.ok) return { ok: false, error: built.error };
       return { ok: true, socksJson: built.json };
+    }
+  }
+
+  if (flag === 'wireguard') {
+    if (form.xray_use_json) {
+      const txt = String(form.xray_json || '').trim();
+      if (!txt) return { ok: false, error: 'WireGuard Xray JSON 配置不能为空！' };
+      let parsed;
+      try { parsed = JSON.parse(txt); } catch { return { ok: false, error: '请输入有效的 Xray JSON！' }; }
+      const ob = Array.isArray(parsed?.outbounds) ? parsed.outbounds[0] : parsed?.outbound;
+      if (!ob || String(ob.protocol || '').toLowerCase() !== 'wireguard') {
+        return { ok: false, error: 'WireGuard JSON 出站需包含 protocol: "wireguard"。' };
+      }
+      const wgP = parseWireGuardXrayJson(txt);
+      return {
+        ok: true,
+        wireguardJson: txt,
+        wireguardServer: wgP?.server || '',
+        wireguardPort: wgP?.port || '',
+      };
+    } else {
+      const built = buildWireGuardXrayJson(form);
+      if (!built.ok) return { ok: false, error: built.error };
+      return {
+        ok: true,
+        wireguardJson: built.json,
+        wireguardServer: built.server,
+        wireguardPort: built.port,
+      };
     }
   }
 
@@ -2070,5 +2381,76 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     return { ok: true, form: f, summary: `Mieru · ${host}:${normPort.port} (${transport})` };
   }
 
-  return { ok: false, error: '暂不支持的链接协议（支持 ss / ssr / vmess / vless / trojan / hy2 / anytls / mierus / mieru / tuic / socks5）。' };
+  // 11. WireGuard (`wireguard://` / `wg://` URI or official `[Interface]/[Peer]` .conf)
+  if (/^(wireguard|wg):\/\//i.test(text)) {
+    let body = text.replace(/^(wireguard|wg):\/\//i, '');
+    let name = '';
+    const hi = body.indexOf('#');
+    if (hi >= 0) { name = safeDecodeUri(body.slice(hi + 1)); body = body.slice(0, hi); }
+    let queryStr = '';
+    const qi = body.indexOf('?');
+    if (qi >= 0) { queryStr = body.slice(qi + 1); body = body.slice(0, qi); }
+    const ql = {};
+    if (queryStr) {
+      for (const pair of queryStr.split('&')) {
+        if (!pair) continue;
+        const eq = pair.indexOf('=');
+        const k = safeDecodeUri(eq >= 0 ? pair.slice(0, eq) : pair).trim().toLowerCase();
+        const v = safeDecodeUri(eq >= 0 ? pair.slice(eq + 1) : '').trim();
+        if (k) ql[k] = v;
+      }
+    }
+
+    let secretKey = '';
+    let hostPortRaw = body.replace(/\/+$/, '');
+    const ai = hostPortRaw.lastIndexOf('@');
+    if (ai >= 0) {
+      secretKey = safeDecodeUri(hostPortRaw.slice(0, ai));
+      hostPortRaw = hostPortRaw.slice(ai + 1);
+    }
+    if (!secretKey) secretKey = ql.secretkey || ql.privatekey || ql['private-key'] || '';
+    const hp = splitHostPort(hostPortRaw);
+    if (!hp) return { ok: false, error: 'WireGuard 链接缺少有效的 host:port。' };
+    const publicKey = ql.publickey || ql['public-key'] || ql['peer-public-key'] || ql.pub || '';
+    if (!secretKey || !publicKey) return { ok: false, error: 'WireGuard 链接缺少私钥或对端公钥 (publickey)。' };
+    const resCheck = parseWireGuardReserved(ql.reserved || '');
+    if (!resCheck.ok) return { ok: false, error: resCheck.error };
+
+    const f = createEmptyNodeForm('wireguard', opts);
+    f.name = (name || `WireGuard-${hp.address}`).slice(0, 64);
+    f.wg_server = hp.address;
+    f.wg_port = hp.port;
+    f.wg_secret_key = secretKey;
+    f.wg_public_key = publicKey;
+    f.wg_psk = ql.presharedkey || ql['pre-shared-key'] || ql.psk || '';
+    const addrParts = [...splitWgCsv(ql.address || ql.ip || ql['local-address'] || ''), ...splitWgCsv(ql.ipv6 || '')];
+    f.wg_address = addrParts.length ? addrParts.join(', ') : '10.0.0.2/32';
+    f.wg_reserved = resCheck.text;
+    f.wg_mtu = ql.mtu || '';
+    f.wg_keepalive = ql.keepalive || ql['persistent-keepalive'] || ql.persistentkeepalive || '';
+    f.wg_remote_dns = splitWgCsv(ql.dns || ql.remotedns || ql['remote-dns'] || '').join(', ');
+    f.wg_allowed_ips = splitWgCsv(ql.allowedips || ql['allowed-ips'] || '').join(', ');
+    if (ql.fm || ql.finalmask) f.wg_fm = ql.fm || ql.finalmask;
+    return { ok: true, form: f, summary: `WireGuard · ${hp.address}:${hp.port}` };
+  }
+
+  const wgConf = parseWireGuardConf(text);
+  if (wgConf) {
+    const f = createEmptyNodeForm('wireguard', opts);
+    f.name = wgConf.name.slice(0, 64);
+    f.wg_server = wgConf.server;
+    f.wg_port = wgConf.port;
+    f.wg_secret_key = wgConf.secretKey;
+    f.wg_public_key = wgConf.publicKey;
+    f.wg_psk = wgConf.psk;
+    f.wg_address = wgConf.address;
+    f.wg_reserved = wgConf.reserved;
+    f.wg_mtu = wgConf.mtu;
+    f.wg_keepalive = wgConf.keepalive;
+    f.wg_allowed_ips = wgConf.allowedIPs;
+    f.wg_remote_dns = wgConf.remoteDns;
+    return { ok: true, form: f, summary: `WireGuard .conf · ${wgConf.server}:${wgConf.port}` };
+  }
+
+  return { ok: false, error: '暂不支持的链接协议（支持 ss / ssr / vmess / vless / trojan / hy2 / anytls / mierus / mieru / wireguard / .conf / tuic / socks5）。' };
 }

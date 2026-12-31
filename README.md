@@ -12,7 +12,7 @@
 ## 插件特色
 
 - **多平台与双包型**：面向华硕 Merlin / 官改固件软件中心环境的透明代理插件，覆盖 `arm`、`hnd`、`hnd_v8`、`qca`、`mtk`、`ipq32`、`ipq64` 七个平台，提供 `full` / `lite` 双包型并采用深度裁剪二进制，兼顾完整协议能力与 JFFS 空间占用
-- **全协议与现代传输**：支持 `SS`、`SSR`、`VMess`、`VLESS`（含 `REALITY` / `XHTTP` / `XDRIVE`）、`Trojan`、`Hysteria2`（含端口跳跃 / `FinalMask`）、`AnyTLS`、`Mieru`（原生内嵌于定制 `Xray-core`，TCP/UDP 及端口范围）、`NaïveProxy`、`TUIC`（v2.2 / ECH）共 **10 种协议**，以及 `SOCKS5`、链式代理与自定义 `Xray JSON` 出站节点
+- **全协议与现代传输**：支持 `SS`、`SSR`、`VMess`、`VLESS`（含 `REALITY` / `XHTTP` / `XDRIVE`）、`Trojan`、`Hysteria2`（含端口跳跃 / `FinalMask`）、`AnyTLS`、`Mieru`（原生内嵌于定制 `Xray-core`，TCP/UDP 及端口范围）、`WireGuard`（纯 Go 用户态协议栈，支持 `.conf` / `wireguard://` / Clash YAML 导入与 WARP `reserved`）、`NaïveProxy`、`TUIC`（v2.2 / ECH）共 **11 种协议**，以及 `SOCKS5`、链式代理与自定义 `Xray JSON` 出站节点
 - **节点管理与智能订阅**：支持手动添加、URI / 本地导入、在线订阅（兼容 Base64、明文 URI 与全协议 Clash YAML），提供 UA 自动检测、机场专属 DNS 自动识别、关键词过滤、卡片 / 表格双视图拖拽排序、国旗字体展示与二维码分享
 - **多模式与 Xray 节点分流**：支持 `gfwlist`、大陆白名单、游戏、全局、回国以及 **`Xray` 节点分流**模式；节点分流支持多规则自定义路由（兼容 `SSR` / `TUIC` / `AnyTLS` 参与分流）、黑白名单强制接管，以及节点/分流变更 **Xray API 热重载**（无感切换不断流）
 - **统一 `geosite/geoip` 规则体系**：全模式统一基于 `rules_ng2` 规则库，内置精细化服务分类（含 `AI` / `Claude` / `Gemini`、流媒体、开发、学术等），支持前端明细检索、一键在线更新与多维度定时更新
@@ -97,13 +97,13 @@ fancyss 3.0 当前同时区分“平台包”和“包型”两个维度，选�
    - `fancyss_ipq32` / `fancyss_ipq64`：新 `QCA IPQ53xx` 平台
 
 2. 再按 `full` / `lite` 选择包型
-   - `full` 和 `lite` 共享全部核心功能：透明代理、DNS 分流（`chinadns-ng` / `smartdns`）、`geosite/geoip` 规则维护、在线订阅、批量 Web 延迟测速、虚拟节点双轨故障转移/优选、Xray 节点分流与热重载、链式代理，以及 `SS` / `SSR` / `VMess` / `VLESS` / `Trojan` / `Hysteria2` / `AnyTLS` / `Mieru` / `SOCKS5` / `Xray JSON` 共 **8 种主力加密协议**
-   - `full` 在 `lite` 的基础上额外包含 **`NaïveProxy`** 与 **`TUIC`** 两种协议（共 **10 种协议**，含 Xray 分流模式对 `TUIC` 的支持），并附带面向老旧无熵源固件的 `haveged`
-   - `lite` 仅移除了 `naive`、`tuic-client`、`haveged` 三个二进制及对应前端入口，可节省约 **3.8–4.3 MB** `JFFS` 空间，其余功能、规则与工具链（含原生内嵌的 `Mieru`）与 `full` 完全一致
+   - `full` 和 `lite` 共享全部核心功能：透明代理、DNS 分流（`chinadns-ng` / `smartdns`）、`geosite/geoip` 规则维护、在线订阅、批量 Web 延迟测速、虚拟节点双轨故障转移/优选、Xray 节点分流与热重载、链式代理，以及 `SS` / `SSR` / `VMess` / `VLESS` / `Trojan` / `Hysteria2` / `AnyTLS` / `Mieru` / `WireGuard` / `SOCKS5` / `Xray JSON` 共 **9 种主力加密协议**
+   - `full` 在 `lite` 的基础上额外包含 **`NaïveProxy`** 与 **`TUIC`** 两种协议（共 **11 种协议**，含 Xray 分流模式对 `TUIC` 的支持），并附带面向老旧无熵源固件的 `haveged`
+   - `lite` 仅移除了 `naive`、`tuic-client`、`haveged` 三个二进制及对应前端入口，可节省约 **3.8–4.3 MB** `JFFS` 空间，其余功能、规则与工具链（含原生内嵌的 `Mieru` 与用户态 `WireGuard`）与 `full` 完全一致
 
 3. 选择建议
    - 需要使用 `NaïveProxy` 或 `TUIC`（或极老旧固件需要 `haveged`），请选择 `full`
-   - `JFFS` 空间紧张，或只使用 `SS` / `SSR` / `VMess` / `VLESS` / `Trojan` / `Hysteria2` / `AnyTLS` / `Mieru`，优先选择 `lite`
+   - `JFFS` 空间紧张，或只使用 `SS` / `SSR` / `VMess` / `VLESS` / `Trojan` / `Hysteria2` / `AnyTLS` / `Mieru` / `WireGuard`，优先选择 `lite`
    - 在线更新会保持当前平台和包型；要在 `full` 和 `lite` 之间切换，直接离线安装对应包型即可（切换过程自动保留兼容节点）
    - `RT-AX86U`、`GT-AX6000`、`RT-BE88U` 这类 armv8 博通机型，应优先选择 `fancyss_hnd_v8`
 
@@ -223,6 +223,7 @@ tx：华硕天选青色皮肤
 - **geotool**：https://github.com/hq450/geotool
 - **xapi-tool**：https://github.com/hq450/xapi-tool
 - **Mieru 协议项目**：https://github.com/enfein/mieru
+- **WireGuard 官网**：https://www.wireguard.com/
 - **官改/梅改固件下载【网方网站】**：https://www.koolcenter.com
 - **官改/梅改固件下载【固件镜像】**：https://fw.koolcenter.com
 

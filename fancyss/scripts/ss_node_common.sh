@@ -112,7 +112,7 @@ def hard_retired_reason:
 		"使用了已移除的旧版 XTLS 安全层（Xray-core 新版已移除旧 XTLS，并非 fancyss 插件故障；请升级服务端改用 TLS/REALITY + Vision）"
 	  elif ($t == "4" and ((.xray_flow // "" | tostring) as $f | (["","xtls-rprx-vision","xtls-rprx-vision-udp443"] | index($f)) == null)) then
 		"使用了已移除的旧版 VLESS 流控 " + (.xray_flow | tostring) + "（Xray-core 新版仅保留 Vision 流控，并非 fancyss 插件故障）"
-	  elif ($t == "4" and $net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5" and $xp != "vmess")
+	  elif ($t == "4" and $net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5" and $xp != "wireguard" and $xp != "vmess")
 	        and ($sec == "" or $sec == "none")
 	        and ((.xray_encryption // "" | tostring | ascii_downcase) as $enc | $enc == "" or $enc == "none")
 	        and (is_private_xray_host(.server // "") | not)) then
@@ -133,7 +133,7 @@ def allow_insecure_flag_reason:
 			"开启了已移除的允许不安全 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“允许不安全”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
 		else "" end
 	  elif (($t == "3" or $t == "4") and $uj != "1" and $sec == "tls" and ((.[$p+"network_security_ai"] // "" | tostring) == "1")
-	        and ($t == "3" or ($net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5")))) then
+	        and ($t == "3" or ($net != "xdrive" and ((.xray_prot // "" | tostring | ascii_downcase) as $xp | $xp != "socks" and $xp != "socks5" and $xp != "wireguard")))) then
 		"开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请取消勾选“跳过证书验证 (AllowInsecure)”，升级服务端使用正规证书，或改用 pinnedPeerCertSha256 / verifyPeerCertByName"
 	  elif ($t == "4" and $uj != "1" and $net == "xhttp" and ((.xray_xhttp_extra // "" | tostring) | test("\"allowInsecure\"[[:space:]]*:[[:space:]]*true"))) then
 		"xhttp extra / downloadSettings 中开启了已移除的跳过证书验证 (allowInsecure)。Xray-core 新版本已于 2026-06-01 彻底移除该不安全参数（此为 Xray-core 上游安全策略，并非 fancyss 插件故障）；请在订阅中开启「强制安全」或移除 downloadSettings.tlsSettings.allowInsecure"

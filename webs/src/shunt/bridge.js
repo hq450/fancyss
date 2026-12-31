@@ -662,6 +662,7 @@ export function createMockBridge(options = {}) {
 
   function deriveMockTypeLabel(form, type) {
     if (type === 4) {
+      if (form.xray_prot === 'wireguard' || form.flag === 'wireguard') return 'WireGuard';
       if (form.xray_prot === 'socks' || form.flag === 'socks5') return 'SOCKS5';
       if (form.xray_use_json === '1') return 'Xray-JSON';
       if (form.xray_network_security === 'reality') return 'VLESS-REALITY';
@@ -777,7 +778,13 @@ export function createMockBridge(options = {}) {
     async saveNode(payload) {
       await delay(80);
       const form = snapshot(payload?.form || {});
-      if (payload?.socksJson) {
+      if (payload?.wireguardJson) {
+        form.xray_use_json = '1';
+        form.xray_prot = 'wireguard';
+        form.xray_json = payload.wireguardJson;
+        if (payload.wireguardServer) form.server = payload.wireguardServer;
+        if (payload.wireguardPort) form.port = payload.wireguardPort;
+      } else if (payload?.socksJson) {
         form.xray_use_json = '1';
         form.xray_prot = 'socks';
         form.xray_json = payload.socksJson;
@@ -869,7 +876,13 @@ export function createMockBridge(options = {}) {
         const idx = nodes.findIndex((x) => String(x.id) === sid);
         if (idx >= 0) {
           const form = snapshot(payload.form);
-          if (payload?.socksJson) {
+          if (payload?.wireguardJson) {
+            form.xray_use_json = '1';
+            form.xray_prot = 'wireguard';
+            form.xray_json = payload.wireguardJson;
+            if (payload.wireguardServer) form.server = payload.wireguardServer;
+            if (payload.wireguardPort) form.port = payload.wireguardPort;
+          } else if (payload?.socksJson) {
             form.xray_use_json = '1';
             form.xray_prot = 'socks';
             form.xray_json = payload.socksJson;

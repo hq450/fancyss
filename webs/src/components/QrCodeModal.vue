@@ -62,6 +62,7 @@ function protoToneClass(label) {
   if (s.includes('trojan')) return 'is-trojan';
   if (s.includes('anytls')) return 'is-anytls';
   if (s.includes('mieru')) return 'is-mieru';
+  if (s.includes('wireguard')) return 'is-wireguard';
   if (s.includes('tuic')) return 'is-tuic';
   if (s.includes('链')) return 'is-chain';
   if (s.includes('vmess')) return 'is-vmess';
@@ -388,6 +389,7 @@ const qrViewBox = computed(() => {
 .fss-qr-proto.is-trojan { color: #fbbf24; border-color: rgba(251, 191, 36, 0.38); background: rgba(251, 191, 36, 0.12); }
 .fss-qr-proto.is-anytls { color: #a78bfa; border-color: rgba(167, 139, 250, 0.38); background: rgba(167, 139, 250, 0.12); }
 .fss-qr-proto.is-mieru { color: #22d3ee; border-color: rgba(34, 211, 238, 0.38); background: rgba(34, 211, 238, 0.12); }
+.fss-qr-proto.is-wireguard { color: #f87171; border-color: rgba(248, 113, 113, 0.42); background: rgba(248, 113, 113, 0.12); }
 .fss-qr-proto.is-tuic { color: #34d399; border-color: rgba(52, 211, 153, 0.38); background: rgba(52, 211, 153, 0.12); }
 .fss-qr-proto.is-chain { color: #fb923c; border-color: rgba(251, 146, 60, 0.42); background: rgba(251, 146, 60, 0.12); }
 .fss-qr-proto.is-ss { color: #93c5fd; border-color: rgba(147, 197, 253, 0.34); background: rgba(147, 197, 253, 0.10); }

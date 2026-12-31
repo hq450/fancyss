@@ -7,6 +7,7 @@ import {
   buildHy2BaseFinalmask,
   buildSampleJson,
   buildSocks5XrayJson,
+  buildWireGuardXrayJson,
   buildXdriveXrayJson,
   computeProtocolVisibility,
   computeProtocolWarnings,
@@ -18,6 +19,9 @@ import {
   parseShareUriToNodeForm,
   parseSocks5QuickString,
   parseSocks5XrayJson,
+  parseWireGuardConf,
+  parseWireGuardReserved,
+  parseWireGuardXrayJson,
   parseXdriveFromXrayJson,
   protocolFlagToType,
   typeToProtocolFlag,
@@ -25,9 +29,11 @@ import {
 } from '../src/shunt/node-form-schema.js';
 import {
   build_mieru_standard_link,
+  build_xray_standard_link,
   get_node_card_protocol_class,
   get_node_display_type_label,
   is_node_raw_secret_field,
+  is_wireguard_node_conf,
   prune_schema2_node_payload,
 } from '../src/runtime/nodes.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
@@ -51,13 +57,14 @@ async function testAsync(name, fn) {
 }
 
 // 1. Protocol tab mapping & lite package filtering
-test('PROTOCOL_TABS maps all 12 protocols and preserves fullOnly flags', () => {
-  assert.equal(PROTOCOL_TABS.length, 12);
+test('PROTOCOL_TABS maps all 13 protocols and preserves fullOnly flags', () => {
+  assert.equal(PROTOCOL_TABS.length, 13);
   assert.equal(protocolFlagToType('shadowsocks'), '0');
   assert.equal(protocolFlagToType('shadowsocksR'), '1');
   assert.equal(protocolFlagToType('v2ray'), '3');
   assert.equal(protocolFlagToType('xray'), '4');
   assert.equal(protocolFlagToType('socks5'), '4');
+  assert.equal(protocolFlagToType('wireguard'), '4');
   assert.equal(protocolFlagToType('trojan'), '5');
   assert.equal(protocolFlagToType('naive'), '6');
   assert.equal(protocolFlagToType('tuic'), '7');
@@ -68,13 +75,16 @@ test('PROTOCOL_TABS maps all 12 protocols and preserves fullOnly flags', () => {
 
   assert.equal(typeToProtocolFlag('11'), 'mieru');
   assert.equal(PROTOCOL_TABS.find((t) => t.flag === 'mieru')?.fullOnly, false);
+  assert.equal(typeToProtocolFlag('4', { xray_prot: 'wireguard' }), 'wireguard');
+  assert.equal(PROTOCOL_TABS.find((t) => t.flag === 'wireguard')?.fullOnly, false);
   assert.equal(typeToProtocolFlag('4', { xray_prot: 'socks' }), 'socks5');
   assert.equal(typeToProtocolFlag('4', { isSocks5: true }), 'socks5');
   assert.equal(typeToProtocolFlag('4', { xray_network: 'xhttp' }), 'xray');
 
   const liteTabs = PROTOCOL_TABS.filter((p) => !p.fullOnly);
-  assert.equal(liteTabs.length, 10);
+  assert.equal(liteTabs.length, 11);
   assert(liteTabs.some((p) => p.flag === 'mieru'));
+  assert(liteTabs.some((p) => p.flag === 'wireguard'));
   assert(!liteTabs.some((p) => p.flag === 'naive' || p.flag === 'tuic'));
 });
 
@@ -777,6 +787,127 @@ test('Mieru schema, validator, mierus:// + mieru:// protobuf URI, share-link rou
   for (const key of ['mieru_ports', 'mieru_transport', 'mieru_mux', 'mieru_handshake', 'mieru_mtu', 'mieru_tp']) {
     assert.ok(HINTS[key] && getHintContent(key), `Missing Mieru hint: ${key}`);
   }
+});
+
+// 13. WireGuard protocol full-stack schema, .conf / URI parse, Xray JSON & header check
+test('WireGuard schema, validator, reserved/conf/URI parsing, share-link round-trip, hints and AppShell header', () => {
+  assert.ok(PROTOCOL_TABS.some((t) => t.flag === 'wireguard' && t.type === '4' && !t.fullOnly));
+  assert.equal(protocolFlagToType('wireguard'), '4');
+  assert.equal(typeToProtocolFlag('4', { xray_prot: 'wireguard' }), 'wireguard');
+
+  const wf = createEmptyNodeForm('wireguard');
+  assert.equal(wf.flag, 'wireguard');
+  assert.equal(wf.type, '4');
+  assert.equal(wf.xray_prot, 'wireguard');
+  assert.equal(wf.wg_port, '51820');
+  assert.equal(wf.wg_address, '10.0.0.2/32');
+
+  const vis = computeProtocolVisibility(wf, { context: 'modal' });
+  assert.equal(vis.wireguard_on, true);
+  assert.equal(vis.wireguard_form_on, true);
+  assert.equal(vis.xray_json_toggle_on, true);
+  assert.equal(vis.x_json_on, false);
+
+  // Reserved formats: CSV, bracketed array, Base64 (CAoM -> [8, 10, 12])
+  assert.deepEqual(parseWireGuardReserved('12, 34, 56').bytes, [12, 34, 56]);
+  assert.deepEqual(parseWireGuardReserved('[1, 2, 3]').bytes, [1, 2, 3]);
+  assert.deepEqual(parseWireGuardReserved('CAoM').bytes, [8, 10, 12]);
+  assert.equal(parseWireGuardReserved('1,2').ok, false);
+
+  // Form validation & JSON build + parse round-trip
+  wf.name = 'LA WireGuard';
+  wf.wg_server = '23.106.155.137';
+  wf.wg_port = '51820';
+  wf.wg_secret_key = 'c2VjcmV0a2V5MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM=';
+  wf.wg_public_key = 'cHVibGlja2V5MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM=';
+  wf.wg_address = '10.66.66.2/32';
+  wf.wg_reserved = 'CAoM';
+  wf.wg_mtu = '1280';
+  wf.wg_keepalive = '25';
+  wf.wg_remote_dns = '1.1.1.1, 1.0.0.1';
+  const v = validateNodeForm(wf, { context: 'modal' });
+  assert.equal(v.ok, true);
+  assert.equal(v.wireguardServer, '23.106.155.137');
+  assert.equal(v.wireguardPort, '51820');
+  const doc = JSON.parse(v.wireguardJson);
+  assert.equal(doc.outbounds[0].protocol, 'wireguard');
+  assert.equal(doc.outbounds[0].settings.noKernelTun, true);
+  assert.deepEqual(doc.outbounds[0].settings.reserved, [8, 10, 12]);
+  assert.equal(doc.outbounds[0].settings.peers[0].endpoint, '23.106.155.137:51820');
+
+  const back = parseWireGuardXrayJson(v.wireguardJson);
+  assert.equal(back.isSimple, true);
+  assert.equal(back.server, '23.106.155.137');
+  assert.equal(back.reserved, '8,10,12');
+  assert.equal(back.keepalive, '25');
+
+  // normalizeNodeForEditor hydrates saved WireGuard JSON back to wireguard tab
+  const hydrated = normalizeNodeForEditor({
+    id: '55',
+    type: '4',
+    mode: '2',
+    name: 'LA WireGuard',
+    xray_prot: 'wireguard',
+    xray_use_json: '1',
+    xray_json: v.wireguardJson,
+  });
+  assert.equal(hydrated.flag, 'wireguard');
+  assert.equal(hydrated.xray_use_json, false);
+  assert.equal(hydrated.wg_server, '23.106.155.137');
+  assert.equal(hydrated.wg_reserved, '8,10,12');
+  assert.equal(hydrated.mode, '2');
+
+  // Official .conf parsing
+  const conf = [
+    '# Name: Office WG',
+    '[Interface]',
+    'PrivateKey = priv_key_demo',
+    'Address = 10.77.0.2/32',
+    'DNS = 10.77.0.1',
+    'MTU = 1380',
+    '[Peer]',
+    'PublicKey = pub_key_demo',
+    'PresharedKey = psk_demo',
+    'Endpoint = 23.106.155.137:51820',
+    'AllowedIPs = 0.0.0.0/0, ::/0',
+    'PersistentKeepalive = 20',
+  ].join('\n');
+  const parsedConf = parseShareUriToNodeForm(conf);
+  assert.equal(parsedConf.ok, true);
+  assert.equal(parsedConf.form.flag, 'wireguard');
+  assert.equal(parsedConf.form.name, 'Office WG');
+  assert.equal(parsedConf.form.wg_mtu, '1380');
+  assert.equal(parsedConf.form.wg_keepalive, '20');
+  assert.equal(parsedConf.form.wg_remote_dns, '10.77.0.1');
+
+  // Share-link export & re-import round-trip
+  const wgNodeConf = {
+    type: '4',
+    name: 'LA WireGuard',
+    xray_prot: 'wireguard',
+    xray_use_json: '1',
+    xray_json: Buffer.from(v.wireguardJson, 'utf8').toString('base64'),
+  };
+  assert.equal(is_wireguard_node_conf(wgNodeConf), true);
+  assert.equal(get_node_display_type_label(wgNodeConf), 'WireGuard');
+  assert.equal(get_node_card_protocol_class(wgNodeConf), 'proto-wireguard');
+  const uri = build_xray_standard_link(wgNodeConf);
+  assert.match(uri, /^wireguard:\/\//);
+  const reparsed = parseShareUriToNodeForm(uri);
+  assert.equal(reparsed.ok, true);
+  assert.equal(reparsed.form.flag, 'wireguard');
+  assert.equal(reparsed.form.wg_server, '23.106.155.137');
+  assert.equal(reparsed.form.wg_port, '51820');
+  assert.equal(reparsed.form.wg_reserved, '8,10,12');
+
+  // Hints & AppShell header
+  for (const key of ['wg_overview', 'wg_address', 'wg_reserved', 'wg_remote_dns', 'wg_finalmask']) {
+    assert.ok(HINTS[key] && getHintContent(key), `Missing WireGuard hint: ${key}`);
+  }
+  const appShellSrc = fs.readFileSync(path.join(websDir, 'src/components/AppShell.vue'), 'utf8');
+  assert.ok(appShellSrc.includes("name: 'WireGuard'"), 'AppShell header must include WireGuard');
+  assert.ok(!appShellSrc.includes('class="fss-promo-ind"'), 'AppShell header must remove 1/3 2/3 ad scroll progress badge');
+  assert.ok(buildSampleJson('wireguard').includes('"protocol": "wireguard"'));
 });
 
 console.log(`node-editor-account.test.mjs: ${passed} tests passed!`);

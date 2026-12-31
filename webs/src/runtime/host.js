@@ -69,7 +69,9 @@ import {
   is_node_bool_field,
   is_node_runtime_field,
   is_private_ipv4_host,
+  is_private_xray_host,
   is_pure_socks_node_conf,
+  is_wireguard_node_conf,
   is_truthy_share_value,
   normalize_fss_node_for_ui,
   normalize_schema2_node_timestamp,
@@ -2085,6 +2087,59 @@ function show_socks5_direct_confirm_dialog(items, onContinue) {
   });
 }
 
+function inspectWireGuardDirectRisk(nodeConf, accountPayload, saveMainPanelNode) {
+  let rawJson = '';
+  let srv = '';
+  if (saveMainPanelNode && accountPayload?.flag === 'wireguard') {
+    rawJson = String(accountPayload.wireguardJson || accountPayload.form?.xray_json || '');
+    srv = trimStr(accountPayload.wireguardServer || accountPayload.form?.wg_server || '');
+  } else if (nodeConf && String(nodeConf.type || '') !== '10' && is_wireguard_node_conf(nodeConf)) {
+    srv = trimStr(nodeConf.server || '');
+    if (nodeConf.xray_json) {
+      rawJson = String(nodeConf.xray_json).trim().startsWith('{') ? String(nodeConf.xray_json) : Base64.decode(nodeConf.xray_json);
+    }
+  } else {
+    return null;
+  }
+  let hasFinalMask = false;
+  if (rawJson) {
+    try {
+      const doc = JSON.parse(rawJson);
+      const ob = Array.isArray(doc?.outbounds) ? doc.outbounds[0] : doc?.outbound;
+      if (ob?.streamSettings?.finalmask && typeof ob.streamSettings.finalmask === 'object' && Object.keys(ob.streamSettings.finalmask).length > 0) {
+        hasFinalMask = true;
+      }
+      if (!srv && ob?.settings?.peers?.[0]?.endpoint) {
+        const ep = String(ob.settings.peers[0].endpoint).trim();
+        srv = ep.startsWith('[') ? ep.replace(/^\[([^\]]+)\].*$/, '$1') : ep.replace(/:[^:]+$/, '');
+      }
+    } catch {}
+  }
+  if (hasFinalMask) return null;
+  if (srv && is_private_xray_host(srv)) return null;
+  return { server: srv };
+}
+
+function show_wireguard_direct_confirm_dialog(items, onContinue) {
+  const names = items.map((x) => `[WireGuard] ${x.name}（${x.role}）`);
+  fssUi.openDialog({
+    tone: 'warn',
+    title: 'WireGuard 节点直连使用提示',
+    lead: 'WireGuard 协议不具备抗审查混淆能力，跨境直连易受 UDP 阻断或限速',
+    badge: names.join(' · '),
+    items: [
+      '强加密但特征明显：WireGuard 内部流量经过加密，但固定 UDP 握手特征在跨境环境下容易触发 QoS 限速或端口阻断。',
+      '推荐用法：在「添加节点 → 链式」中设为落地节点（如 Cloudflare WARP / 家宽 WG），前置搭配支持 UDP 的加密节点（VLESS / Trojan / Hysteria2 / AnyTLS / Mieru）转发。',
+      '适用直连场景：若用于国内公网/内网异地组网、海外网络直连、WARP 优选或已了解直连特性，可直接继续启用；本提示仅尽提醒义务，不限制功能与测速。',
+    ],
+    confirmText: '已知晓，继续使用',
+    cancelText: '取消',
+    onConfirm() {
+      if (typeof onContinue === 'function') onContinue();
+    },
+  });
+}
+
 // ============================================================================
 // Headless Save & Master Switch
 // ============================================================================
@@ -2126,8 +2181,8 @@ function collectAccountNodeFieldsIntoDbus(dbus, nodeSel, payload) {
       ['v2ray_mux_enable', 'v2ray_network_security_ai', 'v2ray_network_security_alpn_h3',
         'v2ray_network_security_alpn_h2', 'v2ray_network_security_alpn_http'].forEach((k) => setF(k, boolF(k)));
     }
-  } else if (flag === 'xray' || flag === 'socks5') {
-    const xJson = payload.socksJson || payload.xdriveJson || (isTruthy(f.xray_use_json) ? String(f.xray_json || '') : null);
+  } else if (flag === 'xray' || flag === 'socks5' || flag === 'wireguard') {
+    const xJson = payload.wireguardJson || payload.socksJson || payload.xdriveJson || (isTruthy(f.xray_use_json) ? String(f.xray_json || '') : null);
     if (xJson !== null) {
       const err = validate_xray_node_json(xJson);
       if (err) {
@@ -2136,7 +2191,13 @@ function collectAccountNodeFieldsIntoDbus(dbus, nodeSel, payload) {
       }
       setF('xray_use_json', '1');
       setF('xray_json', Base64.encode(compact_node_json(xJson)));
-      if (flag === 'socks5' || Socks5Form.parse(xJson)) setF('xray_prot', 'socks');
+      if (flag === 'wireguard') {
+        setF('xray_prot', 'wireguard');
+        if (payload.wireguardServer) setF('server', trimStr(payload.wireguardServer));
+        if (payload.wireguardPort) setF('port', trimStr(payload.wireguardPort));
+      } else if (flag === 'socks5' || Socks5Form.parse(xJson)) {
+        setF('xray_prot', 'socks');
+      }
     } else {
       setF('xray_use_json', '');
       setF('xray_json', '');
@@ -2301,6 +2362,23 @@ export function save(opts = {}) {
         save(Object.assign({}, options, { socksConfirmed: true }));
       });
       return false;
+    }
+  }
+
+  // Standalone public bare WireGuard reminder (non-blocking: reminds user when turning on or switching/editing WG main node)
+  if (enableVal === '1' && node_sel && options.wgConfirmed !== true) {
+    const wasEnabled = String(db_ss.ss_basic_enable || '0') === '1';
+    const prevNodeId = String(get_saved_current_node_id() || '');
+    const needsWgNotice = !wasEnabled || prevNodeId !== String(node_sel) || saveMainPanelNode;
+    if (needsWgNotice) {
+      const wgRisk = inspectWireGuardDirectRisk(c, accountPayload, saveMainPanelNode);
+      if (wgRisk) {
+        const name = (c && c.name) || `节点 ${node_sel}`;
+        show_wireguard_direct_confirm_dialog([{ id: node_sel, name, role: '当前主节点' }], () => {
+          save(Object.assign({}, options, { wgConfirmed: true }));
+        });
+        return false;
+      }
     }
   }
 
@@ -5786,6 +5864,15 @@ function saveNodeFromVue(payload) {
         setF('xray_use_json', '1');
         setF('xray_prot', 'socks');
         setF('xray_json', Base64.encode(compact_node_json(sJson)));
+        setF('type', '4');
+      } else if (flag === 'wireguard') {
+        const wgJson = payload.wireguardJson || String(f.xray_json || '');
+        if (!wgJson) return resolve({ ok: false, error: 'WireGuard 配置构建失败。' });
+        setF('xray_use_json', '1');
+        setF('xray_prot', 'wireguard');
+        setF('xray_json', Base64.encode(compact_node_json(wgJson)));
+        setF('server', trimStr(payload.wireguardServer || f.wg_server || ''));
+        setF('port', trimStr(payload.wireguardPort || f.wg_port || ''));
         setF('type', '4');
       } else if (flag === 'chain') {
         const rId = trimF('chain_relay_id');

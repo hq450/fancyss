@@ -832,6 +832,9 @@ async function handleSaveApply() {
         formDirty: formDirty.value,
         xdriveJson: check.xdriveJson || null,
         socksJson: check.socksJson || null,
+        wireguardJson: check.wireguardJson || null,
+        wireguardServer: check.wireguardServer || '',
+        wireguardPort: check.wireguardPort || '',
         normalizedHy2: check.normalizedHy2 || null,
         normalizedMieru: check.normalizedMieru || null,
       });

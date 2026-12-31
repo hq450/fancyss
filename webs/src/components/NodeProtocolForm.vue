@@ -30,12 +30,15 @@ import {
   buildHy2BaseFinalmask,
   buildSampleJson,
   buildSocks5XrayJson,
+  buildWireGuardXrayJson,
   buildXdriveXrayJson,
   compactNodeJson,
   computeProtocolVisibility,
   computeProtocolWarnings,
   parseSocks5QuickString,
   parseSocks5XrayJson,
+  parseWireGuardConf,
+  parseWireGuardXrayJson,
   parseXdriveFromXrayJson,
   prettyNodeJson,
   removedXrayFlow,
@@ -194,6 +197,29 @@ function onXrayUseJsonToggle() {
         f.xray_use_json = true;
       }
     }
+  } else if (f.flag === 'wireguard') {
+    if (f.xray_use_json) {
+      const built = buildWireGuardXrayJson(f);
+      if (built.ok) f.xray_json = built.json;
+    } else if (String(f.xray_json || '').trim()) {
+      const parsed = parseWireGuardXrayJson(f.xray_json);
+      if (parsed && parsed.isSimple) {
+        f.wg_server = parsed.server;
+        f.wg_port = parsed.port || '51820';
+        f.wg_secret_key = parsed.secretKey;
+        f.wg_public_key = parsed.publicKey;
+        f.wg_psk = parsed.psk;
+        f.wg_address = parsed.address || '10.0.0.2/32';
+        f.wg_reserved = parsed.reserved;
+        f.wg_mtu = parsed.mtu;
+        f.wg_keepalive = parsed.keepalive;
+        f.wg_allowed_ips = parsed.allowedIPs;
+        f.wg_remote_dns = parsed.remoteDns;
+        f.wg_fm = parsed.fm;
+      } else {
+        f.xray_use_json = true;
+      }
+    }
   } else if (f.flag === 'xray' && f.xray_network === 'xdrive') {
     if (f.xray_use_json) {
       f.xray_json = buildXdriveXrayJson(f);
@@ -215,6 +241,37 @@ function onSocksQuickPaste() {
   if (parsed.name && !String(props.form.name || '').trim()) {
     emit('autofill-name', parsed.name.slice(0, 64));
   }
+  touch();
+}
+
+const wgConfPasteOpen = ref(false);
+const wgConfPasteText = ref('');
+const wgConfPasteError = ref('');
+
+function applyWgConfPaste() {
+  const parsed = parseWireGuardConf(wgConfPasteText.value);
+  if (!parsed) {
+    wgConfPasteError.value = '未能识别为有效的 WireGuard .conf 配置（需包含 [Interface] PrivateKey 与 [Peer] PublicKey / Endpoint）。';
+    return;
+  }
+  const f = props.form;
+  f.wg_server = parsed.server;
+  f.wg_port = parsed.port || '51820';
+  f.wg_secret_key = parsed.secretKey;
+  f.wg_public_key = parsed.publicKey;
+  f.wg_psk = parsed.psk;
+  f.wg_address = parsed.address || '10.0.0.2/32';
+  f.wg_reserved = parsed.reserved;
+  f.wg_mtu = parsed.mtu;
+  f.wg_keepalive = parsed.keepalive;
+  f.wg_allowed_ips = parsed.allowedIPs;
+  f.wg_remote_dns = parsed.remoteDns;
+  if (parsed.name && !String(f.name || '').trim()) {
+    emit('autofill-name', parsed.name.slice(0, 64));
+  }
+  wgConfPasteText.value = '';
+  wgConfPasteError.value = '';
+  wgConfPasteOpen.value = false;
   touch();
 }
 
@@ -292,7 +349,9 @@ const landingOptionGroups = computed(() => groupChainOptions(landingOptions.valu
 
 const selectedRelay = computed(() => relayOptions.value.find((n) => String(n.id) === String(props.form.chain_relay_id || '')) || null);
 const selectedLanding = computed(() => landingOptions.value.find((n) => String(n.id) === String(props.form.chain_landing_id || '')) || null);
-const chainLandingIsQuic = computed(() => Boolean(selectedLanding.value?.isQuicUdp));
+const chainLandingIsQuic = computed(() =>
+  Boolean(selectedLanding.value?.isQuicUdp || String(selectedLanding.value?.typeLabel || '').toLowerCase().includes('wireguard'))
+);
 
 function getChainProtoClass(node) {
   if (!node) return 'is-empty';
@@ -301,6 +360,7 @@ function getChainProtoClass(node) {
   if (lbl.includes('socks')) return 'proto-socks5';
   if (lbl.includes('anytls')) return 'proto-anytls';
   if (lbl.includes('mieru')) return 'proto-mieru';
+  if (lbl.includes('wireguard')) return 'proto-wireguard';
   if (lbl.includes('tuic')) return 'proto-tuic';
   if (lbl.includes('naive') || lbl.includes('naïve')) return 'proto-naive';
   if (lbl.includes('trojan')) return 'proto-trojan';
@@ -1203,6 +1263,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
         <span class="fss-npf-lbl"><HintLabel text="Xray JSON 配置" hint-key="use_json" /></span>
         <div class="fss-npf-json-acts">
           <button type="button" class="fss-form-btn fss-form-btn--sm" @click="insertSample('xray_json', 'xdrive')">XDRIVE 示例</button>
+          <button type="button" class="fss-form-btn fss-form-btn--sm" @click="insertSample('xray_json', 'wireguard')">WireGuard 示例</button>
           <button type="button" class="fss-form-btn fss-form-btn--sm" @click="insertSample('xray_json', 'socks5')">SOCKS5 示例</button>
           <button type="button" class="fss-form-btn fss-form-btn--sm" @click="formatJsonField('xray_json')">格式化</button>
         </div>
@@ -1527,6 +1588,113 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
       </div>
     </template>
 
+    <!-- WireGuard -->
+    <template v-if="vis.wireguard_form_on">
+      <div class="fss-npf-wg-tip">
+        <FssIcon name="info" size="xs" />
+        <span>
+          <strong>使用提示：</strong>WireGuard 采用强加密但无抗审查混淆特征，跨境直连易受 UDP 阻断或限速；推荐在「链式代理」中设为落地节点（如 Cloudflare WARP / 家宽 WG），也可直接用于国内异地组网或海外网络。若服务端无公网 IPv6 出口，隧道地址请仅填 IPv4。
+        </span>
+      </div>
+      <div class="fss-kv-band">
+        <span class="fss-kv-band-left">WireGuard 隧道参数</span>
+        <button type="button" class="fss-form-btn fss-form-btn--sm" @click="wgConfPasteOpen = !wgConfPasteOpen; wgConfPasteError = ''">
+          {{ wgConfPasteOpen ? '收起 .conf 导入' : '粘贴 .conf 一键填充' }}
+        </button>
+      </div>
+      <div v-if="wgConfPasteOpen" class="fss-kv-block fss-wg-conf-box">
+        <textarea
+          v-model="wgConfPasteText"
+          rows="7"
+          class="fss-textarea fss-mono"
+          placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.66.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = example.com:51820"
+          v-bind="noAutofillAttrs"
+          @input="wgConfPasteError = ''"
+        ></textarea>
+        <div v-if="wgConfPasteError" class="fss-suberr" role="alert">{{ wgConfPasteError }}</div>
+        <div class="fss-wg-conf-acts">
+          <button type="button" class="fss-form-btn fss-form-btn--sm" @click="wgConfPasteText = ''; wgConfPasteError = ''">清空</button>
+          <button type="button" class="fss-form-btn fss-form-btn--sm fss-form-btn--primary" @click="applyWgConfPaste">解析并填充表单</button>
+        </div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="对端服务器 (Endpoint)" hint-key="wg_overview" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_server" type="text" maxlength="300" class="fss-input fss-ctrl-auto" placeholder="域名或 IP（如 162.159.192.1）" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">对端端口</div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_port" type="text" maxlength="10" class="fss-input fss-mono fss-ctrl-auto" placeholder="51820" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">本地私钥 (PrivateKey)</div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <div class="fss-npf-secret fss-ctrl-auto">
+              <input v-model="form.wg_secret_key" type="text" maxlength="128" class="fss-input fss-mono" :class="{ 'fss-secret-masked': !peekMap.wg_sk }" placeholder="Base64 私钥" v-bind="noAutofillAttrs" @input="touch" />
+              <button type="button" class="fss-npf-eye" :title="peekMap.wg_sk ? '隐藏' : '显示'" @click="togglePeek('wg_sk')">
+                <FssIcon :name="peekMap.wg_sk ? 'eye-off' : 'eye'" size="sm" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">对端公钥 (PublicKey)</div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_public_key" type="text" maxlength="128" class="fss-input fss-mono fss-ctrl-auto" placeholder="对端 Base64 公钥" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="本机隧道地址 (Address)" hint-key="wg_address" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_address" type="text" maxlength="256" class="fss-input fss-mono fss-ctrl-auto" placeholder="如 10.66.66.2/32 或 172.16.0.2/32, 2606:4700:110::2/128" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">预共享密钥 (PresharedKey)</div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <div class="fss-npf-secret fss-ctrl-auto">
+              <input v-model="form.wg_psk" type="text" maxlength="128" class="fss-input fss-mono" :class="{ 'fss-secret-masked': !peekMap.wg_psk }" placeholder="选填，未配置请留空" v-bind="noAutofillAttrs" @input="touch" />
+              <button type="button" class="fss-npf-eye" :title="peekMap.wg_psk ? '隐藏' : '显示'" @click="togglePeek('wg_psk')">
+                <FssIcon :name="peekMap.wg_psk ? 'eye-off' : 'eye'" size="sm" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="Reserved（WARP 选填）" hint-key="wg_reserved" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_reserved" type="text" maxlength="64" class="fss-input fss-mono fss-ctrl-auto" placeholder="选填：如 12,34,56 或 Base64（如 AAAA）" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">MTU（选填）</div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_mtu" type="text" maxlength="8" class="fss-input fss-mono fss-ctrl-auto" placeholder="留空默认 1420（WARP 建议 1280）" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">KeepAlive 心跳（秒，选填）</div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_keepalive" type="text" maxlength="8" class="fss-input fss-mono fss-ctrl-auto" placeholder="选填，如 25，留空关闭" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="隧道内 DNS (remoteDNS)" hint-key="wg_remote_dns" /></div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_remote_dns" type="text" maxlength="256" class="fss-input fss-mono fss-ctrl-auto" placeholder="选填：逗号分隔 IP，留空默认 1.1.1.1" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key">AllowedIPs（选填）</div>
+        <div class="fss-kv-val"><div class="fss-kv-ctrl"><input v-model="form.wg_allowed_ips" type="text" maxlength="512" class="fss-input fss-mono fss-ctrl-auto" placeholder="留空默认 0.0.0.0/0, ::/0" v-bind="noAutofillAttrs" @input="touch" /></div></div>
+      </div>
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="FinalMask 混淆（选填）" hint-key="wg_finalmask" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <button
+              type="button"
+              class="fss-form-btn fss-form-btn--sm"
+              @click="openJsonObjectModal('wg_fm', 'WireGuard FinalMask (JSON 对象)', '可选配置 Xray FinalMask UDP 混淆（如 udpMasks noise / header / udphop）以缓解运营商 UDP QoS；留空表示不使用。')"
+            >
+              {{ form.wg_fm ? '已配置 FinalMask · 点击编辑' : '配置 FinalMask JSON' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </template>
+
     <!-- SOCKS5 -->
     <template v-if="vis.socks5_form_on">
       <div v-if="!vis.xray_json_toggle_on" class="fss-kv-band"><span class="fss-kv-band-left">SOCKS5 连接参数</span></div>
@@ -1665,7 +1833,7 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
         {{ cfgErr.zhReason }}
       </div>
       <div v-for="(w, wi) in warnings" :key="wi" class="fss-npf-warn-line">{{ w }}</div>
-      <div v-if="chainLandingIsQuic" class="fss-npf-warn-line">当前落地节点使用 UDP/QUIC 协议（如 Hysteria2 / Mieru UDP / HTTP3），请确保前置节点支持稳定的 UDP 转发。</div>
+      <div v-if="chainLandingIsQuic" class="fss-npf-warn-line">当前落地节点使用 UDP/QUIC 协议（如 WireGuard / Hysteria2 / Mieru UDP / HTTP3），请确保前置节点支持稳定的 UDP 转发。</div>
     </div>
 
     <!-- Inline JSON Object Sub-Modal (XHTTP extra / FinalMask / Hy2 FinalMask) -->
@@ -1920,7 +2088,33 @@ const targetLatInfo = computed(() => parseChainLat(props.chainLatency));
 .fss-chain-proto.proto-hy2 { background: rgba(168, 85, 247, 0.18); border-color: rgba(168, 85, 247, 0.30); color: #f1dcff; }
 .fss-chain-proto.proto-anytls { background: rgba(234, 179, 8, 0.18); border-color: rgba(234, 179, 8, 0.28); color: #fef3c7; }
 .fss-chain-proto.proto-mieru { background: rgba(6, 182, 212, 0.18); border-color: rgba(6, 182, 212, 0.30); color: #cffafe; }
+.fss-chain-proto.proto-wireguard { background: rgba(239, 68, 68, 0.18); border-color: rgba(248, 113, 113, 0.34); color: #fecaca; }
 .fss-chain-proto.proto-socks5 { background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.30); color: #bae6fd; }
+.fss-npf-wg-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 14px 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.10);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: var(--fss-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.fss-npf-wg-tip strong { color: #fbbf24; }
+.fss-wg-conf-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+}
+.fss-wg-conf-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .fss-chain-name {
   flex: 1 1 auto;
   min-width: 0;
