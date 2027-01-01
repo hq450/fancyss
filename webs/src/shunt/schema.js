@@ -467,6 +467,23 @@ export function isNodeEligibleForGroup(node, capabilities = null) {
   return true;
 }
 
+export function isValidSingleLineText(value) {
+  if (typeof value !== 'string') return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0 || code === 0x0d || code === 0x0a) return false;
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= value.length) return false;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return false;
+      i++;
+      continue;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return false;
+  }
+  return true;
+}
+
 export function sanitizeSingleLineText(value) {
   const raw = value == null ? '' : String(value);
   let out = '';
@@ -599,7 +616,7 @@ export function getNodeGroups(profiles) {
 export function getMainTarget(profiles) {
   const mt = profiles?.main_target;
   if (mt && mt.kind === 'group' && mt.group_id) {
-    return { kind: 'group', group_id: String(mt.group_id), label_snapshot: String(mt.label_snapshot || '') };
+    return { kind: 'group', group_id: String(mt.group_id), label_snapshot: sanitizeSingleLineText(mt.label_snapshot || '') };
   }
   return { kind: 'main' };
 }
@@ -1536,7 +1553,9 @@ const v2DeviceOptional = ['name', 'icon'];
 const v2MemberRequired = ['id', 'enabled', 'match_mode', 'ipv6_mode'];
 const v2MemberOptional = ['label', 'ip', 'mac', 'mac_hint'];
 const positiveId = /^[1-9][0-9]*$/;
-const isText = value => typeof value === 'string' && !/[\0\r\n\uD800-\uDFFF]/u.test(value);
+// Use explicit UTF-16 code-unit validation instead of a Unicode-flag surrogate-range regex,
+// which triggers WebKit/Safari Yarr mid-surrogate-pair false positives on emoji/flag icons.
+const isText = isValidSingleLineText;
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const child = (path, key) => path ? path + '.' + key : key;
 const boolean = value => typeof value === 'boolean';

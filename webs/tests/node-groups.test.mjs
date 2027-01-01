@@ -20,6 +20,7 @@ import {
   formatPhysicalNodeOptionLabel,
   formatVirtualNodeOptionLabel,
   groupUsageReferences,
+  isValidSingleLineText,
   keyToTarget,
   normalizeProfiles,
   resolveMainTargetInfo,
@@ -32,6 +33,7 @@ import {
   validateProfileStructure,
 } from '../src/shunt/schema.js';
 import { parseClashProxyGroups } from '../src/shunt/clash-import.js';
+import { parseShareUriToNodeForm } from '../src/shunt/node-form-schema.js';
 import { createMockBridge } from '../src/shunt/bridge.js';
 import { getHintContent } from '../src/shunt/hints.js';
 import { extractHintPlainText, normalizeHintContent } from '../src/shunt/hintRichText.js';
@@ -733,7 +735,59 @@ detachB();
   const emojiLong = '🇭🇰'.repeat(30);
   const truncEmoji = truncateSingleLineText(emojiLong, 25);
   assert.equal(Array.from(truncEmoji).length, 25);
-  assert.equal(/[\0\r\n\uD800-\uDFFF]/u.test(truncEmoji), false, 'Emoji truncation must never produce lone surrogates');
+  assert.equal(isValidSingleLineText(truncEmoji), true, 'Emoji truncation must never produce lone surrogates');
+
+  // Regression (3.7.6): Safari/WebKit Yarr `/u` surrogate-class bug guard.
+  // schema.js must validate UTF-16 surrogate pairs explicitly (never `/[\0\r\n\uD800-\uDFFF]/u`).
+  const schemaSrc = readFileSync(new URL('../src/shunt/schema.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(schemaSrc, /\/\[[^\n]*\\uD800-\\uDFFF[^\n]*\]\/u/i, 'schema.js must not rely on /[\\uD800-\\uDFFF]/u regex');
+  for (const okText of [
+    '',
+    '🇭🇰 香港 01',
+    '🇺🇸 美国 AI 专线 ⚡️🛡️',
+    '🇯🇵 东京 🚀🔥✨💎 1️⃣ 👨‍💻',
+    '🇹🇼 台湾 · 🇸🇬 新加坡 · 🇬🇧 伦敦',
+  ]) {
+    assert.equal(isValidSingleLineText(okText), true, `valid emoji/flag text must pass: ${okText}`);
+  }
+  for (const badText of [
+    null,
+    123,
+    'abc\0def',
+    'abc\rdef',
+    'abc\ndef',
+    '\uD83C',
+    'abc\uD83C',
+    '\uD83Cabc',
+    '\uDDED',
+    'abc\uDDED',
+    '\uDDED\uD83C',
+    '\uD83C\uD83C\uDDED',
+  ]) {
+    assert.equal(isValidSingleLineText(badText), false, `malformed text must fail: ${JSON.stringify(badText)}`);
+  }
+  const emojiGrp = createNodeGroup({
+    id: 'grp_emoji_376',
+    name: '🇭🇰 港日优选 ⚡️🚀',
+    strategy: 'manual',
+    members: [
+      { node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01 ⚡️' },
+      { node_id: '2', identity: 'jp01', label_snapshot: '🇯🇵 日本 东京 🚀👨‍💻1️⃣' },
+    ],
+    selected_member: { node_id: '1', identity: 'hk01', label_snapshot: '🇭🇰 香港 BGP 01 ⚡️' },
+  });
+  const emojiDoc = {
+    ...createDefaultProfiles(),
+    node_groups: [emojiGrp],
+    main_target: { kind: 'group', group_id: emojiGrp.id, label_snapshot: emojiGrp.name },
+  };
+  assert.equal(validateProfileStructure(emojiDoc).ok, true, 'Emoji/flag virtual node & members must pass validateProfileStructure');
+  // Share-URI import with emoji crossing UTF-16 index 63-64 must not split surrogate pair
+  const boundaryName = encodeURIComponent('A'.repeat(63) + '🇭🇰香港专线');
+  const parsedBoundary = parseShareUriToNodeForm(`vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?security=tls#${boundaryName}`);
+  assert.equal(parsedBoundary.ok, true);
+  assert.equal(isValidSingleLineText(parsedBoundary.form.name), true, 'URI import truncation at 64 must not split surrogate pair');
+  assert.equal(Array.from(parsedBoundary.form.name).length, 64);
 
   const dirtyGrp = createNodeGroup({
     id: 'grp_dirty_374',

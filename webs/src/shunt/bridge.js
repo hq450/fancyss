@@ -9,6 +9,8 @@ import {
   createDevice,
   normalizeProfiles,
   queryEntityReferences,
+  sanitizeSingleLineText,
+  truncateSingleLineText,
   uid,
 } from './schema.js';
 import { planContextKey, profileContent, readLoadedProfiles, runningContextReady, snapshot } from './transaction.js';
@@ -830,11 +832,11 @@ export function createMockBridge(options = {}) {
       }
       const nextNum = nodes.reduce((m, n) => Math.max(m, Number(n.id) || 0), 0) + 1;
       const id = String(nextNum);
-      let finalName = String(form.name || '').trim();
+      let finalName = sanitizeSingleLineText(form.name || '').trim();
       if (!finalName && type === 10) {
         const r = nodes.find((x) => String(x.id) === String(form.chain_relay_id || ''));
         const l = nodes.find((x) => String(x.id) === String(form.chain_landing_id || ''));
-        finalName = r && l ? `${r.name} → ${l.name}`.slice(0, 64) : `链式节点 #${id}`;
+        finalName = r && l ? truncateSingleLineText(`${r.name} → ${l.name}`, 64).trim() : `链式节点 #${id}`;
       }
       nodes.push({
         ...form,

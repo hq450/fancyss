@@ -19,6 +19,7 @@ import {
   protocolFlagToType,
   validateNodeForm,
 } from '../shunt/node-form-schema.js';
+import { truncateSingleLineText } from '../shunt/schema.js';
 import { useModalA11y } from '../shunt/useModalA11y.js';
 import { useShuntStore } from '../shared/useShuntStore.js';
 
@@ -188,7 +189,7 @@ const namePlaceholder = computed(() => {
   if (form.value.flag === 'chain') {
     const r = (chainCandidates.value.relays || []).find((n) => String(n.id) === String(form.value.chain_relay_id || ''));
     const l = (chainCandidates.value.landings || []).find((n) => String(n.id) === String(form.value.chain_landing_id || ''));
-    if (r && l) return `${r.name} → ${l.name}`.slice(0, 64);
+    if (r && l) return truncateSingleLineText(`${r.name} → ${l.name}`, 64).trim();
   }
   return '例如 🇭🇰 香港专线 01';
 });
@@ -300,7 +301,7 @@ async function handleSubmit() {
   if (form.value.flag === 'chain' && !String(form.value.name || '').trim()) {
     const r = (chainCandidates.value.relays || []).find((n) => String(n.id) === String(form.value.chain_relay_id || ''));
     const l = (chainCandidates.value.landings || []).find((n) => String(n.id) === String(form.value.chain_landing_id || ''));
-    if (r && l) form.value.name = `${r.name} → ${l.name}`.slice(0, 64);
+    if (r && l) form.value.name = truncateSingleLineText(`${r.name} → ${l.name}`, 64).trim();
   }
 
   const check = validateNodeForm(form.value, {

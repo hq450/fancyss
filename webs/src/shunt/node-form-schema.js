@@ -2,6 +2,13 @@
 // XDRIVE / SOCKS5 / Hy2 FinalMask JSON helpers, and single-link URI parser shared
 // by AccountSettingsApp (Tab 0 帐号设置) and NodeEditorModal (添加/编辑节点弹窗).
 
+import { sanitizeSingleLineText, truncateSingleLineText } from './schema.js';
+
+function formatImportedNodeName(raw, fallback = '') {
+  const primary = sanitizeSingleLineText(raw ?? '').trim();
+  return truncateSingleLineText(primary || fallback, 64).trim();
+}
+
 export const PROTOCOL_TABS = [
   { flag: 'shadowsocks', type: '0', label: 'SS', fullLabel: 'Shadowsocks', fullOnly: false },
   { flag: 'shadowsocksR', type: '1', label: 'SSR', fullLabel: 'ShadowsocksR', fullOnly: false },
@@ -2149,7 +2156,7 @@ function parseMieruProtobufUri(b64Part, nameHint, opts) {
   const normPort = normalizeMieruPortOrRange(port);
   if (!host || !user || !pass || !normPort.ok) return null;
   const form = createEmptyNodeForm('mieru', opts);
-  form.name = (nameHint || chosen.pName || `Mieru-${host}`).slice(0, 64);
+  form.name = formatImportedNodeName(nameHint || chosen.pName, `Mieru-${host}`);
   form.mieru_server = host;
   form.mieru_port = normPort.port;
   form.mieru_transport = transport;
@@ -2171,7 +2178,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     const s = parseSocks5QuickString(text);
     if (s) {
       const f = createEmptyNodeForm('socks5', opts);
-      f.name = s.name || `SOCKS5-${s.address}`;
+      f.name = formatImportedNodeName(s.name, `SOCKS5-${s.address}`);
       f.socks_server = s.address;
       f.socks_port = s.port;
       f.socks_user = s.user || '';
@@ -2187,7 +2194,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     let cfg;
     try { cfg = JSON.parse(dec); } catch { return { ok: false, error: 'VMess 链接不是有效的 JSON。' }; }
     const f = createEmptyNodeForm('v2ray', opts);
-    f.name = String(cfg.ps || cfg.name || cfg.add || '').slice(0, 64);
+    f.name = formatImportedNodeName(cfg.ps || cfg.name, String(cfg.add || ''));
     f.server = String(cfg.add || '');
     f.port = String(cfg.port || '443');
     f.v2ray_uuid = String(cfg.id || '');
@@ -2224,7 +2231,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     const hp = splitHostPort(body.slice(ai + 1).replace(/\/+$/, ''));
     if (!hp) return { ok: false, error: 'VLESS 服务器地址或端口无效。' };
     const f = createEmptyNodeForm('xray', opts);
-    f.name = (name || `VLESS-${hp.address}`).slice(0, 64);
+    f.name = formatImportedNodeName(name, `VLESS-${hp.address}`);
     f.server = hp.address;
     f.port = hp.port;
     f.xray_uuid = uuid;
@@ -2277,7 +2284,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     const hp = splitHostPort(body.slice(ai + 1).replace(/\/+$/, ''));
     if (!hp) return { ok: false, error: 'Trojan 服务器地址或端口无效。' };
     const f = createEmptyNodeForm('trojan', opts);
-    f.name = (name || `Trojan-${hp.address}`).slice(0, 64);
+    f.name = formatImportedNodeName(name, `Trojan-${hp.address}`);
     f.server = hp.address;
     f.port = hp.port;
     f.trojan_uuid = pass;
@@ -2308,7 +2315,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     const hpRaw = body.slice(ai + 1).replace(/\/+$/, '');
     const hp = splitHostPort(hpRaw) || { address: hpRaw.replace(/^\[|\]$/g, ''), port: '443' };
     const f = createEmptyNodeForm('hysteria2', opts);
-    f.name = (name || `Hy2-${hp.address}`).slice(0, 64);
+    f.name = formatImportedNodeName(name, `Hy2-${hp.address}`);
     f.hy2_server = hp.address;
     f.hy2_port = q.mport ? q.mport.replace(/:/g, '-') : hp.port;
     f.hy2_pass = pass;
@@ -2338,7 +2345,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     const hp = splitHostPort(body.slice(ai + 1).replace(/\/+$/, ''));
     if (!hp) return { ok: false, error: 'AnyTLS 服务器地址或端口无效。' };
     const f = createEmptyNodeForm('anytls', opts);
-    f.name = (name || `AnyTLS-${hp.address}`).slice(0, 64);
+    f.name = formatImportedNodeName(name, `AnyTLS-${hp.address}`);
     f.anytls_server = hp.address;
     f.anytls_port = hp.port;
     f.anytls_pass = pass;
@@ -2381,7 +2388,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     }
     if (!hp) return { ok: false, error: 'SS 服务器地址或端口无效。' };
     const f = createEmptyNodeForm('shadowsocks', opts);
-    f.name = (name || `SS-${hp.address}`).slice(0, 64);
+    f.name = formatImportedNodeName(name, `SS-${hp.address}`);
     f.server = hp.address;
     f.port = hp.port;
     f.method = method;
@@ -2414,7 +2421,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     f.password = passDec;
     f.rss_obfs_param = q.obfsparam ? (decodeBase64Flexible(q.obfsparam) || '') : '';
     f.rss_protocol_param = q.protoparam ? (decodeBase64Flexible(q.protoparam) || '') : '';
-    f.name = (q.remarks ? (decodeBase64Flexible(q.remarks) || '') : `SSR-${f.server}`).slice(0, 64);
+    f.name = formatImportedNodeName(q.remarks ? (decodeBase64Flexible(q.remarks) || '') : '', `SSR-${f.server}`);
     return { ok: true, form: f, summary: `SSR · ${f.server}:${f.port}` };
   }
 
@@ -2439,7 +2446,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     const hp = splitHostPort(body.slice(ai + 1).replace(/\/+$/, ''));
     if (!hp) return { ok: false, error: 'TUIC 服务器地址或端口无效。' };
     const f = createEmptyNodeForm('tuic', opts);
-    f.name = (name || `TUIC-${hp.address}`).slice(0, 64);
+    f.name = formatImportedNodeName(name, `TUIC-${hp.address}`);
     const alpn = q.alpn ? q.alpn.split(',').map((x) => x.trim()).filter(Boolean) : ['h3'];
     f.tuic_json = JSON.stringify({
       server: `${hp.address}:${hp.port}`,
@@ -2507,7 +2514,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     const protoRaw = String(qProtos[0] || 'TCP').trim().toUpperCase();
     const transport = protoRaw === 'UDP' ? 'UDP' : 'TCP';
     const f = createEmptyNodeForm('mieru', opts);
-    f.name = (name || q.profile || `Mieru-${host}`).slice(0, 64);
+    f.name = formatImportedNodeName(name || q.profile, `Mieru-${host}`);
     f.mieru_server = host;
     f.mieru_port = normPort.port;
     f.mieru_transport = transport;
@@ -2558,7 +2565,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
     if (!resCheck.ok) return { ok: false, error: resCheck.error };
 
     const f = createEmptyNodeForm('wireguard', opts);
-    f.name = (name || `WireGuard-${hp.address}`).slice(0, 64);
+    f.name = formatImportedNodeName(name, `WireGuard-${hp.address}`);
     f.wg_server = hp.address;
     f.wg_port = hp.port;
     f.wg_secret_key = secretKey;
@@ -2578,7 +2585,7 @@ export function parseShareUriToNodeForm(rawText, opts = {}) {
   const wgConf = parseWireGuardConf(text);
   if (wgConf) {
     const f = createEmptyNodeForm('wireguard', opts);
-    f.name = wgConf.name.slice(0, 64);
+    f.name = formatImportedNodeName(wgConf.name);
     f.wg_server = wgConf.server;
     f.wg_port = wgConf.port;
     f.wg_secret_key = wgConf.secretKey;

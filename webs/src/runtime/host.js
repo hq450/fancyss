@@ -96,6 +96,7 @@ import {
   format_share_remote_host,
 } from './nodes.js';
 import { fssUi, uiState } from './ui-state.js';
+import { sanitizeSingleLineText, truncateSingleLineText } from '../shunt/schema.js';
 
 const w = typeof window !== 'undefined' ? window : globalThis;
 
@@ -6054,12 +6055,12 @@ function saveNodeFromVue(payload) {
     const doCommit = () => {
       let ns = {};
       const p = 'ssconf_basic';
-      let nameVal = trimStr(f.name);
+      let nameVal = sanitizeSingleLineText(trimStr(f.name)).trim();
       const modeVal = trimStr(f.mode || '7');
       if (flag === 'chain' && !nameVal) {
         const rC = confs[String(f.chain_relay_id || '')];
         const lC = confs[String(f.chain_landing_id || '')];
-        if (rC && lC) nameVal = `${rC.name || ''} → ${lC.name || ''}`.slice(0, 64);
+        if (rC && lC) nameVal = truncateSingleLineText(`${rC.name || ''} → ${lC.name || ''}`, 64).trim();
       }
       if (!nameVal) return resolve({ ok: false, error: '节点名不能为空！' });
 
