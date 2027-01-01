@@ -523,6 +523,7 @@ export function createMockBridge(options = {}) {
   const mockUiPrefs = {
     row: '16',
     nodeCards: true,
+    defaultTab: '0',
     defaultNodesTab: false,
     hideServer: false,
     heroTheme: 'globe',
@@ -1892,7 +1893,11 @@ export function createMockBridge(options = {}) {
         saveAddonsUiPref: async (dbusKey, val) => {
           if (dbusKey === 'ss_basic_row') mockUiPrefs.row = String(val || '16');
           if (dbusKey === 'ss_basic_node_cards') mockUiPrefs.nodeCards = String(val) === '1';
-          if (dbusKey === 'ss_basic_tablet') mockUiPrefs.defaultNodesTab = String(val) === '1';
+          if (dbusKey === 'ss_basic_tablet') {
+            const norm = ['1', '6'].includes(String(val)) ? String(val) : '0';
+            mockUiPrefs.defaultTab = norm;
+            mockUiPrefs.defaultNodesTab = norm === '1';
+          }
           if (dbusKey === 'ss_basic_noserver') mockUiPrefs.hideServer = String(val) === '1';
           if (dbusKey === 'ss_basic_hero_theme') {
             const nextTheme = val === 'radar' || val === 'none' ? val : 'globe';

@@ -64,6 +64,11 @@ const reboot = ref({
 const rebootSaving = ref(false);
 
 // Band 3: Node List & UI Preferences (instant DBus save)
+const DEFAULT_TAB_OPTIONS = [
+  { value: '0', label: '帐号设置（默认）' },
+  { value: '1', label: '节点管理' },
+  { value: '6', label: '高级分流' },
+];
 const HERO_THEME_OPTIONS = [
   { value: 'globe', label: '旋转星球（默认）' },
   { value: 'radar', label: '战术雷达' },
@@ -76,7 +81,7 @@ const PROXY_PROBE_MODE_OPTIONS = [
 ];
 const uiPrefs = ref({
   row: '16',
-  defaultNodesTab: false,
+  defaultTab: '0',
   heroTheme: 'globe',
 });
 const prefSavedTag = ref('');
@@ -197,9 +202,12 @@ function hydrateFromHost(force = false) {
   const snap = pagesHost.value?.getAddonsSnapshot?.();
   if (!snap) return;
   if (snap.uiPrefs) {
+    const rawDef = snap.uiPrefs.defaultTab != null
+      ? String(snap.uiPrefs.defaultTab)
+      : (snap.uiPrefs.defaultNodesTab ? '1' : '0');
     uiPrefs.value = {
       row: String(snap.uiPrefs.row || '16'),
-      defaultNodesTab: Boolean(snap.uiPrefs.defaultNodesTab),
+      defaultTab: ['0', '1', '6'].includes(rawDef) ? rawDef : '0',
       heroTheme: String(snap.uiPrefs.heroTheme || 'globe'),
     };
   }
@@ -374,7 +382,7 @@ async function handleSaveRebootCron() {
 async function handleUiPrefChange(key, value) {
   const dbusMap = {
     row: ['ss_basic_row', String(value || '16')],
-    defaultNodesTab: ['ss_basic_tablet', value ? '1' : '0'],
+    defaultTab: ['ss_basic_tablet', ['1', '6'].includes(String(value)) ? String(value) : '0'],
     heroTheme: ['ss_basic_hero_theme', String(value || 'globe')],
   };
   const pair = dbusMap[key];
@@ -385,7 +393,7 @@ async function handleUiPrefChange(key, value) {
       flashNotice('error', res.message || '保存界面偏好失败');
     } else {
       flashPrefSaved('已即时保存');
-      if (key === 'row' || (key === 'defaultNodesTab' && value)) {
+      if (key === 'row') {
         props.bridge?.nodesHost?.switchToNodesTab?.();
       }
     }
@@ -725,14 +733,16 @@ async function handleApplyBehavior() {
       <div class="fss-kv-row">
         <div class="fss-kv-key"><HintLabel text="默认进入标签页" hint-key="addons_default_nodes_tab" /></div>
         <div class="fss-kv-val">
-          <label class="fss-kv-check">
-            <input
-              v-model="uiPrefs.defaultNodesTab"
-              type="checkbox"
-              @change="handleUiPrefChange('defaultNodesTab', uiPrefs.defaultNodesTab)"
-            />
-            <span>默认进入「节点管理」</span>
-          </label>
+          <div class="fss-kv-ctrl">
+            <select
+              v-model="uiPrefs.defaultTab"
+              class="fss-select fss-ctrl-auto"
+              aria-label="默认进入标签页"
+              @change="handleUiPrefChange('defaultTab', uiPrefs.defaultTab)"
+            >
+              <option v-for="t in DEFAULT_TAB_OPTIONS" :key="t.value" :value="t.value">{{ t.label }}</option>
+            </select>
+          </div>
         </div>
       </div>
 

@@ -386,7 +386,14 @@ test('AddonsApp omits redundant card/noserver toggles, jumps to Nodes on row cha
   assert(!addonsSrc.includes('节点管理使用卡片视图'), 'AddonsApp must not duplicate card view toggle');
   assert(!addonsSrc.includes('节点管理隐藏服务器地址'), 'AddonsApp must not duplicate hideServer toggle');
   assert(addonsSrc.includes('节点列表最大显示行数'), 'AddonsApp must keep max row setting');
-  assert(addonsSrc.includes("if (key === 'row' || (key === 'defaultNodesTab' && value))") && addonsSrc.includes('switchToNodesTab'), 'AddonsApp must jump to Nodes tab after changing row count or enabling defaultNodesTab');
+  assert(addonsSrc.includes("if (key === 'row')") && addonsSrc.includes('switchToNodesTab'), 'AddonsApp must jump to Nodes tab after changing row count');
+  assert(
+    addonsSrc.includes("value: '0', label: '帐号设置（默认）'") &&
+    addonsSrc.includes("value: '1', label: '节点管理'") &&
+    addonsSrc.includes("value: '6', label: '高级分流'") &&
+    addonsSrc.includes("handleUiPrefChange('defaultTab'"),
+    'AddonsApp default tab dropdown must support Account (0), Nodes (1), and Advanced Shunt (6)'
+  );
 
   const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');
   assert(nodesSrc.includes('tableTargetRows'), 'NodesApp must bind table height to ss_basic_row maxRows');
@@ -395,6 +402,12 @@ test('AddonsApp omits redundant card/noserver toggles, jumps to Nodes on row cha
 
   const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
   assert(hostSrc.includes('maxRows:'), 'host.js getNodesState must expose maxRows from ss_basic_row');
+  assert(
+    hostSrc.includes('function normalizeDefaultTab(') &&
+    hostSrc.includes("if (pref === '6') return hasNodes ? 6 : 0;") &&
+    hostSrc.includes('w.fssShuntPage.tab(nextTab)'),
+    'host.js must resolve ss_basic_tablet 0/1/6 with 0-node fallback and sync fssShuntPage.tab on boot'
+  );
 });
 
 // 8. TODO-1: A2 spotlight underline tabs + unified left-aligned KV form baseline

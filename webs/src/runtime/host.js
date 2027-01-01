@@ -1330,6 +1330,19 @@ function clear_stale_need_enable_latency() {
   });
 }
 
+function normalizeDefaultTab(raw) {
+  const v = String(raw == null ? '' : raw).trim();
+  if (v === '1' || v === '6') return v;
+  return '0';
+}
+
+function resolveDefaultStartTab(hasNodes) {
+  const pref = normalizeDefaultTab(db_ss.ss_basic_tablet);
+  if (pref === '1') return 1;
+  if (pref === '6') return hasNodes ? 6 : 0;
+  return 0;
+}
+
 function syncShellFromDb() {
   const savedCur = get_saved_current_node_id();
   shellState.enabled = db_ss.ss_basic_enable === '1';
@@ -1370,9 +1383,19 @@ function syncShellFromDb() {
   shellState.airportConflicts = parse_airport_dns_conflicts(db_fss.fss_data_airport_dns_conflicts || '');
   sync_airport_special_ids(db_fss.fss_data_airport_special_ids || '');
   if (!shellState.userSwitchedTab && !shellState.ready) {
-    shellState.activeTab = db_ss.ss_basic_tablet === '1' ? 1 : 0;
+    const nextTab = resolveDefaultStartTab(ss_nodes.length > 0);
+    const changed = shellState.activeTab !== nextTab;
+    shellState.activeTab = nextTab;
+    if (changed && w.fssShuntPage && typeof w.fssShuntPage.tab === 'function') {
+      w.fssShuntPage.tab(nextTab);
+    }
   } else if (ss_nodes.length === 0 && !EMPTY_NODE_ALLOWED_TABS.has(Number(shellState.activeTab))) {
-    shellState.activeTab = db_ss.ss_basic_tablet === '1' ? 1 : 0;
+    const fallbackTab = resolveDefaultStartTab(false);
+    const changed = shellState.activeTab !== fallbackTab;
+    shellState.activeTab = fallbackTab;
+    if (changed && w.fssShuntPage && typeof w.fssShuntPage.tab === 'function') {
+      w.fssShuntPage.tab(fallbackTab);
+    }
   }
   syncUptimeFromSources();
   if (!shellState.enabled) {
@@ -7021,6 +7044,7 @@ function buildPagesHostBridge() {
         uiPrefs: {
           row: String(db_ss.ss_basic_row || '16'),
           nodeCards: db_ss.ss_basic_node_cards !== '0',
+          defaultTab: normalizeDefaultTab(db_ss.ss_basic_tablet),
           defaultNodesTab: db_ss.ss_basic_tablet === '1',
           hideServer: db_ss.ss_basic_noserver === '1',
           heroTheme: normalizeHeroTheme(db_ss.ss_basic_hero_theme),
@@ -7108,7 +7132,9 @@ function buildPagesHostBridge() {
       return new Promise((resolve) => {
         const allowed = { ss_basic_row: 1, ss_basic_node_cards: 1, ss_basic_tablet: 1, ss_basic_noserver: 1, ss_basic_hero_theme: 1 };
         if (!allowed[dbusKey]) return resolve({ ok: false, message: '不支持的配置项' });
-        const strVal = dbusKey === 'ss_basic_hero_theme' ? normalizeHeroTheme(val) : String(val == null ? '' : val);
+        const strVal = dbusKey === 'ss_basic_hero_theme'
+          ? normalizeHeroTheme(val)
+          : (dbusKey === 'ss_basic_tablet' ? normalizeDefaultTab(val) : String(val == null ? '' : val));
         db_ss[dbusKey] = strVal;
         if (dbusKey === 'ss_basic_hero_theme') {
           shellState.uptime.heroTheme = strVal;
