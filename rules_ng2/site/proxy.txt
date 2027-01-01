@@ -22249,6 +22249,7 @@ domain:tsumino.com
 domain:tsundora.com
 domain:tsuradou.noonvob.com
 domain:tsyum.com
+domain:tt.ru
 domain:tt1069.com
 domain:ttcdn-us.com
 domain:ttl.com.tw
