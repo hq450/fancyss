@@ -1002,12 +1002,12 @@ close_in_five() {
 		# 彻底关闭插件
 		dbus set ss_basic_enable="0"
 		ss_basic_status=1
-		sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1 || true
+		FSS_SSLOG_CAPTURED=1 sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1 || true
 		echo_date "科学上网插件已完全关闭！！"
 	else
 		# 关闭插件，但是开关保留开启，状态检测保持开启
 		ss_basic_status=1
-		sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1 || true
+		FSS_SSLOG_CAPTURED=1 sh /koolshare/ss/ssconfig.sh stop >/dev/null 2>&1 || true
 		# set ss_basic_wait=1，because ss_status.sh need to show something else
 		dbus set ss_basic_wait=1
 		# set ss_basic_status=1，because some scripts still running in background

@@ -12,6 +12,56 @@ host_private() {
 		ls -nd "$1" | awk '$1=="drwx------" && $3==0{ok=1}END{exit !ok}'
 }
 
+host_sanitize_fail_msg() {
+	local s=""
+	s=$(printf '%s' "${1:-}" | tr '\r\n\t' '   ' | sed 's#http://[^[:space:],'\''")][^[:space:],'\''")]*#http://<redacted>#g; s#https://[^[:space:],'\''")][^[:space:],'\''")]*#https://<redacted>#g; s/  */ /g; s/^ //; s/ $//')
+	if type jq >/dev/null 2>&1; then
+		printf '%s' "$s" | jq -Rr '.[0:160]' 2>/dev/null || printf '%s' "$s"
+	else
+		printf '%s' "$s" | cut -c1-160
+	fi
+}
+
+host_clear_fail() {
+	rm -f /tmp/fancyss-host/last_fail_reason /tmp/fancyss-host/last_fail_reason.tmp.* 2>/dev/null || :
+}
+
+host_record_fail() {
+	local stage="$1" reason="$2" detail="${3:-}" quiet="${4:-}" full="" wrote=0
+	[ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] || [ "${FSS_CAPTURE_FAIL_REASON:-0}" = 1 ] || return 0
+	reason=$(host_sanitize_fail_msg "$reason")
+	detail=$(host_sanitize_fail_msg "$detail")
+	full="${stage:+[${stage}] }${reason}${detail:+（${detail}）}"
+	if type jq >/dev/null 2>&1; then
+		full=$(printf '%s' "$full" | jq -Rr '.[0:200]' 2>/dev/null || printf '%s' "$full")
+	else
+		full=$(printf '%s' "$full" | cut -c1-200)
+	fi
+	if [ ! -s /tmp/fancyss-host/last_fail_reason ]; then
+		if (umask 077; [ ! -L /tmp/fancyss-host ] && { [ -d /tmp/fancyss-host ] || mkdir -p /tmp/fancyss-host; } &&
+			chmod 700 /tmp/fancyss-host &&
+			printf '%s\n' "$full" >/tmp/fancyss-host/last_fail_reason.tmp.$$ &&
+			mv -f /tmp/fancyss-host/last_fail_reason.tmp.$$ /tmp/fancyss-host/last_fail_reason) 2>/dev/null; then
+			wrote=1
+		fi
+	fi
+	if [ "$quiet" != "quiet" ] && [ "$wrote" = 1 ] && [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && type echo_date >/dev/null 2>&1; then
+		echo_date "❌ 启动失败：${full}"
+	fi
+}
+
+host_read_fail() {
+	local line=""
+	[ -s /tmp/fancyss-host/last_fail_reason ] || return 1
+	line=$(head -n 1 /tmp/fancyss-host/last_fail_reason 2>/dev/null | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')
+	[ -n "$line" ] || return 1
+	if type jq >/dev/null 2>&1; then
+		printf '%s' "$line" | jq -Rr '.[0:200]' 2>/dev/null || printf '%s' "$line"
+	else
+		printf '%s' "$line" | cut -c1-200
+	fi
+}
+
 # Resolve the firmware's LAN locally. Web requests never select interfaces.
 host_lan() (
 	local lan dir one=""
@@ -342,7 +392,22 @@ host_local_socks_json() {
 host_prepare_env() {
 	local dns main mode ipv6 rproxy dhijack sover
 	host_load_modules
-	fss_catalog_input >catalog && host_lists >lists && host_sniff_exclude_json >sniff_exclude && host_local_socks_json >local_socks || return 1
+	fss_catalog_input >catalog 2>catalog.err || {
+		host_record_fail "节点与规则采集" "读取节点列表或规则预设元数据（presets.json）失败" "$(head -n 1 catalog.err 2>/dev/null)"
+		return 1
+	}
+	host_lists >lists 2>lists.err || {
+		host_record_fail "黑白名单解析" "解析黑白名单配置（Base64/JSON）失败，请检查黑白名单内容" "$(head -n 1 lists.err 2>/dev/null)"
+		return 1
+	}
+	host_sniff_exclude_json >sniff_exclude || {
+		host_record_fail "运行环境采集" "解析域名覆写排除列表失败"
+		return 1
+	}
+	host_local_socks_json >local_socks || {
+		host_record_fail "运行环境采集" "解析本机 SOCKS5 配置失败"
+		return 1
+	}
 	dns=$(dbus get ss_basic_dns_plan)
 	main=$(dbus get fss_node_current)
 	[ -n "$main" ] || main=$(dbus get ssconf_basic_node)
@@ -353,12 +418,18 @@ host_prepare_env() {
 	dhijack=$(dbus get ss_basic_dns_hijack 2>/dev/null)
 	case "$dhijack" in 0|1|2) ;; *) dhijack="1" ;; esac
 	sover=$(dbus get ss_basic_sniff_override 2>/dev/null)
-	jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
-		fss_restore_host dns.settings >caps || return 1
+	if ! { jq -cn --arg d "$dns" '{global:{ss_basic_dns_plan:$d}}' >dns.settings &&
+		fss_restore_host dns.settings >caps 2>caps.err; }; then
+		host_record_fail "运行环境采集" "探测路由器能力与 DNS/内核支持失败" "$(head -n 1 caps.err 2>/dev/null)"
+		return 1
+	fi
 	jq -cen --slurpfile cat catalog --slurpfile caps caps --slurpfile lists lists --slurpfile sexcl sniff_exclude --slurpfile lsocks local_socks \
 		--arg main "$main" --arg mode "$mode" --arg ipv6 "$ipv6" --arg rproxy "$rproxy" --arg dhijack "$dhijack" --arg sover "$sover" '
 		$cat[0].catalog + ($caps[0] | .capabilities.routerProxy = ($rproxy != "0") | .capabilities.dnsHijack = ($dhijack|tonumber) | .capabilities.sniffOverride = ($sover != "0") | .capabilities.sniffExclude = ($sexcl[0] // []) | .capabilities.localSocks = ($lsocks[0] // {})) + {
-			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current
+			mainId:$main,mainMode:($mode|tonumber),proxyIpv6:($ipv6=="1"),xrayLists:$lists[0]}' >env.current 2>env.err || {
+		host_record_fail "运行环境采集" "汇总当前运行环境配置（env.current）失败" "$(head -n 1 env.err 2>/dev/null)"
+		return 1
+	}
 }
 
 # The same input is used for the stopped editor and first service start.
@@ -367,17 +438,26 @@ host_prepare() {
 	host_prepare_env || return 1
 	jq -cen --slurpfile a archive --slurpfile env env.current '
 		$a[0] as $r | $env[0] + {
-			profiles:($r.appliedProfiles//$r.profiles),customPresets:($r.appliedCustomPresets//$r.customPresets//[])}' >initial
+			profiles:($r.appliedProfiles//$r.profiles),customPresets:($r.appliedCustomPresets//$r.customPresets//[])}' >initial 2>initial.err || {
+		host_record_fail "读取分流档案" "合并分流档案与运行环境配置失败" "$(head -n 1 initial.err 2>/dev/null)"
+		return 1
+	}
 }
 
 # Account, DNS and mode controls still live outside the profile editor.
 # Project them onto both heads, never promote a saved draft on restart.
 host_refresh_settings() {
-	local action="$1" result lan main_only="${2:-0}" host_force_restart="${3:-0}" main="" main_ident="" fast_ok=0 apply_rc=0
-	lan=$(host_lan) || return 1
+	local action="$1" result lan main_only="${2:-0}" host_force_restart="${3:-0}" main="" main_ident="" fast_ok=0 apply_rc=0 _reply_st=""
+	lan=$(host_lan) || {
+		host_record_fail "网络接口检测" "无法识别本机 LAN 网桥接口（br0 等）或接口尚未分配 IPv4 地址"
+		return 1
+	}
 	if [ "$lan" != "$ingress" ] && [ ! -e /tmp/fancyss-host/active ];then
 		printf '%s\n' "$lan" >"$ledger/ingress.next" &&
-			mv "$ledger/ingress.next" "$ledger/ingress" || return 1
+			mv "$ledger/ingress.next" "$ledger/ingress" || {
+			host_record_fail "写入配置档案" "更新接口绑定文件（ingress）失败，请检查 /jffs 剩余空间或权限"
+			return 1
+		}
 		ingress=$lan
 	fi
 	if [ "$main_only" = 1 ]; then
@@ -394,6 +474,7 @@ host_refresh_settings() {
 			if [ "$apply_rc" = 0 ]; then
 				fast_ok=1
 			elif [ "$apply_rc" != 2 ]; then
+				host_record_fail "配置应用" "主节点快速切换核验失败"
 				return 1
 			fi
 		fi
@@ -402,8 +483,14 @@ host_refresh_settings() {
 		if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && { [ "${FSS_FORCE_RESTART:-0}" = 1 ] || [ "${host_force_restart:-0}" = 1 ] || [ "${FSS_BANNER_EMITTED:-0}" = 1 ]; }; then
 			echo_date "📦 正在采集运行环境与最新节点配置..."
 		fi
-		txn_action load applied >prior || return 1
-		cp prior settings.prior || return 1
+		txn_action load applied >prior 2>prior.err || {
+			host_record_fail "读取分流档案" "读取已应用配置档案（applied）失败" "$(head -n 1 prior.err 2>/dev/null)"
+			return 1
+		}
+		cp prior settings.prior || {
+			host_record_fail "读取分流档案" "复制临时配置快照失败（请检查 /tmp 剩余空间）"
+			return 1
+		}
 		host_prepare_env || { rm -f settings.prior; return 1; }
 		host_emit_lists_notice
 		# If DBus main node is unset/removed (e.g. deleted while stopped or dropped by subscription)
@@ -420,10 +507,15 @@ host_refresh_settings() {
 					// [$ns[] | select(((.type // 0) | tostring) != "6")][0].id
 					// $ns[0].id // "") as $anchor |
 				if $anchor != "" then .mainId = $anchor else . end
-			' env.current >env.anchor && mv env.anchor env.current || { rm -f settings.prior; return 1; }
+			' env.current >env.anchor && mv env.anchor env.current || {
+				host_record_fail "虚拟节点校验" "计算虚拟节点锚点主节点失败"
+				rm -f settings.prior
+				return 1
+			}
 		fi
 		if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m and ((.identity // "") | length) > 0)] | length > 0)' env.current >/dev/null 2>&1; then
 			echo_date "⚠️ 当前选中的主节点已不存在或已失效，请先在【帐号设置】或【节点管理】重新选择一个可用节点后再启动。"
+			host_record_fail "主节点校验" "当前选中的主节点已不存在或已失效，请先重新选择可用节点后再启动" "" quiet
 			rm -f settings.prior
 			return 1
 		fi
@@ -434,21 +526,36 @@ host_refresh_settings() {
 			{op:"catalog-prepare",catalog:($b|{mainMode,proxyIpv6,capabilities,xrayLists,presets,rulesetRev,nodes})} |
 			if $a.mainId==$b.mainId and $a_ident==$b_ident then . else
 				.switchMain={fromId:$a.mainId,fromIdentity:$a_ident,toId:$b.mainId,toIdentity:$b_ident}
-			end' >settings || { rm -f settings.prior; return 1; }
-		fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" || { rm -f settings.prior; return 1; }
+			end' >settings || {
+			host_record_fail "配置核验" "生成配置同步请求（settings）失败"
+			rm -f settings.prior
+			return 1
+		}
+		fss_catalog_apply "$PWD/settings" "$PWD/settings.reply" || {
+			host_record_fail "配置应用" "应用分流与运行配置失败"
+			rm -f settings.prior
+			return 1
+		}
 	fi
 	if [ -s settings.reply ] && jq -e '.status=="blocked"' settings.reply >/dev/null 2>&1; then
 		local blocked_detail=""
 		[ -s settings.prior ] && blocked_detail=$(host_report_blocked settings.reply settings.prior)
 		if [ -n "$blocked_detail" ]; then
 			echo_date "⚠️ 节点或规则库存在冲突（${blocked_detail}），请前往【高级分流】修复失效引用后重试。"
+			host_record_fail "规则引用冲突" "节点或规则库存在冲突（${blocked_detail}），请前往高级分流修复失效引用" "" quiet
 		else
 			echo_date "⚠️ 节点或规则库存在冲突，请前往【高级分流】修复失效引用后重试。"
+			host_record_fail "规则引用冲突" "节点或规则库存在冲突，请前往高级分流修复失效引用" "" quiet
 		fi
 		rm -f settings.prior
 		return 1
 	fi
-	result=$(jq -er 'select(.ok)|.status' settings.reply) || { rm -f settings.prior; return 1; }
+	result=$(jq -er 'select(.ok)|.status' settings.reply 2>/dev/null) || {
+		_reply_st=$(jq -r '.status // "unknown"' settings.reply 2>/dev/null || echo unknown)
+		host_record_fail "配置应用" "配置核验未通过（status=${_reply_st}）"
+		rm -f settings.prior
+		return 1
+	}
 	rm -f settings.prior
 	if [ "$result" = applied ];then settings_applied=1;fi
 }
@@ -632,7 +739,11 @@ host_cleanup_legacy_runtime() {
 host_first_start() {
 	local key FSS_OLD_KEY="" FSS_CANDIDATE_KEY="" FSS_VERIFY_KEY=""
 	host_cleanup_legacy_runtime
-	txn_action archive-load >archive && host_prepare || return 1
+	txn_action archive-load >archive 2>archive.err || {
+		host_record_fail "读取分流档案" "读取初始分流档案（archive.json）失败" "$(head -n 1 archive.err 2>/dev/null)"
+		return 1
+	}
+	host_prepare || return 1
 	host_emit_lists_notice
 	# If DBus main node is unset/removed (e.g. dropped by subscription update) but a Virtual Node
 	# is bound as main_target, anchor mainId to its first valid member (or first available node)
@@ -647,9 +758,19 @@ host_first_start() {
 				// [$ns[] | select(((.type // 0) | tostring) != "6")][0].id
 				// $ns[0].id // "") as $anchor |
 			if $anchor != "" then .mainId = $anchor else . end
-		' initial >initial.anchor && mv initial.anchor initial || return 1
+		' initial >initial.anchor && mv initial.anchor initial || {
+			host_record_fail "虚拟节点校验" "计算初始虚拟节点锚点失败"
+			return 1
+		}
 	fi
-	jq -ce 'select(.mainId!="")|{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed || return 1
+	if ! jq -e '(.mainId // "") != ""' initial >/dev/null 2>&1; then
+		host_record_fail "主节点校验" "尚未选择有效的主节点，请先在【帐号设置】或【节点管理】选择一个节点后再启动"
+		return 1
+	fi
+	jq -ce 'select(.mainId!="")|{op:"seed",snapshot:.,options:{operation:"apply",hot:true,cron:0,dns:0}}' initial >seed || {
+		host_record_fail "配置校验" "构造初始分流快照（seed）失败"
+		return 1
+	}
 	if ! txn_store <seed >seed.out 2>seed.err || ! key=$(jq -er .key seed.out 2>/dev/null); then
 		if [ -n "${txn_tool:-}" ] && { "$txn_tool" shunt-plan --stdin <initial >first.plan 2>/dev/null || [ -s first.plan ]; } &&
 			jq -e '.ok != true and ((.errors // []) | length > 0)' first.plan >/dev/null 2>&1; then
@@ -658,25 +779,45 @@ host_first_start() {
 			if jq -e '(.errors // []) | length > 0 and all(.code == "invalid_lists")' first.plan >/dev/null 2>&1; then
 				echo_date "⚠️ 检测到【黑白名单】存在格式异常：${plan_detail}"
 				echo_date "💡 请前往【黑白名单】修正上述无效条目并保存后，再重新启用插件。"
+				host_record_fail "黑白名单校验" "黑白名单存在格式异常（${plan_detail}）" "" quiet
 			else
 				echo_date "⚠️ 检测到高级分流或节点引用存在失效配置：${plan_detail}"
 				echo_date "💡 请前往【高级分流】将失效出站更换为可用节点并保存后，再重新启用插件。"
+				host_record_fail "高级分流校验" "高级分流或节点引用存在失效配置（${plan_detail}）" "" quiet
 			fi
 		elif [ -s seed.err ]; then
 			echo_date "⚠️ 初始化分流配置校验失败（$(head -n 1 seed.err)），请检查当前节点与高级分流配置。"
+			host_record_fail "配置校验" "初始化分流配置校验失败" "$(head -n 1 seed.err 2>/dev/null)" quiet
+		else
+			host_record_fail "配置校验" "初始化分流配置（seed）未通过，请检查当前节点与高级分流配置"
 		fi
 		return 1
 	fi
-	jq -ce '{snapshot:.snapshot,options:.options}' seed >first || return 1
-	ingress=$(host_lan) || return 1
-	printf '%s\n' "$ingress" >"$ledger/ingress.next" || return 1
+	jq -ce '{snapshot:.snapshot,options:.options}' seed >first || {
+		host_record_fail "配置校验" "生成初始运行请求（first）失败"
+		return 1
+	}
+	ingress=$(host_lan) || {
+		host_record_fail "网络接口检测" "无法识别本机 LAN 网桥接口（br0 等）或接口尚未分配 IPv4 地址"
+		return 1
+	}
+	printf '%s\n' "$ingress" >"$ledger/ingress.next" || {
+		host_record_fail "写入配置档案" "无法写入接口绑定文件（ingress.next），请检查 /jffs 剩余空间或权限"
+		return 1
+	}
 	if FSS_CANDIDATE_KEY="$key" host_engine replace "$ingress" "$PWD/first" &&
-		FSS_VERIFY_KEY="$key" host_engine verify "$ingress" "$PWD/first" &&
-		mv "$ledger/ingress.next" "$ledger/ingress" &&
-		jq -ce --arg key "$key" '.op="init"|.verified={key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' seed |
-			txn_store >head && jq -e --arg key "$key" '.applied.key==$key' head >/dev/null;then
-		dbus set ss_basic_status=1
-		return $?
+		FSS_VERIFY_KEY="$key" host_engine verify "$ingress" "$PWD/first"; then
+		[ "${FSS_HOST_VERBOSE_LOG:-0}" != 1 ] || echo_date "📝 正在提交初始配置档案与运行状态..."
+		if mv "$ledger/ingress.next" "$ledger/ingress" &&
+			jq -ce --arg key "$key" '.op="init"|.verified={key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' seed |
+				txn_store >head 2>head.err && jq -e --arg key "$key" '.applied.key==$key' head >/dev/null; then
+			dbus set ss_basic_status=1 || {
+				host_record_fail "写入状态" "更新 DBus 运行状态（ss_basic_status=1）失败"
+				return 1
+			}
+			return 0
+		fi
+		host_record_fail "提交配置档案" "写入初始分流状态档案（state.json）失败，请检查 /jffs 剩余空间或文件系统权限" "$(head -n 1 head.err 2>/dev/null)"
 	fi
 	if [ ! -s "$ledger/state.json" ];then
 		host_engine stop "$ingress" && rm -f "$ledger/ingress" "$ledger/ingress.next"
@@ -1064,7 +1205,7 @@ host_stop_ipv6_defer_watcher() {
 	local wf="/tmp/fancyss-host/ipv6_defer.pid" wpid=""
 	[ -r "$wf" ] || return 0
 	read -r wpid <"$wf" 2>/dev/null || wpid=""
-	case "$wpid" in ''|*[!0-9]*) ;; *) kill "$wpid" >/dev/null 2>&1 || : ;; esac
+	case "$wpid" in ''|*[!0-9]*) ;; *) [ "$wpid" -gt 1 ] 2>/dev/null && kill "$wpid" >/dev/null 2>&1 || : ;; esac
 	rm -f "$wf" 2>/dev/null || :
 }
 
@@ -1114,14 +1255,14 @@ host_stop_resume_watcher() {
 	read -r wpid <"$wf" 2>/dev/null || wpid=""
 	case "$wpid" in
 	''|*[!0-9]*) ;;
-	*) [ "${FSS_RESUME_WATCHER_PID:-}" = "$wpid" ] || kill "$wpid" >/dev/null 2>&1 || : ;;
+	*) [ "$wpid" -gt 1 ] 2>/dev/null && [ "${FSS_RESUME_WATCHER_PID:-}" != "$wpid" ] && kill "$wpid" >/dev/null 2>&1 || : ;;
 	esac
 	rm -f "$wf" 2>/dev/null || :
 }
 
 host_clear_suspended() {
 	host_stop_resume_watcher
-	rm -f /tmp/fancyss-host/suspended /tmp/fancyss-host/.prep_rc 2>/dev/null || :
+	rm -f /tmp/fancyss-host/suspended /tmp/fancyss-host/.prep_rc /tmp/fancyss-host/last_fail_reason /tmp/fancyss-host/last_fail_reason.tmp.* 2>/dev/null || :
 }
 
 host_start_resume_watcher() {
@@ -1156,7 +1297,7 @@ host_start_resume_watcher() {
 					[ -f /tmp/fancyss-host/suspended ] || exit 0
 					{
 						echo_date "🔄 检测到外网与防火墙已就绪，正在自动恢复挂起中的【科学上网】服务..."
-						FSS_RESUME_WATCHER_PID="$my_pid" /bin/sh /koolshare/ss/ssconfig.sh start_nat || :
+						FSS_SSLOG_CAPTURED=1 FSS_RESUME_WATCHER_PID="$my_pid" /bin/sh /koolshare/ss/ssconfig.sh start_nat || :
 					} >>/tmp/upload/ss_log.txt 2>&1
 					if [ -s /tmp/fancyss-host/active ] && [ ! -f /tmp/fancyss-host/suspended ]; then
 						exit 0
@@ -1199,13 +1340,14 @@ host_suspend_cleanup_runtime() {
 }
 
 host_suspend_on_failure() {
-	local action_name="${1:-start}" ing="${2:-}" prep_rc="${3:-0}" nonet="" watch=0
+	local action_name="${1:-start}" ing="${2:-}" prep_rc="${3:-0}" nonet="" watch=0 fail_reason=""
+	fail_reason=$(host_read_fail 2>/dev/null || true)
 	if [ "$prep_rc" = 2 ]; then
 		host_suspend_cleanup_runtime "$ing"
 		host_clear_suspended
 		dbus set ss_basic_enable=0 >/dev/null 2>&1 || :
 		dbus set ss_basic_status=0 >/dev/null 2>&1 || :
-		echo_date "🛑 路由器基础运行模式不满足要求，插件已自动关闭。"
+		echo_date "🛑 路由器基础运行模式不满足要求${fail_reason:+（${fail_reason}）}，插件已自动关闭。"
 		return 0
 	fi
 	host_suspend_cleanup_runtime "$ing"
@@ -1232,7 +1374,12 @@ host_suspend_on_failure() {
 	case "$action_name" in
 	start|start_nat) watch=1 ;;
 	esac
-	host_mark_suspended "start_failed" "启动核验未通过，服务已挂起（保留开启开关，可点击立即重试或检查日志）" "$watch"
+	if [ -n "$fail_reason" ]; then
+		host_mark_suspended "start_failed" "启动失败：${fail_reason}" "$watch"
+		echo_date "❌ 确切失败原因：${fail_reason}"
+	else
+		host_mark_suspended "start_failed" "启动核验未通过，服务已挂起（保留开启开关，可点击立即重试或检查日志）" "$watch"
+	fi
 	echo_date "⏸️ 启动未通过核验，插件已进入【已挂起】状态（保留开启开关），请检查节点配置或网络状态。"
 }
 
@@ -1279,8 +1426,13 @@ host_write_numbers() {
 	$tsv
 	EOF
 	[ -n "$d1" ] || return 0
-	nvram set update_gfwlist="$d1" update_chnlist="$d2" update_chnroute="$d3" \
-		gfwlist_numbers="$c_gfw" chnroute_numbers="$c_cn" chnroute_ips="$c_cnip" chnlist_numbers="$c_cnl" >/dev/null 2>&1 || :
+	nvram set update_gfwlist="$d1" >/dev/null 2>&1 || :
+	nvram set update_chnlist="$d2" >/dev/null 2>&1 || :
+	nvram set update_chnroute="$d3" >/dev/null 2>&1 || :
+	nvram set gfwlist_numbers="$c_gfw" >/dev/null 2>&1 || :
+	nvram set chnroute_numbers="$c_cn" >/dev/null 2>&1 || :
+	nvram set chnroute_ips="$c_cnip" >/dev/null 2>&1 || :
+	nvram set chnlist_numbers="$c_cnl" >/dev/null 2>&1 || :
 }
 
 host_valid_ip46() {
@@ -1595,6 +1747,7 @@ host_prepare_system() {
 		echo_date "+ 无法启用插件：当前路由器工作在非无线路由器模式（sw_mode=${sw_mode}） +"
 		echo_date "+ 请前往【系统管理】-【系统设置】切换为无线路由器模式后重试！ +"
 		echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+		host_record_fail "系统模式检查" "当前路由器工作在非无线路由器模式（sw_mode=${sw_mode}）" "" quiet
 		return 2
 	fi
 	if [ -n "$sw_mode" ] && [ -z "$(nvram get extendno 2>/dev/null | grep koolshare)" ]; then
@@ -1603,6 +1756,7 @@ host_prepare_system() {
 			echo_date "+ 发现未开启 Enable JFFS custom scripts and configs 选项！ +"
 			echo_date "+ 请前往【系统管理】-【系统设置】开启并重启路由器后重试！ +"
 			echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
+			host_record_fail "系统配置检查" "未开启 Enable JFFS custom scripts and configs 选项" "" quiet
 			return 2
 		fi
 	fi
@@ -1834,6 +1988,8 @@ txn_catalog_launch() {
 	catalog_hot=0
 	catalog_tier=4
 	catalog_verify_mode=full
+	catalog_was_stopped=0
+	[ -s /tmp/fancyss-host/active ] || [ -e /tmp/fancyss-host/change ] || catalog_was_stopped=1
 	if [ "${FSS_FORCE_RESTART:-0}" != 1 ] && [ "${host_force_restart:-0}" != 1 ] && [ -s /tmp/fancyss-host/active ] && [ ! -d /tmp/fancyss-host/change ]; then
 		if [ "${catalog_precomputed:-0}" = 1 ] && [ -s "$txn_work/host.plan" ] && [ -s "$txn_work/old.options" ] && [ -s "$txn_work/next.options" ]; then
 			host_engine check "$ingress" "$candidate" || health=$?
@@ -2037,7 +2193,8 @@ host_apply() (
 	fi
 	case "$rc" in
 	0)
-		local verify_ok=0 _lv_id="" _lv_key=""
+		local verify_ok=0 _lv_id="" _lv_key="" _eng_reason=""
+		[ "$apply_tier" != 4 ] || host_clear_fail
 		if FSS_OLD_KEY="$old_key" FSS_CANDIDATE_KEY="$cand_key" host_run_plan "$apply_tier" && txn_mark published; then
 			if [ "$host_apply_log" = 1 ]; then
 				( FSS_HOST_VERBOSE_LOG=1; FSS_VERIFY_KEY="$cand_key"; export FSS_HOST_VERBOSE_LOG FSS_VERIFY_KEY; txn_verify candidate "$verify_mode" ) >>/tmp/upload/ss_log.txt 2>&1 && verify_ok=1
@@ -2053,14 +2210,22 @@ host_apply() (
 				FSS_VERIFY_KEY="$cand_key" txn_verify candidate "$verify_mode" && verify_ok=1
 			fi
 			if [ "$verify_ok" != 1 ] && [ ! -s "$txn_work/fail.reason" ]; then
-				case "$verify_mode" in
-				dns) printf '新配置生效后分流 DNS 或地址集合核验未通过\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
-				full) printf '受控重启后代理连通性或核心状态核验未通过（详见查看日志）\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
-				*) printf '热切换后代理监听或规则状态核验未通过\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
-				esac
+				_eng_reason=$(host_read_fail 2>/dev/null || true)
+				if [ -n "$_eng_reason" ]; then
+					printf '%s\n' "$_eng_reason" >"$txn_work/fail.reason" 2>/dev/null || :
+				else
+					case "$verify_mode" in
+					dns) printf '新配置生效后分流 DNS 或地址集合核验未通过\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
+					full) printf '受控重启后代理连通性或核心状态核验未通过（详见查看日志）\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
+					*) printf '热切换后代理监听或规则状态核验未通过\n' >"$txn_work/fail.reason" 2>/dev/null || : ;;
+					esac
+				fi
 			fi
 		elif [ ! -s "$txn_work/fail.reason" ]; then
-			if [ "$apply_tier" = 4 ]; then
+			_eng_reason=$(host_read_fail 2>/dev/null || true)
+			if [ -n "$_eng_reason" ]; then
+				printf '%s\n' "$_eng_reason" >"$txn_work/fail.reason" 2>/dev/null || :
+			elif [ "$apply_tier" = 4 ]; then
 				printf '受控重启配置生成或核心启动未通过（详见查看日志）\n' >"$txn_work/fail.reason" 2>/dev/null || :
 			else
 				printf '原地热重载执行未通过，已触发自动回滚\n' >"$txn_work/fail.reason" 2>/dev/null || :
@@ -2435,6 +2600,7 @@ host_ensure_schema2() {
 		[ "$(dbus get fss_data_schema 2>/dev/null)" = "2" ]
 	) && return 0
 	echo_date "❌ 节点存储尚未升级至 schema 2（fss_data_schema!=2），且自动修复失败，请覆盖安装最新 fancyss 后重试。"
+	host_record_fail "节点存储校验" "节点存储尚未升级至 schema 2（fss_data_schema!=2），且自动修复失败，请覆盖安装最新 fancyss" "" quiet
 	return 1
 }
 
@@ -2447,7 +2613,13 @@ host_service() (
 	case "$action" in catalog_sync|reload_chinadns_cache|reload_smartdns_cache|reload_router_proxy|failover|refresh_node_direct_dns) FSS_HOST_VERBOSE_LOG=0 ;; esac
 	export FSS_HOST_VERBOSE_LOG
 	exec 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock
-	flock -x 8 && flock -x 9 || exit 1
+	flock -x 8 && flock -x 9 || {
+		[ "$FSS_HOST_VERBOSE_LOG" != 1 ] || echo_date "❌ 获取服务运行锁失败（koolss.lock / fss_shunt_hot_reload.lock）。"
+		exit 1
+	}
+	case "$action" in
+	start|start_nat|restart|apply) host_clear_fail ;;
+	esac
 	if [ "$action" = refresh_node_direct_dns ]; then
 		host_refresh_node_direct_dns
 		exit $?
@@ -2471,6 +2643,8 @@ host_service() (
 			exit 0
 		fi
 		echo_date "高级分流配置档案未初始化，请重新安装或恢复配置。"
+		host_record_fail "档案检查" "高级分流配置档案目录缺失，请重新安装或恢复配置" "" quiet
+		case "$action" in start|start_nat|restart|apply) host_suspend_on_failure "$action" "" 0 ;; esac
 		exit 1
 	fi
 	ledger=$(cd -P /koolshare/configs/fancyss/shunt-ledger && pwd -P) || exit 1
@@ -2565,10 +2739,17 @@ host_service() (
 		ingress=$(host_lan) && printf '%s\n' "$ingress" >"$ledger/ingress.next" &&
 			mv "$ledger/ingress.next" "$ledger/ingress" || {
 			echo_date "无法识别本机 LAN 网桥接口，无法操作插件服务。"
+			host_record_fail "网络接口检测" "无法识别本机 LAN 网桥接口（br0 等）或接口尚未分配 IPv4 地址" "" quiet
+			case "$action" in start|start_nat|restart|apply) host_suspend_on_failure "$action" "" 0 ;; esac
 			exit 1
 		}
 	fi
-	host_attached || { echo_date "运行配置记录不完整，无法操作插件服务。";exit 1; }
+	host_attached || {
+		echo_date "运行配置记录不完整，无法操作插件服务。"
+		host_record_fail "档案检查" "运行配置记录（state.json / ingress）不完整，请检查 /jffs 或重新恢复配置" "" quiet
+		case "$action" in start|start_nat|restart|apply) [ -s /tmp/fancyss-host/active ] || host_suspend_on_failure "$action" "" 0 ;; esac
+		exit 1
+	}
 	if [ "$action" = reload_chinadns_cache ]; then
 		host_dns_cache_reload chinadns "${2:-apply}" "${3:-}"
 		exit $?
@@ -2589,19 +2770,51 @@ host_service() (
 		host_stop_aux 1
 		rm -f /tmp/fancyss-host/apply.state /tmp/upload/fancyss_node_name.txt 2>/dev/null || :
 		host_engine stop "$ingress" && dbus set ss_basic_status=0 || exit 1
+		if [ -s "$ledger/catalog.pending" ] && [ ! -s "$ledger/txn.json" ] &&
+			[ ! -s /tmp/fancyss-host/active ] && [ ! -e /tmp/fancyss-host/change ] &&
+			[ -r /koolshare/scripts/ss_lifecycle.sh ]; then
+			( . /koolshare/scripts/ss_lifecycle.sh && fss_profile_recover_offline /koolshare/configs/fancyss "$txn_tool" jq ) >/dev/null 2>&1 || :
+		fi
 		host_sync_dnsmasq stop
 		host_sync_cron stop
 		host_footer stop
 		exit 0
 	fi
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
-	host_ensure_schema2 || exit 1
-	txn_work=$(fss_private_dir /tmp/fss-owner) || exit 1
+	host_ensure_schema2 || {
+		case "$action" in start|start_nat|restart|apply) [ -s /tmp/fancyss-host/active ] || host_suspend_on_failure "$action" "$ingress" 0 ;; esac
+		exit 1
+	}
+	txn_work=$(fss_private_dir /tmp/fss-owner) || {
+		host_record_fail "临时目录" "创建私有工作目录（/tmp/fss-owner）失败，请检查 /tmp 剩余空间或权限"
+		case "$action" in start|start_nat|restart|apply) [ -s /tmp/fancyss-host/active ] || host_suspend_on_failure "$action" "$ingress" 0 ;; esac
+		exit 1
+	}
 	cd "$txn_work" || exit 1
 	cleanup_host=$txn_work
 	trap 'case "$cleanup_host" in /tmp/fss-owner.*) rm -rf "$cleanup_host" ;; esac' EXIT
-	if [ -s "$ledger/txn.json" ]; then ( FSS_HOST_VERBOSE_LOG=0; txn_recover ) || exit 1; fi
-	if [ -s "$ledger/catalog.pending" ]; then ( FSS_HOST_VERBOSE_LOG=0; fss_catalog_recover ) || exit 1; fi
+	if [ -s "$ledger/txn.json" ]; then
+		[ "$FSS_HOST_VERBOSE_LOG" != 1 ] || echo_date "🔄 检测到未完成的分流事务记录（txn.json），正在恢复..."
+		if ! ( FSS_HOST_VERBOSE_LOG=0; FSS_CAPTURE_FAIL_REASON=1; export FSS_HOST_VERBOSE_LOG FSS_CAPTURE_FAIL_REASON; txn_recover ); then
+			host_record_fail "事务恢复" "恢复上次未完成的分流事务（txn.json）失败"
+			case "$action" in
+			start|start_nat|restart|apply)
+				[ -s /tmp/fancyss-host/active ] || host_suspend_on_failure "$action" "$ingress" 0 ;;
+			esac
+			exit 1
+		fi
+	fi
+	if [ -s "$ledger/catalog.pending" ]; then
+		[ "$FSS_HOST_VERBOSE_LOG" != 1 ] || echo_date "🔄 检测到未完成的配置变更（catalog.pending），正在恢复..."
+		if ! ( FSS_HOST_VERBOSE_LOG=0; FSS_CAPTURE_FAIL_REASON=1; export FSS_HOST_VERBOSE_LOG FSS_CAPTURE_FAIL_REASON; fss_catalog_recover ); then
+			host_record_fail "配置恢复" "恢复上次未完成的配置变更（catalog.pending）失败"
+			case "$action" in
+			start|start_nat|restart|apply)
+				[ -s /tmp/fancyss-host/active ] || host_suspend_on_failure "$action" "$ingress" 0 ;;
+			esac
+			exit 1
+		fi
+	fi
 	if [ "$action" = catalog_sync ]; then
 		host_catalog_sync
 		exit $?
@@ -2693,9 +2906,11 @@ host_service() (
 				if [ ! -s /tmp/fancyss-host/active ] || [ "$_ref_rc" = 2 ] || [ "$_ref_rc" = 3 ]; then
 					host_suspend_on_failure "$action" "$ingress" "$_ref_rc"
 				else
+					local _fail_reason=""
+					_fail_reason=$(host_read_fail 2>/dev/null || true)
 					host_restore_dbus_from_applied
 					[ "$host_banner_shown" != 1 ] || host_start_aux 1
-					echo_date "无法核验主节点或当前策略，未发布修改。"
+					echo_date "无法核验主节点或当前策略${_fail_reason:+（${_fail_reason}）}，未发布修改。"
 				fi
 				exit 1
 			}
@@ -2708,9 +2923,11 @@ host_service() (
 				if [ ! -s /tmp/fancyss-host/active ] || [ "$_ref_rc" = 2 ] || [ "$_ref_rc" = 3 ]; then
 					host_suspend_on_failure "$action" "$ingress" "$_ref_rc"
 				else
+					local _fail_reason=""
+					_fail_reason=$(host_read_fail 2>/dev/null || true)
 					host_restore_dbus_from_applied
 					[ "$host_banner_shown" != 1 ] || host_start_aux 1
-					echo_date "无法核验主节点或当前策略，未发布修改。"
+					echo_date "无法核验主节点或当前策略${_fail_reason:+（${_fail_reason}）}，未发布修改。"
 				fi
 				exit 1
 			}
@@ -2718,7 +2935,11 @@ host_service() (
 		[ "$will_full_refresh" != 1 ] || rm -f "$pdir/catalog.processing" "$pdir/view.cache" 2>/dev/null || :
 		if [ "$settings_applied" = 1 ];then
 			host_clear_suspended
-			dbus set ss_basic_status=1
+			dbus set ss_basic_status=1 || {
+				host_record_fail "写入状态" "更新 DBus 运行状态（ss_basic_status=1）失败"
+				host_suspend_on_failure "$action" "$ingress" 0
+				exit 1
+			}
 			host_save_sig "$cur_sig"
 			if [ "$catalog_hot" = 1 ]; then
 				host_start_aux 0
@@ -2773,10 +2994,15 @@ host_service() (
 		exit 1
 	fi
 	if txn_host_restore && txn_verify applied; then
+		echo_date "✅ 运行核验通过，正在同步系统服务与状态..."
 		host_clear_suspended
 		host_sync_dnsmasq start
 		host_save_sig
-		dbus set ss_basic_status=1 || exit 1
+		dbus set ss_basic_status=1 || {
+			host_record_fail "写入状态" "更新 DBus 运行状态（ss_basic_status=1）失败"
+			host_suspend_on_failure "$action" "$ingress" 0
+			exit 1
+		}
 		host_check_frn_ip
 		host_check_ipv6_defer_watcher
 		host_sync_cron start

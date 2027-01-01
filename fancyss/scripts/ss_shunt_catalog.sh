@@ -134,12 +134,22 @@ fss_catalog_apply() {
 	local catalog_output="${2:-}"
 	local request="$1" prep="$txn_work/catalog.prep" catalog_ticket="" candidate_key="" old_key=""
 	local file="$txn_work/catalog.candidate" state="" old_opts="" next_opts=""
-	local catalog_precomputed=0 catalog_old_key="" catalog_candidate_key="" FSS_VERIFY_KEY=""
-	[ ! -e "$txn_dir/txn.json" ] && [ ! -e "$txn_dir/catalog.pending" ] || return 1
+	local catalog_precomputed=0 catalog_old_key="" catalog_candidate_key="" catalog_was_stopped=0 FSS_VERIFY_KEY=""
+	local _cat_stage_ok=0 _cat_err=""
+	if [ -e "$txn_dir/txn.json" ] || [ -e "$txn_dir/catalog.pending" ]; then
+		! type host_record_fail >/dev/null 2>&1 || host_record_fail "配置核验" "检测到未清理的事务残留（txn.json/catalog.pending），请重试或重启路由器"
+		return 1
+	fi
 	if grep -Fq '"catalog-prepare"' "$request" 2>/dev/null; then
-		txn_store <"$request" >"$prep" || return 1
+		txn_store <"$request" >"$prep" 2>"$txn_work/catalog.prep.err" || {
+			! type host_record_fail >/dev/null 2>&1 || host_record_fail "配置核验" "生成分流候选配置（catalog-prepare）失败" "$(head -n 1 "$txn_work/catalog.prep.err" 2>/dev/null)"
+			return 1
+		}
 	else
-		jq -ce '.op="catalog-prepare"' "$request" | txn_store >"$prep" || return 1
+		jq -ce '.op="catalog-prepare"' "$request" | txn_store >"$prep" 2>"$txn_work/catalog.prep.err" || {
+			! type host_record_fail >/dev/null 2>&1 || host_record_fail "配置核验" "生成分流候选配置（catalog-prepare）失败" "$(head -n 1 "$txn_work/catalog.prep.err" 2>/dev/null)"
+			return 1
+		}
 	fi
 	IFS="$(printf '\t')" read -r state catalog_ticket candidate_key old_key old_opts next_opts <<-EOF
 	$(jq -r '[(.status // ""), (.ticket // ""), (.key // ""), (.oldKey // ""), ((.oldOptions // null) | if . == null then "" else tojson end), ((.nextOptions // null) | if . == null then "" else tojson end)] | @tsv' "$prep")
@@ -148,24 +158,54 @@ fss_catalog_apply() {
 	need_full_catalog) return 2 ;;
 	noop|blocked) fss_catalog_reply '{ok,status,savedRev,appliedRev,report}' "$prep"; return 0 ;;
 	staged) ;;
-	*) return 1 ;;
+	*)
+		_cat_err=$(jq -r '.message // .error // empty' "$prep" 2>/dev/null || true)
+		! type host_record_fail >/dev/null 2>&1 || host_record_fail "配置核验" "分流配置预检返回异常状态（${state:-empty}）" "$_cat_err"
+		return 1 ;;
 	esac
-	[ -n "$catalog_ticket" ] && [ -n "$candidate_key" ] || return 1
+	[ -n "$catalog_ticket" ] && [ -n "$candidate_key" ] || {
+		! type host_record_fail >/dev/null 2>&1 || host_record_fail "配置核验" "分流配置预检未返回有效票据或快照键"
+		return 1
+	}
 	jq -ce .candidate "$prep" >"$file" &&
 		jq -ce .preview "$prep" >"$txn_work/host.plan" &&
 		printf '%s\n' "$old_opts" >"$txn_work/old.options" &&
-		printf '%s\n' "$next_opts" >"$txn_work/next.options" || return 1
+		printf '%s\n' "$next_opts" >"$txn_work/next.options" || {
+		! type host_record_fail >/dev/null 2>&1 || host_record_fail "配置核验" "写出候选配置临时文件失败（请检查 /tmp 剩余空间）"
+		return 1
+	}
 	catalog_precomputed=1
 	catalog_old_key="$old_key"
 	catalog_candidate_key="$candidate_key"
 	if txn_catalog_launch "$file" &&
-		FSS_VERIFY_KEY="$candidate_key" txn_host_verify "$file" "${catalog_verify_mode:-full}" &&
-		fss_catalog_finish commit "$candidate_key"; then
-		txn_host_finish || return 1
+		FSS_VERIFY_KEY="$candidate_key" txn_host_verify "$file" "${catalog_verify_mode:-full}"; then
+		if [ "${FSS_HOST_VERBOSE_LOG:-0}" = 1 ] && [ "${catalog_hot:-0}" != 1 ] && type echo_date >/dev/null 2>&1; then
+			echo_date "📝 正在提交配置档案与运行状态..."
+		fi
+		if fss_catalog_finish commit "$candidate_key" 2>"$txn_work/catalog.commit.err"; then
+			_cat_stage_ok=1
+		else
+			_cat_err=$(head -n 1 "$txn_work/catalog.commit.err" 2>/dev/null || true)
+			! type host_record_fail >/dev/null 2>&1 || host_record_fail "提交配置档案" "写入分流状态档案（state.json）失败，请检查 /jffs 剩余空间或文件系统权限" "$_cat_err"
+		fi
+	fi
+	if [ "$_cat_stage_ok" = 1 ]; then
+		txn_host_finish || {
+			! type host_record_fail >/dev/null 2>&1 || host_record_fail "收尾清理" "清理临时切换目录失败"
+			return 1
+		}
 	else
 		# A lost commit reply is resolved using the actual head. Never
 		# roll back a generation which already won the atomic rename.
 		if [ -e "$txn_dir/catalog.pending" ]; then
+			if [ "${catalog_was_stopped:-0}" = 1 ] &&
+				! echo '{"op":"catalog-status"}' | txn_store 2>/dev/null | jq -e '.committed == true' >/dev/null 2>&1; then
+				if [ -n "${ingress:-}" ] && { [ -s /tmp/fancyss-host/active ] || { type txn_host_dirty >/dev/null 2>&1 && txn_host_dirty; }; }; then
+					( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ingress" ) >/dev/null 2>&1 || :
+				fi
+				fss_catalog_finish abort "$old_key" >/dev/null 2>&1 || :
+				return 1
+			fi
 			fss_catalog_recover || { fss_catalog_reply -n '{"ok":false,"status":"failed_rollback_error"}'; return; }
 		elif [ "$(txn_read state|jq -er .applied.key)" != "$candidate_key" ]; then
 			return 1
