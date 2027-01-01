@@ -622,11 +622,17 @@
 			openSubscribeTab: function () {
 				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(7);
 			},
+			switchToTab: function (idx) {
+				if (typeof w.fssSwitchTab === 'function') return w.fssSwitchTab(idx);
+				return false;
+			},
 			switchToNodesTab: function () {
-				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(1);
+				if (typeof w.fssSwitchTab === 'function') return w.fssSwitchTab(1);
+				return false;
 			},
 			switchToShuntTab: function () {
-				if (typeof w.fssSwitchTab === 'function') w.fssSwitchTab(6);
+				if (typeof w.fssSwitchTab === 'function') return w.fssSwitchTab(6);
+				return false;
 			}
 		};
 	}

@@ -379,6 +379,26 @@ async function handleSaveRebootCron() {
 }
 
 // ---------- Instant UI Preferences ----------
+function switchToSelectedDefaultTab(tabIdx) {
+  const idx = Number(tabIdx);
+  const nh = props.bridge?.nodesHost;
+  if (idx === 1 && typeof nh?.switchToNodesTab === 'function') {
+    nh.switchToNodesTab();
+    return true;
+  }
+  if (idx === 6 && typeof nh?.switchToShuntTab === 'function') {
+    nh.switchToShuntTab();
+    return true;
+  }
+  if (typeof nh?.switchToTab === 'function') {
+    return nh.switchToTab(idx) !== false;
+  }
+  if (typeof window !== 'undefined' && typeof window.fssSwitchTab === 'function') {
+    return window.fssSwitchTab(idx) !== false;
+  }
+  return false;
+}
+
 async function handleUiPrefChange(key, value) {
   const dbusMap = {
     row: ['ss_basic_row', String(value || '16')],
@@ -395,6 +415,13 @@ async function handleUiPrefChange(key, value) {
       flashPrefSaved('已即时保存');
       if (key === 'row') {
         props.bridge?.nodesHost?.switchToNodesTab?.();
+      } else if (key === 'defaultTab') {
+        const targetTab = Number(pair[1]);
+        if (targetTab === 6 && noNodes.value) {
+          flashNotice('info', '已保存默认进入「高级分流」，当前暂无节点，添加节点后即可进入');
+        } else {
+          switchToSelectedDefaultTab(targetTab);
+        }
       }
     }
   } catch (e) {

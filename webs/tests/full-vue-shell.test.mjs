@@ -391,8 +391,16 @@ test('AddonsApp omits redundant card/noserver toggles, jumps to Nodes on row cha
     addonsSrc.includes("value: '0', label: '帐号设置（默认）'") &&
     addonsSrc.includes("value: '1', label: '节点管理'") &&
     addonsSrc.includes("value: '6', label: '高级分流'") &&
-    addonsSrc.includes("handleUiPrefChange('defaultTab'"),
-    'AddonsApp default tab dropdown must support Account (0), Nodes (1), and Advanced Shunt (6)'
+    addonsSrc.includes("handleUiPrefChange('defaultTab'") &&
+    addonsSrc.includes("else if (key === 'defaultTab')") &&
+    addonsSrc.includes('switchToSelectedDefaultTab(targetTab)'),
+    'AddonsApp default tab dropdown must support Account (0), Nodes (1), Advanced Shunt (6) and switch immediately after saving'
+  );
+  const pageGlueSrc = fs.readFileSync(path.join(repoDir, 'fancyss/res/ss-shunt-page.js'), 'utf8');
+  assert(
+    pageGlueSrc.includes('switchToTab: function (idx)') &&
+    pageGlueSrc.includes('w.fssSwitchTab(idx)'),
+    'ss-shunt-page.js nodesHost must expose switchToTab(idx) backed by window.fssSwitchTab'
   );
 
   const nodesSrc = fs.readFileSync(path.join(websDir, 'src/components/NodesApp.vue'), 'utf8');

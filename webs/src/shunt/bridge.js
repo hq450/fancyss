@@ -1042,6 +1042,16 @@ export function createMockBridge(options = {}) {
         window.alert('在路由器端将跳转至「更新管理 → 节点订阅设置」');
       }
     },
+    switchToTab(idx) {
+      if (typeof window !== 'undefined' && typeof window.fssSwitchTab === 'function') {
+        return window.fssSwitchTab(idx) !== false;
+      }
+      if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
+        window.__FSS_PREVIEW_SWITCH_TAB__(Number(idx));
+        return true;
+      }
+      return false;
+    },
     switchToNodesTab() {
       if (typeof window !== 'undefined' && typeof window.__FSS_PREVIEW_SWITCH_TAB__ === 'function') {
         window.__FSS_PREVIEW_SWITCH_TAB__('nodes');

@@ -73,9 +73,10 @@ function bindBridgeNodeCountSync(b) {
 window.FssUi = fssUi;
 window.fssSwitchTab = (idx) => {
   const n = Number(idx);
-  if (shellState.ready && Number(shellState.nodeCount || 0) === 0 && ![0, 1, 7, 9].includes(n)) return;
+  if (shellState.ready && Number(shellState.nodeCount || 0) === 0 && ![0, 1, 7, 9].includes(n)) return false;
   shellState.userSwitchedTab = true;
   shellState.activeTab = n;
+  return true;
 };
 window.__FSS_PREVIEW_BRIDGE__ = bridge;
 window.__FSS_PREVIEW_SWITCH_TAB__ = (next) => {
