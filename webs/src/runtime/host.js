@@ -223,9 +223,25 @@ let wss_open = 0;
 let status_front_ws_direct = false;
 let statusFrontPending = false;
 let statusFrontHttpPending = false;
+let statusBackHttpPending = false;
 let statusFrontHasValidPayload = false;
 let statusFrontPollTimer = null;
 let statusBackPollTimer = null;
+
+function isArmHttpdGuardEnabled() {
+  if (typeof w.fssIsArmHttpdGuardEnabled === 'function') return !!w.fssIsArmHttpdGuardEnabled();
+  const env = getEnv();
+  const arch = (w.PKG_ARCH && w.PKG_ARCH !== 'unknown')
+    ? w.PKG_ARCH
+    : (env.pkgArch && env.pkgArch !== 'unknown' ? env.pkgArch : (db_ss.ss_basic_pkg_arch || shellState.pkg.arch || ''));
+  return String(arch).toLowerCase() === 'arm';
+}
+
+function runArmHttpdGate(fn, opts) {
+  if (typeof w.fssArmHttpdGate === 'function') return w.fssArmHttpdGate(fn, opts);
+  fn(() => {});
+  return { cancel: () => false };
+}
 let statusFrontWsWatchdog = null;
 let statusEngineModeKey = '';
 let suspendPollTimer = null;
@@ -1433,11 +1449,17 @@ export function syncHostRuntimeState(info) {
   }
 }
 
-export function refreshHostRuntimeState() {
+export function refreshHostRuntimeState(opts = null) {
   if (suspendPollInFlight) return Promise.resolve(null);
   if (!shellState.enabled) {
     syncHostRuntimeState({ runtimeState: 'stopped' });
     return Promise.resolve(null);
+  }
+  const reuseMs = opts && typeof opts.reuseRecentMs === 'number' ? opts.reuseRecentMs : 0;
+  if (reuseMs > 0 && isArmHttpdGuardEnabled() && !is_ws_available() &&
+      w.__FSS_HOST_RUNTIME__ && (Date.now() - (Number(w.__FSS_HOST_RUNTIME__.at) || 0)) < reuseMs) {
+    syncHostRuntimeState(w.__FSS_HOST_RUNTIME__);
+    return Promise.resolve(w.__FSS_HOST_RUNTIME__);
   }
   suspendPollInFlight = true;
   return readDiagJsonView('shunt-host', 6000)
@@ -1829,6 +1851,28 @@ function fetch_dbus_bundle_or_http(includeSs, ssExtraOpts) {
     }
     const $ = jq();
     if (!$) return null;
+    if (isArmHttpdGuardEnabled()) {
+      const loadFssSeq = (ssRes) =>
+        fetch_dbus_json($, '/_api/fss_data').then((fssDataRes) =>
+          fetch_dbus_json($, '/_api/fss_node').then((fssNodeRes) =>
+            fetch_dbus_json($, '/_api/ss_subprof_').then((subProfRes) => ({
+              ssRes,
+              fssDataRes,
+              fssNodeRes,
+              subProfRes,
+            }))
+          )
+        );
+      if (includeSs) {
+        return fetch_dbus_json($, '/_api/ss', ssExtraOpts).then((ssRes) => {
+          if (!ssRes || !ssRes.ok) {
+            return { ssRes, fssDataRes: null, fssNodeRes: null, subProfRes: null };
+          }
+          return loadFssSeq(ssRes);
+        });
+      }
+      return loadFssSeq(null);
+    }
     if (includeSs) {
       return Promise.all([
         fetch_dbus_json($, '/_api/ss', ssExtraOpts),
@@ -1971,7 +2015,7 @@ export function get_dbus_data(cb) {
       notify_vue_nodes_sync(true);
       sync_status_polling_after_dbus_refresh();
       if (db_ss.ss_basic_enable === '1') {
-        refreshHostRuntimeState();
+        refreshHostRuntimeState({ reuseRecentMs: 4000 });
       } else {
         syncHostRuntimeState({ runtimeState: 'stopped' });
       }
@@ -2725,11 +2769,15 @@ function poll_text_file(opts) {
   const scheduleNext = (delay) => {
     if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
     if (state.timer) clearTimeout(state.timer);
+    let nextDelay = delay || 0;
+    if (isArmHttpdGuardEnabled() && (state.wsFallback || !view || !is_ws_available())) {
+      nextDelay = Math.max(600, nextDelay);
+    }
     state.timer = setTimeout(() => {
       state.timer = null;
       if (textFilePollStates[key] !== state || state.epoch !== epoch) return;
       poll_text_file(Object.assign({}, opts, { reset: false }));
-    }, delay || 0);
+    }, nextDelay);
   };
 
   const handleSuccess = (response) => {
@@ -3036,13 +3084,16 @@ export function stop_front_status_runtime() {
   clear_front_status_ws_watchdog();
   statusFrontPending = false;
   statusFrontHttpPending = false;
+  statusBackHttpPending = false;
   close_front_status_socket();
 }
 
 function get_status_refresh_delay_ms() {
   const time_plus = Math.pow(2, Number(db_ss.ss_basic_interval || 2)) * 1000;
   const time_base = Math.max(1000, time_plus - 1000);
-  return Math.floor(Math.random() * time_base) + time_plus;
+  const delay = Math.floor(Math.random() * time_base) + time_plus;
+  if (isArmHttpdGuardEnabled() && !is_ws_available()) return Math.max(6000, delay);
+  return delay;
 }
 
 function schedule_next_front_status_poll(delayMs) {
@@ -3250,15 +3301,23 @@ function get_ss_status_back_websocket() {
 
 function get_ss_status_back_httpd() {
   clear_back_status_poll_timer();
+  if (statusBackHttpPending) return;
   if (db_ss.ss_basic_enable !== '1') { set_ss_status_waiting('插件未开启'); return; }
   if (db_ss.ss_basic_status_bg !== '1') return;
+  statusBackHttpPending = true;
   w.fssAdminRead('status-cache', {
     timeout: 8000,
     silentAuth: true,
     success(res) { apply_ss_status(trimStr(res)); },
     error() { if (!statusFrontHasValidPayload) set_ss_status_waiting('Waiting....'); },
+    complete() {
+      if (!statusBackHttpPending) return;
+      statusBackHttpPending = false;
+      if (db_ss.ss_basic_enable === '1' && db_ss.ss_basic_status_bg === '1' && shellState.runtime.state !== 'suspended') {
+        statusBackPollTimer = setTimeout(get_ss_status_back_httpd, isArmHttpdGuardEnabled() ? 3000 : 1500);
+      }
+    },
   });
-  statusBackPollTimer = setTimeout(get_ss_status_back_httpd, 1500);
 }
 
 export function get_ss_status(useWs) {
@@ -3320,6 +3379,7 @@ function sync_status_polling_after_dbus_refresh() {
   const hasActiveLoop =
     statusFrontPending ||
     statusFrontHttpPending ||
+    statusBackHttpPending ||
     Boolean(statusFrontPollTimer) ||
     Boolean(statusBackPollTimer) ||
     (bgOn && wss_open === 1);
@@ -4014,10 +4074,11 @@ function get_latency_data_single(node, retry, pollSeq) {
         if (k === 'stop') hasStop = true;
         else if (k === String(node)) value = v;
       });
-      if (!value) { setTimeout(() => get_latency_data_single(node, retry + 1, seq), 250); return; }
+      const retryMs = isArmHttpdGuardEnabled() ? 600 : 250;
+      if (!value) { setTimeout(() => get_latency_data_single(node, retry + 1, seq), retryMs); return; }
       write_webtest([[String(node), value]]);
       if (is_latency_transient_state(value) || !hasStop) {
-        setTimeout(() => get_latency_data_single(node, retry + 1, seq), 250);
+        setTimeout(() => get_latency_data_single(node, retry + 1, seq), retryMs);
         return;
       }
       single_test_running = false;
@@ -4027,7 +4088,7 @@ function get_latency_data_single(node, retry, pollSeq) {
     },
     error() {
       if (seq !== singleLatencyPollSeq || !single_test_running) return;
-      setTimeout(() => get_latency_data_single(node, retry + 1, seq), 300);
+      setTimeout(() => get_latency_data_single(node, retry + 1, seq), isArmHttpdGuardEnabled() ? 600 : 300);
     },
   });
 }
@@ -4656,34 +4717,49 @@ function direct_download_file(url, fileName) {
 }
 
 function download_blob_file(url, fileName, cb) {
-  const xhr = new XMLHttpRequest();
-  xhr.open('GET', `${url}${url.indexOf('?') === -1 ? '?' : '&'}_dl=${Date.now()}`, true);
-  xhr.responseType = 'blob';
-  xhr.onload = () => {
-    if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
-      const objUrl = URL.createObjectURL(xhr.response);
-      const a = document.createElement('a');
-      a.href = objUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+  runArmHttpdGate((release) => {
+    let released = false;
+    const releaseOnce = () => { if (!released) { released = true; release(); } };
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', `${url}${url.indexOf('?') === -1 ? '?' : '&'}_dl=${Date.now()}`, true);
+    xhr.responseType = 'blob';
+    xhr.onloadend = releaseOnce;
+    xhr.onabort = releaseOnce;
+    xhr.ontimeout = releaseOnce;
+    xhr.onload = () => {
+      releaseOnce();
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+        const objUrl = URL.createObjectURL(xhr.response);
+        const a = document.createElement('a');
+        a.href = objUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(objUrl), 2000);
+        if (typeof cb === 'function') cb(true, '');
+        return;
+      }
+      if (xhr.status >= 400) {
+        if (typeof cb === 'function') cb(false, format_route_http_error('下载备份文件', xhr));
+        return;
+      }
+      direct_download_file(url, fileName);
       if (typeof cb === 'function') cb(true, '');
-      return;
+    };
+    xhr.onerror = () => {
+      releaseOnce();
+      direct_download_file(url, fileName);
+      if (typeof cb === 'function') cb(true, '');
+    };
+    try {
+      xhr.send();
+    } catch (err) {
+      releaseOnce();
+      direct_download_file(url, fileName);
+      if (typeof cb === 'function') cb(true, '');
     }
-    if (xhr.status >= 400) {
-      if (typeof cb === 'function') cb(false, format_route_http_error('下载备份文件', xhr));
-      return;
-    }
-    direct_download_file(url, fileName);
-    if (typeof cb === 'function') cb(true, '');
-  };
-  xhr.onerror = () => {
-    direct_download_file(url, fileName);
-    if (typeof cb === 'function') cb(true, '');
-  };
-  xhr.send();
+  }, { priority: 'high' });
 }
 
 function flush_route_file_callbacks(arg, ok, message = '', taskStarted = true) {
@@ -4695,45 +4771,63 @@ function flush_route_file_callbacks(arg, ok, message = '', taskStarted = true) {
 
 function poll_route_file_ready(arg, meta, retry, lastStatus = 0, authDenyCount = 0) {
   const probeUrl = meta.statusUrl || meta.url;
-  const xhr = new XMLHttpRequest();
-  xhr.open('GET', `${probeUrl}${probeUrl.indexOf('?') === -1 ? '?' : '&'}_probe=${Date.now()}`, true);
-  if (!meta.statusUrl) xhr.responseType = 'blob';
-  xhr.onload = () => {
-    if (xhr.status >= 200 && xhr.status < 300) {
-      if (!meta.statusUrl) return flush_route_file_callbacks(arg, true, '');
-      const text = trimStr(xhr.responseText);
-      if (text.indexOf('OK|') === 0) return flush_route_file_callbacks(arg, true, '');
-      if (text.indexOf('ERR|') === 0) {
-        const code = trimStr(text.slice(4));
-        return flush_route_file_callbacks(arg, false, format_route_marker_error(code, `${meta.label || '导出文件'}失败，请查看上方日志。`));
+  const retryDelay = isArmHttpdGuardEnabled() ? Math.max(800, meta.retryDelay || 400) : (meta.retryDelay || 400);
+  runArmHttpdGate((release) => {
+    let released = false;
+    const releaseOnce = () => { if (!released) { released = true; release(); } };
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', `${probeUrl}${probeUrl.indexOf('?') === -1 ? '?' : '&'}_probe=${Date.now()}`, true);
+    if (!meta.statusUrl) xhr.responseType = 'blob';
+    xhr.onloadend = releaseOnce;
+    xhr.onabort = releaseOnce;
+    xhr.ontimeout = releaseOnce;
+    xhr.onload = () => {
+      releaseOnce();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (!meta.statusUrl) return flush_route_file_callbacks(arg, true, '');
+        const text = trimStr(xhr.responseText);
+        if (text.indexOf('OK|') === 0) return flush_route_file_callbacks(arg, true, '');
+        if (text.indexOf('ERR|') === 0) {
+          const code = trimStr(text.slice(4));
+          return flush_route_file_callbacks(arg, false, format_route_marker_error(code, `${meta.label || '导出文件'}失败，请查看上方日志。`));
+        }
+        if (is_html_login_redirect(text)) {
+          return flush_route_file_callbacks(arg, false, '登录会话已失效或被反向代理重定向，请重新登录后重试。');
+        }
       }
-      if (is_html_login_redirect(text)) {
-        return flush_route_file_callbacks(arg, false, '登录会话已失效或被反向代理重定向，请重新登录后重试。');
+      const nextStatus = xhr.status || lastStatus;
+      if (xhr.status === 401 || xhr.status === 403) {
+        if (authDenyCount >= 1) {
+          return flush_route_file_callbacks(arg, false, format_route_http_error(`读取${meta.label || '导出'}状态`, xhr));
+        }
+        setTimeout(() => poll_route_file_ready(arg, meta, retry + 1, nextStatus, authDenyCount + 1), retryDelay);
+        return;
       }
-    }
-    const nextStatus = xhr.status || lastStatus;
-    if (xhr.status === 401 || xhr.status === 403) {
-      if (authDenyCount >= 1) {
-        return flush_route_file_callbacks(arg, false, format_route_http_error(`读取${meta.label || '导出'}状态`, xhr));
+      if (retry >= (meta.maxRetry || 60)) {
+        const timeoutMsg = nextStatus === 404
+          ? `等待${meta.label || '导出文件'}超时（/_root/files/ 返回 404），请检查 /koolshare/webs/files 映射或反向代理是否放行 /_root/。`
+          : (nextStatus ? format_route_http_error(meta.label || '导出文件', { status: nextStatus }) : `等待${meta.label || '导出文件'}超时，请查看日志后重试。`);
+        return flush_route_file_callbacks(arg, false, timeoutMsg);
       }
-      setTimeout(() => poll_route_file_ready(arg, meta, retry + 1, nextStatus, authDenyCount + 1), meta.retryDelay || 400);
-      return;
+      setTimeout(() => poll_route_file_ready(arg, meta, retry + 1, nextStatus, 0), retryDelay);
+    };
+    xhr.onerror = () => {
+      releaseOnce();
+      if (retry >= (meta.maxRetry || 60)) {
+        return flush_route_file_callbacks(arg, false, `等待${meta.label || '导出文件'}超时，网络连接异常，请重试。`);
+      }
+      setTimeout(() => poll_route_file_ready(arg, meta, retry + 1, lastStatus, authDenyCount), retryDelay);
+    };
+    try {
+      xhr.send();
+    } catch (err) {
+      releaseOnce();
+      if (retry >= (meta.maxRetry || 60)) {
+        return flush_route_file_callbacks(arg, false, `等待${meta.label || '导出文件'}超时，网络连接异常，请重试。`);
+      }
+      setTimeout(() => poll_route_file_ready(arg, meta, retry + 1, lastStatus, authDenyCount), retryDelay);
     }
-    if (retry >= (meta.maxRetry || 60)) {
-      const timeoutMsg = nextStatus === 404
-        ? `等待${meta.label || '导出文件'}超时（/_root/files/ 返回 404），请检查 /koolshare/webs/files 映射或反向代理是否放行 /_root/。`
-        : (nextStatus ? format_route_http_error(meta.label || '导出文件', { status: nextStatus }) : `等待${meta.label || '导出文件'}超时，请查看日志后重试。`);
-      return flush_route_file_callbacks(arg, false, timeoutMsg);
-    }
-    setTimeout(() => poll_route_file_ready(arg, meta, retry + 1, nextStatus, 0), meta.retryDelay || 400);
-  };
-  xhr.onerror = () => {
-    if (retry >= (meta.maxRetry || 60)) {
-      return flush_route_file_callbacks(arg, false, `等待${meta.label || '导出文件'}超时，网络连接异常，请重试。`);
-    }
-    setTimeout(() => poll_route_file_ready(arg, meta, retry + 1, lastStatus, authDenyCount), meta.retryDelay || 400);
-  };
-  xhr.send();
+  }, { priority: 'high' });
 }
 
 function prepare_route_file(arg, cb) {
@@ -4793,25 +4887,67 @@ function download_prepared_route_file(arg, cb) {
 }
 
 function poll_plugin_pack_ready(retry, cb, lastStatus = 0, authDenyCount = 0) {
-  const xhr = new XMLHttpRequest();
-  xhr.open('GET', `/_root/files/fancyss_pack_ready.txt?_probe=${Date.now()}`, true);
-  xhr.onload = () => {
-    if (xhr.status >= 200 && xhr.status < 300) {
-      const text = trimStr(xhr.responseText);
-      if (text.indexOf('OK|') === 0) {
-        const fileName = trimStr(text.slice(3)) || `${shellState.pkg.fullName}_${shellState.pkg.versionLocal}.tar.gz`;
-        prepared_route_files[2] = false;
-        route_file_log_outcomes[2] = 'ok';
-        route_file_log_errors[2] = '';
-        direct_download_file(`/_root/files/${fileName}`, fileName);
-        fssUi.finishLogModal({ ok: true });
-        fssUi.startLogCountdown(5);
-        if (typeof cb === 'function') cb(true, '');
+  runArmHttpdGate((release) => {
+    let released = false;
+    const releaseOnce = () => { if (!released) { released = true; release(); } };
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', `/_root/files/fancyss_pack_ready.txt?_probe=${Date.now()}`, true);
+    xhr.onloadend = releaseOnce;
+    xhr.onabort = releaseOnce;
+    xhr.ontimeout = releaseOnce;
+    xhr.onload = () => {
+      releaseOnce();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const text = trimStr(xhr.responseText);
+        if (text.indexOf('OK|') === 0) {
+          const fileName = trimStr(text.slice(3)) || `${shellState.pkg.fullName}_${shellState.pkg.versionLocal}.tar.gz`;
+          prepared_route_files[2] = false;
+          route_file_log_outcomes[2] = 'ok';
+          route_file_log_errors[2] = '';
+          direct_download_file(`/_root/files/${fileName}`, fileName);
+          fssUi.finishLogModal({ ok: true });
+          fssUi.startLogCountdown(5);
+          if (typeof cb === 'function') cb(true, '');
+          return;
+        }
+        if (text.indexOf('ERR|') === 0) {
+          const code = trimStr(text.slice(4));
+          const msg = format_route_marker_error(code, '插件打包失败，请查看上方日志。');
+          prepared_route_files[2] = false;
+          route_file_log_outcomes[2] = 'err';
+          route_file_log_errors[2] = msg;
+          fssUi.finishLogModal({ note: msg, ok: false });
+          if (typeof cb === 'function') cb(false, msg);
+          return;
+        }
+        if (is_html_login_redirect(text)) {
+          const msg = '登录会话已失效或被反向代理重定向，请重新登录后重试。';
+          prepared_route_files[2] = false;
+          route_file_log_outcomes[2] = 'err';
+          route_file_log_errors[2] = msg;
+          fssUi.finishLogModal({ note: msg, ok: false });
+          if (typeof cb === 'function') cb(false, msg);
+          return;
+        }
+      }
+      const nextStatus = xhr.status || lastStatus;
+      if (xhr.status === 401 || xhr.status === 403) {
+        if (authDenyCount >= 1) {
+          const msg = format_route_http_error('读取打包状态', xhr);
+          prepared_route_files[2] = false;
+          route_file_log_outcomes[2] = 'err';
+          route_file_log_errors[2] = msg;
+          fssUi.finishLogModal({ note: msg, ok: false });
+          if (typeof cb === 'function') cb(false, msg);
+          return;
+        }
+        setTimeout(() => poll_plugin_pack_ready(retry + 1, cb, nextStatus, authDenyCount + 1), 800);
         return;
       }
-      if (text.indexOf('ERR|') === 0) {
-        const code = trimStr(text.slice(4));
-        const msg = format_route_marker_error(code, '插件打包失败，请查看上方日志。');
+      if (retry >= 240) {
+        const msg = nextStatus === 404
+          ? '等待插件打包超时（/_root/files/ 返回 404），请检查 /koolshare/webs/files 映射或反向代理是否放行 /_root/。'
+          : (nextStatus ? format_route_http_error('插件打包', { status: nextStatus }) : '等待插件打包超时，请检查日志后重试。');
         prepared_route_files[2] = false;
         route_file_log_outcomes[2] = 'err';
         route_file_log_errors[2] = msg;
@@ -4819,8 +4955,12 @@ function poll_plugin_pack_ready(retry, cb, lastStatus = 0, authDenyCount = 0) {
         if (typeof cb === 'function') cb(false, msg);
         return;
       }
-      if (is_html_login_redirect(text)) {
-        const msg = '登录会话已失效或被反向代理重定向，请重新登录后重试。';
+      setTimeout(() => poll_plugin_pack_ready(retry + 1, cb, nextStatus, 0), 800);
+    };
+    xhr.onerror = () => {
+      releaseOnce();
+      if (retry >= 240) {
+        const msg = '等待插件打包超时，网络连接异常，请重试。';
         prepared_route_files[2] = false;
         route_file_log_outcomes[2] = 'err';
         route_file_log_errors[2] = msg;
@@ -4828,11 +4968,14 @@ function poll_plugin_pack_ready(retry, cb, lastStatus = 0, authDenyCount = 0) {
         if (typeof cb === 'function') cb(false, msg);
         return;
       }
-    }
-    const nextStatus = xhr.status || lastStatus;
-    if (xhr.status === 401 || xhr.status === 403) {
-      if (authDenyCount >= 1) {
-        const msg = format_route_http_error('读取打包状态', xhr);
+      setTimeout(() => poll_plugin_pack_ready(retry + 1, cb, lastStatus, authDenyCount), 800);
+    };
+    try {
+      xhr.send();
+    } catch (err) {
+      releaseOnce();
+      if (retry >= 240) {
+        const msg = '等待插件打包超时，网络连接异常，请重试。';
         prepared_route_files[2] = false;
         route_file_log_outcomes[2] = 'err';
         route_file_log_errors[2] = msg;
@@ -4840,35 +4983,9 @@ function poll_plugin_pack_ready(retry, cb, lastStatus = 0, authDenyCount = 0) {
         if (typeof cb === 'function') cb(false, msg);
         return;
       }
-      setTimeout(() => poll_plugin_pack_ready(retry + 1, cb, nextStatus, authDenyCount + 1), 800);
-      return;
+      setTimeout(() => poll_plugin_pack_ready(retry + 1, cb, lastStatus, authDenyCount), 800);
     }
-    if (retry >= 240) {
-      const msg = nextStatus === 404
-        ? '等待插件打包超时（/_root/files/ 返回 404），请检查 /koolshare/webs/files 映射或反向代理是否放行 /_root/。'
-        : (nextStatus ? format_route_http_error('插件打包', { status: nextStatus }) : '等待插件打包超时，请检查日志后重试。');
-      prepared_route_files[2] = false;
-      route_file_log_outcomes[2] = 'err';
-      route_file_log_errors[2] = msg;
-      fssUi.finishLogModal({ note: msg, ok: false });
-      if (typeof cb === 'function') cb(false, msg);
-      return;
-    }
-    setTimeout(() => poll_plugin_pack_ready(retry + 1, cb, nextStatus, 0), 800);
-  };
-  xhr.onerror = () => {
-    if (retry >= 240) {
-      const msg = '等待插件打包超时，网络连接异常，请重试。';
-      prepared_route_files[2] = false;
-      route_file_log_outcomes[2] = 'err';
-      route_file_log_errors[2] = msg;
-      fssUi.finishLogModal({ note: msg, ok: false });
-      if (typeof cb === 'function') cb(false, msg);
-      return;
-    }
-    setTimeout(() => poll_plugin_pack_ready(retry + 1, cb, lastStatus, authDenyCount), 800);
-  };
-  xhr.send();
+  }, { priority: 'high' });
 }
 
 export function download_route_file(arg, cb) {

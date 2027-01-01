@@ -1,3 +1,314 @@
+// ARM-only (legacy 386x/uClibc httpd) proxy request serializer.
+// Unpatched ARM firmware proxy.c spawns detached threads calling thread-unsafe
+// gethostbyname() and double-closing plain HTTP fds, crashing httpd on concurrent
+// /_api/, /_temp/, /_root/, /_upload traffic. On non-ARM platforms (hnd, hnd_v8,
+// qca, ipq32, ipq64, mtk), this guard is a complete no-op.
+function fssIsArmHttpdGuardEnabled() {
+	var arch = "";
+	if (typeof window !== "undefined") {
+		if (window.PKG_ARCH && window.PKG_ARCH !== "unknown") arch = window.PKG_ARCH;
+		else if (window.FSS_ENV && window.FSS_ENV.pkgArch && window.FSS_ENV.pkgArch !== "unknown") arch = window.FSS_ENV.pkgArch;
+		else if (window.db_ss && window.db_ss.ss_basic_pkg_arch) arch = window.db_ss.ss_basic_pkg_arch;
+	}
+	return String(arch).toLowerCase() === "arm";
+}
+
+function fssIsHttpdProxyUrl(rawUrl) {
+	if (typeof rawUrl !== "string" || !rawUrl) return false;
+	var path = rawUrl;
+	if (/^https?:\/\//i.test(path)) {
+		try {
+			if (typeof window === "undefined" || !window.location) return false;
+			var parsed = new URL(path, window.location.href);
+			if (parsed.origin !== window.location.origin) return false;
+			path = parsed.pathname;
+		} catch (e) {
+			return false;
+		}
+	} else if (path.indexOf("//") === 0) {
+		return false;
+	}
+	path = path.split("?")[0].split("#")[0];
+	return /^\/(?:_api\/|_temp\/|_cgi\/|_root\/|_resp\/|_result\/|_upload(?:$|\/))/.test(path);
+}
+
+var fssArmHttpdQueue = (function() {
+	var highQueue = [];
+	var lowQueue = [];
+	var inFlight = false;
+	var cooldownTimer = null;
+	var lastFinishedAt = 0;
+	var stats = { enqueued: 0, completed: 0, deduped: 0, aborted: 0, maxConcurrentObserved: 0, active: 0 };
+
+	function getCooldownMs() {
+		if (typeof window !== "undefined" && typeof window.__fssArmHttpdCooldownMs === "number" && window.__fssArmHttpdCooldownMs >= 0) {
+			return window.__fssArmHttpdCooldownMs;
+		}
+		return 60;
+	}
+
+	function drain() {
+		if (inFlight || cooldownTimer !== null) return;
+		if (!highQueue.length && !lowQueue.length) return;
+		var gap = getCooldownMs();
+		if (gap > 0 && lastFinishedAt > 0) {
+			var wait = gap - (Date.now() - lastFinishedAt);
+			if (wait > 0) {
+				cooldownTimer = setTimeout(function() {
+					cooldownTimer = null;
+					drain();
+				}, wait);
+				return;
+			}
+		}
+		var entry = highQueue.length ? highQueue.shift() : lowQueue.shift();
+		if (!entry) return;
+		if (entry.cancelled) { drain(); return; }
+		inFlight = true;
+		entry.started = true;
+		stats.active++;
+		if (stats.active > stats.maxConcurrentObserved) stats.maxConcurrentObserved = stats.active;
+		var finished = false;
+		function done() {
+			if (finished) return;
+			finished = true;
+			stats.active = Math.max(0, stats.active - 1);
+			stats.completed++;
+			lastFinishedAt = Date.now();
+			inFlight = false;
+			drain();
+		}
+		try {
+			entry.run(done);
+		} catch (err) {
+			done();
+		}
+	}
+
+	function removeEntry(list, entry) {
+		var idx = list.indexOf(entry);
+		if (idx !== -1) {
+			list.splice(idx, 1);
+			return true;
+		}
+		return false;
+	}
+
+	function enqueue(run, opts) {
+		opts = opts || {};
+		var isLow = opts.priority === "low";
+		var dedupKey = isLow && opts.dedupKey ? String(opts.dedupKey) : "";
+		var entry = {
+			priority: isLow ? "low" : "high",
+			dedupKey: dedupKey,
+			started: false,
+			cancelled: false,
+			run: run,
+			onCancel: typeof opts.onCancel === "function" ? opts.onCancel : null
+		};
+		if (dedupKey) {
+			for (var i = lowQueue.length - 1; i >= 0; i--) {
+				if (lowQueue[i].dedupKey === dedupKey) {
+					var stale = lowQueue.splice(i, 1)[0];
+					stale.cancelled = true;
+					stats.deduped++;
+					if (stale.onCancel) {
+						try { stale.onCancel("dedup"); } catch (e) {}
+					}
+				}
+			}
+		}
+		stats.enqueued++;
+		(isLow ? lowQueue : highQueue).push(entry);
+		drain();
+		return {
+			cancel: function(reason) {
+				if (entry.started || entry.cancelled) return false;
+				entry.cancelled = true;
+				removeEntry(isLow ? lowQueue : highQueue, entry);
+				stats.aborted++;
+				if (entry.onCancel) {
+					try { entry.onCancel(reason || "abort"); } catch (e) {}
+				}
+				return true;
+			},
+			isStarted: function() { return entry.started; }
+		};
+	}
+
+	return {
+		enqueue: enqueue,
+		getStats: function() {
+			return {
+				enqueued: stats.enqueued,
+				completed: stats.completed,
+				deduped: stats.deduped,
+				aborted: stats.aborted,
+				maxConcurrentObserved: stats.maxConcurrentObserved,
+				active: stats.active,
+				queuedHigh: highQueue.length,
+				queuedLow: lowQueue.length
+			};
+		}
+	};
+})();
+
+function fssArmHttpdGate(fn, opts) {
+	if (typeof fn !== "function") return null;
+	if (!fssIsArmHttpdGuardEnabled()) {
+		fn(function() {});
+		return { cancel: function() { return false; }, isStarted: function() { return true; } };
+	}
+	return fssArmHttpdQueue.enqueue(fn, opts || { priority: "high" });
+}
+
+function fssInstallArmAjaxGuard(jqLib) {
+	var jq = jqLib || (typeof window !== "undefined" ? (window.jQuery || window.$) : (typeof $ !== "undefined" ? $ : null));
+	if (!jq || typeof jq.ajax !== "function" || jq.ajax.__fssArmGuarded) return false;
+	var origAjax = jq.ajax;
+
+	function callAjaxHook(hook, ctx, args) {
+		if (!hook) return;
+		if (typeof hook === "function") {
+			try { hook.apply(ctx, args); } catch (e) {}
+		} else if (Array.isArray(hook)) {
+			for (var i = 0; i < hook.length; i++) {
+				if (typeof hook[i] === "function") {
+					try { hook[i].apply(ctx, args); } catch (e) {}
+				}
+			}
+		}
+	}
+
+	function syncXhrProps(dst, src) {
+		if (!dst || !src) return;
+		try {
+			if (src.readyState !== undefined) dst.readyState = src.readyState;
+			if (src.status !== undefined) dst.status = src.status;
+			if (src.statusText !== undefined) dst.statusText = src.statusText;
+			if (src.responseText !== undefined) dst.responseText = src.responseText;
+			if (src.responseJSON !== undefined) dst.responseJSON = src.responseJSON;
+		} catch (e) {}
+	}
+
+	function classifyProxyTask(reqUrl, opts) {
+		var priority = opts && opts._fssArmPriority === "low" ? "low" : "high";
+		var dedupKey = opts && typeof opts._fssArmDedupKey === "string" ? opts._fssArmDedupKey : "";
+		if (priority === "low" || dedupKey) return { priority: priority, dedupKey: dedupKey };
+		var path = String(reqUrl || "").split("?")[0];
+		if (path === "/_api/" && opts && typeof opts.data === "string" && opts.data.charAt(0) === "{") {
+			try {
+				var body = JSON.parse(opts.data);
+				var p0 = body && body.method === "ss_admin.sh" && Array.isArray(body.params) ? String(body.params[0] || "") : "";
+				if (p0 === "read,status" || p0 === "read,status-cache" || p0 === "read,shunt-monitor" ||
+					p0 === "read,test-cache" || p0 === "read,test-backup" || p0 === "read,update-check" ||
+					p0 === "run,test-warm" || p0 === "run,node-direct-refresh") {
+					return { priority: "low", dedupKey: p0 };
+				}
+			} catch (e) {}
+		}
+		return { priority: "high", dedupKey: "" };
+	}
+
+	var guardedAjax = function(url, options) {
+		if (!fssIsArmHttpdGuardEnabled()) {
+			return origAjax.apply(this, arguments);
+		}
+		var reqOpts;
+		if (typeof url === "object") {
+			reqOpts = jq.extend({}, url);
+		} else {
+			reqOpts = jq.extend({}, options, { url: url });
+		}
+		if (reqOpts.async === false || !fssIsHttpdProxyUrl(reqOpts.url)) {
+			return origAjax.apply(this, arguments);
+		}
+		var dfd = jq.Deferred();
+		var realXhr = null;
+		var ticket = null;
+		var aborted = false;
+		var ctx = reqOpts.context || reqOpts;
+		var proxyXhr = dfd.promise({
+			readyState: 0,
+			status: 0,
+			statusText: "",
+			responseText: "",
+			getResponseHeader: function(name) {
+				return realXhr && typeof realXhr.getResponseHeader === "function" ? realXhr.getResponseHeader(name) : null;
+			},
+			getAllResponseHeaders: function() {
+				return realXhr && typeof realXhr.getAllResponseHeaders === "function" ? realXhr.getAllResponseHeaders() : "";
+			},
+			abort: function(statusText) {
+				if (aborted) return proxyXhr;
+				aborted = true;
+				if (realXhr && typeof realXhr.abort === "function") {
+					realXhr.abort(statusText);
+				} else if (ticket) {
+					ticket.cancel(statusText || "abort");
+				}
+				return proxyXhr;
+			}
+		});
+
+		var meta = classifyProxyTask(reqOpts.url, reqOpts);
+		ticket = fssArmHttpdQueue.enqueue(function(done) {
+			if (aborted) { done(); return; }
+			var cleanOpts = jq.extend({}, reqOpts);
+			delete cleanOpts._fssArmPriority;
+			delete cleanOpts._fssArmDedupKey;
+			try {
+				realXhr = origAjax.call(jq, cleanOpts);
+			} catch (err) {
+				proxyXhr.readyState = 0;
+				proxyXhr.status = 0;
+				proxyXhr.statusText = "error";
+				callAjaxHook(reqOpts.error, ctx, [proxyXhr, "error", err]);
+				callAjaxHook(reqOpts.complete, ctx, [proxyXhr, "error"]);
+				dfd.rejectWith(ctx, [proxyXhr, "error", err]);
+				done();
+				return;
+			}
+			realXhr.done(function() {
+				syncXhrProps(proxyXhr, realXhr);
+				dfd.resolveWith(this, arguments);
+			}).fail(function() {
+				syncXhrProps(proxyXhr, realXhr);
+				dfd.rejectWith(this, arguments);
+			}).always(function() {
+				syncXhrProps(proxyXhr, realXhr);
+				done();
+			});
+		}, {
+			priority: meta.priority,
+			dedupKey: meta.dedupKey,
+			onCancel: function(reason) {
+				aborted = true;
+				proxyXhr.readyState = 0;
+				proxyXhr.status = 0;
+				proxyXhr.statusText = reason || "abort";
+				callAjaxHook(reqOpts.error, ctx, [proxyXhr, "abort", reason || "abort"]);
+				callAjaxHook(reqOpts.complete, ctx, [proxyXhr, "abort"]);
+				dfd.rejectWith(ctx, [proxyXhr, "abort", reason || "abort"]);
+			}
+		});
+		return proxyXhr;
+	};
+	guardedAjax.__fssArmGuarded = true;
+	guardedAjax.__fssOrigAjax = origAjax;
+	jq.ajax = guardedAjax;
+	return true;
+}
+
+if (typeof window !== "undefined") {
+	window.fssIsArmHttpdGuardEnabled = fssIsArmHttpdGuardEnabled;
+	window.fssIsHttpdProxyUrl = fssIsHttpdProxyUrl;
+	window.__fssArmHttpdQueue = fssArmHttpdQueue;
+	window.fssArmHttpdGate = fssArmHttpdGate;
+	window.fssInstallArmAjaxGuard = fssInstallArmAjaxGuard;
+}
+fssInstallArmAjaxGuard();
+
 // Read views use WS frames. Only the same-origin firmware API can approve a
 // socket challenge. Never authorize an operation supplied by the peer.
 function fssAdminSocket() {
@@ -778,7 +1089,11 @@ function fssApplySettings(action, fields, requestedTarget, opts) {
 		else {
 			var curLog = hasVueUi() ? window.FssUi.getLogText() : "";
 			var waitFirstLog = fullLog && (!curLog || curLog === "正在读取本次操作日志…");
-			setTimeout(poll, fullLog ? (waitFirstLog ? 350 : 1000) : 250);
+			var armGuard = fssIsArmHttpdGuardEnabled();
+			var nextDelay = armGuard
+				? (fullLog ? (waitFirstLog ? 700 : 1200) : 700)
+				: (fullLog ? (waitFirstLog ? 350 : 1000) : 250);
+			setTimeout(poll, nextDelay);
 		}
 	}
 	function fallbackToHttpPoll() {

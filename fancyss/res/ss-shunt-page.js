@@ -197,6 +197,9 @@
 		s.onopen = s.onmessage = s.onerror = s.onclose = null;
 		try { s.close(); } catch (_) {}
 	}
+	function isArmHttpdGuard() {
+		return typeof w.fssIsArmHttpdGuardEnabled === 'function' && w.fssIsArmHttpdGuardEnabled();
+	}
 	function canUseWsMonitor() {
 		return typeof w.is_ws_available === 'function' && w.is_ws_available() && typeof w.fssAdminSocket === 'function';
 	}
@@ -245,13 +248,18 @@
 		clearTimeout(timer);
 		if (!active || !visible || d.hidden || polling || !editor) return;
 		if (startMonitorWs()) return;
+		var armGuard = isArmHttpdGuard();
+		if (armGuard && (w.submit_flag === '1' || w.fssApplyPending)) {
+			timer = setTimeout(poll, 5000);
+			return;
+		}
 		polling = true;
 		read('shunt-monitor').then(function (data) {
 			editor.stats(visible && !d.hidden ? data : { paused: true });
 			pushLatencies();
 		}, function () { editor.stats({ error: true }); }).then(function () {
 			polling = false;
-			if (visible && !d.hidden) timer = setTimeout(poll, 5000);
+			if (visible && !d.hidden) timer = setTimeout(poll, armGuard ? 10000 : 5000);
 		});
 	}
 	function activity(delayMs) {
@@ -439,14 +447,15 @@
 		});
 		function pollHttp() {
 			if (!logActive) return;
+			var armGuard = isArmHttpdGuard();
 			w.fssAdminRead('log-plugin', {
 				timeout: 5000, silentAuth: true,
 				success: function (raw) {
 					if (!logActive) return;
 					applyRestartLogText(raw);
-					logTimer = setTimeout(pollHttp, logSawFresh ? 220 : 140);
+					logTimer = setTimeout(pollHttp, armGuard ? (logSawFresh ? 800 : 600) : (logSawFresh ? 220 : 140));
 				},
-				error: function () { if (logActive) logTimer = setTimeout(pollHttp, 400); }
+				error: function () { if (logActive) logTimer = setTimeout(pollHttp, armGuard ? 800 : 400); }
 			});
 		}
 		if (canUseWsMonitor()) {
