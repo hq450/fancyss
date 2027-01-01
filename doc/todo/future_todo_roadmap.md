@@ -30,6 +30,7 @@
 | **P1** | **自研 Zig 工具多合一合并瘦身** | 将 `node-tool`、`sub-tool`、`webtest-tool`、`status-tool`、`geotool` 等按 BusyBox multi-call 方式从源码合并为单一多入口二进制（配合软链分发），共用 Zig stdlib 与基础代码进一步压缩安装包与 `/jffs` 占用（3.6.2 瘦身阶段已讨论暂缓，留待后续集中实施） | 3.6.2 瘦身评估（待独立立项） |
 | **P1** | **外部 DNS 插件（AGH 等）协作接口预适配** | 不内置 AdGuard Home，通过「仅提供 `127.0.0.1:7913` 后端、不接管 `dnsmasq`」模式、`dnsmasq.postconf` 非破坏式共存、`/koolshare/ss/postscripts/P*` 生命周期钩子与 `/tmp/fancyss_dns.state` 状态契约，为极客玩家及未来软件中心 AGH/MosDNS/Unbound 插件提供标准低侵入对接能力 | [外部 DNS 协作规划](./future_todo_external_dns_interop.md) |
 | **P2** | **节点列表按来源分 Tab** | 前端节点管理按「手动节点 / 各订阅机场」拆 Tab 浏览，提升数百节点时的管理效率 | [节点列表分 Tab](./future_todo_node_list_source_tabs.md) |
+| **P2** | **虚拟节点全挂兜底指向备用虚拟节点（`fallback_mode: 'group'`）** | 针对「主节点/主订阅组优先 + 全挂后回退至按独立策略（如最低延迟/综合优选）调度的备用虚拟节点」场景（#34034）：后续重编定制版 Xray 核心时，可在 `Router.PickRoute` / `GetPrincipleTarget` 增加有界深度（如 `maxDepth=4`）的 `fallbackTag → bal_*` 级联解析（不改动既有 4 套调度器与双轨探活核心），配套在 `node-tool` 增加 `fallback_mode: "group"`、环路校验、递归激活备用组入共享 `burstObservatory` 探活池，以及单成员组配置外部兜底时保留探活能力 | [#34034](https://github.com/hq450/fancyss/issues/34034) |
 | **P2** | **SSEP 订阅会话加密** | 面向订阅拉取链路的会话加密协议草案（当前仅规划，尚未实施） | [SSEP 落地计划](./future_todo_subscription_session_encryption.md) |
 
 ---
@@ -47,6 +48,7 @@
 
 - **FakeIP 模式**：在梅林路由器上容易出现重启/切模式后客户端残留 `198.18.x.x` 缓存断网、游戏联机 / P2P / STUN 兼容问题，且与现有 SmartDNS / ChinaDNS-NG 双引擎体系冲突。fancyss 继续坚持 **Real-IP + `chnlist` 纯 DNS + 纯 BGP `chnroute` + Xray `sniffing`** 的高稳定路线。
 - **内置 AdGuard Home**：不将 AGH 等重型第三方 DNS 套件捆绑进 fancyss，改由外部插件/玩家按 [外部 DNS 协作规划](./future_todo_external_dns_interop.md) 通过标准后端端口与生命周期钩子对接。
+- **虚拟节点任意多层嵌套（`members` 嵌套虚拟节点）**：Xray 的 `Balancer` 并非物理 `outbound.Handler`，支持任意嵌套需要重写四套调度器的聚合健康/延迟模型与双轨快轨状态耦合，并打破现有 Schema v2 成员结构与降级兼容，复杂度和风险远高于收益；高阶「主组优先 + 备用组独立选优」需求后续以低侵入的 `fallback_mode: 'group'` 方案替代评估（见上表 #34034）。
 
 ---
 
