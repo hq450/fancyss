@@ -2,89 +2,89 @@
   "schema": 1,
   "name": "fancyss",
   "repo": "hq450/fancyss",
-  "updated_at": "2026-12-31T12:01:53Z",
+  "updated_at": "2027-01-01T13:20:04Z",
   "stable": {
-    "version": "3.7.5",
-    "tag": "3.7.5",
+    "version": "3.7.6",
+    "tag": "3.7.6",
     "prerelease": false,
-    "published_at": "2026-12-31T12:01:53Z",
+    "published_at": "2027-01-01T13:20:04Z",
     "notes": [
-      "新增 WireGuard 协议全链路支持：直接复用定制版 Xray 核心内置的纯 Go 用户态 WireGuard 实现（`full` 与 `lite` 双包型全平台均可用、无需内核 `tun` 模块、`xray` 核心零增量、整包仅增…",
-      "同步更新定制版 Xray 核心至上游 `v26.12.31`（`b1ed35b-lite`）并完成 XDRIVE 新版配置全链路兼容适配：完整保留 fancyss 全部 10 项定制补丁（体积裁剪、虚拟节点双轨探活调度、透明代理增强与原…",
-      "修复高级分流修改规则保存/应用时偶发卡在「应用结果仍未确认，请查询原请求状态，暂勿重复提交。」且点击「查询结果」无反应的问题：打通 WebSocket 与 HTTP 回退通道的页面客户端回执归属校验（避免通道切换后查询原请求被误判拒绝）…",
-      "全面增强高级分流校验与应用失败的精准定位提示：前端字段校验、规划预检及运行时热重载回滚现均明确指出具体设备卡、规则序号与名称（如「【全部主机 · 规则 #14「TikTok」】」）、涉及的节点/规则集/虚拟节点、多条并发问题明细及底层失…",
-      "移除「DNS 设定」中 ChinaDNS-NG 的手动「过滤 AAAA 记录」选项，改为由插件根据实际 IPv6 代理运行态全自动托管（与 SmartDNS 保持一致）：未开启 IPv6 代理、或已开启但因开机 WAN IPv6 延迟/…"
+      "新增「本机 SOCKS5」服务（附加功能 → 代理行为）：在 Xray 承载模式下直接开放本机 TCP/UDP SOCKS5 入站，支持自定义端口（冲突自动顺延）、仅 LAN 或 LAN & WAN（WAN 模式强制认证并自动配置防火墙…",
+      "新增本地「国内落地节点」标记（节点管理 → 测速设置 → 测速目标地址）：仅限手动添加的本地节点，标记后自动使用国内测速网址完成测速与健康检查、放行本地 SOCKS5 直连测速，并在故障转移择优时自动避开国内节点，节点列表以精简 `内`…",
+      "全面增强启动时代理连通性检测与日志展示：启动日志弹窗升级为彩色分色视图，异常时醒目提示并输出清晰报错与自动分层诊断结论（国内网络 → 本地 DNS → 节点解析 → 备选海外探测），避免因单一探测地址波动误判；同时在「附加功能 → 插件…",
+      "完善启动失败原因提示与开机日志记录：启动受阻时在启动日志和顶部「已挂起」卡片中均明确给出具体原因（如端口冲突、规则或配置校验失败、核心启动异常等），补全开机与定时重启日志落盘；同时修复异常卡住时点击关闭可能被锁死的问题（#34033）。",
+      "「附加功能 → 节点列表与界面偏好 → 默认进入标签页」升级为下拉选择，支持自由设定进入插件时默认打开「帐号设置（默认）」「节点管理」或「高级分流」（切换后即时保存并立即跳转到所选标签页，兼容原有配置；无节点时选择「高级分流」将在添加节…"
     ],
     "packages": {
       "hnd_full": {
         "file": "fancyss_hnd_full.tar.gz",
-        "sha256": "f9b801b4ac39bf3b9283f28ef1adf67973f89bbbf7399559bff703f6255bf21d",
-        "size": 16706416
+        "sha256": "ca683e12093767f3725001f7805681721a4536dec980e6b32d0e5cb67bf2b4ce",
+        "size": 16749845
       },
       "hnd_lite": {
         "file": "fancyss_hnd_lite.tar.gz",
-        "sha256": "9104427b596483076272a626993d17e9f31e378ca5799b52e8bbf6de3bffbfd7",
-        "size": 12536850
+        "sha256": "279570dde425fe596180deb79ff6b6d6f91e99d2229ec0c932532fb5c51a1f69",
+        "size": 12580002
       },
       "hnd_v8_full": {
         "file": "fancyss_hnd_v8_full.tar.gz",
-        "sha256": "5fd219c2e82a04682206a529151877a3968183a215caf8867f74b24153834b19",
-        "size": 16792393
+        "sha256": "aafc695d5504ace07784abc5e68454659cbe5780d2382248d8251a683c35338b",
+        "size": 16835774
       },
       "hnd_v8_lite": {
         "file": "fancyss_hnd_v8_lite.tar.gz",
-        "sha256": "c98ce7a2b192dd2398606043827ea2a06731d322aa6d243ac8240a50b3aac5ad",
-        "size": 12831697
+        "sha256": "7f2a4e62d79555d6fc3a7eeaf378ca1409a4894ca864ed285a09288cb7144c7b",
+        "size": 12875863
       },
       "qca_full": {
         "file": "fancyss_qca_full.tar.gz",
-        "sha256": "d8f40c8ebb322efe30654d89ed11a4b330e3c3dd02d81a60a703e42f67f5439e",
-        "size": 17056385
+        "sha256": "6bd58d186a1b963deb5fc5ddcc18178ed40a97b2983d7447e2e7e1c932d3a835",
+        "size": 17098459
       },
       "qca_lite": {
         "file": "fancyss_qca_lite.tar.gz",
-        "sha256": "22fcc8b6d57d902c69f3affe9dfcc417ce54aec6da437a612be3e33888a18351",
-        "size": 12912144
+        "sha256": "1dcc6d0acefe304f782228596edb198dab3d363a9e3fdb8d2adc21669d8b0522",
+        "size": 12954619
       },
       "arm_full": {
         "file": "fancyss_arm_full.tar.gz",
-        "sha256": "a8de7be15e2febe3af394a5ca9d3a206608b352c6757115204c7af3e8e70fde6",
-        "size": 17589965
+        "sha256": "0e1f5d7f04d10fa3563326aa733a39e2d81f7a9e9c6d6b8e10d20b3e659c0160",
+        "size": 17634406
       },
       "arm_lite": {
         "file": "fancyss_arm_lite.tar.gz",
-        "sha256": "dd3620330bfd58d690f2a76a8cd33da3d002a4e660726d4272aee78985fdc748",
-        "size": 13414623
+        "sha256": "d0e340d5c799e2be09fbdb5244a117b74cdd1bd3bfd3fb2b72962fc77517de04",
+        "size": 13461973
       },
       "mtk_full": {
         "file": "fancyss_mtk_full.tar.gz",
-        "sha256": "b04fae74a4cc64aa075a1ce9b5b539af1dc775609adf4dbdb85800808b589333",
-        "size": 16680280
+        "sha256": "f0180cf29e4d67fb49b3e77ed87d19d3c747fa8b142febf443d9f4a0809d4c32",
+        "size": 16726550
       },
       "mtk_lite": {
         "file": "fancyss_mtk_lite.tar.gz",
-        "sha256": "2a1434e0744c524dfd27ac5c093e7fddd8f329e724abaa4ad89fd6107fcf1ebe",
-        "size": 12746047
+        "sha256": "69470fb020fe95c9596eae8214471087708082f1ad569424d8701df8a40fe08c",
+        "size": 12790609
       },
       "ipq32_full": {
         "file": "fancyss_ipq32_full.tar.gz",
-        "sha256": "500ddb3993f5acd53a5bd112a8fa9674fbb86b7c3e8613bc5075da09a9555334",
-        "size": 16683420
+        "sha256": "d63ed7925e076a0a00ef12b1b7c8448252df19714e42ae5d9a767b60462652b1",
+        "size": 16724803
       },
       "ipq32_lite": {
         "file": "fancyss_ipq32_lite.tar.gz",
-        "sha256": "cf01eb43f3ebb42c7df27842f45010ba7c62f5ef7445164e5e1614116111dc90",
-        "size": 12539090
+        "sha256": "2e2a52d5601fce6626ad64b4bb0b11bef2429d7b5ca88169d973d1022d32249d",
+        "size": 12581044
       },
       "ipq64_full": {
         "file": "fancyss_ipq64_full.tar.gz",
-        "sha256": "3acd29275cfe009fce818feee1fb4d220c777a0006c4aca5866bce4901f4f003",
-        "size": 16285109
+        "sha256": "876c76b37747c556d22f29e21127725ffac89a6909c3786a51f74c856d3fa4d5",
+        "size": 16329139
       },
       "ipq64_lite": {
         "file": "fancyss_ipq64_lite.tar.gz",
-        "sha256": "e3f8a47fe703337088db5dc1e1ce83af85a60e255ab5b1e513bac870dd67250e",
-        "size": 12351024
+        "sha256": "22f97d6c0ffe95a49b875df6d60e813c25dfec50d2d2306d907a929cb12e6a22",
+        "size": 12393360
       }
     }
   },
