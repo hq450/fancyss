@@ -303,7 +303,7 @@ const ALL_SS_INPUT_KEYS = [
   'ss_reboot_check', 'ss_basic_week', 'ss_basic_day', 'ss_basic_inter_min', 'ss_basic_inter_hour',
   'ss_basic_inter_day', 'ss_basic_inter_pre', 'ss_basic_time_hour', 'ss_basic_time_min',
   'ss_basic_furl', 'ss_basic_curl', 'ss_basic_cn_nodes', 'ss_basic_lt_web_time', 'ss_basic_lt_cru_opts', 'ss_basic_lt_cru_time',
-  'ss_basic_lsocks_port', 'ss_basic_lsocks_scope', 'ss_basic_lsocks_mode', 'ss_basic_lsocks_user',
+  'ss_basic_lsocks_port', 'ss_basic_lsocks_scope', 'ss_basic_lsocks_mode', 'ss_basic_lsocks_user', 'ss_basic_proxy_probe_mode',
   'ss_basic_hy2_up_speed', 'ss_basic_hy2_dl_speed', 'ss_basic_hy2_tfo_switch', 'ss_basic_hy2_cg_opt',
 ];
 
@@ -6917,6 +6917,9 @@ function buildPagesHostBridge() {
           noNetCheck: db_ss.ss_basic_nonetcheck !== '0',
           noChnIpCheck: db_ss.ss_basic_nochnipcheck !== '0',
           noFrnIpCheck: db_ss.ss_basic_nofrnipcheck === '1',
+          proxyProbeMode: ['0', '1', '2'].includes(String(db_ss.ss_basic_proxy_probe_mode || '0'))
+            ? String(db_ss.ss_basic_proxy_probe_mode || '0')
+            : '0',
         },
       };
     },
@@ -7024,6 +7027,9 @@ function buildPagesHostBridge() {
           ss_basic_nonetcheck: beh.noNetCheck ? '1' : '0',
           ss_basic_nochnipcheck: beh.noChnIpCheck ? '1' : '0',
           ss_basic_nofrnipcheck: beh.noFrnIpCheck ? '1' : '0',
+          ss_basic_proxy_probe_mode: ['0', '1', '2'].includes(String(beh.proxyProbeMode || '0'))
+            ? String(beh.proxyProbeMode || '0')
+            : '0',
         };
         const ok = save({ overlay });
         resolve(ok === false ? { ok: false, message: '配置校验未通过，请检查后重试' } : { ok: true });

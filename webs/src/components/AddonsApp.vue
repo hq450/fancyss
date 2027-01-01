@@ -69,6 +69,11 @@ const HERO_THEME_OPTIONS = [
   { value: 'radar', label: '战术雷达' },
   { value: 'none', label: '关闭动效' },
 ];
+const PROXY_PROBE_MODE_OPTIONS = [
+  { value: '0', label: '检测并挂起（默认，推荐）' },
+  { value: '1', label: '仅检测告警（不挂起）' },
+  { value: '2', label: '跳过检测（加速启动）' },
+];
 const uiPrefs = ref({
   row: '16',
   defaultNodesTab: false,
@@ -87,6 +92,7 @@ const behavior = ref({
   noNetCheck: true,
   noChnIpCheck: true,
   noFrnIpCheck: false,
+  proxyProbeMode: '0',
 });
 const routerDomains = ref('');
 const sniffExclude = ref('');
@@ -238,6 +244,9 @@ function hydrateFromHost(force = false) {
       noNetCheck: snap.behavior.noNetCheck !== false,
       noChnIpCheck: snap.behavior.noChnIpCheck !== false,
       noFrnIpCheck: Boolean(snap.behavior.noFrnIpCheck),
+      proxyProbeMode: ['0', '1', '2'].includes(String(snap.behavior.proxyProbeMode || '0'))
+        ? String(snap.behavior.proxyProbeMode || '0')
+        : '0',
     };
   }
   baselineJson = JSON.stringify(behavior.value);
@@ -847,6 +856,22 @@ async function handleApplyBehavior() {
         <span class="fss-kv-band-left">
           <span>插件开启时启动检测</span>
         </span>
+      </div>
+
+      <div class="fss-kv-row">
+        <div class="fss-kv-key"><HintLabel text="启动时代理通道检测" hint-key="addons_proxy_probe_mode" /></div>
+        <div class="fss-kv-val">
+          <div class="fss-kv-ctrl">
+            <select
+              v-model="behavior.proxyProbeMode"
+              class="fss-select fss-ctrl-auto"
+              aria-label="启动时代理通道检测"
+              @change="recomputeDirty"
+            >
+              <option v-for="opt in PROXY_PROBE_MODE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       <div class="fss-kv-row">

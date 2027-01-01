@@ -1866,7 +1866,7 @@ export function createMockBridge(options = {}) {
           },
           reboot: mockAddonsState.reboot,
           uiPrefs: mockAddonsState.uiPrefs,
-          behavior: { routerProxy: true, sniffOverride: true, ...mockAddonsState.behavior, proxyIpv6 },
+          behavior: { routerProxy: true, sniffOverride: true, proxyProbeMode: '0', ...mockAddonsState.behavior, proxyIpv6 },
         }),
         exportBackup: async (kind) => {
           await delay(140);

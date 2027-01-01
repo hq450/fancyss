@@ -377,4 +377,35 @@ test('Local SOCKS5 feature wires modal, host RPC, WAN auth guard, and firewall g
   assert(engineSrc.includes('local-socks-in') && engineSrc.includes('_LSOCKS_IN'), 'ss_shunt_engine.sh must track local-socks-in listener and firewall guard');
 });
 
+test('Startup proxy probe layered diagnosis, probe mode selector, and colored RealtimeLogModal', () => {
+  const lines = parseLogLines([
+    '【20270101 09:15:18】: ❌ ======================== 代理通道连通性检测失败 ========================',
+    '【20270101 09:15:18】: 🚨 主探测地址：https://www.google.com/generate_204',
+    '【20270101 09:15:19】: 🔎 [1/4] 国内基础网络：✅ 正常（ICMP 223.5.5.5 可达）',
+    '【20270101 09:15:19】: 🔎 [2/4] 本机 DNS 链路：⚠️ 部分异常',
+    '【20270101 09:15:19】: 💡 诊断结论：问题在当前节点本身',
+    '【20270101 09:15:19】: ======================= 梅林固件 - 【科学上网】 ========================',
+  ].join('\n'));
+  assert.deepEqual(lines.map((l) => l.level), ['error', 'error', 'success', 'warn', 'warn', 'section']);
+
+  const rtLogSrc = fs.readFileSync(path.join(websDir, 'src/components/RealtimeLogModal.vue'), 'utf8');
+  assert(rtLogSrc.includes('parseLogLines') && rtLogSrc.includes('fss-rtlog-line'), 'RealtimeLogModal must render colored log lines');
+
+  const addonsSrc = fs.readFileSync(path.join(websDir, 'src/components/AddonsApp.vue'), 'utf8');
+  assert(addonsSrc.includes('hint-key="addons_proxy_probe_mode"') && addonsSrc.includes('PROXY_PROBE_MODE_OPTIONS'), 'AddonsApp must expose startup proxy probe mode selector');
+
+  const hostSrc = fs.readFileSync(path.join(websDir, 'src/runtime/host.js'), 'utf8');
+  assert(hostSrc.includes('ss_basic_proxy_probe_mode'), 'host.js must persist ss_basic_proxy_probe_mode');
+
+  const engineSrc = fs.readFileSync(path.join(repoDir, 'fancyss/ss/ss_shunt_engine.sh'), 'utf8');
+  assert(
+    engineSrc.includes('ss_basic_proxy_probe_mode') &&
+    engineSrc.includes('probe_diag_domestic') &&
+    engineSrc.includes('probe_diag_local_dns') &&
+    engineSrc.includes('probe_diag_node_dns') &&
+    engineSrc.includes('www.youtube.com/generate_204'),
+    'ss_shunt_engine.sh must implement 4-layer failure diagnosis, secondary overseas fallback, and 3-mode proxy probe policy'
+  );
+});
+
 console.log(`pages-dns-wblist-update-logs.test.mjs: ${passed} passed`);

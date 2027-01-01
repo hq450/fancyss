@@ -3,6 +3,7 @@ import { ref, watch, nextTick, computed } from 'vue';
 import FssIcon from './FssIcon.vue';
 import { uiState, fssUi } from '../runtime/ui-state.js';
 import { fallback_copy_text } from '../runtime/utils.js';
+import { parseLogLines } from '../shunt/pages-utils.js';
 
 const props = defineProps({
   skin: { type: String, default: 'ASUSWRT' },
@@ -12,6 +13,7 @@ const logEl = ref(null);
 const copied = ref(false);
 
 const st = computed(() => uiState.logModal);
+const parsedLines = computed(() => parseLogLines(st.value.text || ''));
 
 watch(
   () => st.value.text,
@@ -78,16 +80,17 @@ function handleRestart() {
         </div>
 
         <div class="fss-rtlog-body" @mousedown="onLogInteract" @wheel.passive="onLogInteract" @touchstart.passive="onLogInteract">
-          <textarea
-            ref="logEl"
-            class="fss-rtlog-area"
-            :value="st.text || '正在执行后台任务，请稍候…'"
-            readonly
-            autocomplete="off"
-            autocorrect="off"
-            autocapitalize="off"
-            spellcheck="false"
-          ></textarea>
+          <div ref="logEl" class="fss-rtlog-area" role="log" aria-live="polite">
+            <template v-if="parsedLines.length">
+              <div
+                v-for="ln in parsedLines"
+                :key="ln.num"
+                class="fss-rtlog-line"
+                :class="`is-${ln.level}`"
+              >{{ ln.text || '\u00A0' }}</div>
+            </template>
+            <div v-else class="fss-rtlog-line is-info">正在执行后台任务，请稍候…</div>
+          </div>
         </div>
 
         <div class="fss-modal-foot fss-rtlog-foot">
@@ -219,7 +222,7 @@ function handleRestart() {
   width: 100%;
   min-height: 320px;
   max-height: 58vh;
-  resize: none;
+  overflow-y: auto;
   border: 1px solid var(--fss-border);
   border-radius: var(--fss-radius-sm);
   background: rgba(0, 0, 0, 0.28);
@@ -229,8 +232,33 @@ function handleRestart() {
   line-height: 1.55;
   padding: 10px 12px;
   outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fss-rtlog-line {
   white-space: pre-wrap;
   word-break: break-all;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.fss-rtlog-line.is-section {
+  color: var(--fss-brand-text);
+}
+
+.fss-rtlog-line.is-error {
+  color: var(--fss-block-text);
+  background: var(--fss-block-soft, rgba(239, 68, 68, 0.1));
+}
+
+.fss-rtlog-line.is-warn {
+  color: var(--fss-warn-text);
+  background: var(--fss-warn-soft, rgba(245, 158, 11, 0.08));
+}
+
+.fss-rtlog-line.is-success {
+  color: var(--fss-direct-text);
 }
 
 .fss-rtlog-foot {

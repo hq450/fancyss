@@ -1763,20 +1763,210 @@ launch() (
 	fi
 )
 
-probe_dns() {
+probe_dns_domain() {
 	local domain
-	domain=$(dbus get ss_basic_curl)
+	domain=$(dbus get ss_basic_curl 2>/dev/null)
 	domain=${domain#*://}; domain=${domain%%/*}; domain=${domain%%:*}
 	printf '%s\n' "$domain" | grep -Eq '^[a-zA-Z0-9][a-zA-Z0-9.-]*$' || domain=www.baidu.com
+	printf '%s\n' "$domain"
+}
+
+probe_dns() {
+	local domain
+	domain=$(probe_dns_domain)
 	"$bins/dnsclient" -q -4 -p 1053 -t 2 -i 1 "@$addr" "$domain" 2>/dev/null |
 		grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
 }
 
+probe_curl_rc_desc() {
+	case "$1" in
+	0) printf '%s' "返回异常 HTTP 状态码" ;;
+	6) printf '%s' "域名无法解析" ;;
+	7) printf '%s' "无法连接本地代理或远端端口" ;;
+	28) printf '%s' "连接或等待响应超时" ;;
+	35) printf '%s' "SSL/TLS 握手失败" ;;
+	52) printf '%s' "远端未返回数据（空响应）" ;;
+	56) printf '%s' "接收数据时连接被重置" ;;
+	60) printf '%s' "SSL 证书校验失败（请检查系统时间）" ;;
+	97) printf '%s' "SOCKS5 代理握手失败（节点域名或端口异常）" ;;
+	*) printf '%s' "网络探测异常" ;;
+	esac
+}
+
+probe_fmt_sec() {
+	awk -v v="${1:-0}" 'BEGIN { if (v ~ /^[0-9]+(\.[0-9]+)?$/) printf "%.2fs", v + 0; else printf "0.00s" }'
+}
+
+probe_http_once() {
+	local url="$1" ct="$2" mt="$3" ca_bundle="$4" raw="" rc=0 sep=""
+	local code="" t_conn="" t_tls="" t_tot="" emsg=""
+	sep=$(printf '\t')
+	if [ -n "$ca_bundle" ]; then
+		raw=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
+			--cacert "$ca_bundle" --connect-timeout "$ct" --max-time "$mt" --proto '=http,https' \
+			-o /dev/null -w '%{http_code}\t%{time_connect}\t%{time_appconnect}\t%{time_total}\t%{errormsg}' -- "$url" 2>/dev/null) || rc=$?
+	else
+		raw=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
+			--connect-timeout "$ct" --max-time "$mt" --proto '=http,https' \
+			-o /dev/null -w '%{http_code}\t%{time_connect}\t%{time_appconnect}\t%{time_total}\t%{errormsg}' -- "$url" 2>/dev/null) || rc=$?
+	fi
+	IFS="$sep" read -r code t_conn t_tls t_tot emsg <<-EOF
+	$raw
+	EOF
+	PROBE_ONCE_RC="$rc"
+	PROBE_ONCE_CODE="${code:-000}"
+	PROBE_ONCE_CONN="${t_conn:-0}"
+	PROBE_ONCE_TLS="${t_tls:-0}"
+	PROBE_ONCE_TOTAL="${t_tot:-0}"
+	PROBE_ONCE_ERR=$(printf '%s' "${emsg:-}" | tr '\r\n' ' ' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-140)
+	if [ "$rc" = 0 ]; then
+		case "$PROBE_ONCE_CODE" in 2??|3??) return 0 ;; esac
+	fi
+	return 1
+}
+
+probe_diag_domestic() {
+	local wan_if="" icmp_ok=0 icmp_ip="" http_ok=0 http_code="" t="" u=""
+	DIAG_DOMESTIC_OK="0"
+	if [ -f /koolshare/scripts/ss_wan.sh ]; then
+		(
+			. /koolshare/scripts/ss_wan.sh 2>/dev/null && fss_wan_refresh 2>/dev/null && printf '%s\n' "${FSS_WAN_IF:-}"
+		) >.diag_wan_if 2>/dev/null || :
+		[ -s .diag_wan_if ] && read -r wan_if <.diag_wan_if 2>/dev/null || wan_if=""
+		rm -f .diag_wan_if 2>/dev/null || :
+	fi
+	for t in 223.5.5.5 119.29.29.29; do
+		if [ -n "$wan_if" ] && [ -d "/sys/class/net/$wan_if" ]; then
+			if ping -I "$wan_if" -c 1 -w 2 "$t" >/dev/null 2>&1; then
+				icmp_ok=1; icmp_ip="$t"; break
+			fi
+		else
+			if ping -c 1 -w 2 "$t" >/dev/null 2>&1; then
+				icmp_ok=1; icmp_ip="$t"; break
+			fi
+		fi
+	done
+	for u in http://connectivitycheck.platform.hicloud.com/generate_204 http://connect.rom.miui.com/generate_204; do
+		if [ -n "$wan_if" ] && [ -d "/sys/class/net/$wan_if" ]; then
+			http_code=$("$bins/curl-fancyss" -4 -qs --noproxy '*' --interface "if!$wan_if" --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' "$u" 2>/dev/null) || http_code=""
+		else
+			http_code=$("$bins/curl-fancyss" -4 -qs --noproxy '*' --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' "$u" 2>/dev/null) || http_code=""
+		fi
+		case "$http_code" in 204|200|301|302) http_ok=1; break ;; esac
+	done
+	if [ "$icmp_ok" = 0 ] && [ "$http_ok" = 0 ]; then
+		local doh_code=""
+		if [ -n "$wan_if" ] && [ -d "/sys/class/net/$wan_if" ]; then
+			doh_code=$("$bins/curl-fancyss" -4 -qs --noproxy '*' --interface "if!$wan_if" --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' "https://223.5.5.5/resolve?name=example.com&type=A" 2>/dev/null) || doh_code=""
+		else
+			doh_code=$("$bins/curl-fancyss" -4 -qs --noproxy '*' --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' "https://223.5.5.5/resolve?name=example.com&type=A" 2>/dev/null) || doh_code=""
+		fi
+		[ "$doh_code" != "200" ] || { icmp_ok=1; icmp_ip="HTTPS 223.5.5.5"; }
+	fi
+	if [ "$icmp_ok" = 1 ] && [ "$http_ok" = 1 ]; then
+		DIAG_DOMESTIC_OK="1"
+		eng_log "🔎 [1/4] 国内基础网络：✅ 正常（ICMP ${icmp_ip}${wan_if:+/${wan_if}} 可达，直连国内 HTTP ${http_code} 正常）"
+	elif [ "$icmp_ok" = 1 ]; then
+		DIAG_DOMESTIC_OK="warn"
+		eng_log "🔎 [1/4] 国内基础网络：⚠️ 部分异常（ICMP ${icmp_ip}${wan_if:+/${wan_if}} 可达，但直连国内 HTTP 失败；需排查本机 DNS / 路由 / MTU）"
+	elif [ "$http_ok" = 1 ]; then
+		DIAG_DOMESTIC_OK="1"
+		eng_log "🔎 [1/4] 国内基础网络：✅ 正常（直连国内 HTTP ${http_code} 正常，ICMP 禁 ping）"
+	else
+		DIAG_DOMESTIC_OK="0"
+		eng_log "🔎 [1/4] 国内基础网络：❌ 不通（ICMP 223.5.5.5/119.29.29.29 与直连国内 HTTP 均失败）"
+	fi
+}
+
+probe_diag_local_dns() {
+	local domain="" ok_1053=0 ok_53=0
+	DIAG_DNS_OK="0"
+	domain=$(probe_dns_domain)
+	"$bins/dnsclient" -q -4 -p 1053 -t 2 -i 1 "@$addr" "$domain" 2>/dev/null | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && ok_1053=1
+	"$bins/dnsclient" -q -4 -p 53 -t 2 -i 1 "@127.0.0.1" "$domain" 2>/dev/null | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' && ok_53=1
+	if [ "$ok_1053" = 1 ] && [ "$ok_53" = 1 ]; then
+		DIAG_DNS_OK="1"
+		eng_log "🔎 [2/4] 本机 DNS 链路：✅ 正常（分流 DNS :1053 与本机 dnsmasq :53 均响应正常）"
+	elif [ "$ok_1053" = 1 ]; then
+		DIAG_DNS_OK="dnsmasq_fail"
+		eng_log "🔎 [2/4] 本机 DNS 链路：❌ 分流 DNS(:1053) 正常，但本机 dnsmasq(:53) 解析失败（请检查 jffs2_scripts 或第三方 DNS 冲突）！"
+	else
+		DIAG_DNS_OK="1053_fail"
+		eng_log "🔎 [2/4] 本机 DNS 链路：❌ 分流 DNS(:1053) 无法解析 ${domain}（请检查「DNS 设定」中的中国 DNS 上游）！"
+	fi
+}
+
+probe_diag_node_dns() {
+	local host="" a_1053=0 aaaa_1053=0 a_53=0 v6_on=0 v4_only=0
+	DIAG_NODE_DNS="skip"
+	if [ -s "$PWD/xray.json" ] && jq -e '(.routing.balancers // []) | length > 0 and (.routing.rules[]? | select(.ruleTag=="fss_socks_in") | .balancerTag != null)' "$PWD/xray.json" >/dev/null 2>&1; then
+		eng_log "🔎 [3/4] 节点域名解析：ℹ️ 当前主出口为虚拟节点组（多节点自动调度）"
+		return 0
+	fi
+	if [ -s "$PWD/snapshot" ]; then
+		host=$(jq -r '
+			(.mainId // "") as $m |
+			([(.nodes // [])[] | select((.id | tostring) == ($m | tostring))][0] // {}) |
+			(.server // .hy2_server // .anytls_server // .mieru_server // .naive_server //
+			 ((.tuic_json // "") | if type=="string" and length>0 then (fromjson? | (.relay.server // .server // "")) else "" end) // "")
+		' "$PWD/snapshot" 2>/dev/null || true)
+	fi
+	if [ -z "$host" ] && [ -s "$PWD/xray.json" ]; then
+		host=$(jq -r '
+			first(.routing.rules[]? | select(.ruleTag=="fss_socks_in") | .outboundTag) as $tag |
+			first(.outbounds[]? | select(.tag == $tag) |
+				(.settings.address // .settings.vnext[0].address // .settings.servers[0].address //
+				 (.settings.peers[0].endpoint // "" | sub(":[0-9]+$"; "")) // empty)) // ""
+		' "$PWD/xray.json" 2>/dev/null || true)
+	fi
+	host=$(printf '%s' "$host" | tr -d '\r\n []' | sed 's/^[a-zA-Z0-9+.-]*:\/\///; s/^.*@//; s/[\/?#].*$//; s/:[0-9]*$//; s/\.*$//')
+	if [ -z "$host" ]; then
+		eng_log "🔎 [3/4] 节点域名解析：ℹ️ 未提取到单一节点域名，跳过单项解析诊断"
+		return 0
+	fi
+	case "$host" in
+	*:*)
+		eng_log "🔎 [3/4] 节点域名解析：ℹ️ 当前主节点使用直连 IPv6 地址（无需域名解析）"
+		return 0 ;;
+	esac
+	if printf '%s\n' "$host" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+		eng_log "🔎 [3/4] 节点域名解析：ℹ️ 当前主节点使用直连 IPv4 地址（无需域名解析）"
+		return 0
+	fi
+	a_1053=$("$bins/dnsclient" -q -4 -p 1053 -t 2 -i 1 "@$addr" "$host" 2>/dev/null | grep -Ec '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || echo 0)
+	aaaa_1053=$("$bins/dnsclient" -q -6 -p 1053 -t 2 -i 1 "@$addr" "$host" 2>/dev/null | grep -Ec '^[0-9a-fA-F:]+:[0-9a-fA-F:]*$' || echo 0)
+	a_53=$("$bins/dnsclient" -q -4 -p 53 -t 2 -i 1 "@127.0.0.1" "$host" 2>/dev/null | grep -Ec '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || echo 0)
+	[ "$(dbus get ss_basic_proxy_ipv6 2>/dev/null)" = 1 ] && v6_on=1
+	[ "$(dbus get ss_basic_node_ipv4_only 2>/dev/null)" = 1 ] && v4_only=1
+	if [ "${a_1053:-0}" = 0 ] && [ "${aaaa_1053:-0}" = 0 ]; then
+		DIAG_NODE_DNS="fail_1053"
+		eng_log "🔎 [3/4] 节点域名解析：❌ 当前主节点域名无法经分流 DNS(:1053) 解析（请检查节点域名是否过期、国内 DNS 上游或机场专属 DNS）！"
+	elif [ "${a_1053:-0}" = 0 ] && [ "${aaaa_1053:-0}" -gt 0 ] && [ "$v6_on" = 0 ]; then
+		DIAG_NODE_DNS="v6_only"
+		eng_log "🔎 [3/4] 节点域名解析：⚠️ 当前主节点域名仅解析出 IPv6(AAAA) 记录（${aaaa_1053} 条），未返回 IPv4 地址！"
+	elif [ "${a_1053:-0}" -gt 0 ] && [ "${a_53:-0}" = 0 ]; then
+		DIAG_NODE_DNS="fail_53"
+		eng_log "🔎 [3/4] 节点域名解析：❌ 分流 DNS(:1053) 可解析主节点域名，但本机 dnsmasq(:53) 解析失败！"
+	elif [ "${aaaa_1053:-0}" -gt 0 ] && [ "$v6_on" = 0 ] && [ "$v4_only" = 0 ]; then
+		DIAG_NODE_DNS="ok"
+		eng_log "🔎 [3/4] 节点域名解析：✅ 正常（IPv4 ${a_1053} 条 + IPv6 ${aaaa_1053} 条；若本机 IPv6 半通，可在附加功能开启「节点域名仅解析 IPv4」）"
+	else
+		DIAG_NODE_DNS="ok"
+		eng_log "🔎 [3/4] 节点域名解析：✅ 正常（已解析出 IPv4 ${a_1053} 条，:1053 与 :53 均响应正常）"
+	fi
+}
+
 probe_http() {
-	local url code curl_rc tries=2 i=0 ct=4 mt=8 has_bal=0 probed_obs=0 ca_bundle=""
-	local last_rc=0 last_code="000"
+	local url fb_url="" tries=2 i=0 ct=4 mt=8 has_bal=0 probed_obs=0 ca_bundle=""
+	local PROBE_ONCE_RC="" PROBE_ONCE_CODE="" PROBE_ONCE_CONN="" PROBE_ONCE_TLS="" PROBE_ONCE_TOTAL="" PROBE_ONCE_ERR=""
 	url=$(dbus get ss_basic_furl)
 	case "$url" in http://*|https://*) ;; *) url=https://www.google.com/generate_204 ;; esac
+	PROBE_HTTP_URL="$url"
+	PROBE_HTTP_FALLBACK_OK="0"
+	PROBE_FB_URL=""
+	PROBE_FB_RC=""
+	PROBE_FB_CODE=""
+	PROBE_FB_TOTAL=""
 	for ca_bundle in /etc/ssl/certs/ca-certificates.crt /rom/etc/ssl/certs/ca-certificates.crt; do
 		if [ -s "$ca_bundle" ]; then break; else ca_bundle=""; fi
 	done
@@ -1800,41 +1990,113 @@ probe_http() {
 				sleep 1
 			fi
 		fi
-		curl_rc=0
-		if [ -n "$ca_bundle" ]; then
-			code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
-				--cacert "$ca_bundle" --connect-timeout "$ct" --max-time "$mt" --proto '=http,https' \
-				-o /dev/null -w '%{http_code}' -- "$url") || curl_rc=$?
-		else
-			code=$("$bins/curl-fancyss" -qs --socks5-hostname 127.0.0.1:23456 --noproxy '' \
-				--connect-timeout "$ct" --max-time "$mt" --proto '=http,https' \
-				-o /dev/null -w '%{http_code}' -- "$url") || curl_rc=$?
-		fi
-		last_rc=$curl_rc
-		last_code=${code:-000}
-		if [ "$curl_rc" = 0 ]; then
-			case "$code" in 2??|3??) return 0 ;; esac
+		if probe_http_once "$url" "$ct" "$mt" "$ca_bundle"; then
+			return 0
 		fi
 	done
-	PROBE_HTTP_LAST_RC="$last_rc"
-	PROBE_HTTP_LAST_CODE="$last_code"
+	PROBE_HTTP_LAST_RC="$PROBE_ONCE_RC"
+	PROBE_HTTP_LAST_CODE="$PROBE_ONCE_CODE"
+	PROBE_HTTP_LAST_CONN="$PROBE_ONCE_CONN"
+	PROBE_HTTP_LAST_TLS="$PROBE_ONCE_TLS"
+	PROBE_HTTP_LAST_TOTAL="$PROBE_ONCE_TOTAL"
+	PROBE_HTTP_LAST_ERR="$PROBE_ONCE_ERR"
+	# L4 secondary overseas fallback: distinguish single-site block/timeout from a dead tunnel
+	# (use a GFW-blocked overseas 204 endpoint so domestic-only exits never false-pass).
+	case "$url" in
+	*youtube.com*) fb_url="https://www.google.com/generate_204" ;;
+	*) fb_url="https://www.youtube.com/generate_204" ;;
+	esac
+	PROBE_FB_URL="$fb_url"
+	if probe_http_once "$fb_url" 3 5 "$ca_bundle"; then
+		PROBE_HTTP_FALLBACK_OK="1"
+		PROBE_FB_RC="$PROBE_ONCE_RC"
+		PROBE_FB_CODE="$PROBE_ONCE_CODE"
+		PROBE_FB_TOTAL="$PROBE_ONCE_TOTAL"
+		return 0
+	fi
+	PROBE_FB_RC="$PROBE_ONCE_RC"
+	PROBE_FB_CODE="$PROBE_ONCE_CODE"
+	PROBE_FB_TOTAL="$PROBE_ONCE_TOTAL"
 	return 1
 }
 
 probe() {
-	local PROBE_HTTP_LAST_RC="" PROBE_HTTP_LAST_CODE=""
+	local PROBE_HTTP_URL="" PROBE_HTTP_LAST_RC="" PROBE_HTTP_LAST_CODE="" PROBE_HTTP_LAST_CONN="" PROBE_HTTP_LAST_TLS="" PROBE_HTTP_LAST_TOTAL="" PROBE_HTTP_LAST_ERR=""
+	local PROBE_HTTP_FALLBACK_OK="0" PROBE_FB_URL="" PROBE_FB_RC="" PROBE_FB_CODE="" PROBE_FB_TOTAL=""
+	local DIAG_DOMESTIC_OK="" DIAG_DNS_OK="" DIAG_NODE_DNS=""
+	local pmode="" rc_desc="" t_conn="" t_tls="" t_tot="" fb_tot="" dns_dom=""
+	pmode=$(dbus get ss_basic_proxy_probe_mode 2>/dev/null)
+	case "$pmode" in 0|1|2) ;; *) pmode="0" ;; esac
 	eng_log "检测DNS解析与代理通道连通性..."
 	if ! probe_dns; then
+		dns_dom=$(probe_dns_domain)
+		eng_log "❌ ======================== 本地 DNS 解析检测失败 ========================"
+		eng_log "🚨 检测目标：分流 DNS（${addr}:1053）解析 ${dns_dom} 无有效 IPv4 响应"
 		if [ -f smart ] && [ -s smart.log ]; then
 			local _serr=""
 			_serr=$(tail -n 3 smart.log 2>/dev/null | grep -E 'ERROR|error|fail|Fail' | tail -n 1 || tail -n 1 smart.log 2>/dev/null || true)
-			[ -z "$_serr" ] || eng_log "⚠️ SmartDNS诊断：${_serr}"
+			[ -z "$_serr" ] || eng_log "🚨 SmartDNS 诊断：${_serr}"
 		fi
-		eng_log "DNS解析检测失败，请检查DNS上游设置！"
+		eng_log "🔎 正在执行分层故障诊断（国内基础网络 / DNS 上游）..."
+		probe_diag_domestic
+		if [ "$DIAG_DOMESTIC_OK" = "0" ]; then
+			eng_log "💡 诊断结论：路由器基础外网当前不通，请先检查宽带拨号、光猫或上级路由网络。"
+		else
+			eng_log "💡 诊断结论：国内基础网络正常，但分流 DNS(:1053) 无法返回解析结果，请检查「DNS 设定」中的中国 DNS 上游配置！"
+		fi
+		eng_log "❌ ======================================================================"
 		return 1
 	fi
-	probe_http || { eng_log "代理通道连通性检测失败（curl=${PROBE_HTTP_LAST_RC:-?}, HTTP=${PROBE_HTTP_LAST_CODE:-000}），请检查当前节点是否可用！"; return 1; }
-	eng_log "✅ DNS解析与代理通道连通性检测通过！"
+	if [ "$pmode" = "2" ]; then
+		eng_log "✅ 本地 DNS 解析检测通过！（已按设置跳过启动时代理通道连通性检测）"
+		return 0
+	fi
+	if probe_http; then
+		if [ "$PROBE_HTTP_FALLBACK_OK" = "1" ]; then
+			rc_desc=$(probe_curl_rc_desc "$PROBE_HTTP_LAST_RC")
+			t_tot=$(probe_fmt_sec "$PROBE_HTTP_LAST_TOTAL")
+			fb_tot=$(probe_fmt_sec "$PROBE_FB_TOTAL")
+			eng_log "⚠️ ======================== 代理通道探测部分告警 ========================"
+			eng_log "⚠️ 主探测地址失败：${PROBE_HTTP_URL}（curl=${PROBE_HTTP_LAST_RC:-?} ${rc_desc}，HTTP=${PROBE_HTTP_LAST_CODE:-000}，耗时 ${t_tot}）"
+			eng_log "✅ 备选海外地址通过：${PROBE_FB_URL}（HTTP ${PROBE_FB_CODE:-204}，耗时 ${fb_tot}）"
+			eng_log "💡 判定代理通道本身可用，仅主探测地址在当前节点下超时或受限，已自动放行启动（建议核查节点或在「测速设置」调整国外测速网址）。"
+			eng_log "⚠️ ======================================================================"
+		else
+			eng_log "✅ DNS解析与代理通道连通性检测通过！"
+		fi
+		return 0
+	fi
+	rc_desc=$(probe_curl_rc_desc "$PROBE_HTTP_LAST_RC")
+	t_conn=$(probe_fmt_sec "$PROBE_HTTP_LAST_CONN")
+	t_tls=$(probe_fmt_sec "$PROBE_HTTP_LAST_TLS")
+	t_tot=$(probe_fmt_sec "$PROBE_HTTP_LAST_TOTAL")
+	fb_tot=$(probe_fmt_sec "$PROBE_FB_TOTAL")
+	eng_log "❌ ======================== 代理通道连通性检测失败 ========================"
+	eng_log "🚨 主探测地址：${PROBE_HTTP_URL}"
+	eng_log "🚨 失败详情：curl=${PROBE_HTTP_LAST_RC:-?}（${rc_desc}），HTTP=${PROBE_HTTP_LAST_CODE:-000}，耗时 建连=${t_conn} / TLS=${t_tls} / 总计=${t_tot}"
+	[ -z "$PROBE_HTTP_LAST_ERR" ] || eng_log "🚨 底层错误：${PROBE_HTTP_LAST_ERR}"
+	eng_log "🔎 正在执行分层故障诊断（国内网络 / DNS 链路 / 节点解析 / 备选通道）..."
+	probe_diag_domestic
+	probe_diag_local_dns
+	probe_diag_node_dns
+	eng_log "🔎 [4/4] 备选海外探测（${PROBE_FB_URL}）：❌ 同样失败（curl=${PROBE_FB_RC:-?}，HTTP=${PROBE_FB_CODE:-000}，耗时 ${fb_tot}）"
+	if [ "$DIAG_DOMESTIC_OK" = "0" ]; then
+		eng_log "💡 诊断结论：路由器当前国内基础外网不通，请先检查宽带拨号、光猫或上级网络。"
+	elif [ "$DIAG_DNS_OK" = "1053_fail" ]; then
+		eng_log "💡 诊断结论：国内基础网络正常，但分流 DNS(:1053) 解析异常，请检查「DNS 设定」中国 DNS 上游。"
+	elif [ "$DIAG_DNS_OK" = "dnsmasq_fail" ] || [ "$DIAG_NODE_DNS" = "fail_53" ]; then
+		eng_log "💡 诊断结论：分流 DNS(:1053) 正常，但本机 dnsmasq(:53) 解析异常，请检查 jffs2_scripts 或第三方 DNS 插件冲突。"
+	elif [ "$DIAG_NODE_DNS" = "fail_1053" ] || [ "$DIAG_NODE_DNS" = "v6_only" ]; then
+		eng_log "💡 诊断结论：当前主节点域名解析异常，请刷新订阅核对节点域名、检查国内 DNS 上游或机场专属 DNS。"
+	else
+		eng_log "💡 诊断结论：路由器国内网络与 DNS 解析均正常，问题在当前节点本身（节点失效、订阅端口/密码已变更未刷新、协议参数不匹配或线路受阻）；建议刷新订阅或在节点管理单测并切换节点。"
+	fi
+	eng_log "❌ ======================================================================"
+	if [ "$pmode" = "1" ]; then
+		eng_log "⚠️ 已设置为「仅检测告警（不挂起）」，插件将继续完成启动，请结合上方诊断检查或切换节点！"
+		return 0
+	fi
+	return 1
 }
 
 verify_firewall_sets() {
