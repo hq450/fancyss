@@ -52,9 +52,8 @@ $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 	if [ -n "$saved_ids" ];then
 		if type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound; then
 			fss_catalog_notify nodes || return 1
-		else
-			fss_sync_reference_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fi
+		fss_sync_reference_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_chain_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_cn_nodes_sync_identity_shadows "$saved_ids" >/dev/null 2>&1 || true
 		fss_touch_node_config_ts >/dev/null 2>&1 || true
@@ -69,7 +68,42 @@ $(printf '%s' "${ids_csv}" | tr ',' '\n' | sed '/^$/d')
 		fi
 		# A changed transport or credential can keep the same node identity.
 		fss_prune_webtest_runtime_nodes "${saved_ids}" >/dev/null 2>&1 || true
+		if [ "${WEB_RPC:-0}" = "1" ]; then
+			fss_postsave_sync_shunt_catalog
+		fi
 	fi
+}
+
+fss_postsave_sync_shunt_catalog() {
+	type fss_catalog_bound >/dev/null 2>&1 && fss_catalog_bound || return 0
+	local pdir="${profile_root:-/var/run/fancyss-profile}"
+	if [ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] &&
+		[ -s /tmp/fancyss-host/active ] &&
+		[ ! -f /tmp/fancyss-host/suspended ] &&
+		[ -r "${KSROOT}/scripts/ss_shunt_host.sh" ]; then
+		(
+			. "${KSROOT}/scripts/ss_shunt_host.sh" && host_service catalog_sync
+		) >/dev/null 2>&1 || true
+		return 0
+	fi
+	# Stopped or suspended: rebase rotated manual/local node identities in shunt-ledger
+	# offline (without launching Xray) so Advanced Shunt and subsequent start see the
+	# updated identities immediately instead of false missing-node errors.
+	local ledger="${KSROOT}/configs/fancyss/shunt-ledger"
+	local tool="${KSROOT}/bin/node-tool"
+	[ -d "$ledger" ] && [ ! -L "$ledger" ] && [ -s "$ledger/state.json" ] && [ -x "$tool" ] || return 0
+	(
+		exec 6>/var/lock/fancyss.lock 7>/var/lock/fancyss-online-update.lock 8>/var/lock/koolss.lock 9>/var/lock/fss_shunt_hot_reload.lock || exit 0
+		flock -x 6 && flock -x 7 && flock -x 8 && flock -x 9 || exit 0
+		[ ! -e "$ledger/txn.json" ] && [ ! -e "$ledger/catalog.pending" ] || exit 0
+		[ -r "${KSROOT}/scripts/ss_shunt_catalog.sh" ] && . "${KSROOT}/scripts/ss_shunt_catalog.sh" || exit 0
+		local real_ledger res
+		real_ledger=$(cd -P "$ledger" && pwd -P) || exit 0
+		res=$(fss_catalog_input | jq -ce '.op="catalog-rebase-offline"' | "$tool" shunt-journal --output-dir "$real_ledger" --stdin 2>/dev/null) || exit 0
+		if printf '%s\n' "$res" | jq -e '.ok == true and (.status == "rebased" or .status == "noop")' >/dev/null 2>&1; then
+			rm -f "$pdir/catalog.event" "$pdir/catalog.processing" "$pdir/view.cache" 2>/dev/null || :
+		fi
+	) >/dev/null 2>&1 || true
 }
 
 compact_node_ids_if_needed() {

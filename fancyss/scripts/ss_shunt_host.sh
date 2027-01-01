@@ -444,8 +444,109 @@ host_prepare() {
 	}
 }
 
+# Option B recovery: when the service is stopped or suspended (not actively running)
+# and the old applied generation is blocked against live nodes/rules, check whether
+# a newer saved draft compiles cleanly against env.current. If valid, promote it to
+# applied (with the live catalog) so start/restart/enable succeeds without reinstalling.
+host_try_promote_repaired_draft() {
+	[ ! -s /tmp/fancyss-host/active ] || [ -f /tmp/fancyss-host/suspended ] || return 1
+	[ -s env.current ] || return 1
+	echo '{"op":"archive-load"}' | txn_store >draft.ar 2>/dev/null || return 1
+	jq -e '.ok == true and .appliedProfiles != null and ((.savedRev // 0) > (.appliedRev // 0))' draft.ar >/dev/null 2>&1 || {
+		rm -f draft.ar
+		return 1
+	}
+	txn_action load saved >draft.saved 2>/dev/null || {
+		rm -f draft.ar draft.saved
+		return 1
+	}
+	cp env.current draft.env 2>/dev/null || {
+		rm -f draft.ar draft.saved draft.env
+		return 1
+	}
+	# If DBus mainId is missing/deleted, prefer saved draft's live mainId or anchor to
+	# the draft's main_target virtual node (matching host_first_start).
+	if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m and ((.identity // "") | length) > 0)] | length > 0)' draft.env >/dev/null 2>&1; then
+		jq -ce --slurpfile ds draft.saved --slurpfile ar draft.ar '
+			(.nodes // []) as $ns |
+			($ds[0].snapshot.mainId // "") as $smain |
+			(if $smain != "" and ([$ns[] | select(.id == $smain and ((.identity // "") | length) > 0)] | length > 0) then $smain
+			 elif ($ar[0].profiles.main_target.kind // "") == "group" then
+				($ar[0].profiles.main_target.group_id // "") as $gid |
+				([($ar[0].profiles.node_groups // [])[] | select(.id == $gid)][0] // null) as $grp |
+				([($grp.members // [])[] | .node_id as $nid | $ns[] | select(.id == $nid and ((.identity // "") | length) > 0)][0].id
+					// [$ns[] | select(((.type // 0) | tostring) != "6" and ((.identity // "") | length) > 0)][0].id
+					// [$ns[] | select(((.identity // "") | length) > 0)][0].id // "")
+			 else "" end) as $pick |
+			if $pick != "" then .mainId = $pick else . end
+		' draft.env >draft.env.next 2>/dev/null && mv draft.env.next draft.env || {
+			rm -f draft.ar draft.saved draft.env draft.env.next
+			return 1
+		}
+	fi
+	if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m and ((.identity // "") | length) > 0)] | length > 0)' draft.env >/dev/null 2>&1; then
+		rm -f draft.ar draft.saved draft.env
+		return 1
+	fi
+	jq -cen --slurpfile env draft.env --slurpfile ar draft.ar '
+		$env[0] + {
+			profiles: $ar[0].profiles,
+			customPresets: ($ar[0].customPresets // [])
+		}
+	' >draft.check.in 2>/dev/null || {
+		rm -f draft.ar draft.saved draft.env draft.check.in
+		return 1
+	}
+	"$txn_tool" shunt-plan --stdin <draft.check.in >draft.check.out 2>/dev/null || :
+	if ! [ -s draft.check.out ] || ! jq -e '.ok == true and .routingCompiled == true and ((.errors // []) | length == 0)' draft.check.out >/dev/null 2>&1; then
+		rm -f draft.ar draft.saved draft.env draft.check.in draft.check.out
+		return 1
+	fi
+	jq -ce '(.appliedProfiles.rev // .appliedRev) as $arev | .profiles | .rev = $arev' draft.ar >draft.applied 2>/dev/null || {
+		rm -f draft.ar draft.saved draft.env draft.check.in draft.check.out draft.applied
+		return 1
+	}
+	jq -ce --slurpfile ap draft.applied --slurpfile env draft.env '
+		{
+			op: "archive-normalize",
+			baseRev: .savedRev,
+			profiles: .profiles,
+			appliedProfiles: $ap[0],
+			customPresets: (.customPresets // []),
+			appliedCustomPresets: (.customPresets // []),
+			catalog: ($env[0] | {nodes, presets, rulesetRev, mainId, mainMode, proxyIpv6, capabilities, xrayLists} | with_entries(select(.value != null)))
+		}
+	' draft.ar >draft.norm.req 2>/dev/null || {
+		rm -f draft.ar draft.saved draft.env draft.check.in draft.check.out draft.applied draft.norm.req
+		return 1
+	}
+	txn_store <draft.norm.req >draft.norm.res 2>/dev/null || :
+	if ! [ -s draft.norm.res ] || ! jq -e '.ok == true and .status == "normalized"' draft.norm.res >/dev/null 2>&1; then
+		rm -f draft.ar draft.saved draft.env draft.check.in draft.check.out draft.applied draft.norm.req draft.norm.res
+		return 1
+	fi
+	local _d_saved_rev="" _d_main_id="" _d_main_ident="" _d_main_grp="" _pdir="${profile_root:-/var/run/fancyss-profile}"
+	_d_saved_rev=$(jq -r '.savedRev // ""' draft.ar 2>/dev/null || true)
+	jq -ce '{op:"archive-discard", baseRev:.savedRev}' draft.ar | txn_store >/dev/null 2>&1 || :
+	_d_main_id=$(jq -r '.mainId // empty' draft.env 2>/dev/null || true)
+	if [ -n "$_d_main_id" ] && type dbus >/dev/null 2>&1; then
+		_d_main_ident=$(jq -r --arg id "$_d_main_id" 'first(.nodes[]? | select(.id == $id) | (.identity // "")) // empty' draft.env 2>/dev/null || true)
+		if [ "$_d_main_id" != "$(dbus get fss_node_current 2>/dev/null)" ]; then
+			dbus set fss_node_current="$_d_main_id" >/dev/null 2>&1 || :
+			dbus set ssconf_basic_node="$_d_main_id" >/dev/null 2>&1 || :
+			[ -z "$_d_main_ident" ] || dbus set fss_node_current_identity="$_d_main_ident" >/dev/null 2>&1 || :
+		fi
+		_d_main_grp=$(jq -r 'if (.profiles.main_target | type) == "object" and .profiles.main_target.kind == "group" and ((.profiles.main_target.group_id // "") | length) > 0 then .profiles.main_target.group_id else "main" end' draft.ar 2>/dev/null || true)
+		[ -z "$_d_main_grp" ] || dbus set fss_data_main_group="$_d_main_grp" >/dev/null 2>&1 || :
+	fi
+	rm -f "$_pdir/catalog.event" "$_pdir/catalog.processing" "$_pdir/view.cache" 2>/dev/null || :
+	echo_date "🔧 检测到旧运行配置存在失效节点引用，已自动采用【高级分流】中最新且核验通过的暂存草稿（修订 #${_d_saved_rev:-?}）恢复启动！"
+	rm -f draft.ar draft.saved draft.env draft.check.in draft.check.out draft.applied draft.norm.req draft.norm.res
+	return 0
+}
+
 # Account, DNS and mode controls still live outside the profile editor.
-# Project them onto both heads, never promote a saved draft on restart.
+# Project them onto both heads, never promote a saved draft on live restart.
 host_refresh_settings() {
 	local action="$1" result lan main_only="${2:-0}" host_force_restart="${3:-0}" main="" main_ident="" fast_ok=0 apply_rc=0 _reply_st=""
 	lan=$(host_lan) || {
@@ -514,6 +615,10 @@ host_refresh_settings() {
 			}
 		fi
 		if ! jq -e '(.mainId // "") as $m | $m != "" and ([(.nodes // [])[] | select(.id == $m and ((.identity // "") | length) > 0)] | length > 0)' env.current >/dev/null 2>&1; then
+			if host_try_promote_repaired_draft; then
+				rm -f settings.prior
+				return 0
+			fi
 			echo_date "⚠️ 当前选中的主节点已不存在或已失效，请先在【帐号设置】或【节点管理】重新选择一个可用节点后再启动。"
 			host_record_fail "主节点校验" "当前选中的主节点已不存在或已失效，请先重新选择可用节点后再启动" "" quiet
 			rm -f settings.prior
@@ -538,6 +643,10 @@ host_refresh_settings() {
 		}
 	fi
 	if [ -s settings.reply ] && jq -e '.status=="blocked"' settings.reply >/dev/null 2>&1; then
+		if host_try_promote_repaired_draft; then
+			rm -f settings.prior
+			return 0
+		fi
 		local blocked_detail=""
 		[ -s settings.prior ] && blocked_detail=$(host_report_blocked settings.reply settings.prior)
 		if [ -n "$blocked_detail" ]; then
@@ -2112,10 +2221,14 @@ host_recover_locked() (
 # A browser disconnect cannot cancel it and no long-lived job FIFO is needed.
 host_apply() (
 	local txn_dir="$ledger" txn_tool="$profile_tool" txn_work="$PWD" txn_id="$rid" ingress rc=0 start
-	local apply_tier verify_mode old_key="" cand_key=""
+	local apply_tier verify_mode old_key="" cand_key="" was_inactive=0
 	local FSS_OLD_KEY="" FSS_CANDIDATE_KEY="" FSS_VERIFY_KEY=""
 	start=$(awk '{printf "%.0f",$1*1000}' /proc/uptime)
 	host_attached && [ "$(dbus get ss_basic_enable)" = 1 ] || exit 1
+	if [ -f /tmp/fancyss-host/suspended ] || [ ! -s /tmp/fancyss-host/active ]; then
+		was_inactive=1
+		host_stop_resume_watcher
+	fi
 	IFS="$(printf '\t')" read -r old_key cand_key <<-EOF
 	$(txn_read state | jq -r '[(.applied.key // ""), (.saved.key // "")] | @tsv')
 	EOF
@@ -2234,8 +2347,42 @@ host_apply() (
 		if [ "$verify_ok" = 1 ] &&
 			txn_proven finalize >"$txn_work/result" &&
 			jq -e '.ok and .done and .status=="applied"' "$txn_work/result" >/dev/null; then
-			if [ "$host_apply_log" = 1 ]; then
-				( FSS_HOST_VERBOSE_LOG=1; export FSS_HOST_VERBOSE_LOG; host_footer start; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
+			if [ "$was_inactive" = 1 ] || [ "$apply_tier" = 4 ]; then
+				host_clear_suspended
+				dbus set ss_basic_status=1 >/dev/null 2>&1 || :
+			fi
+			if [ "$was_inactive" = 1 ]; then
+				if [ "$host_apply_log" = 1 ]; then
+					(
+						FSS_HOST_VERBOSE_LOG=1; export FSS_HOST_VERBOSE_LOG
+						host_sync_dnsmasq start
+						host_save_sig
+						host_check_frn_ip
+						host_check_ipv6_defer_watcher
+						host_sync_cron start
+						host_post_start_hooks
+						echo_date "启动状态检测与WebSocket服务..."
+						host_start_aux 1
+						host_footer start
+						printf 'XU6J03M6\n'
+					) >>/tmp/upload/ss_log.txt 2>&1 || :
+				else
+					host_sync_dnsmasq start >/dev/null 2>&1 || :
+					host_save_sig >/dev/null 2>&1 || :
+					host_check_frn_ip >/dev/null 2>&1 || :
+					host_check_ipv6_defer_watcher >/dev/null 2>&1 || :
+					host_sync_cron start >/dev/null 2>&1 || :
+					host_post_start_hooks >/dev/null 2>&1 || :
+					host_start_aux 1 >/dev/null 2>&1 || :
+				fi
+			else
+				if [ "$apply_tier" = 4 ]; then
+					host_save_sig >/dev/null 2>&1 || :
+					host_start_aux 0 >/dev/null 2>&1 || :
+				fi
+				if [ "$host_apply_log" = 1 ]; then
+					( FSS_HOST_VERBOSE_LOG=1; export FSS_HOST_VERBOSE_LOG; host_footer start; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
+				fi
 			fi
 			txn_host_finish || exit 1
 		else
@@ -2246,8 +2393,33 @@ host_apply() (
 				if [ "$host_apply_log" = 1 ]; then
 					( echo_date "❌ 当前 Xray 核心（${_ic_ver:-未知版本}）非 fancyss 定制内核，不支持虚拟节点，正在恢复原运行配置..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
 				fi
-				txn_recover || { dbus set ss_basic_status=0; exit 1; }
+				if [ "$was_inactive" = 1 ]; then
+					( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ingress" ) >/dev/null 2>&1 || :
+					jq -cn --arg key "$old_key" '{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' >"$txn_work/proof" &&
+						txn_proven rollback >/dev/null && txn_finish || { dbus set ss_basic_status=0; exit 1; }
+					dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+				else
+					txn_recover || { dbus set ss_basic_status=0; exit 1; }
+				fi
 				jq -ce --arg ver "${_ic_ver:-未知版本}" '.status="failed_rolled_back" | .ok=false | .message=("当前 Xray 核心（" + $ver + "）非 fancyss 定制内核，不支持虚拟节点连接观测模块，已保留原运行配置。请重新安装 fancyss 插件（或执行 ss_xray.sh 2）恢复定制版后再启用虚拟节点。")' result >result.tmp && mv result.tmp result
+			elif [ "$was_inactive" = 1 ]; then
+				local _fail_reason=""
+				[ -s "$txn_work/fail.reason" ] && _fail_reason=$(head -n 1 "$txn_work/fail.reason" 2>/dev/null | tr -d '\r' | cut -c1-180 || true)
+				if [ "$host_apply_log" = 1 ]; then
+					( echo_date "⚠️重新拉起服务未通过核验${_fail_reason:+（${_fail_reason}）}，正在停止未通过实例并保持挂起状态..." ) >>/tmp/upload/ss_log.txt 2>&1 || :
+				fi
+				( FSS_HOST_VERBOSE_LOG=0; host_engine stop "$ingress" ) >/dev/null 2>&1 || :
+				jq -cn --arg key "$old_key" '{key:$key,pid:true,listeners:true,rules:true,sets:true,dns:true,exit:true,slots:true,files:true}' >"$txn_work/proof" &&
+					txn_proven rollback >/dev/null && txn_finish || {
+					dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+					[ "$host_apply_log" != 1 ] || ( echo_date "❌清理未完成，请检查运行状态。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
+					exit 1
+				}
+				dbus set ss_basic_status=0 >/dev/null 2>&1 || :
+				if [ -s result ]; then
+					jq -ce --arg r "${_fail_reason:-核心启动或连通性核验未通过}" 'if .status=="failed_rolled_back" then .message=("应用失败（" + $r + "）。服务保持挂起状态，未应用的草稿已保留。") else . end' result >result.tmp 2>/dev/null && mv result.tmp result || :
+				fi
+				[ "$host_apply_log" != 1 ] || ( echo_date "已停止未通过核验的实例并保持挂起状态，草稿已保留。"; printf 'XU6J03M6\n' ) >>/tmp/upload/ss_log.txt 2>&1 || :
 			else
 				local _fail_reason=""
 				[ -s "$txn_work/fail.reason" ] && _fail_reason=$(head -n 1 "$txn_work/fail.reason" 2>/dev/null | tr -d '\r' | cut -c1-180 || true)

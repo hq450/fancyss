@@ -1549,13 +1549,21 @@ function createShuntStore(bridge, productionGuard = false) {
         if (!planMatches(plan, tx)) throw new Error('未收到有效的执行计划，请核对宿主版本。');
       }
       const vnodeDraftAllowed = Boolean(plan.vnodeDraftOnly === true && plan.canSaveDraft === true && (draft || opts.allowVnodeDraftFallback));
-      if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true) && !vnodeDraftAllowed) {
+      const partialDraftAllowed = Boolean(
+        plan.canSaveDraft === true &&
+        (plan.partialDraftOnly === true || plan.vnodeDraftOnly === true) &&
+        (draft || opts.allowVnodeDraftFallback)
+      );
+      if ((plan.ok !== true || plan.errors.length) && !(draft && plan.canSaveDraft === true) && !vnodeDraftAllowed && !partialDraftAllowed) {
         const summary = formatPlanErrors(plan.errors);
         showBanner('error', summary.text, { sticky: true, detail: summary.detail, locate: summary.locate });
         if (summary.locate?.cardId) emitLocate({ ...summary.locate, silent: true });
         return null;
       }
       const firstMissing = (plan.errors || []).find((e) => e?.code === 'missing');
+      const partialSummary = (partialDraftAllowed && (plan.errors || []).length)
+        ? formatPlanErrors(plan.errors)
+        : null;
       return {
         requestId: uid('req'),
         gen: tx.gen,
@@ -1569,6 +1577,8 @@ function createShuntStore(bridge, productionGuard = false) {
         tier: plan.tier,
         needsRestart: Boolean(plan.needsRestart || plan.tier === 4),
         vnodeDraftOnly: vnodeDraftAllowed,
+        partialDraftOnly: partialDraftAllowed,
+        partialSummary,
         vnodeBlockedHint: firstMissing ? describeMissingLocation(firstMissing) : '',
       };
     } catch (err) {
@@ -1635,8 +1645,23 @@ function createShuntStore(bridge, productionGuard = false) {
         }
         persistBootVNodeCache();
         if (tx.vnodeDraftOnly || res.vnodeDraftOnly) {
-          const hint = tx.vnodeBlockedHint || '高级分流存在已失效节点';
-          showBanner('warn', `虚拟节点已保存！提示：${hint}引用的节点已失效，请前往「高级分流」重新指定该出口后再启用或应用。`, { sticky: true });
+          const hint = tx.vnodeBlockedHint
+            ? `${tx.vnodeBlockedHint}引用的节点已失效，请前往「高级分流」重新指定该出口后再启用或应用。`
+            : (tx.partialSummary?.text
+              ? `${tx.partialSummary.text}，请全部修复后再应用或启用。`
+              : '高级分流或其它虚拟节点仍有失效引用，请全部修复后再启用或应用。');
+          showBanner('warn', `虚拟节点已保存！提示：${hint}`, {
+            sticky: true,
+            detail: tx.partialSummary?.detail || '',
+            locate: tx.partialSummary?.locate || null,
+          });
+        } else if (tx.partialDraftOnly || res.partialDraftOnly) {
+          const hint = tx.partialSummary?.text || '配置中仍有已失效的节点或虚拟节点引用';
+          showBanner('warn', `修改已暂存为草稿！仍有未修复项：${hint}，全部修复后再点「应用」或启用插件。`, {
+            sticky: true,
+            detail: tx.partialSummary?.detail || '',
+            locate: tx.partialSummary?.locate || null,
+          });
         } else {
           showBanner('info', editGen.value === tx.gen ? res.message || (res.appliedFullSynced ? '分流与虚拟节点配置已修复并保存，启用插件后将直接生效。' : (res.appliedMainSynced ? '主出口与虚拟节点设置已保存，启用插件后将直接生效。' : '草稿已暂存')) : '已暂存提交前版本，后续编辑尚未保存。');
         }
@@ -2058,7 +2083,7 @@ function createShuntStore(bridge, productionGuard = false) {
       closeEarlyApplyUi(ui, openedEarly);
       return false;
     }
-    if (tx.vnodeDraftOnly) {
+    if (tx.vnodeDraftOnly || tx.partialDraftOnly) {
       closeEarlyApplyUi(ui, openedEarly);
       return await handleSaveDraft(tx);
     }

@@ -606,6 +606,77 @@ detachB();
   assert.match(vStore.statusBanner.value?.text || '', /剩余主机 · 规则 #1「AI 服务」/);
   detachV();
 
+  // General partialDraftOnly: fixing Advanced Shunt rules (or one of two broken VNodes)
+  // while another Virtual Node is still group_empty must allow draft save (breaking cross-tab
+  // "未保存" deadlock) while strictly refusing direct applyChanges.
+  const basePartial = createMockBridge({ initialRuntimeState: 'applied' });
+  let partialSaveCount = 0;
+  let partialApplyCount = 0;
+  const partialBridge = {
+    ...basePartial,
+    async planChanges(req) {
+      return {
+        ok: false,
+        status: 'draft_only',
+        canSaveDraft: true,
+        vnodeDraftOnly: false,
+        partialDraftOnly: true,
+        baseRev: req.baseRev,
+        appliedRev: 1,
+        planId: 'sha256:' + 'd'.repeat(64),
+        candidateDigest: 'sha256:' + 'e'.repeat(64),
+        catalogRev: basePartial.getCatalogRev(),
+        rulesetRev: basePartial.getRulesetRev(),
+        tier: 4,
+        needsRestart: true,
+        errors: [
+          { code: 'group_empty', deviceId: 'grp_us_ai', message: '活动节点分组没有可用的成员节点，无法生成出站。' },
+        ],
+        warnings: [],
+        affectedDevices: [],
+      };
+    },
+    async saveProfiles(req) {
+      partialSaveCount += 1;
+      return {
+        ok: true,
+        status: 'saved',
+        requestId: req.requestId,
+        baseRev: req.baseRev,
+        planId: req.planId,
+        candidateDigest: req.candidateDigest,
+        savedRev: req.baseRev + 1,
+        appliedRev: 1,
+        partialDraftOnly: true,
+      };
+    },
+    async applyChanges() {
+      partialApplyCount += 1;
+      return { ok: false, status: 'failed' };
+    },
+  };
+  const pStore = useShuntStore(partialBridge);
+  const detachP = pStore.attach();
+  await pStore.reloadFromBridge();
+  // Direct apply must refuse partialDraftOnly
+  const directPartialOk = await pStore.handleDirectApply();
+  assert.equal(directPartialOk, false, 'direct apply must reject partialDraftOnly');
+  assert.equal(partialApplyCount, 0, 'applyChanges must never run for partialDraftOnly');
+  // Draft save in Advanced Shunt must succeed and clear unsaved state
+  pStore.profiles.value.remaining_xray.default_target = { kind: 'direct' };
+  pStore.markDirty();
+  const draftPartialOk = await pStore.handleSaveDraft();
+  assert.equal(draftPartialOk, true, 'handleSaveDraft must accept partialDraftOnly so user can switch tabs without unsaved deadlock');
+  assert.equal(pStore.unsaved.value, false, 'partialDraftOnly draft save must clear unsaved flag');
+  assert.equal(pStore.statusBanner.value?.tone, 'warn');
+  assert.match(pStore.statusBanner.value?.text || '', /修改已暂存为草稿/);
+  // Virtual Node commitProfilesImmediate with concurrent shunt edits must also fall back to draft save
+  const vnodePartialOk = await pStore.commitProfilesImmediate();
+  assert.equal(vnodePartialOk, true, 'commitProfilesImmediate must fall back to draft save for partialDraftOnly');
+  assert.equal(partialSaveCount, 2, 'both handleSaveDraft and commitProfilesImmediate must invoke saveProfiles');
+  assert.equal(partialApplyCount, 0, 'applyChanges must still remain uncalled');
+  detachP();
+
   // GroupEditorModal Step 1 must not show the legacy 启用状态 checkbox
   const groupModalSrc = readFileSync(new URL('../src/components/GroupEditorModal.vue', import.meta.url), 'utf8');
   assert.doesNotMatch(groupModalSrc, /启用此虚拟节点/, 'GroupEditorModal Step 1 must not expose enable/disable toggle');

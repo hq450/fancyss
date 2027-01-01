@@ -259,16 +259,21 @@ bridge_load() {
 bridge_plan() {
 	bridge_stopped_running_blocked=0
 	bridge_vnode_draft_only=0
+	bridge_partial_draft_only=0
+	bridge_need_cold_restart=0
+	if bridge_runtime_ready 2>/dev/null && bridge_runtime_inactive 2>/dev/null; then
+		bridge_need_cold_restart=1
+	fi
 	jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body '
 		{baseRev:$req[0].baseRev,running:$a[0].snapshot,
 		 candidate:($b[0].snapshot | .profiles=$req[0].profiles |
 		   if ($req[0].mainNodeId // "") != "" then .mainId=$req[0].mainNodeId else . end)}' >pair || return 1
 	"$profile_tool" shunt-preview --stdin <pair >preview || [ -s preview ] || return 1
-	# When the service is stopped, an outdated appliedProfiles (e.g. a node deleted
-	# by a subscription refresh) must not deadlock the user from saving a valid repaired
-	# candidate. Only recover when candidatePlan itself compiles cleanly with zero errors
+	# When the service is stopped or suspended, an outdated appliedProfiles (e.g. a node deleted
+	# by a subscription refresh or manual edit) must not deadlock the user from saving or applying
+	# a valid repaired candidate. Only recover when candidatePlan compiles cleanly with zero errors
 	# and running_blocked is the sole error.
-	if ! bridge_runtime_ready 2>/dev/null &&
+	if { ! bridge_runtime_ready 2>/dev/null || [ "$bridge_need_cold_restart" = 1 ]; } &&
 		jq -e '.ok != true and .conflict != true and .candidatePlan.ok == true and .candidatePlan.routingCompiled == true and ((.errors // []) | length > 0) and ([(.errors // [])[] | select(.code != "running_blocked")] | length == 0)' preview >/dev/null 2>&1; then
 		bridge_stopped_running_blocked=1
 		jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body '
@@ -283,45 +288,76 @@ bridge_plan() {
 		jq -e '
 			.ok != true and .conflict != true and
 			((.errors // []) | length > 0) and
-			any((.errors // [])[]; .code == "missing" and (.deviceId // "") != "" and .deviceId != "__main__" and ((.deviceId | startswith("grp_")) | not)) and
+			any((.errors // [])[];
+				.code == "missing" or .code == "group_empty" or .code == "group_fallback_missing" or
+				.code == "main_group_missing" or .code == "main_unavailable" or
+				.code == "chain_endpoint" or .code == "unsupported_node" or .code == "unresolved_preset"
+			) and
 			all((.errors // [])[];
-				(.code == "missing" and (.deviceId // "") != "" and .deviceId != "__main__" and ((.deviceId | startswith("grp_")) | not)) or
-				.code == "routing_unresolved" or
-				.code == "running_blocked"
+				.code == "missing" or .code == "group_empty" or .code == "group_fallback_missing" or
+				.code == "main_group_missing" or .code == "main_unavailable" or
+				.code == "chain_endpoint" or .code == "unsupported_node" or .code == "unresolved_preset" or
+				.code == "routing_unresolved" or .code == "running_blocked"
 			)
-		' preview >/dev/null 2>&1 &&
-		jq -en --slurpfile ar archive --slurpfile req body '
-			($req[0].profiles | del(.rev, .updated_at, .node_groups, .main_target)) == ($ar[0].profiles | del(.rev, .updated_at, .node_groups, .main_target)) and
-			(
-				(($req[0].profiles.node_groups // []) != ($ar[0].profiles.node_groups // [])) or
-				(($req[0].profiles.main_target // null) != ($ar[0].profiles.main_target // null))
-			)
-		' >/dev/null 2>&1; then
-		# Allow saving pure Virtual Node (node_groups / main_target) changes as a draft
-		# even when unrelated devices/remaining_xray rules still reference a deleted node.
-		# Validate node_groups & main_target untouched via a shadow preview that only
-		# masks pre-existing missing node refs in unchanged devices/remaining_xray.
+		' preview >/dev/null 2>&1; then
+		# Allow step-by-step repair via draft save (both in Virtual Nodes and Advanced Shunt)
+		# whenever the ONLY validation errors are recoverable broken references (deleted/changed
+		# nodes, empty virtual nodes, missing group fallback, or missing presets). Never allow
+		# partial drafts on applyChanges, and validate structural/quota/slot constraints via a
+		# shadow preview that masks only the explicitly reported broken references.
 		cp preview preview.orig || return 1
 		jq -cen --slurpfile a applied --slurpfile b saved --slurpfile req body --slurpfile orig preview.orig '
-			def sanitize_target($ids; $idents):
-				if type == "object" and .kind == "node" then
-					((.node_id // "") as $nid | (.identity // "") as $ident |
-					 if ($ident != "" and $idents[$ident] == true) or ($ident == "" and $nid != "" and $ids[$nid] == true) then .
-					 else {kind:"direct"} end)
+			($orig[0].errors // []) as $errs |
+			([$errs[] | select(.code == "group_empty" or .code == "main_group_missing") | (.deviceId // "")] | map(select(length > 0)) | unique) as $drop_groups |
+			([$errs[] | select(.code == "group_fallback_missing") | (.deviceId // "")] | map(select(length > 0)) | unique) as $bad_fb_groups |
+			([$errs[] | select(.code == "missing" or .code == "chain_endpoint" or .code == "unsupported_node") | {d:(.deviceId // ""), r:(.ruleId // "")}]) as $bad_targets |
+			([$errs[] | select(.code == "unresolved_preset") | {d:(.deviceId // ""), r:(.ruleId // "")}]) as $bad_presets |
+			(any($errs[]; .code == "main_unavailable" or (.deviceId == "__main__" and (.code == "missing" or .code == "chain_endpoint" or .code == "unsupported_node")))) as $bad_main |
+			def is_bad_target($dev; $rid):
+				any($bad_targets[]; .d == $dev and .r == $rid);
+			def is_bad_preset($dev; $rid):
+				any($bad_presets[]; .d == $dev and .r == $rid);
+			def sanitize_target($dev; $rid):
+				if type != "object" then .
+				elif .kind == "group" and ((.group_id // "") as $gid | ($drop_groups | index($gid)) != null) then {kind:"direct"}
+				elif .kind == "node" and is_bad_target($dev; $rid) then {kind:"direct"}
 				else . end;
-			def sanitize_tree($ids; $idents):
+			def sanitize_tree($dev):
 				if type == "object" then
-					(if has("default_target") then .default_target |= sanitize_target($ids; $idents) else . end) |
-					(if (.rules | type) == "array" then .rules |= map(if has("target") then .target |= sanitize_target($ids; $idents) else . end) else . end)
+					(if has("default_target") then .default_target |= sanitize_target($dev; "__default__") else . end) |
+					(if (.rules | type) == "array" then .rules |= map(
+						. as $rule | ($rule.id // "") as $rid |
+						(if has("target") then .target |= sanitize_target($dev; $rid) else . end) |
+						(if is_bad_preset($dev; $rid) then .enabled = false else . end)
+					) else . end)
 				else . end;
-			(($b[0].snapshot.nodes // []) | map({key:(.id|tostring), value:true}) | from_entries) as $ids |
-			(($b[0].snapshot.nodes // []) | map(select((.identity // "") != "") | {key:.identity, value:true}) | from_entries) as $idents |
+			($b[0].snapshot.nodes // []) as $nodes |
+			([$nodes[] | select((.shuntSupported // true) != false and ((.type // 0) | tostring) != "10" and ((.type // 0) | tostring) != "6")][0].id // $nodes[0].id // "") as $fallback_main |
 			($req[0].profiles
-				| .remaining_xray |= sanitize_tree($ids; $idents)
-				| .devices |= ((. // []) | map(sanitize_tree($ids; $idents)))
+				| (if (.default_gate | type) == "object" and .default_gate.ingress_mode == "all" then .default_gate.ingress_mode = "chnroute" else . end)
+				| (if (.node_groups | type) == "array" then
+					.node_groups |= (
+						map(select((.id // "") as $gid | ($drop_groups | index($gid)) == null))
+						| map(
+							if ((.id // "") as $gid | ($bad_fb_groups | index($gid)) != null) then
+								.fallback_mode = "first_member" | del(.fallback_target)
+							else . end
+						)
+					)
+				   else . end)
+				| (if (.main_target | type) == "object" and .main_target.kind == "group" and ((.main_target.group_id // "") as $gid | ($drop_groups | index($gid)) != null) then
+					del(.main_target)
+				   else . end)
+				| .remaining_xray |= sanitize_tree("remaining_xray")
+				| .devices |= ((. // []) | map(. as $d |
+					(if (.gate | type) == "object" and .gate.ingress_mode == "all" then .gate.ingress_mode = "chnroute" else . end) |
+					sanitize_tree($d.id // "")
+				))
 			) as $shadow_profiles |
 			($b[0].snapshot | .profiles = $shadow_profiles |
-			  if ($req[0].mainNodeId // "") != "" then .mainId = $req[0].mainNodeId else . end) as $cand |
+			  if ($req[0].mainNodeId // "") != "" then .mainId = $req[0].mainNodeId
+			  elif $bad_main and $fallback_main != "" then .mainId = $fallback_main
+			  else . end) as $cand |
 			($a[0].snapshot.profiles.rev // $req[0].baseRev) as $arev |
 			(($orig[0].runningPlan.ok == true) and ($orig[0].runningPlan.routingCompiled == true)) as $run_ok |
 			{
@@ -332,7 +368,16 @@ bridge_plan() {
 		' >pair.shadow &&
 		"$profile_tool" shunt-preview --stdin <pair.shadow >preview.shadow || [ -s preview.shadow ] || :
 		if [ -s preview.shadow ] && jq -e '.ok == true and .confirmation != null' preview.shadow >/dev/null 2>&1; then
-			bridge_vnode_draft_only=1
+			bridge_partial_draft_only=1
+			if jq -en --slurpfile ar archive --slurpfile req body '
+				($req[0].profiles | del(.rev, .updated_at, .node_groups, .main_target)) == ($ar[0].profiles | del(.rev, .updated_at, .node_groups, .main_target)) and
+				(
+					(($req[0].profiles.node_groups // []) != ($ar[0].profiles.node_groups // [])) or
+					(($req[0].profiles.main_target // null) != ($ar[0].profiles.main_target // null))
+				)
+			' >/dev/null 2>&1; then
+				bridge_vnode_draft_only=1
+			fi
 			mv preview.shadow preview
 		elif [ -s preview.shadow ] && jq -e '((.errors // []) | length) > 0' preview.shadow >/dev/null 2>&1; then
 			mv preview.shadow preview
@@ -340,12 +385,43 @@ bridge_plan() {
 			rm -f preview.shadow preview.orig
 		fi
 	fi
+	# When stopped and the user saves a fully valid repaired config, verify whether the old
+	# applied snapshot still compiles against the LIVE catalog (not just its own stale nodes).
+	# If old applied is broken against live nodes, trigger full_repair so enabling the plugin
+	# boots cleanly instead of re-entering a permanent suspend loop.
+	if ! bridge_runtime_ready 2>/dev/null &&
+		[ "$bridge_stopped_running_blocked" = 0 ] &&
+		[ "$bridge_partial_draft_only" = 0 ] &&
+		jq -e '.ok == true and .confirmation != null' preview >/dev/null 2>&1 &&
+		jq -en --slurpfile a applied --slurpfile b saved '
+			($a[0].snapshot.nodes != $b[0].snapshot.nodes) or
+			($a[0].snapshot.rulesetRev != $b[0].snapshot.rulesetRev) or
+			($a[0].snapshot.mainId != $b[0].snapshot.mainId) or
+			($a[0].snapshot.mainMode != $b[0].snapshot.mainMode)
+		' >/dev/null 2>&1; then
+		jq -cen --slurpfile a applied --slurpfile b saved --slurpfile ar archive '
+			$b[0].snapshot |
+			.profiles = ($ar[0].appliedProfiles // $a[0].snapshot.profiles) |
+			.customPresets = ($ar[0].appliedCustomPresets // $a[0].snapshot.customPresets // [])
+		' >applied.live.in 2>/dev/null &&
+		"$profile_tool" shunt-plan --stdin <applied.live.in >applied.live.out 2>/dev/null || :
+		if [ -s applied.live.out ] && ! jq -e '.ok == true and .routingCompiled == true' applied.live.out >/dev/null 2>&1; then
+			bridge_stopped_running_blocked=1
+		fi
+	fi
+	# When the service is suspended/inactive (ss_basic_enable=1 but core not active), applying a
+	# valid configuration requires a Tier 4 controlled cold start to bring the service back online.
+	if [ "$bridge_need_cold_restart" = 1 ] && [ "$bridge_partial_draft_only" = 0 ] &&
+		jq -e '.ok == true and .confirmation != null' preview >/dev/null 2>&1; then
+		jq -ce '.tier = 4 | .tierLabel = "Tier 4 · 服务已挂起，应用后将重新拉起代理核心" | .needsRestart = true | .mayInterruptConnections = true | .hasAnyDiff = true' preview >preview.cold &&
+			mv preview.cold preview || return 1
+	fi
 	# Keep B07's native confirmation private. Bind the external plan ID
 	# to all five groups of page settings, excluding telemetry.
 	local native external page real_hash=""
 	native=$(jq -r '.planId//empty' preview) || return 1
 	page=$(bridge_page_signature) && fss_profile_hash "$page" || return 1
-	if [ "$bridge_vnode_draft_only" = 1 ]; then
+	if [ "$bridge_partial_draft_only" = 1 ]; then
 		real_hash=$(jq -ceS '.profiles' body | bridge_sha256_stdin) && fss_profile_hash "$real_hash" || return 1
 		external=$(printf '%s\n%s\n%s' "$native" "$page" "$real_hash" | bridge_sha256_stdin) &&
 			fss_profile_hash "$external" || return 1
@@ -355,14 +431,14 @@ bridge_plan() {
 	fi
 	external="sha256:$external"
 	if [ "$method" = planChanges ]; then
-		if [ "$bridge_vnode_draft_only" = 1 ] && [ -s preview.orig ]; then
-			jq -ce --arg external "$external" --slurpfile req body --slurpfile orig preview.orig '
-				[($orig[0].errors // [])[] | select(.code == "missing")] as $miss |
-				{ok:false,status:"draft_only",canSaveDraft:true,vnodeDraftOnly:true,
+		if [ "$bridge_partial_draft_only" = 1 ] && [ -s preview.orig ]; then
+			jq -ce --arg external "$external" --argjson vdo "$bridge_vnode_draft_only" --slurpfile req body --slurpfile orig preview.orig '
+				[($orig[0].errors // [])[] | select(.code != "routing_unresolved" and .code != "running_blocked")] as $concrete |
+				{ok:false,status:"draft_only",canSaveDraft:true,partialDraftOnly:true,vnodeDraftOnly:($vdo == 1),
 				 baseRev,planId:(if .planId then $external else null end),candidateDigest,catalogRev,rulesetRev,
-				 tier:4,tierLabel:"Tier 4 · 需先修复失效分流规则",needsRestart:true,mayInterruptConnections:true,
+				 tier:4,tierLabel:"Tier 4 · 需先修复失效引用",needsRestart:true,mayInterruptConnections:true,
 				 affectedDevices:[],changedServices:[],changedRuleCount:0,
-				 errors:(if ($miss | length) > 0 then $miss else ($orig[0].errors // []) end),
+				 errors:(if ($concrete | length) > 0 then $concrete else ($orig[0].errors // []) end),
 				 warnings,risks,hasAnyDiff:true,
 				 quota:(.quota|.rules=.logicalRules),appliedRev:(.confirmation.appliedRev // .runningPlan.profileRev)}
 				 + ($req[0]|{method,requestId})' preview
@@ -450,7 +526,7 @@ bridge_sync_stopped_main_exit() {
 	"$profile_tool" shunt-plan --stdin <sync.plan.in >sync.plan.out 2>/dev/null || return 0
 	jq -e '.ok == true' sync.plan.out >/dev/null 2>&1 || return 0
 
-	jq -ce --argjson full "$full_repair" --slurpfile ap sync.applied '
+	jq -ce --argjson full "$full_repair" --slurpfile ap sync.applied --slurpfile base saved '
 		{
 			op: "archive-normalize",
 			baseRev: .savedRev,
@@ -458,10 +534,15 @@ bridge_sync_stopped_main_exit() {
 			appliedProfiles: $ap[0],
 			customPresets: (.customPresets // []),
 			appliedCustomPresets: (if $full == 1 then (.customPresets // []) else (.appliedCustomPresets // .customPresets // []) end)
-		}
+		} + (if $full == 1 then {
+			catalog: ($base[0].snapshot | {nodes, presets, rulesetRev, mainId, mainMode, proxyIpv6, capabilities, xrayLists} | with_entries(select(.value != null)))
+		} else {} end)
 	' sync.archive >sync.norm.req 2>/dev/null || return 0
 	bridge_store <sync.norm.req >sync.norm.res 2>/dev/null || return 0
 	jq -e '.ok == true and .status == "normalized"' sync.norm.res >/dev/null 2>&1 || return 0
+	if [ "$full_repair" = 1 ]; then
+		rm -f "$profile_root/catalog.event" "$profile_root/catalog.processing" "$profile_root/view.cache" 2>/dev/null || :
+	fi
 
 	# If there is no unrelated pending Advanced Shunt draft (devices/remaining_xray/customPresets
 	# match), align appliedRev == savedRev via archive-discard so enabling the plugin later does
@@ -490,7 +571,7 @@ bridge_sync_stopped_main_exit() {
 
 bridge_locked() {
 	if [ "$method" = overrideGroup ] || [ "$method" = probeGroups ]; then bridge_group_live_op; return; fi
-	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0 bridge_awaiting_main=0 bridge_stopped_running_blocked=0 bridge_vnode_draft_only=0 fb_main="" req_main_id="" req_main_ident="" saved_main_id=""
+	local rc=0 bridge_catalog_fresh=0 bridge_applied_loaded=0 bridge_saved_unchanged=0 bridge_catalog_overlay=0 bridge_awaiting_main=0 bridge_stopped_running_blocked=0 bridge_vnode_draft_only=0 bridge_partial_draft_only=0 bridge_need_cold_restart=0 fb_main="" req_main_id="" req_main_ident="" saved_main_id=""
 	if [ ! -d "$ledger" ]; then bridge_error not_initialized "设备还没有高级分流档案。"; return; fi
 	if [ -s "$ledger/ingress" ] && [ -s "$ledger/txn.json" ];then
 		host_recover_locked || { bridge_error failed "上次操作尚未恢复，已保留运行版和草稿。";return; }
@@ -626,24 +707,31 @@ bridge_locked() {
 			echo_date "📋 正在保存分流与虚拟节点配置档案，准备受控重启服务..."
 		) >/tmp/upload/ss_log.txt 2>/dev/null && export FSS_APPLY_LOG_SEEDED=1 || :
 	fi
-	if [ "$method" = saveProfiles ] || [ "$bridge_catalog_overlay" = 1 ] ||
+	if [ "$method" = saveProfiles ] || [ "$bridge_catalog_overlay" = 1 ] || [ "$bridge_need_cold_restart" = 1 ] ||
 		{ [ -n "$req_main_id" ] && [ "$req_main_id" != "$saved_main_id" ]; } ||
 		! jq -e --slurpfile r body '.profiles==$r[0].profiles' archive >/dev/null; then
 		if [ "$bridge_catalog_overlay" = 1 ] && [ -s overlay ]; then
-			jq -ce --slurpfile ov overlay --arg mid "$req_main_id" '
+			jq -ce --slurpfile ov overlay --arg mid "$req_main_id" --argjson pd "$bridge_partial_draft_only" '
 				{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),
-				 catalog:($ov[0] + (if $mid != "" then {mainId:$mid} else {} end))}
+				 catalog:($ov[0] + (if $mid != "" then {mainId:$mid} else {} end))} +
+				(if $pd == 1 then {partialDraft:true} else {} end)
 			' body | bridge_store >saved.result || return 1
 		elif [ -n "$req_main_id" ] && [ "$req_main_id" != "$saved_main_id" ]; then
-			jq -ce --arg mid "$req_main_id" '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),catalog:{mainId:$mid}}' body | bridge_store >saved.result || return 1
+			jq -ce --arg mid "$req_main_id" --argjson pd "$bridge_partial_draft_only" '
+				{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1),catalog:{mainId:$mid}} +
+				(if $pd == 1 then {partialDraft:true} else {} end)
+			' body | bridge_store >saved.result || return 1
 		else
-			jq -ce '{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1)}' body | bridge_store >saved.result || return 1
+			jq -ce --argjson pd "$bridge_partial_draft_only" '
+				{op:"archive-save",baseRev,profiles:(.profiles|.rev+=1)} +
+				(if $pd == 1 then {partialDraft:true} else {} end)
+			' body | bridge_store >saved.result || return 1
 		fi
 		if ! jq -e '.ok and .status=="saved"' saved.result >/dev/null;then
 			bridge_error conflict "保存版本冲突或候选不可用。";return
 		fi
 		if [ "$method" = saveProfiles ]; then
-			[ "$bridge_vnode_draft_only" = 1 ] || bridge_sync_stopped_main_exit
+			[ "$bridge_partial_draft_only" = 1 ] || bridge_sync_stopped_main_exit
 			if ! bridge_runtime_ready 2>/dev/null; then
 				if [ -n "$req_main_id" ] && type dbus >/dev/null 2>&1; then
 					dbus set fss_node_current="$req_main_id" >/dev/null 2>&1 || :
@@ -652,11 +740,12 @@ bridge_locked() {
 				fi
 				bridge_sync_main_group_dbus body "disabled"
 			fi
-			jq -ce --argjson vdo "$bridge_vnode_draft_only" '
+			jq -ce --argjson vdo "$bridge_vnode_draft_only" --argjson pdo "$bridge_partial_draft_only" '
 				{ok,status,savedRev,appliedRev} +
 				(if .appliedMainSynced == true then {appliedMainSynced:true} else {} end) +
 				(if .appliedFullSynced == true then {appliedFullSynced:true} else {} end) +
-				(if $vdo == 1 then {vnodeDraftOnly:true} else {} end)
+				(if $vdo == 1 then {vnodeDraftOnly:true} else {} end) +
+				(if $pdo == 1 then {partialDraftOnly:true} else {} end)
 			' saved.result | bridge_receipt
 			return $?
 		fi
@@ -675,7 +764,7 @@ bridge_locked() {
 		fi
 		bridge_sync_main_group_dbus body "$(bridge_runtime_state)"
 	fi
-	if [ "$bridge_catalog_overlay" = 1 ] && jq -e '.ok and .done and (.status=="applied" or .status=="noop")' runtime.result >/dev/null 2>&1; then
+	if { [ "$bridge_catalog_overlay" = 1 ] || [ "$bridge_need_cold_restart" = 1 ]; } && jq -e '.ok and .done and (.status=="applied" or .status=="noop")' runtime.result >/dev/null 2>&1; then
 		rm -f "$profile_root/catalog.event" "$profile_root/catalog.processing" "$profile_root/view.cache" 2>/dev/null || :
 	fi
 	if [ -d "$ledger/extra" ] && jq -e '.ok and .done' runtime.result >/dev/null;then

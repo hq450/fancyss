@@ -177,6 +177,9 @@ bridge_refresh() {
 bridge_runtime_ready() {
 	[ -s "$ledger/ingress" ] && host_attached && [ "$(dbus get ss_basic_enable)" = 1 ]
 }
+bridge_runtime_inactive() {
+	[ -f /tmp/fancyss-host/suspended ] || [ ! -s /tmp/fancyss-host/active ]
+}
 bridge_runtime_apply() {
 	[ -s "$ledger/ingress" ] && host_apply
 }
